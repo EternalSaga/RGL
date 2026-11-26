@@ -141,6 +141,6 @@ RPC 产物顶得住逐位判据。⚠ 这条结论**只覆盖静态档**：带�
 
 - `qa/configs/{nm_rig,env_band}/runtime.lua:5` 指 `/shotburst` 的 409 在 `:365`，实际在 `:376-378`
   （`/shot` 的在 `:300-303`）。
-- `docs/调试通道.md` 端点表缺 `/resize`、`/pass`；`/shotburst` 参数缺 `attachment`、`start_frame`。
+- `docs/调试通道.md` 端点表缺 `/resize`、`/pass`（`/pass` 已于 S5-收口 退役）；`/shotburst` 参数缺 `attachment`、`start_frame`。
 - `git:docs/archive/gate_lint_plan.md:89-96` 的 `GateEnv` 列 6 字段，代码 `gate_lint.cppm:37-41` 只有 3 个。
 - `tools/imgqa/imgqa.h:176`「单张精确钉帧仍只有它」（§1 已述）。

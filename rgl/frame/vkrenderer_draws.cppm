@@ -235,7 +235,8 @@ void Renderer::executePassDraws(vk::raii::CommandBuffer& cmd, const RgPassPlan& 
 		// baked 在 shader object 的 extra mapping，输入 RT 的 CAO→SRO 布局转换已由
 		// pass.barriers 完成）；条目按 pass.state 名解析（"light"/"tonemap"，
 		// 构造期校验过必命中）
-		registry.entry(fullscreenPipelineIdx.at(pass.state)).pipeline.bindShaders(cmd);
+		registry.entry(fullscreenPipelineIdx.at(
+			pass.entryState.empty() ? pass.state : pass.entryState)).pipeline.bindShaders(cmd);
 		cmd.drawMeshTasksEXT(1, 1, 1);
 		profilerAddDraws(1);  // 批 9.5：drawLight 档（light/tonemap/ao/taa）恒 1 draw
 	} else if (pass.drawSource == "opaque" && cullDriver.drivesDraws()) {

@@ -502,6 +502,9 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/material_class.cppm"  # 材质类别 C++ 侧派生（classFromStyle，纯函数 ⟹ rlbase）。与 shader 侧 material_class.slang 共用反射生成的 MaterialClass enum，case 值只有 schema 一处真相
     "${CMAKE_CURRENT_SOURCE_DIR}/base/material_wiring.cppm"  # 材质接线表（configs/material_wiring.lua）装载器 + 强 schema 校验 + 纯查询/dump。零设备（Lua 解析 + 查表）⟹ rlbase。数据档把"哪几格、指向哪个 SPV"归一到一处，逻辑（blend 永不查 deferred）仍在 scene_config 结构上保证。判据 = tests/test_material_wiring.cppm + imgqa wiring dump
     "${CMAKE_CURRENT_SOURCE_DIR}/base/material_wiring_impl.cppm"  # 同上（实现分区单元；Lua 表 → MaterialWiring 的严格解析，未知键/重名/两族成对/spec 存在全在装载期拒）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_param_defaults.cppm"  # 节点参数 schema 的五枚出厂默认值（TAA/AO）。拆的判据 = 职责边界：完整 scene_config 带 entities[].physics（物理侧），而 render_graph_features 只要这些标量种子；原先经目录让 rlframe 的 RPC 接线把 physics_types 带进渲染闭包（docs/物理模块化_plan.md §3）。SceneConfig 成员初值直接引用本模块常量 = 仍是唯一真相源；先例 = scene_render_config
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/param_value.cppm"  # RgParamValue 从 render_graph_features 下沉：hot 镜像表住 rlbase，而镜像的入参就是这枚值；留在 rlscene 会逼 rlbase 反向 import rlscene，打断「rlbase 无设备依赖」的库边界。features 以 export import 重导出，既有调用点零改动
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_param_mirror.cppm"  # S5 最后一刀：hot 参数 → SceneEnv/SsrTuning 的唯一映射（写入落点），零设备 ⟹ rlbase。与 scene_param_defaults 的职责不同：那枚是出厂默认值的唯一源，本枚是运行期写入的唯一源；未知参数抛异常 = 目录新增 hot 参数而映射漏加时启动期/测试红
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config_entity.cppm"  # entities 段单条目解析（物理子表让 :impl 越过 500 行红线后的职责拆分；键轨迹仍住 :impl）
@@ -683,6 +686,15 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_impl.cppm"    # resolver / 编辑 / 归属（判定面）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_active.cppm"  # S3a 生效 id 的唯一口径（:active 实现分区，与 resolver/plan 两侧解耦；缝 = 只读两个值吐 id 串，失效形态不同轴）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_params.cppm"  # S1b 节点参数（:params 实现分区：schema 查找/默认值/setNodeParam 校验落值；缝 = 只改 RgGraphState.params，失效形态与解析/归属不同轴，触发点 = :impl 459/500 贴线）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_runtime_plan.cppm"  # S4.5：运行期资源预规划（reserved 附件 / 条目变体 / 变体 state 选择 / reserved provenance）；纯数据 + 纯函数，零设备
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_runtime_plan_impl.cppm"  # 同上（实现分区单元）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_assembly.cppm"  # S5a 第一刀：启动期图组装的可复用纯函数入口（base + 意图 + 能力 → 编译图 + 随图报告）。缝 = 生命周期阶段：只吃值快照、不碰 registry/设备/窗口；main:graph 变薄包装，S5 service trial 直接吃 RgRefusal
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_assembly_impl.cppm"  # 同上（实现分区单元；纯搬移 + 失败折成结构化拒绝）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_editor_service.cppm"  # S5a 第二刀：图编辑服务只读面 + 线程安全队列 + trial 的值类型/接口。缝 = 单写者安全点消费：submit/poll 跨线程，drain 只在渲染线程/测试跑，committed 状态与基线不被 trial 改
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_editor_service_diff.cppm"  # S5b-3 从 :impl 按职责拆出（:diff 实现分区）：图摘要 + 按序 diff 的纯值计算。缝 = 输入输出类型：只吃 (desc, hash 字符串)、只吐 diff/hash，没有队列/ticket/committed；失效形态 = 回包自相矛盾，与 :impl 的「换错版本/丢 ticket」不同轴。触发点 = :impl 实测 492/500 代码行，新增读命令与整份状态提交只属于生命周期侧，按缝拆不压行数
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_editor_service_impl.cppm"  # 同上（实现分区单元；队列/单写者事务/快照/停机收口，零设备零 RPC）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_editor_service_params.cppm"  # S5 最后一刀（:params 实现分区）：参数效果门 + 实现门 + hot 全量赋值收集。缝 = 输入输出类型（catalog/state/resolution/edit → refusal 或 assignments），失效形态与 :impl 的事务时序不同轴；触发点 = :impl 377 代码行，参数面三块逻辑塞进去会贴 500 红线
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_editor_validation.cppm"  # S5b-4 从 :impl 按职责拆出：整份状态语义闸门 + 常驻缺口裁决的纯值面。缝 = 输入输出类型（state/catalog/report/residency → 一枚 refusal），失效形态 = 归因错而不是换错版本；触发点 = :impl 加完 baseRevision 执行时裁决实测 485/500 代码行，贴线放新逻辑就是把结构问题藏起来
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler.cppm"  # S1 特性契约：RgEditOp / RgFeaturePlan / adoptFeature / adoptIntentSlot
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_helpers.cppm"  # 共享原语（:helpers 接口分区，只被本模块两个实现分区分消费）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans.cppm"    # 简单特性的 plan 函数（:plans）
@@ -758,6 +770,9 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_gt_direct.cppm"  # /gt-direct 会话 + 帧边界执行（读上一次 /readback 缓存 → 渲染线程跑 RtGtPixel；HTTP 线程不碰 Vulkan）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_capabilities.cppm"  # 能力观测批 1：/state.capabilities 纯函数（编译图 + rtBuilt → JSON，零设备可测）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_decorate.cppm"  # 能力观测批 4：/decorate 探针纯逻辑（refusedAt 词表 + 分类 + 快照差异，零设备可测）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_graph.cppm"  # /graph 三个只读面的输出方向 JSON 投影 + 写操作结果正文（零 registry / 零设备可单测）。S5b-4 起输入 codec 与状态码策略按数据流方向拆到下面两模块；拆的判据 = 只读面投影 / JSON→值 / 结果→状态码 三种失效形态不同轴
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_graph_codec.cppm"  # S5b-4 REST 写请求输入 codec（嵌套 state/intent/orthogonal/param/override 的未知键、类型、必填 → 400）。缝 = 数据流方向：只吃已解析 JSON + 顶层字段名常量，只吐服务值类型或 400；不认 HTTP/service/ticket
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_graph_rest.cppm"  # S5b-4 REST 写面编排（收单 → 排队 → 跨帧句柄表 → 200/409/422/429/503）+ /graph 七路由分发。缝 = 生命周期阶段与职责：只回答「哪条队列命令」「结果翻成哪个状态」「这条路由怎么接」，解析/投影分别归 codec 与 debug_rpc_graph；HTTP 帧边界接线留 exec_impl。分发搬来触发点 = exec_impl 483/500 贴线
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/capture_sink.cppm"  # RPC 截图落盘出口（/shot、/shotburst、/readback 的写盘那一半）；2026-11-06 改名——旧名把「谁触发截图」写进「谁落盘」，而配置驱动的一次性自截模式已删，触发方不复存在
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/capture_sink_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/capture_sink_pixel.cppm"  # 2026-11-15（P0 debug 读回）：`capture_sink:pixel` = 「回读字节 → RGBA8 的映射档」接口分区（主接口不 re-export ⟹ 公开面零增长，形态逐字照 `rtgi_realtime:detail`）。缝 = 职责边界：本分区只回答「这枚附件的原字节画成 8-bit 该是什么样」（输入输出全在内存里，不认磁盘/路径/manifest），`:capture` 只回答「产物写到哪、写成什么文件」（建目录/文件名/容器编码/PNG 写盘/manifest 拼装）；改动原因也不同轴（图里多一种 RT 格式或多一枚数据语义 → 动这里；产物形态变 → 动那里）。分区内**两档映射故意不合并**：交付外观档 `toRgba8` 是 `imgqa readback` J2 工具侧独立投影的对拍对象，数据观察档 `toRgba8Viz` 按写死的 log2 尺度铺浮点辐亮度并把裁顶底/NaN 计数交回 manifest（同一把尺子才能三臂并排看）。触发点 = `:capture` 实测 446/500 代码行（加数据观察档之前 331）。交付外观档那批函数体**纯搬移**（逐字未动）

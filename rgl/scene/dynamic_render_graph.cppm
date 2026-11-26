@@ -119,6 +119,16 @@ export class DynamicRenderGraph {
 	/** @return 当前描述（只读；重编译的输入） */
 	[[nodiscard]] const RgGraphDesc& desc() const { return graphDesc; }
 
+	/**
+	 * 整份替换 desc（**只给 commit 路径**；`desc` 必须与已经编译好的那张图同源）。
+	 *
+	 * 不编译、**不置脏**：调用方（Renderer::commitGraph）已经对 desc/编译图跑完全部检查，
+	 * 图本体在提交点一并换入，这里只让声明面追上执行面。动态 pass 的在册登记（highlight
+	 * 等）按名字原样保留——注册事实与图拓扑是两件事，换图不注销配方。
+	 * @param desc 新声明（move；与传入 commitGraph 的 CompiledRenderGraph 同源）
+	 */
+	void replaceDesc(RgGraphDesc desc);
+
 	/** 标脏（资源事实变了；下个安全点重编译）。 */
 	void markDirty() { dirty = true; }
 

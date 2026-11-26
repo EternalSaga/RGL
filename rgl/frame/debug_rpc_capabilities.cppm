@@ -57,7 +57,7 @@ namespace RGL {
  * @param rtBuilt  按名问「这张 RT 建没建」（生产 = RenderTargetCache::isBuilt；单测注入
  *                 录制器核对「逐个问、只问图属 RT」）
  * @param renderExtent 渲染网格（跟随档尺寸的基准，与 ensureOffscreenAttachments 同口径）
- * @param frame    本快照属于哪一帧（运行期图可被 /pass 热插拔，没有帧号无法复现）
+ * @param frame    本快照属于哪一帧（运行期图可被 PUT /graph/state 热插拔，没有帧号无法复现）
  * @return capabilities 段的 JSON 对象（键集 = `rgl/rpc_schema.lua` 的 `stateCapabilities`）
  */
 export nlohmann::json rpcCapabilitiesJson(const DynamicRenderGraph& graph,
@@ -70,6 +70,10 @@ export nlohmann::json rpcCapabilitiesJson(const DynamicRenderGraph& graph,
 		entry["name"] = att.name;
 		entry["kind"] = std::string { kindName(att.kind) };
 		entry["format"] = att.format;  // 声明拼写原样（"inherit" / 具名），解析后的 vk::Format 是另一件事
+		// S4.5：预规划占位且本帧没有任何 pass 引用它。工具（smoke 的门关判据）据此把
+		// 「资源已常驻」与「特性已开启」分开；被引用后 compile 会把 reserved 清掉。
+		if (att.reserved)
+			entry["reserved"] = true;
 		// 穷尽 switch（不写 default）：新增第六档 kind 必须在这里回答
 		// 「占不占 RT 缓存、尺寸怎么算」——漏答编译不过，而不是静默少一个字段。
 		switch (att.kind) {
@@ -100,6 +104,8 @@ export nlohmann::json rpcCapabilitiesJson(const DynamicRenderGraph& graph,
 		entry["name"] = pass.name;
 		entry["kind"] = std::string { kindName(pass.kind) };
 		entry["state"] = pass.state;  // blit 档恒空串（编译产物透传声明，blit 无动态状态）
+		if (!pass.entryState.empty())
+			entry["entryState"] = pass.entryState;  // S4.5：条目变体名（空 = 用 state）
 		entry["order"] = order;       // 执行序 = 编译产物下标（骨架版编译器不重排）
 		passes.push_back(std::move(entry));
 	}

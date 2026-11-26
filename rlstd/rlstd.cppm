@@ -144,6 +144,7 @@ using std::log;
 using std::tan;
 using std::source_location;
 using std::sort;
+using std::adjacent_find;  // S5b-3 跨线程压力用例的 ticket 唯一性判据
 using std::span;
 using std::stable_sort;
 using std::string;
@@ -247,8 +248,13 @@ using std::ranges::transform;
 export namespace std {
 namespace this_thread {
 using std::this_thread::sleep_for;
+using std::this_thread::get_id;  // S5b-3 单所有者守卫（一次 thread-id 比较）
+using std::this_thread::yield;   // S5b-3 跨线程压力用例的队满退让
 }  // namespace this_thread
 namespace chrono {
 using std::chrono::milliseconds;
+using std::chrono::nanoseconds;       // S5a trial 耗时读数（service 只量 CPU 时间）
+using std::chrono::steady_clock;
+using std::chrono::duration_cast;
 }  // namespace chrono
 }  // namespace std

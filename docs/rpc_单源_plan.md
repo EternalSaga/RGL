@@ -153,7 +153,7 @@ export inline constexpr std::array<RpcRouteDef, N> kRpcRoutes{ /* … */ };
 | schema 读不到 / 解析 0 条 / 生成物读不到 | rules_rpc 报错"本次未做任何对账"（不许静默变绿） |
 
 行为等价：同一份配置下，重构前后 `GET /` 的应答逐字节相同（前后各捉一份对比）；端点冒烟
-（/state、/camera、/param、/shot、/resize、/pass、/shotburst、/quit）；`just regress burst` 全绿；
+（/state、/camera、/param、/shot、/resize、/shotburst、/quit；`/pass` 已于 S5-收口 退役）；`just regress burst` 全绿；
 `just test` 与 `just gates` 全绿。
 
 #### 批 1 落地记录（2026-10-19）
@@ -207,7 +207,8 @@ schema 扩展：请求/响应字段（名称、类型、必填、范围、互斥
 
 #### 批 2 落地记录（2026-10-19）
 
-迁移结果：**8 个端点的形状进表并由生成校验执行，1 个端点（`/pass`）按止损线退回手写**。
+迁移结果（批 2 当日的记录）：**8 个端点的形状进表并由生成校验执行，1 个端点（`/pass`）按止损线退回手写**；
+该端点已于 S5-收口 退役，写面走 `PUT /graph/state`（如今的 manualShape 端点都是嵌套形状的写入面）。
 `/` 与 `/state` 是 GET、不解析 body，本来就没有请求形状（分发层只给 POST 过闸）。
 逐条实测读数写在 `docs/风格检查规则.md` §10.8（批 2 那六条注入）与 §10.1–§10.7（判据与盲区），
 本处只记**计划没写到而当场必须决策的六处**、已披露的行为变更清单、以及行为等价读数。
@@ -253,11 +254,11 @@ schema 扩展：请求/响应字段（名称、类型、必填、范围、互斥
 | `POST /param` 缺 `label` / 缺 `value` | 400 `[json.exception.out_of_range.403] key 'label' not found` | 400 `'label' must be a string` / `'value' is required` |
 | `POST /resize` 缺 `height` | 400 `[json.exception.out_of_range.403] key 'height' not found` | 400 `resize: width/height must be > 0`（该端点两个字段本来就共用这一条） |
 | `POST /quit` 带任何键 / body 不是对象 | 200（body 整个被忽略） | 400 |
-| `POST /pass` body 不是对象 | 400 `pass: 需要 "name"（…）` | 400 `body must be a JSON object`（与其余端点同一条） |
+| `POST /pass` body 不是对象（该端点 S5-收口 已退役，如今 POST = 404） | 400 `pass: 需要 "name"（…）` | 400 `body must be a JSON object`（与其余端点同一条） |
 
-**没变的部分**（逐字节核过）：`/shotburst` 的六条契约文案、`/camera` 的 `mode` 与
-`yaw_at_frame` 两条、`/shot` 与 `/shotburst` 的互斥与空名两条、`/pass` 的三条手写检查、
-`/param` 的 404 两条、所有**正常**请求的应答。九端点 46 个用例的 before/after 对拍：
+**没变的部分**（逐字节核过，批 2 当日）：`/shotburst` 的六条契约文案、`/camera` 的 `mode` 与
+`yaw_at_frame` 两条、`/shot` 与 `/shotburst` 的互斥与空名两条、`/pass` 的三条手写检查（端点
+S5-收口 已退役）、`/param` 的 404 两条、所有**正常**请求的应答。九端点 46 个用例的 before/after 对拍：
 除上表那 10 处，其余 36 处逐字节相同。
 
 **行为等价读数**（本机，批 2 前后各捉一份）：出厂默认锚 `9dcc8099…` 与门关态锚 `0957692f…`
@@ -287,7 +288,7 @@ tools/templates/rpc_schema_md.inja → 生成人工可读的协议参考（生�
 
 交付：9 个端点全部补 `response = { fields = … }`（字段清单逐条读处理函数实际回包得来：
 `rpcRoutesJson` / `rpcHandleState` / `rpcHandleCamera` / `rpcWriteParamPage` / `rpcSettleShot` /
-`rpcSettleBurst` / `rpcHandleResize` / `rpcHandlePass` / `rpcHandleQuit`，**没抄旧文档表**——
+`rpcSettleBurst` / `rpcHandleResize` / `rpcHandlePass`（S5-收口 已删） / `rpcHandleQuit`，**没抄旧文档表**——
 这条不是形式主义：`graph.presentPasses`/`dynamicPasses` 的类型（`string[]`，不是数字）只有读
 `GraphStatus` 本体才拿得到，旧表那里本来就只写了 `{…}` 占位，凭记忆或凭表写都会写错）；
 新增 `tools/templates/rpc_schema_md.inja` → 同一条管线多渲染
@@ -307,9 +308,9 @@ tools/templates/rpc_schema_md.inja → 生成人工可读的协议参考（生�
   `kind ∈ {object, object[]}` 必带 `shape`、非 object 不许带、引用悬空与"没人引用的 shape"
   都由面 5 报 error。`/state` 的 `pages` 按计划 §3.1 边界②只登记粗粒度（name/entries），
   entries 的元素形状写在 note，不抄 param_semantics 的 label 词表。
-- **条件性字段 = `optional` + `absentWhen`，不扩"分支形状"表达**（计划没定 `/pass` 两种回包
-  形态怎么表达）。`/pass` 的 on 形态与 toggle_frames 形态回**不同键集**——用"每条字段标
-  什么时候没有"的并集表达，而不是给约束语言加 variant/oneOf-shape。理由与批 2 止损线同一条：
+- **条件性字段 = `optional` + `absentWhen`，不扩"分支形状"表达**（计划当时没定 `/pass` 两种
+  回包形态怎么表达；该端点 S5-收口 已退役）。`/pass` 的 on 形态与 toggle_frames 形态回**不同
+  键集**——用"每条字段标什么时候没有"的并集表达，而不是给约束语言加 variant/oneOf-shape。理由与批 2 止损线同一条：
   约束语言只收现状；并集 + absentWhen 已把"客户端能缺哪些"说全，加形态概念就是往 OpenAPI 方向滑。
 - **响应 kind 词表与请求侧 `RpcFieldKind` 分开**（`boolean/uint32/number/string/vec3/string[]/
   object/object[]/json`，住 `config.RPC_RESPONSE_KINDS`）。请求那份是运行期校验档位，响应这份是
@@ -368,7 +369,8 @@ checks --strict，逐条取退出码）；两个截图锚**逐位不变**且等�
 → `9dcc8099…`；`--name w2 --set meshlet.assets=false --set meshlet.shadow_lod=-1` →
 `0957692f…`；跑前 `pgrep -cx rgl` = 0）；`GET /` 的 routes 数组与 schema 记录顺序**逐条含序**
 一致（批 1 既有行为不变）；`just doc-check` 0 警告；实机回包对拍（`tools/rpc_endpoints_live.py`，
-本批新落）九端点 + `/pass` 两分支全绿——顶层键集合、`/state` 三个嵌套子结构与 pages[0]、
+本批新落）九端点 + `/pass` 两分支全绿（`/pass` 两分支已于 S5-收口 退役，现改为 404 反向检查）——
+顶层键集合、`/state` 三个嵌套子结构与 pages[0]、
 `/camera` 的 camera、条件性字段两条反向用例、`/quit` 干净退出 rc=0，全部与 schema 一致；
 脚本自身的变异自验（schema 加一个处理函数不回的字段 → 脚本红且归因点名；还原 → 绿）。
 判据变异自验十四条（面 5 七条 + 面 6 五条 + 根级一条 + 读不到必须报错一条）读数 → §10.8 批 3 表。

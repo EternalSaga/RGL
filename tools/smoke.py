@@ -1006,6 +1006,10 @@ def find_attachment(atts, name: str, *, say=print) -> dict | None:
             fail(f"capabilities.attachments 有条目缺 name 键（实得 {a!r}）"
                  "——按名匹配做不了就是来源坏了，不是没这个能力", say=say)
         if a["name"] == name:
+            # S4.5：reserved = 预规划占位、本帧没有任何 pass 引用它。资源常驻 ≠ 特性开启，
+            # 门关判据不能把它读成「这个能力开着」。被引用后引擎会去掉 reserved。
+            if a.get("reserved", False):
+                continue
             return a
     return None
 

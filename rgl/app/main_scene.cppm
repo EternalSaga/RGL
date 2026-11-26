@@ -369,22 +369,18 @@ void addAoChannelEntry(ShaderRegistry& pipelines, uint32_t depthSlot, uint32_t s
  * @param rtCache RT 缓存（ensure/heapSlot）
  * @param pipelines 管线表（建 ao/tonemap 条目）
  * @param taaDecorated 批 12.6：TAA 已装饰落图（启动期 decorateTaaPass 结果）。true =
- *        追加 taa_out/taa_hist RT + taa 条目，且 tonemap 色槽烘 taa_out；false = 逐位不变
- * @param velocityDecorated 批 14.4：速度场已装饰落图。true = 追加 velocity RT + velocity
-  * @param fsrEnabled      批 14.5：FSR upscaler 门（装配层已把
-  *                        「velocity 真的进了图」并进本参数，见 main_impl）
- *        条目（**不改任何既有 binding**，与 taa 换 tonemap 色槽不同——速度场暂无下游）；
- *        false = 逐位不变
+ *        **基础图**的 tonemap 色槽走 taa_out；false = 基础图仍走原色链。S4.5 起
+ *        taa_out/taa_hist 与 taa 条目变体在 resident 模式无条件常驻（运行期可切换）
+ * @param velocityDecorated 批 14.4：速度场已装饰落图。S4.5 起 velocity RT/条目无条件常驻；
+ *        本参数只保留给调用点语义（当前函数体不消费）
+ * @param fsrEnabled      批 14.5：FSR upscaler 门（装配层已把
+ *                        「velocity 真的进了图」并进本参数，见 main_impl）
  * @param ssrDecorated    批 15.1 前半：SSR pass 已装饰落图（批 15.3B 起 = trace + apply
- *                        两个 pass）。true = 追加 ssr_trace / ssr_applied RT + 两条目，且
- *                        taa / ao_apply / tonemap 的色输入槽按优先级链
- *                        ao_applied > taa_out > ssr_applied > scene_hdr 跟着换（图上输入名
- *                        的改写由 decorateSsrPass 做，这里换的是**烘进管线条目的堆槽**——
- *                        两条通道漏一条 = 「图说采 A、描述符指向 B」= 采到从未转换布局的
- *                        图，VVL 报布局不符，教训原文见函数体内「色输入优先级」注释）
- * @param gbSlots         ssr 条目要烘的 G-buffer 5 槽（ensureDeferredGBufferSlots 产物；
- *                        ssrDecorated 为真时调用方必须给值——装饰器跳过条件保证彼时图里
- *                        必有 G-buffer 附件）
+ *                        两个 pass）。true = **基础图**的色链终点按 SSR 参与；S4.5 起
+ *                        ssr_trace/ssr_applied 与 ssr 条目无条件常驻，tonemap/taa 另有
+ *                        `tonemap_ssr` / `taa_ssr` 变体条目，由 pass.entryState 选择
+ * @param gbSlots         SSR 条目要烘的 G-buffer 5 槽（ensureDeferredGBufferSlots 产物；
+ *                        nullopt = 自定义图无 G-buffer，SSR 条目不建）
  * @param rtaoTlasSlot    `ao.mode = "rtao"` **且图事实 rtaoDecorated** 时有值 = 烘焙持有的那枚
  *                        TLAS 堆槽（`RtgiBake::traceSlots()->tlas`，来源唯一化见
  *                        `assembleBackEnd` 里的 `rtaoTlasSlotOrThrow`）。有值 ⟹ 建 **rtao 通道**
@@ -396,7 +392,7 @@ void addAoChannelEntry(ShaderRegistry& pipelines, uint32_t depthSlot, uint32_t s
  */
 void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	SamplerLibrary& samplers, RenderTargetCache& rtCache, ShaderRegistry& pipelines,
-	bool taaDecorated, bool velocityDecorated, bool fsrUsable = false,
+	bool taaDecorated, [[maybe_unused]] bool velocityDecorated, bool fsrUsable = false,
 	bool aoApplyDecorated = false, bool ssrDecorated = false,
 	const std::optional<std::array<uint32_t, 5>>& gbSlots = {},
 	std::optional<uint32_t> rtaoTlasSlot = {}) {
@@ -411,21 +407,21 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	// 条目下标由 Renderer 构造期按 state 名（"ao" / "rtao"）取；选哪条、以及"缺 G-buffer 槽表
 	// 就硬失败"的理由 → addAoChannelEntry / rtaoNormalSlotOrThrow。
 	addAoChannelEntry(pipelines, depthSlot, samplers.ensurePointSampler(), rtaoTlasSlot, gbSlots);
-	// 批 12.6 TAA（门默认关 = taaDecorated false = 本段整体跳过 = 槽/条目零变化）：
+	// 批 12.6 TAA（S4.5 起 resident 模式无条件领槽/建条目；taaDecorated 只决定基础图色链）：
 	// ① 两幅 TAA RT 在 addTaaEntry 之前领槽（同 scene_hdr 契约：槽号烘进 binding，
 	//    resize 只重写描述符）；② **tonemap 的色输入槽换成 taa_out**——描述符绑定
 	//    是启动期烘死的（binding → 固定 heap 槽），图上的输入名改写只管 barrier，
 	//    真正把"tonemap 读哪张图"换掉的是这里换烘焙槽号（两条通道必须同时换，
 	//    漏一条 = 读旧图或布局链错）。
-	std::optional<std::array<uint32_t, 2>> taaSlots;
-	if (taaDecorated) {
-		taaSlots = orThrow(ensureTaaSlots(rtCache, swapchain), "TAA RT 创建失败");
-	}
-	// 批 15.1 前半：ssr 在图里时领 ssr_applied 槽（同 scene_hdr 契约：槽号一经烘进管线
-	// binding 即终身有效，resize 只重写描述符内容）。门关 = 不领槽 = 堆槽布局零差异。
+	// S4.5：resident 模式无条件领 TAA 两槽 + 建条目变体；taaDecorated 只决定**基础图**
+	// 用哪条色链（出厂图逐位不变），不决定资源/条目是否在。
+	const auto taaSlots = orThrow(ensureTaaSlots(rtCache, swapchain), "TAA RT 创建失败");
+	// 批 15.1 前半：ssr_applied 槽（同 scene_hdr 契约：槽号一经烘进管线 binding 即终身有效，
+	// resize 只重写描述符内容）。S4.5 起 deferred 图无条件领两槽（运行期可切换）。
 	// 批 15.3B：trace RT（半分辨率）同段领槽——两槽都在两个 addSsr*Entry 之前。
+	// S4.5：SSR 两槽同样无条件领（deferred 图才有 G-buffer 条目可建；自定义图跳过）。
 	std::optional<uint32_t> ssrSlot, ssrTraceSlot;
-	if (ssrDecorated) {
+	if (gbSlots) {
 		ssrTraceSlot = orThrow(ensureSsrTraceSlot(rtCache, swapchain), "ssr_trace RT 创建失败");
 		ssrSlot = orThrow(ensureSsrAppliedSlot(rtCache, swapchain), "ssr_applied RT 创建失败");
 	}
@@ -443,23 +439,34 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	//   **零拷贝输出槽**顶掉（批 14.5 第二批那条路），两者写同一个 binding、互斥。
 	// 写法 = 顺序覆盖（低优先级先赋、高优先级后覆盖），与嵌套三目逐位等价；用三目会把
 	// 本函数认知复杂度推过 15 的检查红线（每层嵌套 +2）。
+	// S4.5：ao_applied 槽也常驻（变体条目要绑它）；基础图仍按实际装饰档选色链终点。
+	const uint32_t aoAppliedSlot = orThrow(ensureAoAppliedSlot(rtCache, swapchain),
+		"ao_applied RT 创建失败");
 	uint32_t graphColorSlot = hdrSlot;
-	if (ssrSlot)
+	if (ssrDecorated && ssrSlot)
 		graphColorSlot = *ssrSlot;
-	if (taaSlots)
-		graphColorSlot = (*taaSlots)[0];
-	if (aoApplyDecorated) // ao_applied 槽只在真要建条目时领（门关 = 堆槽零变化）
-		graphColorSlot = orThrow(ensureAoAppliedSlot(rtCache, swapchain), "ao_applied RT 创建失败");
+	if (taaDecorated)
+		graphColorSlot = taaSlots[0];
+	if (aoApplyDecorated)
+		graphColorSlot = aoAppliedSlot;
 	const uint32_t colorSlot = fsrUsable
 		? orThrow(resources.ensureFsrSampleSlot(), "FSR 输出采样槽领取失败") : graphColorSlot;
+	// 基础 tonemap = 旧路径（FSR 或实际末级色链）；变体条目各自绑固定色链终点。
 	[[maybe_unused]] auto tonemapIdx = pipelines.addTonemapEntry(colorSlot, aoSlot,
 		samplers.ensureShared());
+	if (ssrSlot)
+		[[maybe_unused]] auto tonemapSsrIdx = pipelines.addTonemapEntry(*ssrSlot, aoSlot,
+			samplers.ensureShared(), "tonemap_ssr");
+	[[maybe_unused]] auto tonemapTaaIdx = pipelines.addTonemapEntry(taaSlots[0], aoSlot,
+		samplers.ensureShared(), "tonemap_taa");
+	[[maybe_unused]] auto tonemapAoIdx = pipelines.addTonemapEntry(aoAppliedSlot, aoSlot,
+		samplers.ensureShared(), "tonemap_ao");
 	// 批 15.1 前半：SSR 专用 pass 的条目。批 15.3B 拆成 **trace + apply 两条目**（图上
 	// 也是两个 pass）。色输入**恒为 scene_hdr**——decorateSsrPass 插在 velocity/taa/
 	// ao_apply 之前，两 pass 读的本帧成片永远是 light 的产物（跳过条件保证它们不可能读到
 	// 下游）。G-buffer normal/position/metalrough = 烘 5/6/7（镜像 light.frag 通道号）；
 	// 深度复用 ao 那一份采样槽（不另领，先例同 velocity）。
-	if (ssrDecorated) {
+	if (ssrSlot) {
 		// trace：G-buffer 通道号镜像 light.frag：[0]=albedo（binding 9，fresnel F0）/[1]=normal/
 		// [2]=position/[3]=metalrough；emissive（[4]）SSR 不消费。sampler = 共享 LINEAR，
 		// 只服务命中点那一次 Sample（逐像素自身量全 Load）。env 减法源（11/12）在条目内烘。
@@ -473,31 +480,22 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	// 批 14.5 第三批：AO 施加专用 pass 的条目。色输入 = SSR 在图时 ssr_applied、否则
 	// scene_hdr——本 pass 的跳过条件保证「taa 在图里就不插」，所以它读的是装饰器插入序
 	// 上自己上游的那张成片（SSR 先插 ⟹ 上游 = ssr_applied），不可能需要读 taa_out。
-	if (aoApplyDecorated) {
-		// ⚠ 同下面 taa 那条：本行的 `ssrSlot ? *ssrSlot : hdrSlot` 也零测试覆盖（缺口 → phase15_plan §3.2）。
-		[[maybe_unused]] auto aoApplyIdx = pipelines.addAoApplyEntry(
-			ssrSlot ? *ssrSlot : hdrSlot, aoSlot, samplers.ensureShared());
-	}
-	if (taaDecorated) {
-		// 色输入同 ao_apply 那条理由：SSR 在图时 taa 的上游 = ssr_applied（图上输入名已由
-		// decorateSsrPass 改写，烘进条目的堆槽必须同步）。
-		// ⚠ **本行当前零测试覆盖**：把它退回 `hdrSlot`（= 图说读 ssr_applied、描述符指
-		//   scene_hdr）时单测 275 例全绿、`--ssr --aa taa --syncval` errors=0、出图正常
-		//   ——两张图同在 eShaderReadOnlyOptimal，VVL 无从分辨（缺口论证 → phase15_plan §3.2）。
-		//   改它之后要手测：`aa=taa` 档 SSR 开/关差分**必须不同**。
-		[[maybe_unused]] auto taaIdx = pipelines.addTaaEntry(
-			ssrSlot ? *ssrSlot : hdrSlot, (*taaSlots)[1], depthSlot, samplers.ensureShared(),
-			samplers.ensurePointSampler(), aoSlot);
-	}
-	// 批 14.4 速度场（门默认关 = velocityDecorated false = 本段整体跳过 = 槽/条目零变化）：
-	// 领 velocity RT 槽 + 建条目两件事，**不动任何既有 binding**——速度场目前没有消费者
-	// （14.5 接 FSR 时才多一个下游），所以不像 taa 那样换 tonemap 的色槽。深度采样槽
-	// **复用 ao 那一份**（上面已 ensureDepthSampleSlot），不另领：sampler/描述符堆槽
-	// 自己算偏移是本项目的事故先例（vkresources.cppm:350）。
-	if (velocityDecorated) {
-		orThrow(ensureVelocitySlot(rtCache, swapchain), "velocity RT 创建失败");
-		[[maybe_unused]] auto velIdx = pipelines.addVelocityEntry(depthSlot);
-	}
+	// S4.5：ao_apply 基础条目常驻；色输入保持旧路径（FSR 档用 ssr_applied 或 scene_hdr）。
+	// 非 FSR 档 ao_apply 不会被选中（语义槽要求 aa.fsr），变体留给 FSR 路径重做时再拆。
+	[[maybe_unused]] auto aoApplyIdx = pipelines.addAoApplyEntry(
+		ssrSlot ? *ssrSlot : hdrSlot, aoSlot, samplers.ensureShared());
+	// S4.5：taa 基础条目绑 scene_hdr；SSR 在图时由 `taa_ssr` 变体绑 ssr_applied。
+	[[maybe_unused]] auto taaIdx = pipelines.addTaaEntry(
+		hdrSlot, taaSlots[1], depthSlot, samplers.ensureShared(),
+		samplers.ensurePointSampler(), aoSlot);
+	if (ssrSlot)
+		[[maybe_unused]] auto taaSsrIdx = pipelines.addTaaEntry(
+			*ssrSlot, taaSlots[1], depthSlot, samplers.ensureShared(),
+			samplers.ensurePointSampler(), aoSlot, "taa_ssr");
+	// 批 14.4 速度场：S4.5 起同样常驻（条目/RT 与 pass 是否在图解耦）。
+	// 深度采样槽复用 ao 那一份（上面已 ensureDepthSampleSlot）。
+	orThrow(ensureVelocitySlot(rtCache, swapchain), "velocity RT 创建失败");
+	[[maybe_unused]] auto velIdx = pipelines.addVelocityEntry(depthSlot);
 }
 
 /** 批 14.5 第二批：FSR 生效判据（装配层一次算完，**不懒**）。四条全真才接：门 + velocity
@@ -789,19 +787,12 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// G-buffer RT 堆槽（运行时段）+ 建 light 管线，再构造
 	// Renderer（其构造期校验 drawLight pass 有 light 条目）。图无 deferred 光照 pass 时全跳过
 	// （批 15.1 前半：领槽条件放宽到 ssr 也要槽，本体见 gBufferSlotsAndLightEntry）。
-	// 债-178 接触阴影的可见度槽（light 条目 binding 17）：门关 = **1×1 白纹理**（纹理段首槽，
-	// 契约在 `texture_pool`，`AssetTable::getTexture(0)` 按调用序契约 = 白纹理）⟹ shader 恒采到
-	// 1.0 ⟹ `shadowFactor × 1.0` 是 IEEE 精确旁路。门开 = 换成那张 R8 附件的采样槽
-	//（🔴 必须先于 `addLightEntry` / `addContactShadowEntry`：槽号一经烘进 binding 即终身有效）。
-	// 判据是**合取后的档位**而不是图事实布尔：两档共用这张附件、共用这个槽（附件名恒
-	// `contact_shadow`，与两条 AO 通道共用 `ao` 附件名同一条理由）。
-	uint32_t contactShadowSlot = assets.getTexture(0).heapSlot;
-	if (contactMode != ContactShadowMode::off)
-		contactShadowSlot = orThrow(ensureContactShadowSlot(rtCache, swapchain),
-			"contact_shadow RT 创建失败");
+	// S4.5a-2：接触/点光阴影附件是资源表里的 reserved 孤儿，两张真 RT 由
+	// gBufferSlotsAndLightEntry 无条件领（基础 light 条目仍绑白纹理，带 flag 的变体绑真槽）。
+	// 档位只决定图拓扑（上面两枚合取值），不再决定「建不建条目」——条目按资源表恒建。
 	const auto gbSlots = gBufferSlotsAndLightEntry(resources, samplers, rtCache, swapchain,
 		pipelines, assets, deferredMode, ssrDecorated, rtgiAccumSlot, rtgiDiOutSlot,
-		contactMode, contactShadowSlot, postBakeSlots.contact, pointMode, postBakeSlots.point);
+		contactMode, postBakeSlots.contact, pointMode, postBakeSlots.point);
 	// ReSTIR DI Stage 2：门开 = 领独立灯 buffer 的槽 + 分配（容量 16，覆盖 bistro 12 盏）。
 	// 门关 = **根本不调** ⟹ 零分配/零槽/零 descriptor 写（构造性保证）。shader 消费者 =
 	// deferred `light` pass 的 binding 57（`rtgi.di_out`，点光源直出）；每帧写入在

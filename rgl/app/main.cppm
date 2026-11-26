@@ -19,6 +19,8 @@ import shadow_config;       // ContactShadowMode（接触阴影三档：gBufferS
 import vulkan_window;       // SDLWindow
 import render_graph;        // CompiledRenderGraph
 import render_graph_features;  // RgCapability（compileGraphOrThrow 的能力快照入参）
+import render_graph_assembly;  // RgGraphServiceSeed（启动那一次组装的基线种子）
+import render_graph_editor_service;  // RgGraphEditorService（帧边界装配返回的服务句柄）
 import offgraph_contract;  // RgOffGraphWorkDecl（CompiledGraphResult 带出的特性图外申报）
 import vk_device;           // DeviceContext
 import rlvk;               // vk::raii::PhysicalDevice（checkMeshletDeviceFit 入参）
@@ -207,6 +209,13 @@ export struct CompiledGraphResult {
 	 * 相位/覆盖/门位机制完全沿用既有实现。
 	 */
 	std::vector<RgOffGraphWorkDecl> offGraphWork;
+	/**
+	 * S5a 第三刀：**启动那一次** `assembleGraph` 的七枚事实（种子），供建图编辑服务当基线。
+	 * 它在 `compileGraphOrThrow` 里 move `desc` 之前拷出；`finalizeMeshletCullGraph` 替换
+	 * `graphResult` 时随整个产物换成终图那份。调用点必须在 `assembleBackEnd` 整体 move
+	 * `graphResult` **之前**把它取成局部量。
+	 */
+	RgGraphServiceSeed serviceSeed;
 };
 
 /**
@@ -770,11 +779,10 @@ export void addDiagnosticCloneEntries(ShaderRegistry& pipelines);
  *        ——图事实决定「有没有」，配置只决定「哪一份 SPV」。两个源分开的后果 = 建了一条没有
  *        pass 执行的条目（今天装饰器返回 false 会先拒启动，两者**暂时**等价；吃图形态 =
  *        把"暂时等价"变成"结构上不可能不等价"，逐字同 `rtaoTlasSlotOrThrow` 那条纪律）。
- * @param contactShadowSlot light 条目 binding 17 的采样槽（门关 = 1×1 白纹理 / 门开 = R8 附件，
- *        由调用点 `assembleBackEnd` 决定并先于本函数领好）
  * @param contactTlasSlot 接触阴影 pass 的 TLAS 堆槽（**只有 `rayTraced` 档读**；其余档 = nullopt，
- *        本函数不读。判点在 `main:shadow_slots::contactTlasSlotOrThrow`）
- * @param assets 资产表（门关时取其 1×1 白纹理槽作 point_shadow 的 binding 19 回落）
+ *        判点在 `main:shadow_slots::contactTlasSlotOrThrow`）。两张阴影 RT 槽由本函数无条件领
+ *        （reserved 附件常驻）；基础 light 条目绑白纹理，带 flag 的变体绑真槽。
+ * @param assets 资产表（取 1×1 白纹理槽作基础 light 的 binding 17/19 回落）
  * @param pointShadows 前向点光硬阴影档位（调用点传**图事实与档位的合取**，同 contactShadow）
  * @param pointTlasSlot 点 shadow pass 的 TLAS 堆槽（只有 `"rt"` 档读；判点在
  *        `main:shadow_slots::pointShadowTlasSlotOrThrow`）
@@ -786,8 +794,7 @@ export std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	Swapchain& swapchain, ShaderRegistry& pipelines, AssetTable& assets, bool deferredMode,
 	bool ssrDecorated, uint32_t rtgiDiffuseSlot, uint32_t rtgiDiOutSlot,
 	ContactShadowMode contactShadow = ContactShadowMode::off,
-	uint32_t contactShadowSlot = 0, std::optional<uint32_t> contactTlasSlot = {},
-	PointShadowMode pointShadows = PointShadowMode::off,
+	std::optional<uint32_t> contactTlasSlot = {}, PointShadowMode pointShadows = PointShadowMode::off,
 	std::optional<uint32_t> pointTlasSlot = {});
 
 // ── 烘焙后光追槽解析（定义住分区 main:shadow_slots；判据 = 生命周期阶段 + 输入输出类型，
@@ -1510,6 +1517,43 @@ export void wireHotReload(entt::registry& registry);
  */
 export void wireShaderHotReload(entt::registry& registry, ShaderRegistry& pipelines,
 	RenderBackEnd& backEnd);
+
+/**
+ * S5a 第三刀：图编辑服务的启动装配（定义在 main:wiring）。门 = `diagnostics.rpc` 或
+ * `diagnostics.imgui` 任一开；全关 = 返回 nullptr、不 emplace、不挂 hook、零日志（红线：
+ * 门关与今天逐位相同）。门开 = 用**启动那一次组装**的 seed 构造服务（不再 assembleGraph），
+ * 把 `shared_ptr<RgGraphEditorService>` emplace 进 `registry.ctx()`（同一类型键 = S5a-4 RPC
+ * 适配器要找的句柄），并打一条 INFO 报基线图规模。服务含 mutex 不可移动，故走 make_shared。
+ * 🔴 调用序：必须在 `wireHotReload` / `wireShaderHotReload` 之后（ConfigReloadHook 链上它排
+ * 在配置/shader 之后）、`wireDebugRpc` 之前（RPC 帧边界 poll 要能找到它）。
+ * @param registry 场景 registry（写 `ConfigReloadHook` ctx + 服务句柄 ctx）
+ * @param seed 启动那一次组装的种子；按值进、move 进服务
+ * @param sink commit 写出点（lambda 只借 Renderer；服务持有，渲染线程 drain 里调用）
+ * @param paramSink hot 镜像写出点（只借 registry ctx 的 SceneEnv / SsrTuning；commit 成功后调）
+ * @return 服务句柄（门关 = nullptr）；调用方持有以便在帧循环结束后 `cancelPending`
+ */
+export std::shared_ptr<RgGraphEditorService> wireGraphEditorService(
+	entt::registry& registry, RgGraphServiceSeed seed, RgGraphCommitSink sink,
+	RgNodeParamSink paramSink);
+
+/**
+ * S5 参数面：构造 hot 镜像写出点（只借 registry ctx 的 SceneEnv / SsrTuning）。
+ * 缝 = 生命周期阶段：sink 装配属于挂点层（main:wiring），与后端装配 main:impl 分开；
+ * 触发点 = main:impl 481/500 代码行，贴线放新逻辑就是把结构问题藏起来。
+ */
+export RgNodeParamSink wireHotParamSink(entt::registry& registry);
+
+/**
+ * S5a 第三刀：把 `service->drain()` **追加**到现有 `ConfigReloadHook` 组合链（定义在 main:wiring；
+ * 无 hook 则 emplace）。排在 `wireDebugRpc` 之后挂载 ⟹ 帧边界执行序 = 配置重载 → shader →
+ * RPC poll（本帧 `/graph` REST 写请求入队）→ 图 drain（同帧试算），兑现 `docs/渲染图S5_运行期API_计划.md`
+ * §7.5。nullptr（门关）早退零日志；闭包捕获 shared_ptr，服务与 hook 同寿命。
+ * `drain` 仅渲染线程调用（线程契约 §7.2），ConfigReloadHook 正是渲染线程帧首挂点。
+ * @param registry 场景 registry（读/写 ConfigReloadHook ctx）
+ * @param service 服务句柄（nullptr = 门关，早退）
+ */
+export void wireGraphEditorDrain(entt::registry& registry,
+	const std::shared_ptr<RgGraphEditorService>& service);
 
 /**
  * GPU id 点选装配（Phase 10 批 10.5，D3；git:docs/archive/phase10_plan.md §7）。

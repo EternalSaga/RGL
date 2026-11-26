@@ -52,7 +52,8 @@ namespace RGL {
  * @param graph 编译渲染图（Renderer 构造入参）
  * @note 任一违例抛 runtime_error（"Renderer: …" 前缀，带 pass 名/实际值定位）
  */
-void validateRenderGraphForExecutor(const RGL::CompiledRenderGraph& graph) {
+void validateRenderGraphForExecutor(const RGL::CompiledRenderGraph& graph,
+	const RGL::ShaderRegistry& registry) {
 	auto fail = [](std::string msg) { throw std::runtime_error("Renderer: " + msg); };
 	if (graph.passes.empty())
 		fail("render graph has no passes");
@@ -108,10 +109,15 @@ void validateRenderGraphForExecutor(const RGL::CompiledRenderGraph& graph) {
 		// Phase 7 D1 / Phase 8 ①泛化：drawLight = 固定全屏 draw（无 drawSource/段），
 		// state 必在 fullscreenPass 档（同时是 registry 固定条目名）
 		if (pass.kind == RgPassKind::drawLight) {
-			if (!isFullscreenPassState(pass.state))
+			// S4.5：`state` 是基础 RenderState；`entryState`（可空）是条目变体名。
+			const std::string_view entry = pass.entryState.empty()
+				? std::string_view{pass.state} : std::string_view{pass.entryState};
+			if (!isFullscreenPassState(pass.state)
+				|| !registry.pipelineIndex(entry).has_value())
 				fail(fmt::format(
-					"render graph fullscreen pass '{}' has state '{}' (expected one of: {})",
-					pass.name, pass.state, listNames(kFullscreenPassStates)));
+					"render graph fullscreen pass '{}' has state '{}' / entry '{}' (expected state "
+					"one of: {}, and a registered fullscreen entry)", pass.name, pass.state,
+					entry, listNames(kFullscreenPassStates)));
 			return;
 		}
 		// compute pass 档第一刀：state 词表 = kComputePassStates（**独立于 StateKit 那张表**，
@@ -137,6 +143,20 @@ void validateRenderGraphForExecutor(const RGL::CompiledRenderGraph& graph) {
 	};
 	for (const auto& pass : graph.passes)
 		validatePass(pass);
+}
+
+/**
+ * S4.5：把基础 fullscreen state + 注册表里已建出的变体 state 填进条目下标表。
+ * 变体名单来自 ShaderRegistry 自己（建条目时记下），Renderer 不 import scene 的资源表。
+ */
+void fillFullscreenPipelineIndex(std::map<std::string, uint32_t>& out,
+	const RGL::ShaderRegistry& registry) {
+	for (const auto name : kFullscreenPassStates)
+		if (auto idx = registry.pipelineIndex(name))
+			out.emplace(std::string{name}, *idx);
+	for (const auto& name : registry.fullscreenStateNames())
+		if (auto idx = registry.pipelineIndex(name))
+			out.emplace(name, *idx);
 }
 
 /**
@@ -181,19 +201,29 @@ std::string Renderer::entryGapMessage(const GraphEntryGap& gap, bool recompile) 
  * 并核档位能力（bodyOwned 的 body 必须 ownsDispatch()==true，与执行器共用 bodyOwnsDispatchFor）。
  * 返回**首条**缺口即停（报错现场点名一条就够归因）。
  */
+std::optional<Renderer::GraphEntryGap> Renderer::missingEntryForPass(
+	const RgPassPlan& p) const {
+	if (p.kind == RgPassKind::drawLight) {
+		const std::string& entry = p.entryState.empty() ? p.state : p.entryState;
+		if (!fullscreenPipelineIdx.contains(entry))
+			return GraphEntryGap{.kind = GraphEntryGapKind::drawLightEntry, .state = entry};
+		return std::nullopt;
+	}
+	if (p.kind == RgPassKind::compute) {
+		auto* body = computeRegistry.find(p.state);
+		if (body == nullptr)
+			return GraphEntryGap{.kind = GraphEntryGapKind::computeEntry, .state = p.state};
+		if (!bodyOwnsDispatchFor(p, *body))
+			return GraphEntryGap{.kind = GraphEntryGapKind::bodyOwnedDispatch, .state = p.state};
+	}
+	return std::nullopt;
+}
+
 std::optional<Renderer::GraphEntryGap> Renderer::findMissingGraphEntry(
 	const std::vector<RgPassPlan>& passes) const {
-	for (const auto& p : passes) {
-		if (p.kind == RgPassKind::drawLight && !fullscreenPipelineIdx.contains(p.state))
-			return GraphEntryGap{.kind = GraphEntryGapKind::drawLightEntry, .state = p.state};
-		if (p.kind == RgPassKind::compute) {
-			auto* body = computeRegistry.find(p.state);
-			if (body == nullptr)
-				return GraphEntryGap{.kind = GraphEntryGapKind::computeEntry, .state = p.state};
-			if (!bodyOwnsDispatchFor(p, *body))
-				return GraphEntryGap{.kind = GraphEntryGapKind::bodyOwnedDispatch, .state = p.state};
-		}
-	}
+	for (const auto& p : passes)
+		if (auto gap = missingEntryForPass(p))
+			return gap;
 	return std::nullopt;
 }
 
@@ -265,7 +295,7 @@ Renderer::Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RG
 		// 槽号是启动期烘进管线条目的，「槽已烘进条目却还没人写描述符」的窗口必须为零。
 		if (fsrEnabled)
 			initFsr();
-		validateRenderGraphForExecutor(this->renderGraph);
+		validateRenderGraphForExecutor(this->renderGraph, shaderRegistry);
 		registerHighlightRecipe(highlightPlan);
 		// 批次 B1：图外工作申报面对着**编译图**解析成相位表。失败即 throw（同下面
 		// drawLight 缺管线条目的口径：图与模块的错配没有「运行期才知道」的理由——图构造完
@@ -293,9 +323,7 @@ Renderer::Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RG
 		// 四段状态值构造已迁 StateKit（Phase 10 批次 0 手术 1，语义注释随迁 state_kit.cppm）
 		// Phase 8 ①泛化：逐词表名（"light"/"tonemap"）从 registry 取固定全屏管线下标；
 		// 图含对应 state 的 drawLight pass 而条目缺失 = 配置错误（main 须先建条目）
-		for (const auto name : kFullscreenPassStates)
-			if (auto idx = shaderRegistry.pipelineIndex(name))
-				fullscreenPipelineIdx.emplace(std::string{name}, *idx);
+		fillFullscreenPipelineIndex(fullscreenPipelineIdx, shaderRegistry);
 		// 图里有 pass 而条目缺席 / 能力不匹配 = 装配错（drawLight 缺管线条目 / compute 缺
 		// ComputeEntry / bodyOwned 的 body 不 own dispatch）——判据函数同款口径：「图与模块
 		// 的错配没有『运行期才知道』的理由」。出厂图无 compute pass ⟹ compute 半边恒空转
@@ -317,76 +345,128 @@ void reportRecompileFailure(const Error& err) {
 		lg->error("DynamicGraph: 安全点重编译失败（本帧继续用旧图，脏位保留下帧重试）：{}",
 			err.describe());
 }
+
+/** 编译图的附件名序列（结转与 slot 核对的键；不存第二份真相源，每次现取）。 */
+std::vector<std::string> graphAttachmentNames(const RGL::CompiledRenderGraph& g) {
+	std::vector<std::string> names;
+	names.reserve(g.attachments.size());
+	for (const auto& a : g.attachments)
+		names.push_back(a.name);
+	return names;
+}
+
+/**
+ * commit 路径的**第④道检查**：调用方给的 desc 与编译图必须同源（同一份图的两侧表示）。
+ * 附件按 slot、pass 按执行序逐个同名；任一侧多/少/错位都是装配错，零成员改动地退回。
+ * recompile 路径不需要它——那张图就是 desc 编出来的，不存在「两份图」。
+ */
+std::optional<Error> checkDescGraphNames(const RgGraphDesc& desc,
+	const RGL::CompiledRenderGraph& graph) {
+	if (desc.attachments.size() != graph.attachments.size())
+		return Error{ErrorCode::RenderGraphInvalid,
+			fmt::format("renderer commit: desc 附件数 {} != 编译图 {}（不是同一份图）",
+				desc.attachments.size(), graph.attachments.size())};
+	for (size_t i = 0; i < desc.attachments.size(); ++i)
+		if (desc.attachments[i].name != graph.attachments[i].name)
+			return Error{ErrorCode::RenderGraphInvalid,
+				fmt::format("renderer commit: desc 附件[{}]='{}' != 编译图 '{}'（slot 漂移）",
+					i, desc.attachments[i].name, graph.attachments[i].name)};
+	if (desc.passes.size() != graph.passes.size())
+		return Error{ErrorCode::RenderGraphInvalid,
+			fmt::format("renderer commit: desc pass 数 {} != 编译图 {}（不是同一份图）",
+				desc.passes.size(), graph.passes.size())};
+	for (size_t i = 0; i < desc.passes.size(); ++i)
+		if (desc.passes[i].name != graph.passes[i].name)
+			return Error{ErrorCode::RenderGraphInvalid,
+				fmt::format("renderer commit: desc pass[{}]='{}' != 编译图 '{}'（执行序漂移）",
+					i, desc.passes[i].name, graph.passes[i].name)};
+	return std::nullopt;
+}
 }  // namespace
+
+// 换图的可失败半笔（契约见接口）。三道检查与旧的 recompileGraphIfNeeded 逐条同口径，
+// 只是不再就地改成员：任何一步失败都把旧图/旧表/旧相位原样留给调用方。
+std::expected<Renderer::GraphSwapPlan, Error> Renderer::planGraphSwap(
+	RGL::CompiledRenderGraph fresh) const {
+	GraphSwapPlan plan;
+	plan.oldNames = graphAttachmentNames(renderGraph);
+	auto oldLayouts = attachmentLayouts;  // 结转源取**副本**：失败路径旧表原样
+	auto oldGens = rtGenerations;
+	// ① slot 稳定核对（「附件只准追加在末尾」的机器守卫）：每个旧名在新图里必须还在
+	// 同一 slot。中段插入 = FrameCapturer 的 swapchain slot / PickingService 的
+	// object_id slot（构造期缓存）读错附件，且**不会有任何报错**——所以在这里炸。
+	for (size_t s = 0; s < plan.oldNames.size(); ++s) {
+		const auto it = std::ranges::find(fresh.attachments, plan.oldNames[s],
+			[](const RgCompiledAttachment& a) { return a.name; });
+		const size_t newSlot = static_cast<size_t>(it - fresh.attachments.begin());
+		if (it == fresh.attachments.end() || newSlot != s)
+			return std::unexpected(Error{ErrorCode::RenderGraphInvalid,
+				fmt::format("dynamic graph: 附件 '{}' 的 slot 从 {} 变成 {}（附件只准追加在末尾——"
+				            "FrameCapturer/PickingService 构造期缓存 slot，中段插入不可接受）",
+					plan.oldNames[s], s, it == fresh.attachments.end() ? ~size_t{0} : newSlot)});
+	}
+	// ② 相位表对**新图**重建（申报与图不一致 = Error，旧图原样）。
+	// 🔴 吃在册表的**在场投影**而不是静态申报表（B2-5）：pass 被撤掉之后，挂在它上面的申报
+	// 已经跟着撤回，拿全量表建表会报「命中 0 个 pass」——那是把「事务没做全」伪装成「装配错」。
+	const auto activeWorks = offGraphWorks.activeDecls();
+	auto schedule = OffGraphSchedule::build(activeWorks, fresh.passes);
+	if (!schedule)
+		return std::unexpected(std::move(schedule).error());
+	// ③ 条目在场 / 能力核对（与 ctor 同判据函数；新图引入任一缺口都是装配错）。
+	if (auto gap = findMissingGraphEntry(fresh.passes); gap)
+		return std::unexpected(Error{ErrorCode::RenderGraphInvalid,
+			entryGapMessage(*gap, true)});
+	// —— 从这里起不再有任何可失败步骤 ——
+	plan.newNames = graphAttachmentNames(fresh);
+	plan.oldLayouts = std::move(oldLayouts);
+	plan.oldGens = std::move(oldGens);
+	plan.schedule = std::move(*schedule);
+	plan.graph = std::move(fresh);
+	return plan;
+}
+
+// 换图的不可失败半笔（契约见接口）。🔴 结转不是重置：同名保旧值（重置 = 下帧首条 barrier
+// 拿 Undefined 当 oldLayout 转一个有内容的图）；新名拿默认值（新 RT 首帧布局本就 Undefined）。
+void Renderer::applyGraphSwap(GraphSwapPlan&& plan) {
+	renderGraph = std::move(plan.graph);
+	attachmentLayouts = carryOverPerSlot(plan.oldNames, plan.oldLayouts, plan.newNames,
+		vk::ImageLayout::eUndefined);
+	rtGenerations = carryOverPerSlot(plan.oldNames, plan.oldGens, plan.newNames, uint64_t{0});
+	offGraph = std::move(plan.schedule);
+}
+
+// S5b-2 commit 的唯一写者入口（契约见接口）：④ 同源核对 → ①②③ plan → 不可失败 apply。
+std::expected<void, Error> Renderer::commitGraph(RGL::RgGraphDesc desc,
+	RGL::CompiledRenderGraph graph) {
+	if (auto mismatch = checkDescGraphNames(desc, graph); mismatch)
+		return std::unexpected(std::move(*mismatch));
+	auto plan = planGraphSwap(std::move(graph));
+	if (!plan)
+		return std::unexpected(std::move(plan.error()));
+	// 到这里已经没有可失败步骤：声明面追上执行面（不置脏、不重编译）。
+	this->graph.replaceDesc(std::move(desc));
+	applyGraphSwap(std::move(*plan));
+	return {};
+}
 
 // B2-4③′（D5 第一刀）：安全点重编译。时序契约 = 调用点在 beginFrame（围栏）之后、
 // gpuProfilerFrameBegin（第一条录制）之前；OffGraphSchedule 相位表随新图重建后
-// drawFrame 才继续（offGraph.beginFrame 在重编译之后调，相位从新表起算）。
-// 🔴 「全部可失败步骤先跑完才换图」是原子的来源：换图之后任何一步再失败都会留下
-// 「新图 + 旧相位表」的半态——那是录制期才炸的形态，比不重编译坏得多。
+// drawFrame 才继续。与 commitGraph 共用 plan/apply：一条检查路径，不是两份。
 void Renderer::recompileGraphIfNeeded() {
 	if (!graph.isDirty())
 		return;
-	// 编译图的附件名序列（结转与 slot 核对的键；不存第二份真相源，每次现取）
-	const auto namesOf = [](const RGL::CompiledRenderGraph& g) {
-		std::vector<std::string> names;
-		names.reserve(g.attachments.size());
-		for (const auto& a : g.attachments)
-			names.push_back(a.name);
-		return names;
-	};
-	const std::vector<std::string> oldNames = namesOf(renderGraph);
-	auto oldLayouts = attachmentLayouts;  // 结转源取**副本**：失败路径旧表原样
-	auto oldGens = rtGenerations;
 	// ① 重编译（失败 = 脏位保留、旧图旧表原样，下帧安全点重试）
 	auto fresh = graph.recompile();
 	if (!fresh) {
 		reportRecompileFailure(fresh.error());
 		return;
 	}
-	// ② slot 稳定核对（「附件只准追加在末尾」的机器守卫）：每个旧名在新图里必须还在
-	// 同一 slot。中段插入 = FrameCapturer 的 swapchain slot / PickingService 的
-	// object_id slot（构造期缓存）读错附件，且**不会有任何报错**——所以在这里炸。
-	for (size_t s = 0; s < oldNames.size(); ++s) {
-		const auto it = std::ranges::find(fresh->attachments, oldNames[s],
-			[](const RgCompiledAttachment& a) { return a.name; });
-		const size_t newSlot = static_cast<size_t>(it - fresh->attachments.begin());
-		if (it == fresh->attachments.end() || newSlot != s) {
-			reportRecompileFailure(Error{ErrorCode::RenderGraphInvalid,
-				fmt::format("dynamic graph: 附件 '{}' 的 slot 从 {} 变成 {}（附件只准追加在末尾——"
-				            "FrameCapturer/PickingService 构造期缓存 slot，中段插入不可接受）",
-					oldNames[s], s, it == fresh->attachments.end() ? ~size_t{0} : newSlot)});
-			return;
-		}
-	}
-	// ③ 相位表对**新图**重建（申报与图不一致 = Error，旧图原样）。
-	// 🔴 吃在册表的**在场投影**而不是静态申报表（B2-5）：pass 被撤掉之后，挂在它上面的申报
-	// 已经跟着撤回，拿全量表建表会报「命中 0 个 pass」——那是把「事务没做全」伪装成「装配错」。
-	// 而重建本身（2+2i 按新序重算）就是「相位表随插拔重推」的落点：highlight 插在 light 之前
-	// ⇒ light 下标 +1 ⇒ IZB / EVSSM 的申报相位跟着 +2。
-	const auto activeWorks = offGraphWorks.activeDecls();
-	auto schedule = OffGraphSchedule::build(activeWorks, fresh->passes);
-	if (!schedule) {
-		reportRecompileFailure(schedule.error());
+	auto plan = planGraphSwap(std::move(*fresh));
+	if (!plan) {
+		reportRecompileFailure(plan.error());
 		return;
 	}
-	// ④ 条目在场 / 能力核对（与 ctor 同判据函数：drawLight 缺管线条目 / compute 缺 ComputeEntry /
-	// bodyOwned 的 body 不 own dispatch；新图引入任一缺口都是装配错——**不许**换出一张
-	// 「有节点没节点体 / 节点体接不住 dispatch」的新图，旧图原样、脏位保留下帧重试）。
-	if (auto gap = findMissingGraphEntry(fresh->passes); gap) {
-		reportRecompileFailure(Error{ErrorCode::RenderGraphInvalid,
-			entryGapMessage(*gap, true)});
-		return;
-	}
-	// —— 从这里起不再有任何可失败步骤：换图 + 按名结转 + 换相位表 ——
-	renderGraph = std::move(*fresh);
-	// 🔴 结转不是重置：同名保旧值（重置 = 下帧首条 barrier 拿 Undefined 当 oldLayout
-	// 转一个有内容的图）；新名拿默认值（新 RT 首帧布局本来就是 Undefined）。
-	const std::vector<std::string> newNames = namesOf(renderGraph);
-	attachmentLayouts = carryOverPerSlot(oldNames, oldLayouts, newNames,
-		vk::ImageLayout::eUndefined);
-	rtGenerations = carryOverPerSlot(oldNames, oldGens, newNames, uint64_t{0});
-	offGraph = std::move(*schedule);
+	applyGraphSwap(std::move(*plan));
 }
 
 namespace {

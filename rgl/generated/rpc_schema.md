@@ -16,8 +16,9 @@
 - **状态码通例**（本通道只报**网络与协议**层的错；渲染能力一律走观测 = `/state` 的 `capabilities`
   段，「引擎现在有没有 X」不是错误）：400 = 请求形状/解析失败（含**未声明的请求键**、参数越界）；
   404 = 未知路由、方法不符，或**请求点名的东西不存在**（如 `/shot` 要一个不在编译图里的附件——
-  请求写得完全合法，只是它引用的东西没有，与未知路由同族）；405 = GET/POST 之外的方法；
-  409 = 状态冲突（捕获在途 / 整批在跑 / 锚点已过）；
+  请求写得完全合法，只是它引用的东西没有，与未知路由同族）；405 = GET/POST/PUT/DELETE 之外的方法；
+  409 = 状态冲突（捕获在途 / 整批在跑 / 锚点已过 / 写操作的 baseRevision 过期，后者回包带
+  `currentRevision`）；422 = 图编辑的语义拒绝（`refusal` 在正文）；429 = 图编辑队列满；
   **500 = 引擎执行这个请求时自己失败了**（写盘失败 / 未捕获异常）——不是你的请求有问题，也不是
   渲染能力；本通道**不诊断**，根因看引擎日志的 `error` 行；503 = 服务停机；
   504 = 帧边界等待超过该端点 `timeout_ms`。
@@ -164,29 +165,9 @@ headless 改交换链尺寸（冒烟用；窗口模式出声拒）
   - `height`（uint32）回显请求
   - `frame`（uint32）收单时刻的帧计数
 
-### `POST /pass`
-
-pass 级动态开关（复合事务的安全点入口；toggle_frames = 逐帧翻转）
-
-- 超时：2000 ms
-- 请求字段（未声明的键 → 400）：
-  - ⚠ 本端点标了 `manualShape`：形状检查在处理函数（on 是条件性必填（只在未给 toggle_frames 时才要），条件性必填不在约束语言里），下表只登记字段名；未知键拒绝照跑
-  - `name`
-  - `toggle_frames`
-  - `on`
-- 成功回包字段：
-  - `ok`（boolean）恒 true
-  - `name`（string）回显 pass 名
-  - `frame`（uint32）收单时刻的帧计数（生效在之后的安全点，要读生效后的值再发一次 /state）
-  - `on`（boolean，**条件性**）——什么时候没有：toggle_frames 形态（那条分支不回 on）。回显请求的目标状态（on 形态）
-  - `toggleFrames`（uint32，**条件性**）——什么时候没有：on 形态（只有 toggle_frames 形态回）。回显请求的翻转帧数
-  - `startFrame`（uint32，**条件性**）——什么时候没有：on 形态（只有 toggle_frames 形态回）。第一个翻转帧 = 收单帧 + 1
-  - `passes`（uint32，**条件性**）——什么时候没有：toggle_frames 形态（只有 on 形态回）。收单时刻的 pass 数（不是生效后的读数）
-  - `recompiles`（uint32，**条件性**）——什么时候没有：toggle_frames 形态（只有 on 形态回）。收单时刻的累计重编译次数
-
 ### `POST /decorate`
 
-动态能力探针（能力观测批 4）：尝试 add/del 一个装饰，回包恒 200 = 一次尝试的结果事实
+DEBUG-ONLY 能力探针（不是编辑路径；特性开关验收走 PUT /graph/state）——尝试 add/del 一个装饰，回包恒 200 = 一次尝试的结果事实
 
 - 超时：2000 ms
 - 请求字段（未声明的键 → 400）：
@@ -201,6 +182,138 @@ pass 级动态开关（复合事务的安全点入口；toggle_frames = 逐帧�
   - `reason`（string）一句人话；trial-compile 档带引擎事务原文（归因靠原文，不靠解析）
   - `diff`（object，见共享结构 `decorateDiff`）尝试前后的能力快照差异（来源 = 编译产物，与 capabilities 段同口径；被拒/幂等格四数组全空）
   - `frame`（uint32）收单时刻的帧计数（生效在之后的安全点，diff 于下帧帧边界结算后读取）
+
+### `GET /graph/catalog`
+
+图编辑目录：语义槽 / 实现组 / 能力快照 / 常驻快照 / base 名字（只有实现名表，不含解析结果）
+
+- 超时：2000 ms
+- 请求：无 body（GET）
+- 成功回包字段：
+  - `ok`（boolean）恒 true
+  - `basePreset`（string）base 预设名
+  - `basePasses`（string[]）base 自有 pass 名（按执行序）
+  - `baseAttachments`（string[]）base 自有附件名（按 slot 序）
+  - `intentSlots`（object[]，见共享结构 `rgCatalogIntent`）艺术语义槽逐条（choices 里的 implementations 是候选实现 id，catalog 本来就是实现名表）
+  - `implementationSlots`（object[]，见共享结构 `rgCatalogImplSlot`）技术实现组逐条（组内替代项互斥）
+  - `capabilities`（object[]，见共享结构 `rgCapability`）能力快照逐条（设备/装配能做什么，与这次启动建了什么无关）
+  - `residency`（object[]，见共享结构 `rgResidency`）本次装配真正建好的常驻资源逐条（按 RgResidencyKey 枚举全序；trial 的 requiresResidency 门查的正是这份快照）
+
+### `GET /graph/state`
+
+艺术意图 + 会话 override + 快照（state 段不含实现 id）
+
+- 超时：2000 ms
+- 请求：无 body（GET）
+- 成功回包字段：
+  - `ok`（boolean）恒 true
+  - `state`（object，见共享结构 `rgState`）艺术意图（不含实现 id；committed 状态，trial 不改它）
+  - `overrides`（object[]，见共享结构 `rgOverride`）会话级实现组覆盖（不落盘；实现 id 只在这一段与 resolution 出现）
+  - `snapshot`（object，见共享结构 `rgSnapshot`）committed 快照（hash / revision / pending / dirty / 图规模）
+
+### `GET /graph/resolution`
+
+解析报告 + 特性报告 + 归属 + 快照（实现名只在这一段出现）
+
+- 超时：2000 ms
+- 请求：无 body（GET）
+- 成功回包字段：
+  - `ok`（boolean）恒 true
+  - `resolutions`（object[]，见共享结构 `rgResolutionEntry`）每个语义槽一条解析结果（含实现 id / 状态 / 代价 / 两条拒绝）
+  - `activeFeatures`（string[]）满足前置闭包后的生效 id（组实现 + 正交）
+  - `selectionRefusal`（object，见共享结构 `rgRefusal`）enabled 但能力/前置不满足的第一条（none = 合法，字段恒在）
+  - `features`（object[]，见共享结构 `rgFeatureEntry`）特性报告：目录每条 + 未知项（active/inactive/unavailable/unknown）
+  - `provenance`（object，见共享结构 `rgProvenance`）每个 pass / 附件归 base 还是某枚特性（unknownCount 必须 0）
+  - `snapshot`（object，见共享结构 `rgSnapshot`）与 /graph/state 同一份 committed 快照
+
+### `PUT /graph/state`
+
+整份期望状态替换（原子 apply；baseRevision 不符 = 409，语义拒绝 = 422，无写者 = 503）
+
+- 超时：5000 ms
+- 请求字段（未声明的键 → 400）：
+  - ⚠ 本端点标了 `manualShape`：形状检查在处理函数（state/intent/orthogonal/param/override 是嵌套结构，约束语言只表达扁平字段；逐层未知键/类型/必填的检查留在 handler（manualShape 只登记顶层字段名）），下表只登记字段名；未知键拒绝照跑
+  - `state`
+  - `overrides`
+  - `baseRevision`
+- 成功回包字段：
+  - `ok`（boolean）= applied && executable（写操作成功为 true）
+  - `ticket`（number）服务分配的凭证（>0；每 ticket 恰好兑现一次）
+  - `applied`（boolean）状态编辑本身是否被服务接受
+  - `executable`（boolean）试算（含 commit 写者检查）是否成功
+  - `committed`（boolean）只有 commit 成功（含无变化提交）为真；preview 恒 false
+  - `cancelled`（boolean）停机取消（refusal 仍只表达图的原因）
+  - `refusal`（object，见共享结构 `rgRefusal`）结构化拒绝（none = 没拒绝；字段恒在）；写操作的 409/422/503 同时带统一错误体
+  - `diff`（object，见共享结构 `rgDiff`）相对 committed 的名字序差（被拒时四数组空、两 hash 相等，键恒在）
+  - `resolutions`（object[]，见共享结构 `rgResolutionEntry`）试算的解析（被拒时空数组，键恒在）
+  - `activeFeatures`（string[]）试算的生效 id（被拒时空数组）
+  - `snapshot`（object，见共享结构 `rgSnapshot`）committed 快照（preview 不改它；含 currentRevision 供下次 baseRevision）
+
+### `POST /graph/state/preview`
+
+同一份 body 只试算，不换图；well-formed 请求恒 200（拒绝走 ok:false）
+
+- 超时：5000 ms
+- 请求字段（未声明的键 → 400）：
+  - ⚠ 本端点标了 `manualShape`：形状检查在处理函数（state/intent/orthogonal/param/override 是嵌套结构，约束语言只表达扁平字段；逐层未知键/类型/必填的检查留在 handler（manualShape 只登记顶层字段名）），下表只登记字段名；未知键拒绝照跑
+  - `state`
+  - `overrides`
+  - `baseRevision`
+- 成功回包字段：
+  - `ok`（boolean）= executable；well-formed 请求恒 200，被拒也是 200 + ok:false
+  - `ticket`（number）服务分配的凭证（>0；每 ticket 恰好兑现一次）
+  - `applied`（boolean）状态编辑本身是否被服务接受
+  - `executable`（boolean）试算（含 commit 写者检查）是否成功
+  - `committed`（boolean）恒 false：preview 是查询，不写 committed
+  - `cancelled`（boolean）停机取消（refusal 仍只表达图的原因）
+  - `refusal`（object，见共享结构 `rgRefusal`）结构化拒绝（none = 没拒绝；字段恒在）；写操作的 409/422/503 同时带统一错误体
+  - `diff`（object，见共享结构 `rgDiff`）相对 committed 的名字序差（被拒时四数组空、两 hash 相等，键恒在）
+  - `resolutions`（object[]，见共享结构 `rgResolutionEntry`）试算的解析（被拒时空数组，键恒在）
+  - `activeFeatures`（string[]）试算的生效 id（被拒时空数组）
+  - `snapshot`（object，见共享结构 `rgSnapshot`）committed 快照（preview 不改它；含 currentRevision 供下次 baseRevision）
+
+### `PUT /graph/overrides`
+
+整份 override 列表替换（等价于用当前 state + 新 overrides 提交一次）
+
+- 超时：5000 ms
+- 请求字段（未声明的键 → 400）：
+  - ⚠ 本端点标了 `manualShape`：形状检查在处理函数（overrides 数组元素与 baseRevision 的嵌套/条件必填表达不出来（PUT 必填、preview 可省）；逐项校验留在 handler），下表只登记字段名；未知键拒绝照跑
+  - `overrides`
+  - `baseRevision`
+- 成功回包字段：
+  - `ok`（boolean）= applied && executable（写操作成功为 true）
+  - `ticket`（number）服务分配的凭证（>0；每 ticket 恰好兑现一次）
+  - `applied`（boolean）状态编辑本身是否被服务接受
+  - `executable`（boolean）试算（含 commit 写者检查）是否成功
+  - `committed`（boolean）只有 commit 成功为真；trial 恒 false
+  - `cancelled`（boolean）停机取消（refusal 仍只表达图的原因）
+  - `refusal`（object，见共享结构 `rgRefusal`）结构化拒绝（none = 没拒绝；字段恒在）；写操作的 409/422/503 同时带统一错误体
+  - `diff`（object，见共享结构 `rgDiff`）相对 committed 的名字序差（被拒时四数组空、两 hash 相等，键恒在）
+  - `resolutions`（object[]，见共享结构 `rgResolutionEntry`）试算的解析（被拒时空数组，键恒在）
+  - `activeFeatures`（string[]）试算的生效 id（被拒时空数组）
+  - `snapshot`（object，见共享结构 `rgSnapshot`）committed 快照（preview 不改它；含 currentRevision 供下次 baseRevision）
+
+### `DELETE /graph/overrides`
+
+清空会话 override（等价于 overrides = [] 再提交一次；baseRevision 必填）
+
+- 超时：5000 ms
+- 请求字段（未声明的键 → 400）：
+  - ⚠ 本端点标了 `manualShape`：形状检查在处理函数（DELETE 允许空 body，但 baseRevision 仍必填；这条条件性必填表达不出来，检查留在 handler），下表只登记字段名；未知键拒绝照跑
+  - `baseRevision`
+- 成功回包字段：
+  - `ok`（boolean）= applied && executable（写操作成功为 true）
+  - `ticket`（number）服务分配的凭证（>0；每 ticket 恰好兑现一次）
+  - `applied`（boolean）状态编辑本身是否被服务接受
+  - `executable`（boolean）试算（含 commit 写者检查）是否成功
+  - `committed`（boolean）只有 commit 成功为真
+  - `cancelled`（boolean）停机取消（refusal 仍只表达图的原因）
+  - `refusal`（object，见共享结构 `rgRefusal`）结构化拒绝（none = 没拒绝；字段恒在）；写操作的 409/422/503 同时带统一错误体
+  - `diff`（object，见共享结构 `rgDiff`）相对 committed 的名字序差（被拒时四数组空、两 hash 相等，键恒在）
+  - `resolutions`（object[]，见共享结构 `rgResolutionEntry`）试算的解析（被拒时空数组，键恒在）
+  - `activeFeatures`（string[]）试算的生效 id（被拒时空数组）
+  - `snapshot`（object，见共享结构 `rgSnapshot`）committed 快照（preview 不改它；含 currentRevision 供下次 baseRevision）
 
 ### `POST /quit`
 
@@ -246,7 +359,7 @@ pass 级动态开关（复合事务的安全点入口；toggle_frames = 逐帧�
 
 - `passes`（uint32）——当前 desc 里的 pass 数（插拔的直接读数）
 - `presentPasses`（string[]）——当前在场的 pass 名（顺序 = 执行序）
-- `dynamicPasses`（string[]）——在册可开关的 pass 名（含已撤回的；/pass 的 name 从这里取）
+- `dynamicPasses`（string[]）——在册可开关的 pass 名（调试视图；/pass 已退役，写面走 PUT /graph/state）
 - `recompiles`（uint32）——累计重编译次数（出厂档判据 = 0）
 - `lastRecompileUs`（number）——最近一次重编译耗时（微秒；0 = 还没重编译过）
 
@@ -255,7 +368,7 @@ pass 级动态开关（复合事务的安全点入口；toggle_frames = 逐帧�
 
 渲染能力快照（rpcCapabilitiesJson 拼装，能力观测_plan 批 1）。内容一律从编译产物现算 = 「这一帧实际在画什么」；与 stateGraph 是两个口径（那边读声明 desc()，本段读编译产物，两者只在脏窗口分歧）
 
-- `frame`（uint32）——本快照属于哪一帧（运行期图可被 /pass 热插拔，没有帧号无法复现；= 回包顶层 frame，同一次快照）
+- `frame`（uint32）——本快照属于哪一帧（运行期图可被 PUT /graph/state 热插拔，没有帧号无法复现；= 回包顶层 frame，同一次快照）
 - `dirty`（boolean）——true = 声明侧有变更尚未落图（申报后、重编译前，或重编译失败正逐帧重试）——此时 attachments/passes 是执行器当前编译图的读数，声明侧已是另一份
 - `attachments`（object[]，见共享结构 `capabilityAttachment`）——编译图附件逐条（顺序 = slot 下标）
 - `passes`（object[]，见共享结构 `capabilityPass`）——编译图 pass 逐条（顺序 = 执行序）
@@ -287,6 +400,7 @@ FSR 生效快照（rpcFsrJson 拼装，能力观测_plan 批 2）。FSR = 图外
 - `width`（uint32）——宽（像素）：图属 RT = resolvedRtExtent（独立 extent 优先，跟随档 = 渲染网格 × extentScale，与执行器同一函数）；swapchain/depth = 渲染网格；buffer 档无图像尺寸恒 0
 - `height`（uint32）——高（像素），口径同 width
 - `rtBuilt`（boolean）——这张 RT 今天实际建了没有 = RenderTargetCache 活动表在不在（稳态图内图属 RT 每帧 ensure，应 true；false = 首帧前或退役窗口）
+- `reserved`（boolean）——S4.5：运行期资源表预建的附件占位。工具的门关判据必须忽略它——资源常驻不等于特性开启；一旦被某个 pass 引用，编译会把本字段去掉
 
 
 ### `capabilityPass`
@@ -296,6 +410,7 @@ FSR 生效快照（rpcFsrJson 拼装，能力观测_plan 批 2）。FSR = 图外
 - `name`（string）——pass 名
 - `kind`（string）——drawMesh | blit | drawLight（拼写 = kindName(RgPassKind) 枚举名；Lua 配置表里 drawMesh 档拼 draw，那是配置别名，不是本表）
 - `state`（string）——动态状态名（同时是 ShaderRegistry 固定条目名）；blit 档恒空串（blit 无动态状态）
+- `entryState`（string）——S4.5：条目变体名（如 tonemap_taa / taa_ssr）。执行器用 state 取动态状态、用 entryState 取全屏条目；两者分开是为了不让 StateKit/图外锚点认识每个变体名
 - `order`（uint32）——执行序 = 编译产物下标（骨架版编译器不重排、不消除死 pass）
 
 
@@ -315,5 +430,208 @@ FSR 生效快照（rpcFsrJson 拼装，能力观测_plan 批 2）。FSR = 图外
 
 - `name`（string）——页名（/param 的 page 字段的寻址值）
 - `entries`（json）——条目数组，元素形状随 kind ∈ slider | int | color | drag3 | text 而异（text 无 label；min/max/speed 随 kind 出现与否）；value 经条目 get 回调现读源头 = 当前真实值（判据本体 = rpcEntriesJson）
+
+
+### `rgRefusal`
+
+结构化拒绝（RgRefusal）。code 用 refusalCodeName，none = "none"；四个字段恒在
+
+- `code`（string）——拒绝码可读名（unknown-slot / capability-missing / compile-failed …）
+- `feature`（string）——哪个特性/槽
+- `anchor`（string）——哪个能力/依赖没命中
+- `message`（string）——一句人话 + 怎么修
+
+
+### `rgSnapshot`
+
+committed 图快照（RgGraphSnapshot）；trial 不改它，但 lastTrialNs 会更新
+
+- `stateHash`（string）——rgStateHash(意图 + 能力 + 解析) 的 16 位十六进制
+- `revision`（uint32）——提交修订号（trial 不动，S5a 恒 1）
+- `pendingEdits`（uint32）——队列中未 drain 的条数
+- `lastTrialNs`（number）——最近一次 trial 的 CPU 耗时（纳秒；0 = 还没有）
+- `passCount`（uint32）——基线图 pass 数
+- `attachmentCount`（uint32）——基线图附件数
+- `dirty`（boolean）——pendingEdits > 0
+- `activeGraphHash`（string）——rgActiveGraphHash(committedDesc)，16 位十六进制
+- `attachmentTableHash`（string）——rgAttachmentTableHash(committedDesc)，16 位十六进制
+
+
+### `rgParam`
+
+一个节点参数值（RgParamValue）。number/boolean/text 按 schema 类型恰好一项有意义，其余回显默认值
+
+- `name`（string）——参数名
+- `number`（number）——integer/floating 值（其余档恒 0）
+- `boolean`（boolean）——boolean 值（其余档恒 false）
+- `text`（string）——enumeration 值（其余档恒空串）
+
+
+### `rgDiff`
+
+trial 相对基线的按序差（RgGraphDiff）：pass 按执行序、附件按 slot 序；三段变化只比两侧都有的对象
+
+- `appearedPasses`（string[]）——trial 后新增的 pass 名
+- `disappearedPasses`（string[]）——trial 后消失的 pass 名
+- `appearedAttachments`（string[]）——trial 后新增的附件名
+- `disappearedAttachments`（string[]）——trial 后消失的附件名
+- `redirectChanges`（object[]，见共享结构 `rgRedirectChange`）——同名 pass 输入按位改道（长度差不算）
+- `storeOpChanges`（object[]，见共享结构 `rgStoreOpChange`）——同名输出附件 storeOp 变化；输入侧不比
+- `reservedChanges`（object[]，见共享结构 `rgReservedChange`）——同名附件 reserved 占位变化
+- `stateHashBefore`（string）——committed 状态哈希
+- `stateHashAfter`（string）——trial 状态哈希（被拒 = 与 before 相等）
+- `activeGraphHashBefore`（string）——committed 活动图哈希（16 位十六进制）
+- `activeGraphHashAfter`（string）——trial 活动图哈希（被拒 = 与 before 相等）
+- `attachmentTableHashBefore`（string）——committed 附件表哈希（16 位十六进制）
+- `attachmentTableHashAfter`（string）——trial 附件表哈希（被拒 = 与 before 相等）
+
+
+### `rgRedirectChange`
+
+一条输入附件被改道（RgRedirectChange）：index = 输入列表下标
+
+- `pass`（string）——pass 名（两侧都存在）
+- `index`（uint32）——输入列表下标
+- `before`（string）——改道前的输入附件名
+- `after`（string）——改道后的输入附件名
+
+
+### `rgStoreOpChange`
+
+一条同名输出附件的 storeOp 变化（RgStoreOpChange）：before/after 为可读名
+
+- `pass`（string）——pass 名（两侧都存在）
+- `attachment`（string）——输出附件名（两侧同名）
+- `before`（string）——store | dontCare
+- `after`（string）——store | dontCare
+
+
+### `rgReservedChange`
+
+一个同名附件的 reserved 占位变化（RgReservedChange）
+
+- `attachment`（string）——附件名（两侧同名）
+- `before`（boolean）——改道前的 reserved
+- `after`（boolean）——改道后的 reserved
+
+
+### `rgResolutionEntry`
+
+一条语义槽的解析结果（RgResolution）。status 写 resolved / unavailable 的可读名，不写数字
+
+- `intentSlot`（string）——来源语义槽 id
+- `implementationSlot`（string）——技术实现组 id
+- `implementation`（string）——解析出的实现 id（unavailable 时空串）
+- `status`（string）——resolved | unavailable（穷尽 switch 的可读名）
+- `switchCost`（string）——switchCostName：hot | graph | device | reload
+- `refusal`（object，见共享结构 `rgRefusal`）——为什么不可用（可用时 none）
+- `overrideRefusal`（object，见共享结构 `rgRefusal`）——会话 override 被拒的原因（无 override = none）
+
+
+### `rgFeatureEntry`
+
+特性报告一条（RgFeatureReportEntry）：面板据此显示 active / 灰掉 / 不可用 / 未知
+
+- `id`（string）——特性/实现 id
+- `status`（string）——featureStatusName：active | inactive | unavailable | unknown
+- `legacy`（boolean）——是否尚未迁移到逐名 provides
+- `refusal`（object，见共享结构 `rgRefusal`）——不可用原因（其余档 none）
+
+
+### `rgProvenanceEntry`
+
+一个 pass / 附件的归属（RgProvenanceEntry）
+
+- `name`（string）——pass / 附件名
+- `owner`（string）——base | feature | unknown（穷尽 switch 的可读名）
+- `feature`（string）——owner = feature 时的特性 id（其余空串）
+- `reserved`（boolean）——S4.5 资源表预建占位（可能在场但没有被 pass 引用）
+
+
+### `rgProvenance`
+
+归属表（RgProvenance）：每个 pass / 附件都要有主；unknownCount 必须为 0
+
+- `unknownCount`（uint32）——unknown 的 pass + 附件数
+- `passes`（object[]，见共享结构 `rgProvenanceEntry`）——按 pass 执行序
+- `attachments`（object[]，见共享结构 `rgProvenanceEntry`）——按附件 slot 序
+
+
+### `rgCatalogChoice`
+
+一个语义档与它的候选实现（RgIntentChoice）
+
+- `choice`（string）——语义档名（艺术编辑器可见）
+- `implementations`（string[]）——候选实现 id（按优先序）
+
+
+### `rgCatalogIntent`
+
+艺术语义槽的目录条目（RgIntentSlot）
+
+- `id`（string）——语义槽 id
+- `implementationSlot`（string）——对应的技术实现组 id
+- `defaultChoice`（string）——启动缺省语义档
+- `choices`（object[]，见共享结构 `rgCatalogChoice`）——语义档 → 候选实现
+
+
+### `rgCatalogImplSlot`
+
+技术实现组的目录条目（RgImplementationSlot）
+
+- `id`（string）——实现组 id
+- `defaultAlternative`（string）——启动缺省替代项
+- `alternatives`（string[]）——替代项 feature id（按显示序）
+
+
+### `rgCapability`
+
+一项设备/装配能力（key = capabilityKeyName，available = 是否可用）
+
+- `key`（string）——能力键可读名（rayTracing / accelerationStructure / …）
+- `available`（boolean）——是否可用
+
+
+### `rgResidency`
+
+一项本次装配的常驻资源（key = residencyKeyName，available = 这次装配有没有真建好）
+
+- `key`（string）——常驻键可读名（taaChain / tlas / fsrModule / …）
+- `available`（boolean）——本次装配是否已建好
+
+
+### `rgState`
+
+艺术意图（RgGraphState）：只有语义档 + 参数 + 正交开关，**不含实现 id**
+
+- `preset`（string）——base 预设名
+- `intent`（object[]，见共享结构 `rgIntentSlotState`）——语义槽状态（持久）
+- `orthogonal`（object[]，见共享结构 `rgFeatureState`）——正交特性状态（diagnostics.* 为例外，不落盘）
+
+
+### `rgIntentSlotState`
+
+一条语义槽的持久状态（RgIntentSlotState）
+
+- `slot`（string）——语义槽 id
+- `choice`（string）——语义档名（不是实现 id）
+- `params`（object[]，见共享结构 `rgParam`）——节点/槽参数值
+
+
+### `rgFeatureState`
+
+一条正交特性的持久状态（RgFeatureState）
+
+- `id`（string）——正交特性 id
+- `enabled`（boolean）——开关
+- `params`（object[]，见共享结构 `rgParam`）——参数值
+
+
+### `rgOverride`
+
+会话级实现组覆盖（RgResolutionOverride）：不改状态、不落盘
+
+- `implementationSlot`（string）——实现组 id
+- `implementation`（string）——想切的实现 id
 
 

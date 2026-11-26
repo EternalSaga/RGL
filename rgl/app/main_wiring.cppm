@@ -28,7 +28,8 @@ import scene_config;  // loadSceneConfig（scene.lua 热套用）
 import scene_sidecar_defaults;  // applySceneDefaults + SceneSidecarDefaults ctx（热载后重放 sidecar 默认）
 import scene_context;  // SceneSpin / SceneEnv（热套字段所在 ctx）
 import camera_config;  // loadCameraConfig（hot_reload camera.lua 套用，Phase 10 批 10.3）
-import runtime_config;  // loadRuntimeConfig + RtgiDenoiseLive / RtgiDenoiseTuning
+import runtime_config;  // loadRuntimeConfig + RtgiDenoiseLive / RtgiDenoiseTuning / SsrTuning
+import scene_param_mirror;  // applyHotParam（scene.lua 热重载与 service 共用同一 hot 写入口）
                         //（hot_reload runtime.lua 只套 `rtgi.denoise` 那九枚，2026-11-17 起四枚 → P1.5 五枚 →
 //  六枚热载值都住 `rtgi.denoise`；结构键（图形态）不在这条链上）
 import camera;  // Camera ctx 类型（hot_reload 调参字段套用，10.3）
@@ -38,6 +39,8 @@ import picking;  // PickingService（wirePicking 桥接，10.5）
 import physics;  // PhysicsWorld（物理脚本热重载要拿世界）
 import physics_script;  // PhysicsScript::reload / path（场景加载了脚本才登记监视链）
 import ecs;  // ConfigReloadHook / PickingHook ctx（帧边界挂点类型，10.3）
+import render_graph_assembly;       // RgGraphServiceSeed（启动那一次组装的基线种子）
+import render_graph_editor_service; // RgGraphEditorService（构造 / drain 的宿主）
 import diagnostics;
 import shutdown_ledger;  // ShutdownLedger（registerDiagnosticReporters 形参，债-140 第四击 ③）
 import device_fault;     // reportDeviceFaultPollSummary（诊断账第一笔）
@@ -210,7 +213,10 @@ void wireHotReload(entt::registry& registry) {
 		registry.ctx().get<SceneSpin>().axis = cfg->spinAxis;
 		auto& env = registry.ctx().get<SceneEnv>();
 		env.exposure = cfg->exposure;
-		env.aoStrength = cfg->aoStrength;  // Phase 11 批 11.4：SSAO 强度（热重载同路）
+		// S5 参数面：ao.strength 的运行期唯一写入口 = applyHotParam（与 service 的 param sink
+		// 同一张映射表）；不再直接写 env.aoStrength，否则两条路会漂。
+		applyHotParam("ao", RgParamValue{.name = "strength", .number = cfg->aoStrength}, env,
+			registry.ctx().get<SsrTuning>());
 		env.intensity = cfg->environment.intensity;  // env 未上传时 mipRange=0 = shader 端无贡献，安全
 		// 债-175 量具：三带增益同路热载（默认恒等 = 逐位不变）。🔴 这一行是"扫一档只要
 		// 0.29s 而不是 12.8s"的全部来源——增益住在 SceneEnv ctx、作用在 renderListSystem 的
@@ -297,6 +303,63 @@ void wireShaderHotReload(entt::registry& registry, ShaderRegistry& pipelines,
 	} else {
 		registry.ctx().emplace<ConfigReloadHook>(ConfigReloadHook{
 			.poll = [r = std::move(reloader)] { r->poll(); }});
+	}
+}
+
+/**
+ * wireGraphEditorService 定义（契约见 main.cppm 同名声明）。门全关 = 返回 nullptr、
+ * 不 emplace、不挂 hook、零日志；门开 = `make_shared`（服务含 mutex 不可移动）+ 把句柄
+ * emplace 进 `registry.ctx()`（同一类型键供 S5a-4 RPC 适配器查找）+ 一条 INFO。
+ * 基线完全由 seed 搬过来，本函数**不调 assembleGraph**。
+ * commit 的 sink 由调用方（`wireFrameBoundaryServices`）传进来，只借 Renderer：服务被
+ * registry ctx 与 hook 闭包持有，sink 只在渲染线程帧边界的 `drain` 里被调用。
+ */
+std::shared_ptr<RgGraphEditorService> wireGraphEditorService(
+	entt::registry& registry, RgGraphServiceSeed seed, RgGraphCommitSink sink,
+	RgNodeParamSink paramSink) {
+	if (!diagnostics().rpc && !diagnostics().imgui)
+		return nullptr;
+	auto service = std::make_shared<RgGraphEditorService>(std::move(seed), std::move(sink),
+		std::move(paramSink));
+	registry.ctx().emplace<std::shared_ptr<RgGraphEditorService>>(service);
+	const auto counts = service->state().snapshot;
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("S5a: 图编辑服务已装配（基线 {} passes / {} attachments）",
+			counts.passCount, counts.attachmentCount);
+	return service;
+}
+
+/**
+ * wireHotParamSink 定义（契约见 main.cppm 同名声明）：捕获 registry，commit 成功后
+ * service 调它，逐条走 applyHotParam（与 scene.lua 热重载 /param 共用同一映射）。
+ */
+RgNodeParamSink wireHotParamSink(entt::registry& registry) {
+	return [&registry](std::span<const RgNodeParamAssignment> assignments) {
+		auto& env = registry.ctx().get<SceneEnv>();
+		auto& tuning = registry.ctx().get<SsrTuning>();
+		for (const auto& assignment : assignments)
+			applyHotParam(assignment.node, assignment.value, env, tuning);
+	};
+}
+
+/**
+ * wireGraphEditorDrain 定义（契约见 main.cppm 同名声明）：组合追加到 ConfigReloadHook，
+ * 排在 RPC poll 之后 ⟹ 同帧 `/graph` REST 写请求入队、同帧 drain 试算。闭包捕获 shared_ptr
+ * 保证服务与 hook 同寿命；nullptr 早退零日志。
+ */
+void wireGraphEditorDrain(entt::registry& registry,
+	const std::shared_ptr<RgGraphEditorService>& service) {
+	if (!service)
+		return;
+	if (auto* hook = registry.ctx().find<ConfigReloadHook>(); hook && hook->poll) {
+		auto prev = std::move(hook->poll);
+		hook->poll = [prev = std::move(prev), svc = service] {
+			prev();
+			svc->drain();
+		};
+	} else {
+		registry.ctx().emplace<ConfigReloadHook>(ConfigReloadHook{
+			.poll = [svc = service] { svc->drain(); }});
 	}
 }
 

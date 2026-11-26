@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """动态能力探针矩阵量具（git:docs/archive/能力观测_plan.md §3.7，批 4 的探针消费者）。
 
+🔴 debug-only 探针，**不是编辑路径**（S5c）：本量具只记录"尝试做成没有"的结果事实，
+特性开关的写面统一走 `PUT /graph/state`；`/decorate` 的 schema summary 固定 `DEBUG-ONLY`
+前缀，别把回包恒 200 读成"一次状态提交成功"。
+
 干什么：起一次引擎（headless + `diagnostics.rpc` + **启动期 `diagnostics.picking=true`**，
 配置经临时目录注入，不碰仓库 configs 与 build 副本），把 **add/del × 全部 feature** 的矩阵
 跑两遍，逐格记录 `{feature, op, done, refusedAt, diff}`，打印读数表并追加进 QA 台账

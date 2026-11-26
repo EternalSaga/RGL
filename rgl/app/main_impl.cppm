@@ -48,6 +48,9 @@ import frame_draw_list;
 import render_graph;
 import render_graph_features;  // RgCapability（图编译的能力快照；S1 起 resolver 吃它）
 import render_graph_config;
+import render_graph_assembly;       // RgGraphServiceSeed（从 CompiledGraphResult 取基线种子）
+import render_graph_runtime_plan;   // completeResidencyFromAppFacts（装配层看不见的四枚应用事实）
+import render_graph_editor_service; // RgGraphEditorService（帧边界装配 + 停机 cancelPending）
 import gate_lint;  // 门组合自检（启动期一次，git:docs/archive/gate_lint_plan.md §3-C）
 import scene_config;
 import gltf_loader;
@@ -642,6 +645,75 @@ static void wireVelocityHistory(ShaderRegistry& shaderRegistry, Resources& vkRes
 }
 
 /**
+ * 帧边界服务装配产物。三个所有权持有者集中在一个栈对象里，析构序 = 声明逆序
+ * （debugRpc 先于 picking，与拆出前两个独立局部量的顺序一致；graphEditor 最后析构，
+ * 而 ConfigReloadHook 闭包本身也持 shared_ptr，服务实际活到 registry 析构）。
+ */
+struct FrameBoundaryServices {
+	std::shared_ptr<RgGraphEditorService> graphEditor;
+	std::unique_ptr<PickingService> picking;
+	std::unique_ptr<DebugRpcServer> debugRpc;
+};
+
+/**
+ * S5b 第一刀：把装配层不知道的应用事实补进 seed 的常驻快照，返回补齐后的 seed。
+ *
+ * 缝 = 生命周期阶段：`tlas`（烘焙槽）、FSR 模块、rtao / 实时 GI 节点体都在 `assembleBackEnd`
+ * 里才建好，因此调用点必须在 assembleBackEnd 之后（`fsrUsable()` 才可信）、服务拿到 seed 之前。
+ * 唯一补点仍是被调的纯函数 `completeResidencyFromAppFacts`；这里只做实参收集与搬运。
+ * 抽成 helper 的理由与 `wirePostBakeTlasSlots` 同一条：`main()` 已顶 120 代码行上限。
+ */
+RgGraphServiceSeed completeGraphSeedResidency(RgGraphServiceSeed seed, const RtgiBake& rtgiBake,
+	const Renderer& renderer) {
+	completeResidencyFromAppFacts(seed.residency, seed.resolution.activeFeatures,
+		rtgiBake.traceSlots().has_value(), renderer.fsrUsable());
+	return seed;
+}
+
+/**
+ * 帧边界装配段（自 main() 抽出，判据 = 生命周期阶段 + main() 120 代码行硬红线）：
+ * 接线次序即执行次序 = 配置重载 → shader → 图编辑服务（入 ctx）→ RPC poll（入队）→ 图 drain
+ * （同帧试算），与 `docs/渲染图S5_运行期API_计划.md` §7.5 一致。本函数只做接线，
+ * 不碰 GPU 资源、不改 registry 结构。
+ */
+FrameBoundaryServices wireFrameBoundaryServices(entt::registry& registry,
+	ShaderRegistry& shaderRegistry, RenderBackEnd& backEnd, AssetTable& assetTable,
+	const RuntimeConfig& runtime, Resources& resources, RenderTargetCache& rts,
+	RgGraphServiceSeed seed) {
+	FrameBoundaryServices out;
+	wireHotReload(registry);
+	wireShaderHotReload(registry, shaderRegistry, backEnd);
+	// commit 的唯一写出点：借 Renderer（不持有、不延长其寿命）。服务只在帧边界 drain 里调
+	// sink；停机走 cancelPending，不调 sink，因此没有生命周期窗口。
+	out.graphEditor = wireGraphEditorService(registry, std::move(seed),
+		[&renderer = backEnd.renderer](RgGraphCommitRequest&& req) {
+			auto r = renderer.commitGraph(std::move(req.desc), std::move(req.graph));
+			return r ? RgRefusal{}
+			         : RgRefusal{.code = RgRefusalCode::compileFailed,
+			             .feature = "renderer commit", .anchor = "commit",
+			             .message = r.error().describe()};
+		}, wireHotParamSink(registry));
+	// hot 镜像 sink 的装配在 main:wiring（本文件贴 500 行红线，按职责拆出去）。
+	out.picking = wirePicking(registry, resources, rts, backEnd.renderer);
+	out.debugRpc = wireDebugRpc(registry, assetTable, backEnd.renderer, runtime);
+	wireGraphEditorDrain(registry, out.graphEditor);
+	return out;
+}
+
+/**
+ * `cancelPending` 的唯一真实消费者：帧循环正常退出后收口未执行 ticket（停机取消）。
+ * 自 main() 抽出同上（120 行红线）；门关（无服务）早退零日志。
+ */
+void settleGraphEditsOnShutdown(const std::shared_ptr<RgGraphEditorService>& service) {
+	if (!service)
+		return;
+	const size_t cancelled = service->cancelPending();
+	if (cancelled > 0)
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("S5a: 停机取消 {} 条未执行的图编辑", cancelled);
+}
+
+/**
  * 启动流主函数（逐段契约见体内块注释；全景对照 AGENTS.md "main 启动流" 节 /
  * docs/架构.md §main 启动流）：
  * 加载四配置（camera/scene/runtime/diagnostics；setDiagnostics 必须先于一切 GPU
@@ -887,6 +959,10 @@ int main() {
 		// 那条同一条理由）。门关 = 三枚槽 nullopt + 两档 off，四枚截图锚逐位不变。
 		const PostBakeTlasSlots postBakeSlots = wirePostBakeTlasSlots(graphResult, rtgiBake);
 
+		// S5a 第三刀：服务基线种子必须在 `assembleBackEnd` 整体 move graphResult **之前**取成
+		// 局部量（与上面 postBakeSlots 同一条求值序纪律）。构造服务本身排在帧边界装配段里。
+		auto graphSeed = std::move(graphResult.serviceSeed);
+
 		// C3 GPU culling 候选表 + GpuCull + deferred G-buffer/HDR + DGC + Renderer
 		//（装配时序契约见 assembleBackEnd 接口注释；graph 在此 move 进 Renderer）
 		// 🔴 末位实参 = 实时链 trace 的资源来源：门关传 nullptr（computeRegistry 恒空 = 出厂图
@@ -982,24 +1058,13 @@ int main() {
 		wireImGuiLayer(imguiLayer, registry, backEnd, vkInstance, vkDevice, vkSwapchain,
 			pre, configs, assetTable);
 
-		// 配置热重载（Phase 10 批 10.3）：门 = diagnostics.config_reload（默认关）；
-		// 挂 ConfigReloadHook 由 renderSystem 帧边界轮询源 configs/。独立于 imgui 门。
-		wireHotReload(registry);
-		// shader 热重载（Phase 10 批 10.4）：门 = diagnostics.shader_reload（默认关）；
-		// 复用同一 ConfigReloadHook 帧边界挂点（组合追加）。需 backEnd 已装配（waitForIdle/DGC）。
-		wireShaderHotReload(registry, shaderRegistry, backEnd);
-
-		// GPU id 点选（Phase 10 批 10.5）：门 = diagnostics.picking（wirePicking 内部
-		// 判，关 = nullptr 零装配）。声明序在 backEnd 后 = Renderer 持裸指针存活契约；
-		// 声明序在 registry 块内其后 = 逆序析构先释放服务再毁 registry ctx 闭包。
-		auto pickingService = wirePicking(registry, vkResources, rtCache, backEnd.renderer);
-
-		// HTTP POST RPC 调试通道（Phase 10b 批 11b.2，git:docs/archive/phase10b_plan.md）：门 =
-		// diagnostics.rpc（默认关；与 imgui 门独立，headless 也可用）。门关 / bind 失败
-		// 都降级 nullptr。声明序在 registry/assets/backEnd 之后 = 析构序其先 →
-		// try 块退出（帧循环已结束，configReloadTick 不会再跑）时 ~DebugRpcServer =
-		// stop() 收口：关监听线程、在途请求全 503，闭包里的裸服务指针绝不越权。
-		auto debugRpc = wireDebugRpc(registry, assetTable, backEnd.renderer, configs.runtime);
+		// 帧边界服务装配（配置/shader 热重载 → 图编辑服务 → picking → RPC poll（入队）→ 图 drain
+		// 同帧试算）。三个所有权持有者的声明/析构序契约见 `FrameBoundaryServices`；门全关 = 链上
+		// 没有新项（两个 wire 均早退），与今天逐位相同。
+		// S5b 第一刀：seed 的常驻快照在此补上应用事实（assembleBackEnd 已完成 ⟹ FSR 可信）。
+		// 用 helper 的返回值直接当实参，main() 代码行不增（仍 ≤120）。
+		auto frameServices = wireFrameBoundaryServices(registry, shaderRegistry, backEnd, assetTable,
+			configs.runtime, vkResources, rtCache, completeGraphSeedResidency(std::move(graphSeed), rtgiBake, backEnd.renderer));
 
 		/**
 		 * DIAG（可见窗 fault 排查）每帧回调：隐藏窗启动、frame == showAfter 时
@@ -1019,6 +1084,9 @@ int main() {
 			if (logger) logger->error("错误: {}", renderResult.error().describe());
 			return -1;
 		}
+		// 帧循环正常退出后、debugRpc 析构前的唯一一次停机收口：未执行的 edit 全标 cancelled，
+		// 让每个 ticket 恰好兑现一次（成功/拒绝/取消三选一，见计划 §7.2）。
+		settleGraphEditsOnShutdown(frameServices.graphEditor);
 	} catch (const std::exception& e) {
 		RGL::profilerDump();  // 异常路径也收口（RAII 已展开，帧内记录完整）
 		auto* logger = RLLogger::getInstance();

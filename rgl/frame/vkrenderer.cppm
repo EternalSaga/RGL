@@ -377,6 +377,19 @@ export class Renderer {
 	[[nodiscard]] const RGL::DynamicRenderGraph& dynamicGraphRef() const { return graph; }
 
 	/**
+	 * 提交一份**已经编译、已经过 service 侧检查**的图（S5b-2 commit 的唯一入口）。
+	 * 渲染线程/安全点调用；不写描述符、不 waitIdle、不碰 in-flight（resident 前提）。
+	 *
+	 * 与 `recompileGraphIfNeeded` 共用同一份 plan/apply：全部可失败检查（附件 slot 稳定 /
+	 * 相位表重建 / 条目在场与能力 / desc↔编译图同源）先跑完，任一失败返回 Error 且
+	 * **零成员改动**；全过才不可失败地换图、按名结转布局与 generation、换相位表。
+	 * @param desc  新图声明（与 graph 同源；move 进 DynamicRenderGraph，不置脏）
+	 * @param graph 新编译图（move 进执行器）
+	 */
+	[[nodiscard]] std::expected<void, Error> commitGraph(RGL::RgGraphDesc desc,
+		RGL::CompiledRenderGraph graph);
+
+	/**
 	 * RT 缓存只读访问（能力观测批 1：能力段按图逐个问 `isBuilt`；同惯例）。
 	 * 方向约束：调用方**遍历编译图的附件来问缓存**，缓存不反向提供名单（§3.3）。
 	 * @return RenderTargetCache const 引用
@@ -424,7 +437,7 @@ export class Renderer {
 	 * 纯观测面：`applyPassToggles` 每次**真正执行**事务（幂等空转不算）就覆盖写这一格，
 	 * 不改变事务的任何行为；读侧 = `takePassToggleOutcome`（消费式，RPC 帧边界取走）。
 	 * 单格 = 与 `pendingPassToggle` 同口径（一帧一个意图），探针在收单前先取走陈旧格，
-	 * 结算时读到的只可能是本帧这一笔（passName 再核对一次，防并发 `/pass` 的张冠李戴）。
+	 * 结算时读到的只可能是本帧这一笔（passName 再核对一次，防并发 `/decorate` 的张冠李戴）。
 	 */
 	struct PassToggleOutcome {
 		std::string passName;  ///< 事务目标 pass 名（归因用）
@@ -566,6 +579,28 @@ export class Renderer {
 	 * drawFrame 调用点零分支（认知复杂度红线：安全点若逼调用点写 if，红线记账就转嫁给 drawFrame）。
 	 */
 	void recompileGraphIfNeeded();
+
+	/**
+	 * 换图的**可失败半笔**（`commitGraph` 与 `recompileGraphIfNeeded` 共用一条检查路径）：
+	 * ① 旧附件名逐个同 slot；② 相位表对新图重建；③ 条目在场/能力核对。
+	 * 全在副本上推演，失败只返回 Error、不动任何成员（旧图/旧表/旧相位原样）。
+	 * ④ desc↔编译图同源核对是 commit 路径独有的前置（recompile 的图本就出自 desc）。
+	 */
+	struct GraphSwapPlan {
+		RGL::CompiledRenderGraph graph;        ///< 通过全部检查的新编译图
+		OffGraphSchedule schedule;             ///< 对新图重建的相位表
+		std::vector<std::string> oldNames;     ///< 旧图附件名（slot 序）
+		std::vector<vk::ImageLayout> oldLayouts;  ///< 旧布局表的副本（失败不动成员）
+		std::vector<uint64_t> oldGens;         ///< 旧 RT generation 表的副本
+		std::vector<std::string> newNames;     ///< 新图附件名（slot 序）
+	};
+	/** @param fresh 已编译的新图（commit 传入或 `graph.recompile()` 产出）；@return plan 或首条 Error */
+	[[nodiscard]] std::expected<GraphSwapPlan, Error> planGraphSwap(
+		RGL::CompiledRenderGraph fresh) const;
+
+	/** 换图的**不可失败半笔**：换图 + 按名结转 + 换相位表（plan 全过后调用）。 */
+	void applyGraphSwap(GraphSwapPlan&& plan);
+
 	/**
 	 * 「图与条目错配」的核对档位（drawLight → ShaderRegistry 固定全屏表、compute →
 	 * ComputeRegistry；compute pass 档第一刀与 drawLight 收成**同一条**判据函数，两处调用点
@@ -591,6 +626,15 @@ export class Renderer {
 	 */
 	[[nodiscard]] std::optional<GraphEntryGap> findMissingGraphEntry(
 		const std::vector<RgPassPlan>& passes) const;
+
+	/**
+	 * 单 pass 的缺口（findMissingGraphEntry 的循环体；拆出来只为认知复杂度红线，
+	 * 判据一条没挪）：drawLight 查 `entryState`（空则 state），compute 查注册表 + bodyOwned。
+	 * @param pass 编译图 pass
+	 * @return nullopt = 本 pass 条目在场且能力匹配
+	 */
+	[[nodiscard]] std::optional<GraphEntryGap> missingEntryForPass(
+		const RgPassPlan& pass) const;
 	/**
 	 * 构造期 / 安全点重编译共用的缺口消息（按 kind 穷尽分派、无 default；旧两档正文逐字不动）。
 	 * 收成成员是为了能读私有的 GraphEntryGap / GraphEntryGapKind，两处调用点不再各抄一段三元式。

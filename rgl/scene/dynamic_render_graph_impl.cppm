@@ -149,6 +149,11 @@ DynamicRenderGraph::DynamicRenderGraph(RgGraphDesc desc) : graphDesc(std::move(d
 			"DynamicRenderGraph: 初始图描述未通过附件↔边对账：{}", r.error().describe()));
 }
 
+/** 整份替换声明（契约见接口）：只换 desc，动态 pass 在册表与脏位/计数全部原样。 */
+void DynamicRenderGraph::replaceDesc(RgGraphDesc desc) {
+	graphDesc = std::move(desc);
+}
+
 std::expected<void, Error> DynamicRenderGraph::declareBufferProductions(std::string_view passName,
 	std::vector<std::string> attachmentNames) {
 	if (attachmentNames.empty())

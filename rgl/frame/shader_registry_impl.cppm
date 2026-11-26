@@ -374,19 +374,44 @@ namespace RGL {
 		assets.bindMeshletPipeline(assetId, entryIdx);
 	}
 
+	void ShaderRegistry::appendLightEnvBindings(RGL::PipelineBindings& b) const {
+		// 批次 2 refine：env cubemap（9）+ sky sampler（10）——本 pass 低段 binding 被
+		// G-buffer 连号占用，env 排尾（light.frag envMapL/envSamplerL）。env 已上传 = 正常绑定；
+		// 未上传 = 占位槽 0（shader 端 mipRange=0 不采样，黑天/常 ambient 回落，见 light.frag）。
+		if (const auto* envAsset = env.get()) {
+			b.extra.push_back({.binding = 9, .sampler = false, .heapSlot = envAsset->heapSlot});
+			b.extra.push_back({.binding = 10, .sampler = true,
+				.samplerHeapOffset = env.ensureSkySampler(envAsset->mipLevels) *
+					res.getSamplerHeap().getDescriptorSize()});
+		} else {
+			b.extra.push_back({.binding = 9, .sampler = false, .heapSlot = 0});
+			b.extra.push_back({.binding = 10, .sampler = true, .samplerHeapOffset = 0});
+		}
+	}
+
 	uint32_t ShaderRegistry::addLightEntry(uint32_t albedoSlot, uint32_t normalSlot,
 			uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t emissiveSlot,
 			uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
 			uint32_t evssmMapSlot, uint32_t aoSlot, uint32_t directGtSlot,
 			uint32_t rtgiDiffuseSlot, uint32_t rtgiDiOutSlot,
-			uint32_t contactShadowSlot, uint32_t pointShadowSlot) {
-		if (auto idx = pipelineIndex("light"))
+			uint32_t contactShadowSlot, uint32_t pointShadowSlot,
+			std::string_view stateName, std::string_view specName,
+		std::optional<ShadowMode> shadowMode) {
+		if (auto idx = pipelineIndex(stateName))
 			return *idx;
 		// 批 11.3-1e 红线终态：门 = 选 spec 变体（IZB 消费版 frag SPV），不是运行时 flag 分支
 		// ——slang 对源码差异的 fp 重排会让「门关 flag=0」也逐位漂移（2026-10-02 实测教训）。
 		// 批 N6b：判据来自形态决策表的 `consumeIzbMask`（= configs/shadow.lua 的 `izb`）。
+		// S4.5：装配层按资源表逐条建变体时显式给 specName；空串 = 旧逻辑逐字不变。
 		const bool izbGate = activeShadowFormPlan().consumeIzbMask;
-		const RGL::PipelineSpec* spec = findSpec(izbGate ? "light_izb" : "light");
+		const std::string specStr = specName.empty()
+			? std::string{izbGate ? "light_izb" : "light"} : std::string{specName};
+		const bool izbSpec = specStr == "light_izb";
+		// 显式软影档走 findSpecBase + shadowVariantSpecFor（不读全局当前档），让 24 条
+		// light 变体能同一装配并存；空档保持旧 findSpec 路径逐位不变。
+		const RGL::PipelineSpec* spec = shadowMode
+			? shadowVariantSpecFor(findSpecBase(specStr.c_str()), *shadowMode)
+			: findSpec(specStr.c_str());
 		if (!spec)
 			throw std::runtime_error("pipeline spec not found: light");
 		const uint32_t descriptorSize = res.getDescriptorHeap().getDescriptorSize();
@@ -410,18 +435,7 @@ namespace RGL {
 			{.binding = 7, .sampler = false, .heapSlot = metalRoughSlot},
 			{.binding = 8, .sampler = true, .samplerHeapOffset = samplerHeapOffset},
 		};
-		// 批次 2 refine：env cubemap（9）+ sky sampler（10）——本 pass 低段 binding 被
-		// G-buffer 连号占用，env 排尾（light.frag envMapL/envSamplerL）。env 已上传 = 正常绑定；
-		// 未上传 = 占位槽 0（shader 端 mipRange=0 不采样，黑天/常 ambient 回落，见 light.frag）。
-		if (const auto* envAsset = env.get()) {
-			b.extra.push_back({.binding = 9, .sampler = false, .heapSlot = envAsset->heapSlot});
-			b.extra.push_back({.binding = 10, .sampler = true,
-				.samplerHeapOffset = env.ensureSkySampler(envAsset->mipLevels) *
-					res.getSamplerHeap().getDescriptorSize()});
-		} else {
-			b.extra.push_back({.binding = 9, .sampler = false, .heapSlot = 0});
-			b.extra.push_back({.binding = 10, .sampler = true, .samplerHeapOffset = 0});
-		}
+		appendLightEnvBindings(b);  // binding 9/10（含未上传回落）
 		b.extra.push_back({.binding = 11, .sampler = false, .heapSlot = emissiveSlot});
 		// Phase 11 批 11.2：阴影图 12 + 专用 sampler 13（binding 号与 shadow.slang 的声明
 		// 成对；原「与 forward 模型条目同号 = 两条光照路共用一份采样代码」的理由已随刀②.2 失效）。
@@ -484,22 +498,23 @@ namespace RGL {
 		// 批 11.3-1e：IZB mask 位图 14（仅门开变体声明该 binding = VVL 静态活性须绑；
 		// 门关原版 frag 无 binding 14 = 不占槽不绑定）。门关也预写 16B 零 fallback 于
 		// 发号处（Resources::ensureIzbSlots），防门开首帧 IzbShadow 构造前的时序坑。
-		if (izbGate) {
+		if (izbSpec) {
 			auto izb = res.ensureIzbSlots();
 			if (!izb)
 				throw std::runtime_error("light entry: izb slots: " + izb.error().describe());
 			b.extra.push_back({.binding = 14, .sampler = false, .heapSlot = izb->mask});
 		}
-		auto entry = PipelineEntry{.name = "light",
+		auto entry = PipelineEntry{.name = std::string{stateName},
 			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
-				"light"),
+				stateName),
 			.spec = *spec, .bindings = b};
 		const uint32_t index = static_cast<uint32_t>(entries.size());
 		indexByName[entry.name] = index;
 		entries.push_back(std::move(entry));
+		fullscreenStates.push_back(std::string{stateName});
 		if (auto* logger = RLLogger::getInstance())
-			logger->debug("pipeline entry: light (gbuffer slots {}/{}/{}/{}/{}, env {}) → 下标 {}",
-				albedoSlot, normalSlot, positionSlot, metalRoughSlot, emissiveSlot,
+			logger->debug("pipeline entry: {} (gbuffer slots {}/{}/{}/{}/{}, env {}) → 下标 {}",
+				stateName, albedoSlot, normalSlot, positionSlot, metalRoughSlot, emissiveSlot,
 				env.get() ? "on" : "off", index);
 		return index;
 	}
@@ -537,19 +552,18 @@ void ShaderRegistry::bindPipelineToAsset(const char* name, uint32_t assetId) {
 	}
 
 /**
- * 批 11.5/11.6：软阴影变体 spec 查表/建表（批 N6b：后缀直接来自形态决策表的 `spvSuffix`，
- * 改造前那条「shadowEvssm 优先、其次 shadowPcss」的让位链**从此结构性消失**——枚举下
- * "两门同开"这个组合根本表达不出来，也就没有谁给谁让位）。两档都不开时原样返回
- * = 原版 SPV 红线构造性保证，同 addLightEntry 的 1e 模式——运行时 flag 分支会被 slang
- * fp 重排坑穿，2026-10-02 实测教训）。
- * 阴影消费 frag = light.frag 一族（rgl_shader_defined 声明面同源；forward 三个消费 frag
- * 已随刀②.2 删除）；"light.frag" 前缀同时覆盖 light.frag 与 light.frag_IZB_CONSUME.spv，
- * 后者插后缀 = ..._IZB_CONSUME_EVSSM_SOFT.spv = rgl_shader_defined2 命名。
+ * 批 11.5/11.6 + S4.5a-2：软阴影变体 spec 查表/建表。后缀来自形态决策表的 `spvSuffix`
+ * （"两门同开"这枚非法组合在枚举里表达不出来，让位链随 N6b 结构性消失）。只对 light
+ * 采样 frag 一族加后缀：包含 `light.frag_IZB_CONSUME.spv`（拼出 ..._EVSSM_SOFT 与
+ * rgl_shader_defined2 同源）；depth-only 的 shadow.frag 不加（四档本就同一份 SPV）。
+ * 两档都不开时原样返回 base = 原版 SPV 红线构造性保证（运行时 flag 分支会被 slang fp
+ * 重排坑穿，2026-10-02 实测教训）。
  */
-const RGL::PipelineSpec* ShaderRegistry::softShadowVariantSpec(const RGL::PipelineSpec* base) const {
+const RGL::PipelineSpec* ShaderRegistry::shadowVariantSpecFor(const RGL::PipelineSpec* base,
+	ShadowMode mode) const {
 	if (!base)
 		return base;
-	const auto plan = activeShadowFormPlan();
+	const auto plan = shadowFormPlan(shadowConfig(), mode);
 	if (plan.spvSuffix.empty())
 		return base;
 	const std::string_view path{base->fragSpv};
@@ -561,8 +575,11 @@ const RGL::PipelineSpec* ShaderRegistry::softShadowVariantSpec(const RGL::Pipeli
 		consumer = consumer || file.starts_with(prefix);
 	if (!consumer)
 		return base;
-	static std::map<std::string, RGL::PipelineSpec> variantSpecs;  // key = 原版 fragSpv（启动期单线程）
-	if (auto it = variantSpecs.find(base->fragSpv); it != variantSpecs.end())
+	// 🔴 缓存键必须带 suffix：pcss / evssm 共用同一份 base frag，旧键（只按 fragSpv）
+	// 会让两档互相覆盖——24 条变体同装配并存时这是静默选错 SPV 的形态。
+	static std::map<std::string, RGL::PipelineSpec> variantSpecs;  // 启动期单线程
+	const std::string key = std::string{base->fragSpv} + "|" + std::string{plan.spvSuffix};
+	if (auto it = variantSpecs.find(key); it != variantSpecs.end())
 		return &it->second;
 	RGL::PipelineSpec variant = *base;
 	const auto dot = variant.fragSpv.rfind(".spv");
@@ -570,7 +587,12 @@ const RGL::PipelineSpec* ShaderRegistry::softShadowVariantSpec(const RGL::Pipeli
 	// 条目名后缀 = spv 后缀的小写短名（表里没有的后缀不会走到这里，故无需兜底分支）
 	variant.name = base->name
 		+ (plan.spvSuffix == "_EVSSM_SOFT" ? "_evssm" : "_pcss");
-	return &variantSpecs.emplace(base->fragSpv, std::move(variant)).first->second;
+	return &variantSpecs.emplace(key, std::move(variant)).first->second;
+}
+
+/** 当前档入口（契约见接口）：解析档覆盖配置档，单一来源 = shadowVariantSpecFor。 */
+const RGL::PipelineSpec* ShaderRegistry::softShadowVariantSpec(const RGL::PipelineSpec* base) const {
+	return shadowVariantSpecFor(base, resolvedShadowMode().value_or(shadowConfig().mode));
 }
 
 }  // namespace RGL

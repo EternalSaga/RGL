@@ -1,0 +1,311 @@
+module;
+/**
+ * test_render_graph_diff —— S5b 第一刀：图 diff 的三段变化 + 两枚摘要（纯 CPU，无设备）
+ *
+ * 被测 = rgl/scene/render_graph_editor_service.cppm 的 RgGraphDiff / RgGraphSnapshot 值类型
+ *   与 :impl 的 rgActiveGraphHash / rgAttachmentTableHash / rgDiffGraphs，以及服务 trial /
+ *   snapshot / cancelPending 对这两枚摘要的填充。
+ *
+ * ## 为什么单独成文件（拆的判据 = 职责边界，不是行数余量）
+ * 本文件只测「两张 desc 的观察面」：同一个 pass/附件在两侧都在时，输入改道、输出 storeOp、
+ * reserved 占位三段逐位差，以及活动图/附件表的确定性摘要。`test_render_graph_editor_service.cppm`
+ * 测的是服务的队列/线程/拒绝语义——两者的失效形态不同：摘要漏字段会让 undo 对账失灵，
+ * 队列语义错会让 ticket 丢失。另：原文件已 475 行，贴着 500 行护栏，继续堆测试就是撞墙。
+ *
+ * ## 变异红线（每条用例都得能红）
+ * - M1：rgActiveGraphHash 去掉 pass.entryState → "只改 entryState" 与 shadow 两例红；
+ * - M2：redirectChanges 恒空 → 手构 redirect 与 aa=aa 服务两例红（live 第 12 段同步红）；
+ * - M3：rgAttachmentTableHash 去掉 reserved → reserved 一例红。
+ * 还原后整套重跑必须全绿。
+ */
+#include <doctest/doctest.h>
+export module test_render_graph_diff;
+
+import rlstd;
+import render_graph;
+import render_graph_features;
+import render_graph_assembly;
+import render_graph_editor_service;
+import runtime_config;
+import shadow_config;
+
+namespace RGL {
+namespace {
+
+RgCapability allCapabilities() {
+	RgCapability capability;
+	for (uint8_t i = 0; i < static_cast<uint8_t>(RgCapabilityKey::count); ++i)
+		capability.set(static_cast<RgCapabilityKey>(i), true);
+	return capability;
+}
+
+RuntimeConfig baseRuntime() {
+	RuntimeConfig runtime;
+	runtime.rtgiRestir = false;
+	runtime.rtgiRestirSpatial = false;
+	runtime.rtgiNrdShape = false;
+	runtime.rtgiNrdSplitTail = false;
+	runtime.rtgiSkyNee = false;
+	return runtime;
+}
+
+RgGraphAssemblyContext makeContext() {
+	return RgGraphAssemblyContext{.baseDesc = deferredRenderGraphDesc(),
+		.catalog = builtinFeatureCatalog(), .capability = allCapabilities(),
+		.runtime = baseRuntime(), .shadow = ShadowConfig{}, .diagnosticsPicking = false};
+}
+
+RgGraphEditorService makeService() {
+	return RgGraphEditorService(makeContext(),
+		builtinIntent(baseRuntime(), ShadowConfig{}, false));
+}
+
+RgGraphEdit intentEdit(std::string_view slot, std::string_view choice) {
+	return RgGraphEdit{.kind = RgGraphEditKind::setIntentChoice, .slot = std::string{slot},
+		.choice = std::string{choice}};
+}
+
+RgEditResult runEdit(RgGraphEditorService& service, RgGraphEdit edit) {
+	const auto ticket = service.submit(std::move(edit));
+	REQUIRE(ticket.has_value());
+	service.drain();
+	const auto result = service.poll(*ticket);
+	REQUIRE(result.has_value());
+	return *result;
+}
+
+/** 手构的最小 desc：两张附件、两条 pass；不依赖启动图，字段都可单独改。 */
+RgGraphDesc handBuiltDesc() {
+	RgGraphDesc desc;
+	desc.attachments.push_back(RgAttachmentDesc{.name = "a",
+		.kind = RgAttachmentKind::offscreen, .format = "rgba16_sfloat",
+		.extent = {64u, 64u}, .extentScale = 0.5f, .history = false,
+		.storageImage = false, .reserved = false});
+	desc.attachments.push_back(RgAttachmentDesc{.name = "b",
+		.kind = RgAttachmentKind::offscreen, .format = "rgba16_sfloat",
+		.extent = {0u, 0u}, .extentScale = 0.0f, .history = true,
+		.storageImage = false, .reserved = false});
+	RgPassDesc first{.name = "p0", .kind = RgPassKind::drawLight, .state = "s0",
+		.entryState = "s0", .drawSource = "", .viewport = {0u, 0u, 0u, 0u},
+		.outputs = {RgPassAttachment{.attachment = "a", .usage = RgUsage::colorWrite,
+			.loadOp = RgLoadOp::clear, .storeOp = RgStoreOp::store}},
+		.inputs = {RgPassAttachment{.attachment = "b", .usage = RgUsage::sampleRead,
+			.loadOp = RgLoadOp::clear, .storeOp = RgStoreOp::dontCare}}};
+	RgPassDesc second = first;
+	second.name = "p1";
+	second.outputs[0].attachment = "b";
+	second.inputs[0].attachment = "a";
+	desc.passes.push_back(first);
+	desc.passes.push_back(second);
+	return desc;
+}
+
+bool isHex16(std::string_view text) {
+	return text.size() == 16 && std::ranges::all_of(text, [](char c) {
+		return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+	});
+}
+
+}  // namespace
+
+TEST_CASE("S5b diff：同 desc 三段空、四 hash 前后相等且两次调用逐位相同") {
+	const auto desc = handBuiltDesc();
+	const auto a = rgDiffGraphs(desc, desc, "s_before", "s_after");
+	const auto b = rgDiffGraphs(desc, desc, "s_before", "s_after");
+	CHECK(a.redirectChanges.empty());
+	CHECK(a.storeOpChanges.empty());
+	CHECK(a.reservedChanges.empty());
+	CHECK(a.appearedPasses.empty());
+	CHECK(a.disappearedAttachments.empty());
+	CHECK(a.activeGraphHashBefore == a.activeGraphHashAfter);
+	CHECK(a.attachmentTableHashBefore == a.attachmentTableHashAfter);
+	CHECK(isHex16(a.activeGraphHashBefore));
+	CHECK(isHex16(a.attachmentTableHashBefore));
+	CHECK(a.activeGraphHashBefore == b.activeGraphHashBefore);
+	CHECK(a.attachmentTableHashBefore == b.attachmentTableHashBefore);
+	CHECK(a.stateHashBefore == "s_before");
+	CHECK(a.stateHashAfter == "s_after");
+}
+
+TEST_CASE("S5b diff：只改一条输入的附件名 → 一条 redirect，图变、表不变") {
+	const auto before = handBuiltDesc();
+	auto after = before;
+	after.passes[1].inputs[0].attachment = "b";  // p1 原本读 a，改读 b
+	const auto diff = rgDiffGraphs(before, after, "s", "s");
+	REQUIRE(diff.redirectChanges.size() == 1);
+	CHECK(diff.redirectChanges[0].pass == "p1");
+	CHECK(diff.redirectChanges[0].index == 0);
+	CHECK(diff.redirectChanges[0].before == "a");
+	CHECK(diff.redirectChanges[0].after == "b");
+	CHECK(diff.storeOpChanges.empty());
+	CHECK(diff.reservedChanges.empty());
+	CHECK(diff.activeGraphHashAfter != diff.activeGraphHashBefore);
+	CHECK(diff.attachmentTableHashAfter == diff.attachmentTableHashBefore);
+}
+
+TEST_CASE("S5b diff：长度差不算 redirect（新增/消失的输入由名字序差覆盖）") {
+	const auto before = handBuiltDesc();
+	auto after = before;
+	after.passes[0].inputs.clear();
+	const auto diff = rgDiffGraphs(before, after, "s", "s");
+	CHECK(diff.redirectChanges.empty());
+	CHECK(diff.activeGraphHashAfter != diff.activeGraphHashBefore);
+}
+
+TEST_CASE("S5b diff：只改输出的 storeOp → 一条 storeOpChange；输入侧 storeOp 不比") {
+	const auto before = handBuiltDesc();
+	auto after = before;
+	after.passes[0].outputs[0].storeOp = RgStoreOp::dontCare;
+	const auto diff = rgDiffGraphs(before, after, "s", "s");
+	REQUIRE(diff.storeOpChanges.size() == 1);
+	CHECK(diff.storeOpChanges[0].pass == "p0");
+	CHECK(diff.storeOpChanges[0].attachment == "a");
+	CHECK(diff.storeOpChanges[0].before == "store");
+	CHECK(diff.storeOpChanges[0].after == "dontCare");
+	CHECK(diff.redirectChanges.empty());
+	CHECK(diff.reservedChanges.empty());
+	CHECK(diff.activeGraphHashAfter != diff.activeGraphHashBefore);
+	CHECK(diff.attachmentTableHashAfter == diff.attachmentTableHashBefore);
+
+	// 反向：改输入侧 storeOp 不产生 storeOpChange（可读性名只服务输出侧）。
+	auto inputOnly = before;
+	inputOnly.passes[0].inputs[0].storeOp = RgStoreOp::store;
+	const auto inputDiff = rgDiffGraphs(before, inputOnly, "s", "s");
+	CHECK(inputDiff.storeOpChanges.empty());
+}
+
+TEST_CASE("S5b diff：只改 reserved → 一条 reservedChange，表变、图不变") {
+	const auto before = handBuiltDesc();
+	auto after = before;
+	after.attachments[1].reserved = true;
+	const auto diff = rgDiffGraphs(before, after, "s", "s");
+	REQUIRE(diff.reservedChanges.size() == 1);
+	CHECK(diff.reservedChanges[0].attachment == "b");
+	CHECK_FALSE(diff.reservedChanges[0].before);
+	CHECK(diff.reservedChanges[0].after);
+	CHECK(diff.redirectChanges.empty());
+	CHECK(diff.storeOpChanges.empty());
+	CHECK(diff.attachmentTableHashAfter != diff.attachmentTableHashBefore);
+	CHECK(diff.activeGraphHashAfter == diff.activeGraphHashBefore);
+}
+
+TEST_CASE("S5b hash：只改 entryState 图摘要就变（钉住软影档切换）") {
+	const auto before = handBuiltDesc();
+	auto after = before;
+	after.passes[0].entryState = "s0_shadow";
+	const auto diff = rgDiffGraphs(before, after, "s", "s");
+	CHECK(diff.activeGraphHashAfter != diff.activeGraphHashBefore);
+	CHECK(diff.attachmentTableHashAfter == diff.attachmentTableHashBefore);
+	CHECK(diff.redirectChanges.empty());
+	CHECK(diff.storeOpChanges.empty());
+	CHECK(diff.reservedChanges.empty());
+}
+
+TEST_CASE("S5b hash：compute 声明变化图摘要就变（dispatch/组数/sizeFrom 不是装饰）") {
+	auto base = handBuiltDesc();
+	base.passes[0].kind = RgPassKind::compute;
+	base.passes[0].compute.dispatch = RgComputeDispatch::explicitGroups;
+	base.passes[0].compute.groups = {8u, 8u, 1u};
+	const std::string baseline = rgActiveGraphHash(base);
+
+	auto groups = base;
+	groups.passes[0].compute.groups[0] = 16u;
+	CHECK(rgActiveGraphHash(groups) != baseline);
+
+	auto workgroup = base;
+	workgroup.passes[0].compute.workgroup[0] = 16u;
+	CHECK(rgActiveGraphHash(workgroup) != baseline);
+
+	auto dispatch = base;
+	dispatch.passes[0].compute.dispatch = RgComputeDispatch::bodyOwned;
+	CHECK(rgActiveGraphHash(dispatch) != baseline);
+
+	auto sizeFrom = base;
+	sizeFrom.passes[0].compute.dispatch = RgComputeDispatch::imageExtent;
+	sizeFrom.passes[0].compute.sizeFrom = "a";
+	sizeFrom.passes[0].compute.groups = {0u, 0u, 0u};
+	CHECK(rgActiveGraphHash(sizeFrom) != baseline);
+	// 附件表不因 compute 声明而变（同附件、同形状）。
+	CHECK(rgAttachmentTableHash(sizeFrom) == rgAttachmentTableHash(base));
+}
+
+TEST_CASE("S5b 服务 trial aa=aa：redirect 点名 tonemap，另两段空，图变表不变") {
+	auto service = makeService();
+	const auto baseline = service.state().snapshot;
+	const auto result = runEdit(service, intentEdit("aa", "aa"));
+	REQUIRE(result.applied);
+	REQUIRE(result.executable);
+	CHECK_FALSE(result.diff.redirectChanges.empty());
+	const bool hasTonemap = std::ranges::any_of(result.diff.redirectChanges,
+		[](const RgRedirectChange& change) {
+			return change.pass == "tonemap" && change.before == "scene_hdr"
+				&& change.after == "taa_out";
+		});
+	CHECK(hasTonemap);  // 实测链路：tonemap 的色输入从 scene_hdr 改到 taa_out
+	CHECK(result.diff.storeOpChanges.empty());
+	CHECK(result.diff.reservedChanges.empty());
+	CHECK(result.diff.activeGraphHashAfter != result.diff.activeGraphHashBefore);
+	CHECK(result.diff.activeGraphHashAfter != baseline.activeGraphHash);
+	CHECK(result.diff.attachmentTableHashAfter == result.diff.attachmentTableHashBefore);
+	CHECK(result.diff.attachmentTableHashAfter == baseline.attachmentTableHash);
+}
+
+TEST_CASE("S5b 服务 trial shadow.quality=soft：只改 entryState，图变表不变") {
+	auto service = makeService();
+	const auto baseline = service.state().snapshot;
+	const auto result = runEdit(service, intentEdit("shadow.quality", "soft"));
+	REQUIRE(result.applied);
+	REQUIRE(result.executable);
+	CHECK(result.diff.activeGraphHashAfter != result.diff.activeGraphHashBefore);
+	CHECK(result.diff.attachmentTableHashAfter == result.diff.attachmentTableHashBefore);
+	CHECK(result.diff.attachmentTableHashAfter == baseline.attachmentTableHash);
+}
+
+TEST_CASE("S5b 服务拒绝/取消：三段空、四枚 hash 全部回填 committed 基线") {
+	auto service = makeService();
+	const auto baseline = service.state().snapshot;
+	const auto rejected = runEdit(service, intentEdit("no.such.slot", "aa"));
+	CHECK_FALSE(rejected.applied);
+	CHECK(rejected.diff.redirectChanges.empty());
+	CHECK(rejected.diff.storeOpChanges.empty());
+	CHECK(rejected.diff.reservedChanges.empty());
+	CHECK(rejected.diff.activeGraphHashBefore == baseline.activeGraphHash);
+	CHECK(rejected.diff.activeGraphHashAfter == baseline.activeGraphHash);
+	CHECK(rejected.diff.attachmentTableHashBefore == baseline.attachmentTableHash);
+	CHECK(rejected.diff.attachmentTableHashAfter == baseline.attachmentTableHash);
+
+	auto cancelledService = makeService();
+	const auto ticket = cancelledService.submit(intentEdit("aa", "aa"));
+	REQUIRE(ticket.has_value());
+	REQUIRE(cancelledService.cancelPending() == 1);
+	const auto cancelled = cancelledService.poll(*ticket);
+	REQUIRE(cancelled.has_value());
+	CHECK(cancelled->cancelled);
+	CHECK(cancelled->diff.redirectChanges.empty());
+	CHECK(cancelled->diff.storeOpChanges.empty());
+	CHECK(cancelled->diff.reservedChanges.empty());
+	CHECK(cancelled->diff.activeGraphHashBefore == baseline.activeGraphHash);
+	CHECK(cancelled->diff.activeGraphHashAfter == baseline.activeGraphHash);
+	CHECK(cancelled->diff.attachmentTableHashBefore == baseline.attachmentTableHash);
+	CHECK(cancelled->diff.attachmentTableHashAfter == baseline.attachmentTableHash);
+	CHECK(cancelled->snapshot.activeGraphHash == baseline.activeGraphHash);
+	CHECK(cancelled->snapshot.attachmentTableHash == baseline.attachmentTableHash);
+}
+
+TEST_CASE("S5b snapshot：两枚 hash 与直接对 committedDesc 现算逐位相等") {
+	auto service = makeService();
+	const auto snap = service.state().snapshot;
+	auto assembled = assembleGraph(makeContext(),
+		builtinIntent(baseRuntime(), ShadowConfig{}, false), /*includeMeshletCull=*/true, {});
+	REQUIRE(assembled.has_value());
+	CHECK(isHex16(snap.activeGraphHash));
+	CHECK(isHex16(snap.attachmentTableHash));
+	CHECK(snap.activeGraphHash == rgActiveGraphHash(assembled->desc));
+	CHECK(snap.attachmentTableHash == rgAttachmentTableHash(assembled->desc));
+	// resolution()/trial 回包里的快照必须是同一份（不是各自现算的第二份）。
+	CHECK(service.resolution().snapshot.activeGraphHash == snap.activeGraphHash);
+	CHECK(runEdit(service, intentEdit("aa", "aa")).snapshot.activeGraphHash
+		== snap.activeGraphHash);
+}
+
+}  // namespace RGL

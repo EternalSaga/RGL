@@ -416,7 +416,7 @@ export void rpcHandleDecorate(Renderer& renderer, const RuntimeConfig& runtime,
 	}
 	if (renderer.hasPendingPassToggle()) {
 		rpcReject(responder, 409,
-			"decorate: 单意图槽已被占用（/pass 或本帧更早的请求收单未过安全点）");
+			"decorate: 单意图槽已被占用（本帧更早的请求收单未过安全点）");
 		return;
 	}
 	DecorateFacts facts { .gateOpen = decorateGateOpen(runtime, desc->gate) };
@@ -434,7 +434,7 @@ export void rpcHandleDecorate(Renderer& renderer, const RuntimeConfig& runtime,
 			decorateDiffJson(snap, snap))).body.dump());
 		return;
 	}
-	// 发起事务：先取走陈旧结果格（上一笔 /pass 事务写的），结算时读到的才只可能是本探针的。
+	// 发起事务：先取走陈旧结果格（上一笔探针事务写的），结算时读到的才只可能是本探针的。
 	renderer.takePassToggleOutcome();
 	s.feature = feature;
 	s.op = op;
@@ -501,7 +501,7 @@ export void rpcSettleDecorate(Renderer& renderer, DecorateSession& s) {
 		return;
 	}
 	respond(rpcFail(409,
-		"decorate: 意图被单意图槽覆盖（并发 /pass）或事务未跑——重试；这不是能力读数，不进词表"));
+		"decorate: 意图被单意图槽覆盖（并发探针请求）或事务未跑——重试；这不是能力读数，不进词表"));
 }
 
 /*

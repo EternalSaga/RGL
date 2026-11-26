@@ -6,7 +6,7 @@ import render_graph;      // deferredRenderGraphDesc + decorateShadowPass + kDep
 import pass_vocabulary;   // kTonemapState（aa.fsr 的图外消费者挂点 state）
 import runtime_config;    // RuntimeConfig / AaMode / AoMode / SsrTuning（节点参数默认值）
 import shadow_config;     // ShadowConfig / ShadowMode / ContactShadowMode / PointShadowMode
-import scene_config;      // SceneConfig（aa / ao 节点参数默认值，不抄数字）
+import scene_param_defaults;  // aa / ao 节点参数默认值的唯一真相源（不抄数字；不 import 整份 scene_config，避免 rlframe 经目录吃进 entities[].physics）
 
 // S0 目录与配置映射：这两块是**数据**，与 resolver 的判定逻辑分开住（失效形态不同轴：
 // 这里错 = 目录/映射漂了；:impl 错 = 同一份数据解析出不同实现/哈希）。
@@ -117,13 +117,16 @@ void addShadowImplementations(RgFeatureCatalog& catalog) {
 	// 没有设备能力门；旧 `evssmShadow` 幽灵键已删，否则 very_soft 在这台机器上恒 unavailable。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "shadow.none",
 		.implementationSlot = "shadow.soft", .switchCost = RgSwitchCost::hot,
-		.structural = false, .shadowMode = ShadowMode::none});
+		.structural = false, .shadowMode = ShadowMode::none,
+		.requiresResidency = {RgResidencyKey::shadowVariants}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "shadow.csm",
 		.implementationSlot = "shadow.soft", .switchCost = RgSwitchCost::hot,
-		.structural = false, .shadowMode = ShadowMode::csm});
+		.structural = false, .shadowMode = ShadowMode::csm,
+		.requiresResidency = {RgResidencyKey::shadowVariants}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "shadow.pcss",
 		.implementationSlot = "shadow.soft", .switchCost = RgSwitchCost::graph,
-		.structural = false, .shadowMode = ShadowMode::pcss});
+		.structural = false, .shadowMode = ShadowMode::pcss,
+		.requiresResidency = {RgResidencyKey::shadowVariants}});
 	// S4a：EVSSM 矩图是图外工作（drawLight "light" 之前，可缺席）；锚点照抄 Renderer 旧表。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "shadow.evssm",
 		.implementationSlot = "shadow.soft", .executionMode = RgExecutionMode::offGraphWork,
@@ -132,7 +135,8 @@ void addShadowImplementations(RgFeatureCatalog& catalog) {
 		.offGraphWork = {RgOffGraphWorkDecl{.name = std::string{kWorkEvssmMoments},
 			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::beforePass,
 				.passKind = RgPassKind::drawLight,
-				.passState = std::string{kDeferredLightState}, .mayBeAbsent = true}}}});
+				.passState = std::string{kDeferredLightState}, .mayBeAbsent = true}}},
+		.requiresResidency = {RgResidencyKey::shadowVariants, RgResidencyKey::evssmModule}});
 }
 
 /** aa 三档：off / 自研 TAA / FSR 外部上采样。 */
@@ -143,7 +147,8 @@ void addAaImplementations(RgFeatureCatalog& catalog) {
 		.implementationSlot = "aa", .switchCost = RgSwitchCost::graph,
 		.after = {"ssr", "velocity", "velocity_skinned"},
 		.providesPasses = {"taa", "taa_commit"},
-		.providesAttachments = {"taa_out", "taa_hist"}});
+		.providesAttachments = {"taa_out", "taa_hist"},
+		.requiresResidency = {RgResidencyKey::taaChain}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "aa.fsr",
 		.implementationSlot = "aa", .executionMode = RgExecutionMode::external,
 		.switchCost = RgSwitchCost::device,
@@ -164,6 +169,7 @@ void addAaImplementations(RgFeatureCatalog& catalog) {
 			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::beforePass,
 				.passKind = RgPassKind::drawLight, .passState = std::string{kTonemapState},
 				.mayBeAbsent = true}}},
+		.requiresResidency = {RgResidencyKey::fsrModule, RgResidencyKey::velocity},
 	});
 }
 
@@ -179,7 +185,8 @@ void addAoGiImplementations(RgFeatureCatalog& catalog) {
 		.structural = false,
 		.requiresCapabilities = {RgCapabilityKey::rayTracing,
 			RgCapabilityKey::accelerationStructure},
-		.providesPasses = {"rtao"}});
+		.providesPasses = {"rtao"},
+		.requiresResidency = {RgResidencyKey::tlas, RgResidencyKey::rtao}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "gi.baked",
 		.implementationSlot = "gi", .switchCost = RgSwitchCost::graph,
 		.structural = false, .requiresCapabilities = {RgCapabilityKey::rtgiBake}});
@@ -188,7 +195,8 @@ void addAoGiImplementations(RgFeatureCatalog& catalog) {
 		.requiresCapabilities = {RgCapabilityKey::rayTracing,
 			RgCapabilityKey::accelerationStructure, RgCapabilityKey::rtgiBake},
 		.providesPassPrefixes = {"rtgi_", "restir_"},
-		.providesAttachmentPrefixes = {"rtgi_", "restir_"}});
+		.providesAttachmentPrefixes = {"rtgi_", "restir_"},
+		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 }
 
 /** contact_shadow / point_shadows：各一条全屏 pass + 一张可见度附件。 */
@@ -197,41 +205,48 @@ void addShadowVisibilityImplementations(RgFeatureCatalog& catalog) {
 		.implementationSlot = "contact_shadow", .switchCost = RgSwitchCost::hot});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "contact_shadow.ss",
 		.implementationSlot = "contact_shadow", .switchCost = RgSwitchCost::graph,
-		.providesPasses = {"contact_shadow"}, .providesAttachments = {"contact_shadow"}});
+		.providesPasses = {"contact_shadow"}, .providesAttachments = {"contact_shadow"},
+		.requiresResidency = {RgResidencyKey::contactShadow}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "contact_shadow.rt",
 		.implementationSlot = "contact_shadow", .switchCost = RgSwitchCost::graph,
 		.requiresCapabilities = {RgCapabilityKey::rayTracing,
 			RgCapabilityKey::accelerationStructure},
-		.providesPasses = {"contact_shadow"}, .providesAttachments = {"contact_shadow"}});
+		.providesPasses = {"contact_shadow"}, .providesAttachments = {"contact_shadow"},
+		.requiresResidency = {RgResidencyKey::contactShadow, RgResidencyKey::tlas}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "point_shadows.off",
 		.implementationSlot = "point_shadows", .switchCost = RgSwitchCost::hot});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "point_shadows.rt",
 		.implementationSlot = "point_shadows", .switchCost = RgSwitchCost::graph,
 		.requiresCapabilities = {RgCapabilityKey::rayTracing,
 			RgCapabilityKey::accelerationStructure},
-		.providesPasses = {"point_shadow"}, .providesAttachments = {"point_shadow"}});
+		.providesPasses = {"point_shadow"}, .providesAttachments = {"point_shadow"},
+		.requiresResidency = {RgResidencyKey::pointShadow, RgResidencyKey::tlas}});
 }
 
 /** 正交特性（不进组，独立开关）。 */
 void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 	catalog.implementations.push_back(RgImplementationDesc{.id = "ssr",
 		.switchCost = RgSwitchCost::graph, .providesPasses = {"ssr_trace", "ssr"},
-		.providesAttachments = {"ssr_trace", "ssr_applied"}});
+		.providesAttachments = {"ssr_trace", "ssr_applied"},
+		.requiresResidency = {RgResidencyKey::ssrChain}});
 	// S3c：velocity 必须排在 gi.realtime 之后——`rtgi_nrd_pack` 读 velocity，而 trace 的
 	// nrd_pack 插在 light 之前、velocity 插在成片消费者之前；反过来先插 velocity，nrd_pack
 	// 就会读到一个「未来才写」的附件（编译期不报、画面对不上）。ssr 仍是原链上的前驱。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "velocity",
 		.switchCost = RgSwitchCost::graph, .after = {"ssr", "gi.realtime"},
-		.providesPasses = {"velocity"}, .providesAttachments = {"velocity"}});
+		.providesPasses = {"velocity"}, .providesAttachments = {"velocity"},
+		.requiresResidency = {RgResidencyKey::velocity}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "velocity_skinned",
 		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"velocity"},
-		.after = {"velocity"}, .providesPasses = {"velocity_skinned"}});
+		.after = {"velocity"}, .providesPasses = {"velocity_skinned"},
+		.requiresResidency = {RgResidencyKey::velocity}});
 	// FSR 的 AO 施加点（aa=fsr 时把 AO 乘进成片，tonemap 不再自己乘）：一条 pass + 一张附件。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "ao_apply",
 		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"aa.fsr"},
 		.after = {"ssr", "velocity", "velocity_skinned"},
 		.providesPasses = {"ao_apply"},
-		.providesAttachments = {"ao_applied"}});
+		.providesAttachments = {"ao_applied"},
+		.requiresResidency = {RgResidencyKey::aoApply}});
 	// IZB 是光空间硬影 mask 的 SPV 变体 + 图外 compute（不改图形态，只换 light 条目）。
 	// S4a：IZB mask 的图外 compute 申报（锚点照抄 Renderer 旧表，mayBeAbsent 保留债-128 理由）。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "shadow.izb",
@@ -240,7 +255,8 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 		.offGraphWork = {RgOffGraphWorkDecl{.name = std::string{kWorkIzbMask},
 			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::beforePass,
 				.passKind = RgPassKind::drawLight,
-				.passState = std::string{kDeferredLightState}, .mayBeAbsent = true}}}});
+				.passState = std::string{kDeferredLightState}, .mayBeAbsent = true}}},
+		.requiresResidency = {RgResidencyKey::izb}});
 	// GI 烘焙是 `gi` 两个替代项的**共享 provider**：启动期一次性，不是替代项。
 	// 这里登记它是为了让面板能显示“bake 在不在场”；它不参与组切换（reload 档、不可编辑）。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.bake",
@@ -256,7 +272,8 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 			RgCapabilityKey::accelerationStructure, RgCapabilityKey::rtgiBake},
 		.after = {"gi.realtime"},
 		.providesPassPrefixes = {"rtgi_di_"},
-		.providesAttachmentPrefixes = {"rtgi_di_"}});
+		.providesAttachmentPrefixes = {"rtgi_di_"},
+		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 	// S4b-1：TLAS 逐帧 refit 的帧首段申报归位（旧表由 Renderer 硬编码）。它蕴含 rtgi.enabled
 	// （rtgiBake 能力）与 rtgi.realtime（gi.realtime 前置）：前置不满足现在由 resolver /
 	// compileFeatures 结构化拒绝；装配期 `wireRtgiDynamicTlas` 仍做设备/装配事实的硬失败，
@@ -272,22 +289,28 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 	// `RgPlanInput::activeFeatures` 供 `planRtgiTrace` 读。S3c 起 requiresFeatures 由
 	// `computeFeatureActivation` 的前置闭包真正裁决，非法组合在 resolver/compileFeatures 拒绝。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.restir",
-		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"gi.realtime"}});
+		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"gi.realtime"},
+		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.restir_spatial",
-		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"rtgi.restir"}});
+		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"rtgi.restir"},
+		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.nrd_shape",
-		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"rtgi.restir"}});
+		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"rtgi.restir"},
+		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.nrd_split_tail",
 		.switchCost = RgSwitchCost::graph,
-		.requiresFeatures = {"rtgi.restir", "rtgi.nrd_shape"}});
+		.requiresFeatures = {"rtgi.restir", "rtgi.nrd_shape"},
+		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.sky_nee",
-		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"gi.realtime"}});
+		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"gi.realtime"},
+		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 	// S1b：两枚诊断特性。picking 迁到 plan/ops（main 原位 adopt，理由见 §4.18）；highlight
 	// 只把 pass 申报进目录让报告/provenance 认识它，apply 仍走 planHighlightDecoration
 	// （动态撤回要 RgStoreOpPatch::originalStoreOp，通用 plan/ops 会丢掉那个原值）。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "diagnostics.picking",
 		.switchCost = RgSwitchCost::graph, .runtimeEditable = false,
-		.providesPasses = {"picking"}, .providesAttachments = {"object_id"}});
+		.providesPasses = {"picking"}, .providesAttachments = {"object_id"},
+		.requiresResidency = {RgResidencyKey::pickingService}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "diagnostics.highlight",
 		.switchCost = RgSwitchCost::graph, .runtimeEditable = false,
 		.providesPasses = {"highlight"}});
@@ -315,7 +338,6 @@ void addMeshletCullImplementation(RgFeatureCatalog& catalog) {
  */
 void addNodeParamSchemas(RgFeatureCatalog& catalog) {
 	const ShadowConfig shadowDefaults;
-	const SceneConfig sceneDefaults;
 	const RuntimeConfig runtimeDefaults;
 	const auto numeric = [](std::string name, RgParamType type, double min, double max,
 			double value, bool bounded, std::string unit, RgParamEffect effect) {
@@ -348,16 +370,16 @@ void addNodeParamSchemas(RgFeatureCatalog& catalog) {
 	catalog.nodeParams.push_back(RgNodeParamSchema{.node = "aa", .slot = "aa",
 		.params = {
 			numeric("temporal.feedback", RgParamType::floating, 0.0, 0.0,
-				sceneDefaults.taaFeedback, false, "", RgParamEffect::hot),
+				kSceneTaaFeedback, false, "", RgParamEffect::hot),
 			numeric("temporal.jitter_scale", RgParamType::floating, 0.0, 0.0,
-				sceneDefaults.taaJitterScale, false, "", RgParamEffect::hot),
-			boolean("temporal.base_space", sceneDefaults.taaBaseSpace, RgParamEffect::hot),
-			boolean("temporal.reprojection", sceneDefaults.taaReprojection, RgParamEffect::hot)},
+				kSceneTaaJitterScale, false, "", RgParamEffect::hot),
+			boolean("temporal.base_space", kSceneTaaBaseSpace, RgParamEffect::hot),
+			boolean("temporal.reprojection", kSceneTaaReprojection, RgParamEffect::hot)},
 		.effect = RgParamEffect::hot});
 
 	catalog.nodeParams.push_back(RgNodeParamSchema{.node = "ao", .slot = "ao",
 		.params = {numeric("strength", RgParamType::floating, 0.0, 0.0,
-			sceneDefaults.aoStrength, false, "", RgParamEffect::hot)},
+			kSceneAoStrength, false, "", RgParamEffect::hot)},
 		.effect = RgParamEffect::hot});
 
 	// ssr 是正交实现（没有语义槽）：按实现 id 存进 RgFeatureState.params。
@@ -498,6 +520,9 @@ std::string_view refusalCodeName(RgRefusalCode code) {
 		case RgRefusalCode::featureNotActive: return "feature-not-active";
 		case RgRefusalCode::legacyNotPlanned: return "legacy-not-planned";
 		case RgRefusalCode::unknownParam: return "unknown-param";
+		case RgRefusalCode::compileFailed: return "compile-failed";
+		case RgRefusalCode::notCommittable: return "not-committable";
+		case RgRefusalCode::revisionConflict: return "revision-conflict";
 		case RgRefusalCode::count: return "count";
 	}
 	return "?";

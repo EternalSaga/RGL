@@ -90,20 +90,9 @@ std::optional<uint32_t> pointShadowTlasSlotOrThrow(PointShadowMode mode,
 
 /**
  * 烘焙之后、Renderer 装配之前要查的四枚值（`wirePostBakeTlasSlots` 的返回载体），共享同一条
- * 时序契约（见文件头与本函数注释）。
+ * 时序契约（见文件头与本函数注释）。**类型定义住 `main.cppm` 的 export struct**——本分区
+ * 只带定义；在此重复定义会与 import main 的导出面同名冲突（2026-11-26 全量构建实测）。
  */
-struct PostBakeTlasSlots {
-	/** `ao.mode = "rtao"` 的 TLAS 堆槽（ssao 档 = nullopt）。 */
-	std::optional<uint32_t> rtao;
-	/** 接触阴影档位（与图装饰那一份同源，透给装配层建条目用）。 */
-	ContactShadowMode contactShadow;
-	/** 接触阴影的 TLAS 堆槽（门关 / 屏幕空间档 = nullopt）。 */
-	std::optional<uint32_t> contact;
-	/** 前向点光硬阴影档位（与图装饰那一份同源）。 */
-	PointShadowMode pointShadows;
-	/** 前向点光硬阴影的 TLAS 堆槽（门关 = nullopt）。 */
-	std::optional<uint32_t> point;
-};
 
 /**
  * 烘焙之后、Renderer 装配之前的 TLAS 堆槽 + 两档阴影档位（一次查完）。

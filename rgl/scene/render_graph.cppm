@@ -210,6 +210,11 @@ export struct RgAttachmentDesc {
 	// 🔴 必须与**启动期** `ensure`（模块烘 shader object 时）用同一份规格：两边都从这里
 	// 透传到 `RtAttachmentSpec::storageImage`，否则描述符项数漂移 = 每帧 ensure 报错。
 	bool storageImage = false;
+	// S4.5：运行期资源预规划的**占位附件**。true = 本附件在启动期就进图（resident 模式），
+	// 但当前可能没有任何 pass 引用它——compileRenderGraph 的「从未被任何 pass 引用」警告
+	// 对 reserved 跳过；ensureOffscreenAttachments 仍照常分配，因为变体条目已经绑了它的槽。
+	// 语义只影响「要不要报 warning」与 provenance 的 reserved 标记，不改变 barrier / 布局。
+	bool reserved = false;
 };
 
 /**
@@ -847,6 +852,9 @@ export struct RgPassDesc {
 	RgPassKind kind = RgPassKind::drawMesh;
 	std::string state;       // RenderState 名（名字字符串，零 handle，执行器解析）；
 	                         // drawMesh 必填，blit 忽略；合法值见 pass_vocabulary::kAllPassStates
+	// S4.5：条目变体名。空 = 用 `state`；非空 = ShaderRegistry 的条目名（如 tonemap_taa），
+	// 而 `state` 仍是基础 RenderState（StateKit / 图外锚点继续按基础名判）。
+	std::string entryState;
 	std::string drawSource;  // FrameDrawList 段名（合法值见 pass_vocabulary::kAllDrawSources）；drawMesh 必填
 	// 本 pass 的渲染区域（viewport + scissor）相对附件原点的偏移 / 尺寸。
 	// 默认 {0,0,0,0} = 跟随本 pass 的渲染区域（交易窗口尺寸，或写 depthOffscreen 时
@@ -1001,6 +1009,9 @@ export struct RgCompiledAttachment {
 	// compute 的 storage image 输出（透传 RgAttachmentDesc::storageImage；仅 offscreen）。
 	// 消费方 = 执行器 RT 装配（`ensureOffscreenAttachments` 走带 STORAGE 的规格）。
 	bool storageImage = false;
+	// S4.5：透传 `RgAttachmentDesc::reserved`。消费方 = compile warnings（跳过“从未引用”）
+	// 与能力观测/编辑器（说明这张图是预规划占位而不是丢了引用）。
+	bool reserved = false;
 };
 
 /**
@@ -1046,6 +1057,9 @@ export struct RgPassPlan {
 	std::string name;
 	RgPassKind kind = RgPassKind::drawMesh;
 	std::string state;
+	// S4.5：条目变体名（空 = 用 state）。`state` 仍是基础 RenderState，执行器用它取动态状态；
+	// drawLight 的全屏条目按本字段查 `fullscreenPipelineIdx`。
+	std::string entryState;
 	std::string drawSource;
 	std::vector<RgBarrierPlan> barriers;  // 本 pass 前发射（单 DependencyInfo 批量）
 	std::array<uint32_t, 4> viewport{0u, 0u, 0u, 0u};  // 见 RgPassDesc::viewport（{0,0,0,0} = 跟随渲染区域）

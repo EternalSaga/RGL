@@ -98,13 +98,20 @@ bool DebugRpcServer::start(std::string host, int port) {
 		auto handler = [serve, id = route.id](const httplib::Request& req, httplib::Response& res) {
 			serve(id, req, res);
 		};
-		// 不写 default：方法只有生成表里那两档，第三档（schema 写错）在生成物里就编不过
+		// 不写 default：方法只有生成表里四档，第五档（schema 写错）在生成物里就编不过。
+		// 同一路径的 GET/PUT 各注册一次，httplib 按方法分开匹配（REST 资源语义的前提）。
 		switch (route.method) {
-		case RpcRouteMethod::get:
+		case RpcRouteMethod::GET:
 			p->server.Get(std::string(route.path), handler);
 			break;
-		case RpcRouteMethod::post:
+		case RpcRouteMethod::POST:
 			p->server.Post(std::string(route.path), handler);
+			break;
+		case RpcRouteMethod::PUT:
+			p->server.Put(std::string(route.path), handler);
+			break;
+		case RpcRouteMethod::Delete:
+			p->server.Delete(std::string(route.path), handler);
 			break;
 		}
 	}

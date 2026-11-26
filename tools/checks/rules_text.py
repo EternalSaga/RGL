@@ -31,7 +31,8 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     GENERATED_INIT_BASELINE_COMMENT, GENERATED_INIT_BASELINE_FILE,
                     HOT_RELOAD_BASELINE_COMMENT, HOT_RELOAD_BASELINE_FILE,
                     HOT_RELOAD_CTX_FILE, HOT_RELOAD_CTX_STRUCT,
-                    HOT_RELOAD_FRAME_FILES, HOT_RELOAD_UPDATE_CMD,
+                    HOT_RELOAD_FRAME_FILES, HOT_RELOAD_PARAM_MIRROR_FILE,
+                    HOT_RELOAD_UPDATE_CMD,
                     HOT_RELOAD_WATCH_KEY, HOT_RELOAD_WIRING_FILE,
                     GENERATED_INIT_SCAN_DIRS, GENERATED_INIT_UPDATE_CMD,
                     GENERATED_STRUCT_RE, GENERATED_TRUTH_DIR,
@@ -2746,6 +2747,16 @@ def _slice_watch_callback(src: str, anchor: str) -> str:
     return src[at:nxt if nxt > 0 else None]
 
 
+def _hot_param_mirror_fields() -> dict[str, str]:
+    """参数名 → SceneEnv 字段名，从 scene_param_mirror 的映射表抽（不抄第二份表）。
+
+    S5 起 scene.lua 回调里 ao.strength 经 applyHotParam 写入，不再是字面 `env.x =`；
+    护栏若不认这条路径，会把「已经接上」误报成「没接」，诱导人去基线登记假理由。
+    """
+    src = strip_comments(read_text(Path(ROOT) / HOT_RELOAD_PARAM_MIRROR_FILE) or "")
+    return {m.group(1): m.group(2) for m in re.finditer(
+        r'\{\s*"[^"]+"\s*,\s*"([^"]+)"\s*,\s*Target::([A-Za-z_][A-Za-z0-9_]*)', src)}
+
 def _hot_reload_frame_reads() -> dict[str, set[str]]:
     """射程内每个文件读到的 `env.<字段>` 集合（剥注释后）。
 
@@ -2789,6 +2800,13 @@ def hot_reload_coverage_checks() -> list[Warning]:
 
     per_frame = set().union(*frame_reads.values())
     wired = set(re.findall(r"\benv\.([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)", callback))
+    # S5 参数面：hot 参数经唯一映射 applyHotParam 写入（scene.lua 回调不再直接写字段）。
+    mirror = _hot_param_mirror_fields()
+    for param in re.findall(
+            r'applyHotParam\(\s*"[^"]+"\s*,\s*RgParamValue\{\s*\.name\s*=\s*"([^"]+)"',
+            callback):
+        if param in mirror:
+            wired.add(mirror[param])
     # 报错要点名**哪个文件**读到的那个字段（多个文件都在射程里，含糊的"每帧文件"没法跳）
     def reader_of(name: str) -> str:
         return next((f for f in HOT_RELOAD_FRAME_FILES if name in frame_reads[f]),

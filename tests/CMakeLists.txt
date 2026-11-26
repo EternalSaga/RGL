@@ -155,6 +155,14 @@ set(RGL_TEST_SOURCES
     test_state_kit.cppm         # 十段 RenderState 表 + stateFor 分派（纯逻辑）
     test_render_graph.cppm       # 图编译：校验 / barrier 推导 / 装饰 / RT slot
     test_render_graph_features.cppm  # S0 特性层：目录自洽 + 配置→意图 + resolve 确定性/不降级 + override 不越权 + provenance 每 pass 有主 + 申报 provides == 实际产出
+    test_render_graph_runtime_plan.cppm  # S4.5 资源预规划：reserved 附件/变体 state 选择/provenance 补主/requiresResidency 缺项
+    test_render_graph_assembly.cppm  # S5a 第一刀：纯图组装（默认/taa/ssr/fsr 图事实、meshlet_cull 早终图差异、同输入确定性）
+    test_render_graph_editor_service.cppm  # S5a 第二刀：编辑服务只读面无实现 id、trial 不改 committed、拒绝面、FIFO/并发队列与确定性
+    test_render_graph_diff.cppm  # S5b 第一刀：diff 三段（redirect/storeOp/reserved）+ 图/附件表摘要；从 editor 用例拆出的判据 = 职责边界（观察面 vs 队列语义），原文件 475 行已贴 500 行护栏
+    test_render_graph_commit.cppm  # S5b-2：commit 写者契约（fake sink 的成功/拒绝/无 sink/常驻门先于写者/混合队列/取消/幂等/A→B→A）；按职责从 editor 用例拆出（事务时序 vs 队列副作用），原文件已贴 500 行护栏
+    test_render_graph_params.cppm  # S5 最后一刀：参数面（hot-only / 图提交 / 无操作三分类，效果门与实现门，节点新激活全量同步）；fake sink 纯 CPU
+    test_scene_param_mirror.cppm   # S5 最后一刀：hot 参数镜像表（目录全覆盖 + 非默认逐字段读回 + 未知参数响亮拒绝）；拆自参数面用例的判据 = 输入输出对象不同（ctx 字段 vs service 事务）
+    test_render_graph_concurrency.cppm  # S5b-3：整份状态 + 单所有者跨线程读（T1 版本自洽 / T2 跨类型 FIFO / T3 owner 守卫 / T4 并发压力 / T5 停机终态 / submitState 校验 / overrides 随操作走）；失效形态 = 读回复混版与 ticket 悬挂，独立成文件
     test_render_graph_feature_compiler.cppm  # S1 特性契约：plan/ops 与旧装饰器逐字段等价（velocity / velocity_skinned / contact_shadow / point_shadows）+ adoptFeature/adoptIntentSlot 拒绝面 + 每种 edit op 的校验
     test_render_graph_feature_rtgi_plan.cppm  # S3a RTGI plan 桥：diffPlans 支持面逐 op + 三组门组合与旧装饰器逐字段等价 + adoptFeature/compileFeatures skip/A→B→A
     test_meshlet_cull_graph.cppm       # S4b-3b：图首 bodyOwned cull plan 合成图编译/幂等 + 两段图图像 slot 兼容核对 + 正交特性/关档映射（纯 CPU）
@@ -190,6 +198,9 @@ set(RGL_TEST_SOURCES
     test_rpc_capabilities.cppm   # 能力观测批 1：/state.capabilities 拼装——内容只吃编译图（脏窗口判据 ①）
                                  # + rtBuilt 两半边（恒 true 判据 ②）+ 门关无 ssr_*（判据 ③）+ kind 矩阵 + 空图退化
     test_debug_rpc_decorate.cppm # 能力观测批 4：/decorate 探针分类（决策顺序 + 词表覆盖双向 = 变异④的常驻判据）+ 快照差异四半边 + 回包条件性
+    test_debug_rpc_graph.cppm  # /graph 三个只读面的 JSON 投影（catalog/state/resolution + state 递归无实现 id；写路由与状态码另见下一行；键集对拍在 live 工具）
+    test_debug_rpc_graph_rest.cppm  # S5b-4：REST 请求 codec（六层未知键/类型/必填）+ 结果→HTTP 状态映射（200/409/422/429/503，preview 恒 200）+ 同线程 accept→drain→settle 端到端；按数据流方向从 graph 投影拆出
+    test_render_graph_revision.cppm # S5b-4：baseRevision 在 drain 时裁决（过期码 / 同 tick 两条 same-base 一成一拒 / 无变化提交不推进版本 / trial 也查）；失效形态 = 事务时序，单列
     test_frame_capture_miss.cppm # 帧捕获未命中分类：永久/可重试两半边各钉 + 边界逐格 + 闭式对账 + 默认预算双向（修「拼错附件名打死 /shot」）
     test_raw_image.cppm          # 原始回读容器（raw_image）：三种 bpp round-trip + 坏头五条反向 + 未知 tag 抛 + staging 偏移对齐/不重叠/边界 + 名单与 kAoName/kGBufferAttachments 绑定
     test_asset_cache.cppm        # P2a 纹理解码 + P2b 环境重投影磁盘缓存（asset_cache）的**拒绝面**：纹理——键确定性 + size 参与 + 往返逐字节与头部逐字段（含 v2 的 payload 校验和）+ 截断/版本/头部自相矛盾/身份不符（= 碰撞面唯一机器判据）/magic/**payload 翻一字节与校验和被改坏（正反两半边）** 各配"被拒且**消失**" + 拒写自相矛盾解码 + 未命中不建文件（反向半边）+ 覆盖非追加且不留 .tmp；env——键含 faceSize + SH9+6 面往返逐字节（含校验和分块链式 = 整段扫的互验）+ 截断/版本/faceSize/重投影版本/身份/payload 翻转各配"被拒且消失" + 未命中不建文件
@@ -484,6 +495,10 @@ target_compile_definitions(rgl_tests PRIVATE RGL_SHADER_SRC_DIR="${CMAKE_SOURCE_
 # 镜面立方图那条设备路零命中"——镜面路是设备路径，`just test` 里跑不到，只能钉源码结构。
 # 定位机制与上面几条源树路径宏同源：只定义在 rgl_tests 上，引擎侧没有）。
 target_compile_definitions(rgl_tests PRIVATE RGL_MODULE_SRC_DIR="${CMAKE_SOURCE_DIR}/rgl")
+# S5b-3 并发/整份状态用例的出厂图源路径：要钉 T1 的 33/35 pass 与三枚 hash，不能用
+# deferredRenderGraphDesc() 那份 9 pass 的测试最小图；机制同上面的源树路径宏。
+target_compile_definitions(rgl_tests PRIVATE
+    RGL_TEST_CONFIG_DIR="${CMAKE_SOURCE_DIR}/configs")
 # 引擎 SPV 由 rgl 目标的 slang 规则产出：rgl_tests 直接依赖它，否则 `just test-gpu`
 # 单测目标时拿到陈旧 SPV（"改完 shader 没重建就报全通过"的 modules 环境坑同款）。
 add_dependencies(rgl_tests rgl)

@@ -7,7 +7,7 @@ namespace RGL {
 
 /** RPC 请求（HTTP 线程构造 → 入队 → 帧边界渲染线程消费；body = 原始 UTF-8 JSON）。 */
 export struct RpcRequest {
-	std::string method;  // HTTP 方法（GET / POST）
+	std::string method;  // HTTP 方法（GET / POST / PUT / DELETE；词表 = rpc_schema.lua 生成表）
 	std::string path;    // 路径（端点名单 = rgl/rpc_schema.lua，本文件不抄）
 	std::string body;    // 请求体（无 body = 空串）
 };

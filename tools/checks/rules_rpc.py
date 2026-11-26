@@ -66,7 +66,9 @@ response.fields；kind 在词表内（`config.RPC_RESPONSE_KINDS`）；object / 
 「固定词表：a | b | c」（文档口径，`tools/rpc_endpoints_live.py` 与矩阵量具从这里读）。
 三方任一处加档而其余没跟上 = 本面红。特征表同理：schema `feature` 的每个 oneOf 取值必须在
 `RPC_DECORATE_MODULE` 里以 `rpc_value::decorate::feature::<取值>` 常量形态被消费（面 3 的
-字段常量口径搬到取值常量上）。**「加一档没有真实生产者」不由本面兜**——那是语义性质，
+字段常量口径搬到取值常量上）。另钉一条 S5c 身份判据：`decorate` 的 summary 必须以
+`DEBUG-ONLY` 开头——探针不是编辑路径，写面走 `PUT /graph/state`，回包恒 200 只表示一次
+尝试的结果事实。**「加一档没有真实生产者」不由本面兜**——那是语义性质，
 文本对账看不见；兜它的是 `tests/test_debug_rpc_decorate.cppm` 的词表覆盖用例（产出集合
 == 词表，双向）+ 实机侧「观察到的 refusedAt ∈ note 词表」。两侧合起来才封死装饰性枚举值。
 
@@ -79,8 +81,9 @@ schema 读不到 / 解析出 0 条 / **解析报错**、任一生成物读不到
 
 ## 盲区（写下来不装没看见）
 
-- 面 2 认三种路由字面量形态（`server.<方法>("…")` / `request.path (==|!=) "…"` / `"GET /…"`)
-  与两种字段名字面量形态（`body.at("…")` / `body.contains("…")`）。把路径或字段名拼进常量、
+- 面 2 认三种路由字面量形态（`server.<方法>("…")` / `request.path (==|!=) "…"` / `"<METHOD> /…"`，
+  方法词表见 `config.RPC_ROUTE_METHOD_TEXT_RE`：GET/POST/PUT/DELETE）与两种字段名字面量形态
+  （`body.at("…")` / `body.contains("…")`）。把路径或字段名拼进常量、
   raw string、或换一种写法会扫不到——但**扫不到 ≠ 扫错**：分发侧一旦不再查生成表，面 1 的
   三方对账与穷尽 switch 的编译期检查仍在；字段侧一旦不再用常量，面 3 会报"没有引用点"。
 - 面 1 对的是"生成物与 schema 一致"，不对"schema 与运行期行为一致"（后者 = 端点冒烟，
@@ -496,7 +499,7 @@ def _json_endpoints() -> tuple[list[dict], str | None]:
 #   共享结构标题  ### `camera`（无反引号内的空格 ⟹ 与端点标题不冲突）
 #   结构字段行    `- \`name\`（…`（无缩进）
 
-_MD_ENDPOINT_HEAD_RX = re.compile(r"^### `(GET|POST) ([^`]+)`$")
+_MD_ENDPOINT_HEAD_RX = re.compile(r"^### `(GET|POST|PUT|DELETE) ([^`]+)`$")
 _MD_SHAPE_HEAD_RX = re.compile(r"^### `([A-Za-z_][A-Za-z0-9_]*)`$")
 _MD_RESPONSE_MARKER = "- 成功回包字段："
 _MD_INDENTED_FIELD_RX = re.compile(r"^  - `([A-Za-z_][A-Za-z0-9_]*)`")
@@ -784,6 +787,13 @@ def _decorate_vocabulary_violations(schema_rows: list[dict]) -> list[str]:
         out.append(f"schema 里没有 {RPC_DECORATE_ENDPOINT_ID} 端点——端点若删了，"
                    f"{RPC_DECORATE_MODULE} 的词表与特征表要一起删（留着 = 装饰）")
         return out
+    # S5c：debug-only 身份必须写在 summary 的固定前缀上（不是只写在散文里）。
+    # 探针不该被当成编辑路径——"这是探针不是写面"若只是注释，改的人不会再回来改它，
+    # 于是回包恒 200 会被误读为"写操作成功"。前缀与 tests/test_rpc_contract.cppm 同源同判据。
+    summary = str(deco.get("summary") or "")
+    if not summary.startswith("DEBUG-ONLY"):
+        out.append("/decorate 的 summary 必须以 DEBUG-ONLY 开头（debug-only 探针，不是编辑路径；"
+                   "特性开关验收走 PUT /graph/state）")
     note = next((str(f.get("note") or "") for f in (deco.get("response") or {}).get("fields") or []
                  if isinstance(f, dict) and f.get("name") == "refusedAt"), None)
     if note is None:

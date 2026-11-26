@@ -592,7 +592,7 @@ RPC_FIELD_LITERAL_RES = (
     r'\bbody\s*\[\s*"',
 )
 # 生成物侧的路由行（与 tools/templates/rpc_schema_cppm.inja 的产出式同源）。
-# method 在生成物里是 RpcRouteMethod::get（小写枚举），对账前统一成大写再比。
+# method 在生成物里是 RpcRouteMethod::GET / Delete（Delete 用混合大小写：小写 delete 是 C++ 关键字，大写 DELETE 撞 Vulkan 头的同名宏），对账前统一成大写再比。
 # 批 2 起行尾多两枚：manualShape 档 + 该端点的字段表变量名（字段级对账的挂载点）。
 RPC_SCHEMA_ROUTE_RE = (
     r'RpcRouteDef\{\s*RpcRouteId::(?P<id>\w+)\s*,\s*RpcRouteMethod::(?P<method>\w+)\s*,\s*'
@@ -738,6 +738,9 @@ HOT_RELOAD_WATCH_KEY = 'watch(sourceDir / "scene.lua"'  # 回调体的定位锚�
 # `--update-hot-reload-baseline` 收账 = 把护栏的覆盖面削掉）。正确反应是把搬去的文件补进这里。
 HOT_RELOAD_FRAME_FILES = ("rgl/scene/render_list_impl.cppm",
                           "rgl/scene/render_list_scene_tail.cppm")
+# S5 参数面：scene.lua 回调里 hot 参数经 scene_param_mirror 的唯一映射写入（不是直接
+# `env.x =`）。护栏必须认出这条路径，否则「接了却被报没接」会诱导人去基线登记假理由。
+HOT_RELOAD_PARAM_MIRROR_FILE = "rgl/base/scene_param_mirror.cppm"
 HOT_RELOAD_CTX_FILE = "rgl/base/scene_context.cppm"       # SceneEnv 字段声明 = 抽取结果的自检表
 HOT_RELOAD_CTX_STRUCT = "export struct SceneEnv {"
 HOT_RELOAD_BASELINE_FILE = "tools/checks/hot_reload_baseline.json"

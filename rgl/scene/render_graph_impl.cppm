@@ -238,6 +238,7 @@ std::expected<void, Error> registerAttachment(const RgAttachmentDesc& att, Compi
 		.frameStartDiscard = frameStartDiscards(att.kind),
 		.history = att.history,  // 跨帧历史（planBarrier 帧首 src 提档的依据）
 		.storageImage = att.storageImage,  // compute 输出（执行器 RT 装配走 STORAGE 规格）
+		.reserved = att.reserved,  // S4.5：预规划占位（warning 跳过 + 观测面）
 	});
 	ctx.slots.emplace_back();
 	return {};
@@ -491,7 +492,8 @@ std::expected<void, Error> advanceCursors(const CompiledRenderGraph& graph,
  */
 std::expected<void, Error> checkHistoryAttachmentsWritten(const CompileCtx& ctx) {
 	for (size_t slot = 0; slot < ctx.graph.attachments.size(); ++slot)
-		if (ctx.graph.attachments[slot].history && !ctx.slots[slot].everWritten)
+		if (ctx.graph.attachments[slot].history && !ctx.slots[slot].everWritten
+			&& !ctx.graph.attachments[slot].reserved)
 			return std::unexpected(rgError(fmt::format(
 				"render_graph: history attachment '{}' is never written by any pass "
 				"(cross-frame history needs a writer to carry into the next frame)",
@@ -578,6 +580,7 @@ std::expected<void, Error> compileOnePass(uint32_t passIdx, const RgGraphDesc& d
 	plan.name = pass.name;
 	plan.kind = pass.kind;
 	plan.state = pass.state;
+	plan.entryState = pass.entryState;
 	plan.drawSource = pass.drawSource;
 	plan.viewport = pass.viewport;  // Phase 11 批 11.2：图集分块子矩形（默认全零 = 跟随）
 	if (pass.kind == RgPassKind::compute) {
@@ -633,11 +636,15 @@ std::expected<CompiledRenderGraph, Error> compileRenderGraph(
 	if (auto r = finishPresent(ctx); !r)
 		return std::unexpected(std::move(r).error());
 
-	for (uint32_t i = 0; i < ctx.slots.size(); ++i)
-		if (ctx.slots[i].useCount == 0)
+	for (uint32_t i = 0; i < ctx.slots.size(); ++i) {
+		// S4.5：reserved 附件一旦被本帧某个 pass 引用，就不再是“占位”，观测面按普通附件报。
+		if (ctx.slots[i].useCount > 0)
+			ctx.graph.attachments[i].reserved = false;
+		if (ctx.slots[i].useCount == 0 && !ctx.graph.attachments[i].reserved)
 			ctx.graph.warnings.push_back(fmt::format(
 				"render_graph: attachment '{}' is never used by any pass",
 				ctx.graph.attachments[i].name));
+	}
 
 	return std::move(ctx.graph);
 }

@@ -121,6 +121,37 @@ std::string_view capabilityKeyName(RgCapabilityKey key) {
 	return "?";
 }
 
+/** 常驻资源键可读名（声明/契约见主接口；穷尽 switch，加键必须编译不过）。 */
+std::string_view residencyKeyName(RgResidencyKey key) {
+	switch (key) {
+		case RgResidencyKey::taaChain: return "taaChain";
+		case RgResidencyKey::ssrChain: return "ssrChain";
+		case RgResidencyKey::aoApply: return "aoApply";
+		case RgResidencyKey::velocity: return "velocity";
+		case RgResidencyKey::contactShadow: return "contactShadow";
+		case RgResidencyKey::pointShadow: return "pointShadow";
+		case RgResidencyKey::shadowVariants: return "shadowVariants";
+		case RgResidencyKey::izb: return "izb";
+		case RgResidencyKey::pickingService: return "pickingService";
+		case RgResidencyKey::tlas: return "tlas";
+		case RgResidencyKey::rtao: return "rtao";
+		case RgResidencyKey::fsrModule: return "fsrModule";
+		case RgResidencyKey::evssmModule: return "evssmModule";
+		case RgResidencyKey::rtgiRealtimeModule: return "rtgiRealtimeModule";
+		case RgResidencyKey::count: return "count";
+	}
+	return "?";
+}
+
+/** 缺的第一项常驻资源（声明/契约见主接口）。 */
+std::optional<RgResidencyKey> missingResidency(const RgImplementationDesc& impl,
+	const RgResidency& residency) {
+	for (const auto key : impl.requiresResidency)
+		if (!residency.has(key))
+			return key;
+	return std::nullopt;
+}
+
 /** 缺的第一项能力（声明/契约见主接口）。 */
 std::optional<RgCapabilityKey> missingCapability(const RgImplementationDesc& impl,
 	const RgCapability& capability) {

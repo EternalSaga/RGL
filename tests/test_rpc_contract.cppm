@@ -8,11 +8,11 @@ module;
  *
  * 被测 = 「一张路由表 + 两个查表函数 + 一份路由回包 + 每端点的请求字段表 + 形状校验」。
  * 它们取代了原先散在注册 / 分发 / 超时 / 回包 / 各处理函数手写解析里的字面量，所以本文件钉的
- * 是**这张表能不能当唯一来源**：表非空、身份与路径各自唯一、超时可用、查表双向可逆、回包逐条
- * 来自表；批 2 起再加：字段表逐条被 `rpcValidateRequest` 消费，且消费结果与 schema 声明一致。
+ * 是**这张表能不能当唯一来源**：表非空、身份与 (路径,方法) 各自唯一、超时可用、查表双向可逆、
+ * 回包逐条来自表；批 2 起再加：字段表逐条被 `rpcValidateRequest` 消费，且消费结果与 schema 声明一致。
  *
  * ## 期望值出处（独立于被测实现）
- * 断言的判据是**路由表与形状约束这一层的契约**（唯一性、正数超时、方法只有两档、查表可逆、
+ * 断言的判据是**路由表与形状约束这一层的契约**（唯一性、正数超时、四档方法、查表可逆、
  * 回包元素形态 `"<METHOD> <path>"`、"声明了约束就必须能拒掉违反它的输入"），不是"生成物今天
  * 长什么样"。回包元素的期望串在测试里按契约式自己拼（`methodText + " " + path`），不抄被测函数
  * 的拼接结果——拼接写坏了才需要它红。
@@ -31,14 +31,18 @@ module;
  *  - 批 2 正向锚：一条**完全合法**的请求必须过闸（否则"全拒"也能让下面所有反向用例绿）；
  *  - 批 2 反向：缺必填 / 类型错 / 下界 / 上界 / 空串 / 白名单外 / 互斥 / 未知字段，八类各一条，
  *    且**每条都断言归因指向该指的那个字段**（只断"非空"= 任何一条错都能让它绿）；
- *  - 批 2 边界：`manualShape` 端点（/pass）必须**不**执行表内约束（止损线语义），但未知字段
- *    闸门必须照响（那道闸不依赖约束声明）。
+ *  - 批 2 边界：`manualShape` 端点（如 /graph/state 的写入面）必须**不**执行表内约束
+ *    （止损线语义），但未知字段闸门必须照响（那道闸不依赖约束声明）。
+ *  - S5c 退役面：生成表里不得再有 `POST /pass`（写面走 PUT /graph/state）；`/decorate`
+ *    summary 必须以 `DEBUG-ONLY` 开头（debug-only 能力探针，不是编辑路径）。
  *
  * ## 变异红线（哪条变异让我红）
- *  路由层：把 `rpcRouteByPath` 的未命中分支从 `return {}` 改成 `return kRpcRoutes[0].id` →
+ *  路由层：把 `rpcRouteByPathAndMethod` 的方法核对摘掉 → 同路径的 GET/PUT 会被认成同一条；
  *  反向用例红（未知路径查到第 0 条 = 404 变 200）；把回包拼接从 `"{} {}"` 改成 `"{}"` →
  *  逐条断言红；把 routes 的 push 改成只推前 N−1 条 → 条数与逐条两条都红；把表里两条的 path
  *  改成相同 → 唯一性断言红（生成物的编译期 static_assert 也会先拦下，本条是它的运行期对账伙伴）。
+ *  S5c：把 `/pass` 端点写回 schema 并 reflect → 「/pass 已退役」那条红；把 `/decorate` 的
+ *  summary 删掉 `DEBUG-ONLY` 前缀 → 「debug-only 标标签」那条红（两条都只读生成表，不抄第二份名单）。
  *  形状层（批 2，这几条就是"schema 会不会变装饰"的判据）：
  *   ① 把 `rpcCheckField` 的 `if (field.required)` 改成 `if (false && field.required)` →
  *      「缺必填」那条红；② 把区间判据的 `num < *min` 改成 `num > *max`（上界半边）→
@@ -76,9 +80,20 @@ nlohmann::json validBurst() {
 	return nlohmann::json{{"n", 4}, {"dir", "screenshots"}};
 }
 
+/** 方法枚举 ↔ 上线字符串（穷尽 switch：新增一档不补映射 = 编译不过）。 */
+std::string_view methodTextOf(RpcRouteMethod method) {
+	switch (method) {
+	case RpcRouteMethod::GET: return "GET";
+	case RpcRouteMethod::POST: return "POST";
+	case RpcRouteMethod::PUT: return "PUT";
+	case RpcRouteMethod::Delete: return "DELETE";
+	}
+	return "?";  // 不可达（穷尽）
+}
+
 }  // namespace
 
-TEST_CASE("rpc 路由表：非空 + 身份/路径唯一 + 超时可用 + 方法只有两档") {
+TEST_CASE("rpc 路由表：非空 + (路径,方法)唯一 + 超时可用 + methodText 对账") {
 	// 前提守卫：空表会让下面每个 for 恒真（对空集合的断言 = 假绿）
 	REQUIRE(kRpcRouteCount > 0);
 	REQUIRE(kRpcRoutes.size() == kRpcRouteCount);
@@ -91,29 +106,53 @@ TEST_CASE("rpc 路由表：非空 + 身份/路径唯一 + 超时可用 + 方法�
 		CHECK(!route.path.empty());
 		CHECK(route.path.front() == '/');
 		CHECK(!route.summary.empty());  // 空说明这条事实只是占位，没人在读它
-		CHECK((route.method == RpcRouteMethod::get || route.method == RpcRouteMethod::post));
-		CHECK(route.methodText == (route.method == RpcRouteMethod::get ? "GET" : "POST"));
+		CHECK(route.methodText == methodTextOf(route.method));
 		for (size_t j = i + 1; j < kRpcRoutes.size(); ++j) {
-			// 重复路径 = 后一条永远查不到，而"注册了却不可达"没有任何运行期症状
-			CHECK(kRpcRoutes[i].path != kRpcRoutes[j].path);
+			// REST 下同一路径允许多方法（GET/PUT /graph/state）；唯独 (path, method) 不许重复，
+			// 否则 httplib 后注册的覆盖前一条，而"注册了却不可达"没有任何运行期症状。
+			const bool sameEndpoint = kRpcRoutes[i].path == kRpcRoutes[j].path
+				&& kRpcRoutes[i].method == kRpcRoutes[j].method;
+			CHECK_FALSE(sameEndpoint);
 			CHECK(kRpcRoutes[i].id != kRpcRoutes[j].id);
 		}
 	}
 }
 
-TEST_CASE("rpc 查表：每条路径查回自己的 id；未登记路径返回空而不是第 0 条") {
+TEST_CASE("rpc 退役面：生成表里没有 /pass；POST /pass 查不到（写面走 PUT /graph/state）") {
+	// 前提守卫：空表会让下面的反向断言恒真（没在表里 = 没有 /pass 也是假绿）
+	REQUIRE(kRpcRouteCount > 0);
+	// 只认生成表——不抄第二份路由名单。端点复活时逐条扫描必红，
+	// 查表侧同时红（分发的 404 就来自这条 nullopt，与 live 的 404 反向检查同一口径）。
+	for (const auto& route : kRpcRoutes)
+		CHECK(std::string_view(route.path) != "/pass");
+	CHECK(!rpcRouteByPathAndMethod("/pass", RpcRouteMethod::POST).has_value());
+}
+
+TEST_CASE("rpc /decorate summary 标 DEBUG-ONLY（debug-only 探针，不是编辑路径）") {
+	REQUIRE(kRpcRouteCount > 0);
+	const auto* decorate = std::ranges::find_if(kRpcRoutes, [](const RpcRouteDef& r) {
+		return std::string_view(r.path) == "/decorate";
+	});
+	// 探针端点自己没删 = 前提；删了它这条就该红（而不是找不到后恒真）
+	REQUIRE(decorate != kRpcRoutes.end());
+	// 标签来自生成表的 summary 字段——测试不抄第二份路由名单，也不另存一份标签副本
+	CHECK(std::string_view(decorate->summary).starts_with("DEBUG-ONLY"));
+}
+
+TEST_CASE("rpc 查表：每条 (路径,方法) 查回自己的 id；未登记返回空而不是第 0 条") {
 	REQUIRE(kRpcRouteCount > 0);
 	for (const auto& route : kRpcRoutes) {
-		const auto hit = rpcRouteByPath(route.path);
+		const auto hit = rpcRouteByPathAndMethod(route.path, route.method);
 		REQUIRE(hit.has_value());
 		CHECK(*hit == route.id);
 		CHECK(&rpcRouteById(*hit) == &route);  // 身份 → 条目可逆（分发与超时共用同一条目）
 	}
-	// 反向：未登记的路径必须是 nullopt（分发侧据此出 404）
-	CHECK(!rpcRouteByPath("/nope").has_value());
-	CHECK(!rpcRouteByPath("").has_value());
-	CHECK(!rpcRouteByPath("/sta").has_value());    // 前缀不算命中（不是子串匹配）
-	CHECK(!rpcRouteByPath("state").has_value());   // 少斜杠不算命中
+	// 反向：未登记的路径/方法必须是 nullopt（分发侧据此出 404）
+	CHECK(!rpcRouteByPathAndMethod("/nope", RpcRouteMethod::GET).has_value());
+	CHECK(!rpcRouteByPathAndMethod("", RpcRouteMethod::GET).has_value());
+	CHECK(!rpcRouteByPathAndMethod("/sta", RpcRouteMethod::GET).has_value());
+	CHECK(!rpcRouteByPathAndMethod("state", RpcRouteMethod::GET).has_value());
+	CHECK(!rpcRouteByPathAndMethod("/", RpcRouteMethod::PUT).has_value());
 }
 
 TEST_CASE("rpc 路由回包：逐条来自生成表、顺序一致、形状是对象") {
@@ -141,7 +180,7 @@ TEST_CASE("rpc 字段表：POST 端点有字段表、字段名端点内唯一、
 	size_t declaredFields = 0;
 	size_t postWithFields = 0;
 	for (const auto& route : kRpcRoutes) {
-		if (route.method == RpcRouteMethod::post && !route.requestFields.empty())
+		if (route.method == RpcRouteMethod::POST && !route.requestFields.empty())
 			++postWithFields;
 		for (size_t i = 0; i < route.requestFields.size(); ++i) {
 			const auto& f = route.requestFields[i];
@@ -202,11 +241,6 @@ TEST_CASE("rpc 形状校验：正向锚 —— 合法请求必须过闸（全拒
 		nlohmann::json{{"width", 640}, {"height", 480}})
 		.empty());
 	CHECK(rpcValidateRequest(RpcRouteId::quit, nlohmann::json::object()).empty());
-	// /pass 是 manualShape：三条形状检查留在处理函数，表里只登记名字 ⟹ 任何组合都过得了表
-	CHECK(rpcValidateRequest(RpcRouteId::pass, nlohmann::json::object()).empty());
-	CHECK(rpcValidateRequest(RpcRouteId::pass,
-		nlohmann::json{{"name", "highlight"}})
-		.empty());
 }
 
 TEST_CASE("rpc 形状校验：反向八类各归各的字段（只断非空 = 任何一条错都能让它绿）") {
@@ -299,15 +333,16 @@ TEST_CASE("rpc 形状校验：归因顺序 = 契约（先字段后未知、先�
 }
 
 TEST_CASE("rpc 形状校验：manualShape 端点不执行表内约束，但未知字段闸门照响") {
-	// 止损线语义的两半，缺一半就没人发现：
-	// ① 表里没声明约束 ⟹ 什么都不拒（/pass 的三条检查在处理函数里）
-	CHECK(rpcValidateRequest(RpcRouteId::pass, nlohmann::json::object()).empty());
-	CHECK(rpcValidateRequest(RpcRouteId::pass,
-		nlohmann::json{{"toggle_frames", 0}})  // 处理函数会拒，但**表**不拒
+	// 止损线语义的两半，缺一半就没人发现。主体取仍活着的 manualShape 写入面
+	// /graph/state（/pass 已于 S5c 退役，不能拿它当通用形状用例的载体）：
+	// ① 表里没声明约束 ⟹ 什么都不拒（逐层检查留在 codec/handler 里）
+	CHECK(rpcValidateRequest(RpcRouteId::graphStatePut, nlohmann::json::object()).empty());
+	CHECK(rpcValidateRequest(RpcRouteId::graphStatePut,
+		nlohmann::json{{"baseRevision", 0}})  // handler 会拒，但**表**不拒
 		.empty());
 	// ② 未知字段闸门不依赖约束声明 ⟹ 必须仍然拒
-	CHECK(rpcValidateRequest(RpcRouteId::pass,
-		nlohmann::json{{"name", "highlight"}, {"zz", 1}})
+	CHECK(rpcValidateRequest(RpcRouteId::graphStatePut,
+		nlohmann::json{{"state", 1}, {"zz", 1}})
 		.find("zz") != std::string::npos);
 }
 
@@ -319,7 +354,7 @@ TEST_CASE("rpc 形状校验：GET 端点的字段表为空（表非空 = 有人�
 	// 反向锚：POST 端点里确实有非空表（否则上面两条对"整张表都是空的"也成立 = 假绿）
 	bool anyPostHasFields = false;
 	for (const auto& route : kRpcRoutes)
-		if (route.method == RpcRouteMethod::post && !route.requestFields.empty())
+		if (route.method == RpcRouteMethod::POST && !route.requestFields.empty())
 			anyPostHasFields = true;
 	CHECK(anyPostHasFields);
 }

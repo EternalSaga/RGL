@@ -12,6 +12,9 @@ import param_semantics_generated;  // 面板控件语义元数据（label/range/
 import lights_types_generated;      // kMaxLights（灯槽数组上界）
 import ecs;               // SelectedObject ctx
 import scene_context;     // Light / MaterialRef / SceneEnv 组件与 ctx
+import runtime_config;    // SsrTuning ctx（hot 镜像的另一半）
+import scene_param_mirror;  // applyHotParam（/param 的 ao/TAA 写入走同一映射，不另建第二套）
+import param_value;    // RgParamValue（hot 写入载荷；与镜像表同一枚值类型）
 
 namespace RGL {
 
@@ -54,6 +57,11 @@ void appendMaterialControls(ParamPage& page, RGL::AssetTable& assets, uint32_t m
 std::vector<ParamPage> buildDebugParamPages(entt::registry& rg, RGL::AssetTable& assets) {
 	ParamPage renderPage{.name = "渲染"};
 	auto& env = rg.ctx().get<SceneEnv>();
+	auto& tuning = rg.ctx().get<SsrTuning>();
+	// S5 参数面：ao.strength / TAA 的写入与 service 的 param sink 共用 applyHotParam。
+	auto writeHot = [&env, &tuning](std::string_view node, std::string param, float v) {
+		applyHotParam(node, RgParamValue{.name = std::move(param), .number = v}, env, tuning);
+	};
 	renderPage.sliders.push_back({.label = std::string(semantics::kEnvExposure.label),
 		.minValue = semantics::kEnvExposure.minValue, .maxValue = semantics::kEnvExposure.maxValue,
 		.speed = semantics::kEnvExposure.speed,
@@ -64,19 +72,19 @@ std::vector<ParamPage> buildDebugParamPages(entt::registry& rg, RGL::AssetTable&
 		.minValue = semantics::kAoStrength.minValue, .maxValue = semantics::kAoStrength.maxValue,
 		.speed = semantics::kAoStrength.speed,
 		.get = [&env] { return env.aoStrength; },
-		.set = [&env](float v) { env.aoStrength = v; }});
+		.set = [writeHot](float v) { writeHot("ao", "strength", v); }});
 	// 批 12.6 TAA 运行参数（图形态 = 启动期 taa.enabled 定，UI 只调"混多强/抖多大"；
 	// enabled 不进 UI：会话内翻它会出现「抖了但图里没滤波」的半开态）。
 	renderPage.sliders.push_back({.label = std::string(semantics::kTaaFeedback.label),
 		.minValue = semantics::kTaaFeedback.minValue, .maxValue = semantics::kTaaFeedback.maxValue,
 		.speed = semantics::kTaaFeedback.speed,
 		.get = [&env] { return env.taaFeedback; },
-		.set = [&env](float v) { env.taaFeedback = v; }});
+		.set = [writeHot](float v) { writeHot("aa", "temporal.feedback", v); }});
 	renderPage.sliders.push_back({.label = std::string(semantics::kTaaJitterScale.label),
 		.minValue = semantics::kTaaJitterScale.minValue, .maxValue = semantics::kTaaJitterScale.maxValue,
 		.speed = semantics::kTaaJitterScale.speed,
 		.get = [&env] { return env.taaJitterScale; },
-		.set = [&env](float v) { env.taaJitterScale = v; }});
+		.set = [writeHot](float v) { writeHot("aa", "temporal.jitter_scale", v); }});
 	renderPage.sliders.push_back({.label = std::string(semantics::kEnvIntensity.label),
 		.minValue = semantics::kEnvIntensity.minValue, .maxValue = semantics::kEnvIntensity.maxValue,
 		.speed = semantics::kEnvIntensity.speed,

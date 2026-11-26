@@ -27,8 +27,8 @@ namespace RGL {
 	// 仅读 @56 曝光（exposure 键；出厂值在 sidecar 的 scene 段），hasSceneData = true；extra 仅
 	// scene_hdr 采样槽 + 共享 sampler。执行器 drawLight 分支按 state 名 "tonemap" 取本条目。
 	uint32_t ShaderRegistry::addTonemapEntry(uint32_t sceneHdrSlot, uint32_t aoSlot,
-		uint32_t samplerSlot) {
-		if (auto idx = pipelineIndex("tonemap"))
+		uint32_t samplerSlot, std::string_view stateName) {
+		if (auto idx = pipelineIndex(stateName))
 			return *idx;
 		const RGL::PipelineSpec* spec = findSpec("tonemap");
 		if (!spec)
@@ -50,17 +50,18 @@ namespace RGL {
 			// Phase 11 批 11.4：ao 遮蔽量（施加强度 0 时逐位旁路，绑定恒在）
 			{.binding = 6, .sampler = false, .heapSlot = aoSlot},
 		};
-		auto entry = PipelineEntry{.name = "tonemap",
+		auto entry = PipelineEntry{.name = std::string{stateName},
 			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
 				"tonemap"),
 			.spec = *spec, .bindings = b};
 		const uint32_t index = static_cast<uint32_t>(entries.size());
 		indexByName[entry.name] = index;
 		entries.push_back(std::move(entry));
+		fullscreenStates.push_back(std::string{stateName});
 		if (auto* logger = RLLogger::getInstance())
 			logger->debug(
-				"pipeline entry: tonemap (scene_hdr slot {}, ao slot {}) → 下标 {}",
-				sceneHdrSlot, aoSlot, index);
+				"pipeline entry: {} (scene_hdr slot {}, ao slot {}) → 下标 {}",
+				stateName, sceneHdrSlot, aoSlot, index);
 		return index;
 	}
 
@@ -152,12 +153,14 @@ namespace RGL {
 
 	/**
 	 * addContactShadowEntry 实现（契约见接口注释；债-178 接触阴影，2026-11-07 三档化）。
-	 * **条目名 = pass state = `"contact_shadow"`（不带档后缀）**，执行器按 state 查条目
-	 * ⟹ 少建这一条 = Renderer 构造期 throw 点名 state（`findMissingGraphEntry`，不是静默不画）。
-	 * 带档后缀的只有 **spec**（选哪份 frag）。
+	 * **pass.state 恒为 `"contact_shadow"`**；条目名由 stateName 给（ss 档 = 基础名，rt 档 =
+	 * `variantStateName` 产出的 `contact_shadow_rt`），执行器按 entryState 查条目 ⟹ 少建
+	 * 该条目 = Renderer 构造期 throw 点名 state（`findMissingGraphEntry`，不是静默不画）。
+	 * spec 由 mode 选（哪份 frag），与条目名不是同一个轴。
 	 */
 	uint32_t ShaderRegistry::addContactShadowEntry(ContactShadowMode mode, uint32_t depthSlot,
-		uint32_t samplerSlot, uint32_t positionSlot, uint32_t normalSlot, uint32_t tlasSlot) {
+		uint32_t samplerSlot, uint32_t positionSlot, uint32_t normalSlot, uint32_t tlasSlot,
+		std::string_view stateName) {
 		// 档 → spec。🔴 穷尽 switch 不写 default（-Wcovered-switch-default 已第一方启用）：
 		// 将来加第四档时编译器直接点名这里没改。
 		const char* specName = nullptr;
@@ -171,7 +174,7 @@ namespace RGL {
 			case ContactShadowMode::screenSpace: specName = "contact_shadow_ss"; break;
 			case ContactShadowMode::rayTraced: specName = "contact_shadow_rt"; break;
 		}
-		if (auto idx = pipelineIndex("contact_shadow"))
+		if (auto idx = pipelineIndex(stateName))
 			return *idx;
 		const RGL::PipelineSpec* spec = findSpec(specName);
 		if (!spec)
@@ -207,17 +210,19 @@ namespace RGL {
 		// 与 rtgi 无关（调用方保证已领）。
 		if (mode == ContactShadowMode::rayTraced)
 			b.extra.push_back({.binding = 8, .sampler = false, .heapSlot = tlasSlot});
-		auto entry = PipelineEntry{.name = "contact_shadow",
+		auto entry = PipelineEntry{.name = std::string{stateName},
 			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
-				"contact_shadow"),
+				stateName),
 			.spec = *spec, .bindings = b};
 		const uint32_t index = static_cast<uint32_t>(entries.size());
 		indexByName[entry.name] = index;
 		entries.push_back(std::move(entry));
+		fullscreenStates.push_back(std::string{stateName});
 		if (auto* logger = RLLogger::getInstance())
-			logger->info("pipeline entry: contact_shadow（债-178 接触阴影，档 {}，{}；"
+			logger->info("pipeline entry: {}（债-178 接触阴影，档 {}，{}；"
 				"depth slot {} / position slot {} / normal slot {}{}）→ 下标 {}",
-				contactShadowModeName(mode), specName, depthSlot, positionSlot, normalSlot,
+				stateName, contactShadowModeName(mode), specName, depthSlot, positionSlot,
+				normalSlot,
 				mode == ContactShadowMode::rayTraced
 					? fmt::format(" / TLAS slot {}", tlasSlot) : std::string{}, index);
 		return index;
@@ -229,8 +234,8 @@ namespace RGL {
 	 * 构造期 throw 点名 state。无 mode 参数：只有 "rt" 一档落图，"off" 时调用方根本不建条目。
 	 */
 	uint32_t ShaderRegistry::addPointShadowEntry(uint32_t positionSlot, uint32_t normalSlot,
-		uint32_t tlasSlot) {
-		if (auto idx = pipelineIndex("point_shadow"))
+		uint32_t tlasSlot, std::string_view stateName) {
+		if (auto idx = pipelineIndex(stateName))
 			return *idx;
 		const RGL::PipelineSpec* spec = findSpec("point_shadow");
 		if (!spec)
@@ -252,16 +257,18 @@ namespace RGL {
 			{.binding = 7, .sampler = false, .heapSlot = normalSlot},
 			{.binding = 8, .sampler = false, .heapSlot = tlasSlot},
 		};
-		auto entry = PipelineEntry{.name = "point_shadow",
+		auto entry = PipelineEntry{.name = std::string{stateName},
 			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
-				"point_shadow"),
+				stateName),
 			.spec = *spec, .bindings = b};
 		const uint32_t index = static_cast<uint32_t>(entries.size());
 		indexByName[entry.name] = index;
 		entries.push_back(std::move(entry));
+		fullscreenStates.push_back(std::string{stateName});
 		if (auto* logger = RLLogger::getInstance())
-			logger->info("pipeline entry: point_shadow（前向点光硬阴影；position slot {} / "
-				"normal slot {} / TLAS slot {}）→ 下标 {}", positionSlot, normalSlot, tlasSlot, index);
+			logger->info("pipeline entry: {}（前向点光硬阴影；position slot {} / "
+				"normal slot {} / TLAS slot {}）→ 下标 {}", stateName, positionSlot, normalSlot,
+				tlasSlot, index);
 		return index;
 	}
 
@@ -299,8 +306,8 @@ namespace RGL {
 
 	/** addTaaEntry 实现（契约见接口注释；批 12.6，仿 addTonemapEntry 三步曲）。 */
 	uint32_t ShaderRegistry::addAoApplyEntry(uint32_t colorSlot, uint32_t aoSlot,
-		uint32_t samplerSlot) {
-		if (auto idx = pipelineIndex("ao_apply"))
+		uint32_t samplerSlot, std::string_view stateName) {
+		if (auto idx = pipelineIndex(stateName))
 			return *idx;
 		const RGL::PipelineSpec* spec = findSpec("ao_apply");
 		if (!spec)
@@ -321,19 +328,21 @@ namespace RGL {
 			{.binding = 5, .sampler = true, .samplerHeapOffset = samplerHeapOffset},
 			{.binding = 6, .sampler = false, .heapSlot = aoSlot},
 		};
-		auto entry = PipelineEntry{.name = "ao_apply",
+		auto entry = PipelineEntry{.name = std::string{stateName},
 			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
 				"ao_apply"),
 			.spec = *spec, .bindings = b};
 		const uint32_t index = static_cast<uint32_t>(entries.size());
 		indexByName[entry.name] = index;
 		entries.push_back(std::move(entry));
+		fullscreenStates.push_back(std::string{stateName});
 		return index;
 	}
 
 uint32_t ShaderRegistry::addTaaEntry(uint32_t colorSlot, uint32_t historySlot,
-			uint32_t depthSlot, uint32_t samplerSlot, uint32_t pointSlot, uint32_t aoSlot) {
-		if (auto idx = pipelineIndex("taa"))
+			uint32_t depthSlot, uint32_t samplerSlot, uint32_t pointSlot, uint32_t aoSlot,
+			std::string_view stateName) {
+		if (auto idx = pipelineIndex(stateName))
 			return *idx;
 		const RGL::PipelineSpec* spec = findSpec("taa");
 		if (!spec)
@@ -360,16 +369,17 @@ uint32_t ShaderRegistry::addTaaEntry(uint32_t colorSlot, uint32_t historySlot,
 			// 批 13.6：AO 施加点搬进本 pass（时域滤波之前）——与 tonemap 条目复用同一个 ao 槽
 			{.binding = 9, .sampler = false, .heapSlot = aoSlot},
 		};
-		auto entry = PipelineEntry{.name = "taa",
+		auto entry = PipelineEntry{.name = std::string{stateName},
 			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
 				"taa"),
 			.spec = *spec, .bindings = b};
 		const uint32_t index = static_cast<uint32_t>(entries.size());
 		indexByName[entry.name] = index;
 		entries.push_back(std::move(entry));
+		fullscreenStates.push_back(std::string{stateName});
 		if (auto* logger = RLLogger::getInstance())
-			logger->debug("pipeline entry: taa (color slot {}, history slot {}) → 下标 {}",
-				colorSlot, historySlot, index);
+			logger->debug("pipeline entry: {} (color slot {}, history slot {}) → 下标 {}",
+				stateName, colorSlot, historySlot, index);
 		return index;
 	}
 

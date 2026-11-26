@@ -15,12 +15,16 @@ import param_registry;   // ParamPage / DebugPanelState（页结构 + 材质选�
 import camera;       // Camera ctx（/camera 写、/state 读）
 import debug_rpc_burst;  // /shotburst 协议判据（形状解析 + 锚点裁决，rlbase 层纯逻辑）
 import debug_rpc_shape;   // 批 2：请求形状校验（消费 rpc_schema.lua 生成表）
-import debug_rpc_claim;   // 认领阶段（查表 + 方法核对 + 形状闸），自分发宿主拆出（行数红线）
+import debug_rpc_claim;   // 认领阶段（方法词表 + 查表 + 形状闸），自分发宿主拆出（行数红线）
 import debug_rpc_camera;  // 相机协议（姿态 JSON + /camera 套用），/state 与 /camera 共用一份编码
 import debug_rpc_payload;  // B2-5：应答形状闸 + 参数页↔JSON 编解码（拆出去顶的是文件行数红线）
 import debug_rpc_capabilities;  // 能力观测批 1：capabilities 段拼装 + 批 3 失败类别→状态码（纯函数，判据在 tests/）
                            //   + 批 2：fsr 段拼装（申报侧 × 生效侧八枚事实，同一纯函数模块）
 import debug_rpc_decorate;     // 能力观测批 4：/decorate 探针（词表 + 分类 + 会话 + 结算全在这一家）
+import debug_rpc_graph;         // /graph 只读面的 JSON 投影 + 写操作结果正文（纯逻辑，零设备）
+import debug_rpc_graph_rest;    // S5b-4：REST 写请求收单 + 在途表 + 状态码结算（纯逻辑，零设备）
+import debug_rpc_graph_codec;   // RgRestKind（收单分类；接口不 re-export 兄弟模块，显式 import）
+import render_graph_editor_service;  // registry ctx 里 shared_ptr 持有的图编辑服务（本文件只取 raw 指针）
 import scene_context;    // 能力观测批 2：SceneEnv 的 FSR 申报侧两枚 + 抖动生效值
 import frame_draw_list;  // 债-134：/state 的透明段条数 = segmentSpan("transparent", …)（段口径单源）
 import rpc_schema_generated;  // 路由表（分发的唯一来源；真相源 = rgl/rpc_schema.lua）
@@ -79,16 +83,24 @@ struct RpcWiring {
 	std::string pendingShotFile;              // 期望 PNG 相对路径（gbuf 通道路径由写盘方定）
 	uint32_t shotSeq = 0;                     // 缺省文件名序号（screenshots/rpc_<N>.png）
 	uint32_t frame = 0;                       // 帧计数（/state 与根路由回显，纯观测）
-	// ── /pass 逐帧翻转（批次 B2-5）：与 /shotburst 同一个理由的同一个解法 ──
-	// 逐帧切换必须落在帧边界（渲染线程 tick），不能由 HTTP 往返驱动（跨几帧看墙钟）。
-	std::string passToggleName;      ///< 翻转目标 pass 名
-	uint32_t passToggleRemaining = 0;  ///< 还要翻几帧（0 = 没在跑）
-	bool passToggleNext = false;     ///< 下一帧要置的状态（每帧取反）
 	// ── /decorate 动态能力探针（能力观测批 4）：会话状态本体在 debug_rpc_decorate ──
 	// 改图走 Renderer 既有复合事务（安全点执行），收单在帧边界、结果要下一帧才读得到；
 	// 探针**不新开一条写图路径**（谁申请不等于谁执行在运行期的形态）。
 	DecorateSession decorate;
+	// ── /graph REST 写面（S5b-4）：跨帧在途表（ticket → 句柄 + preview 状态码策略）──
+	RgRestWaiters pendingGraphEdits;
 };
+
+/**
+ * registry ctx 里的图编辑服务（`wireGraphEditorService` 用 `shared_ptr` 持有并 emplace）。
+ * 只取 raw 指针：再复制一份 `shared_ptr` 就是第二所有权，而本接线既不延长服务寿命也不负责
+ * 停机（装配 / drain 钩子持有它，main_impl 管停机与 cancelPending）。
+ * @return nullptr = 没装配（门全关；rpc 门开时应已构造，缺位按 503 出声）
+ */
+RgGraphEditorService* graphService(RpcWiring& w) {
+	auto* holder = w.registry.ctx().find<std::shared_ptr<RgGraphEditorService>>();
+	return holder ? holder->get() : nullptr;
+}
 
 /** GET /state：相机姿态 + 全部参数页（label 发现面，/param 按 label 寻址）。 */
 RpcOutcome rpcHandleState(RpcWiring& w) {
@@ -459,69 +471,22 @@ RpcOutcome rpcHandleResize(RpcWiring& w, const nlohmann::json& body) {
 }
 
 /**
- * POST /pass（批次 B2-5：pass 级动态开关）。
- *
- * 两种体：
- *  - `{"name": "highlight", "on": true|false}` → 收单一次意图，下个安全点生效（≤1 帧）；
- *  - `{"name": "highlight", "toggle_frames": N}` → **逐帧翻转 N 帧**（压力模态）。
- *
- * 为什么必须有第二种：逐帧切换是本批的测试模态（宪法：正确性 + ≤1 帧延迟，不是 SLA），
- * 而"逐帧"用 HTTP 驱动**做不到**——两次 POST 之间引擎自由跑帧，跨了几帧看墙钟时序，
- * 与 `/shotburst` 当年同一个理由。帧边界翻转落在 tick 里（渲染线程、drawFrame 之前），
- * 连续性由帧循环保证，与 HTTP 时序无关。
- *
- * ⚠ 应答里的 `passes` / `recompiles` 是**收单时刻**的读数（生效在之后的安全点），
- * 判据要读生效后的值就再发一次 `/state`——这里不回"未来"，否则读数与帧号对不上。
- *
- * 🔴 本端点是能力表里唯一标了 `manualShape` 的：`on` 是**条件性必填**（只在未给
- * `toggle_frames` 时才要），而约束语言只表达无条件必填/类型/范围/白名单/互斥——为一条端点
- * 加"requiredUnless"就是把字段约束语言往 OpenAPI 方向做（`docs/rpc_单源_plan.md` 风险 2）。
- * ⟹ 下面三条形状检查留在本函数，字段名仍吃生成常量、未知字段闸门照跑（分发层那次
- * `rpcValidateRequest`）。**残余面**：schema 与这三条手写检查之间无机器对账——改这里的
- * 判据不会有人回来改 schema 的字段清单，反之亦然。
- * @param w 装配态
- * @param body 见上
+ * /graph 七条路由接线：服务缺位当场 503，否则把路由语义交给 debug_rpc_graph_rest
+ * （只读面投影 + 写路由收单 + 在途表策略都住那边，本宿主只管帧边界与 registry）。
  */
-RpcOutcome rpcHandlePass(RpcWiring& w, const nlohmann::json& body) {
-	if (!body.contains(rpc_field::pass::name))
-		return rpcFail(400,
-			"pass: 需要 \"name\"（装配期登记过、可动态开关的 pass 名；见 /state 的 graph.dynamicPasses）");
-	const std::string name = body.at(rpc_field::pass::name).get<std::string>();
-	if (body.contains(rpc_field::pass::toggle_frames)) {
-		const auto frames = body.at(rpc_field::pass::toggle_frames).get<uint32_t>();
-		if (frames == 0)
-			return rpcFail(400, "pass: toggle_frames 必须 > 0");
-		if (w.passToggleRemaining > 0)
-			return rpcFail(409, "pass: 已有一批逐帧翻转在跑（一帧只能有一个意图）");
-		w.passToggleName = name;
-		w.passToggleRemaining = frames;
-		w.passToggleNext = false;  // tick 先翻一次 ⇒ 第 1 帧就换状态
-		return rpcOk({{"ok", true}, {"name", name}, {"toggleFrames", frames},
-			{"startFrame", w.frame + 1}, {"frame", w.frame}});
-	}
-	if (!body.contains(rpc_field::pass::on))
-		return rpcFail(400, "pass: 需要 \"on\"(bool) 或 \"toggle_frames\"(uint)");
-	const bool on = body.at(rpc_field::pass::on).get<bool>();
-	w.renderer.requestPassToggle(name, on);
-	const auto graph = w.renderer.graphStatus();
-	return rpcOk({{"ok", true}, {"name", name}, {"on", on},
-		{"passes", graph.passCount}, {"recompiles", graph.recompiles}, {"frame", w.frame}});
-}
-
-/**
- * 逐帧翻转的帧边界推进（B2-5；tick 里调，渲染线程、drawFrame 之前）。
- * @param w 装配态
- */
-void rpcTickPassToggle(RpcWiring& w) {
-	if (w.passToggleRemaining == 0)
+void dispatchGraphRoute(RpcWiring& w, RpcRouteId route, const nlohmann::json& body,
+	const RpcResponder& responder) {
+	auto* service = graphService(w);
+	if (!service) {
+		responder.resolve(503, rpcFail(503,
+			"图编辑服务未装配（diagnostics.rpc 门开时应已构造）").body.dump());
 		return;
-	--w.passToggleRemaining;
-	w.passToggleNext = !w.passToggleNext;
-	w.renderer.requestPassToggle(w.passToggleName, w.passToggleNext);
+	}
+	dispatchGraphRoute(*service, route, body, responder, w.pendingGraphEdits);
 }
 
 /**
- * 分发（GET 与 POST 同一条路）：方法门 → body 解析 → **`rpcClaimRoute`（查表 + 形状闸）
+ * 分发（四档方法同一条路）：方法门 → body 解析 → **`rpcClaimRoute`（查表 + 形状闸）
  * → 穷尽 switch**。
  *
  * 🔴 为什么 switch 里**不写 default**：404 是「路径不在表里」，不是「表里某个 id 没处理」。
@@ -544,15 +509,16 @@ void rpcDispatch(RpcWiring& w, const RpcRequest& request, RpcResponder responder
 		responder.resolve(outcome.status, outcome.body.dump());
 	};
 	try {
-		// 方法先判：非 GET 非 POST 一律 405，连路径都不看（与重构前同序）
-		const bool isPost = request.method == "POST";
-		if (!isPost && request.method != "GET") {
+		// 方法先判：四档之外一律 405，连路径都不看（与重构前同序）
+		const auto method = rpcMethodFromText(request.method);
+		if (!method) {
 			reply(rpcFail(405, fmt::format("method not allowed: {}", request.method)));
 			return;
 		}
-		// POST 的 body 解析在分发之前（畸形 = 400；GET 端点无 body，留 null）
+		// POST/PUT/DELETE 的 body 解析在分发之前（畸形 = 400；DELETE 空 body 视为 {}，
+		// 之后由 codec 因缺 baseRevision 出 400；GET 端点无 body，留 null）
 		nlohmann::json body;
-		if (isPost) {
+		if (*method != RpcRouteMethod::GET) {
 			body = request.body.empty()
 			    ? nlohmann::json::object()
 			    : nlohmann::json::parse(request.body, /*callback=*/nullptr, /*allow_exceptions=*/false);
@@ -562,7 +528,7 @@ void rpcDispatch(RpcWiring& w, const RpcRequest& request, RpcResponder responder
 			}
 		}
 		RpcRouteId route = RpcRouteId::routes;
-		if (auto fail = rpcClaimRoute(request, isPost, body, route); fail) {
+		if (auto fail = rpcClaimRoute(request, *method, body, route); fail) {
 			reply(*fail);
 			return;
 		}
@@ -596,11 +562,17 @@ void rpcDispatch(RpcWiring& w, const RpcRequest& request, RpcResponder responder
 		case RpcRouteId::resize:
 			reply(rpcHandleResize(w, body));
 			return;
-		case RpcRouteId::pass:
-			reply(rpcHandlePass(w, body));
-			return;
 		case RpcRouteId::decorate:  // 应答可跨帧兑现（句柄按值交出，见函数头）
 			rpcHandleDecorate(w.renderer, w.runtime, w.frame, w.decorate, body, responder);
+			return;
+		case RpcRouteId::graphCatalog:    // 三个只读面立即兑现；四条 REST 写路由跨帧
+		case RpcRouteId::graphState:
+		case RpcRouteId::graphResolution:
+		case RpcRouteId::graphStatePut:
+		case RpcRouteId::graphStatePreview:
+		case RpcRouteId::graphOverridesPut:
+		case RpcRouteId::graphOverridesDelete:
+			dispatchGraphRoute(w, route, body, responder);
 			return;
 		case RpcRouteId::quit:  // body 恒可解析（上面已兜 400），本端点无参
 			reply(rpcHandleQuit(w));
@@ -619,8 +591,10 @@ void rpcDispatch(RpcWiring& w, const RpcRequest& request, RpcResponder responder
  * wireDebugRpc 定义（契约见 debug_rpc_exec.cppm 接口注释）。要点：
  * ① 门关 / bind 失败都返回 nullptr 且**不留半装配**（server 析构自兜底，未 start 早退）；
  * ② 先 setApplier 再 start（HTTP 线程一旦起跑就可能立即消费）；
- * ③ 帧边界闭包顺序固定 = 计数 → 结算上帧 /shot → drain 本帧新请求（结算先于
- *    收单，否则已就绪的捕获会被新 /shot 判 409 busy）。
+ * ③ 帧边界闭包顺序固定 = 计数 → 结算上帧各端点（/shot / readback / gt-direct / decorate /
+ *    graph REST 写面）→ 收单本帧新请求（结算先于收单，否则已就绪的结果会被新请求判冲突）。
+ *    REST 写请求的图 drain 由 main_wiring 组合追加在本 tick 之后 ⟹ 本帧入队的写请求
+ *    在下个 tick 才结算（≤1 帧，见 dispatchGraphRoute 的注释）。
  */
 std::unique_ptr<DebugRpcServer> wireDebugRpc(entt::registry& registry, AssetTable& assets,
 	Renderer& renderer, const RuntimeConfig& runtime) {
@@ -646,7 +620,11 @@ std::unique_ptr<DebugRpcServer> wireDebugRpc(entt::registry& registry, AssetTabl
 			wiring->registry.ctx().find<GtDirectService>(),
 			wiring->registry.ctx().get<Camera>().farPlane, wiring->frame);
 		rpcSettleDecorate(wiring->renderer, wiring->decorate);  // 批 4：读上一帧安全点的事务结果定案
-		rpcTickPassToggle(*wiring);  // B2-5：逐帧翻转在**帧边界**推进（HTTP 驱动做不到逐帧）
+		// S5b-4：REST 写请求跨帧结算。⚠ **不是同帧**：本 tick 的 raw->poll() 才收进新请求，
+		// 图 drain 挂在 RPC tick 之后（main_wiring 组合追加），所以本帧入队的 PUT/DELETE 要到
+		// **下个 tick** 的这里才 poll 得到（≤1 帧）。结算先于收单，已就绪的结果不会被新请求挤掉。
+		if (auto* service = graphService(*wiring))
+			settleGraphRestEdits(*service, wiring->pendingGraphEdits);
 		raw->poll();
 	};
 	// 复用 ConfigReloadHook 帧边界（同 10.3/10.4 组合追加）：system 链之前 →

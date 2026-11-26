@@ -15,11 +15,27 @@ namespace RGL {
 
 namespace {
 
-/** appendAttachment：名字不得已存在。 */
+/** 附件形状相等（reserved 只是记账位，不参与形状比较）。 */
+bool sameAttachmentShape(const RgAttachmentDesc& a, const RgAttachmentDesc& b) {
+	return a.name == b.name && a.kind == b.kind && a.format == b.format
+		&& a.extent == b.extent && a.extentScale == b.extentScale
+		&& a.history == b.history && a.storageImage == b.storageImage;
+}
+
+/**
+ * appendAttachment：名字不得已存在。
+ * 🔴 S4.5：预先放进 base 的 **reserved** 附件是合法的「已经占好 slot」，同名同形状 = 空操作；
+ * 同名不同形状仍拒绝。这样运行期资源表可以先占位，特性 plan 仍用 appendAttachment 幂等落图。
+ */
 RgRefusal applyAppendAttachment(RgGraphDesc& desc, const RgEditOp& op) {
-	if (hasAttachment(desc, op.attachment.name))
+	const auto existing = std::ranges::find_if(desc.attachments,
+		[&](const RgAttachmentDesc& a) { return a.name == op.attachment.name; });
+	if (existing != desc.attachments.end()) {
+		if (existing->reserved && sameAttachmentShape(*existing, op.attachment))
+			return {};
 		return featureRefusal(RgRefusalCode::nameCollision, op.attachment.name, "attachment",
 			fmt::format("附件 '{}' 已存在", op.attachment.name));
+	}
 	desc.attachments.push_back(op.attachment);
 	return {};
 }

@@ -7,6 +7,7 @@ import vkerror;
 export import scene_render_config;  // PipelineSpec（管线规格）。**重新导出** ⟹ 既有写一句
                                     // import scene_config 的消费者（main:* / tests / :impl）零改动；
                                     // 抽出去的动机 → scene_render_config.cppm 文件头
+import scene_param_defaults;  // TAA/AO 节点参数默认值的唯一真相源（目录与成员初值共用；文件头有拆的判据）
 import rllogger;
 import physics_types;  // PhysicsMotion / PhysicsShapeKind（entities[].physics 段的枚举值）
 import scene_context;
@@ -196,7 +197,7 @@ export struct SceneConfig {
 	float exposure = 1.0f;                 // Phase 8 收尾：tonemap 曝光（scene.lua 顶层 exposure，ACES 前线性倍率，1.0 = 直通）
 	// Phase 11 批 11.4：SSAO 施加强度（scene.lua ao 段 ao.strength，进 scene data @60；
 	// 0 = 逐位旁路。半径/采样数等形状参数在 ao.frag.slang 内为常量，不走配置）
-	float aoStrength = 0.0f;
+	float aoStrength = kSceneAoStrength;
 	// 🔴 2026-11-06：**施加点键 `ao.in_lighting` 已删**（AO 双通道重构）。施加点由「走哪条 AO
 	// 通道」决定 = **图形态**，归 runtime.lua `ao.mode`（`AoMode`）。留在 scene 侧的只有强度。
 	// 为什么必须删（债-184 的病灶本体）：`in_lighting=true` 的 AO 只乘 IBL 漫反射，而出厂
@@ -238,8 +239,8 @@ export struct SceneConfig {
 	// 就是唯一档位）：aa_target 交付态 base_space=true 下 meanSwing / 梯度比 =
 	// 门关 0.00446/0.968 · 0.05→0.00226/0.953 · 0.02→0.00110/0.941 · **0.01→0.00062/0.932**，
 	// 三档梯度比全在 [0.85,1.02] 带内 ⟹ 带内取残差最低者（判据 = imgqa temporal-residual）。
-	float taaFeedback = 0.01f;          ///< 本帧权重（0.01 ⇒ 等效累积窗 ≈100 帧）
-	float taaJitterScale = 1.0f;        ///< 抖动幅度倍率（1 = ±0.5 像素）
+	float taaFeedback = kSceneTaaFeedback;          ///< 本帧权重（0.01 ⇒ 等效累积窗 ≈100 帧）
+	float taaJitterScale = kSceneTaaJitterScale;    ///< 抖动幅度倍率（1 = ±0.5 像素）
 	bool taaMotionCompensation = true;  ///< prevSpin 刚体补偿（关 = 纯相机重投影）
 	// 批 13.5 **基空间累积**（`taa.base_space`，**语义于批 13.5 改义**，旧名沿用）：
 	// 旧义（批 13.2）：在 tonemap 加 `+c_t` 采样偏移，把 TAA **输出**从抖动空间搬回基网格。
@@ -254,7 +255,7 @@ export struct SceneConfig {
 	//   + 历史每帧重采样）⟹ 门开/门关之差 = 本次架构改造的净效果，**同一构建可 A/B**。
 	// 默认 **true**。改前的拍板依据（游动 0.643→0.060px 等）见 git:docs/archive/phase13_plan.md §1.10；
 	// 本批改义后的实测 → git:docs/archive/taa_history_space_plan.md §5（待回填）。全案 → 同文件。
-	bool taaBaseSpace = true;
+	bool taaBaseSpace = kSceneTaaBaseSpace;
 	// ── 重投影消融门（scene.lua `taa.reprojection`，默认 true = 逐位今天）──
 	// false = **完全不重投影**：历史按「同基位置」采样（载荷 prevViewProj := 本帧抖动后
 	// viewProj、prevContentShift := 0、motion := 单位阵 ⟹ prevUvBase ≡ baseUv）。
@@ -262,7 +263,7 @@ export struct SceneConfig {
 	// spin 关时它是恒等阵 = 关与不关逐位相同）；本条关的是 **prevViewProj 相机重投影**
 	// 本身——相机运动激励下唯一有意义的重投影消融（消费方 = imgqa temporal-motion 的 M3）。
 	// 静止机位下 prevViewProj ≡ 本帧矩阵 ⟹ 本门关与不关逐位相同（对照组免费成立）。
-	bool taaReprojection = true;
+	bool taaReprojection = kSceneTaaReprojection;
 	// ── 历史拒收诊断门（scene.lua `taa.diag_reject`，默认**关**）──
 	// 开 = taa.frag 把逐像素「历史怎么了」编进 **taa_out 的 alpha 通道**（0=原样收下 /
 	// 0.25=被邻域盒裁剪 / 0.5=塌回邻域盒 centroid=拒收 / 0.75=重投影出画拒收 /

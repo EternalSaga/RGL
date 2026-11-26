@@ -32,10 +32,12 @@ export enum class RpcRouteId {
 {% for e in endpoints %}    {{ e.id }},
 {% endfor %}};
 
-/** HTTP 方法（只有这两档 ⟹ schema 写第三种方法时生成物直接编不过）。 */
+/** HTTP 方法（GET 只读 / POST 提交 / PUT 整份替换 / DELETE 清空；schema 写第五种 = 编不过）。 */
 export enum class RpcRouteMethod {
-    get,
-    post,
+    GET,
+    POST,
+    PUT,
+    Delete,  // 不能写小写 delete（C++ 关键字）或大写 DELETE（Vulkan 头有同名宏）
 };
 
 /**
@@ -104,7 +106,7 @@ inline constexpr std::array<RpcFieldDef, {% if existsIn(e, "request") %}{{ e.req
 export struct RpcRouteDef {
     RpcRouteId id;
     RpcRouteMethod method;
-    std::string_view methodText;  // 上线拼写（"GET"/"POST"），`GET /` 的 routes 数组用它
+    std::string_view methodText;  // 上线拼写（"GET"/"POST"/"PUT"/"DELETE"），`GET /` 的 routes 数组用它
     std::string_view path;
     std::string_view summary;     // 给文档参考与客户端帮助，不进任何应答体
     uint32_t timeoutMs;           // 帧边界等待超时（传输层 awaitReply 消费）
@@ -114,19 +116,22 @@ export struct RpcRouteDef {
 
 /** 全部端点（注册顺序与 `GET /` 回包顺序 = 本表顺序 = schema 记录顺序）。 */
 export inline constexpr std::array<RpcRouteDef, {{ endpoints | length }}> kRpcRoutes{
-{% for e in endpoints %}    RpcRouteDef{RpcRouteId::{{ e.id }}, RpcRouteMethod::{{ e.method | lower }}, "{{ e.method }}", "{{ e.path }}", "{{ e.summary | cpp_escape }}", {{ e.timeout_ms }}u, {% if existsIn(e, "manualShape") %}{{ e.manualShape }}{% else %}false{% endif %}, kRequestFields_{{ e.id }}},
+{% for e in endpoints %}    RpcRouteDef{RpcRouteId::{{ e.id }}, RpcRouteMethod::{% if e.method == "DELETE" %}Delete{% else %}{{ e.method }}{% endif %}, "{{ e.method }}", "{{ e.path }}", "{{ e.summary | cpp_escape }}", {{ e.timeout_ms }}u, {% if existsIn(e, "manualShape") %}{{ e.manualShape }}{% else %}false{% endif %}, kRequestFields_{{ e.id }}},
 {% endfor %}};
 
 /** 端点条数（消费 = 注册循环的日志读数与单测的覆盖锚）。 */
 export inline constexpr size_t kRpcRouteCount = {{ endpoints | length }};
 
 /**
- * 按路径查路由身份。
- * @return nullopt = 该路径不在表里（调用方出 404）；有值 = 命中，进 switch。
+ * 按 (路径, 方法) 查路由身份。
+ * 🔴 REST 之后同一路径允许多方法（GET 与 PUT 都是 `/graph/state`），只按路径查会让后一条
+ * 永远不可达——「注册了却 404」没有任何运行期症状，只有按方法一起查才能关上这个洞。
+ * @return nullopt = 该 (路径, 方法) 不在表里（调用方出 404）；有值 = 命中，进 switch。
  */
-export constexpr std::optional<RpcRouteId> rpcRouteByPath(std::string_view path) {
+export constexpr std::optional<RpcRouteId> rpcRouteByPathAndMethod(std::string_view path,
+    RpcRouteMethod method) {
     for (const auto& route : kRpcRoutes) {
-        if (route.path == path)
+        if (route.path == path && route.method == method)
             return route.id;
     }
     return {};
@@ -134,7 +139,7 @@ export constexpr std::optional<RpcRouteId> rpcRouteByPath(std::string_view path)
 
 /**
  * 按身份取条目。
- * 前提：id 只可能来自 `rpcRouteByPath` 或注册期闭包（两者都从本表取）⟹ 必在表内。
+ * 前提：id 只可能来自 `rpcRouteByPathAndMethod` 或注册期闭包（两者都从本表取）⟹ 必在表内。
  */
 export constexpr const RpcRouteDef& rpcRouteById(RpcRouteId id) {
     return kRpcRoutes[static_cast<size_t>(id)];
@@ -142,11 +147,14 @@ export constexpr const RpcRouteDef& rpcRouteById(RpcRouteId id) {
 
 namespace rpc_schema_detail {
 
-/** 路径唯一性（编译期）：重复路径 = 后一条永远查不到，而"注册了却不可达"不会有任何运行期症状。 */
-inline constexpr bool rpcPathsUnique() {
+/** (路径, 方法) 唯一性（编译期）：重复端点 = 后一条被 httplib 覆盖，而"注册了却不可达"不会
+ *  有任何运行期症状。REST 下同路径不同方法**合法**（/graph/state 的 GET 与 PUT）。
+ */
+inline constexpr bool rpcEndpointsUnique() {
     for (size_t i = 0; i < kRpcRoutes.size(); ++i) {
         for (size_t j = i + 1; j < kRpcRoutes.size(); ++j) {
-            if (kRpcRoutes[i].path == kRpcRoutes[j].path)
+            if (kRpcRoutes[i].path == kRpcRoutes[j].path
+                && kRpcRoutes[i].method == kRpcRoutes[j].method)
                 return false;
         }
     }
@@ -216,7 +224,8 @@ inline constexpr bool rpcManualShapesDeclareNothing() {
 
 }  // namespace rpc_schema_detail
 
-static_assert(rpc_schema_detail::rpcPathsUnique(), "rpc_schema.lua 的 path 有重复");
+static_assert(rpc_schema_detail::rpcEndpointsUnique(),
+    "rpc_schema.lua 的 (path, method) 有重复端点");
 static_assert(rpc_schema_detail::rpcTimeoutsPositive(), "rpc_schema.lua 的 timeout_ms 必须 > 0");
 static_assert(rpc_schema_detail::rpcFieldNamesUnique(), "rpc_schema.lua 某端点的 request.fields 有重名字段");
 static_assert(rpc_schema_detail::rpcCheckedFieldsHaveError(),

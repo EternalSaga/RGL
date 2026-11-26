@@ -61,6 +61,7 @@ import scene_sidecar_defaults;  // sidecar `scene` 段的合并（优先级规�
 import meshlet_asset;  // ★0-b2：loadMeshletAsset（产物读取侧，纯 CPU 无设备）
 import meshlet_geometry;  // ★1-a0：uploadMeshletGeometry（簇产物 4 段的 GPU 侧持有者，rlgfx）
 import render_graph;
+import render_graph_runtime_plan;  // S4.5：变体矩阵的唯一声明（builtinRuntimeResourcePlan / RgPassRole）
 import diagnostics;
 import shadow_config;  // shadowConfig() + activeShadowFormPlan()（IZB mask 条目门，批 N6b）
 import rllogger;
@@ -216,82 +217,90 @@ void logSkinStreams(const std::string& key, const GltfModel& model, const AssetT
 	}
 }
 
+/**
+ * 接触/点光阴影 **pass 自己**的条目变体（写各自的附件，不参与 light 的绑定矩阵）。
+ * 缝 = 消费面不同：这一族由 pass.state/entryState 直接选中；下面的 light 族是被消费的
+ * 绑定表，按 IZB × contact × point 组合烘进条目。两族失效形态不同轴，故拆开。
+ * rt 档 SPV 带 RayQueryKHR capability：tlasSlot == 0（没有烘焙 TLAS）时不能建，
+ * 这是能力门而不是当前档位门。
+ */
+void buildShadowPassVariants(ShaderRegistry& pipelines,
+	const std::array<uint32_t, 5>& gbSlots, const RgRuntimeResourcePlan& plan,
+	uint32_t depthSlot, uint32_t pointSampler, uint32_t tlasSlot) {
+	for (const auto& variant : plan.entryVariants) {
+		if (variant.key.role == RgPassRole::contactShadow) {
+			if (variant.key.contactMode == ContactShadowMode::rayTraced && tlasSlot == 0u)
+				continue;
+			[[maybe_unused]] const auto idx = pipelines.addContactShadowEntry(
+				variant.key.contactMode.value_or(ContactShadowMode::screenSpace), depthSlot,
+				pointSampler, gbSlots[2], gbSlots[1], tlasSlot, variant.stateName);
+		} else if (variant.key.role == RgPassRole::pointShadow) {
+			if (tlasSlot == 0u)
+				continue;
+			[[maybe_unused]] const auto idx = pipelines.addPointShadowEntry(
+				gbSlots[2], gbSlots[1], tlasSlot, variant.stateName);
+		}
+	}
+}
+
 }  // namespace
 
 /**
- * G-buffer 领槽 + light 条目（Phase 7 D1；批 15.1 前半把领槽条件放宽到
- * `deferredMode || ssrDecorated` 后抽成 helper 控 assembleBackEnd 行数）。
- * 领槽 = ensureDeferredGBufferSlots（幂等，light / ssr 条目复用同一组槽号）；light
- * 条目仅 deferred 建（无 G-buffer 附件的自定义图接不了 light pass，ssr 装饰器的跳过条件 3
- * 也保证 ssrDecorated ⟹ 图里 kGBufferAttachments 契约表全部通道都在 ⟹ 槽可领）。
+ * G-buffer 领槽 + **全部 light / 接触阴影 / 点光阴影条目变体**（Phase 7 D1；批 15.1 前半
+ * 把领槽条件放宽到 `deferredMode || ssrDecorated` 后抽成 helper 控 assembleBackEnd 行数）。
+ * 领槽 = ensureDeferredGBufferSlots（幂等，light / ssr 条目复用同一组槽号）；light 条目
+ * 仅 deferred 建（无 G-buffer 附件的自定义图接不了 light pass）。
  *
- * 债-178 接触阴影（末三个参数）：`contactShadow` = **档位与图事实的合取**（调用点
- * `assembleBackEnd` 已把「图里没落那条 pass」折成 `off`，理由 → 那里）。非 off 才建
- * `contact_shadow` 条目，SPV 由档位选（`_ss` 屏幕空间 / `_rt` 光追）。
- * 🔴 **建条目的顺序 = 先 contact_shadow 后 light**：两者只是各自烘自己的 binding，没有依赖，
- * 但**同一个 light 条目**要的是 `contactShadowSlot` 那枚**已经存在**的槽号（mapping 烘后不能
- * 换槽），而那个槽由调用点在进本函数之前领好（门关 = 白纹理槽，门开 = ensureContactShadowSlot）。
- * @param contactShadow 接触阴影档位（off = 不建条目）
- * @param contactShadowSlot light 条目 binding 17 的采样槽（门关 = 1×1 白纹理 / 门开 = R8 附件）
- * @param contactTlasSlot 接触阴影 pass 的 TLAS 堆槽（**只有 `rayTraced` 档读**，其余档本函数不读）
- * @param assets 资产表（门关时取 1×1 白纹理槽作 point_shadow 的 binding 19 回落）
- * @param pointShadows 前向点光硬阴影档位（图事实与档位的合取；"off" = 不建条目）
- * @param pointTlasSlot 点 shadow pass 的 TLAS 堆槽（**只有 "rt" 档读**）
+ * S4.5a-2：变体名单**只从 `builtinRuntimeResourcePlan()` 派生**，本函数不手写任何组合。
+ * 两张阴影附件都是资源表里的 reserved 孤儿（已进 base），故启动期无条件领真 RT 槽；
+ * 基础 light 条目仍绑 1×1 白纹理（出厂逐位不变），只有 key 带 flag 的变体绑真槽，
+ * 运行期由 `selectVariantStates` 决定选哪条。档位实参只表达图事实与配置的合取，
+ * 本函数不再据此决定「建不建条目」——唯一的例外是 rt 档按 TLAS 在场与否做能力门
+ * （SPV 带 RayQueryKHR capability，没开能力时建条目会被 VVL 拒绝）。
+ * 🔴 position/normal 两个参数都是 uint32_t，写反不报错：射线原点读到 oct 法线、法向读到
+ * 位置 = 一片脏影而日志全绿（kGBufferAttachments 序：2 = position / 1 = normal）。
+ * @param contactTlasSlot 接触阴影 pass 的 TLAS 堆槽（仅 rayTraced 读；判点在 main:shadow_slots）
+ * @param pointTlasSlot 点 shadow pass 的 TLAS 堆槽（仅 "rt" 读）
  */
 std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	Resources& resources, SamplerLibrary& samplers, RenderTargetCache& rtCache,
 	Swapchain& swapchain, ShaderRegistry& pipelines, AssetTable& assets, bool deferredMode,
 	bool ssrDecorated, uint32_t rtgiAccumSlot, uint32_t rtgiDiOutSlot,
-	ContactShadowMode contactShadow, uint32_t contactShadowSlot,
-	std::optional<uint32_t> contactTlasSlot, PointShadowMode pointShadows,
-	std::optional<uint32_t> pointTlasSlot) {
+	[[maybe_unused]] ContactShadowMode contactShadow, std::optional<uint32_t> contactTlasSlot,
+	[[maybe_unused]] PointShadowMode pointShadows, std::optional<uint32_t> pointTlasSlot) {
 	std::optional<std::array<uint32_t, 5>> gbSlots;
 	if (deferredMode || ssrDecorated)
 		gbSlots = orThrow(ensureDeferredGBufferSlots(rtCache, swapchain),
 			"deferred: G-buffer RT 创建失败");
-	if (deferredMode) {
-		// 债-178：接触阴影条目（**先于** light 条目建，与 `addRtaoEntry` 相对 ao/light 的位置
-		// 同形：被消费的 pass 先落条目）。`(*gbSlots)[2]` = position、`(*gbSlots)[1]` = normal
-		//（kGBufferAttachments 序，与 addSsrTraceEntry / rtaoNormalSlotOrThrow 同一来源）——
-		// 🔴 **顺序别弄反**：position/normal 两个参数都是 uint32_t，写反了编译器不出声，症状是
-		// 射线原点读到 oct 法线的 RG16_SNORM、法向读到 RGBA32F 位置 = 一片脏影而日志全绿。
-		// 号的本体在两份 shader 文件的「绑定面」段。
-		// 🔴 depth 采样槽与 point sampler 在这里现领（两者**幂等**、且与 rtgi 无关）：ss 档要它们，
-		// rt 档不要但绑了也被批 M 裁掉。TLAS 槽**不在这里领**——它只有一条来路（烘焙持有），
-		// 判点在 `main:shadow_slots::contactTlasSlotOrThrow`，本函数只搬运不判定。
-		if (contactShadow != ContactShadowMode::off) {
-			const uint32_t depthSlot = orThrow(resources.ensureDepthSampleSlot(), "深度采样槽分配失败");
-			[[maybe_unused]] auto contactIdx = pipelines.addContactShadowEntry(
-				contactShadow, depthSlot, samplers.ensurePointSampler(),
-				(*gbSlots)[2], (*gbSlots)[1], contactTlasSlot.value_or(0u));
-		}
-		// 前向点光硬阴影：图里落了 point_shadow pass 才建条目 + 领那张 RGBA8 附件的采样槽。
-		// 🔴 顺序 = 先 point_shadow 后 light：light 的 binding 19 要烘**已经存在**的槽号
-		//（mapping 烘后不能换槽）。门关 = binding 19 指 1×1 白纹理 = IEEE 精确旁路。
-		uint32_t pointShadowSlot = assets.getTexture(0).heapSlot;
-		if (pointShadows == PointShadowMode::rt) {
-			pointShadowSlot = orThrow(ensurePointShadowSlot(rtCache, swapchain),
-				"point_shadow RT 创建失败");
-			[[maybe_unused]] auto pointIdx = pipelines.addPointShadowEntry(
-				(*gbSlots)[2], (*gbSlots)[1], pointTlasSlot.value_or(0u));
-		}
-		// light 条目下标由 Renderer 构造期按名 pipelineIndex("light") 取，此处仅需触发建条目
-		// 批 11.6d-2：EVSSM 矩图槽（binding 15 无条件 bake，同 shadowSlot 纪律）。
-		const uint32_t evssmSlot = evssmMomentsSlotOf(resources);
-		// AO 可见度槽（binding 46）：ao pass 排在 light 之前，light.frag 按 `ao.mode` 选定的
-		// 施加点采它（ssao → IBL 漫反射 / rtao → GI）。ensureAoSlot 幂等 ⟹ 本行拿到的就是
-		// main 在 **C1 之前**领的那一枚（transparent 条目先于此处烘，槽号必须先存在）。
-		const uint32_t aoSlot = orThrow(ensureAoSlot(rtCache, swapchain), "ao RT 创建失败");
-		// 🔴 debug-only direct-GT 屏幕纹理槽（binding 47，门 rtgi.direct_gt）：**门关也建**
-		// ——light.frag SPV 恒声明 binding 47（VVL 静态活性 = 恒绑定），槽号必须先于条目烘焙
-		// 存在（mapping 烘后不能换槽）。内容 = 全 0（门关 shader 分支不读，像素逐位不变）。
-		const uint32_t directGtSlot = orThrow(resources.ensureDirectGtSlot(swapchain.getRenderExtent()),
-			"direct_gt 纹理创建失败");
-		[[maybe_unused]] auto lightIdx = pipelines.addLightEntry(
-			(*gbSlots)[0], (*gbSlots)[1], (*gbSlots)[2], (*gbSlots)[3], (*gbSlots)[4],
-			samplers.ensureShared(), deferredShadowSlotOf(rtCache), samplers.ensurePointSampler(),
-			evssmSlot, aoSlot, directGtSlot, rtgiAccumSlot, rtgiDiOutSlot,
-			contactShadowSlot, pointShadowSlot);
+	if (!deferredMode)
+		return gbSlots;
+	const uint32_t contactSlot = orThrow(ensureContactShadowSlot(rtCache, swapchain),
+		"contact_shadow RT 创建失败");
+	const uint32_t pointSlot = orThrow(ensurePointShadowSlot(rtCache, swapchain),
+		"point_shadow RT 创建失败");
+	const uint32_t whiteSlot = assets.getTexture(0).heapSlot;
+	const uint32_t tlasSlot = contactTlasSlot.value_or(pointTlasSlot.value_or(0u));
+	const uint32_t depthSlot = orThrow(resources.ensureDepthSampleSlot(), "深度采样槽分配失败");
+	const uint32_t sharedSampler = samplers.ensureShared();
+	const uint32_t pointSampler = samplers.ensurePointSampler();
+	const uint32_t shadowSlot = deferredShadowSlotOf(rtCache);
+	const RgRuntimeResourcePlan plan = builtinRuntimeResourcePlan();
+	buildShadowPassVariants(pipelines, *gbSlots, plan, depthSlot, pointSampler, tlasSlot);
+	// 批 11.6d-2 / AO / direct-GT 三枚槽恒领（条目 SPV 恒声明，mapping 烘后不能换槽）。
+	const uint32_t evssmSlot = evssmMomentsSlotOf(resources);
+	const uint32_t aoSlot = orThrow(ensureAoSlot(rtCache, swapchain), "ao RT 创建失败");
+	const uint32_t directGtSlot = orThrow(resources.ensureDirectGtSlot(swapchain.getRenderExtent()),
+		"direct_gt 纹理创建失败");
+	for (const auto& variant : plan.entryVariants) {
+		if (variant.key.role != RgPassRole::light)
+			continue;
+		[[maybe_unused]] const auto lightIdx = pipelines.addLightEntry(
+			(*gbSlots)[0], (*gbSlots)[1], (*gbSlots)[2], (*gbSlots)[3],
+			(*gbSlots)[4], sharedSampler, shadowSlot, pointSampler, evssmSlot, aoSlot,
+			directGtSlot, rtgiAccumSlot, rtgiDiOutSlot,
+			variant.key.contactShadow ? contactSlot : whiteSlot,
+			variant.key.pointShadow ? pointSlot : whiteSlot, variant.stateName,
+			variant.specName, variant.key.shadow);
 	}
 	return gbSlots;
 }

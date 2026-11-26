@@ -1,6 +1,7 @@
 export module render_graph_features;
 
 import rlstd;
+export import param_value;  // RgParamValue：hot 镜像表住 rlbase，值类型必须先下沉一层（既有调用点零改动）
 import render_graph;  // RgGraphDesc / deferredRenderGraphDesc：provenance 吃编译前的图声明
 import runtime_config;  // RuntimeConfig / AaMode / AoMode / GiSource（builtinIntent 的配置映射）
 import shadow_config;  // ShadowConfig / ShadowMode / ContactShadowMode / PointShadowMode
@@ -84,6 +85,59 @@ export inline constexpr size_t kRgCapabilityKeyCount =
 	static_cast<size_t>(RgCapabilityKey::count);
 
 /**
+ * 运行期常驻资源键（S4.5）。与 `RgCapabilityKey` 分开：
+ * - capability = **设备/装配条件**能不能（有光追、有 FSR 能力）；
+ * - residency = **这次启动实际把哪些资源/条目建好了**（TAA RT、SSR 两条目、shadow 四档…）。
+ *
+ * 目录里的实现声明 `requiresResidency`；service 在提交前查这份快照。
+ * 加一个键必须同时有装配层生产者，否则就是装饰性枚举。
+ */
+export enum class RgResidencyKey : uint8_t {
+	taaChain = 0,        ///< taa_out / taa_hist + taa 色链变体条目
+	ssrChain,            ///< ssr_trace / ssr_applied + ssr 条目
+	aoApply,             ///< ao_applied + ao_apply 色链变体
+	velocity,            ///< velocity RT + 条目
+	contactShadow,       ///< contact_shadow RT + light 变体
+	pointShadow,         ///< point_shadow RT + light 变体
+	shadowVariants,      ///< 四档 shadow SPV + 每资产绑定
+	izb,                 ///< light_izb 变体 + IZB buffer 申报
+	pickingService,      ///< PickingService 真实存在
+	tlas,                ///< RTGI / RTAO / 光线接触阴影共用的 TLAS
+	rtao,                ///< rtao 条目 + G-buffer 绑定
+	fsrModule,           ///< FsrUpscaler 已构造
+	evssmModule,         ///< EVSSM 矩图资源/模块已构造
+	rtgiRealtimeModule,  ///< 实时 GI / DI / ReSTIR 节点体与 buffer 已构造
+	count,               ///< 哨兵（数组长度；不是常驻资源）
+};
+
+/** 常驻资源键个数（RgResidency 的定长数组长度）。 */
+export inline constexpr size_t kRgResidencyKeyCount =
+	static_cast<size_t>(RgResidencyKey::count);
+
+/** 本次装配的常驻资源快照（只读值类型；不来自艺术编辑器）。 */
+export struct RgResidency {
+	std::array<bool, kRgResidencyKeyCount> available{};
+
+	/**
+	 * 置位/清零一项常驻资源。
+	 * @param key 常驻键
+	 * @param value true = 已建好
+	 */
+	void set(RgResidencyKey key, bool value = true) {
+		available[static_cast<size_t>(key)] = value;
+	}
+
+	/**
+	 * 查询一项常驻资源。
+	 * @param key 常驻键
+	 * @return 是否已建好
+	 */
+	[[nodiscard]] bool has(RgResidencyKey key) const {
+		return available[static_cast<size_t>(key)];
+	}
+};
+
+/**
  * 能力的**可快照值类型**。resolver 只读它，不读 DeviceContext / 配置 / 全局单例；
  * 装配层在启动期把设备扩展、限额、烘焙产物在场位填进来（S5 的 RgCapability 序列化面）。
  */
@@ -129,6 +183,9 @@ export enum class RgRefusalCode : uint8_t {
 	featureNotActive,     ///< 想 adopt 一个当前未生效的特性
 	legacyNotPlanned,     ///< 该特性还没迁移到 plan/ops
 	unknownParam,         ///< 节点参数名不在 schema 里（setNodeParam 的拒绝）
+	compileFailed,        ///< 图组装后 compileRenderGraph 拒绝（S5a 组装层）
+	notCommittable,       ///< 没接提交目标（只读/测试装配）：只能 trial，不能 commit
+	revisionConflict,     ///< baseRevision 与 drain 时的 currentRevision 不符（S5b-4；HTTP 409）
 	count,                ///< 哨兵（不是拒绝码）
 };
 
@@ -161,17 +218,6 @@ export struct RgParamDesc {
 	std::string defaultText;                       ///< enumeration 的默认值
 	bool defaultBoolean = false;                   ///< boolean 的默认值（defaultValue 不参与）
 	std::vector<std::string> choices;              ///< enumeration 的合法值（第一版为空）
-};
-
-/** 参数值（S0 只作意图载体；number/boolean/text 按 RgParamType 恰好一项有意义）。 */
-export struct RgParamValue {
-	std::string name;    ///< 参数名
-	double number = 0.0; ///< integer/floating 值
-	bool boolean = false;///< boolean 值
-	std::string text;    ///< enumeration 值
-
-	/** 值相等（事务/测试比较用）。 */
-	bool operator==(const RgParamValue&) const = default;
 };
 
 /** 节点/端口参数 schema：参数属于节点/语义槽，不属于某个具体实现。 */
@@ -267,6 +313,9 @@ export struct RgImplementationDesc {
 	// S4a：本实现声明的图外工作项（不由 plan 落图）。申报集稳定、不按 active 过滤；
 	// 启用与否仍由 Renderer 的门位数组表达，相位/覆盖机制完全不动。
 	std::vector<RgOffGraphWorkDecl> offGraphWork;
+	// S4.5：运行期切换前必须已经在场的常驻资源。空 = 只换图即可（或本实现不可运行期编辑）。
+	// service 用 `missingResidency` 把它和 RgResidency 快照对上；缺一项 = 结构化拒绝。
+	std::vector<RgResidencyKey> requiresResidency;
 };
 
 /**
@@ -386,6 +435,9 @@ export struct RgProvenanceEntry {
 	std::string name;                              ///< pass / 附件名
 	RgProvenanceOwnerKind owner = RgProvenanceOwnerKind::unknown;  ///< 归属种类
 	std::string feature;                           ///< owner = feature 时的特性 id
+	// S4.5：该附件是运行期资源表里的 reserved 占位（当前可能没有 pass 引用，但 slot 已建）。
+	// 只影响观测面；owner/feature 仍指向拥有它的特性。
+	bool reserved = false;
 };
 
 /** 编译前图声明的归属表（每个 pass/附件都要有主）。 */
@@ -477,6 +529,22 @@ export [[nodiscard]] RgResolutionReport resolve(const RgGraphState& state,
  */
 export [[nodiscard]] RgRefusal applyGraphEdit(RgGraphState& state,
 	const RgFeatureCatalog& catalog, const RgGraphEdit& edit);
+
+/**
+ * 一条节点参数值的**唯一校验面**（S5b-3 抽出，住 `:params`）：schema / 参数名 / 生效档 /
+ * 类型 / 范围。`setNodeParamEdit` 与整份状态提交都调它——任何人想加一条判据只改这里，
+ * 不会出现「delta 编辑拒了、整份状态放过」的第二份校验。
+ * @param catalog 特性目录（schema 的唯一来源）
+ * @param node schema.node（语义槽 id 或正交特性 id）
+ * @param param 参数名
+ * @param value 待写入的值
+ * @param ignoreEffect 跳过生效档检查（整份状态校验用：reload 参数原样带过来不算编辑，
+ *   变化与否由 service 的效果门裁决；单条 setNodeParam 仍用默认值 false）
+ * @return 拒绝；none = 合法（调用方随后落值）
+ */
+export [[nodiscard]] RgRefusal validateNodeParam(const RgFeatureCatalog& catalog,
+	std::string_view node, std::string_view param, const RgParamValue& value,
+	bool ignoreEffect = false);
 
 /**
  * `setNodeParam` 的实现（S1b，住 `:params` 分区）；`applyGraphEdit` 的 switch 只做转发。
@@ -596,6 +664,22 @@ export [[nodiscard]] std::string rgStateHash(const RgGraphState& state,
  * @return 与枚举一一对应的字符串
  */
 export std::string_view capabilityKeyName(RgCapabilityKey key);
+
+/**
+ * 常驻资源键的可读名（报错归因用；穷尽 switch，加键必须编译不过）。
+ * @param key 常驻键
+ * @return 与枚举一一对应的字符串
+ */
+export std::string_view residencyKeyName(RgResidencyKey key);
+
+/**
+ * 候选实现缺的第一项常驻资源（全齐 = nullopt）。
+ * @param impl 实现描述
+ * @param residency 本次装配快照
+ * @return 缺的第一项；nullopt = 齐备
+ */
+export [[nodiscard]] std::optional<RgResidencyKey> missingResidency(
+	const RgImplementationDesc& impl, const RgResidency& residency);
 
 /**
  * 候选实现缺的第一项能力（全齐 = nullopt）。

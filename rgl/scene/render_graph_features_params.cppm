@@ -154,22 +154,35 @@ std::optional<RgParamValue> nodeParamValue(const RgGraphState& state,
 	return defaultValueOf(*declared);
 }
 
+/** 节点参数值的唯一校验面（声明/契约见主接口）。 */
+RgRefusal validateNodeParam(const RgFeatureCatalog& catalog, std::string_view node,
+	std::string_view param, const RgParamValue& value, bool ignoreEffect) {
+	const auto* schema = catalog.nodeParamSchema(node);
+	if (!schema)
+		return paramRefusal(RgRefusalCode::unknownParam, node, param,
+			"节点没有参数 schema（先把它登记进 catalog.nodeParams，或改对节点名）");
+	const auto* declared = findParam(*schema, param);
+	if (!declared)
+		return paramRefusal(RgRefusalCode::unknownParam, node, param,
+			"参数不在该节点的 schema 里（查 catalog.nodeParams）");
+	if (!ignoreEffect
+		&& (schema->effect == RgParamEffect::reload || declared->effect == RgParamEffect::reload))
+		return paramRefusal(RgRefusalCode::notRuntimeEditable, node, param,
+			"该参数是 reload 档：保存后重载，不在运行期改写");
+	return validateValue(*declared, value);
+}
+
 /** setNodeParam 全量校验 + 落值（声明/契约见主接口；失败不改 state）。 */
 RgRefusal setNodeParamEdit(RgGraphState& state, const RgFeatureCatalog& catalog,
 	const RgGraphEdit& edit) {
-	const auto* schema = catalog.nodeParamSchema(edit.node);
-	if (!schema)
-		return paramRefusal(RgRefusalCode::unknownParam, edit.node, edit.param,
-			"节点没有参数 schema（先把它登记进 catalog.nodeParams，或改对节点名）");
-	const auto* declared = findParam(*schema, edit.param);
-	if (!declared)
-		return paramRefusal(RgRefusalCode::unknownParam, edit.node, edit.param,
-			"参数不在该节点的 schema 里（查 catalog.nodeParams）");
-	if (schema->effect == RgParamEffect::reload || declared->effect == RgParamEffect::reload)
-		return paramRefusal(RgRefusalCode::notRuntimeEditable, edit.node, edit.param,
-			"该参数是 reload 档：保存后重载，不在运行期改写");
-	if (const RgRefusal bad = validateValue(*declared, edit.value); bad.refused())
+	// 判据只有这一份；下面只负责「全过了才落值」，不再复制一份 schema/类型检查。
+	if (const RgRefusal bad = validateNodeParam(catalog, edit.node, edit.param, edit.value);
+		bad.refused())
 		return bad;
+	const auto* schema = catalog.nodeParamSchema(edit.node);
+	if (!schema)  // 不可达：validateNodeParam 命中才返回 none；不写第二份判据
+		return paramRefusal(RgRefusalCode::unknownParam, edit.node, edit.param,
+			"节点没有参数 schema（先把它登记进 catalog.nodeParams）");
 	// 🔴 全部判据过了才创建宿主并写值——失败不改 state（含"顺手建一条默认槽"也不能发生）。
 	auto* params = ensureParams(state, catalog, *schema);
 	if (!params)

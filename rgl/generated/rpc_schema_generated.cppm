@@ -38,15 +38,23 @@ export enum class RpcRouteId {
     gtDirect,
     shotburst,
     resize,
-    pass,
     decorate,
+    graphCatalog,
+    graphState,
+    graphResolution,
+    graphStatePut,
+    graphStatePreview,
+    graphOverridesPut,
+    graphOverridesDelete,
     quit,
 };
 
-/** HTTP 方法（只有这两档 ⟹ schema 写第三种方法时生成物直接编不过）。 */
+/** HTTP 方法（GET 只读 / POST 提交 / PUT 整份替换 / DELETE 清空；schema 写第五种 = 编不过）。 */
 export enum class RpcRouteMethod {
-    get,
-    post,
+    GET,
+    POST,
+    PUT,
+    Delete,  // 不能写小写 delete（C++ 关键字）或大写 DELETE（Vulkan 头有同名宏）
 };
 
 /**
@@ -146,13 +154,6 @@ export namespace rpc_field::resize {
     inline constexpr std::string_view height{"height"};
 }  // namespace rpc_field::resize
 
-/** `/pass` 的请求字段名常量（改 schema 里的 name = 引用处编译不过）。 */
-export namespace rpc_field::pass {
-    inline constexpr std::string_view name{"name"};
-    inline constexpr std::string_view toggle_frames{"toggle_frames"};
-    inline constexpr std::string_view on{"on"};
-}  // namespace rpc_field::pass
-
 /** `/decorate` 的请求字段名常量（改 schema 里的 name = 引用处编译不过）。 */
 export namespace rpc_field::decorate {
     inline constexpr std::string_view feature{"feature"};
@@ -177,6 +178,31 @@ export namespace rpc_value::decorate::op {
     inline constexpr std::string_view add{"add"};
     inline constexpr std::string_view del{"del"};
 }  // namespace rpc_value::decorate::op
+
+/** `/graph/state` 的请求字段名常量（改 schema 里的 name = 引用处编译不过）。 */
+export namespace rpc_field::graphStatePut {
+    inline constexpr std::string_view state{"state"};
+    inline constexpr std::string_view overrides{"overrides"};
+    inline constexpr std::string_view baseRevision{"baseRevision"};
+}  // namespace rpc_field::graphStatePut
+
+/** `/graph/state/preview` 的请求字段名常量（改 schema 里的 name = 引用处编译不过）。 */
+export namespace rpc_field::graphStatePreview {
+    inline constexpr std::string_view state{"state"};
+    inline constexpr std::string_view overrides{"overrides"};
+    inline constexpr std::string_view baseRevision{"baseRevision"};
+}  // namespace rpc_field::graphStatePreview
+
+/** `/graph/overrides` 的请求字段名常量（改 schema 里的 name = 引用处编译不过）。 */
+export namespace rpc_field::graphOverridesPut {
+    inline constexpr std::string_view overrides{"overrides"};
+    inline constexpr std::string_view baseRevision{"baseRevision"};
+}  // namespace rpc_field::graphOverridesPut
+
+/** `/graph/overrides` 的请求字段名常量（改 schema 里的 name = 引用处编译不过）。 */
+export namespace rpc_field::graphOverridesDelete {
+    inline constexpr std::string_view baseRevision{"baseRevision"};
+}  // namespace rpc_field::graphOverridesDelete
 
 namespace rpc_schema_detail {
 
@@ -266,17 +292,47 @@ inline constexpr std::array<RpcFieldDef, 2> kRequestFields_resize{
     RpcFieldDef{.name = rpc_field::resize::height, .kind = RpcFieldKind::integer, .required = true, .minValue = 1, .error = "resize: width/height must be > 0", },
 };
 
-/** `/pass` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
-inline constexpr std::array<RpcFieldDef, 3> kRequestFields_pass{
-    RpcFieldDef{.name = rpc_field::pass::name, },
-    RpcFieldDef{.name = rpc_field::pass::toggle_frames, },
-    RpcFieldDef{.name = rpc_field::pass::on, },
-};
-
 /** `/decorate` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
 inline constexpr std::array<RpcFieldDef, 2> kRequestFields_decorate{
     RpcFieldDef{.name = rpc_field::decorate::feature, .kind = RpcFieldKind::string, .required = true, .oneOf = rpc_schema_detail::kOneOf_decorate_feature, .error = "'feature' must be one of highlight|picking|shadow|taa|velocity|ao_apply|ssr", },
     RpcFieldDef{.name = rpc_field::decorate::op, .kind = RpcFieldKind::string, .required = true, .oneOf = rpc_schema_detail::kOneOf_decorate_op, .error = "'op' must be \"add\" or \"del\"", },
+};
+
+/** `/graph/catalog` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
+inline constexpr std::array<RpcFieldDef, 0> kRequestFields_graphCatalog{
+};
+
+/** `/graph/state` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
+inline constexpr std::array<RpcFieldDef, 0> kRequestFields_graphState{
+};
+
+/** `/graph/resolution` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
+inline constexpr std::array<RpcFieldDef, 0> kRequestFields_graphResolution{
+};
+
+/** `/graph/state` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
+inline constexpr std::array<RpcFieldDef, 3> kRequestFields_graphStatePut{
+    RpcFieldDef{.name = rpc_field::graphStatePut::state, },
+    RpcFieldDef{.name = rpc_field::graphStatePut::overrides, },
+    RpcFieldDef{.name = rpc_field::graphStatePut::baseRevision, },
+};
+
+/** `/graph/state/preview` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
+inline constexpr std::array<RpcFieldDef, 3> kRequestFields_graphStatePreview{
+    RpcFieldDef{.name = rpc_field::graphStatePreview::state, },
+    RpcFieldDef{.name = rpc_field::graphStatePreview::overrides, },
+    RpcFieldDef{.name = rpc_field::graphStatePreview::baseRevision, },
+};
+
+/** `/graph/overrides` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
+inline constexpr std::array<RpcFieldDef, 2> kRequestFields_graphOverridesPut{
+    RpcFieldDef{.name = rpc_field::graphOverridesPut::overrides, },
+    RpcFieldDef{.name = rpc_field::graphOverridesPut::baseRevision, },
+};
+
+/** `/graph/overrides` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
+inline constexpr std::array<RpcFieldDef, 1> kRequestFields_graphOverridesDelete{
+    RpcFieldDef{.name = rpc_field::graphOverridesDelete::baseRevision, },
 };
 
 /** `/quit` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
@@ -287,7 +343,7 @@ inline constexpr std::array<RpcFieldDef, 0> kRequestFields_quit{
 export struct RpcRouteDef {
     RpcRouteId id;
     RpcRouteMethod method;
-    std::string_view methodText;  // 上线拼写（"GET"/"POST"），`GET /` 的 routes 数组用它
+    std::string_view methodText;  // 上线拼写（"GET"/"POST"/"PUT"/"DELETE"），`GET /` 的 routes 数组用它
     std::string_view path;
     std::string_view summary;     // 给文档参考与客户端帮助，不进任何应答体
     uint32_t timeoutMs;           // 帧边界等待超时（传输层 awaitReply 消费）
@@ -296,31 +352,40 @@ export struct RpcRouteDef {
 };
 
 /** 全部端点（注册顺序与 `GET /` 回包顺序 = 本表顺序 = schema 记录顺序）。 */
-export inline constexpr std::array<RpcRouteDef, 12> kRpcRoutes{
-    RpcRouteDef{RpcRouteId::routes, RpcRouteMethod::get, "GET", "/", "路由与能力发现（frame = 装配态帧计数，纯观测）", 2000u, false, kRequestFields_routes},
-    RpcRouteDef{RpcRouteId::state, RpcRouteMethod::get, "GET", "/state", "相机姿态 + 全部参数页 + 渲染/图/能力段快照（label 发现面）", 2000u, false, kRequestFields_state},
-    RpcRouteDef{RpcRouteId::camera, RpcRouteMethod::post, "POST", "/camera", "写相机姿态（任意子集，缺字段不改；角度一律度）", 2000u, false, kRequestFields_camera},
-    RpcRouteDef{RpcRouteId::param, RpcRouteMethod::post, "POST", "/param", "按 label 写一个面板参数（page/material 可选寻址）", 2000u, false, kRequestFields_param},
-    RpcRouteDef{RpcRouteId::shot, RpcRouteMethod::post, "POST", "/shot", "帧捕获写盘（帧首收单、本帧回读、下帧结算，故给 10s）", 10000u, false, kRequestFields_shot},
-    RpcRouteDef{RpcRouteId::readback, RpcRouteMethod::post, "POST", "/readback", "同帧原始回读（固定三项 ao / gbuffer_position / gbuffer_normal，给了 attachments 再按点名顺序追加 debug 附件；免 8-bit 转换，供逐像素 AO/GI 对拍与带符号量读数）", 30000u, false, kRequestFields_readback},
-    RpcRouteDef{RpcRouteId::gtDirect, RpcRouteMethod::post, "POST", "/gt-direct", "从上一次 /readback 的像素几何跑 GT 逐像素直接辐照度（帧边界同步执行，故给 120s）", 120000u, false, kRequestFields_gtDirect},
-    RpcRouteDef{RpcRouteId::shotburst, RpcRouteMethod::post, "POST", "/shotburst", "连续 N 帧采集（整批交齐才应答，N 上限 1024 帧 + 逐张写盘，故给 120s）", 120000u, false, kRequestFields_shotburst},
-    RpcRouteDef{RpcRouteId::resize, RpcRouteMethod::post, "POST", "/resize", "headless 改交换链尺寸（冒烟用；窗口模式出声拒）", 2000u, false, kRequestFields_resize},
-    RpcRouteDef{RpcRouteId::pass, RpcRouteMethod::post, "POST", "/pass", "pass 级动态开关（复合事务的安全点入口；toggle_frames = 逐帧翻转）", 2000u, true, kRequestFields_pass},
-    RpcRouteDef{RpcRouteId::decorate, RpcRouteMethod::post, "POST", "/decorate", "动态能力探针（能力观测批 4）：尝试 add/del 一个装饰，回包恒 200 = 一次尝试的结果事实", 2000u, false, kRequestFields_decorate},
-    RpcRouteDef{RpcRouteId::quit, RpcRouteMethod::post, "POST", "/quit", "置 AppExit = 下个帧边界干净退出（自动化测试收尾用）", 2000u, false, kRequestFields_quit},
+export inline constexpr std::array<RpcRouteDef, 18> kRpcRoutes{
+    RpcRouteDef{RpcRouteId::routes, RpcRouteMethod::GET, "GET", "/", "路由与能力发现（frame = 装配态帧计数，纯观测）", 2000u, false, kRequestFields_routes},
+    RpcRouteDef{RpcRouteId::state, RpcRouteMethod::GET, "GET", "/state", "相机姿态 + 全部参数页 + 渲染/图/能力段快照（label 发现面）", 2000u, false, kRequestFields_state},
+    RpcRouteDef{RpcRouteId::camera, RpcRouteMethod::POST, "POST", "/camera", "写相机姿态（任意子集，缺字段不改；角度一律度）", 2000u, false, kRequestFields_camera},
+    RpcRouteDef{RpcRouteId::param, RpcRouteMethod::POST, "POST", "/param", "按 label 写一个面板参数（page/material 可选寻址）", 2000u, false, kRequestFields_param},
+    RpcRouteDef{RpcRouteId::shot, RpcRouteMethod::POST, "POST", "/shot", "帧捕获写盘（帧首收单、本帧回读、下帧结算，故给 10s）", 10000u, false, kRequestFields_shot},
+    RpcRouteDef{RpcRouteId::readback, RpcRouteMethod::POST, "POST", "/readback", "同帧原始回读（固定三项 ao / gbuffer_position / gbuffer_normal，给了 attachments 再按点名顺序追加 debug 附件；免 8-bit 转换，供逐像素 AO/GI 对拍与带符号量读数）", 30000u, false, kRequestFields_readback},
+    RpcRouteDef{RpcRouteId::gtDirect, RpcRouteMethod::POST, "POST", "/gt-direct", "从上一次 /readback 的像素几何跑 GT 逐像素直接辐照度（帧边界同步执行，故给 120s）", 120000u, false, kRequestFields_gtDirect},
+    RpcRouteDef{RpcRouteId::shotburst, RpcRouteMethod::POST, "POST", "/shotburst", "连续 N 帧采集（整批交齐才应答，N 上限 1024 帧 + 逐张写盘，故给 120s）", 120000u, false, kRequestFields_shotburst},
+    RpcRouteDef{RpcRouteId::resize, RpcRouteMethod::POST, "POST", "/resize", "headless 改交换链尺寸（冒烟用；窗口模式出声拒）", 2000u, false, kRequestFields_resize},
+    RpcRouteDef{RpcRouteId::decorate, RpcRouteMethod::POST, "POST", "/decorate", "DEBUG-ONLY 能力探针（不是编辑路径；特性开关验收走 PUT /graph/state）——尝试 add/del 一个装饰，回包恒 200 = 一次尝试的结果事实", 2000u, false, kRequestFields_decorate},
+    RpcRouteDef{RpcRouteId::graphCatalog, RpcRouteMethod::GET, "GET", "/graph/catalog", "图编辑目录：语义槽 / 实现组 / 能力快照 / 常驻快照 / base 名字（只有实现名表，不含解析结果）", 2000u, false, kRequestFields_graphCatalog},
+    RpcRouteDef{RpcRouteId::graphState, RpcRouteMethod::GET, "GET", "/graph/state", "艺术意图 + 会话 override + 快照（state 段不含实现 id）", 2000u, false, kRequestFields_graphState},
+    RpcRouteDef{RpcRouteId::graphResolution, RpcRouteMethod::GET, "GET", "/graph/resolution", "解析报告 + 特性报告 + 归属 + 快照（实现名只在这一段出现）", 2000u, false, kRequestFields_graphResolution},
+    RpcRouteDef{RpcRouteId::graphStatePut, RpcRouteMethod::PUT, "PUT", "/graph/state", "整份期望状态替换（原子 apply；baseRevision 不符 = 409，语义拒绝 = 422，无写者 = 503）", 5000u, true, kRequestFields_graphStatePut},
+    RpcRouteDef{RpcRouteId::graphStatePreview, RpcRouteMethod::POST, "POST", "/graph/state/preview", "同一份 body 只试算，不换图；well-formed 请求恒 200（拒绝走 ok:false）", 5000u, true, kRequestFields_graphStatePreview},
+    RpcRouteDef{RpcRouteId::graphOverridesPut, RpcRouteMethod::PUT, "PUT", "/graph/overrides", "整份 override 列表替换（等价于用当前 state + 新 overrides 提交一次）", 5000u, true, kRequestFields_graphOverridesPut},
+    RpcRouteDef{RpcRouteId::graphOverridesDelete, RpcRouteMethod::Delete, "DELETE", "/graph/overrides", "清空会话 override（等价于 overrides = [] 再提交一次；baseRevision 必填）", 5000u, true, kRequestFields_graphOverridesDelete},
+    RpcRouteDef{RpcRouteId::quit, RpcRouteMethod::POST, "POST", "/quit", "置 AppExit = 下个帧边界干净退出（自动化测试收尾用）", 2000u, false, kRequestFields_quit},
 };
 
 /** 端点条数（消费 = 注册循环的日志读数与单测的覆盖锚）。 */
-export inline constexpr size_t kRpcRouteCount = 12;
+export inline constexpr size_t kRpcRouteCount = 18;
 
 /**
- * 按路径查路由身份。
- * @return nullopt = 该路径不在表里（调用方出 404）；有值 = 命中，进 switch。
+ * 按 (路径, 方法) 查路由身份。
+ * 🔴 REST 之后同一路径允许多方法（GET 与 PUT 都是 `/graph/state`），只按路径查会让后一条
+ * 永远不可达——「注册了却 404」没有任何运行期症状，只有按方法一起查才能关上这个洞。
+ * @return nullopt = 该 (路径, 方法) 不在表里（调用方出 404）；有值 = 命中，进 switch。
  */
-export constexpr std::optional<RpcRouteId> rpcRouteByPath(std::string_view path) {
+export constexpr std::optional<RpcRouteId> rpcRouteByPathAndMethod(std::string_view path,
+    RpcRouteMethod method) {
     for (const auto& route : kRpcRoutes) {
-        if (route.path == path)
+        if (route.path == path && route.method == method)
             return route.id;
     }
     return {};
@@ -328,7 +393,7 @@ export constexpr std::optional<RpcRouteId> rpcRouteByPath(std::string_view path)
 
 /**
  * 按身份取条目。
- * 前提：id 只可能来自 `rpcRouteByPath` 或注册期闭包（两者都从本表取）⟹ 必在表内。
+ * 前提：id 只可能来自 `rpcRouteByPathAndMethod` 或注册期闭包（两者都从本表取）⟹ 必在表内。
  */
 export constexpr const RpcRouteDef& rpcRouteById(RpcRouteId id) {
     return kRpcRoutes[static_cast<size_t>(id)];
@@ -336,11 +401,14 @@ export constexpr const RpcRouteDef& rpcRouteById(RpcRouteId id) {
 
 namespace rpc_schema_detail {
 
-/** 路径唯一性（编译期）：重复路径 = 后一条永远查不到，而"注册了却不可达"不会有任何运行期症状。 */
-inline constexpr bool rpcPathsUnique() {
+/** (路径, 方法) 唯一性（编译期）：重复端点 = 后一条被 httplib 覆盖，而"注册了却不可达"不会
+ *  有任何运行期症状。REST 下同路径不同方法**合法**（/graph/state 的 GET 与 PUT）。
+ */
+inline constexpr bool rpcEndpointsUnique() {
     for (size_t i = 0; i < kRpcRoutes.size(); ++i) {
         for (size_t j = i + 1; j < kRpcRoutes.size(); ++j) {
-            if (kRpcRoutes[i].path == kRpcRoutes[j].path)
+            if (kRpcRoutes[i].path == kRpcRoutes[j].path
+                && kRpcRoutes[i].method == kRpcRoutes[j].method)
                 return false;
         }
     }
@@ -410,7 +478,8 @@ inline constexpr bool rpcManualShapesDeclareNothing() {
 
 }  // namespace rpc_schema_detail
 
-static_assert(rpc_schema_detail::rpcPathsUnique(), "rpc_schema.lua 的 path 有重复");
+static_assert(rpc_schema_detail::rpcEndpointsUnique(),
+    "rpc_schema.lua 的 (path, method) 有重复端点");
 static_assert(rpc_schema_detail::rpcTimeoutsPositive(), "rpc_schema.lua 的 timeout_ms 必须 > 0");
 static_assert(rpc_schema_detail::rpcFieldNamesUnique(), "rpc_schema.lua 某端点的 request.fields 有重名字段");
 static_assert(rpc_schema_detail::rpcCheckedFieldsHaveError(),

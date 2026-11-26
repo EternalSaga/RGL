@@ -208,6 +208,15 @@ export class ShaderRegistry {
 	[[nodiscard]] std::span<const PipelineEntry> entriesView() const { return entries; }
 
 	/**
+	 * S4.5：本注册表创建过的 fullscreen 条目 state 名（基础 + 运行期变体）。
+	 * Renderer 构造期用它补 `fullscreenPipelineIdx`，不再 import scene 的资源表。
+	 * @return state 名（创建序；可能含基础名，emplace 幂等）
+	 */
+	[[nodiscard]] std::span<const std::string> fullscreenStateNames() const {
+		return fullscreenStates;
+	}
+
+	/**
 	 * 热重载重建 · 第一步（Phase 10 批 10.4；调用方 = shader_hot_reload）：用条目存的
 	 * spec/bindings + 新 SPV 造一条**新的** RenderPipeline——在役条目不动，旧 pipeline
 	 * 仍活着（execution set 此刻仍可安全指向旧句柄）。签名守卫（同签名判定）在调用方
@@ -420,13 +429,24 @@ export class ShaderRegistry {
 	 *        ⟹ `SampleLevel(uv,0)` 恒 1.0（**不能 Load(px)**：1×1 上越界读 0 = 点光被整条杀掉，
 	 *        室内 A/B 实测抓到）⟹ `pointVisibility × 1.0` IEEE 精确旁路。槽号来源 = 装配层
 	 *        `ensurePointShadowSlot`（须先于本条目——mapping 烘后不能换槽）。
+	 * @param stateName S4.5 条目名（= 图上 `pass.entryState`）。默认 "light" = 出厂基础条目；
+	 *        变体名由 `variantStateName` 产出，调用点不手写组合。用于去重 / `PipelineEntry.name`
+	 *        / fullscreenStateNames / 日志。
+	 * @param specName S4.5 管线规格名。空 = 保持旧逻辑（`consumeIzbMask ? "light_izb" : "light"`），
+	 *        显式给出时按它选 SPV 且 `== "light_izb"` 才烘 binding 14（IZB mask）。
+	 * @param shadowMode S4.5 显式软影档（空 = 旧行为：走 `activeShadowFormPlan` 的当前档）。
+	 *        非空时按 `shadowFormPlan(shadowConfig(), *shadowMode).spvSuffix` 生成 light 采样
+	 *        frag 的变体 SPV——**不读全局当前档**，这样 24 条变体可以在同一装配里并存。
+	 *        `none`/`csm` 无后缀与 base 同 SPV；depth-only shadow 条目四档本就同一份，不在此列。
 	 * @return 条目下标；规格缺失抛 runtime_error
 	 */
 	[[nodiscard]] uint32_t addLightEntry(uint32_t albedoSlot, uint32_t normalSlot,
 		uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t emissiveSlot,
 		uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
 		uint32_t evssmMapSlot, uint32_t aoSlot, uint32_t directGtSlot, uint32_t rtgiDiffuseSlot,
-		uint32_t rtgiDiOutSlot, uint32_t contactShadowSlot, uint32_t pointShadowSlot);
+		uint32_t rtgiDiOutSlot, uint32_t contactShadowSlot, uint32_t pointShadowSlot,
+		std::string_view stateName = "light", std::string_view specName = {},
+		std::optional<ShadowMode> shadowMode = {});
 
 	/**
 	 * Phase 8 批次 ①：tonemap pass 管线条目（单条目，仿 addLightEntry）。spec = "tonemap"
@@ -441,7 +461,7 @@ export class ShaderRegistry {
 	 * @return 条目下标；规格缺失抛 runtime_error
 	 */
 	[[nodiscard]] uint32_t addTonemapEntry(uint32_t sceneHdrSlot, uint32_t aoSlot,
-		uint32_t samplerSlot);
+		uint32_t samplerSlot, std::string_view stateName = "tonemap");
 
 	/**
 	 * Phase 11 批 11.4：SSAO pass 管线条目（单条目，仿 addTonemapEntry）。spec = "ao"
@@ -493,9 +513,11 @@ export class ShaderRegistry {
 	/**
 	 * 债-178 **接触阴影** pass 的管线条目（条目名 = pass state = `"contact_shadow"`）。
 	 * spec 按档选：`"contact_shadow_ss"` / `"contact_shadow_rt"`（mesh 都复用 light.mesh.spv
-	 * 全屏大三角，只换 frag）。🔴 **条目名不带档后缀**：执行器按 `pass.state` 去本表查固定全屏
-	 * 条目（vkrenderer_draws 的 fullscreenPipelineIdx）⟹ 本条目不在 = Renderer 构造期 throw
-	 * 点名 state（既有核对机制 `findMissingGraphEntry`，不是本刀新加的分支）。
+	 * 全屏大三角，只换 frag）。🔴 **pass.state 恒为基础名 `"contact_shadow"`**（StateKit /
+	 * 图外锚点只认它）；S4.5a-2 起 rt 档另建一条 `contact_shadow_rt` 条目，由
+	 * `pass.entryState` 选择。执行器按 entryState（空则 state）去本表查（vkrenderer_draws 的
+	 * fullscreenPipelineIdx）⟹ 条目不在 = Renderer 构造期 throw 点名 state（既有核对机制
+	 * `findMissingGraphEntry`，不是本刀新加的分支）。
 	 *
 	 * ## 与两条 AO 通道的关系（别读成"第三个 AO"）
 	 * 三条 pass 写三张不同的附件、乘在三个不同的光照项上：`ao`/`rtao` 写 `ao` 附件乘 IBL 漫反射
@@ -512,9 +534,9 @@ export class ShaderRegistry {
 	 * 🔴 **为什么绑并集而不是按档各写一份**：`bakeBindingMappings` 按 SPV 真声明的集合裁 mapping
 	 * （批 M），多绑的那几条被裁掉、无害；而「按档各写一份 binding」= 两份会漂移的真相源，
 	 * 且漂移不报错。号本身两档**共用**（6/7 同号）也是同一条理由。
-	 * 🔴 **8 号必须按档决定是否追加**（不是"绑着无害"）：`tlasSlot` 在 `rtgi.enabled=false` 时
-	 * **根本没有那枚槽**（TLAS 描述符由烘焙写入），追加一条指向不存在槽的 mapping 是启动期炸。
-	 * 4/5 两枚则**恒可绑**：`ensureDepthSampleSlot` / `ensurePointSampler` 都幂等、与 rtgi 无关。
+	 * 🔴 **8 号按档追加**（不是"绑着无害"）：无 TLAS 时装配层根本不建 rt 档条目（那份 SPV
+	 * 声明 RayQueryKHR，能力没开时建条目就是 VVL 错误）。4/5 两枚则**恒可绑**：
+	 * `ensureDepthSampleSlot` / `ensurePointSampler` 都幂等、与 rtgi 无关。
 	 * 🔴 8 号槽**来源唯一** = `RtgiBake::traceSlots()->tlas`（与 `rtgi_trace` / RTAO 同一枚；
 	 * 本函数不 allocSlot、不写描述符——那是烘焙持有的那一份，另建一枚 = 第二个真相源，且逐帧
 	 * refit 只打中其中一枚）。
@@ -527,10 +549,14 @@ export class ShaderRegistry {
 	 * @param positionSlot gbuffer_position 的 SAMPLED_IMAGE 堆槽（binding 6）
 	 * @param normalSlot gbuffer_normal 的 SAMPLED_IMAGE 堆槽（binding 7）
 	 * @param tlasSlot TLAS 的 ACCELERATION_STRUCTURE 堆槽（binding 8；**仅 rt 档读**）
+	 * @param stateName S4.5 条目名（= 图上 `pass.entryState`）。默认 "contact_shadow" = ss 档
+	 *        基础条目；rt 档由 `variantStateName` 产出 "contact_shadow_rt"。档位仍由 `mode`
+	 *        选 SPV，条目名只决定执行器查哪条绑定表（pass.state 恒为基础名）。
 	 * @return 条目下标；规格缺失抛 runtime_error
 	 */
 	[[nodiscard]] uint32_t addContactShadowEntry(ContactShadowMode mode, uint32_t depthSlot,
-		uint32_t samplerSlot, uint32_t positionSlot, uint32_t normalSlot, uint32_t tlasSlot);
+		uint32_t samplerSlot, uint32_t positionSlot, uint32_t normalSlot, uint32_t tlasSlot,
+		std::string_view stateName = "contact_shadow");
 
 	/**
 	 * 前向点光硬阴影 pass 管线条目（条目名 = pass state = spec 名 = `"point_shadow"`；
@@ -550,14 +576,16 @@ export class ShaderRegistry {
 	 * @param positionSlot gbuffer_position SAMPLED_IMAGE 堆槽（binding 6）
 	 * @param normalSlot gbuffer_normal SAMPLED_IMAGE 堆槽（binding 7）
 	 * @param tlasSlot TLAS 堆槽（binding 8；蕴含 rtgi.enabled，判点在装配层）
+	 * @param stateName S4.5 条目名（= 图上 `pass.entryState`）。只有 "point_shadow" 一档，
+	 *        默认即基础名；显式传入仅为让装配层统一吃 `RgRuntimeResourcePlan`。
 	 * @return 条目下标；规格缺失抛 runtime_error
 	 */
 	[[nodiscard]] uint32_t addPointShadowEntry(uint32_t positionSlot, uint32_t normalSlot,
-		uint32_t tlasSlot);
+		uint32_t tlasSlot, std::string_view stateName = "point_shadow");
 
 	/**
-	 * Phase 14 批 14.4：逐像素速度场 pass 管线条目（单条目，仿 addAoEntry；门默认关
-	 * **不被调用** = 条目表逐位不变）。spec = "velocity"（mesh 复用 light.mesh.spv 全屏
+	 * Phase 14 批 14.4：逐像素速度场 pass 管线条目（单条目，仿 addAoEntry）。S4.5 起
+	 * resident 模式无条件调用（运行期可切换），未启用时条目闲置。spec = "velocity"（mesh 复用 light.mesh.spv 全屏
 	 * 大三角 + 速度场 frag）。binding：0/1 占位 + 3 sceneData（@64 invViewProj +
 	 * TAA 尾区 @723456 起两帧矩阵与内容位移）+ extra：4 → 深度图 SAMPLED_IMAGE 堆槽。
 	 *
@@ -572,8 +600,8 @@ export class ShaderRegistry {
 	[[nodiscard]] uint32_t addVelocityEntry(uint32_t depthSlot);
 
 	/**
-	 * 批 12.6 TAA pass 管线条目（单条目，仿 addTonemapEntry；门默认关不被调用 =
-	 * 条目表逐位不变）。spec = "taa"（mesh 复用 light.mesh.spv 全屏大三角 + 时域滤波
+	 * 批 12.6 TAA pass 管线条目（单条目，仿 addTonemapEntry）。S4.5 起 resident 模式
+	 * 无条件建基础条目，并可按 `stateName` 建色链变体（taa_ssr）。spec = "taa"（mesh 复用 light.mesh.spv 全屏大三角 + 时域滤波
 	 * frag）。binding：0/1 占位 + 3 sceneData（@723456 prevViewProj / @723520 motion /
 	 * @723584 params / @64 invViewProj 深度重建）+ extra：4 → 本帧 scene_hdr RT 的
 	 * SAMPLED_IMAGE 堆槽、5 → taa_hist RT 的 SAMPLED_IMAGE 堆槽、6 → 深度图堆槽
@@ -592,7 +620,8 @@ export class ShaderRegistry {
 	 * @return 条目下标；规格缺失抛 runtime_error
 	 */
 	[[nodiscard]] uint32_t addTaaEntry(uint32_t colorSlot, uint32_t historySlot,
-		uint32_t depthSlot, uint32_t samplerSlot, uint32_t pointSlot, uint32_t aoSlot);
+		uint32_t depthSlot, uint32_t samplerSlot, uint32_t pointSlot, uint32_t aoSlot,
+		std::string_view stateName = "taa");
 	/**
 	 * 批 14.5 第三批：AO 施加专用 pass 管线条目（单条目，仿 addTonemapEntry——本 pass 的
 	 * 绑定面就是 tonemap 的前半段，去掉 ACES/曝光）。spec = "ao_apply"，mesh 复用
@@ -607,11 +636,11 @@ export class ShaderRegistry {
 	 * @return 条目下标；规格缺失抛 runtime_error
 	 */
 	[[nodiscard]] uint32_t addAoApplyEntry(uint32_t colorSlot, uint32_t aoSlot,
-		uint32_t samplerSlot);
+		uint32_t samplerSlot, std::string_view stateName = "ao_apply");
 
 	/**
-	 * 批 15.3-B：SSR **march** pass 管线条目（半分辨率，写 ssr_trace RT；门默认关不被调用 =
-	 * 条目表逐位不变）。spec = "ssr_trace"（mesh 复用 light.mesh.spv 全屏大三角 + ssr_trace.frag）。
+	 * 批 15.3-B：SSR **march** pass 管线条目（半分辨率，写 ssr_trace RT）。S4.5 起
+	 * deferred 图无条件建条目（运行期可切换），未启用时条目闲置。spec = "ssr_trace"（mesh 复用 light.mesh.spv 全屏大三角 + ssr_trace.frag）。
 	 * binding：0/1 占位 + 3 sceneData（binding 31 的 `SsrParamsBlock.viewProj` = 本帧**抖动后** proj·view，ray march
 	 * 把命中点投回屏幕 uv 用）+ extra：4 → 本帧场景色（**恒 scene_hdr**，理由见 addSsrTraceEntry
 	 * 定义处注释）、5/6/7 → G-buffer normal/position/metalrough 采样槽（通道号镜像 light.frag）、
@@ -828,6 +857,14 @@ export class ShaderRegistry {
 	void fillSceneRegionSlots(RGL::PipelineBindings& b);
 
 	/**
+	 * light 条目的 env cubemap / sky sampler 两枚 binding（9/10）。缝 = 回落策略：
+	 * env 已上传就烘真槽，未上传烘 0（shader 端 mipRange=0 不采样）。这段 if/else
+	 * 从 addLightEntry 抽出，只为把「规格选择 + 二十余枚 binding」那条超长函数按职责分开。
+	 * @param b 待追加的 mapping（只写 9/10 两条）
+	 */
+	void appendLightEnvBindings(RGL::PipelineBindings& b) const;
+
+	/**
 	 * 把 RTGI **表面探针消费端**（阶段 3）的四枚 storage-buffer 堆槽（binding 48..51：
 	 * 探针记录 / 哈希格扁平表 / 格参数 / 回退计数）一次追加进 PipelineBindings。
 	 * 🔴 **addLightEntry 与 addModelEntry 必须成对调用**（transparent 条目 = addModelEntry 路）：
@@ -847,12 +884,9 @@ export class ShaderRegistry {
 	static RGL::ShaderEffect loadShaderEffect(const RGL::PipelineSpec& spec);
 
 	/**
-	 * 按名查找 pipeline 规格 + 软阴影变体替换（批 11.5/11.6，唯一入口 = 本函数，
-	 * findSpecBase 为回落体）：门 shadowEvssm 优先、其次 shadowPcss，且 fragSpv 属阴影
-	 * 采样 frag（前缀 = light.frag*——也覆盖 IZB 变体，拼接结果
-	 * light.frag_IZB_CONSUME_EVSSM_SOFT.spv 与 rgl_shader_defined2 命名同源；forward
-	 * 三个阴影采样 frag 已随刀②.2 删除）时换对应 _EVSSM_SOFT / _PCSS_SOFT 变体路径。
-	 * 两门全关原样透传指针 = 原版 SPV（红线构造性保证，同 1e IZB 门 = 选 spec 变体）。
+	 * 按名查找 pipeline 规格 + **当前档**软阴影变体替换（批 11.5/11.6，唯一入口 = 本函数，
+	 * findSpecBase 为回落体）。显式档由 `shadowVariantSpecFor` 承担，二者共用同一份显式逻辑，
+	 * 避免「当前档」与「变体档」两套真相源。
 	 * @param name 规格名
 	 * @return 规格 const 指针（pipelines 表命中或默认回落，可能已换变体）；未知名 = nullptr
 	 */
@@ -861,10 +895,20 @@ export class ShaderRegistry {
 	}
 
 	/**
-	 * 软阴影变体 spec 查表/建表（批 11.5/11.6；实现在 impl unit——需要 diagnostics()）。
+	 * 软阴影变体 spec 查表/建表：显式档入口（S4.5a-2；实现在 impl unit）。
+	 * 只对 light.frag 一族消费者加后缀（含 `light.frag_IZB_CONSUME`）；depth-only
+	 * shadow.frag 等消费者原样透传。缓存键 = fragSpv + suffix，pcss/evssm 不会互相覆盖。
 	 * @param base findSpecBase 结果（可空）
-	 * @return 两门全关/非阴影消费 frag → base；否则 fragSpv 插 _EVSSM_SOFT（门优先）
-	 *         或 _PCSS_SOFT 的缓存 spec
+	 * @param mode 显式软影档（none/csm 无后缀 = base）
+	 * @return base 或带后缀的缓存 spec
+	 */
+	const RGL::PipelineSpec* shadowVariantSpecFor(const RGL::PipelineSpec* base,
+		ShadowMode mode) const;
+
+	/**
+	 * 当前档入口：把解析出的档（`resolvedShadowMode`，未设时回落 cfg.mode）喂给
+	 * `shadowVariantSpecFor`。旧调用点（findSpec / 非 S4.5 变体）逐位不变。
+	 * @param base findSpecBase 结果（可空）
 	 */
 	const RGL::PipelineSpec* softShadowVariantSpec(const RGL::PipelineSpec* base) const;
 
@@ -1021,6 +1065,7 @@ export class ShaderRegistry {
 	// 批 11.3-1d：IZB mask 条目表（vertexSlot → 条目下标；izbMaskEntryFor 消费）
 	std::map<uint32_t, uint32_t> izbMaskEntryBySlot;
 	std::vector<PipelineEntry> entries;                       // 管线表（下标 = 绘制契约）
+	std::vector<std::string> fullscreenStates;                // S4.5：本表建过的 fullscreen state 名（含变体）
 	// 克隆反查表（批 10.5 picking / 10.7 highlight，addCloneEntries 填）：第一维 =
 	// ClonePurpose，第二维 = 原条目下标 → 克隆条目下标。kNoClone = 该条目无此用途克隆；
 	// 调用时刻之后新增条目不在表内（天然 nullopt）

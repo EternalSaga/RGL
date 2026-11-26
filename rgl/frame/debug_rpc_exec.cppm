@@ -39,6 +39,10 @@ namespace RGL {
  * 新增端点忘写处理分支 = 编译不过。请求字段同理：读字段名吃 `rpc_field::<端点>::<字段>`
  * 常量，形状（含未声明的键 = 400）由 `rpcClaimRoute` 里的 `rpcValidateRequest` 按生成表判，
  * 本模块不写任何一条字段名或形状文案。
+ *
+ * S5c 收口：`/pass` 已退役（不再注册，POST = 404），特性开关的写面走 `PUT /graph/state`；
+ * `/decorate` 是 debug-only 能力探针（schema summary 固定 `DEBUG-ONLY` 前缀），不是编辑路径——
+ * 它只回答"这次尝试做成了没有"，不承载任何状态提交语义。
  * @return 服务实例（nullptr = 门关 / bind 失败）；所有权归调用方（main 栈，
  *   声明序须在 registry / assets / backEnd 之后 = 析构序其先，帧循环后可显式 stop）
  */

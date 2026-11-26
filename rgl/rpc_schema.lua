@@ -10,8 +10,9 @@
 -- 一条记录 = 一处事实，路由字段含义：
 --   id          路由身份，直接成为生成物里 `RpcRouteId` 的枚举子 ⟹ 必须是合法 C++ 标识符
 --               （拼错 = 生成物编不过，这是故意的）；
---   method      上线方法（"GET" / "POST"）；生成物里的 `RpcRouteMethod` 只有这两档，
---               写第三档 = 生成物编不过；
+--   method      上线方法（"GET" / "POST" / "PUT" / "DELETE"）；生成物里的 `RpcRouteMethod`
+--               只有这四档，写第五档 = 生成物编不过；同一路径允许多方法（REST 资源），
+--               但 (path, method) 必须唯一，生成物有编译期断言；
 --   path        路径（httplib 全串匹配）；表内不得重复（生成物有编译期唯一性断言）；
 --   timeout_ms  该端点的等待超时（毫秒，必须 > 0）——帧边界没跑到就 504，见传输层；
 --   summary     一句说明，给文档参考与客户端帮助用（不进任何应答体）。
@@ -203,7 +204,7 @@ return {
                 { name = "prefix", kind = "string", error = "'prefix' must be a string" },
                 -- ⚠ **故意省略 kind**：本字段要的是「字符串数组」，而请求侧类型档只有
                 --   string / integer / number / boolean / vec3 / any（本文件头部那张表）。
-                --   为这一条字段去加一档就是 `/pass` 那条止损线要避免的形态（把字段约束语言
+                --   为这一条字段去加一档就是本文件头部「止损线」要避免的形态（把字段约束语言
                 --   往 OpenAPI 方向做）。⟹ **类型与取值两条检查都在处理函数**
                 --   （`debug_rpc_readback.cppm::rpcHandleReadback`），失效都是 400 且点名是哪
                 --   一项；本表只登记字段名 ⟹ 未知字段闸门认它、处理函数吃
@@ -302,42 +303,8 @@ return {
             } },
         },
         {
-            id = "pass", method = "POST", path = "/pass", timeout_ms = 2000,
-            summary = "pass 级动态开关（复合事务的安全点入口；toggle_frames = 逐帧翻转）",
-            -- 🔴 止损线（本文件头部"止损线"段）：`on` 是**条件性必填**——只在没给
-            -- toggle_frames 时才要。现有约束语言只表达无条件必填/类型/范围/白名单/互斥，
-            -- 为这一条端点去加"requiredUnless"就是把字段约束语言往 OpenAPI 方向做（计划
-            -- 风险 2 原话）。⟹ 本端点的三条形状检查（name 必填、toggle_frames > 0、
-            -- on 与 toggle_frames 二选一）**留在处理函数**，字段名仍吃生成常量、未知字段
-            -- 闸门照跑。残余面：schema 与那三条手写检查之间无机器对账。
-            manualShape = true,
-            manualReason = "on 是条件性必填（只在未给 toggle_frames 时才要），条件性必填不在约束语言里",
-            request = { fields = {
-                { name = "name" },
-                { name = "toggle_frames" },
-                { name = "on" },
-            } },
-            -- 回包本体 = rpcHandlePass 的两个分支（on 形态与 toggle_frames 形态回**不同**的
-            -- 键集，条件性逐条标在 absentWhen；name 缺失 / 二选一都没给 = 400，翻转已在跑 = 409）。
-            response = { fields = {
-                { name = "ok", kind = "boolean", note = "恒 true" },
-                { name = "name", kind = "string", note = "回显 pass 名" },
-                { name = "frame", kind = "uint32", note = "收单时刻的帧计数（生效在之后的安全点，要读生效后的值再发一次 /state）" },
-                { name = "on", kind = "boolean", optional = true,
-                  absentWhen = "toggle_frames 形态（那条分支不回 on）", note = "回显请求的目标状态（on 形态）" },
-                { name = "toggleFrames", kind = "uint32", optional = true,
-                  absentWhen = "on 形态（只有 toggle_frames 形态回）", note = "回显请求的翻转帧数" },
-                { name = "startFrame", kind = "uint32", optional = true,
-                  absentWhen = "on 形态（只有 toggle_frames 形态回）", note = "第一个翻转帧 = 收单帧 + 1" },
-                { name = "passes", kind = "uint32", optional = true,
-                  absentWhen = "toggle_frames 形态（只有 on 形态回）", note = "收单时刻的 pass 数（不是生效后的读数）" },
-                { name = "recompiles", kind = "uint32", optional = true,
-                  absentWhen = "toggle_frames 形态（只有 on 形态回）", note = "收单时刻的累计重编译次数" },
-            } },
-        },
-        {
             id = "decorate", method = "POST", path = "/decorate", timeout_ms = 2000,
-            summary = "动态能力探针（能力观测批 4）：尝试 add/del 一个装饰，回包恒 200 = 一次尝试的结果事实",
+            summary = "DEBUG-ONLY 能力探针（不是编辑路径；特性开关验收走 PUT /graph/state）——尝试 add/del 一个装饰，回包恒 200 = 一次尝试的结果事实",
             -- 🔴 拒绝不是错误（用户原则「渲染能力不得用错误回包表示」的正面执行）：请求合法、
             -- 引擎**试了**、没成——成与不成都是运行期事实，走正常回包。与批 3 的 404 分工：
             -- 点名一个不存在的东西 = 引用解析失败（协议层，404）；发起变更尝试 = 200 + 结果。
@@ -367,6 +334,172 @@ return {
                   note = "尝试前后的能力快照差异（来源 = 编译产物，与 capabilities 段同口径；被拒/幂等格四数组全空）" },
                 { name = "frame", kind = "uint32",
                   note = "收单时刻的帧计数（生效在之后的安全点，diff 于下帧帧边界结算后读取）" },
+            } },
+        },
+        {
+            id = "graphCatalog", method = "GET", path = "/graph/catalog", timeout_ms = 2000,
+            summary = "图编辑目录：语义槽 / 实现组 / 能力快照 / 常驻快照 / base 名字（只有实现名表，不含解析结果）",
+            -- 回包本体 = debug_rpc_graph.cppm 的 rpcGraphCatalog（服务只读面 catalog() 的薄适配）。
+            -- S5b 第一刀起 residency 是**启动那一次装配**带出的正式 RgResidency（应用侧在
+            -- assembleBackEnd 后补齐四枚它看不见的事实），不是这里现算的假快照。
+            response = { fields = {
+                { name = "ok", kind = "boolean", note = "恒 true" },
+                { name = "basePreset", kind = "string", note = "base 预设名" },
+                { name = "basePasses", kind = "string[]", note = "base 自有 pass 名（按执行序）" },
+                { name = "baseAttachments", kind = "string[]", note = "base 自有附件名（按 slot 序）" },
+                { name = "intentSlots", kind = "object[]", shape = "rgCatalogIntent",
+                  note = "艺术语义槽逐条（choices 里的 implementations 是候选实现 id，catalog 本来就是实现名表）" },
+                { name = "implementationSlots", kind = "object[]", shape = "rgCatalogImplSlot",
+                  note = "技术实现组逐条（组内替代项互斥）" },
+                { name = "capabilities", kind = "object[]", shape = "rgCapability",
+                  note = "能力快照逐条（设备/装配能做什么，与这次启动建了什么无关）" },
+                { name = "residency", kind = "object[]", shape = "rgResidency",
+                  note = "本次装配真正建好的常驻资源逐条（按 RgResidencyKey 枚举全序；trial 的 requiresResidency 门查的正是这份快照）" },
+            } },
+        },
+        {
+            id = "graphState", method = "GET", path = "/graph/state", timeout_ms = 2000,
+            summary = "艺术意图 + 会话 override + 快照（state 段不含实现 id）",
+            -- 回包本体 = debug_rpc_graph.cppm 的 rpcGraphState。🔴 state 段只有语义档 / 正交开关 /
+            -- 参数；实现名只出现在 resolution 与 override（override 单列一段，见 docs §5.1）。
+            response = { fields = {
+                { name = "ok", kind = "boolean", note = "恒 true" },
+                { name = "state", kind = "object", shape = "rgState",
+                  note = "艺术意图（不含实现 id；committed 状态，trial 不改它）" },
+                { name = "overrides", kind = "object[]", shape = "rgOverride",
+                  note = "会话级实现组覆盖（不落盘；实现 id 只在这一段与 resolution 出现）" },
+                { name = "snapshot", kind = "object", shape = "rgSnapshot",
+                  note = "committed 快照（hash / revision / pending / dirty / 图规模）" },
+            } },
+        },
+        {
+            id = "graphResolution", method = "GET", path = "/graph/resolution", timeout_ms = 2000,
+            summary = "解析报告 + 特性报告 + 归属 + 快照（实现名只在这一段出现）",
+            -- 回包本体 = debug_rpc_graph.cppm 的 rpcGraphResolution（服务只读面 resolution()）。
+            response = { fields = {
+                { name = "ok", kind = "boolean", note = "恒 true" },
+                { name = "resolutions", kind = "object[]", shape = "rgResolutionEntry",
+                  note = "每个语义槽一条解析结果（含实现 id / 状态 / 代价 / 两条拒绝）" },
+                { name = "activeFeatures", kind = "string[]", note = "满足前置闭包后的生效 id（组实现 + 正交）" },
+                { name = "selectionRefusal", kind = "object", shape = "rgRefusal",
+                  note = "enabled 但能力/前置不满足的第一条（none = 合法，字段恒在）" },
+                { name = "features", kind = "object[]", shape = "rgFeatureEntry",
+                  note = "特性报告：目录每条 + 未知项（active/inactive/unavailable/unknown）" },
+                { name = "provenance", kind = "object", shape = "rgProvenance",
+                  note = "每个 pass / 附件归 base 还是某枚特性（unknownCount 必须 0）" },
+                { name = "snapshot", kind = "object", shape = "rgSnapshot",
+                  note = "与 /graph/state 同一份 committed 快照" },
+            } },
+        },
+        {
+            id = "graphStatePut", method = "PUT", path = "/graph/state", timeout_ms = 5000,
+            summary = "整份期望状态替换（原子 apply；baseRevision 不符 = 409，语义拒绝 = 422，无写者 = 503）",
+            -- 🔴 止损线：嵌套形状表达不出来（见头部"止损线"段），逐层校验全留在
+            -- debug_rpc_graph_codec.cppm；顶层字段名仍吃生成常量、未知键闸门照跑。
+            manualShape = true,
+            manualReason = "state/intent/orthogonal/param/override 是嵌套结构，约束语言只表达扁平字段；逐层未知键/类型/必填的检查留在 handler（manualShape 只登记顶层字段名）",
+            request = { fields = {
+                { name = "state" },
+                { name = "overrides" },
+                { name = "baseRevision" },
+            } },
+            response = { fields = {
+                { name = "ok", kind = "boolean", note = "= applied && executable（写操作成功为 true）" },
+                { name = "ticket", kind = "number", note = "服务分配的凭证（>0；每 ticket 恰好兑现一次）" },
+                { name = "applied", kind = "boolean", note = "状态编辑本身是否被服务接受" },
+                { name = "executable", kind = "boolean", note = "试算（含 commit 写者检查）是否成功" },
+                { name = "committed", kind = "boolean", note = "只有 commit 成功（含无变化提交）为真；preview 恒 false" },
+                { name = "cancelled", kind = "boolean", note = "停机取消（refusal 仍只表达图的原因）" },
+                { name = "refusal", kind = "object", shape = "rgRefusal",
+                  note = "结构化拒绝（none = 没拒绝；字段恒在）；写操作的 409/422/503 同时带统一错误体" },
+                { name = "diff", kind = "object", shape = "rgDiff",
+                  note = "相对 committed 的名字序差（被拒时四数组空、两 hash 相等，键恒在）" },
+                { name = "resolutions", kind = "object[]", shape = "rgResolutionEntry",
+                  note = "试算的解析（被拒时空数组，键恒在）" },
+                { name = "activeFeatures", kind = "string[]", note = "试算的生效 id（被拒时空数组）" },
+                { name = "snapshot", kind = "object", shape = "rgSnapshot",
+                  note = "committed 快照（preview 不改它；含 currentRevision 供下次 baseRevision）" },
+            } },
+        },
+        {
+            id = "graphStatePreview", method = "POST", path = "/graph/state/preview", timeout_ms = 5000,
+            summary = "同一份 body 只试算，不换图；well-formed 请求恒 200（拒绝走 ok:false）",
+            manualShape = true,
+            manualReason = "state/intent/orthogonal/param/override 是嵌套结构，约束语言只表达扁平字段；逐层未知键/类型/必填的检查留在 handler（manualShape 只登记顶层字段名）",
+            request = { fields = {
+                { name = "state" },
+                { name = "overrides" },
+                { name = "baseRevision" },
+            } },
+            response = { fields = {
+                { name = "ok", kind = "boolean", note = "= executable；well-formed 请求恒 200，被拒也是 200 + ok:false" },
+                { name = "ticket", kind = "number", note = "服务分配的凭证（>0；每 ticket 恰好兑现一次）" },
+                { name = "applied", kind = "boolean", note = "状态编辑本身是否被服务接受" },
+                { name = "executable", kind = "boolean", note = "试算（含 commit 写者检查）是否成功" },
+                { name = "committed", kind = "boolean", note = "恒 false：preview 是查询，不写 committed" },
+                { name = "cancelled", kind = "boolean", note = "停机取消（refusal 仍只表达图的原因）" },
+                { name = "refusal", kind = "object", shape = "rgRefusal",
+                  note = "结构化拒绝（none = 没拒绝；字段恒在）；写操作的 409/422/503 同时带统一错误体" },
+                { name = "diff", kind = "object", shape = "rgDiff",
+                  note = "相对 committed 的名字序差（被拒时四数组空、两 hash 相等，键恒在）" },
+                { name = "resolutions", kind = "object[]", shape = "rgResolutionEntry",
+                  note = "试算的解析（被拒时空数组，键恒在）" },
+                { name = "activeFeatures", kind = "string[]", note = "试算的生效 id（被拒时空数组）" },
+                { name = "snapshot", kind = "object", shape = "rgSnapshot",
+                  note = "committed 快照（preview 不改它；含 currentRevision 供下次 baseRevision）" },
+            } },
+        },
+        {
+            id = "graphOverridesPut", method = "PUT", path = "/graph/overrides", timeout_ms = 5000,
+            summary = "整份 override 列表替换（等价于用当前 state + 新 overrides 提交一次）",
+            manualShape = true,
+            manualReason = "overrides 数组元素与 baseRevision 的嵌套/条件必填表达不出来（PUT 必填、preview 可省）；逐项校验留在 handler",
+            request = { fields = {
+                { name = "overrides" },
+                { name = "baseRevision" },
+            } },
+            response = { fields = {
+                { name = "ok", kind = "boolean", note = "= applied && executable（写操作成功为 true）" },
+                { name = "ticket", kind = "number", note = "服务分配的凭证（>0；每 ticket 恰好兑现一次）" },
+                { name = "applied", kind = "boolean", note = "状态编辑本身是否被服务接受" },
+                { name = "executable", kind = "boolean", note = "试算（含 commit 写者检查）是否成功" },
+                { name = "committed", kind = "boolean", note = "只有 commit 成功为真；trial 恒 false" },
+                { name = "cancelled", kind = "boolean", note = "停机取消（refusal 仍只表达图的原因）" },
+                { name = "refusal", kind = "object", shape = "rgRefusal",
+                  note = "结构化拒绝（none = 没拒绝；字段恒在）；写操作的 409/422/503 同时带统一错误体" },
+                { name = "diff", kind = "object", shape = "rgDiff",
+                  note = "相对 committed 的名字序差（被拒时四数组空、两 hash 相等，键恒在）" },
+                { name = "resolutions", kind = "object[]", shape = "rgResolutionEntry",
+                  note = "试算的解析（被拒时空数组，键恒在）" },
+                { name = "activeFeatures", kind = "string[]", note = "试算的生效 id（被拒时空数组）" },
+                { name = "snapshot", kind = "object", shape = "rgSnapshot",
+                  note = "committed 快照（preview 不改它；含 currentRevision 供下次 baseRevision）" },
+            } },
+        },
+        {
+            id = "graphOverridesDelete", method = "DELETE", path = "/graph/overrides", timeout_ms = 5000,
+            summary = "清空会话 override（等价于 overrides = [] 再提交一次；baseRevision 必填）",
+            manualShape = true,
+            manualReason = "DELETE 允许空 body，但 baseRevision 仍必填；这条条件性必填表达不出来，检查留在 handler",
+            request = { fields = {
+                { name = "baseRevision" },
+            } },
+            response = { fields = {
+                { name = "ok", kind = "boolean", note = "= applied && executable（写操作成功为 true）" },
+                { name = "ticket", kind = "number", note = "服务分配的凭证（>0；每 ticket 恰好兑现一次）" },
+                { name = "applied", kind = "boolean", note = "状态编辑本身是否被服务接受" },
+                { name = "executable", kind = "boolean", note = "试算（含 commit 写者检查）是否成功" },
+                { name = "committed", kind = "boolean", note = "只有 commit 成功为真" },
+                { name = "cancelled", kind = "boolean", note = "停机取消（refusal 仍只表达图的原因）" },
+                { name = "refusal", kind = "object", shape = "rgRefusal",
+                  note = "结构化拒绝（none = 没拒绝；字段恒在）；写操作的 409/422/503 同时带统一错误体" },
+                { name = "diff", kind = "object", shape = "rgDiff",
+                  note = "相对 committed 的名字序差（被拒时四数组空、两 hash 相等，键恒在）" },
+                { name = "resolutions", kind = "object[]", shape = "rgResolutionEntry",
+                  note = "试算的解析（被拒时空数组，键恒在）" },
+                { name = "activeFeatures", kind = "string[]", note = "试算的生效 id（被拒时空数组）" },
+                { name = "snapshot", kind = "object", shape = "rgSnapshot",
+                  note = "committed 快照（preview 不改它；含 currentRevision 供下次 baseRevision）" },
             } },
         },
         {
@@ -418,7 +551,7 @@ return {
             fields = {
                 { name = "passes", kind = "uint32", note = "当前 desc 里的 pass 数（插拔的直接读数）" },
                 { name = "presentPasses", kind = "string[]", note = "当前在场的 pass 名（顺序 = 执行序）" },
-                { name = "dynamicPasses", kind = "string[]", note = "在册可开关的 pass 名（含已撤回的；/pass 的 name 从这里取）" },
+                { name = "dynamicPasses", kind = "string[]", note = "在册可开关的 pass 名（调试视图；/pass 已退役，写面走 PUT /graph/state）" },
                 { name = "recompiles", kind = "uint32", note = "累计重编译次数（出厂档判据 = 0）" },
                 { name = "lastRecompileUs", kind = "number", note = "最近一次重编译耗时（微秒；0 = 还没重编译过）" },
             },
@@ -427,7 +560,7 @@ return {
             name = "stateCapabilities",
             note = "渲染能力快照（rpcCapabilitiesJson 拼装，能力观测_plan 批 1）。内容一律从编译产物现算 = 「这一帧实际在画什么」；与 stateGraph 是两个口径（那边读声明 desc()，本段读编译产物，两者只在脏窗口分歧）",
             fields = {
-                { name = "frame", kind = "uint32", note = "本快照属于哪一帧（运行期图可被 /pass 热插拔，没有帧号无法复现；= 回包顶层 frame，同一次快照）" },
+                { name = "frame", kind = "uint32", note = "本快照属于哪一帧（运行期图可被 PUT /graph/state 热插拔，没有帧号无法复现；= 回包顶层 frame，同一次快照）" },
                 { name = "dirty", kind = "boolean", note = "true = 声明侧有变更尚未落图（申报后、重编译前，或重编译失败正逐帧重试）——此时 attachments/passes 是执行器当前编译图的读数，声明侧已是另一份" },
                 { name = "attachments", kind = "object[]", shape = "capabilityAttachment", note = "编译图附件逐条（顺序 = slot 下标）" },
                 { name = "passes", kind = "object[]", shape = "capabilityPass", note = "编译图 pass 逐条（顺序 = 执行序）" },
@@ -469,6 +602,9 @@ return {
                 { name = "rtBuilt", kind = "boolean", optional = true,
                   absentWhen = "kind ∈ swapchain | depth | buffer（这三档不占 RT 缓存，没有『建没建』可问）",
                   note = "这张 RT 今天实际建了没有 = RenderTargetCache 活动表在不在（稳态图内图属 RT 每帧 ensure，应 true；false = 首帧前或退役窗口）" },
+                { name = "reserved", kind = "boolean", optional = true,
+                  absentWhen = "false（只有预规划占位且本帧没有任何 pass 引用时出现）",
+                  note = "S4.5：运行期资源表预建的附件占位。工具的门关判据必须忽略它——资源常驻不等于特性开启；一旦被某个 pass 引用，编译会把本字段去掉" },
             },
         },
         {
@@ -478,6 +614,9 @@ return {
                 { name = "name", kind = "string", note = "pass 名" },
                 { name = "kind", kind = "string", note = "drawMesh | blit | drawLight（拼写 = kindName(RgPassKind) 枚举名；Lua 配置表里 drawMesh 档拼 draw，那是配置别名，不是本表）" },
                 { name = "state", kind = "string", note = "动态状态名（同时是 ShaderRegistry 固定条目名）；blit 档恒空串（blit 无动态状态）" },
+                { name = "entryState", kind = "string", optional = true,
+                  absentWhen = "空（基础条目：条目名 = state）",
+                  note = "S4.5：条目变体名（如 tonemap_taa / taa_ssr）。执行器用 state 取动态状态、用 entryState 取全屏条目；两者分开是为了不让 StateKit/图外锚点认识每个变体名" },
                 { name = "order", kind = "uint32", note = "执行序 = 编译产物下标（骨架版编译器不重排、不消除死 pass）" },
             },
         },
@@ -498,6 +637,212 @@ return {
                 { name = "name", kind = "string", note = "页名（/param 的 page 字段的寻址值）" },
                 { name = "entries", kind = "json",
                   note = "条目数组，元素形状随 kind ∈ slider | int | color | drag3 | text 而异（text 无 label；min/max/speed 随 kind 出现与否）；value 经条目 get 回调现读源头 = 当前真实值（判据本体 = rpcEntriesJson）" },
+            },
+        },
+        -- ── S5a-4 图编辑四路由的共享子结构 ─────────────────────────────────────────────
+        -- 字段拼装唯一出处 = rgl/frame/debug_rpc_graph.cppm（本段是文档面，C++ 不消费）；
+        -- 拒绝码 / 状态 / 代价 / 能力键 / 归属的字符串一律取既有 name 函数，不在这里抄词表。
+        {
+            name = "rgRefusal",
+            note = "结构化拒绝（RgRefusal）。code 用 refusalCodeName，none = \"none\"；四个字段恒在",
+            fields = {
+                { name = "code", kind = "string", note = "拒绝码可读名（unknown-slot / capability-missing / compile-failed …）" },
+                { name = "feature", kind = "string", note = "哪个特性/槽" },
+                { name = "anchor", kind = "string", note = "哪个能力/依赖没命中" },
+                { name = "message", kind = "string", note = "一句人话 + 怎么修" },
+            },
+        },
+        {
+            name = "rgSnapshot",
+            note = "committed 图快照（RgGraphSnapshot）；trial 不改它，但 lastTrialNs 会更新",
+            fields = {
+                { name = "stateHash", kind = "string", note = "rgStateHash(意图 + 能力 + 解析) 的 16 位十六进制" },
+                { name = "revision", kind = "uint32", note = "提交修订号（trial 不动，S5a 恒 1）" },
+                { name = "pendingEdits", kind = "uint32", note = "队列中未 drain 的条数" },
+                { name = "lastTrialNs", kind = "number", note = "最近一次 trial 的 CPU 耗时（纳秒；0 = 还没有）" },
+                { name = "passCount", kind = "uint32", note = "基线图 pass 数" },
+                { name = "attachmentCount", kind = "uint32", note = "基线图附件数" },
+                { name = "dirty", kind = "boolean", note = "pendingEdits > 0" },
+                { name = "activeGraphHash", kind = "string", note = "rgActiveGraphHash(committedDesc)，16 位十六进制" },
+                { name = "attachmentTableHash", kind = "string", note = "rgAttachmentTableHash(committedDesc)，16 位十六进制" },
+            },
+        },
+        {
+            name = "rgParam",
+            note = "一个节点参数值（RgParamValue）。number/boolean/text 按 schema 类型恰好一项有意义，其余回显默认值",
+            fields = {
+                { name = "name", kind = "string", note = "参数名" },
+                { name = "number", kind = "number", note = "integer/floating 值（其余档恒 0）" },
+                { name = "boolean", kind = "boolean", note = "boolean 值（其余档恒 false）" },
+                { name = "text", kind = "string", note = "enumeration 值（其余档恒空串）" },
+            },
+        },
+        {
+            name = "rgDiff",
+            note = "trial 相对基线的按序差（RgGraphDiff）：pass 按执行序、附件按 slot 序；三段变化只比两侧都有的对象",
+            fields = {
+                { name = "appearedPasses", kind = "string[]", note = "trial 后新增的 pass 名" },
+                { name = "disappearedPasses", kind = "string[]", note = "trial 后消失的 pass 名" },
+                { name = "appearedAttachments", kind = "string[]", note = "trial 后新增的附件名" },
+                { name = "disappearedAttachments", kind = "string[]", note = "trial 后消失的附件名" },
+                { name = "redirectChanges", kind = "object[]", shape = "rgRedirectChange", note = "同名 pass 输入按位改道（长度差不算）" },
+                { name = "storeOpChanges", kind = "object[]", shape = "rgStoreOpChange", note = "同名输出附件 storeOp 变化；输入侧不比" },
+                { name = "reservedChanges", kind = "object[]", shape = "rgReservedChange", note = "同名附件 reserved 占位变化" },
+                { name = "stateHashBefore", kind = "string", note = "committed 状态哈希" },
+                { name = "stateHashAfter", kind = "string", note = "trial 状态哈希（被拒 = 与 before 相等）" },
+                { name = "activeGraphHashBefore", kind = "string", note = "committed 活动图哈希（16 位十六进制）" },
+                { name = "activeGraphHashAfter", kind = "string", note = "trial 活动图哈希（被拒 = 与 before 相等）" },
+                { name = "attachmentTableHashBefore", kind = "string", note = "committed 附件表哈希（16 位十六进制）" },
+                { name = "attachmentTableHashAfter", kind = "string", note = "trial 附件表哈希（被拒 = 与 before 相等）" },
+            },
+        },
+        {
+            name = "rgRedirectChange",
+            note = "一条输入附件被改道（RgRedirectChange）：index = 输入列表下标",
+            fields = {
+                { name = "pass", kind = "string", note = "pass 名（两侧都存在）" },
+                { name = "index", kind = "uint32", note = "输入列表下标" },
+                { name = "before", kind = "string", note = "改道前的输入附件名" },
+                { name = "after", kind = "string", note = "改道后的输入附件名" },
+            },
+        },
+        {
+            name = "rgStoreOpChange",
+            note = "一条同名输出附件的 storeOp 变化（RgStoreOpChange）：before/after 为可读名",
+            fields = {
+                { name = "pass", kind = "string", note = "pass 名（两侧都存在）" },
+                { name = "attachment", kind = "string", note = "输出附件名（两侧同名）" },
+                { name = "before", kind = "string", note = "store | dontCare" },
+                { name = "after", kind = "string", note = "store | dontCare" },
+            },
+        },
+        {
+            name = "rgReservedChange",
+            note = "一个同名附件的 reserved 占位变化（RgReservedChange）",
+            fields = {
+                { name = "attachment", kind = "string", note = "附件名（两侧同名）" },
+                { name = "before", kind = "boolean", note = "改道前的 reserved" },
+                { name = "after", kind = "boolean", note = "改道后的 reserved" },
+            },
+        },
+        {
+            name = "rgResolutionEntry",
+            note = "一条语义槽的解析结果（RgResolution）。status 写 resolved / unavailable 的可读名，不写数字",
+            fields = {
+                { name = "intentSlot", kind = "string", note = "来源语义槽 id" },
+                { name = "implementationSlot", kind = "string", note = "技术实现组 id" },
+                { name = "implementation", kind = "string", note = "解析出的实现 id（unavailable 时空串）" },
+                { name = "status", kind = "string", note = "resolved | unavailable（穷尽 switch 的可读名）" },
+                { name = "switchCost", kind = "string", note = "switchCostName：hot | graph | device | reload" },
+                { name = "refusal", kind = "object", shape = "rgRefusal", note = "为什么不可用（可用时 none）" },
+                { name = "overrideRefusal", kind = "object", shape = "rgRefusal", note = "会话 override 被拒的原因（无 override = none）" },
+            },
+        },
+        {
+            name = "rgFeatureEntry",
+            note = "特性报告一条（RgFeatureReportEntry）：面板据此显示 active / 灰掉 / 不可用 / 未知",
+            fields = {
+                { name = "id", kind = "string", note = "特性/实现 id" },
+                { name = "status", kind = "string", note = "featureStatusName：active | inactive | unavailable | unknown" },
+                { name = "legacy", kind = "boolean", note = "是否尚未迁移到逐名 provides" },
+                { name = "refusal", kind = "object", shape = "rgRefusal", note = "不可用原因（其余档 none）" },
+            },
+        },
+        {
+            name = "rgProvenanceEntry",
+            note = "一个 pass / 附件的归属（RgProvenanceEntry）",
+            fields = {
+                { name = "name", kind = "string", note = "pass / 附件名" },
+                { name = "owner", kind = "string", note = "base | feature | unknown（穷尽 switch 的可读名）" },
+                { name = "feature", kind = "string", note = "owner = feature 时的特性 id（其余空串）" },
+                { name = "reserved", kind = "boolean", note = "S4.5 资源表预建占位（可能在场但没有被 pass 引用）" },
+            },
+        },
+        {
+            name = "rgProvenance",
+            note = "归属表（RgProvenance）：每个 pass / 附件都要有主；unknownCount 必须为 0",
+            fields = {
+                { name = "unknownCount", kind = "uint32", note = "unknown 的 pass + 附件数" },
+                { name = "passes", kind = "object[]", shape = "rgProvenanceEntry", note = "按 pass 执行序" },
+                { name = "attachments", kind = "object[]", shape = "rgProvenanceEntry", note = "按附件 slot 序" },
+            },
+        },
+        {
+            name = "rgCatalogChoice",
+            note = "一个语义档与它的候选实现（RgIntentChoice）",
+            fields = {
+                { name = "choice", kind = "string", note = "语义档名（艺术编辑器可见）" },
+                { name = "implementations", kind = "string[]", note = "候选实现 id（按优先序）" },
+            },
+        },
+        {
+            name = "rgCatalogIntent",
+            note = "艺术语义槽的目录条目（RgIntentSlot）",
+            fields = {
+                { name = "id", kind = "string", note = "语义槽 id" },
+                { name = "implementationSlot", kind = "string", note = "对应的技术实现组 id" },
+                { name = "defaultChoice", kind = "string", note = "启动缺省语义档" },
+                { name = "choices", kind = "object[]", shape = "rgCatalogChoice", note = "语义档 → 候选实现" },
+            },
+        },
+        {
+            name = "rgCatalogImplSlot",
+            note = "技术实现组的目录条目（RgImplementationSlot）",
+            fields = {
+                { name = "id", kind = "string", note = "实现组 id" },
+                { name = "defaultAlternative", kind = "string", note = "启动缺省替代项" },
+                { name = "alternatives", kind = "string[]", note = "替代项 feature id（按显示序）" },
+            },
+        },
+        {
+            name = "rgCapability",
+            note = "一项设备/装配能力（key = capabilityKeyName，available = 是否可用）",
+            fields = {
+                { name = "key", kind = "string", note = "能力键可读名（rayTracing / accelerationStructure / …）" },
+                { name = "available", kind = "boolean", note = "是否可用" },
+            },
+        },
+        {
+            name = "rgResidency",
+            note = "一项本次装配的常驻资源（key = residencyKeyName，available = 这次装配有没有真建好）",
+            fields = {
+                { name = "key", kind = "string", note = "常驻键可读名（taaChain / tlas / fsrModule / …）" },
+                { name = "available", kind = "boolean", note = "本次装配是否已建好" },
+            },
+        },
+        {
+            name = "rgState",
+            note = "艺术意图（RgGraphState）：只有语义档 + 参数 + 正交开关，**不含实现 id**",
+            fields = {
+                { name = "preset", kind = "string", note = "base 预设名" },
+                { name = "intent", kind = "object[]", shape = "rgIntentSlotState", note = "语义槽状态（持久）" },
+                { name = "orthogonal", kind = "object[]", shape = "rgFeatureState", note = "正交特性状态（diagnostics.* 为例外，不落盘）" },
+            },
+        },
+        {
+            name = "rgIntentSlotState",
+            note = "一条语义槽的持久状态（RgIntentSlotState）",
+            fields = {
+                { name = "slot", kind = "string", note = "语义槽 id" },
+                { name = "choice", kind = "string", note = "语义档名（不是实现 id）" },
+                { name = "params", kind = "object[]", shape = "rgParam", note = "节点/槽参数值" },
+            },
+        },
+        {
+            name = "rgFeatureState",
+            note = "一条正交特性的持久状态（RgFeatureState）",
+            fields = {
+                { name = "id", kind = "string", note = "正交特性 id" },
+                { name = "enabled", kind = "boolean", note = "开关" },
+                { name = "params", kind = "object[]", shape = "rgParam", note = "参数值" },
+            },
+        },
+        {
+            name = "rgOverride",
+            note = "会话级实现组覆盖（RgResolutionOverride）：不改状态、不落盘",
+            fields = {
+                { name = "implementationSlot", kind = "string", note = "实现组 id" },
+                { name = "implementation", kind = "string", note = "想切的实现 id" },
             },
         },
     },
