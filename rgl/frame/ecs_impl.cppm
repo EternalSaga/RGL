@@ -848,7 +848,6 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 	// T0：帧号与 dt 的唯一来源。墙钟只在这里采一次基准，之后每帧只在下面采一次并交给
 	// advanceFrame；system / onFrame / 金丝雀 / 对账日志吃同一枚 FrameTime 的 frameId。
 	FrameClock frameClock;
-	frameClock.prevTicksMs = static_cast<float>(SDL_GetTicks());
 	// texel 回读金丝雀：帧号门控 + 单次触发标记（触发逻辑见 texelCanaryOnce）
 	const uint64_t canaryFrame = diagnostics().texelCanary;
 	bool canaryFired = false;
@@ -863,6 +862,9 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 
 	// system 表由 `buildFrameSystems` 按 `framePhaseOrder` 生成（顺序真相源与注释 → 该函数）
 	std::vector<FrameSystem> systems = buildFrameSystems(rg, resources, renderer, assets, renderListState);
+
+	// 与改前同点：基准在 system 表构造之后采，首帧 dt 的起点不变（零行为变化）
+	frameClock.prevTicksMs = static_cast<float>(SDL_GetTicks());
 
 	while (true) {
 		profilerFrameBegin();  // Phase 9：帧槽推进 + 帧墙钟基准（off = 早退）
