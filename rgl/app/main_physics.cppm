@@ -60,7 +60,8 @@ void wirePhysicsScene(entt::registry& registry, const SceneConfig& scene,
 	if (!sceneHasPhysics)
 		return;
 	auto& physicsWorld = registry.ctx().emplace<PhysicsWorld>(4096,
-		PhysicsTuning{sim.fixedStepSeconds(), sim.maxSubSteps});
+		PhysicsTuning{sim.fixedStepSeconds(), sim.maxSubSteps,
+			sim.frameDeltaClampSeconds});
 	const uint32_t bodyCount = registerPhysicsBodies(registry, physicsWorld);
 	if (bodyCount == 0) {
 		registry.ctx().erase<PhysicsWorld>(); // 全部创建失败 = 门关，不留空世界

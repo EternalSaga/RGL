@@ -66,10 +66,12 @@ typedef struct RglPhysicsBodyDesc {
  * @param max_bodies 容量
  * @param fixed_step_seconds 固定步秒数（> 0；由 sim.lua 的 fixed_hz 派生，C ABI 侧不抄常量）
  * @param max_sub_steps 单帧追步上限（> 0）
+ * @param max_delta_seconds 单帧墙钟安全夹（> 0；与帧循环共用 sim.lua 的
+ *        frame_delta_clamp_seconds，C ABI 侧不写死 0.1）
  * @return 世界句柄；参数非法或构造失败 = NULL（调用方已有 NULL 检查）
  */
 RglPhysicsWorld* rglPhysicsWorldCreate(uint32_t max_bodies, float fixed_step_seconds,
-	uint32_t max_sub_steps);
+	uint32_t max_sub_steps, float max_delta_seconds);
 /** 销毁世界（先销毁全部刚体；Jolt 全局注册保留）。 */
 void rglPhysicsWorldDestroy(RglPhysicsWorld* world);
 

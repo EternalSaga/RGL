@@ -146,8 +146,9 @@ std::optional<StartupConfigs> loadAllConfigs() {
 		return std::nullopt;
 	// 「这个值真的从数据来了」的可见判据：在任何世界创建之前点名生效值。
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("sim: fixed_hz={} max_sub_steps={} frame_delta_clamp={:.3f}s",
-			static_cast<int>(simResult->fixedHz), simResult->maxSubSteps,
+		// 点名的是解析出来的浮点生效值（原 int 转型会把 59.94 打成 59，日志撒谎）
+		logger->info("sim: fixed_hz={:.3f} max_sub_steps={} frame_delta_clamp={:.3f}s",
+			simResult->fixedHz, simResult->maxSubSteps,
 			simResult->frameDeltaClampSeconds);
 	return StartupConfigs{std::move(*cameraResult), std::move(*sceneResult),
 		std::move(*runtimeResult), std::move(*simResult)};

@@ -88,9 +88,9 @@ struct JoltBootstrap {
 
 struct RglPhysicsWorld : private JoltBootstrap {
 	explicit RglPhysicsWorld(uint32_t maxBodies, float fixedStepSeconds,
-		uint32_t maxSubSteps)
+		uint32_t maxSubSteps, float maxDeltaSeconds)
 		: maxBodies(maxBodies), fixedStepSeconds(fixedStepSeconds),
-		  maxSubSteps(maxSubSteps) {
+		  maxSubSteps(maxSubSteps), maxDeltaSeconds(maxDeltaSeconds) {
 		// 三张层表必须**先配置、再构造派生表**（派生表构造时读映射与对撞表）。
 		broadPhaseLayerInterface.MapObjectToBroadPhaseLayer(kLayerNonMoving, kBroadPhaseNonMoving);
 		broadPhaseLayerInterface.MapObjectToBroadPhaseLayer(kLayerMoving, kBroadPhaseMoving);
@@ -124,16 +124,19 @@ struct RglPhysicsWorld : private JoltBootstrap {
 	uint32_t maxBodies = 4096;
 	float fixedStepSeconds;
 	uint32_t maxSubSteps;
+	float maxDeltaSeconds;
 };
 
 extern "C" RglPhysicsWorld* rglPhysicsWorldCreate(uint32_t max_bodies,
-	float fixed_step_seconds, uint32_t max_sub_steps) {
-	// 构造期守卫：非法时间参数直接失败，绝不静默回落 60Hz / 4 步（那会把配置错误
-	// 变成「看起来在跑但跑的是另一套时间」）。调用方已有 NULL 检查。
-	if (!(fixed_step_seconds > 0.0f) || max_sub_steps == 0u)
+	float fixed_step_seconds, uint32_t max_sub_steps, float max_delta_seconds) {
+	// 构造期守卫：非法时间参数直接失败，绝不静默回落 60Hz / 4 步 / 0.1s（那会把
+	// 配置错误变成「看起来在跑但跑的是另一套时间」）。调用方已有 NULL 检查。
+	if (!(fixed_step_seconds > 0.0f) || max_sub_steps == 0u
+		|| !(max_delta_seconds > 0.0f))
 		return nullptr;
 	try {
-		return new RglPhysicsWorld(max_bodies, fixed_step_seconds, max_sub_steps);
+		return new RglPhysicsWorld(max_bodies, fixed_step_seconds, max_sub_steps,
+			max_delta_seconds);
 	} catch (...) {
 		return nullptr;
 	}
@@ -223,7 +226,7 @@ extern "C" int rglPhysicsWorldHasBody(const RglPhysicsWorld* world, uint32_t han
 extern "C" void rglPhysicsWorldStep(RglPhysicsWorld* world, float dt_seconds) {
 	if (world == nullptr || dt_seconds <= 0.0f)
 		return;
-	world->accumulator += std::min(dt_seconds, 0.1f);
+	world->accumulator += std::min(dt_seconds, world->maxDeltaSeconds);
 	uint32_t steps = 0;
 	const float step = world->fixedStepSeconds;
 	while (world->accumulator >= step && steps < world->maxSubSteps) {

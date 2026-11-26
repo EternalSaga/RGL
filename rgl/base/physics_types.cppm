@@ -39,13 +39,16 @@ namespace RGL {
 /**
  * 物理时间参数（构造 `PhysicsWorld` 时必填；数据档 sim.lua 的下游值类型）。
  *
- * 两个字段都没有默认值：固定步与追步上限的唯一来源是 `sim.lua`，C++ 侧不再留
- * 「60Hz / 4 步」的常量或兜底。`fixedStepSeconds` = 1 / fixed_hz（由
- * `SimTuning::fixedStepSeconds()` 一处派生），`maxSubSteps` = 单帧螺旋保护上限。
+ * 三个字段都没有默认值：固定步、追步上限与单帧墙钟安全夹的唯一来源都是
+ * `sim.lua`，C++ 侧不再留「60Hz / 4 步 / 0.1s」的常量或兜底。
+ * `fixedStepSeconds` = 1 / fixed_hz（由 `SimTuning::fixedStepSeconds()` 一处派生），
+ * `maxSubSteps` = 单帧螺旋保护上限，`maxDeltaSeconds` = 桥接层单帧安全夹
+ * （与帧循环的 dt 限幅同一枚数据值 `frame_delta_clamp_seconds`）。
  */
 export struct PhysicsTuning {
 	float fixedStepSeconds;  ///< 固定物理步长（秒，> 0）
 	uint32_t maxSubSteps;    ///< 单帧最多追的步数（> 0）
+	float maxDeltaSeconds;   ///< 单帧墙钟安全夹（秒，> 0）
 };
 
 /** 刚体的运动类型（Jolt 的 `EMotionType` 在实现分区映射；这里不暴露第三方枚举）。 */
