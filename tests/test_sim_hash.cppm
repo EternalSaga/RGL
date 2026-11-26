@@ -10,7 +10,7 @@ module;
  *
  * 不抄实现里的 FNV 魔数：只判「同状态同哈希 / 改一个字段就变 / 换插入序不变 /
  * 16 位小写 hex / 整数与 hex 互相对应」。hex ↔ u64 用 `strtoull(..., 16)` 独立解析，
- * 长度与字符集自己写判据（M4：hex 编错位数 / 大写 / 非 hex 字符都红）。
+ * 长度与字符集自己写判据（hex 编错位数 / 大写 / 非 hex 字符都红）。
  * 阳性锚点先回读自证：先确认摘要非空、是 16 位 hex、不等于空 registry 的哈希，再跑其余断言；
  * 否则「哈希恒空」和「实现是对的」长得一模一样。
  *
@@ -20,9 +20,10 @@ module;
  *    ctx 三处步号 / spin.angle / animation.time 各有一条独立断言（漏谁谁红）；
  * M2 不排序（按 view 迭代序）→ 「不同插入序同哈希」红；该用例先用 view 回读自证两份
  *    registry 的迭代序**确实不同**，否则用例本身是摆设；
- * M3 哈希漏掉 `Transform::absolute` → 「改 absolute 一个元素哈希变」红；
- * M4 hex 输出写错 → 格式与长度用例红。
- * 相机用例：把 Camera 塞进摘要（存在与否 / 位置变化）→ 最后一条红。
+ * M3 哈希漏掉整个 `Transform::absolute` → 首元素用例红；
+ * M4 只哈希首元素 `absolute[0][0]`（漏其余 15 个）→ 新加的非首元素 `absolute[3][2]` 用例红；
+ * M5 删掉 `range` / `ambient` 哈希 → 两条新灯用例各自红。
+ * 格式 / 相机用例：hex 编错位数 / 大写 → 格式用例红；把 Camera 塞进摘要 → 相机用例红。
  */
 export module test_sim_hash;
 
@@ -128,7 +129,7 @@ TEST_CASE("sim_hash：同 fixture 两次同哈希、16 位小写 hex、不等于
 	CHECK(std::strtoull(h.c_str(), nullptr, 16) == simStateHashU64(rg, 7u));
 }
 
-TEST_CASE("sim_hash：改 Transform::absolute 一个元素 → 哈希变；改回 → 复原；local 不进摘要") {
+TEST_CASE("sim_hash：absolute 首元素与非首元素都承重（改回复原）；local 不进摘要") {
 	entt::registry rg;
 	entt::entity object = entt::null;
 	fillFixture(rg, 7u, {2u, 1u, 3u}, {2u, 0u, 1u}, &object, nullptr);
@@ -136,8 +137,15 @@ TEST_CASE("sim_hash：改 Transform::absolute 一个元素 → 哈希变；改�
 	auto& tf = rg.get<Transform>(object);
 	const double old = tf.absolute[0][0];
 	tf.absolute[0][0] = old + 0.5;
-	CHECK(simStateHashU64(rg, 7u) != base);  // M3 红点
+	CHECK(simStateHashU64(rg, 7u) != base);  // M3 红点（整块漏哈希）
 	tf.absolute[0][0] = old;
+	CHECK(simStateHashU64(rg, 7u) == base);
+	// 非首元素：fixture 本来非零（-3-slot），只哈希 [0][0] 的实现在这里会假绿。
+	const double oldLate = tf.absolute[3][2];
+	CHECK(oldLate != 0.0);  // 前提守卫：元素本身非零，改动才不是「零 → 零」
+	tf.absolute[3][2] = oldLate + 0.5;
+	CHECK(simStateHashU64(rg, 7u) != base);  // M4 红点
+	tf.absolute[3][2] = oldLate;
 	CHECK(simStateHashU64(rg, 7u) == base);
 	tf.local[0][0] = 99.0f;  // 局部矩阵不是模拟摘要的一部分
 	CHECK(simStateHashU64(rg, 7u) == base);
@@ -176,7 +184,7 @@ TEST_CASE("sim_hash：步号（参数 + 三处 ctx）与动画相位各自承重
 	CHECK(simStateHashU64(rg, 10u) == base);
 }
 
-TEST_CASE("sim_hash：改灯 position / intensity / type / direction / color → 哈希变") {
+TEST_CASE("sim_hash：改灯 position / intensity / type / direction / color / range / ambient → 哈希变") {
 	entt::registry rg;
 	entt::entity light = entt::null;
 	fillFixture(rg, 7u, {2u, 1u, 3u}, {2u, 0u, 1u}, nullptr, &light);
@@ -204,6 +212,16 @@ TEST_CASE("sim_hash：改灯 position / intensity / type / direction / color →
 	L.color.z += 0.5f;
 	CHECK(simStateHashU64(rg, 7u) != base);
 	L.color.z = colorZ;
+	CHECK(simStateHashU64(rg, 7u) == base);
+	const float range = L.range;
+	L.range += 2.5f;
+	CHECK(simStateHashU64(rg, 7u) != base);  // M5 红点（漏 range）
+	L.range = range;
+	CHECK(simStateHashU64(rg, 7u) == base);
+	const glm::vec3 ambient = L.ambient;
+	L.ambient.z += 0.5f;
+	CHECK(simStateHashU64(rg, 7u) != base);  // M5 红点（漏 ambient）
+	L.ambient = ambient;
 	CHECK(simStateHashU64(rg, 7u) == base);
 }
 

@@ -1538,7 +1538,8 @@ aa=fsr + 1400×1050 + no_vvl，只差一枚显式 `velocity.object_motion`）。
   409 拒、两 endpoint 互斥，所以必须两进程；帧号驱动保证跨进程同帧逐位同）；量具只认
   `imgqa attachment-stats --vel … --mask … --mask-id 2 --json …` 的 medY。
   （T1b-2a 后 `/readback` 的 `manifest.json` 另带 `stepIndex` + `simHash` 两字段，
-  帧锚 64 那次读到 `64` / `68af6e83b2314822`；字段只进文件、不进 RPC 回包，
+  帧锚 64 那次读到 `64` / `68af6e83b2314822`（补 range/ambient 后同帧为
+  `d0aba5a6344fe4a2`，摘要口径扩充所致）；字段只进文件、不进 RPC 回包，
   本门的 medY 判据与历史读数一字未改，详见 `docs/确定性_讨论稿.md` §T1b-2a。）
 - **判据不是「跑通就算过」**：期望值取同帧 `MOVED_ORACLE step=64 slot=1` 的闭式（T1b-1 起
   `stepIndex` 是激励的唯一自变量；QA deterministic 档 1 步/帧，与旧 `frame=64` 读数逐位一致）

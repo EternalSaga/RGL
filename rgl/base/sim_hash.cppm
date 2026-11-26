@@ -21,7 +21,8 @@ module;
  * - 同时有 `Transform` + `MeshRef` 的实体：只取 `absolute` 的 16 个 double（逐元素
  *   `bit_cast`，**不碰 local / world，不碰 padding / 整块内存**）。`objectSlot` 是渲染侧寻址
  *   的实例槽，但这里的变换本身是模拟推进的结果；
- * - 所有 `Light`：`index` / `type` / position / direction / color / intensity 是可见光照状态。
+ * - 所有 `Light`：`index` / `type` / position / direction / color / intensity / `range` /
+ *   `ambient` 是可见光照状态（点光作用距离与 index 0 的场景环境项同样改画面）。
  *
  * ## 为什么排序
  *
@@ -42,11 +43,17 @@ module;
  * 表现层（跟渲染帧走，且随视角变化）。把它们塞进来会把「同一模拟状态、不同机位」误判成
  * 状态不同；图像侧另有自己的锚，另账。
  *
+ * ⚠ **边界**：本摘要只覆盖**当前可见状态**（位姿 + 相位 + 灯），不含 Jolt 内部速度 /
+ * 休眠位等非可见量。两个状态即使速度不同、只要位姿与相位相同，哈希就相同——回放对账必须
+ * 配合 `stepIndex` / 时间线，不能拿它当完整物理序列化。
+ *
  * ## 变异红线
  *
  * M1 漏掉 `stepIndex`（函数参数那枚）→ `tests/test_sim_hash.cppm` 的「改步号哈希变」红；
  * M2 不排序、按 view 插入序遍历 → 「不同插入序同哈希」红；
- * M3 漏掉 `Transform::absolute` → 「改 absolute 一个元素哈希变」红。
+ * M3 漏掉 `Transform::absolute` 的**两种形态各自会红**：整块不哈希 → 首元素用例红；
+ *    只哈希首元素 `absolute[0][0]` → 非首元素 `absolute[3][2]` 用例红（= 追加变异 M4）；
+ * M5 删 `range` / `ambient` 哈希 → 两条新灯用例红。
  */
 export module sim_hash;
 
@@ -158,7 +165,7 @@ export SimHashDetail simStateHashDetail(entt::registry& rg, uint64_t stepIndex) 
 		hashU32(h, entry.slot);
 		for (unsigned c = 0u; c < 4u; ++c) {
 			for (unsigned r = 0u; r < 4u; ++r)
-				hashDouble(h, entry.transform->absolute[c][r]);  // M3：删这层 → transform 用例红
+				hashDouble(h, entry.transform->absolute[c][r]);  // M3/M4：整块删 / 只留 [0][0] 各自红
 		}
 	}
 
@@ -180,6 +187,8 @@ export SimHashDetail simStateHashDetail(entt::registry& rg, uint64_t stepIndex) 
 		hashVec3(h, light.direction);
 		hashVec3(h, light.color);
 		hashFloat(h, light.intensity);
+		hashFloat(h, light.range);       // M5：删这两行 → range / ambient 用例红
+		hashVec3(h, light.ambient);
 	}
 	return {h};
 }
