@@ -17,6 +17,7 @@ import vk_swapchain;
 import vk_resources;
 import asset_table;  // AssetTable（renderSystem 参数透传；F 拆出）
 import sim_config;   // SimTuning（T1a：帧 dt 限幅的唯一来源；T1b-1 增 mode）
+import sim_clock;    // T2a：SimControl（会话控制，住 registry ctx）
 import vk_renderer;
 import frame_draw_list;
 import render_list;
@@ -870,6 +871,11 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 	if (rg.ctx().find<SimSchedule>() == nullptr)
 		rg.ctx().emplace<SimSchedule>(sim.mode);
 	auto& simSchedule = rg.ctx().get<SimSchedule>();
+	// T2a：会话控制随 registry ctx 存活（GET|POST /sim/control 读写同一枚）；先 find 再建，
+	// 反复调用 renderSystem 不重复 emplace。构造收 sim.mode 且无默认值。
+	if (rg.ctx().find<SimControl>() == nullptr)
+		rg.ctx().emplace<SimControl>(sim.mode);
+	auto& simControl = rg.ctx().get<SimControl>();
 	// texel 回读金丝雀：帧号门控 + 单次触发标记（触发逻辑见 texelCanaryOnce）
 	const uint64_t canaryFrame = diagnostics().texelCanary;
 	bool canaryFired = false;
@@ -911,8 +917,8 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 		// 唯一的墙钟采样点 + 唯一的帧号推进点（算式逐字搬自原帧循环，见 frame_time 文件头）
 		FrameTime ft = advanceFrame(frameClock, static_cast<float>(SDL_GetTicks()));
 
-		// T1b-1：本帧步号与丢步记账（调度旁路，判据与拆分理由 → :frame_sim 头注释）
-		resolveFrameSim(ft, simClock, sim, logger, dropThrottle);
+		// T1b-1 / T2a：本帧步号、丢步记账与表现层 dt（调度旁路，判据与拆分理由 → :frame_sim 头注释）
+		resolveFrameSim(ft, simClock, sim, simControl, logger, dropThrottle);
 
 		// T1b-2b：调度流水账——ft 已含步号/步数/丢步，一次 O(1) 写进环；无 I/O、无墙钟。
 		simSchedule.push(ft);

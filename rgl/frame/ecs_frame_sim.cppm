@@ -27,7 +27,7 @@ export module ecs:frame_sim;
 import rlstd;
 import frame_time;    // FrameTime
 import sim_config;    // SimTuning / SimMode / simModeName
-import sim_clock;     // SimClockState / SimStepPlan / advanceSim
+import sim_clock;     // SimClockState / SimControl / SimStepPlan / advanceSim
 import rllogger;      // RLLogger
 
 namespace RGL {
@@ -41,20 +41,23 @@ export struct SimDropLogThrottle {
 /**
  * 本帧时间解析的唯一入口：`advanceFrame` 已产出 frameId / 墙钟 dt，这里按策略发步号。
  *
- * - deterministic：dtSeconds 改成固定步（相机/动画走模拟时间），每帧恰好 1 步；
- * - realtime：保留墙钟 dt，步数来自逐字复刻的累积器；超上限的整步限频点名进日志。
+ * - T2a：本帧表现层 dt 只有一份来源 —— `plan.dtSeconds`（pause=0 / 单步=固定步 /
+ *   deterministic=固定步 / realtime=按 speed 缩放后再夹的 dt）；本分区不再算第二份，
+ *   T1b-1 那条「deterministic 覆盖 ft.dtSeconds」的分支已删。
+ * - 步数来自逐字复刻的累积器；超上限的整步限频点名进日志。
  *
- * @param ft       本帧时间（就地补上步号三字段；deterministic 下改 dtSeconds）
+ * @param ft       本帧时间（就地补上步号三字段 + 表现层 dt）
  * @param simClock 调度状态（唯一写者 = advanceSim）
  * @param sim      sim.lua 解析结果
+ * @param simControl 会话控制（registry ctx，唯一写者 = RPC 的 applySimControl）
  * @param logger   日志（可空 = 静默）
  * @param throttle 限频状态（首次 + 每 600 帧一次）
  */
 export inline void resolveFrameSim(FrameTime& ft, SimClockState& simClock,
-	const SimTuning& sim, RLLogger* logger, SimDropLogThrottle& throttle) {
-	const SimStepPlan plan = advanceSim(simClock, sim, ft.dtSeconds);
-	if (sim.mode == SimMode::deterministic)
-		ft.dtSeconds = sim.fixedStepSeconds();
+	const SimTuning& sim, SimControl& simControl, RLLogger* logger,
+	SimDropLogThrottle& throttle) {
+	const SimStepPlan plan = advanceSim(simClock, sim, simControl, ft.dtSeconds);
+	ft.dtSeconds = plan.dtSeconds;
 	ft.stepIndex = plan.stepIndex;
 	ft.stepsThisFrame = plan.stepsThisFrame;
 	ft.droppedThisFrame = plan.droppedThisFrame;
