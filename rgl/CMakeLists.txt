@@ -553,7 +553,8 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/blackbox_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/timing_util.cppm"      # 时间戳/时间统计纯函数层（自 profiler / present_timing / gpu_profiler 三处收敛）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/frame_time.cppm"  # 确定性 T0：帧号 + 限幅 dt 的单一入口（advanceFrame 纯函数，零 SDL / 零设备 ⟹ rlbase）。算式逐字搬自 ecs_impl 原帧循环，保持 float 域以保逐位不变；墙钟采样仍住 rlframe 的唯一入口。判据 = tests/test_frame_time.cppm（正常 / 上限 / 负增量 / 帧号单调 + 阳性锚点 + 三条变异红线）
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/sim_config.cppm"  # 确定性 T1a：configs/sim.lua 的纯值 + 严格解析层（三键必填 / 未知键·类型·越界 fail-fast，无成员初始化器、无 C++ 默认值）。拆的判据 = 输入输出类型 + 生命周期阶段：吃一张已执行好的 LuaTable、吐三枚标量（零设备零 entt ⟹ rlbase，just test 可直接喂句柄），文件装载与日志归组合根 main:startup；不并进 frame_time/physics 是因为它们是消费者（失效形态 = 用了没生效），本模块失效形态 = 数据本身非法或被静默回落。判据 = tests/test_sim_config.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/sim_config.cppm"  # 确定性 T1a/T1b-1：configs/sim.lua 的纯值 + 严格解析层（四键必填 / 未知键·类型·越界 fail-fast，无成员初始化器、无 C++ 默认值；T1b-1 增 mode 闭集合）。拆的判据 = 输入输出类型 + 生命周期阶段：吃一张已执行好的 LuaTable、吐一枚策略枚举 + 三枚标量（零设备零 entt ⟹ rlbase，just test 可直接喂句柄），文件装载与日志归组合根 main:startup；不并进 frame_time/physics 是因为它们是消费者（失效形态 = 用了没生效），本模块失效形态 = 数据本身非法或被静默回落。判据 = tests/test_sim_config.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/sim_clock.cppm"  # 确定性 T1b-1：每帧模拟调度的唯一解析层（advanceSim 纯函数，零设备零 entt ⟹ rlbase）。拆的判据 = 职责边界：旧物理桥把 float 累积器藏在 C ABI 里，「每帧跑几步」测不到也记不下；本模块只做「策略 + dt → 步号/步数/丢步」，Jolt 的 system.Update 才归桥。realtime 逐字复刻旧桥累积器（float 域、追步上限、超限丢整步清零）保实时档落点；deterministic 每帧恰好 1 步不看墙钟。判据 = tests/test_sim_clock.cppm（1 步/帧、60/120Hz、上限 1 vs 4 丢 5 vs 2、夹 0.01 vs 0.1、负 dt、u64 累加 + M1–M3 变异红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/profiler.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/profiler_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/hot_reload.cppm"

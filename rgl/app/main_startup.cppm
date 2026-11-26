@@ -139,16 +139,16 @@ std::optional<StartupConfigs> loadAllConfigs() {
 	if (!shadowResult)
 		return std::nullopt;
 	setShadowConfig(*shadowResult);
-	// 确定性 T1a：sim.lua 三键必填。缺文件 / 未知键 / 类型错 / 越界 = 启动失败并点名，
-	// 不在这里写 60/4/0.1 兜底——那会让「配置没读到」变成一个跑得很安静的错世界。
+	// 确定性 T1a/T1b-1：sim.lua 四键必填。缺文件 / 未知键 / 类型错 / 越界 = 启动失败并点名，
+	// 不在这里写 realtime/60/4/0.1 兜底——那会让「配置没读到」变成一个跑得很安静的错世界。
 	auto simResult = loadConfigChecked(loadSimConfig(configPath("sim.lua")));
 	if (!simResult)
 		return std::nullopt;
 	// 「这个值真的从数据来了」的可见判据：在任何世界创建之前点名生效值。
 	if (auto* logger = RLLogger::getInstance())
 		// 点名的是解析出来的浮点生效值（原 int 转型会把 59.94 打成 59，日志撒谎）
-		logger->info("sim: fixed_hz={:.3f} max_sub_steps={} frame_delta_clamp={:.3f}s",
-			simResult->fixedHz, simResult->maxSubSteps,
+		logger->info("sim: mode={} fixed_hz={:.3f} max_sub_steps={} frame_delta_clamp={:.3f}s",
+			simModeName(simResult->mode), simResult->fixedHz, simResult->maxSubSteps,
 			simResult->frameDeltaClampSeconds);
 	return StartupConfigs{std::move(*cameraResult), std::move(*sceneResult),
 		std::move(*runtimeResult), std::move(*simResult)};
