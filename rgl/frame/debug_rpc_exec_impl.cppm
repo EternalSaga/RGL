@@ -578,6 +578,12 @@ void rpcDispatch(RpcWiring& w, const RpcRequest& request, RpcResponder responder
 		case RpcRouteId::simSchedule:  // GET，无 body；只读 registry ctx 的调度环
 			reply(rpcHandleSimSchedule(w.registry));
 			return;
+		case RpcRouteId::simControl:  // T2a GET，无 body；读会话控制状态
+			reply(rpcHandleSimControl(w.registry, w.frame));
+			return;
+		case RpcRouteId::simControlSet:  // T2a POST，有 body；编辑会话控制（400 = 语义拒绝）
+			reply(rpcHandleSimControlSet(w.registry, w.frame, body));
+			return;
 		case RpcRouteId::quit:  // body 恒可解析（上面已兜 400），本端点无参
 			reply(rpcHandleQuit(w));
 			return;

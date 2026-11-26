@@ -329,6 +329,29 @@ DEBUG-ONLY 能力探针（不是编辑路径；特性开关验收走 PUT /graph/
   - `droppedTicks`（number）累计丢掉整步数
   - `entries`（object[]，见共享结构 `simScheduleEntry`）旧→新；每条的 stepIndex 是本帧执行完后的已步数，steps=0 表示本帧没跨步
 
+### `GET /sim/control`
+
+会话级模拟控制状态（暂停 / 倍速 / 排队单步；会话状态，不写项目文件）
+
+- 超时：2000 ms
+- 请求：无 body（GET）
+- 成功回包字段：
+  - `ok`（boolean）恒 true
+  - `state`（object，见共享结构 `simControlState`）会话控制当前状态；GET 不改任何东西
+
+### `POST /sim/control`
+
+编辑会话级模拟控制：paused? / step? / speed?（step 与 paused=false 互斥）
+
+- 超时：2000 ms
+- 请求字段（未声明的键 → 400）：
+  - `paused`（boolean） —— 违反文案：`'paused' must be a boolean`
+  - `step`（integer），≥ 1，≤ 10000 —— 违反文案：`'step' must be an integer in [1, 10000]`
+  - `speed`（number），≥ 0.1，≤ 8 —— 违反文案：`'speed' must be a number in [0.1, 8]`
+- 成功回包字段：
+  - `ok`（boolean）恒 true
+  - `state`（object，见共享结构 `simControlState`）编辑后的状态（读回自证；被拒时无此段，走统一错误体）
+
 ### `POST /quit`
 
 置 AppExit = 下个帧边界干净退出（自动化测试收尾用）
@@ -350,6 +373,18 @@ DEBUG-ONLY 能力探针（不是编辑路径；特性开关验收走 PUT /graph/
 - `stepIndex`（number）——u64：本帧执行完后的已步数；JSON number 承载，消费方按 64 位整数读，勿当浮点
 - `steps`（uint32）——本帧实际执行的固定步数（0 = 没跨步）
 - `dropped`（uint32）——本帧丢掉的整步（realtime 超追步上限才非 0）
+
+
+### `simControlState`
+
+会话控制状态（debug_rpc_sim::simControlStateJson）。会话级、不写项目文件；进程重启回默认 running / 1.0 / 0。GET 与 POST 共用同一份投影。
+
+- `frame`（uint32）——装配态帧计数（收单时刻，纯观测）
+- `mode`（string）——sim.lua 的时钟策略：realtime | deterministic；与 SimControl 构造时钉死的同一枚
+- `paused`（boolean）——true = 每帧 0 步（除非有排队单步）；表现层 dtSeconds=0，鼠标视角仍事件驱动
+- `speed`（number）——只 realtime 消费；deterministic 恒视作 1（写非 1 值返回 400）
+- `pendingSteps`（uint32）——排队单步数；每帧消费 1 步，恢复运行时清零
+- `stepIndex`（number）——u64：调度环最后一条的步号（环空 = 0）；JSON number 承载，消费方按 64 位整数读，勿当浮点
 
 
 ### `camera`

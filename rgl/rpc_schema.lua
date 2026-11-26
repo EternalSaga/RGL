@@ -518,6 +518,38 @@ return {
             } },
         },
         {
+            id = "simControl", method = "GET", path = "/sim/control", timeout_ms = 2000,
+            summary = "会话级模拟控制状态（暂停 / 倍速 / 排队单步；会话状态，不写项目文件）",
+            -- 回包本体 = rpcHandleSimControl（frame/debug_rpc_sim.cppm）：只读 registry ctx
+            -- 里那枚 SimControl（与 POST 共用一份状态投影），缺位 = 503。stepIndex 从调度环
+            -- 最后一条取（环空 = 0）；u64 走 number 档，note 说明按 64 位整数读。
+            response = { fields = {
+                { name = "ok", kind = "boolean", note = "恒 true" },
+                { name = "state", kind = "object", shape = "simControlState",
+                  note = "会话控制当前状态；GET 不改任何东西" },
+            } },
+        },
+        {
+            id = "simControlSet", method = "POST", path = "/sim/control", timeout_ms = 2000,
+            summary = "编辑会话级模拟控制：paused? / step? / speed?（step 与 paused=false 互斥）",
+            -- 形状闸由本表生成：paused 布尔、step 整数 [1,10000]、speed 数值 [0.1,8]，
+            -- 未知键 400。跨字段语义（互斥 / deterministic 拒 speed != 1）留在
+            -- sim_clock::applySimControl：那是纯逻辑、也是单测判据，schema 只管字段形状。
+            request = { fields = {
+                { name = "paused", kind = "boolean",
+                  error = "'paused' must be a boolean" },
+                { name = "step", kind = "integer", min = 1, max = 10000,
+                  error = "'step' must be an integer in [1, 10000]" },
+                { name = "speed", kind = "number", min = 0.1, max = 8,
+                  error = "'speed' must be a number in [0.1, 8]" },
+            } },
+            response = { fields = {
+                { name = "ok", kind = "boolean", note = "恒 true" },
+                { name = "state", kind = "object", shape = "simControlState",
+                  note = "编辑后的状态（读回自证；被拒时无此段，走统一错误体）" },
+            } },
+        },
+        {
             id = "quit", method = "POST", path = "/quit", timeout_ms = 2000,
             summary = "置 AppExit = 下个帧边界干净退出（自动化测试收尾用）",
             -- 无 request 段 = **一个字段都不收**：POST 带任何键都算未知字段 → 400。
@@ -543,6 +575,19 @@ return {
                   note = "u64：本帧执行完后的已步数；JSON number 承载，消费方按 64 位整数读，勿当浮点" },
                 { name = "steps", kind = "uint32", note = "本帧实际执行的固定步数（0 = 没跨步）" },
                 { name = "dropped", kind = "uint32", note = "本帧丢掉的整步（realtime 超追步上限才非 0）" },
+            },
+        },
+        {
+            name = "simControlState",
+            note = "会话控制状态（debug_rpc_sim::simControlStateJson）。会话级、不写项目文件；进程重启回默认 running / 1.0 / 0。GET 与 POST 共用同一份投影。",
+            fields = {
+                { name = "frame", kind = "uint32", note = "装配态帧计数（收单时刻，纯观测）" },
+                { name = "mode", kind = "string", note = "sim.lua 的时钟策略：realtime | deterministic；与 SimControl 构造时钉死的同一枚" },
+                { name = "paused", kind = "boolean", note = "true = 每帧 0 步（除非有排队单步）；表现层 dtSeconds=0，鼠标视角仍事件驱动" },
+                { name = "speed", kind = "number", note = "只 realtime 消费；deterministic 恒视作 1（写非 1 值返回 400）" },
+                { name = "pendingSteps", kind = "uint32", note = "排队单步数；每帧消费 1 步，恢复运行时清零" },
+                { name = "stepIndex", kind = "number",
+                  note = "u64：调度环最后一条的步号（环空 = 0）；JSON number 承载，消费方按 64 位整数读，勿当浮点" },
             },
         },
         {

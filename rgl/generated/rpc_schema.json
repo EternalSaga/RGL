@@ -1092,6 +1092,73 @@
       "timeout_ms": 2000
     },
     {
+      "id": "simControl",
+      "method": "GET",
+      "path": "/sim/control",
+      "response": {
+        "fields": [
+          {
+            "kind": "boolean",
+            "name": "ok",
+            "note": "恒 true"
+          },
+          {
+            "kind": "object",
+            "name": "state",
+            "note": "会话控制当前状态；GET 不改任何东西",
+            "shape": "simControlState"
+          }
+        ]
+      },
+      "summary": "会话级模拟控制状态（暂停 / 倍速 / 排队单步；会话状态，不写项目文件）",
+      "timeout_ms": 2000
+    },
+    {
+      "id": "simControlSet",
+      "method": "POST",
+      "path": "/sim/control",
+      "request": {
+        "fields": [
+          {
+            "error": "'paused' must be a boolean",
+            "kind": "boolean",
+            "name": "paused"
+          },
+          {
+            "error": "'step' must be an integer in [1, 10000]",
+            "kind": "integer",
+            "max": 10000,
+            "min": 1,
+            "name": "step"
+          },
+          {
+            "error": "'speed' must be a number in [0.1, 8]",
+            "kind": "number",
+            "max": 8,
+            "min": 0.1,
+            "name": "speed"
+          }
+        ]
+      },
+      "response": {
+        "fields": [
+          {
+            "kind": "boolean",
+            "name": "ok",
+            "note": "恒 true"
+          },
+          {
+            "kind": "object",
+            "name": "state",
+            "note": "编辑后的状态（读回自证；被拒时无此段，走统一错误体）",
+            "shape": "simControlState"
+          }
+        ]
+      },
+      "summary": "编辑会话级模拟控制：paused? / step? / speed?（step 与 paused=false 互斥）",
+      "timeout_ms": 2000
+    },
+    {
       "id": "quit",
       "method": "POST",
       "path": "/quit",
@@ -1140,6 +1207,42 @@
       ],
       "name": "simScheduleEntry",
       "note": "一帧的调度记录。时间线的步区间 = stepIndex - steps + 1 .. stepIndex（steps=0 时为空区间）"
+    },
+    {
+      "fields": [
+        {
+          "kind": "uint32",
+          "name": "frame",
+          "note": "装配态帧计数（收单时刻，纯观测）"
+        },
+        {
+          "kind": "string",
+          "name": "mode",
+          "note": "sim.lua 的时钟策略：realtime | deterministic；与 SimControl 构造时钉死的同一枚"
+        },
+        {
+          "kind": "boolean",
+          "name": "paused",
+          "note": "true = 每帧 0 步（除非有排队单步）；表现层 dtSeconds=0，鼠标视角仍事件驱动"
+        },
+        {
+          "kind": "number",
+          "name": "speed",
+          "note": "只 realtime 消费；deterministic 恒视作 1（写非 1 值返回 400）"
+        },
+        {
+          "kind": "uint32",
+          "name": "pendingSteps",
+          "note": "排队单步数；每帧消费 1 步，恢复运行时清零"
+        },
+        {
+          "kind": "number",
+          "name": "stepIndex",
+          "note": "u64：调度环最后一条的步号（环空 = 0）；JSON number 承载，消费方按 64 位整数读，勿当浮点"
+        }
+      ],
+      "name": "simControlState",
+      "note": "会话控制状态（debug_rpc_sim::simControlStateJson）。会话级、不写项目文件；进程重启回默认 running / 1.0 / 0。GET 与 POST 共用同一份投影。"
     },
     {
       "fields": [

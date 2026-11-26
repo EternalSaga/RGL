@@ -47,6 +47,8 @@ export enum class RpcRouteId {
     graphOverridesPut,
     graphOverridesDelete,
     simSchedule,
+    simControl,
+    simControlSet,
     quit,
 };
 
@@ -205,6 +207,13 @@ export namespace rpc_field::graphOverridesDelete {
     inline constexpr std::string_view baseRevision{"baseRevision"};
 }  // namespace rpc_field::graphOverridesDelete
 
+/** `/sim/control` 的请求字段名常量（改 schema 里的 name = 引用处编译不过）。 */
+export namespace rpc_field::simControlSet {
+    inline constexpr std::string_view paused{"paused"};
+    inline constexpr std::string_view step{"step"};
+    inline constexpr std::string_view speed{"speed"};
+}  // namespace rpc_field::simControlSet
+
 namespace rpc_schema_detail {
 
 inline constexpr std::array<std::string_view, 2> kOneOf_camera_mode{
@@ -340,6 +349,17 @@ inline constexpr std::array<RpcFieldDef, 1> kRequestFields_graphOverridesDelete{
 inline constexpr std::array<RpcFieldDef, 0> kRequestFields_simSchedule{
 };
 
+/** `/sim/control` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
+inline constexpr std::array<RpcFieldDef, 0> kRequestFields_simControl{
+};
+
+/** `/sim/control` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
+inline constexpr std::array<RpcFieldDef, 3> kRequestFields_simControlSet{
+    RpcFieldDef{.name = rpc_field::simControlSet::paused, .kind = RpcFieldKind::boolean, .error = "'paused' must be a boolean", },
+    RpcFieldDef{.name = rpc_field::simControlSet::step, .kind = RpcFieldKind::integer, .minValue = 1, .maxValue = 10000, .error = "'step' must be an integer in [1, 10000]", },
+    RpcFieldDef{.name = rpc_field::simControlSet::speed, .kind = RpcFieldKind::number, .minValue = 0.1, .maxValue = 8, .error = "'speed' must be a number in [0.1, 8]", },
+};
+
 /** `/quit` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
 inline constexpr std::array<RpcFieldDef, 0> kRequestFields_quit{
 };
@@ -357,7 +377,7 @@ export struct RpcRouteDef {
 };
 
 /** 全部端点（注册顺序与 `GET /` 回包顺序 = 本表顺序 = schema 记录顺序）。 */
-export inline constexpr std::array<RpcRouteDef, 19> kRpcRoutes{
+export inline constexpr std::array<RpcRouteDef, 21> kRpcRoutes{
     RpcRouteDef{RpcRouteId::routes, RpcRouteMethod::GET, "GET", "/", "路由与能力发现（frame = 装配态帧计数，纯观测）", 2000u, false, kRequestFields_routes},
     RpcRouteDef{RpcRouteId::state, RpcRouteMethod::GET, "GET", "/state", "相机姿态 + 全部参数页 + 渲染/图/能力段快照（label 发现面）", 2000u, false, kRequestFields_state},
     RpcRouteDef{RpcRouteId::camera, RpcRouteMethod::POST, "POST", "/camera", "写相机姿态（任意子集，缺字段不改；角度一律度）", 2000u, false, kRequestFields_camera},
@@ -376,11 +396,13 @@ export inline constexpr std::array<RpcRouteDef, 19> kRpcRoutes{
     RpcRouteDef{RpcRouteId::graphOverridesPut, RpcRouteMethod::PUT, "PUT", "/graph/overrides", "整份 override 列表替换（等价于用当前 state + 新 overrides 提交一次）", 5000u, true, kRequestFields_graphOverridesPut},
     RpcRouteDef{RpcRouteId::graphOverridesDelete, RpcRouteMethod::Delete, "DELETE", "/graph/overrides", "清空会话 override（等价于 overrides = [] 再提交一次；baseRevision 必填）", 5000u, true, kRequestFields_graphOverridesDelete},
     RpcRouteDef{RpcRouteId::simSchedule, RpcRouteMethod::GET, "GET", "/sim/schedule", "最近 N 帧的模拟调度环（frameId / stepIndex / steps / dropped）", 2000u, false, kRequestFields_simSchedule},
+    RpcRouteDef{RpcRouteId::simControl, RpcRouteMethod::GET, "GET", "/sim/control", "会话级模拟控制状态（暂停 / 倍速 / 排队单步；会话状态，不写项目文件）", 2000u, false, kRequestFields_simControl},
+    RpcRouteDef{RpcRouteId::simControlSet, RpcRouteMethod::POST, "POST", "/sim/control", "编辑会话级模拟控制：paused? / step? / speed?（step 与 paused=false 互斥）", 2000u, false, kRequestFields_simControlSet},
     RpcRouteDef{RpcRouteId::quit, RpcRouteMethod::POST, "POST", "/quit", "置 AppExit = 下个帧边界干净退出（自动化测试收尾用）", 2000u, false, kRequestFields_quit},
 };
 
 /** 端点条数（消费 = 注册循环的日志读数与单测的覆盖锚）。 */
-export inline constexpr size_t kRpcRouteCount = 19;
+export inline constexpr size_t kRpcRouteCount = 21;
 
 /**
  * 按 (路径, 方法) 查路由身份。
