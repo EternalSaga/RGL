@@ -553,6 +553,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/blackbox_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/timing_util.cppm"      # 时间戳/时间统计纯函数层（自 profiler / present_timing / gpu_profiler 三处收敛）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/frame_time.cppm"  # 确定性 T0：帧号 + 限幅 dt 的单一入口（advanceFrame 纯函数，零 SDL / 零设备 ⟹ rlbase）。算式逐字搬自 ecs_impl 原帧循环，保持 float 域以保逐位不变；墙钟采样仍住 rlframe 的唯一入口。判据 = tests/test_frame_time.cppm（正常 / 上限 / 负增量 / 帧号单调 + 阳性锚点 + 三条变异红线）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/sim_config.cppm"  # 确定性 T1a：configs/sim.lua 的纯值 + 严格解析层（三键必填 / 未知键·类型·越界 fail-fast，无成员初始化器、无 C++ 默认值）。拆的判据 = 输入输出类型 + 生命周期阶段：吃一张已执行好的 LuaTable、吐三枚标量（零设备零 entt ⟹ rlbase，just test 可直接喂句柄），文件装载与日志归组合根 main:startup；不并进 frame_time/physics 是因为它们是消费者（失效形态 = 用了没生效），本模块失效形态 = 数据本身非法或被静默回落。判据 = tests/test_sim_config.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/profiler.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/profiler_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/hot_reload.cppm"
@@ -802,7 +803,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/restir_window_tick.cppm"  # 债-215：帧循环侧**唯一**的重投影位移生产点（systems 链后 / drawFrame 前写 RestirHistoryLive）。丝 = 生命周期阶段（帧循环看得到本帧与上一帧矩阵，渲染器零 entt）；判据与阈值住在 rlbase 的 restir_window，节点体只读载体。先例 = velocity_motion / rigid_motion；判据 = tests/test_restir_window.cppm 的接线对账
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs_frame_diag.cppm"      # 批 14.3：帧循环诊断旁路分区（截图时序 / 帧时间统计）。债-215 追加 logFrameClock（帧号钟标定，自 ecs:impl 按「观测旁路 vs system 语义」搬入）：债-215 加帧循环 tick 后 ecs_impl 实测 501/500 贴线，按职责拆而不是压注释；本分区只读 registry 的时钟、不参与画什么
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs_frame_input.cppm"     # 帧首「外部世界 → registry」边界翻译分区（SDL 事件翻译 / resize 重建 / 配置热重载 / picking 回读），自 ecs_impl 拆出（拆前 ecs_impl 497/500 代码行；判据 = 三条同时落在同一条缝：生命周期阶段全是"帧首 system 链之前那一拍"、数据流方向全是"外部源 → context"（:impl 留下的 animation/bounds/projection/taa 是 registry→registry 纯几何变换、无外部源）、可选性同构（钩子未装配/门未开 = 零调用）；可机械复核的推论 = 本分区不出现 ViewProjection/RenderOrigin/FrameDrawList，:impl 拆完不出现 SDL_Event；接口分区先例 = 上一行 :frame_diag）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs_frame_input.cppm"     # 帧首「外部世界 → registry」边界翻译分区（SDL 事件翻译 / resize 重建 / 配置热重载 / picking 回读 + SDL 合成事件注入探针 tick），自 ecs_impl 拆出（拆前 ecs_impl 497/500 代码行；2026-11-26 T1a 又纯搬入 tickInputProbes——新增 sim 参数与 FrameClock 赋值后 ecs_impl 502/500，而脚本化探针与 eventSystem 是同一根 SDL 事件管的读写两头、同属帧首外部源这一拍；判据 = 三条同时落在同一条缝：生命周期阶段全是"帧首 system 链之前那一拍"、数据流方向全是"外部源 → context"（:impl 留下的 animation/bounds/projection/taa 是 registry→registry 纯几何变换、无外部源）、可选性同构（钩子未装配/门未开 = 零调用）；可机械复核的推论 = 本分区不出现 ViewProjection/RenderOrigin/FrameDrawList，:impl 拆完不出现 SDL_Event；接口分区先例 = 上一行 :frame_diag）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/param_pages.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/param_pages_impl.cppm"
 )

@@ -12,7 +12,8 @@ description: 运行 RGL 程序做 headless 冒烟、RPC /shot 截图多模态读
 - 配置字段读 `configs/*.lua` 本体（唯一真相源）：`runtime.lua`（headless / 尺寸 / `render_scale` /
   `aa` 三态）· `diagnostics.lua`（诊断门默认关；`rpc` + `rpc_port` 在这）· `render_graph.lua`
   （空表 = 内建 deferred；出现 `attachments`/`passes` = 自定义；`variant` 键已删，写它 = 启动报错）·
-  `camera.lua` · `scene.lua`。仅驱动级 env 由 `just run-*` 注入。
+  `camera.lua` · `scene.lua` · `sim.lua`（时间参数唯一来源：fixed_hz / max_sub_steps /
+   frame_delta_clamp_seconds，三键必填）。仅驱动级 env 由 `just run-*` 注入。
 - build 端 configs = `copy_if_different`（只源更新才覆盖）。调试**别改副本**，用 `just smoke` /
   `just shot`（走 `RGL_CONFIG_DIR`，跑完无残留）；要复原 → `cp configs/*.lua build/rgl/configs/`。
 

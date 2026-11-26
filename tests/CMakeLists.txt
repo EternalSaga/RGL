@@ -89,7 +89,8 @@ endif()
 
 set(RGL_TEST_SOURCES
     test_main.cppm              # DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN + main()
-    test_frame_time.cppm        # 确定性 T0：advanceFrame 单入口（正常 / 上限恰好 / 负增量夹 0 / 帧号 0 起单调连续）+ 阳性锚点先钉初值；三条变异红线（去掉上/下限 clamp、返回前自增帧号）
+    test_frame_time.cppm        # 确定性 T0/T1a：advanceFrame 单入口（正常 / 上限恰好 / 负增量夹 0 / 帧号 0 起单调连续）+ 显式 maxDeltaSeconds（0.1 与 0.05 两档）+ 阳性锚点先钉初值；四条变异红线（去掉上/下限 clamp、返回前自增帧号、硬编码 0.1）
+    test_sim_config.cppm        # 确定性 T1a：configs/sim.lua 严格解析（三键必填 / 未知键 fail-fast / 类型错 / 三范围两端接受与越界拒绝 / fixedStepSeconds 逐位 + 120Hz 派生）+ 阳性锚点先解析字段再派生；变异红线 M3（忽略未知键）/ 删范围检查 / 硬编码 1/60
     test_shadow_geometry.cppm   # 级联拟合球/切分/光空间盒/剔除（5a-3→5a-9 回归链）
     test_reflection_layout.cppm # 反射生成物字节布局契约
     test_cull_tables_layout.cppm # GPU cull 三张表元素契约（cull_tables 管线产物）：60/120/8 逐字段锚 + 旧三条 assert 的不变式接棒 + 总数与反向锚
