@@ -8,6 +8,7 @@ import vkerror;
 import vk_renderer;
 import asset_table;  // AssetTable（renderSystem 参数；F 拆出）
 import sim_config;   // SimTuning（renderSystem 参数；T1a 帧循环 dt 限幅来源）
+import frame_time;   // FrameTime（taaSystem 的抖动相位来源；T1b-1）
 import frame_draw_list;
 
 namespace RGL {
@@ -185,10 +186,13 @@ export void projectionSystem(entt::registry& rg);
  * `motionWithOriginShift` 自己测不到——它只保证「给定两个原点算得对」，不保证调用点把
  * 参数传对、不保证 `prevOrigin` 真的被推进。驱动两帧才验得到
  * （tests/test_taa_cross_frame.cppm；不这么做就会重演批 3 那条「生产点变异单测不红」）。
+ * T1b-1：抖动相位仍吃 `ft.frameId`（不跟步号），`TaaState::frameIndex` 由本 system
+ * 顶部从帧号刷新，不再自持 ++。
  * @param rg registry（读 SceneEnv/SceneSpin/Camera/RenderExtent/SceneBounds/ViewProjection/
  *   RenderOrigin，读写 TaaState；缺任一 context 时 entt 直接抛）
+ * @param ft 本帧唯一时间输入（只读 frameId）
  */
-export void taaSystem(entt::registry& rg);
+export void taaSystem(entt::registry& rg, const FrameTime& ft);
 
 /**
  * 帧循环（main 启动流末站，运行到 AppExit 为止）：每帧 = eventSystem（事件/窗口状态）

@@ -807,7 +807,10 @@ velocity 附件在 FSR 之前已捕获，故不影响本轮读数。
 
 🔴 **否掉的前提**：任务书假设「物理按帧号确定 ⟹ 两臂同帧 = 同一个球位置」——**不成立**。
 `ecs_impl.cppm:893` 的 `dt = clamp((SDL_GetTicks()-prevTicks)/1000, 0, 0.1)` 是墙钟，
-`PhysicsWorld::step(dtSeconds)` 吃它；实测两臂同帧球位差 ~10 px。因此**球的颜色图 move-vs-still 对拍
+当时 `PhysicsWorld::step(dtSeconds)` 吃它；实测两臂同帧球位差 ~10 px。
+（T1b-1 起：出厂 realtime 档的墙钟由 `sim_clock::advanceSim` 折算成步数、物理只执行
+`stepFixed(n)`；QA deterministic 档固定 1 步/帧，设计见 `docs/确定性_讨论稿.md` §2 T1b-1。）
+因此**球的颜色图 move-vs-still 对拍
 有位置混杂**，球的 A/B 结论只走速度附件 + 闭式 oracle（与刚体激励同法）；狐狸是静态实体，
 它的 move-vs-still 对拍不受此影响。
 
@@ -870,8 +873,9 @@ ball bbox 之外两臂速度 `.bin` **逐字节相同**（0 差分像素）。
 **读数（2026-11-24 复核：下面这段旧读数不成立，已按实测更正）**：原记的「`on` 球掩膜
 6373 px / 中位 8.39 px ⟹ 已修」在自家落盘产物上**复现不出来**（moving=0，与 `off` 臂同）。
 根因不是渲染代码，是**激励不确定**：物理内部把墙钟 dt 累积成 `kPhysicsFixedStep`（1/60 s）
-的整数倍再交给 Jolt，每帧最多追 4 步且不做位姿插值（`rgl/base/physics.cppm:14-24`、
-`physics_scene.cppm:66-72`）；本机 ~3.5 ms/帧 ⟹ 累积器约每 4–5 帧才跨过一步，只有跨步帧
+的整数倍再交给 Jolt，每帧最多追 4 步且不做位姿插值（当时的 `rgl/base/physics.cppm` /
+`physics_scene.cppm`；T1b-1 起累积器已搬到 `sim_clock`，QA deterministic 档 1 步/帧，
+见 `docs/确定性_讨论稿.md` §2 T1b-1）；本机 ~3.5 ms/帧 ⟹ 累积器约每 4–5 帧才跨过一步，只有跨步帧
 写回 `tf.absolute` ⟹ `snapshotMovedObjects` 在非跨步帧判 `moved=0` ⟹
 `replayVelocitySkinnedPass` 合法地零 draw；在固定帧号读速度就在「有值」和「0」之间随进程相位跳。
 观测（不是机制）：逐帧 `VDRAW inv=N slot=1 moved=` 日志呈约 1/4 周期；同一二进制、同帧号三次
@@ -885,6 +889,8 @@ frame 64 两相位读数（脚本 `/tmp/opencode/t212_deterministic.py`，专用
 - 上行 dy=+0.125 m/帧：球掩膜 **6963 px 全有效**，中位 **(0.4363, +13.6875)** px；
 - 下行 dy=−0.125 m/帧：6963 px，中位 **(0.4363, −12.9766)** px（符号翻号 = 反向用例）；
 - 同帧 `MOVED_ORACLE frame=64 slot=1`：上行 dUv.y=+0.018255085 ⟹ vy +12.8103 px，
+  （T1b-1 起日志字段改 `step=64`：激励改吃步号，QA deterministic 档 1 步/帧，读数与此处一致；
+  `tools/velocity_check.py` 已同步解析并显式给 staging 加 `sim:mode="deterministic"`，期望锚未动）；
   下行 dUv.y=−0.017423660 ⟹ vy −12.8784 px；Δvy = **+0.877 / −0.098**，均小于全视深
   跨度包络 **0.98 px**（推导见下一段，包络不是拟合）；
 - 反向对照：`velocity.object_motion=false` 与球静止档均 0 个运动像素、max|v|=0.0002 px；
@@ -1349,8 +1355,9 @@ velocity binding，需新增附件 + `just reflect`，且该门默认关（开 =
    `rgl/frame/ecs_impl.cppm:173` 调 `snapshotMovedObjects`（上游 `physics_scene.cppm:72` 的
    `dtSeconds` 只是本帧墙钟间隔）；错的量 = **用「本帧物理有没有跨过固定步」决定「本帧物体是否
    动了」**。**机制**：物理内部把墙钟 dt 累积成 `kPhysicsFixedStep`（1/60 s）的整数倍再交给
-   Jolt，每帧最多追 4 步，且**不做位姿插值**（`rgl/base/physics.cppm:14-24`、
-   `physics_scene.cppm:66-72`）；本机帧耗时 ~3.5 ms ⟹ 累积器约每 4–5 帧才跨过一步，
+   Jolt，每帧最多追 4 步，且**不做位姿插值**（当时的 `rgl/base/physics.cppm` /
+   `physics_scene.cppm`；T1b-1 起调度归 `sim_clock`，QA deterministic 档 1 步/帧）；
+   本机帧耗时 ~3.5 ms ⟹ 累积器约每 4–5 帧才跨过一步，
    只有跨步帧写回 `tf.absolute`。**观测**：第 4 条那条逐帧 `VDRAW` 日志里 `moved=true` 呈
    **约 1/4 帧一次**的周期（不是「每帧 dt=0」——3.5 ms 帧的毫秒差是 3~4，不会是 0）。
    ⟹ 非跨步帧 `moved[1]=0` ⟹ `replayVelocitySkinnedPass:197` 合法跳过该 draw

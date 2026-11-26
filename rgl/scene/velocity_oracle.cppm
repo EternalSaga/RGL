@@ -67,7 +67,7 @@ export inline std::vector<VelocityOracleReading> collectVelocityOracle(
  * 的函数体/认知复杂度压回护栏内的职责拆分，不是压行数：本函数自己只做这一件事。
  * @param enabled 调用方算好的复合门（SceneAnimation::enabled && velocityObjectMotion）
  */
-export inline void logVelocityOracleIfEnabled(bool enabled, uint32_t frameIndex,
+export inline void logVelocityOracleIfEnabled(bool enabled, uint64_t stepIndex,
 	std::span<const ObjectSkin> skins,
 	const std::vector<glm::mat4>& prevPalettes, const std::vector<uint32_t>& prevOffsets,
 	const std::vector<glm::mat4>& curPalettes,
@@ -92,9 +92,9 @@ export inline void logVelocityOracleIfEnabled(bool enabled, uint32_t frameIndex,
 			static_cast<uint32_t>(curPalettes.size()));
 		auto* logger = RLLogger::getInstance();
 		for (const auto& r : readings)
-			logger->info("VELOCITY_ORACLE frame={} slot={} joint={} "
+			logger->info("VELOCITY_ORACLE step={} slot={} joint={} "
 				"dUv=({:.7f},{:.7f}) cCur=({:.5f},{:.5f}) cPrev=({:.5f},{:.5f}) valid={}",
-				frameIndex, slot, r.joint, r.dUv.x, r.dUv.y,
+				stepIndex, slot, r.joint, r.dUv.x, r.dUv.y,
 				r.cCur.x, r.cCur.y, r.cPrev.x, r.cPrev.y, r.valid);
 		break;
 	}
@@ -106,7 +106,7 @@ export inline void logVelocityOracleIfEnabled(bool enabled, uint32_t frameIndex,
  * 且槽由 `movedSlots` 指定而不是按 jointCount 搜。输出 dUv（uvPrev − uvCur）与内容位移；
  * 乘 extent 得像素速度，与 `objectPointVelocityPx` 同口径（容差推导见 docs/在飞帧_plan.md）。
  */
-export inline void logMovedObjectVelocityOracle(bool enabled, uint32_t frameIndex,
+export inline void logMovedObjectVelocityOracle(bool enabled, uint64_t stepIndex,
 	std::span<const uint8_t> movedSlots,
 	const std::vector<glm::mat4>& prevMatrices, const std::vector<glm::mat4>& curMatrices,
 	const glm::mat4& prevViewProj, const glm::mat4& curViewProj,
@@ -123,9 +123,9 @@ export inline void logMovedObjectVelocityOracle(bool enabled, uint32_t frameInde
 		if (readings.empty())
 			continue;
 		const auto& r = readings[0];
-		RLLogger::getInstance()->info("MOVED_ORACLE frame={} slot={} dUv=({:.9f},{:.9f}) "
+		RLLogger::getInstance()->info("MOVED_ORACLE step={} slot={} dUv=({:.9f},{:.9f}) "
 			"cCur=({:.5f},{:.5f}) cPrev=({:.5f},{:.5f}) valid={}",
-			frameIndex, slot, r.dUv.x, r.dUv.y, r.cCur.x, r.cCur.y,
+			stepIndex, slot, r.dUv.x, r.dUv.y, r.cCur.x, r.cCur.y,
 			r.cPrev.x, r.cPrev.y, r.valid);
 	}
 }

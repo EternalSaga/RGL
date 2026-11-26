@@ -82,6 +82,6 @@ export void logFrameClock(entt::registry& rg, uint64_t frame, bool enabled) {
 	auto* clockLogger = RLLogger::getInstance();
 	if (clockLogger && lightClock)
 		clockLogger->info("frame clock: engine frame {} / light clock {}", frame,
-			lightClock->frameIndex);
+			lightClock->stepIndex);
 }
 }  // namespace RGL

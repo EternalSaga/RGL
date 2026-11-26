@@ -17,13 +17,14 @@ namespace RGL {
  * 不同（那边错了是动画姿态错，这边错了是刚体位移错）。触发点 = animationSystem 加本段后
  * ecs_impl.cppm 501 代码行贴 500 护栏；按职责拆，不压行数。
  *
- * 帧号纯函数：不累加，故同帧号跨进程逐位一致（截图锚可复现）。delta=0 的实体不挂组件 ⟹
+ * 步号纯函数：不累加，故同步号跨进程逐位一致（截图锚可复现）。T1b-1 起吃
+ * `FrameTime::stepIndex`（u64），不再自持帧号。delta=0 的实体不挂组件 ⟹
  * 旧场景无额外组件、零开销、逐位不变。
  */
-export inline void updateRigidMotions(entt::registry& rg, uint32_t frameIndex) {
-	rg.view<Transform, RigidMotion>().each([frameIndex](Transform& tf, const RigidMotion& m) {
+export inline void updateRigidMotions(entt::registry& rg, uint64_t stepIndex) {
+	rg.view<Transform, RigidMotion>().each([stepIndex](Transform& tf, const RigidMotion& m) {
 		tf.absolute = glm::translate(glm::dmat4(1.0),
-			m.deltaPerFrame * static_cast<double>(frameIndex)) * m.baseAbsolute;
+			m.deltaPerFrame * static_cast<double>(stepIndex)) * m.baseAbsolute;
 		tf.world = glm::mat4(tf.absolute);
 	});
 }

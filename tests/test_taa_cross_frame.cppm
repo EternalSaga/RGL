@@ -46,6 +46,7 @@ module;
 export module test_taa_cross_frame;
 
 import rlstd;
+import frame_time;   // FrameTime（taaSystem 新签名：相位从 ft.frameId 取）
 import test_support;    // testing::expectNear
 import scene_context;   // SceneEnv / SceneSpin / TaaState / RenderOrigin / ViewProjection / SceneBounds
 import ecs;             // taaSystem / RenderExtent
@@ -68,6 +69,14 @@ glm::dvec3 worldByDefinition(const glm::mat4& spin, const glm::dvec3& pointAbs,
 	return glm::dvec3(glm::dmat4(spin) * glm::dvec4(pointAbs, 1.0)) - origin;
 }
 
+
+/** 本文件专用的帧号源：taaSystem 现在从 ft.frameId 取相位（不再自己 ++），
+ *  每个用例各自一份，从 0 起逐次发号 ⟹ 与改前「每调用一次 ++」的序列逐位相同。 */
+struct TaaFrameSource {
+	uint32_t next = 0;
+	FrameTime nextFrame() { return FrameTime{.frameId = next++}; }
+};
+
 }  // namespace
 
 TEST_CASE("🔴 taaSystem 门关逐位锚：两帧原点都是 0 ⟹ payloadMotion 逐位 = prevSpin·inverse(curSpin)") {
@@ -76,6 +85,7 @@ TEST_CASE("🔴 taaSystem 门关逐位锚：两帧原点都是 0 ⟹ payloadMoti
 	// 覆盖 4 组 spin 变化（含 identity→identity、identity→旋转、旋转→旋转、旋转→identity），
 	// 每组跑两帧（第一帧 historyValid=false、第二帧 true，两种门态都要逐位）。
 	entt::registry rg;
+	TaaFrameSource frames;
 	rg.ctx().emplace<ViewProjection>();
 	auto& taa = rg.ctx().emplace<TaaState>();
 	rg.ctx().emplace<SceneEnv>(SceneEnv{.taaEnabled = true});  // 历史可用性开起来（第二帧才走 spinRatio 分支）
@@ -96,9 +106,9 @@ TEST_CASE("🔴 taaSystem 门关逐位锚：两帧原点都是 0 ⟹ payloadMoti
 	for (const auto& pair : cases) {
 		origin.position = glm::dvec3{0.0};  // 门关：projectionSystem 每帧钉成这个值（批 5 第 1 刀起）
 		spin.matrix = pair[0];
-		taaSystem(rg);
+		taaSystem(rg, frames.nextFrame());
 		spin.matrix = pair[1];
-		taaSystem(rg);
+		taaSystem(rg, frames.nextFrame());
 		const glm::mat4 expect = pair[0] * glm::inverse(pair[1]);
 		INFO("spin " << pair[0][3][0] << " -> " << pair[1][3][0]);
 		checkBitwise(taa.payloadMotion, expect);
@@ -117,6 +127,7 @@ TEST_CASE("🔴 ΔO 接线方向：本帧原点减上一帧原点（传反 = 变
 	// 构造量全取 2 的幂 ⟹ float 精确 ⟹ 逐位断言。
 	// 这条同时钉参数顺序：把 (prevOrigin, currentOrigin) 传反 ⟹ 平移列变号 ⟹ 立刻红。
 	entt::registry rg;
+	TaaFrameSource frames;
 	rg.ctx().emplace<ViewProjection>();
 	auto& taa = rg.ctx().emplace<TaaState>();
 	rg.ctx().emplace<SceneEnv>();  // taaEnabled = false（默认）：本条不依赖历史可用性
@@ -128,13 +139,13 @@ TEST_CASE("🔴 ΔO 接线方向：本帧原点减上一帧原点（传反 = 变
 
 	// 帧 1：原点 (0,0,0)（与 TaaState::prevOrigin 的初值一致 ⟹ ΔO = 0）
 	origin.position = glm::dvec3{0.0};
-	taaSystem(rg);
+	taaSystem(rg, frames.nextFrame());
 	CHECK(taa.payloadMotion == glm::mat4{1.0f});
 	CHECK(taa.prevOrigin == glm::dvec3{0.0});
 
 	// 帧 2：原点跳到 (1024, -256, 8) ⟹ ΔO = 那个向量本身
 	origin.position = glm::dvec3{1024.0, -256.0, 8.0};
-	taaSystem(rg);
+	taaSystem(rg, frames.nextFrame());
 	glm::mat4 expect{1.0f};
 	expect[3] = glm::vec4{1024.0f, -256.0f, 8.0f, 1.0f};
 	checkBitwise(taa.payloadMotion, expect);
@@ -147,12 +158,12 @@ TEST_CASE("🔴 ΔO 接线方向：本帧原点减上一帧原点（传反 = 变
 
 	// 帧 3：原点**没动** ⟹ ΔO = 0 ⟹ motion 逐位回到单位阵。
 	// 🔴 这条是「帧尾忘推进 prevOrigin」的唯一判据：忘了就会把帧 2 的 ΔO 再算一遍。
-	taaSystem(rg);
+	taaSystem(rg, frames.nextFrame());
 	checkBitwise(taa.payloadMotion, glm::mat4{1.0f});
 
 	// 帧 4：原点往回跳 ⟹ ΔO 变号（钉「不是只认第一次那个方向」）
 	origin.position = glm::dvec3{0.0};
-	taaSystem(rg);
+	taaSystem(rg, frames.nextFrame());
 	glm::mat4 expectBack{1.0f};
 	expectBack[3] = glm::vec4{-1024.0f, 256.0f, -8.0f, 1.0f};
 	checkBitwise(taa.payloadMotion, expectBack);
@@ -164,6 +175,7 @@ TEST_CASE("🔴 原点差不许被 historyValid / taaMotionCompensation 一起�
 	// 本条把「ΔO 在两个门都关时仍然复合进去」钉成断言：把 motionWithOriginShift 塞进
 	// `(comp && historyValid)` 分支里的变异，立刻在这里红。
 	entt::registry rg;
+	TaaFrameSource frames;
 	rg.ctx().emplace<ViewProjection>();
 	auto& taa = rg.ctx().emplace<TaaState>();
 	auto& env = rg.ctx().emplace<SceneEnv>();
@@ -177,11 +189,11 @@ TEST_CASE("🔴 原点差不许被 historyValid / taaMotionCompensation 一起�
 	env.taaMotionCompensation = false;  // 自旋补偿消融门关
 	spin.matrix = glm::rotate(glm::mat4{1.0f}, 1.1f, glm::vec3{0.0f, 1.0f, 0.0f});
 	origin.position = glm::dvec3{0.0};
-	taaSystem(rg);  // 帧 1：ΔO = 0，且 spinRatio 被两个门关成单位阵
+	taaSystem(rg, frames.nextFrame());  // 帧 1：ΔO = 0，且 spinRatio 被两个门关成单位阵
 
 	spin.matrix = glm::mat4{1.0f};
 	origin.position = glm::dvec3{512.0, 0.0, -128.0};
-	taaSystem(rg);  // 帧 2：ΔO ≠ 0
+	taaSystem(rg, frames.nextFrame());  // 帧 2：ΔO ≠ 0
 
 	// 门控生效的部分：自旋比必须被关成单位阵（本门语义没被我改坏）
 	CHECK(taa.historyValid == false);
@@ -201,6 +213,7 @@ TEST_CASE("🔴 自旋补偿不许被 historyValid 门掉（aa=off 下速度场�
 	// 速度场里的自旋项**整段消失**，NRD 把静止表面判成运动。本条把「historyValid=false 时
 	// 自旋比仍然在场」钉成断言；把 `&& taa.historyValid` 加回去立刻红。
 	entt::registry rg;
+	TaaFrameSource frames;
 	rg.ctx().emplace<ViewProjection>();
 	auto& taa = rg.ctx().emplace<TaaState>();
 	auto& env = rg.ctx().emplace<SceneEnv>();
@@ -215,9 +228,9 @@ TEST_CASE("🔴 自旋补偿不许被 historyValid 门掉（aa=off 下速度场�
 	const glm::mat4 spinPrev = glm::rotate(glm::mat4{1.0f}, 0.4f, glm::vec3{0.0f, 1.0f, 0.0f});
 	const glm::mat4 spinCur = glm::rotate(glm::mat4{1.0f}, -1.3f, glm::vec3{0.3f, 0.8f, 0.2f});
 	spin.matrix = spinPrev;
-	taaSystem(rg);  // 帧 1：prevSpin 初值 = I，本帧 spin = spinPrev
+	taaSystem(rg, frames.nextFrame());  // 帧 1：prevSpin 初值 = I，本帧 spin = spinPrev
 	spin.matrix = spinCur;
-	taaSystem(rg);  // 帧 2：期望 = spinPrev · inverse(spinCur)
+	taaSystem(rg, frames.nextFrame());  // 帧 2：期望 = spinPrev · inverse(spinCur)
 
 	CHECK(taa.historyValid == false);
 	INFO("historyValid=false 时 payloadMotion 必须仍带自旋比");
@@ -229,6 +242,7 @@ TEST_CASE("taaSystem 自旋 + 移动原点：payloadMotion 对上按定义算的
 	// 期望 = `worldByDefinition`：绝对点 P 在第 t 帧的世界坐标 = spin_t·P − O_t，
 	// motion 的定义 = 满足 `motion·W_t = W_{t−1}`。全程不碰被测表达式。
 	entt::registry rg;
+	TaaFrameSource frames;
 	rg.ctx().emplace<ViewProjection>();
 	auto& taa = rg.ctx().emplace<TaaState>();
 	auto& env = rg.ctx().emplace<SceneEnv>(SceneEnv{.taaEnabled = true});
@@ -245,10 +259,10 @@ TEST_CASE("taaSystem 自旋 + 移动原点：payloadMotion 对上按定义算的
 
 	origin.position = originPrev;
 	spin.matrix = spinPrev;
-	taaSystem(rg);  // 帧 1
+	taaSystem(rg, frames.nextFrame());  // 帧 1
 	spin.matrix = spinCur;
 	origin.position = originCur;
-	taaSystem(rg);  // 帧 2
+	taaSystem(rg, frames.nextFrame());  // 帧 2
 
 	REQUIRE(env.taaEnabled == true);
 	const glm::mat4 motion = taa.payloadMotion;
@@ -277,6 +291,7 @@ TEST_CASE("反向用例：payloadMotion 不是「只把 spinRatio 抄一遍」�
 	// 批 4 判据表第 ② 条的单元级替身：门关态抓不到「接了但没接上」，而这条抓得到 ——
 	// 它直接断言门开态的 payloadMotion **不等于**同输入下的纯旋转比。
 	entt::registry rg;
+	TaaFrameSource frames;
 	rg.ctx().emplace<ViewProjection>();
 	auto& taa = rg.ctx().emplace<TaaState>();
 	rg.ctx().emplace<SceneEnv>();
@@ -288,9 +303,9 @@ TEST_CASE("反向用例：payloadMotion 不是「只把 spinRatio 抄一遍」�
 
 	origin.position = glm::dvec3{0.0};
 	spin.matrix = glm::mat4{1.0f};
-	taaSystem(rg);
+	taaSystem(rg, frames.nextFrame());
 	origin.position = glm::dvec3{256.0, 64.0, -32.0};
-	taaSystem(rg);
+	taaSystem(rg, frames.nextFrame());
 
 	const glm::mat4 pureSpinRatio = taa.prevSpin * glm::inverse(spin.matrix);  // 改前的式子
 	CHECK(taa.payloadMotion != pureSpinRatio);
@@ -306,6 +321,7 @@ TEST_CASE("nrdHistoryValid：首帧 / resize / 相机跳切换历史，静态第
 	// 变异红线 = 把 `taaHistoryUsable(/*enabled=*/true, ...)` 改回 `env.taaEnabled`（第二帧
 	// 立刻红），或删掉 `taaSystem` 里那条赋值（全部红）。
 	entt::registry rg;
+	TaaFrameSource frames;
 	rg.ctx().emplace<ViewProjection>();
 	auto& taa = rg.ctx().emplace<TaaState>();
 	auto& env = rg.ctx().emplace<SceneEnv>();
@@ -321,26 +337,26 @@ TEST_CASE("nrdHistoryValid：首帧 / resize / 相机跳切换历史，静态第
 	bounds.radius = 10.0f;
 
 	// 帧 0：没有上一帧 ⟹ 不可用
-	taaSystem(rg);
+	taaSystem(rg, frames.nextFrame());
 	CHECK(taa.nrdHistoryValid == false);
 
 	// 帧 1：静态相机 ⟹ 可用（即使 taa.historyValid 仍是 false）
-	taaSystem(rg);
+	taaSystem(rg, frames.nextFrame());
 	CHECK(taa.historyValid == false);
 	CHECK(taa.nrdHistoryValid == true);
 
 	// 帧 2：相机位移 100 > 0.25·radius = 2.5 ⟹ 跳切
 	camera.position = glm::dvec3{100.0, 0.0, 3.0};
-	taaSystem(rg);
+	taaSystem(rg, frames.nextFrame());
 	CHECK(taa.nrdHistoryValid == false);
 
 	// 帧 3：新位姿上静止 ⟹ 恢复可用
-	taaSystem(rg);
+	taaSystem(rg, frames.nextFrame());
 	CHECK(taa.nrdHistoryValid == true);
 
 	// 帧 4：渲染尺寸变化（RT 重建）⟹ 不可用
 	extent.width = 640;
-	taaSystem(rg);
+	taaSystem(rg, frames.nextFrame());
 	CHECK(taa.nrdHistoryValid == false);
 }
 

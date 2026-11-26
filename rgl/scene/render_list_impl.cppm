@@ -787,7 +787,7 @@ std::optional<MdiShadowEmitContext> makeMdiShadowContext(const entt::registry& r
 static void fillVelocityOracleMetadata(FrameDrawList& fresh, const RenderListState& state,
 	const ViewProjection& viewProj, const TaaState& taa, entt::registry& rg) {
 	if (const auto* anim = rg.ctx().find<SceneAnimation>())
-		logVelocityOracleIfEnabled(anim->enabled && anim->velocityObjectMotion, anim->frameIndex,
+		logVelocityOracleIfEnabled(anim->enabled && anim->velocityObjectMotion, anim->stepIndex,
 			fresh.sceneData.objectSkins, state.prevJointPalettes, state.prevPaletteOffsetBySlot,
 			state.jointPalettes, state.prevMatrices, state.matrices,
 			taa.payloadPrevViewProj, viewProj.proj * viewProj.view,
@@ -796,7 +796,7 @@ static void fillVelocityOracleMetadata(FrameDrawList& fresh, const RenderListSta
 	// 债-212：非蒙皮 moved 槽的闭式 oracle（dUv × extent + 内容位移 = 像素速度）。
 	if (const auto* anim = rg.ctx().find<SceneAnimation>())
 		logMovedObjectVelocityOracle(anim->velocityObjectMotion,
-			rg.ctx().get<SceneLightClock>().frameIndex,
+			rg.ctx().get<SceneLightClock>().stepIndex,
 			fresh.sceneData.movedObjectSlots, state.prevMatrices, state.matrices,
 			taa.payloadPrevViewProj, viewProj.proj * viewProj.view,
 			glm::vec2{fresh.sceneData.taaParams.z, fresh.sceneData.taaParams.w},

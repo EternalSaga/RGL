@@ -81,4 +81,16 @@ TEST_CASE("scene_spin：float32 精度账——10⁴ 帧离 double 闭式 <1e-3 
 	CHECK(std::abs(got - want) < 1e-3);
 }
 
+TEST_CASE("scene_spin：步号 u64——2^32 处仍按闭式取值、单调，不回绕到 0") {
+	// T1b-1 起形参从 uint32 升 u64。期望 = std::ldexp(a, 32)（既非被测实现，也非抄
+	// static_cast<float>(stepIndex)），float 域乘 2^32 恰等于指数左移，可逐位断言。
+	constexpr float a = 0.00349066f;
+	const uint64_t big = uint64_t{1} << 32;
+	const float atBig = frameDrivenSpinAngle(a, big);
+	CHECK(atBig == std::ldexp(a, 32));
+	// uint32 在 2^32 处会回绕成 0（角 = 0）；u64 必须给出非零角。
+	CHECK(atBig != frameDrivenSpinAngle(a, 0u));
+	CHECK(atBig != 0.0f);
+}
+
 }  // namespace RGL

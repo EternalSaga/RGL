@@ -805,6 +805,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs_frame_diag.cppm"      # 批 14.3：帧循环诊断旁路分区（截图时序 / 帧时间统计）。债-215 追加 logFrameClock（帧号钟标定，自 ecs:impl 按「观测旁路 vs system 语义」搬入）：债-215 加帧循环 tick 后 ecs_impl 实测 501/500 贴线，按职责拆而不是压注释；本分区只读 registry 的时钟、不参与画什么
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs_frame_input.cppm"     # 帧首「外部世界 → registry」边界翻译分区（SDL 事件翻译 / resize 重建 / 配置热重载 / picking 回读 + SDL 合成事件注入探针 tick），自 ecs_impl 拆出（拆前 ecs_impl 497/500 代码行；2026-11-26 T1a 又纯搬入 tickInputProbes——新增 sim 参数与 FrameClock 赋值后 ecs_impl 502/500，而脚本化探针与 eventSystem 是同一根 SDL 事件管的读写两头、同属帧首外部源这一拍；判据 = 三条同时落在同一条缝：生命周期阶段全是"帧首 system 链之前那一拍"、数据流方向全是"外部源 → context"（:impl 留下的 animation/bounds/projection/taa 是 registry→registry 纯几何变换、无外部源）、可选性同构（钩子未装配/门未开 = 零调用）；可机械复核的推论 = 本分区不出现 ViewProjection/RenderOrigin/FrameDrawList，:impl 拆完不出现 SDL_Event；接口分区先例 = 上一行 :frame_diag）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs_frame_sim.cppm"        # 确定性 T1b-1：帧循环里「本帧跑几步 / 步号 / 丢步限频记账」的调度旁路分区，自 ecs:impl 拆出（拆前 renderSystem 认知复杂度 18 > 15、ecs_impl 同时 499/500 贴线）。拆的判据 = 职责边界：:impl 决定「这一帧画什么」，本分区只把墙钟样本解析成步号/步数/丢步并限频点名，不读时钟源、不碰 registry；可见性只在 ecs 内部（接口分区，先例 :frame_diag / :frame_input）。判据 = tests/test_sim_clock.cppm（调度纯函数）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/param_pages.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/param_pages_impl.cppm"
 )

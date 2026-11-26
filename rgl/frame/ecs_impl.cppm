@@ -10,13 +10,13 @@ module ecs:impl;
 import ecs;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :frame_input;  // 帧首外部状态入册分区（事件翻译 / resize / 配置热重载 / picking）
 import :frame_diag;  // 批 14.3：FrameStatsTracker（帧时间统计旁路，兄弟分区）
+import :frame_sim;   // T1b-1：本帧步号解析 + 丢步限频记账（调度旁路，兄弟分区）
 import rlstd;
 import vkerror;
 import vk_swapchain;
 import vk_resources;
 import asset_table;  // AssetTable（renderSystem 参数透传；F 拆出）
 import sim_config;   // SimTuning（T1a：帧 dt 限幅的唯一来源；T1b-1 增 mode）
-import sim_clock;    // SimClockState / advanceSim（T1b-1：每帧步数的唯一解析层）
 import vk_renderer;
 import frame_draw_list;
 import render_list;
@@ -122,20 +122,23 @@ static void appendCpuSkinPositions(uint32_t objectSlot, uint32_t assetId,
  * （frameDrivenSpinAngle，单测钉），dt 累积停用——时域判据要跨进程渲染**同一帧序列**，
  * dt 累积随帧时长漂、测不出可复现的数（tools/imgqa/temporal.cpp 头注释）。
  * 门红线：frameAngle = 0（默认）时本分支不进，门关路径与今天逐位相同。
- * @param rg registry（读写 SceneSpin）
- * @param dt 帧间隔（秒，调用方已限幅到 0.1s；门开时不消费）
+ * T1b-1：帧驱动路径不再各自 ++，一律只读 `ft.stepIndex`（帧内唯一模拟步号）；
+ * dt 累积路径仍吃 `ft.dtSeconds`（deterministic 档已是固定步长）。
+ * @param rg registry（读写 SceneSpin / SceneLightClock / SceneAnimation）
+ * @param ft 本帧唯一时间输入（读 stepIndex / dtSeconds）
  */
-void animationSystem(entt::registry& rg, float dt, const RGL::AssetTable& assets,
-	RGL::RenderListState& state) {
+void animationSystem(entt::registry& rg, const RGL::FrameTime& ft,
+	const RGL::AssetTable& assets, RGL::RenderListState& state) {
+	const uint64_t stepIndex = ft.stepIndex;
 	auto& spin = rg.ctx().get<SceneSpin>();
 	// SceneSpin 更新（两条互斥路径都不 return）——B1b 后面还有调色板装配，不能在
 	// spin.speed==0（出厂静止档）时提前退出。
 	if (spin.frameAngle != 0.0f) {  // 帧驱动门（默认 0 = 关）
-		spin.frameIndex += 1u;
-		spin.angle = frameDrivenSpinAngle(spin.frameAngle, spin.frameIndex);
+		spin.stepIndex = stepIndex;
+		spin.angle = frameDrivenSpinAngle(spin.frameAngle, spin.stepIndex);
 		spin.matrix = glm::rotate(glm::mat4(1.0f), spin.angle, spin.axis);
 	} else if (spin.speed != 0.0f) {
-		spin.angle += spin.speed * dt;
+		spin.angle += spin.speed * ft.dtSeconds;
 		spin.matrix = glm::rotate(glm::mat4(1.0f), spin.angle, spin.axis);
 	}
 
@@ -143,14 +146,14 @@ void animationSystem(entt::registry& rg, float dt, const RGL::AssetTable& assets
 	// 这样后面动画门关的早退不会跳过它。带 orbit 的灯直接改写 Light.position，
 	// 下游每帧从 Light 组件填 GpuLight，因此无需改渲染路径。没有绕圈灯时只是空循环。
 	auto& clock = rg.ctx().get<SceneLightClock>();
-	++clock.frameIndex;
-	updateRigidMotions(rg, clock.frameIndex);  // D 批刚性激励（接缝在 rigid_motion 模块）
+	clock.stepIndex = stepIndex;  // 只刷新读取面，不再自增
+	updateRigidMotions(rg, stepIndex);  // D 批刚性激励（接缝在 rigid_motion 模块）
 	rg.view<Light>().each([&](Light& L) {
 		if (L.orbit)
-			L.position = lightOrbitPosition(*L.orbit, clock.frameIndex);
-		// 跳变激励：到帧就换成新位置，之后不再动（解析期保证与 orbit 互斥）。
+			L.position = lightOrbitPosition(*L.orbit, stepIndex);
+		// 跳变激励：到达该步就换成新位置，之后不再动（解析期保证与 orbit 互斥）。
 		if (L.step)
-			L.position = lightSteppedPosition(L.position, *L.step, clock.frameIndex);
+			L.position = lightSteppedPosition(L.position, *L.step, stepIndex);
 	});
 
 	const auto* tlasSnapshot = rg.ctx().find<RtgiTlasSnapshot>();
@@ -185,13 +188,13 @@ void animationSystem(entt::registry& rg, float dt, const RGL::AssetTable& assets
 		return;
 
 	// 时间推进（两条互斥路径，与 SceneSpin 同 discipline）：
-	//   frameDriven → 帧号纯函数，跨进程同一帧号同一姿态（时域截图判据的前提）；
+	//   frameDriven → 步号纯函数，跨进程同步号同一姿态（时域截图判据的前提）；
 	//   否则       → dt 累积 × speed（交互档，墙钟相关）。
 	if (anim->frameDriven) {
-		anim->frameIndex += 1u;
-		anim->time = static_cast<float>(anim->frameIndex) * anim->frameSeconds;
+		anim->stepIndex = stepIndex;
+		anim->time = static_cast<float>(anim->stepIndex) * anim->frameSeconds;
 	} else {
-		anim->time += dt * anim->speed;
+		anim->time += ft.dtSeconds * anim->speed;
 	}
 	const float animTime = anim->time;
 
@@ -385,12 +388,17 @@ void projectionSystem(entt::registry& rg) {
  *
  * 抖动为什么加在 proj 而不是各消费方：见 ViewProjection::jitterPx 注释（一处抖，
  * 深度缓冲与所有重建该深度的消费者自动同口径）。
+ *
+ * T1b-1：抖动相位仍跟**渲染帧** `ft.frameId`（每渲染帧必须换相位，跟步号会退化）；
+ * 因此顶部 `taa.frameIndex = ft.frameId`，末尾不再 ++。
  * @param rg registry（读 SceneEnv/SceneSpin/Camera/WindowExtent/SceneBounds/ViewProjection/
  *        RenderOrigin，读写 TaaState）
+ * @param ft 本帧唯一时间输入（只读 frameId）
  */
-void taaSystem(entt::registry& rg) {
+void taaSystem(entt::registry& rg, const RGL::FrameTime& ft) {
 	auto& viewProj = rg.ctx().get<ViewProjection>();
 	auto& taa = rg.ctx().get<TaaState>();
+	taa.frameIndex = ft.frameId;  // 抖动相位跟帧，不跟步号
 	const auto& env = rg.ctx().get<SceneEnv>();
 	const auto& spin = rg.ctx().get<SceneSpin>();
 	const auto& camera = rg.ctx().get<Camera>();
@@ -532,7 +540,7 @@ void taaSystem(entt::registry& rg) {
 	taa.prevCamPos = camPos;
 	taa.prevForward = forward;
 	taa.prevExtent = now;
-	++taa.frameIndex;
+	// T1b-1：不再 ++ —— 相位由本帧开头的 ft.frameId 单一来源给出。
 }
 
 
@@ -798,7 +806,7 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, RGL::Resources& r
 		case FramePhase::animation:
 			systems.push_back({"animation", [&assets, &renderListState](entt::registry& rg,
 					const RGL::FrameTime& ft) {
-				animationSystem(rg, ft.dtSeconds, assets, renderListState);
+				animationSystem(rg, ft, assets, renderListState);
 			}});
 			break;
 		case FramePhase::bounds:
@@ -812,7 +820,9 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, RGL::Resources& r
 			}});
 			break;
 		case FramePhase::taa:
-			systems.push_back({"taa", [](entt::registry& rg, const RGL::FrameTime&) { taaSystem(rg); }});
+			systems.push_back({"taa", [](entt::registry& rg, const RGL::FrameTime& ft) {
+				taaSystem(rg, ft);
+			}});
 			break;
 		case FramePhase::renderlist:
 			systems.push_back({"renderlist", [&](entt::registry& rg, const RGL::FrameTime&) {
@@ -851,11 +861,9 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 	FrameClock frameClock;
 	// T1a：限幅值唯一来源 = sim.lua；没有 C++ 默认值兜底（FrameClock 字段无初始化器）
 	frameClock.maxDeltaSeconds = sim.frameDeltaClampSeconds;
-	// T1b-1：调度状态由帧循环持有，advanceSim 是唯一写者；物理桥只消费本帧步数。
+	// T1b-1：调度状态与丢步日志节流由帧循环持有，解析本体在 :frame_sim 分区。
 	SimClockState simClock;
-	// 丢步日志限频：首次 + 每 600 帧一次；点名本帧与累计丢步（不每帧刷屏）。
-	bool droppedEverLogged = false;
-	uint32_t lastDroppedLogFrame = 0u;
+	SimDropLogThrottle dropThrottle;
 	// texel 回读金丝雀：帧号门控 + 单次触发标记（触发逻辑见 texelCanaryOnce）
 	const uint64_t canaryFrame = diagnostics().texelCanary;
 	bool canaryFired = false;
@@ -897,23 +905,8 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 		// 唯一的墙钟采样点 + 唯一的帧号推进点（算式逐字搬自原帧循环，见 frame_time 文件头）
 		FrameTime ft = advanceFrame(frameClock, static_cast<float>(SDL_GetTicks()));
 
-		// T1b-1：解析本帧步数并发步号。deterministic 档把 dtSeconds 改成固定步长
-		// （相机 / 动画也走模拟时间，否则同一帧在不同帧率下速度不同）；realtime 保持墙钟 dt。
-		const SimStepPlan plan = advanceSim(simClock, sim, ft.dtSeconds);
-		if (sim.mode == SimMode::deterministic)
-			ft.dtSeconds = sim.fixedStepSeconds();
-		ft.stepIndex = plan.stepIndex;
-		ft.stepsThisFrame = plan.stepsThisFrame;
-		ft.droppedThisFrame = plan.droppedThisFrame;
-		if (ft.droppedThisFrame > 0u && logger &&
-			(!droppedEverLogged || ft.frameId - lastDroppedLogFrame >= 600u)) {
-			logger->warn("sim clock: frame {} dropped {} whole tick(s) this frame "
-				"(total {}, mode={}); realtime 追步上限触发，重放需记账",
-				ft.frameId, ft.droppedThisFrame, simClock.droppedTicks,
-				simModeName(sim.mode));
-			droppedEverLogged = true;
-			lastDroppedLogFrame = ft.frameId;
-		}
+		// T1b-1：本帧步号与丢步记账（调度旁路，判据与拆分理由 → :frame_sim 头注释）
+		resolveFrameSim(ft, simClock, sim, logger, dropThrottle);
 
 		{
 			auto z = zone("resize");  // swapchain/深度重建（罕见路径，触发时单列）

@@ -48,7 +48,9 @@ ENVELOPE_PX = 0.98   # 出处见模块 docstring / docs/在飞帧_plan.md §4.2.
 PORT_FIRST = 8981   # 专用端口段起点；TIME_WAIT 会让固定口短时不可绑，向上找一对空闲口
 SCRATCH = BUILD_RGL / ".velocity_check"
 ORACLES = re.compile(
-    r"MOVED_ORACLE frame=(\d+) slot=(\d+) dUv=\(([-+\d.eE]+),([-+.\d.eE]+)\) "
+    # T1b-1：日志字段从 frame= 改成 step=（步号是动画/灯/刚体激励的唯一自变量；
+    # QA deterministic 档 1 步/帧，故 FRAME=64 仍对应 step=64）。
+    r"MOVED_ORACLE step=(\d+) slot=(\d+) dUv=\(([-+\d.eE]+),([-+.\d.eE]+)\) "
     r"cCur=\(([-+\d.eE]+),([-+.\d.eE]+)\) cPrev=\(([-+\d.eE]+),([-+.\d.eE]+)\)")
 
 
@@ -88,6 +90,10 @@ def stage(port: int) -> Path:
                             "runtime:rtgi.di=true",
                             "diagnostics:frame_stats=1",
                             "diagnostics:picking=true",
+                            # T1b-1：本门禁是 QA 式闭式对拍——激励须 1 步/帧，绝对帧锚 64
+                            # 才对应 oracle 的步号 64。出厂档已改 realtime（墙钟折算步数），
+                            # 这里显式覆盖成 deterministic 以保住旧判据语义（不动期望锚）。
+                            'sim:mode="deterministic"',
                             # 刻意不写 velocity.object_motion：aa=fsr 蕴含开，本门禁顺带守 ①
                         ])
     return Path(smoke.STAGING)
@@ -136,7 +142,7 @@ def oracle_vy() -> tuple[float, str]:
         if int(m.group(1)) == FRAME and int(m.group(2)) == 1:
             hit = m
     if hit is None:
-        raise CheckFail(f"日志里没有 MOVED_ORACLE frame={FRAME} slot=1（门没开 / 激励没动 / 帧号漂移）")
+        raise CheckFail(f"日志里没有 MOVED_ORACLE step={FRAME} slot=1（门没开 / 激励没动 / 步号漂移）")
     duy, ccur, cprev = float(hit.group(4)), float(hit.group(6)), float(hit.group(8))
     vy = duy * SIZE[1] + (ccur - cprev)
     return vy, (f"dUv.y={duy:+.9f} cCur.y={ccur:.5f} cPrev.y={cprev:.5f} "
@@ -201,7 +207,7 @@ def main() -> int:
               f"aa=fsr（object_motion 未配置 = aa 蕴含开）")
         print(f"[velocity-check] imgqa medY={measured:+.6f} px（maskPx={s['maskPx']} "
               f"validPx={s['validPx']} mask_id={MASK_ID}）")
-        print(f"[velocity-check] MOVED_ORACLE frame={FRAME} slot=1 {oracle_detail} "
+        print(f"[velocity-check] MOVED_ORACLE step={FRAME} slot=1 {oracle_detail} "
               f"= {expected:+.6f} px")
         print(f"[velocity-check] |Δvy|={delta:.6f} px ≤ {ENVELOPE_PX} px → ", end="")
         if delta > ENVELOPE_PX:

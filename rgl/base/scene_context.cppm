@@ -281,12 +281,13 @@ export struct LightStep {
 };
 
 /**
- * 跳变判定（纯函数，`just test` 直接钉住）：帧号钟 ≥ 跳变帧就返回新位置，否则原位置。
- * 帧号钟 = `SceneLightClock`，与墙钟无关。
+ * 跳变判定（纯函数，`just test` 直接钉住）：步号 ≥ 跳变步就返回新位置，否则原位置。
+ * 步号来自 `FrameTime::stepIndex`（T1b-1 起 `SceneLightClock` 不再自增），与墙钟无关。
+ * ⚠ 门中途打开时比较的是**绝对步号**（有意的语义修正，不再是子系统本地帧号）。
  */
 export inline glm::dvec3 lightSteppedPosition(const glm::dvec3& base, const LightStep& step,
-	uint32_t frameIndex) {
-	return frameIndex >= step.frameIndex ? step.position : base;
+	uint64_t stepIndex) {
+	return stepIndex >= static_cast<uint64_t>(step.frameIndex) ? step.position : base;
 }
 
 /**
@@ -318,17 +319,17 @@ export struct Light {
 };
 
 /**
- * 按帧号算点光的绕圈位置。
+ * 按步号算点光的绕圈位置。
  *
- * 角度在 double 域由度数换成弧度再取三角函数，避免大帧号下 float 丢精度；
+ * 角度在 double 域由度数换成弧度再取三角函数，避免大步号下 float 丢精度；
  * 返回值仍是绝对层坐标，由下游消费点收窄进 GpuLight。
- * @param orbit 绕圈参数（圆心、半径、每帧度数）
- * @param frameIndex 帧号（从 0 起）
- * @return center + radius·(cos a, 0, sin a)，a = radians(degreesPerFrame·frameIndex)
+ * @param orbit 绕圈参数（圆心、半径、每步度数）
+ * @param stepIndex 模拟步号（从 0 起；T1b-1 起吃 FrameTime::stepIndex）
+ * @return center + radius·(cos a, 0, sin a)，a = radians(degreesPerFrame·stepIndex)
  */
-export inline glm::dvec3 lightOrbitPosition(const LightOrbit& orbit, uint32_t frameIndex) {
+export inline glm::dvec3 lightOrbitPosition(const LightOrbit& orbit, uint64_t stepIndex) {
 	const double base = glm::radians(static_cast<double>(orbit.degreesPerFrame) *
-		static_cast<double>(frameIndex));
+		static_cast<double>(stepIndex));
 	// 非均匀角速度：角度对平均相位做一次正弦弯折（θ = φ + w·sinφ ⟹ dθ/dφ = 1 + w·cosφ）。
 	// w = 0 时 `sin(0)` 恰好是 0、`φ + 0` 与旧式逐位相同 ⟹ 匀速档的读数不受影响。
 	const double a = base + static_cast<double>(orbit.wobble) * std::sin(base);
@@ -851,9 +852,10 @@ export struct SceneEnv {
  * 骨骼动画播放态（registry context，main 启动期从 configs/runtime.lua `animation` 块
  * emplace；`enabled` 默认 false = 门关）。B2 起门开真正采样 clip：
  *   - `frameDriven=false`（默认）：`time += dt * speed`（墙钟累积，交互档）。
- *   - `frameDriven=true`：`frameIndex += 1; time = frameIndex * frameSeconds`
- *     ——姿态是**帧号的纯函数**，跨进程同一帧号同一姿态（时域截图判据的前提；同款先例 =
- *     SceneSpin 的 frameDrivenSpinAngle / camera.frame_yaw，理由全文 → tools/imgqa/temporal.cpp）。
+ *   - `frameDriven=true`：`time = stepIndex * frameSeconds`（T1b-1 起不再自增，
+ *     直接吃 `FrameTime::stepIndex`）——姿态是**步号的纯函数**，跨进程同一步号同一姿态
+ *     （时域截图判据的前提；同款先例 = SceneSpin 的 frameDrivenSpinAngle / camera.frame_yaw，
+ *     理由全文 → tools/imgqa/temporal.cpp）。deterministic 档 1 步/帧，与旧帧号序列逐位相同。
  * 每个蒙皮实例按 clipName（空 = 第一个 clip）在 bundle.animations 里找片段，找不到 = 启动抛；
  * 采样错 = logger->error + 该实例退回 rest，不崩。
  *
@@ -867,8 +869,9 @@ export struct SceneAnimation {
 	float speed = 1.0f;               ///< dt 累积路径的时间倍率（frameDriven 时不消费）
 	bool frameDriven = false;         ///< true = 帧号纯函数时间（截图可复现）
 	float frameSeconds = 1.0f / 60.0f;///< 帧驱动路径每帧的秒数
-	float time = 0.0f;                ///< 当前时间（秒）；每帧由 animationSystem 推进
-	uint32_t frameIndex = 0;          ///< 帧驱动门每运行一次 +1（先加后用 ⟹ 首帧 = frameSeconds）
+	float time = 0.0f;                ///< 当前时间（秒）；由 animationSystem 从步号推进
+	/** 帧驱动时间 = stepIndex × frameSeconds；T1b-1 起不再自增，只读 FrameTime::stepIndex。 */
+	uint64_t stepIndex = 0;
 	/** D 批：velocity.object_motion 门。开 = animationSystem 在清空前把本帧调色板/偏移换到 prev
 	 *  并快照对象矩阵；关 = 一行不碰（零分配）。与执行器侧 Renderer::velocityHistory 裸指针由
 	 *  装配层**相邻两行**从同一个 RuntimeConfig 位写（同 RtgiTlasSnapshot::refitActive 惯例）。 */
@@ -882,7 +885,7 @@ export struct SceneAnimation {
  * 改为写 Transform 组件，结构同构无需二次重构（ecs_compliance_review E4.1）。
  *
  * 帧驱动门（`spin_frame_angle`，默认 0 = 关，诊断激励专用；判据本体 =
- * frameDrivenSpinAngle 纯函数）：门开时 angle 是**帧号的纯函数**、与帧时长无关
+ * frameDrivenSpinAngle 纯函数）：门开时 angle 是**步号的纯函数**、与帧时长无关
  * ⟹ 角度序列跨运行可复现。dt 累积（speed·dt）每帧角度随帧时长漂，跨进程 A/B
  * （时域判据的参考图与候选图在两个引擎进程里渲染同一机位序列）无从对齐——
  * 理由全文写死在 tools/imgqa/temporal.cpp 头注释，本门就是它当年登记的
@@ -894,33 +897,33 @@ export struct SceneSpin {
 	float angle = 0.0f;   // 累积角（animationSystem: angle += dt * speed）
 	glm::mat4 matrix{1.0f};  // = rotate(axis, angle)，animationSystem 每帧更新
 	// ── 帧驱动 spin（门 `spin_frame_angle`，默认 0 = 关；imgqa temporal-motion 诊断激励）──
-	float frameAngle = 0.0f;  ///< rad/帧；≠0 = 门开：angle = frameAngle·frameIndex（dt 累积停用）
-	uint32_t frameIndex = 0;  ///< animationSystem 每运行一次 +1（先加后用 ⟹ 首帧角 = frameAngle）
+	float frameAngle = 0.0f;  ///< rad/步；≠0 = 门开：angle = frameAngle·stepIndex（dt 累积停用）
+	uint64_t stepIndex = 0;   ///< T1b-1：不再自增，只读 FrameTime::stepIndex（首步角 = frameAngle）
 };
 
 /**
- * 场景灯绕圈的帧号钟（registry context，main 装配期 emplace；animationSystem 每帧 +1）。
- * 与 SceneSpin 同族：帧号驱动、与墙钟无关。只有带 LightOrbit 的灯消费它，
- * 没有任何绕圈灯时多一次整数自增和一次空循环，画面与改前逐位相同。
+ * 场景灯绕圈的步号钟（registry context，main 装配期 emplace；T1b-1 起不自增）。
+ * 与 SceneSpin 同族：步号驱动、与墙钟无关。只有带 LightOrbit / LightStep 的灯消费它；
+ * 本结构保留为「灯侧步号」的读取面，值由 animationSystem 每帧从 FrameTime 刷新。
  */
 export struct SceneLightClock {
-	uint32_t frameIndex = 0;  ///< animationSystem 每运行一次 +1（先加后用 ⟹ 首帧 = 1）
+	uint64_t stepIndex = 0;  ///< 本帧步号（= FrameTime::stepIndex；首帧 = 1）
 };
 
 /**
  * 帧驱动 spin 角度（门 `spin_frame_angle` 的判据本体；提纯成自由函数的先例 =
  * taa_jitter.cppm——纯数学就该在 `just test` 里钉住）。
  *
- * angle = anglePerFrame · frameIndex——**无累积、无帧时长**：同一 frameIndex 在任何
+ * angle = anglePerFrame · stepIndex——**无累积、无帧时长**：同一 stepIndex 在任何
  * 运行、任何机器上给出同一角度（跨进程 A/B 对齐的唯一前提）。float32 精度账：
- * frameIndex = 10⁴、anglePerFrame = 3.5e-3（0.2°/帧）时角 ≈35 rad，ULP ≈4e-6 rad，
+ * stepIndex = 10⁴、anglePerFrame = 3.5e-3（0.2°/步）时角 ≈35 rad，ULP ≈4e-6 rad，
  * 对应像素位移 869px 焦距 × 4e-6 ≈ 0.003px——远低于任何可测信号，无需 double。
- * @param anglePerFrame 每帧角增量（rad，可负 = 反向）
- * @param frameIndex 帧号（0 起；0 帧角 = 0）
- * @return 本帧角（rad）
+ * @param anglePerFrame 每步角增量（rad，可负 = 反向）
+ * @param stepIndex 模拟步号（0 起；0 步角 = 0；T1b-1 起 u64）
+ * @return 本步角（rad）
  */
-export float frameDrivenSpinAngle(float anglePerFrame, uint32_t frameIndex) {
-	return anglePerFrame * static_cast<float>(frameIndex);
+export float frameDrivenSpinAngle(float anglePerFrame, uint64_t stepIndex) {
+	return anglePerFrame * static_cast<float>(stepIndex);
 }
 
 /**

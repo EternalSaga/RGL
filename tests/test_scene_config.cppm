@@ -2603,7 +2603,7 @@ TEST_CASE("骨骼动画 B2：animation 块 clip/speed/frame_driven/frame_seconds
 	CHECK(d.frameDriven == false);
 	CHECK(d.frameSeconds == doctest::Approx(1.0f / 60.0f));
 	CHECK(d.time == doctest::Approx(0.0f));
-	CHECK(d.frameIndex == 0u);
+	CHECK(d.stepIndex == 0u);  // T1b-1：帧驱动计数器已改 u64 步号
 	{
 		const auto known = runtimeConfigKnownKeys();
 		for (const char* k : {"animation.clip", "animation.speed",
