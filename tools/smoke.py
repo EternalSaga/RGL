@@ -799,7 +799,10 @@ def run_engine(exe: Path, timeout: int, syncval: bool, port: int, frames: int,
     # stdout 落文件而不是 PIPE：PIPE 版要有人持续读，而我们忙着轮 RPC，日志一填满管道缓冲
     # 引擎就卡 write（帧边界停摆 ⟹ /state 504，判据自己制造超时）。
     with open(LOG_PATH, "w", encoding="utf-8", errors="replace") as logf:
-        proc = subprocess.Popen([f"./{EXE_NAME}"], cwd=BUILD_RGL, env=env,
+        # 用绝对路径而不是 `./rgl.exe`：Windows 的 CreateProcess 不做 POSIX 的
+        # 「相对路径按 cwd 解释」，`./` 前缀会直接 WinError 2（cwd=BUILD_RGL 只设
+        # 子进程工作目录，不参与可执行文件解析）。
+        proc = subprocess.Popen([str(exe)], cwd=BUILD_RGL, env=env,
                                 stdout=logf, stderr=subprocess.STDOUT)
         try:
             # ① 等 RPC 端口（起不来 = 本次既没图也没能力快照，直接判死，不回落捞日志）

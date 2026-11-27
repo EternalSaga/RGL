@@ -334,7 +334,7 @@ void printStepCurve(const StepCurve& c)
             break;
         std::printf(" %d=%s", n, d2(c.g[static_cast<size_t>(n)]).c_str());
     }
-    std::printf("\n       可见%    :");
+    std::printf("\n       可见%%    :");
     for (int n : kStepProbes) {
         if (n >= static_cast<int>(c.vis.size()))
             break;

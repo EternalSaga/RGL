@@ -367,9 +367,10 @@ TEST_CASE("rtgi_skynee 的 binding 名→号：RtgiSkyNee 烘映射吃的就是�
 	CHECK(*resolveComputeBinding("rtgi_skynee.comp.slang", "g_normal") == 3);
 	CHECK(*resolveComputeBinding("rtgi_skynee.comp.slang", "g_out") == 4);
 	CHECK(*resolveComputeBinding("rtgi_skynee.comp.slang", "sceneHeader") == 22);
-	// 跨 shader 不同轴：`g_signal` 在本 shader 里是**读**、号 1；在 trace 里是**写**、号 0。
-	// 同名不同号是各自声明面的事实，节点体按 shader 键查表，不会串。
-	CHECK(*resolveComputeBinding("rtgi_trace.comp.slang", "g_signal") == 0);
+	// 反向半边：trace **不声明** `g_signal`（它写 `g_out`，号 5）。此前这里写
+	// `*resolveComputeBinding("rtgi_trace...", "g_signal") == 0` 是对 nullopt 解引用——Linux
+	// 上恰好读到 0 才一直"绿"，MSVC 下读出未初始化值 22。判据只能断言"不存在"。
+	CHECK_FALSE(resolveComputeBinding("rtgi_trace.comp.slang", "g_signal").has_value());
 	CHECK(resolveComputeBinding("rtgi_skynee.comp.slang", "g_accum").has_value() == false);
 	CHECK(resolveComputeBinding("rtgi_skynee.comp.slang", "g_skyCells").has_value() == false);
 }
@@ -1041,19 +1042,26 @@ TEST_CASE("少映射不咬：只烘本枚 SPV 声明的一个子集必须正常�
 TEST_CASE("B′ 产物面：两枚 SPV 的声明集与除法数关系（读 just build 的产物，无设备）") {
 	// 🔴 缺产物 = FAIL，不 SKIP（本文件其余用例不需要产物，所以这里必须自己说清楚前置）。
 	const std::string dir = RGL_ENGINE_SHADER_DIR;
-	// 第三列 = 门关臂产物的字节指纹（2026-11-22 本机 slangc 2026.16 实测；重录口径见
-	// `fnv1a64Bytes` 的注释）。**换值的前提**：先证明新产物与上一版的**指令流逐条相同**
-	// （2026-11-22 那次换泛型特化：体差只有两处 `gl_GlobalInvocationID` 的 load 被 CSE 掉，
-	// 算术一条没动），再复核两枚逐位截图锚。
+	// 第三列 = 门关臂产物的字节指纹（Linux：slangc 2026.16 实测；Windows：Vulkan SDK
+	// 1.4.357.0 自带 slangc 2026.13.1 实测）。**字节指纹绑编译器版本**、跨版本不可比，
+	// 所以两平台各钉一份；重录口径见 `fnv1a64Bytes` 的注释。**换值的前提**：先证明新产物
+	// 与上一版的**指令流逐条相同**（2026-11-22 那次换泛型特化：体差只有两处
+	// `gl_GlobalInvocationID` 的 load 被 CSE 掉，算术一条没动），再复核两枚逐位截图锚。
 	struct PassRow {
 		std::string_view stem;
 		uint32_t extraBinding;  // 交付态多声明的 binding = g_metalrough
 		uint32_t extraFDiv;     // 交付态比 OFF 多几次 OpFDiv（atrous: σ_eff 1 + 相对深度 3；upsample: σ_eff 1）
 		uint64_t offBytesFnv;   // 门关臂那枚 SPV 的字节指纹
 	};
+#if defined(_WIN32)
+	const PassRow passes[] = {
+		{"rtgi_atrous", 7u, 4u, 0x8a2a8e51d4c46581ull},
+		{"rtgi_upsample", 4u, 1u, 0x6c60a84deede096full}};
+#else
 	const PassRow passes[] = {
 		{"rtgi_atrous", 7u, 4u, 0x4404eec140d9a202ull},
 		{"rtgi_upsample", 4u, 1u, 0xc93db4aead953fc3ull}};
+#endif
 	for (const auto& [stem, extraBinding, extraFDiv, offBytesFnv] : passes) {
 		const std::string delivery = dir + "/" + std::string{stem} + ".comp.spv";
 		const std::string offArm = dir + "/" + std::string{stem}

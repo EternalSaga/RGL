@@ -7,17 +7,21 @@
 # 使用 cmd.exe /c 在 Windows 上执行，sh -c 在 Linux 上执行
 # 机器相关参数走环境变量（债-29，三机轮换）：VCPKG_ROOT 未设时 Windows 落回
 # E:/program/vcpkg（原硬编码值 = 默认，不设也不走错路）；Linux 落回 PATH 上的 vcpkg。
-WORKSPACE := `python -c "import os; print(os.getcwd())"`
+WORKSPACE := `python -c "import os; print(os.getcwd().replace(chr(92),'/'))"`
 BUILD := WORKSPACE / "build"
-VCPKG_DIR := `python -c "import os,shutil; w=shutil.which('vcpkg'); print(os.environ.get('VCPKG_ROOT') or ('E:/program/vcpkg' if os.name=='nt' else (os.path.dirname(w) if w else '')))"`
+VCPKG_DIR := `python -c "import os,shutil; w=shutil.which('vcpkg'); print((os.environ.get('VCPKG_ROOT') or ('E:/program/vcpkg' if os.name=='nt' else (os.path.dirname(w) if w else ''))).replace(chr(92),'/'))"`
 # LLVM_DIR 同样可被同名环境变量覆盖（未设 = 原硬编码默认值，行为逐字节不变；债-29 最后一小半）
-LLVM_DIR := `python -c "import os; print(os.environ.get('LLVM_DIR') or ('C:/Program Files/LLVM' if os.name=='nt' else ''))"`
+LLVM_DIR := `python -c "import os; print((os.environ.get('LLVM_DIR') or ('C:/Program Files/LLVM' if os.name=='nt' else '')).replace(chr(92),'/'))"`
 NPROC := `python -c "import os; print(os.cpu_count() or 4)"`
 # vcpkg 自带 ninja 的路径随 VCPKG_ROOT 走（同根派生，不另设第二个硬编码）；找不到落回 PATH 上的 ninja（原语义）
-NINJA_EXE := `python -c "import os; root=os.environ.get('VCPKG_ROOT') or 'E:/program/vcpkg'; p=os.path.join(root,'downloads','tools','ninja','1.13.1-windows','ninja.exe'); print(p if os.path.isfile(p) else 'ninja')"`
+NINJA_EXE := `python -c "import os; root=os.environ.get('VCPKG_ROOT') or 'E:/program/vcpkg'; p=os.path.join(root,'downloads','tools','ninja','1.13.1-windows','ninja.exe'); print((p if os.path.isfile(p) else 'ninja').replace(chr(92),'/'))"`
 # Vulkan WSI Layer（NVIDIA 上伪造 VK_EXT_headless_surface；源码 vendored，MIT）
 WSI_LAYER_SRC := WORKSPACE / "third_party" / "vulkan-wsi-layer"
 WSI_LAYER_BUILD := BUILD / "wsi-layer"
+
+# Windows 控制台默认编码是 GBK（cp936）：构建期 Python 判据打印中文与 Unicode 符号
+# （如 U+2212 减号）会 UnicodeEncodeError 直接判失败。UTF-8 模式在 Linux 上是 no-op。
+export PYTHONUTF8 := "1"
 
 # ─── CMake 配置 ───────────────────────────────────────────────────────────────
 # 用法:

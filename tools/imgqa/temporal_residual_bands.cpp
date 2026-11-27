@@ -97,7 +97,7 @@ double printBandDiff(const BandTable& off, const BandTable& on)
                       - static_cast<double>(a.over) / off.over)
                 : 0.0;
         maxShareDrift = std::max(maxShareDrift, std::abs(dShare));
-        std::printf("    %-13s %+8s %+8s %+10s %10s%s\n", kBandRowTag[i], d2(dShare).c_str(),
+        std::printf("    %-13s %8s %8s %10s %10s%s\n", kBandRowTag[i], d2(dShare).c_str(),
             d2(100.0 * (rb - ra)).c_str(), d2(dMass).c_str(),
             ra > 0.0 ? d4(rb / ra).c_str() : "inf",
             bandDiffRowTag(i));

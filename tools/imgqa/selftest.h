@@ -130,7 +130,11 @@
 //
 #include "imgqa.h"
 
+#ifdef _WIN32
+#include <io.h>  // _dup/_dup2/_fileno/_close（captureStdout 的 fd 换绑）
+#else
 #include <unistd.h>  // captureStdout 的 fd 换绑（dup/dup2/close）
+#endif
 
 #include <cstdio>
 #include <exception>
@@ -138,6 +142,22 @@
 #include <vector>
 
 namespace RGL::imgqa {
+
+// fd 换绑的小包装：POSIX 与 MSVC CRT 名字不同，且不能 #define close（本仓另有
+// 一个同名局部函数，宏会把它的名字改掉）。selftest 的其余部分完全不碰平台差异。
+namespace {
+#ifdef _WIN32
+inline int fdDup(int fd) { return ::_dup(fd); }
+inline int fdDup2(int from, int to) { return ::_dup2(from, to); }
+inline int fdFileno(std::FILE* f) { return ::_fileno(f); }
+inline int fdClose(int fd) { return ::_close(fd); }
+#else
+inline int fdDup(int fd) { return ::dup(fd); }
+inline int fdDup2(int from, int to) { return ::dup2(from, to); }
+inline int fdFileno(std::FILE* f) { return ::fileno(f); }
+inline int fdClose(int fd) { return ::close(fd); }
+#endif
+}  // namespace
 
 /// 失败计数器（**全部 selftest TU 只有这一份**）：只在失败时打印，`bad` = 失败条数，
 /// 同时是 `cmdSelftest` 的退出码依据（非 0 → 1）。
@@ -178,13 +198,13 @@ template <class F>
 std::string captureStdout(F fn)
 {
     std::fflush(stdout);
-    const int saved = ::dup(::fileno(stdout));
+    const int saved = fdDup(fdFileno(stdout));
     std::FILE* tmp = saved < 0 ? nullptr : std::tmpfile();
     if (tmp == nullptr) {  // 兜底：环境造不出临时文件就照常执行不出捕获（断言会因空串红）
         fn();
         return {};
     }
-    ::dup2(::fileno(tmp), ::fileno(stdout));
+    fdDup2(fdFileno(tmp), fdFileno(stdout));
     std::exception_ptr err = nullptr;
     try {
         fn();
@@ -192,8 +212,8 @@ std::string captureStdout(F fn)
         err = std::current_exception();
     }
     std::fflush(stdout);
-    ::dup2(saved, ::fileno(stdout));
-    ::close(saved);
+    fdDup2(saved, fdFileno(stdout));
+    fdClose(saved);
     if (err)
         std::rethrow_exception(err);
     std::rewind(tmp);
@@ -202,7 +222,21 @@ std::string captureStdout(F fn)
     for (size_t n = 0; (n = std::fread(buf, 1, sizeof buf, tmp)) > 0;)
         out.append(buf, n);
     std::fclose(tmp);
+#ifdef _WIN32
+    // MSVC CRT 的 stdout 以文本模式写 tmpfile()，'\n' 会变成 "\r\n"。判据一律按
+    // '\n' 数行，捕获面因此必须先归一——否则 logTail 之类按整串比对的用例
+    // 会把每行末尾的 '\r' 当成内容差异（本机实测 4 条误报）。
+    std::string norm;
+    norm.reserve(out.size());
+    for (size_t i = 0; i < out.size(); ++i) {
+        if (out[i] == '\r' && i + 1 < out.size() && out[i + 1] == '\n')
+            continue;
+        norm.push_back(out[i]);
+    }
+    return norm;
+#else
     return out;
+#endif
 }
 
 // ── 127 条测试的声明（定义按仪器族分散在 `selftest*.cpp` 多个 TU——TU 条数不抄进注释，

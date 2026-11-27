@@ -335,7 +335,9 @@ void testEngineLogTail(Checker& c)
     // ——存在理由被静默废掉而两个调用点全绿。锚点直接喂合成日志，期望串按闭式整串构造
     // （行数、内容、顺序、前缀一次全钉；变异红线：起点写成 n → 空串红；写成 n−lines−1 →
     //  行数 13 红；按 ring 序打印不取模 → 40 行档顺序红）。
-    const std::string path = "/tmp/imgqa_selftest_logtail.log";
+    // Windows 没有 /tmp；探针路径一律从 temp_directory_path 派生（与 testCallLedger 同口径）。
+    const std::string path = (std::filesystem::temp_directory_path()
+        / "imgqa_selftest_logtail.log").string();
     const auto writeLog = [&path](int n) {
         std::ofstream f(path);
         for (int i = 1; i <= n; ++i)
@@ -366,7 +368,8 @@ void testEngineLogTail(Checker& c)
     writeLog(0);
     c.chk("logTail：空文件 → (日志为空)", logTail(path) == "(日志为空)", logTail(path));
     c.chk("logTail：文件不存在 → (日志读不到: …)",
-        logTail("/tmp/imgqa_selftest_logtail_不存在.log").rfind("(日志读不到: ", 0) == 0);
+        logTail((std::filesystem::temp_directory_path()
+            / "imgqa_selftest_logtail_missing.log").string()).rfind("(日志读不到: ", 0) == 0);
 }
 
 /// 债-89：连拍锚点校验的纯函数层（预检与回显自证的判定方向 + 文案可归因性；引擎侧 409

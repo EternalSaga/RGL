@@ -11,8 +11,14 @@
 #include "engine_spv.h"  // checkShadersFresh（拆出：本文件加 /readback 后顶到 500 行）
 #include "readback.h"  // Engine::readback 的回包类型（定义处；imgqa.h 只前置声明）
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>  // CreateProcess / WaitForSingleObject（fork/exec 在 Windows 上的等价路）
+#else
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -55,47 +61,115 @@ std::string buildRglDir() { return projectRoot() + "/build/rgl"; }
 
 // ── Engine ─────────────────────────────────────────────────────────────────
 
-struct Engine::Impl {
-    std::string profileDir;
-    int port;
-    pid_t pid = -1;
-    std::string logPath;
-    std::unique_ptr<httplib::Client> http;
-
-    void killTree()
-    {
-        if (pid <= 0)
-            return;
-        ::kill(pid, SIGTERM);
-        int st = 0;
-        ::waitpid(pid, &st, 0);
-        pid = -1;
-    }
-};
-
-// ── 失败归因的纯文本层（logTail / burstAnchorMissError / burstAnchorEchoError）已搬进
-//    `engine_forensics.cpp`：那三枚不碰子进程、不碰 HTTP 会话，且是 selftest 直接喂合成值
-//    的对象 ⟹ 与「会话 + 进程生命周期」不同寿命（拆的判据 = 生命周期，不是行数；同
-//    `engine_spv.cpp` 那次「本文件加东西顶到 500 行」的先例）。
+// 进程层的跨平台薄封装：POSIX 用 pid_t + waitpid，Windows 用 HANDLE +
+// WaitForSingleObject。会话层其余部分（HTTP/JSON/判据）两平台逐字共用。
+#ifdef _WIN32
+using ProcId = int64_t;  // 由 HANDLE 强转，-1 = 无进程
+#else
+using ProcId = pid_t;
+#endif
 
 namespace {
 
-// ── 子进程与 RPC 就绪（从 `Engine` 构造切出：构造本体只留「守卫 → fork → 挂 http」）────
+bool procTryWait(ProcId pid, int* code, bool block)
+{
+#ifdef _WIN32
+    HANDLE h = reinterpret_cast<HANDLE>(pid);
+    if (::WaitForSingleObject(h, block ? INFINITE : 0) != WAIT_OBJECT_0)
+        return false;
+    DWORD ec = 0;
+    ::GetExitCodeProcess(h, &ec);
+    *code = static_cast<int>(ec);
+    return true;
+#else
+    int st = 0;
+    if (::waitpid(pid, &st, block ? 0 : WNOHANG) != pid)
+        return false;
+    *code = st;
+    return true;
+#endif
+}
 
-/// 下面两枚只是把 `Engine` 构造里那两个 `std::to_string(W…(st) ? … : …)` 挪出 throw 表达式：
-/// 三元塞在 throw 里会把构造的认知复杂度顶到线上，而文案逐字不变。
-/// wait status → 文案里的退出码（`WIFEXITED` 不成立时给 -1，与原表达式逐字同）。
+void procClose(ProcId pid)
+{
+#ifdef _WIN32
+    if (pid != -1)
+        ::CloseHandle(reinterpret_cast<HANDLE>(pid));
+#else
+    (void)pid;
+#endif
+}
+
+void procKill(ProcId pid)
+{
+    if (pid == -1)
+        return;
+#ifdef _WIN32
+    HANDLE h = reinterpret_cast<HANDLE>(pid);
+    ::TerminateProcess(h, 1);
+    ::WaitForSingleObject(h, INFINITE);
+    ::CloseHandle(h);
+#else
+    ::kill(pid, SIGTERM);
+    int st = 0;
+    ::waitpid(pid, &st, 0);
+#endif
+}
+
+/// wait status / 退出码 → 文案里的退出码（POSIX 被信号杀给 -1，Windows 直接是码）。
+#ifdef _WIN32
+std::string exitCodeText(int code) { return std::to_string(code); }
+std::string signalText(int) { return "0"; }
+#else
 std::string exitCodeText(int st) { return std::to_string(WIFEXITED(st) ? WEXITSTATUS(st) : -1); }
-
-/// wait status → 文案里的信号号（不是被信号杀的 = 0，与原表达式逐字同）。
 std::string signalText(int st) { return std::to_string(WIFSIGNALED(st) ? WTERMSIG(st) : 0); }
+#endif
 
-/// 子进程侧的全部动作（fork 之后才跑）：切 CWD → stdout/stderr 接日志 → 指定 profile 目录 exec。
+#ifdef _WIN32
+/// Windows 子进程：CreateProcess 接 logPath 做 stdout/stderr，cwd = build/rgl，
+/// RGL_CONFIG_DIR 临时写进父进程环境块（子进程继承），返回后恢复。fork+exec 在
+/// Windows 没有等价语义，故单列一档；失败一律抛，不让"会话没起来"伪装成 RPC 超时。
+ProcId spawnEngine(const std::string& bin, const std::string& logPath,
+    const std::string& profileDir)
+{
+    char prev[4096]{};
+    const DWORD n = ::GetEnvironmentVariableA("RGL_CONFIG_DIR", prev, sizeof prev);
+    const bool hadPrev = n > 0 && n < sizeof prev;
+    const std::string oldValue = hadPrev ? std::string(prev, n) : std::string{};
+    ::SetEnvironmentVariableA("RGL_CONFIG_DIR", profileDir.c_str());
+
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE log = ::CreateFileA(logPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa,
+        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    STARTUPINFOA si{};  // C++ 聚合初始化只给 cb 会撞 -Wmissing-field-initializers
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = ::GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = log;
+    si.hStdError = log;
+    PROCESS_INFORMATION pi{};
+    std::string cmd = "\"" + bin + "\"";
+    const BOOL ok = ::CreateProcessA(nullptr, cmd.data(), nullptr, &sa, TRUE, 0, nullptr,
+        buildRglDir().c_str(), &si, &pi);
+    const DWORD err = ok ? 0 : ::GetLastError();
+    if (log != INVALID_HANDLE_VALUE)
+        ::CloseHandle(log);
+    if (hadPrev)
+        ::SetEnvironmentVariableA("RGL_CONFIG_DIR", oldValue.c_str());
+    else
+        ::SetEnvironmentVariableA("RGL_CONFIG_DIR", nullptr);
+    if (!ok)
+        throw std::runtime_error("CreateProcess 引擎失败（GetLastError="
+            + std::to_string(err) + "）");
+    ::CloseHandle(pi.hThread);
+    return reinterpret_cast<ProcId>(pi.hProcess);
+}
+#else
+/// POSIX 子进程侧的全部动作（fork 之后才跑）：切 CWD → stdout/stderr 接日志 → exec。
 /// **不得抛**：异常穿不过 `execl`，失败只能以非零码报出去（120/121/127 各指一处）。
 void execEngineChild(const std::string& bin, const std::string& logPath,
     const std::string& profileDir)
 {
-    // 子进程：CWD 必须是 build/rgl（相对路径读 configs/ 与 generated_shaders/）。
     if (::chdir(buildRglDir().c_str()) != 0)
         _exit(120);
     if (freopen(logPath.c_str(), "wb", stdout) == nullptr)
@@ -105,8 +179,28 @@ void execEngineChild(const std::string& bin, const std::string& logPath,
     execl(bin.c_str(), "rgl", static_cast<char*>(nullptr));
     _exit(127);
 }
+#endif
 
 }  // namespace
+
+struct Engine::Impl {
+    std::string profileDir;
+    int port;
+    ProcId pid = -1;
+    std::string logPath;
+    std::unique_ptr<httplib::Client> http;
+
+    void killTree()
+    {
+        procKill(pid);
+        pid = -1;
+    }
+};
+
+// ── 失败归因的纯文本层（logTail / burstAnchorMissError / burstAnchorEchoError）已搬进
+//    `engine_forensics.cpp`：那三枚不碰子进程、不碰 HTTP 会话，且是 selftest 直接喂合成值
+//    的对象 ⟹ 与「会话 + 进程生命周期」不同寿命（拆的判据 = 生命周期，不是行数；同
+//    `engine_spv.cpp` 那次「本文件加东西顶到 500 行」的先例）。
 
 Engine::Engine(std::string profileDir, int port) : impl_(new Impl{.profileDir = profileDir, .port = port})
 {
@@ -118,15 +212,23 @@ Engine::Engine(std::string profileDir, int port) : impl_(new Impl{.profileDir = 
         throw std::runtime_error(
             "已有 rgl 进程在跑。imgqa 要求单实例——并行实例会互相遮挡合成，同时扭曲画面与帧率");
 
+#ifdef _WIN32
+    const std::string bin = buildRglDir() + "/rgl.exe";
+#else
     const std::string bin = buildRglDir() + "/rgl";
+#endif
     impl_->logPath = buildRglDir() + "/imgqa_run.log";
-    std::fflush(stdout);  // fork 前 flush，理由见 runEngineOnce 同处注释
+    std::fflush(stdout);  // fork/CreateProcess 前 flush，理由见 runEngineOnce 同处注释
     std::fflush(stderr);
+#ifdef _WIN32
+    const ProcId pid = spawnEngine(bin, impl_->logPath, impl_->profileDir);
+#else
     const pid_t pid = ::fork();
     if (pid < 0)
         throw std::runtime_error("fork 失败");
     if (pid == 0)
         execEngineChild(bin, impl_->logPath, impl_->profileDir);
+#endif
     impl_->pid = pid;
     impl_->http = std::make_unique<httplib::Client>("127.0.0.1", port);
     impl_->http->set_connection_timeout(2, 0);
@@ -142,7 +244,8 @@ Engine::Engine(std::string profileDir, int port) : impl_(new Impl{.profileDir = 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while (std::chrono::steady_clock::now() < deadline) {
         int st = 0;
-        if (waitpid(pid, &st, WNOHANG) == pid) {
+        if (procTryWait(pid, &st, false)) {
+            procClose(pid);
             impl_->pid = -1;
             throw std::runtime_error("引擎提前退出（exit="
                 + exitCodeText(st) + ", signal=" + signalText(st)
@@ -585,7 +688,8 @@ Engine::~Engine()
         impl_->http->Post("/quit", "{}", "application/json");
         int st = 0;
         for (int i = 0; i < 80; ++i) {
-            if (waitpid(impl_->pid, &st, WNOHANG) == impl_->pid) {
+            if (procTryWait(impl_->pid, &st, false)) {
+                procClose(impl_->pid);
                 impl_->pid = -1;
                 break;
             }

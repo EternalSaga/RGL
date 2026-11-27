@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>  // std::numbers::pi（M_PI 是 POSIX 逗号定义，MSVC 默认不给）
 #include <cstdio>
 #include <iostream>
 #include <string>
@@ -208,7 +209,7 @@ int cmdAaCoverage(int warm, double feedback, bool baseSpace,
         Engine eng(dir);
         // 机位必须与 aa_coverage.h 的 kCamZ/kFovRad 一致（投影映射全靠它），且与
         // `imgqa temporal` 的 yawCam(0) 同一台相机：pos (0,0,2) → target (0,0,-1)、fov 45°。
-        eng.setCamera(Engine::Camera{{0.0, 0.0, kCamZ}, {0.0, 0.0, -1.0}, kFovRad * 180.0 / M_PI});
+        eng.setCamera(Engine::Camera{{0.0, 0.0, kCamZ}, {0.0, 0.0, -1.0}, kFovRad * 180.0 / std::numbers::pi});
         std::ignore = eng.shotBurst("screenshots", warm, "aacov_" + tag + "_w");  // 让历史收敛
         const auto files = eng.shotBurst("screenshots", 1, "aacov_" + tag + "_c");
         Frame f;

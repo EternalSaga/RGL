@@ -522,7 +522,9 @@ TEST_CASE("S5b-3 修①：运行期改到 unavailable 的语义槽结构化拒�
 	CHECK_FALSE(commit.committed);
 	CHECK(commit.refusal.feature == "aa.fsr");
 	CHECK(spy.calls == 0);  // 前段拒绝 = 写者零调用
-	const auto* aa = service.resolution().resolution.find("aa");
+	// 🔴 view 按值返回，先接住再取指针（否则指针指向临时副本内部，语句结束即悬空）。
+	const auto resolution = service.resolution();
+	const auto* aa = resolution.resolution.find("aa");
 	REQUIRE(aa != nullptr);
 	CHECK(aa->implementation == "aa.off");
 }
@@ -537,7 +539,8 @@ TEST_CASE("S5b-3 修①：启动就降级的外部档没被改到 → 不阻塞�
 		if (feature.id == "ao_apply")
 			feature.enabled = false;  // 它 requires aa.fsr；本机该档降级，启动图里不能留
 	RgGraphEditorService service(ctx, std::move(initial), {}, spy.fn(), noopParam());
-	const auto* startupAa = service.resolution().resolution.find("aa");
+	const auto startupResolution = service.resolution();  // 同前：view 先接住
+	const auto* startupAa = startupResolution.resolution.find("aa");
 	REQUIRE(startupAa != nullptr);
 	CHECK(startupAa->status == RgResolutionStatus::unavailable);  // 启动降级档确实在
 
@@ -553,7 +556,8 @@ TEST_CASE("S5b-3 修①：启动就降级的外部档没被改到 → 不阻塞�
 	CHECK(commit.committed);
 	CHECK(spy.calls == 1);
 	CHECK(service.state().snapshot.revision == before.revision + 1);
-	const auto* aaAfter = service.resolution().resolution.find("aa");
+	const auto afterResolution = service.resolution();  // 同前：view 先接住
+	const auto* aaAfter = afterResolution.resolution.find("aa");
 	REQUIRE(aaAfter != nullptr);
 	CHECK(aaAfter->status == RgResolutionStatus::unavailable);  // 没被顺手修好，也不阻塞
 }

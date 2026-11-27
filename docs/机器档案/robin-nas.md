@@ -1,7 +1,7 @@
 # 机器档案：robin-nas（Windows 11 原生 + WSL2）
 
 > 索引与刷新命令 → `docs/机器档案/README.md`。**数字会漂**——怀疑过期就按 README 的现读
-> 命令重测。最后一次实测：2026-11-24。
+> 命令重测。最后一次实测：2026-11-27（Windows 构建 + 测试 / imgqa 冒烟）。
 > 默认 shell 是 **cmd.exe**（不是 bash）；档名按仓库习惯用小写（Windows hostname 实际是
 > `Robin-Nas`）。访问方式不入库，见运维侧记录。
 
@@ -60,19 +60,53 @@ Justfile 的 Windows 分支是既定路径（`just config` 落 `clang++ + Ninja 
 
 | 项 | 值 |
 |---|---|
-| clang / clang++ | **22.1.8**（`C:\Program Files\LLVM\bin`；**不在 PATH**，Justfile 用 `LLVM_DIR` 拼绝对路径） |
+| clang / clang++ | **23.1.4**（2026-11-27 从 22.1.8 升级；`C:\Program Files\LLVM\bin`，**不在 PATH**，Justfile 用 `LLVM_DIR` 拼绝对路径；`lib\clang` 下 22/23 两个 resource dir 并存） |
 | clang-cl / llvm-rc | ✅（`just config msvc` 用） |
 | CMake / Ninja / just | `C:\Program Files\CMake\bin` · WinGet `ninja.exe` · WinGet `just.exe` |
-| Python | 3.11（Justfile 的 backtick 求值靠它） |
+| Python | 3.11（Justfile 的 backtick 求值）+ **3.14**（`tools/checks` 要求 ≥3.14；`build/CMakeCache.txt` 的 `Python3_EXECUTABLE` 已指 Python314） |
 | vcpkg | `VCPKG_ROOT=E:\program\vcpkg`（已设；也是 Justfile 的默认值） |
 | Vulkan SDK | `VULKAN_SDK=C:\VulkanSDK\1.4.357.0`（`slangc.exe` / `vulkaninfoSDK.exe` 在这） |
 
-- 仓库现状：`E:\program\RGL` 是 **2026-08-30 的检出**（commit `afb6645`，"Windows 平台构建支持"），
-  目录还是旧结构（`legacy/` / `min_mesh_crash/` / `vulkan_practice/`，没有 `rgl/`），`build/` 是
-  同日的半成品。**当前 HEAD 没在这台机器上构建过**——这就是"好久没测"的实际状态。
-- 要在这台机器出读数：先 `git pull` 到当前 `master`，**删掉旧 `build/`**（CMakeCache 指向旧源码树，
-  不要复用），再 `just config && just build`；运行入口 `just run`（Windows 分支用 `rgl.exe`，
-  CWD = `build\rgl`）。HDR / 合成器路径本机未测，先按 README 的冒烟口径走。
+- 仓库现状（2026-11-27 实测）：已同步到 `f9a5f47f`（render_graph S5，`rgl/` 新布局），
+  `just config` + `just build` 全绿，产物 `build/rgl/rgl.exe`（24 MB）。Windows 移植改动在
+  分支 `windows_test`（父仓 + 子模块 `third_party/lua_cpp` 同名分支，待 Linux 侧合并）。
+- 本机 Windows 构建的三条环境前提（缺一会红；均已在 `windows_test` 落码/落配置）：
+  - **`core.eol=lf`**：`rgl/generated/reflection_manifest.txt` 的 SHA1 按 LF 算，Windows 默认
+    `core.eol=native` 会检出成 CRLF ⟹ `reflection_check` 全红。
+  - **`sh.exe` 在 PATH**：`C:\Program Files\Git\usr\bin`（`just` 的 backtick 求值用）。
+  - **`PYTHONUTF8=1`**：控制台默认 GBK（cp936），构建期 Python 判据打印 U+2212 等字符会
+    `UnicodeEncodeError`；Justfile 已 export（Linux 上 no-op）。
+- `VCPKG_ROOT` 带反斜杠（本机 `E:\program\vcpkg`）时旧 Justfile 会把 `\v`/`\t` 当 Python 转义；
+  `windows_test` 已把 `WORKSPACE` / `VCPKG_DIR` / `LLVM_DIR` / `NINJA_EXE` 统一转正斜杠。
+- 运行入口 `just run`（Windows 分支用 `rgl.exe`，CWD = `build\rgl`）。HDR / 合成器路径本机未测，
+  先按 README 的冒烟口径走。
+
+## 测试 / 运行时读数（2026-11-27，f9a5f47f + `windows_test`）
+
+| 项 | 结果 |
+|---|---|
+| `just test`（CPU，无设备） | **1589/1589** 用例、365633 断言全绿 |
+| `just test-gpu`（真设备 + VVL） | 72/80 用例通过；8 个红全是本机设备事实与参考机 RADV 不同（见下）。按 owner 裁决只记录、不改测试 |
+| `just smoke --set diagnostics:profiler=16 --frames 20` | **PASS**，errors=0；`profiles/stats_*.json` 81 个 zone（GPU zone 13 帧采样，`gpu.frame` mean 4.596 ms） |
+| `imgqa selftest` / `check` / `wiring` | selftest **127/127、0 条失败**；后两条 rc=0 |
+| `just analytic`（imgqa 闭式探针，起引擎） | **PASS**：三锚 Δ0 / Δ1 / Δ0（阈值 1 / 1 / 2） |
+
+`test-gpu` 的 4 类设备事实（本机 NVIDIA 610.88 vs 参考机 RADV，**跨机不可互拷**）：
+
+- `maxExtraPrimitiveOverestimationSize = 0.75`（RADV 0；测试把 0 钉成 golden）。
+- descriptor heap：`UNIFORM_BUFFER=8B / STORAGE_BUFFER=16B / SAMPLED_IMAGE=32B`，buffer/image/sampler 属性 16/32/32B、对齐 8/32/32B、heap 步长 32B、reserved 96768B（RADV UBO/SSBO 同为 16B；测试断言相等）。
+- UNORM clear 0.5 回读 **127**（RADV 128）：Vulkan 规范对 127.5 只要求取最近值（127/128 均合法），测试钉了 RADV 的 tie-break。
+- RT 共享对角线上的 `primitiveIndex = 1`（RADV 0）：命中点/距离/重心逐位一致，只有「共享边归哪个三角形」是实现定义。
+
+自研 GPU profiler 的 Windows 坑（已修在 `windows_test`）：原实现把校准 host 域写死
+`CLOCK_MONOTONIC`，本机 NVIDIA Windows 驱动不 advertise 它 ⟹ 每帧 VVL 报
+`vkGetCalibratedTimestampsEXT` 的 `timeDomain` 非法、GPU 数据全丢。改为构造期探测
+host 域（Windows → QPC，用 `QueryPerformanceFrequency` 换算 ns；Linux 仍 CLOCK_MONOTONIC）。
+
+imgqa 的引擎会话层原本是 fork/exec（POSIX-only）：`windows_test` 用 CreateProcess +
+STARTF_USESTDHANDLES（stdout/stderr → `build/rgl/imgqa_run.log`，cwd = `build/rgl`，
+`RGL_CONFIG_DIR` 临时写进环境块）接上，闭式探针三锚全过。selftest 的 stdout 捕获走
+`_dup2` + CRLF 归一，台账 env 覆写用 `_putenv_s(name, "")`（传 `nullptr` 触发 fast-fail）。
 
 ## WSL2（Linux 侧）
 

@@ -130,7 +130,9 @@ TEST_CASE("rpc 退役面：生成表里没有 /pass；POST /pass 查不到（写
 
 TEST_CASE("rpc /decorate summary 标 DEBUG-ONLY（debug-only 探针，不是编辑路径）") {
 	REQUIRE(kRpcRouteCount > 0);
-	const auto* decorate = std::ranges::find_if(kRpcRoutes, [](const RpcRouteDef& r) {
+	// 用 auto 而不是 auto*：ranges::find_if 对 array 的返回迭代器在 libstdc++ 上是
+	// 裸指针、在 MSVC STL 上是 _Array_const_iterator——钉死指针形态只是 Linux 的巧合。
+	const auto decorate = std::ranges::find_if(kRpcRoutes, [](const RpcRouteDef& r) {
 		return std::string_view(r.path) == "/decorate";
 	});
 	// 探针端点自己没删 = 前提；删了它这条就该红（而不是找不到后恒真）

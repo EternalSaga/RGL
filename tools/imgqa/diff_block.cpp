@@ -132,7 +132,8 @@ void components(const cv::Mat& mask, const cv::Mat& dist, int top, DiffBlockStat
 void printDiffBlockReport(const DiffBlockStat& st, const std::string& aPath,
     const std::string& bPath, double tau)
 {
-    std::printf("画面 %d x %d = %lld px\n", st.width, st.height, static_cast<long long>(st.total));
+    std::printf("画面 %lld x %lld = %lld px\n", static_cast<long long>(st.width),
+        static_cast<long long>(st.height), static_cast<long long>(st.total));
     std::printf("  A = %s\n  B = %s\n", aPath.c_str(), bPath.c_str());
     std::printf("τ = %s 个 sRGB 量化步长（= %s 线性亮度）；判据半径 r = %d\n",
         dbNum(tau, 2).c_str(), dbNum(tau * kSrgbLumaStep).c_str(), st.radius);

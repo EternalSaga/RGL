@@ -213,6 +213,10 @@ export class GpuProfiler {
 	std::optional<vk::raii::QueryPool> pool;  // nullopt = 门控未过（关）
 	std::vector<uint64_t> ticks;              // 读回复用缓冲（构造一次分配）
 	float timestampPeriodNs = 0.0f;           // limits.timestampPeriod（ns/tick）
+	// 校准用的 host 时间域：Linux = CLOCK_MONOTONIC，Windows = QPC（见构造期探测）。
+	// 不能写死 CLOCK_MONOTONIC——Windows NVIDIA 驱动不 advertise 它，VVL 会逐帧报
+	// vkGetCalibratedTimestampsEXT 的 timeDomain 非法。
+	vk::TimeDomainEXT hostTimeDomain = vk::TimeDomainEXT::eClockMonotonic;
 	uint64_t validMask = ~uint64_t{0};        // timestampValidBits 掩码（<64 位机型高位保留）
 	uint32_t activeSlot = 0;                  // frameBegin 登记（begin/end 槽归属）
 	uint64_t drops = 0;                       // 容量/未闭合/未就绪丢弃累计（析构日志）

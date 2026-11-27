@@ -59,8 +59,6 @@
 //
 #include "regions_instrument.h"
 
-#include <sys/statvfs.h>
-
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
@@ -308,10 +306,12 @@ std::string motionArgsError(int hops, int dwell, int stride, int warm, double st
     fs::path probe = fs::path(path);
     while (!fs::exists(probe, ec) && probe.has_parent_path() && probe != probe.parent_path())
         probe = probe.parent_path();
-    struct statvfs vfs {};
-    if (statvfs(probe.string().c_str(), &vfs) != 0)
+    // std::filesystem::space 在 POSIX 上就是 f_bavail*f_frsize，Windows 走
+    // GetDiskFreeSpaceEx；用标准库同一份口径，不再为这台机器单独 include <sys/statvfs.h>。
+    const auto sp = fs::space(probe, ec);
+    if (ec)
         return 0;
-    return static_cast<int64_t>(vfs.f_bavail) * static_cast<int64_t>(vfs.f_frsize);
+    return static_cast<int64_t>(sp.available);
 }
 
 /**

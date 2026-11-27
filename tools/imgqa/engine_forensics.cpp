@@ -52,6 +52,10 @@ std::string logTail(const std::string& path, int lines)
     std::string line;
     long n = 0;
     while (std::getline(in, line)) {
+        // 二进制读 + Windows 文本写出的 "\r\n" 会把 '\r' 留在行尾；判据按闭式
+        // "L2" 逐字比对，先归一掉 carriage return（POSIX 侧本来就没有）。
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
         ring[static_cast<size_t>(n % lines)] = line;
         ++n;
     }

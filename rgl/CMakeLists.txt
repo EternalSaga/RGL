@@ -1060,7 +1060,12 @@ target_sources(rlgfx PUBLIC
 )
 target_link_libraries(rlgfx
     PUBLIC rlbase Vulkan::Vulkan
-    PRIVATE GPUOpen::VulkanMemoryAllocator SDL3::SDL3
+            # VMA 的 C 头被 rlgfx/rlscene/rlframe 的多个 GMF 直接 include
+            # （`#include <vk_mem_alloc.h>`）——GMF include 不随模块传递，所以每个
+            # 编译这些 TU 的 target 都要拿到 include 面 ⟹ PUBLIC（Linux 靠系统装的
+            # VMA 头掩盖了这条，vcpkg/Windows 上没有系统头，PRIVATE 会当场找不到）。
+            GPUOpen::VulkanMemoryAllocator
+    PRIVATE SDL3::SDL3
             # 批 14.5：FSR 3.1.4 upscaler VK 后端。PRIVATE 足够——fsr_upscaler 走 pimpl，
             # vendor 头只出现在它的 impl partition 里，不外泄 BMI；PRIVATE 也就不把
             # vendor include 面灌进 rlscene/rlframe。（其 PRIVATE 宏 FFX_FSR3UPSCALER

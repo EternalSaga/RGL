@@ -47,7 +47,10 @@ std::array<double, 3> readVec3(const json& obj, const char* key, const std::stri
 std::string regionPathUnderRoot(const std::string& path)
 {
     const fs::path p(path);
-    if (path.empty() || p.is_absolute())
+    // Windows 的 fs::path("/abs/path").is_absolute() 是 false（没有盘符），
+    // 但本工具的 RPC/CLI 路径契约一直把前导 '/' 当绝对路径（Linux 侧实测口径）。
+    // 两侧都要认，否则同一个 --out 在 Windows 上会被错拼到工程根下。
+    if (path.empty() || p.is_absolute() || path.front() == '/')
         return path;
     return projectRoot() + "/" + path;
 }
