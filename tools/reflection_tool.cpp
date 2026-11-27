@@ -4,12 +4,6 @@
 #include <map>
 #include <nlohmann/json.hpp>
 #include <string_view>
-#ifdef _WIN32
-#include <process.h>
-#define getpid _getpid
-#else
-#include <unistd.h>
-#endif
 
 import rlstd;
 import rllogger;
@@ -236,7 +230,7 @@ static void printUsage() {
 int main(int argc, char* argv[]) {
 	RGL::RLLogger::initialize(LOG_CONFIG_PATH);
 	auto* logger = RGL::RLLogger::getInstance();
-	logger->debug("reflection_tool started, pid={}", ::getpid());
+	logger->debug("reflection_tool started");
 
 	try {
 		std::string command;

@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <optional>
 #include <sstream>
 
 #include <nlohmann/json.hpp>
@@ -344,15 +345,24 @@ const std::map<std::string, AntiPatternInfo>& antiPatterns()
 
 // ── 调用记录（判据可信度的一手数据；**没有记录，「打磨」就只是随手加 flag**）──
 
-// 台账路径。`RGL_IMGQA_CALLLOG` 覆写 = 让 selftest 能端到端验记录 schema 而**不碰真台账**
-// （债-101① 的锚点；env 覆写先例 = `engine.cpp` 的 RGL_ROOT）。平时无人设置，行为不变。
+// 台账路径覆写（只给 selftest 的端到端探针用）。不放进 CallClock——那个结构管的是
+// 「本次调用耗时」，与「台账写到哪」是两种寿命；生产路径恒为空，行为不变。
+namespace {
+std::optional<fs::path>& callLogOverrideForSelftest()
+{
+    static std::optional<fs::path> p;
+    return p;
+}
+}  // namespace
+
+// 台账路径。selftest 经 setCallLogPathForSelftest 临时改道到探针文件，验完必须清回空
+// （否则本进程 selftest 自己的信封会写进探针文件，验收读数被验收工具吃掉）。
 static fs::path callLogPath()
 {
-    if (const char* env = std::getenv("RGL_IMGQA_CALLLOG"); env != nullptr && *env != '\0') {
-        const fs::path p(env);
+    if (const auto& p = callLogOverrideForSelftest()) {
         std::error_code ec;
-        fs::create_directories(p.parent_path(), ec);
-        return p;
+        fs::create_directories(p->parent_path(), ec);
+        return *p;
     }
     fs::path p = fs::path(projectRoot()) / "qa/log";
     fs::create_directories(p);
@@ -455,6 +465,22 @@ void logCallEnvelope(const std::string& cmd, const std::vector<std::string>& arg
 void clearCallLoggedForSelftest()
 {
     callClock().logged = false;
+}
+
+/**
+ * ⚠ **只给 selftest**：把台账路径临时指到探针文件，端到端验记录 schema 而不碰真台账。
+ * 平台无关（取代原先 env 覆写的 `_putenv_s` / `setenv` 两分支）。用完必须
+ * `clearCallLogPathForSelftest()`，否则本进程后续记录会写进探针文件。
+ */
+void setCallLogPathForSelftest(const std::string& p)
+{
+    callLogOverrideForSelftest() = fs::path(p);
+}
+
+/** ⚠ **只给 selftest**：清掉上面的路径覆写，与 `clearCallLoggedForSelftest()` 配套。 */
+void clearCallLogPathForSelftest()
+{
+    callLogOverrideForSelftest().reset();
 }
 
 bool isEnvelopeRecord(const std::string& line)

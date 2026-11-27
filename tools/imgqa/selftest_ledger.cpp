@@ -12,7 +12,6 @@
 #include "imgqa.h"
 
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -27,7 +26,8 @@ using nlohmann::json;
 /**
  * 债-101①：调用台账 schema 的**端到端**锚点（写盘的那一行真有 secs，不是只测构造器）。
  *
- * 机位 = `RGL_IMGQA_CALLLOG` 覆写路径（judge.cpp::callLogPath）→ 临时探针文件，**不碰真台账**。
+ * 机位 = judge.cpp 的 selftest 专用路径覆写（取代原先的 `RGL_IMGQA_CALLLOG` 环境变量，
+ * POSIX/Windows 不再各写一套 env API）→ 临时探针文件，**不碰真台账**。
  * 哪个改动会让它红：judge.cpp 里 logCall/logCallEnvelope 任一条 `rec["secs"]`（或 rc/error/
  * argv）被删改名、守卫失效（富记录之后信封又写第二行）、写出非法 JSON、secs 计算成负数或
  * 倒序——全部红。测完必须 `clearCallLoggedForSelftest()`：守卫旗子不清，本进程 selftest
@@ -43,11 +43,7 @@ void testCallLedger(Checker& c)
         return;
     }
     fs::remove(probe, ec);
-#ifdef _WIN32
-    ::_putenv_s("RGL_IMGQA_CALLLOG", probe.string().c_str());
-#else
-    ::setenv("RGL_IMGQA_CALLLOG", probe.string().c_str(), 1);
-#endif
+    setCallLogPathForSelftest(probe.string());
     // ① 崩溃信封（未记录 → 写）② 再来一发信封（守卫必须吞）③ 富记录（照写）
     // ④ 富记录之后又一发信封（守卫也必须吞）。期望落盘恰两行。
     logCallEnvelope("probe-cmd", { "--flag", "1" }, 3, "boom");
@@ -55,11 +51,7 @@ void testCallLedger(Checker& c)
     logCall("probe-cmd", { { "k", "v" } },
         { Verdict{ "probe判据", true, "observed", "探针容差", { "探针守卫" } } });
     logCallEnvelope("probe-cmd", {}, 0);
-#ifdef _WIN32
-    ::_putenv_s("RGL_IMGQA_CALLLOG", "");  // 空值 ≠ 有效覆写（callLogPath 的 *env != '\0' 门）
-#else
-    ::unsetenv("RGL_IMGQA_CALLLOG");
-#endif
+    clearCallLogPathForSelftest();
     clearCallLoggedForSelftest();
     std::vector<std::string> lines;
     {

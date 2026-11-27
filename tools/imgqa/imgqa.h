@@ -1045,6 +1045,11 @@ void logCallEnvelope(const std::string& cmd, const std::vector<std::string>& arg
 /// `note` 用它把"回填目标是一条兜底记录"这件事**大声说出来**——不拦（跑完只有信封记录的
 /// 命令再 note 是正当用法），但数据侧的错挂是静默的。口径全文在 judge.cpp 定义处。
 [[nodiscard]] bool isEnvelopeRecord(const std::string& line);
+/// ⚠ **只给 selftest**：把台账路径临时指到探针文件（端到端验 schema 而不碰真台账；
+/// 平台无关，取代原先的 env 覆写）。用完必须 clear，否则本进程 selftest 自己的信封会
+/// 写进探针文件。生产路径无人调。理由全文在 judge.cpp 定义处。
+void setCallLogPathForSelftest(const std::string& p);
+void clearCallLogPathForSelftest();
 /// ⚠ **只给 selftest**：清掉探针测试置起的「已记录」旗（否则 selftest 自己的信封行会被
 /// 探针验过的守卫吞掉）。生产路径无人调。理由全文在 judge.cpp 定义处。
 void clearCallLoggedForSelftest();
