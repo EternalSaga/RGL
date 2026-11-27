@@ -527,14 +527,16 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	// 窗口/应用状态（eventSystem 写）+ 每帧 system 的单例数据（context）：
 	// WindowExtent/AppExit（ecs.cppm）、SceneSpin/SceneBounds/ViewProjection（scene.cppm）、
 	// FrameDrawList（vkrenderer.cppm，渲染 system 产出、drawFrame 消费）、
-	// InputEvents/CameraState（camera.cppm，输入事件流 + 相机自管 level 状态）
+	// InputEvents（camera.cppm，遗留事件流；规范化快照/动作/跟随槽见 wireInputContexts）
 	wireWindowContexts(registry, pre);
 	registry.ctx().emplace<AppExit>();
 	registry.ctx().emplace<Camera>(std::move(configs.camera.camera));
 	registry.ctx().emplace<InputEvents>();
 	registry.ctx().emplace<InputFilter>();  // Phase 10 调试层输入先手过滤器（imgui 装配；缺省空 = 不过滤）
 	registry.ctx().emplace<DebugPanelState>();  // 面板跨帧 UI 态（材质选择器等，10.2c）
-	registry.ctx().emplace<CameraState>();
+	// 输入层（InputMap/InputSnapshot/InputActions/CameraFollowTarget/SdlInputDevice）
+	// 按职责拆到 main:wiring 的 wireInputContexts（本文件贴 500 行代码上限）。
+	wireInputContexts(registry, configs, pre.headless);
 	wireSceneSpinContext(registry, configs.scene);  // SceneSpin（dt 累积 + 帧驱动门）
 	// 骨骼动画 B1b：总门（runtime.lua animation.enabled，默认 false = 出厂逐位不变）
 	auto& animation = registry.ctx().emplace<SceneAnimation>();

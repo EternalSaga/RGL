@@ -459,6 +459,8 @@ get_property(RGL_SPV GLOBAL PROPERTY RGL_SPV_OUTPUTS)
 set(RGL_BASE_MODULE_SOURCES
     # ── 纯值 / 数学 / 配置解析 / 资产解析 —— **整层无设备依赖** ──
     "${CMAKE_CURRENT_SOURCE_DIR}/base/camera.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/input_types.cppm"   # 规范化输入值层（零 SDL / 零设备）：Key/MouseButton/GamepadButton/GamepadAxis/InputSnapshot/ActionValue。拆的判据 = 输入输出类型：它是设备后端与动作层共用的**值**，既不属于 SDL 后端（rlbase 不 link SDL）也不属于规则解析（input_map）。判据 = tests/test_input_map.cppm / test_camera_follow.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/input_map.cppm"     # configs/input.lua 的解析 + 每帧 resolve（rlbase，纯 CPU）。拆的判据 = 输入形态：input_types 吃设备值，本模块吃「源文件 + 快照」吐动作，失效形态不同轴（规则错 vs 设备翻译错）。判据 = tests/test_input_map.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/procedural_geometry.cppm"  # RTGI 批 1：程序化几何生成器（盒 / UV 球）。三条光追依赖性质（绕序朝外 / 全局索引 / UV 手性一致）全部闭式可判，零设备 ⟹ rlbase。判据 = tests/test_procedural_geometry.cppm；为什么需要它 → docs/rtgi_plan.md §9.5
     "${CMAKE_CURRENT_SOURCE_DIR}/base/procedural_geometry_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/procedural_model.cppm"  # RTGI 批 1：ProceduralMesh → GltfModel 的转换器（单 primitive / 去索引展开 / 48B 交错）。判据 = 零 VkDevice（纯算术搬运 + Frisvad 切线 + 包围球）⟹ rlbase；它 import gltf_loader 是因为**产物形态就是 loader 的类型**（GltfModel），而 gltf_loader 自己就在本清单（依赖只向下，不同层不越界）。为什么必须走模型路 → 模块头（旧内建几何路写死 12 三角形，第 13 个起静默截断，该路已删）。判据 = tests/test_procedural_model.cppm
@@ -802,6 +804,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shader_hot_reload.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shader_hot_reload_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/input_sdl.cppm"     # 唯一的 SDL 设备翻译层（键盘/鼠标/手柄 → 规范化快照 + 遗留 InputEvents；手柄热插拔/轮询/径向死区）。拆的判据 = 输入输出类型与依赖方向：只有本 TU 认识 SDL_Gamepad/SDL_Event，而 rlbase 的 input_types/input_map 零 SDL；换 wx 前端只换这一层。判据 = tests/test_input_map.cppm（规范化值 + 死区纯函数）+ 手柄合成快照驱动相机的单测
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rigid_motion.cppm"  # D 批：逐帧刚性平移激励更新接缝（从 animationSystem 拆出，缝 = 姿态采样 vs 刚体位移）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/velocity_motion.cppm"  # 债-212：逐帧判「哪些非蒙皮刚体搬动过」（从 animationSystem 拆出，缝 = 姿态采样 vs 判据读数；快照用 absolute 不随原点跳，先比后换）。拆的触发 = ecs_impl 加本逻辑后 510/500 代码行贴护栏，按 rigid_motion 先例拆
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/restir_window_tick.cppm"  # 债-215：帧循环侧**唯一**的重投影位移生产点（systems 链后 / drawFrame 前写 RestirHistoryLive）。丝 = 生命周期阶段（帧循环看得到本帧与上一帧矩阵，渲染器零 entt）；判据与阈值住在 rlbase 的 restir_window，节点体只读载体。先例 = velocity_motion / rigid_motion；判据 = tests/test_restir_window.cppm 的接线对账

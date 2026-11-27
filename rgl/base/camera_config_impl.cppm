@@ -1,7 +1,6 @@
 module;
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
-#include <SDL3/SDL_keyboard.h>
 #include <fmt/format.h>
 module camera_config:impl;
 
@@ -23,7 +22,7 @@ namespace {
 /**
  * 键表 = 「解析器认识哪些键」的单一真相源（diagnostics 的 kGateEcho 同角色，债-11）：
  * ① 未知键 lint 的判据表；② tests 里「读过的键集合 == 键表键集合」双向覆盖率断言的输入。
- * 子表字段用 `表名.字段`（keys.forward / trackball.sensitivity / fps.speed …）。
+ * 子表字段用 `表名.字段`（trackball.sensitivity / fps.speed …）。
  * ⚠ **原生数组**（尺寸自动推导）不是 `std::array<T, N>`——shadow_config_impl 同款教训。
  */
 constexpr std::string_view kCameraKeys[]{
@@ -39,10 +38,6 @@ constexpr std::string_view kCameraKeys[]{
 	"trackball.zoom",
 	"fps.speed",
 	"fps.sensitivity",
-	"keys.forward",
-	"keys.back",
-	"keys.left",
-	"keys.right",
 };
 
 /**
@@ -62,7 +57,7 @@ bool declaresNestedKeys(std::string_view block) {
 /**
  * 「文件里实际出现的键」采集（diagnostics 的 collectPresentKeys 同构，未知键 lint
  * 的输入；present 来自文件本体不来自读取动作）。顶层键照旧记；债-129 第三刀：键表声明了
- * `块.` 点分前缀的块（trackball/fps/keys）**下钻一层**，子键以 `块.子键` 追加；
+ * `块.` 点分前缀的块（trackball/fps）**下钻一层**，子键以 `块.子键` 追加；
  * 非表值（position/target 是数组形）与数字子键天然不贡献。
  * @param root 配置根表
  * @param trace 键轨迹（present 追加目标）
@@ -124,83 +119,6 @@ std::vector<std::string> cameraConfigKnownKeys() {
 	for (const auto& k : kCameraKeys)
 		keys.emplace_back(k);
 	return keys;
-}
-
-/**
- * 键名（configs/camera.lua 的 keys 字段值）→ SDL 键码（仅 loadCameraConfig 内部使用）。
- * 单字母/数字不区分大小写（A-Z / 0-9）；方向键用 Up/Down/Left/Right；另有
- * Space/Enter（"Return" 同义）。无法识别 → nullopt（配置错误，调用方报错退出）。
- *
- * ⚠️ **SDL3 的字母键码是 ASCII 小写连续块**：`SDLK_A == 0x61 == 'a'`
- * （SDL_keycode.h:108），`SDLK_Z == 0x7a`。所以下面 `SDLK_A + (c - 'A')` 是把
- * 'A'..'Z' 映射到**连续的** 'a'..'z' 块——这个算式依赖的正是"连续"这条不变量。
- * 数字键同理（`SDLK_1 == 0x31 == '1'`，落在数字自身的 ASCII 位上）。
- * 旧注释曾写"SDL3 字母键码 = ASCII 大写"，与头文件不符，功能却一直对（因为算式
- * 只用到连续性，不用到大小写）。**别把基准改成 0x41**——那会全错。
- *
- * @param name 键名字符串
- * @return SDL 键码；无法识别返回 nullopt
- */
-[[nodiscard]] std::optional<uint32_t> keyNameToSdlKey(std::string_view name) {
-	if (name.size() == 1) {
-		const char c = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
-		if (c >= 'A' && c <= 'Z')
-			// 依赖 SDLK_A..SDLK_Z 连续（见上方注释）
-			return static_cast<uint32_t>(SDLK_A + (c - 'A'));
-		if (c >= '0' && c <= '9')
-			return static_cast<uint32_t>(SDLK_0 + (c - '0'));
-	}
-	if (name == "Up") return static_cast<uint32_t>(SDLK_UP);
-	if (name == "Down") return static_cast<uint32_t>(SDLK_DOWN);
-	if (name == "Left") return static_cast<uint32_t>(SDLK_LEFT);
-	if (name == "Right") return static_cast<uint32_t>(SDLK_RIGHT);
-	if (name == "Space") return static_cast<uint32_t>(SDLK_SPACE);
-	if (name == "Enter" || name == "Return") return static_cast<uint32_t>(SDLK_RETURN);
-	return std::nullopt;
-}
-
-/**
- * keys 键位绑定段读取（仅 loadCameraConfig 内部使用）：四字段逐个可选、缺省回落
- * camera 当前值（默认 WASD）；字段存在但键名无法识别 → ConfigLoadFailed（消息格式
- * 与拆分前的内联实现逐字相同）。
- * @param keysTable keys 子表（调用方保证为表）
- * @param camera 写入目标（字段存在才覆盖对应键）
- * @param path 配置路径（错误信息用）
- * @return 成功 = void；失败 = ConfigLoadFailed
- */
-[[nodiscard]] std::expected<void, Error> readCameraKeys(const LuaTable& keysTable,
-	Camera& camera, std::string_view path) {
-	auto readKey = [&](const char* field, uint32_t def) -> std::expected<uint32_t, std::string> {
-		std::optional<std::string> v = keysTable[field].asString();
-		if (!v)
-			return def;
-		auto mapped = keyNameToSdlKey(*v);
-		if (!mapped)
-		return std::unexpected(fmt::format(
-			"unknown key name '{}' (want single letter/digit or Up/Down/Left/Right/Space/Enter)", *v));
-		return *mapped;
-	};
-	if (auto k = readKey("forward", camera.keys.forward))
-		camera.keys.forward = *k;
-	else
-		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
-			fmt::format("camera config ({}): keys.forward: {}", path, std::move(k).error())});
-	if (auto k = readKey("back", camera.keys.back))
-		camera.keys.back = *k;
-	else
-		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
-			fmt::format("camera config ({}): keys.back: {}", path, std::move(k).error())});
-	if (auto k = readKey("left", camera.keys.left))
-		camera.keys.left = *k;
-	else
-		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
-			fmt::format("camera config ({}): keys.left: {}", path, std::move(k).error())});
-	if (auto k = readKey("right", camera.keys.right))
-		camera.keys.right = *k;
-	else
-		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
-			fmt::format("camera config ({}): keys.right: {}", path, std::move(k).error())});
-	return {};
 }
 
 /**
@@ -371,7 +289,7 @@ void readCameraModeParams(const LuaTable& root, Camera& camera, CameraKeyTrace& 
 	}
 }
 
-/** loadCameraConfig 定义（接口注释见 camera_config.cppm）。要点：初始朝向由 position→target 反推（yaw/pitch + trackball up 对齐 world-up）；keys 四字段逐一校验，任一未知键名整体失败。键轨迹 + 未知键 lint 同 diagnostics（债-11）。 */
+/** loadCameraConfig 定义（接口注释见 camera_config.cppm）。要点：初始朝向由 position→target 反推（yaw/pitch + trackball up 对齐 world-up）；键位在 input.lua。键轨迹 + 未知键 lint 同 diagnostics（债-11）。 */
 [[nodiscard]] std::expected<CameraConfig, Error> loadCameraConfig(
 	std::string_view path, CameraKeyTrace* trace) {
 	auto* logger = RLLogger::getInstance();
@@ -412,17 +330,7 @@ void readCameraModeParams(const LuaTable& root, Camera& camera, CameraKeyTrace& 
 	readCameraScalars(root, camera, *trace);
 	readCameraModeParams(root, camera, *trace);
 
-	// 键位绑定（可选字段回落默认 WASD；字段存在但键名无法识别 → 报错退出）。
-	// keys.* 四键在**表存在性判断之外**记：解析器全量问一遍，缺表也记（覆盖率护栏
-	// 的输入与文件内容无关，diagnostics 同口径）。
-	trace->read.emplace_back("keys.forward");
-	trace->read.emplace_back("keys.back");
-	trace->read.emplace_back("keys.left");
-	trace->read.emplace_back("keys.right");
-	const LuaTable keysTable = root.getTable("keys");
-	if (keysTable.valid())
-		if (auto keys = readCameraKeys(keysTable, camera, path); !keys)
-			return std::unexpected(std::move(keys).error());
+	// 键位绑定已迁至 configs/input.lua（input_map）；camera.lua 的 keys 段不再被读取。
 
 	// 未知键 lint（债-11：camera.lua 里拼错的键此前完全静默）
 	lintUnknownCameraKeys(*trace);

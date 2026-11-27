@@ -12,6 +12,7 @@ export module main;
 
 import rlstd;
 import camera_config;       // CameraConfig
+import input_map;           // InputMap（configs/input.lua；动作映射的唯一真相源）
 import scene_config;        // SceneConfig
 import sim_config;          // SimTuning（T1a 时间参数包）
 import runtime_config;      // RuntimeConfig
@@ -84,9 +85,10 @@ auto orThrow(Exp&& result, const char* what) {
 
 }  // export
 
-/** 启动配置包（camera/scene/runtime/sim 按值持有；diagnostics 在 loadAllConfigs 内 setDiagnostics 应用）。 */
+/** 启动配置包（camera/input/scene/runtime/sim 按值持有；diagnostics 在 loadAllConfigs 内应用）。 */
 export struct StartupConfigs {
 	CameraConfig camera;
+	InputMap input;  ///< configs/input.lua 的动作映射；缺文件 = 内置默认表
 	SceneConfig scene;
 	RuntimeConfig runtime;
 	SimTuning sim;  ///< T1a：sim.lua 的解析结果，装配物理/帧循环的唯一来源
@@ -114,11 +116,19 @@ export std::string configDir();
 export std::string configPath(const char* fileName);
 
 /**
- * 加载六份启动配置（camera/scene/runtime/diagnostics/shadow/sim）并应用诊断单例（setDiagnostics
+ * 加载七份启动配置（camera/input/scene/runtime/diagnostics/shadow/sim）并应用诊断单例（setDiagnostics
  * 必须先于一切 GPU 对象构造——vkinstance 建 instance 时读 no_vvl）。
  * @return 空 optional = 任一配置加载失败（错误已在本函数内日志）
  */
 export std::optional<StartupConfigs> loadAllConfigs();
+
+/**
+ * 输入层 context 装配（输入 map + 每帧快照 + 动作 + 跟随目标槽 + 手柄设备）。
+ * 从 wireStartupContexts 按职责拆出：那一段管窗口/渲染 context，这一段管「外部设备 → 动作」，
+ * 失效形态不同轴（前者画面错，后者输入没到）；main:impl 已贴 500 行代码上限。
+ */
+export void wireInputContexts(entt::registry& registry, StartupConfigs& configs,
+	bool headless);
 
 /** 渲染意图图编译产物（图 + deferred 路线标志 + 路线意图枚举，按 variant 求值）。
  *  variant 随产物带出供 gate_lint 交叉校验（意图 vs 图事实，git:docs/archive/gate_lint_plan.md §3-A）。 */

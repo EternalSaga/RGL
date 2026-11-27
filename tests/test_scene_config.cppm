@@ -1157,7 +1157,7 @@ TEST_CASE("scene_config：pipelines/deferred_styles 非空覆盖默认；pipelin
 // camera_config
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("camera_config：空表回落默认相机（fov=45°弧度、trackball、keys=WASD 的 SDL3 ASCII 码）") {
+TEST_CASE("camera_config：空表回落默认相机（fov=45°弧度、trackball；键位不在这里）") {
 	TempLua f("cc_empty", "return {}\n");
 	auto r = loadCameraConfig(f.pathStr());
 	REQUIRE(r.has_value());
@@ -1169,13 +1169,7 @@ TEST_CASE("camera_config：空表回落默认相机（fov=45°弧度、trackball
 	expectNear(c.fov, 45.0 * 3.14159265358979323846e0 / 180.0, 1e-6, 1e-6);
 	expectNear(c.nearPlane, 0.1, 1e-5, 1e-6);
 	expectNear(c.farPlane, 10.0, 1e-5, 1e-6);
-	// SDL3 字母键码 = 小写 ASCII（**实测**：默认 forward=119='w'；diagnostics_impl.cppm:4
-	// 与 camera_config_impl 注释写"= ASCII 大写"不确，但全链算术都以 SDLK_A 为基、自洽
-	// 无功能问题——本断言钉实际值：W=119 S=115 A=97 D=100，键码若整体漂移即红）
-	CHECK(c.keys.forward == 119u);
-	CHECK(c.keys.back == 115u);
-	CHECK(c.keys.left == 97u);
-	CHECK(c.keys.right == 100u);
+	// 键位绑定已迁到 configs/input.lua（input_map）；Camera 上不再有 keys 字段。
 }
 
 TEST_CASE("camera_config：fovDegrees 是度（60°→1.0472 rad）；near/far/模式/两模式参数逐字段生效") {
@@ -1231,30 +1225,15 @@ TEST_CASE("camera_config：position/target 反推朝向——forward ≈ normali
 		expectNear(cameraForward(r2->camera)[k], want2[k], 1e-5, 1e-5);
 }
 
-TEST_CASE("camera_config：keys 段可解析（认的名字生效、未写字段保默认）；未知键名报错不崩") {
-	{  // forward 改 Up（SDL3 特殊键码 ≠ 字母基），其余三键保默认（SDL3 SDLK_A='a'，
-	   // 见上一 TEST_CASE 注释：W=119 S=115 A=97 D=100）
-		TempLua f("cc_keys", R"lua(return { keys = { forward = "Up" } })lua");
-		auto r = loadCameraConfig(f.pathStr());
-		REQUIRE(r.has_value());
-		CHECK(r->camera.keys.forward != 119u);  // 真的换了键
-		CHECK(r->camera.keys.back == 115u);
-		CHECK(r->camera.keys.left == 97u);
-		CHECK(r->camera.keys.right == 100u);
-	}
-	{  // 小写单字母 = 同大写（keyNameToSdlKey 先 toupper 再 SDLK_A+偏移）："q"→113、"1"→49
-		TempLua f("cc_keys2", R"lua(return { keys = { forward = "q", back = "1" } })lua");
-		auto r = loadCameraConfig(f.pathStr());
-		REQUIRE(r.has_value());
-		CHECK(r->camera.keys.forward == 113u);  // SDLK_A('a'=97) + 16
-		CHECK(r->camera.keys.back == 49u);      // SDLK_0('0'=48) + 1
-	}
-	{  // 未知键名 → 报错（**实际行为**：不是"忽略该键"，是整体 ConfigLoadFailed）
-		TempLua f("cc_keys_bad", R"lua(return { keys = { forward = "Bogus" } })lua");
-		auto r = loadCameraConfig(f.pathStr());
-		REQUIRE_FALSE(r.has_value());
-		CHECK(r.error().message.find("unknown key name") != std::string::npos);
-	}
+TEST_CASE("camera_config：keys 段已迁出（camera.lua 写 keys = 未知键 warn，不再解析键位）") {
+	// 变异红线：camera_config_impl 再把 keys 段当已知键（或恢复键位解析）→ 这里红。
+	LogTailer log;
+	TempLua f("cc_keys_moved", R"lua(return { fovDegrees = 50, keys = { forward = "W" } })lua");
+	auto r = loadCameraConfig(f.pathStr());
+	REQUIRE(r.has_value());
+	CHECK(hasUnknownKeyWarn(log.delta(), "camera", "keys"));
+	// 同文件的合法字段照常生效（防"直接返回默认/整体失败"的假绿）
+	expectNear(r->camera.fov, 50.0 * 3.14159265358979323846e0 / 180.0, 1e-6, 1e-6);
 }
 
 TEST_CASE("camera_config：mode 非法串报错；未知顶层键忽略不崩；缺文件回落默认") {
@@ -3695,22 +3674,21 @@ TEST_CASE("债-11 runtime 未知键阳性锚点：拼错的键**真的打出 war
 	CHECK(trace.present.size() == 3u);
 }
 
-TEST_CASE("债-11 camera 未知键阳性锚点：拼错的键**真的打出 warn**；keys 表名本身不算未知键") {
+TEST_CASE("债-11 camera 未知键阳性锚点：拼错的键**真的打出 warn**；fps/trackball 表名本身不算未知键") {
 	// 变异红线：lintUnknownCameraKeys 函数体删空 / loadCameraConfig 里的调用删掉 → 红。
-	// keys/trackball/fps 是 `表名.字段` 键名的表名前缀 → 前缀判据的正向对照（探针表名
-	// 同款，diagnostics 的 probetab 用例同形）。债-129 第三刀：两表被下钻，present 各
-	// 多一枚合法子键（keys.forward / trackball.sensitivity，精确成员不喊）。
+	// fps/trackball 是 `表名.字段` 键名的表名前缀 → 前缀判据的正向对照。债-129 第三刀：
+	// 两表被下钻，present 各多一枚合法子键（fps.speed / trackball.sensitivity，精确成员不喊）。
 	LogTailer log;
-	TempLua f("cm_typo", "return { fovvDegrees_g5 = 60.0, keys = { forward = \"W\" }, trackball = { sensitivity = 0.01 } }\n");
+	TempLua f("cm_typo", "return { fovvDegrees_g5 = 60.0, fps = { speed = 0.01 }, trackball = { sensitivity = 0.01 } }\n");
 	CameraKeyTrace trace;
 	auto r = loadCameraConfig(f.pathStr(), &trace);
 	REQUIRE(r.has_value());
 	const std::string delta = log.delta();
 	CHECK(hasUnknownKeyWarn(delta, "camera", "fovvDegrees_g5"));
-	CHECK(delta.find("未知键 'keys'") == std::string::npos);       // 表名 = 前缀命中，不喊
+	CHECK(delta.find("未知键 'fps'") == std::string::npos);        // 表名 = 前缀命中，不喊
 	CHECK(delta.find("未知键 'trackball'") == std::string::npos);  // 同上
 	CHECK(trace.present.size() == 5u);  // 顶层 3 + 下钻合法子键 2
-	CHECK(containsKey(trace.present, "keys.forward"));
+	CHECK(containsKey(trace.present, "fps.speed"));
 	CHECK(containsKey(trace.present, "trackball.sensitivity"));
 }
 
@@ -3731,7 +3709,7 @@ TEST_CASE("债-11 扫描面非空 + 交付 configs 零 warn：configs/{scene,run
 		// 否则这个"扫描面非空 + 扫到对的东西"的阳性锚点会因为**配置改对了**而红。
 		{"configs/scene.lua", "scene_profile"},
 		{"configs/runtime.lua", "meshlet"},
-		{"configs/camera.lua", "keys"},
+		{"configs/camera.lua", "fovDegrees"},  // keys 段已迁到 input.lua
 	}};
 	for (const auto& cfg : configs) {
 		LogTailer log;
@@ -3872,7 +3850,7 @@ TEST_CASE("债-129 S2 变异红线：残留旧键 meshlet.debug/tint/overlay/swi
 	}
 }
 
-TEST_CASE("债-129 camera 嵌套阳性锚点：keys 块内拼错 → warn 点名 keys.forwarwd 全名；合法嵌套键零 warn") {
+TEST_CASE("债-129 camera 嵌套阳性锚点：fps 块内拼错 → warn 点名 fps.speend 全名；合法嵌套键零 warn") {
 	LogTailer log;
 	{  // 反向：trackball.sensitivity 合法 → 零 warn 且生效
 		TempLua ok("cm_nested_ok", "return { trackball = { sensitivity = 0.02 } }\n");
@@ -3881,14 +3859,15 @@ TEST_CASE("债-129 camera 嵌套阳性锚点：keys 块内拼错 → warn 点名
 		expectNear(r->camera.trackballSensitivity, 0.02, 0.0, 1e-6);
 		CHECK(log.delta().find("未知键") == std::string::npos);
 	}
-	{  // 阳性：keys 块内拼错点名全名
-		TempLua f("cm_nested_typo", "return { keys = { forwarwd = \"W\", forward = \"W\" } }\n");
+	{  // 阳性：fps 块内拼错点名全名（keys 块已迁到 input.lua，不再下钻）
+		TempLua f("cm_nested_typo", "return { fps = { speend = 0.02, speed = 0.1 } }\n");
 		CameraKeyTrace trace;
 		auto r = loadCameraConfig(f.pathStr(), &trace);
 		REQUIRE(r.has_value());
-		CHECK(hasUnknownKeyWarn(log.delta(), "camera", "keys.forwarwd"));
-		CHECK(log.delta().find("未知键 'keys.forward'") == std::string::npos);
-		CHECK(containsKey(trace.present, "keys.forwarwd"));
+		CHECK(hasUnknownKeyWarn(log.delta(), "camera", "fps.speend"));
+		CHECK(log.delta().find("未知键 'fps.speed'") == std::string::npos);
+		CHECK(containsKey(trace.present, "fps.speend"));
+		expectNear(r->camera.fpsSpeed, 0.1, 0.0, 1e-6);
 	}
 }
 

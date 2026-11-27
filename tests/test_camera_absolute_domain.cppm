@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <entt/entt.hpp>     // 栈上 registry 驱动 cameraSystem / projectionSystem（先例 test_render_origin）
-#include <SDL3/SDL_mouse.h>  // SDL_BUTTON_LEFT（cameraSystem 的 dragging 判据用它，不靠抄数值 1）
 #include <glm/glm.hpp>
 #include <cmath>         // std::sqrt / std::asin / std::atan2 / std::fabs / std::round / std::isfinite
 #include <cstdio>        // std::snprintf（lua 字面量 %.20g）
@@ -73,7 +72,8 @@ export module test_camera_absolute_domain;
 
 import rlstd;
 import test_support;
-import camera;         // Camera / cameraAimAt / cameraSystem / cameraUp / InputEvents
+import camera;         // Camera / cameraAimAt / cameraSystem / cameraUp
+import input_types;    // InputActions / ActionValue（相机只吃动作，不再塞 SDL 事件）
 import camera_config;  // loadCameraConfig（readCameraPlacement 的唯一公开入口）
 import scene_context;  // SceneBounds / ViewProjection / RenderOrigin
 import ecs;            // projectionSystem（near/far 的生产者）/ RenderExtent
@@ -174,31 +174,30 @@ struct ProjRig {
 	}
 };
 
-/** 一次驱动 cameraSystem 的最小 registry（Camera / CameraState / InputEvents 三件）。 */
+/** 一次驱动 cameraSystem 的最小 registry（Camera + InputActions；动作即拖拽入口）。 */
 struct DragRig {
 	entt::registry rg;
 	Camera& camera;
-	CameraState& state;
-	InputEvents& events;
+	InputActions& actions;
 
 	DragRig()
-	: camera(rg.ctx().emplace<Camera>()), state(rg.ctx().emplace<CameraState>()),
-	  events(rg.ctx().emplace<InputEvents>()) {}
+	: camera(rg.ctx().emplace<Camera>()), actions(rg.ctx().emplace<InputActions>()) {}
 };
 
-/** 塞「左键按住 + 一次鼠标增量」进事件流，跑一帧 cameraSystem（trackball 拖拽入口）。 */
+/** 置「orbit 按住 + 本帧 look 增量」动作，跑一帧 cameraSystem（原左键拖拽入口）。 */
 void dragOneFrame(DragRig& rig, float dx, float dy) {
-	rig.events.events.push_back(InputEvent{
-		.type = InputEvent::Type::MouseButton, .button = SDL_BUTTON_LEFT, .pressed = true});
-	rig.events.events.push_back(
-		InputEvent{.type = InputEvent::Type::MouseDelta, .delta = glm::vec2{dx, dy}});
+	rig.actions.set("orbit", ActionValue{.value = 1.0f, .held = true});
+	rig.actions.set("look_x", ActionValue{.value = dx, .held = dx != 0.0f});
+	rig.actions.set("look_y", ActionValue{.value = dy, .held = dy != 0.0f});
 	cameraSystem(rig.rg, 0.016f);
+	rig.actions.set("orbit", ActionValue{});  // 下一帧不再拖拽（等价于旧的 KeyUp）
 }
 
-/** 塞「滚轮一格」进事件流并跑一帧（左键不按：只走 applyMovement 的 trackball 分支）。 */
+/** 置「滚轮一格」动作并跑一帧（orbit 不按：只走 applyMovement 的 trackball 分支）。 */
 void wheelOneFrame(DragRig& rig, float wheel) {
-	rig.events.events.push_back(InputEvent{.type = InputEvent::Type::Wheel, .amount = wheel});
+	rig.actions.set("zoom", ActionValue{.value = wheel, .held = wheel != 0.0f});
 	cameraSystem(rig.rg, 0.016f);
+	rig.actions.set("zoom", ActionValue{});
 }
 
 /**

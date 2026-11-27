@@ -70,7 +70,7 @@ export struct DiagnosticsConfig {
 	uint32_t uiClickProbeX = 0;         // 点击像素列（窗口坐标）
 	uint32_t uiClickProbeY = 0;         // 点击像素行（窗口坐标）
 	uint32_t cameraProbeFrame = 0;      // 脚本化相机键盘探针（窗口模式）：第 N 帧（0 起）按住移动键 holdFrames 帧，验证 eventSystem→InputFilter→cameraSystem 输入链并打 PASS/FAIL；0 = 关（2026-09-28 "面板吞 WASD" 回归护栏）
-	uint32_t cameraProbeKey = 0;        // 探针 SDL 键码（须为 Camera.keys 绑定的 W/A/S/D 之一；lua 里写单字母，解析期映射）
+	uint32_t cameraProbeKey = 0;        // 探针键码（ASCII 单字母 W/A/S/D → 相机移动动作；前端键码由 input_sdl 归一）
 	uint32_t cameraProbeHold = 0;       // 按键保持帧数（<1 解析期回落 8）
 	bool rpc = false;                   // Phase 10b HTTP POST RPC 通道（只绑 127.0.0.1；独立于 imgui 门，headless 可用，git:docs/archive/phase10b_plan.md）
 	uint32_t rpcPort = 8788;            // RPC 监听端口（bind 失败 = 日志降级关，不崩）

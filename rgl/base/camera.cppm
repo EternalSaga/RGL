@@ -3,12 +3,11 @@ module;
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/matrix_inverse.hpp>  // screenRay 的 (proj·view)^{-1}
-#include <SDL3/SDL_keyboard.h>
-#include <SDL3/SDL_mouse.h>
 export module camera;
 
 import rlstd;
 import rllogger;
+import input_types;  // InputActions / ActionValue（相机只认动作，不再认识任何 SDL 键码）
 import coordinate_rebase;  // 批 4 第二刀：toRelative 的点版重载（view 的 eye/target 减渲染原点）
 
 namespace RGL {
@@ -20,14 +19,16 @@ export enum class CameraMode {
 };
 
 /**
- * 键位绑定（configs/camera.lua 的 keys 字段，Lua 沙箱 + 可选字段回落默认）：
- * 动作 → SDL 键码；默认 WASD。
+ * 相机跟随目标槽（registry context；上层每帧写，内核只认一个世界点）。
+ *
+ * 这是**姿态更新**而不是第二个相机权威：轨道/缩放/朝向公式完全复用，follow 只改
+ * target/position 的平移来源（设计稿 §5）。valid=false = 本帧完全不动（逐位）。
+ * smoothing=0 = 硬跟随（一帧到位）；>0 = 指数平滑，与帧率无关。
  */
-export struct KeyBindings {
-	uint32_t forward = SDLK_W;
-	uint32_t back = SDLK_S;
-	uint32_t left = SDLK_A;
-	uint32_t right = SDLK_D;
+export struct CameraFollowTarget {
+	glm::dvec3 point{0.0};
+	bool valid = false;
+	float smoothing = 10.0f;  ///< 1/s
 };
 
 /**
@@ -71,7 +72,7 @@ export struct Camera {
 	float fpsSensitivity = 0.003f;
 	float trackballSensitivity = 0.005f;
 	float zoomSpeed = 0.03f;
-	KeyBindings keys;  // 键位绑定（configs/camera.lua 的 keys 字段，E5.4：键位是数据不是硬编码）
+	// 键位**不在这里**：相机消费 InputActions（configs/input.lua 映射），删掉第二套键位表。
 	// ── 帧驱动 yaw（camera.lua `frame_yaw`，rad/帧；0 = 门关 = 逐位今天）──
 	// 诊断激励门（消费方 = imgqa temporal-motion）：yaw = yawBase + frameYaw·帧号 的
 	// **纯函数**（frameDrivenCameraYaw，先例 = scene_context 的 frameDrivenSpinAngle）——
@@ -175,10 +176,11 @@ export YawPin frameDrivenYawPin(float yawPinned, float yawPerFrame, uint32_t fra
 }
 
 /**
- * 输入事件（eventSystem 产生，cameraSystem 消费即清空）：
- * 键事件带 SDL 键码——键位映射不在 eventSystem，消费方按 Camera.keys 解释
- *（E5.4：输入是事件流不是共享 level-state 袋）；鼠标按键事件带 button + pressed，
- * level 状态由 cameraSystem 自管（CameraState），不经输入共享。
+ * 遗留输入事件（仅供 physicsInputSystem 的 F/G/R 读；**所有消费者只读**）。
+ *
+ * 事件流的所有权已改为「eventSystem 每帧开头清一次上帧残留，其后帧内所有消费者只读」
+ *（设计稿 §0/§7）。相机不再读这条流——它消费 InputActions。键码字段保留 SDL 语义数值，
+ * 由设备层写入，内核不解释、不映射（物理只比对 ASCII 的 f/g/r）。
  */
 export struct InputEvent {
 	/** 事件种类（按类型取用字段：key / button+pressed / delta / amount，其余字段无意义）。 */
@@ -199,24 +201,11 @@ export struct InputEvent {
 };
 
 /**
- * 输入事件流（registry context；eventSystem 只产事件，cameraSystem 消费即清空；
- * 退出/窗口状态不走事件，见 ecs.cppm 的 AppExit/WindowExtent）
+ * 遗留输入事件流（registry context；**eventSystem 每帧开头清一次**，帧内所有消费者只读；
+ * 退出/窗口状态不走事件，见 ecs.cppm 的 AppExit/WindowExtent）。
  */
 export struct InputEvents {
 	std::deque<InputEvent> events;
-};
-
-/**
- * 相机内部状态（cameraSystem 独占：键/鼠标按键 level 状态，每帧由输入事件更新；
- * 消费方显式管理，不与其他 system 共享——E5.4）
- */
-export struct CameraState {
-	bool keyForward = false;
-	bool keyBack = false;
-	bool keyLeft = false;
-	bool keyRight = false;
-	bool mouseLeftDown = false;
-	bool mouseRightDown = false;
 };
 
 /**
@@ -449,56 +438,6 @@ void logCameraPose(const Camera& camera, RLLogger* logger) {
 		t.x, t.y, t.z, glm::degrees(camera.fov));
 }
 
-/** 键事件（KeyDown/KeyUp）→ CameraState level 状态 + F1 打印机位。 */
-void applyKeyEvent(const Camera& camera, CameraState& state, const InputEvent& ev,
-	RLLogger* logger) {
-	const auto& keys = camera.keys;
-	if (ev.type == InputEvent::Type::KeyDown) {
-		if (ev.key == SDLK_F1)
-			logCameraPose(camera, logger);
-		else if (ev.key == keys.forward) state.keyForward = true;
-		else if (ev.key == keys.back) state.keyBack = true;
-		else if (ev.key == keys.left) state.keyLeft = true;
-		else if (ev.key == keys.right) state.keyRight = true;
-		return;
-	}
-	// KeyUp
-	if (ev.key == keys.forward) state.keyForward = false;
-	else if (ev.key == keys.back) state.keyBack = false;
-	else if (ev.key == keys.left) state.keyLeft = false;
-	else if (ev.key == keys.right) state.keyRight = false;
-}
-
-/**
- * 消费 InputEvents（消费即清空）：键事件按 Camera.keys 映射为 CameraState level
- * 状态，鼠标按键事件更新左/右键 level，MouseDelta/Wheel 累积为本帧增量；
- * F1 = 打印机位。
- */
-FrameInput consumeInputEvents(const Camera& camera, CameraState& state,
-	InputEvents& events, RLLogger* logger) {
-	FrameInput frame;
-	for (const auto& ev : events.events) {
-		switch (ev.type) {
-			case InputEvent::Type::KeyDown:
-			case InputEvent::Type::KeyUp:
-				applyKeyEvent(camera, state, ev, logger);
-				break;
-			case InputEvent::Type::MouseButton:
-				if (ev.button == SDL_BUTTON_LEFT) state.mouseLeftDown = ev.pressed;
-				else if (ev.button == SDL_BUTTON_RIGHT) state.mouseRightDown = ev.pressed;
-				break;
-			case InputEvent::Type::MouseDelta:
-				frame.mouseDelta += ev.delta;
-				break;
-			case InputEvent::Type::Wheel:
-				frame.wheel += ev.amount;
-				break;
-		}
-	}
-	events.events.clear();
-	return frame;
-}
-
 /** Fps 拖拽 look：原地转朝向（拖右→向右看、拖上→向上看）。 */
 void applyFpsDrag(Camera& camera, float dx, float dy) {
 	camera.yaw -= dx * camera.fpsSensitivity;
@@ -563,10 +502,8 @@ void applyDrag(Camera& camera, const FrameInput& frame, RLLogger* logger) {
  * 移动：Fps 按 WASD level 状态 × fpsSpeed × dt 平移；Trackball 滚轮相对缩放
  * （半径 ×(1∓zoom×zoomSpeed)，wheel y 正 = 滚近）。
  */
-void applyMovement(Camera& camera, const CameraState& state, float wheel, float dt) {
+void applyMovement(Camera& camera, float fwd, float strafe, float wheel, float dt) {
 	if (camera.mode == CameraMode::Fps) {
-		const float fwd = (state.keyForward ? 1.0f : 0.0f) - (state.keyBack ? 1.0f : 0.0f);
-		const float strafe = (state.keyRight ? 1.0f : 0.0f) - (state.keyLeft ? 1.0f : 0.0f);
 		if (fwd != 0.0f || strafe != 0.0f) {
 			// ⚠ **批 2 第一刀的过渡形态**（相对坐标计划 §3 批 2 / 风险表「分两刀」条）：
 			// 增量**右值**仍按老办法在 float32 里算完（下面那个表达式一个字符没动），但
@@ -597,6 +534,46 @@ void applyMovement(Camera& camera, const CameraState& state, float wheel, float 
 	const float clamped = std::clamp(wheel, -kMaxWheelPerFrame, kMaxWheelPerFrame);
 	const glm::vec3 radius{camera.position - camera.target};
 	camera.position = camera.target + glm::dvec3(radius * (1.0f - clamped * camera.zoomSpeed));
+}
+
+/**
+ * 跟随姿态更新（纯函数；设计稿 §5）：`delta = (point − target)·(1 − exp(−smoothing·dt))`，
+ * position 与 target **同步**平移 = 刚体平移，朝向（yaw/pitch/up）一个字节都不动。
+ * `valid=false` / 目标未移动 / dt=0 → delta 恰零 → 一字节都不写（逐位不动）。
+ * smoothing=0 = 硬跟随（一帧到位），负值与 NaN 按硬跟随处理（不产生 NaN）。
+ */
+export void applyCameraFollow(Camera& camera, const CameraFollowTarget& follow, float dt) {
+	if (!follow.valid || !(dt > 0.0f))
+		return;
+	const glm::dvec3 gap = follow.point - camera.target;
+	if (gap == glm::dvec3(0.0))
+		return;
+	const float smoothing = follow.smoothing > 0.0f && std::isfinite(follow.smoothing)
+		? follow.smoothing : 0.0f;
+	const double blend = smoothing == 0.0f ? 1.0
+		: 1.0 - std::exp(-static_cast<double>(smoothing) * static_cast<double>(dt));
+	const glm::dvec3 delta = gap * blend;
+	camera.target += delta;
+	camera.position += delta;
+}
+
+/**
+ * 相机动作消费（纯函数；可脱离 registry 单测）：轨道/缩放/fps 平移/调试打印全走动作名。
+ * `orbit` 按住才吃 look_x/look_y（冲量类：鼠标增量只在拖拽时消费，设计稿 §3）；
+ * `debug_log_pose` 用 pressed 边沿；数值语义与原按键路径逐字相同。
+ */
+export void applyCameraActions(Camera& camera, const InputActions& actions, float dt,
+	RLLogger* logger) {
+	if (actions.get("debug_log_pose").pressed)
+		logCameraPose(camera, logger);
+	const FrameInput frame{glm::vec2{actions.get("look_x").value, actions.get("look_y").value},
+		actions.get("zoom").value};
+	if (actions.get("orbit").held)
+		applyDrag(camera, frame, logger);
+	camera.pitch = std::clamp(camera.pitch, -kPitchLimit, kPitchLimit);
+	const float fwd = actions.get("camera_forward").value - actions.get("camera_back").value;
+	const float strafe = actions.get("camera_right").value - actions.get("camera_left").value;
+	applyMovement(camera, fwd, strafe, frame.wheel, dt);
 }
 
 /**
@@ -692,32 +669,23 @@ void applyFrameDrivenMotion(Camera& camera) {
 
 /**
  * 相机 system（每帧一次，system 链首位：camera→origin→animation→bounds→projection→renderlist）：
- * 1) 消费 InputEvents（消费即清空）：键/鼠标按键 → CameraState level 状态，
- *    MouseDelta/Wheel → 本帧增量；
- * 2) 拖拽旋转（Fps = 右键，Trackball = 左键），增量限幅后按模式分发；
- * 3) pitch 每帧 clamp 到 ±89°（防万向翻转）；
- * 4) 移动（WASD 平移 / 滚轮缩放）；
- * 5) 帧驱动激励（两枚诊断门 `frame_yaw` / `frame_dolly`，默认全关；见 applyFrameDrivenMotion，
+ * 1) 读本帧 InputActions（只读；事件流由 eventSystem 每帧开头清一次，相机不再触碰）；
+ * 2) 动作消费：orbit + look、zoom、fps 平移、debug_log_pose（applyCameraActions）；
+ * 3) 跟随姿态（CameraFollowTarget，valid=false / 目标不动 = 逐位不变）；
+ * 4) 帧驱动激励（两枚诊断门 `frame_yaw` / `frame_dolly`，默认全关；见 applyFrameDrivenMotion，
  *    计数器只在这里推进一次，两门共用）。
- * @param rg registry（读写 ctx 中的 Camera/CameraState/InputEvents）
+ * @param rg registry（读 InputActions/CameraFollowTarget；写 Camera）
  * @param dt 帧间隔（秒，调用方已限幅到 0.1s）
  */
 export void cameraSystem(entt::registry& rg, float dt) {
 	auto& camera = rg.ctx().get<Camera>();
-	auto& state = rg.ctx().get<CameraState>();
-	auto& events = rg.ctx().get<InputEvents>();
+	const auto* actions = rg.ctx().find<InputActions>();
 	auto* logger = RLLogger::getInstance();
 
-	const FrameInput frame = consumeInputEvents(camera, state, events, logger);
-
-	const bool dragging = (camera.mode == CameraMode::Fps && state.mouseRightDown) ||
-		(camera.mode == CameraMode::Trackball && state.mouseLeftDown);
-	if (dragging)
-		applyDrag(camera, frame, logger);
-
-	camera.pitch = std::clamp(camera.pitch, -kPitchLimit, kPitchLimit);
-
-	applyMovement(camera, state, frame.wheel, dt);
+	if (actions)
+		applyCameraActions(camera, *actions, dt, logger);
+	if (const auto* follow = rg.ctx().find<CameraFollowTarget>())
+		applyCameraFollow(camera, *follow, dt);
 
 	applyFrameDrivenMotion(camera);  // 门 `frame_yaw` / `frame_dolly`（默认 0 = 早退，机位逐位不变）
 }

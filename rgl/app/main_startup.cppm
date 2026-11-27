@@ -31,6 +31,7 @@ import main;  // clang 不给 partition impl unit 隐式 import 主接口——�
 import rlstd;
 import vulkan_window;   // SDLWindow（建窗产物 + pixelSize/getWidth 口径）
 import camera_config;   // loadCameraConfig
+import input_map;       // loadInputMap（configs/input.lua；缺文件 = 内置默认 + warn 一次）
 import scene_config;    // loadSceneConfig
 import vkerror;         // Error（loadConfigChecked 的 expected 形参类型）
 import runtime_config;  // loadRuntimeConfig + RuntimeConfig（窗口/headless 尺寸键）
@@ -83,7 +84,7 @@ std::expected<SimTuning, Error> loadSimConfig(std::string_view path) {
 
 /**
  * 场景档机位的应用（启动期一次；plan §3.5）。抽成独立函数的理由 = 职责缝：
- * `loadAllConfigs` 只管「按顺序读六份配置」，本函数只管「场景档机位与 camera.lua 能不能共存、
+ * `loadAllConfigs` 只管「按顺序读七份配置（camera/input/scene/runtime/diagnostics/shadow/sim）」，本函数只管「场景档机位与 camera.lua 能不能共存、
  * 怎么落到 Camera」——两者的失效形态不同轴（前者漏读一份配置，后者把机位悄悄套错）。
  * @return nullopt = 成功；有值 = 错误消息（调用方日志 + 启动失败，点名两个来源）
  */
@@ -111,6 +112,10 @@ std::optional<std::string> applySceneCameraPose(CameraConfig& cameraCfg,
 std::optional<StartupConfigs> loadAllConfigs() {
 	auto cameraResult = loadConfigChecked(loadCameraConfig(configPath("camera.lua").c_str()));
 	if (!cameraResult)
+		return std::nullopt;
+	// 动作映射：缺文件不阻塞（qa 配置目录不必各自复制），其它解析错误 = 启动失败点名。
+	auto inputResult = loadConfigChecked(loadInputMap(configPath("input.lua")));
+	if (!inputResult)
 		return std::nullopt;
 	auto sceneResult = loadConfigChecked(loadSceneConfig(configPath("scene.lua").c_str()));
 	if (!sceneResult)
@@ -150,8 +155,8 @@ std::optional<StartupConfigs> loadAllConfigs() {
 		logger->info("sim: mode={} fixed_hz={:.3f} max_sub_steps={} frame_delta_clamp={:.3f}s",
 			simModeName(simResult->mode), simResult->fixedHz, simResult->maxSubSteps,
 			simResult->frameDeltaClampSeconds);
-	return StartupConfigs{std::move(*cameraResult), std::move(*sceneResult),
-		std::move(*runtimeResult), std::move(*simResult)};
+	return StartupConfigs{std::move(*cameraResult), std::move(*inputResult),
+		std::move(*sceneResult), std::move(*runtimeResult), std::move(*simResult)};
 }
 
 /** 建交互窗（headless = nullptr + 日志；show_after ≥ 0 = 隐藏窗启动；建窗失败抛错）。 */

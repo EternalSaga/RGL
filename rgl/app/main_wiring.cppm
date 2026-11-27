@@ -32,7 +32,10 @@ import runtime_config;  // loadRuntimeConfig + RtgiDenoiseLive / RtgiDenoiseTuni
 import scene_param_mirror;  // applyHotParam（scene.lua 热重载与 service 共用同一 hot 写入口）
                         //（hot_reload runtime.lua 只套 `rtgi.denoise` 那九枚，2026-11-17 起四枚 → P1.5 五枚 →
 //  六枚热载值都住 `rtgi.denoise`；结构键（图形态）不在这条链上）
-import camera;  // Camera ctx 类型（hot_reload 调参字段套用，10.3）
+import camera;  // Camera / CameraFollowTarget ctx 类型（hot_reload 调参 + 跟随槽）
+import input_map;       // InputMap / loadInputMap（input.lua 启动 + 热重载）
+import input_types;     // InputSnapshot / InputActions（每帧输入 ctx）
+import input_sdl;       // SdlInputDevice（手柄设备，rlframe；窗口模式才装配）
 import hot_reload;  // HotReloader（配置热重载机制模块，10.3）
 import shader_hot_reload;  // ShaderHotReloader（shader 热重载 L1，10.4）
 import picking;  // PickingService（wirePicking 桥接，10.5）
@@ -48,6 +51,19 @@ import meshlet_shadow_args;  // reportHeapSlotAuditSummary（诊断账第二笔�
 import rllogger;
 
 namespace RGL {
+
+/**
+ * 输入层 context 装配（契约见 main.cppm 声明）。headless 不建 SDL 窗口 ⟹ 不装手柄设备，
+ * 事件循环里 `find` 落空早退（与改前 headless 零 SDL 设备一致，逐位不变）。
+ */
+void wireInputContexts(entt::registry& registry, StartupConfigs& configs, bool headless) {
+	registry.ctx().emplace<InputMap>(std::move(configs.input));
+	registry.ctx().emplace<InputSnapshot>();
+	registry.ctx().emplace<InputActions>();
+	registry.ctx().emplace<CameraFollowTarget>();  // valid=false = 无输入路径逐位不动
+	if (!headless)
+		registry.ctx().emplace<std::shared_ptr<SdlInputDevice>>(std::make_shared<SdlInputDevice>());
+}
 
 /**
  * runtime.lua 的热套用 = **只**把解析结果里的 `rtgi.denoise` 那九枚搬进 ctx 那份活值。
@@ -151,6 +167,29 @@ void wirePhysicsScriptHotReload(HotReloader& reloader, entt::registry& registry)
 	(void)reloader;
 	(void)registry;
 #endif
+}
+
+/**
+ * input.lua 的监视链（从 wireHotReload 按职责拆出：那一段管接线，这段只管动作表换入）。
+ * 帧边界单线程无锁；解析失败保留旧表，不做半套写入。键位从此只有 input.lua 一个真相源。
+ */
+void wireInputHotReload(HotReloader& reloader, entt::registry& registry,
+	const std::filesystem::path& sourceDir) {
+	reloader.watch(sourceDir / "input.lua", [&registry](const std::string& path) {
+		auto map = loadInputMap(path);
+		auto* logger = RLLogger::getInstance();
+		if (!map) {
+			if (logger)
+				logger->warn("hot_reload: input.lua 解析失败（保留旧动作表）: {}",
+					map.error().message);
+			return;
+		}
+		registry.ctx().get<InputMap>() = std::move(*map);
+		if (logger)
+			logger->info("hot_reload: input.lua 已套用（{} 个动作，死区 {}）",
+				registry.ctx().get<InputMap>().bindings.size(),
+				registry.ctx().get<InputMap>().deadzone);
+	});
 }
 
 /**
@@ -261,11 +300,12 @@ void wireHotReload(entt::registry& registry) {
 		cam.fpsSensitivity = src.fpsSensitivity;
 		cam.trackballSensitivity = src.trackballSensitivity;
 		cam.zoomSpeed = src.zoomSpeed;
-		cam.keys = src.keys;  // 键位表（CameraState 无键相关缓存，换表安全）
 		if (logger)
 			logger->info("hot_reload: camera.lua 已套用 fov={}（姿态/mode 不热套，重启生效）",
 				glm::degrees(cam.fov));
 	});
+	// input.lua 热重载（动作表换入；契约见 wireInputHotReload 头注释）
+	wireInputHotReload(*reloader, registry, sourceDir);
 	reloader->watch(sourceDir / "log_level.json", [](const std::string& path) {
 		RLLogger::reloadLevels(path);
 	});
@@ -284,7 +324,7 @@ void wireHotReload(entt::registry& registry) {
 	wireDocChannel();  // 链尾：doc 投影压过配置驱动的写入
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("hot_reload: 已启动，监视源树 {}"
-			"（scene.lua / camera.lua / log_level.json / runtime.lua 的 rtgi.denoise 那九枚 /"
+			"（scene.lua / camera.lua / input.lua / log_level.json / runtime.lua 的 rtgi.denoise 那九枚 /"
 			" 物理脚本源文件）",
 			sourceDir.string());
 }

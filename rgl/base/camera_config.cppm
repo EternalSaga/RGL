@@ -52,14 +52,13 @@ export [[nodiscard]] std::expected<void, Error> applyCameraPose(Camera& camera,
 	std::optional<glm::dvec3> position,
 	std::optional<glm::dvec3> target);
 
-// 键名（configs/camera.lua 的 keys 字段值）→ SDL 键码：单字母/数字不区分大小写，
-// 方向键用 Up/Down/Left/Right，另有 Space/Enter。无法识别 → nullopt（配置错误，调用方报错退出）
-//（键名映射仅 loadCameraConfig 内部使用，定义随实现单元迁出）
+// 🔴 键位绑定已迁至 configs/input.lua（input_map）；camera.lua 不再有 keys 段，
+// 本模块与 SDL 键码零关系（设计稿 §4：删掉第二套键位）。
 
 /**
  * 解析器键轨迹（`DiagnosticsKeyTrace` 同形，债-11：git:docs/archive/gate_lint_plan.md §3-B 的
  * 未知键 lint + 覆盖率护栏回灌 camera.lua）。键名书写与 Lua 路径一致，子表字段用
- * `表名.字段`（如 `keys.forward`）。本 loader 没有门回显行 ⟹ 判据表叫 KnownKeys 而非
+ * `表名.字段`（如 `fps.speed`）。本 loader 没有门回显行 ⟹ 判据表叫 KnownKeys 而非
  * EchoKeys：与 kGateEcho 同角色（未知键 lint 的判据表 + 覆盖率断言的输入），只是无回显输出。
  */
 export struct CameraKeyTrace {
@@ -77,8 +76,7 @@ export std::vector<std::string> cameraConfigKnownKeys();
 
 /**
  * 从 Lua 配置（configs/camera.lua）初始化相机：字段可选，缺省回落默认值；
- * fovDegrees 为角度，加载时转弧度；keys 字段可选，缺省 WASD，
- * 未知键名 → 报错退出。
+ * fovDegrees 为角度，加载时转弧度。键位不在这里（见 configs/input.lua）。
  * 文件缺失 → 返回默认 CameraConfig + warn；脚本/类型错误 → std::unexpected。
  * 配置加载口径（其余 4 份 configs 下的 lua 同此，只在这里写全）：禁 dofile/loadfile/package/require，
  * 与 tools/schema_loader 一致。🔴 它买的是**被加载文件自足 + 是纯数据**——工具的单文件文本补丁与

@@ -97,13 +97,6 @@ return {
         sensitivity = 0.003,  -- rad/px
     },
 
-    keys = {                  -- 键位绑定（可选，缺省 WASD；单字母/数字或 Up/Down/Left/Right/Space/Enter）
-        forward = "W",
-        back = "S",
-        left = "A",
-        right = "D",
-    },
-
     -- 本文件是纯相机姿态/输入（截图属运行模式，与相机语义无关，不在这里）。
     -- 相机位置编辑顶层 position/target/fovDegrees。
 }

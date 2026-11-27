@@ -51,7 +51,7 @@ export class SDLWindow {
 	~SDLWindow() {
 		if (window) {
 			SDL_DestroyWindow(window);
-			SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
+			SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD);
 		}
 	}
 
@@ -71,7 +71,7 @@ export class SDLWindow {
 		if (this != &o) {
 			if (window) {
 				SDL_DestroyWindow(window);
-				SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
+				SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD);
 			}
 			window = o.window;
 			width = o.width;
@@ -109,7 +109,7 @@ export class SDLWindow {
 	create(int width, int height, std::string title, bool hidden = false) {
 		auto logger = RLLogger::getInstance();
 
-		if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
+		if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
 			std::string errMsg = std::string("SDL init failed: ") + SDL_GetError();
 			if (logger)
 				logger->critical("{}", errMsg);
@@ -128,7 +128,7 @@ export class SDLWindow {
 			std::string errMsg = std::string("Failed to create SDL Window: ") + SDL_GetError();
 			if (logger)
 				logger->critical("{}", errMsg);
-			SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
+			SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD);
 			return std::unexpected(Error{ErrorCode::SDLError, errMsg});
 		}
 

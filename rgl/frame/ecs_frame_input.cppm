@@ -53,7 +53,10 @@ import vk_resources;
 import diagnostics;     // pickingProbeTick 的脚本化点选探针门（configs/diagnostics.lua）
 import param_registry;   // DebugPanelState（批 10.7 点选跳页请求位）
 import scene_context;   // SelectedObject / MeshRef / MaterialRef（applyPickedSlot）
-import camera;          // InputEvent / InputEvents（eventSystem 产出的事件流类型）
+import camera;          // InputEvent / InputEvents（遗留事件流类型，物理只读）
+import input_types;     // InputSnapshot / InputActions（规范化快照 + 每帧动作）
+import input_map;       // InputMap / resolveActions（动作映射的唯一求解入口）
+import input_sdl;       // SdlInputDevice / keyToSdlKey（唯一认识 SDL 的设备层）
 import input_probe;     // ProbeEvent / ProbeEventSink + uiClickProbeTick / cameraProbeTick
 import rllogger;
 
@@ -130,106 +133,87 @@ void requestPickAtCursor(entt::registry& rg, float logicalX, float logicalY) {
 }
 
 /**
- * 中央事件轮询（唯一 SDL_PollEvent 调用点）：把 SDL 事件流翻译进 registry context——
- * 窗口状态（WindowExtent/AppExit 直接写入，不走事件流）+ 输入事件流（InputEvents：
- * 本 system 只产事件，不做键位映射——键绑定在 Camera.keys，cameraSystem 消费事件时
- * 按绑定解释，E5.4；退出/窗口状态不走事件流）。
- * 事件携带内容：键事件 = SDL 键码；鼠标按键 = button + pressed；鼠标增量取
- * motion.xrel/yrel（SDL3 的 motion.x/y 是窗口内绝对坐标，相对增量在 xrel/yrel）；
- * 滚轮 = wheel.y。鼠标事件另带窗口内绝对坐标 pos（Phase 10 点选）。
- * 事件流先手 = InputFilter 钩子（registry context 可选，imgui 调试层消费的事件
- * 不产 InputEvents；缺省空 = 逐位不变）。
- * @param rg registry（写 WindowExtent/AppExit/InputEvents；读 InputFilter）
+ * 中央事件轮询（唯一 SDL_PollEvent 调用点，设计稿 §0/§7 的事件流所有权）：
+ *   · `InputEvents` **每帧只在这里清一次上帧残留**，其后帧内所有消费者（物理 F/G/R、编辑器）
+ *     只读——相机不再消费/清空这条流；
+ *   · SDL 键/鼠标/手柄经 SdlInputDevice 翻成规范化 `InputSnapshot`，再用 `InputMap`
+ *     求解出本帧 `InputActions`（相机唯一输入源）；
+ *   · 窗口状态（WindowExtent/AppExit）直接写入，不走事件；InputFilter 仍先手吞调试层事件；
+ *   · 手柄热插拔事件先于 filter 处理（不涉及 UI 焦点）。
+ * @param rg registry（写 WindowExtent/AppExit/InputEvents/InputSnapshot/InputActions；读 InputFilter/InputMap/SdlInputDevice）
+ */
+/** 翻译一条 SDL 事件；返回 true = 被 InputFilter 吞掉（不计入设备快照）。 */
+[[nodiscard]] bool translateOneEvent(entt::registry& rg, const SDL_Event& event,
+	InputSnapshot& snapshot, InputEvents& legacy, InputFilter* filter) {
+	const bool isGamepad = event.type == SDL_EVENT_GAMEPAD_ADDED
+		|| event.type == SDL_EVENT_GAMEPAD_REMOVED;
+	const bool isFocusLost = event.type == SDL_EVENT_WINDOW_FOCUS_LOST;
+	// Esc 取消点选必须排在 filter 之前（imgui WantCaptureKeyboard 是粘性状态）
+	const bool isEscape = handleEscapeDeselect(rg, event);
+	if (!isEscape && !isGamepad && !isFocusLost && filter && filter->consume && filter->consume(&event))
+		return true;
+	auto* deviceSlot = rg.ctx().find<std::shared_ptr<SdlInputDevice>>();
+	switch (event.type) {
+		case SDL_EVENT_QUIT:
+		case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+			rg.ctx().get<AppExit>().requested = true;
+			break;
+		case SDL_EVENT_WINDOW_RESIZED:
+		case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+			applyWindowResizeExtent(rg, rg.ctx().get<WindowExtent>(), event);
+			break;
+		case SDL_EVENT_KEY_DOWN:
+		case SDL_EVENT_KEY_UP:
+		case SDL_EVENT_MOUSE_BUTTON_DOWN:
+		case SDL_EVENT_MOUSE_BUTTON_UP:
+		case SDL_EVENT_MOUSE_MOTION:
+		case SDL_EVENT_MOUSE_WHEEL:
+		case SDL_EVENT_GAMEPAD_ADDED:
+		case SDL_EVENT_GAMEPAD_REMOVED:
+		case SDL_EVENT_WINDOW_FOCUS_LOST:
+			if (deviceSlot && *deviceSlot)
+				(*deviceSlot)->handleEvent(event, snapshot, legacy);
+			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT)
+				requestPickAtCursor(rg, event.button.x, event.button.y);
+			break;
+		default:
+			break;
+	}
+	return false;
+}
+
+/** 帧尾一步：轮询手柄 + 用 InputMap 求解本帧动作（上一帧 held 参与边沿）。 */
+void finishInputFrame(entt::registry& rg, const InputActions& prev) {
+	auto* deviceSlot = rg.ctx().find<std::shared_ptr<SdlInputDevice>>();
+	const auto* map = rg.ctx().find<InputMap>();
+	auto& snapshot = rg.ctx().get<InputSnapshot>();
+	if (deviceSlot && *deviceSlot)
+		(*deviceSlot)->pollGamepad(snapshot, map ? map->deadzone : 0.15f);
+	if (map)
+		rg.ctx().get<InputActions>() = resolveActions(*map, prev, snapshot);
+}
+
+/**
+ * 中央事件轮询（唯一 SDL_PollEvent 点，设计稿 §0/§7 的事件所有权）：
+ * 每帧开头只清一次上帧 InputEvents；帧内所有消费者只读；键鼠/手柄翻成 InputSnapshot，
+ * 再经 InputMap 求解出 InputActions（相机唯一输入源，物理仍读遗留事件流）。
  */
 export void eventSystem(entt::registry& rg) {
-	auto& extent = rg.ctx().get<WindowExtent>();
-	auto& exit = rg.ctx().get<AppExit>();
 	auto& events = rg.ctx().get<InputEvents>();
-	auto* filter = rg.ctx().find<InputFilter>();  // Phase 10 调试层可选挂接（main 装配；缺省 = 不过滤）
+	auto& snapshot = rg.ctx().get<InputSnapshot>();
+	auto* filter = rg.ctx().find<InputFilter>();
 	auto* logger = RLLogger::getInstance();
-	int swallowed = 0;  // 本帧被调试层吞没的输入事件数（debug 级可观测，2026-09-28 配套）
+	int swallowed = 0;
+
+	events.events.clear();  // 唯一清点位：上帧残留，帧内所有消费者只读
+	beginInputFrame(snapshot);  // P0：只清冲量；按住的 level 跨帧保留
+	const InputActions prev = rg.ctx().get<InputActions>();
 
 	SDL_Event event;
-	while (SDL_PollEvent(&event)) {
-		// 批 10.7：Esc 取消点选**必须排在 filter 之前**（imgui WantCaptureKeyboard 是
-		// 粘性状态，放后面会被吞）——helper 只做「是不是 Esc / 清选中」，键事件仍
-		// 照常产 InputEvents（Esc 非相机绑定键，相机自然无响应）。
-		const bool isEscape = handleEscapeDeselect(rg, event);
-		// 调试 UI 先手：imgui 消费的事件不产 InputEvents（相机不响应面板拖拽）。
-		// void* = InputFilter 类型擦除约定（见 ecs.cppm InputFilter 注释）。
-		if (!isEscape && filter && filter->consume && filter->consume(&event)) {
+	while (SDL_PollEvent(&event))
+		if (translateOneEvent(rg, event, snapshot, events, filter))
 			++swallowed;
-			continue;
-		}
-		switch (event.type) {
-			case SDL_EVENT_QUIT:
-			case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-				exit.requested = true;
-				break;
-			case SDL_EVENT_WINDOW_RESIZED:
-			case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-				// extent 口径 = 窗口**物理像素**（与 swapchain extent 同口径）；重查不取事件值，
-				// 两事件都接的理由与兜底 → applyWindowResizeExtent
-				applyWindowResizeExtent(rg, extent, event);
-				break;
-			case SDL_EVENT_KEY_DOWN: {
-				InputEvent e;
-				e.type = InputEvent::Type::KeyDown;
-				e.key = event.key.key;
-				events.events.push_back(e);
-				break;
-			}
-			case SDL_EVENT_KEY_UP: {
-				InputEvent e;
-				e.type = InputEvent::Type::KeyUp;
-				e.key = event.key.key;
-				events.events.push_back(e);
-				break;
-			}
-			case SDL_EVENT_MOUSE_BUTTON_DOWN: {
-				InputEvent e;
-				e.type = InputEvent::Type::MouseButton;
-				e.button = static_cast<uint8_t>(event.button.button);
-				e.pressed = true;
-				e.pos = {event.button.x, event.button.y};  // 窗口内绝对坐标 = **逻辑点**（Phase 10 点选）
-				// picking 请求（Phase 10 批 10.5）：走到这里 = 已过 InputFilter（imgui
-				// 控件区域内的点击被吞），左键 = 点选；逻辑点→帧缓冲像素的换算在 helper 内
-				//（e.pos 保持逻辑点口径，与 SDL 事件一致；像素口径只给点选用）
-				if (event.button.button == SDL_BUTTON_LEFT)
-					requestPickAtCursor(rg, event.button.x, event.button.y);
-				events.events.push_back(e);
-				break;
-			}
-			case SDL_EVENT_MOUSE_BUTTON_UP: {
-				InputEvent e;
-				e.type = InputEvent::Type::MouseButton;
-				e.button = static_cast<uint8_t>(event.button.button);
-				e.pressed = false;
-				e.pos = {event.button.x, event.button.y};
-				events.events.push_back(e);
-				break;
-			}
-			case SDL_EVENT_MOUSE_MOTION: {
-				// 注意：SDL3 的 motion.x/y 是窗口内绝对坐标，相对增量在 xrel/yrel
-				InputEvent e;
-				e.type = InputEvent::Type::MouseDelta;
-				e.delta = {static_cast<float>(event.motion.xrel),
-					static_cast<float>(event.motion.yrel)};
-				e.pos = {event.motion.x, event.motion.y};  // 绝对坐标同带（Phase 10）
-				events.events.push_back(e);
-				break;
-			}
-			case SDL_EVENT_MOUSE_WHEEL: {
-				InputEvent e;
-				e.type = InputEvent::Type::Wheel;
-				e.amount = static_cast<float>(event.wheel.y);
-				events.events.push_back(e);
-				break;
-			}
-			default:
-				break;
-		}
-	}
+	finishInputFrame(rg, prev);
 	if (swallowed > 0 && logger)
 		logger->debug("eventSystem: 本帧 {} 个输入事件被 InputFilter（调试层）吞没", swallowed);
 }
@@ -406,11 +390,11 @@ export void tickInputProbes(entt::registry& rg) {
 		switch (e.kind) {
 			case ProbeEventKind::KeyDown:
 				ev.type = SDL_EVENT_KEY_DOWN;
-				ev.key.key = e.key;
+				ev.key.key = keyToSdlKey(static_cast<Key>(e.key));
 				break;
 			case ProbeEventKind::KeyUp:
 				ev.type = SDL_EVENT_KEY_UP;
-				ev.key.key = e.key;
+				ev.key.key = keyToSdlKey(static_cast<Key>(e.key));
 				break;
 			case ProbeEventKind::MouseLeftDown:
 			case ProbeEventKind::MouseLeftUp:

@@ -48,13 +48,6 @@ return {
         sensitivity = 0.003,  -- rad/px
     },
 
-    keys = {                  -- 键位绑定（可选，缺省 WASD；单字母/数字或 Up/Down/Left/Right/Space/Enter）
-        forward = "W",
-        back = "S",
-        left = "A",
-        right = "D",
-    },
-
     -- 2026-09-08：截图段已迁至 configs/runtime.lua（截图属运行模式，与相机语义无关）；
     -- 再往后（截图通路收敛）出图名与帧号连配置都不写了，是 POST /shot 的请求字段。
     -- 本文件回归纯相机姿态/输入。相机位置仍编辑顶层 position/target/fovDegrees。

@@ -67,16 +67,12 @@ namespace {
 /** 每帧位移取 **2^-9 米**（二进制精确 ⟹ double 域全程恰等，断言不靠容差）。 */
 constexpr double kStep = 0.001953125;  // 2^-9
 
-/** 一次驱动 cameraSystem 的最小 registry（Camera / CameraState / InputEvents 三件）。 */
+/** 一次驱动 cameraSystem 的最小 registry（只需 Camera；动作/跟随槽 ctx 可缺省）。 */
 struct DollyRig {
 	entt::registry rg;
 	Camera& camera;
-	CameraState& state;
-	InputEvents& events;
 
-	DollyRig()
-	: camera(rg.ctx().emplace<Camera>()), state(rg.ctx().emplace<CameraState>()),
-	  events(rg.ctx().emplace<InputEvents>()) {}
+	DollyRig() : camera(rg.ctx().emplace<Camera>()) {}
 
 	/** 跑一帧（dt 由调用方给：门与 dt 无关这条性质要靠「换 dt 序列结果不变」自证）。 */
 	void frame(float dt) { cameraSystem(rg, dt); }

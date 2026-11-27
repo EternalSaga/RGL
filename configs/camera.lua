@@ -106,12 +106,7 @@ return {
         sensitivity = 0.003,  -- rad/px
     },
 
-    keys = {                  -- 键位绑定（可选，缺省 WASD；单字母/数字或 Up/Down/Left/Right/Space/Enter）
-        forward = "W",
-        back = "S",
-        left = "A",
-        right = "D",
-    },
+    -- 键位绑定已迁到 configs/input.lua（动作映射）；这里不再有 keys 段。
 
     -- 本文件是纯相机控制（截图属运行模式，与相机语义无关，不在这里）。
     -- 机位（mode/position/target）编辑 configs/scenes/<name>.lua；fovDegrees/near/far 留这里。

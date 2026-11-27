@@ -27,6 +27,8 @@ endfunction()
 
 # ─── configs/ → build configs/ ────────────────────────────────────────────────
 # 新增 config 文件需要 just config（file GLOB 在 configure 时求值）。
+# configs/input.lua（动作映射）由本条 GLOB 自动纳入运行时拷贝——P1 不另列一行，避免同一份
+# 配置出现两个真相源；qa 配置目录缺它时引擎回落内置默认表并 warn 一次（input_map 契约）。
 file(GLOB CONFIG_FILES "${PROJECT_SOURCE_DIR}/configs/*")
 rgl_copy_files(COPIED_CONFIGS configs ${CONFIG_FILES})
 add_custom_target(copy_configs ALL DEPENDS ${COPIED_CONFIGS})

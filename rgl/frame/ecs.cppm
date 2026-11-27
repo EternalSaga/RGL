@@ -137,8 +137,8 @@ export struct PickingHook {
 };
 
 // 中央事件轮询（唯一 SDL_PollEvent 调用点）：窗口状态（WindowExtent/AppExit）+
-// 输入事件流（InputEvents：本 system 只产事件，不做键位映射——键绑定在 Camera.keys，
-// cameraSystem 消费事件时按绑定解释，E5.4；退出/窗口状态不走事件流）
+// 遗留 InputEvents（每帧开头只清一次，物理 F/G/R 只读）+ 规范化 InputSnapshot →
+// InputMap 求解 InputActions（相机唯一输入源；键位只在 configs/input.lua，退出/窗口状态不走事件流）
 
 // 窗口尺寸变化（WindowExtent 与 swapchain 实际尺寸不一致）时重建 swapchain + 深度图。
 // 深度图必须与 swapchain extent 同步重建，否则 renderArea 会超出图像范围。

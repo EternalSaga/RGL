@@ -9,7 +9,8 @@ module;
  * ## 这个文件守的是哪条承重顺序
  *
  * 物理的两个 system 各有一个**不能换**的位置：
- * - 输入翻译必须在 `cameraSystem` **之前** —— `cameraSystem` 消费 `InputEvents` 时会把队列清空，
+ * - 输入翻译必须在 `cameraSystem` **之前** —— `eventSystem` 在帧首先清上帧 `InputEvents`、产出本帧快照/动作，
+ *   物理 preCamera 只读事件流、相机只读动作，顺序错了物理会读到上一帧的残留，
  *   排在它后面就永远读不到本帧按键（机制 → `physics_scene.cppm` 文件头）；
  * - 步进必须在 `cameraSystem` **之后** —— 投球方向要用**本帧**相机姿态，排在它前面用的是一帧前的相机。
  *

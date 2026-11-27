@@ -6,7 +6,8 @@ export module input_probe;
 import rlstd;
 import rllogger;
 import diagnostics;  // 探针门（configs/diagnostics.lua：ui_click_probe / camera_probe）
-import camera;       // Camera / CameraState / CameraMode（探针断言目标）
+import camera;       // Camera / CameraMode（探针断言目标）
+import input_types;  // Key / InputActions（键位归一；探针不再读相机内部 level 状态）
 
 namespace RGL {
 
@@ -20,7 +21,8 @@ namespace RGL {
 // 债-27（2026-10-14）：本模块住 rlbase（整层无设备/无窗口依赖），**不认识 SDL**——
 // 合成事件经 ProbeEventSink 回调注入，SDL_Event 组装与 SDL_PushEvent 适配住在调用方
 // （ecs_impl，其 GMF 本就 include SDL3）。状态机与断言因此可在 just test 里用假 sink
-// 驱动；key 数值语义 = diagnostics 配置的 SDL 键码原样透传，本模块不解释。
+// 驱动；key 数值语义 = diagnostics 配置里的**单字符 ASCII 码**，本模块用
+// input_types::keyFromAscii 归一成 Key 再查相机动作名，不认识 SDL 扩展键码（那由设备层翻译）。
 
 /** 合成事件种类（语义与 SDL 键/鼠标左键事件一一对应，但取值与本模块无关）。 */
 export enum class ProbeEventKind { KeyDown, KeyUp, MouseLeftDown, MouseLeftUp };
@@ -46,17 +48,22 @@ void probePushKey(const ProbeEventSink& sink, uint32_t key, ProbeEventKind kind)
 	sink(ProbeEvent{.kind = kind, .key = key});
 }
 
-/** 移动键 → 对应 CameraState level 标志位（未绑定 = nullptr）。 */
-bool* probeStateFlag(const Camera& camera, CameraState& state, uint32_t key) {
-	if (key == camera.keys.forward)
-		return &state.keyForward;
-	if (key == camera.keys.back)
-		return &state.keyBack;
-	if (key == camera.keys.left)
-		return &state.keyLeft;
-	if (key == camera.keys.right)
-		return &state.keyRight;
-	return nullptr;
+/**
+ * 探针键（诊断配置里的单字符 ASCII 码）→ 相机动作名；非移动键 = 空串（探针跳过）。
+ * 🔴 这里不认识 SDL 键码常量：单字符按 ASCII 语义归一到 Key（input_types::keyFromAscii），
+ * 方向键这类扩展键码由 SDL 设备层翻译后探针才看得见（设计稿 §2 的前端无关边界）。
+ */
+std::string_view probeActionName(uint32_t rawKey) {
+	const auto key = keyFromAscii(rawKey);
+	if (!key)
+		return {};
+	switch (*key) {
+		case Key::W: case Key::Up: return "camera_forward";
+		case Key::S: case Key::Down: return "camera_back";
+		case Key::A: case Key::Left: return "camera_left";
+		case Key::D: case Key::Right: return "camera_right";
+		default: return {};
+	}
 }
 
 /** 探针失败统一出口（error 级：回归护栏 FAIL 必须醒目）。 */
@@ -71,7 +78,7 @@ CameraProbePhase cameraProbeIdle(RLLogger* logger, const ProbeEventSink& sink, b
 	const glm::dvec3& position, glm::dvec3& baseline) {
 	if (flag == nullptr) {
 		if (logger)
-			logger->warn("camera probe: 键 0x{:x} 未绑定 Camera.keys 移动键（W/A/S/D），探针跳过",
+			logger->warn("camera probe: 键 0x{:x} 未绑定相机移动动作（W/A/S/D），探针跳过",
 				key);
 		return CameraProbePhase::Done;
 	}
@@ -94,13 +101,13 @@ CameraProbePhase cameraProbeHolding(RLLogger* logger, const ProbeEventSink& sink
 	uint32_t key, uint32_t frameCount, uint32_t probe, uint32_t hold) {
 	if (frameCount == probe + 2) {
 		if (!*flag) {
-			probeFail(logger, "KeyDown 未到 CameraState（输入链 eventSystem→InputFilter→"
+			probeFail(logger, "KeyDown 未到 InputActions（输入链 eventSystem→InputFilter→映射→"
 				"cameraSystem 断链，疑似被调试层吞没）");
 			probePushKey(sink, key, ProbeEventKind::KeyUp);
 			return CameraProbePhase::Done;
 		}
 		if (logger)
-			logger->debug("camera probe: 链路完好（第 {} 帧 CameraState 已置位）", frameCount);
+			logger->debug("camera probe: 链路完好（第 {} 帧 InputActions 已置位）", frameCount);
 		return CameraProbePhase::Holding;
 	}
 	if (frameCount > probe + 2 && frameCount < probe + hold) {
@@ -133,7 +140,7 @@ CameraProbePhase cameraProbeReleased(RLLogger* logger, bool* flag, uint32_t fram
 	const bool moved = camera.mode != CameraMode::Fps || distance > 1e-4;
 	if (released && moved) {
 		if (logger)
-			logger->info("camera probe: PASS（保持 {} 帧，CameraState 置/清正确，fps 位移 {}）",
+			logger->info("camera probe: PASS（保持 {} 帧，InputActions 置/清正确，fps 位移 {}）",
 				hold, distance);
 	} else {
 		probeFail(logger, "KeyUp 清除=" + std::to_string(released) +
@@ -173,11 +180,11 @@ export void uiClickProbeTick(const ProbeEventSink& sink) {
 
 /**
  * 脚本化相机键盘探针（diagnostics.camera_probe = {frame,key,holdFrames}）：第 frame
- * 帧按住 Camera.keys 绑定的移动键 holdFrames 帧，验证 eventSystem→InputFilter→
- * cameraSystem 全链：KeyDown 后 CameraState 置位（+fps 模式相机位移）、KeyUp 后
- * 清除——PASS/FAIL 打日志。2026-09-28 "面板吞 WASD" 回归护栏：调试层若再吞键盘
- * 事件，首查即 FAIL。key 未绑定移动键 = warn 跳过；配置全关 = 早退零开销。
- * @param rg registry（读 Camera/CameraState）
+ * 帧按住移动键 holdFrames 帧，验证 eventSystem→InputFilter→动作映射→cameraSystem 全链：
+ * KeyDown 后 InputActions 对应动作 held（+fps 模式相机位移）、KeyUp 后清除——PASS/FAIL
+ * 打日志。2026-09-28 "面板吞 WASD" 回归护栏：调试层若再吞键盘事件，首查即 FAIL。
+ * key 未绑定移动动作 = warn 跳过；配置全关 = 早退零开销。
+ * @param rg registry（读 Camera/InputActions）
  * @param sink 合成事件注入回调（SDL 适配在调用方，见文件头注释）
  */
 export void cameraProbeTick(entt::registry& rg, const ProbeEventSink& sink) {
@@ -191,8 +198,13 @@ export void cameraProbeTick(entt::registry& rg, const ProbeEventSink& sink) {
 	auto* logger = RLLogger::getInstance();
 
 	auto& camera = rg.ctx().get<Camera>();
-	auto& state = rg.ctx().get<CameraState>();
-	bool* flag = probeStateFlag(camera, state, key);
+	const auto* actions = rg.ctx().find<InputActions>();
+	const std::string_view actionName = probeActionName(key);
+	// 每帧从 InputActions 读一次 held：探针**只读**，不写相机内部状态（设计稿 §0）
+	bool heldNow = false;
+	if (actions && !actionName.empty())
+		heldNow = actions->get(actionName).held;
+	bool* flag = (actions && !actionName.empty()) ? &heldNow : nullptr;
 	const uint32_t hold = std::max<uint32_t>(1, diagnostics().cameraProbeHold);
 
 	switch (phase) {

@@ -89,10 +89,7 @@ void expectCameraBitwise(const Camera& got, const Camera& want) {
 	expectFloatBits(got.fpsSensitivity, want.fpsSensitivity);
 	expectFloatBits(got.trackballSensitivity, want.trackballSensitivity);
 	expectFloatBits(got.zoomSpeed, want.zoomSpeed);
-	CHECK(got.keys.forward == want.keys.forward);
-	CHECK(got.keys.back == want.keys.back);
-	CHECK(got.keys.left == want.keys.left);
-	CHECK(got.keys.right == want.keys.right);
+	// 键位已迁出 Camera（configs/input.lua），因此不参与机位等价对账。
 	expectFloatBits(got.frameYaw, want.frameYaw);
 	expectFloatBits(got.yawBase, want.yawBase);
 	CHECK(got.yawFrameIndex == want.yawFrameIndex);
