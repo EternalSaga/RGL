@@ -28,8 +28,8 @@ module;
  * `mesh_editor_session`；本单元只做「像素 → 格子 → 会话 → 发布」这条接线。
  *
  * ## 调用序
- * `wireHotReload` 首行调本单元（在它的 config_reload 门判之前）：doc 通道不是文件热重载，
- * 门关也必须接线，否则画面退回 scene.lua 写死。门开时挂在既有 ConfigReloadHook 链尾，
+ * `wireHotReload` **末尾**调本单元（在所有文件热重载之后）：doc 通道不是文件热重载，
+ * 门关也必须接线，否则画面退回 scene.lua 写死。门开时排在文件热重载之后（链尾），
  * 门关时自己 emplace 一份——两条路径都只有一条 poll 链。
  */
 module main:mesh_doc;
@@ -37,7 +37,7 @@ module main:mesh_doc;
 import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :mesh_doc_probe;  // 占位探针脚本（stub 期临时脚手架，正式 wx 编辑器上线整分区删除）
 import rlstd;
-import ecs;               // ConfigReloadHook（帧边界挂点）
+import ecs;               // appendConfigReloadHook（帧边界组合挂点）
 import editor_channel;    // game：EditorChannel / DocSnapshot / ApplyReport
 import mesh_doc;          // game：parseMeshDoc（doc 格式的唯一裁决）
 import mesh_doc_apply;    // game：buildMeshDocRuntime / applyMeshDoc / objectSlotForDocId
@@ -287,7 +287,7 @@ std::function<void()> makeMeshDocDrain(entt::registry& registry,
 
 /**
  * wireMeshDocDrain 定义（契约见 main.cppm 同名声明）。建通道 → 占位会话/绑定/首版 →
- * 追加进 ConfigReloadHook 组合链（无 hook 则 emplace）。闭包捕获 registry 引用
+ * 经 `appendConfigReloadHook` 追加进组合链（无 hook 则 emplace）。闭包捕获 registry 引用
  * （与 hook 同生命周期）+ 会话/绑定（只在装配期建一次，本刀不做动态增删）。
  */
 void wireMeshDocDrain(entt::registry& registry) {
@@ -302,12 +302,7 @@ void wireMeshDocDrain(entt::registry& registry) {
 	if (!editor)
 		return;  // 无 doc / 认不出网格：画面保持注册态，通道仍在 ctx 供后续编辑器接手
 	std::function<void()> drain = makeMeshDocDrain(registry, channel, std::move(*editor));
-	if (auto* hook = registry.ctx().find<ConfigReloadHook>(); hook && hook->poll) {
-		auto prev = std::move(hook->poll);
-		hook->poll = [prev = std::move(prev), drain = std::move(drain)] { prev(); drain(); };
-	} else {
-		registry.ctx().emplace<ConfigReloadHook>(ConfigReloadHook{.poll = std::move(drain)});
-	}
+	appendConfigReloadHook(registry, std::move(drain));
 }
 
 }  // namespace RGL

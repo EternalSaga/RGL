@@ -672,9 +672,9 @@ RgGraphServiceSeed completeGraphSeedResidency(RgGraphServiceSeed seed, const Rtg
 
 /**
  * 帧边界装配段（自 main() 抽出，判据 = 生命周期阶段 + main() 120 代码行硬红线）：
- * 接线次序即执行次序 = 配置重载 → shader → 图编辑服务（入 ctx）→ RPC poll（入队）→ 图 drain
- * （同帧试算），与 `docs/渲染图S5_运行期API_计划.md` §7.5 一致。本函数只做接线，
- * 不碰 GPU 资源、不改 registry 结构。
+ * 接线次序即执行次序 = 配置重载 → 编辑器 doc drain → shader → 图编辑服务（入 ctx）→
+ * RPC poll（入队）→ 图 drain（同帧试算），与 `docs/渲染图S5_运行期API_计划.md` §7.5 一致。
+ * 本函数只做接线，不碰 GPU 资源、不改 registry 结构。
  */
 FrameBoundaryServices wireFrameBoundaryServices(entt::registry& registry,
 	ShaderRegistry& shaderRegistry, RenderBackEnd& backEnd, AssetTable& assetTable,

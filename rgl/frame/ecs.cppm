@@ -107,6 +107,23 @@ export struct ConfigReloadHook {
 };
 
 /**
+ * 组合追加一个帧边界 poll：已有钩子 = 保留旧链、把新动作排在**链尾**；没有 = emplace。
+ * 空动作 = 什么都不做（不建空钩子——否则 `configReloadTick` 的「钩子存在但 poll 为空」
+ * 会从「没接线」变成「接了没跑」，更难查）。
+ *
+ * 🔴 为什么必须走这里而不是 `ctx().emplace<ConfigReloadHook>`：entt 的
+ * `registry_context::emplace` 走 `dense_map::try_emplace`——同类型已存在时**不替换**、
+ * 直接返回旧对象，新动作被静默丢弃。2026-11-27 实测：`wireHotReload` 先挂编辑器 doc
+ * drain，末尾再 `emplace` 文件热重载；后者整条没进链，日志照样打「hot_reload: 已启动」，
+ * 但改 `scene.lua` / `camera.lua` 永不触发（假绿）。反过来把 doc 放后面的写法也一样会
+ * 丢链——只要第二个装配点用 emplace。判据 = tests/test_config_reload_hook.cppm
+ * （装配序 = 执行序 / 不覆盖旧链 / 空动作不建钩子 / 已有空钩子时补进去）。
+ * @param registry 场景 registry（读/写 ConfigReloadHook ctx）
+ * @param poll 追加到链尾的动作；空函数 = no-op
+ */
+export void appendConfigReloadHook(entt::registry& registry, std::function<void()> poll);
+
+/**
  * GPU id 点选双向桥（Phase 10 批 10.5；registry context，main 在
  * diagnostics.picking=true 时经 wirePicking 装配，缺省未 emplace = 全链 no-op）：
  * requestPick = eventSystem 鼠标左键按下（已过 InputFilter——imgui 控件区域内的

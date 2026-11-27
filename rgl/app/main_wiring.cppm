@@ -162,10 +162,14 @@ void wirePhysicsScriptHotReload(HotReloader& reloader, entt::registry& registry)
  */
 void wireHotReload(entt::registry& registry) {
 	// 编辑器 doc 通道（定义在 main:mesh_doc）不是文件热重载：即便 config_reload=false 也
-	// 必须接线——关掉文件监视不该让画面退回 scene.lua 写死。排在门判之前，门开时它仍是链尾。
-	wireMeshDocDrain(registry);
-	if (!diagnostics().configReload)
-		return;  // 总开关默认关 = 文件监视链零行为变化（红线）；doc 通道已在上行接好
+	// 必须接线——关掉文件监视不该让画面退回 scene.lua 写死。
+	// 它排在文件热重载**之后**（装配时追加到链尾）：doc 是编辑期真相，投影应当压过配置
+	// 驱动的写入。三条出口（门关 / 编译期未注入 / 源目录缺）都必须接上，不能靠 return 漏掉。
+	auto wireDocChannel = [&registry] { wireMeshDocDrain(registry); };
+	if (!diagnostics().configReload) {
+		wireDocChannel();
+		return;  // 总开关默认关 = 文件监视链零行为变化（红线）；doc 通道已接好
+	}
 	// 监视源：RGL_CONFIG_DIR 覆盖时优先（测试用一次性配置目录），否则回退编译期源树
 	// configs/（D7——build 副本会被 just build 覆盖复原，监听它无意义）。
 	// env 已设 = 该目录由调用方负责存在性与生命周期。
@@ -178,6 +182,7 @@ void wireHotReload(entt::registry& registry) {
 #else
 		if (auto* logger = RLLogger::getInstance())
 			logger->warn("hot_reload: 编译期未注入 RGL_SOURCE_CONFIG_DIR，热重载关闭");
+		wireDocChannel();
 		return;
 #endif
 	}
@@ -185,6 +190,7 @@ void wireHotReload(entt::registry& registry) {
 	if (!std::filesystem::is_directory(sourceDir, ec)) {
 		if (auto* logger = RLLogger::getInstance())
 			logger->warn("hot_reload: 源 configs 目录不存在（热重载关闭）: {}", sourceDir.string());
+		wireDocChannel();
 		return;
 	}
 
@@ -274,8 +280,8 @@ void wireHotReload(entt::registry& registry) {
 	// 物理脚本：改一版看一版，不重启（2026-11-18）。语义 → PhysicsScript::reload。
 	wirePhysicsScriptHotReload(*reloader, registry);
 
-	registry.ctx().emplace<ConfigReloadHook>(ConfigReloadHook{
-		.poll = [r = std::move(reloader)] { r->poll(); }});
+	appendConfigReloadHook(registry, [r = std::move(reloader)] { r->poll(); });
+	wireDocChannel();  // 链尾：doc 投影压过配置驱动的写入
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("hot_reload: 已启动，监视源树 {}"
 			"（scene.lua / camera.lua / log_level.json / runtime.lua 的 rtgi.denoise 那九枚 /"
@@ -297,16 +303,7 @@ void wireShaderHotReload(entt::registry& registry, ShaderRegistry& pipelines,
 		backEnd.dgc.get(), backEnd.dgcStatic.get());
 	if (!reloader->init())
 		return;
-	if (auto* hook = registry.ctx().find<ConfigReloadHook>(); hook && hook->poll) {
-		auto prev = std::move(hook->poll);
-		hook->poll = [prev = std::move(prev), r = std::move(reloader)] {
-			prev();
-			r->poll();
-		};
-	} else {
-		registry.ctx().emplace<ConfigReloadHook>(ConfigReloadHook{
-			.poll = [r = std::move(reloader)] { r->poll(); }});
-	}
+	appendConfigReloadHook(registry, [r = std::move(reloader)] { r->poll(); });
 }
 
 /**
@@ -354,16 +351,7 @@ void wireGraphEditorDrain(entt::registry& registry,
 	const std::shared_ptr<RgGraphEditorService>& service) {
 	if (!service)
 		return;
-	if (auto* hook = registry.ctx().find<ConfigReloadHook>(); hook && hook->poll) {
-		auto prev = std::move(hook->poll);
-		hook->poll = [prev = std::move(prev), svc = service] {
-			prev();
-			svc->drain();
-		};
-	} else {
-		registry.ctx().emplace<ConfigReloadHook>(ConfigReloadHook{
-			.poll = [svc = service] { svc->drain(); }});
-	}
+	appendConfigReloadHook(registry, [svc = service] { svc->drain(); });
 }
 
 /**

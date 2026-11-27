@@ -874,11 +874,16 @@ service 的基线必须是启动那一次 `assembleGraph` 的产物，不能为�
 
 ### 7.5 帧边界挂点与顺序
 
-`ConfigReloadHook` 是同一条 `std::function` 组合链，装配顺序即执行顺序：
+`ConfigReloadHook` 是同一条 `std::function` 组合链，装配顺序即执行顺序（2026-11-27 合并 mesh-editor 后的实际链）：
 
-1. 配置 / shader 热重载（已有）
-2. RPC tick（已有 + 新结算）：**先**逐 ticket 结算上一帧的 REST 写请求，**再** poll 收本帧新请求
-3. `service.drain()`（新）——本帧入队的 edit 同帧试算，结果进结果表
+1. 配置热重载（已有）
+2. 编辑器 doc drain（`wireMeshDocDrain`；**不**受 `config_reload` 门控制，排在文件热重载之后）
+3. shader 热重载（已有）
+4. RPC tick（已有 + 新结算）：**先**逐 ticket 结算上一帧的 REST 写请求，**再** poll 收本帧新请求
+5. `service.drain()`（新）——本帧入队的 edit 同帧试算，结果进结果表
+
+> 规划中的“编辑器 ticket drain”排在 `service.drain()` 之后；契约见
+> `docs/编辑器ticket通道_计划.md` §4.1（尚未实现，别按已存在写消费方）。
 
 于是 REST 写请求的延迟 = **本帧入队 → 本帧 drain → 下一 tick 结算（≤1 帧）**，不是同帧。
 这是代码的实际顺序（`main_wiring` 把 drain 追加在 RPC tick 之后）；别按“同帧”写客户端。

@@ -639,15 +639,7 @@ std::unique_ptr<DebugRpcServer> wireDebugRpc(entt::registry& registry, AssetTabl
 	};
 	// 复用 ConfigReloadHook 帧边界（同 10.3/10.4 组合追加）：system 链之前 →
 	// /camera、/param 本帧即生效；挂点闭包持 shared_ptr 装配态，与服务同寿命
-	if (auto* hook = registry.ctx().find<ConfigReloadHook>(); hook && hook->poll) {
-		auto prev = std::move(hook->poll);
-		hook->poll = [prev = std::move(prev), tick = std::move(tick)] {
-			prev();
-			tick();
-		};
-	} else {
-		registry.ctx().emplace<ConfigReloadHook>(ConfigReloadHook{.poll = std::move(tick)});
-	}
+	appendConfigReloadHook(registry, std::move(tick));
 	return server;
 }
 

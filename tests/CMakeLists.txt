@@ -246,6 +246,7 @@ set(RGL_TEST_SOURCES
     test_device_fault.cppm       # GPU fault 诊断通路的纯函数面：后端优先级真值表 / 枚举翻译两两不同 / 地址区间 spec 闭式 / 空报告与查询失败两条出口可分 / EXT 两段式容量决策
     test_shutdown_ledger.cppm      # 诊断账注册表：幂等（两条路只结算一次）/ 顺序=登记顺序 / 空表不印 / 置位先于调用
     test_frame_hooks.cppm       # 物理模块化第 2 段（被测 = rgl/base/frame_hooks.cppm，**纯 CPU** 零设备）：🔴 四种槽组合各钉**一条完整相位序列**（逐项比较，不是查"包含"——查包含挡不住把 postCamera 挪到 camera 之前，而那一改正是本文件存在的理由）/ 承重要求另写成不等式 preCamera < camera < postCamera（物理输入必须在相机前：cameraSystem 消费即清空 InputEvents；物理步进必须在相机后：投球方向吃本帧相机）/ 反向半边两条（只给 pre 时 postCamera 一次都不许出现，反之亦然）/ camera 与五枚必选相在四种组合里各恰好一次 / 槽可用性（未填 与 填了但 fn 为空 两种都判"没活"——ecs_impl 调的就是这份判据）/ ensureFrameHooks 幂等（同 registry 两次同地址 + 第二次不覆盖已填的槽 + 取前回读 ctx 里没有 FrameHooks 作阳性锚点自证）/ 两个 registry 各自一份容器
+    test_config_reload_hook.cppm  # 帧边界挂点组合追加（被测 = rgl/frame/ecs.cppm appendConfigReloadHook）：装配序=执行序 ABC / 空动作不建钩子 / 已有空钩子时补进去不崩 / 不去重 / 两 registry 隔离；实测 bug = wireHotReload 末尾 ctx().emplace 走 try_emplace，后挂的文件热重载被静默丢弃（日志仍喊“已启动”）。M1 改回 emplace → ABC 变 A；M2 换 prev/next 序 → CBA；M3 删空动作早退 → 空 registry 建钩子；M4 对空 prev 调用 → bad_function_call；M5 去重 → 两次变一次
     test_heap_slot_audit.cppm   # 债-140 第三击①：描述符堆槽内容对账（恒等 / 清零 / 快照本身是零 / 陈旧地址 / 长度不符 五种现场两两可分）+ 第四击Ⓐ：烘入 mapping 对账（六种现场两两可分）
     test_mdi_rows.cppm           # ★M-0（§19.3）MDI 行表构建器：行序=候选序 + 前 12B 对账 Vk 结构 + stride 合法性 + 四条不变量反向用例（错误串两两不同）+ 配置键探针
                                  # + ★M-1a（§19.5）尺寸/偏移算术：🔴 argsOffset 与 rowBase 同源 + 07089/07090 合一闭式边界 + 容量少 1 字节必红

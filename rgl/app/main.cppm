@@ -1508,7 +1508,8 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 export void wireHotReload(entt::registry& registry);
 
 /**
- * 编辑器 doc 通道的引擎侧接线（定义在 main:mesh_doc，由 wireHotReload 首行调用）。
+ * 编辑器 doc 通道的引擎侧接线（定义在 main:mesh_doc，由 wireHotReload **末尾**调用，
+ * 排在文件热重载之后）。
  * 建 `shared_ptr<EditorChannel>` 存进 registry.ctx()（后续 wx 编辑器替换发布者即可，doc
  * 格式仍由 mesh_doc::parseMeshDoc 裁决）；stub 编辑器在装配期建 `MeshEditorSession`
  * （doc 权威副本 + 命令栈）并发布首版，随后按 `RGL_EDITOR_PROBE` 的占位脚本在指定帧
@@ -1516,7 +1517,8 @@ export void wireHotReload(entt::registry& registry);
  * publishApplyReport，再按 view.docGeneration ≤ 已应用 doc 序号把选中（doc id → objectSlot）
  * 写进 SelectedObject。
  * 🔴 与文件热重载门无关：`config_reload` 默认关（mesh_grid 那份 diagnostics.lua 就是关的），
- * 但画面必须由 doc 驱动，所以本函数排在门判之前；无 ConfigReloadHook 时自己 emplace。
+ * 但画面必须由 doc 驱动，所以无论门开关都接；装配时追加到 ConfigReloadHook 链尾（无钩子则
+ * 自己 emplace），且排在文件热重载之后——doc 投影压过配置驱动的写入。
  * @param registry 场景 registry（写 ctx + ConfigReloadHook 挂点；闭包在其生命周期内只读引用）
  */
 export void wireMeshDocDrain(entt::registry& registry);

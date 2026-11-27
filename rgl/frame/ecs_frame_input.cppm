@@ -308,6 +308,34 @@ export void configReloadTick(entt::registry& rg) {
 	hook->poll();
 }
 
+/**
+ * appendConfigReloadHook 定义（契约见 ecs.cppm 同名声明）。住本分区而不是 `:impl`：
+ * 它和 `configReloadTick` 是同一个挂点的两端（写链 / 读链），且 `:impl` 的代码行已贴
+ * 500 行护栏。
+ *
+ * 🔴 不能靠 `ctx().emplace` 改已有钩子：entt 的 `registry_context::emplace` 走
+ * `dense_map::try_emplace`，同类型已存在时**不替换**、返回旧对象。空钩子要补动作必须
+ * 直接写 `hook->poll`，不能再来一次 emplace。
+ */
+void appendConfigReloadHook(entt::registry& registry, std::function<void()> poll) {
+	if (!poll)
+		return;
+	auto* hook = registry.ctx().find<ConfigReloadHook>();
+	if (hook == nullptr) {
+		registry.ctx().emplace<ConfigReloadHook>(ConfigReloadHook{.poll = std::move(poll)});
+		return;
+	}
+	if (!hook->poll) {
+		hook->poll = std::move(poll);
+		return;
+	}
+	auto prev = std::move(hook->poll);
+	hook->poll = [prev = std::move(prev), next = std::move(poll)] {
+		prev();
+		next();
+	};
+}
+
 /** 脚本化点选探针（diagnostics.picking_probe = {frame,x,y}）：第 frame 帧发一次请求
  *  ——headless 无鼠标验证全链（本帧 request → 帧末 record → 下帧 applyPickedSlot 处置集）。
  * 门关（frame=0）= 零行为。 */
