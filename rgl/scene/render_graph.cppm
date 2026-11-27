@@ -1333,8 +1333,8 @@ export bool decoratePickingPass(RgGraphDesc& desc);
 
 /**
  * 高亮装饰（Phase 10 批 10.7）：往图里加一个 highlight drawMesh pass
- * （state="highlight"、drawSource="opaque" —— 执行器以克隆管线重放并**按材质过滤**
- * opaque 段，只画选中材质的 draw，见 vkrenderer）。
+ * （state="highlight"、drawSource="opaque" —— 执行器以克隆管线重放并**按 objectSlot 集合过滤**
+ * opaque 段，只画选中实体及其子树的 draw，见 vkrenderer）。
  *
  * 与 picking pass 的三点关键差异：
  *  1. **不新增附件**——写既有场景色附件（loadOp=load 保留已渲画面）+ 既有 depth

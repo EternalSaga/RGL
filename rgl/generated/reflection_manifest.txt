@@ -68,7 +68,7 @@ eb152108487f9470b241c75f1177a06f03f526b3  rgl/shaders/contact_shadow_ss.frag.sla
 e9fd016660fbc17933e695bfb8503fdf1496d78b  rgl/shaders/cull_tables.slang
 312c5cfc92491043ed4da77306b88d66c395696b  rgl/shaders/deferred_geometry.frag.slang
 c34f5197d24fe71feeca5da85eab2ddc11ce54e1  rgl/shaders/env.slang
-110ade1692463f7e16bc2c40c4123d54d5dabf2a  rgl/shaders/highlight.frag.slang
+e87c84925afb5191b3b4920fd887b7e30e0d9585  rgl/shaders/highlight.frag.slang
 ed9566632545b937e5c2906593fcc25fca9e84bf  rgl/shaders/izb_mask.frag.slang
 a9a0f1a2a7b00ff91f695126792a0a8ce8c61533  rgl/shaders/izb_mask.mesh.slang
 4db3ff366c33324854e0765fce315c66a8c7bb12  rgl/shaders/light.frag.slang
@@ -160,7 +160,7 @@ eb152108487f9470b241c75f1177a06f03f526b3  rgl/shaders/contact_shadow_ss.frag.sla
 e9fd016660fbc17933e695bfb8503fdf1496d78b  rgl/shaders/cull_tables.slang
 312c5cfc92491043ed4da77306b88d66c395696b  rgl/shaders/deferred_geometry.frag.slang
 c34f5197d24fe71feeca5da85eab2ddc11ce54e1  rgl/shaders/env.slang
-110ade1692463f7e16bc2c40c4123d54d5dabf2a  rgl/shaders/highlight.frag.slang
+e87c84925afb5191b3b4920fd887b7e30e0d9585  rgl/shaders/highlight.frag.slang
 ed9566632545b937e5c2906593fcc25fca9e84bf  rgl/shaders/izb_mask.frag.slang
 a9a0f1a2a7b00ff91f695126792a0a8ce8c61533  rgl/shaders/izb_mask.mesh.slang
 4db3ff366c33324854e0765fce315c66a8c7bb12  rgl/shaders/light.frag.slang
@@ -232,7 +232,7 @@ c34f5197d24fe71feeca5da85eab2ddc11ce54e1  rgl/shaders/env.slang
 8216ea99e8ba46f5083deb81ef776b8c8a26497a  rgl/shaders/env_prefilter.comp.slang
 b823e0c7dcda2ab805da35003bb22db9bc27705a  rgl/shaders/evssm_downsample.comp.slang
 f53fa5cbaab8f465ae2bdaf35b2664be9419b716  rgl/shaders/evssm_moments.comp.slang
-110ade1692463f7e16bc2c40c4123d54d5dabf2a  rgl/shaders/highlight.frag.slang
+e87c84925afb5191b3b4920fd887b7e30e0d9585  rgl/shaders/highlight.frag.slang
 f39f58eeeae71d90b69b1568d9535c1028508803  rgl/shaders/izb_create.comp.slang
 ed9566632545b937e5c2906593fcc25fca9e84bf  rgl/shaders/izb_mask.frag.slang
 a9a0f1a2a7b00ff91f695126792a0a8ce8c61533  rgl/shaders/izb_mask.mesh.slang
@@ -324,7 +324,7 @@ c34f5197d24fe71feeca5da85eab2ddc11ce54e1  rgl/shaders/env.slang
 8216ea99e8ba46f5083deb81ef776b8c8a26497a  rgl/shaders/env_prefilter.comp.slang
 b823e0c7dcda2ab805da35003bb22db9bc27705a  rgl/shaders/evssm_downsample.comp.slang
 f53fa5cbaab8f465ae2bdaf35b2664be9419b716  rgl/shaders/evssm_moments.comp.slang
-110ade1692463f7e16bc2c40c4123d54d5dabf2a  rgl/shaders/highlight.frag.slang
+e87c84925afb5191b3b4920fd887b7e30e0d9585  rgl/shaders/highlight.frag.slang
 f39f58eeeae71d90b69b1568d9535c1028508803  rgl/shaders/izb_create.comp.slang
 ed9566632545b937e5c2906593fcc25fca9e84bf  rgl/shaders/izb_mask.frag.slang
 a9a0f1a2a7b00ff91f695126792a0a8ce8c61533  rgl/shaders/izb_mask.mesh.slang
@@ -440,7 +440,7 @@ eb152108487f9470b241c75f1177a06f03f526b3  rgl/shaders/contact_shadow_ss.frag.sla
 e9fd016660fbc17933e695bfb8503fdf1496d78b  rgl/shaders/cull_tables.slang
 312c5cfc92491043ed4da77306b88d66c395696b  rgl/shaders/deferred_geometry.frag.slang
 c34f5197d24fe71feeca5da85eab2ddc11ce54e1  rgl/shaders/env.slang
-110ade1692463f7e16bc2c40c4123d54d5dabf2a  rgl/shaders/highlight.frag.slang
+e87c84925afb5191b3b4920fd887b7e30e0d9585  rgl/shaders/highlight.frag.slang
 ed9566632545b937e5c2906593fcc25fca9e84bf  rgl/shaders/izb_mask.frag.slang
 a9a0f1a2a7b00ff91f695126792a0a8ce8c61533  rgl/shaders/izb_mask.mesh.slang
 4db3ff366c33324854e0765fce315c66a8c7bb12  rgl/shaders/light.frag.slang

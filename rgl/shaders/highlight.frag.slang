@@ -8,8 +8,9 @@
 // 正对相机的面几乎不亮，掠射的轮廓边缘亮。这样高亮不遮挡材质本身的调参效果
 // （调 roughness/metallic 时仍能看清表面高光变化），只勾出边界。
 //
-// 选中范围 = **整个材质**（同 MaterialRef.material 的全部实体一起亮），不是单个实例。
-// 这个「哪些 draw 要亮」的判定在 CPU 侧（Renderer 按 materialId 过滤 draw list），
+// 选中范围 = **选中实体及其子树**（render_list 把它们的 objectSlot 展开成升序集合），
+// 不是材质：材质是共享资产，按材质过滤会让同预设的实体一起亮（16 根 proc_box 全亮）。
+// 这个「哪些 draw 要亮」的判定在 CPU 侧（Renderer 按 objectSlot 集合过滤 draw list），
 // 本 frag 只管「亮的那部分画成什么样」——不需要任何 per-object 选中标志进 scene data，
 // 故不改 ObjectDraw 布局、不触发 just reflect 的字节契约重生成。
 //

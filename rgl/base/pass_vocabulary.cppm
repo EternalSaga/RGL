@@ -65,7 +65,7 @@ export inline constexpr std::array<RgStateName, 18> kAllPassStates{{
 	{"opaque", RgStateScope::meshPass},
 	{"transparent", RgStateScope::meshPass},
 	{"picking", RgStateScope::meshPass},       // 批 10.5：id pass 重放 opaque 段
-	{"highlight", RgStateScope::meshPass},     // 批 10.7：高亮 pass 按材质过滤重放
+	{"highlight", RgStateScope::meshPass},     // 批 10.7：高亮 pass 按 objectSlot 集合过滤重放
 	{"shadow", RgStateScope::meshPass},        // 批 11.2：depth-only 阴影 pass
 	{"light", RgStateScope::fullscreenPass},
 	{"ao", RgStateScope::fullscreenPass},      // 批 11.4：SSAO 全屏终图
