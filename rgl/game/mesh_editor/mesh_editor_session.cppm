@@ -22,11 +22,17 @@ module;
  * 越界格子、高度与现值相同：返回 nullopt，**不记录命令、不发布**。否则命令栈里会堆积
  * 无效果的撤销步，用户按 Ctrl+Z 像卡住；通道也会白白多一版。
  *
- * ## 两个通道互不干扰
- * 一条命令同时携带高度改动与道具放置：撤销先反序写回高度、再移除本命令放置的道具；重做
- * 反过来。道具按 cell 升序插回 `doc.props`，所以撤销/重做/取消之后 doc 仍保持"升序无重复"
- * 这条硬契约。一笔之内按通道分别去重：同一格的高度改动只算一次、同一格的放置只算一次；
- * 已占用格再次经过 = 无变化、不发布（放置是幂等的）。
+ * ## 三个通道互不干扰
+ * 一条命令可同时携带高度改动、道具放置与道具平移：撤销先反序写回高度、再移除本命令放置的
+ * 道具、最后把平移搬回原格；重做按正向再写一遍。道具按 cell 升序插回 `doc.props`，所以
+ * 撤销/重做/取消之后 doc 仍保持"升序无重复"这条硬契约。一笔之内按通道分别去重：同一格的
+ * 高度改动只算一次、同一格的放置只算一次；已占用格再次经过 = 无变化、不发布（放置是幂等的）。
+ *
+ * ## 推箱是"平移道具"，不是"放置 + 删除"
+ * 推箱命令记的是 `(from, to)` 一对格：撤销搬回 `from`、重做搬回 `to`。若拆成"删一个 +
+ * 放一个"，撤销栈里会出现两条命令、Ctrl+Z 要按两次才退回一步，而且中途会出现"箱子消失"
+ * 的一帧。合法性全部来自 `mesh_grid_rules::planPush`（同层、正交、目标空格、不连推），
+ * 会话不复制第二套规则；规则拒绝 = nullopt、不记录、不发布。
  *
  * ## 一笔拖动 = 一条命令，但可以边拖边发
  * 笔画的正确性有两半，缺一半都不像编辑器：**松手后按一次 Ctrl+Z 要把整笔退回去**（不是
@@ -46,6 +52,7 @@ export module mesh_editor_session;
 import rlstd;
 import mesh_doc;         // MeshDoc / toLuaSource
 import editor_channel;   // DocSnapshot（发布载荷，不碰槽）
+import mesh_grid_rules;  // planPush / GridDir（推箱合法性唯一来源）
 
 namespace RGL {
 
@@ -61,13 +68,22 @@ export struct PropEdit {
 	uint32_t cell = 0;  ///< 被放上道具的 row*width+col
 };
 
-/** 一条可撤销命令 = 一起提交的两通道改动（高度 + 道具）。 */
+/** 一条道具平移编辑（推箱）：撤销搬回 from、重做搬回 to。 */
+export struct PropMove {
+	uint32_t from = 0;  ///< 移动前所在格
+	uint32_t to = 0;    ///< 移动后所在格
+};
+
+/** 一条可撤销命令 = 一起提交的三通道改动（高度 + 道具放置 + 道具平移）。 */
 export struct DocCommand {
 	std::vector<HeightEdit> heights;  ///< 高度改动
 	std::vector<PropEdit> props;      ///< 道具放置
+	std::vector<PropMove> propMoves;  ///< 道具平移（推箱）
 
-	/** 两个通道都没改动 = 空命令（不入撤销栈）。 */
-	[[nodiscard]] bool empty() const { return heights.empty() && props.empty(); }
+	/** 三个通道都没改动 = 空命令（不入撤销栈）。 */
+	[[nodiscard]] bool empty() const {
+		return heights.empty() && props.empty() && propMoves.empty();
+	}
 };
 
 /** 笔刷语义：设高度 / 抬一层 / 降一层 / 放置道具（Place 忽略 value 参数）。 */
@@ -125,6 +141,18 @@ public:
 	 * @return 新快照（领下一个发布序号）；越界 / 与现值相同 = nullopt（不记录、不发布）
 	 */
 	std::optional<DocSnapshot> setHeight(uint32_t cell, uint32_t height);
+
+	/**
+	 * 推箱：把 `cell` 上的道具沿 `dir` 平移一格（撤销/重做各一步）。
+	 *
+	 * 合法性不在这里复制：调用 `mesh_grid_rules::planPush`，同层 / 正交 / 目标空格 /
+	 * 不连推四条全由规则模块判。规则拒绝 / 起点无道具 / 拖动中 = nullopt（不记录、不发布）。
+	 * 只推一格，不做连锁；对角推箱 v1 不支持。
+	 * @param cell 箱子所在格
+	 * @param dir 推动方向（正交；对角会被规则拒绝）
+	 * @return 新快照；被拒绝 = nullopt
+	 */
+	std::optional<DocSnapshot> pushProp(uint32_t cell, GridDir dir);
 
 	/**
 	 * 撤销最近一条编辑：先反序写回高度，再移除本命令放置的道具，移入重做栈。
@@ -261,6 +289,19 @@ inline std::optional<DocSnapshot> MeshEditorSession::setHeight(uint32_t cell, ui
 	return snapshot();
 }
 
+inline std::optional<DocSnapshot> MeshEditorSession::pushProp(uint32_t cell, GridDir dir) {
+	// 拖动中不插独立命令，理由同 setHeight：撤销栈粒度会被搅乱。
+	if (open)
+		return std::nullopt;
+	const std::expected<GridPush, GridBlock> plan = planPush(document, cell, dir);
+	if (!plan)
+		return std::nullopt;
+	removeProp(document.props, plan->from);
+	insertPropSorted(document.props, plan->to);
+	pushCommand(DocCommand{.propMoves = {PropMove{.from = plan->from, .to = plan->to}}});
+	return snapshot();
+}
+
 inline std::optional<DocSnapshot> MeshEditorSession::undo() {
 	if (open || undoStack.empty())
 		return std::nullopt;
@@ -272,6 +313,10 @@ inline std::optional<DocSnapshot> MeshEditorSession::undo() {
 		document.heights[it->cell] = it->oldHeight;
 	for (const PropEdit& edit : command.props)
 		removeProp(document.props, edit.cell);
+	for (auto it = command.propMoves.rbegin(); it != command.propMoves.rend(); ++it) {
+		removeProp(document.props, it->to);
+		insertPropSorted(document.props, it->from);
+	}
 	redoStack.push_back(std::move(command));
 	return snapshot();
 }
@@ -285,6 +330,10 @@ inline std::optional<DocSnapshot> MeshEditorSession::redo() {
 		document.heights[edit.cell] = edit.newHeight;
 	for (const PropEdit& edit : command.props)
 		insertPropSorted(document.props, edit.cell);
+	for (const PropMove& move : command.propMoves) {
+		removeProp(document.props, move.from);
+		insertPropSorted(document.props, move.to);
+	}
 	undoStack.push_back(std::move(command));
 	return snapshot();
 }

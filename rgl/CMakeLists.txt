@@ -813,7 +813,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/param_pages_impl.cppm"
 )
 
-# ── rlgame：编辑器专属模块（用户裁决：编辑器逻辑不许进 rlbase / rlscene 内核）───────
+# ── rlgame：游戏侧模块（当前 = 网格编辑器；用户裁决：编辑器/游戏规则不许进 rlbase / rlscene 内核）───────
 # 依赖方向只有 `rgl(app) → rlgame → rlscene/rlbase`；内核四库不得 import 本清单任何成员。
 # `.cppm` 住在 rgl/game/<子域>/（本刀 = mesh_editor），不占五层目录名。
 # 三枚模块此前分别在 rlbase / rlscene，现整体搬来：契约逐字不变（editor_channel 的
@@ -826,6 +826,7 @@ set(RGL_GAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_editor_session.cppm"  # 编辑器的 doc 权威副本 + 命令栈：setHeight/undo/redo 各自领新发布序号（撤销重放旧内容也是新序号），改完直接产出 DocSnapshot。零设备零 ECS，只依赖 mesh_doc + editor_channel ⟹ rlgame；判据 = tests/test_mesh_editor_session.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_doc_pick.cppm"  # 编辑器侧本地拾取：射线 vs 每格 AABB（足迹固定 1×1、y∈[0,h]），最近命中、空格跳过。射线由 camera::screenRay 换算（共享唯一实现）⟹ rlgame；判据 = tests/test_mesh_doc_pick.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_doc_stroke.cppm"  # 一笔拖动的路径：格子空间 Bresenham 补线（不含起点含终点）+ 一笔内去重 + 拖出网格断笔。只答"这一笔碰过哪些格"，不改 doc/不碰 registry ⟹ rlgame；判据 = tests/test_mesh_doc_stroke.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_grid_rules.cppm"  # 网格移动/推箱规则核心：8 向偏移、同层判定、对角防穿角、正交推一格且不连推。只返回计划、不改 doc；编辑器工具与后续试玩运行时共用同一份 canStep/planPush ⟹ rlgame；判据 = tests/test_mesh_grid_rules.cppm（会话侧推箱命令在 test_mesh_editor_session）
 )
 
 set(RGL_APP_MODULE_SOURCES

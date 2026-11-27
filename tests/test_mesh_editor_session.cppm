@@ -24,6 +24,9 @@ module;
  *  M12 `redo` 不按升序插回 props → 「重做按升序放回」+ payload 往返红。
  *  M13 `cancelStroke` 不回滚 props → 「取消把放置也回滚」红。
  *  M14 高度/道具拆成两条撤销命令 → 「两个通道一条命令」红。
+ *  M15 `pushProp` 撤销时仍按正向搬（`to` → `from` 写反）→ 「推箱撤销搬回」红。
+ *  M16 `pushProp` 被规则拒绝也发布 → 「被拒绝不领序号」红。
+ *  M17 推箱后不重排 `props`（改原地不动 / 只 append）→ 「props 仍升序」红。
  *
  * ## 期望值出处
  * 高度/序号全部由测试直接给定；payload 走真实的 `parseLuaConfig` + `parseMeshDoc`，
@@ -35,6 +38,7 @@ import rlstd;
 import mesh_doc;             // MeshDoc / parseMeshDoc / toLuaSource
 import editor_channel;      // DocSnapshot
 import mesh_editor_session; // MeshEditorSession
+import mesh_grid_rules;     // GridDir（推箱方向的来源）
 import lua_config;          // parseLuaConfig（与引擎侧消费 payload 同一条路）
 
 namespace RGL {
@@ -64,6 +68,17 @@ MeshDoc parsePayload(std::string_view payload) {
 
 MeshEditorSession makeSession() {
 	auto session = MeshEditorSession::create(makeDoc());
+	REQUIRE(session.has_value());
+	return std::move(*session);
+}
+
+/** 推箱夹具：把 makeDoc 的形状换成给定高度/道具，其余字段不变。 */
+MeshEditorSession makePushSession(std::vector<uint32_t> heights,
+	std::vector<uint32_t> props) {
+	MeshDoc doc = makeDoc();
+	doc.heights = std::move(heights);
+	doc.props = std::move(props);
+	auto session = MeshEditorSession::create(std::move(doc));
 	REQUIRE(session.has_value());
 	return std::move(*session);
 }
@@ -360,6 +375,92 @@ TEST_CASE("session：cancelStroke 把放置也回滚且保留重做分支") {
 	CHECK(session.redoDepth() == 1u);  // 那个分支仍然有效
 	REQUIRE(session.redo().has_value());
 	CHECK(session.doc().heights[0] == 9u);
+}
+
+TEST_CASE("session：推箱平移一格、撤销搬回、重做再推回（每次领新序号）") {
+	MeshEditorSession session = makePushSession({2, 2, 2, 2, 2, 2}, {1});
+	const DocSnapshot first = session.initialSnapshot();
+
+	const auto pushed = session.pushProp(1, GridDir::East);
+	REQUIRE(pushed.has_value());
+	CHECK(pushed->generation == first.generation + 1);
+	CHECK(session.doc().props == std::vector<uint32_t>{2u});
+	CHECK(session.undoDepth() == 1u);
+	CHECK(parsePayload(pushed->payload).props == std::vector<uint32_t>{2u});
+
+	const auto undo = session.undo();
+	REQUIRE(undo.has_value());
+	CHECK(undo->generation == first.generation + 2);
+	CHECK(session.doc().props == std::vector<uint32_t>{1u});
+	CHECK(session.redoDepth() == 1u);
+
+	const auto redo = session.redo();
+	REQUIRE(redo.has_value());
+	CHECK(redo->generation == first.generation + 3);
+	CHECK(session.doc().props == std::vector<uint32_t>{2u});
+	CHECK(session.undoDepth() == 1u);
+}
+
+TEST_CASE("session：推箱被规则拒绝 = 不记录、不发布（阳性锚点先钉序号）") {
+	// 四类拒绝各用一份夹具，避免"失败一次之后状态已经变了"的误判。
+	{
+		MeshEditorSession occupied = makePushSession({2, 2, 2, 2, 2, 2}, {1, 2});
+		const uint64_t before = occupied.initialSnapshot().generation;
+		CHECK_FALSE(occupied.pushProp(1, GridDir::East).has_value());  // 目标格已有箱子（不连推）
+		CHECK(occupied.lastGeneration() == before);
+		CHECK(occupied.doc().props == std::vector<uint32_t>{1u, 2u});
+		CHECK(occupied.undoDepth() == 0u);
+	}
+	{
+		MeshEditorSession cliff = makePushSession({2, 2, 5, 2, 2, 2}, {1});
+		const uint64_t before = cliff.initialSnapshot().generation;
+		CHECK_FALSE(cliff.pushProp(1, GridDir::East).has_value());  // 目标格不同层
+		CHECK(cliff.lastGeneration() == before);
+		CHECK(cliff.doc().props == std::vector<uint32_t>{1u});
+	}
+	{
+		MeshEditorSession edge = makePushSession({2, 2, 2, 2, 2, 2}, {2});
+		const uint64_t before = edge.initialSnapshot().generation;
+		CHECK_FALSE(edge.pushProp(2, GridDir::East).has_value());  // 箱子后面越界
+		CHECK(edge.lastGeneration() == before);
+	}
+	{
+		MeshEditorSession empty = makePushSession({2, 2, 2, 2, 2, 2}, {});
+		const uint64_t before = empty.initialSnapshot().generation;
+		CHECK_FALSE(empty.pushProp(1, GridDir::East).has_value());  // 起点没有道具
+		CHECK(empty.lastGeneration() == before);
+	}
+	{
+		MeshEditorSession diagonal = makePushSession({2, 2, 2, 2, 2, 2}, {1});
+		CHECK_FALSE(diagonal.pushProp(1, GridDir::NorthEast).has_value());  // 对角推 v1 不支持
+	}
+}
+
+TEST_CASE("session：推箱跨过别的格子后 props 仍升序无重复；新推箱截断重做") {
+	MeshEditorSession session = makePushSession({2, 2, 2, 2, 2, 2}, {0, 2});
+	(void)session.initialSnapshot();
+	// 0 → 1 落在已有道具 2 前面，插入必须保持升序
+	const auto pushed = session.pushProp(0, GridDir::East);
+	REQUIRE(pushed.has_value());
+	CHECK(session.doc().props == std::vector<uint32_t>{1u, 2u});
+
+	REQUIRE(session.undo().has_value());
+	REQUIRE(session.redoDepth() == 1u);
+	// 新推箱（不是重做）必须清掉重做分支
+	const auto fresh = session.pushProp(0, GridDir::East);
+	REQUIRE(fresh.has_value());
+	CHECK(session.doc().props == std::vector<uint32_t>{1u, 2u});
+	CHECK(session.redoDepth() == 0u);
+}
+
+TEST_CASE("session：笔画进行中推箱被拒且不发布") {
+	MeshEditorSession session = makePushSession({2, 2, 2, 2, 2, 2}, {1});
+	const uint64_t before = session.initialSnapshot().generation;
+	session.beginStroke();
+	CHECK_FALSE(session.pushProp(1, GridDir::East).has_value());
+	CHECK(session.doc().props == std::vector<uint32_t>{1u});
+	CHECK(session.lastGeneration() == before);
+	CHECK_FALSE(session.endStroke());  // 空笔画不入栈
 }
 
 }  // namespace

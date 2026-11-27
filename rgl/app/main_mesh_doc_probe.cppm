@@ -26,7 +26,8 @@ import rlstd;
 import ecs;                  // RenderExtent（拾取用的 viewport 尺寸，帧 ctx 里取）
 import editor_channel;       // DocSnapshot / ViewSnapshot / EditorChannel
 import mesh_doc;              // MeshDoc
-import mesh_editor_session;  // MeshEditorSession / BrushMode（笔画 / undo）
+import mesh_editor_session;  // MeshEditorSession / BrushMode（笔画 / undo / 推箱）
+import mesh_grid_rules;      // GridDir / planPush / gridBlockName（推箱原因可归因）
 import mesh_doc_pick;        // pickMeshDoc（本地拾取）
 import mesh_doc_stroke;      // MeshDocStroke（一笔拖动的路径）
 import camera;               // cameraView / composeProj / screenRay（与渲染器同源）
@@ -35,16 +36,26 @@ import rllogger;
 namespace RGL {
 
 /** 占位探针的脚本步（正式编辑器由 UI/脚本产生命令；这里只为无头验收出图）。 */
-export enum class ProbeAction : uint8_t { SetHeight, Undo, Pick, StrokePress, StrokeMove, StrokeRelease };
+export enum class ProbeAction : uint8_t {
+	SetHeight,
+	Undo,
+	Pick,
+	StrokePress,
+	StrokeMove,
+	StrokeRelease,
+	PlaceProp,  ///< 在某格直接放一枚道具（不经像素；推箱脚本用来布置箱子）
+	PushProp,   ///< 把某格的道具沿 dir 推一格（规则拒绝 = 只记日志、不发布）
+};
 
-/** 一步占位编辑：第 frame 帧执行 action（cell/height 只在 SetHeight 时有意义；
+/** 一步占位编辑：第 frame 帧执行 action（cell/height 只在 SetHeight/PlaceProp/PushProp 时有意义；
  *  pixel 只在 Pick / 笔画三步时有意义，单位 = 渲染像素、左上原点；
- *  笔画的 height 只在 StrokePress 时有意义 = 笔刷高度）。 */
+ *  笔画的 height 只在 StrokePress 时有意义 = 笔刷高度；dir 只在 PushProp 时有意义）。 */
 export struct ProbeStep {
 	uint64_t frame = 0;      ///< 第几帧执行（从 1 起，= 帧首 poll 的调用序号）
 	ProbeAction action = ProbeAction::SetHeight;
-	uint32_t cell = 0;       ///< SetHeight 的格子
+	uint32_t cell = 0;       ///< SetHeight / PlaceProp / PushProp 的格子
 	uint32_t height = 0;     ///< SetHeight 的目标高度 / StrokePress 的笔刷高度
+	GridDir dir = GridDir::East;  ///< PushProp 的推动方向
 	glm::vec2 pixel{0.0f, 0.0f};  ///< Pick / 笔画的像素坐标（像素中心约定见 camera::screenRay）
 };
 
@@ -60,34 +71,10 @@ export struct Probe {
 };
 
 /**
- * 读 `RGL_EDITOR_PROBE`：
- *   · 未设 / "none" → 不编辑（基线图，等价于手工改 Lua 重跑）；
- *   · "raise"        → 第 5 帧把 doc id=5 从 4 抬到 5（出「改过」的图）；
- *   · "raise-undo"   → 第 5 帧抬高、第 20 帧撤销（出「撤销回来」的图，应与基线逐像素同）；
- *   · "pick-a"/"pick-b" → 第 5 帧在固定像素上做**本地拾取**，把命中的 doc id 作为选中发布。
- *     两个像素落在画面上不同的柱子（左前 / 右后），用来证明选中随像素变、不是常量；
- *   · "paint"        → 第 5 帧在 (438,259) 落笔（doc id=12），第 7 帧拖到 (915,358)（id=6，
- *     中间补出 id=9），第 9 帧拖到 (1161,259)（id=3），第 11 帧松手：四格抬高到 5，
- *     **整笔只占一条撤销步**；
- *   · "paint-undo"   → 同上一笔，第 20 帧撤销一次（整笔退回，应与基线逐像素同）；
- *   · "place"        → 与 paint 同一组像素/帧号，但笔刷工具 = Place：四个格各放一枚道具，
- *     整笔仍是一条撤销步；"place-undo" 在第 20 帧撤销一次（应与基线逐字节同）；
- *   · "place-click"  → **只落笔 + 松手**（第 5 帧 (438,259)、第 9 帧松手，不移动）：
- *     只有落笔格 cell 12 被放一枚道具。这条是单击场景的阳性判据——没有它，"落笔格只住在
- *     `touched` 里、moveTo 不再带出来"的桥接 bug 会漏网（画面 0 枚球、日志却说 1 枚）；
- *     "place-click-undo" 在第 20 帧撤销一次（应与基线逐字节同）。
- *     三个像素由「格子顶面中心投影」反算并对拍过拾取（见 docs 里那一刀的读数）：
- *     屏幕上是一条近乎水平的拖动，映射到格子上是 (3,0)→(2,1)→(1,2)→(0,3) 的对角线——
- *     两帧之间跨两格，正好逼出"补线"这条行为。
- * 为什么用环境变量而不是配置键：这是**占位编辑器**的临时脚本，不属于 doc、也不属于场景配置；
- * 正式编辑器的命令来自 UI，届时整段删掉。未知值 = warn + 不编辑（不静默跑默认脚本）。
- * @return 按环境选出的脚本（无脚本 = 空 steps）
+ * 简单探针（单步改动 / 拾取）：raise、raise-undo、pick-a、pick-b。
+ * 返回 nullopt = 名字不属于这一组（由下一个分组继续认）。
  */
-export Probe probeFromEnv() {
-	const char* raw = std::getenv("RGL_EDITOR_PROBE");
-	if (raw == nullptr || *raw == '\0' || std::string_view{raw} == "none")
-		return {};
-	const std::string_view name{raw};
+std::optional<Probe> simpleProbe(std::string_view name) {
 	if (name == "raise")
 		return Probe{.name = "raise", .steps = {{.frame = 5, .action = ProbeAction::SetHeight,
 			.cell = 5, .height = 5}}};
@@ -102,6 +89,11 @@ export Probe probeFromEnv() {
 	if (name == "pick-b")
 		return Probe{.name = "pick-b", .steps = {{.frame = 5, .action = ProbeAction::Pick,
 			.pixel = {985.0f, 250.0f}}}};
+	return std::nullopt;
+}
+
+/** 笔画脚本：paint / place / place-click 及其 undo 变体。返回 nullopt = 不属于这一组。 */
+std::optional<Probe> strokeProbe(std::string_view name) {
 	// 拖动一笔：落笔 → 两次拖动（其中一次跨两格，逼出补线）→ 松手。
 	const std::vector<ProbeStep> paintSteps{
 		{.frame = 5, .action = ProbeAction::StrokePress, .height = 5, .pixel = {438.0f, 259.0f}},
@@ -133,9 +125,89 @@ export Probe probeFromEnv() {
 		steps.push_back({.frame = 20, .action = ProbeAction::Undo});
 		return Probe{.name = "place-click-undo", .steps = std::move(steps), .place = true};
 	}
+	return std::nullopt;
+}
+
+/** 推箱脚本：push / push-placed / push-undo / push-blocked。返回 nullopt = 不属于这一组。 */
+std::optional<Probe> pushProbe(std::string_view name) {
+	// cell 8/9/10 原本是 2/3/1 三层；把 8 与 10 抬到 3 ⟹ 三格同层。
+	// 第 7 帧在 9 放箱子，第 8 帧往东推一格到 10——箱子目标格空、同层、正交。
+	const std::vector<ProbeStep> pushSteps{
+		{.frame = 5, .action = ProbeAction::SetHeight, .cell = 8, .height = 3},
+		{.frame = 6, .action = ProbeAction::SetHeight, .cell = 10, .height = 3},
+		{.frame = 7, .action = ProbeAction::PlaceProp, .cell = 9},
+		{.frame = 8, .action = ProbeAction::PushProp, .cell = 9, .dir = GridDir::East}};
+	if (name == "push")
+		return Probe{.name = "push", .steps = pushSteps};
+	if (name == "push-placed") {
+		// 只做前 3 步（抬平 + 放箱子），不推：作为 push 的对照图，
+		// 两张图之差应只落在箱子从 9 移到 10 这一处（不是整排柱子重画）。
+		std::vector<ProbeStep> steps(pushSteps.begin(), pushSteps.begin() + 3);
+		return Probe{.name = "push-placed", .steps = std::move(steps)};
+	}
+	if (name == "push-undo") {
+		// 四次撤销按逆序退回：推箱、放置、抬 10、抬 8 ⟹ 应与基线逐字节相同。
+		std::vector<ProbeStep> steps = pushSteps;
+		for (uint64_t frame = 20; frame <= 23; ++frame)
+			steps.push_back({.frame = frame, .action = ProbeAction::Undo});
+		return Probe{.name = "push-undo", .steps = std::move(steps)};
+	}
+	if (name == "push-blocked") {
+		// 9 和 10 各放一枚箱子：再推 9 往东 ⟹ 目标格已有箱子，规则拒绝（不连推）。
+		std::vector<ProbeStep> steps{
+			{.frame = 5, .action = ProbeAction::SetHeight, .cell = 8, .height = 3},
+			{.frame = 6, .action = ProbeAction::SetHeight, .cell = 10, .height = 3},
+			{.frame = 7, .action = ProbeAction::PlaceProp, .cell = 9},
+			{.frame = 8, .action = ProbeAction::PlaceProp, .cell = 10},
+			{.frame = 9, .action = ProbeAction::PushProp, .cell = 9, .dir = GridDir::East}};
+		return Probe{.name = "push-blocked", .steps = std::move(steps)};
+	}
+	return std::nullopt;
+}
+
+/**
+ * 读 `RGL_EDITOR_PROBE`：
+ *   · 未设 / "none" → 不编辑（基线图，等价于手工改 Lua 重跑）；
+ *   · "raise"        → 第 5 帧把 doc id=5 从 4 抬到 5（出「改过」的图）；
+ *   · "raise-undo"   → 第 5 帧抬高、第 20 帧撤销（出「撤销回来」的图，应与基线逐像素同）；
+ *   · "pick-a"/"pick-b" → 第 5 帧在固定像素上做**本地拾取**，把命中的 doc id 作为选中发布。
+ *     两个像素落在画面上不同的柱子（左前 / 右后），用来证明选中随像素变、不是常量；
+ *   · "paint"        → 第 5 帧在 (438,259) 落笔（doc id=12），第 7 帧拖到 (915,358)（id=6，
+ *     中间补出 id=9），第 9 帧拖到 (1161,259)（id=3），第 11 帧松手：四格抬高到 5，
+ *     **整笔只占一条撤销步**；
+ *   · "paint-undo"   → 同上一笔，第 20 帧撤销一次（整笔退回，应与基线逐像素同）；
+ *   · "place"        → 与 paint 同一组像素/帧号，但笔刷工具 = Place：四个格各放一枚道具，
+ *     整笔仍是一条撤销步；"place-undo" 在第 20 帧撤销一次（应与基线逐字节同）；
+ *   · "place-click"  → **只落笔 + 松手**（第 5 帧 (438,259)、第 9 帧松手，不移动）：
+ *     只有落笔格 cell 12 被放一枚道具。这条是单击场景的阳性判据——没有它，"落笔格只住在
+ *     `touched` 里、moveTo 不再带出来"的桥接 bug 会漏网（画面 0 枚球、日志却说 1 枚）；
+ *     "place-click-undo" 在第 20 帧撤销一次（应与基线逐字节同）。
+ *   · "push"          → 第 5/6 帧把 cell 8/10 抬到 3（与 9 同层）、第 7 帧在 9 放箱子、
+ *     第 8 帧往东推到 10（规则：正交、同层、目标格空）；
+ *     "push-placed" 只做前 3 步（不推）作为对照图，"push-undo" 第 20–23 帧连撤 4 次
+ *     （应与基线逐字节同），"push-blocked" 在 9/10 各放一枚再推 9（目标格已占，拒绝）。
+ *     三个像素由「格子顶面中心投影」反算并对拍过拾取（见 docs 里那一刀的读数）：
+ *     屏幕上是一条近乎水平的拖动，映射到格子上是 (3,0)→(2,1)→(1,2)→(0,3) 的对角线——
+ *     两帧之间跨两格，正好逼出"补线"这条行为。
+ * 为什么用环境变量而不是配置键：这是**占位编辑器**的临时脚本，不属于 doc、也不属于场景配置；
+ * 正式编辑器的命令来自 UI，届时整段删掉。未知值 = warn + 不编辑（不静默跑默认脚本）。
+ * @return 按环境选出的脚本（无脚本 = 空 steps）
+ */
+export Probe probeFromEnv() {
+	const char* raw = std::getenv("RGL_EDITOR_PROBE");
+	if (raw == nullptr || *raw == '\0' || std::string_view{raw} == "none")
+		return {};
+	const std::string_view name{raw};
+	if (std::optional<Probe> probe = simpleProbe(name))
+		return std::move(*probe);
+	if (std::optional<Probe> probe = strokeProbe(name))
+		return std::move(*probe);
+	if (std::optional<Probe> probe = pushProbe(name))
+		return std::move(*probe);
 	if (auto* logger = RLLogger::getInstance())
 		logger->warn("editor: 未知的 RGL_EDITOR_PROBE='{}'（只认 none/raise/raise-undo/pick-a/pick-b/"
-			"paint/paint-undo/place/place-undo/place-click/place-click-undo），按不编辑跑",
+			"paint/paint-undo/place/place-undo/place-click/place-click-undo/push/push-placed/"
+			"push-undo/push-blocked），按不编辑跑",
 			std::string{name});
 	return {};
 }
@@ -393,7 +465,71 @@ bool strokeRelease(ProbeContext& ctx) {
 }
 
 /**
- * 执行一步：Pick 发 view；SetHeight/Undo/笔画四种发 doc。日志收在各分支里，
+ * 直接在某格放一枚道具（不经像素）：推箱脚本要先布置箱子，而像素→格子那一段已经由
+ * place-click 单独钉过。走的是同一条 `beginStroke → strokeTo → endStroke` 路径，
+ * 所以它同样是一条可撤销命令、同样领一个发布序号。
+ * @return 是否真的产出了一版快照（格越界 / 已占用 = false）
+ */
+bool placePropAt(ProbeContext& ctx, uint32_t cell) {
+	auto* logger = RLLogger::getInstance();
+	if (cell >= ctx.session.doc().heights.size()) {
+		if (logger)
+			logger->warn("editor[{}]: 第 {} 帧直接放置 cell={} 越界，忽略", ctx.probe.name,
+				ctx.frame, cell);
+		return false;
+	}
+	ctx.session.beginStroke();
+	const std::optional<DocSnapshot> snapshot = ctx.session.strokeTo(
+		std::span<const uint32_t>{&cell, 1}, BrushMode::Place, 0);
+	const bool committed = ctx.session.endStroke();
+	if (!snapshot) {
+		if (logger)
+			logger->info("editor[{}]: 第 {} 帧直接放置 cell={}：该格已有道具（无变化，不发布）",
+				ctx.probe.name, ctx.frame, cell);
+		return false;
+	}
+	const uint64_t dropped = ctx.channel.publishDoc(std::move(*snapshot));
+	if (logger)
+		logger->info("editor[{}]: 第 {} 帧直接放置道具 cell={}（gen {}，{}，undo {} / redo {}）{}",
+			ctx.probe.name, ctx.frame, cell, ctx.session.lastGeneration(),
+			committed ? "已压成 1 条撤销步" : "未入栈", ctx.session.undoDepth(),
+			ctx.session.redoDepth(), dropped == 0 ? "" : "；引擎未取走的上一版被覆盖（允许）");
+	return true;
+}
+
+/**
+ * 推箱一步：先问 `planPush`（规则唯一来源）为什么能/不能推，再由会话改 doc 并发布。
+ * 规则拒绝 = 只打日志、不改 doc、不发布；这样"推不动"和"忘了发布"在日志里分得开。
+ * @return 是否真的产出了一版快照
+ */
+bool pushPropStep(ProbeContext& ctx, const ProbeStep& step) {
+	auto* logger = RLLogger::getInstance();
+	const std::expected<GridPush, GridBlock> plan =
+		planPush(ctx.session.doc(), step.cell, step.dir);
+	if (!plan) {
+		if (logger)
+			logger->warn("editor[{}]: 第 {} 帧推箱 cell={} 被规则拒绝：{}（不改 doc、不发布）",
+				ctx.probe.name, ctx.frame, step.cell, gridBlockName(plan.error()));
+		return false;
+	}
+	const std::optional<DocSnapshot> snapshot = ctx.session.pushProp(step.cell, step.dir);
+	if (!snapshot) {
+		if (logger)
+			logger->warn("editor[{}]: 第 {} 帧推箱 cell={} 计划通过但会话拒绝，未发布",
+				ctx.probe.name, ctx.frame, step.cell);
+		return false;
+	}
+	const uint64_t dropped = ctx.channel.publishDoc(std::move(*snapshot));
+	if (logger)
+		logger->info("editor[{}]: 第 {} 帧推箱 cell={} → {}（gen {}，undo {} / redo {}）{}",
+			ctx.probe.name, ctx.frame, plan->from, plan->to, ctx.session.lastGeneration(),
+			ctx.session.undoDepth(), ctx.session.redoDepth(),
+			dropped == 0 ? "" : "；引擎未取走的上一版被覆盖（允许）");
+	return true;
+}
+
+/**
+ * 执行一步：Pick 发 view；SetHeight/Undo/笔画/放道具/推箱发 doc。日志收在各分支里，
  * `driveProbe` 只负责调度。
  * @return 本步是否真的产出了一次发布（或落笔成功）
  */
@@ -408,6 +544,10 @@ bool runProbeStep(ProbeContext& ctx, const ProbeStep& step) {
 			return strokeMove(ctx, step);
 		case ProbeAction::StrokeRelease:
 			return strokeRelease(ctx);
+		case ProbeAction::PlaceProp:
+			return placePropAt(ctx, step.cell);
+		case ProbeAction::PushProp:
+			return pushPropStep(ctx, step);
 		case ProbeAction::SetHeight:
 		case ProbeAction::Undo:
 			return publishDocMutation(ctx, step);
