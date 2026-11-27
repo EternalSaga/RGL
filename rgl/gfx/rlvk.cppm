@@ -288,6 +288,7 @@ using vk::TimeDomainKHR;                      // Phase 9.3 eSwapchainLocalEXT / 
 using vk::to_string;
 using vk::TransformMatrixKHR;  // RTGI 批 2 刀 3：3×4 行主序（48B，尺寸断言在 rt_assembly_impl）
 using vk::Viewport;
+using vk::WaylandSurfaceCreateInfoKHR;  // wx 原生 Wayland 视口：外部 wl_surface 建 VkSurfaceKHR
 using vk::WriteDescriptorSet;
 using vk::WriteDescriptorSetAccelerationStructureKHR;  // GT 刀 6-A：经典 AS 描述符的 pNext 载荷（句柄数组）
 using vk::XYColorEXT;  // HDR metadata 的色度坐标（HdrMetadataEXT 的四个 primary/white 字段）

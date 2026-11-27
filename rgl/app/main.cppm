@@ -13,6 +13,8 @@ export module main;
 import rlstd;
 import camera_config;       // CameraConfig
 import input_map;           // InputMap（configs/input.lua；动作映射的唯一真相源）
+import editor_ui_link;      // EditorUiLink（wx 外壳 ↔ 引擎线程的命令/状态面）
+import external_viewport;   // ExternalViewport（wx 原生 Wayland 的 wl_subsurface → 外部 VkSurfaceKHR）
 import scene_config;        // SceneConfig
 import sim_config;          // SimTuning（T1a 时间参数包）
 import runtime_config;      // RuntimeConfig
@@ -95,6 +97,23 @@ export struct StartupConfigs {
 };
 
 /**
+ * 引擎启动方式（`main()` 决定走哪条；空结构 = 今天的普通窗口路径，逐位不变）。
+ *
+ * `x11Window != 0` 是 **wx 外壳**路径：SDL 不建自己的窗口，而是包装 wx 视口已有的
+ * X11 窗口（`SDLWindow::wrapX11`），渲染线程照旧在独立线程跑；GUI 主循环住在 wx。
+ * 此时 `editorInput=true` 让启动配置读 `input_editor.lua`（左键 = 笔画，右键 = 轨道），
+ * 并把 `editorUi` 挂进 registry ctx，供 `main:mesh_doc` 的交互驱动读写。
+ */
+export struct EngineLaunchOptions {
+	std::shared_ptr<EditorUiLink> editorUi;  ///< 空 = 没有外壳（探针/普通运行）
+	bool editorInput = false;                ///< true = 读 input_editor.lua（缺文件回落 input.lua）
+	uintptr_t x11Window = 0;                 ///< 非 0 = 包装该 X11 窗口（wx 视口，XWayland 兜底）
+	int windowWidth = 0;                     ///< 包装窗口的像素宽（兜底/日志）
+	int windowHeight = 0;                    ///< 包装窗口的像素高（兜底/日志）
+	std::shared_ptr<ExternalViewport> externalViewport;  ///< 非空 = 外部 present surface（原生 Wayland）
+};
+
+/**
  * 配置目录（相对 CWD）。**默认 `"configs"`**；环境变量 `RGL_CONFIG_DIR` 可覆盖为
  * 另一目录（绝对或相对 CWD 均可），供自动化测试把配置放到一次性目录里跑（现成使用者 =
  * `tools/smoke.py`，入口 `just smoke` / `just shot`；imgqa 的 profile 目录同款）。
@@ -118,9 +137,11 @@ export std::string configPath(const char* fileName);
 /**
  * 加载七份启动配置（camera/input/scene/runtime/diagnostics/shadow/sim）并应用诊断单例（setDiagnostics
  * 必须先于一切 GPU 对象构造——vkinstance 建 instance 时读 no_vvl）。
+ * @param editorInput true = 优先读 `input_editor.lua`（wx 编辑器：左键笔画/右键轨道）；
+ *        缺文件回落 `input.lua` 并 warn 一次。普通运行传 false。
  * @return 空 optional = 任一配置加载失败（错误已在本函数内日志）
  */
-export std::optional<StartupConfigs> loadAllConfigs();
+export std::optional<StartupConfigs> loadAllConfigs(bool editorInput = false);
 
 /**
  * 输入层 context 装配（输入 map + 每帧快照 + 动作 + 跟随目标槽 + 手柄设备）。
@@ -263,9 +284,26 @@ export std::unique_ptr<SDLWindow> createAppWindow(const RuntimeConfig& runtime,
 /**
  * 启动前置（loadAllConfigs 之后、registry 之前）：渲染图自检 → 建窗 → 派生量
  * （extent / show_after 诊断门控）。
+ * @param options 启动方式；`x11Window != 0` 时包装已有 X11 窗口（wx 视口），不新建 SDL 窗口
  * @return 空 optional = 自检失败（错误已在本函数内日志）
  */
-export std::optional<PreWindow> prepareWindow(const StartupConfigs& configs);
+export std::optional<PreWindow> prepareWindow(const StartupConfigs& configs,
+	const EngineLaunchOptions& options);
+
+/**
+ * 引擎主体：配置 → 窗口/设备 → 装配 → 帧循环（`main()` 与 wx 外壳的引擎线程共用）。
+ * @param options 启动方式（空 = 普通窗口路径）
+ * @return 进程退出码（0 = 正常；-1 = 配置/装配/渲染失败，错误已日志）
+ */
+export int runEngine(const EngineLaunchOptions& options);
+
+/**
+ * wx 编辑器外壳入口（定义在 `main:wx`）：建 wxFrame/视口/操作面板，在引擎线程上调用
+ * `runEngine`（`x11Window` = 视口 XID）。`main()` 见到 `--wx` 时调用本函数。
+ * @param argc/argv 原样透传（wxEntry 需要）
+ * @return 进程退出码
+ */
+export int runWxEditor(int argc, char** argv);
 
 /**
  * 加载 configs/render_graph.lua + `compileRenderGraph`（校验 + barrier 布局链推导）+

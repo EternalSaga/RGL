@@ -461,6 +461,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/camera.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/input_types.cppm"   # 规范化输入值层（零 SDL / 零设备）：Key/MouseButton/GamepadButton/GamepadAxis/InputSnapshot/ActionValue。拆的判据 = 输入输出类型：它是设备后端与动作层共用的**值**，既不属于 SDL 后端（rlbase 不 link SDL）也不属于规则解析（input_map）。判据 = tests/test_input_map.cppm / test_camera_follow.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/input_map.cppm"     # configs/input.lua 的解析 + 每帧 resolve（rlbase，纯 CPU）。拆的判据 = 输入形态：input_types 吃设备值，本模块吃「源文件 + 快照」吐动作，失效形态不同轴（规则错 vs 设备翻译错）。判据 = tests/test_input_map.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/external_viewport.cppm"  # 宿主窗口自建 present surface 的线程安全描述（平台/display/surface/像素尺寸/缩放）：wx 原生 Wayland 的 wl_subsurface 走外部 VkSurfaceKHR 时用。零 Vulkan/SDL/wx ⟹ rlbase；GUI 线程写尺寸、引擎线程读
     "${CMAKE_CURRENT_SOURCE_DIR}/base/procedural_geometry.cppm"  # RTGI 批 1：程序化几何生成器（盒 / UV 球）。三条光追依赖性质（绕序朝外 / 全局索引 / UV 手性一致）全部闭式可判，零设备 ⟹ rlbase。判据 = tests/test_procedural_geometry.cppm；为什么需要它 → docs/rtgi_plan.md §9.5
     "${CMAKE_CURRENT_SOURCE_DIR}/base/procedural_geometry_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/procedural_model.cppm"  # RTGI 批 1：ProceduralMesh → GltfModel 的转换器（单 primitive / 去索引展开 / 48B 交错）。判据 = 零 VkDevice（纯算术搬运 + Frisvad 切线 + 包围球）⟹ rlbase；它 import gltf_loader 是因为**产物形态就是 loader 的类型**（GltfModel），而 gltf_loader 自己就在本清单（依赖只向下，不同层不越界）。为什么必须走模型路 → 模块头（旧内建几何路写死 12 三角形，第 13 个起静默截断，该路已删）。判据 = tests/test_procedural_model.cppm
@@ -830,12 +831,14 @@ set(RGL_GAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_doc_pick.cppm"  # 编辑器侧本地拾取：射线 vs 每格 AABB（足迹固定 1×1、y∈[0,h]），最近命中、空格跳过。射线由 camera::screenRay 换算（共享唯一实现）⟹ rlgame；判据 = tests/test_mesh_doc_pick.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_doc_stroke.cppm"  # 一笔拖动的路径：格子空间 Bresenham 补线（不含起点含终点）+ 一笔内去重 + 拖出网格断笔。只答"这一笔碰过哪些格"，不改 doc/不碰 registry ⟹ rlgame；判据 = tests/test_mesh_doc_stroke.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_grid_rules.cppm"  # 网格移动/推箱规则核心：8 向偏移、同层判定、对角防穿角、正交推一格且不连推。只返回计划、不改 doc；编辑器工具与后续试玩运行时共用同一份 canStep/planPush ⟹ rlgame；判据 = tests/test_mesh_grid_rules.cppm（会话侧推箱命令在 test_mesh_editor_session）
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/editor_ui_link.cppm"  # wx 外壳 ↔ 引擎线程的命令/状态面（原子水平量 + 计数信号 + 状态行）；零 wx/SDL/registry ⟹ rlgame；判据 = 由 main:mesh_doc_ui 的交互驱动与 wx 面板共用
 )
 
 set(RGL_APP_MODULE_SOURCES
     # ── 入口 —— 含 main()，**必须**留在可执行文件 ──
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_entry.cppm"  # 进程入口分派（--wx vs 普通引擎），自 main:impl 拆出（wx 分支把 main_impl 推到 503/500、runEngine 134/120）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_animation.cppm"  # 启动期动画预检分区（容量 + clip 存在性），自 main:impl 拆出（B2 加入 clip 预检后 main:impl 515 > 500、main() 123 > 120；判据 = 生命周期阶段「实体注册之后、帧循环之前」+ 输入输出「registry+资产+配置 → 抛或 INFO」，与 main:impl 的「装配顺序/悬空指针」失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_shadow_slots.cppm"  # 烘焙后光追槽解析分区（rtao / contact_shadow / point_shadow 三枚 TLAS 蕴含判点 + 一次查完的打包），自 main:impl 拆出（该文件实测 489/500 代码行，本刀加第三枚蕴含判点会顶破；判据 = 生命周期阶段「烘焙之后、Renderer 装配之前」+ 输入输出类型「吃图事实/档位 + 烘焙产物，吐 TLAS 槽或异常」，与 main:impl 的主启动流失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_shadow_resolve.cppm"  # S3d 启动期 shadow 解析→装配事实（:shadow_resolve）：吃能力快照/runtime，写解析 mode；缝 = 生命周期阶段「ShaderRegistry 构造之前」+ 输入输出类型，与 main:graph / main:impl 帧循环骨架不重叠；触发点 = main() 142/120 代码行、认知 22/15
@@ -851,6 +854,12 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_gi.cppm"  # GI 链节点体登记与装配分区（对照臂四条 / 实验臂 restir 四条），自 main:scene 拆出（该文件 465/500，而 ReSTIR 第 3 段要往 registerRestirProduction 再加一条节点体登记；缝 = **被测对象是不是 GI 的时域/探针语义**——本单元每个 throw 都判 GI 的蕴含关系，main:scene 的每个 throw 判后端装配顺序，两类失败无一条重合；判据 → main_gi.cppm 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wiring.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_mesh_doc.cppm"  # 编辑器 doc 通道的引擎侧接线（main:mesh_doc），自 main:wiring 拆出（483 行贴 500、两函数认知 17/19 > 15）；加放置探针后实测 495/500，再把 stub 期临时探针脚本整段搬到 main:mesh_doc_probe，本分区只留长期接线
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_mesh_doc_ui.cppm"  # wx 外壳的编辑器交互驱动（工具/笔画/拾取/推箱/撤销/跟随），与占位探针脚本互斥
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wx.cppm"  # wxWidgets 外壳分区（wxFrame + 视口 + 操作面板 + 引擎线程）；无 wx 构建时退化成拒绝入口
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland.cppm"  # 原生 Wayland 视口桥主接口（聚合 iface + impl 两个分区）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland_iface.cppm"  # 原生 Wayland 视口桥接口分区（WaylandViewport / WaylandHost 声明，零 GTK 头）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland_impl.cppm"  # 原生 Wayland 视口桥实现分区（GTK Wayland 头只在本 GMF）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_input.cppm"  # wx 键码 → SDL 键码 + 事件投递（wx 外壳专用）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_mesh_doc_probe.cppm"  # 占位编辑器的临时探针脚本（main:mesh_doc_probe）：RGL_EDITOR_PROBE 选脚本 + 像素→格子→会话→发布 + 无头验收日志。自 main:mesh_doc 拆出，触发点 = 该文件加放置探针后 495/500 贴红线；缝 = 生命周期「stub 脚手架，正式 wx 编辑器上线整分区删除」vs「长期 doc 通道接线」，失效形态「探针帧号写错」vs「doc 发布/应用链断」；接口面只 export ProbeContext / driveProbe / probeFromEnv / fillCameraSnapshot
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlets.cppm"   # ★1-a1i：簇区间表装配（★1-a1 挂号 ①：装配接线不再塞 main_scene）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_mdi.cppm"   # ★M-1a/b：阴影段真 MDI 行表的接线分区（行表 GPU buffer 分配 + 条目烘焙与回填），自 main:meshlets 拆出（拆前 main:meshlets 460/500；判据 = 源码里 ★M-1a 那条分隔线本就把这块自成一段，四个函数不引用该分区任何文件内符号，与「簇 buffer 环 + 逐簇条目」的事实面不重叠）
@@ -1084,6 +1093,10 @@ add_dependencies(rlbase reflection_check)
 # include 面归属：SDL3 头由 sdl3window.cppm（vulkan_window，本库）的 GMF include；
 # imgui 头由 imgui_layer_impl.cppm（**rlframe**）的 GMF include → 必须挂 rlframe。
 add_library(rlgfx STATIC vam_impl.cpp)
+# 外部 wl_surface 的 VkSurfaceKHR 创建（wx 原生 Wayland 视口）需要 Vulkan 的 Wayland WSI
+# 类型；rlvk.cppm 与 sdl3window.cppm 必须用同一个宏编译，否则 vk::WaylandSurfaceCreateInfoKHR
+# 在 BMI 里不存在。
+target_compile_definitions(rlgfx PRIVATE VK_USE_PLATFORM_WAYLAND_KHR)
 target_sources(rlgfx PUBLIC
     FILE_SET CXX_MODULES
     FILES ${RGL_GFX_MODULE_SOURCES}
@@ -1141,6 +1154,27 @@ target_compile_definitions(rlgame PUBLIC ${RGL_GLM_DEFINES})
 add_dependencies(rlgame reflection_check)
 
 
+# ── wxWidgets 外壳（P2 第一刀）：GUI 主循环住 wx，引擎线程渲染到包装的视口 X11 窗 ──
+# 只认 Linux/X11（XWayland）：原生 Wayland 下 wx 普通子控件没有独立 surface（spike §4.1），
+# 需要下一刀的自建 wl_subsurface + 外部 VkSurfaceKHR，本块不假装支持。
+# wx 与 GTK 都是第三方头——只在 main:wx 的 GMF 里出现（模块内部 ifdef 守门）。
+set(RGL_WX_EDITOR_AVAILABLE FALSE)
+if(UNIX AND NOT APPLE)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        # vcpkg 装的 GTK3 才有 pkg-config 文件；系统 GTK 头/库不同树会静默串版本，
+        # 所以必须把 vcpkg 的 pkgconfig 目录放到最前（spike 同款做法）。
+        set(ENV{PKG_CONFIG_PATH}
+            "${CMAKE_BINARY_DIR}/vcpkg_installed/${VCPKG_TARGET_TRIPLET}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
+        pkg_check_modules(GTK3 QUIET IMPORTED_TARGET gtk+-3.0)
+        pkg_check_modules(WAYLAND_CLIENT QUIET IMPORTED_TARGET wayland-client)
+    endif()
+    find_package(wxWidgets CONFIG QUIET)
+    if(wxWidgets_FOUND AND GTK3_FOUND AND WAYLAND_CLIENT_FOUND)
+        set(RGL_WX_EDITOR_AVAILABLE TRUE)
+    endif()
+endif()
+
 # rgl 可执行文件：vam_impl（VMA 编译单元）+ SPV 产物 + **剩余**模块（GLOB 减去 rlcore）
 # ── rgl 可执行文件：SPV 产物 + 入口模块（main*，含 main()）─────────────────
 # 入口**只能**住这里：CMake CXX_MODULES FILE_SET 只有本 target 能 import 自己的
@@ -1152,6 +1186,14 @@ target_sources(rgl PUBLIC
 )
 target_link_libraries(rgl PRIVATE rlframe rlgame)
 target_compile_features(rgl PRIVATE cxx_std_23)
+if(RGL_WX_EDITOR_AVAILABLE)
+    # wx::core / wx::base（vcpkg 的 wxWidgetsConfig.cmake）+ GTK3（只取 GDK X11 的 XID）
+    target_link_libraries(rgl PRIVATE wx::core wx::base PkgConfig::GTK3 PkgConfig::WAYLAND_CLIENT)
+    target_compile_definitions(rgl PRIVATE RGL_WX_EDITOR=1)
+    message(STATUS "RGL wx editor: enabled (wxWidgets + GTK3)")
+else()
+    message(STATUS "RGL wx editor: disabled (wxWidgets/GTK3 not found; --wx will refuse)")
+endif()
 
 add_dependencies(rgl reflection_check)
 # shader DEP 表检查（批 12.3d-D1）：R1/R3 只读源树，R4（stride 对账）现场编探针，

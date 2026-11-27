@@ -60,6 +60,7 @@ export using std::uint64_t;
 export using std::int32_t;
 export using std::int64_t;
 export using std::size_t;
+export using std::uintptr_t;  // 2026-11-27 补：SDLWindow::wrapX11 的 X11 Window 句柄载体（wx 视口包装）
 
 // <cmath> 常用名补齐（2026-09-30，批 12.1 建 rlcore 时暴露）：sqrt/ceil/round/abs/
 // acos/atan/cos/exp/log/tan/fabs 此前**从未导出**——rgl/scene_context.cppm 里的
@@ -99,6 +100,7 @@ using std::byte;
 using std::fstream;
 using std::function;
 using std::future;
+using std::jthread;  // 2026-11-27 补：wx 外壳的引擎线程（main:wx）
 using std::initializer_list;
 using std::future_error;
 using std::future_status;

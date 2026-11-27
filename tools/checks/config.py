@@ -449,7 +449,9 @@ MODERN_BANNED = [
 ]
 
 # new/delete 表达式豁免（= delete 特殊成员删除不命中；名单 = 分配器/C API 包装）
-NEW_DELETE_EXEMPT = {"rgl/gfx/VmaBuffer.cppm"}
+# wx 控件/定时器由父控件或 wxApp 接管生命周期（框架所有权语义，不是 RAII 漏网）；
+# 逐个包 unique_ptr 反而会双重释放。同一理由适用于 wxApp::SetInstance。
+NEW_DELETE_EXEMPT = {"rgl/gfx/VmaBuffer.cppm", "rgl/app/main_wx.cppm"}
 
 # using namespace 豁免（仅入口模块合法；见 AGENTS.md 入口约定）
 USING_NAMESPACE_EXEMPT = {"rgl/app/main_impl.cppm"}

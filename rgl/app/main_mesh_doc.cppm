@@ -13,7 +13,7 @@ module;
  *
  * ## 为什么探针另住一个分区（职责边界，不是"这边有空位"）
  * 本分区只做**长期存在**的 doc 通道接线（装配期建绑定/发首版、帧首 takeDoc→apply→takeView）。
- * `RGL_EDITOR_PROBE` 的像素序列脚本是 stub 期的**临时脚手架**，正式 wx 编辑器上线后整段删除；
+ * `RGL_EDITOR_PROBE` 的像素序列脚本是 stub 期的**临时脚手架**，wx 编辑器上线后保留为**无头验收路径**（与交互驱动互斥）；
  * 它住在 `main:mesh_doc_probe`（接口分区），失效形态是"探针帧号写错"，与本分区的"通道断掉"
  * 完全不同轴。触发点 = 加放置探针后本文件实测 495/500 代码行，贴 500 红线。
  *
@@ -35,10 +35,12 @@ module;
 module main:mesh_doc;
 
 import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
-import :mesh_doc_probe;  // 占位探针脚本（stub 期临时脚手架，正式 wx 编辑器上线整分区删除）
+import :mesh_doc_probe;  // 占位探针脚本（无头验收路径；与 wx 交互驱动互斥，保留）
+import :mesh_doc_ui;     // wx 外壳的交互驱动（工具/笔画/拾取/推箱/撤销）
 import rlstd;
 import ecs;               // appendConfigReloadHook（帧边界组合挂点）
 import editor_channel;    // game：EditorChannel / DocSnapshot / ApplyReport
+import editor_ui_link;    // game：wx 外壳命令/状态面（本单元只在 ctx 里有它时启用交互驱动）
 import mesh_doc;          // game：parseMeshDoc（doc 格式的唯一裁决）
 import mesh_doc_apply;    // game：buildMeshDocRuntime / applyMeshDoc / objectSlotForDocId
 import mesh_editor_session;  // game：doc 权威副本 + 命令栈（setHeight/笔画/undo/redo）
@@ -233,12 +235,18 @@ void applyViewSelection(entt::registry& rg, const ViewSnapshot& view,
  * 应用失败时一份依据它的 view 不该生效）。日志与判定收在这里，帧闭包只剩调度。
  */
 void applyDocSnapshot(entt::registry& registry, const DocSnapshot& snapshot,
-	const MeshDocRuntime& runtime, EditorChannel& channel, uint64_t& lastAppliedDocGen) {
+	const MeshDocRuntime& runtime, EditorChannel& channel, uint64_t& lastAppliedDocGen,
+	EditorUiLink* ui) {
 	ApplyReport report = applyDocPayload(registry, snapshot, runtime);
 	report.generation = snapshot.generation;
 	channel.publishApplyReport(report);
 	if (report.ok)
 		lastAppliedDocGen = snapshot.generation;
+	else if (ui != nullptr) {
+		++ui->applyFailures;
+		ui->setStatus(fmt::format("ApplyReport 失败 generation={}: {}",
+			report.generation, report.reason));
+	}
 	auto* logger = RLLogger::getInstance();
 	if (logger == nullptr)
 		return;
@@ -250,8 +258,11 @@ void applyDocSnapshot(entt::registry& registry, const DocSnapshot& snapshot,
 			report.generation, report.failedDocId, report.reason);
 }
 
-/** 帧首 drain 闭包：探针脚本 → takeDoc → applyDocSnapshot；再按 doc 序号裁决 takeView 的
- *  适用性（view.docGeneration <= 已应用的 doc 序号才生效，晚到的 view 留下帧用）。 */
+/** 帧首 drain 闭包：交互驱动/探针 → takeDoc → applyDocSnapshot；再按 doc 序号裁决 takeView
+ *  的适用性（view.docGeneration <= 已应用的 doc 序号才生效，晚到的 view 留下帧用）。
+ *
+ *  两种驱动**互斥**：wx 外壳在 ctx 里放了 EditorUiLink ⟹ 用交互驱动（面板命令 + 鼠标）；
+ *  否则跑 RGL_EDITOR_PROBE 的无头探针脚本（现有验收路径逐位不变）。 */
 std::function<void()> makeMeshDocDrain(entt::registry& registry,
 	std::shared_ptr<EditorChannel> channel, StubEditor editor) {
 	auto session = std::make_shared<MeshEditorSession>(std::move(editor.session));
@@ -262,18 +273,32 @@ std::function<void()> makeMeshDocDrain(entt::registry& registry,
 	auto frame = std::make_shared<uint64_t>(0);
 	auto lastAppliedDocGen = std::make_shared<uint64_t>(0);
 	auto pendingView = std::make_shared<std::optional<ViewSnapshot>>();
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("editor: 占位脚本 = {}（{} 步），相机 ({:.2f}, {:.2f}, {:.2f})",
-			probe->name, probe->steps.size(), camera->position.x, camera->position.y,
-			camera->position.z);
+	EditorUiLink* ui = nullptr;
+	if (auto* slot = registry.ctx().find<std::shared_ptr<EditorUiLink>>(); slot && *slot)
+		ui = slot->get();
+	// 初始选中沿用占位首版 view 的那一格（面板与视口高亮从第一帧就一致）。
+	auto driver = ui ? std::make_shared<MeshDocUiDriver>(registry, *channel, *ui, *session,
+		*stroke, static_cast<int64_t>(kStubSelectedDocId)) : nullptr;
+	if (auto* logger = RLLogger::getInstance()) {
+		if (driver)
+			logger->info("editor: wx 交互驱动已接上（工具/笔画/拾取/推箱/撤销；探针脚本停用）");
+		else
+			logger->info("editor: 占位脚本 = {}（{} 步），相机 ({:.2f}, {:.2f}, {:.2f})",
+				probe->name, probe->steps.size(), camera->position.x, camera->position.y,
+				camera->position.z);
+	}
 	return [&registry, channel = std::move(channel), session, runtime, stroke, camera, probe,
-		frame, lastAppliedDocGen, pendingView] {
+		frame, lastAppliedDocGen, pendingView, driver, ui] {
 		++*frame;
-		ProbeContext ctx{.probe = *probe, .session = *session, .stroke = *stroke,
-			.channel = *channel, .registry = registry, .camera = *camera, .frame = *frame};
-		driveProbe(ctx, *frame);
+		if (driver) {
+			driver->tick(*frame);
+		} else {
+			ProbeContext ctx{.probe = *probe, .session = *session, .stroke = *stroke,
+				.channel = *channel, .registry = registry, .camera = *camera, .frame = *frame};
+			driveProbe(ctx, *frame);
+		}
 		if (const std::optional<DocSnapshot> snapshot = channel->takeDoc())
-			applyDocSnapshot(registry, *snapshot, *runtime, *channel, *lastAppliedDocGen);
+			applyDocSnapshot(registry, *snapshot, *runtime, *channel, *lastAppliedDocGen, ui);
 		if (auto view = channel->takeView())
 			*pendingView = std::move(*view);
 		if (*pendingView && (*pendingView)->docGeneration <= *lastAppliedDocGen) {

@@ -10,7 +10,7 @@ module;
  * main:mesh_doc 的职责 = 编辑器 doc 通道的**引擎侧接线**：装配期建绑定/发首版、帧首
  * takeDoc→apply→takeView。失效形态是"doc 发布/应用/回报告这条所有权链断掉"，且它必须
  * 长期存在。本分区的职责 = stub 期的**像素序列驱动**：`RGL_EDITOR_PROBE` 选哪段脚本、
- * 每帧把哪个像素翻译成 doc 改动、写哪行验收日志，正式 wx 编辑器上线后**整分区删除**。
+ * 每帧把哪个像素翻译成 doc 改动、写哪行验收日志；wx 交互驱动上线后**保留为无头验收路径**。
  * 两者生命周期不同（长期接线 vs 临时脚手架），失效形态也不同（通道断 vs 探针脚本写错帧号）。
  * 触发点 = main:mesh_doc 加放置探针后实测 495/500 代码行，贴 500 红线。
  *
@@ -233,7 +233,7 @@ export void fillCameraSnapshot(CameraSnapshot& out, const Camera& camera) {
  * 贴近原点，故 view 用绝对层（origin=0）；大坐标地图应像渲染器一样传减过 `RenderOrigin`
  * 的相对 view（`screenRay` 的起点仍是绝对层 double，方向不受平移影响）。
  */
-std::optional<MeshDocHit> pickCellAt(entt::registry& rg, const Camera& camera,
+export std::optional<MeshDocHit> pickCellAt(entt::registry& rg, const Camera& camera,
 	const MeshDoc& doc, glm::vec2 pixel) {
 	const auto& extent = rg.ctx().get<RenderExtent>();
 	const glm::mat4 view = cameraView(camera, glm::dvec3{0.0});
@@ -557,7 +557,7 @@ bool runProbeStep(ProbeContext& ctx, const ProbeStep& step) {
 
 /**
  * 占位探针：按帧号执行脚本步（每次 mutate 成功就发布一版新序号的快照）。
- * 正式编辑器由 UI 产生命令，本函数随 wx 壳上线整段删除；保留它的理由是**无头验收**：
+ * 正式编辑器由 UI 产生命令（`main:mesh_doc_ui`）；本函数保留的理由是**无头验收**：
  * 不点鼠标也能把「落笔 → 拖动 → 松手 → 一次撤销全退回」「像素 → 拾取 → 选中」跑成可看的读数。
  * @param ctx 一次 drain 内的探针上下文（含脚本进度）
  * @param frame 当前帧号（从 1 起）

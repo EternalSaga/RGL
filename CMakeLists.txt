@@ -88,6 +88,12 @@ set(LUACPP_LTO OFF CACHE BOOL "luacpp ThinLTO（RGL 侧关闭：避免 bitcode �
 add_subdirectory(third_party/lua_cpp EXCLUDE_FROM_ALL)
 
 target_compile_options(lua_core PRIVATE -w)
+# lua_core 的模块 PCM 也要与 importer 的线程支持开关一致（wx/GTK 带 -pthread）：
+# 否则 lua_config.cppm 导入 lua.embed 时 module-file-config-mismatch（实测 2026-11-27）。
+if(UNIX)
+    target_compile_options(lua_core PUBLIC -pthread)
+    target_link_options(lua_core PUBLIC -pthread)
+endif()
 # 关掉 luacpp 的 glibc fortify：发行版 clang 在 -O2 默认 `_FORTIFY_SOURCE=2`，
 # `<bits/stdio2.h>` 的 fread 是带 pass_object_size 的 inline 包装。它的调用点被
 # 序列化进 `lua.load` 的 BMI 后，在**另一个**（开启 fortify 的）TU 里实例化时

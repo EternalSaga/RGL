@@ -81,6 +81,21 @@
     "joltphysics",
     "doctest",
     {
+      "name": "gtk3",
+      "features": [
+        "wayland"
+      ],
+      "platform": "linux"
+    },
+    {
+      "name": "wxwidgets",
+      "default-features": false,
+      "features": [
+        "fonts"
+      ],
+      "platform": "linux"
+    },
+    {
       "name": "opencv4",
       "default-features": false,
       "features": [

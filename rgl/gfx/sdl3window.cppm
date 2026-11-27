@@ -9,6 +9,7 @@ import rlstd;
 import rlvk;
 import rllogger;
 import diagnostics;  // no_hdr 诊断单例（configs/diagnostics.lua）
+import external_viewport;  // ExternalViewport（wx 自建 wl_surface 的外部 present 路径）
 import vkerror;
 
 namespace RGL {
@@ -47,12 +48,26 @@ export class SDLWindow {
 	SDLWindow(SDL_Window* window, int width, int height)
 		: window(window), width(width), height(height), logger(RLLogger::getInstance()) {}
 
+	/**
+	 * 外部 present surface（wx 原生 Wayland 的 wl_subsurface）：不建 SDL 窗口，只把
+	 * ExternalViewport 的句柄/尺寸交给引擎线程建 VkSurfaceKHR。SDL 仍初始化 EVENTS/GAMEPAD
+	 * （wx 线程 `SDL_PushEvent` 的投递点 + 手柄轮询），但不初始化 VIDEO（否则 SDL 会另开
+	 * 一条 Wayland 连接，而外部 surface 属于 GTK 的连接）。
+	 */
+	explicit SDLWindow(std::shared_ptr<ExternalViewport> viewport)
+		: width(viewport ? viewport->width.load() : 0),
+		  height(viewport ? viewport->height.load() : 0),
+		  logger(RLLogger::getInstance()),
+		  external(std::move(viewport)) {}
+
 	/** 销毁窗口并退出 SDL video/events 子系统（window 为空时 no-op，移动后为空）。 */
 	~SDLWindow() {
 		if (window) {
 			SDL_DestroyWindow(window);
 			SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD);
 		}
+		if (external)
+			SDL_QuitSubSystem(SDL_INIT_EVENTS | SDL_INIT_GAMEPAD);
 	}
 
 	/** 不可拷贝（SDL_Window 为独占句柄，拷贝 = 双重销毁）。 */
@@ -62,7 +77,8 @@ export class SDLWindow {
 
 	/** 移动构造：接管窗口句柄，源 window 置空（源析构变 no-op）。 */
 	SDLWindow(SDLWindow&& o) noexcept
-		: window(o.window), width(o.width), height(o.height), logger(o.logger) {
+		: window(o.window), width(o.width), height(o.height), logger(o.logger),
+		  external(std::move(o.external)) {
 		o.window = nullptr;
 	}
 
@@ -77,6 +93,7 @@ export class SDLWindow {
 			width = o.width;
 			height = o.height;
 			logger = o.logger;
+			external = std::move(o.external);
 			o.window = nullptr;
 		}
 		return *this;
@@ -140,12 +157,131 @@ export class SDLWindow {
 	}
 
 	/**
+	 * 包装一个**已存在的 X11 窗口**（wx 视口）建 SDL 窗口（`SDL_WINDOW_EXTERNAL`）。
+	 *
+	 * ## 用途与边界
+	 * wx 外壳的视口控件自带 X window（GDK/XWayland 下普通子控件是独立 X window，spike 实测），
+	 * 本工厂把它的 XID 交给 SDL：SDL 只把该窗口登记成自己的窗口，**不创建也不销毁**它
+	 * （SDL_x11window.c 的 `SDL_WINDOW_EXTERNAL` 分支）。于是 surface/swapchain/extent/HDR
+	 * 选择全部沿用既有窗口路径，内核不需要长出一套「外部 surface」抽象。
+	 *
+	 * ## 三个必须点名的前提
+	 * ① **强制 x11 驱动**：会话是 Wayland 时 SDL 默认选 wayland，而 wx 的 XID 只在 X server
+	 *    里有效——不设 hint 会拿 Wayland 驱动去解一个 X 句柄。GDK 侧也由外壳强制
+	 *    `GDK_BACKEND=x11`，两边同一条路（XWayland）。
+	 * ② **输入事件由 SDL 自己选**（`SDL_HINT_VIDEO_X11_EXTERNAL_WINDOW_INPUT` 保持默认 1）：
+	 *    鼠标/滚轮/ConfigureNotify 走 SDL 的 X11 轮询，resize 才能更新 SDL 缓存的窗口尺寸
+	 *    （`pixelSize` 依赖它）。GTK 与 SDL 各自 select，同一事件两边都收得到。
+	 * ③ **键盘不从这里来**：X 的输入焦点在顶层窗口，视口子窗口收不到 KeyPress；外壳把 wx
+	 *    的键盘事件翻成 SDL 键码后 `SDL_PushEvent`，投到中央轮询点。因此本工厂不假设
+	 *    SDL 会收到键盘。
+	 *
+	 * @param xid   已存在的 X11 Window（外壳从 GDK 取；0 = 非法）
+	 * @param width  创建时像素宽度（仅当日志/兜底；SDL 以窗口实际属性为准）
+	 * @param height 创建时像素高度（同上）
+	 * @return SDLWindow 实例；SDL 初始化/包装失败返回 Error(SDLError)（失败时已退子系统）
+	 */
+	[[nodiscard]] static std::expected<SDLWindow, Error>
+	wrapX11(uintptr_t xid, int width, int height) {
+		auto logger = RLLogger::getInstance();
+		if (xid == 0)
+			return std::unexpected(Error{ErrorCode::SDLError,
+				"wrapX11: X11 window id is 0（wx 视口尚未 realize）"});
+
+		// ① 必须在 SDL_Init 之前：否则 SDL 会按会话默认选 wayland 驱动。
+		SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11");
+		if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
+			std::string errMsg = std::string("SDL init failed: ") + SDL_GetError();
+			if (logger)
+				logger->critical("{}", errMsg);
+			return std::unexpected(Error{ErrorCode::SDLError, errMsg});
+		}
+
+		SDL_PropertiesID props = SDL_CreateProperties();
+		if (props == 0) {
+			const std::string errMsg = std::string("SDL_CreateProperties failed: ") + SDL_GetError();
+			SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD);
+			return std::unexpected(Error{ErrorCode::SDLError, errMsg});
+		}
+		SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X11_WINDOW_NUMBER,
+			static_cast<Sint64>(xid));
+		SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_VULKAN_BOOLEAN, true);
+		SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width);
+		SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height);
+		SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "RGL editor viewport");
+		SDL_Window* wnd = SDL_CreateWindowWithProperties(props);
+		SDL_DestroyProperties(props);
+		if (!wnd) {
+			const std::string errMsg = std::string("Failed to wrap X11 window: ") + SDL_GetError();
+			if (logger)
+				logger->critical("{}", errMsg);
+			SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD);
+			return std::unexpected(Error{ErrorCode::SDLError, errMsg});
+		}
+		if (logger)
+			logger->info("SDL window wrapped X11 window 0x{:x} ({}x{})", xid, width, height);
+		return SDLWindow{wnd, width, height};
+	}
+
+	/**
+	 * 外部 present surface（**原生 Wayland**）：surface 由 wx 外壳自建（wl_surface +
+	 * wl_subsurface），本工厂只初始化 SDL 的 EVENTS/GAMEPAD/TIMER（键盘/鼠标由 wx 转发、
+	 * 手柄仍由 SDL 读），不初始化 VIDEO——SDL 的 Wayland 后端会另开一条 wl_display 连接，
+	 * 而外部 surface 属于 GTK 的连接（wl_surface 不能跨 display 交给 SDL）。
+	 *
+	 * @param viewport GUI 线程写尺寸/缩放、引擎线程读的共享描述（非空）
+	 * @return SDLWindow 实例；SDL_Init 失败返回 Error(SDLError)
+	 */
+	[[nodiscard]] static std::expected<SDLWindow, Error>
+	wrapExternal(std::shared_ptr<ExternalViewport> viewport) {
+		auto logger = RLLogger::getInstance();
+		if (!viewport)
+			return std::unexpected(Error{ErrorCode::SDLError, "wrapExternal: null viewport"});
+		if (viewport->display == nullptr || viewport->surface == nullptr) {
+			return std::unexpected(Error{ErrorCode::SDLError,
+				"wrapExternal: display/surface 为空（wx 子 surface 尚未建好）"});
+		}
+		if (!SDL_Init(SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
+			std::string errMsg = std::string("SDL init failed: ") + SDL_GetError();
+			if (logger)
+				logger->critical("{}", errMsg);
+			return std::unexpected(Error{ErrorCode::SDLError, errMsg});
+		}
+		if (logger)
+			logger->info("SDL event/gamepad initialized for external {} surface ({}x{}, scale {})",
+				viewport->platform == ViewportPlatform::Wayland ? "Wayland" : "X11",
+				viewport->width.load(), viewport->height.load(), viewport->scale.load());
+		return SDLWindow{std::move(viewport)};
+	}
+
+	/**
 	 * 创建 Vulkan 交换链 surface（SDL_Vulkan_CreateSurface；surface 生命周期绑定窗口，
 	 * raii 包装随本对象或传入 instance 析构释放）。
 	 * @param instance 绑定 surface 的 Vulkan instance
 	 * @return raii surface；创建失败返回 Error(VulkanError)
 	 */
 	[[nodiscard]] std::expected<vk::raii::SurfaceKHR, Error> createSurface(vk::raii::Instance& instance) {
+		if (external) {
+			if (external->platform != ViewportPlatform::Wayland) {
+				return std::unexpected(Error{ErrorCode::VulkanError,
+					"external surface: 只支持 Wayland（X11 走 wrapX11 的 SDL 窗口路径）"});
+			}
+			vk::WaylandSurfaceCreateInfoKHR info{};
+			info.display = static_cast<wl_display*>(external->display);
+			info.surface = static_cast<wl_surface*>(external->surface);
+			try {
+				vk::raii::SurfaceKHR created = instance.createWaylandSurfaceKHR(info);
+				if (logger)
+					logger->info("Vulkan Wayland surface created (external wl_surface)");
+				return std::move(created);
+			} catch (const vk::SystemError& error) {
+				const std::string errMsg = fmt::format("vkCreateWaylandSurfaceKHR failed: {}",
+					error.what());
+				if (logger)
+					logger->critical("{}", errMsg);
+				return std::unexpected(Error{ErrorCode::VulkanError, errMsg});
+			}
+		}
 		VkSurfaceKHR surface = VK_NULL_HANDLE;
 
 		if (!SDL_Vulkan_CreateSurface(window, *instance, nullptr, &surface)) {
@@ -169,6 +305,12 @@ export class SDLWindow {
 	 * 失败返回 Error(SDLError)
 	 */
 	[[nodiscard]] std::expected<std::pair<const char* const*, uint32_t>, Error> getSurfaceExtensions() {
+		if (external) {
+			// 外部 surface 的 instance 扩展由我们自己给（SDL 没有窗口，问不到）。
+			static const char* const kWayland[] = {VK_KHR_SURFACE_EXTENSION_NAME,
+				VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME};
+			return std::make_pair(kWayland, 2u);
+		}
 		if (!SDL_WasInit(SDL_INIT_VIDEO)) {
 			if (logger)
 				logger->critical("SDL Video subsystem not initialized!");
@@ -203,6 +345,19 @@ export class SDLWindow {
 	 * @return 命中的可用格式（availableFormats 中一项；未命中 = 首个）
 	 */
 	vk::SurfaceFormatKHR selectFormat(const std::vector<vk::SurfaceFormatKHR>& availableFormats) {
+		if (external) {
+			// 外部 surface 没有 SDL 窗口属性可问 HDR；先走 SDR（scRGB 的 HDR 需要
+			// 外壳把 compositor 的能力传进来，本刀不做——不要在这里猜）。
+			const std::vector<vk::SurfaceFormatKHR> preferredSdr = {
+				{vk::Format::eB8G8R8A8Srgb, vk::ColorSpaceKHR::eSrgbNonlinear},
+				{vk::Format::eR8G8B8A8Srgb, vk::ColorSpaceKHR::eSrgbNonlinear}};
+			if (const auto match = matchSurfaceFormat(preferredSdr, availableFormats))
+				return *match;
+			if (logger)
+				logger->warn("external surface: no sRGB format; using {}",
+					vk::to_string(availableFormats[0].format));
+			return availableFormats[0];
+		}
 		SDL_PropertiesID windowProps = SDL_GetWindowProperties(window);
 		bool isHdrEnabled = SDL_GetBooleanProperty(windowProps, SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false);
 		// DIAG（configs/diagnostics.lua no_hdr，原 RGL_NO_HDR env 2026-09-08 转配置）：强制 SDR 格式
@@ -256,6 +411,8 @@ export class SDLWindow {
 	 * @return {宽, 高} 物理像素（SDL 查询失败 = 0x0，调用方兜底）
 	 */
 	std::array<int, 2> pixelSize() const {
+		if (external)
+			return {external->width.load(), external->height.load()};
 		int w = 0, h = 0;
 		SDL_GetWindowSizeInPixels(window, &w, &h);
 		return {w, h};
@@ -269,6 +426,8 @@ export class SDLWindow {
 	 * @return 缩放倍数（查询失败回落 1.0 = UI 退化为未缩放）
 	 */
 	float displayScale() const {
+		if (external)
+			return static_cast<float>(std::max(external->scale.load(), 1));
 		const float s = SDL_GetWindowDisplayScale(window);
 		return s > 0.0f ? s : 1.0f;
 	}
@@ -284,6 +443,18 @@ export class SDLWindow {
 	vk::Extent2D getSwapchainExtend(const vk::SurfaceCapabilitiesKHR& surfaceCapabilities) const {
 		vk::Extent2D swapchainExtent = surfaceCapabilities.currentExtent;
 
+		// 外部 wl_surface 没有 xdg role ⟹ 合成器不会 configure 尺寸，currentExtent 可能
+		// 恒为 UINT32_MAX 或停在上一个 buffer；尺寸的真相源是 GUI 线程写的 ExternalViewport。
+		if (external) {
+			const auto [w, h] = pixelSize();
+			swapchainExtent.width = std::clamp(static_cast<uint32_t>(std::max(w, 1)),
+				surfaceCapabilities.minImageExtent.width,
+				surfaceCapabilities.maxImageExtent.width);
+			swapchainExtent.height = std::clamp(static_cast<uint32_t>(std::max(h, 1)),
+				surfaceCapabilities.minImageExtent.height,
+				surfaceCapabilities.maxImageExtent.height);
+			return swapchainExtent;
+		}
 		if (surfaceCapabilities.currentExtent.width != std::numeric_limits<uint32_t>::max()) {
 			swapchainExtent = surfaceCapabilities.currentExtent;
 		} else {
@@ -307,6 +478,8 @@ export class SDLWindow {
 	 * @return 采用的图像数
 	 */
 	uint32_t getImageCount(uint32_t minImageCount, uint32_t maxImageCount) const {
+		if (external)
+			return minImageCount;  // Wayland subsurface：不加冗余（与 SDL Wayland 窗口同口径）
 		SDL_PropertiesID props = SDL_GetWindowProperties(window);
 		uint32_t imageCount = minImageCount;
 
@@ -323,11 +496,15 @@ export class SDLWindow {
 		return imageCount;
 	}
 
+	/** @return 是否外部 present surface（wx 原生 Wayland；SDL 窗口为空）。 */
+	[[nodiscard]] bool externalMode() const { return static_cast<bool>(external); }
+
    private:
 	SDL_Window* window = nullptr;
 	int width;
 	int height;
 	RLLogger* logger;
+	std::shared_ptr<ExternalViewport> external;  ///< 外部 surface 路径（空 = SDL 窗口路径）
 };
 
 }  // namespace RGL

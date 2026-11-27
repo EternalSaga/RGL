@@ -516,6 +516,21 @@ run-procedural:
         os.chdir(b); \
         sys.exit(subprocess.call([os.path.join('.', exe)], env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
 
+# wx 编辑器（Linux/XWayland）：wxFrame + 操作面板 + 引擎线程渲染到包装的视口 X11 窗。
+# 配置目录 = qa/configs/mesh_grid（editor.lua 开关 + 16 格池子 + input_editor.lua）；
+# doc 由 data/mesh_doc.lua 装载。面板 = 现有编辑器操作：选择/抬高/降低/设高度/放道具/
+# 推箱（四方向）/撤销/重做/相机跟随。视口左键 = 当前工具，右键拖 = 轨道，滚轮 = 缩放。
+# 前提：本机构建时找到了 wxWidgets + GTK3（`just config` 日志里的 "RGL wx editor: enabled"）。
+wx-editor:
+    just check-run-ready
+    @python -c "import os,sys,subprocess; \
+        b='{{ BUILD }}/rgl'; \
+        cfg=os.path.join('{{ WORKSPACE }}', 'qa', 'configs', 'mesh_grid'); \
+        exe='rgl.exe' if os.name=='nt' else 'rgl'; \
+        os.path.isdir(cfg) or (print('Error: config dir not found: %s' % cfg), sys.exit(1)); \
+        os.chdir(b); \
+        sys.exit(subprocess.call([os.path.join('.', exe), '--wx'], env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
+
 # 开**物理演示**窗口（qa/configs/proc_physics）：塔/球/地面 + 脚本 system。
 # 🔴 本目录的 diagnostics.lua 开了 config_reload ⟹ 改 `rgl/data/physics_demo.lua` 下一帧生效
 #    （脚本热重载：先拆上次脚本 spawn 的塔/球，再跑新 on_start；实例见 physics_script::reload）。

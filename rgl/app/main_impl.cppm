@@ -62,6 +62,7 @@ import vk_indirect_commands;  // Phase 7b：DGC 命令生成（NVIDIA 路，管�
 import material_types_generated;  // DrawArgs（push constant 尺寸契约检查）
 import camera;
 import camera_config;
+import editor_ui_link;  // EditorUiLink（wx 外壳命令/状态面；普通路径为空、零行为变化）
 import runtime_config;  // 2026-09-08 env→配置：runtime.lua（headless/窗口模式）
 import diagnostics;      // diagnostics.lua 诊断单例（须先于一切 GPU 对象构造 setDiagnostics）
 import shadow_config;    // 批 N6a：configs/shadow.lua（阴影路线枚举）——本批**只回显不回灌**
@@ -523,12 +524,16 @@ void logStartupBaseline(const Resources& res, const ShaderRegistry& registry,
  * @param pre      建窗派生量（WindowExtent 初值 + 窗口指针，headless 窗口为空）
  */
 void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
-	const PreWindow& pre) {
+	const PreWindow& pre, const std::shared_ptr<EditorUiLink>& editorUi) {
 	// 窗口/应用状态（eventSystem 写）+ 每帧 system 的单例数据（context）：
 	// WindowExtent/AppExit（ecs.cppm）、SceneSpin/SceneBounds/ViewProjection（scene.cppm）、
 	// FrameDrawList（vkrenderer.cppm，渲染 system 产出、drawFrame 消费）、
 	// InputEvents（camera.cppm，遗留事件流；规范化快照/动作/跟随槽见 wireInputContexts）
 	wireWindowContexts(registry, pre);
+	// wx 外壳命令/状态面（main:mesh_doc 的交互驱动与 main:wx 共用同一枚）；
+	// 必须在 wireHotReload（→ wireMeshDocDrain）之前进 ctx。
+	if (editorUi)
+		registry.ctx().emplace<std::shared_ptr<EditorUiLink>>(editorUi);
 	registry.ctx().emplace<AppExit>();
 	registry.ctx().emplace<Camera>(std::move(configs.camera.camera));
 	registry.ctx().emplace<InputEvents>();
@@ -730,35 +735,60 @@ int reportRenderError(const Error& error) {
 }
 
 /**
- * 启动流主函数（逐段契约见体内块注释；全景对照 AGENTS.md "main 启动流" 节 /
+ * 帧回调 = DIAG 显示窗（原有）+ wx 外壳的停止旗标/运行状态。
+ *
+ * 为什么单独成函数：runEngine 受 120 代码行红线约束（加 wx 分支后实测 134/120），
+ * 而这三件事是同一个"帧尾通知"语义，搬出去不影响启动流顺序。
+ * · Running 每帧写一次（原子量，廉价）：启动期外壳显示 Starting，首帧起显示 Running；
+ * · stopRequested 由 wx 关窗置位 → 下一帧把 AppExit.requested 打开，走正常收尾。
+ * Stopped/Failed 不在这里写：`runEngineThread` 按 runEngine 的返回码统一写，
+ * 避免"帧循环退出"和"装配失败"两条路各写一套口径。
+ */
+std::function<void(uint32_t)> makeEditorFrameCallback(const PreWindow& pre,
+	const EngineLaunchOptions& options, entt::registry& registry) {
+	auto diag = makeDiagShowWindowCallback(pre);
+	return [diag = std::move(diag), &registry, ui = options.editorUi](uint32_t frame) {
+		if (diag)
+			diag(frame);
+		if (!ui)
+			return;
+		ui->engineState = EditorEngineState::Running;
+		if (ui->stopRequested.load())
+			registry.ctx().get<AppExit>().requested = true;
+	};
+}
+
+/**
+ * 引擎启动流主函数（逐段契约见体内块注释；全景对照 AGENTS.md "main 启动流" 节 /
  * docs/架构.md §main 启动流）：
- * 加载六份配置（camera/scene/runtime/diagnostics/shadow/sim；setDiagnostics 必须先于一切 GPU
+ * 加载七份配置（camera/input/scene/runtime/diagnostics/shadow/sim；setDiagnostics 必须先于一切 GPU
  * 对象构造）→ renderGraphSelfCheck（纯 CPU 图算法回归守卫）→ 读 headless 与窗口尺寸 →
- * 建窗（headless 不建 SDL 窗，surface 走 vkCreateHeadlessSurfaceEXT）→ try 内：entt::registry（全部
- * 每帧 context）→ 初始化层 AppContext→DeviceContext（push data 容量契约检查）→
- * Swapchain→Resources→ShaderRegistry → 渲染图配置加载 + compileRenderGraph →
+ * 建窗（headless 不建 SDL 窗，surface 走 vkCreateHeadlessSurfaceEXT；wx 路径包装视口 X11 窗）→
+ * try 内：entt::registry（全部每帧 context）→ 初始化层 AppContext→DeviceContext（push data
+ * 容量契约检查）→ Swapchain→Resources→ShaderRegistry → 渲染图配置加载 + compileRenderGraph →
  * IBL 风格契约检查 → 资产三段（A1 解析+顶点 → A2 纹理 → env
  * 上传（全部纹理槽后、管线烘焙前；A0 内建几何已删）→ C1 管线条目烘焙 → C2 实体注册 + 矩阵容量
  * 契约 → C3+deferred+DGC+Renderer 装配）→ renderSystem（onFrame DIAG 回调）。
  *
  * 长生命周期对象全部 RAII（按声明逆序析构；RenderBackEnd 内部序见其注释）；
  * 任何启动期错误 = 日志 + return -1。
+ * @param options 启动方式（普通窗口 / wx 外壳包装视口）；空结构 = 与旧 main() 逐位同路径
  * @return 0 = 正常结束（含 RPC `/quit` 触发的干净退出）；-1 = 配置/自检/建窗/图编译/
  *   资产上传/渲染错误
  */
-int main() {
+int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 #ifdef RGL_AFTERMATH  // 编译期开关：须早于任何 device 创建（Aftermath 文档要求）
 	enableAftermath();
 #endif
 	// 诊断账登记（🔴 第一件事：任何一条退出/崩溃路都要已经能结算，包括配置加载失败）
 	RGL::registerDiagnosticReporters(RGL::shutdownLedger());
 	// 配置先于窗口：建窗本身要吃配置（headless 决定建不建窗、win_size / show_after 决定尺寸与隐藏）
-	auto configsOpt = loadAllConfigs();
+	auto configsOpt = loadAllConfigs(options.editorInput);
 	if (!configsOpt)
 		return -1;
 	auto& configs = *configsOpt;
 	// 自检 + 尺寸契约 + 建窗 + 派生量（契约细节见 prepareWindow 注释）
-	auto preOpt = prepareWindow(configs);
+	auto preOpt = prepareWindow(configs, options);
 	if (!preOpt)
 		return -1;
 	auto& pre = *preOpt;
@@ -768,7 +798,7 @@ int main() {
 		// 阶段：registry 每帧 context 装配（WindowExtent/AppExit/SceneSpin/SceneEnv/TaaState/
 		// SsrTuning/WetTuning/RenderOrigin + 一批空 ctx）。为什么这段能搬、RAII 声明段不能搬
 		// → wireStartupContexts 注释。
-		wireStartupContexts(registry, configs, pre);
+		wireStartupContexts(registry, configs, pre, options.editorUi);
 
 		AppContext vkInstance(pre.window.get(), pre.headless, configs.runtime.headlessBackend);
 		// 第二参 = diagnostics.fault_poll（masked fault 轮询门）。🔴 传的是**门**不是"驱动支持"：
@@ -1087,8 +1117,12 @@ int main() {
 		 * SDL_ShowWindow（恰好一次）——若显示瞬间开始 fault = present/合成期状态
 		 * 触发；若全程不 fault = 可见性非根因。headless 或 showAfter < 0 时为空
 		 * 回调（正常路径零变化）。
+		 *
+		 * wx 外壳路径在同一回调里检查 `stopRequested`（外壳关窗 → 引擎下一帧退出）。
+		 * 为什么不推 SDL_EVENT_QUIT：外壳关窗时引擎可能还在启动（SDL 尚未初始化），
+		 * 而原子量不依赖 SDL 生命周期；也避免与 SDL 自己的事件队列谁先谁后。
 		 */
-		auto onFrame = makeDiagShowWindowCallback(pre);
+		auto onFrame = makeEditorFrameCallback(pre, options, registry);
 		// ===== 批 9.5 观测：启动基线两行（显存账 + shader object 条目账）=====
 		// 动机与口径见 logStartupBaseline 注释（纯读统计，不改任何状态）。
 		logStartupBaseline(vkResources, shaderRegistry, assetTable);

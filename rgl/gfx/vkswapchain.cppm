@@ -717,6 +717,15 @@ export class Swapchain {
 				swapchainExtent.width, swapchainExtent.height);
 			return;
 		}
+		if (window->externalMode()) {
+			// 外部 wl_surface（wx 原生 Wayland）：没有 SDL 窗口可问 logical/scale。
+			// 尺寸真相源 = ExternalViewport（GUI 线程写），这里只把 swapchain 实际 extent 打出来。
+			const auto px = window->pixelSize();
+			logger->info("Swapchain extent: {}x{} (external surface, buffer {}x{}, scale {:.2f})",
+				swapchainExtent.width, swapchainExtent.height, px[0], px[1],
+				window->displayScale());
+			return;
+		}
 		int logicalW = 0, logicalH = 0;
 		SDL_GetWindowSize(*window, &logicalW, &logicalH);
 		// 不用结构化绑定取 array：跨模块 TU 里 std::tuple_size  specialization 不可见

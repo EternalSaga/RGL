@@ -1,5 +1,6 @@
 module;
 #include <fmt/format.h>
+#include <filesystem>  // input_editor.lua 存在性探测（GMF 例外清单成员，同 main:wiring）
 
 // 入口模块 main 的分区实现单元（module main:startup;）——**启动前置**这一族：在 registry 与
 // 任何 Vulkan 对象存在**之前**把进程需要的输入备好。产出两个接口层就已在 main.cppm 里命名的
@@ -32,6 +33,7 @@ import rlstd;
 import vulkan_window;   // SDLWindow（建窗产物 + pixelSize/getWidth 口径）
 import camera_config;   // loadCameraConfig
 import input_map;       // loadInputMap（configs/input.lua；缺文件 = 内置默认 + warn 一次）
+import external_viewport;  // ExternalViewport（wx 原生 Wayland 外部 surface 的尺寸/缩放）
 import scene_config;    // loadSceneConfig
 import vkerror;         // Error（loadConfigChecked 的 expected 形参类型）
 import runtime_config;  // loadRuntimeConfig + RuntimeConfig（窗口/headless 尺寸键）
@@ -109,12 +111,23 @@ std::optional<std::string> applySceneCameraPose(CameraConfig& cameraCfg,
 }
 
 /** 启动配置加载（错误日志在内）+ setDiagnostics（先于一切 GPU 对象构造）。 */
-std::optional<StartupConfigs> loadAllConfigs() {
+std::optional<StartupConfigs> loadAllConfigs(bool editorInput) {
 	auto cameraResult = loadConfigChecked(loadCameraConfig(configPath("camera.lua").c_str()));
 	if (!cameraResult)
 		return std::nullopt;
 	// 动作映射：缺文件不阻塞（qa 配置目录不必各自复制），其它解析错误 = 启动失败点名。
-	auto inputResult = loadConfigChecked(loadInputMap(configPath("input.lua")));
+	// wx 编辑器路径优先 input_editor.lua（左键 = 笔画、右键 = 轨道）；缺它回落普通表并
+	// **喊一行**——静默落回会让"左键一拖就转相机"，看起来像画笔坏了而不是配置没拷到。
+	const char* inputName = "input.lua";
+	if (editorInput) {
+		if (std::filesystem::exists(configPath("input_editor.lua"))) {
+			inputName = "input_editor.lua";
+		} else if (auto* logger = RLLogger::getInstance()) {
+			logger->warn("editor: {} 不存在，回落 input.lua（左键=轨道；wx 视口的笔画键位冲突）",
+				configPath("input_editor.lua"));
+		}
+	}
+	auto inputResult = loadConfigChecked(loadInputMap(configPath(inputName)));
 	if (!inputResult)
 		return std::nullopt;
 	auto sceneResult = loadConfigChecked(loadSceneConfig(configPath("scene.lua").c_str()));
@@ -182,14 +195,61 @@ std::unique_ptr<SDLWindow> createAppWindow(const RuntimeConfig& runtime,
 	return std::make_unique<SDLWindow>(std::move(*windowResult));
 }
 
+/** wx 原生 Wayland：外部 present surface（引擎只建 VkSurfaceKHR，不建 SDL 窗口）。 */
+void prepareExternalWindow(PreWindow& pre, const EngineLaunchOptions& options) {
+	auto windowResult = SDLWindow::wrapExternal(options.externalViewport);
+	if (!windowResult) {
+		auto* logger = RLLogger::getInstance();
+		if (logger) logger->error("错误: {}", windowResult.error().describe());
+		throw std::runtime_error(windowResult.error().describe());
+	}
+	pre.headless = false;
+	pre.window = std::make_unique<SDLWindow>(std::move(*windowResult));
+	pre.extentW = static_cast<uint32_t>(std::max(options.externalViewport->width.load(), 1));
+	pre.extentH = static_cast<uint32_t>(std::max(options.externalViewport->height.load(), 1));
+	pre.showAfter = -1;
+	pre.diagShow = false;
+}
+
+/** wx XWayland 兜底：SDL 包装视口已有的 X11 窗口（surface/swapchain 走 SDL 窗口路径）。 */
+void prepareWrappedX11Window(PreWindow& pre, const EngineLaunchOptions& options) {
+	auto windowResult = SDLWindow::wrapX11(options.x11Window, options.windowWidth,
+		options.windowHeight);
+	if (!windowResult) {
+		auto* logger = RLLogger::getInstance();
+		if (logger) logger->error("错误: {}", windowResult.error().describe());
+		throw std::runtime_error(windowResult.error().describe());
+	}
+	pre.headless = false;
+	pre.window = std::make_unique<SDLWindow>(std::move(*windowResult));
+	auto px = pre.window->pixelSize();
+	if (px[0] <= 0 || px[1] <= 0)
+		px = {options.windowWidth, options.windowHeight};
+	pre.extentW = static_cast<uint32_t>(std::max(px[0], 1));
+	pre.extentH = static_cast<uint32_t>(std::max(px[1], 1));
+	pre.showAfter = -1;
+	pre.diagShow = false;
+}
+
 /** 建窗 + 派生量（自检失败 → 空 optional，错误已日志）。 */
-std::optional<PreWindow> prepareWindow(const StartupConfigs& configs) {
+std::optional<PreWindow> prepareWindow(const StartupConfigs& configs,
+	const EngineLaunchOptions& options) {
 	const auto& runtime = configs.runtime;
 	// Phase 6 批次 2：渲染图编译器自检（无 GPU，纯 CPU 图算法回归守卫）——失败 =
 	// 编译器/默认图被改坏，启动期报错退出（早于建窗，headless 与窗口两条路径同样被覆盖）
 	if (!checkRenderGraphSelfCheck())
 		return std::nullopt;
 	PreWindow pre;
+	// wx 外壳两条路径（外壳自己就是窗口，不看 runtime.headless）：
+	// 原生 Wayland = 外部 wl_surface；XWayland 兜底 = SDL 包装视口 X window。
+	if (options.externalViewport) {
+		prepareExternalWindow(pre, options);
+		return pre;
+	}
+	if (options.x11Window != 0) {
+		prepareWrappedX11Window(pre, options);
+		return pre;
+	}
 	// headless（VK_EXT_headless_surface）：脱离 SDL/compositor——runtime.lua
 	// headless=true 时不建 SDL 窗口（离屏渲染/CI 截图，无需显示）。尺寸
 	// headless_size={W,H}（默认 1280x720）
