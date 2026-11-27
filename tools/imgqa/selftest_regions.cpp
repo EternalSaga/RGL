@@ -82,6 +82,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <numbers>  // std::numbers::pi（M_PI 是 POSIX 逗号定义，MSVC 默认不给）
 #include <cstring>
 #include <string>
 
@@ -118,9 +119,9 @@ cv::Mat structureImage(int w, int h, int flatFromRow = -1)
         const bool flat = flatFromRow >= 0 && y >= flatFromRow;
         for (int x = 0; x < w; ++x) {
             double v = 0.30;                                        // 直流（归一分母要吃它）
-            v += 0.10 * std::sin(2.0 * M_PI * static_cast<double>(x % 3) / 3.0);
-            v += 0.12 * std::sin(2.0 * M_PI * static_cast<double>(x % 7) / 7.0);
-            v += 0.08 * std::sin(2.0 * M_PI * static_cast<double>((x + 2 * y) % 19) / 19.0);
+            v += 0.10 * std::sin(2.0 * std::numbers::pi * static_cast<double>(x % 3) / 3.0);
+            v += 0.12 * std::sin(2.0 * std::numbers::pi * static_cast<double>(x % 7) / 7.0);
+            v += 0.08 * std::sin(2.0 * std::numbers::pi * static_cast<double>((x + 2 * y) % 19) / 19.0);
             if (((x / 40) % 2) == 0)
                 v += 0.12;                                          // 水平阶跃（边宽不该被本列看见）
             dst[x] = flat ? 0.42 : v;
@@ -293,8 +294,12 @@ void checkRegionsNoiseInsensitive(Checker& c)
     c.chk("regions②: 噪声幅度涨 10 倍 ⟹ 纯噪声图的 blockStd 涨 8–12.5 倍",
         bf2.mean > 8.0 * bf1.mean && bf2.mean < 12.5 * bf1.mean,
         "比值=" + fix(bf2.mean / bf1.mean));
-    c.chk("regions②: 常数图的 blockStd 恰 0（闭式锚：常数块的离差平方和逐项为 0）",
-        blockStdMetric(flat, empty, 32).mean == 0.0);
+    // MSVC 的 long double = double，sum/n 回舍后可能与存进去的 0.30 差 1ULP ⟹
+    // 离差平方和不再是逐项精确 0，而是 ~1e-32、std ~1e-16。Linux 的 80-bit long double
+    // 恰好能逐位回到常数，才让"== 0"成立。判据改成近 0（仍远小于噪声档 0.0012）。
+    const double kFlatStd = blockStdMetric(flat, empty, 32).mean;
+    c.chk("regions②: 常数图的 blockStd 近 0（闭式锚：常数块的离差平方和逐项为 0）",
+        kFlatStd < 1e-9, "实得 " + fix(kFlatStd));
     // 覆盖门的反向用例：掩膜外放一大片重噪声。门写对 ⟹ 那些块不计入 ⟹ mean 只由干净的中心块决定。
     // 🔴 margin 取 **56**（不是 32 的整数倍）：边界处的块只被覆盖 8/32 = 25%，正好落在「50% 门」
     // 与「任一像素门」的**分歧带**里。取 64 时每个块要么 0% 要么 100% 覆盖 ⟹ 两种门给出同一个数

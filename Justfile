@@ -2,22 +2,31 @@
 
 # RGL Project — Cross-platform build recipes
 
+# Windows 上 just 默认要从 PATH 找 sh.exe 来执行 backtick 和配方；PowerShell 里
+# Git for Windows 的 usr\bin 通常不在 PATH ⟹ "could not find the shell: program not found"
+#（Git Bash 里恰好在 PATH 所以一直没暴露）。用绝对路径钉住，两个终端都不再依赖 PATH。
+set windows-shell := ['C:/Program Files/Git/usr/bin/sh.exe', '-cu']
+set shell := ['sh', '-cu']
+
 # ─── 变量定义 ──────────────────────────────────────────────────────────────────
-# just 启动时急切求值所有 backtick——必须用两个平台都能执行的命令
-# 使用 cmd.exe /c 在 Windows 上执行，sh -c 在 Linux 上执行
+# just 启动时急切求值所有 backtick——用 sh.exe（Windows）/ sh（Linux）都能跑的命令
 # 机器相关参数走环境变量（债-29，三机轮换）：VCPKG_ROOT 未设时 Windows 落回
 # E:/program/vcpkg（原硬编码值 = 默认，不设也不走错路）；Linux 落回 PATH 上的 vcpkg。
-WORKSPACE := `python -c "import os; print(os.getcwd())"`
+WORKSPACE := `python -c "import os; print(os.getcwd().replace(chr(92),'/'))"`
 BUILD := WORKSPACE / "build"
-VCPKG_DIR := `python -c "import os,shutil; w=shutil.which('vcpkg'); print(os.environ.get('VCPKG_ROOT') or ('E:/program/vcpkg' if os.name=='nt' else (os.path.dirname(w) if w else '')))"`
+VCPKG_DIR := `python -c "import os,shutil; w=shutil.which('vcpkg'); print((os.environ.get('VCPKG_ROOT') or ('E:/program/vcpkg' if os.name=='nt' else (os.path.dirname(w) if w else ''))).replace(chr(92),'/'))"`
 # LLVM_DIR 同样可被同名环境变量覆盖（未设 = 原硬编码默认值，行为逐字节不变；债-29 最后一小半）
-LLVM_DIR := `python -c "import os; print(os.environ.get('LLVM_DIR') or ('C:/Program Files/LLVM' if os.name=='nt' else ''))"`
+LLVM_DIR := `python -c "import os; print((os.environ.get('LLVM_DIR') or ('C:/Program Files/LLVM' if os.name=='nt' else '')).replace(chr(92),'/'))"`
 NPROC := `python -c "import os; print(os.cpu_count() or 4)"`
 # vcpkg 自带 ninja 的路径随 VCPKG_ROOT 走（同根派生，不另设第二个硬编码）；找不到落回 PATH 上的 ninja（原语义）
-NINJA_EXE := `python -c "import os; root=os.environ.get('VCPKG_ROOT') or 'E:/program/vcpkg'; p=os.path.join(root,'downloads','tools','ninja','1.13.1-windows','ninja.exe'); print(p if os.path.isfile(p) else 'ninja')"`
+NINJA_EXE := `python -c "import os; root=os.environ.get('VCPKG_ROOT') or 'E:/program/vcpkg'; p=os.path.join(root,'downloads','tools','ninja','1.13.1-windows','ninja.exe'); print((p if os.path.isfile(p) else 'ninja').replace(chr(92),'/'))"`
 # Vulkan WSI Layer（NVIDIA 上伪造 VK_EXT_headless_surface；源码 vendored，MIT）
 WSI_LAYER_SRC := WORKSPACE / "third_party" / "vulkan-wsi-layer"
 WSI_LAYER_BUILD := BUILD / "wsi-layer"
+
+# Windows 控制台默认编码是 GBK（cp936）：构建期 Python 判据打印中文与 Unicode 符号
+# （如 U+2212 减号）会 UnicodeEncodeError 直接判失败。UTF-8 模式在 Linux 上是 no-op。
+export PYTHONUTF8 := "1"
 
 # ─── CMake 配置 ───────────────────────────────────────────────────────────────
 # 用法:
@@ -487,14 +496,15 @@ check-run-ready:
 
 # 运行入口统一 cd 到 build/rgl：程序按相对路径读 configs/*.lua 和
 # generated_shaders/*.spv，CWD 必须是该目录。
+# 用**绝对路径**给 CreateProcess（Windows 不认 './' 前缀，裸名才会走 PATH 搜索），
+# 并把引擎退出码透传——否则引擎崩了 just run 还报 0（与 build 配方同一个坑）。
 # Mesa ≥26.2.3 起 RADV 无条件 advertise VK_EXT_descriptor_heap，无需 RADV_EXPERIMENTAL。
 run:
     just check-run-ready
-    @python -c "import os,subprocess; \
+    @python -c "import os,sys,subprocess; \
         b='{{ BUILD }}/rgl'; \
-        exe='rgl.exe' if os.name=='nt' else 'rgl'; \
-        os.chdir(b); \
-        subprocess.call([os.path.join('.', exe)])"  # './' 前缀：Python 3.12+ 起无路径分隔符的相对名改走 PATH 搜索（裸名 = FileNotFoundError）
+        exe=os.path.join(b, 'rgl.exe' if os.name=='nt' else 'rgl'); \
+        sys.exit(subprocess.call([exe], cwd=b))"
 
 # 开**程序化场景**的窗口（RTGI 批 2：地面 + 三个盒子 + 同一枚球摆三个位置）。
 # 配置目录 = qa/configs/proc_scene，经 RGL_CONFIG_DIR 注入（引擎契约：只覆盖配置目录，
@@ -511,10 +521,9 @@ run-procedural:
     @python -c "import os,sys,subprocess; \
         b='{{ BUILD }}/rgl'; \
         cfg=os.path.join('{{ WORKSPACE }}', 'qa', 'configs', 'proc_scene'); \
-        exe='rgl.exe' if os.name=='nt' else 'rgl'; \
+        exe=os.path.join(b, 'rgl.exe' if os.name=='nt' else 'rgl'); \
         os.path.isdir(cfg) or (print('Error: config dir not found: %s' % cfg), sys.exit(1)); \
-        os.chdir(b); \
-        sys.exit(subprocess.call([os.path.join('.', exe)], env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
+        sys.exit(subprocess.call([exe], cwd=b, env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
 
 # wx 编辑器（Linux/XWayland）：wxFrame + 操作面板 + 引擎线程渲染到包装的视口 X11 窗。
 # 配置目录 = qa/configs/mesh_grid（editor.lua 开关 + 16 格池子 + input_editor.lua）；
@@ -541,10 +550,9 @@ run-physics:
     @python -c "import os,sys,subprocess; \
         b='{{ BUILD }}/rgl'; \
         cfg=os.path.join('{{ WORKSPACE }}', 'qa', 'configs', 'proc_physics'); \
-        exe='rgl.exe' if os.name=='nt' else 'rgl'; \
+        exe=os.path.join(b, 'rgl.exe' if os.name=='nt' else 'rgl'); \
         os.path.isdir(cfg) or (print('Error: config dir not found: %s' % cfg), sys.exit(1)); \
-        os.chdir(b); \
-        sys.exit(subprocess.call([os.path.join('.', exe)], env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
+        sys.exit(subprocess.call([exe], cwd=b, env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
 
 # agent 冒烟 / 截图（一次性配置，**不碰 build/rgl/configs 副本**）：配置铺到
 # build/rgl/.smoke/ 经 RGL_CONFIG_DIR 注入，跑完没有"需要复原"的状态；开头回显

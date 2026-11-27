@@ -3,6 +3,11 @@
 // begin/cullBegin 成对时间戳（配对栈、双段游标）→ 析构观测日志。读回走裸 C
 //（vk::raii 未包装 getQueryPoolResults；每段只读实际写入部分，非 SUCCESS 计 drops 跳段）。
 module;
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>  // QueryPerformanceFrequency：QPC host 时间域 → ns
+#endif
 #include <vulkan/vulkan.h>  // vkGetQueryPoolResults C 函数（loader trampoline；vk::raii 未包装）
 module gpu_profiler:impl;
 
@@ -24,6 +29,24 @@ GpuProfiler::GpuProfiler(DeviceContext& dev) : device(dev) {
 	if (!device.getOptionalFeatures().calibratedTimestamps) {
 		if (auto* lg = RLLogger::getInstance())
 			lg->warn("gpu profiler: VK_EXT_calibrated_timestamps unavailable, gpu track disabled");
+		return;
+	}
+	// host 时间域必须**探测**，不能写死 CLOCK_MONOTONIC：Linux 支持它（与 steady_clock
+	// 同域），Windows NVIDIA 只 advertise QPC——写死会让驱动逐帧拒绝
+	// vkGetCalibratedTimestampsEXT 并把 VVL 报成 [error]（2026-11-27 实测）。
+	const auto hostDomains = device.getPhysicalDevice().getCalibrateableTimeDomainsEXT();
+	const auto supportsDomain = [&](vk::TimeDomainEXT d) {
+		return std::ranges::find(hostDomains, d) != hostDomains.end();
+	};
+	if (supportsDomain(vk::TimeDomainEXT::eClockMonotonic))
+		hostTimeDomain = vk::TimeDomainEXT::eClockMonotonic;
+	else if (supportsDomain(vk::TimeDomainEXT::eQueryPerformanceCounter))
+		hostTimeDomain = vk::TimeDomainEXT::eQueryPerformanceCounter;
+	else if (supportsDomain(vk::TimeDomainEXT::eClockMonotonicRaw))
+		hostTimeDomain = vk::TimeDomainEXT::eClockMonotonicRaw;
+	else {
+		if (auto* lg = RLLogger::getInstance())
+			lg->warn("gpu profiler: no calibrateable host time domain, gpu track disabled");
 		return;
 	}
 	const auto props = device.getPhysicalDevice().getProperties();
@@ -50,8 +73,12 @@ GpuProfiler::GpuProfiler(DeviceContext& dev) : device(dev) {
 		if (diagnostics().profiler < 3)
 			lg->warn("gpu profiler: window {} < 3, gpu records will drop (readback lags 2 frames)",
 				diagnostics().profiler);
-		lg->info("gpu profiler: on ({} queries, {:.3f} ns/tick, validBits {})",
-			kGpuSlots * kQueriesPerFrame, timestampPeriodNs, validBits);
+		lg->info("gpu profiler: on ({} queries, {:.3f} ns/tick, validBits {}, host {})",
+			kGpuSlots * kQueriesPerFrame, timestampPeriodNs, validBits,
+			hostTimeDomain == vk::TimeDomainEXT::eQueryPerformanceCounter ? "QPC"
+			: hostTimeDomain == vk::TimeDomainEXT::eClockMonotonic ? "CLOCK_MONOTONIC"
+			: hostTimeDomain == vk::TimeDomainEXT::eClockMonotonicRaw ? "CLOCK_MONOTONIC_RAW"
+			: "?");
 	}
 }
 
@@ -228,21 +255,45 @@ void GpuProfiler::mergeRegions(uint32_t slot, uint32_t segBase, uint32_t segCoun
 	}
 }
 
+namespace {
+
+/** host 时间域时间戳 → ns：QPC 是 tick（需频率换算），其余域本身已是 ns。 */
+int64_t hostTimestampToNs(vk::TimeDomainEXT domain, uint64_t value) {
+#ifdef _WIN32
+	if (domain == vk::TimeDomainEXT::eQueryPerformanceCounter) {
+		static const uint64_t freq = [] {
+			LARGE_INTEGER f{};
+			::QueryPerformanceFrequency(&f);
+			return static_cast<uint64_t>(f.QuadPart);
+		}();
+		if (freq != 0)
+			return static_cast<int64_t>(value / freq * 1'000'000'000ull +
+				(value % freq) * 1'000'000'000ull / freq);
+	}
+#else
+	(void)domain;
+#endif
+	return static_cast<int64_t>(value);
+}
+
+}  // namespace
+
 GpuProfiler::SteadyCal GpuProfiler::sampleCalibration() {
-	// 设备 tick ↔ CLOCK_MONOTONIC 同次采样（单次调用内近似同刻，偏差受 maxDeviation 约束）；
-	// steady_clock = glibc CLOCK_MONOTONIC 同域 → 双读 steady 夹取调用时刻求偏移
+	// 设备 tick ↔ host 时间域同次采样（单次调用内近似同刻，偏差受 maxDeviation 约束）；
+	// host 域在构造期探测（Linux CLOCK_MONOTONIC / Windows QPC），见构造函数注释。
+	// 双读 steady 夹取调用时刻求偏移；QPC 先换算成 ns，保证 monoCal/steadyOffset 同轴。
 	const std::array<vk::CalibratedTimestampInfoKHR, 2> domains{
 		vk::CalibratedTimestampInfoKHR{vk::TimeDomainEXT::eDevice},
-		vk::CalibratedTimestampInfoKHR{vk::TimeDomainEXT::eClockMonotonic}};
+		vk::CalibratedTimestampInfoKHR{hostTimeDomain}};
 	const uint64_t steadyBefore = steadyNowNs();
 	const auto cal = device.getDevice().getCalibratedTimestampsEXT(domains);
 	const uint64_t steadyAfter = steadyNowNs();
 	lastMaxDeviationNs = cal.second;
+	const int64_t hostNs = hostTimestampToNs(hostTimeDomain, cal.first[1]);
 	return SteadyCal{
 		.devCal = static_cast<int64_t>(cal.first[0] & validMask),
-		.monoCal = static_cast<int64_t>(cal.first[1]),
-		.steadyOffset = static_cast<int64_t>((steadyBefore + steadyAfter) / 2) -
-			static_cast<int64_t>(cal.first[1]),
+		.monoCal = hostNs,
+		.steadyOffset = static_cast<int64_t>((steadyBefore + steadyAfter) / 2) - hostNs,
 	};
 }
 

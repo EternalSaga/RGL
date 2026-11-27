@@ -91,7 +91,7 @@ bool noThrow(Fn&& fn)
 bool numberDefaultParses(const FlagSpec& f)
 {
     try {
-        std::stod(f.def);
+        static_cast<void>(std::stod(f.def));
     } catch (...) {
         return false;
     }

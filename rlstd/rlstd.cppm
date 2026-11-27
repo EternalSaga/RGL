@@ -176,6 +176,11 @@ using std::swap;
 using std::operator&;
 using std::operator+;
 using std::operator|;
+// C++20 起 MSVC STL 的 std::array / std::string 只定义 operator<=>，关系运算符
+// （< > <= >=）由编译器重写合成。重写候选在实例化点按**关联命名空间**再查一次
+// `operator<=>`，而它同样不随 BMI 传递 ⟹ 不导出时 std::less/std::sort 会报
+// “invalid operands to binary expression”（本机实测：array<long long,3> 的 sort）。
+using std::operator<=>;
 using std::operator<;
 using std::operator<=;
 using std::operator!=;

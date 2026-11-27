@@ -279,7 +279,7 @@ void readOneCell(FlatCell& c)
 void printCellRow(const FlatCell& c)
 {
     std::printf("  %-14s 可信 %-7zu 剔缘 %-7zu | erode0 %8s%% | erode%d %8s%% | "
-                "meanΔcov %8s‰ p99 %8s‰ | 最优 (%+s,%+s) m 失配 %zu\n",
+                "meanΔcov %8s‰ p99 %8s‰ | 最优 (%s,%s) m 失配 %zu\n",
         c.title.c_str(), c.floor.trust, c.floor.edgeExcluded, f3(c.raw.flipPct()).c_str(),
         kFlatErodePx, f3(c.floor.flipPct()).c_str(), f3(c.floor.meanAbsCovPermille()).c_str(),
         f3(1000.0 * c.floor.p99AbsCov).c_str(), f2(c.best.sx).c_str(), f2(c.best.sz).c_str(),
@@ -416,7 +416,7 @@ int cmdShadowSwimFlat()
     std::printf("  阴性对照（① 的 A 机位重跑）：逐位不同像素 = %lld，erode0 翻转 = %zu/%zu\n",
         static_cast<long long>(ctl.bitDiff), ctl.determinism.flips, ctl.determinism.trust);
     std::printf("  区分力守卫（挪靶 + 跟相机 %s m）：可信 %-7zu erode0 %.4f%% erode%d %.4f%%"
-                "，最优平移 = (%+s, %+s) m 失配 %zu/%zu\n",
+                "，最优平移 = (%s, %s) m 失配 %zu/%zu\n",
         f2(kFlatStimulusM).c_str(), ctl.trustKept, ctl.injected.flipPct(), kFlatErodePx,
         ctl.injectedFloor.flipPct(), f2(ctl.injectedBest.sx).c_str(),
         f2(ctl.injectedBest.sz).c_str(), ctl.injectedBest.flips, ctl.injectedBest.trust);

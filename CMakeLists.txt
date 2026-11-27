@@ -30,6 +30,12 @@ if(RGL_WERROR)
         "$<$<CXX_COMPILER_ID:MSVC>:/WX>"
     )
 endif()
+# MSVC CRT 把 fopen/tmpnam/... 标成 deprecated（建议 *_s 版本）。本仓有意用 C 标准
+# 名字（跨平台同一份代码），Windows 侧统一关掉这族警告，否则 -Wdeprecated-declarations
+# 在 -Werror 下把 `std::fopen` 变成编译错误。
+if(WIN32)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+endif()
 # ─── ASan/UBSan 诊断构建（债-140 取证批首次引入；默认 OFF）─────────────────────
 # 为什么走 cache 选项、而不是每次手传三串 flags：sanitizer 必须**同时**进编译与链接，
 # 且对 C++20 modules 的 BMI 生成一致。手传最容易漏的两处 = 链接器（报缺 asan 符号，还算
@@ -85,7 +91,11 @@ add_subdirectory("./logger")
 # luacpp 默认开 ThinLTO（它自己的构建假设）。本仓 Release 不做 LTO，静态库里留 LLVM
 # bitcode 会让链接器报 "file format not recognized" ⟹ 在它配置前把开关关掉。
 set(LUACPP_LTO OFF CACHE BOOL "luacpp ThinLTO（RGL 侧关闭：避免 bitcode 与宿主链接面混用）" FORCE)
+# luacpp 的 `lua.vecmath` 单元直接 `#include <glm/glm.hpp>`（它假定宿主提供 glm；
+# 单机 Linux 常能从系统路径拿到，vcpkg/Windows 侧拿不到 ⟹ 显式接上 glm::glm）。
+find_package(glm CONFIG REQUIRED)
 add_subdirectory(third_party/lua_cpp EXCLUDE_FROM_ALL)
+target_link_libraries(lua_core PRIVATE glm::glm)
 
 target_compile_options(lua_core PRIVATE -w)
 # lua_core 的模块 PCM 也要与 importer 的线程支持开关一致（wx/GTK 带 -pthread）：
@@ -93,6 +103,15 @@ target_compile_options(lua_core PRIVATE -w)
 if(UNIX)
     target_compile_options(lua_core PUBLIC -pthread)
     target_link_options(lua_core PUBLIC -pthread)
+endif()
+# 合成 BMI 目标（`lua_core@synth_N`）只继承非警告类编译选项，target 上的 -w 会被丢掉
+# ⟹ 用强制包含头在 TU 开头关掉告警（详见该头注释）。
+if(MSVC)
+    target_compile_options(lua_core PRIVATE
+        "/FI${CMAKE_CURRENT_SOURCE_DIR}/cmake/lua_cpp_silence_warnings.h")
+else()
+    target_compile_options(lua_core PRIVATE
+        "-include" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/lua_cpp_silence_warnings.h")
 endif()
 # 关掉 luacpp 的 glibc fortify：发行版 clang 在 -O2 默认 `_FORTIFY_SOURCE=2`，
 # `<bits/stdio2.h>` 的 fread 是带 pass_object_size 的 inline 包装。它的调用点被

@@ -178,7 +178,10 @@ std::optional<EnvCacheKey> envCacheKeyFromFile(const std::string& path, uint32_t
 
 /** 键 → 缓存文件相对路径（**定义**；文件名拼法与判据出口的理由见主接口声明）。 */
 std::string envCachePath(const EnvCacheKey& key) {
-	return (kEnvCacheDir / fileNameFor(key)).string();
+	// 契约是**正斜杠**形态（日志/测试都按 `.cache/env/<file>` 认）；Windows 的
+	// path::string() 会吐反斜杠，用 generic_string() 固定跨平台同一份写法
+	// （std::ifstream 在 Windows 上同样接受正斜杠）。
+	return kEnvCacheDir.generic_string() + "/" + fileNameFor(key);
 }
 
 namespace {

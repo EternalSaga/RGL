@@ -350,10 +350,10 @@ void printWallCellTables(const std::vector<WallCell>& cells)
 {
     std::printf("\n  ── 四格对照：同一个门面点在两枚机位下的影状态对拍 ──\n");
     std::printf("  %-12s 可信 %-8s 剔缘 %-7s | erode0 %9s%% | erode%d %9s%% | meanΔcov %9s‰ "
-                "p99 %9s‰ | 最优 (%+s,%+s) m\n",
+                "p99 %9s‰ | 最优 (%s,%s) m\n",
         "格", "点数", "点数", "", kWallErodePx, "", "", "", "", "");
     for (const auto& cell : cells)
-        std::printf("  %-12s %-16zu %-16zu | %9s | %9s | %9s | %9s | (%+s,%+s)\n",
+        std::printf("  %-12s %-16zu %-16zu | %9s | %9s | %9s | %9s | (%s,%s)\n",
             cell.title.c_str(), cell.floor.trust, cell.floor.edgeExcluded,
             f3(cell.raw.flipPct()).c_str(), f3(cell.floor.flipPct()).c_str(),
             f3(cell.floor.meanAbsCovPermille()).c_str(), f3(1000.0 * cell.floor.p99AbsCov).c_str(),
@@ -369,7 +369,7 @@ void printWallInjection(const WallTarget& t, const WallCell& inj)
 {
     std::printf("\n  ── 区分力守卫（注入 = 靶沿 n 挪 %s m + 相机跟着挪，取景逐字相同）──\n",
         f3(t.stimulusM).c_str());
-    std::printf("  可信 %-8zu 剔缘 %-7zu | erode%d %9s%% | meanΔcov %9s‰ | 最优 (%+s,%+s) m\n",
+    std::printf("  可信 %-8zu 剔缘 %-7zu | erode%d %9s%% | meanΔcov %9s‰ | 最优 (%s,%s) m\n",
         inj.best.trust, inj.floor.edgeExcluded, kWallErodePx, f3(inj.floor.flipPct()).c_str(),
         f3(inj.floor.meanAbsCovPermille()).c_str(), f3(inj.best.sx).c_str(),
         f3(inj.best.sz).c_str());

@@ -132,8 +132,10 @@ void captureOnePose(Engine& eng, GiAbArm arm, uint32_t pass, size_t poseIndex,
 
 std::string giAbStagedConfigDir(GiAbArm arm)
 {
-    return fs::path(buildRglDir()) / kGiAbOutRoot
-        / (arm == GiAbArm::Gt ? kGiAbCfgOnDir : kGiAbCfgOffDir);
+    // path 在Windows 的 string_type 是 wstring，不能隐式转成 std::string；
+    // generic_string() 还顺手固定正斜杠（配置目录的对外口径）。
+    return (fs::path(buildRglDir()) / kGiAbOutRoot
+        / (arm == GiAbArm::Gt ? kGiAbCfgOnDir : kGiAbCfgOffDir)).generic_string();
 }
 
 std::string stageGiAbConfig(GiAbArm arm)

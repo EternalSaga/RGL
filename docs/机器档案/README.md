@@ -7,7 +7,7 @@
 |---|---|---|
 | `gentoo-9950x` | `gentoo-9950x.md` | 三卡：RTX 5090 + Arc Pro B50 + Raphael iGPU；显示接 iGPU；HDR 开 |
 | `strixhalo-gentoo` | `strixhalo-gentoo.md` | 单卡 Strix Halo（Radeon 8060S / RDNA3.5）；BIOS 切 32 GiB 作专属 VRAM、Linux 只见 ~31 GiB；eDP 带屏；**无 OMM**，position fetch 可用 |
-| `Robin-Nas` | `robin-nas.md` | Windows 11 原生：RTX 5060 Ti 16 GB（clang 22.1.8 + vcpkg 齐，Justfile 有 Windows 分支；本机 checkout 是 2026-08-30 旧快照，当前 HEAD 未验证）；WSL 无实机 Vulkan |
+| `Robin-Nas` | `robin-nas.md` | Windows 11 原生：RTX 5060 Ti 16 GB（clang 22.1.8 + vcpkg 齐；2026-11-27 已同步 `f9a5f47f` 并构建通过，移植改动在 `windows_test` 分支）；WSL 无实机 Vulkan |
 
 ## 新机器 / 换卡后建档
 

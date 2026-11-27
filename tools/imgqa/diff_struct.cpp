@@ -71,7 +71,8 @@ cv::Mat roughnessFromGbuf(const cv::Mat& gbufBgr, const cv::Size& extent)
 void printDiffStructReport(const DiffStructStat& st, const std::string& aPath,
     const std::string& bPath, double gate, double minDelta)
 {
-    std::printf("画面 %d x %d = %lld px\n", st.width, st.height,
+    std::printf("画面 %lld x %lld = %lld px\n", static_cast<long long>(st.width),
+        static_cast<long long>(st.height),
         static_cast<long long>(st.total));
     std::printf("  A(实验档) = %s\n  B(基线档) = %s\n", aPath.c_str(), bPath.c_str());
     std::printf("① 差分像素（线性亮度 |Δ|>%s）: %lld = %.2f%%\n", dsNum(minDelta).c_str(),

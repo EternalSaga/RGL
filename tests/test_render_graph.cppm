@@ -4569,7 +4569,9 @@ RgExternalConsumer fsrConsumer() {
 }
 
 /** 编译产物里按名字找 pass；找不到即失败。 */
-size_t compiledPassIndex(const CompiledRenderGraph& g, std::string_view name) {
+// 内部链接：同名 helper 在 test_render_graph_feature_compiler 里也有一份。MSVC ABI 的
+// mangling 不编码模块归属，模块级 external 符号在 lld-link 下会撞 duplicate symbol。
+static size_t compiledPassIndex(const CompiledRenderGraph& g, std::string_view name) {
 	for (size_t i = 0; i < g.passes.size(); ++i)
 		if (g.passes[i].name == name)
 			return i;

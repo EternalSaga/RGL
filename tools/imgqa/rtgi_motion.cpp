@@ -523,7 +523,7 @@ void printMotionUsage()
     std::printf("用法: imgqa rtgi-motion [--config <dir>] [--config-b <dir>] [--warm N] [--burst N]\n"
                 "      [--yaw <rad/frame> | --dolly <meter/frame>] [--edge-pct P] [--out <dir>]\n"
                 "      [--attachment <面名|delivery>] [--ladder <a,b,c>]\n"
-                "  --burst ≥ 2（temporalResidual 要相邻帧对）；--edge-pct ∈ (0,1]（0.90 = 梯度最高的 10%）\n"
+                "  --burst ≥ 2（temporalResidual 要相邻帧对）；--edge-pct ∈ (0,1]（0.90 = 梯度最高的 10%%）\n"
                 "  激励两档互斥：缺省 = --yaw 0.00349066（0.2°/帧，原地偏航，无视差）；给了 --dolly\n"
                 "  （米/帧，沿视线推拉，**有**视差 = 有去遮挡）就用推拉档，此时 --yaw 不再被消费。\n"
                 "  两档都非零 = 拒绝（同一台仪器不跑两套时序前提）；推拉档请**同时调小 --warm**\n"

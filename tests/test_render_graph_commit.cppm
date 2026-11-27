@@ -277,7 +277,11 @@ TEST_CASE("S5b commit：已 committed 的 aa.fsr 缺 fsrModule 不阻塞无关�
 	SinkSpy spy;
 	RgGraphEditorService service(std::move(ctx),
 		builtinIntent(runtime, ShadowConfig{}, false), {}, spy.fn(), noopParam());
-	const auto* aa = service.resolution().resolution.find("aa");
+	// 🔴 必须先把 view 接住：`resolution()` 返回**按值**的 RgResolutionView，直接
+	// `service.resolution().resolution.find("aa")` 拿到的是指向临时副本内部的指针，
+	// 语句结束即悬空（Linux 上恰好还读得到旧值，MSVC 下读成空串）。
+	const auto resolution = service.resolution();
+	const auto* aa = resolution.resolution.find("aa");
 	REQUIRE(aa != nullptr);
 	REQUIRE(aa->implementation == "aa.fsr");
 	REQUIRE_FALSE(service.catalog().residency.has(RgResidencyKey::fsrModule));
