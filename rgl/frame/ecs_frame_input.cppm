@@ -338,21 +338,18 @@ export void pickingTick(entt::registry& rg) {
 	applyPickedSlot(rg, *slot);
 }
 
-/** 回读槽位落 SelectedObject ctx：反查 MeshRef.entity（同 objectSlot 唯一），顺带取
- * MaterialRef 供高亮按材质过滤（批 10.7）。命中实体才发面板跳页请求（一次性）。 */
+/** 回读槽位落 SelectedObject ctx：反查 MeshRef.entity（同 objectSlot 唯一）。
+ *  高亮的过滤键是实体/子树的 objectSlot（render_list 展开），这里只写身份，不再取材质。
+ *  命中实体才发面板跳页请求（一次性）。 */
 void applyPickedSlot(entt::registry& rg, uint32_t slot) {
 	if (!rg.ctx().contains<SelectedObject>())
 		rg.ctx().insert_or_assign<SelectedObject>(SelectedObject{});
 	auto& sel = rg.ctx().get<SelectedObject>();
 	sel.objectSlot = slot;
 	sel.entity = static_cast<entt::entity>(entt::null);
-	sel.materialId = 0;
 	for (const auto entity : rg.view<MeshRef>())
 		if (rg.get<MeshRef>(entity).objectSlot == slot) {
 			sel.entity = entity;
-			// 高亮按材质过滤（选中材质全部实体一起亮）——同循环取 MaterialRef，不二次遍历
-			if (rg.all_of<MaterialRef>(entity))
-				sel.materialId = rg.get<MaterialRef>(entity).material;
 			break;
 		}
 	// 批 10.7：跳页请求（构建器消费即清）。**只在真的命中实体时**置位——miss（点空处）

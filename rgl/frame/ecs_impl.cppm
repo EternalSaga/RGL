@@ -338,10 +338,11 @@ void projectionSystem(entt::registry& rg) {
 	}
 	// ── ② 投影矩阵 + 实际生效深度界写回（级联切分用；自适应值不等于 camera.nearPlane/farPlane，
 	// 外部若直接拿 camera 的会切错分界）──
-	viewProj.proj =
-		glm::perspective(camera.fov,
-			static_cast<float>(extent.width) / static_cast<float>(extent.height),
-			nearPlane, farPlane);
+	// 唯一构造 = camera::composeProj（编辑器拾取吃同一枚，见该函数注释；本行只是换调用形式，
+	// 参数与 glm::perspective 逐位相同）。
+	viewProj.proj = composeProj(camera.fov,
+		static_cast<float>(extent.width) / static_cast<float>(extent.height),
+		nearPlane, farPlane);
 	viewProj.nearPlane = nearPlane;
 	viewProj.farPlane = farPlane;
 

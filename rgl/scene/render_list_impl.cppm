@@ -624,10 +624,6 @@ Light fillLightData(entt::registry& rg, const glm::dvec3& cameraPosition,
 }
 
 
-/** materialBySlot 哨兵 = 该 objectSlot 本帧无实体（批 10.7 高亮过滤表；被剔对象不在
- *  draw list 里故读不到，留哨兵避免读到上一帧陈值）。 */
-constexpr uint32_t kNoMaterial = 0xFFFFFFFFu;
-
 // renderListSystem 定义（2026-09-02 编译提速 A 方案）：帧函数体移出接口 TU，
 // BMI 只含声明 + RenderListState；本单元是叶子边。
 
@@ -751,9 +747,9 @@ void resizeFrameStorage(RenderListState& state, uint32_t objectSlotCount) {
 	// ★M-1b：MDI push 存储（**每级联 1 槽**，下标 = 分块号，非 objectSlot 分块——一级联一条
 	// MDI draw，push 只装 {rowBase, cascade, 0}）
 	state.shadowMeshletMdiArgs.resize(kActiveShadowCascades);
-	// 批 10.7 高亮过滤表：按 objectSlot 存材质 id（kNoMaterial = 该槽本帧无实体；
-	// 视锥剔除后不在 draw list 里故不会被读到，留哨兵免得读到陈值）
-	state.materialBySlot.assign(objectSlotCount, kNoMaterial);
+	// 批 10.7 / 网格编辑器批：高亮集合每帧清空后由选中实体的子树重填（见下方 renderListSystem）；
+	// 不清会留下上一帧的槽（选中取消后仍亮一格）。
+	state.highlightSlots.clear();
 }
 
 /**
@@ -913,9 +909,6 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 			// DrawArgs 仅剩 objectIndex（4B push，绕 NV DGC push 挂死）
 			fillObjectDraw(state.draws[meshRef.objectSlot], asset, mat);
 			args.objectIndex = meshRef.objectSlot;  // bindless 各表下标（实例级，instancing）
-			// 批 10.7：高亮过滤键（纯 CPU 侧）。放在剔除测试**之前**——虽然被剔对象不在
-			// draw list 里读不到，但保持「表覆盖全部 objectSlot」的不变式，便于反查。
-			state.materialBySlot[meshRef.objectSlot] = matRef.material;
 			if (candidate)
 				cullArgs.push_back(args);
 			// 剔除（groupCount 守卫后：只统计真图元）——node-local 球 × modelMatrix → 世界球测 6 面
@@ -969,14 +962,14 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 		primary, cascadeSpheres, shadowCandidates, objectSlotCount, state.shadowArgs,
 		state.shadowMeshletArgs, state.shadowMeshletPinnedArgs, shadowCasters,
 		origin.position, mdiCtx ? &*mdiCtx : nullptr);
-	// 批 10.7 高亮通道：把 SelectedObject ctx 的选中材质 + 过滤表搬进 draw list（执行器
-	// 据此过滤）。entity==null（未选中/已取消）→ hasSelection=false，pass 零 draw。
+	// 批 10.7 / 网格编辑器批：把 SelectedObject ctx 的选中实体（含子树）展开成高亮槽集合，
+	// 执行器据此过滤 draw。entity==null（未选中/已取消）→ hasSelection=false，pass 零 draw。
 	if (const auto* sel = rg.ctx().find<SelectedObject>();
 		sel && sel->entity != static_cast<entt::entity>(entt::null)) {
-		fresh.hasSelection = true;
-		fresh.selectedMaterial = sel->materialId;
+		collectHighlightSlots(rg, sel->entity, state.highlightSlots);
+		fresh.hasSelection = !state.highlightSlots.empty();
 	}
-	fresh.materialBySlot = std::span<const uint32_t>{state.materialBySlot};
+	fresh.highlightSlots = std::span<const uint32_t>{state.highlightSlots};
 	for (const auto& p : opaque)
 		fresh.calls.push_back(p.call);
 	// Phase 5.5 批次 4 天空盒段（opaque 之后、透明之前的单 draw）已随 forward 绘制机制

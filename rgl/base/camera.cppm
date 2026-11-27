@@ -2,6 +2,7 @@ module;
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/matrix_inverse.hpp>  // screenRay 的 (proj·view)^{-1}
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_mouse.h>
 export module camera;
@@ -319,6 +320,76 @@ export glm::mat4 cameraView(const Camera& camera, const glm::dvec3& origin) {
 	if (camera.mode == CameraMode::Trackball)
 		return glm::lookAt(eye, toRelative(camera.target, origin), camera.up);
 	return glm::lookAt(eye, eye + cameraForward(camera), cameraUp(camera));
+}
+
+/**
+ * 透视投影矩阵——**渲染器与编辑器拾取共用的唯一构造**（`projectionSystem` 与编辑器侧
+ * 都调它，不各自写一份 `glm::perspective`）。
+ *
+ * 为什么值得单独一枚函数：编辑器拾取的正确性只取决于「和渲染器用了同一个 fov / aspect /
+ * Y 约定」。把 `glm::perspective(fov, aspect, near, far)` 留在两处，任何一边换约定（例如
+ * 将来上 reversed-Z）都会让点击静默偏一半屏幕，而且截图看不出来。
+ *
+ * near/far 不影响**射线方向**（只挪射线上取点的深度），所以编辑器可以传相机原值，
+ * 不需要复刻渲染器的自适应 near/far。
+ * @param fovY 垂直视场角（弧度；`Camera::fov` 同单位）
+ * @param aspect 宽高比 = 渲染宽 / 渲染高（**渲染网格**，不是窗口逻辑尺寸）
+ * @param nearPlane 近平面（> 0）
+ * @param farPlane 远平面（> nearPlane）
+ * @return 透视投影矩阵（Vulkan 深度约定 z∈[0,1]，由 GLM_FORCE_DEPTH_ZERO_TO_ONE 保证）
+ */
+export [[nodiscard]] inline glm::mat4 composeProj(
+	float fovY, float aspect, float nearPlane, float farPlane) {
+	return glm::perspective(fovY, aspect, nearPlane, farPlane);
+}
+
+/** 一条拾取射线：世界绝对层起点 + 单位方向（编辑器本地求交，不进 GPU）。 */
+export struct ScreenRay {
+	glm::dvec3 origin{0.0, 0.0, 0.0};          ///< 起点 = 相机位置（绝对层 double，不收窄）
+	glm::dvec3 direction{0.0, 0.0, -1.0};      ///< 单位方向（世界空间）
+};
+
+/**
+ * 屏幕像素 → 世界射线（**渲染器与编辑器共用的唯一换算**）。
+ *
+ * 约定（与渲染器逐项对齐）：
+ *   · 像素坐标 = **渲染像素**、原点在左上角、`(0.5, 0.5)` 是第一个像素中心（取像素中心，
+ *     不取角点：GPU 光栅化按中心采样）；
+ *   · Y 翻转：NDC +y = 屏幕上方（渲染器用负高度 viewport 实现，见 `gfx/shader.cppm`
+ *     `setViewportWithCount`）；
+ *   · `view`/`proj` 必须是**渲染器本帧实际用的那两份**（`ViewProjection::view` /
+ *     `projUnjittered`——TAA 抖动会让点击偏 ±0.5 像素，拾取必须排除）。
+ *
+ * 精度：方向由 (proj·view)⁻¹ 在 double 域算，`view` 可以（也建议）是减过渲染原点的相对
+ * 矩阵（与原点的平移无关）；`origin` 单独传**绝对层**相机位置，于是既拿到相对坐标的
+ * float 精度、又保留绝对层拾取（大坐标地图不会把射线起点量化到几米）。
+ *
+ * @param eye 相机位置（绝对层，double）
+ * @param view 方向参考用的 view（传渲染器本帧那份；origin 已减）
+ * @param proj 未抖动投影（`projUnjittered`）
+ * @param viewportPx 渲染目标尺寸（像素；任一为 0 = 退化）
+ * @param pixelPx 鼠标像素坐标（像素中心约定见上）
+ * @return 射线；视口退化 / 矩阵奇异 = nullopt（不返回一条方向为 NaN 的射线）
+ */
+export [[nodiscard]] std::optional<ScreenRay> screenRay(const glm::dvec3& eye,
+	const glm::mat4& view, const glm::mat4& proj, glm::uvec2 viewportPx, glm::vec2 pixelPx) {
+	const double width = static_cast<double>(viewportPx.x);
+	const double height = static_cast<double>(viewportPx.y);
+	if (!(width > 0.0) || !(height > 0.0))
+		return std::nullopt;
+	// 像素中心 → NDC：NDC +y 朝屏幕上方 ⟹ 像素 y 向下时取反。
+	const glm::dvec2 ndc{2.0 * (static_cast<double>(pixelPx.x) + 0.5) / width - 1.0,
+		1.0 - 2.0 * (static_cast<double>(pixelPx.y) + 0.5) / height};
+	const glm::dmat4 invViewProj = glm::inverse(glm::dmat4{proj} * glm::dmat4{view});
+	const glm::dvec4 farH = invViewProj * glm::dvec4{ndc.x, ndc.y, 1.0, 1.0};
+	if (!(std::abs(farH.w) > 0.0))
+		return std::nullopt;
+	const glm::dvec3 farPoint = glm::dvec3{farH} / farH.w;
+	glm::dvec3 direction = farPoint - eye;
+	const double length = glm::length(direction);
+	if (!(length > 0.0) || !std::isfinite(length))
+		return std::nullopt;
+	return ScreenRay{.origin = eye, .direction = direction / length};
 }
 
 /**

@@ -111,6 +111,13 @@ set(RGL_TEST_SOURCES
     test_lua_config.cppm        # 2026-11-10 sol2→lua_cpp 迁移：`LuaValue` 的 nil / false / 类型不符 三态边界（false 是值不是缺键；非布尔一律 nullopt 不做 truthiness 转换）——全项目每枚可选键的「缺省回落」都踩在这个判据上，而它由 VM 语义决定，不由读取侧的 `if` 决定
     test_gpu_poison.cppm        # 债-140 H3 毒化实验的纯函数面：毒值恒非零 + 逐字节小端 + 尾部不留洞不越界 + scope fail-fast + 🔴 门关三目标全 false（"门关=逐位不变"的唯一机器判据）
     test_blackbox.cppm          # 债-140 A1/A2：FNV 摘要公开向量 + 首末行摘取 hasRows 反向 + ndjson 里 COUNT 与 rows 各自在场 + 自证 push 超限不截断 + 🔴 五条自证谓词的 CPU 镜像（每条含相邻合法界；shader 侧判据唯一可单测的那一份）
+    test_editor_channel.cppm    # 编辑器→引擎通道的所有权与合并语义（rlgame）：1000 版覆盖写只留最新 + take 不重复给 + 后发布覆盖先发布（不比较 generation、不加守卫）+ view/doc 独立 + 编辑器侧撤销重放旧内容领新序号 101..180 且哈希 = 第 80 版 + view 适用性正反两半 + 本地拾取纯函数（签名不许带通道）+ 试玩生命周期 + 队满返回 false + 双线程 10000 版单调/无撕裂。契约九例原样保留，只改 CMake 归属
+    test_mesh_doc.cppm          # 网格编辑器最小 doc（rlgame）：4×4 解析正反（未知键/尺寸不符/缺字段/非整数或负高度/spacing≤0）+ apply 三例（正常高度写 absolute/world/local 闭式 + 空格 y=-50 且 scale=1 + 绑定数不符失败点名）+ 按 asset 分组/objectSlot 升序建绑定的正反两例（分布可归因）+ doc id → objectSlot 映射（越界点名）+ toLuaSource 往返恒等；内核零 authoring id 字段/零新组件
+    test_mesh_editor_session.cppm  # 编辑器命令栈（rlgame）：首版 gen1 + payload 往返/字节确定 + setHeight 改 doc 领新号 + undo/redo 精确写回 + 新编辑截断重做 + 无变化/越界不发布（阳性锚点先钉序号）+ 空栈/尺寸拒绝 + 一笔拖动一条撤销步（拖动中每批发布、松手才入栈）+ Raise 回扫不叠加/Lower 不到负数 + cancel 回滚且保留重做分支 + 拖动中 undo/setHeight 全拒
+    test_mesh_doc_stroke.cppm   # 一笔拖动的路径（rlgame）：轴向/对角/反向补线（不含起点含终点）+ 跨两格补出中间格 + 同格/宽度 0 不补 + 落笔即一格 + 本段只报新增 + 回扫不叠加 + 拖出网格断笔后不跨空洞连线 + 未落笔移动为空 + 重复落笔被拒
+    test_mesh_doc_pick.cppm     # 编辑器本地拾取（rlgame）：正前方闭式 t + 足迹固定 1×1（spacing 只挪中心）+ 近格遮挡远格 + 空格不参与 + 高射线越过矮格 + 背向/起点在盒内/平行轴越界 + 相机中心像素集成例
+    test_camera_ray.cppm        # 相机/投影/射线共享判据（rlbase camera）：composeProj 与 glm::perspective 逐位同 + 中心像素方向 + Y 翻转/非对称视口 + 投影→反投影往返 + 退化视口/奇异矩阵 nullopt
+    test_highlight_filter.cppm  # 高亮选择两条纯判据（rlscene）：highlightMatches 空集合/多槽命中/邻槽不亮 + collectHighlightSlots 选根亮子树（深度 2）/选枝只亮一枝/空选中；旧「按材质过滤」的失效形态（选中就全亮）在这里必红
     test_render_scale.cppm      # 批 14.3 渲染倍率纯算术：1.0 档逐像素红线 / 取整 / 钳制 / 非退化
     test_velocity_field.cppm    # 批 14.4 逐像素速度场：显式相机基参考 / 旋转光流闭式 / 天空与无效判据
     test_coordinate_rebase.cppm # 债-85 批 1 护栏：触发常数钉值 / 距离余量标定（625→≥3、1e6→<0）/ 粒度取最粗级（最大值居中反向）+ 相机 ULP 错法对照 / 非法输入不出 0 / snap 格点闭式 + 嵌套；批 3 toRelative：门关恒等 / 顺序承重阳性锚点（先减后收窄≠先收窄后减）/ 只动平移列四列断言 / 提升无损 / 组合恒等
@@ -446,7 +453,7 @@ target_sources(rgl_tests PRIVATE ${IZB_SPIKE_MESH_SPV} ${IZB_SPIKE_FRAG_SPV}
 # 判别 = doctest 测试套件（本构建 TEST_CASE 宏只接受一个参数，tag 形态不存在），
 # 不是 tag，也不是链接面。
 target_link_libraries(rgl_tests
-    PUBLIC rgl_test_support rlbase rlgfx rlscene rlframe
+    PUBLIC rgl_test_support rlbase rlgfx rlscene rlframe rlgame
     PRIVATE Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator SDL3::SDL3 imgui::imgui
             nlohmann_json::nlohmann_json)  # test_burst_protocol 的入参类型（rlbase 里是 PRIVATE，不传递）
 # 图像编解码/tinygltf 随 rlbase 传递（静态库 PRIVATE 链接经 $<LINK_ONLY:…> 保序），

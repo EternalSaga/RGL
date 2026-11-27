@@ -146,21 +146,21 @@ void Renderer::prepareMdiShadowRows(const FrameDrawList& list, uint32_t frameSlo
  * 不走 cull/DGC：可见性由 depth 测试保证（借 scene depth），点选/高亮正确性与剔除无关。
  * 非 model 族 draw（天空盒/光）无克隆条目 = 跳过。
  *
- * @param materialFilter kNoMaterialFilter = 不过滤（picking：整段重放）；否则只重放
- *   materialBySlot[objectIndex] == 该材质 id 的 draw（highlight：选中材质全部实体）
+ * @param slotFilter 空 = 不过滤（picking：整段重放）；非空 = 只重放 objectSlot ∈ 集合的
+ *   draw（highlight：选中实体及其子树，判据 = highlightMatches）
  */
 void Renderer::replayClonedPass(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
-	ClonePurpose purpose, uint32_t materialFilter) {
+	ClonePurpose purpose, std::span<const uint32_t> slotFilter) {
 	const auto seg = segmentSpan("opaque", list);
 	uint32_t clonedDraws = 0;  // 批 9.5：实际发出的 draw 数（跳过项不计）
 	for (const auto& call : seg) {
-		if (materialFilter != kNoMaterialFilter) {
+		if (!slotFilter.empty()) {
 			// objectIndex 在 pushData 里（DrawArgs 4B，同 cull_driver 的 reinterpret 手法）；
-			// 越界 = 表与 draw list 不同步（契约破裂）→ 跳该 draw 而非读越界内存
-			const auto* args = reinterpret_cast<const RGL::DrawArgs*>(call.pushData.data());
-			if (args->objectIndex >= list.materialBySlot.size())
+			// 推数据不足 = 该 draw 不是 model 族，跳过（非 model 族本来也没有克隆条目）
+			if (call.pushData.size() < sizeof(RGL::DrawArgs))
 				continue;
-			if (list.materialBySlot[args->objectIndex] != materialFilter)
+			const auto* args = reinterpret_cast<const RGL::DrawArgs*>(call.pushData.data());
+			if (!highlightMatches(slotFilter, args->objectIndex))
 				continue;
 		}
 		auto clone = registry.cloneEntryFor(purpose, call.pipeline);
@@ -218,18 +218,17 @@ void Renderer::executePassDraws(vk::raii::CommandBuffer& cmd, const RgPassPlan& 
 		// 绑定/scene data 全 bindless 已就位（recordFixedDataPath 在 pass 循环前），
 		// per-draw 只差 push 的 DrawArgs(objectIndex)。不走 cull/DGC（遮挡由 depth
 		// 测试保证，点选正确性与剔除无关）；非 model 族 draw（天空盒/光）无克隆 = 跳过。
-		replayClonedPass(cmd, list, ClonePurpose::picking, kNoMaterialFilter);
+		replayClonedPass(cmd, list, ClonePurpose::picking, {});
 	} else if (pass.state == "velocity_skinned") {
 		// D 批（债-35 ②）：蒙皮对象速度 prepass。只重放有蒙皮数据的 draw（非动画对象零 draw），
 		// 走 velocitySkinned 克隆管线（binding 60/61 读上一帧历史 buffer）。门关 = 图里没这条 pass。
 		replayVelocitySkinnedPass(cmd, list);
 	} else if (pass.state == "highlight") {
-		// 点选高亮（批 10.7）：与 picking 同机制，但**按材质过滤**——只重放选中材质的
-		// draw，故同材质全部实体一起发光（材质是共享资产，见 scene_context SelectedObject）。
-		// 过滤键 = materialBySlot[objectSlot]（renderListSystem 每帧填，纯 CPU 侧不进
-		// scene data）。无选中 = 整段跳过（本 pass 零 draw，Esc 取消即走这条）。
+		// 点选高亮（批 10.7 / 网格编辑器批）：与 picking 同机制，按 **objectSlot 集合**过滤
+		// （选中实体 + 子树；判据 = highlightMatches）。按材质过滤会让同预设实体一起亮。
+		// 无选中 = highlightSlots 空 = 整段跳过（本 pass 零 draw，Esc 取消即走这条）。
 		if (list.hasSelection)
-			replayClonedPass(cmd, list, ClonePurpose::highlight, list.selectedMaterial);
+			replayClonedPass(cmd, list, ClonePurpose::highlight, list.highlightSlots);
 	} else if (pass.kind == RgPassKind::drawLight) {
 		// Phase 7 D1 / Phase 8 ①：固定全屏单 group draw（无 push constant；采样描述符
 		// baked 在 shader object 的 extra mapping，输入 RT 的 CAO→SRO 布局转换已由

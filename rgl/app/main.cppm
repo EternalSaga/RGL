@@ -1508,6 +1508,20 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 export void wireHotReload(entt::registry& registry);
 
 /**
+ * 编辑器 doc 通道的引擎侧接线（定义在 main:mesh_doc，由 wireHotReload 首行调用）。
+ * 建 `shared_ptr<EditorChannel>` 存进 registry.ctx()（后续 wx 编辑器替换发布者即可，doc
+ * 格式仍由 mesh_doc::parseMeshDoc 裁决）；stub 编辑器在装配期建 `MeshEditorSession`
+ * （doc 权威副本 + 命令栈）并发布首版，随后按 `RGL_EDITOR_PROBE` 的占位脚本在指定帧
+ * 执行 setHeight/undo（每次成功都领新发布序号）；帧首 poll = takeDoc → applyMeshDoc →
+ * publishApplyReport，再按 view.docGeneration ≤ 已应用 doc 序号把选中（doc id → objectSlot）
+ * 写进 SelectedObject。
+ * 🔴 与文件热重载门无关：`config_reload` 默认关（mesh_grid 那份 diagnostics.lua 就是关的），
+ * 但画面必须由 doc 驱动，所以本函数排在门判之前；无 ConfigReloadHook 时自己 emplace。
+ * @param registry 场景 registry（写 ctx + ConfigReloadHook 挂点；闭包在其生命周期内只读引用）
+ */
+export void wireMeshDocDrain(entt::registry& registry);
+
+/**
  * shader 热重载装配（Phase 10 批 10.4，L1 = D2 同签名才热换；git:docs/archive/phase10_plan.md §6）。
  * 门 = `diagnostics.shader_reload`（默认 false = 直接返回零变化）。独立于 config_reload
  * 但**复用同一 ConfigReloadHook 帧边界挂点**（已 emplace = 组合追加，未 emplace = 独占

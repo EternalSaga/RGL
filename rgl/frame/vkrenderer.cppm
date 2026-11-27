@@ -740,17 +740,15 @@ export class Renderer {
 	 * @param frameSlot 本帧录制槽（drawFrame ① 取的同一个数）
 	 */
 	void prepareMdiShadowRows(const FrameDrawList& list, uint32_t frameSlot);
-	/** materialFilter 哨兵 = 不过滤（整段重放，picking 用）。 */
-	static constexpr uint32_t kNoMaterialFilter = 0xFFFFFFFFu;
 	/**
 	 * 克隆管线重放（Phase 10 批 10.5 picking / 10.7 highlight 共用）：逐 opaque 段 draw
 	 * 换用指定用途的克隆管线重录（不走 cull/DGC——可见性由 depth 测试保证）。
-	 * @param purpose 克隆用途（picking = 整段重放；highlight = 按材质过滤）
-	 * @param materialFilter kNoMaterialFilter = 不过滤；否则只重放该材质 id 的 draw
-	 *   （materialBySlot 越界的 draw 跳过，不读越界内存）
+	 * @param purpose 克隆用途（picking = 整段重放；highlight = 按 objectSlot 集合过滤）
+	 * @param slotFilter 空 span = 不过滤（picking）；非空 = 只重放 objectSlot ∈ 集合的
+	 *   draw（判据 = highlightMatches；选中实体及其子树由 render_list 展开）
 	 */
 	void replayClonedPass(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
-		ClonePurpose purpose, uint32_t materialFilter);
+		ClonePurpose purpose, std::span<const uint32_t> slotFilter);
 	/**
 	 * D 批（债-35 ②）：蒙皮速度 prepass 的克隆重放。逐 opaque 段 draw，只重放
 	 * `objectSkins[objectIndex].jointCount > 0` 的蒙皮实例（非动画对象**零 draw** ⟹ 逐字节不变），

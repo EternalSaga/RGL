@@ -813,6 +813,21 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/param_pages_impl.cppm"
 )
 
+# ── rlgame：编辑器专属模块（用户裁决：编辑器逻辑不许进 rlbase / rlscene 内核）───────
+# 依赖方向只有 `rgl(app) → rlgame → rlscene/rlbase`；内核四库不得 import 本清单任何成员。
+# `.cppm` 住在 rgl/game/<子域>/（本刀 = mesh_editor），不占五层目录名。
+# 三枚模块此前分别在 rlbase / rlscene，现整体搬来：契约逐字不变（editor_channel 的
+# 发布序号 / view.docGeneration / 覆盖写与 9 个测试原样保留），只改归属与身份识别方式
+# （不碰 SceneEntityDesc / scene_context，按 MeshRef.asset + objectSlot 建绑定）。
+set(RGL_GAME_MODULE_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/editor_channel.cppm"  # 编辑器线程 → 引擎线程的单槽快照通道（doc/view 覆盖写 + 有界命令队列 + status/report 事实槽）；generation = 单调递增发布序号（不是内容版本，撤销重放领新号），view 带 docGeneration 供引擎裁决适用性。编辑器语义而非内核原语 ⟹ rlgame；判据 = tests/test_editor_channel.cppm（9 例原样）
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_doc.cppm"  # 最小 doc（4×4 高度图）：LuaTable → MeshDoc 严格解析（白名单/必填/尺寸/每格非负整数）。零设备但属编辑器语义 ⟹ rlgame；判据 = tests/test_mesh_doc.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_doc_apply.cppm"  # doc → ECS 的唯一投影点：按 asset 分组 + objectSlot 升序建绑定，写 primitive 的 Transform.absolute/world/local（0 格挪到 y=-50）。消费内核组件、内核零反向边 ⟹ rlgame；判据 = tests/test_mesh_doc.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_editor_session.cppm"  # 编辑器的 doc 权威副本 + 命令栈：setHeight/undo/redo 各自领新发布序号（撤销重放旧内容也是新序号），改完直接产出 DocSnapshot。零设备零 ECS，只依赖 mesh_doc + editor_channel ⟹ rlgame；判据 = tests/test_mesh_editor_session.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_doc_pick.cppm"  # 编辑器侧本地拾取：射线 vs 每格 AABB（足迹固定 1×1、y∈[0,h]），最近命中、空格跳过。射线由 camera::screenRay 换算（共享唯一实现）⟹ rlgame；判据 = tests/test_mesh_doc_pick.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_doc_stroke.cppm"  # 一笔拖动的路径：格子空间 Bresenham 补线（不含起点含终点）+ 一笔内去重 + 拖出网格断笔。只答"这一笔碰过哪些格"，不改 doc/不碰 registry ⟹ rlgame；判据 = tests/test_mesh_doc_stroke.cppm
+)
+
 set(RGL_APP_MODULE_SOURCES
     # ── 入口 —— 含 main()，**必须**留在可执行文件 ──
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main.cppm"
@@ -831,6 +846,8 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_assets.cppm"  # 资产上传 + 逐资产/逐光源管线条目烘焙分区（A0/A1/A2 + env + C1 + 克隆 + light 条目），自 main:scene 拆出（该文件已顶到 500 行代码上限，实测 500/500；缝在"资产驱动 vs 图形态驱动"的数据流上，判据 → main_assets.cppm 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_gi.cppm"  # GI 链节点体登记与装配分区（对照臂四条 / 实验臂 restir 四条），自 main:scene 拆出（该文件 465/500，而 ReSTIR 第 3 段要往 registerRestirProduction 再加一条节点体登记；缝 = **被测对象是不是 GI 的时域/探针语义**——本单元每个 throw 都判 GI 的蕴含关系，main:scene 的每个 throw 判后端装配顺序，两类失败无一条重合；判据 → main_gi.cppm 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wiring.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_mesh_doc.cppm"  # 编辑器 doc 通道的引擎侧接线（main:mesh_doc），自 main:wiring 拆出（483 行贴 500、两函数认知 17/19 > 15）；加放置探针后实测 495/500，再把 stub 期临时探针脚本整段搬到 main:mesh_doc_probe，本分区只留长期接线
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_mesh_doc_probe.cppm"  # 占位编辑器的临时探针脚本（main:mesh_doc_probe）：RGL_EDITOR_PROBE 选脚本 + 像素→格子→会话→发布 + 无头验收日志。自 main:mesh_doc 拆出，触发点 = 该文件加放置探针后 495/500 贴红线；缝 = 生命周期「stub 脚手架，正式 wx 编辑器上线整分区删除」vs「长期 doc 通道接线」，失效形态「探针帧号写错」vs「doc 发布/应用链断」；接口面只 export ProbeContext / driveProbe / probeFromEnv / fillCameraSnapshot
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlets.cppm"   # ★1-a1i：簇区间表装配（★1-a1 挂号 ①：装配接线不再塞 main_scene）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_mdi.cppm"   # ★M-1a/b：阴影段真 MDI 行表的接线分区（行表 GPU buffer 分配 + 条目烘焙与回填），自 main:meshlets 拆出（拆前 main:meshlets 460/500；判据 = 源码里 ★M-1a 那条分隔线本就把这块自成一段，四个函数不引用该分区任何文件内符号，与「簇 buffer 环 + 逐簇条目」的事实面不重叠）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_tables.cppm"  # ★18-B2：簇轴「建表半区」分区（区间表 + 阴影 LOD 表），自 main_meshlets 拆出（500 行红线）
@@ -854,7 +871,8 @@ file(GLOB_RECURSE RGL_ALL_MODULE_FILES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/*.cppm")
 set(RGL_REGISTERED_MODULE_FILES
     ${RGL_BASE_MODULE_SOURCES} ${RGL_GFX_MODULE_SOURCES}
-    ${RGL_SCENE_MODULE_SOURCES} ${RGL_FRAME_MODULE_SOURCES} ${RGL_APP_MODULE_SOURCES})
+    ${RGL_SCENE_MODULE_SOURCES} ${RGL_FRAME_MODULE_SOURCES}
+    ${RGL_GAME_MODULE_SOURCES} ${RGL_APP_MODULE_SOURCES})
 list(REMOVE_DUPLICATES RGL_REGISTERED_MODULE_FILES)
 set(_unregistered "")
 foreach(_f IN LISTS RGL_ALL_MODULE_FILES)
@@ -891,6 +909,7 @@ set(RGL_DIR_LIST_PAIRS
     "RGL_GFX_MODULE_SOURCES=gfx"
     "RGL_SCENE_MODULE_SOURCES=scene"
     "RGL_FRAME_MODULE_SOURCES=frame"
+    "RGL_GAME_MODULE_SOURCES=game"
     "RGL_APP_MODULE_SOURCES=app")
 set(_misplaced "")
 foreach(_pair IN LISTS RGL_DIR_LIST_PAIRS)
@@ -1104,6 +1123,19 @@ target_compile_definitions(rlframe PRIVATE
 	"RGL_SOURCE_SHADER_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/shaders\"")
 add_dependencies(rlframe reflection_check)
 
+# ── rlgame：编辑器专属层（rgl/game/<子域>/，本刀 = mesh_editor）────────────────────
+# PUBLIC 链 rlscene rlbase：game 只吃内核的组件/配置契约，内核四库零反向边（分层闸门会拦
+# 住 rlscene/rlbase import 本清单）。零 Vulkan 直接依赖；设备能力随 rlscene 传递。
+add_library(rlgame STATIC)
+target_sources(rlgame PUBLIC
+    FILE_SET CXX_MODULES
+    FILES ${RGL_GAME_MODULE_SOURCES}
+)
+target_link_libraries(rlgame PUBLIC rlscene rlbase)
+target_compile_features(rlgame PUBLIC cxx_std_23)
+target_compile_definitions(rlgame PUBLIC ${RGL_GLM_DEFINES})
+add_dependencies(rlgame reflection_check)
+
 
 # rgl 可执行文件：vam_impl（VMA 编译单元）+ SPV 产物 + **剩余**模块（GLOB 减去 rlcore）
 # ── rgl 可执行文件：SPV 产物 + 入口模块（main*，含 main()）─────────────────
@@ -1114,7 +1146,7 @@ target_sources(rgl PUBLIC
     FILE_SET CXX_MODULES
     FILES ${RGL_APP_MODULE_SOURCES}
 )
-target_link_libraries(rgl PRIVATE rlframe)
+target_link_libraries(rgl PRIVATE rlframe rlgame)
 target_compile_features(rgl PRIVATE cxx_std_23)
 
 add_dependencies(rgl reflection_check)

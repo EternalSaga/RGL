@@ -161,8 +161,11 @@ void wirePhysicsScriptHotReload(HotReloader& reloader, entt::registry& registry)
  *    裁决与口径在 `applyRtgiDenoiseHotReload`（本函数只登记它，不在这里判哪些键准进）。
  */
 void wireHotReload(entt::registry& registry) {
+	// 编辑器 doc 通道（定义在 main:mesh_doc）不是文件热重载：即便 config_reload=false 也
+	// 必须接线——关掉文件监视不该让画面退回 scene.lua 写死。排在门判之前，门开时它仍是链尾。
+	wireMeshDocDrain(registry);
 	if (!diagnostics().configReload)
-		return;  // 总开关默认关 = 零行为变化（红线）
+		return;  // 总开关默认关 = 文件监视链零行为变化（红线）；doc 通道已在上行接好
 	// 监视源：RGL_CONFIG_DIR 覆盖时优先（测试用一次性配置目录），否则回退编译期源树
 	// configs/（D7——build 副本会被 just build 覆盖复原，监听它无意义）。
 	// env 已设 = 该目录由调用方负责存在性与生命周期。
