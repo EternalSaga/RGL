@@ -78,8 +78,9 @@ Justfile 的 Windows 分支是既定路径（`just config` 落 `clang++ + Ninja 
     `UnicodeEncodeError`；Justfile 已 export（Linux 上 no-op）。
 - `VCPKG_ROOT` 带反斜杠（本机 `E:\program\vcpkg`）时旧 Justfile 会把 `\v`/`\t` 当 Python 转义；
   `windows_test` 已把 `WORKSPACE` / `VCPKG_DIR` / `LLVM_DIR` / `NINJA_EXE` 统一转正斜杠。
-- 运行入口 `just run`（Windows 分支用 `rgl.exe`，CWD = `build\rgl`）。HDR / 合成器路径本机未测，
-  先按 README 的冒烟口径走。
+- 运行入口 `just run`（Windows 分支用 `rgl.exe`，CWD = `build\rgl`；配方现在用**绝对路径 +
+  `cwd=`**，并把引擎退出码透传——原先的 `./rgl.exe` + 不透传会让 Windows 上启动失败或引擎崩了
+  还报 0）。HDR / 合成器路径本机未测，先按 README 的冒烟口径走。
 
 ## 测试 / 运行时读数（2026-11-27，f9a5f47f + `windows_test`）
 

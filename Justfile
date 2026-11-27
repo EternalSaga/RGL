@@ -491,14 +491,15 @@ check-run-ready:
 
 # 运行入口统一 cd 到 build/rgl：程序按相对路径读 configs/*.lua 和
 # generated_shaders/*.spv，CWD 必须是该目录。
+# 用**绝对路径**给 CreateProcess（Windows 不认 './' 前缀，裸名才会走 PATH 搜索），
+# 并把引擎退出码透传——否则引擎崩了 just run 还报 0（与 build 配方同一个坑）。
 # Mesa ≥26.2.3 起 RADV 无条件 advertise VK_EXT_descriptor_heap，无需 RADV_EXPERIMENTAL。
 run:
     just check-run-ready
-    @python -c "import os,subprocess; \
+    @python -c "import os,sys,subprocess; \
         b='{{ BUILD }}/rgl'; \
-        exe='rgl.exe' if os.name=='nt' else 'rgl'; \
-        os.chdir(b); \
-        subprocess.call([os.path.join('.', exe)])"  # './' 前缀：Python 3.12+ 起无路径分隔符的相对名改走 PATH 搜索（裸名 = FileNotFoundError）
+        exe=os.path.join(b, 'rgl.exe' if os.name=='nt' else 'rgl'); \
+        sys.exit(subprocess.call([exe], cwd=b))"
 
 # 开**程序化场景**的窗口（RTGI 批 2：地面 + 三个盒子 + 同一枚球摆三个位置）。
 # 配置目录 = qa/configs/proc_scene，经 RGL_CONFIG_DIR 注入（引擎契约：只覆盖配置目录，
@@ -515,10 +516,9 @@ run-procedural:
     @python -c "import os,sys,subprocess; \
         b='{{ BUILD }}/rgl'; \
         cfg=os.path.join('{{ WORKSPACE }}', 'qa', 'configs', 'proc_scene'); \
-        exe='rgl.exe' if os.name=='nt' else 'rgl'; \
+        exe=os.path.join(b, 'rgl.exe' if os.name=='nt' else 'rgl'); \
         os.path.isdir(cfg) or (print('Error: config dir not found: %s' % cfg), sys.exit(1)); \
-        os.chdir(b); \
-        sys.exit(subprocess.call([os.path.join('.', exe)], env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
+        sys.exit(subprocess.call([exe], cwd=b, env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
 
 # 开**物理演示**窗口（qa/configs/proc_physics）：塔/球/地面 + 脚本 system。
 # 🔴 本目录的 diagnostics.lua 开了 config_reload ⟹ 改 `rgl/data/physics_demo.lua` 下一帧生效
@@ -530,10 +530,9 @@ run-physics:
     @python -c "import os,sys,subprocess; \
         b='{{ BUILD }}/rgl'; \
         cfg=os.path.join('{{ WORKSPACE }}', 'qa', 'configs', 'proc_physics'); \
-        exe='rgl.exe' if os.name=='nt' else 'rgl'; \
+        exe=os.path.join(b, 'rgl.exe' if os.name=='nt' else 'rgl'); \
         os.path.isdir(cfg) or (print('Error: config dir not found: %s' % cfg), sys.exit(1)); \
-        os.chdir(b); \
-        sys.exit(subprocess.call([os.path.join('.', exe)], env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
+        sys.exit(subprocess.call([exe], cwd=b, env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
 
 # agent 冒烟 / 截图（一次性配置，**不碰 build/rgl/configs 副本**）：配置铺到
 # build/rgl/.smoke/ 经 RGL_CONFIG_DIR 注入，跑完没有"需要复原"的状态；开头回显
