@@ -23,6 +23,51 @@ import queue_family_manager;  // getFamilyIndex（timestampValidBits 族判定�
 
 namespace RGL {
 
+namespace {
+
+/** 探测设备 advertise 的 host 校准域并按优先级选一个；没有可用域时出声并返回 false。
+ *
+ * 不能写死 CLOCK_MONOTONIC：Linux 支持它（与 steady_clock 同域），Windows NVIDIA 只
+ * advertise QPC——写死会让驱动逐帧拒绝 vkGetCalibratedTimestampsEXT 并把 VVL 报 [error]
+ *（2026-11-27 实测）。判定与报告都收在这里，构造函数只管「能不能继续」。
+ */
+bool chooseHostTimeDomain(const DeviceContext& dev, vk::TimeDomainEXT& out)
+{
+	const auto hostDomains = dev.getPhysicalDevice().getCalibrateableTimeDomainsEXT();
+	const auto supports = [&](vk::TimeDomainEXT d) {
+		return std::ranges::find(hostDomains, d) != hostDomains.end();
+	};
+	if (supports(vk::TimeDomainEXT::eClockMonotonic)) {
+		out = vk::TimeDomainEXT::eClockMonotonic;
+		return true;
+	}
+	if (supports(vk::TimeDomainEXT::eQueryPerformanceCounter)) {
+		out = vk::TimeDomainEXT::eQueryPerformanceCounter;
+		return true;
+	}
+	if (supports(vk::TimeDomainEXT::eClockMonotonicRaw)) {
+		out = vk::TimeDomainEXT::eClockMonotonicRaw;
+		return true;
+	}
+	if (auto* lg = RLLogger::getInstance())
+		lg->warn("gpu profiler: no calibrateable host time domain, gpu track disabled");
+	return false;
+}
+
+/** 日志里 host 域的可读名（三档探测结果与「没认出来」的兜底）。 */
+const char* hostDomainName(vk::TimeDomainEXT d)
+{
+	if (d == vk::TimeDomainEXT::eQueryPerformanceCounter)
+		return "QPC";
+	if (d == vk::TimeDomainEXT::eClockMonotonic)
+		return "CLOCK_MONOTONIC";
+	if (d == vk::TimeDomainEXT::eClockMonotonicRaw)
+		return "CLOCK_MONOTONIC_RAW";
+	return "?";
+}
+
+}  // namespace
+
 GpuProfiler::GpuProfiler(DeviceContext& dev) : device(dev) {
 	if (diagnostics().profiler == 0)
 		return;  // 关：不建 pool——默认路径零记录零 GPU 影响
@@ -31,24 +76,10 @@ GpuProfiler::GpuProfiler(DeviceContext& dev) : device(dev) {
 			lg->warn("gpu profiler: VK_EXT_calibrated_timestamps unavailable, gpu track disabled");
 		return;
 	}
-	// host 时间域必须**探测**，不能写死 CLOCK_MONOTONIC：Linux 支持它（与 steady_clock
-	// 同域），Windows NVIDIA 只 advertise QPC——写死会让驱动逐帧拒绝
-	// vkGetCalibratedTimestampsEXT 并把 VVL 报成 [error]（2026-11-27 实测）。
-	const auto hostDomains = device.getPhysicalDevice().getCalibrateableTimeDomainsEXT();
-	const auto supportsDomain = [&](vk::TimeDomainEXT d) {
-		return std::ranges::find(hostDomains, d) != hostDomains.end();
-	};
-	if (supportsDomain(vk::TimeDomainEXT::eClockMonotonic))
-		hostTimeDomain = vk::TimeDomainEXT::eClockMonotonic;
-	else if (supportsDomain(vk::TimeDomainEXT::eQueryPerformanceCounter))
-		hostTimeDomain = vk::TimeDomainEXT::eQueryPerformanceCounter;
-	else if (supportsDomain(vk::TimeDomainEXT::eClockMonotonicRaw))
-		hostTimeDomain = vk::TimeDomainEXT::eClockMonotonicRaw;
-	else {
-		if (auto* lg = RLLogger::getInstance())
-			lg->warn("gpu profiler: no calibrateable host time domain, gpu track disabled");
+	// host 时间域必须探测（Windows NVIDIA 只 advertise QPC），探测与失败报告在同 TU 的
+	// chooseHostTimeDomain 里，本函数只关心「有没有可用域」。
+	if (!chooseHostTimeDomain(device, hostTimeDomain))
 		return;
-	}
 	const auto props = device.getPhysicalDevice().getProperties();
 	if (!props.limits.timestampComputeAndGraphics) {
 		if (auto* lg = RLLogger::getInstance())
@@ -75,10 +106,7 @@ GpuProfiler::GpuProfiler(DeviceContext& dev) : device(dev) {
 				diagnostics().profiler);
 		lg->info("gpu profiler: on ({} queries, {:.3f} ns/tick, validBits {}, host {})",
 			kGpuSlots * kQueriesPerFrame, timestampPeriodNs, validBits,
-			hostTimeDomain == vk::TimeDomainEXT::eQueryPerformanceCounter ? "QPC"
-			: hostTimeDomain == vk::TimeDomainEXT::eClockMonotonic ? "CLOCK_MONOTONIC"
-			: hostTimeDomain == vk::TimeDomainEXT::eClockMonotonicRaw ? "CLOCK_MONOTONIC_RAW"
-			: "?");
+			hostDomainName(hostTimeDomain));
 	}
 }
 

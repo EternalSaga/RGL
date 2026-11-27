@@ -167,6 +167,11 @@ add_executable(imgqa
     # 加 `attachments` 参数（`regions --capture` 吃 debug 附件）而 engine.cpp 已 473 代码行、
     # 贴着 `TOOL_FILE_THRESHOLD = 500`。**逐字节搬移**（前后非注释行多重集差为空）。
     engine_forensics.cpp
+    # 子进程生命周期（**第六层缝**：Windows 支持并进来后 engine.cpp 到 541 代码行顶到 500
+    # 上限；判据 = 会话层管 HTTP/超时/重试，进程层只管起进程/收尸/读退出码，二者寿命不同）。
+    # 附带收益：POSIX fork/exec 与 Windows CreateProcess 的 `_WIN32` 分支全收在这一个 TU，
+    # 换跨平台进程库（C++26 std::process / Boost.Process）时只动这里，会话层不碰。
+    engine_proc.cpp
     engine.cpp
     image.cpp
     judge.cpp
