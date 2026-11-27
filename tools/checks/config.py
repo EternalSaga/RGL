@@ -126,9 +126,12 @@ LIB_LAYER_LIST_VARS = (
     "RGL_GFX_MODULE_SOURCES",
     "RGL_SCENE_MODULE_SOURCES",
     "RGL_FRAME_MODULE_SOURCES",
+    "RGL_GAME_MODULE_SOURCES",
     "RGL_APP_MODULE_SOURCES",
 )
-LIB_LAYER_ORDER = ("rlbase", "rlgfx", "rlscene", "rlframe", "rgl")
+# rlgame 在 rlframe 之上、rgl(app) 之下：game 只许 import rlscene/rlbase，内核不得反向 import game。
+# RENDER_CLOSURE_LAYERS 写死的下标 1(rlgfx)/3(rlframe) 不受影响。
+LIB_LAYER_ORDER = ("rlbase", "rlgfx", "rlscene", "rlframe", "rlgame", "rgl")
 
 # ─── 分层测试覆盖量具（债-15；工具 = coverage_layers.py）─────────────────────────
 # **只出数不裁决** ⟹ 本工具没有阈值、没有"覆盖率下限"，唯一报 error 的条件是

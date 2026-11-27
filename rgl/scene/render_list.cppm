@@ -30,6 +30,10 @@ namespace RGL {
  *  起始下标——真实下标 ≤ kSceneDataJointPaletteCapacity=2048）。持此值的实例 jointCount=0。 */
 export inline constexpr uint32_t kNoPaletteOffset = ~uint32_t{0};
 
+/** Relationship 链上溯的深度上限（`collectHighlightSlots` 用）：手写组件没有环检测，
+ *  选中实体若被写坏成环，逐祖先上溯必须停住——宁可少收一个槽，也不许帧循环挂死。 */
+export inline constexpr uint32_t kMaxParentDepth = 64;
+
 /**
  * 每帧 push constant 存储（帧数据：活过 renderSystem 循环，DrawCall 的 span 指向其中；
  * vkCmdPushDataEXT 录制时读取，只要求内存活到录制结束）。
@@ -86,11 +90,12 @@ export struct RenderListState {
 	// animationSystem（animation 相位）在算完 palette 后填充；门关 / 无蒙皮 = 空、零分配。
 	// 生命周期同 matrices：renderListSystem 只把它镜进 FrameDrawList 的 span（span 活到录制结束）。
 	std::vector<SkinnedPositionBatch> skinnedPositions;
-	// Phase 10 批 10.7：per-objectSlot 材质 id 表（**纯 CPU 侧，不进 scene data**）——
-	// 高亮 pass 按材质过滤 draw（选中材质 = 该材质全部实体一起亮，非单实例）。不进
-	// GPU 契约是刻意的：避免为「哪个物体被选中」新增 per-object 字节字段、触发
-	// ObjectDraw 布局变更与 just reflect 重生成。帧局部存储，生命周期同 draws。
-	std::vector<uint32_t> materialBySlot;
+	// Phase 10 批 10.7 / 网格编辑器批：本帧要高亮的 objectSlot 集合（**纯 CPU 侧，不进
+	// scene data**）。来源 = SelectedObject ctx 的选中实体及其子树（每个 MeshRef 收一个槽），
+	// 升序保存供 highlightMatches 二分。不进 GPU 契约是刻意的：避免为「哪个物体被选中」
+	// 新增 per-object 字节字段、触发 ObjectDraw 布局变更与 just reflect 重生成。
+	// 帧局部存储，生命周期同 draws。
+	std::vector<uint32_t> highlightSlots;
 	// Phase 5.5 批次 4 天空盒 draw 的 push data（skyboxArgs）已随 forward 绘制机制删除
 	// （2026-10-18 刀②.2）。
 	// Phase 11 批 11.2：阴影段 push data（ShadowDrawArgs 8B，索引 = 分块号 × objectSlot）。
@@ -598,5 +603,43 @@ export void fillWetParams(FrameDrawList& out, const WetTuning& tuning,
  */
 export void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning,
 	const glm::dvec3& origin, float aoMode, bool directGt);
+
+/**
+ * 选中实体子树 → 高亮 objectSlot 集合（升序）。
+ *
+ * 判据 = 「这个实体是不是选中实体或它的后代」：逐 MeshRef 实体上溯 Relationship 链，
+ * 命中选中实体就收它的槽。这样多 primitive 的模型（根 + N 个子实体）选一次亮整件，
+ * 单 primitive 的格子（本 spike）亮一格。不建 parent→children 索引：那是同一关系的
+ * 第二份表达（ECS 规范 1），而选中只发生在点击/发布视图时，O(实体数 × 深度) 足够。
+ * 上溯有深度上限（`kMaxParentDepth`）：Relationship 是手写组件、没有环检测，坏数据
+ * 宁可少收一个槽，也不许帧循环挂死。
+ *
+ * 定义住在接口 TU（不是 partition impl）：它是 ~20 行纯函数、零帧状态，且要能被单测
+ * 直接打（判据 = tests/test_highlight_filter.cppm 的子树两例）。render_list_impl 已贴
+ * 500 行文件上限，搬进来只会把它顶破。
+ *
+ * @param rg 场景 registry
+ * @param selected 选中实体（entt::null = 输出空集合）
+ * @param out 输出槽集合（先清空；升序，供 highlightMatches 二分）
+ */
+export void collectHighlightSlots(entt::registry& rg, entt::entity selected,
+	std::vector<uint32_t>& out) {
+	out.clear();
+	if (selected == static_cast<entt::entity>(entt::null))
+		return;
+	for (const entt::entity e : rg.view<MeshRef>()) {
+		entt::entity cur = e;
+		for (uint32_t depth = 0; cur != static_cast<entt::entity>(entt::null)
+			&& depth < kMaxParentDepth; ++depth) {
+			if (cur == selected) {
+				out.push_back(rg.get<MeshRef>(e).objectSlot);
+				break;
+			}
+			const auto* rel = rg.try_get<Relationship>(cur);
+			cur = rel ? rel->parent : static_cast<entt::entity>(entt::null);
+		}
+	}
+	std::ranges::sort(out);
+}
 
 }  // namespace RGL

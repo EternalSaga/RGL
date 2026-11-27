@@ -1,7 +1,8 @@
 # RGL
 
-现代 Vulkan 渲染 / 游戏引擎内核探索项目：mesh shader 管线（ShaderObject + DescriptorHeap +
-DynamicState），物理与脚本做插拔模块，RPC + 资产管线对接场景编辑。核心代码在 `rgl/`。
+现代 Vulkan 渲染与游戏引擎探索项目。目标是**最小游戏引擎内核 + 插拔模块**（渲染内核、
+物理插拔、脚本插拔、专属编辑器经进程内快照通道驱动无状态内核；RPC 只作 QA/调试面）。
+核心代码在 `rgl/`。
 
 ## 项目哲学（切分形态的裁决依据）
 

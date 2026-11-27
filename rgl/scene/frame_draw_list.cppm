@@ -404,6 +404,20 @@ export inline void writeRtgiRegion(std::span<std::byte> staging, const SceneFram
 export using CullFrameInput = CullPush;
 
 /**
+ * 高亮过滤判据（唯一实现）：`slots` 升序（render_list 产出，见 FrameDrawList::highlightSlots），
+ * 命中返回 true。空集合 = 无选中 = 一律 false（高亮 pass 零 draw）。
+ * 独立的理由：执行器里有 draw 循环，判据抽出来才能在没有设备的单测里对
+ * 「空集 / 命中 / 未命中 / 乱序」四条下断言，而不是靠截图猜。
+ * @param slots 本帧要高亮的 objectSlot（必须升序）
+ * @param objectSlot 待判 draw 的实例槽
+ * @return 该 draw 是否属于高亮集
+ */
+export [[nodiscard]] inline bool highlightMatches(
+	std::span<const uint32_t> slots, uint32_t objectSlot) {
+	return !slots.empty() && std::ranges::binary_search(slots, objectSlot);
+}
+
+/**
  * 每帧绘制列表：顺序 = 绘制顺序（Phase 5 透明排序已落地：不透明段在前、透明段按
  * 相机距离 back-to-front 排；Phase 7 culling 输出的落点）。
  * Phase 5.5 批次 4 曾有三段（opaque/skybox/transparent），skybox 段与 skyboxStart 边界
@@ -451,13 +465,17 @@ export struct FrameDrawList {
 			return {};
 		return {shadowCalls.data() + shadowBoundaries[c], shadowBoundaries[c + 1] - shadowBoundaries[c]};
 	}
-	// Phase 10 批 10.7：点选高亮通道（**纯 CPU 侧**）——高亮 pass 录制期据此过滤 draw：
-	// 只画 materialBySlot[objectSlot] == selectedMaterial 的 draw，即「选中材质全部实体
-	// 一起发光」。hasSelection=false → 该 pass 零 draw 空转。
+	// Phase 10 批 10.7 / 网格编辑器批：点选高亮通道（**纯 CPU 侧**）——高亮 pass 录制期
+	// 据此过滤 draw：只重放 objectSlot ∈ highlightSlots 的 draw。hasSelection=false /
+	// 空 span → 该 pass 零 draw 空转。
+	// 为什么按 slot 而不是按材质：材质是共享资产（16 根 proc_box 同材质），按材质过滤会把
+	// 同材质的全部实体一起点亮 = 编辑器里点一格、亮一片。objectSlot 是**实例**身份，
+	// 选中一格亮一格。集合而不是单值：一个选中实体可能由多个 primitive 组成（父子关系
+	// 下的子树），render_list 把子树里的每一个 MeshRef.objectSlot 都收进来。
 	// 走 FrameDrawList 而非让执行器问 ECS：执行器保持零 entt 依赖（ECS 规范 4 = 渲染
-	// system 产出抽象 draw list、执行器只盲执行）。span 与 materialBySlot 同帧局部存储。
-	std::span<const uint32_t> materialBySlot;  // 按 objectSlot 索引的材质 id
-	uint32_t selectedMaterial = 0;             // 选中材质 id（hasSelection=false 时无意义）
+	// system 产出抽象 draw list、执行器只盲执行）。span 与 highlightSlots 同帧局部存储。
+	// 过滤判据本体 = highlightMatches（唯一实现，执行器与单测同吃）。
+	std::span<const uint32_t> highlightSlots;  // 本帧要高亮的 objectSlot（升序）
 	bool hasSelection = false;                 // 本帧有无选中（Esc 取消 / 首帧 = false）
 	// 批 14.5：FSR upscaler 的相机输入（**不进 scene data 缓冲**，纯 CPU 侧每帧量，
 	// 执行器直接读）。走 FrameDrawList 而不是让执行器问 ECS = 规范 4（执行器零 entt）。

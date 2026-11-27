@@ -232,6 +232,7 @@ export namespace std {
 namespace ranges {
 using std::ranges::all_of;
 using std::ranges::any_of;
+using std::ranges::binary_search;
 using std::ranges::contains;
 using std::ranges::copy_n;
 using std::ranges::count;
