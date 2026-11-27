@@ -2,9 +2,14 @@
 
 # RGL Project — Cross-platform build recipes
 
+# Windows 上 just 默认要从 PATH 找 sh.exe 来执行 backtick 和配方；PowerShell 里
+# Git for Windows 的 usr\bin 通常不在 PATH ⟹ "could not find the shell: program not found"
+#（Git Bash 里恰好在 PATH 所以一直没暴露）。用绝对路径钉住，两个终端都不再依赖 PATH。
+set windows-shell := ['C:/Program Files/Git/usr/bin/sh.exe', '-cu']
+set shell := ['sh', '-cu']
+
 # ─── 变量定义 ──────────────────────────────────────────────────────────────────
-# just 启动时急切求值所有 backtick——必须用两个平台都能执行的命令
-# 使用 cmd.exe /c 在 Windows 上执行，sh -c 在 Linux 上执行
+# just 启动时急切求值所有 backtick——用 sh.exe（Windows）/ sh（Linux）都能跑的命令
 # 机器相关参数走环境变量（债-29，三机轮换）：VCPKG_ROOT 未设时 Windows 落回
 # E:/program/vcpkg（原硬编码值 = 默认，不设也不走错路）；Linux 落回 PATH 上的 vcpkg。
 WORKSPACE := `python -c "import os; print(os.getcwd().replace(chr(92),'/'))"`

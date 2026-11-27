@@ -70,12 +70,15 @@ Justfile 的 Windows 分支是既定路径（`just config` 落 `clang++ + Ninja 
 - 仓库现状（2026-11-27 实测）：已同步到 `f9a5f47f`（render_graph S5，`rgl/` 新布局），
   `just config` + `just build` 全绿，产物 `build/rgl/rgl.exe`（24 MB）。Windows 移植改动在
   分支 `windows_test`（父仓 + 子模块 `third_party/lua_cpp` 同名分支，待 Linux 侧合并）。
-- 本机 Windows 构建的三条环境前提（缺一会红；均已在 `windows_test` 落码/落配置）：
+- 本机 Windows 构建的两条环境前提（缺一会红；均已在 `windows_test` 落码/落配置）：
   - **`core.eol=lf`**：`rgl/generated/reflection_manifest.txt` 的 SHA1 按 LF 算，Windows 默认
     `core.eol=native` 会检出成 CRLF ⟹ `reflection_check` 全红。
-  - **`sh.exe` 在 PATH**：`C:\Program Files\Git\usr\bin`（`just` 的 backtick 求值用）。
   - **`PYTHONUTF8=1`**：控制台默认 GBK（cp936），构建期 Python 判据打印 U+2212 等字符会
     `UnicodeEncodeError`；Justfile 已 export（Linux 上 no-op）。
+- `just` 的 shell：Git Bash 里 `C:\Program Files\Git\usr\bin` 恰好在 PATH，PowerShell 里通常不在
+  ⟹ backtick/配方报 `could not find the shell: program not found`（Git Bash 里一直没暴露）。
+  Justfile 现在用 `set windows-shell := ['C:/Program Files/Git/usr/bin/sh.exe', '-cu']`
+  绝对路径钉住，两个终端都不依赖 PATH；Linux 侧仍 `set shell := ['sh', '-cu']`。
 - `VCPKG_ROOT` 带反斜杠（本机 `E:\program\vcpkg`）时旧 Justfile 会把 `\v`/`\t` 当 Python 转义；
   `windows_test` 已把 `WORKSPACE` / `VCPKG_DIR` / `LLVM_DIR` / `NINJA_EXE` 统一转正斜杠。
 - 运行入口 `just run`（Windows 分支用 `rgl.exe`，CWD = `build\rgl`；配方现在用**绝对路径 +
