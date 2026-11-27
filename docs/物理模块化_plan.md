@@ -46,10 +46,10 @@
 ### 1.3 构建/工具面
 
 - configure 期有两道闸门：磁盘上每个 `.cppm` 必须恰好登记一次；登记目录必须等于所在层目录。
-  所以**不能**把物理模块从五份清单里简单删掉，否则闸门当场 FATAL。
+  所以**不能**把物理模块从六份清单里简单删掉，否则闸门当场 FATAL。
 - 既有先例 `RGL_NRD_MODULE_SOURCES`（清单常驻、开关 ON 才追加编译面）已随 vendor 路径
   2026-11-20 删除；模式本身仍成立，物理需要同款时**重建该形态**即可，不必找回旧清单。
-- `tools/checks/rules_layers.py` 从五份清单抽「源文件 → 层」；`coverage_layers` 与它共用。
+- `tools/checks/rules_layers.py` 从六份清单抽「源文件 → 层」；`coverage_layers` 与它共用。
   物理模块仍登记在原来的 base/scene/app 清单里 ⟹ 归属解析与 configure 闸门不变。
   **工具侧不是零改动**：第 1 段把 R-EC1/R-EC2 的组件定义位从单文件扩成契约模块集合
   （`RigidBody` 搬走后不扩就会静默漏检）；第 2 段在同一文件加 `render_closure_checks`

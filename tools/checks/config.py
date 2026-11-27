@@ -116,7 +116,7 @@ FORBIDDEN_EDGES = {
 }
 
 # ─── 库分层闭合（批 12.2d；规则 = rules_layers.lib_layering_checks）──────────────
-# 与 rgl/CMakeLists.txt 的五份清单**同源**：清单顺序即层级序（0 = 最底层）。
+# 与 rgl/CMakeLists.txt 的六份清单**同源**：清单顺序即层级序（0 = 最底层）。
 # 判据只有一条「import 边只能同层或向下」，它把「rlbase 整层无设备依赖」间接包住
 # ——设备依赖（rlvk / VmaRaii / vulkan_utils）都住在 rlgfx，低层 import 不到。
 # 改名/加库时这里与 CMakeLists 必须同步；不同步的后果是规则**静默失效**，
@@ -138,7 +138,7 @@ LIB_LAYER_ORDER = ("rlbase", "rlgfx", "rlscene", "rlframe", "rlgame", "rgl")
 # 「扫描面为空 / 清单解析不到 / 有文件读不进去」——数不出来 ≠ 数出来是 0（同
 # rules_layers / rules_reflection 的失效必须出声）。口径定义（direct / offline）
 # 的唯一真相源 = coverage_layers.py 模块 docstring，本文与 docs 都不抄。
-COVERAGE_TEST_DIRS = ("tests",)   # 消费者扫描面：递归收 *.cppm 的目录（归属面复用五份清单）
+COVERAGE_TEST_DIRS = ("tests",)   # 消费者扫描面：递归收 *.cppm 的目录（归属面复用六份清单）
 COVERAGE_GPU_SUITE = "gpu"        # 设备级 doctest 套件名（`just test` 默认 --test-suite-exclude 它）
 
 # ─── 模块优先（rgl/ 下 .h/.hpp/.hh 全禁，.cpp 仅单头库实现单元）─────────────────

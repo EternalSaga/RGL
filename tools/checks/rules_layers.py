@@ -15,7 +15,7 @@
 
     **一条 import 边，只能从高层指向同层或更低层。**
 
-层级序（与 rgl/CMakeLists.txt 的五份清单同源，见 config.LIB_LAYER_ORDER）：
+层级序（与 rgl/CMakeLists.txt 的六份清单同源，见 config.LIB_LAYER_ORDER）：
 
     rlbase(0) ← rlgfx(1) ← rlscene(2) ← rlframe(3) ← rgl(4)
 
@@ -36,7 +36,7 @@
 
 `docs/物理模块化_plan.md` §3 第一行：`rlgfx` / `rlframe` 的**传递** import 闭包里不许出现
 `physics*` 模块。它住这里而不是新开一个文件，理由与上面那条同源——**归属解析只有这一套**
-（`parse_layer_of_file` + 五份清单 + `parse_module_file`）；另起一套「哪些模块算渲染侧」
+（`parse_layer_of_file` + 六份清单 + `parse_module_file`）；另起一套「哪些模块算渲染侧」
 就是开第二个真相源，而第二个真相源一定漂。两条规则的问法不同：那条看「一条边的方向跨没跨层」，
 这条看「从渲染层出发够不够得着物理」。
 
@@ -191,7 +191,7 @@ def _import_edges_of(src: str) -> dict[str, int]:
 
 def build_module_graph(layer_of_file: dict[str, int]) -> tuple[
         dict[str, dict[str, tuple[str, int]]], dict[str, tuple[int, str]], list[str]]:
-    """五份清单 → 「模块基名 → import 边」图（**分区实现单元并入主模块**）。
+    """六份清单 → 「模块基名 → import 边」图（**分区实现单元并入主模块**）。
 
     🔴 口径就是一条：`module ecs:impl;` 里的 import 也是 `ecs` 的依赖。阶段 1 的第一版手工
     脚本只从主模块名出发、漏了分区边，于是把仍然存在的 `ecs:impl → physics_scene` 读成"0 处"
@@ -253,7 +253,7 @@ def render_closure_checks() -> list[Warning]:
             f"（前 3 条：{'；'.join(broken[:3])}）", "error"))
     if not where:
         warnings.append(Warning("rgl/CMakeLists.txt", 0,
-            "render_closure: 五份清单里一个模块名都没解析出来（模块声明形态改了？），"
+            "render_closure: 六份清单里一个模块名都没解析出来（模块声明形态改了？），"
             "渲染闭包规则本次未执行", "error"))
         SCAN_RENDER_CLOSURE.clear()
         return warnings

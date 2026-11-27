@@ -178,12 +178,12 @@ def text_checks() -> list[Warning]:
             if "ecs" in imps:
                 warnings.append(Warning(rel, imps["ecs"],
                     f"模块 '{name}' import ecs——底层渲染层不得依赖 ECS"
-                    f"（entity/component/system 归场景层，分层判据见 rgl/CMakeLists.txt 五份清单）"))
+                    f"（entity/component/system 归场景层，分层判据见 rgl/CMakeLists.txt 六份清单）"))
             for inc, i, _ in gmf_incs:
                 if inc.startswith("entt/"):
                     warnings.append(Warning(rel, i,
                         f"模块 '{name}' GMF #include <{inc}>"
-                        f"——底层渲染层零 entt（分层判据见 rgl/CMakeLists.txt 五份清单）"))
+                        f"——底层渲染层零 entt（分层判据见 rgl/CMakeLists.txt 六份清单）"))
         for target in sorted(FORBIDDEN_EDGES.get(name, ())):
             if target in imps:
                 warnings.append(Warning(rel, imps[target],

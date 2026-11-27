@@ -153,7 +153,7 @@ owner 的理由成立（消费者越多越贵）。但要看清**哪些**未来�
 2. **`readVec3` 三副本收敛成一份**：`rgl/base/scene_config_impl.cppm` 的具名 `readVec3`、
    `rgl/base/camera_config_impl.cppm` 的 `readCameraPlacement` 内同名 lambda（逐行同构）、
    `tools/imgqa/engine_lua_edit.cpp` 的 `parseLuaVec3`（已是 `std::array<double,3>`，工具侧手撕字符串）。
-   引擎侧两份合一（放 `rlstd` 或配置层公共模块，归属由 `rgl/CMakeLists.txt` 五份清单的
+   引擎侧两份合一（放 `rlstd` 或配置层公共模块，归属由 `rgl/CMakeLists.txt` 六份清单的
    configure 期归属闸门裁决）；工具侧那份**不动**（它不吃任何 Lua VM，是手撕字符串，且已是 double）。
    🔴 必须在批 2 之前或同批做：批 2 要改这个函数的返回类型，**三份各改一遍 = 亲手制造三份新漂移**。
 3. 同族顺手项（**只在批 2 真碰到时收，不单独开工**）：`worldScaleOf` 的算式在
@@ -1171,7 +1171,7 @@ CPU 侧下发 `params.x = W / 级 0 跨度` ⟹ `.slang` 与 `rgl/generated/` �
 而**拆同一个文件的上一次**（`ecs_frame_diag.cppm`）用的正是 `export module ecs:frame_diag;`，照先例。
 代价是 8 条签名加 `export`、其中 2 条必须同时去掉 `static`（`export static` 仍是内部链接，跨分区根本看不见）。
 ② 它**没有**给 `docs/架构.md §核心运行时模块表` 新增 3 行模块行，而是写进 `ecs` / `runtime_config` 两行的
-**文件列**——那张表是「每模块一行」且自己声明**不穷尽**（全量清单 = `rgl/CMakeLists.txt` 五份清单），
+**文件列**——那张表是「每模块一行」且自己声明**不穷尽**（全量清单 = `rgl/CMakeLists.txt` 六份清单），
 加行会变成第三份模块名单，正是 `rgl-doc-placement` 点名的抄名单反模式。
 ⚠ 顺带订正本计划第 6 刀的写法：那一刀说「补了三个漏登记的分区进职责表」——**方向对，动作要按这一刀的形态做**
 （补进文件列，不新立行）。
