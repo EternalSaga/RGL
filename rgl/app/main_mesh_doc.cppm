@@ -34,7 +34,9 @@ module;
  */
 module main:mesh_doc;
 
-import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式；wireCellMapDrain 的声明也从这里来
+// 不 import :cell_map：该接口分区会带进 main::configDir，与本文件匿名 namespace 的
+// configDir() 同名冲突；wireCellMapDrain 已在 main.cppm 导出，import main 足够。
 import :mesh_doc_probe;  // 占位探针脚本（无头验收路径；与 wx 交互驱动互斥，保留）
 import :mesh_doc_ui;     // wx 外壳的交互驱动（工具/笔画/拾取/推箱/撤销）
 import rlstd;
@@ -85,6 +87,15 @@ std::string configDir() {
  */
 bool editorEnabled() {
 	std::ifstream marker(configDir() + "/editor.lua");
+	return static_cast<bool>(marker);
+}
+
+/**
+ * 新编辑器（CellMap）的 doc 是否在配置目录里。helper 住在匿名 namespace 内，
+ * 使本文件的 configDir() 在此处遮蔽 main 接口导出的同名函数；RGL 作用域直接调用会有歧义。
+ */
+bool hasCellMapDoc() {
+	std::ifstream marker(configDir() + "/data/cell_map.lua");
 	return static_cast<bool>(marker);
 }
 
@@ -319,6 +330,11 @@ void wireMeshDocDrain(entt::registry& registry) {
 	if (!editorEnabled()) {
 		if (auto* logger = RLLogger::getInstance())
 			logger->debug("editor: 未启用（配置目录无 editor.lua，画面走 scene.lua 注册态）");
+		return;
+	}
+	// 新编辑器：配置目录里有 data/cell_map.lua ⟹ 走 CellMap 投影；否则旧 mesh_doc 路径原样。
+	if (hasCellMapDoc()) {
+		wireCellMapDrain(registry);
 		return;
 	}
 	auto channel = std::make_shared<EditorChannel>();

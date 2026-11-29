@@ -1572,6 +1572,16 @@ export void wireHotReload(entt::registry& registry);
 export void wireMeshDocDrain(entt::registry& registry);
 
 /**
+ * CellMap 编辑器的引擎侧接线；存在 `data/cell_map.lua` 时启用（定义在 main:cell_map）。
+ * 由 `wireMeshDocDrain` 在 editor.lua 门通过之后显式分支调用：配置目录里有这份 doc
+ * 就不跑旧 mesh_doc 路径，没有则旧路径逐位不变。装配期装载 `configDir()/data/cell_map.lua`
+ * → 按 `MeshRef.asset` 建摆放池 → `CellMapSession` 发布首版 → 帧首 takeDoc →
+ * parseCellMap → applyCellMap → publishApplyReport（P2b-2a 静态模式，不消费面板信号）。
+ * @param registry 场景 registry（写 EditorChannel ctx + ConfigReloadHook 挂点）
+ */
+export void wireCellMapDrain(entt::registry& registry);
+
+/**
  * shader 热重载装配（Phase 10 批 10.4，L1 = D2 同签名才热换；git:docs/archive/phase10_plan.md §6）。
  * 门 = `diagnostics.shader_reload`（默认 false = 直接返回零变化）。独立于 config_reload
  * 但**复用同一 ConfigReloadHook 帧边界挂点**（已 emplace = 组合追加，未 emplace = 独占

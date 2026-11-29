@@ -860,6 +860,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_gi.cppm"  # GI 链节点体登记与装配分区（对照臂四条 / 实验臂 restir 四条），自 main:scene 拆出（该文件 465/500，而 ReSTIR 第 3 段要往 registerRestirProduction 再加一条节点体登记；缝 = **被测对象是不是 GI 的时域/探针语义**——本单元每个 throw 都判 GI 的蕴含关系，main:scene 的每个 throw 判后端装配顺序，两类失败无一条重合；判据 → main_gi.cppm 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wiring.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_mesh_doc.cppm"  # 编辑器 doc 通道的引擎侧接线（main:mesh_doc），自 main:wiring 拆出（483 行贴 500、两函数认知 17/19 > 15）；加放置探针后实测 495/500，再把 stub 期临时探针脚本整段搬到 main:mesh_doc_probe，本分区只留长期接线
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map.cppm"  # P2b-2a：CellMap 编辑器的引擎侧接线（main:cell_map），从 main:mesh_doc 拆出——缝 = 消费的 doc 语义不同（RLE 四列 + 摆放 vs 16 格高度 + 道具），失效形态不同轴（asset 池认不出 vs 16 格认不出）；拆出后旧 mesh_doc 路径只留一个显式分支，逐位不变
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_mesh_doc_ui.cppm"  # wx 外壳的编辑器交互驱动（工具/笔画/拾取/推箱/撤销/跟随），与占位探针脚本互斥
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wx.cppm"  # wxWidgets 外壳分区（wxFrame + 视口 + 操作面板 + 引擎线程）；无 wx 构建时退化成拒绝入口
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland.cppm"  # 原生 Wayland 视口桥主接口（聚合 iface + impl 两个分区）

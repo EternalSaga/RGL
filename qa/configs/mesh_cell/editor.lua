@@ -1,0 +1,12 @@
+-- 编辑器驱动声明（存在即启用；出厂 configs/ 没有这个文件）。
+--
+-- 本目录有 `data/cell_map.lua` ⟹ 走 **CellMap 编辑器投影**：
+-- `wireMeshDocDrain` 在 editor.lua 门通过之后认出这份 doc，转交 `wireCellMapDrain`，
+-- 由它装载 data/cell_map.lua → buildCellMapRuntime → CellMapSession 首版 →
+-- 帧首 takeDoc → parseCellMap → applyCellMap。旧 mesh_doc 路径（build/rgl/data/mesh_doc.lua）
+-- 在本目录**一行都不跑**；qa/configs/mesh_grid 没有 data/cell_map.lua，仍走旧路径逐位不变。
+--
+-- 为什么仍是「文件存在性」而不是配置键：给内核的 scene/runtime/diagnostics 解析器加一个
+-- 编辑器专用键就是把编辑器语义塞进内核；这里只需要一句"这个场景由编辑器驱动"的声明。
+-- 内容本刀不解析（P2b-2a 静态模式，不消费面板信号）。
+return {}
