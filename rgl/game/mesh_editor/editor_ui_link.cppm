@@ -41,8 +41,10 @@ export enum class EditorEngineState : uint8_t { Starting, Running, Stopped, Fail
  * 编辑器外壳 ↔ 引擎线程的命令/状态面。
  *
  * 写者分工：
- *   · wx 外壳写：tool / brushHeight / **Seq 计数 / followSelected / stopRequested；
- *   · 引擎线程写：docGeneration / undoDepth / redoDepth / selectedCell / engineState / status。
+ *   · wx 外壳写：tool / brushHeight / **Seq 计数 / followSelected / stopRequested，
+ *     以及 P2b-2b 的 CellMap 命令计数（rotate/scale/fit/level/delete）；
+ *   · 引擎线程写：docGeneration / undoDepth / redoDepth / selectedCell /
+ *     selectedPlacement / engineState / status。
  * 对侧只读或「比上次多就执行」。所有字段可在任意线程读写。
  */
 export class EditorUiLink {
@@ -64,11 +66,22 @@ public:
 	std::atomic<bool> followSelected{false};  ///< 相机跟随选中格（写 CameraFollowTarget.point）
 	std::atomic<bool> stopRequested{false};   ///< 外壳关窗：引擎帧循环在下一帧退出
 
+	// ── CellMap 面板 → 引擎（P2b-2b；与旧字段并存，旧面板一列不动） ────────
+	// 同为计数信号：引擎侧记住上次值，见到更大的值才执行一次面板命令。
+	std::atomic<uint32_t> rotateRequest{0};    ///< 旋转选中摆放 90°
+	std::atomic<uint32_t> scaleUpRequest{0};   ///< 等比缩放 ×1.05
+	std::atomic<uint32_t> scaleDownRequest{0}; ///< 等比缩放 ×0.95
+	std::atomic<uint32_t> fitRequest{0};       ///< 适配占格
+	std::atomic<uint32_t> levelUpRequest{0};   ///< 底面层 +1
+	std::atomic<uint32_t> levelDownRequest{0}; ///< 底面层 −1
+	std::atomic<uint32_t> deleteRequest{0};    ///< 删除选中摆放
+
 	// ── 引擎 → 外壳 ────────────────────────────────────────────────────────
 	std::atomic<uint64_t> docGeneration{0};
 	std::atomic<uint32_t> undoDepth{0};
 	std::atomic<uint32_t> redoDepth{0};
 	std::atomic<int64_t> selectedCell{-1};  ///< doc 格子 id；-1 = 无选中
+	std::atomic<int64_t> selectedPlacement{-1};  ///< CellMap 摆放 id；-1 = 无选中
 	std::atomic<EditorEngineState> engineState{EditorEngineState::Starting};
 	std::atomic<uint32_t> applyFailures{0};  ///< 累计 ApplyReport ok=false 次数
 

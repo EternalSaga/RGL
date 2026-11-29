@@ -135,6 +135,16 @@ export std::string configDir();
 export std::string configPath(const char* fileName);
 
 /**
+ * 是否处于 CellMap 编辑器模式 = 配置目录里有 `data/cell_map.lua`（定义在 main:impl）。
+ *
+ * 🔴 **唯一一份文件存在性检查**：`main:mesh_doc` 的旧 mode 分支、`main:cell_map` 的接线
+ * 都调用本函数，不再各自写 `ifstream`。两条路若各判一次，日后改路径只改一处就会出现
+ * "旧路以为是 MeshDoc、新路以为是 CellMap"的分裂态；改路径只需改这里一处。
+ * @return true = 新编辑器模式；false = 旧 MeshDoc 路径（逐位不变）
+ */
+export bool cellMapDocPresent();
+
+/**
  * 加载七份启动配置（camera/input/scene/runtime/diagnostics/shadow/sim）并应用诊断单例（setDiagnostics
  * 必须先于一切 GPU 对象构造——vkinstance 建 instance 时读 no_vvl）。
  * @param editorInput true = 优先读 `input_editor.lua`（wx 编辑器：左键笔画/右键轨道）；

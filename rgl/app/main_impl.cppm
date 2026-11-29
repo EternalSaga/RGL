@@ -108,6 +108,17 @@ void rglAftermathDumpCb(const void* data, uint32_t size, void*) {
 namespace RGL {
 
 /**
+ * CellMap 模式判据（契约见 main.cppm 同名声明）。**唯一一份文件存在性检查**：
+ * main:mesh_doc 的旧分支与 main:cell_map 的接线都调这里，不各自写 ifstream。
+ * 用 configDir() 而非 CWD 相对路径：qa/configs/mesh_cell 由 RGL_CONFIG_DIR 注入，
+ * 与 build/rgl/data 下的旧 mesh_doc.lua 分开，旧路径逐位不变。
+ */
+bool cellMapDocPresent() {
+	std::ifstream marker(configDir() + "/data/cell_map.lua");
+	return static_cast<bool>(marker);
+}
+
+/**
  * 窗口相关 registry context 装配（main 启动流，替代原 emplace 行以控 main 行数）：
  * ① WindowExtent 初值 = prepareWindow 实测的窗口**物理像素**尺寸（headless = 配置尺寸）；
  * ② WindowPixelQuery 查询钩子（eventSystem resize 重查 extent 用；headless 窗口为空 =

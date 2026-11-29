@@ -1,6 +1,7 @@
 module;
 #include <doctest/doctest.h>
 #include <initializer_list>  // modules 环境坑：initializer_list 不随 import 带进来
+#include <glm/glm.hpp>      // cellUnderRay 的射线形参类型
 /**
  * test_mesh_placement_tool —— 摆放工具纯函数与 checkPlacement 的判据（rlgame，纯 CPU）。
  *
@@ -21,12 +22,23 @@ module;
  *  M7 `fitScale`/`scaledScale` 漏 clamp → 「上下界钳住」红。
  *  M8 `scaledScale` 非法 factor 静默返回原值 → 「非法 factor 报 Error」红。
  *  M9 `checkPlacement` 漏 yaw/scale/door/重叠/ignoreId → 「全字段反向」红。
+ *  M10 `cellUnderRay` 的 t 符号写反 / 漏 `snapCorner`（直接拿世界米当格号）→
+ *      「斜射线手算交点」「格边界吸附」「抬高平面后交点平移」三条红。
+ *  M11 `pickPlacement` 漏掉 `rotate(-yaw)` 逆变换（把世界当局部直接 slab）→
+ *      「yaw=90 半轴交换」红（未旋转口径的 z 半轴放不下那条射线）。
+ *      注：±yaw 的符号翻转在 90° 倍数上被中心对称抵消，做不到可观测判据，
+ *      所以红线钉"整个逆变换丢失"而不是"符号写反"。
+ *  M12 `pickPlacement` 取"任意/最远命中"而非 t 最小 → 「两条叠放取最近 id」红。
  *
  * ## 期望值出处
  * 0.33 米例：min(2*0.33/2.2, 3*0.33/3.2) = min(0.30, 0.309375) = 0.30；
  * 1.1 米例：min(2.2/2.2, 3.3/3.2) = min(1.0, 1.03125) = **1.0**（任务书里的
  * "1.0009?" 是没算完的猜测，按闭式解取 1.0）。研究文档 §3.3 还提到高度项，
  * 本 API 按任务书只吃 w/d，height 仅做有限性校验。
+ * pickPlacement 的 t = 盒局部 slab 的最大进入值（方向与 cellUnderRay 一样不归一化），
+ * OBB 中心/半轴来自 `mesh_cell_apply::placementTransform` 的同一套几何：
+ * 中心 = origin + (格+半足迹)×unit，y = baseY + level×levelHeight + 视觉高度/2；
+ * yaw 逆变换是 glm::rotate(-yaw)，因为世界→局部要用旋转矩阵的逆。
  */
 export module test_mesh_placement_tool;
 
@@ -46,6 +58,27 @@ CellMap terrainMap() {
 		              4, 5, 5, 5, 3,
 		              4, 5, 5, 5, 5});
 	return map;
+}
+
+/** OBB 用例的地图：8×8 格、unit=levelHeight=0.5 ⟹ 世界 [0,4)²，中心 = (格+半足迹)×0.5。 */
+CellMap obbMap() {
+	CellMap map = makeCellMap(8, 8, 0.5);
+	map.levelHeight = 0.5;
+	return map;
+}
+
+/** 2×2 足迹、asset=1、scale=1 的一条摆放；中心 y 由资产的视觉高度决定。 */
+Placement obbPlacement(uint32_t id, uint32_t cellX, uint32_t cellZ, uint16_t yaw = 0) {
+	Placement p;
+	p.id = id;
+	p.asset = 1;
+	p.cellX = cellX;
+	p.cellZ = cellZ;
+	p.width = 2;
+	p.depth = 2;
+	p.yaw = yaw;
+	p.scale = 1.0;
+	return p;
 }
 
 Placement samplePlacement(uint32_t id) {
@@ -220,6 +253,141 @@ TEST_CASE("mesh_placement_tool：缩放手柄 5% 往返、clamp、非法 factor 
 	expectError(scaledScale(1.0, -1.0), "factor 非正或非有限");
 	expectError(scaledScale(1.0, std::numeric_limits<double>::infinity()),
 		"factor 非正或非有限");  // M8：静默返回原值这里红
+}
+
+TEST_CASE("mesh_placement_tool：cellUnderRay 垂直命中、格边界与格中心") {
+	const CellMap map = makeCellMap(6, 6, 0.5);  // 世界 [0,3)²，格号 = floor(world/0.5)
+	const auto hit = cellUnderRay(map, {0.75, 3.0, 1.25}, {0.0, -1.0, 0.0}, 0.0);
+	REQUIRE(hit.has_value());
+	CHECK(*hit == CellCorner{.x = 1, .z = 2});  // t=3 ⟹ (0.75, 1.25)
+	const auto edge = cellUnderRay(map, {1.0, 2.0, 1.0}, {0.0, -1.0, 0.0}, 0.0);
+	REQUIRE(edge.has_value());
+	CHECK(*edge == CellCorner{.x = 2, .z = 2});  // M10：floor 漏掉/round 会落到 1
+	const auto justBelow = cellUnderRay(map, {0.999, 2.0, 1.0}, {0.0, -1.0, 0.0}, 0.0);
+	REQUIRE(justBelow.has_value());
+	CHECK(*justBelow == CellCorner{.x = 1, .z = 2});
+
+	CellMap shifted = makeCellMap(6, 6, 0.5);
+	shifted.originX = -2.0;
+	shifted.originZ = -2.0;
+	const auto shiftedHit = cellUnderRay(shifted, {-1.25, 2.0, -0.75},
+		{0.0, -1.0, 0.0}, 0.0);
+	REQUIRE(shiftedHit.has_value());
+	CHECK(*shiftedHit == CellCorner{.x = 1, .z = 2});  // 非整数 origin 同口径
+}
+
+TEST_CASE("mesh_placement_tool：cellUnderRay 斜射线手算 t 与交点") {
+	const CellMap map = makeCellMap(6, 6, 0.5);
+	// 方向不归一化：t = (0 - 2)/(-2) = 1，交点 = (1, 0.5) ⟹ 格 (2, 1)。
+	const auto hit = cellUnderRay(map, {0.0, 2.0, 0.0}, {1.0, -2.0, 0.5}, 0.0);
+	REQUIRE(hit.has_value());
+	CHECK(*hit == CellCorner{.x = 2, .z = 1});  // M10：拿世界米 1/0.5 当格号会落 2/1 之外的数
+	// 归一化后同一条几何射线应给同一格（方向缩放与 t 互抵，不是另一条拾取口径）。
+	const auto norm = cellUnderRay(map, {0.0, 2.0, 0.0},
+		{1.0 / std::sqrt(5.25), -2.0 / std::sqrt(5.25), 0.5 / std::sqrt(5.25)}, 0.0);
+	REQUIRE(norm.has_value());
+	CHECK(*norm == *hit);
+}
+
+TEST_CASE("mesh_placement_tool：cellUnderRay 平行/背后/非有限/图外一律 nullopt") {
+	const CellMap map = makeCellMap(6, 6, 0.5);
+	CHECK(!cellUnderRay(map, {0.0, 2.0, 0.0}, {1.0, 0.0, 0.0}, 0.0).has_value());
+	CHECK(!cellUnderRay(map, {0.0, 2.0, 0.0}, {1.0, -1e-12, 0.0}, 0.0).has_value());
+	CHECK(!cellUnderRay(map, {0.0, -1.0, 0.0}, {0.0, -1.0, 0.0}, 0.0).has_value());  // t=-1
+	CHECK(!cellUnderRay(map, {0.0, 0.0, 0.0}, {0.0, -1.0, 0.0}, 0.0).has_value());  // t=0
+	CHECK(!cellUnderRay(map, {0.0, 1.0, 0.0}, {0.0, 1.0, 0.0}, 0.0).has_value());  // t=-1
+	CHECK(!cellUnderRay(map, {10.0, 2.0, 10.0}, {0.0, -1.0, 0.0}, 0.0).has_value());
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	const double inf = std::numeric_limits<double>::infinity();
+	CHECK(!cellUnderRay(map, {0.0, 2.0, 0.0}, {1.0, nan, 0.0}, 0.0).has_value());
+	CHECK(!cellUnderRay(map, {0.0, 2.0, 0.0}, {inf, -1.0, 0.0}, 0.0).has_value());
+	CHECK(!cellUnderRay(map, {nan, 2.0, 0.0}, {0.0, -1.0, 0.0}, 0.0).has_value());
+	CHECK(!cellUnderRay(map, {0.0, 2.0, 0.0}, {0.0, -1.0, 0.0}, inf).has_value());
+}
+
+TEST_CASE("mesh_placement_tool：cellUnderRay 抬高平面后交点按 t 平移") {
+	const CellMap map = makeCellMap(6, 6, 0.5);
+	// 同一射线 (0,2,0)+t(1,-1,0)：planeY=0 ⟹ t=2,x=2（格 4）；
+	// planeY=1 ⟹ t=1,x=1（格 2）。两点相差正好一米 = 两格。
+	const auto ground = cellUnderRay(map, {0.0, 2.0, 0.0}, {1.0, -1.0, 0.0}, 0.0);
+	const auto raised = cellUnderRay(map, {0.0, 2.0, 0.0}, {1.0, -1.0, 0.0}, 1.0);
+	REQUIRE(ground.has_value());
+	REQUIRE(raised.has_value());
+	CHECK(*ground == CellCorner{.x = 4, .z = 0});
+	CHECK(*raised == CellCorner{.x = 2, .z = 0});
+	CHECK(ground->x - raised->x == 2u);  // 直接钉平移量，不只钉两个绝对值
+}
+
+TEST_CASE("mesh_placement_tool：pickPlacement 盒顶命中，地面格口径会落到足迹外") {
+	CellMap map = obbMap();
+	map.placements.push_back(obbPlacement(7, 1, 1));
+	const AssetBounds assets[]{{.asset = 1, .bounds = {.width = 1.0, .depth = 1.0,
+		.height = 1.0}}};
+	// 正上方垂直射线：盒 x/z [0.5,1.5]、y [0,1]，命中 t=2（顶 y=1）。
+	CHECK(pickPlacement(map, {1.0, 3.0, 1.0}, {0.0, -1.0, 0.0}, assets) == std::optional{7u});
+	// 斜射线从盒顶穿过：OBB 命中 t=1；同一射线的地面交点 (1.6,1.6) → 格 (3,3)，
+	// 在足迹 (1..2) 之外——这就是旧口径"选不中/选到邻居"的阳性对照。
+	const glm::dvec3 origin{1.2, 2.0, 1.2};
+	const glm::dvec3 dir{0.2, -1.0, 0.2};
+	CHECK(pickPlacement(map, origin, dir, assets) == std::optional{7u});
+	const auto ground = cellUnderRay(map, origin, dir, map.baseY);
+	REQUIRE(ground.has_value());
+	CHECK(*ground == CellCorner{.x = 3, .z = 3});
+}
+
+TEST_CASE("mesh_placement_tool：pickPlacement 同一射线上两条盒取最近 id") {
+	CellMap map = obbMap();
+	// A 中心 x=1、B 中心 x=2；足迹 x=1..2 与 x=3..4 不重叠。
+	map.placements.push_back(obbPlacement(1, 1, 1));
+	map.placements.push_back(obbPlacement(2, 3, 1));
+	const AssetBounds assets[]{{.asset = 1, .bounds = {.width = 1.0, .depth = 1.0,
+		.height = 1.0}}};
+	// 从 x=0 沿 +x：A 的进入 t=0.5，B 的进入 t=1.5 ⟹ 取 A。
+	CHECK(pickPlacement(map, {0.0, 0.5, 1.0}, {1.0, 0.0, 0.0}, assets) == std::optional{1u});
+	// 从另一侧沿 −x：B 先到（t=0.5），A 在后（t=1.5）⟹ 取 B（M12：取远端会红）。
+	CHECK(pickPlacement(map, {3.0, 0.5, 1.0}, {-1.0, 0.0, 0.0}, assets) == std::optional{2u});
+}
+
+TEST_CASE("mesh_placement_tool：pickPlacement 斜向命中立面") {
+	CellMap map = obbMap();
+	map.placements.push_back(obbPlacement(4, 1, 1));
+	const AssetBounds assets[]{{.asset = 1, .bounds = {.width = 1.0, .depth = 1.0,
+		.height = 1.0}}};
+	// 从侧面略抬高的方向打在 x=0.5 的立面上（t=0.5，y=0.6 在 [0,1] 内）。
+	CHECK(pickPlacement(map, {0.0, 0.5, 1.0}, {1.0, 0.2, 0.0}, assets) == std::optional{4u});
+}
+
+TEST_CASE("mesh_placement_tool：pickPlacement yaw=90 半轴交换") {
+	CellMap map = obbMap();
+	const uint16_t yaw = 90;
+	map.placements.push_back(obbPlacement(9, 3, 3, yaw));  // 中心 (2,2)
+	// 资产宽 2、深 1：yaw=0 时世界半轴 (1, 0.5)，yaw=90 时交换成 (0.5, 1)。
+	const AssetBounds assets[]{{.asset = 1, .bounds = {.width = 2.0, .depth = 1.0,
+		.height = 1.0}}};
+	// 竖射线 (2.4, 2.8)：局部 = R(-90)·(0.4, 0.8) = (-0.8, 0.4)，落在半轴 (1, 0.5) 内。
+	CHECK(pickPlacement(map, {2.4, 3.0, 2.8}, {0.0, -1.0, 0.0}, assets) == std::optional{9u});
+	// 同一条射线若按未旋转口径（z 半轴 0.5 < 0.8）应 miss —— 当作逆变换的反向哨兵。
+	CellMap unrotated = obbMap();
+	unrotated.placements.push_back(obbPlacement(9, 3, 3, 0));
+	CHECK(!pickPlacement(unrotated, {2.4, 3.0, 2.8}, {0.0, -1.0, 0.0}, assets).has_value());
+}
+
+TEST_CASE("mesh_placement_tool：pickPlacement 偏开/背后/t<=0/缺尺寸一律 nullopt") {
+	CellMap map = obbMap();
+	map.placements.push_back(obbPlacement(5, 1, 1));
+	const AssetBounds assets[]{{.asset = 1, .bounds = {.width = 1.0, .depth = 1.0,
+		.height = 1.0}}};
+	CHECK(!pickPlacement(map, {10.0, 3.0, 10.0}, {0.0, -1.0, 0.0}, assets).has_value());
+	CHECK(!pickPlacement(map, {1.0, -1.0, 1.0}, {0.0, -1.0, 0.0}, assets).has_value());
+	CHECK(!pickPlacement(map, {1.0, 0.5, 1.0}, {1.0, 0.0, 0.0}, assets).has_value());  // 盒内起步
+	CHECK(!pickPlacement(map, {1.0, 3.0, 1.0}, {0.0, 0.0, 0.0}, assets).has_value());
+	CHECK(!pickPlacement(map, {1.0, 3.0, 1.0}, {0.0, std::numeric_limits<double>::quiet_NaN(), 0.0},
+		assets).has_value());
+	// 资产尺寸表里没有该 asset：跳过摆放而不是猜一个盒。
+	const AssetBounds other[]{{.asset = 99, .bounds = {.width = 1.0, .depth = 1.0,
+		.height = 1.0}}};
+	CHECK(!pickPlacement(map, {1.0, 3.0, 1.0}, {0.0, -1.0, 0.0}, other).has_value());
+	CHECK(!pickPlacement(map, {1.0, 3.0, 1.0}, {0.0, -1.0, 0.0}, {}).has_value());
 }
 
 TEST_CASE("mesh_placement_tool：checkPlacement 覆盖 P1 全字段并支持 ignoreId") {

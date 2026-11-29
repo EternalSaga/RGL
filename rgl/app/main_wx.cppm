@@ -48,6 +48,7 @@ module;
 module main:wx;
 
 import main;
+import :cell_panel;  // CellMap 专用面板（pimpl 藏 wx 类型；旧面板代码逐字不动）
 import rlstd;
 import rllogger;
 import editor_ui_link;  // EditorUiLink / EditorTool
@@ -135,7 +136,11 @@ public:
 		viewport->SetBackgroundStyle(wxBG_STYLE_PAINT);
 		auto* panel = new wxPanel(frame, wxID_ANY);
 
-		BuildPanel(panel);
+		// 模式分支与面板整段都在 main:cell_panel（本文件 495/500 贴线，不再长）。
+		// 返回 nullptr = 旧 MeshDoc 模式：下面 BuildPanel 一行不改、逐字保留。
+		cellPanel = CellMapPanel::buildForMode(panel, *link);
+		if (!cellPanel)
+			BuildPanel(panel);
 		auto* sizer = new wxBoxSizer(wxHORIZONTAL);
 		sizer->Add(viewport, 1, wxEXPAND);
 		sizer->Add(panel, 0, wxEXPAND);
@@ -502,6 +507,7 @@ private:
 
 	/** 把引擎侧状态刷进面板（100–150ms 一次，足够看；不做每帧同步）。 */
 	void RefreshStatus() {
+		if (cellPanel) { cellPanel->refresh(*link); return; }  // 状态行显示"选中摆放 id"
 		if (!status)
 			return;
 		std::string text = wayland ? "后端：Wayland（自建 wl_subsurface）\n"
@@ -546,6 +552,7 @@ private:
 	}
 
 	std::shared_ptr<EditorUiLink> link;
+	std::unique_ptr<CellMapPanel> cellPanel;  ///< 非空 = CellMap 模式；空 = 旧网格面板
 	wxFrame* frame = nullptr;
 	wxWindow* viewport = nullptr;
 	wxSpinCtrl* height = nullptr;

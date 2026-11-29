@@ -1,5 +1,7 @@
 module;
 #include <fmt/format.h>
+#include <glm/glm.hpp>  // 射线起点/方向（与 camera::ScreenRay 同一类型）
+#include <glm/gtc/matrix_transform.hpp>  // pickPlacement 的 rotate(-yaw) 逆变换
 /**
  * mesh_placement_tool —— 摆放工具的纯算术面（rlgame，纯 CPU、零设备、零 ECS）。
  *
@@ -37,10 +39,29 @@ export struct PlacementBounds {
 	bool operator==(const PlacementBounds&) const = default;
 };
 
+/**
+ * 一类资产的视觉尺寸 + 资产 id：与 `PlacementAssetInfo` 同口径，但 tool 层不依赖
+ * entlayer / ECS（它只吃 CellMap 与数字）。调用方按 `Placement.asset` 查表，
+ * 查不到就跳过该摆放，不猜尺寸。
+ */
+export struct AssetBounds {
+	uint32_t asset = 0;       ///< 资产 id（与 Placement.asset / MeshRef.asset 同值）
+	PlacementBounds bounds;   ///< 该资产的局部视觉尺寸（米；等比缩放前）
+
+	/** 逐字段相等（回退比对用）。 */
+	bool operator==(const AssetBounds&) const = default;
+};
+
 /** 等比缩放下界（1%）；再小就没有可见体积，也不该静默变成 0。 */
 export inline constexpr double kMinPlacementScale = 0.01;
 /** 等比缩放上界（100×）；再大等于把资产当地形用。 */
 export inline constexpr double kMaxPlacementScale = 100.0;
+
+/**
+ * 射线与水平面求交时 |dir.y| 的下界。更接近水平的射线在浮点域里 t 会爆炸，
+ * 交点不可信；工具侧直接拒绝，不猜一个"够近"的修复值。
+ */
+export inline constexpr double kMinRayPlaneSlope = 1e-9;
 
 /** 足迹最小角的格坐标（x/z 都是格号，不是世界米）。 */
 export struct CellCorner {
@@ -67,6 +88,141 @@ export std::optional<CellCorner> snapCorner(const CellMap& map, double worldX, d
 		|| gx >= static_cast<double>(map.width) || gz >= static_cast<double>(map.height))
 		return std::nullopt;
 	return CellCorner{.x = static_cast<uint32_t>(gx), .z = static_cast<uint32_t>(gz)};
+}
+
+/**
+ * 射线与水平面 y=planeY 求交，再 `snapCorner` 到格坐标。
+ *
+ * 口径：t = (planeY - origin.y) / dir.y；方向不必单位长（t 自带尺度）。
+ * 拒绝条件两两可归因：分量非有限、|dir.y| 过小（近乎平行）、t<=0（交点在射线
+ * 背后或就在起点）、交点非有限、以及交点落在图外（交给 snapCorner 裁决）。
+ * 纯函数：不读相机、不碰 registry，调用方负责从像素算出射线。
+ * @param map      只读地图（尺寸/origin/unit 决定格号）
+ * @param rayOrigin 射线起点（世界坐标，double 绝对层）
+ * @param rayDir   射线方向（不要求归一化；y 分量决定与水平面的交点）
+ * @param planeY   求交平面高度（通常是 map.baseY）
+ * @return 命中的格最小角；任一拒绝条件成立 = nullopt
+ */
+export std::optional<CellCorner> cellUnderRay(const CellMap& map, glm::dvec3 rayOrigin,
+	glm::dvec3 rayDir, double planeY) {
+	if (!std::isfinite(rayOrigin.x) || !std::isfinite(rayOrigin.y)
+		|| !std::isfinite(rayOrigin.z) || !std::isfinite(rayDir.x)
+		|| !std::isfinite(rayDir.y) || !std::isfinite(rayDir.z)
+		|| !std::isfinite(planeY))
+		return std::nullopt;
+	if (!(std::abs(rayDir.y) >= kMinRayPlaneSlope))
+		return std::nullopt;
+	const double t = (planeY - rayOrigin.y) / rayDir.y;
+	if (!(t > 0.0) || !std::isfinite(t))
+		return std::nullopt;
+	const double worldX = rayOrigin.x + t * rayDir.x;
+	const double worldZ = rayOrigin.z + t * rayDir.z;
+	if (!std::isfinite(worldX) || !std::isfinite(worldZ))
+		return std::nullopt;
+	return snapCorner(map, worldX, worldZ);
+}
+
+namespace {
+
+/** 按 asset 找尺寸；找不到 = nullptr（调用方跳过该摆放，绝不猜一个尺寸）。 */
+const PlacementBounds* boundsFor(std::span<const AssetBounds> assets, uint32_t asset) {
+	for (const AssetBounds& entry : assets)
+		if (entry.asset == asset)
+			return &entry.bounds;
+	return nullptr;
+}
+
+/** 方向分量近似为 0 = 光线与该轴板平行：起点在板内则本轴不约束 t。 */
+bool slabAxis(double origin, double dir, double half, double& tMin, double& tMax) {
+	if (std::abs(dir) < kMinRayPlaneSlope)
+		return std::abs(origin) <= half;
+	const double lo = (-half - origin) / dir;
+	const double hi = (half - origin) / dir;
+	tMin = std::max(tMin, std::min(lo, hi));
+	tMax = std::min(tMax, std::max(lo, hi));
+	return tMin <= tMax;
+}
+
+/**
+ * 世界射线 → 一条摆放的视觉 OBB 进入 t。
+ *
+ * t 的口径与 `cellUnderRay` 一致：方向**不归一化**，`t` 是以 rayDir 为单位的倍数，
+ * 所以每条摆放算出的 t 可以直接比大小（最近命中）。
+ * 逆变换用 `rotate(-yaw)`：把世界方向/起点连同平移一起送进盒局部空间，yaw=90 的
+ * 盒子在局部空间恢复轴对齐，slab 才成立；用 +yaw 会把宽深互换方向搞反。
+ * 起点已在盒内（tMin<=0）不算命中——点击的是可见表面，不是"从盒子里往外看"。
+ */
+std::optional<double> obbEnterT(const CellMap& map, const Placement& p,
+	const PlacementBounds& bounds, glm::dvec3 origin, glm::dvec3 dir) {
+	if (!std::isfinite(bounds.width) || bounds.width <= 0.0
+		|| !std::isfinite(bounds.depth) || bounds.depth <= 0.0
+		|| !std::isfinite(bounds.height) || bounds.height <= 0.0
+		|| !std::isfinite(p.scale) || p.scale <= 0.0
+		|| !std::isfinite(map.unitMeters) || map.unitMeters <= 0.0
+		|| !std::isfinite(map.levelHeight) || map.levelHeight <= 0.0)
+		return std::nullopt;
+	const CellRect rect = footprintOf(p);  // yaw 90/270 已交换 w/d（玩法足迹）
+	const double visualHeight = bounds.height * p.scale;
+	const glm::dvec3 center{
+		map.originX + (static_cast<double>(rect.x) + rect.width * 0.5) * map.unitMeters,
+		map.baseY + static_cast<double>(p.level) * map.levelHeight + visualHeight * 0.5,
+		map.originZ + (static_cast<double>(rect.z) + rect.depth * 0.5) * map.unitMeters};
+	const glm::dvec3 half{bounds.width * p.scale * 0.5, visualHeight * 0.5,
+		bounds.depth * p.scale * 0.5};
+	const glm::dmat4 toLocal = glm::rotate(glm::dmat4{1.0},
+		-glm::radians(static_cast<double>(p.yaw)), glm::dvec3{0.0, 1.0, 0.0});
+	const glm::dvec3 localOrigin{toLocal * glm::dvec4(origin - center, 1.0)};
+	const glm::dvec3 localDir{toLocal * glm::dvec4(dir, 0.0)};
+
+	double tMin = -std::numeric_limits<double>::infinity();
+	double tMax = std::numeric_limits<double>::infinity();
+	if (!slabAxis(localOrigin.x, localDir.x, half.x, tMin, tMax))
+		return std::nullopt;
+	if (!slabAxis(localOrigin.y, localDir.y, half.y, tMin, tMax))
+		return std::nullopt;
+	if (!slabAxis(localOrigin.z, localDir.z, half.z, tMin, tMax))
+		return std::nullopt;
+	if (!(tMin > 0.0) || !std::isfinite(tMin))
+		return std::nullopt;
+	return tMin;
+}
+
+}  // namespace
+
+/**
+ * 射线与每条摆放的**视觉 OBB** 求交，返回最近（t 最小且 t>0）的 placement id。
+ *
+ * OBB 中心 = 足迹中心 x/z、y = baseY + level×levelHeight + 视觉高度/2；
+ * 半轴 = (assetW×scale/2, assetH×scale/2, assetD×scale/2)，绕 Y 转 yaw。
+ * 资产在 assets 里没有尺寸 = 跳过该摆放（不猜尺寸）；无命中 = nullopt。
+ * 纯函数：只读 map 与资产表，不改 doc、不碰 ECS/相机/通道。
+ * @param map 只读地图（尺寸/origin/unit/baseY/levelHeight/摆放表）
+ * @param rayOrigin 射线起点（世界绝对层 double）
+ * @param rayDir   射线方向（不要求归一化）
+ * @param assets   可用资产的视觉尺寸表
+ * @return 最近命中的 placement id；没有 = nullopt
+ */
+export std::optional<uint32_t> pickPlacement(const CellMap& map, glm::dvec3 rayOrigin,
+	glm::dvec3 rayDir, std::span<const AssetBounds> assets) {
+	if (!std::isfinite(rayOrigin.x) || !std::isfinite(rayOrigin.y)
+		|| !std::isfinite(rayOrigin.z) || !std::isfinite(rayDir.x)
+		|| !std::isfinite(rayDir.y) || !std::isfinite(rayDir.z))
+		return std::nullopt;
+	if (rayDir.x == 0.0 && rayDir.y == 0.0 && rayDir.z == 0.0)
+		return std::nullopt;
+	std::optional<uint32_t> nearest;
+	double nearestT = std::numeric_limits<double>::infinity();
+	for (const Placement& p : map.placements) {
+		const PlacementBounds* bounds = boundsFor(assets, p.asset);
+		if (bounds == nullptr)
+			continue;
+		const std::optional<double> t = obbEnterT(map, p, *bounds, rayOrigin, rayDir);
+		if (t && *t < nearestT) {
+			nearestT = *t;
+			nearest = p.id;
+		}
+	}
+	return nearest;
 }
 
 /** 足迹下地形的层号范围；flat = 最高层与最低层相同。 */
