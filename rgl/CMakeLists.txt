@@ -825,19 +825,13 @@ set(RGL_FRAME_MODULE_SOURCES
 # （不碰 SceneEntityDesc / scene_context，按 MeshRef.asset + objectSlot 建绑定）。
 set(RGL_GAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/editor_channel.cppm"  # 编辑器线程 → 引擎线程的单槽快照通道（doc/view 覆盖写 + 有界命令队列 + status/report 事实槽）；generation = 单调递增发布序号（不是内容版本，撤销重放领新号），view 带 docGeneration 供引擎裁决适用性。编辑器语义而非内核原语 ⟹ rlgame；判据 = tests/test_editor_channel.cppm（9 例原样）
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_map.cppm"  # P1 格子地图 SoA（rlgame，纯 CPU）：等长四列 + placement/link 真相表 + 派生列重算/全量校验 + 64×64 脏块集合。判据 = tests/test_mesh_cell_map.cppm；不碰 ECS/渲染，旧 MeshDoc 4×4 spike 路径原样保留
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_map.cppm"  # P1 格子地图 SoA（rlgame，纯 CPU）：等长四列 + placement/link 真相表 + 派生列重算/全量校验 + 64×64 脏块集合。判据 = tests/test_mesh_cell_map.cppm；不碰 ECS/渲染；旧 4×4 高度 spike 已随 P2b-2c 删除
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_map_io.cppm"  # P1 CellMap 的 Lua wire format（rlgame，纯 CPU）：白名单 + RLE 展开/合并 + 摆放/link 规范化 + 派生列重建与全量校验；判据 = tests/test_mesh_cell_map_io.cppm（往返恒等 + 1500² payload < 32KiB）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_edit.cppm"  # P1 撤销命令格式与 apply/revert（rlgame，纯 CPU）：cell 多通道 + placement 增删改，工作副本两阶段提交保证失败零修改，派生列重建 + 脏块标记；判据 = tests/test_mesh_cell_edit.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_placement_tool.cppm"  # P2a 摆放工具的纯算术面（rlgame，纯 CPU）：世界→格吸附 floor 边界、足迹层号范围、id 分配/yaw 90° 步进/等比适配与缩放手柄 clamp；进出只有数字与只读 CellMap，不改 doc/不入栈/不发布。判据 = tests/test_mesh_placement_tool.cppm（M1–M8 变异红线）
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_session.cppm"  # P2a CellMap 会话层（rlgame，纯 CPU）：doc 唯一权威 + CellMapCommand 撤销/重做栈 + 每次成功操作/撤销/重做各领一个发布序号；拒绝与无变化不入栈不发布，载荷整图 toLuaSource。不碰 ECS/UI/渲染，旧 MeshEditorSession 行为不变；判据 = tests/test_mesh_cell_session.cppm（M1–M9 变异红线）
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_doc.cppm"  # 最小 doc（4×4 高度图）：LuaTable → MeshDoc 严格解析（白名单/必填/尺寸/每格非负整数）。零设备但属编辑器语义 ⟹ rlgame；判据 = tests/test_mesh_doc.cppm
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_doc_apply.cppm"  # doc → ECS 的唯一投影点：按 asset 分组 + objectSlot 升序建绑定，写 primitive 的 Transform.absolute/world/local（0 格挪到 y=-50）。消费内核组件、内核零反向边 ⟹ rlgame；判据 = tests/test_mesh_doc.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_session.cppm"  # P2a CellMap 会话层（rlgame，纯 CPU）：doc 唯一权威 + CellMapCommand 撤销/重做栈 + 每次成功操作/撤销/重做各领一个发布序号；拒绝与无变化不入栈不发布，载荷整图 toLuaSource。不碰 ECS/UI/渲染，沿用旧会话的发布语义；判据 = tests/test_mesh_cell_session.cppm（M1–M9 变异红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_apply.cppm"  # P2b-1 CellMap → ECS 投影（rlgame）：Placement.asset 直接选池、objectSlot 升序；视觉=资产尺寸×scale 不改 footprint；先 park 全池到 y=-50 再按 id 分配，失败全在写前判定。只消费内核组件、零设备 ⟹ rlgame；判据 = tests/test_mesh_cell_apply.cppm（M1–M10 变异红线）
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_editor_session.cppm"  # 编辑器的 doc 权威副本 + 命令栈：setHeight/undo/redo 各自领新发布序号（撤销重放旧内容也是新序号），改完直接产出 DocSnapshot。零设备零 ECS，只依赖 mesh_doc + editor_channel ⟹ rlgame；判据 = tests/test_mesh_editor_session.cppm
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_doc_pick.cppm"  # 编辑器侧本地拾取：射线 vs 每格 AABB（足迹固定 1×1、y∈[0,h]），最近命中、空格跳过。射线由 camera::screenRay 换算（共享唯一实现）⟹ rlgame；判据 = tests/test_mesh_doc_pick.cppm
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_doc_stroke.cppm"  # 一笔拖动的路径：格子空间 Bresenham 补线（不含起点含终点）+ 一笔内去重 + 拖出网格断笔。只答"这一笔碰过哪些格"，不改 doc/不碰 registry ⟹ rlgame；判据 = tests/test_mesh_doc_stroke.cppm
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_grid_rules.cppm"  # 网格移动/推箱规则核心：8 向偏移、同层判定、对角防穿角、正交推一格且不连推。只返回计划、不改 doc；编辑器工具与后续试玩运行时共用同一份 canStep/planPush ⟹ rlgame；判据 = tests/test_mesh_grid_rules.cppm（会话侧推箱命令在 test_mesh_editor_session）
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/editor_ui_link.cppm"  # wx 外壳 ↔ 引擎线程的命令/状态面（原子水平量 + 计数信号 + 状态行）；零 wx/SDL/registry ⟹ rlgame；判据 = 由 main:mesh_doc_ui 的交互驱动与 wx 面板共用
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/editor_ui_link.cppm"  # wx 外壳 ↔ 引擎线程的命令/状态面（水平量 + 计数信号 + 状态行）；零 wx/SDL/registry ⟹ rlgame；判据 = main:cell_map_ui 交互驱动与 wx 面板共用（旧高度/推箱字段已随 P2b-2c 删除）
 )
 
 set(RGL_APP_MODULE_SOURCES
@@ -859,18 +853,15 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_assets.cppm"  # 资产上传 + 逐资产/逐光源管线条目烘焙分区（A0/A1/A2 + env + C1 + 克隆 + light 条目），自 main:scene 拆出（该文件已顶到 500 行代码上限，实测 500/500；缝在"资产驱动 vs 图形态驱动"的数据流上，判据 → main_assets.cppm 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_gi.cppm"  # GI 链节点体登记与装配分区（对照臂四条 / 实验臂 restir 四条），自 main:scene 拆出（该文件 465/500，而 ReSTIR 第 3 段要往 registerRestirProduction 再加一条节点体登记；缝 = **被测对象是不是 GI 的时域/探针语义**——本单元每个 throw 都判 GI 的蕴含关系，main:scene 的每个 throw 判后端装配顺序，两类失败无一条重合；判据 → main_gi.cppm 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wiring.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_mesh_doc.cppm"  # 编辑器 doc 通道的引擎侧接线（main:mesh_doc），自 main:wiring 拆出（483 行贴 500、两函数认知 17/19 > 15）；加放置探针后实测 495/500，再把 stub 期临时探针脚本整段搬到 main:mesh_doc_probe，本分区只留长期接线
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map.cppm"  # P2b-2a/2b：CellMap 编辑器的引擎侧接线（main:cell_map），从 main:mesh_doc 拆出——缝 = 消费的 doc 语义不同（RLE 四列 + 摆放 vs 16 格高度 + 道具），失效形态不同轴（asset 池认不出 vs 16 格认不出）；拆出后旧 mesh_doc 路径只留一个显式分支，逐位不变。P2b-2b 加 driver/probe/选中投影，三种驱动形态共用帧首 drain
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map.cppm"  # P2b-2c：CellMap 编辑器的**唯一**引擎侧接线（main:cell_map）——旧 4×4 编辑器路径已删除；缝 = 接线（通道/首版/帧首 drain/view 选中投影）vs 交互驱动（main:cell_map_ui）vs 无头脚本（main:cell_map_probe）vs wx 控件（main:cell_panel），失效形态不同轴。driver/probe/静态三形态共用帧首 drain；cellMapDocPresent() 为真才接线
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_ui.cppm"  # P2b-2b：CellMap 交互驱动（main:cell_map_ui）——把 wx 面板命令与鼠标射线翻成 CellMapSession 命令并发布 doc/view；与 main:cell_map 的「通道接线」、main:cell_map_probe 的「无头脚本」失效形态不同轴（命令没到 vs 通道断 vs 帧号写错），不 import 待删的旧网格探针
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_probe.cppm"  # P2b-2b：CellMap 无头验收脚本（main:cell_map_probe）——RGL_EDITOR_PROBE 四段 cell-* 脚本 + 每步 doc/view 发布与验收日志；与旧网格探针互不依赖（不 import Probe/ProbeStep/driveProbe），P2b-2c 删旧时零牵动
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_panel.cppm"  # P2b-2b：CellMap 专用 wx 面板（main:cell_panel）——pimpl 藏 wx 类型，接口只前向声明 wxWindow；控件只 ++EditorUiLink 计数信号，不碰会话/设备。与 main_wx 的旧面板并存，按 cellMapDocPresent() 分支选其一，旧面板代码逐字不动
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_mesh_doc_ui.cppm"  # wx 外壳的编辑器交互驱动（工具/笔画/拾取/推箱/撤销/跟随），与占位探针脚本互斥
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wx.cppm"  # wxWidgets 外壳分区（wxFrame + 视口 + 操作面板 + 引擎线程）；无 wx 构建时退化成拒绝入口
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland.cppm"  # 原生 Wayland 视口桥主接口（聚合 iface + impl 两个分区）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland_iface.cppm"  # 原生 Wayland 视口桥接口分区（WaylandViewport / WaylandHost 声明，零 GTK 头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland_impl.cppm"  # 原生 Wayland 视口桥实现分区（GTK Wayland 头只在本 GMF）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_input.cppm"  # wx 键码 → SDL 键码 + 事件投递（wx 外壳专用）
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_mesh_doc_probe.cppm"  # 占位编辑器的临时探针脚本（main:mesh_doc_probe）：RGL_EDITOR_PROBE 选脚本 + 像素→格子→会话→发布 + 无头验收日志。自 main:mesh_doc 拆出，触发点 = 该文件加放置探针后 495/500 贴红线；缝 = 生命周期「stub 脚手架，正式 wx 编辑器上线整分区删除」vs「长期 doc 通道接线」，失效形态「探针帧号写错」vs「doc 发布/应用链断」；接口面只 export ProbeContext / driveProbe / probeFromEnv / fillCameraSnapshot
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlets.cppm"   # ★1-a1i：簇区间表装配（★1-a1 挂号 ①：装配接线不再塞 main_scene）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_mdi.cppm"   # ★M-1a/b：阴影段真 MDI 行表的接线分区（行表 GPU buffer 分配 + 条目烘焙与回填），自 main:meshlets 拆出（拆前 main:meshlets 460/500；判据 = 源码里 ★M-1a 那条分隔线本就把这块自成一段，四个函数不引用该分区任何文件内符号，与「簇 buffer 环 + 逐簇条目」的事实面不重叠）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_tables.cppm"  # ★18-B2：簇轴「建表半区」分区（区间表 + 阴影 LOD 表），自 main_meshlets 拆出（500 行红线）

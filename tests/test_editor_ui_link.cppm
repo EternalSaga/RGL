@@ -13,7 +13,6 @@ export module test_editor_ui_link;
 
 import rlstd;
 import editor_ui_link;
-import mesh_grid_rules;  // GridDir（EditorUiLink 的公开字段类型；不 re-export）
 
 namespace RGL {
 
@@ -27,13 +26,13 @@ TEST_CASE("editor_ui_link：计数信号并发自增不丢步（原子量）") {
 		workers.emplace_back([&link] {
 			for (int i = 0; i < kIncrements; ++i) {
 				++link.undoRequest;
-				++link.pushRequest;
+				++link.rotateRequest;
 			}
 		});
 	}
 	workers.clear();  // jthread 析构 = join
 	CHECK(link.undoRequest.load() == static_cast<uint32_t>(kThreads * kIncrements));
-	CHECK(link.pushRequest.load() == static_cast<uint32_t>(kThreads * kIncrements));
+	CHECK(link.rotateRequest.load() == static_cast<uint32_t>(kThreads * kIncrements));
 	CHECK(link.redoRequest.load() == 0u);
 }
 
@@ -41,12 +40,12 @@ TEST_CASE("editor_ui_link：水平量 last-write-wins，状态行覆盖不拼接
 	EditorUiLink link;
 	link.tool = EditorTool::Place;
 	CHECK(link.tool.load() == EditorTool::Place);
-	link.tool = EditorTool::Raise;
-	CHECK(link.tool.load() == EditorTool::Raise);
-	link.brushHeight = 7;
-	CHECK(link.brushHeight.load() == 7u);
-	link.pushDir = GridDir::West;
-	CHECK(link.pushDir.load() == GridDir::West);
+	link.tool = EditorTool::Select;
+	CHECK(link.tool.load() == EditorTool::Select);
+	link.selectedPlacement = 12;
+	CHECK(link.selectedPlacement.load() == 12);
+	link.selectedPlacement = -1;
+	CHECK(link.selectedPlacement.load() == -1);
 	CHECK(link.statusLine().empty());
 	link.setStatus("first");
 	link.setStatus("second");

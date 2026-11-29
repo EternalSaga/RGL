@@ -200,11 +200,11 @@ void wireInputHotReload(HotReloader& reloader, entt::registry& registry,
  *    裁决与口径在 `applyRtgiDenoiseHotReload`（本函数只登记它，不在这里判哪些键准进）。
  */
 void wireHotReload(entt::registry& registry) {
-	// 编辑器 doc 通道（定义在 main:mesh_doc）不是文件热重载：即便 config_reload=false 也
+	// 编辑器 doc 通道（定义在 main:cell_map）不是文件热重载：即便 config_reload=false 也
 	// 必须接线——关掉文件监视不该让画面退回 scene.lua 写死。
 	// 它排在文件热重载**之后**（装配时追加到链尾）：doc 是编辑期真相，投影应当压过配置
 	// 驱动的写入。三条出口（门关 / 编译期未注入 / 源目录缺）都必须接上，不能靠 return 漏掉。
-	auto wireDocChannel = [&registry] { wireMeshDocDrain(registry); };
+	auto wireDocChannel = [&registry] { wireCellMapDrain(registry); };
 	if (!diagnostics().configReload) {
 		wireDocChannel();
 		return;  // 总开关默认关 = 文件监视链零行为变化（红线）；doc 通道已接好

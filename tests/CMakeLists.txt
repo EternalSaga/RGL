@@ -119,12 +119,6 @@ set(RGL_TEST_SOURCES
     test_mesh_placement_tool.cppm  # P2a 摆放工具纯函数（rlgame，纯 CPU）：吸附 floor 边界/负坐标/右或下界外/非整数 origin/unit 0.33 + 足迹层号平与起伏 + id 分配与耗尽 + yaw 四档与负/400 步 + 2.2×3.2 适配 0.33/1.1 闭式与上下界 clamp + 缩放手柄往返/非法值 + checkPlacement 全字段与 ignoreId；M1–M8 变异红线
     test_mesh_cell_session.cppm  # P2a 会话层（rlgame，纯 CPU）：首版 gen1/payload 往返 + 自动与显式 id + add/remove/move/rotate/scale/level/fit 各自 doc 正确、undo/redo 逐字段还原 + 新编辑截断重做 + 拒绝/无变化/空命令不领序号 + 旋转后越界或重叠拒绝 + 混合命令一条撤销；M1–M9 变异红线
     test_mesh_cell_apply.cppm   # P2b-1 CellMap → ECS 投影（rlgame，零设备）：闭式矩阵逐列（yaw=90 足迹交换、中心 x/z + 视觉三轴×scale + 层高半高）+ 三份 Transform 派生 + CullSphere 不变 + 同资产 id 升序占槽/删后重排/旧槽 y=-50 保留 baseScale + 多资产不串池 + 容量/缺 info/缺池/缺 Transform/非法尺寸失败且哨兵逐位不变 + bindings 与纯查询一致/空摆放空绑定 + 按 objectSlot 升序与失败分布；M1–M10 变异红线
-    test_mesh_doc.cppm          # 网格编辑器最小 doc（rlgame）：4×4 解析正反（未知键/尺寸不符/缺字段/非整数或负高度/spacing≤0）+ apply 三例（正常高度写 absolute/world/local 闭式 + 空格 y=-50 且 scale=1 + 绑定数不符失败点名）+ 按 asset 分组/objectSlot 升序建绑定的正反两例（分布可归因）+ doc id → objectSlot 映射（越界点名）+ toLuaSource 往返恒等；内核零 authoring id 字段/零新组件
-    test_mesh_editor_session.cppm  # 编辑器命令栈（rlgame）：首版 gen1 + payload 往返/字节确定 + setHeight 改 doc 领新号 + undo/redo 精确写回 + 新编辑截断重做 + 无变化/越界不发布（阳性锚点先钉序号）+ 空栈/尺寸拒绝 + 一笔拖动一条撤销步（拖动中每批发布、松手才入栈）+ Raise 回扫不叠加/Lower 不到负数 + cancel 回滚且保留重做分支 + 拖动中 undo/setHeight 全拒
-    test_mesh_doc_stroke.cppm   # 一笔拖动的路径（rlgame）：轴向/对角/反向补线（不含起点含终点）+ 跨两格补出中间格 + 同格/宽度 0 不补 + 落笔即一格 + 本段只报新增 + 回扫不叠加 + 拖出网格断笔后不跨空洞连线 + 未落笔移动为空 + 重复落笔被拒
-    test_mesh_doc_pick.cppm     # 编辑器本地拾取（rlgame）：正前方闭式 t + 足迹固定 1×1（spacing 只挪中心）+ 近格遮挡远格 + 空格不参与 + 高射线越过矮格 + 背向/起点在盒内/平行轴越界 + 相机中心像素集成例
-    test_mesh_grid_rules.cppm   # 网格移动/推箱规则（rlgame）：8 向偏移两两不同/逆方向 + 行主序与四边越界 + 同层正交空走 + 跨层拒绝/归因 + 对角防穿角（单侧不同层/单侧有道具）+ 正交推一格 + 推箱越界/不同层/已有箱子（不连推）+ 对角推拒绝 + 只读判定；M1–M7 变异红线
-    test_mesh_grid_physics.cppm # 用 Jolt 刚体给格子规则做独立对拍（无设备）：同层可推 vs 高一层的侧壁挡住（规则与位移一致）+ 箱子落点 y=柱高+半高 + 箱-箱接触传递（物理会连推，规则层刻意不连推）；M1–M4 变异红线
     test_camera_ray.cppm        # 相机/投影/射线共享判据（rlbase camera）：composeProj 与 glm::perspective 逐位同 + 中心像素方向 + Y 翻转/非对称视口 + 投影→反投影往返 + 退化视口/奇异矩阵 nullopt
     test_highlight_filter.cppm  # 高亮选择两条纯判据（rlscene）：highlightMatches 空集合/多槽命中/邻槽不亮 + collectHighlightSlots 选根亮子树（深度 2）/选枝只亮一枝/空选中；旧「按材质过滤」的失效形态（选中就全亮）在这里必红
     test_render_scale.cppm      # 批 14.3 渲染倍率纯算术：1.0 档逐像素红线 / 取整 / 钳制 / 非退化

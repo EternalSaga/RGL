@@ -9,18 +9,17 @@ module;
  * `main:cell_map` 管通道接线（装配期建会话、帧首 takeDoc→apply→takeView），本分区把
  * wx 面板的水平量（工具/旋转/缩放/层/删除/撤销）与视口的鼠标动作翻成 CellMapSession
  * 命令，并把结果发布成 doc/view 快照。它不建窗口、不碰 wx 控件、不写 registry 组件
- * （只读相机，写 CameraFollowTarget），也不 import 待删的 `main:mesh_doc_probe`。
+ * （只读相机，写 CameraFollowTarget）。旧 4×4 编辑器已随 P2b-2c 删除，本分区是
+ * 唯一的交互驱动。
  *
- * ## 与旧驱动的关系
- * 形状照 `main:mesh_doc_ui`（边沿+计数信号+发布三件套），但只认 CellMap 的摆放 id：
- * 拾取 = 相机射线 ∩ y=map.baseY 平面 → snapCorner；选中 = 格上的 placement id；
+ * ## 口径
+ * 左键边沿 + 面板计数信号 → 会话命令；选中 = 视觉 OBB 最近命中优先、地面格兜底；
  * 放置 = 固定 2×3 足迹 + 原型资产 scale（真 AABB 以后从 sidecar 读）。
- * P2b-2c 删掉旧 MeshDoc 编辑器后，本分区与 `main:cell_map_probe` 是仅存的编辑器驱动。
+ * 与无头验收脚本 `main:cell_map_probe` 互斥：ctx 有 EditorUiLink 就走这里，否则走探针。
  *
- * ## 相机快照为什么要复制
- * `fillCellCameraSnapshot` 逐字复制旧探针的 `fillCameraSnapshot` 九行。旧探针分区 P2b-2c
- * 要删，若本分区 import 它，删旧时就得先在这里拆依赖；复制后 P2b-2c 直接删旧分区即可，
- * 这里是唯一一份。视图快照的形状（9 行数组逐元素写，C 数组不可赋值）照旧。
+ * ## 相机快照为什么在本文件
+ * `fillCellCameraSnapshot` 的九行在这里**唯一一份**（旧 4×4 探针的同类函数已随
+ * P2b-2c 删除）。视图快照的形状（9 行数组逐元素写，C 数组不可赋值）照旧。
  */
 export module main:cell_map_ui;
 
@@ -40,11 +39,11 @@ import rllogger;
 namespace RGL {
 
 // 模块内部链接（不 export）：被导出的内联成员使用，放匿名 namespace 会触发
-// -WTU-local-entity-exposure（先例 = main:mesh_doc_ui 的 brushOf）。
-/** 本面板暴露的工具只有 Select/Place；其余枚举值（Raise/Lower/Set）一律按 Select 处理。 */
+// -WTU-local-entity-exposure。
+/** 面板只暴露 Select/Place；EditorTool 也只剩这两个值（旧高度笔刷已删除）。 */
 bool isPlaceTool(EditorTool tool) { return tool == EditorTool::Place; }
 
-/** Camera → ViewSnapshot::camera（九行逐元素写；P2b-2c 后这里是唯一一份）。 */
+/** Camera → ViewSnapshot::camera（九行逐元素写；这里是唯一一份）。 */
 void fillCellCameraSnapshot(CameraSnapshot& out, const Camera& camera) {
 	out.eye[0] = camera.position.x;
 	out.eye[1] = camera.position.y;

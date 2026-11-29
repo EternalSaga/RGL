@@ -1,5 +1,7 @@
 # 编辑器 ticket 通道：设计与落地计划
 
+> ⚠ **历史标注**：文中把旧 MeshDoc 编辑器写成当前存在的段落写于 P2b-2c 之前；旧 MeshDoc 编辑器（含 `main_mesh_doc*` / `mesh_doc*` / `mesh_grid_rules` / qa/configs/mesh_grid）已删除，以下为历史记录，当前唯一编辑器 = CellMap。
+>
 > **一句话**：doc / view / 参数是**状态**，继续用单槽收敛；试玩、保存、查询这类**一次性操作**才发**票据**——入队拿 ticket，帧边界执行，完成结果按 ticket 取一次。内核只回答“你这条 op 怎么了”，不主动推运行时状态，更不反写 doc。
 >
 > **状态**：设计已定，代码未落地（2026-11-27）。本文是 T1 起的执行依据；落地时按批次改状态行，不另开讨论稿。
@@ -142,7 +144,7 @@ EditorResult   { ticket, ok, refusal?, 按 kind 解释的 POD 结果 }
 | 位置 | 改什么 |
 |---|---|
 | `rgl/game/mesh_editor/editor_channel.cppm` | 增加票据队列 + 结果表 + `cancelPending`；保留 doc/view/事实槽不动 |
-| `rgl/app/main_mesh_doc.cppm` | 消费 `RunCommand`（改走票据）；实现 `drainEditorOps`；暴露 `wireEditorTicketDrain(registry)`（从 ctx 取通道） |
+| rgl/app/main_mesh_doc.cppm | 消费 `RunCommand`（改走票据）；实现 `drainEditorOps`；暴露 `wireEditorTicketDrain(registry)`（从 ctx 取通道） |
 | `rgl/app/main_impl.cppm` | 在 `wireGraphEditorDrain` **之后**调 `wireEditorTicketDrain`——执行序 = 图 drain 之后（§4.1） |
 | `rgl/app/main_wiring.cppm` | 不碰票据语义；只保留通用的 `appendConfigReloadHook` |
 | 引擎侧适配器（新小模块或 `main_mesh_doc` 内） | `EditorOpKind` → `PhysicsWorld` / `SimControl` / 文件保存；switch 穷尽，不写 `default` |

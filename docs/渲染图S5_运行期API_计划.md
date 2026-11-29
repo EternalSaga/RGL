@@ -1,5 +1,7 @@
 # 渲染图运行期 API（S5）设计稿
 
+> ⚠ **历史标注**：文中把旧 MeshDoc 编辑器写成当前存在的段落写于 P2b-2c 之前；旧 MeshDoc 编辑器（含 `main_mesh_doc*` / `mesh_doc*` / `mesh_grid_rules` / qa/configs/mesh_grid）已删除，以下为历史记录，当前唯一编辑器 = CellMap。
+>
 > **状态**：设计稿 v2 + 实施进行中（2026-11-26；S4.5a-1/a-2 与 S5a 两半已落地，见下方“压缩前交接”）。
 > **上游**：`docs/渲染图装饰层级_讨论稿.md` 的 §4.12（面板与 service）、§4.13（实现组与切换代价）、
 > §4.14（能力绑定与会话 override）、§5 的 S5 行。

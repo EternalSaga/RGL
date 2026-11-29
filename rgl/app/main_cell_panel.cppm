@@ -13,8 +13,8 @@ module;
  *
  * ## 这条缝的判据（职责，不是"哪边有空位"）
  * `main_wx` 负责窗口/视口/输入转发/引擎线程；本分区只负责右侧面板的控件与可见状态：
- * 每个按钮只 `++EditorUiLink` 的计数信号，不读 doc、不碰会话、不碰设备。它和旧网格
- * 面板（仍在 main_wx 里逐字不动）是两条并存路径，由 `cellMapDocPresent()` 选一。
+ * 每个按钮只 `++EditorUiLink` 的计数信号，不读 doc、不碰会话、不碰设备。旧 4×4
+ * 面板已随 P2b-2c 删除，这里是唯一的编辑器面板，由 `main_wx` 无条件建一次。
  * 失效形态不同轴：面板按钮没接上（本分区）vs doc 发布/应用链断（main:cell_map）。
  *
  * ## pimpl 为什么必要
@@ -23,7 +23,6 @@ module;
  */
 export module main:cell_panel;
 
-import main;
 import rlstd;
 import editor_ui_link;  // EditorUiLink / EditorTool（面板只写命令/读状态）
 import rllogger;
@@ -46,11 +45,6 @@ public:
 	/** 不可赋值（同拷贝）。 */
 	CellMapPanel& operator=(const CellMapPanel&) = delete;
 
-	/**
-	 * 模式分支：CellMap 模式建面板并接上命令面；否则返回 nullptr（外壳走旧面板）。
-	 * 判据调用 `cellMapDocPresent()` 的唯一一处，外壳不再判断模式、也不写接线日志。
-	 */
-	static std::unique_ptr<CellMapPanel> buildForMode(wxWindow* parent, EditorUiLink& link);
 	/** 建控件并绑事件；parent 由外壳提供（通常是右侧 wxPanel）。 */
 	void build(wxWindow* parent, EditorUiLink& link);
 	/** 把引擎侧状态（doc 版本/栈深/选中摆放/状态行）刷进状态文字。 */
@@ -65,7 +59,7 @@ private:
 
 namespace {
 
-/** 控件 id：与旧面板的 wxID_HIGHEST+1..+N 错开，同一 frame 里两套控件互不抢事件。 */
+/** 控件 id：与外壳的视口/定时器 id 错开，同一 frame 里控件事件互不抢。 */
 enum : int {
 	kCellTool = wxID_HIGHEST + 1000,
 	kCellRotate, kCellScaleUp, kCellScaleDown, kCellFit,
@@ -161,19 +155,11 @@ struct CellMapPanel::Impl {
 
 CellMapPanel::~CellMapPanel() = default;
 
-std::unique_ptr<CellMapPanel> CellMapPanel::buildForMode(wxWindow* parent, EditorUiLink& link) {
-	if (!cellMapDocPresent())
-		return nullptr;
-	auto panel = std::make_unique<CellMapPanel>();
-	panel->build(parent, link);
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("wx editor: CellMap 面板已接上（选择/放置/旋转/缩放/适配/层/删除）");
-	return panel;
-}
-
 void CellMapPanel::build(wxWindow* parent, EditorUiLink& link) {
 	impl = std::make_unique<Impl>();
 	impl->buildUi(parent, link);
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("wx editor: CellMap 面板已接上（选择/放置/旋转/缩放/适配/层/删除）");
 }
 
 void CellMapPanel::refresh(EditorUiLink& link) {
@@ -207,9 +193,6 @@ void CellMapPanel::refresh(EditorUiLink& link) {
 
 struct CellMapPanel::Impl {};
 CellMapPanel::~CellMapPanel() = default;
-std::unique_ptr<CellMapPanel> CellMapPanel::buildForMode(wxWindow*, EditorUiLink&) {
-	return nullptr;  // 无 wx：外壳不会走到这里；给出定义避免非 wx 构建链接缺符号
-}
 void CellMapPanel::build(wxWindow*, EditorUiLink&) {
 	if (auto* logger = RLLogger::getInstance())
 		logger->error("CellMap 面板需要 wxWidgets + GTK3（本次构建未找到）");

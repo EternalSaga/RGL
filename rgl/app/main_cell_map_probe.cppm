@@ -8,8 +8,8 @@ module;
  * ## 这条缝的判据（职责，不是"哪边有空位"）
  * `main:cell_map_ui` 把鼠标/面板命令翻成会话编辑；本分区只做「`RGL_EDITOR_PROBE` 选哪段
  * 脚本、第几帧放/旋转/缩放/改层/撤销/删除、每步发什么 doc/view 快照、写哪行验收日志」。
- * 它与 `main:mesh_doc_probe`（旧 MeshDoc 的像素脚本）**互不依赖**：不 import 它、不复用
- * 它的 Probe / ProbeStep / driveProbe；P2b-2c 删旧探针时不牵动这里。
+ * 旧 4×4 的像素探针已随 P2b-2c 删除，本分区是唯一的无头验收脚本：
+ * 不 import 旧 Probe/ProbeStep/driveProbe，也不共享它们的帧号口径。
  *
  * ## 四个脚本（与旧探针同名空间不冲突：值不同且旧路不读这里）
  *  cell-place / cell-edit / cell-undo / cell-delete，动作都直接走 CellMapSession，

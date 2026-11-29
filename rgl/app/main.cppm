@@ -101,8 +101,8 @@ export struct StartupConfigs {
  *
  * `x11Window != 0` 是 **wx 外壳**路径：SDL 不建自己的窗口，而是包装 wx 视口已有的
  * X11 窗口（`SDLWindow::wrapX11`），渲染线程照旧在独立线程跑；GUI 主循环住在 wx。
- * 此时 `editorInput=true` 让启动配置读 `input_editor.lua`（左键 = 笔画，右键 = 轨道），
- * 并把 `editorUi` 挂进 registry ctx，供 `main:mesh_doc` 的交互驱动读写。
+ * 此时 `editorInput=true` 让启动配置读 `input_editor.lua`（左键 = 当前工具，右键 = 轨道），
+ * 并把 `editorUi` 挂进 registry ctx，供 `main:cell_map_ui` 的 CellMap 交互驱动读写。
  */
 export struct EngineLaunchOptions {
 	std::shared_ptr<EditorUiLink> editorUi;  ///< 空 = 没有外壳（探针/普通运行）
@@ -137,10 +137,10 @@ export std::string configPath(const char* fileName);
 /**
  * 是否处于 CellMap 编辑器模式 = 配置目录里有 `data/cell_map.lua`（定义在 main:impl）。
  *
- * 🔴 **唯一一份文件存在性检查**：`main:mesh_doc` 的旧 mode 分支、`main:cell_map` 的接线
- * 都调用本函数，不再各自写 `ifstream`。两条路若各判一次，日后改路径只改一处就会出现
- * "旧路以为是 MeshDoc、新路以为是 CellMap"的分裂态；改路径只需改这里一处。
- * @return true = 新编辑器模式；false = 旧 MeshDoc 路径（逐位不变）
+ * 🔴 **唯一一份文件存在性检查**：`main:cell_map` 的接线调用本函数，不再各自写 `ifstream`。
+ * 旧 4×4 编辑器已随 P2b-2c 删除，没有第二条路径；这份检查现在的意义只是区分
+ * 「编辑器场景」与「纯 scene.lua 场景」，改路径只需改这里一处。
+ * @return true = 启用 CellMap 编辑器；false = 纯场景（不接线）
  */
 export bool cellMapDocPresent();
 
@@ -1566,27 +1566,15 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 export void wireHotReload(entt::registry& registry);
 
 /**
- * 编辑器 doc 通道的引擎侧接线（定义在 main:mesh_doc，由 wireHotReload **末尾**调用，
- * 排在文件热重载之后）。
- * 建 `shared_ptr<EditorChannel>` 存进 registry.ctx()（后续 wx 编辑器替换发布者即可，doc
- * 格式仍由 mesh_doc::parseMeshDoc 裁决）；stub 编辑器在装配期建 `MeshEditorSession`
- * （doc 权威副本 + 命令栈）并发布首版，随后按 `RGL_EDITOR_PROBE` 的占位脚本在指定帧
- * 执行 setHeight/undo（每次成功都领新发布序号）；帧首 poll = takeDoc → applyMeshDoc →
- * publishApplyReport，再按 view.docGeneration ≤ 已应用 doc 序号把选中（doc id → objectSlot）
- * 写进 SelectedObject。
- * 🔴 与文件热重载门无关：`config_reload` 默认关（mesh_grid 那份 diagnostics.lua 就是关的），
- * 但画面必须由 doc 驱动，所以无论门开关都接；装配时追加到 ConfigReloadHook 链尾（无钩子则
- * 自己 emplace），且排在文件热重载之后——doc 投影压过配置驱动的写入。
- * @param registry 场景 registry（写 ctx + ConfigReloadHook 挂点；闭包在其生命周期内只读引用）
- */
-export void wireMeshDocDrain(entt::registry& registry);
-
-/**
- * CellMap 编辑器的引擎侧接线；存在 `data/cell_map.lua` 时启用（定义在 main:cell_map）。
- * 由 `wireMeshDocDrain` 在 editor.lua 门通过之后显式分支调用：配置目录里有这份 doc
- * 就不跑旧 mesh_doc 路径，没有则旧路径逐位不变。装配期装载 `configDir()/data/cell_map.lua`
- * → 按 `MeshRef.asset` 建摆放池 → `CellMapSession` 发布首版 → 帧首 takeDoc →
- * parseCellMap → applyCellMap → publishApplyReport（P2b-2a 静态模式，不消费面板信号）。
+ * CellMap 编辑器**唯一**的引擎侧接线（定义在 main:cell_map，由 wireHotReload **末尾**调用，
+ * 排在文件热重载之后）；旧 4×4 编辑器已随 P2b-2c 删除。
+ * `cellMapDocPresent()` 为真时装配期装载 `configDir()/data/cell_map.lua` → 按 `MeshRef.asset`
+ * 建摆放池 → `CellMapSession` 发布首版 → 帧首 driver/probe → takeDoc → parseCellMap →
+ * applyCellMap → publishApplyReport，再按 view.docGeneration ≤ 已应用 doc 序号把选中
+ * （摆放 id → bindings → objectSlot）写进 SelectedObject。没有 doc = 纯 scene.lua 场景，不接线。
+ * 🔴 与文件热重载门无关：`config_reload` 默认关，但编辑器画面必须由 doc 驱动，所以无论门
+ * 开关都接；装配时追加到 ConfigReloadHook 链尾（无钩子则自己 emplace），且排在文件热重载
+ * 之后——doc 投影压过配置驱动的写入。
  * @param registry 场景 registry（写 EditorChannel ctx + ConfigReloadHook 挂点）
  */
 export void wireCellMapDrain(entt::registry& registry);

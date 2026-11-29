@@ -41,7 +41,7 @@ constexpr std::string_view kPlacementKeys[]{
 constexpr std::string_view kLinkKeys[]{
 	"from", "from_level", "to", "to_level", "kind"};
 
-/** 统一的 Error 构造：cell_map 前缀与 mesh_doc 分开，日志里一眼可辨。 */
+/** 统一的 Error 构造：cell_map 前缀与旧 4×4 文档分开，日志里一眼可辨。 */
 Error cellMapError(std::string_view message) {
 	return Error{ErrorCode::ConfigLoadFailed, fmt::format("cell_map: {}", message)};
 }

@@ -99,16 +99,6 @@ set(PHYSICS_SCRIPT_SOURCES
 rgl_copy_files(PHYSICS_SCRIPT_OUTPUTS data ${PHYSICS_SCRIPT_SOURCES})
 add_custom_target(copy_physics_script ALL DEPENDS ${PHYSICS_SCRIPT_OUTPUTS})
 
-# ─── rgl/game/mesh_editor/data/mesh_doc.lua → build/data/（编辑器专属数据档）──────
-# 与 procedural_presets.lua 同一条运行期资源惯例：引擎 CWD = build/rgl/，按 CWD 相对
-# `data/mesh_doc.lua` 读。源档住在 game 层（编辑器专属），只是**拷贝目的地**仍落在 build
-# 的 data/ 下——这里不把编辑器逻辑塞回 rgl/data/ 或任何内核模块。DEPENDS ${src} ⟹ 改源档后
-# 下次 just build 重拷（与 proc 预设同款）。
-set(MESH_DOC_DATA_SOURCES
-    "${PROJECT_SOURCE_DIR}/rgl/game/mesh_editor/data/mesh_doc.lua")
-rgl_copy_files(MESH_DOC_DATA_OUTPUTS data ${MESH_DOC_DATA_SOURCES})
-add_custom_target(copy_mesh_doc_data ALL DEPENDS ${MESH_DOC_DATA_OUTPUTS})
-
 # ─── assets/<dir>/*.png → build skybox/<dir>/（Phase 5.5）────────────────────
 # 6 面 cubemap 素材（nightSky/rainbow，面顺序定案见 git:phase5_5_plan.md）。
 # 新增素材目录需在此加 dir 名 + just config（GLOB 于 configure 时求值）。

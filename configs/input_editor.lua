@@ -1,7 +1,7 @@
 -- wx 编辑器的动作映射（`--wx` 时优先读本文件；缺它回落 input.lua 并 warn 一次）。
--- 与 input.lua 的唯一差别 = 左键让给编辑器笔画，轨道改到右键；其余动作同名同义。
--- 设计稿 docs/输入与相机控制_设计.md §3；面板/交互驱动见 rgl/app/main_wx.cppm +
--- rgl/app/main_mesh_doc_ui.cppm。
+-- 与 input.lua 的唯一差别 = 左键让给编辑器工具，轨道改到右键；其余动作同名同义。
+-- 设计稿 docs/输入与相机控制_设计.md §3；面板/交互驱动见 rgl/app/main_cell_panel.cppm +
+-- rgl/app/main_cell_map_ui.cppm（左键 level 直接读，不经过 action 名）。
 return {
     deadzone = 0.15,
     actions = {
@@ -15,8 +15,6 @@ return {
         look_y         = { "mouse:motion_y", "pad:right_y" },
         orbit          = { "mouse:right", "pad:right_shoulder" },
         zoom           = { "wheel:y", "pad:left_trigger+" },
-        -- 编辑器笔画（交互驱动也直接读左键 level；这条让配置面保持单一来源）
-        editor_paint   = { "mouse:left" },
         -- 调试/交互
         debug_log_pose = { "key:F1" },
         interact       = { "key:E", "pad:south" },

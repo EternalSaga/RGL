@@ -110,7 +110,7 @@ void writeTransform(entt::registry& rg, entt::entity primitive, const glm::dmat4
 	tf.local = tf.world;         // 本 spike 无层级求值，primitive 的 local 无消费者
 }
 
-/** 闲置槽停靠点：网格原点 x/z、y=-50（沿用 mesh_doc_apply 的隐藏先例），保留装配期尺度。 */
+/** 闲置槽停靠点：网格原点 x/z、y=-50（沿用旧 4×4 投影器的隐藏先例），保留装配期尺度。 */
 glm::dmat4 parkedTransform(const CellMap& map, const glm::dvec3& baseScale) {
 	const glm::dmat4 moved = glm::translate(glm::dmat4{1.0},
 		glm::dvec3{map.originX, -50.0, map.originZ});

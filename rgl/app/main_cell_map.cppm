@@ -3,24 +3,20 @@ module;
 #include <fmt/format.h>
 /**
  * 入口模块 main 的分区接口单元（export module main:cell_map;）——**CellMap 编辑器的
- * 引擎侧接线（P2b-2a 静态模式）**。
+ * 唯一引擎侧接线**；旧 4×4 编辑器已随 P2b-2c 删除。
  *
- * ## 为什么是一条独立的缝（职责，不是"哪边有空位"）
- * `main:mesh_doc` 消费的是 `MeshDoc` 的"16 格高度 + 道具"语义：认地形靠数量==16、
- * 选中靠 doc id → objectSlot、探针按帧号改高度。CellMap 消费的是另一种 doc：
- * RLE 四列 + 摆放（足迹/朝向/缩放）+ 链接，池子按 `MeshRef.asset` 分组、同组内按
- * objectSlot 升序取槽，地形只决定 y。两者的失效形态完全不同轴：旧通道断在
- * "16 格认不出 / 探针帧号写错"，本通道断在"asset 池认不出 / 摆放写不进 primitive"。
- * 触发点 = 本刀要求在旧路径**逐位不变**的前提下多一条启动模式，任何对旧文件的改写
- * （哪怕只是加一个分支之外的 include）都会把旧路径拖进重新验证；把新路整段放进本分区，
- * 旧文件只留一个三行的显式分支。
+ * ## 这条缝的判据（职责，不是"哪边有空位"）
+ * 本分区消费 `CellMap` 的 RLE 四列 + 摆放（足迹/朝向/缩放）+ 链接：池子按 `MeshRef.asset`
+ * 分组、同组内按 objectSlot 升序取槽，地形只决定 y。失效形态是"asset 池认不出 /
+ * 摆放写不进 primitive / view 选中映射不到 objectSlot"，与窗口外壳（main:wx）、
+ * 面板控件（main:cell_panel）、交互驱动（main:cell_map_ui）、无头脚本（main:cell_map_probe）
+ * 各自独立。接线独占本分区：建通道 → 装载首版 doc → 建池 → 建会话 → 追加帧首 drain。
  *
- * ## 与旧路径的关系
- * `wireMeshDocDrain`（main:mesh_doc）在 `editorEnabled()` 通过之后检查
- * `configDir()/data/cell_map.lua`：存在 ⟹ 调本分区的 `wireCellMapDrain` 并 return；
- * 不存在 ⟹ 旧 mesh_doc 路径一行不改、逐位不变。两条路共用同一个帧首挂点
- * （`appendConfigReloadHook`）与同一个 `EditorChannel` ctx 契约，所以 P2b-2b 的
- * wx 面板只需认 ctx 里的通道，不关心引擎这头投影的是哪份 doc。
+ * ## 模式边界
+ * 由 `wireHotReload` 末尾经本分区的 `wireCellMapDrain` 接线；入口先用唯一的
+ * `cellMapDocPresent()` 判据检查 `configDir()/data/cell_map.lua`：
+ * 存在 ⟹ 编辑器场景，按下面三形态之一驱动；不存在 ⟹ 纯 scene.lua 场景，不接线
+ * （通道也不进 ctx）。wx 面板只认 ctx 里的 `EditorChannel`，不关心是哪形态。
  *
  * ## 三种驱动形态（P2b-2b）
  * ctx 有 `EditorUiLink` ⟹ `CellMapUiDriver`（wx 面板 + 鼠标）；否则 `RGL_EDITOR_PROBE`
@@ -54,7 +50,7 @@ namespace RGL {
 
 namespace {
 
-/** 配置目录下的 CellMap 文档（与旧 `build/rgl/data/mesh_doc.lua` 分开，不共用发布者）。 */
+/** 配置目录下的 CellMap 文档（编辑器唯一的 doc 来源，不共用任何旧发布者）。 */
 constexpr std::string_view kCellMapPath = "data/cell_map.lua";
 
 /**
@@ -70,12 +66,12 @@ std::string cellMapConfigPath() {
 	return configDir() + "/" + std::string{kCellMapPath};
 }
 
-/** 读配置目录下的 doc 源码；读不到 = warn + nullopt（绝不静默回落到 mesh_doc）。 */
+/** 读配置目录下的 doc 源码；读不到 = warn + nullopt（不静默回落到纯场景驱动）。 */
 std::optional<std::string> readCellMapSource(const std::string& path) {
 	std::ifstream in(path, std::ios::binary);
 	if (!in) {
 		if (auto* logger = RLLogger::getInstance())
-			logger->warn("cell_map: 读不到 {}（不回落到 mesh_doc）", path);
+			logger->warn("cell_map: 读不到 {}（不回落到纯场景驱动）", path);
 		return std::nullopt;
 	}
 	return std::string(std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{});
@@ -140,7 +136,7 @@ ApplyReport applyCellMapPayload(entt::registry& registry, const DocSnapshot& sna
 
 /**
  * 应用一版 doc 并把事实回给编辑器；**成功才推进** lastAppliedDocGen。
- * 失败时若有 EditorUiLink 则累加失败数 + 写状态行（P2b-2b 面板上线后可见）。
+ * 失败时若有 EditorUiLink 则累加失败数 + 写状态行（wx 面板可见）。
  */
 void applyCellMapSnapshot(entt::registry& registry, const DocSnapshot& snapshot,
 	const CellMapRuntime& runtime, EditorChannel& channel, uint64_t& lastAppliedDocGen,
@@ -292,15 +288,15 @@ void logCellMapMode(const EditorUiLink* ui, CellProbeKind probeKind) {
 /**
  * wireCellMapDrain 定义（契约见 main.cppm 同名声明）。
  * 建通道 → 装载 doc → 建池 → 建会话 → 发布首版 → 追加帧首挂点。
- * 任何一步失败都 warn + return：画面保持 scene.lua 注册态，通道仍留在 ctx 供 P2b-2b 接手。
+ * 任何一步失败都 warn + return：画面保持 scene.lua 注册态，通道仍留在 ctx 供面板接手。
  */
 export void wireCellMapDrain(entt::registry& registry) {
 	// 共享判据：只有 main:impl 那一处 ifstream 决定是不是 CellMap 模式。
 	if (!cellMapDocPresent()) {
-		warnCellMap("cellMapDocPresent()=false，不接线（旧 mesh_doc 路逐位不变）");
+		warnCellMap("cellMapDocPresent()=false，不接线（纯 scene.lua 场景）");
 		return;
 	}
-	// 与旧路径同一契约：通道先进 ctx，doc/池/会话失败时编辑器仍可接手并看到空通道。
+	// 通道先入 ctx：doc/池/会话失败时外壳仍可接手并看到空通道。
 	auto channel = std::make_shared<EditorChannel>();
 	registry.ctx().emplace<std::shared_ptr<EditorChannel>>(channel);
 	auto doc = loadInitialCellMap();

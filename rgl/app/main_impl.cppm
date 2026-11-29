@@ -109,9 +109,9 @@ namespace RGL {
 
 /**
  * CellMap 模式判据（契约见 main.cppm 同名声明）。**唯一一份文件存在性检查**：
- * main:mesh_doc 的旧分支与 main:cell_map 的接线都调这里，不各自写 ifstream。
- * 用 configDir() 而非 CWD 相对路径：qa/configs/mesh_cell 由 RGL_CONFIG_DIR 注入，
- * 与 build/rgl/data 下的旧 mesh_doc.lua 分开，旧路径逐位不变。
+ * main:cell_map 的接线调这里，不另写 ifstream。旧 4×4 编辑器已删除，没有第二条路径。
+ * 用 configDir() 而非 CWD 相对路径：qa/configs/mesh_cell 由 RGL_CONFIG_DIR 注入；
+ * 没有 data/cell_map.lua 的配置目录 = 纯 scene.lua 场景。
  */
 bool cellMapDocPresent() {
 	std::ifstream marker(configDir() + "/data/cell_map.lua");
@@ -541,8 +541,8 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	// FrameDrawList（vkrenderer.cppm，渲染 system 产出、drawFrame 消费）、
 	// InputEvents（camera.cppm，遗留事件流；规范化快照/动作/跟随槽见 wireInputContexts）
 	wireWindowContexts(registry, pre);
-	// wx 外壳命令/状态面（main:mesh_doc 的交互驱动与 main:wx 共用同一枚）；
-	// 必须在 wireHotReload（→ wireMeshDocDrain）之前进 ctx。
+	// wx 外壳命令/状态面（main:cell_map_ui 的交互驱动与 main:wx 共用同一枚）；
+	// 必须在 wireHotReload（→ wireCellMapDrain）之前进 ctx。
 	if (editorUi)
 		registry.ctx().emplace<std::shared_ptr<EditorUiLink>>(editorUi);
 	registry.ctx().emplace<AppExit>();

@@ -525,25 +525,12 @@ run-procedural:
         os.path.isdir(cfg) or (print('Error: config dir not found: %s' % cfg), sys.exit(1)); \
         sys.exit(subprocess.call([exe], cwd=b, env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
 
-# wx 编辑器（Linux/XWayland）：wxFrame + 操作面板 + 引擎线程渲染到包装的视口 X11 窗。
-# 配置目录 = qa/configs/mesh_grid（editor.lua 开关 + 16 格池子 + input_editor.lua）；
-# doc 由 data/mesh_doc.lua 装载。面板 = 现有编辑器操作：选择/抬高/降低/设高度/放道具/
-# 推箱（四方向）/撤销/重做/相机跟随。视口左键 = 当前工具，右键拖 = 轨道，滚轮 = 缩放。
+# CellMap 编辑器（wx + Vulkan）：wxFrame + CellMap 面板 + 引擎线程渲染到视口。
+# 配置目录 = qa/configs/mesh_cell（有 data/cell_map.lua ⟹ 唯一的编辑器接线）；
+# doc 由 data/cell_map.lua 装载。面板 = 选择/放置建筑 + 旋转/缩放/适配/层/删除/撤销/重做/跟随。
+# 视口左键 = 当前工具，右键拖 = 轨道，滚轮 = 缩放。
 # 前提：本机构建时找到了 wxWidgets + GTK3（`just config` 日志里的 "RGL wx editor: enabled"）。
 wx-editor:
-    just check-run-ready
-    @python -c "import os,sys,subprocess; \
-        b='{{ BUILD }}/rgl'; \
-        cfg=os.path.join('{{ WORKSPACE }}', 'qa', 'configs', 'mesh_grid'); \
-        exe='rgl.exe' if os.name=='nt' else 'rgl'; \
-        os.path.isdir(cfg) or (print('Error: config dir not found: %s' % cfg), sys.exit(1)); \
-        os.chdir(b); \
-        sys.exit(subprocess.call([os.path.join('.', exe), '--wx'], env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
-
-# P2b-2a 静态模式：显示 CellMap 摆放（两栋 2×3 符号建筑）；交互面板在 P2b-2b。
-# 配置目录 = qa/configs/mesh_cell（有 data/cell_map.lua ⟹ 走 CellMap 投影，不跑旧 mesh_doc）。
-# 其余与 wx-editor 相同：wxFrame + 操作面板 + 引擎线程渲染到包装的视口 X11 窗。
-wx-editor-cell:
     just check-run-ready
     @python -c "import os,sys,subprocess; \
         b='{{ BUILD }}/rgl'; \
