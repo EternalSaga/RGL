@@ -825,6 +825,9 @@ set(RGL_FRAME_MODULE_SOURCES
 # （不碰 SceneEntityDesc / scene_context，按 MeshRef.asset + objectSlot 建绑定）。
 set(RGL_GAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/editor_channel.cppm"  # 编辑器线程 → 引擎线程的单槽快照通道（doc/view 覆盖写 + 有界命令队列 + status/report 事实槽）；generation = 单调递增发布序号（不是内容版本，撤销重放领新号），view 带 docGeneration 供引擎裁决适用性。编辑器语义而非内核原语 ⟹ rlgame；判据 = tests/test_editor_channel.cppm（9 例原样）
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_map.cppm"  # P1 格子地图 SoA（rlgame，纯 CPU）：等长四列 + placement/link 真相表 + 派生列重算/全量校验 + 64×64 脏块集合。判据 = tests/test_mesh_cell_map.cppm；不碰 ECS/渲染，旧 MeshDoc 4×4 spike 路径原样保留
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_map_io.cppm"  # P1 CellMap 的 Lua wire format（rlgame，纯 CPU）：白名单 + RLE 展开/合并 + 摆放/link 规范化 + 派生列重建与全量校验；判据 = tests/test_mesh_cell_map_io.cppm（往返恒等 + 1500² payload < 32KiB）
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_edit.cppm"  # P1 撤销命令格式与 apply/revert（rlgame，纯 CPU）：cell 多通道 + placement 增删改，工作副本两阶段提交保证失败零修改，派生列重建 + 脏块标记；判据 = tests/test_mesh_cell_edit.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_doc.cppm"  # 最小 doc（4×4 高度图）：LuaTable → MeshDoc 严格解析（白名单/必填/尺寸/每格非负整数）。零设备但属编辑器语义 ⟹ rlgame；判据 = tests/test_mesh_doc.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_doc_apply.cppm"  # doc → ECS 的唯一投影点：按 asset 分组 + objectSlot 升序建绑定，写 primitive 的 Transform.absolute/world/local（0 格挪到 y=-50）。消费内核组件、内核零反向边 ⟹ rlgame；判据 = tests/test_mesh_doc.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_editor_session.cppm"  # 编辑器的 doc 权威副本 + 命令栈：setHeight/undo/redo 各自领新发布序号（撤销重放旧内容也是新序号），改完直接产出 DocSnapshot。零设备零 ECS，只依赖 mesh_doc + editor_channel ⟹ rlgame；判据 = tests/test_mesh_editor_session.cppm

@@ -113,6 +113,9 @@ set(RGL_TEST_SOURCES
     test_blackbox.cppm          # 债-140 A1/A2：FNV 摘要公开向量 + 首末行摘取 hasRows 反向 + ndjson 里 COUNT 与 rows 各自在场 + 自证 push 超限不截断 + 🔴 五条自证谓词的 CPU 镜像（每条含相邻合法界；shader 侧判据唯一可单测的那一份）
     test_editor_channel.cppm    # 编辑器→引擎通道的所有权与合并语义（rlgame）：1000 版覆盖写只留最新 + take 不重复给 + 后发布覆盖先发布（不比较 generation、不加守卫）+ view/doc 独立 + 编辑器侧撤销重放旧内容领新序号 101..180 且哈希 = 第 80 版 + view 适用性正反两半 + 本地拾取纯函数（签名不许带通道）+ 试玩生命周期 + 队满返回 false + 双线程 10000 版单调/无撕裂。契约九例原样保留，只改 CMake 归属
     test_editor_ui_link.cppm    # wx 外壳 ↔ 引擎线程命令面（rlgame）：计数信号并发自增不丢步（4 线程 × 2000）+ 水平量 last-write-wins + 状态行覆盖/清空 + 双线程写读不撕裂
+    test_mesh_cell_edit.cppm    # P1 撤销命令格式 apply/revert（rlgame，纯 CPU）：单/三通道 cell 改值整体比回原件 + Add/Remove/Modify 三种摆放编辑 + 过期/重叠/越界/重复 cell/改 id/二次 apply 失败且 map 逐字段不变 + 空命令 + 1500² 边界格与跨块足迹脏集合正反同集；M1–M9 变异红线
+    test_mesh_cell_map_io.cppm  # P1 CellMap Lua wire format（rlgame，纯 CPU）：小地图/1500² 九带往返逐字段恒等 + 两次序列化字节相同 + payload < 32KiB + 相邻同值 run 归一化 + level_height 缺省；反向覆盖未知键（含派生列 placement）/版本/run 形态/placement 与 link 坏值；M1–M9 变异红线
+    test_mesh_cell_map.cppm     # P1 CellMap SoA 数据层（rlgame，纯 CPU）：非方形/1500² 行主序索引 + 四列 11.25MB 锚 + 四 yaw 足迹 + 派生列重建（填/清/越界/重叠点名）+ validate 全规则反向（尺寸/上限/单位/原点/列长/id/足迹/yaw/scale/door/重叠/漂移/links）+ 576 脏块边界与跨块裁剪；M1–M9 变异红线
     test_mesh_doc.cppm          # 网格编辑器最小 doc（rlgame）：4×4 解析正反（未知键/尺寸不符/缺字段/非整数或负高度/spacing≤0）+ apply 三例（正常高度写 absolute/world/local 闭式 + 空格 y=-50 且 scale=1 + 绑定数不符失败点名）+ 按 asset 分组/objectSlot 升序建绑定的正反两例（分布可归因）+ doc id → objectSlot 映射（越界点名）+ toLuaSource 往返恒等；内核零 authoring id 字段/零新组件
     test_mesh_editor_session.cppm  # 编辑器命令栈（rlgame）：首版 gen1 + payload 往返/字节确定 + setHeight 改 doc 领新号 + undo/redo 精确写回 + 新编辑截断重做 + 无变化/越界不发布（阳性锚点先钉序号）+ 空栈/尺寸拒绝 + 一笔拖动一条撤销步（拖动中每批发布、松手才入栈）+ Raise 回扫不叠加/Lower 不到负数 + cancel 回滚且保留重做分支 + 拖动中 undo/setHeight 全拒
     test_mesh_doc_stroke.cppm   # 一笔拖动的路径（rlgame）：轴向/对角/反向补线（不含起点含终点）+ 跨两格补出中间格 + 同格/宽度 0 不补 + 落笔即一格 + 本段只报新增 + 回扫不叠加 + 拖出网格断笔后不跨空洞连线 + 未落笔移动为空 + 重复落笔被拒
