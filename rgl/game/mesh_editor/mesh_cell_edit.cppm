@@ -11,7 +11,8 @@ module;
  * 半份修改：先写了几格发现命令过期就返回，map 停在一个作者从未提交的状态。这里在
  * 工作副本上跑完全部步骤、重建派生列成功后才一次性提交，失败不留任何修改。
  * 两份真相漂移：placement 行改了却忘重建 placement[] 列 ⇒ 规则层看到的还是旧占位；
- * 提交前强制 rebuild，且把越界/重叠一并挡掉。
+ * 提交前强制 rebuild，且把越界/重叠一并挡掉。单条摆放的合法性（保留值/足迹/朝向/
+ * 缩放/入口/重叠）不在这里重写，统一调用 mesh_cell_map::checkPlacement。
  * 脏块漏标：足迹跨 64×64 边界时只标起点块 ⇒ 发布/重建漏块，画面停在上一笔。
  *
  * ## 代价（P2/P4 会碰，别当零成本）
@@ -144,31 +145,6 @@ std::optional<size_t> findPlacement(const CellMap& map, uint32_t id) {
 	return std::nullopt;
 }
 
-/** id 保留值/足迹越界/与其它摆放重叠（ignore 是自己，Modify 时跳过）。 */
-std::optional<std::string> checkPlacementFit(const CellMap& map, const Placement& p,
-	std::optional<size_t> ignore) {
-	if (p.id == 0 || p.id >= kNoPlacement)
-		return fmt::format("placement id={} 是保留值", p.id);
-	const CellRect rect = footprintOf(p);
-	const uint64_t farX = static_cast<uint64_t>(rect.x) + rect.width;
-	const uint64_t farZ = static_cast<uint64_t>(rect.z) + rect.depth;
-	if (rect.width == 0 || rect.depth == 0 || farX > map.width || farZ > map.height)
-		return fmt::format("placement id={} 足迹越界或宽高为 0：({}, {})+{}x{} 超出 {}x{}",
-			p.id, rect.x, rect.z, rect.width, rect.depth, map.width, map.height);
-	for (size_t i = 0; i < map.placements.size(); ++i) {
-		if (ignore && i == *ignore)
-			continue;
-		const CellRect other = footprintOf(map.placements[i]);
-		const bool hit = rect.x < static_cast<uint64_t>(other.x) + other.width
-			&& other.x < farX && rect.z < static_cast<uint64_t>(other.z) + other.depth
-			&& other.z < farZ;
-		if (hit)
-			return fmt::format("placement id={} 与 id={} 在格 ({}, {}) 重叠",
-				p.id, map.placements[i].id, other.x, other.z);
-	}
-	return std::nullopt;
-}
-
 /** 升序插入（表始终按 id 排，canonical 输出与派生列重建都依赖它）。 */
 void insertSorted(CellMap& map, const Placement& p) {
 	size_t pos = map.placements.size();
@@ -186,8 +162,8 @@ std::optional<std::string> applyOnePlacement(CellMap& map, const PlacementEdit& 
 	if (edit.kind == PlacementChangeKind::Add) {
 		if (findPlacement(map, edit.after.id))
 			return fmt::format("Add 失败：placement id={} 已存在", edit.after.id);
-		if (auto e = checkPlacementFit(map, edit.after, std::nullopt); e)
-			return e;
+		if (auto e = checkPlacement(map, edit.after); !e)
+			return std::string{e.error()};
 		insertSorted(map, edit.after);
 		return std::nullopt;
 	}
@@ -205,8 +181,8 @@ std::optional<std::string> applyOnePlacement(CellMap& map, const PlacementEdit& 
 	if (edit.before.id != edit.after.id)
 		return fmt::format("Modify 失败：before.id={} != after.id={}",
 			edit.before.id, edit.after.id);
-	if (auto e = checkPlacementFit(map, edit.after, at); e)
-		return e;
+	if (auto e = checkPlacement(map, edit.after, edit.before.id); !e)
+		return std::string{e.error()};
 	map.placements[*at] = edit.after;
 	return std::nullopt;
 }
@@ -225,8 +201,8 @@ std::optional<std::string> revertOnePlacement(CellMap& map, const PlacementEdit&
 		if (findPlacement(map, edit.before.id))
 			return fmt::format("revert Remove 失败：placement id={} 已存在（应为空）",
 				edit.before.id);
-		if (auto e = checkPlacementFit(map, edit.before, std::nullopt); e)
-			return e;
+		if (auto e = checkPlacement(map, edit.before); !e)
+			return std::string{e.error()};
 		insertSorted(map, edit.before);
 		return std::nullopt;
 	}

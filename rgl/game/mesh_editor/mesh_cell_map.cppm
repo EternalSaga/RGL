@@ -14,8 +14,10 @@ module;
  * validate 再拿它重算逐格比对，漂移当场报错而不是静默渲染。
  * 越界/重叠不报错会让一栋建筑覆盖另一栋的格子，撤销时只撤一半。
  * 高度差不等于通行：links 是唯一换层来源，本模块只存它、不解释它。
+ * 单条摆放校验若散在会话/工具/命令栈里各写一遍，三处早晚会分叉；`checkPlacement`
+ * 是它们共同的预检入口，全量校验只额外做两两重叠与派生列对账。
  *
- * 判据 = tests/test_mesh_cell_map.cppm。
+ * 判据 = tests/test_mesh_cell_map.cppm（含 checkPlacement 全字段反向）。
  */
 export module mesh_cell_map;
 
@@ -251,9 +253,11 @@ std::optional<std::string> validatePlacementIds(const CellMap& map) {
 	return std::nullopt;
 }
 
-/** 单条摆放字段：足迹/yaw/scale/door/越界，错误串点名 id 与字段。 */
-std::optional<std::string> validateOnePlacement(const Placement& p, uint32_t width,
-	uint32_t height, size_t cells) {
+/**
+ * 单条摆放的字段规则（不含 id 保留值与重叠）：足迹宽高、yaw、scale、越界、door。
+ * 错误串沿用 P1 措辞并点名 id 与字段；调用方 = checkPlacement（唯一预检出口）。
+ */
+std::optional<std::string> checkPlacementFields(const CellMap& map, const Placement& p) {
 	const CellRect r = rectOf(p);
 	if (r.width == 0 || r.depth == 0)
 		return fmt::format("placement id={} 足迹宽高为 0（w={}, d={}）", p.id, r.width, r.depth);
@@ -263,11 +267,12 @@ std::optional<std::string> validateOnePlacement(const Placement& p, uint32_t wid
 		return fmt::format("placement id={} scale 非正或非有限：{}", p.id, p.scale);
 	const uint64_t farX = static_cast<uint64_t>(r.x) + r.width;
 	const uint64_t farZ = static_cast<uint64_t>(r.z) + r.depth;
-	if (farX > width || farZ > height)
+	if (farX > map.width || farZ > map.height)
 		return fmt::format("placement id={} 足迹越界：({}, {})+{}x{} 超出 {}x{}",
-			p.id, r.x, r.z, r.width, r.depth, width, height);
-	if (p.doorCell && *p.doorCell >= cells)
-		return fmt::format("placement id={} door={} 越界（格数 {}）", p.id, *p.doorCell, cells);
+			p.id, r.x, r.z, r.width, r.depth, map.width, map.height);
+	if (p.doorCell && *p.doorCell >= map.cellCount())
+		return fmt::format("placement id={} door={} 越界（格数 {}）",
+			p.id, *p.doorCell, map.cellCount());
 	return std::nullopt;
 }
 
@@ -347,6 +352,37 @@ export CellMap makeCellMap(uint32_t width, uint32_t height,
 export CellRect footprintOf(const Placement& p) { return rectOf(p); }
 
 /**
+ * 单条摆放的唯一预检入口：id 保留值 / 足迹宽高与越界 / yaw / scale / door /
+ * 与其它摆放重叠。摆放工具、会话与命令栈都走这里，不在各自复制一套规则。
+ *
+ * `ignoreId` = Modify 时自己的 id（跳过自身足迹，否则自己永远与自己重叠）；
+ * Add 传 nullopt。全量校验另做两两重叠扫描与派生列对账，字段检查复用本函数。
+ * 错误串两两不同，点名 id、字段或重叠格子。
+ */
+export std::expected<void, std::string> checkPlacement(const CellMap& map,
+	const Placement& p, std::optional<uint32_t> ignoreId = std::nullopt) {
+	if (p.id == 0 || p.id >= kNoPlacement)
+		return std::unexpected(fmt::format("placement id={} 是保留值", p.id));
+	if (auto e = checkPlacementFields(map, p); e)
+		return std::unexpected(std::move(*e));
+	const CellRect rect = rectOf(p);
+	const uint64_t farX = static_cast<uint64_t>(rect.x) + rect.width;
+	const uint64_t farZ = static_cast<uint64_t>(rect.z) + rect.depth;
+	for (const Placement& other : map.placements) {
+		if (ignoreId && other.id == *ignoreId)
+			continue;
+		const CellRect r = rectOf(other);
+		const bool hit = rect.x < static_cast<uint64_t>(r.x) + r.width
+			&& r.x < farX && rect.z < static_cast<uint64_t>(r.z) + r.depth
+			&& r.z < farZ;
+		if (hit)
+			return std::unexpected(fmt::format("placement id={} 与 id={} 在格 ({}, {}) 重叠",
+				p.id, other.id, r.x, r.z));
+	}
+	return {};
+}
+
+/**
  * 从 placements 重算 placement 派生列（清空后按足迹填 id）。
  * 越界/重叠 = Error 且不提交（out 是局部变量，map 保持不变）。
  */
@@ -360,7 +396,8 @@ export std::expected<void, std::string> rebuildPlacementColumn(CellMap& map) {
 }
 
 /**
- * 全量合法性校验：表头 → 列长 → id → 单条字段 → 重叠 → links → 派生列。
+ * 全量合法性校验：表头 → 列长 → id → 两两重叠 → 单条字段（复用 checkPlacement）→
+ * links → 派生列。单条字段只在这里有一份实现，避免与摆放工具/会话分叉。
  * 错误串两两不同且点名具体字段/下标/id/格子，解析失败能直接归因，不静默补值。
  */
 export std::expected<void, std::string> validateCellMap(const CellMap& map) {
@@ -373,8 +410,9 @@ export std::expected<void, std::string> validateCellMap(const CellMap& map) {
 	if (auto e = validateOverlaps(map); e)
 		return std::unexpected(std::move(*e));
 	for (const Placement& p : map.placements) {
-		if (auto e = validateOnePlacement(p, map.width, map.height, map.cellCount()); e)
-			return std::unexpected(std::move(*e));
+		// 传自己的 id：两两重叠已由 validateOverlaps 点名，这里只补字段检查。
+		if (auto e = checkPlacement(map, p, p.id); !e)
+			return std::unexpected(std::string{e.error()});
 	}
 	if (auto e = validateLinks(map); e)
 		return std::unexpected(std::move(*e));
