@@ -204,6 +204,8 @@ cmd.endRendering();
    VVL 的第二行才点名真凶（"…from previous call to vkCmdBindDescriptorSets which invalidated
    the previous 'Descriptor Heap' mode"）。⟹ 任何**图外第三方 compute** 之后必须重绑，
    本项目的落点 = `Renderer::bindDescriptorHeaps`（帧首 + `fsrTonemapPassPre` 末尾各一次）。
+   互作废列表**含 `vkCmdPushConstants`**：逐 draw classic push constants 的路径每 draw 重绑是规范强制，
+   成本与表/地址跳过缓存 → `descriptor_heap_绑定成本与跳过缓存.md`。
 
 ---
 
