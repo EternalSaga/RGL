@@ -72,9 +72,9 @@ temporal/reactive、ImGui）的 classic push constants 与 set 命令在**它们
 ## §5 本仓库现状与预留
 
 - 现行：全链路 heap、无逐 draw classic set/push-constants ⟹ 没付 §2 的逐 draw 重绑钱；
-  绑定落点 `Renderer::bindDescriptorHeaps`（帧首 + `fsrTonemapPassPre` 末尾）。
+  绑定发生在 `Renderer::bindDescriptorHeaps`（帧首 + `fsrTonemapPassPre` 末尾）。
 - 预留：若将来图外第三方 pass 增多、或某路径必须逐 draw classic push constants，先按 §2 改数据
   通道（push data）或加作废记账的 bind-skip，再按 §3 造表/地址复用；**裸的** bind-skip 标志
   （不记账谁作废过）在混用 classic 命令的 CB 里不合法。
 - 交叉引用：`DESCRIPTOR_HEAP_SPEC.md`（互作废与第三方重绑）、
-  `shader_object_组合成本与优化预留.md`（per-object 表 = §3.1 的载体）。
+  `shader_object_组合成本与优化预留.md`（§3.1 说的那张 per-object 表就写在那里）。

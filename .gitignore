@@ -423,3 +423,10 @@ docs/参考资料/*.pdf
 
 # third_party/fsr 冒烟的独立构建目录（`just fsr-smoke` 自己拉，不进 just build）
 build-fsr*/
+
+# P3-village 村庄资产 = 本地创作产物（用户拍板不入 LFS）：源工程在仓库外的
+# goldensun_assets 工作区（village.blend + export_assets.py + make_docs.py 可再生成）。
+# cmake/RglRuntimeAssets.cmake 的 rgl_keep_existing_village 对缺失发 WARNING + 跳过拷贝，
+# 干净 checkout 构建保持绿；跑 qa/configs/village 需先再生成这 20 个文件。
+/assets/village_*.glb
+/assets/village_*.rgl.lua

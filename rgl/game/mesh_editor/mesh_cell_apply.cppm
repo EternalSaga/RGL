@@ -19,12 +19,22 @@ module;
  * 引用的 asset 都有非空池；容量在 apply 前统一查（摆放会变、池子不变）。识别/归因失败时
  * 错误里带**实际 asset→数量分布**，不静默挑一组。
  *
- * ## 摆放的几何：玩法占格定位置，资产尺寸×scale 定视觉
+ * ## 摆放的几何：玩法占格定位置，两组尺寸定视觉
  * footprint 来自 `footprintOf`（yaw 90/270 交换 w/d）；中心 x/z = origin + (格 + 半足迹)*unit，
- * 中心 y = baseY + level*levelHeight + 视觉高度/2（单位盒 ±0.5 ⟹ 桩底贴该层表面）。
- * 视觉 = `PlacementAssetInfo` 的 (width,depth,height) × placement.scale，**等比**，不改 footprint；
+ * 中心 y = baseY + level*levelHeight + 视觉高度/2（几何 AABB 中心 = 原点 ⟹ 桩底贴该层表面）。
+ * `PlacementAssetInfo` 因此带**两组**尺寸：想要的视觉 (width,depth,height) 与 mesh 原生
+ * (geomWidth,geomDepth,geomHeight)；矩阵缩放 = 视觉 ÷ 原生（逐轴），中心抬升量 = 视觉。
+ * 原生缺省 1.0 = 中心在原点的单位盒（proc_box 先例）⟹ 除 1.0 逐位不变，旧路零特判；
+ * 真资产（sidecar `asset.size`）两组同值 ⟹ 缩放恰等于 `placement.scale`。
  * 真实资产 AABB 由调用方填进 PlacementAssetInfo，本模块不查/不生成 mesh。地形仍是场景里的
  * ground 实体，`CellMap.level` 只决定摆放的 y，不会在这里生成地形 mesh。
+ *
+ * ## `PlacementAssetCatalog` 是装配期传进来的，不是这里猜的
+ * 目录（哪些 asset 有登记的盒子）由 `main:assets` 扫 UploadedModels 的 sidecar 建好、
+ * emplace 进 registry.ctx()，`main:cell_map` 取它替代硬编码原型表。空目录 = ctx 里没这个类型
+ * = 编辑器回落原型表（qa/configs/mesh_cell 那条 proc_box 路径的门关半边）。轴序映射
+ * （`asset.size` 的 x/y/z → 本模块的 width/height/depth）只有 `placementInfoFromNativeSize`
+ * 一份——两处各写一遍的漂移形态是"高与深互换"，画面上看得出来而没有任何东西会喊。
  *
  * ## 真相源与槽位
  * 真正进 render_list 矩阵表的是 primitive 的 `Transform::absolute`（经 toRelativeModel），
@@ -33,7 +43,7 @@ module;
  * **全部槽**停到 y=-50 的地下停靠点（保留装配期尺度），再按 placement id 升序依次取槽 0、1…
  * ——换图/删摆放后槽位可重排，画面仍一致。所有失败都在写任何 Transform 之前判定。
  *
- * 判据 = tests/test_mesh_cell_apply.cppm（M1–M10 变异红线）。
+ * 判据 = tests/test_mesh_cell_apply.cppm（M1–M15 变异红线）。
  */
 export module mesh_cell_apply;
 
@@ -44,15 +54,68 @@ import scene_context;      // Transform / MeshRef（内核组件，只读组件�
 
 namespace RGL {
 
-/** 一类资产的视觉真实尺寸（米）；由调用方从真实资产 AABB 填入，本模块不查 GPU 资源。 */
+/**
+ * 一类资产的两组尺寸（米）：`(width,depth,height)` = **想要的视觉尺寸**，
+ * `(geomWidth,geomDepth,geomHeight)` = **mesh 自己的原生尺寸**。由调用方从真实资产 AABB 填入，
+ * 本模块不查 GPU 资源。
+ *
+ * ## 为什么需要两组数（单位盒先例的隐含假设）
+ * 摆放矩阵要写进 render list 的是「mesh 要缩放多少」。几何是中心在原点的**单位盒**（proc_box
+ * 的 ±0.5）时，缩放系数就等于视觉尺寸；几何已经是真 glb（宽 1m / 高 0.8m / 深 8cm 的栅栏）时
+ * 再乘一遍视觉尺寸 = 把尺寸**乘两遍**：>1m 的轴被放大、<1m 的轴被压扁（那条栅栏会变成 64cm 高、
+ * 6.4mm 厚的薄片）。所以缩放 = 视觉 ÷ 原生，逐轴。
+ * 🔴 `geom* = 1.0`（缺省）就是单位盒那条旧路：x/1.0 逐位 = x（本机实测 2×10⁷ 枚随机位型加
+ * ±0 / ±inf / 次正规 / 最大正规数全部位形态不变），所以 qa/configs/mesh_cell 的 proc_box 画面
+ * **不需要**任何特判就逐位相同。真资产目录里两组同值（`placementInfoFromNativeSize`）
+ * ⟹ 缩放 = (W×scale)/W ≈ scale（一般不是逐位，所以闭式用例走 `Approx`）。
+ */
 export struct PlacementAssetInfo {
 	uint32_t asset = 0;              ///< 资产 id（对应 Placement.asset 与 MeshRef.asset）
-	double width = 1.0;              ///< 资产局部 x 方向真实尺寸（米）
-	double depth = 1.0;              ///< 资产局部 z 方向真实尺寸（米）
-	double height = 1.0;             ///< 资产局部 y 方向真实尺寸（米）
+	double width = 1.0;              ///< 想要的视觉 x 方向尺寸（米，= 摆放盒的宽）
+	double depth = 1.0;              ///< 想要的视觉 z 方向尺寸（米，= 摆放盒的深）
+	double height = 1.0;             ///< 想要的视觉 y 方向尺寸（米；中心抬升量取它的一半）
+	double geomWidth = 1.0;          ///< mesh 原生 x 尺寸（米）；1.0 = 单位盒（proc_box 先例）
+	double geomDepth = 1.0;          ///< mesh 原生 z 尺寸（米）；1.0 = 单位盒
+	double geomHeight = 1.0;         ///< mesh 原生 y 尺寸（米）；1.0 = 单位盒
 
 	/** 逐字段相等（返回给调用方对账用；浮点按值比，不设容差）。 */
 	bool operator==(const PlacementAssetInfo&) const = default;
+};
+
+/**
+ * 由资产**原生 AABB 尺寸**构造一条可摆放资产：视觉尺寸 = 原生尺寸（scale 因此就是世界尺度
+ * 的等比倍数），轴序映射只在这里一份。
+ * 🔴 轴序是本函数存在的主要理由：sidecar 的 `asset.size` 是 `[宽x, 高y, 深z]`，而
+ * `PlacementAssetInfo` 的字段序是 `width/depth/height`（x/z/y）。两处各写一遍必漂，漂成的样子
+ * 是"高与深互换"——画面里房子躺倒或悬空半米，而没有任何东西会喊。判据见
+ * tests/test_mesh_cell_apply.cppm 的「placementInfoFromNativeSize 钉轴序」那条（逐字段断言，
+ * 三轴取值互不相等，互换任何两轴都红）。
+ * @param asset       资产 id（= 该模型唯一 primitive 的 MeshRef.asset）
+ * @param sizeMeters  原生尺寸 [x, y, z]（米；= `AssetProfile::Asset::size` 原值）
+ * @return 三枚都有限且 > 0 = 条目；否则 nullopt（调用方点名文件拒装配，不进目录）
+ */
+export std::optional<PlacementAssetInfo> placementInfoFromNativeSize(uint32_t asset,
+	const std::array<double, 3>& sizeMeters) {
+	for (const double v : sizeMeters)
+		if (!std::isfinite(v) || v <= 0.0)
+			return std::nullopt;
+	// 指定初始化按声明序写（width→depth→height），轴序映射本身 = x→宽、y→高、z→深
+	return PlacementAssetInfo{
+		.asset = asset,
+		.width = sizeMeters[0], .depth = sizeMeters[2], .height = sizeMeters[1],
+		.geomWidth = sizeMeters[0], .geomDepth = sizeMeters[2], .geomHeight = sizeMeters[1],
+	};
+}
+
+/**
+ * 装配期从资产 sidecar 建出来的**可摆放资产目录**（rlgame 的类型，两侧经 registry.ctx() 传递：
+ * `main:assets` 建并 emplace、`main:cell_map` 取用）。
+ * 语义 = 「本场景里哪些资产有登记的盒子」；`entries` 按 asset 升序 = 池绑定与日志的稳定序。
+ * 🔴 空目录 = **不建**（ctx 里根本没有这个类型）⟹ 编辑器回落硬编码原型表；这条是
+ * qa/configs/mesh_cell 那条 proc_box 路径逐位不变的门关半边（另一半边 = geom=1 除 1 逐位不变）。
+ */
+export struct PlacementAssetCatalog {
+	std::vector<PlacementAssetInfo> entries;  ///< 按 asset 升序
 };
 
 /** 一条 placement → primitive 的绑定（选中/高亮要的是 MeshRef.objectSlot，不是数组下标）。 */
@@ -77,10 +140,18 @@ export struct CellMapRuntime {
 
 namespace {
 
-/** asset → 实体数的可读分布（失败时点名实际值，不猜）。最多列 8 组，避免错误被刷成几 KB。 */
+/**
+ * asset → 实体数的可读分布（失败时点名实际值，不猜）。
+ * 🔴 **这条串同时是"池绑定成功"那一行的读数**（`main:cell_map` 的 `绑定 asset=…（…）`），
+ * 不只是失败归因 ⟹ 上限必须 ≥ 一个真实场景的资产池数，否则**验收要看的尾部资产被截掉**。
+ * 原值 8 是"错误别刷成几 KB"的直觉数，村庄场景实测 10 组（1 地形 + 9 可摆放）正好越界：
+ * asset=8、asset=9 两条被刷成 `…（共 10 组）`，端到端没法核对池容量。16 组按实测串长约
+ * 280 B（每组 `asset=N:M, ` ≈ 12 B），仍然远远谈不上刷屏；再往上的规模（>16 池）本身就该
+ * 换更窄的量具（点名单个 asset），不是把这条继续加长。
+ */
 std::string formatAssetDistribution(
 	const std::map<uint32_t, std::vector<entt::entity>>& byAsset) {
-	constexpr size_t kMaxListed = 8;
+	constexpr size_t kMaxListed = 16;
 	std::string out;
 	size_t listed = 0;
 	for (const auto& [asset, ents] : byAsset) {
@@ -118,9 +189,13 @@ glm::dmat4 parkedTransform(const CellMap& map, const glm::dvec3& baseScale) {
 }
 
 /**
- * 一条摆放的世界矩阵：translate(中心) * rotateY(yaw 弧度) * scale(视觉)。
- * 视觉三轴 = 资产尺寸 × placement.scale；单位盒 ±0.5 ⟹ 底在 y=0，
- * 再抬到 baseY + level*levelHeight + 视觉高度/2 让桩底贴该层表面。
+ * 一条摆放的世界矩阵：translate(中心) * rotateY(yaw 弧度) * scale(视觉 ÷ 原生)。
+ * 视觉三轴 = 资产尺寸 × placement.scale；**矩阵缩放**逐轴再除以 mesh 原生尺寸（geom），
+ * 因为进 render list 的是"这份几何要放大几倍"，而不是"这栋建筑该有多大"。
+ * 🔴 geom 缺省 1.0（中心在原点的单位盒，proc_box 先例）⟹ 除 1.0 逐位不变 = 旧路零特判；
+ * 真 glb 目录里视觉与原生同值 ⟹ 缩放恰等于 scale。
+ * 底在 y=0（几何 AABB 中心 = 原点的导出约定），再抬到 baseY + level*levelHeight + 视觉高度/2
+ * 让桩底贴该层表面——**抬升量用视觉高度**，不是缩放系数（两条在 geom≠1 时必须分开）。
  */
 glm::dmat4 placementTransform(const CellMap& map, const Placement& p,
 	const PlacementAssetInfo& info) {
@@ -132,7 +207,9 @@ glm::dmat4 placementTransform(const CellMap& map, const Placement& p,
 		map.originZ + (static_cast<double>(rect.z) + rect.depth * 0.5) * map.unitMeters};
 	glm::dmat4 m = glm::translate(glm::dmat4{1.0}, center);
 	m = glm::rotate(m, glm::radians(static_cast<double>(p.yaw)), glm::dvec3{0.0, 1.0, 0.0});
-	return glm::scale(m, visual);
+	const glm::dvec3 geomScale{visual.x / info.geomWidth, visual.y / info.geomHeight,
+		visual.z / info.geomDepth};
+	return glm::scale(m, geomScale);
 }
 
 /** 按 asset 找 info；缺 info 是 apply 期错误，不在构建期拦。 */
@@ -227,7 +304,20 @@ std::optional<ApplyReport> validateBindingInputs(const entt::registry& rg,
 	return validatePools(rg, runtime);
 }
 
-/** 一条摆放的 asset info 缺失/非有限/非正，逐条点名且两两不同。 */
+/**
+ * 一组尺寸能不能用来算摆放矩阵：非有限或非正 = 不能。视觉三轴与原生三轴**共用**这条判据——
+ * 后者是矩阵缩放的**除数**，0 会把 inf 写进 render list（症状 = 资产消失或撑爆剔除球），
+ * 与视觉尺寸写 0 的失效形态同族，所以不许只查一半。
+ */
+bool badDims(double first, double second, double third) {
+	return !std::isfinite(first) || !std::isfinite(second) || !std::isfinite(third)
+		|| first <= 0.0 || second <= 0.0 || third <= 0.0;
+}
+
+/**
+ * 一条摆放的 asset info 缺失 / 视觉尺寸非法 / **原生几何尺寸非法** / scale 非法，
+ * 四类失败两两可归因（文案刻意不互为子串，见下）。
+ */
 std::optional<ApplyReport> checkAssetInfo(const Placement& p,
 	std::span<const PlacementAssetInfo> assets) {
 	const PlacementAssetInfo* info = infoFor(assets, p.asset);
@@ -235,12 +325,15 @@ std::optional<ApplyReport> checkAssetInfo(const Placement& p,
 	if (info == nullptr)
 		return rejection(id, fmt::format("placement id={} 的 asset={} 缺 PlacementAssetInfo",
 			p.id, p.asset));
-	if (!std::isfinite(info->width) || !std::isfinite(info->depth)
-		|| !std::isfinite(info->height) || info->width <= 0.0
-		|| info->depth <= 0.0 || info->height <= 0.0)
+	if (badDims(info->width, info->depth, info->height))
 		return rejection(id, fmt::format(
 			"placement id={} 的 asset={} 尺寸非正或非有限：w={}, d={}, h={}",
 			p.id, p.asset, info->width, info->depth, info->height));
+	if (badDims(info->geomWidth, info->geomDepth, info->geomHeight))
+		return rejection(id, fmt::format(
+			"placement id={} 的 asset={} 原生几何尺寸非法（矩阵缩放要除以它）：geomW={}, "
+			"geomD={}, geomH={}", p.id, p.asset, info->geomWidth, info->geomDepth,
+			info->geomHeight));
 	if (!std::isfinite(p.scale) || p.scale <= 0.0)
 		return rejection(id, fmt::format("placement id={} 的 scale 非正或非有限：{}",
 			p.id, p.scale));

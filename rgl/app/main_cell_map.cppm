@@ -18,15 +18,28 @@ module;
  * 存在 ⟹ 编辑器场景，按下面三形态之一驱动；不存在 ⟹ 纯 scene.lua 场景，不接线
  * （通道也不进 ctx）。wx 面板只认 ctx 里的 `EditorChannel`，不关心是哪形态。
  *
+ * ## 首版 doc 的两条来源（P3-minimal 起）
+ * `parseCellMapSource` 只负责"源码 → 根表"，往下由 `parseCellMapDoc` 分一次流：
+ * 根表带 `terrain_source` ⟹ `importTerrainDoc`（读同目录 sidecar → 解析 → 与 doc 合并 →
+ * mesh 全文件 SHA1 对账，mesh 按 **CWD** 相对解析）；不带 ⟹ 原 `parseCellMap` 路径，逐字不变。
+ * 两条路的失败口径同一条：warn + 不接线，**不回落**（回落到"当普通 doc 解析"会发布一张
+ * 合法的全零整图）。帧首 drain 那侧不受影响：会话载荷是 `toLuaSource` 的整图（含列、无
+ * terrain_source），仍走 `parseCellMap`。
+ *
  * ## 三种驱动形态（P2b-2b）
  * ctx 有 `EditorUiLink` ⟹ `CellMapUiDriver`（wx 面板 + 鼠标）；否则 `RGL_EDITOR_PROBE`
  * 认得四段脚本 ⟹ `CellMapProbe`（无头验收）；两者都没有 = 静态模式，首版 doc 发布一次，
  * takeView 取走丢弃。三种形态共用同一个帧首 drain：driver/probe 先产出 doc/view，再
  * takeDoc → parse → apply → publishApplyReport，最后按 docGeneration 裁决 view。
  *
- * ## 原型资产表是**本刀硬编码**的
- * 真实 AABB 以后从资产 sidecar 读；当前 2.2×3.2×3.0 来自任务书给定的资产原型，
- * asset=1 来自启动日志的实际分布（asset=0:1=ground / asset=1:16=box / asset=2:20=sphere）。
+ * ## 资产表：优先用装配期目录，没有才回落硬编码原型
+ * 摆放盒的尺寸有两个来源，**优先级只有一个拼写处**（`placementCatalog()`）：
+ * ① registry.ctx() 里的 `PlacementAssetCatalog`（`main:assets` 扫 sidecar `asset.size` 建的，
+ *    见 `buildPlacementCatalogFromSidecars`，ctx 里是 `shared_ptr<const PlacementAssetCatalog>`）；
+ *    ② 回落表 `kCellMapAssets`（包成同一形态的进程内静态目录）（原型 2.2×3.2×3.0，
+ *    asset=1 = scene.lua 的 16 枚 proc_box，分布由启动日志实测确认）。
+ * 出厂与 qa/configs/mesh_cell 里没有任何 `asset.size` 登记 ⟹ 目录不存在 ⟹ 走 ② ⟹ 画面逐位不变；
+ * 村庄资产那类真 glb 一旦带 sidecar 进场景，就走 ①（多资产、各自尺寸）。
  */
 export module main:cell_map;
 
@@ -41,7 +54,8 @@ import lua_config;        // parseLuaConfig（payload = Lua 源码文本）
 import camera;            // Camera（探针的视角回显）
 import scene_context;     // SelectedObject（view 选中 → objectSlot 的唯一落点）
 import mesh_cell_map;     // CellMap 类型（parseCellMap 的返回类型，io 分区不重导出）
-import mesh_cell_map_io;  // parseCellMap（CellMap wire format 的唯一裁决）
+import mesh_cell_map_io;  // parseCellMap（CellMap wire format 的唯一裁决）+ readTerrainSource（分流判据）
+import mesh_terrain_io;   // P3-minimal：terrain sidecar 解析 + doc 合并 + mesh_hash 对账
 import mesh_cell_apply;   // PlacementAssetInfo / CellMapRuntime / buildCellMapRuntime / applyCellMap
 import mesh_cell_session; // CellMapSession（doc 权威副本 + 发布序号）
 import rllogger;
@@ -54,16 +68,66 @@ namespace {
 constexpr std::string_view kCellMapPath = "data/cell_map.lua";
 
 /**
- * 本刀硬编码的原型资产表：真实 AABB 以后从资产 sidecar 读。
- * asset=1 = scene.lua 的 16 枚 proc_box；分布由启动日志实测确认，不靠猜。
+ * 本分区的**回落**原型资产表：装配期没有资产目录（ctx 里没有 `PlacementAssetCatalog` = 没有
+ * 任何 sidecar 登记 `asset.size`）时用它，asset=1 = scene.lua 的 16 枚 proc_box；尺寸
+ * 2.2×3.2×3.0 是任务书给定的原型值，几何是单位盒 ⟹ `geom*` 留默认 1.0（除 1 逐位不变）。
+ * 🔴 有目录时本表**一条都不读**（目录优先，见 `placementCatalog()`）；保留它是为了让
+ * proc_* 预设场景（合成模型没有路径、也就没有 sidecar）继续可编辑 = 出厂锚逐位不变的半边。
  */
 constexpr PlacementAssetInfo kCellMapAssets[]{
 	{.asset = 1, .width = 2.2, .depth = 3.2, .height = 3.0},
 };
 
+/**
+ * 摆放用的资产目录 = ctx 里的装配期目录，没有就回落上面那张原型表。**优先级只在这一处拼写**：
+ * 建池 / 帧首 apply / 交互驱动 / 探针四处都从这里取，免得"哪条路吃了目录、哪条没吃"
+ * 变成第三种失效形态。
+ * 🔴 返回 shared_ptr 而不是 span，是为了让**跨帧**持有变成类型层面的事实：entt 的 ctx 是
+ * `dense_map`（元素内联存储，运行中再 emplace 别的类型——比如 `applyViewSelection` 塞
+ * `SelectedObject`——会让桶搬家）。指向 `entries` 的 span 虽然实际不会失效（vector 的移动
+ * 只搬堆缓冲），但那要读 entt 容器实现才推得出来，而它一旦不成立就是跨帧悬空读——
+ * 这种押注不该存在。闭包与驱动各自持一份 shared_ptr，数据的生命周期因此由持有者说清。
+ * 回落那份是函数内静态（装配期单线程构造一次；条目非空 = 消费侧 `entries[0]` 可用的前提）。
+ */
+std::shared_ptr<const PlacementAssetCatalog> placementCatalog(entt::registry& registry) {
+	static const std::shared_ptr<const PlacementAssetCatalog> kFallback =
+		std::make_shared<const PlacementAssetCatalog>(PlacementAssetCatalog{
+			.entries = std::vector<PlacementAssetInfo>(
+				kCellMapAssets, kCellMapAssets + std::extent_v<decltype(kCellMapAssets)>)});
+	if (const auto* slot = registry.ctx().find<std::shared_ptr<const PlacementAssetCatalog>>();
+		slot != nullptr && *slot != nullptr && !(*slot)->entries.empty())
+		return *slot;
+	return kFallback;
+}
+
+/** 目录里的 asset id 串（启动日志用；回落态就是 "1"，与旧日志逐字相同）。 */
+std::string assetIdList(std::span<const PlacementAssetInfo> assets) {
+	std::string ids;
+	for (const PlacementAssetInfo& info : assets)
+		ids += fmt::format("{}{}", ids.empty() ? "" : ",", info.asset);
+	return ids;
+}
+
 /** 配置目录（与引擎同一口径，见 main.cppm::configDir）。 */
 std::string cellMapConfigPath() {
 	return configDir() + "/" + std::string{kCellMapPath};
+}
+
+/**
+ * terrain sidecar 的路径 = `<配置目录>/data/<doc 的 terrain_source 原值>`（sidecar 跟着 doc 走）。
+ * 🔴 与 `mesh` 键的口径**不同**：sidecar 按配置目录解析，mesh 按 CWD（= `build/rgl/`）解析，
+ * 与 scene.lua 的模型路径同口径。两条都是契约，改一条要连导出器一起改（→ mesh_terrain_io 头）。
+ */
+std::string terrainSidecarPath(std::string_view fileName) {
+	const std::string_view directory =
+		kCellMapPath.substr(0, kCellMapPath.find_last_of('/') + 1);  // "data/"
+	return configDir() + "/" + std::string{directory} + std::string{fileName};
+}
+
+/** 装配期 warn（terrain 导入路径专用；`warnCellMap` 在本分区里定义在后面，这里看不到）。 */
+void warnTerrain(std::string_view message) {
+	if (auto* logger = RLLogger::getInstance())
+		logger->warn("cell_map: {}", message);
 }
 
 /** 读配置目录下的 doc 源码；读不到 = warn + nullopt（不静默回落到纯场景驱动）。 */
@@ -77,6 +141,67 @@ std::optional<std::string> readCellMapSource(const std::string& path) {
 	return std::string(std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{});
 }
 
+/**
+ * terrain 导入链（P3-minimal）：doc 根表 + sidecar 两份文件 → 一张整图。
+ * 读 sidecar（配置目录/data/<name>）→ parseTerrainSidecar → mergeTerrainDoc（表头对账 +
+ * doc 摆放叠加）→ verifyTerrainMeshHash（mesh 键**原值**，CWD 相对 = `build/rgl/`）。
+ * 任一步失败 = warn + nullopt：**不发布、不回落**。"回落到当普通 doc 解析"的结果是一张合法的
+ * 全零整图（doc 里没有列），画面上是「地形没了但编辑器照常开」，比响亮失败难查一个量级。
+ * 成功打一行读数（来源文件 / 格数 / links 条数 / 哈希核对）——排查"导入到哪一步"只看这一行。
+ */
+std::optional<CellMap> importTerrainDoc(const LuaTable& docRoot, std::string_view fileName) {
+	const std::string sidecarPath = terrainSidecarPath(fileName);
+	const auto source = readCellMapSource(sidecarPath);
+	if (!source)
+		return std::nullopt;
+	auto sidecarRoot = parseLuaConfig(*source, sidecarPath);
+	if (!sidecarRoot) {
+		warnTerrain(fmt::format("{} 不是合法 Lua（不发布）: {}", sidecarPath, sidecarRoot.error()));
+		return std::nullopt;
+	}
+	auto sidecar = parseTerrainSidecar(*sidecarRoot);
+	if (!sidecar) {
+		warnTerrain(fmt::format("{} 不是合法 terrain sidecar（不发布）: {}", sidecarPath,
+			sidecar.error().message));
+		return std::nullopt;
+	}
+	auto merged = mergeTerrainDoc(docRoot, sidecar->map);
+	if (!merged) {
+		warnTerrain(fmt::format("doc 与 {} 合并失败（不发布）: {}", sidecarPath,
+			merged.error().message));
+		return std::nullopt;
+	}
+	if (auto hash = verifyTerrainMeshHash(sidecar->mesh, sidecar->meshHash); !hash) {
+		warnTerrain(fmt::format("{} 的 mesh 对账失败（不发布）: {}", sidecarPath,
+			hash.error().message));
+		return std::nullopt;
+	}
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("cell_map: terrain 导入 {} ⟹ {}×{} = {} 格，links {} 条，摆放 {} 条，"
+			"mesh='{}' 哈希核对 ok（sha1={}）",
+			sidecarPath, merged->width, merged->height, merged->cellCount(),
+			merged->links.size(), merged->placements.size(), sidecar->mesh, sidecar->meshHash);
+	return std::move(*merged);
+}
+
+/**
+ * 已装载的 doc 根表 → 整图 CellMap 的**分流点**（普通 doc 与 terrain doc 唯一分岔的这一处）。
+ * 判据 = `terrain_source` 键在不在；读取与"非空串"校验住在 `mesh_cell_map_io::readTerrainSource`
+ * （与 `parseCellMap` 的拒同一份实现）。键在场但值脏（非串/空串）⟹ 条件不成立、交回普通路径，
+ * 由 `parseCellMap` 去点那条错：错误串的措辞只许有一处。
+ */
+std::optional<CellMap> parseCellMapDoc(const LuaTable& root, const std::string& path) {
+	if (auto fileName = readTerrainSource(root); fileName && fileName->has_value())
+		return importTerrainDoc(root, **fileName);
+	auto map = parseCellMap(root);
+	if (!map) {
+		if (auto* logger = RLLogger::getInstance())
+			logger->warn("cell_map: {} 不是合法 doc（不发布）: {}", path, map.error().message);
+		return std::nullopt;
+	}
+	return std::move(*map);
+}
+
 /** Lua 源码 → CellMap；解析两步任一步失败 = warn + nullopt（不发布半份 doc）。 */
 std::optional<CellMap> parseCellMapSource(const std::string& source, const std::string& path) {
 	auto root = parseLuaConfig(source, path);
@@ -85,14 +210,7 @@ std::optional<CellMap> parseCellMapSource(const std::string& source, const std::
 			logger->warn("cell_map: {} 不是合法 Lua（不发布）: {}", path, root.error());
 		return std::nullopt;
 	}
-	auto map = parseCellMap(*root);
-	if (!map) {
-		if (auto* logger = RLLogger::getInstance())
-			logger->warn("cell_map: {} 不是合法 doc（不发布）: {}", path,
-				map.error().message);
-		return std::nullopt;
-	}
-	return std::move(*map);
+	return parseCellMapDoc(*root, path);
 }
 
 /** 装配期装载首版 doc：读源码 + 两步解析；失败 warn 并返回（调用方停止接线）。 */
@@ -109,7 +227,8 @@ std::optional<CellMap> loadInitialCellMap() {
  * generation 在入口回填，apply 只认内容、不认消息 id；bindings 只用于点名落地的摆放数。
  */
 ApplyReport applyCellMapPayload(entt::registry& registry, const DocSnapshot& snapshot,
-	const CellMapRuntime& runtime, std::vector<PlacementBinding>& bindings) {
+	const CellMapRuntime& runtime, std::shared_ptr<const PlacementAssetCatalog> catalog,
+	std::vector<PlacementBinding>& bindings) {
 	auto root = parseLuaConfig(snapshot.payload, "cell_map");
 	if (!root) {
 		ApplyReport report;
@@ -125,7 +244,7 @@ ApplyReport applyCellMapPayload(entt::registry& registry, const DocSnapshot& sna
 		return report;
 	}
 	std::vector<PlacementBinding> fresh;
-	ApplyReport report = applyCellMap(registry, *map, runtime, kCellMapAssets, &fresh);
+	ApplyReport report = applyCellMap(registry, *map, runtime, catalog->entries, &fresh);
 	report.generation = snapshot.generation;
 	if (report.ok) {  // 失败时保留原始归因，不能用"摆放 N 条"盖掉；绑定也不换
 		bindings = std::move(fresh);
@@ -139,9 +258,10 @@ ApplyReport applyCellMapPayload(entt::registry& registry, const DocSnapshot& sna
  * 失败时若有 EditorUiLink 则累加失败数 + 写状态行（wx 面板可见）。
  */
 void applyCellMapSnapshot(entt::registry& registry, const DocSnapshot& snapshot,
-	const CellMapRuntime& runtime, EditorChannel& channel, uint64_t& lastAppliedDocGen,
+	const CellMapRuntime& runtime, std::shared_ptr<const PlacementAssetCatalog> catalog,
+	EditorChannel& channel, uint64_t& lastAppliedDocGen,
 	EditorUiLink* ui, std::vector<PlacementBinding>& bindings) {
-	ApplyReport report = applyCellMapPayload(registry, snapshot, runtime, bindings);
+	ApplyReport report = applyCellMapPayload(registry, snapshot, runtime, std::move(catalog), bindings);
 	report.generation = snapshot.generation;
 	channel.publishApplyReport(report);
 	if (report.ok)
@@ -220,7 +340,8 @@ void applyViewSelection(entt::registry& registry, const ViewSnapshot& view,
 std::function<void()> makeCellMapDrain(entt::registry& registry,
 	std::shared_ptr<EditorChannel> channel, std::shared_ptr<CellMapSession> session,
 	std::shared_ptr<CellMapRuntime> runtime, std::shared_ptr<Camera> camera,
-	CellProbeKind probeKind, EditorUiLink* ui) {
+	CellProbeKind probeKind, EditorUiLink* ui,
+	std::shared_ptr<const PlacementAssetCatalog> catalog) {
 	const bool interactive = ui != nullptr;
 	const bool probing = !interactive && probeKind != CellProbeKind::None
 		&& probeKind != CellProbeKind::Unknown;
@@ -229,14 +350,18 @@ std::function<void()> makeCellMapDrain(entt::registry& registry,
 	auto pendingView = std::make_shared<std::optional<ViewSnapshot>>();
 	auto bindings = std::make_shared<std::vector<PlacementBinding>>();
 	// 探针上下文必须跨帧存活：选中 id / view 序号是脚本自己的状态（每帧新建 = 后续步骤
-	// 找不到刚放下的建筑，cell-edit 会静默只跑第一步）。
+	// 找不到刚放下的建筑，cell-edit 会静默只跑第一步）。prototype = 目录首条目；留 nullptr =
+	// 探针文件自己的 kProbePrototype 回落（两处都只许有一个"回落"的样子，见该分区注释）。
 	auto probeCtx = std::make_shared<CellProbeContext>(CellProbeContext{
-		.session = *session, .channel = *channel, .camera = *camera});
+		.session = *session, .channel = *channel, .camera = *camera,
+		.prototype = &catalog->entries[0]});
+	// 交互驱动的资产表 = 整张目录（拾取按每条摆放自己的 asset 查尺寸）；Place 工具用的
+	// 原型取首条目，由驱动内部定。
 	auto driver = interactive ? std::make_shared<CellMapUiDriver>(
-		registry, *channel, *ui, *session, kCellMapAssets[0]) : nullptr;
+		registry, *channel, *ui, *session, catalog) : nullptr;
 	return [&registry, channel = std::move(channel), session = std::move(session),
 		runtime = std::move(runtime), camera = std::move(camera), probeKind, frame,
-		lastAppliedDocGen, pendingView, bindings, probeCtx, driver, ui, probing] {
+		lastAppliedDocGen, pendingView, bindings, probeCtx, driver, ui, probing, catalog] {
 		++*frame;
 		if (driver) {
 			driver->tick(*frame);
@@ -245,8 +370,8 @@ std::function<void()> makeCellMapDrain(entt::registry& registry,
 			driveCellProbe(*probeCtx, probeKind, *frame);
 		}
 		if (const std::optional<DocSnapshot> snapshot = channel->takeDoc())
-			applyCellMapSnapshot(registry, *snapshot, *runtime, *channel, *lastAppliedDocGen,
-				ui, *bindings);
+			applyCellMapSnapshot(registry, *snapshot, *runtime, catalog, *channel,
+				*lastAppliedDocGen, ui, *bindings);
 		if (auto view = channel->takeView())
 			*pendingView = std::move(*view);
 		if (*pendingView && (*pendingView)->docGeneration <= *lastAppliedDocGen) {
@@ -302,7 +427,10 @@ export void wireCellMapDrain(entt::registry& registry) {
 	auto doc = loadInitialCellMap();
 	if (!doc)
 		return;
-	auto runtime = buildCellMapRuntime(registry, *doc, kCellMapAssets);
+	// 一次解析、四处共用（建池 / 帧首 apply / 驱动 / 探针）：同一个 drain 里出现两种资产表
+	// 就是"摆放落到池上但驱动按另一套尺寸拾取"那种难查的错位。
+	const auto catalog = placementCatalog(registry);
+	auto runtime = buildCellMapRuntime(registry, *doc, catalog->entries);
 	if (!runtime) {
 		// buildCellMapRuntime 的错误串自带实际 asset→数量分布（点名，不猜）。
 		warnCellMap(fmt::format("池绑定失败（不发布）: {}", runtime.error()));
@@ -320,13 +448,15 @@ export void wireCellMapDrain(entt::registry& registry) {
 	const CellProbeKind probeKind = cellProbeFromEnv();
 	auto camera = std::make_shared<Camera>(registry.ctx().get<Camera>());  // 探针视角回显
 	auto cellRuntime = std::make_shared<CellMapRuntime>(std::move(*runtime));
+	// asset= 那一段是 asset id 列表（回落态恒 "1"，与旧日志逐字相同；目录态是 "1,7,9" 这种），
+	// 括号里是 MeshRef 实测分布 —— 两侧对上才说明"目录里的每个 asset 都真建了池"。
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("cell_map: 绑定 asset={}（{}），摆放 {} 条已发布（gen {}）",
-			kCellMapAssets[0].asset, cellRuntime->distribution, placementCount,
+			assetIdList(catalog->entries), cellRuntime->distribution, placementCount,
 			session->lastGeneration());
 	logCellMapMode(ui, probeKind);
 	appendConfigReloadHook(registry, makeCellMapDrain(registry, channel, std::move(session),
-		std::move(cellRuntime), std::move(camera), probeKind, ui));
+		std::move(cellRuntime), std::move(camera), probeKind, ui, catalog));
 }
 
 }  // namespace RGL

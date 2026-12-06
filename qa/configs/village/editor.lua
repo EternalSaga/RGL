@@ -1,0 +1,11 @@
+-- 编辑器驱动声明（存在即启用；出厂 configs/ 没有这个文件）。
+--
+-- 本目录有 `data/cell_map.lua` ⟹ 走 **CellMap 编辑器投影**（唯一的编辑器接线）：
+-- `wireHotReload` 末尾调 `wireCellMapDrain`，由它装载 data/cell_map.lua →
+-- buildCellMapRuntime → CellMapSession 首版 → 帧首 takeDoc → parseCellMap → applyCellMap。
+-- 旧 4×4 编辑器已随 P2b-2c 删除；没有这份 doc 的配置目录 = 纯 scene.lua 场景。
+--
+-- 为什么仍是「文件存在性」而不是配置键：给内核的 scene/runtime/diagnostics 解析器加一个
+-- 编辑器专用键就是把编辑器语义塞进内核；这里只需要一句"这个场景由编辑器驱动"的声明。
+-- 内容本刀不解析（面板信号由 EditorUiLink 命令面提供）。
+return {}

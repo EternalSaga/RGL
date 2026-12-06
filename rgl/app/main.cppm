@@ -782,6 +782,35 @@ export void applySceneDefaultsFromSidecars(SceneConfig& scene, const UploadedAss
 	entt::registry& registry);
 
 /**
+ * CellMap 编辑器可摆放资产目录的**装配期构建**（定义在 `main:assets`；目录类型住 rlgame 的
+ * `mesh_cell_apply`，两侧经 registry.ctx() 传事实——同 `SceneSidecarDefaults` 的既有形态）。
+ * 扫 `assets.models[]`：凡 sidecar 登记了 `asset.size`（资产原生 AABB 尺寸，米）的模型 →
+ * 一条 `PlacementAssetInfo{asset = 该模型唯一 primitive 的 asset id, 视觉 = 原生 = 那三枚数}`；
+ * 一条都没有 ⟹ **不 emplace**（ctx 里根本没有这个类型）⟹ `main:cell_map` 回落它的硬编码原型表。
+ * 🔴 调用时序契约 = `uploadModelAssets` **之后**（profile 与 assetIds 都是它的产物）、
+ * `wireHotReload`（→ `wireCellMapDrain`）**之前**（那条才从 ctx 取目录建摆放池）。
+ * @note 只支持单 primitive 资产：登记了 size 而 `primitives.size() != 1` ⟹ **抛**（拒启动）。
+ *       多 primitive 的 glb 在 CellMap 池绑定下会裂成多池、每条摆放只吃到第一个 asset id，
+ *       症状是"一半资产停在装配期位姿"——登记错了要炸在登记处，不静默降级（→ 定义处注释）。
+ */
+export void buildPlacementCatalogFromSidecars(const UploadedAssets& assets,
+	entt::registry& registry);
+
+/**
+ * 装配期「**sidecar 派生事实**」这一段的唯一入口：把上面两步按固定次序串起来——
+ * ① `applySceneDefaultsFromSidecars`（sidecar `scene` 段 → SceneConfig + SceneEnv 补写）
+ * ② `buildPlacementCatalogFromSidecars`（sidecar `asset.size` → CellMap 摆放盒目录进 ctx）。
+ * 🔴 为什么包成一步：两者是同一条缝的两半（吃同一份 `UploadedAssets.models[].profile`，
+ * 时序契约逐字相同 = uploadModelAssets 之后、wireHotReload 之前），**分开调就会有人只调一半**——
+ * 少了 ① 是出厂 AO/曝光回默认（画面漂，看得见），少了 ② 是编辑器静默用回硬编码原型盒
+ * （看不见，因为画面上"也能摆"）。次序在这里定死，调用点一行。
+ * @note 两步各自的三态与失败口径（合并冲突 = 抛 / 多 primitive 资产 = 抛 / 无登记 = 不建）
+ *       在各自的声明与定义处，本函数不加任何判据。
+ */
+export void applySidecarDerivedFacts(SceneConfig& scene, const UploadedAssets& assets,
+	entt::registry& registry);
+
+/**
  * BLEND 图元的**装配期对账**（透明混合管线刀2）：有 BLEND 图元而 ① 图里没人画透明段
  * 或 ② 没有 env cubemap ⟹ **抛**（拒启动），两条的症状与"为什么必须早于 C1"的实测
  * 全在定义处注释（main_scene.cppm）。

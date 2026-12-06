@@ -86,6 +86,22 @@ module;
 // 24. `projectProfileStyles` 只解析不写 prim 字段 → 「applyProfileStyles 外观覆写」的正向锚点
 //     与逐枚断言红；unlit 分支把外观覆写一起 `continue` 掉 → 同用例的 unlit 段红。
 //
+// 资产摆放盒批（`asset.size` = 资产原生 AABB 尺寸，CellMap 唯一尺寸来源；解析在
+// `asset_profile_impl.cppm`，2026-12-06 拆装载单元那次一并落在这里）：
+//
+// 25. `parseSize` 落库丢一半 / 轴序写错（三枚都写 `out[0]`、或 x/z 互换）→ 「asset.size 正解析」
+//     红（三轴**互不相等且顺序承重**，1 / 0.8 / 0.08 就是导出侧那枚 fence 的实测 AABB）。
+//     收窄成 float（`std::array<float,3>`）→ 同用例的逐位那三条红（这枚数是摆放矩阵的除数）。
+// 26. `size.size() != 3` 判据删掉 → 两分量 / 四分量 / 空表三条红（缺 z = 深向静默塌成默认值）；
+//     `<= 0.0` 删掉 → 0 与负数两条红（0 是**除以 0**：inf 进 render list；负数 = 资产翻面）；
+//     `!std::isfinite` 单独删掉 → NaN 那条红（`NaN <= 0` 为假 ⟹ 值域判据看不见非有限，
+//     这是"对称判据的每半边各要一条用例"的那半边）。消息点名到 `asset.size[N]（轴名）`。
+// 27. `"asset.size"` 从 kAssetProfileKeys 删掉（解析器照读）→ 「键覆盖率护栏」双向红 +
+//     「进键表」那条的 CHECK_FALSE(不误报) 红（正确 sidecar 被喊成拼错）；反向删掉
+//     `trace.read.emplace_back("asset.size")`（表列了而不读）→ 覆盖率另一半红。
+//     数字键不往里钻（present 里没有 `asset.size[1]`）由「正解析」那条钉住 = 与 bounds 同一处
+//     已知盲区，兜底是这里的严格解析而不是采集器。
+//
 // ## 临时文件与日志策略
 //
 // loader 只吃文件路径（dofile），形态照 test_scene_config::TempLua（那份住在测试文件里
@@ -247,7 +263,7 @@ TEST_CASE("缺文件 = nullopt（门关态）+ warn 出声；阳性对照 = 存�
 	CHECK(r2->value().asset.unitScale == 3.0f);
 }
 
-TEST_CASE("缺省 = 现状语义：空表 ⟹ unitScale 逐位 1.0f、无对账键、空 materials、无 pack/bounds") {
+TEST_CASE("缺省 = 现状语义：空表 ⟹ unitScale 逐位 1.0f、无对账键、空 materials、无 pack/bounds/size") {
 	// 「某键缺失 = 该键现状值」（plan §3 缺省语义）；unitScale 的缺省 1.0f 走
 	// applyUnitScale 恒等早退 ⟹ 无 sidecar 键时出厂缩放逐位不变，这条是批 B 零漂移的地基。
 	TempLua f("empty", "return {}\n");
@@ -259,6 +275,7 @@ TEST_CASE("缺省 = 现状语义：空表 ⟹ unitScale 逐位 1.0f、无对账�
 	CHECK_FALSE(p.asset.primCount.has_value());
 	CHECK_FALSE(p.asset.materialCount.has_value());
 	CHECK_FALSE(p.asset.bounds.has_value());
+	CHECK_FALSE(p.asset.size.has_value());  // 无 size 登记 = 不进摆放盒目录（门关 = 回落原型表）
 	CHECK(p.materials.empty());
 	CHECK_FALSE(p.pack.mustL0Diag.has_value());
 }
@@ -866,6 +883,99 @@ TEST_CASE("bounds：齐全解析；缺 center / 缺分量 / radius 非数 = unex
 		REQUIRE_FALSE(r.has_value());
 		CHECK(msgHas(r.error(), c.needle));
 	}
+}
+
+TEST_CASE("asset_profile：asset.size 正解析钉三分量与轴序；键轨迹记一遍、数字键不往里钻") {
+	// 变异红线 25：`out[i] = value.asDouble()` 的轴序/落库丢一半（只写 [0]）→ 本用例后两枚红；
+	// 把三分量当成同一值（`out[0]` 复制三遍）→ 三条各红一枚。
+	// 期望值出处 = 导出侧实测的资产 AABB（`goldensun_assets/export/village_fence.rgl.lua` 的
+	// size = { 1, 0.8, 0.08 }）——**故意三轴互不相等且顺序承重**，任何一处轴序写错都红。
+	TempLua f("sz_ok", "return { asset = { size = { 1, 0.8, 0.08 } } }\n");
+	auto r = loadAssetProfile(f.pathStr());
+	REQUIRE(r.has_value());
+	REQUIRE(r->has_value());
+	REQUIRE(r->value().asset.size.has_value());
+	const std::array<double, 3>& s = *r->value().asset.size;
+	CHECK(s[0] == 1.0);   // 宽 x
+	CHECK(s[1] == 0.8);   // 高 y
+	CHECK(s[2] == 0.08);  // 深 z
+	// 键轨迹在场/不在场都必须记一遍（覆盖率护栏的输入与文件内容无关）
+	AssetProfileKeyTrace trace;
+	REQUIRE(loadAssetProfile(f.pathStr(), &trace).has_value());
+	CHECK(std::ranges::count(trace.read, "asset.size") == 1);
+	CHECK(containsKey(trace.present, "asset.size"));
+	CHECK_FALSE(containsKey(trace.present, "asset.size[1]"));  // 数字键不往里钻（同 bounds）
+	// 落库类型 = double 逐位（不经 float 收窄）：0.1 写成 float 会红。
+	// 为什么值得单独钉：这枚数一路走到摆放矩阵的除数，收窄过一次的尺寸在 scale=1 时
+	// 就已经不是登记的那个值（1 米 fence 深变 0.100000001490116 米），而截图上看不出来。
+	TempLua exact("sz_exact", "return { asset = { size = { 0.1, 0.2, 0.3 } } }\n");
+	const auto re = loadAssetProfile(exact.pathStr());
+	REQUIRE(re.has_value());
+	REQUIRE(re->has_value());
+	REQUIRE(re->value().asset.size.has_value());
+	const std::array<double, 3>& e = *re->value().asset.size;
+	CHECK(std::bit_cast<uint64_t>(e[0]) == std::bit_cast<uint64_t>(0.1));
+	CHECK(std::bit_cast<uint64_t>(e[1]) == std::bit_cast<uint64_t>(0.2));
+	CHECK(std::bit_cast<uint64_t>(e[2]) == std::bit_cast<uint64_t>(0.3));
+}
+
+TEST_CASE("asset_profile：asset.size 错形态八连：段不是表 / 分量数 2、4、0 / 非数 / 0 / 负 / NaN = 启动错误") {
+	// 变异红线 26：`size.size() != 3` 删掉 ⟹ 两分量（缺 z，深向塌成 1 米）与四分量都过 = 红；
+	// `<= 0.0` 删掉 ⟹ 0（摆放矩阵**除以 0** ⟹ inf 进 render list）与负数（翻面）都过 = 红；
+	// `!std::isfinite` 单独删掉 ⟹ NaN 那两条过（`NaN <= 0` 为假，拦不住）= 红。
+	// 消息点名到 `asset.size[N]（轴名）`：三轴写错要能一眼分清是哪根轴。
+	struct { const char* tag; const char* body; const char* needle; } cases[] = {
+		{"sz_sec", "return { asset = { size = 42 } }\n", "asset.size"},
+		{"sz_two", "return { asset = { size = { 1.0, 2.0 } } }\n", "恰好 3 个分量"},
+		{"sz_four", "return { asset = { size = { 1.0, 2.0, 3.0, 4.0 } } }\n", "恰好 3 个分量"},
+		{"sz_str", "return { asset = { size = { 1.0, \"wide\", 3.0 } } }\n", "asset.size[2]"},
+		{"sz_zero", "return { asset = { size = { 1.0, 0.0, 3.0 } } }\n", "asset.size[2]"},
+		{"sz_neg", "return { asset = { size = { 1.0, 2.0, -3.0 } } }\n", "asset.size[3]"},
+		{"sz_nan", "return { asset = { size = { 0.0 / 0.0, 2.0, 3.0 } } }\n", "asset.size[1]"},
+		{"sz_empty", "return { asset = { size = {} } }\n", "恰好 3 个分量"},
+	};
+	for (const auto& c : cases) {
+		// const char* 的 operator<< 是**自由**函数、不经 ADL，modules 下这里看不到它
+		// ⟹ `<< c.tag` 落到成员 operator<<(const void*) 打个地址（本文件既有 8 处同病，
+		// 修它会波及别人的用例）。红行要能一眼归因，所以这里显式转 std::string。
+		INFO("tag=" << std::string(c.tag));
+		TempLua f(c.tag, c.body);
+		const auto r = loadAssetProfile(f.pathStr());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+		INFO("msg=" << r.error().message);
+		CHECK(msgHas(r.error(), c.needle));
+	}
+	// 反向半边（防「恒拒」冒充判据）：三枚合法小数 + 与 bounds 同段共存互不影响。
+	TempLua both("sz_both", "return { asset = { size = { 0.5, 1.5, 0.25 }, "
+		"bounds = { center = { 0, 0, 0 }, radius = 0.5 } } }\n");
+	auto rb = loadAssetProfile(both.pathStr());
+	REQUIRE(rb.has_value());
+	REQUIRE(rb->has_value());
+	REQUIRE(rb->value().asset.size.has_value());
+	REQUIRE(rb->value().asset.bounds.has_value());
+}
+
+TEST_CASE("asset_profile：asset.size 进键表 ⟹ 覆盖率双向 + 正确拼写不误报、拼错照喊") {
+	// 变异红线 27：把 "asset.size" 从 kAssetProfileKeys 删掉 → 「键覆盖率护栏」的
+	// 「解析器读了而表不列」半边红，且本用例的 CHECK_FALSE(未知键 warn) 也红（正确 sidecar
+	// 被喊成拼错 = warn 一多没人看）；把 parseAssetSection 里的 emplace_back 删掉 →
+	// 「表列了而解析器不读」红（键表撒谎 = 那条键永远比对不到，未知键 lint 对它静默失明）。
+	LogTailer log;
+	TempLua f("sz_cov", "return { asset = { size = { 1.0, 2.0, 3.0 }, sizex = 1.0 } }\n");
+	AssetProfileKeyTrace trace;
+	auto r = loadAssetProfile(f.pathStr(), &trace);
+	REQUIRE(r.has_value());
+	REQUIRE(r->has_value());
+	const auto keys = assetProfileKnownKeys();
+	CHECK(containsKey(keys, "asset.size"));
+	CHECK(containsKey(trace.read, "asset.size"));
+	CHECK(trace.read.size() == keys.size());  // 双向（同「键覆盖率护栏」那条的口径）
+	for (const auto& k : trace.read)
+		CHECK(containsKey(keys, k));
+	const std::string delta = log.delta();
+	CHECK_FALSE(hasUnknownKeyWarn(delta, "asset.size"));  // 已知键不误报
+	CHECK(hasUnknownKeyWarn(delta, "asset.sizex"));       // 拼错照喊
 }
 
 TEST_CASE("pack.mustL0Diag：double 解析；0 = 合法（关）；缺失 = nullopt（Phase 1 只存不读）") {

@@ -14,7 +14,16 @@ module;
  * double 用 %.6f ⇒ 0.123456789 读回另一个值。这里未知键一律 Error、RLE 合并相邻同值、
  * double 用最短往返表示，逐条钉死。
  *
- * 判据 = tests/test_mesh_cell_map_io.cppm。
+ * ## 导出的四枚「切片」是给 terrain 导入器共用的（不是随手开放的口子）
+ * `readCellMapGeometry` / `readCellMapColumns` / `readCellMapPlacements` / `readCellMapVersion`
+ * 是同一份匿名 namespace 方言的四层薄壳（每层只有一句转发）。判据 = **同一条语法只许有一份
+ * 实现**：terrain sidecar（`mesh_terrain_io`）的表头/三列 RLE/links 与 cell_map doc 逐字同构，
+ * 各写一遍就会漂成"doc 收 level_height 缺省、sidecar 不收"那种两处 y 不一致的错。
+ * 消费方对照：`readCellMapColumns` = sidecar 与 doc 共用；`readCellMapGeometry` +
+ * `readCellMapPlacements` = 只有 `mergeTerrainDoc` 用（doc 只有表头 + 摆放，没有列）。
+ *
+ * 判据 = tests/test_mesh_cell_map_io.cppm（本格式自身）+ tests/test_mesh_terrain_io.cppm
+ * （共用切片被两种格式消费时的对账）。
  */
 export module mesh_cell_map_io;
 
@@ -25,11 +34,20 @@ import mesh_cell_map;
 
 namespace RGL {
 
-/** 顶层字段白名单（解析器 lint 与对外契约同源；派生列 placement 不在其中）。 */
+/**
+ * 顶层字段白名单（解析器 lint 与对外契约同源；派生列 placement 不在其中）。
+ * `terrain_source` 是**可选**键（村庄地形 doc 用它指向同目录的 terrain sidecar），但
+ * `parseCellMap` 见到它**一律拒**并点名走导入路径：缺 runs/links 的 doc 若当普通 doc 解析，
+ * 会得到一张全零地图（静默错），比报错难查一个量级。分流由上层导入入口负责
+ * （`rgl/app/main_cell_map.cppm` 的 parseCellMapSource）。
+ */
 export constexpr std::string_view kCellMapKeys[]{
-	"cell_map_version", "unit_meters", "level_height", "origin_x", "origin_z",
+	"cell_map_version", "terrain_source", "unit_meters", "level_height", "origin_x", "origin_z",
 	"base_y", "width", "height", "level_runs", "flags_runs", "terrain_runs",
 	"placements", "links"};
+
+/** terrain doc 指向 sidecar 的可选键（值 = 同目录相对文件名，如 "terrain.rgl.lua"）。 */
+export constexpr std::string_view kTerrainSourceKey = "terrain_source";
 
 namespace {
 
@@ -46,18 +64,23 @@ Error cellMapError(std::string_view message) {
 	return Error{ErrorCode::ConfigLoadFailed, fmt::format("cell_map: {}", message)};
 }
 
-/** 白名单 lint：未知/非字符串键直接拒，错误串点名表名与键。 */
-std::optional<Error> lintKeys(const LuaTable& table,
-	std::span<const std::string_view> keys, std::string_view where) {
+/** 白名单 lint（未知/非字符串键直接拒，错误串点名表名与键）；带前缀的那一份是唯一实现。 */
+std::optional<Error> lintKeysWithPrefix(const LuaTable& table,
+	std::span<const std::string_view> keys, std::string_view where, std::string_view prefix) {
 	for (auto&& kv : table.entries()) {
 		const std::optional<std::string> key = kv.first.asString();
 		if (!key || std::ranges::find(keys, std::string_view{*key}) == std::end(keys))
-			return cellMapError(fmt::format("{} 未知键 '{}'", where,
-				key ? std::string_view{*key} : std::string_view{"<非字符串键>"}));
+			return Error{ErrorCode::ConfigLoadFailed, fmt::format("{}: {} 未知键 '{}'", prefix,
+				where, key ? std::string_view{*key} : std::string_view{"<非字符串键>"})};
 	}
 	return std::nullopt;
 }
 
+/** 白名单 lint（cell_map 自己的错误前缀）。 */
+std::optional<Error> lintKeys(const LuaTable& table,
+	std::span<const std::string_view> keys, std::string_view where) {
+	return lintKeysWithPrefix(table, keys, where, "cell_map");
+}
 /** 必填无符号整数字段（缺失/非整数/负数 = Error，不静默补 0）。 */
 std::expected<uint32_t, Error> requiredUint(const LuaTable& table, std::string_view key) {
 	const std::optional<uint32_t> value = table[key].asUint32();
@@ -343,11 +366,10 @@ std::expected<std::vector<CellLink>, Error> readLinks(const LuaTable& root, uint
 	return out;
 }
 
-/** 表头：版本/尺寸/单位/原点；level_height 缺省 = unit_meters。 */
-std::expected<CellMap, Error> readHeader(const LuaTable& root) {
-	auto version = readVersion(root);
-	if (!version)
-		return std::unexpected(std::move(version).error());
+/**
+ * 表头（**除版本键**）：尺寸/单位/原点；level_height 缺省 = unit_meters。
+ */
+std::expected<CellMap, Error> readGeometry(const LuaTable& root) {
 	auto width = requiredUint(root, "width");
 	if (!width) return std::unexpected(std::move(width).error());
 	auto height = requiredUint(root, "height");
@@ -401,8 +423,113 @@ void appendRuns(std::string& out, std::string_view key,
 }  // namespace
 
 /**
+ * 共享列读取器（**单一来源**）：表头（除版本键）+ 三列 RLE + links。
+ *
+ * ## 为什么这四样是一份、版本键不是
+ * terrain sidecar 与 cell_map doc 的表头/`level_runs`/`flags_runs`/`terrain_runs`/`links`
+ * 是**同一条 wire 方言**（导出器逐字同构产出，见 docs/网格编辑器_语义与进度.md §P3-minimal）。
+ * 分头实现迟早漂成"doc 读得了、sidecar 读不了"那种要拿两套测试才发现的错。版本键各格式自理
+ * （`cell_map_version` / `terrain_version`）：键名与演进节奏不同，合并反而会把"谁能升版本"
+ * 变成隐式约定。
+ *
+ * ## 不含什么
+ * placements / 派生列重建 / 全量校验都不在这里：terrain sidecar 没有摆放表（视觉归 mesh、
+ * 逻辑归这张图），摆放由 doc 提供、在 `mergeTerrainDoc` 叠加。
+ *
+ * @param root 已通过白名单 lint 的根表
+ * @param map  出参；**只在成功时被写入**（失败时保持调用方传进来的样子，不留半张图）
+ * @return 违例 = Error，message 点名键/下标（与 parseCellMap 逐字同一条串）
+ */
+export std::expected<void, Error> readCellMapColumns(const LuaTable& root, CellMap& map) {
+	auto geometry = readGeometry(root);
+	if (!geometry)
+		return std::unexpected(std::move(geometry).error());
+	const uint64_t cells = static_cast<uint64_t>(geometry->width) * geometry->height;
+	if (cells > kMaxCellMapCells)
+		return std::unexpected(cellMapError(fmt::format(
+			"格数 {} 超过上限 {}", cells, kMaxCellMapCells)));
+	CellMap out = std::move(*geometry);
+	out.level.assign(static_cast<size_t>(cells), 0);
+	out.flags.assign(static_cast<size_t>(cells), 0);
+	out.terrain.assign(static_cast<size_t>(cells), 0);
+	auto levelRuns = readRuns(root, "level_runs", cells, out.level);
+	if (!levelRuns) return std::unexpected(std::move(levelRuns).error());
+	auto flagsRuns = readRuns(root, "flags_runs", cells, out.flags);
+	if (!flagsRuns) return std::unexpected(std::move(flagsRuns).error());
+	auto terrainRuns = readRuns(root, "terrain_runs", cells, out.terrain);
+	if (!terrainRuns) return std::unexpected(std::move(terrainRuns).error());
+	auto links = readLinks(root, cells);
+	if (!links)
+		return std::unexpected(std::move(links).error());
+	out.links = std::move(*links);
+	map = std::move(out);
+	return {};
+}
+
+/**
+ * 表头切片（除版本键）：给 `mergeTerrainDoc` 逐字段对账用。与 `readCellMapColumns` 同源，
+ * 所以"doc 表头读法"与"sidecar 表头读法"不可能分叉（分叉的形态 = 一边收 level_height
+ * 缺省、另一边不收，于是同一份地图两处算出不同 y）。
+ */
+export std::expected<CellMap, Error> readCellMapGeometry(const LuaTable& root) {
+	return readGeometry(root);
+}
+
+/** 摆放表切片（可缺省 = 空表）：给 `mergeTerrainDoc` 叠加 doc 摆放用（同上，同源不分叉）。 */
+export std::expected<std::vector<Placement>, Error> readCellMapPlacements(
+	const LuaTable& root, uint64_t cells) {
+	return readPlacements(root, cells);
+}
+
+/**
+ * 版本切片（`cell_map_version` 必须是 1）：给 `mergeTerrainDoc` 校验 doc 用。
+ * 刻意导出而不是让调用方自己比 `version == 1`：错误串的措辞只有一处。
+ */
+export std::expected<void, Error> readCellMapVersion(const LuaTable& root) {
+	return readVersion(root);
+}
+
+/**
+ * 白名单 lint 的对外入口（**同一份"未知键即拒"实现**，只是白名单与错误前缀不同）：
+ * terrain sidecar 用它吃 `kTerrainSidecarKeys`，`mergeTerrainDoc` 用它吃 `kCellMapKeys`。
+ * 判据 = 各格式各自写一张白名单可以，但"未知键怎么处理"这条规则只许有一份——分叉后的形态是
+ * 一边拒一边 warn，作者少写一个逗号就在两份文件里得到两种结果。
+ */
+export std::expected<void, Error> lintWireKeys(const LuaTable& table,
+	std::span<const std::string_view> keys, std::string_view where, std::string_view errorPrefix) {
+	if (auto e = lintKeysWithPrefix(table, keys, where, errorPrefix); e)
+		return std::unexpected(std::move(*e));
+	return {};
+}
+
+/**
+ * 读可选键 `terrain_source`（村庄 doc 指向同目录 terrain sidecar 的文件名）。
+ * 缺键 = nullopt；在场但非字符串 / 空串 = Error。三处消费同一份判据：
+ * `parseCellMap` 的拒、`main_cell_map` 的分流、`mergeTerrainDoc` 的必填。
+ */
+export std::expected<std::optional<std::string>, Error> readTerrainSource(
+	const LuaTable& root) {
+	const LuaValue value = root[kTerrainSourceKey];
+	if (!value.valid())
+		return std::optional<std::string>{};
+	const std::optional<std::string> text = value.asString();
+	if (!text || text->empty())
+		return std::unexpected(cellMapError(fmt::format(
+			"字段 '{}' 必须是非空字符串（同目录 sidecar 文件名）", kTerrainSourceKey)));
+	return std::optional<std::string>{*text};
+}
+
+/**
  * 从 Lua 根表解析 CellMap。白名单 + 必填 + RLE 尺寸契约 + 摆放/link 规范化 +
  * 派生列重算 + 全量校验；任何失败 = Error（不静默补值、不忽略未知键）。
+ *
+ * 🔴 带 `terrain_source` 的 doc 在这里**直接拒**（不是忽略、不是解析成全零地图）：缺
+ * runs/links 的 doc 若走普通路径会得到一张合法的空白地图并安静发布，那比报错难查一个量级。
+ * 分流归上层导入入口（`rgl/app/main_cell_map.cppm::parseCellMapSource`）。
+ *
+ * 校验顺序 = 表头/三列 RLE/links（共享读取器）→ 摆放 → 派生列重建 → 全量校验。共享读取器把
+ * links 提到了摆放之前 ⟹ 一条文档**同时**有脏摆放和脏 link 时，点名的那条与旧实现不同
+ * （接受/拒绝的集合、每条错误串的措辞都不变；旧顺序无人可依赖，因为它只决定"两个错先报哪个"）。
  * @param root 由 parseLuaConfig 得到的根表
  * @return 合法 CellMap；违例 = Error，message 点名具体字段/下标
  */
@@ -411,34 +538,28 @@ export std::expected<CellMap, Error> parseCellMap(const LuaTable& root) {
 		return std::unexpected(cellMapError("根表不是表"));
 	if (auto e = lintKeys(root, kCellMapKeys, "cell_map"); e)
 		return std::unexpected(std::move(*e));
-	auto map = readHeader(root);
-	if (!map)
-		return std::unexpected(std::move(map).error());
-	const uint64_t cells = static_cast<uint64_t>(map->width) * map->height;
-	if (cells > kMaxCellMapCells)
+	auto source = readTerrainSource(root);
+	if (!source)
+		return std::unexpected(std::move(source).error());
+	if (source->has_value())
 		return std::unexpected(cellMapError(fmt::format(
-			"格数 {} 超过上限 {}", cells, kMaxCellMapCells)));
-	map->level.assign(static_cast<size_t>(cells), 0);
-	map->flags.assign(static_cast<size_t>(cells), 0);
-	map->terrain.assign(static_cast<size_t>(cells), 0);
-	auto levelRuns = readRuns(root, "level_runs", cells, map->level);
-	if (!levelRuns) return std::unexpected(std::move(levelRuns).error());
-	auto flagsRuns = readRuns(root, "flags_runs", cells, map->flags);
-	if (!flagsRuns) return std::unexpected(std::move(flagsRuns).error());
-	auto terrainRuns = readRuns(root, "terrain_runs", cells, map->terrain);
-	if (!terrainRuns) return std::unexpected(std::move(terrainRuns).error());
+			"带 '{}'='{}' 的 doc 必须走地形导入路径解析（mesh_terrain_io），不能当普通 doc",
+			kTerrainSourceKey, **source)));
+	auto version = readVersion(root);
+	if (!version)
+		return std::unexpected(std::move(version).error());
+	CellMap map;
+	if (auto e = readCellMapColumns(root, map); !e)
+		return std::unexpected(std::move(e).error());
+	const uint64_t cells = map.cellCount();
 	auto placements = readPlacements(root, cells);
 	if (!placements)
 		return std::unexpected(std::move(placements).error());
-	map->placements = std::move(*placements);
-	auto links = readLinks(root, cells);
-	if (!links)
-		return std::unexpected(std::move(links).error());
-	map->links = std::move(*links);
-	if (auto rebuilt = rebuildPlacementColumn(*map); !rebuilt)
+	map.placements = std::move(*placements);
+	if (auto rebuilt = rebuildPlacementColumn(map); !rebuilt)
 		return std::unexpected(cellMapError(fmt::format(
 			"派生列重建失败：{}", std::move(rebuilt).error())));
-	if (auto validated = validateCellMap(*map); !validated)
+	if (auto validated = validateCellMap(map); !validated)
 		return std::unexpected(cellMapError(fmt::format(
 			"地图校验失败：{}", std::move(validated).error())));
 	return map;

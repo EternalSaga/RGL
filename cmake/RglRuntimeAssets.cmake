@@ -25,6 +25,23 @@ function(rgl_copy_files out_var dest_sub)
     set(${out_var} ${outputs} PARENT_SCOPE)
 endfunction()
 
+# village 资产是**本地创作产物**（.gitignore 不入 LFS，源工程在仓库外）：干净 checkout 必缺。
+# 缺 = WARNING + 从拷贝清单剔除（构建保持绿）；跑 qa/configs/village 时引擎启动期点名缺模型
+# （loadGltfModel 抛），不静默回落。再生成路径 = goldensun_assets 工作区 README。
+function(rgl_keep_existing_village out_var)
+    set(kept "")
+    foreach(src IN LISTS ARGN)
+        if(src MATCHES "/village_" AND NOT EXISTS "${src}")
+            message(WARNING
+                "village 资产缺失（本地创作产物，不在仓库）：${src}；跳过拷贝。"
+                "跑 qa/configs/village 前按 goldensun_assets 工作区 README 再生成")
+        else()
+            list(APPEND kept "${src}")
+        endif()
+    endforeach()
+    set(${out_var} ${kept} PARENT_SCOPE)
+endfunction()
+
 # ─── configs/ → build configs/ ────────────────────────────────────────────────
 # 新增 config 文件需要 just config（file GLOB 在 configure 时求值）。
 # configs/input.lua（动作映射）由本条 GLOB 自动纳入运行时拷贝——P1 不另列一行，避免同一份
@@ -51,7 +68,21 @@ set(MODEL_GLB_SOURCES
     "${PROJECT_SOURCE_DIR}/assets/kyoto_fushimi_inari_taisha_temple.glb"
     "${PROJECT_SOURCE_DIR}/assets/bistro_exterior.glb"
     "${PROJECT_SOURCE_DIR}/assets/bistro_interior_wine.glb"
-    "${PROJECT_SOURCE_DIR}/assets/Fox.glb")  # 骨骼动画 A 批：Khronos Fox（LFS 已入库，24 joints / 3 clips，见 assets/Fox.attribution.txt）
+    "${PROJECT_SOURCE_DIR}/assets/Fox.glb"  # 骨骼动画 A 批：Khronos Fox（LFS 已入库，24 joints / 3 clips，见 assets/Fox.attribution.txt）
+    # P3-village（Blender 村庄端到端）：1 张地形 + 9 种可摆放资产，来自
+    # /home/robin/program/goldensun_assets/export/（导出契约见该目录 README.md：单 primitive、
+    # 节点变换单位阵、AABB 中心=原点、米制）。首项是地形（**不**登记 asset.size = 不可摆放）。
+    "${PROJECT_SOURCE_DIR}/assets/village_terrain.glb"
+    "${PROJECT_SOURCE_DIR}/assets/village_house_small.glb"
+    "${PROJECT_SOURCE_DIR}/assets/village_inn.glb"
+    "${PROJECT_SOURCE_DIR}/assets/village_windmill.glb"
+    "${PROJECT_SOURCE_DIR}/assets/village_well.glb"
+    "${PROJECT_SOURCE_DIR}/assets/village_tree.glb"
+    "${PROJECT_SOURCE_DIR}/assets/village_crate.glb"
+    "${PROJECT_SOURCE_DIR}/assets/village_barrel.glb"
+    "${PROJECT_SOURCE_DIR}/assets/village_fence.glb"
+    "${PROJECT_SOURCE_DIR}/assets/village_lamp.glb")
+rgl_keep_existing_village(MODEL_GLB_SOURCES ${MODEL_GLB_SOURCES})
 rgl_copy_files(MODEL_GLB_OUTPUTS models ${MODEL_GLB_SOURCES})
 add_custom_target(copy_models ALL DEPENDS ${MODEL_GLB_OUTPUTS})
 
@@ -68,7 +99,21 @@ add_custom_target(copy_models ALL DEPENDS ${MODEL_GLB_OUTPUTS})
 set(ASSET_RGL_LUA_SOURCES
     "${PROJECT_SOURCE_DIR}/assets/bistro_exterior.rgl.lua"
     "${PROJECT_SOURCE_DIR}/assets/bistro_interior_wine.rgl.lua"
-    "${PROJECT_SOURCE_DIR}/assets/Fox.rgl.lua")  # 骨骼动画 B1b：anim_fox 场景档的天光/主光默认
+    "${PROJECT_SOURCE_DIR}/assets/Fox.rgl.lua"  # 骨骼动画 B1b：anim_fox 场景档的天光/主光默认
+    # P3-village：与上面 10 个 village glb 一对一（village_terrain.rgl.lua **不登记 asset.size**
+    # ⟹ 不进摆放目录 = 地形不可摆放；其余 9 个登记 asset.size ⟹ 目录 9 条，asset id 见
+    # qa/configs/village/scene.lua 的首现序）。缺任何一行 = 该模型落门关态（无盒子尺寸）。
+    "${PROJECT_SOURCE_DIR}/assets/village_terrain.rgl.lua"
+    "${PROJECT_SOURCE_DIR}/assets/village_house_small.rgl.lua"
+    "${PROJECT_SOURCE_DIR}/assets/village_inn.rgl.lua"
+    "${PROJECT_SOURCE_DIR}/assets/village_windmill.rgl.lua"
+    "${PROJECT_SOURCE_DIR}/assets/village_well.rgl.lua"
+    "${PROJECT_SOURCE_DIR}/assets/village_tree.rgl.lua"
+    "${PROJECT_SOURCE_DIR}/assets/village_crate.rgl.lua"
+    "${PROJECT_SOURCE_DIR}/assets/village_barrel.rgl.lua"
+    "${PROJECT_SOURCE_DIR}/assets/village_fence.rgl.lua"
+    "${PROJECT_SOURCE_DIR}/assets/village_lamp.rgl.lua")
+rgl_keep_existing_village(ASSET_RGL_LUA_SOURCES ${ASSET_RGL_LUA_SOURCES})
 rgl_copy_files(ASSET_RGL_LUA_OUTPUTS models ${ASSET_RGL_LUA_SOURCES})
 add_custom_target(copy_asset_profiles ALL DEPENDS ${ASSET_RGL_LUA_OUTPUTS})
 

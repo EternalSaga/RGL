@@ -13,8 +13,9 @@ module;
  * 唯一的交互驱动。
  *
  * ## 口径
- * 左键边沿 + 面板计数信号 → 会话命令；选中 = 视觉 OBB 最近命中优先、地面格兜底；
- * 放置 = 固定 2×3 足迹 + 原型资产 scale（真 AABB 以后从 sidecar 读）。
+ * 左键边沿 + 面板计数信号 → 会话命令；选中 = 视觉 OBB 最近命中优先、地面格兜底，
+ * 且拾取按**每条摆放自己的 asset** 查尺寸（资产表 = 装配期目录或接线侧的回落原型表）；
+ * 放置 = 固定 2×3 足迹 + 资产表首条目的 scale。
  * 与无头验收脚本 `main:cell_map_probe` 互斥：ctx 有 EditorUiLink 就走这里，否则走探针。
  *
  * ## 相机快照为什么在本文件
@@ -57,9 +58,41 @@ void fillCellCameraSnapshot(CameraSnapshot& out, const Camera& camera) {
 	out.fovY = camera.fov;
 }
 
-/** 原型资产 → 摆放工具的尺寸面（真实 AABB 以后从 sidecar 读，本刀硬编码）。 */
-PlacementBounds boundsOf(const PlacementAssetInfo& prototype) {
-	return {.width = prototype.width, .depth = prototype.depth, .height = prototype.height};
+/** 一条资产的尺寸面（视觉三轴）；摆放工具与拾取表都从这里取，字段序只在这一处拼写。 */
+PlacementBounds boundsOf(const PlacementAssetInfo& info) {
+	return {.width = info.width, .depth = info.depth, .height = info.height};
+}
+
+/** 整张资产表 → 拾取用的 `asset → 尺寸` 表（pickPlacement 按每条摆放自己的 asset 查）。 */
+std::vector<AssetBounds> pickTableOf(std::span<const PlacementAssetInfo> assets) {
+	std::vector<AssetBounds> table;
+	table.reserve(assets.size());
+	for (const PlacementAssetInfo& info : assets)
+		table.push_back(AssetBounds{.asset = info.asset, .bounds = boundsOf(info)});
+	return table;
+}
+
+/**
+ * **已选中**的摆放该按哪条资产算尺寸 = 按它自己的 `asset` 查目录。
+ * 同一个"按 asset 查"在三处结论不同，别合并（这也是为什么这里回落、拾取那边跳过）：
+ *   · Place 工具放的是目录**首条目**那类资产，没有"选中项"可查 → 用 `prototype()`；
+ *   · 建筑拾取要的是"这条摆放占多大"，查不到**只能跳过**——拿首条目尺寸去量第二类资产
+ *     会命中错的建筑（见 `pickTableOf` 与 `pickPlacement`）；
+ *   · 本函数服务的是**已经选中**的摆放（适配占格 / 相机跟随），而选中项来自 **doc**
+ *     （`selectedPlacement` 扫 `session.doc().placements`），不是来自 apply 的结果。
+ *     doc 里完全可能有目录没登记的 asset：那种摆放引擎侧会被 apply **整批拒绝**并点名
+ *     （`ApplyReport` 的"缺 PlacementAssetInfo"，实测读数见
+ *     docs/网格编辑器_语义与进度.md 的 P2c-1 节），但编辑器这边照旧可看可改，所以这里
+ *     必须还能算出一个尺寸 —— 按已定口径回落首条目（= 原型尺寸）。两处不同处理不是随手：
+ *     拾取拿错尺寸会**选中错的建筑**（错的对象比错的数字难查），而这里最差是"尺寸不对"，
+ *     面板撤销一次就退回来；apply 那边也已经点名过这条摆放没登记，不再重复喊。
+ * 目录非空由 `placementCatalog()` 保证（ctx 目录只在非空时建；回落那份恒 1 条）。
+ */
+const PlacementAssetInfo& infoForAsset(const PlacementAssetCatalog& catalog, uint32_t asset) {
+	for (const PlacementAssetInfo& info : catalog.entries)
+		if (info.asset == asset)
+			return info;
+	return catalog.entries.front();  // 回落：理由见上一段注释
 }
 
 /** 把 0..255 的整数层号夹住再转 uint8（±1 不会回绕到 255/0 之外）。 */
@@ -78,13 +111,18 @@ public:
 	 * @param channel  doc/view 通道（发布快照）
 	 * @param ui       外壳命令/状态面（原子量）
 	 * @param session  CellMap 会话（doc 权威副本 + 命令栈）
-	 * @param prototype 原型资产（asset id + 视觉尺寸 2.2×3.2×3.0）
+	 * @param catalog  可摆放资产目录（装配期 sidecar 建的，或接线侧包成同一形态的回落原型表）。
+	 *                 **首条目** = Place 工具要放的那类资产；整张表用于建筑拾取（每条摆放按
+	 *                 自己的 asset 查尺寸）。恒非空由 `placementCatalog()` 保证（ctx 目录只在
+	 *                 非空时建；回落那份恒 1 条）。持 shared_ptr = 本驱动自己钉住数据，
+	 *                 不依赖 registry ctx 的容器语义（跨帧持有的既有教训 → main:cell_map）。
 	 * @param initialSelection 初始选中的摆放 id；-1 = 无
 	 */
 	CellMapUiDriver(entt::registry& registry, EditorChannel& channel, EditorUiLink& ui,
-		CellMapSession& session, const PlacementAssetInfo& prototype,
+		CellMapSession& session, std::shared_ptr<const PlacementAssetCatalog> catalog,
 		int64_t initialSelection = -1)
-		: registry(registry), channel(channel), ui(ui), session(session), prototype(prototype),
+		: registry(registry), channel(channel), ui(ui), session(session),
+		  catalog(std::move(catalog)), pickTable(pickTableOf(this->catalog->entries)),
 		  lastUndo(ui.undoRequest.load()), lastRedo(ui.redoRequest.load()),
 		  lastRotate(ui.rotateRequest.load()), lastScaleUp(ui.scaleUpRequest.load()),
 		  lastScaleDown(ui.scaleDownRequest.load()), lastFit(ui.fitRequest.load()),
@@ -97,6 +135,14 @@ public:
 private:
 	/** 鼠标逻辑坐标 → 渲染像素（与旧驱动同口径：WindowScale / RenderExtent / WindowExtent）。 */
 	[[nodiscard]] glm::vec2 cursorPixel() const;
+	/** Place 工具要放的原型 = 目录**首条目**（恒非空，判据在构造函数注释与接线侧）。
+	 * 🔴 只给 Place 用：Place 放的就是首条目那类资产，用它是**对的**。适配占格 / 相机跟随的
+	 * 对象是**已选中的那条摆放**，尺寸必须按它自己的 asset 查（`infoForAsset`）——多资产目录
+	 * 里拿原型算这两件事 = 错的 scale、错的跟随高度，而且没有任何东西会喊。
+	 * ⚠ 这两处没有自动化判据（wx 交互路径不在无头探针/截图锚里）——口径以注释为准；
+	 * 要补判据得先给本驱动做一条可无头调用的入口（本刀未做，已上报）。
+	 */
+	[[nodiscard]] const PlacementAssetInfo& prototype() const { return catalog->entries.front(); }
 	/** 鼠标像素 → 世界射线（一次算 view/proj，建筑拾取与地面格共用同一条射线）。 */
 	[[nodiscard]] std::optional<ScreenRay> rayAt(glm::vec2 pixel) const;
 	/** 同一条射线打到哪格（未命中 = 空；内部只调 cellUnderRay，不再算 view/proj）。 */
@@ -149,7 +195,8 @@ private:
 	EditorChannel& channel;
 	EditorUiLink& ui;
 	CellMapSession& session;
-	const PlacementAssetInfo& prototype;
+	std::shared_ptr<const PlacementAssetCatalog> catalog;  ///< 目录或回落表（首条目 = Place 原型）
+	std::vector<AssetBounds> pickTable;                    ///< 拾取视图（构造期算一次）
 
 	uint32_t lastUndo = 0;
 	uint32_t lastRedo = 0;
@@ -236,11 +283,12 @@ inline void CellMapUiDriver::publishView() {
 inline void CellMapUiDriver::selectAt(const std::optional<ScreenRay>& ray,
 	std::optional<CellCorner> cell) {
 	// 建筑优先：点中顶部/立面时射线还没到地面，旧口径会选到它后方的格（或邻居）。
-	// assets 只有原型一项：当前摆放都用同一资产；真 AABB 从 sidecar 读后这里换成表。
+	// 拾取表 = 整张资产表：每条摆放按**自己的** asset 查尺寸（目录里多类资产时，
+	// 拿原型尺寸去拾取别的资产会把盒子画歪一格）；表里没有该 asset = pickPlacement
+	// 自己跳过那条（既有语义 = 不猜尺寸）。
 	if (ray) {
-		const AssetBounds proto{.asset = prototype.asset, .bounds = boundsOf(prototype)};
 		if (const auto hit = pickPlacement(session.doc(), ray->origin, ray->direction,
-			std::span<const AssetBounds>{&proto, 1})) {
+			pickTable)) {
 			selected = static_cast<int64_t>(*hit);
 			ui.setStatus(fmt::format("选中摆放 id={}（点中建筑）", *hit));
 			publishStatus();
@@ -278,7 +326,7 @@ inline void CellMapUiDriver::placeAt(std::optional<CellCorner> cell) {
 		ui.setStatus(fmt::format("放置失败：2×3 足迹从格 ({}, {}) 越出地图", cell->x, cell->z));
 		return;
 	}
-	const auto scale = fitScale(boundsOf(prototype), rect.width, rect.depth, map.unitMeters);
+	const auto scale = fitScale(boundsOf(prototype()), rect.width, rect.depth, map.unitMeters);
 	if (!scale) {
 		ui.setStatus(fmt::format("放置失败：{}", scale.error()));
 		return;
@@ -288,7 +336,7 @@ inline void CellMapUiDriver::placeAt(std::optional<CellCorner> cell) {
 		ui.setStatus(fmt::format("放置失败：id 空间耗尽（{}）", id.error()));
 		return;
 	}
-	Placement candidate{.id = *id, .asset = prototype.asset, .cellX = cell->x,
+	Placement candidate{.id = *id, .asset = prototype().asset, .cellX = cell->x,
 		.cellZ = cell->z, .width = static_cast<uint16_t>(rect.width),
 		.depth = static_cast<uint16_t>(rect.depth),
 		.level = levels->highest, .yaw = 0, .scale = *scale};
@@ -386,7 +434,12 @@ inline void CellMapUiDriver::handleFit() {
 		ui.setStatus("适配占格：先用“选择”工具选中一个摆放");
 		return;
 	}
-	if (std::optional<DocSnapshot> snapshot = session.fitPlacement(at->id, boundsOf(prototype)))
+	// 适配的尺寸 = 选中项**自己那条资产**的视觉尺寸（不是目录首条目）。fitScale 的算式是
+	// min(格宽×unit ÷ assetW, 格深×unit ÷ assetD) 再夹到上下界 —— 资产尺寸是**除数**，
+	// 拿别的资产的尺寸来算就得到错的 scale；`fitPlacement` 只写 Placement::scale、不动
+	// footprint（见其 @note），所以后果是"占格还对、画面里的盒子大小错"。
+	if (std::optional<DocSnapshot> snapshot = session.fitPlacement(at->id,
+			boundsOf(infoForAsset(*catalog, at->asset))))
 		publishDoc(*snapshot, fmt::format("适配占格：摆放 id={}（doc 版本 {}）",
 			at->id, snapshot->generation));
 	else
@@ -468,7 +521,10 @@ inline void CellMapUiDriver::updateFollow() {
 		return;
 	const CellRect rect = footprintOf(*at);
 	const CellMap& map = session.doc();
-	const double visualHeight = prototype.height * at->scale;
+	// 跟随高度 = 选中项**自己那条资产**的视觉高度 × 它的 scale（中心抬升量的口径与
+	// `placementTransform` 一致 → mesh_cell_apply）。原先固定用首条目：多资产目录里选中
+	// 第二类建筑时相机停在错的高度上（画面里 = 钻地或悬空，日志没有任何异常）。
+	const double visualHeight = infoForAsset(*catalog, at->asset).height * at->scale;
 	follow.point = {map.originX + (static_cast<double>(rect.x) + rect.width * 0.5)
 			* map.unitMeters,
 		map.baseY + static_cast<double>(at->level) * map.levelHeight + 0.5 * visualHeight,

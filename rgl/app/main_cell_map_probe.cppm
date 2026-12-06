@@ -37,7 +37,12 @@ namespace RGL {
 
 namespace {
 
-/** 原型资产：与 main_cell_map.cppm 的 kCellMapAssets[0] 同值；真 AABB 以后从 sidecar 读。 */
+/**
+ * **回落**原型资产：与 main_cell_map.cppm 的 `kCellMapAssets[0]` 同值。
+ * 只在 `CellProbeContext::prototype == nullptr`（装配期没有资产目录 = 没有任何 sidecar 登记
+ * `asset.size`）时被用到；有目录 ⟹ 用目录首条目，本常量一条都不读。
+ * 两侧都保留各自的回落常量是刻意的：探针脚本的尺寸口径不依赖接线分区，接线侧也不依赖探针。
+ */
 constexpr PlacementAssetInfo kProbePrototype{
 	.asset = 1, .width = 2.2, .depth = 3.2, .height = 3.0};
 
@@ -95,11 +100,17 @@ void fillProbeCamera(CameraSnapshot& out, const Camera& camera) {
 	out.fovY = camera.fov;
 }
 
-/** 一次探针会话的可变状态（生命周期 = 一次 drain 闭包）。 */
+/**
+ * 一次探针会话的可变状态（生命周期 = 一次 drain 闭包）。
+ * 🔴 `prototype` = 放置用的资产（asset id + 视觉尺寸）。nullptr = 没有装配期资产目录，
+ * 用本分区的 `kProbePrototype` 回落；非空 = `main:cell_map` 给的**目录首条目**。
+ * 回落常量刻意留在本文件（它一直是探针脚本自己的口径来源），目录侧只传事实不改常量。
+ */
 export struct CellProbeContext {
 	CellMapSession& session;   ///< doc 权威副本 + 命令栈
 	EditorChannel& channel;    ///< doc/view 发布通道
 	const Camera& camera;      ///< 视角回显（只读）
+	const PlacementAssetInfo* prototype = nullptr;  ///< nullptr = 回落 kProbePrototype
 	uint64_t frame = 0;        ///< 当前帧号（从 1 起）
 	uint64_t viewSeq = 1;      ///< view 独立发布序号
 	int64_t selected = -1;     ///< 脚本放下的摆放 id；-1 = 无选中
@@ -136,12 +147,15 @@ bool publishMutation(CellProbeContext& ctx, std::optional<DocSnapshot> snapshot,
 
 /** 第 3 帧：在 (1,1) 放一条 2×3 建筑；所有预检走与交互驱动同一组纯函数。 */
 bool place(CellProbeContext& ctx) {
+	// 原型 = 装配期目录首条目；ctx 没有目录（nullptr）才用本文件的回落常量。
+	// 没有目录时这条就是原样（同值同 asset），出厂 mesh_cell 场景的三张锚因此逐字节不变。
+	const PlacementAssetInfo& proto = ctx.prototype != nullptr ? *ctx.prototype : kProbePrototype;
 	const CellMap& map = ctx.session.doc();
 	const CellRect rect{.x = kProbeCellX, .z = kProbeCellZ,
 		.width = kProbeFootprintW, .depth = kProbeFootprintD};
 	const auto levels = levelsUnder(map, rect);
-	const auto scale = fitScale(PlacementBounds{.width = kProbePrototype.width,
-		.depth = kProbePrototype.depth, .height = kProbePrototype.height},
+	const auto scale = fitScale(PlacementBounds{.width = proto.width,
+		.depth = proto.depth, .height = proto.height},
 		rect.width, rect.depth, map.unitMeters);
 	const auto id = nextPlacementId(map);
 	if (!levels || !scale || !id) {
@@ -149,7 +163,7 @@ bool place(CellProbeContext& ctx) {
 			logger->warn("cell_map_probe: 第 {} 帧放置预检失败（层/适配/id），未发布", ctx.frame);
 		return false;
 	}
-	Placement candidate{.id = *id, .asset = kProbePrototype.asset,
+	Placement candidate{.id = *id, .asset = proto.asset,
 		.cellX = rect.x, .cellZ = rect.z, .width = kProbeFootprintW, .depth = kProbeFootprintD,
 		.level = levels->highest, .yaw = 0, .scale = *scale};
 	if (const auto rejection = checkPlacement(map, candidate); !rejection) {

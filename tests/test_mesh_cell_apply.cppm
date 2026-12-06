@@ -21,6 +21,21 @@ module;
  *  M10 bindCellMapPlacements 返回下标而非 MeshRef.objectSlot → 「两种绑定一致」红。
  *  M11 buildCellMapRuntime 只收摆放引用的 asset（漏掉声明的可摆放资产）→
  *      「空图 + 已声明资产也建池」红（空图启动后第一栋摆放会找不到池）。
+ *  原生几何尺寸批（2026-12-06，`asset.size` 那一刀的引擎侧落点）：
+ *  M12 `placementTransform` 末尾 `glm::scale(m, geomScale)` 写回 `visual`（去掉逐轴除法）→
+ *      「原生几何尺寸 ⟹ 缩放 = 视觉÷原生」红（三轴同时按 geom 的倒数错，2.5/3.5 那枚一眼可见）。
+ *  M13 逐轴配对写错（y 除 geomDepth / z 除 geomHeight，或 x 用 geomHeight）→ 同用例红
+ *      （该用例三轴的 视觉/原生 比值刻意互不相等：0.5 / 1.0 / 0.25）。
+ *  M14 中心 y 改用缩放系数（`geomScale.y * 0.5`）而不是视觉高度（`visual.y * 0.5`）→ 同用例的
+ *      中心 y 红（geom≠1 时两者差一个 geom 倍数；proc_box 上恰好相等 = 单位盒把这条掩盖掉了）。
+ *  M15 `checkAssetInfo` 里原生三轴那条判据删掉 → 「原生尺寸非法」红（0 当除数 = inf 进
+ *      render list；反向半边：geom=1 的既有全部用例必须照旧绿，否则「恒拒」也能冒充判据）。
+ *  M16 `placementInfoFromNativeSize` 的轴序写成 width/depth/height = x/y/z（即高深互换）→
+ *      「目录条目轴序」红（sidecar 的 size 是 x/y/z，本模块字段序是 x/z/y）。
+ *  M17 `formatAssetDistribution` 的 kMaxListed 从 16 改回 8（村庄端到端前的值）→
+ *      「分布读数逐组点名到真实场景规模」红：尾部 asset 被刷成省略号，而成功路径的
+ *      `绑定 asset=…（…）` 那行读的就是这条串（端到端验收核对池容量的唯一读数）。
+ *      同用例的另一半钉"上限还在"（40 组仍以 …（共 40 组） 收尾），防"不截断"冒充判据。
  *  实测至少三条：见交付报告（改哪行 / 哪条断言红 / 已还原）。
  *
  * ## 期望值出处
@@ -112,9 +127,15 @@ void requireParked(const CellMap& map, const entt::registry& rg, entt::entity e,
 	CHECK(glm::length(glm::dvec3(tf.absolute[2])) == doctest::Approx(scale));
 }
 
-/** 单资产信息夹：调用方填真实 AABB（本模块只消费，不查 GPU 资源）。 */
+/** 单资产信息夹：调用方填真实 AABB（本模块只消费，不查 GPU 资源）。geom 留默认 1.0 = 单位盒。 */
 std::vector<PlacementAssetInfo> oneInfo(uint32_t asset, double w, double d, double h) {
 	return {PlacementAssetInfo{.asset = asset, .width = w, .depth = d, .height = h}};
+}
+
+/** 矩阵三列的长度（= 该局部轴的缩放系数；正交基下与分解方式无关，故可当闭式期望）。 */
+glm::dvec3 columnLengths(const glm::dmat4& m) {
+	return {glm::length(glm::dvec3(m[0])), glm::length(glm::dvec3(m[1])),
+		glm::length(glm::dvec3(m[2]))};
 }
 
 /** 绑定逐字段比对（id→entity→objectSlot 的「序 / 映射」都要钉，不只钉数量）。 */
@@ -429,6 +450,172 @@ TEST_CASE("mesh_cell_apply：buildCellMapRuntime 按 objectSlot 升序收录，�
 	CHECK(built->distribution.find("asset=5:2") != std::string::npos);
 	CHECK(built->distribution.find("asset=9:1") != std::string::npos);
 	CHECK(built->distribution.find("asset=99:1") != std::string::npos);
+}
+
+TEST_CASE("mesh_cell_apply：分布读数逐组点名到真实场景规模（截断只兜异常规模）") {
+	// 这条串不只是失败归因：`main:cell_map` 成功路径的 `绑定 asset=…（…）` 那行读的就是它，
+	// 而"每池几枚"是端到端验收核对池容量的**唯一**读数（qa/configs/village 实测 10 池）。
+	// M17（变异红线）：`formatAssetDistribution` 的 kMaxListed 从 16 改回原值 8 →
+	//   「asset=9 必须在串里」红（尾部两组被刷成省略号 ⟹ 池容量读不到）。
+	//   反向半边（同一用例、对称判据的另一半）：把上限删掉让它恒列全 →
+	//   「40 组时仍以 …（共 40 组） 收尾」红（否则"不截断"也能冒充判据）。
+	// 期望值出处 = qa/configs/village/scene.lua 的池容量（1 地形 + 9 可摆放），不抄被测实现。
+	CellMap doc = mapOf();  // 空图：分布只由 registry 里的 MeshRef 决定
+	entt::registry rg;
+	for (uint32_t asset = 0; asset < 10u; ++asset)
+		for (uint32_t i = 0; i <= asset; ++i)  // asset k 有 k+1 枚 ⟹ 每组数量互不相同
+			addSlot(rg, asset, asset * 100u + i);
+	auto built = buildCellMapRuntime(rg, doc, {});
+	REQUIRE(built.has_value());
+	for (uint32_t asset = 0; asset < 10u; ++asset) {
+		const std::string want = "asset=" + std::to_string(asset) + ":" + std::to_string(asset + 1);
+		CHECK(built->distribution.find(want) != std::string::npos);
+	}
+	CHECK(built->distribution.find("…（共") == std::string::npos);  // 10 池必须列全
+
+	entt::registry many;
+	for (uint32_t asset = 0; asset < 40u; ++asset)
+		addSlot(many, asset, asset);
+	auto manyBuilt = buildCellMapRuntime(many, doc, {});
+	REQUIRE(manyBuilt.has_value());
+	CHECK(manyBuilt->distribution.find("asset=9:1") != std::string::npos);
+	CHECK(manyBuilt->distribution.find("…（共 40 组）") != std::string::npos);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 原生几何尺寸（`asset.size` 那一刀的落点）：M12–M16
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("mesh_cell_apply：原生几何尺寸≠视觉尺寸 ⟹ 缩放=视觉÷原生（逐轴配对），中心 y 用视觉高度") {
+	// M12（去掉除法）/ M13（逐轴配对错）/ M14（中心改用缩放系数）三条红线的正靶。
+	// 期望值 = 手算闭式，且三轴的 视觉/原生 比值刻意互不相等（2 / 0.5 / 4）：
+	// 任何一处把 x/y/z 或 width/depth/height 与 geom* 配错对，都至少一枚列向量对不上。
+	// 全部取值是二进制精确的（2/4/8/0.5），所以这里用**逐位**相等而不是 Approx——
+	// 逐位断言才能把「其实没除」和「除了但顺序错」分开（Approx 会把 1 ulp 的差吞掉）。
+	CellMap doc = mapOf();  // baseY=1、levelHeight=0.25、unit=0.5、origin=(-2.5,-2.5)
+	doc.placements.push_back(placement(1u, kAsset, 1u, 2u, 2u, 3u, 0u, 0u, 1.0));
+	const std::vector<PlacementAssetInfo> infos = {PlacementAssetInfo{
+		.asset = kAsset, .width = 4.0, .depth = 8.0, .height = 2.0,
+		.geomWidth = 2.0, .geomDepth = 2.0, .geomHeight = 4.0}};
+
+	entt::registry rg;
+	const entt::entity slot = addSlot(rg, kAsset, 0u);
+	auto built = buildCellMapRuntime(rg, doc, infos);
+	REQUIRE(built.has_value());
+	REQUIRE(applyCellMap(rg, doc, *built, infos, nullptr).ok);
+
+	const auto& tf = rg.get<Transform>(slot);
+	// 视觉 = (x 4, y 2, z 8)；原生 = (x 2, y 4, z 2) ⟹ 缩放 = (2, 0.5, 4)
+	CHECK(tf.absolute[0].x == 2.0);
+	CHECK(tf.absolute[0].y == 0.0);
+	CHECK(tf.absolute[0].z == 0.0);
+	CHECK(tf.absolute[1].x == 0.0);
+	CHECK(tf.absolute[1].y == 0.5);   // 2 ÷ 4（配成 2÷2 会得 1.0 = M13 红）
+	CHECK(tf.absolute[1].z == 0.0);
+	CHECK(tf.absolute[2].x == 0.0);
+	CHECK(tf.absolute[2].y == 0.0);
+	CHECK(tf.absolute[2].z == 4.0);   // 8 ÷ 2（配成 8÷4 会得 2.0 = M13 红）
+	// 中心：x/z 由足迹定（yaw=0 ⟹ 足迹 2×3），y = 1 + 0×0.25 + 视觉高 2/2
+	CHECK(tf.absolute[3].x == -1.5);  // -2.5 + (1 + 2*0.5)*0.5
+	CHECK(tf.absolute[3].y == 2.0);   // M14：改用缩放系数会得到 1 + 0.5/2 = 1.25
+	CHECK(tf.absolute[3].z == -0.75);  // -2.5 + (2 + 3*0.5)*0.5
+	CHECK(tf.absolute[3].w == 1.0);
+}
+
+TEST_CASE("mesh_cell_apply：视觉=原生（真资产目录的形态）⟹ 缩放恰为 scale、中心 y = baseY+level×lh+scale×高/2") {
+	// 目录条目由 placementInfoFromNativeSize 建：两组同值。闭式期望照任务书口径手算：
+	// scale=0.9、高 2.5 ⟹ 三轴缩放 0.9；中心 y = 1 + 3×0.25 + 0.9×2.5/2 = 2.875。
+	// 这里用 Approx：(W×0.9)/W 在这三枚数上实测逐位 = 0.9，但那是数值的巧合不是恒等式，
+	// 断言不许依赖它（换一枚数就会漂 1 ulp ⟹ 随机红）。
+	const CellMap map = mapOf();
+	CellMap doc = map;
+	doc.placements.push_back(placement(1u, kAsset, 0u, 0u, 1u, 1u, 3u, 0u, 0.9));
+	const std::vector<PlacementAssetInfo> infos = {PlacementAssetInfo{
+		.asset = kAsset, .width = 2.5, .depth = 3.5, .height = 2.5,
+		.geomWidth = 2.5, .geomDepth = 3.5, .geomHeight = 2.5}};
+
+	entt::registry rg;
+	const entt::entity slot = addSlot(rg, kAsset, 0u);
+	auto built = buildCellMapRuntime(rg, doc, infos);
+	REQUIRE(built.has_value());
+	REQUIRE(applyCellMap(rg, doc, *built, infos, nullptr).ok);
+
+	const auto& tf = rg.get<Transform>(slot);
+	const glm::dvec3 len = columnLengths(tf.absolute);
+	CHECK(len.x == doctest::Approx(0.9));
+	CHECK(len.y == doctest::Approx(0.9));
+	CHECK(len.z == doctest::Approx(0.9));
+	CHECK(tf.absolute[3].y == doctest::Approx(2.875));
+	// 阳性锚点：0.9 与「没除」的 2.25 / 3.15 差得远，与「除错轴」的 0.9×(2.5/3.5) 也差得远
+	CHECK_FALSE(len.z == doctest::Approx(3.15));
+	CHECK_FALSE(tf.absolute[3].y == doctest::Approx(1.0 + 3 * 0.25 + 3.15 * 0.5));
+	// x/z：足迹 1×1 落在格 (0,0) ⟹ 中心 = -2.5 + (0+0.5)*0.5
+	CHECK(tf.absolute[3].x == doctest::Approx(-2.25));
+	CHECK(tf.absolute[3].z == doctest::Approx(-2.25));
+	(void)map;
+}
+
+TEST_CASE("mesh_cell_apply：原生尺寸非法（0 / 负 / NaN）= 写前拒绝并点名，geom=1 反向半边照旧绿") {
+	CellMap doc = mapOf();
+	doc.placements.push_back(placement(1u, kAsset, 0u, 0u, 1u, 1u, 0u, 0u, 1.0));
+	entt::registry rg;
+	const entt::entity e = addSlot(rg, kAsset, 0u);
+	auto built = buildCellMapRuntime(rg, doc, {});
+	REQUIRE(built.has_value());
+
+	const std::vector<PlacementAssetInfo> zero = {PlacementAssetInfo{
+		.asset = kAsset, .geomWidth = 0.0}};
+	const ApplyReport badZero = applyCellMap(rg, doc, *built, zero, nullptr);
+	CHECK(!badZero.ok);
+	CHECK(badZero.reason.find("原生几何尺寸非法") != std::string::npos);
+	requireSentinel(rg, e);
+
+	const std::vector<PlacementAssetInfo> neg = {PlacementAssetInfo{
+		.asset = kAsset, .geomHeight = -2.0}};
+	const ApplyReport badNeg = applyCellMap(rg, doc, *built, neg, nullptr);
+	CHECK(!badNeg.ok);
+	CHECK(badNeg.reason.find("原生几何尺寸非法") != std::string::npos);
+
+	const std::vector<PlacementAssetInfo> nan = {PlacementAssetInfo{
+		.asset = kAsset, .geomDepth = std::numeric_limits<double>::quiet_NaN()}};
+	const ApplyReport badNan = applyCellMap(rg, doc, *built, nan, nullptr);
+	CHECK(!badNan.ok);
+	CHECK(badNan.reason.find("原生几何尺寸非法") != std::string::npos);
+
+	// 文案不许互为子串：上面「视觉尺寸」那条用例断言的是"尺寸非正或非有限"，
+	// 若两条文案互相包含，M15（删掉原生判据）会让那一条也一起红 = 归因错到别的失败上。
+	CHECK(badZero.reason.find("尺寸非正或非有限") == std::string::npos);
+	requireSentinel(rg, e);
+
+	// 反向半边：geom 全 1（单位盒默认）必须过，否则「恒拒」能冒充这条判据生效
+	const auto ok = oneInfo(kAsset, 1.0, 1.0, 1.0);
+	CHECK(applyCellMap(rg, doc, *built, ok, nullptr).ok);
+}
+
+TEST_CASE("mesh_cell_apply：placementInfoFromNativeSize 钉轴序（x→宽 y→高 z→深）与非法尺寸出口") {
+	// M16。期望值出处 = 导出侧那枚 village_fence 的实测 AABB（宽 1 / 高 0.8 / 深 0.08）：
+	// 三轴互不相等，写成 width=x,height=z,depth=y 之类立刻红。
+	const std::array<double, 3> fence{1.0, 0.8, 0.08};
+	const auto entry = placementInfoFromNativeSize(7u, fence);
+	REQUIRE(entry.has_value());
+	CHECK(entry->asset == 7u);
+	CHECK(entry->width == 1.0);      // x
+	CHECK(entry->height == 0.8);     // y
+	CHECK(entry->depth == 0.08);     // z
+	CHECK(entry->geomWidth == entry->width);    // 两组同值 ⟹ 缩放 = scale
+	CHECK(entry->geomHeight == entry->height);
+	CHECK(entry->geomDepth == entry->depth);
+	// 缺省形态（单位盒先例）与目录条目的差别只有一个：geom 全 1
+	CHECK(PlacementAssetInfo{}.geomWidth == 1.0);
+	CHECK(PlacementAssetInfo{}.geomDepth == 1.0);
+	CHECK(PlacementAssetInfo{}.geomHeight == 1.0);
+	// 非法尺寸 = nullopt（调用方点名文件、不进目录）；0 是除数，负数翻面，NaN 传染整条矩阵
+	CHECK_FALSE(placementInfoFromNativeSize(1u, std::array<double, 3>{1.0, 0.0, 1.0}).has_value());
+	CHECK_FALSE(placementInfoFromNativeSize(1u, std::array<double, 3>{-1.0, 1.0, 1.0}).has_value());
+	CHECK_FALSE(placementInfoFromNativeSize(1u,
+		std::array<double, 3>{1.0, 1.0, std::numeric_limits<double>::quiet_NaN()}).has_value());
+	CHECK_FALSE(placementInfoFromNativeSize(1u,
+		std::array<double, 3>{1.0, std::numeric_limits<double>::infinity(), 1.0}).has_value());
 }
 
 }  // namespace RGL

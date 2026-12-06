@@ -936,13 +936,18 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		// 局部对象 UAF 教训，git:docs/archive/heap_texture_research.md §12.6/§12.7）
 		auto assets = uploadModelAssets(vkDevice, vkResources, samplers, assetTable, configs.scene,
 			configs.runtime.meshletAssets, meshletAssets, meshletGeometry);
-		// 场景默认的第二来源 = 资产 sidecar 的 `scene` 段（值在 models/*.rgl.lua，规则与判据
-		// → docs/场景配置下沉_plan.md）。🔴 **两条时序契约**：① 必须在 uploadModelAssets 之后
-		//    （profile 是它的产物）；② 必须在下面 uploadEnvironment 与 C2 的
-		//    registerSceneEntities **之前**（那两步才是吃 environment / lights 的人）。
-		//    SceneEnv 的两枚 ctx 由本调用补写（wireSceneEnvContexts 早于此处）——漏了就等于
-		//    出厂 AO 强度回到引擎默认 0。门关（无 sidecar scene 段）= 一条都不改。
-		applySceneDefaultsFromSidecars(configs.scene, assets, registry);
+		// 装配期「**sidecar 派生事实**」这一段（两步同一条缝、次序在定义处钉死）：
+		// ① 场景默认的第二来源 = 资产 sidecar 的 `scene` 段（值在 models/*.rgl.lua，规则与判据
+		//    → docs/场景配置下沉_plan.md）。🔴 **两条时序契约**：必须在 uploadModelAssets 之后
+		//    （profile 是它的产物）、在下面 uploadEnvironment 与 C2 的 registerSceneEntities
+		//    **之前**（那两步才是吃 environment / lights 的人）。SceneEnv 的两枚 ctx 由它补写
+		//    （wireSceneEnvContexts 早于此处）——漏了就等于出厂 AO 强度回到引擎默认 0。
+		//    门关（无 sidecar scene 段）= 一条都不改。
+		// ② CellMap 编辑器的可摆放资产目录（sidecar `asset.size` → registry.ctx()）：还多一条
+		//    时序契约 = 必须在 wireHotReload → wireCellMapDrain 之前（那条才从 ctx 取目录建池）。
+		//    没有任何 size 登记 = 不建目录 = 编辑器回落它的硬编码原型表（出厂 mesh_cell 场景
+		//    因此逐位不变）。
+		applySidecarDerivedFacts(configs.scene, assets, registry);
 		// RTGI 批 1 刀 5b：门开才真的建加速结构（门关一行都不执行）。这次真实调用是
 		// docs/rtgi批1_加速结构装配.md §6b 那条 M3 缺口的堵法——"扩展照 push 而特性结构不链"在
 		// vkCreateDevice 上零报错，只有第一次调 AS 构建入口才炸。
