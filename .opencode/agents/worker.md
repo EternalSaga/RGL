@@ -1,7 +1,7 @@
 ---
 description: 执行工人。接收主 agent 委派的具体工程任务（实现/调试/重构/验证），具备 build 级读写与命令执行能力。任务能独立验收、又值得从主 agent 的上下文里分出去时用它。
 mode: subagent
-model: opencode-go/hy4-flash-free
+model: gentoo9950x/Strata:flash-next
 permissions:
   - action: edit
     resource: "*"

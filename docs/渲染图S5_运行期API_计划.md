@@ -885,7 +885,8 @@ service 的基线必须是启动那一次 `assembleGraph` 的产物，不能为�
 5. `service.drain()`（新）——本帧入队的 edit 同帧试算，结果进结果表
 
 > 规划中的“编辑器 ticket drain”排在 `service.drain()` 之后；契约见
-> `docs/编辑器ticket通道_计划.md` §4.1（尚未实现，别按已存在写消费方）。
+> `docs/编辑器ticket通道_计划.md` §4.1（尚未实现；当前没有真实消费者，开工条件见该文 §6.0，
+> 别按已存在写消费方）。
 
 于是 REST 写请求的延迟 = **本帧入队 → 本帧 drain → 下一 tick 结算（≤1 帧）**，不是同帧。
 这是代码的实际顺序（`main_wiring` 把 drain 追加在 RPC tick 之后）；别按“同帧”写客户端。
