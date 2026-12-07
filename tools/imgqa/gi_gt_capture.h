@@ -7,6 +7,9 @@
 // 就是第二份真相：同一次 `/readback` 的容器自洽、同一组 cells 文件名、同一条「起跑前删」纪律
 // 会在两条臂上各自漂，而两边读数看起来仍可比（AGENTS 哲学第 1 条）。所以这里只留
 // **输入字节 → 类型化容器**与**输出根的清理**，不含任何判据/统计。
+// ⚠ 整份读文件那三行（打开 / 读全 / 失败抛）**不在本头**：已并入 `imgqa_io.h`，本段各调用点带
+//   `"gi-gt: 读不到文件 "` 前缀调它。这里只剩 `readGiGtBin` —— 它多的是"文件不在 = 产物没落盘"
+//   这条归因守卫，不是 IO 样板。
 #include "imgqa.h"
 #include "readback.h"
 
@@ -17,12 +20,6 @@
 #include <vector>
 
 namespace RGL::imgqa {
-
-/// 读文本文件；读不到 = 抛（点名文件与仪器）。
-[[nodiscard]] std::string readGiGtFileText(const std::filesystem::path& path);
-
-/// 读二进制文件；读不到 = 抛。
-[[nodiscard]] std::vector<uint8_t> readGiGtFileBytes(const std::filesystem::path& path);
 
 /// `GET /state` → 渲染尺寸（readback 容器三方对账的分母）。
 [[nodiscard]] ReadbackFrameSize parseGiGtStateSize(const std::string& body);

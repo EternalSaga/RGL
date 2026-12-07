@@ -12,13 +12,11 @@
 #include "engine_profile_camera.h"
 #include "engine_profile_copy.h"
 #include "engine_profile_gates.h"
-#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
+#include "imgqa_io.h"  // 读写唯一口径层；本文件的 readFile / 写文件副本已全部并入它
 
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <iomanip>
-#include <iterator>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -36,14 +34,6 @@ namespace {
 // 工程根下合成 profile 的模板目录（render_graph.lua / camera.lua 从这里拷）。
 std::string profileTemplate() { return projectRoot() + "/qa/configs/analytic"; }
 
-std::string readFile(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
 /// 从**引擎解析器源码**抽「配置解析器认识的根级键」。
 /// 不手抄白名单：手抄的会和解析器一起漂移，最后变成"看起来在检查其实什么都没检查"
 /// ——那比不检查更糟。两种读取形态都要覆盖（实测各配置模块用的不一样，只覆盖一种会
@@ -57,7 +47,7 @@ std::string readFile(const fs::path& p)
 ///   而 `just gates` 完全听不见（它不编 imgqa）。误报与静默失效在这里同样贵。
 std::set<std::string> knownRootKeys(const std::string& implRel)
 {
-    const std::string src = readFile(fs::path(projectRoot()) / implRel);
+    const std::string src = readTextFile(fs::path(projectRoot()) / implRel);
     // raw string 用 rx 定界符：模式内容里有 `)"`（捕获组收尾紧跟引号），
     // 裸 R"(...)" 会被提前终止（实测踩过）。
     static const std::regex reRoot(R"rx(root\[\s*"([a-z_]{2,26})"\s*\])rx");
@@ -124,7 +114,7 @@ void requireLuaSyntax(const std::string& dir)
 {
     std::string bad;
     for (const auto& e : fs::directory_iterator(dir)) {
-        if (e.path().extension() != ".lua" || bracesBalanced(readFile(e.path())))
+        if (e.path().extension() != ".lua" || bracesBalanced(readTextFile(e.path())))
             continue;
         if (!bad.empty())
             bad += ", ";
@@ -338,7 +328,7 @@ void applyCameraLua(const std::string& outDir, const ProfileOpts& o)
     if (!o.hasCamera && o.cameraFrameYaw == 0.0 && o.cameraFrameDolly == 0.0)
         return;  // 三处都没要求 ⟹ 不产出 camera.lua（保持既有合成判据的逐位行为）
     const std::string path = outDir + "/camera.lua";
-    std::string cam = readFile(fs::exists(path) ? path : profileTemplate() + "/camera.lua");
+    std::string cam = readTextFile(fs::exists(path) ? path : profileTemplate() + "/camera.lua");
     if (o.hasCamera) {
         const auto vec = [](const std::array<double, 3>& a) {
             std::ostringstream s;
@@ -434,7 +424,7 @@ namespace {
 /// 出图名与帧号是 `POST /shot` 的请求字段，尺寸走 `applyShotGate` 的 `headless_size`。
 void applyDeliveryRuntimeLua(const std::string& outDir, const ProfileOpts& o)
 {
-    std::string rt = readFile(outDir + "/runtime.lua");
+    std::string rt = readTextFile(outDir + "/runtime.lua");
     replaceValue(rt, "runtime.lua", "headless", "true");
     // 尺寸覆写是**可选**的（默认关：现有判据全部钉 1280×720，隐式改尺寸 = 换口径）。
     // 表值必须走 replaceTableValue，理由见其注释（replaceValue 会截在花括号里的逗号；
@@ -480,7 +470,7 @@ void applyDeliveryRuntimeLua(const std::string& outDir, const ProfileOpts& o)
 /// 同一个 `dg` 上改完再一次性写盘（早写一次 = picking 覆写被丢掉）。
 void applyDeliveryDiagnosticsLua(const std::string& outDir, const ProfileOpts& o)
 {
-    std::string dg = readFile(outDir + "/diagnostics.lua");
+    std::string dg = readTextFile(outDir + "/diagnostics.lua");
     replaceValue(dg, "diagnostics.lua", "rpc", "true");
     replaceValue(dg, "diagnostics.lua", "rpc_port", std::to_string(8788));
     // ⚠ picking 覆写门在下面（同一个 dg 上继续改），所以这里**不**提前 writeTextFile
@@ -496,7 +486,7 @@ void applyDeliveryDiagnosticsLua(const std::string& outDir, const ProfileOpts& o
 /// 四个门默认全关 = 只重写 taa 块 = 逐位今天（`rewriteTaaBlock` 的默认态约定）。
 void applyDeliverySceneLua(const std::string& outDir, const ProfileOpts& o)
 {
-    std::string sc = readFile(outDir + "/scene.lua");
+    std::string sc = readTextFile(outDir + "/scene.lua");
     if (o.overrideEnvIntensity) {
         std::ostringstream v;
         v << std::setprecision(9) << o.envIntensity;

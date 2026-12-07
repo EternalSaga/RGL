@@ -6,12 +6,11 @@
 #include "imgqa.h"
 #include "readback.h"         // ReadbackBundle（`Engine::readback` 的返回型在 imgqa.h 里只是前置声明）
 #include "imgqa_lua_data.h"  // parseLuaFile（插入前的锚点计数）
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / writeTextFile）
 
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -28,26 +27,6 @@ double secondsSince(Clock::time_point start)
     return std::chrono::duration<double>(Clock::now() - start).count();
 }
 
-/// 读文本 / 写字本（失败即抛，消息点名文件）。
-/// 🔴 为什么不复用 `gi_gt_capture.cpp` 的 `readGiGtFileText`：那份的报错写死
-/// 「gi-gt: 读不到文件 …」，2AFC 用它会把排查者送到另一台仪器那里去（归因指错人）。
-/// 两份都是 6 行 I/O 样板，**判据口径**没有任何一份住在里面——复制的是样板，不是口径。
-std::string readText(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("gi-ab: 读不到文件 " + p.string());
-    return {std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
-void writeText(const fs::path& p, const std::string& text)
-{
-    std::ofstream out(p, std::ios::binary | std::ios::trunc);
-    if (!out)
-        throw std::runtime_error("gi-ab: 写不进文件 " + p.string());
-    out << text;
-}
-
 /// `rtgi` 表里某枚键出现了几次。表不在 = 抛。
 ///
 /// 🔴 **必须数文本**：真 Lua 会把同名键折叠成最后一条，`LuaValue::names` 上「两枚 reference」
@@ -62,7 +41,8 @@ uint32_t countRtgiKey(const fs::path& runtimeLua, const char* key)
             "（`reference = true,`）根本不存在，插进去的键不会属于这张表："
             + runtimeLua.string());
     return static_cast<uint32_t>(
-        countTableKeyHits(readText(runtimeLua), "rtgi", key, "runtime.lua"));
+        countTableKeyHits(readTextFile(runtimeLua, "gi-ab: 读不到文件 "), "rtgi", key,
+            "runtime.lua"));
 }
 
 /// 整份复制冻结目录到副本目录（先删旧的：上一轮 GT 臂注入的 `direct_gt` 留在 bake 臂副本里
@@ -91,9 +71,9 @@ void injectDirectGt(const fs::path& runtimeLua)
         throw std::runtime_error("gi-ab: 副本 runtime.lua 的 `rtgi` 表里 `reference` 命中 "
             + std::to_string(anchors) + " 次（期望恰 1）——它是 direct_gt 注入行的锚，"
               "锚不唯一时插入位置由不了我们，两臂的差异也就无从保证");
-    std::string text = readText(runtimeLua);
+    std::string text = readTextFile(runtimeLua, "gi-ab: 读不到文件 ");
     insertAfterKey(text, "runtime.lua", "reference", "        direct_gt = true,\n");
-    writeText(runtimeLua, text);
+    writeTextFile(runtimeLua, text, "gi-ab: 写不进文件 ");
 }
 
 /// 一个机位的一次采集（GT 臂多两步：`/readback` 缓存 + `/gt-direct` 安装纹理）。

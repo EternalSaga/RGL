@@ -3,31 +3,15 @@
 
 #include "engine_profile_camera.h"
 
-#include <fstream>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
 
 #include "engine_lua_edit.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / writeTextFile）
 
 namespace RGL::imgqa {
 namespace {
-
-std::string readText(const std::string& path)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + path);
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
-void writeText(const std::string& path, const std::string& text)
-{
-    std::ofstream out(path, std::ios::binary);
-    if (!out)
-        throw std::runtime_error("写不进文件: " + path);
-    out.write(text.data(), static_cast<std::streamsize>(text.size()));
-}
 
 /// 从 `scene.lua` 文本抽 `scene_profile = "<name>"` 的值（未注释行）。
 std::string deliverySceneProfileName(const std::string& sceneLua)
@@ -52,15 +36,15 @@ void writeCameraIntoSceneProfile(const std::string& outDir, const std::string& p
     const std::string& target)
 {
     const std::string scenePath = outDir + "/scene.lua";
-    const std::string profile = deliverySceneProfileName(readText(scenePath));
+    const std::string profile = deliverySceneProfileName(readTextFile(scenePath));
     if (profile.empty())
         throw std::runtime_error("camera.lua 没有未注释的 position，且 scene.lua 没有 "
             "scene_profile ⟹ 不知道机位该写哪");
     const std::string profilePath = outDir + "/scenes/" + profile + ".lua";
-    std::string sceneProfile = readText(profilePath);
+    std::string sceneProfile = readTextFile(profilePath);
     subLuaLine(sceneProfile, "position", pos, profilePath);
     subLuaLine(sceneProfile, "target", target, profilePath);
-    writeText(profilePath, sceneProfile);
+    writeTextFile(profilePath, sceneProfile);
 }
 
 }  // namespace RGL::imgqa

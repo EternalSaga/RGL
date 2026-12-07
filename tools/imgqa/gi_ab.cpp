@@ -53,8 +53,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -223,19 +221,9 @@ void writePairArtifacts(const GiAbSession& s, const GiAbKeyEntry& e)
     write(name, right);
 }
 
-/// 本仪器交付物（key.json / README）的写文件：失败抛且文案点名 `gi-ab`。
-/// ⚠ 这是第 6 份写文件副本，**不在本批清单内**（任务只点名 5 份）。它原名 `writeTextFile`，与本批
-///   新增的 `imgqa_io.h::writeTextFile` 同名 ⟹ 一个 TU 里两个同名写函数（本份住匿名 namespace
-///   会遮住外层那份，编得过但没人会去看绑定的是谁）。先改名消除冲突，**行为一字未改**；
-///   下一批合并时要带上前缀（本份文案 = "gi-ab: 写不出 "，与共用层的 "写不进文件: " 不同）。
-void writeGiAbTextFile(const std::string& path, const std::string& text)
-{
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    if (!out)
-        throw std::runtime_error("gi-ab: 写不出 " + path);
-    out << text;
-}
-
+/// 落全部交付物：配对图（`writePairArtifacts`）+ 答案键 + README。
+/// 文本两份走共用层 `writeTextFile` 并带本仪器前缀（文案 = `gi-ab: 写不出 `，与合并前逐字同）：
+/// 键与 README 写失败必须抛，否则下一轮算分吃的是上一轮的键。
 void writeArtifacts(GiAbSession& s)
 {
     for (const auto& e : s.entries)
@@ -248,8 +236,8 @@ void writeArtifacts(GiAbSession& s)
     key.sideHeight = s.height;
     key.seamPx = kGiAbSeamPx;
     key.pairs = s.entries;
-    writeGiAbTextFile(giAbKeyPath(), giAbKeyJson(key));
-    writeGiAbTextFile(giAbReadmePath(), giAbReadmeText());
+    writeTextFile(giAbKeyPath(), giAbKeyJson(key), "gi-ab: 写不出 ");
+    writeTextFile(giAbReadmePath(), giAbReadmeText(), "gi-ab: 写不出 ");
 }
 
 /**

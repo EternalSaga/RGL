@@ -4,6 +4,7 @@
 
 #include "gi_gt_capture.h"
 #include "gi_gt_pixel_direct_io.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile）
 #include "rtgi_grid.h"  // gridCellsName / gridSurfaceCellsName
 
 #include <algorithm>
@@ -240,13 +241,15 @@ GiGtBistroRun measureGiGtBistro(const ProbeGrid& grid, uint32_t raysHigh)
     printEngineDirectSummary();
 
     requireGiGtBundleFiles(run.bundle);
-    run.renderOrigin = parseGiGtManifestOrigin(readGiGtFileText(run.bundle.manifest),
-        run.entries);
+    run.renderOrigin = parseGiGtManifestOrigin(
+        readTextFile(run.bundle.manifest, "gi-gt: 读不到文件 "), run.entries);
     for (size_t i = 0; i < run.bundle.files.size(); ++i)
-        run.layers.push_back(parseReadbackLayer(readGiGtFileBytes(run.bundle.files[i]),
+        run.layers.push_back(parseReadbackLayer(
+            readBinaryFile(run.bundle.files[i], "gi-gt: 读不到文件 "),
             std::string(RGL::kRawReadbackAttachments[i])));
 
-    const std::vector<uint8_t> directBytes = readGiGtFileBytes(directPath);
+    const std::vector<uint8_t> directBytes =
+        readBinaryFile(directPath, "gi-gt: 读不到文件 ");
     run.directFileBytes = directBytes.size();
     const GiGtDirectFile direct = parseGiGtDirectFile(directBytes);
     run.directWidth = direct.width;

@@ -1,15 +1,13 @@
 // 交付/合成共用例外门（第 4..8 枚）——从 `engine_profile.cpp` 原样搬出（一字未改语义），
 // 搬出理由与五条门的共同契约 = `engine_profile_gates.h` 头注。
 #include "engine_profile_gates.h"
-#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
+#include "imgqa_io.h"  // 读写唯一口径层；本文件的 readFile / 写文件副本已全部并入它
 
 #include "imgqa.h"
 #include "engine_lua_edit.h"
 
 #include <filesystem>
-#include <fstream>
 #include <iomanip>
-#include <iterator>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -20,17 +18,6 @@ namespace fs = std::filesystem;
 
 namespace RGL::imgqa {
 namespace {
-
-// ⚠ 本文件与 engine_profile.cpp 各还留着一份同名 `readFile`（三行 stdlib 的重复）：**本批只收了
-// 写侧**（5 份 writeFile/writeFileText → `imgqa_io.h::writeTextFile`），这两份读侧没在清单里，
-// 登记待下一批（其余残留同形件 → `imgqa_io.h` 头注「不在本层的重复」）。
-std::string readFile(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
 
 /**
  * 块内键的**写后读回**（第 6/7 例外门共用）。读回的是 `topLevelValueOf(表名)` 拿到的**整块
@@ -69,7 +56,7 @@ void applyShadowRouteGate(const std::string& dir, const ProfileOpts& o)
     if (mode != "none" && mode != "csm" && mode != "pcss" && mode != "evssm")
         throw std::runtime_error("overrideShadowRoute=true 而 shadowRouteMode='" + mode
             + "' 不是 none|csm|pcss|evssm 之一（拼错的档名引擎只在启动期喊，本工具在生成期就拒）");
-    std::string sh = readFile(dir + "/shadow.lua");
+    std::string sh = readTextFile(dir + "/shadow.lua");
     overrideTopLevelValue(sh, "shadow.lua", "mode", "\"" + mode + "\"");
     // izb 强制关：整值换成**最小子表** `{ on = false }`（引擎硬切后只收子表形态，扁平
     // 布尔 = 启动报错）。留着它 = 硬影 mask 乘在软影之上 = 测的不是滤波轴（§4.1）。
@@ -107,7 +94,7 @@ void applyShadowRouteGate(const std::string& dir, const ProfileOpts& o)
 void ensureRpcProfileForm(const std::string& dir, int port)
 {
     const std::string file = "diagnostics.lua";
-    std::string dg = readFile(dir + "/" + file);
+    std::string dg = readTextFile(dir + "/" + file);
     const std::string portText = std::to_string(port);
     for (const auto& [key, value] : std::vector<std::pair<std::string, std::string>>{
              {"rpc", "true"}, {"rpc_port", portText}}) {
@@ -147,7 +134,7 @@ void applyShotGate(const std::string& dir, const ProfileOpts& o)
     if (o.shotFrame < 0)
         throw std::runtime_error("shotFrame 不能为负: " + std::to_string(o.shotFrame));
     const std::string want = std::to_string(o.size[0]) + ", " + std::to_string(o.size[1]);
-    std::string rt = readFile(dir + "/runtime.lua");
+    std::string rt = readTextFile(dir + "/runtime.lua");
     replaceTableValue(rt, "runtime.lua", "headless_size", want);
     // 写后读回：`replaceTableValue` 自带「扁平数值表」形状自检，但它证明不了**数值**是我们要的
     // 那一组（尺寸错 = 全部闭式取景错位，而判据可能照旧自洽地绿）。
@@ -173,7 +160,7 @@ void applyShadowLodGate(const std::string& dir, const ProfileOpts& o)
 {
     if (!o.overrideShadowLod)
         return;
-    std::string rt = readFile(dir + "/runtime.lua");
+    std::string rt = readTextFile(dir + "/runtime.lua");
     const std::string v = std::to_string(o.shadowLodValue);
     overrideValueInTable(rt, "runtime.lua", "meshlet", "shadow_lod", v);
     requireBlockKey(rt, "runtime.lua", "meshlet", "shadow_lod", v);
@@ -192,7 +179,7 @@ void applyShadowForceCascadeGate(const std::string& dir, const ProfileOpts& o)
 {
     if (!o.overrideShadowForceCascade)
         return;
-    std::string sh = readFile(dir + "/shadow.lua");
+    std::string sh = readTextFile(dir + "/shadow.lua");
     const std::string v = std::to_string(o.shadowForceCascadeValue);
     overrideValueInTable(sh, "shadow.lua", "csm", "force_cascade", v);
     requireBlockKey(sh, "shadow.lua", "csm", "force_cascade", v);
@@ -214,7 +201,7 @@ void applyDeliveryEntitiesGate(const std::string& dir, const ProfileOpts& o)
     if (o.deliveryEntitiesLua.empty())
         throw std::runtime_error("overrideDeliveryEntities=true 而 deliveryEntitiesLua 为空"
             "——装进场景的是哪个实体都不知道，拒绝生成");
-    std::string sc = readFile(dir + "/scene.lua");
+    std::string sc = readTextFile(dir + "/scene.lua");
     overrideTopLevelValue(sc, "scene.lua", "entities", "{ " + o.deliveryEntitiesLua + " }");
     const std::string back = topLevelValueOf(sc, "entities", "scene.lua");
     if (back.find(o.deliveryEntitiesLua) == std::string::npos)
@@ -234,7 +221,7 @@ void applyCoordinateRebaseGate(const std::string& dir, const ProfileOpts& o)
 {
     if (!o.overrideCoordinateRebase)
         return;
-    std::string rt = readFile(dir + "/runtime.lua");
+    std::string rt = readTextFile(dir + "/runtime.lua");
     const std::string v = o.coordinateRebaseValue ? "true" : "false";
     overrideValueInTable(rt, "runtime.lua", "coordinate", "rebase", v);
     requireBlockKey(rt, "runtime.lua", "coordinate", "rebase", v);
@@ -291,7 +278,7 @@ void applyWetContrastGate(const std::string& dir, const ProfileOpts& o)
 {
     if (!o.overrideWetContrast)
         return;
-    std::string rt = readFile(dir + "/runtime.lua");
+    std::string rt = readTextFile(dir + "/runtime.lua");
     const std::string block = topLevelValueOf(rt, "wet", "runtime.lua");
     const double d = o.wetContrastBias;
     const double lo = blockNumber(block, "runtime.lua", "wet", "rough_lo") - d;

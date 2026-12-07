@@ -22,21 +22,33 @@
 // 字节进 / 字节出 + 一条"打不开就说不出话"的失败约定。它不认识 manifest、不认识 lua、不认识
 // 任何一台仪器的文件名与判据；换库（`std::expected` 传播错误 / mmap）只动这里。
 // 报错前缀留在调用方是**有意的**：`ao-gt: 读不到文件 …` 与 `gi-ab: 读不到 …` 各点自己仪器的名，
-// 排查者按文案找仪器。丢掉前缀 = 把排查者送到别的仪器那里去（`gi_ab_capture.cpp:33` 的注释为
-// 同一条理由拒绝复用 `gi_gt_capture.cpp` 的读函数）。
+// 排查者按文案找仪器。三个函数的 `errorPrefix` 默认值就是各份副本原来的文案；没有这个参数，
+// 各仪器只能继续抄一份样板来保住自己的名字（`gi_ab_capture.cpp` 合并前的注释就是这么写的）。
 //
-// ## 不在本层的重复（只登记，本批不动）
+// ## 不在本层的重复（登记，本批不动）
 //
-//   · `engine_profile.cpp:39` 与 `engine_profile_gates.cpp:27` 各还有一份名为 `readFile` 的读文本
-//     （本批只收了它们那两份**写**）；
-//   · `gi_gt_capture.cpp:40` `readGiGtFileText`、`gi_ab_capture.cpp:35` `readText` /
-//     `gi_ab_capture.cpp:43` `writeText` 同形；
-//   · `gi_ab.cpp:226` 是第 6 份写副本。**本批把它从 `writeTextFile` 改名成
-//     `writeGiAbTextFile`**：本层函数就叫 `writeTextFile`，同一个 TU 里出现两个同名写函数会遮住
-//     共用层那份（编得过，但没人会去核对绑定的是谁）；**行为一字未改**，下一批合并时要带前缀
-//     （它自己的文案 = `gi-ab: 写不出 `，与本层的 `写不进文件: ` 不同）。
+// 第 1 批收了 21 份读 + 5 份写；第 2 批收了 `engine_profile.cpp` / `engine_profile_gates.cpp`
+// 的 `readFile`、`engine_profile_camera.cpp` 的 `readText` / `writeText`、`gi_gt_capture.cpp` 的
+// `readGiGtFileText` / `readGiGtFileBytes`、`gi_ab_capture.cpp` 的 `readText` / `writeText`、
+// `gi_ab.cpp` 的 `writeGiAbTextFile`。**下面 A–D 仍未收，别当已合并。**
 //
-// 要不要一起收，等下一批按同样口径量，不在这里顺手改。
+// A. 同形、只差文案前缀 ⟹ 下一批带前缀直接并入（括号里是它现在的原话）：
+//    · `judgments_table.cpp` `readWholeFile`（`判据数据档打不开: ` + 路径）
+//    · `imgqa_lua_data.cpp` `readFileOrThrow`（`读不到数据档: ` + 路径）
+//    · `regions_instrument.cpp` `readBytesOrThrow`（`regions：读不到文件 ` + 路径）
+// B. 文案不是「前缀 + 路径」形态——路径后面还挂一句"怎么办 / 归因方向"，前缀参数装不下。收它们
+//    要先给本层定一件事：加后缀参数，还是像 `rtgi_grid_engine.cpp::readGridBin` 那样 catch 住再
+//    改写文案（已有先例，但那是把共用层的消息扔掉重来）。**这是 API 决定，不是搬移**：
+//    `gi_ab_score.cpp` `readWholeText`、`gi_ab_artifact.cpp::giAbReadKey`、
+//    `gi_gt_direct_io.cpp::readBytes(path, what)`、`regions_instrument.cpp::readFrameManifest`。
+// C. 带领域守卫，**本层不该收**（守卫就是它的价值）：`gi_gt_capture.cpp::readGiGtBin` 与
+//    `ao_gt.cpp::readBin`（先 `fs::exists` 才报"没落盘"，把"文件不在"和"打不开"分成两条归因）、
+//    `rtgi_grid_engine.cpp::readGridBin`、`rtgi_hits.cpp::readBinOrThrow`。
+// D. selftest 专用的裸读写（`selftest_shadow_profile.cpp` 两份 / `selftest_gi_ab_disk.cpp` 两份
+//    / `selftest_rtgi.cpp` 一份）：五份全都不检查打开失败，其中 `selftest_shadow_profile.cpp`
+//    那份读还少了 `ios::binary`——同头注上面那两类漂移，但只喂测试自己写的临时文件，下一条断言
+//    就会红，不算"静默拿旧产物"。要不要收取决于一个还没定的问题：selftest 里"打不开"该报成
+//    IO 失败还是判据失败。
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -69,8 +81,11 @@ namespace RGL::imgqa {
 /// 口径一致）：打开成功但中途写失败（磁盘满）不在本层，未加 `out.good()` 复查。
 /// @param p 路径（父目录不存在 = 打不开 = 抛；建目录是调用方的职责）。
 /// @param text 要写的全文。
-/// @throw std::runtime_error 打不开（父目录不存在、无权限、是目录），消息 = `"写不进文件: " + p`。
-void writeTextFile(const std::filesystem::path& p, std::string_view text);
+/// @param errorPrefix 失败文案前缀，最终消息 = `errorPrefix + p.string()`；各台仪器点自己的名
+///        （与两个读函数的口径一致：`gi-ab: 写不出 …` 这类前缀是排查者找仪器的入口）。
+/// @throw std::runtime_error 打不开（父目录不存在、无权限、是目录），消息 = `errorPrefix + p`。
+void writeTextFile(const std::filesystem::path& p, std::string_view text,
+    const char* errorPrefix = "写不进文件: ");
 
 }  // namespace RGL::imgqa
 

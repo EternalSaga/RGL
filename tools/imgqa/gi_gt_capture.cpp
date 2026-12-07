@@ -1,14 +1,15 @@
-// gi_gt_capture.cpp —— 两段共用的读盘 / manifest 解析 / 陈旧产物删除（缝 → .h）。
+// gi_gt_capture.cpp —— 两段共用的读盘守卫 / manifest 解析 / 陈旧产物删除（缝 → .h）。
+// 整份读文件的**口径**已并入 `imgqa_io.h`（`readTextFile` / `readBinaryFile`，前缀仍写本仪器名）；
+// 这里只留 `readGiGtBin` 那层"文件不在 = 产物没落盘"的归因守卫。
 #include "gi_gt_capture.h"
 
 #include "gi_gt.h"
 #include "gi_gt_probe_direct.h"  // kGiGtProbeDirectName（起跑前一并删除的启动期产物）
+#include "imgqa_io.h"  // 文件读写唯一口径层（readBinaryFile）
 #include "rtgi_grid.h"
 
 #include <cmath>
 #include <cstdio>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -36,23 +37,6 @@ std::array<double, 3> readVec3(const json& j, const char* what)
 }
 
 }  // namespace
-
-std::string readGiGtFileText(const fs::path& path)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("gi-gt: 读不到文件 " + path.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
-std::vector<uint8_t> readGiGtFileBytes(const fs::path& path)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("gi-gt: 读不到文件 " + path.string());
-    return std::vector<uint8_t>{std::istreambuf_iterator<char>{in},
-        std::istreambuf_iterator<char>{}};
-}
 
 ReadbackFrameSize parseGiGtStateSize(const std::string& body)
 {
@@ -119,7 +103,7 @@ std::vector<uint8_t> readGiGtBin(const fs::path& path, const char* what)
     if (!fs::exists(path))
         throw std::runtime_error("gi-gt: 读不到 " + path.string() + "——" + what
             + "（rtgi 门没开 / RT 能力不齐 / 烘焙崩在落盘之前？）");
-    return readGiGtFileBytes(path);
+    return readBinaryFile(path, "gi-gt: 读不到文件 ");
 }
 
 void clearGiGtStaleArtifacts(uint32_t raysHigh, const char* outRoot)

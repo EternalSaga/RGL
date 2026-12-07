@@ -29,11 +29,12 @@ std::vector<uint8_t> readBinaryFile(const std::filesystem::path& p, const char* 
         std::istreambuf_iterator<char>{}};
 }
 
-void writeTextFile(const std::filesystem::path& p, std::string_view text)
+void writeTextFile(const std::filesystem::path& p, std::string_view text,
+    const char* errorPrefix)
 {
     std::ofstream out(p, std::ios::binary | std::ios::trunc);
     if (!out)
-        throw std::runtime_error("写不进文件: " + p.string());
+        throw std::runtime_error(std::string(errorPrefix) + p.string());
     out << text;
 }
 

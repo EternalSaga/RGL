@@ -27,6 +27,7 @@
 #include "gi_gt_config.h"  // 冻结配置语义自检（proc / bistro 两段共用）
 #include "gi_gt_direct.h"  // 直接辐照度 GT 臂（三路分解的 representation/total）
 #include "gi_gt_truncation.h"  // 第四路：同位置探针 SH9 截断（纯截断，无网格插值）
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile）
 #include "rtgi_grid.h"  // gridCellsName / gridSurfaceCellsName / kGridRayMultiplier / kGridRaysName
 #include "rtgi_hits.h"  // loadRtgiSceneFacts
 
@@ -94,10 +95,11 @@ GiGtRun measureGiGt(const RtgiSceneFacts& facts, const ProbeGrid& grid, uint32_t
     }
 
     requireGiGtBundleFiles(run.bundle);
-    run.renderOrigin = parseGiGtManifestOrigin(readGiGtFileText(run.bundle.manifest),
-        run.entries);
+    run.renderOrigin = parseGiGtManifestOrigin(
+        readTextFile(run.bundle.manifest, "gi-gt: 读不到文件 "), run.entries);
     for (size_t i = 0; i < run.bundle.files.size(); ++i)
-        run.layers.push_back(parseReadbackLayer(readGiGtFileBytes(run.bundle.files[i]),
+        run.layers.push_back(parseReadbackLayer(
+            readBinaryFile(run.bundle.files[i], "gi-gt: 读不到文件 "),
             std::string(RGL::kRawReadbackAttachments[i])));
 
     const fs::path root = fs::path(buildRglDir());
