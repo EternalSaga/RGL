@@ -28,6 +28,10 @@ just smoke --set 'diagnostics:picking=true'   # 任意键注入；字符串值�
 ```
 
 - `--set` 用**裸文件名前缀**（`shadow` 不是 `shadow.lua`）；不带前缀 = `runtime.lua`。
+- `--from-build` 以 `build/rgl/` 的配置副本为基准（默认基准 = 仓库 `configs/`）；它**不豁免**
+  陈旧产物检查。`--allow-stale` 才允许旧 SPV/旧二进制出图，并在日志留痕。
+- `--sync`（= `VK_LAYER_VALIDATE_SYNC=1`）开 VVL 同步验证；hazard 以 `[error]` 落日志 ⟹
+  直接计入 errors。坑与阳性锚点 → `docs/检查机制.md` 的「运行期冒烟闸门」。
 - **出图只有 RPC `POST /shot` 一条路**；`/shot` 的回读录在 imgui 之前 ⟹ **截 UI 必须外部截图**。
 - 工具表达不了的配置（机位、场景构成）：改**仓库** `configs/` 后 `just build` 再跑。
 

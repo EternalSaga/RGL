@@ -162,7 +162,7 @@ export Image2D cleared(const Fixture& fx, vk::Format fmt, uint32_t w, uint32_t h
 
 // 设备级用例归入 gpu **测试套件**。是套件不是 tag —— 本项目 doctest 2.5.3 的
 // TEST_CASE 宏只接受一个参数（tag 形态在该构建里不存在），而套件过滤是一等公民
-// （-ts / -tse），入口见 Justfile 的 just test / just test-all。
+// （-ts / -tse），入口见 `just/tests.just` 的 just test / just test-all。
 TEST_SUITE("gpu") {
 
 using RGL::testing::gpu::cleared;

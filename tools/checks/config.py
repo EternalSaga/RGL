@@ -335,11 +335,11 @@ JUDGMENTS_TABLE_GLOBS = ("judgments_table*.cpp", "data/judgments*.lua")
 # 文档指针有效性（rules_text.doc_pointer_checks，§1.7）：
 # 扫描面 = 下列目录（按后缀白名单）+ 下列散文件；排除目录 = 生成物 / 依赖 / 日志 / 离线文献。
 DOC_POINTER_DIRS = ("docs", "rgl", "tests", "tools", "cmake", "configs", "qa",
-                    "third_party", "script_spike", ".opencode")
+                    "third_party", "script_spike", ".opencode", "just")
 DOC_POINTER_FILES = ("AGENTS.md", "Justfile")
 DOC_POINTER_SUFFIXES = frozenset({
     ".md", ".py", ".cpp", ".cppm", ".h", ".hpp", ".slang", ".lua", ".cmake",
-    ".txt", ".json", ".jsonl", ".toml", ".yaml", ".yml",
+    ".txt", ".json", ".jsonl", ".toml", ".yaml", ".yml", ".just",
 })
 # tools/checks/ 不参与：规则自身与本文档必然写出被禁名（写了才拦得住别人）。
 # qa/log/ 是历史调用台账（追加式日志，指针当时为真、不回改）。
@@ -349,9 +349,9 @@ DOC_POINTER_SUFFIXES = frozenset({
 # 恢复的旧目录被当成现行文档重新扫（归档指针按 `git:docs/archive/…` 引用）。
 DOC_POINTER_EXCLUDE_DIRS = ("tools/checks/", ".opencode/node_modules/", "qa/log/",
                             "docs/参考资料/", "docs/archive/", "third_party/")
-# 路径形如 `<root>/….md` 的引用（rules_text 用它拼正则）——只认仓库根起的项目目录
+# 路径形如 `<root>/…` 的引用（rules_text 用它拼正则）——只认仓库根起的项目目录
 DOC_POINTER_REF_ROOTS = ("docs", "tools", "tests", "rgl", "qa", "cmake", "configs",
-                         "third_party", "script_spike", ".opencode")
+                         "third_party", "script_spike", ".opencode", "just")
 # ─── 反引号内的项目路径 / 命令名（rules_text.doc_pointer_checks 判定 ③④，债-111）────
 # 判据形态与**排除形态**的理由 → docs/风格检查规则.md §1.7（本文只放参数，不抄判据）。
 # 斜杠路径允许的首段 = 指针可能指向的仓库顶层目录。刻意**不含** build/ 与 vcpkg 安装树：
@@ -370,8 +370,10 @@ DOC_POINTER_BARE_EXTS = frozenset({".cppm", ".slang", ".md", ".lua", ".cmake", "
 # §1.7 要举 `tools/meshlet_gen/` 这类编造名字当例子）。同 `tools/checks/` 整目录排除的理由，
 # 但只免 ③④——①②（.md 悬空 / 退役名）在该文件里照管，它同样写满真文档指针。
 DOC_POINTER_EXAMPLE_FILES = ("docs/风格检查规则.md",)
-# 命令名判据（判定 ④）的真相源本体——**别在文档或代码里抄配方/子命令名单**（抄名单反模式）
-DOC_POINTER_JUSTFILE = "Justfile"
+# 命令名判据（判定 ④）的真相源本体——**别在文档或代码里抄配方/子命令名单**（抄名单反模式）。
+# Justfile 按域拆成 `just/*.just` 后（2026-12-07 治理），真相源是根文件 + 各域文件的并集；
+# 只指单文件会把搬走的配方报成「没有这一条」= 规则说谎（同 imgqa 注册表拆文件的先例）。
+DOC_POINTER_JUSTFILE = ("Justfile", "just/*.just")
 # imgqa 注册表**拆过文件**（cli_table.cpp + cli_table_diffblock.cpp + cli_table_diffstruct.cpp），
 # 故真相源是 glob 不是单文件：实测只指单文件会漏掉 diffstruct / diffblock 两条真子命令，
 # 被规则报成"注册表里没有这一条" = 规则说谎比漏报更贵。

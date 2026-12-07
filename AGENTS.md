@@ -31,7 +31,7 @@
 ## 开工必知
 
 - **CWD = `build/rgl/`**；从仓库根构建：`just config` → `just build`；交付前 `just gates`
-  （五步逐条取退出码；别用 `| grep` 判绿，管道会把失败吞成 0）。
+  （六步逐条取退出码；别用 `| grep` 判绿，管道会把失败吞成 0）。
 - 改 shader 契约 / schema / 模板 → `just reflect` 并提交生成物；改渲染 → `just regress`。
   命令全表、测试分层、门禁细节 → skill `rgl-build`。
 - 性能数字**绑机器**（三台轮换）：开工先 `hostname`，读 `docs/机器档案/` 对应档案，跨机先复测再比较。

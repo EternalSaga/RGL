@@ -9,6 +9,18 @@
 | `strixhalo-gentoo` | `strixhalo-gentoo.md` | 单卡 Strix Halo（Radeon 8060S / RDNA3.5）；BIOS 切 32 GiB 作专属 VRAM、Linux 只见 ~31 GiB；eDP 带屏；**无 OMM**，position fetch 可用 |
 | `Robin-Nas` | `robin-nas.md` | Windows 11 原生：RTX 5060 Ti 16 GB（clang 22.1.8 + vcpkg 齐；2026-11-27 已同步 `f9a5f47f` 并构建通过，移植改动在 `windows_test` 分支）；WSL 无实机 Vulkan |
 
+## 跑 just 前可设的环境变量
+
+机器相关参数走环境变量（债-29，三机轮换）——**未设 = 原硬编码默认，不设也不走错路**：
+
+| 变量 | 作用 | 未设时的默认 |
+|---|---|---|
+| `VCPKG_ROOT` | vcpkg 根目录（toolchain / overlay / 自带 ninja） | Windows `E:/program/vcpkg`；Linux PATH 上的 vcpkg |
+| `LLVM_DIR` | Windows clang / llvm-rc 根目录 | Windows `C:/Program Files/LLVM`；Linux 空（用 PATH） |
+| `RGL_DGPU_PROVIDER` | NVIDIA prime offload 的 provider 编号 | `3`（本机 dGPU） |
+
+改默认值不属于调参：验收 = `just --evaluate` 的输出与旧值逐字节对拍（同债-29 当时的做法）。
+
 ## 新机器 / 换卡后建档
 
 复制一份现有档案，按下面五组命令重测并覆盖表中数值。**只抄「怎么测」，不抄「测得多少」**。

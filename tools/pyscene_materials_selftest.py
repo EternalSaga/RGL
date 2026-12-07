@@ -2,8 +2,8 @@
 """`tools/pyscene_materials.py` 的自检（stdlib-only，无 GPU、无第三方库、毫秒级）。
 
 跑法：`python3 tools/pyscene_materials_selftest.py [-v]`
-⚠ 目前**没有任何门禁自动跑它**（`just gates` 第四步只跑 imgqa selftest；Justfile 不在本次
-   改动范围）。它属于"只在某个工具里自检的护栏，必须有人自动跑它"这一类——接线待主 agent 裁决。
+已接进 `just tools-check`（`just/ci.just`），进而随 `just gates` 第四步自动跑——不再属于
+"只在某个工具里自检、没人自动跑"的护栏。
 
 覆盖五件事：
 1. 逐材质字段：`BistroInterior_Wine.pyscene` 里 9 个具名材质的每个属性、以及"没点名的属性

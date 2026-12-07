@@ -1,6 +1,6 @@
 ---
 name: rgl-build
-description: 构建、测试与门禁的命令路由——just 任务全表、测试分层（要不要 GPU）、just gates 五步与退出码陷阱、反射/lua stub 的必跑时机、pre-push 钩子、configs 副本语义。触发词：构建、编译、just、justfile、gates、门禁、build、config、测试分层、gpu 测试、test-all、pre-push、install-hooks、exit code、退出码、构建失败。
+description: 构建、测试与门禁的命令路由——just 任务全表、测试分层（要不要 GPU）、just gates 六步与退出码陷阱、反射/lua stub 的必跑时机、pre-push 钩子、configs 副本语义。触发词：构建、编译、just、justfile、gates、门禁、build、config、测试分层、gpu 测试、test-all、pre-push、install-hooks、exit code、退出码、构建失败。
 ---
 
 # 构建 / 测试 / 门禁
@@ -15,21 +15,22 @@ just reflect                               # 生成物是已提交产物；契�
 just checks | doc-check | style-check [--strict]   # 只警告；--strict 时警告也算失败
 just test                                  # tests/，无 GPU 无窗口，毫秒级
 just test-all | test-gpu                   # 含 TEST_SUITE("gpu")；无设备 FAIL 不 SKIP
-just tools-check                           # imgqa + selftest + meshlet_pack + lua-stub-check
-just gates                                 # 五步逐条取退出码
+just tools-check                           # imgqa + selftest + meshlet_pack + lua-stub-check + rtgi 门判据自检
+just gates                                 # 六步逐条取退出码
 just smoke | just shot | just regress ...  # 运行/截图/回归 → rgl-verify
 just cpu | just analytic | just imgqa ...  # 测量 → rgl-verify / rgl-diag
 just install-hooks                         # 每台机器、每个 worktree 各装一次
 ```
 
-## `just gates` 五步
+## `just gates` 六步
 
-build → test → tools-check → checks --strict → rtgi-gate-on 门开冒烟。
+build → test → tools-check → checks --strict → rtgi-gate-on 门开冒烟 → velocity-check。
 
 - 每步分别取退出码。**别写 `just checks 2>&1 | grep 汇总` 判绿**：管道返回最后一段（grep）的
   状态，退出码被吞成 0，而「0 警告」那行有没有 ERROR 都会被打。
 - 第四步存在的原因：imgqa 是 `EXCLUDE_FROM_ALL`，它的 selftest 一异常退出会连带其后测试不跑。
-- 第五步需要真设备：三枚锚只覆盖「门关逐位不变」，门开路径只能靠冒烟。
+- 第五、六步需要真设备：三枚锚只覆盖「门关逐位不变」，门开路径只能靠冒烟；velocity-check
+  是物体速度闭式包络门。
 
 ## 测试分层（边界 = 要不要 GPU / 窗口）
 

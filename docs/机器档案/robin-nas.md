@@ -55,16 +55,16 @@
 
 ## 构建 / 运行（Windows 原生）
 
-Justfile 的 Windows 分支是既定路径（`just config` 落 `clang++ + Ninja + x64-windows-static`，
-`just config msvc` 走 Visual Studio generator），本机工具链齐：
+`just config` 的 Windows 分支（`tools/configure.py`）是既定路径（落 `clang++ + Ninja +
+x64-windows-static`，`just config msvc` 走 Visual Studio generator），本机工具链齐：
 
 | 项 | 值 |
 |---|---|
-| clang / clang++ | **23.1.4**（2026-11-27 从 22.1.8 升级；`C:\Program Files\LLVM\bin`，**不在 PATH**，Justfile 用 `LLVM_DIR` 拼绝对路径；`lib\clang` 下 22/23 两个 resource dir 并存） |
+| clang / clang++ | **23.1.4**（2026-11-27 从 22.1.8 升级；`C:\Program Files\LLVM\bin`，**不在 PATH**，`tools/configure.py` 用 `LLVM_DIR` 拼绝对路径；`lib\clang` 下 22/23 两个 resource dir 并存） |
 | clang-cl / llvm-rc | ✅（`just config msvc` 用） |
 | CMake / Ninja / just | `C:\Program Files\CMake\bin` · WinGet `ninja.exe` · WinGet `just.exe` |
-| Python | 3.11（Justfile 的 backtick 求值）+ **3.14**（`tools/checks` 要求 ≥3.14；`build/CMakeCache.txt` 的 `Python3_EXECUTABLE` 已指 Python314） |
-| vcpkg | `VCPKG_ROOT=E:\program\vcpkg`（已设；也是 Justfile 的默认值） |
+| Python | 3.11（历史：旧 Justfile 的 backtick 求值；2026-12-07 起变量改用 just 内建函数）+ **3.14**（`tools/checks` 要求 ≥3.14；`build/CMakeCache.txt` 的 `Python3_EXECUTABLE` 已指 Python314） |
+| vcpkg | `VCPKG_ROOT=E:\program\vcpkg`（已设；也是 `tools/configure.py` 的默认值） |
 | Vulkan SDK | `VULKAN_SDK=C:\VulkanSDK\1.4.357.0`（`slangc.exe` / `vulkaninfoSDK.exe` 在这） |
 
 - 仓库现状（2026-11-27 实测）：已同步到 `f9a5f47f`（render_graph S5，`rgl/` 新布局），
@@ -80,9 +80,11 @@ Justfile 的 Windows 分支是既定路径（`just config` 落 `clang++ + Ninja 
   Justfile 现在用 `set windows-shell := ['C:/Program Files/Git/usr/bin/sh.exe', '-cu']`
   绝对路径钉住，两个终端都不依赖 PATH；Linux 侧仍 `set shell := ['sh', '-cu']`。
 - `VCPKG_ROOT` 带反斜杠（本机 `E:\program\vcpkg`）时旧 Justfile 会把 `\v`/`\t` 当 Python 转义；
-  `windows_test` 已把 `WORKSPACE` / `VCPKG_DIR` / `LLVM_DIR` / `NINJA_EXE` 统一转正斜杠。
-- 运行入口 `just run`（Windows 分支用 `rgl.exe`，CWD = `build\rgl`；配方现在用**绝对路径 +
-  `cwd=`**，并把引擎退出码透传——原先的 `./rgl.exe` + 不透传会让 Windows 上启动失败或引擎崩了
+  `windows_test` + 2026-12-07 治理：`Justfile` 的 `WORKSPACE` 用
+  `replace(justfile_directory(), ...)`，`tools/configure.py` 的 vcpkg/LLVM/ninja 路径统一 `fwd()`
+  转正斜杠。
+- 运行入口 `just run`（Windows 分支用 `rgl.exe`，CWD = `build\rgl`；`tools/run_engine.py` 用
+  **绝对路径 + `cwd=`**，并把引擎退出码透传——原先的 `./rgl.exe` + 不透传会让 Windows 上启动失败或引擎崩了
   还报 0）。HDR / 合成器路径本机未测，先按 README 的冒烟口径走。
 
 ## 测试 / 运行时读数（2026-11-27，f9a5f47f + `windows_test`）

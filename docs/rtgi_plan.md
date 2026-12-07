@@ -29,7 +29,7 @@
 |---|---|
 | `VK_EXT_descriptor_heap` 在 Mesa 26.1.8 = `DONE (vn)`——**RADV 当时没有实现** | `ab/mesa-2618/src/docs/features.txt:625` |
 | 26.2.0（release notes 头部日期 **2026-08-05**）：`VK_EXT_descriptor_heap enabled by default on anv, RADV` | `ab/mesa-2625/src/docs/relnotes/26.2.0.rst:88` |
-| 本仓口径：Mesa ≥26.2.3 起 RADV **无条件** advertise，不再需要 `RADV_EXPERIMENTAL` | `Justfile:351` |
+| 本仓口径：Mesa ≥26.2.3 起 RADV **无条件** advertise，不再需要 `RADV_EXPERIMENTAL` | `Justfile` 的 `run` 配方注释 |
 | 该扩展 = vk.xml 里 number 136、`ratified`，且 `VK_EXT_descriptor_buffer`（2020）被 `deprecatedby` 指向它 | `/usr/share/vulkan/registry/vk.xml:23780` / `:26957` |
 
 **含义**：RT 与本项目绑定模型之间那条接缝（SBT / BLAS / instance 数组到底走 descriptor heap 还是

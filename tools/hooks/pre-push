@@ -160,9 +160,9 @@ def _run_build(root: Path, build: Path) -> None:
     """构建测试目标——单独一步只为**归因**：编译红必须说清是编译红。
 
     为什么这里要自己敲一遍 cmake 而不是直接 `just test` 一把梭：`just test` 的 rc 分不清
-    「ninja 编不过」与「用例红」，而这两种红的处置完全不同。构建命令本身仍以 Justfile 的
-    `test` 配方为准（同一条 cmake 命令），**套件过滤刻意不在这里重复**——那是语义，
-    唯一真相源留在 Justfile。
+    「ninja 编不过」与「用例红」，而这两种红的处置完全不同。构建命令本身仍以
+    `just/tests.just` 的 `test` 配方为准（同一条 cmake 命令），**套件过滤刻意不在这里重复**——
+    那是语义，唯一真相源留在 `just/tests.just`。
     """
     cmd = ["cmake", "--build", str(build), "--target", TEST_TARGET]
     r = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True,

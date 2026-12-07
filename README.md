@@ -23,7 +23,7 @@ just test        # 单测（不需要 GPU/窗口）
 just gates       # 一条命令跑完编译 + 测试 + 严格检查
 ```
 
-前置：支持 modules 的 clang、CMake + Ninja、Vulkan loader、vcpkg（依赖）、Slang 工具链（细节见 `Justfile` 与 `docs/技术概念.md`）。
+前置：支持 modules 的 clang、CMake + Ninja、Vulkan loader、vcpkg（依赖）、Slang 工具链（细节见 `.opencode/skills/rgl-build/SKILL.md` 与 `docs/技术概念.md`）。
 
 ## 已知平台问题 / Known Platform Issues
 

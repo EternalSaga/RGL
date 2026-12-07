@@ -2139,7 +2139,7 @@ M27、§6.1.0.7 的变异 C 同一个洞）。这四条只能红在源树锚点�
    `appendRtgiAtrousOnly`（`rgl/scene/render_graph_decorate_rtgi.cppm:489`），`rtgi.realtime` 出厂
    `true`（`configs/runtime.lua:375`），本会话 gates 冒烟后的 `build/rgl/logs/gllog.txt` 里
    `rtgi: realtime atrous0/1/2` 三行都在。三枚锚与 `just gates` 第五步的门开锚**是同一枚**
-   （`Justfile:360` 硬编码）。所以将来谁要把这刀捡回来：要么按 `Justfile` 自己写的流程换代出厂锚并
+   （`Justfile` 的 `rtgi-gate-on` 硬编码）。所以将来谁要把这刀捡回来：要么按 `Justfile` 自己写的流程换代出厂锚并
    同步 `docs/还债总账.md` 里那条"不许动出厂锚"的硬约束（那是主 agent/用户的决定，不是 worker 的授权面），
    要么把改动**只**接在 `nrd_shape=true` 那条尾上（`RtgiAtrousPush.pad0` 当年就是为"核形状进 push"
    留的格子）。本轮没有擅自动任何锚。
@@ -2258,7 +2258,7 @@ rtgi_diffuse_full,delivery`（臂 A，16 帧；落盘 `logs/after_ladder.log` �
 
 | 锚 | before（= 现役） | after（3×3×5 轮） | 回退后 |
 |---|---|---|---|
-| `default`（= `Justfile:360` 门开那枚） | `a7f66306a94ffb6e` ×2 | `c824f2653d6c3fec` ×2 | `a7f66306a94ffb6e` ×2 |
+| `default`（= `Justfile` 的 `rtgi-gate-on` 门开那枚） | `a7f66306a94ffb6e` ×2 | `c824f2653d6c3fec` ×2 | `a7f66306a94ffb6e` ×2 |
 | `restir` | `eb35e367f7de1fc7` ×2 | `921a0e504c49a67a` ×2 | `eb35e367f7de1fc7` ×2 |
 | `spatial` | `54ce5bd9e64d16ef` ×2 | `d558ab94b3358762` ×2 | `54ce5bd9e64d16ef` ×2 |
 | 二进制 sha16 | `d754edc65f901057` | `0f92bfd4770da16d` | `d754edc65f901057` |

@@ -1,0 +1,73 @@
+# 区域来自几何：objectID 反解可见 piece / 闭式解逐面预测 vs 观测亮度簇 / 开关影响域
+# imgqa：区域归因的图像判据工具箱（子命令真相源 = imgqa -h）
+imgqa *ARGS="":
+    @cmake --build {{ BUILD }} --target imgqa && {{ IMGQA_BIN }} {{ ARGS }}
+
+# rtgi-hits：逐像素闭式对拍（要真设备，默认 proc_scene）
+rtgi-hits *ARGS="":
+    @cmake --build {{ BUILD }} --target imgqa && {{ IMGQA_BIN }} rtgi-hits {{ ARGS }}
+
+# rtgi-grid：世界空间 SH9 探针网格闭式对拍（要真设备，起三次引擎）
+rtgi-grid *ARGS="":
+    @cmake --build {{ BUILD }} --target imgqa && {{ IMGQA_BIN }} rtgi-grid {{ ARGS }}
+
+# 闭式解探针：预测像素值并与实机渲染逐字节对拍（不需要基线图像）
+analytic:
+    @cmake --build {{ BUILD }} --target imgqa rgl && {{ IMGQA_BIN }} probe
+
+# ssr_rig 闭式反射靶：生成场景 + 出图（判据本体 = just ssr-check）
+ssr-target:
+    @python tools/qa_scenes.py --out {{ BUILD }}/rgl/models --only ssr_rig
+    @python tools/qa_scenes.py --out {{ BUILD }}/rgl/models --only ssr_rig_empty
+    @python tools/smoke.py shot --config-base qa/configs/ssr_rig --name ssr_rig
+
+# SSR 闭式靶判据：凸包内必须变亮（阳性锚点），凸包外逐位不变（因果泄漏恒等式）
+ssr-check:
+    @python tools/ssr_hull_check.py
+
+# RPC 回包与 schema 实机对拍（要真设备 + 起引擎，不进 gates；逐端点交互式检查）
+rpc-live:
+    @cmake --build {{ BUILD }} --target rgl
+    @python tools/rpc_endpoints_live.py
+
+# 动态能力探针矩阵读数（要真设备 + 多轮扫描，不进 gates；读 add 列前先读输出的 caveat）
+decorate-matrix:
+    @cmake --build {{ BUILD }} --target rgl
+    @python tools/decorate_matrix.py
+
+# 细节（--aa / --from-build / --allow-stale / --sync / --set）→ tools/smoke.py --help 与 docs/检查机制.md
+# agent 冒烟（headless 一帧 + errors 计数；配置铺到 build/rgl/.smoke/，不碰 configs 副本）
+smoke *ARGS="":
+    @python tools/smoke.py smoke {{ ARGS }}
+
+# agent 截图（RPC /shot 出图；--name/--size/--gbuf 等透传）
+shot *ARGS="":
+    @python tools/smoke.py shot {{ ARGS }}
+
+# 口径 → tools/regress.py docstring；逐位哈希只作旁证；时域档必须 --start-frame
+# 截图回归：判定 = SSIM ≥ 标定档（子命令 selftest/floor/ab/burst/raw）
+regress *ARGS="":
+    @python tools/regress.py {{ ARGS }}
+
+# 债-199 第二半的显式入口（等价 just regress raw，只是不用记子命令名）
+regress-raw *ARGS="":
+    @python tools/regress.py raw {{ ARGS }}
+
+# 债-175 验收线量具（辐照度域）：三带增益对照表；口径 → tools/rtgi_band_threshold.py
+band-threshold *ARGS="":
+    @python tools/rtgi_band_threshold.py {{ ARGS }}
+
+# 单实例串行、读数绑机器 + 绑 VVL 档；臂表 → tools/cpu_baseline.py --list-arms
+# CPU 分布账重测（债-02/20/30）
+cpu *ARGS="":
+    @python tools/cpu_baseline.py {{ ARGS }}
+
+# FSR 最小设备 + 单 pass 冒烟（要真设备 + VVL；EXCLUDE_FROM_ALL，复用现成 build/ 配置）
+fsr-smoke:
+    @cmake --build {{ BUILD }} --target fsr_smoke --parallel {{ NPROC }}
+    {{ BUILD }}/third_party/fsr/fsr_smoke
+
+# FSR 合成靶实验台（参数要各自加引号：just fsr-lab "--size" "1280x720" "--target" "delta"）
+fsr-lab *ARGS="":
+    @cmake --build {{ BUILD }} --target fsr_lab --parallel {{ NPROC }}
+    {{ BUILD }}/third_party/fsr/fsr_lab {{ ARGS }}

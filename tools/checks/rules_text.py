@@ -397,7 +397,8 @@ _MODE_CHARS = frozenset("*?[]{}~<>$%…")
 # `x.cppm:12-30` / `x.cppm::Sym` / `docs/x.md §段` —— 行号 / 符号 / 段号后缀不是路径的一部分。
 # 🔴 只截到路径为止：**符号存在性是台账明写的第二步**（要 grep/ctags 兜底，误报面大）。
 _SUFFIX_RX = re.compile(r"::|[:§]")
-# 判定 ④ 的真相源解析：Justfile 配方行（`name:` / `name ARGS="x":`，**不含** `VAR := …` 变量行）
+# 判定 ④ 的真相源解析：Justfile 配方行（根 Justfile + just/*.just；`name:` / `name ARGS="x":`，
+# **不含** `VAR := …` 变量行）
 # 与 imgqa 注册表条目名（`SubcommandSpec{ "名字"`，权威清单 = cli_table.cpp 本体）。
 # ⚠ 变量行的排除**不能**写成 `[^:=]*`（那是"既不含 : 也不含 ="，`test *ARGS=""` 里的 = 会把
 # 整条配方判没，实测 44 条只解析出 18 条 ⟹ 真配方被报成"没有这一条"= 规则说谎）。
@@ -650,16 +651,22 @@ def write_doc_pointer_baseline(counts: dict[str, int],
     return DOC_POINTER_BASELINE_FILE
 
 
-def _truth_source(pattern: str, rx: re.Pattern[str], label: str) -> tuple[set[str], str | None]:
-    """解析一个真相源（Justfile 配方 / imgqa 子命令表，路径可 glob）→ (名字集合, 失效原因)。
+def _truth_source(pattern: str | tuple[str, ...], rx: re.Pattern[str],
+                  label: str) -> tuple[set[str], str | None]:
+    """解析一个真相源（Justfile 配方 / imgqa 子命令表，路径可 glob / 多 pattern）→ (名字集合, 失效原因)。
 
     解析出 **0 条**（或 glob 打不到文件）= 真相源格式变了而本规则没跟上 ⟹ 判定 ④ 空跑。
     空跑必须出声（同 `meshlet_spec_checks` 的「constants 块解析不到」纪律），绝不把
     "零命中"读成"全对"。
     """
-    files = sorted(Path(ROOT).glob(pattern))
+    patterns = (pattern,) if isinstance(pattern, str) else pattern
+    files: list[Path] = []
+    for p in patterns:
+        files.extend(Path(ROOT).glob(p))
+    files = sorted(set(files))
+    pattern_label = " / ".join(patterns)
     if not files:
-        return set(), f"真相源 {pattern} 一个文件都没找到（改名了？）"
+        return set(), f"真相源 {pattern_label} 一个文件都没找到（改名了？）"
     names: set[str] = set()
     for f in files:
         src = read_text(f)
@@ -667,7 +674,7 @@ def _truth_source(pattern: str, rx: re.Pattern[str], label: str) -> tuple[set[st
             return set(), f"真相源 {rel_posix(f)} 读不到"
         names |= {n.lstrip("@") for n in rx.findall(src)}
     if not names:
-        return set(), f"真相源 {pattern} 解析出 0 条{label}（格式变了？同步改正则，别让判定 ④ 空跑）"
+        return set(), f"真相源 {pattern_label} 解析出 0 条{label}（格式变了？同步改正则，别让判定 ④ 空跑）"
     return names, None
 
 

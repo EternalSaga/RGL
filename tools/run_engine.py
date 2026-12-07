@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""启动 RGL 引擎（stdlib-only）：统一 CWD、配置目录注入、Linux 驱动隔离与退出码透传。
+
+从 Justfile 的 `run*` / `check-run-ready` / `run-{igpu,dgpu,intel}` 搬出来
+（2026-12-07 Justfile 治理）。命名参数走 argv，不再在 Justfile 里复制四份 `python -c`。
+
+引擎契约（不要改）：CWD 必须是 `build/rgl/`，程序按相对路径读 `configs/*.lua` 与
+`generated_shaders/*.spv`。可执行文件用**绝对路径**交给 CreateProcess（Windows 不认
+`./` 前缀）；子进程退出码必须原样透传，否则引擎崩了 `just run` 还报 0。
+
+用法：
+  python tools/run_engine.py                       # 出厂配置
+  python tools/run_engine.py --config-dir qa/configs/proc_scene
+  python tools/run_engine.py --config-dir qa/configs/mesh_cell --wx
+  python tools/run_engine.py --driver radeon       # igpu
+  python tools/run_engine.py --driver nvidia       # dGPU（prime offload）
+  python tools/run_engine.py --driver intel
+  python tools/run_engine.py --check               # 只查产物是否就绪
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BUILD_RGL = ROOT / "build" / "rgl"
+EXE = BUILD_RGL / ("rgl.exe" if os.name == "nt" else "rgl")
+
+ICD_DIRS = (Path("/usr/share/vulkan/icd.d"), Path("/etc/vulkan/icd.d"))
+DRIVERS = {
+    "radeon": ("radeon_icd.*.json", "radeon ICD json not found (Linux-only recipe)"),
+    "nvidia": ("nvidia_icd*.json", "nvidia ICD json not found"),
+    "intel": ("intel_icd.*.json", "intel ICD json not found (Linux-only recipe)"),
+}
+
+
+def check_ready() -> bool:
+    """二进制 + 运行期配置 + SPV 三件套缺一即报错（不代替编译退出码）。"""
+    if not EXE.is_file():
+        print("Error: %s not found. Run just build first." % EXE.name)
+        return False
+    if not (BUILD_RGL / "configs" / "log_level.json").is_file() or \
+            not (BUILD_RGL / "generated_shaders").is_dir():
+        print("Error: Runtime resources missing. Run just build first.")
+        return False
+    return True
+
+
+def find_icd(pattern: str) -> Path | None:
+    for directory in ICD_DIRS:
+        matches = sorted(directory.glob(pattern))
+        if matches:
+            return matches[0]
+    return None
+
+
+def driver_env(driver: str) -> dict[str, str] | None:
+    """返回要注入的环境变量；ICD 找不到 = None（已经打印错误）。"""
+    if os.name == "nt":
+        print(f"Error: --driver {driver} is Linux-only")
+        return None
+    pattern, missing = DRIVERS[driver]
+    icd = find_icd(pattern)
+    if icd is None:
+        print(f"Error: {missing}")
+        return None
+    env = {"VK_DRIVER_FILES": str(icd)}
+    if driver == "nvidia":
+        # prime offload 环境变量对 Vulkan 设备枚举无过滤作用，必须同时只暴露 NV ICD。
+        env.update({
+            "__NV_PRIME_RENDER_OFFLOAD": "1",
+            "__NV_PRIME_RENDER_OFFLOAD_PROVIDER": os.environ.get("RGL_DGPU_PROVIDER", "3"),
+            "__GLX_VENDOR_LIBRARY_NAME": "zink",
+            "__VK_LAYER_NV_optimus": "NVIDIA_only",
+        })
+    return env
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="只检查二进制/配置/SPV，不启动引擎")
+    parser.add_argument("--config-dir", metavar="DIR",
+                        help="覆盖 RGL_CONFIG_DIR（相对仓库根或绝对路径）")
+    parser.add_argument("--wx", action="store_true", help="启动 wx CellMap 编辑器")
+    parser.add_argument("--driver", choices=("radeon", "nvidia", "intel"),
+                        help="只暴露一块 Linux ICD（换机用 RGL_DGPU_PROVIDER 覆盖 provider 编号）")
+    args = parser.parse_args(argv)
+
+    if not check_ready():
+        return 1
+
+    env = dict(os.environ)
+    if args.config_dir:
+        cfg = Path(args.config_dir)
+        if not cfg.is_absolute():
+            cfg = ROOT / cfg
+        if not cfg.is_dir():
+            print(f"Error: config dir not found: {cfg}")
+            return 1
+        env["RGL_CONFIG_DIR"] = str(cfg)
+
+    if args.driver:
+        extra = driver_env(args.driver)
+        if extra is None:
+            return 1
+        env.update(extra)
+
+    if args.check:
+        return 0
+
+    engine_args = ["--wx"] if args.wx else []
+    return subprocess.call([str(EXE), *engine_args], cwd=str(BUILD_RGL), env=env)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
