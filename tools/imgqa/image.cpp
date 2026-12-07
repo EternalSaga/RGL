@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 
 #include <nlohmann/json.hpp>
@@ -149,11 +150,15 @@ std::vector<double> sortedLumaInMask(const Frame& f, const cv::Mat& mask)
     return vals;
 }
 
-/// 把排序后的亮度序列读数填进 `PieceStat` 的四个观测字段（中位数 / p05 / p95 与暗像素
-/// 占比；暗阈 `darkEps` 由调用方给，判据侧可调）。
+/// 把排序后的亮度序列读数填进 `PieceStat` 的三个观测字段（**真中位** / p05 / p95）与暗像素
+/// 占比（暗阈 `darkEps` 由调用方给，判据侧可调）。
+/// 🔴 `medianLinear` 走 `medianSorted`（偶数取两中间的平均），**不是** `percentile100(sorted, 50)`：
+/// 后者是 p50 **分位**（下标 `floor(0.5·(n−1))`），偶数像素的 piece 上比真中位低半个序。
+/// p05 / p95 仍是分位，口径不动。空集：`medianSorted` 给 NaN，紧接的 `p05Linear` 抛
+/// （`percentile100` 的空集守卫）——净效果与改前一致（改前第一行就抛）。
 void fillReadout(PieceStat& st, const std::vector<double>& sorted, double darkEps)
 {
-    st.medianLinear = percentile100(sorted, 50.0);
+    st.medianLinear = medianSorted(sorted);
     st.p05Linear = percentile100(sorted, 5.0);
     st.p95Linear = percentile100(sorted, 95.0);
     st.darkFraction = static_cast<double>(
@@ -249,6 +254,17 @@ double percentile100Of(std::vector<double> values, double q, const char* who)
 size_t percentileRankIndex(size_t n, double q)
 {
     return static_cast<size_t>(q * static_cast<double>(n - 1));
+}
+
+/// 真中位数（口径与"为什么它是全仓唯一的语义 median"→ `imgqa.h` 声明处）。
+/// 空集 NaN、**不抛**：本式没有 `n − 1` 那类减法，空集不会下溢成越界读，「没数」由 NaN 出声；
+/// 要抛的调用方自己先判空。
+double medianSorted(const std::vector<double>& sorted)
+{
+    if (sorted.empty())
+        return std::numeric_limits<double>::quiet_NaN();
+    const size_t n = sorted.size();
+    return n % 2 == 1 ? sorted[n / 2] : 0.5 * (sorted[n / 2 - 1] + sorted[n / 2]);
 }
 
 Attribution attribute(const Frame& f, const Manifest& man, std::array<double, 3> lightDir,

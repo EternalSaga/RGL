@@ -105,7 +105,8 @@ inline constexpr double kEdgeShiftTolM = 1e-6;
  */
 [[nodiscard]] double plateBoundMm(const Cell& c, std::size_t p);
 
-/// |误差| 的中位数（NaN 安全：空集合返回 NaN——0 是合法读数，占不了「没数」那个位置）。
+/// |误差| 的**真中位**（`medianSorted`：偶数取两中间的平均；NaN 先剔除）。
+/// 空集合返回 NaN——0 是合法读数，占不了「没数」那个位置。
 [[nodiscard]] double medianAbs(const std::vector<double>& errs);
 
 /// 可量板数（非 NaN 的格数）。

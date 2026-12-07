@@ -52,6 +52,9 @@ double plateBoundMm(const Cell& c, std::size_t p)
     return c.texelMm[p] + 2.0 * worldPerpMm(c.proj, pl.trueEdge, dir, 1.0);
 }
 
+/// 过滤 NaN → 取绝对值 → 排序 → **真中位**（`medianSorted`）。改前取 `a[n/2]` = 上中位
+/// （偶数样本比真中位高半个序）。空集的 NaN 在这里就地给（`medianSorted` 也给 NaN，但
+/// 「过滤后为空」与「传入为空」是两件事，本处早返回同时省下空集的排序）。
 double medianAbs(const std::vector<double>& errs)
 {
     std::vector<double> a;
@@ -61,7 +64,7 @@ double medianAbs(const std::vector<double>& errs)
     if (a.empty())
         return kNaN;
     std::sort(a.begin(), a.end());
-    return a[a.size() / 2];
+    return medianSorted(a);
 }
 
 std::size_t measurable(const std::vector<double>& errs)

@@ -851,7 +851,7 @@ struct PieceStat {
     std::string piece;         // 认不出名字 = "unnamed#<oid>"
     int32_t oid = 0;
     int64_t pixels = 0;
-    double medianLinear = 0.0, p05Linear = 0.0, p95Linear = 0.0;
+    double medianLinear = 0.0, p05Linear = 0.0, p95Linear = 0.0;  // 前者真中位，后两分位
     double darkFraction = 0.0;  // 线性亮度 < darkEps 的比例
     double chromaR = 0.0, chromaG = 0.0;  // 亮像素平均色度（排查反解错配用；全暗 = NaN）
 };
@@ -926,6 +926,28 @@ struct Attribution {
  * 分位数印出来），两个调用点因此都先判非空再取分位；新调用点也必须先判。
  */
 [[nodiscard]] size_t percentileRankIndex(size_t n, double q);
+
+/**
+ * 排序序列上的**真中位数**：奇数取 `sorted[n/2]`，偶数取 `0.5·(sorted[n/2−1] + sorted[n/2])`
+ * （名次约定 = numpy `np.median`）。实现 = `image.cpp`。
+ *
+ * 🔴 **这是全仓唯一的语义 median**。凡名字里带 median 的函数都必须是这个口径；想要 rank
+ *   变体（偶数只取上或下中间那个）就**另起名** `upperMedian` / `lowerMedian`，不许再叫
+ *   median——中位数在偶数集上本来就有两套约定，同名不同约定 = 迟早有人拿一套的读数去比
+ *   另一套的期望。本仓改前的实测形态就是这件事：**四处写着「中位数」、算的是两套不同的 rank**
+ *   （`fillReadout` 与 `attachment_stats` 的 med* 取 `floor((n−1)·0.5)` = **下中位**，
+ *   `medianAbs` 与 `material_swim::medianField` 取 `a[n/2]` = **上中位**），
+ *   偶数样本上两组读数互相差一个序，而打印出来都叫"中位数"。
+ *
+ * ⚠ **与分位不是一套**：`percentile100` / `percentileOf` / `percentileRankIndex` 是**分位**，
+ *   偶数集上 p50 分位（下标 `floor(0.5·(n−1))`）比真中位**低半个序**。名字里带 `p50` 的字段
+ *   （`raw_view.h` / `rtgi_dolly_metric.h` / `rtgi_motion_sharpness` …）保持分位，不要"顺手统一"。
+ *
+ * 空集返回 **NaN**（与 `shadow_edge_rebase.h::medianAbs` 现有空集行为一致：0 是合法读数，
+ * 占不了「没数」那个位置）。⚠ **本函数不抛**——调用方若要抛，自己先判空（与 `percentile100`
+ * 的空集抛刻意不同，那条是 `size() − 1` 下溢成越界读，本条没有减法）。
+ */
+[[nodiscard]] double medianSorted(const std::vector<double>& sorted);
 
 // ═══════════════════════════════════════════ 判据 + 反模式 + 台账
 

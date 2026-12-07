@@ -94,8 +94,8 @@ struct RawFieldStats {
     int64_t distinct = 0;    ///< 有限 R 值去重后的个数
     int64_t nonFinite = 0;   ///< NaN / ±Inf 的格数（原样计数，不吞成 0）
     double mean = 0.0;       ///< 有限 R 的均值（无样本 = NaN）
-    double p50 = 0.0;        ///< 有限 R 的中位数（同上）
-    double p99 = 0.0;        ///< 有限 R 的 p99（同上）
+    double p50 = 0.0;        ///< 有限 R 的 **p50 分位**（`percentile100`，**不是真中位**：偶数样本上比真中位低半个序）
+    double p99 = 0.0;        ///< 有限 R 的 p99 分位（`percentile100`；无样本 = NaN）
     double maxAbs = 0.0;     ///< 有限 R 的 |x| 上界（同上）
 };
 [[nodiscard]] RawFieldStats rawViewFieldStats(const ReadbackLayer& layer, int channel = 0);

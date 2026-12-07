@@ -419,7 +419,8 @@ std::map<GroundCell, std::vector<uint8_t>> gatherCells(const cv::Mat& bgr, const
     return cells;
 }
 
-/// 逐格中位数 → **连续**世界场（格 → 归一化 roughness ∈ [0,1]）。样本数不足 kMinVotes 的格
+/// 逐格**真中位**（口径 = `imgqa.h::medianSorted`，偶数取两中间的平均）→ **连续**世界场
+/// （格 → 归一化 roughness ∈ [0,1]）。样本数不足 kMinVotes 的格
 /// **丢弃**（不是记成某个值：一格的样本本来就跨在湿/干界两侧时，中位数是假样本）。
 /// 🔴 与 `binarize` 吃**同一个**中位数（先取中位数、再过阈值），两条读数才落在同一批格上——
 /// 分母一旦不同，「翻转率绿而连续量红」这个债-154 的核心结论比的是两批格，整个不成立。
@@ -431,7 +432,16 @@ GroundRealField medianField(const std::map<GroundCell, std::vector<uint8_t>>& ce
             continue;
         std::vector<uint8_t> s = v;
         std::sort(s.begin(), s.end());
-        field[c] = static_cast<double>(s[s.size() / 2]) / 255.0;
+        // 🔴 **真中位**，与 `imgqa.h::medianSorted` 同一个名次约定（奇数取中间，偶数取两中间
+        // 的平均；改前取 `s[n/2]` = 上中位）。为什么在这里就地写一份而不套 `medianSorted`：
+        // 那个吃 `std::vector<double>`，本处样本是 `uint8_t` 字节，套上去要为一次统计把整格
+        // 样本拷成 double。⚠ 平均前先升到 double——`uint8_t` 相加会先提升为 int（不溢出，但
+        // 别顺手写成 `(s[i]+s[j])/2`：那是整数除法，奇数和会截掉半个 LSB）。
+        const size_t n = s.size();
+        const double med = n % 2 == 1
+            ? static_cast<double>(s[n / 2])
+            : 0.5 * (static_cast<double>(s[n / 2 - 1]) + s[n / 2]);
+        field[c] = med / 255.0;
     }
     return field;
 }

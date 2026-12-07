@@ -160,8 +160,8 @@ struct RtgiSummary {
     double mean = 0.0;     ///< 算术均值（NaN 已剔除）
     double absMean = 0.0;  ///< |x| 的均值（**不与 mean 混**：正负相消时 mean 会假装「没变化」）
     double stddev = 0.0;   ///< 总体标准差
-    double p50 = 0.0;      ///< 中位数（`percentileOf` 同一下标口径）
-    double p99 = 0.0;      ///< p99（同上）
+    double p50 = 0.0;      ///< **p50 分位**（`percentileOf` 同一下标口径，**不是真中位**：偶数样本上低半个序）
+    double p99 = 0.0;      ///< p99 分位（同上）
     double max = 0.0;      ///< 最大值（有符号，不是 |x| 的最大）
     int64_t n = 0;         ///< 参与统计的样本数（NaN 剔除后）
     [[nodiscard]] bool empty() const { return n == 0; }
