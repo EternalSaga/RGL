@@ -23,7 +23,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
-#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -346,15 +345,6 @@ std::vector<Verdict> judgeReadback(const ReadbackRun& run)
             + " max=" + std::to_string(run.ao.max) + " mean=" + fixed2(run.ao.mean)));
     vs.push_back(verdictFor("readback-repeatable", j4, j4obs));
     return vs;
-}
-
-void printVerdicts(const std::vector<Verdict>& vs)
-{
-    std::printf("\n");
-    for (const auto& v : vs)
-        std::cout << "  " << v.line() << "\n";
-    for (const auto& v : vs)
-        std::printf("\n  [%s] 容差理由: %s\n", v.name.c_str(), v.whyTol.c_str());
 }
 
 }  // namespace

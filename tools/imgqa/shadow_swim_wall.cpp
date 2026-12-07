@@ -93,17 +93,11 @@ std::string f1(double v)
 }
 
 /// (radius, step) 铺成一轮候选网格（**不含**中心 (0,0)：零位移是基准，不是候选）。
+/// 铺法本体在 `shadow_transport_metric.h::shiftRoundGrid`（与 flat 台共用一份；两台的差别只在
+/// 半径/步长常量与轮数，那两样仍由本文件给死）。
 std::vector<std::array<double, 2>> wallRound(double radius, double step)
 {
-    std::vector<std::array<double, 2>> g;
-    const int n = static_cast<int>(std::round(radius / step));
-    for (int iv = -n; iv <= n; ++iv)
-        for (int iu = -n; iu <= n; ++iu) {
-            if (iu == 0 && iv == 0)
-                continue;
-            g.push_back({ iu * step, iv * step });
-        }
-    return g;
+    return shiftRoundGrid(radius, step);
 }
 
 const std::vector<std::vector<std::array<double, 2>>>& wallRounds()

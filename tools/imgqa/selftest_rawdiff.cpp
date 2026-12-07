@@ -10,11 +10,14 @@
 //     "必须逐位相同"那行改成恒真（或删掉）→ 用例 2（1 ULP）当场红。读数 → 本轮报告 §变异。
 //   · `testRawdiffFramePrecondition`：删掉 rawdiffPreconditionError 里的 checkFrames 调用 →
 //     "四份 frame 差 1 必须抛"当场红。
-//   · `testRawdiffCodec`：把 half 解码的次正规分支改成 0 → 最小次正规锚红（0.5/1.0/最大有限
-//     不动，正好证明那一条是独立的一档，不是被别的锚捎带）。
+//   · `testRawdiffCodec`：把共用解码器 `half_bits.cpp` 的次正规分支改成 0 → 最小次正规锚红
+//     （0.5/1.0/最大有限不动，正好证明那一条是独立的一档，不是被别的锚捎带）。⚠ 同一处变异也会
+//     连带红 `checkHalfDecode`（`selftest_region_geom.cpp`，含与 OpenCV 的全 65536 对拍）——
+//     合并成一份实现后这是**预期**，不是本用例失去独立性。
 //   · 地板与缺附件两条用例的变异形态同族（把 max 改成 min / 把缺附件文案里的目录点名删掉），
 //     由同一夹具覆盖，不逐条单买变异（先例 = selftest.h 头注的机制说明）。
 #include "selftest.h"
+#include "half_bits.h"  // halfBitsToFloat（用例 6 现在测的是这台量具与共用的解码器）
 #include "rawdiff.h"
 
 #include <array>
@@ -216,17 +219,23 @@ void testRawdiffMismatchAndMissing(Checker& c)
 }
 
 /// 用例 6（解码器阳性锚）：已知 half 位模式解码值期望写死，不抄实现；含次正规与最大有限。
+/// ⚠ 现在测的是**共用解码器** `half_bits.{h,cpp}`（rawdiff 那台量具吃的就是它），不是第二实现；
+///   `half_bits` 另有全 65536 位模式与 OpenCV `convertFp16` 的逐位对拍（`checkHalfDecode`，
+///   见 `selftest_region_geom.cpp`）。这五枚 half 闭式锚留在本用例的理由不变：rawdiff 的
+///   `maxAbs` 直接吃这个解码器，期望值写死才钉得住（用例名保留 `rawdiff ...` 是为台账可查）。
+///   本用例共 7 枚断言：5 枚 half + 1 枚 float 解码 + 1 枚格式 bpp 表，**一条没删**（断言总数
+///   由 `tools/checks/rules_text.py` 按静态调用点三口径对账，删一条就红）。
 void testRawdiffCodec(Checker& c)
 {
-    c.chk("rawdiff half 解码 0x3800 == 0.5", rawdiffHalfBitsToFloat(kHalfHalf) == 0.5f);
-    c.chk("rawdiff half 解码 0x3C00 == 1.0", rawdiffHalfBitsToFloat(kHalfOne) == 1.0f);
+    c.chk("rawdiff half 解码 0x3800 == 0.5", halfBitsToFloat(kHalfHalf) == 0.5f);
+    c.chk("rawdiff half 解码 0x3C00 == 1.0", halfBitsToFloat(kHalfOne) == 1.0f);
     c.chk("rawdiff half 解码 0xB800 == -0.5",
-        rawdiffHalfBitsToFloat(0xB800) == -0.5f);
+        halfBitsToFloat(0xB800) == -0.5f);
     c.chk("rawdiff half 解码最小次正规 0x0001 == 2^-24",
-        rawdiffHalfBitsToFloat(kHalfMinSub) == 5.9604644775390625e-8f,
-        std::to_string(rawdiffHalfBitsToFloat(kHalfMinSub)));
+        halfBitsToFloat(kHalfMinSub) == 5.9604644775390625e-8f,
+        std::to_string(halfBitsToFloat(kHalfMinSub)));
     c.chk("rawdiff half 解码最大有限 0x7BFF == 65504",
-        rawdiffHalfBitsToFloat(kHalfMaxFinite) == 65504.0f);
+        halfBitsToFloat(kHalfMaxFinite) == 65504.0f);
     c.chk("rawdiff float 解码 0x3F800000 == 1.0",
         rawdiffFloatBitsToFloat(0x3F800000) == 1.0f);
     c.chk("rawdiff 格式 bpp 表：rgba16_sfloat=8 / rgba32_sfloat=16 / r8_unorm=1",

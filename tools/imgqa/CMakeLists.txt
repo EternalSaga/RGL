@@ -89,12 +89,19 @@ add_executable(imgqa
     # ⚠ 本文件是这套口径在**仓库里的唯一承载**：出处是一次性 Python 脚手架（`/tmp` 下，会被清），
     #   函数体旁标注了各自的出处；改公式必须重跑与 Python 的对拍，只跑自检不算。
     region_metric.cpp
+    # `half_bits.{h,cpp}` = IEEE binary16 位模式 → float 的**全仓唯一实现**（只有 `<cstdint>` +
+    # `<bit>`，不碰 OpenCV）。拆出来的判据 = 它的输入输出与改动原因都不属于任何一台仪器：位怎么解
+    # 与「读哪个容器」「算哪种画质」无关。此前有两位实现（`raw_view.cpp` 位模式重建 /
+    # `rawdiff_metric.cpp` 的 `ldexp` 算术，NaN payload 不同），穷举 65536 位模式实测非 NaN 分歧 0。
+    # ⚠ 不许让纯判据层（`rawdiff_metric.cpp`）改吃 `raw_view.h`：那一头 include `readback.h`
+    #   → OpenCV，会把 OpenCV 拖进「不碰 OpenCV」的那一层。
+    half_bits.cpp
     # `raw_view.{h,cpp}` = 「`/readback` 的 raw 容器 → **数值视图**」的纯度量层（IEEE half 解码 /
     # 线性域 Rec.709 luma / 逐像素相机欧氏距离）。缝的判据 = 它既不是容器契约（那是 `readback.cpp`
     # 的 J1–J4），也不是画质算子（那是 `region_metric.cpp`），而是中间那一步「字节是什么数值语义」；
     # 此前这一步只活在 /tmp 的 Python 里（`p0_raw/analyze.py: load_bin`）。
-    # 🔴 half 解码是**工具侧独立第二实现**（与引擎编码侧、与 Python `<e` 同式不同源），次正规与
-    # NaN 分支各有闭式锚（自检见 `selftest_region_table.cpp`）。
+    # 🔴 half 解码在上一行（`half_bits.cpp`），仍是**工具侧独立实现**（与引擎编码侧、与 Python `<e`
+    # 同式不同源），次正规与 NaN 分支各有闭式锚（自检见 `selftest_region_table.cpp`）。
     raw_view.cpp
     # `region_bands.{h,cpp}` = 「区域 = 材质类 × **距离带**」里距离带那一半的纯度量层（三分位
     # 切点 = type-7 名次线性插值 / 等于阈值归更远那档 / 2×2 掩膜降采样的「≥50%」规则）。

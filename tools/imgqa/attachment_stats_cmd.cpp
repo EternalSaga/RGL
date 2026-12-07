@@ -12,7 +12,7 @@
 
 #include "imgqa.h"
 #include "attachment_stats.h"
-#include "raw_view.h"  // halfBitsToFloat（工具侧独立 half 解码）
+#include "half_bits.h"  // halfBitsToFloat（全仓唯一 half 解码；原经 raw_view.h 转出，现点名真出处）
 #include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <opencv2/imgcodecs.hpp>

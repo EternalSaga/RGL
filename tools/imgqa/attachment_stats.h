@@ -4,7 +4,7 @@
 //
 // 拆的判据（inputs/outputs 类型）：本层只吃两张**已在内存里的同尺寸网格**（速度 = CV_32FC4，
 // 掩膜 = 8UC1），输出一行统计；不读盘、不解析 raw 容器、不碰引擎。读盘与 half 解码由
-// `attachment_stats.cpp` 的 CLI 命令做（复用 raw_view::halfBitsToFloat），调用/自检在
+// `attachment_stats.cpp` 的 CLI 命令做（复用 `half_bits.{h,cpp}` 的 halfBitsToFloat），调用/自检在
 // `selftest_velocity.cpp`。失效形态不同轴：这里错了 = 分位数口径错；那里错了 = 读错文件/
 // 解错半精度位模式。
 //

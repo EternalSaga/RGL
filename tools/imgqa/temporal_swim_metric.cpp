@@ -10,6 +10,7 @@
 // 只会让仪器静默量到另一个东西。
 //
 #include "temporal_swim.h"
+#include "temporal_residual.h"  // sobelAbsGrad（全仓唯一 Sobel 梯度算子，与 gradEnergy 同源）
 
 #include <algorithm>
 #include <cmath>
@@ -232,10 +233,7 @@ SwimRun runSwimSequence(const std::string& dir, bool taa, double feedback, doubl
         Frame fr;
         fr.bgr = bgr;
         prepareLinear(fr);
-        cv::Mat gx, gy, g;
-        cv::Sobel(fr.luma, gx, CV_64F, 1, 0, 1);
-        cv::Sobel(fr.luma, gy, CV_64F, 0, 1, 1);
-        g = cv::abs(gx) + cv::abs(gy);  // MatExpr 必须先落地成 Mat 才是 InputArray
+        const cv::Mat g = sobelAbsGrad(fr.luma);  // 唯一实现 = `temporal_residual.h::sobelAbsGrad`
         grad += cv::mean(g)(0);
     }
     if (r.bytes.size() < 2)

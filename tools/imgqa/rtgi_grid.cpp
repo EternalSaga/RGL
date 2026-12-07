@@ -48,7 +48,10 @@ namespace RGL::imgqa {
 namespace {
 /// 逐条打印并 flush（🔴 正半先打再跑额外臂：额外臂抛时正半读数必须已经在 stdout 上，
 /// 债-166 同族教训）。抽出来也让 cmdRtgiGrid 的认知复杂度留在阈值内。
-void printVerdicts(const std::vector<Verdict>& vs, size_t from = 0)
+/// ⚠ 名字带 `From` 不是风格：`imgqa.h` 现在有一个同名一参数版（三份逐字节相同的实现合一到
+///   `judge.cpp`），本函数带默认参数 `from = 0` ⟹ `printVerdicts(vs)` 会歧义报错。两者口径不同
+///   （本函数不印容差理由、每条 flush），刻意不合并。
+void printVerdictsFrom(const std::vector<Verdict>& vs, size_t from = 0)
 {
     for (size_t i = from; i < vs.size(); ++i) {
         std::printf("  %s\n", vs[i].line().c_str());
@@ -241,7 +244,7 @@ int runWeakArm(const std::string& configDir, const RtgiSceneFacts& facts, const 
             ? "--weak 显式要求（强臂可跑而本刀只跑 §1.12.2 五条——判据成对自查的跑法）"
             : facts.weakReason.c_str());
     std::fflush(stdout);
-    printVerdicts(vs);
+    printVerdictsFrom(vs);
 
     bool ok = true;
     for (const auto& v : vs)
@@ -343,14 +346,14 @@ int cmdRtgiGrid(const std::string& configDir, bool weak)
         facts.instances.size(), c.maxRadiance, c.probeCount, refProbes);
     std::fflush(stdout);
     // 🔴 正半先打再跑反半/敏感性（额外臂抛时正半读数必须已在 stdout 上，债-166 同族教训）。
-    printVerdicts(vs);
+    printVerdictsFrom(vs);
     reportGtL1(c);  // 刀 6-E：L1 辐照度域读数（report-only）
 
     // ④ 反半（四条注入）。
     const size_t beforeInj = vs.size();
     for (auto& v : runInjections(c))
         vs.push_back(std::move(v));
-    printVerdicts(vs, beforeInj);
+    printVerdictsFrom(vs, beforeInj);
 
     // ⑤ 敏感性臂 + 门关臂（rtgi_grid_arms.cpp：各自再跑一次引擎）。
     const GridSensitivityInput sensIn {configDir, profile, run, run + "/data/procedural_presets.lua",
@@ -358,7 +361,7 @@ int cmdRtgiGrid(const std::string& configDir, bool weak)
         c.maxRadiance};
     vs.push_back(runGridSensitivityArm(sensIn));
     vs.push_back(runGridGateOffArm(configDir, run, c.raysLow, c.raysHigh));
-    printVerdicts(vs, beforeInj + 4);
+    printVerdictsFrom(vs, beforeInj + 4);
 
     bool ok = true;
     for (const auto& v : vs)

@@ -28,7 +28,6 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
-#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -372,15 +371,6 @@ std::vector<Verdict> judgeAoGt(const AoGtRun& run)
                 + fixed4(spread) + " · 可比 " + fixed2(100.0 * cov) + "%"
            : j2Why));
     return vs;
-}
-
-void printVerdicts(const std::vector<Verdict>& vs)
-{
-    std::printf("\n");
-    for (const auto& v : vs)
-        std::cout << "  " << v.line() << "\n";
-    for (const auto& v : vs)
-        std::printf("\n  [%s] 容差理由: %s\n", v.name.c_str(), v.whyTol.c_str());
 }
 
 }  // namespace

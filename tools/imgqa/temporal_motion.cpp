@@ -418,11 +418,8 @@ MotionRoi measureMotionRoi(const MotionGroups& g, double edgePercentile)
     // 绝对阈值是「拍出来的数」，而 bistro 的梯度跨机位跨曝光量级；p90 让「边缘带」=
     // 「这个画面里梯度最高的那 10% 像素」，与场景亮度尺度无关（同 phase13 §5.1b 口径）。
     // 为什么在**降采样后的参考**上算：候选住在 720p 网格，边缘必须在同一网格上定义。
-    cv::Mat gx, gy;
     cv::Mat& grad = out.grad;
-    cv::Sobel(gRefm.luma.front(), gx, CV_64F, 1, 0, 1);
-    cv::Sobel(gRefm.luma.front(), gy, CV_64F, 0, 1, 1);
-    grad = cv::abs(gx) + cv::abs(gy);  // 与 gradEnergy 同式（同一算子只许一份实现）
+    grad = sobelAbsGrad(gRefm.luma.front());  // 唯一实现 = `temporal_residual.h::sobelAbsGrad`
     auto gv = valuesInMask(grad, {});
     std::sort(gv.begin(), gv.end());
     out.tauEdge = percentileOf(gv, edgePercentile);

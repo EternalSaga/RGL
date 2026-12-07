@@ -18,8 +18,10 @@
 //
 // ## 三条承重口径
 //
-//   1. **half 解码是工具侧独立第二实现**（与 `capture_sink_pixel.cppm::convRgba16Half` 的
-//      编码侧、与 `struct.unpack('<e')` 的 Python 侧**同式不同源**）：NaN 保持 NaN、
+//   1. **half 解码走 `half_bits.{h,cpp}`**（本层不再自带一份：它与 `rawdiff_metric.cpp` 的
+//      旧第二实现已合并到那一处）；口径不变，仍是**工具侧独立实现**——与
+//      `capture_sink_pixel.cppm::convRgba16Half` 的编码侧、与 `struct.unpack('<e')` 的
+//      Python 侧**同式不同源**：NaN 保持 NaN、
 //      ±Inf 保持 ±Inf、次正规按 `2^-14 · m/1024` 精确还原、最大有限值 = 65504。
 //      🔴 **不许**「顺手」写成 saturate-to-zero 或丢掉次正规分支：`rtgi_fixed` 的稀疏噪声
 //      与暗区反弹的真实量级就在次正规与 `2^-14` 附近（`1.0f/16384` 是闭式锚），一旦被吞成 0，
@@ -47,13 +49,10 @@
 
 #include <opencv2/core.hpp>
 
-#include "readback.h"  // ReadbackLayer（已解析的容器，本层只吃它的 payload，不再解析头）
+#include "half_bits.h"  // halfBitsToFloat（全仓唯一 half 解码；本层 include 它是为了转出去）
+#include "readback.h"   // ReadbackLayer（已解析的容器，本层只吃它的 payload，不再解析头）
 
 namespace RGL::imgqa {
-
-/// IEEE binary16 → float（**工具侧独立第二实现**，口径见文件头第 1 条）。
-/// 位模式 = 符号 1 | 指数 5（偏置 15）| 尾数 10；`e==31` 是 Inf/NaN；`e==0` 走次正规。
-[[nodiscard]] float halfBitsToFloat(uint16_t bits);
 
 /// 一个**浮点**附件层（`rgba16_sfloat` 或 `rgba32_sfloat`）→ 单通道 `CV_32FC1` 线性域
 /// Rec.709 luma（口径见文件头第 2 条）。两种格式各解自己的 payload（half 位模式 / 原生 float），

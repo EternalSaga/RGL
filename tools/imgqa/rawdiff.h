@@ -70,10 +70,10 @@ inline constexpr std::array<const char*, 4> kRawDiffDirLabels{"--a1", "--a2", "-
 /// 该格式的最大线性差（maxAbs）有没有意义：只有浮点格式才解码，整数格式留 0 并打印 n/a。
 [[nodiscard]] bool rawdiffIsFloatFormat(const std::string& tag);
 
-/// IEEE binary16 → float（**工具侧本地解码器**，口径与 raw_view.h 同：次正规与 Inf/NaN 逐支
-/// 处理）。暴露给 selftest 用写死的位模式钉住（0.5 / 1.0 / 最小次正规 / 最大有限）。
-[[nodiscard]] float rawdiffHalfBitsToFloat(uint16_t bits);
 /// IEEE binary32 位模式 → float（memcpy，不做任何数值变换）。
+/// ⚠ half 的解码**不在这里**：全仓唯一实现 = `half_bits.{h,cpp}`（与 `raw_view` 同一份，
+///   纯判据层也能吃：那一头只有 `<cstdint>` + `<bit>`）。本层原有的第二实现（`ldexp` 算术、
+///   NaN 塌成 quiet_NaN）已合并过去；穷举 65536 位模式实测非 NaN 分歧 0。
 [[nodiscard]] float rawdiffFloatBitsToFloat(uint32_t bits);
 
 /// 两次同帧同附件的读数（在三对不同运行上各算一次：a1↔a2 / b1↔b2 / a1↔b1）。

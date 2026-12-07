@@ -11,8 +11,9 @@
 //     1 个 fp16 ULP 恰读出 1（债-199 那个 15 texel×1 ULP 的最小复现）。符号不同（+0 vs −0）与
 //     NaN/Inf 参与**不进**这一档，而是各进一个单独计数并点名——把它们折进 ULP 会读出一个位数
 //     极大的"ULP"，把"符号翻了"这件完全不同的事伪装成"差了很多档"。
-//   · `maxAbs`   = 浮点格式**本地解码**成线性值后 |a−b| 的最大值；rg16_snorm / rgba8_* 是整数
-//     量化域，没有线性语义，留 0 并在输出打印 n/a（不硬解码出假数）。
+//   · `maxAbs`   = 浮点格式解码（half 走 `half_bits.{h,cpp}`、float 走 memcpy）成线性值后的
+//     |a−b| 最大值；rg16_snorm / rgba8_* 是整数量化域，没有线性语义，留 0 并在输出打印 n/a
+//     （不硬解码出假数）。
 //
 // ## 分类为什么必须自校准（不是固定名单里的零容差）
 // 同构建同落帧的 raw 面自己会抖（P4c/P5a 实测 0–187 格、≤3e-4），所以「逐位相同才算绿」会把
@@ -23,11 +24,12 @@
 //   NaN 参与时 maxUlp/maxAbs 都不记，只靠格数地板会把这两类真分歧放过去。
 #include "rawdiff.h"
 
+#include "half_bits.h"  // halfBitsToFloat（全仓唯一 half 解码；纯 <cstdint>/<bit>，不把 OpenCV 拖进本层）
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <cstdint>
-#include <limits>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -52,27 +54,6 @@ bool rawdiffIsFloatFormat(const std::string& tag)
     return tag == "rg16_sfloat" || tag == "rgba16_sfloat" || tag == "rgba32_sfloat";
 }
 
-float rawdiffHalfBitsToFloat(uint16_t bits)
-{
-    const uint32_t sign = (bits >> 15) & 1u;
-    const uint32_t exp = (bits >> 10) & 0x1fu;
-    const uint32_t mant = bits & 0x3ffu;
-    float mag = 0.0f;
-    if (exp == 31) {
-        // Inf / NaN：NaN 保持 NaN，Inf 保持 Inf（次正规与这两个分支吞掉就会把"没写"读成 0，
-        // 与 raw_view.h 的口径同源，但 Here 是工具侧本地实现，selftest 用写死位模式钉）。
-        mag = mant != 0 ? std::numeric_limits<float>::quiet_NaN()
-                        : std::numeric_limits<float>::infinity();
-    } else if (exp == 0) {
-        // 次正规：2^-14 · mant/1024 = mant · 2^-24（最小次正规 = 2^-24）。
-        mag = std::ldexp(static_cast<float>(mant), -24);
-    } else {
-        // 正规：(1 + mant/1024) · 2^(exp-15) = (1024+mant) · 2^(exp-25)。
-        mag = std::ldexp(static_cast<float>(1024u + mant), static_cast<int>(exp) - 25);
-    }
-    return sign ? -mag : mag;
-}
-
 float rawdiffFloatBitsToFloat(uint32_t bits)
 {
     float out = 0.0f;
@@ -87,8 +68,8 @@ template <class Bits>
 bool scalarFiniteAndSign(Bits ba, Bits bb, uint64_t& sa, uint64_t& sb)
 {
     if constexpr (sizeof(Bits) == 2) {
-        const float fa = rawdiffHalfBitsToFloat(static_cast<uint16_t>(ba));
-        const float fb = rawdiffHalfBitsToFloat(static_cast<uint16_t>(bb));
+        const float fa = halfBitsToFloat(static_cast<uint16_t>(ba));
+        const float fb = halfBitsToFloat(static_cast<uint16_t>(bb));
         if (!std::isfinite(fa) || !std::isfinite(fb))
             return false;
         sa = (ba >> 15) & 1u;
@@ -109,10 +90,10 @@ bool scalarFiniteAndSign(Bits ba, Bits bb, uint64_t& sa, uint64_t& sb)
 double scalarLinearDiff(uint64_t ba, uint64_t bb, uint32_t scalarBytes)
 {
     const double a = scalarBytes == 2
-        ? static_cast<double>(rawdiffHalfBitsToFloat(static_cast<uint16_t>(ba)))
+        ? static_cast<double>(halfBitsToFloat(static_cast<uint16_t>(ba)))
         : static_cast<double>(rawdiffFloatBitsToFloat(static_cast<uint32_t>(ba)));
     const double b = scalarBytes == 2
-        ? static_cast<double>(rawdiffHalfBitsToFloat(static_cast<uint16_t>(bb)))
+        ? static_cast<double>(halfBitsToFloat(static_cast<uint16_t>(bb)))
         : static_cast<double>(rawdiffFloatBitsToFloat(static_cast<uint32_t>(bb)));
     return std::abs(a - b);
 }

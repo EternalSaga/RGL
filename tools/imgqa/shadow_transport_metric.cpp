@@ -265,6 +265,23 @@ ShadowFlipReadout compareTransported(const cv::Mat& covA, const cv::Mat& covB,
 }
 
 
+/// 一轮候选网格的铺法（口径与「为什么零位移不是候选」→ 本文件头 `shiftRoundGrid` 的声明处）。
+/// ⚠ 循环顺序是**承重的**：外层 z、内层 x、跳过 (0,0)、push `{ ix * step, iz * step }` 逐字取自
+///   合并前的两份实现（`shadow_swim_flat.cpp::searchRound` / `shadow_swim_wall.cpp::wallRound`），
+///   改顺序 = 改候选序列 = `searchWorldShift` 同分时的选择会变（它取最小平移，同分顺序仍要看遍历序）。
+std::vector<std::array<double, 2>> shiftRoundGrid(double radius, double step)
+{
+    std::vector<std::array<double, 2>> g;
+    const int n = static_cast<int>(std::round(radius / step));
+    for (int iz = -n; iz <= n; ++iz)
+        for (int ix = -n; ix <= n; ++ix) {
+            if (ix == 0 && iz == 0)
+                continue;
+            g.push_back({ ix * step, iz * step });
+        }
+    return g;
+}
+
 ShiftCandidate searchWorldShift(const cv::Mat& covA, const cv::Mat& covB, const GroundSamples& s,
     const cv::Mat& keep, const cv::Mat& bandA, const cv::Mat& bandB, const Projector& into, const std::vector<std::vector<std::array<double, 2>>>& rounds,
     double coverageFloor, const std::array<double, 2>& center)

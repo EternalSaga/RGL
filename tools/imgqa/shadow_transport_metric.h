@@ -166,6 +166,19 @@ struct ShiftCandidate {
 };
 
 /**
+ * 把 `(radius, step)` 铺成**一轮**候选网格偏移（世界米）：`(-n..n)²` 去掉 `(0,0)`，
+ * `n = round(radius / step)`，**内层坐标在前**（`{ ix * step, iz * step }`），行优先。
+ * 🔴 零位移是**基准**，不是候选：`searchWorldShift` 先给零位移打分，再把候选绕着 `center` 加上去，
+ *   所以这一轮里出现 `(0,0)` 会把同一个点打两次分（同分取最小平移那条会读成"最优 = 零位移"）。
+ * 🔴 **轮次与每轮候选数仍由调用侧给死**（本函数只铺一轮，不自己加轮次、不做收敛循环——
+ *   与 `searchWorldShift` 的 `rounds` 那条"没有无界工作"是同一条纪律）。
+ * 存在理由：`shadow-swim-flat` 的 `searchRound` 与 `shadow-swim-wall` 的 `wallRound` 此前是两份
+ * 除变量名外逐字节相同的实现，改动原因同一族（网格铺法），而两台仪器报的"候选数 = 120+120"
+ * 必须是同一个数。
+ */
+[[nodiscard]] std::vector<std::array<double, 2>> shiftRoundGrid(double radius, double step);
+
+/**
  * 在世界平面上搜「把 B 场挪多少最能对上 A 场」——**最优平移 = 影场在世界里滑了多少**。
  * @param rounds  由粗到细的多轮网格（每轮一批 (sx,sz) 偏移）；🔴 轮次与每轮候选数全由调用侧
  *   给死，本层不自己加轮次、不做收敛循环 ⟹ **没有无界工作**（本仓被无界搜索卡过一次，别再犯）。

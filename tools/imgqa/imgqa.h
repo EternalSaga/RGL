@@ -913,6 +913,15 @@ struct Verdict {
     [[nodiscard]] std::string line() const;
 };
 
+/// 打印一份判据：空行 → 逐条 `line()` → 逐条容差理由（实现 = `judge.cpp`，紧跟 `line()`）。
+/// 合并的判据 = 三份**逐字节相同**的本地实现（`ao_gt.cpp` / `gi_gt.cpp` / `readback.cpp` 各存
+/// 一份，改动原因同一族：Verdict 的打印格式）。
+/// ⚠ `rtgi_grid.cpp` 那份**不在此列**、刻意没合：它带 `from` 起点、不印容差理由、每条 `fflush`
+///   （正半先打再跑额外臂，额外臂抛时正半读数必须已经在 stdout 上），口径不同。它原名与本函数
+///   同名，靠默认参数 `from = 0` 使 `printVerdicts(vs)` 在两处候选之间歧义（构建实测报错），
+///   故已改名 `printVerdictsFrom`——口径不变，只是把名字让出来。
+void printVerdicts(const std::vector<Verdict>& vs);
+
 /// 判据族 = **成立条件的分组**，不是主题分类。扁平清单让"这条判据属于哪一族、它的成立
 /// 条件是什么"只能靠读 564 行散文；而两族时域判据的比值口径根本不同（见下面 condition）。
 enum class JudgmentFamily {

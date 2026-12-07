@@ -218,17 +218,11 @@ void captureCell(FlatCell& c, const std::string& profileDir)
 }
 
 /// 把 (radius, step) 铺成一轮候选网格（**不含**中心 (0,0)：零位移是基准，不是候选）。
+/// 铺法本体在 `shadow_transport_metric.h::shiftRoundGrid`（与 wall 台共用一份，两台量具报的
+/// 「每轮候选数」因此必然是同一个数）；这里只留这台仪器的名字与口径常量。
 std::vector<std::array<double, 2>> searchRound(double radius, double step)
 {
-    std::vector<std::array<double, 2>> g;
-    const int n = static_cast<int>(std::round(radius / step));
-    for (int iz = -n; iz <= n; ++iz)
-        for (int ix = -n; ix <= n; ++ix) {
-            if (ix == 0 && iz == 0)
-                continue;
-            g.push_back({ ix * step, iz * step });
-        }
-    return g;
+    return shiftRoundGrid(radius, step);
 }
 
 /// 两轮的候选数**在编译期之外也是写死的**（打印出来，跑一次就知道是不是 120+120）。

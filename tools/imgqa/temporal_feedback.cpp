@@ -263,10 +263,7 @@ std::string fbTagOf(double fb)
 FeedbackBand feedbackBandOf(const Group& ref, double edgePercentile)
 {
     FeedbackBand b;
-    cv::Mat gx, gy, grad;
-    cv::Sobel(ref.luma.front(), gx, CV_64F, 1, 0, 1);
-    cv::Sobel(ref.luma.front(), gy, CV_64F, 0, 1, 1);
-    grad = cv::abs(gx) + cv::abs(gy);  // 与 gradEnergy 同式
+    const cv::Mat grad = sobelAbsGrad(ref.luma.front());  // 唯一实现 = `temporal_residual.h`
     auto gv = valuesInMask(grad, {});
     std::sort(gv.begin(), gv.end());
     cv::compare(grad, percentileOf(gv, edgePercentile), b.edge, cv::CMP_GE);

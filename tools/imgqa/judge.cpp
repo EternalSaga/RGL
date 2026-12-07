@@ -3,10 +3,12 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <optional>
 #include <sstream>
 
@@ -20,6 +22,18 @@ namespace RGL::imgqa {
 std::string Verdict::line() const
 {
     return (ok ? "PASS [" : "FAIL [") + name + "] " + observed;
+}
+
+/// 打印一份判据（声明与「为什么 `rtgi_grid.cpp` 那份不算重复」→ `imgqa.h` 的 `Verdict` 之后）。
+/// 函数体逐字取自原来三份逐字节相同的本地实现之一（`ao_gt.cpp` / `gi_gt.cpp` / `readback.cpp`），
+/// 所以 stdout 逐字节不变；`just regress` 之外的文本面没有锚，别改这里的空白与顺序。
+void printVerdicts(const std::vector<Verdict>& vs)
+{
+    std::printf("\n");
+    for (const auto& v : vs)
+        std::cout << "  " << v.line() << "\n";
+    for (const auto& v : vs)
+        std::printf("\n  [%s] 容差理由: %s\n", v.name.c_str(), v.whyTol.c_str());
 }
 
 // registeredJudgments()（判据的容差理由 + guard 出处）现在由 `judgments_table.cpp` 从

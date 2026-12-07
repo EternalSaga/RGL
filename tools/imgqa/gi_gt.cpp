@@ -35,7 +35,6 @@
 #include <array>
 #include <cstdio>
 #include <filesystem>
-#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -224,15 +223,6 @@ std::vector<Verdict> judgeGiGt(const GiGtRun& run)
                 + "%"
            : j2Why));
     return vs;
-}
-
-void printVerdicts(const std::vector<Verdict>& vs)
-{
-    std::printf("\n");
-    for (const auto& v : vs)
-        std::cout << "  " << v.line() << "\n";
-    for (const auto& v : vs)
-        std::printf("\n  [%s] 容差理由: %s\n", v.name.c_str(), v.whyTol.c_str());
 }
 
 }  // namespace
