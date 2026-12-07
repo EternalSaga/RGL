@@ -132,7 +132,8 @@ struct FlickerAnchor {
 /// **幅值**是场景的（不是 AA 的），故由 ROI 自身标定；不标定就等于假定黑 = 0、白 = 1。
 [[nodiscard]] FlickerScale scaleFromObserved(float darkObserved, float whiteObserved);
 
-/// Hann 窗半谱幅度（自研 O(N²) DFT，N ≤ 256 够用；零新依赖）。已去均值（去 DC）。
+/// Hann 窗半谱幅度（去均值 + Hann 窗后走 `cv::dft`，取 m = 0..n/2 的复数模；N ≤ 256 够用）。
+/// 已去均值（去 DC）。实现与理由 → `temporal_flicker_metric.cpp`。
 [[nodiscard]] std::vector<float> hannHalfSpectrum(const std::vector<float>& signal);
 
 /// 相邻帧逐像素差的 p 分位（线性域）——与 temporal_residual 同口径的残差统计量。

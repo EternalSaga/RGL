@@ -16,9 +16,11 @@
 //   某一级采样（纯覆写 scene data 的 `splits`，**不改级联几何**），force=c 与 force=c+1
 //   两臂**唯一差别 = 采哪张阴影图** ⟹ 本层算的全部分歧都可归因到「两级各自怎么说」。
 //
-//   覆盖度 cov 与 `shadow_grain` **同式同序**（线性域、逐通道 clip 后取 RGB 均值），
-//   差别只在 on 臂是「钉级后的 csm」而不是「现行 csm」——cov 的定义因此不另立一份，
-//   两个判据共享同一条 sRGB 解码路径（`srgbDecode`，imgqa.h 硬约束第 2 条）。
+//   覆盖度 cov 与 `shadow_grain` **同式同序**（线性域、逐通道 clip 后取 RGB 均值），差别只在
+//   on 臂是「钉级 csm」而不是「现行 csm」。⚠ 2026-12-07 合并：两台原本是两份逐字节相同的实现
+//   （`grainCoverage` / `seamCovField`），现在**只剩一份** = `shadowCoverageField`
+//   （定义在 `shadow_seam_metric.cpp`），两边各自退化成"传自己的 eps + 名字"的薄封装。
+//   留两枚 eps（`kGrainEps` / `kSeamEps`，目前同值）的理由见下方声明处。
 //   ⚠ 「逐通道 clip → 再取均值」这个顺序是口径的一部分（与"先均值再 clip"只在某通道
 //   变亮的像素上分家，实机翻转率差 +0.014pp），selftest 有专门一条钉它。
 //
@@ -88,11 +90,23 @@ struct SeamStep {
 };
 
 /**
- * 逐像素阴影覆盖度 cov = 逐通道 clip((off − on)/(off + kSeamEps), 0, 1) 后取 RGB **均值**，
- * **线性域**。
- * on = 钉级后的 csm 臂，off = 同机位同帧的 mode=none 臂（开关对拍：albedo / 曝光 / ACES
- * 全部约掉，剩下的只有阴影项）。必须先 sRGB 解码再算比值（硬约束第 2 条）。
- * 两图尺寸不同 / 非 CV_8UC3 立刻**抛**（不是同一帧的读数没有意义，返回 0 会被读成零分歧）。
+ * 全影族共用的**逐像素阴影覆盖度场**（唯一实现）：
+ * `cov = mean_RGB clip((off − on)/(off + eps), 0, 1)`，**线性域**、**逐通道 clip 后取均值**。
+ * on/off = 同机位同帧、只差阴影开关的两次采集（albedo / 曝光 / ACES 全部约掉，剩下只有阴影项）。
+ * 必须先 sRGB 解码再算比值（`srgbDecode`，imgqa.h 硬约束第 2 条）。
+ * 两图尺寸不同 / 非 CV_8UC3 立刻**抛**，消息以 `who` 点名是哪台仪器（返回 0 会被读成零分歧）。
+ *
+ * 🔴 为什么有一个 `eps` 参数、又不许把调用方的常量合并成一枚：口径本身全族**同式同序**，
+ * 但分母下限跟着各自的判据走（`kGrainEps` / `kSeamEps` 目前同值 = 1e-4，各留一份的理由见
+ * 两个头注释）。调用方 = `grainCoverage` / `seamCovField` 两个薄封装，别绕过它们直接调这里。
+ */
+[[nodiscard]] cv::Mat shadowCoverageField(const cv::Mat& onBgr, const cv::Mat& offBgr,
+    double eps, const char* who);
+
+/**
+ * `shadow-cascade-seam` 侧的覆盖度场 = `shadowCoverageField(on, off, kSeamEps, "seamCovField")`。
+ * on = 钉级后的 csm 臂，off = 同机位同帧的 mode=none 臂。口径（线性域、逐通道 clip → 再取
+ * RGB 均值）与"为什么是这个顺序"的完整理由在唯一实现 `shadowCoverageField` 旁边，这里不重述。
  */
 [[nodiscard]] cv::Mat seamCovField(const cv::Mat& onBgr, const cv::Mat& offBgr);
 

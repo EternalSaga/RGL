@@ -65,13 +65,6 @@ int64_t uAt(const cv::Mat& dist, int r)
     return cv::countNonZero(gt);
 }
 
-/// nearest-rank 分位数 `sorted[floor(q·(n−1))]`（与 `diffStructStat` 同式，口径单点）。
-double nearestRank(const std::vector<double>& sorted, double q)
-{
-    const size_t idx = static_cast<size_t>(q * static_cast<double>(sorted.size() - 1));
-    return sorted[idx];
-}
-
 /// 厚度分布：只统计 M 内像素的 d 值（§11.2 输出①）。M 为空 → thicknessValid 保持 false，
 /// 分位**无定义**不是 0（NaN 纪律，同 `diffStructStat` 的空差分集合）。
 void thicknessDist(const cv::Mat& mask, const cv::Mat& dist, DiffBlockStat& st)
@@ -88,9 +81,11 @@ void thicknessDist(const cv::Mat& mask, const cv::Mat& dist, DiffBlockStat& st)
     if (d.empty())
         return;
     std::sort(d.begin(), d.end());
-    st.thicknessP50 = nearestRank(d, 0.50);
-    st.thicknessP90 = nearestRank(d, 0.90);
-    st.thicknessP99 = nearestRank(d, 0.99);
+    // nearest-rank 分位数 = `d[percentileRankIndex(n, q)]`（下标算式单点在 `image.cpp`，
+    // 与 `diffStructStat` 同一个）；非空已由上面的 `if (d.empty()) return;` 保证。
+    st.thicknessP50 = d[percentileRankIndex(d.size(), 0.50)];
+    st.thicknessP90 = d[percentileRankIndex(d.size(), 0.90)];
+    st.thicknessP99 = d[percentileRankIndex(d.size(), 0.99)];
     st.thicknessMax = d.back();
     st.thicknessValid = true;
 }

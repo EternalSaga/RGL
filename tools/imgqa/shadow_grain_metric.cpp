@@ -10,39 +10,28 @@
 // 密度 = `np.abs(np.diff(bin, axis=1)).sum() / rows / (cols−1)`）；本实现与它逐式同，
 // 别「顺手优化」成别的形态（比如把 diff 换成 Sobel——那会把「跳变计数」变成「梯度幅值」，
 // 闭式 1/33 立刻不成立）。
+//
+// ⚠ 覆盖度场（第一条算子）的实现**不在本文件**：2026-12-07 与 `seamCovField` 合并成
+// `shadowCoverageField`（唯一实现住 `shadow_seam_metric.cpp`，两份旧代码原本逐字节相同）。
+// 本文件的 `grainCoverage` 只带本判据的 `kGrainEps` 与报错名字，闭式锚点仍由
+// `selftest_grain.cpp` 从这边打（口径没变，变的是代码住哪）。
 #include "shadow_grain_metric.h"
 #include "imgqa.h"
+#include "shadow_seam_metric.h"  // shadowCoverageField：cov 场与 seam / ruler / survival 同一把尺
 
 #include <opencv2/core.hpp>
 
-#include <algorithm>
 #include <stdexcept>
 
 namespace RGL::imgqa {
 
 cv::Mat grainCoverage(const cv::Mat& onBgr, const cv::Mat& offBgr)
 {
-    if (onBgr.size() != offBgr.size() || onBgr.type() != CV_8UC3 || offBgr.type() != CV_8UC3)
-        throw std::runtime_error("grainCoverage: 两图必须同尺寸 CV_8UC3（on/off 不是同一帧的"
-              "两次采集，覆盖度差没有意义）");
-    cv::Mat cov(onBgr.rows, onBgr.cols, CV_64FC1);
-    for (int y = 0; y < onBgr.rows; ++y) {
-        const auto* on = onBgr.ptr<cv::Vec3b>(y);
-        const auto* off = offBgr.ptr<cv::Vec3b>(y);
-        auto* out = cov.ptr<double>(y);
-        for (int x = 0; x < onBgr.cols; ++x) {
-            double sum = 0.0;
-            for (int c = 0; c < 3; ++c) {
-                // 🔴 先 sRGB 解码再算比值（硬约束第 2 条「统计一律线性域」）。字节域里
-                // 同一个绝对差在暗部/亮部是完全不同的物理量，cov 的 0.5 二值线会随亮度漂移。
-                const double o = srgbDecode(off[x][c] / 255.0);
-                const double n = srgbDecode(on[x][c] / 255.0);
-                sum += std::clamp((o - n) / (o + kGrainEps), 0.0, 1.0);
-            }
-            out[x] = sum / 3.0;
-        }
-    }
-    return cov;
+    // 口径的唯一实现 = `shadow_seam_metric.cpp` 的 `shadowCoverageField`（线性域、逐通道 clip
+    // → 再取 RGB 均值，与 seam / ruler / survival / swim 同一把尺）。本封装只带**本判据的**
+    // 分母下限 `kGrainEps` 与报错里的名字；「为什么是这个顺序」的完整理由（含债-110 的
+    // +0.014pp）住共用函数旁，两处旧实现合并前各写了一份、逐字节相同。
+    return shadowCoverageField(onBgr, offBgr, kGrainEps, "grainCoverage");
 }
 
 double grainDensity(const cv::Mat& cov, const cv::Rect& win)

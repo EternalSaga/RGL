@@ -617,7 +617,8 @@ add_executable(imgqa
     # temporal_residual）：`shadow_grain.cpp` = 臂表 + 采集 + 回显对账 + 在场闸门 + 入口，
     # `shadow_grain_target.cpp` = manifest 测量接口 + 投影窗/列区间，`shadow_grain_judge.cpp`
     # = 三条判决线。跨 TU 类型与量具常数唯一出处 = `shadow_grain.h`（口径常数在
-    # `shadow_grain_metric.h`）。
+    # `shadow_grain_metric.h`）。⚠ 其中的**覆盖度场**是薄封装：实现与 `seamCovField` 合并成
+    # `shadowCoverageField`（唯一实现住 `shadow_seam_metric.cpp`，2026-12-07；两份旧代码逐字节相同）。
     shadow_grain_metric.cpp
     shadow_grain_target.cpp
     shadow_grain_judge.cpp
@@ -752,7 +753,9 @@ add_executable(imgqa
     # `shadow_seam_metric.cpp` = 口径层（覆盖度场 / 翻转率 / 最硬横向台阶，被 selftest 闭式直测）；
     # `shadow_cascade_seam.cpp` = 臂表 + 采集 + 引擎回显对账 + 🔴 簇路径生效闸门 + 入口编排；
     # `shadow_cascade_seam_judge.cpp` = 三条判决线。跨 TU 类型与量具常数唯一出处 =
-    # `shadow_cascade_seam.h`（口径常数在 `shadow_seam_metric.h`）。
+    # `shadow_cascade_seam.h`（口径常数在 `shadow_seam_metric.h`）。这里的**覆盖度场**
+    # `shadowCoverageField` 是全影族共用的一份（`grainCoverage` / `seamCovField` 各是带自己
+    # eps 的薄封装，2026-12-07 合并）。
     shadow_seam_metric.cpp
     shadow_cascade_seam_judge.cpp
     shadow_cascade_seam.cpp

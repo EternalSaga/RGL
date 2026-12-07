@@ -18,6 +18,7 @@
 #include <cmath>
 #include <vector>
 
+#include <opencv2/core.hpp>  // cv::dft（半谱的变换本体）
 #include <opencv2/imgproc.hpp>
 
 namespace RGL::imgqa {
@@ -173,21 +174,23 @@ std::vector<float> hannHalfSpectrum(const std::vector<float>& signal)
     for (float v: signal)
         mean += static_cast<double>(v);
     mean /= static_cast<double>(n);
-    std::vector<float> w(static_cast<size_t>(n), 0.0f);
+    // 去均值 + Hann 窗（分母仍是 n−1：端点取到 0，与 scipy.signal.get_window("hann", n) 同式）
+    // 在 double 里做，**变换本体交库**（cv::dft，O(N log N)）：本工具早已依赖 OpenCV，
+    // 而旋转因子那一段正是最不该自己维护的部分。
+    cv::Mat x(n, 1, CV_64F);
     for (int k = 0; k < n; ++k) {
         const double win = 0.5 - 0.5 * std::cos(2.0 * kPi * static_cast<double>(k) / static_cast<double>(n - 1));
-        w[static_cast<size_t>(k)] = static_cast<float>((static_cast<double>(signal[static_cast<size_t>(k)]) - mean) * win);
+        x.at<double>(k) = (static_cast<double>(signal[static_cast<size_t>(k)]) - mean) * win;
     }
+    // n×1 的实数列 ⟹ cv::dft 走的是「沿唯一那一列的 1D 变换」（2D 变换在 len=1 的方向上恒等），
+    // 与朴素实现的求和逐式同；DFT_COMPLEX_OUTPUT 保留虚部，故不必用共轭对称的压缩打包档。
+    cv::Mat spec;
+    cv::dft(x, spec, cv::DFT_COMPLEX_OUTPUT);
     const int half = n / 2;
     out.reserve(static_cast<size_t>(half + 1));
     for (int m = 0; m <= half; ++m) {
-        double re = 0.0, im = 0.0;
-        for (int k = 0; k < n; ++k) {
-            const double a = 2.0 * kPi * static_cast<double>(m * k) / static_cast<double>(n);
-            re += static_cast<double>(w[static_cast<size_t>(k)]) * std::cos(a);
-            im -= static_cast<double>(w[static_cast<size_t>(k)]) * std::sin(a);
-        }
-        out.push_back(static_cast<float>(std::sqrt(re * re + im * im)));
+        const cv::Vec2d z = spec.at<cv::Vec2d>(m, 0);
+        out.push_back(static_cast<float>(std::sqrt(z[0] * z[0] + z[1] * z[1])));
     }
     return out;
 }

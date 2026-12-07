@@ -902,6 +902,20 @@ struct Attribution {
 /// 是**哪台量具**的输入为空，而不是两条一模一样的「百分比没有」。
 [[nodiscard]] double percentile100Of(std::vector<double> values, double q, const char* who);
 
+/**
+ * 排序序列上 nearest-rank 的**下标**：`floor(q·(n−1))`（截断，不做线性插值）。
+ * 与上面两条不是一套刻度也不是一个名次约定：本条的 `q` 是 **0..1** 且只算下标，
+ * `percentile100` 的 `q` 是 0..100 且自带空集守卫，`temporal_residual.h` 的 `percentileOf`
+ * 同为 0..1 但走的是另一套名次约定——各自口径不许互相"顺手统一"。
+ *
+ * 为什么单拎一条出来：它曾在 `diff_struct_metric.cpp` 与 `diff_block.cpp` 里各存一份
+ * 逐字节相同的实现（`sorted[floor(q·(n−1))]`），分位口径改一次要改两处。
+ * ⚠ **前提由调用侧保证**：`n > 0` 且 `q ∈ [0,1]`。`n == 0` 时 `n − 1` 无符号下溢成
+ * SIZE_MAX（债-99 在 `percentile100` 上抓到过同一个形态：越界读出来的堆上鬼数会被当
+ * 分位数印出来），两个调用点因此都先判非空再取分位；新调用点也必须先判。
+ */
+[[nodiscard]] size_t percentileRankIndex(size_t n, double q);
+
 // ═══════════════════════════════════════════ 判据 + 反模式 + 台账
 
 struct Verdict {

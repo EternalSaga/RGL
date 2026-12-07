@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include <opencv2/core.hpp>  // cv::abs / cv::minMaxLoc（热图 maxAbs）
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
@@ -82,12 +83,12 @@ void writeHeatmap(const cv::Mat& lumaA, const cv::Mat& lumaB, double gain,
 {
     cv::Mat diff;                       // 线性亮度差（CV_64F）
     cv::subtract(lumaA, lumaB, diff);
+    // |Δ| 的最大值交给库（`cv::abs` + `cv::minMaxLoc`，CV_64F 走向量化），不再手写双重循环。
+    // 🔴 这条是**诊断路径**：maxAbs 只决定热图的归一化增益，不进任何判据（判据在上面那台
+    // meandiff 的均值/分位读数里），所以这里换成库实现不需要重新对标尺。
+    const cv::Mat absDiff = cv::abs(diff);
     double maxAbs = 0.0;
-    for (int y = 0; y < diff.rows; ++y) {
-        const auto* row = diff.ptr<double>(y);
-        for (int x = 0; x < diff.cols; ++x)
-            maxAbs = std::max(maxAbs, std::abs(row[x]));
-    }
+    cv::minMaxLoc(absDiff, nullptr, &maxAbs);
     // 归一化到「最大差 = 满量程」再乘 gain（gain=1 = 全动态范围；目检时 >1 只是放大暗部差）。
     const double scale = maxAbs > 0.0 ? gain * 127.0 / maxAbs : 0.0;
     cv::Mat centered;

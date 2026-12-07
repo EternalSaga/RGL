@@ -50,6 +50,9 @@ inline constexpr double kGrainEps = 1e-4;
  * albedo / 曝光 / ACES 全部约掉，剩下的只有阴影项）。
  * 必须先 sRGB 解码再算比值（项目红线「统计一律线性域」；imgqa.h 硬约束第 2 条）。
  * 两图尺寸不同立刻抛（不是同一帧的读数没有意义，同 measureSoftArm 的先例）。
+ * ⚠ 实现是**全影族共用**的一份：本函数 = `shadowCoverageField(on, off, kGrainEps,
+ * "grainCoverage")` 的薄封装（与 `seamCovField` 原本各存一份逐字节相同的代码，2026-12-07
+ * 合并）；clip 顺序与"为什么不能先均值再 clip"的理由住共用函数旁，这里不重述。
  */
 [[nodiscard]] cv::Mat grainCoverage(const cv::Mat& onBgr, const cv::Mat& offBgr);
 

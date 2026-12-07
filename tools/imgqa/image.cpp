@@ -244,6 +244,13 @@ double percentile100Of(std::vector<double> values, double q, const char* who)
     return percentile100(values, q);
 }
 
+/// nearest-rank 下标（口径与"为什么单拎一条""前提由调用侧保证"→ `imgqa.h` 声明处）。
+/// 只算下标、不取值：取值要的是调用方手里那个 `sorted`，本函数不认识容器。
+size_t percentileRankIndex(size_t n, double q)
+{
+    return static_cast<size_t>(q * static_cast<double>(n - 1));
+}
+
 Attribution attribute(const Frame& f, const Manifest& man, std::array<double, 3> lightDir,
     double lightIntensity, double darkEps, double chromaMinLuma)
 {

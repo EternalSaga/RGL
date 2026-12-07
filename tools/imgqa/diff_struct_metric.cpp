@@ -2,6 +2,7 @@
 // 本文件**不吃截图不启引擎**：输入 = 内存里的线性亮度数组 + 可选 roughness 数组，
 // selftest 用合成数组把每条性质钉成闭式（实机数字只能证明「与上次一样」）。
 #include "diff_struct_metric.h"
+#include "imgqa.h"  // percentileRankIndex：nearest-rank 下标的单点（`diff_block.cpp` 同一个）
 
 #include <algorithm>
 #include <cmath>
@@ -11,14 +12,6 @@
 
 namespace RGL::imgqa {
 namespace {
-
-/// nearest-rank 分位数：`sorted[floor(q·(n−1))]`（与 `attribute()` 的 pct 同式）。
-/// 调用侧保证 sorted 非空、q ∈ [0,1]。
-double nearestRank(const std::vector<double>& sorted, double q)
-{
-    const size_t idx = static_cast<size_t>(q * static_cast<double>(sorted.size() - 1));
-    return sorted[idx];
-}
 
 /// 第一遍：**差分集合**（|Δ| > minDelta）与三个计数。集合的构造口径（严格 >、方向按符号）
 /// 全部集中在这里，域交叉那一遍按同一判据取「变暗」子集，两处不许各写一套比较。
@@ -113,9 +106,11 @@ DiffStructStat diffStructStat(const cv::Mat& lumaA, const cv::Mat& lumaB,
     collectDiff(lumaA, lumaB, minDelta, st, absDeltas);
     if (!absDeltas.empty()) {
         std::sort(absDeltas.begin(), absDeltas.end());
-        st.p10 = nearestRank(absDeltas, 0.10);
-        st.p50 = nearestRank(absDeltas, 0.50);
-        st.p90 = nearestRank(absDeltas, 0.90);
+        // nearest-rank 分位数 = `sorted[percentileRankIndex(n, q)]`（下标算式单点在 `image.cpp`，
+        // 与 `attribute()` 的 pct 同式）；非空已由本 if 保证（`percentileRankIndex` 的前提）。
+        st.p10 = absDeltas[percentileRankIndex(absDeltas.size(), 0.10)];
+        st.p50 = absDeltas[percentileRankIndex(absDeltas.size(), 0.50)];
+        st.p90 = absDeltas[percentileRankIndex(absDeltas.size(), 0.90)];
         st.ratio = diffStructRatio(st.p90, st.p10);
         st.ratioFinite = std::isfinite(st.ratio);
     } else {
@@ -136,7 +131,7 @@ DiffStructStat diffStructStat(const cv::Mat& lumaA, const cv::Mat& lumaB,
     if (!darkRough.empty()) {
         std::sort(darkRough.begin(), darkRough.end());
         st.roughMin = darkRough.front();
-        st.roughP50 = nearestRank(darkRough, 0.50);
+        st.roughP50 = darkRough[percentileRankIndex(darkRough.size(), 0.50)];
         st.roughMax = darkRough.back();
         st.roughDistValid = true;
     }

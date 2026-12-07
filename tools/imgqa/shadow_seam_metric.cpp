@@ -66,18 +66,25 @@ std::string num4(double v)
 
 }  // namespace
 
-cv::Mat seamCovField(const cv::Mat& onBgr, const cv::Mat& offBgr)
+/**
+ * 全影族共用的**逐像素阴影覆盖度场**（grain / seam / ruler / survival / swim 同一把尺）。
+ * 口径与顺序的完整理由就写在本函数体里（两处旧实现合并到这一份，别在别处再抄第二份）；
+ * 声明处的跨仪器口径说明 → `shadow_seam_metric.h`。
+ */
+cv::Mat shadowCoverageField(const cv::Mat& onBgr, const cv::Mat& offBgr, double eps,
+    const char* who)
 {
     if (onBgr.size() != offBgr.size() || onBgr.type() != CV_8UC3 || offBgr.type() != CV_8UC3)
-        throw std::runtime_error("seamCovField: 两图必须同尺寸 CV_8UC3（on = 钉级 csm 臂、"
-              "off = 同机位同帧的 mode=none 臂，不是同一帧的两次采集，覆盖度差没有意义）");
+        throw std::runtime_error(std::string(who)
+            + ": 两图必须同尺寸 CV_8UC3（on/off 必须是同机位同帧、只差阴影开关的两次采集，"
+              "覆盖度差才成立；返回 0 会被读成「零分歧 = 通过」，拒绝）");
     cv::Mat cov(onBgr.rows, onBgr.cols, CV_64FC1);
     for (int y = 0; y < onBgr.rows; ++y) {
         const auto* on = onBgr.ptr<cv::Vec3b>(y);
         const auto* off = offBgr.ptr<cv::Vec3b>(y);
         auto* out = cov.ptr<double>(y);
         for (int x = 0; x < onBgr.cols; ++x) {
-            // 三通道**均值**（不是 max、不是 luma），与 `shadow_grain_metric.cpp` 同口径。
+            // 三通道**均值**（不是 max、不是 luma），全影族同口径。
             // 🔴 顺序是**逐通道 clip → 再取均值**，不是"先取均值再 clip"：两者只在「某通道
             // 变亮」的像素上分家（off=128 灰、on=(255,0,0) 时给 0.6666 vs 0.0000，selftest
             // 钉住）。债-110 的一次性参照脚本用的是后者，本机交付读数因此差 +0.014pp
@@ -86,19 +93,25 @@ cv::Mat seamCovField(const cv::Mat& onBgr, const cv::Mat& offBgr)
             double sum = 0.0;
             for (int c = 0; c < 3; ++c) {
                 // 🔴 先 sRGB 解码再算比值（硬约束第 2 条「统计一律线性域」）。字节域里
-                // 同一个绝对差在暗部/亮部是完全不同的物理量，cov 的 0.5 半影线会随亮度漂移。
+                // 同一个绝对差在暗部/亮部是完全不同的物理量，cov 的 0.5 线（grain 叫二值线、
+                // seam 叫半影线，同一条）会随亮度漂移。
                 const double o = srgbDecode(off[x][c] / 255.0);
                 const double n = srgbDecode(on[x][c] / 255.0);
                 // clip 下界 0：on 比 off 亮（变亮）不算「被遮」，负值进均值会把隔壁通道的真
                 // 遮挡抵掉。上界 1 是**防御性**的，线性域里可证不触发：n ≥ 0 ⟹ (o−n)/(o+eps)
                 // ≤ o/(o+eps) < 1（所以 selftest 里没有、也不该有"上界生效"的用例——那种断言
                 // 只能靠伪造输入成立，是假覆盖）。
-                sum += std::clamp((o - n) / (o + kSeamEps), 0.0, 1.0);
+                sum += std::clamp((o - n) / (o + eps), 0.0, 1.0);
             }
             out[x] = sum / 3.0;
         }
     }
     return cov;
+}
+
+cv::Mat seamCovField(const cv::Mat& onBgr, const cv::Mat& offBgr)
+{
+    return shadowCoverageField(onBgr, offBgr, kSeamEps, "seamCovField");
 }
 
 double flipFraction(const cv::Mat& a, const cv::Mat& b, const cv::Rect& band, double thresh)
