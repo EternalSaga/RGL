@@ -30,6 +30,7 @@
 //     沿 n 挪 = 相机/靶/遮挡杆刚性平移，方向光下杆影落在门面哪一格一个字都不变）。
 //   · 把视深梯度写成 `+dot(eye − O, f)`（符号反）→ 掩码不变但 J-W2 的单调性松弛量红。
 #include "shadow_swim_wall.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include "shadow_kernel_metric.h"  // kNaN（全家族同一个 NaN 约定，不另立）
 
@@ -39,8 +40,6 @@
 
 #include <cmath>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -49,14 +48,6 @@ namespace {
 
 namespace fs = std::filesystem;
 using nlohmann::json;
-
-std::string readFileText(const fs::path& p)
-{
-    std::ifstream f(p);
-    if (!f)
-        throw std::runtime_error("读不到 " + p.string());
-    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-}
 
 std::array<double, 3> asVec3(const json& v, const std::string& what)
 {
@@ -94,7 +85,7 @@ WallTarget loadWallTarget()
         throw std::runtime_error(std::string("找不到靶 ") + kWallStem + "（需要 " + glb.string()
             + " 与 .manifest.json）——先跑 python3 tools/qa_scenes.py --out build/rgl/models --only "
             + kWallStem);
-    const json m = json::parse(readFileText(mf));
+    const json m = json::parse(readTextFile(mf, "读不到 "));
     const json& ms = m.at("measure");
 
     WallTarget t;

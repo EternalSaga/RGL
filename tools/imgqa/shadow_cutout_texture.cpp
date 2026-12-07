@@ -17,6 +17,7 @@
 //     的合成图钉住通道（见 shadow_cutout_metric.h 的变异红线）。
 //   · 把 index 当 textures[] 下标去查 → 越界/取到错图 → 尺寸或覆盖率不符 → 抛。
 #include "shadow_cutout.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <nlohmann/json.hpp>
 
@@ -25,8 +26,6 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -37,15 +36,6 @@ namespace {
 namespace fs = std::filesystem;
 using nlohmann::json;
 
-std::vector<unsigned char> readFileBytes(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::vector<unsigned char>{std::istreambuf_iterator<char>{in},
-        std::istreambuf_iterator<char>{}};
-}
-
 struct GlbParts {
     json doc;
     std::vector<unsigned char> bin;
@@ -53,7 +43,7 @@ struct GlbParts {
 
 GlbParts readGlb(const fs::path& path)
 {
-    const std::vector<unsigned char> bytes = readFileBytes(path);
+    const std::vector<uint8_t> bytes = readBinaryFile(path);
     if (bytes.size() < 20 || std::memcmp(bytes.data(), "glTF", 4) != 0)
         throw std::runtime_error("不是 GLB（magic 不符）: " + path.string());
     std::uint32_t version = 0, total = 0;

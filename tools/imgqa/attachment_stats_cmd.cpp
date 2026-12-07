@@ -13,6 +13,7 @@
 #include "imgqa.h"
 #include "attachment_stats.h"
 #include "raw_view.h"  // halfBitsToFloat（工具侧独立 half 解码）
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -31,18 +32,10 @@ import raw_image;  // parseRawImageHeader / kRawImageHeaderBytes
 namespace RGL::imgqa {
 namespace {
 
-std::vector<uint8_t> readFileBytes(const std::string& path)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("attachment-stats: 打不开 " + path);
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-}
-
 /** 速度 raw 容器 → CV_32FC4（rgba16_sfloat；每通道独立 half 解码）。 */
 cv::Mat loadVelocity(const std::string& path)
 {
-    const auto bytes = readFileBytes(path);
+    const auto bytes = readBinaryFile(path, "attachment-stats: 打不开 ");
     const auto header = RGL::parseRawImageHeader(bytes);
     if (!header)
         throw std::runtime_error("attachment-stats: raw 容器头解析失败：" + path);

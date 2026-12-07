@@ -29,35 +29,20 @@
 // tonemap 尾段 = 内建图同一个 tonemapPass() ⟹ 闭式模型只补 G-buffer 量化往返（analytic.cpp）。
 #include "imgqa.h"
 #include "engine_profile_gates.h"  // ensureRpcProfileForm
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 
 namespace RGL::imgqa {
 
 namespace {
-
-std::string readFileText(const std::filesystem::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到探针配置: " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
-void writeFileText(const std::filesystem::path& p, const std::string& text)
-{
-    std::ofstream out(p, std::ios::binary | std::ios::trunc);
-    out << text;
-}
 
 /// 把探针配置整目录复制到 build/rgl/imgqa_probe_profile 并铺成 RPC 形态
 /// （`ensureRpcProfileForm`：rpc=true + rpc_port）；lightOverride 时**只改副本**的
@@ -84,7 +69,7 @@ std::string stageProbeProfile(const std::string& configDir, bool lightOverride, 
         std::snprintf(buf, sizeof buf, "%.9g", v);
         return std::string(buf);
     };
-    std::string txt = readFileText(dst / "scene.lua");
+    std::string txt = readTextFile(dst / "scene.lua", "读不到探针配置: ");
     const size_t lp = txt.find("light = {");
     const size_t dp = lp == std::string::npos ? lp : txt.find("direction = {", lp);
     const size_t de = dp == std::string::npos ? dp : txt.find('}', dp);
@@ -98,7 +83,7 @@ std::string stageProbeProfile(const std::string& configDir, bool lightOverride, 
     const size_t ip2 = txt.find("intensity = ", dp);  // 前一次 replace 可能挪了偏移
     const size_t ie2 = txt.find_first_of(",\n}", ip2);
     txt.replace(ip2, ie2 - ip2, "intensity = " + num(intensity));
-    writeFileText(dst / "scene.lua", txt);
+    writeTextFile(dst / "scene.lua", txt);
     return dst.string();
 }
 

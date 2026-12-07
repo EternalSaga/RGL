@@ -14,13 +14,12 @@
 //     去噪」变成「斜着摊宽」（头注口径层的存在理由），selftest 有一条「vDir 不垂直应抛」。
 #include "shadow_edge_ruler.h"
 #include "shadow_kernel_metric.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <nlohmann/json.hpp>
 
 #include <cmath>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -29,14 +28,6 @@ namespace {
 
 namespace fs = std::filesystem;
 using nlohmann::json;
-
-std::string readFileText(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
 
 std::array<double, 3> asVec3(const json& v, const std::string& what)
 {
@@ -116,7 +107,7 @@ EdgeTarget loadEdgeTarget(const std::string& stem)
               + meshlets.string() + " --stats\n"
               "  缺簇产物 = 引擎只打一条 INFO 就回落旧路径（main_scene.cppm）⟹ 簇 LOD 根本不进"
               "阴影段 ⟹ 本仪器恒绿。闸门 ① 是运行期兜底，这里给构建期可归因的指路");
-    const json m = json::parse(readFileText(manifestPath));
+    const json m = json::parse(readTextFile(manifestPath));
     if (!m.contains("measure") || !m.at("measure").is_object())
         throw std::runtime_error("manifest 里没有 measure 块——它是场景生成器留给本命令的"
               "测量接口；没有它就得在 C++ 里重抄几何常量（第二真相），拒绝");

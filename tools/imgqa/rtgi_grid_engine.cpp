@@ -10,6 +10,7 @@
 // 改那边先看这里（解析失败一律抛并附日志尾部，绝不"读到 0"——一个看起来合法的 0 比抛更糟）。
 
 #include "rtgi_grid.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include "engine_lua_edit.h"
 #include "engine_profile_gates.h"  // ensureRpcProfileForm
@@ -24,15 +25,8 @@ namespace {
 
 namespace fs = std::filesystem;
 
-/// 整份读一个二进制文件（读不到 = 抛；"文件不在"在这台仪器上永远是失败，不是空文件）。
-std::vector<uint8_t> readFileBytes(const std::string& path)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("rtgi-grid: 读不到 " + path);
-    return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)),
-        std::istreambuf_iterator<char>());
-}
+/// 报错文案前缀：点名本仪器（`imgqa_io.h` 头注解释了前缀为什么留在调用方而不是写死在层里）。
+constexpr const char* kIoErr = "rtgi-grid: 读不到 ";
 
 bool grabAfter(const std::string& text, const std::string& needle, uint64_t& into)
 {
@@ -146,7 +140,7 @@ std::string gridSurfaceCellsName(uint32_t rays)
 std::vector<uint8_t> readGridBin(const std::string& path)
 {
     try {
-        return readFileBytes(path);
+        return readBinaryFile(path, kIoErr);
     }
     catch (const std::exception&) {
         throw std::runtime_error("rtgi-grid: 读不到 " + path
@@ -178,7 +172,7 @@ double gridMaxRadiance(const std::vector<RtgiInstance>& instances)
 
 GridLogSummary parseGridSummary(const std::string& logPath, bool required)
 {
-    const auto raw = readFileBytes(logPath);
+    const auto raw = readBinaryFile(logPath, kIoErr);
     const std::string text(raw.begin(), raw.end());
     std::string line, lastLine;
     std::istringstream in(text);

@@ -174,6 +174,14 @@ add_executable(imgqa
     engine_proc.cpp
     engine.cpp
     image.cpp
+    # `imgqa_io.{h,cpp}` = **文件读写的唯一口径层**（读文本 / 读字节 / 写文本，失败即抛且文案点名
+    # 文件）。拆出来的判据 = 职责，不是行数余量：它谁都不属于——不认识 manifest、不认识 lua、
+    # 不认识任何一台仪器的文件名与判据，只做「字节进 / 字节出 + 打不开就不说话」。此前这件事在
+    # 26 份本地定义里各写一遍（14 × readFileText + 7 × readFileBytes + 5 × 写文件），**已经漂出
+    # 两处**：`shadow_swim_wall_target.cpp` 那份少 `std::ios::binary`，5 份写文件里只有
+    # `shadow_cutout.cpp` 那份检查 `if (!out)`（写失败静默继续 = 拿上一轮产物做这一轮判据）。
+    # 两处都不会让任何判据红——副本的失效形态正是这样。报错前缀留在调用方（各仪器点自己的名）。
+    imgqa_io.cpp
     judge.cpp
     # 判据契约表：**数据在 `data/judgments.lua`，本 TU 只是 lua_cpp 装载器**（2026-11-12 实验）。
     # 此前 26 个 `judgments_table*.cpp` 是纯文本数据，被「单文件 <500 / 单函数 <120」两条

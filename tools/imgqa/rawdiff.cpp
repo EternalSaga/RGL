@@ -15,6 +15,7 @@
 // 继续出 PASS/FAIL 会把"没跑对"伪装成"判据结论"。与 readback / blend-lit 同惯例：前置抛，
 // 判据 FAIL 才 rc=1。
 #include "rawdiff.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <array>
 #include <cstdint>
@@ -35,23 +36,6 @@ namespace fs = std::filesystem;
 using nlohmann::json;
 
 namespace {
-
-std::string readFileText(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
-std::vector<uint8_t> readFileBytes(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::vector<uint8_t>{std::istreambuf_iterator<char>{in},
-        std::istreambuf_iterator<char>{}};
-}
 
 /// manifest 顶层形状——字段校验与文案口径照 readback.cpp::requireManifestDocument，
 /// 唯一差别：**不假设 attachments 恰 3 条**（rawdiff 判任意枚 debug 附件）。
@@ -98,7 +82,7 @@ RawDiffManifestFacts loadManifest(const std::string& dir)
     const fs::path path = fs::path(dir) / "manifest.json";
     json m;
     try {
-        m = json::parse(readFileText(path));
+        m = json::parse(readTextFile(path));
     } catch (const std::exception& e) {
         throw std::runtime_error("manifest 不是合法 JSON: " + path.string() + "（"
             + e.what() + "）");
@@ -150,7 +134,7 @@ const RawDiffAttachmentMeta* findMeta(const RawDiffManifestFacts& run, const std
 RawDiffLayer loadLayer(const std::string& dir, const RawDiffAttachmentMeta& meta)
 {
     const fs::path path = fs::path(dir) / meta.file;
-    const auto bytes = readFileBytes(path);
+    const auto bytes = readBinaryFile(path);
     const auto header = RGL::parseRawImageHeader(bytes);
     if (!header)
         throw std::runtime_error("raw 容器解析失败: " + path.string()

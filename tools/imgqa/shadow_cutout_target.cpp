@@ -13,6 +13,7 @@
 //   · `projectPoint3` 失败时夹到图像边缘（而不是抛）→ 角点出画仍能算均值（区域来自几何
 //     的前提已破），这正是别的仪器踩过的假绿形态。
 #include "shadow_cutout.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <nlohmann/json.hpp>
 
@@ -20,8 +21,6 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -31,14 +30,6 @@ namespace {
 
 namespace fs = std::filesystem;
 using nlohmann::json;
-
-std::string readFileText(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
 
 std::array<double, 3> asVec3(const json& v, const std::string& what)
 {
@@ -110,7 +101,7 @@ CutoutTarget loadCutoutTarget()
         throw std::runtime_error("靶的 manifest 不存在: " + manifestPath.string()
             + "\n  只有 .glb 没有 manifest ⟹ 测量接口（measure 块）没有来源，拒绝猜几何\n"
               "  生成：python3 tools/qa_scenes.py --out build/rgl/models --only shadow_cutout");
-    const json m = json::parse(readFileText(manifestPath));
+    const json m = json::parse(readTextFile(manifestPath));
     if (!m.contains("measure") || !m.at("measure").is_object())
         throw std::runtime_error("manifest 里没有 measure 块——它是场景生成器留给本命令的"
               "测量接口；没有它就得在 C++ 里重抄几何常量（第二真相），拒绝");

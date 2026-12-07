@@ -35,6 +35,7 @@
 #include "imgqa.h"
 #include "blend_sort_metric.h"
 #include "engine_lua_edit.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <nlohmann/json.hpp>
 
@@ -44,9 +45,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -68,14 +67,6 @@ constexpr const char* kProfileDir = "build/rgl/imgqa_blend_sort_profile";
 constexpr const char* kShotFile = "screenshots/imgqa_blend_sort.png";
 /// 采集帧号（量具的一部分，原冻结配置里的 `delay_frames` 同值；口径见 `ShotOnce::frame`）。
 constexpr int32_t kShotFrame = 8;
-
-std::string readFileText(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
 
 std::string bytesText(const std::array<int, 3>& b)
 {
@@ -194,7 +185,7 @@ BlendTarget loadBlendTarget()
             + "\n  只有 .glb 没有 manifest ⟹ 闭式的事实来源（颜色 / α / node 平移 / 相机）"
               "没有地方可取，本命令拒绝在 C++ 里重抄一份（第二真相，改场景必漂）。\n  生成："
               + gen);
-    const json m = json::parse(readFileText(manifestPath));
+    const json m = json::parse(readTextFile(manifestPath));
 
     BlendTarget t;
     const json& cf = requireField(m, "closedForm", "");
@@ -244,7 +235,7 @@ BlendTarget loadBlendTarget()
 void requireCameraAgreement(const BlendCamera& declared)
 {
     const fs::path lua = fs::path(projectRoot()) / kConfigDir / "camera.lua";
-    const std::string text = readFileText(lua);
+    const std::string text = readTextFile(lua);
     const std::string where = lua.string();
     const auto position
         = parseLuaVec3(topLevelValueOf(text, "position", where), "camera.lua 的 position");

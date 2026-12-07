@@ -43,6 +43,7 @@
 #include "gi_ab_math.h"
 #include "gi_ab_poses.h"
 #include "imgqa.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <opencv2/imgcodecs.hpp>
 
@@ -85,13 +86,8 @@ struct GiAbSession {
     int height = 0;
 };
 
-std::vector<uint8_t> readFileBytes(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("gi-ab: 读不到 " + p.string());
-    return {std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
+/// 报错文案前缀：点名本仪器（`imgqa_io.h` 头注解释了前缀为什么留在调用方而不是写死在层里）。
+constexpr const char* kIoErr = "gi-ab: 读不到 ";
 
 /**
  * FNV-1a 64（只用来数「互不相同」）。
@@ -118,7 +114,7 @@ size_t distinctShotCount(const GiAbShots& shots)
     std::vector<uint64_t> hashes;
     hashes.reserve(shots.size());
     for (const auto& s : shots)
-        hashes.push_back(fnv1a(readFileBytes(s)));
+        hashes.push_back(fnv1a(readBinaryFile(s, kIoErr)));
     std::sort(hashes.begin(), hashes.end());
     return static_cast<size_t>(std::unique(hashes.begin(), hashes.end()) - hashes.begin());
 }
@@ -152,7 +148,8 @@ void requireArmDeterminism(GiAbArm arm, const GiAbArmShots& shots)
             note("第 " + std::to_string(p) + " 遍张数 " + std::to_string(shots.pass[p].size())
                 + " ≠ 第 0 遍 " + std::to_string(n));
         for (size_t k = 0; k < n && k < shots.pass[p].size(); ++k) {
-            if (readFileBytes(shots.pass[0][k]) == readFileBytes(shots.pass[p][k]))
+            if (readBinaryFile(shots.pass[0][k], kIoErr)
+                == readBinaryFile(shots.pass[p][k], kIoErr))
                 continue;
             const GiAbDiffStats d = giAbMeasureDiff(
                 readPngBgr(shots.pass[0][k]), readPngBgr(shots.pass[p][k]));
@@ -226,7 +223,12 @@ void writePairArtifacts(const GiAbSession& s, const GiAbKeyEntry& e)
     write(name, right);
 }
 
-void writeTextFile(const std::string& path, const std::string& text)
+/// 本仪器交付物（key.json / README）的写文件：失败抛且文案点名 `gi-ab`。
+/// ⚠ 这是第 6 份写文件副本，**不在本批清单内**（任务只点名 5 份）。它原名 `writeTextFile`，与本批
+///   新增的 `imgqa_io.h::writeTextFile` 同名 ⟹ 一个 TU 里两个同名写函数（本份住匿名 namespace
+///   会遮住外层那份，编得过但没人会去看绑定的是谁）。先改名消除冲突，**行为一字未改**；
+///   下一批合并时要带上前缀（本份文案 = "gi-ab: 写不出 "，与共用层的 "写不进文件: " 不同）。
+void writeGiAbTextFile(const std::string& path, const std::string& text)
 {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out)
@@ -246,8 +248,8 @@ void writeArtifacts(GiAbSession& s)
     key.sideHeight = s.height;
     key.seamPx = kGiAbSeamPx;
     key.pairs = s.entries;
-    writeTextFile(giAbKeyPath(), giAbKeyJson(key));
-    writeTextFile(giAbReadmePath(), giAbReadmeText());
+    writeGiAbTextFile(giAbKeyPath(), giAbKeyJson(key));
+    writeGiAbTextFile(giAbReadmePath(), giAbReadmeText());
 }
 
 /**

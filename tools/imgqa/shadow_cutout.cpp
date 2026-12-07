@@ -56,6 +56,7 @@
 #include "engine_lua_edit.h"
 #include "shadow_cutout.h"
 #include "shadow_grain_metric.h"  // grainCoverage：cov 口径与 shadow-grain 同式同序
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <opencv2/core.hpp>
 
@@ -63,9 +64,7 @@
 #include <array>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -77,22 +76,6 @@ namespace fs = std::filesystem;
 
 constexpr const char* kConfigDir = "qa/configs/shadow_cutout";
 constexpr const char* kProfileDir = "build/rgl/imgqa_shadow_cutout_profile";
-
-std::string readFileText(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
-void writeFileText(const fs::path& p, const std::string& text)
-{
-    std::ofstream out(p, std::ios::binary | std::ios::trunc);
-    if (!out)
-        throw std::runtime_error("写不进文件: " + p.string());
-    out << text;
-}
 
 /// 两臂 = shadow.lua 的整份内容。只差 mode，其余键两臂逐字相同（单变量对照）。
 const std::vector<CutoutArm>& cutoutArms()
@@ -112,7 +95,7 @@ void requireRuntimePinned()
     const fs::path dir = fs::path(projectRoot()) / kConfigDir;
     const auto need = [&](const char* file, const char* s) {
         const fs::path p = dir / file;
-        if (readFileText(p).find(s) == std::string::npos)
+        if (readTextFile(p).find(s) == std::string::npos)
             throw std::runtime_error(std::string(file) + " 缺 `" + s
                 + "`——采集形态（headless / 画幅 / RPC 采集门）是量具的组成部分，"
                   "改它必须重推判据："
@@ -130,7 +113,7 @@ void requireRuntimePinned()
 void requireCameraAgreement(const CutoutTarget& t)
 {
     const fs::path lua = fs::path(projectRoot()) / kConfigDir / "camera.lua";
-    const std::string text = readFileText(lua);
+    const std::string text = readTextFile(lua);
     const std::string where = lua.string();
     const auto position = parseLuaVec3(topLevelValueOf(text, "position", where),
         "camera.lua 的 position");
@@ -164,7 +147,7 @@ std::string stageProfile(const CutoutArm& arm)
     for (const auto& e : fs::directory_iterator(src))
         fs::copy_file(e.path(), dst / e.path().filename(), fs::copy_options::overwrite_existing);
 
-    writeFileText(dst / "shadow.lua", arm.shadowLua);
+    writeTextFile(dst / "shadow.lua", arm.shadowLua);
     return dst.string();
 }
 
@@ -173,7 +156,7 @@ std::string stageProfile(const CutoutArm& arm)
 void requireShadowEcho(const CutoutArm& a)
 {
     const fs::path log = fs::path(projectRoot()) / "build/rgl/imgqa_run.log";
-    const std::string txt = readFileText(log);
+    const std::string txt = readTextFile(log);
     const std::string want = "shadow: mode=" + a.wantMode;
     if (txt.find(want) == std::string::npos)
         throw std::runtime_error("臂 " + a.name + " 的引擎回显里没有 `" + want

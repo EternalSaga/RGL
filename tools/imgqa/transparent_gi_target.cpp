@@ -17,6 +17,7 @@
 //   · 前置守卫把负对比夹成 0（而不是抛）→ 场景摆反时 J2 读 0 不红（阈值恰好是 ≥0.05，
 //     会红；但「负」被夹成「零」的形态会让归因指向错误方向）。
 #include "transparent_gi.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include "shadow_cutout_metric.h"  // cutoutPolygonBounds / cutoutRasterizePolygon（同一份多边形算子）
 #include "shadow_kernel_metric.h"  // Projector / projectPoint3（投影口径唯一出处）
@@ -27,8 +28,6 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -41,14 +40,6 @@ using nlohmann::json;
 
 constexpr const char* kRegionRoles[] = {
     "pane_blend", "pane_opaque", "ref_blend", "ref_opaque", "neutral"};
-
-std::string readFileText(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
 
 std::array<double, 3> asVec3(const json& v, const std::string& what)
 {
@@ -101,7 +92,7 @@ TransparentGiTarget loadTransparentGiTarget()
     const std::string stem = kTransparentGiGlbStem;
     requireTransparentGiTargetFiles(dir, stem);
     const fs::path manifestPath = dir / (stem + ".manifest.json");
-    const json m = json::parse(readFileText(manifestPath));
+    const json m = json::parse(readTextFile(manifestPath));
     if (!m.contains("measure") || !m.at("measure").is_object())
         throw std::runtime_error("manifest 里没有 measure 块——它是场景生成器留给本命令的"
               "测量接口；没有它就得在 C++ 里重抄几何常量（第二真相），拒绝");

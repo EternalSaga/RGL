@@ -17,6 +17,7 @@
 //
 // 判据契约（容差理由 + guard 出处 + 定义边界）→ `tools/imgqa/data/judgments.lua`。
 #include "ao_gt.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include "rtgi_grid.h"  // 复用 loadRtgiSceneFacts（网格参数唯一来源）
 #include "rtgi_hits.h"
@@ -27,9 +28,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -44,22 +43,8 @@ using nlohmann::json;
 
 namespace {
 
-std::string readFileText(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("ao-gt: 读不到文件 " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
-std::vector<uint8_t> readFileBytes(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("ao-gt: 读不到文件 " + p.string());
-    return std::vector<uint8_t>{std::istreambuf_iterator<char>{in},
-        std::istreambuf_iterator<char>{}};
-}
+/// 报错文案前缀：点名本仪器（`imgqa_io.h` 头注解释了前缀为什么留在调用方而不是写死在层里）。
+constexpr const char* kIoErr = "ao-gt: 读不到文件 ";
 
 size_t countNeedle(const std::string& haystack, const std::string& needle)
 {
@@ -92,7 +77,7 @@ void requireConfigPinned()
     };
     for (const auto& need : needs) {
         const fs::path p = dir / need.file;
-        const size_t hits = countNeedle(readFileText(p), need.needle);
+        const size_t hits = countNeedle(readTextFile(p, kIoErr), need.needle);
         if (hits != 1)
             throw std::runtime_error("ao-gt: 冻结配置 " + p.string() + " 的 `"
                 + std::string(need.needle) + "` 命中 " + std::to_string(hits)
@@ -207,7 +192,7 @@ std::vector<uint8_t> readBin(const fs::path& p)
     if (!fs::exists(p))
         throw std::runtime_error("ao-gt: 读不到 " + p.string()
             + "——GT 三件没落盘（rtgi.reference 没开 / RT 能力不齐 / GT 崩在落盘之前？）");
-    return readFileBytes(p);
+    return readBinaryFile(p, kIoErr);
 }
 
 /// GT 场视图：三份字节的指针 + 网格（生命周期由调用方的 vector 保证）。
@@ -259,10 +244,10 @@ AoGtRun measureAoGt()
         / kAoGtConfigDir).string());
     run.grid = probeGridFrom(facts.grid);
     requireBundleFiles(run.bundle);
-    run.manifest = parseManifestView(readFileText(run.bundle.manifest), run.entries);
+    run.manifest = parseManifestView(readTextFile(run.bundle.manifest, kIoErr), run.entries);
     run.render = ReadbackFrameSize{run.state.renderWidth, run.state.renderHeight};
     for (size_t i = 0; i < run.bundle.files.size(); ++i)
-        run.layers.push_back(parseReadbackLayer(readFileBytes(run.bundle.files[i]),
+        run.layers.push_back(parseReadbackLayer(readBinaryFile(run.bundle.files[i], kIoErr),
             std::string(RGL::kRawReadbackAttachments[i])));
 
     const fs::path root = fs::path(buildRglDir());

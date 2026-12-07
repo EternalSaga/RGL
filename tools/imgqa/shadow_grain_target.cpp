@@ -12,14 +12,13 @@
 //     cameras）后闭式 2·count/(cols−1) 在斜平行四边形上不成立，而读数照常出——红不了
 //     的判据不配叫判据，这条守卫的实机触发记录 = 首版 height 算成负数被 kMinWindow 抓住。
 #include "shadow_grain.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -28,14 +27,6 @@ namespace {
 
 namespace fs = std::filesystem;
 using nlohmann::json;
-
-std::string readFileText(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
 
 std::array<double, 3> asVec3(const json& v, const std::string& what)
 {
@@ -131,7 +122,7 @@ GrainTarget loadGrainTarget()
     if (!fs::exists(manifestPath))
         throw std::runtime_error("靶的 manifest 不存在: " + manifestPath.string()
             + "\n  只有 .glb 没有 manifest ⟹ 测量接口（measure 块）没有来源，拒绝猜几何");
-    const json m = json::parse(readFileText(manifestPath));
+    const json m = json::parse(readTextFile(manifestPath));
     if (!m.contains("measure") || !m.at("measure").is_object())
         throw std::runtime_error("manifest 里没有 measure 块——它是场景生成器留给本命令的"
               "测量接口；没有它就得在 C++ 里重抄几何常量（第二真相），拒绝");

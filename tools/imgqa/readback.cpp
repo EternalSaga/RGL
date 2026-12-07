@@ -15,6 +15,7 @@
 // 把 `capture_sink_impl.cppm` 里写 PNG 的捕获换成另一件（`cap` → `captures->front()`）→ J2 红
 // （maxDiff 变正）、J1/J3/J4 绿；还原后四条全绿。论证与阈值理由 → `tools/imgqa/data/judgments.lua`。
 #include "readback.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -22,9 +23,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -41,23 +40,6 @@ using nlohmann::json;
 
 namespace {
 
-std::string readFileText(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
-std::vector<uint8_t> readFileBytes(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::vector<uint8_t>{std::istreambuf_iterator<char>{in},
-        std::istreambuf_iterator<char>{}};
-}
-
 /// 冻结配置自检：三处差异是本仪器成立的前提（RPC 门 / AO 强度 / headless）。
 /// 子串带前导换行 + 缩进，避免命中文件头注里的说明文字（只认真正的键行）。
 void requireConfigPinned()
@@ -67,7 +49,7 @@ void requireConfigPinned()
         throw std::runtime_error("找不到冻结配置目录 " + dir.string()
             + "——本命令的输入就是这份冻结配置（qa/configs/readback），没有它无从可测");
     const auto need = [](const fs::path& p, const char* needle, const char* what) {
-        if (readFileText(p).find(needle) == std::string::npos)
+        if (readTextFile(p).find(needle) == std::string::npos)
             throw std::runtime_error("冻结配置 " + p.string() + " 缺 `" + std::string(needle)
                 + "`——" + what + " 是本仪器的量具前提，改它必须重推判据");
     };
@@ -169,7 +151,7 @@ std::vector<ReadbackManifestEntry> loadManifestEntries(const fs::path& path)
 {
     json m;
     try {
-        m = json::parse(readFileText(path));
+        m = json::parse(readTextFile(path));
     } catch (const std::exception& e) {
         throw std::runtime_error("manifest 不是合法 JSON: " + path.string() + "（"
             + e.what() + "）");
@@ -244,7 +226,7 @@ void requireEngineLogEvidence()
     std::error_code ec;
     if (!fs::exists(log, ec))
         return;
-    const std::string text = readFileText(log);
+    const std::string text = readTextFile(log);
     if (text.empty())
         return;
     if (text.find("debug_rpc: HTTP RPC \xe7\x9b\x91\xe5\x90\xac") == std::string::npos)
@@ -305,7 +287,7 @@ ReadbackRun measureReadback()
     run.entries = loadManifestEntries(run.r1.manifest);
     requireAttachmentOrder(run.entries);
     for (size_t i = 0; i < run.r1.files.size(); ++i)
-        run.layers.push_back(parseReadbackLayer(readFileBytes(run.r1.files[i]),
+        run.layers.push_back(parseReadbackLayer(readBinaryFile(run.r1.files[i]),
             std::string(RGL::kRawReadbackAttachments[i])));
     requireReadbackSizes(run.layers, run.entries, run.render);
     for (size_t i = 0; i < run.layers.size(); ++i)
@@ -313,8 +295,8 @@ ReadbackRun measureReadback()
             compareReadbackProjection(run.layers[i], readReadbackPng(run.r1.pngs[i])));
     run.ao = readbackAoStats(run.layers.front());
     for (size_t i = 0; i < run.r1.files.size(); ++i)
-        run.identical.push_back(readbackBinsIdentical(readFileBytes(run.r1.files[i]),
-            readFileBytes(run.r2.files[i])));
+        run.identical.push_back(readbackBinsIdentical(readBinaryFile(run.r1.files[i]),
+            readBinaryFile(run.r2.files[i])));
     return run;
 }
 

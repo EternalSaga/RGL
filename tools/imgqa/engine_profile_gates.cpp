@@ -1,6 +1,7 @@
 // 交付/合成共用例外门（第 4..8 枚）——从 `engine_profile.cpp` 原样搬出（一字未改语义），
 // 搬出理由与五条门的共同契约 = `engine_profile_gates.h` 头注。
 #include "engine_profile_gates.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include "imgqa.h"
 #include "engine_lua_edit.h"
@@ -20,20 +21,15 @@ namespace fs = std::filesystem;
 namespace RGL::imgqa {
 namespace {
 
-// 与 engine_profile.cpp 的同名件是三行 stdlib 的**重复**（blend_sort/probe/shadow_grain 等
-// 各自也有一份 readFileText）——不为此开跨 TU 面：缝变贵不值得，语义零漂移。
+// ⚠ 本文件与 engine_profile.cpp 各还留着一份同名 `readFile`（三行 stdlib 的重复）：**本批只收了
+// 写侧**（5 份 writeFile/writeFileText → `imgqa_io.h::writeTextFile`），这两份读侧没在清单里，
+// 登记待下一批（其余残留同形件 → `imgqa_io.h` 头注「不在本层的重复」）。
 std::string readFile(const fs::path& p)
 {
     std::ifstream in(p, std::ios::binary);
     if (!in)
         throw std::runtime_error("读不到文件: " + p.string());
     return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
-void writeFile(const fs::path& p, const std::string& text)
-{
-    std::ofstream out(p, std::ios::binary | std::ios::trunc);
-    out << text;
 }
 
 /**
@@ -99,7 +95,7 @@ void applyShadowRouteGate(const std::string& dir, const ProfileOpts& o)
             + " / izb = { on = false } 之一没真正落上，读回值 = \"" + topLevelValueOf(sh, "mode", "shadow.lua")
             + "\" / \"" + topLevelValueOf(sh, "izb", "shadow.lua")
             + "\"）——拒绝在旧值上下判据");
-    writeFile(dir + "/shadow.lua", sh);
+    writeTextFile(dir + "/shadow.lua", sh);
 }
 
 /**
@@ -128,7 +124,7 @@ void ensureRpcProfileForm(const std::string& dir, int port)
     if (topLevelValueOf(dg, "rpc_port", file) != portText)
         throw std::runtime_error(file + " 铺 RPC 形态后自检失败：`rpc_port` 读回的不是 "
             + portText + "（读回 = " + topLevelValueOf(dg, "rpc_port", file) + "）");
-    writeFile(dir + "/" + file, dg);
+    writeTextFile(dir + "/" + file, dg);
 }
 
 /**
@@ -162,7 +158,7 @@ void applyShotGate(const std::string& dir, const ProfileOpts& o)
     if (const auto back = "headless_size = { " + want + " }"; rt.find(back) == std::string::npos)
         throw std::runtime_error("runtime.lua 覆写 headless_size 后自检失败：读回的不是 " + back
             + "——拒绝在别的画幅上量本量具");
-    writeFile(dir + "/runtime.lua", rt);
+    writeTextFile(dir + "/runtime.lua", rt);
     ensureRpcProfileForm(dir);
 }
 
@@ -181,7 +177,7 @@ void applyShadowLodGate(const std::string& dir, const ProfileOpts& o)
     const std::string v = std::to_string(o.shadowLodValue);
     overrideValueInTable(rt, "runtime.lua", "meshlet", "shadow_lod", v);
     requireBlockKey(rt, "runtime.lua", "meshlet", "shadow_lod", v);
-    writeFile(dir + "/runtime.lua", rt);
+    writeTextFile(dir + "/runtime.lua", rt);
 }
 
 /**
@@ -200,7 +196,7 @@ void applyShadowForceCascadeGate(const std::string& dir, const ProfileOpts& o)
     const std::string v = std::to_string(o.shadowForceCascadeValue);
     overrideValueInTable(sh, "shadow.lua", "csm", "force_cascade", v);
     requireBlockKey(sh, "shadow.lua", "csm", "force_cascade", v);
-    writeFile(dir + "/shadow.lua", sh);
+    writeTextFile(dir + "/shadow.lua", sh);
 }
 
 /**
@@ -225,7 +221,7 @@ void applyDeliveryEntitiesGate(const std::string& dir, const ProfileOpts& o)
         throw std::runtime_error("scene.lua 覆写 entities 后自检失败：读回的不是 "
             + o.deliveryEntitiesLua + "（读回 = " + back
             + "）——覆写打偏或被别处盖掉，拒绝在交付场景上跑靶判据");
-    writeFile(dir + "/scene.lua", sc);
+    writeTextFile(dir + "/scene.lua", sc);
 }
 /**
  * 第 9 个例外门（`shadow-edge-rebase`，相对坐标批 5 第 2 刀）：覆写交付配置 `runtime.lua` 的
@@ -242,7 +238,7 @@ void applyCoordinateRebaseGate(const std::string& dir, const ProfileOpts& o)
     const std::string v = o.coordinateRebaseValue ? "true" : "false";
     overrideValueInTable(rt, "runtime.lua", "coordinate", "rebase", v);
     requireBlockKey(rt, "runtime.lua", "coordinate", "rebase", v);
-    writeFile(dir + "/runtime.lua", rt);
+    writeTextFile(dir + "/runtime.lua", rt);
 }
 
 namespace {
@@ -309,7 +305,7 @@ void applyWetContrastGate(const std::string& dir, const ProfileOpts& o)
     requireBlockKey(rt, "runtime.lua", "wet", "rough_lo", slo);
     overrideValueInTable(rt, "runtime.lua", "wet", "rough_hi", shi);
     requireBlockKey(rt, "runtime.lua", "wet", "rough_hi", shi);
-    writeFile(dir + "/runtime.lua", rt);
+    writeTextFile(dir + "/runtime.lua", rt);
 }
 
 }  // namespace RGL::imgqa

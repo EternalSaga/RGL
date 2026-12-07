@@ -63,6 +63,7 @@
 #include "shadow_kernel_metric.h"  // Projector / makeProjector（投影口径唯一出处）
 #include "transparent_gi.h"
 #include "transparent_gi_metric.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <opencv2/core.hpp>
 
@@ -70,9 +71,7 @@
 #include <array>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -86,20 +85,12 @@ constexpr const char* kConfigDir = "qa/configs/transparent_gi";
 constexpr const char* kProfileDir = "build/rgl/imgqa_transparent_gi_profile";
 constexpr const char* kShotFile = "screenshots/imgqa_transparent_gi.png";
 
-std::string readFileText(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
 /// 冻结 runtime.lua 的采集形态必须被钉死（帧号/尺寸/RTGI 门是量具的组成部分，
 /// 改 = 换靶）。`rtgi.enabled = true` 尤其承重：本靶测的就是 GI 可消费时的行为。
 void requireRuntimePinned()
 {
     const fs::path p = fs::path(projectRoot()) / kConfigDir / "runtime.lua";
-    const std::string text = readFileText(p);
+    const std::string text = readTextFile(p);
     const auto need = [&](const char* s) {
         if (text.find(s) == std::string::npos)
             throw std::runtime_error("冻结 runtime.lua 缺 `" + std::string(s) + "`——采集形态"
@@ -110,7 +101,7 @@ void requireRuntimePinned()
     // 🔴 `rpc` 住 diagnostics.lua 而不是 runtime.lua（按一份文件搜另一份的键 = 闸门恒红，
     // shadow-cutout 本轮实测踩过），所以这里分两份文件读。
     const fs::path dg = fs::path(projectRoot()) / kConfigDir / "diagnostics.lua";
-    if (readFileText(dg).find("rpc = true") == std::string::npos)
+    if (readTextFile(dg).find("rpc = true") == std::string::npos)
         throw std::runtime_error("冻结 diagnostics.lua 缺 `rpc = true`——RPC 是本靶唯一的采集"
             "通路（POST /shot），改它必须重推判据：" + dg.string());
     need("headless = true");
@@ -122,7 +113,7 @@ void requireRuntimePinned()
     // 环境 HDR 也是**同一次生成**的产物（暗中性程序化图）：缺了它，RTGI 天空表与 IBL
     // 都没有输入，引擎会静默回落/告警——本命令先在这里点名生成命令。
     const fs::path sceneLua = fs::path(projectRoot()) / kConfigDir / "scene.lua";
-    if (readFileText(sceneLua).find("hdr = \"env/transparent_gi_dim.hdr\"") == std::string::npos)
+    if (readTextFile(sceneLua).find("hdr = \"env/transparent_gi_dim.hdr\"") == std::string::npos)
         throw std::runtime_error("冻结 scene.lua 的 environment.hdr 不是 "
             "env/transparent_gi_dim.hdr——本靶依赖暗中性程序化 HDR 把 GI 天空项压小："
             + sceneLua.string());
@@ -139,7 +130,7 @@ void requireRuntimePinned()
 void requireCameraAgreement(const TransparentGiTarget& t)
 {
     const fs::path lua = fs::path(projectRoot()) / kConfigDir / "camera.lua";
-    const std::string text = readFileText(lua);
+    const std::string text = readTextFile(lua);
     const std::string where = lua.string();
     Engine::Camera actual;
     actual.position = parseLuaVec3(topLevelValueOf(text, "position", where),

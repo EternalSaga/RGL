@@ -66,6 +66,7 @@
 
 #include "imgqa.h"
 #include "shadow_kernel_metric.h"  // 口径层共用的常数（kNaN 等）
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <opencv2/core.hpp>
 #include <nlohmann/json.hpp>
@@ -173,14 +174,6 @@ struct LadderTarget {
     Engine::Camera camera;
 };
 
-std::string readFileText(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
 /// 数组字段 → std::array<double, N>（形状不对立刻抛：manifest 是判据的前提，不是参考）。
 template <size_t N>
 std::array<double, N> asArray(const json& v, const std::string& what)
@@ -210,7 +203,7 @@ LadderTarget loadLadderTarget()
     if (!fs::exists(manifestPath))
         throw std::runtime_error("靶的 manifest 不存在: " + manifestPath.string()
             + "\n  只有 .glb 没有 manifest ⟹ 测量接口（measure 块）没有来源，拒绝猜几何");
-    const json m = json::parse(readFileText(manifestPath));
+    const json m = json::parse(readTextFile(manifestPath));
     if (!m.contains("measure") || !m.at("measure").is_object())
         throw std::runtime_error("manifest 里没有 measure 块——它是场景生成器留给本命令的"
               "测量接口；没有它就得在 C++ 里重抄几何常量（第二真相），拒绝");

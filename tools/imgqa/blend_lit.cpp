@@ -69,6 +69,7 @@
 #include "blend_lit_metric.h"
 #include "engine_lua_edit.h"
 #include "engine_profile_gates.h"  // ensureRpcProfileForm
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <nlohmann/json.hpp>
 
@@ -109,20 +110,6 @@ constexpr uint32_t kBlendLitShotFrame = 2000;
 /// 不同帧，`summarizeReads` 那条「同一次运行内条数必须唯一」的守卫因此仍然有效（它防的是
 /// 「条数不是事实而是采样」，不是靠墙钟采样密度撑着的）。
 constexpr int kStateReads = 16;
-
-std::string readFileText(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到文件: " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
-void writeFileText(const fs::path& p, const std::string& text)
-{
-    std::ofstream out(p, std::ios::binary | std::ios::trunc);
-    out << text;
-}
 
 /// `/shot` 的相对出图名 → 绝对路径。基准 = **build/rgl**（引擎子进程 chdir 到那里，见 engine.cpp 的
 /// execEngineChild），不是 profile 目录——拼错就"引擎出了图而工具说没出图"。
@@ -182,7 +169,7 @@ BlendLitArm loadArm(const std::string& stem, const std::string& modelFile)
             + "\n  只有 .glb 没有 manifest ⟹ 区域归因的事实来源（相机 / 落位 / 尺寸 / 条数）"
               "没有地方可取，本命令拒绝在 C++ 里重抄一份（第二真相，改场景必漂）。\n  生成："
               + gen);
-    const json m = json::parse(readFileText(manifestPath));
+    const json m = json::parse(readTextFile(manifestPath));
     const json& bl = requireField(m, "blendLit", "");
     if (!bl.is_object())
         throw std::runtime_error("manifest 的 blendLit 不是对象——它是场景生成器留给本命令的"
@@ -265,7 +252,7 @@ void requireSameSourceArms(const BlendLitArm& b, const BlendLitArm& o)
 void requireCameraAgreement(const BlendLitGeometry& g)
 {
     const fs::path lua = fs::path(projectRoot()) / kConfigDir / "camera.lua";
-    const std::string text = readFileText(lua);
+    const std::string text = readTextFile(lua);
     const std::string where = lua.string();
     const auto position = parseLuaVec3(topLevelValueOf(text, "position", where), "camera.lua 的 position");
     const auto target = parseLuaVec3(topLevelValueOf(text, "target", where), "camera.lua 的 target");
@@ -306,7 +293,7 @@ std::string stageProfile(const BlendLitArm& arm)
         fs::copy_file(e.path(), dst / e.path().filename(), fs::copy_options::overwrite_existing);
 
     const fs::path scene = dst / "scene.lua";
-    std::string edited = readFileText(scene);
+    std::string edited = readTextFile(scene);
     // 切臂 = 换 entities 里那一枚模型路径。
     // 🔴 **不用** `replaceValue(..., "file", ...)`：它按「`key = 值,` 整行」的口径重写，
     //   而本靶那一行是 `{ type = "model", file = "models/blend_lit.glb" },` —— 值后面还跟着
@@ -319,14 +306,14 @@ std::string stageProfile(const BlendLitArm& arm)
             + "——本命令靠改写这一枚路径切臂，改不到就是两臂跑同一份场景（那两张图当然一样，"
               "于是判据会红着说「透明段没贡献」）。拒跑");
     edited.replace(edited.find(needle), needle.size(), "\"" + arm.modelFile + "\"");
-    writeFileText(scene, edited);
+    writeTextFile(scene, edited);
     const std::string want = "file = \"" + arm.modelFile + "\"";
-    if (readFileText(scene).find(want) == std::string::npos)
+    if (readTextFile(scene).find(want) == std::string::npos)
         throw std::runtime_error("改写后的 scene.lua 里没有 " + want
             + "——写后读回自检失败（同 engine_profile_gates 那条纪律：写了不等于生效）");
     // 括号配对护栏：上面那条注释里讲的失效形态（吃掉 ` }`）在这里第二次被拦住——
     // 读回检查只证明"路径写进去了"，证明不了"文件还是合法 lua"。
-    if (!bracesBalanced(readFileText(scene)))
+    if (!bracesBalanced(readTextFile(scene)))
         throw std::runtime_error("改写后的 scene.lua 花括号不配对——entities 那一行是表字面量，"
             "值后面还跟着 ` }`，任何按整行重写值的做法都会把它吃掉");
 

@@ -12,6 +12,7 @@
 #include "engine_profile_camera.h"
 #include "engine_profile_copy.h"
 #include "engine_profile_gates.h"
+#include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <cstdio>
 #include <filesystem>
@@ -41,12 +42,6 @@ std::string readFile(const fs::path& p)
     if (!in)
         throw std::runtime_error("读不到文件: " + p.string());
     return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
-void writeFile(const fs::path& p, const std::string& text)
-{
-    std::ofstream out(p, std::ios::binary | std::ios::trunc);
-    out << text;
 }
 
 /// 从**引擎解析器源码**抽「配置解析器认识的根级键」。
@@ -270,7 +265,7 @@ void writeSyntheticShadowLua(const std::string& outDir, const ProfileOpts& o)
     // 是**静默**的，所以消费方另有守卫：`shadow_kernel_scale.cpp::requireShadowEcho` 拿引擎
     // 自己的门回显对账。
     if (!o.shadowLuaOverride.empty()) {
-        writeFile(outDir + "/shadow.lua", o.shadowLuaOverride);
+        writeTextFile(outDir + "/shadow.lua", o.shadowLuaOverride);
         return;
     }
     if (o.evssmShadow && !o.shadowPass)
@@ -285,7 +280,7 @@ void writeSyntheticShadowLua(const std::string& outDir, const ProfileOpts& o)
     // ⚠ 只校验两个顶层键：izb 子表的 on/grid/dump_frame 在解析器里是 `t["…"]` 形态，
     //   knownRootKeys 的 `root["…"]` 正则抽不到，写进校验集会把校验器自己变成假阳性源。
     assertKeys("shadow.lua", {"mode", "izb"}, knownRootKeys("rgl/base/shadow_config_impl.cppm"));
-    writeFile(outDir + "/shadow.lua",
+    writeTextFile(outDir + "/shadow.lua",
         "return { mode = \"" + shadowMode + "\", izb = { on = " + lb(izb)
         + (o.izbDumpFrame > 0 ? ", dump_frame = " + std::to_string(o.izbDumpFrame) : "")
         + " } }\n");
@@ -370,7 +365,7 @@ void applyCameraLua(const std::string& outDir, const ProfileOpts& o)
         injectFrameDriveKey(cam, "frame_yaw", o.cameraFrameYaw);
     if (o.cameraFrameDolly != 0.0)
         injectFrameDriveKey(cam, "frame_dolly", o.cameraFrameDolly);
-    writeFile(path, cam);
+    writeTextFile(path, cam);
 }
 
 /**
@@ -478,7 +473,7 @@ void applyDeliveryRuntimeLua(const std::string& outDir, const ProfileOpts& o)
         overrideValueInTable(rt, "runtime.lua", "rtgi", "nrd_shape", "true");
     if (o.overrideRtgiNrdSplitTailOff)
         overrideValueInTable(rt, "runtime.lua", "rtgi", "nrd_split_tail", "false");
-    writeFile(outDir + "/runtime.lua", rt);
+    writeTextFile(outDir + "/runtime.lua", rt);
 }
 
 /// 交付配置模式 · diagnostics.lua 域：rpc / rpc_port 恒覆写，picking 只在门开时写。
@@ -488,13 +483,13 @@ void applyDeliveryDiagnosticsLua(const std::string& outDir, const ProfileOpts& o
     std::string dg = readFile(outDir + "/diagnostics.lua");
     replaceValue(dg, "diagnostics.lua", "rpc", "true");
     replaceValue(dg, "diagnostics.lua", "rpc_port", std::to_string(8788));
-    // ⚠ picking 覆写门在下面（同一个 dg 上继续改），所以这里**不**提前 writeFile
+    // ⚠ picking 覆写门在下面（同一个 dg 上继续改），所以这里**不**提前 writeTextFile
 
     // 三个**显式门**（默认关 = 一个键都不多写）。开着的语义 = 这次跑的就是 A/B 的另一侧，
     // 或需要 object_id 观测通道。见 ProfileOpts 的注释。
     if (o.overridePicking)
         replaceValue(dg, "diagnostics.lua", "picking", o.picking ? "true" : "false");
-    writeFile(outDir + "/diagnostics.lua", dg);
+    writeTextFile(outDir + "/diagnostics.lua", dg);
 }
 
 /// 交付配置模式 · scene.lua 域：env / ao 强度、整段重写 taa 块、帧驱动 spin 诊断键。
@@ -533,7 +528,7 @@ void applyDeliverySceneLua(const std::string& outDir, const ProfileOpts& o)
              << o.spinAxis[2] << " },\n";
         insertAfterKey(sc, "scene.lua", "spin", spin.str());
     }
-    writeFile(outDir + "/scene.lua", sc);
+    writeTextFile(outDir + "/scene.lua", sc);
 }
 
 /// 合成 profile 的 render_graph.lua：整份拷模板（模板 = qa/configs/analytic，
@@ -573,7 +568,7 @@ void writeSyntheticRuntimeLua(const std::string& outDir, const ProfileOpts& o)
     }
     if (!fsrBlock.empty())
         fsrLua += fsrBlock + " },\n";
-    writeFile(outDir + "/runtime.lua",
+    writeTextFile(outDir + "/runtime.lua",
         "return { headless = true, headless_size = { " + std::to_string(o.size[0]) + ", "
             + std::to_string(o.size[1]) + " },\n"
           "  win_size = { 800, 600 }, show_after = -1, present_mode = \"immediate\",\n"
@@ -596,7 +591,7 @@ void writeSyntheticDiagnosticsLua(const std::string& outDir, const ProfileOpts& 
     // （`findKeyHits` 要求键是行首第一个 token）。旧排版把 picking/rpc/rpc_port 挤在同一行，
     // 于是那枚口径找不到它们 ⟹ 追加出重复键（本轮实测：自检抛「顶层键 rpc 命中 0 处」）。
     // 同一条教训在 `writeSyntheticRuntimeLua` 的旧注释里记过一次（截图表必须自成一块）。
-    writeFile(outDir + "/diagnostics.lua",
+    writeTextFile(outDir + "/diagnostics.lua",
         std::string(
             "return {\n"
             "  no_vvl = false, no_hdr = false, no_present = false, vtx_canary = false,\n"
@@ -654,7 +649,7 @@ void writeSyntheticSceneLua(const std::string& outDir, const ProfileOpts& o)
     if (!wiring)
         throw std::runtime_error("合成 profile 读接线数据档失败: " + wiring.error().message);
     const std::string styles = syntheticStyleLua(*wiring);
-    writeFile(outDir + "/scene.lua",
+    writeTextFile(outDir + "/scene.lua",
         "return {\n" + entities
           + styles
         // 环境（intensity 由 ProfileOpts 给；env 文件与交付配置同一张 .hdr）。
