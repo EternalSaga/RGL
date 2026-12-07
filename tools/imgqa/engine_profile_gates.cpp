@@ -1,6 +1,7 @@
 // 交付/合成共用例外门（第 4..8 枚）——从 `engine_profile.cpp` 原样搬出（一字未改语义），
 // 搬出理由与五条门的共同契约 = `engine_profile_gates.h` 头注。
 #include "engine_profile_gates.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "imgqa_io.h"  // 读写唯一口径层；本文件的 readFile / 写文件副本已全部并入它
 
 #include "imgqa.h"
@@ -250,9 +251,7 @@ double blockNumber(const std::string& block, const std::string& file, const std:
 /// 浮点字面量（17 位有效数字 = double 逐位往返）。
 std::string luaDouble(double v)
 {
-    char buf[40];
-    std::snprintf(buf, sizeof buf, "%.17g", v);
-    return buf;
+    return g17(v);
 }
 
 }  // namespace

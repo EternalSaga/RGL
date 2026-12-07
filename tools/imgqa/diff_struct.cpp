@@ -15,6 +15,7 @@
 //   · 硬判据二（--expect-dark）：Δ<0 数 > 0（SSR 开/关对用；参数臂对不带它 = 纯报告）
 // 比较域 = 线性亮度（sRGB 解码后 Rec.709，`prepareLinear` 单点）——文件头硬约束第 2 条。
 #include "diff_struct_metric.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "imgqa.h"
 
 #include <algorithm>
@@ -33,11 +34,9 @@ namespace {
 /// 定点短格式（与一次性脚本的 %.6f 读数对账用；inf 显式写 inf，别打 1.#inf）。
 std::string dsNum(double v, int prec = 6)
 {
-    char buf[40];
     if (v == std::numeric_limits<double>::infinity())
         return "inf";
-    std::snprintf(buf, sizeof buf, "%.*f", prec, v);
-    return buf;
+    return fixedN(v, prec);
 }
 
 /// PNG → 线性亮度图（比较域单点 = prepareLinear 的 luma，与所有时域判据同一条路）。

@@ -11,6 +11,7 @@
 // 退出码：PASS（U(r)=0）= 0，FAIL = 1（要能进 just 脚本当闸门）；用法错 2 / 跑挂 3 由
 // main 的异常映射兜底。比较域 = 线性亮度（prepareLinear 的 luma，与全部时域判据同一条路）。
 #include "diff_block_metric.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "imgqa.h"
 
 #include <algorithm>
@@ -32,9 +33,7 @@ namespace {
 /// 定点短格式（同 `diff_struct.cpp` 的 dsNum：读数进台账与 JSON，格式单点）。
 std::string dbNum(double v, int prec = 6)
 {
-    char buf[40];
-    std::snprintf(buf, sizeof buf, "%.*f", prec, v);
-    return buf;
+    return fixedN(v, prec);
 }
 
 /// PNG → 线性亮度图（比较域单点 = prepareLinear 的 luma）。顺带回传 BGR 原图给字节差分。

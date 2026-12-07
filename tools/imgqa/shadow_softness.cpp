@@ -70,6 +70,7 @@
 // 因此本命令**当前 rc = 1 是预期结果**；N6d 修完后 J2 转绿、rc 才该归 0。
 
 #include "imgqa.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 
 #include <opencv2/core.hpp>
 
@@ -143,9 +144,7 @@ std::string pct(double frac, int digits = 3)
 
 std::string fixed3(double v)
 {
-    char buf[48];
-    std::snprintf(buf, sizeof buf, "%.3f", v);
-    return buf;
+    return fx3(v);
 }
 
 /// 阈值出串（1 位小数）：`std::to_string(1.0)` 会打成 "1.000000"，判据正文要能读。

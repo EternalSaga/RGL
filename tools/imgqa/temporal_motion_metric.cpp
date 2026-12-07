@@ -5,6 +5,7 @@
 // 与 `temporal_residual_metric.*` 那条「口径 vs 仪器」的缝。跨 TU 的类型与阈值常量唯一
 // 出处 = `temporal_motion.h`。
 #include "temporal_motion.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 
 #include "imgqa.h"
 #include "temporal_residual.h"
@@ -61,17 +62,16 @@ cv::Point2d contentShiftPx(uint32_t frameIndex, double scale)
     return out;
 }
 
+/// 历史名：体一直是六位小数（= `fmt.h` 的 `fx6`）。改名要连 `temporal_motion.h` 的声明与全部
+/// 调用点一起动，本批只收体，名字留着。
 std::string d4(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.6f", v);
-    return b;
+    return fx6(v);
 }
+/// 历史名：体一直是三位小数（= `fmt.h` 的 `fx3`），同上不改名。
 std::string d2(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.3f", v);
-    return b;
+    return fx3(v);
 }
 std::string pct2(double v)
 {

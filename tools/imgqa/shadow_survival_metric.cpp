@@ -10,6 +10,7 @@
 // 两种读法都错（与 `shadow_seam_metric.cpp` 的「闸门 vs 判据」分工同一条：判据可以红
 // （红 = 有缺陷，是结论），守卫抛 = 「这台仪器今天没出结论」（rc=3，不是结论））。
 #include "shadow_survival_metric.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "imgqa.h"
 
 #include <opencv2/core.hpp>
@@ -60,9 +61,7 @@ int bucketOf(std::int64_t area)
 /// 消息里逐位对上，三位小数会把 0.9996 洗成 1.000 = 把半失效藏进打印）。
 std::string num6(double v)
 {
-    char buf[40];
-    std::snprintf(buf, sizeof buf, "%.6f", v);
-    return buf;
+    return fx6(v);
 }
 
 std::string i64(std::int64_t v)

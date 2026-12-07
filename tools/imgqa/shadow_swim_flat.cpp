@@ -61,6 +61,7 @@
 #include "imgqa.h"
 #include "shadow_swim_flat.h"
 #include "cluster_path_gate.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "shadow_cascade_seam.h"  // seamCovField（与 grain / seam / ruler / rebase 同式同序）
 #include "shadow_edge_rebase.h"   // requireFarIsTranslatedCopy（复用，不抄第二份靶同源判据）
 
@@ -84,23 +85,17 @@ namespace fs = std::filesystem;
 /// 算出的那个数，而「相机挪了多少」正是本判据的自变量）。
 std::string luaNum(double v)
 {
-    char buf[40];
-    std::snprintf(buf, sizeof(buf), "%.17g", v);
-    return buf;
+    return g17(v);
 }
 
 std::string f2(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.2f", v);
-    return b;
+    return fx2(v);
 }
 
 std::string f3(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.3f", v);
-    return b;
+    return fx3(v);
 }
 
 /// 相机沿世界 +X 挪 dx 后的机位（target 同步平移 ⟹ 姿态逐字相同，只有位置动）。

@@ -26,6 +26,7 @@
 //     ——主 agent 质检补：两条报告面变异在补它之前**全部存活**（都不动 U，判据全绿而报告骗人）
 #include "selftest.h"
 #include "diff_block_metric.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 
 #include <cmath>
 #include <cstdio>
@@ -40,9 +41,7 @@ namespace {
 /// 相对差的短格式（等价性断言的 extra 读数）。
 std::string fmtRel(double v)
 {
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%.4f", v);
-    return buf;
+    return fx4(v);
 }
 
 /// 合成图对：mask 指定差异区（CV_8UC1，255=差）。byteDiff 一并给出（字节域 = 同一形状），

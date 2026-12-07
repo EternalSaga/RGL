@@ -24,6 +24,7 @@
 //   · J3 单调性判据反向（`>=` → `<=`）→ 实机红；把「高段饱和」删掉 → 本批实机仍绿
 //     （单调已成立），所以它是**第二条腿**：专抓「D 越大越炸」这种单调但发散的形态。
 #include "shadow_cascade_seam.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 
 #include <algorithm>
 #include <cstdio>
@@ -45,16 +46,12 @@ std::string ratioOf(double value)
 
 std::string seamFixed3(double v)
 {
-    char buf[48];
-    std::snprintf(buf, sizeof buf, "%.3f", v);
-    return buf;
+    return fx3(v);
 }
 
 std::string seamFixed4(double v)
 {
-    char buf[48];
-    std::snprintf(buf, sizeof buf, "%.4f", v);
-    return buf;
+    return fx4(v);
 }
 
 std::string seamPct3(double v)

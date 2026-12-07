@@ -1,5 +1,6 @@
 // 帧解码 + id↔piece 反解 + 区域代数 + 线性域统计。
 #include "imgqa.h"
+#include "fmt.h"  // 格式化单点（fx2/fx3/…）
 
 #include <algorithm>
 #include <array>
@@ -20,9 +21,7 @@ namespace {
 /// 短浮点格式化（conflicts 消息用，别让 0.35000000000000003 糊在警告里）。
 std::string fmt3(double v)
 {
-    char buf[24];
-    std::snprintf(buf, sizeof buf, "%.3f", v);
-    return buf;
+    return fx3(v);
 }
 }  // namespace
 

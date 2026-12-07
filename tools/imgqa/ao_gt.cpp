@@ -17,6 +17,7 @@
 //
 // 判据契约（容差理由 + guard 出处 + 定义边界）→ `tools/imgqa/data/judgments.lua`。
 #include "ao_gt.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include "rtgi_grid.h"  // 复用 loadRtgiSceneFacts（网格参数唯一来源）
@@ -301,9 +302,7 @@ AoGtRun measureAoGt()
 
 std::string fixed2(double v)
 {
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%.2f", v);
-    return buf;
+    return fx2(v);
 }
 
 std::string fixed4(double v)

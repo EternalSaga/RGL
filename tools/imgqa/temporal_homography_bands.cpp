@@ -15,6 +15,7 @@
 //   提到共享头 = 跨 TU ODR 冲突。既有惯例就是每 TU 一份，别"顺手"合并。
 //
 #include "temporal_homography_metric.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 
 #include <algorithm>
 #include <cmath>
@@ -29,9 +30,7 @@ namespace {
 
 std::string d4(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.4f", v);
-    return b;
+    return fx4(v);
 }
 std::string d2(double v)
 {

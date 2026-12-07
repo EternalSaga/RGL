@@ -10,6 +10,7 @@
 //   它们被那两个命令的 TU 调用。
 
 #include "temporal_residual_metric.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 
 #include <algorithm>
 #include <cmath>
@@ -39,11 +40,10 @@ namespace RGL::imgqa {
 // ═══════════════════════════════════════════════════════════════════════════════════
 
 namespace {
+/// 历史名：体一直是两位小数、**没有百分号**（= `fmt.h` 的 `fx2`），别按名字以为它乘过 100。
 std::string pct2(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.2f", v);
-    return b;
+    return fx2(v);
 }
 }  // namespace
 

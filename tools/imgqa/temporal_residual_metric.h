@@ -33,6 +33,7 @@
 //   的可见性提升会把它们摆到调用点上造成歧义（同向裁决的先例 = `temporal_homography_metric.h` 头注释）。
 //
 #include "temporal_residual.h"
+#include "fmt.h"  // 格式化单点：本头 inline 的 d6/d4/d2 改成一行转发，必须在这里 include（不是靠传递包含）
 
 #include <opencv2/core.hpp>
 
@@ -110,21 +111,15 @@ inline constexpr double kGradRatioHi = 1.02;      ///< 上界（门关退化态 
 
 inline std::string d6(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.6f", v);
-    return b;
+    return fx6(v);
 }
 inline std::string d4(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.4f", v);
-    return b;
+    return fx4(v);
 }
 inline std::string d2(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.2f", v);
-    return b;
+    return fx2(v);
 }
 /// 科学计数（守卫行用：`== 0` 判据的"实际是多少"必须在 6 位小数下显示为 0 时仍可判读）
 inline std::string dExp(double v)

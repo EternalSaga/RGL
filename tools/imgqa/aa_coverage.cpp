@@ -1,6 +1,7 @@
 // 逐杆覆盖率对拍闭式（批 12.6 T4）——实现与判据执行。原理见 aa_coverage.h 头注释。
 #include "imgqa.h"
 #include "aa_coverage.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 
 #include <algorithm>
 #include <cmath>
@@ -280,9 +281,7 @@ int cmdAaCoverage(int warm, double feedback, bool baseSpace,
         mean(onJ0) - mean(off));
 
     const auto d3 = [](double v) {
-        char b[32];
-        std::snprintf(b, sizeof b, "%.3f", v);
-        return std::string(b);
+        return fx3(v);
     };
     std::vector<Verdict> vs;
     vs.push_back(verdictFor("aa-coverage-fidelity",

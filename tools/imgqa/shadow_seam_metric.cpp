@@ -14,6 +14,7 @@
 // 是「我没算」。这与 `shadow_grain_metric.cpp` 的「闸门 vs 判据」分工同一条：判据可以红
 // （红 = 有缺陷，是结论），守卫抛 = 「这台仪器今天没出结论」（rc=3，不是结论，不会被误读）。
 #include "shadow_seam_metric.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "imgqa.h"
 
 #include <opencv2/core.hpp>
@@ -60,9 +61,7 @@ void requireFields(const cv::Mat& a, const cv::Mat& b, const cv::Rect& band, con
 /// 保证「读数」与「界」在消息里不会打成形同一个数，selftest 才能分别断言两个串都在场。
 std::string num4(double v)
 {
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "%.4f", v);
-    return buf;
+    return fx4(v);
 }
 
 }  // namespace

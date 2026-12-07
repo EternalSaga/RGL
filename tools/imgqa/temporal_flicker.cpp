@@ -23,6 +23,7 @@
 //   函数级静态存储只有一处：cmdTemporalFlicker 的 `kKernelNames`（只读表，单实例，留在本 TU）。
 //
 #include "temporal_flicker.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "temporal_flicker_metric.h"
 #include "temporal_residual.h"
 
@@ -58,9 +59,7 @@ constexpr std::array<double, 3> kEdgeTarget{ -1.0, 0.335, -1.0 };
 
 std::string d4(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.4f", v);
-    return b;
+    return fx4(v);
 }
 std::string d5(double v)
 {

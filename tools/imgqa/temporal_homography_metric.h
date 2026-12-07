@@ -30,6 +30,9 @@
 //   ⟹ 提到本头 = 跨 TU 的 ODR 冲突（链接器挑走一个，另一台仪器静默换口径）。既有惯例就是每个 TU
 //   在匿名 namespace 里各留一份（`temporal_motion.cpp` / `temporal_residual.cpp` /
 //   `material_attribution.cpp` 皆如此），本命令拆出的两个 TU 沿用，**别"顺手"合并**。
+//   （2026-12-07 格式化单点批之后这条仍然成立，但要读准对象：`d4` 的体已改成一行转发
+//   `fmt.h::fx4`，函数壳仍各 TU 一份；带百分号的 `d2` 不在六组内、体没动，它才是 ODR 那一条
+//   守的东西。格式化层的边界 → `fmt.h` 头注。）
 //
 //   ⚠ 本头**不是** temporal-homography 的对外接口：对外声明（`yawHomography` /
 //   `cmdTemporalHomography`）全在 `temporal_homography.h`（selftest 与 temporal_yaw_remap 吃

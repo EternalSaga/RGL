@@ -6,6 +6,7 @@
 //    别级必须大改）——两条都是构造性质，与「带随相机动」这个现象存不存在无关；现象将来被
 //    修好或变坏，J-W3 的判据一个字都不用改，改的是它读到的数。
 #include "shadow_swim_wall.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "shadow_wall_metric.h"
 
 #include <algorithm>
@@ -19,16 +20,13 @@ namespace {
 
 std::string f3(double v)
 {
-    char b[40];
-    std::snprintf(b, sizeof b, "%.3f", v);
-    return b;
+    return fx3(v);
 }
 
+/// 历史名：名字带 pct，体一直是四位小数定点、**没有百分号也没有乘 100**（= `fmt.h` 的 `fx4`）。
 std::string pct(double v)
 {
-    char b[40];
-    std::snprintf(b, sizeof b, "%.4f", v);
-    return b;
+    return fx4(v);
 }
 
 Verdict mk(std::string name, std::string observed, std::string why, std::vector<std::string> g)

@@ -15,6 +15,7 @@
 // 把 `capture_sink_impl.cppm` 里写 PNG 的捕获换成另一件（`cap` → `captures->front()`）→ J2 红
 // （maxDiff 变正）、J1/J3/J4 绿；还原后四条全绿。论证与阈值理由 → `tools/imgqa/data/judgments.lua`。
 #include "readback.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / readBinaryFile / writeTextFile）
 
 #include <opencv2/imgcodecs.hpp>
@@ -246,9 +247,7 @@ std::string layerLine(const ReadbackLayer& l, const ReadbackProjection& p)
 
 std::string fixed2(double v)
 {
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%.2f", v);
-    return buf;
+    return fx2(v);
 }
 
 }  // namespace

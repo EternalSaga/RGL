@@ -7,6 +7,7 @@
 //   2. 计数份额与幅度份额**同时出**（只出加权的那个 = 未完成）。
 //
 #include "material_attribution.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 
 #include <algorithm>
 #include <cstring>
@@ -31,9 +32,7 @@ std::string d2(double v)
 }
 std::string d4(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.4f", v);
-    return b;
+    return fx4(v);
 }
 
 /// glb chunk 头里的 JSON 类型标记（`GLB_CHUNK_TYPE_JSON = 0x4E4F534A`，小端 "JSON"）。

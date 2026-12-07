@@ -11,6 +11,7 @@
 //
 // 通道口径：线性亮度 = `prepareLinear` 的 Rec.709（与全部时域/结构判据同一条路，不另写转录）。
 #include "diff_block_metric.h"  // kSrgbLumaStep（sRGB 量化步长，与 diffblock 同一个常数）
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "imgqa.h"
 
 #include <algorithm>
@@ -30,9 +31,7 @@ namespace {
 /// 定点短格式（同 diff_struct / diff_block 的读数格式：进台账与肉眼都读这一份）。
 std::string mdNum(double v, int prec = 4)
 {
-    char buf[48];
-    std::snprintf(buf, sizeof buf, "%.*f", prec, v);
-    return buf;
+    return fixedN(v, prec);
 }
 
 /// PNG → 线性亮度（8UC1，`prepareLinear` 的 luma）。顺带回传 BGR 供热图用。

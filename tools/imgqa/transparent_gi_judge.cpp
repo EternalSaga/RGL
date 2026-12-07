@@ -16,6 +16,7 @@
 // 0.75 = 两个闭式假设的中点，**不由实测读数倒钉**（改 alpha 要重推，manifest 的 alpha 会
 // 在入口对账；本文件不重抄 0.5）。
 #include "transparent_gi.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 
 #include <cstdio>
 #include <string>
@@ -25,16 +26,12 @@ namespace RGL::imgqa {
 
 std::string transparentGiFixed4(double v)
 {
-    char buf[48];
-    std::snprintf(buf, sizeof buf, "%.4f", v);
-    return buf;
+    return fx4(v);
 }
 
 std::string transparentGiFixed3(double v)
 {
-    char buf[48];
-    std::snprintf(buf, sizeof buf, "%.3f", v);
-    return buf;
+    return fx3(v);
 }
 
 void pushTransparentGiConsumedVerdict(std::vector<Verdict>& vs, double paneBlend,

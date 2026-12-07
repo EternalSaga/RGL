@@ -69,6 +69,7 @@
 // 本命令零 flag ⟹ 进 main.cpp 的 kMeta 查表。
 #include "imgqa.h"
 #include "cluster_path_gate.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "shadow_cascade_seam.h"  // seamCovField（与 ruler / grain / seam 同式同序）
 #include "shadow_edge_rebase.h"
 #include "shadow_kernel_metric.h"  // Projector / makeProjector
@@ -115,9 +116,7 @@ const std::vector<RebaseArm>& rebaseArms()
 /// 算出的那个数，而 G1 对账比的就是那个数）。
 std::string luaNum(double v)
 {
-    char buf[40];
-    std::snprintf(buf, sizeof(buf), "%.17g", v);
-    return buf;
+    return g17(v);
 }
 
 /**

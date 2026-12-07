@@ -19,6 +19,7 @@
 //   缝的完整说明写在那个头里。
 //
 #include "temporal_homography.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "temporal_homography_metric.h"
 
 #include "material_attribution.h"
@@ -43,9 +44,7 @@ constexpr int kSize[2] = { 1280, 720 };
 
 std::string d4(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.4f", v);
-    return b;
+    return fx4(v);
 }
 std::string d2(double v)
 {

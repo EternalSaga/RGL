@@ -201,6 +201,7 @@
 #include "imgqa.h"
 #include "cluster_path_gate.h"    // readEngineLog（与交付配置上的两台阴影仪器共用）
 #include "field_diff_metric.h"    // meanAbsPermille / p99Abs（连续量口径，与 shadow-swim-flat 同一份）
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "ground_field_metric.h"
 
 #include <opencv2/core.hpp>
@@ -299,26 +300,20 @@ const std::vector<Arm>& arms()
 /// 打印口径焊在一起。
 std::string f2(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.2f", v);
-    return b;
+    return fx2(v);
 }
 
 /// 三位小数（连续量 ‰ 读数的精度，与 `shadow-swim-flat` 的 `f3` 同口径——两台仪器的数要能并排读）。
 std::string f3(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.3f", v);
-    return b;
+    return fx3(v);
 }
 
 /// lua 表里的浮点字面量：17 位有效数字保证 double 逐位往返（少一位 = 引擎读到的不是我们
 /// 算出的那个数，而「相机平移了多少」正是判据的自变量）。
 std::string luaNum(double v)
 {
-    char buf[40];
-    std::snprintf(buf, sizeof(buf), "%.17g", v);
-    return buf;
+    return g17(v);
 }
 
 /// 本臂装进 scene.lua 的 entity 文本（区分力守卫臂把靶挪 d；其余臂不写 position 键）。

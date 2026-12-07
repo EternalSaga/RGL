@@ -26,6 +26,7 @@
 //   （本仓惯例「实现分散、声明集中」）。这里声明的东西只给 temporal*.cpp 三个 TU 用，别的 TU 别接。
 //
 #include "imgqa.h"
+#include "fmt.h"  // 格式化单点：本头 inline 的 d6/d2 改成一行转发，必须在这里 include（不是靠传递包含）
 
 #include <opencv2/core.hpp>
 
@@ -42,17 +43,13 @@ namespace RGL::imgqa {
 /// 六位小数（判据读数文案的统一精度；进 logCall 与容差理由字符串）
 inline std::string d6(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.6f", v);
-    return b;
+    return fx6(v);
 }
 
 /// 两位小数（比值 / 百分比文案）
 inline std::string d2(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.2f", v);
-    return b;
+    return fx2(v);
 }
 
 // ─────────────────── 口径层类型（算子定义在 metric TU，读数表在仪器层读）───────────────────

@@ -5,6 +5,7 @@
 
 #include "gi_gt.h"
 #include "gi_gt_probe_direct.h"  // kGiGtProbeDirectName（起跑前一并删除的启动期产物）
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "imgqa_io.h"  // 文件读写唯一口径层（readBinaryFile）
 #include "rtgi_grid.h"
 
@@ -125,9 +126,7 @@ void clearGiGtStaleArtifacts(uint32_t raysHigh, const char* outRoot)
 
 std::string giGtFixed2(double v)
 {
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%.2f", v);
-    return buf;
+    return fx2(v);
 }
 
 std::string giGtFixed4(double v)

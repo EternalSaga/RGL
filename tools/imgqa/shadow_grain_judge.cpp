@@ -14,6 +14,7 @@
 //     伙伴（csm0 / deliv）必须与 dflt 是**不同的 shadow.lua 文本**，这是本判据存在的
 //     全部意义（对账 = 两条独立路径解析出的配置渲染出同一张图）。
 #include "shadow_grain.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 
 #include <cstdio>
 #include <string>
@@ -43,16 +44,12 @@ std::string worstBand(const std::vector<GrainBandReadout>& readouts)
 
 std::string grainFixed4(double v)
 {
-    char buf[48];
-    std::snprintf(buf, sizeof buf, "%.4f", v);
-    return buf;
+    return fx4(v);
 }
 
 std::string grainFixed3(double v)
 {
-    char buf[48];
-    std::snprintf(buf, sizeof buf, "%.3f", v);
-    return buf;
+    return fx3(v);
 }
 
 /// J1：出厂档（引擎默认，由 J3 对账背书）真实槽底影带存活率下限，逐带取最严一条。

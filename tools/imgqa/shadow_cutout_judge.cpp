@@ -13,6 +13,7 @@
 // 期望值 f 来自 manifest 的 alphaCoverage（生成器写、贴图侧守卫再算一遍对账）；本文件不
 // 重抄 0.5——把 f 写成常量 = 第二真相，改棋盘时判据静默测旧值。
 #include "shadow_cutout.h"
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 
 #include <cstdio>
 #include <string>
@@ -22,16 +23,12 @@ namespace RGL::imgqa {
 
 std::string cutoutFixed4(double v)
 {
-    char buf[48];
-    std::snprintf(buf, sizeof buf, "%.4f", v);
-    return buf;
+    return fx4(v);
 }
 
 std::string cutoutFixed3(double v)
 {
-    char buf[48];
-    std::snprintf(buf, sizeof buf, "%.3f", v);
-    return buf;
+    return fx3(v);
 }
 
 /// 主判据：两臂同源、同一张阴影图、同一个归一化分母 ⟹ 环境光/黑度在比值里相消。

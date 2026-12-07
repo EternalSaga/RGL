@@ -54,6 +54,7 @@
 //   · 门关/门开回显对账反接 → G6 红。
 #include "imgqa.h"
 #include "cluster_path_gate.h"  // readEngineLog（全家族共用单份真相）
+#include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "shadow_swim_wall.h"
 #include "shadow_seam_metric.h"  // seamCovField / kSeamBin（与全家族同式同序）
 #include "shadow_wall_metric.h"
@@ -80,9 +81,7 @@ std::string luaNum(double v)
 
 std::string f3(double v)
 {
-    char b[40];
-    std::snprintf(b, sizeof b, "%.3f", v);
-    return b;
+    return fx3(v);
 }
 
 std::string f1(double v)
