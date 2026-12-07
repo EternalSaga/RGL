@@ -10,6 +10,7 @@ import rlstd;
 import rlvk;
 import vkerror;
 import VmaRaii;
+import vulkan_utils;  // allocBufferWithDirection / BufferDirection（三档内存方向的单源）
 import vk_resources;
 import vk_device;   // DeviceContext（probeLinearFilter）
 import rllogger;   // 能力读数不可过滤时的 WARN
@@ -17,52 +18,23 @@ import rllogger;   // 能力读数不可过滤时的 WARN
 namespace RGL {
 
 /**
- * 烘焙 buffer 的内存方向（分配失败不区分形态，但**方向写反**的形态是"读回全 0 或全脏而
- * 分配本身成功"——同 rtgi_probe_impl::ProbeBufferMemory 的理由，三档各守一边）。
+ * 烘焙 buffer 的内存方向——别名到 `vulkan_utils::BufferDirection`（同一套三档此前在 5 个模块
+ * 各写一份，本文件是其中之一；方向写反的症状"读回全 0 或全脏而分配本身成功"的实录见
+ * `allocBufferWithDirection` 的头注释）。枚举值同名 ⟹ 调用点不改。
  */
-export enum class BakeBufferMemory : uint8_t {
-	HostWriteToGpu,  ///< CPU_TO_GPU + 常驻映射（rays/colors：CPU 直写、shader 读）
-	GpuOnly,         ///< GPU_ONLY（cells/planes：shader 写、transfer 拷走）
-	GpuWriteToHost,  ///< GPU_TO_CPU + 常驻映射（staging/counter：读回落点）
-};
+export using BakeBufferMemory = BufferDirection;
 
 /**
- * 分配一块烘焙 buffer——装配纪律逐字同 rtgi_probe_impl::makeProbeBuffer
- * （pAllocInfo 必传 / 内存方向区分 / 映射指针当场校验；三条红线各自的实录都在那边）。
- * 为什么复制而不是抽公共件：两处都是各自模块匿名 namespace 的私有装配 plumbing，
- * 抽公共要动刀 4 已验收的接口面——本刀授权面外，不动（重复的是 plumbing，不是事实）。
+ * 分配一块烘焙 buffer。三件纪律（pAllocInfo 必传 / 内存方向区分 / 映射指针当场校验）现在只有
+ * 一份实现：`vulkan_utils::allocBufferWithDirection`。本函数保留为薄包装的理由是**不动已验收的
+ * 接口面**（调用点与 `BakeBufferMemory` 名字都在原地），台账名与 `sub` 前缀（"rtgi: 网格烘焙"，
+ * 进错误消息）留在本地。
  */
 export std::expected<VmaBuffer, Error> makeBakeBuffer(const vk::raii::Device& device,
 	Resources& resources, vk::DeviceSize bytes, vk::BufferUsageFlags usage,
 	BakeBufferMemory memory, const char* name) {
-	vk::BufferCreateInfo info{};
-	info.size = bytes;
-	info.usage = usage;
-	info.sharingMode = vk::SharingMode::eExclusive;
-	VmaAllocationCreateInfo alloc{};
-	switch (memory) {
-		case BakeBufferMemory::HostWriteToGpu:
-			alloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
-			alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT
-				| VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
-			break;
-		case BakeBufferMemory::GpuOnly:
-			alloc.usage = VMA_MEMORY_USAGE_GPU_ONLY;
-			break;
-		case BakeBufferMemory::GpuWriteToHost:
-			alloc.usage = VMA_MEMORY_USAGE_GPU_TO_CPU;
-			alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
-			break;
-	}
-	VmaAllocationInfo allocInfo{};
-	auto made = resources.getAllocator().createBufferWithAddress(device, info, alloc, &allocInfo,
-		name);
-	if (!made)
-		return std::unexpected(std::move(made).error());
-	if (memory != BakeBufferMemory::GpuOnly && made->getMappedData() == nullptr)
-		return std::unexpected(Error{ErrorCode::VMASuccessFailed, fmt::format(
-			"rtgi: 网格烘焙 buffer {} 分配成功但映射指针为空（VMA 未映射？）", name)});
-	return std::move(*made);
+	return allocBufferWithDirection(device, resources.getAllocator(), bytes, usage, memory, name,
+		"rtgi: 网格烘焙");
 }
 
 /**
@@ -163,7 +135,8 @@ export struct BakeBuffers {
 };
 
 /**
- * 按尺寸表分配全部烘焙 buffer（内存方向逐条见 `BakeBufferMemory` 的注释）。
+ * 按尺寸表分配全部烘焙 buffer（内存方向逐条见下面三张规格表：`hostSpecs` = HostWriteToGpu、
+ * `gpuSpecs` = GpuOnly、`hostReadSpecs` = GpuWriteToHost；三档各自的 VMA 组合见 `BakeBufferMemory`）。
  * @param dev raii device @param resources 资源层（VMA + 归因名）
  * @param s 字节数
  * @return 分配结果；任一失败 = 已分配的那几块随返回值析构（不留半初始化）

@@ -93,20 +93,15 @@ namespace {
 constexpr uint32_t kSurfaceRayFlagsNone = 0u;
 
 /**
- * 播种 buffer 的内存方向（三档各守一边，方向写反的症状"读回全 0 或全脏而分配本身成功"
- * → rtgi_probe_impl::ProbeBufferMemory，实录在那边）。
+ * 表面播种 buffer 的内存方向——别名到 `vulkan_utils::BufferDirection`（三档策略的单源；此前是
+ * 它的第 3 份复制）。枚举值同名 ⟹ 调用点不改。
  */
-enum class SurfaceBufferMemory : uint8_t {
-	HostWriteToGpu,  ///< CPU_TO_GPU + 常驻映射（rays/instances：CPU 直写、shader 读）
-	GpuOnly,         ///< GPU_ONLY（hits：shader 写、transfer 拷走）
-	GpuWriteToHost,  ///< GPU_TO_CPU + 常驻映射（staging：transfer 落点、host 读回）
-};
+using SurfaceBufferMemory = BufferDirection;
 
 /**
- * 分配一块播种 buffer（三档内存方向各自的实录 → rtgi_probe_impl::makeProbeBuffer；这里复用
- * 同一套纪律：pAllocInfo 必传 / 方向区分 / 映射指针当场校验。复制而非抽公共 = 两处都是各自
- * 模块的私有装配 plumbing，抽公共要动刀 4 已验收的接口面——先例 rtgi_bake_gpu::makeBakeBuffer
- * 同一条理由，重复的是 plumbing，不是事实）。
+ * 分配一块播种 buffer。三件纪律（方向区分 / pAllocInfo 必传 / 映射指针当场校验）现在只有一份
+ * 实现：`vulkan_utils::allocBufferWithDirection`；本函数保留为薄包装是为了不动调用点，并把台账名
+ * 与 `sub` 前缀（"rtgi: 表面探针"，进错误消息）留在本地。
  * @param device raii 逻辑设备（createBufferWithAddress 查 BDA）
  * @param resources 资源层（VMA 分配器）
  * @param bytes 字节数（> 0）
@@ -118,35 +113,8 @@ enum class SurfaceBufferMemory : uint8_t {
 std::expected<VmaBuffer, Error> makeSurfaceBuffer(const vk::raii::Device& device,
 	Resources& resources, vk::DeviceSize bytes, vk::BufferUsageFlags usage,
 	SurfaceBufferMemory memory, const char* name) {
-	vk::BufferCreateInfo info{};
-	info.size = bytes;
-	info.usage = usage;
-	info.sharingMode = vk::SharingMode::eExclusive;
-	VmaAllocationCreateInfo alloc{};
-	switch (memory) {
-		case SurfaceBufferMemory::HostWriteToGpu:
-			alloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
-			alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT
-				| VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
-			break;
-		case SurfaceBufferMemory::GpuOnly:
-			alloc.usage = VMA_MEMORY_USAGE_GPU_ONLY;
-			break;
-		case SurfaceBufferMemory::GpuWriteToHost:
-			alloc.usage = VMA_MEMORY_USAGE_GPU_TO_CPU;
-			alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
-			break;
-	}
-	// 🔴 pAllocInfo 必传（映射指针从出参读；nullptr ⟹ getMappedData 恒空、memcpy 段错误——
-	// 实录在 rtgi_probe_impl::makeProbeBuffer，归因细节在那边）。
-	VmaAllocationInfo allocInfo{};
-	auto made = resources.getAllocator().createBufferWithAddress(device, info, alloc, &allocInfo, name);
-	if (!made)
-		return std::unexpected(std::move(made).error());
-	if (memory != SurfaceBufferMemory::GpuOnly && made->getMappedData() == nullptr)
-		return std::unexpected(Error{ErrorCode::VMASuccessFailed, fmt::format(
-			"rtgi: 表面探针 buffer {} 分配成功但映射指针为空（VMA 未映射？）", name)});
-	return std::move(*made);
+	return allocBufferWithDirection(device, resources.getAllocator(), bytes, usage, memory, name,
+		"rtgi: 表面探针");
 }
 
 /**

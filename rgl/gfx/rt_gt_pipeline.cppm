@@ -529,4 +529,30 @@ std::expected<vk::DeviceAddress, Error> fillGtSbtSegment(const vk::raii::Pipelin
 	return aligned;
 }
 
+/**
+ * 依次填满 SBT 的三段（raygen / miss / hit）并把各段 region 基址写回各自的出参。
+ *
+ * 为什么这是一条缝而不是第 5 份旋钮：五台的这段循环**逐字相同**（审计 §2 候选 G——唯一的差异
+ * 是循环**之后**那行日志的文案，所以日志留在各台，不进本函数）；要收口的只有"逐段调
+ * fillGtSbtSegment + 失败原样返回 + 成功写回 address"这三步，输入输出的数据流方向在五台完全一致
+ * （`std::span` 覆盖调用方栈上的 3 元素数组，引用成员照旧指回各台自己的 buffer / address 成员）。
+ * 注意本函数与 `GtSbtSegment` 一样**不 export**：模块链接 ⟹ 同模块的五个 `:impl`/通路分区
+ * import 本分区即可见，外部 import rt_gt 拿不到（公开面一个名字都不多，见本文件头注释）。
+ * @param pipeline 已建好的 RT pipeline（取 group handle 的对象）
+ * @param sbt 设备几何（handleSize / baseAlignment / segmentBytes 现查自设备属性）
+ * @param segments 各段规格，**顺序 = raygen / miss / hit**（调用方负责，本函数不重排）
+ * @return 全部填好；Error = 任一段取号失败或余量不够（原样透出，不重新措辞）
+ */
+std::expected<void, Error> fillGtSbtSegments(const vk::raii::Pipeline& pipeline,
+	const GtSbtGeometry& sbt, std::span<GtSbtSegment> segments) {
+	for (auto& seg : segments) {
+		auto filled = fillGtSbtSegment(pipeline, seg.group, sbt.handleSize, sbt.baseAlignment,
+			seg.buffer, sbt.segmentBytes, seg.name);
+		if (!filled)
+			return std::unexpected(std::move(filled).error());
+		seg.address = *filled;
+	}
+	return {};
+}
+
 }  // namespace RGL

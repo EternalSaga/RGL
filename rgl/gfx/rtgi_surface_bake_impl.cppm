@@ -359,7 +359,7 @@ std::expected<void, Error> RtgiSurfaceBake::Impl::createShaderObject(
 /**
  * 静态输入写映射（颜色/几何/MASK 三张逐实例表 + 天空表三块；BDA 拆 lo/hi、字段序 = 契约标量序，
  * 与 rtgi_bake_gpu::writeInstanceTables / uploadSkyTable 同一份数据同一形态——第 N 份复制的
- * 理由同 makeSurfaceBakeBuffer：重复的是 plumbing，不是事实）。
+ * 理由同 rtgi_surface_bake_gpu::writeSurfaceBakeDesc：重复的是 plumbing，不是事实）。
  */
 void RtgiSurfaceBake::Impl::uploadStaticInputs(const RtgiSurfaceBakeInput& input,
 	const SkyTableData& sky, const SurfaceBakeSizes& sizes) {

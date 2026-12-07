@@ -13,7 +13,7 @@ export module rt_gt:bounce;
  */
 
 import rt_gt;     // clang 不给 partition impl unit 隐式 import 主接口——必须显式
-import :pipeline; // makeGtBounce* / queryGtSbtGeometry / fillGtSbtSegment / makeGtDescriptorPool
+import :pipeline; // makeGtBounce* / queryGtSbtGeometry / fillGtSbtSegments / makeGtDescriptorPool
 import :dump;     // dumpGtBounceOutputs / logGtBounceSummary
 import :shared;   // makeGtBuffer / gtBindingNumber / emitBarrier
 import rlstd;
@@ -270,15 +270,13 @@ std::expected<void, Error> RtGtBounce::Impl::prepare(const std::vector<RtGtSkyPr
 	std::memcpy(colorsBuffer.getMappedData(), colorRecs.data(), static_cast<size_t>(colorBytes));
 	vmaFlushAllocation(colorsBuffer.allocatorBlock->handle, colorsBuffer.allocation, 0, colorBytes);
 
-	for (const auto seg : {GtSbtSegment{kGtGroupRaygen, "raygen", sbtRaygen, sbtRaygenAddr},
-	         GtSbtSegment{kGtGroupMiss, "miss", sbtMiss, sbtMissAddr},
-	         GtSbtSegment{kGtGroupHit, "hit", sbtHit, sbtHitAddr}}) {
-		auto filled = fillGtSbtSegment(*pipeline, seg.group, sbt->handleSize, sbt->baseAlignment,
-			seg.buffer, sbt->segmentBytes, seg.name);
-		if (!filled)
-			return std::unexpected(std::move(filled).error());
-		seg.address = *filled;
-	}
+	std::array<GtSbtSegment, 3> segs{
+		GtSbtSegment{kGtGroupRaygen, "raygen", sbtRaygen, sbtRaygenAddr},
+		GtSbtSegment{kGtGroupMiss, "miss", sbtMiss, sbtMissAddr},
+		GtSbtSegment{kGtGroupHit, "hit", sbtHit, sbtHitAddr}};
+	auto filled = fillGtSbtSegments(*pipeline, *sbt, segs);
+	if (!filled)
+		return std::unexpected(std::move(filled).error());
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgt bounce: SBT 设备属性 handleSize={} handleAlignment={} "
 			"baseAlignment={} / stride={} 每段 {} B", sbt->handleSize, sbt->handleAlignment,

@@ -12,7 +12,7 @@ module rt_gt:impl;
 import rt_gt;     // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :dump;     // 落盘与可观测性分区（dumpGtOutputs / logGtSummary）
 import :shared;   // 两条派发通路共用：makeGtBuffer / gtBindingNumber / emitBarrier
-import :pipeline; // RT 管线对象与 SBT 构建分区（makeGtSetLayout / makeGtPipeline / queryGtSbtGeometry / fillGtSbtSegment）
+import :pipeline; // RT 管线对象与 SBT 构建分区（makeGtSetLayout / makeGtPipeline / queryGtSbtGeometry / fillGtSbtSegments）
 import rlstd;
 import rlvk;
 import rllogger;
@@ -346,16 +346,14 @@ std::expected<void, Error> RtGt::Impl::bindAndUpload(const std::vector<RtgiProbe
 	// 射线 CPU 直写映射 + flush（与探针同一条路；映射内存不保证 host-coherent）。
 	std::memcpy(raysBuffer.getMappedData(), rays.data(), static_cast<size_t>(rayBytes));
 	vmaFlushAllocation(raysBuffer.allocatorBlock->handle, raysBuffer.allocation, 0, rayBytes);
-	// SBT：三段各取一条 handle、各写进自己那格已对齐的地址（段间零耦合，见 fillGtSbtSegment）。
-	for (const auto seg : {GtSbtSegment{kGtGroupRaygen, "raygen", sbtRaygen, sbtRaygenAddr},
-	         GtSbtSegment{kGtGroupMiss, "miss", sbtMiss, sbtMissAddr},
-	         GtSbtSegment{kGtGroupHit, "hit", sbtHit, sbtHitAddr}}) {
-		auto filled = fillGtSbtSegment(*pipeline, seg.group, sbt.handleSize, sbt.baseAlignment,
-			seg.buffer, sbt.segmentBytes, seg.name);
-		if (!filled)
-			return std::unexpected(std::move(filled).error());
-		seg.address = *filled;
-	}
+	// SBT：三段各取一条 handle、各写进自己那格已对齐的地址（段间零耦合，见 fillGtSbtSegments）。
+	std::array<GtSbtSegment, 3> segs{
+		GtSbtSegment{kGtGroupRaygen, "raygen", sbtRaygen, sbtRaygenAddr},
+		GtSbtSegment{kGtGroupMiss, "miss", sbtMiss, sbtMissAddr},
+		GtSbtSegment{kGtGroupHit, "hit", sbtHit, sbtHitAddr}};
+	auto filled = fillGtSbtSegments(*pipeline, sbt, segs);
+	if (!filled)
+		return std::unexpected(std::move(filled).error());
 	return {};
 }
 

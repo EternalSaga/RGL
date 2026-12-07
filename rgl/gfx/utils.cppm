@@ -1,5 +1,6 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（rlvk 不含宏；C 头解析 ~0.4s）
+#include <vk_mem_alloc.h>   // VMA usage/flags 宏（allocBufferWithDirection 的三档策略；VmaRaii 的 GMF 不导出这些宏）
 #include <fmt/format.h>     // submitCmdBufferAndWait 的错误消息拼装
 export module vulkan_utils;
 
@@ -489,6 +490,86 @@ export std::optional<std::string> layoutDrift(std::string_view what,
 	// 拿这个数直接对 vulkan.h 的枚举表；单测也据此在消息里找数字而不是找整串文本。
 	return fmt::format("{}布局漂移 —— 期望 = {}，实际 = {}", what,
 		static_cast<uint32_t>(expected), static_cast<uint32_t>(actual));
+}
+
+/**
+ * VMA buffer 的**三档内存方向**（引擎里只有这三种读写方向组合，第四种 host 双向无消费者）。
+ *
+ * 🔴 为什么是 enum 不是 `bool mapped`：bool 只能表达「要不要映射」，**结构上写不出**
+ *   `GpuWriteToHost` 这一档 ⟹ 回读 staging 只能退化成 `CPU_TO_GPU + SEQUENTIAL_WRITE`，方向
+ *   与用途正好相反（分配成功、映射指针非空、VVL 不响——症状是读回全 0 或全脏）。旧
+ *   `makeGtBuffer` 的 `bool mapped` 下五枚 GT staging 全落在这档，2026-12-07 审计 §5.1 实录。
+ *   本 enum 同时是那条策略的单源：此前同一套三档在 5 个模块各写一份（审计 §2 候选 F），
+ *   其中一份是 bool ⟹ 一处修了别处不知道。各模块的 `make*Buffer` 保留为薄包装（公开接口面
+ *   不动），函数体一律委托到这里。
+ */
+export enum class BufferDirection : uint8_t {
+	HostWriteToGpu,  ///< CPU_TO_GPU + MAPPED + HOST_ACCESS_SEQUENTIAL_WRITE
+	GpuOnly,         ///< GPU_ONLY
+	GpuWriteToHost,  ///< GPU_TO_CPU + MAPPED（**不带** SEQUENTIAL_WRITE）
+};
+
+/**
+ * 申请一块带 BDA 的 buffer，落实三件纪律：方向选对 / pAllocInfo 必传 / host 方向映射指针当场校验。
+ *
+ * 为什么住 vulkan_utils（而不是唯一允许裸 VMA 的 VmaBuffer.cppm）：它要拼错误消息，住进
+ * VmaBuffer 会把 `rllogger`/`fmt` 带进那层薄包装、扩大它的接口面；而本模块已经在承担
+ * "资源装配/命令流的物化原语"（`createImageBarrier` / `beginComputeHeapPass` 同族）。
+ * 依赖面：只吃 `vk::` 类型 + `VmaAllocatorRAII`（**不** import vk_resources——那会成环）。
+ *
+ * 🔴 pAllocInfo 必传：`createBufferWithAddress` 的映射指针是从这个出参里读的（`pAllocInfo ?
+ *   pAllocInfo->pMappedData : nullptr`）。传 nullptr 拿到的句柄与设备地址都正常，只有
+ *   getMappedData() 恒空 ⟹ 症状是 memcpy 处 SIGSEGV，VVL 什么都不说（探针首跑实录）。
+ *
+ * @param device raii 逻辑设备（`createBufferWithAddress` 查 BDA——heap 描述符/SBT 吃设备地址，
+ *   普通 createBuffer 不查、地址恒 0）
+ * @param allocator VMA 分配器（由调用方从 `Resources::getAllocator()` 取好传进来）
+ * @param bytes 字节数（> 0）
+ * @param usage 用途位
+ * @param direction 内存方向（见 `BufferDirection`；两个 host 方向都要常驻映射，GpuOnly 不映射）
+ * @param name 逐分配归因名（**静态字面量**，进债-31 台账）
+ * @param sub 错误消息前缀（各模块排查抓手，口径同 submitCmdBufferAndWait）
+ * @return buffer；Error = VMA 分配失败 / host 方向拿不到映射指针
+ */
+export [[nodiscard]] std::expected<VmaBuffer, Error> allocBufferWithDirection(
+	const vk::raii::Device& device, const VmaAllocatorRAII& allocator,
+	vk::DeviceSize bytes, vk::BufferUsageFlags usage, BufferDirection direction,
+	const char* name, std::string_view sub) {
+	vk::BufferCreateInfo info{};
+	info.size = bytes;
+	info.usage = usage;
+	info.sharingMode = vk::SharingMode::eExclusive;
+	VmaAllocationCreateInfo alloc{};
+	switch (direction) {
+		case BufferDirection::HostWriteToGpu:
+			// 常驻映射 + 顺序写 = 引擎那条"CPU 直写、无 staging"的现成路（先例 meshlet_geometry /
+			// rt_assembly 的实例数组）。
+			alloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+			alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT
+				| VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+			break;
+		case BufferDirection::GpuOnly:
+			alloc.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+			break;
+		case BufferDirection::GpuWriteToHost:
+			// 读回 ring 同款（izb staging）：GPU_TO_CPU + MAPPED，**不带** SEQUENTIAL_WRITE
+			// （那是写侧提示）。host 读映射指针前靠 CB 末的 transfer→host barrier + 提交路径的
+			// waitIdle 排序。
+			alloc.usage = VMA_MEMORY_USAGE_GPU_TO_CPU;
+			alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
+			break;
+	}
+	// 🔴 pAllocInfo **必须传**（映射指针从出参读；传 nullptr 的后果见上面头注释）。
+	VmaAllocationInfo allocInfo{};
+	auto made = allocator.createBufferWithAddress(device, info, alloc, &allocInfo, name);
+	if (!made)
+		return std::unexpected(std::move(made).error());
+	// 两个 host 方向必须真的拿到映射（GpuOnly 本来就没映射，不查）。写慢一步的代价是 memcpy 到
+	// 空指针 = 段错误，而这里能在一行内把归因说清楚。
+	if (direction != BufferDirection::GpuOnly && made->getMappedData() == nullptr)
+		return std::unexpected(Error{ErrorCode::VMASuccessFailed, fmt::format(
+			"{} buffer {} 分配成功但映射指针为空（VMA 未映射？）", sub, name)});
+	return std::move(*made);
 }
 
 }  // namespace RGL

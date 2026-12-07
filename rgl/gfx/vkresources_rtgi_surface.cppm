@@ -67,7 +67,9 @@ std::expected<void, Error> writeSurfaceStorageDesc(Resources& resources,
 }
 
 /** 分配一块 host 可访问 buffer（两个内存方向：CPU 写 shader 读 / shader 原子写 host 读；
- *  映射指针当场校验——pAllocInfo 必传的红线 → rtgi_probe_impl::makeProbeBuffer）。 */
+ *  映射指针当场校验——pAllocInfo 必传的红线 → vulkan_utils::allocBufferWithDirection。
+ *  ⚠ 本函数**不在**第 1b1 批的去重范围：它是 2 档 `bool gpuWrites` 形态，改动会牵动 vk_resources
+ *  的消费侧接口面 → 审计 §2 候选 F 末尾"另外 6 个分配点本批不动"）。 */
 std::expected<VmaBuffer, Error> makeSurfaceConsumeBuffer(Resources& resources,
 	const vk::raii::Device& dev, vk::DeviceSize bytes, bool gpuWrites, const char* name) {
 	vk::BufferCreateInfo fi{};

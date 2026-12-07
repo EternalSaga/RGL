@@ -1,6 +1,5 @@
 module;
-#include <vk_mem_alloc.h>  // VMA C API（usage/flags 宏与 vmaFlushAllocation 在这里）
-#include <fmt/format.h>    // 失败消息拼装
+#include <fmt/format.h>  // 失败消息拼装（三档 VMA usage/flags 宏已随策略上移到 vulkan_utils）
 export module rt_gt:shared;
 
 /**
@@ -24,27 +23,29 @@ import rlstd;
 import rlvk;
 import vkerror;
 import VmaRaii;
+import vulkan_utils;  // allocBufferWithDirection / BufferDirection（三档内存方向的单源）
 import vk_resources;
 import rt_gt_bindings_generated;  // computeBindings（两条 RT shader 的 binding 表同住一份生成物）
 
 namespace RGL {
 
 /**
- * GT buffer 的**三档内存方向**（与探针 `ProbeBufferMemory` 同形——同一套策略在引擎里只该有一份）。
+ * GT buffer 的**三档内存方向**——别名到 `vulkan_utils::BufferDirection`（审计 §2 候选 F：同一套
+ * 三档策略此前在 5 个模块各写一份，只有这一份是压不出第三档的 `bool`／旧 `mapped` 形态）。
  * 🔴 为什么是 enum 不是 `bool mapped`：bool 只能表达「要不要映射」，**结构上写不出**
  *   `GpuWriteToHost` 这一档 ⟹ 回读 staging 只能退化成 `CPU_TO_GPU + SEQUENTIAL_WRITE`，方向与
  *   用途正好相反（旧形态下五枚 GT staging 全落在这档：分配成功、映射指针非空、VVL 不报——
  *   正是"看起来已完工"的那类，所以这里用类型把它挡住，而不是靠调用点记得）。
+ * 别名不产生新类型，而且枚举值同名 ⟹ 五台的调用点（`GtBufferMemory::GpuWriteToHost`）**一行
+ * 不用改**；本文件也因此不再是这份策略的第二份定义。
  */
-enum class GtBufferMemory : uint8_t {
-	HostWriteToGpu,  ///< CPU_TO_GPU + 常驻映射 + 顺序写（rays/samples/probes/SBT：CPU 直写、shader 读）
-	GpuOnly,         ///< GPU_ONLY（hits/cells/out：shader 写、transfer 拷走，host 从不碰）
-	GpuWriteToHost,  ///< GPU_TO_CPU + 常驻映射（staging：transfer 落点、host 读回；**不带** SEQUENTIAL_WRITE）
-};
+using GtBufferMemory = BufferDirection;
 
 /**
- * 分配一块 GT buffer（两条通路的六/八块只差 usage 位与内存方向，共用一处；照探针
- * `makeProbeBuffer` 的口径）。
+ * 分配一块 GT buffer（两条通路的六/八块只差 usage 位与内存方向）。
+ * 三件纪律（方向区分 / pAllocInfo 必传 / host 方向映射指针当场校验）现在只有一份实现：
+ * `vulkan_utils::allocBufferWithDirection`。本函数保留为薄包装的理由是**不动调用点**：五台各
+ * 有台账名（`rt_gt_sky/staging` 这类，进债-31 台账）与 `sub` 前缀（进错误消息），那些留在本地。
  * 内存方向必须区分：输入（rays / samples / probes / SBT）是 **host 写→GPU 读**
  * （CPU_TO_GPU + 常驻映射），staging 是 **GPU 写→host 读**（GPU_TO_CPU + 常驻映射）——
  * 写反了 VMA 挑错内存类型，症状是读回全 0 或全脏，而分配本身成功。
@@ -58,41 +59,8 @@ enum class GtBufferMemory : uint8_t {
  */
 std::expected<VmaBuffer, Error> makeGtBuffer(const vk::raii::Device& device, Resources& resources,
 	vk::DeviceSize bytes, vk::BufferUsageFlags usage, GtBufferMemory memory, const char* name) {
-	vk::BufferCreateInfo info{};
-	info.size = bytes;
-	info.usage = usage;
-	info.sharingMode = vk::SharingMode::eExclusive;
-	VmaAllocationCreateInfo alloc{};
-	switch (memory) {
-		case GtBufferMemory::HostWriteToGpu:
-			// 常驻映射 + 顺序写（先例 meshlet_geometry / rt_assembly / 探针 rays）。
-			alloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
-			alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT
-				| VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
-			break;
-		case GtBufferMemory::GpuOnly:
-			alloc.usage = VMA_MEMORY_USAGE_GPU_ONLY;
-			break;
-		case GtBufferMemory::GpuWriteToHost:
-			// 读回 ring 同款（izb staging / 探针 staging）：GPU_TO_CPU + MAPPED，**不带**
-			// SEQUENTIAL_WRITE（那是写侧提示）。host 读映射指针前靠 CB 末的 transfer→host
-			// barrier + 提交路径的 waitIdle 排序。
-			alloc.usage = VMA_MEMORY_USAGE_GPU_TO_CPU;
-			alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
-			break;
-	}
-	// 🔴 pAllocInfo **必须传**：`createBufferWithAddress` 的映射指针是从这个出参里读的（探针
-	// 首跑在 memcpy 处 SIGSEGV 的实录就栽在传 nullptr）。
-	VmaAllocationInfo allocInfo{};
-	auto made = resources.getAllocator().createBufferWithAddress(device, info, alloc, &allocInfo, name);
-	if (!made)
-		return std::unexpected(std::move(made).error());
-	// 两个 host 方向必须真的拿到映射（GpuOnly 本来就没映射，不查）。写慢一步的代价是 memcpy 到
-	// 空指针 = 段错误，而这里能在一行内把归因说清楚。
-	if (memory != GtBufferMemory::GpuOnly && made->getMappedData() == nullptr)
-		return std::unexpected(Error{ErrorCode::VMASuccessFailed, fmt::format(
-			"rtgt: buffer {} 分配成功但映射指针为空（VMA 未映射？）", name)});
-	return std::move(*made);
+	return allocBufferWithDirection(device, resources.getAllocator(), bytes, usage, memory, name,
+		"rtgt:");
 }
 
 /**

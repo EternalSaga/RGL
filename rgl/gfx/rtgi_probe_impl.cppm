@@ -90,18 +90,19 @@ namespace {
 constexpr uint32_t kProbeRayFlagsNone = 0u;
 
 /**
- * 分配一块探针 buffer（三块只差 usage 位与内存方向，共用一处；先例 rt_assembly::allocateGpuBuffer
- * + izb staging）。内存方向必须区分：rays 是 **host 写→GPU 读**（CPU_TO_GPU），staging 是
- * **GPU 写→host 读**（GPU_TO_CPU，同 izb readback ring）——写反了 VMA 挑错内存类型，症状是
- * 读回全 0 或全脏，而分配本身成功。
+ * 探针 buffer 的内存方向——别名到 `vulkan_utils::BufferDirection`（同一套三档在引擎里只该有一份；
+ * 本文件曾是它的第一份定义，其余 4 份是它的复制，审计 §2 候选 F）。枚举值同名 ⟹ 调用点不改。
  */
-enum class ProbeBufferMemory : uint8_t {
-	HostWriteToGpu,  ///< CPU_TO_GPU + 常驻映射（rays：CPU 直写、shader 读）
-	GpuOnly,         ///< GPU_ONLY（hits：shader 写、transfer 拷走）
-	GpuWriteToHost,  ///< GPU_TO_CPU + 常驻映射（staging：transfer 落点、host 读回）
-};
+using ProbeBufferMemory = BufferDirection;
 
 /**
+ * 分配一块探针 buffer（三块只差 usage 位与内存方向，共用一处）。三件纪律（方向区分 /
+ * pAllocInfo 必传 / host 方向映射指针当场校验）现在只有一份实现：
+ * `vulkan_utils::allocBufferWithDirection`；本函数保留为薄包装是为了不动调用点，并把台账名
+ * 与 `sub` 前缀（"rtgi: 探针"，进错误消息）留在本地。
+ * 内存方向必须区分：rays 是 **host 写→GPU 读**（CPU_TO_GPU），staging 是
+ * **GPU 写→host 读**（GPU_TO_CPU，同 izb readback ring）——写反了 VMA 挑错内存类型，症状是
+ * 读回全 0 或全脏，而分配本身成功。
  * @param device raii 逻辑设备（createBufferWithAddress 查 BDA——heap 描述符吃设备地址，普通
  *   createBuffer 不查、地址恒 0）
  * @param resources 资源层（VMA 分配器）
@@ -114,43 +115,8 @@ enum class ProbeBufferMemory : uint8_t {
 std::expected<VmaBuffer, Error> makeProbeBuffer(const vk::raii::Device& device,
 	Resources& resources, vk::DeviceSize bytes, vk::BufferUsageFlags usage,
 	ProbeBufferMemory memory, const char* name) {
-	vk::BufferCreateInfo info{};
-	info.size = bytes;
-	info.usage = usage;
-	info.sharingMode = vk::SharingMode::eExclusive;
-	VmaAllocationCreateInfo alloc{};
-	switch (memory) {
-		case ProbeBufferMemory::HostWriteToGpu:
-			// 常驻映射 + 顺序写 = 引擎那条"CPU 直写、无 staging"的现成路（先例 meshlet_geometry /
-			// rt_assembly 的实例数组）。
-			alloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
-			alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT
-				| VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
-			break;
-		case ProbeBufferMemory::GpuOnly:
-			alloc.usage = VMA_MEMORY_USAGE_GPU_ONLY;
-			break;
-		case ProbeBufferMemory::GpuWriteToHost:
-			// 读回 ring 同款（izb staging）：GPU_TO_CPU + MAPPED，host 读映射指针前靠 CB 末的
-			// transfer→host barrier + 提交路径的 waitIdle 排序。
-			alloc.usage = VMA_MEMORY_USAGE_GPU_TO_CPU;
-			alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
-			break;
-	}
-	// 🔴 pAllocInfo **必须传**：createBufferWithAddress 的映射指针是从这个出参里读的
-	// （`pAllocInfo ? pAllocInfo->pMappedData : nullptr`）。传 nullptr 拿到的 VmaBuffer 句柄与
-	// 地址都正常，只有 pMappedData 恒空——实录症状 = 本探针首跑在 memcpy 处 SIGSEGV（退出码 -11，
-	// 日志停在 TLAS 装配行之后，VVL 什么都不说）。
-	VmaAllocationInfo allocInfo{};
-	auto made = resources.getAllocator().createBufferWithAddress(device, info, alloc, &allocInfo, name);
-	if (!made)
-		return std::unexpected(std::move(made).error());
-	// 两个 host 方向必须真的拿到映射（GpuOnly 本来就没映射，不查）。写慢一步的代价是 memcpy 到
-	// 空指针 = 段错误，而这里能在一行内把归因说清楚。
-	if (memory != ProbeBufferMemory::GpuOnly && made->getMappedData() == nullptr)
-		return std::unexpected(Error{ErrorCode::VMASuccessFailed, fmt::format(
-			"rtgi: 探针 buffer {} 分配成功但映射指针为空（VMA 未映射？）", name)});
-	return std::move(*made);
+	return allocBufferWithDirection(device, resources.getAllocator(), bytes, usage, memory, name,
+		"rtgi: 探针");
 }
 
 /**

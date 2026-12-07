@@ -11,8 +11,11 @@ export module rtgi_surface_bake:gpu;
  * VMA 分配失败 / 内存方向写反 / 描述符 VUID / 映射指针为空），`:impl` 回答"烘焙怎么编排执行"
  * （失效形态 = barrier 次序 / 提交 / 分批边界 / 落盘口径）——两侧红了排查路径不重叠。拆的直接
  * 触发条件 = 加完本 pass 后 `:impl` 485 代码行贴 500 红线（**症状**），"装配 plumbing 与执行
- * 编排住一个文件"才是病因。先例 = `rtgi_bake:gpu`（同一条缝、同一个名字）；plumbing 是**第 4 份
- * 复制**的理由（"重复的是 plumbing，不是事实"）写在 `makeSurfaceBakeBuffer` 头注释。
+ * 编排住一个文件"才是病因。先例 = `rtgi_bake:gpu`（同一条缝、同一个名字）。
+ * ⚠ 本分区里**buffer 分配那一段已不再是复制**：三档内存方向的策略单源化到了
+ * `vulkan_utils::allocBufferWithDirection`（审计 §2 候选 F），本地的 `makeSurfaceBakeBuffer`
+ * 只剩一行委托；其余段（描述符 / 屏障）仍是与 `rtgi_bake:gpu` 刻意平行的 plumbing
+ * （理由见 `writeSurfaceBakeDesc` 头注释的 `@parallel_group rtgi_surface_mirror`）。
  *
  * 🔴 接口分区、仅兄弟分区 `:impl` import（主接口不 import 本分区——`:gpu` import 主接口，
  * 主接口再 re-export 它会成环，实录 → rtgi_bake_mask.cppm；先例 rtgi_bake:gpu 同形态）。
@@ -24,6 +27,7 @@ import rlstd;
 import rlvk;
 import vkerror;
 import VmaRaii;
+import vulkan_utils;                        // allocBufferWithDirection / BufferDirection（三档内存方向的单源）
 import vk_resources;
 
 namespace RGL {
@@ -42,20 +46,20 @@ export struct SurfaceBakeSizes {
 };
 
 /**
- * buffer 的内存方向（三档各守一边，方向写反的症状"读回全 0 或全脏而分配本身成功"
- * → rtgi_probe_impl::ProbeBufferMemory，实录在那边）。
+ * buffer 的内存方向——别名到 `vulkan_utils::BufferDirection`（同一套三档此前在 5 个模块各写
+ * 一份，本文件是第 4 份；方向写反的症状"读回全 0 或全脏而分配本身成功"的实录见
+ * `allocBufferWithDirection` 的头注释）。枚举值同名 ⟹ 调用点不改。
+ * 本模块的落法：`HostWriteToGpu` = rays/colors/instances/masks/天空表（CPU 写、shader 读）；
+ * `GpuOnly` = cells/cellsSurface/planes/hitInst/uvDebug（shader 写、transfer 拷走）；
+ * `GpuWriteToHost` = counter/maskStat/staging（GPU 写、host 读）。
  */
-export enum class SurfaceBakeBufferMemory : uint8_t {
-	HostWriteToGpu,  ///< CPU_TO_GPU + 常驻映射（rays/colors/instances/masks/天空表：CPU 写、shader 读）
-	GpuOnly,         ///< GPU_ONLY（cells/cellsSurface/planes/hitInst/uvDebug：shader 写、transfer 拷走）
-	GpuWriteToHost,  ///< GPU_TO_CPU + 常驻映射（counter/maskStat/staging：GPU 写、host 读）
-};
+export using SurfaceBakeBufferMemory = BufferDirection;
 
 /**
- * 分配一块表面烘焙 buffer（装配纪律的**第 4 份复制**——pAllocInfo 必传 / 内存方向区分 /
- * 映射指针当场校验，三条红线各自的实录在 rtgi_probe_impl::makeProbeBuffer；为什么复制而不是
- * 抽公共件：各处都是各自模块的私有装配 plumbing，抽公共要动已验收模块的接口面——
- * "重复的是 plumbing，不是事实"，理由全文 → rtgi_bake_gpu::makeBakeBuffer 头注释）。
+ * 分配一块表面烘焙 buffer。三件纪律（pAllocInfo 必传 / 内存方向区分 / 映射指针当场校验）现在
+ * 只有一份实现：`vulkan_utils::allocBufferWithDirection`；本函数保留为薄包装是为了不动已验收的
+ * 接口面（调用点与 `SurfaceBakeBufferMemory` 名字都在原地），台账名与 `sub` 前缀
+ * （"rtgi: 表面探针烘焙"，进错误消息）留在本地。
  * @param device raii 逻辑设备（createBufferWithAddress 查 BDA）
  * @param resources 资源层（VMA 分配器）
  * @param bytes 字节数（> 0）
@@ -67,36 +71,8 @@ export enum class SurfaceBakeBufferMemory : uint8_t {
 export std::expected<VmaBuffer, Error> makeSurfaceBakeBuffer(const vk::raii::Device& device,
 	Resources& resources, vk::DeviceSize bytes, vk::BufferUsageFlags usage,
 	SurfaceBakeBufferMemory memory, const char* name) {
-	vk::BufferCreateInfo info{};
-	info.size = bytes;
-	info.usage = usage;
-	info.sharingMode = vk::SharingMode::eExclusive;
-	VmaAllocationCreateInfo alloc{};
-	switch (memory) {
-		case SurfaceBakeBufferMemory::HostWriteToGpu:
-			alloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
-			alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT
-				| VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
-			break;
-		case SurfaceBakeBufferMemory::GpuOnly:
-			alloc.usage = VMA_MEMORY_USAGE_GPU_ONLY;
-			break;
-		case SurfaceBakeBufferMemory::GpuWriteToHost:
-			alloc.usage = VMA_MEMORY_USAGE_GPU_TO_CPU;
-			alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
-			break;
-	}
-	// 🔴 pAllocInfo 必传（映射指针从出参读；nullptr ⟹ getMappedData 恒空、memcpy 段错误——
-	// 实录在 rtgi_probe_impl::makeProbeBuffer，归因细节在那边）。
-	VmaAllocationInfo allocInfo{};
-	auto made = resources.getAllocator().createBufferWithAddress(device, info, alloc, &allocInfo,
-		name);
-	if (!made)
-		return std::unexpected(std::move(made).error());
-	if (memory != SurfaceBakeBufferMemory::GpuOnly && made->getMappedData() == nullptr)
-		return std::unexpected(Error{ErrorCode::VMASuccessFailed, fmt::format(
-			"rtgi: 表面探针烘焙 buffer {} 分配成功但映射指针为空（VMA 未映射？）", name)});
-	return std::move(*made);
+	return allocBufferWithDirection(device, resources.getAllocator(), bytes, usage, memory, name,
+		"rtgi: 表面探针烘焙");
 }
 
 /**
