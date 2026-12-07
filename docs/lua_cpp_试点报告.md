@@ -18,6 +18,21 @@
    在 275 KB / 163 条数据上行为正确；如果后续撞到真 bug，按用户指示直接在 `third_party/lua_cpp`
    修，不再另造 workaround。
 
+### 0.1 2026-12-07 更新：Lua 已用于「玩法控制器」，不再只是数据/试点
+
+- 第二个真实消费者 = **村庄试玩控制器**（`rgl/data/play_demo.lua` + `play_script` 宿主）。
+  它在帧边界的 postCamera 每帧跑 `on_frame`，用 17 条类型化 FFI 读输入/格子、写
+  `Transform`/`AnimationState`；走格、朝向、E 开箱的决策全部在 Lua，C++ 只保留
+  `mesh_play_rules` 查询层与写状态原语。
+- 结论：**Lua 对「逻辑级、每帧 O(输入数 + 格子查询数) 次跨界调用」的控制器已经可用**；
+  「逐实体热循环不进 Lua」这条边界不变。
+- 证据：`tests/test_play_script.cppm` 8 例 / 740 断言；五张无头截图；`just gates` 六步全绿；
+  旧村庄/mesh_cell 截图锚逐字节不变；`just lua-stub-check` 现在同时校验 physics/play 两份
+  FFI 契约。详细读数 → `docs/网格编辑器_语义与进度.md` P3-play。
+- 两轮试点都**没有发现需要改 lua_cpp 的 bug**；新发现的坑都在宿主/脚本语义（见 §4.1）：
+  `string.format` 是 fmtlib 实现、`math.atan(y,x)` 是 atan2、`Result` 失败在 Lua 侧是
+  `(nil, code)`、`Lib::External` 没有 io/os/debug/package。
+
 ## 1. 调研面与候选矩阵
 
 | 面 | 现状 | lua_cpp 适配度 | 结论 |
@@ -27,7 +42,7 @@
 | **imgqa CLI 表** | 21 个 TU、2308 行，纯数据（子命令/flag/默认值/help） | 高，但 `-h`/`args` 输出要逐字节对账 | 下一候选（预计再省 ~14.5 秒 CPU） |
 | **imgqa 判据阈值** | 散在各命令的 `constexpr`，与实测读数绑定 | 中：能外置，但「阈值 + 理由 + 变异判据」要一起搬，不能只搬数 | 暂缓，先定 schema |
 | **单元测试** | 124 个 TU、517587 断言，运行仅 ~2 秒 | 纯数学/数据表类可迁；entt/JSON/设备类要 C++ 场景适配器 | `已删除的探针体积单测` 是干净的首发候选（24 例、纯 CPU、~2 秒 TU） |
-| **rgl 核心动态面** | 配置层已跑 lua_cpp（`rgl/base/lua_config.cppm`）；procedural preset 已是 Lua 数据；`physics_script` 是首个 typed FFI + 宿主回调消费者 | 配置读取、`LuaFunction`/`State::call`、extern context、严格全局都已就位 | 阶梯 5（热重载 / 指令预算）仍未做；不要为「测 FFI」硬造消费者 |
+| **rgl 核心动态面** | 配置层已跑 lua_cpp（`rgl/base/lua_config.cppm`）；procedural preset 已是 Lua 数据；typed FFI 有两个真实消费者：`physics_script`（物理编排）+ `play_script`（村庄试玩控制器，每帧跑） | 配置读取、`LuaFunction`/`State::call`、extern context、严格全局都已就位；每帧 O(输入+格子查询) 次 FFI 已验证可用 | 阶梯 5 只剩 **play 热重载（跨帧状态归属）** + **每帧指令预算**；不要为「测 FFI」硬造消费者 |
 | **gate lint 规则表** | `rgl/scene/gate_lint.cppm` 的 C++ 谓词表 | 低：规则是 C++ 谓词，Lua 只能读数据、不能回调 C++ | 不是当前候选 |
 | **imgqa selftest** | 1234 条断言、多个 TU | 中：适合把**数据表**外置，不适合把 `cv::Mat` 合成场景搬进 Lua | 与 CLI 表同批评估 |
 
@@ -118,6 +133,38 @@
 - 后续如果撞到真 bug，按用户指示**直接改 `third_party/lua_cpp`**，不在 RGL 侧写第二套规避；
   本报告不预登记未发生的 bug。
 
+### 4.1 第二个真实消费者：村庄试玩控制器（2026-12-07）
+
+**背景**：用户明确要求游戏逻辑用 Lua，不用 C++。第一版 C++ 状态机被推翻；重做后：
+
+- **玩法**：`rgl/data/play_demo.lua`（`on_start`/`on_frame`；状态机、常量、日志都在这）。
+- **宿主**：`rgl/game/mesh_editor/play_script.cppm` + `play_script_impl.cppm`（pimpl、
+  `load`/`frame`/`ffiContractJson`；17 条 `Extern`，context 不进脚本签名）。
+- **规则**：`rgl/game/mesh_editor/mesh_play_rules.cppm`（11 条纯查询；`canStep` 仍留引擎）。
+- **接线**：`rgl/app/main_play.cppm`（认池、挂组件、postCamera；不含玩法）。
+- **配置**：`qa/configs/village_play/scene.lua` 的 `play` 块只说脚本路径 + 两枚 asset id；
+  出生格/速度/交互距离只在 `play_demo.lua` 顶部，配置不镜像。
+
+**它证明了什么**：
+
+1. typed FFI 不只适合物理演示：输入电平/边沿、格子查询、写 Transform/AnimationState
+   都能用同一种 `Extern(name, context, fn)` + `Result<T,E>` 形态表达。
+2. 严格全局在真脚本里能兜住拼写错误：未声明全局在装载期就是解析错；17 条 extern 免声明。
+3. host 住 rlgame 是可行的：FFI 要调编辑器层规则，测试链又链不到 `main:play`；
+   `physics_script` 住 rlscene 的先例不能照抄，放哪由依赖方向和测试可达性决定。
+4. 契约校验能从 1 份扩到 N 份：`just lua-stub` 同时生成 physics/play 两份 stub，
+   `just lua-stub-check` 逐字节对账；没有为省一个 producer 去改 lua_cpp 的 apigen 命令行。
+5. 无头验收可以只注入输入：探针写 `PlayProbeInput`，FFI 的 `input_held`/`input_pressed`
+   把它和真实 `InputActions` 取或，同一份 Lua 逻辑既被键盘驱动也被探针驱动。
+
+**边界/未做**：
+
+- 没有热重载：跨帧状态（当前格/progress）换脚本时归谁管未定；不能照抄 physics 的
+  「换 State + 重跑 on_start」（会把角色弹回出生点）。
+- 没有每帧指令预算；Lua 死循环仍能钉住帧循环（`docs/脚本长期规划.md` §1.3 的缺口）。
+- 玩法只做正交步进 + E 开箱；规则查询（`canStep`）仍在 C++，没有把格子规则搬进 Lua。
+- 每帧 FFI 次数 = O(输入数 + 格子查询数)，个位数；逐实体循环仍应走 C++ 批量 kernel。
+
 ## 5. 下一批候选（按性价比）
 
 1. **imgqa CLI 表外置**（21 TU / 2308 行 / ~14.5 秒 CPU）：与判据表同形态；验收金标准 =
@@ -131,11 +178,13 @@
    适配器本身可测，再谈迁移。
 4. **imgqa 阈值数据化**：等 schema 定案；不要把「实测读数」和「判据阈值」混成一份可以随手改的
    配置——那会把变异判据的推导变成注释。
-5. **rgl 核心动态面**：配置层已经吃 lua_cpp；脚本 system 的「C++→Lua 回调/事件」缺口
-   **已于 2026-11-17 补齐**（lua_cpp 的 `LuaFunction` / `State::call` / extern context，第一消费者
-   = `physics_script`：装载期取入口函数句柄、每帧类型化实参调用、`g_context` 删除、脚本改成
-   严格全局 + `return { … }` 形态）。剩下的阶梯 5 缺口不是回调，而是**热重载（帧边界换入 +
-   旧句柄作废）+ 每帧指令预算**——需求见 `docs/脚本长期规划.md` §1 第 3 条。
+5. **rgl 核心动态面**：配置层已经吃 lua_cpp；typed FFI 现在有两个真实消费者——
+   `physics_script`（场景/物理编排）和 `play_script`（村庄试玩控制器，每帧跑）。
+   `LuaFunction` / `State::call` / extern context / 严格全局 / `Result<T,E>` 都已验证；
+   physics 已有帧边界热重载。剩下的阶梯 5 缺口 = **play 控制器的热重载（跨帧状态归属）**
+   + **每帧指令预算**；需求见 `docs/脚本长期规划.md` §1 第 3 条与 P3-play 的未做清单。
+6. **下一个 Lua 消费者**：优先选「每帧一次/每系统一次、FFI 次数个位数、有独立无头判据」的
+   玩法层（交互、触发器、任务编排等）；不要为了多一个消费者去搬逐实体循环。
 
 ### 5.1 lua_cpp c6fad85：外部字段访问的内联缓存（2026-11-18 升级）
 
@@ -161,6 +210,15 @@ cmake --build build --target imgqa --parallel 20
 ./build/tools/imgqa/imgqa check > /tmp/check.txt
 ./build/tools/imgqa/imgqa selftest
 python3 tools/checks/main.py --strict
+
+# P3-play 控制器（无头；脚本 = rgl/data/play_demo.lua）
+./build/tests/rgl_tests -tc='*play_script*'
+just lua-stub-check
+just shot --config-base qa/configs/village_play --name play_base --start-frame 3000
+RGL_EDITOR_PROBE=cell-play-walk just shot --config-base qa/configs/village_play \
+    --name play_walk --start-frame 1245
+RGL_EDITOR_PROBE=cell-play-open just shot --config-base qa/configs/village_play \
+    --name play_open --start-frame 1400
 
 # 改判据零重编
 touch tools/imgqa/data/judgments.lua

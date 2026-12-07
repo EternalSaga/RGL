@@ -80,6 +80,14 @@ add_custom_command(
 add_executable(ffi_contract_dump ffi_contract_dump.cpp)
 target_link_libraries(ffi_contract_dump PRIVATE rlscene rlstd)
 
+# play_ffi_contract_dump：P3-play 试玩控制器的 FFI 契约清单导出器（第二个 producer）。
+# 只被 `just lua-stub` / `just lua-stub-check` 调用；需要 rlgame 的 `play_script` 模块。
+# 为什么不复用上面那个 target（加个 --play 旗标就行）：apigen 调 producer 的命令行写死成
+# `<producer> --dump-contract`，不给额外参数留位置，而两份契约要分别生成两份 stub —— 要单
+# 二进制就得改 third_party/lua_cpp 的工具，那不该为本地门禁动。
+add_executable(play_ffi_contract_dump play_ffi_contract_dump.cpp)
+target_link_libraries(play_ffi_contract_dump PRIVATE rlgame rlstd)
+
 # imgqa：区域归因图像判据工具箱（EXCLUDE_FROM_ALL 继承本目录；just imgqa 显式构建）
 add_subdirectory(imgqa)
 # meshlet_pack：离线簇化打包器（簇化轴 ★0-a；EXCLUDE_FROM_ALL 继承本目录，

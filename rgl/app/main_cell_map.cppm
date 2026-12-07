@@ -46,6 +46,8 @@ export module main:cell_map;
 import main;              // configDir / cellMapDocPresent / wireCellMapDrain 声明
 import :cell_map_ui;      // CellMapUiDriver（wx 面板/鼠标 → 会话命令）
 import :cell_map_probe;   // cellProbeFromEnv / driveCellProbe / CellProbeContext（无头验收）
+import :play;             // P3-play：wirePlay（试玩层接线，装配期四件事，无玩法）
+import play_script;        // P3-play：PlayProbeInput / PlayRequest / PlayScript（rlgame 的宿主侧类型）
 import rlstd;
 import ecs;               // appendConfigReloadHook（帧边界组合挂点）
 import editor_channel;    // EditorChannel / DocSnapshot / ApplyReport / ViewSnapshot
@@ -352,9 +354,15 @@ std::function<void()> makeCellMapDrain(entt::registry& registry,
 	// 探针上下文必须跨帧存活：选中 id / view 序号是脚本自己的状态（每帧新建 = 后续步骤
 	// 找不到刚放下的建筑，cell-edit 会静默只跑第一步）。prototype = 目录首条目；留 nullptr =
 	// 探针文件自己的 kProbePrototype 回落（两处都只许有一个"回落"的样子，见该分区注释）。
+	// play = 试玩输入替身（P3-play 的两段 cell-play-* 脚本要写它）；没接 play 层 = 空 shared_ptr，
+	// 脚本自己点名一次。**持 shared_ptr**：ctx 是 dense_map，跨帧裸指针会在下次 emplace 时搬家。
+	std::shared_ptr<PlayProbeInput> playInput;
+	if (const auto* slot = registry.ctx().find<std::shared_ptr<PlayProbeInput>>();
+		slot != nullptr)
+		playInput = *slot;
 	auto probeCtx = std::make_shared<CellProbeContext>(CellProbeContext{
 		.session = *session, .channel = *channel, .camera = *camera,
-		.prototype = &catalog->entries[0]});
+		.prototype = &catalog->entries[0], .play = std::move(playInput)});
 	// 交互驱动的资产表 = 整张目录（拾取按每条摆放自己的 asset 查尺寸）；Place 工具用的
 	// 原型取首条目，由驱动内部定。
 	auto driver = interactive ? std::make_shared<CellMapUiDriver>(
@@ -455,6 +463,12 @@ export void wireCellMapDrain(entt::registry& registry) {
 			assetIdList(catalog->entries), cellRuntime->distribution, placementCount,
 			session->lastGeneration());
 	logCellMapMode(ui, probeKind);
+	// P3-play 试玩层接线，位置在 `makeCellMapDrain` 被调用**之前**（它是 appendConfigReloadHook
+	// 的实参，所以本行必须排在下面那条之前）：drain 闭包构造时要把 ctx 里的 `PlayProbeInput`
+	// 交给探针上下文，晚一步接上就会让 cell-play-* 两段脚本空跑。
+	// 门关 = ctx 里没有 `PlayRequest`（即 scene.lua 没有 play 块，判据在 main:assets 那一步）
+	// ⟹ wirePlay 第一行就返回，老配置一个 ctx 键、一枚组件、一个帧槽、一台 Lua VM 都不加。
+	wirePlay(registry, session->doc(), *cellRuntime, catalog);
 	appendConfigReloadHook(registry, makeCellMapDrain(registry, channel, std::move(session),
 		std::move(cellRuntime), std::move(camera), probeKind, ui, catalog));
 }

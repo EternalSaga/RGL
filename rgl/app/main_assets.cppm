@@ -59,6 +59,7 @@ import asset_table;
 import asset_profile;  // 债-161 批 B：sidecar 装载 + 对账 + 风格合并（装载点在本分区 uploadModelFile）
 import scene_sidecar_defaults;  // sidecar `scene` 段的合并（优先级规则本体在那个字模块，本分区只接线）
 import mesh_cell_apply;   // PlacementAssetCatalog / placementInfoFromNativeSize（CellMap 摆放盒目录）
+import play_script;      // P3-play：PlayRequest（scene.lua 的 play 块 → ctx；时序与摆放盒目录同一条）
 import meshlet_asset;  // ★0-b2：loadMeshletAsset（产物读取侧，纯 CPU 无设备）
 import meshlet_geometry;  // ★1-a0：uploadMeshletGeometry（簇产物 4 段的 GPU 侧持有者，rlgfx）
 import render_graph;
@@ -468,11 +469,35 @@ void applySceneDefaultsFromSidecars(SceneConfig& scene, const UploadedAssets& as
 	envCtx.aoStrength = scene.aoStrength;
 }
 
+/**
+ * P3-play：`scene.lua` 的 `play` 块 → ctx 里的 `PlayRequest`（**在场 = 本配置声明了试玩层**；
+ * 空脚本 = 不 emplace ⟹ `main:play` 一行都不接，qa/configs/village 与 mesh_cell 旧锚逐字节不变）。
+ *
+ * 时序契约与 `buildPlacementCatalogFromSidecars` 逐字相同（所以就在它后面一行）：必须在
+ * `wireHotReload`（→ `wireCellMapDrain` → `wirePlay`）**之前**进 ctx——试玩接线要认的池在那里建。
+ * 为什么要经 ctx 走这一趟、而不是给 `wireFrameBoundaryServices` 加一个 `const SceneConfig&`
+ * 参数：`main_impl.cppm` 实测 498/500 代码行，多一个参数就没地方放（按职责拆 main_impl 是
+ * 另一刀的事，不该由本刀顺手做）；理由全文 → `play_script.cppm` 的 `PlayRequest` 注释。
+ * 🔴 本函数只搬"哪份脚本 + 两枚资产身份"。速度/出生格/射程是**玩法参数**，住
+ * `rgl/data/play_demo.lua`；在这里镜像一份就有两份真相（改一处漏一处的形态）。
+ */
+void buildPlayRequestFromSceneConfig(const SceneConfig& scene, entt::registry& registry) {
+	if (scene.playScript.empty())
+		return;
+	registry.ctx().insert_or_assign<PlayRequest>(PlayRequest{
+		.script = scene.playScript, .heroAsset = scene.playHeroAsset,
+		.chestAsset = scene.playChestAsset});
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("play: 配置就位 script='{}' hero_asset={} chest_asset={}（接线等 CellMap"
+			" 会话建好之后）", scene.playScript, scene.playHeroAsset, scene.playChestAsset);
+}
+
 /** applySidecarDerivedFacts 定义（次序与"为什么要包成一步"见 main.cppm 声明处）。 */
 void applySidecarDerivedFacts(SceneConfig& scene, const UploadedAssets& assets,
 	entt::registry& registry) {
 	applySceneDefaultsFromSidecars(scene, assets, registry);
 	buildPlacementCatalogFromSidecars(assets, registry);
+	buildPlayRequestFromSceneConfig(scene, registry);
 }
 
 namespace {

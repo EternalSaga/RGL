@@ -307,16 +307,22 @@ build-tools:
 #   just lua-stub         重新生成（改了 FFI 注册点或 api 头之后）
 #   just lua-stub-check   重新生成并逐字节比对（进 tools-check = 进 gates）
 lua-stub:
-    @cmake --build {{ BUILD }} --target ffi_contract_dump sig_dump --parallel {{ NPROC }}
+    @cmake --build {{ BUILD }} --target ffi_contract_dump play_ffi_contract_dump sig_dump --parallel {{ NPROC }}
     @cp {{ BUILD }}/third_party/lua_cpp/sig_dump {{ BUILD }}/sig_dump
     @LUACPP_BUILD={{ BUILD }} python3 third_party/lua_cpp/tools/ffi/apigen.py stub --header tools/physics_script_api.hpp --stub tools/lua/physics_demo_api.lua --producer tools/ffi_contract_dump --out tools/lua/physics_demo_api.lua
+    @LUACPP_BUILD={{ BUILD }} python3 third_party/lua_cpp/tools/ffi/apigen.py stub --header tools/play_script_api.hpp --stub tools/lua/play_demo_api.lua --producer tools/play_ffi_contract_dump --out tools/lua/play_demo_api.lua
 
 lua-stub-check:
-    @cmake --build {{ BUILD }} --target ffi_contract_dump sig_dump --parallel {{ NPROC }}
+    @cmake --build {{ BUILD }} --target ffi_contract_dump play_ffi_contract_dump sig_dump --parallel {{ NPROC }}
     @cp {{ BUILD }}/third_party/lua_cpp/sig_dump {{ BUILD }}/sig_dump
     @LUACPP_BUILD={{ BUILD }} python3 third_party/lua_cpp/tools/ffi/apigen.py stub --header tools/physics_script_api.hpp --stub tools/lua/physics_demo_api.lua --producer tools/ffi_contract_dump --out {{ BUILD }}/physics_demo_api.gen.lua
     @diff -u tools/lua/physics_demo_api.lua {{ BUILD }}/physics_demo_api.gen.lua || { echo "🔴 Lua stub 与运行时契约/AST 不一致（跑 just lua-stub 重新生成）"; exit 1; }
-    @echo "[lua-stub] 生成物与运行时契约清单 + C++ AST 一致"
+    # P3-play 试玩控制器的第二份 FFI 面：同一条判据，换一份 API（清单来自 play_script 的
+    # registerFfi 现量，参数名来自 tools/play_script_api.hpp 的 AST）。少校验一份 = 新 FFI
+    # 静默游离在契约对账之外（正是这条门禁存在的理由）。
+    @LUACPP_BUILD={{ BUILD }} python3 third_party/lua_cpp/tools/ffi/apigen.py stub --header tools/play_script_api.hpp --stub tools/lua/play_demo_api.lua --producer tools/play_ffi_contract_dump --out {{ BUILD }}/play_demo_api.gen.lua
+    @diff -u tools/lua/play_demo_api.lua {{ BUILD }}/play_demo_api.gen.lua || { echo "🔴 试玩 Lua stub 与运行时契约/AST 不一致（跑 just lua-stub 重新生成）"; exit 1; }
+    @echo "[lua-stub] 两份生成物（physics_demo / play_demo）与运行时契约清单 + C++ AST 一致"
 
 # 变异工装（Boost.DLL 插件路径，2026-11-15 从 mut_boost_spike 搬进仓库）：改一处 C++ →
 # 只重编插件那一个 TU → 秒级出「哪条断言为哪个变异变红」。为什么这条回路成立、它快在哪

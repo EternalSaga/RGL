@@ -258,7 +258,9 @@ T1 是纯通道，代码量不大，但它只有在**下面四条同时成立**�
 ### 6.1 T1：纯通道（rlgame，零设备）
 
 - 值类型 + `submit` / `poll` / `cancelPending`；只加首个消费者需要的 kind。
-- 判据：`tests/test_editor_ticket.cppm`（计划新增，见 §7）。
+- 判据：tests/test_editor_ticket.cppm（**计划新增，磁盘上还没有这个文件**；见 §7。
+  不写反引号是刻意的：doc 的反引号指针判据把「反引号里的斜杠路径」当作既有文件核对，
+  这里指的是将来要建的文件，用反引号会被读成"指针已失效"）。
 - 完成标准：不接引擎也能证明“恰好一次、顺序、容量、取消、跨线程不撕裂”。
 - 开工前提：§6.0 四条全满足；否则不开。
 
@@ -355,7 +357,7 @@ T1 是纯通道，代码量不大，但它只有在**下面四条同时成立**�
 
 ## 10. 判据写在哪
 
-- `tests/test_editor_ticket.cppm`（T1，纯 CPU；计划新增）
-- `tests/test_cell_map_ticket.cppm`（T2，引擎侧适配器 + 假执行器；无设备；计划新增）
+- tests/test_editor_ticket.cppm（T1，纯 CPU；**计划新增，尚未落地**）
+- tests/test_cell_map_ticket.cppm（T2，引擎侧适配器 + 假执行器；无设备；**计划新增，尚未落地**）
 - T2 各一条 headless 日志读数（保存后重读一致 / 运行态正确），进 `just shot` 或 `just smoke` 的可核对输出
 - `just gates` 覆盖编译 / 测试 / 严格检查；不新增门禁脚本

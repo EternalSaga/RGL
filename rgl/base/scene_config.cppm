@@ -164,6 +164,20 @@ export struct SceneConfig {
 	 * 配置点名了脚本却没跑 = 「配置写了、没人读」的假绿形态）。
 	 */
 	std::string physicsScript;
+	/**
+	 * P3-play 村庄试玩：`scene.lua` 顶层 `play` 块（三键，`play.script` 为空/缺块 = 不接线）。
+	 *
+	 * `script` = 试玩**控制器**的 Lua 路径，**CWD 相对**（引擎 CWD = `build/rgl/`，与
+	 * `physics.script` 同一条运行期资源惯例；数据档由 `cmake/RglRuntimeAssets.cmake` 拷进
+	 * `build/rgl/data/`）。装载与逐帧调用在 `play_script`（rlgame），接线在 `main:play`。
+	 * 🔴 **玩法逻辑住脚本，不住 C++**（用户裁决 2026-12-06）：本块只送"哪份脚本 + 两枚
+	 * 资产身份"，`heroAsset` / `chestAsset` 用来在 CellMap 的资产池里认出实体；速度/出生格/
+	 * 射程这些玩法参数在脚本里，配置侧不镜像（镜像了就有两份真相，改一处漏一处）。
+	 * 缺 `play` 块 = 三个字段保持默认 ⟹ 试玩层一行都不接（旧场景逐位不变的半边判据）。
+	 */
+	std::string playScript;
+	uint32_t playHeroAsset = 0;   ///< 主角池的 asset id（scene.lua 的首次出现序）
+	uint32_t playChestAsset = 0;  ///< 宝箱池的 asset id（同上；doc 里的摆放也用它查）
 	std::vector<PipelineSpec> pipelines;   // pipeline 规格列表
 	// 原 styleMap（Phase 4 批次 3：风格名→forward 管线规格名）已随刀②.2 删除——
 	// forward 规格与 styles 配置键同刀消失（git:docs/archive/图变体收敛_plan.md §5）。

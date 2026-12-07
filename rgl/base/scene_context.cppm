@@ -880,6 +880,34 @@ export struct SceneAnimation {
 };
 
 /**
+ * **逐实例**动画播放态（ECS 组件；村庄试玩 P3-play 起，`animationSystem` 在实体循环里读它）。
+ *
+ * ## 契约：这是**覆盖**，不是替代
+ * 组件**缺席** = 该实例走全局 `SceneAnimation`（`animationSystem` 的既有路径，一条算式都不换）
+ * ⟹ 门关（`enabled=false`）与所有旧场景逐位不变——旧场景根本没有这枚组件，实体视图因此
+ * 一次 `try_get` 都不命中。
+ *
+ * ## 为什么时间字段是 `startStep` 而不是"每帧自己累加"
+ * `frameDriven=true`（截图档）时本实例的时间 = `(stepIndex - startStep) × frameSeconds × speed`
+ * = **步号的纯函数**，与全局那份同一个口径（跨进程同一号同一姿态 = 截图可复现的前提；同款理由
+ * → `SceneSpin::frameAngle` 与 tools/imgqa/temporal.cpp 头注释）。自己每帧 `+=` 会把墙钟抖动
+ * 吸进实例时间，`--start-frame` 的锚当场失效。换 clip 时由写入方把 `startStep` 置成本帧步号，
+ * 于是"这段从哪一步开始播"是显式事实，不是隐式零点。
+ *
+ * ## `loop=false` 是给一次性片段用的（宝箱开/关盖）
+ * 采样时间夹到 `duration`（**保留末帧**）而不是回卷到 0；循环片段（idle/walk）照旧 `loop=true`。
+ * 判据 = tests/test_animation_state.cppm（末帧夹取 / 循环 / startStep 纯函数时间三条各配变异）。
+ */
+export struct AnimationState {
+	std::string clipName;   ///< 空 = 该 bundle 的第一个 clip（与 SceneAnimation::clipName 同口径）
+	uint64_t startStep = 0; ///< 本 clip 的起始步号（帧驱动路径的零点；换 clip 时由写入方重置）
+	float time = 0.0f;      ///< dt 累积路径的自持时间（秒）；frameDriven 时不消费
+	float speed = 1.0f;     ///< 时间倍率（两条路径都消费）
+	bool loop = true;       ///< true = wrapTime 循环；false = 夹到 duration 保留末帧
+	bool finished = false;  ///< 一次性片段已播完（animationSystem 置位，写入方读它做后续）
+};
+
+/**
  * 场景整体时间旋转（registry context，main 启动期 emplace；animationSystem 每帧更新
  * angle/matrix）：speed=0 = 静止（configs/scene.lua 的 spin 开关）。
  * 现状承载"全场景同一旋转"（MVP = proj·view·matrix·world）；per-entity 旋转需求出现时

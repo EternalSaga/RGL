@@ -81,7 +81,11 @@ set(MODEL_GLB_SOURCES
     "${PROJECT_SOURCE_DIR}/assets/village_crate.glb"
     "${PROJECT_SOURCE_DIR}/assets/village_barrel.glb"
     "${PROJECT_SOURCE_DIR}/assets/village_fence.glb"
-    "${PROJECT_SOURCE_DIR}/assets/village_lamp.glb")
+    "${PROJECT_SOURCE_DIR}/assets/village_lamp.glb"
+    # 试玩资产（骨骼动画）：主角（19 joints / idle+walk）+ 宝箱（3 joints / close+open）。
+    # 同为本地创作产物，走 rgl_keep_existing_village 护栏。
+    "${PROJECT_SOURCE_DIR}/assets/village_hero.glb"
+    "${PROJECT_SOURCE_DIR}/assets/village_chest.glb")
 rgl_keep_existing_village(MODEL_GLB_SOURCES ${MODEL_GLB_SOURCES})
 rgl_copy_files(MODEL_GLB_OUTPUTS models ${MODEL_GLB_SOURCES})
 add_custom_target(copy_models ALL DEPENDS ${MODEL_GLB_OUTPUTS})
@@ -112,7 +116,11 @@ set(ASSET_RGL_LUA_SOURCES
     "${PROJECT_SOURCE_DIR}/assets/village_crate.rgl.lua"
     "${PROJECT_SOURCE_DIR}/assets/village_barrel.rgl.lua"
     "${PROJECT_SOURCE_DIR}/assets/village_fence.rgl.lua"
-    "${PROJECT_SOURCE_DIR}/assets/village_lamp.rgl.lua")
+    "${PROJECT_SOURCE_DIR}/assets/village_lamp.rgl.lua"
+    # 试玩资产 sidecar：登记 asset.size（hero=0.7571×2.04×0.6，chest=0.82×0.557×0.572）
+    # ⟹ 进摆放目录；动画 clip 名由 loader 从 glb 直接解，不在这两个文件里。
+    "${PROJECT_SOURCE_DIR}/assets/village_hero.rgl.lua"
+    "${PROJECT_SOURCE_DIR}/assets/village_chest.rgl.lua")
 rgl_keep_existing_village(ASSET_RGL_LUA_SOURCES ${ASSET_RGL_LUA_SOURCES})
 rgl_copy_files(ASSET_RGL_LUA_OUTPUTS models ${ASSET_RGL_LUA_SOURCES})
 add_custom_target(copy_asset_profiles ALL DEPENDS ${ASSET_RGL_LUA_OUTPUTS})
@@ -143,6 +151,16 @@ set(PHYSICS_SCRIPT_SOURCES
     "${PROJECT_SOURCE_DIR}/rgl/data/physics_demo.lua")
 rgl_copy_files(PHYSICS_SCRIPT_OUTPUTS data ${PHYSICS_SCRIPT_SOURCES})
 add_custom_target(copy_physics_script ALL DEPENDS ${PHYSICS_SCRIPT_OUTPUTS})
+
+# ─── rgl/data/play_demo.lua → build/data/（P3-play 村庄试玩的**控制器**）─────────
+# 同一条运行期资源惯例（CWD 相对 `data/`，引擎 CWD = build/rgl/）。这份脚本是玩法本体
+# （走格/朝向/E 开箱），由 `play_script` 宿主装载、由 `scene.lua` 的 `play.script` 点名。
+# 🔴 缺文件 = 配置点名要跑控制器却打不开 ⟹ `main:play` warn + 不接线（画面退回静态 doc 态），
+# 与 physics 那条同一口径：不做"静默画成没有试玩"的降级。
+set(PLAY_SCRIPT_SOURCES
+    "${PROJECT_SOURCE_DIR}/rgl/data/play_demo.lua")
+rgl_copy_files(PLAY_SCRIPT_OUTPUTS data ${PLAY_SCRIPT_SOURCES})
+add_custom_target(copy_play_script ALL DEPENDS ${PLAY_SCRIPT_OUTPUTS})
 
 # ─── assets/<dir>/*.png → build skybox/<dir>/（Phase 5.5）────────────────────
 # 6 面 cubemap 素材（nightSky/rainbow，面顺序定案见 git:phase5_5_plan.md）。

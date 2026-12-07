@@ -138,6 +138,23 @@ export struct CellMapRuntime {
 	std::string distribution;     ///< 实际 asset→数量（识别失败时点名，不猜）
 };
 
+/**
+ * 把世界矩阵写进 primitive 的三份 Transform：`absolute` 是真相源，`world`/`local` 是派生。
+ *
+ * 🔴 这是"写一个 primitive 的世界矩阵"的**唯一**拼写处（导出而非文件内静态）：摆放投影
+ * （本模块 apply 路径）与试玩层（`main:play` 每帧挪主角）必须写同一份三份量，否则其中一条
+ * 只更新 `absolute` 就会让渲染读到旧 `world`（`render_list` 读的是 world，绝对层归原点用）。
+ * @param rg         场景 registry（取该实体的 Transform 组件；缺组件 = UB，调用方先验）
+ * @param primitive  目标 primitive 实体
+ * @param m          本帧世界矩阵（绝对层 double）
+ */
+export void writeTransform(entt::registry& rg, entt::entity primitive, const glm::dmat4& m) {
+	auto& tf = rg.get<Transform>(primitive);
+	tf.absolute = m;             // 真相源（绝对层 double）
+	tf.world = glm::mat4(m);     // 派生：world = mat4(absolute)
+	tf.local = tf.world;         // 本 spike 无层级求值，primitive 的 local 无消费者
+}
+
 namespace {
 
 /**
@@ -171,14 +188,6 @@ std::string formatAssetDistribution(
 glm::dvec3 scaleOf(const Transform& tf) {
 	return {glm::length(glm::dvec3(tf.absolute[0])),
 		glm::length(glm::dvec3(tf.absolute[1])), glm::length(glm::dvec3(tf.absolute[2]))};
-}
-
-/** 把世界矩阵写进 primitive 的三份 Transform：absolute 是真相源，world/local 是派生。 */
-void writeTransform(entt::registry& rg, entt::entity primitive, const glm::dmat4& m) {
-	auto& tf = rg.get<Transform>(primitive);
-	tf.absolute = m;             // 真相源（绝对层 double）
-	tf.world = glm::mat4(m);     // 派生：world = mat4(absolute)
-	tf.local = tf.world;         // 本 spike 无层级求值，primitive 的 local 无消费者
 }
 
 /** 闲置槽停靠点：网格原点 x/z、y=-50（沿用旧 4×4 投影器的隐藏先例），保留装配期尺度。 */

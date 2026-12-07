@@ -544,6 +544,58 @@ return { physics = { script = "data/physics_demo.lua" } }
 	CHECK(n->physicsScript.empty());
 }
 
+TEST_CASE("scene_config：play 块解析（脚本路径 + 两枚资产身份；块不在 = 试玩层不接）") {
+	// 正例照 qa/configs/village_play/scene.lua 的真实写法（那份配置是本用例的对照物）。
+	TempLua f("sc_play_block", R"lua(
+return { play = { script = "data/play_demo.lua", hero_asset = 10, chest_asset = 11 } }
+)lua");
+	auto r = loadSceneConfig(f.pathStr());
+	REQUIRE(r.has_value());
+	CHECK(r->playScript == "data/play_demo.lua");
+	CHECK(r->playHeroAsset == 10u);
+	CHECK(r->playChestAsset == 11u);
+
+	// 门关半边：没有 play 块 ⟹ 三字段保持默认（playScript 空 = main:play 一行都不接，
+	// qa/configs/village 与 mesh_cell 那四枚旧锚逐字节不变的构造前提就是这个默认）。
+	TempLua none("sc_play_block_none", "return {}\n");
+	auto n = loadSceneConfig(none.pathStr());
+	REQUIRE(n.has_value());
+	CHECK(n->playScript.empty());
+	CHECK(n->playHeroAsset == 0u);
+	CHECK(n->playChestAsset == 0u);
+
+	// 只给 script 不给 asset = asset 保持默认 0（**不**报错：0 是"未指定"，
+	// 认不出池由装配期"池里没有 asset 0 的可摆放条目"点名，不在解析器里重复一遍规则）。
+	TempLua only("sc_play_script_only", R"lua(
+return { play = { script = "data/x.lua" } }
+)lua");
+	auto o = loadSceneConfig(only.pathStr());
+	REQUIRE(o.has_value());
+	CHECK(o->playScript == "data/x.lua");
+	CHECK(o->playHeroAsset == 0u);
+
+	// 未知子键的实测口径 = **warn + 忽略**（不是整次拒）。两处规则不同，别混：
+	//   · 顶层/点分名未知键 → `lintUnknownSceneKeys` 只 warn（既有全局口径，play 不单独破例）；
+	//   · `entities[i].physics` 内未知键 → `parsePhysicsEntity` 硬拒（拼错会静默换形状，量级不同）。
+	// 本用例因此钉的是"多写的键不改变已读字段、也不炸启动"，并让 `play.speed` 这条 warn
+	// 留在测试输出里可核（它同时是"速度不在配置里、只在 play_demo.lua"的负向提示）。
+	TempLua badKey("sc_play_unknown_key", R"lua(
+return { play = { script = "data/x.lua", speed = 2.0 } }
+)lua");
+	auto bad = loadSceneConfig(badKey.pathStr());
+	REQUIRE(bad.has_value());
+	CHECK(bad->playScript == "data/x.lua");   // 已知键照样读到，没被未知键带崩
+
+	// 反向：hero_asset 写成浮点/负数 = asUint32 拒脏值。这里的处置与 readUint 的注释一致：
+	// no-op 回落默认（不是整次拒），因为写错 asset id 会在装配期被"池认不出"点名。
+	TempLua dirty("sc_play_dirty_asset", R"lua(
+return { play = { script = "data/x.lua", hero_asset = -3 } }
+)lua");
+	auto d = loadSceneConfig(dirty.pathStr());
+	REQUIRE(d.has_value());
+	CHECK(d->playHeroAsset == 0u);
+}
+
 TEST_CASE("scene_config：entities 白名单 ⊥ 预设清单（proc_* 的拼写绊线，RTGI 批 2 / 刀 4b-0 改数据驱动）") {
 	// 🔴 **绊线**（写法先例 = `tests/test_aa_target.cppm` 的杆表绊线）：type 白名单本体在
 	// `scene_config_entity.cppm::kEntityTypes`（字面量），而 proc_* 各型的**权威拼写**住在

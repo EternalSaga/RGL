@@ -17,7 +17,8 @@ namespace RGL {
  *   矩阵），吐 `mat4[]`（资产局部空间的 jointWorld·inverseBind）。零 tinygltf、零设备、
  *   零 ECS/scene/render ⟹ `just test` 里用合成骨架与闭式解直测。与 A 批三块的缝：
  *   `gltf_animation` = 字节 → 值，`gltf_skin` = 值类型 + 蒙皮顶点纯函数，本模块 = **值 → 值**
- *   （时间轴采样 / 父链合成），下游 `animationSystem`（未落地）才把 mat4[] 写进 scene data。
+ *   （时间轴采样 / 父链合成），下游 `animationSystem`（已落地：`rgl/frame/animation_instance.cppm`
+ *   逐实例求值 + `ecs:impl` 帧级簿记）把 mat4[] 写进 scene data 的关节调色板区。
  *
  * 空间口径：全程**资产局部空间**，不吃世界坐标、不需要相机相对坐标
  *（docs/相对坐标地基_plan.md §2.1）；世界矩阵只是"节点相对资产根"的父链合成，
@@ -87,6 +88,57 @@ export float wrapTime(float t, float duration) {
 	float r = std::fmod(t, duration);
 	if (r < 0.0f) r += duration;
 	return r;
+}
+
+/**
+ * 采样时间：`loop` = 循环归一到 `[0, duration)`；否则**夹到** `[0, duration]`（保留末帧）。
+ *
+ * 一次性片段（宝箱开/关盖）要的正是"播完停在最后一帧"：回卷会让盖子在采样时刻反复重播，
+ * 画面表现成"开箱动画无限循环"。`duration <= 0`（单帧 clip，例：宝箱的 `base`）两条路径
+ * 都给 0 —— 与 `wrapTime` 同一条兜底，不引入第二种"没时长"的形态。
+ * 拆的判据 = 数据流方向：本函数只做「时间 + 时长 + 一个布尔 → 采样时刻」，不认识 clip、
+ * 不认识组件，采样侧（`animation:impl` 的调色板）与单测吃同一个式子。
+ * @param t 原始时间（秒，可为负或远超时长）
+ * @param duration 片段时长（秒；<=0 = 无时长）
+ * @param loop true = 循环；false = 夹取
+ * @return 实际采样时刻（秒）
+ */
+export float sampleTime(float t, float duration, bool loop) {
+	if (!(duration > 0.0f)) return 0.0f;
+	if (loop) return wrapTime(t, duration);
+	return std::clamp(t, 0.0f, duration);
+}
+
+/**
+ * 逐实例的**帧驱动**时间（`AnimationState::startStep` 的判据本体；同 `frameDrivenSpinAngle`
+ * 一家：纯函数、无累加、无墙钟）。
+ *
+ * 零点 = 本实例换 clip 那一步：`(stepIndex - startStep)` 先算**整数**差再转 float，避免
+ * 两个大 float 相减的舍入（步号到 10⁶ 时 `static_cast<float>(stepIndex)` 已经吃不下 1 的
+ * ULP，而差值本身还小）。步号回退（`stepIndex < startStep`，只可能是装配/回卷写错）按 0 处理，
+ * 不返回负时间——负时间在 `loop=false` 路径会被夹成 0，但那是"猜对了"，不是"算对了"。
+ * @param stepIndex 本帧模拟步号
+ * @param startStep 本实例当前 clip 的起始步号
+ * @param frameSeconds 每步秒数（runtime.animation.frame_seconds）
+ * @param speed 时间倍率
+ * @return 本实例当前 clip 内的采样时刻（秒，≥0）
+ */
+export float instanceFrameTime(uint64_t stepIndex, uint64_t startStep, float frameSeconds,
+	float speed) {
+	const uint64_t elapsed = stepIndex > startStep ? stepIndex - startStep : 0u;
+	return static_cast<float>(elapsed) * frameSeconds * speed;
+}
+
+/**
+ * 一次性片段是否已播完（`AnimationState::finished` 的判据；`loop=true` 恒 false）。
+ * 时长 <=0 的 clip（单帧）视作"一帧就完"——它没有任何可播的内容，停在 0 就是终点。
+ * @param t 原始时间（秒，未归一）
+ * @param duration 片段时长（秒）
+ * @param loop 是否循环
+ * @return true = 已越过末帧
+ */
+export bool animationFinished(float t, float duration, bool loop) {
+	return !loop && duration > 0.0f && t >= duration;
 }
 
 /**

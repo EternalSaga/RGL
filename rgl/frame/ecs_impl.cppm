@@ -31,7 +31,10 @@ import scene_context;
 import rigid_motion;  // D 批：逐帧刚性平移激励（从本文件拆出，职责缝见其头注释）
 import velocity_motion;  // 债-212：逐帧判非蒙皮刚体 moved（从本文件拆出，职责缝见其头注释）
 import scene_data;  // 骨骼动画 B1b：kSceneDataJointPaletteCapacity（运行期容量兜底）
-import animation;  // 骨骼动画 B1b：restPose / composeJointPalette（绑定姿态调色板，纯函数）
+import animation;  // 骨骼动画 B1b：AnimationClip 名字（求值本体已拆到 animation_instance）
+import animation_instance;  // P3-play：**逐实例**动画求值接缝（clip 解析 / 时间 / 调色板采样 /
+                            // CPU 蒙皮 position）。拆的触发 = 加"有组件走实例、没组件走全局"这条
+                            // 分支前本文件实测 493/500 代码行，按 rigid_motion / velocity_motion 先例拆
 import taa_jitter;  // 批 12.6 TAA：halton 抖动 / jitter→投影 / 跳切判据（纯函数层）
 import coordinate_rebase;  // 批 4 第一刀：motionWithOriginShift（跨帧原点差复合）
 import restir_window_tick;  // 债-215：帧循环唯一的重投影位移生产点（systems 链后写活值载体）
@@ -47,71 +50,6 @@ namespace RGL {
 // 🔴 本单元只认识 `frame_hooks` 的**两个通用槽**（preCamera / postCamera），不认识物理
 // （阶段 2 前这里是硬编码的 `physics_input` / `physics` 两条 + `import physics_scene;`，
 //  那条边就是 docs/物理模块化_plan.md §3 第一行闭包规则要守的东西）。谁占槽由组合根决定。
-
-/**
- * 骨骼动画 B2：clip 解析（空名 = 第一个；按名字找不到 = nullptr，由调用方点名）。
- * 拆的判据 = 数据流方向：本函数只做「名字 → 指针」的结构选择，不采样、不写 scene data。
- */
-static const AnimationClip* pickAnimationClip(const ModelSkeletalData& bundle,
-	const std::string& clipName) {
-	if (clipName.empty())
-		return bundle.animations.empty() ? nullptr : &bundle.animations.front();
-	for (const auto& candidate : bundle.animations)
-		if (candidate.name == clipName)
-			return &candidate;
-	return nullptr;
-}
-
-/**
- * 骨骼动画 B2：单实例采样 + 调色板合成（纯计算 + 点名日志，不写 scene data）。
- * 拆的判据 = 生命周期阶段：「时间 t/clip → 姿态 → 调色板」是求值阶段，调用方的容量检查与
- * 写表是发布阶段；两阶段失败形态不同（前者是坏资产，后者是容量溢出）。采样错一律退回
- * rest（不崩、不半蒙皮），applyClip 本身先校验后写 local 故失败时 pose 仍可复用，这里仍
- * 显式重建一份，让「退回 rest」成为可见的单一出口。
- */
-static std::optional<std::vector<glm::mat4>> sampleInstancePalette(
-	const ModelSkeletalData& bundle, const Skeleton& skeleton, const AnimationClip& clip,
-	float animTime, uint32_t objectSlot, uint32_t assetId, RLLogger* logger) {
-	AnimPose pose = restPose(bundle.nodes);
-	const float t = wrapTime(animTime, clip.duration);
-	if (const auto err = applyClip(clip, t, pose); !err.has_value()) {
-		if (logger) logger->error("animation: objectSlot {} asset {} clip '{}' t={} 采样失败：{}；"
-			"退回绑定姿态", objectSlot, assetId, clip.name, t, err.error());
-		pose = restPose(bundle.nodes);
-	}
-	auto palette = composeJointPalette(bundle.nodes, skeleton, pose);
-	if (!palette) {
-		if (logger) logger->error("animation: objectSlot {} 调色板合成失败: {}",
-			objectSlot, palette.error());
-		return std::nullopt;
-	}
-	return std::move(*palette);
-}
-
-/**
- * 骨骼动画 C1：把一枚蒙皮实例的 CPU position-only 结果发布进 `RenderListState`。
- * 拆的判据 = 数据流方向 + 生命周期阶段：调色板已合成之后，"要不要给光追算 position / 长度
- * 失配怎么出声"是发布阶段的一件事，与采样/容量检查各自可独立验错；抽出来也让
- * `animationSystem` 的实体循环 lambda 不撞 15 认知复杂度红线。
- */
-static void appendCpuSkinPositions(uint32_t objectSlot, uint32_t assetId,
- 	const RGL::MeshAsset& asset, const std::vector<glm::mat4>& palette, bool needed,
- 	RGL::RenderListState& state, RLLogger* logger) {
- 	if (!needed || !asset.bindPositions || !asset.skinJoints || !asset.skinWeights)
- 		return;
- 	auto positions = skinPositions(palette, *asset.bindPositions, *asset.skinJoints,
- 		*asset.skinWeights);
- 	if (positions.size() != asset.vertexCount) {
- 		if (logger)
- 			logger->error("animation: objectSlot {} asset {} CPU 蒙皮输入长度失配"
- 				"（绑定 {} / joints {} / weights {} / 期望 {}）——该实例不更新动态 BLAS",
- 				objectSlot, assetId, asset.bindPositions->size(),
- 				asset.skinJoints->size(), asset.skinWeights->size(), asset.vertexCount);
- 		return;
- 	}
- 	state.skinnedPositions.push_back(RGL::SkinnedPositionBatch{
- 		.objectSlot = objectSlot, .positions = std::move(positions)});
-}
 
 /**
  * 场景整体时间旋转（SceneSpin）：angle += dt * speed；matrix = rotate(axis, angle)。
@@ -189,19 +127,14 @@ void animationSystem(entt::registry& rg, const RGL::FrameTime& ft,
 	if (anim == nullptr || !anim->enabled)
 		return;
 
-	// 时间推进（两条互斥路径，与 SceneSpin 同 discipline）：
+	// 时间推进（两条互斥路径，与 SceneSpin 同 discipline；本体在 animation_instance）：
 	//   frameDriven → 步号纯函数，跨进程同步号同一姿态（时域截图判据的前提）；
 	//   否则       → dt 累积 × speed（交互档，墙钟相关）。
-	if (anim->frameDriven) {
-		anim->stepIndex = stepIndex;
-		anim->time = static_cast<float>(anim->stepIndex) * anim->frameSeconds;
-	} else {
-		anim->time += ft.dtSeconds * anim->speed;
-	}
-	const float animTime = anim->time;
+	// 🔴 一帧一次，**不**挪进下面的实体循环：dt 路径每条实例各推一次会让全局时间随实例数漂。
+	advanceAnimationClock(*anim, ft);
 
 	auto* logger = RLLogger::getInstance();
-	rg.view<RGL::MeshRef>().each([&](const RGL::MeshRef& ref) {
+	rg.view<RGL::MeshRef>().each([&](const entt::entity e, const RGL::MeshRef& ref) {
 		if (ref.objectSlot >= slotCount)
 			return;
 		const auto& asset = assets.get(ref.asset);
@@ -215,16 +148,20 @@ void animationSystem(entt::registry& rg, const RGL::FrameTime& ft,
 				ref.objectSlot, ref.asset, asset.skinIndex);
 			return;
 		}
+		// 逐实例取值（P3-play）：缺 AnimationState 组件 ⟹ 全局 clipName/time/loop=true，
+		// 与本刀之前的算式逐字相同（旧场景不挂组件 = 分岔点根本不命中）。
+		const InstanceAnim ia = resolveInstanceAnimation(rg, e, *anim, ft);
 		// clip 解析：空名 = 第一个 clip；按名字找不到 = 点名错误 + 该实例退回 rest（启动
 		// 预检本应先拦下，这里仍防御，不崩、不静默画成另一段动画）。
-		const AnimationClip* clip = pickAnimationClip(bundle, anim->clipName);
+		const AnimationClip* clip = pickAnimationClip(bundle, ia.clipName);
 		if (clip == nullptr) {
 			if (logger) logger->error("animation: objectSlot {} asset {} 找不到 clip '{}'，退回绑定姿态",
-				ref.objectSlot, ref.asset, anim->clipName);
+				ref.objectSlot, ref.asset, ia.clipName);
 			return;
 		}
+		markInstanceFinished(ia, *clip);  // 一次性片段（loop=false）越过末帧 ⟹ 组件 finished=true
 		auto palette = sampleInstancePalette(bundle, bundle.skeletons[asset.skinIndex], *clip,
-			animTime, ref.objectSlot, ref.asset, logger);
+			ia.time, ia.loop, ref.objectSlot, ref.asset, logger);
 		if (!palette)
 			return;  // 采样/合成失败已由 sampleInstancePalette 点名，该实例整只退回无蒙皮
 		if (state.jointPalettes.size() + palette->size() > kSceneDataJointPaletteCapacity) {

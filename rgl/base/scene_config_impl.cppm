@@ -8,6 +8,7 @@ module scene_config:impl;
 import scene_config;          // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import scene_config_entity;   // parseEntityItem（entities 段单条目解析；见该模块文件头）
 import scene_config_profile;  // scene_profile 选择键 → loadAndApplySceneProfile（路径拼接 + 合并，见该模块文件头）
+import scene_config_styles;  // 风格↔规格名那几张表的装载期写入入口（material_styles / 两族 *_styles / 同目录接线档覆盖），见该模块文件头
 import rlstd;
 import vkerror;
 import rllogger;
@@ -41,6 +42,18 @@ void readFloat(const LuaTable& table, const char* key, float& into) {
 /** 顶层表取 bool 字段（缺失 = no-op 回落现值）。 */
 void readBool(const LuaTable& table, const char* key, bool& into) {
 	std::optional<bool> v = table[key].asBool();
+	if (v)
+		into = *v;
+}
+
+/**
+ * 顶层表取 uint32 字段（缺失/负数/带小数 = no-op 回落现值；`asUint32` 自己拒脏值，
+ * 不在这里做 `static_cast<int>` 截断）。
+ * 现在只有 `play.hero_asset` / `play.chest_asset` 用它：asset id 是 scene.lua 的首次出现序，
+ * 写错会在装配期被"池认不出"点名（不是静默画成另一个模型），所以这里 no-op 回落是安全的。
+ */
+void readUint(const LuaTable& table, const char* key, uint32_t& into) {
+	std::optional<uint32_t> v = table[key].asUint32();
 	if (v)
 		into = *v;
 }
@@ -129,6 +142,10 @@ constexpr std::string_view kSceneKeys[]{
 	"model",
 	"scene_profile",
 	"physics.script",
+	// P3-play 试玩控制器（块 = play；三键精确匹配，未知子键照样会被未知键 lint 抓住）。
+	"play.script",
+	"play.hero_asset",
+	"play.chest_asset",
 	"spin",
 	"spin_frame_angle",
 	"spin_axis",
@@ -483,92 +500,8 @@ std::expected<void, Error> parseEnvironment(const LuaTable& root, SceneConfig& c
 /** 原 parseStyles（styles 表 → styleMap，Phase 4 批次 3）已随刀②.2 删除——forward 的
  *  风格路由半边消失（git:docs/archive/图变体收敛_plan.md §5）。 */
 
-/** material_styles 解析（Phase 8 批次 F，材质名连连看：数组 { pattern=..., style=... }，
- * 有序首个命中；非空覆盖默认）。键轨迹在段入口无条件记 pattern/style 两键。 */
-void parseMaterialStyles(const LuaTable& root, SceneConfig& cfg, SceneKeyTrace& trace) {
-	trace.read.emplace_back("material_styles.pattern");
-	trace.read.emplace_back("material_styles.style");
-	const LuaTable rules = root.getTable("material_styles");
-	if (!rules.valid())
-		return;
-	cfg.materialRules.clear();
-	for (int i = 0; i < static_cast<int>(rules.size()); ++i) {
-		const LuaTable item = rules.getTable(i);
-		if (!item.valid())
-			continue;
-		std::optional<std::string> pattern = item["pattern"].asString();
-		std::optional<std::string> style = item["style"].asString();
-		if (pattern && style)
-			cfg.materialRules.emplace_back(*pattern, *style);
-	}
-}
-
-/** 风格→规格名 map 段解析（Phase 8 批次 F 的 deferred_styles 与透明混合管线刀1 新增的
- *  transparent_styles **共用同一段代码**：两份同构的「读表 → clear → 逐键填」就是两个真相源，
- *  将来加第三族时必漏其中一处）。非空覆盖默认；未列出的风格回落该族基础规格
- *  （回落点在 resolvePipelineSpecName，不在这里）。map 段只记表名 = 开放 map 不钻
- *  （子键是用户自起的风格名，见 declaresNestedKeys）。 */
-void parseStyleMap(const LuaTable& root, const char* key,
-	std::map<std::string, std::string>& into, SceneKeyTrace& trace) {
-	trace.read.emplace_back(key);
-	const LuaTable styles = root.getTable(key);
-	if (!styles.valid())
-		return;
-	into.clear();
-	for (auto [name, value] : styles.entries()) {
-		const std::optional<std::string> keyName = name.asString();
-		const std::optional<std::string> keyValue = value.asString();
-		if (keyName && keyValue)
-			into[*keyName] = *keyValue;
-	}
-}
 
 }  // namespace
-
-/**
- * 材质接线收敛刀 2：从 scene.lua **同目录**的 material_wiring.lua 覆盖接线四段
- * （pipelines / deferred_styles / transparent_styles / material_styles）。
- *
- * 为什么是"覆盖"而非"唯一来源"：`defaultSceneConfig()` 是纯函数（无路径、被 15+ 单测钉死），
- * qa 合成 profile 也自带 scene.lua 且**没有**同目录接线档——这些路径必须逐位不变。
- * 只有工厂 `configs/` 那份 scene.lua 旁边会拷接线档（RglRuntimeAssets 的 GLOB），于是
- * "工厂读数据档、其它路径回落 C++ 默认"这一刀既收敛了工厂真相，又不碰任何既有判据。
- *
- * 覆盖顺序 = 在 parse* 之后、lint 之前：数据档的值逐字等于原 C++ 默认 + scene.lua 四段
- * （刀 1 抄过来时逐字段对齐过）⟹ 工厂画面逐位不变。坏档 = unexpected（不静默用默认值）。
- */
-std::expected<void, Error> overlayMaterialWiring(std::string_view scenePath, SceneConfig& cfg) {
-	std::filesystem::path sp{std::string(scenePath)};
-	const std::filesystem::path wiringPath = sp.parent_path() / "material_wiring.lua";
-	std::error_code ec;
-	if (!std::filesystem::exists(wiringPath, ec))
-		return {};  // 门关：qa 合成档 / 测试临时档无接线档 → 保持原样
-	auto w = loadMaterialWiring(wiringPath.string());
-	if (!w)
-		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
-			fmt::format("material wiring ({}): {}", wiringPath.string(), w.error().message)});
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("material wiring: {} 生效（{} specs / {} routes / {} patterns）",
-			wiringPath.string(), w->specs.size(), w->routes.size(), w->patterns.size());
-
-	// pipelines：数据档 spec 全量（顺序 = 数据档数组序，dump 金标准同序）。
-	cfg.pipelines.clear();
-	for (const auto& s : w->specs)
-		cfg.pipelines.push_back({s.name, s.mesh, s.frag});
-
-	cfg.materialRules.clear();
-	for (const auto& p : w->patterns)
-		cfg.materialRules.emplace_back(p.pattern, p.style);
-
-	cfg.deferredStyleMap.clear();
-	cfg.transparentStyleMap.clear();
-	for (const auto& r : w->routes) {
-		auto& into = r.family == WiringFamily::Deferred ? cfg.deferredStyleMap
-			: cfg.transparentStyleMap;
-		into[r.style] = r.spec;
-	}
-	return {};
-}
 
 /** loadSceneConfig 定义（接口注释见 scene_config.cppm）：沙箱 dofile + 段调度（entities/pipelines/lights/environment/material_styles/deferred_styles 各 parse* helper，Phase ②b 拆债；原 styles 段随刀②.2 删除）；缺文件回落默认。键轨迹 + 未知键 lint 同 diagnostics（债-11）。 */
 [[nodiscard]] std::expected<SceneConfig, Error> loadSceneConfig(
@@ -610,6 +543,18 @@ std::expected<void, Error> overlayMaterialWiring(std::string_view scenePath, Sce
 		trace->read.emplace_back("physics.script");
 		if (const LuaTable physics = root.getTable("physics"); physics.valid())
 			readStr(physics, "script", cfg.physicsScript);
+		// P3-play 试玩控制器（可选顶层块 play）。与 physics 块同一形态：块不在 = 三个字段
+		// 保持默认 ⟹ `main:play` 一行都不接（qa/configs/village 与 mesh_cell 旧锚逐字节不变
+		// 的门关半边）。**这里只读"哪份脚本 + 两枚资产身份"**：速度/出生格/射程在脚本里，
+		// 配置侧不镜像玩法参数（两份真相改一处漏一处）。
+		trace->read.emplace_back("play.script");
+		trace->read.emplace_back("play.hero_asset");
+		trace->read.emplace_back("play.chest_asset");
+		if (const LuaTable play = root.getTable("play"); play.valid()) {
+			readStr(play, "script", cfg.playScript);
+			readUint(play, "hero_asset", cfg.playHeroAsset);
+			readUint(play, "chest_asset", cfg.playChestAsset);
+		}
 		trace->read.emplace_back("spin");
 		// 🔴 显式覆盖判据 = spin 键在场（不是比对值：spin 默认值 true，写不写必须可区分）。
 		cfg.spinOverridden = root["spin"].valid();
@@ -666,6 +611,7 @@ std::expected<void, Error> overlayMaterialWiring(std::string_view scenePath, Sce
 		parseLights(root, cfg, *trace);
 		if (auto r = parseEnvironment(root, cfg, *trace); !r)
 			return std::unexpected(r.error());
+		// 这三段的实现住在 scene_config_styles（拆的判据 = 装载期写入 vs 查询算法，见该模块文件头）
 		parseMaterialStyles(root, cfg, *trace);
 		parseStyleMap(root, "deferred_styles", cfg.deferredStyleMap, *trace);
 		parseStyleMap(root, "transparent_styles", cfg.transparentStyleMap, *trace);
