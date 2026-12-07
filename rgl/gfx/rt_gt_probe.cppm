@@ -234,19 +234,19 @@ std::expected<void, Error> RtGtProbe::Impl::allocateBuffers(size_t probeCount,
 	const vk::DeviceSize outBytes = static_cast<vk::DeviceSize>(pairs) * sizeof(RtGtProbeDirect);
 	const auto storageUsage =
 		vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
-	auto skyBuf = makeGtBuffer(dev, resources, skyBytes, storageUsage, true, "rt_gt_probe/sky");
-	auto dirBuf = makeGtBuffer(dev, resources, dirBytes, storageUsage, true, "rt_gt_probe/dirs");
-	auto colorBuf = makeGtBuffer(dev, resources, colorBytes, storageUsage, true,
-		"rt_gt_probe/colors");
-	auto probeBuf = makeGtBuffer(dev, resources, probeBytes, storageUsage, true,
-		"rt_gt_probe/probes");
-	auto normalBuf = makeGtBuffer(dev, resources, normalBytes, storageUsage, true,
-		"rt_gt_probe/normals");
+	auto skyBuf = makeGtBuffer(dev, resources, skyBytes, storageUsage, GtBufferMemory::HostWriteToGpu, "rt_gt_probe/sky");
+	auto dirBuf = makeGtBuffer(dev, resources, dirBytes, storageUsage, GtBufferMemory::HostWriteToGpu, "rt_gt_probe/dirs");
+	auto colorBuf = makeGtBuffer(dev, resources, colorBytes, storageUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_probe/colors");
+	auto probeBuf = makeGtBuffer(dev, resources, probeBytes, storageUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_probe/probes");
+	auto normalBuf = makeGtBuffer(dev, resources, normalBytes, storageUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_probe/normals");
 	auto outBuf = makeGtBuffer(dev, resources, outBytes,
-		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, false, "rt_gt_probe/out");
+		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, GtBufferMemory::GpuOnly, "rt_gt_probe/out");
 	auto stagingBuf = makeGtBuffer(dev, resources, outBytes,
 		vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eShaderDeviceAddress,
-		true, "rt_gt_probe/staging");
+		GtBufferMemory::GpuWriteToHost, "rt_gt_probe/staging");
 	if (!skyBuf || !dirBuf || !colorBuf || !probeBuf || !normalBuf || !outBuf || !stagingBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt probe: buffer 分配失败"});
 	skySamplesBuffer = std::move(*skyBuf);
@@ -341,12 +341,12 @@ std::expected<void, Error> RtGtProbe::Impl::buildSbt() {
 		return std::unexpected(std::move(sbt).error());
 	const auto sbtUsage = vk::BufferUsageFlagBits::eShaderBindingTableKHR
 		| vk::BufferUsageFlagBits::eShaderDeviceAddress;
-	auto sbtRay = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage, true,
-		"rt_gt_probe/sbt_raygen");
-	auto sbtMissBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage, true,
-		"rt_gt_probe/sbt_miss");
-	auto sbtHitBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage, true,
-		"rt_gt_probe/sbt_hit");
+	auto sbtRay = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_probe/sbt_raygen");
+	auto sbtMissBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_probe/sbt_miss");
+	auto sbtHitBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_probe/sbt_hit");
 	if (!sbtRay || !sbtMissBuf || !sbtHitBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt probe: SBT 三段分配失败"});
 	sbtRaygen = std::move(*sbtRay);

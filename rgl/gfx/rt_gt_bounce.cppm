@@ -202,19 +202,19 @@ std::expected<void, Error> RtGtBounce::Impl::prepare(const std::vector<RtGtSkyPr
 	const auto storageUsage = vk::BufferUsageFlagBits::eStorageBuffer
 		| vk::BufferUsageFlagBits::eShaderDeviceAddress;
 
-	auto probesBuf = makeGtBuffer(dev, resources, probeBytes, storageUsage, true,
-		"rt_gt_bounce/probes");
-	auto dirsBuf = makeGtBuffer(dev, resources, dirBytes, storageUsage, true,
-		"rt_gt_bounce/dirs");
-	auto colorsBuf = makeGtBuffer(dev, resources, colorBytes, storageUsage, true,
-		"rt_gt_bounce/colors");
+	auto probesBuf = makeGtBuffer(dev, resources, probeBytes, storageUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_bounce/probes");
+	auto dirsBuf = makeGtBuffer(dev, resources, dirBytes, storageUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_bounce/dirs");
+	auto colorsBuf = makeGtBuffer(dev, resources, colorBytes, storageUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_bounce/colors");
 	auto cellsBuf = makeGtBuffer(dev, resources, cellBytes,
-		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, false, "rt_gt_bounce/cells");
+		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, GtBufferMemory::GpuOnly, "rt_gt_bounce/cells");
 	auto hitsBuf = makeGtBuffer(dev, resources, hitBytes,
-		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, false, "rt_gt_bounce/hits");
+		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, GtBufferMemory::GpuOnly, "rt_gt_bounce/hits");
 	auto stagingBuf = makeGtBuffer(dev, resources, cellBytes + hitBytes,
 		vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eShaderDeviceAddress,
-		true, "rt_gt_bounce/staging");
+		GtBufferMemory::GpuWriteToHost, "rt_gt_bounce/staging");
 	if (!probesBuf || !dirsBuf || !colorsBuf || !cellsBuf || !hitsBuf || !stagingBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt bounce: 输入/输出 buffer 分配失败"});
 
@@ -223,12 +223,12 @@ std::expected<void, Error> RtGtBounce::Impl::prepare(const std::vector<RtGtSkyPr
 		return std::unexpected(std::move(sbt).error());
 	const auto sbtUsage = vk::BufferUsageFlagBits::eShaderBindingTableKHR
 		| vk::BufferUsageFlagBits::eShaderDeviceAddress;
-	auto sbtRay = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage, true,
-		"rt_gt_bounce/sbt_raygen");
-	auto sbtMissBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage, true,
-		"rt_gt_bounce/sbt_miss");
-	auto sbtHitBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage, true,
-		"rt_gt_bounce/sbt_hit");
+	auto sbtRay = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_bounce/sbt_raygen");
+	auto sbtMissBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_bounce/sbt_miss");
+	auto sbtHitBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_bounce/sbt_hit");
 	if (!sbtRay || !sbtMissBuf || !sbtHitBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt bounce: SBT 三段分配失败"});
 	probesBuffer = std::move(*probesBuf);

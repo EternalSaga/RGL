@@ -11,7 +11,7 @@ import rllogger;
 import vkerror;
 import vk_device;
 import VmaRaii;       // VmaDescriptorHeap（heap 引用类型 + getSlotCpuAddress/getDescriptorSize）
-import vulkan_utils;  // createImageBarrier（per-level 布局物化）
+import vulkan_utils;  // createImageBarrier + emitImageBarrier(s) + beginComputeHeapPass
 import shader;        // loadShaderSpv（mip_gen.comp.slang）
 
 namespace RGL {
@@ -143,35 +143,9 @@ std::expected<void, Error> MipGen::recordChain(vk::raii::CommandBuffer& cmd, VkI
 			return d;
 	}
 
-	const auto emitBarrier = [&](const vk::ImageMemoryBarrier2& b) {
-		VkDependencyInfo dep{};
-		dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-		dep.imageMemoryBarrierCount = 1;
-		dep.pImageMemoryBarriers = reinterpret_cast<const VkImageMemoryBarrier2*>(&b);
-		::vkCmdPipelineBarrier2(*cmd, &dep);
-	};
-
-	// heap host barrier（host 写描述符 + 共享 sampler → compute heap 读；eHost 不能在 render
-	// pass 内，本上传 CB 全程 pass 外——坑 8）
-	vk::MemoryBarrier2 heapBarrier{};
-	heapBarrier.srcStageMask = vk::PipelineStageFlagBits2::eHost;
-	heapBarrier.srcAccessMask = vk::AccessFlagBits2::eHostWrite;
-	heapBarrier.dstStageMask = vk::PipelineStageFlagBits2::eComputeShader;
-	heapBarrier.dstAccessMask = vk::AccessFlagBits2::eResourceHeapReadEXT |
-		vk::AccessFlagBits2::eSamplerHeapReadEXT;
-	vk::DependencyInfo heapDep{};
-	heapDep.setMemoryBarriers(heapBarrier);
-	cmd.pipelineBarrier2(heapDep);
-
-	// bind heap + sampler heap（一次，覆盖本 CB 全部 dispatch；reserved 声明 [0, reservedSlots)
-	// 不可用——本模块用的都是 ≥ reservedSlots 的用户槽）
-	const uint32_t descriptorSize = resourceHeap->getDescriptorSize();
-	vk::DeviceAddressRangeEXT heapRange{resourceHeap->getGpuAddress(), resourceHeap->getHeapSize()};
-	cmd.bindResourceHeapEXT(vk::BindHeapInfoEXT(heapRange, 0,
-		resourceHeap->getReservedSlots() * descriptorSize));
-	vk::DeviceAddressRangeEXT samplerRange{samplerHeap->getGpuAddress(), samplerHeap->getHeapSize()};
-	cmd.bindSamplerHeapEXT(vk::BindHeapInfoEXT(samplerRange, 0,
-		samplerHeap->getReservedSlots() * samplerHeap->getDescriptorSize()));
+	// heap pass 前导（host 写描述符 → compute heap 读的依赖 barrier + 绑两个 heap）；
+	// 🔴 access 位判据与"漏了会怎样"只在 beginComputeHeapPass 头注释，勿在此复述
+	beginComputeHeapPass(cmd, *resourceHeap, *samplerHeap);
 
 	std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	uint32_t dstW = w;
@@ -181,7 +155,7 @@ std::expected<void, Error> MipGen::recordChain(vk::raii::CommandBuffer& cmd, VkI
 		dstH = std::max(1u, dstH >> 1);
 
 		// level i：UNDEFINED→GENERAL（compute 写目标）
-		emitBarrier(RGL::createImageBarrier(image, vk::ImageLayout::eUndefined, vk::ImageLayout::eGeneral,
+		emitImageBarrier(cmd, RGL::createImageBarrier(image, vk::ImageLayout::eUndefined, vk::ImageLayout::eGeneral,
 			vk::ImageAspectFlagBits::eColor,
 			vk::PipelineStageFlagBits2::eBottomOfPipe, vk::PipelineStageFlagBits2::eComputeShader,
 			vk::AccessFlagBits2::eMemoryWrite, vk::AccessFlagBits2::eShaderWrite,
@@ -198,7 +172,7 @@ std::expected<void, Error> MipGen::recordChain(vk::raii::CommandBuffer& cmd, VkI
 			reinterpret_cast<const std::byte*>(&pushData), sizeof(pushData))));
 		cmd.dispatch((dstW + 7) / 8, (dstH + 7) / 8, 1);
 		// level i：GENERAL→SHADER_READ_ONLY（下级的采样源 / 渲染端最终布局）
-		emitBarrier(RGL::createImageBarrier(image, vk::ImageLayout::eGeneral, vk::ImageLayout::eShaderReadOnlyOptimal,
+		emitImageBarrier(cmd, RGL::createImageBarrier(image, vk::ImageLayout::eGeneral, vk::ImageLayout::eShaderReadOnlyOptimal,
 			vk::ImageAspectFlagBits::eColor,
 			vk::PipelineStageFlagBits2::eComputeShader, vk::PipelineStageFlagBits2::eComputeShader,
 			vk::AccessFlagBits2::eShaderWrite, vk::AccessFlagBits2::eShaderSampledRead,
@@ -219,13 +193,6 @@ void recordMipBlitChain2d(vk::raii::CommandBuffer& cmd, VkImage image, uint32_t 
 	uint32_t mipLevels) {
 	if (mipLevels <= 1)
 		return;
-	const auto emitBarrier = [&](const vk::ImageMemoryBarrier2* barriers, uint32_t count) {
-		VkDependencyInfo dep{};
-		dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-		dep.imageMemoryBarrierCount = count;
-		dep.pImageMemoryBarriers = reinterpret_cast<const VkImageMemoryBarrier2*>(barriers);  // hpp 与裸 struct 布局兼容
-		::vkCmdPipelineBarrier2(*cmd, &dep);
-	};
 	uint32_t srcW = w;  // 当前"源"级（level−1）尺寸，初值 = mip0
 	uint32_t srcH = h;
 	for (uint32_t level = 1; level < mipLevels; ++level) {
@@ -246,7 +213,7 @@ void recordMipBlitChain2d(vk::raii::CommandBuffer& cmd, VkImage image, uint32_t 
 				vk::PipelineStageFlagBits2::eBottomOfPipe, vk::PipelineStageFlagBits2::eTransfer,
 				vk::AccessFlagBits2::eMemoryWrite, vk::AccessFlagBits2::eTransferWrite,
 				level, 1, 0, 1)};
-		emitBarrier(pre.data(), 2);
+		emitImageBarriers(cmd, pre);
 		VkImageBlit region{};
 		region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1};
 		region.srcOffsets[0] = {0, 0, 0};
@@ -274,7 +241,7 @@ void recordMipBlitChain2d(vk::raii::CommandBuffer& cmd, VkImage image, uint32_t 
 				vk::PipelineStageFlagBits2::eTransfer, vk::PipelineStageFlagBits2::eFragmentShader,
 				vk::AccessFlagBits2::eTransferRead, vk::AccessFlagBits2::eShaderSampledRead,
 				level - 1, 1, 0, 1)};
-		emitBarrier(post.data(), 2);
+		emitImageBarriers(cmd, post);
 		srcW = dstW;
 		srcH = dstH;
 	}

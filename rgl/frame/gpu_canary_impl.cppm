@@ -103,11 +103,7 @@ void texelCanaryCheck(RGL::Resources& resources, const RGL::AssetTable& assets,
 			vk::ImageAspectFlagBits::eColor,
 			vk::PipelineStageFlagBits2::eFragmentShader, vk::PipelineStageFlagBits2::eTransfer,
 			vk::AccessFlagBits2::eShaderSampledRead, vk::AccessFlagBits2::eTransferRead);
-		VkDependencyInfo toSrcDep{};
-		toSrcDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-		toSrcDep.imageMemoryBarrierCount = 1;
-		toSrcDep.pImageMemoryBarriers = reinterpret_cast<const VkImageMemoryBarrier2*>(&toSrc);
-		::vkCmdPipelineBarrier2(*cmd, &toSrcDep);
+		emitImageBarrier(cmd, toSrc);
 		VkBufferImageCopy copy{};
 		copy.bufferOffset = static_cast<VkDeviceSize>(i * 4);
 		copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -119,11 +115,7 @@ void texelCanaryCheck(RGL::Resources& resources, const RGL::AssetTable& assets,
 			vk::ImageAspectFlagBits::eColor,
 			vk::PipelineStageFlagBits2::eTransfer, vk::PipelineStageFlagBits2::eFragmentShader,
 			vk::AccessFlagBits2::eTransferRead, vk::AccessFlagBits2::eShaderSampledRead);
-		VkDependencyInfo toReadDep{};
-		toReadDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-		toReadDep.imageMemoryBarrierCount = 1;
-		toReadDep.pImageMemoryBarriers = reinterpret_cast<const VkImageMemoryBarrier2*>(&toRead);
-		::vkCmdPipelineBarrier2(*cmd, &toReadDep);
+		emitImageBarrier(cmd, toRead);
 	}
 	cmd.end();
 	// ④ 提交 + 等待 + 比对（已知值不符 = 覆写/UAF 签名，见 kKnownTexels 注释）

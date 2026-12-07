@@ -265,31 +265,33 @@ std::expected<void, Error> RtGt::Impl::allocateBuffers(vk::DeviceSize rayBytes,
 	// -buffer-02601 拦下，故照探针同一条处置：usage 里带上 eShaderDeviceAddress）。
 	const auto storageUsage = vk::BufferUsageFlagBits::eStorageBuffer
 		| vk::BufferUsageFlagBits::eShaderDeviceAddress;
-	auto raysBuf = makeGtBuffer(dev, resources, rayBytes, storageUsage, true, "rt_gt/rays");
+	auto raysBuf = makeGtBuffer(dev, resources, rayBytes, storageUsage,
+		GtBufferMemory::HostWriteToGpu, "rt_gt/rays");
 	if (!raysBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
 			"rtgt: 射线 buffer 分配失败（{} 字节）", rayBytes)});
 	auto hitsBuf = makeGtBuffer(dev, resources, hitBytes,
-		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, false, "rt_gt/hits");
+		storageUsage | vk::BufferUsageFlagBits::eTransferSrc,
+		GtBufferMemory::GpuOnly, "rt_gt/hits");
 	if (!hitsBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
 			"rtgt: 命中 buffer 分配失败（{} 字节）", hitBytes)});
 	auto stagingBuf = makeGtBuffer(dev, resources, hitBytes,
 		vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eShaderDeviceAddress,
-		true, "rt_gt/staging");
+		GtBufferMemory::GpuWriteToHost, "rt_gt/staging");
 	if (!stagingBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
 			"rtgt: staging buffer 分配失败（{} 字节）", hitBytes)});
 	// SBT 三段各一枚（决策 2）：段与段之间没有任何互相牵连的偏移要算。
 	const auto sbtUsage = vk::BufferUsageFlagBits::eShaderBindingTableKHR
 		| vk::BufferUsageFlagBits::eShaderDeviceAddress;
-	auto sbtRay = makeGtBuffer(dev, resources, sbtBytes, sbtUsage, true, "rt_gt/sbt_raygen");
+	auto sbtRay = makeGtBuffer(dev, resources, sbtBytes, sbtUsage, GtBufferMemory::HostWriteToGpu, "rt_gt/sbt_raygen");
 	if (!sbtRay)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt: SBT raygen 段分配失败"});
-	auto sbtMissBuf = makeGtBuffer(dev, resources, sbtBytes, sbtUsage, true, "rt_gt/sbt_miss");
+	auto sbtMissBuf = makeGtBuffer(dev, resources, sbtBytes, sbtUsage, GtBufferMemory::HostWriteToGpu, "rt_gt/sbt_miss");
 	if (!sbtMissBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt: SBT miss 段分配失败"});
-	auto sbtHitBuf = makeGtBuffer(dev, resources, sbtBytes, sbtUsage, true, "rt_gt/sbt_hit");
+	auto sbtHitBuf = makeGtBuffer(dev, resources, sbtBytes, sbtUsage, GtBufferMemory::HostWriteToGpu, "rt_gt/sbt_hit");
 	if (!sbtHitBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt: SBT hit 段分配失败"});
 	raysBuffer = std::move(*raysBuf);

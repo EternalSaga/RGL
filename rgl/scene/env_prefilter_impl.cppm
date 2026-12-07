@@ -11,7 +11,7 @@ import rllogger;
 import vkerror;
 import vk_device;
 import VmaRaii;       // VmaDescriptorHeap（heap 引用类型 + getSlotCpuAddress/getDescriptorSize）
-import vulkan_utils;  // createImageBarrier（per-level 布局物化）
+import vulkan_utils;  // createImageBarrier + emitImageBarrier + beginComputeHeapPass
 import shader;        // loadShaderSpv（env_prefilter.comp.slang）
 
 namespace RGL {
@@ -182,35 +182,9 @@ std::expected<void, Error> EnvPrefilter::recordPrefilter(vk::raii::CommandBuffer
 			return d;
 	}
 
-	const auto emitBarrier = [&](const vk::ImageMemoryBarrier2& b) {
-		VkDependencyInfo dep{};
-		dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-		dep.imageMemoryBarrierCount = 1;
-		dep.pImageMemoryBarriers = reinterpret_cast<const VkImageMemoryBarrier2*>(&b);
-		::vkCmdPipelineBarrier2(*cmd, &dep);
-	};
-
-	// heap host barrier（host 写描述符 + 共享 sampler → compute heap 读；eHost 不能在 render
-	// pass 内，本上传 CB 全程 pass 外——坑 8）
-	vk::MemoryBarrier2 heapBarrier{};
-	heapBarrier.srcStageMask = vk::PipelineStageFlagBits2::eHost;
-	heapBarrier.srcAccessMask = vk::AccessFlagBits2::eHostWrite;
-	heapBarrier.dstStageMask = vk::PipelineStageFlagBits2::eComputeShader;
-	heapBarrier.dstAccessMask = vk::AccessFlagBits2::eResourceHeapReadEXT |
-		vk::AccessFlagBits2::eSamplerHeapReadEXT;
-	vk::DependencyInfo heapDep{};
-	heapDep.setMemoryBarriers(heapBarrier);
-	cmd.pipelineBarrier2(heapDep);
-
-	// bind heap + sampler heap（一次，覆盖本 CB 全部 dispatch；reserved 声明 [0, reservedSlots)
-	// 不可用——本模块用的都是 ≥ reservedSlots 的用户槽）
-	const uint32_t descriptorSize = resourceHeap->getDescriptorSize();
-	vk::DeviceAddressRangeEXT heapRange{resourceHeap->getGpuAddress(), resourceHeap->getHeapSize()};
-	cmd.bindResourceHeapEXT(vk::BindHeapInfoEXT(heapRange, 0,
-		resourceHeap->getReservedSlots() * descriptorSize));
-	vk::DeviceAddressRangeEXT samplerRange{samplerHeap->getGpuAddress(), samplerHeap->getHeapSize()};
-	cmd.bindSamplerHeapEXT(vk::BindHeapInfoEXT(samplerRange, 0,
-		samplerHeap->getReservedSlots() * samplerHeap->getDescriptorSize()));
+	// heap pass 前导（host 写描述符 → compute heap 读的依赖 barrier + 绑两个 heap）；
+	// 🔴 access 位判据与"漏了会怎样"只在 beginComputeHeapPass 头注释，勿在此复述
+	beginComputeHeapPass(cmd, *resourceHeap, *samplerHeap);
 
 	std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	for (uint32_t level = 1; level < mipLevels; ++level) {
@@ -221,7 +195,7 @@ std::expected<void, Error> EnvPrefilter::recordPrefilter(vk::raii::CommandBuffer
 		// blit 链留下的，不再是 UNDEFINED——level ≥1 现在必须先有内容，逐样本 LOD 才读得到）。
 		// srcAccess 带 SampledRead：本级在**更早的 dispatch** 里被当作源读过（level < i 的视图
 		// 覆盖 [level+1, L) ⊇ {i}）⟹ 这是 WAR 依赖，缺它 = 读写重叠（syncval hazard）。
-		emitBarrier(RGL::createImageBarrier(cubeImage, vk::ImageLayout::eShaderReadOnlyOptimal,
+		emitImageBarrier(cmd, RGL::createImageBarrier(cubeImage, vk::ImageLayout::eShaderReadOnlyOptimal,
 			vk::ImageLayout::eGeneral, vk::ImageAspectFlagBits::eColor,
 			vk::PipelineStageFlagBits2::eComputeShader, vk::PipelineStageFlagBits2::eComputeShader,
 			vk::AccessFlagBits2::eShaderSampledRead, vk::AccessFlagBits2::eShaderWrite,
@@ -241,7 +215,7 @@ std::expected<void, Error> EnvPrefilter::recordPrefilter(vk::raii::CommandBuffer
 		cmd.dispatch((levelFs + 7) / 8, (levelFs + 7) / 8, 6);
 		// level i：GENERAL→SHADER_READ_ONLY（渲染端最终布局；也是**下一个 dispatch 能把它当
 		// 盒式源读**的前提，与上面那条 SRO→GENERAL 成对）
-		emitBarrier(RGL::createImageBarrier(cubeImage, vk::ImageLayout::eGeneral,
+		emitImageBarrier(cmd, RGL::createImageBarrier(cubeImage, vk::ImageLayout::eGeneral,
 			vk::ImageLayout::eShaderReadOnlyOptimal, vk::ImageAspectFlagBits::eColor,
 			vk::PipelineStageFlagBits2::eComputeShader, vk::PipelineStageFlagBits2::eFragmentShader,
 			vk::AccessFlagBits2::eShaderWrite, vk::AccessFlagBits2::eShaderSampledRead,

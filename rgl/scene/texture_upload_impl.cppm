@@ -51,10 +51,10 @@ void fillLinearStaging(vk::raii::Device& dev, RGL::VmaImage& staging,
  * 录 mip0 上传 + compute mip 链进 cmd（Phase 8 ③b）：staging UNDEFINED→SRC + 目标图
  * mip0 UNDEFINED→TRANSFER_DST → 拷贝 mip0 → mip0 →SHADER_READ_ONLY → mipLevels>1 时
  * MipGen::recordChain 续录 level 1..L−1 链（per-level barrier + dispatch，见 mip_gen）。
- * 裸 C barrier（v341 的 vk::DependencyInfo wrapper 缺 stage/access 字段，勿用 hpp
- * 包装类；现行 spec v1.4.360：DependencyInfo 无 stage/access 字段，全部由 barrier
- * 自身携带）。mip0 的 SRO 过渡 dstStage = COMPUTE——同 CB 内首个消费者 = 下级 mip
- * 的 compute 采样（渲染端 fragment 消费在后续提交，fence 同步）。
+ * stage/access 全部由 barrier 自身携带（sync2 的 DependencyInfo 只有三类 barrier 数组，没有
+ * stage/access 字段）；发屏障走 vulkan_utils::emitImageBarrier(s)。mip0 的 SRO 过渡 dstStage
+ * = COMPUTE——同 CB 内首个消费者 = 下级 mip 的 compute 采样（渲染端 fragment 消费在后续提交，
+ * fence 同步）。
  * @param cmd 目标命令缓冲（录制中）
  * @param staging linear staging 图
  * @param image 目标图（mip0 = 拷贝目标；level ≥1 = mip 链目标）
@@ -82,11 +82,7 @@ std::expected<void, Error> recordMipZeroAndChain(vk::raii::CommandBuffer& cmd,
 		vk::PipelineStageFlagBits2::eBottomOfPipe, vk::PipelineStageFlagBits2::eTransfer,
 		vk::AccessFlagBits2::eMemoryWrite, vk::AccessFlagBits2::eTransferWrite);
 	std::array<vk::ImageMemoryBarrier2, 2> uploadBarriers{toSrcBarrier, toDstBarrier};
-	VkDependencyInfo toDstDep{};
-	toDstDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-	toDstDep.imageMemoryBarrierCount = 2;
-	toDstDep.pImageMemoryBarriers = reinterpret_cast<const VkImageMemoryBarrier2*>(uploadBarriers.data());  // hpp wrapper 与裸 struct 布局兼容（hpp 自身转换同法）
-	::vkCmdPipelineBarrier2(*cmd, &toDstDep);
+	emitImageBarriers(cmd, uploadBarriers);
 	// 裸 C 拷贝（同帧内回读拷贝风格）
 	VkImageCopy copyRegion{};
 	copyRegion.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};  // aspect, mip, baseArrayLayer, layerCount
@@ -101,11 +97,7 @@ std::expected<void, Error> recordMipZeroAndChain(vk::raii::CommandBuffer& cmd,
 		vk::ImageAspectFlagBits::eColor,
 		vk::PipelineStageFlagBits2::eTransfer, vk::PipelineStageFlagBits2::eComputeShader,
 		vk::AccessFlagBits2::eTransferWrite, vk::AccessFlagBits2::eShaderSampledRead);
-	VkDependencyInfo toReadDep{};
-	toReadDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-	toReadDep.imageMemoryBarrierCount = 1;
-	toReadDep.pImageMemoryBarriers = reinterpret_cast<const VkImageMemoryBarrier2*>(&toReadBarrier);
-	::vkCmdPipelineBarrier2(*cmd, &toReadDep);
+	emitImageBarrier(cmd, toReadBarrier);
 	// Phase 8 ③b：mip 链（level ≥1；1×1 / 单级图跳过）。sRGB = LINEAR blit 链（RADV
 	// SRGB 无 STORAGE_IMAGE 能力，见 uploadTexture usage 注释）；UNORM = compute 链
 	if (mipLevels > 1) {
@@ -151,8 +143,8 @@ vk::Format selectUploadFormat(RGL::DeviceContext& device, bool linear, const cha
  * （basisu `cFlagGenMipsClamp`，与 UASTC 的感知色差同一套权重），在 GPU 上重算一遍就会与
  * 磁盘缓存里的字节分家——那等于缓存判据失效。
  *
- * 🔴 裸 C barrier/copy：本 spec 的 `vk::DependencyInfo` 与 `vk::BufferMemoryBarrier2` 两个 hpp
- * wrapper 都缺 stage/access 字段（recordMipZeroAndChain 的注释早记过这条坑，勿改回 hpp 包装类）。
+ * barrier 走 hpp wrapper（buffer + image 两类合并成同一条 pipeline barrier，合并理由见
+ * 函数体注释）；拷贝仍是裸 C 入口 `vkCmdCopyBufferToImage`（与 blit 链同一条命令风格）。
  * @param cmd 目标命令缓冲（录制中）
  * @param buffer 装了全 mip 链的 host-visible buffer（调用方已 memcpy）
  * @param image 目标 BC 图（UNDEFINED 布局）
@@ -163,12 +155,11 @@ void recordBcChainUpload(vk::raii::CommandBuffer& cmd, const RGL::VmaBuffer& buf
 	RGL::VmaImage& image, const RGL::BcImage& bc, vk::DeviceSize bufferBytes) {
 	// host 写 → transfer 读（本机 CPU_TO_GPU 是 HOST_COHERENT，这条屏障不承载正确性、
 	// 承载的是"意图可被 VVL 读懂"）+ 图 UNDEFINED→TRANSFER_DST。
-	VkBufferMemoryBarrier2 hostToTransfer{};
-	hostToTransfer.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
-	hostToTransfer.srcStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-	hostToTransfer.srcAccessMask = VK_ACCESS_2_HOST_WRITE_BIT;
-	hostToTransfer.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-	hostToTransfer.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+	vk::BufferMemoryBarrier2 hostToTransfer{};
+	hostToTransfer.srcStageMask = vk::PipelineStageFlagBits2::eHost;
+	hostToTransfer.srcAccessMask = vk::AccessFlagBits2::eHostWrite;
+	hostToTransfer.dstStageMask = vk::PipelineStageFlagBits2::eTransfer;
+	hostToTransfer.dstAccessMask = vk::AccessFlagBits2::eTransferRead;
 	hostToTransfer.buffer = buffer.buffer;
 	hostToTransfer.size = bufferBytes;
 	// 🔴 两条屏障都必须覆盖**全 mip 链**（末两参 = baseMipLevel / levelCount，默认 1）。
@@ -182,14 +173,13 @@ void recordBcChainUpload(vk::raii::CommandBuffer& cmd, const RGL::VmaBuffer& buf
 		vk::PipelineStageFlagBits2::eBottomOfPipe, vk::PipelineStageFlagBits2::eTransfer,
 		vk::AccessFlagBits2::eMemoryWrite, vk::AccessFlagBits2::eTransferWrite, 0, bc.levels);
 	std::array<vk::ImageMemoryBarrier2, 1> imageBarriers{toDstBarrier};
-	VkDependencyInfo toDstDep{};
-	toDstDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-	toDstDep.bufferMemoryBarrierCount = 1;
-	toDstDep.pBufferMemoryBarriers = &hostToTransfer;
-	toDstDep.imageMemoryBarrierCount = 1;
-	toDstDep.pImageMemoryBarriers =
-		reinterpret_cast<const VkImageMemoryBarrier2*>(imageBarriers.data());
-	::vkCmdPipelineBarrier2(*cmd, &toDstDep);
+	// buffer + image 两类 barrier 合并成**同一条** pipeline barrier：它们表达同一个依赖点
+	// （host 写完了、transfer 可以读），一次声明一次过。image-only 的 emitImageBarriers 装不下
+	// buffer 那条，故这里保留 vk::DependencyInfo 手工组——仍是 hpp wrapper，不是裸 C API。
+	vk::DependencyInfo toDstDep{};
+	toDstDep.setBufferMemoryBarriers(hostToTransfer);
+	toDstDep.setImageMemoryBarriers(imageBarriers);
+	cmd.pipelineBarrier2(toDstDep);
 
 	// 逐 level 拷贝（bufferRowLength/Height = 0 = 紧排，与编码器"级间紧排无 padding"同口径）
 	for (uint32_t level = 0; level < bc.levels; ++level) {
@@ -211,11 +201,7 @@ void recordBcChainUpload(vk::raii::CommandBuffer& cmd, const RGL::VmaBuffer& buf
 		vk::ImageAspectFlagBits::eColor,
 		vk::PipelineStageFlagBits2::eTransfer, vk::PipelineStageFlagBits2::eBottomOfPipe,
 		vk::AccessFlagBits2::eTransferWrite, vk::AccessFlagBits2::eNone, 0, bc.levels);
-	VkDependencyInfo toReadDep{};
-	toReadDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-	toReadDep.imageMemoryBarrierCount = 1;
-	toReadDep.pImageMemoryBarriers = reinterpret_cast<const VkImageMemoryBarrier2*>(&toReadBarrier);
-	::vkCmdPipelineBarrier2(*cmd, &toReadDep);
+	emitImageBarrier(cmd, toReadBarrier);
 }
 
 

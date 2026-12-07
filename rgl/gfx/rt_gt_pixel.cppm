@@ -230,14 +230,14 @@ std::expected<void, Error> RtGtPixel::Impl::ensurePixelBuffers(uint32_t pixelCou
 		static_cast<vk::DeviceSize>(pixelCount) * sizeof(RtGtPixelDirectRgba);  // 16B/像素（RGBA32F 块布局，见契约注释）
 	const auto storageUsage = vk::BufferUsageFlagBits::eStorageBuffer
 		| vk::BufferUsageFlagBits::eShaderDeviceAddress;
-	auto pos = makeGtBuffer(dev, resources, posBytes, storageUsage, true, "rt_gt_pixel/pos");
-	auto normal = makeGtBuffer(dev, resources, normalBytes, storageUsage, true,
-		"rt_gt_pixel/normal");
+	auto pos = makeGtBuffer(dev, resources, posBytes, storageUsage, GtBufferMemory::HostWriteToGpu, "rt_gt_pixel/pos");
+	auto normal = makeGtBuffer(dev, resources, normalBytes, storageUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_pixel/normal");
 	auto out = makeGtBuffer(dev, resources, outBytes,
-		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, false, "rt_gt_pixel/out");
+		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, GtBufferMemory::GpuOnly, "rt_gt_pixel/out");
 	auto staging = makeGtBuffer(dev, resources, outBytes,
 		vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eShaderDeviceAddress,
-		true, "rt_gt_pixel/staging");
+		GtBufferMemory::GpuWriteToHost, "rt_gt_pixel/staging");
 	if (!pos || !normal || !out || !staging)
 		return std::unexpected(Error{ErrorCode::VulkanError,
 			fmt::format("rtgt pixel: 像素 buffer 分配失败（{} px）", pixelCount)});
@@ -300,14 +300,14 @@ std::expected<void, Error> RtGtPixel::Impl::createInputBuffers(size_t skySamples
 	const auto storageUsage = vk::BufferUsageFlagBits::eStorageBuffer
 		| vk::BufferUsageFlagBits::eShaderDeviceAddress;
 	auto skyBuf = makeGtBuffer(dev, resources,
-		static_cast<vk::DeviceSize>(skySamples * sizeof(RtGtSkySample)), storageUsage, true,
-		"rt_gt_pixel/sky");
+		static_cast<vk::DeviceSize>(skySamples * sizeof(RtGtSkySample)), storageUsage,
+		GtBufferMemory::HostWriteToGpu, "rt_gt_pixel/sky");
 	auto dirBuf = makeGtBuffer(dev, resources,
-		static_cast<vk::DeviceSize>(dirs * sizeof(RtGtDirection)), storageUsage, true,
-		"rt_gt_pixel/dirs");
+		static_cast<vk::DeviceSize>(dirs * sizeof(RtGtDirection)), storageUsage,
+		GtBufferMemory::HostWriteToGpu, "rt_gt_pixel/dirs");
 	auto colorBuf = makeGtBuffer(dev, resources,
-		static_cast<vk::DeviceSize>(colors * sizeof(RtgiProbeGridColor)), storageUsage, true,
-		"rt_gt_pixel/colors");
+		static_cast<vk::DeviceSize>(colors * sizeof(RtgiProbeGridColor)), storageUsage,
+		GtBufferMemory::HostWriteToGpu, "rt_gt_pixel/colors");
 	if (!skyBuf || !dirBuf || !colorBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt pixel: 输入表 buffer 分配失败"});
 	skySamplesBuffer = std::move(*skyBuf);
@@ -364,12 +364,12 @@ std::expected<void, Error> RtGtPixel::Impl::buildSbt() {
 		return std::unexpected(std::move(sbt).error());
 	const auto sbtUsage = vk::BufferUsageFlagBits::eShaderBindingTableKHR
 		| vk::BufferUsageFlagBits::eShaderDeviceAddress;
-	auto sbtRay = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage, true,
-		"rt_gt_pixel/sbt_raygen");
-	auto sbtMissBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage, true,
-		"rt_gt_pixel/sbt_miss");
-	auto sbtHitBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage, true,
-		"rt_gt_pixel/sbt_hit");
+	auto sbtRay = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_pixel/sbt_raygen");
+	auto sbtMissBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_pixel/sbt_miss");
+	auto sbtHitBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_pixel/sbt_hit");
 	if (!sbtRay || !sbtMissBuf || !sbtHitBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt pixel: SBT 三段分配失败"});
 	sbtRaygen = std::move(*sbtRay);

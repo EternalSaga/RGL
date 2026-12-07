@@ -211,30 +211,30 @@ std::expected<void, Error> RtGtSky::Impl::prepare(const std::vector<RtGtSkySampl
 		| vk::BufferUsageFlagBits::eShaderDeviceAddress;
 
 	// ── ① 八块 buffer（内存方向：输入 host→GPU，cell GPU→GPU，staging GPU→host）──
-	auto samplesBuf = makeGtBuffer(dev, resources, sampleBytes, storageUsage, true,
-		"rt_gt_sky/samples");
+	auto samplesBuf = makeGtBuffer(dev, resources, sampleBytes, storageUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_sky/samples");
 	if (!samplesBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
 			"rtgt sky: 采样表 buffer 分配失败（{} 字节）", sampleBytes)});
-	auto probesBuf = makeGtBuffer(dev, resources, probeBytes, storageUsage, true,
-		"rt_gt_sky/probes");
+	auto probesBuf = makeGtBuffer(dev, resources, probeBytes, storageUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_sky/probes");
 	if (!probesBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt sky: 探针坐标 buffer 分配失败"});
 	auto cellsBuf = makeGtBuffer(dev, resources, cellBytes,
-		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, false, "rt_gt_sky/cells");
+		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, GtBufferMemory::GpuOnly, "rt_gt_sky/cells");
 	if (!cellsBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt sky: 遮挡 cell buffer 分配失败"});
 	auto unoccBuf = makeGtBuffer(dev, resources, cellBytes,
-		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, false, "rt_gt_sky/cells_unocc");
+		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, GtBufferMemory::GpuOnly, "rt_gt_sky/cells_unocc");
 	if (!unoccBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt sky: 自证 cell buffer 分配失败"});
 	auto hitsBuf = makeGtBuffer(dev, resources, hitBytes,
-		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, false, "rt_gt_sky/hits");
+		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, GtBufferMemory::GpuOnly, "rt_gt_sky/hits");
 	if (!hitsBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt sky: 命中事实 buffer 分配失败"});
 	auto stagingBuf = makeGtBuffer(dev, resources, 2u * cellBytes + hitBytes,
 		vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eShaderDeviceAddress,
-		true, "rt_gt_sky/staging");
+		GtBufferMemory::GpuWriteToHost, "rt_gt_sky/staging");
 	if (!stagingBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt sky: staging buffer 分配失败"});
 
@@ -243,12 +243,12 @@ std::expected<void, Error> RtGtSky::Impl::prepare(const std::vector<RtGtSkySampl
 		return std::unexpected(std::move(sbt).error());
 	const auto sbtUsage = vk::BufferUsageFlagBits::eShaderBindingTableKHR
 		| vk::BufferUsageFlagBits::eShaderDeviceAddress;
-	auto sbtRay = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage, true,
-		"rt_gt_sky/sbt_raygen");
-	auto sbtMissBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage, true,
-		"rt_gt_sky/sbt_miss");
-	auto sbtHitBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage, true,
-		"rt_gt_sky/sbt_hit");
+	auto sbtRay = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_sky/sbt_raygen");
+	auto sbtMissBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_sky/sbt_miss");
+	auto sbtHitBuf = makeGtBuffer(dev, resources, sbt->segmentBytes, sbtUsage,
+	GtBufferMemory::HostWriteToGpu, "rt_gt_sky/sbt_hit");
 	if (!sbtRay || !sbtMissBuf || !sbtHitBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt sky: SBT 三段分配失败"});
 	samplesBuffer = std::move(*samplesBuf);

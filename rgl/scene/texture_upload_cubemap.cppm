@@ -113,18 +113,6 @@ std::expected<CubeImages, Error> createCubeImages(RGL::Resources& resources, uin
 	return out;
 }
 
-/** 单条 ImageMemoryBarrier2 包成 VkDependencyInfo 提交（recordCubeUpload 的 emitBarrier 与
- * cubeCanary 的 rbEmit 两处逻辑逐字相同、仅命令缓冲不同 → 提升为文件内共用 helper）。
- * @param cmd 目标命令缓冲（原 lambda 捕获的 *cmd / *rbCmd）
- * @param barrier 单条 image barrier（内部 reinterpret 为 C 结构喂 vkCmdPipelineBarrier2） */
-void emitSingleBarrier(VkCommandBuffer cmd, const vk::ImageMemoryBarrier2& barrier) {
-	VkDependencyInfo dep{};
-	dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-	dep.imageMemoryBarrierCount = 1;
-	dep.pImageMemoryBarriers = reinterpret_cast<const VkImageMemoryBarrier2*>(&barrier);
-	::vkCmdPipelineBarrier2(cmd, &dep);
-}
-
 /** CPU 侧按行距把 6 面源像素逐行 memcpy 进各自 linear staging（staging 行距经
  * vkGetImageSubresourceLayout 取 rowPitch/offset；源面行距 = size×bytesPerTexel）。
  * @param device 设备（取 vk::raii::Device 查 subresource layout）
@@ -173,11 +161,7 @@ void recordCubeBarriersAndCopies(vk::raii::CommandBuffer& cmd, CubeImages& image
 		vk::PipelineStageFlagBits2::eBottomOfPipe, vk::PipelineStageFlagBits2::eTransfer,
 		vk::AccessFlagBits2::eMemoryWrite, vk::AccessFlagBits2::eTransferWrite,
 		0, mipLevels, 0, 6));  // 全 mip（见函数头：GGX 分支的盒式 blit 链也要 DST）
-	VkDependencyInfo toDstDep{};
-	toDstDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-	toDstDep.imageMemoryBarrierCount = static_cast<uint32_t>(uploadBarriers.size());
-	toDstDep.pImageMemoryBarriers = reinterpret_cast<const VkImageMemoryBarrier2*>(uploadBarriers.data());
-	::vkCmdPipelineBarrier2(*cmd, &toDstDep);
+	emitImageBarriers(cmd, uploadBarriers);
 
 	VkImageCopy copyRegion{};
 	copyRegion.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -270,7 +254,7 @@ void recordMipBlitChainCube(vk::raii::CommandBuffer& cmd, CubeImages& images, ui
 	// mip 链（8-bit / 非预滤波）：level i−1 先 DST→SRC，再 6 面 blit 到 level i（同图不同
 	// subresource 不重叠，spec 允许；滤镜见 CubeFormat::mipFilter 注）
 	for (uint32_t level = 1; level < mipLevels; ++level) {
-		emitSingleBarrier(*cmd, RGL::createImageBarrier(
+		emitImageBarrier(cmd, RGL::createImageBarrier(
 			*images.image, vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eTransferSrcOptimal,
 			vk::ImageAspectFlagBits::eColor,
 			vk::PipelineStageFlagBits2::eTransfer, vk::PipelineStageFlagBits2::eTransfer,
@@ -292,12 +276,12 @@ void recordMipBlitChainCube(vk::raii::CommandBuffer& cmd, CubeImages& images, ui
 	}
 	// → SHADER_READ_ONLY：level 0..L−2 停在 TRANSFER_SRC（blit 源），末级停 TRANSFER_DST
 	if (mipLevels > 1)
-		emitSingleBarrier(*cmd, RGL::createImageBarrier(*images.image, vk::ImageLayout::eTransferSrcOptimal,
+		emitImageBarrier(cmd, RGL::createImageBarrier(*images.image, vk::ImageLayout::eTransferSrcOptimal,
 			vk::ImageLayout::eShaderReadOnlyOptimal, vk::ImageAspectFlagBits::eColor,
 			vk::PipelineStageFlagBits2::eTransfer, vk::PipelineStageFlagBits2::eFragmentShader,
 			vk::AccessFlagBits2::eTransferRead, vk::AccessFlagBits2::eShaderSampledRead,
 			0, mipLevels - 1, 0, 6));
-	emitSingleBarrier(*cmd, RGL::createImageBarrier(*images.image, vk::ImageLayout::eTransferDstOptimal,
+	emitImageBarrier(cmd, RGL::createImageBarrier(*images.image, vk::ImageLayout::eTransferDstOptimal,
 		vk::ImageLayout::eShaderReadOnlyOptimal, vk::ImageAspectFlagBits::eColor,
 		vk::PipelineStageFlagBits2::eTransfer, vk::PipelineStageFlagBits2::eFragmentShader,
 		vk::AccessFlagBits2::eTransferWrite, vk::AccessFlagBits2::eShaderSampledRead,
@@ -437,14 +421,14 @@ void cubeCanary(RGL::Resources& resources, RGL::DeviceContext& device, CubeImage
 		*device.getGraphicsCommandPool(), vk::CommandBufferLevel::ePrimary, 1});
 	auto rbCmd = std::move(rbCmdAlloc[0]);
 	rbCmd.begin(vk::CommandBufferBeginInfo{});
-	emitSingleBarrier(*rbCmd, RGL::createImageBarrier(*images.image, vk::ImageLayout::eShaderReadOnlyOptimal,
+	emitImageBarrier(rbCmd, RGL::createImageBarrier(*images.image, vk::ImageLayout::eShaderReadOnlyOptimal,
 		vk::ImageLayout::eTransferSrcOptimal, vk::ImageAspectFlagBits::eColor,
 		vk::PipelineStageFlagBits2::eFragmentShader, vk::PipelineStageFlagBits2::eTransfer,
 		vk::AccessFlagBits2::eShaderSampledRead, vk::AccessFlagBits2::eTransferRead,
 		0, 1, 0, 6));
 	::vkCmdCopyImageToBuffer(*rbCmd, *images.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
 		*rb, static_cast<uint32_t>(copies.size()), copies.data());
-	emitSingleBarrier(*rbCmd, RGL::createImageBarrier(*images.image, vk::ImageLayout::eTransferSrcOptimal,
+	emitImageBarrier(rbCmd, RGL::createImageBarrier(*images.image, vk::ImageLayout::eTransferSrcOptimal,
 		vk::ImageLayout::eShaderReadOnlyOptimal, vk::ImageAspectFlagBits::eColor,
 		vk::PipelineStageFlagBits2::eTransfer, vk::PipelineStageFlagBits2::eFragmentShader,
 		vk::AccessFlagBits2::eTransferRead, vk::AccessFlagBits2::eShaderSampledRead,

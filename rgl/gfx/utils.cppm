@@ -7,6 +7,7 @@ import rlstd;
 import rlvk;
 import rllogger;
 import vkerror;
+import VmaRaii;  // VmaDescriptorHeap（beginComputeHeapPass 要吃 heap 引用；已核实 VmaRaii 不 import 本模块，无环）
 
 namespace RGL {
 
@@ -398,6 +399,73 @@ createImageBarrier(VkImage image, vk::ImageLayout oldLayout,
 	barrier.srcStageMask = srcStage;
 	barrier.dstStageMask = dstStage;
 	return barrier;
+}
+
+/**
+ * 发 N 条 sync2 **image** barrier（`std::array` / `std::vector` / `std::span` 都能直接传）。
+ *
+ * 为什么必须有这个助手：`vk::DependencyInfo` 的 sType 由 hpp 的默认成员初始化带出、vk::→Vk 的
+ * 指针转换也由它做——原先 11 处手写 `VkDependencyInfo` + `imageMemoryBarrierCount` +
+ * `reinterpret_cast<const VkImageMemoryBarrier2*>` 的两种失误形态（漏 sType、指错元素类型）
+ * 在调用点**结构上写不出来**。本仓主流写法早就是这个（先例 `rtgi_bake_gpu.cppm` 的
+ * `dep.setImageMemoryBarriers(bars); cmd.pipelineBarrier2(dep);`），那 11 处是漂出来的少数派。
+ * ⚠ barrier 内存须在 `pipelineBarrier2` 返回前有效：本助手同步取用、不跨语句持有，故
+ *   `createImageBarrier(...)` 返回的临时量可以直接传（它活到整条表达式结束）。
+ * @param cmd 录制中的命令缓冲
+ * @param barriers image barrier 序列（**调用方保证非空**：空序列仍会发一条不含任何 barrier 的
+ *   `vkCmdPipelineBarrier2`，spec 合法但等于在命令流里留一条无意义命令）
+ */
+export void emitImageBarriers(vk::raii::CommandBuffer& cmd,
+	std::span<const vk::ImageMemoryBarrier2> barriers) {
+	vk::DependencyInfo dep{};
+	dep.setImageMemoryBarriers(barriers);
+	cmd.pipelineBarrier2(dep);
+}
+
+/** 发一条 sync2 image barrier（多条见 `emitImageBarriers`；省去调用点自己摆数组）。
+ *  单条版把 barrier **拷进**局部数组再交 span 版，所以入参可以是临时量。 */
+export void emitImageBarrier(vk::raii::CommandBuffer& cmd, const vk::ImageMemoryBarrier2& barrier) {
+	const std::array<vk::ImageMemoryBarrier2, 1> one{barrier};
+	emitImageBarriers(cmd, one);
+}
+
+/**
+ * descriptor-heap compute pass 的**前导**：host→compute heap 依赖 barrier + 绑定两个 heap。
+ *
+ * 为什么必须单源（mip_gen 与 env_prefilter 的这段曾逐字相同 21 行）：它承载的不是一般胶水，
+ * 是一条编译器与 VVL 都不兜底的同步事实——见下面 🔴。
+ * 🔴 dstAccessMask 必须**同时**含 `eResourceHeapReadEXT | eSamplerHeapReadEXT`：两个 heap 各有
+ *    专属 access 位，只写 resource 那个时 sampler 描述符的 host write 未同步到 GPU ⟹ sampler
+ *    读到未初始化内存、**采样恒 garbage**（实录 = `vkrenderer_passrec.cppm` 帧路径版那条 barrier
+ *    的注释记的「Phase 3 黑屏根因」，7e1abce 修）。那条帧路径版 dstStage = eAllGraphics 且多
+ *    `eTransferRead`（⑥.5 的 `vkCmdCopyBuffer` 要读 host-mapped staging），**语义不同、不并进来**。
+ * ⚠ eHost 阶段不能在 render pass 内——调用方的 CB 必须全程 pass 外（本仓的上传/预滤波 CB 均是，
+ *    这条是 docs/DESCRIPTOR_HEAP_SPEC.md 坑 8）。
+ * 绑定语义：一次绑定覆盖整条 CB 的全部 dispatch；heap 头 [0, reservedSlots) 是驱动保留区
+ *    （bind 时按 reservedSlots * descriptorSize 跳过），各模块用的都是 ≥ reservedSlots 的用户槽。
+ * @param cmd 录制中的命令缓冲（pass 外）
+ * @param resourceHeap resource heap（image / storage 描述符）
+ * @param samplerHeap sampler heap
+ */
+export void beginComputeHeapPass(vk::raii::CommandBuffer& cmd,
+	const VmaDescriptorHeap& resourceHeap, const VmaDescriptorHeap& samplerHeap) {
+	vk::MemoryBarrier2 heapBarrier{};
+	heapBarrier.srcStageMask = vk::PipelineStageFlagBits2::eHost;
+	heapBarrier.srcAccessMask = vk::AccessFlagBits2::eHostWrite;
+	heapBarrier.dstStageMask = vk::PipelineStageFlagBits2::eComputeShader;
+	heapBarrier.dstAccessMask = vk::AccessFlagBits2::eResourceHeapReadEXT |
+		vk::AccessFlagBits2::eSamplerHeapReadEXT;
+	vk::DependencyInfo heapDep{};
+	heapDep.setMemoryBarriers(heapBarrier);
+	cmd.pipelineBarrier2(heapDep);
+
+	const uint32_t descriptorSize = resourceHeap.getDescriptorSize();
+	vk::DeviceAddressRangeEXT heapRange{resourceHeap.getGpuAddress(), resourceHeap.getHeapSize()};
+	cmd.bindResourceHeapEXT(vk::BindHeapInfoEXT(heapRange, 0,
+		resourceHeap.getReservedSlots() * descriptorSize));
+	vk::DeviceAddressRangeEXT samplerRange{samplerHeap.getGpuAddress(), samplerHeap.getHeapSize()};
+	cmd.bindSamplerHeapEXT(vk::BindHeapInfoEXT(samplerRange, 0,
+		samplerHeap.getReservedSlots() * samplerHeap.getDescriptorSize()));
 }
 
 /**
