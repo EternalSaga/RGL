@@ -74,9 +74,7 @@ namespace fs = std::filesystem;
 
 std::string luaNum(double v)
 {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.10g", v);
-    return b;
+    return g17(v);
 }
 
 std::string f3(double v)

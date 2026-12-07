@@ -66,7 +66,7 @@ std::string stageProbeProfile(const std::string& configDir, bool lightOverride, 
         return dst.string();
     const auto num = [](double v) {
         char buf[32];
-        std::snprintf(buf, sizeof buf, "%.9g", v);
+        std::snprintf(buf, sizeof buf, "%.17g", v);  // 17 位 = double 逐位往返（写进 lua 的数）
         return std::string(buf);
     };
     std::string txt = readTextFile(dst / "scene.lua", "读不到探针配置: ");

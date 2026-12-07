@@ -162,9 +162,9 @@ ProbeSummary parseProbeSummary(const std::string& logPath)
 
 std::string stageRtgiProfile(const std::string& configDir)
 {
-    const fs::path src = configDir.starts_with('/')
-        ? fs::path(configDir)
-        : fs::path(projectRoot()) / configDir;
+    // 展开口径 = `pathUnderProjectRoot`（唯一实现住 `engine.cpp`，契约 → `imgqa.h`）；这里原先
+    // 只判 `starts_with('/')`，Windows 盘符/UNC 会被错拼到工程根下。
+    const fs::path src(pathUnderProjectRoot(configDir));
     const fs::path dst = fs::path(buildRglDir()) / "imgqa_rtgi_hits_profile";
     std::error_code ec;
     fs::remove_all(dst, ec);

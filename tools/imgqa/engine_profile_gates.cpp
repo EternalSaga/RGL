@@ -68,7 +68,7 @@ void applyShadowRouteGate(const std::string& dir, const ProfileOpts& o)
                 + std::to_string(o.shadowRouteSunDegrees) + " 而 mode='" + mode
                 + "'：太阳角只有 pcss/evssm 两档消费，写进 none/csm = 配置里写了、什么都没发生");
         std::ostringstream v;
-        v << std::setprecision(9) << o.shadowRouteSunDegrees;
+        v << std::setprecision(17) << o.shadowRouteSunDegrees;  // 17 位 = double 往返，同 engine_profile.cpp 头注
         overrideValueInTable(sh, "shadow.lua", mode, "sun_degrees", v.str());
     }
     // 写出后自检：读回**解析后的值**比对，而不是在文件里搜字面量。

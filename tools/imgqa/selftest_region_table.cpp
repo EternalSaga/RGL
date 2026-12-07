@@ -426,8 +426,9 @@ void checkLadderAndArgs(Checker& c)
             const auto v = parseFrameList(" 64 , 256 ");
             return v.size() == 2 && v[0] == 64 && v[1] == 256;
         }());
-    c.chk("路径展开：绝对路径原样、相对路径按工程根（`--out` 两个动作认同一个目录）",
-        regionPathUnderRoot("/abs/path") == "/abs/path"
+    c.chk("路径展开：绝对路径原样、空串原样（= CWD，不拼成 `<root>/`）、相对路径按工程根"
+          "（`--out` 两个动作认同一个目录）",
+        regionPathUnderRoot("/abs/path") == "/abs/path" && regionPathUnderRoot("").empty()
             && regionPathUnderRoot("rel/path") == projectRoot() + "/rel/path");
 }
 

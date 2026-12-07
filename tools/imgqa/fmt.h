@@ -10,9 +10,13 @@
 // 的一个同体 lambda）。它们不是口径——没有任何判据住在这几行里，改它唯一的原因就是"想换个精度"，
 // 而正因为没人认为它值得改，**它已经漂了**，两处都有名字为证：
 //   ① `temporal_motion_metric.cpp` 的 `d4` 体是 `"%.6f"`、`d2` 体是 `"%.3f"`（名字与精度分家）；
-//   ② 四份写 lua 数值的 `luaNum` 里三份是 `"%.17g"`，`shadow_swim_wall.cpp` 那份是 `"%.10g"`
-//      —— 同名同签名不同体。② 不在本批六组内（`%.10g` 不属于任何一组），本批**不动它**，
-//      只在这里登记：它是"副本必然漂"的现成出处，不是推的。
+//   ② 四份写 lua 数值的 `luaNum` 曾三份 `"%.17g"`、`shadow_swim_wall.cpp` 那份 `"%.10g"`
+//      （同名同签名不同体）。**已统一 17 位（2026-12-07）**：四份现在都是一行 `return g17(v);`，
+//      而 imgqa **所有**写进 lua 的浮点一并收到 17 位（`engine_profile.cpp` 的机位/激励/env/ao/
+//      spin + taa 调参两处 + `render_scale` + 合成段的 light/ambient/exposure、
+//      `engine_profile_gates.cpp` 的 sun_degrees、`probe.cpp` 的 light）——理由是往返：17 位才
+//      保证引擎读回来的 double 与工具算出的**逐位同一个**，9/10 位只保证 float；合成段原先还用过
+//      `std::to_string(double)`（固定 6 位**小数**），连 `1e-7` 都保不住（打成 `0.000000`）。
 //
 // ## 这一层只负责什么
 //

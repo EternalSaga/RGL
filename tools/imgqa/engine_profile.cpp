@@ -6,8 +6,19 @@
 // `engine_lua_edit.cpp` = **lua 文本编辑原语**（不认识配置，只做定位与替换）；
 // `engine.cpp` = **引擎会话**（profile 目录之外的一切：SPV 新鲜度守卫、子进程生命周期、RPC）。
 // 缝的另一半理由：只有本文件吃 `engine_lua_edit.h`，改判据容差动那边、加诊断键动这里。
+//
+// 🔴 **写进 lua 的浮点 = 17 位有效数字**（流式那几处 = `setprecision(17)`；串接那几处 =
+//    `fmt.h::g17`，两者同口径）。17 位是 double **逐位往返**的位数，9 位只保证 float 往返、
+//    而原先的合成路径用 `std::to_string(double)` = 固定 6 位**小数**（更糟：`--ambient 1e-7`
+//    直接打成 `0.000000` = 引擎读到 0）。2026-12-07 全文件收口：机位/激励/env/ao/spin、
+//    taa 调参（`rewriteTaaBlock` 与合成段两处）、`render_scale`、合成的 light/ambient/exposure。
+//    ⟹ 整数样值现在打成 `0` / `1` / `5`（原来是 `0.000000`）：引擎的 lua 读取层把整数与浮点
+//    合并成一个 Number（`rgl/base/lua_config.cppm` 的 `LuaType`），所以这是文本形态变化、
+//    不是值变化。剩下的 `std::to_string` 全在**整型**键上（size / dump_frame / rpc_port /
+//    shadow_lod / force_cascade），别再往 double 上加。
 
 #include "imgqa.h"
+#include "fmt.h"  // 写进 lua 的浮点单点口径 = `g17`（17 位 = double 逐位往返，见本文件头注）
 #include "engine_lua_edit.h"
 #include "engine_profile_camera.h"
 #include "engine_profile_copy.h"
@@ -196,8 +207,11 @@ void rewriteTaaBlock(std::string& scene, const ProfileOpts& o)
     // aa 三态（由 `fsrKeyValues` 写），本块只剩调参。块本身仍整段重写：feedback /
     // jitter_scale / base_space 三枚是判据的工作点，缺省值与交付配置不同就必须覆写。
     std::ostringstream blk;
-    blk << "    taa = {\n        feedback = "
-        << std::setprecision(6) << o.taaFeedback << ",\n        jitter_scale = "
+    // 🔴 整块只**在一处**定精度（17 位 = double 逐位往返，口径见本文件头注）：`ostringstream`
+    // 的精度是**流状态**，原来 feedback / input_kernel / clip_mode / clip_soft 各写一遍同一个
+    // 数，改的时候漏掉哪一处就留下两套口径（这批就是这么被抓出来的）。
+    blk << std::setprecision(17) << "    taa = {\n        feedback = "
+        << o.taaFeedback << ",\n        jitter_scale = "
         << o.taaJitterScale << ",\n        base_space = " << lb(o.taaBaseSpace);
     // 消融/诊断开关：默认态 = 不写键（键越少漂移面越小）。
     // motion_compensation 只关 prevSpin 场景旋转补偿（spin 模式 M3 用）；reprojection 关的是
@@ -211,11 +225,11 @@ void rewriteTaaBlock(std::string& scene, const ProfileOpts& o)
         blk << ",\n        diag_reject = true";
     // 输入侧重建核（批 13.8）：0 = 双线性 = 引擎默认 = **不写键**（门关态与今天逐字相同）
     if (o.taaInputKernel != 0.0)
-        blk << ",\n        input_kernel = " << std::setprecision(6) << o.taaInputKernel;
+        blk << ",\n        input_kernel = " << o.taaInputKernel;
     // 历史裁剪消融门（批 13.11）：0 = 现行 = **不写键**。λ 只在 mode=4 有意义（一起写）。
     if (o.taaClipMode != 0.0)
-        blk << ",\n        clip_mode = " << std::setprecision(6) << o.taaClipMode
-            << ",\n        clip_soft = " << std::setprecision(6) << o.taaClipSoft;
+        blk << ",\n        clip_mode = " << o.taaClipMode
+            << ",\n        clip_soft = " << o.taaClipSoft;
     blk << ",\n    },\n";
     const auto begin = scene.find("\n    taa = {");
     if (begin != std::string::npos) {
@@ -295,12 +309,12 @@ void writeSyntheticShadowLua(const std::string& outDir, const ProfileOpts& o)
  * 那条合成靶路径当场抛「没有未注释的 frame_yaw 行」（它的 --sweep 恒 >0）。
  * @param cam camera.lua 全文（就地改）
  * @param key 激励键名（`frame_yaw` / `frame_dolly`）
- * @param value 每帧量（rad 或米；`setprecision(9)` 与两枚键的默认档位数一致）
+ * @param value 每帧量（rad 或米；17 位 = double 逐位往返，口径见本文件头注）
  */
 void injectFrameDriveKey(std::string& cam, const char* key, double value)
 {
     std::ostringstream s;
-    s << std::setprecision(9) << value;
+    s << std::setprecision(17) << value;
     const std::string line = std::string("    ") + key + " = " + s.str() + ",\n";
     if (hasLuaKeyLine(cam, key))
         subLuaLine(cam, key, s.str(), "camera.lua");
@@ -332,14 +346,14 @@ void applyCameraLua(const std::string& outDir, const ProfileOpts& o)
     if (o.hasCamera) {
         const auto vec = [](const std::array<double, 3>& a) {
             std::ostringstream s;
-            s.precision(9);
+            s.precision(17);
             s << "{ " << a[0] << ", " << a[1] << ", " << a[2] << " }";
             return s.str();
         };
         const std::string pos = vec(o.cameraPosition);
         const std::string target = vec(o.cameraTarget);
         std::ostringstream fov;
-        fov.precision(9);
+        fov.precision(17);
         fov << o.cameraFov;
         if (hasTopLevelKey(cam, "position") && hasTopLevelKey(cam, "target")) {
             subLuaLine(cam, "position", pos, "camera.lua");
@@ -377,11 +391,8 @@ void applyCameraLua(const std::string& outDir, const ProfileOpts& o)
 std::vector<std::pair<std::string, std::string>> fsrKeyValues(const ProfileOpts& o)
 {
     std::vector<std::pair<std::string, std::string>> kv;
-    if (o.renderScale != 1.0) {
-        char sc[32];
-        std::snprintf(sc, sizeof sc, "%g", o.renderScale);
-        kv.emplace_back("render_scale", sc);
-    }
+    if (o.renderScale != 1.0)
+        kv.emplace_back("render_scale", g17(o.renderScale));
     if (o.aa == Aa::Fsr) {
         kv.emplace_back("aa", "\"fsr\"");
         kv.emplace_back("temporal", lb(o.fsrTemporal));
@@ -489,7 +500,7 @@ void applyDeliverySceneLua(const std::string& outDir, const ProfileOpts& o)
     std::string sc = readTextFile(outDir + "/scene.lua");
     if (o.overrideEnvIntensity) {
         std::ostringstream v;
-        v << std::setprecision(9) << o.envIntensity;
+        v << std::setprecision(17) << o.envIntensity;
         // ⚠ 表名是 `environment`，**不是** `env`（实测第一版按 "env = {" 找，直接抛
         //   「交付配置 scene.lua 里没有表 env」）。而键名在 shader/文档里一律叫 env，
         //   正是这种"配置里叫 environment、口头叫 env"的错位最容易让覆写静默打偏。
@@ -503,7 +514,7 @@ void applyDeliverySceneLua(const std::string& outDir, const ProfileOpts& o)
     }
     if (o.overrideAoStrength) {
         std::ostringstream v;
-        v << std::setprecision(9) << o.aoStrength;
+        v << std::setprecision(17) << o.aoStrength;
         forceValueInTable(sc, "scene.lua", "ao", "strength", v.str());  // 同上（ao 表整张缺席）
     }
     rewriteTaaBlock(sc, o);
@@ -512,7 +523,7 @@ void applyDeliverySceneLua(const std::string& outDir, const ProfileOpts& o)
     // temporal-motion 另有在场性守卫：运动组的连拍若逐位相同 = 键没生效 = 立刻停下。
     if (o.spinFrameAngle != 0.0) {
         std::ostringstream spin;
-        spin << std::setprecision(9)
+        spin << std::setprecision(17)
              << "    spin_frame_angle = " << o.spinFrameAngle << ",\n"
              << "    spin_axis = { " << o.spinAxis[0] << ", " << o.spinAxis[1] << ", "
              << o.spinAxis[2] << " },\n";
@@ -602,8 +613,11 @@ void writeSyntheticSceneLua(const std::string& outDir, const ProfileOpts& o)
     if (o.aa == Aa::Taa)
         sceneKeys.insert("taa");  // 只在 TAA 真在图时写这段（批 14.6：开关在 runtime 的 aa，本块只剩调参）
     assertKeys("scene.lua", sceneKeys, knownRootKeys("rgl/base/scene_config_impl.cppm"));
+    // 三枚 double 分量的文本（light 方向 / ambient）。🔴 原先是 `std::to_string` = **固定 6 位
+    // 小数**（不是 6 位有效数字）：0.5 打成 "0.500000" 还无害，但 `--ambient 0.0000001` 会被
+    // 打成 "0.000000" = 引擎静默读到 0，而工具以为写了那个值。改成与整张 lua 同一档 17 位往返。
     const auto j3 = [](std::array<double, 3> a) {
-        return std::to_string(a[0]) + ", " + std::to_string(a[1]) + ", " + std::to_string(a[2]);
+        return g17(a[0]) + ", " + g17(a[1]) + ", " + g17(a[2]);
     };
     // entities：默认一份 glb；entitiesLua 非空 = 整条由调用侧给（内建合成靶 aa_target
     // 没有 glb 文件）。拼错 type 不会静默——parseEntityItem 直接启动报错列合法值。
@@ -616,18 +630,18 @@ void writeSyntheticSceneLua(const std::string& outDir, const ProfileOpts& o)
     // 锚点组。别写 0——0 是「只要裁剪后的历史、完全丢本帧」的退化反馈环，测出来的不是
     // 闪烁本体）。
     const std::string taa = o.aa == Aa::Taa
-        ? "    taa = { feedback = " + std::to_string(o.taaFeedback)
-              + ", jitter_scale = " + std::to_string(o.taaJitterScale)
+        ? "    taa = { feedback = " + g17(o.taaFeedback)
+              + ", jitter_scale = " + g17(o.taaJitterScale)
               + ", base_space = " + lb(o.taaBaseSpace)
               // 输入侧重建核（批 13.8）：0 = 双线性 = 引擎默认 = 不写键
               + (o.taaInputKernel != 0.0
-                     ? ", input_kernel = " + std::to_string(o.taaInputKernel)
+                     ? ", input_kernel = " + g17(o.taaInputKernel)
                      : "")
               // 历史裁剪消融门（批 13.11）：0 = 现行 = 不写键。合成靶也要能跑——
               // 「修法不得是 bistro 专用」这条护栏要求同一臂在合成靶上同向。
               + (o.taaClipMode != 0.0
-                     ? ", clip_mode = " + std::to_string(o.taaClipMode) + ", clip_soft = "
-                           + std::to_string(o.taaClipSoft)
+                     ? ", clip_mode = " + g17(o.taaClipMode) + ", clip_soft = "
+                           + g17(o.taaClipSoft)
                      : "")
               + " },\n"
         : "";
@@ -648,12 +662,12 @@ void writeSyntheticSceneLua(const std::string& outDir, const ProfileOpts& o)
         //   2026-10-18 探针重立定案，git:docs/archive/图变体收敛_plan.md §6.2）。原 skybox 标志
         //   （forward draw 侧 knob）已随刀②.2 删除，不再写出。
           + "    environment = { hdr = \"env/san_giuseppe_bridge_4k.hdr\", hdr_size = 2048,\n      intensity = "
-            + std::to_string(o.envIntensity) + " },\n"
+            + g17(o.envIntensity) + " },\n"
           + "    light = { direction = { "
             + j3(o.lightDir) + " }, color = { 1.0, 1.0, 1.0 },\n      intensity = "
-            + std::to_string(o.lightIntensity) + ", ambient = { " + j3(o.ambient) + " } },\n"
-            + "    spin = false, exposure = " + std::to_string(o.exposure)
-            + ",\n    ao = { strength = " + std::to_string(o.aoStrength) + " },\n"
+            + g17(o.lightIntensity) + ", ambient = { " + j3(o.ambient) + " } },\n"
+            + "    spin = false, exposure = " + g17(o.exposure)
+            + ",\n    ao = { strength = " + g17(o.aoStrength) + " },\n"
             + taa + "}\n");
 }
 

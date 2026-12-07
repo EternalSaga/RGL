@@ -44,15 +44,13 @@ std::array<double, 3> readVec3(const json& obj, const char* key, const std::stri
 
 }  // namespace
 
+/// `--out` / `--labels` / `--arm` 的展开口径 = `pathUnderProjectRoot`（唯一实现住 `engine.cpp`，
+/// 契约四条见 `imgqa.h`）。原先这里与 `main.cpp::configDirOrRoot` 各写一套（当时的理由是
+/// 「那枚住在 dispatch 的匿名 namespace 里拿不到」），两处的 Windows 绝对性判据其实已经不一样
+/// （本函数认前导 `/`，那枚顺带认 `empty()`）；两边现在都转调同一份，理由不再是拿不到。
 std::string regionPathUnderRoot(const std::string& path)
 {
-    const fs::path p(path);
-    // Windows 的 fs::path("/abs/path").is_absolute() 是 false（没有盘符），
-    // 但本工具的 RPC/CLI 路径契约一直把前导 '/' 当绝对路径（Linux 侧实测口径）。
-    // 两侧都要认，否则同一个 --out 在 Windows 上会被错拼到工程根下。
-    if (path.empty() || p.is_absolute() || path.front() == '/')
-        return path;
-    return projectRoot() + "/" + path;
+    return pathUnderProjectRoot(path);
 }
 
 std::vector<std::string> parseNameList(const std::string& text, const std::string& flag,

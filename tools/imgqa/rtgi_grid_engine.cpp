@@ -216,11 +216,9 @@ GridLogSummary parseGridSummary(const std::string& logPath, bool required)
 
 std::string stageGridProfile(const std::string& configDir, bool rtgiOn, bool rtgiReference)
 {
-    // 绝对性判据与 main.cpp::configDirOrRoot 同一条（标准库谓词，覆盖 Windows 盘符与 UNC）；
-    // 原来这里手写 starts_with('/')，与调用方那套拼法不是同一个口径。
-    const fs::path src = fs::path(configDir).is_absolute()
-        ? fs::path(configDir)
-        : fs::path(projectRoot()) / configDir;
+    // 展开口径 = `pathUnderProjectRoot`（唯一实现住 `engine.cpp`，契约 → `imgqa.h`）；这里原先
+    // 自己写 `is_absolute()`，与调用方 `main.cpp` 那套（额外认前导 '/'）不是同一条判据。
+    const fs::path src(pathUnderProjectRoot(configDir));
     const fs::path dst = fs::path(buildRglDir()) / "imgqa_rtgi_grid_profile";
     std::error_code ec;
     fs::remove_all(dst, ec);

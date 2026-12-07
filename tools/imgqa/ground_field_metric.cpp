@@ -33,7 +33,7 @@ GroundCamera makeGroundCamera(const std::array<double, 3>& position,
     cam.fw = fw;
     cam.rt = rt;
     cam.up = glm::cross(rt, fw);
-    cam.tanH = std::tan(fovDegrees * 3.14159265358979 / 360.0);
+    cam.tanH = std::tan(fovDegrees * 3.14159265358979323846 / 360.0);
     cam.width = width;
     cam.height = height;
     return cam;

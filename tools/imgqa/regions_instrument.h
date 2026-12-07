@@ -38,7 +38,8 @@
 namespace RGL::imgqa {
 
 /// 相对路径按工程根展开（`--out` / `--labels` / `--arm` 的口径；绝对路径原样用）。
-/// 语义与 `main.cpp::configDirOrRoot` 相同；那枚住在 dispatch 的匿名 namespace 里，拿不到。
+/// 口径的**唯一实现** = `engine.cpp::pathUnderProjectRoot`（与 `main.cpp::configDirOrRoot` 同一份，
+/// 契约 → `imgqa.h`）；本函数只是 regions 侧的转调。
 [[nodiscard]] std::string regionPathUnderRoot(const std::string& path);
 
 /// `--attachments` / `--tiers` 这类**名字清单**的解析：逗号分隔、只剥首尾空白、**空段抛**。

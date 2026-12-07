@@ -71,6 +71,17 @@ const std::string& projectRoot();
 /// 而运行期可搬运（RGL_ROOT 覆盖）那条性质会跟着丢。
 std::string buildRglDir();
 
+/// **相对路径按工程根展开**的唯一实现（`--config` / `--out` / `--labels` / `--arm` 共用；
+/// 原先 `main.cpp::configDirOrRoot` / `regions_instrument.cpp::regionPathUnderRoot` /
+/// `rtgi_grid_engine.cpp` / `rtgi_hits.cpp` 各写一套，Windows 侧三种判据行为不同）。契约：
+/// ① **空串原样返回**（= 当前工作目录，不拼成 `<root>/`）；
+/// ② **绝对路径原样返回**：`fs::path::is_absolute()` 覆盖 Windows 盘符（`C:/…`）与 UNC
+///    （`//srv/…`），而本工具的 CLI 契约**额外**认前导 `/`（Linux 侧实测口径；Windows 上
+///    `fs::path("/abs").is_absolute()` 为 false，不额外认就会把 `/abs` 错拼到工程根下）；
+/// ③ 其余 = 相对路径 → `projectRoot() + "/" + path`。
+/// 定义在 `engine.cpp`（紧挨 `projectRoot()`——它唯一的依赖就是那枚可被 `RGL_ROOT` 覆盖的基准）。
+[[nodiscard]] std::string pathUnderProjectRoot(const std::string& path);
+
 // ═══════════════════════════════════════════ 闭式解（analytic_ref.py 的 C++ 转录）
 // 逐式转录 model_pbr.frag.slang + tonemap.frag.slang + 硬件 sRGB store。
 // **独立第二实现**：不 import 引擎任何代码，与 shader 的对应关系写在行旁注释。

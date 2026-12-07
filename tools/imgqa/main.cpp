@@ -31,7 +31,6 @@
 #include <cstdio>
 #include <map>
 #include <set>
-#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -39,18 +38,14 @@ namespace RGL::imgqa {
 
 namespace {
 
-/// `--config` 的展开口径：**相对路径按工程根展开，绝对路径原样用**。
-///
-/// 原来三处（`probe` / `rtgi-hits` / `rtgi-grid`）无条件写 `projectRoot() + "/" + config`，
-/// 传绝对目录会被拼成 `/home/…/RGL//tmp/…/scene.lua` 这种垃圾路径，报的是「读不到数据档」
-/// ——一个**看起来像配置问题**的错，实际是路径拼接。实测撞出来的：拿一份临时的 bistro 配置
-/// （绝对路径）跑 `imgqa rtgi-grid`，rc=3 停在读盘，根本没走到判据。
-/// 🔴 本函数只**放宽**输入（相对路径的行为逐字不变），不改任何判据口径。
+/// `--config` 的展开口径 = `pathUnderProjectRoot`（唯一实现住 `engine.cpp`，契约四条见
+/// `imgqa.h`）。这里只留一个**调用点名字**，不再自己判绝对性：原先本函数与
+/// `regionPathUnderRoot`、`rtgi_grid_engine` / `rtgi_hits` 的 `src` 是四套不一致的判据，而
+/// 「绝对目录被拼成 `/home/…/RGL//tmp/…/scene.lua`、报出来却像配置读不到」那条实测踩过的坑
+/// （`imgqa rtgi-grid` rc=3 停在读盘）正是"四份里有一份不对"能长出来的形态。
 std::string configDirOrRoot(const std::string& configDir)
 {
-    // 用标准库判绝对性（Windows 的 `C:/…` 与 `//` UNC 一并覆盖），不手写盘符前缀判断。
-    const std::filesystem::path p(configDir);
-    return p.is_absolute() || configDir.empty() ? configDir : projectRoot() + "/" + configDir;
+    return pathUnderProjectRoot(configDir);
 }
 
 /// 注册表里有这条命令、三条分派链却都没接 = 表与 dispatch 分家（两处必须一起改）。

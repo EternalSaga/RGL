@@ -53,6 +53,18 @@ const std::string& projectRoot()
 /// 第二份真相，而运行期可搬运（RGL_ROOT 覆盖 projectRoot）那条性质会跟着丢。
 std::string buildRglDir() { return projectRoot() + "/build/rgl"; }
 
+/// 相对路径按工程根展开（契约四条见 `imgqa.h` 声明处）。四台仪器原先各写一套绝对性判据
+/// （`is_absolute()` / `starts_with('/')` / 两者都判），Windows 上三种行为不同——收成一处的
+/// 理由就是那三套会各自漂，不是"复用省力"。
+std::string pathUnderProjectRoot(const std::string& path)
+{
+    if (path.empty())
+        return path;  // 空串 = 当前目录（默认值形态），拼出 `<root>/` 就换了语义
+    if (const fs::path p(path); p.is_absolute() || path.front() == '/')
+        return path;  // 盘符 / UNC 由标准库认；前导 '/' 是 CLI 契约额外认的那一枚
+    return projectRoot() + "/" + path;
+}
+
 // ── Engine ─────────────────────────────────────────────────────────────────
 
 struct Engine::Impl {
