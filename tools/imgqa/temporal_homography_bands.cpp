@@ -389,16 +389,13 @@ MovingBandRuler movingBandRulerFrom(const FlickerSeries& g)
     for (const auto& m : g.luma)
         cv::add(acc, m, acc);
     acc /= static_cast<double>(g.luma.size());
-    auto vals = valuesInMask(acc, {});
-    std::sort(vals.begin(), vals.end());
-    r.white = percentileOf(vals, 0.99);
+    r.white = percentileInMask(acc, {}, 0.99);
     r.tauLegacy = lsbLinearAtLuma(r.white);
     r.tau = r.tauLegacy;  // ← 立刻被 applyFloorTau 覆盖；这里只是"地板缺失时的兜底"
     r.byteMean = g.byteMean;
     r.byteMax = g.byteMax;
     r.gradMax = g.gradMax;
-    r.gradSorted = valuesInMask(g.gradMax, {});
-    std::sort(r.gradSorted.begin(), r.gradSorted.end());
+    r.gradSorted = sortedValuesInMask(g.gradMax, {});
     r.gradThr = percentileOf(r.gradSorted, kBandGradPct);
     r.tHi = static_cast<double>(bandClipProxyByte(kBandClipProxyLinear));
     return r;

@@ -420,8 +420,7 @@ MotionRoi measureMotionRoi(const MotionGroups& g, double edgePercentile)
     // 为什么在**降采样后的参考**上算：候选住在 720p 网格，边缘必须在同一网格上定义。
     cv::Mat& grad = out.grad;
     grad = sobelAbsGrad(gRefm.luma.front());  // 唯一实现 = `temporal_residual.h::sobelAbsGrad`
-    auto gv = valuesInMask(grad, {});
-    std::sort(gv.begin(), gv.end());
+    const auto gv = sortedValuesInMask(grad, {});
     out.tauEdge = percentileOf(gv, edgePercentile);
     const double tauFlat = percentileOf(gv, 0.50);
     cv::Mat& edgeMask = out.edgeMask;
@@ -430,9 +429,7 @@ MotionRoi measureMotionRoi(const MotionGroups& g, double edgePercentile)
     cv::compare(grad, tauFlat, flatMask, cv::CMP_LT);
 
     // τ（可见性阈值）= 参考白电平处 1 个显示 LSB 的线性跨度（闭式，零自由参数）。
-    auto rv = valuesInMask(gRefm.luma.front(), edgeMask);
-    std::sort(rv.begin(), rv.end());
-    out.white = percentileOf(rv, 0.99);
+    out.white = percentileInMask(gRefm.luma.front(), edgeMask, 0.99);
     out.tau = lsbLinearAtLuma(out.white);
 
     std::printf("\n── 区域与阈值 ──\n");

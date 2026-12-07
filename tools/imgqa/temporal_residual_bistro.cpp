@@ -170,8 +170,7 @@ BistroRun runBistroGroup(const std::string& dir, const std::string& name, const 
             + std::to_string(kSize[1]) + "——残差口径按 720p 钉，换分辨率即换口径");
 
     r.avg = phaseAverageLuma(shots, periods);
-    auto vals = valuesInMask(r.avg, {});  // 区域 = 全帧（口径差异②）
-    std::sort(vals.begin(), vals.end());
+    const auto vals = sortedValuesInMask(r.avg, {});  // 区域 = 全帧（口径差异②）
     r.whiteLuma = percentileOf(vals, 0.99);
     r.maxLuma = vals.empty() ? 0.0 : vals.back();
     r.quant = maxLsbStepUpTo(r.maxLuma);

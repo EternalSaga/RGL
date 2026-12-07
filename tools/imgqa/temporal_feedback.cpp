@@ -264,13 +264,10 @@ FeedbackBand feedbackBandOf(const Group& ref, double edgePercentile)
 {
     FeedbackBand b;
     const cv::Mat grad = sobelAbsGrad(ref.luma.front());  // 唯一实现 = `temporal_residual.h`
-    auto gv = valuesInMask(grad, {});
-    std::sort(gv.begin(), gv.end());
+    const auto gv = sortedValuesInMask(grad, {});
     cv::compare(grad, percentileOf(gv, edgePercentile), b.edge, cv::CMP_GE);
     cv::compare(grad, percentileOf(gv, 0.50), b.flat, cv::CMP_LT);
-    auto rv = valuesInMask(ref.luma.front(), b.edge);
-    std::sort(rv.begin(), rv.end());
-    b.white = percentileOf(rv, 0.99);
+    b.white = percentileInMask(ref.luma.front(), b.edge, 0.99);
     b.tau = lsbLinearAtLuma(b.white);  // 闭式：白电平处 1 个显示 LSB
     return b;
 }

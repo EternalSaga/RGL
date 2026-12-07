@@ -41,14 +41,7 @@ double writeSwingHeat(const std::string& path, const cv::Mat& swing, double scal
 /// 全帧 swing 图的 p 分位（共用 scale 从它来）。
 double percentileOfMat(const cv::Mat& m, double p)
 {
-    std::vector<double> v;
-    v.reserve(m.total());
-    for (int y = 0; y < m.rows; ++y) {
-        const double* px = m.ptr<double>(y);
-        v.insert(v.end(), px, px + m.cols);
-    }
-    std::sort(v.begin(), v.end());
-    return percentileOf(v, p);
+    return percentileInMask(m, {}, p);
 }
 
 /// G0 确定性地板回显（判据 = **恰为 0**；红不红由调用侧汇总进 rc，这里只如实打）。

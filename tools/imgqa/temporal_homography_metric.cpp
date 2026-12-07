@@ -301,9 +301,7 @@ double meanOf(const cv::Mat& x)
 /// 逐像素场的分位（排序法；只在**每段一次**的 τ / 守卫上用，逐帧仍走直方图）
 double fieldPercentile(const cv::Mat& f, double p)
 {
-    auto v = valuesInMask(f, {});
-    std::sort(v.begin(), v.end());
-    return percentileOf(v, p);
+    return percentileInMask(f, {}, p);
 }
 
 /**

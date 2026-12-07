@@ -80,8 +80,7 @@ struct MovingBandShares {
                 "T_lo=%.0f · T_hi=%.0f（**闭式**：ACES 输入 ≥%s）\n",
         kBandMidByte, tHi, d4(kBandClipProxyLinear).c_str());
     // 梯度轴**回显实际分位**（不是写死 p90）：调用方可以 --edge-pct 改档，写死会让表说谎。
-    std::vector<double> gv = valuesInMask(grad, {});
-    std::sort(gv.begin(), gv.end());
+    std::vector<double> gv = sortedValuesInMask(grad, {});  // 本函数按值返回它 ⟹ 不加 const（移动）
     const double gradPct = gv.empty() ? 0.0
         : static_cast<double>(
               std::lower_bound(gv.begin(), gv.end(), gradThr) - gv.begin())

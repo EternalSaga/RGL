@@ -118,8 +118,7 @@ struct BandLumaAxis {
 BandLumaAxis measureLumaAxis(const cv::Mat& luma)
 {
     BandLumaAxis ax;
-    auto lv = valuesInMask(luma, {});
-    std::sort(lv.begin(), lv.end());
+    const auto lv = sortedValuesInMask(luma, {});
     const double n = static_cast<double>(luma.total());
     const auto massAtLeast = [&](double b) {
         return static_cast<double>(
@@ -240,12 +239,9 @@ void printBandSensitivity(const BistroRun& N1, const BistroRun& N2, const cv::Ma
         sensLine("T_hi=" + d2(th) + (std::abs(th - ax.tHi) < 0.5 ? "（主档）" : ""), luma, grad,
             ax.tLo, th, gradThr);
     {
-        auto gbv = valuesInMask(N1.gradByte, {});
-        std::sort(gbv.begin(), gbv.end());
-        const double gthrByte = percentileOf(gbv, kBandGradPct);
+        const double gthrByte = percentileInMask(N1.gradByte, {}, kBandGradPct);
         sensLine("梯度轴=显示域 p90", luma, N1.gradByte, ax.tLo, ax.tHi, gthrByte);
-        auto gv2 = valuesInMask(grad, {});
-        std::sort(gv2.begin(), gv2.end());
+        const auto gv2 = sortedValuesInMask(grad, {});
         sensLine("梯度轴=线性 p75", luma, grad, ax.tLo, ax.tHi, percentileOf(gv2, 0.75));
         sensLine("梯度轴=线性 p95", luma, grad, ax.tLo, ax.tHi, percentileOf(gv2, 0.95));
         sensLine("亮度轴=跨帧最大", N1.byteMax, grad, ax.tLo, ax.tHi, gradThr);
@@ -270,9 +266,7 @@ BandReport reportLumaGradBands(const BistroRun& N1, const BistroRun& N2, double 
 
     // ── 两根轴的尺子都由实测定（阈值不许拍数）；亮度轴见 measureLumaAxis ──────────
     const BandLumaAxis ax = measureLumaAxis(luma);
-    auto gv = valuesInMask(grad, {});
-    std::sort(gv.begin(), gv.end());
-    const double gradThr = percentileOf(gv, kBandGradPct);
+    const double gradThr = percentileInMask(grad, {}, kBandGradPct);
     std::printf("  梯度轴 = |Sobel_x|+|Sobel_y| 于**线性 luma 相位平均**（与 gradEnergy 同算子）\n");
     std::printf("    高梯度 = ≥ p%.0f = %s（占 %s%%；分位而非绝对阈值的理由见头注释）\n",
         kBandGradPct * 100.0, d4(gradThr).c_str(),

@@ -51,9 +51,7 @@ double feedbackStillTau(const std::vector<std::pair<double, Group*>>& still, int
     for (const auto& [fb, g] : still)
         if (std::abs(fb - 0.12) < 1e-9) {
             const cv::Mat avg = phaseAverageLuma(toFrames(*g), periods);
-            auto vals = valuesInMask(avg, {});
-            std::sort(vals.begin(), vals.end());
-            tauStill = lsbLinearAtLuma(percentileOf(vals, 0.99));
+            tauStill = lsbLinearAtLuma(percentileInMask(avg, {}, 0.99));
         }
     if (tauStill <= 0.0)
         throw std::runtime_error("静止态 swing 的 τ 定不出来（静止组里没有 fb=0.12？）");

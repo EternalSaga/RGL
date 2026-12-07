@@ -305,9 +305,8 @@ RtgiLumaDistribution rtgiMotionLumaDistribution(const std::vector<cv::Mat>& luma
     double p95 = 0.0;
     for (const auto& m : lumas) {
         assertLuma(m, "luma");
-        // 逐帧排序取分位（**不**跨帧池化，口径与理由 → 声明处）。valuesInMask 空掩码 = 全图。
-        std::vector<double> sorted = valuesInMask(m, {});
-        std::sort(sorted.begin(), sorted.end());
+        // 逐帧排序取分位（**不**跨帧池化，口径与理由 → 声明处）。空掩码 = 全图。
+        const std::vector<double> sorted = sortedValuesInMask(m, {});
         mean += cv::mean(m)[0];
         p50 += percentileOf(sorted, 0.50);
         p95 += percentileOf(sorted, 0.95);

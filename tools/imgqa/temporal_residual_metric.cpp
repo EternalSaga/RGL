@@ -123,6 +123,19 @@ std::vector<double> valuesInMask(const cv::Mat& x, const cv::Mat& mask)
     return v;
 }
 
+std::vector<double> sortedValuesInMask(const cv::Mat& x, const cv::Mat& mask)
+{
+    // 定义就是这两步，没有别的口径：排序 = 升序 `std::sort`（与原各调用点手写的逐字同）。
+    std::vector<double> v = valuesInMask(x, mask);
+    std::sort(v.begin(), v.end());
+    return v;
+}
+
+double percentileInMask(const cv::Mat& x, const cv::Mat& mask, const double p)
+{
+    return percentileOf(sortedValuesInMask(x, mask), p);
+}
+
 namespace {
 
 /// 分带输入**坏了**的判据（尺子与观测量必须来自同一次采集、同类型）。

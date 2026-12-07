@@ -123,8 +123,7 @@ Run runGroup(const std::string& dir, const std::string& name, const std::string&
     cv::compare(ids, 0, interior, cv::CMP_NE);  // ids 是 CV_32SC1 ⟹ 直接 8UC1
     const cv::Mat mask = dilateMask(interior, 3);  // 3px：吸收 jitter ±0.5px 的相位漂移
     r.avg = phaseAverageLuma(shots, periods);
-    auto whiteVals = valuesInMask(r.avg, mask);
-    std::sort(whiteVals.begin(), whiteVals.end());
+    const auto whiteVals = sortedValuesInMask(r.avg, mask);
     r.whiteLuma = percentileOf(whiteVals, 0.99);
     // 量化项走 **max**、τ 走 **p99**，两个电平故意分开（理由见 maxLsbStepUpTo 的头注释：容差要
     // 覆盖最亮那个像素翻一格，可见性阈值要的是靶白面的一格）。

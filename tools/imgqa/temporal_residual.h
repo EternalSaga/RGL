@@ -164,8 +164,20 @@ struct ResidualStat {
 /// 升序样本的 p 分位（白电平 / p99.9 / 边缘带阈值用）。空集给 0。
 [[nodiscard]] double percentileOf(const std::vector<double>& sorted, double p);
 
-/// mask 内（空 = 全图）的单通道图取值，**未排序**（调用侧自己 sort 后再喂 percentileOf）。
+/// mask 内（空 = 全图）的单通道图取值，**未排序**。
+/// ⚠ 只给「确实只要一个集合」的调用点（求和 / 计数 / 逐元素比较）。一旦要取分位、`back()`
+/// 或 `lower_bound`，改走下面两个**排序入口**：`percentileOf` 只按下标取值，喂未排序集合照样
+/// 吐出一个看起来合理的数 ⟹ 漏排序不会让任何一条测试变红（本仓实测过的地雷形态）。
 [[nodiscard]] std::vector<double> valuesInMask(const cv::Mat& x, const cv::Mat& mask);
+
+/// mask 内（空 = 全图，契约同上）取值并**升序排序** ⟹ `valuesInMask` 的未排序契约在这里收口。
+/// 一份样本要取**多个分位**、或要 `back()` / `lower_bound` 时用这个（只排一次）；只要一个分位
+/// 就用 `percentileInMask`，别在调用侧留 `std::sort`。
+[[nodiscard]] std::vector<double> sortedValuesInMask(const cv::Mat& x, const cv::Mat& mask);
+
+/// mask 内（空 = 全图）的 p 分位 = `percentileOf(sortedValuesInMask(x, mask), p)`。
+/// 「取值 → 排序 → 取分位」这条三步配方的唯一入口（空集 → 0，同 `percentileOf`）。
+[[nodiscard]] double percentileInMask(const cv::Mat& x, const cv::Mat& mask, double p);
 
 // ── 亮度 × 梯度 二维分带（批 13.7c：判「残余闪烁住在高光边还是普通边缘」）──────────────
 //
