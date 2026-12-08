@@ -18,6 +18,49 @@ namespace RGL {
 // 契约表本就住本模块，搬入后"G-buffer 名字/格式"知识不出 render_graph；资源层
 //（RenderTargetCache）只留通用"名字 → RT"缓存。
 
+namespace {
+
+/**
+ * 单附件采样槽骨架（第 2c 批 D9）：格式解析 → `ensure` → `heapSlot` → 两个失败分支 →
+ * 调调用方的日志 lambda → 返回槽号。
+ *
+ * ## 为什么这是一条缝（判据 = 骨架同构，不是「哪个文件有空位」）
+ *
+ * `ensureSceneHdrSlot` … `ensureSsrTraceSlot` 这 8 个函数体的**逐行形状**一致，只差三个数据：
+ * 附件名 / 格式名 / 日志文案；连 8 处错误串也只是「哪张 RT」这个名字不同（同一个错误策略写 8 遍）。
+ * 收进来之后格式常量与 `Error` 构造只有一条访问路径（AGENTS 哲学第 1 条）。
+ *
+ * 🔴 **日志文案留在调用方**：imgqa G2 的面指纹取「`<附件名> (`」形态
+ * （`tools/imgqa/rtgi_gates.cpp` 的 `faceNeedle`），`tools/rpc_endpoints_live.py` 的
+ * `RT_LINE_RE` 还要吃「`): WxH slot`」。helper 只收 ensure/heapSlot/错误处理，不重拼字符串；
+ * 顺带 `logger->info` 的**调用点仍在本文件**，日志前缀 `[render_graph_rtslot.cppm:N]` 的来源不变。
+ *
+ * 故意**不**并进来的同族（不是这个骨架）：`ensureDeferredGBufferSlots`（5 槽循环 + 一行汇总
+ * 日志）、`ensureTaaSlots`（双槽、一行报 out/hist）、`ensureShadowMapSlot`（深度档 + 图集参数
+ * 日志）、storage 双槽族（走 `ensureRtgiStorageTarget`，见下面的 `ensureRtgiHalfResTarget`）。
+ *
+ * @param extent 该附件的**实际** extent（全屏槽取渲染网格；缩放档由调用方算好再传）
+ * @param log    `(logger, extent, slot)` —— 只负责打那一行原样的槽日志
+ */
+template <typename LogFn>
+std::expected<uint32_t, Error> ensureSampleSlot(RenderTargetCache& rts, std::string_view name,
+		vk::Extent2D extent, std::string_view formatName, LogFn&& log) {
+	const std::string key{name};  // RT 缓存的键型是 std::string：构一次，ensure 与 heapSlot 查同一个
+	const vk::Format format = resolveRgFormat(std::string{formatName}, vk::Format::eUndefined);
+	auto rt = rts.ensure(key, extent, format);
+	if (!rt)
+		return std::unexpected(std::move(rt).error());
+	auto slot = rts.heapSlot(key);
+	if (!slot)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("{} RT has no sample descriptor slot", name)});
+	if (auto* logger = RLLogger::getInstance())
+		log(*logger, extent, *slot);
+	return *slot;
+}
+
+}  // namespace
+
 /**
  * 调用序契约（装配后期、Renderer 前）与槽语义见接口注释；RT 采样槽走运行时段。实现：名字/格式取自
  * kGBufferAttachments 契约表（单一真相源，与 deferredRenderGraphDesc 共享，无漂移
@@ -50,49 +93,32 @@ std::expected<std::array<uint32_t, 5>, Error> ensureDeferredGBufferSlots(
 
 /**
  * Phase 8 批次 ①（接口注释见 render_graph.cppm）：名字/格式 = kSceneHdrName/
- * kSceneHdrFormat 契约常量（与 default/deferred 图描述共享，无漂移）；extent = 当前
- * swapchain；ensure + heapSlot（rgba16_sfloat 自带 COLOR_ATTACHMENT|SAMPLED usage）。
+ * kSceneHdrFormat 契约常量（与 default/deferred 图描述共享，无漂移）；extent = 当前**渲染**
+ * 网格（批 14.3：`getRenderExtent()` = 窗口 × renderScale，不随窗口）；ensure + heapSlot
+ *（rgba16_sfloat 自带 COLOR_ATTACHMENT|SAMPLED usage）。
  * 启动期一次（main 在 deferred 装配后、addTonemapEntry 前）；drawFrame 图循环每帧对
  * 同名命中复用。
  */
 std::expected<uint32_t, Error> ensureSceneHdrSlot(
 		RenderTargetCache& rts, Swapchain& swapchain) {
-	const std::string name{std::string{kSceneHdrName}.c_str()};
-	const vk::Extent2D extent = swapchain.getRenderExtent();  // 批 14.3：RT 随渲染网格，不随窗口
-	const vk::Format format = resolveRgFormat(std::string{kSceneHdrFormat}, vk::Format::eUndefined);
-	auto rt = rts.ensure(name, extent, format);
-	if (!rt)
-		return std::unexpected(std::move(rt).error());
-	auto slot = rts.heapSlot(name);
-	if (!slot)
-		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("scene_hdr RT has no sample descriptor slot")});
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("scene_hdr (RGBA16F): {}x{} slot {}", extent.width, extent.height, *slot);
-	return *slot;
+	return ensureSampleSlot(rts, kSceneHdrName, swapchain.getRenderExtent(), kSceneHdrFormat,
+		[](RLLogger& logger, vk::Extent2D extent, uint32_t slot) {
+			logger.info("scene_hdr (RGBA16F): {}x{} slot {}", extent.width, extent.height, slot);
+		});
 }
 
 /**
  * Phase 11 批 11.4（接口注释见 render_graph.cppm）：名字/格式 = kAoName/kAoFormat
- * 契约常量（与 deferred 图描述共享，无漂移）；extent = 当前 swapchain；
- * ensure + heapSlot（r8_unorm 自带 COLOR_ATTACHMENT|SAMPLED usage）。启动期一次
+ * 契约常量（与 deferred 图描述共享，无漂移）；extent = 当前**渲染**网格（批 14.3，
+ * 不随窗口）；ensure + heapSlot（r8_unorm 自带 COLOR_ATTACHMENT|SAMPLED usage）。启动期一次
  * （main 在 scene_hdr 槽之后、addTonemapEntry 之前）。
  */
 std::expected<uint32_t, Error> ensureAoSlot(
 		RenderTargetCache& rts, Swapchain& swapchain) {
-	const std::string name{std::string{kAoName}.c_str()};
-	const vk::Extent2D extent = swapchain.getRenderExtent();  // 批 14.3：RT 随渲染网格，不随窗口
-	const vk::Format format = resolveRgFormat(std::string{kAoFormat}, vk::Format::eUndefined);
-	auto rt = rts.ensure(name, extent, format);
-	if (!rt)
-		return std::unexpected(std::move(rt).error());
-	auto slot = rts.heapSlot(name);
-	if (!slot)
-		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("ao RT has no sample descriptor slot")});
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("ao (R8): {}x{} slot {}", extent.width, extent.height, *slot);
-	return *slot;
+	return ensureSampleSlot(rts, kAoName, swapchain.getRenderExtent(), kAoFormat,
+		[](RLLogger& logger, vk::Extent2D extent, uint32_t slot) {
+			logger.info("ao (R8): {}x{} slot {}", extent.width, extent.height, slot);
+		});
 }
 
 /**
@@ -104,20 +130,10 @@ std::expected<uint32_t, Error> ensureAoSlot(
  */
 std::expected<uint32_t, Error> ensureContactShadowSlot(
 		RenderTargetCache& rts, Swapchain& swapchain) {
-	const std::string name{std::string{kContactShadowName}.c_str()};
-	const vk::Extent2D extent = swapchain.getRenderExtent();  // RT 随渲染网格，不随窗口
-	const vk::Format format = resolveRgFormat(std::string{kContactShadowFormat},
-		vk::Format::eUndefined);
-	auto rt = rts.ensure(name, extent, format);
-	if (!rt)
-		return std::unexpected(std::move(rt).error());
-	auto slot = rts.heapSlot(name);
-	if (!slot)
-		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("contact_shadow RT has no sample descriptor slot")});
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("contact_shadow (R8): {}x{} slot {}", extent.width, extent.height, *slot);
-	return *slot;
+	return ensureSampleSlot(rts, kContactShadowName, swapchain.getRenderExtent(),
+		kContactShadowFormat, [](RLLogger& logger, vk::Extent2D extent, uint32_t slot) {
+			logger.info("contact_shadow (R8): {}x{} slot {}", extent.width, extent.height, slot);
+		});
 }
 
 /**
@@ -129,20 +145,10 @@ std::expected<uint32_t, Error> ensureContactShadowSlot(
  */
 std::expected<uint32_t, Error> ensurePointShadowSlot(
 		RenderTargetCache& rts, Swapchain& swapchain) {
-	const std::string name{std::string{kPointShadowName}.c_str()};
-	const vk::Extent2D extent = swapchain.getRenderExtent();  // RT 随渲染网格，不随窗口
-	const vk::Format format = resolveRgFormat(std::string{kPointShadowFormat},
-		vk::Format::eUndefined);
-	auto rt = rts.ensure(name, extent, format);
-	if (!rt)
-		return std::unexpected(std::move(rt).error());
-	auto slot = rts.heapSlot(name);
-	if (!slot)
-		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("point_shadow RT has no sample descriptor slot")});
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("point_shadow (RGBA8): {}x{} slot {}", extent.width, extent.height, *slot);
-	return *slot;
+	return ensureSampleSlot(rts, kPointShadowName, swapchain.getRenderExtent(),
+		kPointShadowFormat, [](RLLogger& logger, vk::Extent2D extent, uint32_t slot) {
+			logger.info("point_shadow (RGBA8): {}x{} slot {}", extent.width, extent.height, slot);
+		});
 }
 
 /**
@@ -184,20 +190,11 @@ std::expected<std::array<uint32_t, 2>, Error> ensureTaaSlots(
  */
 std::expected<uint32_t, Error> ensureVelocitySlot(
 		RenderTargetCache& rts, Swapchain& swapchain) {
-	const std::string name{std::string{kVelocityName}.c_str()};
-	const vk::Extent2D extent = swapchain.getRenderExtent();
-	const vk::Format format = resolveRgFormat(std::string{kVelocityFormat}, vk::Format::eUndefined);
-	auto rt = rts.ensure(name, extent, format);
-	if (!rt)
-		return std::unexpected(std::move(rt).error());
-	auto slot = rts.heapSlot(name);
-	if (!slot)
-		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("velocity RT has no sample descriptor slot")});
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("velocity (RGBA16F, 像素单位 prev−cur): {}x{} slot {}",
-			extent.width, extent.height, *slot);
-	return *slot;
+	return ensureSampleSlot(rts, kVelocityName, swapchain.getRenderExtent(), kVelocityFormat,
+		[](RLLogger& logger, vk::Extent2D extent, uint32_t slot) {
+			logger.info("velocity (RGBA16F, 像素单位 prev−cur): {}x{} slot {}",
+				extent.width, extent.height, slot);
+		});
 }
 
 /**
@@ -207,20 +204,11 @@ std::expected<uint32_t, Error> ensureVelocitySlot(
  */
 std::expected<uint32_t, Error> ensureAoAppliedSlot(
 		RenderTargetCache& rts, Swapchain& swapchain) {
-	const std::string name{std::string{kAoAppliedName}.c_str()};
-	const vk::Extent2D extent = swapchain.getRenderExtent();
-	const vk::Format format = resolveRgFormat(std::string{kAoAppliedFormat}, vk::Format::eUndefined);
-	auto rt = rts.ensure(name, extent, format);
-	if (!rt)
-		return std::unexpected(std::move(rt).error());
-	auto slot = rts.heapSlot(name);
-	if (!slot)
-		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("ao_applied RT has no sample descriptor slot")});
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("ao_applied (RGBA16F, 成片×AO 可见度): {}x{} slot {}",
-			extent.width, extent.height, *slot);
-	return *slot;
+	return ensureSampleSlot(rts, kAoAppliedName, swapchain.getRenderExtent(), kAoAppliedFormat,
+		[](RLLogger& logger, vk::Extent2D extent, uint32_t slot) {
+			logger.info("ao_applied (RGBA16F, 成片×AO 可见度): {}x{} slot {}",
+				extent.width, extent.height, slot);
+		});
 }
 
 /**
@@ -231,20 +219,11 @@ std::expected<uint32_t, Error> ensureAoAppliedSlot(
  */
 std::expected<uint32_t, Error> ensureSsrAppliedSlot(
 		RenderTargetCache& rts, Swapchain& swapchain) {
-	const std::string name{std::string{kSsrAppliedName}.c_str()};
-	const vk::Extent2D extent = swapchain.getRenderExtent();
-	const vk::Format format = resolveRgFormat(std::string{kSsrAppliedFormat}, vk::Format::eUndefined);
-	auto rt = rts.ensure(name, extent, format);
-	if (!rt)
-		return std::unexpected(std::move(rt).error());
-	auto slot = rts.heapSlot(name);
-	if (!slot)
-		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("ssr_applied RT has no sample descriptor slot")});
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("ssr (RGBA16F, 成片+屏幕空间反射): {}x{} slot {}",
-			extent.width, extent.height, *slot);
-	return *slot;
+	return ensureSampleSlot(rts, kSsrAppliedName, swapchain.getRenderExtent(), kSsrAppliedFormat,
+		[](RLLogger& logger, vk::Extent2D extent, uint32_t slot) {
+			logger.info("ssr (RGBA16F, 成片+屏幕空间反射): {}x{} slot {}",
+				extent.width, extent.height, slot);
+		});
 }
 
 /**
@@ -256,21 +235,13 @@ std::expected<uint32_t, Error> ensureSsrAppliedSlot(
  */
 std::expected<uint32_t, Error> ensureSsrTraceSlot(
 		RenderTargetCache& rts, Swapchain& swapchain) {
-	const std::string name{std::string{kSsrTraceName}.c_str()};
-	const vk::Extent2D extent
-		= scaleRtExtent(swapchain.getRenderExtent(), kSsrTraceScale);
-	const vk::Format format = resolveRgFormat(std::string{kSsrTraceFormat}, vk::Format::eUndefined);
-	auto rt = rts.ensure(name, extent, format);
-	if (!rt)
-		return std::unexpected(std::move(rt).error());
-	auto slot = rts.heapSlot(name);
-	if (!slot)
-		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("ssr_trace RT has no sample descriptor slot")});
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("ssr_trace (RGBA16F, premultiplied 反射贡献, ×{} 渲染网格): {}x{} slot {}",
-			kSsrTraceScale, extent.width, extent.height, *slot);
-	return *slot;
+	// extent 口径与执行器逐帧装配共用 scaleRtExtent（两处各写一份 floor = 每帧重建）。
+	const vk::Extent2D extent = scaleRtExtent(swapchain.getRenderExtent(), kSsrTraceScale);
+	return ensureSampleSlot(rts, kSsrTraceName, extent, kSsrTraceFormat,
+		[](RLLogger& logger, vk::Extent2D traceExtent, uint32_t slot) {
+			logger.info("ssr_trace (RGBA16F, premultiplied 反射贡献, ×{} 渲染网格): {}x{} slot {}",
+				kSsrTraceScale, traceExtent.width, traceExtent.height, slot);
+		});
 }
 
 namespace {
@@ -326,6 +297,42 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiStorageTarget(RenderTargetCach
 	return RtgiStorageTarget{*sampled, *storage, (*rt)->generation};
 }
 
+/**
+ * RTGI **半分辨率** storage 槽骨架（第 2c 批 D10 前半）：格式解析 +
+ * `resolvedRtExtent({0,0}, kRtgiSignalScale, renderExtent)` + `ensureRtgiStorageTarget`，
+ * 成功后调调用方的日志 lambda。
+ *
+ * ## 为什么这是一条缝
+ *
+ * `rtgi_signal` / `rtgi_signal_nee` / `rtgi_accum` / à-trous 那四张是**同一条契约的四个实例**
+ * （signal 档格式 + 半分辨率 + storage/sampled 双 view），函数体只差名字与日志文案。半分辨率
+ * 口径尤其不许各写一份：`resolvedRtExtent` 与执行器逐帧装配同一个函数，两处各写一次 floor =
+ * 每帧 RT 重建（那条教训原文在 `scaleRtExtent` 的头注释）。
+ *
+ * 🔴 **日志文案留在调用方**（理由逐字同上 `ensureSampleSlot`：G2 的面指纹 = 「`<附件名> (`」，
+ * helper 不重拼）。
+ *
+ * 故意**不**并进来的同族：`ensureRtgiMomentSlot`（格式档 = `kRtgiMomentFormat`，日志自报
+ * RGBA32F 与「二阶矩」）、`ensureRtgiNrdAuxSlot`（格式名由调用方给）、
+ * `ensureRtgiDiStorageSlot`（**全分辨率**，不 scale）。
+ *
+ * @param formatName 走词表的格式名（这四张 = `kRtgiSignalFormat`；不在这里硬编码 `vk::Format`）
+ * @param log        `(logger, target, halfExtent)`
+ */
+template <typename LogFn>
+std::expected<RtgiStorageTarget, Error> ensureRtgiHalfResTarget(RenderTargetCache& rtCache,
+		vk::Extent2D renderExtent, std::string_view name, std::string_view formatName,
+		LogFn&& log) {
+	const vk::Format format = resolveRgFormat(std::string{formatName}, vk::Format::eUndefined);
+	const vk::Extent2D halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
+	auto target = ensureRtgiStorageTarget(rtCache, std::string{name}, halfExtent, format);
+	if (!target)
+		return std::unexpected(std::move(target).error());
+	if (auto* logger = RLLogger::getInstance())
+		log(*logger, *target, halfExtent);
+	return target;
+}
+
 }  // namespace
 
 /**
@@ -335,68 +342,49 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiStorageTarget(RenderTargetCach
  */
 std::expected<RtgiStorageTarget, Error> ensureRtgiSignalSlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
-	const vk::Format format = resolveRgFormat(
-		std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
-	const std::string name{std::string{kRtgiSignalName}.c_str()};
-	// 半分辨率口径 = **与执行器逐帧装配同一个函数**（resolvedRtExtent：独立 extent 优先，
-	// 否则 scaleRtExtent(base, scale)）。传 {0,0} = 走跟随档。
-	const vk::Extent2D halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
-	auto target = ensureRtgiStorageTarget(rtCache, name, halfExtent, format);
-	if (!target)
-		return target;
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("rtgi_signal (RGBA16F, 半分辨率 ×{}): {}x{} sample slot {} / storage slot {}",
-			kRtgiSignalScale, halfExtent.width, halfExtent.height, target->sampled,
-			target->storage);
-	return target;
+	return ensureRtgiHalfResTarget(rtCache, renderExtent, kRtgiSignalName, kRtgiSignalFormat,
+		[](RLLogger& logger, const RtgiStorageTarget& target, vk::Extent2D halfExtent) {
+			logger.info("rtgi_signal (RGBA16F, 半分辨率 ×{}): {}x{} sample slot {} / storage slot {}",
+				kRtgiSignalScale, halfExtent.width, halfExtent.height, target.sampled,
+				target.storage);
+		});
 }
 
 /**
  * 天空亮格显式采样（接口注释见 render_graph.cppm）：`rtgi_signal_nee` 的采样 + storage 槽。
  * 与 `ensureRtgiSignalSlot` 同规格（共用 `rtgiStorageSpec` 与 `resolvedRtExtent` 口径），只有
  * 名字进来——**规格不在这里再写一份**，那是 `checkSpec` 项数对账那条红线的成因。
+ *
+ * 半分辨率口径与 signal **同一个缩放常量**：temporal 逐 texel 对应地读它，
+ * 两张图差一格 = 整条链的重投影口径偏一个渲染纹素（生产侧取块左上那条对齐）。
  */
 std::expected<RtgiStorageTarget, Error> ensureRtgiSignalNeeSlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
-	const vk::Format format = resolveRgFormat(
-		std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
-	const std::string name{std::string{kRtgiSignalNeeName}.c_str()};
-	// 半分辨率口径与 signal **同一个函数同一个缩放常量**：temporal 逐 texel 对应地读它，
-	// 两张图差一格 = 整条链的重投影口径偏一个渲染纹素（生产侧取块左上那条对齐）。
-	const vk::Extent2D halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
-	auto target = ensureRtgiStorageTarget(rtCache, name, halfExtent, format);
-	if (!target)
-		return target;
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("rtgi_signal_nee (RGBA16F, 半分辨率 ×{}, 天空亮格 NEE 后的信号): {}x{} "
-			"sample slot {} / storage slot {}",
-			kRtgiSignalScale, halfExtent.width, halfExtent.height, target->sampled,
-			target->storage);
-	return target;
+	return ensureRtgiHalfResTarget(rtCache, renderExtent, kRtgiSignalNeeName, kRtgiSignalFormat,
+		[](RLLogger& logger, const RtgiStorageTarget& target, vk::Extent2D halfExtent) {
+			logger.info("rtgi_signal_nee (RGBA16F, 半分辨率 ×{}, 天空亮格 NEE 后的信号): {}x{} "
+				"sample slot {} / storage slot {}",
+				kRtgiSignalScale, halfExtent.width, halfExtent.height, target.sampled,
+				target.storage);
+		});
 }
 
 /**
  * 实时 RTGI 时域累积（接口注释见 render_graph.cppm）：`rtgi_accum`（一阶矩）的采样 + storage 槽
  * （只有门开路径——原 `enabled=false` 的 1×1 fallback 分支与 `kRtgiAccumFallbackName` 随
  * 去噪第一刀收账删除，binding 52 的门关占位改由 `ensureRtgiDiffuseFullSlot` 交付）。
+ *
+ * 缩放常量与 signal 共用 `kRtgiSignalScale`（accum 就是同一数据产品的时域版，两条契约的
+ * **取值**必须一致，否则 commit blit 的两端尺寸不同 = 缩放拷贝，语义就不是"提交历史"了）。
  */
 std::expected<RtgiStorageTarget, Error> ensureRtgiAccumSlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
-	const vk::Format format = resolveRgFormat(
-		std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
-	const std::string name{std::string{kRtgiAccumName}.c_str()};
-	// 半分辨率口径 = 与执行器逐帧装配同一个函数（resolvedRtExtent），缩放常量与 signal 共用
-	// `kRtgiSignalScale`（accum 就是同一数据产品的时域版，两条契约的**取值**必须一致，
-	// 否则 commit blit 的两端尺寸不同 = 缩放拷贝，语义就不是"提交历史"了）。
-	const vk::Extent2D halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
-	auto target = ensureRtgiStorageTarget(rtCache, name, halfExtent, format);
-	if (!target)
-		return target;
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("rtgi_accum (RGBA16F, 半分辨率 ×{}, 时域累积): {}x{} sample slot {} / storage slot {}",
-			kRtgiSignalScale, halfExtent.width, halfExtent.height, target->sampled,
-			target->storage);
-	return target;
+	return ensureRtgiHalfResTarget(rtCache, renderExtent, kRtgiAccumName, kRtgiSignalFormat,
+		[](RLLogger& logger, const RtgiStorageTarget& target, vk::Extent2D halfExtent) {
+			logger.info("rtgi_accum (RGBA16F, 半分辨率 ×{}, 时域累积): {}x{} sample slot {} / storage slot {}",
+				kRtgiSignalScale, halfExtent.width, halfExtent.height, target.sampled,
+				target.storage);
+		});
 }
 
 /**
@@ -406,18 +394,12 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiAccumSlot(
  */
 std::expected<RtgiStorageTarget, Error> ensureRtgiAtrousSlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName) {
-	const vk::Format format = resolveRgFormat(
-		std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
-	const std::string name{attName};
-	const vk::Extent2D halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
-	auto target = ensureRtgiStorageTarget(rtCache, name, halfExtent, format);
-	if (!target)
-		return target;
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("rtgi_atrous {} (RGBA16F, 半分辨率 ×{}): {}x{} sample slot {} / storage slot {}",
-			attName, kRtgiSignalScale, halfExtent.width, halfExtent.height, target->sampled,
-			target->storage);
-	return target;
+	return ensureRtgiHalfResTarget(rtCache, renderExtent, attName, kRtgiSignalFormat,
+		[attName](RLLogger& logger, const RtgiStorageTarget& target, vk::Extent2D halfExtent) {
+			logger.info("rtgi_atrous {} (RGBA16F, 半分辨率 ×{}): {}x{} sample slot {} / storage slot {}",
+				attName, kRtgiSignalScale, halfExtent.width, halfExtent.height, target.sampled,
+				target.storage);
+		});
 }
 
 /**
