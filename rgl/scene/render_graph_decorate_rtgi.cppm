@@ -911,24 +911,18 @@ size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string&
  */
 bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spatial,
 	bool nrdShape, bool nrdSplitTail) {
-	// 跳过条件 1 = 锚点未命中：图里没有 deferred 光照 pass（kind + state 两条一起判，
-	// 与 `graphHasDeferredLight` 编译图侧的判据同轴——这里是 desc 侧，那边是编译产物侧）。
-	const auto lightIt = std::ranges::find_if(desc.passes, [](const RgPassDesc& p) {
-		return p.kind == RgPassKind::drawLight && p.state == kDeferredLightState;
-	});
-	if (lightIt == desc.passes.end())
+	// 跳过条件 1 = 锚点未命中：图里没有 deferred 光照 pass（kind + state 两条一起判，判据本体
+	// = `rgDeferredLightIndex`；与 `graphHasDeferredLight` 编译图侧的判据同轴——这里是 desc 侧，
+	// 那边是编译产物侧）。
+	const auto lightIdx = rgDeferredLightIndex(desc);
+	if (!lightIdx)
 		return false;
-	const size_t lightIdx = static_cast<size_t>(lightIt - desc.passes.begin());
-	// 跳过条件 2 = G-buffer 契约表不齐（deferred-only 边界，判据与 decorateSsrPass 逐字同）。
-	const bool gBufferContractHeld = std::ranges::all_of(kGBufferAttachments,
-		[&](const RgGBufferDesc& gb) {
-			return std::ranges::any_of(desc.attachments,
-				[&](const RgAttachmentDesc& a) { return a.name == gb.name; });
-		});
-	if (!gBufferContractHeld)
+	// 跳过条件 2 = G-buffer 契约表不齐（deferred-only 边界，判据本体 = `rgGBufferContractHeld`，
+	// 与 decorateSsrPass 共用同一份）。
+	if (!rgGBufferContractHeld(desc))
 		return false;
 	// depth 按角色反查（同 decorateSsrPass 那段：借不到时引用规范名照插，判定交回 compile）。
-	const auto depthAtt = borrowDepthFromPriorWriter(desc, lightIdx);
+	const auto depthAtt = borrowDepthFromPriorWriter(desc, *lightIdx);
 	const std::string depthName = depthAtt.value_or(std::string{kDepthName});
 
 	// 全部附件的申报（规格/分工的逐条理由住在 helper 与常量族注释里；门开的 signal_nee 在这一份里）。
@@ -949,7 +943,7 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 		//   `appendRtgiAttachments` 三处都吃 `restir && nrdShape`，而本函数走到这里 `restir` 已为真，
 		//   所以这里传的是 `nrdShape`（装配层给节点体的 push 位吃同一个 `rtgiHitDistName`）。
 		appendRtgiDenoiseTail(desc,
-			insertRestirPasses(desc, lightIdx, depthName, spatial, rtgiHitDistName(nrdShape),
+			insertRestirPasses(desc, *lightIdx, depthName, spatial, rtgiHitDistName(nrdShape),
 				rtgiFixedVarianceName(splitTailArm)),
 			depthName, /*restir=*/true, spatial, nrdShape, splitTailArm);
 		return true;
@@ -961,7 +955,7 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 	// 🔴 最后一个实参**写死 false**（不是 `nrdShape`）：本门蕴含 `restir`，走到这里 `restir` 必假，
 	// 于是 `nrdShape` 为真只可能是「配置错而判点漏了」。写死 false = 那种漏判最多让 NRD 尾
 	// 不在对照臂图里（与出厂逐位同），而不是在一条没有 pack 读者的链上插两条 pass。
-	appendRtgiDenoiseTail(desc, insertRtgiLegacyPasses(desc, lightIdx, depthName, skyNee),
+	appendRtgiDenoiseTail(desc, insertRtgiLegacyPasses(desc, *lightIdx, depthName, skyNee),
 		depthName, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false,
 		/*splitTail=*/false);
 	return true;

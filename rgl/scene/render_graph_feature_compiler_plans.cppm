@@ -89,17 +89,28 @@ RgFeaturePlan planVelocitySkinned(const RgGraphDesc& desc, const RgPlanInput&) {
 	return plan;
 }
 
-/** 接触阴影的共用前半：锚点 + G-buffer 契约。 */
-std::optional<size_t> contactShadowAnchor(const RgGraphDesc& desc, RgFeaturePlan& plan,
+/**
+ * deferred light 锚点 + G-buffer 契约，两条判据各配一条结构化拒绝（审计 D12）。
+ *
+ * 🔴 原名 `contactShadowAnchor` 把它的职责写窄了：锚点与契约是「这张图是不是 deferred 图」
+ * 的判据，不属于 contact_shadow —— `planPointShadowRt` 内联重写过的正是同一段（两份的 code /
+ * anchor / message 逐字相同，只差 feature id），现收成本份。feature 由调用方给定，拒绝文案
+ * 照旧点名特性。
+ * @param desc 当前工作图（只读）
+ * @param plan 拒绝要写回的那个 plan（命中判据时本函数只填 refusal，不碰 ops）
+ * @param feature 报拒绝时用的特性 id（`contact_shadow.ss` / `contact_shadow.rt` / `point_shadows.rt`）
+ * @return 锚点下标；nullopt = 已写 refusal（无 deferred light = `missingAnchor`；契约不齐 = `missingRole`）
+ */
+std::optional<size_t> deferredLightAnchor(const RgGraphDesc& desc, RgFeaturePlan& plan,
 	std::string_view feature) {
-	const auto lightIdx = deferredLightIndex(desc);
+	const auto lightIdx = rgDeferredLightIndex(desc);
 	if (!lightIdx) {
 		plan.refusal = featureRefusal(RgRefusalCode::missingAnchor, std::string{feature},
 			std::string{kDeferredLightState},
 			"图里没有 deferred 光照 pass（kind=drawLight 且 state=light）");
 		return std::nullopt;
 	}
-	if (!gBufferContractHeld(desc)) {
+	if (!rgGBufferContractHeld(desc)) {
 		plan.refusal = featureRefusal(RgRefusalCode::missingRole, std::string{feature},
 			"gbuffer", "G-buffer 契约表不齐（这张图不是 deferred 图）");
 		return std::nullopt;
@@ -142,7 +153,7 @@ RgFeaturePlan planContactShadowSs(const RgGraphDesc& desc, const RgPlanInput&) {
 	RgFeaturePlan plan;
 	if (hasPass(desc, kContactShadowPassName))
 		return plan;  // 幂等：已接好 = 成功，无 op
-	const auto lightIdx = contactShadowAnchor(desc, plan, "contact_shadow.ss");
+	const auto lightIdx = deferredLightAnchor(desc, plan, "contact_shadow.ss");
 	if (!lightIdx)
 		return plan;
 	const auto prior = priorDepthWriter(desc, *lightIdx);
@@ -160,7 +171,7 @@ RgFeaturePlan planContactShadowRt(const RgGraphDesc& desc, const RgPlanInput&) {
 	RgFeaturePlan plan;
 	if (hasPass(desc, kContactShadowPassName))
 		return plan;  // 幂等
-	const auto lightIdx = contactShadowAnchor(desc, plan, "contact_shadow.rt");
+	const auto lightIdx = deferredLightAnchor(desc, plan, "contact_shadow.rt");
 	if (!lightIdx)
 		return plan;
 	appendContactShadowOps(plan, *lightIdx, desc, std::nullopt);
@@ -172,18 +183,11 @@ RgFeaturePlan planPointShadowRt(const RgGraphDesc& desc, const RgPlanInput&) {
 	RgFeaturePlan plan;
 	if (hasPass(desc, kPointShadowPassName))
 		return plan;  // 幂等：已接好 = 成功，无 op
-	const auto lightIdx = deferredLightIndex(desc);
-	if (!lightIdx) {
-		plan.refusal = featureRefusal(RgRefusalCode::missingAnchor, "point_shadows.rt",
-			std::string{kDeferredLightState},
-			"图里没有 deferred 光照 pass（kind=drawLight 且 state=light）");
+	// 锚点 + G-buffer 契约 = `deferredLightAnchor`（内联重写那一份已收口；两条 refusal 的
+	// code / anchor / message 逐字不变，feature id 传 "point_shadows.rt"）。
+	const auto lightIdx = deferredLightAnchor(desc, plan, "point_shadows.rt");
+	if (!lightIdx)
 		return plan;
-	}
-	if (!gBufferContractHeld(desc)) {
-		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "point_shadows.rt",
-			"gbuffer", "G-buffer 契约表不齐（这张图不是 deferred 图）");
-		return plan;
-	}
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
 		.attachment = RgAttachmentDesc{.name = std::string{kPointShadowName},
 			.kind = RgAttachmentKind::offscreen,
@@ -219,7 +223,7 @@ RgFeaturePlan planSsr(const RgGraphDesc& desc, const RgPlanInput&) {
 			"图里没有「写 swapchain 且 sampleRead 色附件」的 pass（SSR 无处落点）");
 		return plan;
 	}
-	if (!gBufferContractHeld(desc)) {
+	if (!rgGBufferContractHeld(desc)) {
 		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "ssr", "gbuffer",
 			"G-buffer 契约表不齐（这张图不是 deferred 图）");
 		return plan;

@@ -67,27 +67,6 @@ std::string joinNames(const std::vector<std::string>& names) {
 }
 
 /**
- * usage 的报错标签（补丁找不到目标 usage 时的归因文案）。
- *
- * 为什么穷尽 switch 不写 default：加一档 RgUsage 而忘了给标签 = 编译期报错
- * （`-Wcovered-switch-default` 已第一方启用；AGENTS 红线四「让错的东西编不过」）。
- */
-std::string_view usageLabel(RgUsage usage) {
-	switch (usage) {
-	case RgUsage::colorWrite: return "colorWrite";
-	case RgUsage::depthWrite: return "depthWrite";
-	case RgUsage::sampleRead: return "sampleRead";
-	case RgUsage::transferRead: return "transferRead";
-	case RgUsage::transferWrite: return "transferWrite";
-	case RgUsage::storageRead: return "storageRead";
-	case RgUsage::storageWrite: return "storageWrite";
-	case RgUsage::storageImageRead: return "storageImageRead";
-	case RgUsage::storageImageWrite: return "storageImageWrite";
-	}
-	return "unknown";  // 不可达（穷尽），消 -Wreturn-type
-}
-
-/**
  * 正向规则（`reconcileAttachmentSyncEdges` 的前半边，拆函数是认知复杂度红线）。
  * @param desc 图描述
  * @return 空值 = 全部双声明附件都有表行；否则 Error（首条缺行，点名附件 + 两侧 pass + 表名）
@@ -301,15 +280,6 @@ const RgPassAttachment* findUsage(const std::vector<RgPassDesc>& passes,
 	return nullptr;
 }
 
-/** storeOp 的报错标签（穷尽 switch 不写 default：加档忘给标签 = 编译期报错）。 */
-std::string_view storeOpLabel(RgStoreOp storeOp) {
-	switch (storeOp) {
-	case RgStoreOp::store: return "store";
-	case RgStoreOp::dontCare: return "dontCare";
-	}
-	return "unknown";  // 不可达（穷尽），消 -Wreturn-type
-}
-
 }  // namespace
 
 std::expected<void, Error> DynamicRenderGraph::declarePass(RgPassDeclaration decl) {
@@ -445,14 +415,14 @@ std::expected<void, Error> DynamicRenderGraph::checkDeclaration(
 		if (!usage)
 			return std::unexpected(dgError(fmt::format(
 				"dynamic graph: 申报单的补丁找不到目标——pass '{}' 上没有 attachment '{}' 的 {} usage",
-				patch.passName, patch.attachment, usageLabel(patch.usage))));
+				patch.passName, patch.attachment, rgUsageName(patch.usage))));
 		const auto want = expectPresent ? patch.newStoreOp : patch.originalStoreOp;
 		if (usage->storeOp != want)
 			return std::unexpected(dgError(fmt::format(
 				"dynamic graph: 申报单的补丁与图不一致——pass '{}' 的 {}.{} 现在是 {}，申报的是 {}"
 				"（补丁声称的原值对不上 = 图在算申报与落申报之间被人改过，宁可拒落也不静默打错）",
-				patch.passName, patch.attachment, usageLabel(patch.usage),
-				storeOpLabel(usage->storeOp), storeOpLabel(want))));
+				patch.passName, patch.attachment, rgUsageName(patch.usage),
+				rgStoreOpName(usage->storeOp), rgStoreOpName(want))));
 	}
 	return {};
 }
@@ -472,7 +442,7 @@ std::expected<void, Error> DynamicRenderGraph::applyRecordTo(
 		if (!usage)
 			return std::unexpected(dgError(fmt::format(
 				"dynamic graph: 插入失败——补丁找不到目标 pass '{}' 的 attachment '{}'（{} usage）",
-				patch.passName, patch.attachment, usageLabel(patch.usage))));
+				patch.passName, patch.attachment, rgUsageName(patch.usage))));
 		usage->storeOp = patch.newStoreOp;
 	}
 	return {};

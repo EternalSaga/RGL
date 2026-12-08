@@ -64,41 +64,12 @@ void appendField(std::string& out, std::string_view value) {
 	out += ';';
 }
 
-/** 下面三个枚举→名都是穷尽 switch：加一档不写映射 = `-Werror` 编译不过，不写数字。 */
-std::string_view usageName(RgUsage usage) {
-	switch (usage) {
-	case RgUsage::colorWrite: return "colorWrite";
-	case RgUsage::depthWrite: return "depthWrite";
-	case RgUsage::sampleRead: return "sampleRead";
-	case RgUsage::transferRead: return "transferRead";
-	case RgUsage::transferWrite: return "transferWrite";
-	case RgUsage::storageRead: return "storageRead";
-	case RgUsage::storageWrite: return "storageWrite";
-	case RgUsage::storageImageRead: return "storageImageRead";
-	case RgUsage::storageImageWrite: return "storageImageWrite";
-	}
-	return "?";  // 不可达（穷尽）
-}
-
-/** RgLoadOp → 可读名（穷尽 switch，不写数字）。 */
-std::string_view loadOpName(RgLoadOp loadOp) {
-	switch (loadOp) {
-	case RgLoadOp::clear: return "clear";
-	case RgLoadOp::load: return "load";
-	}
-	return "?";  // 不可达（穷尽）
-}
-
-/** RgStoreOp → 可读名（store / dontCare；穷尽 switch）。 */
-std::string_view storeOpName(RgStoreOp storeOp) {
-	switch (storeOp) {
-	case RgStoreOp::store: return "store";
-	case RgStoreOp::dontCare: return "dontCare";
-	}
-	return "?";  // 不可达（穷尽）
-}
-
-/** RgComputeDispatch → 可读名（穷尽 switch；compute 声明也是图事实）。 */
+/**
+ * RgComputeDispatch → 可读名（穷尽 switch；compute 声明也是图事实）。
+ * ⚠ usage / loadOp / storeOp 三档的可读名**不在这里**：它们是主接口的 `rgUsageName` /
+ * `rgLoadOpName` / `rgStoreOpName`（审计 D1/D2 单源化，`dynamic_render_graph_impl` 的报错
+ * 标签与此处的摘要字段共用那一份）。本函数还没进那一刀，故本地留一份。
+ */
 std::string_view computeDispatchName(RgComputeDispatch dispatch) {
 	switch (dispatch) {
 	case RgComputeDispatch::imageExtent: return "imageExtent";
@@ -126,9 +97,9 @@ std::string fnvHex16(std::string_view canonical) {
 /** 一条 pass 附件引用喂进摘要的四枚字段（读/写两侧同尺）。 */
 void appendPassAttachment(std::string& canonical, const RgPassAttachment& ref) {
 	appendField(canonical, ref.attachment);
-	appendField(canonical, usageName(ref.usage));
-	appendField(canonical, loadOpName(ref.loadOp));
-	appendField(canonical, storeOpName(ref.storeOp));
+	appendField(canonical, rgUsageName(ref.usage));
+	appendField(canonical, rgLoadOpName(ref.loadOp));
+	appendField(canonical, rgStoreOpName(ref.storeOp));
 }
 
 /** 活动图摘要的本体：canonical string（长度前缀字段）→ FNV-1a 64 → 16 位十六进制。 */
@@ -230,8 +201,8 @@ void diffStoreOps(const RgGraphDesc& before, const RgGraphDesc& after, RgGraphDi
 			if (refAfter && refBefore.storeOp != refAfter->storeOp)
 				out.storeOpChanges.push_back(RgStoreOpChange{.pass = passBefore.name,
 					.attachment = refBefore.attachment,
-					.before = std::string{storeOpName(refBefore.storeOp)},
-					.after = std::string{storeOpName(refAfter->storeOp)}});
+					.before = std::string{rgStoreOpName(refBefore.storeOp)},
+					.after = std::string{rgStoreOpName(refAfter->storeOp)}});
 		}
 	}
 }

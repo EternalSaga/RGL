@@ -80,7 +80,8 @@ export using RgFeaturePlanFn = RgFeaturePlan (*)(const RgGraphDesc& desc,
  *
  * 支持面 = 追加附件 / 前插新 pass / 图末追加 pass / 既有 pass 追加输入 / 同 usage 的输入
  * 换附件 / 既有 output 改 storeOp。**无法表达的修改一律拒绝**（不返回半份 ops）：删附件、
- * 改已有附件字段、删/重排 pass、改既有 pass 的身份/种类/状态/compute、删输入、改已有输入
+ * 改已有附件字段、删/重排 pass、改既有 pass 的身份/种类/状态/条目变体(entryState)/viewport/
+ * compute、删输入、改已有输入
  * 的 load/store、给既有 pass 加 output。
  * @param before 起始图（只读）
  * @param after 目标图（只读）

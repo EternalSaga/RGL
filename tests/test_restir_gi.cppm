@@ -7415,7 +7415,7 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 		"挂载循环里少了 hitDistName（P1 那条边静默消失）：" << optLoop);
 	CHECK_MESSAGE(optLoop.find("momentsName") != std::string::npos,
 		"挂载循环里少了 momentsName（diffuse 那张方差图没人写）：" << optLoop);
-	CHECK_MESSAGE(lineWithToken(deco, "insertRestirPasses(desc, lightIdx, depthName, spatial,")
+	CHECK_MESSAGE(lineWithToken(deco, "insertRestirPasses(desc, *lightIdx, depthName, spatial,")
 			.find("rtgiHitDistName(") != std::string::npos,
 		"生产段那条输出边不再吃决定点的返回值（自己判门 = 与节点体各判一次）");
 	// 那条调用已长到两行，按**片段**找（整行锚会随折行漂，理由逐字同上面 pack 那三条片段锚）。

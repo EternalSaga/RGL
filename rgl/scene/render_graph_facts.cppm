@@ -18,6 +18,15 @@ import pass_vocabulary;  // kDeferredLightState
 // 🔴 每条谓词都必须有生产侧调用者（无问者 = `OffGraphSchedule::isSchedulable` 第二）。
 // 判据不是纪律句 = source_checks 的 `graph_fact_predicate_checks`（按主接口里 `graph<大写>(`
 // 的命名约定扫，含"被活谓词调用才算活"的传递闭包）。接口注释与裁决句 → render_graph.cppm。
+//
+// ⚠ 本分区末尾另有两条 **desc 侧**判据（`rgDeferredLightIndex` / `rgGBufferContractHeld`，
+// 审计 D4/D5）：它们的名字**故意**不带 `graph` 前缀 ⟹ 不在上面那条护栏的扫描面内。
+// 理由 = 那条护栏的口径是「编译图的查询面」，而这两条吃的是装饰前的 `RgGraphDesc`
+// （问者 = 装饰器与 plan，不是运行期）；输入类型不同轴的判据不并名单（不合并的理由 →
+// 主接口各自的接口注释）。它们的存活因此靠调用点本身，不靠护栏：`rgGBufferContractHeld`
+// = 5 处装饰器内联位 + `:plans` 的 `deferredLightAnchor` + `:plans` 的 `planSsr`（7 处），
+// `rgDeferredLightIndex` = 4 处装饰器内联位 + `:plans` 的 `deferredLightAnchor` +
+// `:plans_rtgi` 的两处归因（7 处）。
 
 namespace RGL {
 
@@ -52,6 +61,24 @@ std::optional<RgAttachmentSlot> graphAttachmentSlotByKind(
 bool graphHasPassState(std::span<const RgPassPlan> passes, RgPassKind kind, std::string_view state) {
 	return std::ranges::any_of(passes,
 		[&](const RgPassPlan& p) { return p.kind == kind && p.state == state; });
+}
+
+/** rgDeferredLightIndex 定义（实现；接口注释 → render_graph.cppm，含「desc 侧 ≠ 编译产物侧」
+ *  那条不合并的理由）。 */
+std::optional<size_t> rgDeferredLightIndex(const RgGraphDesc& desc) {
+	for (size_t i = 0; i < desc.passes.size(); ++i)
+		if (desc.passes[i].kind == RgPassKind::drawLight
+			&& desc.passes[i].state == kDeferredLightState)
+			return i;
+	return std::nullopt;
+}
+
+/** rgGBufferContractHeld 定义（实现；接口注释 → render_graph.cppm）。 */
+bool rgGBufferContractHeld(const RgGraphDesc& desc) {
+	return std::ranges::all_of(kGBufferAttachments, [&](const RgGBufferDesc& gb) {
+		return std::ranges::any_of(desc.attachments,
+			[&](const RgAttachmentDesc& a) { return a.name == gb.name; });
+	});
 }
 
 /** 图里是否有 pass 消费透明绘制段（实现；判据为何是 drawSource 而不是 state → 接口注释）。 */

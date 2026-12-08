@@ -167,6 +167,55 @@ export enum class RgLoadOp : uint8_t { clear, load };
 /** 存储操作：store = 保留内容，dontCare = 可丢弃（后续再使用的写会被 compile 拒绝）。 */
 export enum class RgStoreOp : uint8_t { store, dontCare };
 
+/**
+ * usage / loadOp / storeOp 的可读名（与 `kindName(RgAttachmentKind)` / `kindName(RgPassKind)`
+ * 同族：拼写 = **枚举名**）。审计 D1/D2 前这三张表各有两份手抄
+ * （`dynamic_render_graph_impl` 的报错标签 + `render_graph_editor_service:diff` 的摘要字段），
+ * case 列表与返回值逐字相同、只有不可达兜底串不同（`"unknown"` vs `"?"`）；两份迟早漂成两个
+ * 真相源 ⟹ 抬到主接口共用一份，兜底串统一成 `"?"`（不可达，仅消 `-Wreturn-type`）。
+ *
+ * ⚠ 与 Lua 配置词表（`render_graph_config_impl` 的 `{"clear", RgLoadOp::clear}` 那几张表）
+ * **不是一件事**：那张表回答「配置里能写哪几档」，本函数回答「这一档叫什么」；合并会让配置
+ * 别名渗进观测面（理由逐条同附件 kindName 的头注释）。
+ *
+ * 🔴 穷尽 switch、**不许写 `default:`**（同 kindName：加一档不写映射 = `-Werror` 编译不过，
+ * 逼着改的人逐处回答每个按档分派的位置）。
+ * @param usage 引用角色
+ * @return 与枚举值一一对应的可读名（不可达档 = `"?"`）
+ */
+export inline constexpr std::string_view rgUsageName(RgUsage usage) {
+	switch (usage) {
+		case RgUsage::colorWrite: return "colorWrite";
+		case RgUsage::depthWrite: return "depthWrite";
+		case RgUsage::sampleRead: return "sampleRead";
+		case RgUsage::transferRead: return "transferRead";
+		case RgUsage::transferWrite: return "transferWrite";
+		case RgUsage::storageRead: return "storageRead";
+		case RgUsage::storageWrite: return "storageWrite";
+		case RgUsage::storageImageRead: return "storageImageRead";
+		case RgUsage::storageImageWrite: return "storageImageWrite";
+	}
+	return "?";  // 不可达（穷尽），消 -Wreturn-type
+}
+
+/** @brief `rgUsageName` 同族的加载档拼写。 @param loadOp 加载操作 @return 可读名 */
+export inline constexpr std::string_view rgLoadOpName(RgLoadOp loadOp) {
+	switch (loadOp) {
+		case RgLoadOp::clear: return "clear";
+		case RgLoadOp::load: return "load";
+	}
+	return "?";  // 不可达（穷尽），消 -Wreturn-type
+}
+
+/** @brief `rgUsageName` 同族的存储档拼写。 @param storeOp 存储操作 @return 可读名 */
+export inline constexpr std::string_view rgStoreOpName(RgStoreOp storeOp) {
+	switch (storeOp) {
+		case RgStoreOp::store: return "store";
+		case RgStoreOp::dontCare: return "dontCare";
+	}
+	return "?";  // 不可达（穷尽），消 -Wreturn-type
+}
+
 /** 清除值：kind=depth 用 depth，其余用 color（执行器按 attachment kind 择一）。 */
 export struct RgClearValue {
 	std::array<float, 4> color{0.1f, 0.1f, 0.1f, 1.0f};
@@ -1168,6 +1217,45 @@ export std::optional<RgAttachmentSlot> graphAttachmentSlotByKind(
  */
 export bool graphHasPassState(std::span<const RgPassPlan> passes, RgPassKind kind,
 	std::string_view state);
+
+/**
+ * **desc 侧**的 deferred 光照锚点：声明图里第一条 `kind == drawLight` 且
+ * `state == kDeferredLightState` 的 pass 下标（审计 D5）。
+ *
+ * 🔴 与 `graphHasDeferredLight`（编译产物侧，吃 `std::span<const RgPassPlan>`）**是两个函数、
+ * 不许合并**：两者输入类型不同轴——本函数吃的是**装饰前的意图**（`RgGraphDesc`，装饰器据此
+ * 决定"这张图我能不能贴、往哪儿贴"），那边吃的是**编译产物**（装配期之后有人问"这图里有没有
+ * deferred 光照"）。合并会把"查询面"与"改图前判据"搅在一起（同 `decorate_rtgi` 里那条
+ * 「这里是 desc 侧，那边是编译产物侧」的轴）。
+ *
+ * 收口前这条判据有 5 份实现：4 份内联在 `render_graph:decorate{,_di,_rtgi}`（`find_if` 谓词
+ * 逐字相同），第 5 份是 `render_graph_feature_compiler:helpers` 的 `deferredLightIndex`
+ * （→ 该函数已删，`:plans_rtgi` 的两处调用直接吃本函数）。**问者 = 改图前的装饰器与 plan**，
+ * 不是运行期。
+ * @param desc 声明图（只读）
+ * @return 下标；nullopt = 图里没有 deferred 光照 pass（装饰器据此跳过 / plan 据此报
+ *         `missingAnchor`）
+ */
+export [[nodiscard]] std::optional<size_t> rgDeferredLightIndex(const RgGraphDesc& desc);
+
+/**
+ * **desc 侧**的 G-buffer 契约判据：`kGBufferAttachments` 契约表的每一通道都在
+ * `desc.attachments` 里（审计 D4）。
+ *
+ * 查**全表**而非只查某个装饰真正引用的那几枚，唯一站得住的理由是「表就是契约」：缺任何一
+ * 通道 ⟹ 这张图**不是** `deferredRenderGraphDesc` 产出的那张，deferred-only 的装饰不该往上
+ * 贴。⚠ 它拦的是 `compileRenderGraph` **放过**的不完整契约（`emissive` 不被任何 pass 采样 ⟹
+ * 缺了也不报错），不是「compile 会拒的形态」——两条不同类，论证全文见 `decorateSsrPass`
+ * 那条段头注释。
+ *
+ * 🔴 与 `rgDeferredLightIndex` 同一条轴：这是**装饰/计划前**的 desc 判据，编译产物侧要问
+ * 附件请用 `graphAttachmentSlot`（不同输入类型，不合并）。
+ * 收口前 6 份实现（5 份逐字相同的内联 + `helpers` 的 `gBufferContractHeld`）；两处现在都
+ * 直接调本函数，`helpers` 里那份已删（它只剩 `planSsr` 一个问者，不值得留转调层）。
+ * @param desc 声明图（只读）
+ * @return true = 契约表齐全（这张图是 deferred 图）
+ */
+export [[nodiscard]] bool rgGBufferContractHeld(const RgGraphDesc& desc);
 
 /**
  * 图里是否有 pass **消费绘制段** `"transparent"`（判据 = `pass.drawSource`，不是 state）。

@@ -3,7 +3,7 @@ module;
 module render_graph_feature_compiler:plans_rtgi;
 
 import render_graph_feature_compiler;  // RgEditOp / RgPlanInput / diffPlans / planRtgiTrace 声明
-import :helpers;                       // featureRefusal / deferredLightIndex / hasAttachment
+import :helpers;                       // featureRefusal / hasAttachment（锚点判据走主接口 rgDeferredLightIndex）
 import rlstd;
 import render_graph;                   // decorateRtgiTracePass（S3a 的形状源，暂时只作副本生成器）
 import render_graph_features;          // RgRefusal / RgRefusalCode
@@ -42,11 +42,28 @@ bool samePassAttachment(const RgPassAttachment& a, const RgPassAttachment& b) {
 		&& a.clear.depth == b.clear.depth;
 }
 
-/** 除 outputs / inputs 之外的 pass 字段（身份/种类/状态/compute）相等。 */
+/**
+ * 除 outputs / inputs 之外的 pass 字段**逐字段**相等：身份三格（name / state / entryState）、
+ * 种类、绘制段、viewport、compute 声明块的全部四格。
+ *
+ * 🔴 **清单必须与 `RgPassDesc` 的非附件字段逐一对齐，漏一格 = 等价基准假绿**（2026-12-08
+ * 重复代码审计 T1）：本函数返回"相等"时 `diffExistingPass` 直接**不给这条 pass 发任何 op**，
+ * 桥既不产 ops 也不拒绝 = 把旧装饰器那次修改读成"等价"。此前这里漏了
+ * `entryState`（S4.5 软影档唯一的切换载体）与 `compute.dispatch` / `compute.groups`
+ * （`dispatch` 是执行器的三分支依据 → `render_graph_impl` 的 `plan.computeDispatch`；
+ * `groups` 是 explicitGroups 档的组数 → `precheckComputePass` 硬判），而摘要侧
+ * （`render_graph_editor_service_diff.cppm`）**早已把这三格喂进 hash** —— 两份手抄清单
+ * 漂到不同 ⟹ "逐字段等价"这条判据对这三格是绿的假绿。
+ * 反向用例 = `tests/test_render_graph_feature_rtgi_plan.cppm` 的"改既有 compute pass 的
+ * dispatch 档必须被桥拒绝"那条（删掉下面任一格，它必红）。
+ */
 bool samePassStatic(const RgPassDesc& a, const RgPassDesc& b) {
 	return a.name == b.name && a.kind == b.kind && a.state == b.state
+		&& a.entryState == b.entryState
 		&& a.drawSource == b.drawSource && a.viewport == b.viewport
-		&& a.compute.workgroup == b.compute.workgroup && a.compute.sizeFrom == b.compute.sizeFrom;
+		&& a.compute.dispatch == b.compute.dispatch
+		&& a.compute.workgroup == b.compute.workgroup && a.compute.sizeFrom == b.compute.sizeFrom
+		&& a.compute.groups == b.compute.groups;
 }
 
 /** 同名附件出现次数（用次数差判「新增 / 删除」，不靠名字 instance）。 */
@@ -179,7 +196,8 @@ RgRefusal diffInputs(const RgPassDesc& beforePass, const RgPassDesc& afterPass,
 RgRefusal diffExistingPass(const RgPassDesc& beforePass, const RgPassDesc& afterPass,
 	std::vector<RgEditOp>& ops) {
 	if (!samePassStatic(beforePass, afterPass))
-		return unrepresentable("pass", afterPass.name, "身份/种类/状态/viewport/compute 变了");
+		return unrepresentable("pass", afterPass.name,
+			"身份/种类/状态/条目变体(entryState)/viewport/compute 变了");
 	if (const auto refusal = diffOutputs(beforePass, afterPass, ops); refusal.refused())
 		return refusal;
 	return diffInputs(beforePass, afterPass, ops);
@@ -267,7 +285,7 @@ RgFeaturePlan planRtgiTrace(const RgGraphDesc& desc, const RgPlanInput& input) {
 	const bool nrdSplitTail = activeHas(input, "rtgi.nrd_split_tail");
 	RgGraphDesc copy = desc;  // 纯函数：旧装饰器只碰副本
 	if (!decorateRtgiTracePass(copy, skyNee, restir, spatial, nrdShape, nrdSplitTail)) {
-		const bool hasLight = deferredLightIndex(desc).has_value();
+		const bool hasLight = rgDeferredLightIndex(desc).has_value();
 		plan.refusal = featureRefusal(hasLight ? RgRefusalCode::missingRole
 			: RgRefusalCode::missingAnchor, "gi.realtime",
 			hasLight ? "gbuffer" : std::string{kDeferredLightState},
@@ -295,7 +313,7 @@ RgFeaturePlan planRtgiDi(const RgGraphDesc& desc, const RgPlanInput&) {
 	RgGraphDesc copy = desc;  // 纯函数：旧装饰器只碰副本
 	if (!decorateRtgiDiPass(copy)) {
 		// 旧装饰器的两条 false 判据与 trace 同形：无 deferred light / G-buffer 契约不齐。
-		const bool hasLight = deferredLightIndex(desc).has_value();
+		const bool hasLight = rgDeferredLightIndex(desc).has_value();
 		plan.refusal = featureRefusal(hasLight ? RgRefusalCode::missingRole
 			: RgRefusalCode::missingAnchor, "rtgi.di",
 			hasLight ? "gbuffer" : std::string{kDeferredLightState},

@@ -607,8 +607,9 @@ bool decorateSsrPass(RgGraphDesc& desc) {
 	auto colorAtt = sampledColorName(desc, desc.passes[*consumerIdx]);  // 上一步已保证有值
 	// 跳过条件 3 = **SSR 的 deferred-only 边界**（当年 D1 对等豁免拍板 forward 不跟，出处
 	// `docs/phase15_plan.md` §0.1；forward 已随刀②.2 删除，这条边界现在是唯一形态）。判据 =
-	// 「图里**逐一**有 kGBufferAttachments 契约表的全部
-	// 通道」，不再是前半的「有 position 即可」。
+	// 「图里**逐一**有 kGBufferAttachments 契约表的全部通道」（判据本体 =
+	// `rgGBufferContractHeld`，与 contact/point shadow、RTGI trace、DI 共用同一份），
+	// 不再是前半的「有 position 即可」。
 	// 🔴 查**全表**而非只查 trace 真正引用的那四个，唯一站得住的理由是「表就是契约」：缺任何
 	//    一通道 = 这张图**不是 deferredRenderGraphDesc 产出的那张**，本装饰就不该往上贴。
 	//    `emissive` 虽不被任何 pass 采样，也是契约表成员，存在性上不豁免 —— 而正因为它不被引用，
@@ -617,12 +618,7 @@ bool decorateSsrPass(RgGraphDesc& desc) {
 	//    不是「compile 会拒的形态」。旧文案在这里写的理由是「半张契约表会装饰出引用不存在附件的
 	//    pass（编译期「未知附件」错误，图起不来）……跳过比装饰出悬空引用**保守**」——那条与
 	//    S3-A 的口径正好相反，已删（2026-10-16 收账）；留着它后来者会拿本条当「A 类也该留」的依据。
-	const bool gBufferContractHeld = std::ranges::all_of(kGBufferAttachments,
-		[&](const RgGBufferDesc& gb) {
-			return std::ranges::any_of(desc.attachments,
-				[&](const RgAttachmentDesc& a) { return a.name == gb.name; });
-		});
-	if (!gBufferContractHeld)
+	if (!rgGBufferContractHeld(desc))
 		return false;
 	// 深度附件名从「插入点之前最后一个写 depth 的 pass」反查（本文件头部「认角色不认名字」
 	// 纪律，同 decorateVelocityPass），而**不是**照 aoPass 硬编码 "depth"——那是内建图描述，
@@ -731,21 +727,15 @@ bool decorateSsrPass(RgGraphDesc& desc) {
  */
 bool decorateContactShadowPass(RgGraphDesc& desc, bool wantsDepthInput) {
 	// 跳过条件 1 = 锚点未命中：图里没有 deferred 光照 pass（kind + state 两条一起判，
-	// 与 `decorateRtgiTracePass` / `graphHasDeferredLight` 同一口径）。
-	const auto lightIt = std::ranges::find_if(desc.passes, [](const RgPassDesc& p) {
-		return p.kind == RgPassKind::drawLight && p.state == kDeferredLightState;
-	});
-	if (lightIt == desc.passes.end())
+	// 判据本体 = `rgDeferredLightIndex`；编译产物侧的同轴判据是 `graphHasDeferredLight`）。
+	const auto lightIdx = rgDeferredLightIndex(desc);
+	if (!lightIdx)
 		return false;
-	// 跳过条件 2 = G-buffer 契约表不齐（deferred-only 边界，判据与 decorateSsrPass /
-	// decorateRtgiTracePass 逐字同一条：查**全表**而不是只查本装饰引用的那两条，理由 =
-	// 「表就是契约」，缺任何一通道 = 这张图不是 deferredRenderGraphDesc 产出的那张）。
-	const bool gBufferContractHeld = std::ranges::all_of(kGBufferAttachments,
-		[&](const RgGBufferDesc& gb) {
-			return std::ranges::any_of(desc.attachments,
-				[&](const RgAttachmentDesc& a) { return a.name == gb.name; });
-		});
-	if (!gBufferContractHeld)
+	// 跳过条件 2 = G-buffer 契约表不齐（deferred-only 边界，判据本体 = `rgGBufferContractHeld`，
+	// 与 decorateSsrPass / decorateRtgiTracePass 共用同一份：查**全表**而不是只查本装饰引用的
+	// 那两条，理由 = 「表就是契约」，缺任何一通道 = 这张图不是 deferredRenderGraphDesc 产出的
+	// 那张）。
+	if (!rgGBufferContractHeld(desc))
 		return false;
 	// 幂等：图里已有本装饰那条 pass（自定义图自己写了一条同名的、或本函数被重复调用）
 	// ⟹ 已装饰 = true（返回 false 会让调用方把「已经接好」读成「图不支持」而拒启动，
@@ -754,7 +744,6 @@ bool decorateContactShadowPass(RgGraphDesc& desc, bool wantsDepthInput) {
 			return p.name == std::string{kContactShadowPassName};
 		}))
 		return true;
-	const size_t lightIdx = static_cast<size_t>(lightIt - desc.passes.begin());
 
 	// 深度附件名从「插入点之前最后一个写 depth 的 pass」反查（本文件头部「认角色不认名字」纪律，
 	// 同 decorateVelocityPass / decorateSsrPass），并顺手把它的 storeOp 修成 store（depth 按
@@ -764,7 +753,7 @@ bool decorateContactShadowPass(RgGraphDesc& desc, bool wantsDepthInput) {
 	// 那条换契约，逐字同 decorateSsrPass，理由不重述）。
 	std::string depthName;
 	if (wantsDepthInput)
-		depthName = borrowDepthFromPriorWriter(desc, lightIdx).value_or(std::string{kDepthName});
+		depthName = borrowDepthFromPriorWriter(desc, *lightIdx).value_or(std::string{kDepthName});
 
 	desc.attachments.push_back(RgAttachmentDesc{
 		.name = std::string{kContactShadowName}, .kind = RgAttachmentKind::offscreen,
@@ -798,11 +787,11 @@ bool decorateContactShadowPass(RgGraphDesc& desc, bool wantsDepthInput) {
 	if (wantsDepthInput)
 		pass.inputs.push_back(
 			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead});
-	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx), std::move(pass));
+	desc.passes.insert(desc.passes.begin() + static_cast<long>(*lightIdx), std::move(pass));
 
-	// 消费者接线：light pass 此刻已因上面的插入后移一格（lightIdx + 1）。
+	// 消费者接线：light pass 此刻已因上面的插入后移一格（*lightIdx + 1）。
 	// 🔴 排在 inputs **末尾**（理由见函数头第三条）。
-	desc.passes[lightIdx + 1].inputs.push_back(RgPassAttachment{
+	desc.passes[*lightIdx + 1].inputs.push_back(RgPassAttachment{
 		.attachment = std::string{kContactShadowName}, .usage = RgUsage::sampleRead,
 		.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store});
 	return true;
@@ -826,21 +815,15 @@ bool decorateContactShadowPass(RgGraphDesc& desc, bool wantsDepthInput) {
  * （结构性逐位不变，不是"有但旁路"）。
  */
 bool decoratePointShadowPass(RgGraphDesc& desc) {
-	// 跳过条件 1 = 锚点未命中（kind + state 两条一起判，与 decorateContactShadowPass /
-	// decorateRtgiTracePass / graphHasDeferredLight 同一口径）。
-	const auto lightIt = std::ranges::find_if(desc.passes, [](const RgPassDesc& p) {
-		return p.kind == RgPassKind::drawLight && p.state == kDeferredLightState;
-	});
-	if (lightIt == desc.passes.end())
+	// 跳过条件 1 = 锚点未命中（kind + state 两条一起判，判据本体 = `rgDeferredLightIndex`，
+	// 与 decorateContactShadowPass / decorateRtgiTracePass 共用同一份）。
+	const auto lightIdx = rgDeferredLightIndex(desc);
+	if (!lightIdx)
 		return false;
-	// 跳过条件 2 = G-buffer 契约表不齐（deferred-only 边界，判据与 decorateContactShadowPass /
-	// decorateSsrPass 逐字同一条：查全表而不是只查本装饰引用的那两条）。
-	const bool gBufferContractHeld = std::ranges::all_of(kGBufferAttachments,
-		[&](const RgGBufferDesc& gb) {
-			return std::ranges::any_of(desc.attachments,
-				[&](const RgAttachmentDesc& a) { return a.name == gb.name; });
-		});
-	if (!gBufferContractHeld)
+	// 跳过条件 2 = G-buffer 契约表不齐（deferred-only 边界，判据本体 = `rgGBufferContractHeld`，
+	// 与 decorateContactShadowPass / decorateSsrPass 共用同一份：查全表而不是只查本装饰引用的
+	// 那两条）。
+	if (!rgGBufferContractHeld(desc))
 		return false;
 	// 幂等：图里已有本装饰那条 pass ⟹ 已装饰 = true（返回 false 会让调用方把「已经接好」读成
 	// 「图不支持」而拒启动，逐字同 decorateContactShadowPass / applyRtaoChannel 那条）。
@@ -848,7 +831,6 @@ bool decoratePointShadowPass(RgGraphDesc& desc) {
 			return p.name == std::string{kPointShadowPassName};
 		}))
 		return true;
-	const size_t lightIdx = static_cast<size_t>(lightIt - desc.passes.begin());
 
 	desc.attachments.push_back(RgAttachmentDesc{
 		.name = std::string{kPointShadowName}, .kind = RgAttachmentKind::offscreen,
@@ -870,11 +852,11 @@ bool decoratePointShadowPass(RgGraphDesc& desc) {
 				.usage = RgUsage::sampleRead},
 			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
 				.usage = RgUsage::sampleRead}}};
-	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx), std::move(pass));
+	desc.passes.insert(desc.passes.begin() + static_cast<long>(*lightIdx), std::move(pass));
 
-	// 消费者接线：light pass 此刻已因上面的插入后移一格（lightIdx + 1）。
+	// 消费者接线：light pass 此刻已因上面的插入后移一格（*lightIdx + 1）。
 	// 🔴 排在 inputs **末尾**（理由见函数头第三条；与 contact_shadow 那条各加各的，互不覆盖）。
-	desc.passes[lightIdx + 1].inputs.push_back(RgPassAttachment{
+	desc.passes[*lightIdx + 1].inputs.push_back(RgPassAttachment{
 		.attachment = std::string{kPointShadowName}, .usage = RgUsage::sampleRead,
 		.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store});
 	return true;

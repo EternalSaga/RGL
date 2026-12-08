@@ -18,26 +18,10 @@ Error contractError(std::string message) {
 }
 
 /**
- * pass kind 的名字（只用于错误消息归因；与 Lua 配置词表无关，故不引 pass_vocabulary）。
- * @param kind pass 种类
- * @return 可读名
- */
-const char* passKindName(RgPassKind kind) {
-	switch (kind) {
-	case RgPassKind::drawMesh:
-		return "drawMesh";
-	case RgPassKind::blit:
-		return "blit";
-	case RgPassKind::drawLight:
-		return "drawLight";
-	case RgPassKind::compute:
-		return "compute";
-	}
-	return "?";
-}
-
-/**
  * 锚点的可读描述（错误消息里点名"哪个挂点没命中"，而不是让人回去猜申报写的是什么）。
+ * pass kind 的名字用 `render_graph` 主接口导出的 `kindName(RgPassKind)`（审计 D3：此前这里
+ * 手抄了它的第二份拼写；那份的注释理由「与 Lua 配置词表无关，故不引 pass_vocabulary」成立，
+ * 但主接口导出的这份就是同一个映射，本文件本来就 import render_graph）。
  * @param anchor 待描述的锚点
  * @return 形如 `framePrologue` / `beforePass(kind=drawLight, state="light")`
  */
@@ -45,7 +29,7 @@ std::string describeAnchor(const RgOffGraphAnchor& anchor) {
 	if (anchor.kind == RgOffGraphAnchor::Kind::framePrologue)
 		return "framePrologue";
 	return fmt::format("beforePass(kind={}, state=\"{}\")",
-		passKindName(anchor.passKind), anchor.passState);
+		kindName(anchor.passKind), anchor.passState);
 }
 
 /**

@@ -23,9 +23,9 @@ export module render_graph:decorate_di;
  * 门关（`rtgi.di=false`）时调用方不调本函数 ⟹ 附件/pass/commit 全都不落图。
  */
 
-import render_graph;       // RgGraphDesc / kRtgiDi* / kRtgiDiCommits / kGBufferAttachments / kDepthName
+import render_graph;       // RgGraphDesc / kRtgiDi* / kRtgiDiCommits / kGBuffer* / kDepthName
+                           // / rgDeferredLightIndex / rgGBufferContractHeld
 import :decorate_helpers;  // borrowDepthFromPriorWriter
-import pass_vocabulary;    // kDeferredLightState
 import rlstd;
 
 namespace RGL {
@@ -68,29 +68,23 @@ void addGBufferInputs(RgPassDesc& pass, const std::string& depthName) {
 
 /** `decorateRtgiDiPass` 定义（声明与跳过条件见 render_graph.cppm 接口注释）。 */
 bool decorateRtgiDiPass(RgGraphDesc& desc) {
-	// 跳过条件 1 = 锚点未命中（与 GI 装饰器同一条：没有 deferred 光照 pass 就不贴）。
-	const auto lightIt = std::ranges::find_if(desc.passes, [](const RgPassDesc& p) {
-		return p.kind == RgPassKind::drawLight && p.state == kDeferredLightState;
-	});
-	if (lightIt == desc.passes.end())
+	// 跳过条件 1 = 锚点未命中（与 GI 装饰器同一条：没有 deferred 光照 pass 就不贴；
+	// 判据本体 = `rgDeferredLightIndex`）。
+	const auto lightIdx = rgDeferredLightIndex(desc);
+	if (!lightIdx)
 		return false;
-	const size_t lightIdx = static_cast<size_t>(lightIt - desc.passes.begin());
-	// 跳过条件 2 = G-buffer 契约表不齐（DI 读 normal / albedo / metalrough）。
-	const bool gBufferContractHeld = std::ranges::all_of(kGBufferAttachments,
-		[&](const RgGBufferDesc& gb) {
-			return std::ranges::any_of(desc.attachments,
-				[&](const RgAttachmentDesc& a) { return a.name == gb.name; });
-		});
-	if (!gBufferContractHeld)
+	// 跳过条件 2 = G-buffer 契约表不齐（DI 读 normal / albedo / metalrough；判据本体 =
+	// `rgGBufferContractHeld`，与 decorateSsrPass / decorateRtgiTracePass 共用同一份）。
+	if (!rgGBufferContractHeld(desc))
 		return false;
-	const auto depthAtt = borrowDepthFromPriorWriter(desc, lightIdx);
+	const auto depthAtt = borrowDepthFromPriorWriter(desc, *lightIdx);
 	const std::string depthName = depthAtt.value_or(std::string{kDepthName});
 	// 消费者边：deferred `light` pass 采 `rtgi_di_out`（binding 57）。这条边同时承担
 	// ① 布局：final 的 storage write（eGeneral）→ light 的 sampled read（SRO）；
 	// ② 「图里真有消费者」这件事的声明——没有它，DI 的输出只被写、没人读，装饰器自己
 	//    也不会知道该给 final → light 排 barrier。追加在末尾（既有输入次序不动，先例 =
 	//    decorateRtgiTracePass 的 rtgi_diffuse_full 消费者边）。
-	desc.passes[lightIdx].inputs.push_back(RgPassAttachment{
+	desc.passes[*lightIdx].inputs.push_back(RgPassAttachment{
 		.attachment = std::string{kRtgiDiOutName}, .usage = RgUsage::sampleRead});
 
 	// ── 附件（15 张，全分辨率）──
@@ -169,7 +163,7 @@ bool decorateRtgiDiPass(RgGraphDesc& desc) {
 	addGBufferInputs(final, depthName);
 
 	const std::array<RgPassDesc, 4> ordered{initial, temporal, spatial, final};
-	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx), ordered.begin(),
+	desc.passes.insert(desc.passes.begin() + static_cast<long>(*lightIdx), ordered.begin(),
 		ordered.end());
 
 	// ── 帧末四条历史提交（**final 写回** → hist reservoir；本帧表面 → 表面历史）──

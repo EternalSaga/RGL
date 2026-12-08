@@ -59,14 +59,14 @@ std::expected<uint32_t, Error> ensureSceneHdrSlot(
 		RenderTargetCache& rts, Swapchain& swapchain) {
 	const std::string name{std::string{kSceneHdrName}.c_str()};
 	const vk::Extent2D extent = swapchain.getRenderExtent();  // 批 14.3：RT 随渲染网格，不随窗口
-	const vk::Format format = vk::Format::eR16G16B16A16Sfloat;  // = kSceneHdrFormat 物化
+	const vk::Format format = resolveRgFormat(std::string{kSceneHdrFormat}, vk::Format::eUndefined);
 	auto rt = rts.ensure(name, extent, format);
 	if (!rt)
 		return std::unexpected(std::move(rt).error());
 	auto slot = rts.heapSlot(name);
 	if (!slot)
 		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("scene_hdr RT has no sample descriptor slot", name)});
+			fmt::format("scene_hdr RT has no sample descriptor slot")});
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("scene_hdr (RGBA16F): {}x{} slot {}", extent.width, extent.height, *slot);
 	return *slot;

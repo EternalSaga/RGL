@@ -10,6 +10,9 @@ module;
  *
  * 纯 CPU：不建 VkDevice，不启动引擎。变异红线：把 diffPlans 的任一 op 漏发、锚点选错、
  * 或把 planRtgiTrace 的门读错，本文件对应的逐字段等式必红（不是只看 pass 数）。
+ * ⚠ 这条红线对 `samePassStatic` 的**字段清单**同样成立：桥少比一格（`entryState` /
+ * `compute.dispatch` / `compute.groups` 曾被漏掉 ⟹ 假绿），下面"改既有 compute pass 的
+ * dispatch 档必须被桥拒绝"那两条反向用例就红（审计 T1，2026-12-08）。
  */
 #include <doctest/doctest.h>
 export module test_render_graph_feature_rtgi_plan;
@@ -96,10 +99,13 @@ void checkSamePass(const RgPassDesc& a, const RgPassDesc& b, size_t i) {
 	CHECK_MESSAGE(a.name == b.name, "pass[" << i << "] name");
 	CHECK_MESSAGE(a.kind == b.kind, "pass[" << i << "] kind");
 	CHECK_MESSAGE(a.state == b.state, "pass[" << i << "] state");
+	CHECK_MESSAGE(a.entryState == b.entryState, "pass[" << i << "] entryState");
 	CHECK_MESSAGE(a.drawSource == b.drawSource, "pass[" << i << "] drawSource");
 	CHECK_MESSAGE(a.viewport == b.viewport, "pass[" << i << "] viewport");
+	CHECK_MESSAGE(a.compute.dispatch == b.compute.dispatch, "pass[" << i << "] dispatch");
 	CHECK_MESSAGE(a.compute.workgroup == b.compute.workgroup, "pass[" << i << "] workgroup");
 	CHECK_MESSAGE(a.compute.sizeFrom == b.compute.sizeFrom, "pass[" << i << "] sizeFrom");
+	CHECK_MESSAGE(a.compute.groups == b.compute.groups, "pass[" << i << "] groups");
 	REQUIRE_MESSAGE(a.outputs.size() == b.outputs.size(), "pass[" << i << "] outputs size");
 	for (size_t j = 0; j < a.outputs.size(); ++j)
 		checkSameRef(a.outputs[j], b.outputs[j], "outputs", j);
@@ -135,6 +141,24 @@ void applySingleOp(const RgGraphDesc& before, const RgGraphDesc& after,
 size_t passIndex(const RgGraphDesc& desc, std::string_view name) {
 	for (size_t i = 0; i < desc.passes.size(); ++i)
 		if (desc.passes[i].name == name)
+			return i;
+	return desc.passes.size();
+}
+
+/**
+ * base + 已落 ReSTIR DI 链（审计 T1 反向用例的夹具：图里**已有** compute pass，
+ * 才能问"改既有 compute pass 的某一格桥认不认"；baseGraph 本身没有 compute pass）。
+ */
+RgGraphDesc diDecoratedGraph() {
+	RgGraphDesc desc = baseGraph();
+	REQUIRE(decorateRtgiDiPass(desc));  // 夹具自证：DI 装饰真的落了图
+	return desc;
+}
+
+/** 首个 compute pass 的下标（测试锚点前置守卫：没有 compute pass = 0 例假绿）。 */
+size_t firstComputePassIndex(const RgGraphDesc& desc) {
+	for (size_t i = 0; i < desc.passes.size(); ++i)
+		if (desc.passes[i].kind == RgPassKind::compute)
 			return i;
 	return desc.passes.size();
 }
@@ -217,6 +241,54 @@ TEST_CASE("diffPlans：删输入 / 改已有附件字段 = 拒绝，不给半份
 	auto changed = diffPlans(before, changedAttachment);
 	REQUIRE_FALSE(changed.has_value());
 	CHECK(changed.error().code == RgRefusalCode::invalidEdit);
+}
+
+/**
+ * 反向用例（审计 T1）：**改既有 compute pass 的 dispatch 档必须被桥拒绝**。
+ *
+ * 为什么要单独钉住：桥对既有 pass 只有"全等 = 不发 op"和"不等 = 拒绝"两个出口，所以
+ * `samePassStatic` 少比一格 ⟹ 那条修改被判成"没变" ⟹ **返回空 ops**（既不产 op 也不拒绝），
+ * 等价基准就在此处假绿。夹具 = 已落 DI 链的图（图里有既有 compute pass，dispatch 默认
+ * imageExtent），逐格只改一格、其余字段照原样，因此每条修改**只有**被比到的那一格能发现它。
+ * 变异自证：删掉 `samePassStatic` 里 `compute.dispatch` 那一格 ⟹ 本用例红。
+ */
+TEST_CASE("diffPlans：改既有 compute pass 的 dispatch 档必须被桥拒绝（不给空 ops）") {
+	const auto before = diDecoratedGraph();
+	const size_t idx = firstComputePassIndex(before);
+	REQUIRE(idx < before.passes.size());  // 锚点自证：夹具图里确实有既有 compute pass
+	REQUIRE(before.passes[idx].compute.dispatch == RgComputeDispatch::imageExtent);
+
+	auto after = before;
+	after.passes[idx].compute.dispatch = RgComputeDispatch::explicitGroups;
+	const auto ops = diffPlans(before, after);
+	REQUIRE_FALSE(ops.has_value());  // 空 ops = 桥把这条修改当成"等价"通过 = 假绿
+	CHECK(ops.error().code == RgRefusalCode::invalidEdit);
+	CHECK(ops.error().feature == "pass");
+	CHECK(ops.error().anchor == before.passes[idx].name);
+}
+
+/**
+ * 同一条反面的另两格（审计 T1）：`compute.groups` 与 `entryState` 也是桥此前漏比的字段。
+ * 与 dispatch 那条同夹具、同"只改一格"的构造，故各自主动发现各自的漏比。
+ */
+TEST_CASE("diffPlans：改既有 pass 的 compute.groups / entryState 必须被桥拒绝") {
+	const auto before = diDecoratedGraph();
+	const size_t idx = firstComputePassIndex(before);
+	REQUIRE(idx < before.passes.size());
+
+	auto changedGroups = before;
+	changedGroups.passes[idx].compute.groups = {3u, 5u, 7u};
+	const auto groups = diffPlans(before, changedGroups);
+	REQUIRE_FALSE(groups.has_value());
+	CHECK(groups.error().code == RgRefusalCode::invalidEdit);
+	CHECK(groups.error().anchor == before.passes[idx].name);
+
+	auto changedEntry = before;
+	changedEntry.passes[idx].entryState = "probe_entry_variant";
+	const auto entry = diffPlans(before, changedEntry);
+	REQUIRE_FALSE(entry.has_value());
+	CHECK(entry.error().code == RgRefusalCode::invalidEdit);
+	CHECK(entry.error().anchor == before.passes[idx].name);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

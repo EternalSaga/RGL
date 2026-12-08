@@ -3,7 +3,6 @@ export module render_graph_feature_compiler:helpers;
 import rlstd;
 import render_graph;            // RgGraphDesc / RgAttachmentDesc / RgPassDesc
 import render_graph_features;  // RgRefusal / RgFeatureState / RgResolutionReport
-import pass_vocabulary;         // kDeferredLightState
 
 // S1 plan/ops 的共享原语（接口分区：只被本模块的 :impl / :plans 消费，主接口不 re-export
 // ⟹ 公开面零增长。先例 = render_graph:decorate_helpers）。
@@ -99,22 +98,6 @@ export std::optional<size_t> swapchainColorConsumerIndex(const RgGraphDesc& desc
 			return i;
 	}
 	return std::nullopt;
-}
-
-/** deferred light pass 下标（kind + state 两条一起判）。 */
-export std::optional<size_t> deferredLightIndex(const RgGraphDesc& desc) {
-	for (size_t i = 0; i < desc.passes.size(); ++i)
-		if (desc.passes[i].kind == RgPassKind::drawLight
-			&& desc.passes[i].state == std::string{kDeferredLightState})
-			return i;
-	return std::nullopt;
-}
-
-/** G-buffer 契约表是否逐一在场（deferred-only 边界）。 */
-export bool gBufferContractHeld(const RgGraphDesc& desc) {
-	return std::ranges::all_of(kGBufferAttachments, [&](const RgGBufferDesc& gb) {
-		return hasAttachment(desc, gb.name);
-	});
 }
 
 /** 申报名是否被该实现认领（逐名或前缀）。 */
