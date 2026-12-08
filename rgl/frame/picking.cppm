@@ -11,7 +11,7 @@ import render_graph;
 
 namespace RGL {
 
-/** object-id attachment 名（decoratePickingPass 注图的名字 = 本服务 RT/slot 反查键）。 */
+/** object-id attachment 名（`planDiagnosticsPicking` 注图的名字 = 本服务 RT/slot 反查键）。 */
 export inline constexpr std::string_view kObjectIdAttachmentName = "object_id";
 
 /**

@@ -944,10 +944,14 @@ TEST_CASE("graphHasDeferredLight：deferred 的「图事实」判据（内建 de
 // 组 8：三个装饰函数（行为以 rgl/render_graph_decorate.cppm 为准）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("decoratePickingPass：锚点后插 picking pass + 加 object_id 附件") {
+// 🔴 入口 = `applyPlanned(d, "diagnostics.picking")`（`featurePlanFunction` → `planDiagnosticsPicking`
+// + `applyFeaturePlan`）。旧入口 `decoratePickingPass` 已随长程计划 §7 T8（2026-12-08）删除：
+// 装配层不再有 picking 的原位 `adoptFeature`，picking 与链上特性同批由 `compileFeatures` 落图。
+// 这三条钉的是 **plan 的产物形状 + 拒绝面**（生产装配次序另由 `tests/test_render_graph_assembly.cppm` 钉）。
+TEST_CASE("picking plan：锚点后插 picking pass + 加 object_id 附件") {
     RgGraphDesc d = minimalGraph();
     const size_t before = d.passes.size();
-    CHECK(decoratePickingPass(d));
+    REQUIRE_FALSE(applyPlanned(d, "diagnostics.picking").refused());
     REQUIRE(d.passes.size() == before + 1);
     const RgPassDesc& p = d.passes[1];  // 锚点 = passes[0]，picking 紧随其后
     CHECK(p.name == "picking");
@@ -961,6 +965,7 @@ TEST_CASE("decoratePickingPass：锚点后插 picking pass + 加 object_id 附�
     CHECK(p.outputs[1].attachment == "depth");
     CHECK(p.outputs[1].usage == RgUsage::depthWrite);
     CHECK(p.outputs[1].loadOp == RgLoadOp::load);  // load：复用锚点写的深度，不清
+    CHECK(p.outputs[1].storeOp == RgStoreOp::store);  // store：object_id 的可见性判据要吃它
     // object_id 附件真的被声明成了 r32_uint
     const auto g = compileRenderGraph(d);
     INFO(errOf(g));
@@ -971,12 +976,12 @@ TEST_CASE("decoratePickingPass：锚点后插 picking pass + 加 object_id 附�
     CHECK(g->attachments[idSlot].aspect == vk::ImageAspectFlagBits::eColor);
 }
 
-TEST_CASE("decoratePickingPass：object_id 的 clear **四个分量全为 0**（r32ui 下 float 默认值是垃圾 id）") {
+TEST_CASE("picking plan：object_id 的 clear **四个分量全为 0**（r32ui 下 float 默认值是垃圾 id）") {
     // VkClearValue 是 union：RgClearValue 的 color 默认是 {0.1,0.1,0.1,1}，
     // 在 r32uint 附件下 reinterpret 成一个巨大的非零 id ⟹ 背景不再是「无对象」，
-    // 拾取会命中一个不存在的对象。所以装饰必须显式写零。
+    // 拾取会命中一个不存在的对象。所以落图必须显式写零。
     RgGraphDesc d = minimalGraph();
-    REQUIRE(decoratePickingPass(d));
+    REQUIRE_FALSE(applyPlanned(d, "diagnostics.picking").refused());
     const RgPassAttachment& out = d.passes[1].outputs[0];
     REQUIRE(out.attachment == "object_id");
     CHECK(out.loadOp == RgLoadOp::clear);
@@ -987,15 +992,21 @@ TEST_CASE("decoratePickingPass：object_id 的 clear **四个分量全为 0**（
     }
 }
 
-TEST_CASE("反向用例：decoratePickingPass 对无 depth 输出的图返回 false（不插一个测不到深度的 pass）") {
+TEST_CASE("反向用例：picking plan 对无 depth 输出的图报 missingAnchor（不插一个测不到深度的 pass）") {
     RgGraphDesc d;
     d.attachments = {swapchainAtt()};
     d.passes = {RgPassDesc{.name = "opaque", .kind = RgPassKind::drawMesh, .state = "opaque",
         .drawSource = "opaque", .outputs = {colorOut("swapchain")}}};  // 无 depthWrite
-    CHECK_FALSE(decoratePickingPass(d));
+    // 🔴 旧入口这里只有一个 `false`；换成 plan 入口后同一个判点交出三格可归因的信息
+    //（码 + 特性 + 锚点），这正是 §7 T8 要钉住的升级面。
+    const auto refusal = applyPlanned(d, "diagnostics.picking");
+    REQUIRE(refusal.refused());
+    CHECK(refusal.code == RgRefusalCode::missingAnchor);
+    CHECK(refusal.feature == "diagnostics.picking");
+    CHECK(refusal.anchor == "opaque+depth");
     CHECK(d.passes.size() == 1);  // 入参未被改动
     // 插一个坏 pass 比不插更糟：它能编译通过，但拾取永远命中背景（表现为「点不中」，
-    // 而「点不中」的排查方向有一堆，成本远高于这里返回 false 后打一条日志）。
+    // 而「点不中」的排查方向有一堆，成本远高于这里拒一次并点名缺什么）。
 }
 
 TEST_CASE("highlight 装饰：插在采样成片的 pass **之前**，写既有颜色附件（load）") {

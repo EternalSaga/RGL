@@ -4,9 +4,13 @@ module;
  * render_graph_assembly:impl —— 启动期图组装的纯实现（从 main:graph 搬来，行为逐字等价）。
  *
  * 缝见主接口头注：本单元只吃值、吐图与报告，不碰 registry / 设备 / 窗口。
- * 搬移保持三条硬契约：① 装饰次序（picking 原位 adopt 早于 highlight → shadow →
- * compileFeatures → 变体 state → compileRenderGraph）；② 失败一律拒启动，不降级为 warn；
+ * 搬移保持三条硬契约：① 落图次序（highlight 的可逆配方 → shadow 基础图 →
+ * compileFeatures（含 picking，§7 T8 起不再原位 adopt）→ 变体 state → compileRenderGraph）；
+ * ② 失败一律拒启动，不降级为 warn；
  * ③ 图事实布尔从 `applied` 取，不从配置意图重算。
+ * 🔴 ①里两件事别混：**adoption 次序**只对「插到哪条 pass 附近」承重（highlight 必须在链特性
+ * 之前算配方，见下面那条注释）；**picking 的图位置不靠次序**，由 `planDiagnosticsPicking` 的
+ * 锚点（首个 opaque + depthWrite 的 drawMesh pass）决定。
  */
 module render_graph_assembly:impl;
 
@@ -168,15 +172,10 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	if (!includeMeshletCull)
 		suppressMeshletCullForEarlyGraph(effectiveState);
 
-	// 早取一份只读解析报告，只为下面 picking 的原位 adopt；compileFeatures 内部仍会
-	// 再 resolve 一次（纯函数、同输入同结果）。picking 必须排在 highlight 之前落图。
-	const RgResolutionReport earlyResolution =
-		resolve(effectiveState, context.catalog, context.capability, overrides);
-	if (context.diagnosticsPicking) {
-		if (const RgRefusal refusal = adoptFeature(desc, context.catalog, effectiveState,
-				earlyResolution, "diagnostics.picking"); refusal.refused())
-			return std::unexpected(refusal);
-	}
+	// picking 与链上特性同批由 compileFeatures 落图（§7 T8：原位 adopt + skip 已删）。
+	// 🔴 但 highlight 的**配方**必须仍在 compileFeatures 之前：`planHighlightDecoration` 锚的是
+	// 「写 swapchain 且采色」那个 pass，链特性（taa / ssr / ao_apply）落图后会把它的色输入改走
+	// `taa_out` 之类 ⟹ 配方虽不落链上 pass、算出来的插入点与借的 depth 却已错档。
 	RgHighlightPlan highlightPlan = planHighlightDecoration(desc);
 	if (context.diagnosticsPicking && !applyHighlightPlan(desc, highlightPlan))
 		return std::unexpected(decorationRefused());
@@ -188,8 +187,8 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 			"shadow.lua 的 mode 门控（形态表 drawAtlas），mode = \"none\" 时段内零 draw = 画面逐位不变）",
 			kShadowMapSize, kShadowMapFormat, kActiveShadowCascades);
 
-	const RgFeatureCompileResult featureCompile = compileFeatures(desc, context.catalog,
-		effectiveState, context.capability, overrides, {"diagnostics.picking"});
+	const RgFeatureCompileResult featureCompile =
+		compileFeatures(desc, context.catalog, effectiveState, context.capability, overrides);
 	logFeatureResolution(featureCompile.resolution);
 	if (featureCompile.refusal.refused())
 		return std::unexpected(featureCompile.refusal);

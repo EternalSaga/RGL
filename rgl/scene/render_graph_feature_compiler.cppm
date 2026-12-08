@@ -120,9 +120,11 @@ export [[nodiscard]] RgFeaturePlan planRtgiDi(const RgGraphDesc& desc,
 	const RgPlanInput& input);
 
 /**
- * 诊断拾取的计划函数（S1b）：显式两条 op（object_id 附件 + picking pass），与旧
- * `decoratePickingPass` 逐字段等价。唯一保留在 main 原位 adopt 的特性（highlight 配方依赖
- * 它成为 depth 写者，见 docs/渲染图装饰层级_讨论稿.md §4.18）。
+ * 诊断拾取的计划函数（S1b）：显式两条 op（object_id 附件 + picking pass），与已退场的旧
+ * `decoratePickingPass` 逐字段相同（旧入口随 §7 T8 删除，形状锚见
+ * `tests/test_render_graph_feature_compiler.cppm` 组 6）。§7 T8 起它与链上特性同批由
+ * `compileFeatures` 落图，插入位置由本函数的**锚点**（首个 opaque + depthWrite 的 drawMesh
+ * pass）决定，不再由「谁先 adopt」决定。
  * @param desc 当前工作图（只读）
  * @param input 计划输入（本计划忽略）
  * @return 编辑 ops；无 opaque+depth 锚点 / depth 附件名不可得 = 拒绝

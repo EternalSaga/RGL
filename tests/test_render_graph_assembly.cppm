@@ -46,10 +46,11 @@ RuntimeConfig baseRuntime() {
 	return runtime;
 }
 
-RgGraphAssemblyContext makeContext(const RuntimeConfig& runtime, const ShadowConfig& shadow) {
+RgGraphAssemblyContext makeContext(const RuntimeConfig& runtime, const ShadowConfig& shadow,
+	bool diagnosticsPicking = false) {
 	return RgGraphAssemblyContext{.baseDesc = deferredRenderGraphDesc(),
 		.catalog = builtinFeatureCatalog(), .capability = allCapabilities(),
-		.runtime = runtime, .shadow = shadow, .diagnosticsPicking = false};
+		.runtime = runtime, .shadow = shadow, .diagnosticsPicking = diagnosticsPicking};
 }
 
 RgGraphState makeState(const RgGraphAssemblyContext& context) {
@@ -90,6 +91,20 @@ std::vector<std::string> attachmentNames(const RgGraphDesc& desc) {
 	for (const auto& attachment : desc.attachments)
 		out.push_back(attachment.name);
 	return out;
+}
+
+/** 某 pass 的下标（不在图里 = npos）。测试侧自建反查，不吃被测的查找函数。 */
+size_t indexOf(const RgGraphDesc& desc, std::string_view name) {
+	for (size_t i = 0; i < desc.passes.size(); ++i)
+		if (desc.passes[i].name == name)
+			return i;
+	return std::string_view::npos;
+}
+
+/** 某 pass 名出现几次（"恰好一份"的判据；重复 adopt 会撞名被拒，但这里要的是读数）。 */
+size_t countOf(const RgGraphDesc& desc, std::string_view name) {
+	return static_cast<size_t>(std::ranges::count(desc.passes, name,
+		[](const RgPassDesc& p) { return p.name; }));
 }
 
 }  // namespace
@@ -190,6 +205,68 @@ TEST_CASE("S5a assembly：早图/终图的 meshlet_cull 差异") {
 	CHECK_FALSE(appliedContains(early->applied, "meshlet_cull"));
 	CHECK(appliedContains(final->applied, "meshlet_cull"));
 	CHECK(final->graph.passes.size() == early->graph.passes.size() + 1u);
+}
+
+// 🔴 这两条钉的是 **§7 T8 之后的生产装配顺序**（picking 归 compileFeatures、highlight 配方仍在
+// 链特性之前）。它们不看画面、只看落图次序与份数 ⟹ 两条各挡一种回归：
+//  ① 把 picking 的 skip 加回去（或恢复原位 adopt）→ applied 里没有 picking、图里没有 picking pass；
+//  ② 把 highlight 配方挪到 compileFeatures 之后 → highlight 落到 taa 之后，写的是 scene_hdr 而
+//     tonemap 读的是 taa_out ⟹ 高亮静默白画（图照样编译得过，只有次序判据看得见）。
+TEST_CASE("S5a assembly：diagnosticsPicking=true 时 picking 由 compileFeatures 落图且排在 highlight 之前") {
+	const auto context = makeContext(baseRuntime(), ShadowConfig{}, /*diagnosticsPicking=*/true);
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE(assembled.has_value());
+	const auto& a = *assembled;
+
+	// ① picking 走的是**特性应用序**（旧轨时它被 skip，绝不在这张表里）
+	CHECK(appliedContains(a.applied, "diagnostics.picking"));
+	// ② 三样产物都在：picking pass、object_id 附件、highlight pass
+	CHECK(hasPass(a.desc, "picking"));
+	CHECK(hasAttachment(a.desc, "object_id"));
+	CHECK(hasPass(a.desc, "highlight"));
+	CHECK(a.highlightPlan.applicable);  // 配方真算出来了（不适用 = 下面那两条次序断言空转）
+	// ③ 份数：picking 恰好一份（原位 adopt + compileFeatures 两条路都在时最容易出两份）
+	CHECK(countOf(a.desc, "picking") == 1);
+	// ④ 次序：picking < highlight < tonemap（picking 靠 plan 锚点、highlight 靠配方插入点，
+	//    两条机制不同源，次序断言因此不是同义反复）
+	const size_t pickingAt = indexOf(a.desc, "picking");
+	const size_t highlightAt = indexOf(a.desc, "highlight");
+	const size_t tonemapAt = indexOf(a.desc, "tonemap");
+	REQUIRE(pickingAt != std::string_view::npos);
+	REQUIRE(highlightAt != std::string_view::npos);
+	REQUIRE(tonemapAt != std::string_view::npos);
+	CHECK(pickingAt < highlightAt);
+	CHECK(highlightAt < tonemapAt);
+	// ⑤ 图由 assembleGraph 内部编译过（编译产物里的 pass 数 = 声明图 pass 数 + 帧末派生段）
+	CHECK_FALSE(a.graph.passes.empty());
+	CHECK(a.provenance.unknownCount() == 0);
+}
+
+TEST_CASE("S5a assembly：picking + aa=taa 时 highlight 配方仍在 taa 之前落图") {
+	RuntimeConfig runtime = baseRuntime();
+	runtime.aa = AaMode::taa;
+	const auto context = makeContext(runtime, ShadowConfig{}, /*diagnosticsPicking=*/true);
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE(assembled.has_value());
+	const auto& a = *assembled;
+
+	CHECK(appliedContains(a.applied, "diagnostics.picking"));
+	CHECK(appliedContains(a.applied, "aa.taa"));
+	CHECK(a.taaDecorated);
+	CHECK(hasAttachment(a.desc, std::string{kTaaOutName}));
+	CHECK(hasAttachment(a.desc, std::string{kTaaHistName}));
+	// 🔴 本条的全部重量在这一格：highlight 必须排在 taa **之前**（它写的是 scene_hdr，而 taa
+	//    把 tonemap 的色输入换成了 taa_out）。配方挪到 compileFeatures 之后 = 这一格红。
+	const size_t highlightAt = indexOf(a.desc, "highlight");
+	const size_t taaAt = indexOf(a.desc, "taa");
+	const size_t tonemapAt = indexOf(a.desc, "tonemap");
+	REQUIRE(highlightAt != std::string_view::npos);
+	REQUIRE(taaAt != std::string_view::npos);
+	REQUIRE(tonemapAt != std::string_view::npos);
+	CHECK(highlightAt < taaAt);
+	CHECK(taaAt < tonemapAt);
+	// picking 仍紧随首个 opaque+depth 写者（plan 的锚点判据，与 highlight/taa 的锚点不同轴）
+	CHECK(indexOf(a.desc, "picking") < highlightAt);
 }
 
 TEST_CASE("S5a assembly：同输入两次组装的 pass/附件名序相同") {

@@ -8,18 +8,24 @@ import render_graph_features;          // RgRefusalCode
 
 // S1b：诊断拾取的 plan 分区。
 //
-// ## 为什么这是一条缝（拆的判据 = 生命周期阶段 + 失效形态，不是文件余量）
-// 这里产的 ops 与 `:plans` 的链上简单特性同形（appendAttachment + insertPassAfter），但
-// **落图时机不同**：picking 是 S3c 之后唯一在 main 原位 adopt 的特性，因为 highlight 的
-// `priorDepthWriter` 配方依赖 picking 成为当时的 depth 写者（§4.18）。失效形态也错轴：
-// 链上特性错 = 消费者认错/插错位；picking 错 = object_id 没有测深写者、highlight 补丁
-// 目标漂到 geometry。触发点 = `:plans` 实测 432/500 代码行贴线，本刀再加一份诊断 plan
-// 就顶到上限——按职责拆，不压行数、不找空位。
+// ## 为什么这是一条缝（拆的判据 = 失效形态，不是文件余量）
+// 这里产的 ops 与 `:plans` 的链上简单特性同形（appendAttachment + insertPassAfter），但**错起来
+// 不同轴**：链上特性错 = 消费者认错 / 插错位；picking 错 = `object_id` 没有测深写者（点不中），
+// 或 highlight 的 `priorDepthWriter` 补丁目标漂到别的 pass。当时的触发点 = `:plans` 实测 432/500
+// 代码行贴线，本刀再加一份诊断 plan 就顶到上限——按职责拆，不压行数、不找空位。
+//
+// ⚠ **落图时机已经变了，本分区没跟着搬家**（§7 T8，2026-12-08）：S3c 之后 picking 曾长期是唯一
+// 在装配层原位 `adoptFeature` 的特性，理由是 highlight 配方要先看到 picking 成为 depth 写者
+//（讨论稿 §4.18）。今天顺序反过来 = highlight 配方先算、picking 与链上特性同批由
+// `compileFeatures` 落图 ⟹ picking 的**图位置**由下面那个锚点（首个 opaque + depthWrite 的
+// drawMesh pass）决定，不由 adoption 次序决定。职责边界没变（诊断拾取 ≠ 链上特效），缝留着。
 
 namespace RGL {
 
 /**
- * 诊断拾取（声明/契约见主接口）：显式 ops，与旧 `decoratePickingPass` 逐字段相同。
+ * 诊断拾取（声明/契约见主接口）：显式两条 ops。形状契约的机器见证 =
+ * `tests/test_render_graph_feature_compiler.cppm` 组 6 的 golden（旧入口 `decoratePickingPass`
+ * 与之逐字段相同，已随 §7 T8 退场，等价基准因此换成 golden）。
  */
 RgFeaturePlan planDiagnosticsPicking(const RgGraphDesc& desc, const RgPlanInput&) {
 	RgFeaturePlan plan;

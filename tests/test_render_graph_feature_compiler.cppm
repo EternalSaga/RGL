@@ -1560,18 +1560,76 @@ TEST_CASE("S3c checkAdoptionOrder：DI 已落图时再落 trace = orderConflict�
 // 组 6：S1b —— picking plan 等价/拒绝 + shadow 恒无 plan
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("S1b planDiagnosticsPicking 与 decoratePickingPass 逐字段相同") {
-	const auto base = baseGraph();
-	RgGraphDesc legacy = base;
-	REQUIRE(decoratePickingPass(legacy));
+// 🔴 这条原来是「`planDiagnosticsPicking` 与 `decoratePickingPass` 逐字段相同」的**等价基准**。
+// 旧入口已随长程计划 §7 T8（2026-12-08）删除 ⟹ 等价没有对照物了，按 velocity / ssr / taa /
+// ao_apply 的先例换成 **golden 期望形状**（期望值写在测试里，不从 plan 反推）。
+// 代价照旧说清楚：golden 抓不到「形状本身一开始就错」，还多一条漂法（改 plan 的人顺手改期望）；
+// 兜住它的是①每条断言点名是哪个字段 ②可编译的阳性锚点 ③`test_render_graph.cppm` 组 8 那三条
+// 行为/拒绝用例（它们吃的是另一个入口，改 plan 不会让它们跟着变绿）。
+TEST_CASE("picking plan 的形状契约（golden）：object_id 附件规格 + pass 紧贴 opaque+depth 锚点之后 + 纯增量") {
+	const RgGraphDesc base = baseGraph();  // 真 deferred 图（+ 无条件 shadow 段）
 	const auto plan = planDiagnosticsPicking(base, RgPlanInput{});
 	REQUIRE_FALSE(plan.refusal.refused());
+
+	// ① ops 恰两条、顺序 = 先附件后 pass（附件必须先存在，insertPassAfter 里的 object_id 引用才成立）
 	REQUIRE(plan.ops.size() == 2);
 	CHECK(plan.ops[0].kind == RgEditOpKind::appendAttachment);
+	CHECK(plan.ops[0].attachment.name == "object_id");
 	CHECK(plan.ops[1].kind == RgEditOpKind::insertPassAfter);
-	RgGraphDesc planned = base;
-	CHECK_FALSE(applyFeaturePlan(planned, plan).refused());
-	checkSameGraph(legacy, planned);
+	CHECK(plan.ops[1].anchor == "geometry");  // 锚点按**角色**选：首个 opaque + depthWrite 的 drawMesh
+
+	RgGraphDesc d = base;
+	CHECK_FALSE(applyFeaturePlan(d, plan).refused());
+
+	// ② 附件：只多一张 object_id，规格 = 契约（offscreen + r32_uint；不是 depth、不是 history）
+	REQUIRE(d.attachments.size() == base.attachments.size() + 1);
+	const size_t attIdx = indexOfAttachment(d, "object_id");
+	REQUIRE(attIdx != std::string_view::npos);
+	CHECK(attIdx == d.attachments.size() - 1);  // appendAttachment = 表末（槽位 = 声明序）
+	const auto& att = d.attachments[attIdx];
+	CHECK(att.kind == RgAttachmentKind::offscreen);
+	CHECK(att.format == "r32_uint");
+	CHECK_FALSE(att.history);
+	CHECK_FALSE(att.storageImage);
+
+	// ③ pass：名字/状态/段 + 两条输出逐格（借来的 depth **名字从锚点反查**，测试侧也照这个名字钉）
+	REQUIRE(d.passes.size() == base.passes.size() + 1);
+	const size_t pickIdx = indexOfPass(d, "picking");
+	REQUIRE(pickIdx != std::string_view::npos);
+	CHECK(pickIdx == indexOfPass(d, "geometry") + 1);  // 紧随锚点（= 测深拿得到本帧 scene depth）
+	const auto& pick = d.passes[pickIdx];
+	CHECK(pick.name == "picking");
+	CHECK(pick.kind == RgPassKind::drawMesh);
+	CHECK(pick.state == "picking");
+	CHECK(pick.drawSource == "opaque");  // 整段重放（与 opaque 同一份 draw list）
+	CHECK(pick.inputs.empty());         // 只写不读（depth 是 output 上的 load，不是输入边）
+	REQUIRE(pick.outputs.size() == 2);
+	CHECK(pick.outputs[0].attachment == "object_id");
+	CHECK(pick.outputs[0].usage == RgUsage::colorWrite);
+	CHECK(pick.outputs[0].loadOp == RgLoadOp::clear);   // 每帧全清 = 未命中
+	CHECK(pick.outputs[0].storeOp == RgStoreOp::store);
+	CHECK(pick.outputs[0].clear.color[0] == 0.0f);      // 四分量全零（r32ui 下非零默认 = 垃圾 id）
+	CHECK(pick.outputs[0].clear.color[1] == 0.0f);
+	CHECK(pick.outputs[0].clear.color[2] == 0.0f);
+	CHECK(pick.outputs[0].clear.color[3] == 0.0f);
+	CHECK(pick.outputs[1].attachment == "depth");       // 从锚点的 depthWrite 输出反查
+	CHECK(pick.outputs[1].usage == RgUsage::depthWrite);
+	CHECK(pick.outputs[1].loadOp == RgLoadOp::load);    // load 复用锚点写的深度，不清
+	CHECK(pick.outputs[1].storeOp == RgStoreOp::store);
+
+	// ④ 纯增量：除「表末多一张 + 锚点后多一条」之外其余 pass/附件**逐字段不动**（plan 只发这两条 op）
+	for (size_t i = 0, j = 0; i < base.passes.size(); ++i) {
+		if (j == pickIdx)
+			++j;
+		checkSamePass(base.passes[i], d.passes[j], i);
+		++j;
+	}
+	for (size_t i = 0; i < base.attachments.size(); ++i)
+		checkSameAttachment(base.attachments[i], d.attachments[i], i);
+
+	// ⑤ 阳性锚点：整图可编译（读先于写、布局链自洽）。缺了它，上面这些格可能钉的是一张废图。
+	const auto compiled = compileRenderGraph(d);
+	CHECK_MESSAGE(compiled.has_value(), errOf(compiled));
 }
 
 TEST_CASE("S1b picking：无 opaque+depth 锚点 / 锚点 depth 附件名缺失各一条拒绝") {

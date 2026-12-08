@@ -5,7 +5,7 @@ module render_graph_feature_compiler:plans;
 import render_graph_feature_compiler;
 import :helpers;
 import :plans_rtgi;     // S3a：RTGI 桥（planRtgiTrace）按职责另住一个分区
-import :plans_picking;  // S1b：诊断 picking（唯一原位 adopt，与链上简单特性失效形态不同轴）
+import :plans_picking;  // S1b：诊断 picking（与链上简单特性失效形态不同轴，§7 T8 起同批由 compileFeatures 落图）
 import :plans_meshlet;  // S4b-3b：图首 buffer-only compute pass（与图形 pass 的布局链职责不同轴）
 import rlstd;
 import render_graph;
@@ -13,8 +13,9 @@ import render_graph_features;
 import pass_vocabulary;  // kContactShadowState / kPointShadowState
 
 // S1 简单特性的 plan 函数：只读当前工作图，返回 `RgEditOp` 列表。不碰任何设备/全局单例。
-// S1b 起含 diagnostics.picking：它是唯一保留 main 原位 adopt 的特性，因为 highlight 的
-// `priorDepthWriter` 配方依赖 picking 成为当时的 depth 写者（次序一挪就换补丁目标，见 §4.18）。
+// S1b 起含 diagnostics.picking：它曾长期是**唯一**留在装配层原位 adopt 的特性（highlight 的
+// `priorDepthWriter` 配方依赖 picking 成为当时的 depth 写者，见 §4.18）；§7 T8 起它和链上特性
+// 同批由 `compileFeatures` 落图，插入位置改由本表这条 plan 的**锚点**决定。
 
 namespace RGL {
 
@@ -438,7 +439,7 @@ RgFeaturePlanFn featurePlanFunction(std::string_view featureId) {
 	if (featureId == "rtgi.di")
 		return planRtgiDi;  // S3b：同一条 diffPlans 桥；蕴含由 computeFeatureActivation 判
 	if (featureId == "diagnostics.picking")
-		return planDiagnosticsPicking;  // S1b：显式 ops，main 原位 adopt
+		return planDiagnosticsPicking;  // S1b：显式 ops（§7 T8 起与链上特性同批由 compileFeatures 落图）
 	if (featureId == "meshlet_cull")
 		return planMeshletCull;  // S4b-3b：图首 bodyOwned compute pass
 	// shadow.* / diagnostics.highlight 永远没有 plan（S1b：行为性档 / 只登记归属）

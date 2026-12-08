@@ -5,10 +5,12 @@ import scene_context;  // shadowPassName / shadowDrawSource（阴影 pass 名与
 import scene_data;     // kActiveShadowCascades / kShadowMapSize  // clang 不给 partition 实现单元隐式 import 主接口——必须显式
 import rlstd;
 
-// 诊断装饰 pass（2026-09-29 自 render_graph_impl 拆出，解该文件 500 代码行红线）：
-// picking / highlight 两个 pass 的"图装饰"——它们不参与正常渲染，只在
-// `diagnostics.picking` 门开时由 main 装配层调用，往图里追加附件/pass。
-// 契约（为何插在图中间、为何要改前一个 pass 的 storeOp）见 render_graph.cppm 接口注释。
+// 诊断装饰（2026-09-29 自 render_graph_impl 拆出，解该文件 500 代码行红线）：**今天只剩
+// highlight 一条**——它的图装饰 + 可逆配方（`planHighlightDecoration` / `applyHighlightPlan`），
+// 不参与正常渲染，只在 `diagnostics.picking` 门开时由装配层调用。
+// 契约（为何插在图中间、为何要改前一个 pass 的 storeOp、为何拆成 plan/apply 两步）见
+// render_graph.cppm 的 `RgHighlightPlan` 与这两个函数的接口注释。
+// ⚠ 同区原来还住着 picking 的 `decoratePickingPass`，已随 §7 T8 退场（见本文件段尾）。
 //
 // 纪律：装饰只认"角色"不认名字——depth 附件名从写它的 pass 反查（`priorDepthWriter`）、
 // 场景色附件名从"写 swapchain 且采样它"的那个 pass 反查（`swapchainColorConsumerIndex`）。
@@ -19,13 +21,6 @@ import rlstd;
 namespace RGL {
 
 namespace {
-
-/** pass 是否写 depth（含 depthWrite 角色的输出）。 */
-bool writesDepth(const RgPassDesc& pass) {
-	return std::ranges::any_of(pass.outputs, [](const RgPassAttachment& o) {
-		return o.usage == RgUsage::depthWrite;
-	});
-}
 
 /**
  * 补丁目标 usage（**按名字定位**，与 `RgStoreOpPatch` 的红线一致）；找不到 = nullptr。
@@ -183,45 +178,8 @@ bool applyHighlightPlan(RgGraphDesc& desc, const RgHighlightPlan& plan) {
 }
 
 /**
- * decoratePickingPass 定义（契约见 render_graph.cppm 接口注释）。depth 附件名从锚点
- * pass 的 depthWrite 输出取（不硬编码 "depth"，deferred/自定义图名同约定但零
- * 假设）；object_id clear 全零（VkClearValue union：float 0.0 与 uint32 0 同表示，
- * r32ui 下 float 默认值 {0.1,…} 会 reinterpret 成垃圾 id，必须显式零）。
- */
-bool decoratePickingPass(RgGraphDesc& desc) {
-	// 锚点 = 首个带 depth 输出的 opaque drawMesh pass（scene depth 已写 = picking 测深得可见层）
-	// 下标式而非迭代器：本分区 GMF 为空，std::next 不在 rlstd 导出面内（不为它扩面）。
-	size_t anchorIdx = desc.passes.size();
-	for (size_t i = 0; i < desc.passes.size(); ++i)
-		if (desc.passes[i].kind == RgPassKind::drawMesh && desc.passes[i].drawSource == "opaque"
-			&& writesDepth(desc.passes[i])) {
-			anchorIdx = i;
-			break;
-		}
-	if (anchorIdx == desc.passes.size())
-		return false;  // 图形态不支持（object-id pass 无 depth 可测）
-	std::string depthAtt;
-	for (const auto& out : desc.passes[anchorIdx].outputs)
-		if (out.usage == RgUsage::depthWrite) {
-			depthAtt = out.attachment;
-			break;
-		}
-	desc.attachments.push_back(RgAttachmentDesc{
-		.name = "object_id", .kind = RgAttachmentKind::offscreen, .format = "r32_uint"});
-	desc.passes.insert(desc.passes.begin() + static_cast<long>(anchorIdx) + 1, RgPassDesc{
-		.name = "picking", .state = "picking", .drawSource = "opaque",
-		.outputs = {
-			RgPassAttachment{.attachment = "object_id", .usage = RgUsage::colorWrite,
-				.loadOp = RgLoadOp::clear, .storeOp = RgStoreOp::store,
-				.clear = RgClearValue{{0.0f, 0.0f, 0.0f, 0.0f}, 1.0f}},
-			RgPassAttachment{.attachment = depthAtt, .usage = RgUsage::depthWrite,
-				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store}}});
-	return true;
-}
-
-/**
  * decorateShadowPass 定义（契约见 render_graph.cppm 接口注释，含"当前段内零 draw、
- * 画面逐位不变"的诚实声明）。与 picking / highlight 两个装饰的关键差别：**不需要**
+ * 画面逐位不变"的诚实声明）。与 highlight 那条装饰的关键差别：**不需要**
  * 按角色反查——阴影 pass 自为一体（自带专属深度附件），既不读既有拓扑也不借既有附件，
  * 故任何图形态（deferred / 自定义图）都直接适用，前插即可；也正因它没有任何
  * 「图形态不支持」的失败分支，返回类型是 void（债-129 S1c：原 `bool` 恒真、唯一生产
@@ -341,6 +299,28 @@ void decorateShadowPass(RgGraphDesc& desc, uint32_t mapSize) {
 // plan 同样不自查缺附件。行为面与拒绝面由 `tests/test_render_graph.cppm`（形状 + 互斥/锚点拒绝
 // + 缺 ao 照插交 compile + 与 ssr/taa 复合 + late 图夹具）与
 // `tests/test_render_graph_feature_compiler.cppm`（真 deferred 图上的 golden 形状）继续钉住。
+//
+// 🔴 **P2-d（2026-12-08，长程计划 §7 T8）退场的最后一枚待退装饰器**：`decoratePickingPass` 的定义、
+// 只服务它的那条 depth 写者谓词与主接口声明都已删除，**同一批**已从 `PRODUCTION_DECORATOR_ALLOWLIST` 划掉
+// （不划 = 「名单落空」ERROR 当场红 → docs/风格检查规则.md §15.3）。拾取现在只有一条来路 =
+// feature id `diagnostics.picking` → `planDiagnosticsPicking`
+// （`render_graph_feature_compiler_plans_picking.cppm`）：一条 `appendAttachment`（`object_id`，
+// r32_uint）+ 一条 `insertPassAfter`（`picking`，锚点 = 首个 `drawSource=="opaque"` 且带
+// depthWrite 输出的 drawMesh pass），两张输出（object_id clear **四个分量全零** + 借来的 depth
+// load/store）与原装饰器逐字段相同。落图位置从此由 plan 的**锚点**决定，不再由「谁先 adopt」决定：
+// 装配层原有的 `earlyResolution` + 原位 `adoptFeature("diagnostics.picking")` + `compileFeatures`
+// 的 skip 参数已一起删除，picking 与链上特性同批由 `compileFeatures` 落图。
+// 原先由返回值 `false` 表达的「图里没有 opaque+depth 锚点」= `missingAnchor`（anchor
+// `opaque+depth`），「锚点的 depthWrite 输出没有附件名」= `missingRole`（anchor `depth`）——
+// 拒绝面比旧 `false` 多两格，正是这一刀要钉的。形状/拒绝/可编译面由 `tests/test_render_graph.cppm`
+// 组 8（喂 `applyPlanned(d, "diagnostics.picking")`）与 `tests/test_render_graph_feature_compiler.cppm`
+// 组 6（golden 形状 + 两条拒绝）继续钉住；生产装配次序由 `tests/test_render_graph_assembly.cppm` 钉。
+// ⚠ **一处已知形状差异（不是回归，如实记录）**：highlight 配方仍然**先于** compileFeatures 落图
+//（T8 的边界：它必须排在 taa 之前，否则成片消费者被改走 `taa_out` ⟹ 高亮静默白画）。旧序先插
+// picking 再算配方时，`priorDepthWriter` 找到的前驱是 picking（输出恒 store ⟹ 不发补丁）；新序
+// 先算配方，前驱是图里原有的 depth 写者，**若那张图的该写者 storeOp 原本是 dontCare，补丁就打在
+// 它身上**（dontCare→store，语义仍正确、只多一次 store）。内建 deferred 图不受影响（前驱是
+// transparent，本来就是 store ⟹ 两条序都不发补丁）。
 //
 // ⚠ 留在本分区的**共享原语**没有跟着退场：`graphDecoratedTooLate`（生产调用者今天只剩
 // `planHighlightDecoration` 一处——链上其余成员都不问它，退场的那枚 ao_apply 用的也是自己的

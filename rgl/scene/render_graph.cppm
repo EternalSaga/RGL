@@ -572,22 +572,17 @@ export [[nodiscard]] std::expected<CompiledRenderGraph, Error> compileRenderGrap
  */
 export const RgGraphDesc& deferredRenderGraphDesc();
 
-/**
- * picking pass 装饰（Phase 10 批 10.5，D3/D10）：给图追加 object-id offscreen 附件
- * （r32_uint，clear 0 = 未命中）+ 一个 picking drawMesh pass（state="picking"、
- * drawSource="opaque" —— 执行器以克隆管线条目重放 opaque 段，见 vkrenderer），插在
- * **首个带 depth 输出的 opaque drawMesh pass 之后**（scene depth 已写 = 点选做 depth
- * 测试得可见层；picking 管线侧 depthWrite=false，不污染后续 transparent 段）。
- * 调用点 = main 装配层且 `diagnostics.picking` 门控（默认关 = 不调用 = 图逐位同，D10）。
- * 🔴 债-129 S3-C：调用点拿到 false = **抛 std::runtime_error 拒启动**（旧行为是 warn 后继续跑 =
- * 点选静默不可用）。本装饰的返回契约不变（false = 「落没落」的单一来源，单测直接吃它）。
- * ⚠ 内建 deferred 图（offscreen 变体 2026-10-18 刀①已删、forward 图本体刀②.2 已删）
- * **有**这种 pass ⟹ 本装饰支持它。缺它的只有自定义 passes（无带 depth 输出的 opaque
- * drawMesh pass = 必无落点）。
- * @param desc 图声明（原地修改：追加 attachment + pass）
- * @return true = 已装饰；false = 图形态不支持（desc 未被修改）
- */
-export bool decoratePickingPass(RgGraphDesc& desc);
+// picking pass 装饰（`decoratePickingPass`）已随长程计划 §7 T8（2026-12-08）退场：
+// 定义、只服务它的那条 depth 写者谓词、本声明，以及 `PRODUCTION_DECORATOR_ALLOWLIST` 里那条
+// 登记，一起删除；同批删掉装配层的原位 `adoptFeature("diagnostics.picking")` +
+// `compileFeatures` 的 skip 参数。拾取现在只有一条来路 = feature id `diagnostics.picking`
+// → `planDiagnosticsPicking`（`render_graph_feature_compiler_plans_picking.cppm`）+
+// `applyFeaturePlan`，由 `compileFeatures` 与链上特性同批落图。
+// 原接口注释里那三条契约（锚点 = 首个带 depth 输出的 opaque drawMesh pass、object_id 用
+// r32_uint 且 clear **四个分量全零**、picking 管线侧 depthWrite=false 不污染后续段）逐条搬进
+// 那个 plan 函数与本文件段尾的退场说明，没有随之消失；原 `return false` 的「图形态不支持」
+// 现在是带码的结构化拒绝（`missingAnchor` / `missingRole`）。退场理由 →
+// `render_graph_decorate.cppm` 的段尾说明。
 
 /**
  * 高亮装饰（Phase 10 批 10.7）：往图里加一个 highlight drawMesh pass
@@ -766,6 +761,14 @@ export bool graphDecoratedTooLate(const RgGraphDesc& desc);
 // 入口生效的次序判据不同轴）；原「找不到成片消费者」= `missingRole`（anchor `sceneColor`）。
 // 缺 `ao` 附件照插、判定交回 compile 那条换契约（债-129 S3-A）**不变**。
 // 退场理由与共享原语的存活情况 → `render_graph_decorate.cppm` 的段尾说明。
+
+// 🔴 **P2-d（2026-12-08，长程计划 §7 T8）退场的最后一枚「待退」装饰器**：`decoratePickingPass`
+// 的声明与定义（含只服务它的那条 depth 写者谓词）都已删除，**同一批**已从 `PRODUCTION_DECORATOR_ALLOWLIST`
+// 划掉 → docs/风格检查规则.md §15.3。allowlist 从此 3 条 = shadow 基础图 finalize + RTGI trace/di
+// 两枚形状源，**没有一枚是「待退」**。拾取现在只有一条来路 = feature id `diagnostics.picking` →
+// `planDiagnosticsPicking`（`render_graph_feature_compiler_plans_picking.cppm`），与链上特性同批由
+// `compileFeatures` 落图（装配层的原位 adopt 与 skip 参数已删）。契约与形状 → 本文件里那条指针块
+// （原声明位置）+ `render_graph_decorate.cppm` 的段尾说明。
 
 /**
  * 实时 RTGI 链第一刀（吞吐 spike）：插「`rtgi_trace` 计算 pass + `rtgi_signal` 半分辨率

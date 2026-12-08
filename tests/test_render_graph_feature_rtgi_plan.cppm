@@ -434,7 +434,10 @@ TEST_CASE("compileFeatures：factory 门 + skip 与旧链等价；gi=baked 不�
 	RgGraphDesc legacy = base;
 	REQUIRE(decorateRtgiTracePass(legacy, /*skyNee=*/false, /*restir=*/true,
 		/*spatial=*/false, /*nrdShape=*/true, /*nrdSplitTail=*/true));
-	// 复刻 main:graph 的两段式：先在原位 adoptFeature，再 compileFeatures(skip) 处理其余。
+	// ⚠ 这段**不再**是 main:graph 的形状（生产路径今天没有一处用 skip：装配层只剩
+	// `compileFeatures(...)` 一次调用，§7 T8 把最后一枚原位 adopt 的 picking 也收了进去）。
+	// 这里留着它，钉的是 skip 这条机制本身：已经在原位落过的实现，`compileFeatures` 不许再落一次
+	//（`applied` 里没有它 + 图逐字段等于旧链 = 两格），供 T9 若需要两段式时复用。
 	RgGraphDesc adopted = base;
 	CHECK_FALSE(adoptFeature(adopted, fixture.catalog, fixture.state, fixture.resolution,
 		"gi.realtime").refused());

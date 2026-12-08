@@ -14,8 +14,9 @@ module;
 // 包装层只负责把 `RgRefusal` 翻回原文案：`featureRefused` 格式给特性层拒绝，
 // `anchor == "decoration"|"compile"` 的两枚直接抛预写好的完整文案。
 //
-// 🔴 装饰次序是判据而不是风格：picking 原位 adopt 早于 highlight、shadow 无条件、
-// 已迁移特性由目录 after/before 排序、变体 state 在 compileRenderGraph 之前——
+// 🔴 落图次序是判据而不是风格：highlight 的配方先算（它必须排在链特性之前，见
+// `planHighlightDecoration`）、shadow 无条件、其余特性（含 picking，§7 T8 起）由目录
+// after/before 排序、变体 state 在 compileRenderGraph 之前——
 // 全在 `assembleGraph` 里保持原序，本文件不再重复实现。
 //
 // 可见性同姊妹分区：声明在 main.cppm（export），定义在本单元（不带 export）。
@@ -87,7 +88,9 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 		const RgRefusal& refusal = assembled.error();
 		if (refusal.anchor == "decoration" || refusal.anchor == "compile")
 			throw std::runtime_error(refusal.message);  // 完整文案已在纯组装里写好
-		// 恢复搬前的两个 requested 标签：picking 原位 adopt 与 compileFeatures 统一落图。
+		// 恢复搬前的两个 requested 标签。picking 现在也由 compileFeatures 落图，但拒绝文案里的
+		// feature 仍是 `diagnostics.picking`（= `planDiagnosticsPicking` 的 refusal.feature），
+		// 启动文案要写成配置口径的 `diagnostics.picking = true`，与搬前逐字相同。
 		const std::string_view requested = refusal.feature == "diagnostics.picking"
 			? "diagnostics.picking = true" : "render graph features";
 		throw featureRefused(requested, refusal);

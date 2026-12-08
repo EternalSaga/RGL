@@ -701,10 +701,6 @@ PRODUCTION_DECORATOR_RE = r"^[A-Za-z_][A-Za-z0-9_:<>&* ]* (decorate[A-Z]\w*Pass)
 # 🔴 理由要回答两件事：① 它为什么不是「第二轨」（哪条不变量/裁决允许它）② 哪一刀把它划掉。
 #   名单只准随退场缩小；新增一条 = 当场有人开了第二条改图路径，理由得能让 review 判真伪。
 PRODUCTION_DECORATOR_ALLOWLIST: dict[str, str] = {
-    # ── 待退（各自挂着删除任务编号）──
-    "decoratePickingPass":
-        "P2-d（§7 T8）待退：picking 的旧入口。`rgl/` 内已零生产调用者（唯一问者是 tests/），plan 侧"
-        "`planDiagnosticsPicking` 与之逐字段等价；picking 目录归位后删。",
     # ── 不是特性装饰（§2 不变量 2：基础图构造不走 compileFeatures）──
     "decorateShadowPass":
         "基础图 finalize，不是可开关特性：assembly 的 base 图段无条件调用它，catalog 的 base 名字表与"

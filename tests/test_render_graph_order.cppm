@@ -402,6 +402,26 @@ TEST_CASE("目录次序矩阵 1：链上 after / before / requires / provides �
 	CHECK(sameAsSet(implOf(catalog, "velocity_skinned").providesPasses, {"velocity_skinned"}));
 	CHECK(sameAsSet(implOf(catalog, "aa.taa").providesPasses, {"taa", "taa_commit"}));
 	CHECK(sameAsSet(implOf(catalog, "ao_apply").providesPasses, {"ao_apply"}));
+
+	// ── 诊断两枚：**今天没有任何次序边**（§7 T8 的裁决，独立见证 = 期望值写在这里，不读被测码）──
+	// 派工原本要求给 `diagnostics.highlight` 加 `.after = {"diagnostics.picking"}`，理由写着
+	// "highlight 没有 plan ⟹ 这条边今天不生效"。那句前提是错的：`checkAdoptionOrder` 不看
+	// `other` 有没有 plan，只看它的 `providesPasses` 里有没有一条 pass 已在图里。装配层今天
+	// **必须**先落 highlight 配方再 `compileFeatures`（否则 taa 把成片消费者改走 `taa_out`
+	// ⟹ 高亮静默白画），而 picking 今天已住在 compileFeatures 里 ⟹ 那条边一加，开门档每次启动都
+	// 被 `orderConflict` 拒掉（实测读数 → 长程计划 §7 T8 + `qa/log/.../t8/01_smoke_picking_WITH_edge.log`）。
+	// ⟹ 边只能与 T9（highlight 有 plan、生产次序翻过来）同批落地。
+	// ⚠ 这条断言的作用不是"证明目录干净"，是**拦住有人不带着 T9 就顺手把边加回来**：加了它当场红，
+	//   红到那个人的时候会看到这段注释和上面的实测指针。
+	for (const auto* id : {"diagnostics.picking", "diagnostics.highlight"}) {
+		INFO("实现 " << id);
+		CHECK(implOf(catalog, id).after.empty());
+		CHECK(implOf(catalog, id).before.empty());
+	}
+	// 反向半边：picking 的 provides 是**逐名**申报的（改名 = picking 在图里时 `checkAdoptionOrder`
+	// 认不出它 ⟹ 将来那条 after 边加了也不判）。今天没人申报对它的前置，所以这两格只是 T9 的基线。
+	CHECK(sameAsSet(implOf(catalog, "diagnostics.picking").providesPasses, {"picking"}));
+	CHECK(sameAsSet(implOf(catalog, "diagnostics.highlight").providesPasses, {"highlight"}));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -304,13 +304,26 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.sky_nee",
 		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"gi.realtime"},
 		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
-	// S1b：两枚诊断特性。picking 迁到 plan/ops（main 原位 adopt，理由见 §4.18）；highlight
-	// 只把 pass 申报进目录让报告/provenance 认识它，apply 仍走 planHighlightDecoration
-	// （动态撤回要 RgStoreOpPatch::originalStoreOp，通用 plan/ops 会丢掉那个原值）。
+	// S1b：两枚诊断特性。picking 迁到 plan/ops（§7 T8 起与链上特性同批由 compileFeatures 落图，
+	// 不再在装配层原位 adopt）；highlight 只把 pass 申报进目录让报告/provenance 认识它，apply 仍走
+	// planHighlightDecoration（动态撤回要 RgStoreOpPatch::originalStoreOp，通用 plan/ops 会丢掉那个原值）。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "diagnostics.picking",
 		.switchCost = RgSwitchCost::graph, .runtimeEditable = false,
 		.providesPasses = {"picking"}, .providesAttachments = {"object_id"},
 		.requiresResidency = {RgResidencyKey::pickingService}});
+	// 🔴 **这里刻意没有 `.after = {"diagnostics.picking"}`**（§7 T8 的裁决，别再顺手加）：T8 派工
+	// 要求给 highlight 加这条边，理由写的是「highlight 还没有 plan ⟹ 这条边今天不生效」。
+	// 那句前提是错的，实测（`qa/log/rgl_rg_refactor_2026-12-08/t8/01_smoke_picking_WITH_edge.log`）：
+	//   `--set diagnostics:picking=true` 起不来 ⟹ 拒启动
+	//   `拒绝码 = order-conflict，特性 = diagnostics.picking，锚点 = diagnostics.highlight`
+	// 机制：`checkAdoptionOrder` 不看 `other` 有没有 plan，只看它的 `providesPasses` 里有没有一条
+	// pass 已在图里（`presentPassOf`）。highlight 申报了 `"highlight"`，而装配层**必须**在
+	// compileFeatures 之前就把 highlight 落图（否则 taa 把成片消费者的色输入改走 `taa_out`
+	// ⟹ 高亮静默白画，这是 T8 划的边界），picking 今天又住在 compileFeatures 里 ⟹ 加边 = 每次
+	// 开门都拒启动。边的方向反过来（picking `.before = {"diagnostics.highlight"}`）同判 ——
+	// `mustPrecede` 两条分支都要求 picking 先落。
+	// ⟹ 这条边只能与 **T9**（highlight 有 plan、改由 compileFeatures 落图、生产次序翻过来）同批
+	// 落地；钉「今天两条边都空」的独立见证 → `tests/test_render_graph_order.cppm` 组 1。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "diagnostics.highlight",
 		.switchCost = RgSwitchCost::graph, .runtimeEditable = false,
 		.providesPasses = {"highlight"}});
