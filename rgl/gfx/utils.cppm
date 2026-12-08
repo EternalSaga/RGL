@@ -431,6 +431,81 @@ export void emitImageBarrier(vk::raii::CommandBuffer& cmd, const vk::ImageMemory
 }
 
 /**
+ * 一条 image 描述符的**稳定指针链**（v341 契约：`imageDesc.pView` 指 `viewCreate` 的值、
+ * `resourceDesc.data.pImage` 指 `imageDesc`；三者必须同生共死、地址稳定——descriptor heap 的
+ * 语义允许驱动**延迟解释**，`writeResourceDescriptorsEXT` 返回后这条链仍会被读）。
+ *
+ * 🔴 本类型 + `writeImageDescriptorToHeap` 是全仓 image 描述符链的**唯一物化点**。此前同一套
+ *   填链在 9 个站点各写一份（2026-12-07 重复代码审计 §2 候选 A）；代价不是 9×14 行胶水，而是
+ *   **错误传播能力在两份实现里可以不一样**：同一机制 8 份出声、1 份 `if (!addr) return;`
+ *   静默吞掉（审计 §5.2，`Resources::writeDepthSampleDescriptor` 实录）。
+ * ⚠ 存放位置：成员 / `std::deque` 元素 / 函数局部量均可；**不得**是 `std::vector` 元素
+ *   （扩容迁移地址 ⟹ pView 悬空，且没有任何一层会报错）。
+ */
+export struct ImageDescChain {
+	vk::ImageViewCreateInfo viewCreate{};         // 视图描述（image / viewType / format / 子资源范围）
+	vk::ImageDescriptorInfoEXT imageDesc{};        // pView = &viewCreate，layout = 声明的采样布局
+	vk::ResourceDescriptorInfoEXT resourceDesc{};  // type + data.pImage = &imageDesc
+	vk::HostAddressRangeEXT dst{};                 // 写入目标 = 槽地址 + heap 步长
+};
+
+/**
+ * 把一条 image 描述符写进 resource heap 的某槽（纯 host 写，不进命令流）。
+ *
+ * 填充序（原 `mip_gen_impl.cppm::MipGen::writeImageDesc` 的实现，逐字搬来）：重置 viewCreate
+ * 并填 image/viewType/format/subresourceRange → imageDesc.pView = &viewCreate + layout →
+ * resourceDesc.type + data.pImage = &imageDesc → 解析槽地址 → dst = {槽地址, 步长} →
+ * `writeResourceDescriptorsEXT`。每次调用**整体覆写** chain，故同一 chain 可反复重写同槽
+ * （resize 换图 = 重写，槽号不变 ⟹ 已 bake 进管线条目的 binding 永久有效）。
+ *
+ * ⚠ 只共享机制，**不统一错误策略**（口径同 `submitCmdBufferAndWait` 头注释）：本函数返回
+ *   expected；`fsr_upscaler_impl.cppm` 这类启动期 fail-fast 站点自己把返回值转成 throw。
+ * ⚠ 本函数**不**校验 levelCount/layerCount 是否合业务语义——那是调用方的红线（例：
+ *   `env_prefilter.cppm` 的「src 的 levelCount 必须 > 1，否则逐样本 LOD 静默失效」）。
+ *
+ * @param device raii 逻辑设备（`writeResourceDescriptorsEXT`）
+ * @param heap resource descriptor heap（逐槽地址 + 步长的唯一来源）
+ * @param chain 调用方持有的稳定存储（见 ImageDescChain 的存放位置约束）
+ * @param slot 目标槽号（`Resources::allocSlot` 领取）
+ * @param image 目标图句柄
+ * @param format 视图格式（须与图的 usage 兼容）
+ * @param viewType 视图类型（e2D / eCube / e2DArray / e3D，由调用方给）
+ * @param baseMip 视图起始 mip
+ * @param levelCount 视图 mip 跨度
+ * @param baseLayer 视图起始 array layer
+ * @param layerCount 视图 layer 数
+ * @param aspectMask 颜色 / 深度（depth.sample 要 eDepth，其余 eColor）——这是 depth 与 color
+ *   两族站点在填链上的**唯一**差异，其余字段两族同形
+ * @param type 描述符类型（eSampledImage / eStorageImage）
+ * @param layout 描述符声明的布局（sampled=SRO / storage=GENERAL；须与图真实布局一致）
+ * @return void（成功）；Error = 槽地址解析失败（调用方**必须**出声——静默跳过会让采样读到
+ *   上一次/未初始化的描述符，症状与真渲染 bug 无法区分）
+ */
+export [[nodiscard]] std::expected<void, Error> writeImageDescriptorToHeap(
+	const vk::raii::Device& device, const VmaDescriptorHeap& heap, ImageDescChain& chain,
+	uint32_t slot, VkImage image, vk::Format format, vk::ImageViewType viewType,
+	uint32_t baseMip, uint32_t levelCount, uint32_t baseLayer, uint32_t layerCount,
+	vk::ImageAspectFlags aspectMask, vk::DescriptorType type, vk::ImageLayout layout) {
+	chain.viewCreate = vk::ImageViewCreateInfo{};
+	chain.viewCreate.image = image;
+	chain.viewCreate.viewType = viewType;
+	chain.viewCreate.format = format;
+	chain.viewCreate.subresourceRange = {aspectMask, baseMip, levelCount, baseLayer, layerCount};
+	chain.imageDesc = vk::ImageDescriptorInfoEXT{};
+	chain.imageDesc.pView = &chain.viewCreate;
+	chain.imageDesc.layout = layout;
+	chain.resourceDesc = vk::ResourceDescriptorInfoEXT{};
+	chain.resourceDesc.type = type;
+	chain.resourceDesc.data.pImage = &chain.imageDesc;
+	auto addr = heap.getSlotCpuAddress(slot);
+	if (!addr)
+		return std::unexpected(std::move(addr).error());
+	chain.dst = vk::HostAddressRangeEXT{*addr, heap.getDescriptorSize()};
+	device.writeResourceDescriptorsEXT(chain.resourceDesc, chain.dst);
+	return {};
+}
+
+/**
  * descriptor-heap compute pass 的**前导**：host→compute heap 依赖 barrier + 绑定两个 heap。
  *
  * 为什么必须单源（mip_gen 与 env_prefilter 的这段曾逐字相同 21 行）：它承载的不是一般胶水，

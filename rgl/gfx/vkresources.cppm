@@ -8,6 +8,7 @@ import rlstd;
 import rlvk;
 import rllogger;
 import VmaRaii;
+import vulkan_utils;  // ImageDescChain + writeImageDescriptorToHeap（image 描述符链的唯一物化点；已核实 vulkan_utils 的传递闭包不含本模块，无环）
 import vk_instance;
 import vk_device;
 import vk_swapchain;
@@ -158,8 +159,11 @@ export class Resources {
 		if (!result) return std::unexpected(std::move(result).error());
 		depthImage = std::move(*result);
 		depthImageView = vk::raii::ImageView(vkDevice.getDevice(), buildDepthView(*depthImage));
-		if (depthSampleSlot != kNoDepthSampleSlot)  // SSAO 槽已领（startup 早于首次 resize）
-			writeDepthSampleDescriptor();
+		if (depthSampleSlot != kNoDepthSampleSlot) {  // SSAO 槽已领（startup 早于首次 resize）
+			// 换图后必须重写同槽描述符；写失败出声（否则槽里仍指已析构的旧图 ⟹ 深度采样脏值）
+			if (auto w = writeDepthSampleDescriptor(); !w)
+				return std::unexpected(std::move(w).error());
+		}
 		return {};
 	}
 
@@ -177,10 +181,10 @@ export class Resources {
 		if (!slot)
 			return std::unexpected(std::move(slot).error());
 		depthSampleSlot = *slot;
-		if (auto addr = descriptorHeap.getSlotCpuAddress(depthSampleSlot); !addr)
-			return std::unexpected(std::move(addr).error());
-		else
-			writeDepthSampleDescriptor();
+		// 描述符写失败 = 本槽无效 ⟹ 出声并把错误交回调用方（原先这里先自己查一次
+		// getSlotCpuAddress、再调一个吞错的 void 函数 = 同一个失败两套判据，且写侧那套不响）
+		if (auto w = writeDepthSampleDescriptor(); !w)
+			return std::unexpected(std::move(w).error());
 		return depthSampleSlot;
 	}
 
@@ -310,22 +314,16 @@ export class Resources {
 			if (vkDevice.getDevice().waitForFences(std::array<vk::Fence, 1>{*fence}, true, UINT64_MAX)
 				!= vk::Result::eSuccess)
 				return std::unexpected(Error{ErrorCode::VulkanError, "EVSSM fallback fence 超时"});
-			vk::ImageViewCreateInfo viewCreate{};
-			viewCreate.image = evssmFallback->image;
-			viewCreate.viewType = vk::ImageViewType::e2D;
-			viewCreate.format = vk::Format::eR16G16B16A16Sfloat;
-			viewCreate.subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
-			vk::ImageDescriptorInfoEXT imgDesc{};
-			imgDesc.pView = &viewCreate;
-			imgDesc.layout = vk::ImageLayout::eGeneral;
-			vk::ResourceDescriptorInfoEXT resDesc{};
-			resDesc.type = vk::DescriptorType::eSampledImage;
-			resDesc.data.pImage = &imgDesc;
-			const auto addr = descriptorHeap.getSlotCpuAddress(evssmSampleSlot);
-			if (!addr)
-				return std::unexpected(std::move(addr).error());
-			vkDevice.getDevice().writeResourceDescriptorsEXT(resDesc,
-				vk::HostAddressRangeEXT{*addr, descriptorHeap.getDescriptorSize()});
+			// 描述符：链住局部量（与改动前逐字同形——原先也是本块内的局部 viewCreate/imgDesc/
+			// resDesc，出块即析构）。⚠ 本仓别处（depthSample / directGt / rtgiGrid）都把同类链
+			// 升成成员，理由是 spec 允许驱动延迟解释；本块要不要跟着升**不在本次范围**（那会改动
+			// 既有语义），需要时按那三处的先例单独处理。
+			ImageDescChain chain;
+			if (auto w = writeImageDescriptorToHeap(vkDevice.getDevice(), descriptorHeap, chain,
+					evssmSampleSlot, evssmFallback->image, vk::Format::eR16G16B16A16Sfloat,
+					vk::ImageViewType::e2D, 0, 1, 0, 1, vk::ImageAspectFlagBits::eColor,
+					vk::DescriptorType::eSampledImage, vk::ImageLayout::eGeneral); !w)
+				return std::unexpected(std::move(w).error());
 		}
 		return evssmSampleSlot;
 	}
@@ -728,27 +726,19 @@ export class Resources {
 	static constexpr uint32_t kNoFsrSampleSlot = 0xFFFFFFFFu;
 
 	/**
-	 * 把当前 depthImageView 写进 depthSampleSlot 槽（SAMPLED_IMAGE / eDepth aspect）。
-	 * 描述符指针链（pView 指 create info，v341 契约）存于成员，随 recreateDepthImage
+	 * 把当前深度图写进 depthSampleSlot 槽（SAMPLED_IMAGE / eDepth aspect）。
+	 * 指针链（pView 指 create info，v341 契约）住成员 `depthSampleChain`，随 recreateDepthImage
 	 * 换图后重写——槽号不变，故已 bake 的管线 binding 永久有效。
+	 * 🔴 槽地址解析失败**必须**出声（返回 unexpected 由调用点传播）：原先这里是
+	 *   `if (!addr) return;`（函数返回 void ⟹ 结构上无法报错），槽会保留上一次/未初始化的
+	 *   描述符而调用方看不到任何信号，症状 = 深度采样读到脏值，与真渲染 bug 无法区分。
+	 * @return void（成功）；Error = 槽地址解析失败（heap 契约破损 / 槽越界）
 	 */
-	void writeDepthSampleDescriptor() {
-		depthSampleViewCreate = vk::ImageViewCreateInfo{};
-		depthSampleViewCreate.image = *depthImage;
-		depthSampleViewCreate.viewType = vk::ImageViewType::e2D;
-		depthSampleViewCreate.format = vk::Format::eD32Sfloat;
-		depthSampleViewCreate.subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1};
-		depthSampleImageDesc = vk::ImageDescriptorInfoEXT{};
-		depthSampleImageDesc.pView = &depthSampleViewCreate;  // v341：pView 指 create info
-		depthSampleImageDesc.layout = vk::ImageLayout::eShaderReadOnlyOptimal;
-		depthSampleResourceDesc = vk::ResourceDescriptorInfoEXT{};
-		depthSampleResourceDesc.type = vk::DescriptorType::eSampledImage;
-		depthSampleResourceDesc.data.pImage = &depthSampleImageDesc;
-		const auto addr = descriptorHeap.getSlotCpuAddress(depthSampleSlot);
-		if (!addr)
-			return;  // 槽地址解析失败 = heap 契约破损；启动期路径，此处不抛（见调用点）
-		vkDevice.getDevice().writeResourceDescriptorsEXT(depthSampleResourceDesc,
-			vk::HostAddressRangeEXT{*addr, descriptorHeap.getDescriptorSize()});
+	[[nodiscard]] std::expected<void, Error> writeDepthSampleDescriptor() {
+		return writeImageDescriptorToHeap(vkDevice.getDevice(), descriptorHeap, depthSampleChain,
+			depthSampleSlot, *depthImage, vk::Format::eD32Sfloat, vk::ImageViewType::e2D,
+			0, 1, 0, 1, vk::ImageAspectFlagBits::eDepth, vk::DescriptorType::eSampledImage,
+			vk::ImageLayout::eShaderReadOnlyOptimal);
 	}
 
 	/**
@@ -820,10 +810,9 @@ export class Resources {
 	/** mask 槽 fallback 零 buffer（批 11.3-1e，ensureIzbSlots 发号时创建；
 	 *  light.frag binding 14 无条件绑定的兜底，IzbShadow 构造后覆写同槽描述符）。 */
 	std::optional<RGL::VmaBuffer> izbMaskFallback;
-	/** 深度采样描述符指针链（pView 指 create info，v341 契约——故存值不存指针）。 */
-	vk::ImageViewCreateInfo depthSampleViewCreate{};
-	vk::ImageDescriptorInfoEXT depthSampleImageDesc{};
-	vk::ResourceDescriptorInfoEXT depthSampleResourceDesc{};
+	/** 深度采样描述符指针链的稳定存储（pView 指 create info，v341 契约——故存值不存指针；
+	 *  类型单点 = `vulkan_utils::ImageDescChain`）。 */
+	ImageDescChain depthSampleChain{};
 	RGL::VmaDescriptorHeap descriptorHeap;  // resource heap（用户槽 = 三段 allocSlot，布局契约见构造器注释）
 	RGL::VmaDescriptorHeap samplerHeap;  // Phase 3：OpTypeSampler 独立 heap
 	/** sampler heap 用户槽申报制台账（2026-10-04 槽相撞护栏）。基址/容量在构造期从
@@ -893,10 +882,9 @@ export class Resources {
 	std::optional<RGL::VmaImage> directGtTexture;
 	/** direct-GT 纹理当前 extent（0×0 = 未创建；漂移 = 重建同槽）。 */
 	vk::Extent2D directGtExtentValue{};
-	// direct-GT 描述符指针链的稳定存储（spec 允许延迟解释 ⟹ 地址必须活到运行期，同 rtgiGrid*）
-	vk::ImageViewCreateInfo directGtViewCreate{};
-	vk::ImageDescriptorInfoEXT directGtImageDesc{};
-	vk::ResourceDescriptorInfoEXT directGtResDesc{};
+	// direct-GT 描述符指针链的稳定存储（spec 允许延迟解释 ⟹ 地址必须活到运行期，同 rtgiGrid*；
+	// 类型单点 = vulkan_utils 的 ImageDescChain）
+	ImageDescChain directGtChain{};
 	// 描述符指针链的稳定存储（spec 允许延迟解释 ⟹ 地址必须活到运行期；先例 asset_table）
 	std::array<vk::ImageViewCreateInfo, kRtgiGridImageCount> rtgiGridViewCreates{};
 	std::array<vk::ImageDescriptorInfoEXT, kRtgiGridImageCount> rtgiGridImageDescs{};

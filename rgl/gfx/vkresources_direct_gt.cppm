@@ -32,6 +32,7 @@ import rlstd;
 import rlvk;
 import rllogger;
 import VmaRaii;
+import vulkan_utils;  // ImageDescChain + writeImageDescriptorToHeap（描述符链的唯一物化点）
 import vk_device;
 import vkerror;
 
@@ -128,24 +129,14 @@ std::expected<uint32_t, Error> Resources::ensureDirectGtSlot(vk::Extent2D extent
 		return std::unexpected(std::move(image).error());
 	directGtTexture = std::move(*image);
 	directGtExtentValue = extent;
-	// 描述符：pView 指 create info（v341 契约），指针链住成员（spec 允许延迟解释 ⟹
-	// 地址要活到运行期；先例 writeDepthSampleDescriptor / rtgiGrid*）
-	directGtViewCreate = vk::ImageViewCreateInfo{};
-	directGtViewCreate.image = directGtTexture->image;
-	directGtViewCreate.viewType = vk::ImageViewType::e2D;
-	directGtViewCreate.format = vk::Format::eR32G32B32A32Sfloat;
-	directGtViewCreate.subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
-	directGtImageDesc = vk::ImageDescriptorInfoEXT{};
-	directGtImageDesc.pView = &directGtViewCreate;
-	directGtImageDesc.layout = vk::ImageLayout::eShaderReadOnlyOptimal;
-	directGtResDesc = vk::ResourceDescriptorInfoEXT{};
-	directGtResDesc.type = vk::DescriptorType::eSampledImage;
-	directGtResDesc.data.pImage = &directGtImageDesc;
-	auto addr = descriptorHeap.getSlotCpuAddress(directGtSlot);
-	if (!addr)
-		return std::unexpected(std::move(addr).error());
-	vkDevice.getDevice().writeResourceDescriptorsEXT(directGtResDesc,
-		vk::HostAddressRangeEXT{*addr, descriptorHeap.getDescriptorSize()});
+	// 描述符：pView 指 create info（v341 契约），指针链住成员 directGtChain（spec 允许延迟
+	// 解释 ⟹ 地址要活到运行期；先例 writeDepthSampleDescriptor / rtgiGrid*）。填链与写描述符
+	// 的单点 = vulkan_utils::writeImageDescriptorToHeap。
+	if (auto w = writeImageDescriptorToHeap(vkDevice.getDevice(), descriptorHeap, directGtChain,
+			directGtSlot, directGtTexture->image, vk::Format::eR32G32B32A32Sfloat,
+			vk::ImageViewType::e2D, 0, 1, 0, 1, vk::ImageAspectFlagBits::eColor,
+			vk::DescriptorType::eSampledImage, vk::ImageLayout::eShaderReadOnlyOptimal); !w)
+		return std::unexpected(std::move(w).error());
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("direct_gt (RGBA32F, debug-only rtgi.direct_gt): {}x{} slot {}",
 			extent.width, extent.height, directGtSlot);

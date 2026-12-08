@@ -7,6 +7,7 @@ import rlvk;
 import vkerror;
 import vk_device;
 import VmaRaii;  // VmaDescriptorHeap（heap 引用：bind + 写描述符 + 步长/槽地址查询，无环）
+import vulkan_utils;  // ImageDescChain（描述符链的唯一物化点，见 vulkan_utils 的声明处注释）
 
 namespace RGL {
 
@@ -125,16 +126,14 @@ export class MipGen {
 		vk::Format format, uint32_t w, uint32_t h, uint32_t mipLevels, const char* name);
 
    private:
-	/** per-level 描述符写入链的稳定存储（deque 元素地址不随 push_back 迁移——v341 契约：
-	 * ImageDescriptorInfoEXT::pView 指 ImageViewCreateInfo 值，非 VkImageView 句柄）。 */
-	struct DescChain {
-		vk::ImageViewCreateInfo viewCreate{};      // per-level 视图描述（当级 image/format/子资源范围）
-		vk::ImageDescriptorInfoEXT imageDesc{};     // pView = &viewCreate，layout = SRO / GENERAL
-		vk::ResourceDescriptorInfoEXT resourceDesc{};  // type = Sampled / Storage，data.pImage = &imageDesc
-		vk::HostAddressRangeEXT dst{};             // 描述符写入目标 slot 范围（getSlotCpuAddress 解析）
-	};
+	/** per-level 描述符写入链的稳定存储容器元素类型。链本身（四字段互指、v341 契约）与写入
+	 * 已收成 `vulkan_utils` 的单点（`ImageDescChain` / `writeImageDescriptorToHeap`）；本类只
+	 * 负责把它存进 `std::deque`——deque 元素地址不随 push_back 迁移，pView 才活过提交。 */
+	using DescChain = ImageDescChain;
 
-	/** 往 resource heap 的某 level 链写一个 image 描述符（sampled=SRO / storage=GENERAL）。 */
+	/** 往 resource heap 的某 level 链写一个 image 描述符（sampled=SRO / storage=GENERAL）。
+	 * pView 指 chain.viewCreate（v341 契约：create info 值，非 VkImageView 句柄）；填链与写
+	 * 描述符的实现单点在 `vulkan_utils::writeImageDescriptorToHeap`。 */
 	[[nodiscard]] std::expected<void, Error> writeImageDesc(DescChain& chain, uint32_t slot,
 		VkImage image, vk::Format format, uint32_t mip, vk::DescriptorType type,
 		vk::ImageLayout layout);

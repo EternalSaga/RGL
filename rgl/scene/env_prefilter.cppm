@@ -7,6 +7,7 @@ import rlvk;
 import vkerror;
 import vk_device;
 import VmaRaii;  // VmaDescriptorHeap（heap 引用：bind + 写描述符 + 步长/槽地址查询，无环）
+import vulkan_utils;  // ImageDescChain（描述符链的唯一物化点，见 vulkan_utils 的声明处注释）
 
 namespace RGL {
 
@@ -128,19 +129,17 @@ export class EnvPrefilter {
 		const char* name);
 
    private:
-	/** per-level 描述符写入链的稳定存储（deque 元素地址不随 push_back 迁移——v341 契约：
-	 * ImageDescriptorInfoEXT::pView 指 ImageViewCreateInfo 值，非 VkImageView 句柄）。 */
-	struct DescChain {
-		vk::ImageViewCreateInfo viewCreate{};      // per-level 视图描述（src = cube [srcBaseMip,L) / dst = 2DArray 第 level 级）
-		vk::ImageDescriptorInfoEXT imageDesc{};     // pView = &viewCreate，layout = SRO / GENERAL
-		vk::ResourceDescriptorInfoEXT resourceDesc{};  // type = Sampled / Storage，data.pImage = &imageDesc
-		vk::HostAddressRangeEXT dst{};             // 描述符写入目标 slot 范围（getSlotCpuAddress 解析）
-	};
+	/** per-level 描述符写入链的稳定存储容器元素类型。链本身（四字段互指、v341 契约）与写入
+	 * 已收成 `vulkan_utils` 的单点（`ImageDescChain` / `writeImageDescriptorToHeap`）；本类只
+	 * 负责把它存进 `std::deque`——deque 元素地址不随 push_back 迁移，pView 才活过提交。 */
+	using DescChain = ImageDescChain;
 
 	/** 往 resource heap 的某 level 链写一个 image 描述符（sampled cube=SRO / storage 2DArray=GENERAL）。
+	 * 填链与写描述符的单点在 `vulkan_utils::writeImageDescriptorToHeap`，本函数只是本类的形状入口。
 	 * @param baseMip 视图起始 mip
 	 * @param levelCount 视图 mip 跨度（src 用 >1 才能按逐样本 LOD 读到别的级；
-	 *   🔴 写死 1 会让逐样本 LOD **静默失效**——恒等于读那唯一一级，画面看不出不对） */
+	 *   🔴 写死 1 会让逐样本 LOD **静默失效**——恒等于读那唯一一级，画面看不出不对。
+	 *   这条业务红线物化器不管，归调用方，见 `recordPrefilter` 里的调用点注释） */
 	[[nodiscard]] std::expected<void, Error> writeImageDesc(DescChain& chain, uint32_t slot,
 		VkImage image, vk::Format format, vk::ImageViewType viewType, uint32_t baseMip,
 		uint32_t levelCount, uint32_t baseLayer, uint32_t layerCount, vk::DescriptorType type,

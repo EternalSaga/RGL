@@ -10,8 +10,8 @@ import rlvk;
 import rllogger;
 import vkerror;
 import vk_device;
-import VmaRaii;       // VmaDescriptorHeap（heap 引用类型 + getSlotCpuAddress/getDescriptorSize）
-import vulkan_utils;  // createImageBarrier + emitImageBarrier + beginComputeHeapPass
+import VmaRaii;       // VmaDescriptorHeap（heap 引用类型 + getDescriptorSize；槽地址解析在 vulkan_utils）
+import vulkan_utils;  // createImageBarrier + emitImageBarrier + beginComputeHeapPass + writeImageDescriptorToHeap
 import shader;        // loadShaderSpv（env_prefilter.comp.slang）
 
 namespace RGL {
@@ -98,33 +98,16 @@ std::expected<void, Error> EnvPrefilter::addLevel(uint32_t srcSlot, uint32_t dst
 	return {};
 }
 
-/** 契约见接口注释。实现：填 chain（viewCreate/imageDesc/resourceDesc/dst 全在 chain 内，互指
- * 地址稳定）+ vkWriteResourceDescriptorsEXT 写进 resource heap 该 level 固定槽。pView 指
- * chain.viewCreate（v341 契约：create info 值，非 VkImageView 句柄）。viewType/baseMip/
- * levelCount/baseLayer/layerCount 由调用方按 src（cube [srcBaseMip, L)）/ dst（2DArray 第
- * level 级）传入。🔴 src 的 levelCount 必须 > 1：视图只含一级时逐样本 LOD 恒等于读那一级，
- * **静默退回旧行为**（画面只是"糊一点/闪一点"，没有任何报错）。 */
+/** 契约见接口注释。实现：单行透传 `vulkan_utils::writeImageDescriptorToHeap`（viewType 与
+ * 子资源区间原样交给调用方：src = cube [srcBaseMip, L) / dst = 2DArray 第 level 级）。
+ * 🔴 src 的 levelCount 必须 >1 这条红线不在这里守——物化器不校验业务语义，判据在调用点。 */
 std::expected<void, Error> EnvPrefilter::writeImageDesc(DescChain& chain, uint32_t slot,
 	VkImage image, vk::Format format, vk::ImageViewType viewType, uint32_t baseMip,
 	uint32_t levelCount, uint32_t baseLayer, uint32_t layerCount, vk::DescriptorType type,
 	vk::ImageLayout layout) {
-	chain.viewCreate = vk::ImageViewCreateInfo{};
-	chain.viewCreate.image = image;
-	chain.viewCreate.viewType = viewType;
-	chain.viewCreate.format = format;
-	chain.viewCreate.subresourceRange = {vk::ImageAspectFlagBits::eColor, baseMip, levelCount, baseLayer, layerCount};
-	chain.imageDesc = vk::ImageDescriptorInfoEXT{};
-	chain.imageDesc.pView = &chain.viewCreate;
-	chain.imageDesc.layout = layout;
-	chain.resourceDesc = vk::ResourceDescriptorInfoEXT{};
-	chain.resourceDesc.type = type;
-	chain.resourceDesc.data.pImage = &chain.imageDesc;
-	auto addr = resourceHeap->getSlotCpuAddress(slot);
-	if (!addr)
-		return std::unexpected(std::move(addr).error());
-	chain.dst = vk::HostAddressRangeEXT{*addr, resourceHeap->getDescriptorSize()};
-	device.writeResourceDescriptorsEXT(chain.resourceDesc, chain.dst);
-	return {};
+	return writeImageDescriptorToHeap(device, *resourceHeap, chain, slot, image, format,
+		viewType, baseMip, levelCount, baseLayer, layerCount, vk::ImageAspectFlagBits::eColor,
+		type, layout);
 }
 
 /** 契约见接口注释。实现：先各 level 的 src（cube [srcBase, L) sampled SRO，srcBase > level）
@@ -168,7 +151,9 @@ std::expected<void, Error> EnvPrefilter::recordPrefilter(vk::raii::CommandBuffer
 	for (uint32_t level = 1; level < mipLevels; ++level) {
 		const SrcView view = srcView(level);
 		// src：cube 自 view.base 起的全部剩余级（viewType=Cube，6 层，采样 SRO）
-		// 🔴 levelCount 不是 1：= 1 时逐样本 LOD **静默失效**（恒读那唯一一级），见 writeImageDesc
+		// 🔴 view.count 不是 1：视图只含一级时逐样本 LOD 恒等于读那唯一一级 ⟹ **静默退回旧行为**
+		//   （画面只是"糊一点/闪一点"，没有任何报错）。物化器 writeImageDescriptorToHeap 不校验
+		//   这条业务语义，判据只能在这里（接口声明处另有一条同内容的注释）。
 		auto s = writeImageDesc(srcChains[level], srcSlots[level], cubeImage, format,
 			vk::ImageViewType::eCube, view.base, view.count, 0, 6, vk::DescriptorType::eSampledImage,
 			vk::ImageLayout::eShaderReadOnlyOptimal);

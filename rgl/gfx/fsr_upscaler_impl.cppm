@@ -17,6 +17,7 @@ import rllogger;
 import vk_device;
 import vk_resources;
 import VmaRaii;
+import vulkan_utils;  // ImageDescChain + writeImageDescriptorToHeap（描述符链的唯一物化点）
 
 namespace RGL {
 
@@ -108,16 +109,18 @@ struct FsrUpscaler::Impl {
 	 *  「OpTypeImage 的 Format 与 VkImageView 不符 ⟹ 该变量所有读写值未定义」，
 	 *  而 vendor 会按报过去的格式建 view（实测：reconstructedPrevNearestDepth 的真实
 	 *  格式是 R32_UINT，按 R32_FLOAT 报 = 10 条建 view 报错 + 14 条 dispatch 报错）。 */
-	/** 输出图的 view create info——**必须常驻成员**：descriptor heap 语义下
-	 *  `VkImageDescriptorInfoEXT::pView` 存的是指针（EvssmShadow 的 `sampleViewCreate`
-	 *  同一坑），栈上临时量不报错、用到才炸。 */
 	/** 上一次 dispatch 的时刻（算 `frameTimeDelta`）。vendor 拿它做时域累积的时间常数
 	 *  （`deltaTime = clamp(ms / 1000, 0, 1)`，`ffx_fsr3upscaler.cpp:1025`）——**喂 0 等于
 	 *  把时间常数废掉**，实测后果是静态场景下输出比双线性放大还糊（边缘能量 7.95 → 3.60）。
 	 *  ⚠ 这是墙钟量 ⟹ **门开时 FSR 的输出不是帧号纯函数**（红线只管门关，但 FSR 侧的
 	 *  逐位回归判据因此不成立，14.6 立判据时要按这个口径来）。 */
 	std::optional<std::chrono::steady_clock::time_point> lastDispatch;
-	std::optional<vk::ImageViewCreateInfo> outputViewCreate;
+	/** 输出图的 image 描述符指针链（viewCreate/imageDesc/resourceDesc/dst 四字段互指）——
+	 *  **必须常驻成员**：descriptor heap 语义下 `VkImageDescriptorInfoEXT::pView` 存的是指针
+	 *  （EvssmShadow 的 `sampleViewCreate` 同一坑），栈上临时量不报错、用到才炸。类型单点 =
+	 *  `vulkan_utils` 的 ImageDescChain；未写描述符 = 全零链（本模块只在构造期写一次，
+	 *  读侧没有"建没建"的分支，故不需要原 std::optional 的空/非空区分）。 */
+	ImageDescChain outputChain{};
 	uint32_t outputSlot = 0;
 	/** 时域累积开关（构造期定）。false = **每帧 reset** = 只用 EASU+RCAS 的纯空间上采样。
 	 *  默认关的实测理由（本机、静态场景、renderScale=0.5，边缘能量 mean|∇|）：
@@ -284,26 +287,15 @@ FsrUpscaler::FsrUpscaler(RGL::DeviceContext& vkDevice, RGL::Resources& resources
 	// ⚠ layout 申报 **GENERAL**：本图常驻 GENERAL（FSR 以 UAV 写它），而 heap 语义下描述符
 	//   里的 layout 必须与真实布局一致。采样一个 GENERAL 图合法（SAMPLED_IMAGE 描述符的
 	//   允许布局含 GENERAL），前提是图有 SAMPLED usage——createShared 里申请了。
-	impl->outputViewCreate = vk::ImageViewCreateInfo{};
-	impl->outputViewCreate->image = *impl->output;
-	impl->outputViewCreate->viewType = vk::ImageViewType::e2D;
-	impl->outputViewCreate->format = toVkFormat(impl->outputFormat);
-	impl->outputViewCreate->subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
-	{
-		vk::ImageDescriptorInfoEXT imgDesc{};
-		imgDesc.pView = &*impl->outputViewCreate;
-		imgDesc.layout = vk::ImageLayout::eGeneral;
-		vk::ResourceDescriptorInfoEXT resDesc{};
-		resDesc.type = vk::DescriptorType::eSampledImage;
-		resDesc.data.pImage = &imgDesc;
-		const auto addr = resources.getDescriptorHeap().getSlotCpuAddress(impl->outputSlot);
-		if (!addr)
-			throw std::runtime_error(fmt::format("FsrUpscaler: 槽 {} 地址解析失败",
-				impl->outputSlot));
-		vkDevice.getDevice().writeResourceDescriptorsEXT(resDesc,
-			vk::HostAddressRangeEXT{*addr, static_cast<VkDeviceSize>(
-				resources.getDescriptorHeap().getDescriptorSize())});
-	}
+	// 描述符链常驻成员 outputChain（pView 指它的 viewCreate，v341 契约）；填链与写描述符的
+	// 单点 = vulkan_utils::writeImageDescriptorToHeap。
+	// ⚠ 错误策略**不**跟着 helper 统一：本模块是启动期 fail-fast 契约 ⟹ 槽地址解析失败照旧抛。
+	if (auto w = writeImageDescriptorToHeap(vkDevice.getDevice(), resources.getDescriptorHeap(),
+			impl->outputChain, impl->outputSlot, *impl->output, toVkFormat(impl->outputFormat),
+			vk::ImageViewType::e2D, 0, 1, 0, 1, vk::ImageAspectFlagBits::eColor,
+			vk::DescriptorType::eSampledImage, vk::ImageLayout::eGeneral); !w)
+		throw std::runtime_error(fmt::format("FsrUpscaler: 槽 {} 地址解析失败",
+			impl->outputSlot));
 
 	if (auto* lg = RLLogger::getInstance())
 		lg->info("FsrUpscaler: context 就绪（输出槽 {}）render={}x{} upscale={}x{} vram={} MiB",
