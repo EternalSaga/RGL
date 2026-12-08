@@ -481,7 +481,7 @@ TEST_CASE("provenance：base + ssr/velocity/taa 装饰后每个 pass/附件都�
 	const auto report = resolve(state, catalog, capability);
 
 	RgGraphDesc desc = deferredRenderGraphDesc();
-	decorateShadowPass(desc, 4096u);
+	buildShadowBasePasses(desc, 4096u);
 
 	// 与装配序同序（ssr → velocity → velocity_skinned → taa），并逐特性对账申报。
 	// P2-a（2026-12-08）起 velocity / velocity_skinned 走 `adoptFeature`、P2-c 第一半（同日，
@@ -761,7 +761,7 @@ TEST_CASE("S3c 一致性：报告里每个正交项 active ⟺ 在 report.active
 /** 与 main:graph 同形的 base（deferred + 无条件 shadow）。 */
 RgGraphDesc s1bBaseGraph() {
 	RgGraphDesc desc = deferredRenderGraphDesc();
-	decorateShadowPass(desc, 4096u);
+	buildShadowBasePasses(desc, 4096u);
 	return desc;
 }
 

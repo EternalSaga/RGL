@@ -115,7 +115,7 @@ std::vector<RgGraphDesc> hashAnchorGraphs() {
 	std::vector<RgGraphDesc> graphs;
 	graphs.push_back(handBuiltDesc());
 	RgGraphDesc base = deferredRenderGraphDesc();
-	decorateShadowPass(base, 4096u);
+	buildShadowBasePasses(base, 4096u);
 	graphs.push_back(base);
 	RgGraphDesc di = base;
 	REQUIRE(decorateRtgiDiPass(di));

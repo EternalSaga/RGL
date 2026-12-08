@@ -3,7 +3,8 @@ module;
 module render_graph:builtin;
 
 import render_graph;
-import scene_data;  // kActiveShadowCascades（阴影切分级数）  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import scene_data;  // kActiveShadowCascades / kShadowMapSize（阴影切分级数与图集预算）
+import scene_context;  // shadowPassName / shadowDrawSource（阴影 pass 名与段名的单一来源）
 import rlstd;
 import rlvk;
 import vkerror;
@@ -104,7 +105,7 @@ const RgGraphDesc& deferredRenderGraphDesc() {
 		// FrameDrawList 的 [transparentStart, end) 段（renderListSystem 已按距离² 降序稳定排好）。
 		// 🔴 **排在 ao 之前**不是审美：ao 把 depth 转成 ShaderReadOnly，透明段排在它之后就得
 		// SRO→DSAO→SRO 走两趟无谓转换；排在之前是 DSAO→DSAO→SRO 一条链。
-		// 阴影输入不用手写：decorateShadowPass 的 kShadowLitStates 本就含 "transparent"
+		// 阴影输入不用手写：buildShadowBasePasses 的 kShadowLitStates 本就含 "transparent"
 		//（刀②.2 保留那条的理由今天才兑现）。
 		RgPassDesc transparent{.name = "transparent", .state = "transparent",
 			.drawSource = "transparent"};
@@ -139,11 +140,62 @@ const RgGraphDesc& deferredRenderGraphDesc() {
 	return desc;
 }
 
+/**
+ * buildShadowBasePasses 定义（契约见 render_graph.cppm 接口注释，含"当前段内零 draw、
+ * 画面逐位不变"的诚实声明）。🔴 它是 base 图 finalize，不是特性编辑：没有 plan，也不进
+ * compileFeatures。与已退场的链装饰器的关键差别：**不需要**按角色反查——阴影 pass 自为一体
+ * （自带专属深度附件），既不读既有拓扑也不借既有附件，故任何图形态（deferred / 自定义图）
+ * 都直接适用，前插即可；也正因它没有任何「图形态不支持」的失败分支，返回类型是 void
+ * （债-129 S1c：原 `bool` 恒真、唯一生产调用点把返回值丢掉，留着会让 selfCheck 误以为
+ * 自己在断一条真判据）。
+ */
+void buildShadowBasePasses(RgGraphDesc& desc, uint32_t mapSize) {
+	const uint32_t cols = shadowAtlasColumns(kActiveShadowCascades);
+	const uint32_t tile = shadowTileSize(cols);
+	desc.attachments.push_back(RgAttachmentDesc{
+		.name = std::string{kShadowMapName},
+		.kind = RgAttachmentKind::depthOffscreen,
+		.format = std::string{kShadowMapFormat},
+		// 图集整幅 = 列数×mapSize（列数跟**生效级数**走，见 shadowAtlasColumns）。独立分辨率，与窗口解耦。
+		// 为何不固定 2×2：图集整幅决定每块的实际分辨率，固定 2×2 意味着只用 1 级时
+		// 白占 3/4 画布、阴影分辨率从 2048² 降到 1024²。切到更多级时整幅变 → 新图/新槽在启动期重建
+		// （ensureShadowMapSlot 已在烘管线条目之前用同一公式算出同一尺寸 → 命中缓存，不重建）。
+		.extent = {mapSize, mapSize},
+	});
+	// 图首插入 N 个 pass（一级一个），各渲染图集里自己那一块子矩形。插图首（不是图末）：
+	// ① 阴影深度不依赖相机深度，放最前 barrier 链最短；② 天然先于所有要读它的 pass。
+	for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
+		// 每级都 loadOp = clear：**动态渲染的 clear 只作用于本 pass 的 renderArea**
+		// （= 自己的分块子矩形，见 RgPassDesc::viewport 注），分块互不重叠 → 清不到别级。
+		// 若误按"clear 会洗掉整幅"只清级 0（2026-09-29 4 级首测即此坑），块 1..N 永不初始化
+		// → 采到未定义深度（实测 ≈0 → 全判影，画面整幅加深 60% 像素）。清值 1.0 = 无遮挡。
+		desc.passes.insert(desc.passes.begin() + static_cast<long>(c), RgPassDesc{
+			.name = std::string{shadowPassName()} + (c == 0 ? "" : std::to_string(c)),
+			.kind = RgPassKind::drawMesh,
+			.state = "shadow",
+			.drawSource = shadowDrawSource(c),
+			.viewport = shadowTile(c, tile, cols),
+			.outputs = {RgPassAttachment{.attachment = std::string{kShadowMapName},
+				.usage = RgUsage::depthWrite, .loadOp = RgLoadOp::clear,
+				.storeOp = RgStoreOp::store}},
+		});
+	}
+	// 消费方声明：把阴影图作为 sampleRead 输入接到**光照 pass**。不接的话编译器不会为它生成
+	// DSAO → ShaderReadOnly 的布局转换，采样端就会报 VVL。按 state 而不是按 pass 名：原 forward
+	// 图的光照在 opaque/transparent 段（该图已随刀②.2 删除，词表条目保留），deferred 图的光照在
+	// light pass（state="light"）——三个 state 名在任何图里都是语义角色（自定义图可在 opaque 段光照）。
+	static constexpr std::array<std::string_view, 3> kShadowLitStates{"opaque", "transparent", "light"};
+	for (auto& pass : desc.passes)
+		if (std::ranges::any_of(kShadowLitStates, [&](std::string_view s) { return pass.state == s; }))
+			pass.inputs.push_back(RgPassAttachment{.attachment = std::string{kShadowMapName},
+				.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store});
+}
+
 namespace {
 
 /** selfCheck 用的阴影图边长（**刻意不硬绑生产值**：本组断言验的是"独立尺寸从声明透传到
  *  编译产物"这条通路，填任何非零值都能验出；生产值 = scene_data::kShadowMapSize，由
- *  main_impl 传给 decorateShadowPass）。 */
+ *  main_impl 传给 buildShadowBasePasses）。 */
 constexpr uint32_t kSelfCheckShadowSize = 1024u;
 
 /**
@@ -487,22 +539,22 @@ void selfCheckStructure(std::vector<std::string>& failures) {
 
 
 /**
- * selfCheck（Phase 11 批 11.2 阴影基建·装饰侧）：decorateShadowPass 的产物形状断言。
+ * selfCheck（Phase 11 批 11.2 阴影基建·base 侧）：buildShadowBasePasses 的产物形状断言。
  * 插图**首**而非图末是硬语义（阴影深度得先于任何读它的 pass）——插错位置不会让编译
  * 失败，只是让阴影永远读到上一帧/空内容，所以在这里钉死。
- * @param desc 装饰后的图声明（已就地修改）
+ * @param desc base finalize 后的图声明（已就地修改）
  * @return true = 形状正确，可继续编译校验
  */
-bool selfCheckShadowDecorate(const RgGraphDesc& desc, std::vector<std::string>& failures) {
-	if (desc.passes.empty() || desc.passes.front().name != "shadow") {
-		failures.push_back("shadow: decorated graph should start with the shadow pass");
+bool selfCheckShadowBaseShape(const RgGraphDesc& desc, std::vector<std::string>& failures) {
+	if (desc.passes.empty() || desc.passes.front().name != shadowPassName()) {
+		failures.push_back("shadow: base-finalized graph should start with the shadow pass");
 		return false;
 	}
 	const bool hasAtt = std::ranges::any_of(desc.attachments, [](const RgAttachmentDesc& a) {
 		return a.name == kShadowMapName && a.kind == RgAttachmentKind::depthOffscreen;
 	});
 	if (!hasAtt)
-		failures.push_back("shadow: decorateShadowPass should append a depthOffscreen shadow_map");
+		failures.push_back("shadow: buildShadowBasePasses should append a depthOffscreen shadow_map");
 	// 级联分块（批 11.2 阴影切分）：图首应有 kActiveShadowCascades 个 shadow pass，每个各占图集里自己
 	// 那一块子矩形。数量不对 = 某级永远不被渲染；子矩形不对 = 那级会裁到
 	// 刦尽那一块的光空间（或与相邻级重叠）。
@@ -531,7 +583,7 @@ bool selfCheckShadowDecorate(const RgGraphDesc& desc, std::vector<std::string>& 
  *     窗口变 + 每次 resize 白白重建）；
  *  ③ depthWrite 落进 plan.depth 且 colors 为空 —— 执行器照这两个字段建 beginRendering
  *     条目，落错位置 = 阴影图根本没被挂上渲染通道。
- * @param graph decorateShadowPass 后的编译产物
+ * @param graph buildShadowBasePasses 后的编译产物
  * @param failures 失败项收集
  */
 void selfCheckShadowCompiled(const CompiledRenderGraph& graph,
@@ -550,7 +602,7 @@ void selfCheckShadowCompiled(const CompiledRenderGraph& graph,
 			failures.push_back("shadow: shadow_map should be in the frame-start-discard class");
 	}
 	const auto plan = std::ranges::find_if(graph.passes,
-		[](const RgPassPlan& p) { return p.name == "shadow"; });
+		[](const RgPassPlan& p) { return p.name == shadowPassName(); });
 	if (plan == graph.passes.end()) {
 		failures.push_back("shadow: shadow pass missing from compiled graph");
 		return;
@@ -579,12 +631,12 @@ void selfCheckShadowCompiled(const CompiledRenderGraph& graph,
 			"(sampleRead input missing from lighting pass -> sampling would trip VVL)");
 }
 
-/** selfCheck 驱动：装饰 → 编译 → 两侧断言（拆两半是为守住单函数认知复杂度红线）。
- *  基图 = 内建 deferred 图（原 forward 默认图随刀②.2 删除，装饰通路的样本换喂 deferred）。 */
-void selfCheckShadowPass(std::vector<std::string>& failures) {
+/** selfCheck 驱动：base finalize → 编译 → 两侧断言（拆两半是为守住单函数认知复杂度红线）。
+ *  基图 = 内建 deferred 图（原 forward 默认图随刀②.2 删除，base 通路的样本换喂 deferred）。 */
+void selfCheckShadowBase(std::vector<std::string>& failures) {
 	auto desc = deferredRenderGraphDesc();
-	decorateShadowPass(desc, kSelfCheckShadowSize);  // 无失败分支（返回 void，见其接口注释）
-	if (!selfCheckShadowDecorate(desc, failures))
+	buildShadowBasePasses(desc, kSelfCheckShadowSize);  // 无失败分支（返回 void，见其接口注释）
+	if (!selfCheckShadowBaseShape(desc, failures))
 		return;
 	auto compiled = compileRenderGraph(desc);
 	if (!compiled) {
@@ -604,7 +656,7 @@ std::vector<std::string> renderGraphSelfCheck() {
 	selfCheckTopology(failures);
 	selfCheckDepthOnlyTopology(failures);
 	selfCheckStructure(failures);
-	selfCheckShadowPass(failures);
+	selfCheckShadowBase(failures);
 	return failures;
 }
 

@@ -27,7 +27,7 @@ module;
  *   3. depthWrite 的目标布局是 **DepthStencilAttachmentOptimal**、stage 是
  *      **Early|Late 两段并集**（load 写在 Early、store 写与深度测试在 Late）——
  *      不是「跟 colorWrite 一样的 ColorAttachmentOptimal」，也不是只给 Early。
- *   4. `decorateShadowPass` **没有任何失败分支**（不校验 mapSize；债-129 S1c 起返回类型
+ *   4. `buildShadowBasePasses` **没有任何失败分支**（不校验 mapSize；债-129 S1c 起返回类型
  *      就是 `void`——原来那个恒真的 `bool` 会让 selfCheck 误以为自己在断一条真判据），
  *      且 extent 用**入参** mapSize、分块尺寸却用**常量** kShadowMapSize 推 —— 两者只在
  *      mapSize == kShadowMapSize 时自洽（见组 8，那条断言钉的就是这个耦合）。
@@ -963,7 +963,8 @@ TEST_CASE("graphHasDeferredLight：deferred 的「图事实」判据（内建 de
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 组 8：三个装饰函数（行为以 rgl/render_graph_decorate.cppm 为准）
+// 组 8：picking / highlight / shadow 三条图编辑面（shadow = base finalize，
+// 行为以 `buildShadowBasePasses` 在 `:builtin` 的定义为准；picking / highlight 走 plan/ops）
 // ═══════════════════════════════════════════════════════════════════════════
 
 // 🔴 入口 = `applyPlanned(d, "diagnostics.picking")`（`featurePlanFunction` → `planDiagnosticsPicking`
@@ -1220,10 +1221,10 @@ TEST_CASE("graphDrawsTransparentSegment：判据是 drawSource，不是 state") 
     CHECK_FALSE(g->passes.empty());
 }
 
-TEST_CASE("decorateShadowPass：图首插 kActiveShadowCascades 个 pass + 阴影图附件") {
+TEST_CASE("buildShadowBasePasses：图首插 kActiveShadowCascades 个 pass + 阴影图附件") {
     RgGraphDesc d = minimalGraph();
     const size_t before = d.passes.size();
-    decorateShadowPass(d, kShadowMapSize);  // 返回 void：它没有「图形态不支持」的失败分支
+    buildShadowBasePasses(d, kShadowMapSize);  // 返回 void：它没有「图形态不支持」的失败分支
     // 一级一个 pass，各渲染图集里自己那一块；前插（阴影深度不依赖相机深度 ⟹ barrier 链最短）
     REQUIRE(d.passes.size() == before + kActiveShadowCascades);
     CHECK(d.passes[0].name == "shadow");
@@ -1233,7 +1234,7 @@ TEST_CASE("decorateShadowPass：图首插 kActiveShadowCascades 个 pass + 阴�
     // 每一级的 depth 输出 loadOp = **clear**（批 12.3d · B3，"各清各块"契约）：动态渲染的
     // clear 只作用于本 pass 的 renderArea（= 自己的分块子矩形，viewport 由下一条 TEST_CASE
     // 钉住）→ 分块互不重叠、清不到别级。若误改成 load（2026-09-29 4 级首测即"只清级 0"
-    // 的坑，decorate cppm:160-163 注释点名）：块 1..N 永不初始化 → 采到未定义深度
+    // 的坑，`buildShadowBasePasses` 的定义注释点名）：块 1..N 永不初始化 → 采到未定义深度
     // （实测 ≈0 → 全判影，画面 60% 像素加深）。clear 值走默认 = 深度 1.0 = 无遮挡。
     for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
         INFO("cascade " << c);
@@ -1250,11 +1251,27 @@ TEST_CASE("decorateShadowPass：图首插 kActiveShadowCascades 个 pass + 阴�
     for (const auto& p : d.passes)
         if (p.state == "opaque") opaque = &p;
     REQUIRE(opaque != nullptr);
-    const bool wired = std::ranges::any_of(opaque->inputs,
-        [](const RgPassAttachment& a) {
+    const auto wiredToShadow = [](const RgPassDesc& p) {
+        return std::ranges::any_of(p.inputs, [](const RgPassAttachment& a) {
             return a.attachment == std::string{kShadowMapName} && a.usage == RgUsage::sampleRead;
         });
-    CHECK(wired);
+    };
+    CHECK(wiredToShadow(*opaque));
+    // 三个语义 state 都要接线（opaque/transparent/light）：selfCheck 只在真实 deferred 图上断
+    // barrier，这里对合成图逐 state 断**声明**，防 kShadowLitStates 悄悄缩表：
+    RgGraphDesc multi = minimalGraph();
+    multi.passes.push_back(RgPassDesc{.name = "transparent_stub", .kind = RgPassKind::drawMesh,
+        .state = "transparent", .drawSource = "transparent"});
+    multi.passes.push_back(RgPassDesc{.name = "light_stub", .kind = RgPassKind::drawLight,
+        .state = "light"});
+    buildShadowBasePasses(multi, kShadowMapSize);
+    for (const std::string_view state : {"opaque", "transparent", "light"}) {
+        INFO("consumer state " << state);
+        const auto it = std::ranges::find_if(multi.passes,
+            [state](const RgPassDesc& p) { return p.state == state; });
+        REQUIRE(it != multi.passes.end());
+        CHECK(wiredToShadow(*it));
+    }
     // 附件本体：depthOffscreen + d32_sfloat + aspect eDepth + frameStartDiscard true
     const auto g = compileRenderGraph(d);
     INFO(errOf(g));
@@ -1267,7 +1284,7 @@ TEST_CASE("decorateShadowPass：图首插 kActiveShadowCascades 个 pass + 阴�
     CHECK(g->attachments[slot].frameStartDiscard == true);
 }
 
-TEST_CASE("decorateShadowPass 的一条**隐式耦合**：extent 用入参 mapSize，分块尺寸用常量 kShadowMapSize") {
+TEST_CASE("buildShadowBasePasses 的一条**隐式耦合**：extent 用入参 mapSize，分块尺寸用常量 kShadowMapSize") {
     // 这是读实现时挖出来的契约（不是我以为的行为）：附件 extent = {mapSize, mapSize}，
     // 但每个 pass 的 viewport 来自 shadowTileSize(shadowAtlasColumns(n))
     // = **kShadowMapSize / cols**。所以只有 mapSize == kShadowMapSize 时分块才铺满图集。
@@ -1279,7 +1296,7 @@ TEST_CASE("decorateShadowPass 的一条**隐式耦合**：extent 用入参 mapSi
     CHECK(tile * cols == kShadowMapSize);                    // 分块 × 列数 = 图集整幅
 
     RgGraphDesc d = minimalGraph();
-    decorateShadowPass(d, kShadowMapSize);  // 返回 void（同上）；下面按实际形状断
+    buildShadowBasePasses(d, kShadowMapSize);  // 返回 void（同上）；下面按实际形状断
     const auto g = compileRenderGraph(d);
     REQUIRE(g.has_value());
     const auto slot = slotOf(*g, std::string{kShadowMapName});
@@ -2799,7 +2816,7 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	// 装饰**前**的两个消费者的输入清单（按值抄一份，装饰后逐条对回）——"末尾追加"的真正含义
 	// 不是"下标 > 0"，而是**既有输入的附件名/角色一个不少、次序一个不动**。
 	// ⚠ 别把它写成 `inputs[0] != rtgi_accum`：内建图的 transparent 装饰前**没有输入**
-	//   （阴影边是 decorateShadowPass 加的，本用例不跑它），追加后 rtgi_accum 恰好就是
+	//   （阴影边是 buildShadowBasePasses 加的，本用例不跑它），追加后 rtgi_accum 恰好就是
 	//   inputs[0]——那条断言会在正确的实现上红（本用例的第一版就是这么错的）。
 	const auto lightInputsBefore = d.passes[lightBefore].inputs;
 	const auto transInputsBefore = d.passes[transBefore].inputs;

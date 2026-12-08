@@ -36,7 +36,7 @@ namespace {
 /** 与 main:graph 同形的 base（deferred + 无条件 shadow）。 */
 RgGraphDesc baseGraph() {
 	RgGraphDesc desc = deferredRenderGraphDesc();
-	decorateShadowPass(desc, 4096u);
+	buildShadowBasePasses(desc, 4096u);
 	return desc;
 }
 

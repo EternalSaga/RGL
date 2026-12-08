@@ -368,7 +368,7 @@ temporalResidual **7.0 vs 16.0 LSB**，平均亮度比 **0.976**（先验在 cha
    `rtgi_accum2`（rgba32f，L² 超 fp16）+ `rtgi_hist2` + `rtgi_commit2`；3 轮 5×5 à-trous
    （step 1/2/4，纯逐帧无 history），方差 `max(0, m2−m1²)` 做亮度边缘停止，第 3 轮写稳定名
    `rtgi_diffuse` 接消费者。实测 vs GT **2.600 / 7.094 / +0.9944**，残差 0.1245，噪声 0.981。
-   同时把 `render_graph_decorate.cppm` 拆出 `:decorate_rtgi` / `:decorate_helpers`
+   同时把 `render_graph:decorate` 拆出 `:decorate_rtgi` / `:decorate_helpers`
    （425→326 代码行，纯搬移零行为变化）并删掉 signal/accum 两条死 fallback 分支。
    ✅ 随后的全分辨率联合双边上采样把消费者换成 `rtgi_diffuse_full`；à-trous 的 stage 映射已合并成
    `render_graph::kRtgiAtrousStages` 单一真相源（装饰器 / 节点体 / 装配层同表，词表由 static_assert 挂住）。

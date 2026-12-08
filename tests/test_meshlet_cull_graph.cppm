@@ -38,7 +38,7 @@ void registerCullBuffers() {
 /** 只有 cull plan 的 base 图（deferred + 无条件 shadow，pass 非空 → 走 insertPassBefore 分支）。 */
 RgGraphDesc cullBase() {
 	RgGraphDesc desc = deferredRenderGraphDesc();
-	decorateShadowPass(desc, 4096u);
+	buildShadowBasePasses(desc, 4096u);
 	return desc;
 }
 

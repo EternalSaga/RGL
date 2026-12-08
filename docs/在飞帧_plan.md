@@ -641,7 +641,7 @@ prepass**，用上一帧的调色板/矩阵重算「上一帧这个顶点在哪�
 - 光栅蒙皮吃 `rgl/shaders/skinning.slang` 的 binding 58/59（`jointPaletteTable` +
   `ObjectSkin` 表）；prepass 要**再读一份 previous 调色板表**，所以这张表必须有历史。
 - 速度附件与 pass 名 = `kVelocityName` / `kVelocityPassName`（`render_graph_contracts.cppm`），
-  全屏 pass 在 `render_graph_decorate.cppm`（`state="velocity"`），CPU 闭式在
+  全屏 pass 由 `planVelocity` 落图（`rgl/scene/render_graph_feature_compiler_plans.cppm`，`state="velocity"`），CPU 闭式在
   `rgl/base/velocity_field.cppm`（10 组变异单测，改口径要同步它）。
 - 口径（FSR 输入契约）：像素单位、`prev − cur`、y 向下、渲染分辨率网格（renderScale ≠ 1 时
   不是后缓冲网格）；全局 content shift 与 `motion` 矩阵那条只属于相机那部分。
@@ -1584,7 +1584,8 @@ aa=fsr + 1400×1050 + no_vvl，只差一枚显式 `velocity.object_motion`）。
 - D：`rgl/base/velocity_field.cppm`（CPU 闭式，无设备可单测）/ `rgl/shaders/velocity.frag.slang` /
   `rgl/frame/ecs_impl.cppm`（animationSystem 每帧重填 palette）/ `rgl/scene/render_list_impl.cppm` /
   `rgl/scene/frame_draw_list.cppm` / `rgl/shaders/skinning.slang`（binding 58/59 调色板表）。
-  速度 pass 的图侧声明在 `rgl/scene/render_graph_decorate.cppm`（state="velocity" 全屏）与
-  `rgl/scene/render_graph_contracts.cppm` 的 `kVelocityName`/`kVelocityPassName`。
+  速度 pass 的图侧声明由 `planVelocity` 落图（`rgl/scene/render_graph_feature_compiler_plans.cppm`，
+  state="velocity" 全屏），名字契约在 `rgl/scene/render_graph_contracts.cppm` 的
+  `kVelocityName`/`kVelocityPassName`。
 - 实测入口：`just cpu`（CPU 分布）、`just smoke` / `just shot --start-frame`（帧锚）、
   `imgqa diffstruct` / `just imgqa ssim`（图像）、`/readback`（raw 附件）。

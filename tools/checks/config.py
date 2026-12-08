@@ -701,19 +701,15 @@ PRODUCTION_DECORATOR_RE = r"^[A-Za-z_][A-Za-z0-9_:<>&* ]* (decorate[A-Z]\w*Pass)
 # 🔴 理由要回答两件事：① 它为什么不是「第二轨」（哪条不变量/裁决允许它）② 哪一刀把它划掉。
 #   名单只准随退场缩小；新增一条 = 当场有人开了第二条改图路径，理由得能让 review 判真伪。
 PRODUCTION_DECORATOR_ALLOWLIST: dict[str, str] = {
-    # ── 不是特性装饰（§2 不变量 2：基础图构造不走 compileFeatures）──
-    "decorateShadowPass":
-        "基础图 finalize，不是可开关特性：assembly 的 base 图段无条件调用它，catalog 的 base 名字表与"
-        " builtin selfCheck 也吃它当形状源（§3「无条件 base 图」行）。P2-g（§7 T10）改名 "
-        "`buildShadowBasePasses` 并挪出「装饰」段，同批从名单划掉。",
     # ── 形状源（§2 不变量 6 + P2-f：裁为终态桥，只改副本，不是第二编辑路径）──
     "decorateRtgiTracePass":
         "RTGI plan 桥的形状源：`rgl/` 内唯一生产调用者 = `planRtgiTrace`，它吃的是 `RgGraphDesc` "
         "**副本**，真实 desc 仍只由 `applyFeaturePlan` 改 ⟹ 不受 §2 不变量 1 约束（P2-f 裁为终态桥；"
-        "手抄它的显式 ops ≈ 千行漂移风险）。若 §7 T10 改名 `buildRtgiTraceShape` 就从名单划掉。",
+        "手抄它的显式 ops ≈ 千行漂移风险）。T10 裁决保留原名：本规则要求扫描面里至少有一条 "
+        "`decorate*Pass` 定义、allowlist 非空；真要改名 `buildRtgiTraceShape` 须同批改规则。",
     "decorateRtgiDiPass":
         "同 trace：DI 侧形状源，唯一生产调用者 = `planRtgiDi`（副本 + 同一个 `diffPlans` 桥），"
-        "P2-f 终态桥；改名 `buildRtgiDiShape` 后从名单划掉。",
+        "P2-f 终态桥；T10 裁决保留原名（理由同 trace）。",
 }
 
 # ─── 对话黑话冻结（规则 = rules_text.jargon_ratchet_checks，§16）───

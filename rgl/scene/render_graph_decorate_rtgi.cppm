@@ -314,7 +314,7 @@ void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::stri
 
 	// ── 消费者声明 ────────────────────────────────────────────────────────────────
 	// light / transparent 各**追加**一条 sampleRead：`rtgi.slang` 的实时分支真的在采它（门
-	// `aoParams.z`），不声明这条输入边 = 采样时布局未转换的 VVL 错误（与 decorateShadowPass
+	// `aoParams.z`），不声明这条输入边 = 采样时布局未转换的 VVL 错误（与 buildShadowBasePasses
 	// 那条「不接的话编译器不会为它生成 DSAO→ShaderReadOnly 转换」同理）。
 	// 🔴 **全分辨率上采样那一刀起换成 `rtgi_diffuse_full`**（上一刀是半分辨率 `rtgi_diffuse`，
 	// 再上一刀是 `rtgi_accum` / `rtgi_signal`）：消费者要的是**空间滤波 + 上采样后**的全分辨率
@@ -322,7 +322,7 @@ void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::stri
 	// upsample 写(eGeneral) → light / transparent 读(SRO)。
 	// 🔴 **追加在末尾，不插首位**：`sampledColorName` 取的是**首个** sampleRead 色附件，虽然它
 	//    查的是 tonemap（本 pass 不在那条链上），保持这条纪律比"今天恰好查不到"更便宜。
-	// 🔴 按 **state** 而不是 pass 名找（与 decorateShadowPass 的 `kShadowLitStates` 同一手法）：
+	// 🔴 按 **state** 而不是 pass 名找（与 buildShadowBasePasses 的 `kShadowLitStates` 同一手法）：
 	//    自定义图可以改 pass 名，而 state = "light" / "transparent" 是语义角色（词表在
 	//    pass_vocabulary；"light" 有具名常量，"transparent" 与 kShadowLitStates 一样用字面量——
 	//    那边没有为 meshPass 档的 state 名升具名常量，本处不自造第二个）。

@@ -92,7 +92,7 @@ struct RtBuiltProbe {
 /** 内建 deferred 图 + 无条件阴影装饰（= 出厂图的声明形态；装饰序抄 main 的 compileGraphOrThrow 前两步）。 */
 RgGraphDesc builtinDeferredDecorated() {
 	RgGraphDesc desc = deferredRenderGraphDesc();
-	decorateShadowPass(desc, kShadowMapSize);
+	buildShadowBasePasses(desc, kShadowMapSize);
 	return desc;
 }
 

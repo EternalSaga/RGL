@@ -15,9 +15,10 @@ import rlstd;
 // `:decorate_di` / `:decorate_rtgi` / `:decorate_rtgi_nrd` 三条链；「哪些提交、什么顺序、由哪枚
 // 门决定」留在各链自己的表里。失效形态同轴 = 「借错了写者 / 忘了改 storeOp / blit 两端 usage
 // 写反」，与「某个装饰器插错位置」不同轴。
-// ⚠ `:decorate` 今天**不再**消费本分区（P2-c 第二半 / §7 T7b1 删掉 `decorateTaaPass` 之后，
-//   本分区只剩 picking / highlight / shadow / ao_apply 四枚，它们都不借 depth、也没有帧末
-//   commit；taa 那份 storeOp 改写现在由 `planTaa` 的 `patchStoreOp` 表达）。
+// ⚠ `:decorate` 分区已于 T10（2026-12-08）随 shadow base finalize 搬进 `:builtin` 而删除；
+//   它删前也已不消费本分区（P2-c 第二半 / §7 T7b1 删掉 `decorateTaaPass` 之后，本分区只剩
+//   picking / highlight / shadow / ao_apply 四枚，都不借 depth、也没有帧末 commit；taa 那份
+//   storeOp 改写现在由 `planTaa` 的 `patchStoreOp` 表达）。
 //
 // ⚠ **纯查询那一半不住这里**（P1-d 单源收口，2026-12-08）：`priorDepthWriter` 的问者原本跨到
 // 另一个模块（`render_graph_feature_compiler:plans` 当时自己抄了一份返回 `std::string` 的），
@@ -28,7 +29,7 @@ import rlstd;
 // ## 为什么仍是**接口分区**（`export module`）而不是实现分区
 //
 // 逐字先例 = `render_graph:usage` / `render_graph:compute`：这里剩的两个函数只被本模块的兄弟
-// 分区（`:decorate` / `:decorate_di` / `:decorate_rtgi` / `:decorate_rtgi_nrd`）消费，主接口
+// 分区（`:decorate_di` / `:decorate_rtgi` / `:decorate_rtgi_nrd`）消费，主接口
 // `render_graph` 里没有它们的声明 ⟹ 外部模块 import 不到，公开面一个名字都没多。
 // 写成实现分区就得把声明抬进主接口，那是为了搬文件而扩大 API。
 // （`priorDepthWriter` 之所以**反过来**该抬进主接口，理由见上面那段：它的消费方本来就在模块外。）

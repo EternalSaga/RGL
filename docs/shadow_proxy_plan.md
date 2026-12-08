@@ -46,7 +46,7 @@
             → ShadowCandidate{ 世界球, objectSlot, 三个 pipeline 索引, 簇区间 }
         ↓ buildShadowVolumes → 逐级 casterInShadowVolume → emitShadowCasters
           → std::array<std::vector<DrawCall>, kActiveShadowCascades>（段名 shadow0..3）
-③ 图内  decorateShadowPass：图首插 4 个 depth-only pass，各画图集一块 tile，loadOp=clear
+③ 图内  buildShadowBasePasses（原 decorateShadowPass）：图首插 4 个 depth-only pass，各画图集一块 tile，loadOp=clear
 ④ 下游  csm/pcss/evssm 采样（shadow.slang）· evssm_moments.compute · izb_create.compute
 ```
 

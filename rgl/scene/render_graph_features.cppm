@@ -478,7 +478,7 @@ export struct RgGraphEdit {
 
 /**
  * 内建 deferred 预设的 S0 目录（语义槽 / 实现组 / 实现 / base 名字）。
- * base pass/附件名从 `deferredRenderGraphDesc` + 无条件 `decorateShadowPass` 现取，
+ * base pass/附件名从 `deferredRenderGraphDesc` + 无条件 `buildShadowBasePasses` 现取，
  * 不另抄一份名单。
  * @return 目录值（纯数据）
  */

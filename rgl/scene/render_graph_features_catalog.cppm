@@ -2,7 +2,7 @@ module render_graph_features:catalog;
 
 import render_graph_features;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import rlstd;
-import render_graph;      // deferredRenderGraphDesc + decorateShadowPass + kDepthName（base 名字与附件名现取）
+import render_graph;      // deferredRenderGraphDesc + buildShadowBasePasses + kDepthName（base 名字与附件名现取）
 import pass_vocabulary;   // kTonemapState（aa.fsr 的图外消费者挂点 state）
 import runtime_config;    // RuntimeConfig / AaMode / AoMode / SsrTuning（节点参数默认值）
 import shadow_config;     // ShadowConfig / ShadowMode / ContactShadowMode / PointShadowMode
@@ -15,10 +15,10 @@ namespace RGL {
 
 namespace {
 
-/** base pass/附件名现取：deferred 图 + **无条件** shadow 装饰（不另抄一份名单）。 */
+/** base pass/附件名现取：deferred 图 + **无条件** shadow base finalize（不另抄一份名单）。 */
 void addBaseNames(RgFeatureCatalog& catalog) {
 	RgGraphDesc base = deferredRenderGraphDesc();
-	decorateShadowPass(base, 4096u);
+	buildShadowBasePasses(base, 4096u);
 	for (const auto& pass : base.passes)
 		catalog.basePasses.push_back(pass.name);
 	for (const auto& att : base.attachments)

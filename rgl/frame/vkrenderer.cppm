@@ -654,7 +654,7 @@ export class Renderer {
 	 * declareBufferProductions(**图首 pass**, {meshletVisibleFlags}) →
 	 * declareBufferConsumptions(**首个 drawSource=opaque 的 drawMesh pass**, 同)。
 	 * 🔴 生产者锚点 = 图首 pass 的理由：cull dispatch 录在帧首 prologue（所有 pass 之前），
-	 * 图能表达的最强事实就是「先于一切消费者」；shadow 级 0 由 decorateShadowPass **无条件**
+	 * 图能表达的最强事实就是「先于一切消费者」；shadow 级 0 由 buildShadowBasePasses **无条件**
 	 * 前插 = 任何图形态的 pass 0，且 shadow_meshlet.mesh.slang 不声明 binding 21（不读标志）
 	 * ⟹ 同 pass 无读写 feedback。消费者锚点判据用 drawSource 而不是 pass 名：deferred 的
 	 * 主 opaque 段叫 "geometry"（drawSource 仍是 "opaque"）；

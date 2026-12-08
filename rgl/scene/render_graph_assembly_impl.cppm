@@ -23,7 +23,7 @@ import render_graph_runtime_plan;
 import offgraph_contract;
 import runtime_config;
 import shadow_config;
-import scene_data;  // kShadowMapSize / kShadowMapFormat / kActiveShadowCascades（装饰日志）
+import scene_data;  // kShadowMapSize / kShadowMapFormat / kActiveShadowCascades（base finalize 日志）
 import rllogger;
 
 namespace RGL {
@@ -62,6 +62,21 @@ void appendReservedAttachments(RgGraphDesc& desc) {
 		if (!exists)
 			desc.attachments.push_back(reserved.desc);
 	}
+}
+
+/**
+ * base 图 finalize（不是装饰、不是可开关特性，长程计划 §3「无条件 base 图」）：
+ * reserved 附件 + 无条件 shadow 段。shadow 永远在图里（光照片条目无条件把阴影图的描述槽
+ * 烘进去，缺图/缺布局链 = 开关时采样报 VVL），可开关的是**渲染侧**的投影体清单
+ * （`configs/shadow.lua` 的 mode），不是图构造。
+ */
+void finalizeBaseGraph(RgGraphDesc& desc) {
+	appendReservedAttachments(desc);
+	buildShadowBasePasses(desc, kShadowMapSize);
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("shadow: base finalize depth-only 阴影 pass（{}² {}，{} 级；投影体清单由 "
+			"shadow.lua 的 mode 门控（形态表 drawAtlas），mode = \"none\" 时段内零 draw = 画面逐位不变）",
+			kShadowMapSize, kShadowMapFormat, kActiveShadowCascades);
 }
 
 /** 当前装配的常驻快照（S4.5a-1/a-2 的规则原样搬来；不读全局配置）。 */
@@ -159,17 +174,10 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	const RgGraphAssemblyContext& context, const RgGraphState& state, bool includeMeshletCull,
 	std::span<const RgResolutionOverride> overrides) {
 	RgGraphDesc desc = context.baseDesc;
-	appendReservedAttachments(desc);
+	finalizeBaseGraph(desc);
 	RgGraphState effectiveState = state;
 	if (!includeMeshletCull)
 		suppressMeshletCullForEarlyGraph(effectiveState);
-
-	// 阴影 pass 无条件装饰（depth-only 条目恒烘阴影图描述槽，图里必须有这张图）。
-	decorateShadowPass(desc, kShadowMapSize);
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("shadow: 已装饰 depth-only 阴影 pass（{}² {}，{} 级；投影体清单由 "
-			"shadow.lua 的 mode 门控（形态表 drawAtlas），mode = \"none\" 时段内零 draw = 画面逐位不变）",
-			kShadowMapSize, kShadowMapFormat, kActiveShadowCascades);
 
 	RgFeatureCompileResult featureCompile =
 		compileFeatures(desc, context.catalog, effectiveState, context.capability, overrides);

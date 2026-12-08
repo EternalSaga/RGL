@@ -212,7 +212,7 @@ Filament 对照（我们真正的作业本）：`filament/src/materials/antiAlia
 - 参考版本：DiligentEngine `a919741` + DiligentFX `e39c835`；TAA-STAR `1ef2bd3`；Filament 本机克隆。
 - 本仓对账文件：`rgl/shaders/taa.frag.slang`（881 行）、`rgl/base/taa_jitter.cppm`、
   `rgl/shaders/velocity.frag.slang`、`rgl/base/scene_config.cppm`（taa 段）、`configs/scene.lua`（taa 段）、
-  `rgl/scene/render_graph_decorate.cppm`（taa/velocity 装饰）。
+  `rgl/scene/render_graph_feature_compiler_plans.cppm`（taa/velocity plan）。
 - 引用的本仓读数全部来自 `git:docs/archive/phase13_plan.md`（§1.10 基空间、§1.22 臂 13 三轴、
   文末的未收口表）与 `git:docs/archive/taa_plan.md` §7；YCoCg 的记债在本仓 `taa.frag.slang:35-36`。
   本文**没有**新跑读数。

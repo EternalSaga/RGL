@@ -224,7 +224,7 @@ static_assert(sizeof(IrradianceBlock) == kSceneDataIrradianceBytes,
 /**
  * 阴影图边长（**单一真相源**，Phase 11 批 11.2）。两个消费方：① 视锥包围球拟合的
  * texel 吸附（scene_context::buildShadowVolume）；② 图声明里 depthOffscreen
- * 附件的独立 extent（render_graph::decorateShadowPass —— 常量由调用方 main_impl 传入，
+ * 附件的独立 extent（render_graph::buildShadowBasePasses —— 常量由调用方 main_impl 传入，
  * 图模块本身不认识 scene_data 契约）。
  *
  * **1024 的来由**：正交半边长 = 视锥包围球半径 r → texel 世界尺寸 = 2r/1024。实测

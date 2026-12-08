@@ -897,7 +897,7 @@ export inline constexpr float kSsrTraceScale = 0.5f;
 
 /**
  * 阴影深度图附件契约（单一真相源，Phase 11 批 11.2 基建）——shadow pass 写的
- * depthOffscreen RT。消费方 = decorateShadowPass（图声明）+ 执行器 RT 装配 +
+ * depthOffscreen RT。消费方 = buildShadowBasePasses（图声明）+ 执行器 RT 装配 +
  * 后续阴影采样侧（批 11.2 剩余部分）。
  */
 export inline constexpr std::string_view kShadowMapName = "shadow_map";

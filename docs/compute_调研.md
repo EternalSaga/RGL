@@ -1477,7 +1477,7 @@ throw 点名两侧 / A 档 sandwich 不还布局在**含重编译的 IZB 开档*
 
 **迁入侧**：`meshletVisibleFlags` 经 `setMeshletCullService` → `syncMeshletGraphAttachments()`
 声明进图。**生产者锚点 = 图首 pass**（实测落点 `shadow`）：cull dispatch 录在帧首 prologue =
-一切 pass 之前，图能表达的最强事实就是「先于一切消费者」；shadow 级 0 由 `decorateShadowPass`
+一切 pass 之前，图能表达的最强事实就是「先于一切消费者」；shadow 级 0 由 `buildShadowBasePasses`
 无条件前插 = 任何图形态的 pass 0，且 `shadow_meshlet.mesh.slang` 不声明 binding 21 ⟹ 同 pass 无
 读写 feedback。**消费者锚点判据 = 首个 `drawSource=="opaque"` 的 drawMesh pass**（实测落点：
 deferred = `geometry`、forward = `opaque`；用 drawSource 而不是 pass 名 = 两形态一个判据；

@@ -574,6 +574,31 @@ export [[nodiscard]] std::expected<CompiledRenderGraph, Error> compileRenderGrap
  */
 export const RgGraphDesc& deferredRenderGraphDesc();
 
+/**
+ * base 图 finalize（原 `decorateShadowPass`，§7 T10 改名并把定义搬进 `:builtin`）：
+ * 追加 `shadow_map`（kind=depthOffscreen，格式 = kShadowMapFormat，边长 = 入参 mapSize）+
+ * 每级一个 **depth-only** drawMesh pass（state="shadow"、drawSource="shadow"），插在**图首**
+ * ——阴影深度不依赖相机深度，放最前使 barrier 推导最短，且保证它先于任何读阴影图的 pass。
+ *
+ * 🔴 **这是 base 图的构造，不是特性编辑**：永远没有 plan，也不进 `compileFeatures`。调用点 =
+ * 装配层构造 base 图的无条件段（`finalizeBaseGraph`，与 reserved 附件同一段）；catalog 的
+ * base 名字表与 builtin selfCheck 吃它当形状源（长程计划 §3「无条件 base 图」行）。
+ *
+ * 阴影段（`drawSource="shadow"`）现在真的有 draw：载体 = `FrameDrawList::shadowCalls`
+ * （逐 cascade 分段，边界数组 `shadowBoundaries`、取段 `shadowSegment(c)`；源几何与主视野
+ * 不同 ⟹ 独立向量不拼进 calls，见 frame_draw_list.cppm 该字段注释）。
+ *
+ * 门控在**渲染侧** = `configs/shadow.lua` 的 `mode`（形态表 drawAtlas，唯一真相源见
+ * docs/shadow_routes_plan.md）：`mode = "none"` 或无投影体 ⟹ 段内零 draw、只清深度（近乎免费）、
+ * 图内全是 1.0 = 无遮挡 ⟹ 采样结果恒为全亮 ⟹ 成片逐位不变（D10 纪律换了落点，没换）。
+ * @param desc 图声明（原地修改：追加 attachment + 图首插 pass）
+ * @param mapSize 阴影图边长（调用方传入 scene_data::kShadowMapSize —— 图模块不认识 scene
+ *        data 契约，故不做隐式依赖；分块 = shadowAtlasColumns / shadowTileSize / shadowTile）
+ *        ⚠ 本函数**不校验它**：extent 用这个入参、分块尺寸却用常量 kShadowMapSize 推，
+ *        两者只在 mapSize == kShadowMapSize 时自洽（判据 = tests 组 8 的隐式耦合用例）。
+ */
+export void buildShadowBasePasses(RgGraphDesc& desc, uint32_t mapSize);
+
 // picking pass 装饰（`decoratePickingPass`）已随长程计划 §7 T8（2026-12-08）退场：
 // 定义、只服务它的那条 depth 写者谓词、本声明，以及 `PRODUCTION_DECORATOR_ALLOWLIST` 里那条
 // 登记，一起删除；同批删掉装配层的原位 `adoptFeature("diagnostics.picking")` +
@@ -584,7 +609,7 @@ export const RgGraphDesc& deferredRenderGraphDesc();
 // r32_uint 且 clear **四个分量全零**、picking 管线侧 depthWrite=false 不污染后续段）逐条搬进
 // 那个 plan 函数与本文件段尾的退场说明，没有随之消失；原 `return false` 的「图形态不支持」
 // 现在是带码的结构化拒绝（`missingAnchor` / `missingRole`）。退场理由 →
-// `render_graph_decorate.cppm` 的段尾说明。
+// 下方「已退场的装饰器」段。
 
 // highlight 的旧可逆配方（`planHighlightDecoration` / `applyHighlightPlan`）已随 §7 T9c
 // （2026-12-08）删除：今天只有一条来路 = `planDiagnosticsHighlight`（`:plans_highlight`）
@@ -630,30 +655,6 @@ export inline uint32_t shadowTileSize(uint32_t cols) {
 export std::array<uint32_t, 4> shadowTile(uint32_t c, uint32_t tileSize, uint32_t cols) {
 	return {tileSize * (c % cols), tileSize * (c / cols), tileSize, tileSize};
 }
-/**
- * 阴影 pass 装饰（Phase 11 批 11.2 基建，2026-09-29）：追加 `shadow_map`
- * （kind=depthOffscreen，格式/尺寸 = kShadowMapFormat/kShadowMapSize）+ 一个 **depth-only**
- * drawMesh pass（state="shadow"、drawSource="shadow"），插在**图首**——阴影深度不依赖相机
- * 深度，放最前使 barrier 推导最短，且保证它先于任何读阴影图的 pass。
- *
- * 阴影段（`drawSource="shadow"`）现在真的有 draw：载体 = `FrameDrawList::shadowCalls`
- * （逐 cascade 分段，边界数组 `shadowBoundaries`、取段 `shadowSegment(c)`；源几何与主视野
- * 不同 ⟹ 独立向量不拼进 calls，见 frame_draw_list.cppm 该字段注释）。
- *
- * 调用点 = main_impl::compileGraphOrThrow，**无条件装饰**（不再由 diagnostics 门控：光照管线
- * 条目无条件把阴影图的描述槽烘进去，图里必须无条件有这张图与其布局链，否则开关时采样它报
- * VVL）。门控在**渲染侧** = `configs/shadow.lua` 的 `mode`（形态表 drawAtlas，唯一真相源见
- * docs/shadow_routes_plan.md）：`mode = "none"` 或无投影体 ⟹ 段内零 draw、只清深度（近乎免费）、
- * 图内全是 1.0 = 无遮挡 ⟹ 采样结果恒为全亮 ⟹ 成片逐位不变（D10 纪律换了落点，没换）。
- * @param desc 图声明（原地修改：追加 attachment + 图首插 pass）
- * @param mapSize 阴影图边长（调用方传入 scene_data::kShadowMapSize —— 图模块不认识
- *        scene data 契约，故不做隐式依赖；1 级 cascade = 整幅，将来 4 级走 2×2 tile
- *        时本值是图集整幅边长、每 tile = 本值/2）
- *        ⚠ 本函数**不校验它**：extent 用这个入参、分块尺寸却用常量 kShadowMapSize 推，
- *        两者只在 mapSize == kShadowMapSize 时自洽（判据 = tests 组 8 的隐式耦合用例）。
- */
-export void decorateShadowPass(RgGraphDesc& desc, uint32_t mapSize);
-
 // 装饰次序判据（债-129 S3 的 `graphDecoratedTooLate`）已随 §7 T9c（2026-12-08）删除。
 // 它的语义（「taa / ao_apply 已在图里 = 现在装饰太晚」）今天由目录 `after`/`before` +
 // `checkAdoptionOrder` 承担，拒绝码 = `orderConflict`；行为矩阵 =
@@ -667,7 +668,7 @@ export void decorateShadowPass(RgGraphDesc& desc, uint32_t mapSize);
 //  `contact_shadow.ss`（读 depth）/ `contact_shadow.rt`（不读）/ `point_shadows.rt` / `ao.rtao`。
 // 原先由 `return false` 表达的「图不支持」改成 `RgRefusal`（`missingAnchor` / `missingRole`）。
 // 契约（形状、幂等、锚点按角色不按名字、色附件排 inputs 末尾）留在那些 plan 函数的注释里，
-// 退场理由与共享原语的存活情况 → `render_graph_decorate.cppm` 的段尾说明。
+// 退场理由与共享原语的存活情况 → 下方「已退场的装饰器」段。
 
 // 🔴 **P2-c 第一半（2026-12-08，长程计划 §7 T7a）退场的链装饰器**：`decorateSsrPass` 的声明与
 // 定义都已删除（`rgl/` 内早已零生产调用者）。SSR 现在只有一条来路 = feature id `ssr` →
@@ -680,7 +681,7 @@ export void decorateShadowPass(RgGraphDesc& desc, uint32_t mapSize);
 // ②「没有成片消费者」= `missingRole`（anchor `sceneColor`）；③「G-buffer 契约表不齐」=
 // `missingRole`（anchor `gbuffer`，判据与"查全表"的理由 → `rgGBufferContractHeld` 的接口注释）。
 // 缺 depth 照插、判定交回 compile 那条换契约（债-129 S3-A）**不变**。
-// 退场理由与共享原语的存活情况 → `render_graph_decorate.cppm` 的段尾说明。
+// 退场理由与共享原语的存活情况 → 下方「已退场的装饰器」段。
 
 // 🔴 **P2-c 第二半（2026-12-08，长程计划 §7 T7b1）退场的链装饰器**：`decorateTaaPass` 的声明与
 // 定义都已删除（`rgl/` 内早已零生产调用者）。TAA 现在只有一条来路 = feature id `aa.taa` →
@@ -691,7 +692,7 @@ export void decorateShadowPass(RgGraphDesc& desc, uint32_t mapSize);
 // 原「找不到成片消费者」的 `return false` 现在 = `missingRole`（anchor `sceneColor`）；
 // 「必须排在 highlight 之后」那条次序契约 = 目录 `aa.taa.after` + `checkAdoptionOrder`
 // （🔴 只在 adopt 入口生效：plan 不管次序）。缺 depth 照插、判定交回 compile 那条换契约
-// （债-129 S3-A）**不变**。退场理由与共享原语的存活情况 → `render_graph_decorate.cppm` 的段尾说明。
+// （债-129 S3-A）**不变**。退场理由与共享原语的存活情况 → 下方「已退场的装饰器」段。
 
 // 🔴 **P2-c 第三半（2026-12-08，长程计划 §7 T7b2b2）退场的最后一枚链装饰器**：`decorateAoApplyPass`
 // 的声明与定义都已删除（`rgl/` 内早已零生产调用者），**同一批**已从 `PRODUCTION_DECORATOR_ALLOWLIST`
@@ -704,15 +705,48 @@ export void decorateShadowPass(RgGraphDesc& desc, uint32_t mapSize);
 // **plan 本体**：它是**互斥**而不是次序，两条入口都拦得到，与 ssr / velocity 那条只在 adopt
 // 入口生效的次序判据不同轴）；原「找不到成片消费者」= `missingRole`（anchor `sceneColor`）。
 // 缺 `ao` 附件照插、判定交回 compile 那条换契约（债-129 S3-A）**不变**。
-// 退场理由与共享原语的存活情况 → `render_graph_decorate.cppm` 的段尾说明。
+// 退场理由与共享原语的存活情况 → 下方「已退场的装饰器」段。
 
 // 🔴 **P2-d（2026-12-08，长程计划 §7 T8）退场的最后一枚「待退」装饰器**：`decoratePickingPass`
 // 的声明与定义（含只服务它的那条 depth 写者谓词）都已删除，**同一批**已从 `PRODUCTION_DECORATOR_ALLOWLIST`
-// 划掉 → docs/风格检查规则.md §15.3。allowlist 从此 3 条 = shadow 基础图 finalize + RTGI trace/di
-// 两枚形状源，**没有一枚是「待退」**。拾取现在只有一条来路 = feature id `diagnostics.picking` →
+// 划掉 → docs/风格检查规则.md §15.3。allowlist 当时剩 3 条 = shadow 基础图 finalize + RTGI trace/di
+// 两枚形状源，**没有一枚是「待退」**（T10 又把 shadow 改名划掉 ⟹ 今天 2 条 = RTGI trace/di）。拾取现在只有一条来路 = feature id `diagnostics.picking` →
 // `planDiagnosticsPicking`（`render_graph_feature_compiler_plans_picking.cppm`），与链上特性同批由
 // `compileFeatures` 落图（装配层的原位 adopt 与 skip 参数已删）。契约与形状 → 本文件里那条指针块
-// （原声明位置）+ `render_graph_decorate.cppm` 的段尾说明。
+// （原声明位置）+ 下方「已退场的装饰器」段。
+
+// ── 已退场的装饰器（逐条留指针，别在别处另抄一份"谁还在"）──────────────────────────
+//
+// decorateAoApplyPass 已退场（2026-12-08，长程计划 §7 T7b2b2）。
+// decorateRtgiTracePass 已搬进接口分区 `:decorate_rtgi`（2026-11-05 去噪链开工，纯搬移；
+// 拆的判据 = 它锚 deferred light 而非成片消费者链，与链装饰器职责不同轴）。
+// 🔴 **P2-b（§7 T6）退场的三枚**：`decorateContactShadowPass` / `decoratePointShadowPass` /
+// `applyRtaoChannel`。生产路径 = catalog + `featurePlanFunction` + `applyFeaturePlan`：
+//  - 接触阴影 ss / rt 档 → `planContactShadowSs` / `planContactShadowRt`（`contact_shadow.ss` /
+//    `contact_shadow.rt`）；
+//  - 前向点光硬阴影 rt 档 → `planPointShadowRt`（`point_shadows.rt`）；
+//  - RTAO 通道 → `planRtao`（`ao.rtao`，`replacePassIdentity` + `appendInput`）。
+// 原先由返回值 `false` 表达的「图不支持」现在是带码的结构化拒绝（`missingAnchor` /
+// `missingRole`）。行为与拒绝面由 `tests/test_render_graph.cppm` 与
+// `tests/test_render_graph_feature_compiler.cppm` 继续钉住。
+// 🔴 **P2-c（§7 T7a / T7b1 / T7b2b2）退场的链装饰器**：`decorateSsrPass` / `decorateTaaPass` /
+// `decorateAoApplyPass`。今天链上效果只有一条来路 = feature id → plan（`planSsr` / `planTaa` /
+// `planAoApply`，`render_graph_feature_compiler_plans.cppm`）+ `applyFeaturePlan` / `adoptFeature`。
+// 原接口注释里的形状契约（ssr 两附件 + trace/apply + 换色输入 + depth 补丁；taa 两图 + 帧末
+// commit + 换色输入；ao_apply 一附件 + 施加 + 换色输入）逐条搬进了对应 plan 的注释。
+// 原「装饰太晚」的次序早退 → 目录 `after`/`before` + `checkAdoptionOrder`（拒绝码
+// `orderConflict`，行为矩阵 = `tests/test_render_graph_order.cppm`）；ao_apply 的「taa 在图里」
+// 是**互斥**、仍住在 `planAoApply` 本体。原「找不到成片消费者」→ `missingRole`（anchor
+// `sceneColor`）。
+// 🔴 **P2-d（§7 T8）退场的最后一枚**：`decoratePickingPass`。拾取现在只有一条来路 =
+// `diagnostics.picking` → `planDiagnosticsPicking`（`render_graph_feature_compiler_plans_picking.cppm`）：
+// 一条 `appendAttachment`（object_id，r32_uint）+ 一条 `insertPassAfter`（锚点 = 首个
+// `drawSource=="opaque"` 且带 depthWrite 输出的 drawMesh pass），两张输出（object_id clear
+// **四个分量全零** + 借来的 depth load/store）。
+// ⚠ 共享原语没有跟着退场：`swapchainColorConsumerIndex` / `sampledColorName` /
+// `priorDepthWriter` / `isColorAttachment`（`:facts` 定义）仍服务 `:plans` + `:plans_highlight`
+// 与 `:decorate_rtgi` / `:decorate_di`；`borrowDepthFromPriorWriter`（`:decorate_helpers`）
+// 服务那两枚 RTGI/DI 装饰。问者数 = `render_graph_facts.cppm` 段头（现算，别凭记忆）。
 
 /**
  * 实时 RTGI 链第一刀（吞吐 spike）：插「`rtgi_trace` 计算 pass + `rtgi_signal` 半分辨率
@@ -743,7 +777,7 @@ export void decorateShadowPass(RgGraphDesc& desc, uint32_t mapSize);
  * `rtgi_accum` 的 sampleRead 输入（追加在末尾，🔴 不插首位——`sampledColorName` 取的是首个
  * sampleRead 色附件，虽然它查的是 tonemap，保持纪律比"今天恰好查不到"便宜）。两条理由：
  *  ① `rtgi.slang` 的实时分支真的在采它（门 = scene data `aoParams.z`），不声明这条边 = 采样时
- *     布局未转换的 VVL 错误（与 decorateShadowPass 那条「不接编译器就不会为它生成布局转换」同理）；
+ *     布局未转换的 VVL 错误（与 buildShadowBasePasses 那条「不接编译器就不会为它生成布局转换」同理）；
  *  ② 布局链由这条声明生成：temporal 写 accum（eGeneral）→ light 读 accum（ShaderReadOnly）→
  *     commit blit 读 accum（TransferSrcOptimal）。`rtgi_signal` 从此**只被 temporal 读**，
  *     不再出现在任何消费者身上（上一刀的那条边在本刀被换掉，不是新增一条）。

@@ -105,8 +105,9 @@ export struct DecorateFeatureDesc {
  * 启动期装饰里，highlight 是唯一有运行期往返能力的（阳性对照靠它），picking / shadow 补上
  * 「装饰 ≠ 四个」的覆盖面。放宽后矩阵才分得出「同一堵墙」与「不同的墙」。
  *
- * pass 名单出处 = 各装饰器落图的名字（render_graph_decorate.cppm：highlight / picking /
- * shadow(+shadow1..3) / taa+taa_commit / velocity / ao_apply / ssr_trace+ssr）。
+ * pass 名单出处 = 各条来路落图的名字（shadow(+shadow1..3) = `:builtin` 的
+ * `buildShadowBasePasses`；picking / highlight = `:plans_picking` / `:plans_highlight`；
+ * taa+taa_commit / velocity / ao_apply / ssr_trace+ssr = `:plans` 各自的 plan 函数）。
  * shadow 列全部级联（kActiveShadowCascades = 4）：特征「在不在图」= 全部级联都在，
  * 只列 shadow 一级会把「其余三级没了」读成在场。
  */
