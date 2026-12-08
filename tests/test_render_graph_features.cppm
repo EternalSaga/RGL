@@ -972,8 +972,8 @@ TEST_CASE("S1b provenance：shadow + picking + highlight + 多特性的整条序
 
 	RgGraphDesc desc = s1bBaseGraph();
 	// §7 T9b：highlight 与 picking 都由 `compileFeatures` 落图（与 `assembleGraph` 同形），
-	// 这里不再手写旧配方 `planHighlightDecoration`/`applyHighlightPlan`。派生配方从实际应用的
-	// highlight plan 带出（运行期撤回要的原值在落图前才读得到）。
+	// 这里不手写申报单。派生配方从实际应用的 highlight plan 带出（运行期撤回要的原值在落图前
+	// 才读得到；旧可逆配方已随 §7 T9c 删除）。
 	const auto compiled = compileFeatures(desc, catalog, state, capability, {});
 	REQUIRE_FALSE(compiled.refusal.refused());
 	CHECK(compiled.highlightPlan.applicable);

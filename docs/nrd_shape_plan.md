@@ -1085,7 +1085,8 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
 2. 门开但 `aa=off`：日志出现 velocity pass，pack 映射到 `velocity` 槽 —— ✅ 实测；
    移动机位读数见 §6.1.0.1（通道非零；该量具无 GT，不判“拖影更小”）；
 3. `aa=fsr` 原路径 PASS；`aa=taa + nrd_shape` PASS（taa 与 velocity 第一次同时在图里，
-   velocity 仍在 taa 之前，`graphDecoratedTooLate` 那条“防御性覆盖”从此可达）—— ✅ 实测；
+   velocity 仍在 taa 之前，当时那条“防御性覆盖”从此可达；该谓词已随 §7 T9c 删除，今天次序由
+   目录边承担）—— ✅ 实测；
 4. 全 0 的排查未触发：移动机位的 spatialNoise / temporalResidual 明显变化 ⟹ 通道非零。
 
 ⚠ **这是一条架构决定，不是顺手改**：`velocityField` 在债-129 S2.5-C 被收成“纯 FSR 派生”，

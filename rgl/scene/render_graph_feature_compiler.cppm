@@ -146,8 +146,8 @@ export [[nodiscard]] RgFeaturePlan planDiagnosticsPicking(const RgGraphDesc& des
 /**
  * 诊断高亮的计划函数（T9a）：显式 ops —— 在成片消费者之前插一条 highlight pass，
  * 必要时把前驱 depth 写者的 storeOp 补成 store（**带申报原值**，见
- * `RgEditOp::expectedOriginal`）。与旧配方 `planHighlightDecoration` 逐字段等价
- * （等价基准 = `tests/test_render_graph_feature_compiler.cppm` 组 8）。
+ * `RgEditOp::expectedOriginal`）。旧可逆配方已随 §7 T9c 删除 ⟹ 本函数是唯一 plan；
+ * 形状 golden = `tests/test_render_graph_feature_compiler.cppm` 组 8。
  *
  * 与 `planDiagnosticsPicking` 同属诊断，但**失效形态不同轴**：picking 缺的是 depth 锚点
  * （opaque+depthWrite 的 pass）；highlight 缺的是成片消费者 / 前驱 depth 写者，而且它要一条
@@ -155,10 +155,9 @@ export [[nodiscard]] RgFeaturePlan planDiagnosticsPicking(const RgGraphDesc& des
  * - 无「写 swapchain 且 sampleRead 色附件」的 pass → `missingRole`（anchor `sceneColor`）；
  * - 插入点之前无人写 depth → `missingRole`（anchor `depth`）。
  *
- * 次序**不在本函数里判**：它不调 `graphDecoratedTooLate`；highlight 的次序由目录边
- *（`after = {diagnostics.picking}` / `before = {链上五枚}`）与 `checkAdoptionOrder`/拓扑序承担
- *（§7 T9b 起与 picking 同批由 `compileFeatures` 落图；旧配方 `planHighlightDecoration` 只
- * 留作等价对照物，T9c 删）。
+ * 次序**不在本函数里判**：highlight 的次序由目录边（`after = {diagnostics.picking}` /
+ * `before = {链上五枚}`）与 `checkAdoptionOrder` / 拓扑序承担（§7 T9b 起与 picking 同批由
+ * `compileFeatures` 落图）。
  * @param desc 当前工作图（只读）
  * @param input 计划输入（本计划忽略）
  * @return 编辑 ops；锚点/前驱 depth 缺失 = 拒绝

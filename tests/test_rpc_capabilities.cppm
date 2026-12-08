@@ -107,6 +107,33 @@ void applySsrPlan(RgGraphDesc& desc) {
 	CHECK_FALSE(applyFeaturePlan(desc, fn(desc, RgPlanInput{})).refused());
 }
 
+/**
+ * 落 highlight 并返回运行期可撤的申报单（§7 T9c：旧可逆配方已删；本文件只关心
+ * 「图里有它 + 能 adopt / withdraw」）。申报单字段从 plan 的 ops 现取，与
+ * `compileFeatures` 派生 `RgHighlightPlan` 同一口径（`:plans_highlight` 是唯一 plan）。
+ */
+RgPassDeclaration applyHighlightForTest(RgGraphDesc& desc) {
+	const auto fn = featurePlanFunction("diagnostics.highlight");
+	REQUIRE(fn != nullptr);
+	const RgFeaturePlan plan = fn(desc, RgPlanInput{});
+	REQUIRE_FALSE(plan.refusal.refused());
+	REQUIRE_FALSE(applyFeaturePlan(desc, plan).refused());
+	RgPassDeclaration decl;
+	for (const auto& op : plan.ops) {
+		if (op.kind == RgEditOpKind::insertPassBefore) {
+			decl.pass = op.pass;
+			decl.insertBefore = op.anchor;
+		} else if (op.kind == RgEditOpKind::patchStoreOp) {
+			REQUIRE(op.expectedOriginal.has_value());
+			decl.patches.push_back(RgStoreOpPatch{.passName = op.targetPass,
+				.attachment = op.targetAttachment, .usage = op.usage,
+				.newStoreOp = op.storeOp, .originalStoreOp = *op.expectedOriginal});
+		}
+	}
+	REQUIRE(decl.pass.name == "highlight");
+	return decl;
+}
+
 std::vector<std::string> attachmentNames(const nlohmann::json& caps) {
 	std::vector<std::string> names;
 	for (const auto& e : caps["attachments"])
@@ -257,16 +284,14 @@ TEST_CASE("能力段：内建 deferred 图逐条 == 编译产物（阳性锚 + �
 }
 
 TEST_CASE("能力段：脏窗口里跟编译产物走，不跟 desc 走（§6 判据 ①）") {
-	// 场景 = 生产可达的脏窗口：highlight 启动期装饰落图并 adoptPass 登记，运行期撤回
-	// （desc 已摘掉它，执行器当前编译图还有它，脏位已置、还没重编译）。
+	// 场景 = 生产可达的脏窗口：highlight 由 compileFeatures 同一条 plan 落图并 adoptPass 登记，
+	// 运行期撤回（desc 已摘掉它，执行器当前编译图还有它，脏位已置、还没重编译）。
 	RgGraphDesc desc = builtinDeferredDecorated();
-	const auto plan = planHighlightDecoration(desc);
-	REQUIRE(plan.applicable);
-	REQUIRE(applyHighlightPlan(desc, plan));
+	const RgPassDeclaration decl = applyHighlightForTest(desc);
 	auto compiled = compileRenderGraph(desc);  // 「执行器当前持有的那份」
 	REQUIRE(compiled.has_value());
 	DynamicRenderGraph graph {desc};
-	REQUIRE(graph.adoptPass(plan.decl).has_value());
+	REQUIRE(graph.adoptPass(decl).has_value());
 	REQUIRE(graph.withdrawPass("highlight").has_value());
 
 	// 前置守卫：输入**确实分歧**（图的声明侧没有、执行器编译图有），否则下面两条主断言恒真。

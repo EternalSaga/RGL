@@ -15,10 +15,11 @@ import render_graph_features;          // RgRefusalCode
 // 代码行贴线，本刀再加一份诊断 plan 就顶到上限——按职责拆，不压行数、不找空位。
 //
 // ⚠ **落图时机已经变了，本分区没跟着搬家**（§7 T8，2026-12-08）：S3c 之后 picking 曾长期是唯一
-// 在装配层原位 `adoptFeature` 的特性，理由是 highlight 配方要先看到 picking 成为 depth 写者
-//（讨论稿 §4.18）。今天顺序反过来 = highlight 配方先算、picking 与链上特性同批由
-// `compileFeatures` 落图 ⟹ picking 的**图位置**由下面那个锚点（首个 opaque + depthWrite 的
-// drawMesh pass）决定，不由 adoption 次序决定。职责边界没变（诊断拾取 ≠ 链上特效），缝留着。
+// 在装配层原位 `adoptFeature` 的特性。§7 T9b 起 picking 与 highlight 同批由 `compileFeatures`
+// 按目录序落图（`diagnostics.highlight.after = {diagnostics.picking}` ⟹ picking 先落，highlight
+// 的 `priorDepthWriter` 才看得到一个 depth 写者；讨论稿 §4.18）⟹ picking 的**图位置**由下面那个
+// 锚点（首个 opaque + depthWrite 的 drawMesh pass）决定，不由 adoption 次序决定。职责边界没变
+//（诊断拾取 ≠ 链上特效），缝留着。
 
 namespace RGL {
 

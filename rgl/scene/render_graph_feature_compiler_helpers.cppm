@@ -50,7 +50,7 @@ export bool hasPass(const RgGraphDesc& desc, std::string_view name) {
 // `priorDepthWriter` / `isColorAttachment` / `sampledColorName` / `swapchainColorConsumerIndex`。
 // 原先这里与 `render_graph:decorate` 各有一份、谓词体逐字同义而不同源 ⟹ 每个装饰器和每份 plan
 // 各自解释一次「谁是成片消费者」。⚠ `priorDepthWriter` 的返回类型换了：主接口版给整条
-// `RgPassAttachment`（`planHighlightDecoration` 要读 `storeOp`），本模块原先那版给
+// `RgPassAttachment`（highlight 的 plan 要读 `storeOp`），本模块原先那版给
 // `std::string` ⟹ 调用点取 `prior->second.attachment`。
 
 /** 申报名是否被该实现认领（逐名或前缀）。 */

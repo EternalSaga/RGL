@@ -3,8 +3,8 @@ module;
  * test_render_graph_order —— 目录次序契约的**行为矩阵**（长程计划 §4 P2-c / §7 T7b2 的前置）
  *
  * ## 被测是什么
- * 新链（velocity / velocity_skinned / ssr / aa.taa / ao_apply）的落图次序**不再**由装饰器里的
- * `graphDecoratedTooLate` 硬编码判定，而由两份东西共同承载：
+ * 链上特性（velocity / velocity_skinned / ssr / aa.taa / ao_apply / 诊断两枚）的落图次序
+ * **不再**由装饰器内联判定（旧谓词已随 §7 T9c 删除），而由两份东西共同承载：
  *   ① 目录申报 `RgImplementationDesc::after/before`（rgl/scene/render_graph_features_catalog.cppm）；
  *   ② `checkAdoptionOrder`（rgl/scene/render_graph_feature_compiler_impl.cppm）：adopt 时若
  *      「必须在我之前的那一枚」的 provides pass 已在图里 → `RgRefusalCode::orderConflict`。

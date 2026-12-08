@@ -206,7 +206,7 @@ std::string presentPassOf(const RgGraphDesc& desc, const RgImplementationDesc& o
 
 /**
  * S3c 目录驱动的次序不变量：违反应有 after/before 且对方的 pass 已落图 = orderConflict。
- * 替代 velocity / velocity_skinned / ssr plan 里的 graphDecoratedTooLate 硬编码早退。
+ * 替代 velocity / velocity_skinned / ssr plan 里原先的硬编码次序早退（旧谓词已随 §7 T9c 删除）。
  */
 RgRefusal checkAdoptionOrder(const RgGraphDesc& desc, const RgFeatureCatalog& catalog,
 	std::string_view featureId) {

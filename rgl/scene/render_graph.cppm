@@ -173,8 +173,8 @@ export std::expected<void, Error> checkBufferWriteBound(std::string_view name,
  *
  * 🔴 `originalStoreOp` 是这条数据化的**承重字段**，不是备注：撤回要还原成「申报前它是什么」，
  * 而那个值只有在** pristine desc 上**才问得到（补丁一旦落下就再也问不到原值）。所以它由
- * highlight 的 plan（`planDiagnosticsHighlight`，旧配方 `planHighlightDecoration` 同判据）在
- * 算计划时读出、随补丁一起携带，并由两处的试落盘**核对**：
+ * highlight 的 plan（`planDiagnosticsHighlight`）在算计划时读出、随补丁一起携带，并由两处的
+ * 试落盘**核对**：
  * 落盘时目标当前值 ≠ 申报的原值 = 图在算计划与落计划之间被人改过 ⟹ 拒落（不是照改）。
  * 还原成常量 `dontCare` 在内建 deferred 图上**恰好也对**（那里本来就是 store）——
  * 恰好对 = 判据抓不到写错的那一种。
@@ -375,7 +375,7 @@ export [[nodiscard]] bool rgGBufferContractHeld(const RgGraphDesc& desc);
 // `sampledColorName` / `swapchainColorConsumerIndex` 各两份（`render_graph:decorate` 的匿名
 // namespace ／ `:helpers` 的导出版）。四对谓词体逐字同义**而不同源** ⟹ 改一处漂一处；而锚点
 // 判据漂了的形态不是文案错，是「插入点整条挪位 → 图形态错、compile 照样过、画面静默错」
-// （`planHighlightDecoration` 的 forward/deferred 破口就是同一条判据的两次形状）。
+//（2026-10-18 的高亮破口就是同一条判据在 forward / deferred 两种图形态下的两次形状）。
 // 消费方跨**两个模块**（`render_graph` 的装饰分区 + `render_graph_feature_compiler` 的 plan），
 // 单源只能住在两者的公共依赖上 = 本模块主接口（先例 = 上面的 `rgDeferredLightIndex`，
 // 它收口的正是同一个「装饰器与 plan 各有一份」形态）。
@@ -396,7 +396,7 @@ export [[nodiscard]] bool rgGBufferContractHeld(const RgGraphDesc& desc);
  * `render_graph:decorate_helpers` 的 `borrowDepthFromPriorWriter`（它改的是 desc，不是判据）。
  *
  * 🔴 **返回整条 `RgPassAttachment` 而不是名字**（收口时以这一版为准）：highlight 的 plan
- * （今天 `planDiagnosticsHighlight`；旧配方 `planHighlightDecoration` 同判据）还要读 `storeOp`
+ * （`planDiagnosticsHighlight`）还要读 `storeOp`
  *（只在真的需要改时才发补丁，且补丁的 `originalStoreOp` **只能在这里**读）；
  * 返回名字的那一版等于逼它再按 (pass 下标, usage) 反查一遍自己刚拿到的那条 output。
  * @param desc 声明图（**只读**；判据不认名字只认 usage 角色）
@@ -448,15 +448,14 @@ export [[nodiscard]] std::optional<std::string> sampledColorName(const RgGraphDe
  * 判据**（那条装饰器与 velocity 的 plan 认同同一个消费者；各写一份必然漂移）。🔴 **两条条件必须
  * 一起用**：deferred 图里「首个 sampleRead 色
  * 附件的 pass」是 light，它采的是 G-buffer 不是成片 ⟹ 只写后半句就是 2026-10-18 修掉的那个
- * 高亮破口（见 `planHighlightDecoration`）。
+ * 高亮破口（历史与判据 → `docs/渲染图装饰层级_讨论稿.md` §4.18）。
  *
  * 刻意要求「写 swapchain」：自定义 blit 上屏图用 blit 上屏（transferRead 不是 sampleRead）
  * ⟹ 返回 nullopt，链上装饰器都自动不参与该图形态。
  *
- * 这条是本模块装饰纪律里**用得最多**的锚点：今天八处调它（plan 侧六处 = `:plans` 五 +
- * `:plans_highlight` 一；旧 highlight 配方的 `planHighlightDecoration` / `applyHighlightPlan`
- * 两处自 §7 T9b 起已无生产调用、只作等价对照物，T9c 删）。链上其余成员都已并进 plan，最后一枚
- * `decorateAoApplyPass` 已随 §7 T7b2b2 退场。链上的**次序**今天不再由
+ * 这条是本模块装饰纪律里**用得最多**的锚点：今天六处调它（`:plans` 五 +
+ * `:plans_highlight` 一）。链上其余成员都已并进 plan，最后一枚 `decorateAoApplyPass` 已随
+ * §7 T7b2b2 退场。链上的**次序**今天不再由
  * 装饰器自己判：目录 `after/before` + `checkAdoptionOrder`（行为矩阵 =
  * `tests/test_render_graph_order.cppm`）；新增链效果请**走 plan/ops**，别再写第二枚装饰器
  * （入口由 source_checks 的 `production_decorator_checks` 拦住 → docs/风格检查规则.md §15）。
@@ -587,36 +586,11 @@ export const RgGraphDesc& deferredRenderGraphDesc();
 // 现在是带码的结构化拒绝（`missingAnchor` / `missingRole`）。退场理由 →
 // `render_graph_decorate.cppm` 的段尾说明。
 
-/**
- * 高亮装饰（Phase 10 批 10.7）：往图里加一个 highlight drawMesh pass
- * （state="highlight"、drawSource="opaque" —— 执行器以克隆管线重放并**按 objectSlot 集合过滤**
- * opaque 段，只画选中实体及其子树的 draw，见 vkrenderer）。
- *
- * 与 picking pass 的三点关键差异：
- *  1. **不新增附件**——写既有场景色附件（loadOp=load 保留已渲画面）+ 既有 depth
- *     （loadOp=load，depthWrite=false 见 state_kit highlightState），高亮以 alpha
- *     混合叠加在成片上。故格式/尺寸天然与被高亮内容一致，无 RT 分配开销。
- *  2. **插在「首个采样场景色附件的 pass」之前**（内建 deferred 图 = tonemap 前，
- *     自定义 blit 上屏图 = composite blit 前），而非图末——图末会落在 tonemap 之后，此时色附件
- *     已无人采样，高亮画了也不可见。附件名由消费 pass 的 sampleRead 输入反查，不硬编码。
- *  3. 借 depth 前把上一个写 depth 的 pass 的 storeOp 从 dontCare 改成 store（自定义图可按
- *     「depth 后续无人用」声明 dontCare；内建 deferred 图本来就是 store，补丁幂等）——
- *     否则高亮读到未定义内容。
- *
- * 本函数算计划、`applyHighlightPlan` 落图（B2-5 拆两步；类型与"为什么拆 plan/apply"见
- * `RgHighlightPlan`）。§7 T9b 起生产路径不再调用这两枚：装配层改吃 `compileFeatures` 从
- * `planDiagnosticsHighlight` 的已应用 plan 派生的 `RgHighlightPlan`；旧配方只剩测试对照物
- *（T9c 删）。运行期插回仍走 `DynamicRenderGraph::declarePass`，吃同一形态的申报单。
- * 两条路必须同源，否则 A→B→A 往返逐位相同的判据就成了自证。
- * 纯函数：不改 desc、不抛（不适用 ⇒ `applicable == false`）。
- */
-export RgHighlightPlan planHighlightDecoration(const RgGraphDesc& desc);
-
-/**
- * 把装饰计划落到 desc 上（B2-5；唯一写路径）。
- * @return true = 已落；false = 计划不适用，或插入点相对本 desc 已失效（desc 未被修改）
- */
-export bool applyHighlightPlan(RgGraphDesc& desc, const RgHighlightPlan& plan);
+// highlight 的旧可逆配方（`planHighlightDecoration` / `applyHighlightPlan`）已随 §7 T9c
+// （2026-12-08）删除：今天只有一条来路 = `planDiagnosticsHighlight`（`:plans_highlight`）
+// 产出 ops、`compileFeatures` 落图，并从已应用 plan 派生 `RgHighlightPlan` 供运行期撤回
+// （`RgStoreOpPatch::originalStoreOp` 的论证见上面的类型注释）。运行期插回仍走
+// `DynamicRenderGraph::declarePass`，吃同一形态的申报单。
 
 /** 级联分块在 2×2 图集上的子矩形（视口 + renderArea）。
  *  N=4 时图集 2S×2S，四块各 S×S：cascade0 (0,0) / 1 (S,0) / 2 (0,S) / 3 (S,S)。
@@ -680,44 +654,11 @@ export std::array<uint32_t, 4> shadowTile(uint32_t c, uint32_t tileSize, uint32_
  */
 export void decorateShadowPass(RgGraphDesc& desc, uint32_t mapSize);
 
-/**
- * **装饰次序判据（债-129 S3）**：图里已有 `taa` 或 `ao_apply` pass ⟹ 现在装饰**太晚了**。
- *
- * 它是**旧轨链装饰器**那条落图次序不变量的结构性护栏。生产侧问者 §7 T9b 之后为**零**：
- * 最后一处 `planHighlightDecoration` 不再被生产调用、只作等价对照物（T9c 删；`decorateSsrPass`
- * 已随 P2-c 第一半 / §7 T7a 退场；它是这条判据本体的出处）。
- * ⚠ `velocity` / `velocity_skinned` / `ssr` / `aa.taa` / `ao_apply` 都不走这里（P2-a、P2-c，
- * 2026-12-08 五枚旧装饰器逐枚退场）：
- * 它们的次序由目录的 `after`/`before` + `checkAdoptionOrder` 裁决（拒绝码 `orderConflict`），
- * 而 ao_apply 的「taa 在图里」是**互斥**、住在 `planAoApply` 本体。本判据因此只剩 highlight 一个
- * 问者，**它的生死随 highlight 的裁决（§7 T9）走**（计划 §5 Q15），不随链效果退场。
- *
- * 为什么次序会决定图形态：链上装饰器都锚同一个 `swapchainColorConsumerIndex`（= tonemap）
- * 并用 `desc.passes.insert(begin() + consumerIdx, …)` 插入 ⟹ **锚点是对"当前 desc"求值的**，
- * 先装饰的那个把 tonemap 顶后一格，后装饰的就落在更靠后的一格。把 ssr 挪到 taa 之后：taa 先
- * 插到 tonemap 前，ssr 再插到（已后移的）tonemap 前 ⟹ ssr 夹在 taa 与 tonemap 之间、**吃不到
- * 时域滤波**——而图 compile 照样过、无 hazard、无 warning、**画面静默错**（§项目哲学 4：这正是
- * "让错的东西编不过"要管的那一类）。
- *
- * 🔴 **只要链上每个成员在"那两个已在图里"时都拒绝，"taa / ao_apply 最后"就是涌现性质**——
- * 不需要给它们自己加判据（它们本来就该在最后，问它们"是不是太晚"没有意义）。
- *
- * 🔴 **不许复制判据**：两份同构循环 = 两个真相源，是本债反复登记的反模式。
- * 旧护栏 `decoration_order_predicate_checks`（豁免名单由本函数体里的 `kXxxPassName` 反推）已随
- * 链装饰器退场而退役 → `docs/风格检查规则.md` §15.7。§7 T9b 之后**生产路径已无问者**
- *（旧 highlight 配方不再被调用，只剩测试对照物）：链上其余成员都不问它——velocity / ssr / taa
- * 的次序在目录轨，退场的 ao_apply 用的是自己的互斥跳过。新增链效果**不得**再来
- * 问它——新效果的次序由目录 `after/before` + `checkAdoptionOrder` 判，行为矩阵见
- * `tests/test_render_graph_order.cppm`。
- *
- * ⚠ 与已退场的 `decorateAoApplyPass`「taa 在图里就跳过」**语义不同**（那条判点今天由 `planAoApply`
- * 承担）：那条是**互斥**（AO 施加点只能有一个），本判据是**时序**（SSR 与 TAA 串联而非互斥）。
- *
- * @param desc 图声明（**只读**；判据在装饰之前求值，吃的是 desc 而不是编译图——与上面
- *        「图事实查询面」那族吃 `RgCompiledAttachment` / `RgPassPlan` 的谓词不同轴）
- * @return true = 图里已有 `taa` / `ao_apply` pass = 装饰太晚，调用方不得插本 pass
- */
-export bool graphDecoratedTooLate(const RgGraphDesc& desc);
+// 装饰次序判据（债-129 S3 的 `graphDecoratedTooLate`）已随 §7 T9c（2026-12-08）删除。
+// 它的语义（「taa / ao_apply 已在图里 = 现在装饰太晚」）今天由目录 `after`/`before` +
+// `checkAdoptionOrder` 承担，拒绝码 = `orderConflict`；行为矩阵 =
+// `tests/test_render_graph_order.cppm`，机制沿革 = `docs/风格检查规则.md` §15.7。
+// ⚠ ao_apply 的「taa 在图里」仍是**互斥**（不是次序），住在 `planAoApply` 本体。
 
 // 🔴 **P2-b（2026-12-08，长程计划 §7 T6）退场的三枚旧图装饰**：`applyRtaoChannel` /
 // `decorateContactShadowPass` / `decoratePointShadowPass` 的声明与定义都已删除（`rgl/` 内早已
@@ -821,9 +762,9 @@ export bool graphDecoratedTooLate(const RgGraphDesc& desc);
  *     而 `emissive` 那种不被引用的通道缺了 `compileRenderGraph` **照样放行**，所以这条不是
  *     在防编译错误。判据本体与 ssr 逐字同（一份 `all_of` + 一份 `any_of`）。
  *
- * 🔴 与 ssr 那条的**不同**：本装饰**不**调 `graphDecoratedTooLate`。那条判据管的是「插在
- * taa / ao_apply 之后会吃不到时域滤波」，而本 pass 的输出不进成片链（刀 3 接消费者时接的是
- * light / transparent，仍在 tonemap 之前）⟹ 与 taa / ao_apply 无先后关系。
+ * 🔴 本装饰**没有链上次序早退**（旧谓词 `graphDecoratedTooLate` 已随 §7 T9c 删除；今天的次序
+ * 契约 = 目录 `after/before` + `checkAdoptionOrder`）：本 pass 的输出不进成片链（刀 3 接消费者
+ * 时接的是 light / transparent，仍在 tonemap 之前）⟹ 与 taa / ao_apply 无先后关系。
  * ⚠ 命名约定与生产装饰器同形，因此它登记在 `production_decorator_checks` 的 allowlist 里，
  * 理由是**形状源**而非第二轨：唯一生产调用者 = `planRtgiTrace`，且它吃的是 desc **副本**，
  * 真实 desc 仍只由 `applyFeaturePlan` 改（长程计划 §2 不变量 6 + P2-f 终态桥）。

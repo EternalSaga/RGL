@@ -335,7 +335,7 @@ RgStoreOp storeOpOf(const RgGraphDesc& desc, std::string_view passName, std::str
 	return RgStoreOp::dontCare;  // 不可达（用例只查存在的）
 }
 
-/** 一张 highlight 申报单（= 启动期装饰的产物；这里手搓，与 planHighlightDecoration 同形态）。 */
+/** 一张 highlight 申报单（= 启动期落图的产物；这里手搓，与 planDiagnosticsHighlight 的 insert op 同形态）。 */
 RgPassDeclaration highlightDecl(std::string insertBefore = "tonemap",
 	std::vector<RgStoreOpPatch> patches = {}) {
 	return RgPassDeclaration {

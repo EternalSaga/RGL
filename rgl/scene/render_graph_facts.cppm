@@ -27,21 +27,20 @@ import pass_vocabulary;  // kDeferredLightState
 // （问者 = 装饰器与 plan，不是运行期）；输入类型不同轴的判据不并名单（不合并的理由 →
 // 主接口各自的接口注释）。它们的存活因此靠调用点本身，不靠护栏。
 //
-// ⚠ 下面的问者数 = 2026-12-08（§7 T9b 之后）现算：扫 `rgl/**/*.cppm`
-// 全量、剥注释、剔除本分区的定义行与主接口的声明行。链上九枚旧装饰器退场（P2-a/b/c）把
-// 「装饰器内联位」那一档整个清空了——今天这几条判据的问者只剩 **旧 highlight 配方（无生产调用，
-// T9c 删）** 与 **plan**，所以下面每处都点名到具体函数，不再写「:decorate N」这种整分区计数。
+// ⚠ 下面的问者数 = 2026-12-08（§7 T9c 之后）现算：扫 `rgl/**/*.cppm`
+// 全量、剥注释、剔除本分区的定义行与主接口的声明行。链上九枚旧装饰器退场（P2-a/b/c）与
+// highlight 旧配方删除（T9c）后，「装饰器内联位」那一档只剩 RTGI / DI 两枚装饰：
+//   今天这几条判据的问者 = `:plans`（特性计划）+ `:plans_highlight` + `:decorate_rtgi` /
+//   `:decorate_di`，所以下面每处都点名到具体函数，不写「:decorate N」这种整分区计数。
 //   `rgGBufferContractHeld` = 4：`:plans` 的 `deferredLightAnchor` + `planSsr` + `:decorate_rtgi`
 //     + `:decorate_di`；
 //   `rgDeferredLightIndex` = 5：`:plans` 的 `deferredLightAnchor` + `:plans_rtgi` 的两处归因
 //     + `:decorate_rtgi` + `:decorate_di`；
-//   `swapchainColorConsumerIndex` = 8：`:decorate` 的 `planHighlightDecoration` 与
-//     `applyHighlightPlan`（已无生产调用）+ `:plans` 5 + `:plans_highlight` 1；
-//   `sampledColorName` = 6：`:decorate` 的 `planHighlightDecoration` + `:plans` 3 +
-//     `:plans_highlight` 1 + 本分区的 `swapchainColorConsumerIndex`；
-//   `priorDepthWriter` = 8：`:decorate` 的 `planHighlightDecoration` + `:decorate_helpers` 的
-//     `borrowDepthFromPriorWriter`（它自己的问者 = `:decorate_rtgi` / `:decorate_di` 各 1）
-//     + `:plans` 5 + `:plans_highlight` 1；
+//   `swapchainColorConsumerIndex` = 6：`:plans` 5 + `:plans_highlight` 1；
+//   `sampledColorName` = 5：`:plans` 3 + `:plans_highlight` 1 + 本分区的
+//     `swapchainColorConsumerIndex`；
+//   `priorDepthWriter` = 7：`:decorate_helpers` 的 `borrowDepthFromPriorWriter`（它自己的问者 =
+//     `:decorate_rtgi` / `:decorate_di` 各 1）+ `:plans` 5 + `:plans_highlight` 1；
 //   `isColorAttachment` = 1：本分区的 `sampledColorName`（它此前在两个模块里各有一份、各自只服务
 //     自己那份 `sampledColorName` ⟹ 单源后问者仍是 1；留主接口声明是为了把「什么算色附件」这条
 //     语义也只写一遍，见主接口那条穷尽 switch 的论证）。

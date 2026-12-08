@@ -59,6 +59,9 @@
      修法 = 改吃与 taa / ao_apply / ssr / velocity 同一条共享判据 `swapchainColorConsumerIndex`。
      **为什么以前没红**：`tests/test_render_graph.cppm` 那四条 highlight 用例喂的全是合成图
      （`opaque` 写 `scene`、`tonemap` 采 `scene` = forward 形状），**真 deferred 图一次都没喂进这个装饰器**。
+     ⚠ 历史记录：`planHighlightDecoration` / `applyHighlightPlan` / `graphDecoratedTooLate` 已随
+     长程计划 §7 T9c（2026-12-08）删除，今天的语义 = `planDiagnosticsHighlight` +
+     `compileFeatures` 派生的 `RgHighlightPlan`。
    - **加「有 BLEND 却无人消费」启动出声**：场景里有 blend 图元、而图里没有任何 pass 的
      `drawSource = "transparent"` ⟹ 启动 warn（自定义图漏写那一段就出声）。这条是本次静默丢能力的直接补票。
 
@@ -184,6 +187,7 @@ E 透明段挪到 ao 之后 / F 透明段多挂一张色附件。
 `swapchainColorConsumerIndex`（「写 swapchain 且 sampleRead 色附件」），`firstColorConsumerIndex`
 随之**删除**（无剩余问者 = 不留死码）；并补上 `graphDecoratedTooLate` 早退（与 taa / velocity
 同一条次序契约：高亮若插到 taa 之后，它写 scene_hdr 而 tonemap 读 taa_out ⟹ 静默白画）。
+（历史记录：这三枚函数已随 §7 T9c 删除，今天的语义 = `planDiagnosticsHighlight` + 派生配方。）
 
 **② 装配期对账**（`main_scene::validateBlendSupport`，两条任一不过 = 抛）：有 BLEND 图元而
 图里没人画透明段 / 没有 env cubemap。新增图事实谓词 `graphDrawsTransparentSegment`
