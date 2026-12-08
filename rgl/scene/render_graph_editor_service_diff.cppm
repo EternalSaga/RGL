@@ -56,14 +56,6 @@ std::vector<std::string> attachmentNames(const RgGraphDesc& desc) {
 	return out;
 }
 
-/** 规范化哈希输入：长度前缀 + 内容，避免拼接歧义（口径同 rgStateHash）。 */
-void appendField(std::string& out, std::string_view value) {
-	out += std::to_string(value.size());
-	out += ':';
-	out += value;
-	out += ';';
-}
-
 /**
  * RgComputeDispatch → 可读名（穷尽 switch；compute 声明也是图事实）。
  * ⚠ usage / loadOp / storeOp 三档的可读名**不在这里**：它们是主接口的 `rgUsageName` /
@@ -79,73 +71,58 @@ std::string_view computeDispatchName(RgComputeDispatch dispatch) {
 	return "?";  // 不可达（穷尽）
 }
 
-/** FNV-1a 64 的字节核心 + 16 位小写十六进制输出（与 rgStateHash 同口径）。 */
-std::string fnvHex16(std::string_view canonical) {
-	uint64_t hash = 14695981039346656037ull;
-	for (const unsigned char byte : canonical) {
-		hash ^= byte;
-		hash *= 1099511628211ull;
-	}
-	static constexpr char kHex[] = "0123456789abcdef";
-	std::string out;
-	out.reserve(16);
-	for (int shift = 60; shift >= 0; shift -= 4)
-		out.push_back(kHex[(hash >> shift) & 0xfu]);
-	return out;
-}
-
 /** 一条 pass 附件引用喂进摘要的四枚字段（读/写两侧同尺）。 */
 void appendPassAttachment(std::string& canonical, const RgPassAttachment& ref) {
-	appendField(canonical, ref.attachment);
-	appendField(canonical, rgUsageName(ref.usage));
-	appendField(canonical, rgLoadOpName(ref.loadOp));
-	appendField(canonical, rgStoreOpName(ref.storeOp));
+	rgAppendCanonicalField(canonical, ref.attachment);
+	rgAppendCanonicalField(canonical, rgUsageName(ref.usage));
+	rgAppendCanonicalField(canonical, rgLoadOpName(ref.loadOp));
+	rgAppendCanonicalField(canonical, rgStoreOpName(ref.storeOp));
 }
 
 /** 活动图摘要的本体：canonical string（长度前缀字段）→ FNV-1a 64 → 16 位十六进制。 */
 std::string computeActiveGraphHash(const RgGraphDesc& desc) {
 	std::string canonical;
 	for (const auto& pass : desc.passes) {
-		appendField(canonical, pass.name);
-		appendField(canonical, kindName(pass.kind));
-		appendField(canonical, pass.state);
-		appendField(canonical, pass.entryState);   // 软影档只改它：漏掉 = 摘要看不见切换
-		appendField(canonical, pass.drawSource);
+		rgAppendCanonicalField(canonical, pass.name);
+		rgAppendCanonicalField(canonical, kindName(pass.kind));
+		rgAppendCanonicalField(canonical, pass.state);
+		rgAppendCanonicalField(canonical, pass.entryState);   // 软影档只改它：漏掉 = 摘要看不见切换
+		rgAppendCanonicalField(canonical, pass.drawSource);
 		for (const auto value : pass.viewport)
-			appendField(canonical, std::to_string(value));
+			rgAppendCanonicalField(canonical, std::to_string(value));
 		// compute 声明也是图事实：pass 名不变而 dispatch 档/组数/sizeFrom 变了，图就是变了。
 		// （节点体本身不在 desc 里，图只登记这三件；它们必须进摘要。）
-		appendField(canonical, computeDispatchName(pass.compute.dispatch));
+		rgAppendCanonicalField(canonical, computeDispatchName(pass.compute.dispatch));
 		for (const auto value : pass.compute.workgroup)
-			appendField(canonical, std::to_string(value));
-		appendField(canonical, pass.compute.sizeFrom);
+			rgAppendCanonicalField(canonical, std::to_string(value));
+		rgAppendCanonicalField(canonical, pass.compute.sizeFrom);
 		for (const auto value : pass.compute.groups)
-			appendField(canonical, std::to_string(value));
-		appendField(canonical, "outputs");
+			rgAppendCanonicalField(canonical, std::to_string(value));
+		rgAppendCanonicalField(canonical, "outputs");
 		for (const auto& ref : pass.outputs)
 			appendPassAttachment(canonical, ref);
-		appendField(canonical, "inputs");
+		rgAppendCanonicalField(canonical, "inputs");
 		for (const auto& ref : pass.inputs)
 			appendPassAttachment(canonical, ref);
 	}
-	return fnvHex16(canonical);
+	return rgCanonicalHash(canonical);
 }
 
 /** 附件表摘要的本体：按 slot 序吃八枚字段，口径同 computeActiveGraphHash。 */
 std::string computeAttachmentTableHash(const RgGraphDesc& desc) {
 	std::string canonical;
 	for (const auto& attachment : desc.attachments) {
-		appendField(canonical, attachment.name);
-		appendField(canonical, kindName(attachment.kind));
-		appendField(canonical, attachment.format);
-		appendField(canonical, std::to_string(attachment.extent[0]));
-		appendField(canonical, std::to_string(attachment.extent[1]));
-		appendField(canonical, std::to_string(attachment.extentScale));
-		appendField(canonical, attachment.history ? "1" : "0");
-		appendField(canonical, attachment.storageImage ? "1" : "0");
-		appendField(canonical, attachment.reserved ? "1" : "0");
+		rgAppendCanonicalField(canonical, attachment.name);
+		rgAppendCanonicalField(canonical, kindName(attachment.kind));
+		rgAppendCanonicalField(canonical, attachment.format);
+		rgAppendCanonicalField(canonical, std::to_string(attachment.extent[0]));
+		rgAppendCanonicalField(canonical, std::to_string(attachment.extent[1]));
+		rgAppendCanonicalField(canonical, std::to_string(attachment.extentScale));
+		rgAppendCanonicalField(canonical, attachment.history ? "1" : "0");
+		rgAppendCanonicalField(canonical, attachment.storageImage ? "1" : "0");
+		rgAppendCanonicalField(canonical, attachment.reserved ? "1" : "0");
 	}
-	return fnvHex16(canonical);
+	return rgCanonicalHash(canonical);
 }
 
 /** 按名字找对象；只在两侧都存在的对象上比变化，长度差交给名字序差覆盖。 */

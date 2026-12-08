@@ -58,28 +58,15 @@ bool nonEditable(RgParamEffect effect) {
 }
 
 /**
- * state 里**显式存过**的参数（不取 schema 默认值）。
- * 🔴 state 目前是稀疏的：未显式设置的 hot 参数以运行时镜像/启动配置为准，不写镜像；
- * `seedIntentParams`（配置 → 状态唯一化）留给后续那一刀，这里不替它补默认值。
+ * 在节点的显式参数列表里按名字找；未存过 = null。
+ * 🔴 不回落到 schema 默认值：state 目前是稀疏的，未显式设置的 hot 参数以运行时镜像/启动配置
+ * 为准，`seedIntentParams`（配置 → 状态唯一化）留给后续那一刀，这里不替它补默认值。
+ * 容器查找用 `rgStoredParams`（与 `:params` 同一份，不各写一遍「有 slot 查 intent，否则查
+ * orthogonal」）。
  */
-const std::vector<RgParamValue>* paramsOfNode(const RgGraphState& state,
-	const RgNodeParamSchema& schema) {
-	if (schema.slot.empty()) {
-		for (const auto& feature : state.orthogonal)
-			if (feature.id == schema.node)
-				return &feature.params;
-		return nullptr;
-	}
-	for (const auto& slot : state.intent)
-		if (slot.slot == schema.slot)
-			return &slot.params;
-	return nullptr;
-}
-
-/** 在节点的显式参数列表里按名字找；未存过 = null（不回落到 schema 默认值）。 */
 const RgParamValue* storedParam(const RgGraphState& state, const RgNodeParamSchema& schema,
 	std::string_view param) {
-	const auto* params = paramsOfNode(state, schema);
+	const auto* params = rgStoredParams(state, schema);
 	if (!params)
 		return nullptr;
 	for (const auto& value : *params)
@@ -97,16 +84,14 @@ std::optional<RgParamValue> effectiveCommitted(const RgFeatureCatalog& catalog,
 	return nodeParamValue(state, *schema, param);
 }
 
-/** 语义槽的 effective choice（状态没写就取目录缺省），与 resolver 同口径。 */
+/**
+ * 语义槽的 effective choice：本函数只负责「按 id 查目录槽」这一半（catalog 查询，不是
+ * 那条规则），查到后交 `rgEffectiveChoice`（与 resolver 同一份）。目录里没有这条槽 = 空串。
+ */
 std::string slotChoice(const RgFeatureCatalog& catalog, const RgGraphState& state,
 	std::string_view slot) {
-	for (const auto& entry : state.intent)
-		if (entry.slot == slot)
-			return entry.choice;
-	for (const auto& desc : catalog.intentSlots)
-		if (desc.id == slot)
-			return desc.defaultChoice;
-	return {};
+	const auto* desc = catalog.intentSlot(slot);
+	return desc ? rgEffectiveChoice(state, *desc) : std::string{};
 }
 
 /**

@@ -317,6 +317,18 @@ export class RgGraphEditorService {
 	/** @return 当前 committed 快照（锁内读 pending / lastTrialNs；committed 族只在 owner 读）。 */
 	[[nodiscard]] RgGraphSnapshot snapshot() const;
 
+	/**
+	 * 已持锁时填一份快照：两处回包（`/state` 与停机 cancel）共用同一份字段清单，
+	 * `RgGraphSnapshot` 加字段不会再只补一侧。
+	 * 🔴 调用方必须已持 `queueMutex`：本函数只读 committed 族与队列长度，自己不加锁。
+	 * @param stateHash 调用方现算的那一枚（`snapshot()` = committed 报告的 stateHash；
+	 *   `cancelPending()` = 同值的 baselineHash，复用它已算好的，不重算第二遍）
+	 * @param pendingEdits 回包要报的排队条数（`snapshot()` = 队列长度；`cancelPending()` = 0，
+	 *   队列马上就被清空；`dirty` 由它派生，两侧同一条规则）
+	 */
+	[[nodiscard]] RgGraphSnapshot makeSnapshotLocked(std::string_view stateHash,
+		uint32_t pendingEdits) const;
+
 	/** drain 中执行一条读命令：调内部读面拷值（owner 线程）→ 对应结果表（锁内）。 */
 	void executeRead(uint64_t id, RgGraphReadKind kind);
 

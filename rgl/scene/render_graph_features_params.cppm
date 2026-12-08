@@ -115,8 +115,10 @@ std::vector<RgParamValue>* ensureParams(RgGraphState& state, const RgFeatureCata
 	return &state.orthogonal.back().params;
 }
 
-/** 已存值所在容器（只读；不存在 = nullptr）。 */
-const std::vector<RgParamValue>* storedParams(const RgGraphState& state,
+}  // namespace
+
+/** state 里显式存过的节点参数（声明/契约见主接口；不取 schema 默认值）。 */
+const std::vector<RgParamValue>* rgStoredParams(const RgGraphState& state,
 	const RgNodeParamSchema& schema) {
 	if (!schema.slot.empty()) {
 		for (const auto& slot : state.intent)
@@ -129,8 +131,6 @@ const std::vector<RgParamValue>* storedParams(const RgGraphState& state,
 			return &feature.params;
 	return nullptr;
 }
-
-}  // namespace
 
 /** 节点参数 schema 查找（声明/契约见主接口）。 */
 const RgNodeParamSchema* RgFeatureCatalog::nodeParamSchema(std::string_view node) const {
@@ -145,7 +145,7 @@ std::optional<RgParamValue> nodeParamValue(const RgGraphState& state,
 	const auto* declared = findParam(schema, param);
 	if (!declared)
 		return std::nullopt;
-	if (const auto* params = storedParams(state, schema)) {
+	if (const auto* params = rgStoredParams(state, schema)) {
 		const auto it = std::ranges::find_if(*params,
 			[&](const RgParamValue& value) { return value.name == param; });
 		if (it != params->end())

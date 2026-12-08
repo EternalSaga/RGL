@@ -470,20 +470,28 @@ bool RgGraphEditorService::commitTrial(const RgGraphState& trialState,
 	return true;
 }
 
-/** 当前 committed 快照（契约见接口）。 */
-RgGraphSnapshot RgGraphEditorService::snapshot() const {
-	std::lock_guard lock(queueMutex);
+/** 已持锁填一份 committed 快照（契约见接口）：两处回包共用的唯一一份字段清单。 */
+RgGraphSnapshot RgGraphEditorService::makeSnapshotLocked(std::string_view stateHash,
+	uint32_t pendingEdits) const {
 	RgGraphSnapshot out;
-	out.stateHash = rgStateHash(committedState, assemblyContext.capability, committedResolution);
+	out.stateHash = std::string{stateHash};
 	out.revision = currentRevision;
-	out.pendingEdits = static_cast<uint32_t>(commandQueue.size());
+	out.pendingEdits = pendingEdits;
 	out.lastTrialNs = lastTrialNs;
 	out.passCount = committedDesc.passes.size();
 	out.attachmentCount = committedDesc.attachments.size();
-	out.dirty = out.pendingEdits > 0;
+	out.dirty = pendingEdits > 0;
 	out.activeGraphHash = rgActiveGraphHash(committedDesc);
 	out.attachmentTableHash = rgAttachmentTableHash(committedDesc);
 	return out;
+}
+
+/** 当前 committed 快照（契约见接口）。 */
+RgGraphSnapshot RgGraphEditorService::snapshot() const {
+	std::lock_guard lock(queueMutex);
+	return makeSnapshotLocked(
+		rgStateHash(committedState, assemblyContext.capability, committedResolution),
+		static_cast<uint32_t>(commandQueue.size()));
 }
 
 /** 停机收口（契约见接口）：排队编辑结算 cancelled；排队读直接丢弃（poll = nullopt）。 */
@@ -493,16 +501,7 @@ size_t RgGraphEditorService::cancelPending() {
 		return 0;
 	const std::string baselineHash = rgStateHash(committedState, assemblyContext.capability,
 		committedResolution);
-	RgGraphSnapshot snap;
-	snap.stateHash = baselineHash;
-	snap.revision = currentRevision;
-	snap.pendingEdits = 0;
-	snap.lastTrialNs = lastTrialNs;
-	snap.passCount = committedDesc.passes.size();
-	snap.attachmentCount = committedDesc.attachments.size();
-	snap.dirty = false;
-	snap.activeGraphHash = rgActiveGraphHash(committedDesc);
-	snap.attachmentTableHash = rgAttachmentTableHash(committedDesc);
+	const RgGraphSnapshot snap = makeSnapshotLocked(baselineHash, 0);
 	size_t cancelled = 0;
 	while (!commandQueue.empty()) {
 		QueuedCommand& command = commandQueue.front();

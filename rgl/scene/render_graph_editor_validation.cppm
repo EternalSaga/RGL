@@ -77,14 +77,6 @@ RgRefusal validateOrthogonalFeatures(const RgGraphState& desired,
 	return {};
 }
 
-/** 语义档的 effective choice：state 里没这条槽就用目录缺省（与 resolver 同口径）。 */
-std::string effectiveChoice(const RgGraphState& state, const RgIntentSlot& slot) {
-	for (const auto& entry : state.intent)
-		if (entry.slot == slot.id)
-			return entry.choice;
-	return slot.defaultChoice;
-}
-
 /**
  * trial 报告里**这次新打开**的实现 id（delta = trial − committed）。
  * 缝 = 判据的输入域：全量 active 里有 `point_shadows.rt` 这类「已 active、但本次装配没建
@@ -161,7 +153,7 @@ export [[nodiscard]] const RgResolution* rgNewlyUnavailableSlot(const RgFeatureC
 	const RgGraphState& trialState, const RgGraphState& committedState,
 	const RgResolutionReport& trialReport) {
 	for (const auto& slot : catalog.intentSlots) {
-		if (effectiveChoice(trialState, slot) == effectiveChoice(committedState, slot))
+		if (rgEffectiveChoice(trialState, slot) == rgEffectiveChoice(committedState, slot))
 			continue;
 		const auto* row = trialReport.find(slot.id);
 		if (row && row->status == RgResolutionStatus::unavailable)

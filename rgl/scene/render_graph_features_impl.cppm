@@ -113,27 +113,19 @@ const RgImplementationDesc* matchFeature(const RgFeatureCatalog& catalog,
 	return prefixOwner(catalog, active, name, forPass);
 }
 
-/** 规范化哈希输入：长度前缀 + 内容，避免拼接歧义。 */
-void appendField(std::string& out, std::string_view value) {
-	out += std::to_string(value.size());
-	out += ':';
-	out += value;
-	out += ';';
-}
-
 /** enum class → 稳定的小整数（哈希用，不用 std::hash）。 */
 template <typename E>
 void appendEnum(std::string& out, std::string_view key, E value) {
-	appendField(out, key);
-	appendField(out, std::to_string(static_cast<int>(value)));
+	rgAppendCanonicalField(out, key);
+	rgAppendCanonicalField(out, std::to_string(static_cast<int>(value)));
 }
 
 /** 参数值规范化（按名字排序由调用方保证）。 */
 void appendParam(std::string& out, const RgParamValue& value) {
-	appendField(out, value.name);
-	appendField(out, std::to_string(value.number));
-	appendField(out, value.boolean ? "1" : "0");
-	appendField(out, value.text);
+	rgAppendCanonicalField(out, value.name);
+	rgAppendCanonicalField(out, std::to_string(value.number));
+	rgAppendCanonicalField(out, value.boolean ? "1" : "0");
+	rgAppendCanonicalField(out, value.text);
 }
 
 /** 会话 override 查表（同一实现组只取第一条）。 */
@@ -225,8 +217,7 @@ RgResolution resolveSlot(const RgIntentSlot& slot, const RgGraphState& state,
 	resolution.intentSlot = slot.id;
 	resolution.implementationSlot = slot.implementationSlot;
 
-	const auto* slotState = findIntent(state, slot.id);
-	const std::string choiceName = slotState ? slotState->choice : slot.defaultChoice;
+	const std::string choiceName = rgEffectiveChoice(state, slot);
 	const auto* choice = findChoice(slot, choiceName);
 	if (!choice) {
 		resolution.refusal = refusal(RgRefusalCode::unknownChoice, slot.id, choiceName,
@@ -319,8 +310,7 @@ RgFeatureReportEntry reportGroup(const RgImplementationDesc& impl, const RgGraph
 	// 所以“这一档是不是当前选中的”要回看意图的语义档候选集。
 	bool selectedByIntent = false;
 	if (const auto* slot = catalog.intentSlot(intentSlotFor(catalog, impl.implementationSlot))) {
-		const auto* slotState = findIntent(state, slot->id);
-		const std::string choiceName = slotState ? slotState->choice : slot->defaultChoice;
+		const std::string choiceName = rgEffectiveChoice(state, *slot);
 		if (const auto* choice = findChoice(*slot, choiceName))
 			selectedByIntent = contains(choice->implementations, impl.id);
 	}
@@ -339,6 +329,35 @@ RgFeatureReportEntry reportGroup(const RgImplementationDesc& impl, const RgGraph
 }
 
 }  // namespace
+
+/** canonical 串的长度前缀字段（声明/契约见主接口）：所有 canonical 输入只用这一份拼法。 */
+void rgAppendCanonicalField(std::string& out, std::string_view value) {
+	out += std::to_string(value.size());
+	out += ':';
+	out += value;
+	out += ';';
+}
+
+/** canonical → FNV-1a 64 → 16 位小写 hex（声明/契约见主接口；RPC 面，逐位不许变）。 */
+std::string rgCanonicalHash(std::string_view canonical) {
+	uint64_t hash = 14695981039346656037ull;
+	for (const unsigned char byte : canonical) {
+		hash ^= byte;
+		hash *= 1099511628211ull;
+	}
+	static constexpr char kHex[] = "0123456789abcdef";
+	std::string out;
+	out.reserve(16);
+	for (int shift = 60; shift >= 0; shift -= 4)
+		out.push_back(kHex[(hash >> shift) & 0xfu]);
+	return out;
+}
+
+/** 语义槽的 effective choice（声明/契约见主接口）：resolver 与编辑器的同一份口径。 */
+std::string rgEffectiveChoice(const RgGraphState& state, const RgIntentSlot& slot) {
+	const auto* slotState = findIntent(state, slot.id);
+	return slotState ? slotState->choice : slot.defaultChoice;
+}
 
 const RgIntentSlot* RgFeatureCatalog::intentSlot(std::string_view id) const {
 	const auto it = std::ranges::find_if(intentSlots,
@@ -482,13 +501,13 @@ RgProvenance buildProvenance(const RgGraphDesc& desc, const RgFeatureCatalog& ca
 std::string rgStateHash(const RgGraphState& state, const RgCapability& capability,
 	const RgResolutionReport& report) {
 	std::string canonical;
-	appendField(canonical, state.preset);
+	rgAppendCanonicalField(canonical, state.preset);
 
 	auto intent = state.intent;
 	std::ranges::sort(intent, {}, &RgIntentSlotState::slot);
 	for (const auto& entry : intent) {
-		appendField(canonical, entry.slot);
-		appendField(canonical, entry.choice);
+		rgAppendCanonicalField(canonical, entry.slot);
+		rgAppendCanonicalField(canonical, entry.choice);
 		auto params = entry.params;
 		std::ranges::sort(params, {}, &RgParamValue::name);
 		for (const auto& param : params)
@@ -497,44 +516,33 @@ std::string rgStateHash(const RgGraphState& state, const RgCapability& capabilit
 	auto orthogonal = state.orthogonal;
 	std::ranges::sort(orthogonal, {}, &RgFeatureState::id);
 	for (const auto& entry : orthogonal) {
-		appendField(canonical, entry.id);
-		appendField(canonical, entry.enabled ? "1" : "0");
+		rgAppendCanonicalField(canonical, entry.id);
+		rgAppendCanonicalField(canonical, entry.enabled ? "1" : "0");
 		auto params = entry.params;
 		std::ranges::sort(params, {}, &RgParamValue::name);
 		for (const auto& param : params)
 			appendParam(canonical, param);
 	}
 	for (size_t i = 0; i < kRgCapabilityKeyCount; ++i) {
-		appendField(canonical, std::to_string(i));
-		appendField(canonical, capability.available[i] ? "1" : "0");
+		rgAppendCanonicalField(canonical, std::to_string(i));
+		rgAppendCanonicalField(canonical, capability.available[i] ? "1" : "0");
 	}
 	auto resolutions = report.resolutions;
 	std::ranges::sort(resolutions, {}, &RgResolution::intentSlot);
 	for (const auto& resolution : resolutions) {
-		appendField(canonical, resolution.intentSlot);
-		appendField(canonical, resolution.implementationSlot);
-		appendField(canonical, resolution.implementation);
+		rgAppendCanonicalField(canonical, resolution.intentSlot);
+		rgAppendCanonicalField(canonical, resolution.implementationSlot);
+		rgAppendCanonicalField(canonical, resolution.implementation);
 		appendEnum(canonical, "status", resolution.status);
 		appendEnum(canonical, "cost", resolution.switchCost);
 		appendEnum(canonical, "refusal", resolution.refusal.code);
-		appendField(canonical, resolution.refusal.feature);
-		appendField(canonical, resolution.refusal.anchor);
+		rgAppendCanonicalField(canonical, resolution.refusal.feature);
+		rgAppendCanonicalField(canonical, resolution.refusal.anchor);
 		appendEnum(canonical, "override", resolution.overrideRefusal.code);
-		appendField(canonical, resolution.overrideRefusal.feature);
-		appendField(canonical, resolution.overrideRefusal.anchor);
+		rgAppendCanonicalField(canonical, resolution.overrideRefusal.feature);
+		rgAppendCanonicalField(canonical, resolution.overrideRefusal.anchor);
 	}
-
-	uint64_t hash = 14695981039346656037ull;
-	for (const unsigned char byte : canonical) {
-		hash ^= byte;
-		hash *= 1099511628211ull;
-	}
-	static constexpr char kHex[] = "0123456789abcdef";
-	std::string out;
-	out.reserve(16);
-	for (int shift = 60; shift >= 0; shift -= 4)
-		out.push_back(kHex[(hash >> shift) & 0xfu]);
-	return out;
+	return rgCanonicalHash(canonical);
 }
 
 /** 解析结果里的装配变体（声明/契约见主接口）。 */

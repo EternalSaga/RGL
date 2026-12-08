@@ -520,6 +520,19 @@ export [[nodiscard]] RgResolutionReport resolve(const RgGraphState& state,
 	std::span<const RgResolutionOverride> overrides = {});
 
 /**
+ * 语义槽的 effective choice：state 里没这条槽就用 `slot.defaultChoice`（resolver 与编辑器
+ * 共用这一条；不要在调用点重写「查 state.intent，找不到取 default」的规则）。
+ * 🔴 这条规则决定三件事：resolver 选哪个档、面板的 `nodeActive`（要不要写运行时镜像）、
+ * 「这次有没有换档」（`rgNewlyUnavailableSlot` 拒不拒这笔编辑）。各写一份 = 编辑器按自己
+ * 那套放行，随后 resolver 按另一套装配。
+ * @param state 艺术意图
+ * @param slot 语义槽（目录里的声明；调用方负责查到它）
+ * @return 生效档名（state 里没有该槽、目录也没缺省 = 空串）
+ */
+export [[nodiscard]] std::string rgEffectiveChoice(const RgGraphState& state,
+	const RgIntentSlot& slot);
+
+/**
  * 应用一条运行期状态编辑（不重编译、不碰设备）。失败时 state 不变。
  * `reload` 档与“直接 enable 组替代项”在这里就拒绝，不留给渲染侧祈祷。
  * @param state 目标状态（失败时不改）
@@ -566,6 +579,18 @@ export [[nodiscard]] RgRefusal setNodeParamEdit(RgGraphState& state,
  */
 export [[nodiscard]] std::optional<RgParamValue> nodeParamValue(const RgGraphState& state,
 	const RgNodeParamSchema& schema, std::string_view param);
+
+/**
+ * state 里**显式存过**的节点参数（不取 schema 默认值；未存过 = nullptr）。
+ * 🔴 与 `nodeParamValue` 是两件事：后者回落 schema 默认值（面板显示生效值），前者只回答
+ * 「state 里有没有这条」。编辑器写 hot 镜像时**必须**用本函数——补默认值会让一次无关提交
+ * 把 `di_point.ao.strength` 悄悄改回 0.0（提交成功但画面变了）。
+ * @param state 艺术意图
+ * @param schema 参数 schema（`slot` 非空 → 查语义槽，否则查正交实现）
+ * @return 存值容器；nullptr = state 里没有这个宿主
+ */
+export [[nodiscard]] const std::vector<RgParamValue>* rgStoredParams(
+	const RgGraphState& state, const RgNodeParamSchema& schema);
 
 /**
  * 生效集 + 第一条非法选择（S3c）：只看「目录存在 + 能力齐 + requiresFeatures 全在已满足集」。
@@ -657,6 +682,26 @@ export [[nodiscard]] RgProvenance buildProvenance(const RgGraphDesc& desc,
  */
 export [[nodiscard]] std::string rgStateHash(const RgGraphState& state,
 	const RgCapability& capability, const RgResolutionReport& report);
+
+/**
+ * canonical string → FNV-1a 64 → 16 位小写十六进制（`rgStateHash` 与活动图/附件表摘要的
+ * 唯一实现；字段用 `rgAppendCanonicalField` 拼）。
+ * 🔴 输出是 RPC 面（`generated/rpc_schema.md` 的 stateHash / activeGraphHash /
+ * attachmentTableHash）：任何改动必须保持 16 位 hex 逐位不变。`tests/test_editor_channel.cppm`
+ * 与 `tests/test_compute_bindings.cppm` 里各有一份**测试侧独立实现**的 FNV，那是兜底锚，
+ * 不要拿它们改成转调本函数（共享实现就失去第三方意义）。
+ * @param canonical 已规范化的哈希输入
+ * @return 16 位小写十六进制串
+ */
+export [[nodiscard]] std::string rgCanonicalHash(std::string_view canonical);
+
+/**
+ * canonical 串的长度前缀字段（`len:value;`）：避免相邻字段拼接歧义（"ab" + "c" 与 "a" + "bc"
+ * 的字节不同）。所有 canonical 输入只用这一份拼法。
+ * @param out 目标 canonical 串（追加）
+ * @param value 字段值
+ */
+export void rgAppendCanonicalField(std::string& out, std::string_view value);
 
 /**
  * 能力键的可读名（报错归因用；穷尽 switch，加键必须编译不过）。

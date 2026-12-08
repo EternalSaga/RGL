@@ -422,6 +422,42 @@ TEST_CASE("applyGraphEdit：改语义档/正交开关；失败不写半态；组
 	CHECK(state.orthogonal.size() == before.orthogonal.size());
 }
 
+/**
+ * `rgEffectiveChoice`（审计 D13：这条规则原先 resolver 两份、编辑器两份，各自注释「同口径」）。
+ * 两条各断言一次：state 有覆盖取覆盖值，无覆盖取目录缺省。
+ * 阳性锚点：变异 = 函数恒返回 defaultChoice（第一半红）或恒返回 state 里的值（后两半红）。
+ */
+TEST_CASE("rgEffectiveChoice：state 有覆盖用覆盖值，无覆盖用目录缺省") {
+	const auto catalog = builtinFeatureCatalog();
+	const auto* slot = catalog.intentSlot("shadow.quality");
+	REQUIRE(slot != nullptr);
+	CHECK(slot->defaultChoice == "hard");  // 目录缺省（本用例的对照组）
+
+	// 无覆盖：state 里没有这条槽 ⟹ 目录缺省。
+	RgGraphState untouched;
+	untouched.intent.push_back(
+		RgIntentSlotState{.slot = "aa", .choice = "upscale"});  // 别的槽有值不算覆盖
+	CHECK(rgEffectiveChoice(untouched, *slot) == "hard");
+
+	// 有覆盖：state 里存了这条槽 ⟹ 用存值（哪怕与缺省不同档）。
+	RgGraphState overridden;
+	overridden.intent.push_back(
+		RgIntentSlotState{.slot = "shadow.quality", .choice = "very_soft"});
+	CHECK(rgEffectiveChoice(overridden, *slot) == "very_soft");
+
+	// 与 resolver 同一条规则：编辑前后各比一次，effective choice 与实际解析出的档同源。
+	RgGraphState state = builtinIntent(baseRuntime(), ShadowConfig{}, false);
+	CHECK(rgEffectiveChoice(state, *slot) == "hard");
+	REQUIRE_FALSE(applyGraphEdit(state, catalog,
+		RgGraphEdit{.kind = RgGraphEditKind::setIntentChoice, .slot = "shadow.quality",
+			.choice = "soft"}).refused());
+	CHECK(rgEffectiveChoice(state, *slot) == "soft");
+	const auto report = resolve(state, catalog, allCapabilities(), {});
+	const auto* resolution = report.find("shadow.quality");
+	REQUIRE(resolution != nullptr);
+	CHECK(resolution->implementation == "shadow.pcss");  // soft 档的唯一候选
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // 组 6：provenance —— 每个 pass/附件都有主
 // ═══════════════════════════════════════════════════════════════════════════
@@ -756,6 +792,11 @@ TEST_CASE("S1b 节点参数目录：宿主合法、名字唯一、范围有序�
 		const bool knownHost = catalog.intentSlot(schema.node) != nullptr
 			? true : catalog.implementation(schema.node) != nullptr;
 		CHECK(knownHost);
+		// schema.slot 也必须是目录里的语义槽：编辑器的 effective choice 先按 id 查目录
+		// （`rgEffectiveChoice` 要的是槽声明）。槽不在目录 ⟹ 面板读成「无档」而 resolver
+		// 仍按 state 装配，两边各答各的。
+		if (!schema.slot.empty())
+			CHECK(catalog.intentSlot(schema.slot) != nullptr);
 		for (size_t i = 0; i < schema.params.size(); ++i) {
 			for (size_t j = 0; j < i; ++j)
 				CHECK(schema.params[i].name != schema.params[j].name);
