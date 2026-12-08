@@ -892,11 +892,8 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// GI 的时域语义，与本函数的后端装配顺序不同轴；门关 = 注册表里那条链缺席，图里也没有对应 pass）。
 	registerDiChain(*computeRegistryRaw, device, resources, rtCache, sceneData,
 		swapchain, diBake, gbSlots, graphResult.rtgiDiDecorated, diMode.pairwise, diMode.raytraced);
-	// §P3a1：AS 资源名注册。`RtAssembly` 是 `scene_tlas` 的唯一 owner（句柄/设备地址/背身），
-	// 但它在 rlgfx 层、import 不到 render_graph（rlscene）⟹ 由装配层在这条装配链上登记名字；
-	// 图侧只拿它做 kind=accelerationStructure 的拒绝面（未注册即拒）。P3a2 再把真实 TLAS
-	// 生命周期与 barrier 预言机接进图（本刀不碰 RtAssembly 的 build/refit 行为）。
-	registerAccelerationStructure(kSceneTlasResourceName);
+	// §P3a1/P3a2a：AS 资源名注册已上移到 main:impl 的 compileGraphOrThrow 之前（图编译先于本函数，
+	// 而注册是它的拒绝面前提；注册表进程级、幂等）。本函数只消费已注册的名字。
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
 	return RenderBackEnd{std::move(cull), std::move(dgc), std::move(dgcStatic),

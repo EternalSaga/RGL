@@ -912,6 +912,11 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		// （派生点搬进 compileGraphOrThrow，见其函数头注释）。
 		// S1：特性层的能力快照 = **装配事实**（设备 RT 门 + 配置门），图侧只读这份值类型，
 		// 不 import DeviceContext。resolver 用它判断替换项可不可用（不静默降级）。
+		// P3a2a：`RtAssembly` 是 `scene_tlas` 的唯一 owner（句柄/设备地址/背身），但它在
+		// rlgfx 层、import 不到 render_graph（rlscene）⟹ 由装配层在**编译图之前**登记这个名字；
+		// 图侧只拿它做 kind=accelerationStructure 的拒绝面（未注册即拒）。注册表进程级、幂等，
+		// 运行期编辑器重编译也吃这一份。
+		registerAccelerationStructure(kSceneTlasResourceName);
 		// S4b-3b：早图（includeMeshletCull=false）——cull 服务/items 要等 C1 之后才有，终图在
 		// wireMeshletPostRegistration 之后由 finalizeMeshletCullGraph 替换（slot 兼容核对通过才换）。
 		auto graphResult = compileGraphOrThrow(configPath("render_graph.lua").c_str(), configs.runtime, graphCapability, false);

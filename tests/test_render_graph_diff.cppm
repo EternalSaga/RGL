@@ -353,10 +353,13 @@ TEST_CASE("S5b snapshot：两枚 hash 与直接对 committedDesc 现算逐位相
  *    loadOp/storeOp 的不对称裁决）才允许改这八个字面量；顺手改 = 把哈希漂移动混在别的改动里。
  */
 TEST_CASE("图哈希字节锚：字段清单少一格 / 换顺序 / 改拼写都必红") {
+	// P3a2a（2026-12-09）重录 graph[2] 两枚：那张图 = base + decorateRtgiDiPass，本刀给它加了
+	// `scene_tlas` 附件与三条 asRead 读边 ⟹ 图**内容**变了，摘要字段清单没变。其余六枚逐位不变
+	//（重录范围只到变动那张，这就是"单列、不顺手"的口径）。
 	static constexpr std::array<std::string_view, 4> kActiveAnchors{
-		{"cbd2ed688eb195b8", "1d7b953f4ba87de3", "2945faaf5f8d3c68", "1d7b953f4ba87de3"}};
+		{"cbd2ed688eb195b8", "1d7b953f4ba87de3", "e76d66fb036444b8", "1d7b953f4ba87de3"}};
 	static constexpr std::array<std::string_view, 4> kAttachmentAnchors{
-		{"4571bd0fb792a496", "794acf9876e05493", "1c6f3a297bfd9823", "99fd5e811d7de65e"}};
+		{"4571bd0fb792a496", "794acf9876e05493", "602a50f7caff80db", "99fd5e811d7de65e"}};
 	const auto graphs = hashAnchorGraphs();
 	REQUIRE(graphs.size() == kActiveAnchors.size());  // 夹具漂了先在这里红，别拿错锚
 	for (size_t i = 0; i < graphs.size(); ++i) {

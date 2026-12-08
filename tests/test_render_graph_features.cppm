@@ -558,6 +558,9 @@ TEST_CASE("provenance：RTGI 链按 legacy 前缀归属，DI 用更长前缀胜�
 			.format = "rgba16_sfloat"},
 		RgAttachmentDesc{.name = "rtgi_di_out", .kind = RgAttachmentKind::offscreen,
 			.format = "rgba16_sfloat"},
+		// P3a2a：两枚 RTGI 特性都申报了它（谁先落图谁 append，目录两边都 provides）。
+		RgAttachmentDesc{.name = std::string{kSceneTlasResourceName},
+			.kind = RgAttachmentKind::accelerationStructure},
 	};
 	const auto provenance = buildProvenance(desc, catalog, state, report);
 	CHECK(provenance.unknownCount() == 0);
@@ -566,6 +569,15 @@ TEST_CASE("provenance：RTGI 链按 legacy 前缀归属，DI 用更长前缀胜�
 	CHECK(ownerOfPass(provenance, "rtgi_di_initial").feature == "rtgi.di");
 	CHECK(ownerOfAttachment(provenance, "rtgi_signal").feature == "gi.realtime");
 	CHECK(ownerOfAttachment(provenance, "rtgi_di_out").feature == "rtgi.di");
+	// scene_tlas 一个附件一个 owner：exact 申报按 activeFeatures 序取第一个。
+	// 不猜顺序：先断言实际次序（gi.realtime 在前），再断言 owner 就是它。
+	const auto& active = report.activeFeatures;
+	const auto giPos = std::ranges::find(active, "gi.realtime");
+	const auto diPos = std::ranges::find(active, "rtgi.di");
+	REQUIRE(giPos != active.end());
+	REQUIRE(diPos != active.end());
+	CHECK(giPos < diPos);
+	CHECK(ownerOfAttachment(provenance, kSceneTlasResourceName).feature == "gi.realtime");
 	CHECK(catalog.implementation("gi.realtime")->legacy);
 }
 

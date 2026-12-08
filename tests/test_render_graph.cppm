@@ -1971,6 +1971,10 @@ void expectCompileFailNaming(const RgGraphDesc& d, std::string_view passNeedle,
 
 /** 阳性锚点：同一骨架补齐后 compile 必须成功（否则失败侧的判据是恒真的）。 */
 void expectCompileOk(const RgGraphDesc& d) {
+	// P3a2a：含 RTGI 的图会在编译期校验 `scene_tlas` 已在 AS 注册表里（装配层在真机上也
+	// 先 registerAccelerationStructure 再装配 Renderer）。注册表进程级、幂等，放在这个
+	// 编译夹具里 = 所有真编图的用例共用一处，不逐用例抄。
+	registerAccelerationStructure(kSceneTlasResourceName);
 	const auto g = compileRenderGraph(d);
 	INFO(errOf(g));
 	CHECK(g.has_value());
@@ -2881,6 +2885,14 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	CHECK(fixed2->extentScale == kRtgiSignalScale);
 	CHECK(fixed2->storageImage == true);
 	CHECK_FALSE(fixed2->history);
+	// ── P3a2a：scene_tlas 以 AS 档进图（非 image：format 继承、无 history/storage）──
+	const auto tlas = std::ranges::find(d.attachments, std::string{kSceneTlasResourceName},
+		&RgAttachmentDesc::name);
+	REQUIRE(tlas != d.attachments.end());
+	CHECK(tlas->kind == RgAttachmentKind::accelerationStructure);
+	CHECK(tlas->format == "inherit");
+	CHECK_FALSE(tlas->history);
+	CHECK_FALSE(tlas->storageImage);
 
 	// ── pass 序：trace → temporal → light → transparent → … → commit → commit2 ──
 	// 三条先后各有判据，缺一条就是"读未写"的编译期拒或历史提交读到本帧刚改的 accum。
@@ -2901,6 +2913,11 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	CHECK(lightIdx < transIdx);         // 消费者必须在生产者之后
 	CHECK(transIdx < commitIdx);        // 提交在图末：本帧所有 accum 读先于拷贝
 	CHECK(d.passes[traceIdx].kind == RgPassKind::compute);
+	// P3a2a：trace 真的读 g_tlas（binding 0）⟹ 输入清单末尾一条 scene_tlas / asRead。
+	CHECK(inputIndexOf(d.passes[traceIdx], std::string{kSceneTlasResourceName})
+		!= static_cast<size_t>(-1));
+	CHECK(d.passes[traceIdx].inputs.back().attachment == std::string{kSceneTlasResourceName});
+	CHECK(d.passes[traceIdx].inputs.back().usage == RgUsage::asRead);
 	CHECK(d.passes[temporalIdx].kind == RgPassKind::compute);
 	CHECK(d.passes[fixIdx].kind == RgPassKind::compute);
 	CHECK(d.passes[commitIdx].kind == RgPassKind::blit);
@@ -3012,7 +3029,29 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	// 整图可编译 = 「读先于写」与布局链自洽（temporal 的 eGeneral 写 → 两个消费者的 SRO 读
 	// → commit 的 Tsrc 读），而 `rtgi_hist` 的 history 豁免与"必须被写"两条也同时被验到
 	// （删掉 commit blit → expectCompileFail 那条历史规则红，见下面的反向段）。
-	expectCompileOk(d);
+	// P3a2a：AS 在编译产物里 aspect 空、无 barrier、无 beginRendering 条目；其余附件照常产
+	// barrier（阳性锚点，否则"AS 零 barrier"恒真）。
+	registerAccelerationStructure(kSceneTlasResourceName);
+	const auto compiled = compileRenderGraph(d);
+	REQUIRE(compiled.has_value());
+	const auto asIt = std::ranges::find(compiled->attachments,
+		std::string{kSceneTlasResourceName}, &RgCompiledAttachment::name);
+	REQUIRE(asIt != compiled->attachments.end());
+	const auto asSlot = static_cast<RgAttachmentSlot>(asIt - compiled->attachments.begin());
+	CHECK(compiled->attachments[asSlot].aspect == vk::ImageAspectFlags{});
+	uint32_t totalBarriers = 0;
+	for (const auto& p : compiled->passes) {
+		totalBarriers += static_cast<uint32_t>(p.barriers.size());
+		for (const auto& b : p.barriers)
+			CHECK_MESSAGE(b.attachment != asSlot, "AS 附件出现在 barrier 计划里（pass=" << p.name << "）");
+		for (const auto& c : p.colors)
+			CHECK(c.slot != asSlot);
+		const bool depthIsAs = p.depth.has_value() && p.depth->slot == asSlot;
+		CHECK_FALSE(depthIsAs);
+		const bool blitIsAs = p.blitTarget.has_value() && *p.blitTarget == asSlot;
+		CHECK_FALSE(blitIsAs);
+	}
+	CHECK_MESSAGE(totalBarriers >= 1, "其余附件必须照常产 barrier，否则 AS 零 barrier 断言空真");
 
 	// ── transparent 缺席（自定义图没画透明段）：light 仍接，装饰**不算失败** ──
 	// 变异红线：把那条 state 名单写成"两个都必须命中否则 return false" → 本段红
@@ -3038,7 +3077,8 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 		== static_cast<size_t>(-1));
 	for (const auto name : {kRtgiSignalName, kRtgiAccumName, kRtgiHistName, kRtgiAccum2Name,
 		                    kRtgiHist2Name, kRtgiFixedName, kRtgiFixed2Name, kRtgiAtrousAName,
-		                    kRtgiAtrousBName, kRtgiDiffuseName, kRtgiDiffuseFullName})
+		                    kRtgiAtrousBName, kRtgiDiffuseName, kRtgiDiffuseFullName,
+		                    kSceneTlasResourceName})
 		CHECK(std::ranges::find(d3.attachments, std::string{name},
 			&RgAttachmentDesc::name) == d3.attachments.end());
 	for (const auto name : {kRtgiTracePassName, kRtgiTemporalPassName, kRtgiHistoryFixPassName,
@@ -3055,6 +3095,7 @@ TEST_CASE("rtgi 历史附件的**阳性**判据：删掉帧末 rtgi_commit → c
 	// 「看起来已完工的半吊子」，而四枚截图锚在门关态对它结构性失明。
 	auto d = deferredRenderGraphDesc();
 	REQUIRE(decorateRtgiTracePass(d, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false));
+	registerAccelerationStructure(kSceneTlasResourceName);  // P3a2a：scene_tlas 编译前置
 	const size_t commitIdx = passIndexOf(d, kRtgiCommitPassName);
 	REQUIRE(commitIdx != d.passes.size());
 	d.passes.erase(d.passes.begin() + static_cast<long>(commitIdx));
@@ -3079,6 +3120,7 @@ TEST_CASE("rtgi 二阶矩历史附件的**阳性**判据：删掉帧末 rtgi_com
 	// 均值滤波）。这正是"看起来更好"的静默错，四枚门关锚对它结构性失明。
 	auto d = deferredRenderGraphDesc();
 	REQUIRE(decorateRtgiTracePass(d, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false));
+	registerAccelerationStructure(kSceneTlasResourceName);  // P3a2a：scene_tlas 编译前置
 	const size_t commit2Idx = passIndexOf(d, kRtgiCommit2PassName);
 	REQUIRE(commit2Idx != d.passes.size());
 	d.passes.erase(d.passes.begin() + static_cast<long>(commit2Idx));
@@ -3129,6 +3171,9 @@ TEST_CASE("rtgi.sky_nee 的图声明：门开时 skynee 插在 trace 之后且 t
 	CHECK(inputIndexOf(nee, std::string{kRtgiSignalName}) != static_cast<size_t>(-1));
 	CHECK(inputIndexOf(nee, std::string{kDepthName}) != static_cast<size_t>(-1));
 	CHECK(inputIndexOf(nee, std::string{"gbuffer_normal"}) != static_cast<size_t>(-1));
+	// P3a2a：skynee 也真的读 g_tlas（binding 0）⟹ 末尾 asRead（与 trace 同表）。
+	CHECK(nee.inputs.back().attachment == std::string{kSceneTlasResourceName});
+	CHECK(nee.inputs.back().usage == RgUsage::asRead);
 	// dispatch 尺寸来源 = 它自己写的那张图（与 trace 同缩放档，不是跟随全分辨率窗口）。
 	CHECK(nee.compute.sizeFrom == std::string{kRtgiSignalNeeName});
 	CHECK(nee.compute.workgroup == std::array<uint32_t, 3>{8u, 8u, 1u});
@@ -3227,6 +3272,11 @@ TEST_CASE("rtgi.restir + restir_spatial 的图声明：门开时四条 pass 替�
 	const size_t spatialIdx = passIndexOf(on, kRestirSpatialPassName);
 	const size_t resolveIdx = passIndexOf(on, kRestirResolvePassName);
 	REQUIRE(initIdx != on.passes.size());
+	// P3a2a：init 读 g_tlas（binding 0）⟹ 末尾 asRead；restir_temporal 不读 ⟹ 没有这条边。
+	CHECK(on.passes[initIdx].inputs.back().attachment == std::string{kSceneTlasResourceName});
+	CHECK(on.passes[initIdx].inputs.back().usage == RgUsage::asRead);
+	CHECK(inputIndexOf(on.passes[temporalIdx], std::string{kSceneTlasResourceName})
+		== static_cast<size_t>(-1));
 	// 🔴 四条的**相对顺序**是判据：temporal 读 init 本帧刚写的四张、spatial 读 temporal 本帧
 	// 刚写的四张、resolve 读 **spatial** 本帧刚写的四张。顺序反了 = 读前置编译期拒（响亮），
 	// 所以这里量的不是"会不会红"，而是"插入基准有没有随生产段条数漂"（写死 `lightIdx + 1`
@@ -3338,9 +3388,11 @@ TEST_CASE("rtgi.restir + restir_spatial 的图声明：门开时四条 pass 替�
 		CHECK(spatial.outputs[i].attachment == std::string{kRestirSpatialImageNames[i]});
 		CHECK(spatial.outputs[i].usage == RgUsage::storageImageWrite);
 	}
-	// 输入 = depth + normal + **albedo**（材质相似）+ temporal 四张 = **7 条**。
+	// 输入 = depth + normal + **albedo**（材质相似）+ temporal 四张 + **scene_tlas/asRead**（P3a2a）= **8 条**。
 	// 🔴 判条数不判"每条都在"的理由逐字同 temporal 那段（条数断言额外能抓"多接一条"）。
-	REQUIRE(spatial.inputs.size() == 7);
+	REQUIRE(spatial.inputs.size() == 8);
+	CHECK(spatial.inputs.back().attachment == std::string{kSceneTlasResourceName});
+	CHECK(spatial.inputs.back().usage == RgUsage::asRead);
 	CHECK(inputIndexOf(spatial, std::string{kDepthName}) != static_cast<size_t>(-1));
 	CHECK(inputIndexOf(spatial, std::string{kGBufferNormalName}) != static_cast<size_t>(-1));
 	CHECK(inputIndexOf(spatial, std::string{kGBufferAlbedoName}) != static_cast<size_t>(-1));
@@ -3386,6 +3438,9 @@ TEST_CASE("rtgi.restir + restir_spatial 的图声明：门开时四条 pass 替�
 	// 路，两边同进同退才不会漂（本仓实测过只改一边的静默错）。
 	CHECK(inputIndexOf(resolve, std::string{kGBufferNormalName}) != static_cast<size_t>(-1));
 	CHECK(resolve.compute.sizeFrom == std::string{kRtgiFixedName});
+	// P3a2a：resolve 真的读 g_tlas（binding 8）⟹ 末尾 asRead。
+	CHECK(resolve.inputs.back().attachment == std::string{kSceneTlasResourceName});
+	CHECK(resolve.inputs.back().usage == RgUsage::asRead);
 
 	// ── 十八张图的形态：rgba32_sfloat（**不是** rgba16_sfloat）+ 半分辨率 ──
 	// 格式判据不是洁癖：weightSum = 1/pdf 能冲到 1e7，fp16 的 65504 上限会**静默夹住**它，
@@ -3479,7 +3534,9 @@ TEST_CASE("rtgi.sky_nee 与 rtgi.restir 共存：实验臂不插 rtgi_skynee、�
 	REQUIRE(resolveIdx != on.passes.size());
 	CHECK(inputIndexOf(on.passes[resolveIdx], std::string{kGBufferNormalName})
 		!= static_cast<size_t>(-1));
-	CHECK(on.passes[resolveIdx].inputs.size() == 10);  // + final MIS 的 init 四张
+	CHECK(on.passes[resolveIdx].inputs.size() == 11);  // + final MIS 的 init 四张 + scene_tlas/asRead（P3a2a）
+	CHECK(on.passes[resolveIdx].inputs.back().attachment == std::string{kSceneTlasResourceName});
+	CHECK(on.passes[resolveIdx].inputs.back().usage == RgUsage::asRead);
 	expectCompileOk(on);
 
 	// 对照：skyNee 关时实验臂的图**逐条同**（NEE 是 resolve 内部的事，图形态不随它变）。
@@ -3538,7 +3595,7 @@ TEST_CASE("rtgi.restir_spatial 的门控：门关 = spatial 的 pass 与四张�
 		// depth + 四张 reservoir 面 + gbuffer_normal（第 5 刀：NEE 项要 cosθ）。
 		// 🔴 normal **恒在**，不按 `rtgi.sky_nee` 分叉（节点体的描述符也恒绑）——
 		// 图边与描述符是两条独立的路，两边同进同退才不会漂（见 restirResolveImageNames 那段）。
-		REQUIRE(resolve.inputs.size() == 10);
+		REQUIRE(resolve.inputs.size() == 11);  // 含 P3a2a 的 scene_tlas/asRead
 		CHECK(inputIndexOf(resolve, std::string{kGBufferNormalName}) != static_cast<size_t>(-1));
 		for (const auto name : kRestirTemporalImageNames)
 			CHECK(inputIndexOf(resolve, std::string{name}) != static_cast<size_t>(-1));
@@ -3588,7 +3645,7 @@ TEST_CASE("rtgi.restir_spatial 的门控：门关 = spatial 的 pass 与四张�
 			!= b.attachments.end());
 	{
 		const auto& resolve = b.passes[passIndexOf(b, kRestirResolvePassName)];
-		REQUIRE(resolve.inputs.size() == 10);   // depth + 四张 + normal（第 5 刀，见上面那条注释）
+		REQUIRE(resolve.inputs.size() == 11);   // depth + 四张 + normal（第 5 刀）+ scene_tlas/asRead（P3a2a）
 		for (const auto name : kRestirSpatialImageNames)
 			CHECK(inputIndexOf(resolve, std::string{name}) != static_cast<size_t>(-1));
 		for (const auto name : kRestirTemporalImageNames)
@@ -4936,6 +4993,8 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 		CHECK(passIndexOf(off, name) == off.passes.size());
 	for (const auto name : kAllDiAttachments)
 		CHECK(attachOf(off, name) == off.attachments.end());
+	// P3a2a：门关时 scene_tlas 也不在（它由装饰器申报，不是 base 图的一部分）。
+	CHECK(attachOf(off, kSceneTlasResourceName) == off.attachments.end());
 	for (const auto& c : kRtgiDiCommits)
 		CHECK(passIndexOf(off, c.passName) == off.passes.size());
 
@@ -4944,6 +5003,11 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	const size_t lightIdx = passIndexOf(on, "light");
 	REQUIRE(lightIdx != on.passes.size());
 	REQUIRE(decorateRtgiDiPass(on));
+	// P3a2a：scene_tlas 由 DI 形状源幂等申报（本图没先跑 trace 形状源，所以是 DI 落的）。
+	const auto tlasAtt = attachOf(on, kSceneTlasResourceName);
+	REQUIRE(tlasAtt != on.attachments.end());
+	CHECK(tlasAtt->kind == RgAttachmentKind::accelerationStructure);
+	CHECK(tlasAtt->format == "inherit");
 	const size_t initialIdx = passIndexOf(on, kRtgiDiInitialPassName);
 	const size_t temporalIdx = passIndexOf(on, kRtgiDiTemporalPassName);
 	const size_t spatialIdx = passIndexOf(on, kRtgiDiSpatialPassName);
@@ -4994,7 +5058,8 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 		CHECK(att->storageImage == false);
 		CHECK(att->history == true);
 	}
-	// initial：输出 4 张（res0/1 + surf0/1），输入 4 条 G-buffer；**不写** tmp/spatial/out。
+	// initial：输出 4 张（res0/1 + surf0/1），输入 4 条 G-buffer + scene_tlas/asRead（P3a2a）；
+	// **不写** tmp/spatial/out。
 	const auto& init = on.passes[initialIdx];
 	CHECK(init.kind == RgPassKind::compute);
 	CHECK(init.state == std::string{kRtgiDiInitialPassName});
@@ -5006,9 +5071,11 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(init.outputs[3].attachment == std::string{kRtgiDiSurf1Name});
 	for (const auto& o : init.outputs)
 		CHECK(o.usage == RgUsage::storageImageWrite);
-	REQUIRE(init.inputs.size() == 4);
-	for (const auto& in : init.inputs)
-		CHECK(in.usage == RgUsage::sampleRead);
+	REQUIRE(init.inputs.size() == 5);
+	for (size_t i = 0; i + 1 < init.inputs.size(); ++i)
+		CHECK(init.inputs[i].usage == RgUsage::sampleRead);
+	CHECK(init.inputs.back().attachment == std::string{kSceneTlasResourceName});
+	CHECK(init.inputs.back().usage == RgUsage::asRead);
 	// temporal：输出 2 张 tmp；输入 = 本帧 reservoir ×2 + 上一帧 reservoir ×2 + G-buffer ×4
 	// + 上一帧表面历史 ×2。
 	const auto& temp = on.passes[temporalIdx];
@@ -5030,6 +5097,9 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(inputIndexOf(temp, std::string{kRtgiDiTmpRes0Name}) == static_cast<size_t>(-1));
 	CHECK(inputIndexOf(temp, std::string{kRtgiDiSpatialRes0Name}) == static_cast<size_t>(-1));
 	CHECK(inputIndexOf(temp, std::string{kRtgiDiOutName}) == static_cast<size_t>(-1));
+	// P3a2a 的反向半边：temporal 追的是 previous ring（g_prevTlas0/1），本刀**不**给它接
+	// scene_tlas；下一刀 P3a2b 才接。
+	CHECK(inputIndexOf(temp, std::string{kSceneTlasResourceName}) == static_cast<size_t>(-1));
 	// spatial：输出 2 张 spatial；输入 = temporal 的 tmp ×2 + 4 条 G-buffer（邻居表面/材质）。
 	const auto& spat = on.passes[spatialIdx];
 	CHECK(spat.kind == RgPassKind::compute);
@@ -5040,9 +5110,11 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(spat.outputs[1].attachment == std::string{kRtgiDiSpatialRes1Name});
 	for (const auto& o : spat.outputs)
 		CHECK(o.usage == RgUsage::storageImageWrite);
-	REQUIRE(spat.inputs.size() == 6);
-	for (const auto& in : spat.inputs)
-		CHECK(in.usage == RgUsage::sampleRead);
+	REQUIRE(spat.inputs.size() == 7);
+	for (size_t i = 0; i + 1 < spat.inputs.size(); ++i)
+		CHECK(spat.inputs[i].usage == RgUsage::sampleRead);
+	CHECK(spat.inputs.back().attachment == std::string{kSceneTlasResourceName});
+	CHECK(spat.inputs.back().usage == RgUsage::asRead);
 	for (const auto name : {kRtgiDiTmpRes0Name, kRtgiDiTmpRes1Name, kDepthName,
 	         kGBufferNormalName, kGBufferAlbedoName, kGBufferMetalRoughName})
 		CHECK(inputIndexOf(spat, std::string{name}) != static_cast<size_t>(-1));
@@ -5061,9 +5133,11 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(fin.outputs[2].attachment == std::string{kRtgiDiShadeRes1Name});
 	for (const auto& o : fin.outputs)
 		CHECK(o.usage == RgUsage::storageImageWrite);
-	REQUIRE(fin.inputs.size() == 6);
-	for (const auto& in : fin.inputs)
-		CHECK(in.usage == RgUsage::sampleRead);
+	REQUIRE(fin.inputs.size() == 7);
+	for (size_t i = 0; i + 1 < fin.inputs.size(); ++i)
+		CHECK(fin.inputs[i].usage == RgUsage::sampleRead);
+	CHECK(fin.inputs.back().attachment == std::string{kSceneTlasResourceName});
+	CHECK(fin.inputs.back().usage == RgUsage::asRead);
 	CHECK(inputIndexOf(fin, std::string{kRtgiDiSpatialRes0Name}) != static_cast<size_t>(-1));
 	CHECK(inputIndexOf(fin, std::string{kRtgiDiSpatialRes1Name}) != static_cast<size_t>(-1));
 	for (const auto name : {kRtgiDiRes0Name, kRtgiDiRes1Name, kRtgiDiTmpRes0Name,

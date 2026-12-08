@@ -880,7 +880,8 @@ export bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, b
  *  ① 图里没有 `kind=drawLight` 且 `state=light` 的 pass → 返回 false（不改图）；
  *  ② `kGBufferAttachments` 契约表不齐 → 返回 false；
  *  ③ depth 按角色反查（`borrowDepthFromPriorWriter`），借用不到时用规范名。
- * TLAS / DI 灯 buffer 不进图边（节点体按堆槽绑定），所以本函数不要求它们当附件。
+ * P3a2a 起 `scene_tlas` 以 `asRead` 进图（附件 + 真读 `g_tlas` 的三条 pass 的声明边；
+ * previous ring 与 barrier 预言机仍未接）。DI 灯 buffer 不进图边（节点体按堆槽绑定）。
  *
  * 门关（`rtgi.di=false`）时**调用方不调本函数** ⟹ 附件 / 三条 pass / 四条 commit 都不落图
  * （结构性逐位不变）。

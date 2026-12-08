@@ -54,6 +54,9 @@ ShadowConfig baseShadow() {
 }
 
 RgGraphAssemblyContext makeContext() {
+	// P3a2a：本文件的图用出厂 runtime（RTGI 开），图编译期会校验 `scene_tlas` 已在 AS
+	// 注册表里。注册表进程级、幂等；放在共用夹具里 = 不依赖别的测试文件先跑过而留下注册。
+	registerAccelerationStructure(kSceneTlasResourceName);
 #ifdef RGL_TEST_CONFIG_DIR
 	auto loaded = loadRenderGraphConfig(RGL_TEST_CONFIG_DIR "/render_graph.lua");
 	REQUIRE(loaded.has_value());

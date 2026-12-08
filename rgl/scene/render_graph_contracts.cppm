@@ -900,7 +900,8 @@ export inline constexpr float kSsrTraceScale = 0.5f;
  * 的第一个名字。唯一 owner = `RtAssembly`（BLAS/TLAS 装配表）；图侧只把它当声明/校验/边的
  * 名字用，不持句柄、不问地址。注册 = 装配层的 `registerAccelerationStructure`（在 `RtAssembly`
  * 构造之后、Renderer 装配之前），`rtgi.dynamic_tlas` 的图外工作项申报把它声明成
- * `asBuildWrite`。P3a2 起它才接真实 TLAS 的 lifetime 与 barrier 预言机。
+ * `asBuildWrite`。P3a2a 起 GI / DI 的图形态以 `asRead` 引用它（附件 + 读边）；
+ * 真实 lifetime、previous TLAS ring 与 barrier 预言机是 P3a2b。
  */
 export inline constexpr std::string_view kSceneTlasResourceName = "scene_tlas";
 

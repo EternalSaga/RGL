@@ -375,6 +375,83 @@ TEST_CASE("RTGI 计划纯度：plan 不碰入参，门关不产生 op") {
 	CHECK_FALSE(idle.ops.empty());
 }
 
+TEST_CASE("P3a2a：scene_tlas 以 appendAttachment 落图；trace 末尾 asRead；DI 在 trace 之后不重复申报") {
+	// 本用例是 P3a2a 的 plan 形状判据（等价用例只证"两侧同形"，证不了"这条 op 存在"）。
+	const auto base = baseGraph();
+	std::vector<std::string> gateStorage;
+	const auto plan = planRtgiTrace(base, gateInput({}, gateStorage));
+	REQUIRE_FALSE(plan.refusal.refused());
+	const auto attachmentOp = std::ranges::find_if(plan.ops, [](const RgEditOp& op) {
+		return op.kind == RgEditOpKind::appendAttachment
+			&& op.attachment.name == std::string{kSceneTlasResourceName};
+	});
+	REQUIRE(attachmentOp != plan.ops.end());
+	CHECK(attachmentOp->attachment.kind == RgAttachmentKind::accelerationStructure);
+	CHECK(attachmentOp->attachment.format == "inherit");
+	// 对照臂的读者 = rtgi_trace（真的用 g_tlas）：它是**新 pass**，所以 asRead 骑在
+	// insertPassBefore 的 pass 载荷里（不是 appendInput——那只作用于既有 pass），且追加在输入末尾。
+	const auto traceOp = std::ranges::find_if(plan.ops, [](const RgEditOp& op) {
+		return op.kind == RgEditOpKind::insertPassBefore
+			&& op.pass.name == std::string{kRtgiTracePassName};
+	});
+	REQUIRE(traceOp != plan.ops.end());
+	REQUIRE_FALSE(traceOp->pass.inputs.empty());
+	CHECK(traceOp->pass.inputs.back().attachment == std::string{kSceneTlasResourceName});
+	CHECK(traceOp->pass.inputs.back().usage == RgUsage::asRead);
+
+	// 双 RTGI 档（trace 先落、DI 后落）：scene_tlas 只能有一份。
+	// 🔴 变异红线：把附件追加改成非幂等（两枚形状源各 append 一次）⟹ 本用例末段
+	// 「两枚形状源同跑再整体 diff」会产出两条 appendAttachment，第二条 apply 撞 nameCollision。
+	RgGraphDesc afterTrace = base;
+	CHECK_FALSE(applyFeaturePlan(afterTrace, plan).refused());
+	const auto diPlan = planRtgiDi(afterTrace, RgPlanInput{});
+	REQUIRE_FALSE(diPlan.refusal.refused());
+	CHECK(std::ranges::find_if(diPlan.ops, [](const RgEditOp& op) {
+		return op.kind == RgEditOpKind::appendAttachment
+			&& op.attachment.name == std::string{kSceneTlasResourceName};
+	}) == diPlan.ops.end());
+	// DI 的三条 g_tlas 读者（initial / spatial / final）各在 pass 载荷末尾带 asRead；temporal 没有。
+	for (const auto pass : {kRtgiDiInitialPassName, kRtgiDiSpatialPassName, kRtgiDiFinalPassName}) {
+		const auto op = std::ranges::find_if(diPlan.ops, [&](const RgEditOp& o) {
+			return o.kind == RgEditOpKind::insertPassBefore
+				&& o.pass.name == std::string{pass};
+		});
+		REQUIRE_MESSAGE(op != diPlan.ops.end(), "DI pass 没落图：" << pass);
+		REQUIRE_FALSE(op->pass.inputs.empty());
+		CHECK_MESSAGE(op->pass.inputs.back().attachment
+				== std::string{kSceneTlasResourceName}, "DI pass 末尾少了 asRead：" << pass);
+		CHECK(op->pass.inputs.back().usage == RgUsage::asRead);
+	}
+	const auto temporalOp = std::ranges::find_if(diPlan.ops, [](const RgEditOp& o) {
+		return o.kind == RgEditOpKind::insertPassBefore
+			&& o.pass.name == std::string{kRtgiDiTemporalPassName};
+	});
+	REQUIRE(temporalOp != diPlan.ops.end());
+	CHECK(std::ranges::find_if(temporalOp->pass.inputs, [](const RgPassAttachment& in) {
+		return in.attachment == std::string{kSceneTlasResourceName};
+	}) == temporalOp->pass.inputs.end());
+	RgGraphDesc afterDi = afterTrace;
+	CHECK_FALSE(applyFeaturePlan(afterDi, diPlan).refused());
+	CHECK(std::ranges::count_if(afterDi.attachments, [](const RgAttachmentDesc& a) {
+		return a.name == std::string{kSceneTlasResourceName};
+	}) == 1);
+
+	// 另一条路径：两枚形状源直接跑在同一张 desc 上（旧链 / 编辑器重放的形态），再整体 diff 回
+	// base。🔴 非幂等追加会在这里产出**两条** appendAttachment(scene_tlas)，第二条 apply 时
+	// 撞 nameCollision（本用例因此是那条变异的机器判据）。
+	RgGraphDesc both = base;
+	REQUIRE(decorateRtgiTracePass(both, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false,
+		/*nrdShape=*/false));
+	REQUIRE(decorateRtgiDiPass(both));
+	CHECK(std::ranges::count_if(both.attachments, [](const RgAttachmentDesc& a) {
+		return a.name == std::string{kSceneTlasResourceName};
+	}) == 1);
+	const auto bothOps = diffPlans(base, both);
+	REQUIRE(bothOps.has_value());
+	RgGraphDesc appliedBoth = base;
+	CHECK_FALSE(applyFeaturePlan(appliedBoth, RgFeaturePlan{.ops = *bothOps}).refused());
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // 组 3：真实入口口径（adoptFeature / compileFeatures skip / A→B→A）
 // ═══════════════════════════════════════════════════════════════════════════

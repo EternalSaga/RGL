@@ -11,10 +11,12 @@ import rlstd;
 //
 // 本分区留的是「跨链共用、**不认名字只认角色**、且**会改 desc** 的装饰动作」：depth 借还
 // （`borrowDepthFromPriorWriter` = 查到前驱写者后顺手把它的 storeOp 改成 store）+ 帧末 commit
-// blit 翻译（`appendCommitBlits`，纯机械翻译，不认附件名、不认是哪条链）。消费方 =
+// blit 翻译（`appendCommitBlits`，纯机械翻译，不认附件名、不认是哪条链）+ P3a2a 起的一对 AS
+// 声明原语（`appendAccelerationStructureAttachment` / `appendAccelerationStructureRead`：
+// 资源名仍由调用点给，本分区不认具体名字）。消费方 =
 // `:decorate_di` / `:decorate_rtgi` / `:decorate_rtgi_nrd` 三条链；「哪些提交、什么顺序、由哪枚
 // 门决定」留在各链自己的表里。失效形态同轴 = 「借错了写者 / 忘了改 storeOp / blit 两端 usage
-// 写反」，与「某个装饰器插错位置」不同轴。
+// 写反 / AS 声明重复或漏」，与「某个装饰器插错位置」不同轴。
 // ⚠ `:decorate` 分区已于 T10（2026-12-08）随 shadow base finalize 搬进 `:builtin` 而删除；
 //   它删前也已不消费本分区（P2-c 第二半 / §7 T7b1 删掉 `decorateTaaPass` 之后，本分区只剩
 //   picking / highlight / shadow / ao_apply 四枚，都不借 depth、也没有帧末 commit；taa 那份
@@ -86,6 +88,46 @@ export void appendCommitBlits(RgGraphDesc& desc, std::span<const RgHistoryCommit
 				.usage = RgUsage::transferWrite}},
 			.inputs = {RgPassAttachment{.attachment = std::string{c.source},
 				.usage = RgUsage::transferRead}}});
+}
+
+/**
+ * **幂等**申报一枚 AS 附件（P3a2a：第一个图内 AS 客户 = `scene_tlas`）。
+ *
+ * 两枚 RTGI 形状源（`:decorate_rtgi` 的 trace 与 `:decorate_di`）都调它，而同一个 desc 可能
+ * 已经被前一枚落过这枚附件（生产路径 = trace plan 先落图、DI plan 再复制它；测试里两条旧
+ * 装饰器也常先后跑在同一个 desc 上）⟹ 同名已存在时**不追加**。非幂等的后果不是重复声明那么
+ * 轻：后一枚的 `appendAttachment` op 会在 `applyFeaturePlan` 撞 `nameCollision`（双 RTGI 档
+ * 直接拒），而图里两份同名附件还会让按名定位的每一条判据静默指错。
+ *
+ * 只回答"这枚声明在不在"：句柄 / 设备地址 / 尺寸全归 `RtAssembly`，图不持也不问
+ * （`RgAttachmentKind::accelerationStructure` 契约②）。
+ * @param desc 图声明（原地追加）
+ * @param name AS 资源名（调用点给；本分区不认具体资源名）
+ */
+export void appendAccelerationStructureAttachment(RgGraphDesc& desc, std::string_view name) {
+	if (std::ranges::any_of(desc.attachments,
+			[&](const RgAttachmentDesc& a) { return a.name == name; }))
+		return;
+	desc.attachments.push_back(RgAttachmentDesc{
+		.name = std::string{name}, .kind = RgAttachmentKind::accelerationStructure});
+}
+
+/**
+ * 给一条 pass **末尾**追加 AS 的 `asRead` 输入（P3a2a）。
+ *
+ * 追加在末尾 = 既有纪律（不插首位，别改 `sampledColorName` 的「首个 sampleRead 色附件」语义；
+ * AS 不是色附件，但纪律不按今天恰好查不到而放宽）。幂等：同一 pass 已引用过同一 AS 的
+ * asRead 就不再加（`applyAppendInput` 对重复读边报 `nameCollision`，而形状源可能被调两次）。
+ * @param pass 目标 pass（原地追加输入）
+ * @param name AS 资源名（调用点给）
+ */
+export void appendAccelerationStructureRead(RgPassDesc& pass, std::string_view name) {
+	if (std::ranges::any_of(pass.inputs, [&](const RgPassAttachment& in) {
+			return in.attachment == name && in.usage == RgUsage::asRead;
+		}))
+		return;
+	pass.inputs.push_back(
+		RgPassAttachment{.attachment = std::string{name}, .usage = RgUsage::asRead});
 }
 
 }  // namespace RGL

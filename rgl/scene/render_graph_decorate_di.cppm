@@ -79,6 +79,11 @@ bool decorateRtgiDiPass(RgGraphDesc& desc) {
 		return false;
 	const auto depthAtt = borrowDepthFromPriorWriter(desc, *lightIdx);
 	const std::string depthName = depthAtt.value_or(std::string{kDepthName});
+	// ── P3a2a：场景 TLAS 进图（附件 + 真读它的 pass 的 asRead 边）──
+	// owner 仍是 `RtAssembly`，构建写是图外工作项；图内只声明读边（AS 无布局 ⟹ 不产 barrier、
+	// 不进 beginRendering）。幂等追加：本形状源可能在 trace 已落图（带着 scene_tlas）的 desc
+	// 上后跑，重复 append 会让 `applyFeaturePlan` 撞 nameCollision。
+	appendAccelerationStructureAttachment(desc, kSceneTlasResourceName);
 	// 消费者边：deferred `light` pass 采 `rtgi_di_out`（binding 57）。这条边同时承担
 	// ① 布局：final 的 storage write（eGeneral）→ light 的 sampled read（SRO）；
 	// ② 「图里真有消费者」这件事的声明——没有它，DI 的输出只被写、没人读，装饰器自己
@@ -161,6 +166,13 @@ bool decorateRtgiDiPass(RgGraphDesc& desc) {
 		final.inputs.push_back(RgPassAttachment{.attachment = std::string{name},
 			.usage = RgUsage::sampleRead});
 	addGBufferInputs(final, depthName);
+
+	// P3a2a：`g_tlas` 的读边只给真的声明它的三条（binding 4 / 10 / 8）。
+	// 🔴 `rtgi_di_temporal` 不在内：它追的是 `g_prevTlas0/1`（previous ring），那是下一刀
+	//   P3a2b 的事。asRead 追加在末尾：既有输入次序不动（先例 = 消费者色边那条纪律）。
+	appendAccelerationStructureRead(initial, kSceneTlasResourceName);
+	appendAccelerationStructureRead(spatial, kSceneTlasResourceName);
+	appendAccelerationStructureRead(final, kSceneTlasResourceName);
 
 	const std::array<RgPassDesc, 4> ordered{initial, temporal, spatial, final};
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(*lightIdx), ordered.begin(),

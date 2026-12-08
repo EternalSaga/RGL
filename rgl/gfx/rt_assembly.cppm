@@ -113,10 +113,11 @@ import coordinate_rebase;  // 实例世界矩阵的「绝对 → RT 原点空间
  * ## 图资源表里的名字（§P3a1）
  *
  * 装配层把 `scene_tlas`（`kSceneTlasResourceName`）注册进 `render_graph` 的 AS 注册表
- * （`registerAccelerationStructure`），`rtgi.dynamic_tlas` 的工作项申报声明它是 `asBuildWrite`
+ * （`registerAccelerationStructure`，在编译图之前；P3a2a 起 GI/DI 的图形态以 `asRead` 引用
+ * 它），`rtgi.dynamic_tlas` 的工作项申报声明它是 `asBuildWrite`
  * 的写资源。**名字注册不改变所有权**：句柄 / 设备地址 / 背身仍只在本类手里，图不问这些值。
- * P3a2 才把真实 TLAS 生命周期与 barrier 预言机接进图；本刀（P3a1）只落模型面与声明面，
- * build/refit 行为一行未改。
+ * P3a2b 才把真实 TLAS 生命周期（previous ring）与 barrier 预言机接进图；build/refit 行为
+ * 一行未改。
  */
 
 namespace RGL {

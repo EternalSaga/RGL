@@ -196,6 +196,28 @@ constexpr RtgiDenoiseTailNames rtgiDenoiseTailNames(bool nrdTail) {
 }
 
 /**
+ * P3a2a：给本链里**真的读 `g_tlas`** 的 pass 末尾追加 `scene_tlas / asRead` 声明边。
+ *
+ * 表 = shader 侧事实（逐文件对过 `g_tlas` 的声明），**不随门增减**：门只决定某条 pass 在不在
+ * 图里，在就补边、不在就跳过（循环遍历已插好的 pass，天然按在场集合）。
+ *  · 对照臂：`rtgi_trace`、`rtgi_skynee`（门 `rtgi.sky_nee` 时在场；binding 0，追天空射线）；
+ *  · ReSTIR 臂：`restir_init`、`restir_spatial`、`restir_resolve`。
+ * 🔴 `restir_temporal` **不读** `g_tlas`（历史重投影不追射线）⟹ 不在表里。加进来 = 一条无人
+ * 使用的声明边，而"多声明"与"少声明"在 P3a2b 的 barrier 预言机下都会变成差异账。
+ * 本函数幂等（`appendAccelerationStructureRead` 自己防重复）。
+ * @param desc 图声明（pass 已插好之后调用：边追加在各 pass 输入清单的末尾）
+ */
+void appendSceneTlasReads(RgGraphDesc& desc) {
+	static constexpr std::array<std::string_view, 5> kSceneTlasReaders{
+		kRtgiTracePassName, kRtgiSkyNeePassName, kRestirInitPassName,
+		kRestirSpatialPassName, kRestirResolvePassName};
+	for (auto& pass : desc.passes)
+		if (std::ranges::any_of(kSceneTlasReaders,
+				[&](std::string_view n) { return pass.name == n; }))
+			appendAccelerationStructureRead(pass, kSceneTlasResourceName);
+}
+
+/**
  * 实时链的**后半段**（[NRD pack] + à-trous 三轮 + [NRD unpack] + 全分辨率上采样 + 消费者边 +
  * 帧末提交）。
  *
@@ -912,6 +934,13 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 	const auto depthAtt = borrowDepthFromPriorWriter(desc, *lightIdx);
 	const std::string depthName = depthAtt.value_or(std::string{kDepthName});
 
+	// ── P3a2a：场景 TLAS 进图（附件 + 真读它的 pass 的 asRead 边）──
+	// `scene_tlas` 的 owner 仍是 `RtAssembly`（图只声明"这个名字归它"），构建写是图外工作项
+	// `rtgi.dynamic_tlas` 的 `asBuildWrite`。图内这一刀只加**读**边：AS 无布局 ⟹ 不产 barrier、
+	// 不进 beginRendering，画面逐位不变（`649ede97e5f6d2f7` 是这条的像素锚）。
+	// 幂等追加：DI 形状源可能在同一张 desc 上后跑（它复制的是 trace 已落图的 desc）。
+	appendAccelerationStructureAttachment(desc, kSceneTlasResourceName);
+
 	// 全部附件的申报（规格/分工的逐条理由住在 helper 与常量族注释里；门开的 signal_nee 在这一份里）。
 	// 🔴 P2a 的分通道档合取在这里折**一次**（四个裸 bool 只在这里同时在手上），同真同退的两件
 	//   事 = 附件申报（下面那行的末实参）与 resolve 的第三条输出边（`insertRestirPasses`）。
@@ -933,6 +962,8 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 			insertRestirPasses(desc, *lightIdx, depthName, spatial, rtgiHitDistName(nrdShape),
 				rtgiFixedVarianceName(splitTailArm)),
 			depthName, /*restir=*/true, spatial, nrdShape, splitTailArm);
+		// 生产段已插好：给真读 g_tlas 的 pass 补 asRead 声明边（表与理由 → appendSceneTlasReads）。
+		appendSceneTlasReads(desc);
 		return true;
 	}
 
@@ -945,6 +976,8 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 	appendRtgiDenoiseTail(desc, insertRtgiLegacyPasses(desc, *lightIdx, depthName, skyNee),
 		depthName, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false,
 		/*splitTail=*/false);
+	// 同实验臂：生产段已插好，补 asRead 声明边（对照臂的读者 = trace + 门开时的 skynee）。
+	appendSceneTlasReads(desc);
 	return true;
 }
 

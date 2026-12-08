@@ -195,6 +195,8 @@ void addAoGiImplementations(RgFeatureCatalog& catalog) {
 		.requiresCapabilities = {RgCapabilityKey::rayTracing,
 			RgCapabilityKey::accelerationStructure, RgCapabilityKey::rtgiBake},
 		.providesPassPrefixes = {"rtgi_", "restir_"},
+		// P3a2a：`scene_tlas` 不匹配任何前缀 ⟹ 必须逐名申报（本特性是它的图内落图者）。
+		.providesAttachments = {std::string{kSceneTlasResourceName}},
 		.providesAttachmentPrefixes = {"rtgi_", "restir_"},
 		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 }
@@ -272,6 +274,9 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 			RgCapabilityKey::accelerationStructure, RgCapabilityKey::rtgiBake},
 		.after = {"gi.realtime"},
 		.providesPassPrefixes = {"rtgi_di_"},
+		// P3a2a：同 gi.realtime——`scene_tlas` 无前缀可匹配，逐名申报。它与 gi.realtime
+		// 都可能先落图（di_point 档 = baked GI + DI），谁先落谁负责申报，目录两边都写。
+		.providesAttachments = {std::string{kSceneTlasResourceName}},
 		.providesAttachmentPrefixes = {"rtgi_di_"},
 		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 	// S4b-1：TLAS 逐帧 refit 的帧首段申报归位（旧表由 Renderer 硬编码）。它蕴含 rtgi.enabled
