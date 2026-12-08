@@ -13,8 +13,9 @@ import render_graph_features;  // RgFeatureCatalog / RgGraphState / RgResolution
 // （`shadow.izb` / `rtgi.dynamic_tlas` / `rtgi.bake`）、关档与行为档（`aa.off` / `ao.ssao` /
 // `gi.baked` / `contact_shadow.off` / `point_shadows.off`）、RTGI trace 的五枚分支门（只进
 // `RgPlanInput::activeFeatures`，改图的是 `planRtgiTrace`）、基础图构造（`shadow.*` 四档，
-// 见 docs/渲染图重构_长程计划.md §3「无条件 base 图」）、只登记归属（`diagnostics.highlight`，
-// 配方走 `RgHighlightPlan`，动态撤回要 `RgStoreOpPatch::originalStoreOp`）。有人 adopt 它们时
+// 见 docs/渲染图重构_长程计划.md §3「无条件 base 图」）、只登记归属（`diagnostics.highlight`
+// 的 plan 已住 `:plans_highlight`，T9a 故意不登记、生产仍走旧配方；T9b 接线，配方走
+// `RgHighlightPlan`，动态撤回要 `RgStoreOpPatch::originalStoreOp`）。有人 adopt 它们时
 // `adoptFeature` 返回 `legacyNotPlanned` 出声，不静默跳过。⚠ 码名里的 "legacy" 是历史口径：
 // 今天"表外"不等于"还没迁"（改码名要连 RPC 与测试一起，本任务不动）。
 // 复杂链（RTGI）的 plan 是「复制 desc → 旧装饰器当形状源 → `diffPlans`」的桥 —— 桥是计划
@@ -53,6 +54,18 @@ export struct RgEditOp {
 	RgStoreOp storeOp = RgStoreOp::store;  ///< patchStoreOp：改成什么
 	std::string newName;          ///< replacePassIdentity：新 pass 名
 	std::string newState;         ///< replacePassIdentity：新 state 名
+	/**
+	 * patchStoreOp 专用：**申报的前值**。
+	 * - `nullopt` = 不核对（既有 plan 全走这条：它们只表达「改成什么」）；
+	 * - 有值 = `applyFeaturePlan` 必须先看到目标 output 的当前值 == 本值才落，否则拒绝
+	 *   （`invalidEdit`，消息点名 pass / 附件 / 当前值 / 申报值）。
+	 *
+	 * 为什么需要：可逆配方（highlight）要在**算计划时**读原值、落计划时核对它——图在两步
+	 * 之间被改过就拒绝，而不是把过期计划静默落成一张编译得过、语义却错的图。
+	 * 与 `RgStoreOpPatch::originalStoreOp` 是同一条信息的不同宿主（那个是运行期申报单，
+	 * 这个是编译期 op）；原值只在 pristine desc 上问得到，落下去就再也问不到。
+	 */
+	std::optional<RgStoreOp> expectedOriginal;
 };
 
 /** 一份特性计划：只读 `const RgGraphDesc&` 算出来的编辑操作；不直接改图。 */
@@ -130,6 +143,29 @@ export [[nodiscard]] RgFeaturePlan planRtgiDi(const RgGraphDesc& desc,
  * @return 编辑 ops；无 opaque+depth 锚点 / depth 附件名不可得 = 拒绝
  */
 export [[nodiscard]] RgFeaturePlan planDiagnosticsPicking(const RgGraphDesc& desc,
+	const RgPlanInput& input);
+
+/**
+ * 诊断高亮的计划函数（T9a）：显式 ops —— 在成片消费者之前插一条 highlight pass，
+ * 必要时把前驱 depth 写者的 storeOp 补成 store（**带申报原值**，见
+ * `RgEditOp::expectedOriginal`）。与旧配方 `planHighlightDecoration` 逐字段等价
+ * （等价基准 = `tests/test_render_graph_feature_compiler.cppm` 组 8）。
+ *
+ * 与 `planDiagnosticsPicking` 同属诊断，但**失效形态不同轴**：picking 缺的是 depth 锚点
+ * （opaque+depthWrite 的 pass）；highlight 缺的是成片消费者 / 前驱 depth 写者，而且它要一条
+ * 带原值的 storeOp 补丁（可逆配方撤回时要还原的那个值）：
+ * - 无「写 swapchain 且 sampleRead 色附件」的 pass → `missingRole`（anchor `sceneColor`）；
+ * - 插入点之前无人写 depth → `missingRole`（anchor `depth`）。
+ *
+ * 次序**不在本函数里判**：它不调 `graphDecoratedTooLate`；highlight 的目录边
+ *（`after = {diagnostics.picking}` / `before = {链上五枚}`）与派生配方是 T9b。
+ * ⚠ 本刀不接线：`featurePlanFunction("diagnostics.highlight")` 仍返回 nullptr，
+ * 装配层仍用旧配方生产。
+ * @param desc 当前工作图（只读）
+ * @param input 计划输入（本计划忽略）
+ * @return 编辑 ops；锚点/前驱 depth 缺失 = 拒绝
+ */
+export [[nodiscard]] RgFeaturePlan planDiagnosticsHighlight(const RgGraphDesc& desc,
 	const RgPlanInput& input);
 
 /**

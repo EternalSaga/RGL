@@ -115,7 +115,7 @@ RgRefusal applyRedirectInput(RgGraphDesc& desc, const RgEditOp& op) {
 	return {};
 }
 
-/** patchStoreOp：目标 pass 上必须有那条 output。 */
+/** patchStoreOp：目标 pass 上必须有那条 output；带申报原值时先核对再落。 */
 RgRefusal applyPatchStoreOp(RgGraphDesc& desc, const RgEditOp& op) {
 	const auto targetIdx = findPassIndex(desc, op.targetPass);
 	if (!targetIdx)
@@ -128,6 +128,14 @@ RgRefusal applyPatchStoreOp(RgGraphDesc& desc, const RgEditOp& op) {
 	if (it == outputs.end())
 		return featureRefusal(RgRefusalCode::missingRole, op.targetAttachment, "output",
 			fmt::format("pass '{}' 没有 '{}' 这条输出", op.targetPass, op.targetAttachment));
+	// 申报原值的核对**必须先于写入**：不匹配 = 图在算计划与落计划之间被改过，拒绝而不是照改
+	//（照改 = 用过期计划产出一张编译得过、语义却错的图）。
+	if (op.expectedOriginal && it->storeOp != *op.expectedOriginal)
+		return featureRefusal(RgRefusalCode::invalidEdit, op.targetPass, op.targetAttachment,
+			fmt::format("pass '{}' 的附件 '{}'（{}）当前 storeOp = {}，申报原值是 {}："
+				"图在算计划与落计划之间被改过，拒绝按过期计划落图",
+				op.targetPass, op.targetAttachment, rgUsageName(op.usage),
+				rgStoreOpName(it->storeOp), rgStoreOpName(*op.expectedOriginal)));
 	it->storeOp = op.storeOp;
 	return {};
 }

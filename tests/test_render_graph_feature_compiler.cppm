@@ -11,7 +11,9 @@ module;
  *   ③ applyFeaturePlan 的锚点/名字/引用校验（每种 op 都有真实拒绝路径）；
  *   ④ 组 7 = 三枚字段访问器（`:model` 的 `visitXxxFields`）清单的**独立见证**：桥 / 编辑器
  *      摘要 / 本文件与 `test_render_graph_feature_rtgi_plan.cppm` 的 helper 都吃那一份清单，
- *      所以"从清单里删一格"必须靠一份**不来自被测代码**的期望字段名列表才会红。
+ *      所以"从清单里删一格"必须靠一份**不来自被测代码**的期望字段名列表才会红；
+ *   ⑤ 组 8 = highlight plan（T9a）：与旧可逆配方 `planHighlightDecoration` /
+ *      `applyHighlightPlan` 的逐字段等价（三张图）、两档拒绝面、带申报原值的 `patchStoreOp`。
  *
  * 变异红线（除组 7 自述的两条外）：把 `:model` 的任一枚 `visitXxxFields` 删一行 → 组 7 红；
  * 把访问器某一格的 a/b 值传错侧或数组下标写重 → 组 7 的「单格变异」用例红。
@@ -1302,6 +1304,61 @@ TEST_CASE("applyFeaturePlan：缺锚点 / 重名 / 缺引用 / 重复读边都�
 	CHECK(applyFeaturePlan(desc, ok).code == RgRefusalCode::nameCollision);
 }
 
+TEST_CASE("patchStoreOp 的申报原值 expectedOriginal：匹配才落，不匹配拒绝且图逐字段不变") {
+	// baseGraph 的 geometry 有一条 depth 输出，当前 storeOp = store；把它申报成
+	// dontCare 就是「图在算计划与落计划之间被改过」的形态（可逆配方的过期计划）。
+	RgGraphDesc desc = baseGraph();
+	const size_t geometryIdx = indexOfPass(desc, "geometry");
+	REQUIRE(geometryIdx != std::string_view::npos);
+	REQUIRE(outputOf(desc.passes[geometryIdx], std::string{kDepthName}) != nullptr);
+	REQUIRE(outputOf(desc.passes[geometryIdx], std::string{kDepthName})->storeOp
+		== RgStoreOp::store);
+
+	{  // ① 不匹配：invalidEdit，点名 pass / 附件 / 当前值 / 申报原值；图一个字节不动
+		RgGraphDesc d = desc;
+		const RgGraphDesc before = d;
+		RgFeaturePlan plan;
+		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
+			.targetPass = "geometry", .targetAttachment = std::string{kDepthName},
+			.usage = RgUsage::depthWrite, .storeOp = RgStoreOp::store,
+			.expectedOriginal = RgStoreOp::dontCare});
+		const RgRefusal refusal = applyFeaturePlan(d, plan);
+		REQUIRE(refusal.refused());
+		CHECK(refusal.code == RgRefusalCode::invalidEdit);
+		CHECK(refusal.feature == "geometry");
+		CHECK(refusal.anchor == std::string{kDepthName});
+		CHECK(refusal.message.find("geometry") != std::string::npos);
+		CHECK(refusal.message.find(std::string{kDepthName}) != std::string::npos);
+		CHECK(refusal.message.find("当前 storeOp = store") != std::string::npos);
+		CHECK(refusal.message.find("申报原值是 dontCare") != std::string::npos);
+		checkSameGraph(before, d);  // 先核对再落：不能改一半
+	}
+
+	{  // ② 匹配：照改（store → dontCare）
+		RgGraphDesc d = desc;
+		RgFeaturePlan plan;
+		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
+			.targetPass = "geometry", .targetAttachment = std::string{kDepthName},
+			.usage = RgUsage::depthWrite, .storeOp = RgStoreOp::dontCare,
+			.expectedOriginal = RgStoreOp::store});
+		REQUIRE_FALSE(applyFeaturePlan(d, plan).refused());
+		CHECK(outputOf(d.passes[geometryIdx], std::string{kDepthName})->storeOp
+			== RgStoreOp::dontCare);
+		CHECK(d.passes.size() == desc.passes.size());
+	}
+
+	{  // ③ nullopt = 不核对（既有 plan 全走这条）：当前 store 也照样改成 dontCare
+		RgGraphDesc d = desc;
+		RgFeaturePlan plan;
+		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
+			.targetPass = "geometry", .targetAttachment = std::string{kDepthName},
+			.usage = RgUsage::depthWrite, .storeOp = RgStoreOp::dontCare});
+		REQUIRE_FALSE(applyFeaturePlan(d, plan).refused());
+		CHECK(outputOf(d.passes[geometryIdx], std::string{kDepthName})->storeOp
+			== RgStoreOp::dontCare);
+	}
+}
+
 TEST_CASE("editOpName：每种 op 都有非空名字") {
 	const std::array<RgEditOpKind, 8> kinds{RgEditOpKind::appendAttachment,
 		RgEditOpKind::insertPassBefore, RgEditOpKind::insertPassAfter, RgEditOpKind::appendPass,
@@ -1718,6 +1775,152 @@ TEST_CASE("访问器逐格送值：单格变异必须恰好被看见一格") {
 	groupsTail.compute.groups[2] = 0u;
 	checkFieldNames(passDiffFields(pass, groupsTail),
 		std::array<std::string_view, 1>{{"compute.groups[2]"}}, "pass 变异 compute.groups[2]");
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 组 8：T9a —— highlight plan（与旧可逆配方逐字段等价；本刀不接线）
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// 被测 = `planDiagnosticsHighlight` + `RgEditOp::expectedOriginal`。旧配方
+// `planHighlightDecoration` / `applyHighlightPlan` 本刀**未改**，在这里只当等价对照物。
+// 变异红线：
+// - 去掉 `applyPatchStoreOp` 的 `expectedOriginal` 核对 → 组 3 那条申报原值用例红；
+// - 补丁改成无条件发（store→store）→ 本组「真 deferred 零空补丁」与等价对账红；
+// - 锚点换成「首个采色 pass」→ 本组真 deferred 用例的 insertBefore / 色附件断言红。
+
+namespace {
+
+/** 带 ao pass 的合成图：ao 只采 depth（不是色消费者），成片消费者仍是 tonemap。 */
+RgGraphDesc consumerWithAo() {
+	RgGraphDesc d = consumerSkeleton(RgStoreOp::dontCare);
+	d.attachments.push_back(RgAttachmentDesc{.name = std::string{kAoName},
+		.kind = RgAttachmentKind::offscreen, .format = std::string{kAoFormat}});
+	d.passes.insert(d.passes.begin() + 1,
+		RgPassDesc{.name = "ao", .kind = RgPassKind::drawLight, .state = "ao",
+			.outputs = {RgPassAttachment{.attachment = std::string{kAoName},
+				.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::clear,
+				.storeOp = RgStoreOp::store}},
+			.inputs = {RgPassAttachment{.attachment = std::string{kDepthName},
+				.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
+				.storeOp = RgStoreOp::store}}});
+	return d;
+}
+
+/**
+ * 同一张图上：新 plan 落图结果 vs 旧配方落图结果逐字段相同，且 ops 与申报单逐条对账
+ *（pass / insertBefore / 补丁的 passName·attachment·usage·newStoreOp·originalStoreOp）。
+ */
+void checkHighlightPlanEquivalent(const RgGraphDesc& base) {
+	const RgHighlightPlan recipe = planHighlightDecoration(base);
+	REQUIRE(recipe.applicable);
+	RgGraphDesc byRecipe = base;
+	REQUIRE(applyHighlightPlan(byRecipe, recipe));
+
+	const RgFeaturePlan plan = planDiagnosticsHighlight(base, RgPlanInput{});
+	REQUIRE_FALSE(plan.refusal.refused());
+	RgGraphDesc byPlan = base;
+	REQUIRE_FALSE(applyFeaturePlan(byPlan, plan).refused());
+	checkSameGraph(byRecipe, byPlan);
+
+	const RgEditOp* insert = nullptr;
+	std::vector<const RgEditOp*> patches;
+	for (const auto& op : plan.ops) {
+		if (op.kind == RgEditOpKind::insertPassBefore)
+			insert = &op;
+		else if (op.kind == RgEditOpKind::patchStoreOp)
+			patches.push_back(&op);
+		else
+			CHECK_MESSAGE(false, "highlight plan 产出了不该有的 op: " << editOpName(op.kind));
+	}
+	REQUIRE(insert != nullptr);
+	CHECK(insert->anchor == recipe.decl.insertBefore);
+	checkSamePass(insert->pass, recipe.decl.pass, 0);
+	REQUIRE(patches.size() == recipe.decl.patches.size());
+	for (size_t i = 0; i < patches.size(); ++i) {
+		const RgStoreOpPatch& want = recipe.decl.patches[i];
+		CHECK(patches[i]->targetPass == want.passName);
+		CHECK(patches[i]->targetAttachment == want.attachment);
+		CHECK(patches[i]->usage == want.usage);
+		CHECK(patches[i]->storeOp == want.newStoreOp);
+		REQUIRE(patches[i]->expectedOriginal.has_value());
+		CHECK(*patches[i]->expectedOriginal == want.originalStoreOp);
+	}
+}
+
+}  // namespace
+
+TEST_CASE("highlight plan 与旧配方逐字段等价：合成 forward / 内建 deferred / 带 ao 的图") {
+	checkHighlightPlanEquivalent(consumerSkeleton(RgStoreOp::dontCare));  // forward 形状：depth 要补丁
+	checkHighlightPlanEquivalent(deferredRenderGraphDesc());             // 内建：前驱本来就 store
+	checkHighlightPlanEquivalent(consumerWithAo());  // ao 只读 depth，不得被当成色消费者
+
+	// ao 只读 depth：插入点仍是成片消费者 tonemap、写的仍是 scene_hdr（不被 ao 提前）。
+	const RgFeaturePlan aoPlan = planDiagnosticsHighlight(consumerWithAo(), RgPlanInput{});
+	REQUIRE_FALSE(aoPlan.refusal.refused());
+	const auto insertIt = std::ranges::find_if(aoPlan.ops,
+		[](const RgEditOp& op) { return op.kind == RgEditOpKind::insertPassBefore; });
+	REQUIRE(insertIt != aoPlan.ops.end());
+	CHECK(insertIt->anchor == "tonemap");
+	REQUIRE_FALSE(insertIt->pass.outputs.empty());
+	CHECK(insertIt->pass.outputs[0].attachment == std::string{kSceneHdrName});
+}
+
+TEST_CASE("highlight plan 的拒绝面：无成片消费者 / 有消费者但无前驱 depth 写者（拒绝且不动图）") {
+	{  // 无「写 swapchain 且采色」的 pass ⟹ 无成片可叠加
+		RgGraphDesc d = consumerSkeleton(RgStoreOp::store);
+		d.passes.back().outputs.clear();  // tonemap 不再上屏
+		const RgGraphDesc before = d;
+		const RgFeaturePlan plan = planDiagnosticsHighlight(d, RgPlanInput{});
+		REQUIRE(plan.refusal.refused());
+		CHECK(plan.refusal.code == RgRefusalCode::missingRole);
+		CHECK(plan.refusal.feature == "diagnostics.highlight");
+		CHECK(plan.refusal.anchor == "sceneColor");
+		CHECK(plan.ops.empty());
+		checkSameGraph(before, d);  // 纯函数：算计划不动图
+	}
+	{  // 有消费者，但插入点之前没人写 depth ⟹ 高亮会糊成一片
+		RgGraphDesc d = consumerSkeleton(RgStoreOp::store);
+		REQUIRE(d.passes.front().outputs.size() == 2);
+		d.passes.front().outputs.pop_back();  // geometry 不再写 depth
+		const RgGraphDesc before = d;
+		const RgFeaturePlan plan = planDiagnosticsHighlight(d, RgPlanInput{});
+		REQUIRE(plan.refusal.refused());
+		CHECK(plan.refusal.code == RgRefusalCode::missingRole);
+		CHECK(plan.refusal.feature == "diagnostics.highlight");
+		CHECK(plan.refusal.anchor == "depth");
+		CHECK(plan.ops.empty());
+		checkSameGraph(before, d);
+	}
+}
+
+TEST_CASE("highlight plan 喂真 deferred 图：锚 = tonemap、写 scene_hdr、借 depth、零空补丁") {
+	// 变异红线（2026-10-18 高亮破口那条）：锚点换回「首个采色 pass」→ insertBefore 变 light、
+	// 色附件变 gbuffer_albedo → 下面两条同时红。
+	const RgGraphDesc d = deferredRenderGraphDesc();
+	const RgFeaturePlan plan = planDiagnosticsHighlight(d, RgPlanInput{});
+	REQUIRE_FALSE(plan.refusal.refused());
+	// 内建图前驱 = transparent（本来就 store）⟹ 不该发 store→store 的空补丁。
+	REQUIRE(plan.ops.size() == 1);
+	const RgEditOp& insert = plan.ops[0];
+	CHECK(insert.kind == RgEditOpKind::insertPassBefore);
+	CHECK(insert.anchor == "tonemap");
+	CHECK(insert.pass.name == "highlight");
+	CHECK(insert.pass.state == "highlight");
+	CHECK(insert.pass.drawSource == "opaque");
+	REQUIRE(insert.pass.outputs.size() == 2);
+	CHECK(insert.pass.outputs[0].attachment == std::string{kSceneHdrName});
+	CHECK(insert.pass.outputs[0].usage == RgUsage::colorWrite);
+	CHECK(insert.pass.outputs[0].loadOp == RgLoadOp::load);  // 保留成片，不是清
+	CHECK(insert.pass.outputs[0].storeOp == RgStoreOp::store);
+	CHECK(insert.pass.outputs[1].attachment == std::string{kDepthName});
+	CHECK(insert.pass.outputs[1].usage == RgUsage::depthWrite);
+	CHECK(insert.pass.outputs[1].loadOp == RgLoadOp::load);
+	CHECK(insert.pass.outputs[1].storeOp == RgStoreOp::store);
+	// 阳性锚点：落图后整图可编译。
+	RgGraphDesc applied = d;
+	REQUIRE_FALSE(applyFeaturePlan(applied, plan).refused());
+	INFO(errOf(compileRenderGraph(applied)));
+	CHECK(compileRenderGraph(applied).has_value());
 }
 
 }  // namespace RGL

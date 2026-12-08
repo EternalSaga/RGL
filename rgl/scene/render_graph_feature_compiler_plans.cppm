@@ -6,6 +6,7 @@ import render_graph_feature_compiler;
 import :helpers;
 import :plans_rtgi;     // S3a：RTGI 桥（planRtgiTrace）按职责另住一个分区
 import :plans_picking;  // S1b：诊断 picking（与链上简单特性失效形态不同轴，§7 T8 起同批由 compileFeatures 落图）
+import :plans_highlight;  // T9a：诊断 highlight（带申报原值的 storeOp 补丁；本刀不接线，见分区头）
 import :plans_meshlet;  // S4b-3b：图首 buffer-only compute pass（与图形 pass 的布局链职责不同轴）
 import rlstd;
 import render_graph;
@@ -442,7 +443,8 @@ RgFeaturePlanFn featurePlanFunction(std::string_view featureId) {
 		return planDiagnosticsPicking;  // S1b：显式 ops（§7 T8 起与链上特性同批由 compileFeatures 落图）
 	if (featureId == "meshlet_cull")
 		return planMeshletCull;  // S4b-3b：图首 bodyOwned compute pass
-	// shadow.* / diagnostics.highlight 永远没有 plan（S1b：行为性档 / 只登记归属）
+	// shadow.* 永远没有 plan（行为性档）；diagnostics.highlight 的 plan 已住
+	// :plans_highlight，T9a 故意不登记（生产仍走旧配方）——接线与目录边是 T9b。
 	return nullptr;
 }
 
