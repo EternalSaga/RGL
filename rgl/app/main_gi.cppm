@@ -313,7 +313,7 @@ void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
 }
 
 /**
- * 登记三轮 à-trous 的节点体（表 = `render_graph.cppm::kRtgiAtrousStages`；债-204 后只剩
+ * 登记三轮 à-trous 的节点体（表 = `render_graph_model.cppm::kRtgiAtrousStages`；债-204 后只剩
  * diffuse 一路）。
  *
  * ## 为什么这是一条缝（判据 = 职责，不是"调用方又长了"）
@@ -445,7 +445,7 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 			throw std::runtime_error(
 				"rtgi.nrd_shape=true 但 velocity RT 采样槽不在场——三条来源之一："
 				"deriveVelocityField 没把 rtgi.nrd_shape 纳入（aa=off 时不会有速度场）、"
-				"decorateVelocityPass 没落图、assembleHdrAoChain 没领槽；pack 的 motion 通道"
+				"velocity 的 plan 没落图、assembleHdrAoChain 没领槽；pack 的 motion 通道"
 				"会读到未初始化描述符");
 		velocitySlot = *slot;
 	}

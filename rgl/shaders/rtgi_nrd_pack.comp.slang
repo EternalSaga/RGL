@@ -21,7 +21,7 @@
 //     （`runtime_config.cppm::deriveVelocityField`），所以 `aa=off` / `aa=taa` 下也有这张图。
 //     它只补偿相机运动 + 场景整体自旋，**没有逐物体运动**（per-entity 动画是债-35 的另一半）。
 //     🔴 图侧把 `velocity` 声明成本 pass 的输入边、且 velocity pass 排在 pack **之前**
-//     （`decorateVelocityPass` 的插入点 + `rtgiNrdPackPassDesc` 的末尾那条边）：漏掉任一，
+//     （velocity plan 的插入点 + `rtgiNrdPackPassDesc` 的末尾那条边）：漏掉任一，
 //     pack 读到的是上一帧的速度场，NRD 按旧位移重投影（静态机位看不出来，一动就拖）。
 //   · **真** —— radiance.w = hitDist（P1，2026-11-17）。来源 = 输入 9 `rtgi_hitdist`：
 //     `restir_resolve` 交的**原始世界米制**命中距离（被选中的那条 reservoir 样本到接收面的

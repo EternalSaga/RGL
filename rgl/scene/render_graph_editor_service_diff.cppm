@@ -71,33 +71,74 @@ std::string_view computeDispatchName(RgComputeDispatch dispatch) {
 	return "?";  // 不可达（穷尽）
 }
 
-/** 一条 pass 附件引用喂进摘要的四枚字段（读/写两侧同尺）。 */
-void appendPassAttachment(std::string& canonical, const RgPassAttachment& ref) {
-	rgAppendCanonicalField(canonical, ref.attachment);
-	rgAppendCanonicalField(canonical, rgUsageName(ref.usage));
-	rgAppendCanonicalField(canonical, rgLoadOpName(ref.loadOp));
-	rgAppendCanonicalField(canonical, rgStoreOpName(ref.storeOp));
+/**
+ * 摘要侧的「一枚字段值 → 可读串」口径（与单源化之前**逐字相同**）：字符串原样、枚举各吃自己的
+ * 名字函数、`bool` 吃 "1"/"0"、其余数字吃 `std::to_string`。
+ *
+ * 🔴 访问器里出现本函数没登记的字段类型 ⟹ 下面那条 `static_assert` 编译不过 = 逼着本文件回答
+ *    「它进摘要拼成什么串」。不许加通配兜底：枚举兜成数字 = 图哈希字节漂了而没人回答过这个问题。
+ * ⚠ `kindName` / `rgUsageName` / `rgLoadOpName` / `rgStoreOpName` 住主接口（审计 D1/D2 单源化），
+ *    只有 `computeDispatchName` 还没进那一族（见它的注释），故仍走本文件的本地表。
+ */
+template <typename T>
+void appendCanonicalValue(std::string& canonical, const T& value) {
+	using Field = std::remove_cvref_t<T>;
+	if constexpr (std::is_same_v<Field, std::string>)
+		rgAppendCanonicalField(canonical, value);
+	else if constexpr (std::is_same_v<Field, RgAttachmentKind>)
+		rgAppendCanonicalField(canonical, kindName(value));
+	else if constexpr (std::is_same_v<Field, RgPassKind>)
+		rgAppendCanonicalField(canonical, kindName(value));
+	else if constexpr (std::is_same_v<Field, RgComputeDispatch>)
+		rgAppendCanonicalField(canonical, computeDispatchName(value));
+	else if constexpr (std::is_same_v<Field, RgUsage>)
+		rgAppendCanonicalField(canonical, rgUsageName(value));
+	else if constexpr (std::is_same_v<Field, RgLoadOp>)
+		rgAppendCanonicalField(canonical, rgLoadOpName(value));
+	else if constexpr (std::is_same_v<Field, RgStoreOp>)
+		rgAppendCanonicalField(canonical, rgStoreOpName(value));
+	else if constexpr (std::is_same_v<Field, bool>)
+		rgAppendCanonicalField(canonical, value ? "1" : "0");
+	else if constexpr (std::is_arithmetic_v<Field>)
+		rgAppendCanonicalField(canonical, std::to_string(value));
+	else
+		static_assert(sizeof(Field) == 0,
+			"摘要缺这枚字段类型的可读名口径（不许通配兜底：枚举兜成数字 = 图哈希字节漂）");
 }
 
-/** 活动图摘要的本体：canonical string（长度前缀字段）→ FNV-1a 64 → 16 位十六进制。 */
+/**
+ * 一条 pass 附件引用喂进摘要的字段（读/写两侧同尺）。字段清单 = 主接口 `:model` 的
+ * `visitPassAttachmentFields`，本文件不再手抄。
+ *
+ * 🔴 **`clear.*` 现状不进摘要**（长程计划 §4 P3 第 3 条的待裁决不对称：输入边的
+ *    load/store/clear 无语义、输出边的 clear 没进 hash）。裁决前口径不许顺手改，所以这里
+ *    **显式忽略**这几格，而不是从访问器清单里删掉它们——桥与两份测试 helper 都要比 `clear`。
+ * ⚠ 摘要是单侧计算：访问器只有成对协议，同一对象传两次、只吃 b 值。
+ */
+void appendPassAttachment(std::string& canonical, const RgPassAttachment& ref) {
+	visitPassAttachmentFields(ref, ref,
+		[&](std::string_view field, const auto&, const auto& value) {
+			if (field.starts_with("clear."))
+				return;  // 见上面那条口径说明
+			appendCanonicalValue(canonical, value);
+		});
+}
+
+/**
+ * 活动图摘要的本体：canonical string（长度前缀字段）→ FNV-1a 64 → 16 位十六进制。
+ * 字段清单与顺序 = 主接口 `:model` 的 `visitPassFields` / `visitPassAttachmentFields`
+ * （`entryState` = 软影档唯一的切换载体、`compute.*` 四格 = 执行器三分支与 explicitGroups 组数
+ * 的载体，都在访问器里，摘要看不见 = 图变了而 hash 不变）。
+ * `outputs` / `inputs` 两枚标签与「容器逐条 append」是本函数自己的口径（成对访问器只管标量，
+ * 分两层，见 `visitPassFields` 的注释）。
+ */
 std::string computeActiveGraphHash(const RgGraphDesc& desc) {
 	std::string canonical;
 	for (const auto& pass : desc.passes) {
-		rgAppendCanonicalField(canonical, pass.name);
-		rgAppendCanonicalField(canonical, kindName(pass.kind));
-		rgAppendCanonicalField(canonical, pass.state);
-		rgAppendCanonicalField(canonical, pass.entryState);   // 软影档只改它：漏掉 = 摘要看不见切换
-		rgAppendCanonicalField(canonical, pass.drawSource);
-		for (const auto value : pass.viewport)
-			rgAppendCanonicalField(canonical, std::to_string(value));
-		// compute 声明也是图事实：pass 名不变而 dispatch 档/组数/sizeFrom 变了，图就是变了。
-		// （节点体本身不在 desc 里，图只登记这三件；它们必须进摘要。）
-		rgAppendCanonicalField(canonical, computeDispatchName(pass.compute.dispatch));
-		for (const auto value : pass.compute.workgroup)
-			rgAppendCanonicalField(canonical, std::to_string(value));
-		rgAppendCanonicalField(canonical, pass.compute.sizeFrom);
-		for (const auto value : pass.compute.groups)
-			rgAppendCanonicalField(canonical, std::to_string(value));
+		visitPassFields(pass, pass,
+			[&](std::string_view, const auto&, const auto& value) {
+				appendCanonicalValue(canonical, value);
+			});
 		rgAppendCanonicalField(canonical, "outputs");
 		for (const auto& ref : pass.outputs)
 			appendPassAttachment(canonical, ref);
@@ -108,20 +149,18 @@ std::string computeActiveGraphHash(const RgGraphDesc& desc) {
 	return rgCanonicalHash(canonical);
 }
 
-/** 附件表摘要的本体：按 slot 序吃八枚字段，口径同 computeActiveGraphHash。 */
+/**
+ * 附件表摘要的本体：按 slot 序吃 `visitAttachmentFields` 的全部字段（含 `reserved` =
+ * S4.5 占位标记，漏掉 = 预规划与真引用两种状态在摘要上长得一样）。口径同
+ * `computeActiveGraphHash`。
+ */
 std::string computeAttachmentTableHash(const RgGraphDesc& desc) {
 	std::string canonical;
-	for (const auto& attachment : desc.attachments) {
-		rgAppendCanonicalField(canonical, attachment.name);
-		rgAppendCanonicalField(canonical, kindName(attachment.kind));
-		rgAppendCanonicalField(canonical, attachment.format);
-		rgAppendCanonicalField(canonical, std::to_string(attachment.extent[0]));
-		rgAppendCanonicalField(canonical, std::to_string(attachment.extent[1]));
-		rgAppendCanonicalField(canonical, std::to_string(attachment.extentScale));
-		rgAppendCanonicalField(canonical, attachment.history ? "1" : "0");
-		rgAppendCanonicalField(canonical, attachment.storageImage ? "1" : "0");
-		rgAppendCanonicalField(canonical, attachment.reserved ? "1" : "0");
-	}
+	for (const auto& attachment : desc.attachments)
+		visitAttachmentFields(attachment, attachment,
+			[&](std::string_view, const auto&, const auto& value) {
+				appendCanonicalValue(canonical, value);
+			});
 	return rgCanonicalHash(canonical);
 }
 

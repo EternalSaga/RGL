@@ -86,7 +86,7 @@
 // 🔴 **4 号为什么是 RGBA32F 而 3 号仍是 RGBA16F**：二阶矩存的是 **L²**，bistro 天空均值 L ~400
 // ⟹ L² ~1.6e5 **超出 fp16 上限 65504**——存进 rgba16f 会被静默夹到 65504，方差在高亮区被系统性
 // 低估（症状 = 天空边缘过度平滑且没有任何读数会响）。一阶矩（L 本身）fp16 够用，accum/hist 不动。
-// 格式常量的唯一真相源 = `render_graph.cppm::kRtgiMomentFormat`（CPU 侧规格与 blit 两端吃它）。
+// 格式常量的唯一真相源 = `render_graph_contracts.cppm::kRtgiMomentFormat`（CPU 侧规格与 blit 两端吃它）。
 
 import scene;  // worldFromDepth（22）+ readTaaPrevViewProj / mulM（30）
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）

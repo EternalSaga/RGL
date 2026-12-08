@@ -101,7 +101,7 @@ namespace {
  *    颜色 `cQ`，中心 tap 的亮度项是 `exp(-(luma(cQ)-lumaC)²/2σ²)`；只换 m1 不换 prev 会让中心
  *    tap 被一个本不该存在的亮度差压掉 ⟹ 整图变暗（实测 p50 58.5→33.4）。
  *  - `len`（2026-11-16 本刀新增）：σ_l 的逐像素历史长度 `A`，**唯一取值入口 =
- *    `render_graph.cppm::rtgiAtrousLenName`**（门关返回空串）。它不在"三枚同进同退"那条不变式
+ *    `render_graph_model.cppm::rtgiAtrousLenName`**（门关返回空串）。它不在"三枚同进同退"那条不变式
  *    里——它**是**那条不变式的第四个成员：门开读 temporal 的第三条输出，门关连那张图都没有
  *    （`:decorate_rtgi_nrd` 整段不落地）⟹ 节点体只能把描述符**别名**到本轮 `g_m1`（理由与
  *    自证见 `ensureAtrousInputSlots` 里那条 🔴）。
@@ -114,7 +114,7 @@ struct AtrousInputNames {
 };
 
 /** 上面四条口径的**唯一实现点**（纯映射、可 constexpr；门关三枚全指旧尾，门开全指 nrd 尾）。
- *  债-204 起只有 diffuse 一路，名字直接取 `render_graph.cppm::rtgiNrdSignalNames()`；round 0 的
+ *  债-204 起只有 diffuse 一路，名字直接取 `render_graph_model.cppm::rtgiNrdSignalNames()`；round 0 的
  *  prev 哨兵换算、两枚矩同进同退、`len` 的存在性都不另开分叉。取值与图侧
  *  `rtgiAtrousPassDesc(stage, depth, m1, m2, len)` 那三条参数**同源**：装配层把同一个 bool 传
  *  两边，先例 = 下面 `rtgiAtrousLenName` 那条「一个事实、两个消费点」。 */
@@ -148,7 +148,7 @@ static_assert(rtgiAtrousLenName(true) == rtgiNrdSignalNames().len
  * 所以那张图的 `.a` 不能还是常数 1.0（门开档第 0 轮的 `g_m1` 正是 accum，它的 `.a` 就是 viewZ，
  * 透传中心格 = 历史那一格的 viewZ 与换历史来源之前**同一个数**，那边一个字都不改）。
  *
- * 🔴 两侧都只准吃 `render_graph.cppm::kRtgiNrdRecursionRound` 那一枚常量（装饰器拿它挂 commit 的
+ * 🔴 两侧都只准吃 `render_graph_model.cppm::kRtgiNrdRecursionRound` 那一枚常量（装饰器拿它挂 commit 的
  * 源边、这里拿它定 `.a` 的档）。各写一个字面量 `0` 的现场 = 将来加/换轮次时只改一半 ⟹ 进历史的
  * 那张图 `.a` 塌成 1.0 ⟹ `prevZ > 0` 全过而相对深度全不过 ⟹ **每帧都判"历史不可用"、递归静默
  * 失效**，而画面照动、compile 照过、VVL 照静默。判据 = `tests/test_restir_gi.cppm` 的
@@ -185,7 +185,7 @@ constexpr bool atrousRoundIsCopyOnly(uint32_t round, bool nrdShape) {
 
 /**
  * `rtgi_atrous.comp.slang` 那枚 push 字段 `lumaSigmaCalibrated` 的**唯一决定点**之一
- * （σ_l 的逐像素尺度档，2026-11-16；另一半 = `render_graph.cppm::rtgiAtrousLenName`）。
+ * （σ_l 的逐像素尺度档，2026-11-16；另一半 = `render_graph_model.cppm::rtgiAtrousLenName`）。
  *
  * ## 为什么"吃不吃 1/√A"也要抽成函数（判据 = 职责，不是"成员多一个"）
  *

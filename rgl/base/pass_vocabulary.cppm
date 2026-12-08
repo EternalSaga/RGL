@@ -131,10 +131,10 @@ export inline constexpr std::string_view kTonemapState = "tonemap";
 
 /**
  * AO pass 的 state 名（SSAO 通道）。与 `kDeferredLightState` / `kTonemapState` 同因升为具名常量：
- * 比较侧（`applyRtaoChannel` 认「哪条 pass 是 AO」的锚点、selfCheck）要用它，而构造侧
+ * 比较侧（`planRtao` 认「哪条 pass 是 AO」的锚点、selfCheck）要用它，而构造侧
  * （`render_graph_builtin` 的 aoPass）仍写字面量以便阅读。
  * ⚠ 它同时是 ShaderRegistry 的固定全屏**条目名**（词表注释：state 名 = 条目名）。
- * 🔴 2026-11-06 双通道重构后它**只**指 SSAO 那一条通道：rtao 档下 `applyRtaoChannel` 会把
+ * 🔴 2026-11-06 双通道重构后它**只**指 SSAO 那一条通道：rtao 档下 `ao.rtao` plan 会把
  * pass 的 name 与 state 一起改成 `kRtaoState`，本名字就不再出现在图上（附件名仍是 `kAoName`，
  * 那个不随通道变）。
  */
@@ -154,15 +154,15 @@ export inline constexpr std::string_view kAoState = "ao";
  * `/readback` 名单、taa / ao_apply 装饰、tonemap 与 light 的输入都按附件名静态绑定，而同一
  * 时刻只有一条 AO 通道在跑 ⟹ 换附件名只增加一层间接（还要四处同步改装饰器），换不来任何性质。
  *
- * 与 `kAoState` 同因升为具名常量：比较侧 = `applyRtaoChannel` 与单测，构造侧 = 它自己写入的
- * 那两行（name/state）。
+ * 与 `kAoState` 同因升为具名常量：比较侧 = `planRtao` 与单测，构造侧 = 它那条
+ * `replacePassIdentity` op 写入的两格（name/state）。
  */
 export inline constexpr std::string_view kRtaoState = "rtao";
 
 /**
  * 接触阴影 pass 的 state 名（2026-11-07 债-178）。与 `kAoState` / `kRtaoState` 同因升为具名常量：
- * 比较侧 = `decorateContactShadowPass`（它锚的是 `kDeferredLightState`，本名字出现在它插入的
- * pass 上）与单测，构造侧 = 装饰器自己写入的 name/state 两行。
+ * 比较侧 = `planContactShadowSs` / `planContactShadowRt`（它们锚的是 `kDeferredLightState`，
+ * 本名字出现在它们插入的那条 pass 上）与单测，构造侧 = 两枚 plan 写入的 name/state 两格。
  * ⚠ 它同时是 ShaderRegistry 的固定全屏**条目名**（词表注释：state 名 = 条目名）。
  * 🔴 **它不是第三条 AO 通道**：`ao`/`rtao` 写同一张 `ao` 附件、乘 IBL 漫反射或 GI，本条写自己的
  * `contact_shadow` 附件、乘**直接光**。三条同时在场是合法形态（施加点不同项，不双施）。
@@ -192,8 +192,8 @@ export inline constexpr std::string_view kMeshletVisibleFlagsAttachment = "meshl
 
 /**
  * 前向点光硬阴影 pass 的 state 名（2026-11-21）。与 `kContactShadowState` 同因升为具名常量：
- * 比较侧 = `decoratePointShadowPass`（它写这条 pass 的 name/state）与单测，构造侧 = 装饰器写入的
- * 那两行。⚠ 它同时是 ShaderRegistry 的固定全屏**条目名**（词表注释：state 名 = 条目名）。
+ * 比较侧 = `planPointShadowRt`（它写这条 pass 的 name/state）与单测，构造侧 = 那枚 plan 写入的
+ * 那两格。⚠ 它同时是 ShaderRegistry 的固定全屏**条目名**（词表注释：state 名 = 条目名）。
  * 🔴 **不乘定向光**（与 contact_shadow 那条互补）：施加点 = `pbr.slang::shadeLights` 的点光分支。
  */
 export inline constexpr std::string_view kPointShadowState = "point_shadow";

@@ -303,7 +303,7 @@ std::vector<RgPassAttachment> rtgiNrdStorageOutputs(std::span<const std::string_
  *
  * 输入序 = barrier 发射序：depth（geometry 刚写，按现有口径 load+store）、normal、metalrough
  * （geometry 刚写，幂等声明）、`rtgi_fixed`（生产段本帧刚写）、**`velocity` 排最后**——它是
- * 本帧最新的一次写（velocity pass 被 `decorateVelocityPass` 插在本 pass 之前），而且 pack
+ * 本帧最新的一次写（velocity pass 被 velocity 的 plan 插在本 pass 之前），而且 pack
  * 的 motion 输出**必须**读本帧速度场：漏这条边时图不报错（velocity 附件另有写者），但 pack
  * 会在 velocity pass 之前执行，NRD 拿到的是**上一帧**的 MV —— 相机一动就按旧位移重投影。
  * 四张输出同一次 dispatch 写（pack 已经在读 G-buffer，再拆 pass = 第二份半→全纹素口径）。
@@ -400,7 +400,7 @@ export RgPassDesc rtgiNrdPackPassDesc(const std::string& depthName, bool splitTa
  *   二阶矩」这个数据产品，与读 pack 的四张同类。
  * @param momentsName 本帧矩源读哪张（门关 = `rtgi_fixed2` / 分通道档 = `rtgi_fixed_variance`；
  *        spec 那一路已随债-204 摘除）。
- *        🔴 取值只准来自 `render_graph.cppm::rtgiNrdMomentsName(splitTail)`：节点体按
+ *        🔴 取值只准来自 `render_graph_model.cppm::rtgiNrdMomentsName(splitTail)`：节点体按
  *        **同一个**返回值领采样槽、shader 按同一档的 push 位解释它（三者各写一份 = 把方差当
  *        二阶矩减，σ_l 塌成 eps 而画面照动）。本函数内**不判门**，先例 = 上面 `rtgiAtrousPassDesc`
  *        那三条参数。
@@ -519,7 +519,7 @@ export RgPassDesc rtgiNrdUnpackPassDesc(bool splitTail) {
  * 源为什么落在一张**两条尾共用**的附件上：第 0 轮的输出既要喂第 1 轮、又要跨帧，给它换名 =
  * 三轮 outName 与 round 1 的 prevName 全要跟着分叉，而那三条 pass 是两条尾共用的（一份 SPV，
  * `denoiser_completion_plan.md` §1 结构事实 1）。"哪一轮"的唯一落点 =
- * `render_graph.cppm::kRtgiNrdRecursionRound`，装饰器与节点体各自从它取值，两侧不许再各写一个 0。
+ * `render_graph_model.cppm::kRtgiNrdRecursionRound`，装饰器与节点体各自从它取值，两侧不许再各写一个 0。
  *
  * 放图末使本帧所有对三张输出的读（à-trous 三轮读 accum；accum2 今天只有 hist2 读；len 今天只有
  * hist_len 读）先于提交完成；下一帧的跨帧读由 history 的帧首 barrier 建立依赖。两端同格式、

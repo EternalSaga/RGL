@@ -15,11 +15,24 @@ namespace RGL {
 
 namespace {
 
-/** 附件形状相等（reserved 只是记账位，不参与形状比较）。 */
+/**
+ * 附件形状相等（字段清单 = 主接口 `:model` 的 `visitAttachmentFields`，**刻意跳过 `reserved`**）。
+ *
+ * 🔴 为什么这一格必须跳过（不是漏比）：本判据服务 S4.5 的幂等规则——启动期预规划的**占位**附件
+ * 已经占了 slot，特性 plan 的 `appendAttachment` 落到同名附件上时，两侧的差别**只有** `reserved`
+ * （占位档 = true，特性 plan 按自己的声明 = false）。要求它也相等 = 幂等规则失效，
+ * 「已经占好位置」会被判成撞名拒绝，运行期资源预规划整条机制落不了图。
+ * ⚠ 与桥 `:plans_rtgi::sameAttachment` 是**同一份清单、两种口径**（那边比 reserved = 已有附件
+ *    字段变了 → 拒）。字段定义只有一个，差别只在消费方的取舍。
+ */
 bool sameAttachmentShape(const RgAttachmentDesc& a, const RgAttachmentDesc& b) {
-	return a.name == b.name && a.kind == b.kind && a.format == b.format
-		&& a.extent == b.extent && a.extentScale == b.extentScale
-		&& a.history == b.history && a.storageImage == b.storageImage;
+	bool same = true;
+	visitAttachmentFields(a, b, [&](std::string_view field, const auto& x, const auto& y) {
+		if (field == "reserved")
+			return;  // 见上面的口径说明
+		same = same && x == y;
+	});
+	return same;
 }
 
 /**
@@ -341,6 +354,41 @@ std::vector<std::string> plannedActiveOrder(const RgFeatureCatalog& catalog,
 	return order;
 }
 
+/**
+ * 编译期落图时该拿给 plan 的**节点/槽参数**（`RgPlanInput::params` 的数据源）。
+ *
+ * 为什么要两档查找（而不是只按 feature id 查一次）：参数 schema 的宿主**有两种**，
+ * 而 plan 的 id 不一定就是那个宿主（`render_graph_features.cppm` 的 `RgNodeParamSchema`
+ * 用 `node` + `slot` 两格表达）：
+ *  - 正交特性的宿主 = feature id 本身（`ssr` 的 schema `node = "ssr"`、`slot` 为空
+ *    ⟹ `rgStoredParams` 查 `state.orthogonal` 里那条）；
+ *  - 实现组替代项的宿主 = **语义槽**（`aa.taa` / `ao.rtao` 的 id 里没有 schema，参数登记在
+ *    `node = slot = "aa" / "ao"` 上 ⟹ 要先经 `RgImplementationDesc::implementationSlot`
+ *    拿到组 id 再查，命中后 `rgStoredParams` 查的是 `state.intent`）。
+ * 只查 feature id 会让**所有** aa / ao 档的参数在编译期永远是空——正是"参数驱动 plan"缺的
+ * 那一块前置。查不到就返回 nullptr（不编一份默认值）：`rgStoredParams` 只回答「state 里
+ * 显式存过没有」，补默认值会让一次无关提交悄悄改掉画面（同一理由见
+ * `render_graph_editor_service_params.cppm` 用它时那条红线）。
+ *
+ * ⚠ 当前**没有 plan 读** `RgPlanInput::params`（简单特性的 plan 只吃 `activeFeatures`，
+ * RTGI 桥忽略 input）⟹ 本函数今天不改变任何图形态，它是参数驱动 plan 的前置。存活靠
+ * 调用点（`compileFeatures`）+ 全量测试，不靠护栏。
+ * @param catalog 特性目录（schema 与实现组的唯一来源）
+ * @param state 艺术意图（参数存值所在）
+ * @param featureId 要落图的实现 id
+ * @return 参数容器；nullptr = 该 id 没有 schema（如 `shadow.*` 无 plan，不走这条路）
+ */
+const std::vector<RgParamValue>* storedParamsForFeature(const RgFeatureCatalog& catalog,
+	const RgGraphState& state, std::string_view featureId) {
+	if (const auto* schema = catalog.nodeParamSchema(featureId))
+		return rgStoredParams(state, *schema);
+	const auto* impl = catalog.implementation(featureId);
+	if (!impl || impl->implementationSlot.empty())
+		return nullptr;
+	const auto* schema = catalog.nodeParamSchema(impl->implementationSlot);
+	return schema ? rgStoredParams(state, *schema) : nullptr;
+}
+
 }  // namespace
 
 RgRefusal applyFeaturePlan(RgGraphDesc& desc, const RgFeaturePlan& plan) {
@@ -399,7 +447,8 @@ RgRefusal adoptFeature(RgGraphDesc& desc, const RgFeatureCatalog& catalog,
 	const auto planFn = featurePlanFunction(featureId);
 	if (!planFn)
 		return featureRefusal(RgRefusalCode::legacyNotPlanned, std::string{featureId}, "",
-			fmt::format("'{}' 还没迁移到 plan/ops（S1/S2 逐特性迁移）", featureId));
+			fmt::format("'{}' 没有计划函数（不在 featurePlanFunction 的表里：未迁移，"
+				            "或按裁决永远不走 plan，如 shadow.*）", featureId));
 
 	const auto beforePasses = passNames(desc);
 	const auto beforeAttachments = attachmentNames(desc);
@@ -469,8 +518,12 @@ RgFeatureCompileResult compileFeatures(const RgGraphDesc& base,
 
 	RgGraphDesc working = base;
 	for (const auto& featureId : order) {
-		const RgRefusal refused =
-			adoptFeature(working, catalog, state, result.resolution, featureId);
+		// params = 该实现的节点/槽参数（`storedParamsForFeature`）；空 span = state 里没有
+		// 显式存值（不编默认值）。今天没有 plan 读它，透传是参数驱动 plan 的前置。
+		const auto* params = storedParamsForFeature(catalog, state, featureId);
+		const RgRefusal refused = adoptFeature(working, catalog, state, result.resolution,
+			featureId, params ? std::span<const RgParamValue>{*params}
+				              : std::span<const RgParamValue>{});
 		if (refused.refused()) {
 			result.refusal = refused;
 			result.desc = base;

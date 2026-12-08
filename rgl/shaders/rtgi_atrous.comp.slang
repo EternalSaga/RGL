@@ -73,7 +73,7 @@
 // 自研尾的第一刀把 temporal 的**颜色历史**从「上一帧的 `rtgi_nrd_accum`」换成「上一帧**本 pass 第 0 轮**
 // 的输出」（SVGF 的递归历史：空间滤波的结果进历史，等效空间支撑才随帧累积，而不是每帧重新付一遍）。
 // 本文件因此多了一个**跨文件的身份**：第 0 轮输出 = 帧末那条 `rtgi_nrd_commit` 的**源**（配对与"哪一轮"
-// 的单一真相源 = `render_graph.cppm::kRtgiNrdRecursionRound`，装饰器与本 pass 的节点体都从它取）。
+// 的单一真相源 = `render_graph_model.cppm::kRtgiNrdRecursionRound`，装饰器与本 pass 的节点体都从它取）。
 //
 // 🔴 **由此得到一条通道契约：第 0 轮输出的 `.a` 必须是本帧 viewZ，而不是常数 1.0**。
 // 那张图跨帧之后就是 temporal 的 `g_history`，而那边**逐字照旧**在用 `prevZ = g_history[prevPx].a`
@@ -124,7 +124,7 @@
 // ⚠ **门关档的 6 与 0 也是同一枚堆槽**，理由同上一条的另一半：SPV 无条件声明 binding 6，
 //   mapping 就得覆盖它（少一条 = 采样一枚从未写入的描述符，VVL 当场红），而门关那一档既没有
 //   这张图也永远不读它 ⟹ 别名到同规格（signal 档）的 `g_m1` 是**唯一**自洽的处置。
-//   判点 = `render_graph.cppm::rtgiAtrousLenName`（门关返回空串）+ 节点体
+//   判点 = `render_graph_model.cppm::rtgiAtrousLenName`（门关返回空串）+ 节点体
 //   `ensureAtrousInputSlots` 的那条 `if (names.len.empty())`；源树锚 ①④ 各钉一边。
 
 import scene;  // octDecode（G-buffer 法线解码单一来源，与 light/ssr/trace 同一份）
@@ -145,7 +145,7 @@ struct RtgiAtrousPush
                            // 1 = 中心格 `g_m1.a`（= 本帧 viewZ）。**只**在门开档的第 0 轮给 1，
                            // 那一轮的输出 = 下一帧 temporal 的颜色历史，而那边吃 `.a` 做深度判据
                            // （理由全文 = 文件头「递归历史」那节；单一真相源
-                           // `render_graph.cppm::kRtgiNrdRecursionRound`）
+                           // `render_graph_model.cppm::kRtgiNrdRecursionRound`）
     uint  copyOnly;        // M3 缩核（2026-11-16）：1 = 本轮**不滤波**，把 `g_prev` 的中心格逐字节
                            // 抄到 `g_out` 后直接返回。0 = 正常 5×5 孔洞核滤波。
                            // 🔴 **legacy 尾恒 0**（决定点 = `rtgi_realtime_denoise.cppm::
@@ -174,7 +174,7 @@ struct RtgiAtrousPush
                             // 🔴 两侧各有一枚唯一决定点，缺一即漂：
                             //    · `rtgi_realtime_denoise.cppm::atrousLumaSigmaCalibrated`（本位的值，
                             //      第一行 `if (!nrdShape) return false;`）；
-                            //    · `render_graph.cppm::rtgiAtrousLenName`（门关返回**空串** = 不发
+                            //    · `render_graph_model.cppm::rtgiAtrousLenName`（门关返回**空串** = 不发
                             //      图边、不领新槽，节点体把 `g_len` **别名**到本轮 `g_m1` 已有的
                             //      采样槽 —— mapping 必须覆盖 SPV 声明的每一条 binding）。
                             //    两行合起来是"legacy 尾逐位不变"唯一的机器可验落点；
@@ -318,7 +318,7 @@ void main<S : IEdgeStop>(uint3 tid : SV_DispatchThreadID)
     // 尺度分两档，由 push 选（0 = 门关/出厂档：恒 1.0 且**不读** `g_len`；1 = 门开/nrd 尾：
     // `1/√max(A,1)`，A = 本格历史帧数）。为什么是 1/√A、为什么 clamp 到 1、为什么用 `1.0/sqrt`
     // 而不是 `rsqrt` ⟹ 上面那枚常数的注释；两侧的唯一决定点 = 节点体
-    // `atrousLumaSigmaCalibrated` 与 `render_graph.cppm::rtgiAtrousLenName`。
+    // `atrousLumaSigmaCalibrated` 与 `render_graph_model.cppm::rtgiAtrousLenName`。
     // 🔴 这条 `if` 的**存在**本身也是判点（源树锚 ④）：门关不许碰 `g_len`——那一档这张图根本
     //   没有（节点体把描述符别名到本轮 `g_m1`），读它 = 读一阶矩自己，画面照动而尺度错得看不见。
     float lumaSigmaScale = 1.0;

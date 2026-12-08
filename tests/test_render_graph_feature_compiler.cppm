@@ -5,7 +5,13 @@ module;
  * 被测 = rgl/scene/render_graph_feature_compiler.cppm + :impl：
  *   ① 简单特性的 plan/ops 结果与旧装饰器**逐字段**相同（迁移不改图形态）；
  *   ② adoptFeature / adoptIntentSlot 的生效判定与结构化拒绝；
- *   ③ applyFeaturePlan 的锚点/名字/引用校验（每种 op 都有真实拒绝路径）。
+ *   ③ applyFeaturePlan 的锚点/名字/引用校验（每种 op 都有真实拒绝路径）；
+ *   ④ 组 7 = 三枚字段访问器（`:model` 的 `visitXxxFields`）清单的**独立见证**：桥 / 编辑器
+ *      摘要 / 本文件与 `test_render_graph_feature_rtgi_plan.cppm` 的 helper 都吃那一份清单，
+ *      所以"从清单里删一格"必须靠一份**不来自被测代码**的期望字段名列表才会红。
+ *
+ * 变异红线（除组 7 自述的两条外）：把 `:model` 的任一枚 `visitXxxFields` 删一行 → 组 7 红；
+ * 把访问器某一格的 a/b 值传错侧或数组下标写重 → 组 7 的「单格变异」用例红。
  *
  * 纯 CPU：不建 VkDevice，不启动引擎。
  */
@@ -67,37 +73,37 @@ Fixture makeFixture(const RuntimeConfig& runtime, const ShadowConfig& shadow) {
 	return fixture;
 }
 
-/** 附件逐字段相等。 */
+/** 附件逐字段相等（清单 = 主接口 `:model` 的 `visitAttachmentFields`，本文件不再手抄）。
+ *
+ *  🔴 此前这里手抄一份清单且**漏比 `reserved`**（S4.5 占位标记）⟹ 等价用例对它是**绿的假绿**
+ *  （长程计划 §1.2 第 1 条）。它虽只影响「要不要报 warning」与 provenance 标记、不改 barrier /
+ *  布局，但 plan 发的是整份 `RgAttachmentDesc`（`appendAttachment` op），漏一格 = 少一份保护。
+ *  清单收成一份之后，"漏一格"由本文件末尾那组**独立见证**用例钉住，而不是靠人记得同步四份副本。 */
 void checkSameAttachment(const RgAttachmentDesc& a, const RgAttachmentDesc& b, size_t i) {
-	CHECK_MESSAGE(a.name == b.name, "attachment[" << i << "] name");
-	CHECK_MESSAGE(a.kind == b.kind, "attachment[" << i << "] kind");
-	CHECK_MESSAGE(a.format == b.format, "attachment[" << i << "] format");
-	CHECK_MESSAGE(a.extent == b.extent, "attachment[" << i << "] extent");
-	CHECK_MESSAGE(a.extentScale == b.extentScale, "attachment[" << i << "] extentScale");
-	CHECK_MESSAGE(a.history == b.history, "attachment[" << i << "] history");
-	CHECK_MESSAGE(a.storageImage == b.storageImage, "attachment[" << i << "] storageImage");
+	visitAttachmentFields(a, b,
+		[&](std::string_view field, const auto& x, const auto& y) {
+			CHECK_MESSAGE(x == y, "attachment[" << i << "] " << field);
+		});
 }
 
-/** pass 内一条附件引用逐字段相等。 */
+/** pass 内一条附件引用逐字段相等（清单 = `visitPassAttachmentFields`；含 `clear.*`）。 */
 void checkSamePassAttachment(const RgPassAttachment& a, const RgPassAttachment& b,
 	const char* list, size_t i) {
-	CHECK_MESSAGE(a.attachment == b.attachment, list << "[" << i << "] attachment");
-	CHECK_MESSAGE(a.usage == b.usage, list << "[" << i << "] usage");
-	CHECK_MESSAGE(a.loadOp == b.loadOp, list << "[" << i << "] loadOp");
-	CHECK_MESSAGE(a.storeOp == b.storeOp, list << "[" << i << "] storeOp");
-	CHECK_MESSAGE(a.clear.color == b.clear.color, list << "[" << i << "] clear.color");
-	CHECK_MESSAGE(a.clear.depth == b.clear.depth, list << "[" << i << "] clear.depth");
+	visitPassAttachmentFields(a, b,
+		[&](std::string_view field, const auto& x, const auto& y) {
+			CHECK_MESSAGE(x == y, list << "[" << i << "] " << field);
+		});
 }
 
-/** pass 逐字段相等。 */
+/** pass 逐字段相等（标量清单 = `visitPassFields`；`outputs` / `inputs` 两层由本函数自己循环）。
+ *
+ *  🔴 此前这里也手抄一份清单，漏比 `entryState` 与 `compute.dispatch` / `compute.groups` 三格
+ *  ⟹ 本文件的等价用例对这三格是**绿的假绿**（审计 T1）。现在与桥吃同一个定义。 */
 void checkSamePass(const RgPassDesc& a, const RgPassDesc& b, size_t i) {
-	CHECK_MESSAGE(a.name == b.name, "pass[" << i << "] name");
-	CHECK_MESSAGE(a.kind == b.kind, "pass[" << i << "] kind");
-	CHECK_MESSAGE(a.state == b.state, "pass[" << i << "] state");
-	CHECK_MESSAGE(a.drawSource == b.drawSource, "pass[" << i << "] drawSource");
-	CHECK_MESSAGE(a.viewport == b.viewport, "pass[" << i << "] viewport");
-	CHECK_MESSAGE(a.compute.workgroup == b.compute.workgroup, "pass[" << i << "] workgroup");
-	CHECK_MESSAGE(a.compute.sizeFrom == b.compute.sizeFrom, "pass[" << i << "] sizeFrom");
+	visitPassFields(a, b,
+		[&](std::string_view field, const auto& x, const auto& y) {
+			CHECK_MESSAGE(x == y, "pass[" << i << "] " << field);
+		});
 	REQUIRE_MESSAGE(a.outputs.size() == b.outputs.size(), "pass[" << i << "] outputs size");
 	for (size_t j = 0; j < a.outputs.size(); ++j)
 		checkSamePassAttachment(a.outputs[j], b.outputs[j], "outputs", j);
@@ -138,62 +144,562 @@ const RgPassDesc* findPass(const RgGraphDesc& desc, std::string_view name) {
 	return it == desc.passes.end() ? nullptr : &*it;
 }
 
+// ── 字段访问器清单的**独立见证**（长程计划 §4 P1-c / §7 T3）───────────────────────────
+//
+// ## 为什么这份期望清单必须硬编码在测试里
+// 桥 / 编辑器摘要 / 两份测试 helper 现在都吃 `:model` 的三枚 `visitXxxFields` ⟹ 字段只有**一份
+// 定义**。但"只有一份定义"本身不是判据：**从那份定义里删一格，四处消费同时少一格**，而前面所有
+// 逐字段等价断言照样全绿（两边都少了同一格 = 谁也没发现）。所以这里放一份**只活在测试里**的
+// 期望清单：它不参与任何生产逻辑，唯一用途是「访问器删一格 ⟹ 收集到的名字少一项 ⟹ 红」。
+// 🔴 不许把它抄回生产代码（抄回去 = 又长出第二份清单，见证当场失效）。
+//
+// ## 变异红线（本组用例的存在理由）
+// - 删 `visitAttachmentFields` / `visitPassAttachmentFields` / `visitPassFields` 里**任一行**
+//   → 对应那条「字段清单」CHECK 红（名字数与顺序逐项对账）；
+// - 把某一格的索引写错（`viewport[2]` 写成 `viewport[1]`）或把 a 的值当 b 的值传
+//   → 对应那条「单格变异必须被看见」红（差异格恰好只有被改的那一格）。
+
+/** 每格都**非默认**的附件声明：默认值会让"比错了格 / 传错了侧"恰好相等，判据就抓不到了。 */
+RgAttachmentDesc fullAttachment() {
+	return RgAttachmentDesc{.name = "probe_attachment", .kind = RgAttachmentKind::depthOffscreen,
+		.format = "d32_sfloat", .extent = {32u, 16u}, .extentScale = 0.25f, .history = true,
+		.storageImage = true, .reserved = true};
+}
+
+/** 每格都非默认的一条 pass 附件引用（含 `clear` 六格）。 */
+RgPassAttachment fullPassAttachment() {
+	return RgPassAttachment{.attachment = "probe_ref", .usage = RgUsage::storageImageWrite,
+		.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::dontCare,
+		.clear = RgClearValue{.color = {0.25f, 0.5f, 0.75f, 1.0f}, .depth = 0.125f}};
+}
+
+/** 每格都非默认的 pass 声明（compute 四格走 explicitGroups 档：dispatch 与组数都非默认）。 */
+RgPassDesc fullPass() {
+	return RgPassDesc{.name = "probe_pass", .kind = RgPassKind::compute, .state = "probe_state",
+		.entryState = "probe_entry_variant", .drawSource = "probe_segment",
+		.viewport = {1u, 2u, 3u, 4u},
+		.compute = RgComputeDesc{.workgroup = {4u, 2u, 1u},
+			.dispatch = RgComputeDispatch::explicitGroups, .sizeFrom = "probe_size_from",
+			.groups = {3u, 5u, 7u}},
+		.outputs = {fullPassAttachment()}, .inputs = {fullPassAttachment()}};
+}
+
+/** 🔴 期望字段清单（**只活在测试里**，与 `:model` 的三枚访问器逐格对账）。 */
+constexpr std::array<std::string_view, 9> kExpectedAttachmentFields{{"name", "kind", "format",
+	"extent[0]", "extent[1]", "extentScale", "history", "storageImage", "reserved"}};
+constexpr std::array<std::string_view, 9> kExpectedPassAttachmentFields{{"attachment", "usage",
+	"loadOp", "storeOp", "clear.color[0]", "clear.color[1]", "clear.color[2]", "clear.color[3]",
+	"clear.depth"}};
+constexpr std::array<std::string_view, 17> kExpectedPassFields{{"name", "kind", "state",
+	"entryState", "drawSource", "viewport[0]", "viewport[1]", "viewport[2]", "viewport[3]",
+	"compute.dispatch", "compute.workgroup[0]", "compute.workgroup[1]", "compute.workgroup[2]",
+	"compute.sizeFrom", "compute.groups[0]", "compute.groups[1]", "compute.groups[2]"}};
+
+/** 把收集到的字段名拼成一行（失败时直接看清单，不用数下标）。 */
+std::string joinFieldNames(const std::vector<std::string>& names) {
+	std::string text;
+	for (const auto& name : names) {
+		if (!text.empty())
+			text += ", ";
+		text += name;
+	}
+	return text;
+}
+
+/**
+ * 逐格比对（先钉长度：少一格 / 多一格 / 顺序变了都在这里点名，且打出实际清单）。
+ * 同一个函数也服务「变异可见性」：那时期望清单就是"只有被改的那一格"。
+ */
+void checkFieldNames(const std::vector<std::string>& actual,
+	std::span<const std::string_view> expected, std::string_view who) {
+	REQUIRE_MESSAGE(actual.size() == expected.size(), who << " 字段数 = " << actual.size()
+		<< "，期望 " << expected.size() << "；实际清单 [" << joinFieldNames(actual) << "]");
+	for (size_t i = 0; i < expected.size(); ++i) {
+		const bool sameCell = i < actual.size() && actual[i] == expected[i];
+		CHECK_MESSAGE(sameCell, who << " 第 " << i << " 格期望 '" << expected[i] << "'，实得 '"
+			<< (i < actual.size() ? actual[i] : std::string{"<缺>"}) << "'");
+	}
+}
+
+/** 用访问器收集字段名与顺序（同一个对象传两侧 ⟹ 名字只由访问器决定）。 */
+std::vector<std::string> attachmentFieldNames(const RgAttachmentDesc& attachment) {
+	std::vector<std::string> names;
+	visitAttachmentFields(attachment, attachment,
+		[&](std::string_view field, const auto&, const auto&) { names.emplace_back(field); });
+	return names;
+}
+
+/** @see attachmentFieldNames（pass 附件引用版）。 */
+std::vector<std::string> passAttachmentFieldNames(const RgPassAttachment& ref) {
+	std::vector<std::string> names;
+	visitPassAttachmentFields(ref, ref,
+		[&](std::string_view field, const auto&, const auto&) { names.emplace_back(field); });
+	return names;
+}
+
+/** @see attachmentFieldNames（pass 标量版）。 */
+std::vector<std::string> passFieldNames(const RgPassDesc& pass) {
+	std::vector<std::string> names;
+	visitPassFields(pass, pass,
+		[&](std::string_view field, const auto&, const auto&) { names.emplace_back(field); });
+	return names;
+}
+
+/** 两侧**值不同**的字段名（顺序 = 访问器序）。抓的是"某一格根本没送到访客"或送错侧/送错下标。 */
+std::vector<std::string> attachmentDiffFields(const RgAttachmentDesc& a, const RgAttachmentDesc& b) {
+	std::vector<std::string> names;
+	visitAttachmentFields(a, b, [&](std::string_view field, const auto& x, const auto& y) {
+		if (!(x == y))
+			names.emplace_back(field);
+	});
+	return names;
+}
+
+/** @see attachmentDiffFields（pass 附件引用版）。 */
+std::vector<std::string> passAttachmentDiffFields(const RgPassAttachment& a,
+	const RgPassAttachment& b) {
+	std::vector<std::string> names;
+	visitPassAttachmentFields(a, b, [&](std::string_view field, const auto& x, const auto& y) {
+		if (!(x == y))
+			names.emplace_back(field);
+	});
+	return names;
+}
+
+/** @see attachmentDiffFields（pass 标量版）。 */
+std::vector<std::string> passDiffFields(const RgPassDesc& a, const RgPassDesc& b) {
+	std::vector<std::string> names;
+	visitPassFields(a, b, [&](std::string_view field, const auto& x, const auto& y) {
+		if (!(x == y))
+			names.emplace_back(field);
+	});
+	return names;
+}
+
+/** 按名字找 pass 的下标（没有 = npos）。 */
+size_t indexOfPass(const RgGraphDesc& desc, std::string_view name) {
+	const auto it = std::ranges::find_if(desc.passes,
+		[&](const RgPassDesc& p) { return p.name == name; });
+	return it == desc.passes.end() ? std::string_view::npos
+		: static_cast<size_t>(it - desc.passes.begin());
+}
+
+/** 按名字找某 pass 的一条 output（没有 = nullptr）。 */
+const RgPassAttachment* outputOf(const RgPassDesc& pass, std::string_view attachment) {
+	const auto it = std::ranges::find_if(pass.outputs,
+		[&](const RgPassAttachment& o) { return o.attachment == attachment; });
+	return it == pass.outputs.end() ? nullptr : &*it;
+}
+
+/** `compileRenderGraph` 的失败侧描述（成功时给空串：CHECK_MESSAGE 只在红的时候才求值它）。 */
+template <typename Result>
+std::string errOf(const Result& result) {
+	return result ? std::string{} : result.error().describe();
+}
+
+/** 某附件在表里的下标（没有 = npos）。 */
+size_t indexOfAttachment(const RgGraphDesc& desc, std::string_view name) {
+	const auto it = std::ranges::find_if(desc.attachments,
+		[&](const RgAttachmentDesc& a) { return a.name == name; });
+	return it == desc.attachments.end() ? std::string_view::npos
+		: static_cast<size_t>(it - desc.attachments.begin());
+}
+
+/** 自定义骨架：geometry 写 scene_hdr + depth（depth 的 storeOp 按档给），tonemap 采色上屏。 */
+RgGraphDesc consumerSkeleton(RgStoreOp depthStoreOp) {
+	RgGraphDesc d;
+	d.attachments = {
+		RgAttachmentDesc{.name = "swapchain", .kind = RgAttachmentKind::swapchain},
+		RgAttachmentDesc{.name = std::string{kDepthName}, .kind = RgAttachmentKind::depth},
+		RgAttachmentDesc{.name = std::string{kSceneHdrName},
+			.kind = RgAttachmentKind::offscreen, .format = std::string{kSceneHdrFormat}},
+	};
+	d.passes = {
+		RgPassDesc{.name = "geometry", .state = "opaque", .drawSource = "opaque",
+			.outputs = {
+				RgPassAttachment{.attachment = std::string{kSceneHdrName},
+					.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::clear,
+					.storeOp = RgStoreOp::store},
+				RgPassAttachment{.attachment = std::string{kDepthName},
+					.usage = RgUsage::depthWrite, .loadOp = RgLoadOp::clear,
+					.storeOp = depthStoreOp}}},
+		RgPassDesc{.name = "tonemap", .kind = RgPassKind::drawLight, .state = "tonemap",
+			.outputs = {RgPassAttachment{.attachment = "swapchain",
+				.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::clear,
+				.storeOp = RgStoreOp::store}},
+			.inputs = {RgPassAttachment{.attachment = std::string{kSceneHdrName},
+				.usage = RgUsage::sampleRead}}},
+	};
+	return d;
+}
+
 }  // namespace
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 组 1：plan/ops 与旧装饰器逐字段等价
+// 组 1：plan/ops 的形状契约 + 与旧装饰器的逐字段等价。旧装饰器每退场一枚，它那条等价就换成
+// golden 期望形状（期望值写在测试里，不从实现反推）：velocity 两枚（T5）+ contact_shadow /
+// point_shadows / ao.rtao 三枚（T6）。本组**还剩** ssr / taa / ao_apply 三条等价，随 T7 换。
 // ═══════════════════════════════════════════════════════════════════════════
+//
+// 🔴 P2-a（2026-12-08，长程计划 §7 T5）删掉了 `decorateVelocityPass` / `decorateVelocitySkinnedPass`
+// （生产路径早已只走 `compileFeatures` / `adoptFeature`，这两枚只剩测试基准）。它们那两条"逐字段
+// 等价"因此没有对照物了 ⟹ 换成**golden 期望形状**：期望值写在测试里（不是从 plan 反推），
+// 判的还是同一批契约——附件名/格式、pass 落在 tonemap 之前、depth 按角色反查 + 前驱 store 补丁、
+// skinned prepass 紧跟 velocity、给 tonemap 追加 depth 读边（债-213 那条布局交接）。
+// ⚠ 代价说清楚：等价判据能抓"plan 与旧装饰器不同"，golden 只能抓"plan 与**测试记的形状**不同"。
+// 两者都抓不到"形状本身一开始就错"，而 golden 还多一条漂法（改 plan 的人顺手改期望）。
+// 兜住它的是：① 每条断言都点名是哪个字段（改错一侧时另一侧红）；② 整图可编译的阳性锚点；
+// ③ `test_render_graph.cppm` 那组行为/次序用例（改 plan 不会让它们跟着变绿）。
 
-TEST_CASE("plan/ops 等价：velocity 与 decorateVelocityPass 逐字段相同") {
-	RgGraphDesc legacy = baseGraph();
-	REQUIRE(decorateVelocityPass(legacy));
+TEST_CASE("velocity plan 的形状契约（golden）：附件规格 + 全屏 pass 紧贴 tonemap 之前 + 纯增量") {
+	const RgGraphDesc base = baseGraph();
+	RgGraphDesc d = baseGraph();
+	REQUIRE_FALSE(applyPlanned(d, "velocity").refused());
 
-	RgGraphDesc planned = baseGraph();
-	CHECK(applyPlanned(planned, "velocity").refused() == false);
-	checkSameGraph(legacy, planned);
-}
+	// ① 附件：只多一张，规格 = 契约（offscreen + rgba16_sfloat，不是 history、不是 storage）。
+	REQUIRE(d.attachments.size() == base.attachments.size() + 1);
+	const size_t attIdx = indexOfAttachment(d, kVelocityName);
+	REQUIRE(attIdx != std::string_view::npos);
+	CHECK(attIdx == d.attachments.size() - 1);  // appendAttachment = 表末（槽位 = 声明序）
+	const auto& att = d.attachments[attIdx];
+	CHECK(att.kind == RgAttachmentKind::offscreen);
+	CHECK(att.format == std::string{kVelocityFormat});
+	CHECK_FALSE(att.history);       // 速度场每帧全量重算，不跨帧携带状态
+	CHECK_FALSE(att.storageImage);  // 采样附件，不是 compute 写
 
-TEST_CASE("plan/ops 等价：velocity_skinned 与 decorateVelocitySkinnedPass 逐字段相同") {
-	RgGraphDesc legacy = baseGraph();
-	REQUIRE(decorateVelocityPass(legacy));
-	REQUIRE(decorateVelocitySkinnedPass(legacy));
+	// ② pass：一条全屏 drawLight，**紧贴 tonemap 之前**（锚点 = 写 swapchain 且采色的那个 pass）。
+	REQUIRE(d.passes.size() == base.passes.size() + 1);
+	const size_t velIdx = indexOfPass(d, kVelocityPassName);
+	REQUIRE(velIdx != std::string_view::npos);
+	CHECK(velIdx + 1 == indexOfPass(d, "tonemap"));
+	const auto& vel = d.passes[velIdx];
+	CHECK(vel.kind == RgPassKind::drawLight);
+	CHECK(vel.state == "velocity");
+	CHECK(vel.drawSource.empty());  // 全屏 pass 不吃 draw 段
+	// 🔴 输入**只有** depth：本 pass 一旦采色附件，`sampledColorName` 就会把它认成"消费成片的点"，
+	// 后续 taa / highlight 的锚点搜索会认错位置（这条纪律是注释里的，机器判据只有这一格）。
+	REQUIRE(vel.inputs.size() == 1);
+	CHECK(vel.inputs[0].attachment == std::string{kDepthName});
+	CHECK(vel.inputs[0].usage == RgUsage::sampleRead);
+	REQUIRE(vel.outputs.size() == 1);
+	CHECK(vel.outputs[0].attachment == std::string{kVelocityName});
+	CHECK(vel.outputs[0].usage == RgUsage::colorWrite);
+	CHECK(vel.outputs[0].loadOp == RgLoadOp::clear);
+	CHECK(vel.outputs[0].storeOp == RgStoreOp::store);
 
-	RgGraphDesc planned = baseGraph();
-	CHECK(applyPlanned(planned, "velocity").refused() == false);
-	CHECK(applyPlanned(planned, "velocity_skinned").refused() == false);
-	checkSameGraph(legacy, planned);
-}
-
-TEST_CASE("plan/ops 等价：contact_shadow 的 ss/rt 两档各自与旧装饰器相同") {
-	{
-		RgGraphDesc legacy = baseGraph();
-		REQUIRE(decorateContactShadowPass(legacy, /*wantsDepthInput=*/true));
-		RgGraphDesc planned = baseGraph();
-		CHECK(applyPlanned(planned, "contact_shadow.ss").refused() == false);
-		checkSameGraph(legacy, planned);
-		const auto* pass = findPass(planned, kContactShadowPassName);
-		REQUIRE(pass != nullptr);
-		CHECK(hasInput(*pass, kDepthName));  // ss 档的档相关输入
+	// ③ 纯增量：除"表末多一张 + tonemap 前多一条"之外，图里其余 pass/附件**逐字段不动**
+	//    （旧装饰器"不改任何消费者的输入"这条契约的现代表达——plan 不发 redirectInput）。
+	for (size_t i = 0, j = 0; i < base.passes.size(); ++i) {
+		if (j == velIdx)
+			++j;
+		checkSamePass(base.passes[i], d.passes[j], i);
+		++j;
 	}
-	{
-		RgGraphDesc legacy = baseGraph();
-		REQUIRE(decorateContactShadowPass(legacy, /*wantsDepthInput=*/false));
-		RgGraphDesc planned = baseGraph();
-		CHECK(applyPlanned(planned, "contact_shadow.rt").refused() == false);
-		checkSameGraph(legacy, planned);
-		const auto* pass = findPass(planned, kContactShadowPassName);
-		REQUIRE(pass != nullptr);
-		CHECK_FALSE(hasInput(*pass, kDepthName));  // rt 档不采深度
-	}
+	for (size_t i = 0; i < base.attachments.size(); ++i)
+		checkSameAttachment(base.attachments[i], d.attachments[i], i);
+
+	// ④ 阳性锚点：整图可编译（读先于写、布局链自洽）。缺了它，上面这些格可能钉的是一张废图。
+	const auto compiled = compileRenderGraph(d);
+	CHECK_MESSAGE(compiled.has_value(), errOf(compiled));
 }
 
-TEST_CASE("plan/ops 等价：point_shadows 与 decoratePointShadowPass 逐字段相同") {
-	RgGraphDesc legacy = baseGraph();
-	REQUIRE(decoratePointShadowPass(legacy));
+TEST_CASE("velocity plan 的前驱 depth 补丁（golden）：按角色反查写者并把它的 storeOp 补成 store") {
+	// 内建 deferred 图的 depth 写者本来就 store，看不出这条补丁；换自定义骨架（depth 按
+	// "后续无人用"声明 dontCare）才判得出来。**不补 = compile 拒**（读前置的那次写必须 store），
+	// 所以这里正反两半各钉一次：补丁落对了 → compile 过；手工退回 dontCare → compile 点名 depth。
+	RgGraphDesc d = consumerSkeleton(RgStoreOp::dontCare);
+	REQUIRE_FALSE(applyPlanned(d, "velocity").refused());
 
-	RgGraphDesc planned = baseGraph();
-	CHECK(applyPlanned(planned, "point_shadows.rt").refused() == false);
-	checkSameGraph(legacy, planned);
+	// ① depth 名是**按角色反查**到的（这张骨架的 depth 附件恰好叫 "depth"，所以还要看第二格：
+	//    补丁打在真正写它的那条 pass 上，而不是照内建图硬编码 "geometry"）。
+	const auto* vel = findPass(d, kVelocityPassName);
+	REQUIRE(vel != nullptr);
+	REQUIRE(vel->inputs.size() == 1);
+	CHECK(vel->inputs[0].attachment == std::string{kDepthName});
+	const auto* writer = findPass(d, "geometry");
+	REQUIRE(writer != nullptr);
+	const auto* patched = outputOf(*writer, kDepthName);
+	REQUIRE(patched != nullptr);
+	CHECK(patched->storeOp == RgStoreOp::store);  // 原来 = dontCare，被 patchStoreOp 改掉
+
+	// ② 补齐后可编译；把那一格退回 dontCare（= 删掉 plan 里那条补丁 op 的现场）compile 必拒。
+	const auto compiled = compileRenderGraph(d);
+	CHECK_MESSAGE(compiled.has_value(), errOf(compiled));
+	RgGraphDesc unpatched = d;
+	const size_t writerIdx = indexOfPass(unpatched, "geometry");
+	REQUIRE(writerIdx != std::string_view::npos);
+	auto& outputs = unpatched.passes[writerIdx].outputs;
+	const auto it = std::ranges::find_if(outputs,
+		[&](const RgPassAttachment& o) { return o.attachment == std::string{kDepthName}; });
+	REQUIRE(it != outputs.end());
+	it->storeOp = RgStoreOp::dontCare;
+	const auto bad = compileRenderGraph(unpatched);
+	CHECK_FALSE(bad.has_value());
+	if (!bad)
+		CHECK_MESSAGE(bad.error().message.find("depth") != std::string::npos,
+			bad.error().message);
+}
+
+TEST_CASE("velocity_skinned plan 的形状契约（golden）：prepass 紧跟 velocity + 给消费者补 depth 读边") {
+	const RgGraphDesc base = baseGraph();
+	RgGraphDesc d = baseGraph();
+	REQUIRE_FALSE(applyPlanned(d, "velocity").refused());
+	const size_t velIdx = indexOfPass(d, kVelocityPassName);
+	REQUIRE(velIdx != std::string_view::npos);
+	REQUIRE_FALSE(applyPlanned(d, "velocity_skinned").refused());
+
+	// ① 只多一条 pass，且**紧跟** velocity：全屏 pass 先 clear + 写全部像素的相机速度，本 pass
+	//    再 load + 只覆盖蒙皮像素。（它在 nrd_pack 之前这条由 `test_render_graph.cppm` 的
+	//    NRD 尾用例钉——本文件的 base 图没有 pack。）
+	REQUIRE(d.passes.size() == base.passes.size() + 2);
+	const size_t skIdx = indexOfPass(d, kVelocitySkinnedPassName);
+	REQUIRE(skIdx != std::string_view::npos);
+	CHECK(skIdx == velIdx + 1);
+	const auto& sk = d.passes[skIdx];
+	CHECK(sk.kind == RgPassKind::drawMesh);
+	CHECK(sk.state == std::string{kVelocitySkinnedPassName});
+	CHECK(sk.drawSource == "opaque");  // 执行器按 objectSkin 过滤到只有蒙皮对象
+	REQUIRE(sk.outputs.size() == 2);
+	CHECK(sk.outputs[0].attachment == std::string{kVelocityName});
+	CHECK(sk.outputs[0].usage == RgUsage::colorWrite);
+	CHECK(sk.outputs[0].loadOp == RgLoadOp::load);   // 半覆盖：不清屏
+	CHECK(sk.outputs[0].storeOp == RgStoreOp::store);
+	CHECK(sk.outputs[1].attachment == std::string{kDepthName});
+	// 🔴 depth 必须是**渲染附件**（depthWrite）而不是 sampleRead：只有挂进渲染通道才有深度测试
+	//    （EQUAL 由 StateKit 给），写不写深度才是 depthWrite=false 那侧决定的。
+	CHECK(sk.outputs[1].usage == RgUsage::depthWrite);
+	CHECK(sk.outputs[1].loadOp == RgLoadOp::load);
+	CHECK(sk.outputs[1].storeOp == RgStoreOp::store);
+	REQUIRE(sk.inputs.empty());
+
+	// ② 布局交接（债-213）：本 pass 把 depth 留在 DSAO，而图外的 FSR 要 ShaderReadOnly ⟹
+	//    给最终消费者**追加**一条 depth 的 sampleRead，让图在它之前插回布局转换。
+	const auto* tonemap = findPass(d, "tonemap");
+	REQUIRE(tonemap != nullptr);
+	const size_t depthReads = static_cast<size_t>(std::ranges::count_if(tonemap->inputs,
+		[&](const RgPassAttachment& in) { return in.attachment == std::string{kDepthName}; }));
+	CHECK_MESSAGE(depthReads == 1, "tonemap 的 depth 读边不是恰好一条：" << depthReads);
+	// 色输入仍是 scene_hdr（本特性不换交付路径，只加一条读边）。
+	CHECK(tonemap->inputs[0].attachment == std::string{kSceneHdrName});
+
+	// ③ 反向半边：图里没有 velocity pass = 无从落笔，结构化拒绝且**不动图**。
+	RgGraphDesc lone = baseGraph();
+	const auto before = lone.passes.size();
+	const auto beforeAtts = lone.attachments.size();
+	CHECK(applyPlanned(lone, "velocity_skinned").code == RgRefusalCode::missingFeature);
+	CHECK(lone.passes.size() == before);
+	CHECK(lone.attachments.size() == beforeAtts);
+
+	// ④ 阳性锚点：整图可编译。
+	const auto compiled = compileRenderGraph(d);
+	CHECK_MESSAGE(compiled.has_value(), errOf(compiled));
+}
+
+// ── P2-b（2026-12-08，长程计划 §7 T6）：contact_shadow / point_shadows / ao.rtao 三枚旧装饰器
+// 连同主接口声明退场 ⟹ 它们那三条「逐字段等价」没有对照物了（旧 `decorateXxx` 如今只剩
+// ssr / taa / ao_apply 三枚等价 + RTGI 的两枚形状源）。下面换成 **golden 期望形状**：期望值写在
+// 测试里，不是从 plan 反推。代价与 T5（velocity）那条同口径说清楚：等价判据能抓「plan 与旧装饰器
+// 不同」，golden 只能抓「plan 与**测试记的形状**不同」，两者都抓不到「形状本身一开始就错」。
+// 兜住它的三件事：
+//  ① 「其余 pass / 附件逐字段不动」用的是与桥同一个字段访问器清单（组 7 那份独立见证钉着它）
+//     ⟹ 纯增量特性一旦多改一格（给 light 的既有输入动了手、或把色附件插到首位）就红；
+//  ② 整图可编译的阳性锚点（golden 可能钉的是一张本来就编译不过的图）；
+//  ③ 行为面不在本文件重复：幂等、两条锚点拒绝的拒绝码与「拒绝不许改图」、前驱 depth store 补丁
+//     按档分流 → `tests/test_render_graph.cppm` 的「P2-b 接触阴影 / 点光硬阴影」与「ao.rtao」两组。
+// ⚠ 本文件这三条一律用**字面量**写 state 名（"contact_shadow" / "point_shadow" / "rtao"）：
+//   state 名住 `pass_vocabulary`，本文件不 import 它（词表漂移由 test_render_graph / test_state_kit
+//   那两组钉），而这里要钉的是「plan 写进图的那格是什么」。
+
+TEST_CASE("contact_shadow plan 的形状契约（golden）：附件挂表末 + pass 紧贴 light 之前 + light 末尾"
+	"追加，ss / rt 两档的**唯一**差别 = depth 那条 sampleRead") {
+	// 为什么用 baseGraph()（deferred + 无条件 shadow）而不是裸 deferred 图：插入点按**名字**定位
+	// （anchor="light"），而阴影 pass 全插在 light 之前、条数随档变化 ⟹ 这份图替本文件钉住
+	// 「plan 不靠下标算插入点」（把 anchor 换成下标在这里必红）。
+	const RgGraphDesc base = baseGraph();
+	RgGraphDesc ss = baseGraph();
+	RgGraphDesc rt = baseGraph();
+	REQUIRE_FALSE(applyPlanned(ss, "contact_shadow.ss").refused());
+	REQUIRE_FALSE(applyPlanned(rt, "contact_shadow.rt").refused());
+
+	// ① 附件：两档各只多一张，挂在表末（appendAttachment 的落点 = 声明序 = 槽位）
+	for (auto* d : {&ss, &rt}) {
+		REQUIRE(d->attachments.size() == base.attachments.size() + 1);
+		const size_t attIdx = indexOfAttachment(*d, kContactShadowName);
+		REQUIRE(attIdx != std::string_view::npos);
+		CHECK(attIdx == d->attachments.size() - 1);
+		const auto& att = d->attachments[attIdx];
+		CHECK(att.kind == RgAttachmentKind::offscreen);
+		CHECK(att.format == std::string{kContactShadowFormat});
+		CHECK_FALSE(att.history);        // 每帧重算，不跨帧携带状态
+		CHECK_FALSE(att.storageImage);   // 采样附件，不是 compute 写
+	}
+
+	// ② pass：一条全屏 drawLight，**紧贴 light 之前**（锚点 = kind=drawLight 且 state=light）
+	REQUIRE(ss.passes.size() == base.passes.size() + 1);
+	REQUIRE(rt.passes.size() == ss.passes.size());
+	const size_t ssIdx = indexOfPass(ss, kContactShadowPassName);
+	const size_t rtIdx = indexOfPass(rt, kContactShadowPassName);
+	REQUIRE(ssIdx != std::string_view::npos);
+	CHECK(ssIdx == rtIdx);  // 两档落点相同（差别只在输入，不在位置）
+	CHECK(ssIdx + 1 == indexOfPass(ss, "light"));
+	CHECK(rtIdx + 1 == indexOfPass(rt, "light"));
+	const auto* ssPass = findPass(ss, kContactShadowPassName);
+	const auto* rtPass = findPass(rt, kContactShadowPassName);
+	REQUIRE(ssPass != nullptr);
+	REQUIRE(rtPass != nullptr);
+	CHECK(ssPass->kind == RgPassKind::drawLight);
+	CHECK(ssPass->state == "contact_shadow");  // = ShaderRegistry 的固定全屏条目名
+	CHECK(ssPass->drawSource.empty());         // 全屏 pass 不吃 draw 段
+	REQUIRE(ssPass->outputs.size() == 1);
+	CHECK(ssPass->outputs[0].attachment == std::string{kContactShadowName});
+	CHECK(ssPass->outputs[0].usage == RgUsage::colorWrite);
+	CHECK(ssPass->outputs[0].loadOp == RgLoadOp::clear);
+	CHECK(ssPass->outputs[0].storeOp == RgStoreOp::store);
+	// 🔴 clear **1.0** = 「无遮挡 = 全亮」这个语义的零元（清 0 = 整屏直接光归零）。消费者把它
+	//    乘进阴影因子，所以这一格是画面判据，不是装饰细节。
+	CHECK(ssPass->outputs[0].clear.color[0] == 1.0f);
+	CHECK(ssPass->outputs[0].clear.color[1] == 1.0f);
+	CHECK(ssPass->outputs[0].clear.color[2] == 1.0f);
+
+	// ③ 两档的**唯一**形态差别 = 那条档相关的 depth 读边（ss 档的 SPV 采 depthTex，rt 档不采）。
+	//    写法 = 把 ss 那条末尾输入摘掉后与 rt 的 pass **逐字段全等** ⟹ "唯一"是机器判据而不是
+	//    文案（多一处不同 → checkSamePass 红；少一条 → inputs size 红）。
+	REQUIRE(ssPass->inputs.size() == 3);
+	REQUIRE(rtPass->inputs.size() == 2);
+	CHECK(ssPass->inputs[0].attachment == std::string{kGBufferPositionName});
+	CHECK(ssPass->inputs[1].attachment == std::string{kGBufferNormalName});
+	CHECK(ssPass->inputs[2].attachment == std::string{kDepthName});  // 按 usage 反查到的那张
+	CHECK(ssPass->inputs[2].usage == RgUsage::sampleRead);
+	RgPassDesc ssMinusDepth = *ssPass;
+	ssMinusDepth.inputs.pop_back();
+	checkSamePass(ssMinusDepth, *rtPass, 0);
+
+	// ④ 消费者接线：light 的 inputs **末尾**多一条，既有输入一条不少、次序不动。
+	//    🔴 排首位会让下游 taa / ao_apply / ssr 装饰按「首个 sampleRead 色附件」把接触阴影图认成
+	//    场景色（contact_shadow 是 offscreen ⟹ 按 isColorAttachment 判色）。
+	const size_t lightIdx = indexOfPass(ss, "light");
+	REQUIRE(lightIdx >= 1);
+	const auto& lightSs = ss.passes[lightIdx];
+	const auto& lightBase = base.passes[lightIdx - 1];
+	REQUIRE(lightSs.inputs.size() == lightBase.inputs.size() + 1);
+	for (size_t i = 0; i < lightBase.inputs.size(); ++i)
+		checkSamePassAttachment(lightBase.inputs[i], lightSs.inputs[i], "light.inputs", i);
+	CHECK(lightSs.inputs.back().attachment == std::string{kContactShadowName});
+	CHECK(lightSs.inputs.back().usage == RgUsage::sampleRead);
+	CHECK(std::ranges::count_if(lightSs.inputs, [&](const RgPassAttachment& in) {
+		return in.attachment == std::string{kContactShadowName};
+	}) == 1);  // 恰好一条（重复落图的幂等由 test_render_graph 那组钉，这里只保证不双写）
+
+	// ⑤ 纯增量：除「表末多一张附件 + light 前多一条 pass + light 末尾多一条输入」之外，图里其余
+	//    pass / 附件**逐字段不动**（旧装饰器「不改任何消费者的其它边」的现代表达）。
+	for (size_t i = 0, j = 0; i < base.passes.size(); ++i) {
+		if (j == ssIdx)
+			++j;
+		if (j == lightIdx) {  // light 那条的输入已在 ④ 逐格比过；这里比其余字段（含名字本身）
+			visitPassFields(base.passes[i], ss.passes[j],
+				[&](std::string_view field, const auto& x, const auto& y) {
+					CHECK_MESSAGE(x == y, "base pass[" << i << "] " << field);
+				});
+			++j;
+			continue;
+		}
+		checkSamePass(base.passes[i], ss.passes[j], i);
+		++j;
+	}
+	for (size_t i = 0; i < base.attachments.size(); ++i)
+		checkSameAttachment(base.attachments[i], ss.attachments[i], i);
+
+	// ⑥ 阳性锚点：两档各自整图可编译（读先于写、布局链自洽）。
+	const auto ssCompiled = compileRenderGraph(ss);
+	CHECK_MESSAGE(ssCompiled.has_value(), errOf(ssCompiled));
+	const auto rtCompiled = compileRenderGraph(rt);
+	CHECK_MESSAGE(rtCompiled.has_value(), errOf(rtCompiled));
+}
+
+TEST_CASE("point_shadows plan 的形状契约（golden）：与 contact_shadow 同形且**不读 depth**，"
+	"两条读边各加各的互不覆盖") {
+	const RgGraphDesc base = baseGraph();
+	RgGraphDesc d = baseGraph();
+	REQUIRE_FALSE(applyPlanned(d, "point_shadows.rt").refused());
+
+	// ① 附件：rgba8_unorm（四通道 = 前向灯槽 0..3），挂表末；与 contact_shadow 那张不同规格。
+	REQUIRE(d.attachments.size() == base.attachments.size() + 1);
+	const size_t attIdx = indexOfAttachment(d, kPointShadowName);
+	REQUIRE(attIdx != std::string_view::npos);
+	CHECK(attIdx == d.attachments.size() - 1);
+	CHECK(d.attachments[attIdx].format == std::string{kPointShadowFormat});
+	CHECK(d.attachments[attIdx].format != std::string{kContactShadowFormat});
+
+	// ② pass：紧贴 light 之前。本 pass 只 Load G-buffer + 追 TLAS，**没有** ss 档那档深度步进
+	//    ⟹ 没有 wantsDepthInput 这一说，也**不碰任何 storeOp**（纯增量 = 门关逐位不变的前提）。
+	REQUIRE(d.passes.size() == base.passes.size() + 1);
+	const size_t psIdx = indexOfPass(d, kPointShadowPassName);
+	REQUIRE(psIdx != std::string_view::npos);
+	CHECK(psIdx + 1 == indexOfPass(d, "light"));
+	const auto& ps = d.passes[psIdx];
+	CHECK(ps.kind == RgPassKind::drawLight);
+	CHECK(ps.state == "point_shadow");
+	CHECK(ps.drawSource.empty());
+	REQUIRE(ps.outputs.size() == 1);
+	CHECK(ps.outputs[0].attachment == std::string{kPointShadowName});
+	CHECK(ps.outputs[0].loadOp == RgLoadOp::clear);
+	CHECK(ps.outputs[0].storeOp == RgStoreOp::store);
+	CHECK(ps.outputs[0].clear.color[0] == 1.0f);  // 同 contact_shadow：无遮挡 = 全亮的零元
+	REQUIRE(ps.inputs.size() == 2);
+	CHECK(ps.inputs[0].attachment == std::string{kGBufferPositionName});
+	CHECK(ps.inputs[1].attachment == std::string{kGBufferNormalName});
+
+	// ③ 消费者：light 末尾恰好一条 point_shadow。
+	const size_t lightIdx = indexOfPass(d, "light");
+	const auto& light = d.passes[lightIdx];
+	REQUIRE(light.inputs.size() == base.passes[lightIdx - 1].inputs.size() + 1);
+	CHECK(light.inputs.back().attachment == std::string{kPointShadowName});
+	CHECK(light.inputs.back().usage == RgUsage::sampleRead);
+	CHECK(std::ranges::count_if(light.inputs, [&](const RgPassAttachment& in) {
+		return in.attachment == std::string{kPointShadowName};
+	}) == 1);
+
+	// ③b 纯增量：除「表末多一张附件 + light 前多一条 pass + light 末尾多一条输入」之外全图不动
+	//     （与 contact 那条同一条判据；旧函数的等价用例比的正是这个，删掉就是净减覆盖）。
+	for (size_t i = 0, j = 0; i < base.passes.size(); ++i) {
+		if (j == psIdx)
+			++j;
+		if (j == lightIdx) {
+			visitPassFields(base.passes[i], d.passes[j],
+				[&](std::string_view field, const auto& x, const auto& y) {
+					CHECK_MESSAGE(x == y, "base pass[" << i << "] " << field);
+				});
+			++j;
+			continue;
+		}
+		checkSamePass(base.passes[i], d.passes[j], i);
+		++j;
+	}
+	for (size_t i = 0; i < base.attachments.size(); ++i)
+		checkSameAttachment(base.attachments[i], d.attachments[i], i);
+
+	// ④ 可复合：contact 先落、point 后落，两条 pass 都紧贴 light 之前，两条读边各恰好一条。
+	//    锚点都按名字现搜 ⟹ 第二条不会把第一条顶错位（失效形态 = anchor 写成下标 / 改边用错 op）。
+	RgGraphDesc both = baseGraph();
+	REQUIRE_FALSE(applyPlanned(both, "contact_shadow.ss").refused());
+	REQUIRE_FALSE(applyPlanned(both, "point_shadows.rt").refused());
+	const size_t bothLight = indexOfPass(both, "light");
+	REQUIRE(bothLight >= 2);
+	CHECK(both.passes[bothLight - 2].name == std::string{kContactShadowPassName});
+	CHECK(both.passes[bothLight - 1].name == std::string{kPointShadowPassName});
+	const auto countIn = [](const RgPassDesc& p, std::string_view name) {
+		return static_cast<int>(std::ranges::count(p.inputs, std::string{name},
+			&RgPassAttachment::attachment));
+	};
+	CHECK(countIn(both.passes[bothLight], kContactShadowName) == 1);
+	CHECK(countIn(both.passes[bothLight], kPointShadowName) == 1);
+	CHECK(both.passes[bothLight].inputs.back().attachment == std::string{kPointShadowName});
+
+	// ⑤ 阳性锚点：两张图各自整图可编译。
+	const auto compiled = compileRenderGraph(d);
+	CHECK_MESSAGE(compiled.has_value(), errOf(compiled));
+	const auto bothCompiled = compileRenderGraph(both);
+	CHECK_MESSAGE(bothCompiled.has_value(), errOf(bothCompiled));
 }
 
 TEST_CASE("plan/ops 等价：ssr 与 decorateSsrPass 逐字段相同") {
@@ -223,13 +729,61 @@ TEST_CASE("plan/ops 等价：ao_apply 与 decorateAoApplyPass 逐字段相同") 
 	checkSameGraph(legacy, planned);
 }
 
-TEST_CASE("plan/ops 等价：rtao 与 applyRtaoChannel 逐字段相同") {
-	RgGraphDesc legacy = baseGraph();
-	REQUIRE(applyRtaoChannel(legacy));
+TEST_CASE("ao.rtao plan 的形状契约（golden）：只改既有 pass 的身份 + 末尾追加一条读边，不新增 pass/附件") {
+	const RgGraphDesc base = baseGraph();
+	RgGraphDesc d = baseGraph();
+	const size_t aoIdx = indexOfPass(d, "ao");  // 内建 deferred 图里那条 state=="ao" 的 pass
+	REQUIRE(aoIdx != std::string_view::npos);
+	REQUIRE(indexOfPass(d, "rtao") == std::string_view::npos);  // 起点：rtao 身份还没出现
+	REQUIRE_FALSE(applyPlanned(d, "ao.rtao").refused());
 
-	RgGraphDesc planned = baseGraph();
-	CHECK(applyPlanned(planned, "ao.rtao").refused() == false);
-	checkSameGraph(legacy, planned);
+	// ① 结构不变：本特性**不新增** pass / 附件（它是「改既有 pass 的身份」，不是「加一条链」——
+	//    这也是它不住 `:decorate_rtgi` 而住 `:decorate` 的原判据）。同一条 pass 原地换身份。
+	REQUIRE(d.passes.size() == base.passes.size());
+	REQUIRE(d.attachments.size() == base.attachments.size());
+	CHECK(indexOfPass(d, "ao") == std::string_view::npos);  // 图上不再有 ao 身份
+	CHECK(indexOfPass(d, "rtao") == aoIdx);
+
+	// ② 身份两格**一起**换：name 与 state 分裂 = 按 name 认 pass 的 findUsage / selfCheck /
+	//    动态插拔读错对象，而执行器按 **state** 去 registry 查固定全屏条目（少 state = rtao 条目
+	//    永远查不到 = Renderer 构造期 throw）。判据用组 7 的差集：标量格里**只有** name 与 state
+	//    变了 ⟹ 顺手多改任何一格（kind / drawSource / entryState）都在这里红。
+	const std::vector<std::string> wantDiff{std::string{"name"}, std::string{"state"}};
+	CHECK(passDiffFields(base.passes[aoIdx], d.passes[aoIdx]) == wantDiff);
+	CHECK(d.passes[aoIdx].name == "rtao");
+	CHECK(d.passes[aoIdx].state == "rtao");
+
+	// ③ 🔴 **出口附件名不动**（仍是 kAoName = "ao"）：`/readback` 名单、taa / ao_apply 装饰、
+	//    tonemap 与 light 的输入都按那个名字静态绑定，而同一时刻只有一条 AO 通道在跑 ⟹ 换附件名
+	//    只增加间接层，换不来任何性质（理由全文 → pass_vocabulary::kRtaoState）。
+	REQUIRE(d.passes[aoIdx].outputs.size() == 1);
+	CHECK(d.passes[aoIdx].outputs[0].attachment == std::string{kAoName});
+
+	// ④ 那条 gbuffer_normal 输入：恰好一条、sampleRead、排在**末尾**（它也是色附件，插首位会让
+	//    下游 taa / ao_apply / picking 把法线图当场景色）。少了这条边 = 编译器不生成
+	//    ColorAttachmentOptimal → ShaderReadOnly 的布局转换，症状只在真机 VVL 上出现。
+	const auto& ao = d.passes[aoIdx];
+	REQUIRE(ao.inputs.size() == base.passes[aoIdx].inputs.size() + 1);
+	CHECK(ao.inputs.back().attachment == std::string{kGBufferNormalName});
+	CHECK(ao.inputs.back().usage == RgUsage::sampleRead);
+	CHECK(std::ranges::count_if(ao.inputs, [&](const RgPassAttachment& in) {
+		return in.attachment == std::string{kGBufferNormalName};
+	}) == 1);
+	for (size_t i = 0; i < base.passes[aoIdx].inputs.size(); ++i)
+		checkSamePassAttachment(base.passes[aoIdx].inputs[i], ao.inputs[i], "ao.inputs", i);
+
+	// ⑤ 其余 pass / 附件逐字段不动（本刀只动了那一条 pass 的两格 + 一条输入）。
+	for (size_t i = 0; i < base.passes.size(); ++i) {
+		if (i == aoIdx)
+			continue;
+		checkSamePass(base.passes[i], d.passes[i], i);
+	}
+	for (size_t i = 0; i < base.attachments.size(); ++i)
+		checkSameAttachment(base.attachments[i], d.attachments[i], i);
+
+	// ⑥ 阳性锚点：整图可编译（gbuffer_normal 的布局链推得出来）。
+	const auto compiled = compileRenderGraph(d);
+	CHECK_MESSAGE(compiled.has_value(), errOf(compiled));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -638,6 +1192,64 @@ TEST_CASE("S1b shadow 四档恒无 plan：查表 null，adopt 返回 legacyNotPl
 	CHECK(adoptFeature(desc, fixture.catalog, fixture.state, fixture.report, "shadow.csm").code
 		== RgRefusalCode::legacyNotPlanned);
 	checkSameGraph(baseGraph(), desc);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 组 7：字段访问器清单的独立见证（P1-c）——四份消费收成一份之后，判据只能来自测试侧
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * 「删一格必须红」的**独立锚**：三枚访问器收集到的字段名与顺序，逐格等于测试侧硬编码的期望
+ * 清单。桥 / 摘要 / 两份 helper 都吃访问器 ⟹ 从访问器删一格时四处**同时**少一格，前面那批
+ * 「逐字段等价」用例全绿；只有这份不来自被测代码的清单会红。
+ * 变异自证：删掉 `visitPassFields` 里 `compute.groups[1]` 那一行 ⟹ 第三条 CHECK 红并打出实际清单。
+ */
+TEST_CASE("访问器字段清单独立见证：删一格必须红（附件 / pass 附件 / pass）") {
+	checkFieldNames(attachmentFieldNames(fullAttachment()), kExpectedAttachmentFields, "附件");
+	checkFieldNames(passAttachmentFieldNames(fullPassAttachment()),
+		kExpectedPassAttachmentFields, "pass 附件引用");
+	checkFieldNames(passFieldNames(fullPass()), kExpectedPassFields, "pass");
+}
+
+/**
+ * 「每一格的 a/b 值真的送到了访客」：逐枚访问器各改一格 ⟹ 差异清单恰好等于那一格。
+ * 这一条抓的是清单之外的另一类错：字段名收了 17 个但某一格把 `a` 的值传了两遍、或数组下标
+ * 写重（`viewport[2]` 打成 `viewport[1]`）——那两种写法在上一条用例里都是绿的（名字照样齐）。
+ */
+TEST_CASE("访问器逐格送值：单格变异必须恰好被看见一格") {
+	const auto attachment = fullAttachment();
+	auto extentTail = attachment;
+	extentTail.extent[1] = 999u;  // 只动数组尾格：下标写重 → 期望只有一格差异，实得两格
+	checkFieldNames(attachmentDiffFields(attachment, extentTail),
+		std::array<std::string_view, 1>{{"extent[1]"}}, "附件变异 extent[1]");
+	auto reservedFlipped = attachment;
+	reservedFlipped.reserved = !attachment.reserved;
+	checkFieldNames(attachmentDiffFields(attachment, reservedFlipped),
+		std::array<std::string_view, 1>{{"reserved"}}, "附件变异 reserved");
+
+	const auto ref = fullPassAttachment();
+	auto storeChanged = ref;
+	storeChanged.storeOp = RgStoreOp::store;
+	checkFieldNames(passAttachmentDiffFields(ref, storeChanged),
+		std::array<std::string_view, 1>{{"storeOp"}}, "pass 附件变异 storeOp");
+	auto clearColorChanged = ref;
+	clearColorChanged.clear.color[2] = 42.0f;
+	checkFieldNames(passAttachmentDiffFields(ref, clearColorChanged),
+		std::array<std::string_view, 1>{{"clear.color[2]"}}, "pass 附件变异 clear.color[2]");
+
+	const auto pass = fullPass();
+	auto entryChanged = pass;
+	entryChanged.entryState = "probe_entry_other";
+	checkFieldNames(passDiffFields(pass, entryChanged),
+		std::array<std::string_view, 1>{{"entryState"}}, "pass 变异 entryState");
+	auto viewportMiddle = pass;
+	viewportMiddle.viewport[2] = 77u;
+	checkFieldNames(passDiffFields(pass, viewportMiddle),
+		std::array<std::string_view, 1>{{"viewport[2]"}}, "pass 变异 viewport[2]");
+	auto groupsTail = pass;
+	groupsTail.compute.groups[2] = 0u;
+	checkFieldNames(passDiffFields(pass, groupsTail),
+		std::array<std::string_view, 1>{{"compute.groups[2]"}}, "pass 变异 compute.groups[2]");
 }
 
 }  // namespace RGL

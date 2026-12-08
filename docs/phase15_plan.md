@@ -278,8 +278,8 @@ structure（深度）图上找命中，命中后从 **`sampler0_ssr` = 上一帧
 `ssr_applied`。
 
 现成模板两处（**照抄这两个，别自己发明**）：
-- `decorateVelocityPass`（`rgl/scene/render_graph_decorate.cppm`）= 纯增量装饰器，门关 = 装饰器不被
-  调用 = 图里根本没有这个 pass，**结构性**旁路（不是运行时分支）。
+- velocity（`render_graph_feature_compiler_plans.cppm::planVelocity`）= 纯增量特性，门关 = 目录不生效
+  = 图里根本没有这个 pass，**结构性**旁路（不是运行时分支）。
 - `decorateAoApplyPass`（同文件）= 插 pass + 把消费者输入换成新附件。
 
 换烘焙槽那一处 = `rgl/app/main_scene.cppm` 的色输入优先级链（现 `FSR > ao_applied > taa_out >

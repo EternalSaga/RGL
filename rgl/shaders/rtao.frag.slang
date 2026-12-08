@@ -53,7 +53,7 @@
 //
 // 🔴 6 号是本通道对图的一处**依赖**：`ao` pass 原先只声明 depth 输入，rtao 通道要多一条
 // `gbuffer_normal` 的 sampleRead（否则采样一张从未被转到 SHADER_READ_ONLY 的图 = VVL 报错）。
-// 那条输入连同 pass 的 name/state 改成 "rtao" 由 `applyRtaoChannel` 在**选了本通道时**做，
+// 那条输入连同 pass 的 name/state 改成 "rtao" 由 `ao.rtao` plan 在**选了本通道时**做，
 // ssao 档 = 根本不跑 = 图逐位不变。
 
 import scene;  // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法线解码单一来源）

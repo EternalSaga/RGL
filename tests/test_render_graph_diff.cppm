@@ -13,9 +13,12 @@ module;
  * 队列语义错会让 ticket 丢失。另：原文件已 475 行，贴着 500 行护栏，继续堆测试就是撞墙。
  *
  * ## 变异红线（每条用例都得能红）
- * - M1：rgActiveGraphHash 去掉 pass.entryState → "只改 entryState" 与 shadow 两例红；
+ * - M1：摘要少一格 `pass.entryState`（= 从 `render_graph_model.cppm` 的 `visitPassFields` 里
+ *   删那一行）→ "只改 entryState" 与 shadow 两例红 **+ 字节锚红**；
  * - M2：redirectChanges 恒空 → 手构 redirect 与 aa=aa 服务两例红（live 第 12 段同步红）；
- * - M3：rgAttachmentTableHash 去掉 reserved → reserved 一例红。
+ * - M3：摘要少一格 `reserved`（= 删 `visitAttachmentFields` 里那行）→ reserved 一例红 **+ 字节锚红**；
+ * - M4：摘要**换字段顺序**或改某枚枚举的可读名（例如把 `computeDispatchName` 的
+ *   "explicitGroups" 写成 "explicit_groups"）→ 只有字节锚红（相对断言全绿 ⟹ 这条锚不可省）。
  * 还原后整套重跑必须全绿。
  */
 #include <doctest/doctest.h>
@@ -98,6 +101,30 @@ RgGraphDesc handBuiltDesc() {
 	desc.passes.push_back(first);
 	desc.passes.push_back(second);
 	return desc;
+}
+
+/**
+ * 哈希字节锚的夹具四张（顺序承重，与下面的期望表一一对应）：
+ *  ① `handBuiltDesc()` 手构最小图（每格字段都能单独改，最能暴露"少一格"）；
+ *  ② base + 无条件 shadow（生产骨架：只有图形 pass）；
+ *  ③ ②+ ReSTIR DI 链（含 compute pass ⟹ `compute.dispatch` / `workgroup` / `sizeFrom` /
+ *     `groups` 与整批 storageImage 附件都进 canonical）；
+ *  ④ 装配层现算的出厂图（reserved 预规划附件在位 = 附件表里那格有真实读者）。
+ */
+std::vector<RgGraphDesc> hashAnchorGraphs() {
+	std::vector<RgGraphDesc> graphs;
+	graphs.push_back(handBuiltDesc());
+	RgGraphDesc base = deferredRenderGraphDesc();
+	decorateShadowPass(base, 4096u);
+	graphs.push_back(base);
+	RgGraphDesc di = base;
+	REQUIRE(decorateRtgiDiPass(di));
+	graphs.push_back(di);
+	auto assembled = assembleGraph(makeContext(),
+		builtinIntent(baseRuntime(), ShadowConfig{}, false), /*includeMeshletCull=*/true, {});
+	REQUIRE(assembled.has_value());
+	graphs.push_back(assembled->desc);
+	return graphs;
 }
 
 bool isHex16(std::string_view text) {
@@ -306,6 +333,40 @@ TEST_CASE("S5b snapshot：两枚 hash 与直接对 committedDesc 现算逐位相
 	CHECK(service.resolution().snapshot.activeGraphHash == snap.activeGraphHash);
 	CHECK(runEdit(service, intentEdit("aa", "aa")).snapshot.activeGraphHash
 		== snap.activeGraphHash);
+}
+
+/**
+ * 图哈希**字节锚**（长程计划 §4 P1-c 的逐位不变判据）。
+ *
+ * ## 为什么单独钉这一条
+ * 本文件其余的 hash 断言全是**相对的**（前后相等 / 两路相等 / 与现算相等）——它们抓得住
+ * "同一状态算出两个值"，抓不住"字段清单少一格"或"字段换了顺序"：那两种改动下两侧照样相等，
+ * 而交付面的摘要已经和昨天不是一个数。P1-c 把字段清单从四份手抄收成一份（见
+ * `render_graph_model.cppm` 的三枚 `visitXxxFields`），改的是**生产摘要的实现本体**，
+ * 于是"改前/改后逐位相同"必须有一个绝对锚，而不是靠"相对断言还是绿的"糊过去。
+ *
+ * ## 这八个字面量怎么来的
+ * 从**单源化之前**的实现现算并落盘（`/tmp/opencode/p1c/05_hash_before.log`，2026-12-08，
+ * 四张图 = `hashAnchorGraphs()` 的序）。期望值来自旧实现，与被测的新实现无关 = 独立于实现。
+ *
+ * 🔴 重录口径：只有「摘要字段口径变更」这种**单列 commit**（长程计划 §4 P3 第 3 条：输入边
+ *    loadOp/storeOp 的不对称裁决）才允许改这八个字面量；顺手改 = 把哈希漂移动混在别的改动里。
+ */
+TEST_CASE("图哈希字节锚：字段清单少一格 / 换顺序 / 改拼写都必红") {
+	static constexpr std::array<std::string_view, 4> kActiveAnchors{
+		{"cbd2ed688eb195b8", "1d7b953f4ba87de3", "2945faaf5f8d3c68", "1d7b953f4ba87de3"}};
+	static constexpr std::array<std::string_view, 4> kAttachmentAnchors{
+		{"4571bd0fb792a496", "794acf9876e05493", "1c6f3a297bfd9823", "99fd5e811d7de65e"}};
+	const auto graphs = hashAnchorGraphs();
+	REQUIRE(graphs.size() == kActiveAnchors.size());  // 夹具漂了先在这里红，别拿错锚
+	for (size_t i = 0; i < graphs.size(); ++i) {
+		CHECK_MESSAGE(rgActiveGraphHash(graphs[i]) == kActiveAnchors[i],
+			"graph[" << i << "] activeGraphHash 字节变了（实际 "
+			<< rgActiveGraphHash(graphs[i]) << "）");
+		CHECK_MESSAGE(rgAttachmentTableHash(graphs[i]) == kAttachmentAnchors[i],
+			"graph[" << i << "] attachmentTableHash 字节变了（实际 "
+			<< rgAttachmentTableHash(graphs[i]) << "）");
+	}
 }
 
 }  // namespace RGL

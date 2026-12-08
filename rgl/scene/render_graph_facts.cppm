@@ -19,14 +19,25 @@ import pass_vocabulary;  // kDeferredLightState
 // 判据不是纪律句 = source_checks 的 `graph_fact_predicate_checks`（按主接口里 `graph<大写>(`
 // 的命名约定扫，含"被活谓词调用才算活"的传递闭包）。接口注释与裁决句 → render_graph.cppm。
 //
-// ⚠ 本分区末尾另有两条 **desc 侧**判据（`rgDeferredLightIndex` / `rgGBufferContractHeld`，
-// 审计 D4/D5）：它们的名字**故意**不带 `graph` 前缀 ⟹ 不在上面那条护栏的扫描面内。
-// 理由 = 那条护栏的口径是「编译图的查询面」，而这两条吃的是装饰前的 `RgGraphDesc`
+// ⚠ 本分区末尾另有 **六条** desc 侧判据：`rgDeferredLightIndex` / `rgGBufferContractHeld`
+// （审计 D4/D5）+ `priorDepthWriter` / `isColorAttachment` / `sampledColorName` /
+// `swapchainColorConsumerIndex`（P1-d 原语单源，2026-12-08，四对双写收成一份）。它们的名字
+// **故意**不带 `graph` 前缀 ⟹ 不在上面那条护栏的扫描面内。
+// 理由 = 那条护栏的口径是「编译图的查询面」，而这几条吃的是装饰前的 `RgGraphDesc`
 // （问者 = 装饰器与 plan，不是运行期）；输入类型不同轴的判据不并名单（不合并的理由 →
-// 主接口各自的接口注释）。它们的存活因此靠调用点本身，不靠护栏：`rgGBufferContractHeld`
-// = 5 处装饰器内联位 + `:plans` 的 `deferredLightAnchor` + `:plans` 的 `planSsr`（7 处），
-// `rgDeferredLightIndex` = 4 处装饰器内联位 + `:plans` 的 `deferredLightAnchor` +
-// `:plans_rtgi` 的两处归因（7 处）。
+// 主接口各自的接口注释）。它们的存活因此靠调用点本身，不靠护栏（下面的问者数 = 2026-12-08
+// 现算，剥注释、不含声明与定义；P2 退旧装饰器后会降）：`rgGBufferContractHeld`
+// = 5 处装饰器内联位（`:decorate` 3 + `:decorate_di` / `:decorate_rtgi` 各 1）
+// + `:plans` 的 `deferredLightAnchor` + `:plans` 的 `planSsr`（7 处），
+// `rgDeferredLightIndex` = 4 处装饰器内联位（`:decorate` 2 + `:decorate_di` /
+// `:decorate_rtgi` 各 1）+ `:plans` 的 `deferredLightAnchor` + `:plans_rtgi` 的两处归因
+// （7 处），`swapchainColorConsumerIndex` = `:decorate` 7 + `:plans` 5（12 处），
+// `sampledColorName` = `:decorate` 4 + `:plans` 3 + 本分区的 `swapchainColorConsumerIndex`
+// （8 处），`priorDepthWriter` = `:decorate` 1 + `:decorate_helpers` 的
+// `borrowDepthFromPriorWriter` 1 + `:plans` 5（7 处），`isColorAttachment` = 本分区的
+// `sampledColorName` 1 处（它此前在两个模块里各有一份、各自只服务自己那份
+// `sampledColorName` ⟹ 单源后问者仍是 1；留主接口声明是为了把「什么算色附件」这条语义
+// 也只写一遍，见主接口那条穷尽 switch 的论证）。
 
 namespace RGL {
 
@@ -79,6 +90,70 @@ bool rgGBufferContractHeld(const RgGraphDesc& desc) {
 		return std::ranges::any_of(desc.attachments,
 			[&](const RgAttachmentDesc& a) { return a.name == gb.name; });
 	});
+}
+
+/** priorDepthWriter 定义（实现；接口注释 → render_graph.cppm，含「返回整条附件」的理由）。
+ *  从**后**往前扫 = 借 depth 的语义是「插在这里 ⟹ 前面最近的写者存下来的东西我读得到」。
+ *  P1-d 单源前这里是两份（本仓这份逐字未动，另一份是 `render_graph_feature_compiler:helpers`
+ *  的名字版）；搬移无损 = 非注释行多重集差 0。 */
+std::optional<std::pair<size_t, RgPassAttachment>> priorDepthWriter(const RgGraphDesc& desc,
+	size_t insertIdx) {
+	for (size_t i = insertIdx; i-- > 0;) {
+		for (const auto& out : desc.passes[i].outputs) {
+			if (out.usage != RgUsage::depthWrite)
+				continue;
+			return std::pair { i, out };
+		}
+	}
+	return std::nullopt;
+}
+
+/** isColorAttachment 定义（实现；接口注释 → render_graph.cppm，含「第五个 kind 为什么不能
+ *  静默按色处理 ⟹ 写成穷尽 switch」那条论证）。 */
+bool isColorAttachment(const RgGraphDesc& desc, std::string_view name) {
+	const auto it = std::ranges::find_if(desc.attachments,
+		[&](const RgAttachmentDesc& a) { return a.name == name; });
+	if (it == desc.attachments.end())
+		return true;  // 名不在表内 = 未知，按色处理（原语义）
+	switch (it->kind) {
+		case RgAttachmentKind::swapchain: return true;
+		case RgAttachmentKind::depth: return false;  // 主深度图必须排除（撞名史见接口注释）
+		case RgAttachmentKind::offscreen: return true;
+		case RgAttachmentKind::depthOffscreen: return true;  // 阴影图按色（既有语义，未改）
+		// buffer 档**不是**色附件。这里判 false 的实际作用比"分类正确"更具体：本判据的下游是
+		// `sampledColorName`，它只扫 `sampleRead` 输入，而 buffer 只能被 storage* 引用
+		// （`validatePassRef` 那条双向规则），所以严格说走不到这里——但"走不到"是**另一处**
+		// 判据给的保证，本函数不许依赖它（装饰器跑在 compile 之前，那时那条规则还没执行）。
+		// 判 true 的静默后果正是接口注释那条：高亮 / TAA / velocity 三处编辑的插入点一起挪位。
+		case RgAttachmentKind::buffer: return false;
+	}
+	return true;  // 不可达（穷尽），消 -Wreturn-type
+}
+
+/** sampledColorName 定义（实现；接口注释 → render_graph.cppm，含「必须排除 depth」那条
+ *  ao 形态的反例）。 */
+std::optional<std::string> sampledColorName(const RgGraphDesc& desc, const RgPassDesc& pass) {
+	for (const auto& in : pass.inputs)
+		if (in.usage == RgUsage::sampleRead && isColorAttachment(desc, in.attachment))
+			return in.attachment;
+	return std::nullopt;
+}
+
+/** swapchainColorConsumerIndex 定义（实现；接口注释 → render_graph.cppm，含「两条条件必须
+ *  一起用」那条高亮破口的论证）。 */
+std::optional<size_t> swapchainColorConsumerIndex(const RgGraphDesc& desc) {
+	const auto swapIt = std::ranges::find(desc.attachments, RgAttachmentKind::swapchain,
+		&RgAttachmentDesc::kind);
+	if (swapIt == desc.attachments.end())
+		return std::nullopt;
+	for (size_t i = 0; i < desc.passes.size(); ++i) {
+		const auto& pass = desc.passes[i];
+		const bool writesSwapchain = std::ranges::any_of(pass.outputs,
+			[&](const RgPassAttachment& out) { return out.attachment == swapIt->name; });
+		if (writesSwapchain && sampledColorName(desc, pass))
+			return i;
+	}
+	return std::nullopt;
 }
 
 /** 图里是否有 pass 消费透明绘制段（实现；判据为何是 drawSource 而不是 state → 接口注释）。 */

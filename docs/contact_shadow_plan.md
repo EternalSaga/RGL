@@ -67,7 +67,8 @@
 
 **共用面**（两档只换一份 SPV，其余全同）：同一条 pass（state = `contact_shadow`）、同一张
 R8 可见度附件、同一个 `light.frag` 施加点（binding 17 采样 + 18 共享 sampler）、同一个
-`StateKit` 状态、同一条图装饰（`decorateContactShadowPass`）。
+`StateKit` 状态、同一条图编辑（`contact_shadow.ss` / `contact_shadow.rt` 两枚 plan；旧
+`decorateContactShadowPass` 已退场，长程计划 §7 T6）。
 
 **选路在装配期**（`addContactShadowEntry(mode, …)` 按档查 spec），不是运行期 flag ——
 运行时 flag 挡不住 slang 对源码差异的浮点重排，教训原文在 `light.frag.slang` 的 IZB_CONSUME 注释。
@@ -76,8 +77,9 @@ R8 可见度附件、同一个 `light.frag` 施加点（binding 17 采样 + 18 �
 SPV 没声明的由 `bakeBindingMappings` 按真声明集合裁掉（批 M）。两档**共用 6/7** 号段就是这个
 设计的直接后果：按档各写一份 binding = 两份会漂而不报错的真相源。
 🔴 唯一按档分支的是 **8 号**：`rtgi.enabled=false` 时那枚 TLAS 描述符从未被写入堆槽，
-ss 档追加它 = 指向无主槽。图侧同源的一条 = `decorateContactShadowPass(desc, wantsDepthInput)`
-（ss = true / rt = false），两处必须同源，否则 ss 少声明 → VVL 布局不符。
+ss 档追加它 = 指向无主槽。图侧同源的一条 = ss 档那条 plan 声明 depth 的 sampleRead、rt 档不
+声明（`planContactShadowSs` / `planContactShadowRt`，档差就在这一格），两处必须同源，否则 ss
+少声明 → VVL 布局不符。
 
 **蕴含关系是档相关的**，两个判点各管一半：lint 侧（`gate_lint_impl.cppm` 的 `contact_shadow`
 **warn**）与装配侧（`main:shadow_slots::contactTlasSlotOrThrow`）**都只判 rt 档**。判据本体 =
@@ -358,6 +360,7 @@ y[+0.57,+1.59] m、z[+5.79,+6.70] m ⟹ **背景绿篱/墙**。它出现在那�
 |---|---|
 | `rtgi.enabled=false` + `rtgi.realtime=false` + `ao.mode="ssao"` + `contact_shadow="ss"` | **PASS errors=0 warnings=0**（2026-11-07 复测）——ss 档不依赖 RT |
 | 同上但 `contact_shadow="rt"` | **拒启动**，消息点名四种来源并指向另一档：`shadow.contact_shadow = "rt" 但拿不到 TLAS 堆槽——**rt 档**蕴含 rtgi.enabled … 不依赖 RT 的另一档 = contact_shadow = "ss"` |
+| 自定义 Lua 图（有 deferred light + G-buffer 契约表五通道，但**插入点之前没有任何 pass 写 depth**）+ `contact_shadow="ss"` | **拒启动**（2026-12-08 起，长程计划 §2 不变量 5）：`contact_shadow.ss` 的 plan 报 `missingRole` / anchor `depth` =「ss 档要读 depth，但插入点之前没有任何 pass 写 depth」。旧口径是引用规范名 `depth` 照插、判定交回 compile，可 ss 档连名字都反查不到 ⟹ compile 对这种图**放行**（它只校验声明过的引用），少一条输入的产物会带着「已经接好」的脸跑起来。rt 档不受影响（它本来不读深度）。⚠ 没有可直接跑的出厂配置能造出这种形态（只有自定义图能）⟹ 判据钉在 `tests/test_render_graph.cppm`「contact_shadow.ss 借不到前驱 depth 写者」那条，变异 N1–N3 实测红 |
 | `contact_shadow="rt-experimental"` | **拒启动**（未知值）：`contact_shadow must be "off", "ss" or "rt", got "rt-experimental"` ⟹ 那个改名只存在过几小时，配置面**只有一个 rt 名字**（钉在 `tests/test_scene_config.cppm` 的非法值清单里，防止改名残留成两个都能写的双真相源） |
 
 ⚠ 第一条必须**同时**关 `rtgi.realtime` 与把 `ao.mode` 换回 `"ssao"`：出厂这两扇门也蕴含

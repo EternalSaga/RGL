@@ -69,7 +69,8 @@ export inline constexpr std::string_view kAoFormat = "r8_unorm";
  * （r8_unorm offscreen，1 = 亮 / 0 = 被遮挡）由 `contact_shadow` pass（state = 同名）写、
  * `light` pass 采样后乘到**直接光**的阴影因子上。
  *
- * 消费方 = `decorateContactShadowPass`（图声明）+ `ensureContactShadowSlot`（启动期建 RT +
+ * 消费方 = `contact_shadow.ss` / `contact_shadow.rt` 两枚 plan（图声明，见 `planContactShadowSs`
+ * / `planContactShadowRt`；旧 `decorateContactShadowPass` 已随长程计划 T6 退场）+ `ensureContactShadowSlot`（启动期建 RT +
  * 采样堆槽）+ `addContactShadowEntry`（烘 binding 4/5/6）+ `addLightEntry`（烘 binding 17/18）。
  *
  * 格式**刻意复用 `kAoFormat`（r8_unorm）而不是新开一档**：新开格式要在
@@ -90,7 +91,8 @@ export inline constexpr std::string_view kContactShadowPassName = "contact_shado
  * offscreen，**通道 i = 前向灯槽 i**，1 = 亮 / 0 = 被遮挡，通道 0 恒 1.0）由 `point_shadow`
  * pass（state = 同名）写、`light` pass binding 19 采样后乘到**点光分支**。
  *
- * 消费方 = `decoratePointShadowPass`（图声明）+ `ensurePointShadowSlot`（启动期建 RT + 采样堆槽）
+ * 消费方 = `point_shadows.rt` plan（图声明，见 `planPointShadowRt`；旧 `decoratePointShadowPass`
+ * 已随长程计划 T6 退场）+ `ensurePointShadowSlot`（启动期建 RT + 采样堆槽）
  * + `addPointShadowEntry`（烘 binding 6/7/8）+ `addLightEntry`（烘 binding 19）。
  *
  * 格式用 `rgba8_unorm`（四通道，与 R8 的 contact_shadow 不同——那条只有单个太阳因子）：
@@ -441,7 +443,7 @@ export inline constexpr std::string_view kRtgiNrdDiffuseName = "rtgi_nrd_diffuse
 // 从这一刀起读它；`rtgi_nrd_hist` = temporal 的**颜色历史**（`history=true` + `storageImage=false`，
 // 写者是帧末 `rtgi_nrd_commit` 那条 blit，逐字照 `kRtgiHistName` 那条纪律）。🔴 **写进它的内容自
 // 递归那一刀（2026-11-15）起 = 上一帧 à-trous 第 0 轮的输出**（"哪一轮"的单一真相源 =
-// `render_graph.cppm::kRtgiNrdRecursionRound`），`.a` 仍是本帧 viewZ（第 0 轮从 accum 透传），
+// `render_graph_model.cppm::kRtgiNrdRecursionRound`），`.a` 仍是本帧 viewZ（第 0 轮从 accum 透传），
 // 全文 → `docs/denoiser_mechanism_spec.md` §2 与 `rtgi_atrous.comp.slang` 的「递归历史」那节。
 export inline constexpr std::string_view kRtgiNrdGuides0Name = "rtgi_nrd_guides0";
 export inline constexpr std::string_view kRtgiNrdGuides1Name = "rtgi_nrd_guides1";
@@ -537,7 +539,7 @@ export inline constexpr std::string_view kRtgiHitDistName = "rtgi_hitdist";
 //   读数在 `render_graph_decorate_rtgi.cppm` 的 `RtgiDenoiseTailNames` 头注释）。
 //   这是 `docs/denoiser_replay_plan.md` §4「P2 不能只把 `g_out2` 换成 specular」那条的落地。
 // 🔴 **只在分通道档申报**（判点 = `restir && nrdShape && nrd_split_tail`，唯一
-//   实现点 `render_graph.cppm::rtgiFixedVarianceName`）：门关档多申报一张 = 逐位锚当场红，
+//   实现点 `render_graph_model.cppm::rtgiFixedVarianceName`）：门关档多申报一张 = 逐位锚当场红，
 //   反向判据 = `tests/test_render_graph.cppm` 的「两档附件差值恰好等于这张表」+ 门关档点名
 //   「这张图不在」。
 // 🔴 格式 `kRtgiMomentFormat`（rgba32_sfloat）而**不是** signal 档：天空的 `L²≈1.6e5` 装不进

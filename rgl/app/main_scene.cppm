@@ -304,7 +304,7 @@ void registerSceneEntities(entt::registry& registry, const UploadedAssets& asset
  *
  * 🔴 法向槽取 `gbSlots[1]`（= `kGBufferAttachments` 的 normal 条目，与 addSsrTraceEntry /
  * RtgiRealtime 同一个来源），而 gbSlots 只在 `deferredMode || ssrDecorated` 才领——rtao 通道的
- * 图装饰判据已经保证图里有 gbuffer_normal（`applyRtaoChannel` 判据 ②），而那张附件只在
+ * 图侧判据已经保证图里有 gbuffer_normal（`planRtao` 的 `missingRole`），而那张附件只在
  * deferred 图里存在 ⟹ deferredMode 必真 ⟹ 本处必有值。写成硬失败而不是三目兜底：
  * 「今天不可达」依赖的是另一个函数的分支条件（同 `assembleRtgiTrace` 的判据 3 那条）。
  */
@@ -327,10 +327,10 @@ std::optional<uint32_t> rtaoNormalSlotOrThrow(std::optional<uint32_t> rtaoTlasSl
  * 而这件事与 `assembleHdrAoChain` 的主干（领 HDR / AO / 深度 / 阴影槽 + 色输入优先级链）不同轴。
  * 顺手把 `assembleHdrAoChain` 的认知复杂度压回红线内（分支只有一处，早返回）。
  *
- * 判据取**图事实**（`rtaoTlasSlot` 有值 ⟺ `applyRtaoChannel` 落图）而不是配置意图：选了 rtao 档
+ * 判据取**图事实**（`rtaoTlasSlot` 有值 ⟺ `ao.rtao` plan 落图）而不是配置意图：选了 rtao 档
  * 而装饰没落图时若照样建 rtao 条目 = 建了一条没有 pass 执行的条目，而真正的 AO pass 查不到
- * 条目 = Renderer 构造期 throw 点名 state（今天装饰器返回 false 会先拒启动，两者**暂时**等价；
- * 吃图形态 = 把"暂时等价"变成"结构上不可能不等价"）。
+ * 条目 = Renderer 构造期 throw 点名 state（今天 `ao.rtao` plan 的结构化拒绝会先拒启动，两者
+ * **暂时**等价；吃图形态 = 把"暂时等价"变成"结构上不可能不等价"）。
  */
 void addAoChannelEntry(ShaderRegistry& pipelines, uint32_t depthSlot, uint32_t samplerSlot,
 	std::optional<uint32_t> rtaoTlasSlot,

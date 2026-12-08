@@ -187,7 +187,7 @@ Filament 对照（我们真正的作业本）：`filament/src/materials/antiAlia
 4. **速度场接进 TAA**（4.1 的 per-object 半边，债-71/债-35）。图形态改动：`aa="taa"` 时也
    装饰 velocity；TAA 先只把它用于 3×3 max 的移动边缘拒绝，不改变现有解析重投影。
    🔴 **2026-11-11 状态**：velocity 的**同帧性 / 图边 / 自旋门控**已修（真 NRD 先受益：
-   `rtgi_nrd_pack` 的 `velocity` 输入边 + `decorateVelocityPass` 插在 pack 之前；`payloadMotion`
+   `rtgi_nrd_pack` 的 `velocity` 输入边 + velocity pass 插在 pack 之前；`payloadMotion`
    不再被 `historyValid` 门掉）。TAA 侧仍未读 velocity 图——它自己的解析重投影在相机 + 自旋 +
    原点差下是**逐像素正确**的，3×3 max 的唯一增量是 `per-object` 运动，而实体动画（债-35）
    还没落地。等债-35 落地后再接，避免现在加一条没有激励源、无法验收的输入。

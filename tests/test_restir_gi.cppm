@@ -628,6 +628,25 @@ std::string readRepoFile(const std::string& rel) {
 	return ss.str();
 }
 
+/// 读 `render_graph` 的**整个接口面**（主接口 + `:model` 接口分区）并拼接。
+///
+/// 为什么要两份一起读：2026-12-08 的 `:model` 拆分（长程计划 §4 P1-b / §7 T2）把类型与
+/// 纯 inline 名字函数（`restirResolveImageNames` / `rtgiNrdSignalNames`
+/// / `kRtgiNrdAtrousRounds` / `rtgiAtrousLenName` / `rtgiHitDistName`
+/// / `rtgiFixedVarianceName` …）搬进接口分区，而另一些锚点要找的东西（装饰器与图事实谓词的
+/// **声明**）仍住主接口。只读一份 = 覆盖面静默减半：「必须含 X」会红（能发现），
+/// 「必须不含 Y」**恒真**（发现不了）——正是 `repoPath` 那条注释登记的同一类假绿。
+///
+/// 拼接**不放宽任何一条判据**：本文件对这两份文本用的每个 needle 在拼接后的计数与拆分前
+/// 逐条相等（`countAll(...) == 1` 那几条在两份里各只命中 1 处），而 `== 0` 那几条从此同时
+/// 覆盖两份文件（把已搬走的符号抄回主接口也会红）。分隔线本身是 `//` 注释 ⟹ 调用侧
+/// `stripComments` 之后不残留。
+std::string readRenderGraphSource() {
+	return readRepoFile("rgl/scene/render_graph.cppm")
+		+ "\n// ── 上 = render_graph 主接口｜下 = render_graph:model 分区 ──\n"
+		+ readRepoFile("rgl/scene/render_graph_model.cppm");
+}
+
 /// 从 lua 文本里取 `key = value` 那一行的值（去尾逗号、去空白）。
 /// 🔴 **跳过注释行**：本仓的注释里满是键名与**旧值**（"默认 **0** = k4n" 这种历史论证），
 /// 不跳注释就会读到被推翻的那个数 —— 那正是"测试跟着注释漂"的形态。
@@ -4416,8 +4435,8 @@ TEST_CASE("restir 节点体的输入名单：resolve 吃 spatial、spatial 吃 t
 	// ── 名单函数本体：三元只此一处，两个名单各在一侧（写反了 = 两档门同时错）──
 	// 走 readRepoFile 而不是 readShader("../…")：后者从 shaders/ 目录往外跳一级拼路径，
 	// 2026-11-12 分层目录搬迁后 render_graph.cppm 住 rgl/scene/ ⟹ 拼空、判据静默降级。
-	const std::string graph = stripComments(readRepoFile("rgl/render_graph.cppm"));
-	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph.cppm");
+	const std::string graph = stripComments(readRenderGraphSource());
+	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph 接口面（主接口 + :model）");
 	CHECK(graph.find("return spatial ? kRestirSpatialImageNames : kRestirTemporalImageNames;")
 		!= std::string::npos);
 
@@ -4573,7 +4592,7 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	const std::string fnBody = dn.substr(body, end - body + 1);
 	// 门开分支必须把 m2 指到 temporal 的**二阶矩输出**（本刀的全部意义）。
 	// 🔴 P2a 第 2 步起这枚名字**不再写死在这里**：两路（diffuse / specular）共用这一份映射，
-	//   名字全部来自 `render_graph.cppm::rtgiNrdSignalNames()`（图侧挂边吃的是同一个
+	//   名字全部来自 `render_graph_model.cppm::rtgiNrdSignalNames()`（图侧挂边吃的是同一个
 	//   返回值）。所以本条从"找那枚常量"改成"找那次换算 + 那份映射表本身"（表在下面 ⑤‴ 钉）。
 	CHECK(fnBody.find("rtgiNrdSignalNames()") != std::string::npos);
 	CHECK(fnBody.find("names.accum2") != std::string::npos);
@@ -4587,8 +4606,8 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	// 它一旦漂（例如 false 与 true 两支都回 accum2），两路就会**写同一张 accum2**：specular 那
 	// 一路把 diffuse 的矩盖掉，画面上是"漫反射忽明忽暗"，而两路各自的 pass 都还在、VVL 不响。
 	// 所以这里把六枚名字按档逐个钉（两路同名 = 立刻红）。
-	const std::string sigGraph = stripComments(readRepoFile("rgl/render_graph.cppm"));
-	CHECK_MESSAGE(!sigGraph.empty(), "读不到 render_graph.cppm（判据会在空串上恒真）");
+	const std::string sigGraph = stripComments(readRenderGraphSource());
+	CHECK_MESSAGE(!sigGraph.empty(), "读不到 render_graph 接口面（主接口 + :model，判据会在空串上恒真）");
 	const std::string sigFn = functionBody(sigGraph,
 		"RtgiNrdSignalNames rtgiNrdSignalNames()");
 	REQUIRE_MESSAGE(!sigFn.empty(), "切不到 rtgiNrdSignalNames 的函数体");
@@ -5565,14 +5584,14 @@ TEST_CASE("nrd 自研尾历史判据源树契约：首帧 / 换代 / 相机跳�
 //  · 把 `g_history2` 换成 `histSlots[0]` 或把 commit2 的源换成滤过的图 → ④ 红。
 TEST_CASE("nrd 自研尾递归历史源树契约：颜色历史 = à-trous 第 0 轮输出 / 那一轮的 .a 带 viewZ / 矩历史 = 未滤波 accum2") {
 	const std::string deco = stripComments(readRepoFile("rgl/render_graph_decorate_rtgi_nrd.cppm"));
-	const std::string graph = stripComments(readRepoFile("rgl/render_graph.cppm"));
+	const std::string graph = stripComments(readRenderGraphSource());
 	const std::string dn = stripComments(readRepoFile("rgl/rtgi_realtime_denoise.cppm"));
 	const std::string impl = stripComments(readRepoFile("rgl/rtgi_nrd_impl.cppm"));
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
 	const std::string temporal = stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
 	// 读空 = 「必须不含」那几条全部假通过（本文件 repoPath 那条注释点名的同一个洞）。
 	CHECK_MESSAGE(!deco.empty(), "读不到 render_graph_decorate_rtgi_nrd.cppm（判据会在空串上恒真）");
-	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph.cppm");
+	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph 接口面（主接口 + :model）");
 	CHECK_MESSAGE(!dn.empty(), "读不到 rtgi_realtime_denoise.cppm");
 	CHECK_MESSAGE(!impl.empty(), "读不到 rtgi_nrd_impl.cppm");
 	CHECK_MESSAGE(!atrous.empty(), "读不到 rtgi_atrous.comp.slang");
@@ -5680,10 +5699,10 @@ TEST_CASE("nrd 自研尾递归历史源树契约：颜色历史 = à-trous 第 0
 TEST_CASE("nrd 尾 M3 缩核源树契约：拷贝档只吃门与轮数常量 / 分支在任何采样之前 / legacy 恒 0") {
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
 	const std::string dn = stripComments(readRepoFile("rgl/rtgi_realtime_denoise.cppm"));
-	const std::string graph = stripComments(readRepoFile("rgl/render_graph.cppm"));
+	const std::string graph = stripComments(readRenderGraphSource());
 	CHECK_MESSAGE(!atrous.empty(), "读不到 rtgi_atrous.comp.slang（判据会在空串上恒真）");
 	CHECK_MESSAGE(!dn.empty(), "读不到 rtgi_realtime_denoise.cppm");
-	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph.cppm");
+	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph 接口面（主接口 + :model）");
 
 	// ① **轮数常量在 render_graph**（与 kRtgiAtrousStages / kRtgiNrdRecursionRound 同一族事实），
 	//    且带上下界的 static_assert：0 = 门开档三轮全拷贝（等于把空间滤波整条关掉，还留着
@@ -5766,11 +5785,11 @@ TEST_CASE("nrd 尾 M3 缩核源树契约：拷贝档只吃门与轮数常量 / �
 TEST_CASE("nrd 尾 σ_l 逐像素 1/√A 源树契约：门只认门 / 尺度来自 A / A=1 退化 1.0 / 门关不读 len / 0.25 不回来") {
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
 	const std::string dn = stripComments(readRepoFile("rgl/frame/rtgi_realtime_denoise.cppm"));
-	const std::string graph = stripComments(readRepoFile("rgl/scene/render_graph.cppm"));
+	const std::string graph = stripComments(readRenderGraphSource());
 	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi.cppm"));
 	CHECK_MESSAGE(!atrous.empty(), "读不到 rtgi_atrous.comp.slang（判据会在空串上恒真）");
 	CHECK_MESSAGE(!dn.empty(), "读不到 rtgi_realtime_denoise.cppm");
-	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph.cppm");
+	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph 接口面（主接口 + :model）");
 	CHECK_MESSAGE(!deco.empty(), "读不到 render_graph_decorate_rtgi.cppm");
 
 	// ①a **图边/领槽**那一侧的决定点：门关返回空串，门开只准返回那一枚契约常量。
@@ -7258,7 +7277,7 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 	const std::string trace = stripComments(readShader("rtgi_trace.comp.slang"));
 	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_restir_impl.cppm"));
 	const std::string nrdImpl = stripComments(readRepoFile("rgl/frame/rtgi_nrd_impl.cppm"));
-	const std::string graph = stripComments(readRepoFile("rgl/scene/render_graph.cppm"));
+	const std::string graph = stripComments(readRenderGraphSource());
 	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi.cppm"));
 	const std::string nrdDeco
 		= stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi_nrd.cppm"));
@@ -7268,7 +7287,7 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 	CHECK_MESSAGE(!trace.empty(), "读不到 rtgi_trace.comp.slang");
 	CHECK_MESSAGE(!impl.empty(), "读不到 rtgi_restir_impl.cppm");
 	CHECK_MESSAGE(!nrdImpl.empty(), "读不到 rtgi_nrd_impl.cppm");
-	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph.cppm");
+	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph 接口面（主接口 + :model）");
 	CHECK_MESSAGE(!deco.empty(), "读不到 render_graph_decorate_rtgi.cppm");
 	CHECK_MESSAGE(!nrdDeco.empty(), "读不到 render_graph_decorate_rtgi_nrd.cppm");
 
@@ -7481,7 +7500,7 @@ TEST_CASE("P2a 矩搬家与 diffuse 纯方差源树契约：写者=resolve / 三
 	" 通道语义各只有一行 / 两侧同一个决定点 / spec 链整条已摘") {
 	const std::string resolve = stripComments(readShader("restir_resolve.comp.slang"));
 	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_restir_impl.cppm"));
-	const std::string graph = stripComments(readRepoFile("rgl/scene/render_graph.cppm"));
+	const std::string graph = stripComments(readRenderGraphSource());
 	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi.cppm"));
 	const std::string nrdDeco
 		= stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi_nrd.cppm"));

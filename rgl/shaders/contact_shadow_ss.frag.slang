@@ -66,7 +66,7 @@
 // 「并集一次绑好」这条就塌成「按档各写一份 binding」，而两份 binding 漂移不报错。
 // 号不一致的后果**不是静默读错堆槽**：C++ 写 4 而 shader 声明 5 ⟹ 4 被裁掉、5 声明了却没有
 // mapping ⟹ 启动期 `VUID-VkShaderCreateInfoEXT-flags-11292` **当场炸**（响亮），不是静默读错。
-// 🔴 图侧前提 = `decorateContactShadowPass(desc, /*wantsDepthInput=*/true)` 给这条 pass 声明了
+// 🔴 图侧前提 = `contact_shadow.ss` plan 给这条 pass 声明了
 // depth 的 sampleRead。少了那条声明，布局保证就来自「没人中途写它」的巧合而不是图
 // （`decorateSsrPass` 记的「延迟引信」同因），VVL 直接报布局不符。
 // 🔴 本档**不**读 `rtgiGridShift`：屏幕空间法全程住**渲染相对空间**（G-buffer 与深度缓冲的原生

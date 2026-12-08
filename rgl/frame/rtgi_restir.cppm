@@ -236,7 +236,7 @@ public:
 	 *        ⟹ 本 pass 的算术与本刀之前**逐位相同**。
 	 * @param nrdTail 门合取 `rtgi.nrd_shape && rtgi.restir`（= 去噪尾在不在）。P1 起它多决定一件事：
 	 *        要不要写 `rtgi_hitdist`。**本类不判门、只换算**——名字一律经
-	 *        `render_graph.cppm::rtgiHitDistName(nrdTail)`（空串 = 尾不在），与图侧 resolve 那条
+	 *        `render_graph_model.cppm::rtgiHitDistName(nrdTail)`（空串 = 尾不在），与图侧 resolve 那条
 	 *        **第三条输出边**同源（各判一次 = 图边指 A 而描述符指 B）。它决定两件事，必须一起决定：
 	 *        领不领那张图的 storage 槽、以及 push 位 `outHitDist`。空名时描述符**别名**到
 	 *        `g_out`（`rtgi_fixed` 的 storage 槽）——SPV 无条件声明 binding 15，mapping 必须覆盖它，
@@ -251,7 +251,7 @@ public:
 	 *        （P2a：自研尾的分通道档，由 `assembleRtgiTrace` 折好后传进来）。它决定两件事，必须一起决定：
 	 *        领不领 `rtgi_fixed_variance` 的 storage 槽（diffuse 路的方差）、以及 push 位 `splitTail`。
 	 *        🔴 **本类不判门、只换算**——两个名字一律经
-	 *        `render_graph.cppm::rtgiFixedVarianceName(splitTail)`（空串 = 本档不在），与图侧 resolve
+	 *        `render_graph_model.cppm::rtgiFixedVarianceName(splitTail)`（空串 = 本档不在），与图侧 resolve
 	 *        那条输出边同源（各判一次 = 图边指 A 而描述符指 B）。空名时那枚描述符**别名**到
 	 *        `g_out2`（`rtgi_fixed2` 的 storage 槽）—— SPV 无条件声明 binding 16，mapping 必须覆盖它，
 	 *        手法逐字同上面 `nrdTail` 那枚的

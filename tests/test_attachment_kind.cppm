@@ -33,7 +33,7 @@ module;
  * ## 期望值出处（不抄实现返回值）
  *
  * 每条期望值都标了出处，全部来自**被测码之外**：枚举自身的注释
- * （`render_graph.cppm::RgAttachmentKind`）、`RgCompiledAttachment` 的字段注释、
+ * （`render_graph_model.cppm::RgAttachmentKind`）、`RgCompiledAttachment` 的字段注释、
  * Lua 配置词表（`render_graph_config_impl.cppm` 的 `{"swapchain","depth","offscreen"}`）、
  * 以及 validator 消息里已经印了多年的字面量。抄实现返回值 = 同义反复，实现错它也绿。
  *

@@ -680,7 +680,7 @@ DI 灯同型。常驻显存 = 393344 B（设备 buffer）+ 2 × 393344 B（帧�
   相机/自旋基线）→ velocity_skinned（**load** + store，depth EQUAL，只覆盖蒙皮像素）→
   rtgi_nrd_pack → taa / fsr / ao_apply → tonemap`。prepass 必须在全屏 velocity **之后**
   （否则全屏 pass 的 clear 把 prepass 结果抹掉），且两者都在 `rtgi_nrd_pack` **之前**
-  （pack 读速度场，理由见 `decorateVelocityPass` 的插入点注释）。loadOp 必须是 load，
+  （pack 读速度场，理由见 `planVelocity` 的插入点注释）。loadOp 必须是 load，
   否则非蒙皮像素的相机速度被清成 0。
 
 **验收（沿用 §4 第 4 条，补两条机器判据）**：
@@ -710,7 +710,7 @@ object_id（`/shotburst {"attachment":"object_id"}` 的 r32_uint），不给 `.w
 `StateKit::velocitySkinnedState` = depth EQUAL / 不写深度 / 不剔。执行器按 `ObjectSkin.jointCount`
 过滤 draw，非蒙皮对象零 draw。
 
-**图内最终顺序**（装饰器 `decorateVelocitySkinnedPass` 实测插入位置）：
+**图内最终顺序**（`planVelocitySkinned` 实测插入位置）：
 `geometry → full-screen velocity（clear+store）→ velocity_skinned（load+store，depth EQUAL，
 只覆盖蒙皮像素）→ rtgi_nrd_pack → taa/fsr/ao_apply → tonemap`。
 🔴 **发现的约束与处置**：本 pass 把 depth 当渲染附件，帧末留在 `DepthStencilAttachmentOptimal`，
@@ -720,7 +720,7 @@ newState` 时才转换，申报错就跳过）。修法 = 给 tonemap（swapchai
 sampleRead 输入**，让编译图在 tonemap 之前插回一次布局转换——与 SSR / contact_shadow 往下游
 pass 追加 sampleRead 的既有先例同型。`depthWrite=false`（StateKit）⟹ 这条边**只改布局、不改深度
 字节**，下游 IZB / EVSM / 接触阴影读到的深度仍逐位不变。
-**门关安全性**：这条输入由 `decorateVelocitySkinnedPass` 追加，而该装饰器只在
+**门关安全性**：这条输入由 velocity_skinned 的 plan 追加，而该特性只在
 `velocity.object_motion=true` 时被调用；门关时整条装饰器不进 ⟹ tonemap 输入表不含这条 depth，
 图少一条边、少一次布局转换，图的可执行性与出厂完全同形。门关出厂锚 `649ede97…` 逐位命中
 （见 §4.1.3）就是这条"门关零副作用"的图像级证据。

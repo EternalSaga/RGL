@@ -101,7 +101,7 @@ namespace {
  * 附件在不在图里与谁读它是两件事，按门分叉边只会让图形态多出一种档去证明它是空的。
  *
  * @param lenName    `g_len`（σ_l 的逐像素历史长度）读哪张图，**空 = 本档不吃这张图**。
- *                   🔴 取值只准来自 `render_graph.cppm::rtgiAtrousLenName(nrdTail)`（门关返回空），
+ *                   🔴 取值只准来自 `render_graph_model.cppm::rtgiAtrousLenName(nrdTail)`（门关返回空），
  *                   本函数内不判门，理由逐字同上面那两条；节点体吃同一个函数的返回值决定领不领
  *                   那枚采样槽（图边与描述符各写一份迟早漂）。空串时**不发边**：门关档那张图
  *                   根本不存在（`:decorate_rtgi_nrd` 整段不落地），发边 = 图编译期"引用未申报附件"。
@@ -160,7 +160,7 @@ RgPassDesc rtgiAtrousPassDesc(const RtgiAtrousStage& stage, const std::string& d
 /**
  * 去噪尾**三条换名的输入边**读哪张图（m1 / m2 / upsample 的 diffuse）——一个决定，不是三个。
  * 第四个成员 `len`（σ_l 的历史长度，2026-11-16）**不是**换名、而是"有没有"：门关 = 空串
- * （那边连附件都不申报），取值只准走 `render_graph.cppm::rtgiAtrousLenName`（理由见函数体那条 🔴）。
+ * （那边连附件都不申报），取值只准走 `render_graph_model.cppm::rtgiAtrousLenName`（理由见函数体那条 🔴）。
  *
  * ## 为什么这是一条缝（抽函数的判据 = 职责，不是"函数太长了"）
  *
@@ -188,7 +188,7 @@ constexpr RtgiDenoiseTailNames rtgiDenoiseTailNames(bool nrdTail) {
 	if (!nrdTail)
 		return {kRtgiFixedName, kRtgiFixed2Name, kRtgiDiffuseName, {}};
 	// 🔴 第四枚 `len` **不在**这里写字面量，也不在这里判一次门：取值入口 =
-	// `render_graph.cppm::rtgiAtrousLenName`（节点体吃的是**同一个函数**）。在这里再写一份
+	// `render_graph_model.cppm::rtgiAtrousLenName`（节点体吃的是**同一个函数**）。在这里再写一份
 	// `nrdTail ? kRtgiNrdLenName : {}` 就是两个真相源——两边各改一半的现场是"图边挂了、描述符
 	// 指别名"或反之，前者静默（采到上一轮的图）、后者响亮（VVL）。
 	return {kRtgiNrdAccumName, kRtgiNrdAccum2Name, kRtgiNrdDiffuseName,
@@ -755,7 +755,7 @@ RgPassDesc restirResolvePassDesc(const std::string& depthName, bool spatial,
  * @param depthName   按角色反查到的 depth 附件名
  * @param spatial     门 `rtgi.restir_spatial`（决定 temporal 是否进图）
  * @param hitDistName 尾在时的命中距离附件名（P1 真 hitDist）；空 = 不挂那条输出边。
- *        🔴 取值只准来自 `render_graph.cppm::rtgiHitDistName(nrdTail)`，装配层给 resolve 节点体的
+ *        🔴 取值只准来自 `render_graph_model.cppm::rtgiHitDistName(nrdTail)`，装配层给 resolve 节点体的
  *        push 位 `outHitDist` 吃的是**同一个函数**：两边各判一次就是「图边指 A 而描述符指 B」
  *        （本仓那条静默错的成因，见本文件 `rtgiResolveImageNames` 那条注释）。
  * @param momentsName 分通道档（P2a）时 diffuse 那一路的方差附件名；空 = 不挂那条输出边。

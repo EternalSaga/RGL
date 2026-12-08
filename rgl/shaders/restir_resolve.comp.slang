@@ -222,7 +222,7 @@ struct RestirResolvePush
     /// 0 = **一次都不写**（那条臂的图里没有 `rtgi_hitdist` 附件，节点体把本枚描述符**别名**到
     ///   `rtgi_fixed` 的 storage 槽——SPV 无条件声明 binding 15，mapping 就得覆盖它，
     ///   手法逐字同 `rtgi_atrous` 的 `g_len` 在门关档的别名）。
-    /// 🔴 唯一决定点 = `render_graph.cppm::rtgiHitDistName(nrdTail)`（装饰器按它申报附件与输出边、
+    /// 🔴 唯一决定点 = `render_graph_model.cppm::rtgiHitDistName(nrdTail)`（装饰器按它申报附件与输出边、
     ///   装配层按它给本位）。它非空 ⟺ 本位 1 ⟺ 附件在图里，三处同一个函数；写成各判一次就是
     ///   本仓反复撞到的"图边指 A 而描述符指 B"。
     /// 值 0 时那一支**必须**根本不进写入（三处写点都在 `if` 里）：别名目标就是本 pass 自己的主输出，
@@ -246,7 +246,7 @@ struct RestirResolvePush
     /// 🔴 P2b 刻意**不加新的 push 位**（例如 `splitVariance`）：本枚旗标为 1 的充要条件就是
     ///   "两张方差图都在图里"（唯一决定点见下条），多一枚旗标 = 多一个"一枚开一枚关"的
     ///   不可达状态要给它写静默语义。
-    /// 🔴 唯一决定点 = `render_graph.cppm::rtgiFixedVarianceName(splitTail)`（装饰器按它申报附件与
+    /// 🔴 唯一决定点 = `render_graph_model.cppm::rtgiFixedVarianceName(splitTail)`（装饰器按它申报附件与
     ///   输出边、装配层按它给本位），三处同一个函数，理由逐字同 `outHitDist` 那条。
     uint  splitTail;
 };

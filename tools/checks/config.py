@@ -611,7 +611,11 @@ RPC_SCHEMA_ROUTE_RE = (
 # 在源文件找不到定义 = error，不许静默少对一张表）。五张表都经 parseEnum；右值口径见
 # 规则 docstring：`RgXxx::<enumerator>` 形态的词表右值，**不是**「枚举名当串在文件里找」
 # （RgPassKind::drawMesh 的 Lua 拼写是 "draw"，照串找一上来就误报）。
-RG_ENUM_VOCAB_SOURCE_FILE = "rgl/scene/render_graph.cppm"
+# 2026-12-08 `:model` 拆分（长程计划 §4 P1-b / §7 T2）把五枚枚举本体从 `render_graph.cppm`
+# 主接口搬进**接口分区** `render_graph:model` ⟹ 本指针跟着搬（不是放宽：判据强度一字未改，
+# 下次再搬走/枚举漂了照红；五枚枚举现在**只**在 :model 里，所以钉一份就够，钉两份反而会让
+# 「同一名抄两处」从红变成对账两次）。
+RG_ENUM_VOCAB_SOURCE_FILE = "rgl/scene/render_graph_model.cppm"
 RG_ENUM_VOCAB_TABLE_FILE = "rgl/scene/render_graph_config_impl.cppm"
 RG_ENUM_VOCAB_ENUMS = ("RgAttachmentKind", "RgUsage", "RgLoadOp", "RgStoreOp", "RgPassKind")
 

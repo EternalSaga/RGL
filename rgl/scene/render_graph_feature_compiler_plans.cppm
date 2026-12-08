@@ -35,10 +35,10 @@ RgFeaturePlan planVelocity(const RgGraphDesc& desc, const RgPlanInput&) {
 		insertIdx = *packIdx;
 	std::string depthName{std::string{kDepthName}};
 	if (const auto prior = priorDepthWriter(desc, insertIdx)) {
-		depthName = prior->second;
+		depthName = prior->second.attachment;
 		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
 			.targetPass = desc.passes[prior->first].name,
-			.targetAttachment = prior->second, .usage = RgUsage::depthWrite,
+			.targetAttachment = prior->second.attachment, .usage = RgUsage::depthWrite,
 			.storeOp = RgStoreOp::store});
 	}
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
@@ -68,7 +68,7 @@ RgFeaturePlan planVelocitySkinned(const RgGraphDesc& desc, const RgPlanInput&) {
 	}
 	std::string depthName{std::string{kDepthName}};
 	if (const auto prior = priorDepthWriter(desc, *velocityIdx))
-		depthName = prior->second;
+		depthName = prior->second.attachment;
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassAfter,
 		.pass = RgPassDesc{.name = std::string{kVelocitySkinnedPassName},
 			.kind = RgPassKind::drawMesh,
@@ -120,7 +120,7 @@ std::optional<size_t> deferredLightAnchor(const RgGraphDesc& desc, RgFeaturePlan
 
 /** contact_shadow 的共用尾巴：附件 + pass + light 输入。 */
 void appendContactShadowOps(RgFeaturePlan& plan, size_t lightIdx, const RgGraphDesc& desc,
-	std::optional<std::pair<size_t, std::string>> prior) {
+	std::optional<std::pair<size_t, RgPassAttachment>> prior) {
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
 		.attachment = RgAttachmentDesc{.name = std::string{kContactShadowName},
 			.kind = RgAttachmentKind::offscreen,
@@ -137,7 +137,7 @@ void appendContactShadowOps(RgFeaturePlan& plan, size_t lightIdx, const RgGraphD
 			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
 				.usage = RgUsage::sampleRead}}};
 	if (prior)
-		pass.inputs.push_back(RgPassAttachment{.attachment = prior->second,
+		pass.inputs.push_back(RgPassAttachment{.attachment = prior->second.attachment,
 			.usage = RgUsage::sampleRead});
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore,
 		.pass = std::move(pass), .anchor = desc.passes[lightIdx].name});
@@ -148,7 +148,7 @@ void appendContactShadowOps(RgFeaturePlan& plan, size_t lightIdx, const RgGraphD
 			.storeOp = RgStoreOp::store}});
 }
 
-/** contact_shadow = ss：读 depth；反查前驱 depth 并补 store。 */
+/** contact_shadow = ss：读 depth；反查前驱 depth 并补 store。🔴 **反查不到 = 结构化拒绝**（见函数体）。 */
 RgFeaturePlan planContactShadowSs(const RgGraphDesc& desc, const RgPlanInput&) {
 	RgFeaturePlan plan;
 	if (hasPass(desc, kContactShadowPassName))
@@ -157,11 +157,24 @@ RgFeaturePlan planContactShadowSs(const RgGraphDesc& desc, const RgPlanInput&) {
 	if (!lightIdx)
 		return plan;
 	const auto prior = priorDepthWriter(desc, *lightIdx);
-	if (prior)
-		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
-			.targetPass = desc.passes[prior->first].name,
-			.targetAttachment = prior->second, .usage = RgUsage::depthWrite,
-			.storeOp = RgStoreOp::store});
+	if (!prior) {
+		// 🔴 长程计划 §2 不变量 5：不支持 = 结构化拒绝，**没有**「少发那条 depth 输入 + 少发那条
+		// store 补丁、其余照插」这一档。ss 档那条 SPV 采 depthTex，图上少了这条 sampleRead 就没有
+		// ColorAttachmentOptimal → ShaderReadOnly 的布局转换，而 compile 看不见这件事：它只校验
+		// 「声明了的引用」，SPV 声明了而图没声明 = 它眼里这张图完全合法 ⟹ 不拒就是把「这张图接不了
+		// ss 档」伪装成「接好了」，症状推迟到真机 VVL。
+		// ⚠ 已退场的 `decorateContactShadowPass` 在这里是引用规范名 `depth` 照插、判定交回 compile
+		//（债-129 S3-A 那条换契约）。那条契约的射程是 taa / velocity / ssr / ao_apply：那四枚**借到
+		// 名字才有意义**，而 ss 档连名字都借不到时，照插出来的图没有任何一处的判据会替我们出声。
+		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "contact_shadow.ss",
+			std::string{kDepthName},
+			"ss 档要读 depth，但插入点（deferred light）之前没有任何 pass 写 depth（按角色反查失败）");
+		return plan;
+	}
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
+		.targetPass = desc.passes[prior->first].name,
+		.targetAttachment = prior->second.attachment, .usage = RgUsage::depthWrite,
+		.storeOp = RgStoreOp::store});
 	appendContactShadowOps(plan, *lightIdx, desc, prior);
 	return plan;
 }
@@ -231,10 +244,10 @@ RgFeaturePlan planSsr(const RgGraphDesc& desc, const RgPlanInput&) {
 	const std::string colorAtt = sampledColorName(desc, desc.passes[*consumerIdx]).value();
 	std::string depthName{std::string{kDepthName}};
 	if (const auto prior = priorDepthWriter(desc, *consumerIdx)) {
-		depthName = prior->second;
+		depthName = prior->second.attachment;
 		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
 			.targetPass = desc.passes[prior->first].name,
-			.targetAttachment = prior->second, .usage = RgUsage::depthWrite,
+			.targetAttachment = prior->second.attachment, .usage = RgUsage::depthWrite,
 			.storeOp = RgStoreOp::store});
 	}
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
@@ -295,10 +308,10 @@ RgFeaturePlan planTaa(const RgGraphDesc& desc, const RgPlanInput&) {
 	const std::string colorAtt = sampledColorName(desc, desc.passes[*consumerIdx]).value();
 	std::string depthName{std::string{kDepthName}};
 	if (const auto prior = priorDepthWriter(desc, *consumerIdx)) {
-		depthName = prior->second;
+		depthName = prior->second.attachment;
 		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
 			.targetPass = desc.passes[prior->first].name,
-			.targetAttachment = prior->second, .usage = RgUsage::depthWrite,
+			.targetAttachment = prior->second.attachment, .usage = RgUsage::depthWrite,
 			.storeOp = RgStoreOp::store});
 	}
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,

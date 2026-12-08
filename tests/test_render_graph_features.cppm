@@ -465,7 +465,12 @@ TEST_CASE("rgEffectiveChoice：state 有覆盖用覆盖值，无覆盖用目录�
 TEST_CASE("provenance：base + ssr/velocity/taa 装饰后每个 pass/附件都有主") {
 	const auto catalog = builtinFeatureCatalog();
 	const auto capability = allCapabilities();
-	RuntimeConfig runtime;
+	// 🔴 基准必须是**合法**组合（`baseRuntime` 显式关掉 restir/nrd 门）：velocity 今天走
+	// `adoptFeature`，而它会先看 `report.selectionRefusal`（整份状态非法 = 任何特性都不落图）。
+	// 默认 RuntimeConfig 的 restir/nrd 门是开的而 realtime 关 ⟹ 那条非法会先挡住本用例。
+	// ⚠ `buildProvenance` 不看这条判据（只读归属表），所以旧写法在它那里是绿的——别据此
+	//   认为"非法组合也能落图"。
+	RuntimeConfig runtime = baseRuntime();
 	ShadowConfig shadow;
 	runtime.aa = AaMode::taa;
 	runtime.ssrEnabled = true;
@@ -478,7 +483,9 @@ TEST_CASE("provenance：base + ssr/velocity/taa 装饰后每个 pass/附件都�
 	RgGraphDesc desc = deferredRenderGraphDesc();
 	decorateShadowPass(desc, 4096u);
 
-	// 与 main:graph 同序（ssr → velocity → velocity_skinned → taa），并逐特性对账申报。
+	// 与装配序同序（ssr → velocity → velocity_skinned → taa），并逐特性对账申报。
+	// P2-a（2026-12-08）起 velocity / velocity_skinned 走 `adoptFeature`（旧装饰器已删）；
+	// ssr / taa 仍走旧装饰器（P2-c 才退），所以这里两轨并存是**当前实况**，不是漏改。
 	auto beforePasses = passNames(desc);
 	auto beforeAttachments = attachmentNames(desc);
 	REQUIRE(decorateSsrPass(desc));
@@ -488,13 +495,17 @@ TEST_CASE("provenance：base + ssr/velocity/taa 装饰后每个 pass/附件都�
 
 	beforePasses = passNames(desc);
 	beforeAttachments = attachmentNames(desc);
-	REQUIRE(decorateVelocityPass(desc));
+	const auto velocityRefusal = adoptFeature(desc, catalog, state, report, "velocity");
+	INFO("velocity adopt 被拒：" << velocityRefusal.message);
+	REQUIRE_FALSE(velocityRefusal.refused());
 	checkDeclared(catalog, "velocity", addedNames(beforePasses, passNames(desc)),
 		addedNames(beforeAttachments, attachmentNames(desc)));
 
 	beforePasses = passNames(desc);
 	beforeAttachments = attachmentNames(desc);
-	REQUIRE(decorateVelocitySkinnedPass(desc));
+	const auto skinnedRefusal = adoptFeature(desc, catalog, state, report, "velocity_skinned");
+	INFO("velocity_skinned adopt 被拒：" << skinnedRefusal.message);
+	REQUIRE_FALSE(skinnedRefusal.refused());
 	checkDeclared(catalog, "velocity_skinned", addedNames(beforePasses, passNames(desc)),
 		addedNames(beforeAttachments, attachmentNames(desc)));
 

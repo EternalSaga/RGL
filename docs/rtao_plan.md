@@ -27,7 +27,7 @@
 | 层 | `ssao`（**回落值**） | `rtao`（🔴 **出厂态**） |
 |---|---|---|
 | 配置 | `ao.mode = "ssao"` | `ao.mode = "rtao"` |
-| pass 身份 | state / name = `"ao"` | state / name = `"rtao"`（`applyRtaoChannel` 改名） |
+| pass 身份 | state / name = `"ao"` | state / name = `"rtao"`（`ao.rtao` plan 改名） |
 | 管线条目 | `ao`（`ao.frag.spv`） | `rtao`（`rtao.frag.spv`，多绑 gbuffer_normal + TLAS） |
 | 出口附件 | `ao`（r8_unorm） | 同一张 `ao` |
 | 施加点 | **IBL 漫反射**（`shadeAmbient`） | **GI 间接漫反射**（light + 透明段同口径） |
@@ -39,8 +39,10 @@
   消费者乘 1）。再加 `off` = 给同一语义开第二个真相源。
 - **出口附件名共用 `ao`**：同一时刻只有一条通道在跑；`/readback` 名单、`taa` / `ao_apply`
   装饰、`light` / `tonemap` 的输入都按这个名字静态绑定，换名只增加一层间接。
-- `applyRtaoChannel` 只做三件事：把那条 pass 的 name/state 改成 `"rtao"`、追加
-  `gbuffer_normal` 的 sampleRead、幂等返回。缺 `ao` pass / 缺 `gbuffer_normal` = 拒启动。
+- `ao.rtao` plan（`planRtao`，两枚 op = `replacePassIdentity` + `appendInput`；旧
+  `applyRtaoChannel` 已退场，长程计划 §7 T6）只做三件事：把那条 pass 的 name/state 改成
+  `"rtao"`、追加 `gbuffer_normal` 的 sampleRead、幂等早退。缺 `ao` pass（`missingAnchor`）/
+  缺 `gbuffer_normal`（`missingRole`）= 结构化拒绝 = 拒启动。
 - 装配时序：`ao` 槽必须在 C1（`bakePipelineEntries`）**之前**申领，否则透明条目烘进去的
   binding 46 是空槽。切法同 binding 52 的既有先例：`main_impl` 提前 `ensureAoSlot`，作为
   形参穿进 `addModelEntry`；没有把整段 `assembleHdrAoChain` 前移。

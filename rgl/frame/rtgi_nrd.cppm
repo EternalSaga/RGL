@@ -239,7 +239,7 @@ public:
 	 * @param splitTail 门合取 `restir && nrd_shape && nrd_split_tail`（P2a 第 2 步，
 	 *        由 `assembleRtgiTrace` 折好传进来）。它只决定**一件事**：`g_moments` 读哪张
 	 *        图、以及那一格里装的是二阶矩还是纯方差。
-	 *        🔴 名字一律经 `render_graph.cppm::rtgiNrdMomentsName(splitTail)`（门关 = `rtgi_fixed2`
+	 *        🔴 名字一律经 `render_graph_model.cppm::rtgiNrdMomentsName(splitTail)`（门关 = `rtgi_fixed2`
 	 *        的二阶矩，门开 = `rtgi_fixed_variance` 的纯方差），图侧那条输入边吃的是**同一个函数**
 	 *        的返回值；本类把同一个 bool 再填进 push 位 `splitTail`，让 shader 用对解释方式。
 	 *        三者（边 / 槽 / 位）不同源 = 把方差当二阶矩减，σ_l 塌成 eps、画面糊成一片而

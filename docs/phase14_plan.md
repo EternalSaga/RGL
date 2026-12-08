@@ -311,7 +311,7 @@ taa.frag.slang:530-540   depth = depthTex.Load(像素)
 （抖动后逆，与深度配套）+ `prevViewProj@722080` + `motion@722144` + `c_t@722208.zw` /
 `c_{t−1}@722224.xy`。不新增字段 ⟹ 不动布局、不改 buffer 大小。
 
-- **落点 = 装饰器**（`decorateVelocityPass`，与 taa 同锚点、**先于** taa 调），不是 ao 那种
+- **落点 = 图装饰**（velocity 那条全屏 pass，与 taa 同锚点、**先于** taa 落图），不是 ao 那种
   「无条件写死在图里 + shader 侧旁路」。差别是红线机制的强度：**门关 = 图里根本没有这个
   pass**（不领 RT、不建条目），结构性逐位不变，而不是"有但旁路"。
   ⚠ 顺带纠正一个容易踩的前提：**运行时生效的图是 `configs/render_graph.lua`，不是 C++
@@ -487,7 +487,7 @@ view 时 format/aspect **全取自我们填的 `FfxResourceDescription`**（`ffx
 所以这条不是静默雷，但**种子必须填真实布局**这条纪律要守住。
 
 **② 🔴 挂点处唯一不达标的输入是 velocity RT：它在 `COLOR_ATTACHMENT_OPTIMAL`，不是 SRO。**
-`decorateVelocityPass` 刻意不接任何下游（`render_graph_decorate.cppm:305-311`：只有
+`velocity` 那条 pass 刻意不接任何下游（`planVelocity` 只发：
 `colorWrite` 输出 + depth `sampleRead` 输入），velocity slot 的最后一条 barrier 就是它自己的
 写 barrier（`newLayout = CAO`），而 `attachmentLayouts` 是**跨帧持久**成员
 （`vkrenderer.cppm:321`）且 velocity 是 offscreen（`frameStartDiscard = false`）
@@ -499,7 +499,7 @@ view 时 format/aspect **全取自我们填的 `FfxResourceDescription`**（`ffx
 | 修法 | 雷 |
 |---|---|
 | 图外自己发 CAO→SRO | **必须同时写 `attachmentLayouts[velocitySlot]`**，否则下帧 velocity 写 barrier 的 oldLayout 失配 = 债-72 形态（症状隔一整帧、报错点无辜） |
-| 改图给 tonemap 加 velocity `sampleRead` 输入让编译器发 barrier | **必须 append 在既有 inputs 之后**：`sampledColorName` 取「**首个** sampleRead 色附件」（`render_graph_decorate.cppm:41-46`），而 `decorateTaaPass` 正是用它决定换哪个输入 ⟹ velocity 排前面会让 TAA 去换 velocity。**TAA 关时不报错，TAA 开时静默错渲染** |
+| 改图给 tonemap 加 velocity `sampleRead` 输入让编译器发 barrier | **必须 append 在既有 inputs 之后**：`sampledColorName` 取「**首个** sampleRead 色附件」（`sampledColorName`，定义 `render_graph_facts.cppm`），而 `decorateTaaPass` 正是用它决定换哪个输入 ⟹ velocity 排前面会让 TAA 去换 velocity。**TAA 关时不报错，TAA 开时静默错渲染** |
 
 **③ 我方接口面（勘察 + 逐条复核，全部有先例或纯增量）**
 - **私有常驻图照抄 `EvssmShadow`**（`evssm_shadow_impl.cppm:139-174`）：`eStorage|eSampled` +

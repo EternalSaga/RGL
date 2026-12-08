@@ -10,9 +10,15 @@ module;
  *
  * 纯 CPU：不建 VkDevice，不启动引擎。变异红线：把 diffPlans 的任一 op 漏发、锚点选错、
  * 或把 planRtgiTrace 的门读错，本文件对应的逐字段等式必红（不是只看 pass 数）。
- * ⚠ 这条红线对 `samePassStatic` 的**字段清单**同样成立：桥少比一格（`entryState` /
- * `compute.dispatch` / `compute.groups` 曾被漏掉 ⟹ 假绿），下面"改既有 compute pass 的
- * dispatch 档必须被桥拒绝"那两条反向用例就红（审计 T1，2026-12-08）。
+ * ⚠ 这条红线对桥的**字段清单**同样成立：桥少比一格（`entryState` / `compute.dispatch` /
+ * `compute.groups` 曾被漏掉 ⟹ 假绿），下面「改既有 compute pass 的 dispatch 档必须被桥拒绝」
+ * 那两条反向用例就红（审计 T1，2026-12-08）。P1-c 起那份清单住主接口 `:model` 的三枚
+ * `visitXxxFields`（桥 / 编辑器摘要 / 两份测试 helper 共用），删一格除了让本文件那两条红，
+ * 还让 `test_render_graph_feature_compiler.cppm` 组 7 的**独立见证**红。
+ * ⚠ `reserved` 一格（长程计划 §4 P1-c）：桥**比**它（已有附件的该格翻转 = 拒绝），而
+ *   `applyAppendAttachment` 的形状判据**刻意不**比它（预规划占位附件的幂等规则，判据在
+ *   `tests/test_render_graph_runtime_plan.cppm` 的「S4.5 appendAttachment：reserved 同名同形状
+ *   幂等」）。同一份字段清单、两种消费口径，各有一条用例。
  */
 #include <doctest/doctest.h>
 export module test_render_graph_feature_rtgi_plan;
@@ -72,40 +78,30 @@ RgPlanInput gateInput(std::initializer_list<std::string_view> gates,
 	return RgPlanInput{.params = {}, .activeFeatures = storage};
 }
 
-/** 附件逐字段相等。 */
+/** 附件逐字段相等（清单 = 主接口 `:model` 的 `visitAttachmentFields`，含 `reserved`）。
+ *  此前这里是七格手抄（`reserved` 缺席 ⟹ 等价用例对它假绿）；与另一份测试同步收口。 */
 void checkSameAttachment(const RgAttachmentDesc& a, const RgAttachmentDesc& b, size_t i) {
-	CHECK_MESSAGE(a.name == b.name, "attachment[" << i << "] name");
-	CHECK_MESSAGE(a.kind == b.kind, "attachment[" << i << "] kind");
-	CHECK_MESSAGE(a.format == b.format, "attachment[" << i << "] format");
-	CHECK_MESSAGE(a.extent == b.extent, "attachment[" << i << "] extent");
-	CHECK_MESSAGE(a.extentScale == b.extentScale, "attachment[" << i << "] extentScale");
-	CHECK_MESSAGE(a.history == b.history, "attachment[" << i << "] history");
-	CHECK_MESSAGE(a.storageImage == b.storageImage, "attachment[" << i << "] storageImage");
+	visitAttachmentFields(a, b,
+		[&](std::string_view field, const auto& x, const auto& y) {
+			CHECK_MESSAGE(x == y, "attachment[" << i << "] " << field);
+		});
 }
 
-/** pass 内一条引用逐字段相等。 */
+/** pass 内一条引用逐字段相等（清单 = `visitPassAttachmentFields`）。 */
 void checkSameRef(const RgPassAttachment& a, const RgPassAttachment& b,
 	const char* list, size_t i) {
-	CHECK_MESSAGE(a.attachment == b.attachment, list << "[" << i << "] attachment");
-	CHECK_MESSAGE(a.usage == b.usage, list << "[" << i << "] usage");
-	CHECK_MESSAGE(a.loadOp == b.loadOp, list << "[" << i << "] loadOp");
-	CHECK_MESSAGE(a.storeOp == b.storeOp, list << "[" << i << "] storeOp");
-	CHECK_MESSAGE(a.clear.color == b.clear.color, list << "[" << i << "] clear.color");
-	CHECK_MESSAGE(a.clear.depth == b.clear.depth, list << "[" << i << "] clear.depth");
+	visitPassAttachmentFields(a, b,
+		[&](std::string_view field, const auto& x, const auto& y) {
+			CHECK_MESSAGE(x == y, list << "[" << i << "] " << field);
+		});
 }
 
-/** pass 逐字段相等。 */
+/** pass 逐字段相等（标量清单 = `visitPassFields`；容器两层由本函数自己循环）。 */
 void checkSamePass(const RgPassDesc& a, const RgPassDesc& b, size_t i) {
-	CHECK_MESSAGE(a.name == b.name, "pass[" << i << "] name");
-	CHECK_MESSAGE(a.kind == b.kind, "pass[" << i << "] kind");
-	CHECK_MESSAGE(a.state == b.state, "pass[" << i << "] state");
-	CHECK_MESSAGE(a.entryState == b.entryState, "pass[" << i << "] entryState");
-	CHECK_MESSAGE(a.drawSource == b.drawSource, "pass[" << i << "] drawSource");
-	CHECK_MESSAGE(a.viewport == b.viewport, "pass[" << i << "] viewport");
-	CHECK_MESSAGE(a.compute.dispatch == b.compute.dispatch, "pass[" << i << "] dispatch");
-	CHECK_MESSAGE(a.compute.workgroup == b.compute.workgroup, "pass[" << i << "] workgroup");
-	CHECK_MESSAGE(a.compute.sizeFrom == b.compute.sizeFrom, "pass[" << i << "] sizeFrom");
-	CHECK_MESSAGE(a.compute.groups == b.compute.groups, "pass[" << i << "] groups");
+	visitPassFields(a, b,
+		[&](std::string_view field, const auto& x, const auto& y) {
+			CHECK_MESSAGE(x == y, "pass[" << i << "] " << field);
+		});
 	REQUIRE_MESSAGE(a.outputs.size() == b.outputs.size(), "pass[" << i << "] outputs size");
 	for (size_t j = 0; j < a.outputs.size(); ++j)
 		checkSameRef(a.outputs[j], b.outputs[j], "outputs", j);
@@ -241,6 +237,28 @@ TEST_CASE("diffPlans：删输入 / 改已有附件字段 = 拒绝，不给半份
 	auto changed = diffPlans(before, changedAttachment);
 	REQUIRE_FALSE(changed.has_value());
 	CHECK(changed.error().code == RgRefusalCode::invalidEdit);
+}
+
+/**
+ * 反向用例（审计 P1-c）：**已有附件的 `reserved` 翻转必须被桥拒绝**。
+ *
+ * 为什么要钉住：`reserved` 是 S4.5 的记账位（只影响「从未被任何 pass 引用」警告与 provenance），
+ * 桥此前**没有**比它 ⟹ 旧装饰器若翻了这一格，`diffPlans` 会读成"没变"= 既不产 op 也不拒绝，
+ * 而 `appendAttachment` op 发的是整份 `RgAttachmentDesc`（两侧从此不一致）。P1-c 把字段清单
+ * 收进 `:model` 后桥开始比它，本用例 = 这条新判据的阳性锚点（删掉访问器里 `reserved` 那一行
+ * 就红）。不新造 op：按本分区「无法表达 = 结构化拒绝」的既有纪律拒。
+ */
+TEST_CASE("diffPlans：已有附件的 reserved 翻转必须被桥拒绝（不给空 ops）") {
+	const auto before = baseGraph();
+	const auto& front = before.attachments.front();
+	REQUIRE_FALSE(front.reserved);  // 锚点前置自证：base 图里没有 reserved 附件
+	auto after = before;
+	after.attachments.front().reserved = true;
+	const auto ops = diffPlans(before, after);
+	REQUIRE_FALSE(ops.has_value());  // 空 ops = 桥把这条修改当成"等价"放过 = 假绿
+	CHECK(ops.error().code == RgRefusalCode::invalidEdit);
+	CHECK(ops.error().feature == "附件");
+	CHECK(ops.error().anchor == front.name);
 }
 
 /**

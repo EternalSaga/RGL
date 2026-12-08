@@ -488,14 +488,14 @@ export class ShaderRegistry {
 	 *
 	 * ## 为什么条目名必须等于 state 名
 	 * 执行器按 `pass.state` 去本表查固定全屏条目（vkrenderer_draws 的 fullscreenPipelineIdx），
-	 * 而 `applyRtaoChannel` 把那条 AO pass 的 state 改成了 `"rtao"` ⟹ 本条目不在 = Renderer
+	 * 而 `ao.rtao` plan 把那条 AO pass 的 state 改成了 `"rtao"` ⟹ 本条目不在 = Renderer
 	 * 构造期 throw 点名 state（既有核对机制，不是本刀新加的分支）。
 	 *
 	 * ## binding（号 = `shaders/rtao.frag.slang`「绑定面」段的手抄号）
 	 *  4 = 深度图（eDepth aspect）  5 = AO 专用 point sampler（深度图不可过滤）
 	 *  6 = `gbuffer_normal` 的 SAMPLED_IMAGE 堆槽（oct 法线，`Load` 直取不占 sampler）
 	 *  7 = TLAS 的 ACCELERATION_STRUCTURE 堆槽
-	 * 🔴 6 号槽的**图侧前提**：`applyRtaoChannel` 给那条 pass 追加了 `gbuffer_normal` 的
+	 * 🔴 6 号槽的**图侧前提**：`ao.rtao` plan 给那条 pass 追加了 `gbuffer_normal` 的
 	 * sampleRead，否则采一张从未被转到 SHADER_READ_ONLY 的图 = VVL 报布局不符（装配层负责
 	 * 两件事同门，缺一即抛，见 main:scene 的调用点）。
 	 * 🔴 7 号槽**来源唯一** = `RtgiBake::traceSlots()->tlas`（与 `rtgi_trace` 同一枚；本函数不
@@ -540,8 +540,8 @@ export class ShaderRegistry {
 	 * 🔴 8 号槽**来源唯一** = `RtgiBake::traceSlots()->tlas`（与 `rtgi_trace` / RTAO 同一枚；
 	 * 本函数不 allocSlot、不写描述符——那是烘焙持有的那一份，另建一枚 = 第二个真相源，且逐帧
 	 * refit 只打中其中一枚）。
-	 * 🔴 图侧前提 = `decorateContactShadowPass(desc, wantsDepthInput)`：`wantsDepthInput` 必须
-	 * **与档同源**（ss = true / rt = false）。ss 档少了那条 depth 的 sampleRead，就是采一张
+	 * 🔴 图侧前提 = 图上那条 `contact_shadow` pass 的输入集合：`planContactShadowSs` 声明 depth
+	 * 的 sampleRead、`planContactShadowRt` 不声明（两档 = 两个 feature id，同源在目录那侧）。ss 档少了那条读边，就是采一张
 	 * 从未被转到 SHADER_READ_ONLY 的图 = VVL 报布局不符。
 	 * @param mode 接触阴影档位（off 不该走到这里——off = 装饰器没落图 = 调用方不建条目）
 	 * @param depthSlot 深度图 SAMPLED_IMAGE 堆槽（binding 4）

@@ -190,7 +190,7 @@
 // 「上一帧的颜色 + `.a` 的 viewZ」、`g_history2` 仍是未滤波那条 `accum2` 的历史、`g_historyLen`
 // 不变），换掉的是 `rtgi_nrd_hist` 那张图**由谁写**：帧末 `rtgi_nrd_commit` 的源从
 // `rtgi_nrd_accum` 换成 à-trous 第 0 轮的输出（`rtgi_atrous_a`，"哪一轮"的单一真相源 =
-// `render_graph.cppm::kRtgiNrdRecursionRound`）。
+// `render_graph_model.cppm::kRtgiNrdRecursionRound`）。
 //
 // **为什么它能与 M2 拼成一条机制**：空间滤波的结果进了历史 ⟹ 等效空间支撑随帧数累积 ⟹ 同样的
 // 降噪量不必每帧重新付一遍空间足迹。第一刀单独跑时这条收益是**真**的（湿面块 std p99 在 256 帧
@@ -359,7 +359,7 @@ struct RtgiNrdTemporalPush
     /// P2a（门 `rtgi.nrd_split_tail`）：1 = **本档 `g_moments` 装的是纯方差**，二阶矩要在这里现拼
     /// `m2 = m1² + var`；0 = `g_moments` 已是二阶矩（门关档的 `rtgi_fixed2`），本位**不参与任何
     /// 算式**（那一条 `else` 与本步之前逐字同）。
-    /// 🔴 唯一决定点 = `render_graph.cppm::rtgiNrdMomentsName(splitTail)`（图侧那条输入边
+    /// 🔴 唯一决定点 = `render_graph_model.cppm::rtgiNrdMomentsName(splitTail)`（图侧那条输入边
     ///   与节点体领哪枚槽都吃它的返回值）。**读哪张图**与**怎么解释它**必须是同一个决定：只改一侧
     ///   的现场是"图边指方差图、算式按二阶矩减"（σ_l 直接失真，而画面照动、VVL 照静默）。
     /// 债-204 起分通道档只有 diffuse 一路，方差图 = `rtgi_fixed_variance`（本路交付域的纯方差）。

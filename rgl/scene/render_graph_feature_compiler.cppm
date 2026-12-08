@@ -8,9 +8,17 @@ import render_graph_features;  // RgFeatureCatalog / RgGraphState / RgResolution
 // 特性只**声明**一份小而封闭的编辑操作（`RgEditOp`），不碰 `RgGraphDesc&`；落图、锚点校验、
 // 名字冲突、申报对账都由本模块的唯一写者 `applyFeaturePlan` 做。
 //
-// S1 只把**简单特性**（velocity / velocity_skinned / contact_shadow / point_shadows）迁到
-// plan/ops；其余特性仍走旧装饰器，`adoptFeature` 对它们返回 `legacyNotPlanned`。
-// 这不是缺口，是切片边界：每迁一枚，旧装饰器就少一个调用点。
+// **哪些实现有 plan 的名单不在这里抄** = `featurePlanFunction`（:plans）的查表体。今天落在表外的
+// 实现有一个共同点：**自己不声明图编辑**——图外消费者（`aa.fsr`）、图外帧首/启动期工作
+// （`shadow.izb` / `rtgi.dynamic_tlas` / `rtgi.bake`）、关档与行为档（`aa.off` / `ao.ssao` /
+// `gi.baked` / `contact_shadow.off` / `point_shadows.off`）、RTGI trace 的五枚分支门（只进
+// `RgPlanInput::activeFeatures`，改图的是 `planRtgiTrace`）、基础图构造（`shadow.*` 四档，
+// 见 docs/渲染图重构_长程计划.md §3「无条件 base 图」）、只登记归属（`diagnostics.highlight`，
+// 配方走 `RgHighlightPlan`，动态撤回要 `RgStoreOpPatch::originalStoreOp`）。有人 adopt 它们时
+// `adoptFeature` 返回 `legacyNotPlanned` 出声，不静默跳过。⚠ 码名里的 "legacy" 是历史口径：
+// 今天"表外"不等于"还没迁"（改码名要连 RPC 与测试一起，本任务不动）。
+// 复杂链（RTGI）的 plan 是「复制 desc → 旧装饰器当形状源 → `diffPlans`」的桥 —— 桥是计划
+// 实现细节，不是第二条生产改图路径（裁决 → 同上 §3）。
 
 namespace RGL {
 

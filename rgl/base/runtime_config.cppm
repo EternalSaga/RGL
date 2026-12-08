@@ -629,7 +629,7 @@ export struct RuntimeConfig {
 	 * Phase 14 批 14.4：逐像素速度场（motion vectors）总开关。**创建期**量（改它要走
 	 * 重建路径，热重载不生效）——它决定渲染图里**有没有** velocity pass。
 	 *
-	 * 关（默认）= `decorateVelocityPass` 根本不调用 ⟹ 图里没有这个 pass、不领 velocity
+	 * 关（默认）= 该特性不生效 ⟹ `compileFeatures` 不落它 ⟹ 图里没有这个 pass、不领 velocity
 	 * RT、不建管线条目 ⟹ **结构性**逐位不变（不是"有但旁路"，与 ao 的 strength=0 早退
 	 * 是两种不同的红线机制；与 taa 同构）。
 	 *
@@ -639,8 +639,8 @@ export struct RuntimeConfig {
 	 *   ① `aa = "fsr"` —— FSR 的 motionVectors 输入就是那张图（原裁决，未变）；
 	 *   ② `rtgi.nrd_shape = true` —— NRD 形状尾的 temporal 要用真 MV 重投影历史。它不经过
 	 *      FSR、不做升频，所以 `aa=off` / `aa=taa` 下也会有这张图（`aa=taa` 时 velocity 与
-	 *      taa 第一次可以同时在图里——装饰次序判据 `graphDecoratedTooLate` 仍拒绝"velocity
-	 *      落在 taa 之后"，那条防御性覆盖因此变成可达判据）。
+	 *      taa 第一次可以同时在图里——目录的 `aa.taa.after = {velocity}` + `checkAdoptionOrder`
+	 *      仍拒绝"velocity 落在 taa 之后"，那条防御性覆盖因此变成可达判据）。
 	 * 消费侧对派生关系无感知；旧「独立键（TAA 重投影线是非 FSR 消费者）」裁决**没有**被恢复，
 	 * 这里加的是第二条**结构性**来源，不是重新开放一个可手写的开关。
 	 *

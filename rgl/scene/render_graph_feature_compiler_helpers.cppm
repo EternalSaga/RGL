@@ -45,60 +45,13 @@ export bool hasPass(const RgGraphDesc& desc, std::string_view name) {
 		[&](const RgPassDesc& p) { return p.name == name; });
 }
 
-/**
- * 触发点之前最后一个写 depth 的 pass。
- * 与 render_graph:decorate_helpers 的 `priorDepthWriter` 同义；S1 期间两处并存，
- * 等旧装饰器退场后这里留一份（等价性测试逐字段对拍）。
- */
-export std::optional<std::pair<size_t, std::string>> priorDepthWriter(const RgGraphDesc& desc,
-	size_t insertIdx) {
-	for (size_t i = insertIdx; i-- > 0;)
-		for (const auto& out : desc.passes[i].outputs)
-			if (out.usage == RgUsage::depthWrite)
-				return std::pair{i, out.attachment};
-	return std::nullopt;
-}
-
-/** 附件是否按「色附件」判（与 render_graph:decorate 的 isColorAttachment 同义）。 */
-export bool isColorAttachment(const RgGraphDesc& desc, std::string_view name) {
-	const auto it = std::ranges::find_if(desc.attachments,
-		[&](const RgAttachmentDesc& a) { return a.name == name; });
-	if (it == desc.attachments.end())
-		return true;
-	switch (it->kind) {
-		case RgAttachmentKind::swapchain: return true;
-		case RgAttachmentKind::depth: return false;
-		case RgAttachmentKind::offscreen: return true;
-		case RgAttachmentKind::depthOffscreen: return true;
-		case RgAttachmentKind::buffer: return false;
-	}
-	return true;
-}
-
-/** pass 的首个 sampleRead 色附件（无 = nullopt）。 */
-export std::optional<std::string> sampledColorName(const RgGraphDesc& desc,
-	const RgPassDesc& pass) {
-	for (const auto& in : pass.inputs)
-		if (in.usage == RgUsage::sampleRead && isColorAttachment(desc, in.attachment))
-			return in.attachment;
-	return std::nullopt;
-}
-
-/** 「写 swapchain 且 sampleRead 色附件」的 pass 下标（tonemap 类锚点）。 */
-export std::optional<size_t> swapchainColorConsumerIndex(const RgGraphDesc& desc) {
-	const auto swapIt = std::ranges::find(desc.attachments, RgAttachmentKind::swapchain,
-		&RgAttachmentDesc::kind);
-	if (swapIt == desc.attachments.end())
-		return std::nullopt;
-	for (size_t i = 0; i < desc.passes.size(); ++i) {
-		const auto& pass = desc.passes[i];
-		const bool writesSwapchain = std::ranges::any_of(pass.outputs,
-			[&](const RgPassAttachment& out) { return out.attachment == swapIt->name; });
-		if (writesSwapchain && sampledColorName(desc, pass))
-			return i;
-	}
-	return std::nullopt;
-}
+// 图编辑原语已**统一住 `render_graph` 主接口**（声明 + 全部论证在主接口，定义在 `:facts` 分区），
+// 本分区不再自带副本（P1-d 单源收口，2026-12-08）。搬走的四条：
+// `priorDepthWriter` / `isColorAttachment` / `sampledColorName` / `swapchainColorConsumerIndex`。
+// 原先这里与 `render_graph:decorate` 各有一份、谓词体逐字同义而不同源 ⟹ 每个装饰器和每份 plan
+// 各自解释一次「谁是成片消费者」。⚠ `priorDepthWriter` 的返回类型换了：主接口版给整条
+// `RgPassAttachment`（`planHighlightDecoration` 要读 `storeOp`），本模块原先那版给
+// `std::string` ⟹ 调用点取 `prior->second.attachment`。
 
 /** 申报名是否被该实现认领（逐名或前缀）。 */
 export bool declares(const std::vector<std::string>& names,

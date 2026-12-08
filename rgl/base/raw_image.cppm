@@ -104,7 +104,7 @@ export inline constexpr std::array<std::string_view, 3> kRawReadbackCandidates{
  *
  * 🔴 **第八枚 `rtgi_hitdist`（读回通路批，2026-11-18）** = `restir_resolve` 交的**原始世界米制**
  * 命中距离（`.x` 存值、`.gba` = 0；`kRtgiSignalFormat` = `rgba16_sfloat`），**只在去噪尾存在时**
- * 申报（判点 = `render_graph.cppm::rtgiHitDistName(nrdTail)`，与 resolve 的 push 位 `outHitDist`
+ * 申报（判点 = `render_graph_model.cppm::rtgiHitDistName(nrdTail)`，与 resolve 的 push 位 `outHitDist`
  * 同一个函数）。加它的理由不是"顺手多一枚"：P1.5 之后 `radiance.w` 与 `rtgi_fixed2.a` 都是它的
  * **归一化结果**，而"饱和那一堆到底是天空候选还是真远命中""外部臂喂给 NRD 的那一格到底是不是
  * 米制的 100 倍"这两问**只有米制原件能答**（`docs/nrd_shape_plan.md` §6.1.0.22 的"口径洞"）。

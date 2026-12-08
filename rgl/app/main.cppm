@@ -207,14 +207,15 @@ export struct CompiledGraphResult {
 	/// 该 pass 写 `rtgi_di_out`，消费者 = deferred `light` pass（binding 57）。
 	bool rtgiDiDecorated = false;
 	/// `ao.mode = "rtao"`（ray-traced AO 通道）是否落图（选了 rtao 档 **且**图里有 `ao` pass
-	/// **且**有 `gbuffer_normal` 附件）。落图 = `applyRtaoChannel` 已把那条 pass 的 name/state 改成
+	/// **且**有 `gbuffer_normal` 附件）。落图 = `ao.rtao` plan 已把那条 pass 的 name/state 改成
 	/// `"rtao"`。装配层据此决定建哪条 AO 通道：true = `addRtaoEntry`（条目 "rtao"，rtao.frag.spv，
 	/// 多绑 gbuffer_normal + TLAS），false = `addAoEntry`（条目 "ao"，SSAO，逐位不变）。
 	///
 	/// 🔴 与 `rtgiTraceDecorated` 同一条「带出**实际图形态**而非配置意图」的纪律：选了 rtao 档而
 	/// 装饰没落图时，装配若照样建 rtao 条目 = 图上没有 state="rtao" 的 pass（该条目白建），
-	/// 而 ssao 那条 pass 又没被建条目 = Renderer 构造期 throw 点名 state。今天装饰器返回 false
-	/// 会先拒启动，所以两者**暂时**等价；带出图形态 = 把"暂时等价"变成"结构上不可能不等价"。
+	/// 而 ssao 那条 pass 又没被建条目 = Renderer 构造期 throw 点名 state。今天 plan 的结构化拒绝
+	/// （`missingAnchor` / `missingRole`）会先拒启动，所以两者**暂时**等价；带出图形态 = 把
+	/// "暂时等价"变成"结构上不可能不等价"。
 	bool rtaoDecorated = false;
 	/// 债-178 **接触阴影**（门 configs/shadow.lua 顶层 `contact_shadow`，三档 off/ss/rt）是否落图
 	/// （档 != off **且**图里有 deferred 光照 pass **且** G-buffer 契约表齐）。落图 = 图里多了一条
@@ -227,8 +228,9 @@ export struct CompiledGraphResult {
 	/// 建了一条没有 pass 执行的条目；只看本字段而不知道档位 = 选错 frag。
 	/// 🔴 与 `rtaoDecorated` 同一条「带出**实际图形态**而非配置意图」的纪律：门开而装饰没落图时
 	/// 装配若照样建条目 = 建了一条没有 pass 执行的条目，而图上那条 light 又没声明输入 =
-	/// 采一张从未转布局的图（VVL 布局不符）。今天装饰器返回 false 会先拒启动，所以两者
-	/// **暂时**等价；带出图形态 = 把"暂时等价"变成"结构上不可能不等价"。
+	/// 采一张从未转布局的图（VVL 布局不符）。今天 plan 的结构化拒绝（`missingAnchor` /
+	/// `missingRole`）会先拒启动，所以两者**暂时**等价；带出图形态 = 把"暂时等价"变成
+	/// "结构上不可能不等价"。
 	bool contactShadowDecorated = false;
 	/// 前向点光硬阴影（门 configs/shadow.lua 顶层 `point_shadows`，两档 off/rt）是否落图
 	/// （档 = "rt" 且图里有 deferred light pass 且 G-buffer 契约表齐）。落图 = 图里多了一条
@@ -866,8 +868,9 @@ export void addDiagnosticCloneEntries(ShaderRegistry& pipelines);
  * @param contactShadow 债-178 **接触阴影档位**（三档枚举）。🔴 调用点传的是**图事实与档位的合取**：
  *        图里没落那条 pass（`contactShadowDecorated == false`）就传 `off`，落图了才传配置那一档
  *        ——图事实决定「有没有」，配置只决定「哪一份 SPV」。两个源分开的后果 = 建了一条没有
- *        pass 执行的条目（今天装饰器返回 false 会先拒启动，两者**暂时**等价；吃图形态 =
- *        把"暂时等价"变成"结构上不可能不等价"，逐字同 `rtaoTlasSlotOrThrow` 那条纪律）。
+ *        pass 执行的条目（今天 `contact_shadow.*` plan 的结构化拒绝会先拒启动，两者**暂时**
+ *        等价；吃图形态 = 把"暂时等价"变成"结构上不可能不等价"，逐字同 `rtaoTlasSlotOrThrow`
+ *        那条纪律）。
  * @param contactTlasSlot 接触阴影 pass 的 TLAS 堆槽（**只有 `rayTraced` 档读**；其余档 = nullopt，
  *        判点在 `main:shadow_slots::contactTlasSlotOrThrow`）。两张阴影 RT 槽由本函数无条件领
  *        （reserved 附件常驻）；基础 light 条目绑白纹理，带 flag 的变体绑真槽。

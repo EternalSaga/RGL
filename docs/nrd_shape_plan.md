@@ -997,7 +997,8 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
 
 - `deriveVelocityField`（`rgl/base/runtime_config_impl.cppm`，所有键解析完后调一次）今天有**两条**
   来源：`aa = "fsr"` **或**（`rtgi.enabled && rtgi.nrd_shape`）。旧的 `velocity_field` lua 键已撤并。
-- 图侧 `decorateVelocityOrThrow(desc, runtime.velocityField)` 只在它为真时插 `velocity` pass；
+- 图侧只在 `runtime.velocityField` 为真时落 `velocity` pass（门在目录：`velocityField` 不置位 =
+  该特性不生效 = `compileFeatures` 不落它）；
   装配层 `assembleHdrAoChain` 也只在 `velocityDecorated` 时创建 velocity RT/条目。
 - `velocity.frag.slang` 输出「渲染分辨率像素 · prev−cur · y 向下」，消费 scene data 的
   `prevViewProj` / `motion` / 本帧与上一帧内容位移；`fillTaaData` **无条件**填这些字段
@@ -1011,9 +1012,9 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
 ### 2026-11-11 的 MV / 矩阵修复（这四条不修，NRD 的时域读数不可信）
 
 1. **同帧性 / 图边**：`rtgi_nrd_pack` 在 shader 里读 `velocity`，但图侧最初**没有**这条输入边，
-   而 velocity pass 被 `decorateVelocityPass` 插在 tonemap 之前（pack 在 light 之前）⟹ pack
+   而 velocity pass 当时被 velocity 装饰插在 tonemap 之前（pack 在 light 之前）⟹ pack
    实际读到的是**上一帧**的速度场，且没有任何 barrier。现已把 `velocity` 声明成 pack 的
-   输入边（排最后 = 最新写），并让 `decorateVelocityPass` 在图里有 `rtgi_nrd_pack` 时把
+   输入边（排最后 = 最新写），并让 velocity 的落图点在图里有 `rtgi_nrd_pack` 时改到
    velocity pass 插在 pack **之前**。变异自检：删除这条边 → `reads 'velocity' before any
    write in the frame`；删除插入点特判 → `velocityIdx + 1 == packIdx` 红。
 2. **自旋补偿不再被 `historyValid` 门掉**：`payloadMotion` 原来是
@@ -1108,7 +1109,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
 | hitDist reconstruction | `hitDistanceReconstructionMode = AREA_3X3` | `AREA_3X3`（nrd_backend_dispatch.cppm） | **已对齐（2026-11-11）** | 中：对当前占位/归一化 hitDist 的读数见 §0.5；不改变边缘暗斑 |
 | denoising resolution | 标准集成示例的 NRD 输入走渲染分辨率 | pack/adapter/NRD 全部半分辨率；unpack 用全分辨率 albedo remod ⟹ 边缘暗斑。2026-11-12 full-res remod v1/v2（含材质权重）尝试被读数否决（p99.9 3.15→4.78/4.81、暗边缘像素未减少），未落地 | **架构 + scope**（本仓 GI 信号本来就是半分辨率；要全分辨率得改信号链/加 edge-local 判据后重做 full-res NRD） | 高：当前 split/demod 的暗斑即由此而来 |
 | denoising range | `1000.0f`（NRD 官方集成示例） | 固定 `1.0e4f`（rtgi_nrd_external_impl.cppm:152） | **参数偏离** | 低：远场景可能提前失效；没有按场景 far 推导 |
-| **MV 同帧性 / 图边** | 同一 G-buffer pass 产出 MV | `rtgi_nrd_pack` 的 `velocity` 输入边 + `decorateVelocityPass` 插在 pack **之前**（`render_graph_decorate.cppm`）；此前无图边、pack 读上一帧速度场 | **已修（2026-11-11）** | 高：相机一动即按旧位移重投影 |
+| **MV 同帧性 / 图边** | 同一 G-buffer pass 产出 MV | `rtgi_nrd_pack` 的 `velocity` 输入边 + velocity 的落图点在 pack **之前**（`render_graph_feature_compiler_plans.cppm::planVelocity`）；此前无图边、pack 读上一帧速度场 | **已修（2026-11-11）** | 高：相机一动即按旧位移重投影 |
 | motion vector 内容 | gbuffer 的逐像素 MV（含动态物体） | `velocity.frag` 的相机运动 + 场景自旋 + 渲染原点差，**无逐物体运动**（`rtgi_nrd_pack.comp.slang` 文件头）；自旋补偿原先被 `historyValid` 门掉，2026-11-11 已修 | **架构/既有债**（债-35 的另一半） | 中：动态物体历史会被错误复用；静态/自旋场景已正确 |
 | mvZ | 标准实现的 2D/2.5D 约定 | `kPlaceholderMvZ = 0`（`rtgi_nrd_pack.comp.slang`）；NRD 在 `motionVectorScale.z = 0` 时用 `worldToViewPrev` **自算** `mv.z`，不读 pack 的 `.z` | **等价（当前 2D MV）** | 低：切 2.5D / 世界空间 MV 时才需要真 `mvZ` |
 | normal/roughness encoding | `normal*0.5+0.5` + roughness | R10G10B10A2/OCT + LINEAR（rtgi_nrd_adapter.comp.slang:92，nrd_backend_impl.cppm 构造期复核） | **已对齐（build 档不同，语义一致）** | 低；materialID 固定 0（`nrdPackNormalRoughness101010(...,0u)`），无材质分离 |
@@ -4728,7 +4729,7 @@ lag÷自身地板 1.2–3.6×（我们 1.0–1.6×）与快档行间 Δ 2.4×。
 欧氏 `length(P−eye)`：两者在斜面上差一个 cosθ，而 f 里那枚 0.1 是按视深标定的。这是本文件里两个
 "viewZ"并存的全部理由，别合并。
 
-**判点只有一个**：`render_graph.cppm::rtgiHitDistName(nrdTail)`（与 σ_l 那刀的 `rtgiAtrousLenName`
+**判点只有一个**：`render_graph_model.cppm::rtgiHitDistName(nrdTail)`（与 σ_l 那刀的 `rtgiAtrousLenName`
 同形，空串 = 不申报 / 不发读边）。装饰器（附件 + resolve 第三条输出边 + pack 第九条输入边）与
 装配层给节点体的 push 位 `outHitDist` 吃的是同一个函数。`restir && !nrdShape` 那一档（**合法**形态）
 SPV 仍声明 binding 15 ⟹ 节点体把描述符**别名**到 `rtgi_fixed` 的 storage 槽、push 位 0 保证一次都不写

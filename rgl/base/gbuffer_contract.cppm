@@ -84,7 +84,7 @@ export inline constexpr std::string_view kGBufferNormalName = "gbuffer_normal";
 
 /**
  * G-buffer **position** 通道名（债-178 接触阴影，2026-11-07 重新挂号）。判据 =
- * `decorateContactShadowPass` 的输入引用它（接触阴影的射线原点就来自这一通道）。
+ * `contact_shadow` 两档 plan 的输入引用它（接触阴影的射线原点就来自这一通道）。
  * 本常量曾因「图里有没有 position」那条判据升级为「契约表全体在不在」而删除（见
  * `kGBufferEmissiveName` 那条的历史注记），今天**换了另一个判据**重新需要它：装饰器要按名字
  * 引用这条输入边，而名字抄字面量 = 与契约表两份真相。同款先例与 static_assert 绑定逐字照上面

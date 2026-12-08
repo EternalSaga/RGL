@@ -28,42 +28,51 @@ RgRefusal unrepresentable(std::string_view what, std::string_view where,
 		fmt::format("diffPlans：{} '{}' 的修改无法用现有 edit op 表达（{}）", what, where, detail));
 }
 
-/** 附件逐字段相等（没有 operator==，避免跨侧 struct 漏字段）。 */
+/**
+ * 附件逐字段相等（字段清单 = 主接口 `:model` 的 `visitAttachmentFields`，本分区不再手抄）。
+ *
+ * 🔴 P1-c 起**开始比 `reserved`**：它是 S4.5 的记账位（只影响「从未被任何 pass 引用」警告与
+ *  provenance 标记），但 `appendAttachment` op 发的是**整份** `RgAttachmentDesc` ⟹ 已有附件的
+ *  这一格翻转就是图声明变了，而现有 edit op 表达不了它 ⟹ 按本分区的既有纪律**拒绝**
+ *  （不新造 op、不静默）。反向用例 = `tests/test_render_graph_feature_rtgi_plan.cppm` 的
+ *  「已有附件的 reserved 翻转必须被桥拒绝」。
+ * ⚠ 另一处形状判据（`:impl` 的 `sameAttachmentShape`）**刻意跳过**这一格，理由写在那里：
+ *  预规划的占位附件与特性 plan 的附件本来就该在这一格不同（那是幂等规则的语义，不是漏比）。
+ */
 bool sameAttachment(const RgAttachmentDesc& a, const RgAttachmentDesc& b) {
-	return a.name == b.name && a.kind == b.kind && a.format == b.format
-		&& a.extent == b.extent && a.extentScale == b.extentScale
-		&& a.history == b.history && a.storageImage == b.storageImage;
+	bool same = true;
+	visitAttachmentFields(a, b,
+		[&](std::string_view, const auto& x, const auto& y) { same = same && x == y; });
+	return same;
 }
 
-/** pass 内一条引用逐字段相等（clear 也比对：读角色上它是默认值）。 */
+/** pass 内一条引用逐字段相等（清单 = `visitPassAttachmentFields`；clear 也比：读角色上它是默认值）。 */
 bool samePassAttachment(const RgPassAttachment& a, const RgPassAttachment& b) {
-	return a.attachment == b.attachment && a.usage == b.usage && a.loadOp == b.loadOp
-		&& a.storeOp == b.storeOp && a.clear.color == b.clear.color
-		&& a.clear.depth == b.clear.depth;
+	bool same = true;
+	visitPassAttachmentFields(a, b,
+		[&](std::string_view, const auto& x, const auto& y) { same = same && x == y; });
+	return same;
 }
 
 /**
  * 除 outputs / inputs 之外的 pass 字段**逐字段**相等：身份三格（name / state / entryState）、
- * 种类、绘制段、viewport、compute 声明块的全部四格。
+ * 种类、绘制段、viewport、compute 声明块的全部四格（清单 = `visitPassFields`）。
  *
- * 🔴 **清单必须与 `RgPassDesc` 的非附件字段逐一对齐，漏一格 = 等价基准假绿**（2026-12-08
- * 重复代码审计 T1）：本函数返回"相等"时 `diffExistingPass` 直接**不给这条 pass 发任何 op**，
- * 桥既不产 ops 也不拒绝 = 把旧装饰器那次修改读成"等价"。此前这里漏了
- * `entryState`（S4.5 软影档唯一的切换载体）与 `compute.dispatch` / `compute.groups`
- * （`dispatch` 是执行器的三分支依据 → `render_graph_impl` 的 `plan.computeDispatch`；
- * `groups` 是 explicitGroups 档的组数 → `precheckComputePass` 硬判），而摘要侧
- * （`render_graph_editor_service_diff.cppm`）**早已把这三格喂进 hash** —— 两份手抄清单
- * 漂到不同 ⟹ "逐字段等价"这条判据对这三格是绿的假绿。
- * 反向用例 = `tests/test_render_graph_feature_rtgi_plan.cppm` 的"改既有 compute pass 的
- * dispatch 档必须被桥拒绝"那条（删掉下面任一格，它必红）。
+ * 🔴 **漏一格 = 等价基准假绿**（2026-12-08 重复代码审计 T1）：本函数返回「相等」时
+ * `diffExistingPass` 直接**不给这条 pass 发任何 op**，桥既不产 ops 也不拒绝 = 把旧装饰器那次
+ * 修改读成「等价」。当时桥与测试 helper 各抄一份清单，桥已含 `entryState` /
+ * `compute.dispatch` / `compute.groups`（`dispatch` 是执行器的三分支依据 → `render_graph_impl`
+ * 的 `plan.computeDispatch`；`groups` 是 explicitGroups 档的组数 → `precheckComputePass` 硬判），
+ * 而 `tests/test_render_graph_feature_compiler.cppm` 没跟上 ⟹ 「逐字段等价」对这三格是绿的假绿。
+ * P1-c 把清单收进 `:model` 之后，本函数与编辑器摘要、两份测试 helper 吃**同一个定义**。
+ * 反向用例 = `tests/test_render_graph_feature_rtgi_plan.cppm` 的「改既有 compute pass 的
+ * dispatch 档必须被桥拒绝」那两条（删掉访问器里任一格，它必红）。
  */
 bool samePassStatic(const RgPassDesc& a, const RgPassDesc& b) {
-	return a.name == b.name && a.kind == b.kind && a.state == b.state
-		&& a.entryState == b.entryState
-		&& a.drawSource == b.drawSource && a.viewport == b.viewport
-		&& a.compute.dispatch == b.compute.dispatch
-		&& a.compute.workgroup == b.compute.workgroup && a.compute.sizeFrom == b.compute.sizeFrom
-		&& a.compute.groups == b.compute.groups;
+	bool same = true;
+	visitPassFields(a, b,
+		[&](std::string_view, const auto& x, const auto& y) { same = same && x == y; });
+	return same;
 }
 
 /** 同名附件出现次数（用次数差判「新增 / 删除」，不靠名字 instance）。 */

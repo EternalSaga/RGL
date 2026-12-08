@@ -123,7 +123,7 @@ std::expected<uint32_t, Error> ensureAoSlot(
 
 /**
  * 债-178（接口注释见 render_graph.cppm）：名字/格式 = `kContactShadowName` /
- * `kContactShadowFormat` 契约常量（与 `decorateContactShadowPass` 共享，无漂移）；
+ * `kContactShadowFormat` 契约常量（与 `contact_shadow` 两枚 plan 共享，无漂移）；
  * extent = 当前**渲染**网格；ensure + heapSlot（r8_unorm 自带 COLOR_ATTACHMENT|SAMPLED usage，
  * 与 ao 同一档，无需扩展 usage）。启动期**仅门开时**调用一次（门关 = 不建图不建槽 =
  * 堆槽布局与出厂零差异）；每帧 drawFrame 的 ensureOffscreenAttachments 命中同名缓存复用。
@@ -138,7 +138,7 @@ std::expected<uint32_t, Error> ensureContactShadowSlot(
 
 /**
  * 前向点光硬阴影（接口注释见 render_graph.cppm）：名字/格式 = `kPointShadowName` /
- * `kPointShadowFormat` 契约常量（与 `decoratePointShadowPass` 共享，无漂移）；extent = 当前
+ * `kPointShadowFormat` 契约常量（与 `point_shadows.rt` plan 共享，无漂移）；extent = 当前
  * **渲染**网格；ensure + heapSlot（rgba8_unorm 自带 COLOR_ATTACHMENT|SAMPLED usage，与 metalrough
  * 同档，无需扩展 usage）。启动期**仅门开时**调用一次（门关 = 不建图不建槽 = 堆槽布局与出厂零
  * 差异）；每帧 drawFrame 的 ensureOffscreenAttachments 命中同名缓存复用。

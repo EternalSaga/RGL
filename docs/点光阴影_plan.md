@@ -60,7 +60,7 @@ committed triangle hit = 0.0、否则 1.0。**1e-3 抬升 / 1e-4 tmin 是米制�
 ## 6. 验收读数（2026-11-21 实跑）
 
 - `just reflect` + `just config` + `just build`：通过；shader DEP / stride / 样式 / Doxygen 全 0 警告。
-- `just test`：**1366 test cases / 1366 passed / 0 failed / 80 skipped；523948 assertions 全过（含新增 2 条 decoratePointShadowPass 正反用例）**。
+- `just test`：**1366 test cases / 1366 passed / 0 failed / 80 skipped；523948 assertions 全过（含新增 2 条点光硬阴影正反用例；它们当时喂 `decoratePointShadowPass`，该装饰器已随长程计划 §7 T6 退场，现在喂 `point_shadows.rt` 的 plan）**。
 - 外景锚：`python3 tools/smoke.py shot --name point_shadow_ext --start-frame 64` 连跑两次，
   SHA256 均为 `649ede97e5f6d2f731214ac678658658871d3e2f150fecd83e9d7a9a2440881d`（与出厂锚逐位相同）。
   外景没有点光 ⟹ 全通道 1.0，门出厂开也不改锚。
