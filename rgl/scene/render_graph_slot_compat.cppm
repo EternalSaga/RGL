@@ -27,7 +27,7 @@ export struct RgImageSlotCompat {
 
 /**
  * 核对早图与终图的**图像**附件表：逐项按名字查终图并比对 slot（下标），终图不许新增图像附件。
- * buffer 附件不参与——它们正是终图唯一允许追加的东西；名字用 `RgCompiledAttachment::name`，
+ * buffer / AS 附件不参与——它们正是终图唯一允许追加的东西；名字用 `RgCompiledAttachment::name`，
  * slot 就是它在 `attachments` 里的下标（图编译器的唯一真相源，不另抄一份映射）。
  * 🔴 纯函数：不改两张图，不读全局注册表，同输入同结果。
  * @param early 早图（`compileGraphOrThrow(..., includeMeshletCull=false)` 的产物）
@@ -36,34 +36,39 @@ export struct RgImageSlotCompat {
  */
 export RgImageSlotCompat checkImageSlotCompatibility(const CompiledRenderGraph& early,
 	const CompiledRenderGraph& finalGraph) {
+	// 非 image 档（buffer / AS）：允许在终图末尾追加，也不占图像 slot。
+	const auto nonImage = [](RgAttachmentKind kind) {
+		return kind == RgAttachmentKind::buffer || kind == RgAttachmentKind::accelerationStructure;
+	};
 	for (size_t slot = 0; slot < early.attachments.size(); ++slot) {
 		const auto& before = early.attachments[slot];
-		if (before.kind == RgAttachmentKind::buffer)
-			continue;  // buffer 是允许追加的那一类，早图侧没有要守的 slot
+		if (nonImage(before.kind))
+			continue;  // buffer/AS 是允许追加的那一类，早图侧没有要守的 slot
 		const auto found = std::ranges::find_if(finalGraph.attachments,
 			[&](const RgCompiledAttachment& a) { return a.name == before.name; });
 		if (found == finalGraph.attachments.end())
 			return RgImageSlotCompat{false, fmt::format(
-				"早图图像附件 '{}'（slot {}）在终图里消失——终图只允许追加 buffer 附件",
+				"早图图像附件 '{}'（slot {}）在终图里消失——终图只允许追加 buffer/AS 附件",
 				before.name, slot)};
 		const auto finalSlot = static_cast<size_t>(std::distance(finalGraph.attachments.begin(), found));
 		if (finalSlot != slot)
 			return RgImageSlotCompat{false, fmt::format(
-				"早图图像附件 '{}' 的 slot 从 {} 漂到 {}（终图只允许在末尾追加 buffer 附件）",
+				"早图图像附件 '{}' 的 slot 从 {} 漂到 {}（终图只允许在末尾追加 buffer/AS 附件）",
 				before.name, slot, finalSlot)};
-		if (found->kind != RgAttachmentKind::buffer)
+		if (!nonImage(found->kind))
 			continue;
-		// 同名从图像变成 buffer：名字与 slot 都对，但执行器会把它当 buffer 用（更坏的静默错）。
+		// 同名从图像变成 buffer/AS：名字与 slot 都对，但执行器会把它当非 image 用（更坏的静默错）。
 		return RgImageSlotCompat{false, fmt::format(
-			"早图图像附件 '{}'（slot {}）在终图里变成了 buffer 附件", before.name, slot)};
+			"早图图像附件 '{}'（slot {}）在终图里变成了 {} 附件", before.name, slot,
+			kindName(found->kind))};
 	}
 	for (const auto& after : finalGraph.attachments) {
-		if (after.kind == RgAttachmentKind::buffer)
+		if (nonImage(after.kind))
 			continue;
 		if (!std::ranges::any_of(early.attachments,
 				[&](const RgCompiledAttachment& a) { return a.name == after.name; }))
 			return RgImageSlotCompat{false, fmt::format(
-				"终图新增图像附件 '{}'（slot 越界）——cull 只允许追加 buffer 附件", after.name)};
+				"终图新增图像附件 '{}'（slot 越界）——cull 只允许追加 buffer/AS 附件", after.name)};
 	}
 	return {};
 }

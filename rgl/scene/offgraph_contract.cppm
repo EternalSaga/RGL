@@ -85,15 +85,40 @@ export struct RgOffGraphAnchor {
 };
 
 /**
+ * 图外工作项对一枚资源的**一条访问声明**（`P3a1`；`RgOffGraphWorkDecl::reads/writes` 的元素）。
+ *
+ * 只写两件事：资源名 + usage。资源名必须在图侧的注册表里（buffer 字节数表或 AS 持有者表），
+ * usage 决定角色（读侧/写侧）与 P3a2 预言机要比对的 stage/access 语义。
+ *
+ * ⚠ 这是**声明面**，不是发射：模块真正发的 barrier 仍由它自己经 `offgraph_sync` 的边名发，
+ * 本结构不替代、不推断、不代发（plan-only 红线）。P3a2 的预言机会拿它和真实发射对账。
+ */
+export struct RgOffGraphResourceUse {
+	std::string resource;  ///< 附件/资源名（须已注册：registerBufferAttachment / registerAccelerationStructure）
+	RgUsage usage = RgUsage::sampleRead;  ///< 读/写角色与语义（如 asBuildWrite = AS 构建写）
+};
+
+/**
  * 一条图外工作申报。
  *
- * 🔴 **B1 第一刀只有挂点**。读写面（读/写哪些资源、期望真实布局）**刻意不在这里**：它必须
- * 逐条照抄各模块真实发出的 barrier 才有意义，而那份对账是 B1-b 的验收内容。现在就填一份
- * "看起来对"的名单比不填更糟——它会被后来人读成"这条已经接线"。
+ * ## 挂点（B1 第一刀）
+ *
+ * 位置契约与覆盖对账见 `RgOffGraphAnchor` / `OffGraphSchedule`。
+ *
+ * ## 读写面（P3a1 = B1-b 的声明面）
+ *
+ * `reads` / `writes` 把「这项工作项碰哪些资源」从注释变成数据。校验落在
+ * `OffGraphSchedule::build`（唯一入口：生产与单测都经它）：
+ *  · 资源名非空、必须已在图侧注册（buffer 或 AS）；
+ *  · `reads` 只能用读角色、`writes` 只能用写角色；
+ *  · 同一个资源不许在读、写两侧（或同侧两次）重复出现。
+ * 🔴 它**不**替代模块实际发射的 barrier（plan-only 红线不变）；对账是 P3a2 的事。
  */
 export struct RgOffGraphWorkDecl {
 	std::string name;         ///< 唯一名（日志归因用，如 "meshlet_cull"）
 	RgOffGraphAnchor anchor;  ///< 挂点
+	std::vector<RgOffGraphResourceUse> reads;   ///< 读资源集（P3a1 声明面）
+	std::vector<RgOffGraphResourceUse> writes;  ///< 写资源集（P3a1 声明面；AS 构建写在这里）
 };
 
 /**
@@ -123,7 +148,8 @@ export class OffGraphSchedule {
 	 *
 	 * 失败即返回（调用方 fail-fast，不留到运行期）：申报重名、`beforePass` 锚点
 	 * 命中 0 个 pass（图里没有那个 pass / state 改名了）、命中多个（锚点有歧义）、
-	 * `framePrologue + mayBeAbsent` 无意义组合。
+	 * `framePrologue + mayBeAbsent` 无意义组合；P3a1 起另加读写集校验（空名 / 未注册资源 /
+	 * 读写成对冲突 / 角色与 usage 不符，见 `RgOffGraphWorkDecl`）。
 	 * 例外（债-128）：`anchor.mayBeAbsent` 的锚点命中 0 **不是**失败——该项标成不可调度
 	 * （相位 = `kUnschedulablePhase`）并打一条启动期 warn（不静默）；命中多个仍失败。
 	 * @param decls 申报的工作项列表（顺序 = `checkCoverage` 的 active 位序）

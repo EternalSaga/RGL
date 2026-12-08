@@ -1124,6 +1124,11 @@ TEST_CASE("S4b-1 dynamic_tlas：一条帧首段申报，不依赖 beforePass 字
 	});
 	REQUIRE(it != works.end());
 	CHECK(it->anchor.kind == RgOffGraphAnchor::Kind::framePrologue);
+	// P3a1：读写面的第一条真实申报 = TLAS 的构建写（scene_tlas / asBuildWrite）。
+	REQUIRE(it->writes.size() == 1);
+	CHECK(it->writes[0].resource == kSceneTlasResourceName);
+	CHECK(it->writes[0].usage == RgUsage::asBuildWrite);
+	CHECK(it->reads.empty());
 }
 
 TEST_CASE("S4b-1 builtinIntent：dynamic_tlas 跟随 RuntimeConfig 的正交开关") {

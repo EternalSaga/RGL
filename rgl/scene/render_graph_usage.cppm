@@ -111,6 +111,16 @@ export UsageInfo usageInfo(RgUsage u) {
 			return {vk::ImageLayout::eGeneral, Stage::eComputeShader, Acc::eShaderRead};
 		case RgUsage::storageImageWrite:
 			return {vk::ImageLayout::eGeneral, Stage::eComputeShader, Acc::eShaderWrite};
+		// AS 两档（§P3a1）：**layout 留 nullopt**（加速结构不在任何 image 布局状态机里）⟹
+		// planBarrier / planBeginRenderingEntry 拿到它们直接早退，与 buffer 两档同一条
+		// plan-only 结构性护栏。stage/access 与 `offgraph_sync` 的同名原子逐位同源
+		// （`computeReadAs` = CS/AS_READ、`asBuildWrite` = AS_BUILD/AS_WRITE）：
+		// 图这一侧只做声明与校验，真正发 barrier 的仍是模块。
+		case RgUsage::asRead:
+			return {std::nullopt, Stage::eComputeShader, Acc::eAccelerationStructureReadKHR};
+		case RgUsage::asBuildWrite:
+			return {std::nullopt, Stage::eAccelerationStructureBuildKHR,
+				Acc::eAccelerationStructureWriteKHR};
 	}
 	return {std::nullopt, Stage::eTopOfPipe, Acc::eNone};  // 不可达（枚举穷尽）
 }
@@ -131,10 +141,15 @@ export bool isWriteUsage(RgUsage u) {
 		// storageImageWrite **计为写**：游标推进（读前置/store 完整性）对 compute 写的 image
 		// 同样生效——compute 写 → 图形 pass sampleRead 读是 rtgi 链的第一条消费边。
 		case RgUsage::storageImageWrite: return true;
+		// AS 构建写算写；asRead 是读（见下一条）。asBuildWrite 在本刀只出现在图外工作项
+		// 声明里，pass 引用会在 validateUsageKindMatch 被拒——这里仍要回答它的角色，
+		// 因为那是"usage 的语义"而不是"它被允许出现在哪"。
+		case RgUsage::asBuildWrite: return true;
 		case RgUsage::sampleRead: return false;
 		case RgUsage::transferRead: return false;
 		case RgUsage::storageRead: return false;
 		case RgUsage::storageImageRead: return false;
+		case RgUsage::asRead: return false;
 	}
 	return false;  // 不可达（穷尽），消 -Wreturn-type
 }
@@ -145,11 +160,13 @@ export bool isReadUsage(RgUsage u) {
 		case RgUsage::transferRead: return true;
 		case RgUsage::storageRead: return true;
 		case RgUsage::storageImageRead: return true;
+		case RgUsage::asRead: return true;
 		case RgUsage::colorWrite: return false;
 		case RgUsage::depthWrite: return false;
 		case RgUsage::transferWrite: return false;
 		case RgUsage::storageWrite: return false;
 		case RgUsage::storageImageWrite: return false;
+		case RgUsage::asBuildWrite: return false;
 	}
 	return false;  // 不可达（穷尽），消 -Wreturn-type
 }
@@ -180,6 +197,8 @@ export vk::ImageAspectFlags aspectOf(RgAttachmentKind kind) {
 		// 不进 beginRendering 条目（`usageInfo` 的 nullopt layout 挡住），所以
 		// `RgCompiledAttachment::aspect` 对 buffer 恒空，而那个空值没有任何消费者。
 		case RgAttachmentKind::buffer: return {};
+		// AS 同 buffer：加速结构没有 image 子资源，空 mask = "这不是 image"。
+		case RgAttachmentKind::accelerationStructure: return {};
 	}
 	return {};  // 不可达（穷尽），消 -Wreturn-type
 }
@@ -200,6 +219,9 @@ export bool isRtBackedKind(RgAttachmentKind kind) {
 		// 它的"独立尺寸"也不该走 `RgAttachmentDesc::extent`（那是像素二维尺寸，buffer 只有
 		// 字节数，字节数在注册表里）⟹ 填 extent 必须被拒，判 false 正是让它被拒的那一步。
 		case RgAttachmentKind::buffer: return false;
+		// AS 的资源由 `RtAssembly` 持有（BLAS/TLAS 唯一 owner）⟹ 执行器不按名 ensure 它，
+		// 独立 extent 对它也毫无意义（它不是像素网格）。
+		case RgAttachmentKind::accelerationStructure: return false;
 	}
 	return false;  // 不可达（穷尽），消 -Wreturn-type
 }
@@ -218,6 +240,8 @@ export bool isDepthKind(RgAttachmentKind kind) {
 		// 分量（buffer 根本没有 clearValue，因为它不进 beginRendering 条目）、depthWrite 被拒、
 		// blit 的"不得是深度类"那条 guard 不拦它（拦它的是 usage×kind 匹配那条，更靠前）。
 		case RgAttachmentKind::buffer: return false;
+		// AS 也没有面：clearValue 不走 depth 分量（它不进 beginRendering）、depthWrite 被拒。
+		case RgAttachmentKind::accelerationStructure: return false;
 	}
 	return false;  // 不可达（穷尽），消 -Wreturn-type
 }
@@ -249,6 +273,9 @@ export bool frameStartDiscards(RgAttachmentKind kind) {
 		// （meshlet 标志表正是这一档，见 `MeshletCullService` 类注释），与 offscreen 同侧。
 		// 判据 = 单测钉住 buffer 的 frameStartDiscard == false，改这一行必红。
 		case RgAttachmentKind::buffer: return false;
+		// AS 同 buffer：没有布局，也就没有"帧首丢不丢旧布局"；它的跨帧状态是 TLAS 本体的
+		// 内容（由 RtAssembly 的 refit 管），与布局追踪无关。
+		case RgAttachmentKind::accelerationStructure: return false;
 	}
 	return false;  // 不可达（穷尽），消 -Wreturn-type
 }

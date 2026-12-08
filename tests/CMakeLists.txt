@@ -191,6 +191,8 @@ set(RGL_TEST_SOURCES
     test_attachment_buffer.cppm  # 批次 B2-3 本体：buffer 档按名注册拒绝面 + storage×kind 双向规则
                                  # + plan-only 做成类型（buffer 不进 barrier 计划/渲染条目）+ Lua 词表
                                  # + 组 8（B2-4③′）：注册字节 >0 拒绝面 + 同名替换正常路径
+    test_attachment_as.cppm      # §P3a1：AS 档按名注册拒绝面 + asRead/asBuildWrite 规则
+                                 # + plan-only（AS 不进 barrier/渲染条目）+ resident 读前置豁免 + Lua 词表
     test_compute_pass.cppm    # 渲染图 compute pass 档第一刀（纯 CPU）：compute 图编译（eGeneral/Compute barrier、
                                  # 不产 colors/depth/blitTarget、workgroup/sizeSource 透传）+ computeDispatchGroups 闭式
                                  # + 预检/三方匹配拒绝面逐条点名 + history×compute commit 形态 + ComputeRegistry fake body

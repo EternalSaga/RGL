@@ -11,7 +11,7 @@ import pass_vocabulary;  // kDeferredLightState
 import :usage;  // usageInfo / isWriteUsage / isReadUsage + 四个 kind 谓词（兄弟分区，B2-3 拆出）
 import :precheck;  // precheckPass：pass 申报合法性（兄弟分区，S2c 拆出解 478/500 贴线）
 import :external;  // planExternalReads / validateExternalConsumers（图外声明解析层）
-import :compute;  // precheckComputePass / validateStorageUsageMatch（兄弟分区，compute pass 档第一刀拆出）
+import :compute;  // precheckComputePass / validateUsageKindMatch（兄弟分区，compute pass 档第一刀拆出）
 
 namespace RGL {
 
@@ -204,7 +204,28 @@ std::expected<void, Error> validateAttachmentBufferName(const RgAttachmentDesc& 
 	return {};
 }
 
-/** ① 单 attachment 校验与落图：空名 / 重名 / swapchain 计数 / 格式（validateAttachmentFormat）/ 尺寸（validateAttachmentExtent）/ 缩放（validateAttachmentExtentScale）/ 历史（validateAttachmentHistory）/ buffer 注册（validateAttachmentBufferName）→ 名字→slot + 图记录 + 游标。@return 失败带定位 Error */
+/**
+ * ① **AS 档的按名注册对账**（§P3a1；与上面 buffer 那条同一条分工）。
+ *
+ * 判据问的是"这个**资源**能不能被声明成附件"：AS 的名字必须已由装配层/`RtAssembly` 登记。
+ * 未注册即拒 ⟹ 图里写一个拼错的名字不会静默变成"一张没人持有的 AS"。
+ * 与 buffer 那条的区别：AS **没有字节数**可对（句柄/地址/背身在 RtAssembly），所以这里只查名字。
+ * @return 失败带定位 Error（消息点名注册表与注册入口）
+ */
+std::expected<void, Error> validateAttachmentAccelerationStructureName(const RgAttachmentDesc& att) {
+	if (att.kind != RgAttachmentKind::accelerationStructure)
+		return {};  // 非 AS 档与注册表无关
+	if (!isAccelerationStructureRegistered(att.name))
+		return std::unexpected(rgError(fmt::format(
+			"render graph: accelerationStructure attachment '{}' is not registered in the C++ AS "
+			"registry (register it with registerAccelerationStructure before compiling the graph; "
+			"RtAssembly owns the handle/device address/backing, the graph only declares and "
+			"validates the name — see rgl/render_graph_buffers.cppm)",
+			att.name)));
+	return {};
+}
+
+/** ① 单 attachment 校验与落图：空名 / 重名 / swapchain 计数 / 格式（validateAttachmentFormat）/ 尺寸（validateAttachmentExtent）/ 缩放（validateAttachmentExtentScale）/ 历史（validateAttachmentHistory）/ buffer 注册（validateAttachmentBufferName）/ AS 注册（validateAttachmentAccelerationStructureName）→ 名字→slot + 图记录 + 游标。@return 失败带定位 Error */
 std::expected<void, Error> registerAttachment(const RgAttachmentDesc& att, CompileCtx& ctx) {
 	if (att.name.empty())
 		return std::unexpected(rgError("render_graph: attachment with empty name"));
@@ -226,6 +247,8 @@ std::expected<void, Error> registerAttachment(const RgAttachmentDesc& att, Compi
 	if (auto r = validateAttachmentStorageImage(att); !r)
 		return std::unexpected(std::move(r).error());
 	if (auto r = validateAttachmentBufferName(att); !r)
+		return std::unexpected(std::move(r).error());
+	if (auto r = validateAttachmentAccelerationStructureName(att); !r)
 		return std::unexpected(std::move(r).error());
 	ctx.graph.attachments.push_back(RgCompiledAttachment{
 		.name = att.name,
@@ -275,17 +298,21 @@ std::expected<RgAttachmentSlot, Error> validatePassRef(const RgPassDesc& pass,
 		return std::unexpected(rgError(fmt::format(
 			"render_graph: pass '{}' depthWrites non-depth attachment '{}'", pass.name,
 			a.attachment)));
-	// usage 与 kind 匹配（**双向**规则 + compute pass 档第一刀的三方扩展）已收进兄弟分区
-	// `validateStorageUsageMatch`（:compute）——四条规则的逐条理由、判错优先级与「为什么搬」
-	// 写在那一侧；此处只留调用点。搬走的直接触发 = 加 storageImage 两档后本函数三层判据
-	// 混排，认知复杂度顶线；根因 = 「storage 家族怎么配附件 kind」本来就是一件独立的事。
-	if (auto r = validateStorageUsageMatch(pass, a, compiled); !r)
+	// usage 与 kind 匹配（**双向**规则 + compute pass 档第一刀的三方扩展 + §P3a1 的 AS 规则）
+	// 已收进兄弟分区 `validateUsageKindMatch`（:compute）——逐条规则的理由、判错优先级与「为什么
+	// 搬」写在那一侧；此处只留调用点。搬走的直接触发 = 加 storageImage 两档后本函数三层判据
+	// 混排，认知复杂度顶线；根因 = 「storage/AS 家族怎么配附件 kind」本来就是一件独立的事。
+	if (auto r = validateUsageKindMatch(pass, a, compiled); !r)
 		return std::unexpected(std::move(r).error());
 	// 读前置：本帧尚无写入的 attachment 不可读。**跨帧历史附件豁免**——"本帧未写先读"
 	// 正是 history 的语义（读的是上一帧留下的内容；论证与红线见
-	// RgAttachmentDesc::history 注释与 git:docs/archive/taa_plan.md §2 gap ①）。非 history 附件
-	// 的规则逐字不变（既有 "read before write" 负例继续有效）。
-	if (isReadUsage(a.usage) && !ctx.slots[slot].everWritten && !compiled.history)
+	// RgAttachmentDesc::history 注释与 git:docs/archive/taa_plan.md §2 gap ①）。**AS 档同样
+	// 豁免**：AS 的生产在图外（RtAssembly 的 build/refit，由 offgraph 工作项的 asBuildWrite
+	// 声明），静态 AS = resident，图内没有任何合法写者能推进 everWritten；不豁免则 asRead
+	// 永远被拒 = AS 声明面接不进来。读写对账本身归 P3a2 的预言机（图侧只声明）。
+	// 非 history 附件的规则逐字不变（既有 "read before write" 负例继续有效）。
+	if (isReadUsage(a.usage) && !ctx.slots[slot].everWritten && !compiled.history
+		&& compiled.kind != RgAttachmentKind::accelerationStructure)
 		return std::unexpected(rgError(fmt::format(
 			"render_graph: pass '{}' reads '{}' before any write in the frame", pass.name,
 			a.attachment)));

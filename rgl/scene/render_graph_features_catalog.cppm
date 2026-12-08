@@ -284,7 +284,11 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 			RgCapabilityKey::accelerationStructure, RgCapabilityKey::rtgiBake},
 		.requiresFeatures = {"gi.realtime"},
 		.offGraphWork = {RgOffGraphWorkDecl{.name = std::string{kWorkTlasRefit},
-			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::framePrologue}}}});
+			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::framePrologue},
+			// P3a1：读写面的第一条真实申报 = TLAS 是本工作项的写资源（构建/refit）。
+			// 只声明**跨模块可见**的资源：实例数组 / scratch 是 RtAssembly 私有，不进声明。
+			.writes = {RgOffGraphResourceUse{.resource = std::string{kSceneTlasResourceName},
+				.usage = RgUsage::asBuildWrite}}}}});
 	// 五个 RTGI trace 分支门是**正交特性**（无 plan、无 provides）：它们不改申报归属，只进
 	// `RgPlanInput::activeFeatures` 供 `planRtgiTrace` 读。S3c 起 requiresFeatures 由
 	// `computeFeatureActivation` 的前置闭包真正裁决，非法组合在 resolver/compileFeatures 拒绝。

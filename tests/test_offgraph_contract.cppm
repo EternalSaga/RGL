@@ -857,6 +857,9 @@ TEST_CASE("offscreen 形态（无 tonemap）：fsr_upscale 不可调度而 meshl
 
 TEST_CASE("S4b-3b 目录四项：meshlet_cull 退役后表 = 四项，仍能被 OffGraphSchedule 建表") {
 	const auto featureWorks = offGraphWorkDecls(builtinFeatureCatalog());
+	// P3a1：目录里 rtgi.dynamic_tlas 的 writes 声明了 scene_tlas ⟹ 建表前必须注册它
+	// （生产由装配层在 Renderer 装配前登记；单测自己登记）。
+	registerAccelerationStructure(kSceneTlasResourceName);
 	// 与 Renderer::offGraphWorkDecls 同一条链：S4b-3b 起它原样返回目录四项
 	// （原引擎-owned 的 meshlet_cull 已迁进图，kOffGraphWorkCount 同步 5→4）。
 	std::vector<RgOffGraphWorkDecl> merged = featureWorks;
@@ -879,6 +882,86 @@ TEST_CASE("S4b-3b 目录四项：meshlet_cull 退役后表 = 四项，仍能被 
 	CHECK(built->isSchedulable(kWorkIzbMask));
 	CHECK(built->isSchedulable(kWorkFsrUpscale));
 	CHECK(built->isSchedulable(kWorkTlasRefit));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// P3a1：图外工作的读写资源集（声明面）
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("P3a1 读写集：已注册资源可建表；未注册 / 空名 / 同名冲突 / 角色反写各拒绝") {
+	registerBufferAttachment("ogp3a1Buf", [] { return uint64_t{64}; });
+	registerAccelerationStructure("ogp3a1As");
+	const auto passes = builtinLikePasses();
+	const auto declWith = [](std::vector<RgOffGraphResourceUse> reads,
+		std::vector<RgOffGraphResourceUse> writes) {
+		return RgOffGraphWorkDecl{.name = "p3a1_work",
+			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::framePrologue},
+			.reads = std::move(reads), .writes = std::move(writes)};
+	};
+
+	// 正向：buffer 读 + AS 写（就是 tlAS refit 的形态）。
+	{
+		const std::vector<RgOffGraphWorkDecl> decls = {declWith(
+			{{.resource = "ogp3a1Buf", .usage = RgUsage::storageRead}},
+			{{.resource = "ogp3a1As", .usage = RgUsage::asBuildWrite}})};
+		auto built = OffGraphSchedule::build(decls, passes);
+		INFO(errOf(built));
+		CHECK(built.has_value());
+	}
+	// 未注册资源：名字必须出现在消息里（现场只剩这一行日志）。
+	{
+		const std::vector<RgOffGraphWorkDecl> decls = {declWith({},
+			{{.resource = "ogp3a1NeverRegistered", .usage = RgUsage::asBuildWrite}})};
+		auto built = OffGraphSchedule::build(decls, passes);
+		REQUIRE_FALSE(built.has_value());
+		CHECK(errOf(built).find("ogp3a1NeverRegistered") != std::string::npos);
+		CHECK(errOf(built).find("未注册") != std::string::npos);
+	}
+	// 空名。
+	{
+		const std::vector<RgOffGraphWorkDecl> decls = {declWith(
+			{{.resource = "", .usage = RgUsage::storageRead}}, {})};
+		auto built = OffGraphSchedule::build(decls, passes);
+		REQUIRE_FALSE(built.has_value());
+		CHECK(errOf(built).find("空名") != std::string::npos);
+	}
+	// 同名冲突：同一资源既读又写（两条访问无法分别归因）。
+	{
+		const std::vector<RgOffGraphWorkDecl> decls = {declWith(
+			{{.resource = "ogp3a1Buf", .usage = RgUsage::storageRead}},
+			{{.resource = "ogp3a1Buf", .usage = RgUsage::storageWrite}})};
+		auto built = OffGraphSchedule::build(decls, passes);
+		REQUIRE_FALSE(built.has_value());
+		CHECK(errOf(built).find("ogp3a1Buf") != std::string::npos);
+		CHECK(errOf(built).find("多条访问") != std::string::npos);
+	}
+	// 角色反写：asBuildWrite 进 reads / asRead 进 writes。
+	{
+		const std::vector<RgOffGraphWorkDecl> decls = {declWith(
+			{{.resource = "ogp3a1As", .usage = RgUsage::asBuildWrite}}, {})};
+		auto built = OffGraphSchedule::build(decls, passes);
+		REQUIRE_FALSE(built.has_value());
+		CHECK(errOf(built).find("角色反了") != std::string::npos);
+	}
+	{
+		const std::vector<RgOffGraphWorkDecl> decls = {declWith({},
+			{{.resource = "ogp3a1As", .usage = RgUsage::asRead}})};
+		auto built = OffGraphSchedule::build(decls, passes);
+		REQUIRE_FALSE(built.has_value());
+		CHECK(errOf(built).find("角色反了") != std::string::npos);
+	}
+}
+
+TEST_CASE("P3a1 rtgi.dynamic_tlas 的 writes 在收集结果里可读：scene_tlas / asBuildWrite，reads 为空") {
+	const auto works = offGraphWorkDecls(builtinFeatureCatalog());
+	const auto it = std::ranges::find_if(works,
+		[](const RgOffGraphWorkDecl& w) { return w.name == kWorkTlasRefit; });
+	REQUIRE(it != works.end());
+	REQUIRE(it->writes.size() == 1);
+	CHECK(it->writes[0].resource == kSceneTlasResourceName);
+	CHECK(it->writes[0].usage == RgUsage::asBuildWrite);
+	// 内部 scratch / 实例数组是 RtAssembly 私有 ⟹ 不进跨模块声明（只有 TLAS 本体可见）。
+	CHECK(it->reads.empty());
 }
 
 }  // namespace RGL

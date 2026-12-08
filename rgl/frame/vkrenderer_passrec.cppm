@@ -81,6 +81,7 @@ struct SlotResolver {
 			case RgAttachmentKind::depthOffscreen:  // 阴影图类：同走 RT 缓存
 			case RgAttachmentKind::offscreen: return offscreenRt[slot]->image.image;
 			case RgAttachmentKind::buffer: return VK_NULL_HANDLE;  // 见函数注释：不可达
+			case RgAttachmentKind::accelerationStructure: return VK_NULL_HANDLE;  // 非 image
 		}
 		return VK_NULL_HANDLE;  // 不可达（穷尽），消 warning
 	}
@@ -92,6 +93,7 @@ struct SlotResolver {
 			case RgAttachmentKind::depthOffscreen:  // 阴影图类：同走 RT 缓存
 			case RgAttachmentKind::offscreen: return **offscreenRt[slot]->view;  /* optional 解引用 + raii handle */
 			case RgAttachmentKind::buffer: return VK_NULL_HANDLE;  // buffer 档无 view，见 imageForSlot 注释
+			case RgAttachmentKind::accelerationStructure: return VK_NULL_HANDLE;  // 同上：非 image
 		}
 		return VK_NULL_HANDLE;
 	}
@@ -105,6 +107,7 @@ struct SlotResolver {
 			case RgAttachmentKind::depthOffscreen:  // 阴影图类：同走 RT 缓存
 			case RgAttachmentKind::offscreen: return offscreenRt[slot]->extent;
 			case RgAttachmentKind::buffer: return {};  // buffer 档无 extent（blit 两端只允许 image kind）
+			case RgAttachmentKind::accelerationStructure: return {};  // AS 同 buffer：非 image
 		}
 		return {};  // 不可达（穷尽）
 	}

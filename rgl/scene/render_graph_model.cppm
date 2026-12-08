@@ -84,6 +84,16 @@ export enum class RgAttachmentKind : uint8_t {
 	//      PickingService 构造期缓存既有 slot）；重编译后旧名 slot 不变由
 	//      `Renderer::recompileGraphIfNeeded` 机器核对。
 	buffer,
+	// 图属**加速结构**（长程计划 §P3a1；第一个名字 = `scene_tlas`）。与 buffer 档同族但更薄：
+	//   ① **非 image**：不进布局链 / beginRendering，没有 extent / format / aspect / clear
+	//      （`aspectOf` 空 mask、`usageInfo` 的 layout 恒 nullopt ⟹ barrier 计划写不出来）；
+	//   ② **资源由 `RtAssembly` 申请并持有**（BLAS/TLAS 的唯一 owner，2026-12-08 owner 裁决）：
+	//      图只做**声明 / 校验 / 边**，按名向 AS 注册表要"这个名字归谁"；
+	//   ③ 静态 AS = **resident**：它的生产发生在图外（offgraph 工作项的 asBuildWrite），
+	//      所以图内 asRead 不参与"读前置"（见 validatePassRef 的 AS 豁免）；lifetime 字段
+	//      是 P4 的事，本档不引入；
+	//   ④ barrier 仍由模块经 `OffGraphSync` 发（plan-only 红线，同 buffer 的 ③）。
+	accelerationStructure,
 };
 
 /**
@@ -112,6 +122,7 @@ export inline constexpr std::string_view kindName(RgAttachmentKind kind) {
 		case RgAttachmentKind::offscreen: return "offscreen";
 		case RgAttachmentKind::depthOffscreen: return "depthOffscreen";
 		case RgAttachmentKind::buffer: return "buffer";
+		case RgAttachmentKind::accelerationStructure: return "accelerationStructure";
 	}
 	return "?";  // 不可达（穷尽），消 -Wreturn-type
 }
@@ -150,6 +161,17 @@ export enum class RgUsage : uint8_t {
 	// 图一直在发 barrier，plan-only 红线只管 buffer/图外侧 → docs/rtgi_realtime_plan.md §3.5）。
 	storageImageRead,   // compute shader 读 storage image（eGeneral）
 	storageImageWrite,  // compute shader 写 storage image（eGeneral）
+	// AS 两档（长程计划 §P3a1）：只作用在 `RgAttachmentKind::accelerationStructure` 上。
+	// 与 storage 两档同一条 plan-only 形态（layout = nullopt ⟹ 图不产 barrier、不进
+	// beginRendering），区别在**谁允许用**：
+	//  · asRead 只准出现在 **compute pass 的 inputs**（ray query 跑在 compute shader 里；
+	//    本路线只开 ray query、不开 rayTracingPipeline ⟹ 没有图形阶段可给，也没有 RT 管线阶段）。
+	//    stage/access 与 `OffGraphSync::RgSyncUsage::computeReadAs` 同源（CS / AS_READ）。
+	//  · asBuildWrite 只准出现在**图外工作项声明**（`RgOffGraphWorkDecl::writes`）；它出现在
+	//    任何 `RgPassDesc` 的 input/output = 编译期拒绝（本刀没有图内 AS build pass）。
+	//    stage/access = AS_BUILD / AS_WRITE（同 `RgSyncUsage::asBuildWrite`）。
+	asRead,        // ray query/shader 读 AS（仅 compute pass 输入；无布局）
+	asBuildWrite,  // AS 构建/refit 写（仅 offgraph 工作项声明；无布局）
 };
 
 /** 加载操作（仅写角色有意义）：clear = 清值重建，load = 保留上帧内容。 */
@@ -185,6 +207,8 @@ export inline constexpr std::string_view rgUsageName(RgUsage usage) {
 		case RgUsage::storageWrite: return "storageWrite";
 		case RgUsage::storageImageRead: return "storageImageRead";
 		case RgUsage::storageImageWrite: return "storageImageWrite";
+		case RgUsage::asRead: return "asRead";
+		case RgUsage::asBuildWrite: return "asBuildWrite";
 	}
 	return "?";  // 不可达（穷尽），消 -Wreturn-type
 }
@@ -216,7 +240,7 @@ export struct RgClearValue {
 /**
  * 附件声明（RgGraphDesc.attachments 元素）：name 全局唯一（编译产物中的 slot 下标）；
  * kind 决定资源来源；format 仅 offscreen/depthOffscreen 可取词表具名格式（各查各表），
- * swapchain/depth 必须 "inherit"（格式由执行器固定，compile 校验）。
+ * 其余档（swapchain/depth/buffer/accelerationStructure）必须 "inherit"（编译校验）。
  */
 export struct RgAttachmentDesc {
 	std::string name;
@@ -937,9 +961,9 @@ export constexpr RgAttachmentSlot kRgNoAttachment = 0xFFFFFFFFu;
 
 /**
  * 编译后的附件记录（slot = 向量下标）：kind/format 透传声明，aspect 按 kind
- * 推导（depth/depthOffscreen → eDepth，其余 → eColor）；frameStartDiscard 定帧首写
- * 是否走"内容丢弃"规则（swapchain/depth/depthOffscreen = true；offscreen = false 需
- * 跨帧追踪布局）。
+ * 推导（depth/depthOffscreen → eDepth；buffer/accelerationStructure → 空 mask，非 image；
+ * 其余 → eColor）；frameStartDiscard 定帧首写是否走"内容丢弃"规则
+ *（swapchain/depth/depthOffscreen = true；offscreen/buffer/accelerationStructure = false）。
  */
 export struct RgCompiledAttachment {
 	std::string name;

@@ -425,8 +425,8 @@ TEST_CASE("compute 预检拒绝面：无图像写 / sizeFrom 不命中 / colorWr
 		d.passes[1].inputs.push_back(RgPassAttachment{.attachment = "rt",
 			.usage = RgUsage::transferRead});  // rt 已被本 pass 写，读前置不拦，专打输入白名单
 		const auto msg = errOfBuild(d);
-		CHECK(msg.find("compute pass 'rtgi' input 'rt' must be sampleRead, storageRead or "
-		               "storageImageRead") != std::string::npos);
+		CHECK(msg.find("compute pass 'rtgi' input 'rt' must be sampleRead, storageRead, "
+		               "storageImageRead or asRead") != std::string::npos);
 	}
 }
 

@@ -28,7 +28,7 @@ import :usage;  // 兄弟分区（usage 角色判据的同族；本分区不重�
 //
 // 🔴 与 `validateAttachmentBufferName`（附件级拒绝面，住 :impl）的分工：那条问「这个**资源**
 // 能不能被声明成附件」（与 pass 无关，落点依据 = docs/compute_调研.md §6 D1 第 4 条）；
-// 本分区的 `validateStorageUsageMatch` 问「这条 **usage×附件 kind×pass kind** 的组合合不
+// 本分区的 `validateUsageKindMatch` 问「这条 **usage×附件 kind×pass kind** 的组合合不
 // 合法」——它需要 pass 上下文，天然住 pass 引用校验这一侧。
 
 namespace RGL {
@@ -222,17 +222,19 @@ std::expected<void, Error> precheckComputeOutputs(const RgPassDesc& pass) {
 }
 
 /**
- * compute pass 输入侧预检：只准 sampleRead / storageRead / storageImageRead。
+ * compute pass 输入侧预检：只准 sampleRead / storageRead / storageImageRead / asRead。
+ * `asRead` 的 kind 约束（只准 AS 附件、只在 compute）不在这里判——那是
+ * `validateUsageKindMatch` 的三方匹配（本函数只管"这档 pass 允许出现哪些 usage"）。
  * @param pass 待预检的 pass 声明
  * @return 失败带定位 Error（首个非法输入，消息点名附件与期望的 usage 集合）
  */
 std::expected<void, Error> precheckComputeInputs(const RgPassDesc& pass) {
 	for (const auto& a : pass.inputs)
 		if (a.usage != RgUsage::sampleRead && a.usage != RgUsage::storageRead
-		    && a.usage != RgUsage::storageImageRead)
+		    && a.usage != RgUsage::storageImageRead && a.usage != RgUsage::asRead)
 			return std::unexpected(rgComputeError(fmt::format(
-				"render_graph: compute pass '{}' input '{}' must be sampleRead, storageRead or "
-				"storageImageRead", pass.name, a.attachment)));
+				"render_graph: compute pass '{}' input '{}' must be sampleRead, storageRead, "
+				"storageImageRead or asRead", pass.name, a.attachment)));
 	return {};
 }
 
@@ -254,23 +256,64 @@ export std::expected<void, Error> precheckComputePass(const RgPassDesc& pass) {
 }
 
 /**
- * **usage × 附件 kind × pass kind 的三方匹配**（validatePassRef 的 storage 半边，批次 B2-3
- * 双向规则 + compute pass 档第一刀的扩展；四条规则按判错优先级排列）：
- *  1.（原有，消息逐字节不变）buffer 档 storage 用法引用**非 buffer** 附件 → 拒。image 的同步
+ * **AS 半边**的三方匹配（§P3a1；规则 1-3 按判错优先级排列）：
+ *  1. `asBuildWrite` 出现在 **pass** 里 → 拒（任何 kind、任何 pass）。本刀没有图内 AS
+ *     build pass：AS 的构建/refit 是图外工作项（`RgOffGraphWorkDecl::writes`）。
+ *  2. `asRead` / `asBuildWrite` 引用**非 AS** 附件 → 拒（与 buffer 的 storage 规则对称：
+ *     image/buffer 没有加速结构语义）。
+ *  3. AS 附件被**非 `asRead`** 档引用 → 拒（AS 在图内只能被读；写只走图外声明）。
+ * 「asRead 只准 compute」不在这里判：本函数只被 `validatePassRef` 调，而它前面已经跑过
+ * pass 级预检——`precheckComputeInputs` 是唯一把 asRead 放进输入白名单的地方（其余 pass 形态
+ * 的输入白名单都不含它），所以非 compute 的 asRead 在预检就被拒。在这里再写一条会是一条
+ * **永远打不响**的守卫（判据无法让它红 = 摆设），故不写。
+ * 规则 2 排在 1 后面：`asBuildWrite` 无论挂在哪都先报"只能在图外声明"这条更可归因的消息。
+ * @param pass     引用所在 pass（kind 与错误消息用）
+ * @param a        单条附件引用
+ * @param compiled 已解析的编译附件记录（kind 判据来源）
+ * @return 空值 = 放行；否则首个违例的 Error
+ */
+std::expected<void, Error> validateAsUsageMatch(const RgPassDesc& pass, const RgPassAttachment& a,
+	const RgCompiledAttachment& compiled) {
+	const bool asUsage = a.usage == RgUsage::asRead || a.usage == RgUsage::asBuildWrite;
+	const bool asAttachment = compiled.kind == RgAttachmentKind::accelerationStructure;
+	// 1. AS 构建写只属于图外工作项声明，不属于 pass。
+	if (a.usage == RgUsage::asBuildWrite)
+		return std::unexpected(rgComputeError(fmt::format(
+			"render_graph: pass '{}' declares asBuildWrite on '{}' — AS build/refit is off-graph "
+			"work (declare it in RgOffGraphWorkDecl::writes; there is no in-graph AS build pass)",
+			pass.name, a.attachment)));
+	// 2. AS 专用 usage 只能落在 AS 附件上。
+	if (asUsage && !asAttachment)
+		return std::unexpected(rgComputeError(fmt::format(
+			"render_graph: pass '{}' uses AS usage on non-AS attachment '{}' (only "
+			"accelerationStructure attachments accept asRead)",
+			pass.name, a.attachment)));
+	// 3. AS 附件在图内只准被 asRead 引用（color/depth/transfer/storage* 全拒）。
+	if (asAttachment && a.usage != RgUsage::asRead)
+		return std::unexpected(rgComputeError(fmt::format(
+			"render_graph: pass '{}' references AS attachment '{}' with usage '{}' (an AS is "
+			"read in-graph with asRead only; builds are off-graph work)",
+			pass.name, a.attachment, rgUsageName(a.usage))));
+	return {};
+}
+
+/**
+ * **storage 半边**的三方匹配（批次 B2-3 双向规则 + compute pass 档第一刀，规则 5-8）：
+ *  5.（原有，消息逐字节不变）buffer 档 storage 用法引用**非 buffer** 附件 → 拒。image 的同步
  *     语义是布局，写成 storage = 声明"我不转布局" = 静默漏同步（syncval 实测盲区）。
- *  2.（新增）storageImage 两档引用 **buffer** 附件 → 拒。消息与规则 1 可区分（"buffer 用错"：
+ *  6.（原有）storageImage 两档引用 **buffer** 附件 → 拒。消息与规则 5 可区分（"buffer 用错"：
  *     buffer 没有布局，storageImage 档承诺的就是转布局）。
- *  3.（新增）storageImage 两档出现在**非 compute** pass → 拒（"非 compute 用错"：图形 pass 的
+ *  7.（原有）storageImage 两档出现在**非 compute** pass → 拒（"非 compute 用错"：图形 pass 的
  *     写就是 colorWrite/depthWrite，绕到 storageImage 写 = 声明一个不 beginRendering 的渲染写）。
- *  4.（原有，消息逐字节不变）buffer 附件用非 storage 档引用 → 拒。
- * 规则 2 排在 4 前面：buffer + storageImage 同时满足"非 storage 档"，但**可归因**的那条是
+ *  8.（原有，消息逐字节不变）buffer 附件用非 storage 档引用 → 拒。
+ * 规则 6 排在 8 前面：buffer + storageImage 同时满足"非 storage 档"，但**可归因**的那条是
  * "buffer 用错了档"，不是泛泛的"非 storage usage"。
  * @param pass     引用所在 pass（kind 与错误消息用）
  * @param a        单条附件引用
  * @param compiled 已解析的编译附件记录（kind 判据来源）
- * @return 空值 = 放行（含"非 storage 类 usage，与本规则无关"）；否则首个违例的 Error
+ * @return 空值 = 放行；否则首个违例的 Error
  */
-export std::expected<void, Error> validateStorageUsageMatch(const RgPassDesc& pass,
+std::expected<void, Error> validateStorageUsageMatch(const RgPassDesc& pass,
 	const RgPassAttachment& a, const RgCompiledAttachment& compiled) {
 	const bool storageUsage = a.usage == RgUsage::storageRead || a.usage == RgUsage::storageWrite;
 	const bool storageImageUsage
@@ -295,6 +338,24 @@ export std::expected<void, Error> validateStorageUsageMatch(const RgPassDesc& pa
 			"render_graph: pass '{}' references buffer attachment '{}' with non-storage usage",
 			pass.name, a.attachment)));
 	return {};
+}
+
+/**
+ * **usage × 附件 kind × pass kind 的三方匹配**（validatePassRef 的唯一调用点）：先 AS 半边
+ * （`validateAsUsageMatch` 规则 1-4），再 storage 半边（`validateStorageUsageMatch` 规则
+ * 5-8）。拆成两半的判据 = 职责边界：AS 的资源模型（加速结构、图外构建）与 buffer/image 的
+ * 存储模型（布局、阶段掩码）是两类资源，各自的规则只随自己那一类演化。两半共用一个入口是为了
+ * 让调用点不出现"只调了一半"的形态。
+ * @param pass     引用所在 pass（kind 与错误消息用）
+ * @param a        单条附件引用
+ * @param compiled 已解析的编译附件记录（kind 判据来源）
+ * @return 空值 = 放行；否则首个违例的 Error
+ */
+export std::expected<void, Error> validateUsageKindMatch(const RgPassDesc& pass,
+	const RgPassAttachment& a, const RgCompiledAttachment& compiled) {
+	if (auto r = validateAsUsageMatch(pass, a, compiled); !r)
+		return std::unexpected(std::move(r).error());
+	return validateStorageUsageMatch(pass, a, compiled);
 }
 
 }  // namespace RGL

@@ -163,6 +163,28 @@ export std::optional<vk::DeviceSize> bufferAttachmentBytes(std::string_view name
 export std::expected<void, Error> checkBufferWriteBound(std::string_view name,
 	vk::DeviceSize writeBound);
 
+// ── AS 附件的**按名注册表**（长程计划 §P3a1；数据面在 `render_graph:buffers` 分区）──────
+//
+// 与上面 buffer 表同一条分工，只是更薄：AS 的句柄 / 设备地址 / 背身尺寸全在 `RtAssembly`
+// （BLAS/TLAS 唯一 owner，2026-12-08 裁决），图**不问也不许问**那些值。注册只回答一件事：
+// 「这个名字归 RtAssembly 持有」⟹ `registerAttachment` 对 `kind=accelerationStructure`
+// 的拒绝面有据可查。静态 AS = resident，lifetime 字段是 P4 的事，本刀不引入。
+// 线程与生命周期同 buffer 表（启动期写、运行期只读，不加锁）。
+
+/**
+ * 登记一枚 AS 资源名（装配层/`RtAssembly` 启动期调用；同名重复注册 = 幂等）。
+ * @param name 附件名（与 `RgAttachmentDesc::name` 同一字符串）
+ */
+export void registerAccelerationStructure(std::string_view name);
+
+/**
+ * 名字是否已登记 = `registerAttachment` 对 `kind=accelerationStructure` 的拒绝判据（也是
+ * 单测的"注册面非空"锚点）。
+ * @param name 附件名
+ * @return true = 已注册（该名字可以声明成 AS 档附件）
+ */
+export bool isAccelerationStructureRegistered(std::string_view name);
+
 /**
  * 跨 pass 补丁（B2-5）：「改**已存在** pass 的某条 usage 的 storeOp」这件事的数据化。
  *

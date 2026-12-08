@@ -91,6 +91,8 @@ export nlohmann::json rpcCapabilitiesJson(const DynamicRenderGraph& graph,
 				break;
 			}
 			case RgAttachmentKind::buffer:
+			// AS 同 buffer：没有图像尺寸（句柄/地址在 RtAssembly，字节数不在这一段）。
+			case RgAttachmentKind::accelerationStructure:
 				entry["width"] = 0u;
 				entry["height"] = 0u;
 				break;

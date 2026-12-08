@@ -48,7 +48,8 @@ std::optional<std::string> anchorColorInput(const RgPassDesc& anchor,
 		if (it == nameToSlot.end())
 			continue;
 		const auto kind = graph.attachments[it->second].kind;
-		if (kind == RgAttachmentKind::buffer || isDepthKind(kind))
+		if (kind == RgAttachmentKind::buffer || kind == RgAttachmentKind::accelerationStructure
+			|| isDepthKind(kind))
 			continue;
 		return a.attachment;
 	}
@@ -106,14 +107,15 @@ export std::expected<std::vector<RgExternalReadRequest>, Error> planExternalRead
 				consumer.name, name)));
 		const auto slot = it->second;
 		const auto& compiled = graph.attachments[slot];
-		// 🔴 plan-only 红线：图外消费者只能声明**图像**读。buffer 的 barrier 由归属模块经
+		// 🔴 plan-only 红线：图外消费者只能声明**图像**读。buffer / AS 的 barrier 由归属模块经
 		// `offgraph_sync` 发，图一行都不代发；不在这里挡住的话，sampleRead 的固定 layout
-		// (SRO) 会让一张 buffer 也混进 image barrier 计划，正是 §7.10 点名的静默错。
-		if (compiled.kind == RgAttachmentKind::buffer)
+		// (SRO) 会让一张非 image 也混进 image barrier 计划，正是 §7.10 点名的静默错。
+		if (compiled.kind == RgAttachmentKind::buffer
+			|| compiled.kind == RgAttachmentKind::accelerationStructure)
 			return std::unexpected(rgExternalError(fmt::format(
-				"render_graph: external consumer '{}' cannot read buffer attachment '{}' "
-				"(image layout only; buffer barriers belong to the owning module)",
-				consumer.name, name)));
+				"render_graph: external consumer '{}' cannot read {} attachment '{}' "
+				"(image layout only; buffer/AS barriers belong to the owning module)",
+				consumer.name, kindName(compiled.kind), name)));
 		const bool alreadySro = lastUse(slot) == RgUsage::sampleRead;
 		if (!alreadySro && !everWritten(slot) && !compiled.history)
 			return std::unexpected(rgExternalError(fmt::format(

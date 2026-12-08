@@ -107,9 +107,14 @@ std::expected<RgPassAttachment, Error> readPassAttachment(const LuaTable& item,
 			{"storageRead", RgUsage::storageRead},
 			{"storageWrite", RgUsage::storageWrite},
 			// storageImage 两档 = 图像 storage（compute pass 档第一刀）：只准非 buffer 附件 +
-			// 只准 kind="compute" 的 pass（三方匹配 = validateStorageUsageMatch）。
+			// 只准 kind="compute" 的 pass（三方匹配 = validateUsageKindMatch）。
 			{"storageImageRead", RgUsage::storageImageRead},
-			{"storageImageWrite", RgUsage::storageImageWrite}},
+			{"storageImageWrite", RgUsage::storageImageWrite},
+			// AS 两档（§P3a1）：asRead 只准 compute pass 输入；asBuildWrite 只准图外工作项声明
+			// （出现在 pass 里由 validateUsageKindMatch 编译期拒）。词表与枚举同步加，
+			// 否则配置期就写不出这两档（债-122 的原始形态）。
+			{"asRead", RgUsage::asRead},
+			{"asBuildWrite", RgUsage::asBuildWrite}},
 		"usage", path);
 	if (!usageResult)
 		return std::unexpected(std::move(usageResult).error());
@@ -226,7 +231,9 @@ std::expected<std::vector<RgAttachmentDesc>, Error> readAttachments(const LuaTab
 					{"depthOffscreen", RgAttachmentKind::depthOffscreen},
 					{"offscreen", RgAttachmentKind::offscreen},
 					// buffer 档：不持资源的名字申报（资源归模块申请），见 render_graph.cppm 契约注释
-					{"buffer", RgAttachmentKind::buffer}},
+					{"buffer", RgAttachmentKind::buffer},
+					// AS 档（§P3a1）：名字由 AS 注册表校验，资源归 RtAssembly。
+					{"accelerationStructure", RgAttachmentKind::accelerationStructure}},
 				"attachment kind", path);
 			if (!kindResult)
 				return std::unexpected(std::move(kindResult).error());

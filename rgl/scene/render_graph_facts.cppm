@@ -132,6 +132,8 @@ bool isColorAttachment(const RgGraphDesc& desc, std::string_view name) {
 		// 判据给的保证，本函数不许依赖它（装饰器跑在 compile 之前，那时那条规则还没执行）。
 		// 判 true 的静默后果正是接口注释那条：高亮 / TAA / velocity 三处编辑的插入点一起挪位。
 		case RgAttachmentKind::buffer: return false;
+		// AS 同理不是色附件；它的引用档只有 asRead（compute 输入），永远到不了采色那条路。
+		case RgAttachmentKind::accelerationStructure: return false;
 	}
 	return true;  // 不可达（穷尽），消 -Wreturn-type
 }

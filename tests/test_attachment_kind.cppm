@@ -4,7 +4,8 @@ module;
  *
  * ## 被测契约（不是被测函数）
  *
- * `RgAttachmentKind` 现在有五档（第五档 = buffer，批次 B2-3 已落地）。本文件钉的契约只有一条：
+ * `RgAttachmentKind` 现在有六档（第五档 = buffer，批次 B2-3；第六档 = accelerationStructure，
+ * §P3a1）。本文件钉的契约只有一条：
  * **再加一个值时，代码里每一个按 kind 分派的位置都必须变成编译错误**，而不是静默
  * 继承某一档的语义。最坏的一种静默是 `aspectOf` 的三元式回落（未知 kind → eColor
  * = 往错的方向走到底，docs/compute_调研.md §7.10 点名条目），本刀把它和同类的
@@ -72,15 +73,15 @@ namespace RGL {
 namespace {
 
 /**
- * 四种 kind 的**独立描述表**：期望值一列一列写死，出处见各行行尾注释。
- * 写成表而不是散在各 TEST_CASE 里，是为了让"加第五个 kind"这件事在本文件里也只有
+ * 全部 kind 的**独立描述表**：期望值一列一列写死，出处见各行行尾注释。
+ * 写成表而不是散在各 TEST_CASE 里，是为了让"再加一个 kind"这件事在本文件里也只有
  * 一处可改——而组 0 的数量锚会先红，逼着改的人补全整行。
  */
 struct KindCase {
 	RgAttachmentKind kind;
 	std::string_view name;     // kindName 期望值
 	std::string_view format;   // 该 kind 的合法格式（避免先撞格式 guard）
-	// aspectOf 期望值。**显式写 mask 而不是"是否深度面"的布尔**：第五档（buffer）的正确答案
+	// aspectOf 期望值。**显式写 mask 而不是"是否深度面"的布尔**：buffer / AS 两档的正确答案
 	// 既不是 eColor 也不是 eDepth 而是**空 mask**（"这不是 image"的记号），布尔表达不出来，
 	// 而"表达不出来"正是当初没给它留位置的那个洞——列改成值，加档就被迫当场回答。
 	vk::ImageAspectFlags expectAspect;
@@ -91,8 +92,8 @@ struct KindCase {
 
 const std::vector<KindCase>& kindCases() {
 	// 出处（逐列）：
-	//   name    ← Lua 词表 {swapchain,depth,offscreen,depthOffscreen,buffer} + validator
-	//             消息里已有的字面量 + 枚举成员名（三者互相印证）
+	//   name    ← Lua 词表 {swapchain,depth,offscreen,depthOffscreen,buffer,accelerationStructure}
+	//             + validator 消息里已有的字面量 + 枚举成员名（三者互相印证）
 	//   format  ← render_graph.cppm::isKnownRgFormat / isKnownDepthRgFormat 的注释词表；
 	//             非 RT 两档与 buffer 一律 "inherit"（validateAttachmentFormat 的兜底分支）
 	//   aspect  ← RgCompiledAttachment 注释「aspect 按 kind 推导（depth/depthOffscreen →
@@ -116,25 +117,35 @@ const std::vector<KindCase>& kindCases() {
 			vk::ImageAspectFlagBits::eDepth, true, true, true},
 		{RgAttachmentKind::buffer, "buffer", "inherit", vk::ImageAspectFlags{}, false, false,
 			false},
+		// AS（§P3a1）：非 image、非图属 RT、无面、无布局 ⟹ 四列全是否/空，与 buffer 同侧。
+		// 出处 = RgAttachmentKind::accelerationStructure 的枚举注释（资源归 RtAssembly、
+		// 不进布局链、静态 resident）。
+		{RgAttachmentKind::accelerationStructure, "accelerationStructure", "inherit",
+			vk::ImageAspectFlags{}, false, false, false},
 	};
 	return kCases;
 }
 
 /**
- * 把 buffer 档要用到的附件名登记进按名注册表（批次 B2-3 的拒绝面）。
+ * 把 buffer / AS 档要用到的附件名登记进按名注册表（批次 B2-3 的拒绝面；AS 档 = §P3a1）。
  *
  * 🔴 **必须在编译图之前跑**，且**每个用到的名字都要**：`kind=buffer` 的名字没登记就直接拒，
- * 于是本文件里那些"遍历五档"的用例会红在注册而不是红在它们真正要测的那一列。注册表是进程级
- * 单例，所以这里用 `static` 幂等一次即可；名字 "att"/"x" 是其它用例复用的通用名，登记它们
- * **不影响**那些用例（非 buffer 档根本不查注册表）。
+ * `kind=accelerationStructure` 同理（各自的注册表），于是本文件里那些"遍历六档"的用例会红在
+ * 注册而不是红在它们真正要测的那一列。注册表是进程级单例，所以这里用 `static` 幂等一次即可；
+ * 名字 "att"/"x" 是其它用例复用的通用名，登记它们**不影响**那些用例（非 buffer/AS 档根本不查表）。
  */
-void registerBufferAttachmentsForCases() {
+void registerResourceAttachmentsForCases() {
 	static const bool done = [] {
-		for (const auto& c : kindCases())
+		for (const auto& c : kindCases()) {
 			if (c.kind == RgAttachmentKind::buffer)
 				registerBufferAttachment(c.name, [] { return vk::DeviceSize{256}; });
+			else if (c.kind == RgAttachmentKind::accelerationStructure)
+				registerAccelerationStructure(c.name);
+		}
 		registerBufferAttachment("att", [] { return vk::DeviceSize{256}; });
 		registerBufferAttachment("x", [] { return vk::DeviceSize{256}; });
+		registerAccelerationStructure("att");
+		registerAccelerationStructure("x");
 		return true;
 	}();
 	(void)done;
@@ -159,18 +170,19 @@ std::string errOfSingle(RgAttachmentDesc att) {
 }  // namespace
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 组 0：空集合守卫（对空集合遍历 = 恒真假绿，先钉名单非空且恰好四档）
+// 组 0：空集合守卫（对空集合遍历 = 恒真假绿，先钉名单非空且恰好六档）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("kind 名单非空且恰好五档（再加一档时本条先红，提醒补全整张表）") {
-	registerBufferAttachmentsForCases();
+TEST_CASE("kind 名单非空且恰好六档（再加一档时本条先红，提醒补全整张表）") {
+	registerResourceAttachmentsForCases();
 	const auto& cases = kindCases();
 	REQUIRE_FALSE(cases.empty());
-	// 数量锚：本文件所有遍历都建立在"五档全在"之上。加第六个值而没补这张表时，
-	// 后面每一组都会"遍历到五档全绿"= 假绿；这条先红，把假绿堵在门口。
-	// （第五档 buffer 就是被这条逼出来的：加它时本文件从 4 改到 5，一处没漏就过不了。）
-	CHECK(cases.size() == 5);
-	// 名单自身不得重复（重复 = 某一档其实没被覆盖，而 size 仍是 5）
+	// 数量锚：本文件所有遍历都建立在"六档全在"之上。加第七个值而没补这张表时，
+	// 后面每一组都会"遍历到六档全绿"= 假绿；这条先红，把假绿堵在门口。
+	// （第五档 buffer、第六档 accelerationStructure 都是被这条逼出来的：加它时本文件
+	// 从 4→5→6，一处没漏就过不了。）
+	CHECK(cases.size() == 6);
+	// 名单自身不得重复（重复 = 某一档其实没被覆盖，而 size 仍是 6）
 	for (size_t i = 0; i < cases.size(); ++i)
 		for (size_t j = i + 1; j < cases.size(); ++j)
 			CHECK(cases[i].kind != cases[j].kind);
@@ -180,8 +192,8 @@ TEST_CASE("kind 名单非空且恰好五档（再加一档时本条先红，提�
 // 组 1：kindName 阳性锚点（接口导出，直接断言拼写）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("kindName：五档拼写逐个钉死（构造期现场只剩日志，归因错 = 查不到）") {
-	registerBufferAttachmentsForCases();
+TEST_CASE("kindName：六档拼写逐个钉死（构造期现场只剩日志，归因错 = 查不到）") {
+	registerResourceAttachmentsForCases();
 	const auto& cases = kindCases();
 	REQUIRE_FALSE(cases.empty());
 	for (const auto& c : cases) {
@@ -200,8 +212,8 @@ TEST_CASE("kindName：五档拼写逐个钉死（构造期现场只剩日志，�
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST_CASE("aspectOf：深度两档 eDepth / 颜色两档 eColor / buffer 空 mask（§7.10 静默回落的本体）") {
-	registerBufferAttachmentsForCases();
-	// 图形态：五档各一个附件 + 一个写 swapchain 的 pass（否则帧末 present 规则先报错）。
+	registerResourceAttachmentsForCases();
+	// 图形态：六档各一个附件 + 一个写 swapchain 的 pass（否则帧末 present 规则先报错）。
 	// 附件顺序 = kindCases 顺序，slot 即下标。
 	RgGraphDesc d;
 	for (const auto& c : kindCases())
@@ -216,7 +228,7 @@ TEST_CASE("aspectOf：深度两档 eDepth / 颜色两档 eColor / buffer 空 mas
 
 	const auto g = compileRenderGraph(d);
 	REQUIRE_MESSAGE(g.has_value(), errOf(g).c_str());
-	REQUIRE(g->attachments.size() == 5);
+	REQUIRE(g->attachments.size() == 6);
 	for (size_t i = 0; i < kindCases().size(); ++i) {
 		const auto& c = kindCases()[i];
 		INFO("kind=" << c.name);
@@ -231,7 +243,7 @@ TEST_CASE("aspectOf：深度两档 eDepth / 颜色两档 eColor / buffer 空 mas
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST_CASE("frameStartDiscard：只有 offscreen 与 buffer 是持久档（变异红线 3：改 true 会红）") {
-	registerBufferAttachmentsForCases();
+	registerResourceAttachmentsForCases();
 	RgGraphDesc d;
 	for (const auto& c : kindCases())
 		d.attachments.push_back(RgAttachmentDesc{
@@ -348,7 +360,7 @@ TEST_CASE("validateAttachmentHistory：三档非 offscreen 的拒绝消息逐字
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST_CASE("isRtBackedKind：图属两档可声明独立 extent，非图属三档填了必被拒") {
-	registerBufferAttachmentsForCases();
+	registerResourceAttachmentsForCases();
 	const auto& cases = kindCases();
 	REQUIRE_FALSE(cases.empty());
 	size_t rejected = 0;  // 空集合守卫：非图属档必须**真的覆盖到**，否则 else 分支空真
@@ -366,10 +378,10 @@ TEST_CASE("isRtBackedKind：图属两档可声明独立 extent，非图属三档
 			++rejected;
 		}
 	}
-	// swapchain + depth + buffer 三档都要被拒。buffer 这一档的意义在"它不是因为没注册
-	// 才被拒"——注册已在上面做过，所以红的原因必须是 extent guard（同文件 buffer 专测里
-	// 逐字节钉着那条消息）。
-	CHECK(rejected == 3);
+	// swapchain + depth + buffer + AS 四档都要被拒。buffer/AS 这两档的意义在"它们不是因为没注册
+	// 才被拒"——注册已在上面做过，所以红的原因必须是 extent guard（同文件对应专测里逐字节钉着
+	// 那条消息）。
+	CHECK(rejected == 4);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -401,7 +413,7 @@ TEST_CASE("isDepthKind：写角色的 clearValue 走 depth 分量的恰好是深
 	};
 
 	const auto& cases = kindCases();
-	registerBufferAttachmentsForCases();
+	registerResourceAttachmentsForCases();
 	REQUIRE_FALSE(cases.empty());
 	size_t covered = 0;  // 空集合守卫的第二半：确认深度档确实覆盖到了两档
 	for (const auto& c : cases) {
@@ -429,7 +441,7 @@ TEST_CASE("isDepthKind：写角色的 clearValue 走 depth 分量的恰好是深
 
 TEST_CASE("isDepthKind 反向：非深度档被 depthWrite 时拒绝消息逐字节点名该附件") {
 	const auto& cases = kindCases();
-	registerBufferAttachmentsForCases();
+	registerResourceAttachmentsForCases();
 	REQUIRE_FALSE(cases.empty());
 	size_t covered = 0;
 	for (const auto& c : cases) {
@@ -449,7 +461,7 @@ TEST_CASE("isDepthKind 反向：非深度档被 depthWrite 时拒绝消息逐字
 		REQUIRE_FALSE(g.has_value());
 		CHECK(errOf(g) == "render_graph: pass 'p' depthWrites non-depth attachment 'x'");
 	}
-	CHECK(covered == 3);  // swapchain + offscreen + buffer 三档都覆盖到了
+	CHECK(covered == 4);  // swapchain + offscreen + buffer + AS 四档都覆盖到了
 }
 
 }  // namespace RGL

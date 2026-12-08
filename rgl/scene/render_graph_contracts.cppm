@@ -896,6 +896,15 @@ export inline constexpr std::string_view kSsrTraceFormat = "rgba16_sfloat";
 export inline constexpr float kSsrTraceScale = 0.5f;
 
 /**
+ * TLAS 在图资源表里的**资源名**（长程计划 §P3a1）——`RgAttachmentKind::accelerationStructure`
+ * 的第一个名字。唯一 owner = `RtAssembly`（BLAS/TLAS 装配表）；图侧只把它当声明/校验/边的
+ * 名字用，不持句柄、不问地址。注册 = 装配层的 `registerAccelerationStructure`（在 `RtAssembly`
+ * 构造之后、Renderer 装配之前），`rtgi.dynamic_tlas` 的图外工作项申报把它声明成
+ * `asBuildWrite`。P3a2 起它才接真实 TLAS 的 lifetime 与 barrier 预言机。
+ */
+export inline constexpr std::string_view kSceneTlasResourceName = "scene_tlas";
+
+/**
  * 阴影深度图附件契约（单一真相源，Phase 11 批 11.2 基建）——shadow pass 写的
  * depthOffscreen RT。消费方 = buildShadowBasePasses（图声明）+ 执行器 RT 装配 +
  * 后续阴影采样侧（批 11.2 剩余部分）。

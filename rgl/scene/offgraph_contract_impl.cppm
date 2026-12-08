@@ -33,6 +33,64 @@ std::string describeAnchor(const RgOffGraphAnchor& anchor) {
 }
 
 /**
+ * 读写集的**声明面校验**（P3a1；落点 = `OffGraphSchedule::build`，唯一入口理由见
+ * `RgOffGraphWorkDecl` 的接口注释）：
+ *  · 资源名非空；
+ *  · AS 两档的角色不许反着写：`asBuildWrite` 只进 writes、`asRead` 只进 reads（它们自己的
+ *    语义，不是另抄一张角色表——通用读/写角色表住在 `render_graph:usage`，本模块 import 不到，
+ *    也不该为一条校验把它变成公开面）；
+ *  · 资源必须已在图侧注册（buffer 字节数表或 AS 持有者表）——图不认识的名字无法进入
+ *    P3a2 的对账，放行它等于制造一条"看起来声明了"的悬空；
+ *  · 同一资源在读/写两侧、或同一侧出现两次 = 冲突（两条访问无法分别归因）。
+ * @param decl 待校验的申报项
+ * @return 空值 = 通过；否则带归因的 Error（点名工作项、资源与修法）
+ */
+std::expected<void, Error> validateWorkResources(const RgOffGraphWorkDecl& decl) {
+	const auto checkSide = [&](const std::vector<RgOffGraphResourceUse>& uses,
+		bool writeSide) -> std::expected<void, Error> {
+		for (const auto& use : uses) {
+			const char* side = writeSide ? "写" : "读";
+			if (use.resource.empty())
+				return std::unexpected(contractError(fmt::format(
+					"off-graph contract: '{}' 的{}资源声明有空名（资源必须点名，否则对账无从归因）",
+					decl.name, side)));
+			const bool wrongSide = writeSide ? use.usage == RgUsage::asRead
+			                                 : use.usage == RgUsage::asBuildWrite;
+			if (wrongSide)
+				return std::unexpected(contractError(fmt::format(
+					"off-graph contract: '{}' 的{}资源 '{}' 用了 '{}'（角色反了：asBuildWrite 只进 "
+					"writes、asRead 只进 reads）",
+					decl.name, side, use.resource, rgUsageName(use.usage))));
+			if (!isBufferAttachmentRegistered(use.resource)
+				&& !isAccelerationStructureRegistered(use.resource))
+				return std::unexpected(contractError(fmt::format(
+					"off-graph contract: '{}' 的{}资源 '{}' 未注册（buffer 用 "
+					"registerBufferAttachment、AS 用 registerAccelerationStructure，在编译图之前）",
+					decl.name, side, use.resource)));
+		}
+		return {};
+	};
+	if (auto r = checkSide(decl.reads, false); !r)
+		return r;
+	if (auto r = checkSide(decl.writes, true); !r)
+		return r;
+	// 跨侧 / 同侧重名：把两侧拼成一个序列两两比（条目数个位数，不做 map）。
+	std::vector<std::string> seen;
+	for (const auto& use : decl.reads)
+		seen.push_back(use.resource);
+	for (const auto& use : decl.writes)
+		seen.push_back(use.resource);
+	for (size_t i = 0; i < seen.size(); ++i)
+		for (size_t j = 0; j < i; ++j)
+			if (seen[i] == seen[j])
+				return std::unexpected(contractError(fmt::format(
+					"off-graph contract: '{}' 对资源 '{}' 声明了多条访问（同一资源在读/写两侧或同侧"
+					"重复 = 无法分别归因；每个资源一条）",
+					decl.name, seen[i])));
+	return {};
+}
+
+/**
  * 把一个锚点解析成相位（`build` 对每条申报各调一次；拆出来是为了让 build 本体留在
  * 认知复杂度红线内——判据一条没少，只是不再三层嵌套）。
  *
@@ -106,6 +164,8 @@ std::expected<OffGraphSchedule, Error> OffGraphSchedule::build(
 			if (existing.name == decl.name)
 				return std::unexpected(contractError(
 					fmt::format("off-graph contract: 申报重名 '{}'（同名两项无法分别归因）", decl.name)));
+		if (auto r = validateWorkResources(decl); !r)
+			return std::unexpected(std::move(r).error());
 		auto phase = resolveAnchor(decl, passes, schedule.passCount);
 		if (!phase)
 			return std::unexpected(std::move(phase).error());

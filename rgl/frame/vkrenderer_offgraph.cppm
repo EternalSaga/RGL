@@ -706,6 +706,9 @@ std::expected<void, Error> Renderer::ensureOffscreenAttachments(vk::Extent2D ext
 			// ⟹ 它的槽**结构性不会**进任何计划（见 render_graph_impl.cppm 的 UsageInfo）。
 			// 也就是说这里 continue 的安全性来自那条不变式，而不是"记得写 continue"。
 			case RgAttachmentKind::buffer:
+			// AS 同理不占 RT 缓存（RtAssembly 持有），且它只会以 asRead 被引用 ⟹ 同样结构性
+			// 不进任何 image barrier 计划。
+			case RgAttachmentKind::accelerationStructure:
 				continue;
 		}
 		const auto fmt = RGL::resolveRgFormat(att.format, swapchain->getFormat().format);
