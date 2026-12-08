@@ -25,7 +25,7 @@ export module render_graph:decorate_di;
 
 import render_graph;       // RgGraphDesc / kRtgiDi* / kRtgiDiCommits / kGBuffer* / kDepthName
                            // / rgDeferredLightIndex / rgGBufferContractHeld
-import :decorate_helpers;  // borrowDepthFromPriorWriter
+import :decorate_helpers;  // borrowDepthFromPriorWriter / appendCommitBlits
 import rlstd;
 
 namespace RGL {
@@ -169,13 +169,7 @@ bool decorateRtgiDiPass(RgGraphDesc& desc) {
 	// ── 帧末四条历史提交（**final 写回** → hist reservoir；本帧表面 → 表面历史）──
 	// 放图末使本帧所有对源的读先于提交完成；下一帧的跨帧读由 history 的帧首 barrier 建依赖。
 	// 配对由 `RgHistoryCommit` 三元组表达（错位在类型上就表达不出来，先例 = kRestirCommits）。
-	for (const auto& c : kRtgiDiCommits)
-		desc.passes.push_back(RgPassDesc{
-			.name = std::string{c.passName}, .kind = RgPassKind::blit,
-			.outputs = {RgPassAttachment{.attachment = std::string{c.destination},
-				.usage = RgUsage::transferWrite}},
-			.inputs = {RgPassAttachment{.attachment = std::string{c.source},
-				.usage = RgUsage::transferRead}}});
+	appendCommitBlits(desc, kRtgiDiCommits);
 	return true;
 }
 

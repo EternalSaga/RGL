@@ -394,12 +394,8 @@ bool decorateTaaPass(RgGraphDesc& desc) {
 
 	// 帧末：taa_out → taa_hist 整幅拷贝（历史提交）。放图末使本帧所有对 taa_out 的读
 	// （= tonemap）先于提交完成；下一帧的跨帧读由 history 帧首 barrier 建立依赖。
-	desc.passes.push_back(RgPassDesc{
-		.name = std::string{kTaaCommitPassName}, .kind = RgPassKind::blit,
-		.outputs = {RgPassAttachment{.attachment = std::string{kTaaHistName},
-			.usage = RgUsage::transferWrite}},
-		.inputs = {RgPassAttachment{.attachment = std::string{kTaaOutName},
-			.usage = RgUsage::transferRead}}});
+	appendCommitBlits(desc, std::array<RgHistoryCommit, 1>{{
+		{kTaaCommitPassName, kTaaOutName, kTaaHistName}}});
 	return true;
 }
 

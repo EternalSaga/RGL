@@ -147,6 +147,26 @@ namespace {
 constexpr uint32_t kSelfCheckShadowSize = 1024u;
 
 /**
+ * selfCheck 的正例判据：样本本该编译通过，失败就记一条（`what` = 样本名）。
+ *
+ * 与 `selfCheckExpectErr` 一起住文件级（原先在 `selfCheckTopology` 与
+ * `selfCheckDepthOnlyTopology` 里各有一份逐字相同的 lambda）：`failures` 由调用方传进来，
+ * 样本归属仍留在各 selfCheck，收集口径只有一处。
+ */
+void selfCheckExpectOk(std::vector<std::string>& failures, const char* what,
+	const RgGraphDesc& desc) {
+	if (auto r = compileRenderGraph(desc); !r)
+		failures.push_back(fmt::format("{}: unexpected failure: {}", what, r.error().describe()));
+}
+
+/** selfCheck 的反例判据：样本本该被拒，编译通过就记一条（口径同 `selfCheckExpectOk`）。 */
+void selfCheckExpectErr(std::vector<std::string>& failures, const char* what,
+	const RgGraphDesc& desc) {
+	if (auto r = compileRenderGraph(desc); r)
+		failures.push_back(fmt::format("{}: expected failure, compiled OK", what));
+}
+
+/**
  * selfCheck（Phase 11 批 11.2 基建）：**depth-only pass 拓扑**样本（与 selfCheckTopology
  * 分开是因为它连同 5 个样本把后者顶过了 120 代码行红线）。五条各锁一处"编译能过、
  * GPU 上错得隐蔽"的编译器不变式：
@@ -160,12 +180,10 @@ constexpr uint32_t kSelfCheckShadowSize = 1024u;
  */
 void selfCheckDepthOnlyTopology(std::vector<std::string>& failures) {
 	auto expectOk = [&](const char* what, const RgGraphDesc& desc) {
-		if (auto r = compileRenderGraph(desc); !r)
-			failures.push_back(fmt::format("{}: unexpected failure: {}", what, r.error().describe()));
+		selfCheckExpectOk(failures, what, desc);
 	};
 	auto expectErr = [&](const char* what, const RgGraphDesc& desc) {
-		if (auto r = compileRenderGraph(desc); r)
-			failures.push_back(fmt::format("{}: expected failure, compiled OK", what));
+		selfCheckExpectErr(failures, what, desc);
 	};
 	auto shadowOut = [] {
 		return RgPassAttachment{.attachment = std::string{kShadowMapName},
@@ -214,12 +232,10 @@ void selfCheckDepthOnlyTopology(std::vector<std::string>& failures) {
 /** selfCheck 前半：合法/非法图拓扑样本跑 compileRenderGraph（expectOk/expectErr 成对收集）。 */
 void selfCheckTopology(std::vector<std::string>& failures) {
 	auto expectOk = [&](const char* what, const RgGraphDesc& desc) {
-		if (auto r = compileRenderGraph(desc); !r)
-			failures.push_back(fmt::format("{}: unexpected failure: {}", what, r.error().describe()));
+		selfCheckExpectOk(failures, what, desc);
 	};
 	auto expectErr = [&](const char* what, const RgGraphDesc& desc) {
-		if (auto r = compileRenderGraph(desc); r)
-			failures.push_back(fmt::format("{}: expected failure, compiled OK", what));
+		selfCheckExpectErr(failures, what, desc);
 	};
 	auto colorOut = [](std::string name) {
 		return RgPassAttachment{.attachment = std::move(name), .usage = RgUsage::colorWrite};

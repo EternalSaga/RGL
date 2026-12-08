@@ -2,6 +2,7 @@ export module render_graph:decorate_rtgi_nrd;
 
 import render_graph;  // clang 不给 partition 单元隐式 import 主接口——必须显式
                       // + RgGraphDesc / kRtgiNrd* / kRtgiFixedName / kGBufferNormalName …
+import :decorate_helpers;  // appendCommitBlits（帧末 commit blit 的发射形态与其余三条链同源）
 import rlstd;
 
 // NRD 形状去噪尾（门 `rtgi.nrd_shape`）的**图声明**：十四张附件 + 三条 compute pass + 四条帧末
@@ -580,16 +581,7 @@ static_assert(std::ranges::all_of(kRtgiNrdCommits, [](const RgHistoryCommit& c) 
  *    static_assert + 表本身的三元组形态堵。（P2b 曾有 spec 那一路的四条，随债-204 删除。）
  */
 export void appendRtgiNrdCommits(RgGraphDesc& desc) {
-	auto appendAll = [&](const auto& commits) {
-		for (const auto& c : commits)
-			desc.passes.push_back(RgPassDesc{
-				.name = std::string{c.passName}, .kind = RgPassKind::blit,
-				.outputs = {RgPassAttachment{.attachment = std::string{c.destination},
-					.usage = RgUsage::transferWrite}},
-				.inputs = {RgPassAttachment{.attachment = std::string{c.source},
-					.usage = RgUsage::transferRead}}});
-	};
-	appendAll(kRtgiNrdCommits);
+	appendCommitBlits(desc, kRtgiNrdCommits);
 }
 
 }  // namespace RGL

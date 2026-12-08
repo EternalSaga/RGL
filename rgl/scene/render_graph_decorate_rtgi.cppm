@@ -356,13 +356,7 @@ void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::stri
 		// 🔴 配对关系由 `RgHistoryCommit` 这个**三元组**表达（pass 名 + 源 + 目的住同一个元素），
 		// 而不是三份平行列表按下标对齐 —— 错位不会崩、不会报错，只会让"normal/M"读到上一帧的
 		// "radiance/age"，那是一整类不报错的垃圾。第 2.5 段从 4 条涨到 7 条之后这条更要紧。
-		for (const auto& c : restirCommits(spatial))
-			desc.passes.push_back(RgPassDesc{
-				.name = std::string{c.passName}, .kind = RgPassKind::blit,
-				.outputs = {RgPassAttachment{.attachment = std::string{c.destination},
-					.usage = RgUsage::transferWrite}},
-				.inputs = {RgPassAttachment{.attachment = std::string{c.source},
-					.usage = RgUsage::transferRead}}});
+		appendCommitBlits(desc, restirCommits(spatial));
 		// ── NRD 尾自己的四条历史提交（门 `rtgi.nrd_shape`）：递归色→hist、accum2→hist2、
 		//    len→hist_len、fast→hist_fast（表 = `kRtgiNrdCommits`）──
 		// 🔴 它们**不在** `restirCommits()` 那张表里，是刻意的：那张表按 `spatial` 换源、七条同生
@@ -378,18 +372,11 @@ void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::stri
 			appendRtgiNrdCommits(desc);
 		return;
 	}
-	desc.passes.push_back(RgPassDesc{
-		.name = std::string{kRtgiCommitPassName}, .kind = RgPassKind::blit,
-		.outputs = {RgPassAttachment{.attachment = std::string{kRtgiHistName},
-			.usage = RgUsage::transferWrite}},
-		.inputs = {RgPassAttachment{.attachment = std::string{kRtgiFixedName},
-			.usage = RgUsage::transferRead}}});
-	desc.passes.push_back(RgPassDesc{
-		.name = std::string{kRtgiCommit2PassName}, .kind = RgPassKind::blit,
-		.outputs = {RgPassAttachment{.attachment = std::string{kRtgiHist2Name},
-			.usage = RgUsage::transferWrite}},
-		.inputs = {RgPassAttachment{.attachment = std::string{kRtgiFixed2Name},
-			.usage = RgUsage::transferRead}}});
+	// 对照臂的两条：三元组就地写一张两元素表（表短到不必进主接口，理由同 `:decorate` 的
+	// taa_commit 那处），顺序 = 原来的两条 push（commit → commit2）。
+	appendCommitBlits(desc, std::array<RgHistoryCommit, 2>{{
+		{kRtgiCommitPassName, kRtgiFixedName, kRtgiHistName},
+		{kRtgiCommit2PassName, kRtgiFixed2Name, kRtgiHist2Name}}});
 }
 
 /**
