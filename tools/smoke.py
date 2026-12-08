@@ -1325,7 +1325,7 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     taaHist = find_attachment(atts, "taa_hist", say=say)
     if taaRequested and not (taaOut and taaHist):
         fail("请求 --aa taa 但能力段 attachments 里 taa_out/taa_hist 不齐"
-             " ⟹ TAA pass 静默没进图（runtime.lua 键名漂了 / decorateTaaPass 的图形态判据变了）", say=say)
+             " ⟹ TAA pass 静默没进图（runtime.lua 键名漂了 / taa plan 的图形态判据变了）", say=say)
     if taaRequested and not (att_built(taaOut, say=say) and att_built(taaHist, say=say)):
         fail("taa_out/taa_hist 都在图里，但至少一张 rtBuilt = false ⟹ RT 实际没建"
              "（旧判据吃 ensure 成功后的行、行在 ⟺ 建了）", say=say)
@@ -2250,7 +2250,7 @@ def selftest(quiet: bool = False) -> list[str]:
 
     # ⑨ ssr：门开必须 trace + apply **两个附件都在且都建了**（只缺一个 = 半条链，图能跑
     #    但结果错，单条判据抓不住）。旧行名 "ssr" = apply pass 的 RT 行，**附件名是
-    #    ssr_applied**——这条映射在 C++ 侧 ensureSsrAppliedSlot 与 decorateSsrPass 里，
+    #    ssr_applied**——这条映射在 C++ 侧 ensureSsrAppliedSlot 与 ssr plan（`planSsr`）里，
     #    别读成"少迁了一条正则"。
     must_fail("请求 ssr 只建了一半必须红（trace 缺）", "请求 ssr（",
               0, vlog(), vcfg(ssr=True, state=vstate(atts=vbuiltin() + [vatt("ssr_applied")])))

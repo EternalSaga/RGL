@@ -368,7 +368,7 @@ void addAoChannelEntry(ShaderRegistry& pipelines, uint32_t depthSlot, uint32_t s
  * @param samplers 共享 sampler（ao/tonemap 的 binding 5）
  * @param rtCache RT 缓存（ensure/heapSlot）
  * @param pipelines 管线表（建 ao/tonemap 条目）
- * @param taaDecorated 批 12.6：TAA 已装饰落图（启动期 decorateTaaPass 结果）。true =
+ * @param taaDecorated 批 12.6：TAA 已装饰落图（启动期落 `aa.taa` plan 的结果；旧 decorateTaaPass 已退场）。true =
  *        **基础图**的 tonemap 色槽走 taa_out；false = 基础图仍走原色链。S4.5 起
  *        taa_out/taa_hist 与 taa 条目变体在 resident 模式无条件常驻（运行期可切换）
  * @param velocityDecorated 批 14.4：速度场已装饰落图。S4.5 起 velocity RT/条目无条件常驻；
@@ -431,7 +431,8 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	// ⚠ 判据由调用方算好传进来（`fsrUsable`），本函数**不再自行判断**：槽号一旦烘进管线条目
 	//   就必须有人写描述符，两处判据漂移 = 读到未初始化描述符（`Renderer::initFsr` 是另一处）。
 	// 批 14.5 第三批：ao_apply 在图里时**图**已把 tonemap 的色输入换成 ao_applied
-	//（decorateAoApplyPass 干的），所以烘进条目的堆槽必须跟着换——否则「图说采 A、描述符
+	//（`planAoApply` 的 `redirectInput` 干的；旧 `decorateAoApplyPass` 已随长程计划 §7 T7b2b2 退场），
+	// 所以烘进条目的堆槽必须跟着换——否则「图说采 A、描述符
 	// 指向 B」= 采到没转布局的图（VVL 报布局不符）。
 	// 批 15.1 前半：优先级 **ao_applied > taa_out > ssr_applied > scene_hdr**——ssr_applied
 	//   档插在 scene_hdr 之上：SSR 与 taa / ao_apply 是**串联**（SSR 先合成、它们后处理），
@@ -462,9 +463,9 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	[[maybe_unused]] auto tonemapAoIdx = pipelines.addTonemapEntry(aoAppliedSlot, aoSlot,
 		samplers.ensureShared(), "tonemap_ao");
 	// 批 15.1 前半：SSR 专用 pass 的条目。批 15.3B 拆成 **trace + apply 两条目**（图上
-	// 也是两个 pass）。色输入**恒为 scene_hdr**——decorateSsrPass 插在 velocity/taa/
-	// ao_apply 之前，两 pass 读的本帧成片永远是 light 的产物（跳过条件保证它们不可能读到
-	// 下游）。G-buffer normal/position/metalrough = 烘 5/6/7（镜像 light.frag 通道号）；
+	// 也是两个 pass）。色输入**恒为 scene_hdr**——ssr plan 排在 velocity/taa/
+	// ao_apply 之前（目录 `after` 申报 + `checkAdoptionOrder` 拦住错序），两 pass 读的本帧成片
+	// 永远是 light 的产物（次序不对就拒绝落图，不会读到下游）。G-buffer normal/position/metalrough = 烘 5/6/7（镜像 light.frag 通道号）；
 	// 深度复用 ao 那一份采样槽（不另领，先例同 velocity）。
 	if (ssrSlot) {
 		// trace：G-buffer 通道号镜像 light.frag：[0]=albedo（binding 9，fresnel F0）/[1]=normal/
@@ -752,13 +753,14 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// activeShadowFormPlan().pointShadows（与图装饰同一份决策表，由 main_impl 传入）。
 	const PointShadowMode pointMode = graphResult.pointShadowDecorated
 		? postBakeSlots.pointShadows : PointShadowMode::off;
-	// 批 13.6：AO 施加点标志 = **实际图形态**（`decorateTaaPass` 结果），**不是**配置推导值
+	// 批 13.6：AO 施加点标志 = **实际图形态**（`aa.taa` plan 落没落图），**不是**配置推导值
 	// （`aaWantsTaa()`）。true ⟹ AO 已在 tonemap **之前**施加过，tonemap 跳过；false ⟹ 没有更早的
 	// 施加点（S3-C 起装饰失败即拒启动，false 只剩「aa 不要 taa」一种来源），AO 留在 tonemap 施加。
 	// 取错源 = AO 双施或零施。消费者 = scene data @723600.z → fillTaaData / tonemap.frag。
 	// 批 14.5 第三批：来源从「只有 taa」变成**两个**——`taaDecorated`（AO 乘在 taa.frag 里，
 	// 批 13.6）或 `aoApplyDecorated`（AO 乘在专用 ao_apply pass 里，与"谁做时域"解耦）。
-	// 两者**互斥**：decorateAoApplyPass 的第一条跳过条件就是「taa 在图里」。
+	// 两者**互斥**：`planAoApply` 的第一条判点就是「taa 在图里」= `orderConflict`（旧
+	// `decorateAoApplyPass` 的同一跳过条件，该装饰器已随长程计划 §7 T7b2b2 退场）。
 	// 🔴 2026-11-06：原来还有第三个来源 `|| SceneEnv::aoInLighting`，随那枚键一起删。今天 AO
 	// **恒**在 light/transparent 施加（两条通道都是，只是施加点不同），tonemap 那一侧的判据
 	// 直接吃 `readAoMode()`（scene.slang），不再需要本标志替它记「light 有没有乘过」。

@@ -62,6 +62,8 @@ import rlstd;
 import rlvk;
 import vkerror;
 import render_graph;
+import render_graph_features;           // RgRefusal（ssr 门开半边落图要用的拒绝类型）
+import render_graph_feature_compiler;   // featurePlanFunction / applyFeaturePlan（P2-c 起 ssr 走 plan）
 import dynamic_render_graph;
 import frame_capture;            // CaptureFailureKind（批 3：类别 → 状态码的入参）
 import debug_rpc_capabilities;
@@ -92,6 +94,17 @@ RgGraphDesc builtinDeferredDecorated() {
 	RgGraphDesc desc = deferredRenderGraphDesc();
 	decorateShadowPass(desc, kShadowMapSize);
 	return desc;
+}
+
+/**
+ * 按特性 id 走 plan/ops 落图（本文件只要这一格：门开半边得把 ssr 落到图里）。
+ * P2-c 第一半（长程计划 §7 T7a）起旧 `decorateSsrPass` 已删 ⟹ 门开形态的唯一来路 =
+ * `featurePlanFunction` + `applyFeaturePlan`（与装配层同一条路径，不是测试专用的第二条轨）。
+ */
+void applySsrPlan(RgGraphDesc& desc) {
+	const auto fn = featurePlanFunction("ssr");
+	REQUIRE(fn != nullptr);
+	CHECK_FALSE(applyFeaturePlan(desc, fn(desc, RgPlanInput{})).refused());
 }
 
 std::vector<std::string> attachmentNames(const nlohmann::json& caps) {
@@ -283,8 +296,9 @@ TEST_CASE("能力段：脏窗口里跟编译产物走，不跟 desc 走（§6 �
 }
 
 TEST_CASE("能力段：ssr 门关则名单里没有 ssr_*，门开则有（§6 判据 ③ 的两半边）") {
-	// 门关 = 装饰器不被调用（main 的 decorateSsrOrThrow 在 ssrEnabled=false 时的形态）。
-	// 「门关不拢」的注入形态（能力段报了图里没有的条目）由「名单逐条相等」兜住。
+	// 门关 = ssr 不落图（旧 `decorateSsrPass` 已删；今天的形态 = 特性不生效 ⟹ 装配层根本
+	// 不调 `applyFeaturePlan`）。「门关不拢」的注入形态（能力段报了图里没有的条目）由
+	// 「名单逐条相等」兜住。
 	const RgGraphDesc off = builtinDeferredDecorated();
 	auto compiledOff = compileRenderGraph(off);
 	REQUIRE(compiledOff.has_value());
@@ -299,7 +313,7 @@ TEST_CASE("能力段：ssr 门关则名单里没有 ssr_*，门开则有（§6 �
 
 	// 门开半边（阳性锚：没有它，「永远不含 ssr_*」的实现也能让上面全绿）。
 	RgGraphDesc on = builtinDeferredDecorated();
-	REQUIRE(decorateSsrPass(on));
+	applySsrPlan(on);
 	auto compiledOn = compileRenderGraph(on);
 	REQUIRE(compiledOn.has_value());
 	DynamicRenderGraph graphOn {on};

@@ -217,7 +217,7 @@ void exitDiagnostics() {
  *   shader 逐位旁路）。运行参数（feedback / jitterScale / motionCompensation）搭
  *   SceneEnv 同路，imgui 参数页可调（同 aoStrength 先例）。
  *   `taaEnabled` 在这里只是**每帧抖动**开关，**图形态**由 compileGraphOrThrow 的
- *   decorateTaaPass 决定——两处读同一配置源，缺一就会出现「抖了但没滤波」或
+ *   `aa.taa` plan 落不落图决定——两处读同一配置源，缺一就会出现「抖了但没滤波」或
  *   「有 pass 但没抖动」的半开状态。批 14.6 起两处读的都是 `RuntimeConfig::aaWantsTaa()`
  *   （原 scene.lua `taa.enabled` 键已删），本形参只是把它穿下来。
  * @param rg 场景 registry（ViewProjection 等基础 ctx 已 emplace）
@@ -281,7 +281,7 @@ void wireSceneSpinContext(entt::registry& rg, const SceneConfig& scene) {
  * 抽 helper 的直接原因 = `main()` 的 120 行红线（wireSceneSpinContext 同款），顺手把
  * 「配置 → 每帧调参」收成一处。注意分工：这里搬的是**系数**（每帧量：引擎每帧现取现写
  * scene data）；`ssr.enabled` 是**创建期量**，走 configs.runtime.ssrEnabled 决定
- * decorateSsrPass 建不建 pass，不进本 ctx、也不进 scene data（湿面**没有**创建期开关：
+ * `ssr` 特性落不落图（plan 产不产 pass），不进本 ctx、也不进 scene data（湿面**没有**创建期开关：
  * 调制住在 deferred_geometry（G-buffer 调制），不改图形态，`strength = 0` 就是门关档）。缺块时 ctx 里
  * 就是结构体默认值 = 出厂系数（默认值唯一出处在 C++）。runtime.lua 无热重载
  * （RuntimeConfig 只在启动期 load() 一次）⟹ 两类改动都要重启进程才读到，区别只在

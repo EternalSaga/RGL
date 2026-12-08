@@ -120,6 +120,21 @@ std::string errOf(const std::expected<CompiledRenderGraph, Error>& g) {
     return g.has_value() ? "<编译竟然通过了>" : g.error().message;
 }
 
+/**
+ * 按特性 id 走 plan/ops 落图（= 旧 `decorateXxx` 的行为面，但拒绝是有码的结构化结果）。
+ *
+ * 🔴 为什么这条帮助函数住在文件**开头**那组通用夹具里（P2-c 第二半 / §7 T7b1 搬的）：它只吃
+ * `featurePlanFunction` + `applyFeaturePlan`（模块级，文件头已 import），不像 `adoptForTest`
+ * 那样要等中段的 adopt 环境（`AdoptEnv` / `adoptEnvFor`）才建得起来。taa 那几组用例住在
+ * 「组 9：跨帧历史附件」里（比那份环境早），旧入口删掉后它们也要能吃到 plan/ops 入口，
+ * 所以搬这一条、**不搬** `adoptForTest`（那条留在原处，段头的两条入口分工不变）。
+ */
+RgRefusal applyPlanned(RgGraphDesc& desc, std::string_view feature) {
+	const auto fn = featurePlanFunction(feature);
+	REQUIRE(fn != nullptr);
+	return applyFeaturePlan(desc, fn(desc, RgPlanInput{}));
+}
+
 }  // namespace
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1121,7 +1136,7 @@ TEST_CASE("highlight 装饰喂**真 deferred 图**：锚 = tonemap、写 scene_h
     // 反向（链次序契约）：taa 已在图里时本装饰判不适用——高亮若插到 taa 之后，它写 scene_hdr
     // 而 tonemap 读 taa_out ⟹ 静默白画。变异红线：删掉那句 graphDecoratedTooLate 早退 → 红。
     RgGraphDesc withTaa = deferredRenderGraphDesc();
-    REQUIRE(decorateTaaPass(withTaa));
+    REQUIRE_FALSE(applyPlanned(withTaa, "aa.taa").refused());  // 前置条件：taa 真在图里
     CHECK_FALSE(planHighlightDecoration(withTaa).applicable);
 }
 
@@ -1246,7 +1261,7 @@ RgAttachmentDesc historyAtt(std::string name = "hist") {
 
 /**
  * 历史链最小图：opaque 写 src+depth → tonemap **读历史** 写 swapchain → blit 把 src 提交回历史。
- * 形状与 decorateTaaPass 的产物同构（taa_hist 被读在前、写在后，跨帧靠帧首 barrier）。
+ * 形状与 taa plan（`planTaa`，旧装饰器已退场）的产物同构（taa_hist 被读在前、写在后，跨帧靠帧首 barrier）。
  */
 RgGraphDesc historyGraph(bool history = true) {
     auto d = minimalGraph();
@@ -1332,8 +1347,11 @@ TEST_CASE("history 只能挂在 offscreen 上（swapchain/depth/depthOffscreen �
     CHECK(compileRenderGraph(historyGraph(/*history=*/true)).has_value());
 }
 
-TEST_CASE("decorateTaaPass 产物形状：两附件 + taa pass 插在 tonemap 前 + 消费者输入改写 + 帧末 commit") {
+TEST_CASE("taa plan 产物形状（aa.taa）：两附件 + taa pass 插在 tonemap 前 + 消费者输入改写 + 帧末 commit") {
     // 图形态 = 两条路线的公共骨架：opaque 写 depth+scene_hdr，tonemap 采 scene_hdr 写 swapchain
+    // ⚠ P2-c 第二半（长程计划 §7 T7b1）起入口 = `applyPlanned(d, "aa.taa")`（`planTaa` 算 ops +
+    //   `applyFeaturePlan` 落图；旧 `decorateTaaPass` 的定义与声明都已删）。下面**每条**形状判据
+    //   原样保留，只有「落图成功」的表达方式从 `REQUIRE(返回 true)` 换成 `REQUIRE_FALSE(被拒绝)`。
     RgGraphDesc d;
     d.attachments = {swapchainAtt(), depthAtt(), offscreenAtt("scene_hdr", "rgba16_sfloat")};
     d.passes = {
@@ -1342,7 +1360,7 @@ TEST_CASE("decorateTaaPass 产物形状：两附件 + taa pass 插在 tonemap �
         RgPassDesc{.name = "tonemap", .kind = RgPassKind::drawLight, .state = "tonemap",
             .outputs = {colorOut("swapchain")}, .inputs = {sampleIn("scene_hdr")}},
     };
-    REQUIRE(decorateTaaPass(d));
+    REQUIRE_FALSE(applyPlanned(d, "aa.taa").refused());
 
     // 附件：taa_out（普通 offscreen）+ taa_hist（history）
     const auto histIt = std::ranges::find(d.attachments, std::string{kTaaHistName},
@@ -1433,11 +1451,12 @@ TEST_CASE("批 13.6：AO 施加点搬进 taa pass ⟹ 必须声明 ao 输入，�
     };
 
     RgGraphDesc d = build(/*withAo=*/true);
-    REQUIRE(decorateTaaPass(d));
+    REQUIRE_FALSE(applyPlanned(d, "aa.taa").refused());
     const auto it = std::ranges::find(d.passes, std::string{kTaaPassName}, &RgPassDesc::name);
     REQUIRE(it != d.passes.end());
 
-    // ① 阳性锚点：taa pass 采 ao。删掉 decorateTaaPass 里那段 push_back → 本行红。
+    // ① 阳性锚点：taa pass 采 ao。删掉 planTaa 里那条 ao 输入（`hasAttachment(desc, kAoName)`
+    //    那个分支）→ 本行红。
     CHECK(std::ranges::any_of(it->inputs, [&](const RgPassAttachment& a) {
         return a.attachment == std::string{kAoName} && a.usage == RgUsage::sampleRead; }));
     // 变异红线：删掉 AO 输入声明 → ① 红（真机表现 = 采样未转布局，VVL 报 VUID-VkCmdDraw*）
@@ -1457,7 +1476,7 @@ TEST_CASE("批 13.6：AO 施加点搬进 taa pass ⟹ 必须声明 ao 输入，�
     // ③ 反向配对：**没有** ao 附件的图形态不得凭空声明它（漏了存在性判断 → 这里会拿到一条
     // 指向不存在附件的输入；而"无 ao 图仍能编译"这条 guard 若写成"永远不加 AO"也会让 ① 红）
     RgGraphDesc d2 = build(/*withAo=*/false);
-    REQUIRE(decorateTaaPass(d2));
+    REQUIRE_FALSE(applyPlanned(d2, "aa.taa").refused());
     const auto it2 = std::ranges::find(d2.passes, std::string{kTaaPassName}, &RgPassDesc::name);
     REQUIRE(it2 != d2.passes.end());
     CHECK_FALSE(std::ranges::any_of(it2->inputs,
@@ -1469,9 +1488,12 @@ TEST_CASE("批 13.6：AO 施加点搬进 taa pass ⟹ 必须声明 ao 输入，�
     REQUIRE(g.has_value());
 }
 
-TEST_CASE("decorateTaaPass 的图形态门槛：没有「写 swapchain 且采色」的 pass → 返回 false 且不动图") {
+TEST_CASE("taa plan 的图形态拒绝：没有「写 swapchain 且采色」的 pass → missingRole（anchor=sceneColor）且不动图") {
     // offscreen DIAG 变体用 blit 上屏（transferRead ≠ sampleRead）→ 不支持。
-    // 反向配对：加一个采色写 swapchain 的 pass 就必须返回 true（否则这条门槛可能是恒 false）。
+    // 🔴 入口换成 plan/ops（T7b1）后本档从「`return false`」升级为**带码的结构化拒绝**：
+    //   `planTaa` 的这条判点是 `missingRole` + anchor `sceneColor`（消息由码生成 ⟹ 码不许写错，
+    //   否则装配层会把人支去查错的东西 —— 债-129 S3-C 的纪律）。
+    // 反向配对：加一个采色写 swapchain 的 pass 就必须落图成功（否则这条门槛可能是恒 false）。
     RgGraphDesc d;
     d.attachments = {swapchainAtt(), depthAtt(), offscreenAtt("scene_rt", "rgba16_sfloat")};
     d.passes = {
@@ -1483,13 +1505,22 @@ TEST_CASE("decorateTaaPass 的图形态门槛：没有「写 swapchain 且采色
     };
     const size_t attsBefore = d.attachments.size();
     const size_t passesBefore = d.passes.size();
-    CHECK_FALSE(decorateTaaPass(d));
+    const auto refusal = applyPlanned(d, "aa.taa");
+    CHECK(refusal.code == RgRefusalCode::missingRole);
+    CHECK(refusal.feature == "aa.taa");
+    CHECK(refusal.anchor == "sceneColor");   // 点名缺的是哪个角色（装配层的消息由码 + anchor 生成）
+    CHECK(refusal.refused());
     CHECK(d.attachments.size() == attsBefore);   // 失败路径不得留下半成品附件
-    CHECK(d.passes.size() == passesBefore);
+    CHECK(d.passes.size() == passesBefore);      // 也不得留下半个 pass
 
     d.passes.push_back(RgPassDesc{.name = "tonemap", .kind = RgPassKind::drawLight,
         .state = "tonemap", .outputs = {colorOut("swapchain")}, .inputs = {sampleIn("scene_rt")}});
-    CHECK(decorateTaaPass(d));
+    const size_t passesWithConsumer = d.passes.size();
+    const size_t attsWithConsumer = d.attachments.size();
+    CHECK_FALSE(applyPlanned(d, "aa.taa").refused());
+    // 阳性配对不只是"没被拒"：真落了图才说明这条门槛不是恒拒（两附件 + taa + 帧末 commit）
+    CHECK(d.attachments.size() == attsWithConsumer + 2);
+    CHECK(d.passes.size() == passesWithConsumer + 2);
 }
 
 /**
@@ -1497,14 +1528,14 @@ TEST_CASE("decorateTaaPass 的图形态门槛：没有「写 swapchain 且采色
  *
  * 【为什么这条值得单测】本 pass 一落地就同时踩两条既有纪律的刀刃：
  *  ① 它**采样** ao 附件 ⟹ 图里少声明这条边 = 编译器不生成 ColorAttachment→ShaderReadOnly
- *     转换，症状只在真机 VVL 上出现（无设备单测子集抓不到）。同 decorateTaaPass 挂 ao
+ *     转换，症状只在真机 VVL 上出现（无设备单测子集抓不到）。同 taa plan 挂 ao
  *     输入那条教训（本文件上方）。
  *  ② ao 也是**色**附件，而所有装饰都按「首个 sampleRead 色附件」反查场景色 ⟹ ao 一旦排到
  *     成片前面，后续装饰会把 AO 图当场景色去写 = 画面直接花掉。
  * 外加本 pass 独有的第三条：它存在的意义就是「AO 只施一次」，所以**跳过条件比产物更需要
  * 钉**——跳过条件失效的后果（AO 乘两次）是画面整体变暗，肉眼容易被当成"材质变暗了"放过。
  */
-TEST_CASE("decorateAoApplyPass 产物形状：ao_applied 附件 + pass 插在 tonemap 前 + 消费者改写 + 无帧末 copy") {
+TEST_CASE("ao_apply plan 产物形状：ao_applied 附件 + pass 插在 tonemap 前 + 消费者改写 + 无帧末 copy") {
     auto build = []() {
         RgGraphDesc d;
         d.attachments = {swapchainAtt(), depthAtt(),
@@ -1523,7 +1554,10 @@ TEST_CASE("decorateAoApplyPass 产物形状：ao_applied 附件 + pass 插在 to
 
     RgGraphDesc d = build();
     const size_t passesBefore = d.passes.size();
-    REQUIRE(decorateAoApplyPass(d));
+    // 🔴 入口 = `applyPlanned`（`featurePlanFunction("ao_apply")` → `planAoApply` + `applyFeaturePlan`）。
+    //   旧 `decorateAoApplyPass` 已随长程计划 §7 T7b2b2 退场（定义 + 主接口声明 + allowlist 条目
+    //   同批删除），下面每条断言钉的还是**原契约**，只是换了入口。
+    REQUIRE_FALSE(applyPlanned(d, "ao_apply").refused());
 
     // ① 附件：offscreen + rgba16_sfloat，且**不是** history（本 pass 不跨帧；误标 history
     //    会在帧首多一条 AllCommands barrier，且语义上假装自己是历史图）
@@ -1558,7 +1592,7 @@ TEST_CASE("decorateAoApplyPass 产物形状：ao_applied 附件 + pass 插在 to
     CHECK_FALSE(std::ranges::any_of(toneIt->inputs,
         [&](const RgPassAttachment& a) { return a.attachment == "scene_hdr"; }));
 
-    // ⑤ **只多一个 pass**：本装饰没有帧末 copy（不跨帧，与 decorateTaaPass 的关键差别）
+    // ⑤ **只多一个 pass**：本装饰没有帧末 copy（不跨帧，与 taa plan 的关键差别）
     CHECK(d.passes.size() == passesBefore + 1);
 
     // ⑥ 整图能编译（阳性锚点：装饰产物必须自洽，任何一处形状错这里就红）
@@ -1588,8 +1622,8 @@ TEST_CASE("decorateAoApplyPass 产物形状：ao_applied 附件 + pass 插在 to
     CHECK(bApplied->newLayout == vk::ImageLayout::eShaderReadOnlyOptimal);
 }
 
-TEST_CASE("decorateAoApplyPass 两条跳过条件（债-129 S3-A：原「无 ao 附件」一档已换成「照插」）"
-          "：taa 在图里 / 无采色上屏 pass → false 且不动图") {
+TEST_CASE("ao_apply plan 两条拒绝（债-129 S3-A：原「无 ao 附件」一档已换成「照插」）"
+          "：taa 在图里 → orderConflict / 无采色上屏 pass → missingRole，两者都不动图") {
     auto build = [](bool withAo) {
         RgGraphDesc d;
         d.attachments = {swapchainAtt(), depthAtt(),
@@ -1613,35 +1647,48 @@ TEST_CASE("decorateAoApplyPass 两条跳过条件（债-129 S3-A：原「无 ao 
         CHECK(d.passes.size() == p);
     };
 
-    // ①【最重要的一条】taa 在图里 ⟹ 不插。**这就是「AO 只施一次」的护栏**：AO 施加点在
+    // ①【最重要的一条】taa 在图里 ⟹ 不落图。**这就是「AO 只施一次」的护栏**：AO 施加点在
     //   taa.frag 里（批 13.6），再插本 pass = 乘两次 = 遮蔽处全黑。
-    //   用真实的调用次序复现（main_impl 就是先 decorateTaaPass 再本装饰），比手搓图更硬。
-    //   变异红线：删掉 decorateAoApplyPass 开头那个 taa 检查 → 本行红
+    //   用真实的落图次序复现（装配层就是先落 taa plan 再落 ao_apply plan），比手搓图更硬。
+    // 🔴 【入口为什么选 `applyPlanned` 而不是 `adoptForTest`】这条互斥判点**住在 `planAoApply`
+    //   本体**（`hasPass(kTaaPassName)`），与 ssr / velocity 那两枚的「taa 已在图里」**不同轴**：
+    //   那两枚拒的是**次序**（不住 plan，只有 `adoptFeature` → `checkAdoptionOrder` 拦得到，
+    //   见上面 §7 T7a 那节的两条入口分工），本条拒的是**互斥**（AO 施加点只能有一个，与图里
+    //   怎么排无关）⟹ 它从两条入口都拦得到，而**测的对象是 plan 自己**，就用最直接的 plan 入口。
+    //   ao_apply 的**目录**覆盖面（`ao_apply.after` 那三格边）由 `tests/test_render_graph_order.cppm`
+    //   的矩阵钉，不在此重复。
+    //   变异红线：删掉 `planAoApply` 开头那个 taa 判点 → 本行红
     //   （真机表现 = 开 TAA 后 AO 边缘明显发黑，容易被误读成"材质变暗"）。
     {
         RgGraphDesc d = build(/*withAo=*/true);
-        REQUIRE(decorateTaaPass(d));   // 前置条件：taa 真在图里
+        REQUIRE_FALSE(applyPlanned(d, "aa.taa").refused());  // 前置条件：taa 真在图里
         const size_t a = d.attachments.size(), p = d.passes.size();
-        CHECK_FALSE(decorateAoApplyPass(d));
+        const auto refusal = applyPlanned(d, "ao_apply");
+        CHECK(refusal.code == RgRefusalCode::orderConflict);
+        CHECK(refusal.feature == "ao_apply");
+        CHECK(refusal.anchor == "aa.taa");  // 点名是谁占了 AO 施加点（装配层的消息由码 + anchor 生成）
+        CHECK(refusal.refused());
         unchanged(d, a, p);
     }
 
     // ② 🔴 债-129 S3-A **换契约**（原「无 ao 附件 ⟹ 不插」的 A 类自我审查已删）：
-    //   图里没有 ao 附件时装饰器**照插**，判定交回 compileRenderGraph —— 它会报
+    //   图里没有 ao 附件时**照插**，判定交回 compileRenderGraph —— 它会报
     //   `references unknown attachment 'ao'`（正确的硬失败），而不是旧行为「warn + AO 施加
     //   点静默退回 tonemap 内」。compile 侧的硬失败判据（含消息点名附件名 + 三档存在性）
-    //   由下面「债-129 S3-A 新契约」那组用例逐条钉；本档只钉装饰器这一半：照插 + 真动了图。
-    //   变异红线：把删掉的 hasAo skip 原样加回 → 本行红（装饰器退回 warn + 静默不生效）。
+    //   由下面「债-129 S3-A 新契约（ao_apply）」那组用例逐条钉；本档只钉 plan 这一半：
+    //   不拒绝 + 真动了图（`planAoApply` 同样**不**自查缺附件，与旧装饰器一字未改的同一条契约）。
+    //   变异红线：给 plan 加回 hasAo 那条早退（改成 missingRole）→ 本行红（退回"静默不生效"）。
     {
         RgGraphDesc d = build(/*withAo=*/false);
         const size_t a = d.attachments.size(), p = d.passes.size();
-        CHECK(decorateAoApplyPass(d));
+        CHECK_FALSE(applyPlanned(d, "ao_apply").refused());
         CHECK(d.attachments.size() == a + 1);  // 照插 = 多一张 ao_applied
         CHECK(d.passes.size() == p + 1);       //      + 一个 ao_apply pass
     }
 
-    // ③ 没有「写 swapchain 且采色」的 pass（offscreen DIAG 变体走 blit）⟹ 无锚点，不插。
-    //   ⚠ 本档与 ① 都是**本次不动**的跳过条件（C 类锚点 / B 类互斥），断言原样保留。
+    // ③ 没有「写 swapchain 且采色」的 pass（offscreen DIAG 变体走 blit）⟹ 无锚点，拒。
+    //   ⚠ 本档与 ① 都是**不动图**的拒绝（锚点 / 互斥两类判点），断言原样保留；迁移后**多**钉了
+    //     拒绝码 / feature / anchor 三格（旧入口那里只有一个 `return false`）。
     {
         RgGraphDesc d;
         d.attachments = {swapchainAtt(), depthAtt(), offscreenAtt("scene_rt", "rgba16_sfloat"),
@@ -1654,21 +1701,25 @@ TEST_CASE("decorateAoApplyPass 两条跳过条件（债-129 S3-A：原「无 ao 
                 .inputs = {RgPassAttachment{.attachment = "scene_rt", .usage = RgUsage::transferRead}}},
         };
         const size_t a = d.attachments.size(), p = d.passes.size();
-        CHECK_FALSE(decorateAoApplyPass(d));
+        const auto refusal = applyPlanned(d, "ao_apply");
+        CHECK(refusal.code == RgRefusalCode::missingRole);
+        CHECK(refusal.feature == "ao_apply");
+        CHECK(refusal.anchor == "sceneColor");  // 与 ① 分得开（两种失败不许塌进同一个码）
         unchanged(d, a, p);
     }
 
-    // ④ 阳性配对：两条跳过条件（①互斥 / ③锚点）都不命中时必须插得成
-    //   （防上面两条门槛被写成"恒 false"）
+    // ④ 阳性配对：两条拒绝条件（①互斥 / ③锚点）都不命中时必须落得成
+    //   （防上面两条门槛被写成"恒拒"）
     {
         RgGraphDesc d = build(/*withAo=*/true);
-        CHECK(decorateAoApplyPass(d));
+        CHECK_FALSE(applyPlanned(d, "ao_apply").refused());
     }
 }
 
 // ============================================================================
-// decorateSsrPass（批 15.1 建、批 15.3 子步 B 起 = 双 pass）：产物形状 + 跳过条件 +
-// 与 taa/ao_apply 可复合
+// SSR 骨架图（批 15.1 建、批 15.3 子步 B 起 = 双 pass）的三种 G-buffer 档位
+// —— 四组判据用例整组挪到下面「P2-c 第一半（§7 T7a）：SSR」那节（那里要用文件后半
+// 才定义的 `applyPlanned` / `adoptForTest` 帮助函数），本处只留造图的那几行
 // ============================================================================
 //
 // 15.3B 形状 = **两附件两 pass**：trace（半分辨率 march，写 premultiplied ssr_trace）+
@@ -1726,289 +1777,6 @@ size_t passIndexOf(const RgGraphDesc& d, std::string_view name) {
 
 }  // namespace
 
-TEST_CASE("decorateSsrPass 产物形状（15.3B 双 pass）：trace+apply 附件与 pass + 次序 + 唯一色输入改写 + 整图可编译") {
-    auto d = ssrSkeletonGraph(SsrGBufferMode::full);
-    REQUIRE(decorateSsrPass(d));
-
-    // 附件两张：ssr_trace = offscreen rgba16_sfloat + **extentScale 0.5**（半分辨率档，
-    // 口径 = scaleRtExtent，执行器装配与 renderRectFor 都消费它）；ssr_applied = offscreen
-    // rgba16_sfloat + extentScale 0（跟随渲染网格——它的消费者 tonemap/taa/ao_apply 都在
-    // 渲染网格上工作）。与 scene_hdr **同格式**是「SSR 未作用像素逐位 = 门关」的必要非
-    // 充分条件：格式不同则 apply 的直通早退路径连"原值写回"都不成立。
-    const auto itTrace = std::ranges::find(d.attachments, std::string{kSsrTraceName},
-        &RgAttachmentDesc::name);
-    REQUIRE(itTrace != d.attachments.end());
-    CHECK(itTrace->kind == RgAttachmentKind::offscreen);
-    CHECK(itTrace->format == "rgba16_sfloat");
-    CHECK(itTrace->extentScale == 0.5f);
-    const auto it = std::ranges::find(d.attachments, std::string{kSsrAppliedName},
-        &RgAttachmentDesc::name);
-    REQUIRE(it != d.attachments.end());
-    CHECK(it->kind == RgAttachmentKind::offscreen);
-    CHECK(it->format == std::string{kSsrAppliedFormat});
-    CHECK(it->format == "rgba16_sfloat");
-    CHECK(it->extentScale == 0.0f);
-
-    // pass 序：trace → apply → tonemap（两 pass 一起插在消费者前，trace 紧邻 apply 前；
-    // 变异红线：apply 先插 trace 后插 = apply 在自己的上游采自己还没人写的 ssr_trace，
-    // 编译期「读先于写」即错；插到 tonemap 之后 = 反射永远上不了屏）。
-    const size_t traceIdx = passIndexOf(d, kSsrTracePassName);
-    const size_t ssrIdx = passIndexOf(d, kSsrPassName);
-    const size_t toneIdx = passIndexOf(d, "tonemap");
-    REQUIRE(traceIdx != d.passes.size());
-    REQUIRE(ssrIdx != d.passes.size());
-    CHECK(traceIdx + 1 == ssrIdx);
-    CHECK(ssrIdx + 1 == toneIdx);
-    CHECK(d.passes[traceIdx].kind == RgPassKind::drawLight);
-    CHECK(d.passes[traceIdx].state == std::string{kSsrTracePassName});
-    CHECK(d.passes[ssrIdx].kind == RgPassKind::drawLight);
-    CHECK(d.passes[ssrIdx].state == std::string{kSsrPassName});
-
-    // trace pass 的边：输出 = ssr_trace 且 **clear 全零**（premultiplied 契约的零元：
-    // 「未写到的 texel」与「早退写入的 texel」必须同值）。输入 = **六项定序**（15.1 后半
-    // (a) 契约：成片 + 四个 G-buffer 通道 + 深度，全部 sampleRead）。顺序本身就是契约，
-    // 两处各有名堂：
-    //  ① 色恒排首位——`sampledColorName` 取「首个 sampleRead 色附件」，而 gbuffer_* 四个
-    //     也全是色附件，任何一个排到 scene_hdr 之前，下游 taa / ao_apply 装饰就会把
-    //     G-buffer 误认成场景色（本断言钉这条纪律，变异红线：把任一 gbuffer 输入插到
-    //     首位 → 本行红）。
-    //  ② G-buffer 按契约表序、depth 垫尾——输入序 = barrier 发射序（装饰器侧注释）。
-    const auto& trace = d.passes[traceIdx];
-    REQUIRE(trace.outputs.size() == 1);
-    CHECK(trace.outputs[0].attachment == std::string{kSsrTraceName});
-    CHECK(trace.outputs[0].usage == RgUsage::colorWrite);
-    CHECK(trace.outputs[0].clear.color == std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f});
-    REQUIRE(trace.inputs.size() == 6);
-    CHECK(trace.inputs[0].attachment == std::string{"scene_hdr"});
-    CHECK(trace.inputs[1].attachment == std::string{"gbuffer_albedo"});
-    CHECK(trace.inputs[2].attachment == std::string{"gbuffer_normal"});
-    CHECK(trace.inputs[3].attachment == std::string{"gbuffer_position"});
-    CHECK(trace.inputs[4].attachment == std::string{"gbuffer_metalrough"});
-    CHECK(trace.inputs[5].attachment == std::string{"depth"});
-    for (const auto& in : trace.inputs)
-        CHECK(in.usage == RgUsage::sampleRead);
-    // emissive 不被 SSR 消费 ⟹ 不得声明读边（变异红线：inputs 循环不排 emissive → 红）。
-    CHECK_FALSE(std::ranges::any_of(trace.inputs, [](const RgPassAttachment& a) {
-        return a.attachment == std::string{"gbuffer_emissive"}; }));
-
-    // apply pass 的边：输出 = ssr_applied；输入 = **三项定序** [scene_hdr, ssr_trace,
-    // gbuffer_metalrough]——成片排首位（直通早退要 Load 它 + 下游装饰器认色），ssr_trace
-    // 第二（本帧 trace 刚写 → CAO→ShaderReadOnly barrier 由这条声明生成），metalrough
-    // 第三（模糊半径自变量）。变异红线：ssr_trace 排到 scene_hdr 前 → 下游认错场景色。
-    const auto& ssr = d.passes[ssrIdx];
-    REQUIRE(ssr.outputs.size() == 1);
-    CHECK(ssr.outputs[0].attachment == std::string{kSsrAppliedName});
-    CHECK(ssr.outputs[0].usage == RgUsage::colorWrite);
-    REQUIRE(ssr.inputs.size() == 3);
-    CHECK(ssr.inputs[0].attachment == std::string{"scene_hdr"});
-    CHECK(ssr.inputs[1].attachment == std::string{kSsrTraceName});
-    CHECK(ssr.inputs[2].attachment == std::string{"gbuffer_metalrough"});
-    for (const auto& in : ssr.inputs)
-        CHECK(in.usage == RgUsage::sampleRead);
-
-    // 消费者的色输入换成 ssr_applied，且**不再**直接读 scene_hdr（变异红线：漏改写 =
-    // apply 白跑、tonemap 读旧成片；真机表现 = 门开画面仍正确但 pass 是死代码）。
-    const auto& tone = d.passes[toneIdx];
-    CHECK(std::ranges::any_of(tone.inputs, [&](const RgPassAttachment& a) {
-        return a.attachment == std::string{kSsrAppliedName} && a.usage == RgUsage::sampleRead; }));
-    CHECK_FALSE(std::ranges::any_of(tone.inputs,
-        [&](const RgPassAttachment& a) { return a.attachment == "scene_hdr"; }));
-
-    // 整图能编译（阳性锚点：装饰产物必须自洽）+ 各读边真的生成 barrier：
-    // trace pass 对 scene_hdr / gbuffer_normal / depth 都是读（→ShaderReadOnly）、对
-    // ssr_trace 是写（→ColorAttachmentOptimal）；apply 对 ssr_trace 是读（**跨 pass
-    // 依赖的正身**：这条 barrier 不存在 = apply 读到的内容无保证）；tonemap 对 ssr_applied
-    // 是读。normal 与 depth 这两条是 (a) 的正身：读边不声明进图，真 shader 采样它们的布局
-    // 保证就来自"没人中途写它"的巧合而非图（变异红线：删掉装饰里的对应输入 → 本段红）。
-    const auto g = compileRenderGraph(d);
-    INFO(errOf(g));
-    REQUIRE(g.has_value());
-    const auto* ssrRead = barrierFor(g->passes[traceIdx], slotOf(*g, "scene_hdr"));
-    REQUIRE(ssrRead != nullptr);
-    CHECK(ssrRead->newLayout == vk::ImageLayout::eShaderReadOnlyOptimal);
-    const auto* ssrGb = barrierFor(g->passes[traceIdx], slotOf(*g, "gbuffer_normal"));
-    REQUIRE(ssrGb != nullptr);
-    CHECK(ssrGb->newLayout == vk::ImageLayout::eShaderReadOnlyOptimal);
-    const auto* ssrDepth = barrierFor(g->passes[traceIdx], slotOf(*g, "depth"));
-    REQUIRE(ssrDepth != nullptr);
-    CHECK(ssrDepth->newLayout == vk::ImageLayout::eShaderReadOnlyOptimal);
-    const auto* traceWrite = barrierFor(g->passes[traceIdx], slotOf(*g, std::string{kSsrTraceName}));
-    REQUIRE(traceWrite != nullptr);
-    CHECK(traceWrite->newLayout == vk::ImageLayout::eColorAttachmentOptimal);
-    const auto* applyTraceRead = barrierFor(g->passes[ssrIdx], slotOf(*g, std::string{kSsrTraceName}));
-    REQUIRE(applyTraceRead != nullptr);
-    CHECK(applyTraceRead->newLayout == vk::ImageLayout::eShaderReadOnlyOptimal);
-    // apply 对 scene_hdr 的读**不产生 barrier**是正确行为：trace 已把它带进
-    // ShaderReadOnlyOptimal，barrier 按布局迁移去重（apply 的读边声明仍必须存在——
-    // 上面 inputs[0] 的断言钉的是它，barrier 判据在这里钉反而是过度规定）。
-    CHECK(barrierFor(g->passes[ssrIdx], slotOf(*g, "scene_hdr")) == nullptr);
-    const auto* ssrWrite = barrierFor(g->passes[ssrIdx], slotOf(*g, std::string{kSsrAppliedName}));
-    REQUIRE(ssrWrite != nullptr);
-    CHECK(ssrWrite->newLayout == vk::ImageLayout::eColorAttachmentOptimal);
-    const auto* toneRead = barrierFor(g->passes[toneIdx], slotOf(*g, std::string{kSsrAppliedName}));
-    REQUIRE(toneRead != nullptr);
-    CHECK(toneRead->newLayout == vk::ImageLayout::eShaderReadOnlyOptimal);
-}
-
-TEST_CASE("decorateSsrPass 图形态跳过：blit 上屏变体 / G-buffer 契约表不全（无表与半表）"
-          " → false 且不动图；阳性配对防门槛恒 false") {
-    // ① blit 变体（offscreen DIAG 路线）：消费者判据不命中（transferRead ≠ sampleRead）。
-    {
-        RgGraphDesc d;
-        d.attachments = {swapchainAtt(), depthAtt(), offscreenAtt("scene_rt", "rgba16_sfloat"),
-            offscreenAtt("gbuffer_position", "rgba32_sfloat")};
-        d.passes = {
-            RgPassDesc{.name = "opaque", .kind = RgPassKind::drawMesh, .state = "opaque",
-                .drawSource = "opaque", .outputs = {colorOut("scene_rt"), depthOut("depth")}},
-            RgPassDesc{.name = "composite", .kind = RgPassKind::blit,
-                .outputs = {RgPassAttachment{.attachment = "swapchain",
-                    .usage = RgUsage::transferWrite}},
-                .inputs = {RgPassAttachment{.attachment = "scene_rt",
-                    .usage = RgUsage::transferRead}}},
-        };
-        const size_t attsBefore = d.attachments.size();
-        CHECK_FALSE(decorateSsrPass(d));
-        CHECK(d.attachments.size() == attsBefore);  // 失败路径不得留下半成品附件
-        CHECK(d.passes.size() == 2);
-    }
-    // ② 无 G-buffer 附件的图（= 非 deferred 图形态）：SSR 的 deferred-only 边界（当年 D1
-    // 对等豁免拍板 forward 不跟，forward 已随刀②.2 删除，这条边界自此是唯一形态）。
-    // 跳过 = 原图不动，**不是**编译错误——门关路径与这类图都不许被
-    // 这个装饰改变。
-    {
-        auto d = ssrSkeletonGraph(SsrGBufferMode::none);
-        const size_t attsBefore = d.attachments.size();
-        CHECK_FALSE(decorateSsrPass(d));
-        CHECK(d.attachments.size() == attsBefore);
-        CHECK(d.passes.size() == 2);
-        CHECK(d.passes[1].inputs[0].attachment == std::string{"scene_hdr"});  // 未被改写
-    }
-    // ③ **半张契约表**（只有 gbuffer_position）：15.1 前半的判据只查 position，会放行并
-    //    装饰出引用 gbuffer_albedo / normal / metalrough / depth 的 pass（编译期「未知
-    //    附件」错误，图起不来）。后半判据 = 契约表**全体**存在 ⟹ 必须跳过。这条用例钉
-    //    的就是这次收紧（变异红线：判据退回「有 position 即可」→ 本行红）。
-    {
-        auto d = ssrSkeletonGraph(SsrGBufferMode::partial);
-        const size_t attsBefore = d.attachments.size();
-        CHECK_FALSE(decorateSsrPass(d));
-        CHECK(d.attachments.size() == attsBefore);
-        CHECK(d.passes.size() == 2);
-        CHECK(d.passes[1].inputs[0].attachment == std::string{"scene_hdr"});  // 未被改写
-    }
-    //    阳性配对：同一骨架把契约表配齐就必须成功（证明 ②③ 确由缺附件触发，
-    //    不是别的判据写死恒 false）。
-    {
-        auto d = ssrSkeletonGraph(SsrGBufferMode::full);
-        CHECK(decorateSsrPass(d));
-    }
-}
-
-TEST_CASE("decorateSsrPass 时序跳过：taa / ao_apply 已在图里（装饰太晚）→ false 且不动图；阳性配对") {
-    // 这条把 main_impl 的「SSR 先于 taa / ao_apply 装饰」调用序不变量变成**结构性**的。
-    // 没有它：把 decorateSsrOrThrow 挪到 taa / ao_apply 之后，图**仍然自洽**（能编译、无
-    // hazard、无 warning），只是 SSR 静默建在时域滤波之后（抖动网格不匹配 + SSR 不被
-    // 滤波），图/布局/像素三个层面都无异常——单测与冒烟全绿抓不到（phase15_plan §3.2
-    // 缺口 2，主 agent 实测）。有了它：症状变成「SSR 静默消失」= smoke --ssr 双向核对
-    // 看见 ssr RT 行消失 = 可观测。端到端兜底（aa=taa 档 SSR 开/关差分必须不同）在真
-    // shader 落地后由主 agent 执行（§3.2 缺口 1/2）。
-    // ⚠ 与 decorateAoApplyPass 的「taa 在图里就跳过」语义不同：那条是**互斥**（AO 施加
-    //   点只能有一个），本条是**时序**（SSR 与 TAA 串联，正确顺序下根本走不到跳过）。
-    // ① taa 在图里：用真实装饰器复现挪错后的图（先 decorateTaaPass 再本装饰）。注意
-    //    这张图**没有本跳过条件就能装饰成功**（锚点 = 读 taa_out 的 tonemap，G-buffer /
-    //    depth 全在）⟹ ssr 会插进 taa 与 tonemap 之间、色输入 = taa_out = 正是"建在时域
-    //    滤波之后"的坏形态——所以本用例的失败侧观察的是"坏形态没有发生"。
-    {
-        auto d = ssrSkeletonGraph(SsrGBufferMode::full);
-        REQUIRE(decorateTaaPass(d));
-        const size_t attsBefore = d.attachments.size();
-        const size_t passesBefore = d.passes.size();
-        CHECK_FALSE(decorateSsrPass(d));
-        CHECK(d.attachments.size() == attsBefore);  // 失败路径不得留下半成品附件
-        CHECK(d.passes.size() == passesBefore);
-    }
-    // ② ao_apply 在图里（aa=fsr 形态挪错）：同理，没有本条件时 ssr 会插进 ao_apply 与
-    //    tonemap 之间、色输入 = ao_applied（SSR 读了乘过 AO 的成片 = 输入口径错）。
-    {
-        auto d = ssrSkeletonGraph(SsrGBufferMode::full);
-        d.attachments.push_back(offscreenAtt("ao"));  // r8_unorm = kAoFormat
-        d.passes.insert(d.passes.begin() + 1, RgPassDesc{.name = "ao",
-            .kind = RgPassKind::drawLight, .state = "ao", .outputs = {colorOut("ao")},
-            .inputs = {sampleIn("depth")}});
-        REQUIRE(decorateAoApplyPass(d));
-        const size_t attsBefore = d.attachments.size();
-        const size_t passesBefore = d.passes.size();
-        CHECK_FALSE(decorateSsrPass(d));
-        CHECK(d.attachments.size() == attsBefore);
-        CHECK(d.passes.size() == passesBefore);
-    }
-    // ③ 阳性配对：同一 full 骨架**不**先跑 taa / ao_apply 就必须成功——证明 ①② 确由
-    //    图里已有那两个 pass 触发，不是本判据写死恒 false（形状用例即其延伸）。
-    {
-        auto d = ssrSkeletonGraph(SsrGBufferMode::full);
-        CHECK(decorateSsrPass(d));
-    }
-}
-
-TEST_CASE("decorateSsrPass 与 taa / ao_apply 可复合：装配序下链自动接成"
-          " scene_hdr → ssr_applied → {taa_out | ao_applied} → tonemap") {
-    // 顺序 = main_impl 装配序（ssr 先于 taa / ao_apply）。这条测试钉的是**可复合性**：
-    // ssr 改写消费者输入后，后续装饰再搜「首个 sampleRead 色附件」会读到 ssr_applied，
-    // 链自动接上——任何一环漂了，真机表现 = SSR 产物被下游装饰绕过（门开=门关的
-    // 逐位判据反而测不出这种"绕过后又绕回来"的巧合），所以图侧形状必须由单测钉。
-    {
-        auto d = ssrSkeletonGraph(SsrGBufferMode::full);
-        REQUIRE(decorateSsrPass(d));
-        REQUIRE(decorateTaaPass(d));
-        const size_t ssrIdx = passIndexOf(d, kSsrPassName);
-        const size_t taaIdx = passIndexOf(d, kTaaPassName);
-        const size_t toneIdx = passIndexOf(d, "tonemap");
-        REQUIRE(taaIdx != d.passes.size());
-        CHECK(ssrIdx + 1 == taaIdx);   // ssr 紧邻 taa 之前（装配序 = 图序）
-        CHECK(taaIdx + 1 == toneIdx);  // taa 紧邻 tonemap 之前（既有契约不变）
-        // ssr 恒读 scene_hdr；taa 的色输入接 ssr_applied；tonemap 接 taa_out。
-        CHECK(d.passes[ssrIdx].inputs[0].attachment == std::string{"scene_hdr"});
-        const auto& taa = d.passes[taaIdx];
-        const auto taaColor = std::ranges::find_if(taa.inputs,
-            [](const RgPassAttachment& a) { return a.usage == RgUsage::sampleRead
-                && a.attachment != "depth" && a.attachment != std::string{kTaaHistName}
-                && a.attachment != std::string{kAoName}; });
-        REQUIRE(taaColor != taa.inputs.end());
-        CHECK(taaColor->attachment == std::string{kSsrAppliedName});
-        CHECK(std::ranges::any_of(d.passes[toneIdx].inputs,
-            [&](const RgPassAttachment& a) { return a.attachment == std::string{kTaaOutName}; }));
-        const auto g = compileRenderGraph(d);
-        INFO(errOf(g));
-        REQUIRE(g.has_value());  // 全链 barrier 成立
-    }
-    // ssr → ao_apply（aa=fsr 时的真实形态：FSR 色输入 = ao_applied）。
-    {
-        auto d = ssrSkeletonGraph(SsrGBufferMode::full);
-        d.attachments.push_back(offscreenAtt("ao"));  // r8_unorm = kAoFormat
-        d.passes.insert(d.passes.begin() + 1, RgPassDesc{.name = "ao",
-            .kind = RgPassKind::drawLight, .state = "ao", .outputs = {colorOut("ao")},
-            .inputs = {sampleIn("depth")}});
-        REQUIRE(decorateSsrPass(d));
-        REQUIRE(decorateAoApplyPass(d));
-        const size_t ssrIdx = passIndexOf(d, kSsrPassName);
-        const size_t aoIdx = passIndexOf(d, kAoApplyPassName);
-        const size_t toneIdx = passIndexOf(d, "tonemap");
-        REQUIRE(aoIdx != d.passes.size());
-        CHECK(ssrIdx + 1 == aoIdx);
-        CHECK(aoIdx + 1 == toneIdx);
-        // ao_apply 的色输入 = ssr_applied（且排首位，AO 在其后）；tonemap 读 ao_applied。
-        const auto& ao = d.passes[aoIdx];
-        REQUIRE(ao.inputs.size() >= 2);
-        CHECK(ao.inputs[0].attachment == std::string{kSsrAppliedName});
-        CHECK(ao.inputs[1].attachment == std::string{kAoName});
-        CHECK(std::ranges::any_of(d.passes[toneIdx].inputs,
-            [&](const RgPassAttachment& a) {
-                return a.attachment == std::string{kAoAppliedName}; }));
-        const auto g = compileRenderGraph(d);
-        INFO(errOf(g));
-        REQUIRE(g.has_value());
-    }
-}
-
 // ============================================================================
 // 前向点光硬阴影 + 接触阴影（P2-b 起改喂 plan/ops）
 // ============================================================================
@@ -2022,11 +1790,14 @@ TEST_CASE("decorateSsrPass 与 taa / ao_apply 可复合：装配序下链自动�
 // 债-129 S3-A：装饰器不再自查「缺输入附件」（A 类跳过条件已删）
 // ============================================================================
 //
-// 【本刀改的契约】decorateTaaPass / decorateVelocityPass / decorateSsrPass 原来各有一条
-// `if (!depthAtt) return false;`、decorateAoApplyPass 原来有一条 `if (!hasAo) return false;`。
+// 【本刀改的契约】旧的 taa / velocity / ssr 三枚装饰器（`decorateTaaPass` / `decorateVelocityPass`
+// / `decorateSsrPass`，三枚都已退场）原来各有一条 `if (!depthAtt) return false;`、
+// 已退场的 `decorateAoApplyPass` 原来有一条 `if (!hasAo) return false;`。
 // 四条全删：装饰器不再替 compile 做它本来就会做的判断。
-// ⚠ P2-a（2026-12-08）起 velocity 那一枚已经退场，本组它的用例改喂 `applyPlanned(d, "velocity")`
-//   —— 契约不变：plan 同样**不**自查缺附件，借不到前驱写者时引用规范名，判定交回 compile。
+// ⚠ P2-a（2026-12-08）起 velocity、P2-c 第一半（同日）起 ssr、第二半（同日，§7 T7b1）起 taa、
+//   第三半（同日，§7 T7b2b2）起 ao_apply 四枚旧装饰器已退场，本组它们的用例改喂
+//   `applyPlanned(d, "velocity" | "ssr" | "aa.taa" | "ao_apply")` —— 契约不变：plan 同样**不**自查缺附件，
+//   借不到前驱写者时引用规范名，判定交回 compile。
 //
 // 【为什么删】旧 skip 自述的理由是「怕装饰出引用不存在附件的 pass（编译期错误，图起不来）
 // ⟹ 跳过比悬空引用保守」。但**编译错误正是本项目要的**（AGENTS §项目哲学 4：让错的东西
@@ -2093,7 +1864,8 @@ RgGraphDesc depthPresenceGraph(MissingAtt mode, bool withGBuffer) {
 }
 
 /**
- * decorateAoApplyPass 的骨架：depth 恒备（本装饰器不借 depth，但它引用的 ao pass 要读 depth；
+ * ao_apply plan 的骨架（旧 `decorateAoApplyPass` 的同名夹具，该装饰器已随 §7 T7b2b2 退场）：
+ * depth 恒备（plan 不借 depth，但它引用的 ao pass 要读 depth；
  * 且缺 depth 会让骨架图先报别的错，遮住 ao 那条消息），只切 ao 的三档存在性。
  */
 RgGraphDesc aoPresenceGraph(MissingAtt mode) {
@@ -2174,6 +1946,8 @@ bool restirAttachmentShape(const RgGraphDesc& d, std::string_view name, bool sto
 // 【两条入口的分工，用例别选错】
 //  - `applyPlanned` = `featurePlanFunction(id)` 算计划 + `applyFeaturePlan` 落图。**只管单特性的
 //    图编辑与其锚点/重名/引用校验**，不看目录次序（旧 `decorateVelocityPass` 的行为用例迁移到这条）。
+//    🔴 它住在**文件开头**那组通用夹具里（T7b1 搬的）：它只吃模块级那两个函数，而 taa 那几组用例
+//    住在它上面（组 9），旧入口删掉后也要能用这条入口。
 //  - `adoptForTest` = `adoptFeature`（目录生效判定 → `checkAdoptionOrder` → plan → 申报对账）。
 //    🔴 **次序拒绝只在这条**：S3c 起 plan 里没有 `graphDecoratedTooLate` 早退，「taa / ao_apply
 //    已在图里」由目录的 after/before + `checkAdoptionOrder` 裁决，拒绝码 = `orderConflict`。
@@ -2181,27 +1955,51 @@ bool restirAttachmentShape(const RgGraphDesc& d, std::string_view name, bool sto
 // 【为什么要一份"合法基准"runtime】`builtinIntent` 吃 RuntimeConfig，而出厂默认的 restir/nrd 门
 // 是**开**的而 `rtgiRealtime` 关 ⟹ 整份状态非法（`report.selectionRefusal` 有值）⟹ 任何 adopt
 // 都会先带回那份非法，本组想钉的次序码就永远看不到。所以显式关成合法组合（同
-// `test_render_graph_feature_compiler.cppm` 的 `baseRuntime`）。
+// `test_render_graph_feature_compiler.cppm` 的 `baseRuntime`），底座见 `legalBaseRuntime`。
+// 🔴 底座之上还要**把被 adopt 的那枚开关打开**（`velocityRuntime` / `ssrRuntime`）：adopt 的
+// 第一道门是生效判定，没开就只回 `featureNotActive`。P2-c 第一半（§7 T7a，ssr 退场）起本文件
+// 有两枚这样的特性，环境按 id 选（`adoptEnvFor`），一份环境只服务一枚。
 
-/** 所有能力都可用（本组不考能力门，只考次序与锚点）。 */
-RgCapability allCapabilities() {
-	RgCapability capability;
-	for (uint8_t i = 0; i < static_cast<uint8_t>(RgCapabilityKey::count); ++i)
-		capability.set(static_cast<RgCapabilityKey>(i), true);
-	return capability;
-}
-
-/** 合法基准 runtime：restir/nrd 门显式关；速度场两枚按档位开。 */
-RuntimeConfig velocityRuntime(bool objectMotion = true) {
+/**
+ * 合法基准 runtime 的**公共底座**：restir / nrd 四道门显式关（出厂默认是开的而
+ * `rtgiRealtime` 关 ⟹ 整份状态非法）。各特性在这份底座上只加自己那一格，
+ * 免得每加一枚退到 plan 的特性就抄一遍 catalog/state 构造。
+ */
+RuntimeConfig legalBaseRuntime() {
 	RuntimeConfig runtime;
 	runtime.rtgiRestir = false;
 	runtime.rtgiRestirSpatial = false;
 	runtime.rtgiNrdShape = false;
 	runtime.rtgiNrdSplitTail = false;
 	runtime.rtgiSkyNee = false;
+	return runtime;
+}
+
+/** 合法基准 + 速度场两枚按档位开（所有能力都可用：本组不考能力门，只考次序与锚点）。 */
+RuntimeConfig velocityRuntime(bool objectMotion = true) {
+	auto runtime = legalBaseRuntime();
 	runtime.velocityField = true;
 	runtime.velocityObjectMotion = objectMotion;
 	return runtime;
+}
+
+/**
+ * 合法基准 + ssr 生效（P2-c 第一半 / §7 T7a 加）。🔴 生效判定是 `adoptFeature` 的**第一道门**
+ * （`featureActiveRefusal`）：runtime 没开它就只回 `featureNotActive`，本组要钉的
+ * `orderConflict` 永远看不到 ⟹ 次序用例必须配一份"该特性确实生效"的 runtime。
+ */
+RuntimeConfig ssrRuntime() {
+	auto runtime = legalBaseRuntime();
+	runtime.ssrEnabled = true;
+	return runtime;
+}
+
+/** 所有能力都可用（同上：本组不考能力门）。 */
+RgCapability allCapabilities() {
+	RgCapability capability;
+	for (uint8_t i = 0; i < static_cast<uint8_t>(RgCapabilityKey::count); ++i)
+		capability.set(static_cast<RgCapabilityKey>(i), true);
+	return capability;
 }
 
 /** `adoptFeature` 要的四个入参（一次造好，逐用例复用）。 */
@@ -2212,26 +2010,38 @@ struct AdoptEnv {
 	RgResolutionReport report;
 };
 
-/** 造「速度场生效 + 能力齐」的 adopt 环境。 */
-AdoptEnv makeVelocityEnv() {
+/** 由一份 runtime 造 adopt 环境（能力全开；非法组合的口径见 `legalBaseRuntime`）。 */
+AdoptEnv makeAdoptEnv(const RuntimeConfig& runtime) {
 	AdoptEnv env;
 	env.catalog = builtinFeatureCatalog();
-	env.state = builtinIntent(velocityRuntime(), ShadowConfig{});
+	env.state = builtinIntent(runtime, ShadowConfig{});
 	env.capability = allCapabilities();
 	env.report = resolve(env.state, env.catalog, env.capability);
 	return env;
 }
 
-/** 按特性 id 走 plan/ops 落图（= 旧 `decorateXxx` 的行为面，但拒绝是有码的结构化结果）。 */
-RgRefusal applyPlanned(RgGraphDesc& desc, std::string_view feature) {
-	const auto fn = featurePlanFunction(feature);
-	REQUIRE(fn != nullptr);
-	return applyFeaturePlan(desc, fn(desc, RgPlanInput{}));
+/**
+ * 按特性 id 取「该特性已生效 + 其余门合法」的那份 adopt 环境。
+ * ⚠ 一份环境只服务一枚特性：拿 velocity 的环境 adopt ssr 会先撞 `featureNotActive`。
+ *   🔴 **本文件只登记"次序用例要吃 adopt 的那枚特性"**：T7b1 的 taa 没有在这里加行，因为本文件
+ *   的 late 图夹具只要"taa 已在图里"这个**前置形态**（喂 `applyPlanned` 即可），被拒的是
+ *   velocity / ssr 那两枚 adopt，不是 taa 自己。`aa.taa` 的目录入口另有两处覆盖：
+ *   `test_render_graph_features.cppm` 的 provenance 组（`adoptFeature("aa.taa")` + 申报对账）与
+ *   `test_render_graph_feature_compiler.cppm` 的 S3c 组（`compileFeatures` 落 taa 后再 adopt ssr
+ *   撞 `orderConflict`）。ao_apply 自 §7 T7b2b2 退场后**也没有在本文件加行**：它的「taa 在图里」
+ *   是住在 `planAoApply` 本体的**互斥**判点（本文件用 `applyPlanned` 就钉得到），而它的**目录**
+ *   次序面（`ao_apply.after∋{ssr,velocity,velocity_skinned}`）由 `tests/test_render_graph_order.cppm`
+ *   的矩阵整段承担。要在这里补 adopt 用例才需要加行，届时**不要**再抄一份 catalog/state 构造。
+ */
+const AdoptEnv& adoptEnvFor(std::string_view feature) {
+	static const AdoptEnv velocityEnv = makeAdoptEnv(velocityRuntime());
+	static const AdoptEnv ssrEnv = makeAdoptEnv(ssrRuntime());
+	return feature == "ssr" ? ssrEnv : velocityEnv;
 }
 
 /** 走目录入口落图（次序拒绝 = `orderConflict` 只从这里出）。 */
 RgRefusal adoptForTest(RgGraphDesc& desc, std::string_view feature) {
-	static const AdoptEnv env = makeVelocityEnv();
+	const AdoptEnv& env = adoptEnvFor(feature);
 	return adoptFeature(desc, env.catalog, env.state, env.report, feature);
 }
 
@@ -2604,6 +2414,346 @@ TEST_CASE("contact_shadow.ss 借不到前驱 depth 写者 = 结构化拒绝（mi
 	const auto g = compileRenderGraph(rt);
 	INFO(errOf(g));
 	REQUIRE(g.has_value());
+}
+
+// ============================================================================
+// P2-c 第一半（2026-12-08，长程计划 §7 T7a）：SSR —— plan/ops 落图的形状与拒绝面
+// ============================================================================
+//
+// 【迁移前后对照（判据不许缩水）】这四组原来直接调 `decorateSsrPass`（函数连同主接口声明已删）。
+// 现在按**两条入口**分开喂（分工见上面 P2-a 那段：plan 不管目录次序，两半不能混）：
+//  ① 形状 / 图形态拒绝 / 与 taa·ao_apply 复合 = `applyPlanned(d, "ssr")`
+//     （`featurePlanFunction("ssr")` → `planSsr` + `applyFeaturePlan`）。旧函数的
+//     「两附件 + trace/apply 两 pass + 换消费者色输入」逐条还在，只是入口换了；
+//     旧函数 `return false` 表达的两种「图不支持」（无成片消费者 / 契约表不齐）现在是
+//     **带码的**结构化拒绝（`missingRole` + anchor `sceneColor` / `gbuffer`）
+//     ⟹ 迁移后在这里**多**钉了拒绝码 / feature / anchor 三格。
+//  ② 时序（「taa / ao_apply 已在图里」）= `adoptForTest(d, "ssr")` 的 `orderConflict`。
+//     🔴 这条**不能**喂 `applyPlanned`：S3c 的裁决是次序不住 plan，直接落图的坏形态（ssr 夹在
+//     taa 与 tonemap 之间、吃不到时域滤波）照样落成功 —— 谁把这条改成 plan 入口，谁就把
+//     「挪错装配序」重新变回无人可观测（本节段头记着那个形态）。
+//  ③ 缺 depth 照插、判定交回 compile 那条换契约（债-129 S3-A）不在本组，见下面
+//     「债-129 S3-A 新契约（ssr）」那条，它同批改喂 `applyPlanned`。
+//
+// 断言里的附件名/pass 名仍写字面量（不吃实现常量）—— 断言独立于实现，常量漂了测试要红。
+
+TEST_CASE("ssr plan 产物形状（15.3B 双 pass）：trace+apply 附件与 pass + 次序 + 唯一色输入改写 + 整图可编译") {
+    auto d = ssrSkeletonGraph(SsrGBufferMode::full);
+    REQUIRE_FALSE(applyPlanned(d, "ssr").refused());
+
+    // 附件两张：ssr_trace = offscreen rgba16_sfloat + **extentScale 0.5**（半分辨率档，
+    // 口径 = scaleRtExtent，执行器装配与 renderRectFor 都消费它）；ssr_applied = offscreen
+    // rgba16_sfloat + extentScale 0（跟随渲染网格——它的消费者 tonemap/taa/ao_apply 都在
+    // 渲染网格上工作）。与 scene_hdr **同格式**是「SSR 未作用像素逐位 = 门关」的必要非
+    // 充分条件：格式不同则 apply 的直通早退路径连"原值写回"都不成立。
+    const auto itTrace = std::ranges::find(d.attachments, std::string{kSsrTraceName},
+        &RgAttachmentDesc::name);
+    REQUIRE(itTrace != d.attachments.end());
+    CHECK(itTrace->kind == RgAttachmentKind::offscreen);
+    CHECK(itTrace->format == "rgba16_sfloat");
+    CHECK(itTrace->extentScale == 0.5f);
+    const auto it = std::ranges::find(d.attachments, std::string{kSsrAppliedName},
+        &RgAttachmentDesc::name);
+    REQUIRE(it != d.attachments.end());
+    CHECK(it->kind == RgAttachmentKind::offscreen);
+    CHECK(it->format == std::string{kSsrAppliedFormat});
+    CHECK(it->format == "rgba16_sfloat");
+    CHECK(it->extentScale == 0.0f);
+
+    // pass 序：trace → apply → tonemap（两 pass 一起插在消费者前，trace 紧邻 apply 前；
+    // 变异红线：apply 先插 trace 后插 = apply 在自己的上游采自己还没人写的 ssr_trace，
+    // 编译期「读先于写」即错；插到 tonemap 之后 = 反射永远上不了屏）。
+    const size_t traceIdx = passIndexOf(d, kSsrTracePassName);
+    const size_t ssrIdx = passIndexOf(d, kSsrPassName);
+    const size_t toneIdx = passIndexOf(d, "tonemap");
+    REQUIRE(traceIdx != d.passes.size());
+    REQUIRE(ssrIdx != d.passes.size());
+    CHECK(traceIdx + 1 == ssrIdx);
+    CHECK(ssrIdx + 1 == toneIdx);
+    CHECK(d.passes[traceIdx].kind == RgPassKind::drawLight);
+    CHECK(d.passes[traceIdx].state == std::string{kSsrTracePassName});
+    CHECK(d.passes[ssrIdx].kind == RgPassKind::drawLight);
+    CHECK(d.passes[ssrIdx].state == std::string{kSsrPassName});
+
+    // trace pass 的边：输出 = ssr_trace 且 **clear 全零**（premultiplied 契约的零元：
+    // 「未写到的 texel」与「早退写入的 texel」必须同值）。输入 = **六项定序**（15.1 后半
+    // (a) 契约：成片 + 四个 G-buffer 通道 + 深度，全部 sampleRead）。顺序本身就是契约，
+    // 两处各有名堂：
+    //  ① 色恒排首位——`sampledColorName` 取「首个 sampleRead 色附件」，而 gbuffer_* 四个
+    //     也全是色附件，任何一个排到 scene_hdr 之前，下游 taa / ao_apply 装饰就会把
+    //     G-buffer 误认成场景色（本断言钉这条纪律，变异红线：把任一 gbuffer 输入插到
+    //     首位 → 本行红）。
+    //  ② G-buffer 按契约表序、depth 垫尾——输入序 = barrier 发射序（plan 侧注释）。
+    const auto& trace = d.passes[traceIdx];
+    REQUIRE(trace.outputs.size() == 1);
+    CHECK(trace.outputs[0].attachment == std::string{kSsrTraceName});
+    CHECK(trace.outputs[0].usage == RgUsage::colorWrite);
+    CHECK(trace.outputs[0].clear.color == std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f});
+    REQUIRE(trace.inputs.size() == 6);
+    CHECK(trace.inputs[0].attachment == std::string{"scene_hdr"});
+    CHECK(trace.inputs[1].attachment == std::string{"gbuffer_albedo"});
+    CHECK(trace.inputs[2].attachment == std::string{"gbuffer_normal"});
+    CHECK(trace.inputs[3].attachment == std::string{"gbuffer_position"});
+    CHECK(trace.inputs[4].attachment == std::string{"gbuffer_metalrough"});
+    CHECK(trace.inputs[5].attachment == std::string{"depth"});
+    for (const auto& in : trace.inputs)
+        CHECK(in.usage == RgUsage::sampleRead);
+    // emissive 不被 SSR 消费 ⟹ 不得声明读边（变异红线：inputs 循环不排 emissive → 红）。
+    CHECK_FALSE(std::ranges::any_of(trace.inputs, [](const RgPassAttachment& a) {
+        return a.attachment == std::string{"gbuffer_emissive"}; }));
+
+    // apply pass 的边：输出 = ssr_applied；输入 = **三项定序** [scene_hdr, ssr_trace,
+    // gbuffer_metalrough]——成片排首位（直通早退要 Load 它 + 下游装饰器认色），ssr_trace
+    // 第二（本帧 trace 刚写 → CAO→ShaderReadOnly barrier 由这条声明生成），metalrough
+    // 第三（模糊半径自变量）。变异红线：ssr_trace 排到 scene_hdr 前 → 下游认错场景色。
+    const auto& ssr = d.passes[ssrIdx];
+    REQUIRE(ssr.outputs.size() == 1);
+    CHECK(ssr.outputs[0].attachment == std::string{kSsrAppliedName});
+    CHECK(ssr.outputs[0].usage == RgUsage::colorWrite);
+    REQUIRE(ssr.inputs.size() == 3);
+    CHECK(ssr.inputs[0].attachment == std::string{"scene_hdr"});
+    CHECK(ssr.inputs[1].attachment == std::string{kSsrTraceName});
+    CHECK(ssr.inputs[2].attachment == std::string{"gbuffer_metalrough"});
+    for (const auto& in : ssr.inputs)
+        CHECK(in.usage == RgUsage::sampleRead);
+
+    // 消费者的色输入换成 ssr_applied，且**不再**直接读 scene_hdr（变异红线：漏 `redirectInput`
+    // = apply 白跑、tonemap 读旧成片；真机表现 = 门开画面仍正确但 pass 是死代码）。
+    const auto& tone = d.passes[toneIdx];
+    CHECK(std::ranges::any_of(tone.inputs, [&](const RgPassAttachment& a) {
+        return a.attachment == std::string{kSsrAppliedName} && a.usage == RgUsage::sampleRead; }));
+    CHECK_FALSE(std::ranges::any_of(tone.inputs,
+        [&](const RgPassAttachment& a) { return a.attachment == "scene_hdr"; }));
+
+    // 整图能编译（阳性锚点：落图产物必须自洽）+ 各读边真的生成 barrier：
+    // trace pass 对 scene_hdr / gbuffer_normal / depth 都是读（→ShaderReadOnly）、对
+    // ssr_trace 是写（→ColorAttachmentOptimal）；apply 对 ssr_trace 是读（**跨 pass
+    // 依赖的正身**：这条 barrier 不存在 = apply 读到的内容无保证）；tonemap 对 ssr_applied
+    // 是读。normal 与 depth 这两条是 (a) 的正身：读边不声明进图，真 shader 采样它们的布局
+    // 保证就来自"没人中途写它"的巧合而非图（变异红线：删掉 plan 里的对应输入 → 本段红）。
+    const auto g = compileRenderGraph(d);
+    INFO(errOf(g));
+    REQUIRE(g.has_value());
+    const auto* ssrRead = barrierFor(g->passes[traceIdx], slotOf(*g, "scene_hdr"));
+    REQUIRE(ssrRead != nullptr);
+    CHECK(ssrRead->newLayout == vk::ImageLayout::eShaderReadOnlyOptimal);
+    const auto* ssrGb = barrierFor(g->passes[traceIdx], slotOf(*g, "gbuffer_normal"));
+    REQUIRE(ssrGb != nullptr);
+    CHECK(ssrGb->newLayout == vk::ImageLayout::eShaderReadOnlyOptimal);
+    const auto* ssrDepth = barrierFor(g->passes[traceIdx], slotOf(*g, "depth"));
+    REQUIRE(ssrDepth != nullptr);
+    CHECK(ssrDepth->newLayout == vk::ImageLayout::eShaderReadOnlyOptimal);
+    const auto* traceWrite = barrierFor(g->passes[traceIdx], slotOf(*g, std::string{kSsrTraceName}));
+    REQUIRE(traceWrite != nullptr);
+    CHECK(traceWrite->newLayout == vk::ImageLayout::eColorAttachmentOptimal);
+    const auto* applyTraceRead = barrierFor(g->passes[ssrIdx], slotOf(*g, std::string{kSsrTraceName}));
+    REQUIRE(applyTraceRead != nullptr);
+    CHECK(applyTraceRead->newLayout == vk::ImageLayout::eShaderReadOnlyOptimal);
+    // apply 对 scene_hdr 的读**不产生 barrier**是正确行为：trace 已把它带进
+    // ShaderReadOnlyOptimal，barrier 按布局迁移去重（apply 的读边声明仍必须存在——
+    // 上面 inputs[0] 的断言钉的是它，barrier 判据在这里钉反而是过度规定）。
+    CHECK(barrierFor(g->passes[ssrIdx], slotOf(*g, "scene_hdr")) == nullptr);
+    const auto* ssrWrite = barrierFor(g->passes[ssrIdx], slotOf(*g, std::string{kSsrAppliedName}));
+    REQUIRE(ssrWrite != nullptr);
+    CHECK(ssrWrite->newLayout == vk::ImageLayout::eColorAttachmentOptimal);
+    const auto* toneRead = barrierFor(g->passes[toneIdx], slotOf(*g, std::string{kSsrAppliedName}));
+    REQUIRE(toneRead != nullptr);
+    CHECK(toneRead->newLayout == vk::ImageLayout::eShaderReadOnlyOptimal);
+}
+
+TEST_CASE("ssr plan 的图形态拒绝：blit 上屏变体 / G-buffer 契约表不全（无表与半表）→ missingRole 且不动图；阳性配对防门槛恒 false") {
+    // 旧函数在这两种形态下只有 `return false`（什么也没说）；plan 必须说清**是哪条判据**没过，
+    // 且拒绝是原子的：整图形状指纹一个字节都不许变（比旧用例只数附件/pass 数严）。
+    // ① blit 变体（offscreen DIAG 路线）：消费者判据不命中（transferRead ≠ sampleRead）。
+    {
+        RgGraphDesc d;
+        d.attachments = {swapchainAtt(), depthAtt(), offscreenAtt("scene_rt", "rgba16_sfloat"),
+            offscreenAtt("gbuffer_position", "rgba32_sfloat")};
+        d.passes = {
+            RgPassDesc{.name = "opaque", .kind = RgPassKind::drawMesh, .state = "opaque",
+                .drawSource = "opaque", .outputs = {colorOut("scene_rt"), depthOut("depth")}},
+            RgPassDesc{.name = "composite", .kind = RgPassKind::blit,
+                .outputs = {RgPassAttachment{.attachment = "swapchain",
+                    .usage = RgUsage::transferWrite}},
+                .inputs = {RgPassAttachment{.attachment = "scene_rt",
+                    .usage = RgUsage::transferRead}}},
+        };
+        const size_t attsBefore = d.attachments.size();
+        const auto shapeBefore = graphShape(d);
+        const auto refusal = applyPlanned(d, "ssr");
+        CHECK(refusal.code == RgRefusalCode::missingRole);
+        CHECK(refusal.feature == "ssr");
+        CHECK(refusal.anchor == "sceneColor");  // 缺的角色 = 成片消费者，不是 G-buffer
+        CHECK(d.attachments.size() == attsBefore);  // 失败路径不得留下半成品附件
+        CHECK(d.passes.size() == 2);
+        CHECK(graphShape(d) == shapeBefore);
+    }
+    // ② 无 G-buffer 附件的图（= 非 deferred 图形态）：SSR 的 deferred-only 边界（当年 D1
+    // 对等豁免拍板 forward 不跟，forward 已随刀②.2 删除，这条边界自此是唯一形态）。
+    // 拒绝 = 原图不动，**不是**编译错误——门关路径与这类图都不许被这条落图改变。
+    {
+        auto d = ssrSkeletonGraph(SsrGBufferMode::none);
+        const size_t attsBefore = d.attachments.size();
+        const auto shapeBefore = graphShape(d);
+        const auto refusal = applyPlanned(d, "ssr");
+        CHECK(refusal.code == RgRefusalCode::missingRole);
+        CHECK(refusal.anchor == "gbuffer");  // 缺的角色 = 契约表，与 ① 分得开（两码不许塌一格）
+        CHECK(d.attachments.size() == attsBefore);
+        CHECK(d.passes.size() == 2);
+        CHECK(d.passes[1].inputs[0].attachment == std::string{"scene_hdr"});  // 未被改写
+        CHECK(graphShape(d) == shapeBefore);
+    }
+    // ③ **半张契约表**（只有 gbuffer_position）：15.1 前半的判据只查 position，会放行并
+    //    落出引用 gbuffer_albedo / normal / metalrough / depth 的 pass（编译期「未知
+    //    附件」错误，图起不来）。后半判据 = 契约表**全体**存在 ⟹ 必须拒。这条用例钉
+    //    的就是这次收紧（变异红线：判据退回「有 position 即可」→ 本行红）。
+    //    🔴 注意它与 compile 的分工：`emissive` 不被任何 pass 引用 ⟹ 缺了它 compile **照样放行**，
+    //    所以这条只能由 plan 拒（判据本体与"查全表"的理由 → `rgGBufferContractHeld` 的接口注释）。
+    {
+        auto d = ssrSkeletonGraph(SsrGBufferMode::partial);
+        const size_t attsBefore = d.attachments.size();
+        const auto shapeBefore = graphShape(d);
+        const auto refusal = applyPlanned(d, "ssr");
+        CHECK(refusal.code == RgRefusalCode::missingRole);
+        CHECK(refusal.anchor == "gbuffer");
+        CHECK(d.attachments.size() == attsBefore);
+        CHECK(d.passes.size() == 2);
+        CHECK(d.passes[1].inputs[0].attachment == std::string{"scene_hdr"});  // 未被改写
+        CHECK(graphShape(d) == shapeBefore);
+    }
+    //    阳性配对：同一骨架把契约表配齐就必须落得成（证明 ②③ 确由缺附件触发，
+    //    不是别的判据写死恒拒）。
+    {
+        auto d = ssrSkeletonGraph(SsrGBufferMode::full);
+        CHECK_FALSE(applyPlanned(d, "ssr").refused());
+    }
+}
+
+TEST_CASE("ssr 落图次序（目录判据）：taa / ao_apply 已在图里 → orderConflict 且不动图；装配序阳性配对") {
+    // 这条把装配层的「SSR 先于 taa / ao_apply 落图」次序不变量变成**结构性**的。
+    // 没有它：把 ssr 挪到 taa / ao_apply 之后，图**仍然自洽**（能编译、无 hazard、无
+    // warning），只是 SSR 静默建在时域滤波之后（抖动网格不匹配 + SSR 不被滤波），图/布局/
+    // 像素三个层面都无异常——单测与冒烟全绿抓不到（phase15_plan §3.2 缺口 2，主 agent 实测）。
+    // 有了它：症状变成「SSR 静默消失」= smoke --ssr 双向核对看见 ssr RT 行消失 = 可观测。
+    // 🔴 入口 = `adoptForTest`（= `adoptFeature`），**不是** `applyPlanned`：S3c 起次序不住 plan
+    //   （`planSsr` 里没有 `graphDecoratedTooLate` 早退），拦它的是目录申报
+    //   （`aa.taa.after` / `ao_apply.after` 都含 `ssr`）+ `checkAdoptionOrder`。
+    // ⚠ 与 ao_apply 那条「taa 在图里就跳过」的**互斥**判点语义不同（判点今天住在 `planAoApply`
+    //   本体，旧装饰器已随 §7 T7b2b2 退场）：那条是**互斥**（AO 施加点只能有一个），
+    //   本条是**时序**（SSR 与 TAA 串联，正确顺序下根本走不到拒绝）。
+    // ① taa 在图里：用**真实落图入口**复现挪错后的图（先落 taa plan 再 adopt ssr），比手搓
+    //    一个"看起来像"的图更硬。⚠ 这张图**没有次序判据也能落图**（锚点 = 读 taa_out 的
+    //    tonemap，G-buffer / depth 全在）⟹ ssr 会插进 taa 与 tonemap 之间、色输入 = taa_out
+    //    = 正是"建在时域滤波之后"的坏形态——所以本用例的失败侧观察的是"坏形态没有发生"。
+    {
+        auto d = ssrSkeletonGraph(SsrGBufferMode::full);
+        REQUIRE_FALSE(applyPlanned(d, "aa.taa").refused());  // taa 已在图里（T7b1 起走 plan/ops）
+        REQUIRE(graphDecoratedTooLate(d));  // 旧轨谓词也为真（两轨同判见下面那条用例）
+        const size_t attsBefore = d.attachments.size();
+        const size_t passesBefore = d.passes.size();
+        const auto shapeBefore = graphShape(d);
+        const auto refusal = adoptForTest(d, "ssr");
+        CHECK(refusal.code == RgRefusalCode::orderConflict);
+        CHECK(refusal.feature == "ssr");
+        CHECK(refusal.anchor == "aa.taa");  // 点名是哪一枚的申报被违反（装配层的消息由码生成）
+        CHECK(d.attachments.size() == attsBefore);  // 失败路径不得留下半成品附件
+        CHECK(d.passes.size() == passesBefore);      // 也不得留下半个 pass
+        CHECK(graphShape(d) == shapeBefore);
+    }
+    // ② ao_apply 在图里（aa=fsr 形态挪错）：同理，没有判据时 ssr 会插进 ao_apply 与
+    //    tonemap 之间、色输入 = ao_applied（SSR 读了乘过 AO 的成片 = 输入口径错）。
+    //    这一半与 ① **分开钉**：目录里 `aa.taa.after` 与 `ao_apply.after` 是两条申报，
+    //    删掉任一条只该红对应那一半。
+    {
+        auto d = ssrSkeletonGraph(SsrGBufferMode::full);
+        d.attachments.push_back(offscreenAtt("ao"));  // r8_unorm = kAoFormat
+        d.passes.insert(d.passes.begin() + 1, RgPassDesc{.name = "ao",
+            .kind = RgPassKind::drawLight, .state = "ao", .outputs = {colorOut("ao")},
+            .inputs = {sampleIn("depth")}});
+        REQUIRE_FALSE(applyPlanned(d, "ao_apply").refused());  // ao_apply 已在图里（§7 T7b2b2 起走 plan/ops）
+        REQUIRE(graphDecoratedTooLate(d));
+        const size_t attsBefore = d.attachments.size();
+        const size_t passesBefore = d.passes.size();
+        const auto shapeBefore = graphShape(d);
+        const auto refusal = adoptForTest(d, "ssr");
+        CHECK(refusal.code == RgRefusalCode::orderConflict);
+        CHECK(refusal.anchor == "ao_apply");
+        CHECK(d.attachments.size() == attsBefore);
+        CHECK(d.passes.size() == passesBefore);
+        CHECK(graphShape(d) == shapeBefore);
+    }
+    // ③ 阳性配对：同一 full 骨架**不**先跑 taa / ao_apply 就必须落图成功，且落点 = 紧贴
+    //    tonemap 之前——证明 ①② 确由图里已有那两个 pass 触发，不是判据写死恒拒（形状用例
+    //    即其延伸）。
+    {
+        auto d = ssrSkeletonGraph(SsrGBufferMode::full);
+        CHECK_FALSE(graphDecoratedTooLate(d));
+        REQUIRE_FALSE(adoptForTest(d, "ssr").refused());
+        CHECK(passIndexOf(d, kSsrPassName) + 1 == passIndexOf(d, "tonemap"));
+    }
+}
+
+TEST_CASE("ssr plan 与 taa / ao_apply 可复合：装配序下链自动接成"
+          " scene_hdr → ssr_applied → {taa_out | ao_applied} → tonemap") {
+    // 顺序 = 装配序（ssr 先于 taa / ao_apply）。这条测试钉的是**可复合性**：ssr 改写消费者
+    // 输入后，后续装饰再搜「首个 sampleRead 色附件」会读到 ssr_applied，链自动接上——
+    // 任何一环漂了，真机表现 = SSR 产物被下游装饰绕过（门开=门关的逐位判据反而测不出这种
+    // "绕过后又绕回来"的巧合），所以图侧形状必须由单测钉。
+    // 🔴 链上三枚今天**同轨**：ssr（§7 T7a）、taa（§7 T7b1）、ao_apply（§7 T7b2b2）的旧装饰器都已
+    //   退场，本用例喂的全是 `applyPlanned` ⟹ 它钉的就是出厂图真实的链形态（旧版本这里曾是
+    //   「两枚新轨 + 一枚旧轨」的复合，那种过渡形态已不存在）。
+    {
+        auto d = ssrSkeletonGraph(SsrGBufferMode::full);
+        REQUIRE_FALSE(applyPlanned(d, "ssr").refused());
+        REQUIRE_FALSE(applyPlanned(d, "aa.taa").refused());
+        const size_t ssrIdx = passIndexOf(d, kSsrPassName);
+        const size_t taaIdx = passIndexOf(d, kTaaPassName);
+        const size_t toneIdx = passIndexOf(d, "tonemap");
+        REQUIRE(taaIdx != d.passes.size());
+        CHECK(ssrIdx + 1 == taaIdx);   // ssr 紧邻 taa 之前（装配序 = 图序）
+        CHECK(taaIdx + 1 == toneIdx);  // taa 紧邻 tonemap 之前（既有契约不变）
+        // ssr 恒读 scene_hdr；taa 的色输入接 ssr_applied；tonemap 接 taa_out。
+        CHECK(d.passes[ssrIdx].inputs[0].attachment == std::string{"scene_hdr"});
+        const auto& taa = d.passes[taaIdx];
+        const auto taaColor = std::ranges::find_if(taa.inputs,
+            [](const RgPassAttachment& a) { return a.usage == RgUsage::sampleRead
+                && a.attachment != "depth" && a.attachment != std::string{kTaaHistName}
+                && a.attachment != std::string{kAoName}; });
+        REQUIRE(taaColor != taa.inputs.end());
+        CHECK(taaColor->attachment == std::string{kSsrAppliedName});
+        CHECK(std::ranges::any_of(d.passes[toneIdx].inputs,
+            [&](const RgPassAttachment& a) { return a.attachment == std::string{kTaaOutName}; }));
+        const auto g = compileRenderGraph(d);
+        INFO(errOf(g));
+        REQUIRE(g.has_value());  // 全链 barrier 成立
+    }
+    // ssr → ao_apply（aa=fsr 时的真实形态：FSR 色输入 = ao_applied）。
+    {
+        auto d = ssrSkeletonGraph(SsrGBufferMode::full);
+        d.attachments.push_back(offscreenAtt("ao"));  // r8_unorm = kAoFormat
+        d.passes.insert(d.passes.begin() + 1, RgPassDesc{.name = "ao",
+            .kind = RgPassKind::drawLight, .state = "ao", .outputs = {colorOut("ao")},
+            .inputs = {sampleIn("depth")}});
+        REQUIRE_FALSE(applyPlanned(d, "ssr").refused());
+        REQUIRE_FALSE(applyPlanned(d, "ao_apply").refused());  // §7 T7b2b2 起 ao_apply 也走 plan/ops
+        const size_t ssrIdx = passIndexOf(d, kSsrPassName);
+        const size_t aoIdx = passIndexOf(d, kAoApplyPassName);
+        const size_t toneIdx = passIndexOf(d, "tonemap");
+        REQUIRE(aoIdx != d.passes.size());
+        CHECK(ssrIdx + 1 == aoIdx);
+        CHECK(aoIdx + 1 == toneIdx);
+        // ao_apply 的色输入 = ssr_applied（且排首位，AO 在其后）；tonemap 读 ao_applied。
+        const auto& ao = d.passes[aoIdx];
+        REQUIRE(ao.inputs.size() >= 2);
+        CHECK(ao.inputs[0].attachment == std::string{kSsrAppliedName});
+        CHECK(ao.inputs[1].attachment == std::string{kAoName});
+        CHECK(std::ranges::any_of(d.passes[toneIdx].inputs,
+            [&](const RgPassAttachment& a) {
+                return a.attachment == std::string{kAoAppliedName}; }));
+        const auto g = compileRenderGraph(d);
+        INFO(errOf(g));
+        REQUIRE(g.has_value());
+    }
 }
 
 TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾追加** rtgi_diffuse_full，"
@@ -3876,17 +4026,20 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 }
 
 TEST_CASE("债-129 S3-A 新契约（taa）：缺 depth 照插，compile 硬失败且消息点名 'depth'；补齐则成功") {
-	// ① 附件名不在表里 → 装饰器照插（旧行为 = return false + main_impl warn + TAA 静默不生效）
+	// P2-c 第二半（长程计划 §7 T7b1）起入口换成 plan/ops（旧装饰器已删）：这条契约**没有变**——
+	// `planTaa` 也不自查「缺输入附件」，借不到前驱写者时引用规范名 `depth`（且**不**发
+	// patchStoreOp），判定交回 compileRenderGraph。
+	// ① 附件名不在表里 → 照插（旧行为 = return false + main_impl warn + TAA 静默不生效）
 	auto d = depthPresenceGraph(MissingAtt::missing, /*withGBuffer=*/false);
-	REQUIRE(decorateTaaPass(d));
+	REQUIRE_FALSE(applyPlanned(d, "aa.taa").refused());
 	expectCompileFailNaming(d, "pass 'taa'", "unknown attachment 'depth'");
 	// ② 名在表里但插入点前无人写 → 走第二条拒绝路径（同样是硬失败，不是降级）
 	auto d2 = depthPresenceGraph(MissingAtt::unwritten, /*withGBuffer=*/false);
-	REQUIRE(decorateTaaPass(d2));
+	REQUIRE_FALSE(applyPlanned(d2, "aa.taa").refused());
 	expectCompileFailNaming(d2, "pass 'taa'", "reads 'depth' before any write in the frame");
 	// ③ 阳性锚点：附件 + 写者齐备 → compile 必须成功
 	auto d3 = depthPresenceGraph(MissingAtt::present, /*withGBuffer=*/false);
-	REQUIRE(decorateTaaPass(d3));
+	REQUIRE_FALSE(applyPlanned(d3, "aa.taa").refused());
 	expectCompileOk(d3);
 }
 
@@ -3907,36 +4060,40 @@ TEST_CASE("债-129 S3-A 新契约（velocity）：缺 depth 照插，compile 硬
 }
 
 TEST_CASE("债-129 S3-A 新契约（ssr）：缺 depth 照插，compile 硬失败点名 'depth'（报错落在 ssr_trace）") {
-	// withGBuffer = true：ssr 的跳过条件 3（契约表全体存在 = D 类）按裁决保留，不给全表则
-	// 装饰器在 depth 之前就 return false 了，本组判据空转。
+	// P2-c 第一半起入口换成 plan/ops（旧装饰器已删）：这条契约**没有变**——`planSsr` 也**不**自查
+	// 缺附件，借不到前驱写者时引用规范名 `depth`（且**不**发 patchStoreOp），判定交回 compile。
+	// withGBuffer = true：ssr 的「契约表全体存在」那条（现 = `missingRole` / anchor `gbuffer`）按
+	// 裁决保留，不给全表则 plan 在 depth 之前就拒了，本组判据空转。
 	// ⚠ 报错的 pass 是 **ssr_trace**（trace 才读 depth，apply 不读）——needle 写错成 'ssr'
 	//   会一直红，别以为是判据坏了。
 	auto d = depthPresenceGraph(MissingAtt::missing, /*withGBuffer=*/true);
-	REQUIRE(decorateSsrPass(d));
+	REQUIRE_FALSE(applyPlanned(d, "ssr").refused());
 	expectCompileFailNaming(d, "pass 'ssr_trace'", "unknown attachment 'depth'");
 	auto d2 = depthPresenceGraph(MissingAtt::unwritten, /*withGBuffer=*/true);
-	REQUIRE(decorateSsrPass(d2));
+	REQUIRE_FALSE(applyPlanned(d2, "ssr").refused());
 	expectCompileFailNaming(d2, "pass 'ssr_trace'",
 		"reads 'depth' before any write in the frame");
 	// ③ 阳性锚点：契约表 + depth 附件 + depth 写者齐备 → compile 必须成功
 	auto d3 = depthPresenceGraph(MissingAtt::present, /*withGBuffer=*/true);
-	REQUIRE(decorateSsrPass(d3));
+	REQUIRE_FALSE(applyPlanned(d3, "ssr").refused());
 	expectCompileOk(d3);
 }
 
 TEST_CASE("债-129 S3-A 新契约（ao_apply）：缺 ao 照插，compile 硬失败且消息点名 'ao'（非 ao_applied）") {
-	// ① 缺附件 → 照插（本装饰器引用的本来就是常量名 kAoName，判定交回 compile）
+	// 🔴 入口 = `applyPlanned`（旧 `decorateAoApplyPass` 已随 §7 T7b2b2 退场）；这条契约**没有变**——
+	//   `planAoApply` 同样**不**自查「缺输入附件」，它引用的本来就是常量名 kAoName，判定交回 compile。
+	// ① 缺附件 → 照插
 	auto d = aoPresenceGraph(MissingAtt::missing);
-	REQUIRE(decorateAoApplyPass(d));
+	REQUIRE_FALSE(applyPlanned(d, "ao_apply").refused());
 	expectCompileFailNaming(d, "pass 'ao_apply'", "unknown attachment 'ao'");
 	// ② 有 ao 附件但无人写（无 ao pass 的图形态）→ 第二条拒绝路径
 	auto d2 = aoPresenceGraph(MissingAtt::unwritten);
-	REQUIRE(decorateAoApplyPass(d2));
+	REQUIRE_FALSE(applyPlanned(d2, "ao_apply").refused());
 	expectCompileFailNaming(d2, "pass 'ao_apply'",
 		"reads 'ao' before any write in the frame");
 	// ③ 阳性锚点：ao 附件 + ao pass 齐备 → compile 必须成功
 	auto d3 = aoPresenceGraph(MissingAtt::present);
-	REQUIRE(decorateAoApplyPass(d3));
+	REQUIRE_FALSE(applyPlanned(d3, "ao_apply").refused());
 	expectCompileOk(d3);
 }
 
@@ -3959,12 +4116,14 @@ TEST_CASE("债-129 S3-A 新契约（ao_apply）：缺 ao 照插，compile 硬失
 // `render_graph_assembly_impl.cppm`，次序不变量由目录的 `after`/`before`
 // （`aa.taa.after = {ssr, velocity, velocity_skinned}`、`ao_apply.after = {…velocity…}`）
 // + `checkAdoptionOrder` 承载，拒绝码 = `orderConflict`（见下面那两条 adopt 用例）。
-// `graphDecoratedTooLate` 本身**还活着**并且仍有真实消费者：旧轨的 `decorateSsrPass` 与
-// highlight 配方（P2-c/P2-e 才处理它们）。所以本节现在是**两轨并存**：
+// `graphDecoratedTooLate` 本身**还活着**，但生产侧问者今天只剩 highlight 配方（链上四枚旧装饰器
+// 已逐枚退场：velocity = §7 T5、ssr = §7 T7a、taa = §7 T7b1、ao_apply = §7 T7b2b2；它们的次序与
+// 互斥分别落到目录轨与各自的 plan，见上面各组）。highlight 要等 P2-e 才处理。所以本节现在是
+// **两轨并存**（旧轨只剩 highlight 这一格）：
 //  - 判据用例（只认 taa / ao_apply、taa_commit 不算）= 旧轨谓词本体，原样保留；
-//  - 落图次序用例 = 走 `adoptForTest`，钉 `orderConflict` + 图不被改；
-//  - 「同一张 late 图上 ssr 与 velocity 同判」那条 = **过渡覆盖**（旧轨/新轨对同一形态必须
-//    给同一个答案，否则谁先退场都会偷偷改变出厂图）。
+//  - 落图次序用例 = 走 `adoptForTest`，钉 `orderConflict` + 图不被改（velocity / ssr 各一组）；
+//  - 「同一张 late 图上旧轨（highlight 配方）与新轨（velocity / ssr 的 adopt）同判」那条 =
+//    **过渡覆盖**（两轨对同一形态必须给同一个答案，否则谁先退场都会偷偷改变出厂图）。
 //
 // 🔴 【可达性（2026-10-17 首测，2026-11-10 第四刀改判）】旧版本这里写的是「"velocity 挪到
 // taa 之后"**配不出来**」——当时 `velocityField` 只由 `aa="fsr"` 派生，而 `aa` 是三态互斥键
@@ -3974,10 +4133,11 @@ TEST_CASE("债-129 S3-A 新契约（ao_apply）：缺 ao 照插，compile 硬失
 // 真正可达的另一种挪错仍是 **velocity 挪到 ao_apply 之后**（`aa="fsr"` 同时开这两者）。
 //
 // 【为什么不给 taa 加判据】"taa / ao_apply 必须最后"是**涌现**性质：只要链上每个成员在
-// "那两个已在图里"时都拒绝，它就成立——不需要问它们"我是不是太晚了"。旧轨的覆盖面由
-// source_checks §15 钉住（凡锚 `swapchainColorConsumerIndex` 的装饰器必须调用本判据，豁免名单
-// 由判据自己的函数体反推，不在任何地方抄）；新轨的覆盖面由目录申报本身钉（`after` 漏了谁，
-// `checkAdoptionOrder` 就不知道要拦谁 —— 那条目前**没有**等价的机器判据，P2-c 扩扫描面时一并处理）。
+// "那两个已在图里"时都拒绝，它就成立——不需要问它们"我是不是太晚了"。旧轨那半的覆盖面原来由
+// source_checks §15 的旧规则钉（凡锚 `swapchainColorConsumerIndex` 的装饰器必须调用本判据），
+// 链装饰器退场时已退役 → docs/风格检查规则.md §15.7；新轨的覆盖面现在有两处机器判据：目录申报
+// 本身（`after` 漏了谁，`checkAdoptionOrder` 就不知道要拦谁）+ `tests/test_render_graph_order.cppm`
+// 的行为矩阵（删一条 `after` 边必须红）。
 //
 // 🔴 【消息内容为什么不在这里断言】启动期包装层（旧的 `decorateVelocityOrThrow`）随 velocity
 // 装饰器一起退场了：装配层现在直接把 `RgRefusal` 拼进 throw 消息，而 `rgl_tests` 只链**引擎四库**
@@ -3990,6 +4150,9 @@ TEST_CASE("债-129 S3-A 新契约（ao_apply）：缺 ao 照插，compile 硬失
 //  - 把目录里 `aa.taa.after` 的 `velocity` 删掉 + `ao_apply.after` 的 `velocity` 删掉 → 下面
 //    两条 adopt 反向用例当场红（🔴 这就是"次序判据真的在做事"的证明，正确序下它永不触发）。
 //    ⚠ 只删一条不会全红：那正是"覆盖面逐档各钉一次"的用法（taa 那一半与 ao_apply 那一半分开钉）。
+//    同一手法今天对 ssr 也要各钉一次（上面 ssr 那组的 ①② + 同判那条），因为
+//    `aa.taa.after` / `ao_apply.after` 里 `velocity` 与 `ssr` 是**同一张表里的不同格子**，
+//    删错一枚的另一半仍然绿。
 //  - `graphDecoratedTooLate` 退回只认 `kTaaPassName`（丢掉 ao_apply）→ 谓词用例的「ao_apply →
 //    true」那一格与旧轨/新轨同判那条的 ao_apply 档红。
 //  - 判据改成按**前缀**认名（`name.starts_with("taa")`）→ 谓词用例的「taa_commit → false」红。
@@ -3998,9 +4161,9 @@ TEST_CASE("债-129 S3-A 新契约（ao_apply）：缺 ao 照插，compile 硬失
 
 TEST_CASE("graphDecoratedTooLate：只认 taa / ao_apply 两枚 pass 名，其余一律 false（含 taa_commit）") {
 	// 判据吃的是**精确 pass 名**。taa_commit 那一档是必要的反向：它是 taa 装饰器自己追加的
-	// 帧末 blit，名字与 taa 同前缀但不是"taa 已在图里"这件事本身（旧轨今天剩下的问者是
-	// `decorateSsrPass` 与 highlight 配方 ⟹ 误认会让**它们**在装配序下被判太晚 = 出厂图少一段，
-	// 而 compile 照过、画面静默少效果）。velocity 今天已不走这条判据（见本节段头），新轨对
+	// 帧末 blit，名字与 taa 同前缀但不是"taa 已在图里"这件事本身（今天唯一还问这条判据的生产
+	// 调用者是 `planHighlightDecoration` ⟹ 误认会让**它**在装配序下被判太晚 = 出厂图少一段高亮，
+	// 而 compile 照过、画面静默少效果）。velocity / ssr 今天都不走这条判据（见本节段头），新轨对
 	// taa_commit 的口径**不同**，由下面 velocity 那条用例的第 ⑤ 档钉住。
 	auto withPass = [](std::string_view name) {
 		RgGraphDesc d;
@@ -4023,17 +4186,19 @@ TEST_CASE("graphDecoratedTooLate：只认 taa / ao_apply 两枚 pass 名，其�
 }
 
 TEST_CASE("velocity 落图次序（目录判据）：taa / ao_apply 已在图里 → orderConflict 且不动图；装配序阳性配对") {
-	// ① taa 在图里 = 把落图次序挪错。用**真实装饰器**造图（先 decorateTaaPass 再 adopt velocity），
+	// ① taa 在图里 = 把落图次序挪错。用**真实落图入口**造图（先落 taa plan 再 adopt velocity），
 	//    比手搓一个"看起来像"的图更硬。⚠ 这张图**没有次序判据也能落图**：锚点 = 读 taa_out 的
 	//    tonemap（仍是 sampleRead 色附件）、depth 也在 opaque 之前写好 ⟹ velocity 会插进 taa 与
 	//    tonemap 之间 = 正是"吃不到时域滤波"的坏形态。所以本条失败侧观察的是"坏形态没有发生"。
 	{
 		auto d = depthPresenceGraph(MissingAtt::present, /*withGBuffer=*/false);
-		REQUIRE(decorateTaaPass(d));
+		REQUIRE_FALSE(applyPlanned(d, "aa.taa").refused());  // T7b1 起 taa 走 plan/ops
 		REQUIRE(graphDecoratedTooLate(d));  // 旧轨谓词也为真（这一档两轨同判，见下一条用例）
 		const size_t attsBefore = d.attachments.size();
 		const size_t passesBefore = d.passes.size();
-		CHECK(adoptForTest(d, "velocity").code == RgRefusalCode::orderConflict);
+		const auto velRefusal = adoptForTest(d, "velocity");
+		CHECK(velRefusal.code == RgRefusalCode::orderConflict);
+		CHECK(velRefusal.anchor == "aa.taa");  // 被违反的申报在 taa 那一侧（velocity.after 不含 taa）
 		CHECK(d.attachments.size() == attsBefore);  // 失败路径不得留下半成品附件
 		CHECK(d.passes.size() == passesBefore);     // 也不得留下半个 pass
 	}
@@ -4042,11 +4207,13 @@ TEST_CASE("velocity 落图次序（目录判据）：taa / ao_apply 已在图里
 	//    `aa.taa.after` 与 `ao_apply.after` 是两条申报，删掉任一条只该红对应那一半。
 	{
 		auto d = aoPresenceGraph(MissingAtt::present);
-		REQUIRE(decorateAoApplyPass(d));
+		REQUIRE_FALSE(applyPlanned(d, "ao_apply").refused());  // ao_apply 已在图里（§7 T7b2b2 起走 plan/ops）
 		REQUIRE(graphDecoratedTooLate(d));
 		const size_t attsBefore = d.attachments.size();
 		const size_t passesBefore = d.passes.size();
-		CHECK(adoptForTest(d, "velocity").code == RgRefusalCode::orderConflict);
+		const auto velRefusal = adoptForTest(d, "velocity");
+		CHECK(velRefusal.code == RgRefusalCode::orderConflict);
+		CHECK(velRefusal.anchor == "ao_apply");  // 与 ① 分开钉：这一半的申报在 ao_apply 那一侧
 		CHECK(d.attachments.size() == attsBefore);
 		CHECK(d.passes.size() == passesBefore);
 	}
@@ -4065,7 +4232,7 @@ TEST_CASE("velocity 落图次序（目录判据）：taa / ao_apply 已在图里
 	{
 		auto d = depthPresenceGraph(MissingAtt::present, /*withGBuffer=*/false);
 		REQUIRE_FALSE(adoptForTest(d, "velocity").refused());
-		REQUIRE(decorateTaaPass(d));
+		REQUIRE_FALSE(applyPlanned(d, "aa.taa").refused());  // taa 后落（T7b1 起走 plan/ops）
 		const size_t velIdx = passIndexOf(d, kVelocityPassName);
 		const size_t taaIdx = passIndexOf(d, kTaaPassName);
 		const size_t toneIdx = passIndexOf(d, "tonemap");
@@ -4088,43 +4255,53 @@ TEST_CASE("velocity 落图次序（目录判据）：taa / ao_apply 已在图里
 	}
 }
 
-TEST_CASE("旧轨与新轨在同一张 late 图上同判：ssr 装饰器拒绝 + velocity 的 adopt 返回 orderConflict") {
-	// 🔴 【这条的前提随 P2-a 变过】原来它对账的是"`decorateSsrPass` 与 `decorateVelocityPass`
-	// 同吃 `graphDecoratedTooLate` 这一份实现"（= 单一来源）。今天 velocity 的旧装饰器已删，
-	// 它的次序改由目录 + `checkAdoptionOrder` 裁决 ⟹ **两条轨**了。保留这条的理由：判据的
-	// 覆盖面还在被人挪（P2-c 要删 ssr），挪错时最坏的结果不是红，而是"一条特性拦、一条不拦"
-	// ⟹ 出厂图悄悄少一段。所以这一格钉的是**过渡期的同判性**：同一张 late 图上，旧轨的
-	// ssr 装饰器必须拒绝，新轨的 velocity adopt 必须 `orderConflict`；两轨都放行 = 判据被拆掉。
-	// ⚠ 骨架取 ssr 的 full 档（velocity 不需要 G-buffer，但两边必须**同一张图**才叫对账）。
+TEST_CASE("旧轨与新轨在同一张 late 图上同判：highlight 配方不适用 + velocity / ssr 的 adopt 返回 orderConflict") {
+	// 🔴 【这条的前提随 P2-a / P2-c 第一半各变过一次】原来它对账的是"`decorateSsrPass` 与
+	// `decorateVelocityPass` 同吃 `graphDecoratedTooLate` 这一份实现"（= 单一来源）。velocity 的
+	// 旧装饰器先退场（T5），ssr 的紧随其后（T7a）⟹ 今天旧轨还剩的生产问者只有 highlight 配方。
+	// 保留这条的理由不变，而且比原来更要紧：**两轨各判各的了**（旧轨 = 谓词，新轨 = 目录申报），
+	// 挪错覆盖面时最坏的结果不是红，而是"一条特性拦、一条不拦" ⟹ 出厂图悄悄少一段。所以这一格钉
+	// 的是**过渡期的同判性**：同一张 late 图上，旧轨的 highlight 配方必须不适用，新轨的
+	// velocity 与 ssr adopt 必须 `orderConflict`；两边都放行 = 判据被拆掉。
+	// 🔴 ssr 是**本刀新加的一枚新轨成员**：`aa.taa.after` / `ao_apply.after` 里 ssr 那两格
+	//   被删掉时，旧轨（highlight）照旧拒绝、新轨里只有 ssr 放行 ⟹ 只有这条对账用例看得境。
+	// ⚠ 骨架取 ssr 的 full 档（velocity 不需要 G-buffer，highlight 也不看契约表，但三边必须
+	//   **同一张图**才叫对账）。
 	auto probe = [](SsrGBufferMode mode, bool withTaa, bool withAoApply) {
 		auto base = ssrSkeletonGraph(mode);
 		if (withTaa)
-			REQUIRE(decorateTaaPass(base));
+			REQUIRE_FALSE(applyPlanned(base, "aa.taa").refused());  // T7b1 起 taa 走 plan/ops
 		if (withAoApply) {
 			base.attachments.push_back(offscreenAtt("ao"));  // r8_unorm = kAoFormat
 			base.passes.insert(base.passes.begin() + 1, RgPassDesc{.name = "ao",
 				.kind = RgPassKind::drawLight, .state = "ao", .outputs = {colorOut("ao")},
 				.inputs = {sampleIn("depth")}});
-			REQUIRE(decorateAoApplyPass(base));
+			REQUIRE_FALSE(applyPlanned(base, "ao_apply").refused());  // T7b2b2 起 ao_apply 走 plan/ops
 		}
 		const bool late = graphDecoratedTooLate(base);
-		auto dSsr = base;
+		// 旧轨：判据在 highlight 配方里的那一格（full 档下 highlight 的另两条判据——锚点与
+		// 前驱 depth——都过 ⟹ 它的不适用**只可能**来自次序判据）。
+		CHECK(planHighlightDecoration(base).applicable == !late);
+		// 新轨：两枚成员各自走 adopt（目录申报不同源，各钉一次）。
 		auto dVel = base;
-		const bool ssrOk = decorateSsrPass(dSsr);
+		auto dSsr = base;
 		const auto velRefusal = adoptForTest(dVel, "velocity");
-		// full 档下 ssr 的另两条判据（锚点 / 契约表）都过 ⟹ 它的失败**只可能**来自次序判据；
-		// velocity 同理（锚点与 depth 都在、目录申报齐）。
-		CHECK(ssrOk == !late);
+		const auto ssrRefusal = adoptForTest(dSsr, "ssr");
 		CHECK(velRefusal.refused() == late);
 		CHECK(velRefusal.code == (late ? RgRefusalCode::orderConflict : RgRefusalCode::none));
+		CHECK(ssrRefusal.refused() == late);
+		CHECK(ssrRefusal.code == (late ? RgRefusalCode::orderConflict : RgRefusalCode::none));
 		// 新轨拒绝时不得留下半成品（旧轨靠"先判后改"，新轨靠 working 副本 + 整体替换）。
 		if (late) {
 			CHECK(dVel.passes.size() == base.passes.size());
 			CHECK(dVel.attachments.size() == base.attachments.size());
+			CHECK(dSsr.passes.size() == base.passes.size());
+			CHECK(dSsr.attachments.size() == base.attachments.size());
+			CHECK(graphShape(dSsr) == graphShape(base));  // 比数数量严：挪一位、多一条输入都红
 		}
 	};
 	for (const auto mode : {SsrGBufferMode::full}) {
-		probe(mode, /*withTaa=*/false, /*withAoApply=*/false);  // 装配序：两边都必须成功
+		probe(mode, /*withTaa=*/false, /*withAoApply=*/false);  // 装配序：三边都必须成功
 		probe(mode, /*withTaa=*/true, /*withAoApply=*/false);
 		probe(mode, /*withTaa=*/false, /*withAoApply=*/true);
 	}
@@ -4137,7 +4314,7 @@ TEST_CASE("velocity 的两种失败落到**不同拒绝码**（次序 vs 锚点�
 	// ① 次序那一半：taa 在图里 → `orderConflict`（且旧轨谓词也为真 = 两轨同判）。
 	{
 		auto d = depthPresenceGraph(MissingAtt::present, /*withGBuffer=*/false);
-		REQUIRE(decorateTaaPass(d));
+		REQUIRE_FALSE(applyPlanned(d, "aa.taa").refused());  // T7b1 起 taa 走 plan/ops
 		CHECK(adoptForTest(d, "velocity").code == RgRefusalCode::orderConflict);
 		CHECK(graphDecoratedTooLate(d));
 	}
@@ -4321,8 +4498,8 @@ TEST_CASE("graphFsrColorInput：ao_applied > taa_out > ssr_applied > scene_hdr �
 	// 态 3b（🔴 2026-10-16 漏档修复的专例）：ssr_applied + scene_hdr，无 ao_applied / taa_out。
 	// 修复前这里返回 scene_hdr ⟹ FSR 读**未经 SSR 的成片**，SSR 整条静默丢掉（不崩、不报错、
 	// VVL 不抓）。
-	// ⚠ **这个组合作为「引擎真实可达形态」已随债-129 S3-A 消失**（原注释写的「= decorateAoApplyPass
-	//   跳过条件 2 的真实形态」已失效，那条跳过条件被删了）：同样的配置下 ao_apply 现在**照插**
+	// ⚠ **这个组合作为「引擎真实可达形态」已随债-129 S3-A 消失**（原注释写的「= 已退场的
+	//   `decorateAoApplyPass` 跳过条件 2 的真实形态」已失效，那条跳过条件被删了）：同样的配置下 ao_apply 现在**照插**
 	//   ao 引用，图里没有 ao 附件 ⟹ `compileRenderGraph` 直接拒、**进程起不来**，走不到问 FSR
 	//   色输入这一步。论证与「为什么这一档仍然保留」见 `render_graph_facts.cppm` 的实现注释。
 	// ⟹ 本用例因此是**纯函数契约**用例（链的相对次序不依赖可达性），不是形态用例；别因为它
@@ -4508,7 +4685,7 @@ TEST_CASE("ao.rtao plan 落图：rtao 通道改 pass 身份 + 末尾追加 gbuff
 	// 另一半风险：少一条 gbuffer_normal 的输入边 = 编译器不生成 ColorAttachmentOptimal →
 	// ShaderReadOnly 的布局转换 ⟹ 症状只在真机 VVL 上出现（无设备单测抓不到）。第三半：
 	// gbuffer_normal 也是**色**附件，而 taa / ao_apply / picking 三处装饰按「首个 sampleRead
-	// 色附件」反查场景色 ⟹ 排到 inputs 首位会让下游把法线图当场景色（同 decorateTaaPass 教训）。
+	// 色附件」反查场景色 ⟹ 排到 inputs 首位会让下游把法线图当场景色（同 taa plan 那条纪律）。
 
 	// 锚点常量与出口附件名同源：`kAoState` 是 plan 认角色的唯一依据（按 state 不按名字），
 	// 而**出口附件名不随通道变**（`/readback` 名单、taa/ao_apply 装饰、tonemap/light 输入都按它

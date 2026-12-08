@@ -340,7 +340,7 @@ void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::stri
 
 	// ── 帧末：历史提交（把本帧的结果抄进 history 附件，供下一帧跨帧读）──
 	// 放图末使本帧所有对源的读先于提交完成；下一帧的跨帧读由 history 的帧首 barrier 建立依赖。
-	// 逐字照 decorateTaaPass 的 taa_commit。两端同格式、同半分辨率 ⟹ `recordBlitPass` 那条
+	// 逐字照 taa plan 的 taa_commit。两端同格式、同半分辨率 ⟹ `recordBlitPass` 那条
 	// 1:1 拷贝（不是缩放，缩放就不是"提交历史"了；1:1 档的 filter = NEAREST 的理由在
 	// vkrenderer_passrec 那条注释）。
 	//
@@ -469,7 +469,7 @@ size_t insertRtgiLegacyPasses(RgGraphDesc& desc, size_t lightIdx, const std::str
 			RgPassAttachment{.attachment = std::string{kRtgiAccum2Name},
 				.usage = RgUsage::storageImageWrite}},
 		// 输入序 = barrier 发射序：depth（geometry 刚写）、signal（上游刚写）、hist / hist2
-		// （跨帧历史排最后，逐字照 decorateTaaPass 那条；两枚同生同死，相邻排一起）。
+		// （跨帧历史排最后，逐字照 taa plan 那条；两枚同生同死，相邻排一起）。
 		// 🔴 signal 的**名字**由 `signalName` 单点决定（门关 = `rtgi_signal` 逐字不变；门开 =
 		// `rtgi_signal_nee`）。这条边是「temporal 到底吃不吃 A 格那一项」的唯一开关，别在节点体里
 		// 再判一次（两处各判 = 一边换了一边没换 = NEE 白付或双计）。
@@ -527,7 +527,7 @@ size_t insertRtgiLegacyPasses(RgGraphDesc& desc, size_t lightIdx, const std::str
  * （历史错位 / 邻域图案写反 / Jacobian 与重加权只做一个）与 init 或 resolve 的都不重叠。
  *
  * 输入序 = barrier 发射序：depth、normal（geometry 刚写）→ init 的四张（本帧刚写）→
- * **四张历史排最后**（跨帧读，逐字照 `decorateTaaPass` / `insertRtgiLegacyPasses` 那条）。
+ * **四张历史排最后**（跨帧读，逐字照 taa plan / `insertRtgiLegacyPasses` 那条）。
  * @param lightIdx 锚点下标；本函数假定 init 已占住 `lightIdx`
  */
 void insertRestirTemporalPass(RgGraphDesc& desc, size_t lightIdx, const std::string& depthName) {
@@ -843,7 +843,7 @@ size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string&
  * decorateRtgiTracePass 定义（契约见 render_graph.cppm 接口注释：锚点为什么是 light、
  * 两条跳过条件）。
  *
- * 形状 = `decorateSsrPass` 的**一半**（附件 + pass，不换任何消费者的**色**输入），差别全在
+ * 形状 = ssr plan 的**一半**（附件 + pass，不换任何消费者的**色**输入），差别全在
  * pass 的档：`kind = compute` + 输出用 `storageImageWrite` + 声明块带 workgroup 与 sizeFrom。
  * 四条继承的纪律：
  *  ① 附件名/格式/缩放/`storageImage` 全吃 `kRtgi*` 常量（单一真相源，模块侧 ensure 用
@@ -853,7 +853,7 @@ size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string&
  *     本模块头部「认角色不认名字」纪律），与 ssr/velocity/taa 同款；
  *  ③ 插入用 `begin() + lightIdx`，**不**改任何既有 pass 的**色**输入（只给消费者**追加**
  *     一条 GI 输入，见下面那段）；
- *  ④ 时域那两附件 + 两 pass 照 `decorateTaaPass` 的**提交形态**（`taa_out` + `taa_hist` +
+ *  ④ 时域那两附件 + 两 pass 照 taa plan 的**提交形态**（`taa_out` + `taa_hist` +
  *     `taa_commit`）而不是乒乓——"乒乓编不过"的确切机制 → `kRtgiAccumName` 那族常量的声明处
  *     注释；去噪第一刀的二阶矩（accum2/hist2/commit2）逐字复制该形态，两对并列。
  *
@@ -905,10 +905,10 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 	if (!lightIdx)
 		return false;
 	// 跳过条件 2 = G-buffer 契约表不齐（deferred-only 边界，判据本体 = `rgGBufferContractHeld`，
-	// 与 decorateSsrPass 共用同一份）。
+	// 与 ssr plan 共用同一份）。
 	if (!rgGBufferContractHeld(desc))
 		return false;
-	// depth 按角色反查（同 decorateSsrPass 那段：借不到时引用规范名照插，判定交回 compile）。
+	// depth 按角色反查（同 ssr plan 那段：借不到时引用规范名照插，判定交回 compile）。
 	const auto depthAtt = borrowDepthFromPriorWriter(desc, *lightIdx);
 	const std::string depthName = depthAtt.value_or(std::string{kDepthName});
 

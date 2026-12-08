@@ -654,7 +654,7 @@ export struct RuntimeConfig {
 	 *
 	 * fsr 态 = 原 `fsr_upscaler` 的语义（构造 vendor context + 图外 compute + 四张
 	 * 私有图；关态零构造逐位不变的红线原样继承，只是门从布尔换成了槽位）。
-	 * taa 态 = 原 `scene.lua taa.enabled` 的语义（decorateTaaPass 的图形态开关）。
+	 * taa 态 = 原 `scene.lua taa.enabled` 的语义（`aa.taa` 落不落图的图形态开关）。
 	 */
 	AaMode aa = AaMode::off;
 	/// fsr 态的两枚**调参**（configs/runtime.lua 嵌套块 `fsr = { temporal, jitter }`），
@@ -672,7 +672,7 @@ export struct RuntimeConfig {
 	 * Phase 15 批 15.1：SSR（屏幕空间反射）总开关（configs/runtime.lua 嵌套块
 	 * `ssr = { enabled = … }`）。**创建期**量——它决定渲染图里**有没有** ssr pass。
 	 *
-	 * 关（默认）= `decorateSsrPass` 根本不调用 ⟹ 图里没有这个 pass、不领 ssr_applied RT、
+	 * 关（默认）= `ssr` 不进生效集 ⟹ 装配层根本不落它 ⟹ 图里没有这两个 pass、不领 ssr_applied RT、
 	 * 不建管线条目 ⟹ **结构性**逐位不变（不是"有但旁路"——运行时分支挡不住 slang 对源码
 	 * 差异的浮点重排，教训原文 = `shaders/light.frag.slang` 的 IZB_CONSUME 注释）。
 	 *

@@ -127,7 +127,7 @@ const RgGraphDesc& deferredRenderGraphDesc() {
 		// 而今天 ssao 档下透明段**也**会执行那次 `Load`（只是乘 1.0）⟹ 这条边两档都需要，
 		// 不随通道分支（同上面 light 那条纪律）。
 		// ⚠ 排在 inputs **末尾**：`sampledColorName` 取「首个 sampleRead 色附件」，ao 也是色
-		//   附件——排首位会让下游装饰把 AO 误认成场景色（decorateTaaPass 同条纪律）。本 pass
+		//   附件——排首位会让下游装饰把 AO 误认成场景色（taa plan 同条纪律）。本 pass
 		//   今天没有别的 sampleRead 输入，这条既是首也是末；写在这里是为了将来加色输入时不踩。
 		transparent.inputs = {
 			writeAtt(std::string{kAoName}, RgUsage::sampleRead, RgLoadOp::load,

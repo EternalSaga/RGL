@@ -74,7 +74,7 @@ bool decorateRtgiDiPass(RgGraphDesc& desc) {
 	if (!lightIdx)
 		return false;
 	// 跳过条件 2 = G-buffer 契约表不齐（DI 读 normal / albedo / metalrough；判据本体 =
-	// `rgGBufferContractHeld`，与 decorateSsrPass / decorateRtgiTracePass 共用同一份）。
+	// `rgGBufferContractHeld`，与 ssr plan / decorateRtgiTracePass 共用同一份）。
 	if (!rgGBufferContractHeld(desc))
 		return false;
 	const auto depthAtt = borrowDepthFromPriorWriter(desc, *lightIdx);

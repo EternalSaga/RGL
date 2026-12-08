@@ -15,9 +15,6 @@ from typing import NamedTuple
 
 from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     AGENTS_INDEX_STATUS_WORDS, C_ABI_BRIDGE_HEADERS,
-                    DECORATION_ORDER_ANCHOR, DECORATION_ORDER_DECORATOR_RE,
-                    DECORATION_ORDER_LATE_NAME_RE, DECORATION_ORDER_PREDICATE,
-                    DECORATION_ORDER_SOURCE_FILE,
                     DOC_POINTER_BARE_EXTS, DOC_POINTER_BASELINE_COMMENT,
                     DOC_POINTER_BASELINE_FILE, DOC_POINTER_EXAMPLE_FILES,
                     DOC_POINTER_IMGQA_CLI_TABLE, DOC_POINTER_JUSTFILE,
@@ -50,6 +47,8 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     JARGON_UPDATE_CMD,
                     MODERN_BANNED,
                     NEW_DELETE_EXEMPT,
+                    PRODUCTION_DECORATOR_ALLOWLIST, PRODUCTION_DECORATOR_RE,
+                    PRODUCTION_DECORATOR_SCAN_DIRS,
                     RAW_VULKAN_BASELINE_COMMENT, RAW_VULKAN_BASELINE_FILE,
                     RAW_VULKAN_MSG, RAW_VULKAN_RESOURCE_APIS,
                     RAW_VULKAN_UPDATE_CMD, VAM_WRAPPER_FILES,
@@ -2427,118 +2426,161 @@ def graph_fact_predicate_checks() -> list[Warning]:
         "error") for n in SCAN_GRAPH_FACT_DEAD]
 
 
-# ─── 链装饰器「次序判据不许裸奔」（债-129 S3，§15）──────────────────────────────────
+# ─── 生产装饰器「禁止新增」（长程计划 §4 P2-c 护栏换轨，§15）───────────────────────────
 
-SCAN_DECORATION_ORDER: dict[str, int] = {}
+SCAN_PRODUCTION_DECORATORS: dict[str, int] = {}
 
 
-def decoration_order_readout() -> str:
-    """装饰器 / 锚点消费者 / 豁免 / 裸奔 四档读数；没跑过 = 空串（main.py 据此打「未执行」）。"""
-    if not SCAN_DECORATION_ORDER:
+def production_decorator_readout() -> str:
+    """扫描面命中 / allowlist 命中 / 未登记 / 名单落空 四档读数；没跑过 = 空串（main.py 据此打「未执行」）。
+
+    🔴 **四个数一起印**：只报「未登记 0 条」而扫描面掉到 0 会被读成干净（同 §14 的读数纪律）。
+    """
+    if not SCAN_PRODUCTION_DECORATORS:
         return ""
-    return (f"装饰器 {SCAN_DECORATION_ORDER['decorators']} 条 / 锚点消费者 "
-            f"{SCAN_DECORATION_ORDER['anchored']} 条 / 次序豁免 {SCAN_DECORATION_ORDER['exempt']} 条"
-            f" / 裸奔 {SCAN_DECORATION_ORDER['missing']} 条")
+    d = SCAN_PRODUCTION_DECORATORS
+    return (f"生产装饰器入口 {d['found']} 条（allowlist 命中 {d['allowlisted']}"
+            f"/登记 {d['registered']} 名）/ 未登记 {d['unregistered']} 条"
+            f" / 名单落空 {d['stale']} 条")
 
 
-def decoration_order_predicate_checks() -> list[Warning]:
-    """锚 `swapchainColorConsumerIndex` 的装饰器必须问共用次序判据（债-129 S3）。
+def production_decorator_files() -> tuple[list[str], list[str]]:
+    """扫描面（`PRODUCTION_DECORATOR_SCAN_DIRS` 下全部 `.cppm`，排除 `generated/`）→ (可读, 读不到)。
 
-    ## 病根
-    链上装饰器都锚同一个「写 swapchain 且 sampleRead 色附件」的 pass（= tonemap），且都用
-    `desc.passes.insert(begin() + consumerIdx, …)` 插入 ⟹ **锚点是对"当前 desc"求值的**：先装饰
-    的那个把 tonemap 顶后一格，后装饰的就落在更靠后的一格。于是 main_impl 的调用序
-    （`ssr → velocity → taa → ao_apply`）**直接决定图形态**，而挪错的图 compile 照样过、无
-    hazard、无 warning、**画面静默错**。实测**可达**的那一形态 = `aa="fsr"`（它同时开 velocity
-    与 ao_apply）下把 velocity 挪到 ao_apply 之后 ⟹ velocity 夹在 ao_apply 与 tonemap 之间、
-    吃不到时域滤波；变异红线 A 实测它被拒启动。⚠ 反过来「velocity 排到 taa 之后」今天**配不出
-    来**：`aa` 三态互斥、`velocityField` 只在 `aa="fsr"` 时置真 ⟹ 两者不可能同时在图里（那一半
-    是防御性的，`velocity_field` 键撤并前可达）。本债 S3 给 velocity 补上次序判据只守住
-    **今天**：判据的覆盖面本身没有护栏，下一个链装饰器照样裸奔。本规则钉的正是覆盖面——
-    与 D 刀「加键不申报宿主绕不过去」同一手法（文档只记录不阻止）。
+    读不到的文件**带回来**而不是静默跳过（口径同 `fs.tests_cppm_files`）：本规则判的是「一枚
+    入口有没有登记」，少扫一个文件不是「少一条警告」，是**那条入口整个不在账上**。
+    """
+    ok: list[str] = []
+    bad: list[str] = []
+    for d in PRODUCTION_DECORATOR_SCAN_DIRS:
+        base = Path(ROOT) / d
+        if not base.is_dir():
+            continue
+        for p in sorted(base.rglob("*.cppm")):
+            if not p.is_file() or "generated" in p.relative_to(base).parts:
+                continue
+            rel = rel_posix(p)
+            (ok if read_text(Path(ROOT) / rel) is not None else bad).append(rel)
+    return sorted(set(ok)), sorted(set(bad))
+
+
+def production_decorator_checks() -> list[Warning]:
+    """生产路径不许新增直接改真实 `RgGraphDesc` 的 `decorate<大写>…Pass`（长程计划 §2 不变量 1）。
+
+    ## 病根（换轨前后各一个，先说清楚为什么换了）
+    旧规则 `decoration_order_predicate_checks`（债-129 S3）钉的是「锚 `swapchainColorConsumerIndex`
+    的链装饰器必须同时问共用次序判据 `graphDecoratedTooLate`」，因为那时**调用序决定落点**。目录
+    `RgImplementationDesc.after/before` + `checkAdoptionOrder` 落地以后，次序改由**申报**决定，行为面
+    由 `tests/test_render_graph_order.cppm`（目录边对账 + 7 对两种顺序 + 测试内删边的自敏感变异）
+    钉住 ⟹ 旧判据的受约束者到 T7b2b2（`decorateAoApplyPass` 退场，2026-12-08）已归零，留它会
+    **空跑**（§4 P2-c 明文不许）。
+
+    换轨后要拦的形态换了：真正的风险不再是「装饰器没问判据」，而是**有人再造一枚生产装饰器**——
+    直接原地改 `RgGraphDesc`、不走 catalog + plan + `applyFeaturePlan`。那种入口一旦存在，
+    §2 不变量 1（图拓扑只由 plan/ops 来路）就不是不变量而是习惯，且**编译与 compile 都不报**：
+    旧装饰器当年就是这样长到 9 枚的。
 
     ## 判据
-    - 扫描面 = `render_graph_decorate.cppm` 里**剥注释后**按命名约定（行首
-      `返回类型 decorate<大写>…Pass(`）认出的函数定义，取其**配对花括号函数体**
-      （复用 §14 的 `_balanced_bodies`，同一条"体边界不按文件粗算"的理由）。
-    - 受约束者 = 函数体里调用了锚点判据 `swapchainColorConsumerIndex` 的那些装饰器。
-    - 要求 = 函数体里同时调用共用次序判据 `graphDecoratedTooLate`。
-    - 🔴 **豁免名单不抄**：由**次序谓词自己的函数体**里出现的 `kXxxPassName` 反推
-      （`kTaaPassName` → `decorateTaaPass`、`kAoApplyPassName` → `decorateAoApplyPass`）。
-      理由是硬逻辑：谓词拒绝的那些 pass **本身就是"必须最后装饰"的那两个**，问它们
-      "我是不是太晚了"没有意义（"taa 必须最后"是**涌现**性质——只要链上每个成员在"taa /
-      ao_apply 已在图里"时都拒绝，它就成立）。豁免面与判据面因此是**同一个真相源**；
-      抄一份"谁是晚装饰器"正是本规则要防的那类副本。命名约定漂了会让反推落空 → 下面
-      「失效必须出声」把它变红，而不是静默放行。
-    - 违反 = ERROR，处置二选一：调用共用判据（新装饰器排在链上，**默认就该是这条**），或
-      把它拒绝的 pass 名加进 `graphDecoratedTooLate` 的函数体（新装饰器确实"必须最后"）。
-      🔴 **本规则没有基线文件**——给它开额度 = 把护栏改成登记处（同 §14 的裁决）。
+    - **扫描面** = `PRODUCTION_DECORATOR_SCAN_DIRS` 下全部 `.cppm`（剥注释后，排除 `generated/`）。
+      扫全仓而不是旧的那一个文件：入口搬家不该等于脱离对账。
+    - **命中** = 按命名约定（行首 `返回类型 decorate<大写>…Pass(`）认出的名字，且能在**同一文件**里
+      取到配对花括号的**函数体**（复用 `_balanced_bodies`：声明以 `;` 收尾，`[^;]*?` 吃不过去 ⟹
+      主接口里的声明不会被算成定义，只由它所在分区那条命中）。
+    - **allowlist**（`PRODUCTION_DECORATOR_ALLOWLIST`，名字 → 理由）= 在案例外的入口。本阶段的理由
+      分三类：待退（picking，挂 §7 T8 删除任务号；ao_apply 已随 §7 T7b2b2 退场并从名单划掉）、
+      基础图 finalize（shadow，§2 不变量 2）、
+      RTGI plan 桥的形状源（trace / di，§2 不变量 6 + P2-f 终态桥，只改副本）。
+    - 🔴 **理由为空 = ERROR**：一条没理由的登记既挡不住下一个，review 也判不了真伪。
+    - **未登记的新定义 = ERROR**：走 plan/ops；若这是基础图 finalize 或形状源，请改名（别叫
+      `decorate*Pass`）并登记进 allowlist 写清理由。
+    - **名单里的名字在扫描面里找不到 = ERROR**：它已经退场或改名了而表没缩——T8 / T10
+      必须**同批**缩表（T7b2b2 已经这么做过一次：2026-12-08 删 `decorateAoApplyPass` 与缩表同批），
+      否则这条规则会把"名单比代码长"读成正常状态。
+    - 🔴 **零基线、无额度**（同 §14）：给它开登记处 = 把护栏改成额度。
 
     ## 失效必须出声
-    四种"没数"各一条 ERROR，都不许被读成"零警告 = 覆盖面干净"：源文件读不到 / 装饰器名单
-    解析出 0 条 / **锚点消费者 0 条**（锚点改名或装饰器搬走 ⟹ 判据空跑）/ 次序谓词的函数体
-    取不到或反推出 0 个 pass 名（谓词搬走、改名、或体内不再引用 `kXxxPassName`）。
+    四种"没数"各一条 ERROR，都不许被读成"零警告 = 路径干净"：扫描面目录里一个 `.cppm` 也没有（或
+    目录不存在）/ 面里有文件读不到 / 按命名约定解析出 0 个命中（约定改了）/ 命中了却一个函数体都取
+    不到（定义搬出扫描面了 ⟹ 名单在、账上没有）。另加一条配置自检：allowlist 为空或读不到。
 
     ## 盲区（写下来不装没看见）
-    - **只认这一个锚点**：新装饰器若自己手写一份"找消费者"的逻辑（不调 `swapchainColorConsumerIndex`）
-      就扫不到。刻意如此——那种形态本应先被 §14 的「别手写扫描、吃谓词」收掉，给它加第二条
-      判据只会把两条判据的漂移空间也造出来。
-    - **豁免面 = 谓词体内写了哪些 `kXxxPassName`**：有人往谓词里加一个 pass 名就同时扩大豁免面。
-      但那是**改判据语义**的显式动作（且会让该装饰器拒绝"自己已在图里"，正常装配下无意义），
-      不是静默漂移；review 看得见，本规则看不见。
-    - 装饰器搬出 `render_graph_decorate.cppm` 会让它脱离扫描面（同时锚点消费者掉到 0 而红）——
-      搬走时同步改 `DECORATION_ORDER_SOURCE_FILE`，与 §14 对提供方文件改名的处置同口径。
+    - **只认命名约定**：一枚改真实 desc 的函数若改叫 `applyFooPassLater` 就扫不到。刻意如此——
+      判"它改不改 desc"要跨过程数据流，静态做不动；命名约定是本仓一贯的入口纪律（§13 / §14 同口径），
+      review 看得见改名，机器看不见改名。
+    - **只扫 `rgl/`**：`tests/` 里的夹具函数不算生产入口（本规则的射程 = 生产路径）。测试侧对旧
+      装饰器的调用因此不在账上，那是 §4 P2 各刀的迁移清单要管的事，不是这条。
+    - allowlist 的**理由内容**机器不判（只判非空）：写一句废话也算登记。裁决权在 review。
     """
-    src = read_text(Path(ROOT) / DECORATION_ORDER_SOURCE_FILE)
-    if src is None:
+    files, unreadable = production_decorator_files()
+    if not files:
         return [Warning("tools/checks/config.py", 0,
-            f"链装饰器次序判据对账**本次未做任何对账**：{DECORATION_ORDER_SOURCE_FILE} 读不到"
-            "（改名 / 搬走了？同步改 tools/checks/config.py 的 DECORATION_ORDER_SOURCE_FILE）"
-            "——「零警告」不是「每个链装饰器都申报了次序」", "error")]
-    code = strip_comments(src)
-    names = sorted(set(re.findall(DECORATION_ORDER_DECORATOR_RE, code, re.M)))
-    if not names:
-        return [Warning(DECORATION_ORDER_SOURCE_FILE, 0,
-            "链装饰器次序判据对账**本次未做任何对账**：按命名约定（行首 `返回类型 decorate<大写>"
-            "…Pass(`）解析出 0 个装饰器定义（约定改了？同步改 tools/checks/config.py 的 "
-            "DECORATION_ORDER_DECORATOR_RE，别让这条规则静默空跑）", "error")]
-    bodies = _balanced_bodies(code, names)
-    anchored = [n for n in names
-                if re.search(rf"\b{DECORATION_ORDER_ANCHOR}\s*\(", bodies.get(n, ""))]
-    if not anchored:
-        return [Warning(DECORATION_ORDER_SOURCE_FILE, 0,
-            f"链装饰器次序判据对账**本次未做任何对账**：{len(names)} 个装饰器里 0 个调用锚点判据 "
-            f"`{DECORATION_ORDER_ANCHOR}`（锚点改名 / 装饰器搬走了？同步改 tools/checks/config.py）"
-            "——「零警告」是判据空跑的结果，不是覆盖面干净", "error")]
-    predBody = _balanced_bodies(code, [DECORATION_ORDER_PREDICATE]).get(DECORATION_ORDER_PREDICATE)
-    if predBody is None:
-        return [Warning(DECORATION_ORDER_SOURCE_FILE, 0,
-            f"链装饰器次序判据对账**本次未做任何对账**：取不到共用次序判据 `{DECORATION_ORDER_PREDICATE}`"
-            f" 的函数体（搬出 {DECORATION_ORDER_SOURCE_FILE} 了？改名了？）——豁免名单由它的函数体反推，"
-            "取不到就没有豁免，也没有判据", "error")]
-    late = sorted(set(re.findall(DECORATION_ORDER_LATE_NAME_RE, predBody)))
-    if not late:
-        return [Warning(DECORATION_ORDER_SOURCE_FILE, 0,
-            f"链装饰器次序判据对账**本次未做任何对账**：`{DECORATION_ORDER_PREDICATE}` 的函数体里反推"
-            "出 0 个 `kXxxPassName`（判据不再按 pass 名拒绝？同步改 tools/checks/config.py 的 "
-            "DECORATION_ORDER_LATE_NAME_RE）——豁免名单空 = 晚装饰器会被判裸奔，而这不是本规则想说的话",
-            "error")]
-    exempt = {f"decorate{n}Pass" for n in late}
-    missing = [n for n in anchored if n not in exempt
-               and not re.search(rf"\b{DECORATION_ORDER_PREDICATE}\s*\(", bodies[n])]
-    SCAN_DECORATION_ORDER.clear()
-    SCAN_DECORATION_ORDER.update({
-        "decorators": len(names), "anchored": len(anchored),
-        "exempt": len([n for n in anchored if n in exempt]), "missing": len(missing)})
-    return [Warning(DECORATION_ORDER_SOURCE_FILE, 0,
-        f"链装饰器 `{n}` 的函数体调用了锚点判据 `{DECORATION_ORDER_ANCHOR}`（= 它排在链上、插在"
-        f"同一个消费者之前），却**没有**申报次序：调用序决定它的最终落点，挪错以后图 compile "
-        f"照样过、无 hazard、无 warning、画面静默错（velocity 排到 ao_apply 之后 = 夹在 ao_apply "
-        f"与 tonemap 之间、吃不到时域滤波，正是本条要拦的形态，实测可达）。处置二选一：① 在函数体开头调用共用判据 "
-        f"`{DECORATION_ORDER_PREDICATE}` 并在命中时 return false（新装饰器**默认走这条**）；"
-        f"② 本装饰器就是「必须最后装饰」的那一个 ⟹ 把它插入的 pass 的 `kXxxPassName` 加进 "
-        f"`{DECORATION_ORDER_PREDICATE}` 的函数体（豁免名单由那里唯一决定）。🔴 本规则没有基线"
-        "可登记。", "error") for n in missing]
+            "生产装饰器对账**本次未做任何对账**：扫描面（"
+            + " / ".join(f"{d}/**/*.cppm" for d in PRODUCTION_DECORATOR_SCAN_DIRS)
+            + "）解析出 0 个文件（目录改名 / 整棵搬走？同步改 tools/checks/config.py 的 "
+            "PRODUCTION_DECORATOR_SCAN_DIRS）——「零警告」不是「生产路径没有第二轨」", "error")]
+    out: list[Warning] = [Warning(rel, 0,
+        "生产装饰器对账**本次未做任何对账**：扫描面里的 .cppm 读不到（权限 / 半写？修好再跑）"
+        "——少扫一个文件不是少一条警告，是**那条入口整个不在账上**", "error") for rel in unreadable]
+    bodies: dict[str, str] = {}
+    mentioned: dict[str, str] = {}
+    for rel in files:
+        code = strip_comments(read_text(Path(ROOT) / rel) or "")
+        for name in sorted(set(re.findall(PRODUCTION_DECORATOR_RE, code, re.M))):
+            mentioned.setdefault(name, rel)
+            if _balanced_bodies(code, [name]).get(name) is not None and name not in bodies:
+                bodies[name] = rel
+    if not mentioned:
+        out.append(Warning("tools/checks/config.py", 0,
+            "生产装饰器对账**本次未做任何对账**：按命名约定（行首 `返回类型 decorate<大写>…Pass(`）"
+            "在 " + str(len(files)) + " 个 .cppm 里解析出 0 条命中（约定改了？同步改 "
+            "tools/checks/config.py 的 PRODUCTION_DECORATOR_RE，别让这条规则静默空跑）"
+            "——「零警告」不是「生产路径没有第二轨」", "error"))
+        return out
+    # 命中了名字却取不到函数体 = 只有声明、定义在扫描面外（搬家）⟹ 它照样是生产入口，但本规则
+    # 对它一无所知。宁可红一次让人回答"定义搬哪了"，不可静默放行（同 §14 的保守取向）。
+    homeless = [n for n, f in mentioned.items() if n not in bodies]
+    out += [Warning(mentioned[n], 0,
+        f"生产装饰器对账**本次未做任何对账**：`{n}` 命中命名约定却在 {mentioned[n]} 里取不到函数体"
+        "（定义搬出扫描面 / 只剩声明？）——搬家不等于脱离对账：同步改 PRODUCTION_DECORATOR_SCAN_DIRS，"
+        "或说明它为什么不再是一枚入口", "error") for n in sorted(homeless)]
+    if not bodies:
+        out.append(Warning("tools/checks/config.py", 0,
+            "生产装饰器对账**本次未做任何对账**：" + str(len(mentioned)) + " 条命名约定命中里 0 条取得"
+            "函数体（定义整个不在扫描面内 ⟹ 名单在、账上没有）——先修扫描面，别把「没数」读成"
+            "「生产路径干净」", "error"))
+        return out
+    if not PRODUCTION_DECORATOR_ALLOWLIST:
+        out.append(Warning("tools/checks/config.py", 0,
+            "生产装饰器对账**本次未做任何对账**：`PRODUCTION_DECORATOR_ALLOWLIST` 为空或读不到"
+            "⟹ 扫描面里的每条入口都会被判「未登记」，而那不是本规则想说的话（名单与理由的唯一"
+            "真相源就是这个 dict，别把它清空来找绿）", "error"))
+        return out
+    registered = set(PRODUCTION_DECORATOR_ALLOWLIST)
+    out += [Warning("tools/checks/config.py", 0,
+        f"allowlist 里的 `{n}` **没有理由**：一条不写理由的登记既挡不住下一个入口，review 也判不了"
+        "真伪。理由要回答两件事：① 它为什么不是第二条生产改图路径（哪条不变量/裁决允许它）"
+        "② 哪一刀把它从名单里划掉。", "error")
+        for n in sorted(registered) if not str(PRODUCTION_DECORATOR_ALLOWLIST[n]).strip()]
+    unregistered = [n for n in sorted(bodies) if n not in registered]
+    stale = [n for n in sorted(registered) if n not in bodies]
+    SCAN_PRODUCTION_DECORATORS.clear()
+    SCAN_PRODUCTION_DECORATORS.update({
+        "found": len(bodies), "allowlisted": len(bodies) - len(unregistered),
+        "registered": len(registered), "unregistered": len(unregistered), "stale": len(stale)})
+    out += [Warning(bodies[n], 0,
+        f"生产装饰器 `{n}` = 直接改真实 `RgGraphDesc` 的图编辑入口，而**特性**的图拓扑只有一条来路 "
+        "= catalog 登记 feature id + plan 函数产 `RgEditOp` + `applyFeaturePlan` 落图（长程计划 §2 "
+        "不变量 1）。新写一枚链效果请走这条（velocity / contact_shadow / ssr / aa.taa 都是样板）；"
+        "若它确实不是特性装饰（基础图 finalize、或只改副本的 plan 桥形状源），**请改名**（别占 "
+        "`decorate*Pass` 这个约定名）并登记进 `tools/checks/config.py` 的 "
+        "PRODUCTION_DECORATOR_ALLOWLIST 写清理由。🔴 本规则没有基线可登记——开额度 = 把护栏改成额度。"
+        "（次序契约不归本条：目录 `after/before` + `checkAdoptionOrder`，行为矩阵 = "
+        "tests/test_render_graph_order.cppm）", "error") for n in unregistered]
+    out += [Warning("tools/checks/config.py", 0,
+        f"allowlist 里的 `{n}` 在扫描面里**找不到对应的函数定义** = 它已退场 / 改名 / 搬走，而名单没"
+        "缩。删装饰器的那一刀必须**同一批**把它从 PRODUCTION_DECORATOR_ALLOWLIST 划掉（否则这张表"
+        "会一直比代码长，而「名单里有 = 已记账」的读法就废了）。", "error") for n in stale]
+    return out
 
 
 # ─── 对话黑话冻结（§16；对照表 = skill rgl-glossary）─────────────────────────────

@@ -3,7 +3,10 @@ module;
  * test_render_graph_feature_compiler —— S1 特性契约（plan/ops）的等价性与拒绝面
  *
  * 被测 = rgl/scene/render_graph_feature_compiler.cppm + :impl：
- *   ① 简单特性的 plan/ops 结果与旧装饰器**逐字段**相同（迁移不改图形态）；
+ *   ① 简单特性的 plan/ops **形状 golden**（真 deferred 图 + 无条件 shadow 段上逐字段钉死：
+ *      附件规格 / pass 插入位置 / 消费者只被动一条边 / 纯增量 / 可编译）。旧装饰器已全部退场
+ *      （最后一枚 `decorateAoApplyPass` = 长程计划 §7 T7b2b2，2026-12-08）⟹ 「与旧函数逐字段
+ *      相同」那种等价基准已经没有对照物，形状源改由测试侧字面量承担；
  *   ② adoptFeature / adoptIntentSlot 的生效判定与结构化拒绝；
  *   ③ applyFeaturePlan 的锚点/名字/引用校验（每种 op 都有真实拒绝路径）；
  *   ④ 组 7 = 三枚字段访问器（`:model` 的 `visitXxxFields`）清单的**独立见证**：桥 / 编辑器
@@ -338,7 +341,8 @@ RgGraphDesc consumerSkeleton(RgStoreOp depthStoreOp) {
 // ═══════════════════════════════════════════════════════════════════════════
 // 组 1：plan/ops 的形状契约 + 与旧装饰器的逐字段等价。旧装饰器每退场一枚，它那条等价就换成
 // golden 期望形状（期望值写在测试里，不从实现反推）：velocity 两枚（T5）+ contact_shadow /
-// point_shadows / ao.rtao 三枚（T6）。本组**还剩** ssr / taa / ao_apply 三条等价，随 T7 换。
+// point_shadows / ao.rtao 三枚（T6）+ ssr（T7a）+ taa 与其 depth 补丁两枚（T7b1）。
+// 本组**只剩** ao_apply 一条等价，随 T7b2 换。
 // ═══════════════════════════════════════════════════════════════════════════
 //
 // 🔴 P2-a（2026-12-08，长程计划 §7 T5）删掉了 `decorateVelocityPass` / `decorateVelocitySkinnedPass`
@@ -702,31 +706,437 @@ TEST_CASE("point_shadows plan 的形状契约（golden）：与 contact_shadow �
 	CHECK_MESSAGE(bothCompiled.has_value(), errOf(bothCompiled));
 }
 
-TEST_CASE("plan/ops 等价：ssr 与 decorateSsrPass 逐字段相同") {
-	RgGraphDesc legacy = baseGraph();
-	REQUIRE(decorateSsrPass(legacy));
+TEST_CASE("ssr plan 的形状契约（golden）：两附件挂表末 + trace→apply 紧贴 tonemap 之前 + tonemap 只被换掉那一条色输入 + 纯增量") {
+	// 旧 `decorateSsrPass` 连同主接口声明已删（T7a）⟹ 这条「与旧装饰器逐字段相同」没有对照物了，
+	// 换成 golden（口径同上面对 velocity / contact 那几条的说明：golden 只抓「plan 与测试记的形状
+	// 不同」，比等价少一种漂法，代价写在那里）。形状源 = 15.3B 的双 pass 契约，**不是**从 plan 反推。
+	const RgGraphDesc base = baseGraph();
+	RgGraphDesc d = baseGraph();
+	const size_t toneBefore = indexOfPass(d, "tonemap");
+	REQUIRE(toneBefore != std::string_view::npos);
+	REQUIRE(indexOfPass(d, kSsrTracePassName) == std::string_view::npos);  // 起点：链还没接
+	REQUIRE_FALSE(applyPlanned(d, "ssr").refused());
 
-	RgGraphDesc planned = baseGraph();
-	CHECK(applyPlanned(planned, "ssr").refused() == false);
-	checkSameGraph(legacy, planned);
+	// ① 附件：只多两张，且**按 trace → applied 的序挂表末**（appendAttachment = 表末，槽位 = 声明序）。
+	//    规格 = 契约：ssr_trace 半分辨率（extentScale 0.5）、ssr_applied 跟随渲染网格（0），
+	//    两者同格式 rgba16_sfloat（apply 的直通早退路径要「原值写回」，格式不同就不成立）。
+	REQUIRE(d.attachments.size() == base.attachments.size() + 2);
+	const size_t traceAttIdx = indexOfAttachment(d, kSsrTraceName);
+	const size_t appliedAttIdx = indexOfAttachment(d, kSsrAppliedName);
+	REQUIRE(traceAttIdx != std::string_view::npos);
+	REQUIRE(appliedAttIdx != std::string_view::npos);
+	CHECK(traceAttIdx == d.attachments.size() - 2);
+	CHECK(appliedAttIdx == d.attachments.size() - 1);
+	const auto& traceAtt = d.attachments[traceAttIdx];
+	CHECK(traceAtt.kind == RgAttachmentKind::offscreen);
+	CHECK(traceAtt.format == std::string{"rgba16_sfloat"});  // 字面量，不吃实现常量
+	CHECK(traceAtt.extentScale == 0.5f);
+	CHECK_FALSE(traceAtt.history);       // SSR 不跨帧（没有帧末 commit blit）
+	CHECK_FALSE(traceAtt.storageImage);
+	const auto& appliedAtt = d.attachments[appliedAttIdx];
+	CHECK(appliedAtt.kind == RgAttachmentKind::offscreen);
+	CHECK(appliedAtt.format == std::string{"rgba16_sfloat"});
+	CHECK(appliedAtt.extentScale == 0.0f);
+	CHECK_FALSE(appliedAtt.history);
+	CHECK_FALSE(appliedAtt.storageImage);
+
+	// ② pass：多两条，顺序 = **trace 紧邻 apply 之前、apply 紧贴 tonemap 之前**（执行序 = 图序；
+	//    apply 采 trace 本帧刚写的 ssr_trace，插反 = 「读先于写」编译期拒）。
+	REQUIRE(d.passes.size() == base.passes.size() + 2);
+	const size_t traceIdx = indexOfPass(d, kSsrTracePassName);
+	const size_t applyIdx = indexOfPass(d, kSsrPassName);
+	const size_t toneIdx = indexOfPass(d, "tonemap");
+	REQUIRE(traceIdx != std::string_view::npos);
+	REQUIRE(applyIdx != std::string_view::npos);
+	CHECK(traceIdx == toneBefore);            // 插在消费者原位（消费者被顶后两格）
+	CHECK(traceIdx + 1 == applyIdx);
+	CHECK(applyIdx + 1 == toneIdx);
+	CHECK(toneIdx == toneBefore + 2);
+	const auto& trace = d.passes[traceIdx];
+	const auto& apply = d.passes[applyIdx];
+	CHECK(trace.kind == RgPassKind::drawLight);
+	CHECK(trace.state == std::string{kSsrTracePassName});
+	CHECK(trace.drawSource.empty());          // 全屏 pass 不吃 draw 段
+	CHECK(apply.kind == RgPassKind::drawLight);
+	CHECK(apply.state == std::string{kSsrPassName});  // apply **沿用旧名 "ssr"**（消费者链/smoke 判据吃它）
+	CHECK(apply.drawSource.empty());
+	// 输出两格：trace→ssr_trace **clear 全零**（premultiplied 契约的零元），apply→ssr_applied clear。
+	REQUIRE(trace.outputs.size() == 1);
+	CHECK(trace.outputs[0].attachment == std::string{kSsrTraceName});
+	CHECK(trace.outputs[0].usage == RgUsage::colorWrite);
+	CHECK(trace.outputs[0].loadOp == RgLoadOp::clear);
+	CHECK(trace.outputs[0].storeOp == RgStoreOp::store);
+	CHECK(trace.outputs[0].clear.color == std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f});
+	REQUIRE(apply.outputs.size() == 1);
+	CHECK(apply.outputs[0].attachment == std::string{kSsrAppliedName});
+	CHECK(apply.outputs[0].loadOp == RgLoadOp::clear);
+	CHECK(apply.outputs[0].storeOp == RgStoreOp::store);
+	// trace 的六条输入**定序**：成片首位 + 四条 G-buffer（契约表序，**不含 emissive**）+ depth 垫尾。
+	// 🔴 首位那条是纪律不是巧合：`sampledColorName` 取「首个 sampleRead 色附件」，gbuffer_* 四个
+	//   全是色附件，任一排到 scene_hdr 前面，下游 taa / ao_apply 就认错场景色。
+	REQUIRE(trace.inputs.size() == 6);
+	CHECK(trace.inputs[0].attachment == std::string{kSceneHdrName});
+	CHECK(trace.inputs[1].attachment == std::string{"gbuffer_albedo"});
+	CHECK(trace.inputs[2].attachment == std::string{"gbuffer_normal"});
+	CHECK(trace.inputs[3].attachment == std::string{"gbuffer_position"});
+	CHECK(trace.inputs[4].attachment == std::string{"gbuffer_metalrough"});
+	CHECK(trace.inputs[5].attachment == std::string{kDepthName});
+	for (const auto& in : trace.inputs)
+		CHECK(in.usage == RgUsage::sampleRead);
+	CHECK_FALSE(std::ranges::any_of(trace.inputs, [](const RgPassAttachment& in) {
+		return in.attachment == std::string{"gbuffer_emissive"}; }));  // 不消费就不声明读边
+	// apply 的三条输入定序：成片 → ssr_trace → gbuffer_metalrough（模糊半径自变量）。
+	REQUIRE(apply.inputs.size() == 3);
+	CHECK(apply.inputs[0].attachment == std::string{kSceneHdrName});
+	CHECK(apply.inputs[1].attachment == std::string{kSsrTraceName});
+	CHECK(apply.inputs[2].attachment == std::string{"gbuffer_metalrough"});
+	for (const auto& in : apply.inputs)
+		CHECK(in.usage == RgUsage::sampleRead);
+
+	// ③ 消费者只被动了一条边：tonemap 的标量格与 outputs 一个不动，inputs **条数不变**、
+	//    恰好一条的 attachment 变了（= `redirectInput` 的全部作用）。少了它 = apply 白跑、
+	//    tonemap 读旧成片（门开画面仍对，pass 是死代码）。
+	const auto& baseTone = base.passes[toneBefore];
+	const auto& tone = d.passes[toneIdx];
+	CHECK(passDiffFields(baseTone, tone).empty());  // 标量格里一格没动
+	REQUIRE(baseTone.outputs.size() == tone.outputs.size());
+	for (size_t k = 0; k < baseTone.outputs.size(); ++k)
+		checkSamePassAttachment(baseTone.outputs[k], tone.outputs[k], "tonemap.outputs", k);
+	REQUIRE(baseTone.inputs.size() == tone.inputs.size());
+	std::vector<size_t> changed;
+	for (size_t k = 0; k < baseTone.inputs.size(); ++k)
+		if (baseTone.inputs[k].attachment != tone.inputs[k].attachment)
+			changed.push_back(k);
+	CHECK_MESSAGE(changed.size() == 1, "tonemap 被改动的输入条数不是 1：" << changed.size());
+	REQUIRE(changed.size() == 1);
+	CHECK(baseTone.inputs[changed[0]].attachment == std::string{kSceneHdrName});
+	CHECK(tone.inputs[changed[0]].attachment == std::string{kSsrAppliedName});
+	// 那一格只漂 attachment：usage / loadOp / storeOp / clear 都不许顺手变（redirectInput 只该动名字）
+	CHECK(tone.inputs[changed[0]].usage == baseTone.inputs[changed[0]].usage);
+	CHECK(tone.inputs[changed[0]].loadOp == baseTone.inputs[changed[0]].loadOp);
+	CHECK(tone.inputs[changed[0]].storeOp == baseTone.inputs[changed[0]].storeOp);
+	CHECK_FALSE(std::ranges::any_of(tone.inputs, [&](const RgPassAttachment& in) {
+		return in.attachment == std::string{kSceneHdrName}; }));  // 不再直接读旧成片
+
+	// ④ 纯增量：除「表末两张附件 + tonemap 前两条 pass + tonemap 那一条输入」之外全图不动。
+	//     旧等价用例比的正是这个，删掉就是净减覆盖。
+	for (size_t i = 0, j = 0; i < base.passes.size(); ++i) {
+		if (j == traceIdx)
+			j += 2;  // 新插的两条（trace、apply）都不在 base 里
+		if (i == toneBefore) {
+			// tonemap 只在 ③ 判过（那里比的是"只动一条输入"，这里不能按原样判等）
+			++j;
+			continue;
+		}
+		checkSamePass(base.passes[i], d.passes[j], i);
+		++j;
+	}
+	for (size_t i = 0; i < base.attachments.size(); ++i)
+		checkSameAttachment(base.attachments[i], d.attachments[i], i);
+
+	// ⑤ 阳性锚点：整图可编译（①–④ 那些格可能钉的是一张本来就编译不过的废图）。
+	const auto compiled = compileRenderGraph(d);
+	CHECK_MESSAGE(compiled.has_value(), errOf(compiled));
 }
 
-TEST_CASE("plan/ops 等价：taa 与 decorateTaaPass 逐字段相同") {
-	RgGraphDesc legacy = baseGraph();
-	REQUIRE(decorateTaaPass(legacy));
-
-	RgGraphDesc planned = baseGraph();
-	CHECK(applyPlanned(planned, "aa.taa").refused() == false);
-	checkSameGraph(legacy, planned);
+TEST_CASE("ssr plan 拒绝半边在真 deferred 图上同样成立：删掉不被引用的 gbuffer_emissive = missingRole/gbuffer 且整图不动") {
+	// 这条钉的是 ssr 的 deferred-only 边界在**真图**上的形态（`test_render_graph.cppm` 的骨架图
+	// 也钉，但那里是合成骨架）。🔴 删的是 ssr **根本不采样**的那一通道：compile 对这种图**放行**
+	// （没声明的引用不校验），所以「这张图不该贴 SSR」只能由 plan 说 ⟹ 判据不是防编译错误，
+	// 而是「契约表就是契约」（判据本体 → `rgGBufferContractHeld` 的接口注释）。
+	RgGraphDesc d = baseGraph();
+	const auto it = std::ranges::find(d.attachments, std::string{"gbuffer_emissive"},
+		&RgAttachmentDesc::name);
+	REQUIRE(it != d.attachments.end());
+	d.attachments.erase(it);
+	REQUIRE(indexOfPass(d, kSsrTracePassName) == std::string_view::npos);
+	const size_t passesBefore = d.passes.size();
+	const size_t attsBefore = d.attachments.size();
+	const auto refusal = applyPlanned(d, "ssr");
+	CHECK(refusal.code == RgRefusalCode::missingRole);
+	CHECK(refusal.feature == "ssr");
+	CHECK(refusal.anchor == "gbuffer");
+	CHECK(d.passes.size() == passesBefore);
+	CHECK(d.attachments.size() == attsBefore);
+	CHECK(indexOfPass(d, kSsrTracePassName) == std::string_view::npos);
 }
 
-TEST_CASE("plan/ops 等价：ao_apply 与 decorateAoApplyPass 逐字段相同") {
-	RgGraphDesc legacy = baseGraph();
-	REQUIRE(decorateAoApplyPass(legacy));
+TEST_CASE("taa plan 的形状契约（golden）：两附件挂表末（hist 带 history）+ taa pass 紧贴 tonemap 之前 + tonemap 只被换掉那一条色输入 + 帧末 taa_commit + 纯增量") {
+	// 旧 `decorateTaaPass` 连同主接口声明已删（P2-c 第二半 / §7 T7b1）⟹ 这条「与旧装饰器逐字段
+	// 相同」没有对照物了，换成 golden（口径同 velocity / contact / ssr 那几条：golden 只抓
+	// 「plan 与测试记的形状不同」，比等价少一种漂法，代价写在那里）。形状源 = 原接口注释里那份
+	// 三件套契约（两附件 + 消费者前的 taa pass + 帧末 commit blit），**不是**从 planTaa 反推。
+	// ⚠ 拒绝半边不在这里（本文件的 velocity/ssr golden 同样不在这里判）：`aa.taa` 只有一条
+	//   「没有成片消费者」= `missingRole`/anchor `sceneColor`，那里由
+	//   `tests/test_render_graph.cppm` 的「taa plan 的图形态拒绝」钉（blit 上屏图形态）。
+	const RgGraphDesc base = baseGraph();
+	RgGraphDesc d = baseGraph();
+	const size_t toneBefore = indexOfPass(d, "tonemap");
+	REQUIRE(toneBefore != std::string_view::npos);
+	REQUIRE(indexOfPass(d, kTaaPassName) == std::string_view::npos);  // 起点：时域链还没接
+	REQUIRE_FALSE(applyPlanned(d, "aa.taa").refused());
 
-	RgGraphDesc planned = baseGraph();
-	CHECK(applyPlanned(planned, "ao_apply").refused() == false);
-	checkSameGraph(legacy, planned);
+	// ① 附件：只多两张，且**按 out → hist 的序挂表末**（appendAttachment = 表末，槽位 = 声明序）。
+	//    hist 那条必须 history=true：本帧第一次读它读的是上一帧写的内容，帧内**读在写之前**，
+	//    没有这个标志 compile 就用「读先于写」拒掉（= 出厂图起不来）。out 不许带上这个标志。
+	REQUIRE(d.attachments.size() == base.attachments.size() + 2);
+	const size_t outAttIdx = indexOfAttachment(d, kTaaOutName);
+	const size_t histAttIdx = indexOfAttachment(d, kTaaHistName);
+	REQUIRE(outAttIdx != std::string_view::npos);
+	REQUIRE(histAttIdx != std::string_view::npos);
+	CHECK(outAttIdx == d.attachments.size() - 2);
+	CHECK(histAttIdx == d.attachments.size() - 1);
+	const auto& outAtt = d.attachments[outAttIdx];
+	const auto& histAtt = d.attachments[histAttIdx];
+	CHECK(outAtt.kind == RgAttachmentKind::offscreen);
+	CHECK(histAtt.kind == RgAttachmentKind::offscreen);
+	// 字面量，不吃实现常量（kTaaFormat 漂了测试要红：这张 RT 的格式同时被 ensureTaaSlots 吃）
+	CHECK(outAtt.format == std::string{"rgba16_sfloat"});
+	CHECK(histAtt.format == std::string{"rgba16_sfloat"});
+	CHECK_FALSE(outAtt.history);
+	CHECK(histAtt.history);                 // 变异红线：删掉 history → 本行红
+	CHECK_FALSE(outAtt.storageImage);
+	CHECK_FALSE(histAtt.storageImage);
+	CHECK(outAtt.extentScale == 0.0f);      // 全分辨率（与成片同网格，1:1 commit 的前提）
+	CHECK(histAtt.extentScale == 0.0f);
+
+	// ② pass：多两条 = `taa`（插在成片消费者之前）+ `taa_commit`（**图末**）。
+	REQUIRE(d.passes.size() == base.passes.size() + 2);
+	const size_t taaIdx = indexOfPass(d, kTaaPassName);
+	const size_t commitIdx = indexOfPass(d, kTaaCommitPassName);
+	const size_t toneIdx = indexOfPass(d, "tonemap");
+	REQUIRE(taaIdx != std::string_view::npos);
+	REQUIRE(commitIdx != std::string_view::npos);
+	CHECK(taaIdx == toneBefore);            // 插在消费者原位（消费者被顶后一格）
+	CHECK(toneIdx == toneBefore + 1);
+	CHECK(commitIdx == d.passes.size() - 1);  // 帧末：本帧所有对 taa_out 的读先于提交
+	const auto& taa = d.passes[taaIdx];
+	CHECK(taa.kind == RgPassKind::drawLight);
+	CHECK(taa.state == std::string{"taa"});
+	CHECK(taa.drawSource.empty());          // 全屏 pass 不吃 draw 段
+	REQUIRE(taa.outputs.size() == 1);
+	CHECK(taa.outputs[0].attachment == std::string{kTaaOutName});
+	CHECK(taa.outputs[0].usage == RgUsage::colorWrite);
+	CHECK(taa.outputs[0].loadOp == RgLoadOp::clear);
+	CHECK(taa.outputs[0].storeOp == RgStoreOp::store);
+	// 输入**定序** = barrier 发射序：成片 → depth → ao → 历史。
+	// 🔴 首位那条是纪律不是巧合：`sampledColorName` 取「首个 sampleRead 色附件」，ao 也是色附件
+	//   ⟹ ao 排到前面，下游（picking / highlight / ao_apply）就把 AO 图当场景色去写 = 画面花。
+	// 🔴 最后那条是 history 附件：跨帧读必须排在**本帧刚写的三条之后**。
+	REQUIRE(taa.inputs.size() == 4);
+	CHECK(taa.inputs[0].attachment == std::string{kSceneHdrName});
+	CHECK(taa.inputs[1].attachment == std::string{kDepthName});
+	CHECK(taa.inputs[2].attachment == std::string{kAoName});
+	CHECK(taa.inputs[3].attachment == std::string{kTaaHistName});
+	for (const auto& in : taa.inputs)
+		CHECK(in.usage == RgUsage::sampleRead);
+	// 帧末 commit = 一条 blit，两端 usage 方向不许反（反了 = 「blit 必须恰好一条
+	// transferWrite + 一条 transferRead」那条校验当场拒，或更坏：把 hist 当源拷贝）。
+	const auto& commit = d.passes[commitIdx];
+	CHECK(commit.kind == RgPassKind::blit);
+	REQUIRE(commit.outputs.size() == 1);
+	CHECK(commit.outputs[0].attachment == std::string{kTaaHistName});
+	CHECK(commit.outputs[0].usage == RgUsage::transferWrite);
+	REQUIRE(commit.inputs.size() == 1);
+	CHECK(commit.inputs[0].attachment == std::string{kTaaOutName});
+	CHECK(commit.inputs[0].usage == RgUsage::transferRead);
+
+	// ③ 消费者只被动了一条边：tonemap 的标量格与 outputs 一个不动，inputs **条数不变**、
+	//    恰好一条的 attachment 变了（= `redirectInput` 的全部作用）。少了它 = taa 白跑、
+	//    tonemap 读旧成片（门开画面仍对，只是滤波结果没人用）。
+	const auto& baseTone = base.passes[toneBefore];
+	const auto& tone = d.passes[toneIdx];
+	CHECK(passDiffFields(baseTone, tone).empty());
+	REQUIRE(baseTone.outputs.size() == tone.outputs.size());
+	for (size_t k = 0; k < baseTone.outputs.size(); ++k)
+		checkSamePassAttachment(baseTone.outputs[k], tone.outputs[k], "tonemap.outputs", k);
+	REQUIRE(baseTone.inputs.size() == tone.inputs.size());
+	std::vector<size_t> changed;
+	for (size_t k = 0; k < baseTone.inputs.size(); ++k)
+		if (baseTone.inputs[k].attachment != tone.inputs[k].attachment)
+			changed.push_back(k);
+	CHECK_MESSAGE(changed.size() == 1, "tonemap 被改动的输入条数不是 1：" << changed.size());
+	REQUIRE(changed.size() == 1);
+	CHECK(baseTone.inputs[changed[0]].attachment == std::string{kSceneHdrName});
+	CHECK(tone.inputs[changed[0]].attachment == std::string{kTaaOutName});
+	// 那一格只漂 attachment：usage / loadOp / storeOp / clear 都不许顺手变
+	CHECK(tone.inputs[changed[0]].usage == baseTone.inputs[changed[0]].usage);
+	CHECK(tone.inputs[changed[0]].loadOp == baseTone.inputs[changed[0]].loadOp);
+	CHECK(tone.inputs[changed[0]].storeOp == baseTone.inputs[changed[0]].storeOp);
+	CHECK_FALSE(std::ranges::any_of(tone.inputs, [&](const RgPassAttachment& in) {
+		return in.attachment == std::string{kSceneHdrName}; }));  // 不再直接读旧成片
+	// 🔴 tonemap 那条 **ao 输入原样留着**：AO 施加点今天搬进了 taa.frag（批 13.6），tonemap 里的
+	//   那行乘 AO 由 scene data 的施加点标志关掉（CPU 侧写的是实际图形态）。图侧这条边不该被
+	//   taa plan 动，动了 = 施加点标志与图形态对不上（真机 = AO 乘两次或一次都不乘）。
+	CHECK(std::ranges::any_of(tone.inputs, [&](const RgPassAttachment& in) {
+		return in.attachment == std::string{kAoName}; }));
+
+	// ④ 纯增量：除「表末两张附件 + tonemap 前一条 taa + 图末一条 commit + tonemap 那一条输入」
+	//    之外全图不动（= 旧等价用例真正比的东西，删掉就是净减覆盖）。
+	for (size_t i = 0, j = 0; i < base.passes.size(); ++i) {
+		if (j == taaIdx)
+			++j;  // 新插的 taa 不在 base 里
+		if (i == toneBefore) {
+			++j;  // tonemap 只在 ③ 判过
+			continue;
+		}
+		checkSamePass(base.passes[i], d.passes[j], i);
+		++j;
+	}
+	for (size_t i = 0; i < base.attachments.size(); ++i)
+		checkSameAttachment(base.attachments[i], d.attachments[i], i);
+
+	// ⑤ 阳性锚点：整图可编译（①–④ 那些格可能钉的是一张本来就编译不过的废图）。
+	//    这一格同时钉住 history 链自洽：taa_hist 被 taa 读在前、被 taa_commit 写在后，
+	//    豁免与「history 附件本帧必须有人写」两条校验同时成立。
+	const auto compiled = compileRenderGraph(d);
+	CHECK_MESSAGE(compiled.has_value(), errOf(compiled));
+}
+
+TEST_CASE("taa plan 的前驱 depth 补丁（golden）：按角色反查写者并把它的 storeOp 补成 store") {
+	// 内建 deferred 图的 depth 写者本来就 store，在 baseGraph 上看不出这条补丁（同 velocity 那条
+	// golden 的口径）⟹ 换 depth 按「后续无人用」声明 dontCare 的自定义骨架才判得出来。
+	// 🔴 这条与旧装饰器同源不同实现：旧函数走 `borrowDepthFromPriorWriter`（边查边改），plan 发
+	//   一条 `patchStoreOp`。两轨今天都在图上留同一格变化，所以判据写法照 velocity 那条。
+	RgGraphDesc d = consumerSkeleton(RgStoreOp::dontCare);
+	REQUIRE_FALSE(applyPlanned(d, "aa.taa").refused());
+
+	// ① depth 名按**角色**反查（这张骨架的 depth 恰好叫 "depth"，所以还要看第二格：补丁打在我
+	//    真的写它的那条 pass 上，而不是照内建图硬编码 "geometry"）。
+	const auto* taa = findPass(d, kTaaPassName);
+	REQUIRE(taa != nullptr);
+	const auto depthIn = std::ranges::find_if(taa->inputs,
+		[](const RgPassAttachment& in) { return in.usage == RgUsage::sampleRead
+			&& in.attachment == std::string{kDepthName}; });
+	REQUIRE(depthIn != taa->inputs.end());
+	const auto* writer = findPass(d, "geometry");
+	REQUIRE(writer != nullptr);
+	const auto* patched = outputOf(*writer, kDepthName);
+	REQUIRE(patched != nullptr);
+	CHECK(patched->storeOp == RgStoreOp::store);  // 原来 = dontCare，被 patchStoreOp 改掉
+
+	// ② 补齐后可编译；手工退回 dontCare（= 现场复刻「删掉 plan 里那条补丁 op」）compile 必拒。
+	const auto compiled = compileRenderGraph(d);
+	CHECK_MESSAGE(compiled.has_value(), errOf(compiled));
+	RgGraphDesc unpatched = d;
+	const size_t writerIdx = indexOfPass(unpatched, "geometry");
+	REQUIRE(writerIdx != std::string_view::npos);
+	auto& outputs = unpatched.passes[writerIdx].outputs;
+	const auto it = std::ranges::find_if(outputs,
+		[&](const RgPassAttachment& o) { return o.attachment == std::string{kDepthName}; });
+	REQUIRE(it != outputs.end());
+	it->storeOp = RgStoreOp::dontCare;
+	const auto bad = compileRenderGraph(unpatched);
+	CHECK_FALSE(bad.has_value());
+	if (!bad)
+		CHECK_MESSAGE(bad.error().message.find("depth") != std::string::npos,
+			bad.error().message);
+}
+
+TEST_CASE("ao_apply plan 的形状契约（golden）：一附件挂表末 + ao_apply pass 紧贴 tonemap 之前"
+	" + tonemap 只被换掉那一条色输入 + **无帧末 copy** + 纯增量") {
+	// 旧 `decorateAoApplyPass` 连同主接口声明与 allowlist 条目已删（§7 T7b2b2）⟹ 这条「与旧装饰器
+	// 逐字段相同」没有对照物了，换成 golden（口径同 velocity / ssr / taa 那几条：golden 只抓
+	// 「plan 与测试记的形状不同」，比等价少一种漂法）。
+	// 🔴 **等价覆盖没有净减**：旧装饰器留下的三条契约各由一处钉着 —— ① 产物形状与 barrier 语义
+	//   = `test_render_graph.cppm` 的「ao_apply plan 产物形状」组（那里还钉 ao 那条读边的
+	//   `ShaderReadOnly` 与 srcAccess，本文件不重复）；② 互斥/锚点两条拒绝 = 同文件的
+	//   「ao_apply plan 两条拒绝」组；③ 缺 ao 照插交 compile = 同文件的「债-129 S3-A 新契约
+	//   （ao_apply）」组。本条补的是它们都覆盖不到的一格：**真 deferred 图（+ 无条件 shadow 段）**
+	//   上的落点与纯增量（骨架图上没有 light/transparent 段、没有 shadow 读边，插错位照样能编译）。
+	const RgGraphDesc base = baseGraph();
+	RgGraphDesc d = baseGraph();
+	const size_t toneBefore = indexOfPass(d, "tonemap");
+	REQUIRE(toneBefore != std::string_view::npos);
+	REQUIRE(indexOfPass(d, kAoApplyPassName) == std::string_view::npos);  // 起点：施加点还没独立
+	REQUIRE_FALSE(applyPlanned(d, "ao_apply").refused());
+
+	// ① 附件：只多一张，挂表末（`appendAttachment` = 表末，槽位 = 声明序），且**不是** history：
+	//    本特性不跨帧（误标 history 会在帧首多一条 AllCommands barrier，语义上还假装自己是历史图）。
+	REQUIRE(d.attachments.size() == base.attachments.size() + 1);
+	const size_t appliedAttIdx = indexOfAttachment(d, kAoAppliedName);
+	REQUIRE(appliedAttIdx != std::string_view::npos);
+	CHECK(appliedAttIdx == d.attachments.size() - 1);
+	const auto& appliedAtt = d.attachments[appliedAttIdx];
+	CHECK(appliedAtt.kind == RgAttachmentKind::offscreen);
+	CHECK(appliedAtt.format == std::string{"rgba16_sfloat"});  // 字面量，不吃实现常量
+	CHECK(appliedAtt.extentScale == 0.0f);                     // 跟随渲染网格（消费者都在网格上）
+	CHECK_FALSE(appliedAtt.history);
+	CHECK_FALSE(appliedAtt.storageImage);
+
+	// ② pass：只多一条，**紧贴 tonemap 之前**（AO 必须在消费者之前施加，插在之后 = 白插一 pass），
+	//    且**没有帧末 copy**（pass 数 = base + 1；这是它与 `planTaa` 的关键差别：taa 是 +2）。
+	REQUIRE(d.passes.size() == base.passes.size() + 1);
+	const size_t aoIdx = indexOfPass(d, kAoApplyPassName);
+	const size_t toneIdx = indexOfPass(d, "tonemap");
+	REQUIRE(aoIdx != std::string_view::npos);
+	CHECK(aoIdx == toneBefore);          // 插在消费者原位（消费者被顶后一格）
+	CHECK(aoIdx + 1 == toneIdx);
+	CHECK(toneIdx == toneBefore + 1);
+	const auto& ao = d.passes[aoIdx];
+	CHECK(ao.kind == RgPassKind::drawLight);          // 全屏 pass
+	CHECK(ao.state == std::string{kAoApplyPassName});
+	CHECK(ao.drawSource.empty());                     // 不吃 draw 段
+	REQUIRE(ao.outputs.size() == 1);
+	CHECK(ao.outputs[0].attachment == std::string{kAoAppliedName});
+	CHECK(ao.outputs[0].usage == RgUsage::colorWrite);
+	CHECK(ao.outputs[0].loadOp == RgLoadOp::clear);   // 整幅覆写（成片 × AO），无需 load
+	CHECK(ao.outputs[0].storeOp == RgStoreOp::store);
+	// 两条输入**定序**：成片在前、ao 在后（输入序 = barrier 发射序）。🔴 这条序是纪律不是巧合：
+	// `sampledColorName` 取「首个 sampleRead 色附件」，而 ao 也是色附件 —— ao 排到前面，下游
+	// taa / picking 装饰就会把 AO 图认成场景色（变异红线：把两条 inputs 调换 → 本段红）。
+	REQUIRE(ao.inputs.size() == 2);
+	CHECK(ao.inputs[0].attachment == std::string{kSceneHdrName});
+	CHECK(ao.inputs[1].attachment == std::string{"ao"});  // 字面量（= kAoName）
+	for (const auto& in : ao.inputs)
+		CHECK(in.usage == RgUsage::sampleRead);
+
+	// ③ 消费者只被动了一条边：tonemap 的标量格与 outputs 一格不动，inputs **条数不变**、
+	//    恰好一条的 attachment 变了（= `redirectInput` 的全部作用）。少了它 = 施加点白跑、
+	//    tonemap 仍读未乘 AO 的 scene_hdr，而 `aoAppliedPreTemporal` 已置真 ⟹ **AO 一次都不施加**
+	//    （画面遮蔽处发亮，容易被读成"AO 太弱"）。
+	const auto& baseTone = base.passes[toneBefore];
+	const auto& tone = d.passes[toneIdx];
+	CHECK(passDiffFields(baseTone, tone).empty());  // 标量格里一格没动
+	REQUIRE(baseTone.outputs.size() == tone.outputs.size());
+	for (size_t k = 0; k < baseTone.outputs.size(); ++k)
+		checkSamePassAttachment(baseTone.outputs[k], tone.outputs[k], "tonemap.outputs", k);
+	REQUIRE(baseTone.inputs.size() == tone.inputs.size());
+	std::vector<size_t> changed;
+	for (size_t k = 0; k < baseTone.inputs.size(); ++k)
+		if (baseTone.inputs[k].attachment != tone.inputs[k].attachment)
+			changed.push_back(k);
+	CHECK_MESSAGE(changed.size() == 1, "tonemap 被改动的输入条数不是 1：" << changed.size());
+	REQUIRE(changed.size() == 1);
+	CHECK(baseTone.inputs[changed[0]].attachment == std::string{kSceneHdrName});
+	CHECK(tone.inputs[changed[0]].attachment == std::string{kAoAppliedName});
+	// 那一格只漂 attachment：usage / loadOp / storeOp / clear 都不许顺手变（redirectInput 只该动名字）。
+	// ⚠ **ao 那条输入原样保留**：它排在 changed 之外 ⟹ 本段同时钉住「tonemap 仍采 ao」——施加点
+	//   搬到 ao_apply 后，tonemap 的 shader 靠这条读边吗？不靠（它靠 `aoAppliedPreTemporal` 标志
+	//   跳过乘法），但**读边留着**才有「图说采 A、描述符指向 A」的一致性（`main_scene` 烘槽的判据）。
+	CHECK(tone.inputs[changed[0]].usage == baseTone.inputs[changed[0]].usage);
+	CHECK(tone.inputs[changed[0]].loadOp == baseTone.inputs[changed[0]].loadOp);
+	CHECK(tone.inputs[changed[0]].storeOp == baseTone.inputs[changed[0]].storeOp);
+	CHECK_FALSE(std::ranges::any_of(tone.inputs, [&](const RgPassAttachment& in) {
+		return in.attachment == std::string{kSceneHdrName}; }));  // 不再直接读旧成片
+
+	// ④ 纯增量：除「表末一张附件 + tonemap 前一条 pass + tonemap 那一条输入」之外全图不动
+	//    （shadow 段那几枚 pass 的读边一格不少 = 出厂图别的段被动变化的形态在这里红）。
+	for (size_t i = 0, j = 0; i < base.passes.size(); ++i) {
+		if (i == toneBefore) {
+			++j;  // 新插的 ao_apply
+			++j;  // tonemap 自己只在 ③ 判过（那里比的是"只动一条输入"）
+			continue;
+		}
+		checkSamePass(base.passes[i], d.passes[j], i);
+		++j;
+	}
+	for (size_t i = 0; i < base.attachments.size(); ++i)
+		checkSameAttachment(base.attachments[i], d.attachments[i], i);
+
+	// ⑤ 阳性锚点：整图可编译（①–④ 那些格可能钉的是一张本来就编译不过的废图）。
+	const auto compiled = compileRenderGraph(d);
+	CHECK_MESSAGE(compiled.has_value(), errOf(compiled));
 }
 
 TEST_CASE("ao.rtao plan 的形状契约（golden）：只改既有 pass 的身份 + 末尾追加一条读边，不新增 pass/附件") {

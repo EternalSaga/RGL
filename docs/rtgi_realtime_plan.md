@@ -105,7 +105,7 @@ trace 要读 G-buffer 与 depth。`ao` 只读 depth，与实时链没有依赖�
 之后，保持「depth 先转成采样布局，再给两个消费者共用」。
 
 装饰器的锚点 = 图里 `kind == drawLight && state == "light"` 的 pass；找不到 = 拒启动（不静默跳过）。
-这与 `decorateSsrPass` / `decorateTaaPass` 的 `decorationRefused` 纪律一致。G-buffer 契约表
+这与 ssr plan / taa plan 的 `decorationRefused` 纪律一致。G-buffer 契约表
 （`kGBufferAttachments`）必须完整，否则也拒启动——实时 GI 是 deferred-only，和 SSR 同一条边界。
 
 ⚠ **当前 trace 的 TLAS 是启动期那一枚**（`RtgiBake::traceSlots` 借来的）；动态实例进 TLAS

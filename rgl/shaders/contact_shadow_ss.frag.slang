@@ -68,7 +68,7 @@
 // mapping ⟹ 启动期 `VUID-VkShaderCreateInfoEXT-flags-11292` **当场炸**（响亮），不是静默读错。
 // 🔴 图侧前提 = `contact_shadow.ss` plan 给这条 pass 声明了
 // depth 的 sampleRead。少了那条声明，布局保证就来自「没人中途写它」的巧合而不是图
-// （`decorateSsrPass` 记的「延迟引信」同因），VVL 直接报布局不符。
+// （ssr 的 trace pass 记过同一条「延迟引信」：读边不声明进图，布局保证就来自巧合），VVL 直接报布局不符。
 // 🔴 本档**不**读 `rtgiGridShift`：屏幕空间法全程住**渲染相对空间**（G-buffer 与深度缓冲的原生
 // 空间），不做「渲染原点 → RT 原点」那次平移——那是 rt 档追 TLAS 才需要的事。
 

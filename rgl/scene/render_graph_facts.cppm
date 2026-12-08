@@ -25,19 +25,26 @@ import pass_vocabulary;  // kDeferredLightState
 // **故意**不带 `graph` 前缀 ⟹ 不在上面那条护栏的扫描面内。
 // 理由 = 那条护栏的口径是「编译图的查询面」，而这几条吃的是装饰前的 `RgGraphDesc`
 // （问者 = 装饰器与 plan，不是运行期）；输入类型不同轴的判据不并名单（不合并的理由 →
-// 主接口各自的接口注释）。它们的存活因此靠调用点本身，不靠护栏（下面的问者数 = 2026-12-08
-// 现算，剥注释、不含声明与定义；P2 退旧装饰器后会降）：`rgGBufferContractHeld`
-// = 5 处装饰器内联位（`:decorate` 3 + `:decorate_di` / `:decorate_rtgi` 各 1）
-// + `:plans` 的 `deferredLightAnchor` + `:plans` 的 `planSsr`（7 处），
-// `rgDeferredLightIndex` = 4 处装饰器内联位（`:decorate` 2 + `:decorate_di` /
-// `:decorate_rtgi` 各 1）+ `:plans` 的 `deferredLightAnchor` + `:plans_rtgi` 的两处归因
-// （7 处），`swapchainColorConsumerIndex` = `:decorate` 7 + `:plans` 5（12 处），
-// `sampledColorName` = `:decorate` 4 + `:plans` 3 + 本分区的 `swapchainColorConsumerIndex`
-// （8 处），`priorDepthWriter` = `:decorate` 1 + `:decorate_helpers` 的
-// `borrowDepthFromPriorWriter` 1 + `:plans` 5（7 处），`isColorAttachment` = 本分区的
-// `sampledColorName` 1 处（它此前在两个模块里各有一份、各自只服务自己那份
-// `sampledColorName` ⟹ 单源后问者仍是 1；留主接口声明是为了把「什么算色附件」这条语义
-// 也只写一遍，见主接口那条穷尽 switch 的论证）。
+// 主接口各自的接口注释）。它们的存活因此靠调用点本身，不靠护栏。
+//
+// ⚠ 下面的问者数 = 2026-12-08（§7 T7b2b2 删掉链上最后一枚旧装饰器之后）现算：扫 `rgl/**/*.cppm`
+// 全量、剥注释、剔除本分区的定义行与主接口的声明行。链上九枚旧装饰器退场（P2-a/b/c）把
+// 「装饰器内联位」那一档整个清空了——今天这几条判据的生产问者只剩 **highlight 配方** 与 **plan**，
+// 所以下面每处都点名到具体函数，不再写「:decorate N」这种整分区计数（那份数的是已删的装饰器）。
+//   `rgGBufferContractHeld` = 4：`:plans` 的 `deferredLightAnchor` + `planSsr` + `:decorate_rtgi`
+//     + `:decorate_di`；
+//   `rgDeferredLightIndex` = 5：`:plans` 的 `deferredLightAnchor` + `:plans_rtgi` 的两处归因
+//     + `:decorate_rtgi` + `:decorate_di`；
+//   `swapchainColorConsumerIndex` = 7：`:decorate` 的 `planHighlightDecoration` 与
+//     `applyHighlightPlan`（链上其余成员已走 plan）+ `:plans` 5；
+//   `sampledColorName` = 5：`:decorate` 的 `planHighlightDecoration` + `:plans` 3 + 本分区的
+//     `swapchainColorConsumerIndex`；
+//   `priorDepthWriter` = 7：`:decorate` 的 `planHighlightDecoration` + `:decorate_helpers` 的
+//     `borrowDepthFromPriorWriter`（它自己的问者 = `:decorate_rtgi` / `:decorate_di` 各 1）
+//     + `:plans` 5；
+//   `isColorAttachment` = 1：本分区的 `sampledColorName`（它此前在两个模块里各有一份、各自只服务
+//     自己那份 `sampledColorName` ⟹ 单源后问者仍是 1；留主接口声明是为了把「什么算色附件」这条
+//     语义也只写一遍，见主接口那条穷尽 switch 的论证）。
 
 namespace RGL {
 

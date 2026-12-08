@@ -141,7 +141,7 @@ static void readFsrBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTra
  * 2. ❌「硬塞要给 runtime.lua 造第三张回显表 = 第二真相源」——那张表**已经有了**：
  *    `kRuntimeKeys[]` / `runtimeConfigKnownKeys()`，meshlet 块吃的就是它。扩射程 = 改测试里
  *    那个前缀过滤，**不新增真相源**。
- * 3. ❌「`enabled` 的前置已由 `decorateSsrPass` 自己出 warn，lint 无话可说」——该 warn 已随
+ * 3. ❌「`enabled` 的前置已由旧 `decorateSsrPass` 自己出 warn，lint 无话可说」——该 warn 已随
  *    债-129 **S3-C 删除**（改为启动期抛 `std::runtime_error`）。本条是 2026-10-17 当天失效的。
  *
  * ✅ **仍然成立的一条**：不该把 runtime.lua 键混进 diagnostics 的**回显语义**（那张表按"诊断

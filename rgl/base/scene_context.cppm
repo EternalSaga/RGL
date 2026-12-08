@@ -781,7 +781,7 @@ export struct SceneEnv {
 	// tests/test_env_sh_band_gain.cppm 的「接线唯一」源树对账）。默认恒等 = 出厂逐位不变。
 	ShBandGain shBandGain;
 	// ── 批 12.6 TAA 运行参数（configs/scene.lua `taa` 段，同 aoStrength 的搭车路）──
-	// enabled 决定**图形态**（decorateTaaPass 是否调用，启动期读一次）+ 每帧是否抖动；
+	// enabled 决定**图形态**（`aa.taa` 落不落图，启动期读一次）+ 每帧是否抖动；
 	// feedback/jitterScale/motionCompensation 每帧进 scene data @723584，imgui 可调。
 	bool taaEnabled = false;
 	float taaFeedback = 0.01f;   ///< 本帧权重（0.01 ⇒ 等效累积窗 ≈100 帧，扫档依据 → scene_config.cppm 同名字段）
@@ -797,7 +797,7 @@ export struct SceneEnv {
 	bool taaBaseSpace = true;
 	// 批 13.6 AO 施加点标志（scene data @723600.z）：true ⟹ AO 已由 **taa pass** 施加，
 	// tonemap 跳过（否则双施）；false ⟹ taa pass 不在图里，tonemap 是唯一施加点。
-	// ⚠ 取值 = **实际图形态**（`decorateTaaPass` 返回值，main 启动期回填），**不是**上面的
+	// ⚠ 取值 = **实际图形态**（`aa.taa` plan 是否落图，main 启动期回填），**不是**上面的
 	//   `taaEnabled` 配置键：自定义 blit 上屏图配置开了 TAA 也会装饰失败，拿配置派生 = AO
 	//   一次都不施加。也**不得**做成 imgui 滑杆（图形态启动期定死，运行期改会让标志与
 	//   图脱钩 = 双施或零施）。

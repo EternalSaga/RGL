@@ -499,7 +499,7 @@ view 时 format/aspect **全取自我们填的 `FfxResourceDescription`**（`ffx
 | 修法 | 雷 |
 |---|---|
 | 图外自己发 CAO→SRO | **必须同时写 `attachmentLayouts[velocitySlot]`**，否则下帧 velocity 写 barrier 的 oldLayout 失配 = 债-72 形态（症状隔一整帧、报错点无辜） |
-| 改图给 tonemap 加 velocity `sampleRead` 输入让编译器发 barrier | **必须 append 在既有 inputs 之后**：`sampledColorName` 取「**首个** sampleRead 色附件」（`sampledColorName`，定义 `render_graph_facts.cppm`），而 `decorateTaaPass` 正是用它决定换哪个输入 ⟹ velocity 排前面会让 TAA 去换 velocity。**TAA 关时不报错，TAA 开时静默错渲染** |
+| 改图给 tonemap 加 velocity `sampleRead` 输入让编译器发 barrier | **必须 append 在既有 inputs 之后**：`sampledColorName` 取「**首个** sampleRead 色附件」（`sampledColorName`，定义 `render_graph_facts.cppm`），而 taa plan 正是用它决定换哪个输入 ⟹ velocity 排前面会让 TAA 去换 velocity。**TAA 关时不报错，TAA 开时静默错渲染** |
 
 **③ 我方接口面（勘察 + 逐条复核，全部有先例或纯增量）**
 - **私有常驻图照抄 `EvssmShadow`**（`evssm_shadow_impl.cppm:139-174`）：`eStorage|eSampled` +
@@ -666,7 +666,7 @@ tonemap 的色输入槽号换成它。原计划的「copy 进图附件」被放�
 | **FSR 开 + TAA 关（本批要的路）** | 同上 | ⚠ 只能落回 tonemap = 时域**之后** | **正好退回 13.6 修掉的形态** |
 
 切换机制 = scene data @722224.z 一个**运行时标量**（`tonemap.frag` 的
-`lerp(lerp(1,ao,strength), 1, flag)`），CPU 侧写的是 `decorateTaaPass` **实际结果**而非配置键。
+`lerp(lerp(1,ao,strength), 1, flag)`），CPU 侧写的是 **taa 是否落图的实际结果**而非配置键。
 ⟹ 真正的病灶 = **不变量「AO 必须在时域滤波器之前施加」被硬编码成了「时域滤波器 == taa pass」**。
 
 ### 三条路的取舍（用户拍板甲）
@@ -688,7 +688,10 @@ tonemap 继续自己施加 = 图与命令流零变化。
   这句不是为今天写的，是为了**接 FSR 抖动线那天**：届时色带抖动而 AO 不会。
 - **词表** `kAllPassStates` 12→13（fullscreen 档 5→6）；StateKit 加成员 + 槽位表（`static_assert`
   逼着两处同步，漏一处编译不过）。
-- **装饰器** `decorateAoApplyPass`：一附件（`ao_applied`, rgba16_sfloat, **渲染**网格）+ 一 pass
+- **装饰器** `decorateAoApplyPass`（🔴 **已退场**：长程计划 §7 T7b2b2，2026-12-08 ⟹ feature id
+  `ao_apply` 的 plan = `planAoApply`；本段是当时批次的记录，那三条跳过条件里 ② 已随债-129 S3-A 删、
+  ① 现在是 `orderConflict`/anchor `aa.taa`、③ 是 `missingRole`/anchor `sceneColor`）：
+  一附件（`ao_applied`, rgba16_sfloat, **渲染**网格）+ 一 pass
   + 把 tonemap 的色输入换成 `ao_applied`。**三条跳过条件**：① 图里已有 `taa` pass（防双施）
   ② 无 `ao` 附件 ③ 无「写 swapchain 且采色」的 pass。**次序契约** = 必须在 picking / highlight /
   taa 之后装饰（本 pass 采色，不像 velocity 那样靠"不采色"天然免疫锚点误认）。

@@ -383,7 +383,7 @@ export RgPassDesc rtgiNrdPackPassDesc(const std::string& depthName, bool splitTa
  *
  * 输入序 = barrier 发射序：pack 本帧刚写的四张（radiance / guides0 / guides1 / motion）→
  * `rtgi_fixed2`（生产段本帧刚写，与 fixed 同一个写者）→ **四张历史排最后**（跨帧读，逐字照
- * `decorateTaaPass` / `insertRestirTemporalPass` 那条；四张相邻排一起，同生同死）。
+ * taa plan / `insertRestirTemporalPass` 那条；四张相邻排一起，同生同死）。
  * 🔴 这四条边是各自那条 `history = true` 附件的**读前置豁免**的唯一来源：漏一条 = 编译期按
  * 「本帧没人写过它就读」报错（响亮失败，不是静默读到垃圾）。
  *
@@ -430,7 +430,7 @@ export RgPassDesc rtgiNrdTemporalPassDesc(std::string_view momentsName, bool spl
 			RgPassAttachment{.attachment = std::string{names.fast},
 				.usage = RgUsage::storageImageWrite}},
 		// 五条"本帧"输入在前（pack 刚写的四张 + 矩源），**四条历史边排最后**（跨帧读，逐字照
-		// `decorateTaaPass` / `insertRestirTemporalPass` 那条），顺序 = `rtgiNrdHistNames` 的序
+		// taa plan / `insertRestirTemporalPass` 那条），顺序 = `rtgiNrdHistNames` 的序
 		// （= 节点体领采样槽与记 generation 的序）。
 		.inputs = {
 			RgPassAttachment{.attachment = std::string{names.radiance},

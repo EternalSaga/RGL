@@ -109,7 +109,8 @@ export inline constexpr std::string_view kPointShadowPassName = "point_shadow";
  *  - `kTaaHistName` = **跨帧历史**（history=true：taa pass 首手读它拿上一帧结果，
  *    帧末 `taa_commit`(kind=blit) 把 taa_out 整幅拷回它）。
  * 两者同格式（与 scene_hdr 同为 rgba16_sfloat——TAA 在 tonemap 之前的线性 HDR 域）。
- * 消费方 = decorateTaaPass（图声明）+ ensureTaaSlots（启动期建 RT + 采样堆槽）+
+ * 消费方 = `planTaa`（图声明；旧 `decorateTaaPass` 已退场）+ ensureTaaSlots（启动期建 RT +
+ * 采样堆槽）+
  * addTaaEntry / addTonemapEntry（烘 binding）。
  */
 export inline constexpr std::string_view kTaaOutName = "taa_out";
@@ -175,7 +176,8 @@ export inline constexpr std::string_view kAoApplyPassName = "ao_apply";
  * 「拷贝都逐位」都不成立（新开格式还要在 render_graph_formats 词表 + frame_capture 的
  * captureBpp + 截图落盘模块的通道转换器三处挂号，理由同 `kVelocityFormat`）。
  *
- * 消费方 = decorateSsrPass（图声明）+ ensureSsrTraceSlot / ensureSsrAppliedSlot（启动期建
+ * 消费方 = `planSsr`（图声明，旧 `decorateSsrPass` 已随长程计划 T7a 退场）+ ensureSsrTraceSlot /
+ * ensureSsrAppliedSlot（启动期建
  * RT + 采样堆槽）+ addSsrTraceEntry / addSsrApplyEntry / assembleHdrAoChain 色输入优先级链
  *（烘 binding）。
  */
@@ -255,7 +257,7 @@ export inline constexpr std::string_view kRtgiTracePassName = "rtgi_trace";
  * 图的 `history` 规则要求历史附件**本帧至少被一个 pass 写**（`render_graph_impl` 的⑤：否则
  * 永远读未初始化图）。乒乓（A 读 B、B 读 A）会让"本帧只读的那一块"没有写者 ⟹ **编不过**，
  * 除非把两张都声明成 history 并各写一次——那是拿图的校验规则去凑实现，不是省一次拷贝。
- * 提交形态（`taa_out` + `taa_hist` + `taa_commit` 的先例在 `decorateTaaPass`）多一条 1:1
+ * 提交形态（`taa_out` + `taa_hist` + `taa_commit` 的先例在 taa plan `planTaa`）多一条 1:1
  * 半分辨率 blit，代价明确、可归因，将来量出它贵再按 §7 第 4 条换乒乓。
  *
  * 格式与缩放**不新开常量**：`rgba16_sfloat` + `kRtgiSignalScale` 与 `rtgi_signal` 逐字同值，
@@ -270,7 +272,7 @@ export inline constexpr std::string_view kRtgiTemporalPassName = "rtgi_temporal"
 /**
  * `rtgi_commit` 的 pass 名（帧末 `rtgi_accum` → `rtgi_hist` 的整幅拷贝，`RgPassKind::blit`）。
  * 🔴 **没有 state 名**：blit 档不查任何词表（`validatePass` 的 blit 分支只核对
- * blitSource/blitTarget 已解析），而 `decorateTaaPass` 的 `kTaaCommitPassName` 同样只当 pass 名用。
+ * blitSource/blitTarget 已解析），而 taa plan 的 `kTaaCommitPassName` 同样只当 pass 名用。
  */
 export inline constexpr std::string_view kRtgiCommitPassName = "rtgi_commit";
 /**

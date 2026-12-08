@@ -683,23 +683,42 @@ GRAPH_FACT_PREDICATE_RE = r"^export\s+[^;{}]*?\b(graph[A-Z]\w*)\s*\("
 # `graphAttachmentSlot` 就在它里面）——传递存活那一半会整个失效。
 GRAPH_FACT_PROVIDER_FILES = ("render_graph.cppm", "render_graph_impl.cppm", "render_graph_facts.cppm")
 
-# ─── 链装饰器「次序判据不许裸奔」（债-129 S3；规则 = rules_text.decoration_order_predicate_checks，§15）──
-# 病根：链上装饰器都锚同一个「写 swapchain 且采色」的 pass 并用 `insert(begin() + idx, …)` 插入
-# ⟹ 锚点对**当前 desc** 求值 ⟹ main_impl 的调用序决定最终落点。挪错（velocity 排到 taa 之后）
-# 的图 compile 照样过、无 hazard、无 warning、**画面静默错**。补一条 velocity 的次序判据只守住
-# 今天，**下一个**链装饰器照样裸奔——所以钉的是覆盖面（本债 D 刀「加键不申报宿主绕不过去」同手法）。
-DECORATION_ORDER_SOURCE_FILE = "rgl/scene/render_graph_decorate.cppm"
-# 锚点判据（= 「装饰器插在谁之前」的那个共享搜索）。调了它 = 本装饰器排在链上、受次序契约约束。
-DECORATION_ORDER_ANCHOR = "swapchainColorConsumerIndex"
-# 共用次序判据（「我装饰得太晚了」）。🔴 只登记**这一个名字**：豁免名单不抄，由它的**函数体**里
-# 出现的 `kXxxPassName` 反推（`kTaaPassName` → `decorateTaaPass`）——抄一份「谁是晚装饰器」正是
-# 本规则要防的第二份真相源。
-DECORATION_ORDER_PREDICATE = "graphDecoratedTooLate"
-# 装饰器定义 = 行首「返回类型 decorate<大写>…Pass(」。🔴 字符类里只放**字面空格**不放 `\s`：
+# ─── 生产装饰器「禁止新增」（长程计划 §4 P2-c 护栏换轨；规则 = rules_text.production_decorator_checks，§15）──
+# 病根换了 ⟹ 判据换了。旧规则 `decoration_order_predicate_checks`（债-129 S3）钉的是「链上装饰器
+# 必须问共用次序判据」；目录 `after/before` + `checkAdoptionOrder` 接管次序之后（行为矩阵 =
+# `tests/test_render_graph_order.cppm`，§7 T7b2a）它的受约束者归零 ⟹ 留它 = 空跑。今天真正要拦的
+# 形态是：**有人再造一枚直接改真实 `RgGraphDesc` 的 `decorate<大写>…Pass`**，绕开 catalog + plan +
+# `applyFeaturePlan` 这条特性图编辑的唯一来路（长程计划 §2 不变量 1）。
+# 🔴 **没有基线文件、没有登记额度**：allowlist 是「在案例外」名单（每条必须写理由），不是额度。
+#   新增未登记的名字 / 登记却不写理由 / 名单里的名字在扫描面里消失却没缩表 —— 三种都是 ERROR。
+PRODUCTION_DECORATOR_SCAN_DIRS = ("rgl",)  # 全部 .cppm（排除 generated/），口径同 fs.rgl_cppm_files
+# 函数定义 = 行首「返回类型 decorate<大写>…Pass(」。🔴 字符类里只放**字面空格**不放 `\s`：
 # 放了就能跨过 `;` 后的换行，把「上一语句末尾 + 下一行调用点」粘成假定义。
-DECORATION_ORDER_DECORATOR_RE = r"^[A-Za-z_][A-Za-z0-9_:<>&* ]* (decorate[A-Z]\w*Pass)\s*\("
-# 从次序谓词函数体反推豁免名单用的式子（`k` + PascalCase 段 + `PassName`）。
-DECORATION_ORDER_LATE_NAME_RE = r"\bk([A-Z]\w*)PassName\b"
+# ⚠ 同一个式子也吃得到主接口里的 `export bool decorateXxxPass(…);` **声明**：本规则按**名字**对账
+#   （声明与定义同名），所以不为此分叉；「确实有定义」由 `_balanced_bodies` 判，取不到体 → 出声。
+PRODUCTION_DECORATOR_RE = r"^[A-Za-z_][A-Za-z0-9_:<>&* ]* (decorate[A-Z]\w*Pass)\s*\("
+# allowlist = 扫描面里**允许存在**的 `decorate*Pass` 定义 → 为什么允许。
+# 🔴 理由要回答两件事：① 它为什么不是「第二轨」（哪条不变量/裁决允许它）② 哪一刀把它划掉。
+#   名单只准随退场缩小；新增一条 = 当场有人开了第二条改图路径，理由得能让 review 判真伪。
+PRODUCTION_DECORATOR_ALLOWLIST: dict[str, str] = {
+    # ── 待退（各自挂着删除任务编号）──
+    "decoratePickingPass":
+        "P2-d（§7 T8）待退：picking 的旧入口。`rgl/` 内已零生产调用者（唯一问者是 tests/），plan 侧"
+        "`planDiagnosticsPicking` 与之逐字段等价；picking 目录归位后删。",
+    # ── 不是特性装饰（§2 不变量 2：基础图构造不走 compileFeatures）──
+    "decorateShadowPass":
+        "基础图 finalize，不是可开关特性：assembly 的 base 图段无条件调用它，catalog 的 base 名字表与"
+        " builtin selfCheck 也吃它当形状源（§3「无条件 base 图」行）。P2-g（§7 T10）改名 "
+        "`buildShadowBasePasses` 并挪出「装饰」段，同批从名单划掉。",
+    # ── 形状源（§2 不变量 6 + P2-f：裁为终态桥，只改副本，不是第二编辑路径）──
+    "decorateRtgiTracePass":
+        "RTGI plan 桥的形状源：`rgl/` 内唯一生产调用者 = `planRtgiTrace`，它吃的是 `RgGraphDesc` "
+        "**副本**，真实 desc 仍只由 `applyFeaturePlan` 改 ⟹ 不受 §2 不变量 1 约束（P2-f 裁为终态桥；"
+        "手抄它的显式 ops ≈ 千行漂移风险）。若 §7 T10 改名 `buildRtgiTraceShape` 就从名单划掉。",
+    "decorateRtgiDiPass":
+        "同 trace：DI 侧形状源，唯一生产调用者 = `planRtgiDi`（副本 + 同一个 `diffPlans` 桥），"
+        "P2-f 终态桥；改名 `buildRtgiDiShape` 后从名单划掉。",
+}
 
 # ─── 对话黑话冻结（规则 = rules_text.jargon_ratchet_checks，§16）───
 # 病根不是"模型爱装"：AGENTS.md + skills 每次开工都进上下文，模型照那个文体回话 ⟹ **文档是这套

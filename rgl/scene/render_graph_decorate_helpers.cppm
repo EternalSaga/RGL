@@ -12,9 +12,12 @@ import rlstd;
 // 本分区留的是「跨链共用、**不认名字只认角色**、且**会改 desc** 的装饰动作」：depth 借还
 // （`borrowDepthFromPriorWriter` = 查到前驱写者后顺手把它的 storeOp 改成 store）+ 帧末 commit
 // blit 翻译（`appendCommitBlits`，纯机械翻译，不认附件名、不认是哪条链）。消费方 =
-// `:decorate` / `:decorate_di` / `:decorate_rtgi` / `:decorate_rtgi_nrd` 四条链；「哪些提交、
-// 什么顺序、由哪枚门决定」留在各链自己的表里。失效形态同轴 = 「借错了写者 / 忘了改 storeOp /
-// blit 两端 usage 写反」，与「某个装饰器插错位置」不同轴。
+// `:decorate_di` / `:decorate_rtgi` / `:decorate_rtgi_nrd` 三条链；「哪些提交、什么顺序、由哪枚
+// 门决定」留在各链自己的表里。失效形态同轴 = 「借错了写者 / 忘了改 storeOp / blit 两端 usage
+// 写反」，与「某个装饰器插错位置」不同轴。
+// ⚠ `:decorate` 今天**不再**消费本分区（P2-c 第二半 / §7 T7b1 删掉 `decorateTaaPass` 之后，
+//   本分区只剩 picking / highlight / shadow / ao_apply 四枚，它们都不借 depth、也没有帧末
+//   commit；taa 那份 storeOp 改写现在由 `planTaa` 的 `patchStoreOp` 表达）。
 //
 // ⚠ **纯查询那一半不住这里**（P1-d 单源收口，2026-12-08）：`priorDepthWriter` 的问者原本跨到
 // 另一个模块（`render_graph_feature_compiler:plans` 当时自己抄了一份返回 `std::string` 的），
@@ -41,8 +44,9 @@ namespace RGL {
  * `priorDepthWriter`（声明与论证见 render_graph 主接口，定义住 `:facts`）的
  * 「边查边改」版：查到就顺手把它的 storeOp 改成 store 并返回附件名。
  *
- * B2-5 起 highlight 不再走它（要走纯查询 + 可还原的补丁），但 taa / ssr / velocity / rtgi 四个
- * 装饰器仍在用——它们没有「撤回」这一档（一次性启动期装饰），保留原形态即可。
+ * B2-5 起 highlight 不再走它（要走纯查询 + 可还原的补丁），P2-a / P2-c 起 velocity / ssr / taa
+ * 也不再走它（三枚旧装饰器已退场，它们的 storeOp 改写由各自 plan 的 `patchStoreOp` 表达）；
+ * 今天仍在用它的是 rtgi 与 di 两条链（一次性启动期装饰，没有「撤回」这一档）。
  *
  * 🔴 为什么本函数不跟着上收主接口：它**改 desc**（改的是前驱那条 output 的 storeOp），
  * 不是判据；主接口那族 desc 判据全部是纯查询（`const RgGraphDesc&`），混进一条会改图的函数

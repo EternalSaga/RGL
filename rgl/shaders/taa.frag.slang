@@ -1,6 +1,6 @@
 // 批 12.6 TAA（时域抗锯齿）——本帧成片 × 上一帧时域结果的自适应混合。
 // mesh 复用 light.mesh.spv（全屏大三角，uv = framebuffer 对齐 1:1，同 tonemap/ao），
-// state="taa"，执行器经 state 名解析管线条目（decorateTaaPass 插在 tonemap 之前）。
+// state="taa"，执行器经 state 名解析管线条目（taa plan 插在 tonemap 之前）。
 //
 // ── 数据流（批 13.5 起：历史住**基空间**）──
 //   本帧色（binding 4，jitter 投影渲出）+ 深度（binding 6，与 jitter 投影配套）
@@ -38,7 +38,7 @@
 // ── 逐位旁路（门关/首帧语义）──
 //   historyValid（params.y）= 0 时**只读本帧色一张图直接输出**，不碰深度与历史
 //   （首帧/resize/相机跳切走这条；历史图内容未定义，采样它就是未初始化显存）。
-//   TAA 整体关闭时本 pass 根本不在图里（decorateTaaPass 不调用），不依赖本早退。
+//   TAA 整体关闭时本 pass 根本不在图里（`aa.taa` 不落图），不依赖本早退。
 //
 // ── 已知边界（计划书 taa_plan.md 记债清单同项）──
 //   · 深度 1.0 = 天空像素：重投影落远平面且**不乘 motion**（天空不随场景自旋），

@@ -59,8 +59,8 @@ export inline constexpr int kGBufferChannelCount =
 	static_cast<int>(kGBufferAttachments.size());
 
 /**
- * G-buffer **emissive** 通道名（批 15.1 后半）。判据 = decorateSsrPass 追加 G-buffer
- * 输入时**只跳过这一通道**（SSR 不消费 emissive，合成是加法）。与已退役的
+ * G-buffer **emissive** 通道名（批 15.1 后半）。判据 = ssr plan（`planSsr` 的 trace pass）追加
+ * G-buffer 输入时**只跳过这一通道**（SSR 不消费 emissive，合成是加法）。与已退役的
  * kGBufferPositionName 同因（那条判据「图里有没有 position」已升级为「契约表全体在不在」，
  * 单通道常量随之删除）：比较侧用本常量、名字与契约表由下面的 static_assert 绑定——
  * 改名 = 编译不过，而不是留下恒 false 的死判据。
@@ -68,7 +68,7 @@ export inline constexpr int kGBufferChannelCount =
 export inline constexpr std::string_view kGBufferEmissiveName = "gbuffer_emissive";
 
 /**
- * G-buffer **metalrough** 通道名（批 15.3 子步 B）。判据 = decorateSsrPass 的 apply pass
+ * G-buffer **metalrough** 通道名（批 15.3 子步 B）。判据 = ssr plan 的 apply pass
  * 输入引用它（roughness = 螺旋模糊半径的自变量）。emissive 同款先例：比较侧用本常量、
  * 名字与契约表由 static_assert 绑定——改名 = 编译不过，而不是留下恒 false 的死判据。
  */

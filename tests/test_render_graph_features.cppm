@@ -484,14 +484,16 @@ TEST_CASE("provenance：base + ssr/velocity/taa 装饰后每个 pass/附件都�
 	decorateShadowPass(desc, 4096u);
 
 	// 与装配序同序（ssr → velocity → velocity_skinned → taa），并逐特性对账申报。
-	// P2-a（2026-12-08）起 velocity / velocity_skinned 走 `adoptFeature`（旧装饰器已删）；
-	// ssr / taa 仍走旧装饰器（P2-c 才退），所以这里两轨并存是**当前实况**，不是漏改。
+	// P2-a（2026-12-08）起 velocity / velocity_skinned 走 `adoptFeature`、P2-c 第一半（同日，
+	// §7 T7a）起 ssr、第二半（同日，§7 T7b1）起 taa 也走（三枚旧装饰器都已删）⟹ 本用例现在
+	// **四枚全走目录入口**，申报对账（`checkDeclared`）因此真的在钉"落图产物 = 目录申报"。
 	auto beforePasses = passNames(desc);
 	auto beforeAttachments = attachmentNames(desc);
-	REQUIRE(decorateSsrPass(desc));
-	auto addedPasses = addedNames(beforePasses, passNames(desc));
-	auto addedAttachments = addedNames(beforeAttachments, attachmentNames(desc));
-	checkDeclared(catalog, "ssr", addedPasses, addedAttachments);
+	const auto ssrRefusal = adoptFeature(desc, catalog, state, report, "ssr");
+	INFO("ssr adopt 被拒：" << ssrRefusal.message);
+	REQUIRE_FALSE(ssrRefusal.refused());
+	checkDeclared(catalog, "ssr", addedNames(beforePasses, passNames(desc)),
+		addedNames(beforeAttachments, attachmentNames(desc)));
 
 	beforePasses = passNames(desc);
 	beforeAttachments = attachmentNames(desc);
@@ -511,7 +513,9 @@ TEST_CASE("provenance：base + ssr/velocity/taa 装饰后每个 pass/附件都�
 
 	beforePasses = passNames(desc);
 	beforeAttachments = attachmentNames(desc);
-	REQUIRE(decorateTaaPass(desc));
+	const auto taaRefusal = adoptFeature(desc, catalog, state, report, "aa.taa");
+	INFO("aa.taa adopt 被拒：" << taaRefusal.message);
+	REQUIRE_FALSE(taaRefusal.refused());
 	checkDeclared(catalog, "aa.taa", addedNames(beforePasses, passNames(desc)),
 		addedNames(beforeAttachments, attachmentNames(desc)));
 
