@@ -19,6 +19,7 @@ import render_graph_features;
 import render_graph_assembly;
 import runtime_config;
 import shadow_config;
+import offgraph_contract;     // kWorkTlasRefit（P3a2b 启动检查的申报名）
 import pass_vocabulary;       // 两张 buffer 附件的契约名（注册表入口由 render_graph 导出）
 
 namespace RGL {
@@ -105,6 +106,33 @@ size_t indexOf(const RgGraphDesc& desc, std::string_view name) {
 size_t countOf(const RgGraphDesc& desc, std::string_view name) {
 	return static_cast<size_t>(std::ranges::count(desc.passes, name,
 		[](const RgPassDesc& p) { return p.name; }));
+}
+
+/** 某 AS 附件的 `asRead` 读者边数（测试侧自建反查，不吃被测的检查函数）。 */
+size_t asReadCount(const RgGraphDesc& desc, std::string_view name) {
+	size_t n = 0;
+	for (const RgPassDesc& pass : desc.passes)
+		for (const RgPassAttachment& in : pass.inputs)
+			if (in.attachment == name && in.usage == RgUsage::asRead)
+				++n;
+	return n;
+}
+
+/** 目录里某实现的可改指针（测试要制造「声明缺写」的坏目录；不在 = null）。 */
+RgImplementationDesc* catalogImplementation(RgFeatureCatalog& catalog, std::string_view id) {
+	for (RgImplementationDesc& impl : catalog.implementations)
+		if (impl.id == id)
+			return &impl;
+	return nullptr;
+}
+
+/** RTGI + 逐帧 TLAS refit 的合法运行时组合（出厂 dynamic_tlas = false，这里显式打开）。 */
+RuntimeConfig refitRuntime() {
+	RuntimeConfig runtime = baseRuntime();
+	runtime.rtgiEnabled = true;
+	runtime.rtgiRealtime = true;
+	runtime.rtgiDynamicTlas = true;
+	return runtime;
 }
 
 }  // namespace
@@ -290,6 +318,78 @@ TEST_CASE("S5a assembly：同输入两次组装的 pass/附件名序相同") {
 	CHECK(a->applied == b->applied);
 	CHECK(a->resolution.resolutions.size() == b->resolution.resolutions.size());
 	CHECK(a->provenance.unknownCount() == b->provenance.unknownCount());
+}
+
+// ── P3a2b 第一刀：AS 写声明的覆盖预言机（启动期半边）──
+// 判据 = 「AS 有图内 asRead 读者」∧「dynamic_tlas 生效 ⟹ rtgi_tlas_refit 申报写它」。
+// 四条用例分别钉正常档、声明缺写、静态 resident、零读者；后两条是拒绝面，前两条证明
+// 「拒绝」不是因为检查恒拒。
+
+TEST_CASE("P3a2b assembly：dynamic_tlas 生效时 AS 写声明覆盖图内读（正常档通过）") {
+	// 出厂 runtime.lua 的 dynamic_tlas = false（静态 resident，见下一条）；这里显式打开，
+	// 覆盖 refit 生效时的声明路径。AS 注册 = 编译前置（生产由装配层在编译图之前登记）。
+	registerAccelerationStructure(kSceneTlasResourceName);
+	const auto context = makeContext(refitRuntime(), ShadowConfig{});
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE(assembled.has_value());
+	// 图里确实有 AS 附件且至少一个 asRead 读者——否则本条正向断言空真。
+	CHECK(hasAttachment(assembled->desc, kSceneTlasResourceName));
+	CHECK(asReadCount(assembled->desc, kSceneTlasResourceName) > 0);
+	// 申报表里 rtgi_tlas_refit 真的写了它（不是只在目录里挂了个名字）。
+	const auto refit = std::ranges::find_if(assembled->offGraphWork,
+		[](const RgOffGraphWorkDecl& work) { return work.name == kWorkTlasRefit; });
+	REQUIRE(refit != assembled->offGraphWork.end());
+	CHECK(std::ranges::any_of(refit->writes, [](const RgOffGraphResourceUse& use) {
+		return use.resource == kSceneTlasResourceName && use.usage == RgUsage::asBuildWrite;
+	}));
+}
+
+TEST_CASE("P3a2b assembly：refit 生效但目录声明没写 scene_tlas/asBuildWrite → 拒绝并点名") {
+	registerAccelerationStructure(kSceneTlasResourceName);
+	auto context = makeContext(refitRuntime(), ShadowConfig{});
+	// 变异口：目录是值快照，测试直接删掉那条写声明（等价于「声明与图不一致」）。
+	RgImplementationDesc* impl = catalogImplementation(context.catalog, "rtgi.dynamic_tlas");
+	REQUIRE(impl != nullptr);
+	REQUIRE(impl->offGraphWork.size() == 1);
+	impl->offGraphWork[0].writes.clear();
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE_FALSE(assembled.has_value());
+	CHECK(assembled.error().code == RgRefusalCode::missingRole);
+	CHECK(assembled.error().anchor == kSceneTlasResourceName);
+	CHECK(assembled.error().feature == "rtgi.dynamic_tlas");
+	CHECK(assembled.error().message.find(std::string{kSceneTlasResourceName})
+		!= std::string::npos);
+	CHECK(assembled.error().message.find("asBuildWrite") != std::string::npos);
+}
+
+TEST_CASE("P3a2b assembly：AS 有读者而 dynamic_tlas 不生效 = 静态 resident，通过") {
+	// 出厂形态：RTGI 开着（AS 进图且被读），但 dynamic_tlas = false ⟹ AS 启动期建好、
+	// 图内只读，不要求图外写申报。这条同时是「检查不会恒拒」的阴性对照。
+	registerAccelerationStructure(kSceneTlasResourceName);
+	RuntimeConfig runtime = baseRuntime();
+	runtime.rtgiEnabled = true;
+	runtime.rtgiRealtime = true;  // dynamic_tlas 保持出厂 false
+	const auto context = makeContext(runtime, ShadowConfig{});
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE(assembled.has_value());
+	CHECK(asReadCount(assembled->desc, kSceneTlasResourceName) > 0);
+	CHECK_FALSE(std::ranges::any_of(assembled->resolution.activeFeatures,
+		[](const std::string& id) { return id == "rtgi.dynamic_tlas"; }));
+}
+
+TEST_CASE("P3a2b assembly：AS 附件零读者 → 拒绝（悬空声明，不静默）") {
+	registerAccelerationStructure(kSceneTlasResourceName);
+	auto context = makeContext(baseRuntime(), ShadowConfig{});  // RTGI 关：没人读 AS
+	context.baseDesc.attachments.push_back(RgAttachmentDesc{
+		.name = std::string{kSceneTlasResourceName},
+		.kind = RgAttachmentKind::accelerationStructure});
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE_FALSE(assembled.has_value());
+	CHECK(assembled.error().code == RgRefusalCode::missingRole);
+	CHECK(assembled.error().anchor == kSceneTlasResourceName);
+	CHECK(assembled.error().message.find(std::string{kSceneTlasResourceName})
+		!= std::string::npos);
+	CHECK(assembled.error().message.find("asRead") != std::string::npos);
 }
 
 }  // namespace RGL

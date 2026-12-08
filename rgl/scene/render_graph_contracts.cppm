@@ -901,7 +901,8 @@ export inline constexpr float kSsrTraceScale = 0.5f;
  * 名字用，不持句柄、不问地址。注册 = 装配层的 `registerAccelerationStructure`（在 `RtAssembly`
  * 构造之后、Renderer 装配之前），`rtgi.dynamic_tlas` 的图外工作项申报把它声明成
  * `asBuildWrite`。P3a2a 起 GI / DI 的图形态以 `asRead` 引用它（附件 + 读边）；
- * 真实 lifetime、previous TLAS ring 与 barrier 预言机是 P3a2b。
+ * P3a2b 第一刀落了 AS 写声明的覆盖预言机（启动期声明检查 + 帧末发射覆盖）；真实 lifetime、
+ * previous TLAS ring 与**完整** barrier 期望账本是 P3a2c。
  */
 export inline constexpr std::string_view kSceneTlasResourceName = "scene_tlas";
 

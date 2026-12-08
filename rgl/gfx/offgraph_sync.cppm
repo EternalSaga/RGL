@@ -350,6 +350,21 @@ export std::span<const RgAttachmentSyncEdge> attachmentSyncEdges();
 export std::expected<RgSyncEdgeId, Error> checkAttachmentSyncEdge(std::string_view name);
 
 /**
+ * AS 写覆盖的**纯判据**（P3a2b 第一刀）：一条 AS 构建写要算"真发过"，至少得有一条
+ * build→消费者的边（compute 读 **或** copy 读）。两个都是 0 = 构建命令没发，或发了却没接边。
+ *
+ * 参数是**取数**（`OffGraphSync::emitted(edge)` 的读数），判据本身零设备、零全局状态：
+ * Renderer 只负责取数与出声，判断住在这里才可单测（帧末那段要 `Renderer`，没有设备起不来）。
+ * 只覆盖 AS 写这一格；buffer/image 的完整期望账本是 P3a2c。
+ * @param buildToCompute `RgSyncEdgeId::tlasBuildToCompute` 本帧实发次数
+ * @param buildToCopy    `RgSyncEdgeId::tlasBuildToCopy` 本帧实发次数
+ * @return true = 至少一条 AS build 后继边发过
+ */
+export constexpr bool asWriteCovered(uint32_t buildToCompute, uint32_t buildToCopy) {
+	return buildToCompute > 0 || buildToCopy > 0;
+}
+
+/**
  * 帧内发射账（Renderer 持有一个实例，按引用传给各图外模块）。
  *
  * 判据形状与 B1a 的 `OffGraphSchedule::checkCoverage` **同构**（门开 ⟺ 发生过），差别只在

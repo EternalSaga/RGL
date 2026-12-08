@@ -89,6 +89,47 @@ std::optional<bool> Renderer::offGraphGateActive(
 	return std::nullopt;
 }
 
+namespace {
+
+/**
+ * P3a2b 第一刀：AS 写的**发射覆盖**（帧末半边，与启动期 `checkAccelerationStructureCoverage`
+ * 配对）。
+ *
+ * 判据：申报表里有 `rtgi_tlas_refit` 且它写 `scene_tlas/asBuildWrite` 时，本帧至少要发过一条
+ * build→消费者的边（compute 读或 copy 读）。两条边都归 `recordTlasBuild`，它早退（帧槽没备好）
+ * 时全为 0 ⟹ 这里点名「声明了却没发」；与 `checkEmission` 的逐边读数互补：那条说哪条边少发，
+ * 这条说声明本身没被兑现。
+ *
+ * 调用方负责门位（`tlasRefit == nullptr` = 静态 AS / 门关，不申报也不调度，直接不调本函数）。
+ * 抽成自由函数是为了让 `offGraphEndFrame` 的认知复杂度留在红线内（同
+ * `vkrenderer_offgraph.cppm` 的 `evssmWarnOnce` 先例），判据一条没挪。
+ *
+ * 🔴 只覆盖 AS 写这一格；buffer/image/AS 的完整期望账本是 P3a2c（发射权切换是 P3b）。
+ *
+ * @param activeDecls 本帧在册的图外工作申报（规范序）
+ * @param sync 本帧发射账（只读取数，不改计数语义）
+ */
+void checkAsWriteEmission(const std::vector<RgOffGraphWorkDecl>& activeDecls,
+	const OffGraphSync& sync) {
+	const auto refit = std::ranges::find_if(activeDecls,
+		[](const RgOffGraphWorkDecl& decl) { return decl.name == kWorkTlasRefit; });
+	const bool declaresAsWrite = refit != activeDecls.end()
+		&& std::ranges::any_of(refit->writes, [](const RgOffGraphResourceUse& use) {
+			return use.resource == kSceneTlasResourceName && use.usage == RgUsage::asBuildWrite;
+		});
+	if (!declaresAsWrite)
+		return;
+	if (asWriteCovered(sync.emitted(RgSyncEdgeId::tlasBuildToCompute),
+			sync.emitted(RgSyncEdgeId::tlasBuildToCopy)))
+		return;
+	reportOffGraphViolation(Error{ErrorCode::RenderGraphInvalid, fmt::format(
+		"off-graph contract: 申报了 '{}/asBuildWrite'，但本帧一条 AS build→读/拷贝边都没发"
+		"（tlas_build_to_compute=0、tlas_build_to_copy=0；recordTlasBuild 早退？）",
+		kSceneTlasResourceName)});
+}
+
+}  // namespace
+
 void Renderer::offGraphEndFrame(const FrameDrawList& list) {
 	offGraph.advanceTo(offGraph.frameEndPhase());
 	// 门位在**帧末**求值：IZB / EVSSM 是首帧 drawFrame 内懒构造（izbPreFrame / evssmPreFrame
@@ -148,6 +189,12 @@ void Renderer::offGraphEndFrame(const FrameDrawList& list) {
 	};
 	if (auto r = offGraphSync.checkEmission(std::span<const bool>{syncActive}); !r)
 		reportOffGraphViolation(r.error());
+
+	// P3a2b 第一刀：AS 写的发射覆盖（声明与发射缺一边就出声）。启动期那一半在 rlscene
+	// （`checkAccelerationStructureCoverage`）；`tlasRefit == nullptr`（静态 AS / 门关）
+	// 不申报也不调度 ⟹ 跳过、不误报。判据本体在 `checkAsWriteEmission`（文件头匿名 namespace）。
+	if (tlasRefit != nullptr)
+		checkAsWriteEmission(offGraphWorks.activeDecls(), offGraphSync);
 }
 
 }  // namespace RGL

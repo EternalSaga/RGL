@@ -133,6 +133,65 @@ RgResidency residencyFor(bool deferredChains, std::span<const std::string> activ
 	return residency;
 }
 
+/**
+ * AS 写声明覆盖预言机的**启动期半边**（P3a2b 第一刀，纯函数：不发命令、不碰设备）。
+ *
+ * 两条判据，都只关于「图与图外申报是否自洽」：
+ *  ① 每个 `accelerationStructure` 附件至少有一个 `asRead` 图内读者。零读者 = 悬空声明：
+ *     没人读它，既没有 barrier 可对账，也说不清它为什么在图里（拼错名字 / 删了消费者
+ *     都长这样）⟹ 拒绝，不静默。
+ *  ② 该 AS 有读者、且 `rtgi.dynamic_tlas` 生效时，`rtgi_tlas_refit` 申报必须写它
+ *     （`asBuildWrite`）。refit 每帧重建它而申报不写 = 声明与图不一致：帧末发射账会对着
+ *     一条没人要求过的写，或（更糟）对一条本该发生的写静默。
+ *     `rtgi.dynamic_tlas` 不生效时（出厂默认）AS 是**静态 resident**：启动期在 `RtAssembly`
+ *     里建好、图内只读，不要求图外写申报——这是合法形态，不是漏声明。
+ *
+ * 🔴 本刀只覆盖 AS 写这一格；buffer/image/AS 的完整期望账本是 P3a2c，发射权切换是 P3b。
+ *
+ * @param desc 终图声明（featureCompile 之后、compileRenderGraph 之前）
+ * @param offGraphWork 目录声明的图外工作（不按 active 过滤，与装配产物同源）
+ * @param activeFeatures 本次解析的生效特性 id
+ * @return 空值 = 覆盖成立；否则结构化拒绝（anchor = AS 名，消息点名缺的是哪一边）
+ */
+std::optional<RgRefusal> checkAccelerationStructureCoverage(const RgGraphDesc& desc,
+	std::span<const RgOffGraphWorkDecl> offGraphWork,
+	std::span<const std::string> activeFeatures) {
+	const bool refitActive = std::ranges::any_of(activeFeatures,
+		[](const std::string& id) { return id == "rtgi.dynamic_tlas"; });
+	for (const RgAttachmentDesc& att : desc.attachments) {
+		if (att.kind != RgAttachmentKind::accelerationStructure)
+			continue;
+		const size_t readers = static_cast<size_t>(std::ranges::count_if(desc.passes,
+			[&](const RgPassDesc& pass) {
+				return std::ranges::any_of(pass.inputs, [&](const RgPassAttachment& in) {
+					return in.attachment == att.name && in.usage == RgUsage::asRead;
+				});
+			}));
+		if (readers == 0)
+			return RgRefusal{.code = RgRefusalCode::missingRole, .feature = att.name,
+				.anchor = att.name,
+				.message = fmt::format("AS 附件 '{}' 已声明，但图里没有任何 pass 以 asRead 读它"
+					"（声明了却没人读 = 悬空声明；给消费者加 asRead 输入，或删掉这枚附件）",
+					att.name)};
+		if (!refitActive)
+			continue;  // 静态 resident AS：启动期建好、图内只读，合法形态（见函数头 ②）
+		const auto work = std::ranges::find_if(offGraphWork,
+			[](const RgOffGraphWorkDecl& decl) { return decl.name == kWorkTlasRefit; });
+		const bool declaredAsWrite = work != offGraphWork.end()
+			&& std::ranges::any_of(work->writes, [&](const RgOffGraphResourceUse& use) {
+				return use.resource == att.name && use.usage == RgUsage::asBuildWrite;
+			});
+		if (!declaredAsWrite)
+			return RgRefusal{.code = RgRefusalCode::missingRole,
+				.feature = "rtgi.dynamic_tlas", .anchor = att.name,
+				.message = fmt::format("AS '{}' 有图内 asRead 读者，且 'rtgi.dynamic_tlas' 生效"
+					"（逐帧 refit 重建它），但图外申报 '{}' 的 writes 里没有 '{}/asBuildWrite'"
+					"（声明与图不一致；不做逐帧 refit 就关掉 dynamic_tlas，它会退回静态 resident）",
+					att.name, kWorkTlasRefit, att.name)};
+	}
+	return std::nullopt;
+}
+
 /** highlight 装饰失败的完整启动文案已随旧配方退场（T9b）：highlight 现在由 compileFeatures
  *  落图，拒绝走特性层 `RgRefusal`（main:graph 把它翻成启动文案）。 */
 
@@ -188,6 +247,13 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	const RgResidency residency = applyRuntimeVariantStates(desc,
 		featureCompile.resolution.activeFeatures, context.diagnosticsPicking);
 
+	// P3a2b 第一刀：AS 写声明的覆盖预言机（启动期半边；帧末半边在 Renderer::offGraphEndFrame）。
+	// 放在 compileRenderGraph 之前：声明与图不自洽时先给结构化拒绝，不让它漂成编译错误。
+	std::vector<RgOffGraphWorkDecl> offGraphWork = offGraphWorkDecls(context.catalog);
+	if (auto refusal = checkAccelerationStructureCoverage(desc, offGraphWork,
+			featureCompile.resolution.activeFeatures))
+		return std::unexpected(std::move(*refusal));
+
 	const GraphFlags flags = flagsFromApplied(featureCompile.applied);
 	auto compiledGraph = compileRenderGraph(desc, featureCompile.externalConsumers);
 	if (!compiledGraph)
@@ -206,7 +272,7 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	out.applied = featureCompile.applied;
 	out.externalConsumers = featureCompile.externalConsumers;
 	out.highlightPlan = std::move(featureCompile.highlightPlan);
-	out.offGraphWork = offGraphWorkDecls(context.catalog);
+	out.offGraphWork = std::move(offGraphWork);
 	out.deferredMode = graphHasDeferredLight(out.graph.passes);
 	out.taaDecorated = flags.taa;
 	out.velocityDecorated = flags.velocity;

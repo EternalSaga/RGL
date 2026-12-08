@@ -681,6 +681,36 @@ TEST_CASE("offgraph_sync: C2a previous TLAS copy 两条边 1/1，门关零命令
 	}
 }
 
+TEST_CASE("offgraph_sync: AS 写覆盖判据 asWriteCovered（P3a2b 第一刀）") {
+	// 判据 = 「声明了 scene_tlas/asBuildWrite 的帧，至少发过一条 build→消费者边」。
+	// 两条边都是 recordTlasBuild 的产物：build→compute（ray query 可见）与 build→copy
+	// （clone 的 src 读）。任一条 > 0 即覆盖；都 0 = 声明没被兑现（构建命令没发或没接边）。
+	// 🔴 这里只喂 recordEmission 的读数（同本文件其余用例）：asWriteCovered 是纯判据，
+	//    emit 本体要命令缓冲，由真程序变异覆盖。
+	OffGraphSync sync;
+	CHECK(sync.emitted(RgSyncEdgeId::tlasBuildToCompute) == 0u);
+	CHECK(sync.emitted(RgSyncEdgeId::tlasBuildToCopy) == 0u);
+	CHECK_FALSE(asWriteCovered(sync.emitted(RgSyncEdgeId::tlasBuildToCompute),
+		sync.emitted(RgSyncEdgeId::tlasBuildToCopy)));
+
+	// 两个半边各自成立（不是只看第一条）：单发 build→compute 覆盖
+	sync.beginFrame();
+	emitTimes(sync, RgSyncEdgeId::tlasBuildToCompute);
+	CHECK(asWriteCovered(sync.emitted(RgSyncEdgeId::tlasBuildToCompute),
+		sync.emitted(RgSyncEdgeId::tlasBuildToCopy)));
+
+	// 单发 build→copy 也覆盖（新一帧清账后只剩它）
+	sync.beginFrame();
+	emitTimes(sync, RgSyncEdgeId::tlasBuildToCopy);
+	CHECK(asWriteCovered(sync.emitted(RgSyncEdgeId::tlasBuildToCompute),
+		sync.emitted(RgSyncEdgeId::tlasBuildToCopy)));
+
+	// 边界：判据是「有没有」，不是次数上限；0/0 是唯一的红
+	CHECK(asWriteCovered(2u, 0u));
+	CHECK(asWriteCovered(0u, 3u));
+	CHECK_FALSE(asWriteCovered(0u, 0u));
+}
+
 TEST_CASE("offgraph_sync: C1 三条边一次包围 N 实例 —— expected 恒 1，与实例数无关") {
 	// 编舞（recordSkinnedBlasUpdate）：pre 两条 → N 条 build（不进账）→ post 一条。
 	// 主 agent 复核点：N=2 时这三条各仍只发 1 次，帧末 checkEmission 不该红。
