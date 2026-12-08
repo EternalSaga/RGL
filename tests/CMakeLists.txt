@@ -322,6 +322,7 @@ set(RGL_TEST_SOURCES
     test_meshlet_shadow_args.cppm    # gpu 套件 ★M-1a（§19.5）：MDI 行表 GPU 载体的**设备侧往返** + 🔴 argsOffset↔rowBase 同源的自证回路（一次真 MDI 展开 + 孔洞行阳性对照）
     test_descriptor_heap_ubo.cppm    # gpu 套件能力 spike：resource heap 能否放 eUniformBuffer 并被 ConstantBuffer<T> 读（+ binding→槽机制证伪）；dheap 4/5 = StructuredBuffer 元素 stride 8/44 设备端往返（R3 撤销条件第 2 条）
     test_render_target_cache.cppm    # gpu 套件 RT 缓存多描述符：跨重建槽复用（EVSSM 矩图迁入的结构性收益）+ 逐项独立领号 + 预发号不重复领 + 规格漂移报错不动已有附件
+    test_render_graph_lifetime.cppm  # 长程计划 §P4a（只分析）：生产装配（仓库 configs）下逐附件生命周期/首末 pass/读写者/字节估算 + 结构排除面 + 可别名分组（保守=同格式同尺寸 / 上限=同尺寸同 bpp）与理想/贪心上界；完整表经 RGL_RG_LIFETIME_OUT 落盘，日常只跑不变量
 )
 
 # ── 测试归属完整性闸门（与 rgl/CMakeLists.txt 的引擎模块闸门同款理由）────────────
