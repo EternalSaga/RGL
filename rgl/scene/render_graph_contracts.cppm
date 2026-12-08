@@ -872,6 +872,16 @@ export inline constexpr std::string_view kRtgiDiTemporalPassName = "rtgi_di_temp
 export inline constexpr std::string_view kRtgiDiSpatialPassName = "rtgi_di_spatial";
 export inline constexpr std::string_view kRtgiDiFinalPassName = "rtgi_di_final";
 
+/**
+ * DI 独立灯 buffer 的**图资源名**（P3a2c1）——`RgAttachmentKind::buffer` + `resident` 的第一个
+ * 生产客户。资源本体 = `Resources::diLightBuffer`（`vk_resources:di_lights` 分配、每帧
+ * `vkCmdCopyBuffer` 写），barrier 仍由模块发；图只声明/校验。
+ *
+ * 🔴 它与 `providesAttachmentPrefixes = {"rtgi_di_"}` **不匹配** ⟹ `rtgi.di` 的目录条目必须在
+ * `providesAttachments` 里逐名申报它（`verifyProvides` 的 providesMismatch 拒绝面）。
+ */
+export inline constexpr std::string_view kDiLightBufferResourceName = "di_light_buffer";
+
 export inline constexpr std::string_view kRestirTemporalPassName = "restir_temporal";
 /// 第 3 段新增的 compute pass / state 名（插在 temporal 与 resolve 之间）。
 export inline constexpr std::string_view kRestirSpatialPassName = "restir_spatial";

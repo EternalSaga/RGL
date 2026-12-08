@@ -128,6 +128,13 @@ TEST_CASE("rtgi.di 键：显式 false / 缺块 / 空 rtgi 块 = false（保默�
 	}
 }
 
+TEST_CASE("diLightBufferBytes：与元素契约同一条公式（16 × 64 = 1024，与门无关）") {
+	// 规格常量而不是运行期实况：注册发生在图编译之前，那时 Resources 可能还没建 buffer
+	// （`Resources::diLightBytes()` 门关 = 0，两枚函数的区别写在声明处）。
+	CHECK(diLightBufferBytes() == sizeof(GpuLight) * kDiLightMaxLights);
+	CHECK(diLightBufferBytes() == 1024u);
+}
+
 TEST_CASE("DI 灯身份 hash：位置/方向不入 hash；颜色/范围/类型/count/顺序入 hash") {
 	// 被测 = `diLightIdentityHash`（Stage 4c-2 的纯函数，零设备）。
 	//

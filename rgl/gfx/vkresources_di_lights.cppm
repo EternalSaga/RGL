@@ -58,6 +58,12 @@ std::expected<void, Error> writeDiLightDesc(Resources& resources, const vk::raii
 
 }  // namespace
 
+/** `diLightBufferBytes` 定义（声明与语义见 `rgl/gfx/vkresources.cppm`）：与下面 `kDiLightBytes`
+ *  同一条元素契约公式。 */
+vk::DeviceSize diLightBufferBytes() {
+	return kDiLightBytes;
+}
+
 std::expected<uint32_t, Error> Resources::ensureDiLightSlot() {
 	if (diLightSlotValue != kNoDiLightSlot)
 		return diLightSlotValue;
@@ -198,7 +204,7 @@ float Resources::diLightHistoryWeight() const {
 	return std::clamp(1.0f - diLightMaxMoveValue / kDiLightMotionRange, 0.0f, 1.0f);
 }
 
-/** `diLightIdentityHash` 定义（声明与语义见 `rgl/vkresources.cppm`）：FNV-1a over 身份字段。 */
+/** `diLightIdentityHash` 定义（声明与语义见 `rgl/gfx/vkresources.cppm`）：FNV-1a over 身份字段。 */
 uint32_t diLightIdentityHash(std::span<const GpuLight> lights, uint32_t count) {
 	const uint32_t n = std::min({count, static_cast<uint32_t>(lights.size()),
 		kDiLightMaxLights});

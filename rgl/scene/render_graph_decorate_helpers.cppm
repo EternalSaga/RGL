@@ -101,6 +101,10 @@ export void appendCommitBlits(RgGraphDesc& desc, std::span<const RgHistoryCommit
  *
  * 只回答"这枚声明在不在"：句柄 / 设备地址 / 尺寸全归 `RtAssembly`，图不持也不问
  * （`RgAttachmentKind::accelerationStructure` 契约②）。
+ *
+ * 🔴 声明 `resident = true`（P3a2c1）：AS 的生产在图外（静态 = RtAssembly 启动期建好，
+ * 动态 = 每帧 refit，都是 offgraph 工作项），图内只读。这是读前置豁免的唯一判据，
+ * 不再按 kind 特判。
  * @param desc 图声明（原地追加）
  * @param name AS 资源名（调用点给；本分区不认具体资源名）
  */
@@ -109,7 +113,8 @@ export void appendAccelerationStructureAttachment(RgGraphDesc& desc, std::string
 			[&](const RgAttachmentDesc& a) { return a.name == name; }))
 		return;
 	desc.attachments.push_back(RgAttachmentDesc{
-		.name = std::string{name}, .kind = RgAttachmentKind::accelerationStructure});
+		.name = std::string{name}, .kind = RgAttachmentKind::accelerationStructure,
+		.resident = true});
 }
 
 /**

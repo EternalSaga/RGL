@@ -1975,6 +1975,9 @@ void expectCompileOk(const RgGraphDesc& d) {
 	// 先 registerAccelerationStructure 再装配 Renderer）。注册表进程级、幂等，放在这个
 	// 编译夹具里 = 所有真编图的用例共用一处，不逐用例抄。
 	registerAccelerationStructure(kSceneTlasResourceName);
+	// P3a2c1：DI 灯 buffer 同理（resource owner = Resources，规格字节数 1024 = 16×64；
+	// 注册表进程级、幂等）。
+	registerBufferAttachment(kDiLightBufferResourceName, [] { return vk::DeviceSize{1024}; });
 	const auto g = compileRenderGraph(d);
 	INFO(errOf(g));
 	CHECK(g.has_value());
@@ -3039,6 +3042,7 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	REQUIRE(asIt != compiled->attachments.end());
 	const auto asSlot = static_cast<RgAttachmentSlot>(asIt - compiled->attachments.begin());
 	CHECK(compiled->attachments[asSlot].aspect == vk::ImageAspectFlags{});
+	CHECK(compiled->attachments[asSlot].resident);  // P3a2c1：图外生产、图内只读透传
 	uint32_t totalBarriers = 0;
 	for (const auto& p : compiled->passes) {
 		totalBarriers += static_cast<uint32_t>(p.barriers.size());
@@ -4975,7 +4979,7 @@ TEST_CASE("rtgi.nrd_split_tail 的门控：门开多两张附件（方差 + view
 	expectCompileOk(legacy);
 }
 
-TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final（15 附件）+ 四条历史提交") {
+TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final（15 image 附件 + 灯 buffer）+ 四条历史提交") {
 	const auto attachOf = [](const RgGraphDesc& d, std::string_view name) {
 		return std::ranges::find(d.attachments, std::string{name}, &RgAttachmentDesc::name);
 	};
@@ -4995,6 +4999,8 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 		CHECK(attachOf(off, name) == off.attachments.end());
 	// P3a2a：门关时 scene_tlas 也不在（它由装饰器申报，不是 base 图的一部分）。
 	CHECK(attachOf(off, kSceneTlasResourceName) == off.attachments.end());
+	// P3a2c1：灯 buffer 同理（只有 DI 形状源申报它）。
+	CHECK(attachOf(off, kDiLightBufferResourceName) == off.attachments.end());
 	for (const auto& c : kRtgiDiCommits)
 		CHECK(passIndexOf(off, c.passName) == off.passes.size());
 
@@ -5008,6 +5014,21 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	REQUIRE(tlasAtt != on.attachments.end());
 	CHECK(tlasAtt->kind == RgAttachmentKind::accelerationStructure);
 	CHECK(tlasAtt->format == "inherit");
+	CHECK(tlasAtt->resident);  // P3a2c1：图外生产、图内只读
+	// P3a2c1：DI 灯 buffer = buffer 档 + resident（资源 owner = Resources，图只声明/校验）。
+	const auto lightBufAtt = attachOf(on, kDiLightBufferResourceName);
+	REQUIRE(lightBufAtt != on.attachments.end());
+	CHECK(lightBufAtt->kind == RgAttachmentKind::buffer);
+	CHECK(lightBufAtt->resident);
+	CHECK(lightBufAtt->format == "inherit");
+	CHECK_FALSE(lightBufAtt->history);
+	CHECK_FALSE(lightBufAtt->storageImage);
+	// 灯 buffer 的读边是 storageRead（不是 sampleRead）⟹ 它永远不能成为 `sampledColorName`
+	// 的答案（那个答案驱动 highlight / taa / velocity 的锚点搜索；判错 = 插入点静默挪位）。
+	// 这条不是同义反复：它同时钉住 isColorAttachment 的 buffer 分支与 usage 过滤两处。
+	for (const auto& pass : on.passes)
+		CHECK(sampledColorName(on, pass)
+			!= std::optional<std::string>{std::string{kDiLightBufferResourceName}});
 	const size_t initialIdx = passIndexOf(on, kRtgiDiInitialPassName);
 	const size_t temporalIdx = passIndexOf(on, kRtgiDiTemporalPassName);
 	const size_t spatialIdx = passIndexOf(on, kRtgiDiSpatialPassName);
@@ -5071,9 +5092,12 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(init.outputs[3].attachment == std::string{kRtgiDiSurf1Name});
 	for (const auto& o : init.outputs)
 		CHECK(o.usage == RgUsage::storageImageWrite);
-	REQUIRE(init.inputs.size() == 5);
-	for (size_t i = 0; i + 1 < init.inputs.size(); ++i)
+	REQUIRE(init.inputs.size() == 6);
+	for (size_t i = 0; i < 4; ++i)
 		CHECK(init.inputs[i].usage == RgUsage::sampleRead);
+	// P3a2c1：灯 buffer 的 storageRead 追加在 G-buffer 之后、AS 读边之前。
+	CHECK(init.inputs[4].attachment == std::string{kDiLightBufferResourceName});
+	CHECK(init.inputs[4].usage == RgUsage::storageRead);
 	CHECK(init.inputs.back().attachment == std::string{kSceneTlasResourceName});
 	CHECK(init.inputs.back().usage == RgUsage::asRead);
 	// temporal：输出 2 张 tmp；输入 = 本帧 reservoir ×2 + 上一帧 reservoir ×2 + G-buffer ×4
@@ -5087,9 +5111,12 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(temp.outputs[1].attachment == std::string{kRtgiDiTmpRes1Name});
 	for (const auto& o : temp.outputs)
 		CHECK(o.usage == RgUsage::storageImageWrite);
-	REQUIRE(temp.inputs.size() == 10);
-	for (const auto& in : temp.inputs)
-		CHECK(in.usage == RgUsage::sampleRead);
+	REQUIRE(temp.inputs.size() == 11);
+	for (size_t i = 0; i + 1 < temp.inputs.size(); ++i)
+		CHECK(temp.inputs[i].usage == RgUsage::sampleRead);
+	// P3a2c1：temporal 也读灯 buffer（binding 8）；它没有 AS 读边（上一轮 ring 是 P3a2c2）。
+	CHECK(temp.inputs.back().attachment == std::string{kDiLightBufferResourceName});
+	CHECK(temp.inputs.back().usage == RgUsage::storageRead);
 	for (const auto name : {kRtgiDiRes0Name, kRtgiDiRes1Name, kRtgiDiHistRes0Name,
 	         kRtgiDiHistRes1Name, kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name})
 		CHECK(inputIndexOf(temp, std::string{name}) != static_cast<size_t>(-1));
@@ -5110,9 +5137,12 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(spat.outputs[1].attachment == std::string{kRtgiDiSpatialRes1Name});
 	for (const auto& o : spat.outputs)
 		CHECK(o.usage == RgUsage::storageImageWrite);
-	REQUIRE(spat.inputs.size() == 7);
-	for (size_t i = 0; i + 1 < spat.inputs.size(); ++i)
+	REQUIRE(spat.inputs.size() == 8);
+	for (size_t i = 0; i + 2 < spat.inputs.size(); ++i)
 		CHECK(spat.inputs[i].usage == RgUsage::sampleRead);
+	CHECK(spat.inputs[spat.inputs.size() - 2].attachment
+		== std::string{kDiLightBufferResourceName});
+	CHECK(spat.inputs[spat.inputs.size() - 2].usage == RgUsage::storageRead);
 	CHECK(spat.inputs.back().attachment == std::string{kSceneTlasResourceName});
 	CHECK(spat.inputs.back().usage == RgUsage::asRead);
 	for (const auto name : {kRtgiDiTmpRes0Name, kRtgiDiTmpRes1Name, kDepthName,
@@ -5133,9 +5163,12 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(fin.outputs[2].attachment == std::string{kRtgiDiShadeRes1Name});
 	for (const auto& o : fin.outputs)
 		CHECK(o.usage == RgUsage::storageImageWrite);
-	REQUIRE(fin.inputs.size() == 7);
-	for (size_t i = 0; i + 1 < fin.inputs.size(); ++i)
+	REQUIRE(fin.inputs.size() == 8);
+	for (size_t i = 0; i + 2 < fin.inputs.size(); ++i)
 		CHECK(fin.inputs[i].usage == RgUsage::sampleRead);
+	CHECK(fin.inputs[fin.inputs.size() - 2].attachment
+		== std::string{kDiLightBufferResourceName});
+	CHECK(fin.inputs[fin.inputs.size() - 2].usage == RgUsage::storageRead);
 	CHECK(fin.inputs.back().attachment == std::string{kSceneTlasResourceName});
 	CHECK(fin.inputs.back().usage == RgUsage::asRead);
 	CHECK(inputIndexOf(fin, std::string{kRtgiDiSpatialRes0Name}) != static_cast<size_t>(-1));
@@ -5175,6 +5208,42 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(on.passes[diLightIdx].inputs.back().attachment == std::string{kRtgiDiOutName});
 	CHECK(on.passes[diLightIdx].inputs.back().usage == RgUsage::sampleRead);
 	expectCompileOk(on);
+
+	// ── 编译产物：灯 buffer = resident buffer ⟹ 不进 barrier / beginRendering、aspect 空 ──
+	// 阳性锚点：同图里 image 附件必须照常产 barrier，否则下面的"零 barrier"恒真。
+	const auto diCompiled = compileRenderGraph(on);
+	REQUIRE(diCompiled.has_value());
+	const auto lightBufIt = std::ranges::find(diCompiled->attachments,
+		std::string{kDiLightBufferResourceName}, &RgCompiledAttachment::name);
+	REQUIRE(lightBufIt != diCompiled->attachments.end());
+	const auto lightBufSlot
+		= static_cast<RgAttachmentSlot>(lightBufIt - diCompiled->attachments.begin());
+	CHECK(lightBufIt->resident);                         // resident 透传
+	CHECK(lightBufIt->aspect == vk::ImageAspectFlags{});  // 非 image，无 aspect
+	uint32_t diTotalBarriers = 0;
+	for (const auto& p : diCompiled->passes) {
+		diTotalBarriers += static_cast<uint32_t>(p.barriers.size());
+		for (const auto& b : p.barriers)
+			CHECK_MESSAGE(b.attachment != lightBufSlot,
+				"灯 buffer 出现在 barrier 计划里（pass=" << p.name << "）");
+		for (const auto& c : p.colors)
+			CHECK(c.slot != lightBufSlot);
+		const bool depthIsBuf = p.depth.has_value() && p.depth->slot == lightBufSlot;
+		const bool blitIsBuf = p.blitTarget.has_value() && *p.blitTarget == lightBufSlot;
+		CHECK_FALSE(depthIsBuf);
+		CHECK_FALSE(blitIsBuf);
+	}
+	CHECK_MESSAGE(diTotalBarriers >= 1, "image 附件必须照常产 barrier，否则上面的断言空真");
+
+	// 幂等：desc 已带灯 buffer 声明时装饰器不再追加（重放 / 两枚形状源先后跑的形态）。
+	auto predeclared = deferredRenderGraphDesc();
+	predeclared.attachments.push_back(RgAttachmentDesc{
+		.name = std::string{kDiLightBufferResourceName},
+		.kind = RgAttachmentKind::buffer, .resident = true});
+	REQUIRE(decorateRtgiDiPass(predeclared));
+	CHECK(std::ranges::count_if(predeclared.attachments, [](const RgAttachmentDesc& a) {
+		return a.name == std::string{kDiLightBufferResourceName};
+	}) == 1);
 
 	// 跳过条件 1：图里没有 state=light 的 drawLight pass → 返回 false、不改图。
 	auto noLight = deferredRenderGraphDesc();

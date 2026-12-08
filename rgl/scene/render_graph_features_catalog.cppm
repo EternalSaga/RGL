@@ -276,7 +276,9 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 		.providesPassPrefixes = {"rtgi_di_"},
 		// P3a2a：同 gi.realtime——`scene_tlas` 无前缀可匹配，逐名申报。它与 gi.realtime
 		// 都可能先落图（di_point 档 = baked GI + DI），谁先落谁负责申报，目录两边都写。
-		.providesAttachments = {std::string{kSceneTlasResourceName}},
+		// P3a2c1：DI 灯 buffer 也不匹配 `rtgi_di_` 前缀（名字是 `di_light_buffer`），同样逐名申报。
+		.providesAttachments = {std::string{kSceneTlasResourceName},
+			std::string{kDiLightBufferResourceName}},
 		.providesAttachmentPrefixes = {"rtgi_di_"},
 		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 	// S4b-1：TLAS 逐帧 refit 的帧首段申报归位（旧表由 Renderer 硬编码）。它蕴含 rtgi.enabled

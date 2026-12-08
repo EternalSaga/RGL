@@ -26,7 +26,7 @@ module;
  *  3. 删 `asBuildWrite` 的"只准图外"规则 → 组 2 那条红。
  *  4. 删 `asUsage && !asAttachment` 规则 → 组 2 的"asRead 用在非 AS"红。
  *  5. 删 `asAttachment && usage != asRead` 规则 → 组 2 的"AS 用 sampleRead"红。
- *  6. 删 `validatePassRef` 的 AS 读前置豁免 → 组 3 的 compute 读 AS 编译不过（阳性锚点直接红）。
+ *  6. 删 `validatePassRef` 的 resident 读前置豁免 → 组 3 的 compute 读 AS 编译不过（阳性锚点直接红）。
  *  7. `aspectOf` 的 AS 分支回落成 eColor → 组 4 红。
  *  8. `frameStartDiscards` 的 AS 分支改成 true → 组 4 红。
  *  9. `isRtBackedKind` 的 AS 分支改成 true → 组 4 的 extent 拒绝红。
@@ -103,11 +103,13 @@ std::string errOfConfig(const std::expected<RgGraphDesc, Error>& c) {
 /**
  * AS 被 compute pass 以 asRead 读的最小图：AS 是 resident（图内没有任何写者），compute pass
  * 写一张 offscreen 图当阳性锚点（否则"AS 零 barrier"会因为整图零 barrier 而恒真）。
+ * P3a2c1 起读前置豁免只认 `resident`（不再按 kind 特判）⟹ 这里必须显式声明它。
  */
 RgGraphDesc computeReadsAsGraph(const std::string& asName) {
 	return RgGraphDesc{
 		.attachments = {
-			RgAttachmentDesc{.name = asName, .kind = RgAttachmentKind::accelerationStructure},
+			RgAttachmentDesc{.name = asName, .kind = RgAttachmentKind::accelerationStructure,
+				.resident = true},
 			RgAttachmentDesc{.name = "rtOut", .kind = RgAttachmentKind::offscreen,
 				.format = "rgba16_sfloat"},
 		},
@@ -294,6 +296,7 @@ TEST_CASE("AS 档：aspect 空 mask、extent 必须留空、frameStartDiscard = 
 	CHECK(att.aspect == vk::ImageAspectFlags{});
 	CHECK_FALSE(att.frameStartDiscard);
 	CHECK_FALSE(att.history);
+	CHECK(att.resident);  // P3a2c1：AS = 图外生产、图内只读（读前置豁免的唯一判据）
 
 	RgGraphDesc bad;
 	bad.attachments = {RgAttachmentDesc{

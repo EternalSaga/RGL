@@ -82,6 +82,20 @@ export struct IzbSlots {
 export uint32_t diLightIdentityHash(std::span<const GpuLight> lights, uint32_t count);
 
 /**
+ * DI 灯 buffer 的**规格字节数** = `sizeof(GpuLight) × kDiLightMaxLights`（元素契约 = 反射生成物，
+ * 不手抄 64 / 1024）。
+ *
+ * 与 `Resources::diLightBytes()` 的区别（两个都要，不是重复）：
+ *  · 本函数是**编译期规格**：与门 `rtgi.di` 无关、不需要 `Resources` 实例。消费方 =
+ *    渲染图 buffer 附件的按名注册（`registerBufferAttachment(kDiLightBufferResourceName, …)`，
+ *    注册发生在图编译之前，那时 buffer 可能还没建）；
+ *  · 成员函数是**运行期实况**：门关 / 未领取时答 0，staging 分配与拷贝区间吃它。
+ * 定义在分区 `vk_resources:di_lights`（与 `kDiLightBytes` 同一条公式）。
+ * @return 灯 buffer 的规格字节数（恒 > 0）
+ */
+export vk::DeviceSize diLightBufferBytes();
+
+/**
  * GPU 资源内核（main 启动流初始化层构造顺序第 4 站：AppContext→DeviceContext→Swapchain→
  * Resources→ShaderRegistry→Renderer，见 main_impl.cppm）：持有 VmaAllocatorRAII + 深度图/
  * view + 两个 descriptor heap（resource / sampler，VK_EXT_descriptor_heap）。

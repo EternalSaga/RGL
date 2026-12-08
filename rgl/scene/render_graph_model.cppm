@@ -90,8 +90,8 @@ export enum class RgAttachmentKind : uint8_t {
 	//   ② **资源由 `RtAssembly` 申请并持有**（BLAS/TLAS 的唯一 owner，2026-12-08 owner 裁决）：
 	//      图只做**声明 / 校验 / 边**，按名向 AS 注册表要"这个名字归谁"；
 	//   ③ 静态 AS = **resident**：它的生产发生在图外（offgraph 工作项的 asBuildWrite），
-	//      所以图内 asRead 不参与"读前置"（见 validatePassRef 的 AS 豁免）；lifetime 字段
-	//      是 P4 的事，本档不引入；
+	//      所以图内 asRead 不参与"读前置"（P3a2c1 起由通用字段 `RgAttachmentDesc::resident`
+	//      表达，见 validatePassRef 的读前置豁免）；lifetime 字段是 P4 的事，本档不引入；
 	//   ④ barrier 仍由模块经 `OffGraphSync` 发（plan-only 红线，同 buffer 的 ③）。
 	accelerationStructure,
 };
@@ -274,11 +274,19 @@ export struct RgAttachmentDesc {
 	// 🔴 必须与**启动期** `ensure`（模块烘 shader object 时）用同一份规格：两边都从这里
 	// 透传到 `RtAttachmentSpec::storageImage`，否则描述符项数漂移 = 每帧 ensure 报错。
 	bool storageImage = false;
-	// S4.5：运行期资源预规划的**占位附件**。true = 本附件在启动期就进图（resident 模式），
+	// S4.5：运行期资源预规划的**占位附件**。true = 本附件在启动期就进图（预规划常驻），
 	// 但当前可能没有任何 pass 引用它——compileRenderGraph 的「从未被任何 pass 引用」警告
 	// 对 reserved 跳过；ensureOffscreenAttachments 仍照常分配，因为变体条目已经绑了它的槽。
 	// 语义只影响「要不要报 warning」与 provenance 的 reserved 标记，不改变 barrier / 布局。
 	bool reserved = false;
+	// **图外生产、图内只读**的附件（P3a2c1；仅 buffer / accelerationStructure 合法，compile 校验）。
+	// 语义只有一条承重后果：**豁免「读前置」**——资源由图外/启动期生产（RtAssembly 的 TLAS
+	// build/refit、Resources 的每帧 buffer copy），图内没有也不该有写者能推进 everWritten；
+	// 不豁免则图内第一条读边永远被拒，声明面整条接不进来。
+	// 🔴 不是 `reserved` 的占位语义（那只影响 warning 与 provenance），也**不是** `history` 的
+	// 跨帧语义（那只对 offscreen 合法、且帧首 barrier 要提档）——两者都表达不出「写者在图外」。
+	// barrier 仍由归属模块经 `OffGraphSync` 发（plan-only 红线，同 kind 的既有契约）。
+	bool resident = false;
 };
 
 /**
@@ -861,11 +869,11 @@ export {
 
 /**
  * 附件声明的字段访问器：`name, kind, format, extent[0], extent[1], extentScale, history,
- * storageImage, reserved`（= 附件表摘要 `computeAttachmentTableHash` 的现状顺序）。
+ * storageImage, reserved, resident`（= 附件表摘要 `computeAttachmentTableHash` 的现状顺序）。
  *
  * ⚠ 两个消费口径**刻意不同**，都从这里取同一份清单：
- *  - 桥 `diffPlans` 的 `sameAttachment` **全等**比较（含 `reserved`）：翻转它 = 已有附件字段
- *    变了 = 按现有纪律结构化拒绝，不新造 op；
+ *  - 桥 `diffPlans` 的 `sameAttachment` **全等**比较（含 `reserved` / `resident`）：翻转它 =
+ *    已有附件字段变了 = 按现有纪律结构化拒绝，不新造 op；
  *  - `applyAppendAttachment` 的 `sameAttachmentShape` **跳过 `reserved`**：预规划占位附件与
  *    特性 plan 的附件本来就该在这一格不同（那正是「同名同形状 = 空操作」这条幂等规则的语义）。
  * @param a     左侧附件声明
@@ -883,6 +891,7 @@ void visitAttachmentFields(const RgAttachmentDesc& a, const RgAttachmentDesc& b,
 	visit("history", a.history, b.history);
 	visit("storageImage", a.storageImage, b.storageImage);
 	visit("reserved", a.reserved, b.reserved);
+	visit("resident", a.resident, b.resident);
 }
 
 /**
@@ -988,6 +997,10 @@ export struct RgCompiledAttachment {
 	// S4.5：透传 `RgAttachmentDesc::reserved`。消费方 = compile warnings（跳过“从未引用”）
 	// 与能力观测/编辑器（说明这张图是预规划占位而不是丢了引用）。
 	bool reserved = false;
+	// P3a2c1：透传 `RgAttachmentDesc::resident`（图外生产、图内只读）。消费方 =
+	// `validatePassRef` 的读前置豁免。它**不建立任何分配路径**：buffer/AS 的资源仍归各自
+	// owner（Resources / RtAssembly），执行器不按它 ensure RT、不绑描述符。
+	bool resident = false;
 };
 
 /**

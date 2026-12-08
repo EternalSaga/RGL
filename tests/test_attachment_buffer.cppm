@@ -52,6 +52,8 @@ module;
  *      由组 7 最后一条钉。
  *  13. （B2-4③′）删掉 `validateAttachmentBufferName` 的「注册字节 >0」检查 → 组 8 红
  *      （0 字节附件被放行 = 校验吃 0，「资源还没建就来声明附件」静默进图）。
+ *  14. （P3a2c1）删 `validatePassRef` 的 `!compiled.resident` 豁免 → 组 9 正向那条红；
+ *      把 `validateAttachmentResident` 的 kind 检查删掉 → 组 9 image 那条红。
  *
  * 🔴 **本文件测不到的**：真程序里 meshlet 那两张 buffer 的**实际**字节数与写上界是否对上 ——
  * 那是启动期对账（`uploadItems` 里那次 `checkBufferWriteBound`），判据 = 真程序变异（把注册
@@ -493,6 +495,80 @@ TEST_CASE("注册字节 = 0 → 编译期拒；同名替换成 >0 后必须编�
 	// **必须**编得过。少了这条，上面的红可能只是"buffer 档整个编不过"。
 	registerBuf("rtmpZeroBytes", 64);
 	CHECK_MESSAGE(compileRenderGraph(d).has_value(), errOf(compileRenderGraph(d)).c_str());
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 组 9（P3a2c1）：resident = 图外生产、图内只读
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * 只读一张 buffer 的最小图（`resident` 由参数定）：draw pass 写 swapchain 当阳性锚点，
+ * 以 storageRead 读 buffer 而**图内没有任何写者**。
+ */
+RgGraphDesc bufferReadOnlyGraph(const std::string& bufferName, bool resident) {
+	return RgGraphDesc{
+		.attachments = {
+			RgAttachmentDesc{.name = "swapchain", .kind = RgAttachmentKind::swapchain},
+			RgAttachmentDesc{.name = bufferName, .kind = RgAttachmentKind::buffer,
+				.resident = resident},
+		},
+		.passes = {
+			RgPassDesc{.name = "opaque", .kind = RgPassKind::drawMesh, .state = "opaque",
+				.drawSource = "opaque",
+				.outputs = {RgPassAttachment{.attachment = "swapchain",
+					.usage = RgUsage::colorWrite}},
+				.inputs = {RgPassAttachment{.attachment = bufferName,
+					.usage = RgUsage::storageRead}}},
+		},
+	};
+}
+
+TEST_CASE("resident buffer：无图内写者也能读；非 resident 同图被读前置拒（阴性配对）") {
+	const auto name = registerBuf("rtmpResidentRead", 512);
+	// 正向：resident = 生产在图外 ⟹ 读前置豁免；buffer 仍不进 barrier 计划。
+	const auto resident = bufferReadOnlyGraph(name, /*resident=*/true);
+	const auto g = compileRenderGraph(resident);
+	REQUIRE_MESSAGE(g.has_value(), errOfBuild(resident).c_str());
+	const auto slot = static_cast<RgAttachmentSlot>(
+		std::ranges::find(g->attachments, name, &RgCompiledAttachment::name)
+		- g->attachments.begin());
+	REQUIRE(slot < g->attachments.size());
+	CHECK(g->attachments[slot].resident);  // 透传
+	for (const auto& p : g->passes)
+		for (const auto& b : p.barriers)
+			CHECK_MESSAGE(b.attachment != slot,
+				("resident buffer 出现在 barrier 计划里（pass=" + p.name + "）").c_str());
+
+	// 反向（变异靶子：删 resident 豁免 ⟹ 正向红；把正向的 resident 改成 false ⟹ 本条红）：
+	// 同图只翻这一格就必须红在「读前置」，而不是别的 guard。
+	const auto plain = bufferReadOnlyGraph(name, /*resident=*/false);
+	const auto msg = errOf(compileRenderGraph(plain));
+	REQUIRE(msg.find("<编译竟然通过了>") == std::string::npos);
+	CHECK(msg.find("reads '" + name + "' before any write in the frame") != std::string::npos);
+}
+
+TEST_CASE("resident 只准 buffer/AS：image 上设置 = 编译期拒（图片用 history/reserved）") {
+	const auto msg = errOf(compileRenderGraph(RgGraphDesc{
+		.attachments = {RgAttachmentDesc{.name = "rtmpResidentImage",
+			.kind = RgAttachmentKind::offscreen, .format = "rgba8_unorm",
+			.resident = true}}}));
+	REQUIRE(msg.find("<编译竟然通过了>") == std::string::npos);
+	CHECK(msg
+		== "render_graph: resident=true requires kind=buffer or accelerationStructure, but "
+		   "attachment 'rtmpResidentImage' is offscreen (images express cross-frame content "
+		   "with history/reserved)");
+}
+
+TEST_CASE("resident buffer 仍必须按名注册：注册表是唯一尺寸来源，resident 不是通行证") {
+	// 未注册的 resident buffer：拒绝面与普通 buffer 逐字节相同（resident 只豁免读前置，
+	// 不豁免"名字必须归某个模块所有"）。
+	const auto msg = errOf(compileRenderGraph(RgGraphDesc{
+		.attachments = {RgAttachmentDesc{.name = "rtmpResidentUnregistered",
+			.kind = RgAttachmentKind::buffer, .resident = true}}}));
+	REQUIRE(msg.find("<编译竟然通过了>") == std::string::npos);
+	CHECK(msg.find("rtmpResidentUnregistered")
+		!= std::string::npos);
+	CHECK(msg.find("registerBufferAttachment") != std::string::npos);
 }
 
 }  // namespace RGL

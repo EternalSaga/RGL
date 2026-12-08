@@ -54,6 +54,24 @@ RgPassDesc diComputePass(std::string_view name, std::string_view sizeFrom) {
 		}};
 }
 
+/**
+ * 给一条 pass 末尾追加 DI 灯 buffer 的 `storageRead`（P3a2c1；幂等）。
+ *
+ * 幂等的原因与 AS 读边同一条（`appendAccelerationStructureRead` 的注释）：形状源可能被调两次，
+ * 重复读边会在 `applyAppendInput` 撞 `nameCollision`。灯 buffer 只有一种合法引用方式
+ * （storage*，`validatePassRef` 的双向规则），所以这里只认 `storageRead` 这一条。
+ * @param pass 目标 pass（原地追加输入）
+ */
+void addDiLightBufferRead(RgPassDesc& pass) {
+	if (std::ranges::any_of(pass.inputs, [](const RgPassAttachment& in) {
+			return in.attachment == std::string{kDiLightBufferResourceName}
+				&& in.usage == RgUsage::storageRead;
+		}))
+		return;
+	pass.inputs.push_back(RgPassAttachment{
+		.attachment = std::string{kDiLightBufferResourceName}, .usage = RgUsage::storageRead});
+}
+
 /** 追加一条 G-buffer 输入组（DI 三条 pass 共用；输入序 = barrier 发射序）。 */
 void addGBufferInputs(RgPassDesc& pass, const std::string& depthName) {
 	pass.inputs.push_back(RgPassAttachment{.attachment = depthName,
@@ -166,6 +184,22 @@ bool decorateRtgiDiPass(RgGraphDesc& desc) {
 		final.inputs.push_back(RgPassAttachment{.attachment = std::string{name},
 			.usage = RgUsage::sampleRead});
 	addGBufferInputs(final, depthName);
+
+	// ── P3a2c1：DI 灯 buffer 进图（buffer 档 + resident；第一个 buffer resident 客户）──
+	// 资源 owner = `Resources`（`vk_resources:di_lights` 分配、每帧 vkCmdCopyBuffer 写），
+	// barrier 由模块发，图只声明/校验。resident = 图外生产、图内只读 ⟹ 免「读前置」。
+	// 四条 pass 都真的读 `g_diLights`（binding 5 / 8 / 6 / 6，已对着色器核实）。
+	// 幂等 append：本形状源可能跑在同一张已带它的 desc 上（先例 = 上面 scene_tlas 的注释）。
+	if (!std::ranges::any_of(desc.attachments, [](const RgAttachmentDesc& a) {
+			return a.name == std::string{kDiLightBufferResourceName};
+		}))
+		desc.attachments.push_back(RgAttachmentDesc{
+			.name = std::string{kDiLightBufferResourceName},
+			.kind = RgAttachmentKind::buffer, .resident = true});
+	addDiLightBufferRead(initial);
+	addDiLightBufferRead(temporal);
+	addDiLightBufferRead(spatial);
+	addDiLightBufferRead(final);
 
 	// P3a2a：`g_tlas` 的读边只给真的声明它的三条（binding 4 / 10 / 8）。
 	// 🔴 `rtgi_di_temporal` 不在内：它追的是 `g_prevTlas0/1`（previous ring），那是下一刀

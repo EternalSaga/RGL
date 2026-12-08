@@ -561,6 +561,9 @@ TEST_CASE("provenance：RTGI 链按 legacy 前缀归属，DI 用更长前缀胜�
 		// P3a2a：两枚 RTGI 特性都申报了它（谁先落图谁 append，目录两边都 provides）。
 		RgAttachmentDesc{.name = std::string{kSceneTlasResourceName},
 			.kind = RgAttachmentKind::accelerationStructure},
+		// P3a2c1：DI 灯 buffer 不匹配 `rtgi_di_` 前缀，靠 rtgi.di 的逐名申报归属。
+		RgAttachmentDesc{.name = std::string{kDiLightBufferResourceName},
+			.kind = RgAttachmentKind::buffer, .resident = true},
 	};
 	const auto provenance = buildProvenance(desc, catalog, state, report);
 	CHECK(provenance.unknownCount() == 0);
@@ -578,6 +581,8 @@ TEST_CASE("provenance：RTGI 链按 legacy 前缀归属，DI 用更长前缀胜�
 	REQUIRE(diPos != active.end());
 	CHECK(giPos < diPos);
 	CHECK(ownerOfAttachment(provenance, kSceneTlasResourceName).feature == "gi.realtime");
+	// P3a2c1：灯 buffer 只由 rtgi.di 逐名申报（无前缀可匹配）⟹ 归属必须是它。
+	CHECK(ownerOfAttachment(provenance, kDiLightBufferResourceName).feature == "rtgi.di");
 	CHECK(catalog.implementation("gi.realtime")->legacy);
 }
 

@@ -146,6 +146,30 @@ std::expected<void, Error> validateAttachmentHistory(const RgAttachmentDesc& att
 }
 
 /**
+ * ① `resident` 按 kind 校验（P3a2c1）：只有 buffer / accelerationStructure 能声明"图外生产、
+ * 图内只读"——它们是项目里仅有的两类**资源不由图申请**的附件（buffer 归归属模块、AS 归
+ * RtAssembly），图内本来就没有合法写者。image 档的"上一帧内容"另有 history/reserved 两档
+ * 表达（各自有布局/分配语义），拿 resident 去豁免 image 的读前置 = 把"图外生产"这句话
+ * 说给一张图属 RT 听，而它其实由执行器按名 ensure。
+ *
+ * 名字注册（buffer / AS 各自的注册表）不在这里查：那是 `validateAttachmentBufferName` /
+ * `validateAttachmentAccelerationStructureName` 的职责，对 resident 与普通附件一视同仁——
+ * resident 不是"跳过注册"的通行证。
+ * @return 失败带定位 Error（消息点名合法两档与 image 该用的字段）
+ */
+std::expected<void, Error> validateAttachmentResident(const RgAttachmentDesc& att) {
+	if (!att.resident)
+		return {};
+	if (att.kind != RgAttachmentKind::buffer
+		&& att.kind != RgAttachmentKind::accelerationStructure)
+		return std::unexpected(rgError(fmt::format(
+			"render_graph: resident=true requires kind=buffer or accelerationStructure, but "
+			"attachment '{}' is {} (images express cross-frame content with history/reserved)",
+			att.name, kindName(att.kind))));
+	return {};
+}
+
+/**
  * ① storage image 输出按 kind 与格式校验（compute pass 档第二刀）：只对图属颜色 RT
  * （offscreen）开放——swapchain/depth 的资源由执行器/Resources 持有，加 STORAGE usage 是
  * 声明一个不会兑现的意图；depthOffscreen 走阴影图路径，同样不开放。
@@ -246,6 +270,8 @@ std::expected<void, Error> registerAttachment(const RgAttachmentDesc& att, Compi
 		return std::unexpected(std::move(r).error());
 	if (auto r = validateAttachmentStorageImage(att); !r)
 		return std::unexpected(std::move(r).error());
+	if (auto r = validateAttachmentResident(att); !r)
+		return std::unexpected(std::move(r).error());
 	if (auto r = validateAttachmentBufferName(att); !r)
 		return std::unexpected(std::move(r).error());
 	if (auto r = validateAttachmentAccelerationStructureName(att); !r)
@@ -262,6 +288,7 @@ std::expected<void, Error> registerAttachment(const RgAttachmentDesc& att, Compi
 		.history = att.history,  // 跨帧历史（planBarrier 帧首 src 提档的依据）
 		.storageImage = att.storageImage,  // compute 输出（执行器 RT 装配走 STORAGE 规格）
 		.reserved = att.reserved,  // S4.5：预规划占位（warning 跳过 + 观测面）
+		.resident = att.resident,  // P3a2c1：图外生产（读前置豁免；不建分配路径）
 	});
 	ctx.slots.emplace_back();
 	return {};
@@ -306,13 +333,15 @@ std::expected<RgAttachmentSlot, Error> validatePassRef(const RgPassDesc& pass,
 		return std::unexpected(std::move(r).error());
 	// 读前置：本帧尚无写入的 attachment 不可读。**跨帧历史附件豁免**——"本帧未写先读"
 	// 正是 history 的语义（读的是上一帧留下的内容；论证与红线见
-	// RgAttachmentDesc::history 注释与 git:docs/archive/taa_plan.md §2 gap ①）。**AS 档同样
-	// 豁免**：AS 的生产在图外（RtAssembly 的 build/refit，由 offgraph 工作项的 asBuildWrite
-	// 声明），静态 AS = resident，图内没有任何合法写者能推进 everWritten；不豁免则 asRead
-	// 永远被拒 = AS 声明面接不进来。读写对账本身归 P3a2 的预言机（图侧只声明）。
-	// 非 history 附件的规则逐字不变（既有 "read before write" 负例继续有效）。
+	// RgAttachmentDesc::history 注释与 git:docs/archive/taa_plan.md §2 gap ①）。
+	// **resident 附件同样豁免**（P3a2c1 起通用字段，不再是 AS 的 kind 特判）：它的生产在图外
+	// （AS = RtAssembly 的 build/refit，由 offgraph 工作项的 asBuildWrite 声明；buffer =
+	// 归属模块分配并每帧 copy 写入），图内没有也不该有写者能推进 everWritten；不豁免则
+	// asRead / storageRead 永远被拒 = 声明面接不进来。读写对账本身归 P3a2 的预言机
+	// （图侧只声明）。非 history / 非 resident 附件的规则逐字不变（既有 "read before write"
+	// 负例继续有效）。
 	if (isReadUsage(a.usage) && !ctx.slots[slot].everWritten && !compiled.history
-		&& compiled.kind != RgAttachmentKind::accelerationStructure)
+		&& !compiled.resident)
 		return std::unexpected(rgError(fmt::format(
 			"render_graph: pass '{}' reads '{}' before any write in the frame", pass.name,
 			a.attachment)));

@@ -165,11 +165,13 @@ const RgPassDesc* findPass(const RgGraphDesc& desc, std::string_view name) {
 // - 把某一格的索引写错（`viewport[2]` 写成 `viewport[1]`）或把 a 的值当 b 的值传
 //   → 对应那条「单格变异必须被看见」红（差异格恰好只有被改的那一格）。
 
-/** 每格都**非默认**的附件声明：默认值会让"比错了格 / 传错了侧"恰好相等，判据就抓不到了。 */
+/** 每格都**非默认**的附件声明：默认值会让"比错了格 / 传错了侧"恰好相等，判据就抓不到了。
+ *  ⚠ 本夹具只喂字段访问器、不进 `compileRenderGraph`，所以逐格非默认优先于「按 kind 合法」
+ *  （`storageImage`/`history` 与 `depthOffscreen` 本来也不同档共存，`resident` 同理）。 */
 RgAttachmentDesc fullAttachment() {
 	return RgAttachmentDesc{.name = "probe_attachment", .kind = RgAttachmentKind::depthOffscreen,
 		.format = "d32_sfloat", .extent = {32u, 16u}, .extentScale = 0.25f, .history = true,
-		.storageImage = true, .reserved = true};
+		.storageImage = true, .reserved = true, .resident = true};
 }
 
 /** 每格都非默认的一条 pass 附件引用（含 `clear` 六格）。 */
@@ -191,8 +193,8 @@ RgPassDesc fullPass() {
 }
 
 /** 🔴 期望字段清单（**只活在测试里**，与 `:model` 的三枚访问器逐格对账）。 */
-constexpr std::array<std::string_view, 9> kExpectedAttachmentFields{{"name", "kind", "format",
-	"extent[0]", "extent[1]", "extentScale", "history", "storageImage", "reserved"}};
+constexpr std::array<std::string_view, 10> kExpectedAttachmentFields{{"name", "kind", "format",
+	"extent[0]", "extent[1]", "extentScale", "history", "storageImage", "reserved", "resident"}};
 constexpr std::array<std::string_view, 9> kExpectedPassAttachmentFields{{"attachment", "usage",
 	"loadOp", "storeOp", "clear.color[0]", "clear.color[1]", "clear.color[2]", "clear.color[3]",
 	"clear.depth"}};
@@ -1752,6 +1754,10 @@ TEST_CASE("访问器逐格送值：单格变异必须恰好被看见一格") {
 	reservedFlipped.reserved = !attachment.reserved;
 	checkFieldNames(attachmentDiffFields(attachment, reservedFlipped),
 		std::array<std::string_view, 1>{{"reserved"}}, "附件变异 reserved");
+	auto residentFlipped = attachment;
+	residentFlipped.resident = !attachment.resident;
+	checkFieldNames(attachmentDiffFields(attachment, residentFlipped),
+		std::array<std::string_view, 1>{{"resident"}}, "附件变异 resident");
 
 	const auto ref = fullPassAttachment();
 	auto storeChanged = ref;

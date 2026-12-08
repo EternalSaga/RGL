@@ -17,6 +17,7 @@ module;
  *   删那一行）→ "只改 entryState" 与 shadow 两例红 **+ 字节锚红**；
  * - M2：redirectChanges 恒空 → 手构 redirect 与 aa=aa 服务两例红（live 第 12 段同步红）；
  * - M3：摘要少一格 `reserved`（= 删 `visitAttachmentFields` 里那行）→ reserved 一例红 **+ 字节锚红**；
+ *   同型：少一格 `resident` → 访问器独立见证（test_render_graph_feature_compiler 组 7）红 + 字节锚红；
  * - M4：摘要**换字段顺序**或改某枚枚举的可读名（例如把 `computeDispatchName` 的
  *   "explicitGroups" 写成 "explicit_groups"）→ 只有字节锚红（相对断言全绿 ⟹ 这条锚不可省）。
  * 还原后整套重跑必须全绿。
@@ -83,11 +84,11 @@ RgGraphDesc handBuiltDesc() {
 	desc.attachments.push_back(RgAttachmentDesc{.name = "a",
 		.kind = RgAttachmentKind::offscreen, .format = "rgba16_sfloat",
 		.extent = {64u, 64u}, .extentScale = 0.5f, .history = false,
-		.storageImage = false, .reserved = false});
+		.storageImage = false, .reserved = false, .resident = false});
 	desc.attachments.push_back(RgAttachmentDesc{.name = "b",
 		.kind = RgAttachmentKind::offscreen, .format = "rgba16_sfloat",
 		.extent = {0u, 0u}, .extentScale = 0.0f, .history = true,
-		.storageImage = false, .reserved = false});
+		.storageImage = false, .reserved = false, .resident = false});
 	RgPassDesc first{.name = "p0", .kind = RgPassKind::drawLight, .state = "s0",
 		.entryState = "s0", .drawSource = "", .viewport = {0u, 0u, 0u, 0u},
 		.outputs = {RgPassAttachment{.attachment = "a", .usage = RgUsage::colorWrite,
@@ -356,10 +357,14 @@ TEST_CASE("图哈希字节锚：字段清单少一格 / 换顺序 / 改拼写都
 	// P3a2a（2026-12-09）重录 graph[2] 两枚：那张图 = base + decorateRtgiDiPass，本刀给它加了
 	// `scene_tlas` 附件与三条 asRead 读边 ⟹ 图**内容**变了，摘要字段清单没变。其余六枚逐位不变
 	//（重录范围只到变动那张，这就是"单列、不顺手"的口径）。
+	// P3a2c1（2026-12-09）再录：① 四枚 attachmentTableHash 全变——`visitAttachmentFields` 新增
+	// `resident` 一格（**模型扩展导致，不是画面变化**：每个附件都多进一个默认值字段）；
+	// ② graph[2] 的 activeGraphHash 变——DI 四条 pass 各多一条灯 buffer 的 storageRead 输入边。
+	// graph[1]/graph[3] 的 activeGraphHash 逐位不变（它们不含 DI）。
 	static constexpr std::array<std::string_view, 4> kActiveAnchors{
-		{"cbd2ed688eb195b8", "1d7b953f4ba87de3", "e76d66fb036444b8", "1d7b953f4ba87de3"}};
+		{"cbd2ed688eb195b8", "1d7b953f4ba87de3", "5fa0ec19980bab60", "1d7b953f4ba87de3"}};
 	static constexpr std::array<std::string_view, 4> kAttachmentAnchors{
-		{"4571bd0fb792a496", "794acf9876e05493", "602a50f7caff80db", "99fd5e811d7de65e"}};
+		{"1241c08df58003fe", "10ed96a48241ecc3", "ecb4d3ec5a07d832", "19e77cb42c515394"}};
 	const auto graphs = hashAnchorGraphs();
 	REQUIRE(graphs.size() == kActiveAnchors.size());  // 夹具漂了先在这里红，别拿错锚
 	for (size_t i = 0; i < graphs.size(); ++i) {

@@ -452,6 +452,42 @@ TEST_CASE("P3a2a：scene_tlas 以 appendAttachment 落图；trace 末尾 asRead�
 	CHECK_FALSE(applyFeaturePlan(appliedBoth, RgFeaturePlan{.ops = *bothOps}).refused());
 }
 
+TEST_CASE("P3a2c1：DI 灯 buffer 以 resident buffer 落图；四条 DI pass 各一条 storageRead") {
+	// plan 形状判据（等价用例只证"两侧同形"，证不了"这条 op 存在"）。resident 是读前置豁免
+	// 的唯一判据：灯 buffer 在图里没有写者，非 resident 会在编译期被拒（阴性配对见
+	// tests/test_attachment_buffer.cppm 的 resident 组）。
+	const auto base = baseGraph();
+	const auto plan = planRtgiDi(base, RgPlanInput{});
+	REQUIRE_FALSE(plan.refusal.refused());
+	const auto attachmentOp = std::ranges::find_if(plan.ops, [](const RgEditOp& op) {
+		return op.kind == RgEditOpKind::appendAttachment
+			&& op.attachment.name == std::string{kDiLightBufferResourceName};
+	});
+	REQUIRE(attachmentOp != plan.ops.end());
+	CHECK(attachmentOp->attachment.kind == RgAttachmentKind::buffer);
+	CHECK(attachmentOp->attachment.format == "inherit");
+	CHECK(attachmentOp->attachment.resident);
+	for (const auto pass : {kRtgiDiInitialPassName, kRtgiDiTemporalPassName,
+	         kRtgiDiSpatialPassName, kRtgiDiFinalPassName}) {
+		const auto op = std::ranges::find_if(plan.ops, [&](const RgEditOp& o) {
+			return o.kind == RgEditOpKind::insertPassBefore && o.pass.name == std::string{pass};
+		});
+		REQUIRE_MESSAGE(op != plan.ops.end(), "DI pass 没落图：" << pass);
+		const auto read = std::ranges::find_if(op->pass.inputs,
+			[](const RgPassAttachment& in) {
+				return in.attachment == std::string{kDiLightBufferResourceName}
+					&& in.usage == RgUsage::storageRead;
+			});
+		CHECK_MESSAGE(read != op->pass.inputs.end(), "DI pass 少了灯 buffer 读边：" << pass);
+	}
+	// 目录申报对账：名字不匹配 `rtgi_di_` 前缀，必须在 providesAttachments 里逐名申报，
+	// 否则 adoptFeature 的 verifyProvides 直接 providesMismatch。
+	const auto* impl = builtinFeatureCatalog().implementation("rtgi.di");
+	REQUIRE(impl != nullptr);
+	CHECK(std::ranges::find(impl->providesAttachments,
+		std::string{kDiLightBufferResourceName}) != impl->providesAttachments.end());
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // 组 3：真实入口口径（adoptFeature / compileFeatures skip / A→B→A）
 // ═══════════════════════════════════════════════════════════════════════════

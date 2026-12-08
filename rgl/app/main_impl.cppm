@@ -917,6 +917,10 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		// 图侧只拿它做 kind=accelerationStructure 的拒绝面（未注册即拒）。注册表进程级、幂等，
 		// 运行期编辑器重编译也吃这一份。
 		registerAccelerationStructure(kSceneTlasResourceName);
+		// P3a2c1：DI 灯 buffer 作为 buffer 附件进图（resident = 图外生产、图内只读）。
+		// 字节数是规格常量（与门无关）：门关时 DI 不落图、这个注册无人引用，无害；门开时
+		// 图按名校验 `vk_resources:di_lights` 的分配规格。资源 owner 仍是 Resources。
+		registerBufferAttachment(kDiLightBufferResourceName, [] { return diLightBufferBytes(); });
 		// S4b-3b：早图（includeMeshletCull=false）——cull 服务/items 要等 C1 之后才有，终图在
 		// wireMeshletPostRegistration 之后由 finalizeMeshletCullGraph 替换（slot 兼容核对通过才换）。
 		auto graphResult = compileGraphOrThrow(configPath("render_graph.lua").c_str(), configs.runtime, graphCapability, false);

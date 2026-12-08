@@ -168,7 +168,8 @@ export std::expected<void, Error> checkBufferWriteBound(std::string_view name,
 // 与上面 buffer 表同一条分工，只是更薄：AS 的句柄 / 设备地址 / 背身尺寸全在 `RtAssembly`
 // （BLAS/TLAS 唯一 owner，2026-12-08 裁决），图**不问也不许问**那些值。注册只回答一件事：
 // 「这个名字归 RtAssembly 持有」⟹ `registerAttachment` 对 `kind=accelerationStructure`
-// 的拒绝面有据可查。静态 AS = resident，lifetime 字段是 P4 的事，本刀不引入。
+// 的拒绝面有据可查。静态 AS = resident（P3a2c1 起由通用字段 `RgAttachmentDesc::resident`
+// 表达，读前置豁免不再按 kind 特判），lifetime 字段是 P4 的事，本刀不引入。
 // 线程与生命周期同 buffer 表（启动期写、运行期只读，不加锁）。
 
 /**
