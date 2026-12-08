@@ -190,7 +190,7 @@ export enum class RgRefusalCode : uint8_t {
 };
 
 /**
- * 结构化拒绝（与启动期 `decorationRefused` 同一个结果类型；没有 “warn + 继续跑” 档）。
+ * 结构化拒绝（与启动期组装层折出的启动失败同一个结果类型；没有 “warn + 继续跑” 档）。
  */
 export struct RgRefusal {
 	RgRefusalCode code = RgRefusalCode::none;  ///< 拒绝码

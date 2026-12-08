@@ -16,8 +16,8 @@ module;
  * ## 三组各钉什么（判据分工，不是重复覆盖）
  *  - **组 1（静态申报面）**：把期望链边、`requiresFeatures`、`providesPasses` 在测试侧**硬编码**
  *    逐条对账。它是独立见证：期望值不来自被测码，所以「目录里删一条边」当场红。
- *    `before` 恒空也钉住 —— 矩阵只认 `after`，把某条边从 `after` 挪去 `before` 会同时红组 1
- *    （申报面变了）与组 3（自敏感变异删不到它），不许静默换面。
+ *    `after` 与 `before` 都钉（§7 T9b 起诊断两枚有边）：把某条边从 `after` 挪去 `before`
+ *    也会红（申报面变了）。
  *  - **组 2（运行期行为面）**：每一对「必须在前的 A / 在后的 B」跑**两种顺序**：正确序两枚都落得成
  *    且 B 排在 A 之后（= 计划要求的"插到的位置稳定"）；错误序第二枚返回 `orderConflict`、
  *    点名是哪一枚的申报被违反、且图一个字节不变。
@@ -117,24 +117,26 @@ struct OrderEnv {
 	RgResolutionReport report;
 };
 
-/** 由 runtime 造 adopt 环境（能力全开）。 */
-OrderEnv makeOrderEnv(const RuntimeConfig& runtime) {
+/** 由 runtime 造 adopt 环境（能力全开）。诊断门只影响两枚 diagnostics.* 是否 active。 */
+OrderEnv makeOrderEnv(const RuntimeConfig& runtime, bool diagnosticsPicking = false) {
 	OrderEnv env;
 	env.catalog = builtinFeatureCatalog();
-	env.state = builtinIntent(runtime, ShadowConfig{});
+	env.state = builtinIntent(runtime, ShadowConfig{}, diagnosticsPicking);
 	env.capability = allCapabilities();
 	env.report = resolve(env.state, env.catalog, env.capability);
 	return env;
 }
 
-/** 矩阵的两种 AA 档（决定一对特性在哪份合法 runtime 下可同时启用）。 */
-enum class ChainEnv : uint8_t { taa, fsr };
+/** 矩阵的几种 runtime 档（决定一对特性在哪份合法 runtime 下可同时启用）。 */
+enum class ChainEnv : uint8_t { taa, fsr, taaDiagnostics };
 
 /** 按档取那份"链上特性全部生效"的环境（构造一次，逐用例复用）。 */
 const OrderEnv& orderEnv(ChainEnv which) {
 	static const OrderEnv kTaa = makeOrderEnv(taaChainRuntime());
 	static const OrderEnv kFsr = makeOrderEnv(fsrChainRuntime());
-	return which == ChainEnv::taa ? kTaa : kFsr;
+	// 诊断两枚共用 diagnosticsPicking 门；配 taa 档让「highlight 与链上特性」这一对也可比。
+	static const OrderEnv kDiag = makeOrderEnv(taaChainRuntime(), /*diagnosticsPicking=*/true);
+	return which == ChainEnv::taa ? kTaa : which == ChainEnv::fsr ? kFsr : kDiag;
 }
 
 /** 走目录入口落图（次序拒绝 = `orderConflict` 只从这里出）。 */
@@ -225,16 +227,19 @@ struct OrderRow {
 };
 
 /**
- * 矩阵行（覆盖目录里可配成"错误序"的七条链边：`velocity.after∋ssr`、
+ * 矩阵行（覆盖目录里可配成"错误序"的链边：`velocity.after∋ssr`、
  * `aa.taa.after∋{ssr,velocity,velocity_skinned}`、`ao_apply.after∋{ssr,velocity,
- * velocity_skinned}`）。
- * ⚠ 三条**不凑**的边，各写清为什么不归本矩阵：
+ * velocity_skinned}`，以及 §7 T9b 的诊断边 `highlight.after∋picking`、
+ * `highlight.before∋{ssr, aa.taa}`）。
+ * ⚠ 几条**不凑**的边，各写清为什么不归本矩阵：
  *  - `velocity_skinned.after∋velocity`：矩阵要求"先手 B 单独落得成"，而
  *    `planVelocitySkinned` 的 prepass 写的就是 velocity 那张附件、velocity pass 不在图里时
  *    它自己先以 `missingFeature` 拒掉 ⟹ 这一对配不出可比较的两种顺序。它由组 1（申报面）
  *    钉住，不在这里用非法形态硬凑。
  *  - `aa.taa` ↔ `ao_apply`：同一个 aa 槽的替代项，互斥，不可能同时在图里。
  *  - `velocity.after∋gi.realtime`：要 RTGI 实时链在场 → `test_render_graph_feature_rtgi_plan.cppm`。
+ *  - `highlight.before` 的其余三枚（velocity / velocity_skinned / ao_apply）：同一机制，
+ *    由组 1 的集合断言覆盖，不逐条复制 SUBCASE。
  */
 const std::vector<OrderRow>& orderRows() {
 	static const std::vector<OrderRow> kRows = {
@@ -246,6 +251,11 @@ const std::vector<OrderRow>& orderRows() {
 		{"velocity_skinned", "aa.taa", "velocity_skinned", "taa", ChainEnv::taa, {"velocity"}},
 		{"velocity_skinned", "ao_apply", "velocity_skinned", "ao_apply", ChainEnv::fsr,
 			{"velocity"}},
+		// §7 T9b：诊断两条（picking 无边，只作为 highlight 的 after 前置）。
+		{"diagnostics.picking", "diagnostics.highlight", "picking", "highlight",
+			ChainEnv::taaDiagnostics, {}},
+		{"diagnostics.highlight", "aa.taa", "highlight", "taa", ChainEnv::taaDiagnostics, {}},
+		{"diagnostics.highlight", "ssr", "highlight", "ssr", ChainEnv::taaDiagnostics, {}},
 	};
 	return kRows;
 }
@@ -313,6 +323,22 @@ void eraseAfterEdge(RgFeatureCatalog& catalog, std::string_view implId, std::str
 		REQUIRE_MESSAGE(it != impl.after.end(),
 			"目录里 '" << implId << "'.after 不含 '" << edge << "'（夹具漂了）");
 		impl.after.erase(it);
+		return;
+	}
+	FAIL("目录里没有实现 '" << implId << "'");
+}
+
+/**
+ * 从 catalog 副本里删掉一条 `before` 边（删不到 = REQUIRE 红，理由同 `eraseAfterEdge`）。
+ */
+void eraseBeforeEdge(RgFeatureCatalog& catalog, std::string_view implId, std::string_view edge) {
+	for (auto& impl : catalog.implementations) {
+		if (impl.id != implId)
+			continue;
+		const auto it = std::ranges::find(impl.before, std::string{edge});
+		REQUIRE_MESSAGE(it != impl.before.end(),
+			"目录里 '" << implId << "'.before 不含 '" << edge << "'（夹具漂了）");
+		impl.before.erase(it);
 		return;
 	}
 	FAIL("目录里没有实现 '" << implId << "'");
@@ -403,23 +429,18 @@ TEST_CASE("目录次序矩阵 1：链上 after / before / requires / provides �
 	CHECK(sameAsSet(implOf(catalog, "aa.taa").providesPasses, {"taa", "taa_commit"}));
 	CHECK(sameAsSet(implOf(catalog, "ao_apply").providesPasses, {"ao_apply"}));
 
-	// ── 诊断两枚：**今天没有任何次序边**（§7 T8 的裁决，独立见证 = 期望值写在这里，不读被测码）──
-	// 派工原本要求给 `diagnostics.highlight` 加 `.after = {"diagnostics.picking"}`，理由写着
-	// "highlight 没有 plan ⟹ 这条边今天不生效"。那句前提是错的：`checkAdoptionOrder` 不看
-	// `other` 有没有 plan，只看它的 `providesPasses` 里有没有一条 pass 已在图里。装配层今天
-	// **必须**先落 highlight 配方再 `compileFeatures`（否则 taa 把成片消费者改走 `taa_out`
-	// ⟹ 高亮静默白画），而 picking 今天已住在 compileFeatures 里 ⟹ 那条边一加，开门档每次启动都
-	// 被 `orderConflict` 拒掉（实测读数 → 长程计划 §7 T8 + `qa/log/.../t8/01_smoke_picking_WITH_edge.log`）。
-	// ⟹ 边只能与 T9（highlight 有 plan、生产次序翻过来）同批落地。
-	// ⚠ 这条断言的作用不是"证明目录干净"，是**拦住有人不带着 T9 就顺手把边加回来**：加了它当场红，
-	//   红到那个人的时候会看到这段注释和上面的实测指针。
-	for (const auto* id : {"diagnostics.picking", "diagnostics.highlight"}) {
-		INFO("实现 " << id);
-		CHECK(implOf(catalog, id).after.empty());
-		CHECK(implOf(catalog, id).before.empty());
-	}
-	// 反向半边：picking 的 provides 是**逐名**申报的（改名 = picking 在图里时 `checkAdoptionOrder`
-	// 认不出它 ⟹ 将来那条 after 边加了也不判）。今天没人申报对它的前置，所以这两格只是 T9 的基线。
+	// ── 诊断两枚（§7 T9b：两条边与「highlight 改由 compileFeatures 落图」同批落地）──
+	// picking 无边；highlight 两条：
+	//   after  = picking 先落（highlight 的 depth 来源要看得到它）；
+	//   before = 链上五枚等 highlight 先叠好场景色（taa/ssr 会把 tonemap 的色输入改走自己的输出）。
+	// ⚠ 独立见证：期望值写在这里，不读被测码；删边/挪边当场红。
+	CHECK(implOf(catalog, "diagnostics.picking").after.empty());
+	CHECK(implOf(catalog, "diagnostics.picking").before.empty());
+	CHECK(sameAsSet(implOf(catalog, "diagnostics.highlight").after,
+		{"diagnostics.picking"}));
+	CHECK(sameAsSet(implOf(catalog, "diagnostics.highlight").before,
+		{"ssr", "velocity", "velocity_skinned", "aa.taa", "ao_apply"}));
+	// providesPasses 是 `checkAdoptionOrder` 认人的唯一依据（改名 = 边静默失效）。
 	CHECK(sameAsSet(implOf(catalog, "diagnostics.picking").providesPasses, {"picking"}));
 	CHECK(sameAsSet(implOf(catalog, "diagnostics.highlight").providesPasses, {"highlight"}));
 }
@@ -449,7 +470,7 @@ TEST_CASE("目录次序矩阵 2：链上每一对前驱/后继按两种顺序落
 // 组 3：自敏感变异（删一条目录边 ⟹ 同一错误序不再 orderConflict）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("目录次序矩阵 3：自敏感变异——删一条 after 边错误序就放行，且坏图 compile 照样过") {
+TEST_CASE("目录次序矩阵 3：自敏感变异——删一条目录边错误序就放行，且坏图 compile 照样过") {
 	const OrderRow taaRow{"velocity", "aa.taa", "velocity", "taa", ChainEnv::taa, {}};
 	const OrderRow fsrRow{"ssr", "ao_apply", "ssr", "ao_apply", ChainEnv::fsr, {}};
 
@@ -492,6 +513,41 @@ TEST_CASE("目录次序矩阵 3：自敏感变异——删一条 after 边错误
 	// ⑤ 用未变异的目录再来一次：断言复原（证明 ②④ 是那份副本造成的，不是顺序状态泄漏）。
 	CHECK(adoptWrongOrder(orderEnv(ChainEnv::taa), taaRow, orderEnv(ChainEnv::taa).catalog)
 		.refusal.code == RgRefusalCode::orderConflict);
+
+	// ⑥ T9b：`highlight.after` 的 picking 边也是真判据（每条基线都先自证再变异）。
+	//    删掉它 ⟹ 先 highlight 后 picking 不再被拒（picking 晚落，highlight 算计划时看不到它，
+	//    depth 来源可能错档）。
+	const OrderRow pickingRow{"diagnostics.picking", "diagnostics.highlight", "picking",
+		"highlight", ChainEnv::taaDiagnostics, {}};
+	CHECK(adoptWrongOrder(orderEnv(ChainEnv::taaDiagnostics), pickingRow,
+		orderEnv(ChainEnv::taaDiagnostics).catalog).refusal.code
+		== RgRefusalCode::orderConflict);
+	RgFeatureCatalog lostPickingAfter = builtinFeatureCatalog();
+	eraseAfterEdge(lostPickingAfter, "diagnostics.highlight", "diagnostics.picking");
+	const WrongOrderOutcome lostAfter = adoptWrongOrder(orderEnv(ChainEnv::taaDiagnostics),
+		pickingRow, lostPickingAfter);
+	CHECK_FALSE(lostAfter.refusal.refused());
+	REQUIRE(lostAfter.firstAt != std::string_view::npos);
+	REQUIRE(lostAfter.secondAt != std::string_view::npos);
+	CHECK(lostAfter.compiles);
+
+	// ⑦ T9b：`highlight.before` 的 aa.taa 边。删掉它 ⟹ 先 taa 后 highlight 不再被拒，
+	//    且 highlight 真的落到时域滤波之后（taa 已把 tonemap 的色输入改走 taa_out = 高亮白画）。
+	const OrderRow beforeTaaRow{"diagnostics.highlight", "aa.taa", "highlight", "taa",
+		ChainEnv::taaDiagnostics, {}};
+	CHECK(adoptWrongOrder(orderEnv(ChainEnv::taaDiagnostics), beforeTaaRow,
+		orderEnv(ChainEnv::taaDiagnostics).catalog).refusal.code
+		== RgRefusalCode::orderConflict);
+	RgFeatureCatalog lostTaaBefore = builtinFeatureCatalog();
+	eraseBeforeEdge(lostTaaBefore, "diagnostics.highlight", "aa.taa");
+	const WrongOrderOutcome lostBefore = adoptWrongOrder(orderEnv(ChainEnv::taaDiagnostics),
+		beforeTaaRow, lostTaaBefore);
+	CHECK_FALSE(lostBefore.refusal.refused());
+	REQUIRE(lostBefore.firstAt != std::string_view::npos);
+	REQUIRE(lostBefore.secondAt != std::string_view::npos);
+	CHECK_MESSAGE(lostBefore.firstAt > lostBefore.secondAt,
+		"删边后 highlight 落到了时域滤波之后（坏形态）");
+	CHECK(lostBefore.compiles);
 }
 
 }  // namespace RGL

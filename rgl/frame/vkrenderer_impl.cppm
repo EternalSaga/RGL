@@ -516,7 +516,8 @@ std::expected<void, Error> Renderer::withdrawPassTransaction(std::string_view pa
 /** 复合事务的进场半笔。 */
 std::expected<void, Error> Renderer::restorePassTransaction(std::string_view passName) {
 	// 已在册（曾撤回过 / 装配期 adopt 过）→ 重插**在册那份**；不在册 → 用装配期登记的配方首插。
-	// 两条路的申报单同出 `planHighlightDecoration` 一个纯函数，字节同源。
+	// 两条路的申报单同出装配期那份 `RgHighlightPlan`（T9b 起由 compileFeatures 的 highlight
+	// plan 派生，运行期与启动期字节同源）。
 	if (graph.isDynamic(passName)) {
 		if (auto r = graph.redeclarePass(passName); !r)
 			return r;

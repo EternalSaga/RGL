@@ -4,13 +4,13 @@ module;
  * render_graph_assembly:impl —— 启动期图组装的纯实现（从 main:graph 搬来，行为逐字等价）。
  *
  * 缝见主接口头注：本单元只吃值、吐图与报告，不碰 registry / 设备 / 窗口。
- * 搬移保持三条硬契约：① 落图次序（highlight 的可逆配方 → shadow 基础图 →
- * compileFeatures（含 picking，§7 T8 起不再原位 adopt）→ 变体 state → compileRenderGraph）；
+ * 搬移保持三条硬契约：① 落图次序（shadow 基础图 → compileFeatures（含 picking / highlight，
+ * §7 T8/T9b）→ 变体 state → compileRenderGraph）；
  * ② 失败一律拒启动，不降级为 warn；
  * ③ 图事实布尔从 `applied` 取，不从配置意图重算。
- * 🔴 ①里两件事别混：**adoption 次序**只对「插到哪条 pass 附近」承重（highlight 必须在链特性
- * 之前算配方，见下面那条注释）；**picking 的图位置不靠次序**，由 `planDiagnosticsPicking` 的
- * 锚点（首个 opaque + depthWrite 的 drawMesh pass）决定。
+ * 🔴 ①的次序判据：highlight 的图位置 = 目录 `before` 五枚 + `after` picking，由
+ * `checkAdoptionOrder`/拓扑序承担（不再有「配方必须先在装配层算」那条手写次序）；picking 的
+ * 图位置同样由 `planDiagnosticsPicking` 的锚点（首个 opaque + depthWrite 的 drawMesh pass）决定。
  */
 module render_graph_assembly:impl;
 
@@ -118,16 +118,8 @@ RgResidency residencyFor(bool deferredChains, std::span<const std::string> activ
 	return residency;
 }
 
-/** highlight 装饰失败的完整启动文案（折进 RgRefusal，启动包装层直接抛）。 */
-RgRefusal decorationRefused() {
-	return RgRefusal{.code = RgRefusalCode::missingRole,
-		.feature = "diagnostics.picking = true",
-		.anchor = "decoration",
-		.message = "diagnostics.picking = true 已请求，但本图接不了它 ⟹ 启动失败（不降级：静默跳过 = 本次运行没有"
-			"该能力，而画面照出、compile 也不报错）。未命中的判据：planHighlightDecoration 判不适用 = 图里没有「首个 sampleRead 场景色"
-			"附件」的 pass（高亮要插在它之前、写同一张色附件叠加），或其前无 depth 写者可借；自定义 blit 上屏图 = 无色消费者"
-			"。修法：删掉 render_graph.lua 的 attachments/passes 两键（回落内建 deferred 图），或 diagnostics.lua 的 picking = false。"};
-}
+/** highlight 装饰失败的完整启动文案已随旧配方退场（T9b）：highlight 现在由 compileFeatures
+ *  落图，拒绝走特性层 `RgRefusal`（main:graph 把它翻成启动文案）。 */
 
 /** 编译失败的完整启动文案（同上；`describe()` 保持原样）。 */
 template <class E>
@@ -172,14 +164,6 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	if (!includeMeshletCull)
 		suppressMeshletCullForEarlyGraph(effectiveState);
 
-	// picking 与链上特性同批由 compileFeatures 落图（§7 T8：原位 adopt + skip 已删）。
-	// 🔴 但 highlight 的**配方**必须仍在 compileFeatures 之前：`planHighlightDecoration` 锚的是
-	// 「写 swapchain 且采色」那个 pass，链特性（taa / ssr / ao_apply）落图后会把它的色输入改走
-	// `taa_out` 之类 ⟹ 配方虽不落链上 pass、算出来的插入点与借的 depth 却已错档。
-	RgHighlightPlan highlightPlan = planHighlightDecoration(desc);
-	if (context.diagnosticsPicking && !applyHighlightPlan(desc, highlightPlan))
-		return std::unexpected(decorationRefused());
-
 	// 阴影 pass 无条件装饰（depth-only 条目恒烘阴影图描述槽，图里必须有这张图）。
 	decorateShadowPass(desc, kShadowMapSize);
 	if (auto* logger = RLLogger::getInstance())
@@ -187,7 +171,7 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 			"shadow.lua 的 mode 门控（形态表 drawAtlas），mode = \"none\" 时段内零 draw = 画面逐位不变）",
 			kShadowMapSize, kShadowMapFormat, kActiveShadowCascades);
 
-	const RgFeatureCompileResult featureCompile =
+	RgFeatureCompileResult featureCompile =
 		compileFeatures(desc, context.catalog, effectiveState, context.capability, overrides);
 	logFeatureResolution(featureCompile.resolution);
 	if (featureCompile.refusal.refused())
@@ -213,7 +197,7 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	out.residency = residency;
 	out.applied = featureCompile.applied;
 	out.externalConsumers = featureCompile.externalConsumers;
-	out.highlightPlan = std::move(highlightPlan);
+	out.highlightPlan = std::move(featureCompile.highlightPlan);
 	out.offGraphWork = offGraphWorkDecls(context.catalog);
 	out.deferredMode = graphHasDeferredLight(out.graph.passes);
 	out.taaDecorated = flags.taa;

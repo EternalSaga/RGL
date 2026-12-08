@@ -12,11 +12,10 @@ module;
 // 🔴 启动期硬失败契约（债-129 S3-C）随组装一起搬了，但**语义不变**：任何图错误 / 任何
 // 「配置请求了本图接不了的能力」都是 `std::runtime_error` 拒启动，没有一处留 warn。
 // 包装层只负责把 `RgRefusal` 翻回原文案：`featureRefused` 格式给特性层拒绝，
-// `anchor == "decoration"|"compile"` 的两枚直接抛预写好的完整文案。
+// `anchor == "compile"` 的那枚直接抛预写好的完整文案。
 //
-// 🔴 落图次序是判据而不是风格：highlight 的配方先算（它必须排在链特性之前，见
-// `planHighlightDecoration`）、shadow 无条件、其余特性（含 picking，§7 T8 起）由目录
-// after/before 排序、变体 state 在 compileRenderGraph 之前——
+// 🔴 落图次序是判据而不是风格：shadow 无条件、其余特性（含 picking / highlight，§7 T8/T9b）
+// 由目录 after/before 排序、变体 state 在 compileRenderGraph 之前——
 // 全在 `assembleGraph` 里保持原序，本文件不再重复实现。
 //
 // 可见性同姊妹分区：声明在 main.cppm（export），定义在本单元（不带 export）。
@@ -86,12 +85,14 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	auto assembled = assembleGraph(context, featureState, includeMeshletCull, {});
 	if (!assembled) {
 		const RgRefusal& refusal = assembled.error();
-		if (refusal.anchor == "decoration" || refusal.anchor == "compile")
+		if (refusal.anchor == "compile")
 			throw std::runtime_error(refusal.message);  // 完整文案已在纯组装里写好
-		// 恢复搬前的两个 requested 标签。picking 现在也由 compileFeatures 落图，但拒绝文案里的
-		// feature 仍是 `diagnostics.picking`（= `planDiagnosticsPicking` 的 refusal.feature），
-		// 启动文案要写成配置口径的 `diagnostics.picking = true`，与搬前逐字相同。
-		const std::string_view requested = refusal.feature == "diagnostics.picking"
+		// 恢复搬前的 requested 标签。picking/highlight 都由 compileFeatures 落图、共用同一个门，
+		// 拒绝文案里的 feature 是各自 plan 的 id（`diagnostics.picking` /
+		// `diagnostics.highlight`），启动文案统一写成配置口径的 `diagnostics.picking = true`，
+		// 与搬前逐字相同。
+		const std::string_view requested =
+			refusal.feature == "diagnostics.picking" || refusal.feature == "diagnostics.highlight"
 			? "diagnostics.picking = true" : "render graph features";
 		throw featureRefused(requested, refusal);
 	}

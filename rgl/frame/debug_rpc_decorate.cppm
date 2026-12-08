@@ -518,7 +518,8 @@ export void rpcSettleDecorate(Renderer& renderer, DecorateSession& s) {
  *    死点写成「rt-alloc 或 entry-wiring」，实测前者根本不成立。
  * 3. `entry-wiring` **删**（作为 refusedAt 档）。装配条目 / 色输入优先级链只在启动时跑一次是
  *    **真实现状**，但探针**够不到它**：add 方向在「没有运行期申报单」那一步就停了（装饰器是
- *    desc 改写函数、不产 RgPassDeclaration，只有 highlight 的 planHighlightDecoration 产），
+ *    desc 改写函数、不产 RgPassDeclaration，只有 highlight 的配方产（T9b 起 =
+ *    compileFeatures 从 `planDiagnosticsHighlight` 派生）），
  *    探针不实现 add 就不该假装量到了装配关。这一档的事实写进 gate-off 的 reason 与台账说明，
  *    不占词表。
  */

@@ -92,8 +92,9 @@ export std::expected<void, Error> reconcileAttachmentSyncEdges(const RgGraphDesc
 
 /**
  * pass 级动态插拔的申报单（`RgPassDeclaration`）与跨 pass 补丁（`RgStoreOpPatch`）
- * **住在 render_graph**——它们是 desc 层的数据，不是本类的私有概念：启动期装饰
- * （`planHighlightDecoration`）与运行期申报（`declarePass`）必须吃同一张单子。
+ * **住在 render_graph**——它们是 desc 层的数据，不是本类的私有概念：启动期装配
+ *（`RgHighlightPlan::decl`，T9b 起由 compileFeatures 的 highlight plan 派生）与运行期申报
+ *（`declarePass`）必须吃同一张单子。
  */
 
 /**
@@ -190,7 +191,7 @@ export class DynamicRenderGraph {
 	 * （A→B→A 往返逐位相同才不是自证），若这里接受调用方新拼的 desc，拼错也照样「往返一致」。
 	 *
 	 * 试编译 fail-fast 同 buffer 声明：先对副本编译，失败不落账直接返回 Error。
-	 * @param decl 申报单（`planHighlightDecoration` 的产物，或调用方按同形态自造）
+	 * @param decl 申报单（装配期 `RgHighlightPlan::decl`，或调用方按同形态自造）
 	 */
 	[[nodiscard]] std::expected<void, Error> declarePass(RgPassDeclaration decl);
 

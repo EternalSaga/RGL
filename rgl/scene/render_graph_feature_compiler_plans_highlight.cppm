@@ -17,15 +17,16 @@ import render_graph_features;          // RgRefusalCode
 // 两档拒绝面和 op 形状都不重叠，塞进同一分区会让「诊断」那一档混住两条数据流。
 //
 // ## 与旧配方的关系
-// `planHighlightDecoration` / `applyHighlightPlan`（`render_graph:decorate`）仍是今天的
-// 生产者；本分区只负责把同一份语义表达成 ops。等价基准 =
-// `tests/test_render_graph_feature_compiler.cppm` 组 8（三张图：合成 forward / 内建 deferred /
-// 带 ao pass 的图，逐字段比对落图结果与申报单）。
+// `planHighlightDecoration` / `applyHighlightPlan`（`render_graph:decorate`）是 T9b 之前的
+// 生产者；本分区把同一份语义表达成 ops。等价基准 =
+// `tests/test_render_graph_feature_compiler.cppm` 组 8（合成 forward / 内建 deferred /
+// 带 ao pass 的图，逐字段比对落图结果与申报单；派生配方同源另有一条 compileFeatures 用例）。
 //
-// ⚠ 本刀**不接线**：`featurePlanFunction("diagnostics.highlight")` 仍返回 nullptr，装配层仍用
-// 旧配方；登记进查表、目录 `after = {diagnostics.picking}` / `before = {链上五枚}` 两条边、
-// 派生 `RgHighlightPlan` 都是 T9b。因此本函数**不调** `graphDecoratedTooLate`：新轨的次序由
-// 目录边 + `checkAdoptionOrder` 承担（理由 → 主接口 `planDiagnosticsHighlight` 注释）。
+// §7 T9b 起已接线：`featurePlanFunction("diagnostics.highlight")` 返回本函数，装配层不再手写
+// 旧配方；目录 `after = {diagnostics.picking}` / `before = {链上五枚}` 两条边与接线同批落地。
+// 因此本函数**不调** `graphDecoratedTooLate`：新轨的次序由目录边 + `checkAdoptionOrder` 承担
+//（理由 → 主接口 `planDiagnosticsHighlight` 注释）。旧配方与 `graphDecoratedTooLate` 留作
+// 等价对照物，T9c 删。
 
 namespace RGL {
 

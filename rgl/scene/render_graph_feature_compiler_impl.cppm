@@ -397,6 +397,106 @@ const std::vector<RgParamValue>* storedParamsForFeature(const RgFeatureCatalog& 
 	return schema ? rgStoredParams(state, *schema) : nullptr;
 }
 
+/**
+ * `adoptFeature` 的函数体：查表 → 生效/次序判定 → 算计划 → 试落盘 → 申报对账。
+ * @param appliedPlan 非空 = 成功后把**实际应用**的计划写回（`compileFeatures` 派生 highlight
+ *   配方用）。只在落图与申报对账都成功后写；失败时不动调用方那份。
+ */
+RgRefusal adoptFeatureInternal(RgGraphDesc& desc, const RgFeatureCatalog& catalog,
+	const RgGraphState& state, const RgResolutionReport& report, std::string_view featureId,
+	std::span<const RgParamValue> params, RgFeaturePlan* appliedPlan) {
+	const auto* impl = catalog.implementation(featureId);
+	if (!impl)
+		return featureRefusal(RgRefusalCode::unknownFeature, std::string{featureId}, "",
+			fmt::format("特性 '{}' 不在目录里", featureId));
+	if (const RgRefusal active = featureActiveRefusal(state, report, *impl, featureId);
+		active.refused())
+		return active;
+	// S3c：整份状态非法（例如 sky_nee 而 realtime 假）时，任何特性都不许落图；错序同样先拒。
+	if (report.selectionRefusal.refused())
+		return report.selectionRefusal;
+	if (const RgRefusal order = checkAdoptionOrder(desc, catalog, featureId); order.refused())
+		return order;
+
+	const auto planFn = featurePlanFunction(featureId);
+	if (!planFn)
+		return featureRefusal(RgRefusalCode::legacyNotPlanned, std::string{featureId}, "",
+			fmt::format("'{}' 没有计划函数（不在 featurePlanFunction 的表里：未迁移，"
+				            "或按裁决永远不走 plan，如 shadow.*）", featureId));
+
+	const auto beforePasses = passNames(desc);
+	const auto beforeAttachments = attachmentNames(desc);
+	const auto activeFeatures = activeFeatureIds(state, report);
+	const RgPlanInput input{.params = params, .activeFeatures = activeFeatures};
+	RgFeaturePlan plan = planFn(desc, input);
+	if (plan.refusal.refused())
+		return plan.refusal;
+
+	RgGraphDesc working = desc;
+	const RgRefusal applied = applyFeaturePlan(working, plan);
+	if (applied.refused())
+		return applied;
+	if (const RgRefusal mismatch = verifyProvides(*impl, featureId, beforePasses,
+			beforeAttachments, working);
+		mismatch.refused())
+		return mismatch;
+
+	desc = std::move(working);
+	if (appliedPlan)
+		*appliedPlan = std::move(plan);
+	return {};
+}
+
+/** 一条派生失败：highlight plan 的形状不是「一插 + 若干带原值的补丁」。 */
+RgRefusal highlightPlanShapeRefusal(std::string message) {
+	return featureRefusal(RgRefusalCode::invalidEdit, "diagnostics.highlight", "plan",
+		std::move(message));
+}
+
+/**
+ * 从**已应用**的 highlight plan 派生运行期申报单（T9b）。
+ *
+ * 形状契约（`planDiagnosticsHighlight` 是唯一生产者，这里防的是"计划改了、派生没跟上"）：
+ *  - 恰好一条 `insertPassBefore`（插哪、排在谁之前）；
+ *  - 每条 `patchStoreOp` 必须带 `expectedOriginal`：运行期撤回要把它还原成原值，派生配方
+ *    拿不到原值就不能登记成可撤（宁可拒绝，也不登记一份撤回时猜原值的单子）。
+ * @param plan 已成功落图的 highlight 计划
+ * @return 申报单；形状不符 = invalidEdit（feature/anchor 固定为 highlight/plan）
+ */
+std::expected<RgHighlightPlan, RgRefusal> highlightPlanFromOps(const RgFeaturePlan& plan) {
+	const RgEditOp* insert = nullptr;
+	for (const auto& op : plan.ops) {
+		if (op.kind == RgEditOpKind::insertPassBefore) {
+			if (insert)
+				return std::unexpected(highlightPlanShapeRefusal(
+					"highlight plan 必须且只能有一条 insertPassBefore"));
+			insert = &op;
+		}
+		else if (op.kind == RgEditOpKind::patchStoreOp) {
+			if (!op.expectedOriginal)
+				return std::unexpected(highlightPlanShapeRefusal(fmt::format(
+					"pass '{}' 的附件 '{}' 有 storeOp 补丁但没带申报原值：运行期撤回要还原成"
+					"它，派生配方不能猜", op.targetPass, op.targetAttachment)));
+		}
+		else
+			return std::unexpected(highlightPlanShapeRefusal(fmt::format(
+				"highlight plan 产出了派生配方不认识的 op '{}'", editOpName(op.kind))));
+	}
+	if (!insert)
+		return std::unexpected(
+			highlightPlanShapeRefusal("highlight plan 必须且只能有一条 insertPassBefore"));
+	RgHighlightPlan derived;
+	derived.applicable = true;
+	derived.decl.pass = insert->pass;
+	derived.decl.insertBefore = insert->anchor;
+	for (const auto& op : plan.ops)
+		if (op.kind == RgEditOpKind::patchStoreOp)
+			derived.decl.patches.push_back(RgStoreOpPatch{.passName = op.targetPass,
+				.attachment = op.targetAttachment, .usage = op.usage,
+				.newStoreOp = op.storeOp, .originalStoreOp = *op.expectedOriginal});
+	return derived;
+}
+
 }  // namespace
 
 RgRefusal applyFeaturePlan(RgGraphDesc& desc, const RgFeaturePlan& plan) {
@@ -439,44 +539,7 @@ RgRefusal applyFeaturePlan(RgGraphDesc& desc, const RgFeaturePlan& plan) {
 RgRefusal adoptFeature(RgGraphDesc& desc, const RgFeatureCatalog& catalog,
 	const RgGraphState& state, const RgResolutionReport& report, std::string_view featureId,
 	std::span<const RgParamValue> params) {
-	const auto* impl = catalog.implementation(featureId);
-	if (!impl)
-		return featureRefusal(RgRefusalCode::unknownFeature, std::string{featureId}, "",
-			fmt::format("特性 '{}' 不在目录里", featureId));
-	if (const RgRefusal active = featureActiveRefusal(state, report, *impl, featureId);
-		active.refused())
-		return active;
-	// S3c：整份状态非法（例如 sky_nee 而 realtime 假）时，任何特性都不许落图；错序同样先拒。
-	if (report.selectionRefusal.refused())
-		return report.selectionRefusal;
-	if (const RgRefusal order = checkAdoptionOrder(desc, catalog, featureId); order.refused())
-		return order;
-
-	const auto planFn = featurePlanFunction(featureId);
-	if (!planFn)
-		return featureRefusal(RgRefusalCode::legacyNotPlanned, std::string{featureId}, "",
-			fmt::format("'{}' 没有计划函数（不在 featurePlanFunction 的表里：未迁移，"
-				            "或按裁决永远不走 plan，如 shadow.*）", featureId));
-
-	const auto beforePasses = passNames(desc);
-	const auto beforeAttachments = attachmentNames(desc);
-	const auto activeFeatures = activeFeatureIds(state, report);
-	const RgPlanInput input{.params = params, .activeFeatures = activeFeatures};
-	RgFeaturePlan plan = planFn(desc, input);
-	if (plan.refusal.refused())
-		return plan.refusal;
-
-	RgGraphDesc working = desc;
-	const RgRefusal applied = applyFeaturePlan(working, plan);
-	if (applied.refused())
-		return applied;
-	if (const RgRefusal mismatch = verifyProvides(*impl, featureId, beforePasses,
-			beforeAttachments, working);
-		mismatch.refused())
-		return mismatch;
-
-	desc = std::move(working);
-	return {};
+	return adoptFeatureInternal(desc, catalog, state, report, featureId, params, nullptr);
 }
 
 RgRefusal adoptIntentSlot(RgGraphDesc& desc, const RgFeatureCatalog& catalog,
@@ -529,13 +592,27 @@ RgFeatureCompileResult compileFeatures(const RgGraphDesc& base,
 		// params = 该实现的节点/槽参数（`storedParamsForFeature`）；空 span = state 里没有
 		// 显式存值（不编默认值）。今天没有 plan 读它，透传是参数驱动 plan 的前置。
 		const auto* params = storedParamsForFeature(catalog, state, featureId);
-		const RgRefusal refused = adoptFeature(working, catalog, state, result.resolution,
-			featureId, params ? std::span<const RgParamValue>{*params}
-				              : std::span<const RgParamValue>{});
+		RgFeaturePlan appliedPlan;
+		const RgRefusal refused = adoptFeatureInternal(working, catalog, state,
+			result.resolution, featureId,
+			params ? std::span<const RgParamValue>{*params}
+			       : std::span<const RgParamValue>{},
+			&appliedPlan);
 		if (refused.refused()) {
 			result.refusal = refused;
 			result.desc = base;
 			return result;
+		}
+		// highlight 的运行期申报单只能从**实际应用**的那份 plan 派生（原值只在落图前读得到）。
+		// 未生效 / 门关 = 没有这一步，`highlightPlan` 保持默认 applicable=false。
+		if (featureId == "diagnostics.highlight") {
+			auto derived = highlightPlanFromOps(appliedPlan);
+			if (!derived) {
+				result.refusal = std::move(derived).error();
+				result.desc = base;
+				return result;
+			}
+			result.highlightPlan = std::move(*derived);
 		}
 		result.applied.push_back(featureId);
 	}

@@ -6,8 +6,9 @@ import scene_data;     // kActiveShadowCascades / kShadowMapSize  // clang 不�
 import rlstd;
 
 // 诊断装饰（2026-09-29 自 render_graph_impl 拆出，解该文件 500 代码行红线）：**今天只剩
-// highlight 一条**——它的图装饰 + 可逆配方（`planHighlightDecoration` / `applyHighlightPlan`），
-// 不参与正常渲染，只在 `diagnostics.picking` 门开时由装配层调用。
+// highlight 一条**——它的旧可逆配方（`planHighlightDecoration` / `applyHighlightPlan`）。
+// §7 T9b 起装配层不再调用它（highlight 由 compileFeatures 的 plan 落图、配方从已应用 plan
+// 派生），这两个函数只作等价对照物，T9c 删。
 // 契约（为何插在图中间、为何要改前一个 pass 的 storeOp、为何拆成 plan/apply 两步）见
 // render_graph.cppm 的 `RgHighlightPlan` 与这两个函数的接口注释。
 // ⚠ 同区原来还住着 picking 的 `decoratePickingPass`，已随 §7 T8 退场（见本文件段尾）。
@@ -56,12 +57,12 @@ const RgPassAttachment* findUsage(const RgGraphDesc& desc, const RgStoreOpPatch&
  * 判据本体 = 「图里有没有那两枚**必须最后装饰**的 pass」，一条 `any_of`，不掺别的条件——
  * 所以链上任何装饰器都能无条件复用它：纯只读、零副作用、不吃锚点也不吃 depth，先问后插
  * 都不动图。🔴 **别把它当新效果的次序机制**：新链效果的次序由目录 `after/before` +
- * `checkAdoptionOrder` 判（行为矩阵 = `tests/test_render_graph_order.cppm`）。今天**生产路径只剩
- * `planHighlightDecoration` 一处调用它**（链上其余成员都不问它：velocity / ssr / taa 的次序已并进
- * 目录轨；ao_apply 走的是自己的「taa 在图里就跳过」互斥跳过、从来不调本函数，而它连同这处互斥
- * 已随 §7 T7b2b2 退场），它的生死随 **highlight** 的裁决（§7 T9）决定；旧的"豁免名单由本函数体
- * 反推"那套对账随链装饰器退场一起退役（→ docs/风格检查规则.md §15.7），不许在别处另抄一份
- * "谁是晚装饰器"。
+ * `checkAdoptionOrder` 判（行为矩阵 = `tests/test_render_graph_order.cppm`）。§7 T9b 之后
+ * **生产路径已经没有问者**（最后一处 `planHighlightDecoration` 不再被生产调用、只作等价对照物，
+ * T9c 连它一起删）：链上其余成员都不问它：velocity / ssr / taa 的次序已并进目录轨；ao_apply
+ * 走的是自己的「taa 在图里就跳过」互斥跳过、从来不调本函数（互斥已随 §7 T7b2b2 退场）。
+ * 旧的"豁免名单由本函数体反推"那套对账随链装饰器退场一起退役（→ docs/风格检查规则.md §15.7），
+ * 不许在别处另抄一份 "谁是晚装饰器"。
  */
 bool graphDecoratedTooLate(const RgGraphDesc& desc) {
 	return std::ranges::any_of(desc.passes, [](const RgPassDesc& p) {
@@ -315,18 +316,19 @@ void decorateShadowPass(RgGraphDesc& desc, uint32_t mapSize) {
 // 拒绝面比旧 `false` 多两格，正是这一刀要钉的。形状/拒绝/可编译面由 `tests/test_render_graph.cppm`
 // 组 8（喂 `applyPlanned(d, "diagnostics.picking")`）与 `tests/test_render_graph_feature_compiler.cppm`
 // 组 6（golden 形状 + 两条拒绝）继续钉住；生产装配次序由 `tests/test_render_graph_assembly.cppm` 钉。
-// ⚠ **一处已知形状差异（不是回归，如实记录）**：highlight 配方仍然**先于** compileFeatures 落图
-//（T8 的边界：它必须排在 taa 之前，否则成片消费者被改走 `taa_out` ⟹ 高亮静默白画）。旧序先插
-// picking 再算配方时，`priorDepthWriter` 找到的前驱是 picking（输出恒 store ⟹ 不发补丁）；新序
-// 先算配方，前驱是图里原有的 depth 写者，**若那张图的该写者 storeOp 原本是 dontCare，补丁就打在
-// 它身上**（dontCare→store，语义仍正确、只多一次 store）。内建 deferred 图不受影响（前驱是
-// transparent，本来就是 store ⟹ 两条序都不发补丁）。
+// ⚠ 形状差异（T8 记录、§7 T9b 已消除）：T8 时 highlight 配方仍**先于** compileFeatures 落图
+//（当时它必须排在 taa 之前，否则成片消费者被改走 `taa_out` ⟹ 高亮静默白画），旧序先插 picking
+// 再算配方时 `priorDepthWriter` 找到的前驱是 picking（输出恒 store ⟹ 不发补丁）；新序先算配方，
+// 前驱是图里原有的 depth 写者，若那张图的该写者 storeOp 原本是 dontCare，补丁就打在它身上
+//（dontCare→store，语义仍正确、只多一次 store）。T9b 起两枚同由 compileFeatures 落图
+//（目录 `after = picking` / `before` 五枚），次序回到 picking 先落；内建 deferred 图本来就不发
+// 补丁（前驱 transparent 是 store）。
 //
-// ⚠ 留在本分区的**共享原语**没有跟着退场：`graphDecoratedTooLate`（生产调用者今天只剩
-// `planHighlightDecoration` 一处——链上其余成员都不问它，退场的那枚 ao_apply 用的也是自己的
-// 互斥跳过；钉这条判据的旧护栏已换轨 → docs/风格检查规则.md §15.7，
-// 入口名单 = `production_decorator_checks` 的 allowlist）、`swapchainColorConsumerIndex` /
-// `priorDepthWriter`（`:facts` 定义）、
+// ⚠ 留在本分区的**共享原语**没有跟着退场：`graphDecoratedTooLate`（生产调用者 T9b 后为零：
+// 最后一处 `planHighlightDecoration` 已无生产调用、只作等价对照物，T9c 连它一起删；链上其余
+// 成员都不问它，退场的那枚 ao_apply 用的也是自己的互斥跳过；钉这条判据的旧护栏已换轨 →
+// docs/风格检查规则.md §15.7，入口名单 = `production_decorator_checks` 的 allowlist）、
+// `swapchainColorConsumerIndex` / `priorDepthWriter`（`:facts` 定义）、
 // `borrowDepthFromPriorWriter`（`:decorate_helpers`）——它们仍服务 rtgi / di / plans
 // （ao_apply 与 taa 那份色锚点/storeOp 改写今天分别由 `planAoApply` 的 `insertPassBefore` +
 // `redirectInput` 与 `planTaa` 的 `patchStoreOp` 表达），删它们 = 删别人的腿。

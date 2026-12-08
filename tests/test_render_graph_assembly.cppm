@@ -207,28 +207,32 @@ TEST_CASE("S5a assembly：早图/终图的 meshlet_cull 差异") {
 	CHECK(final->graph.passes.size() == early->graph.passes.size() + 1u);
 }
 
-// 🔴 这两条钉的是 **§7 T8 之后的生产装配顺序**（picking 归 compileFeatures、highlight 配方仍在
-// 链特性之前）。它们不看画面、只看落图次序与份数 ⟹ 两条各挡一种回归：
+// 🔴 这两条钉的是 **§7 T8/T9b 之后的生产装配顺序**（picking / highlight 都归 compileFeatures）。
+// 它们不看画面、只看落图次序与份数 ⟹ 两条各挡一种回归：
 //  ① 把 picking 的 skip 加回去（或恢复原位 adopt）→ applied 里没有 picking、图里没有 picking pass；
-//  ② 把 highlight 配方挪到 compileFeatures 之后 → highlight 落到 taa 之后，写的是 scene_hdr 而
-//     tonemap 读的是 taa_out ⟹ 高亮静默白画（图照样编译得过，只有次序判据看得见）。
-TEST_CASE("S5a assembly：diagnosticsPicking=true 时 picking 由 compileFeatures 落图且排在 highlight 之前") {
+//  ② highlight 的目录边被删（或配方改回装配层手写）→ highlight 落到 taa 之后 / 派生配方为空，
+//     写的是 scene_hdr 而 tonemap 读的是 taa_out ⟹ 高亮静默白画（图照样编译得过）。
+TEST_CASE("S5a assembly：diagnosticsPicking=true 时 picking+highlight 由 compileFeatures 落图且 picking 在前") {
 	const auto context = makeContext(baseRuntime(), ShadowConfig{}, /*diagnosticsPicking=*/true);
 	auto assembled = assembleGraph(context, makeState(context), false, {});
 	REQUIRE(assembled.has_value());
 	const auto& a = *assembled;
 
-	// ① picking 走的是**特性应用序**（旧轨时它被 skip，绝不在这张表里）
+	// ① picking / highlight 走的是**特性应用序**（旧轨时它们不在或只有 highlight 手写落图）
 	CHECK(appliedContains(a.applied, "diagnostics.picking"));
+	CHECK(appliedContains(a.applied, "diagnostics.highlight"));
 	// ② 三样产物都在：picking pass、object_id 附件、highlight pass
 	CHECK(hasPass(a.desc, "picking"));
 	CHECK(hasAttachment(a.desc, "object_id"));
 	CHECK(hasPass(a.desc, "highlight"));
-	CHECK(a.highlightPlan.applicable);  // 配方真算出来了（不适用 = 下面那两条次序断言空转）
-	// ③ 份数：picking 恰好一份（原位 adopt + compileFeatures 两条路都在时最容易出两份）
+	// ③ 派生配方从实际应用的 plan 带出；内建图上前驱本来 store ⟹ 零补丁
+	CHECK(a.highlightPlan.applicable);
+	CHECK(a.highlightPlan.decl.insertBefore == "tonemap");
+	CHECK(a.highlightPlan.decl.patches.empty());
+	// ④ 份数：picking / highlight 各恰好一份（两条路都在时最容易出两份）
 	CHECK(countOf(a.desc, "picking") == 1);
-	// ④ 次序：picking < highlight < tonemap（picking 靠 plan 锚点、highlight 靠配方插入点，
-	//    两条机制不同源，次序断言因此不是同义反复）
+	CHECK(countOf(a.desc, "highlight") == 1);
+	// ⑤ 次序：picking < highlight < tonemap
 	const size_t pickingAt = indexOf(a.desc, "picking");
 	const size_t highlightAt = indexOf(a.desc, "highlight");
 	const size_t tonemapAt = indexOf(a.desc, "tonemap");
@@ -237,12 +241,12 @@ TEST_CASE("S5a assembly：diagnosticsPicking=true 时 picking 由 compileFeature
 	REQUIRE(tonemapAt != std::string_view::npos);
 	CHECK(pickingAt < highlightAt);
 	CHECK(highlightAt < tonemapAt);
-	// ⑤ 图由 assembleGraph 内部编译过（编译产物里的 pass 数 = 声明图 pass 数 + 帧末派生段）
+	// ⑥ 图由 assembleGraph 内部编译过（编译产物里的 pass 数 = 声明图 pass 数 + 帧末派生段）
 	CHECK_FALSE(a.graph.passes.empty());
 	CHECK(a.provenance.unknownCount() == 0);
 }
 
-TEST_CASE("S5a assembly：picking + aa=taa 时 highlight 配方仍在 taa 之前落图") {
+TEST_CASE("S5a assembly：picking + aa=taa 时 highlight 仍排在 taa 之前") {
 	RuntimeConfig runtime = baseRuntime();
 	runtime.aa = AaMode::taa;
 	const auto context = makeContext(runtime, ShadowConfig{}, /*diagnosticsPicking=*/true);
@@ -251,12 +255,17 @@ TEST_CASE("S5a assembly：picking + aa=taa 时 highlight 配方仍在 taa 之前
 	const auto& a = *assembled;
 
 	CHECK(appliedContains(a.applied, "diagnostics.picking"));
+	CHECK(appliedContains(a.applied, "diagnostics.highlight"));
 	CHECK(appliedContains(a.applied, "aa.taa"));
 	CHECK(a.taaDecorated);
 	CHECK(hasAttachment(a.desc, std::string{kTaaOutName}));
 	CHECK(hasAttachment(a.desc, std::string{kTaaHistName}));
+	// 派生配方非空且零补丁（与上一条同形；门关/未生效时会是 applicable=false）
+	CHECK(a.highlightPlan.applicable);
+	CHECK(a.highlightPlan.decl.insertBefore == "tonemap");
+	CHECK(a.highlightPlan.decl.patches.empty());
 	// 🔴 本条的全部重量在这一格：highlight 必须排在 taa **之前**（它写的是 scene_hdr，而 taa
-	//    把 tonemap 的色输入换成了 taa_out）。配方挪到 compileFeatures 之后 = 这一格红。
+	//    把 tonemap 的色输入换成了 taa_out）。目录 before 边被删 = 这一格红。
 	const size_t highlightAt = indexOf(a.desc, "highlight");
 	const size_t taaAt = indexOf(a.desc, "taa");
 	const size_t tonemapAt = indexOf(a.desc, "tonemap");

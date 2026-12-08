@@ -13,9 +13,7 @@ import render_graph_features;  // RgFeatureCatalog / RgGraphState / RgResolution
 // （`shadow.izb` / `rtgi.dynamic_tlas` / `rtgi.bake`）、关档与行为档（`aa.off` / `ao.ssao` /
 // `gi.baked` / `contact_shadow.off` / `point_shadows.off`）、RTGI trace 的五枚分支门（只进
 // `RgPlanInput::activeFeatures`，改图的是 `planRtgiTrace`）、基础图构造（`shadow.*` 四档，
-// 见 docs/渲染图重构_长程计划.md §3「无条件 base 图」）、只登记归属（`diagnostics.highlight`
-// 的 plan 已住 `:plans_highlight`，T9a 故意不登记、生产仍走旧配方；T9b 接线，配方走
-// `RgHighlightPlan`，动态撤回要 `RgStoreOpPatch::originalStoreOp`）。有人 adopt 它们时
+// 见 docs/渲染图重构_长程计划.md §3「无条件 base 图」）。有人 adopt 它们时
 // `adoptFeature` 返回 `legacyNotPlanned` 出声，不静默跳过。⚠ 码名里的 "legacy" 是历史口径：
 // 今天"表外"不等于"还没迁"（改码名要连 RPC 与测试一起，本任务不动）。
 // 复杂链（RTGI）的 plan 是「复制 desc → 旧装饰器当形状源 → `diffPlans`」的桥 —— 桥是计划
@@ -157,10 +155,10 @@ export [[nodiscard]] RgFeaturePlan planDiagnosticsPicking(const RgGraphDesc& des
  * - 无「写 swapchain 且 sampleRead 色附件」的 pass → `missingRole`（anchor `sceneColor`）；
  * - 插入点之前无人写 depth → `missingRole`（anchor `depth`）。
  *
- * 次序**不在本函数里判**：它不调 `graphDecoratedTooLate`；highlight 的目录边
- *（`after = {diagnostics.picking}` / `before = {链上五枚}`）与派生配方是 T9b。
- * ⚠ 本刀不接线：`featurePlanFunction("diagnostics.highlight")` 仍返回 nullptr，
- * 装配层仍用旧配方生产。
+ * 次序**不在本函数里判**：它不调 `graphDecoratedTooLate`；highlight 的次序由目录边
+ *（`after = {diagnostics.picking}` / `before = {链上五枚}`）与 `checkAdoptionOrder`/拓扑序承担
+ *（§7 T9b 起与 picking 同批由 `compileFeatures` 落图；旧配方 `planHighlightDecoration` 只
+ * 留作等价对照物，T9c 删）。
  * @param desc 当前工作图（只读）
  * @param input 计划输入（本计划忽略）
  * @return 编辑 ops；锚点/前驱 depth 缺失 = 拒绝
@@ -249,6 +247,13 @@ export struct RgFeatureCompileResult {
 	// 🔴 不能只从 applied / plannedActiveOrder 收集：aa.fsr 是 external 档、**没有 plan**，
 	// 它不在那两张表里（按 report 的 active 项收才是它的真实生效口径）。
 	std::vector<RgExternalConsumer> externalConsumers;
+	/**
+	 * 从**实际应用**的 `diagnostics.highlight` plan 派生的运行期申报单（T9b）。
+	 * 未生效 / 门关 / 拒绝时 `applicable = false`（Renderer 门关档的行为）。
+	 * 🔴 为什么必须由编译期带出：运行期撤回要还原的 `originalStoreOp` 只在落图前的
+	 * pristine 图上问得到，`compileFeatures` 一落图就再也读不到（见 `RgStoreOpPatch`）。
+	 */
+	RgHighlightPlan highlightPlan;
 	RgRefusal refusal;                ///< 非 none = 整份编译拒绝
 };
 

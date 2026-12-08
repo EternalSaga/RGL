@@ -17,9 +17,9 @@ import shadow_config;           // ShadowConfig
 // 「load render_graph.lua → 造 context → builtinIntent → 薄包装映射 / 启动失败抛错」，
 // 而后面的 S5 service trial 可以直接调 assembleGraph 拿结构化拒绝（RgRefusal）。
 //
-// 族内仍按既有次序做事：reserved 附件 → 意图解析 → picking 原位 adopt → highlight
-// plan/apply → decorateShadowPass → compileFeatures → 变体 state → compileRenderGraph。
-// 装饰次序是判据（目录 after/before + picking 必须早于 highlight），搬动不得改序。
+// 族内仍按既有次序做事：reserved 附件 → 意图解析 → shadow 基础图 → compileFeatures
+//（含 picking / highlight）→ 变体 state → compileRenderGraph。highlight 的次序 = 目录
+// `before` 五枚 + `after` picking，由 `checkAdoptionOrder`/拓扑序承担，不再由装配层手写。
 //
 // 🔴 本模块不 import main，也不再读全局 diagnostics()/shadowConfig()：门位由 context
 // 的布尔/配置快照带进来，启动包装层是唯一读全局的人。
@@ -60,7 +60,7 @@ export struct RgGraphAssemblyResult {
 	RgResidency residency;
 	std::vector<std::string> applied;              ///< 实际应用序
 	std::vector<RgExternalConsumer> externalConsumers;
-	RgHighlightPlan highlightPlan;                 ///< highlight 原值单（原 "adoptPass" 配方）
+	RgHighlightPlan highlightPlan;                 ///< 从 compileFeatures 实际应用的 highlight plan 派生（未生效 = applicable false）
 	std::vector<RgOffGraphWorkDecl> offGraphWork;  ///< 目录声明的图外工作（不按 active 过滤）
 
 	bool deferredMode = false;
@@ -109,9 +109,9 @@ export struct RgGraphServiceSeed {
  *
  * 失败语义：
  *  - 特性层拒绝（adoptFeature / compileFeatures）原样带 RgRefusal；
- *  - 装饰失败 / 编译失败也折成 RgRefusal：`feature` 为目的标签，`anchor` 分别为
- *    "decoration" / "compile"，`message` 已是完整启动文案；启动包装层遇到这两枚
- *    直接 `throw std::runtime_error(message)`，其余按 `featureRefused` 格式抛。
+ *  - 编译失败也折成 RgRefusal：`feature` 为目的标签，`anchor` 为 "compile"，
+ *    `message` 已是完整启动文案；启动包装层遇到它直接
+ *    `throw std::runtime_error(message)`，其余按 `featureRefused` 格式抛。
  *
  * @param context 纯值输入快照
  * @param state 艺术意图（调用方 builtinIntent 的产物）

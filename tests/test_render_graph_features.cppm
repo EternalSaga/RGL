@@ -971,15 +971,13 @@ TEST_CASE("S1b provenance：shadow + picking + highlight + 多特性的整条序
 	REQUIRE_FALSE(report.selectionRefusal.refused());
 
 	RgGraphDesc desc = s1bBaseGraph();
-	// 🔴 这一段现在钉的是**生产装配顺序**（§7 T8 起与 `assembleGraph` 逐条同形）：先算/落 highlight
-	// 配方，再由 `compileFeatures` 把 picking 连同链上特性一起落图。原先这里手写
-	// `adoptFeature("diagnostics.picking")` + `compileFeatures(..., {"diagnostics.picking"})` 的
-	// skip，那是装配层旧轨的复制品，旧轨删掉后它就是唯一的假生产者 —— 留着只会让"生产路径改了、
-	// 测试没改"这种事静默通过。
-	const auto highlightPlan = planHighlightDecoration(desc);
-	REQUIRE(applyHighlightPlan(desc, highlightPlan));
+	// §7 T9b：highlight 与 picking 都由 `compileFeatures` 落图（与 `assembleGraph` 同形），
+	// 这里不再手写旧配方 `planHighlightDecoration`/`applyHighlightPlan`。派生配方从实际应用的
+	// highlight plan 带出（运行期撤回要的原值在落图前才读得到）。
 	const auto compiled = compileFeatures(desc, catalog, state, capability, {});
 	REQUIRE_FALSE(compiled.refusal.refused());
+	CHECK(compiled.highlightPlan.applicable);
+	CHECK(compiled.highlightPlan.decl.insertBefore == "tonemap");
 	CHECK(compiled.provenance.unknownCount() == 0);
 	const auto ownerOf = [&](const std::vector<RgProvenanceEntry>& entries,
 		std::string_view name) {

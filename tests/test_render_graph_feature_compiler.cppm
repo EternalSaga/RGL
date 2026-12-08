@@ -12,8 +12,9 @@ module;
  *   ④ 组 7 = 三枚字段访问器（`:model` 的 `visitXxxFields`）清单的**独立见证**：桥 / 编辑器
  *      摘要 / 本文件与 `test_render_graph_feature_rtgi_plan.cppm` 的 helper 都吃那一份清单，
  *      所以"从清单里删一格"必须靠一份**不来自被测代码**的期望字段名列表才会红；
- *   ⑤ 组 8 = highlight plan（T9a）：与旧可逆配方 `planHighlightDecoration` /
- *      `applyHighlightPlan` 的逐字段等价（三张图）、两档拒绝面、带申报原值的 `patchStoreOp`。
+ *   ⑤ 组 8 = highlight plan（T9a/T9b）：与旧可逆配方 `planHighlightDecoration` /
+ *      `applyHighlightPlan` 的逐字段等价（三张图）、两档拒绝面、带申报原值的 `patchStoreOp`、
+ *      以及 `compileFeatures` **派生配方同源**（`RgFeatureCompileResult::highlightPlan`）。
  *
  * 变异红线（除组 7 自述的两条外）：把 `:model` 的任一枚 `visitXxxFields` 删一行 → 组 7 红；
  * 把访问器某一格的 a/b 值传错侧或数组下标写重 → 组 7 的「单格变异」用例红。
@@ -1921,6 +1922,61 @@ TEST_CASE("highlight plan 喂真 deferred 图：锚 = tonemap、写 scene_hdr、
 	REQUIRE_FALSE(applyFeaturePlan(applied, plan).refused());
 	INFO(errOf(compileRenderGraph(applied)));
 	CHECK(compileRenderGraph(applied).has_value());
+}
+
+// T9b：派生配方同源。`RgFeatureCompileResult::highlightPlan` 必须与旧配方逐字段相同，
+// 补丁的 originalStoreOp 必须来自 op 的 expectedOriginal（常量 store 会在②红）。
+TEST_CASE("compileFeatures 派生的 highlight 配方与旧配方同源：内建图逐字段等价 + 带补丁图") {
+	const auto checkSamePlan = [](const RgHighlightPlan& actual, const RgHighlightPlan& want) {
+		REQUIRE(actual.applicable);
+		REQUIRE(want.applicable);
+		CHECK(actual.decl.insertBefore == want.decl.insertBefore);
+		checkSamePass(actual.decl.pass, want.decl.pass, 0);
+		REQUIRE(actual.decl.patches.size() == want.decl.patches.size());
+		for (size_t i = 0; i < want.decl.patches.size(); ++i) {
+			INFO("patch " << i);
+			CHECK(actual.decl.patches[i].passName == want.decl.patches[i].passName);
+			CHECK(actual.decl.patches[i].attachment == want.decl.patches[i].attachment);
+			CHECK(actual.decl.patches[i].usage == want.decl.patches[i].usage);
+			CHECK(actual.decl.patches[i].newStoreOp == want.decl.patches[i].newStoreOp);
+			CHECK(actual.decl.patches[i].originalStoreOp
+				== want.decl.patches[i].originalStoreOp);
+		}
+	};
+
+	// ① 内建图（与装配同形）：deferred + 无条件 shadow + 全能力 + 诊断门开。
+	{
+		const RgGraphDesc desc = baseGraph();
+		const RgHighlightPlan recipe = planHighlightDecoration(desc);
+		REQUIRE(recipe.applicable);
+		const RgFeatureCatalog catalog = builtinFeatureCatalog();
+		const RgGraphState state = builtinIntent(baseRuntime(), ShadowConfig{}, true);
+		const RgCapability capability = allCapabilities();
+		REQUIRE_FALSE(resolve(state, catalog, capability).selectionRefusal.refused());
+		const auto compiled = compileFeatures(desc, catalog, state, capability);
+		REQUIRE_FALSE(compiled.refusal.refused());
+		checkSamePlan(compiled.highlightPlan, recipe);
+	}
+
+	// ② 带补丁的合成图：几何 depth 之后另有一条 dontCare 的 depth 写者；highlight 必须把它的
+	//    原值带进派生配方（`originalStoreOp` 填常量 store = 这里红）。
+	{
+		RgGraphDesc desc = consumerSkeleton(RgStoreOp::store);
+		desc.passes.insert(desc.passes.end() - 1,
+			RgPassDesc{.name = "late_depth", .state = "transparent",
+				.drawSource = "transparent",
+				.outputs = {RgPassAttachment{.attachment = std::string{kDepthName},
+					.usage = RgUsage::depthWrite, .loadOp = RgLoadOp::load,
+					.storeOp = RgStoreOp::dontCare}}});
+		const RgHighlightPlan recipe = planHighlightDecoration(desc);
+		REQUIRE(recipe.applicable);
+		REQUIRE(recipe.decl.patches.size() == 1);  // 本用例的意义就在补丁非空
+		const RgFeatureCatalog catalog = builtinFeatureCatalog();
+		const RgGraphState state = builtinIntent(baseRuntime(), ShadowConfig{}, true);
+		const auto compiled = compileFeatures(desc, catalog, state, allCapabilities());
+		REQUIRE_FALSE(compiled.refusal.refused());
+		checkSamePlan(compiled.highlightPlan, recipe);
+	}
 }
 
 }  // namespace RGL

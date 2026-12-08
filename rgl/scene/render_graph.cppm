@@ -173,7 +173,8 @@ export std::expected<void, Error> checkBufferWriteBound(std::string_view name,
  *
  * 🔴 `originalStoreOp` 是这条数据化的**承重字段**，不是备注：撤回要还原成「申报前它是什么」，
  * 而那个值只有在** pristine desc 上**才问得到（补丁一旦落下就再也问不到原值）。所以它由
- * `planHighlightDecoration` 在算计划时读出、随补丁一起携带，并由两处的试落盘**核对**：
+ * highlight 的 plan（`planDiagnosticsHighlight`，旧配方 `planHighlightDecoration` 同判据）在
+ * 算计划时读出、随补丁一起携带，并由两处的试落盘**核对**：
  * 落盘时目标当前值 ≠ 申报的原值 = 图在算计划与落计划之间被人改过 ⟹ 拒落（不是照改）。
  * 还原成常量 `dontCare` 在内建 deferred 图上**恰好也对**（那里本来就是 store）——
  * 恰好对 = 判据抓不到写错的那一种。
@@ -394,8 +395,9 @@ export [[nodiscard]] bool rgGBufferContractHeld(const RgGraphDesc& desc);
  * 再由 apply 落盘 —— 边查边改的函数产不出「原值是什么」这条信息。带副作用那一半仍留在
  * `render_graph:decorate_helpers` 的 `borrowDepthFromPriorWriter`（它改的是 desc，不是判据）。
  *
- * 🔴 **返回整条 `RgPassAttachment` 而不是名字**（收口时以这一版为准）：`planHighlightDecoration`
- * 还要读 `storeOp`（只在真的需要改时才发补丁，且补丁的 `originalStoreOp` **只能在这里**读）；
+ * 🔴 **返回整条 `RgPassAttachment` 而不是名字**（收口时以这一版为准）：highlight 的 plan
+ * （今天 `planDiagnosticsHighlight`；旧配方 `planHighlightDecoration` 同判据）还要读 `storeOp`
+ *（只在真的需要改时才发补丁，且补丁的 `originalStoreOp` **只能在这里**读）；
  * 返回名字的那一版等于逼它再按 (pass 下标, usage) 反查一遍自己刚拿到的那条 output。
  * @param desc 声明图（**只读**；判据不认名字只认 usage 角色）
  * @param insertIdx 插入点（不含）
@@ -451,9 +453,10 @@ export [[nodiscard]] std::optional<std::string> sampledColorName(const RgGraphDe
  * 刻意要求「写 swapchain」：自定义 blit 上屏图用 blit 上屏（transferRead 不是 sampleRead）
  * ⟹ 返回 nullopt，链上装饰器都自动不参与该图形态。
  *
- * 这条是本模块装饰纪律里**用得最多**的锚点：今天生产路径有七处调它（`planHighlightDecoration` /
- * `applyHighlightPlan` + plan 侧五处；链上其余成员都已并进 plan，最后一枚 `decorateAoApplyPass`
- * 已随 §7 T7b2b2 退场）。链上的**次序**今天不再由
+ * 这条是本模块装饰纪律里**用得最多**的锚点：今天八处调它（plan 侧六处 = `:plans` 五 +
+ * `:plans_highlight` 一；旧 highlight 配方的 `planHighlightDecoration` / `applyHighlightPlan`
+ * 两处自 §7 T9b 起已无生产调用、只作等价对照物，T9c 删）。链上其余成员都已并进 plan，最后一枚
+ * `decorateAoApplyPass` 已随 §7 T7b2b2 退场。链上的**次序**今天不再由
  * 装饰器自己判：目录 `after/before` + `checkAdoptionOrder`（行为矩阵 =
  * `tests/test_render_graph_order.cppm`）；新增链效果请**走 plan/ops**，别再写第二枚装饰器
  * （入口由 source_checks 的 `production_decorator_checks` 拦住 → docs/风格检查规则.md §15）。
@@ -601,10 +604,10 @@ export const RgGraphDesc& deferredRenderGraphDesc();
  *     否则高亮读到未定义内容。
  *
  * 本函数算计划、`applyHighlightPlan` 落图（B2-5 拆两步；类型与"为什么拆 plan/apply"见
- * `RgHighlightPlan`）。消费方 = main_impl::compileGraphOrThrow（启动期装饰，且
- * `diagnostics.picking` 门控：默认关 = 不调用 = 图逐位同，维持 D10 的 BIT-IDENTICAL 基线）
- * + `DynamicRenderGraph::declarePass`（运行期插回）。两条路必须同源，否则 A→B→A 往返
- * 逐位相同的判据就成了自证。
+ * `RgHighlightPlan`）。§7 T9b 起生产路径不再调用这两枚：装配层改吃 `compileFeatures` 从
+ * `planDiagnosticsHighlight` 的已应用 plan 派生的 `RgHighlightPlan`；旧配方只剩测试对照物
+ *（T9c 删）。运行期插回仍走 `DynamicRenderGraph::declarePass`，吃同一形态的申报单。
+ * 两条路必须同源，否则 A→B→A 往返逐位相同的判据就成了自证。
  * 纯函数：不改 desc、不抛（不适用 ⇒ `applicable == false`）。
  */
 export RgHighlightPlan planHighlightDecoration(const RgGraphDesc& desc);
@@ -680,9 +683,9 @@ export void decorateShadowPass(RgGraphDesc& desc, uint32_t mapSize);
 /**
  * **装饰次序判据（债-129 S3）**：图里已有 `taa` 或 `ao_apply` pass ⟹ 现在装饰**太晚了**。
  *
- * 它是**旧轨链装饰器**那条落图次序不变量的结构性护栏。生产侧问者今天只剩
- * `planHighlightDecoration` 一处（`decorateSsrPass` 已随 P2-c 第一半 / §7 T7a 退场；它是这条
- * 判据本体的出处）。
+ * 它是**旧轨链装饰器**那条落图次序不变量的结构性护栏。生产侧问者 §7 T9b 之后为**零**：
+ * 最后一处 `planHighlightDecoration` 不再被生产调用、只作等价对照物（T9c 删；`decorateSsrPass`
+ * 已随 P2-c 第一半 / §7 T7a 退场；它是这条判据本体的出处）。
  * ⚠ `velocity` / `velocity_skinned` / `ssr` / `aa.taa` / `ao_apply` 都不走这里（P2-a、P2-c，
  * 2026-12-08 五枚旧装饰器逐枚退场）：
  * 它们的次序由目录的 `after`/`before` + `checkAdoptionOrder` 裁决（拒绝码 `orderConflict`），
@@ -701,9 +704,9 @@ export void decorateShadowPass(RgGraphDesc& desc, uint32_t mapSize);
  *
  * 🔴 **不许复制判据**：两份同构循环 = 两个真相源，是本债反复登记的反模式。
  * 旧护栏 `decoration_order_predicate_checks`（豁免名单由本函数体里的 `kXxxPassName` 反推）已随
- * 链装饰器退场而退役 → `docs/风格检查规则.md` §15.7。今天**生产路径只剩 `planHighlightDecoration`
- * 一处调用它**（链上其余成员都不问它：velocity / ssr / taa 的次序在目录轨，退场的 ao_apply 用的
- * 是自己的互斥跳过），新增链效果**不得**再来
+ * 链装饰器退场而退役 → `docs/风格检查规则.md` §15.7。§7 T9b 之后**生产路径已无问者**
+ *（旧 highlight 配方不再被调用，只剩测试对照物）：链上其余成员都不问它——velocity / ssr / taa
+ * 的次序在目录轨，退场的 ao_apply 用的是自己的互斥跳过。新增链效果**不得**再来
  * 问它——新效果的次序由目录 `after/before` + `checkAdoptionOrder` 判，行为矩阵见
  * `tests/test_render_graph_order.cppm`。
  *
