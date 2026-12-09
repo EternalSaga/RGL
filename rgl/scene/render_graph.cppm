@@ -566,12 +566,19 @@ export vk::ImageMemoryBarrier2 materializeBarrier(const RgBarrierPlan& plan, VkI
  * `externalConsumers` = S2c 的**图外图像消费者声明**（第一版只有 `aa.fsr`）：编译器在每条
  * 声明的锚点 pass 之前补必要的 `sampleRead` 图像布局转换（缺声明 = 不补，缺锚点/缺附件 =
  * 编译期拒绝）。默认空 = 既有调用点行为逐位不变。
+ *
+ * `externalMemoryBarriers` = P3b 的**图外内存屏障声明**：每条把一组全局内存屏障掩码挂到
+ * 一个 `beforePass` 锚点上，编译器把 plan 追加进该 pass 的 `RgPassPlan::memoryBarriers`
+ * （执行器在图像 barrier 之后、pass 工作之前发）。`beforePass` 必须**恰好命中一个** pass。
+ * 与上一条同款默认参数：既有调用点零改动。
  * @param desc 渲染意图声明
  * @param externalConsumers 图外消费者边界声明（可空）
+ * @param externalMemoryBarriers 图外内存屏障声明（可空）
  * @return 编译产物；校验失败返回 Error
  */
 export [[nodiscard]] std::expected<CompiledRenderGraph, Error> compileRenderGraph(
-	const RgGraphDesc& desc, std::span<const RgExternalConsumer> externalConsumers = {});
+	const RgGraphDesc& desc, std::span<const RgExternalConsumer> externalConsumers = {},
+	std::span<const RgExternalMemoryBarrier> externalMemoryBarriers = {});
 
 /** 缺省图 = forward HDR 链（defaultRenderGraph / defaultRenderGraphDesc）已删
  *  （2026-10-18 图变体收敛刀②.2，`git:docs/archive/图变体收敛_plan.md` §5：选路只剩「文件有

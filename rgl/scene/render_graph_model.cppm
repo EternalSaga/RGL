@@ -92,7 +92,10 @@ export enum class RgAttachmentKind : uint8_t {
 	//   ③ 静态 AS = **resident**：它的生产发生在图外（offgraph 工作项的 asBuildWrite），
 	//      所以图内 asRead 不参与"读前置"（P3a2c1 起由通用字段 `RgAttachmentDesc::resident`
 	//      表达，见 validatePassRef 的读前置豁免）；lifetime 字段是 P4 的事，本档不引入；
-	//   ④ barrier 仍由模块经 `OffGraphSync` 发（plan-only 红线，同 buffer 的 ③）。
+	//   ④ barrier 主体仍由模块经 `OffGraphSync` 发（plan-only 红线，同 buffer 的 ③）；
+	//      例外 = build→ray query 那条已切给图/执行器（P3b 第一半：图产 `RgMemoryBarrierPlan`
+	//      并在首个 asRead 读者 pass 前发——锚点只有图知道）。build→copy / copy→compute
+	//      仍归模块：它们夹在 build / copy 命令之间，图插不进去。
 	accelerationStructure,
 };
 
@@ -1024,6 +1027,40 @@ export struct RgBarrierPlan {
 	vk::AccessFlags2 dstAccess = {};
 };
 
+/**
+ * 一条**全局内存屏障**的语义计划（`vk::MemoryBarrier2` 的四个掩码 + 归因名）：
+ * 非 image、非句柄——它挡的是「某阶段对任意资源的访问」这条执行/可见性序，没有 layout、
+ * 没有 buffer/image 句柄要执行器解析。
+ *
+ * 当前唯一客户 = **AS build → compute ray query**（P3b 第一半：发射权从 `RtAssembly` 切给
+ * 图/执行器）。为什么它必须归图：消费者是图内的一条 pass（首个 `scene_tlas/asRead` 读者），
+ * 只有图知道那个 pass 是哪一个、排在哪；模块在图外录制，发不出"恰在读者之前"这条命令。
+ * 其余 AS 边（build→copy、copy→compute）仍归模块：它们夹在 build / copy **命令之间**，
+ * 图插不进去。
+ *
+ * 掩码来源见装配层的派生点（`render_graph_assembly_impl.cppm`）：直接消费
+ * `OffGraphSync::syncUsageMasks`，不在图侧重抄一份。
+ */
+export struct RgMemoryBarrierPlan {
+	vk::PipelineStageFlags2 srcStage = {};
+	vk::AccessFlags2 srcAccess = {};
+	vk::PipelineStageFlags2 dstStage = {};
+	vk::AccessFlags2 dstAccess = {};
+	std::string reason;  ///< 归因名（日志 / 帧末对账指路用；不参与发射）
+};
+
+/**
+ * 一条**图外声明的内存屏障**：在 `beforePass` 这个 pass 之前发射 `plan`。
+ *
+ * 与 `RgExternalConsumer`（图外图像消费者）同族但不同轴：那条声明"谁读哪张图、要什么
+ * 布局"，由编译器推导图像转换；本条直接把四个掩码交给执行器（没有资源名可解析）。
+ * `beforePass` 必须**恰好命中一个** pass（缺 / 多 = 编译期错误，不静默挑一个）。
+ */
+export struct RgExternalMemoryBarrier {
+	std::string beforePass;     ///< 锚点 pass 名（必须恰好命中一个）
+	RgMemoryBarrierPlan plan;   ///< 要在该 pass 前发射的屏障
+};
+
 /** 一个渲染附件在 beginRendering 中的条目（layout/loadOp/storeOp/clear 已定）。 */
 export struct RgAttachmentPlan {
 	RgAttachmentSlot slot = kRgNoAttachment;
@@ -1051,6 +1088,11 @@ export struct RgPassPlan {
 	std::string entryState;
 	std::string drawSource;
 	std::vector<RgBarrierPlan> barriers;  // 本 pass 前发射（单 DependencyInfo 批量）
+	// 本 pass 前发射的**全局内存屏障**（非 image / 非句柄；当前唯一客户 = AS build →
+	// compute ray query，见 `RgMemoryBarrierPlan`）。执行顺序**固定**：先 `barriers`
+	//（图像布局转换），后本字段，再进 pass 工作——把更宽的执行序放在最后，紧贴 pass 本体。
+	// 多条合并进一个 `vk::DependencyInfo`（每 pass 至多一条 `vkCmdPipelineBarrier2`）。
+	std::vector<RgMemoryBarrierPlan> memoryBarriers;
 	std::array<uint32_t, 4> viewport{0u, 0u, 0u, 0u};  // 见 RgPassDesc::viewport（{0,0,0,0} = 跟随渲染区域）
 	std::vector<RgAttachmentPlan> colors;  // 顺序 = Lua outputs 中 colorWrite 序 = color index
 	std::optional<RgAttachmentPlan> depth;

@@ -12,10 +12,11 @@ import :usage;  // isDepthKind（色输入判据）与 RgUsage
 //
 // ## 为什么这是一条缝（判据 = 数据流方向，不是文件余量）
 //
-// 本分区的输入是「图外的声明」——一串 `RgExternalConsumer` + 已经编译好的附件表/名字表；
-// 输出是「图内注入请求」——每条声明要读哪个 slot、要不要补一条图像布局转换。它**只读**
-// 游标、不写编译图、不发 barrier：真正把请求落成 `RgPassPlan::barriers` 并推进游标的是
-// `:impl` 的布局链主循环。失效形态也不同轴：
+// 本分区的输入是「图外的声明」——一串 `RgExternalConsumer` / `RgExternalMemoryBarrier` +
+// 已经编译好的附件表/名字表；输出是「图内注入请求」——每条声明要读哪个 slot、要不要补一条
+// 图像布局转换、内存屏障挂到哪个 pass。它**只读**游标、不写编译图、不发 barrier：真正把
+// 请求落成 `RgPassPlan::barriers` / `memoryBarriers` 并推进游标的是 `:impl` 的布局链主循环。
+// 失效形态也不同轴：
 //   ① 本分区错 = 声明解析错（锚点挑错、把 depth 当色输入、漏查附件存在）→ 编译期错误；
 //   ② `:impl` 错 = barrier 计划/游标错 → 运行期布局错。
 // 与 `:compute`（compute 申报合法性）/ `:precheck`（图内 pass 申报合法性）同族：都是
@@ -222,6 +223,94 @@ export std::expected<std::vector<uint32_t>, Error> validateExternalConsumers(
 		anchors.push_back(*anchor);
 	}
 	return anchors;
+}
+
+/**
+ * 一次校验全部外部内存屏障声明并解析锚点：`beforePass` 必须**恰好命中一个** pass
+ * （0 个或多个都是编译期错误，与 `resolveExternalAnchor` 同一条锚点口径）。
+ *
+ * 与图像消费者不同，这里没有附件/布局要解析：屏障是纯掩码计划，执行器只读它发射。
+ * @param desc 渲染意图声明
+ * @param barriers 外部内存屏障声明
+ * @return 与声明同序的锚点 pass 下标；失败带定位 Error（点名 beforePass 与命中数）
+ */
+export std::expected<std::vector<uint32_t>, Error> validateExternalMemoryBarriers(
+	const RgGraphDesc& desc, std::span<const RgExternalMemoryBarrier> barriers) {
+	std::vector<uint32_t> anchors;
+	anchors.reserve(barriers.size());
+	for (const auto& barrier : barriers) {
+		if (barrier.beforePass.empty())
+			return std::unexpected(rgExternalError(fmt::format(
+				"render_graph: external memory barrier has empty beforePass (reason '{}')",
+				barrier.plan.reason)));
+		uint32_t hits = 0;
+		uint32_t anchorIdx = 0;
+		for (uint32_t i = 0; i < desc.passes.size(); ++i) {
+			if (desc.passes[i].name == barrier.beforePass) {
+				anchorIdx = i;
+				++hits;
+			}
+		}
+		if (hits != 1)
+			return std::unexpected(rgExternalError(fmt::format(
+				"render_graph: external memory barrier (reason '{}') anchor pass '{}' matched "
+				"{} passes (need exactly one)", barrier.plan.reason, barrier.beforePass, hits)));
+		anchors.push_back(anchorIdx);
+	}
+	return anchors;
+}
+
+/** 两族外部声明的锚点表（与各自声明同序）：consumers = 图像消费者，memoryBarriers = 内存屏障。 */
+export struct RgExternalAnchorTables {
+	std::vector<uint32_t> consumers;
+	std::vector<uint32_t> memoryBarriers;
+};
+
+/**
+ * 一次校验两族外部声明并解析锚点（S2c 图像消费者 / P3b 内存屏障）。
+ *
+ * 两族共用同一条锚点口径（恰好命中一个 pass），但载体不同：前者按 `(anchorKind, anchorState)`
+ * 命中，后者按 `beforePass` 名字命中。收在一个函数里的理由 = `compileRenderGraph` 的认知
+ * 复杂度红线（逐族展开 = 两层 `if` 嵌套各一次）；语义一条没挪。
+ * @param desc 渲染意图声明
+ * @param consumers 外部图像消费者声明
+ * @param memoryBarriers 外部内存屏障声明
+ * @return 同序锚点表；失败带定位 Error
+ */
+export std::expected<RgExternalAnchorTables, Error> resolveExternalAnchors(
+	const RgGraphDesc& desc, std::span<const RgExternalConsumer> consumers,
+	std::span<const RgExternalMemoryBarrier> memoryBarriers) {
+	RgExternalAnchorTables anchors;
+	if (!consumers.empty()) {
+		auto resolved = validateExternalConsumers(desc, consumers);
+		if (!resolved)
+			return std::unexpected(std::move(resolved).error());
+		anchors.consumers = std::move(*resolved);
+	}
+	if (!memoryBarriers.empty()) {
+		auto resolved = validateExternalMemoryBarriers(desc, memoryBarriers);
+		if (!resolved)
+			return std::unexpected(std::move(resolved).error());
+		anchors.memoryBarriers = std::move(*resolved);
+	}
+	return anchors;
+}
+
+/**
+ * 图外内存屏障落盘：锚点已在编译前解析成 pass 下标（`validateExternalMemoryBarriers`），
+ * 这里按同序把 plan 追加进对应 pass 的 `memoryBarriers`。
+ *
+ * 🔴 由 `compileRenderGraph` 在 pass 循环**之后**调用，不塞进 `compileOnePass`：内存屏障不
+ * 参与布局链 / 游标 / 读前置任何一步（纯执行序，没有资源名），编译产物与 `desc.passes` 又是
+ * 1:1 保序 ⟹ 注入不需要 pass 级上下文。塞进主循环只会给那条已承载布局推导的函数多一个无关参数。
+ * @param graph 编译产物（passes 已填满）
+ * @param barriers 外部内存屏障声明
+ * @param anchors 与 barriers 同序的锚点 pass 下标
+ */
+export void injectExternalMemoryBarriers(CompiledRenderGraph& graph,
+	std::span<const RgExternalMemoryBarrier> barriers, std::span<const uint32_t> anchors) {
+	for (size_t i = 0; i < barriers.size(); ++i)
+		graph.passes[anchors[i]].memoryBarriers.push_back(barriers[i].plan);
 }
 
 }  // namespace RGL

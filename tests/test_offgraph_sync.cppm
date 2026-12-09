@@ -133,10 +133,13 @@ constexpr RgSyncEdgeId kMeshletEdges[] = {
 	RgSyncEdgeId::meshletVisiblePriorToWrite, RgSyncEdgeId::meshletVisibleWriteToMesh,
 };
 
-/** TLAS 逐帧 refit 的三条边（门 `rtgi.dynamic_tlas`；一次 refit 各发一条）。 */
+/**
+ * TLAS 逐帧 refit 的两条模块边（门 `rtgi.dynamic_tlas`；一次 refit 各发一条）。
+ * build→ray query 那条自 P3b 第一半起不在这里：发射权归图/执行器（`RgMemoryBarrierPlan`），
+ * 不再是 `OffGraphSync` 的边。
+ */
 constexpr RgSyncEdgeId kTlasRefitEdges[] = {
 	RgSyncEdgeId::tlasInstancesHostToBuild, RgSyncEdgeId::tlasScratchPriorToBuild,
-	RgSyncEdgeId::tlasBuildToCompute,
 };
 
 /** C2a previous TLAS copy ring 的两条边（同门 `tlasRefit`；一次 clone 各发一条，expected 1/1）。 */
@@ -407,10 +410,11 @@ TEST_CASE("offgraph_sync: 边表逐条钉死 = 旧代码 24 处 barrier 调用�
 		{RgSyncEdgeId::meshletVisibleWriteToMesh, "meshlet_visible_write_to_mesh", buffer,
 			meshlet, Stage::eComputeShader, Acc::eShaderWrite, Stage::eAllGraphics,
 			Acc::eShaderRead},
-		// —— TLAS 逐帧 refit 三条（门 `rtgi.dynamic_tlas`；出处 = `accelstructures.adoc` 的三段
-		// must + `-03927/-03928` 的合法搭配，**不是**抄被测码。三条全是 executionOrder：
+		// —— TLAS 逐帧 refit 两条（门 `rtgi.dynamic_tlas`；出处 = `accelstructures.adoc` 的三段
+		// must + `-03927/-03928` 的合法搭配，**不是**抄被测码。两条全是 executionOrder：
 		// 一次 AS 构建同时碰实例数组 / scratch / dst AS 三种资源，buffer 档给不出唯一句柄，
-		// 而 src 掩码本身就窄（只有 Host 写 / 只有 AS_BUILD），全局序**不比真实访问宽**。——
+		// 而 src 掩码本身就窄（只有 Host 写 / 只有 AS_BUILD），全局序**不比真实访问宽**。
+		// ⚠ build→ray query 那条已切给图（P3b 第一半），不在本表——它的掩码由图计划用例钉。——
 		// ① host 直写实例数组 → AS 构建读输入（dst 是 ShaderRead 而不是 AS_READ，见 usage 用例）
 		{RgSyncEdgeId::tlasInstancesHostToBuild, "tlas_instances_host_to_build",
 			executionOrder, tlasRefit, Stage::eHost, Acc::eHostWrite,
@@ -421,11 +425,7 @@ TEST_CASE("offgraph_sync: 边表逐条钉死 = 旧代码 24 处 barrier 调用�
 			Acc::eAccelerationStructureReadKHR | Acc::eAccelerationStructureWriteKHR,
 			Stage::eAccelerationStructureBuildKHR,
 			Acc::eAccelerationStructureReadKHR | Acc::eAccelerationStructureWriteKHR},
-		// ③ 本帧构建写 TLAS → compute 里 ray query 读它（与启动期 emitBuildBarrier 同一对掩码）
-		{RgSyncEdgeId::tlasBuildToCompute, "tlas_build_to_compute", executionOrder, tlasRefit,
-			Stage::eAccelerationStructureBuildKHR, Acc::eAccelerationStructureWriteKHR,
-			Stage::eComputeShader, Acc::eAccelerationStructureReadKHR},
-		// C2a previous TLAS copy ring 两条：④ build 写 → copy 读 src；⑤ copy 写 dst → ray query 读。
+		// C2a previous TLAS copy ring 两条：③ build 写 → copy 读 src；④ copy 写 dst → ray query 读。
 		// copy 那一侧阶段 = AllCommands（AS_COPY 位要 rayTracingMaintenance1，本机无；见 usage 用例）。
 		{RgSyncEdgeId::tlasBuildToCopy, "tlas_build_to_copy", executionOrder, tlasRefit,
 			Stage::eAccelerationStructureBuildKHR, Acc::eAccelerationStructureWriteKHR,
@@ -591,25 +591,25 @@ TEST_CASE("offgraph_sync: meshlet 门关着却发了边 = 红（门关零命令 
 	}
 }
 
-TEST_CASE("offgraph_sync: TLAS refit 三条边全发够才绿；逐条漏发各点名一条") {
-	// 现场门位 = 只开 tlasRefit 一道门（= `Renderer::tlasRefit` 非空）。三条边**全挂这一道门**，
-	// 刻意没有子门：CPU 半边失败时 `recordTlasUpdate` 三条一条都不发（根因另有 error 出声），
+TEST_CASE("offgraph_sync: TLAS refit 两条边全发够才绿；逐条漏发各点名一条") {
+	// 现场门位 = 只开 tlasRefit 一道门（= `Renderer::tlasRefit` 非空）。两条边**全挂这一道门**，
+	// 刻意没有子门：CPU 半边失败时 `recordTlasUpdate` 两条一条都不发（根因另有 error 出声），
 	// 帧末读数就是"门开着却发了 0 次"——那是**症状**，与那条 error 配对，不是给它挂子门的理由
 	// （裁决同 `RgSyncGate::meshlet`：门位口径一旦变成"这个状态合法吗"，护栏就在状态坏掉时闭嘴）。
 	const auto on = gates({.tlasRefit = true});
 	OffGraphSync sync;
 
-	// 阳性锚点：门开着、3 条各发一次 + C2a 两条 copy 边 ⟹ 绿（它们同挂 tlasRefit 门）
+	// 阳性锚点：门开着、2 条各发一次 + C2a 两条 copy 边 ⟹ 绿（它们同挂 tlasRefit 门）
 	sync.beginFrame();
 	for (const auto edge : kTlasRefitEdges) emitTimes(sync, edge);
 	for (const auto edge : kTlasCopyEdges) emitTimes(sync, edge);
 	CHECK(messageOf(sync.checkEmission(std::span<const bool>{on})).empty());
-	CHECK(std::size(kTlasRefitEdges) == 3);
+	CHECK(std::size(kTlasRefitEdges) == 2);
 	CHECK(std::size(kTlasCopyEdges) == 2);
 
-	// 逐条漏一遍：三条各是一次独立的失效面（① host 写不可见 = 构建读上一帧的矩阵；
-	// ② scratch/dst AS 跨帧竞争 = 随机坏 TLAS；③ 构建结果对 ray query 不可见 = GI 慢一帧），
-	// 红了必须能点名是哪一条。（copy 两条另有一个用例逐条漏）
+	// 逐条漏一遍：两条各是一次独立的失效面（① host 写不可见 = 构建读上一帧的矩阵；
+	// ② scratch/dst AS 跨帧竞争 = 随机坏 TLAS），红了必须能点名是哪一条。
+	// （build→ray query 那条已切给图，它的漏发由图计划用例 + asWriteCovered 守）
 	for (const auto skip : kTlasRefitEdges) {
 		sync.beginFrame();
 		for (const auto edge : kTlasRefitEdges) {
@@ -654,7 +654,7 @@ TEST_CASE("offgraph_sync: C2a previous TLAS copy 两条边 1/1，门关零命令
 		<< sync.emitted(kTlasCopyEdges[1]) << "（应发 1/1）");
 	CHECK(sync.emitted(kTlasCopyEdges[0]) == 1u);
 	CHECK(sync.emitted(kTlasCopyEdges[1]) == 1u);
-	// 与 TLAS refit 三条一起发才是完整的一帧（门相同，expected 全 1）
+	// 与 TLAS refit 两条一起发才是完整的一帧（门相同，expected 全 1）
 	for (const auto edge : kTlasRefitEdges) emitTimes(sync, edge);
 	CHECK(messageOf(sync.checkEmission(std::span<const bool>{on})).empty());
 
@@ -681,34 +681,25 @@ TEST_CASE("offgraph_sync: C2a previous TLAS copy 两条边 1/1，门关零命令
 	}
 }
 
-TEST_CASE("offgraph_sync: AS 写覆盖判据 asWriteCovered（P3a2b 第一刀）") {
-	// 判据 = 「声明了 scene_tlas/asBuildWrite 的帧，至少发过一条 build→消费者边」。
-	// 两条边都是 recordTlasBuild 的产物：build→compute（ray query 可见）与 build→copy
-	// （clone 的 src 读）。任一条 > 0 即覆盖；都 0 = 声明没被兑现（构建命令没发或没接边）。
-	// 🔴 这里只喂 recordEmission 的读数（同本文件其余用例）：asWriteCovered 是纯判据，
-	//    emit 本体要命令缓冲，由真程序变异覆盖。
+TEST_CASE("offgraph_sync: AS 写覆盖判据 asWriteCovered（P3a2b → P3b 新语义）") {
+	// 判据 = 「build 发生过」∧「图那条 build→ray query 屏障真的发了」。P3b 起后者的发射权
+	// 归图/执行器：OffGraphSync 的账里只剩 tlasBuildToCopy 能证明 build 命令录过
+	// （它紧跟在 build 之后），图屏障条数由 recordPassLoop 的读数给。
+	// 🔴 这里只喂读数（同本文件其余用例）：asWriteCovered 是纯判据，emit 本体要命令缓冲、
+	//    图屏障要执行器，均由真程序变异覆盖。
 	OffGraphSync sync;
-	CHECK(sync.emitted(RgSyncEdgeId::tlasBuildToCompute) == 0u);
 	CHECK(sync.emitted(RgSyncEdgeId::tlasBuildToCopy) == 0u);
-	CHECK_FALSE(asWriteCovered(sync.emitted(RgSyncEdgeId::tlasBuildToCompute),
-		sync.emitted(RgSyncEdgeId::tlasBuildToCopy)));
+	CHECK_FALSE(asWriteCovered(sync.emitted(RgSyncEdgeId::tlasBuildToCopy), 0u));
 
-	// 两个半边各自成立（不是只看第一条）：单发 build→compute 覆盖
-	sync.beginFrame();
-	emitTimes(sync, RgSyncEdgeId::tlasBuildToCompute);
-	CHECK(asWriteCovered(sync.emitted(RgSyncEdgeId::tlasBuildToCompute),
-		sync.emitted(RgSyncEdgeId::tlasBuildToCopy)));
+	// 两个半边缺一不可（旧判据是"或"——这两条就是把它改红的变异）：
+	CHECK_FALSE(asWriteCovered(1u, 0u));  // build 发生但图屏障没发 = ray query 读到未完成 AS
+	CHECK_FALSE(asWriteCovered(0u, 1u));  // 图屏障发了但 build 没发生 = 屏障挡了个空气
 
-	// 单发 build→copy 也覆盖（新一帧清账后只剩它）
+	// 都成立才覆盖；判据是「有没有」，不是次数上限
 	sync.beginFrame();
 	emitTimes(sync, RgSyncEdgeId::tlasBuildToCopy);
-	CHECK(asWriteCovered(sync.emitted(RgSyncEdgeId::tlasBuildToCompute),
-		sync.emitted(RgSyncEdgeId::tlasBuildToCopy)));
-
-	// 边界：判据是「有没有」，不是次数上限；0/0 是唯一的红
-	CHECK(asWriteCovered(2u, 0u));
-	CHECK(asWriteCovered(0u, 3u));
-	CHECK_FALSE(asWriteCovered(0u, 0u));
+	CHECK(asWriteCovered(sync.emitted(RgSyncEdgeId::tlasBuildToCopy), 1u));
+	CHECK(asWriteCovered(2u, 3u));
 }
 
 TEST_CASE("offgraph_sync: C1 三条边一次包围 N 实例 —— expected 恒 1，与实例数无关") {

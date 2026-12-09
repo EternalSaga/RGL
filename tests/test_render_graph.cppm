@@ -5449,4 +5449,84 @@ TEST_CASE("S2c store 完整性：外部读遇到前驱 DontCare 写 → 拒绝�
 	}
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// 组 N2：P3b 图外内存屏障声明（RgExternalMemoryBarrier，长程计划 §P3）
+//
+// 被测 = compileRenderGraph(desc, externalConsumers, externalMemoryBarriers)：图外声明
+// 「在某 pass 之前发这组全局内存屏障」，编译器把 plan 追加进该 pass 的
+// `RgPassPlan::memoryBarriers`。锚点 `beforePass` 必须恰好命中一个 pass。
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** 与 AS build→ray query 同形的内存屏障计划（值本身不是重点，测的是透传与锚点）。 */
+RgMemoryBarrierPlan asBuildToRayQueryPlan() {
+	return RgMemoryBarrierPlan{
+		.srcStage = vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR,
+		.srcAccess = vk::AccessFlagBits2::eAccelerationStructureWriteKHR,
+		.dstStage = vk::PipelineStageFlagBits2::eComputeShader,
+		.dstAccess = vk::AccessFlagBits2::eAccelerationStructureReadKHR,
+		.reason = "test: AS build→ray query",
+	};
+}
+
+TEST_CASE("P3b 外部内存屏障：锚点 pass 前恰好一条，四掩码与 reason 原样透传") {
+	const auto g = compileRenderGraph(externalConsumerGraph(), {},
+		std::vector<RgExternalMemoryBarrier>{
+			{.beforePass = "light", .plan = asBuildToRayQueryPlan()}});
+	INFO(errOf(g));
+	REQUIRE(g.has_value());
+	const size_t lightIdx = compiledPassIndex(*g, "light");
+	REQUIRE(lightIdx < g->passes.size());
+	REQUIRE(g->passes[lightIdx].memoryBarriers.size() == 1);
+	const auto& plan = g->passes[lightIdx].memoryBarriers[0];
+	CHECK(plan.srcStage == vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR);
+	CHECK(plan.srcAccess == vk::AccessFlagBits2::eAccelerationStructureWriteKHR);
+	CHECK(plan.dstStage == vk::PipelineStageFlagBits2::eComputeShader);
+	CHECK(plan.dstAccess == vk::AccessFlagBits2::eAccelerationStructureReadKHR);
+	CHECK(plan.reason == "test: AS build→ray query");
+	// 只落在锚点 pass 上：其余 pass 一条都没有（插错 pass 的变异在这里红）。
+	for (size_t i = 0; i < g->passes.size(); ++i)
+		if (i != lightIdx)
+			CHECK(g->passes[i].memoryBarriers.empty());
+}
+
+TEST_CASE("P3b 外部内存屏障：不带声明 = 全图零条（默认参数逐位不变）") {
+	const auto g = compileRenderGraph(externalConsumerGraph());
+	REQUIRE(g.has_value());
+	for (const auto& pass : g->passes)
+		CHECK(pass.memoryBarriers.empty());
+}
+
+TEST_CASE("P3b 外部内存屏障：锚点缺失 / 命中多个 / 空名 = 编译期拒绝并点名") {
+	{
+		const auto g = compileRenderGraph(externalConsumerGraph(), {},
+			std::vector<RgExternalMemoryBarrier>{
+				{.beforePass = "no_such_pass", .plan = asBuildToRayQueryPlan()}});
+		REQUIRE_FALSE(g.has_value());
+		CHECK(g.error().code == ErrorCode::RenderGraphInvalid);
+		CHECK(g.error().message.find("no_such_pass") != std::string::npos);
+		CHECK(g.error().message.find("0 passes") != std::string::npos);
+	}
+	{
+		auto d = externalConsumerGraph();
+		const size_t toneIdx = passIndexOf(d, "tonemap");
+		REQUIRE(toneIdx < d.passes.size());
+		d.passes[toneIdx].name = "light";  // 两个同名 pass ⟹ 锚点不再唯一
+		const auto g = compileRenderGraph(d, {},
+			std::vector<RgExternalMemoryBarrier>{
+				{.beforePass = "light", .plan = asBuildToRayQueryPlan()}});
+		REQUIRE_FALSE(g.has_value());
+		CHECK(g.error().code == ErrorCode::RenderGraphInvalid);
+		CHECK(g.error().message.find("'light'") != std::string::npos);
+		CHECK(g.error().message.find("2 passes") != std::string::npos);
+	}
+	{
+		const auto g = compileRenderGraph(externalConsumerGraph(), {},
+			std::vector<RgExternalMemoryBarrier>{
+				{.beforePass = "", .plan = asBuildToRayQueryPlan()}});
+		REQUIRE_FALSE(g.has_value());
+		CHECK(g.error().code == ErrorCode::RenderGraphInvalid);
+		CHECK(g.error().message.find("empty beforePass") != std::string::npos);
+	}
+}
+
 }  // namespace RGL

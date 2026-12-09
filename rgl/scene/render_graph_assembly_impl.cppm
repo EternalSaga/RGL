@@ -21,6 +21,7 @@ import render_graph_features;
 import render_graph_feature_compiler;
 import render_graph_runtime_plan;
 import offgraph_contract;
+import offgraph_sync;  // syncUsageMasks：AS build→ray query 屏障掩码的唯一来源（见派生函数）
 import runtime_config;
 import shadow_config;
 import scene_data;  // kShadowMapSize / kShadowMapFormat / kActiveShadowCascades（base finalize 日志）
@@ -133,63 +134,108 @@ RgResidency residencyFor(bool deferredChains, std::span<const std::string> activ
 	return residency;
 }
 
+/** @return desc 里第一个以 `asRead` 读某 AS 的 pass；没有读者 = nullptr。 */
+const RgPassDesc* firstAsReadPass(const RgGraphDesc& desc, const std::string& asName) {
+	for (const RgPassDesc& pass : desc.passes)
+		for (const RgPassAttachment& in : pass.inputs)
+			if (in.attachment == asName && in.usage == RgUsage::asRead)
+				return &pass;
+	return nullptr;
+}
+
+/** @return 目录申报的 `rtgi_tlas_refit` 是否写了某 AS 的 `asBuildWrite`（工作项缺位 = false）。 */
+bool refitDeclaresAsWrite(std::span<const RgOffGraphWorkDecl> offGraphWork,
+	const std::string& asName) {
+	const auto work = std::ranges::find_if(offGraphWork,
+		[](const RgOffGraphWorkDecl& decl) { return decl.name == kWorkTlasRefit; });
+	return work != offGraphWork.end()
+		&& std::ranges::any_of(work->writes, [&](const RgOffGraphResourceUse& use) {
+			return use.resource == asName && use.usage == RgUsage::asBuildWrite;
+		});
+}
+
 /**
- * AS 写声明覆盖预言机的**启动期半边**（P3a2b 第一刀，纯函数：不发命令、不碰设备）。
+ * build→ray query 那条外部内存屏障：锚点 = 首个读者 pass，掩码**直接取**
+ * `OffGraphSync::syncUsageMasks` 的 `asBuildWrite` → `computeReadAs` 两档（唯一来源）。
+ */
+RgExternalMemoryBarrier asBuildToReadBarrier(const std::string& asName,
+	std::string_view readerPass) {
+	const RgSyncMasks build = syncUsageMasks(RgSyncUsage::asBuildWrite);
+	const RgSyncMasks read = syncUsageMasks(RgSyncUsage::computeReadAs);
+	return RgExternalMemoryBarrier{
+		.beforePass = std::string{readerPass},
+		.plan = RgMemoryBarrierPlan{
+			.srcStage = build.stage,
+			.srcAccess = build.access,
+			.dstStage = read.stage,
+			.dstAccess = read.access,
+			.reason = fmt::format(
+				"AS build→ray query: '{}/asBuildWrite' → 首个 asRead 读者 '{}'",
+				asName, readerPass),
+		}};
+}
+
+/**
+ * AS 写声明覆盖预言机 + 图内内存屏障派生（P3a2b 第一刀 → P3b 第一半；纯函数：不发命令、
+ * 不碰设备）。
  *
- * 两条判据，都只关于「图与图外申报是否自洽」：
- *  ① 每个 `accelerationStructure` 附件至少有一个 `asRead` 图内读者。零读者 = 悬空声明：
- *     没人读它，既没有 barrier 可对账，也说不清它为什么在图里（拼错名字 / 删了消费者
- *     都长这样）⟹ 拒绝，不静默。
- *  ② 该 AS 有读者、且 `rtgi.dynamic_tlas` 生效时，`rtgi_tlas_refit` 申报必须写它
- *     （`asBuildWrite`）。refit 每帧重建它而申报不写 = 声明与图不一致：帧末发射账会对着
- *     一条没人要求过的写，或（更糟）对一条本该发生的写静默。
- *     `rtgi.dynamic_tlas` 不生效时（出厂默认）AS 是**静态 resident**：启动期在 `RtAssembly`
- *     里建好、图内只读，不要求图外写申报——这是合法形态，不是漏声明。
+ * 一次扫描、两个产物：
  *
- * 🔴 本刀只覆盖 AS 写这一格；buffer/image/AS 的完整期望账本是 P3a2c，发射权切换是 P3b。
+ * **① 校验**（P3a2b，语义不变）：
+ *  - 每个 `accelerationStructure` 附件至少有一个 `asRead` 图内读者。零读者 = 悬空声明：
+ *    没人读它，既没有 barrier 可对账，也说不清它为什么在图里（拼错名字 / 删了消费者都长这样）
+ *    ⟹ 拒绝，不静默。
+ *  - 该 AS 有读者、且 `rtgi.dynamic_tlas` 生效时，`rtgi_tlas_refit` 申报必须写它
+ *    （`asBuildWrite`）。refit 每帧重建它而申报不写 = 声明与图不一致。
+ *    `rtgi.dynamic_tlas` 不生效时（出厂默认）AS 是**静态 resident**：启动期在 `RtAssembly`
+ *    里建好、图内只读，不要求图外写申报——合法形态，不是漏声明。
+ *
+ * **② 派生**（P3b 第一半）：refit 生效时，为每个被申报写的 AS 产一条
+ * `RgExternalMemoryBarrier`，锚点 = `desc.passes` 里**第一个** `asRead` 读它的 pass。
+ * build→ray query 这条的发射权已从 `RtAssembly` 切给图/执行器：消费者是图内 pass，锚点只有
+ * 图知道。掩码**不在这里重抄**——直接取 `OffGraphSync::syncUsageMasks` 的
+ * `asBuildWrite` / `computeReadAs` 两档（唯一来源；本模块在 rlscene，向下 import rlgfx 合法，
+ * 反向才是禁止的）。
+ *
+ * 为什么校验与派生同一函数：两者要的恰好是同一次扫描（读者是谁、申报写没写）。拆成两个函数
+ * 会出现「检查说行、派生却找到 0 个读者」这种只有一半信息的状态，而那种状态正是要防的。
+ *
+ * 🔴 只覆盖 AS 写这一格；buffer/image/AS 的完整期望账本是 P3a2c。
  *
  * @param desc 终图声明（featureCompile 之后、compileRenderGraph 之前）
  * @param offGraphWork 目录声明的图外工作（不按 active 过滤，与装配产物同源）
  * @param activeFeatures 本次解析的生效特性 id
- * @return 空值 = 覆盖成立；否则结构化拒绝（anchor = AS 名，消息点名缺的是哪一边）
+ * @return 交给 compileRenderGraph 的外部内存屏障（静态 AS 档 = 空）；失败 = 结构化拒绝
+ *         （anchor = AS 名，消息点名缺的是哪一边）
  */
-std::optional<RgRefusal> checkAccelerationStructureCoverage(const RgGraphDesc& desc,
-	std::span<const RgOffGraphWorkDecl> offGraphWork,
+std::expected<std::vector<RgExternalMemoryBarrier>, RgRefusal> planAccelerationStructureWrites(
+	const RgGraphDesc& desc, std::span<const RgOffGraphWorkDecl> offGraphWork,
 	std::span<const std::string> activeFeatures) {
 	const bool refitActive = std::ranges::any_of(activeFeatures,
 		[](const std::string& id) { return id == "rtgi.dynamic_tlas"; });
+	std::vector<RgExternalMemoryBarrier> barriers;
 	for (const RgAttachmentDesc& att : desc.attachments) {
 		if (att.kind != RgAttachmentKind::accelerationStructure)
 			continue;
-		const size_t readers = static_cast<size_t>(std::ranges::count_if(desc.passes,
-			[&](const RgPassDesc& pass) {
-				return std::ranges::any_of(pass.inputs, [&](const RgPassAttachment& in) {
-					return in.attachment == att.name && in.usage == RgUsage::asRead;
-				});
-			}));
-		if (readers == 0)
-			return RgRefusal{.code = RgRefusalCode::missingRole, .feature = att.name,
-				.anchor = att.name,
+		const RgPassDesc* firstReader = firstAsReadPass(desc, att.name);
+		if (firstReader == nullptr)
+			return std::unexpected(RgRefusal{.code = RgRefusalCode::missingRole,
+				.feature = att.name, .anchor = att.name,
 				.message = fmt::format("AS 附件 '{}' 已声明，但图里没有任何 pass 以 asRead 读它"
 					"（声明了却没人读 = 悬空声明；给消费者加 asRead 输入，或删掉这枚附件）",
-					att.name)};
+					att.name)});
 		if (!refitActive)
-			continue;  // 静态 resident AS：启动期建好、图内只读，合法形态（见函数头 ②）
-		const auto work = std::ranges::find_if(offGraphWork,
-			[](const RgOffGraphWorkDecl& decl) { return decl.name == kWorkTlasRefit; });
-		const bool declaredAsWrite = work != offGraphWork.end()
-			&& std::ranges::any_of(work->writes, [&](const RgOffGraphResourceUse& use) {
-				return use.resource == att.name && use.usage == RgUsage::asBuildWrite;
-			});
-		if (!declaredAsWrite)
-			return RgRefusal{.code = RgRefusalCode::missingRole,
+			continue;  // 静态 resident AS：启动期建好、图内只读，不产帧内屏障（见函数头 ①）
+		if (!refitDeclaresAsWrite(offGraphWork, att.name))
+			return std::unexpected(RgRefusal{.code = RgRefusalCode::missingRole,
 				.feature = "rtgi.dynamic_tlas", .anchor = att.name,
 				.message = fmt::format("AS '{}' 有图内 asRead 读者，且 'rtgi.dynamic_tlas' 生效"
 					"（逐帧 refit 重建它），但图外申报 '{}' 的 writes 里没有 '{}/asBuildWrite'"
 					"（声明与图不一致；不做逐帧 refit 就关掉 dynamic_tlas，它会退回静态 resident）",
-					att.name, kWorkTlasRefit, att.name)};
+					att.name, kWorkTlasRefit, att.name)});
+		barriers.push_back(asBuildToReadBarrier(att.name, firstReader->name));
 	}
-	return std::nullopt;
+	return barriers;
 }
 
 /** highlight 装饰失败的完整启动文案已随旧配方退场（T9b）：highlight 现在由 compileFeatures
@@ -247,15 +293,18 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	const RgResidency residency = applyRuntimeVariantStates(desc,
 		featureCompile.resolution.activeFeatures, context.diagnosticsPicking);
 
-	// P3a2b 第一刀：AS 写声明的覆盖预言机（启动期半边；帧末半边在 Renderer::offGraphEndFrame）。
-	// 放在 compileRenderGraph 之前：声明与图不自洽时先给结构化拒绝，不让它漂成编译错误。
+	// P3a2b 第一刀 + P3b 第一半：AS 写声明的覆盖预言机与图内屏障派生（帧末半边在
+	// Renderer::offGraphEndFrame）。放在 compileRenderGraph 之前：声明与图不自洽时先给
+	// 结构化拒绝，不让它漂成编译错误；派生出的屏障随图编译进 pass 计划。
 	std::vector<RgOffGraphWorkDecl> offGraphWork = offGraphWorkDecls(context.catalog);
-	if (auto refusal = checkAccelerationStructureCoverage(desc, offGraphWork,
-			featureCompile.resolution.activeFeatures))
-		return std::unexpected(std::move(*refusal));
+	auto externalMemoryBarriers = planAccelerationStructureWrites(desc, offGraphWork,
+		featureCompile.resolution.activeFeatures);
+	if (!externalMemoryBarriers)
+		return std::unexpected(std::move(externalMemoryBarriers.error()));
 
 	const GraphFlags flags = flagsFromApplied(featureCompile.applied);
-	auto compiledGraph = compileRenderGraph(desc, featureCompile.externalConsumers);
+	auto compiledGraph = compileRenderGraph(desc, featureCompile.externalConsumers,
+		*externalMemoryBarriers);
 	if (!compiledGraph)
 		return std::unexpected(compileRefused(compiledGraph.error()));
 

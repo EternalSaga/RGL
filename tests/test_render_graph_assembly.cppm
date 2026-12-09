@@ -19,7 +19,8 @@ import render_graph_features;
 import render_graph_assembly;
 import runtime_config;
 import shadow_config;
-import offgraph_contract;     // kWorkTlasRefit（P3a2b 启动检查的申报名）
+import offgraph_contract;     // kWorkTlasRefit / kSceneTlasResourceName
+import offgraph_sync;         // syncUsageMasks：图屏障掩码与模块词表同源的独立见证
 import pass_vocabulary;       // 两张 buffer 附件的契约名（注册表入口由 render_graph 导出）
 
 namespace RGL {
@@ -115,6 +116,32 @@ size_t asReadCount(const RgGraphDesc& desc, std::string_view name) {
 		for (const RgPassAttachment& in : pass.inputs)
 			if (in.attachment == name && in.usage == RgUsage::asRead)
 				++n;
+	return n;
+}
+
+/** 第一个以 `asRead` 读某 AS 的 pass 名（测试侧自建反查；空 = 没有读者）。 */
+std::string_view firstAsReadPass(const RgGraphDesc& desc, std::string_view name) {
+	for (const RgPassDesc& pass : desc.passes)
+		for (const RgPassAttachment& in : pass.inputs)
+			if (in.attachment == name && in.usage == RgUsage::asRead)
+				return pass.name;
+	return {};
+}
+
+/** 编译产物里某 pass 的内存屏障计划（找不到 pass = nullptr）。 */
+const RgMemoryBarrierPlan* memoryBarrierOf(const CompiledRenderGraph& graph,
+	std::string_view passName) {
+	for (const RgPassPlan& pass : graph.passes)
+		if (pass.name == passName)
+			return pass.memoryBarriers.empty() ? nullptr : &pass.memoryBarriers.front();
+	return nullptr;
+}
+
+/** 全图内存屏障总条数（"只此一条" / "一条都没有" 的判据）。 */
+size_t memoryBarrierTotal(const CompiledRenderGraph& graph) {
+	size_t n = 0;
+	for (const RgPassPlan& pass : graph.passes)
+		n += pass.memoryBarriers.size();
 	return n;
 }
 
@@ -390,6 +417,46 @@ TEST_CASE("P3a2b assembly：AS 附件零读者 → 拒绝（悬空声明，不�
 	CHECK(assembled.error().message.find(std::string{kSceneTlasResourceName})
 		!= std::string::npos);
 	CHECK(assembled.error().message.find("asRead") != std::string::npos);
+}
+
+// ── P3b 第一半：AS build→图内读者 的 barrier 发射权切给图/执行器 ──
+// 判据 = 「dynamic_tlas 生效 ⟹ 首个 asRead 读者 pass 上恰有一条 build→ray query 内存屏障，
+// 掩码与 OffGraphSync 词表逐位相同」∧「不生效 = 一条都不加」∧「插错 pass = 红」。
+
+TEST_CASE("P3b assembly：dynamic_tlas 生效 → 首个 AS 读者 pass 前有 build→ray query 内存屏障") {
+	registerAccelerationStructure(kSceneTlasResourceName);
+	const auto context = makeContext(refitRuntime(), ShadowConfig{});
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE(assembled.has_value());
+
+	// 锚点 = 图里第一个 asRead 读 scene_tlas 的 pass（测试侧自己反查）。
+	const std::string_view reader = firstAsReadPass(assembled->desc, kSceneTlasResourceName);
+	REQUIRE_FALSE(reader.empty());
+	const RgMemoryBarrierPlan* plan = memoryBarrierOf(assembled->graph, reader);
+	REQUIRE(plan != nullptr);  // 落在**首个**读者上（插到后面的读者 = 这里红）
+	CHECK(memoryBarrierTotal(assembled->graph) == 1);  // 只此一条，没有多发
+
+	// 掩码 = OffGraphSync 的同一来源（图侧没有第二份字面量可漂）。
+	const RgSyncMasks build = syncUsageMasks(RgSyncUsage::asBuildWrite);
+	const RgSyncMasks read = syncUsageMasks(RgSyncUsage::computeReadAs);
+	CHECK(plan->srcStage == build.stage);
+	CHECK(plan->srcAccess == build.access);
+	CHECK(plan->dstStage == read.stage);
+	CHECK(plan->dstAccess == read.access);
+	CHECK_FALSE(plan->reason.empty());  // 归因名非空（帧末对账/日志指路用）
+}
+
+TEST_CASE("P3b assembly：dynamic_tlas 不生效（静态 resident AS）→ 不产帧内屏障") {
+	registerAccelerationStructure(kSceneTlasResourceName);
+	RuntimeConfig runtime = baseRuntime();
+	runtime.rtgiEnabled = true;
+	runtime.rtgiRealtime = true;  // dynamic_tlas 保持出厂 false
+	const auto context = makeContext(runtime, ShadowConfig{});
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE(assembled.has_value());
+	// 阳性：AS 真的在图里被读——否则"零屏障"可能是"根本没有 AS"。
+	CHECK(asReadCount(assembled->desc, kSceneTlasResourceName) > 0);
+	CHECK(memoryBarrierTotal(assembled->graph) == 0);
 }
 
 }  // namespace RGL

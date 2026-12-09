@@ -92,25 +92,27 @@ std::optional<bool> Renderer::offGraphGateActive(
 namespace {
 
 /**
- * P3a2b 第一刀：AS 写的**发射覆盖**（帧末半边，与启动期 `checkAccelerationStructureCoverage`
- * 配对）。
+ * P3a2b 第一刀 → P3b 第一半：AS 写的**发射覆盖**（帧末半边，与启动期
+ * `planAccelerationStructureWrites` 配对）。
  *
- * 判据：申报表里有 `rtgi_tlas_refit` 且它写 `scene_tlas/asBuildWrite` 时，本帧至少要发过一条
- * build→消费者的边（compute 读或 copy 读）。两条边都归 `recordTlasBuild`，它早退（帧槽没备好）
- * 时全为 0 ⟹ 这里点名「声明了却没发」；与 `checkEmission` 的逐边读数互补：那条说哪条边少发，
- * 这条说声明本身没被兑现。
+ * 判据：申报表里有 `rtgi_tlas_refit` 且它写 `scene_tlas/asBuildWrite` 时，本帧必须
+ * ① `tlasBuildToCopy` 发过（= 构建命令真的录了；`recordTlasBuild` 早退时它是 0），且
+ * ② 执行器发过图计划里的 build→ray query 内存屏障（`graphMemoryBarriers`，P3b 起这条
+ * 发射权归图，`OffGraphSync` 的账里不再有它）。任一为 0 ⟹ 点名「声明了却没兑现」；
+ * 与 `checkEmission` 的逐边读数互补：那条说哪条边少发，这条说声明本身没被兑现。
  *
  * 调用方负责门位（`tlasRefit == nullptr` = 静态 AS / 门关，不申报也不调度，直接不调本函数）。
  * 抽成自由函数是为了让 `offGraphEndFrame` 的认知复杂度留在红线内（同
  * `vkrenderer_offgraph.cppm` 的 `evssmWarnOnce` 先例），判据一条没挪。
  *
- * 🔴 只覆盖 AS 写这一格；buffer/image/AS 的完整期望账本是 P3a2c（发射权切换是 P3b）。
+ * 🔴 只覆盖 AS 写这一格；buffer/image/AS 的完整期望账本是 P3a2c。
  *
  * @param activeDecls 本帧在册的图外工作申报（规范序）
  * @param sync 本帧发射账（只读取数，不改计数语义）
+ * @param graphMemoryBarriers 本帧执行器发出的图内存屏障条数（`recordPassLoop` 的读数）
  */
 void checkAsWriteEmission(const std::vector<RgOffGraphWorkDecl>& activeDecls,
-	const OffGraphSync& sync) {
+	const OffGraphSync& sync, uint32_t graphMemoryBarriers) {
 	const auto refit = std::ranges::find_if(activeDecls,
 		[](const RgOffGraphWorkDecl& decl) { return decl.name == kWorkTlasRefit; });
 	const bool declaresAsWrite = refit != activeDecls.end()
@@ -119,13 +121,13 @@ void checkAsWriteEmission(const std::vector<RgOffGraphWorkDecl>& activeDecls,
 		});
 	if (!declaresAsWrite)
 		return;
-	if (asWriteCovered(sync.emitted(RgSyncEdgeId::tlasBuildToCompute),
-			sync.emitted(RgSyncEdgeId::tlasBuildToCopy)))
+	if (asWriteCovered(sync.emitted(RgSyncEdgeId::tlasBuildToCopy), graphMemoryBarriers))
 		return;
 	reportOffGraphViolation(Error{ErrorCode::RenderGraphInvalid, fmt::format(
-		"off-graph contract: 申报了 '{}/asBuildWrite'，但本帧一条 AS build→读/拷贝边都没发"
-		"（tlas_build_to_compute=0、tlas_build_to_copy=0；recordTlasBuild 早退？）",
-		kSceneTlasResourceName)});
+		"off-graph contract: 申报了 '{}/asBuildWrite'，但本帧 AS build 的后继没有兑现"
+		"（tlas_build_to_copy={}、图内 build→ray query 内存屏障={}；recordTlasBuild 早退？"
+		"还是图计划没发？）", kSceneTlasResourceName,
+		sync.emitted(RgSyncEdgeId::tlasBuildToCopy), graphMemoryBarriers)});
 }
 
 }  // namespace
@@ -190,11 +192,13 @@ void Renderer::offGraphEndFrame(const FrameDrawList& list) {
 	if (auto r = offGraphSync.checkEmission(std::span<const bool>{syncActive}); !r)
 		reportOffGraphViolation(r.error());
 
-	// P3a2b 第一刀：AS 写的发射覆盖（声明与发射缺一边就出声）。启动期那一半在 rlscene
-	// （`checkAccelerationStructureCoverage`）；`tlasRefit == nullptr`（静态 AS / 门关）
-	// 不申报也不调度 ⟹ 跳过、不误报。判据本体在 `checkAsWriteEmission`（文件头匿名 namespace）。
+	// P3a2b 第一刀 → P3b 第一半：AS 写的发射覆盖（声明与发射缺一边就出声）。启动期那一半在
+	// rlscene（`planAccelerationStructureWrites`）；`tlasRefit == nullptr`（静态 AS / 门关）
+	// 不申报也不调度 ⟹ 跳过、不误报。判据本体在 `checkAsWriteEmission`（文件头匿名 namespace），
+	// 图屏障那一半的读数来自本帧 `recordPassLoop`（发射权已归图/执行器）。
 	if (tlasRefit != nullptr)
-		checkAsWriteEmission(offGraphWorks.activeDecls(), offGraphSync);
+		checkAsWriteEmission(offGraphWorks.activeDecls(), offGraphSync,
+			graphMemoryBarrierEmissions);
 }
 
 }  // namespace RGL

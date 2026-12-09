@@ -983,6 +983,13 @@ export class Renderer {
 	 * 只有一个实例这件事是判据的一部分：两个实例 = 帧末对账读的是另一本账。
 	 */
 	OffGraphSync& offGraphSync;
+	/**
+	 * P3b 第一半：本帧执行器实际发出的**图内存屏障**条数（`RgPassPlan::memoryBarriers`
+	 * 逐条计数）。帧末 `checkAsWriteEmission` 用它判「图计划真的发了」：AS build→ray query
+	 * 那条的发射权已从 `RtAssembly` 切给图/执行器，`OffGraphSync` 的发射账再也看不到它，
+	 * 覆盖判据的这一半必须由执行器自己的读数供给。每帧由 `recordPassLoop` 首行清零、逐 pass 累加。
+	 */
+	uint32_t graphMemoryBarrierEmissions = 0;
 	/** 批 9.5 补：首帧补打一次显存统计（`vma[first_frame]`）。动机 = IzbShadow /
 	 *  EvssmShadow 均首帧懒构造，而 `logStartupBaseline` 在帧循环之前 ⟹ `vma[startup]`
 	 *  不含这两个模块的资源（实测开/关 EVSSM 档的 startup 统计逐字节相同）。

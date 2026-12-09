@@ -592,18 +592,20 @@ export class RtAssembly {
 	 * 逐帧 refit 的 **GPU 半边**：对**同一句柄**录一次 `buildAccelerationStructuresKHR`
 	 * （门 `rtgi.dynamic_tlas`；**不 submit、不 wait**——它录进的是本帧主命令缓冲）。
 	 *
-	 * 四条 barrier + 一条 AS copy 全部经 `OffGraphSync` 发射/记账（申报即发射，帧末按
-	 * `expectedPerFrame` 对账；C2a 在原来三条之后补了④⑤）：
+	 * 模块发**四条** barrier + 一条 AS copy，全部经 `OffGraphSync` 发射/记账（申报即发射，
+	 * 帧末按 `expectedPerFrame` 对账）：
 	 *  1. `tlasInstancesHostToBuild`（Host/HostWrite → AS_BUILD/ShaderRead）——实例数组是 host
 	 *     直写的，而 build 读它属于"other input buffers"那一档（`accelstructures.adoc`：
      *     `GeometryInstancesDataKHR::data` 的访问要用 AS_BUILD 阶段 + `SHADER_READ`）；
 	 *  2. `tlasScratchPriorToBuild`（AS_BUILD/R|W → AS_BUILD/R|W）——scratch 与 dst AS 的跨帧复用；
-	 *  3. `tlasBuildToCompute`（AS_BUILD/AS_WRITE → CS/AS_READ）——建完对 ray query 可见，
-	 *     掩码与启动期那条 `emitBuildBarrier(→CS/AS_READ)` 逐位同形；
-	 *  4. `tlasBuildToCopy`（AS_BUILD/AS_WRITE → AllCommands/AS_READ）——clone 读的是**本帧**主 TLAS；
-	 *  5. `tlasCopyToCompute`（AllCommands/AS_WRITE → CS/AS_READ）——clone 写的前一枚对后续 ray query
+	 *  3. `tlasBuildToCopy`（AS_BUILD/AS_WRITE → AllCommands/AS_READ）——clone 读的是**本帧**主 TLAS；
+	 *  4. `tlasCopyToCompute`（AllCommands/AS_WRITE → CS/AS_READ）——clone 写的前一枚对后续 ray query
 	 *     可见。copy 侧阶段用 AllCommands 而非 AS_COPY：后者要 rayTracingMaintenance1（本机没有）。
-	 * 命令流因此从 3 barrier + 1 build = 4 条变成再加 2 barrier + 1 copy = 7 条（见发射点）。
+	 * 🔴 **build→ray query 那条不归本模块**（P3b 第一半，发射权已切给图/执行器）：消费者是图内
+	 * 首个 `scene_tlas/asRead` 读者 pass，只有图知道它在哪；图产 `RgMemoryBarrierPlan`
+	 * （AS_BUILD/AS_WRITE → CS/AS_READ，掩码直接取 `syncUsageMasks` 同一来源），执行器发。
+	 * 本模块保留的是那条命令**内部**的序（build / copy 之间图插不进去）。
+	 * 命令流因此 = 2 barrier + build + barrier + copy + barrier = 6 条（见发射点）。
 	 *
 	 * 🔴 **`mode = eBuild` 而不是 `eUpdate`**，三条理由缺一不可：
 	 *  - `eUpdate` 要求**上一次构建**带 `eAllowUpdate` 位，而 `buildTlas` 只给了 `ePreferFastTrace`

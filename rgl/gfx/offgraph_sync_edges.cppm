@@ -263,7 +263,9 @@ constexpr std::array<RgSyncEdgeDesc, static_cast<size_t>(RgSyncEdgeId::count)> k
 		.dst = RgSyncUsage::graphicsRead,
 		.gate = RgSyncGate::meshlet,
 	},
-	// ===== 以下 3 条 = TLAS 逐帧 refit（门 `rtgi.dynamic_tlas`）=====
+	// ===== 以下 2 条 = TLAS 逐帧 refit（门 `rtgi.dynamic_tlas`）=====
+	// ⚠ build→ray query 那条已切给图（P3b 第一半）：执行器按 `RgPassPlan::memoryBarriers`
+	// 在首个 asRead 读者 pass 前发，本表不再有它（也没有第二份发射点 = 双发）。
 	// ① host 直写的实例数组 → AS 构建读它。🔴 **为什么是无句柄执行序而不是 buffer 档**：buffer 档
 	// 的 `emit` 走 `VK_WHOLE_SIZE`，而这里要挡的**汇**不只有那块 buffer——构建同时读实例数组、
 	// scratch、并写 dst AS，三种资源一条 barrier 挡不住三个句柄；给一条全局序（src 只有 Host/HostWrite
@@ -287,17 +289,8 @@ constexpr std::array<RgSyncEdgeDesc, static_cast<size_t>(RgSyncEdgeId::count)> k
 		.dst = RgSyncUsage::asBuildReadWrite,
 		.gate = RgSyncGate::tlasRefit,
 	},
-	// ③ 本帧构建写 TLAS → 同一条命令缓冲里后面的 `rtgi_trace` 读它。掩码对与启动期那条
-	// `emitBuildBarrier(→CS/AS_READ)` 逐位同形（那边不进账：启动期一次性，帧末对账没有它的位置）。
-	RgSyncEdgeDesc{
-		.name = "tlas_build_to_compute",
-		.scope = RgSyncScope::executionOrder,
-		.src = RgSyncUsage::asBuildWrite,
-		.dst = RgSyncUsage::computeReadAs,
-		.gate = RgSyncGate::tlasRefit,
-	},
 	// ===== 以下 2 条 = C2a previous TLAS copy ring（同门 `tlasRefit`）=====
-	// ④ 本帧 build 写主 TLAS → copy 读它。缺它 = clone 可能拿到上一帧的内容，而 copy
+	// ③ 本帧 build 写主 TLAS → copy 读它。缺它 = clone 可能拿到上一帧的内容，而 copy
 	//    是 API 命令、VVL 不一定报，症状是"上一帧几何查不到"却毫无提示。
 	RgSyncEdgeDesc{
 		.name = "tlas_build_to_copy",
@@ -306,7 +299,7 @@ constexpr std::array<RgSyncEdgeDesc, static_cast<size_t>(RgSyncEdgeId::count)> k
 		.dst = RgSyncUsage::asCopyRead,
 		.gate = RgSyncGate::tlasRefit,
 	},
-	// ⑤ copy 写 previous 槽 → 后续 ray query 读它。C2a 没有消费者，但账必须先对：
+	// ④ copy 写 previous 槽 → 后续 ray query 读它。C2a 没有消费者，但账必须先对：
 	//    否则 C2b 接上 g_prevTlas 时读到的是一条不存在的依赖，画面照常、只是 DI 纠正静默用旧几何。
 	RgSyncEdgeDesc{
 		.name = "tlas_copy_to_compute",

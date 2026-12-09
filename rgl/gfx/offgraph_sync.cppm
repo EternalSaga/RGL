@@ -207,21 +207,22 @@ export enum class RgSyncEdgeId : uint8_t {
 	meshletSceneCopyToCompute, ///< (b) scene data 拷入 → compute 读（条件发射，门位口径见 `RgSyncGate::meshlet`）
 	meshletVisiblePriorToWrite,///< (c) 标志表写前依赖：上一帧图形读 + compute 写 → 本帧 compute 写（WAR/WAW）
 	meshletVisibleWriteToMesh, ///< 标志表 compute 写 → mesh shader 读（缺它 = 边界簇闪烁 + BUFFER_SYNC hazard）
-	// —— 以下 3 条 = TLAS 逐帧 refit（门 `rtgi.dynamic_tlas`）。序号沿用 `RtAssembly::recordTlasBuild`
-	// 里的 ①②③ 注释，红了能直接对着那段读。🔴 hazard 派生**结构性看不见**这三条（反射的收录面只有
+	// —— 以下 2 条 = TLAS 逐帧 refit（门 `rtgi.dynamic_tlas`）。序号沿用 `RtAssembly::recordTlasBuild`
+	// 里的 ①② 注释，红了能直接对着那段读。🔴 hazard 派生**结构性看不见**这两条（反射的收录面只有
 	// `*.comp.slang` 的入口参数，而 AS 构建是 API 命令、实例数组不是任何 shader 的 binding）⟹
 	// 它们只由 `expectedPerFrame` 的应发次数守。先例同族 = cull/izb 的无句柄执行序那几条。
+	// ⚠ 「本帧构建写 TLAS → compute 里 ray query 读它」那条**不在这里**：P3b 第一半起它的
+	// 发射权归图/执行器（`RgMemoryBarrierPlan`，图知道首个 asRead 读者是谁），不再是一条图外边。
 	tlasInstancesHostToBuild,  ///< ① host 直写实例数组 → AS 构建读它（无句柄：见边表行注释）
 	tlasScratchPriorToBuild,   ///< ② 跨帧 scratch / dst AS 复用：上一帧构建的读写 → 本帧构建
-	tlasBuildToCompute,        ///< ③ 本帧构建写 TLAS → compute 里 ray query 读它
 	// —— 以下 2 条 = 骨骼动画 C2a previous TLAS copy ring（门 `rtgi.dynamic_tlas`，与 TLAS refit 同门）——
 	// 本帧 build 完立刻 clone 一份进 `previous[frameSlot]`，供下一帧/本帧后续 ray query 读。
 	// 🔴 两条**都是 executionOrder**：一次 AS copy 同时碰 src（主 TLAS）与 dst（previous 槽）
 	// 两枚不同 AS，buffer 档给不出唯一句柄；src 掩码本身很窄（AllCommands/AS_READ 或 AS_WRITE），
 	// 全局执行序不比真实访问宽。hazard 派生结构性看不见它们（copy 是 API 命令，不是 shader binding），
-	// 只由 expectedPerFrame = 1/1 守（同 TLAS 那三条的口径）。
-	tlasBuildToCopy,           ///< ④ 本帧 TLAS 构建写 → AS copy 读 src（缺它 = clone 读到上一帧内容）
-	tlasCopyToCompute,         ///< ⑤ AS copy 写 previous 槽 → compute 里 ray query 读它（C2a 暂无读者，账先对）
+	// 只由 expectedPerFrame = 1/1 守（同上两条的口径）。
+	tlasBuildToCopy,           ///< ③ 本帧 TLAS 构建写 → AS copy 读 src（缺它 = clone 读到上一帧内容）
+	tlasCopyToCompute,         ///< ④ AS copy 写 previous 槽 → compute 里 ray query 读它（C2a 暂无读者，账先对）
 	// —— 以下 3 条 = 骨骼动画 C1 动态 BLAS refit（门 `animation.enabled && rtgi.dynamic_tlas`）。
 	// 与 TLAS 那三条同型，但**资源与队列序不同**：这里挡的是 host 写的 12B/顶点 position buffer
 	// → per-instance BLAS 的 UPDATE 构建 → 后续 TLAS 构建 / ray query。三条都在帧首段录，
@@ -350,18 +351,26 @@ export std::span<const RgAttachmentSyncEdge> attachmentSyncEdges();
 export std::expected<RgSyncEdgeId, Error> checkAttachmentSyncEdge(std::string_view name);
 
 /**
- * AS 写覆盖的**纯判据**（P3a2b 第一刀）：一条 AS 构建写要算"真发过"，至少得有一条
- * build→消费者的边（compute 读 **或** copy 读）。两个都是 0 = 构建命令没发，或发了却没接边。
+ * AS 写覆盖的**纯判据**（P3a2b 第一刀 → P3b 第一半改用语义）：一条 AS 构建写要算
+ * "真发过"，必须**两个半边都在**：
+ *  - `buildToCopy > 0` = 构建命令真的录了（`tlasBuildToCopy` 紧跟在 build 之后；模块早退时
+ *    它是 0）。它是"build 发生过"的证据，不是这条屏障本身；
+ *  - `graphMemoryBarriers > 0` = 图产的那条 build→ray query 内存屏障真的被执行器发了
+ *    （P3b 起发射权归图，`OffGraphSync` 的账里已经看不到它）。
  *
- * 参数是**取数**（`OffGraphSync::emitted(edge)` 的读数），判据本身零设备、零全局状态：
- * Renderer 只负责取数与出声，判断住在这里才可单测（帧末那段要 `Renderer`，没有设备起不来）。
- * 只覆盖 AS 写这一格；buffer/image 的完整期望账本是 P3a2c。
- * @param buildToCompute `RgSyncEdgeId::tlasBuildToCompute` 本帧实发次数
- * @param buildToCopy    `RgSyncEdgeId::tlasBuildToCopy` 本帧实发次数
- * @return true = 至少一条 AS build 后继边发过
+ * 为什么是"与"而不是旧的"或"：两个半边各挡一种失效，任一单独成立都不够——
+ * 只 build 不挡读 = ray query 读到未完成的 AS；只有图计划而没有 build = 屏障挡了个空气
+ * （计划是静态的，不管构建有没有发生）。旧判据把 build→compute 当图外边，所以能用"或"。
+ *
+ * 参数是**取数**（`OffGraphSync::emitted(edge)` 与执行器的图屏障计数），判据本身零设备、
+ * 零全局状态：Renderer 只负责取数与出声，判断住在这里才可单测。只覆盖 AS 写这一格；
+ * buffer/image 的完整期望账本是 P3a2c。
+ * @param buildToCopy        `RgSyncEdgeId::tlasBuildToCopy` 本帧实发次数
+ * @param graphMemoryBarriers 本帧执行器发出的图内存屏障条数（`RgPassPlan::memoryBarriers`）
+ * @return true = build 发生过 **且** 图那条 build→读屏障真发过
  */
-export constexpr bool asWriteCovered(uint32_t buildToCompute, uint32_t buildToCopy) {
-	return buildToCompute > 0 || buildToCopy > 0;
+export constexpr bool asWriteCovered(uint32_t buildToCopy, uint32_t graphMemoryBarriers) {
+	return buildToCopy > 0 && graphMemoryBarriers > 0;
 }
 
 /**

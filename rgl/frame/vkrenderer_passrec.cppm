@@ -159,6 +159,31 @@ struct SlotResolver {
 			layouts[plan.attachment] = plan.newLayout;
 	}
 	/**
+	 * 物化 + 发射本 pass 的**全局内存屏障**（全部条目装进一个 DependencyInfo）。
+	 *
+	 * 与 `emitBarriers` 同为「计划 → 命令」的物化点，区别 = 没有句柄要解析：四个掩码原样
+	 * 搬进 `vk::MemoryBarrier2`（非 image / 非 buffer，执行器不解释资源名）。调用序固定为
+	 * `emitBarriers` **之后**（理由 → `RgPassPlan::memoryBarriers` 注释）。
+	 * @param barriers 本 pass 的内存屏障计划（空 = 零命令）
+	 */
+	void emitMemoryBarriers(std::span<const RgMemoryBarrierPlan> barriers) {
+		if (barriers.empty()) return;
+		std::vector<vk::MemoryBarrier2> materialized;
+		materialized.reserve(barriers.size());
+		for (const auto& plan : barriers) {
+			vk::MemoryBarrier2 barrier{};
+			barrier.srcStageMask = plan.srcStage;
+			barrier.srcAccessMask = plan.srcAccess;
+			barrier.dstStageMask = plan.dstStage;
+			barrier.dstAccessMask = plan.dstAccess;
+			materialized.push_back(barrier);
+		}
+		vk::DependencyInfo depInfo;
+		depInfo.setMemoryBarriers(materialized);
+		cmd.pipelineBarrier2(depInfo);
+		profilerAddCommands(1);  // 一次调用恰发 1 条 vkCmdPipelineBarrier2（多条屏障合并在内）
+	}
+	/**
 	 * ⑫ 帧末 present 转换（图派生 plan + **按追踪布局补上真实末次访问**）。
 	 *
 	 * 🔴 为什么要补：帧内捕获（⑪.5）会把后缓冲推进到 TransferSrcOptimal 并留下一次
@@ -506,6 +531,8 @@ void Renderer::recordComputePass(vk::raii::CommandBuffer& cmd, const RgPassPlan&
 // 编译图，手写布局转换清零。
 void Renderer::recordPassLoop(vk::raii::CommandBuffer& cmd,
 	const FrameDrawList& list, uint32_t frameSlot, SlotResolver& slots) {
+	// P3b：本帧图内存屏障读数清零（紧接本函数之后的 offGraphEndFrame 消费它）。
+	graphMemoryBarrierEmissions = 0;
 	// 批 9.5：CPU 侧逐 pass zone（GPU 侧 9.2 早有同名时间戳，CPU 侧此前整块无计时）。
 	// label 直接复用 pass.name（RgPassPlan.name 是 std::string，活在编译图里 ≥ dump，满足
 	// ZoneRecord.name 生命周期要求）→ 热循环零分配零字符串构造，profiler 关时只多一次分支。
@@ -519,6 +546,10 @@ void Renderer::recordPassLoop(vk::raii::CommandBuffer& cmd,
 		offGraph.advanceTo(offGraph.beforePassPhase(passIndex));
 		gpuProfilerBegin(cmd, pass.name);  // Phase 9.2：pass 时间戳（barrier 段计入）
 		slots.emitBarriers(pass.barriers);
+		// P3b：图计划的内存屏障（当前唯一客户 = AS build → 首个 ray query 读者 pass）。
+		// 固定排在图像 barrier 之后、pass 工作之前；条数进本帧读数供帧末覆盖判据。
+		slots.emitMemoryBarriers(pass.memoryBarriers);
+		graphMemoryBarrierEmissions += static_cast<uint32_t>(pass.memoryBarriers.size());
 		// 11.3-1d IZB 创建 sandwich（图外 compute，录在 deferred light pass 头部；
 		// 门关 = izbShadow 恒空，本调用零命令，判据全在方法体内）
 		izbLightPassPre(cmd, pass, list);

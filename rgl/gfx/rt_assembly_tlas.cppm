@@ -416,10 +416,12 @@ std::expected<void, Error> RtAssembly::updateTlasInstances(
  * 逐帧 refit 的 **GPU 半边**：对**同一句柄**录一次 `buildAccelerationStructuresKHR`
  * （`mode = eBuild`，理由见接口声明处）。不 submit、不 wait——它录进的是本帧主命令缓冲。
  *
- * 命令流（C2a 起）= barrier ×3 / build / barrier / AS-copy / barrier = 7 条，五条 barrier
- * 全经 `OffGraphSync` 发射并记账（申报即发射：忘发一条 ⟹ 帧末对账当场红，而不是等一次
- * 偶发的坏 TLAS）。新增的两条包围 clone：`tlasBuildToCopy` 保证 src 是本帧构建结果，
- * `tlasCopyToCompute` 保证 previous 槽对后续 ray query 可见（C2a 暂无读者，账先对）。
+ * 命令流（C2a 起，P3b 第一半后）= barrier ×2 / build / barrier / AS-copy / barrier = 6 条，
+ * 模块发**四条** barrier，全经 `OffGraphSync` 发射并记账（申报即发射：忘发一条 ⟹ 帧末对账
+ * 当场红，而不是等一次偶发的坏 TLAS）。包围 clone 的两条：`tlasBuildToCopy` 保证 src 是本帧
+ * 构建结果，`tlasCopyToCompute` 保证 previous 槽对后续 ray query 可见（C2a 暂无读者，账先对）。
+ * 🔴 build→ray query 那条不在这里：P3b 第一半把它的发射权切给图/执行器（图产
+ * `RgMemoryBarrierPlan`，在首个 `scene_tlas/asRead` 读者 pass 前发）。
  */
 void RtAssembly::recordTlasBuild(vk::raii::CommandBuffer& cmd, uint32_t frameSlot,
 	OffGraphSync& sync) {
@@ -455,12 +457,13 @@ void RtAssembly::recordTlasBuild(vk::raii::CommandBuffer& cmd, uint32_t frameSlo
 		range.primitiveCount = static_cast<uint32_t>(self.tlasWorldBySlot.size());  // = 实例个数
 		std::array<vk::AccelerationStructureBuildRangeInfoKHR const*, 1> ranges{&range};
 		cmd.buildAccelerationStructuresKHR(info, ranges);
-		// ④ 建完对 ray query 可见（同一命令缓冲里后面的 `rtgi_trace` 就是消费者）。
-		sync.emit(cmd, RgSyncEdgeId::tlasBuildToCompute);
-		// ⑤ C2a：本帧主 TLAS 的构建写 → clone 的 src 读。缺它 = clone 可能拿到上一帧内容，
+		// ③ 建完对 ray query 可见那条**不在这里**：P3b 第一半起发射权归图/执行器
+		//    （RgMemoryBarrierPlan 挂在首个 scene_tlas asRead 读者 pass 前）。模块发不出
+		//    "恰在读者之前"这条命令，也不再保留第二份发射点（双发）。
+		// ④ C2a：本帧主 TLAS 的构建写 → clone 的 src 读。缺它 = clone 可能拿到上一帧内容，
 		//    而 AS copy 是 API 命令、VVL 未必报，症状是"上一帧几何查不到"却毫无提示。
 		sync.emit(cmd, RgSyncEdgeId::tlasBuildToCopy);
-		// ⑥ clone 本体：本帧主 TLAS → previous[frameSlot]。mode=eClone 要求 dst 与 src
+		// ⑤ clone 本体：本帧主 TLAS → previous[frameSlot]。mode=eClone 要求 dst 与 src
 		//    同参数（两枚 previous 在 buildTlas 里按同 size / 同 type 建，见 createPreviousTlasRing）。
 		const uint32_t ringSlot = self.previousRing.slot(frameSlot);
 		vk::CopyAccelerationStructureInfoKHR copyInfo{};
@@ -468,7 +471,7 @@ void RtAssembly::recordTlasBuild(vk::raii::CommandBuffer& cmd, uint32_t frameSlo
 		copyInfo.dst = self.previousTlas[ringSlot]->acceleration;
 		copyInfo.mode = vk::CopyAccelerationStructureModeKHR::eClone;
 		cmd.copyAccelerationStructureKHR(copyInfo);
-		// ⑦ clone 写 previous 槽 → 同 CB 后续 ray query 读它。C2a 没有消费者，账仍要先对：
+		// ⑥ clone 写 previous 槽 → 同 CB 后续 ray query 读它。C2a 没有消费者，账仍要先对：
 		//    C2b 接 g_prevTlas 时若缺这条边，读到的是一条不存在的依赖，画面照常、DI 纠正用旧几何。
 		sync.emit(cmd, RgSyncEdgeId::tlasCopyToCompute);
 		if (!self.previousCopyLogged[frameSlot]) {
@@ -478,7 +481,7 @@ void RtAssembly::recordTlasBuild(vk::raii::CommandBuffer& cmd, uint32_t frameSlo
 					"（dst = previous[{}]，按帧槽轮换；C2a 暂无消费者）",
 					frameSlot, self.tlasAddress, self.previousRing.addresses[ringSlot], ringSlot);
 		}
-		// ⑧ 提交对账表：走到这里才说明"本帧这份矩阵真的被录进了一次构建命令"。
+		// ⑦ 提交对账表：走到这里才说明"本帧这份矩阵真的被录进了一次构建命令"。
 		//    🔴 **逐格覆盖、不换存储**：`RtgiTlasSnapshot::liveWorld` 指向这张表（对账读它），
 		//    换掉底层 buffer 就是悬空指针。尺寸相同由 `checkTlasInstanceSetStable` 保证
 		//    （集合相同 ⟹ 与启动那次同样稠密同长），这里再兜一道防止哪天上游被改松。

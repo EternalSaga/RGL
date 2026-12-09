@@ -668,23 +668,23 @@ std::expected<void, Error> compileOnePass(uint32_t passIdx, const RgGraphDesc& d
 
 /** compileRenderGraph 定义（接口注释见 render_graph.cppm）：五步 = ①registerAttachments ②逐 pass 编译（含 S2c 外部消费者注入）③④⑤历史完整性 / 帧末 present。 */
 std::expected<CompiledRenderGraph, Error> compileRenderGraph(
-	const RgGraphDesc& desc, std::span<const RgExternalConsumer> externalConsumers) {
+	const RgGraphDesc& desc, std::span<const RgExternalConsumer> externalConsumers,
+	std::span<const RgExternalMemoryBarrier> externalMemoryBarriers) {
 	CompileCtx ctx;
 	if (auto r = registerAttachments(desc, ctx); !r)
 		return std::unexpected(std::move(r).error());
 
-	// S2c：声明先整体校验一次（锚点唯一命中），再把每条声明归到它的锚点 pass 下标。
-	std::vector<uint32_t> externalAnchors;
-	if (!externalConsumers.empty()) {
-		auto anchors = validateExternalConsumers(desc, externalConsumers);
-		if (!anchors)
-			return std::unexpected(std::move(anchors).error());
-		externalAnchors = std::move(*anchors);
-	}
+	// S2c / P3b：两族外部声明各整体校验一次（锚点唯一命中），再按同序归到锚点 pass 下标。
+	auto anchors = resolveExternalAnchors(desc, externalConsumers, externalMemoryBarriers);
+	if (!anchors)
+		return std::unexpected(std::move(anchors).error());
 
 	for (uint32_t passIdx = 0; passIdx < desc.passes.size(); ++passIdx)
-		if (auto r = compileOnePass(passIdx, desc, externalConsumers, externalAnchors, ctx); !r)
+		if (auto r = compileOnePass(passIdx, desc, externalConsumers, anchors->consumers, ctx); !r)
 			return std::unexpected(std::move(r).error());
+
+	// P3b：内存屏障不参与布局链，pass 计划齐了再按锚点落盘（理由见 :external 的 helper 注释）。
+	injectExternalMemoryBarriers(ctx.graph, externalMemoryBarriers, anchors->memoryBarriers);
 
 	if (auto r = checkHistoryAttachmentsWritten(ctx); !r)
 		return std::unexpected(std::move(r).error());
