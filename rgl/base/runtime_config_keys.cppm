@@ -123,17 +123,17 @@ constexpr std::string_view kRuntimeKeys[]{
 	"rtgi.restir_history",
 	// 键 `rtgi.boiling_filter` / `rtgi.boiling_filter_strength` 已删除（2026-11-13）；如需再引入，
 	// 走新的自研判据（理由 → `RuntimeConfig` 里那条同名注）。
-	// NRD 形状去噪尾门（默认 false）。蕴含 rtgi.realtime（判点在 `computeFeatureActivation`，
-	// 不满足 = 启动期硬失败并点名）。全文 → `RuntimeConfig::rtgiNrdShape` 声明处
+	// denoise 形状去噪尾门（默认 false）。蕴含 rtgi.realtime（判点在 `computeFeatureActivation`，
+	// 不满足 = 启动期硬失败并点名）。全文 → `RuntimeConfig::rtgiDenoiseShape` 声明处
 	// （含"承载形状、不是 NRD 库"那条 🔴）。
-	"rtgi.nrd_shape",
+	"rtgi.denoise_shape",
 	// 降噪尾的 **6 枚可热载常数**（`rtgi.denoise` 块；债-204 起 spec 链与湿面滤波整条摘除，
 	// `confidence_extra_spec` / `wet_far_weight` / `wet_far_end` 三枚键随之删除）。
 	// 🔴 表形态块的键口径 =
 	// 表名一条 + `表.子键` 各一条（`rtgi.grid` 确立的那条），少一条 = 该子键在未知键 lint 的
 	// 射程外（下钻只认键表声明过的点分前缀）。四枚的语义/档位来历/值域 → `RtgiDenoiseTuning`
 	// 声明处；解析与拒绝 → `runtime_config_failfast.cppm::readRtgiDenoiseBlock`。
-	// ⚠ 本块**不受 `rtgi.nrd_shape` 管辖**：`sigma_luma` 走 à-trous，而它门关也在跑 ⟹
+	// ⚠ 本块**不受 `rtgi.denoise_shape` 管辖**：`sigma_luma` 走 à-trous，而它门关也在跑 ⟹
 	//   三枚门关逐位锚吃的是这五枚的默认值（改默认值 = 动锚；`hitdist_meter_scale` 与
 	//   `sigma_luma` 两枚例外——前者只在两条命中距离消费路上，后者走 à-trous 但出厂 1.0 逐位安全）。
 	"rtgi.denoise",
@@ -143,9 +143,9 @@ constexpr std::string_view kRuntimeKeys[]{
 	"rtgi.denoise.sigma_luma",
 	"rtgi.denoise.hitdist_meter_scale",
 	"rtgi.denoise.confidence_extra",
-	// 自研尾**分通道档**门（P2a，默认 false）；蕴含 nrd_shape + restir。
-	// 语义 → `RuntimeConfig::rtgiNrdSplitTail` 声明处；设计 → docs/denoiser_replay_plan.md §4。
-	"rtgi.nrd_split_tail",
+	// 自研尾**分通道档**门（P2a，默认 false）；蕴含 denoise_shape + restir。
+	// 语义 → `RuntimeConfig::rtgiDenoiseSplitTail` 声明处；设计 → docs/denoiser_replay_plan.md §4。
+	"rtgi.denoise_split_tail",
 	// ReSTIR DI 门（独立灯 buffer + 四条 pass + light.frag binding 57，默认 false）。
 	// 语义 → `RuntimeConfig::rtgiDi` 声明处；阶段计划 → docs/restir_di_plan.md。
 	"rtgi.di",
@@ -291,19 +291,41 @@ export void collectPresentKeys(const LuaTable& root, RuntimeKeyTrace& trace) {
 }
 
 /**
+ * 旧键 → 新键的迁移表（2026-12-09 `nrd` → `denoise` 改名；只登记**用户配置面**改过名的键）。
+ * 不做静默别名：命中的旧键由 lintUnknownRuntimeKeys 明确点名新名，解析器仍不读旧键。
+ * 纯函数、无日志依赖，测试直接钉映射（旧键两条 + 新键/未知键 nullopt）。
+ * @param key 配置里出现的键名
+ * @return 新键名；不是已改名的旧键则 nullopt
+ */
+std::optional<std::string_view> renamedRuntimeKey(std::string_view key) {
+	if (key == "rtgi.nrd_shape")
+		return "rtgi.denoise_shape";
+	if (key == "rtgi.nrd_split_tail")
+		return "rtgi.denoise_split_tail";
+	return std::nullopt;
+}
+
+/**
  * 未知键 lint（lintUnknownDiagnosticsKeys 同判据，债-11 + 债-129 第三刀）：present 里
  * 每个键过 isKnownRuntimeKey（顶层 = 前缀判据、点分名 = 精确成员，判据本体见该函数）。
  * 判据来自键表本身（= 解析器键名真相源），不另立名单——覆盖率护栏（测试）保证键表 ⊥
  * 解析器不会漂移，本函数因此只需查一张表。
+ * 已改名的旧键（renamedRuntimeKey 命中）单独出一条 error 级迁移提示，不再落到"拼错？"那句。
  * @param trace 解析期键轨迹
  */
 export void lintUnknownRuntimeKeys(const RuntimeKeyTrace& trace) {
 	auto* logger = RLLogger::getInstance();
 	if (!logger)
 		return;
-	for (const auto& key : trace.present)
+	for (const auto& key : trace.present) {
+		if (auto renamed = renamedRuntimeKey(key)) {
+			logger->error("runtime: 键 '{}' 已改名为 '{}'（nrd → denoise，2026-12-09）；"
+				"旧名不再读取，请更新配置", key, *renamed);
+			continue;
+		}
 		if (!isKnownRuntimeKey(key))
 			logger->warn("runtime: 未知键 '{}'（解析器不读它，拼错？已忽略）", key);
+	}
 }
 
 /** runtimeConfigKnownKeys 定义（接口注释见 runtime_config.cppm）。 */

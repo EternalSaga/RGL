@@ -133,7 +133,7 @@ if (v.debugOffset())      // → 产物里是 OpBranchConditional %false + 一�
 | `just build` | 绿（shader-dep / stride / style / doc 检查全 0 问题） |
 | `just test` | 1368 / 1368 通过（新增 2 例 = `test_shader_variants`） |
 | `just regress ab --start-frame 30` | A×B 跨构建 **逐位相同**（3+3 帧同哈希，0 像素差）——交付臂 |
-| 同上 + `--set rtgi.nrd_split_tail=false --set rtgi.denoise.wet_spec_filter=false` | 跨构建**逐位相同** —— 门关 / legacy 那一档（逐位臂） |
+| 同上 + `--set rtgi.denoise_split_tail=false --set rtgi.denoise.wet_spec_filter=false` | 跨构建**逐位相同** —— 门关 / legacy 那一档（逐位臂） |
 | SPIR-V 指令流 | meshlet 三臂 + unlit 臂 + rtgi 两枚逐位臂 = 指令多重集相同，差异只有独立 load 的先后与接口变量顺序 |
 | 变异（unlit 目标改特化 Lit） | `test_shader_variants` 正好红 1 条（§4） |
 | 变异（OFF 臂 σ 换运行时值） | 「B′ 产物面」的除法数关系红（这是该用例主要要拦的形态） |

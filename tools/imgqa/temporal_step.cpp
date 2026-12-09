@@ -123,12 +123,12 @@ StepRun captureStepRun(const std::string& dir, const std::string& name, const st
     o.renderScale = sp.renderScale;
     o.fsrTemporal = sp.fsrTemporal;
     o.fsrJitter = sp.fsrJitter;
-    // NRD 臂（`--nrd`）：N1 显式写 true；N0 显式写 false（交付默认自 2026-11-19 起已翻 true，
+    // NRD 臂（`--denoise`）：N1 显式写 true；N0 显式写 false（交付默认自 2026-11-19 起已翻 true，
     // 不能再靠"不写键 = 交付原值 false"——那样 N0 也带 NRD 尾，N0/N1 对比变成同一条臂）。
-    // ⚠ `nrd_split_tail` 蕴含 `nrd_shape`：N0 两扇门一起关，只关 shape = 启动期硬失败。
-    o.overrideRtgiNrdShape = sp.rtgiNrdShape;
-    o.overrideRtgiNrdShapeOff = sp.nrdArm && !sp.rtgiNrdShape;
-    o.overrideRtgiNrdSplitTailOff = sp.nrdArm && !sp.rtgiNrdShape;
+    // ⚠ `denoise_split_tail` 蕴含 `denoise_shape`：N0 两扇门一起关，只关 shape = 启动期硬失败。
+    o.overrideRtgiDenoiseShape = sp.rtgiDenoiseShape;
+    o.overrideRtgiDenoiseShapeOff = sp.denoiseArm && !sp.rtgiDenoiseShape;
+    o.overrideRtgiDenoiseSplitTailOff = sp.denoiseArm && !sp.rtgiDenoiseShape;
     makeProfile(dir, o);
 
     Engine eng(dir);
@@ -454,15 +454,15 @@ int emitStepVerdicts(const std::string& cameraName, double stepDist, int burst, 
 }  // namespace tmotion
 
 /**
- * `--fsr` / `--nrd` 的追加臂集分派（从 `cmdTemporalTailStep` 抽出：两个 bool + 嵌套 `if`
+ * `--fsr` / `--denoise` 的追加臂集分派（从 `cmdTemporalTailStep` 抽出：两个 bool + 嵌套 `if`
  * 把该函数的认知复杂度推到 22 > 15；抽出来之后两边各自都远低于线）。
  *
  * 退出码按**被测对象**分：FSR 用 TAA 刻度（`taaGuardsOk`），故 FSR 请求仍吃 `taaRc`；
- * NRD 自成一套守卫，只有 `--nrd` 时返回 `nrdRc`（否则 TAA 侧的历史遗留红会把 NRD 的有效
+ * NRD 自成一套守卫，只有 `--denoise` 时返回 `denoiseRc`（否则 TAA 侧的历史遗留红会把 NRD 的有效
  * 运行也标红）。
  */
 int runExtraStepArms(const std::string& dir, const BistroCam& from, const BistroCam& to,
-    int burst, int warm, double tau, int margin, bool fsr, bool nrd, bool taaGuardsOk, int taaRc)
+    int burst, int warm, double tau, int margin, bool fsr, bool denoise, bool taaGuardsOk, int taaRc)
 {
     int fsrRc = 0;
     if (fsr) {
@@ -471,23 +471,23 @@ int runExtraStepArms(const std::string& dir, const BistroCam& from, const Bistro
         if (runFsrStepArms(dir, from, to, burst, warm, tau, margin, taaGuardsOk) != 0)
             fsrRc = 1;
     }
-    int nrdRc = 0;
-    if (nrd) {
+    int denoiseRc = 0;
+    if (denoise) {
         // NRD 臂**不依赖** TAA 闭式锚（那是 TAA EMA 的刻度，不是 NRD 的）。它只依赖同一次
         // 阶跃的掩膜/收敛态与本臂自己的地板/激励守卫；TAA 锚红时打一行提示但**不**跳过——
         // 否则一次 TAA 侧的改动会把 NRD 量具一起关掉（两个被测对象不同轴）。
         if (!taaGuardsOk)
             std::printf("\n  ⚠ TAA 锚臂守卫红，但 NRD 臂不依赖 TAA 闭式锚 ⟹ 照跑；"
                         "NRD 读数只认自己的地板/激励守卫\n");
-        nrdRc = runNrdStepArms(dir, from, to, burst, warm, tau, margin);
+        denoiseRc = runDenoiseStepArms(dir, from, to, burst, warm, tau, margin);
     }
     if (fsr)
-        return (fsrRc == 0 && nrdRc == 0) ? taaRc : 1;
-    return nrdRc;
+        return (fsrRc == 0 && denoiseRc == 0) ? taaRc : 1;
+    return denoiseRc;
 }
 
 int cmdTemporalTailStep(const std::string& cameraName, double stepDist, int burst, int warm,
-    double tau, int margin, bool fsr, bool nrd)
+    double tau, int margin, bool fsr, bool denoise)
 {
     const BistroCam* base = nullptr;
     for (const BistroCam& c : kBistroCams)
@@ -554,9 +554,9 @@ int cmdTemporalTailStep(const std::string& cameraName, double stepDist, int burs
     bool taaGuardsOk = false;
     const int taaRc = emitStepVerdicts(cameraName, dist, burst, tau, margin, main[0], main[1],
         main[3], main[4], main[5], &taaGuardsOk);
-    if (!fsr && !nrd)
+    if (!fsr && !denoise)
         return taaRc;
-    return runExtraStepArms(dir, *base, camB, burst, warm, tau, margin, fsr, nrd, taaGuardsOk,
+    return runExtraStepArms(dir, *base, camB, burst, warm, tau, margin, fsr, denoise, taaGuardsOk,
         taaRc);
 }
 

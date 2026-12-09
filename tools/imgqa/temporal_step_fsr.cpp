@@ -59,8 +59,8 @@ Spec stepSpecFor(const StepArm& a, int warm)
     sp.renderScale = a.renderScale;
     sp.fsrTemporal = a.fsrTemporal;
     sp.fsrJitter = a.fsrJitter;
-    sp.nrdArm = a.nrdArm;
-    sp.rtgiNrdShape = a.rtgiNrdShape;
+    sp.denoiseArm = a.denoiseArm;
+    sp.rtgiDenoiseShape = a.rtgiDenoiseShape;
     sp.warm = warm;
     return sp;
 }

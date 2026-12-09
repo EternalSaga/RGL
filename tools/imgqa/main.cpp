@@ -81,7 +81,7 @@ int dispatchTemporalTail(const Args& P)
     if (motion == "step")
         return cmdTemporalTailStep(P.get("--camera"), P.number("--step"), P.integer("--burst"),
             P.integer("--warm"), P.number("--tau"), P.integer("--margin"), P.has("--fsr"),
-            P.has("--nrd"));
+            P.has("--denoise"));
     if (motion == "camera")
         return cmdTemporalTailCamera(P.get("--camera"), P.number("--angle"),
             P.number("--gate-angle"), P.integer("--burst"), P.integer("--warm"),

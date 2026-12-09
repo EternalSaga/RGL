@@ -76,7 +76,7 @@ return {
     },
   },
 
-  -- ── 原判据段：judgments_table_nrd.cpp ──
+  -- ── 原判据段：judgments_table_denoise.cpp ──
   {
     name = "probe-gbuffer-metalrough",
     family = "foundation",
@@ -660,27 +660,27 @@ B75（双线性 @0.75）与 S75（FSR 纯空间 @0.75，vendor 每帧 reset）**
     },
   },
   {
-    name = "temporal-tail-step-nrd-floor",
+    name = "temporal-tail-step-denoise-floor",
     family = "temporal_motion",
     why = [[
-**NRD 两臂的收敛地板检查**（2026-11-10，`--nrd`）。
+**NRD 两臂的收敛地板检查**（2026-11-10，`--denoise`）。
 与 `temporal-tail-step-fsr-basespace` 同一个算子、同一条线：`floor ≤ 20% × max(本臂 ghost(0), 0.001)`。理由逐字相同——步进仪器的 B∞ 是「末 16 帧均值」，而 NRD 的历史窗口是 10 帧爬坡，不保证末 16 帧是**严格**固定点；地板必须显著低于本臂的鬼影读数，否则 N0/N1 的 AUC 差里混着收敛漂移。
 0.001 是仪器最小可分辨量级，不是给某条臂调的数。
 实测（brickfence / 阶跃 0.02 / burst 32）：N0 地板 0.0039、N1 0.0007，均过。]],
     guards = {
-      "tools/imgqa/temporal_step_nrd.cpp `runNrdStepArms`；tools/imgqa/temporal_step.cpp `convergedFloor`",
+      "tools/imgqa/temporal_step_denoise.cpp `runDenoiseStepArms`；tools/imgqa/temporal_step.cpp `convergedFloor`",
     },
   },
   {
-    name = "temporal-tail-step-nrd-stimulus",
+    name = "temporal-tail-step-denoise-stimulus",
     family = "temporal_motion",
     why = [[
-**NRD 对比的激励在场检查**（2026-11-10，`--nrd`）。
+**NRD 对比的激励在场检查**（2026-11-10，`--denoise`）。
 N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ NRD 关，是 NRD 的**参考臂**。阶跃后它必须真的留下鬼影（`max ghost(n) ≥ 0.02`，且掩膜占比 / 分母 > 0），否则两臂都没有可比的东西：最可能的失效是引擎 `cameraJumps` 把这一刀当跳切切了（历史直接作废 ⟹ ghost ≡ 0 = 满分假绿），其次是掩膜为空（步进距离太小 / 相机没动）。
 线取 0.02 = 本族零锚的同一根线，不是给 NRD 调的新阈值。
 实测（brickfence / 阶跃 0.02 / burst 32）：N0 max ghost = 0.2095，掩膜 9.99%，过。]],
     guards = {
-      "tools/imgqa/temporal_step_nrd.cpp `runNrdStepArms`；tools/imgqa/temporal_step.cpp `emitStepVerdicts`",
+      "tools/imgqa/temporal_step_denoise.cpp `runDenoiseStepArms`；tools/imgqa/temporal_step.cpp `emitStepVerdicts`",
     },
   },
   {

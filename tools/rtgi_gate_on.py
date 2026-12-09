@@ -40,9 +40,9 @@ BISTRO_CHECKS = (
      "🔴 出厂 ReSTIR 生产段没进图（rtgi.realtime 被关？）"),
     (r"rtgi restir: temporal",
      "🔴 ReSTIR temporal 没跑（M 窗复用没接）"),
-    (r"rtgi: nrd_shape pack",
-     "🔴 NRD 形状尾没进图（rtgi.nrd_shape 被翻回 false？）"),
-    (r"rtgi: nrd_shape temporal",
+    (r"rtgi: denoise_shape pack",
+     "🔴 NRD 形状尾没进图（rtgi.denoise_shape 被翻回 false？）"),
+    (r"rtgi: denoise_shape temporal",
      "🔴 NRD temporal 没跑（尾的时域累积没接）"),
     (r"pipeline entry: rtao",
      "🔴 出厂 AO 通道不是 rtao（ao.mode 被翻回 ssao？那档在出厂 GI 下按设计无贡献 = AO 静默消失）"),
@@ -66,8 +66,8 @@ SELFTEST_SAMPLES = {
     r"rtgi: grid bake": "rtgi: grid bake 2048 probes",
     r"rtgi restir: init": "rtgi restir: init",
     r"rtgi restir: temporal": "rtgi restir: temporal",
-    r"rtgi: nrd_shape pack": "rtgi: nrd_shape pack",
-    r"rtgi: nrd_shape temporal": "rtgi: nrd_shape temporal",
+    r"rtgi: denoise_shape pack": "rtgi: denoise_shape pack",
+    r"rtgi: denoise_shape temporal": "rtgi: denoise_shape temporal",
     r"pipeline entry: rtao": "pipeline entry: rtao",
     r"MASK 拒绝 [1-9]": "MASK 拒绝 3（alpha-test）",
     r"MASK alpha 自检 0 违例": "MASK alpha 自检 0 违例",
@@ -174,8 +174,8 @@ def main(argv: list[str]) -> int:
     # 保证这条冒烟只验烘焙 + GT 产物（与它自己 runtime.lua 的钉法一致）。
     if run_just("smoke", "--config-base", "qa/configs/proc_scene",
                 "--set", "rtgi.enabled=true", "--set", "rtgi.reference=true",
-                "--set", "rtgi.nrd_shape=false",
-                "--set", "rtgi.nrd_split_tail=false") != 0:
+                "--set", "rtgi.denoise_shape=false",
+                "--set", "rtgi.denoise_split_tail=false") != 0:
         return 1
     if not check_log(PROC_CHECKS):
         return 1

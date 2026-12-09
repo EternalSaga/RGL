@@ -33,7 +33,7 @@ RgFeaturePlan planVelocity(const RgGraphDesc& desc, const RgPlanInput&) {
 		return plan;
 	}
 	size_t insertIdx = *consumerIdx;
-	if (const auto packIdx = findPassIndexByState(desc, kRtgiNrdPackPassName))
+	if (const auto packIdx = findPassIndexByState(desc, kRtgiDenoisePackPassName))
 		insertIdx = *packIdx;
 	std::string depthName{std::string{kDepthName}};
 	if (const auto prior = priorDepthWriter(desc, insertIdx)) {

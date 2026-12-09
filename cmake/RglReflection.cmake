@@ -210,15 +210,15 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/rtgi_surface_probe.comp.slang
     shaders/rtgi_atrous.comp.slang
     shaders/rtgi_upsample.comp.slang
-    # NRD 形状去噪尾（门 `rtgi.nrd_shape`，**shader 先行、图后接**）：pack 把 `rtgi_fixed` +
+    # denoise 形状去噪尾（门 `rtgi.denoise_shape`，**shader 先行、图后接**）：pack 把 `rtgi_fixed` +
     # 全分辨率 G-buffer 打成**四张半分辨率图**（radiance / guides0 / guides1 / motion），
     # temporal 做最小 RELAX-like 时域累积（吃 pack 四张 + 一份历史，写累积 L + 本帧 viewZ），
-    # unpack 把 `rtgi_diffuse` 逐字节抄成 `rtgi_nrd_diffuse`（仍是恒等锚）。三条将来都要进渲染图
+    # unpack 把 `rtgi_diffuse` 逐字节抄成 `rtgi_denoise_diffuse`（仍是恒等锚）。三条将来都要进渲染图
     # ⟹ 与同组其余 pass 一样，access 表与 push 布局两份产物都少不了（节点体烘 mapping 查名字、
     # 填 push 查偏移）。
-    shaders/rtgi_nrd_pack.comp.slang
-    shaders/rtgi_nrd_temporal.comp.slang
-    shaders/rtgi_nrd_unpack.comp.slang
+    shaders/rtgi_denoise_pack.comp.slang
+    shaders/rtgi_denoise_temporal.comp.slang
+    shaders/rtgi_denoise_unpack.comp.slang
     # ReSTIR GI 第 1 段（门 `rtgi.restir`）：init 建 reservoir、resolve 做 final shading。
     # 两条都在渲染图里 ⟹ 都要 push 布局 assert（"CPU 常量真的进了 GPU"的唯一编译期守卫）
     # 与 access 表（binding 名→号 + 读写方向，节点体烘 mapping 查的就是它）。
@@ -284,15 +284,15 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/rtgi_surface_probe.comp.slang
     shaders/rtgi_atrous.comp.slang
     shaders/rtgi_upsample.comp.slang
-    # NRD 形状去噪尾（门 `rtgi.nrd_shape`，**shader 先行、图后接**）：pack 把 `rtgi_fixed` +
+    # denoise 形状去噪尾（门 `rtgi.denoise_shape`，**shader 先行、图后接**）：pack 把 `rtgi_fixed` +
     # 全分辨率 G-buffer 打成**四张半分辨率图**（radiance / guides0 / guides1 / motion），
     # temporal 做最小 RELAX-like 时域累积（吃 pack 四张 + 一份历史，写累积 L + 本帧 viewZ），
-    # unpack 把 `rtgi_diffuse` 逐字节抄成 `rtgi_nrd_diffuse`（仍是恒等锚）。三条将来都要进渲染图
+    # unpack 把 `rtgi_diffuse` 逐字节抄成 `rtgi_denoise_diffuse`（仍是恒等锚）。三条将来都要进渲染图
     # ⟹ 与同组其余 pass 一样，access 表与 push 布局两份产物都少不了（节点体烘 mapping 查名字、
     # 填 push 查偏移）。
-    shaders/rtgi_nrd_pack.comp.slang
-    shaders/rtgi_nrd_temporal.comp.slang
-    shaders/rtgi_nrd_unpack.comp.slang
+    shaders/rtgi_denoise_pack.comp.slang
+    shaders/rtgi_denoise_temporal.comp.slang
+    shaders/rtgi_denoise_unpack.comp.slang
     # ReSTIR GI 第 1 段（门 `rtgi.restir`）：init 建 reservoir、resolve 做 final shading。
     # 两条都在渲染图里 ⟹ 都要 push 布局 assert（"CPU 常量真的进了 GPU"的唯一编译期守卫）
     # 与 access 表（binding 名→号 + 读写方向，节点体烘 mapping 查的就是它）。

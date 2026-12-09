@@ -133,7 +133,7 @@ void Renderer::createSceneStaging(RGL::Resources& vkResources) {
 	 * ⑭ present（present fence）→ ⑮ 帧 slot 推进。 */
 	std::expected<void, Error> Renderer::updateDiLightsIfEnabled(const FrameDrawList& list,
 		uint32_t frameSlot) {
-	// 门关 = 首行早退：不读字段、不碰 buffer（buffer 也未分配）。构造性保证同 nrd 门关。
+	// 门关 = 首行早退：不读字段、不碰 buffer（buffer 也未分配）。构造性保证同 denoise 门关。
 	if (!rtgiDi)
 		return {};
 	if (auto updated = resources->updateDiLightBuffer(

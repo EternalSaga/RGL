@@ -73,18 +73,18 @@ struct Pending {
  * 上一帧抖动后矩阵，而 NRD `CommonSettings` 明确要求非抖动矩阵、抖动另给。这里用
  * `projUnjittered` 与 `TaaState` 的成对簿记；aa=off 时 jitter=0、两个矩阵与抖动版逐位相同。
  */
-void fillNrdCamera(FrameDrawList& out, const ViewProjection& viewProj, const TaaState& taa) {
-	// NRD 的 CommonSettings 契约（`NrdIntegration.cpp:365-369`）：`viewToClip` = **投影矩阵**
+void fillDenoiseCamera(FrameDrawList& out, const ViewProjection& viewProj, const TaaState& taa) {
+	// NRD 的 CommonSettings 契约（`DenoiseIntegration.cpp:365-369`）：`viewToClip` = **投影矩阵**
 	// （view→clip），不是 proj·view；`worldToViewPrev` = 当前世界→上一帧 view。世界空间在本仓
 	// 会随 `SceneSpin` / 渲染原点差变化，所以后者要复合 `payloadMotion`（当前世界→上一帧世界）。
-	out.sceneData.nrdView = viewProj.view;
-	out.sceneData.nrdPrevView = taa.prevView;
-	out.sceneData.nrdViewToClip = viewProj.projUnjittered;
-	out.sceneData.nrdPrevViewToClip = taa.prevProjUnjittered;
-	out.sceneData.nrdWorldToViewPrev = taa.prevView * taa.payloadMotion;
-	out.sceneData.nrdJitter = viewProj.jitterPx;
-	out.sceneData.nrdPrevJitter = taa.prevJitter;
-	out.sceneData.nrdHistoryValid = taa.nrdHistoryValid;
+	out.sceneData.denoiseView = viewProj.view;
+	out.sceneData.denoisePrevView = taa.prevView;
+	out.sceneData.denoiseViewToClip = viewProj.projUnjittered;
+	out.sceneData.denoisePrevViewToClip = taa.prevProjUnjittered;
+	out.sceneData.denoiseWorldToViewPrev = taa.prevView * taa.payloadMotion;
+	out.sceneData.denoiseJitter = viewProj.jitterPx;
+	out.sceneData.denoisePrevJitter = taa.prevJitter;
+	out.sceneData.denoiseHistoryValid = taa.denoiseHistoryValid;
 }
 
 /**
@@ -1039,7 +1039,7 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	fillFsrCameraInput(fresh, viewProj);  // 批 14.5：FSR 相机输入
 	// 批 12.6 TAA 载荷（三矩阵/参数，细节见 fillTaaData）
 	fillTaaData(fresh, viewProj, env, taa);
-	fillNrdCamera(fresh, viewProj, taa);  // 去噪尾的未抖矩阵 + 独立 jitter（门关也写，纯 CPU 字段）
+	fillDenoiseCamera(fresh, viewProj, taa);  // 去噪尾的未抖矩阵 + 独立 jitter（门关也写，纯 CPU 字段）
 	fillShadowData(fresh, shadowNear, shadowFar, shadowVolumes,
 		activeShadowFormPlan().drawAtlas,
 		shadowConfig().csm.forceCascade);  // 诊断键（csm.force_cascade）；-1 = 关 = splits 逐位不变

@@ -1,6 +1,6 @@
 // imgqa CLI 注册表 · **尾长与运动段**（temporal-tail 三条 + temporal-motion）。
 //
-// 从 `cli_table.cpp` 另立 TU 的理由与 `cli_table_rtgi.cpp` 等先例同一条：主表加 `--nrd` 后
+// 从 `cli_table.cpp` 另立 TU 的理由与 `cli_table_rtgi.cpp` 等先例同一条：主表加 `--denoise` 后
 // 501 代码行（上限 500）——缝按**仪器族**切，整段搬移不改任何默认值/flag 顺序/摘要文本。
 // -h 位置由 `cli_table.cpp` 的 allSpecs() 决定（仍在 residual/motion 之后、flicker 之前）。
 #include "cli.h"
@@ -44,7 +44,7 @@ std::vector<SubcommandSpec> tailAndMotionSpecs()
                     "（F75 收敛态是固定点；末 16 帧是 **TAA 的**抖动周期，FSR 的实测是 14）。"
                     "⚠ 只出**鬼影单轴**，不许据此下「谁更好」——闪烁轴在 temporal-flicker",
                     FlagKind::Bool},
-                FlagSpec{"--nrd", nullptr, "仅 --motion step：追加 NRD 两臂（N0=restir，显式关 nrd_shape/nrd_split_tail / N1=restir+nrd_shape；aa=off）；只出数、无阈值", FlagKind::Bool},
+                FlagSpec{"--denoise", nullptr, "仅 --motion step：追加 NRD 两臂（N0=restir，显式关 denoise_shape/denoise_split_tail / N1=restir+denoise_shape；aa=off）；只出数、无阈值", FlagKind::Bool},
             },
             {
                 "`--motion camera` 的四条判决线（跑前写死）：① **配对零锚** = 主角度的 `Z`（α=1 + 无抖动）frac ≤ 0.02；② **灵敏度 + 单位** = 主指标"

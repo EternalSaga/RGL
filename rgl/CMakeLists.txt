@@ -228,7 +228,7 @@ rgl_shader(restir_init.comp RTGI_RESTIR_INIT_SPV rtgi_probe_grid rtgi_hemi rtgi_
 # 亮格的确定性 NEE（门 `rtgi.sky_nee`），那一项要重建世界点发一根阴影射线、要把辐照度过 π 进链。
 # 🔴 之前"连 scene 都不 import"是刻意的（少一份 import = 少一份绑定面），现在是**有意的扩大**，
 # 不是漂移：判据换成"NEE 必须自己重建 P 且 uv 口径逐字同 trace/skynee"（tests/test_restir_gi.cppm）。
-rgl_shader(restir_resolve.comp RTGI_RESTIR_RESOLVE_SPV restir_gi scene rtgi_units rtgi_nrd_shape rtgi_signal_grid material_class)
+rgl_shader(restir_resolve.comp RTGI_RESTIR_RESOLVE_SPV restir_gi scene rtgi_units rtgi_denoise_shape rtgi_signal_grid material_class)
 # restir_temporal：标准 temporal resampling（重投影 → 5 邻域表面匹配 → Jacobian → target PDF
 # 重加权 → 可见性 → Combine → basic bias correction）。DEP 比 init 少 rtgi_probe_grid/rtgi_hit
 # （它不查天空表、不重建命中法向——历史样本的法向直接吃 reservoir 里存的那一份），
@@ -273,15 +273,15 @@ rgl_shader_specialize(rtgi_atrous.comp RTGI_ATROUS_OFF_SPV EdgeStopBaseline rtgi
 # ⚠ 产物名沿用旧宏名后缀，理由同上面 à-trous 那条。
 rgl_shader_specialize(rtgi_upsample.comp RTGI_UPSAMPLE_SPV UpsampleRoughAware rtgi_upsample.comp scene rtgi_signal_grid rtgi_atrous_kernel material_class)
 rgl_shader_specialize(rtgi_upsample.comp RTGI_UPSAMPLE_OFF_SPV UpsampleBaseline rtgi_upsample.comp_RGL_NORMAL_ROUGH_OFF scene rtgi_signal_grid rtgi_atrous_kernel material_class)
-# NRD 形状去噪尾（门 `rtgi.nrd_shape`，**shader 先行、图后接**）：pack 把 `rtgi_fixed` + 全分辨率
+# denoise 形状去噪尾（门 `rtgi.denoise_shape`，**shader 先行、图后接**）：pack 把 `rtgi_fixed` + 全分辨率
 # G-buffer 打成**四张半分辨率图**（radiance / guides0 / guides1 / motion），unpack 把 `rtgi_diffuse`
-# 逐字节抄成 `rtgi_nrd_diffuse`（仍是恒等锚，未动）。第二刀新增 `rtgi_nrd_temporal`：最小 RELAX-like
+# 逐字节抄成 `rtgi_denoise_diffuse`（仍是恒等锚，未动）。第二刀新增 `rtgi_denoise_temporal`：最小 RELAX-like
 # 时域累积（固定 alpha + 两条简化 disocclusion），吃 pack 的四张图 + 一份历史。
-# pack 的 DEP 两份各有理由：`rtgi_nrd_shape`（radiance/hitDist/motion/confidence 的通道与公式
+# pack 的 DEP 两份各有理由：`rtgi_denoise_shape`（radiance/hitDist/motion/confidence 的通道与公式
 # **单一来源**）、`scene`（第二刀起要 `worldFromDepth` 重建 viewZ、`octDecode` 解法向、
 # `readSceneEyePos` 取眼位）。🔴 契约必须列 DEP = R1：漏登 = 改契约不触发本 SPV 重编译，而通道/
 # oct 口径一漂只表现为"画面有点糊"，没有可归因判据。
-# temporal 的 DEP 见下面那行自己的注释（B 刀起有一条 `rtgi_nrd_shape`；它**仍不** import scene）。
+# temporal 的 DEP 见下面那行自己的注释（B 刀起有一条 `rtgi_denoise_shape`；它**仍不** import scene）。
 # unpack **不 import 任何东西**（恒等拷贝不需要语义层，列了反而让 R1 去核对一条不存在的边）。
 # ReSTIR DI Stage 4a：三条 pass 共用 `rtgi_di_reservoir.slang`（reservoir 代数 / 通道契约的唯一
 # 来源）与 `rtgi_di_light.slang`（灯采样）。DEP 必须列全（R1：漏登 = 改契约不触发 SPV 重编译，
@@ -304,19 +304,19 @@ rgl_shader(rtgi_di_temporal.comp RTGI_DI_TEMPORAL_SPV scene lights rtgi_di_light
 rgl_shader_specialize(rtgi_di_spatial.comp RTGI_DI_SPATIAL_SPV DiNeighborGuardBasic rtgi_di_spatial.comp scene lights rtgi_di_light rtgi_di_reservoir restir_gi restir_gi_offsets rtgi_units rtgi_hemi material_class)
 rgl_shader_specialize(rtgi_di_spatial.comp RTGI_DI_SPATIAL_RAYTRACED_SPV DiNeighborGuardRaytraced rtgi_di_spatial.comp_RGL_DI_RAYTRACED scene lights rtgi_di_light rtgi_di_reservoir restir_gi restir_gi_offsets rtgi_units rtgi_hemi material_class)
 rgl_shader(rtgi_di_final.comp RTGI_DI_FINAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units material_class)
-rgl_shader(rtgi_nrd_pack.comp RTGI_NRD_PACK_SPV scene rtgi_nrd_shape rtgi_signal_grid material_class)
-# temporal 的 DEP（B 刀 2026-11-14 起有一条）：`rtgi_nrd_shape` = 邻域包围盒算式与 YCoCg 正反
-# 变换的**单一来源**（`nrdYccBox*` / `nrdLinearToYCoCg` / `nrdYCoCgToLinear`），与探针 op22 吃同一份
+rgl_shader(rtgi_denoise_pack.comp RTGI_DENOISE_PACK_SPV scene rtgi_denoise_shape rtgi_signal_grid material_class)
+# temporal 的 DEP（B 刀 2026-11-14 起有一条）：`rtgi_denoise_shape` = 邻域包围盒算式与 YCoCg 正反
+# 变换的**单一来源**（`denoiseYccBox*` / `denoiseLinearToYCoCg` / `denoiseYCoCgToLinear`），与探针 op22 吃同一份
 # —— 漏登 = 改盒的算式不触发本 SPV 重编译（R1 会拒），而"钳位钳在哪个色空间"这种漂只表现为画面
 # 边缘略糊，没有可归因判据。⚠ 它**仍不 import scene**：viewZ 由 pack 算好交过来，重投影吃的是 pack
 # 已换算成 UV 的位移，所以 SPV 里连 sceneHeader(22) 都没有，节点体的 mapping 表因此少一条。
 # shape 是零绑定纯函数层 ⟹ 加这条 DEP **不**给 temporal 添描述符（绑定面那 11 条不变，
 # `test_compute_bindings` 盯着）。
-rgl_shader(rtgi_nrd_temporal.comp RTGI_NRD_TEMPORAL_SPV rtgi_nrd_shape rtgi_signal_grid)
+rgl_shader(rtgi_denoise_temporal.comp RTGI_DENOISE_TEMPORAL_SPV rtgi_denoise_shape rtgi_signal_grid)
 # P2a 第 2 步：unpack 的重建式要**块左上**材质 ⟹ 需要 `rtgiSignalFullPix`（倍数唯一主人 =
 # rtgi_signal_grid.slang（同一个 import）；漏登 DEP 的后果是改那个文件不触发
 # 本 SPV 重编译 = 反射/SPV 与源码不同代，判据 = check_shader_deps.py 的 DEP 闭包对账）。
-rgl_shader(rtgi_nrd_unpack.comp RTGI_NRD_UNPACK_SPV rtgi_signal_grid)
+rgl_shader(rtgi_denoise_unpack.comp RTGI_DENOISE_UNPACK_SPV rtgi_signal_grid)
 # RTGI 表面探针（阶段 1）：启动期一次性播种 pass（密格点射线 → 命中点 + 顶点几何法向）。
 # DEP：射线/实例表**复用**刀 4 / 刀 5 M1 的契约（不造第二个同形 struct），命中记录住本文件自己的
 # rtgi_surface_probe.slang。🔴 契约**必须列 DEP**（R1）。
@@ -641,7 +641,7 @@ set(RGL_SCENE_MODULE_SOURCES
     # ── 场景数据 / 渲染图 / 环境 / 纹理 / 模型 / draw list ──
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_contracts.cppm"  # 2026-11-10 纯结构拆分：把 render_graph 主接口的**契约常量**（TAA/commit/rtgi/restir/nrd/ssr/shadow 各族的 inline constexpr 名字·格式·缩放·pass/state 名 + 自带 static_assert）抽成**接口分区** :contracts。缝 = 职责边界：本分区只装「单一真相源」的纯名字/格式数据（失效形态 = 名字漂一处 = 「图说写 A、描述符指 B」那类静默错），与主接口吃 RgGraphDesc / 吐编译产物的图编译器逻辑（失效形态 = 布局链推错 / barrier 计划错）不同轴；先例 = :usage / :compute / :decorate 那几次按职责拆。触发点 = 主接口实测 485/500 代码行贴线、连续三刀都要往这里加契约常量——按职责拆，不压行数不找空位。与 :usage/:compute 的**唯一形态差别**：这里的名字本就是 render_graph 的公开 API（装饰器 / 节点体 / 执行器 / 测试全经 `import render_graph` 拿它们）⟹ 主接口 `export import :contracts;` 重新导出，消费方零改动（先例 = rtgi_bake:mask，分区**不** import 主接口以断环）。与类型强耦合的常量（RgHistoryCommit / RtgiAtrousStage 及其 kRestirCommits* / kRtgiAtrousStages / restirCommits / restirResolveImageNames）**刻意留主接口**——搬进本分区会逼它反过来 import 主接口而成环。**纯搬移**（非注释行多重集差 0，逐字不动）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_contracts.cppm"  # 2026-11-10 纯结构拆分：把 render_graph 主接口的**契约常量**（TAA/commit/rtgi/restir/denoise/ssr/shadow 各族的 inline constexpr 名字·格式·缩放·pass/state 名 + 自带 static_assert）抽成**接口分区** :contracts。缝 = 职责边界：本分区只装「单一真相源」的纯名字/格式数据（失效形态 = 名字漂一处 = 「图说写 A、描述符指 B」那类静默错），与主接口吃 RgGraphDesc / 吐编译产物的图编译器逻辑（失效形态 = 布局链推错 / barrier 计划错）不同轴；先例 = :usage / :compute / :decorate 那几次按职责拆。触发点 = 主接口实测 485/500 代码行贴线、连续三刀都要往这里加契约常量——按职责拆，不压行数不找空位。与 :usage/:compute 的**唯一形态差别**：这里的名字本就是 render_graph 的公开 API（装饰器 / 节点体 / 执行器 / 测试全经 `import render_graph` 拿它们）⟹ 主接口 `export import :contracts;` 重新导出，消费方零改动（先例 = rtgi_bake:mask，分区**不** import 主接口以断环）。与类型强耦合的常量（RgHistoryCommit / RtgiAtrousStage 及其 kRestirCommits* / kRtgiAtrousStages / restirCommits / restirResolveImageNames）**刻意留主接口**——搬进本分区会逼它反过来 import 主接口而成环。**纯搬移**（非注释行多重集差 0，逐字不动）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/dynamic_render_graph.cppm"  # B2-4③′：脏驱动的图派生件（D5 第一刀，纯逻辑可 just test）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/dynamic_render_graph_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_impl.cppm"
@@ -678,7 +678,7 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_rtgi.cppm"  # T1/T2（:plans_rtgi）：trace plan 的编排与拒绝面（形状住 :plans_rtgi_attach/_passes/_denoise）。缝 = 职责边界：本分区只做门读取、拒绝面与 op 编排，与 :plans 的「按契约直接写死某几枚特性形状」失效形态不同轴。T2（2026-12-09）删掉 diffPlans 桥与旧装饰器后只剩显式 plan
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_rtgi_attach.cppm"  # T1（:plans_rtgi_attach）：trace 附件申报的显式 op 版（旧 :decorate_rtgi_attach 已随 T2 删除）。缝 = 职责边界：本分区只发 appendAttachment（规格/顺序/history 档），一条 pass 都不发；失效形态 = checkSpec 项数对账 / VVL usage / 白分配 never-used 警告，与 pass 接线的「读前置拒 / 采错图」不同轴。与旧形状源逐字同表（旧文件已删，T2）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm"  # T1（:plans_rtgi_passes）：trace 的 pass 接线显式 op 版（生产段 4 条、à-trous 3 条、upsample、消费者边、restir 7 条 commit、depth 借用 / AS 读边）。缝 = 职责边界：只回答「哪条 pass 插在哪、读谁写谁」，附件规格在 :plans_rtgi_attach；旧代码两处下标算术由「按发射序锚 light」取代
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"  # T1（:plans_rtgi_denoise）：NRD 形状尾的显式 op 版（pack/temporal/unpack 描述、附件行表、5 条 commit、splitTailArm 单折点）。缝 = 职责边界（门）：本分区一切只在 rtgi.nrd_shape 开时被消费，门关一个函数都不调用；文件名用 denoise 是分区命名，内部标识符仍是旧 nrd（R 系列统一改名，见 docs/denoiser_rename_plan.md）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"  # T1（:plans_rtgi_denoise）：自研去噪尾的显式 op 版（pack/temporal/unpack 描述、附件行表、5 条 commit、splitTailArm 单折点）。缝 = 职责边界（门）：本分区一切只在 rtgi.denoise_shape 开时被消费，门关一个函数都不调用；内部标识符已随 R 系列统一为 denoise（见 docs/denoiser_rename_plan.md）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_picking.cppm"  # S1b 诊断 picking（:plans_picking）：显式 ops，与旧 decoratePickingPass 逐字段等价。缝 = 生命周期阶段：S3c 后唯一在 main 原位 adopt 的特性（highlight 的 priorDepthWriter 依赖 picking 成为 depth 写者），失效形态与链上简单特性不同轴；触发点 = :plans 432/500 代码行贴线，按职责拆不压行数
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_highlight.cppm"  # T9a 诊断 highlight（:plans_highlight）：显式 insertPassBefore + 带申报原值的 patchStoreOp（T9c 起是唯一 plan，旧可逆配方已删）。缝 = 职责边界 + 失效形态：与 :plans_picking 同属诊断，但 picking 缺 depth 锚点，highlight 缺成片消费者/前驱 depth 写者、且是通用 ops 里唯一要保留原值（撤回还原）的 plan；塞进同一分区会让「诊断」那一档混住两条数据流
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_meshlet.cppm"  # S4b-3b（:plans_meshlet）：图首 buffer-only bodyOwned compute pass 的两张 buffer 附件 + 前插 op。缝 = 生命周期阶段 + 失效形态：图形 pass 错 = 合成顺序/布局错，本计划错 = 剔除 dispatch 不在一切消费者之前 / buffer 名与注册表分家；且 items 是启动期 off-graph 产物，producer-only 标记与 IZB 同形，理由写在文件头
@@ -765,15 +765,15 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/compute_registry.cppm"  # compute pass 档第一刀：compute 条注册表（名字→节点体）。**不并进 shader_registry** 的判据 = 条目类型不同轴（那边是图形 RenderPipeline 全套 dynamic-rendering 语义），文件头有完整裁决记录；本模块零设备调用，判据 = tests/test_compute_pass.cppm 的 fake body
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/meshlet_cull_body.cppm"  # S4b-3b：`meshlet_cull` 的 bodyOwned 节点体（图首 compute pass 的 dispatch/组数/buffer barrier 归它）。缝 = dispatch 所有权那一半：图只管位置/附件/图像 barrier，服务管 buffer barrier；非拥有引用 + 当帧 FrameDrawList 指针，生命周期契约写在文件头
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_realtime.cppm"        # 实时链共享去噪尾（à-trous ×3 + upsample）的节点体接口：`RtgiAtrous` / `RtgiUpsample`，另带 ReSTIR 生产段共用的射线远界常量 `kRtgiTraceTMaxPlaceholder`。2026-12-08 legacy 生产段（trace / skynee / temporal / history_fix，连同实现分区）退役后只剩这两类。缝 = compute_registry 头注释那条分工的 image 侧实例：图管位置/附件/布局/校验，本模块管绑 shader object + 填 push + 发 dispatch。资源全是**借来的槽号**（A/B/diffuse 归 RT 缓存、depth/normal/metalrough 采样槽归装配层）⟹ 零自有 GPU 资源
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_realtime_denoise.cppm"  # 2026-11-10 第三刀：`RtgiAtrous`（×3 实例）+ `RtgiUpsample` 的实现分区 `:denoise`。缝 = 三条职责边界：① 数据流方向相反——生产段**产出** rtgi_fixed/fixed2，本分区两类**消费**它们再产出 rtgi_diffuse_full，中间隔着「m1 是 L、m2 是它的二阶矩」这条已定稿契约；② 失效形态不同轴——生产段 = 采样/方差/先验/NEE/历史判据（GI 能量偏、噪、去遮挡糊），本分区 = 核半径/半→全坐标映射/**输入图选错**（边缘糊、GI 平移半像素、描述符指 A 而图边指 B）；③ 本刀改的正是这条边界（à-trous 的 g_m2 从 fixed2 换成 temporal 的 nrd_accum2，是"去噪尾读生产段哪张图"第二次被改，而生产段四类一个字没动）。触发点 = `:impl` 实测 484/500 代码行（本刀加 m2 选槽与两个 helper 之前 457），再混住即超线。先例 = `:decorate_rtgi` / `:decorate_rtgi_nrd` 那两次按"链段"拆，本分区是同一条边界在节点体侧的那一半。**拆区那一步是纯搬移**（函数体逐字不动，非注释行多重集差 0）；同日第四刀把 accum2/hist2 改回 rgba32f 后，本分区的 m2 两档同格式，`ensureAtrousInputSlots` 的 `m2IsMomentFormat` 分叉参数随之删除
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_realtime_denoise.cppm"  # 2026-11-10 第三刀：`RtgiAtrous`（×3 实例）+ `RtgiUpsample` 的实现分区 `:denoise`。缝 = 三条职责边界：① 数据流方向相反——生产段**产出** rtgi_fixed/fixed2，本分区两类**消费**它们再产出 rtgi_diffuse_full，中间隔着「m1 是 L、m2 是它的二阶矩」这条已定稿契约；② 失效形态不同轴——生产段 = 采样/方差/先验/NEE/历史判据（GI 能量偏、噪、去遮挡糊），本分区 = 核半径/半→全坐标映射/**输入图选错**（边缘糊、GI 平移半像素、描述符指 A 而图边指 B）；③ 本刀改的正是这条边界（à-trous 的 g_m2 从 fixed2 换成 temporal 的 denoise_accum2，是"去噪尾读生产段哪张图"第二次被改，而生产段四类一个字没动）。触发点 = `:impl` 实测 484/500 代码行（本刀加 m2 选槽与两个 helper 之前 457），再混住即超线。先例 = `:decorate_rtgi` / `:decorate_rtgi_denoise` 那两次按"链段"拆，本分区是同一条边界在节点体侧的那一半。**拆区那一步是纯搬移**（函数体逐字不动，非注释行多重集差 0）；同日第四刀把 accum2/hist2 改回 rgba32f 后，本分区的 m2 两档同格式，`ensureAtrousInputSlots` 的 `m2IsMomentFormat` 分叉参数随之删除
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_realtime_detail.cppm"  # 2026-11-10 第三刀：`refuseRtgiRealtime`（装配失败统一构造）抽成**接口分区** `:detail`。为什么必须抽：它原住 `:impl` 的匿名 namespace，而匿名 namespace 跨不了分区——`:impl`（生产段）与 `:denoise`（去噪尾）两个兄弟分区都要用。逐字先例 = `render_graph:decorate_helpers`（同一次遇到的同一问题、同一个解法：接口分区 + 分区内导出，主接口不 re-export ⟹ 公开面零增长）。前缀字符串 `"rtgi realtime: "` **两方共用同一个**是刻意的：启动日志 `grep "rtgi realtime"` 要仍能把这六条节点体的失败一网打尽，分成两条前缀就是给排查看板开第二个入口。**纯搬移**（函数体逐字不动）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_di.cppm"            # ReSTIR DI Stage 4b 的节点体组 `RtgiDiInitial/Temporal/Spatial/Final`（门 `rtgi.di`）。独立模块的理由 = 另一条子系统：输入只有 G-buffer + TLAS + Stage 2 的 DI 灯 buffer，输出 `rtgi_di_out`，不读写 GI 的任何附件；失效形态（灯采样/RIS/temporal/spatial 合并）与 rtgi_restir 的 reservoir 记账不同轴。门关 = 构造首行早退 + 图侧不申报/不插 pass
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_di_impl.cppm"       # 同上：装配体（`rtgi_di_out` ensure + 8 条 binding 映射 + record 的 push/dispatch/frameIndex）留在实现分区
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_restir.cppm"        # ReSTIR GI 第 1 段（门 `rtgi.restir`）：`restir_init` + `restir_resolve` 两条 pass 的**节点体**。为什么不并进 rtgi_realtime（拆的判据 = 臂，不是文件余量）：两条臂的生产段节点体没有一行共享、准入判据保证永不同时在场，而那个接口 unit 已 500+ 行——混住会让「对照臂的出厂锚」与「实验臂的读数」共用一份文件头，两份契约互相解释不清。资源以借来的槽号为主（TLAS/颜色表/两张天空表/实例几何表归烘焙的 traceSlots、三张 reservoir 与 fixed/fixed2 归 RT 缓存、depth/normal 采样槽归装配层）；唯一的自有 GPU 资源 = spatial 的邻居偏移表，已拆到下一行 `rtgi_restir_offsets`。init 有一条「必须先于 RtgiBake 析构」红线（它只拷槽号，不持引用）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_restir_impl.cppm"    # 同上：装配体（三张 reservoir 的 ensure 循环 + makeMappedCompute 的 11/6 条 binding 映射 + 两条 record）留在实现分区。⚠ resolve 的映射表**没有** sceneHeader（那份 SPV 连 `import scene` 都没有）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_restir_offsets.cppm"  # 同上：ReSTIR GI spatial 的**邻居偏移表**（图案定义 + 本模块唯一一枚自有 GPU 资源）自 `rtgi_restir` 拆出。拆的判据 = 所有权方向 + 生命周期阶段，不是文件余量（虽然 `rtgi_restir_impl` 拆前 487/500 代码行也是事实）：① 其余四条 pass 节点体只**借**槽号（烘焙 traceSlots / RT 缓存 / 装配层采样槽），析构各只毁一枚 shader object，而本单元**创建并持有** VmaBuffer —— 那份文件头原本写的「零自有 GPU 资源」被规格 §2.7 邻居图案那一刀打破了，"借"和"有"混在一个文件头里，那条生命周期红线就只能对一半读者说话；② 本单元全部工作在构造期一次做完（生成 → memcpy → 写描述符），之后逐帧只读，节点体是每帧 record 的执行体，失效形态不同轴（图案/地址错 vs 合并代数错）；③ `makeRestirNeighborOffsets` 是纯函数（按 AGENTS 那条唯一判据今天就能在 `just test` 里测），`createRestirNeighborOffsetTable` 必须吃 device + resources —— 拆开之后"哪一半可测"由 import 面说，不再靠注释说。元素契约不在这里定义（住 `shaders/restir_gi_offsets.slang` → 生成物），本模块只消费
-     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_nrd.cppm"        # NRD 形状去噪尾（门 `rtgi.nrd_shape`）三条 pass 的节点体：`rtgi_nrd_pack`（一入四出）+ `rtgi_nrd_temporal`（两出七入，第三刀起一阶矩与二阶矩共用同一条 EMA）+ `rtgi_nrd_unpack`（恒等出口）。为什么不并进 rtgi_realtime（拆的判据 = 门 + 失效形态，不是文件余量）：① 本模块**不引用 RtgiBake**，那个文件头承载的「必须先于 RtgiBake 析构」红线在这里根本不存在，抄进来就是让一条不适用的红线去解释这三个类；② 失效形态不同轴——其余节点错 = 画面糊/噪/拖影/平移半像素，本模块的错法是**接错图**（描述符指 A 而图边指 B，画面照动、compile 照过、VVL 照静默）与**历史闭环断了**（换代帧把已作废的旧图混进来）；③ 触发拆分的实测读数 = 当时的 rtgi 节点体实现分区拆前 449/500 代码行，两条节点体约 80 行，混住即超线（先例 = 上面 rtgi_restir 那次按「臂」拆）。资源全是借来的槽号（fixed/fixed2 采样槽、nrd 各图的存储槽、两张历史都归 RT 缓存）⟹ 零自有 GPU 资源、无生命周期红线
-     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_nrd_impl.cppm"    # 同上：装配体（各 2 条 binding 映射 + 两条 record 的三行命令流）留在实现分区，接口 unit 不拉进 shader 工厂的整套声明。🔴 两枚 push 只吃 `resolvedRtExtent(..., kRtgiSignalScale, ...)` 这一对尺寸，与 à-trous / upsample **同一个口径**——不同口径的话尾部一列/一行静默留在上一帧值里，而本门的恒等锚不会红在正确的位置
+     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_denoise.cppm"        # denoise 形状去噪尾（门 `rtgi.denoise_shape`）三条 pass 的节点体：`rtgi_denoise_pack`（一入四出）+ `rtgi_denoise_temporal`（两出七入，第三刀起一阶矩与二阶矩共用同一条 EMA）+ `rtgi_denoise_unpack`（恒等出口）。为什么不并进 rtgi_realtime（拆的判据 = 门 + 失效形态，不是文件余量）：① 本模块**不引用 RtgiBake**，那个文件头承载的「必须先于 RtgiBake 析构」红线在这里根本不存在，抄进来就是让一条不适用的红线去解释这三个类；② 失效形态不同轴——其余节点错 = 画面糊/噪/拖影/平移半像素，本模块的错法是**接错图**（描述符指 A 而图边指 B，画面照动、compile 照过、VVL 照静默）与**历史闭环断了**（换代帧把已作废的旧图混进来）；③ 触发拆分的实测读数 = 当时的 rtgi 节点体实现分区拆前 449/500 代码行，两条节点体约 80 行，混住即超线（先例 = 上面 rtgi_restir 那次按「臂」拆）。资源全是借来的槽号（fixed/fixed2 采样槽、denoise 各图的存储槽、两张历史都归 RT 缓存）⟹ 零自有 GPU 资源、无生命周期红线
+     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_denoise_impl.cppm"    # 同上：装配体（各 2 条 binding 映射 + 两条 record 的三行命令流）留在实现分区，接口 unit 不拉进 shader 工厂的整套声明。🔴 两枚 push 只吃 `resolvedRtExtent(..., kRtgiSignalScale, ...)` 这一对尺寸，与 à-trous / upsample **同一个口径**——不同口径的话尾部一列/一行静默留在上一帧值里，而本门的恒等锚不会红在正确的位置
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shader_hot_reload.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shader_hot_reload_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs.cppm"

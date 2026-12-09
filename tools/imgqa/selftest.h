@@ -95,9 +95,9 @@
 //   边界放松成跨表改键）。原「真交付锚」改写成"两枚键各落进自己的表 + 花括号仍配对"，条数不变。
 //   可红性逐条核过：① 往出厂 environment 块写回 `intensity` 即红；② 把严格版的未命中分支
 //   也改成插即红；改写那条把插入落到表外（文件尾）即红（`countTableKeyHits` 数到 0）。
-//   2026-11-20 F2 批：1705 → 1711（N0/N1 profile 显式 `nrd_shape` + `nrd_split_tail` +
-//   债-204 后湿面那条已删，共 4 条；变异 = 把 N0 的 `nrd_shape` 分支写成 true，自检在
-//   N0 那条红，见 `toolfix/log/mutate_nrd_n0.txt`）。
+//   2026-11-20 F2 批：1705 → 1711（N0/N1 profile 显式 `denoise_shape` + `denoise_split_tail` +
+//   债-204 后湿面那条已删，共 4 条；变异 = 把 N0 的 `denoise_shape` 分支写成 true，自检在
+//   N0 那条红，见 `toolfix/log/mutate_denoise_n0.txt`）。
 //   新 TU `selftest_capture_attachments`（`/state` 解析 / 名单装配 / `--motion` 词汇 / 账本腿核对）。
 //   ⚠ 一处未由变异覆盖：`/state 解析：条目数…` 那条是**夹具写坏**（宽 1280 误写成 128）时自己
 //   抓出来的（当场红），与变异等价但不是变异；留名免得后来者以为它也进过变异表。

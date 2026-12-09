@@ -2,7 +2,7 @@ module render_graph_feature_compiler:plans_rtgi_attach;
 
 import render_graph_feature_compiler;  // RgFeaturePlan / RgEditOp / RgEditOpKind
 import :helpers;                       // hasAttachment（scene_tlas 的幂等判据）
-import :plans_rtgi_denoise;             // appendRtgiNrdAttachmentOps（NRD 尾那批行表）
+import :plans_rtgi_denoise;             // appendRtgiDenoiseAttachmentOps（NRD 尾那批行表）
 import render_graph;                   // RgGraphDesc / RgAttachmentDesc / kRestir* / kRtgi*
 import rlstd;
 
@@ -20,7 +20,7 @@ import rlstd;
 //
 // 旧形状源 `render_graph:decorate_rtgi_attach` 已随 T2（2026-12-09）删除；本文件是它的显式 op
 // 后继：附件表、顺序、规格常量逐字继承，形态是「往 plan.ops 发 op」。
-// 🔴 标识符仍是旧的 `nrd` 名（R 系列才统一改名）。
+// 🔴 标识符仍是旧的 `denoise` 名（R 系列才统一改名）。
 
 namespace RGL {
 
@@ -100,11 +100,11 @@ void appendRestirAttachmentOps(RgFeaturePlan& plan, bool spatial) {
  *
  * @param desc      当前图（只读；`scene_tlas` 已存在则跳过，旧形状源同一条幂等判据）
  * @param spatial   门 `rtgi.restir_spatial`
- * @param nrdShape  门 `rtgi.nrd_shape`（NRD 尾那一整批只在门开时申报）
+ * @param denoiseShape  门 `rtgi.denoise_shape`（NRD 尾那一整批只在门开时申报）
  * @param splitTail 已折好的 `splitTailArm`（`rtgiSplitTailArm` 的唯一返回值）
  * @param plan      目标计划（只追加 op）
  */
-void appendRtgiTraceAttachmentOps(const RgGraphDesc& desc, bool spatial, bool nrdShape,
+void appendRtgiTraceAttachmentOps(const RgGraphDesc& desc, bool spatial, bool denoiseShape,
 	bool splitTail, RgFeaturePlan& plan) {
 	// ── P3a2a：场景 TLAS 进图（幂等：DI 可能先落过同一张 desc）──
 	// AS 的 owner 是 RtAssembly，图只声明「这个名字归它」；resident = true 是读前置豁免的唯一判据。
@@ -140,9 +140,9 @@ void appendRtgiTraceAttachmentOps(const RgGraphDesc& desc, bool spatial, bool nr
 		.format = std::string{kRtgiSignalFormat},
 		.storageImage = true});
 
-	// ── NRD 形状去噪尾（门 `rtgi.nrd_shape`）：行表与规格理由住 :plans_rtgi_denoise ──
-	if (nrdShape)
-		appendRtgiNrdAttachmentOps(plan, splitTail);
+	// ── denoise 形状去噪尾（门 `rtgi.denoise_shape`）：行表与规格理由住 :plans_rtgi_denoise ──
+	if (denoiseShape)
+		appendRtgiDenoiseAttachmentOps(plan, splitTail);
 }
 
 }  // namespace RGL

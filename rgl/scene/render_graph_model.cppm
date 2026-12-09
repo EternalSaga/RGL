@@ -580,10 +580,10 @@ static_assert(std::ranges::all_of(kRtgiAtrousStages,
  * 不一样，而这类"图边指 A 而描述符指 B"在本仓是**实测过的静默错**（画面向、compile 过、
  * VVL 静默）。收成一枚 struct 之后，名字只有一次映射，两侧吃的是**同一个返回值**。
  *
- * ⚠ `filtered` = `rtgi_diffuse` 之后还要过 `rtgi_nrd_unpack` 的出口；P2a 的 spec 那一路
+ * ⚠ `filtered` = `rtgi_diffuse` 之后还要过 `rtgi_denoise_unpack` 的出口；P2a 的 spec 那一路
  *    曾有自己的 `filtered` 命名（= unpack 的 `g_specular` 输入），随债-204 一起删除。
  */
-export struct RtgiNrdSignalNames {
+export struct RtgiDenoiseSignalNames {
 	std::string_view radiance;  ///< pack 的本路输出（temporal 的 `g_radiance`）
 	std::string_view accum;     ///< temporal 的本路一阶矩（à-trous 的 `g_m1`）
 	std::string_view accum2;    ///< temporal 的本路二阶矩（à-trous 的 `g_m2`）
@@ -593,9 +593,9 @@ export struct RtgiNrdSignalNames {
 };
 
 /** 上面那条映射的**唯一实现点**（纯映射、constexpr、不发任何调用）。债-204 起只有 diffuse 一路。 */
-export constexpr RtgiNrdSignalNames rtgiNrdSignalNames() {
-	return {kRtgiNrdRadianceName, kRtgiNrdAccumName, kRtgiNrdAccum2Name, kRtgiNrdLenName,
-		kRtgiNrdFastName, kRtgiDiffuseName};
+export constexpr RtgiDenoiseSignalNames rtgiDenoiseSignalNames() {
+	return {kRtgiDenoiseRadianceName, kRtgiDenoiseAccumName, kRtgiDenoiseAccum2Name, kRtgiDenoiseLenName,
+		kRtgiDenoiseFastName, kRtgiDiffuseName};
 }
 
 /**
@@ -607,20 +607,20 @@ export constexpr auto rtgiAtrousStages() -> std::span<const RtgiAtrousStage> {
 }
 
 /**
- * NRD 自研尾的**递归历史**住在哪一轮（表下标）：第 `kRtgiNrdRecursionRound` 轮 à-trous 的输出
- * 除了喂下一轮，**还**是帧末 `rtgi_nrd_commit` 的源 = 下一帧 temporal 的颜色历史
+ * NRD 自研尾的**递归历史**住在哪一轮（表下标）：第 `kRtgiDenoiseRecursionRound` 轮 à-trous 的输出
+ * 除了喂下一轮，**还**是帧末 `rtgi_denoise_commit` 的源 = 下一帧 temporal 的颜色历史
  * （`docs/denoiser_mechanism_spec.md` §2，SVGF 的递归历史）。
  *
  * 🔴 **这条事实有四个消费者，只能有一个落点**：① 装饰器挂那条 commit 的源边（读
- * `kRtgiAtrousStages[kRtgiNrdRecursionRound].outName`）；② 节点体决定那一轮输出的 `.a` 要不要
+ * `kRtgiAtrousStages[kRtgiDenoiseRecursionRound].outName`）；② 节点体决定那一轮输出的 `.a` 要不要
  * 带 viewZ（`rtgi_realtime_denoise.cppm`，因为 temporal 的深度判据吃历史 `.a`）；③④ 两侧各自的
  * 测试锚。写成两处字面量 `0` 的话，"改轮次"这件事就会只改一半：现场是**颜色历史的 `.a` 变成
  * 常数 1.0** ⟹ 每帧 disocclusion 全判"历史不可用" ⟹ 递归静默失效，而画面照动、VVL 照静默
  * （本仓那类不响亮错的标准形态）。判据 = `tests/test_restir_gi.cppm` 的
- * 「nrd 自研尾递归历史源树契约」，两条变异（源接回 accum / `.a` 不再透传）各自红一条。
+ * 「denoise 自研尾递归历史源树契约」，两条变异（源接回 accum / `.a` 不再透传）各自红一条。
  */
 /**
- * NRD 自研尾**实际做空间滤波的 à-trous 轮数**（M3 缩核，2026-11-16）：前 `kRtgiNrdAtrousRounds`
+ * NRD 自研尾**实际做空间滤波的 à-trous 轮数**（M3 缩核，2026-11-16）：前 `kRtgiDenoiseAtrousRounds`
  * 轮正常跑 5×5 孔洞核（step 1、2），其余轮退化成逐字节拷贝（push 位 `copyOnly`，见
  * `rtgi_atrous.comp.slang` 那枚字段的注释）。`kRtgiAtrousStages` 本身**不变**（仍三轮），
  * 变的只有"门开档每轮干什么"。
@@ -637,21 +637,21 @@ export constexpr auto rtgiAtrousStages() -> std::span<const RtgiAtrousStage> {
  * 等效空间支撑只剩 5×5（step1），而 M1 的递归历史只是把支撑**跨帧**摊开——帧内太弱会直接把
  * 噪声放回交付面。取 2 = 帧内支撑 5→9、跨帧再摊，两侧都还在。
  *
- * 🔴 必须 `>= 1`：轮数为 0 ⟹ 门开档三轮全退化成拷贝 ⟹ `rtgi_nrd_accum` 未经任何空间滤波就
+ * 🔴 必须 `>= 1`：轮数为 0 ⟹ 门开档三轮全退化成拷贝 ⟹ `rtgi_denoise_accum` 未经任何空间滤波就
  *    上屏并**进入颜色历史**（M1 那条递归把模糊的来源换成"没有模糊"），而图上一条断言都不会红。
  *    下面那条 static_assert 就是这个下界的机器判据。
  */
-export inline constexpr size_t kRtgiNrdAtrousRounds = 2u;
-static_assert(kRtgiNrdAtrousRounds >= 1u && kRtgiNrdAtrousRounds <= kRtgiAtrousStages.size(),
-	"kRtgiNrdAtrousRounds 必须落在 [1, kRtgiAtrousStages.size()]（0 = 门开档完全不滤波、"
+export inline constexpr size_t kRtgiDenoiseAtrousRounds = 2u;
+static_assert(kRtgiDenoiseAtrousRounds >= 1u && kRtgiDenoiseAtrousRounds <= kRtgiAtrousStages.size(),
+	"kRtgiDenoiseAtrousRounds 必须落在 [1, kRtgiAtrousStages.size()]（0 = 门开档完全不滤波、"
 	"超过表长 = 没有任何一轮被缩，两种都是静默错）");
 
-export inline constexpr size_t kRtgiNrdRecursionRound = 0u;
+export inline constexpr size_t kRtgiDenoiseRecursionRound = 0u;
 /** 上面那一轮在接线表里的**输出附件名**（装饰器挂 commit 源边、节点体定 `.a` 档共用的取值入口；
  *  写成函数而不是常量，是为了让"它 = 接线表里那一轮的 outName"这件事是个可被源树锚点切体的函数体，
  *  而不是跨行的初始化式——跨行初始化式数 token 的判据会把换行/缩进当内容，一漂就假红/假绿）。 */
-export inline constexpr std::string_view rtgiNrdRecursionOutName() {
-	return kRtgiAtrousStages[kRtgiNrdRecursionRound].outName;
+export inline constexpr std::string_view rtgiDenoiseRecursionOutName() {
+	return kRtgiAtrousStages[kRtgiDenoiseRecursionRound].outName;
 }
 /**
  * à-trous 的 `g_len`（σ_l 亮度项的**逐像素历史长度**输入，2026-11-16 本刀）读哪张图；
@@ -659,11 +659,11 @@ export inline constexpr std::string_view rtgiNrdRecursionOutName() {
  *
  * ## 为什么这枚决定住 render_graph 而不是两侧各写一份
  *
- * 「à-trous 读不读 `rtgi_nrd_len`」是**一个事实、两个消费点**：① 装饰器据此给每条 à-trous pass
+ * 「à-trous 读不读 `rtgi_denoise_len`」是**一个事实、两个消费点**：① 装饰器据此给每条 à-trous pass
  * 挂不挂那条 `sampleRead` 边（漏挂 = 采样时布局未转换，VVL 红）；② 节点体据此领不领那枚
  * SAMPLED_IMAGE 堆槽（不领 = `makeMappedCompute` 少一条 mapping，启动期 throw）。
- * 两侧各写一份 `nrdShape ? kRtgiNrdLenName : ...` 就是两份会漂的真相源，而"只改一边"的现场
- * 要么响亮（throw / VVL）要么静默（图边指 A 而描述符指 B）——与上面 `rtgiNrdRecursionOutName`
+ * 两侧各写一份 `denoiseShape ? kRtgiDenoiseLenName : ...` 就是两份会漂的真相源，而"只改一边"的现场
+ * 要么响亮（throw / VVL）要么静默（图边指 A 而描述符指 B）——与上面 `rtgiDenoiseRecursionOutName`
  * 那条"四个消费者一个落点"是同一条纪律，先例 = 本文件 `restirCommits(bool)` 的按门选表。
  *
  * ## 为什么空串而不是 `std::optional` / 一个 bool + 一张名表
@@ -674,14 +674,14 @@ export inline constexpr std::string_view rtgiNrdRecursionOutName() {
  * 本来就在两侧手上（`atrousInputNames` 的另外三枚同型），换 optional 会让四个字段变成两种类型。
  *
  * 🔴 **门关返回空**这件事本身是"legacy 尾与出厂档逐位不变"的机器落点之一：门关既不发边也不
- *    领新槽，`rtgi_nrd_len` 那张图在门关档**根本不存在**（`:plans_rtgi_denoise` 门关时整段不落地），
+ *    领新槽，`rtgi_denoise_len` 那张图在门关档**根本不存在**（`:plans_rtgi_denoise` 门关时整段不落地），
  *    所以"别名到 g_m1"在类型上与尺寸上都自洽。判点 = `tests/test_restir_gi.cppm` 的
  *    「σ_l 逐像素 1/√A 源树契约」①（把这一行的短路删掉 ⟹ 门关去领一张不存在的图）。
  */
-export constexpr auto rtgiAtrousLenName(bool nrdShape) -> std::string_view {
-	if (!nrdShape)
+export constexpr auto rtgiAtrousLenName(bool denoiseShape) -> std::string_view {
+	if (!denoiseShape)
 		return {};
-	return kRtgiNrdLenName;
+	return kRtgiDenoiseLenName;
 }
 
 /**
@@ -696,7 +696,7 @@ export constexpr auto rtgiAtrousLenName(bool nrdShape) -> std::string_view {
  * ## 为什么这张图不由 pack 自己写（"pack 反正已经算出了 viewZ 和 hitT"这条直觉不成立）
  *
  * pack 只在尾存在时进图 ⟹ 写者会变成「一条按名取的**采样**槽」，即「一张由采样写入、由 storage
- * 读取的图」；而全仓所有 signal 附件都是 **storage 写 + 采样读**（`kRtgiNrdAttachmentRows` 那张
+ * 读取的图」；而全仓所有 signal 附件都是 **storage 写 + 采样读**（`kRtgiDenoiseAttachmentRows` 那张
  * 表的格式列就是这条口径的登记表）。写者换成生产段末条 pass（= resolve，它今天已经是
  * `rtgi_fixed`/`rtgi_fixed2` 的写者）零风险，且米制距离在链上**只有它**能算（trace 臂在尾存在时
  * 根本不在图里，见 `:plans_rtgi_passes` 头注释）。
@@ -704,12 +704,12 @@ export constexpr auto rtgiAtrousLenName(bool nrdShape) -> std::string_view {
  * ## 为什么存**原始米制**而不是归一化值（跨消费者口径）
  *
  * 归一化用哪一组参数是**消费者侧**的决定：P1.5 起两条消费路（pack 的 `radiance.w` 与 external 臂
- * 的 `rtgi_fixed2.a`）共用 `nrdNormHitDist` + **同一枚**米刻度 `rtgi.denoise.hitdist_meter_scale`，
+ * 的 `rtgi_fixed2.a`）共用 `denoiseNormHitDist` + **同一枚**米刻度 `rtgi.denoise.hitdist_meter_scale`，
  * 但那是**消费者侧**的两个调用点；附件里存的仍是米制原件，换一个消费者换参数不必反解。
  * 附件里存归一化值 = 第二个人要换参数时得反解回米制（`h·f/(1−h)`，fp16 下在 h→1 处失真）。
  */
-export constexpr auto rtgiHitDistName(bool nrdTail) -> std::string_view {
-	if (!nrdTail)
+export constexpr auto rtgiHitDistName(bool denoiseTail) -> std::string_view {
+	if (!denoiseTail)
 		return {};
 	return kRtgiHitDistName;
 }
@@ -718,7 +718,7 @@ export constexpr auto rtgiHitDistName(bool nrdTail) -> std::string_view {
  * 二阶矩附件 `rtgi_fixed_variance` 的**存在判据**（P2a：分通道档下矩不被 specular 顶掉）。
  *
  * 🔴 形状逐字同上面 `rtgiHitDistName`（同一类静默错只有一个来源才堵得住）：入参是**已经折好**
- * 的合取「自研尾的分通道档」= `restir && nrdShape && nrd_split_tail`。图侧折**一**
+ * 的合取「自研尾的分通道档」= `restir && denoiseShape && denoise_split_tail`。图侧折**一**
  * 次（`planRtgiTrace` 定义处，裸 bool 只在那里同时在手上），折好的值同时给
  * `appendRtgiAttachments` 与 `insertRestirPasses`；节点体侧折一次（`main_gi.cppm`）。
  * 本函数**不**自己读配置：plan 不读配置是 `planRtgiTrace` 契约注释里那条纪律（第二个读配置的
@@ -727,8 +727,8 @@ export constexpr auto rtgiHitDistName(bool nrdTail) -> std::string_view {
  * 空串 = 三件事同时不发生：装饰器不申报附件、resolve 不挂那条输出边、节点体把 `g_out3`
  * **别名**到 `rtgi_fixed2` 的 storage 槽并保证一次都不写（SPV 无条件声明 binding 16）。
  *
- * 入参叫 `splitTail` 而不叫 `nrdSplitTail`：本函数只回答"这张附件在不在"，门名住在调用点；
- * 与 `rtgiAtrousLenName(bool nrdShape)` / `rtgiHitDistName(bool nrdTail)` 同形（参数名 = 那条
+ * 入参叫 `splitTail` 而不叫 `denoiseSplitTail`：本函数只回答"这张附件在不在"，门名住在调用点；
+ * 与 `rtgiAtrousLenName(bool denoiseShape)` / `rtgiHitDistName(bool denoiseTail)` 同形（参数名 = 那条
  * 合取的名字，不是配置键的名字）。
  */
 
@@ -746,7 +746,7 @@ export constexpr auto rtgiFixedVarianceName(bool splitTail) -> std::string_view 
  *   - 分通道档 = `rtgi_fixed_variance`：**diffuse 交付域**的纯方差（不是二阶矩），因为那一档的
  *     `m1` 换成了 demod 信号，`var = max(0, m2 − m1²)` 只能在消费侧现拼 `m2 = m1² + var`。
  *   三侧各自的现场：
- *   - 图侧：本函数的返回值就是那条输入边的附件名（`rtgiNrdTemporalPassDesc`）；
+ *   - 图侧：本函数的返回值就是那条输入边的附件名（`rtgiDenoiseTemporalPassDesc`）；
  *   - 节点体：同一个返回值决定领哪枚采样槽；
  *   - shader：`push.splitTail` 决定"按方差拼"还是"直接当 m2"。
  *   三者不同源 = 本仓那条"图边指 A 而描述符指 B"的静默错，而且这次连数值口径都一起错
@@ -755,7 +755,7 @@ export constexpr auto rtgiFixedVarianceName(bool splitTail) -> std::string_view 
  *   仍然要在（temporal 恒读一张矩源），所以这里回落到 `rtgi_fixed2`。spec 路的第二张方差图已随
  *   债-204 摘除。
  */
-export constexpr std::string_view rtgiNrdMomentsName(bool splitTail) {
+export constexpr std::string_view rtgiDenoiseMomentsName(bool splitTail) {
 	const auto varianceName = rtgiFixedVarianceName(splitTail);
 	return varianceName.empty() ? kRtgiFixed2Name : varianceName;
 }
@@ -765,17 +765,17 @@ export constexpr std::string_view rtgiNrdMomentsName(bool splitTail) {
  *
  * ## 为什么这是一条缝（判据 = "一个决定、六个消费点"）
  *
- * 与 `rtgiNrdSignalNames()` 同一条理由：这四张被图侧（temporal 的四条输入边、四条 commit 的
+ * 与 `rtgiDenoiseSignalNames()` 同一条理由：这四张被图侧（temporal 的四条输入边、四条 commit 的
  * 目的端）与节点体侧（四枚采样槽、四枚 generation）**共用**，两侧各抄一份字面量 = 八处可以互相
  * 判得不一样，而这类错法的现场是"换代判据去比错对象"——不崩、不报错，只是历史静默失效。
  *
- * 🔴 顺序**必须**与 contracts 表逐字对齐（`kRtgiNrdHistNames`）：下标承重（节点体
- *    `histGenerations[i]` 与 `kRtgiNrdHistSpecs[i]` 按同一个 i 走）。判据 = `rtgi_nrd_impl.cppm`
+ * 🔴 顺序**必须**与 contracts 表逐字对齐（`kRtgiDenoiseHistNames`）：下标承重（节点体
+ *    `histGenerations[i]` 与 `kRtgiDenoiseHistSpecs[i]` 按同一个 i 走）。判据 = `rtgi_denoise_impl.cppm`
  *    那条「同序同数」的 static_assert + `:plans_rtgi_denoise` 那条按名逐个比。
  * ⚠ 债-204 起只有这一族（spec 那一路的四张已删除），本函数不带"哪一路"参数。
  */
-export constexpr auto rtgiNrdHistNames() -> std::span<const std::string_view> {
-	return std::span<const std::string_view>{kRtgiNrdHistNames};
+export constexpr auto rtgiDenoiseHistNames() -> std::span<const std::string_view> {
+	return std::span<const std::string_view>{kRtgiDenoiseHistNames};
 }
 
 /**

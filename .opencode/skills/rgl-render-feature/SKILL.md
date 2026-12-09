@@ -135,19 +135,19 @@ RgFeaturePlan planXxx(const RgGraphDesc& desc, const RgPlanInput& input);
 ## 2. 复杂链 plan（ReSTIR GI trace / ReSTIR DI 显式 ops）
 
 > 2026-12-09 起 legacy 动态 RTGI 生产段（`rtgi_trace` / `rtgi_skynee` / `rtgi_temporal` /
-> `rtgi_history_fix`）已退役；`rtgi.realtime` 开 = **ReSTIR 生产段 + 共享 à-trous/上采样/NRD
+> `rtgi_history_fix`）已退役；`rtgi.realtime` 开 = **ReSTIR 生产段 + 共享 à-trous/上采样/denoise
 > 尾**。本节讲的是 ReSTIR GI / DI 的 plan，不是旧 trace 臂。
 
 - `planRtgiTrace` 直接产出显式 `RgEditOp`（T1 起；旧桥与形状源已随 T2 删除）：附件住
   `render_graph_feature_compiler_plans_rtgi_attach.cppm`、pass 接线住 `..._passes.cppm`、
-  NRD 尾与分通道折点住 `..._denoise.cppm`、编排与拒绝面住 `..._rtgi.cppm`。真实 desc 只由
+  denoise 尾与分通道折点住 `..._denoise.cppm`、编排与拒绝面住 `..._rtgi.cppm`。真实 desc 只由
   `applyFeaturePlan` 改。形状 golden = `tests/test_render_graph_feature_rtgi_plan.cppm`。
 - `planRtgiDi` 同样直接产出显式 `RgEditOp`（D1b，2026-12-09）：`decorateRtgiDiPass` 与
   `render_graph:decorate_di` 已删。
 - 生产型 `decorateXxx` 已全部退场（T2，2026-12-09 清空 allowlist）：
   `PRODUCTION_DECORATOR_ALLOWLIST` 是空的，规则是「零入口终态」；不要为了让检查过而新造装饰器。
 - 新增形状 = 往现有 plan 分区发 `RgEditOp`（或按职责新开分区）；不要再造 `decorate*Pass` 形状源。
-- `rtgi.restir_spatial` / `rtgi.nrd_shape` / `rtgi.nrd_split_tail` 仍是 ReSTIR 的可选分支门；
+- `rtgi.restir_spatial` / `rtgi.denoise_shape` / `rtgi.denoise_split_tail` 仍是 ReSTIR 的可选分支门；
   `rtgi.restir` / `rtgi.sky_nee` / `rtgi.history_fix` 键已删除，不要再写。
 - 验收：plan-only 形状 golden（op 计数 / 附件份数 / pass 顺序 / 关键边 / commit 表）、门矩阵、
   撤回、`just rtgi-gate-on` 锚；共享尾/消费者边不能被生产段改动带偏。

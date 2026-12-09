@@ -1,4 +1,4 @@
-// restir_gi_algebra.comp.slang —— [测试专用] 真 `restir_gi.slang` / `rtgi_nrd_shape.slang`
+// restir_gi_algebra.comp.slang —— [测试专用] 真 `restir_gi.slang` / `rtgi_denoise_shape.slang`
 // 的设备端代数与 NRD 形状契约探针
 //
 // ## 为什么需要它
@@ -36,18 +36,18 @@
 //                             20=DiLight（DI 灯采样纯函数契约：点光/方向光 + target PDF）
 //                             21=DiReservoir（DI reservoir 代数：pack/unpack 往返 / combine /
 //                                finalize；被测 = `rtgi_di_reservoir.slang` 真模块）
-//                             22=NrdAabb（邻域包围盒：逐通道 min/max 的盒钳住历史；被测 =
-//                                `rtgi_nrd_shape.slang` 真模块，详见下面 op22 那一条）
-//                             23=NrdReproject（半分辨率重投影的**对齐口径**：样本点 UV 与
+//                             22=DenoiseAabb（邻域包围盒：逐通道 min/max 的盒钳住历史；被测 =
+//                                `rtgi_denoise_shape.slang` 真模块，详见下面 op22 那一条）
+//                             23=DenoiseReproject（半分辨率重投影的**对齐口径**：样本点 UV 与
 //                                UV→下标的取整；被测 = 同一份真模块，详见下面 op23 那一条）
 //                             24/25 = **保留空槽**（24 = 原 Catmull-Rom 重采样那一刀的探针，刀已
-//                                整件回退，见 `docs/nrd_shape_plan.md` §6.1.0.19；25 = 原 à-trous
+//                                整件回退，见 `docs/denoise_shape_plan.md` §6.1.0.19；25 = 原 à-trous
 //                                径向圆盘核探针，同刀回退，归因见 §6.1.0.20。编号**不复用**）
-//                             26=NrdNormHitDist（NRD 命中距离归一化 `nrdNormHitDist`；P1 真 hitDist，P1.5 加米刻度 s，
+//                             26=DenoiseNormHitDist（NRD 命中距离归一化 `denoiseNormHitDist`；P1 真 hitDist，P1.5 加米刻度 s，
 //                                详见下面 op26 那一条）
-//                             27=NrdHistoryConfidence（历史置信度 `nrdHistoryConfidence`；P3 真 mvZ
+//                             27=DenoiseHistoryConfidence（历史置信度 `denoiseHistoryConfidence`；P3 真 mvZ
 //                                与慢历史帽加成，详见下面 op27 那一条）
-//                             28=NrdBilinearFold（2×2 双线性取格的坐标/权重 + 支撑折减 α；
+//                             28=DenoiseBilinearFold（2×2 双线性取格的坐标/权重 + 支撑折减 α；
 //                                2026-11-19 噪点批，详见下面 op28 那一条）
 //                             29=AtrousEdgeWeight（粗糙度感知法向门 σ_eff = σ_n + r⁴ 与共享核的
 //                                权重；2026-11-19 噪点批，详见下面 op29 那一条）
@@ -179,9 +179,9 @@
 //          temporalP=[4]、prevM=[5]。A 可以是「只有候选数」那一档 ⟹ 规格 §4.1 的遮挡产物，
 //          本档是它唯一的数值落点）
 //       [15] = 1.0（跑到本分支）
-//   op22（NrdChanStats，2026-11-15 M2：邻域 μ±γσ = 慢历史的界；替掉 B 刀的邻域包围盒）
-//     被测 = `rtgi_nrd_shape.slang` 的 `nrdChanStatsNew` / `nrdChanStatsAdd` / `nrdChanStatsClip`
-//     加 `nrdLinearToYCoCg` / `nrdYCoCgToLinear`（**真模块**：产品那条 3×3 循环吃的就是这五个）。
+//   op22（DenoiseChanStats，2026-11-15 M2：邻域 μ±γσ = 慢历史的界；替掉 B 刀的邻域包围盒）
+//     被测 = `rtgi_denoise_shape.slang` 的 `denoiseChanStatsNew` / `denoiseChanStatsAdd` / `denoiseChanStatsClip`
+//     加 `denoiseLinearToYCoCg` / `denoiseYCoCgToLinear`（**真模块**：产品那条 3×3 循环吃的就是这五个）。
 //     子模式 = `[3]`：0 = 吃输入的 gamma 档、1 = 吃**探针自带档** `kProbeClipGamma`(=2)、
 //       2 = 无裁剪往返、其余 = 恒 0（编号不复用，与 op15/21 的退役槽同一条纪律；原「无盒往返」
 //       那一档语义不变）。⚠ 子模式 1 在 2026-11-17 之前吃的是**产品常量** `kFastClipGamma`
@@ -192,7 +192,7 @@
 //       新算式没有"起点格"了：统计从**空**起底，这本身是被测项），
 //       四格邻居 = (A.rad, A.pdf) (B.pos, B.pdf) (B.nrm, B.weightSum) (B.rad, B.reserved30)
 //       —— 每格的 rgb 与其**帧数**成对给（帧数就是 valid：> 0.5 才参与），**四格都调 add**
-//       （被拒的格喂 0），排除是 `nrdChanStatsAdd` 内部的判断：测试侧先 `continue` 就等于替产品
+//       （被拒的格喂 0），排除是 `denoiseChanStatsAdd` 内部的判断：测试侧先 `continue` 就等于替产品
 //       把逻辑挪走、闸门失去执行者。
 //     输出：[0..2] = 钳后的值（线性）、[3..5] = 累加和 sum（YCoCg）、[6..8] = sumSq（同）、
 //           [9..10] = 生效 gamma（两格冗余）、[11] = 参与统计的格数 count、
@@ -203,9 +203,9 @@
 //        "边缘略不同"，而 `tests/test_restir_gi.cppm` 的源树锚点钉的是接线、不是数。
 //        逐通道一/二阶矩、天空排除、γ 缩放、**空统计不钳**、**count=1 时 σ=0** 五件事各有一档
 //        独立红点（见 C++ 侧用例 ①..⑩）。后两条是 M2 新算式特有的退化档，旧盒没有对应物。
-//   op23（NrdReproject，2026-11-14：半分辨率重投影的**对齐口径**）
-//     被测 = `rtgi_nrd_shape.slang` 的 `nrdHalfSampleUv` / `nrdHalfTexelAt`（**真模块**：
-//     `rtgi_nrd_temporal` 重投影那两行吃的就是这两个）。
+//   op23（DenoiseReproject，2026-11-14：半分辨率重投影的**对齐口径**）
+//     被测 = `rtgi_denoise_shape.slang` 的 `denoiseHalfSampleUv` / `denoiseHalfTexelAt`（**真模块**：
+//     `rtgi_denoise_temporal` 重投影那两行吃的就是这两个）。
 //     子模式 = `[3]`：0 = 只算样本点 UV（钉「样本住在全像素 `2px` 的中心」）｜1 = 只算 UV → 下标
 //       （钉 `floor` 而不是 `round`/截断）｜2 = 组合（与产品那两行同一条式子：样本点 + mv 再量化）｜
 //       其余 = 恒 0（编号不复用）。
@@ -234,7 +234,7 @@
 
 import restir_gi;
 import rtgi_units;     // cosToSolidAnglePdf（op14 要独立拿密度，不能只拿 target）
-import rtgi_nrd_shape;  // NRD 形状语义契约（纯函数；本文件是它的 GPU 探针）
+import rtgi_denoise_shape;  // NRD 形状语义契约（纯函数；本文件是它的 GPU 探针）
 import rtgi_signal_grid;  // 信号格 ↔ 渲染格的换算（op23 的**显式档位档**测的就是这四个函数）
 import rtgi_di_light;   // DI 灯采样纯函数契约（Stage 1；op20 的**被测真模块**）
 import rtgi_di_reservoir;  // DI reservoir 代数（Stage 4a；op21 的**被测真模块**）
@@ -267,11 +267,11 @@ static const uint kBPdf = 28u;
 static const uint kBWeightSum = 29u;  // op16 复用为 depthThreshold
 
 // NRD 形状用例的 op（与 C++ 侧同名常量同步；输入槽位复用上面的 A/B 字段）
-static const uint kOpNrdNormal = 8u;
-static const uint kOpNrdRadiance = 9u;
-static const uint kOpNrdMotion = 10u;
-static const uint kOpNrdConfidence = 11u;
-static const uint kOpNrdDemod = 12u;
+static const uint kOpDenoiseNormal = 8u;
+static const uint kOpDenoiseRadiance = 9u;
+static const uint kOpDenoiseMotion = 10u;
+static const uint kOpDenoiseConfidence = 11u;
+static const uint kOpDenoiseDemod = 12u;
 
 // 测度口径用例的 op（与 C++ 侧同名常量同步；槽位复用见文件头那张表）
 static const uint kOpJacobian = 13u;
@@ -300,30 +300,30 @@ static const uint kOpSurfaceMaterial = 19u;
 static const uint kOpDiLight = 20u;
 // DI reservoir 代数（`rtgi_di_reservoir.slang`；Stage 4a）。槽位见文件头 op21。
 static const uint kOpDiReservoir = 21u;
-// 邻域一/二阶矩 + μ±γσ 裁剪（`rtgi_nrd_shape.slang` 的 `nrdChanStats*` + YCoCg 对；M2 2026-11-15）。
-// 槽位见文件头 op22 那一条。**被测的是产品真函数**：`rtgi_nrd_temporal` 那条 3×3 循环里跑的就是
+// 邻域一/二阶矩 + μ±γσ 裁剪（`rtgi_denoise_shape.slang` 的 `denoiseChanStats*` + YCoCg 对；M2 2026-11-15）。
+// 槽位见文件头 op22 那一条。**被测的是产品真函数**：`rtgi_denoise_temporal` 那条 3×3 循环里跑的就是
 // 这三个函数，本 op 用同一份 ⟹ 探针红的地方就是产品错的地方。
-// ⚠ 编号 22 沿用 B 刀那一条（协议号不复用），但**语义已换**：`nrdYccBox*` 整族已被 M2 删除。
-static const uint kOpNrdChanStats = 22u;
-// 半分辨率重投影的对齐口径（`nrdHalfSampleUv` / `nrdHalfTexelAt`；2026-11-14 半像素那一刀）。
+// ⚠ 编号 22 沿用 B 刀那一条（协议号不复用），但**语义已换**：`denoiseYccBox*` 整族已被 M2 删除。
+static const uint kOpDenoiseChanStats = 22u;
+// 半分辨率重投影的对齐口径（`denoiseHalfSampleUv` / `denoiseHalfTexelAt`；2026-11-14 半像素那一刀）。
 // 槽位见文件头 op23 那一条；被测的同样是产品真函数（temporal 的重投影那两行）。
-static const uint kOpNrdReproject = 23u;
+static const uint kOpDenoiseReproject = 23u;
 static const uint kReprSubSampleUv = 0u;    // 只算样本点 UV
 static const uint kReprSubTexelAt = 1u;     // 只算 UV → 下标（取整口径）
 static const uint kReprSubProduct = 2u;     // 组合 = 产品那两行的形状
 static const uint kReprSubTiered = 3u;      // 显式倍数档（2026-11-16：D=1/2/4 三档各自算得对不对）
 static const uint kReprSubWrapper = 4u;     // 产品**无参**包装（倍数取模块常量；档位不变式档）
 static const uint kReprSubUnknown = 9u;     // 未知子模式：恒 0（协议哨兵）
-// NRD 的命中距离归一化（`rtgi_nrd_shape.slang::nrdNormHitDist`；P1 2026-11-17 真 hitDist）。
+// NRD 的命中距离归一化（`rtgi_denoise_shape.slang::denoiseNormHitDist`；P1 2026-11-17 真 hitDist）。
 // 槽位：A.pdf = 命中距离（**世界米**）、A.weightSum = 接收面**线性视深**（可负，函数内取 abs）、
 //       B.pdf = 接收面线性粗糙度。输出 [0] = 归一化值、[15] = 1（跑到本分支）。
-// 🔴 **这条 op 补的是一个真空洞**：`nrdNormHitDist` 在本探针之前**一个判据都没有** —— 它的两个
+// 🔴 **这条 op 补的是一个真空洞**：`denoiseNormHitDist` 在本探针之前**一个判据都没有** —— 它的两个
 //   调用点（pack 的 `.w`、resolve 的 external 臂）都在门后进图，`just test` 摸不到设备；而 pack
 //   侧此前写的是假常数 0.5，连"调用"都没有。它的值直接是 NRD `IN_*_RADIANCE_HITDIST.w` 的语义，
 //   写反/忘 abs/量纲错（欧氏距离当线性视深）全都不响亮。
 // 🔴 探针**不重述**式子：只调产品函数，期望值全部由**测试侧手工推的二进制精确值**给出
 //   （t/f 取 dyadic 有理数 ⟹ 逐位判，容差 0）。24/25 两个号位是已回退刀的保留槽，**不复用**。
-static const uint kOpNrdNormHitDist = 26u;
+static const uint kOpDenoiseNormHitDist = 26u;
 static const uint kHitMeters = kAPdf;        // [15] 命中距离（引擎单位）
 static const uint kHitViewZ = kAWeightSum;   // [16] 线性视深（可负）
 static const uint kHitRough = kBPdf;         // [28] 线性粗糙度
@@ -332,16 +332,16 @@ static const uint kHitRough = kBPdf;         // [28] 线性粗糙度
 // 逐位是 3.0）。s=0.01 那一组与它的大小关系另做性质判据（见 C++ 侧 ⑩⑪）。
 static const uint kHitMeterScale = kBWeightSum;  // [29] 米刻度 s
 static const float kHitMeterScaleDefault = 1.0;  // 探针默认档 = NRD 标准档（旧行为）
-// 历史置信度（`rtgi_nrd_shape.slang::nrdHistoryConfidence`；P3 2026-11-18 真 mvZ + 慢历史帽）。
+// 历史置信度（`rtgi_denoise_shape.slang::denoiseHistoryConfidence`；P3 2026-11-18 真 mvZ + 慢历史帽）。
 // 槽位：A.pdf = `prevZ`（历史那一格的线性视深）、A.weightSum = `prevViewZExpected`（上一帧相机
 //       对**本帧这个点**的预测视深 = mvZ 的另一侧）、A.M = `normalDot`（本帧法向 · 历史格法向）。
 // 输出 [0] = conf、[15] = 1（跑到本分支）。
 // 🔴 与本文件反复同一条纪律：**探针不重述式子**，只调产品函数，期望值全部是测试侧手工推的
-//   dyadic 有理数（0.5 / 0.0625 / 1.0 这些）。为什么这条必须有设备判据：`nrdHistoryConfidence`
+//   dyadic 有理数（0.5 / 0.0625 / 1.0 这些）。为什么这条必须有设备判据：`denoiseHistoryConfidence`
 //   的两个消费点（pack 写 `guides0.z`、temporal 读它做帽子加成）**都在门后进图**，`just test`
 //   只钉得到源树文本；而它的错全在数值边界上（阈值处该 0、完美处该 1、中间带单调），
 //   文本锚点对"比较符号写反""少一次 clamp""幂指数错"这类改法完全失明。
-static const uint kOpNrdHistoryConfidence = 27u;
+static const uint kOpDenoiseHistoryConfidence = 27u;
 static const uint kConfPrevZ = kAPdf;           // [15] prevZ
 static const uint kConfPrevZExp = kAWeightSum;  // [16] prevViewZExpected
 static const uint kConfNormalDot = kAM;         // [17] dot(n, nPrev)
@@ -353,9 +353,9 @@ static const uint kReprHalfY = kANormal;              // [9]  halfSize.y
 static const uint kReprDownscale = kANormal + 1u;     // [10] 显式倍数 D（**只有子模式 3 读**）
 static const uint kReprMvX = kARadiance;              // [12] mv.x（UV 单位）
 static const uint kReprMvY = kARadiance + 1u;         // [13] mv.y
-// 2×2 双线性取格 + 支撑折减（`rtgi_nrd_shape.slang` 的 `nrdBilinearTapsAt` / `nrdBilinearTaps` /
-// `nrdSupportFoldedAlpha`；2026-11-19 噪点批）。**被测的是产品真函数**：交付臂 temporal 的取格
-// 与折减跑的就是这三个函数（`rtgi_nrd_temporal.comp.slang::nrdTemporalBilinear` 里只调它们）。
+// 2×2 双线性取格 + 支撑折减（`rtgi_denoise_shape.slang` 的 `denoiseBilinearTapsAt` / `denoiseBilinearTaps` /
+// `denoiseSupportFoldedAlpha`；2026-11-19 噪点批）。**被测的是产品真函数**：交付臂 temporal 的取格
+// 与折减跑的就是这三个函数（`rtgi_denoise_temporal.comp.slang::denoiseTemporalBilinear` 里只调它们）。
 // 槽位：[3] = 子模式；[6][7] = s.xy（取格）或 alpha/sumW（折减）；[10] = 显式倍数 D（**只有子
 //       模式 0 读**，子模式 1 走无参包装）。
 // 输出：取格 = [0][1] = i0.xy、[2..5] = 四格双线性权、[6] = 四格权和、[7] = 生效倍数、[15] = 1；
@@ -364,7 +364,7 @@ static const uint kReprMvY = kARadiance + 1u;         // [13] mv.y
 //   （s 取 i+0.25 / i+0.5 / i+0.75 ⟹ f 精确、乘积精确）⟹ 逐位判、容差 0。
 //   为什么这条必须有设备判据：对齐错位（少减一次 `0.5/D`）在**静止档读不出来**（2026-11-14 那
 //   处 0.5 全像素错位的原话），而它是本刀最可能写错的一格（变异 M7 的靶）。
-static const uint kOpNrdBilinearFold = 28u;
+static const uint kOpDenoiseBilinearFold = 28u;
 static const uint kFoldSubTapsTiered = 0u;    // 取格 + 显式 D
 static const uint kFoldSubTapsProduct = 1u;   // 取格 + 产品无参包装（倍数取模块常量）
 static const uint kFoldSubAlpha = 2u;         // 支撑折减 alphaEff = alpha · Σw
@@ -396,7 +396,7 @@ static const uint kStatsSubGammaDefault = 1u;  // 用探针自带档 `kProbeClip
 static const uint kStatsSubNoClipRoundtrip = 2u;  // 无裁剪：只测 YCoCg 正反变换这一对（逐位档）
 static const uint kStatsSubUnknown = 9u;       // 未知子模式：恒 0（协议哨兵，不许落到任何算式上）
 // op22 子模式 1 的档：界 = μ ± γ·σ，取 **2**（`docs/denoiser_mechanism_spec.md` §4.1 的
-// "1..3 可调，先 2"）。🔴 这一枚住在**探针**而不住在 `rtgi_nrd_shape.slang`：产品的 γ 已经
+// "1..3 可调，先 2"）。🔴 这一枚住在**探针**而不住在 `rtgi_denoise_shape.slang`：产品的 γ 已经
 // 是配置键 `rtgi.denoise.clip_gamma`（经 push 进 temporal），shape 里再留一份同值的数 = 同一
 // 物理量两份真相，而那份没人读。本枚存在的唯一理由 = 让子模式 1 有一个**不随输入漂**的具名档
 // （写成字面量的话，改那一行就顺带改了期望值 = 判据自己给自己打分）。
@@ -613,50 +613,50 @@ void main(uint3 tid : SV_DispatchThreadID)
         flag = restirGiIsValid(r) ? 1.0 : 0.0;
         break;
 
-    case kOpNrdNormal:  // 8：normal+roughness 打包往返
+    case kOpDenoiseNormal:  // 8：normal+roughness 打包往返
         {
-            const NrdNormalRoughness u = nrdUnpackNormalRoughness(
-                nrdPackNormalRoughness(inVec3(caseIdx, kAPosition), inAt(caseIdx, kAPdf)));
+            const DenoiseNormalRoughness u = denoiseUnpackNormalRoughness(
+                denoisePackNormalRoughness(inVec3(caseIdx, kAPosition), inAt(caseIdx, kAPdf)));
             r.hit.point = u.normal;
             r.est.weight = u.roughness;
             flag = 0.0;
         }
         break;
 
-    case kOpNrdRadiance:  // 9：radiance+hitDist 打包往返
+    case kOpDenoiseRadiance:  // 9：radiance+hitDist 打包往返
         {
-            const NrdRadianceHitDist u = nrdUnpackRadianceHitDist(
-                nrdPackRadianceHitDist(inVec3(caseIdx, kARadiance), inAt(caseIdx, kAPdf)));
+            const DenoiseRadianceHitDist u = denoiseUnpackRadianceHitDist(
+                denoisePackRadianceHitDist(inVec3(caseIdx, kARadiance), inAt(caseIdx, kAPdf)));
             r.hit.point = u.radiance;
             r.est.weight = u.hitDist;
             flag = 0.0;
         }
         break;
 
-    case kOpNrdMotion:  // 10：像素位移 → UV + viewZ 差
+    case kOpDenoiseMotion:  // 10：像素位移 → UV + viewZ 差
         {
             const float2 mvPixels = float2(inAt(caseIdx, kAPosition), inAt(caseIdx, kAPosition + 1u));
             const float2 extent = float2(inAt(caseIdx, kAM), inAt(caseIdx, kAAge));
-            const float2 mvUV = nrdMotionVectorUV(mvPixels, extent);
-            const float mvZ = nrdMotionVectorZ(inAt(caseIdx, kAPdf), inAt(caseIdx, kAWeightSum));
-            const float4 mv = nrdPackMotion(mvUV, mvZ, 1.0);
+            const float2 mvUV = denoiseMotionVectorUV(mvPixels, extent);
+            const float mvZ = denoiseMotionVectorZ(inAt(caseIdx, kAPdf), inAt(caseIdx, kAWeightSum));
+            const float4 mv = denoisePackMotion(mvUV, mvZ, 1.0);
             r.hit.point = mv.xyz;
             r.est.weight = mv.w;
             flag = 0.0;
         }
         break;
 
-    case kOpNrdConfidence:  // 11：confidence 钳制
-        r.hit.point = float3(nrdPackConfidence(inAt(caseIdx, kAPdf)), 0.0, 0.0);
+    case kOpDenoiseConfidence:  // 11：confidence 钳制
+        r.hit.point = float3(denoisePackConfidence(inAt(caseIdx, kAPdf)), 0.0, 0.0);
         flag = 0.0;
         break;
 
-    case kOpNrdDemod:  // 12：toOutgoing → toIncident 往返
+    case kOpDenoiseDemod:  // 12：toOutgoing → toIncident 往返
         {
             const float3 incidentL = inVec3(caseIdx, kARadiance);
             const float3 diffFactor = inVec3(caseIdx, kANormal);
-            const float3 outgoing = nrdToOutgoing(incidentL, diffFactor);
-            r.hit.point = nrdToIncident(outgoing, diffFactor);
+            const float3 outgoing = denoiseToOutgoing(incidentL, diffFactor);
+            r.hit.point = denoiseToIncident(outgoing, diffFactor);
             r.hit.facing = outgoing;
             flag = 0.0;
         }
@@ -1168,9 +1168,9 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    case kOpNrdChanStats:  // 22：邻域 μ±γσ 裁剪（**真模块** = `rtgi_nrd_shape.slang` 的 nrdChanStats* + YCoCg）
+    case kOpDenoiseChanStats:  // 22：邻域 μ±γσ 裁剪（**真模块** = `rtgi_denoise_shape.slang` 的 denoiseChanStats* + YCoCg）
         {
-            // 🔴 本 op 打的三个函数与产品那条 3×3 循环**同一份**（`rgl/shaders/rtgi_nrd_shape.slang`）。
+            // 🔴 本 op 打的三个函数与产品那条 3×3 循环**同一份**（`rgl/shaders/rtgi_denoise_shape.slang`）。
             // 探针只负责"算出来的数对不对"；"界只来自快历史 / 钳在 lerp 之前"那类接线次序判据
             // 在 `tests/test_restir_gi.cppm` 的源树锚点——缺一个就有洞（A/A′ 两刀的实测教训）。
             const uint sub = uint(round(inAt(caseIdx, kStatsSubmode)));
@@ -1186,7 +1186,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             }
 
             const float3 value = inVec3(caseIdx, kStatsValue);
-            const float3 valueYcc = nrdLinearToYCoCg(value);   // [12..14]：钳之前的色空间值
+            const float3 valueYcc = denoiseLinearToYCoCg(value);   // [12..14]：钳之前的色空间值
             float3 clamped = float3(0.0, 0.0, 0.0);
             float3 sum = float3(0.0, 0.0, 0.0);
             float3 sumSq = float3(0.0, 0.0, 0.0);
@@ -1196,31 +1196,31 @@ void main(uint3 tid : SV_DispatchThreadID)
             {
                 // 无裁剪往返：只测 YCoCg 这一对正反变换（界不参与）。取**dyadic** 输入时正反变换
                 // 的每一步都是二进制精确的 ⟹ C++ 侧可以按**逐位**判，而不必给容差。
-                clamped = nrdYCoCgToLinear(valueYcc);
+                clamped = denoiseYCoCgToLinear(valueYcc);
             }
             else
             {
                 // 累加统计：从**空**起底（没有"起盒格"了，这一步本身是被测项：统计起点不是 cur
                 // 就不会有 count = 0 这一档，而「空统计不钳」是 M2 的语义而不是防御性写法）。
                 // 再按各自的帧数并入前 nTaps 格邻居。**每一格都调 add**（超出 nTaps 的格喂 0），
-                // 包括被拒的那些——排除是 `nrdChanStatsAdd` 内部的判断，测试侧不许先 `continue`，
+                // 包括被拒的那些——排除是 `denoiseChanStatsAdd` 内部的判断，测试侧不许先 `continue`，
                 // 否则产品里那条闸门就没有执行者，删掉它探针不会红。
-                NrdChanStats stats = nrdChanStatsNew();
+                DenoiseChanStats stats = denoiseChanStatsNew();
                 const uint nTaps = uint(round(inAt(caseIdx, kStatsTaps)));
-                stats = nrdChanStatsAdd(stats, nrdLinearToYCoCg(inVec3(caseIdx, kARadiance)),
+                stats = denoiseChanStatsAdd(stats, denoiseLinearToYCoCg(inVec3(caseIdx, kARadiance)),
                     nTaps > 0u ? inAt(caseIdx, kAPdf) : 0.0);
-                stats = nrdChanStatsAdd(stats, nrdLinearToYCoCg(inVec3(caseIdx, kBPosition)),
+                stats = denoiseChanStatsAdd(stats, denoiseLinearToYCoCg(inVec3(caseIdx, kBPosition)),
                     nTaps > 1u ? inAt(caseIdx, kBPdf) : 0.0);
-                stats = nrdChanStatsAdd(stats, nrdLinearToYCoCg(inVec3(caseIdx, kBNormal)),
+                stats = denoiseChanStatsAdd(stats, denoiseLinearToYCoCg(inVec3(caseIdx, kBNormal)),
                     nTaps > 2u ? inAt(caseIdx, kBWeightSum) : 0.0);
-                stats = nrdChanStatsAdd(stats, nrdLinearToYCoCg(inVec3(caseIdx, kBRadiance)),
+                stats = denoiseChanStatsAdd(stats, denoiseLinearToYCoCg(inVec3(caseIdx, kBRadiance)),
                     nTaps > 3u ? inAt(caseIdx, kBReserved30) : 0.0);
                 // gamma 两档：0 = 用输入槽（钉"塔到 μ"与"放大"两个方向），
                 // 1 = 用探针自带档 `kProbeClipGamma`（钉"γ=2 这一档算出来是什么"；它与出厂
                 //     配置档相等由 CPU 侧对账，见 tests/test_restir_gi_algebra.cppm）。
                 gammaUsed = sub == kStatsSubGammaDefault ? kProbeClipGamma
                     : inAt(caseIdx, kStatsGammaSlot);
-                clamped = nrdChanStatsClip(stats, value, gammaUsed);
+                clamped = denoiseChanStatsClip(stats, value, gammaUsed);
                 // 回显的是 stats 的**原始累加态**（sum / sumSq / count），**不是** μ/σ：
                 // 探针若自己算一遍 mean 与 sqrt(…)，就等于把被测物抄一份，"两者一起错"它失明
                 // （本文件反复强调的那条）。C++ 侧从 sum/sumSq/count 独立算 μ、σ、两条边。
@@ -1250,7 +1250,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    case kOpNrdReproject:  // 23：半分辨率重投影的对齐口径（真模块 nrdHalfSampleUv / nrdHalfTexelAt）
+    case kOpDenoiseReproject:  // 23：半分辨率重投影的对齐口径（真模块 denoiseHalfSampleUv / denoiseHalfTexelAt）
         {
             // 🔴 本 op **不重述**任何一条式子：三档都只调产品的两个函数，连"先加位移再量化"的顺序
             //   也照产品写。探针自己算一遍"样本 = 2px+0.5"就等于把被测物抄一份，那种判据对
@@ -1282,7 +1282,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             else if (sub == kReprSubTexelAt)
             {
                 uv = float2(inAt(caseIdx, kReprSlotX), inAt(caseIdx, kReprSlotY));
-                const int2 got = nrdHalfTexelAt(uv, halfSize);
+                const int2 got = denoiseHalfTexelAt(uv, halfSize);
                 idx = float2(float(got.x), float(got.y));
             }
             else if (sub == kReprSubTiered)
@@ -1319,7 +1319,7 @@ void main(uint3 tid : SV_DispatchThreadID)
                     int(round(inAt(caseIdx, kReprSlotY))));
                 const float2 mv = float2(inAt(caseIdx, kReprMvX), inAt(caseIdx, kReprMvY));
                 uv = rtgiSignalGridSampleUvAt(px, halfSize, tier) + mv;
-                const int2 got = nrdHalfTexelAt(uv, halfSize);
+                const int2 got = denoiseHalfTexelAt(uv, halfSize);
                 idx = float2(float(got.x), float(got.y));
             }
             else if (sub == kReprSubWrapper)
@@ -1330,8 +1330,8 @@ void main(uint3 tid : SV_DispatchThreadID)
                 // 各派生一份再比，才是真正的跨侧对账（比只比字面量的源树锚多一层：它连算式一起比）。
                 const int2 px = int2(int(round(inAt(caseIdx, kReprSlotX))),
                     int(round(inAt(caseIdx, kReprSlotY))));
-                uv = nrdHalfSampleUv(px, halfSize);
-                const int2 got = nrdHalfTexelAt(uv, halfSize);
+                uv = denoiseHalfSampleUv(px, halfSize);
+                const int2 got = denoiseHalfTexelAt(uv, halfSize);
                 idx = float2(float(got.x), float(got.y));
             }
             outAt(caseIdx, 0u, idx.x);
@@ -1344,11 +1344,11 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    case kOpNrdNormHitDist:  // 26：NRD 命中距离归一化（**真函数** nrdNormHitDist）
+    case kOpDenoiseNormHitDist:  // 26：NRD 命中距离归一化（**真函数** denoiseNormHitDist）
         {
             // 🔴 本 case 只有"调一次产品函数"这一件事。在这里再写一遍 `saturate(t/f)` 就等于
             //   把被测物抄一份，对"产品与探针一起错"完全失明（本文件反复强调的那条）。
-            outAt(caseIdx, 0u, nrdNormHitDist(inAt(caseIdx, kHitMeters),
+            outAt(caseIdx, 0u, denoiseNormHitDist(inAt(caseIdx, kHitMeters),
                 inAt(caseIdx, kHitViewZ), inAt(caseIdx, kHitRough),
                 inAt(caseIdx, kHitMeterScale)));
             for (uint s0 = 1u; s0 < 15u; ++s0)
@@ -1357,10 +1357,10 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    case kOpNrdHistoryConfidence:  // 27：历史置信度（**真函数** nrdHistoryConfidence）
+    case kOpDenoiseHistoryConfidence:  // 27：历史置信度（**真函数** denoiseHistoryConfidence）
         {
             // 同 op26：这里只做一次调用，绝不在探针里再写一遍 `1 − |Δ|/denom` 那套。
-            outAt(caseIdx, 0u, nrdHistoryConfidence(inAt(caseIdx, kConfPrevZ),
+            outAt(caseIdx, 0u, denoiseHistoryConfidence(inAt(caseIdx, kConfPrevZ),
                 inAt(caseIdx, kConfPrevZExp), inAt(caseIdx, kConfNormalDot)));
             for (uint s0 = 1u; s0 < 15u; ++s0)
                 outAt(caseIdx, s0, 0.0);
@@ -1368,7 +1368,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    case kOpNrdBilinearFold:  // 28：2×2 双线性取格 + 支撑折减（真模块 nrdBilinearTaps* / nrdSupportFoldedAlpha）
+    case kOpDenoiseBilinearFold:  // 28：2×2 双线性取格 + 支撑折减（真模块 denoiseBilinearTaps* / denoiseSupportFoldedAlpha）
         {
             const uint sub = uint(round(inAt(caseIdx, kFoldSubmode)));
             if (sub == kFoldSubAlpha)
@@ -1377,7 +1377,7 @@ void main(uint3 tid : SV_DispatchThreadID)
                 //    对"产品把折减写成归一化（alpha / sumW）或写成 max(alpha, sumW)"这类改法失明。
                 const float alpha = inAt(caseIdx, kFoldAX);
                 const float sumW = inAt(caseIdx, kFoldAY);
-                outAt(caseIdx, 0u, nrdSupportFoldedAlpha(alpha, sumW));
+                outAt(caseIdx, 0u, denoiseSupportFoldedAlpha(alpha, sumW));
                 outAt(caseIdx, 1u, sumW);
                 for (uint s0 = 2u; s0 < 15u; ++s0)
                     outAt(caseIdx, s0, 0.0);
@@ -1393,11 +1393,11 @@ void main(uint3 tid : SV_DispatchThreadID)
                 // 显式倍数档（D=1/2/4 各自算得对不对）。⚠ 它**钉不到产品用哪一档**（那一半由子
                 // 模式 1 的无参包装 + C++ 侧按 CPU 常量派的期望钉），逐字同 op23 的分工。
                 tier = inAt(caseIdx, kFoldDownscale);
-                nrdBilinearTapsAt(s, tier, i0, w);
+                denoiseBilinearTapsAt(s, tier, i0, w);
             }
             else if (sub == kFoldSubTapsProduct)
             {
-                nrdBilinearTaps(s, i0, w);
+                denoiseBilinearTaps(s, i0, w);
             }
             else
             {

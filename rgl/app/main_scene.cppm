@@ -734,10 +734,10 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  bool rtgiRestirSpatial,
 							  uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
 							  uint32_t rtgiRestirHistory,
-							  bool rtgiNrdShape, const RtgiDiModeConfig& diMode,
+							  bool rtgiDenoiseShape, const RtgiDiModeConfig& diMode,
 							  std::optional<uint32_t> rtaoTlasSlot,
 							  const PostBakeTlasSlots& postBakeSlots,
-							  RtgiDenoiseTuning rtgiDenoise, bool rtgiNrdSplitTail,
+							  RtgiDenoiseTuning rtgiDenoise, bool rtgiDenoiseSplitTail,
 							  MeshletCullService* meshletCullService) {
 	const bool deferredMode = graphResult.deferredMode;
 	const bool taaDecorated = graphResult.taaDecorated;
@@ -886,7 +886,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	assembleRtgiTrace(*computeRegistryRaw, device, resources, rtCache, sceneData, swapchain,
 		gbSlots, rtgiBake, rtgiRestirCandidates,
 		rtgiRestirSpatial, rtgiRestirSpatialSamples, rtgiRestirSpatialRadius,
-		rtgiRestirHistory, rtgiNrdShape, rtgiNrdSplitTail,
+		rtgiRestirHistory, rtgiDenoiseShape, rtgiDenoiseSplitTail,
 		denoiseLive, restirWindowLive);
 	// 图外同步发射账：所有权在本函数（不在 Renderer），堆分配 + 裸指针捕获与 computeRegistry
 	// 同一条理由（跨 move 地址稳定）。

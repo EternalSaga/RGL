@@ -790,24 +790,24 @@ TEST_CASE("kComputePassStates 独立于 kAllPassStates：compute 档的 state �
 	CHECK(isComputePassState("rtgi_atrous1"));
 	CHECK(isComputePassState("rtgi_atrous2"));
 	CHECK(isComputePassState("rtgi_upsample"));
-	CHECK(isComputePassState("rtgi_nrd_pack"));
-	// NRD 形状去噪尾（门 `rtgi.nrd_shape`）的三条 pass：三条**各自**登记，判据与 à-trous
+	CHECK(isComputePassState("rtgi_denoise_pack"));
+	// denoise 形状去噪尾（门 `rtgi.denoise_shape`）的三条 pass：三条**各自**登记，判据与 à-trous
 	// 那三条同一条（「图里有 pass 而表里无条目」这条核对按名查，两条共用一个名就绕过它）。
-	// `rtgi_nrd_temporal` 是第二刀新增的那条时域累积（本尾**唯一**有跨帧状态的一环）。
-	CHECK(isComputePassState("rtgi_nrd_pack"));
-	CHECK(isComputePassState("rtgi_nrd_temporal"));
-	CHECK(isComputePassState("rtgi_nrd_unpack"));
+	// `rtgi_denoise_temporal` 是第二刀新增的那条时域累积（本尾**唯一**有跨帧状态的一环）。
+	CHECK(isComputePassState("rtgi_denoise_pack"));
+	CHECK(isComputePassState("rtgi_denoise_temporal"));
+	CHECK(isComputePassState("rtgi_denoise_unpack"));
 	// 反向半边：图形档的名字不是 compute 档的（并表 = 让 draw pass 拿 compute state 蒙混）。
 	CHECK_FALSE(isComputePassState("light"));
 	CHECK_FALSE(isComputePassState("opaque"));
 	CHECK_FALSE(isComputePassState(""));
-	// 反向半边（防"拼接式登记"，与下面 `rtgi_atrous` 那条同一条）：`rtgi_nrd`（不带后缀）与
-	// `rtgi_nrd_pack_unpack` 都**不是** state——把两条合成一个名就绕过了按名核对。
-	CHECK_FALSE(isComputePassState("rtgi_nrd"));
-	CHECK_FALSE(isComputePassState("rtgi_nrd_pack_unpack"));
-	// 🔴 帧末那条 `rtgi_nrd_commit` 是 **blit** 档，**不进**本表（逐字同 `rtgi_commit` /
+	// 反向半边（防"拼接式登记"，与下面 `rtgi_atrous` 那条同一条）：`rtgi_denoise`（不带后缀）与
+	// `rtgi_denoise_pack_unpack` 都**不是** state——把两条合成一个名就绕过了按名核对。
+	CHECK_FALSE(isComputePassState("rtgi_denoise"));
+	CHECK_FALSE(isComputePassState("rtgi_denoise_pack_unpack"));
+	// 🔴 帧末那条 `rtgi_denoise_commit` 是 **blit** 档，**不进**本表（逐字同 `rtgi_commit` /
 	// `restir_commit*`：blit 不查 compute 词表）。它回来时这里必须红一条。
-	CHECK_FALSE(isComputePassState("rtgi_nrd_commit"));
+	CHECK_FALSE(isComputePassState("rtgi_denoise_commit"));
 	// 🔴 分表判据（变异 M11 的靶子）：两条 rtgi state **都不在** StateKit 绑定的 kAllPassStates 里
 	// ——并进那张表会绑架 StateKit::stateNamesCoverAll 的 static_assert，逼着给 compute 造
 	// 一堆无用的图形动态状态（pass_vocabulary 注释块的原话）。
@@ -818,7 +818,7 @@ TEST_CASE("kComputePassStates 独立于 kAllPassStates：compute 档的 state �
 	CHECK_FALSE(isMeshPassState("restir_temporal"));
 	CHECK_FALSE(isFullscreenPassState("restir_temporal"));
 	for (const std::string s : {"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
-		 "rtgi_nrd_pack", "rtgi_nrd_temporal", "rtgi_nrd_unpack"}) {
+		 "rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack"}) {
 		CHECK_FALSE_MESSAGE(isKnownStateName(s), s.c_str());
 		CHECK_FALSE_MESSAGE(isMeshPassState(s), s.c_str());
 		CHECK_FALSE_MESSAGE(isFullscreenPassState(s), s.c_str());

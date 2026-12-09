@@ -313,7 +313,7 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiStorageTarget(RenderTargetCach
  * helper 不重拼）。
  *
  * 故意**不**并进来的同族：`ensureRtgiMomentSlot`（格式档 = `kRtgiMomentFormat`，日志自报
- * RGBA32F 与「二阶矩」）、`ensureRtgiNrdAuxSlot`（格式名由调用方给）、
+ * RGBA32F 与「二阶矩」）、`ensureRtgiDenoiseAuxSlot`（格式名由调用方给）、
  * `ensureRtgiDiStorageSlot`（**全分辨率**，不 scale）。
  *
  * @param formatName 走词表的格式名（这四张 = `kRtgiSignalFormat`；不在这里硬编码 `vk::Format`）
@@ -474,7 +474,7 @@ std::expected<RtgiStorageTarget, Error> ensureRestirStorageSlot(
 }
 
 /**
- * ensureRtgiNrdMomentSlot 定义（接口注释见 render_graph.cppm）。
+ * ensureRtgiDenoiseMomentSlot 定义（接口注释见 render_graph.cppm）。
  *
  * 与上面 `ensureRestirStorageSlot` 一样是 `ensureRtgiMomentSlot` 的一行薄壳——**本文件里
  * 「moment 格式 + 半分辨率 + 按名」这份规格只有一份**（就是那个匿名 namespace 里的 helper），
@@ -482,18 +482,18 @@ std::expected<RtgiStorageTarget, Error> ensureRestirStorageSlot(
  * 只被 `ensureRtgiMomentSlot` 读一次，新增一档若忘了走它，两侧规格立刻分叉、`checkSpec` 响。
  *
  * ⚠ 本尾**不需要** restir 那条 `kRestirScale == kRtgiSignalScale` 对账：NRD 尾的缩放常量
- *   就是 `kRtgiSignalScale` 本体（`kRtgiNrd*Name` 那族声明处写明），而 helper 内部用的也是它。
+ *   就是 `kRtgiSignalScale` 本体（`kRtgiDenoise*Name` 那族声明处写明），而 helper 内部用的也是它。
  */
-std::expected<RtgiStorageTarget, Error> ensureRtgiNrdMomentSlot(
+std::expected<RtgiStorageTarget, Error> ensureRtgiDenoiseMomentSlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName) {
 	return ensureRtgiMomentSlot(rtCache, renderExtent, attName);
 }
 
 /**
- * ensureRtgiNrdAuxSlot 定义（接口注释见 render_graph.cppm）：按调用方给的格式名建半分辨率
+ * ensureRtgiDenoiseAuxSlot 定义（接口注释见 render_graph.cppm）：按调用方给的格式名建半分辨率
  * 真 NRD aux 图，返回采样 + storage 槽 + generation。
  */
-std::expected<RtgiStorageTarget, Error> ensureRtgiNrdAuxSlot(
+std::expected<RtgiStorageTarget, Error> ensureRtgiDenoiseAuxSlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName,
 		std::string_view formatName) {
 	const vk::Format format = resolveRgFormat(std::string{formatName}, vk::Format::eUndefined);
@@ -503,7 +503,7 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiNrdAuxSlot(
 	if (!target)
 		return target;
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("rtgi_nrd_aux {} ({}，半分辨率 ×{}): {}x{} sample slot {} / storage slot {}",
+		logger->info("rtgi_denoise_aux {} ({}，半分辨率 ×{}): {}x{} sample slot {} / storage slot {}",
 			attName, formatName, kRtgiSignalScale, halfExtent.width, halfExtent.height,
 			target->sampled, target->storage);
 	return target;

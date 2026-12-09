@@ -84,7 +84,7 @@ resolveComputeBinding(std::string_view shader, std::string_view bindingName);
  * 规则（刻意窄，只认那条命名约定）：basename 去掉 `.spv` 后，看**最后一个 `.`** 起的那一段
  * （= `<stage>` 或 `<stage>_<DEFINE>`）；该段里有 `_` 就从第一个 `_` 处截断。于是
  * `rtgi_atrous.comp_RGL_NORMAL_ROUGH_OFF` → `rtgi_atrous.comp`，而主源名里 stem 的下划线
- * （`rtgi_nrd_temporal.comp`、`shadow_meshlet.mesh`）**不受影响**——它们在最后一个 `.` 之前。
+ * （`rtgi_denoise_temporal.comp`、`shadow_meshlet.mesh`）**不受影响**——它们在最后一个 `.` 之前。
  * ⚠ 真出现"扩展名段带 `_`"的源名（本仓今天没有）会被切出一个查不到的键 ⟹ 报的是错误 ①，
  *   消息里同时给出 spvPath 原名与派生出的键 ⟹ 可归因，不是静默指错表。
  */

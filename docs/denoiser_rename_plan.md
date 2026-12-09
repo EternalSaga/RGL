@@ -1,7 +1,7 @@
 # 去噪尾改名计划：`nrd` → 自研 `denoise` 命名
 
-> 状态：**计划（2026-12-09），未执行。** 执行时机建议 = ReSTIR/DI ops 化 T3 收口之后、
-> Lua 计划之前；至少与行为改动分开，作为一次**纯改名**提交。
+> 状态：**已执行（2026-12-09）**，纯改名提交（R1–R5 全绿：build/test/gates/冒烟/逐位锚）。
+> 执行时点 = ReSTIR/DI ops 化 T3 收口之后、Lua 计划之前；与行为改动分开。
 > 触发：用户指出这条链不是 NVIDIA NRD，而是净室重写的自研尾；实现里到处叫 `nrd`
 > 既误导，也会让人以为我们在蹭/冒充厂商产品。
 > 相关指针：`docs/denoiser_completion_plan.md` 顶部术语、`docs/restir_cleanroom_plan.md`、
@@ -27,7 +27,7 @@
 | 配置键 | `rtgi.nrd_shape` / `rtgi.nrd_split_tail` | `rtgi.denoise_shape` / `rtgi.denoise_split_tail` |
 | 源文件 | `rgl/frame/rtgi_nrd*.cppm` | `rgl/frame/rtgi_denoise*.cppm` |
 | shader 文件 | `rgl/shaders/rtgi_nrd_*.slang` | `rgl/shaders/rtgi_denoise_*.slang` |
-| 项目侧文档 | `docs/nrd_shape_plan.md` | 改名后的 denoise_shape_plan.md（R4 落地） |
+| 项目侧文档 | 原名 nrd_shape_plan.md | `docs/denoise_shape_plan.md`（R4 已落地） |
 | 生成物 | `rgl/generated/*` 里的 `rtgi_nrd_*` 名字 | 由 `just reflect` 重生成，不手改 |
 
 保留 `nrd` 的地方（明确写“参考/历史”，不冒充实现）：
@@ -114,7 +114,7 @@
 1. 名字：`denoise`（推荐，直白）/ `tdf`（temporal denoise filter，短）/ `svgf`（算法名，
    但会暗示只做 SVGF）。建议 `denoise`。
 2. 旧配置键：一次性报错（推荐）还是静默别名？
-3. `docs/nrd_shape_plan.md` 是否改名：建议改 denoise_shape_plan.md，并在
+3. 原名 nrd_shape_plan.md 是否改名：已改为 `docs/denoise_shape_plan.md`，并在
    `docs/denoiser_completion_plan.md` 加旧名指针；参考调研文档保留原名。
 4. 执行时机：建议 T3 之后、Lua 之前；如果 T1 要新建 trace 的 NRD 尾分区，可以先把
    **新文件**命名为 denoise 后缀（不叫 nrd），但内部标识符仍等 R1 统一改，避免半套名字。

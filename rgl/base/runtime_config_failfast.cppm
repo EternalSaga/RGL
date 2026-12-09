@@ -69,7 +69,7 @@ namespace RGL {
 	else if (*raw == "fsr") {
 		// fsr 态隐含打开速度场（FSR 的 motionVectors 输入就是那张图），但**不在这里写**
 		// `cfg.velocityField`：那是 `deriveVelocityField` 的事（所有键解析完之后调一次）。
-		// 本函数只负责把字符串翻成枚举——`rtgi.nrd_shape` 是第二条来源，住在本函数看不见的
+		// 本函数只负责把字符串翻成枚举——`rtgi.denoise_shape` 是第二条来源，住在本函数看不见的
 		// 解析段里；在这里写一个 `true` 会让 deriv 变成"两处置点"，而漏掉第二来源时症状是
 		// NRD 的 motion 静默退回假 0（画面能动、只是运动机位拖影）。
 		cfg.aa = AaMode::fsr;

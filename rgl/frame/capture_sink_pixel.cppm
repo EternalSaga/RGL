@@ -332,7 +332,7 @@ std::vector<uint8_t> toRgba8Viz(const Renderer::FrameCapture& cap, RawVizStats& 
 	const uint8_t* src = cap.pixels.data();
 	const double span = rawVizSpan();
 	switch (cap.format) {
-		case vk::Format::eR16G16B16A16Sfloat:  // 半分辨率辐亮度族（fixed / nrd_* / diffuse*）
+		case vk::Format::eR16G16B16A16Sfloat:  // 半分辨率辐亮度族（fixed / denoise_* / diffuse*）
 			for (size_t i = 0; i < px; ++i) {
 				const float r = halfToFloat(static_cast<uint16_t>(
 					src[i * 8] | (src[i * 8 + 1] << 8)));

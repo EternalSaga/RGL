@@ -18,7 +18,7 @@
    `render_graph_feature_compiler_plans_rtgi_passes.cppm` / `..._attach.cppm` / `..._denoise.cppm`）：
    - `git:render_graph_decorate_rtgi.cppm`（已删）294
    - `git:render_graph_decorate_rtgi_attach.cppm`（已删）77
-   - `git:render_graph_decorate_rtgi_nrd.cppm`（已删）193
+   - `git:render_graph_decorate_rtgi_denoise.cppm`（已删）193
    - DI 形状源（`render_graph:decorate_di`，D1b 已删除）135
 
    合计 **699 代码行**。其中大部分是 pass 描述构造函数、附件表、commit 表，**逐字可复用**；
@@ -35,7 +35,7 @@
 
 | 特性 id | plan 函数 | 形状源 | 当前实现 |
 |---|---|---|---|
-| `gi.realtime` | `planRtgiTrace` | `decorateRtgiTracePass`（`:decorate_rtgi` + `:decorate_rtgi_attach` + `:decorate_rtgi_nrd`） | 复制 desc → 旧装饰器 → `diffPlans` |
+| `gi.realtime` | `planRtgiTrace` | `decorateRtgiTracePass`（`:decorate_rtgi` + `:decorate_rtgi_attach` + `:decorate_rtgi_denoise`） | 复制 desc → 旧装饰器 → `diffPlans` |
 | `rtgi.di` | `planRtgiDi` | `planRtgiDi` 显式 ops（D1b 已删旧装饰器） | 不经桥（D1a 起） |
 
 门矩阵（生产口径）：
@@ -44,8 +44,8 @@
 |---|---|
 | `rtgi.realtime` | 整条动态 GI 的总门；开 = ReSTIR 生产段 + 共享去噪尾 |
 | `rtgi.restir_spatial` | `restir_spatial` pass 在不在；resolve 四张输入改指 spatial；帧末 7 条 commit 前四条换源 |
-| `rtgi.nrd_shape` | NRD 形状尾：pack / nrd_temporal / unpack + 1 张 hitdist + 5 条 NRD commit；à-trous 的 m1/m2 与 upsample 输入换源 |
-| `rtgi.nrd_split_tail` | 只在 `nrd_shape` 开时生效：`rtgi_fixed_variance` / `rtgi_nrd_viewz` 两张附件 + pack/temporal 的额外边 |
+| `rtgi.denoise_shape` | NRD 形状尾：pack / denoise_temporal / unpack + 1 张 hitdist + 5 条 NRD commit；à-trous 的 m1/m2 与 upsample 输入换源 |
+| `rtgi.denoise_split_tail` | 只在 `denoise_shape` 开时生效：`rtgi_fixed_variance` / `rtgi_denoise_viewz` 两张附件 + pack/temporal 的额外边 |
 | `rtgi.dynamic_tlas` | DI 的 `scene_tlas_prev` 逻辑 AS + temporal 的 prev 读边；trace 不吃这个门 |
 
 产出规模（按门组合，附件 / pass / commit）：
@@ -97,8 +97,8 @@ split_tail 另 2 张。）
    `scene_tlas/asRead`；DI 的 `initial` / `spatial` / `final` 各一条 `scene_tlas/asRead`，
    `temporal` 只在 `dynamic_tlas` 档读 `scene_tlas_prev`。读边排在输入表末尾。
 6. **commit 表**：trace 七条按 `restirCommits(spatial)` 选源；NRD 尾五条按
-   `kRtgiNrdCommits`；DI 四条按 `kRtgiDiCommits`。commit 一律追加在图末，顺序 = 表序。
-7. **门的折点**：`splitTailArm = nrdShape && nrdSplitTail` 只折一次；`nrdTail = nrdShape`
+   `kRtgiDenoiseCommits`；DI 四条按 `kRtgiDiCommits`。commit 一律追加在图末，顺序 = 表序。
+7. **门的折点**：`splitTailArm = denoiseShape && denoiseSplitTail` 只折一次；`denoiseTail = denoiseShape`
    只折一次。显式 plan 必须继续只在入口折，下游函数不再各判一次。
 8. **拒绝面**：无 deferred light = `missingAnchor`（anchor = `light`）；G-buffer 契约不齐 =
    `missingRole`（anchor = `gbuffer`）；feature id 仍是 `gi.realtime` / `rtgi.di`。现有测试只
@@ -111,7 +111,7 @@ split_tail 另 2 张。）
 保留现有四个形状文件（可改名去掉 `decorate*Pass`），把签名从
 
 ```cpp
-bool decorateRtgiTracePass(RgGraphDesc& desc, bool spatial, bool nrdShape, bool nrdSplitTail);
+bool decorateRtgiTracePass(RgGraphDesc& desc, bool spatial, bool denoiseShape, bool denoiseSplitTail);
 ```
 
 改成“只读 desc + 往 sink 发编辑”：
@@ -125,8 +125,8 @@ struct RgGraphEditSink {  // 住 render_graph:model（纯类型，无 Vulkan）
     virtual void patchStoreOp(std::string_view targetPass, std::string_view attachment,
         RgUsage usage, RgStoreOp op) = 0;
 };
-bool buildRtgiTraceShape(const RgGraphDesc& desc, bool spatial, bool nrdShape,
-    bool nrdSplitTail, RgGraphEditSink& sink);
+bool buildRtgiTraceShape(const RgGraphDesc& desc, bool spatial, bool denoiseShape,
+    bool denoiseSplitTail, RgGraphEditSink& sink);
 ```
 
 `planRtgiTrace` 里实现一个 20 行的 `OpSink`，把 sink 调用翻译成 `RgEditOp`。好处：
@@ -183,13 +183,13 @@ B 的纯搬移（单独一刀，零行为改动）。A 不是临时桥——它�
   `:plans_rtgi_trace_attach` / `:plans_rtgi_trace_passes` /
   `:plans_rtgi_denoise`），把现有形状源的附件表、pass 描述构造函数、commit 表逐字搬过来
   （非注释行多重集差 0 的纯搬移证明），再把 “push/insert 进 desc” 改成发 `RgEditOp`。
-  ⚠ 新文件用 `denoise` 命名（不叫 `nrd`）；**标识符/pass 名/配置键的完整改名另立 R 系列**，
+  ⚠ 新文件用 `denoise` 命名（不叫 `denoise`）；**标识符/pass 名/配置键的完整改名另立 R 系列**，
   见 `docs/denoiser_rename_plan.md`。T1 不要顺手做半套改名——那会把行为 diff 和纯改名
   diff 混在一起。
 - `planRtgiTrace` 的实现换成显式 ops（`featurePlanFunction` 自动跟着切）；旧桥函数 /
   `decorateRtgiTracePass` / `diffPlans` 原样保留，只给等价测试用。
-- 等价矩阵：`spatial ∈ {false,true}` × `nrdShape ∈ {false,true}` ×
-  `nrdSplitTail ∈ {false,true}`（无效组合按现有折点退化），两种起点（base / base+DI）。
+- 等价矩阵：`spatial ∈ {false,true}` × `denoiseShape ∈ {false,true}` ×
+  `denoiseSplitTail ∈ {false,true}`（无效组合按现有折点退化），两种起点（base / base+DI）。
 - 变异红线：删 init 的 `scene_tlas` 读边 / 把 resolve 锚到 tonemap / 删一条 commit /
   spatial 开时 commit 源仍取 temporal / NRD 的 m1/m2 不同源 —— 对应等价测试必红。
 - 退出：`just test` 全绿；显式 plan 与旧桥在全部门组合上 `checkSameGraph` 通过；`just gates`
@@ -209,7 +209,7 @@ B 的纯搬移（单独一刀，零行为改动）。A 不是临时桥——它�
 - 退出：`just gates` 六步绿；所有 RTGI/DI 冒烟 + 截图锚不变；`just checks --strict` 0 警告。
 - ✅ **完成（T2，2026-12-09）**：旧装饰器/桥/四个形状分区已删；allowlist 清零；护栏改成零入口
   终态；测试迁到 plan-only golden；文档同步。读数 → `qa/log/restir_di_ops_2026-12-09/t2/`。
-- **T2 之后另开 R 系列纯改名**：`nrd` → `denoise`，计划见
+- **T2 之后另开 R 系列纯改名**：`denoise` → `denoise`，计划见
   `docs/denoiser_rename_plan.md`；不要混进删桥那一刀。
 
 ## 6. 验收与变异矩阵
@@ -225,19 +225,19 @@ checkSameGraph(expected, actual)   // 附件逐字段 + pass 逐字段 + 顺序 
 ```
 
 覆盖：DI × dynamic_tlas{0,1} × 起点{base, base+trace}；trace × spatial{0,1} ×
-nrdShape{0,1} × nrdSplitTail{0,1} × 起点{base, base+DI}。现有
+denoiseShape{0,1} × denoiseSplitTail{0,1} × 起点{base, base+DI}。现有
 `tests/test_render_graph_feature_rtgi_plan.cppm` 的 `checkSameGraph` 可直接复用。
 
 ### 6.2 变异红线（每条注入后必须红，还原后重编绿）
 
 | # | 变异 | 期望红在哪 |
 |---|---|---|
-| M1 | 删一条 `appendAttachment`（如 `rtgi_nrd_accum2`） | 等价测试附件数/字段 |
+| M1 | 删一条 `appendAttachment`（如 `rtgi_denoise_accum2`） | 等价测试附件数/字段 |
 | M2 | 把某条 `insertPassBefore` 的锚从 `light` 换成 tonemap | pass 顺序 / 读前置 compile |
 | M3 | 删 `restir_init` 的 `scene_tlas/asRead` | 等价测试输入表；AS 覆盖判据 |
 | M4 | spatial 开时 commit 仍用 temporal 表 | 等价测试 commit 源 |
 | M5 | 删 `patchStoreOp` | 等价测试 depth 输出的 storeOp |
-| M6 | `splitTailArm` 改成只判 `nrdSplitTail` | 附件差值 / viewz 边 |
+| M6 | `splitTailArm` 改成只判 `denoiseSplitTail` | 附件差值 / viewz 边 |
 | M7 | DI 灯 buffer 重复 `appendAttachment` | `applyFeaturePlan` nameCollision |
 | M8 | 删一条 DI 消费者边 | 等价测试 light 输入表 |
 
@@ -261,7 +261,7 @@ nrdShape{0,1} × nrdSplitTail{0,1} × 起点{base, base+DI}。现有
 | 长程计划 §3/§5/§7/§8 | P2-f“不删、终态桥” | 改为“已删桥，显式 plan”；§7 新增 T 编号 |
 | skill `rgl-render-feature` §2 | 教“复制 desc → decorate → diffPlans” | 改成“显式 ops；形状表/构造函数住 plan 分区” |
 | `docs/Lua渲染图_提议.md` §6/S5 | 说 ops 化是前置 | 完成后勾掉前置，S5 可开工 |
-| `docs/denoiser_rename_plan.md` | 新增（2026-12-09）：`nrd` → `denoise` 的纯改名计划 | T3 之后执行；参考文档/历史日志保留 `nrd` 并标 provenance |
+| `docs/denoiser_rename_plan.md` | 新增（2026-12-09）：`denoise` → `denoise` 的纯改名计划 | T3 之后执行；参考文档/历史日志保留 `denoise` 并标 provenance |
 
 ## 8. 编译成本（2026-12-09 实测）
 

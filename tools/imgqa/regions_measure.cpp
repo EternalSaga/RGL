@@ -245,7 +245,7 @@ int runRegionsMeasure(const Args& args)
         return 2;
     }
     const std::vector<uint32_t> frames = parseFrameList(args.get("--frames"));
-    // `--tiers`：想给「链上更上游的那一手」（`rtgi_signal` / `rtgi_nrd_radiance` / …）出同一把
+    // `--tiers`：想给「链上更上游的那一手」（`rtgi_signal` / `rtgi_denoise_radiance` / …）出同一把
     // 尺子的表，就在这里点名。⚠ 只有**采过**的档才读得到（`--capture --attachments` 先点名），
     // 没采 = 这里抛并点名那枚附件，而不是那一列空着。
     const TierSelection tiers = resolveTierSelection(args.get("--tiers"));

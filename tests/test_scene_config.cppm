@@ -1386,7 +1386,7 @@ TEST_CASE("runtime_config：aa 三态（批 14.6；缺键 = off、三值命中�
 		CHECK(r->aaWantsTaa() == false);
 		CHECK(r->aaWantsFsr() == false);
 	}
-	{  // taa 态单独：只推导 TAA，**不**碰 velocity（nrd_shape 关时）
+	{  // taa 态单独：只推导 TAA，**不**碰 velocity（denoise_shape 关时）
 		TempLua f("rt_aa_taa", R"lua(return { aa = "taa" })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
@@ -1427,41 +1427,41 @@ TEST_CASE("runtime_config：aa 三态（批 14.6；缺键 = off、三值命中�
 		CHECK(r->aaWantsFsr() == false);
 		CHECK(r->velocityField == false);  // 键已撤并 = 纯派生件，手写 true 不算来源
 	}
-	// 第四刀：NRD 形状尾是速度场的**第二条来源**（`rtgi.nrd_shape` ⇒ 真 MV）。
-	// 变异红线：把 derive 退回 applyAaKey 内一行（只认 aa=fsr）→ 下面两条 nrd 用例红，
+	// 第四刀：NRD 形状尾是速度场的**第二条来源**（`rtgi.denoise_shape` ⇒ 真 MV）。
+	// 变异红线：把 derive 退回 applyAaKey 内一行（只认 aa=fsr）→ 下面两条 denoise 用例红，
 	// 失效形态 = NRD temporal 的 motion 静默全 0（静态机位读数全绿、运动机位拖影）。
 	{
-		TempLua f("rt_nrd_off_vel", R"lua(return { aa = "off",
-			rtgi = { enabled = true, realtime = true, restir = true, nrd_shape = true } })lua");
+		TempLua f("rt_denoise_off_vel", R"lua(return { aa = "off",
+			rtgi = { enabled = true, realtime = true, restir = true, denoise_shape = true } })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->aaWantsFsr() == false);
-		CHECK(r->rtgiNrdShape == true);
+		CHECK(r->rtgiDenoiseShape == true);
 		CHECK(r->velocityField == true);  // 不经过 FSR 的第二来源
 	}
 	// aa=taa 同样打开：velocity 与 taa 第一次可以同时在图里（装饰次序判据仍拒绝
 	// "velocity 落在 taa 之后"，那条防御性覆盖从此变成可达判据）。
 	{
-		TempLua f("rt_nrd_taa_vel", R"lua(return { aa = "taa",
-			rtgi = { enabled = true, realtime = true, restir = true, nrd_shape = true } })lua");
+		TempLua f("rt_denoise_taa_vel", R"lua(return { aa = "taa",
+			rtgi = { enabled = true, realtime = true, restir = true, denoise_shape = true } })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->aaWantsTaa() == true);
 		CHECK(r->velocityField == true);
 	}
-	// 反向：nrd_shape = false 时 rtgi 的其余门**不得**顺手打开速度场（否则默认档每帧白付
+	// 反向：denoise_shape = false 时 rtgi 的其余门**不得**顺手打开速度场（否则默认档每帧白付
 	// 一条全屏 pass + RT）。变异红线：derive 写成只看 rtgiEnabled → 本条红。
 	{
-		TempLua f("rt_nrd_off_novel", R"lua(return { aa = "off",
-			rtgi = { enabled = true, realtime = true, restir = true, nrd_shape = false } })lua");
+		TempLua f("rt_denoise_off_novel", R"lua(return { aa = "off",
+			rtgi = { enabled = true, realtime = true, restir = true, denoise_shape = false } })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->velocityField == false);
 	}
-	// 反向：nrd_shape 而 rtgi.enabled = false —— 没有 RT 烘焙就没有 NRD 尾，不派生速度场。
+	// 反向：denoise_shape 而 rtgi.enabled = false —— 没有 RT 烘焙就没有 NRD 尾，不派生速度场。
 	{
-		TempLua f("rt_nrd_disabled_vel", R"lua(return { aa = "off",
-			rtgi = { enabled = false, nrd_shape = true } })lua");
+		TempLua f("rt_denoise_disabled_vel", R"lua(return { aa = "off",
+			rtgi = { enabled = false, denoise_shape = true } })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->velocityField == false);
@@ -1477,8 +1477,8 @@ TEST_CASE("runtime_config：aa 三态（批 14.6；缺键 = off、三值命中�
 TEST_CASE("runtime_config：velocity.object_motion 未配置 = 由 aa 蕴含（D 批收尾；显式值赢）") {
 	// 变异红线：① 把 deriveVelocityObjectMotion 删掉/写成恒 false → 第 2、5 条红（fsr 门不开 =
 	// 用户开 fsr 仍拖影）；② 把「显式配置赢」删掉（无条件用 aaWantsFsr()）→ 第 4 条红（A/B 臂
-	// 再也关不掉，成本对照失效）；③ 把蕴含来源写成 velocityField（含 nrd_shape）→ 第 6 条红
-	// （aa=off + nrd_shape 时误开 384 KiB buffer，出厂锚与成本账全错）。
+	// 再也关不掉，成本对照失效）；③ 把蕴含来源写成 velocityField（含 denoise_shape）→ 第 6 条红
+	// （aa=off + denoise_shape 时误开 384 KiB buffer，出厂锚与成本账全错）。
 	{  // 出厂画像：缺键 + aa=off ⟹ 门关，零分配零命令（锚 649ede97e5f6d2f7 的结构性前提）
 		TempLua f("rt_om_default", "return {}\n");
 		auto r = loadRuntimeConfig(f.pathStr());
@@ -1513,9 +1513,9 @@ TEST_CASE("runtime_config：velocity.object_motion 未配置 = 由 aa 蕴含（D
 		REQUIRE(r.has_value());
 		CHECK(r->velocityObjectMotion == true);
 	}
-	{  // 蕴含来源只能是 aaWantsFsr()，不是 velocityField：nrd_shape 不得顺带开物体速度
-		TempLua f("rt_om_nrd", R"lua(return { aa = "off",
-			rtgi = { enabled = true, realtime = true, restir = true, nrd_shape = true } })lua");
+	{  // 蕴含来源只能是 aaWantsFsr()，不是 velocityField：denoise_shape 不得顺带开物体速度
+		TempLua f("rt_om_denoise", R"lua(return { aa = "off",
+			rtgi = { enabled = true, realtime = true, restir = true, denoise_shape = true } })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->velocityField == true);
@@ -1576,6 +1576,34 @@ TEST_CASE("runtime_config：rtgi 沸腾过滤两枚键已删除——写进 lua 
 	CHECK(hasUnknownKeyWarn(delta, "runtime", "rtgi.boiling_filter_strength"));
 }
 
+TEST_CASE("runtime_config：旧 nrd 键 → 显式迁移提示（映射表 + 日志点名新名，不静默别名）") {
+	// 2026-12-09 纯改名：`rtgi.nrd_shape` / `rtgi.nrd_split_tail` → `rtgi.denoise_*`。
+	// 裁决 = 硬改名 + 一次性明确提示（不做静默别名）：
+	//  ① 迁移表把两个旧键映射到新键，新键与任意未知键不在表里（否则新键会被当旧键报）；
+	//  ② 旧键写进 lua 不生效（字段仍是默认值）；
+	//  ③ 启动日志点名「旧键已改名为新键」而不是泛泛的「未知键…拼错？」。
+	CHECK(renamedRuntimeKey("rtgi.nrd_shape") == std::optional<std::string_view>{"rtgi.denoise_shape"});
+	CHECK(renamedRuntimeKey("rtgi.nrd_split_tail")
+		== std::optional<std::string_view>{"rtgi.denoise_split_tail"});
+	CHECK_FALSE(renamedRuntimeKey("rtgi.denoise_shape").has_value());
+	CHECK_FALSE(renamedRuntimeKey("rtgi.denoise_split_tail").has_value());
+	CHECK_FALSE(renamedRuntimeKey("rtgi.typo").has_value());
+
+	LogTailer log;
+	TempLua f("rt_nrd_renamed",
+		R"lua(return { rtgi = { nrd_shape = true, nrd_split_tail = true } })lua");
+	RuntimeKeyTrace trace;
+	auto r = loadRuntimeConfig(f.pathStr(), &trace);
+	REQUIRE(r.has_value());
+	const RuntimeConfig base{};
+	CHECK(r->rtgiDenoiseShape == base.rtgiDenoiseShape);
+	CHECK(r->rtgiDenoiseSplitTail == base.rtgiDenoiseSplitTail);
+	CHECK(std::ranges::find(trace.present, "rtgi.nrd_shape") != trace.present.end());
+	const std::string delta = log.delta();
+	CHECK(delta.find("'rtgi.nrd_shape' 已改名为 'rtgi.denoise_shape'") != std::string::npos);
+	CHECK(delta.find("'rtgi.nrd_split_tail' 已改名为 'rtgi.denoise_split_tail'") != std::string::npos);
+}
+
 TEST_CASE("runtime_config：rtgi.restir / sky_nee / history_fix 三键已删除——写进 lua 也读不出，只剩未知键 lint 出声") {
 	// 2026-12-08 动态 RTGI 完全由 ReSTIR 承担、legacy 生产段退役 ⟹ `RuntimeConfig` 不再有
 	// `rtgiRestir` / `rtgiSkyNee` / `rtgiHistoryFix` 三枚成员，`readRtgiBlock` 也不再读那三个键。
@@ -1595,8 +1623,8 @@ TEST_CASE("runtime_config：rtgi.restir / sky_nee / history_fix 三键已删除�
 	// 别的字段没被这三个键带偏（空配置基线）。
 	const RuntimeConfig base{};
 	CHECK(r->rtgiRealtime == base.rtgiRealtime);
-	CHECK(r->rtgiNrdShape == base.rtgiNrdShape);
-	CHECK(r->rtgiNrdSplitTail == base.rtgiNrdSplitTail);
+	CHECK(r->rtgiDenoiseShape == base.rtgiDenoiseShape);
+	CHECK(r->rtgiDenoiseSplitTail == base.rtgiDenoiseSplitTail);
 	// 解析器**没有问**这三个键（问过就会进 read），但文件里确实有（进 present）。
 	for (const char* key : {"rtgi.restir", "rtgi.sky_nee", "rtgi.history_fix"}) {
 		CHECK(std::ranges::find(trace.read, key) == trace.read.end());
@@ -1967,11 +1995,11 @@ TEST_CASE("runtime_config：rtgi.denoise 十二枚（默认 = 搬走之前 shade
 	}
 	{  // 反向半边（常炸的 fail-fast = 被静音的 fail-fast）：合法文件不误拒 + 块外其余键照旧生效
 		TempLua f("rt_denoise_okmixed",
-			"return { headless = true, rtgi = { nrd_shape = true, denoise = { slow_history = 8 } } }\n");
+			"return { headless = true, rtgi = { denoise_shape = true, denoise = { slow_history = 8 } } }\n");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->headless == true);
-		CHECK(r->rtgiNrdShape == true);
+		CHECK(r->rtgiDenoiseShape == true);
 		CHECK(r->rtgiDenoise.slowHistory == 8.0f);
 		CHECK(r->rtgiDenoise.fastHistory == 6.0f);   // 没写的那枚原样停在默认
 	}

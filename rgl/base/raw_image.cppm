@@ -95,10 +95,10 @@ export inline constexpr std::array<std::string_view, 3> kRawReadbackCandidates{
  *
  * 🔴 **`rtgi_hitdist`（读回通路批，2026-11-18）** = `restir_resolve` 交的**原始世界米制**
  * 命中距离（`.x` 存值、`.gba` = 0；`kRtgiSignalFormat` = `rgba16_sfloat`），**只在去噪尾存在时**
- * 申报（判点 = `render_graph_model.cppm::rtgiHitDistName(nrdTail)`，与 resolve 的 push 位 `outHitDist`
+ * 申报（判点 = `render_graph_model.cppm::rtgiHitDistName(denoiseTail)`，与 resolve 的 push 位 `outHitDist`
  * 同一个函数）。加它的理由不是"顺手多一枚"：P1.5 之后 `radiance.w` 与 `rtgi_fixed2.a` 都是它的
  * **归一化结果**，而"饱和那一堆到底是天空候选还是真远命中""外部臂喂给 NRD 的那一格到底是不是
- * 米制的 100 倍"这两问**只有米制原件能答**（`docs/nrd_shape_plan.md` §6.1.0.22 的"口径洞"）。
+ * 米制的 100 倍"这两问**只有米制原件能答**（`docs/denoise_shape_plan.md` §6.1.0.22 的"口径洞"）。
  * 可视化映射 = 白名单成员身份 + `rawReadbackPngMapping` 的**数据观察档**（`capture_sink_impl.cppm
  * ::writeRawAttachmentPng` 按那两档分岔，唯一分岔点），读图口径：R 通道 = 米，G/B/A 恒 0；
  * log 拉伸的参数与裁顶底计数进 manifest 的 `pngViz`（与另七枚同一档，不新立映射）。
@@ -111,31 +111,31 @@ export inline constexpr std::array<std::string_view, 3> kRawReadbackCandidates{
  * 一条映射，而猜出来的那张图上没有任何东西说明它是猜的。所以：加一枚 = 同时要说清它的映射。
  *
  * 🔴 **P4 驱动量预飞行那族（2026-11-18，`docs/denoiser_replay_plan.md` §5.5/§9.4）**：
- * 定案是「`nrd_shape` 产生 5 个正交驱动量、由选择器映射成每像素策略参数」，而第一步要回答的
+ * 定案是「`denoise_shape` 产生 5 个正交驱动量、由选择器映射成每像素策略参数」，而第一步要回答的
  * 问题很朴素 —— **现有契约量能不能把湿面从干面/金属/墙/植被里分出来**。留下了这四枚：
  *   · `gbuffer_metalrough`（全分辨率 `rgba8_unorm`）= `.r` metallic、`.g` roughness，**与
- *     `rtgi_nrd_pack` 读的是同一枚纹理的同一个通道**（口径同源，不是我另找的一条 roughness）；
+ *     `rtgi_denoise_pack` 读的是同一枚纹理的同一个通道**（口径同源，不是我另找的一条 roughness）；
  *   · `gbuffer_albedo`（全分辨率 `rgba8_srgb`）= 基色，`F0 = lerp(0.04, albedo, metallic)` 的
  *     被插值项；
- *   · `rtgi_nrd_guides0`（半分辨率 `rgba16_sfloat`）= `.y` roughness、**`.z` confidence**
+ *   · `rtgi_denoise_guides0`（半分辨率 `rgba16_sfloat`）= `.y` roughness、**`.z` confidence**
  *     （P3 写进那格的纯几何置信度；本批判据里"门控有没有区分度"第一次能被直接量到）；
- *   · `rtgi_nrd_len`（半分辨率 `rgba16_sfloat`，`.r` = 慢历史帧数）= 帽子到底生效没有的正着
+ *   · `rtgi_denoise_len`（半分辨率 `rgba16_sfloat`，`.r` = 慢历史帧数）= 帽子到底生效没有的正着
  *     读数，不必再从 lag/火点反推。
- * ⚠ spec 那一路的两枚（`rtgi_diffuse_spec` / `rtgi_nrd_len_spec`）随债-204（2026-11-22）一起
+ * ⚠ spec 那一路的两枚（`rtgi_diffuse_spec` / `rtgi_denoise_len_spec`）随债-204（2026-11-22）一起
  *   删除：链已不在图里，点它们只会拿 404。存在性**不在本层判**：`gbuffer_*` 只有 deferred 图才有，
  *   点了名而图里没有 = 回读层 unresolved ⟹ 404 点名（要的行为）。
  *
  * 🔴 **第十五~十六枚（矩对失配读数批，2026-11-20，`docs/nrd_shape_math_review.md` F4/F3）**：
  * 要问的是一句纯数学 —— à-trous 的 `varC = max(0, m2C − m1C²)` 里，`m1C` 是**递归滤过的颜色**
- * （`rtgi_nrd_accum`，已在名单里），`m2C` 是**未滤二阶矩**（`rtgi_nrd_accum2`，此前没有任何读回
+ * （`rtgi_denoise_accum`，已在名单里），`m2C` 是**未滤二阶矩**（`rtgi_denoise_accum2`，此前没有任何读回
  * 出口）。审查给的数是"平坦面上 ~30% 像元 `var ≤ 0`"，而那句话在真实画面上到底成不成立，只有
  * 这两枚同帧的原件能答：`varA = accum2 − accum²` 的负值份额、分位数、以及它与"候选集方差"
  * （`rtgi_fixed_variance` = F3 注入项那一头的原件）之比。**没有 `accum2` 就根本没有 `varA`**；
  * `accum` 单独一枚只能问颜色，不能问矩对。
  * ⚠ 两枚都是**半分辨率** `kRtgiMomentFormat`（rgba32_sfloat，16 B/px），与 `rtgi_fixed2` 同档
- *   （天空 `L²≈1.6e5` 装不进 fp16 ⟹ 矩这一族全走 32f，见 `kRtgiNrdAccum2Name` 声明处）。
+ *   （天空 `L²≈1.6e5` 装不进 fp16 ⟹ 矩这一族全走 32f，见 `kRtgiDenoiseAccum2Name` 声明处）。
  * ⚠ 存在性**不在本层判**（同 P4 那六枚）：`rtgi_fixed_variance` 只在分通道档
- *   （`rtgi.nrd_split_tail`）申报，`rtgi_nrd_accum2` 只在去噪尾存在时申报；点了名而图里没有
+ *   （`rtgi.denoise_split_tail`）申报，`rtgi_denoise_accum2` 只在去噪尾存在时申报；点了名而图里没有
  *   = 回读层 unresolved ⟹ 404 点名。
  *
  * 与 `kRawReadbackAttachments` 同理，这里是**字面量**而不是 `import render_graph` 拿
@@ -146,13 +146,13 @@ export inline constexpr std::array<std::string_view, 3> kRawReadbackCandidates{
 // 🔴 **第十五枚 `velocity`（D 批 / 债-35 ②，2026-11-23）** = 逐像素运动矢量附件（rgba16_sfloat，
 //   .xy = prev−cur 像素、.z = 有效位、.w = 蒙皮 prepass 覆盖标记）。/readback 交回的 `.bin` 是
 //   **精确 FP16 字节**（判据只吃它）；同帧 PNG 走 log 拉伸那档，只是人眼观察，负值会被压黑，
-//   不可当数值判据。velocity 只在 aa="fsr"（或 rtgi.nrd_shape）的图里存在，点了名而图里没有
+//   不可当数值判据。velocity 只在 aa="fsr"（或 rtgi.denoise_shape）的图里存在，点了名而图里没有
 //   = 回读层 unresolved ⟹ 404 点名（与其余 debug 附件同一纪律）。
 export inline constexpr std::array<std::string_view, 14> kRawReadbackOptionalAttachments{
-	"rtgi_fixed", "rtgi_fixed2", "rtgi_nrd_radiance", "rtgi_nrd_accum",
+	"rtgi_fixed", "rtgi_fixed2", "rtgi_denoise_radiance", "rtgi_denoise_accum",
 	"rtgi_diffuse", "rtgi_diffuse_full", "rtgi_hitdist",
-	"gbuffer_metalrough", "gbuffer_albedo", "rtgi_nrd_guides0",
-	"rtgi_nrd_len", "rtgi_nrd_accum2", "rtgi_fixed_variance", "velocity"};
+	"gbuffer_metalrough", "gbuffer_albedo", "rtgi_denoise_guides0",
+	"rtgi_denoise_len", "rtgi_denoise_accum2", "rtgi_fixed_variance", "velocity"};
 
 /** 名字在 debug 白名单里吗（顺序契约与 PNG 映射档都由它决定，见上一条）。 */
 export constexpr bool isRawReadbackOptionalAttachment(std::string_view name) {
@@ -193,7 +193,7 @@ export constexpr RawPngMapping rawReadbackPngMapping(std::string_view name) {
 	if (!isRawReadbackOptionalAttachment(name))
 		return RawPngMapping::kDeliveryAppearance;
 	// 名单内只有 G-buffer 那两枚是 8-bit 量化通道；其余全是浮点面（半分辨率辐亮度/距离场，
-	// 含米制的 hitdist、rgba16f 的 `rtgi_nrd_accum`、rgba32f 的 `rtgi_nrd_accum2` 与
+	// 含米制的 hitdist、rgba16f 的 `rtgi_denoise_accum`、rgba32f 的 `rtgi_denoise_accum2` 与
 	// `rtgi_fixed_variance`）——浮点面一律走 log 拉伸，档位只按"是不是 8-bit 通道"分。
 	if (name == "gbuffer_metalrough" || name == "gbuffer_albedo")
 		return RawPngMapping::kChannelBytes;

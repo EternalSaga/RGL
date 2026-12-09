@@ -127,7 +127,7 @@ consteval bool fixedAttachmentsBound() {
  */
 consteval bool debugWhitelistNamesBound() {
 	constexpr std::array<std::string_view, kRawReadbackOptionalAttachments.size()> graphNames{
-		kRtgiFixedName, kRtgiFixed2Name, kRtgiNrdRadianceName, kRtgiNrdAccumName,
+		kRtgiFixedName, kRtgiFixed2Name, kRtgiDenoiseRadianceName, kRtgiDenoiseAccumName,
 		kRtgiDiffuseName, kRtgiDiffuseFullName, kRtgiHitDistName,
 		// ── P4 驱动量预飞行（第九~十四枚）──
 		// G-buffer 两枚走 `kGBufferAlbedoName` / `kGBufferMetalRoughName`（rlbase 的独立名字常量，
@@ -135,9 +135,9 @@ consteval bool debugWhitelistNamesBound() {
 		// 拿白名单自身占位——那样等于两边各抄一遍字面量互比（改名时一起改、判据照样绿）。
 		// 格式那一半在第 ④ 道，由 `gbufferFormatOf()` 去契约表里按名取行。
 		kGBufferMetalRoughName, kGBufferAlbedoName,
-		kRtgiNrdGuides0Name, kRtgiNrdLenName,
+		kRtgiDenoiseGuides0Name, kRtgiDenoiseLenName,
 		// ── 矩对失配批：`var = max(0, m2 − m1²)` 的 m2 侧与注入项侧 ──
-		kRtgiNrdAccum2Name, kRtgiFixedVarianceName,
+		kRtgiDenoiseAccum2Name, kRtgiFixedVarianceName,
 		// 第十五枚（D 批）：速度场附件（与图侧 kVelocityName 同出一源）。
 		kVelocityName};
 	for (size_t i = 0; i < graphNames.size(); ++i)
@@ -170,8 +170,8 @@ consteval bool debugWhitelistFormatsBound() {
 		return false;
 	if (kRtgiSignalFormat != "rgba16_sfloat" || rawImageFormatBytes(kRtgiSignalFormat) != 8u)
 		return false;
-	// 🔴 矩对失配批新点名的两枚（`rtgi_nrd_accum2` / `rtgi_fixed_variance`，数组第 15~16 项，
-	// 名字那半在第 ③ 道按 `kRtgiNrdAccum2Name` / `kRtgiFixedVarianceName` 绑）走的是**矩档**：
+	// 🔴 矩对失配批新点名的两枚（`rtgi_denoise_accum2` / `rtgi_fixed_variance`，数组第 15~16 项，
+	// 名字那半在第 ③ 道按 `kRtgiDenoiseAccum2Name` / `kRtgiFixedVarianceName` 绑）走的是**矩档**：
 	// 图侧申报它们用的就是 `kRtgiMomentFormat`（rgba32f，与 `rtgi_fixed2` 同档，天空的 L² 装不进
 	// fp16）。这里钉的是"容器认不认这档 + 认成几字节"：读回侧按 8B/px 解一张 16B/px 的图不会崩，
 	// 只会把每个 half 当成 float 的前半读出一屏有偏的矩 —— 而 `varA = m2 − m1²` 正是本批的**主读数**，
@@ -492,7 +492,7 @@ void FrameCapturer::recordRawAttachments(vk::raii::CommandBuffer& cmd,
 		const auto from = layouts[e.slot];
 		// 源依赖取「颜色附件写 ∪ 着色器读 ∪ **计算着色的读写** ∪ 附件写」的并集：raw 通路面对
 		// 任意附件，不能假定它一定被采样过（同 recordNamedAttachment 的理由），**也不能假定它是
-		// 图形管线写的**——P0 读回的 debug 附件（rtgi_fixed / rtgi_nrd_* / rtgi_diffuse* / signal）
+		// 图形管线写的**——P0 读回的 debug 附件（rtgi_fixed / rtgi_denoise_* / rtgi_diffuse* / signal）
 		// 写者全是 compute pass（storage image 以 eGeneral 写，见 render_graph_feature_compiler_plans_rtgi_passes），
 		// 少了 eComputeShader + eShaderWrite 这半边，回读拷贝对那次写就没有执行依赖
 		// ⟹ syncval 报 SYNC-HAZARD 而 .bin 里可能是一次撕裂读。多声明的方向只是过度同步

@@ -33,13 +33,13 @@ return {
     rtgi = {
         enabled = false,
         -- 🔴 2026-11-20：总门关掉时必须把子门也显式关掉。2026-11-19 交付默认把
-        -- `nrd_shape` / `nrd_split_tail` 翻成 true，本目录漏了这些键 ⟹ 吃代码默认后
-        -- 变成「enabled=false 但 nrd_shape=true」，启动期图校验直接拒启动
-        -- （`rtgi.nrd_shape = true 已请求，但本图接不了它`）。这里补的是**本目录自己的选择**，
+        -- `denoise_shape` / `denoise_split_tail` 翻成 true，本目录漏了这些键 ⟹ 吃代码默认后
+        -- 变成「enabled=false 但 denoise_shape=true」，启动期图校验直接拒启动
+        -- （`rtgi.denoise_shape = true 已请求，但本图接不了它`）。这里补的是**本目录自己的选择**，
         -- 不是改交付默认。（`denoise.wet_spec_filter` 键已随债-204 删除。）
         realtime = false,
-        nrd_shape = false,
-        nrd_split_tail = false,
+        denoise_shape = false,
+        denoise_split_tail = false,
         -- GT 离线参考路径追踪的门（RTGI GT 刀 6-A/6-B）：开 = 额外启用 VK_KHR_ray_tracing_pipeline
         -- + rayTracingPipeline 特性。独立一枚门而不并进 enabled（理由 → configs/runtime.lua 同键
         -- 注释与 docs/rtgi_gt_参考路径追踪.md §5 前置 2）。

@@ -6,7 +6,7 @@
   restir_resolve.comp.slang  var_路 = varO·(本路交付/O)²  (声称是精确换算)
   rtgi_nrd_temporal.comp.slang  spec 深度判据③ (跨帧同屏幕格视差检验)
   rtgi_atrous_kernel.slang::rtgiNormalEdgeSigma (σ_eff = σ_n + r⁴) 与注释里的数值自检
-材质参数 = Bistro 标定 (docs/nrd_shape_plan.md / rtgi_nrd_shape.slang):
+材质参数 = Bistro 标定 (docs/denoise_shape_plan.md / rtgi_nrd_shape.slang):
   干石/木/墙 roughness = 0.737 (字节188), 湿面 0.051..0.349 (p50=0.322), F0=0.04。
 """
 import numpy as np

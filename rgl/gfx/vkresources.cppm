@@ -422,7 +422,7 @@ export class Resources {
 
 	/**
 	 * ReSTIR DI 的**独立灯 buffer** 槽（Stage 2，`docs/restir_di_plan.md`）。门 `rtgi.di` 开时
-	 * 领取；门关 = 本函数根本不调 ⟹ **零分配、零槽、零 descriptor 写**（构造性保证，同 nrd 门关）。
+	 * 领取；门关 = 本函数根本不调 ⟹ **零分配、零槽、零 descriptor 写**（构造性保证，同 denoise 门关）。
 	 *
 	 * 内容是 `StructuredBuffer<GpuLight>`（容量 `kDiLightMaxLights = 16`，覆盖 bistro 12 盏），
 	 * 字段与前向 `lightArray` **同一个反射契约**（direction/position/color/params），但它是

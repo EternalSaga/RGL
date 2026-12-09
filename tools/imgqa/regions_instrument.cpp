@@ -384,10 +384,10 @@ std::string graphFormat(const std::vector<GraphAttachmentInfo>& graph, const std
 /// 这枚附件「该由哪枚门保证在场」的一句话（抛时用；不给死表，只给**该看哪里**的指向）。
 const char* gateHint(const std::string& name)
 {
-    if (name == "rtgi_diffuse" || name == "rtgi_diffuse_full" || name == "rtgi_nrd_accum")
-        return "它依赖 `rtgi.nrd_shape`（去噪尾在场才有这几枚）";
+    if (name == "rtgi_diffuse" || name == "rtgi_diffuse_full" || name == "rtgi_denoise_accum")
+        return "它依赖 `rtgi.denoise_shape`（去噪尾在场才有这几枚）";
     if (name == "rtgi_hitdist")
-        return "它依赖去噪尾在场（`rtgi.nrd_shape`，判点 = `rtgiHitDistName`）";
+        return "它依赖去噪尾在场（`rtgi.denoise_shape`，判点 = `rtgiHitDistName`）";
     if (name == "rtgi_fixed" || name == "rtgi_fixed2")
         return "它依赖 `rtgi.realtime`（resolve 的输出；`rtgi_fixed2` 是二阶矩那一路）";
     return "它依赖产生这枚附件的那条 pass 的门（`/state` 的 capabilities.attachments 是权威清单）";

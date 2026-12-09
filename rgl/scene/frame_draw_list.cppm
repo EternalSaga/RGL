@@ -243,27 +243,27 @@ export struct SceneFrameData {
 	///   细线的 box5 随抖动相位双峰 ⟹ 静止机位残余 97.8% 住在这条路上（`git:调试历史` 2026-10-06）。
 	glm::vec4 taaClipControl{0.0f};
 	// ── 去噪尾的相机快照（**不进 scene data buffer**：无 shader 消费者，纯 CPU 侧）。
-	//    现状唯一被读的字段 = `nrdHistoryValid`（自研 NRD 形状尾的 temporal 读它判相机跳切）；
+	//    现状唯一被读的字段 = `denoiseHistoryValid`（自研 NRD 形状尾的 temporal 读它判相机跳切）；
 	//    矩阵与 jitter 字段是 vendor 真 NRD 尾（2026-11-20 已删除）留下的共用点，保留不改结构。
 	/// 本帧 world→view（非抖动）。
-	glm::mat4 nrdView{1.0f};
+	glm::mat4 denoiseView{1.0f};
 	/// 上一帧 world→view。
-	glm::mat4 nrdPrevView{1.0f};
+	glm::mat4 denoisePrevView{1.0f};
 	/// 本帧**未抖投影**（view→clip；NRD 的 `viewToClipMatrix`，**不是** proj·view）。
-	glm::mat4 nrdViewToClip{1.0f};
+	glm::mat4 denoiseViewToClip{1.0f};
 	/// 上一帧**未抖投影**（NRD 的 `viewToClipMatrixPrev`）。
-	glm::mat4 nrdPrevViewToClip{1.0f};
+	glm::mat4 denoisePrevViewToClip{1.0f};
 	/// 当前世界 → 上一帧 view（= `prevView · payloadMotion`；NRD 的 `worldToViewMatrixPrev`）。
 	/// 世界空间随场景自旋/渲染原点差变化，单给 `prevView` 会让 NRD 的 `mv.z` 与
 	/// `Xprev` 重建错一个刚体变换。
-	glm::mat4 nrdWorldToViewPrev{1.0f};
+	glm::mat4 denoiseWorldToViewPrev{1.0f};
 	/// 本帧相机抖动（像素，[-0.5,0.5]）。aa=off ⇒ 0。
-	glm::vec2 nrdJitter{0.0f};
+	glm::vec2 denoiseJitter{0.0f};
 	/// 上一帧相机抖动。
-	glm::vec2 nrdPrevJitter{0.0f};
+	glm::vec2 denoisePrevJitter{0.0f};
 	/// 去噪历史可用性（首帧 / resize / 相机跳切 = false ⟹ 尾走"清历史重启"）。
 	/// 与 TAA 的 `historyValid` 同源但**不看 `aa` 开关**（判据在 `taaSystem`）。
-	bool nrdHistoryValid = false;
+	bool denoiseHistoryValid = false;
 	// ── Phase 15 批 15.1 SSR（屏幕空间反射）帧载荷，scene data 尾区 SSR 区（迁移批 S-3 起
 	//    = 契约 SsrParamsBlock 的 viewProj / params / gate 三字段，binding 31 载体）──
 	/// 本帧**抖动后** proj·view（与 @64 skyInvViewProj 严格互逆、与深度缓冲配套；口径与

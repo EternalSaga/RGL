@@ -511,7 +511,7 @@ bool runRtgiMotionLevel(RtgiMotionReport& r, const RtgiMotionRun& run,
         return "两个采集口径互斥：`--ladder` 本身就是采集面**清单**（每面各一跑），再显式给 "
                "`--attachment` 就有两种「这一跑采哪一面」的说法。逐级跑只给 `--ladder`；"
                "单面跑只给 `--attachment`。";
-    // 🔴 **不**在这里预先拒绝「`--nrd` + à-trous 那一族面名」：那等于把图形状（哪条尾申报哪些
+    // 🔴 **不**在这里预先拒绝「`--denoise` + à-trous 那一族面名」：那等于把图形状（哪条尾申报哪些
     // 附件）在工具里抄第二份，引擎改了图就静默失真。图上有没有这一面**只有引擎知道**，而它已经
     // 说得很响（`attachment 'X' is not in the compiled render graph`）；逐级模式下那一面那一跑
     // 就是 `[采集失败]` + 表里一行「**缺**」，其余面照跑。

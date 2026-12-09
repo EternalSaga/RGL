@@ -25,7 +25,7 @@ return {
     -- D 批（债-35 ②）收尾：逐物体/骨骼运动矢量 prepass 的**默认语义 = 由 aa 蕴含**。
     --   object_motion 不显式配置（本文件写 nil / 整块缺键）= 生效值跟 aa 走：
     --     aa="fsr" ⟹ 开（它是唯一「缺物体速度就会拖尾」的模式，速度场已由 aa 派生）；
-    --     aa="off" / "taa" ⟹ 关（速度场只给 NRD；物体速度对 NRD 的收益远小于
+    --     aa="off" / "taa" ⟹ 关（速度场只给 denoise 尾；物体速度对 denoise 尾的收益远小于
     --       384 KiB 历史 buffer + 每帧 393344 B vkCmdCopyBuffer + 一次 prepass 的成本）。
     --   显式写 object_motion = true / false 时**以配置为准**（A/B 臂必须能在 fsr 下关掉对照）。
     -- 开 = 上一帧调色板/对象矩阵独立 buffer + velocity_skinned prepass（写同一张 velocity 附件，
@@ -374,13 +374,13 @@ return {
     -- 默认值唯一真相源 = RuntimeConfig::rtgiEnabled 成员初始化（rgl/runtime_config.cppm）；
     -- 本文件不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
     rtgi = {
-        -- ⚠ **2026-11-19 交付默认（用户拍板）**：`nrd_shape` / `nrd_split_tail`
+        -- ⚠ **2026-11-19 交付默认（用户拍板）**：`denoise_shape` / `denoise_split_tail`
         --   两枚转 true（ReSTIR 分通道尾）。`restir` 键已删：2026-12-08 动态 RTGI 完全由 ReSTIR
         --   承担，legacy（`restir=false`）生产段退役，`rtgi.realtime` 是整条动态 GI 的唯一开关。
         --   本块下面各条注释里写的"默认 false / 门关"是**历史**（那几刀落地时的事实）；
         --   当前交付 = 这两枚全开、`restir_spatial` 关。
-        --   门关锚 `a8b65653` = `--set rtgi.nrd_shape=true --set rtgi.nrd_split_tail=false`；
-        --   à-trous 尾锚 `68a09034` = `--set rtgi.nrd_shape=false --set rtgi.nrd_split_tail=false`
+        --   门关锚 `a8b65653` = `--set rtgi.denoise_shape=true --set rtgi.denoise_split_tail=false`；
+        --   à-trous 尾锚 `68a09034` = `--set rtgi.denoise_shape=false --set rtgi.denoise_split_tail=false`
         --   （都与出厂锚同帧 64）；
         --   门开/出厂锚 = `649ede97…`（`just shot --start-frame 64`；近级 shadow_lod_near=6 后）。
         -- 🔴 **2026-11-02 出厂默认翻 on**（转正）：探针网格烘焙 + 不透明段消费 + 透明段消费
@@ -514,19 +514,19 @@ return {
         --   合法域判点在唯一消费点 `RtgiRestirTemporal`（非法 = 拒启动并点名），配置层不校验。
         -- 全文 → runtime_config.cppm `rtgiRestirHistory` 声明处。
         restir_history = 8,
-        -- RTGI **NRD 形状去噪尾**门（默认 **false** = 门关）。
-        -- 🔴 本门**不链 NRD**、仓内也没有 NRD SDK：它承载的是把去噪尾改成 NRD 形状的**输入/输出
-        --   契约**——`rtgi_nrd_pack` 在 à-trous 前把 rtgi_fixed 抄成 rtgi_nrd_radiance（`.w` 是
-        --   **假 hitDist** 0.5，只为通道占位），`rtgi_nrd_unpack` 在它之后把 rtgi_diffuse 逐字节
-        --   抄成 rtgi_nrd_diffuse。语义/通道的单一来源 = shaders/rtgi_nrd_shape.slang（那份文件头
+        -- RTGI **denoise 形状去噪尾**门（默认 **false** = 门关）。
+        -- 🔴 本门**不链 NRD**、仓内也没有 NRD SDK：它承载的是把去噪尾改成 denoise 形状的**输入/输出
+        --   契约**——`rtgi_denoise_pack` 在 à-trous 前把 rtgi_fixed 抄成 rtgi_denoise_radiance（`.w` 是
+        --   **假 hitDist** 0.5，只为通道占位），`rtgi_denoise_unpack` 在它之后把 rtgi_diffuse 逐字节
+        --   抄成 rtgi_denoise_diffuse。语义/通道的单一来源 = shaders/rtgi_denoise_shape.slang（那份文件头
         --   逐条写着我们和 NRD v4.18 真实 ABI 还差哪些，别把这里的 float4 当它的 ABI）。
         -- 为什么先做两条**恒等** pass：要验的第一件事是"换图不换数值"，判据 = 把 à-trous/upsample
         --   的输入切到新图之后**不接滤波时逐位不变**。真滤波器是后面几刀，届时它有自己的画质判据。
         -- 🔴 蕴含 `rtgi.realtime`（几条 pass 夹的是 ReSTIR 生产段的去噪尾），判点在图侧
         --   `computeFeatureActivation`，不满足 = 启动期硬失败并点名，不静默回落。
         -- 门关 = 旧 à-trous 尾**逐位不变**（装饰器既不落两张新附件也不插两条 pass，节点体也不注册）。
-        -- 全文 → runtime_config.cppm `rtgiNrdShape` 声明处。
-        nrd_shape = true,
+        -- 全文 → runtime_config.cppm `rtgiDenoiseShape` 声明处。
+        denoise_shape = true,
         -- ── 降噪尾的 4 枚**可调常数**（2026-11-17；语义全文 → runtime_config.cppm
         --    `RtgiDenoiseTuning` 声明处，本文件只写"键 / 今天哪一档 / 怎么扫"）──
         -- 为什么要有这一块：进入"按材质 × 距离调参"阶段后，瓶颈是**一次实验的成本**，不是想不出
@@ -542,11 +542,11 @@ return {
         --   而扫参表里那一列记的是"我请求的档"。判点 → runtime_config_failfast.cppm
         --   `readRtgiDenoiseBlock`（这与同块里 restir_* 那几枚"透传 + 消费点拒"**刻意相反**，
         --   差别在 restir 的构造期本来还要按值做资源决定、这里不用，→ 上面那个结构体的 🔴）。
-        -- ⚠ 本块**不受 `nrd_shape` 管辖**：`sigma_luma` 走 à-trous，而它门关也在跑 ⟹ 出厂图
+        -- ⚠ 本块**不受 `denoise_shape` 管辖**：`sigma_luma` 走 à-trous，而它门关也在跑 ⟹ 出厂图
         --   与三枚门关逐位锚吃的就是这四枚的默认值。**改默认值 = 动锚**，不是"改一个实验档"。
         denoise = {
             -- **慢历史**帧数帽 `A_s`（默认 **12.0**；合法域 **≥ 1**）。落点 =
-            -- `rtgi_nrd_temporal` 的 `push.slowHistory`：`A_s = min(A_s_prev+1, 本值)` 而
+            -- `rtgi_denoise_temporal` 的 `push.slowHistory`：`A_s = min(A_s_prev+1, 本值)` 而
             -- `alpha = 1/A_s` ⟹ 本值**就是**稳态混入比例（12 ⟹ 1/12 ≈ 0.0833）。
             -- 12 是 M2b（2026-11-16）实测收回来的：放到 32 那一档三列一起说明过长（块 std p99
             -- 只剩 HEAD 的 0.12×、DCR 细节 −15%、推拉 lag 湿面 +31% / 门洞 +73%）。
@@ -565,24 +565,24 @@ return {
             clip_gamma = 2.0,
             -- σ_l 的**亮度系数** K（默认 **1.0**；合法域 **> 0**）。落点 = `rtgi_atrous` 的
             -- `push.sigmaLumaK`：`σ_l = K · sqrt(亮度加权 var) · 尺度 + 1e-3`（尺度那一支由
-            -- `lumaSigmaCalibrated` 选：门关恒 1.0 且不读 len，nrd 尾吃逐像素 `1/√max(A,1)`）。
+            -- `lumaSigmaCalibrated` 选：门关恒 1.0 且不读 len，denoise 尾吃逐像素 `1/√max(A,1)`）。
             -- 🔴 四枚里**只有这一枚直接进交付图**（à-trous 门关也在跑）；写 2.0 = 边缘停止整档
             -- 放宽（该断的边不断 = 前景/背景的 GI 混在一起），不是"亮度阈值翻倍"。
             -- 出厂 1.0 逐位安全：`1.0 * x` 逐位 = `x`。
             sigma_luma = 1.0,
             -- 命中距离归一化的**米刻度** s（默认 **1.0**；合法域 **> 0**；P1.5 立、2026-11-17
             --    随**世界单位归一到米**改回 1.0，`docs/world_units_plan.md`）。
-            -- 语义 = **引擎单位 / 真实米**。落点 = 两条消费路同一个数：`rtgi_nrd_pack` 的
+            -- 语义 = **引擎单位 / 真实米**。落点 = 两条消费路同一个数：`rtgi_denoise_pack` 的
             -- `radiance.w`（自研尾）与 `restir_resolve` 写进 `rtgi_fixed2.a` 的那一份（外部 NRD
             -- 臂）。算式：`f = (3·s + 0.1·|viewZ|) · lerp(20, 1, specMagic(rough))`、
             -- `h = saturate(hitDist / f)`（`s` 只乘 A=3，因为只有它带长度量纲；B=0.1 无量纲、
-            -- C=20 在 lerp 里 —— 推导全文在 `rgl/shaders/rtgi_nrd_shape.slang::nrdNormHitDist`）。
+            -- C=20 在 lerp 里 —— 推导全文在 `rgl/shaders/rtgi_denoise_shape.slang::denoiseNormHitDist`）。
             -- 🔴 **为什么是 1.0**：世界归一到米之后 1 引擎单位 = 1 真实米 ⟹「引擎单位 / 真实米」
             --    的字面值就是 1，本键退化成**恒等**，标准档 `(3 + 0.1·|viewZ|)·lerp(20,1,smc)`
             --    逐字回来（IEEE 下 `3.0 * 1.0` 精确 = 3.0 ⟹ 与"没有这枚参数"的构建逐位同）。
             -- 🔴 **这条义务已履行**（三处都写着它）：`unitScale 0.01 → 1.0` 与**本键 0.01 → 1.0**
             --    必须同批落地，否则同一件事抵消两次 ⟹ 分母反而小 100 倍、`h` 大面积顶到 1。
-            --    出处 = `rgl/shaders/rtgi_nrd_shape.slang` / `rgl/base/runtime_config.cppm` /
+            --    出处 = `rgl/shaders/rtgi_denoise_shape.slang` / `rgl/base/runtime_config.cppm` /
             --    本文件三处注释 + `docs/denoiser_completion_plan.md` §14.7 + `docs/world_units_plan.md`。
             -- 历史（**已作废的旧标定**，留着是为了别再走一遍）：世界还是 1:100 微缩时
             --    （`unitScale = 0.01`，1 单位 ≈ 100 m），s=1 的后果实测为 `h` 的 p50 = 1.6e-4 ~
@@ -594,12 +594,12 @@ return {
             --    本键就得跟着填 0.01 —— 两枚是**同一个事实的两次声明**，不是两个旋钮。
             hitdist_meter_scale = 1.0,
             -- **慢历史帽的置信度加成**（默认 **0.0**；合法域 **≥ 0**；P3 立，2026-11-18）。
-            -- 落点 = `rtgi_nrd_temporal` 的 `push.confidenceExtra`：
+            -- 落点 = `rtgi_denoise_temporal` 的 `push.confidenceExtra`：
             --    `slowCap = slow_history + 本值 · conf` → `A_s = min(A_s_prev+1, slowCap)` → `alpha = 1/A_s`。
-            -- `conf` ∈ [0,1] 由 pack 现算（`rtgi_nrd_shape.slang::nrdHistoryConfidence`：上一帧历史的
+            -- `conf` ∈ [0,1] 由 pack 现算（`rtgi_denoise_shape.slang::denoiseHistoryConfidence`：上一帧历史的
             --    线性视深 vs `prevViewProj` 的预测 + 法向点积，幂 4）。🔴 **不读辐射**——把单帧噪声
             --    读成"历史不可信"那条已在 2026-11-12（空间梯度）与 2026-11-14（时域梯度 A2）各被
-            --    否决一次，负读数 → `docs/nrd_shape_plan.md` §6.1.0.5，不许重做。
+            --    否决一次，负读数 → `docs/denoise_shape_plan.md` §6.1.0.5，不许重做。
             -- 🔴 **0 = 出厂档，语义是"帽子不加成"，不是"这条机制没接"**：本刀的全部逐位判据
             --    （分通道档 extra=0 与 P2b 归档逐位相同）就落在"0 合法且是默认"上。
             -- 为什么不直接把 `slow_history` 调大（M2b 已实测判死全局抬帽）：帽子 12→32 那一档
@@ -621,18 +621,18 @@ return {
         -- `var·weightSum²`（附件 `rtgi_fixed_variance`，第 1 步叫 `rtgi_fixed_moments`）；去噪尾
         -- 两路各自滤波（共享 guides 与同一份方差；specular **没有跨帧历史**，只走空间滤波），
         -- unpack 出口按块左上材质重建**出射**（滤波器里不再有 albedo 纹理）。
-        -- 蕴含 rtgi.realtime 与 rtgi.nrd_shape；不满足 = 拒启动并点名，不静默回落。
-        -- 🔴 **门关档逐位不变**是硬判据（`just regress ab --set nrd_shape=true`
+        -- 蕴含 rtgi.realtime 与 rtgi.denoise_shape；不满足 = 拒启动并点名，不静默回落。
+        -- 🔴 **门关档逐位不变**是硬判据（`just regress ab --set denoise_shape=true`
         --   → `93be0118…`）；门开档是**真实画质改动**（W 机位交付图 −0.72% vs N0，2026-11-18），
         --   它的全部读数必须从零采。设计/读数 → `docs/denoiser_replay_plan.md` §4。
-        nrd_split_tail = true,
+        denoise_split_tail = true,
         -- ReSTIR DI 子系统的门（Stage 2 = **独立 DI 灯 buffer**，容量 16 覆盖 bistro 12 盏；默认
         -- **false**）。门关 = 不分配 buffer / 不领槽 / 不写 descriptor（构造性保证）。
         -- 🔴 四条 pass（initial / temporal / spatial / final）**已接图**（门开 = 全链跑并写
         --   `rtgi_di_out`），且输出已有消费者：deferred `light` pass 的 binding 57 在
         --   `finalParams.y = 1` 时**直接加**它（点光源出射 radiance；方向光仍走 `shadeLights`，
         --   点光由 `fillLightData(pointLightsViaDi=true)` 从前向数组移进 DI 数组 ⟹ 不双计）。
-        --   它不写 `rtgi_fixed`、不进 GI 的任何附件。它不蕴含 rtgi.realtime / nrd。
+        --   它不写 `rtgi_fixed`、不进 GI 的任何附件。它不蕴含 rtgi.realtime / denoise。
         -- 前向 kMaxLights = 8 不变；scene data 只复用 `finalParams.y`（布局零变化）。
         -- 全文 → docs/restir_di_plan.md。
         di = false,

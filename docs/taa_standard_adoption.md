@@ -4,10 +4,10 @@
 > 别当「没问题」读。
 >
 > 🔴 **2026-11-11 实现更新（不是本文原始对账）**：真 NRD 接入时发现速度场有三处接线问题并已修——
-> ① `rtgi_nrd_pack` 读 velocity 但图里没有输入边，且 pack 排在 velocity pass **之前**（读到
+> ① `rtgi_denoise_pack` 读 velocity 但图里没有输入边，且 pack 排在 velocity pass **之前**（读到
 > 上一帧的 MV）；② `payloadMotion` 被 `taa.historyValid` 门掉，`aa=off` 时场景自旋在速度场里
 > 整段丢失；③ NRD 历史只在首帧 / resize reset，没接相机跳切。三条的判据与读数记录 →
-> `docs/nrd_shape_plan.md` §2.5。TAA 自己的速度场消费（§5 第 4 条）仍未做，理由见那里。
+> `docs/denoise_shape_plan.md` §2.5。TAA 自己的速度场消费（§5 第 4 条）仍未做，理由见那里。
 >
 > 🔴 **战略背景（先读，避免把本文读成交付路径）**：`aa` 是三态互斥键，出厂 `"off"`；Phase 14
 > 起时域质量的交付路径是 **FSR3 upscaler**（`docs/phase14_plan.md`），TAA 是**不依赖 vendor
@@ -66,7 +66,7 @@ Filament 对照（我们真正的作业本）：`filament/src/materials/antiAlia
 |---|---|---|---|---|
 | 抖动序列 | Halton(2,3)×16，NDC | 可配，NDC | Halton(2,3)×16，像素 ±0.5（`taa_jitter.cppm:82-139`） | **已对齐** |
 | 历史重投影 | G-buffer **motion vectors**（`TAA_...fx:232-240`） | **velocity** 三种采样 + 矩阵回退（`taa.comp:391-438`） | 解析 `prevViewProj` + 全局 `prevSpin·inverse(curSpin)`（`taa.frag:505-545`） | **缺 per-object** |
-| 速度场 | 硬要求 | 硬要求（默认 movers only） | `velocity.frag.slang` 已存在，`velocityField` 有**两条**来源（`aa="fsr"` 或 `rtgi.enabled && rtgi.nrd_shape`）；真 NRD 的 `IN_MV` 消费它 | **已有；TAA 未消费**（per-object 仍缺） |
+| 速度场 | 硬要求 | 硬要求（默认 movers only） | `velocity.frag.slang` 已存在，`velocityField` 有**两条**来源（`aa="fsr"` 或 `rtgi.enabled && rtgi.denoise_shape`）；真 NRD 的 `IN_MV` 消费它 | **已有；TAA 未消费**（per-object 仍缺） |
 | 上一帧深度 | 硬要求；3×3 搜索 + `exp(-Δdepth/maxDepth)`（`TAA_...fx:108-136`） | 可选深度剔除（`taa.comp:813-823`；自己写 FIXME「该用线性深度」） | **没有** | **架构缺件** |
 | 邻域统计 | 3×3 Welford，可选 Gaussian 权重（`:191-222`） | 3×3；可选 shaped box（5 折中 9）与方差盒（`taa.comp:259-319`） | **box5 十字**（默认）；box9 / 扩盒是消融臂（`taa.frag:451-503`） | **未对齐（Filament 默认是 5/9 折中）** |
 | 裁剪算子 | 方差裁剪 `mean ± γσ`，γ 静止 2.5 / 运动 0.75；裁向**当前色**（`:98-106,254-256`） | clamp / clip / 方差可选；方差时裁向**均值**（`taa.comp:259-319,321-345`） | 硬 min/max AABB + Lottes 线段，裁向**邻域均值**（`taa.frag:139-160,573`） | **未对齐（差一个方差分支）** |
@@ -187,7 +187,7 @@ Filament 对照（我们真正的作业本）：`filament/src/materials/antiAlia
 4. **速度场接进 TAA**（4.1 的 per-object 半边，债-71/债-35）。图形态改动：`aa="taa"` 时也
    装饰 velocity；TAA 先只把它用于 3×3 max 的移动边缘拒绝，不改变现有解析重投影。
    🔴 **2026-11-11 状态**：velocity 的**同帧性 / 图边 / 自旋门控**已修（真 NRD 先受益：
-   `rtgi_nrd_pack` 的 `velocity` 输入边 + velocity pass 插在 pack 之前；`payloadMotion`
+   `rtgi_denoise_pack` 的 `velocity` 输入边 + velocity pass 插在 pack 之前；`payloadMotion`
    不再被 `historyValid` 门掉）。TAA 侧仍未读 velocity 图——它自己的解析重投影在相机 + 自旋 +
    原点差下是**逐像素正确**的，3×3 max 的唯一增量是 `per-object` 运动，而实体动画（债-35）
    还没落地。等债-35 落地后再接，避免现在加一条没有激励源、无法验收的输入。

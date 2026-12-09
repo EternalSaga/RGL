@@ -1,5 +1,6 @@
 # NRD 公开资料算法调研（2026-11-19）
 
+> 术语注（2026-12-09）：文件名里的 `nrd` 指**外部 NVIDIA NRD 算法**（调研对象），不是本仓实现名；本仓自研去噪尾的实现名 = `denoise`。
 ## 0. 参考与许可证
 
 - 参考：NVIDIA **NRD v4.18.0**（`NVIDIA-RTX/NRD`，release `8f12a22`，2026-10-30；README 与
@@ -176,14 +177,14 @@ diffuse 干石（redbox 交付面主路是 diffuse，corr +0.633）与 spec 植�
 
 ### 6.6 下一刀（a）的结果（2026-11-19，负）
 
-逐区读数（US05/US2、UNN、remod 三臂）→ `docs/nrd_shape_plan.md` §6.1.0.30，本节只留结论：
+逐区读数（US05/US2、UNN、remod 三臂）→ `docs/denoise_shape_plan.md` §6.1.0.30，本节只留结论：
 **全分辨率几步不产生交付颗粒**，插值是唯一轻微压制，σ 不是旋钮。颗粒在**交给上采样的
 半分辨率图**里；下一刀只剩输入侧钳制（能量 20–30× / min prob / RESTIR hitT）或全像素
 anti-firefly（P4b 只湿面），或结束。
 
 ### 6.7 1+2 结果（2026-11-19，负）
 
-逐区读数（输入钳制 I30/I20、AF0/AF1）→ `docs/nrd_shape_plan.md` §6.1.0.31，本节只留结论：
+逐区读数（输入钳制 I30/I20、AF0/AF1）→ `docs/denoise_shape_plan.md` §6.1.0.31，本节只留结论：
 **交付颗粒是满场噪声地板，不是孤立尖峰；firefly/outlier 族按定义无效。**
 五条独立干预交付面全平；灰蒙不是本批（四档同电平），窗口 HDR surface 与 /shot SDR 分叉
 → 债-201。下一刀只剩半分辨率尾自身或外部 NRD/停。
@@ -195,5 +196,5 @@ anti-firefly（P4b 只湿面），或结束。
 - DeepWiki：`NVIDIA-RTX/NRD` 的 `Settings Configuration` / `REBLUR` / `Spatial Filtering` /
   `SIGMA` 页面（二手概览，仅用于交叉核对）。
 - `https://github.com/NVIDIA-RTX/NRD-Sample`（simplex/main；输入最佳实践、firefly 调试开关）。
-- 本仓相关：`docs/nrd_shape_plan.md`（自研尾机制）、`docs/denoiser_replay_plan.md` §8/§9
+- 本仓相关：`docs/denoise_shape_plan.md`（自研尾机制）、`docs/denoiser_replay_plan.md` §8/§9
   （P4 系列读数）、`docs/restir_standard_adoption.md`（外部 NRD 对账）。

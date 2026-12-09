@@ -34,7 +34,7 @@
 //   ## ③ 「本步长有没有把历史切掉」为什么只能**当场量**
 //
 //   引擎的跳切判据 `cameraJumps`（`rgl/taa_jitter.cppm`）：单帧位移 > 0.25·sceneRadius
-//   ⟹ `historyValid = 0`。本仓两处消费它：TAA 历史，以及**真 NRD 尾**的 `nrdHistoryValid`
+//   ⟹ `historyValid = 0`。本仓两处消费它：TAA 历史，以及**真 NRD 尾**的 `denoiseHistoryValid`
 //   （`rgl/ecs_impl.cppm` 把同一个纯函数以 `enabled=true` 再调一次，注释写明「NRD 尾在 aa=off
 //   下也跑」）。而阈值里的 `sceneRadius` 是 CPU 侧 `SceneBounds.radius`，**imgqa 不链 rgl、
 //   拿不到**（`temporal_step.cpp` 记过同一课）。所以本量具不猜阈值，改成**同一次运行内的两点标定**：
@@ -56,7 +56,7 @@
 //   ⚠ 口径边界（不许越过去读）：`rtgi_diffuse_full` 的时域是 `rtgi_temporal` 的 EMA，它的历史
 //   有效性判据是**世界距离遮挡**（`restir_temporal.comp.slang` 文件头），**不经** `cameraJumps`；
 //   所以本探针判的是「这一跳之后还有没有可用的历史」这个**现象**，不判「是 cameraJumps 切的
-//   还是遮挡判据拒的」。要归因到具体判据得看被测的是哪条链（普通臂 / `--nrd` 臂），
+//   还是遮挡判据拒的」。要归因到具体判据得看被测的是哪条链（普通臂 / `--denoise` 臂），
 //   命令的头注与 -h 各自写明。
 //
 #include <array>

@@ -514,9 +514,9 @@ def lua_bool(path: Path, key: str) -> bool:
     """读一份 lua 配置里**非注释**的 `key = true/false`（键缺省 = False）。
 
     与 `set_switch_on` 的分工：那一枚问 **`--set` 覆写**，本函数问**配置基准**（staging 副本）。
-    两者都算"请求了这扇门"——2026-11-19 出厂把 `rtgi.nrd_shape` 转默认 true 后，只问覆写
+    两者都算"请求了这扇门"——2026-11-19 出厂把 `rtgi.denoise_shape` 转默认 true 后，只问覆写
     会把默认配置的 velocity 附件读成"门关不拢"（smoke 实测红在 velocity 反向判据）。
-    `key` 只用于顶层/唯一键（`nrd_shape`）；嵌套键请先用 `patch_lua` 的路径规则定位。
+    `key` 只用于顶层/唯一键（`denoise_shape`）；嵌套键请先用 `patch_lua` 的路径规则定位。
     """
     for line in path.read_text(encoding="utf-8").splitlines():
         code = line.split("--", 1)[0]
@@ -1191,7 +1191,7 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
              f"{render_grid[0]}x{render_grid[1]}——--size 没生效"
               "（headless_size 被别处盖掉？它是创建期量，改完必须重开进程）", say=say)
     # velocity 生效核对（批 14.4；债-129 S2.5-C 撤并键后改由派生；第四刀起两条来源：
-    # aa=fsr 或 rtgi.nrd_shape）。同 render_scale 的
+    # aa=fsr 或 rtgi.denoise_shape）。同 render_scale 的
     # 纪律：patch 只保证"配置里写了"，不保证"引擎按它建了 RT"。**反向同样要核**：默认档不该
     # 出现 velocity RT 行——出现了就说明门关不拢（图里多了一个 pass，而逐位不变红线单看截图
     # 未必抓得住）。
@@ -1201,7 +1201,7 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     #   ① 具名旗标：--ssr / --aa taa|fsr
     #   ② `--set [runtime:]KEY=VALUE` 这条**等价**来路（低频/一次性臂的唯一入口）
     #   ③ 引擎解析期的**隐含依赖**：aa=fsr 隐含打开速度场（`deriveVelocityField`），
-    #      `rtgi.nrd_shape` 是**第二条**独立来源（NRD temporal 要真 MV 重投影历史）
+    #      `rtgi.denoise_shape` 是**第二条**独立来源（NRD temporal 要真 MV 重投影历史）
     # 🔴 债-129 S2.5-C：velocity_field 键已撤并 ⟹ 本判据不读任何独立速度场键，只复刻引擎
     # 那两条来源（留一个能独立置真的字段 = 在工具层复刻刚删掉的不正交形态）。
     # aa_eff 在 main 开头算（guard_flags 也要它），这里只派生其余三态。
@@ -1209,18 +1209,18 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     fsrRequested = cfg.aa_eff == "fsr"
     ssrRequested = cfg.ssr or set_switch_on(cfg.overrides, "runtime", "ssr.enabled")
     # 第二条来源要连 rtgi.enabled 一起看：引擎的 `deriveVelocityField` 是
-    # `aa=fsr || (rtgi.enabled && nrd_shape)`，只读 nrd_shape 会在「显式关掉 rtgi」的 profile 上
+    # `aa=fsr || (rtgi.enabled && denoise_shape)`，只读 denoise_shape 会在「显式关掉 rtgi」的 profile 上
     # 把引擎正确的不建 RT 读成「请求了却没落图」。出厂 configs/runtime.lua 里 enabled=true，
     # 所以这里只需要处理**显式覆盖成 false** 的那一档。
-    nrdOverride = set_value(cfg.overrides, "runtime", "rtgi.nrd_shape")
+    denoiseOverride = set_value(cfg.overrides, "runtime", "rtgi.denoise_shape")
     # 🔴 覆写是**三态**：True/False 都以覆写为准，None 才回落到配置基准。原来的
-    #   `set_switch_on(...) or lua_bool(...)` 只认"覆写成 true"，把 `--set rtgi.nrd_shape=false`
+    #   `set_switch_on(...) or lua_bool(...)` 只认"覆写成 true"，把 `--set rtgi.denoise_shape=false`
     #   读成"没覆写"⟹ 反向判据在显式关门时仍按开门算（2026-11-22 selftest 的「全好」档
-    #   正是这么红的：夹具用 `rtgi.nrd_shape=false` 关门，判据却仍去读 staging 的出厂 true）。
-    nrdShapeRequested = (lua_bool(STAGING / "runtime.lua", "nrd_shape")
-        if nrdOverride is None else nrdOverride.lower() in {"true", "1"})
+    #   正是这么红的：夹具用 `rtgi.denoise_shape=false` 关门，判据却仍去读 staging 的出厂 true）。
+    denoiseShapeRequested = (lua_bool(STAGING / "runtime.lua", "denoise_shape")
+        if denoiseOverride is None else denoiseOverride.lower() in {"true", "1"})
     rtgiDisabled = (set_value(cfg.overrides, "runtime", "rtgi.enabled") or "").lower() in {"false", "0"}
-    velRequested = fsrRequested or (nrdShapeRequested and not rtgiDisabled)
+    velRequested = fsrRequested or (denoiseShapeRequested and not rtgiDisabled)
     # velocity（旧数据源 = `velocity (RGBA16F…): WxH slot N` 行；新 = attachments 里名为
     # velocity 的条目）。旧行「出现 ⟺ ensure 成功建了」，新判据同口径：条目在**且 rtBuilt
     # = true** 才算建了；「条目在而 rtBuilt = false」是 JSON 才能分出的新事实，单独报。
@@ -1228,13 +1228,13 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     # fail，位置在本判据之前 ⟹ 不会装绿），本判据抓的是「装饰器静默没落图」。
     vel = find_attachment(atts, "velocity", say=say)
     if velRequested and vel is None:
-        fail("请求 velocity（来源 = aa=fsr 或 rtgi.nrd_shape；无独立键/旗标）但能力段 attachments "
+        fail("请求 velocity（来源 = aa=fsr 或 rtgi.denoise_shape；无独立键/旗标）但能力段 attachments "
              "里没有 velocity 附件 ⟹ 装饰器静默没落图（配置键名漂了 / 装饰调用被删）", say=say)
     if velRequested and vel is not None and not att_built(vel, say=say):
         fail("请求 velocity、图里有 velocity 附件，但 rtBuilt = false ⟹ RT 实际没建。"
              "旧判据吃 ensure 成功后的行、行在 ⟺ 建了；把「声明了」当「建了」是弱化，不放行", say=say)
     if not velRequested and vel is not None:
-        fail(f"两条来源都没请求（aa 非 fsr 且非 rtgi.nrd_shape）却见 velocity 附件"
+        fail(f"两条来源都没请求（aa 非 fsr 且非 rtgi.denoise_shape）却见 velocity 附件"
              f"（rtBuilt={att_built(vel, say=say)}） ⟹ 门关不拢，"
              "「图里没有这个 pass」的逐位不变前提失效", say=say)
     # ssr 生效核对（批 15.1 前半；批 15.3 子步 B 起 = **两 RT 两 pass**）。旧数据源 =
@@ -2071,13 +2071,13 @@ def selftest(quiet: bool = False) -> list[str]:
         回包出厂档），用例只写它要改的那一两个字段。「没拿到回包」显式传 state=None，
         「/shot 没回 file」显式传 shot_reply=None。
 
-        🔴 **默认必须显式把 `rtgi.nrd_shape` 覆写成 false**：velocity 判据读的是
-        `set_switch_on(overrides) or lua_bool(STAGING/runtime.lua, "nrd_shape")`，而 2026-11-19
+        🔴 **默认必须显式把 `rtgi.denoise_shape` 覆写成 false**：velocity 判据读的是
+        `set_switch_on(overrides) or lua_bool(STAGING/runtime.lua, "denoise_shape")`，而 2026-11-19
         起出厂 runtime.lua 里它是 true ⟹ 不覆写时「全好」夹具会被判「请求 velocity 但没有该附件」。
-        夹具不能跟着出厂默认漂：这里用它自己的「门关」语义，用 `rtgi.nrd_shape=false` 覆写钉死；
-        要测门开的用例显式传自己的 `rtgi.nrd_shape=true`（排在默认值之后，后写者生效）。
+        夹具不能跟着出厂默认漂：这里用它自己的「门关」语义，用 `rtgi.denoise_shape=false` 覆写钉死；
+        要测门开的用例显式传自己的 `rtgi.denoise_shape=true`（排在默认值之后，后写者生效）。
         """
-        default_overrides = ["rtgi.nrd_shape=false"]
+        default_overrides = ["rtgi.denoise_shape=false"]
         base = dict(expect_file=".smoke/probe.png", shot_exists=True, dims=(1280, 720),
                     shot_reply="/abs/build/rgl/.smoke/probe.png", state=vstate(),
                     overrides=list(default_overrides))

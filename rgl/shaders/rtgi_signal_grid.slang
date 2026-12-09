@@ -6,7 +6,7 @@
 // 十三张）住在**信号网格**上，而它们逐格读的 G-buffer（depth / normal / metalrough / velocity）
 // 住在**渲染网格**上。于是链上每一个 pass 都要做一次"格坐标 ↔ 格坐标"的换算。本刀之前它被写成
 // **字面量 `* 2`**，散在 13 个文件里（trace / skynee / temporal / à-trous / history-fix /
-// upsample / nrd_pack / nrd_temporal / restir_init /
+// upsample / denoise_pack / denoise_temporal / restir_init /
 // restir_resolve / restir_spatial / restir_temporal 等）。字面量的后果不是"不好看"，是**换档时只能
 // 全链一起改对**：CPU 的 `kRtgiSignalScale` 一改，任何漏掉的那一处都表现为"读错一格的表面"，
 // 而它不报错、不出 VVL、静态截图照样看着正常（症状 = 边缘一圈的滤波半径被深度项悄悄改掉 /
@@ -38,7 +38,7 @@
 //     （`just test-gpu`；探针调的就是这里，不是测试副本）。
 // 只改一侧的形态 = 生产按 D=2 写样本、消费者按 D=1 找样本 ⟹ 错位量级从 0.25 格变成**整格**，
 // 而且**静态档读不出来**（2026-11-14 那处 0.5 全像素错位是同一族病，读数与判据 →
-// `rtgi_nrd_shape.slang` 的「对齐口径」那节）。
+// `rtgi_denoise_shape.slang` 的「对齐口径」那节）。
 //
 // ## 名字为什么不叫 half
 //
@@ -53,11 +53,11 @@
 static const uint kRtgiSignalDownscale = 2u;
 
 /// 信号格 → 渲染格：**取块左上那个渲染纹素**（不是块中心，也不做过滤）。
-/// 🔴 这条口径是**链级**的：生产侧（trace / skynee / restir_init / restir_resolve / nrd_pack）
-///   按它写样本，消费者（à-trous / history-fix / upsample / nrd_temporal 的重投影）必须按同一
+/// 🔴 这条口径是**链级**的：生产侧（trace / skynee / restir_init / restir_resolve / denoise_pack）
+///   按它写样本，消费者（à-trous / history-fix / upsample / denoise_temporal 的重投影）必须按同一
 ///   条找样本，否则「这个 texel 的 L」与「我重建的这个表面点」不是同一个点。
 ///   把它挪到块中心（`+1` 或对 2×2 取平均）会把一张图的 radiance 与它的 guides/velocity 拆成
-///   两个世界点 —— 2026-11-14 判过一次，理由全文在 `rtgi_nrd_pack.comp.slang` 文件头。
+///   两个世界点 —— 2026-11-14 判过一次，理由全文在 `rtgi_denoise_pack.comp.slang` 文件头。
 /// @param downscale 显式倍数档（**只有测试探针该用这一枚**；产品侧一律用不带 d 的同名包装，
 ///        那样调用点在语法上就没有"传错倍数"的能力，钉两档的正确性由 op23 负责）
 int2 rtgiSignalFullPixAt(int2 gridPix, uint downscale)

@@ -143,9 +143,9 @@
 //
 // ## 🔴 hitDist：本 pass 是写者，而任务单原本指着 `rtgi_trace`（P1，2026-11-17）
 //
-// 去噪尾（`rtgi_nrd_pack`）的 `.w` 要真命中距离，而它自己不追射线 ⟹ 得有人把米制距离交到图上。
+// 去噪尾（`rtgi_denoise_pack`）的 `.w` 要真命中距离，而它自己不追射线 ⟹ 得有人把米制距离交到图上。
 // 任务单写的是"`rtgi_trace` 的 RayQuery 已经知道命中 t" —— 这句话在**对照臂**成立，但尾与对照臂
-// **互斥**：`rtgi.nrd_shape` 蕴含 `rtgi.restir`（`computeFeatureActivation` 判、`compileFeatures` 拒启动），而 restir 臂
+// **互斥**：`rtgi.denoise_shape` 蕴含 `rtgi.restir`（`computeFeatureActivation` 判、`compileFeatures` 拒启动），而 restir 臂
 // **替换掉整条生产段**（trace / skynee / temporal / history_fix 四条 pass 根本不在图里，见
 // `:decorate_rtgi` 头注释那两条臂）。所以尾存在时 `rtgi_trace` 不可能当写者。
 //
@@ -158,8 +158,8 @@
 //
 // 值域 = [0, tMax]，哨兵 = **`push.tMax`**（天空 / 空 reservoir 两处早退与"射线未命中"同一枚值；
 // `tMax` 是装配层那枚 1000 m 占位远界，与 trace **同一个数**，否则"trace 打不到而 NEE 打到了"
-// 会静默改能量，见 push 那条注释）。唯一读者 = `rtgi_nrd_pack`：它做归一化（`nrdNormHitDist`
-// 单一来源）后写进 `rtgi_nrd_radiance.w`，而天空格由 pack 自己判 valid 写 0（本 pass 的哨兵
+// 会静默改能量，见 push 那条注释）。唯一读者 = `rtgi_denoise_pack`：它做归一化（`denoiseNormHitDist`
+// 单一来源）后写进 `rtgi_denoise_radiance.w`，而天空格由 pack 自己判 valid 写 0（本 pass 的哨兵
 // 只在**有接收面**的格上有意义）。
 //
 // ## 绑定面（避让 `scene.slang` 的 22 起整段号）
@@ -177,7 +177,7 @@
 //         描述符**别名**到 `rtgi_fixed` 的 storage 槽（SPV 无条件声明 binding 15，mapping 必须覆盖
 //         它，手法逐字同 `rtgi_atrous` 的 `g_len` 门关档）。
 //      为什么这张图**存米制而不是归一化值** → 上面那节「hitDist：本 pass 是写者」。
-//  16 = RW `rtgi_fixed_variance`（**diffuse 路**的方差落点；P2a 加、P2b 改载荷，门 `rtgi.nrd_split_tail`）
+//  16 = RW `rtgi_fixed_variance`（**diffuse 路**的方差落点；P2a 加、P2b 改载荷，门 `rtgi.denoise_split_tail`）
 //      🔴 与 15 同形：SPV 无条件声明，`push.splitTail == 0` 时**一次都不写**，节点体把描述符
 //         **别名**到 `rtgi_fixed2` 的 storage 槽。存在理由（为什么不能让 `g_out2` 继续装矩）
 //         → `kRtgiFixedVarianceName` 声明处与 `docs/denoiser_replay_plan.md` §4。
@@ -185,7 +185,7 @@
 //            的接收面搬到样本所在的 RT 空间，债-210；V/N 是方向量，不搬）。
 
 import restir_gi;   // RestirGiReservoir / restirGiUnpack / restirGiShade / restirGiFinalReflectedRadiance / restirGiIsValid
-import rtgi_nrd_shape;  // nrdNormHitDist（REBLUR 的命中距离归一化，单一来源）
+import rtgi_denoise_shape;  // denoiseNormHitDist（REBLUR 的命中距离归一化，单一来源）
 import scene;       // worldFromDepth（binding 22 头区）+ octDecode + readSceneEyePos（GGX 的 V）
                     // + sceneToRtSpace（binding 35；与 RT 样本混算时才搬接收面）
 import rtgi_units;  // toRadiance（E→L 的唯一换算点）
@@ -222,7 +222,7 @@ struct RestirResolvePush
     /// 0 = **一次都不写**（那条臂的图里没有 `rtgi_hitdist` 附件，节点体把本枚描述符**别名**到
     ///   `rtgi_fixed` 的 storage 槽——SPV 无条件声明 binding 15，mapping 就得覆盖它，
     ///   手法逐字同 `rtgi_atrous` 的 `g_len` 在门关档的别名）。
-    /// 🔴 唯一决定点 = `render_graph_model.cppm::rtgiHitDistName(nrdTail)`（装饰器按它申报附件与输出边、
+    /// 🔴 唯一决定点 = `render_graph_model.cppm::rtgiHitDistName(denoiseTail)`（装饰器按它申报附件与输出边、
     ///   装配层按它给本位）。它非空 ⟺ 本位 1 ⟺ 附件在图里，三处同一个函数；写成各判一次就是
     ///   本仓反复撞到的"图边指 A 而描述符指 B"。
     /// 值 0 时那一支**必须**根本不进写入（三处写点都在 `if` 里）：别名目标就是本 pass 自己的主输出，
@@ -230,11 +230,11 @@ struct RestirResolvePush
     uint  outHitDist;
     // P1.5（2026-11-17）：命中距离归一化的**米刻度** s（引擎单位 / 真实米），只在
     // `splitSpecular != 0`（外部 NRD 臂把 norm hitDist 写进 `rtgi_fixed2.a`）那一支被用到。
-    // 🔴 与 `rtgi_nrd_pack` 的同名格**同一个活值**（`rtgi.denoise.hitdist_meter_scale`），
+    // 🔴 与 `rtgi_denoise_pack` 的同名格**同一个活值**（`rtgi.denoise.hitdist_meter_scale`），
     //   两条消费路不一致 = 自研尾与外部臂对"多远算远"给出两个答案，P2 对撞失去可比性。
     //   放在结构体**末尾**：前面 15 格一格不许动（逐位判据，见 `test_compute_push_layout`）。
     float hitDistMeterScale;
-    /// 1 = **自研尾的分通道档**（门 `rtgi.nrd_split_tail`，P2a 建、P2b 改载荷）：`g_out` 写
+    /// 1 = **自研尾的分通道档**（门 `rtgi.denoise_split_tail`，P2a 建、P2b 改载荷）：`g_out` 写
     /// `diffuseDemod`、`g_out2` 写 `specularDemod`（`.a` = 0）、`g_out3` 写 **diffuse 路**的方差（不是二阶矩；换算式在 `main` 末尾）。
     /// 0 = 本位**一次都不写** `g_out3`（那两档的图里没有 `rtgi_fixed_variance` 附件，
     /// 节点体把那枚描述符**别名**到 `g_out2` 的 storage 槽 ——
@@ -568,7 +568,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         g_outHitDist[px] = float4(hitDist, 0.0, 0.0, 0.0);
     if (push.splitSpecular != 0u)
     {
-        normHitDist = nrdNormHitDist(hitDist, sceneViewDepth(P), material.roughness,
+        normHitDist = denoiseNormHitDist(hitDist, sceneViewDepth(P), material.roughness,
             push.hitDistMeterScale);
         g_out2[px] = float4(specularDemod, normHitDist);
     }

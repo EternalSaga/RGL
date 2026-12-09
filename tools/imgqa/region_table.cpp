@@ -169,7 +169,7 @@ const std::vector<TierSpec>& regionTierRegistry()
     // 之后的交付面 ⟹ 半径档与掩膜网格都跟着换（`region_metric.h`「域与网格」：两列绝对值不可比）。
     //
     // 后面三枚是「纹理到底是哪一级加进来的」那条隔离实验要的：`rtgi_fixed2` = 二阶矩；
-    // `rtgi_nrd_radiance` = 尾的 pack/适配器输出；`rtgi_nrd_accum` = 尾的时域之后、空间三轮之前。
+    // `rtgi_denoise_radiance` = 尾的 pack/适配器输出；`rtgi_denoise_accum` = 尾的时域之后、空间三轮之前。
     // 全是半分辨率，
     // 所以尺子与 `rtgi_fixed` 一字相同（可比）。名字必须在引擎落盘侧白名单里，否则 `/readback` 400
     // ——这条由 `selftest_region_table` 逐项钉住，不靠注释。
@@ -182,8 +182,8 @@ const std::vector<TierSpec>& regionTierRegistry()
         { "rtgi_diffuse", "raw_rtgi_diffuse.bin", 1, 2, true, "rgba16_sfloat" },
         { "rtgi_diffuse_full", "raw_rtgi_diffuse_full.bin", 1, 4, false, "rgba16_sfloat" },
         { "rtgi_fixed2", "raw_rtgi_fixed2.bin", 1, 2, true, "rgba32_sfloat" },
-        { "rtgi_nrd_radiance", "raw_rtgi_nrd_radiance.bin", 1, 2, true, "rgba16_sfloat" },
-        { "rtgi_nrd_accum", "raw_rtgi_nrd_accum.bin", 1, 2, true, "rgba16_sfloat" },
+        { "rtgi_denoise_radiance", "raw_rtgi_denoise_radiance.bin", 1, 2, true, "rgba16_sfloat" },
+        { "rtgi_denoise_accum", "raw_rtgi_denoise_accum.bin", 1, 2, true, "rgba16_sfloat" },
     };
     return kRegistry;
 }

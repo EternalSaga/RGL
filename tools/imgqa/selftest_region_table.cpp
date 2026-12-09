@@ -382,11 +382,11 @@ void checkLadderAndArgs(Checker& c)
             }
             return true;
         }());
-    const std::vector<TierInput> picked = regionTiersFromNames({ "rtgi_nrd_radiance", "rtgi_fixed" });
-    c.chk("`--tiers` 按给定顺序装配（rtgi_nrd_radiance 在前就在前，不重排成字典序/登记表序）",
-        picked.size() == 2 && picked[0].name == "rtgi_nrd_radiance"
+    const std::vector<TierInput> picked = regionTiersFromNames({ "rtgi_denoise_radiance", "rtgi_fixed" });
+    c.chk("`--tiers` 按给定顺序装配（rtgi_denoise_radiance 在前就在前，不重排成字典序/登记表序）",
+        picked.size() == 2 && picked[0].name == "rtgi_denoise_radiance"
             && picked[1].name == "rtgi_fixed"
-            && picked[0].file == "raw_rtgi_nrd_radiance.bin" && picked[0].halfGrid
+            && picked[0].file == "raw_rtgi_denoise_radiance.bin" && picked[0].halfGrid
             && picked[0].radiusBig == 2 && picked[0].block == 32);
     c.chk("`--tiers`：不认识的名字抛、重名抛、空清单是**空**（默认三档是调用方的事，本层不猜）",
         throwsStd([] { (void)regionTiersFromNames({ "rtgi_nope" }); })
@@ -398,7 +398,7 @@ void checkLadderAndArgs(Checker& c)
                 (void)regionTiersFromNames({ "rtgi_nope" });
             } catch (const std::exception& e) {
                 const std::string msg = e.what();
-                return msg.find("rtgi_nrd_radiance") != std::string::npos
+                return msg.find("rtgi_denoise_radiance") != std::string::npos
                     && msg.find("rtgi_diffuse_full") != std::string::npos;
             }
             return false;

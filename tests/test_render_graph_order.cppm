@@ -75,15 +75,15 @@ RgCapability allCapabilities() {
 }
 
 /**
- * 合法基准 runtime 的公共底座：restir / nrd 五道门显式关（出厂默认是开的而 `rtgiRealtime` 关
+ * 合法基准 runtime 的公共底座：restir / denoise 五道门显式关（出厂默认是开的而 `rtgiRealtime` 关
  * ⟹ 整份状态非法 = `report.selectionRefusal` 有值 ⟹ 任何 adopt 都先带回那份非法，本文件要钉的
  * `orderConflict` 永远看不到）。同 `test_render_graph.cppm::legalBaseRuntime`。
  */
 RuntimeConfig legalBaseRuntime() {
 	RuntimeConfig runtime;
 	runtime.rtgiRestirSpatial = false;
-	runtime.rtgiNrdShape = false;
-	runtime.rtgiNrdSplitTail = false;
+	runtime.rtgiDenoiseShape = false;
+	runtime.rtgiDenoiseSplitTail = false;
 	return runtime;
 }
 

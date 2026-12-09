@@ -220,16 +220,16 @@ TEST_CASE("raw_image: debug 白名单十四枚与图侧附件名常量/契约表
 	// 前提守卫：对空集合断言 = 假绿。⚠ 枚数只在这里钉一份（数组本身是真相源，这条钉"别偷偷少一项"）。
 	REQUIRE(RGL::kRawReadbackOptionalAttachments.size() == 14);
 	const std::array<std::string_view, 14> graphNames{RGL::kRtgiFixedName,
-		RGL::kRtgiFixed2Name, RGL::kRtgiNrdRadianceName, RGL::kRtgiNrdAccumName,
+		RGL::kRtgiFixed2Name, RGL::kRtgiDenoiseRadianceName, RGL::kRtgiDenoiseAccumName,
 		RGL::kRtgiDiffuseName, RGL::kRtgiDiffuseFullName, RGL::kRtgiHitDistName,
 		// ── P4 驱动量预飞行（第九~十四枚）──
 		// G-buffer 两枚走 rlbase 的独立名字常量（图侧装饰器申报附件时吃的就是它们），
 		// 四枚半分辨率面走 `kRtgi*Name`。**不按下标取 `kGBufferAttachments`**（表序一改就指到
 		// 别的通道，而名字比对照样绿——两边都跟着漂）。
 		RGL::kGBufferMetalRoughName, RGL::kGBufferAlbedoName,
-		RGL::kRtgiNrdGuides0Name, RGL::kRtgiNrdLenName,
+		RGL::kRtgiDenoiseGuides0Name, RGL::kRtgiDenoiseLenName,
 		// ── 矩对失配批（第十五~十六枚）：`var = max(0, m2 − m1²)` 的 m2 侧与注入项侧 ──
-		RGL::kRtgiNrdAccum2Name, RGL::kRtgiFixedVarianceName,
+		RGL::kRtgiDenoiseAccum2Name, RGL::kRtgiFixedVarianceName,
 		RGL::kVelocityName};  // D 批：速度场附件（.bin = 精确 FP16 速度读数）
 	for (std::size_t i = 0; i < graphNames.size(); ++i)
 		CHECK(RGL::kRawReadbackOptionalAttachments[i] == graphNames[i]);
@@ -248,7 +248,7 @@ TEST_CASE("raw_image: debug 白名单十四枚与图侧附件名常量/契约表
 	CHECK(RGL::kRawReadbackOptionalAttachments[8] == "gbuffer_albedo");
 	// 六枚新名字逐枚按名点名（同 `rtgi_hitdist` 那条的理由：size 不变而名字拼错，只有点名红）
 	for (std::string_view name : {"gbuffer_metalrough", "gbuffer_albedo",
-		 "rtgi_nrd_guides0", "rtgi_nrd_len"})
+		 "rtgi_denoise_guides0", "rtgi_denoise_len"})
 		CHECK_MESSAGE(RGL::isRawReadbackOptionalAttachment(name), "白名单里没有它：" << name);
 	// 逐项非空 + 互不相同（重名 = 名单里有两项其实是一枚附件，逐条查白名单时后一条永不可达）
 	for (const auto name : RGL::kRawReadbackOptionalAttachments) {
@@ -264,9 +264,9 @@ TEST_CASE("raw_image: debug 白名单十四枚与图侧附件名常量/契约表
 	//   `var = max(0, m2 − m1²)` 的两条输入边，读错字节数（把 16 B/px 的 rgba32f 按 8 B/px 的
 	//   rgba16f 解）不会崩、只会得到"仍然像个方差"的有偏矩 —— 而主读数就是它。编译期那半条对账
 	//   在 `frame_capture_impl.cppm::debugWhitelistFormatsBound()`，这里钉运行期读得到的那份名字。
-	for (std::string_view name : {"rtgi_nrd_accum2", "rtgi_fixed_variance"})
+	for (std::string_view name : {"rtgi_denoise_accum2", "rtgi_fixed_variance"})
 		CHECK_MESSAGE(RGL::isRawReadbackOptionalAttachment(name), "白名单里没有它：" << name);
-	CHECK(RGL::kRawReadbackOptionalAttachments[11] == "rtgi_nrd_accum2");
+	CHECK(RGL::kRawReadbackOptionalAttachments[11] == "rtgi_denoise_accum2");
 	CHECK(RGL::kRawReadbackOptionalAttachments[12] == "rtgi_fixed_variance");
 	CHECK_MESSAGE(RGL::kRtgiMomentFormat == "rgba32_sfloat",
 		"矩档不再是 rgba32_sfloat（accum2 / fixed_variance 的申报格式变了，解析侧按 16B/px 解会错位）");
@@ -335,10 +335,10 @@ TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单�
 	CHECK(RGL::rawReadbackPngMapping("gbuffer_albedo") == RawPngMapping::kChannelBytes);
 	// 浮点族逐枚点名（含米制的 hitdist、P4 新加的四枚半分辨率面、矩对失配批的两张矩/方差）：
 	// 它们才吃 log 拉伸。
-	for (std::string_view name : {"rtgi_fixed", "rtgi_fixed2", "rtgi_nrd_radiance",
-		 "rtgi_nrd_accum", "rtgi_diffuse", "rtgi_diffuse_full", "rtgi_hitdist",
-		 "rtgi_nrd_guides0", "rtgi_nrd_len",
-		 "rtgi_nrd_accum2", "rtgi_fixed_variance", "velocity"})
+	for (std::string_view name : {"rtgi_fixed", "rtgi_fixed2", "rtgi_denoise_radiance",
+		 "rtgi_denoise_accum", "rtgi_diffuse", "rtgi_diffuse_full", "rtgi_hitdist",
+		 "rtgi_denoise_guides0", "rtgi_denoise_len",
+		 "rtgi_denoise_accum2", "rtgi_fixed_variance", "velocity"})
 		CHECK_MESSAGE(RGL::rawReadbackPngMapping(name) == RawPngMapping::kFloatRadianceLog,
 			"这枚是浮点面，不该走字节直存档：" << name);
 	// 🔴 白名单**外**也是答案的一种：固定三项必须走那条从没变过的交付外观档。
@@ -404,7 +404,7 @@ TEST_CASE("raw_image: 白名单外的名字一律拒，且文案点名那一项�
 		const auto merged = RGL::mergeRawReadbackCandidates(requested);
 		REQUIRE_FALSE(merged.has_value());
 		CHECK(merged.error().find(std::string(name)) != std::string::npos);  // 点名被拒的那一项
-		CHECK(merged.error().find("rtgi_nrd_accum") != std::string::npos);   // 顺带给出收哪些
+		CHECK(merged.error().find("rtgi_denoise_accum") != std::string::npos);   // 顺带给出收哪些
 	}
 	// 正向锚（只钉反向 = "什么都拒"的实现也能让上面四条绿）：白名单**每一枚**逐项都能通过
 	for (const auto name : RGL::kRawReadbackOptionalAttachments) {

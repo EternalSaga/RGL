@@ -315,9 +315,9 @@ TEST_CASE("反向用例：payloadMotion 不是「只把 spinRatio 抄一遍」�
 		      static_cast<float>(origin.position[row]));
 }
 
-TEST_CASE("nrdHistoryValid：首帧 / resize / 相机跳切换历史，静态第二帧可用（与 aa 开关无关）") {
+TEST_CASE("denoiseHistoryValid：首帧 / resize / 相机跳切换历史，静态第二帧可用（与 aa 开关无关）") {
 	// 真 NRD 的历史 reset 判据。它**不能**直接复用 `taa.historyValid`：后者第一项是
-	// `enabled`（aa=taa），而 NRD 尾在 aa=off 下也跑。本条钉 `nrdHistoryValid` 的四种形态，
+	// `enabled`（aa=taa），而 NRD 尾在 aa=off 下也跑。本条钉 `denoiseHistoryValid` 的四种形态，
 	// 变异红线 = 把 `taaHistoryUsable(/*enabled=*/true, ...)` 改回 `env.taaEnabled`（第二帧
 	// 立刻红），或删掉 `taaSystem` 里那条赋值（全部红）。
 	entt::registry rg;
@@ -338,26 +338,26 @@ TEST_CASE("nrdHistoryValid：首帧 / resize / 相机跳切换历史，静态第
 
 	// 帧 0：没有上一帧 ⟹ 不可用
 	taaSystem(rg, frames.nextFrame());
-	CHECK(taa.nrdHistoryValid == false);
+	CHECK(taa.denoiseHistoryValid == false);
 
 	// 帧 1：静态相机 ⟹ 可用（即使 taa.historyValid 仍是 false）
 	taaSystem(rg, frames.nextFrame());
 	CHECK(taa.historyValid == false);
-	CHECK(taa.nrdHistoryValid == true);
+	CHECK(taa.denoiseHistoryValid == true);
 
 	// 帧 2：相机位移 100 > 0.25·radius = 2.5 ⟹ 跳切
 	camera.position = glm::dvec3{100.0, 0.0, 3.0};
 	taaSystem(rg, frames.nextFrame());
-	CHECK(taa.nrdHistoryValid == false);
+	CHECK(taa.denoiseHistoryValid == false);
 
 	// 帧 3：新位姿上静止 ⟹ 恢复可用
 	taaSystem(rg, frames.nextFrame());
-	CHECK(taa.nrdHistoryValid == true);
+	CHECK(taa.denoiseHistoryValid == true);
 
 	// 帧 4：渲染尺寸变化（RT 重建）⟹ 不可用
 	extent.width = 640;
 	taaSystem(rg, frames.nextFrame());
-	CHECK(taa.nrdHistoryValid == false);
+	CHECK(taa.denoiseHistoryValid == false);
 }
 
 }  // namespace RGL

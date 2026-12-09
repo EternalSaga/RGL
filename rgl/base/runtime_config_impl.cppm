@@ -367,8 +367,8 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	trace.read.emplace_back("rtgi.restir_spatial_radius");  // spatial 邻居半径（默认 32 = 规格 §5.2），键表必须有它
 	trace.read.emplace_back("rtgi.restir_history");  // ReSTIR 时域窗长（push 进 temporal），键表必须有它
 	// `rtgi.boiling_filter` / `rtgi.boiling_filter_strength` 已删除（2026-11-13），键表同步移除。
-	trace.read.emplace_back("rtgi.nrd_shape");  // NRD 形状去噪尾门（两条恒等 pass），键表必须有它
-	trace.read.emplace_back("rtgi.nrd_split_tail");  // 自研尾分通道档门（P2a：三出 + 矩搬家），键表必须有它
+	trace.read.emplace_back("rtgi.denoise_shape");  // denoise 形状去噪尾门（两条恒等 pass），键表必须有它
+	trace.read.emplace_back("rtgi.denoise_split_tail");  // 自研尾分通道档门（P2a：三出 + 矩搬家），键表必须有它
 	trace.read.emplace_back("rtgi.di");  // ReSTIR DI 门（Stage 2 = 独立灯 buffer），键表必须有它
 	trace.read.emplace_back("rtgi.di_pairwise");  // DI spatial 的 pairwise MIS 档（非默认 mode）
 	trace.read.emplace_back("rtgi.di_raytraced");  // DI temporal+spatial 的 ray-traced 档（非默认 mode）
@@ -430,16 +430,16 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	// 公开论文里，整条机制下线（判决 = scope cut，规格 §9 第 30 行）。键若还留在 lua 里，
 	// `gate_lint` 的未知键 lint 会报出来（`trace.read` 不再登记它，`runtimeConfigKnownKeys()`
 	// 也没有它）。
-	// NRD 形状去噪尾门：默认 false。图侧两条恒等 pass 与蕴含判点已接好（`rtgi.nrd_shape`
+	// denoise 形状去噪尾门：默认 false。图侧两条恒等 pass 与蕴含判点已接好（`rtgi.denoise_shape`
 	// 而 `restir` 关 = `computeFeatureActivation` 拒启动），本处只解析。
 	// 语义与"为什么承载形状而不是 NRD 库 / 为什么蕴含 restir / 门关为什么逐位不变"→
-	// runtime_config.cppm `rtgiNrdShape` 声明处。
-	readBoolKey(rtgi, "nrd_shape", cfg.rtgiNrdShape);
-	// 自研尾分通道档（P2a）：默认 false。蕴含 restir + nrd_shape，
-	// 判点在装配前置（`main_gi.cppm` 拒启动）。语义 → runtime_config.cppm `rtgiNrdSplitTail`。
-	readBoolKey(rtgi, "nrd_split_tail", cfg.rtgiNrdSplitTail);
+	// runtime_config.cppm `rtgiDenoiseShape` 声明处。
+	readBoolKey(rtgi, "denoise_shape", cfg.rtgiDenoiseShape);
+	// 自研尾分通道档（P2a）：默认 false。蕴含 restir + denoise_shape，
+	// 判点在装配前置（`main_gi.cppm` 拒启动）。语义 → runtime_config.cppm `rtgiDenoiseSplitTail`。
+	readBoolKey(rtgi, "denoise_split_tail", cfg.rtgiDenoiseSplitTail);
 	// ReSTIR DI 门（独立灯 buffer 的分配/每帧更新 + 四条 pass + light.frag binding 57 消费）。
-	// 默认 false；不蕴含 restir / nrd。语义 → runtime_config.cppm `rtgiDi` 声明处。
+	// 默认 false；不蕴含 restir / denoise。语义 → runtime_config.cppm `rtgiDi` 声明处。
 	readBoolKey(rtgi, "di", cfg.rtgiDi);
 	// DI 的**非默认档**（默认 false = 规格默认 mode；语义 → runtime_config.cppm）。
 	readBoolKey(rtgi, "di_pairwise", cfg.rtgiDiPairwise);
@@ -465,16 +465,16 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
  *
  * `velocityField` 是纯派生件，两条来源：
  *   ① `aa = "fsr"` —— FSR 的 motionVectors 输入就是那张图；
- *   ② `rtgi.nrd_shape = true` —— NRD 形状尾的 temporal 要真 MV 重投影历史。它不经过 FSR、
+ *   ② `rtgi.denoise_shape = true` —— NRD 形状尾的 temporal 要真 MV 重投影历史。它不经过 FSR、
  *      不做升频，所以 `aa=off` / `aa=taa` 下也要有这张图。
  *
- * 🔴 必须在**所有**键解析完之后调用一次：`aa` 与 `rtgi.nrd_shape` 分属两个解析段，任何一个
+ * 🔴 必须在**所有**键解析完之后调用一次：`aa` 与 `rtgi.denoise_shape` 分属两个解析段，任何一个
  * 提前置点都会让另一个来源失效——症状不是报错，而是 NRD 的 motion 静默退回假 0（运动机位
  * 拖影）/ FSR 拿不到速度场（vendor 每帧 reset）。调用点只有 `loadRuntimeConfig` 一处。
  * @param cfg 解析完成的配置（只写 `velocityField` 一个字段）
  */
 static void deriveVelocityField(RuntimeConfig& cfg) {
-	cfg.velocityField = cfg.aaWantsFsr() || (cfg.rtgiEnabled && cfg.rtgiNrdShape);
+	cfg.velocityField = cfg.aaWantsFsr() || (cfg.rtgiEnabled && cfg.rtgiDenoiseShape);
 }
 
 /**
@@ -550,7 +550,7 @@ static void deriveVelocityObjectMotion(RuntimeConfig& cfg, bool explicitValue) {
 
 		applyRenderScale(root, cfg.renderScale, logger, *trace);  // 批 14.3：内部渲染分辨率倍率
 		// velocityField 不从键读：velocity_field 键已随债-129 S2.5-C 撤并，它是纯派生件，
-		// 唯一置重点 = `deriveVelocityField`（本函数末尾调一次；来源 = aa=fsr 或 rtgi.nrd_shape）。
+		// 唯一置重点 = `deriveVelocityField`（本函数末尾调一次；来源 = aa=fsr 或 rtgi.denoise_shape）。
 		// fail-fast 键链（aa 三态 + ★0.5-b2 meshlet.coplanar 三态；未知值 = 启动报错退出，
 		// 不静默回落——四臂主判据的假绿防线，→ applyFailFastKeys 注释）
 		if (auto err = applyFailFastKeys(root, cfg, path, *trace); err)
@@ -578,7 +578,7 @@ static void deriveVelocityObjectMotion(RuntimeConfig& cfg, bool explicitValue) {
 		// 设备能力齐备，判定见 features.cppm 的 rtgiSupported；理由 → readRtgiBlock 注释）
 		readRtgiBlock(root, cfg, *trace);
 		// 🔴 速度场派生必须在**所有**键解析完之后、且只有这一处：`aa`（applyFailFastKeys 段）
-		// 与 `rtgi.nrd_shape`（上面这段）分属两个解析段，任一提前置点都会让另一来源静默失效。
+		// 与 `rtgi.denoise_shape`（上面这段）分属两个解析段，任一提前置点都会让另一来源静默失效。
 		deriveVelocityField(cfg);
 		trace->read.emplace_back("show_after");
 		std::optional<int> showAfter = root["show_after"].asInt();

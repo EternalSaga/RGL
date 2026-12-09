@@ -135,7 +135,7 @@ std::vector<FlagSpec> regionFlagsTable()
                 "并说清它依赖哪枚门。\n"
                 "    合法名字只有一个来源 = "
                 "`region_table.h::regionTierRegistry()`（另含 `rtgi_fixed2` / "
-                "`rtgi_nrd_radiance` / `rtgi_nrd_accum`）；不在表里的名字**抛并列出认识的**，"
+                "`rtgi_denoise_radiance` / `rtgi_denoise_accum`）；不在表里的名字**抛并列出认识的**，"
                 "而不是跳过那一档——少一列的表看起来仍然完整。为什么半径不开放给命令行：半径档 + "
                 "半/全网格决定的是尺子（`region_metric.h`「域与网格」），能填 = 能填出一把不可比的尺子。"
                 "⚠ 只有**采过**的档才读得到（没采 = 抛，不空列）。JSON 的 `tiers` 顺序 = 这里给的顺序。"

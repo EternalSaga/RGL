@@ -40,7 +40,7 @@
 //  · **法向**：`octDecode`（`scene.slang` 单一来源，与 light/ssr/trace 同一份解码）→
 //    `exp(-(1-n·n)² / 2σ_n²)`。
 //  · **亮度 × 方差**：`σ_l = K·sqrt(var)·尺度 + kSigmaLumaEps`，`exp(-ΔL² / 2σ_l²)`。**尺度按哪条
-//    尾分两档**（`push.lumaSigmaCalibrated` 选）：nrd 尾 = 逐像素 `1/√max(A,1)`，A = `rtgi_nrd_len.r`
+//    尾分两档**（`push.lumaSigmaCalibrated` 选）：denoise 尾 = 逐像素 `1/√max(A,1)`，A = `rtgi_denoise_len.r`
 //    （本格历史帧数，1..12）；legacy 尾与出厂档 = **恒 1.0 且不读那张图**（后者是本刀之前的那个形态，
 //    **一个字没改**）。
 //    为什么尺度是 `1/√A`：`sqrt(max(0, m2 − m1²))` 量到的是**单样本**散布 σ_s，而喂进本 pass 的
@@ -49,12 +49,12 @@
 //    🔴 已知偏差：按 `1/√A` 取尺度时，这把尺子比真实残余宽约 `√(2(2A−1)/A)`（A=12 时 1.96 倍）；
 //    再叠加同一篇 F3 的方差双重计数（`E[var]≈2σ²`）后合计约 2 倍。本文件**不改**这一档：先修
 //    方差来源（F3/F4）再重标，`docs/nrd_shape_math_review.md` §5 的排序理由。
-//    写者 `rtgi_nrd_temporal` 的 `historyLen = min(prev+1, 12)` 与 α = 1/n 爬坡是同一事实的两个
+//    写者 `rtgi_denoise_temporal` 的 `historyLen = min(prev+1, 12)` 与 α = 1/n 爬坡是同一事实的两个
 //    通道）。所以"该乘多少"由**每个像素自己的历史**给，而不是由一枚全局常数给：A=1（去遮挡/新露出）
 //    拿 1.0 = 尺子最松（那里噪声确实最大），A=12 拿 0.289。上一批的全局 0.25 是"稳态那一档"替
 //    整条曲线打工，且比**任何**像素该有的尺度都紧（0.25 ↔ 等效窗长 ~19，而本链上限 12），本批
 //    **删掉**那个常数、不留第二份真相。逐条推导 + 为什么必须 clamp 到 1 + 为什么不用 `rsqrt`
-//    → 上面那枚常数的注释；两臂三机位的实测读数 → `docs/nrd_shape_plan.md` §6.1.0.17（全局 0.25）
+//    → 上面那枚常数的注释；两臂三机位的实测读数 → `docs/denoise_shape_plan.md` §6.1.0.17（全局 0.25）
 //    与 §6.1.0.18（逐像素 1/√A，含"远景糊是核足迹还是半分辨率网格"的那条诊断腿）。
 //    这是"方差引导"的落点：噪声大的像素 σ_l 大 ⟹ 邻域敢混（该糊的地方糊掉噪声）；已收敛的
 //    像素 σ_l → eps ⟹ 只混几乎等亮的（细节保留）。eps 不是零：var 恰好为 0（全黑像素/常数
@@ -68,24 +68,24 @@
 // uv 中心口径——但**两边必须同一个 `px*2`**，否则边缘停止采到的深度与 temporal 遮挡校验
 // 判的深度差半个全像素，症状 = 几何边缘一圈滤波半径被深度项悄悄改掉。
 //
-// ## 递归历史（门 `rtgi.nrd_shape`，`docs/denoiser_mechanism_spec.md` §2）：第 0 轮的输出**跨帧**
+// ## 递归历史（门 `rtgi.denoise_shape`，`docs/denoiser_mechanism_spec.md` §2）：第 0 轮的输出**跨帧**
 //
-// 自研尾的第一刀把 temporal 的**颜色历史**从「上一帧的 `rtgi_nrd_accum`」换成「上一帧**本 pass 第 0 轮**
+// 自研尾的第一刀把 temporal 的**颜色历史**从「上一帧的 `rtgi_denoise_accum`」换成「上一帧**本 pass 第 0 轮**
 // 的输出」（SVGF 的递归历史：空间滤波的结果进历史，等效空间支撑才随帧累积，而不是每帧重新付一遍）。
-// 本文件因此多了一个**跨文件的身份**：第 0 轮输出 = 帧末那条 `rtgi_nrd_commit` 的**源**（配对与"哪一轮"
-// 的单一真相源 = `render_graph_model.cppm::kRtgiNrdRecursionRound`，装饰器与本 pass 的节点体都从它取）。
+// 本文件因此多了一个**跨文件的身份**：第 0 轮输出 = 帧末那条 `rtgi_denoise_commit` 的**源**（配对与"哪一轮"
+// 的单一真相源 = `render_graph_model.cppm::kRtgiDenoiseRecursionRound`，装饰器与本 pass 的节点体都从它取）。
 //
 // 🔴 **由此得到一条通道契约：第 0 轮输出的 `.a` 必须是本帧 viewZ，而不是常数 1.0**。
 // 那张图跨帧之后就是 temporal 的 `g_history`，而那边**逐字照旧**在用 `prevZ = g_history[prevPx].a`
-// 做 disocclusion 的深度判据（`rtgi_nrd_temporal.comp.slang` 的「输出格式」那节）。第 0 轮的输入
-// `g_m1` = `rtgi_nrd_accum`，它的 `.a` 正是 temporal 写的本帧 viewZ ⟹ 中心格的 `.a` 原样透出 =
+// 做 disocclusion 的深度判据（`rtgi_denoise_temporal.comp.slang` 的「输出格式」那节）。第 0 轮的输入
+// `g_m1` = `rtgi_denoise_accum`，它的 `.a` 正是 temporal 写的本帧 viewZ ⟹ 中心格的 `.a` 原样透出 =
 // 历史里那一格的 viewZ 与换历史之前**逐字同一个数**，深度判据一个字都不用改。
 // 若这里仍写 1.0：`prevZ` 恒 1.0 ⟹ `prevZ > 0` 全过、相对深度那条全不过 ⟹ **每帧都判"历史不可用"**
 // ⟹ 递归静默失效而画面照动（正是本仓反复踩的那类不响亮错）。判据 = 源树锚
-// 「nrd 自研尾递归历史源树契约」②（`tests/test_restir_gi.cppm`），反向半边 = 本文件的 push 门。
+// 「denoise 自研尾递归历史源树契约」②（`tests/test_restir_gi.cppm`），反向半边 = 本文件的 push 门。
 //
-// 🔴 **只改第 0 轮、只改门开档**：`push.outAlphaViewZ` 由节点体按「本轮 == `kRtgiNrdRecursionRound`
-// **且** `nrdShape`」给 0/1。门关（legacy 尾与出厂档）恒 0 ⟹ 写回的仍是常数 1.0，`.a` 通道与
+// 🔴 **只改第 0 轮、只改门开档**：`push.outAlphaViewZ` 由节点体按「本轮 == `kRtgiDenoiseRecursionRound`
+// **且** `denoiseShape`」给 0/1。门关（legacy 尾与出厂档）恒 0 ⟹ 写回的仍是常数 1.0，`.a` 通道与
 // 第 0/1/2 轮的**每一个字节**与本刀之前逐位相同；第 1/2 轮的输出没人跨帧读，所以它们的 `.a`
 // 也保持 1.0（不给"顺带统一"留机会：多一处不同就多一处要证的东西）。
 //
@@ -105,8 +105,8 @@
 //   4 = `g_prev`（上一轮输出：round 0 = `rtgi_accum` / round 1 = `rtgi_atrous_a` /
 //       round 2 = `rtgi_atrous_b`，全 SAMPLED_IMAGE）
 //   5 = `RWTexture2D<float4>` 输出（round 0/1 = 中间图 A/B，round 2 = `rtgi_diffuse`）
-//   6 = `rtgi_nrd_len`（**只用 `.r`** = 本格历史帧数 A，1..12；SAMPLED_IMAGE 半分辨率，
-//       写者 = 同尾的 `rtgi_nrd_temporal` 的第三条输出。**只**在 `push.lumaSigmaCalibrated != 0`
+//   6 = `rtgi_denoise_len`（**只用 `.r`** = 本格历史帧数 A，1..12；SAMPLED_IMAGE 半分辨率，
+//       写者 = 同尾的 `rtgi_denoise_temporal` 的第三条输出。**只**在 `push.lumaSigmaCalibrated != 0`
 //       时被 `Load` 一次；门关档那张图在图上**不存在**，节点体把本枚描述符**别名**到本轮
 //       `g_m1` 的采样槽 —— 见下面那条 🔴 的同一手法）
 //   7 = `gbuffer_metalrough`（全分辨率 RGBA8_UNORM，**只用 `.g`** = perceptual roughness；
@@ -145,16 +145,16 @@ struct RtgiAtrousPush
                            // 1 = 中心格 `g_m1.a`（= 本帧 viewZ）。**只**在门开档的第 0 轮给 1，
                            // 那一轮的输出 = 下一帧 temporal 的颜色历史，而那边吃 `.a` 做深度判据
                            // （理由全文 = 文件头「递归历史」那节；单一真相源
-                           // `render_graph_model.cppm::kRtgiNrdRecursionRound`）
+                           // `render_graph_model.cppm::kRtgiDenoiseRecursionRound`）
     uint  copyOnly;        // M3 缩核（2026-11-16）：1 = 本轮**不滤波**，把 `g_prev` 的中心格逐字节
                            // 抄到 `g_out` 后直接返回。0 = 正常 5×5 孔洞核滤波。
                            // 🔴 **legacy 尾恒 0**（决定点 = `rtgi_realtime_denoise.cppm::
-                           //    atrousRoundIsCopyOnly`，那条函数第一行就 `if (!nrdShape) return false;`）
+                           //    atrousRoundIsCopyOnly`，那条函数第一行就 `if (!denoiseShape) return false;`）
                            //    ⟹ 出厂档与对照臂逐位不变；只有门开档的**最后一轮**给 1。
                            // 为什么"抄一遍"而不是"少发一轮 dispatch"：三轮 à-trous 是同一条接线表
                            // (`kRtgiAtrousStages`) 长出来的图拓扑，摘掉一条 pass 会连带改附件表项数、
                            // 词表、`checkSpec` 对账与逐位锚 —— 那是另一刀的裁决。这一刀只回答
-                           // "nrd 臂的第 3 轮（step 4，等效支撑最宽、最容易抹平鹅卵石）值不值得它的花费"，
+                           // "denoise 臂的第 3 轮（step 4，等效支撑最宽、最容易抹平鹅卵石）值不值得它的花费"，
                            // 所以拓扑不动、只让那一轮退化成拷贝：GPU 侧仍然一读一写（`rtgi_diffuse`
                            // 必须有写者），但 25 抽头的指数权重与 4 张图的采样全省掉。
                            // ⚠ 仍付一次全屏 copy 的带宽；真要去掉这条 pass 要连图拓扑一起裁决。
@@ -165,15 +165,15 @@ struct RtgiAtrousPush
                             //     出厂档恒在这一档**：σ_l = `push.sigmaLumaK`·sqrt(var) + eps，
                             //     与本刀之前逐字节同（三枚门关截图锚的前提）；
                             //  1 = σ_l = `push.sigmaLumaK`·sqrt(var)·(1/√max(A,1)) + eps，
-                            //     A = `rtgi_nrd_len.r`（1..12）⟹ nrd 尾（`rtgi.nrd_shape` 开）。
+                            //     A = `rtgi_denoise_len.r`（1..12）⟹ denoise 尾（`rtgi.denoise_shape` 开）。
                             // 为什么这一位**必须**留着（2026-11-16 上一批立、本批沿用）：本 pass 三轮
                             // **门关档也在跑**（`appendRtgiDenoiseTail` 的 `else` 分支 =
-                            // `appendRtgiAtrousOnly`），而门关档连 `rtgi_nrd_len` 这张图都不存在
-                            // （`:decorate_rtgi_nrd` 整段不落地）⟹ 没有"顺手统一"这条路，
+                            // `appendRtgiAtrousOnly`），而门关档连 `rtgi_denoise_len` 这张图都不存在
+                            // （`:decorate_rtgi_denoise` 整段不落地）⟹ 没有"顺手统一"这条路，
                             // 也没有"让门关也读 len"这条路（读一张不存在的图）。
                             // 🔴 两侧各有一枚唯一决定点，缺一即漂：
                             //    · `rtgi_realtime_denoise.cppm::atrousLumaSigmaCalibrated`（本位的值，
-                            //      第一行 `if (!nrdShape) return false;`）；
+                            //      第一行 `if (!denoiseShape) return false;`）；
                             //    · `render_graph_model.cppm::rtgiAtrousLenName`（门关返回**空串** = 不发
                             //      图边、不领新槽，节点体把 `g_len` **别名**到本轮 `g_m1` 已有的
                             //      采样槽 —— mapping 必须覆盖 SPV 声明的每一条 binding）。
@@ -181,7 +181,7 @@ struct RtgiAtrousPush
                             //    `tests/test_restir_gi.cppm` 的 σ_l 源树锚按源文本钉它们。
                             // ⚠ 本位的语义在 2026-11-16 换过一次：上一批它是"吃 0.25 还是吃 1.0"，
                             //    本批 0.25 被逐像素 `1/√A` 取代并**删除**（同一个物理量不许留两份
-                            //    真相）。读数与推导 → `docs/nrd_shape_plan.md` §6.1.0.17 / §6.1.0.18。
+                            //    真相）。读数与推导 → `docs/denoise_shape_plan.md` §6.1.0.17 / §6.1.0.18。
                             // 布局承重：仍是第 8 格、4B、零 padding（与上一格 `copyOnly` 同宽、
                             // 相邻、都是语义位 ⟹ 串一位 = 把"拷贝档"当"σ_l 档"用，画面照动）。
     float sigmaLumaK;    // σ_l 的**亮度系数** K（配置 `rtgi.denoise.sigma_luma`，出厂 **1.0**）。
@@ -204,7 +204,7 @@ struct RtgiAtrousPush
 [[vk::binding(3, 0)]] Texture2D<float2> g_normal;
 [[vk::binding(4, 0)]] Texture2D<float4> g_prev;
 [[vk::binding(5, 0)]] RWTexture2D<float4> g_out;
-[[vk::binding(6, 0)]] Texture2D<float4> g_len;   // `rtgi_nrd_len`（**只用 `.r`** = 本格历史帧数 A）
+[[vk::binding(6, 0)]] Texture2D<float4> g_len;   // `rtgi_denoise_len`（**只用 `.r`** = 本格历史帧数 A）
 // 中心格 perceptual roughness（`.g` = roughness，`.r` = metallic 本 pass 不读）。
 // 🔴 **恒声明 = 恒绑定**（2026-11-22：两臂改成泛型特化后资源接口必须相同，否则基线臂的
 //    binding 集合随臂而变，泛型表达不了）。基线臂的权重实现体忽略这个值 ⟹ 那次 `Load` 是死值，
@@ -230,7 +230,7 @@ static const float kFarDepth = 0.9999;
 //  · 门关（legacy 尾与出厂档）= `push.sigmaLumaK`（出厂 1.0）× 尺度 **1.0**，**且一次都不读 `g_len`**
 //    ——这一档与本刀之前逐字节同（SVGF 一脉"按标准差开范围"的整数倍起步，当初的判断是"宁可边缘
 //    欠平滑，不要过平滑把读数读成糊得对"）。
-//  · 门开（nrd 尾）= `push.sigmaLumaK` × 逐像素 `1/√max(A,1)`，A = `rtgi_nrd_len.r`（1..12，
+//  · 门开（denoise 尾）= `push.sigmaLumaK` × 逐像素 `1/√max(A,1)`，A = `rtgi_denoise_len.r`（1..12，
 //    上限由配置 `rtgi.denoise.slow_history` 给）。
 // 🔴 **为什么是 1/√A，而不是一个全局常数**（2026-11-16 本刀；上一批那个 0.25 已被本式**取代并删除**）：
 //    σ_l 要量的是"喂进本 pass 的这张图自己还剩多少起伏"。`sqrt(max(0, m2 − m1²))` 量到的是
@@ -245,7 +245,7 @@ static const float kFarDepth = 0.9999;
 //    同一个物理量有两个数就是第二份真相。
 //    两臂三机位的实测读数 → 同文 §6.1.0.17（全局 0.25）/ §6.1.0.18（逐像素 1/√A）。
 // 尺度式的两个细节都是判点（源树锚 ②③ 各钉一条）：
-//  · `max(A, 1.0)`：天空/无效格写者那边写 **0**（`rtgi_nrd_temporal` 的 `.r` 语义），而 `1/√0` =
+//  · `max(A, 1.0)`：天空/无效格写者那边写 **0**（`rtgi_denoise_temporal` 的 `.r` 语义），而 `1/√0` =
 //    inf 会把 σ_l 抬成 inf ⟹ 权重全塌成 1 = 整幅**无差别糊掉**（不响亮，画面照动）。clamp 到 1
 //    同时给出"A=1 退化成尺度 1.0"这条退化：`1/√max(1,1)` = 1.0 **逐位**等于门关那一档的尺度。
 //  · `1.0 / sqrt(...)` 而不是 `rsqrt(...)`：后者在驱动里是近似指令，会把"逐位可复现"这条底线
@@ -278,7 +278,7 @@ void main<S : IEdgeStop>(uint3 tid : SV_DispatchThreadID)
         return;
 
     const int2 px = int2(tid.xy);
-    // M3：nrd 臂的最后一轮 = 逐字节拷贝（理由见 push.copyOnly 那一段）。
+    // M3：denoise 臂的最后一轮 = 逐字节拷贝（理由见 push.copyOnly 那一段）。
     // 🔴 位置承重：必须在**任何一次 Load 之前**。放在天空分支之后 = 还在读 depth（甚至 normal /
     //   两张矩图），这一轮的"省"就只剩指数与累加，而 4 张图的采样才是大头。
     // 抄的是 `g_prev` 的中心格 = 本轮输入自己 ⟹ 交付值与"上一轮输出"逐位相同；天空/无效格上一轮
@@ -315,7 +315,7 @@ void main<S : IEdgeStop>(uint3 tid : SV_DispatchThreadID)
     const float3 varC = max(float3(0.0, 0.0, 0.0), m2C.rgb - m1C.rgb * m1C.rgb);
     // 亮度项的 σ 吃**中心**方差（"这块像素自己有多噪"决定它敢不敢混邻居；tap 自己的方差
     // 不参与——那是邻居的噪声水平，不是"能不能混进来"的判据）。
-    // 尺度分两档，由 push 选（0 = 门关/出厂档：恒 1.0 且**不读** `g_len`；1 = 门开/nrd 尾：
+    // 尺度分两档，由 push 选（0 = 门关/出厂档：恒 1.0 且**不读** `g_len`；1 = 门开/denoise 尾：
     // `1/√max(A,1)`，A = 本格历史帧数）。为什么是 1/√A、为什么 clamp 到 1、为什么用 `1.0/sqrt`
     // 而不是 `rsqrt` ⟹ 上面那枚常数的注释；两侧的唯一决定点 = 节点体
     // `atrousLumaSigmaCalibrated` 与 `render_graph_model.cppm::rtgiAtrousLenName`。
@@ -361,7 +361,7 @@ void main<S : IEdgeStop>(uint3 tid : SV_DispatchThreadID)
     //  · `outAlphaViewZ == 0` → 写 1 表示"有表面样本"（消费者只读 `.rgb`，与 accum 的 a = 历史
     //    长度**不同语义**——diffuse 是逐帧滤波产物，没有长度概念）。legacy 尾与第 1/2 轮恒在这一档
     //    ⟹ 与递归那一刀之前**逐字节相同**。
-    //  · `outAlphaViewZ == 1` → 透中心格 `g_m1.a`（门开档第 0 轮 = `rtgi_nrd_accum.a` = 本帧
+    //  · `outAlphaViewZ == 1` → 透中心格 `g_m1.a`（门开档第 0 轮 = `rtgi_denoise_accum.a` = 本帧
     //    viewZ）。这一轮的输出跨帧之后就是 temporal 的 `g_history`，而那边 `.a` 一直是 viewZ：
     //    透传 = 历史那一格的 viewZ 与换历史来源之前**同一个数**，disocclusion 的深度判据一字未改。
     //    天空分支在上面已写全零（`.a = 0` 同口径 = 下一帧 `prevZ > 0` 自动拒掉那格历史）。

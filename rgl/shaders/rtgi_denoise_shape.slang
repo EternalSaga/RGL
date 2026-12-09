@@ -1,10 +1,10 @@
-// rtgi_nrd_shape.slang —— NRD 形状去噪尾的**语义契约层**（纯函数，零绑定）。
+// rtgi_denoise_shape.slang —— denoise 形状去噪尾的**语义契约层**（纯函数，零绑定）。
 //
 // ## 这份文件是什么 / 不是什么
 //
 // **是**：把 NRD 去噪器需要的几个语义量（linear viewZ / normal+roughness / motion vector /
 // radiance+hit distance / confidence / demodulation）定义成唯一一份纯函数，供
-// `rtgi_nrd_pack` / `rtgi_nrd_unpack` 与测试 shader 共用。它先解决“数据面长什么样”，
+// `rtgi_denoise_pack` / `rtgi_denoise_unpack` 与测试 shader 共用。它先解决“数据面长什么样”，
 // 不解决“用哪个滤波器”。
 //
 // **不是**：不是 NRD SDK 的兼容层。NRD v4.18 的真实编码还有：
@@ -25,7 +25,7 @@
 // ## 单位口径（与本仓现有链一致）
 //
 // 本仓链上的产品是**入射辐亮度 L = E/π**（`rtgi_units.slang` 是 π 的唯一出处）。NRD 最终要
-// 的是**已 demodulate 的出射 radiance**；本文件的 `nrdToOutgoing` / `nrdToIncident` 是这层
+// 的是**已 demodulate 的出射 radiance**；本文件的 `denoiseToOutgoing` / `denoiseToIncident` 是这层
 // 换算的语义占位：
 //
 //   outgoing = incidentL · diffFactor
@@ -39,48 +39,48 @@
 import rtgi_signal_grid;  // kRtgiSignalDownscale / rtgiSignalGridSampleUv（信号格 ↔ 渲染格的唯一来源）
 
 /// 法向 + 线性粗糙度（NRD `IN_NORMAL_ROUGHNESS` 的语义，不是它的 ABI）。
-struct NrdNormalRoughness
+struct DenoiseNormalRoughness
 {
     float3 normal;
     float  roughness;
 };
 
 /// 去噪信号 + hit distance（NRD `IN_*_RADIANCE_HITDIST` 的语义）。
-struct NrdRadianceHitDist
+struct DenoiseRadianceHitDist
 {
     float3 radiance;
     float  hitDist;
 };
 
-float nrdClamp01(float x)
+float denoiseClamp01(float x)
 {
     return clamp(x, 0.0, 1.0);
 }
 
 /// 法向 + roughness 打包。原型 = 线性 float4；真 NRD 的 R10G10B10A2/OCT 打包在 adapter 层做。
-float4 nrdPackNormalRoughness(float3 normal, float roughness)
+float4 denoisePackNormalRoughness(float3 normal, float roughness)
 {
-    return float4(normal, nrdClamp01(roughness));
+    return float4(normal, denoiseClamp01(roughness));
 }
 
-NrdNormalRoughness nrdUnpackNormalRoughness(float4 packed)
+DenoiseNormalRoughness denoiseUnpackNormalRoughness(float4 packed)
 {
-    NrdNormalRoughness r;
+    DenoiseNormalRoughness r;
     r.normal = packed.xyz;
-    r.roughness = nrdClamp01(packed.w);
+    r.roughness = denoiseClamp01(packed.w);
     return r;
 }
 
 /// radiance + hit distance 打包。原型 = 线性 float4；REBLUR 的 YCoCg/归一化 hitDist 在 adapter 层做。
 /// @param hitDist 必须 ≥ 0；负值在这里归 0（NRD 的 guide 不允许负 hit distance）。
-float4 nrdPackRadianceHitDist(float3 radiance, float hitDist)
+float4 denoisePackRadianceHitDist(float3 radiance, float hitDist)
 {
     return float4(max(radiance, float3(0.0, 0.0, 0.0)), max(hitDist, 0.0));
 }
 
-NrdRadianceHitDist nrdUnpackRadianceHitDist(float4 packed)
+DenoiseRadianceHitDist denoiseUnpackRadianceHitDist(float4 packed)
 {
-    NrdRadianceHitDist r;
+    DenoiseRadianceHitDist r;
     r.radiance = packed.xyz;
     r.hitDist = max(packed.w, 0.0);
     return r;
@@ -89,19 +89,19 @@ NrdRadianceHitDist nrdUnpackRadianceHitDist(float4 packed)
 /// 像素位移 → NRD 期望的 UV 位移（`prevUv − curUv`）。
 /// 本仓 `velocity` 已经是 prev−cur（像素单位、y 向下），所以这里只除以分辨率。
 /// @param extent 去噪分辨率（宽, 高）
-float2 nrdMotionVectorUV(float2 mvPixels, float2 extent)
+float2 denoiseMotionVectorUV(float2 mvPixels, float2 extent)
 {
     return mvPixels / max(extent, float2(1.0, 1.0));
 }
 
 /// 2.5D 运动矢量的 z 分量：`viewZprev − viewZcur`。
-float nrdMotionVectorZ(float viewZPrev, float viewZCur)
+float denoiseMotionVectorZ(float viewZPrev, float viewZCur)
 {
     return viewZPrev - viewZCur;
 }
 
 /// 运动矢量打包：`.xy` = UV 位移、`.z` = viewZ 差、`.w` = 有效位（1 = 有表面）。
-float4 nrdPackMotion(float2 mvUV, float mvZ, float valid)
+float4 denoisePackMotion(float2 mvUV, float mvZ, float valid)
 {
     return float4(mvUV, mvZ, valid > 0.5 ? 1.0 : 0.0);
 }
@@ -109,7 +109,7 @@ float4 nrdPackMotion(float2 mvUV, float mvZ, float valid)
 // ── 信号网格的**对齐口径**（2026-11-14：重投影半像素错位的单一来源；2026-11-16 倍数下沉）───────
 //
 // 本链的信号样本**不住在 D×D 块中心**。生产侧（`rtgi_trace` / `rtgi_skynee` / `restir_init`
-// / `restir_resolve` / `rtgi_nrd_pack`）的口径是「取块左上纹素」`gpix = rtgiSignalFullPix(tid)`
+// / `restir_resolve` / `rtgi_denoise_pack`）的口径是「取块左上纹素」`gpix = rtgiSignalFullPix(tid)`
 // （倍数 = `rtgi_signal_grid.slang::kRtgiSignalDownscale`，出厂档 2），且 uv 取那个纹素自己的中心
 // ⟹ 信号纹素 `i` 的样本点在全分辨率里是 `D·i + 0.5`，换成信号纹素单位是 `i + 0.5/D`（D=2 时
 // = `i + 0.25`；D=1 时自然退化回通常的纹素中心 `i + 0.5`，不需要第二条式子）。同一条事实本仓
@@ -119,25 +119,25 @@ float4 nrdPackMotion(float2 mvUV, float mvZ, float valid)
 //   · `restir_temporal::reprojectToHalf` 写成"floor 而不是 round：半像素 h 的代表纹素是全像素
 //     2h，其 uv 中心 = (h + 0.25)/halfW，floor(uv·halfW) 恰好回到 h"。
 //
-// 🔴 为什么收在这一层、而不是让消费者自己写这两行：`rtgi_nrd_temporal` 此前写的是
+// 🔴 为什么收在这一层、而不是让消费者自己写这两行：`rtgi_denoise_temporal` 此前写的是
 //   `(px + 0.5)/halfSize`（块中心假设）⟹ 重投影的原点比**自己那份 radiance/guides/velocity
 //   所在的世界点**偏 0.25 半纹素（= 0.5 个全像素）。静态下 mv = 0，两种式子的 `floor` 都回到
 //   `px` ⟹ 静态 burst 与三枚逐位锚一条都不会动；只有动起来才表现为"历史沿 +uv 方向系统性偏
 //   一格"。数值判据 = `tests/shaders/restir_gi_algebra.comp.slang` 的 **op23**（import 的就是
 //   这里）；接线判据（消费者真吃这两个函数、生产侧不许跟着挪）= `tests/test_restir_gi.cppm` 的
-//   「nrd 自研尾半像素对齐源树契约」。两半缺一都有洞：只有探针 ⟹ 产品把式子抄回 pass 里照样绿；
+//   「denoise 自研尾半像素对齐源树契约」。两半缺一都有洞：只有探针 ⟹ 产品把式子抄回 pass 里照样绿；
 //   只有源树 ⟹ 函数体本身写错没人知道。
 //
 // 🔴 **倍数不在这一层**（2026-11-16）：这一层留的是"口径"（样本点在块里的哪一角、取整用 floor
 //   还是 round），而"倍数是几"只有一个来源 = `rtgi_signal_grid.slang`。所以
-//   `nrdHalfSampleUv` 现在是一条**转发**而不是自带一份 `0.5/D` 的式子：自带 = 链上第二条真相源，
+//   `denoiseHalfSampleUv` 现在是一条**转发**而不是自带一份 `0.5/D` 的式子：自带 = 链上第二条真相源，
 //   CPU 换档时它一个字都不会跟着改，症状与 2026-11-14 那处同族而量级从 0.5 全像素变成整格。
-//   名字里的 "Half" 与保留这两个函数名的理由是**它们是接线判据的锚点**（`rtgi_nrd_temporal`
+//   名字里的 "Half" 与保留这两个函数名的理由是**它们是接线判据的锚点**（`rtgi_denoise_temporal`
 //   那两行、op23 探针、源树契约都点这个名），不是"这一档一定是半分辨率"。
 
 /// 信号纹素 `px` 的**样本点** UV。🔴 不是这一格的中心（见上面那段口径）。
 /// 转发 `rtgi_signal_grid.slang::rtgiSignalGridSampleUv`（与生产侧同一个倍数来源）。
-float2 nrdHalfSampleUv(int2 px, float2 halfSize)
+float2 denoiseHalfSampleUv(int2 px, float2 halfSize)
 {
     return rtgiSignalGridSampleUv(px, halfSize);
 }
@@ -149,7 +149,7 @@ float2 nrdHalfSampleUv(int2 px, float2 halfSize)
 ///   画外那一格（负 UV）会被截成 0 = 当成屏幕内的历史，消费者的 `prevPx >= 0` 守卫随之失效。
 /// ⚠ 这条换算**与倍数无关**（UV 是无量纲的，除以信号网格尺寸就落到信号纹素下标），所以它不在
 ///   `rtgi_signal_grid.slang` 里——那里只收"需要知道 D"的换算（判据 = 那个文件的头注释）。
-int2 nrdHalfTexelAt(float2 uv, float2 halfSize)
+int2 denoiseHalfTexelAt(float2 uv, float2 halfSize)
 {
     return int2(floor(uv * halfSize));
 }
@@ -159,9 +159,9 @@ int2 nrdHalfTexelAt(float2 uv, float2 halfSize)
 // ## 为什么这是一条缝（判据 = 设备探针要 import 同一份，而不是"又一份工具函数"）
 //
 // 取格的坐标/权重数学与"折减 α"这条信任规则都是**交付臂 temporal** 的机制本体。留在入口单元
-// （`rtgi_nrd_temporal.comp.slang`）里 ⟹ 探针 import 不到它（Slang 没有"只编 import 的那一份再
-// 链接"，入口单元不可被 import），那条数值判据就**结构性消失**（同 `nrdChanStats*` 与
-// `nrdHalfSampleUv` 搬进本层的理由，见上面那两节）。收在本层之后：产品调用点只剩"喂坐标 +
+// （`rtgi_denoise_temporal.comp.slang`）里 ⟹ 探针 import 不到它（Slang 没有"只编 import 的那一份再
+// 链接"，入口单元不可被 import），那条数值判据就**结构性消失**（同 `denoiseChanStats*` 与
+// `denoiseHalfSampleUv` 搬进本层的理由，见上面那两节）。收在本层之后：产品调用点只剩"喂坐标 +
 // 收四格"，算式与探针跑的是**同一份**。
 //
 // ## 对齐契约（这套数学唯一容易写错的一格）
@@ -180,14 +180,14 @@ int2 nrdHalfTexelAt(float2 uv, float2 halfSize)
 // 🔴 **不许**在这里夹边界坐标（钳边 / 取模）：调用点按 `Σw` 判"支撑够不够"，把画外那格钳成边缘格
 //   = 凭空给一次满权重，屏幕上会出现一条"历史比中间厚"的边。越界只准表现为**该格无效**。
 // ⚠ 四格的权重和恒 = 1（这是纯几何事实，与有效性无关）；`Σw ≤ 1` 是**折减之后**的量，见
-//   `nrdSupportFoldedAlpha`。
+//   `denoiseSupportFoldedAlpha`。
 
 /// 连续坐标 `s`（= 样本点口径下的信号格坐标）→ 2×2 双线性四格下标与权重（**显式倍数档**，
 /// 只有测试探针该用它；产品侧走下面不带 `At` 的包装，那样调用点没有"传错倍数"的能力）。
 /// @param i0 左下角 tap 的下标（其余三格 = `i0 + (1,0)` / `i0 + (0,1)` / `i0 + (1,1)`）
 /// @param w  四个权重，分量 `k` 对应偏移 `(k & 1, k >> 1)` ⟹ `w[0]`=`(0,0)`、`w[1]`=`(1,0)`、
 ///           `w[2]`=`(0,1)`、`w[3]`=`(1,1)`（调用点的两层循环按 `ox + 2·oy` 取，唯一约定）
-void nrdBilinearTapsAt(float2 s, float downscale, out int2 i0, out float4 w)
+void denoiseBilinearTapsAt(float2 s, float downscale, out int2 i0, out float4 w)
 {
     const float2 t = s - (0.5 / downscale);
     const float2 g0 = float2(floor(t));
@@ -198,9 +198,9 @@ void nrdBilinearTapsAt(float2 s, float downscale, out int2 i0, out float4 w)
 }
 
 /// 产品侧入口：倍数取 `rtgi_signal_grid.slang` 的常量（与生产/消费两侧的格↔渲染格换算同一个来源）。
-void nrdBilinearTaps(float2 s, out int2 i0, out float4 w)
+void denoiseBilinearTaps(float2 s, out int2 i0, out float4 w)
 {
-    nrdBilinearTapsAt(s, float(kRtgiSignalDownscale), i0, w);
+    denoiseBilinearTapsAt(s, float(kRtgiSignalDownscale), i0, w);
 }
 
 /// 按**支撑**折减混合权重：`alphaEff = alpha · Σw`（2026-11-19 噪点批）。
@@ -220,29 +220,29 @@ void nrdBilinearTaps(float2 s, out int2 i0, out float4 w)
 /// ⚠ `sumW == 0` 时本函数给 `0`，而调用点**不许**靠"alpha = 0 的 lerp"表达"不用历史"：那条默认支
 ///   的形状是 `historyLen = 1` ⟹ `alpha = 1` ⟹ 逐位等于纯本帧（与判死支同形，见 temporal 文件头
 ///   那两条"同生同死"红线）。走 `alphaEff = 0` 会把二阶矩与两条帧数计数留在默认支之外。
-float nrdSupportFoldedAlpha(float alpha, float sumW)
+float denoiseSupportFoldedAlpha(float alpha, float sumW)
 {
     return alpha * sumW;
 }
 
 /// 历史置信度钳到 [0,1]（NRD 的 `IN_*_CONFIDENCE` 语义）。
-float nrdPackConfidence(float confidence)
+float denoisePackConfidence(float confidence)
 {
-    return nrdClamp01(confidence);
+    return denoiseClamp01(confidence);
 }
 
 // ── P3（2026-11-18）：disocclusion 判据的阈值 + 历史置信度（**唯一来源**，pack 与 temporal 都吃它）──
 //
-// 🔴 **为什么这四枚数搬到这一层**（而不是留在 `rtgi_nrd_temporal` 里、pack 再抄一份）：
-//   分通道档下"这一格的历史能不能信"这件事由**两处**各问一遍——`rtgi_nrd_pack` 要它算 confidence
-//   （帽子的加成），`rtgi_nrd_temporal` 要它算 `depthOk`（混不混）。同一个问题两个阈值 = 两条
+// 🔴 **为什么这四枚数搬到这一层**（而不是留在 `rtgi_denoise_temporal` 里、pack 再抄一份）：
+//   分通道档下"这一格的历史能不能信"这件事由**两处**各问一遍——`rtgi_denoise_pack` 要它算 confidence
+//   （帽子的加成），`rtgi_denoise_temporal` 要它算 `depthOk`（混不混）。同一个问题两个阈值 = 两条
 //   判据可以在中间带上分叉（conf 说"信"而 depthOk 说"拒"，或反之），而那种分叉在画面上只表现为
 //   "历史响应得有点怪"，没有读数能归因。搬到本层之后它们用的是**同一个符号**，换档只需改一处。
 //   搬走之后 temporal 里**不许**再留同名或同值的副本（源树锚点 = `tests/test_restir_gi.cppm` 的
 //   「P3 真 mvZ 与历史置信度源树契约」②）。
 //
 // ⚠ P3 搬过来时三个阈值**逐字相同**（只搬不改）；债-215 尝试重算第一个但**被锚否掉，保留 0.1**：
-//   深度相对容差：`|prevZ − prevViewZExpected| ≤ 0.1 · max(prevViewZExpected, kNrdDepthEps)`。
+//   深度相对容差：`|prevZ − prevViewZExpected| ≤ 0.1 · max(prevViewZExpected, kDenoiseDepthEps)`。
 //   用相对量纲（不是绝对米数）是因为 viewZ 的工作区间跨三个数量级（0.1m 桌面到 100m 远景），
 //   绝对阈值只能在其中一档成立。
 // 🔴 **0.02 的推导与它的失败（债-215，读数 → docs/在飞帧_plan.md §4.2.5）**：按
@@ -251,22 +251,22 @@ float nrdPackConfidence(float confidence)
 //   **实测把本值改成 0.02 会让出厂锚 `649ede97…` 变成 `69340cfc…`** —— 说明静止机位下也存在
 //   超过 2% 相对视深的量化/测度残差，这条闭式推导低估了它。锚是硬判据 ⟹ **回退 0.1**，
 //   不把锚换代来迁就推导；光晕的余下根因不在本阈值（诊断见 §4.2.5）。
-static const float kNrdDepthRelTol = 0.1;
-static const float kNrdDepthEps = 1e-3;  // 防视深 → 0 时把判据退化成"prevZ 必须为 0"
+static const float kDenoiseDepthRelTol = 0.1;
+static const float kDenoiseDepthEps = 1e-3;  // 防视深 → 0 时把判据退化成"prevZ 必须为 0"
 // 法向夹角阈值 0.9（≈ 25.8°）。⚠ ReSTIR 两段已对齐规格默认 0.6（`restir_temporal` / `restir_spatial`），
 // 本尾仍取 0.9：债-215 已给 temporal 接上真历史法向图，但 pack 那边算 confidence 的 `nPrev`
 // 仍是本帧法向（另一条边界，出厂 confidence_extra=0 时无消费者），所以阈值维持不试调；
 // 0.9 是"同面法向"的判据而非"更保守更好"，松阈值 + 近似判据 = 两个方向的误差叠在一个读数上。
-static const float kNrdNormalThreshold = 0.9;
+static const float kDenoiseNormalThreshold = 0.9;
 /// 置信度的**硬度**（P3 新档，本仓第一档，不是任何标准默认）。`conf = (depthConf · normalConf)^本值`：
 /// 幂 4 的效果是把"擦边通过"压到接近 0（半阈值 → 1/16），只有**几何上真对得上**的格子才拿到接近 1
 /// 的加成。取 1 = 线性（那会奖励一切"没被拒"的格子，而"没被拒"与"完全对齐"差着一个数量级）。
-static const float kNrdConfidencePower = 4.0;
+static const float kDenoiseConfidencePower = 4.0;
 
 /// 历史置信度（**几何量**，逐像素；P3）。语义 = 「上一帧那一格的历史，有多像同一个表面」。
 ///
 /// 🔴 **它一个辐射量都不读**（这是这条链上被读数否决过两次的分界线，全文 →
-///   `docs/nrd_shape_plan.md` §0.5「2026-11-14 自研补齐 A」与 §6.1.0.5）：
+///   `docs/denoise_shape_plan.md` §0.5「2026-11-14 自研补齐 A」与 §6.1.0.5）：
 ///   · 2026-11-12 那版吃**空间**辐射梯度 ⟹ 把"噪"读成"历史不可信"；
 ///   · 2026-11-14 A2 那版吃 `|hClamped − cur|`（时域梯度）⟹ 分子尺度天然 ≈ 1 个本帧 σ，与"历史对不对"
 ///     基本无关，静态下大部分格子 conf 恒 0。
@@ -280,25 +280,25 @@ static const float kNrdConfidencePower = 4.0;
 /// 「与 0 的大小比较」表达，而 NaN 参与比较恒 false ⟹ 走拒支，**不需要** `isfinite`，
 /// 也不会出现 `saturate(NaN) = NaN` 一路污染到帽子（`slowCap = slow + extra·conf`，NaN 的 conf
 /// 会让 `min(len+1, NaN)` 变成实现定义的值，进而把整个 accum 变成 NaN）。
-float nrdHistoryConfidence(float prevZ, float prevViewZExpected, float normalDot)
+float denoiseHistoryConfidence(float prevZ, float prevViewZExpected, float normalDot)
 {
     if (!(prevZ > 0.0) || !(prevViewZExpected > 0.0))
         return 0.0;
-    if (!(normalDot >= kNrdNormalThreshold))
+    if (!(normalDot >= kDenoiseNormalThreshold))
         return 0.0;  // NaN 在这里也一起拒掉（比较恒 false）
-    const float depthDenom = kNrdDepthRelTol * max(abs(prevViewZExpected), kNrdDepthEps);
-    const float depthConf = nrdClamp01(1.0 - abs(prevZ - prevViewZExpected) / max(depthDenom, kNrdDepthEps));
-    const float normalConf = nrdClamp01(
-        (normalDot - kNrdNormalThreshold) / (1.0 - kNrdNormalThreshold));
-    return pow(nrdClamp01(depthConf * normalConf), kNrdConfidencePower);
+    const float depthDenom = kDenoiseDepthRelTol * max(abs(prevViewZExpected), kDenoiseDepthEps);
+    const float depthConf = denoiseClamp01(1.0 - abs(prevZ - prevViewZExpected) / max(depthDenom, kDenoiseDepthEps));
+    const float normalConf = denoiseClamp01(
+        (normalDot - kDenoiseNormalThreshold) / (1.0 - kDenoiseNormalThreshold));
+    return pow(denoiseClamp01(depthConf * normalConf), kDenoiseConfidencePower);
 }
 
 /// 把读回来的置信度钳进 `[0,1]`，**NaN 一律降 0**（消费点 = temporal 的慢历史帽加成）。
-/// 为什么不直接用 `nrdPackConfidence`（那是 `clamp(x,0,1)`）：`clamp` 对 NaN 的结果是实现定义的，
+/// 为什么不直接用 `denoisePackConfidence`（那是 `clamp(x,0,1)`）：`clamp` 对 NaN 的结果是实现定义的，
 /// 而这里传进来的那一格来自**纹理**（分通道档 `guides0.z`），未初始化 / 越界读 / 上游任何一处
 /// 出 NaN 都会顺着 `slowCap` 把整条累积变成 NaN。`!(conf > 0.0)` 这一条把 NaN 与负数一起拒掉，
 /// 剩下的 `min(conf, 1.0)` 只夹上界，两条合起来 = "NaN→0 的 saturate"。
-float nrdConfidenceOrZero(float conf)
+float denoiseConfidenceOrZero(float conf)
 {
     if (!(conf > 0.0))
         return 0.0;
@@ -306,13 +306,13 @@ float nrdConfidenceOrZero(float conf)
 }
 
 /// 入射 L → 去噪器要的出射量（语义占位，见文件头）。
-float3 nrdToOutgoing(float3 incidentL, float3 diffFactor)
+float3 denoiseToOutgoing(float3 incidentL, float3 diffFactor)
 {
     return incidentL * max(diffFactor, float3(1e-4, 1e-4, 1e-4));
 }
 
-/// 去噪器回来的出射量 → 本链的入射 L（`nrdToOutgoing` 的逆）。
-float3 nrdToIncident(float3 outgoing, float3 diffFactor)
+/// 去噪器回来的出射量 → 本链的入射 L（`denoiseToOutgoing` 的逆）。
+float3 denoiseToIncident(float3 outgoing, float3 diffFactor)
 {
     return outgoing / max(diffFactor, float3(1e-4, 1e-4, 1e-4));
 }
@@ -322,11 +322,11 @@ float3 nrdToIncident(float3 outgoing, float3 diffFactor)
 // 2026-11-20 已删除，留下的函数由**自研尾**消费：temporal 的色空间钳位与 pack/resolve 的
 // 归一化 hitDist 吃的就是这里）──────────────────────────────────────────────────────────
 // 下面这些函数把 NRD v4.18 的 front-end/back-end 公式搬进本仓的单一来源。它们与
-// `rtgi_nrd_shape` 之前那套「语义原型」并存：语义原型服务通道统计，这里服务色空间与
+// `rtgi_denoise_shape` 之前那套「语义原型」并存：语义原型服务通道统计，这里服务色空间与
 // hitDist 口径。
 
 /// 线性 RGB → YCoCg（REBLUR 的 `IN_DIFF_RADIANCE_HITDIST` 色空间）。
-float3 nrdLinearToYCoCg(float3 color)
+float3 denoiseLinearToYCoCg(float3 color)
 {
     float Y = dot(color, float3(0.25, 0.5, 0.25));
     float Co = dot(color, float3(0.5, 0.0, -0.5));
@@ -335,7 +335,7 @@ float3 nrdLinearToYCoCg(float3 color)
 }
 
 /// YCoCg → 线性 RGB（`OUT_DIFF_RADIANCE_HITDIST` 的 back-end 解码）。
-float3 nrdYCoCgToLinear(float3 color)
+float3 denoiseYCoCgToLinear(float3 color)
 {
     float t = color.x - color.z;
     float3 r;
@@ -371,7 +371,7 @@ float3 nrdYCoCgToLinear(float3 color)
 /// 微缩时（`asset.unitScale = 0.01` ⟹ glb 的 174×184 m 被缩成 1.74×1.84 个单位 ⟹ 1 单位 ≈
 /// 100 真实米），默认取 **0.01** 去抵消那把被压扁的尺。当时 s=1 的实测后果：`h` 的 p50 只有
 /// 1.6e-4 ~ 2.3e-3、W 机位 11.85% 落进 fp16 次正规区、f ≈ 60 引擎单位 = 整景（半径 1.16 单位）
-/// 的 ~50 倍（三机位读数 → `docs/nrd_shape_plan.md` §6.1.0.21/22）。**那是世界被压扁的产物，
+/// 的 ~50 倍（三机位读数 → `docs/denoise_shape_plan.md` §6.1.0.21/22）。**那是世界被压扁的产物，
 /// 不是 s=1 的毛病** ⟹ 压扁一撤，抵消项也必须撤：留着 0.01 = 同一件事抵消**两次**，分母反而
 /// 小 100 倍、`h` 大面积顶到 1（饱和在旧档下已是 16~24%，再叠一次只会更糟）。
 /// ⚠ 本文件对 `s` 语义的读法历史上写反过一次（初稿："0.01 不是从 unitScale 推来的、1 单位 ≈
@@ -389,7 +389,7 @@ float3 nrdYCoCgToLinear(float3 color)
 /// @param viewZ 接收面**线性视深**（不是欧氏距离；与 adapter 的 IN_VIEWZ 同口径）
 /// @param roughness 接收面线性粗糙度
 /// @param meterScale 米刻度 s（引擎单位 / 真实米），见上面那段推导
-float nrdNormHitDist(float hitDist, float viewZ, float roughness, float meterScale)
+float denoiseNormHitDist(float hitDist, float viewZ, float roughness, float meterScale)
 {
     // _NRD_GetSpecMagicCurve(roughness, 0.5)
     float smc = 1.0 - exp2(-200.0 * roughness * roughness);
@@ -408,7 +408,7 @@ float nrdNormHitDist(float hitDist, float viewZ, float roughness, float meterSca
 // 否决票。**`docs/denoiser_mechanism_spec.md` §1.3 判它是设计性错的**：界取自**当前帧**的邻域
 // ⟹ 每帧把历史钳进"邻居现在长什么样"的盒 ⟹ 邻居的色度互相耦合 ⟹ 成片低频色块（= 本链的主指标）。
 // 所以盒被整条删掉，替换成**同一件事的另一种界**：慢历史向**快历史**（一条短帽的时域累积，
-// 见 `rtgi_nrd_temporal` 文件头「M2」那节）的均值 ± γ×标准差 裁剪。界的来源从"本帧空间邻域"
+// 见 `rtgi_denoise_temporal` 文件头「M2」那节）的均值 ± γ×标准差 裁剪。界的来源从"本帧空间邻域"
 // 换成"上一帧的时域估计"，邻居耦合这一条从结构上消失。
 //
 // ## 为什么算式住这一层、而「采哪 9 格」不住（与盒那一刀同一条分界）
@@ -432,17 +432,17 @@ float nrdNormHitDist(float hitDist, float viewZ, float roughness, float meterSca
 // 那与 §1.3 判掉的"邻居色度互相耦合"是同一族病。转回来才交给 lerp ⟹ 混合仍发生在线性域。
 
 /// 邻域逐通道一阶/二阶矩 + 计数（clamp-to-fast 的界原料；YCoCg 里累加）。
-struct NrdChanStats
+struct DenoiseChanStats
 {
     float3 sum;
     float3 sumSq;
     float  count;
 };
 
-/// 空统计（累加的起点）。count = 0 ⟹ `nrdChanStatsClip` **不钳**（见那枚函数的 🔴）。
-NrdChanStats nrdChanStatsNew()
+/// 空统计（累加的起点）。count = 0 ⟹ `denoiseChanStatsClip` **不钳**（见那枚函数的 🔴）。
+DenoiseChanStats denoiseChanStatsNew()
 {
-    NrdChanStats stats;
+    DenoiseChanStats stats;
     stats.sum = float3(0.0, 0.0, 0.0);
     stats.sumSq = float3(0.0, 0.0, 0.0);
     stats.count = 0.0;
@@ -455,7 +455,7 @@ NrdChanStats nrdChanStatsNew()
 /// 🔴 产品侧的 valid = 快历史那一格**自己**的帧数 `A_f`（天空/无效格写 0 ⟹ 被排除）。**不**读
 ///    当前帧的 `guides0.w`：邻域取的是**上一帧屏幕系**里的格子，拿本帧的可见性去判上一帧的格子
 ///    = 又开一条"用本帧给历史划界"的路，而那正是 §1.3 判死旧盒的地方。
-NrdChanStats nrdChanStatsAdd(NrdChanStats stats, float3 valueYCoCg, float valid)
+DenoiseChanStats denoiseChanStatsAdd(DenoiseChanStats stats, float3 valueYCoCg, float valid)
 {
     if (valid <= 0.5)
         return stats;
@@ -479,7 +479,7 @@ NrdChanStats nrdChanStatsAdd(NrdChanStats stats, float3 valueYCoCg, float valid)
 /// 🔴 **总体标准差（÷count），不是 Bessel 修正（÷(count−1)）**：这里要的是「这 9 格彼此差多少」
 ///    的经验散布，不是"从样本反推总体"。count = 1 时 σ = 0 ⟹ 慢历史被钉到那一格的快历史值 ——
 ///    这是**要的行为**（没有局部散布可判时，信唯一那格短窗估计），探针有独立一档钉它。
-float3 nrdChanStatsClip(NrdChanStats stats, float3 valueLinear, float gamma)
+float3 denoiseChanStatsClip(DenoiseChanStats stats, float3 valueLinear, float gamma)
 {
     if (stats.count <= 0.0)
         return valueLinear;
@@ -490,6 +490,6 @@ float3 nrdChanStatsClip(NrdChanStats stats, float3 valueLinear, float gamma)
     const float3 sd = sqrt(var);
     // 🔴 与旧盒同一个"转 YCoCg → 逐通道 clamp → 转回线性"的一条式子（色空间选择的理由见上面
     //    那节）。拆成两条语句 = 探针失去唯一落点。
-    return nrdYCoCgToLinear(clamp(nrdLinearToYCoCg(valueLinear), mean - gamma * sd,
+    return denoiseYCoCgToLinear(clamp(denoiseLinearToYCoCg(valueLinear), mean - gamma * sd,
         mean + gamma * sd));
 }

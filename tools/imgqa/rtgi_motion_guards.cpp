@@ -24,12 +24,12 @@
 //   G2 被测链 + 采集面 + 去噪尾 三者都在场：判据原料 = `rtgi_gates.h/.cpp` 那张「这一跑该出现
 //     哪几行引擎日志」的清单（纯函数、selftest 闭式直测），本条只判「清单里每一条都真出现过」，
 //     并逐条打印命中行数与首行原文（绿的那声「在」因此带着物证）。缺一条即红。
-//     🔴 2026-11-13 加 `--attachment` / `--nrd` 时这条**收紧**而不是放松：
+//     🔴 2026-11-13 加 `--attachment` / `--denoise` 时这条**收紧**而不是放松：
 //       · 旧版认两条固定字面量，其中第二条是**裸附件名** —— 门关时那条 1×1 fallback 行也含它
 //         （旧注释自己写了这件事，全靠第一条兜住）。新版面指纹取「`<附件名> (`」这个槽行形态，
 //         fallback 行（`rtgi_diffuse_full fallback: 1x1 …`）喂不饱它。
 //       · 换面时清单**整套换掉**而不是摘几条：去噪尾查 `rtgi: realtime atrous`
-//         （历史注：原先 `--nrd` 臂另查两枚 vendor 尾指纹，那条臂 2026-11-20 已删除）。
+//         （历史注：原先 `--denoise` 臂另查两枚 vendor 尾指纹，那条臂 2026-11-20 已删除）。
 //       · 清单与扫描条目数不同 = 当场红（采集与守卫用的不是同一份采集口径时，逐条判定会拿错条目）。
 //   G3 两臂对齐：burst 中点 yaw 两臂差 < 0.01°（各臂 yawPre + 实测每帧角外推到中点帧）——**两档都判**。
 //     推拉档那里 yaw 恒定，所以这条量的是「两臂启动朝向同不同」，**再追加**一条同形式的中点
@@ -205,7 +205,7 @@ bool guardStimulus(RtgiMotionReport& r, const char* name, const RtgiMotionArm& a
 ///     新版面指纹取「`<附件名> (`」这个**槽行形态**，fallback 行喂不饱它（它写的是
 ///     `rtgi_diffuse_full fallback: 1x1 …`，没有紧跟的左括号）。
 ///   · 换采集面之后清单**随之换一套**（去噪尾查 `rtgi: realtime atrous`），而不是把判据摘掉
-///     几条让它绿（历史注：原 `--nrd` 臂的第二套清单随该路径删除而退场）。
+///     几条让它绿（历史注：原 `--denoise` 臂的第二套清单随该路径删除而退场）。
 ///   · 每一条都打印「命中几行 + 首行原文」，绿的那声「在」因此带着物证，不是一句断言。
 bool guardChainPresent(RtgiMotionReport& r, const char* name, const RtgiMotionArm& arm,
     const RtgiMotionCapture& capture)

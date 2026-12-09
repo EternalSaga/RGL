@@ -36,14 +36,14 @@ RgCapability allCapabilities() {
 }
 
 /**
- * 默认 RuntimeConfig 的 restir/nrd 门是开的，而默认 rtgi.enabled=false —— 那是一组非法
+ * 默认 RuntimeConfig 的 restir/denoise 门是开的，而默认 rtgi.enabled=false —— 那是一组非法
  * 组合（正交项要 gi.realtime）。造合法无 RTGI 图要显式关掉它们（同 feature-compiler 夹具）。
  */
 RuntimeConfig baseRuntime() {
 	RuntimeConfig runtime;
 	runtime.rtgiRestirSpatial = false;
-	runtime.rtgiNrdShape = false;
-	runtime.rtgiNrdSplitTail = false;
+	runtime.rtgiDenoiseShape = false;
+	runtime.rtgiDenoiseSplitTail = false;
 	return runtime;
 }
 

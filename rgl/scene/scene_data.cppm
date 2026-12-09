@@ -993,7 +993,7 @@ export [[nodiscard]] inline bool writeJointPaletteRegion(std::span<std::byte> st
  * `historyValid`（相机跳切 = 历史作废）。矩阵与 jitter 字段是 vendor 真 NRD 尾
  * （2026-11-20 已删除）留下的共用点：全部是**未抖**矩阵 + 独立 jitter 的口径保留。
  */
-export struct NrdCameraSnapshot {
+export struct DenoiseCameraSnapshot {
 	glm::mat4 viewToClip{1.0f};      ///< 本帧未抖**投影**（view→clip）
 	glm::mat4 viewToClipPrev{1.0f};  ///< 上一帧未抖**投影**（view→clip）
 	glm::mat4 worldToView{1.0f};     ///< 本帧 world→view
@@ -1166,9 +1166,9 @@ export class SceneDataService {
 	}
 
 	/** 更新真 NRD 的相机快照（Renderer 每帧 pass 循环前调；纯 CPU，不碰 GPU）。 */
-	void setNrdCamera(const NrdCameraSnapshot& snapshot) { nrdCameraSnapshot = snapshot; }
-	/** @return 最近一次 setNrdCamera 的快照（未设置 = 单位矩阵 / 零抖动）。 */
-	[[nodiscard]] const NrdCameraSnapshot& nrdCamera() const { return nrdCameraSnapshot; }
+	void setDenoiseCamera(const DenoiseCameraSnapshot& snapshot) { denoiseCameraSnapshot = snapshot; }
+	/** @return 最近一次 setDenoiseCamera 的快照（未设置 = 单位矩阵 / 零抖动）。 */
+	[[nodiscard]] const DenoiseCameraSnapshot& denoiseCamera() const { return denoiseCameraSnapshot; }
 
    private:
 	/** 区槽总数（含全区 scene.data 本身）= ensure 领槽数 = writeRegionDescriptors 行数。
@@ -1187,7 +1187,7 @@ export class SceneDataService {
 	RGL::Resources& kernel;  // 资源内核引用（领 allocator/heap/槽）
 	RGL::DeviceContext& device;  // 设备层引用（writeResourceDescriptorsEXT）
 	RGL::VmaBuffer sceneDataBuffer;  // 设备端 scene data buffer（BDA + eTransferDst；未创建 = 空句柄）
-	NrdCameraSnapshot nrdCameraSnapshot;  // 去噪尾的 CPU 侧相机快照（不进 buffer）
+	DenoiseCameraSnapshot denoiseCameraSnapshot;  // 去噪尾的 CPU 侧相机快照（不进 buffer）
 	// 批 N+1：原 `sceneDataSlot`（全区 binding 3 的 heap 槽）已删——全区读取面归零后
 	// 没有任何 mapping 指向它。buffer 本体保留（下面 12 个子范围描述符全部指进它的各区）。
 	uint32_t sceneHeaderSlot = 0;  // 头区 UBO 子范围槽号（迁移批 S-5，binding 22）

@@ -231,8 +231,8 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 		.switchCost = RgSwitchCost::graph, .providesPasses = {"ssr_trace", "ssr"},
 		.providesAttachments = {"ssr_trace", "ssr_applied"},
 		.requiresResidency = {RgResidencyKey::ssrChain}});
-	// S3c：velocity 必须排在 gi.realtime 之后——`rtgi_nrd_pack` 读 velocity，而 trace 的
-	// nrd_pack 插在 light 之前、velocity 插在成片消费者之前；反过来先插 velocity，nrd_pack
+	// S3c：velocity 必须排在 gi.realtime 之后——`rtgi_denoise_pack` 读 velocity，而 trace 的
+	// denoise_pack 插在 light 之前、velocity 插在成片消费者之前；反过来先插 velocity，denoise_pack
 	// 就会读到一个「未来才写」的附件（编译期不报、画面对不上）。ssr 仍是原链上的前驱。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "velocity",
 		.switchCost = RgSwitchCost::graph, .after = {"ssr", "gi.realtime"},
@@ -309,12 +309,12 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.restir_spatial",
 		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"gi.realtime"},
 		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
-	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.nrd_shape",
+	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.denoise_shape",
 		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"gi.realtime"},
 		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
-	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.nrd_split_tail",
+	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.denoise_split_tail",
 		.switchCost = RgSwitchCost::graph,
-		.requiresFeatures = {"rtgi.nrd_shape"},
+		.requiresFeatures = {"rtgi.denoise_shape"},
 		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 	// S1b：两枚诊断特性。两枚都由 `compileFeatures` 落图（§7 T8 起 picking、T9b 起 highlight）：
 	// highlight 的 storeOp 补丁带申报原值（`RgEditOp::expectedOriginal`），派生出的
@@ -503,8 +503,8 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	feature("meshlet_cull", runtime.meshletAssets && runtime.meshletCull);
 	// S3a：三个分支门进正交状态（无 plan，只作 `planRtgiTrace` 的输入）。
 	feature("rtgi.restir_spatial", runtime.rtgiRestirSpatial);
-	feature("rtgi.nrd_shape", runtime.rtgiNrdShape);
-	feature("rtgi.nrd_split_tail", runtime.rtgiNrdSplitTail);
+	feature("rtgi.denoise_shape", runtime.rtgiDenoiseShape);
+	feature("rtgi.denoise_split_tail", runtime.rtgiDenoiseSplitTail);
 	// S1b：诊断开关不是艺术意图（进程级注入、不落盘），但图内归属/报告需要两枚正交项在 state
 	// 里，所以无论开关真假都追加；highlight 也跟着 picking 同门（两者今天共用 diagnostics.picking）。
 	feature("diagnostics.picking", diagnosticsPicking);

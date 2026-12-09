@@ -20,11 +20,11 @@ module rtgi_realtime:denoise;
  *     去遮挡处糊）；本分区的错是「核半径 / 半→全坐标映射 / **输入图选错**」（边缘糊、GI 平移
  *     半像素、描述符指 A 而图边指 B）。两类没有一条重合。
  *  ③ **本刀改的正是这条边界**：第三刀把 à-trous 的 `g_m2` 从 `rtgi_fixed2` 换成 temporal 的
- *     `rtgi_nrd_accum2`，即"去噪尾读生产段哪张图"这件事第二次被改（第一次是第二刀的 m1）。
+ *     `rtgi_denoise_accum2`，即"去噪尾读生产段哪张图"这件事第二次被改（第一次是第二刀的 m1）。
  *     而生产段一个字没动。
  * ⚠ 触发拆分的实测读数：当年的 rtgi 节点体实现分区拆前 **484/500** 代码行（本刀加 m2 选槽
  *     与两个 helper 之前是 457），再混住即超线。上限不是要绕的，是要找缝的（先例 =
- *     `:decorate_rtgi` / `:decorate_rtgi_nrd` 那两次按"链段"拆（两分区已随 T2 删除，形状在 `:plans_rtgi*`），与本分区是同一条边界在
+ *     `:decorate_rtgi` / `:decorate_rtgi_denoise` 那两次按"链段"拆（两分区已随 T2 删除，形状在 `:plans_rtgi*`），与本分区是同一条边界在
  *     图侧与节点体侧的各一半）。
  *
  * ## 为什么是**实现分区**（`module`）而不是接口分区
@@ -39,11 +39,11 @@ module rtgi_realtime:denoise;
  *
  * ## 第四刀（2026-11-10，只改格式，本分区跟着简化）
  *
- * `rtgi_nrd_accum2` / `rtgi_nrd_hist2` 从 rgba16f 改回 `kRtgiMomentFormat`（rgba32_sfloat，
+ * `rtgi_denoise_accum2` / `rtgi_denoise_hist2` 从 rgba16f 改回 `kRtgiMomentFormat`（rgba32_sfloat，
  * 与源 `rtgi_fixed2` 同精度；fp16 上限 65504 装不下天空 L~400 的 L²≈1.6e5）。本分区的连带
- * 变化是**减法**：à-trous 的 `g_m2` 两档（门关 `rtgi_fixed2` / 门开 `rtgi_nrd_accum2`）从此
+ * 变化是**减法**：à-trous 的 `g_m2` 两档（门关 `rtgi_fixed2` / 门开 `rtgi_denoise_accum2`）从此
  * **同格式** ⟹ `ensureAtrousInputSlots` 的 `m2IsMomentFormat` 分叉参数删除、三枚输入收成
- * 「signal 档两枚按名走 `ensureRtgiAtrousSlot` + moment 档一枚走 `ensureRtgiNrdMomentSlot`」。
+ * 「signal 档两枚按名走 `ensureRtgiAtrousSlot` + moment 档一枚走 `ensureRtgiDenoiseMomentSlot`」。
  * 「两档只差名字」这件事从此由格式常量相同**保证**，不再靠注释——**判据少了一个自由度**。
  */
 import rtgi_realtime;
@@ -55,8 +55,8 @@ import vkerror;
 import vk_device;
 import vk_resources;
 import render_target_cache;
-import render_graph;  // kRtgi* / kRtgiNrd* + resolvedRtExtent + kRtgiAtrousStages
-                     // + ensureRtgiAtrousSlot / ensureRtgiFixedSlot / ensureRtgiNrdMomentSlot
+import render_graph;  // kRtgi* / kRtgiDenoise* + resolvedRtExtent + kRtgiAtrousStages
+                     // + ensureRtgiAtrousSlot / ensureRtgiFixedSlot / ensureRtgiDenoiseMomentSlot
                      // + ensureRtgiDiffuseFullSlot
 import scene_data;
 import shader;
@@ -76,7 +76,7 @@ namespace {
  *
  * 构造函数的工作是「烘 shader object + 填 push + 发 dispatch」；而「这一轮到底读哪几张图」是
  * **另一个问题**，它有自己的一条不变式与一种独立的失效形态：
- *  ① 不变式 = 前三枚**同进同退**（门开就三枚一起换到 nrd 尾的图上，门关就三枚一起留在旧图上），
+ *  ① 不变式 = 前三枚**同进同退**（门开就三枚一起换到 denoise 尾的图上，门关就三枚一起留在旧图上），
  *     第四枚 `len` 只在门开**存在**（门关 = 空串，见下面那条）。第三刀之前这条不变式是**断的**
  *     （m1 换、m2 不换），症状不是崩溃而是白墙逐像素 p99
  *     0.789→1.598——à-trous 算 `var = max(0, m2 − m1²)`，两条矩来自不同口径。摊在构造函数里
@@ -87,19 +87,19 @@ namespace {
 import :detail;   // refuseRtgiRealtime（本模块唯一的失败构造，2026-11-10 拆区）
 import rlstd;
  *
- *  - `m1`：门关 = `rtgi_fixed`（生产段一阶矩，rgba16f）；门开 = `rtgi_nrd_accum`（temporal 的
+ *  - `m1`：门关 = `rtgi_fixed`（生产段一阶矩，rgba16f）；门开 = `rtgi_denoise_accum`（temporal 的
  *    一阶矩输出）。⚠ 不是 pack 的 radiance——空间滤波要吃**已经过时域复用**的那一份（与
  *    `restir_spatial` 读 temporal 输出而非 init 输出同一条判据方向）。
- *  - `m2`：门关 = `rtgi_fixed2`；门开 = `rtgi_nrd_accum2`（temporal 的二阶矩输出，第三刀起）。
+ *  - `m2`：门关 = `rtgi_fixed2`；门开 = `rtgi_denoise_accum2`（temporal 的二阶矩输出，第三刀起）。
  *    为什么必须与 m1 一起换：à-trous 算 `var = max(0, m2 − m1²)`，两条矩来自不同口径就是第三刀
  *    要修的病（门开白墙逐像素 p99 0.789→1.598）。
  *    🔴 **两档同格式**（都是 `kRtgiMomentFormat` = rgba32_sfloat）：本图存的是 **L²+var**，
  *    天空 L~400 时 L² ≈ 1.6e5 超过 fp16 上限 65504，所以 accum2 必须与它的源 fixed2 同档
- *    （第四刀，理由全文见 `kRtgiNrdAccum2Name` 声明处）。这条同格式的**推论**是：领槽只需一个
- *    `ensureRtgiNrdMomentSlot` 按名参数化，第三刀那个 `m2IsMomentFormat` 分叉参数整个删除
+ *    （第四刀，理由全文见 `kRtgiDenoiseAccum2Name` 声明处）。这条同格式的**推论**是：领槽只需一个
+ *    `ensureRtgiDenoiseMomentSlot` 按名参数化，第三刀那个 `m2IsMomentFormat` 分叉参数整个删除
  *    ——**"两档只差名字"这件事由格式常量相同保证，而不是由注释保证**。
  *  - `prev`：round 1/2 恒是上一轮输出（接线表给的）。round 0 门关 = `rtgi_fixed`、门开 =
- *    `rtgi_nrd_accum`（**与 m1 同图**）：shader 用 m1 算中心亮度 `lumaC`、用 prev 取中心/邻居
+ *    `rtgi_denoise_accum`（**与 m1 同图**）：shader 用 m1 算中心亮度 `lumaC`、用 prev 取中心/邻居
  *    颜色 `cQ`，中心 tap 的亮度项是 `exp(-(luma(cQ)-lumaC)²/2σ²)`；只换 m1 不换 prev 会让中心
  *    tap 被一个本不该存在的亮度差压掉 ⟹ 整图变暗（实测 p50 58.5→33.4）。
  *  - `len`（2026-11-16 本刀新增）：σ_l 的逐像素历史长度 `A`，**唯一取值入口 =
@@ -115,27 +115,27 @@ struct AtrousInputNames {
 	std::string_view len;   ///< `g_len`（σ_l 的逐像素历史长度）；**空 = 本档不吃这张图**（门关）
 };
 
-/** 上面四条口径的**唯一实现点**（纯映射、可 constexpr；门关三枚全指旧尾，门开全指 nrd 尾）。
- *  债-204 起只有 diffuse 一路，名字直接取 `render_graph_model.cppm::rtgiNrdSignalNames()`；round 0 的
+/** 上面四条口径的**唯一实现点**（纯映射、可 constexpr；门关三枚全指旧尾，门开全指 denoise 尾）。
+ *  债-204 起只有 diffuse 一路，名字直接取 `render_graph_model.cppm::rtgiDenoiseSignalNames()`；round 0 的
  *  prev 哨兵换算、两枚矩同进同退、`len` 的存在性都不另开分叉。取值与图侧
  *  `rtgiAtrousPassDesc(stage, depth, m1, m2, len)` 那三条参数**同源**：装配层把同一个 bool 传
  *  两边，先例 = 下面 `rtgiAtrousLenName` 那条「一个事实、两个消费点」。 */
-constexpr AtrousInputNames atrousInputNames(std::string_view stagePrevName, bool nrdShape) {
-	if (!nrdShape)
+constexpr AtrousInputNames atrousInputNames(std::string_view stagePrevName, bool denoiseShape) {
+	if (!denoiseShape)
 		return {kRtgiFixedName, kRtgiFixed2Name, stagePrevName, {}};
-	const auto names = rtgiNrdSignalNames();
+	const auto names = rtgiDenoiseSignalNames();
 	return {names.accum, names.accum2,
 		stagePrevName == kRtgiFixedName ? names.accum : stagePrevName,
 		names.len};
 }
 
 // 🔴 两条"len 读哪张"的决定点必须同值：`rtgiAtrousLenName`（图侧发不发边 + 节点体关不关别名，
-//   有源树锚钉着它那句 `return kRtgiNrdLenName;`）与上面本函数吃的 `rtgiNrdSignalNames(false).len`。
+//   有源树锚钉着它那句 `return kRtgiDenoiseLenName;`）与上面本函数吃的 `rtgiDenoiseSignalNames(false).len`。
 //   两处**没有**谁调用谁，所以这条一致性只能靠编译期比：漂了的现场 = 图侧按 A 发边而描述符按 B
 //   领槽（本仓那条"图边指 A 而描述符指 B"），而那两条锚各自都还是绿的。
-static_assert(rtgiAtrousLenName(true) == rtgiNrdSignalNames().len
+static_assert(rtgiAtrousLenName(true) == rtgiDenoiseSignalNames().len
 	&& rtgiAtrousLenName(false).empty(),
-	"rtgiAtrousLenName 与 rtgiNrdSignalNames().len 不同值（门关那侧必须仍是空串）");
+	"rtgiAtrousLenName 与 rtgiDenoiseSignalNames().len 不同值（门关那侧必须仍是空串）");
 
 /**
  * 本轮输出的 `.a` 要不要**透传中心格 `g_m1.a`（= 本帧 viewZ）**而不是写常数 1.0 ——
@@ -145,44 +145,44 @@ static_assert(rtgiAtrousLenName(true) == rtgiNrdSignalNames().len
  *
  * 「读哪三张图」与「输出的 `.a` 写什么」是**同一个跨文件事实的两半**：自研尾的递归历史
  * （`docs/denoiser_mechanism_spec.md` §2）把 à-trous **第 0 轮**的输出同时变成 ① 第 1 轮的输入
- * 与 ② 帧末 `rtgi_nrd_commit` 的源 = 下一帧 temporal 的 `g_history`。② 带出一条通道契约：
+ * 与 ② 帧末 `rtgi_denoise_commit` 的源 = 下一帧 temporal 的 `g_history`。② 带出一条通道契约：
  * temporal 的 disocclusion 深度判据吃 `g_history[prevPx].a` = **上一帧那格的 viewZ**，
  * 所以那张图的 `.a` 不能还是常数 1.0（门开档第 0 轮的 `g_m1` 正是 accum，它的 `.a` 就是 viewZ，
  * 透传中心格 = 历史那一格的 viewZ 与换历史来源之前**同一个数**，那边一个字都不改）。
  *
- * 🔴 两侧都只准吃 `render_graph_model.cppm::kRtgiNrdRecursionRound` 那一枚常量（装饰器拿它挂 commit 的
+ * 🔴 两侧都只准吃 `render_graph_model.cppm::kRtgiDenoiseRecursionRound` 那一枚常量（装饰器拿它挂 commit 的
  * 源边、这里拿它定 `.a` 的档）。各写一个字面量 `0` 的现场 = 将来加/换轮次时只改一半 ⟹ 进历史的
  * 那张图 `.a` 塌成 1.0 ⟹ `prevZ > 0` 全过而相对深度全不过 ⟹ **每帧都判"历史不可用"、递归静默
  * 失效**，而画面照动、compile 照过、VVL 照静默。判据 = `tests/test_restir_gi.cppm` 的
- * 「nrd 自研尾递归历史源树契约」②（把它换成写死的 `1u`、或把门写死 `true`，都红）。
+ * 「denoise 自研尾递归历史源树契约」②（把它换成写死的 `1u`、或把门写死 `true`，都红）。
  *
  * 🔴 两个条件**缺一不可**：
- *  · `nrdShape` 为假 = legacy 尾与出厂档 ⟹ 那条 commit 根本不在图里、`.a` 无人跨帧读 ⟹ 恒写 1.0，
+ *  · `denoiseShape` 为假 = legacy 尾与出厂档 ⟹ 那条 commit 根本不在图里、`.a` 无人跨帧读 ⟹ 恒写 1.0，
  *    三轮的每个字节与本刀之前**逐位相同**（"legacy 尾与出厂档逐位不变"这条验收的实现处）；
- *  · `round == kRtgiNrdRecursionRound`：第 1/2 轮的输出不跨帧，保持 1.0——"顺手统一"只会让
+ *  · `round == kRtgiDenoiseRecursionRound`：第 1/2 轮的输出不跨帧，保持 1.0——"顺手统一"只会让
  *    `.a` 的语义在链上多一处要证的东西，而收益为零。
  */
-constexpr bool atrousOutCarriesViewZ(uint32_t round, bool nrdShape) {
-	return nrdShape && round == static_cast<uint32_t>(kRtgiNrdRecursionRound);
+constexpr bool atrousOutCarriesViewZ(uint32_t round, bool denoiseShape) {
+	return denoiseShape && round == static_cast<uint32_t>(kRtgiDenoiseRecursionRound);
 }
 
 /**
  * `rtgi_atrous.comp.slang` 那枚 push 字段 `copyOnly` 的**唯一决定点**（M3 缩核，2026-11-16）。
  *
- * 门开档（nrd 臂）前 `kRtgiNrdAtrousRounds` 轮真滤波，其后的轮退化成逐字节拷贝；
+ * 门开档（denoise 臂）前 `kRtgiDenoiseAtrousRounds` 轮真滤波，其后的轮退化成逐字节拷贝；
  * **legacy 尾与出厂档恒 false** ⟹ 那两档的三轮 à-trous 逐位不变（本刀不改它们一个字节）。
  *
  * 🔴 判据写成 `round >= 轮数` 而不是 `round == 2`（硬编码最后一轮的下标）：接线表若加一轮，
  *    硬编码只缩掉原来那三轮里的最后一条，新加的那轮会被当成"照旧滤波"——正是要避免的
  *    "改一处漏一处"。用轮数比较则新轮自动落在拷贝侧，且上限由 render_graph 那条
  *    static_assert 管着。
- * 🔴 `!nrdShape` 这一眼**必须排在最前**（短路的顺序也是判据）：这行就是"legacy 逐位不变"
+ * 🔴 `!denoiseShape` 这一眼**必须排在最前**（短路的顺序也是判据）：这行就是"legacy 逐位不变"
  *    唯一的机器可验落点，`tests/test_restir_gi.cppm` 的 M3 锚按源文本钉它。
  */
-constexpr bool atrousRoundIsCopyOnly(uint32_t round, bool nrdShape) {
-	if (!nrdShape)
+constexpr bool atrousRoundIsCopyOnly(uint32_t round, bool denoiseShape) {
+	if (!denoiseShape)
 		return false;
-	return round >= static_cast<uint32_t>(kRtgiNrdAtrousRounds);
+	return round >= static_cast<uint32_t>(kRtgiDenoiseAtrousRounds);
 }
 
 /**
@@ -193,27 +193,27 @@ constexpr bool atrousRoundIsCopyOnly(uint32_t round, bool nrdShape) {
  *
  * 亮度边缘停止项是 `exp(-ΔL² / 2σ_l²)`，`σ_l = K·sqrt(var)·尺度`，`var = max(0, m2 − m1²)`。
  * 该乘的那个**尺度**不是调出来的：`sqrt(var)` 量的是单样本 σ_s，而喂进来的 `m1` 已过完 A 帧时域
- * 复用、残余只剩 `σ_s/√A` ⟹ 尺度就该是 `1/√A`，A 逐像素读 `rtgi_nrd_len.r`（推导全文在
- * `rtgi_atrous.comp.slang` 那枚常数处与 `docs/nrd_shape_plan.md` §6.1.0.18）。
+ * 复用、残余只剩 `σ_s/√A` ⟹ 尺度就该是 `1/√A`，A 逐像素读 `rtgi_denoise_len.r`（推导全文在
+ * `rtgi_atrous.comp.slang` 那枚常数处与 `docs/denoise_shape_plan.md` §6.1.0.18）。
  * 于是"吃不吃它"跟着的是**矩与历史长度的口径**，而这套口径正是上面 `atrousInputNames` 按
- * `nrdShape` 换掉的那几枚输入：门开读 `rtgi_nrd_accum/accum2/len`（同一条 temporal 的三个输出），
+ * `denoiseShape` 换掉的那几枚输入：门开读 `rtgi_denoise_accum/accum2/len`（同一条 temporal 的三个输出），
  * 门关读 `rtgi_fixed/fixed2`（另一条口径，且**没有**逐像素历史长度这张图）。判点因此**只有门
  * 这一个自变量**——写进 shader 就变成"两档共用一个判据"，拆成配置键就变成"每次跑图都可以商量的
  * 调参"，两者都不是这件事的形态。
  *
- * 🔴 **门必须排在最前**（`!nrdShape` 直接 return false）：这一行与 `rtgiAtrousLenName` 的空串
+ * 🔴 **门必须排在最前**（`!denoiseShape` 直接 return false）：这一行与 `rtgiAtrousLenName` 的空串
  *    合起来是"legacy 尾与出厂档尺度恒 1.0、且一次都不碰 `g_len`"唯一的机器可验落点，与
  *    `atrousRoundIsCopyOnly` 同一条纪律；三枚门关逐位锚在运行时守这件事，源树锚
  *    （`tests/test_restir_gi.cppm`）在改代码时守这件事。
  * 🔴 **不许在这里读配置**：尺度是**推**出来的（`1/√A`），不是扫出来的。开成旋钮 = 把"这把尺子
  *    准不准"重新变成可选档。上一批那个全局 0.25 已由本式取代并**删除**（留两份真相 = 同一个
  *    物理量两个数）。
- * ⚠ 轮次不是它的自变量：门开档真滤波的那 `kRtgiNrdAtrousRounds` 轮吃的是**同一个** var 口径与
+ * ⚠ 轮次不是它的自变量：门开档真滤波的那 `kRtgiDenoiseAtrousRounds` 轮吃的是**同一个** var 口径与
  *    同一张 len 图，尺度要么整条尾一起吃，要么都不吃；按轮分档 = 尺度在轮次之间漂移（画面上只是
  *    "某一轮糊一点"，正是最难归因那一类）。
  */
-constexpr bool atrousLumaSigmaCalibrated(bool nrdShape) {
-	if (!nrdShape)
+constexpr bool atrousLumaSigmaCalibrated(bool denoiseShape) {
+	if (!denoiseShape)
 		return false;
 	return true;
 }
@@ -233,13 +233,13 @@ constexpr bool atrousLumaSigmaCalibrated(bool nrdShape) {
  * 出两枚 SPV（`rgl_shader_defined` 的 `-D`，或 `rgl_shader_specialize` 的泛型特化），逐位那一档
  * 选"新代码连出现在编译单元里都不存在"的那枚。
  *
- * ## 为什么自变量是 `splitTailArm` 而不是 `nrdShape`
+ * ## 为什么自变量是 `splitTailArm` 而不是 `denoiseShape`
  *
  * 本批要治的是**交付面**的噪点，而"门关臂逐位不动"与"legacy 臂逐位不动"是**两枚**截图锚
- * （`93be0118` / `7dc038e7`）。若这一位跟着 `nrdShape` 走，门关臂（`nrd_shape=true` +
+ * （`93be0118` / `7dc038e7`）。若这一位跟着 `denoiseShape` 走，门关臂（`denoise_shape=true` +
  * `split_tail=false`）的三轮 à-trous 就会换核 ⟹ 那枚锚当场红，而它是本仓唯一能证明
  * "分通道那族改动没渗到对照臂"的东西。先例逐字 = 真 mvZ / 置信度加成也挂在 `splitTail` 上
- * （`RtgiNrdTemporalPush.splitTail` 那一节，P3）。
+ * （`RtgiDenoiseTemporalPush.splitTail` 那一节，P3）。
  * ⚠ **分叉的轴是臂，不是路**：同一臂内 diffuse / spec 两路仍共用同一枚 SPV（P2a 那条
  *   「两路不许有不同的 step、共一枚产物」的约束没动，`static_assert` 也不动）。
  *
@@ -249,7 +249,7 @@ constexpr bool atrousLumaSigmaCalibrated(bool nrdShape) {
  *    判点 = `tests/test_restir_gi.cppm` 的 B′ 源树锚 + `tests/test_compute_bindings.cppm` 的
  *    B′ 产物锚；运行时判点 = 两枚逐位截图锚。
  * ⚠ 它与 `atrousLumaSigmaCalibrated` 是**两条不同**的门：那一位管 σ_l 吃不吃逐像素历史长度
- *    （`nrdShape` 档，门关也在跑三轮滤波所以它按 nrdShape 分），本位管法向 σ 吃不吃粗糙度
+ *    （`denoiseShape` 档，门关也在跑三轮滤波所以它按 denoiseShape 分），本位管法向 σ 吃不吃粗糙度
  *    （按交付臂分）。把两者并成一枚 = 要么门关被迫换核（锚红），要么交付臂少一条能单独商量的轴。
  */
 constexpr bool atrousNormalRoughAware(bool splitTailArm) {
@@ -327,9 +327,9 @@ AtrousInputSlots ensureAtrousInputSlots(RenderTargetCache& rtCache, vk::Extent2D
 				i == 0u ? "g_m1" : "g_prev", target.error().describe()));
 		out.sampled[i] = target->sampled;
 	}
-	// m2 恒为 moment 档：门关 `rtgi_fixed2` 与门开 `rtgi_nrd_accum2` 走**同一个**按名 ensure
+	// m2 恒为 moment 档：门关 `rtgi_fixed2` 与门开 `rtgi_denoise_accum2` 走**同一个**按名 ensure
 	// （`ensureRtgiFixed2Slot` 本来就是 `ensureRtgiMomentSlot` 的具名薄壳，二者规格逐字同）。
-	auto m2Target = ensureRtgiNrdMomentSlot(rtCache, renderExtent, names.m2);
+	auto m2Target = ensureRtgiDenoiseMomentSlot(rtCache, renderExtent, names.m2);
 	if (!m2Target)
 		refuseRtgiRealtime(fmt::format("{} RT 采样槽失败（à-trous 的 g_m2）：{}", names.m2,
 			m2Target.error().describe()));
@@ -337,11 +337,11 @@ AtrousInputSlots ensureAtrousInputSlots(RenderTargetCache& rtCache, vk::Extent2D
 	// g_len（σ_l 的逐像素历史长度，2026-11-16 本刀）。🔴 **门关不领新槽、别名本轮的 g_m1**：
 	// SPV 无条件声明了 binding 6，mapping 就必须覆盖它（少一条 = 采样一枚从未写入的描述符，
 	// VVL 当场红），而门关档那一枚 push 位恒 0 ⟹ shader 根本不会 `Load` 它，"指哪张"不影响
-	// 一个字节。为什么别名到 g_m1 而不是随便挑一张：**同规格**（g_m1 与 `rtgi_nrd_len` 都是
-	// signal 档 rgba16f 半分辨率，见 `:contracts` 的 `kRtgiNrdLenName` 声明处）⟹ 这枚描述符
+	// 一个字节。为什么别名到 g_m1 而不是随便挑一张：**同规格**（g_m1 与 `rtgi_denoise_len` 都是
+	// signal 档 rgba16f 半分辨率，见 `:contracts` 的 `kRtgiDenoiseLenName` 声明处）⟹ 这枚描述符
 	// 在类型、维度、尺寸上都自洽，"顺手挑一张"则会多一个失败自由度（选到 moment 档 =
 	// 视图格式与 shader 的 float4 采样不符，而它只在门关档发生 ⟹ 出厂档当场红，白付一次启动）。
-	// ⚠ 门关档 `rtgi_nrd_len` 这张附件**根本不存在**（`:plans_rtgi_denoise` 门关时整段不落地），
+	// ⚠ 门关档 `rtgi_denoise_len` 这张附件**根本不存在**（`:plans_rtgi_denoise` 门关时整段不落地），
 	//   所以"按名领槽"这条路在门关走不通——判点 = `rtgiAtrousLenName` 的空串（源树锚 ①）。
 	if (names.len.empty())
 		out.sampled[3] = out.sampled[0];
@@ -359,9 +359,9 @@ AtrousInputSlots ensureAtrousInputSlots(RenderTargetCache& rtCache, vk::Extent2D
 
 RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, uint32_t depthSlot, uint32_t normalSlot, uint32_t metalroughSlot,
-	vk::Extent2D renderExtent, uint32_t round, bool enabled, bool nrdShape,
+	vk::Extent2D renderExtent, uint32_t round, bool enabled, bool denoiseShape,
 	std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool splitTail) {
-	// 🔴 **活值载体不许为空**（逐字同 `RtgiNrdTemporal` 那条）：本类每帧 `record()` 要解引用它填
+	// 🔴 **活值载体不许为空**（逐字同 `RtgiDenoiseTemporal` 那条）：本类每帧 `record()` 要解引用它填
 	// push 的 `sigmaLumaK`，空指针的现场 = 第一帧录制期崩，离真错误（装配层没把 ctx 那份传下来）
 	// 隔了一整段启动。判点放在门关早退**之前**：空载体与图门无关，门关档也不该带着它继续跑；
 	// 而它只读一个指针、不发任何 Vulkan 调用 ⟹「门关 = 零设备调用」那条构造性保证不受影响。
@@ -382,22 +382,22 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	this->round = round;
 	// 输出的 `.a` 写常数 1.0 还是透传 viewZ —— 构造期定一次（决定点与理由 = 上面那枚 constexpr）。
 	// 与本类其余决定一样**不发任何 Vulkan 调用**，所以「门关 = 零设备调用」那条判据不受影响。
-	outAlphaViewZ = atrousOutCarriesViewZ(round, nrdShape) ? 1u : 0u;
+	outAlphaViewZ = atrousOutCarriesViewZ(round, denoiseShape) ? 1u : 0u;
 	// M3：本轮是滤波还是拷贝（同上，构造期定一次，不发任何 Vulkan 调用）。
-	copyOnly = atrousRoundIsCopyOnly(round, nrdShape) ? 1u : 0u;
-	// σ_l 的尺度档（同上，构造期定一次）：门关/出厂档恒 0 = 常数 1.0，只有 nrd 尾吃逐像素 1/√A。
-	lumaSigmaCalibrated = atrousLumaSigmaCalibrated(nrdShape) ? 1u : 0u;
+	copyOnly = atrousRoundIsCopyOnly(round, denoiseShape) ? 1u : 0u;
+	// σ_l 的尺度档（同上，构造期定一次）：门关/出厂档恒 0 = 常数 1.0，只有 denoise 尾吃逐像素 1/√A。
+	lumaSigmaCalibrated = atrousLumaSigmaCalibrated(denoiseShape) ? 1u : 0u;
 	// 法向门的 σ 吃不吃中心格粗糙度 = **选哪枚 SPV**（构造期定一次，不发任何 Vulkan 调用）。
-	// 🔴 自变量是 `splitTail` 而**不是** `nrdShape`，而且它**不是**一枚 push 位：理由（运行时门
+	// 🔴 自变量是 `splitTail` 而**不是** `denoiseShape`，而且它**不是**一枚 push 位：理由（运行时门
 	// 实测挡不住浮点重排，两枚逐位锚各漂 38 / 43 个 1-LSB 像素）与判点全在
 	// `atrousNormalRoughAware` / `atrousSpvPath` 那两条注释里。**选哪枚 = `atrousSpvPath` 一件事**：
 	// 2026-11-22 起两臂的 binding 面相同（`g_metalrough` 恒声明 + 恒烘），没有"按臂烘"的分叉了。
 	// σ_l 的**亮度系数 K**（配置 `rtgi.denoise.sigma_luma`）：这里只**接住活值载体**（不拷值），
 	// `record` 每帧现取。三轮 à-trous 共用同一个载体实例 ⟹ 热载换值当帧三轮同档。
-	// 🔴 这里**没有**任何按 `nrdShape` 的分叉：两档共乘同一个 K（门开档只是再乘一个逐像素尺度），
-	//    写成 `nrdShape ? … : 1.0f` 就是给同一个物理量开两份真相，也正是本刀要删掉的那种数。
+	// 🔴 这里**没有**任何按 `denoiseShape` 的分叉：两档共乘同一个 K（门开档只是再乘一个逐像素尺度），
+	//    写成 `denoiseShape ? … : 1.0f` 就是给同一个物理量开两份真相，也正是本刀要删掉的那种数。
 	// ⚠ 四枚里只有本枚**门关也进交付图**（à-trous 门关三轮照跑）⟹ 它的默认值改动会动三枚门关锚。
-	// 形参改名 `denoiseLive` 的同一条理由（`RtgiNrdTemporal` 那条注释记着实测读数）：与成员同名
+	// 形参改名 `denoiseLive` 的同一条理由（`RtgiDenoiseTemporal` 那条注释记着实测读数）：与成员同名
 	// ⟹ 本函数后面每次写 `denoise` 都吃**已移空的形参**，而不是成员。
 	this->denoise = std::move(denoiseLive);
 	fullExtent = renderExtent;
@@ -414,7 +414,7 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	// 与图侧 `rtgiAtrousPassDesc` 挂的那三条输入边**同源**（装配层把同一个 bool 传两边，
 	//   不在这里读配置第二次）。
 	// 三枚输入：先做**决定**（读哪三张图），再**领槽**。两个函数拆开的理由见各自注释。
-	const auto names = atrousInputNames(stage.prevName, nrdShape);
+	const auto names = atrousInputNames(stage.prevName, denoiseShape);
 	const auto inputs = ensureAtrousInputSlots(rtCache, renderExtent, names);
 	const uint32_t m1Slot = inputs.sampled[0];
 	const uint32_t m2Slot = inputs.sampled[1];
@@ -457,11 +457,11 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 		logger->info("rtgi: realtime atrous{} pass={} half-res {}x{} / workgroup 8x8 / step {}"
 			"（m1 {} / m2 {} / prev {}{} → out {} storage slot {}；方差引导边缘停止；"
 			"本 pass 自身不读历史，但门开档第 0 轮的**输出**跨帧：outAlphaViewZ={} ⟹ 0 = `.a` 写"
-			"常数 1.0（legacy 尾/第 1/2 轮），1 = 透传 viewZ（该输出 = 帧末 rtgi_nrd_commit 的源 = "
+			"常数 1.0（legacy 尾/第 1/2 轮），1 = 透传 viewZ（该输出 = 帧末 rtgi_denoise_commit 的源 = "
 			"下一帧 temporal 的颜色历史，递归历史见 docs/denoiser_mechanism_spec.md §2）；"
 			"M3 缩核 copyOnly={}（1 = 本轮退化为逐字节拷贝；legacy 尾恒 0，门开档只保留前 {} 轮真滤波）；"
 			"σ_l 尺度档 lumaSigmaCalibrated={}（0 = 尺度恒 1.0 且**不读** g_len，legacy 尾/出厂档；"
-			"1 = 尺度 = 1/√max(A,1)，A = g_len.r = 本格历史帧数，nrd 尾）；"
+			"1 = 尺度 = 1/√max(A,1)，A = g_len.r = 本格历史帧数，denoise 尾）；"
 			"粗糙度感知法向门 = **编译期变体** spv={}（OFF = 门关 / legacy 档吃的产物：σ 恒为编译期"
 			"常数 kSigmaNormal、SPV 里没有 g_metalrough，与基线产物逐字节相同；交付臂 = 默认枚："
 			"σ_eff = kSigmaNormal + r⁴，r = 中心格 gbuffer_metalrough.g。这一格不是 push 位："
@@ -474,7 +474,7 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 			names.len.empty() ? fmt::format(" / g_len 别名 g_m1（{}，门关不读）", names.m1)
 			                  : fmt::format(" / len {}", names.len),
 			stage.outName, outSlot, outAlphaViewZ, copyOnly,
-			static_cast<uint32_t>(kRtgiNrdAtrousRounds), lumaSigmaCalibrated,
+			static_cast<uint32_t>(kRtgiDenoiseAtrousRounds), lumaSigmaCalibrated,
 			atrousSpvPath(splitTail), denoise->value.sigmaLuma);
 }
 
@@ -496,7 +496,7 @@ void RtgiAtrous::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/
 		// 输出的 `.a` 写什么（构造期已定，见 `outAlphaViewZ` 成员）：门开档第 0 轮透传 viewZ，
 		// 因为那一轮的输出 = 下一帧 temporal 的颜色历史（递归，机制规格 §2）；其余恒 0 = 常数 1.0。
 		.outAlphaViewZ = outAlphaViewZ,
-		// M3：拷贝档（legacy 尾与门开档前 kRtgiNrdAtrousRounds 轮恒 0 = 正常滤波）。
+		// M3：拷贝档（legacy 尾与门开档前 kRtgiDenoiseAtrousRounds 轮恒 0 = 正常滤波）。
 		.copyOnly = copyOnly,
 		// σ_l 的尺度档（legacy 尾与出厂档恒 0 = 尺度 1.0；门开档吃逐像素 1/√A）。
 		.lumaSigmaCalibrated = lumaSigmaCalibrated,
@@ -517,7 +517,7 @@ void RtgiAtrous::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/
 
 RtgiUpsample::RtgiUpsample(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, uint32_t depthSlot, uint32_t normalSlot, uint32_t metalroughSlot,
-	vk::Extent2D renderExtent, bool enabled, bool nrdShape, bool splitTail) {
+	vk::Extent2D renderExtent, bool enabled, bool denoiseShape, bool splitTail) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），与同模块另三个类逐字同一条
 	// 构造性保证（出厂四枚截图锚的前提，不是"建了但旁路"）。
 	if (!enabled)
@@ -534,15 +534,15 @@ RtgiUpsample::RtgiUpsample(DeviceContext& device, Resources& resources,
 	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
 
 	// ── 输入：半分辨率 `rtgi_diffuse`（第 3 轮 à-trous 输出）──
-	// 🔴 读哪张 = 构造参数 `nrdShape` 单点决定（开 = unpack 刚抄出来的 `rtgi_nrd_diffuse`），
+	// 🔴 读哪张 = 构造参数 `denoiseShape` 单点决定（开 = unpack 刚抄出来的 `rtgi_denoise_diffuse`），
 	// 与图侧 `appendRtgiDenoiseTail` 给本 pass 挂的那条输入边**同源**（理由逐字同 `RtgiAtrous`
 	// 那条：图边与描述符是两条独立的路，各写一份迟早漂）。
-	const auto diffuseSlot = nrdShape
-		? ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiNrdDiffuseName)
+	const auto diffuseSlot = denoiseShape
+		? ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiDenoiseDiffuseName)
 		: ensureRtgiDiffuseSlot(rtCache, renderExtent);
 	if (!diffuseSlot)
 		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}",
-			nrdShape ? kRtgiNrdDiffuseName : kRtgiDiffuseName,
+			denoiseShape ? kRtgiDenoiseDiffuseName : kRtgiDiffuseName,
 			diffuseSlot.error().describe()));
 
 	// ── 输出：全分辨率 `rtgi_diffuse_full`（采样槽留给消费者，storage 槽给 g_out）──
@@ -578,7 +578,7 @@ RtgiUpsample::RtgiUpsample(DeviceContext& device, Resources& resources,
 			"σ_eff = 0.1 + r⁴，r = 查询像素的 gbuffer_metalrough.g = 三轮 à-trous 那枚决定点的"
 			"同一个自变量））",
 			fullExtent.width, fullExtent.height, halfExtent.width, halfExtent.height,
-			nrdShape ? kRtgiNrdDiffuseName : kRtgiDiffuseName, outSlot,
+			denoiseShape ? kRtgiDenoiseDiffuseName : kRtgiDiffuseName, outSlot,
 			upsampleSpvPath(splitTail));
 }
 

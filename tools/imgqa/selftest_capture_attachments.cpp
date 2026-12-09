@@ -67,7 +67,7 @@ std::string stateJson(const std::vector<std::string>& names, const std::vector<s
     return R"({"frame":256,"capabilities":{"attachments":[)" + items + "]}}";
 }
 
-/// 编译图 = 出厂尾（nrd_shape）臂实际有的那几枚（实机 `/state` 的形状，不是猜的）。
+/// 编译图 = 出厂尾（denoise_shape）臂实际有的那几枚（实机 `/state` 的形状，不是猜的）。
 std::vector<GraphAttachmentInfo> tailGraph()
 {
     return parseStateAttachments(stateJson({ "ao", "gbuffer_position", "gbuffer_normal",
@@ -83,7 +83,7 @@ std::vector<GraphAttachmentInfo> partialGraph()
 {
     return parseStateAttachments(stateJson({ "ao", "gbuffer_position", "gbuffer_normal",
                                                  "rtgi_fixed", "rtgi_fixed2", "rtgi_diffuse_full",
-                                                 "rtgi_nrd_radiance" },
+                                                 "rtgi_denoise_radiance" },
         { "r8_unorm", "rgba32_sfloat", "rg16_snorm", "rgba16_sfloat", "rgba32_sfloat",
             "rgba16_sfloat", "rgba16_sfloat" }));
 }
@@ -152,21 +152,21 @@ void checkPlanDefaultTiers(Checker& c)
 void checkPlanExplicitFailures(Checker& c)
 {
     // 🔴 点过名的缺 = 抛。三种「点过名」分开钉：`--tiers` 整张换掉、`--tiers` 里点名本图没有
-    //    的 `rtgi_nrd_radiance`、`--attachments` 追加 —— 静默少采一枚 = 出一张看着完整的表。
+    //    的 `rtgi_denoise_radiance`、`--attachments` 追加 —— 静默少采一枚 = 出一张看着完整的表。
     c.chk("`--tiers` 点名的档图里没有 = 抛（给了名单 = 每一枚都算点过名，少一枚就不出表）",
         throwsStd([&] { (void)planCaptureAttachments(
                             { "rtgi_fixed", "rtgi_diffuse" }, {}, partialGraph()); }));
-    c.chk("`--attachments` 点名本图没有的 `rtgi_nrd_radiance` = 抛（给了名字就算点过名）",
+    c.chk("`--attachments` 点名本图没有的 `rtgi_denoise_radiance` = 抛（给了名字就算点过名）",
         throwsStd([&] {
-            (void)planCaptureAttachments({}, { "rtgi_nrd_radiance" }, tailGraph());
+            (void)planCaptureAttachments({}, { "rtgi_denoise_radiance" }, tailGraph());
         }));
     c.chk("抛出的文案点名「是哪一枚」+「该去哪问」（不写死一张门表，给的是指向）",
         [&] {
             try {
-                (void)planCaptureAttachments({}, { "rtgi_nrd_radiance" }, tailGraph());
+                (void)planCaptureAttachments({}, { "rtgi_denoise_radiance" }, tailGraph());
             } catch (const std::exception& e) {
                 const std::string msg = e.what();
-                return msg.find("rtgi_nrd_radiance") != std::string::npos
+                return msg.find("rtgi_denoise_radiance") != std::string::npos
                     && msg.find("capabilities.attachments") != std::string::npos;
             }
             return false;

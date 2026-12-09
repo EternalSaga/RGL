@@ -260,7 +260,7 @@ TEST_CASE("rtgi_atrous 的 binding 名→号：RtgiAtrous 三个实例烘映射�
 	//  · `g_m1` = 0 与 `g_prev` = 4 在 round 0 **同槽不同名**（都指 accum 的采样描述符，节点体
 	//    映射表兑现）——本表只钉"shader 侧声明了 7 枚、号各是什么"，同槽是装配事实不是布局事实。
 	//    2026-11-16 起 `g_len` = 6 也是同槽事实的另一例：**门关**档它恒与 `g_m1` 同槽（那一档
-	//    根本没有 `rtgi_nrd_len` 这张图），门开档才各指各的（判点见 test_restir_gi 的 σ_l 锚 ①）。
+	//    根本没有 `rtgi_denoise_len` 这张图），门开档才各指各的（判点见 test_restir_gi 的 σ_l 锚 ①）。
 	// 反向半边：scene 随 import 声明的 22/27/30 等**未被引用**（octDecode 是纯函数）⟹ 不进
 	// SPV、产品侧不烘 mapping（同其余节点体那条纪律；表里有名字 ≠ 必须映射）。
 	// 2026-11-19 噪点批多第 8 键 `g_metalrough` = 7（中心格粗糙度 → 共享核法向门 σ_eff）。
@@ -306,19 +306,19 @@ TEST_CASE("rtgi_upsample 的 binding 名→号：RtgiUpsample 烘映射吃的就
 	CHECK(resolveComputeBinding("rtgi_upsample.comp.slang", "g_prev").has_value() == false);
 }
 
-TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 15 键，四张输出与四张输入**同序**") {
-	// 判据本体 = `rtgi_nrd_impl.cppm` 里 `RtgiNrdPack` / `RtgiNrdTemporal` 的那两张 bindings 列表。
+TEST_CASE("rtgi_denoise_pack / rtgi_denoise_temporal 的绑定面：22 键 / 15 键，四张输出与四张输入**同序**") {
+	// 判据本体 = `rtgi_denoise_impl.cppm` 里 `RtgiDenoisePack` / `RtgiDenoiseTemporal` 的那两张 bindings 列表。
 	// 🔴 为什么本刀要新加这一条（而不是只把上面的枚数从 28 改成 29）：pack 的映射键从第一刀的
 	//   2 个涨到 16 个（第四刀 g_velocity、P1 g_hitdist、P2a 两枚、**P3 两枚 + sceneTaa**），
 	//   temporal 涨到 14 个（第六刀 g_historyLen / g_outLen，M2 加 g_historyFast / g_outFast，
 	//   **P3 加 g_viewZ**），而**节点体是按名字查接口表烘 mapping 的**——名字漂了
 	//   只在门开时启动期抛（要真设备、且默认门关根本走不到）。这里不跑 GPU 就能抓到。
 	// 🔴 本用例的**独有**判据 = pack 的四张输出与 temporal 的四张输入**同序同名位**：
-	//   `kRtgiNrdPackOutputNames` 那张表同时喂 pack 的 storage 槽与 temporal 的 sampled 槽，
+	//   `kRtgiDenoisePackOutputNames` 那张表同时喂 pack 的 storage 槽与 temporal 的 sampled 槽，
 	//   而 shader 侧的 binding 号是**各自独立声明**的。shader 里把 guides1 与 motion 的号对调
 	//   （C++ 侧两张表都照旧、图侧也照旧）⟹ 只有这里会红，而现场是"roughness 通道当法向用"
 	//   这种画面能动、没人说话的错。
-	const auto pack = computeBindings("rtgi_nrd_pack.comp.slang");
+	const auto pack = computeBindings("rtgi_denoise_pack.comp.slang");
 	// 23 条 = 15 条真资源（第四刀加了 g_velocity、P1 加了 g_hitdist、P2a 第 2 步加了
 	// g_specular / g_outRadianceSpec、**P3 加了 g_outViewZ / g_history**、**P4a 加了
 	// g_outWetWeight**）+ `import scene` 带出的 8 段 ConstantBuffer
@@ -342,7 +342,7 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 15 键，�
 		{"sceneHeader", 22}}};
 	for (const auto& [name, number] : wantPack) {
 		const auto it = std::ranges::find(pack, name, &RgComputeBinding::name);
-		REQUIRE_MESSAGE(it != pack.end(), "rtgi_nrd_pack 缺 binding 名：" << name);
+		REQUIRE_MESSAGE(it != pack.end(), "rtgi_denoise_pack 缺 binding 名：" << name);
 		CHECK(it->binding == number);
 	}
 	// 读写方向：四张 out 是写、四张输入是读。方向错 = 图侧 barrier 发射错（VVL 会响，
@@ -373,12 +373,12 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 15 键，�
 	// 🔴 反向半边：第一刀那个**单数**的 `g_out` 不许回来。它回来了而 C++ 侧仍按四张烘 ⟹
 	//   启动期抛"binding 名 'g_outRadiance' 不在接口表里"（响亮）；反过来 shader 留着 g_out 而
 	//   又新加四张，就是两条写者打同一张图（不响亮）。这条钉的是"本刀的声明面只有一种形态"。
-	CHECK(resolveComputeBinding("rtgi_nrd_pack.comp.slang", "g_out").has_value() == false);
+	CHECK(resolveComputeBinding("rtgi_denoise_pack.comp.slang", "g_out").has_value() == false);
 
 	// ── temporal：15 条（第三刀起 6/7/8 = 二阶矩、第六刀起 9/10 = 慢历史帧数、
 	//    M2 起 11/12 = 快历史、P3 起 13 = 本帧线性视深、**债-215 起 14 = 上一帧法向**）、
 	//    **不 import scene** ──
-	const auto tmp = computeBindings("rtgi_nrd_temporal.comp.slang");
+	const auto tmp = computeBindings("rtgi_denoise_temporal.comp.slang");
 	REQUIRE(tmp.size() == 15);
 	const std::array<std::pair<std::string_view, uint32_t>, 15> wantTemporal{{
 		{"g_radiance", 0}, {"g_guides0", 1}, {"g_guides1", 2}, {"g_motion", 3},
@@ -392,11 +392,11 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 15 键，�
 		// P3 新增一枚：pack 交过来的**本帧线性视深**（分通道档的两条深度判据 + 历史 `.a` 的载荷）。
 		// 号排在全部既有条目**之后**，同 pack 那两条的依据：旧号位一格不许动。
 		{"g_viewZ", 13},
-		// 债-215：上一帧法向快照（rtgi_nrd_guides1_hist），历史侧去遮挡判据读它。
+		// 债-215：上一帧法向快照（rtgi_denoise_guides1_hist），历史侧去遮挡判据读它。
 		{"g_historyNormals", 14}}};
 	for (const auto& [name, number] : wantTemporal) {
 		const auto it = std::ranges::find(tmp, name, &RgComputeBinding::name);
-		REQUIRE_MESSAGE(it != tmp.end(), "rtgi_nrd_temporal 缺 binding 名：" << name);
+		REQUIRE_MESSAGE(it != tmp.end(), "rtgi_denoise_temporal 缺 binding 名：" << name);
 		CHECK(it->binding == number);
 	}
 	// 🔴 与 pack 的四张输出**同序**（0..3 ↔ 4..7 的相对次序一致）：这条就是上面说的那个对调洞。
@@ -418,7 +418,7 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 15 键，�
 		return n == "sceneHeader" || n == "sceneTaa" || n == "rtgiParams";
 	};
 	for (const auto& e : tmp)
-		CHECK_MESSAGE(!isSceneSegment(e.name), "rtgi_nrd_temporal 不该 import scene：" << e.name);
+		CHECK_MESSAGE(!isSceneSegment(e.name), "rtgi_denoise_temporal 不该 import scene：" << e.name);
 	// 历史是**读**、accum 是**写**（对调 = 图侧 barrier 反了 + 帧末 commit 写一张没人读的图）。
 	// ⚠ 先落局部量再比：doctest 的 CHECK 吃不下 `find(...)->member` 这种形态（"Expression Too
 	//   Complex"），而把它写成三元/函数调用只是把判据写得更难读，不值得。
@@ -483,7 +483,7 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 15 键，�
 	CHECK(writableCount == 4);
 	// 🔴 四条历史**成对存在**（hist / hist2 / hist_len / hist_fast）：shader 里两条矩与两条帧数
 	//   计数共用同一个 `if` 块，少一张历史就没有可混的东西。节点体那侧的换代判据按
-	//   `kRtgiNrdHistNames` **四**枚一起读，这张表少一条就是启动期"binding 名不在接口表里"（响亮）
+	//   `kRtgiDenoiseHistNames` **四**枚一起读，这张表少一条就是启动期"binding 名不在接口表里"（响亮）
 	//   —— 这条钉的是"别只加一条"（M2 只加一条 = 有界来源但没有跨帧存档，界每帧重算）。
 	// ⚠ 判据吃的是**名字集合**而不是"以 g_history 开头计数"：后者会把 `g_historyFast` 记成一枚
 	//   而漏掉 `g_outFast`，两枚本来就一个读一个写，不是一套。
@@ -840,9 +840,9 @@ TEST_CASE("computeShaderKey 认得 rgl_shader_defined 的变体后缀（B′ 两
 		== "meshlet.mesh.slang");
 	// 🔴 反向半边（规则的边界）：**stem 里的下划线不许被切**——它们在最后一个 `.` 之前。
 	//   这条不钉住的话，"切后缀"很容易被人写成"切第一个 `_`"，那会把
-	//   `rtgi_nrd_temporal` 切成 `rtgi`（查不到表 = 启动炸）而 `shadow_meshlet.mesh` 切错方向。
-	CHECK(computeShaderKey("generated_shaders/rtgi_nrd_temporal.comp.spv")
-		== "rtgi_nrd_temporal.comp.slang");
+	//   `rtgi_denoise_temporal` 切成 `rtgi`（查不到表 = 启动炸）而 `shadow_meshlet.mesh` 切错方向。
+	CHECK(computeShaderKey("generated_shaders/rtgi_denoise_temporal.comp.spv")
+		== "rtgi_denoise_temporal.comp.slang");
 	CHECK(computeShaderKey("generated_shaders/shadow_meshlet.mesh.spv")
 		== "shadow_meshlet.mesh.slang");
 	// 段首就是 `_` = stage 被切空 ⟹ **不切**，照原样交给"不在表里"那条报错去点名（可归因）。

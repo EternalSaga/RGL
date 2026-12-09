@@ -112,7 +112,7 @@ SP `squarepatch`（= `/home/robin/program/nrd_run/poseW`，§6.1.0.20/22 量湿�
 位姿真相源 = `tools/imgqa/temporal_residual.h::kBistroCams` + 上面那份 poseW manifest；
 本批按「只留一份换算」做了 `poses/{K}_{base,x100}/manifest.json`（脚本
 `poses/gen_poses.py`，base = 原值、x100 = ×100），四机位 × 两臂（`delivery` 出厂尾关 /
-`tail` 尾开 = `restir`+`nrd_shape`）× {静态 256+交付图, 自动档 dolly hops=5(11 行),
+`tail` 尾开 = `restir`+`denoise_shape`）× {静态 256+交付图, 自动档 dolly hops=5(11 行),
 同阶梯地板臂 `--step 1e-11`}，dolly 表一律带 `--floor-json`。
 
 ### 6.1 常数审计表

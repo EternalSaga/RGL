@@ -15,11 +15,11 @@ return {
         strength = 0.0,
     },
     -- 2026-11-22：ReSTIR/NRD 出厂默认翻成 true 后本靶启动即失败（restir 蕴含 realtime、
-    -- nrd_split_tail 蕴含 restir 与 nrd_shape，而本靶内建图没有实时链）。闭式解本来就是
+    -- denoise_split_tail 蕴含 restir 与 denoise_shape，而本靶内建图没有实时链）。闭式解本来就是
     -- RTGI 关态，显式钉回 62b22322 翻转前的三枚默认值（wet_spec_filter 那枚键已随
     -- 债-204 摘链删除，无需再钉）。
     rtgi = {
-        nrd_shape = false,
-        nrd_split_tail = false,
+        denoise_shape = false,
+        denoise_split_tail = false,
     },
 }

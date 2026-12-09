@@ -1413,8 +1413,8 @@ export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& d
 	Swapchain& swapchain, const std::optional<std::array<uint32_t, 5>>& gbSlots,
 	RGL::RtgiBake* rtgiBake, uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 	uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
-	uint32_t rtgiRestirHistory, bool rtgiNrdShape,
-	bool rtgiNrdSplitTail,
+	uint32_t rtgiRestirHistory, bool rtgiDenoiseShape,
+	bool rtgiDenoiseSplitTail,
 	std::shared_ptr<RtgiDenoiseLive> rtgiDenoise,
 	std::shared_ptr<RestirHistoryLive> restirWindowLive);
 
@@ -1482,19 +1482,19 @@ export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& devi
  *                 0..20）。透给 `RtgiRestirTemporal` 的 push。🔴 合法域判点在**那个构造函数**
  *                 （唯一消费点），本函数与配置层都不校验；shader 里那个 `kMaxHistoryLength`
  *                 常量已删 ⟹ 这条路径是那个值的唯一来源。
- * @param rtgiNrdShape **NRD 形状去噪尾**门（`rtgi.nrd_shape`，默认 false）。透给
- *                 `assembleRtgiTrace`，决定它要不要登记 `rtgi_nrd_pack` / `rtgi_nrd_temporal` /
- *                 `rtgi_nrd_unpack` 三条节点体、以及 `RtgiAtrous` 的 `g_m1` 与 `RtgiUpsample` 的
- *                 `g_diffuse` 绑旧图还是绑那两张 nrd 新图（m1 从第二刀起绑 **`rtgi_nrd_accum`**
+ * @param rtgiDenoiseShape **denoise 形状去噪尾**门（`rtgi.denoise_shape`，默认 false）。透给
+ *                 `assembleRtgiTrace`，决定它要不要登记 `rtgi_denoise_pack` / `rtgi_denoise_temporal` /
+ *                 `rtgi_denoise_unpack` 三条节点体、以及 `RtgiAtrous` 的 `g_m1` 与 `RtgiUpsample` 的
+ *                 `g_diffuse` 绑旧图还是绑那两张 denoise 新图（m1 从第二刀起绑 **`rtgi_denoise_accum`**
  *                 = temporal 的输出）。🔴 与图侧 `planRtgiTrace` 的第五个入参同源（配置
  *                 一处取）：注册与插 pass 不同源 = 图里有 pass 而注册表空 = 执行器构造期 throw；
-	 * @param rtgiNrdSplitTail 门 `rtgi.nrd_split_tail`（P2a 自研尾分通道档，默认 false）。透给
+	 * @param rtgiDenoiseSplitTail 门 `rtgi.denoise_split_tail`（P2a 自研尾分通道档，默认 false）。透给
 	 *                 `assembleRtgiTrace` → `RtgiRestirResolve` 的 push 位与 `rtgi_fixed_variance`
 	 *                 的领槽判点。🔴 与图侧 `planRtgiTrace` 的末实参**同一个配置源**。
-	 *                 蕴含 `rtgi.realtime && nrd_shape`，判点在 `main_graph.cppm`
+	 *                 蕴含 `rtgi.realtime && denoise_shape`，判点在 `main_graph.cppm`
 	 *                 的 `computeFeatureActivation`（跑在本函数之前），本函数不重复判。
  *                 绑槽不同源 = 描述符指一张图而 barrier 布局按另一张图转。蕴含判据
- *                 （`nrd_shape` 而 `rtgi.realtime` 关）在 `computeFeatureActivation` 已拒过，本函数不重复判。
+ *                 （`denoise_shape` 而 `rtgi.realtime` 关）在 `computeFeatureActivation` 已拒过，本函数不重复判。
  * @param rtaoTlasSlot `ao.mode = "rtao"` 的 TLAS 堆槽（透给 `assembleHdrAoChain` 选 AO 通道：
  *                 有值 = 建 `rtao` 条目，nullopt = 建 `ao`（SSAO）条目，逐位不变）。来源唯一 =
  *                 `RtgiBake::traceSlots()->tlas`，判点 = `rtaoTlasSlotOrThrow`（蕴含关系不满足
@@ -1518,7 +1518,7 @@ export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& devi
  * @param rtgiDenoise 降噪尾的九枚可热载调参（`configs/runtime.lua` 的 `rtgi.denoise` 块，
  *                 `configs.runtime.rtgiDenoise` 原样透传）= **起跑那一刻的快照**。本函数把它装进
  *                 `RtgiDenoiseLive` 活值载体（唯一实例）→ emplace 进 `registry.ctx()` → 把那个
- *                 shared_ptr 透给 `assembleRtgiTrace`，它再分给 `RtgiNrdTemporal`（帽子两枚 + γ）
+ *                 shared_ptr 透给 `assembleRtgiTrace`，它再分给 `RtgiDenoiseTemporal`（帽子两枚 + γ）
  *                 与 `RtgiAtrous`（σ_l 的 K）。此后**权威值是那份活值**（热载写它、两条尾每帧读它），
  *                 本参数只负责给它的初值 ⟹ ctx 与节点体之间不可能出现两份真相。
  *                 🔴 **不是图门**：不新增 pass、不新增附件、不改任何槽号 ⟹ 本函数不为它做任何
@@ -1544,7 +1544,7 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 uint32_t rtgiRestirSpatialSamples = 2u,
 									 float rtgiRestirSpatialRadius = 32.0f,
 									 uint32_t rtgiRestirHistory = 0u,
-									 bool rtgiNrdShape = false,
+									 bool rtgiDenoiseShape = false,
 									 const RtgiDiModeConfig& diMode = {},
 									 std::optional<uint32_t> rtaoTlasSlot = {},
 									 const PostBakeTlasSlots& postBakeSlots = {},
@@ -1555,7 +1555,7 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 //    **不是**"可以省略本参数"：唯一调用点必须显式传
 									 //    `configs.runtime.rtgiDenoise`，省略 = 量的是默认档。
 									 RtgiDenoiseTuning rtgiDenoise = {},
-									 bool rtgiNrdSplitTail = false,
+									 bool rtgiDenoiseSplitTail = false,
 								 // S4b-3b：`meshlet_cull` 节点体的服务来源（来自 meshletAssembly）。
 								 // 🔴 排在默认值尾巴之后，唯一调用点必须显式传；所有权仍在装配层，
 								 // 这里只用它注册 bodyOwned 节点体，Renderer 不持该指针。
@@ -1574,7 +1574,7 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
  *     涉及 basis 状态语义，重启生效）
  *   · runtime.lua → **只有 `rtgi.denoise` 那九枚**（2026-11-17 加，扫参不重启）。写的是
  *     `registry.ctx()` 里那个 `shared_ptr<RtgiDenoiseLive>` 的 `value`，消费者每帧现取。
- *     🔴 **只此九枚**：runtime.lua 的其余全部键（各道图门、`nrd_shape`、轮数、`ao.mode`、
+ *     🔴 **只此九枚**：runtime.lua 的其余全部键（各道图门、`denoise_shape`、轮数、`ao.mode`、
  *     `aa`…）改的都是**图形态**，热套 = 描述符与 barrier 按两张不同的图走，只有重启才成立；
  *     日志的措辞因此必须点名"其余键不热载"，否则"runtime.lua 已热载"会被读成整份都生效了。
  *     值域判点仍在解析期（本回调先 `loadRuntimeConfig` 再搬）⟹ 非法档 = 解析失败 = warn +

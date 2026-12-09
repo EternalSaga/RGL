@@ -1086,7 +1086,7 @@ export std::expected<RtgiStorageTarget, Error> ensureRestirStorageSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName);
 
 /**
- * NRD 形状去噪尾（门 `rtgi.nrd_shape`）的**二阶矩档**附件：采样 + storage 槽 + generation。
+ * denoise 形状去噪尾（门 `rtgi.denoise_shape`）的**二阶矩档**附件：采样 + storage 槽 + generation。
  *
  * 与 `ensureRestirStorageSlot` 逐字同型——也是 `ensureRtgiMomentSlot` 的按名参数化薄壳
  * （同 `kRtgiMomentFormat`、同半分辨率、同 `rtgiStorageSpec`），**没有新规格**。
@@ -1099,33 +1099,33 @@ export std::expected<RtgiStorageTarget, Error> ensureRestirStorageSlot(
  *
  * 🔴 用途只有三处，且都必须与图声明**同格式**（执行器 `ensureOffscreenAttachments` 的规格
  * 是从图上的 `att.format` 派生的，两侧不一致 `checkSpec` 的项数/规格对账当场报漂移）：
- *  ① `rtgi_nrd_accum2`（temporal 的第二条输出，storageImage=true）；
- *  ② à-trous 的 `g_m2` 两档（门关 `rtgi_fixed2` / 门开 `rtgi_nrd_accum2`）——两档同格式
+ *  ① `rtgi_denoise_accum2`（temporal 的第二条输出，storageImage=true）；
+ *  ② à-trous 的 `g_m2` 两档（门关 `rtgi_fixed2` / 门开 `rtgi_denoise_accum2`）——两档同格式
  *    正是本刀把 accum2 从 rgba16f 改回 rgba32f 的**推论**，节点体因此只需按名领一次槽。
  *  ③ `rtgi_fixed_variance`（P2a 分通道档里 resolve 的第四条输出，同格式同缩放）——它顶掉的
  *    正是 ② 门关档那张 `rtgi_fixed2`，所以复用同一个规格是**构造性**的而不是顺手。
  * @param rtCache      RT 缓存（ensure / heapSlot / storageSlot）
  * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算，不传半尺寸）
- * @param attName      附件名（吃 `kRtgiNrdAccum2Name` / `kRtgiFixed2Name`，不写字面量）
+ * @param attName      附件名（吃 `kRtgiDenoiseAccum2Name` / `kRtgiFixed2Name`，不写字面量）
  * @return 采样槽 + storage 槽 + generation；Error = RT 创建 / 描述符缺失
  */
-export std::expected<RtgiStorageTarget, Error> ensureRtgiNrdMomentSlot(
+export std::expected<RtgiStorageTarget, Error> ensureRtgiDenoiseMomentSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName);
 
 /**
  * 真 NRD 尾的**半分辨率 aux 图**（viewZ / normal+roughness / YCoCg / NRD 输出）的采样 + storage
- * 槽 + generation。与 `ensureRtgiNrdMomentSlot` 同型，只是格式名由调用方给（`kRtgiNrd*Format`）。
+ * 槽 + generation。与 `ensureRtgiDenoiseMomentSlot` 同型，只是格式名由调用方给（`kRtgiDenoise*Format`）。
  *
  * 🔴 格式名必须与图侧附件表的行同值：执行器逐帧装配吃 `att.format`，本函数吃调用方传的
  * `formatName`；两侧漂了 = 启动期按 A 建、逐帧按 B 重建 ⟹ generation 每帧变 ⟹ 历史/AI 判据
- * 恒失效。调用点因此**只准**传 contracts 里的 `kRtgiNrd*Format`，不写字面量。
+ * 恒失效。调用点因此**只准**传 contracts 里的 `kRtgiDenoise*Format`，不写字面量。
  * @param rtCache      RT 缓存
  * @param renderExtent 当前渲染网格（半分辨率由 `resolvedRtExtent` 现算）
- * @param attName      附件名（吃 contracts 里的 `kRtgiNrd*Name`）
- * @param formatName   格式名（吃 contracts 里的 `kRtgiNrd*Format`）
+ * @param attName      附件名（吃 contracts 里的 `kRtgiDenoise*Name`）
+ * @param formatName   格式名（吃 contracts 里的 `kRtgiDenoise*Format`）
  * @return 采样槽 + storage 槽 + generation；Error = RT 创建 / 描述符缺失
  */
-export std::expected<RtgiStorageTarget, Error> ensureRtgiNrdAuxSlot(
+export std::expected<RtgiStorageTarget, Error> ensureRtgiDenoiseAuxSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName,
 	std::string_view formatName);
 

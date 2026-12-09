@@ -286,8 +286,8 @@ HEAD 全局的 `environment/light/exposure/ao` 与 sidecar 的 `scene` 段各自
    覆盖单元」而不是「让仪器自带一份来源」，因为后者等于让量具决定场景长相。
    恢复后的读数 → §6.1 的「env-off 臂」两行。
 7. ~~`qa/configs/rtgi_night/` 起不来~~ ⟹ **已补**（同批顺手做）：给 `qa/configs/rtgi_night/runtime.lua`
-   显式写了 `rtgi.nrd_split_tail = false` 与 `rtgi.denoise.wet_spec_filter = false`（后者蕴含前者），
-   该盒的 `restir` / `nrd_shape` 保持关、没翻别的开关。**归因**：这是**既有**不一致、与本批无关——
+   显式写了 `rtgi.denoise_split_tail = false` 与 `rtgi.denoise.wet_spec_filter = false`（后者蕴含前者），
+   该盒的 `restir` / `denoise_shape` 保持关、没翻别的开关。**归因**：这是**既有**不一致、与本批无关——
    那两枚键的交付默认 2026-11-19 才翻成 `true`，而这份 QA 配置是更早从 `configs/runtime.lua` 抄的
    副本、没跟着补键；失败发生在 `compileRenderGraph` 的门自检阶段（早于资产装载），与场景默认无关。
    现在这份配置直接跑通（读数 → §6.1）。

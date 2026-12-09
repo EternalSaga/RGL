@@ -20,11 +20,11 @@ return {
     wet = {
         strength = 0.0,
     },
-    -- 2026-11-22：62b22322 把 nrd_shape/nrd_split_tail 翻成出厂 true，而本靶图里
-    -- 没有实时链（nrd_shape 蕴含 realtime，默认 false）⟹ 不钉就启动即失败。两枚显式关回
+    -- 2026-11-22：62b22322 把 denoise_shape/denoise_split_tail 翻成出厂 true，而本靶图里
+    -- 没有实时链（denoise_shape 蕴含 realtime，默认 false）⟹ 不钉就启动即失败。两枚显式关回
     -- 翻转前的值 = 本目录自己的选择，不改交付默认（同 proc_scene/proc_physics）。
     rtgi = {
-        nrd_shape = false,
-        nrd_split_tail = false,
+        denoise_shape = false,
+        denoise_split_tail = false,
     },
 }

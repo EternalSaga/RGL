@@ -430,31 +430,31 @@ return {
         --   合法域判点在唯一消费点 `RtgiRestirTemporal`（非法 = 拒启动并点名），配置层不校验。
         -- 全文 → runtime_config.cppm `rtgiRestirHistory` 声明处。
         restir_history = 8,
-        -- RTGI **NRD 形状去噪尾**门（默认 **false** = 门关）。
-        -- 🔴 本门**不链 NRD**、仓内也没有 NRD SDK：它承载的是把去噪尾改成 NRD 形状的**输入/输出
-        --   契约**——`rtgi_nrd_pack` 在 à-trous 前把 rtgi_fixed 抄成 rtgi_nrd_radiance（`.w` 是
-        --   **假 hitDist** 0.5，只为通道占位），`rtgi_nrd_unpack` 在它之后把 rtgi_diffuse 逐字节
-        --   抄成 rtgi_nrd_diffuse。语义/通道的单一来源 = shaders/rtgi_nrd_shape.slang（那份文件头
+        -- RTGI **denoise 形状去噪尾**门（默认 **false** = 门关）。
+        -- 🔴 本门**不链 NRD**、仓内也没有 NRD SDK：它承载的是把去噪尾改成 denoise 形状的**输入/输出
+        --   契约**——`rtgi_denoise_pack` 在 à-trous 前把 rtgi_fixed 抄成 rtgi_denoise_radiance（`.w` 是
+        --   **假 hitDist** 0.5，只为通道占位），`rtgi_denoise_unpack` 在它之后把 rtgi_diffuse 逐字节
+        --   抄成 rtgi_denoise_diffuse。语义/通道的单一来源 = shaders/rtgi_denoise_shape.slang（那份文件头
         --   逐条写着我们和 NRD v4.18 真实 ABI 还差哪些，别把这里的 float4 当它的 ABI）。
         -- 为什么先做两条**恒等** pass：要验的第一件事是"换图不换数值"，判据 = 把 à-trous/upsample
         --   的输入切到新图之后**不接滤波时逐位不变**。真滤波器是后面几刀，届时它有自己的画质判据。
         -- 🔴 蕴含 `rtgi.realtime`（几条 pass 夹的是 ReSTIR 生产段的去噪尾），判点在图侧
         --   `decorateRtgiTraceOrThrow`，不满足 = 启动期硬失败并点名，不静默回落。
         -- 门关 = 旧 à-trous 尾**逐位不变**（装饰器既不落两张新附件也不插两条 pass，节点体也不注册）。
-        -- 全文 → runtime_config.cppm `rtgiNrdShape` 声明处。
-        nrd_shape = false,
-        -- 自研去噪尾的**分通道档**（出厂默认 true，2026-11-19 随 restir/nrd_shape 一起转）。
-        -- 本盒**显式关掉**：🔴 它蕴含 `rtgi.restir` **且** `rtgi.nrd_shape`（判点 =
+        -- 全文 → runtime_config.cppm `rtgiDenoiseShape` 声明处。
+        denoise_shape = false,
+        -- 自研去噪尾的**分通道档**（出厂默认 true，2026-11-19 随 restir/denoise_shape 一起转）。
+        -- 本盒**显式关掉**：🔴 它蕴含 `rtgi.restir` **且** `rtgi.denoise_shape`（判点 =
         --   `decorateRtgiTraceOrThrow`，不满足 = 启动期硬失败并点名）。本盒把那两枚关着做夜景
         --   对照，缺这一行就会吃到出厂默认 true 而**整个配置起不来**（实测报错 →
         --   docs/场景配置下沉_plan.md §7 第 7 条）。关掉 = 回到 2026-11-19 之前该盒的形态。
-        nrd_split_tail = false,
+        denoise_split_tail = false,
         -- （P4a 的 `denoise.wet_spec_filter` 键已随债-204 删除；本盒 split_tail 关着即可。）
         -- ReSTIR DI 子系统的门（Stage 2 = **独立 DI 灯 buffer**，容量 16 覆盖 bistro 12 盏；默认
         -- **false**）。门关 = 不分配 buffer / 不领槽 / 不写 descriptor（构造性保证）。
         -- 🔴 四条 pass（initial / temporal / spatial / final）**已接图**（门开 = 全链跑并写
         --   `rtgi_di_out`）；**没有消费者的是输出 `rtgi_di_out`**：它不写 `rtgi_fixed`、不进 GI
-        --   的任何附件，也不参与成片链（见 rgl/frame/rtgi_di.cppm 文件头）。它不蕴含 rtgi.realtime / nrd。
+        --   的任何附件，也不参与成片链（见 rgl/frame/rtgi_di.cppm 文件头）。它不蕴含 rtgi.realtime / denoise。
         -- 前向 kMaxLights = 8 与 scene data 布局一个字节都不改。全文 → docs/restir_di_plan.md。
         di = false,
         -- RTGI **逐帧 refit TLAS** 门（拍板 ⑥ 的一小步，默认 false = 门关）：开 = 每帧在帧首段

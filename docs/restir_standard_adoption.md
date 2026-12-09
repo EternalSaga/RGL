@@ -1,5 +1,6 @@
 # ReSTIR GI 标准实现接入（对账 / 验收）
 
+> 术语注（2026-12-09）：本仓自研去噪尾的实现名已从 `nrd` 改为 `denoise`。本文提及的 `NRD` / `nrd_*` 是外部参考算法名或历史记录（vendor 路径已于 2026-11-20 删除），不是现行实现名。
 ## 0.5 接续点（2026-11-12；新会话 / 上下文压缩后先读）
 
 > 这一节只回答“现在在哪、下一步做什么、哪些结论别再重推”。逐格读数 → §3/§6；偏差 → §2；
@@ -25,7 +26,7 @@
     `c479d8e` Stage 2 独立灯 buffer 16 槽、`eb53714` Stage 3a initial sampling、
     `6166c81` Stage 3b reservoir + final shading、`876e9f4` Stage 4a temporal reuse、
     `505a8ca` Stage 4b spatial + final visibility。
-  - 细节与逐项偏差 → `docs/nrd_shape_plan.md` §0.5 / §2.6（NRD）、
+  - 细节与逐项偏差 → `docs/denoise_shape_plan.md` §0.5 / §2.6（NRD）、
     `docs/restir_di_plan.md` §4（DI）；本文件只保留 ReSTIR 主线与路由。
 - 配置层已从 sol2 迁到姊妹项目的 `lua_cpp`（merge `5dd3d9a`，子模块 `third_party/lua_cpp`）；
   新克隆后先 `git submodule update --init --recursive`。
@@ -139,7 +140,7 @@
    静态 64 帧（doorframe 用户机位）：p99 **0.4737**、低频 max **0.5507**、p99.9 **3.1494**、
    相邻帧 **0.0130**、mean **124.29**（自研 1.5509 / 1.0119 / 4.8437 / 0.0610 / 125.750）。
    🔴 **不是最终接入**：半分辨率 NRD 输出用全分辨率 albedo remod，窗框/材质边缘有暗斑
-   （p99.9 3.15）；confidence 仍未接；默认路径仍是自研 à-trous 尾。逐项 → `docs/nrd_shape_plan.md`
+   （p99.9 3.15）；confidence 仍未接；默认路径仍是自研 à-trous 尾。逐项 → `docs/denoise_shape_plan.md`
    §0.5 / §2.6。**别把 0.4737 当成“NRD 已调好”**。
 
 11. **门洞 dolly 全屏亮度量具**（2026-11-11，`tools/imgqa/rtgi_dolly*`）：`just imgqa rtgi-dolly`
@@ -294,7 +295,7 @@
      bias correction）→ NRD confidence / full-res。自研 ReSTIR GI 链已到架构边界。
 - **NRD 形状尾不再是暂停，但 confidence 仍要等 DI 完整**：真 NRD 第一版已接（第 10 条），
   仍是**实验门**。⚠ 2026-11-12 的 confidence v1（空间梯度）与 full-res remod 两次尝试均被
-  读数否决、**未落地**（读数与裁决 → `docs/nrd_shape_plan.md` §0.5「2026-11-12 尝试」节）。
+  读数否决、**未落地**（读数与裁决 → `docs/denoise_shape_plan.md` §0.5「2026-11-12 尝试」节）。
   confidence 的根因是它要吃**按灯索引跨帧比较**的梯度；DI Stage 1-4c-2 已有灯索引样本，但
   **Stage 5 还没接进 GI/confidence 的消费面**。先按 `docs/restir_di_plan.md` 把 Stage 5
   走完，再谈 confidence；不要回到空间梯度调 sensitivity，也不要调 NRD 参数。
@@ -515,12 +516,12 @@
   形状相同，但 `pi` 的取值条件（`selected == i`）与 `selfM` 那一项是否配平，值得逐行重算。
   **不要再动半径/样本数/阈值。**
 
-- **NRD 形状契约（2026-11-10）**：先落形状、不链库。`rgl/shaders/rtgi_nrd_shape.slang`
+- **NRD 形状契约（2026-11-10）**：先落形状、不链库。`rgl/shaders/rtgi_denoise_shape.slang`
   落 NRD 语义的纯函数单一来源（normal+roughness / radiance+hitDist / motion / confidence /
   demodulation），`tests/shaders/restir_gi_algebra.comp.slang` 的 op 8..12 做设备端往返，
   `tests/test_restir_gi_algebra.cppm` 新增「NRD 形状契约」用例：**7 case / 456 断言全绿**；
   三条变异（normal 换序 / extent.yx / confidence 去 clamp）全红。真 NRD v4.18 的 ABI、
-  REBLUR/RELAX 选型、descriptor space、许可与假数据表 → `docs/nrd_shape_plan.md`。
+  REBLUR/RELAX 选型、descriptor space、许可与假数据表 → `docs/denoise_shape_plan.md`。
   最小 RELAX-like temporal 已接图（2026-11-10）：pack 产出真 viewZ/normal/roughness；第四刀起
   motion `.xy` 也是真 MV（来源 = `aa=fsr` 或 `rtgi.nrd_shape`，只含相机运动 + 场景自旋，
   无逐物体运动），temporal 把 `.w=0` 当拒绝混历史的否决票。`rtgi_nrd_temporal` 做
@@ -529,9 +530,9 @@
   门关 18/31。
   用户机位 64 帧（门开 vs 门关）：全图 p99 2.106→**0.431**、白墙 p99 0.789→**0.418**、
   全图 W8 0.726→**0.167**、白墙 W8 0.481→**0.146**；均值 −0.404 LSB 已归因（EMA 的显示域
-  分布效应；不是历史拒绝/边缘或 NRD 尾丢能量 → `docs/nrd_shape_plan.md` §6.1.0.3）。
+  分布效应；不是历史拒绝/边缘或 NRD 尾丢能量 → `docs/denoise_shape_plan.md` §6.1.0.3）。
   剩余 = confidence/邻域 clamp；hitDist=0.5、confidence=1、mvZ=0 仍是假数据。
-  移动机位读数（`imgqa rtgi-motion`，无 GT、不判优劣）→ `docs/nrd_shape_plan.md` §6.1.0.1。
+  移动机位读数（`imgqa rtgi-motion`，无 GT、不判优劣）→ `docs/denoise_shape_plan.md` §6.1.0.1。
 
 - **~~boiling filter 接入~~（2026-11-10；**2026-11-13 整条删除**）**：标准默认开 /
   `strength = 0.2`（阈值 41×），
@@ -592,7 +593,7 @@
    viewZ/normal/roughness；假 hitDist/confidence/MV）；**m1 与 m2 已共用同一条 EMA 与同一个 n**
    （第三刀 / 第六刀）。
    下一步 = confidence、邻域 clamp、可变 spatial 半径，再考虑真 NRD；契约、读数与风险 →
-   `docs/nrd_shape_plan.md`。
+   `docs/denoise_shape_plan.md`。
 
 ## 5. 标准自己承认的缺陷（验收基线）
 

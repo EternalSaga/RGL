@@ -248,6 +248,57 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 	}};
 
+	// rtgi_denoise_pack.comp.slang（20 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 20> kComputeBindings_rtgi_denoise_pack_comp_slang{{
+		{"g_fixed", 0, false, true},
+		{"g_depth", 1, false, true},
+		{"g_normal", 2, false, true},
+		{"g_metalrough", 3, false, true},
+		{"g_velocity", 4, false, true},
+		{"g_outRadiance", 5, true, true},
+		{"g_outGuides0", 6, true, true},
+		{"g_outGuides1", 7, true, true},
+		{"g_outMotion", 8, true, true},
+		{"g_hitdist", 9, false, true},
+		{"g_outViewZ", 12, true, true},
+		{"g_history", 13, false, true},
+		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+	}};
+
+	// rtgi_denoise_temporal.comp.slang（15 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 15> kComputeBindings_rtgi_denoise_temporal_comp_slang{{
+		{"g_radiance", 0, false, true},
+		{"g_guides0", 1, false, true},
+		{"g_guides1", 2, false, true},
+		{"g_motion", 3, false, true},
+		{"g_history", 4, false, true},
+		{"g_out", 5, true, true},
+		{"g_moments", 6, false, true},
+		{"g_history2", 7, false, true},
+		{"g_out2", 8, true, true},
+		{"g_historyLen", 9, false, true},
+		{"g_outLen", 10, true, true},
+		{"g_historyFast", 11, false, true},
+		{"g_outFast", 12, true, true},
+		{"g_viewZ", 13, false, true},
+		{"g_historyNormals", 14, false, true},
+	}};
+
+	// rtgi_denoise_unpack.comp.slang（4 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 4> kComputeBindings_rtgi_denoise_unpack_comp_slang{{
+		{"g_diffuse", 0, false, true},
+		{"g_out", 1, true, true},
+		{"g_albedo", 3, false, true},
+		{"g_metalrough", 4, false, true},
+	}};
+
 	// rtgi_di_final.comp.slang（20 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 20> kComputeBindings_rtgi_di_final_comp_slang{{
 		{"g_res0", 0, false, true},
@@ -347,57 +398,6 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 	}};
 
-	// rtgi_nrd_pack.comp.slang（20 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 20> kComputeBindings_rtgi_nrd_pack_comp_slang{{
-		{"g_fixed", 0, false, true},
-		{"g_depth", 1, false, true},
-		{"g_normal", 2, false, true},
-		{"g_metalrough", 3, false, true},
-		{"g_velocity", 4, false, true},
-		{"g_outRadiance", 5, true, true},
-		{"g_outGuides0", 6, true, true},
-		{"g_outGuides1", 7, true, true},
-		{"g_outMotion", 8, true, true},
-		{"g_hitdist", 9, false, true},
-		{"g_outViewZ", 12, true, true},
-		{"g_history", 13, false, true},
-		{"sceneHeader", 22, false, false},
-		{"sceneIrradiance", 27, false, false},
-		{"sceneShadowViewProj", 28, false, false},
-		{"sceneShadowParams", 29, false, false},
-		{"sceneTaa", 30, false, false},
-		{"sceneSsr", 31, false, false},
-		{"sceneWet", 32, false, false},
-		{"rtgiParams", 35, false, false},
-	}};
-
-	// rtgi_nrd_temporal.comp.slang（15 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 15> kComputeBindings_rtgi_nrd_temporal_comp_slang{{
-		{"g_radiance", 0, false, true},
-		{"g_guides0", 1, false, true},
-		{"g_guides1", 2, false, true},
-		{"g_motion", 3, false, true},
-		{"g_history", 4, false, true},
-		{"g_out", 5, true, true},
-		{"g_moments", 6, false, true},
-		{"g_history2", 7, false, true},
-		{"g_out2", 8, true, true},
-		{"g_historyLen", 9, false, true},
-		{"g_outLen", 10, true, true},
-		{"g_historyFast", 11, false, true},
-		{"g_outFast", 12, true, true},
-		{"g_viewZ", 13, false, true},
-		{"g_historyNormals", 14, false, true},
-	}};
-
-	// rtgi_nrd_unpack.comp.slang（4 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 4> kComputeBindings_rtgi_nrd_unpack_comp_slang{{
-		{"g_diffuse", 0, false, true},
-		{"g_out", 1, true, true},
-		{"g_albedo", 3, false, true},
-		{"g_metalrough", 4, false, true},
-	}};
-
 	// rtgi_probe.comp.slang（3 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_rtgi_probe_comp_slang{{
 		{"g_tlas", 0, false, true},
@@ -479,13 +479,13 @@ namespace RGL {
 		{"restir_spatial.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_restir_spatial_comp_slang)},
 		{"restir_temporal.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_restir_temporal_comp_slang)},
 		{"rtgi_atrous.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_atrous_comp_slang)},
+		{"rtgi_denoise_pack.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_denoise_pack_comp_slang)},
+		{"rtgi_denoise_temporal.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_denoise_temporal_comp_slang)},
+		{"rtgi_denoise_unpack.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_denoise_unpack_comp_slang)},
 		{"rtgi_di_final.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_final_comp_slang)},
 		{"rtgi_di_initial.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_initial_comp_slang)},
 		{"rtgi_di_spatial.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_spatial_comp_slang)},
 		{"rtgi_di_temporal.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_temporal_comp_slang)},
-		{"rtgi_nrd_pack.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_pack_comp_slang)},
-		{"rtgi_nrd_temporal.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_temporal_comp_slang)},
-		{"rtgi_nrd_unpack.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_unpack_comp_slang)},
 		{"rtgi_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_probe_comp_slang)},
 		{"rtgi_probe_grid.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_probe_grid_comp_slang)},
 		{"rtgi_surface_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_surface_probe_comp_slang)},

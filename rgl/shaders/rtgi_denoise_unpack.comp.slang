@@ -1,10 +1,10 @@
-// rtgi_nrd_unpack.comp.slang —— NRD 形状去噪尾的**出口 unpack pass**（第一刀恒等拷贝，P2a 第 2 步
+// rtgi_denoise_unpack.comp.slang —— denoise 形状去噪尾的**出口 unpack pass**（第一刀恒等拷贝，P2a 第 2 步
 // 起在分通道档做**重建出射**）。
 //
 // ## 两档语义（一枚 push 位 `splitTail` 单点选择，两枚旗标的互斥由装配前置保证）
 //
 //   · `splitTail == 0`（门关 / 出厂 / 外部臂用另一条 unpack）= **逐字节恒等拷贝**
-//     `rtgi_diffuse` → `rtgi_nrd_diffuse`，一个算术都不加。这条锚的含义见下面「恒等锚点」那节，
+//     `rtgi_diffuse` → `rtgi_denoise_diffuse`，一个算术都不加。这条锚的含义见下面「恒等锚点」那节，
 //     它没变、也不许变（三档逐位不变的验收就挂在它身上）。
 //   · `splitTail == 1`（P2a 自研尾分通道档）= 把 **diffuse 那一路**的 demod 乘回材质、合成一条
 //     **出射** radiance：
@@ -52,7 +52,7 @@
 // 支：三枚锚里门关 `93be0118…` 与 legacy `7dc038e7…` 两次独立进程逐位命中 = 验收）。上面那些重建式
 // 门关档**一次都不进**。任何把重建式挪到门外、或让门关档也读到新绑定的改法，都会把
 // 「不接滤波时逐位不变」这条验收变成恒真 —— 机器判据 = `tests/test_compute_bindings.cppm` 的
-// 绑定面计数 + `tests/test_render_graph.cppm` 的 `rtgi.nrd_split_tail 的门控`（门关档没有那三条
+// 绑定面计数 + `tests/test_render_graph.cppm` 的 `rtgi.denoise_split_tail 的门控`（门关档没有那三条
 // 新输入边）+ 同臂三档的逐位 regress。
 //
 // ## 镜面那一路已经整条摘掉（债-204）
@@ -76,7 +76,7 @@
 // ## 绑定面（本 pass 不 import scene，0..4 段号自由）
 //
 //   0 = `rtgi_diffuse`（半分辨率，RGBA16F，SAMPLED_IMAGE；门关 = 入射 L，门开 = diffuseDemod）
-//   1 = `RWTexture2D<float4>` 输出 `rtgi_nrd_diffuse`（同尺寸同格式，STORAGE usage）
+//   1 = `RWTexture2D<float4>` 输出 `rtgi_denoise_diffuse`（同尺寸同格式，STORAGE usage）
 //   2 = （债-204 删除的 specular 路洞，号位保留不复用）
 //   3 = `gbuffer_albedo`（全分辨率 RGBA，取**块左上**纹素；门关档别名到 g_diffuse）
 //   4 = `gbuffer_metalrough`（全分辨率 RGBA，`.r = metallic`；同上）
@@ -94,18 +94,18 @@
 // 输入只有 push（尺寸 + 档位）与纹理内容，无时钟、无随机设备、无 sampler、无跨帧读取。
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
-/// ⚠ 前四格与 `RtgiNrdPackPush` / `RtgiNrdTemporalPush` 那对尺寸**同形**（半尺寸在前、全尺寸在后），
+/// ⚠ 前四格与 `RtgiDenoisePackPush` / `RtgiDenoiseTemporalPush` 那对尺寸**同形**（半尺寸在前、全尺寸在后），
 ///   但互抄仍要各按自己的字段名填（照 `tests/test_compute_push_layout.cppm` 的钉法）。
 ///   原来那两格 `pad0`/`pad1` 已升成 `fullW`/`fullH` + `splitTail`：文件头那句"接 demodulation 时
 ///   这里是第一格"就是本格的来历（P2a 第 2 步），不是"顺手多两格"——重建式要块左上材质，
 ///   而半→全纹素换算需要全尺寸（越界夹边也用它，逐字同 external_unpack）。
-struct RtgiNrdUnpackPush
+struct RtgiDenoiseUnpackPush
 {
     uint  halfW;  // 输出图宽 = dispatch 覆盖的像素宽（越界守卫）
     uint  halfH;  // 输出图高
     uint  fullW;  // 渲染网格宽（半→全纹素换算 + 材质取点的夹边）
     uint  fullH;  // 渲染网格高
-    /// P2a（门 `rtgi.nrd_split_tail`）：1 = 走"重建出射"那一支；0 = **逐字节恒等拷贝**，
+    /// P2a（门 `rtgi.denoise_split_tail`）：1 = 走"重建出射"那一支；0 = **逐字节恒等拷贝**，
     /// 本位不参与那一支的任何算式（表达式与 P2a 之前逐字同）。
     /// 🔴 唯一决定点 = 装配层那条合取 `splitTailArm`（图侧决定挂不挂那两条材质输入边、节点体决定
     ///   领哪两枚槽、本格决定读不读它们）：**档**与**边**与**描述符**必须同真同假，各判一次
@@ -122,7 +122,7 @@ struct RtgiNrdUnpackPush
 [[vk::binding(3, 0)]] Texture2D<float4> g_albedo;
 [[vk::binding(4, 0)]] Texture2D<float4> g_metalrough;
 
-[[vk::push_constant]] RtgiNrdUnpackPush push;
+[[vk::push_constant]] RtgiDenoiseUnpackPush push;
 
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 

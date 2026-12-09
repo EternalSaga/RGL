@@ -58,12 +58,12 @@ RgCapability allCapabilities() {
 	return capability;
 }
 
-/** S3c：默认 RuntimeConfig 的 restir/nrd 门是开的，造「无 RTGI 图」要显式关成合法组合。 */
+/** S3c：默认 RuntimeConfig 的 restir/denoise 门是开的，造「无 RTGI 图」要显式关成合法组合。 */
 RuntimeConfig baseRuntime() {
 	RuntimeConfig runtime;
 	runtime.rtgiRestirSpatial = false;
-	runtime.rtgiNrdShape = false;
-	runtime.rtgiNrdSplitTail = false;
+	runtime.rtgiDenoiseShape = false;
+	runtime.rtgiDenoiseSplitTail = false;
 	return runtime;
 }
 
@@ -456,7 +456,7 @@ TEST_CASE("velocity_skinned plan 的形状契约（golden）：prepass 紧跟 ve
 	REQUIRE_FALSE(applyPlanned(d, "velocity_skinned").refused());
 
 	// ① 只多一条 pass，且**紧跟** velocity：全屏 pass 先 clear + 写全部像素的相机速度，本 pass
-	//    再 load + 只覆盖蒙皮像素。（它在 nrd_pack 之前这条由 `test_render_graph.cppm` 的
+	//    再 load + 只覆盖蒙皮像素。（它在 denoise_pack 之前这条由 `test_render_graph.cppm` 的
 	//    NRD 尾用例钉——本文件的 base 图没有 pack。）
 	REQUIRE(d.passes.size() == base.passes.size() + 2);
 	const size_t skIdx = indexOfPass(d, kVelocitySkinnedPassName);
@@ -1552,16 +1552,16 @@ TEST_CASE("S2c 特性层：aa=fsr 收集 fsr_upscale，编译后 tonemap 前 dep
 // 组 5：S3c —— 非法选择拒绝 + 目录驱动的次序不变量
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("S3c compileFeatures：nrd_shape 而 realtime 假 = 整份拒绝，base 不动") {
+TEST_CASE("S3c compileFeatures：denoise_shape 而 realtime 假 = 整份拒绝，base 不动") {
 	auto runtime = baseRuntime();
-	runtime.rtgiNrdShape = true;  // 唯一非法项：它蕴含 gi.realtime
+	runtime.rtgiDenoiseShape = true;  // 唯一非法项：它蕴含 gi.realtime
 	const auto fixture = makeFixture(runtime, ShadowConfig{});
 	const auto base = baseGraph();
 	const auto result = compileFeatures(base, fixture.catalog, fixture.state,
 		fixture.capability);
 	REQUIRE(result.refusal.refused());
 	CHECK(result.refusal.code == RgRefusalCode::missingFeature);
-	CHECK(result.refusal.feature == "rtgi.nrd_shape");
+	CHECK(result.refusal.feature == "rtgi.denoise_shape");
 	CHECK(result.refusal.anchor == "gi.realtime");
 	CHECK(result.refusal.message.find("gi.realtime") != std::string::npos);
 	checkSameGraph(base, result.desc);

@@ -279,20 +279,20 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // `restir_temporal` = 生产段的第二条（标准 temporal resampling：重投影 → 圆盘候选表面匹配
 // → Jacobian → target PDF 重加权 → 可见性 → Combine → basic bias correction）。登记理由逐字同
 // 上面那两条；它同样**只在门开时**才在图里。
-// ── NRD 形状去噪尾（门 `rtgi.nrd_shape`，蕴含 `rtgi.realtime`）三条 ──
-// `rtgi_nrd_pack` = 三轮 à-trous **之前**那条入口 pass：读 `rtgi_fixed` + 三张全分辨率
+// ── denoise 形状去噪尾（门 `rtgi.denoise_shape`，蕴含 `rtgi.realtime`）三条 ──
+// `rtgi_denoise_pack` = 三轮 à-trous **之前**那条入口 pass：读 `rtgi_fixed` + 三张全分辨率
 // G-buffer，写**四张**半分辨率图（radiance / guides0 / guides1 / motion）。
-// `rtgi_nrd_temporal`（第二刀新增）= 紧跟 pack 那条**时域累积**：读 pack 的四张 + `rtgi_nrd_hist`，
-// 写 `rtgi_nrd_accum`（à-trous 的 `g_m1` 从本刀起读它）。它是本尾**唯一**有跨帧状态的一环，
-// 帧末那条 `rtgi_nrd_commit` 是 **blit** 档，不进本表（逐字同 taa_commit）。
-// `rtgi_nrd_unpack` = atrous2 之后把 rtgi_diffuse 逐字节抄成 rtgi_nrd_diffuse 的**出口** pass。
+// `rtgi_denoise_temporal`（第二刀新增）= 紧跟 pack 那条**时域累积**：读 pack 的四张 + `rtgi_denoise_hist`，
+// 写 `rtgi_denoise_accum`（à-trous 的 `g_m1` 从本刀起读它）。它是本尾**唯一**有跨帧状态的一环，
+// 帧末那条 `rtgi_denoise_commit` 是 **blit** 档，不进本表（逐字同 taa_commit）。
+// `rtgi_denoise_unpack` = atrous2 之后把 rtgi_diffuse 逐字节抄成 rtgi_denoise_diffuse 的**出口** pass。
 // 登记理由与上面 rtgi 那族逐字相同（按名查、缺条目 = 执行器构造期 throw 点名 state）；同样
 // **只在门开时**才在图里，门关时这三个名字不被任何人查。
 // 🔴 三条各自登记（不并成一条 state）：与 à-trous 那三条同一条判据。
 // ⚠ 「恒等」今天只对 **unpack** 与 **pack 的 radiance .rgb** 成立（第一刀的验收判据是"不接滤波
 // 时逐位不变"）；temporal 有跨帧状态，门开的画面与门关**不**逐位相同，它的判据是统计读数。
 // 而「恒等」说的从来都是**数值**、不是"这条 pass 可以省"——它承载的是 NRD 的输入/输出**形状**，
-// 语义单一来源 = `shaders/rtgi_nrd_shape.slang`；仓内没有 NRD SDK，别把这三条读成"已接 NRD"。
+// 语义单一来源 = `shaders/rtgi_denoise_shape.slang`；仓内没有 NRD SDK，别把这三条读成"已接 NRD"。
 // ── ReSTIR DI Stage 4b（门 `rtgi.di`）四条 ──
 // `rtgi_di_initial` = DI 的 initial sampling（读 G-buffer + TLAS + DI 灯 buffer，写 finalized
 // reservoir + 本帧表面历史）；`rtgi_di_temporal` = 标准时域复用（读本帧/上一帧 reservoir +
@@ -307,7 +307,7 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 export inline constexpr std::array<std::string_view, 16> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
-	"rtgi_nrd_pack", "rtgi_nrd_temporal", "rtgi_nrd_unpack",
+	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
 	"rtgi_di_initial", "rtgi_di_temporal",
 	"rtgi_di_spatial", "rtgi_di_final", "meshlet_cull"}};
 

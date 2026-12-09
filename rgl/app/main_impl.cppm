@@ -900,7 +900,7 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		// 否则 = 内建 deferred；variant 枚举与 forward 图本体已删（git:docs/archive/图变体收敛_plan.md）。
 		// 批 14.6：TAA 图形态与 FSR 开关都是 aa 三态推导（原 scene.taaEnabled / fsr_upscaler
 		// 键已删）；velocityField 是纯派生件，唯一置点 = 解析期 `deriveVelocityField`
-		// （`aa=fsr` 或 `rtgi.nrd_shape`，两条来源）。
+		// （`aa=fsr` 或 `rtgi.denoise_shape`，两条来源）。
 		// 批 15.1 前半：四个图形态开关（taa/velocity/fsr/ssr）改由 configs.runtime 一次传入
 		// （派生点搬进 compileGraphOrThrow，见其函数头注释）。
 		// S1：特性层的能力快照 = **装配事实**（设备 RT 门 + 配置门），图侧只读这份值类型，
@@ -1057,9 +1057,9 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 			// 8/1 配回来（归一化表乘 1 全部截成 0），理由 → `rtgiRestirSpatialSamples` 声明处。
 			configs.runtime.rtgiRestirSpatialSamples, configs.runtime.rtgiRestirSpatialRadius,
 			configs.runtime.rtgiRestirHistory,
-			// NRD 形状去噪尾门（`rtgi.nrd_shape`）。🔴 同上：与图侧 computeFeatureActivation /
+			// denoise 形状去噪尾门（`rtgi.denoise_shape`）。🔴 同上：与图侧 computeFeatureActivation /
 			// planRtgiTrace 吃同一份配置，注册与插 pass 不同源 = 执行器构造期 throw。
-			configs.runtime.rtgiNrdShape,
+			configs.runtime.rtgiDenoiseShape,
 			// DI 档位三元组：门 + 两个非默认 mode 的读取收敛在 diModeFromConfig 一处。
 			RGL::diModeFromConfig(configs.runtime),
 			// `ao.mode = "rtao"` 的 TLAS 堆槽（ssao 档 = nullopt = 建 `ao` 条目，SSAO 那份 SPV）。
@@ -1079,10 +1079,10 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 			//   emplace 进 ctx），此后权威值是那份活值——`wireHotReload` 的 runtime.lua 回调写它、
 			//   两条尾每帧读它 ⟹ 扫一档不必重启（2026-11-17 热载这一刀）。
 			configs.runtime.rtgiDenoise,
-			// 自研尾分通道档门（`rtgi.nrd_split_tail`，P2a）。🔴 排在**最末**而不是插进上面那串
+			// 自研尾分通道档门（`rtgi.denoise_split_tail`，P2a）。🔴 排在**最末**而不是插进上面那串
 			// bool：那串全是 bool，中间插一格而漏改一处调用点 = 编译器不响、`rtgiDi` 拿到本门的值
 			// （理由 → 声明处那条 ⚠）。与图侧 planRtgiTrace 的末实参同一个配置源。
-			configs.runtime.rtgiNrdSplitTail,
+			configs.runtime.rtgiDenoiseSplitTail,
 			// S4b-3b：meshlet_cull 节点体的服务来源；所有权仍在 meshletAssembly（声明序先于
 			// backEnd），这里只借裸指针在 ComputeRegistry 注册 bodyOwned 节点体。
 			meshletAssembly.cullService.get());

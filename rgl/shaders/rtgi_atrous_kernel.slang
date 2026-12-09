@@ -14,7 +14,7 @@
 //  · 对撞可比性。两枚特化臂共用一个源文件、`static_assert` 钉死逐轮 step 相同，为的就是
 //    "两臂的差里不许掺进核之差"；权重式子另写一份 ⟹ 读数分不清"画质变了"与"换了核"。
 //  · 抄本会漂。本仓对"两份真相"的判据从来没变过：`rtgi_signal_grid.slang`（半→全纹素换算）、
-//    `rtgi_nrd_shape.slang`（pack/unpack 的通道语义）都是同一形态的解法。
+//    `rtgi_denoise_shape.slang`（pack/unpack 的通道语义）都是同一形态的解法。
 //
 // **不是**把整个滤波循环搬进来：à-trous 的循环还吃 m1/m2/方差引导的亮度项与逐像素 σ_l 尺度档
 // （`push.lumaSigmaCalibrated`），探针不吃那些。搬整个循环 = 把两个消费者的参数面强行并成一个，

@@ -37,8 +37,8 @@ return {
         -- 注释与 docs/rtgi_gt_参考路径追踪.md §5 前置 2）。
         -- 本目录是 GT 一期的场景载体：`--set rtgi.reference=true` 时跑相机主射线对拍 + 探针天空项。
         reference = false,
-        nrd_shape = false,
-        nrd_split_tail = false,
+        denoise_shape = false,
+        denoise_split_tail = false,
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F；`--set rtgi.enabled=true` 开门后生效）。
         -- 🔴 AABB/分辨率/射线数**显式写死在这里**——`imgqa rtgi-grid` 的闭式侧解析同一份配置
         -- 对账落盘的 probes.bin（任何一侧"自动算包围盒"= 第二个来源，场景一改就漂）。

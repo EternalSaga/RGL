@@ -40,7 +40,7 @@ import compute_registry;     // ComputeRegistry（节点体的登记处）
 import rtgi_realtime;        // RtgiAtrous / RtgiUpsample（共享去噪尾节点体）
 import rtgi_di;              // RtgiDiInitial/Temporal/Spatial/Final（Stage 4b：DI 四条 pass）
 import rtgi_restir;          // RtgiRestirInit / Temporal / Resolve（实验臂生产段节点体）
-import rtgi_nrd;             // RtgiNrdPack / RtgiNrdTemporal / RtgiNrdUnpack（门 `rtgi.nrd_shape` 的三条节点体）
+import rtgi_denoise;             // RtgiDenoisePack / RtgiDenoiseTemporal / RtgiDenoiseUnpack（门 `rtgi.denoise_shape` 的三条节点体）
 import rtgi_bake;            // RtgiBake::traceSlots（TLAS / 颜色表 / 天空表的槽位来源）
 import render_graph;         // 图事实谓词与 pass 名常量
 import diagnostics;          // 诊断门（日志与状态）
@@ -70,10 +70,10 @@ namespace RGL {
  * ## 为什么 NRD 形状尾那三条也登记在这里（而不是住在去噪尾那一组）
  *
  * 去噪尾的注册点在 `assembleRtgiTrace`（à-trous×3 + upsample），而
- * `rtgi_nrd_pack` / `rtgi_nrd_temporal` / `rtgi_nrd_unpack` 的门是 `nrdShape`——与
- * `appendRtgiDenoiseTail` 里折出来的那个 `nrdTail` 逐字同形。把它们放在生产段注册旁边，
+ * `rtgi_denoise_pack` / `rtgi_denoise_temporal` / `rtgi_denoise_unpack` 的门是 `denoiseShape`——与
+ * `appendRtgiDenoiseTail` 里折出来的那个 `denoiseTail` 逐字同形。把它们放在生产段注册旁边，
  * 图侧的同一个合取只有一处折点。
- * @param nrdShape 门 `rtgi.nrd_shape`（由 `assembleRtgiTrace` 透传，与图侧同一个配置源）。
+ * @param denoiseShape 门 `rtgi.denoise_shape`（由 `assembleRtgiTrace` 透传，与图侧同一个配置源）。
  * @param spatialSamples / spatialRadius spatial 的**邻居图案**两枚（`rtgi.restir_spatial_samples` /
  *        `rtgi.restir_spatial_radius`，默认 **2 / 32** = 规格 §5.2 的默认档）。两枚都只透给
  *        `RtgiRestirSpatial` 的 push，纪律与上面 `historyWindow` 相同：它们改的是那条 pass
@@ -85,19 +85,19 @@ namespace RGL {
  *        与配置无关），见 `RtgiRestirSpatial::neighborOffsets`。
  * @param metalroughSlot `gbuffer_metalrough` 的 SAMPLED_IMAGE 堆槽（= `(*gbSlots)[3]`，
  *        契约表序）。两个消费者都要它，但**问的是两件事**：
- *         · `RtgiNrdPack`（第二刀起）读全分辨率 G-buffer 算 viewZ / 法向 / roughness 去噪 guide；
+ *         · `RtgiDenoisePack`（第二刀起）读全分辨率 G-buffer 算 viewZ / 法向 / roughness 去噪 guide；
  *         · ReSTIR 的四条 pass（2026-11-11 起）读它算 **BRDF**：`.r = metallic`、`.g = roughness`
  *           连同 `albedoSlot` 那条一起喂 target（选择权重）与 final（出射 radiance）。
  *        与 normalSlot 同一条纪律：槽由装配层领（`gBufferSlotsAndLightEntry`），
  *        本函数**不**自己 ensure（第二份规格 = `checkSpec` 项数对账报漂移）。
  * @param velocitySlot `velocity` 的 SAMPLED_IMAGE 堆槽（同为装配层领，`assembleHdrAoChain`
  *        在 RT 建好后 `heapSlot(kVelocityName)` 取）。第四刀起 pack 的 motion 从假 0 换成真
- *        MV；它的门 `velocityField` 由 `deriveVelocityField` 派生（`aa=fsr || rtgi.nrd_shape`），
- *        所以 `nrdShape` 为真时这张图必在图里——取不到槽 = 派生/装饰/装配三者之一漂了，
- *        `assembleRtgiTrace` 在那之前已响亮 throw，本函数只在 `nrdShape` 分支里用这个号。
+ *        MV；它的门 `velocityField` 由 `deriveVelocityField` 派生（`aa=fsr || rtgi.denoise_shape`），
+ *        所以 `denoiseShape` 为真时这张图必在图里——取不到槽 = 派生/装饰/装配三者之一漂了，
+ *        `assembleRtgiTrace` 在那之前已响亮 throw，本函数只在 `denoiseShape` 分支里用这个号。
  * @param denoise 降噪尾可调常数的**活值**载体（`rtgi.denoise`，由 `assembleRtgiTrace` 原样透传，
  *        唯一实例在 `assembleBackEnd` 里创建并 emplace 进 `registry.ctx()`）。本函数只用它的三枚
- *        （帽子两枚 + γ），落点唯一 = `RtgiNrdTemporal` 构造 → 它每帧填的那个 push。
+ *        （帽子两枚 + γ），落点唯一 = `RtgiDenoiseTemporal` 构造 → 它每帧填的那个 push。
  *        🔴 与上面 `candidates` / `historyWindow` 那几枚**不同一条纪律**：那几枚的合法域判点在
  *        各自构造函数（那里还要按值做资源决定），本枚在**解析期**就拒完了（`readRtgiDenoiseBlock`，
  *        热载那条写入路径也经它），所以本函数与节点体都**不**再判一次——写第二个判点 = 两处可以
@@ -110,7 +110,7 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 		Swapchain& swapchain, const RtgiTraceSlots& slots, uint32_t depthSlot, uint32_t normalSlot,
 		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t velocitySlot, uint32_t candidates,
 		bool spatial, uint32_t spatialSamples, float spatialRadius, uint32_t historyWindow,
-		bool nrdShape, bool nrdSplitTail,
+		bool denoiseShape, bool denoiseSplitTail,
 		std::shared_ptr<RtgiDenoiseLive> denoise,
 		std::shared_ptr<RestirHistoryLive> restirWindowLive) {
 	// ── 初始 reservoir：K=4 余弦候选 → Make/Combine/Finalize → 三张半分辨率 RGBA32F ──
@@ -160,59 +160,59 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 		sceneData, slots, depthSlot, normalSlot, albedoSlot, metalroughSlot,
 		swapchain.getRenderExtent(), /*enabled=*/true,
 		// P1 末位 = 尾的合取（resolve 是否写 `rtgi_hitdist`）。本函数只在 `restir` 为真时被调，
-		// 所以这里传 `nrdShape` 与图侧 `restir && nrdShape` 等价；节点体内部经 `rtgiHitDistName`
+		// 所以这里传 `denoiseShape` 与图侧 `restir && denoiseShape` 等价；节点体内部经 `rtgiHitDistName`
 		// 换算成名字（与图侧那条输出边同一个函数）。
 		// P1.5 末位 = 活值载体（命中距离米刻度，与下面 pack 传的是**同一个 shared_ptr**）。
 		// P2a 的末实参 = 调用方（`assembleRtgiTrace`）**已经折好**的合取 `splitTailArm`
-		// （`restir && nrd_shape && nrd_split_tail`）。本函数不再自己判一遍：
+		// （`restir && denoise_shape && denoise_split_tail`）。本函数不再自己判一遍：
 		// 与图侧 `planRtgiTrace` 的 `splitTailArm` 同形（那边由 `rtgiSplitTailArm` 折
-		// `nrd_shape && nrd_split_tail`；本函数已在 restir 为真时被调，两者等价）。节点体内部经
+		// `denoise_shape && denoise_split_tail`；本函数已在 restir 为真时被调，两者等价）。节点体内部经
 		// `rtgiFixedVarianceName` 换算成名字，与图侧那条
 		// **第四条输出边**同一个函数。
 		// `splitSpecular`（首枚 bool）= 让 resolve 把 `rtgi_fixed2` 写成原始 specular 的档位；
 		// 它原先只由 vendor 真 NRD 尾（门已于 2026-11-20 删除）驱动，自研尾
 		// 恒不用 ⟹ 装配层固定传 false。push 位与 shader 分支保留（layout 不承重的一侧）。
-		spatial, slots.skyNee, /*splitSpecular=*/false, nrdShape, nrdSplitTail, denoise),
+		spatial, slots.skyNee, /*splitSpecular=*/false, denoiseShape, denoiseSplitTail, denoise),
 		std::string{kRestirResolvePassName});
-	// ── NRD 形状去噪尾（门 `rtgi.nrd_shape`）的三条 pass ──
+	// ── denoise 形状去噪尾（门 `rtgi.denoise_shape`）的三条 pass ──
 	// 🔴 注册条件与图侧 `appendRtgiDenoiseTail` 里插 pass 的条件**同一个合取**（本函数已在
-	// restir 为真时被调，所以这里只剩 `nrdShape` 一枚）。少注册 = `Renderer` 构造期 throw 点名
+	// restir 为真时被调，所以这里只剩 `denoiseShape` 一枚）。少注册 = `Renderer` 构造期 throw 点名
 	// 缺的那条 state（响亮）；多注册 = 不红、只是白建三份 shader object（静默）——
 	// 所以两边吃同一个 bool，而不是各自判（同上面 `spatial` 那条逐字同一条纪律）。
-	// 🔴 **三条一起注册**（第二刀起）：漏 `rtgi_nrd_temporal` 的现场不是"没有时域复用"，而是
+	// 🔴 **三条一起注册**（第二刀起）：漏 `rtgi_denoise_temporal` 的现场不是"没有时域复用"，而是
 	// `Renderer` 构造期 throw「图里有 pass 而 ComputeRegistry 无条目」——那是响亮失败。
 	// 三个类**不引用** `RtgiBake`（只借 RT 缓存的槽 + scene data 的头区）⟹ 本臂不新增生命周期红线。
-	if (nrdShape) {
+	if (denoiseShape) {
 		// pack 是三家里唯一要 G-buffer 的：depth + normal + metalrough + velocity 四枚采样槽
 		// + sceneHeader。去噪尾从它开始。
-		computeRegistry.add(std::make_unique<RtgiNrdPack>(device, resources, rtCache, sceneData,
+		computeRegistry.add(std::make_unique<RtgiDenoisePack>(device, resources, rtCache, sceneData,
 			depthSlot, normalSlot, metalroughSlot, velocitySlot, swapchain.getRenderExtent(),
 			// P1.5：与上面 resolve 传的是**同一个** shared_ptr（ctx 里那一份）——两条命中距离
 			// 消费路同档的唯一机器保证；nullptr 会被两边构造期当场拒（见各自那条 refuse）。
 			denoise, /*enabled=*/true,
 			// P2a 第 2 步：分通道档合取（与上面 resolve 那枚**同一个** bool，也与图侧
-			// `rtgiNrdPackPassDesc` 挂不挂 `rtgi_nrd_viewz` 那条边同一个决定）。它在这里只决定
+			// `rtgiDenoisePackPassDesc` 挂不挂 `rtgi_denoise_viewz` 那条边同一个决定）。它在这里只决定
 			// "viewz 输出到底写不写"，不决定前四张的任何字节。
-			nrdSplitTail),
-			std::string{kRtgiNrdPackPassName});
+			denoiseSplitTail),
+			std::string{kRtgiDenoisePackPassName});
 		// ── 自研尾三条（temporal ×2 + unpack）──
 		// temporal 只要 RT 缓存的槽（五张输入 + 四张历史 + 四张输出），不碰 G-buffer；它的 SPV
-		// 里连 sceneHeader 都没有（`rtgi_nrd_temporal.comp.slang` 文件头那条）。给它 sceneData
-		// **只为** CPU 侧的相机跳切位 `nrdCamera().historyValid`（叠加到 push 的 historyValid 上），
+		// 里连 sceneHeader 都没有（`rtgi_denoise_temporal.comp.slang` 文件头那条）。给它 sceneData
+		// **只为** CPU 侧的相机跳切位 `denoiseCamera().historyValid`（叠加到 push 的 historyValid 上），
 		// 不领任何描述符——"接了相机历史作废判据"≠"绑了 scene data"。
 		// P2a 第 2 步：这两条节点体吃的档位与上面 resolve 那个是**同一个 bool**
-		//   （形参 `nrdSplitTail` = 调用方 `assembleRtgiTrace` 折好的 `splitTailArm`），
-		//   也即与图侧 `appendRtgiNrdSelfPasses` 挂边时吃的是同一个决定：temporal 用它换
+		//   （形参 `denoiseSplitTail` = 调用方 `assembleRtgiTrace` 折好的 `splitTailArm`），
+		//   也即与图侧 `appendRtgiDenoiseSelfPasses` 挂边时吃的是同一个决定：temporal 用它换
 		//   矩源的名字、unpack 用它决定"重建出射"那一支与那三条读边。本函数**不再自己判**。
-		computeRegistry.add(std::make_unique<RtgiNrdTemporal>(device, resources, rtCache,
-			sceneData, swapchain.getRenderExtent(), denoise, /*enabled=*/true, nrdSplitTail),
-			std::string{kRtgiNrdTemporalPassName});
+		computeRegistry.add(std::make_unique<RtgiDenoiseTemporal>(device, resources, rtCache,
+			sceneData, swapchain.getRenderExtent(), denoise, /*enabled=*/true, denoiseSplitTail),
+			std::string{kRtgiDenoiseTemporalPassName});
 		// unpack 的两枚材质槽与 pack / resolve 吃的是**同一对**（契约表序 [0]/[3]），
 		// 各自 ensure 一份 = 给同一张图造两个规格（`checkSpec` 那条红线）。
-		computeRegistry.add(std::make_unique<RtgiNrdUnpack>(device, resources, rtCache,
+		computeRegistry.add(std::make_unique<RtgiDenoiseUnpack>(device, resources, rtCache,
 			albedoSlot, metalroughSlot, swapchain.getRenderExtent(), /*enabled=*/true,
-			nrdSplitTail),
-			std::string{kRtgiNrdUnpackPassName});
+			denoiseSplitTail),
+			std::string{kRtgiDenoiseUnpackPassName});
 	}
 }
 
@@ -283,20 +283,20 @@ void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
  * 复杂度当场超线（实测 20 > 15，2026-11-18 本刀），而那正是"两件事挤在一个函数里"的机器读数
  * ——拆的判据是数据流方向（这里 = 表→条目 vs 门→支线），不是行数。
  *
- * 🔴 `splitTail` 与图侧 `appendRtgiNrdSelfPasses` 插
+ * 🔴 `splitTail` 与图侧 `appendRtgiDenoiseSelfPasses` 插
  *   那三条 pass 的条件是**同一个 bool**（少注册 = `Renderer` 构造期 throw 点名缺的 state，
  *   响亮；多注册 = 白建三份 shader object，静默 —— 所以两边必须同源，不在这里再判一次门）。
  * @param splitTail 装配层折好的分通道档合取（`assembleRtgiTrace` 里那枚局部量）。
  */
 void registerAtrousStages(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, uint32_t depthSlot, uint32_t normalSlot,
-	uint32_t metalroughSlot, vk::Extent2D renderExtent, bool nrdTail, bool splitTail,
+	uint32_t metalroughSlot, vk::Extent2D renderExtent, bool denoiseTail, bool splitTail,
 	std::shared_ptr<RtgiDenoiseLive> denoise) {
 	const auto& stages = rtgiAtrousStages();
 	for (uint32_t round = 0u; round < stages.size(); ++round)
 		computeRegistry.add(std::make_unique<RtgiAtrous>(device, resources, rtCache,
 			depthSlot, normalSlot, metalroughSlot, renderExtent, round, /*enabled=*/true,
-			nrdTail, denoise, splitTail),
+			denoiseTail, denoise, splitTail),
 			std::string{stages[round].passName});
 }
 
@@ -339,15 +339,15 @@ void registerAtrousStages(ComputeRegistry& computeRegistry, DeviceContext& devic
  *
  * @throw std::runtime_error 上面三条之一，或两个节点体构造自身抛（RT ensure / makeMappedCompute）
  *
- * ## 门 `rtgi.nrd_shape`（NRD 形状去噪尾）在本函数里折成 `nrdTail` 一次
+ * ## 门 `rtgi.denoise_shape`（denoise 形状去噪尾）在本函数里折成 `denoiseTail` 一次
  *
- * 图侧把两枚门折成 `restir && nrdShape` 的地方是 `appendRtgiDenoiseTail` 与
+ * 图侧把两枚门折成 `restir && denoiseShape` 的地方是 `appendRtgiDenoiseTail` 与
  * `appendRtgiAttachments`（两处同形）。装配侧只准有**一个**同样的折点，于是
  * `RtgiAtrous` / `RtgiUpsample` / `registerRestirProduction` 三处吃的是同一个局部量：
  * 三处各折一次 = 任一处漏 `restir` 就会让描述符指一张图而图边指另一张（VVL 报布局不符），
  * 而门关路径上它还会把两条不在图里的 pass 注册进表（不红，只是白建）。
- * 蕴含判据（`nrd_shape` 而 `restir` 关 = 拒启动）在 `computeFeatureActivation` 已拒过，
- * 本函数不重复判——但也不依赖它没漏判：折点写的是合取，不是 `rtgiNrdShape` 单独。
+ * 蕴含判据（`denoise_shape` 而 `restir` 关 = 拒启动）在 `computeFeatureActivation` 已拒过，
+ * 本函数不重复判——但也不依赖它没漏判：折点写的是合取，不是 `rtgiDenoiseShape` 单独。
  */
 void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
@@ -355,8 +355,8 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	RGL::RtgiBake* rtgiBake,
 		uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 		uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
-		uint32_t rtgiRestirHistory, bool rtgiNrdShape,
-		bool rtgiNrdSplitTail,
+		uint32_t rtgiRestirHistory, bool rtgiDenoiseShape,
+		bool rtgiDenoiseSplitTail,
 		std::shared_ptr<RtgiDenoiseLive> rtgiDenoise,
 		std::shared_ptr<RestirHistoryLive> restirWindowLive) {
 	// 门关：调用方传 nullptr。这里**不查图**——判"该不该装"的权力在调用方（它同时拿着
@@ -379,26 +379,26 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 			"对不上 = 装配接线被改过，查 gBufferSlotsAndLightEntry 的 deferredMode 分支");
 	const auto depthSlot = orThrow(resources.ensureDepthSampleSlot(),
 		"rtgi.realtime: 深度采样槽分配失败");
-	// 🔴 NRD 形状尾的门在本函数里**只折这一次**（= 图侧 `appendRtgiDenoiseTail` 里那个 `nrdTail`
+	// 🔴 NRD 形状尾的门在本函数里**只折这一次**（= 图侧 `appendRtgiDenoiseTail` 里那个 `denoiseTail`
 	// 的装配侧对应物，同一个合取）。下面三处消费它：NRD 尾三条 pass 的注册、à-trous 的 `g_m1`、
-	// upsample 的 `g_diffuse`。逐字理由见函数头那条「折成 nrdTail 一次」。
-	const bool nrdTail = rtgiNrdShape;
+	// upsample 的 `g_diffuse`。逐字理由见函数头那条「折成 denoiseTail 一次」。
+	const bool denoiseTail = rtgiDenoiseShape;
 	// 🔴 P2a 分通道档的合取：与图侧 `planRtgiTrace` 里的 `splitTailArm` **同形**（那边
-	// 由 `rtgiSplitTailArm` 折 `nrd_shape && nrd_split_tail`，本行的 `nrdTail` 已含 restir）。
+	// 由 `rtgiSplitTailArm` 折 `denoise_shape && denoise_split_tail`，本行的 `denoiseTail` 已含 restir）。
 	// 两枚都只喂 `rtgiFixedVarianceName` 一个换算，判据本体不住在这里。
-	const bool splitTailArm = nrdTail && rtgiNrdSplitTail;
+	const bool splitTailArm = denoiseTail && rtgiDenoiseSplitTail;
 	// NRD pack 的第四张全分辨率输入 velocity：槽由 `assembleHdrAoChain` 领（它在
 	// `assembleRtgiTrace` 之前跑），这里按名取号、**不** ensure（第二份规格）。门是
-	// `deriveVelocityField` 派生的 `aa=fsr || rtgi.nrd_shape`，走到 `nrdTail` 时后者必真 ⟹
+	// `deriveVelocityField` 派生的 `aa=fsr || rtgi.denoise_shape`，走到 `denoiseTail` 时后者必真 ⟹
 	// 槽必在；取不到 = 派生 / 图装饰 / 装配三者之一漂了，响亮 throw 而不是烘 0 号槽
 	// （0 号槽恰好是别的图时 VVL 不响、motion 只是全错）。
 	uint32_t velocitySlot = 0u;
-	if (nrdTail) {
+	if (denoiseTail) {
 		const auto slot = rtCache.heapSlot(std::string{kVelocityName});
 		if (!slot)
 			throw std::runtime_error(
-				"rtgi.nrd_shape=true 但 velocity RT 采样槽不在场——三条来源之一："
-				"deriveVelocityField 没把 rtgi.nrd_shape 纳入（aa=off 时不会有速度场）、"
+				"rtgi.denoise_shape=true 但 velocity RT 采样槽不在场——三条来源之一："
+				"deriveVelocityField 没把 rtgi.denoise_shape 纳入（aa=off 时不会有速度场）、"
 				"velocity 的 plan 没落图、assembleHdrAoChain 没领槽；pack 的 motion 通道"
 				"会读到未初始化描述符");
 		velocitySlot = *slot;
@@ -419,15 +419,15 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	registerRestirProduction(computeRegistry, device, resources, rtCache, sceneData, swapchain,
 		*slots, depthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], velocitySlot,
 		rtgiRestirCandidates, rtgiRestirSpatial, rtgiRestirSpatialSamples,
-		rtgiRestirSpatialRadius, rtgiRestirHistory, nrdTail, splitTailArm, rtgiDenoise,
+		rtgiRestirSpatialRadius, rtgiRestirHistory, denoiseTail, splitTailArm, rtgiDenoise,
 		restirWindowLive);
 	// ── 去噪：à-trous 多轮（同一个类多个实例，round = 表的行号）──
 	// 🔴 轮数与每轮的 state 名/接线全部来自 `render_graph.cppm` 的 `kRtgiAtrousStages`——本处
 	// **不再抄第二份名字数组或 3 这个数**（加一轮只改表 + 词表；漏词表 = 编译期 static_assert 红）。
 	// 注册序不敏感（注册表按 state 名查），按表序写。少注册任何一条 = `Renderer` 构造期 throw
 	// 点名缺的那条 state（同上面两条的核对，不存在"接了一半"）。
-	// 🔴 末尾那个 `nrdTail` 与图侧给三轮挂的那条 m1 输入边**同一个局部量**：它决定 `g_m1` 绑
-	// `rtgi_fixed` 还是 `rtgi_nrd_accum`（temporal 的输出，第二刀起），两处不同源 = 描述符指一张
+	// 🔴 末尾那个 `denoiseTail` 与图侧给三轮挂的那条 m1 输入边**同一个局部量**：它决定 `g_m1` 绑
+	// `rtgi_fixed` 还是 `rtgi_denoise_accum`（temporal 的输出，第二刀起），两处不同源 = 描述符指一张
 	// 图而 barrier 按另一张转。
 	// 🔴 三轮注册收进 `registerAtrousStages`（表 = `kRtgiAtrousStages`），本函数只留"这条支线
 	//   在不在"这一个决定（拆的判据与逐字理由见那个函数）。
@@ -435,14 +435,14 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	//   `registerRestirProduction` 那里吃过同一枚；这里**不**另 ensure，同一条"第二份规格 =
 	//   `checkSpec` 报漂移"的纪律）。门关/legacy 档它也被映射但不被读（门在 push 位上）。
 	registerAtrousStages(computeRegistry, device, resources, rtCache, depthSlot,
-		(*gbSlots)[1], (*gbSlots)[3], swapchain.getRenderExtent(), nrdTail, splitTailArm,
+		(*gbSlots)[1], (*gbSlots)[3], swapchain.getRenderExtent(), denoiseTail, splitTailArm,
 		rtgiDenoise);
 	// ── 全分辨率联合双边上采样（§6 刀 7）：一条 pass，消费者 binding 52 指它写的
 	// `rtgi_diffuse_full`。少注册 = `Renderer` 构造期 throw 点名缺的 state（同上一条核对）。
-	// 🔴 `nrdTail` 同上：它决定 `g_diffuse` 绑 `rtgi_diffuse` 还是 `rtgi_nrd_diffuse`。
+	// 🔴 `denoiseTail` 同上：它决定 `g_diffuse` 绑 `rtgi_diffuse` 还是 `rtgi_denoise_diffuse`。
 	computeRegistry.add(std::make_unique<RtgiUpsample>(device, resources, rtCache,
 		depthSlot, (*gbSlots)[1], (*gbSlots)[3], swapchain.getRenderExtent(), /*enabled=*/true,
-		nrdTail, splitTailArm),
+		denoiseTail, splitTailArm),
 		std::string{kRtgiUpsamplePassName});
 }
 

@@ -2,9 +2,9 @@
 """E8: clamp-to-fast 统计、hitDist 归一化信息量、specular demod 的残留视角依赖。
 
 审查对象:
-  rtgi_nrd_shape.slang::nrdChanStatsClip (慢历史钳进快历史 3×3 的 μ±γσ, YCoCg 逐通道)
+  rtgi_denoise_shape.slang::nrdChanStatsClip (慢历史钳进快历史 3×3 的 μ±γσ, YCoCg 逐通道)
   rtgi_nrd_temporal.comp.slang  快历史帽 6 / 慢历史帽 12, γ=2 (出厂)
-  rtgi_nrd_shape.slang::nrdNormHitDist (A=3,B=0.1,C=20, smc)
+  rtgi_denoise_shape.slang::nrdNormHitDist (A=3,B=0.1,C=20, smc)
   restir_resolve.comp.slang  specularDemod = specularO / max(F0, 0.01)
 """
 import numpy as np

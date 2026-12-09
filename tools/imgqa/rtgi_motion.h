@@ -93,7 +93,7 @@ struct RtgiMotionLogScan {
 
 /// 这一跑采**哪一面**、装**哪条尾**（两臂同一份 ⟹ 表与守卫吃的是同一把尺）。
 /// 默认值 = 加这两个旋钮之前的唯一形态（GI 链尾 + 自研尾），缺省档逐位兼容靠它。
-/// 历史注：原先这里还有第二档「vendor 真 NRD 尾」（`--nrd`），那条路径 2026-11-20 已删除，
+/// 历史注：原先这里还有第二档「vendor 真 NRD 尾」（`--denoise`），那条路径 2026-11-20 已删除，
 /// 尾档只剩一种，档位名退化为固定回显。
 struct RtgiMotionCapture {
     std::string attachment = kRtgiAttachment;  ///< CLI 原文（`delivery`/`swapchain`/空 = 交付面）

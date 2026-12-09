@@ -37,8 +37,8 @@ return {
     -- 而引擎明确拒绝 reference 单独开——"GT 嵌套在主门内"，所以两枚一起开。
     -- ⚠ 这会让启动期跑 GI 网格烘焙；仪器**只消费** `rt_gt_sky_cells*`，GI 产物不参与判据。
     rtgi = {
-        nrd_shape = false,
-        nrd_split_tail = false,
+        denoise_shape = false,
+        denoise_split_tail = false,
         enabled = true,
         -- GT 离线参考路径追踪的门（RTGI GT 刀 6-A/6-B）：开 = 额外启用 VK_KHR_ray_tracing_pipeline
         -- + rayTracingPipeline 特性。独立一枚门而不并进 enabled（理由 → configs/runtime.lua 同键

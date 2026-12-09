@@ -1019,7 +1019,7 @@ export struct TaaState {
 	bool historyValid = false;      ///< 本帧历史可否复用（false = shader 输出本帧）
 	/// 真 NRD 的历史可用性：判据与 `historyValid` 同源（首帧 / resize / 相机跳切），但**不看
 	/// `aa` 开关**——NRD 尾在 `aa=off` 下也跑，不能把 TAA 的门当成 NRD 的门。`taaSystem` 每帧写。
-	bool nrdHistoryValid = false;
+	bool denoiseHistoryValid = false;
 };
 
 /**

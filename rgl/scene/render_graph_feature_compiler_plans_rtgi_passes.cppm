@@ -21,7 +21,7 @@ import rlstd;
 // 旧形状源 `render_graph:decorate_rtgi` 已随 T2（2026-12-09）删除；本文件继承它的
 // pass 描述构造函数与输入表，形态是按发射序 `insertPassBefore(light)`：旧代码那两处最脆的
 // 下标算术（`lightIdx + (spatial?3:2)` 与 `denoiseIdx`）在这里不需要了，顺序由发射序决定。
-// 🔴 标识符仍是旧的 `nrd` 名（R 系列才统一改名）。
+// 🔴 标识符仍是旧的 `denoise` 名（R 系列才统一改名）。
 
 namespace RGL {
 
@@ -91,12 +91,12 @@ struct RtgiDenoiseTailNames {
 	std::string_view len;       ///< à-trous 的 g_len（**空 = 门关，不发这条读边**）
 };
 
-/** 上面那条不变式的**唯一实现点**：门关三枚全指旧尾，门开三枚全指 nrd 尾。 */
-constexpr RtgiDenoiseTailNames rtgiDenoiseTailNames(bool nrdTail) {
-	if (!nrdTail)
+/** 上面那条不变式的**唯一实现点**：门关三枚全指旧尾，门开三枚全指 denoise 尾。 */
+constexpr RtgiDenoiseTailNames rtgiDenoiseTailNames(bool denoiseTail) {
+	if (!denoiseTail)
 		return {kRtgiFixedName, kRtgiFixed2Name, kRtgiDiffuseName, {}};
-	return {kRtgiNrdAccumName, kRtgiNrdAccum2Name, kRtgiNrdDiffuseName,
-		rtgiAtrousLenName(nrdTail)};
+	return {kRtgiDenoiseAccumName, kRtgiDenoiseAccum2Name, kRtgiDenoiseDiffuseName,
+		rtgiAtrousLenName(denoiseTail)};
 }
 
 /**
@@ -263,32 +263,32 @@ std::string appendRtgiDepthPatch(const RgGraphDesc& desc, size_t lightIdx,
 
 /**
  * 生产段 + 去噪尾 + 上采样的全部 insertPassBefore op（顺序 = 发射序 = 图里的最终顺序）：
- * init → temporal → [spatial] → resolve → [pack → nrd_temporal] → à-trous×3 → [unpack] → upsample。
+ * init → temporal → [spatial] → resolve → [pack → denoise_temporal] → à-trous×3 → [unpack] → upsample。
  * 每条都锚 `light` 的名字（旧代码的下标算术因此消失）。
  */
 void appendRtgiPassOps(const RgGraphDesc& desc, size_t lightIdx, const std::string& depthName,
-	bool spatial, bool nrdShape, bool splitTail, RgFeaturePlan& plan) {
+	bool spatial, bool denoiseShape, bool splitTail, RgFeaturePlan& plan) {
 	const std::string& anchor = desc.passes[lightIdx].name;
 	insertBefore(plan, restirInitPassDesc(depthName), anchor);
 	insertBefore(plan, restirTemporalPassDesc(depthName), anchor);
 	if (spatial)
 		insertBefore(plan, restirSpatialPassDesc(depthName), anchor);
-	insertBefore(plan, restirResolvePassDesc(depthName, spatial, rtgiHitDistName(nrdShape),
+	insertBefore(plan, restirResolvePassDesc(depthName, spatial, rtgiHitDistName(denoiseShape),
 		rtgiFixedVarianceName(splitTail)), anchor);
 
-	// ── NRD 入口两条（门 `rtgi.nrd_shape`）：依次插在三轮 à-trous 之前，先后不能换 ──
-	const RtgiDenoiseTailNames tailNames = rtgiDenoiseTailNames(nrdShape);
-	if (nrdShape) {
-		insertBefore(plan, rtgiNrdPackPassDesc(depthName, splitTail), anchor);
-		insertBefore(plan, rtgiNrdTemporalPassDesc(rtgiNrdMomentsName(splitTail), splitTail),
+	// ── NRD 入口两条（门 `rtgi.denoise_shape`）：依次插在三轮 à-trous 之前，先后不能换 ──
+	const RtgiDenoiseTailNames tailNames = rtgiDenoiseTailNames(denoiseShape);
+	if (denoiseShape) {
+		insertBefore(plan, rtgiDenoisePackPassDesc(depthName, splitTail), anchor);
+		insertBefore(plan, rtgiDenoiseTemporalPassDesc(rtgiDenoiseMomentsName(splitTail), splitTail),
 			anchor);
 	}
 	for (const auto& stage : kRtgiAtrousStages)
 		insertBefore(plan,
 			rtgiAtrousPassDesc(stage, depthName, tailNames.m1, tailNames.m2, tailNames.len),
 			anchor);
-	if (nrdShape)
-		insertBefore(plan, rtgiNrdUnpackPassDesc(splitTail), anchor);
+	if (denoiseShape)
+		insertBefore(plan, rtgiDenoiseUnpackPassDesc(splitTail), anchor);
 	insertBefore(plan, rtgiUpsamplePassDesc(depthName, tailNames.upsampleIn), anchor);
 }
 

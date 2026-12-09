@@ -25,8 +25,8 @@ return {
     -- 门关 ⟹ `rtgiGridReady()` 恒 false ⟹ 判据会读到旧形态而把靶判红（正确），
     -- 但本文件的职责是让**被测行为在场**，所以显式开门并在 imgqa 侧自检这个键。
     rtgi = {
-        nrd_shape = false,
-        nrd_split_tail = false,
+        denoise_shape = false,
+        denoise_split_tail = false,
         enabled = true,
         reference = false,
         -- SH9 探针网格 AABB：覆盖**被测表面（z=1 的板/ref/neutral 条）及其 +Z 前半球**

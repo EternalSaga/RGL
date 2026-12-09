@@ -162,7 +162,7 @@ struct RtgiResolveAuxSlot {
  * @param name       存在判据的返回值（空串 = 本档不在）
  * @param fallback   名空时的**别名目标**槽（调用方本 pass 的另一条输出的 storage 槽）
  * @param ensure     实际领槽的函数（两个规格各一个：signal 档 `ensureRtgiAtrousSlot` /
- *                   moment 档 `ensureRtgiNrdMomentSlot`）；**不另立规格**是硬要求，
+ *                   moment 档 `ensureRtgiDenoiseMomentSlot`）；**不另立规格**是硬要求，
  *                   新开一个 ensure 函数 = 第二份规格（`checkSpec` 项数对账那条红线）
  * @throw std::runtime_error 名非空而 ensure 失败（消息与搬移前逐字同：点名附件名 + Error 原文）
  */
@@ -324,11 +324,11 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 	RenderTargetCache& rtCache, SceneDataService& sceneData, const RtgiTraceSlots& slots,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
 	vk::Extent2D renderExtent, bool enabled, bool spatial, RtgiSkyNeeSelection skyNee,
-	bool splitSpecular_, bool nrdTail, bool splitTail_,
+	bool splitSpecular_, bool denoiseTail, bool splitTail_,
 	std::shared_ptr<RtgiDenoiseLive> denoiseLive)
 		: denoise(std::move(denoiseLive)) {
 	// 🔴 活值载体的空指针判点**在早退之前**（nullptr 与门开门关一样都是装配接线错；只读一个指针、
-	// 不发 Vulkan 调用 ⟹「门关 = 零设备调用」不变，理由逐字同本文件其余几家与 `RtgiNrdPack`）。
+	// 不发 Vulkan 调用 ⟹「门关 = 零设备调用」不变，理由逐字同本文件其余几家与 `RtgiDenoisePack`）。
 	if (!denoise)
 		refuseRtgiRestir("RtgiDenoiseLive 活值载体为空——装配层没把 registry.ctx() 里那一份传给"
 			" RtgiRestirResolve（外部臂每帧要读 hitdistMeterScale 填 push，空指针 = 录制期解引用）");
@@ -371,19 +371,19 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 	// 判据与别名契约 → `ensureResolveAuxSlot` 文件头（两条可选输出共用那三条）。规格 = signal 档
 	// `ensureRtgiAtrousSlot`（rgba16f + 半分辨率 + storage/sampled 双 view），与 pack 那四张、
 	// à-trous 那三张同一个实例。存的是**原始米制**而非归一化值的理由 → `rtgiHitDistName` 函数头。
-	const auto hitAux = ensureResolveAuxSlot(rtgiHitDistName(nrdTail), fixedTarget->storage,
+	const auto hitAux = ensureResolveAuxSlot(rtgiHitDistName(denoiseTail), fixedTarget->storage,
 		rtCache, renderExtent, &ensureRtgiAtrousSlot);
 	outHitDist = hitAux.active;
 	hitDistSlot = hitAux.storage;
 
  	// ── P2a 分通道档：`rtgi_fixed_variance` 的 storage 槽（resolve 的第四条输出 = 搬出来的矩）──
 	// 同一条契约的第二个实例（判据函数 = `rtgiFixedVarianceName`）。规格 = moment 档
-	// `ensureRtgiNrdMomentSlot`（与它顶掉的 `rtgi_fixed2` 同格式同缩放，第三个实例）。
+	// `ensureRtgiDenoiseMomentSlot`（与它顶掉的 `rtgi_fixed2` 同格式同缩放，第三个实例）。
 	// ⚠ 别名目标 = 门关档的**矩**落点，所以门判错的现场不是"少一张图"，而是同一份矩被盖两遍
 	//   （P2a 第 1 步无害）；第 2 步 `g_out2` 换成 specular 之后，同一个漏判会变成
 	//   "矩顶掉 specular"（画面当场暗一个 specular 倍 = 响亮，但仍不是防线）。
 	const auto momentsAux = ensureResolveAuxSlot(rtgiFixedVarianceName(splitTail_),
-		fixed2Target->storage, rtCache, renderExtent, &ensureRtgiNrdMomentSlot);
+		fixed2Target->storage, rtCache, renderExtent, &ensureRtgiDenoiseMomentSlot);
 	splitTail = momentsAux.active;
 	momentsSlot = momentsAux.storage;
 
@@ -496,7 +496,7 @@ void RtgiRestirResolve::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /
 		// 🔴 它必须与 `hitDistSlot` 同真同假：位 1 而槽是别名 ⟹ 把距离写进 `rtgi_fixed`；
 		//   位 0 而槽是真图 ⟹ pack 读到的是一张从没写过的图（里面是上一帧垃圾，静默）。
 		.outHitDist = outHitDist ? 1u : 0u,
-		// 🔴 **逐帧现取活值**（`rtgi.denoise.hitdist_meter_scale`）。与 `rtgi_nrd_pack` 的同名格
+		// 🔴 **逐帧现取活值**（`rtgi.denoise.hitdist_meter_scale`）。与 `rtgi_denoise_pack` 的同名格
 		// 是同一个对象的同一个字段 ⟹ 两条消费路天然同档（各按值拷一份的话，热载只改到一边）。
 		.hitDistMeterScale = denoise->value.hitdistMeterScale,
 		// P2a：唯一决定点 = 构造期的 `momentsName` 是否为空（= 图里有没有那张图），与

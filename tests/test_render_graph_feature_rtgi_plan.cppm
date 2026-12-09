@@ -4,7 +4,7 @@ module;
  *
  * 被测 = rgl/scene/render_graph_feature_compiler_plans_rtgi.cppm（编排）+ 三个形状分区：
  *   ① `planRtgiTrace`（显式 ops，T1 起）的 plan-only 形状 golden：op 计数 / 附件份数 /
- *      PASS 顺序 / 关键边 / commit 表 / 消费者边，覆盖 spatial × nrdShape × nrdSplitTail
+ *      PASS 顺序 / 关键边 / commit 表 / 消费者边，覆盖 spatial × denoiseShape × denoiseSplitTail
  *      代表组合 + 重放；
  *   ② `adoptFeature` / `compileFeatures(skip={"gi.realtime"})` 的真实生效口径 + A→B→A；
  *   ③ `planRtgiDi` 的 plan-only 形状 golden（旧 `decorateRtgiDiPass` 已随 D1b 删除，2026-12-09）。
@@ -149,24 +149,24 @@ size_t inputCount(const RgGraphDesc& graph, std::string_view passName,
 }
 
 /** trace 的门组合 → 手工 activeFeatures（独立于 builtinIntent 的映射）。 */
-std::vector<std::string> traceGateNames(bool spatial, bool nrdShape, bool nrdSplitTail) {
+std::vector<std::string> traceGateNames(bool spatial, bool denoiseShape, bool denoiseSplitTail) {
 	std::vector<std::string> gates;
 	if (spatial)
 		gates.emplace_back("rtgi.restir_spatial");
-	if (nrdShape)
-		gates.emplace_back("rtgi.nrd_shape");
-	if (nrdSplitTail)
-		gates.emplace_back("rtgi.nrd_split_tail");
+	if (denoiseShape)
+		gates.emplace_back("rtgi.denoise_shape");
+	if (denoiseSplitTail)
+		gates.emplace_back("rtgi.denoise_split_tail");
 	return gates;
 }
 
 /**
  * 落 trace 的显式 plan（T2：旧 `decorateRtgiTracePass` 已删；门名单手工给定，不经目录）。
  */
-RgRefusal applyRtgiTracePlan(RgGraphDesc& desc, bool spatial, bool nrdShape,
-	bool nrdSplitTail = false) {
+RgRefusal applyRtgiTracePlan(RgGraphDesc& desc, bool spatial, bool denoiseShape,
+	bool denoiseSplitTail = false) {
 	return applyFeaturePlan(desc, planRtgiTrace(desc,
-		RgPlanInput{.params = {}, .activeFeatures = traceGateNames(spatial, nrdShape, nrdSplitTail)}));
+		RgPlanInput{.params = {}, .activeFeatures = traceGateNames(spatial, denoiseShape, denoiseSplitTail)}));
 }
 
 /**
@@ -250,8 +250,8 @@ void checkDiPlanShape(bool previousTlas, bool afterTrace) {
 	CAPTURE(afterTrace);
 	RgGraphDesc start = baseGraph();
 	if (afterTrace)
-		REQUIRE_FALSE(applyRtgiTracePlan(start, /*spatial=*/false, /*nrdShape=*/false,
-			/*nrdSplitTail=*/false).refused());
+		REQUIRE_FALSE(applyRtgiTracePlan(start, /*spatial=*/false, /*denoiseShape=*/false,
+			/*denoiseSplitTail=*/false).refused());
 	std::vector<std::string> gates;
 	if (previousTlas)
 		gates.emplace_back("rtgi.dynamic_tlas");
@@ -322,19 +322,19 @@ bool hasAttachmentOp(const RgFeaturePlan& plan, std::string_view name) {
  * 这里单独成函数以便 adopt / compileFeatures 入口测试复用）。
  * 覆盖：pass 顺序全序、AS 读边、commit 表、消费者边、NRD commit。
  */
-void checkTraceGraphFacts(const RgGraphDesc& graph, bool spatial, bool nrdShape) {
+void checkTraceGraphFacts(const RgGraphDesc& graph, bool spatial, bool denoiseShape) {
 	std::vector<std::string_view> order{kRestirInitPassName, kRestirTemporalPassName};
 	if (spatial)
 		order.push_back(kRestirSpatialPassName);
 	order.push_back(kRestirResolvePassName);
-	if (nrdShape) {
-		order.push_back(kRtgiNrdPackPassName);
-		order.push_back(kRtgiNrdTemporalPassName);
+	if (denoiseShape) {
+		order.push_back(kRtgiDenoisePackPassName);
+		order.push_back(kRtgiDenoiseTemporalPassName);
 	}
 	for (const auto& stage : kRtgiAtrousStages)
 		order.push_back(stage.passName);
-	if (nrdShape)
-		order.push_back(kRtgiNrdUnpackPassName);
+	if (denoiseShape)
+		order.push_back(kRtgiDenoiseUnpackPassName);
 	order.push_back(kRtgiUpsamplePassName);
 	size_t previousIdx = 0;
 	for (const auto name : order) {
@@ -364,17 +364,17 @@ void checkTraceGraphFacts(const RgGraphDesc& graph, bool spatial, bool nrdShape)
 		CHECK(graph.passes[idx].outputs[0].attachment == std::string{commit.destination});
 	}
 	// 五条 NRD commit：只在尾开时落图；第一条源 = à-trous 递归轮输出。
-	for (const auto name : {kRtgiNrdCommitPassName, kRtgiNrdCommit2PassName,
-	         kRtgiNrdCommitLenPassName, kRtgiNrdCommitFastPassName,
-	         kRtgiNrdCommitGuides1PassName}) {
+	for (const auto name : {kRtgiDenoiseCommitPassName, kRtgiDenoiseCommit2PassName,
+	         kRtgiDenoiseCommitLenPassName, kRtgiDenoiseCommitFastPassName,
+	         kRtgiDenoiseCommitGuides1PassName}) {
 		const size_t idx = passIndex(graph, name);
-		CHECK_MESSAGE((idx < graph.passes.size()) == nrdShape, "NRD commit 落图档错了：" << name);
+		CHECK_MESSAGE((idx < graph.passes.size()) == denoiseShape, "NRD commit 落图档错了：" << name);
 	}
-	if (nrdShape) {
-		const size_t idx = passIndex(graph, kRtgiNrdCommitPassName);
+	if (denoiseShape) {
+		const size_t idx = passIndex(graph, kRtgiDenoiseCommitPassName);
 		REQUIRE(idx < graph.passes.size());
-		CHECK(graph.passes[idx].inputs[0].attachment == std::string{rtgiNrdRecursionOutName()});
-		CHECK(graph.passes[idx].outputs[0].attachment == std::string{kRtgiNrdHistName});
+		CHECK(graph.passes[idx].inputs[0].attachment == std::string{rtgiDenoiseRecursionOutName()});
+		CHECK(graph.passes[idx].outputs[0].attachment == std::string{kRtgiDenoiseHistName});
 	}
 
 	// 消费者边：light / transparent 各恰一条 diffuse_full。
@@ -392,29 +392,29 @@ void checkTraceGraphFacts(const RgGraphDesc& graph, bool spatial, bool nrdShape)
  * 等价只证"两侧同形"，证不了"两侧同错"）。
  * 四档代表组合各有一条调用：无尾 / NRD 尾 / spatial / split_tail。
  */
-void checkTracePlanShape(bool spatial, bool nrdShape, bool nrdSplitTail, bool afterDi = false) {
+void checkTracePlanShape(bool spatial, bool denoiseShape, bool denoiseSplitTail, bool afterDi = false) {
 	CAPTURE(spatial);
-	CAPTURE(nrdShape);
-	CAPTURE(nrdSplitTail);
+	CAPTURE(denoiseShape);
+	CAPTURE(denoiseSplitTail);
 	CAPTURE(afterDi);
 	RgGraphDesc start = baseGraph();
 	if (afterDi)
 		REQUIRE_FALSE(applyRtgiDiPlan(start).refused());
-	const auto gates = traceGateNames(spatial, nrdShape, nrdSplitTail);
+	const auto gates = traceGateNames(spatial, denoiseShape, denoiseSplitTail);
 	const auto plan = planRtgiTrace(start, RgPlanInput{.params = {}, .activeFeatures = gates});
 	REQUIRE_FALSE(plan.refusal.refused());
 
-	const bool splitTailArm = nrdShape && nrdSplitTail;
+	const bool splitTailArm = denoiseShape && denoiseSplitTail;
 	// 附件：scene_tlas（幂等）+ restir 18/22 + fixed/fixed2 + à-trous 3 + diffuse_full
 	//       + [NRD 15] + [split 2]。
 	const long expectedAttachments = (afterDi ? 0 : 1) + (spatial ? 22 : 18) + 2 + 3 + 1
-		+ (nrdShape ? 15 : 0) + (splitTailArm ? 2 : 0);
+		+ (denoiseShape ? 15 : 0) + (splitTailArm ? 2 : 0);
 	CHECK(opCount(plan, RgEditOpKind::appendAttachment) == static_cast<size_t>(expectedAttachments));
 	CHECK(opCount(plan, RgEditOpKind::patchStoreOp) == 1);  // depth 借用补 store
 	// pass：生产段 3/4 + à-trous 3 + upsample 1 + [NRD 3]。
 	CHECK(opCount(plan, RgEditOpKind::insertPassBefore)
-		== static_cast<size_t>(7 + (spatial ? 1 : 0) + (nrdShape ? 3 : 0)));
-	CHECK(opCount(plan, RgEditOpKind::appendPass) == static_cast<size_t>(7 + (nrdShape ? 5 : 0)));
+		== static_cast<size_t>(7 + (spatial ? 1 : 0) + (denoiseShape ? 3 : 0)));
+	CHECK(opCount(plan, RgEditOpKind::appendPass) == static_cast<size_t>(7 + (denoiseShape ? 5 : 0)));
 	CHECK(opCount(plan, RgEditOpKind::appendInput) == 2);  // light + transparent 消费者边
 	CHECK(opCount(plan, RgEditOpKind::redirectInput) == 0);
 	CHECK(opCount(plan, RgEditOpKind::replacePassIdentity) == 0);
@@ -427,9 +427,9 @@ void checkTracePlanShape(bool spatial, bool nrdShape, bool nrdSplitTail, bool af
 	for (const auto& stage : kRtgiAtrousStages)
 		CHECK_MESSAGE(hasAttachmentOp(plan, stage.outName),
 			"缺 à-trous 附件 op：" << stage.outName);
-	CHECK(hasAttachmentOp(plan, kRtgiHitDistName) == nrdShape);
+	CHECK(hasAttachmentOp(plan, kRtgiHitDistName) == denoiseShape);
 	CHECK(hasAttachmentOp(plan, kRtgiFixedVarianceName) == splitTailArm);
-	CHECK(hasAttachmentOp(plan, kRtgiNrdViewZName) == splitTailArm);
+	CHECK(hasAttachmentOp(plan, kRtgiDenoiseViewZName) == splitTailArm);
 
 	// depth 补丁：目标 = 前驱 depth 写者，usage = depthWrite，store。
 	const auto patch = std::ranges::find_if(plan.ops,
@@ -446,79 +446,79 @@ void checkTracePlanShape(bool spatial, bool nrdShape, bool nrdSplitTail, bool af
 		return static_cast<size_t>(std::ranges::count_if(resolve->pass.outputs,
 			[&](const RgPassAttachment& out) { return out.attachment == std::string{name}; }));
 	};
-	CHECK(resolveOutputCount(kRtgiHitDistName) == (nrdShape ? 1 : 0));
+	CHECK(resolveOutputCount(kRtgiHitDistName) == (denoiseShape ? 1 : 0));
 	CHECK(resolveOutputCount(kRtgiFixedVarianceName) == (splitTailArm ? 1 : 0));
 
 	// à-trous round 0：m1/m2 同源换档，len 只在尾开时挂。
 	const auto* atrous0 = findPassOp(plan, RgEditOpKind::insertPassBefore,
 		kRtgiAtrousStages[0].passName);
 	REQUIRE(atrous0 != nullptr);
-	CHECK(inputCountOf(atrous0->pass, nrdShape ? kRtgiNrdAccumName : kRtgiFixedName,
+	CHECK(inputCountOf(atrous0->pass, denoiseShape ? kRtgiDenoiseAccumName : kRtgiFixedName,
 			  RgUsage::sampleRead) == 1);
-	CHECK(inputCountOf(atrous0->pass, nrdShape ? kRtgiNrdAccum2Name : kRtgiFixed2Name,
+	CHECK(inputCountOf(atrous0->pass, denoiseShape ? kRtgiDenoiseAccum2Name : kRtgiFixed2Name,
 			  RgUsage::sampleRead) == 1);
-	CHECK(inputCountOf(atrous0->pass, kRtgiNrdLenName, RgUsage::sampleRead)
-		== (nrdShape ? 1 : 0));
+	CHECK(inputCountOf(atrous0->pass, kRtgiDenoiseLenName, RgUsage::sampleRead)
+		== (denoiseShape ? 1 : 0));
 
-	// upsample：门开读 nrd_diffuse，门关读 à-trous 末轮 diffuse。
+	// upsample：门开读 denoise_diffuse，门关读 à-trous 末轮 diffuse。
 	const auto* upsample = findPassOp(plan, RgEditOpKind::insertPassBefore,
 		kRtgiUpsamplePassName);
 	REQUIRE(upsample != nullptr);
-	CHECK(inputCountOf(upsample->pass, nrdShape ? kRtgiNrdDiffuseName : kRtgiDiffuseName,
+	CHECK(inputCountOf(upsample->pass, denoiseShape ? kRtgiDenoiseDiffuseName : kRtgiDiffuseName,
 			  RgUsage::sampleRead) == 1);
 
 	// NRD pack / temporal：hitdist 边；viewz 两条边只随 splitTailArm；五张历史读边恒在。
-	const auto* pack = findPassOp(plan, RgEditOpKind::insertPassBefore, kRtgiNrdPackPassName);
-	CHECK((pack != nullptr) == nrdShape);
+	const auto* pack = findPassOp(plan, RgEditOpKind::insertPassBefore, kRtgiDenoisePackPassName);
+	CHECK((pack != nullptr) == denoiseShape);
 	if (pack) {
 		CHECK(inputCountOf(pack->pass, kRtgiHitDistName, RgUsage::sampleRead) == 1);
 		const auto viewzOut = std::ranges::count_if(pack->pass.outputs,
 			[](const RgPassAttachment& out) {
-				return out.attachment == std::string{kRtgiNrdViewZName};
+				return out.attachment == std::string{kRtgiDenoiseViewZName};
 			});
 		CHECK(viewzOut == (splitTailArm ? 1 : 0));
-		CHECK(inputCountOf(pack->pass, kRtgiNrdHistName, RgUsage::sampleRead)
+		CHECK(inputCountOf(pack->pass, kRtgiDenoiseHistName, RgUsage::sampleRead)
 			== (splitTailArm ? 1 : 0));
 	}
-	const auto* nrdTemporal = findPassOp(plan, RgEditOpKind::insertPassBefore,
-		kRtgiNrdTemporalPassName);
-	CHECK((nrdTemporal != nullptr) == nrdShape);
-	if (nrdTemporal) {
-		CHECK(inputCountOf(nrdTemporal->pass, kRtgiNrdViewZName, RgUsage::sampleRead)
+	const auto* denoiseTemporal = findPassOp(plan, RgEditOpKind::insertPassBefore,
+		kRtgiDenoiseTemporalPassName);
+	CHECK((denoiseTemporal != nullptr) == denoiseShape);
+	if (denoiseTemporal) {
+		CHECK(inputCountOf(denoiseTemporal->pass, kRtgiDenoiseViewZName, RgUsage::sampleRead)
 			== (splitTailArm ? 1 : 0));
-		for (const auto hist : kRtgiNrdHistNames)
-			CHECK_MESSAGE(inputCountOf(nrdTemporal->pass, hist, RgUsage::sampleRead) == 1,
+		for (const auto hist : kRtgiDenoiseHistNames)
+			CHECK_MESSAGE(inputCountOf(denoiseTemporal->pass, hist, RgUsage::sampleRead) == 1,
 				"temporal 缺历史读边：" << hist);
 	}
 
 	// 落图后的图事实：pass 顺序、AS 读边、commit 表、消费者边。
 	RgGraphDesc graph = start;
 	REQUIRE_FALSE(applyFeaturePlan(graph, plan).refused());
-	checkTraceGraphFacts(graph, spatial, nrdShape);
+	checkTraceGraphFacts(graph, spatial, denoiseShape);
 }
 
 TEST_CASE("RTGI 形状 golden：无尾（门全关）") {
-	checkTracePlanShape(/*spatial=*/false, /*nrdShape=*/false, /*nrdSplitTail=*/false);
+	checkTracePlanShape(/*spatial=*/false, /*denoiseShape=*/false, /*denoiseSplitTail=*/false);
 }
 
-TEST_CASE("RTGI 形状 golden：NRD 尾（nrd_shape 开、split_tail 关）") {
-	checkTracePlanShape(/*spatial=*/false, /*nrdShape=*/true, /*nrdSplitTail=*/false);
+TEST_CASE("RTGI 形状 golden：NRD 尾（denoise_shape 开、split_tail 关）") {
+	checkTracePlanShape(/*spatial=*/false, /*denoiseShape=*/true, /*denoiseSplitTail=*/false);
 }
 
 TEST_CASE("RTGI 形状 golden：spatial 臂（无尾）") {
-	checkTracePlanShape(/*spatial=*/true, /*nrdShape=*/false, /*nrdSplitTail=*/false);
+	checkTracePlanShape(/*spatial=*/true, /*denoiseShape=*/false, /*denoiseSplitTail=*/false);
 }
 
-TEST_CASE("RTGI 形状 golden：split_tail（nrd_shape + nrd_split_tail）") {
-	checkTracePlanShape(/*spatial=*/false, /*nrdShape=*/true, /*nrdSplitTail=*/true);
+TEST_CASE("RTGI 形状 golden：split_tail（denoise_shape + denoise_split_tail）") {
+	checkTracePlanShape(/*spatial=*/false, /*denoiseShape=*/true, /*denoiseSplitTail=*/true);
 }
 
 TEST_CASE("RTGI 形状 golden：spatial + NRD 尾 + split_tail（三门全开）") {
-	checkTracePlanShape(/*spatial=*/true, /*nrdShape=*/true, /*nrdSplitTail=*/true);
+	checkTracePlanShape(/*spatial=*/true, /*denoiseShape=*/true, /*denoiseSplitTail=*/true);
 }
 
 TEST_CASE("RTGI 重放幂等：起点已带 scene_tlas（base+DI）不重复申报") {
-	checkTracePlanShape(/*spatial=*/false, /*nrdShape=*/true, /*nrdSplitTail=*/true,
+	checkTracePlanShape(/*spatial=*/false, /*denoiseShape=*/true, /*denoiseSplitTail=*/true,
 		/*afterDi=*/true);
 	// 落图后 scene_tlas 仍只有一份（append 若重复，apply 会撞 nameCollision）。
 	RgGraphDesc start = baseGraph();
@@ -537,7 +537,7 @@ TEST_CASE("RTGI 计划纯度：plan 不碰入参，门关不产生 op") {
 	const auto base = baseGraph();
 	const auto snapshot = base;
 	std::vector<std::string> gateStorage;
-	const auto plan = planRtgiTrace(base, gateInput({"rtgi.nrd_shape"}, gateStorage));
+	const auto plan = planRtgiTrace(base, gateInput({"rtgi.denoise_shape"}, gateStorage));
 	REQUIRE_FALSE(plan.refusal.refused());
 	CHECK_FALSE(plan.ops.empty());
 	checkSameGraph(snapshot, base);  // 纯函数：入参逐字段不变
@@ -612,7 +612,7 @@ TEST_CASE("P3a2a：scene_tlas 以 appendAttachment 落图；trace 末尾 asRead�
 	// 🔴 非幂等追加会在这里产出**两条** appendAttachment(scene_tlas)，第二条 apply 时
 	// 撞 nameCollision（本用例因此是那条变异的机器判据）。
 	RgGraphDesc both = base;
-	REQUIRE_FALSE(applyRtgiTracePlan(both, /*spatial=*/false, /*nrdShape=*/false).refused());
+	REQUIRE_FALSE(applyRtgiTracePlan(both, /*spatial=*/false, /*denoiseShape=*/false).refused());
 	REQUIRE_FALSE(applyRtgiDiPlan(both).refused());
 	CHECK(std::ranges::count_if(both.attachments, [](const RgAttachmentDesc& a) {
 		return a.name == std::string{kSceneTlasResourceName};
@@ -718,12 +718,12 @@ TEST_CASE("P3a2c2：planRtgiDi 按 rtgi.dynamic_tlas 申报 prev ring 读边（�
 // 组 3：真实入口口径（adoptFeature / compileFeatures skip / A→B→A）
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** S3c：默认 RuntimeConfig 的 nrd 门开着而 realtime 关 = 非法组合；无 RTGI 的基准要显式关。 */
+/** S3c：默认 RuntimeConfig 的 denoise 门开着而 realtime 关 = 非法组合；无 RTGI 的基准要显式关。 */
 RuntimeConfig baseRuntime() {
 	RuntimeConfig runtime;
 	runtime.rtgiRestirSpatial = false;
-	runtime.rtgiNrdShape = false;
-	runtime.rtgiNrdSplitTail = false;
+	runtime.rtgiDenoiseShape = false;
+	runtime.rtgiDenoiseSplitTail = false;
 	return runtime;
 }
 
@@ -732,8 +732,8 @@ RuntimeConfig factoryRuntime() {
 	RuntimeConfig runtime;
 	runtime.rtgiRealtime = true;
 	runtime.rtgiRestirSpatial = false;
-	runtime.rtgiNrdShape = true;
-	runtime.rtgiNrdSplitTail = true;
+	runtime.rtgiDenoiseShape = true;
+	runtime.rtgiDenoiseSplitTail = true;
 	return runtime;
 }
 
@@ -744,7 +744,7 @@ TEST_CASE("adoptFeature：gi.realtime 经 activeFeatures 读到五个门，形�
 	CHECK_FALSE(adoptFeature(adopted, fixture.catalog, fixture.state, fixture.resolution,
 		"gi.realtime").refused());
 	// 图事实 golden（T2：旧装饰器已删，不再与它逐字段对拍；形状由 checkTraceGraphFacts 钉）。
-	checkTraceGraphFacts(adopted, /*spatial=*/false, /*nrdShape=*/true);
+	checkTraceGraphFacts(adopted, /*spatial=*/false, /*denoiseShape=*/true);
 	// 反半边：gi=baked 时同一入口必须拒绝（没有"偷偷落一条 RTGI 链"）
 	RuntimeConfig baked = baseRuntime();  // 五门关 + baked gi = 合法无 RTGI 档
 	baked.rtgiRealtime = false;
@@ -774,7 +774,7 @@ TEST_CASE("compileFeatures：factory 门 + skip 的图事实；gi=baked 不加 R
 	const auto realtime = compileFeatures(adopted, fixture.catalog, fixture.state,
 		fixture.capability, {}, {"gi.realtime"});
 	REQUIRE_FALSE(realtime.refusal.refused());
-	checkTraceGraphFacts(realtime.desc, /*spatial=*/false, /*nrdShape=*/true);  // B：图事实 golden
+	checkTraceGraphFacts(realtime.desc, /*spatial=*/false, /*denoiseShape=*/true);  // B：图事实 golden
 	CHECK(std::ranges::find(realtime.applied, "gi.realtime") == realtime.applied.end());
 
 	const auto again = compileFeatures(base, bakedFixture.catalog, bakedFixture.state,
@@ -896,7 +896,7 @@ TEST_CASE("S3c compileFeatures：factory 门一次落 trace，图事实等于 pl
 		fixture.capability);
 	REQUIRE_FALSE(compiled.refusal.refused());
 	REQUIRE(std::ranges::find(compiled.applied, "gi.realtime") != compiled.applied.end());
-	checkTraceGraphFacts(compiled.desc, /*spatial=*/false, /*nrdShape=*/true);
+	checkTraceGraphFacts(compiled.desc, /*spatial=*/false, /*denoiseShape=*/true);
 }
 
 TEST_CASE("S3c compileFeatures：trace + DI 一次落图（生效集 / 应用序 / DI 图事实）") {
@@ -911,7 +911,7 @@ TEST_CASE("S3c compileFeatures：trace + DI 一次落图（生效集 / 应用序
 	REQUIRE(diIdx != compiled.applied.end());
 	CHECK(traceIdx < diIdx);  // 目录次序：trace 先于 DI
 	// trace 半边的图事实（plan-only golden，复用 trace-only 用例的判据）+ DI 半边。
-	checkTraceGraphFacts(compiled.desc, /*spatial=*/false, /*nrdShape=*/true);
+	checkTraceGraphFacts(compiled.desc, /*spatial=*/false, /*denoiseShape=*/true);
 	CHECK(passIndex(compiled.desc, kRestirInitPassName) < compiled.desc.passes.size());
 	checkDiGraphFacts(compiled.desc, /*previousTlas=*/false);
 }

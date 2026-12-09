@@ -42,7 +42,7 @@ std::vector<SubcommandSpec> rtgiHitsSpecs()
     };
 }
 
-/// `rtgi-motion` 的 flag 表（从 `rtgiMotionSpecs` 拆出：加完 `--attachment` / `--nrd` /
+/// `rtgi-motion` 的 flag 表（从 `rtgiMotionSpecs` 拆出：加完 `--attachment` / `--denoise` /
 /// `--ladder` 三枚后该函数 148 代码行 > 120 红线，而表本身是**口径**——拆走的是排版不是语义。
 /// 先例 = 同文件的 `rtgiDollyFlags()` / `rtgiDollyHelp()`）。
 std::vector<FlagSpec> rtgiMotionFlags()
@@ -204,7 +204,7 @@ std::vector<const char*> rtgiMotionHelp()
                 "--out build/rgl/rtgi_motion_ladder`。`rtgi_accum` **不进**这份清单：它是对照臂独有"
                 "的五张附件之一（`render_graph_feature_compiler_plans_rtgi_passes.cppm` 只在 `!restir` 时申报），ReSTIR 臂"
                 "采它会拿到引擎的 `not in the compiled render graph`——那一格要用单面跑补"
-                "（`--attachment rtgi_accum --config configs`）。第三臂 = `--nrd`（自研尾 vs 真 NRD 尾"
+                "（`--attachment rtgi_accum --config configs`）。第三臂 = `--denoise`（自研尾 vs 真 NRD 尾"
                 "在同一张锚点表上的对照），它**不与** --config-b 混用：两臂都装 NRD 尾，A/A 自检照跑。"
                 "逐级表每面一行的比值只在**两臂同域**时可读（见上面那段），跨域的那几行只说明口径差。",
     };
@@ -242,7 +242,7 @@ std::vector<FlagSpec> rtgiDollyFlags()
                 FlagKind::String},
             FlagSpec{"--config-b", "",
                 "B 臂配置基底；**缺省 = A = A/A 仪器自检模式**（守卫 G7 判「两臂是不是同一个"
-                "实验」）。A/B 变体（去噪尾档位、`--nrd` 对非 `--nrd` 等）传第二份配置目录",
+                "实验」）。A/B 变体（去噪尾档位、`--denoise` 对非 `--denoise` 等）传第二份配置目录",
                 FlagKind::String},
             FlagSpec{"--camera", "doorframe",
                 "起点机位（仓库资产 kBistroCams：doorframe / wetground / doorpanel /"
@@ -331,7 +331,7 @@ std::vector<const char*> rtgiDollyHelp()
                 "于是它读「这一行离它的收敛态有几档远」，跨 --step 可比。",
                 "**cameraJumps 坑**：引擎的跳切判据（`rgl/taa_jitter.cppm`）在单帧位移 >"
                 " 0.25·sceneRadius 时把历史作废；两处消费它——TAA 历史，以及**真 NRD 尾**的"
-                " nrdHistoryValid（`rgl/ecs_impl.cppm` 用同一个纯函数以 enabled=true 再调一次，"
+                " denoiseHistoryValid（`rgl/ecs_impl.cppm` 用同一个纯函数以 enabled=true 再调一次，"
                 "注释写明「NRD 尾在 aa=off 下也跑」）。阈值里的 sceneRadius 是 CPU 侧 SceneBounds"
                 ".radius，imgqa 不链 rgl **拿不到**（temporal_step 记过同一课），所以 G6 原设计"
                 "是同一次运行内两点标定：静态参考的 spN（历史活着且已收敛）↔ --probe 大跳后首帧的"
@@ -352,7 +352,7 @@ std::vector<const char*> rtgiDollyHelp()
                 "中位数 ×2，不借外部画质线），并逐行打印两臂帧号。要逐位可复现的运动态采集请用"
                 " `imgqa rtgi-motion`（零 RPC 写相机，代价 = 只有旋转、无视差）。",
                 "复现：`just imgqa rtgi-dolly`（默认 doorframe、A/A 自检、普通实时 GI 臂）；"
-                "`just imgqa rtgi-dolly --nrd`（真 NRD 尾）；`just imgqa rtgi-dolly --step 0.006`"
+                "`just imgqa rtgi-dolly --denoise`（真 NRD 尾）；`just imgqa rtgi-dolly --step 0.006`"
                 "（把每跳位移抬到 3 倍，看 G6 是否翻成「被切」；--stride 保持默认，G3 才不红）；"
                 "`just imgqa rtgi-dolly --attachment rtgi_diffuse_full`（只看 GI 链尾，不掺材质与"
                 " tonemap）；`just imgqa rtgi-dolly --no-roundtrip --ref-warm 0`（只留相邻帧差的"

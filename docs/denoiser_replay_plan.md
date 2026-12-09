@@ -7,7 +7,7 @@
 > 四张 `_spec` 历史 + 对应附件与配置键）已整条摘掉；`rtgi.denoise.wet_spec_filter` /
 > `wet_spec_step` / `wet_spec_firefly` / `confidence_extra_spec` / `wet_far_weight` /
 > `wet_far_end` 六枚键随之删除。本文 §4/§8 里关于 "spec 那一路 / 湿面后置滤波" 的段落全部是
-> **删除前的历史记录**，不构成现行指令。`rtgi.restir` / `rtgi.nrd_shape` / `rtgi.nrd_split_tail`
+> **删除前的历史记录**，不构成现行指令。`rtgi.restir` / `rtgi.denoise_shape` / `rtgi.denoise_split_tail`
 > 三枚出厂默认仍为 **true**；legacy 尾回退 = 三枚 `--set` false。门关锚 `a8b65653…` /
 > legacy 锚 `68a09034…`（2026-11-20 近级 c0 换代后的现行值；都带 `--start-frame 64`）；
 > 门开/出厂锚 = **`649ede97…`**（2026-11-20 近级 `shadow_lod_near=6`；上一版 `d4e53613…`
@@ -29,8 +29,8 @@
 
 | 臂 | 内容 | 用途 |
 |---|---|---|
-| N0 | 现自研尾（12/6、γ=2、`nrd_shape`） | 基线 |
-| NRD | ~~`nrd_external`（真 NRD）~~ **vendor 路径 2026-11-20 已删除** | 上界参照（历史档） |
+| N0 | 现自研尾（12/6、γ=2、`denoise_shape`） | 基线 |
+| NRD | ~~`denoise_external`（真 NRD）~~ **vendor 路径 2026-11-20 已删除** | 上界参照（历史档） |
 | NEW | P2+P3 接全后的自研尾 | 本阶段主角 |
 | REF | NRD 的干净档（同 NRD，仅作目检/量级参照） | 不当"必须超过"的数值目标 |
 
@@ -58,14 +58,14 @@
 
 1. **motion 每行只采 `kMotionAttachment`** ⟹ `--attachments` 只喂静态采集；补进 motion 路径
    （否则运动档搭不出 ①②③④ 四级阶梯，无法回答"方斑在哪一级出现"）。
-2. **`nrd_external` 图里没有 `rtgi_diffuse`**，而采集侧三枚必请求项不可覆盖 ⟹ 该臂静态采集 404；
+2. **`denoise_external` 图里没有 `rtgi_diffuse`**，而采集侧三枚必请求项不可覆盖 ⟹ 该臂静态采集 404；
    让 `requestedAttachments()` / `requiredAttachmentNames()` 吃 `--tiers`（上一批已记
    `denoiser_completion_plan.md` §14.5）。
 3. **回读白名单缺 `rtgi_hitdist` 与 `rtgi_fixed2`** ⟹ 无法直接验证外部臂的 `.a`（hitDist）与
    自研臂的米制距离；补白名单（只加读回，不改图）。
 4. **新增横向 motion（truck）**：左右平移，步长同样按屏幕空间自动档；与 dolly 共用阶梯/裁图/台账。
 
-## 4. P2 / P3：把 `nrd_shape` 的合同接全
+## 4. P2 / P3：把 `denoise_shape` 的合同接全
 
 ### P2 split + demod（自研尾也吃）
 
@@ -76,7 +76,7 @@
   diffuse+specular 已合并）；**legacy 臂（`restir=false`）才是入射口径**，走 `rtgiDiffuse`
   （π 与 albedo/π 在那里乘）。P2 改的是 ReSTIR 臂 ⟹ **出口必须重建"出射"**，
   消费者不用改；若错误地重建"入射"，会双乘 albedo（金属面直接黑）。
-- 外部臂的公式就是标准分解（rtgi_nrd_external_unpack.comp.slang）：
+- 外部臂的公式就是标准分解（rtgi_denoise_external_unpack.comp.slang）：
   `diffuseDemod = (O − S) / max(albedo·(1−metallic), eps)`、`specularDemod = S / max(F0, 0.01)`；
   重建 = `diffuseDemod · albedo·(1−metallic) + specularDemod · max(F0, 0.01)`。
   `restir_resolve` 的 `splitSpecular=1` 已经写出的就是 `diffuseDemod` 与 `specularDemod`
@@ -90,40 +90,40 @@
 #### 两阶段，先做能判据的那一半
 
 - **P2a（共享方差，材料出滤波器）**：resolve 三出；自研尾的 pack 读两路 radiance +
-  moments；temporal/à-trous **各跑两路**（共享 guides 与同一份 variance）；`rtgi_nrd_unpack`
+  moments；temporal/à-trous **各跑两路**（共享 guides 与同一份 variance）；`rtgi_denoise_unpack`
   改成"重建出射"（用全分辨率 `gbuffer_albedo`/`gbuffer_metalrough`，逐纹素与 adapter 同口径，
   块左上 `half*2`），再交给现有 `rtgi_upsample`。
   - 这一阶段的收益 = 滤波器里不再有 albedo 纹理（"纹理污染细节"那一列），
     specular 仍共享 diffuse 的方差，可能不够干净——**先量**。
-- **P2a 第 1 步（2026-11-18 落地，只接线不改变画面）**：门 `rtgi.nrd_split_tail`（默认 **false**）
+- **P2a 第 1 步（2026-11-18 落地，只接线不改变画面）**：门 `rtgi.denoise_split_tail`（默认 **false**）
   + 附件 `rtgi_fixed_moments`（第 2 步改名 `rtgi_fixed_variance`；`kRtgiMomentFormat` + 半分辨率 + storage）+ `restir_resolve` 的
   **第四条**输出边 + push 末格 `splitTail` + shader 的 `g_out3`（binding 16，门关档别名到
   `rtgi_fixed2` 的槽且一次都不写）。合取折点：图侧 `decorateRtgiTracePass::splitTailArm`、
   装配侧 `main_gi.cppm::splitTailArm`，两边同形；蕴含/互斥判点 = `computeFeatureActivation`
-  （`nrd_external` 同时开 = 拒启动，实测两条消息各点名自己那一半）。
+  （`denoise_external` 同时开 = 拒启动，实测两条消息各点名自己那一半）。
   ⚠ **本步的已知状态：那张图当前没有任何读者**（`g_out`/`g_out2` 的通道语义仍是旧的，
   门开档 `g_out3` 与 `g_out2` 内容重复）。第 2 步把 pack 的矩输入与 temporal 的 `g_moments`
   按同一个判点改指它，并把两路 demod 接进 `g_out`/`g_out2`、unpack 改建成重建出射。
-  逐位读数（2026-11-18 本机 AMD 8060S）：自研尾臂（`restir` + `nrd_shape`）第 64 帧
+  逐位读数（2026-11-18 本机 AMD 8060S）：自研尾臂（`restir` + `denoise_shape`）第 64 帧
   门开 vs 门关 = PNG sha256 `93be0118…` 同一张（各两跑，四种组合全等）；`regress ab` 对 HEAD
   逐位相同（A/B 各三跑同一哈希，跨构建 0 像素差异）。判据 = `tests/test_render_graph.cppm`
-  的 `rtgi.nrd_split_tail 的门控`（含三个反向半边）+ `tests/test_restir_gi.cppm` 的
+  的 `rtgi.denoise_split_tail 的门控`（含三个反向半边）+ `tests/test_restir_gi.cppm` 的
   `P2a 矩搬家源树契约`（写点/门/算式/折点/表各钉一次，六条变异逐条验过有牙）。
 - **P2a 第 2 步（2026-11-18 落地，门默认关）**：门开档把两路 demod 真正接进滤波器 ——
-  pack 写第五张 `rtgi_nrd_radiance_spec`（读 `rtgi_fixed2` 的 specularDemod），矩源按同一判点
+  pack 写第五张 `rtgi_denoise_radiance_spec`（读 `rtgi_fixed2` 的 specularDemod），矩源按同一判点
   改指 `rtgi_fixed_variance`（第 1 步叫 `rtgi_fixed_moments`；载荷必须是**纯方差** `var·weightSum²`，
   不是二阶矩：本档 `m1` 是 demod 信号，`O² − demod²` 会把 albedo/F0 乘子的平方当成方差）；
   temporal/à-trous 各多一条 **specular 实例**（共享 guides 与同一份方差；spec **无跨帧历史**，
   `withHistory=false`，只走空间滤波）；unpack 门开档读 `rtgi_diffuse_spec` + 块左上全分辨率材质，
   按 `diffuseDemod·albedo·(1−metallic) + specularDemod·max(F0,0.01)` 重建**出射**；门关档仍是
-  逐字节恒等拷贝。新门/新附件只在 `restir && nrd_shape && nrd_split_tail` 申报
-  （原文多一条 `&& !nrd_external`，随 vendor 外部臂 2026-11-20 删除一并去掉）。
+  逐字节恒等拷贝。新门/新附件只在 `restir && denoise_shape && denoise_split_tail` 申报
+  （原文多一条 `&& !denoise_external`，随 vendor 外部臂 2026-11-20 删除一并去掉）。
   🔴 **修掉的两个接线错（都是回归网抓到的，不是设计改动）**：
   ① `restir_resolve` 正常出口的 `g_out3` 写点 `if` **缺花括号** ⟹ `g_out3` 无条件写，而门关档它
   别名到 `rtgi_fixed2` 的 storage ⟹ 二阶矩被覆盖成纯方差（指纹：`rtgi_fixed2` 三通道 mean 相同）；
-  ② `RtgiNrdUnpack` 构造体**漏 `this->splitTail = splitTail;`** ⟹ 门开档 push 位恒 0、shader 一直走
+  ② `RtgiDenoiseUnpack` 构造体**漏 `this->splitTail = splitTail;`** ⟹ 门开档 push 位恒 0、shader 一直走
   恒等拷贝（旧“门开 sanity”实际是 demod 直通，交付图 +89.8%；那批读数已作废）。
-  读数（本机 AMD 8060S）：自研尾门关 `just regress ab --set restir=true --set nrd_shape=true` →
+  读数（本机 AMD 8060S）：自研尾门关 `just regress ab --set restir=true --set denoise_shape=true` →
   A/B 各 3 跑同一枚 `93be0118…`、跨构建 0 像素差；出厂 `20438743…`；`just test` 1273/521859、
   `test-gpu` 79/38503、`just gates` 五步绿；W 机位门开 sanity 交付图 mean **106.554 vs 105.787**
   （N0，−0.72%，判据 ±10%），湿面/材质边两张 2× 裁图无暗边（`/home/robin/program/p2a2/debug/Wsanity*`）。
@@ -135,8 +135,8 @@
     `specularDemod`，除数与信号同一个）；`g_out3` = diffuse 路、`g_out4` = spec 路（新附件
     `rtgi_fixed_variance_spec`，binding 17），两路 temporal 的 `g_moments` 各读自己那张。
     没有新 push 位（两张图同生同死，复用 `splitTail`）。
-  - spec 历史：四张 `rtgi_nrd_hist{,2,_len,_fast}_spec` + 四条帧末 commit
-    （`kRtgiNrdCommitsSpec`），`withHistory` 形参删除、由 `histNames` 承重（三条 static_assert：
+  - spec 历史：四张 `rtgi_denoise_hist{,2,_len,_fast}_spec` + 四条帧末 commit
+    （`kRtgiDenoiseCommitsSpec`），`withHistory` 形参删除、由 `histNames` 承重（三条 static_assert：
     同序同数、逐张同格式、逐张不同名）；同一份 temporal SPV，两路只差接的附件名。
   - **实机读数（frame256，三臂同尺）**：W 锚格（半分辨率 (201,190) 的 2×2 交付块）
     N0 `[5.712 2.891 2.891 1.480]` / **NEW `[5.727 2.906 2.902 1.494]`** / P2a `[1242 621 621 310]` /
@@ -160,13 +160,13 @@
 
 #### 接线要点（别复制第二套实现）
 
-- `RtgiNrdTemporal` / `RtgiAtrous` / `RtgiUpsample` 已经按名字参数化
+- `RtgiDenoiseTemporal` / `RtgiAtrous` / `RtgiUpsample` 已经按名字参数化
   （`AtrousInputNames` / `kRtgiAtrousStages`）；加一条 **signal 维度**（diffuse/specular）
   或第二张 stage 表，**不要复制 shader**。
-- 图侧新增的半分辨率附件：`rtgi_nrd_radiance_spec` / `accum_spec` / `hist_spec` /
+- 图侧新增的半分辨率附件：`rtgi_denoise_radiance_spec` / `accum_spec` / `hist_spec` /
   `len_spec` / `hist_len_spec` / `diffuse_spec`；unpack 之后只保留**一张**合并的
-  `rtgi_nrd_diffuse` 给 upsample（与外部臂同形）。
-- 门控：`splitSpecular=0`（legacy 自研臂）与 `nrd_external`（外部臂）都必须**逐位不变**；
+  `rtgi_denoise_diffuse` 给 upsample（与外部臂同形）。
+- 门控：`splitSpecular=0`（legacy 自研臂）与 `denoise_external`（外部臂）都必须**逐位不变**；
   新增的门只开在"自研尾 + split"这一档。
 - `just reflect`（push 多一格/三出）与固定附件条数的测试同步；`test_render_graph` 要加
   反向半边（门关档没有 `_spec` 附件、`g_out3` 不写）。
@@ -176,16 +176,16 @@
 - 同一信号（W 湿面 + SP 方斑 + A/B 门框）× 四臂（N0 / NEW / NRD / 真空参照）：
   逐区域表 + 规则度 + 目检；重点看**湿面细节**（DCR/块 std 不再被纹理主导）、
   **材质边缘**（不能出现双乘 albedo 的暗边）、**火点/方差**（共享方差是否变差）。
-- `splitSpecular=0` 与 `nrd_external` 两档改前/改后逐位（或 SSIM 1.0）；
+- `splitSpecular=0` 与 `denoise_external` 两档改前/改后逐位（或 SSIM 1.0）；
   `rtgi_diffuse_full` 的 mean 与 N0 同量级（重建口径正确的第一道检查）。
 
 ### P3 真 mvZ + 历史置信度 + 置信度驱动的慢历史帽（2026-11-18 落地，门默认关）
 
-- **真 mvZ（替掉假 0）**：`rtgi_nrd_pack` 用 `readTaaPrevViewProj()` 把当前世界点投回上一帧，
+- **真 mvZ（替掉假 0）**：`rtgi_denoise_pack` 用 `readTaaPrevViewProj()` 把当前世界点投回上一帧，
   `prevViewZExpected = (prevViewProj·P).w`；`mvZ = prevViewZExpected − sceneViewDepth(P)`。
   这是**独立于历史**的预测量（相机矩阵给），不是 `h.a − viewZ` 的循环定义。三档都写
   `motion.z`；门关/外部档不读它。
-- **历史置信度（替掉假 1.0）**：`rtgi_nrd_shape.slang::nrdHistoryConfidence(prevZ, prevViewZExpected,
+- **历史置信度（替掉假 1.0）**：`rtgi_denoise_shape.slang::denoiseHistoryConfidence(prevZ, prevViewZExpected,
   normalDot)` = `((1 − |prevZ−prev|/(tol·max(|prev|,eps))) · (dot−0.9)/0.1)^4`，只吃几何量
   （历史 `.a` 线性视深 + 矩阵预测 + 本帧法向），**不读辐射**（空间梯度 / `|h−cur|` 两族已被
   读数否决，见 §6.1.0.5，别重做）。pack 写 `guides0.z`（分通道档真值；门关/外部档仍 1.0）。
@@ -210,7 +210,7 @@
   （W 交付 PNG SSIM 0.9999893，略低于档；上游 `rtgi_fixed/fixed2/hitdist` 逐位相同）。
   矩阵里 NRD 参照用新构建重采。
 - 判据：`tests/test_restir_gi.cppm` 的「P3 真 mvZ 与历史置信度源树契约」①–⑦ +
-  `nrdHistoryConfidence` 的 op27 数值锚（完美=1 / 阈值=0 / 反向=0 / 单调）+ push/绑定/附件
+  `denoiseHistoryConfidence` 的 op27 数值锚（完美=1 / 阈值=0 / 反向=0 / 单调）+ push/绑定/附件
   条数与门关反向半边。
 
 ## 5. 旧刀按症状请回来（不按刀名）
@@ -233,14 +233,14 @@
 **不做「材质 × 子图」的笛卡尔积。** 湿面、干面、金属、植被各来一条子图，最后图会变成没人说得清
 哪条路径在哪个像素上生效的组合矩阵。正确形态：
 
-> **一个参数化的尾 + 少数几个正交驱动量。`nrd_shape` 只负责产生驱动量；选择器把驱动量映射成
+> **一个参数化的尾 + 少数几个正交驱动量。`denoise_shape` 只负责产生驱动量；选择器把驱动量映射成
 > 每个像素 / 每个 tile 的策略参数；只有「pass 拓扑不同」的能力组才动态插入。**
 
 「湿面」因此不是一条专属子图，而是驱动量空间里的一个区域（specular 占比高、roughness 低、
 metallic 低、spatialNeed 大、temporalTrust 低）——它自动落到「spec 空间核 + 短历史 + 强 outlier
 抑制」这组参数上，不需要 `if (wet)`。
 
-**驱动量（5 个，全部来自现有 nrd_shape 信号）**：
+**驱动量（5 个，全部来自现有 denoise_shape 信号）**：
 
 | 驱动量 | 来源 | 决定 |
 |---|---|---|
@@ -254,7 +254,7 @@ metallic 低、spatialNeed 大、temporalTrust 低）——它自动落到「spe
 火点策略 ← `outlierRisk`；全分辨率 remod / 额外一轮 ← `detailNeed`（只有这类拓扑不同的才需要
 真正的「能力组」）；diffuse/spec 分流 ← `specularFraction`（P2b 已有）。
 
-**自动激活**：`strategy_classify` 读 nrd_shape 的 guides（roughness/metallic/hitDist/variance/
+**自动激活**：`strategy_classify` 读 denoise_shape 的 guides（roughness/metallic/hitDist/variance/
 confidence/len/normal），写每像素策略权重，并把超过阈值的 tile 追加到能力列表。参数化的尾一直跑、
 按权重改行为；拓扑能力组在场景可能存在这种表面时插入（场景级预检），每帧由 tile list 决定是否
 dispatch / 早退，再进一步才做 indirect dispatch。动态图因此只有少数几个能力位，不是每个材质一条分支。
@@ -269,7 +269,7 @@ P3 失败是因为只用了 `confidence` 一个驱动量当全局门。选择器
 的一项，和 roughness/hitDist/视角依赖一起决定策略——这才是它该待的位置。
 
 **第一步 = 驱动量预飞行**（不改渲染）：把 `gbuffer_metalrough`、`rtgi_diffuse_spec`、
-`rtgi_nrd_guides0.z`、`rtgi_nrd_len` 加进读回，采 W/SP，算 5 个驱动量在各 imgqa mask 上的分布，
+`rtgi_denoise_guides0.z`、`rtgi_denoise_len` 加进读回，采 W/SP，算 5 个驱动量在各 imgqa mask 上的分布，
 选阈值/映射并报 precision/recall/IoU。驱动量圈不住湿面就不往下走；圈得住再参数化尾，拓扑能力组
 等驱动量证明需要再上。
 
@@ -333,7 +333,7 @@ P3 失败是因为只用了 `confidence` 一个驱动量当全局门。选择器
 ### 8.0 一句结论
 
 四级阶梯与左右移动**现在都能量**：`--capture --motion dolly|truck` 每行落**整份档位名单**
-（实跑每行 5 枚），`nrd_external` 臂的静态采集不再 404，`--motion truck` 从采集到出表到裁图
+（实跑每行 5 枚），`denoise_external` 臂的静态采集不再 404，`--motion truck` 从采集到出表到裁图
 整条通，`rtgi_hitdist` / `rtgi_fixed2` 有读回出口且有量具。画面没动（§8.6）。
 
 ### 8.1 洞 1+2：名单装配收成一份逻辑，静态腿与 motion 腿共用
@@ -360,7 +360,7 @@ imgqa regions --capture --frames 256 --delivery-shot 256 --config <cfg_tools/nrd
   编译图里有 44 枚附件｜实际请求 debug 附件 4 枚：rtgi_fixed rtgi_diffuse_full rtgi_fixed2 rtgi_hitdist
   ⚠ 默认档里有 1 枚**不在本臂的编译图里**，已跳过：rtgi_diffuse
 # 反向：点名要图里没有的那枚 = rc=3 且点名它 + 指向权威清单
-  [采集失败] 采集名单装配：点名的附件 `rtgi_diffuse` 不在编译图里。它依赖 `rtgi.nrd_shape`…
+  [采集失败] 采集名单装配：点名的附件 `rtgi_diffuse` 不在编译图里。它依赖 `rtgi.denoise_shape`…
   要问「这条臂到底有哪些」：`GET /state` → capabilities.attachments
 # 运动档每行落整份名单（rc=0；`rows.json` 的 attachments_per_row 就是它）
 imgqa regions --capture --motion dolly --hops 4 --attachments rtgi_fixed2,rtgi_hitdist ...
@@ -394,12 +394,12 @@ rgba16f」，而 `rtgi_fixed2` = `ensureRtgiFixed2Slot` 吃 `kRtgiMomentFormat` 
 
 | 臂（同帧同机位 A_x100） | 附件·通道 | 读数 | 判读 |
 |---|---|---|---|
-| 自研尾 `cfg_after/tail` frame259 | `rtgi_fixed2` **A** | 非零=**0** distinct=1 | **没人写它**——与 `splitSpecular == nrdExternal` 一致（那条写点只在外部臂） |
-| 外部臂 `nrd_ext` frame257 | `rtgi_fixed2` **A** | 非零=230400 distinct=197253 mean=0.1875 p50=0.0129 p99=1.0 | 写的是**归一化 hitDist**，[0,1] 且天空/miss 饱和在 1 |
-| 外部臂 frame257 | `rtgi_hitdist` **R** | 非零=230400 distinct=9954 mean=48.4 **p50=0.186 m** p99=max=**1000** | 米制原件：中位 18.6 cm；1000 = miss 哨兵（`nrd_shape_plan` §6.1.0.21） |
+| 自研尾 `cfg_after/tail` frame259 | `rtgi_fixed2` **A** | 非零=**0** distinct=1 | **没人写它**——与 `splitSpecular == denoiseExternal` 一致（那条写点只在外部臂） |
+| 外部臂 `denoise_ext` frame257 | `rtgi_fixed2` **A** | 非零=230400 distinct=197253 mean=0.1875 p50=0.0129 p99=1.0 | 写的是**归一化 hitDist**，[0,1] 且天空/miss 饱和在 1 |
+| 外部臂 frame257 | `rtgi_hitdist` **R** | 非零=230400 distinct=9954 mean=48.4 **p50=0.186 m** p99=max=**1000** | 米制原件：中位 18.6 cm；1000 = miss 哨兵（`denoise_shape_plan` §6.1.0.21） |
 | 自研尾 9 个 dolly 行 | `rtgi_hitdist` R p50 | 0.185913 → 0.184814 m（进场）→ 0.185181 m（出场） | 随 0.062 m 推拉单调变近再回，`distinct≈9.9k` 非常数 |
 
-两枚的**对账**（`nrdNormHitDist`，`hitdist_meter_scale = 1.0`）：归一化分母
+两枚的**对账**（`denoiseNormHitDist`，`hitdist_meter_scale = 1.0`）：归一化分母
 `f = (3·s + |viewZ|·0.1)·lerp(20,1,smc)`，`smc` 由 roughness 给、只能取 `smc ∈ [0,1]`
 （⟹ `lerp ∈ [1,20]`），而 `|viewZ|` 这里用两个实测数当区间端点 —— 静态表实算的距离带切点
 p33 = 10.04 m / p67 = 11.14 m 与账本回显的视线深度 27.13 m ⟹ `f ∈ [4.0, 114]`。
@@ -493,9 +493,9 @@ p4_readings.json 装全部读数、读数摘要.md 是人读版、log 下每臂 
   `wood_fabric|other`（|AUC−0.5| ≤ 0.14，三对全在 roughness/metallic 同值那一堆里；
   13 个量没有任何一条能推到 recall 0.90 / 误报 0.05）。要不要补 `detailNeed`，先决条件是能
   给这三对造出"同 roughness 不同外观"的阳性对照，否则补了也判不出来。
-- **`len` 通了但静态帧读不出东西**：`rtgi_nrd_len` / `rtgi_nrd_len_spec` 在两机位**恒等于 12.0**
+- **`len` 通了但静态帧读不出东西**：`rtgi_denoise_len` / `rtgi_denoise_len_spec` 在两机位**恒等于 12.0**
   （distinct=1）= E0 的 `slow_history` 帽，静态机位下慢历史全部顶到帽、`confidence_extra=0` 时
-  conf 不进公式 ⟹ 它能证明通路是活的，**不能**用来证明门控有效（`nrd_shape_plan` 那条"读不到"
+  conf 不进公式 ⟹ 它能证明通路是活的，**不能**用来证明门控有效（`denoise_shape_plan` 那条"读不到"
   的缺口就此关闭，同时留下一条新口径：要读 len 的动态范围必须配 motion 档）。
 - **按路噪点**（16px 高通残差 std，同一半分辨率网格；⚠ 两路量纲不同：spec 的输入是
   `specularDemod`，已除 F0 ≈ ×25，只有"同路输出/输入之比"可比）：W 的湿面输入 std 是非湿的
@@ -532,7 +532,7 @@ far −33.1% / −43.3% ⟹ 远处发软；103 高光被压到 52（#>4 2→0）
 再决定默认。远处 103 高光在第 2 档未被处理 ⟹ 下一步是**全距离的火点抑制（中值/截尾）**，不是把
 空间滤波铺回远处。
 
-**接线/判据**：pass/附件只在 `splitTail && wet_spec_filter`；`rtgiNrdSpecFilteredName` 唯一选名；
+**接线/判据**：pass/附件只在 `splitTail && wet_spec_filter`；`rtgiDenoiseSpecFilteredName` 唯一选名；
 `rtgiAtrousEdgeWeight` 与 à-trous 共享；`tests/test_render_graph.cppm` 的 wet 门控（差集恰好 2 附件
 + 1 pass + 3 条反向半边）、`test_restir_gi` 的 P4a 源树契约、`test_compute_*` 的 23/14 绑定与 20B
 push。锚：门关 `93be0118`、出厂 `20438743`、E0 静态与 P2b 逐位、外部臂 SSIM 地板。
@@ -564,7 +564,7 @@ far 34→0）；F1 留下的最亮 12 格比值 1.05–1.77（阈值带 [4,8] �
 
 **问的是**：P4b 开了 firefly 后，近/中足够、**远景普通颗粒**还在（远景距离门 = 0，只有中值 clamp，没有空间均值）。
 
-**形态**：新热载键 `rtgi.denoise.wet_far_weight`（默认 0，域 [0,1]）。`nrdWetDistanceWeight` =
+**形态**：新热载键 `rtgi.denoise.wet_far_weight`（默认 0，域 [0,1]）。`denoiseWetDistanceWeight` =
 `max(nearW, farWeight·(1−sm(12,30,d)))`。⚠ **实测语义**：smoothstep 左端 clamp ⟹ far floor 在 d≤12
 也等于 farWeight，`max` 是**全距离抬底**；0.25 从 **9.72 m**、0.5 从 **8.50 m** 起接管（闭式解），
 8.33 m 以内**逐格 0 变化**。不是“只动 12 m 之外”；要真 12 m 硬台阶会在 12 m 留可见接缝，本刀不做。
@@ -590,7 +590,7 @@ SP 远处本来不吵，本键在 SP 上无事发生。
 **问的是**：用户机位（`position=(55.921,5.857,33.895)`、`target=(8.343,-8.730,15.566)`、fov 45°）的
 「中距离颗粒、yaw 一下很明显」；P4c 的 far floor 在 12→30 m 衰减，是否该把覆盖推到更远。
 
-**形态**：新热载键 `rtgi.denoise.wet_far_end`（默认 30.0，合法域严格 >12）。`nrdWetDistanceWeight`
+**形态**：新热载键 `rtgi.denoise.wet_far_end`（默认 30.0，合法域严格 >12）。`denoiseWetDistanceWeight`
 多一枚 `farEnd` 形参：`distW = max(nearW, farWeight·(1−sm(12, farEnd, d)))`。它与 `wet_far_weight`
 **正交**：前者 = 平台高度/强度，后者 = 衰减终点/覆盖距离；`d ≤ 12 m` 处 farFloor 恒 = farWeight，
 端点不动近处；`.y` 不乘距离。shader 里原来的 `kWetDistanceFarEdge=30.0` 收掉，30 只住成员默认与
@@ -629,7 +629,7 @@ yaw（Um，帧对 256/257）：wet_mid E30 4.843 → E100 4.746（**−2.0%**）
 **形态**：pack 内半分辨率 gather（depth/normal/roughness/hitDist 权重），两枚热载半径
 （diffuse/spec），默认 0；不新增 pass/附件；净室按公开 README 的行为。
 
-**读数**：`rtgi_nrd_radiance` 干石 −7.53% / 植被 −14.78% / 墙 −11.74% / 木 −10.05%；
+**读数**：`rtgi_denoise_radiance` 干石 −7.53% / 植被 −14.78% / 墙 −11.74% / 木 −10.05%；
 时域后 `rtgi_diffuse` −3.59/−11.36/−7.68/−7.84；**交付 `rtgi_diffuse_full` +0.34/+0.30/
 +0.19/+0.14**。判据① 0/4；反向未破线，湿带偏航 +2.69%（R2）接近 3% 界。
 
@@ -682,12 +682,12 @@ remod 关掉反向区动得比目标区多（墙 −61.6%、木 −79.4% vs 干�
   tMin 10 cm、近平面 0.043R；债-197 在 A/B 竖直面 GI 上仍开着）。
 - `dc8d9bb2` 量具四洞（motion 每行全档位、NRD 臂采集不再 404、`rtgi_hitdist`/`rtgi_fixed2` 读回、
   `--motion truck`）。
-- `6b2fb2b1` P2a 第 2 步（两路 split/demod 接进自研尾；门 `rtgi.nrd_split_tail` 默认关）。
+- `6b2fb2b1` P2a 第 2 步（两路 split/demod 接进自研尾；门 `rtgi.denoise_split_tail` 默认关）。
 - `d20e1150` P2b（逐路方差 + spec 跨帧历史；P2a 的白方块火点根治）。
 - **`d1a1f2d1` P3（2026-11-18）** 真 mvZ + 历史置信度 + 置信度驱动的慢历史帽：两枚配置键
   `confidence_extra` / `confidence_extra_spec` 默认 **0**；矩阵结论是**不开**（见 §4 P3）。
 
-### 9.2 用户现场（2026-11-18，`nrd_split_tail = true`）
+### 9.2 用户现场（2026-11-18，`denoise_split_tail = true`）
 
 观感：**清晰度不错、模糊消失、没闪烁、没斑块、噪点有点多**。与读数逐条对上：
 
@@ -709,14 +709,14 @@ remod 关掉反向区动得比目标区多（墙 −61.6%、木 −79.4% vs 干�
 
 ### 9.4 P4 定案：驱动量选择器（2026-11-18 用户拍板）
 
-- **不做「材质 × 子图」的笛卡尔积。** `nrd_shape` 产生 5 个正交驱动量
+- **不做「材质 × 子图」的笛卡尔积。** `denoise_shape` 产生 5 个正交驱动量
   （`specularFraction` / `spatialNeed` / `temporalTrust` / `outlierRisk` / `detailNeed`），
   选择器映射成每像素/每 tile 的策略参数；只有拓扑不同的能力组（全分辨率 remod / 额外一轮）
   才动态插入。全文 → §5.5。
 - **为什么**：P3 的 `confidence` 单驱动量当全局门失败；湿面专属子图会组合爆炸；imgqa 的材质
   mask 只做评测真值，运行时只用契约量。
 - **第一步（不改渲染）= 驱动量预飞行**：`gbuffer_metalrough` / `rtgi_diffuse_spec` /
-  `rtgi_nrd_guides0.z` / `rtgi_nrd_len` 进读回；W/SP 静态；在 `pavement_wet` / `pavement_dry` /
+  `rtgi_denoise_guides0.z` / `rtgi_denoise_len` 进读回；W/SP 静态；在 `pavement_wet` / `pavement_dry` /
   `wall_mineral` / `metal` / `foliage` 上出分布 + precision/recall/IoU。
 - **通过判据（预飞行前先写下来，别调到过）**：湿面召回 ≥ 0.9、非湿面误报 ≤ 0.05；先看分布再定
   阈值。驱动量圈不住就补 `specularFraction`（resolve 的 specular 占比）或 `detailNeed`，不是
@@ -751,7 +751,7 @@ remod 关掉反向区动得比目标区多（墙 −61.6%、木 −79.4% vs 干�
 显式置 0，"掠射天空镜像 = 油亮湿感"），ReSTIR 又把这份高光加了回来 ⟹ **一个光瓣只留一个估计器**：
 交付臂 GI 只出漫反射，镜面由 IBL 提供（SSR 打开后由 IBL+SSR 提供）。
 
-**实现**：`rgl/shaders/rtgi_nrd_unpack.comp.slang` 的 `splitTail != 0` 支只合成
+**实现**：`rgl/shaders/rtgi_denoise_unpack.comp.slang` 的 `splitTail != 0` 支只合成
 `diffuseDemod · diffuseScale`，镜面项不参与；`splitTail == 0` 支逐字不动。
 
 **读数**：dry_mid mean **−13.99%** / hp5 **+24.37%** / 块 std **+8.43%**（与归因批 P2 行 36 格全等，

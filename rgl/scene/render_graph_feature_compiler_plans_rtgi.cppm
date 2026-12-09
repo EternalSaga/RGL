@@ -6,7 +6,7 @@ import render_graph_feature_compiler;  // RgEditOp / RgPlanInput / planRtgiTrace
 import :helpers;                       // featureRefusal / hasAttachment（锚点判据走主接口 rgDeferredLightIndex）
 import :plans_rtgi_attach;              // appendRtgiTraceAttachmentOps（trace 附件表）
 import :plans_rtgi_passes;              // appendRtgiPassOps / appendRtgiConsumerOps / appendRestirCommitOps
-import :plans_rtgi_denoise;             // rtgiSplitTailArm 单折点 + appendRtgiNrdCommitOps
+import :plans_rtgi_denoise;             // rtgiSplitTailArm 单折点 + appendRtgiDenoiseCommitOps
 import rlstd;
 import render_graph;                   // 图类型 + kDepthName 等契约常量
 import render_graph_features;          // RgRefusal / RgRefusalCode
@@ -235,8 +235,8 @@ RgFeaturePlan planRtgiTrace(const RgGraphDesc& desc, const RgPlanInput& input) {
 	RgFeaturePlan plan;
 	// 三个门从 **plan 输入** 读，不从 RuntimeConfig 再读第二遍（平面图不认识配置头）。
 	const bool spatial = activeHas(input, "rtgi.restir_spatial");
-	const bool nrdShape = activeHas(input, "rtgi.nrd_shape");
-	const bool nrdSplitTail = activeHas(input, "rtgi.nrd_split_tail");
+	const bool denoiseShape = activeHas(input, "rtgi.denoise_shape");
+	const bool denoiseSplitTail = activeHas(input, "rtgi.denoise_split_tail");
 
 	// 拒绝面与旧桥逐条同轴（桥已删）：先锚点（deferred light），再 G-buffer 契约。
 	const auto lightIdx = rgDeferredLightIndex(desc);
@@ -256,15 +256,15 @@ RgFeaturePlan planRtgiTrace(const RgGraphDesc& desc, const RgPlanInput& input) {
 
 	// 🔴 分通道档的合取只在入口折**一次**：附件申报 / pass 描述 / resolve 输出边三处
 	// 吃同一个值（各折一次 = 三处可以判得不一样）。
-	const bool splitTailArm = rtgiSplitTailArm(nrdShape, nrdSplitTail);
+	const bool splitTailArm = rtgiSplitTailArm(denoiseShape, denoiseSplitTail);
 	const std::string depthName = appendRtgiDepthPatch(desc, *lightIdx, plan);
 
-	appendRtgiTraceAttachmentOps(desc, spatial, nrdShape, splitTailArm, plan);
-	appendRtgiPassOps(desc, *lightIdx, depthName, spatial, nrdShape, splitTailArm, plan);
+	appendRtgiTraceAttachmentOps(desc, spatial, denoiseShape, splitTailArm, plan);
+	appendRtgiPassOps(desc, *lightIdx, depthName, spatial, denoiseShape, splitTailArm, plan);
 	appendRtgiConsumerOps(desc, plan);
 	appendRestirCommitOps(plan, spatial);
-	if (nrdShape)
-		appendRtgiNrdCommitOps(plan);
+	if (denoiseShape)
+		appendRtgiDenoiseCommitOps(plan);
 	return plan;
 }
 

@@ -1,6 +1,8 @@
 
 # ReSTIR DI/GI 净室重写
 
+> 术语注（2026-12-09）：本仓自研去噪尾的实现名已从 `nrd` 改为 `denoise`。本文提及的 `NRD` / `nrd_*` 是外部参考算法名或历史记录（vendor 路径已于 2026-11-20 删除），不是现行实现名。
+
 > ⚠ **2026-12-09 历史命令标注**：legacy 动态 RTGI 退役后 `rtgi.restir` 键已删除，`rtgi.realtime` 开即 ReSTIR；本文历史对照臂命令里的 `--set rtgi.restir=...` 不再有效，净室结论与读数的语义按「ReSTIR 生产段」理解。
 
 ## 0. 要解决的问题

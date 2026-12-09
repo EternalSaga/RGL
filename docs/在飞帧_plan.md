@@ -136,10 +136,10 @@ C1/C2a/C2b 已把 previous TLAS 和 ray-traced 模式落地（默认关，读数
   DI 的 `rtgi_di_surf_hist*`（全分辨率、门 `rtgi.di`）**不带材质**。
 
 **Q2：置信度接到哪个消费者？**
-今天 confidence 唯一被用到的地方是 `rtgi_nrd_temporal` 的**慢历史帽**（`slowCap = slowHistory +
+今天 confidence 唯一被用到的地方是 `rtgi_denoise_temporal` 的**慢历史帽**（`slowCap = slowHistory +
 confidenceExtra·conf`），而且它被 **2026-11-18 的七臂矩阵裁决为「出厂别开」**：该机位下 conf
 几乎恒 1、没有区分度（噪声只降 1.1–1.7%，`dcr_rms` 掉 3.5/5.2/7.3%，与「全局 slow_history=20」
-逐项相等）。另外 `rtgi_nrd_shape.slang` 里明写两条**「不许重做」**的否决记录（2026-11-12
+逐项相等）。另外 `rtgi_denoise_shape.slang` 里明写两条**「不许重做」**的否决记录（2026-11-12
 空间梯度、2026-11-14 时域梯度 A2）。所以：
 
 - **(A) 接到现有 `slowCap`**：要说明「A-SVGF 的重着色梯度 ≠ 被否决的那两版」，并在**有光照
@@ -475,13 +475,13 @@ B 臂全程静止在 P_MID；两臂钉同一绝对帧、同一机位、同一灯
 生产式 = `coordinate_rebase.cppm::motionWithOriginShift`）。prevViewProj 映射的是**上一帧
 渲染空间**，而本帧点住在**本帧渲染空间**，两者差一个 ΔO；跳点帧天生错这一步。时域 GI / NRD
 的四处重投影消费点漏了它，直接拿本帧渲染空间的 P 喂上一帧矩阵。可见亮边的直接来源 =
-`rtgi_nrd_pack.comp.slang` 的 `prevViewZExpected`（mvZ 的预测量）——它错一个 ΔO 后把 NRD 的
+`rtgi_denoise_pack.comp.slang` 的 `prevViewZExpected`（mvZ 的预测量）——它错一个 ΔO 后把 NRD 的
 深度置信度判据带偏，亮带沿边缘长出来。
 
 **修法（四处，形状逐字对齐先例）**：`mulM(readTaaMotion(), float4(P, 1.0))` 先投到上一帧渲染
 空间，再 `mulM(readTaaPrevViewProj(), …)`；各处原有的天空 / 无效早退与阈值一律保留，不对天空
 乘 motion。
-1. `rgl/shaders/rtgi_nrd_pack.comp.slang:268-274` —— `prevViewZExpected`（可见亮边的直接来源），
+1. `rgl/shaders/rtgi_denoise_pack.comp.slang:268-274` —— `prevViewZExpected`（可见亮边的直接来源），
    `valid ? … : 0.0` 早退保留；顺手改掉错误注释（旧文说"逐字同 velocity.frag 那一族消费点"，
    但 velocity **是乘了 motion 的**，那句话正是漏乘的来源），并同步文件头 P3 段那句同样漏写
    motion 的描述。
@@ -506,10 +506,10 @@ B 臂全程静止在 P_MID；两臂钉同一绝对帧、同一机位、同一灯
 |---|---|---|---|
 | 修前 base（A 运动 vs B 静止） | +156.83%（0.2840 vs 0.1106） | 98.67%（895149） | **0.873** |
 | 修后 base（同一对） | +5.18%（0.1163 vs 0.1106） | 91.80%（832851） | **0.016** |
-| 参照：上一轮 nrd_off（本刀未动） | +18.84% | 98.05% | 0.044 |
+| 参照：上一轮 denoise_off（本刀未动） | +18.84% | 98.05% | 0.044 |
 
-修后 p90 落到 nrd_off 地板以下，白亮带在裁图里消失；残余 5.18% 是同帧同机位下的 TAA 历史 /
-灯相位噪声，量级不高于 nrd_off。原始读数与裁图路径：
+修后 p90 落到 denoise_off 地板以下，白亮带在裁图里消失；残余 5.18% 是同帧同机位下的 TAA 历史 /
+灯相位噪声，量级不高于 denoise_off。原始读数与裁图路径：
 `/tmp/opencode/halo_fix_{BEFORE,AFTER}.txt`；
 `build/rgl/screenshots/HALO_{BEFORE,AFTER}_crop_base_{move,still}.png`（全分辨率
 `HALO_{BEFORE,AFTER}_full_base_{move,still}.png`）。采集脚本在 /tmp/opencode 目录，文件名是
@@ -526,7 +526,7 @@ halo_pair2.py 与 halo_crop_pair2.py（ports 8822/8823，只按自己 Popen 的 
 
 **判过但没改**：
 - `taa.frag.slang` / `velocity.frag.slang` —— 先例本身已经乘了 motion，保持原样。
-- `rtgi_nrd_temporal.comp.slang` —— 不重建世界点（不 import scene），吃的是 pack 写出的 motion.z，
+- `rtgi_denoise_temporal.comp.slang` —— 不重建世界点（不 import scene），吃的是 pack 写出的 motion.z，
   没有第二处 prevViewProj 重投影，故不补。
 - `rtgi_di_temporal` 的 `sceneToRtSpace(prevP)` DEBT 注释 —— 见上 ③，另一个小量，本刀不碰。
 - 跨构建静止图差异：修前 / 修后的 B 臂静止图有 ~7% 小幅度像素差（p90≈0.005，集中在阴影），
@@ -678,8 +678,8 @@ DI 灯同型。常驻显存 = 393344 B（设备 buffer）+ 2 × 393344 B（帧�
   不写深度保证 IZB / EVSM / 接触阴影读到的深度逐位不变。
 - **图内顺序（核心）**：`… geometry → full-screen velocity（clear + store，写全部像素的
   相机/自旋基线）→ velocity_skinned（**load** + store，depth EQUAL，只覆盖蒙皮像素）→
-  rtgi_nrd_pack → taa / fsr / ao_apply → tonemap`。prepass 必须在全屏 velocity **之后**
-  （否则全屏 pass 的 clear 把 prepass 结果抹掉），且两者都在 `rtgi_nrd_pack` **之前**
+  rtgi_denoise_pack → taa / fsr / ao_apply → tonemap`。prepass 必须在全屏 velocity **之后**
+  （否则全屏 pass 的 clear 把 prepass 结果抹掉），且两者都在 `rtgi_denoise_pack` **之前**
   （pack 读速度场，理由见 `planVelocity` 的插入点注释）。loadOp 必须是 load，
   否则非蒙皮像素的相机速度被清成 0。
 
@@ -712,7 +712,7 @@ object_id（`/shotburst {"attachment":"object_id"}` 的 r32_uint），不给 `.w
 
 **图内最终顺序**（`planVelocitySkinned` 实测插入位置）：
 `geometry → full-screen velocity（clear+store）→ velocity_skinned（load+store，depth EQUAL，
-只覆盖蒙皮像素）→ rtgi_nrd_pack → taa/fsr/ao_apply → tonemap`。
+只覆盖蒙皮像素）→ rtgi_denoise_pack → taa/fsr/ao_apply → tonemap`。
 🔴 **发现的约束与处置**：本 pass 把 depth 当渲染附件，帧末留在 `DepthStencilAttachmentOptimal`，
 而 FSR（图外步骤，挂在最终上屏的 tonemap pass 上）要求深度处于 `ShaderReadOnlyOptimal` 才肯自己
 做布局转换；首跑实测 **78 条 `fsr: 深度附件布局漂移` VVL 错**（vendor 只在 `currentState !=
@@ -818,13 +818,13 @@ velocity 附件在 FSR 之前已捕获，故不影响本轮读数。
 
 | 臂 | 狐狸 Δ | 狐狸亮区 Δ | 球 Δ | 球亮区 Δ | 结论 |
 |---|---|---|---|---|---|
-| base（fsr + restir + nrd + di + rtao） | **+23.26%** | +11.47% | +4.17% | −4.27% | 两处光晕都在 |
+| base（fsr + restir + denoise + di + rtao） | **+23.26%** | +11.47% | +4.17% | −4.27% | 两处光晕都在 |
 | `velocity.object_motion=true`（修前） | +23.26% | +11.45% | +12.88% | +1.22% | 狐狸无关；球无 prepass（见下） |
 | `aa="off"` | **+36.62%** | +32.70% | +6.66% | −20.41% | 狐狸更糟 ⟹ **不是 FSR** |
-| `nrd_shape=false + nrd_split_tail=false` | **+4.67%** | +1.27% | +52.51% | +0.93% | **狐狸光晕塌陷** |
-| 只 `nrd_split_tail=false`（保留 shape） | **+6.05%** | +3.08% | +4.11% | −0.06% | 分通道尾是主因（23→6） |
+| `denoise_shape=false + denoise_split_tail=false` | **+4.67%** | +1.27% | +52.51% | +0.93% | **狐狸光晕塌陷** |
+| 只 `denoise_split_tail=false`（保留 shape） | **+6.05%** | +3.08% | +4.11% | −0.06% | 分通道尾是主因（23→6） |
 | `rtgi.di=false` | +23.26% | +11.46% | −1.96% | −52.72% | 狐狸无关（DI 光栅链路） |
-| `rtgi.restir=false`（带两枚 nrd 关） | −8.03% | −7.54% | −6.64% | −12.99% | GI 来源换了；nrd 键蕴含其中 |
+| `rtgi.restir=false`（带两枚 denoise 关） | −8.03% | −7.54% | −6.64% | −12.99% | GI 来源换了；denoise 键蕴含其中 |
 | `ao.mode="ssao"` | +23.26% | +11.48% | −1.46% | −26.32% | 狐狸无关 |
 
 **球**：`velocity.object_motion` 修前对球速度附件**零作用**——快照总门是
@@ -834,10 +834,10 @@ velocity 附件在 FSR 之前已捕获，故不影响本轮读数。
 **6373 个运动像素**（中位 |v|=8.39 px），`off` 臂 0 个（max 0.0004 px）；
 ball bbox 之外两臂速度 `.bin` **逐字节相同**（0 差分像素）。
 
-**狐狸**：与 `aa` / DI / AO / object_motion 全无关；只随 `nrd_split_tail` 塌陷。附件链定位：
-`rtgi_fixed`（ReSTIR resolve）+2.72% → `rtgi_nrd_radiance`（pack）+2.72%（恒等）
-→ **`rtgi_nrd_accum`（NRD temporal）+10.48% / 亮区 +17.59%** → `rtgi_diffuse` +12.35% / +26.07%。
-亮环在 `rtgi_nrd_temporal` **第一个时域累积 pass** 里被写进去，不是 ReSTIR、不是 pack、不是 FSR。
+**狐狸**：与 `aa` / DI / AO / object_motion 全无关；只随 `denoise_split_tail` 塌陷。附件链定位：
+`rtgi_fixed`（ReSTIR resolve）+2.72% → `rtgi_denoise_radiance`（pack）+2.72%（恒等）
+→ **`rtgi_denoise_accum`（NRD temporal）+10.48% / 亮区 +17.59%** → `rtgi_diffuse` +12.35% / +26.07%。
+亮环在 `rtgi_denoise_temporal` **第一个时域累积 pass** 里被写进去，不是 ReSTIR、不是 pack、不是 FSR。
 
 ### 4.2.3 两处根因链（pass + 行 + 错的量）
 
@@ -846,10 +846,10 @@ ball bbox 之外两臂速度 `.bin` **逐字节相同**（0 差分像素）。
   「有没有物体运动」。非蒙皮刚体（物理球）jointCount=0，被排除在 prepass 之外，
   `velocity_skinned.mesh` 用 prev 对象矩阵算的 prevClip 永远没机会写进速度附件。
   连带 `ecs_impl.cppm:161` 的快照总门多乘了一个 `anim->enabled`，把没有动画的非蒙皮对象整体挡掉。
-- **狐狸（新债，未修）**：`rgl/shaders/rtgi_nrd_temporal.comp.slang` 分通道档（`push.splitTail != 0`）
-  的去遮挡判据。`:493` `prevPx = nrdHalfTexelAt(prevUv, halfSize)` 落在**上一帧**屏幕坐标，
+- **狐狸（新债，未修）**：`rgl/shaders/rtgi_denoise_temporal.comp.slang` 分通道档（`push.splitTail != 0`）
+  的去遮挡判据。`:493` `prevPx = denoiseHalfTexelAt(prevUv, halfSize)` 落在**上一帧**屏幕坐标，
   但 `:517` `nTap = g_guides1.Load(int3(tap,0)).xyz` 读的是**本帧**法向图；`:525`
-  `dot(nCur, nTap) >= kNrdNormalThreshold(0.9)` 因此比的是「本帧两个不同世界点的法向」，
+  `dot(nCur, nTap) >= kDenoiseNormalThreshold(0.9)` 因此比的是「本帧两个不同世界点的法向」，
   不是「历史那一格的法向」（文件头已注明「上一帧法向未接」）。同时 `:509-514` 的深度判据
   `|prevZ − (viewZCur+mvZ)| ≤ 0.1·max(...)`，10% 相对容差在狐狸 ~9 m 视深下 ≈ 0.9 m，
   大于狐狸身高 ~0.3 m ⟹ 刚露出的地面像素会接受上一帧落在狐狸亮毛上的历史。
@@ -914,8 +914,8 @@ z∈[9.2,10.2] m；`f = 720/(2tan22.5°) = 869.12 px`；每帧 Δ ≈ 0.125 m
 **用户新口径**：上一轮把「球上方亮边」归给债-212 是误读截图；真实症状 = **推拉时球身上和狐狸脚下同步出现光晕**，停住消失、现在快消失 = 历史接受/拒绝边缘态。债-212 那刀独立正确、保留，但不是这个现象。
 
 **本批落地（两条，都验过编译/测试/锚）**：
-1. **上一帧法向历史**：新增 `rtgi_nrd_guides1_hist`（第五张 NRD 跨帧历史，`kRtgiNrdHistNames` 末位），
-   帧末第五条 blit 从 pack 的 `rtgi_nrd_guides1` 提交；`rtgi_nrd_temporal.comp.slang` 两条路径的
+1. **上一帧法向历史**：新增 `rtgi_denoise_guides1_hist`（第五张 NRD 跨帧历史，`kRtgiDenoiseHistNames` 末位），
+   帧末第五条 blit 从 pack 的 `rtgi_denoise_guides1` 提交；`rtgi_denoise_temporal.comp.slang` 两条路径的
    历史侧法向判据（`nPrevTap` / `nPrev`）改读 `g_historyNormals`，与 `g_history` 同一 `tap`/`prevPx`
    同格同口径。改的是**法向的帧归属**，不是阈值。
 2. **深度容差重算（尝试过，被锚否掉并回退）**：按用户口径先推导再动：半分辨率格=2 全像素，
@@ -923,7 +923,7 @@ z∈[9.2,10.2] m；`f = 720/(2tan22.5°) = 869.12 px`；每帧 Δ ≈ 0.125 m
    viewZ/mvZ ≈3·2⁻¹⁰=2.9e-3；矩阵项可忽略；最坏和 7.5e-3，留 ~2.7× 裕量取 **0.02**。
    **实测改成 0.02 后出厂锚从 `649ede97e5f6d2f7` 变成 `69340cfc1bf92bda`** —— 静止机位下
    也有超过 2% 相对视深的量化/测度残差，这条闭式推导低估了它。锚是硬判据，所以**回退 0.1**，
-   不靠锚换代迁就推导。推导与反证都留在 `rtgi_nrd_shape.slang` 头注，没有把失败藏掉。
+   不靠锚换代迁就推导。推导与反证都留在 `rtgi_denoise_shape.slang` 头注，没有把失败藏掉。
 
 **验收读数（静态球为干净激励，物理球只目检；frame 600 推拉 vs 同机位冷启动；地板 = 两独立静止进程）**：
 
@@ -940,11 +940,11 @@ z∈[9.2,10.2] m；`f = 720/(2tan22.5°) = 869.12 px`；每帧 Δ ≈ 0.125 m
 出厂锚最终态 `649ede97e5f6d2f7` 逐位不变。
 
 **否掉了什么（关键，不能报成已修）**：
-- 法向帧归属 + 深度容差**都不是本症状的承重瓶颈**：修完后 `rtgi_nrd_len`（历史长度）
+- 法向帧归属 + 深度容差**都不是本症状的承重瓶颈**：修完后 `rtgi_denoise_len`（历史长度）
   推拉/静止两臂**逐字节相同**（0 差分），说明两臂接受历史的**数量一致**，被接受的是「法向和深度都
   对得上」的地面样本，不是跨面漏进来的亮毛历史。附件链复测：`rtgi_fixed` +2.99% →
-  `rtgi_nrd_fast` +7.74% → `rtgi_nrd_accum` +10.55%，光晕在**最快的一条时域支**就已经在。
-- 诊断 1：把 `kNrdNormalThreshold` 临时设 2.0（拒绝全部历史）⟹ 狐狸 +21.6% → **+5.05%**
+  `rtgi_denoise_fast` +7.74% → `rtgi_denoise_accum` +10.55%，光晕在**最快的一条时域支**就已经在。
+- 诊断 1：把 `kDenoiseNormalThreshold` 临时设 2.0（拒绝全部历史）⟹ 狐狸 +21.6% → **+5.05%**
   （亮区 +9.96% → +1.43%），命中合格线。即：历史接受是必要条件，**但接受的是「合法」历史**。
 - 诊断 2（决定性）：只把 ReSTIR 的历史窗关掉 `--set rtgi.restir_history=0`（NRD 历史照开）
   ⟹ 狐狸 +21.6% → **+0.47%**（亮区 −0.20%），与地板同量级；两臂整体亮度 0.459/0.451 相当，
@@ -1047,7 +1047,7 @@ K 上沿 = **1.0 全分辨率像素**（不同接收面的判据），下沿 = 0
 - D 的 K=1 全像素：亚像素位移无成本、≥1 全像素才算换接收面；半分辨率格 = 2 全像素
   ⟹ 下沿 0.5 半格、上沿 1.0 半格。**实测 D_disp 静止噪声 ×2.10**：抖动（±0.5 全像素）
   也进了 d，静止机位被误降权 ⟹ 此形态不可直接落地，必须先按 content shift 抵消抖动。
-- E 的 0.9：与 NRD 的 kNrdNormalThreshold 对齐；实测峰值不降反升 ⟹ 拒绝预算不是瓶颈，此路不通。
+- E 的 0.9：与 NRD 的 kDenoiseNormalThreshold 对齐；实测峰值不降反升 ⟹ 拒绝预算不是瓶颈，此路不通。
 
 **推荐：rh2（ReSTIR 历史窗 8→2）**。理由：峰值 +21.64%→+3.49%（亮区 +9.98%→+0.26%）
 已达地板量级；运动噪声 ×1.03、静止噪声 ×0.97（无代价挪移）；收敛差 +0.69%/+0.94%
@@ -1176,7 +1176,7 @@ A 两独立进程（各自真冻结）@600 同为 **`af44db4ccabe1cc4`**。装�
 |---|---|---|---|---|
 | base | 197.5 | 114.6 | **+72.36%** | 症状在 |
 | `aa="off"` | 196.2 | 116.5 | +68.36% | **不是 FSR** |
-| `nrd_shape=false + nrd_split_tail=false` | 177.3 | 120.9 | +46.72% | NRD 只放大一部分 |
+| `denoise_shape=false + denoise_split_tail=false` | 177.3 | 120.9 | +46.72% | NRD 只放大一部分 |
 | `rtgi.restir_history=0` | 119.3 | 114.9 | **+3.81%** | **塌陷到地板级** |
 | `rtgi.di=false` | 197.5 | 114.6 | +72.36% | 无关 DI |
 | `ao.mode="ssao"` | 197.5 | 114.6 | +72.36% | 无关 AO（且 GI 下 SSAO 本就无贡献）|
@@ -1200,8 +1200,8 @@ base A@600 vs B@600 = **+3.54% / 亮区 +0.26%**，与 HALO6 逐位相同（同�
 | 附件 | A 亮度 | B 亮度 | Δ |
 |---|---|---|---|
 | `rtgi_fixed`（ReSTIR resolve）| 217.1 | 193.5 | **+12.2%** |
-| `rtgi_nrd_radiance`（pack，恒等）| 217.1 | 193.5 | +12.2% |
-| `rtgi_nrd_accum`（NRD temporal）| 231.1 | 191.3 | **+20.8%** |
+| `rtgi_denoise_radiance`（pack，恒等）| 217.1 | 193.5 | +12.2% |
+| `rtgi_denoise_accum`（NRD temporal）| 231.1 | 191.3 | **+20.8%** |
 | `rtgi_diffuse` | 229.1 | 189.0 | +21.2% |
 
 偏置在 `rtgi_fixed` 就已经在，NRD temporal 再放大 ≈8 个点，最后经色调映射放大到 +72%。
@@ -1274,7 +1274,7 @@ FSR / DI / AO / 接触阴影全无关（见上表）。
 - 收敛差（A@1200 vs B@1200 狐狸裁图）：全图 **−0.01%** / 亮区 −0.00%（无新平台）。
 
 **附件链**（半分辨率腿框 (494,276)-(498,289)，确认修在源头）：`rtgi_fixed` +12.2%→**+8.55%**
-→ pack 恒等 → `rtgi_nrd_accum` +20.8%→**+8.44%** → `rtgi_diffuse` +21.2%→**+9.08%**；
+→ pack 恒等 → `rtgi_denoise_accum` +20.8%→**+8.44%** → `rtgi_diffuse` +21.2%→**+9.08%**；
 偏置在 ReSTIR resolve 那一端就已经被压掉，不是末端 NRD/色调映射的账。
 
 **确定性 / 门 / 锚**：A 两独立进程 @600 sha `9b42fefe…`、B 两独立进程 `51271bd9…` 各自逐位同；
@@ -1396,8 +1396,8 @@ target(5.907354, 4.988186, 16.528036) fov 45`（`tools/imgqa/temporal_residual.h
 | 当前默认（运动窗 2） | **3.00** | **54,880** | 24 | 82 |
 | `restir_history=0`（k4n） | 0.69 | 753 | 3 | 63 |
 | `restir_history=1` | **1.23** | **998** | 5 | 93 |
-| `restir=false` + `nrd_shape=false` + `nrd_split_tail=false`（旧 EMA 尾） | 1.01 | 16,701 | 12 | 66 |
-| `nrd_split_tail=false`（其余默认） | 3.99 | 87,761 | 33 | 218 |
+| `restir=false` + `denoise_shape=false` + `denoise_split_tail=false`（旧 EMA 尾） | 1.01 | 16,701 | 12 | 66 |
+| `denoise_split_tail=false`（其余默认） | 3.99 | 87,761 | 33 | 218 |
 
 **判定**：残余来源 = **ReSTIR temporal history 复用**（`restir_history=0` 塌到地板；关 ReSTIR
 换旧 EMA 尾降 2.9×）。**不是** NRD split tail（关它反而更差）、不是狐狸白脚候选 B 引入的回归
@@ -1499,7 +1499,7 @@ halo2 的全局 `restir_history=1` 只作**诊断下界**：1.24 / 2,118 / p99 6
 | aa=fsr + 显式 false | false / 配置 | 历史 buffer 日志消失；撞既有 债-213 深度布局漂移（22 条 error，已知，与本条无关） |
 
 - 测试：`tests/test_scene_config.cppm` 新增 7 臂（缺键 off / fsr 蕴含 / taa 不蕴含 /
-  显式 false 压 fsr / 显式 true 压 off / nrd_shape 不得顺带开 / 类型不匹配回落），
+  显式 false 压 fsr / 显式 true 压 off / denoise_shape 不得顺带开 / 类型不匹配回落），
   变异红线写在用例头：删派生或改成恒 false → 蕴含臂红；改成无条件 aaWantsFsr → 显式臂红。
 
 ### 4.3.2 ② 成本读数（有运动蒙皮对象，同机同构建同机位同帧区间）

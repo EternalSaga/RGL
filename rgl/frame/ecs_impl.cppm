@@ -390,7 +390,7 @@ void taaSystem(entt::registry& rg, const RGL::FrameTime& ft) {
 	// 真 NRD 的历史判据：**同一个函数、同一个帧序位置**，但把 `enabled` 写死 true —— NRD 尾
 	// 在 aa=off 下也跑，不能继承 TAA 的开关。首帧 / resize / 相机跳切三种形态与 TAA 逐位同源
 	// （`prev*` 簿记在下面 ④ 一起推进，所以两枚门永远看同一对帧）。
-	taa.nrdHistoryValid = taaHistoryUsable(/*enabled=*/true, taa.frameIndex, taa.prevExtent, now,
+	taa.denoiseHistoryValid = taaHistoryUsable(/*enabled=*/true, taa.frameIndex, taa.prevExtent, now,
 		taa.prevCamPos, camPos, taa.prevForward, forward, bounds.radius);
 
 	// ②b 本帧权重（scene data @723584.x = taaParams.x）**不经 TaaState**：批 13.14b 删掉

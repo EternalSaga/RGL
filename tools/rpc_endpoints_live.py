@@ -92,7 +92,7 @@ COMPILED_RE = re.compile(r"RenderGraph: (\d+) attachments / (\d+) passes compile
 RT_LINE_SKIP_NAMES = {"taa", "ssr"}
 # 出厂默认档（ssr/aa 关、picking 关）不该**生效**的附件名（反向半边；smoke.py 靠同类判据抓门）。
 # S4.5a 起它们作为 reserved 常驻占位在 base 里（能出现，但没有任何 pass 引用）。
-# ⚠ velocity 不在本表：出厂档的速度场本来就开着（rtgi.nrd_shape / fsr 的 motion），
+# ⚠ velocity 不在本表：出厂档的速度场本来就开着（rtgi.denoise_shape / fsr 的 motion），
 # 它是活跃附件而不是门关占位（smoke 的「速度场: velocity … ✓」就是它的阳性读数）。
 GATED_ABSENT = ("ssr_trace", "ssr_applied", "taa_out", "taa_hist",
                 "ao_applied", "object_id")
@@ -522,7 +522,7 @@ def main() -> int:
                    str((pos.get("height") or 0) // 2), "True", "True"])
             # 反向：白名单**内**但工厂图里**没有**的那枚 = 404（点名的东西不存在，与 /shot
             # 同口径）；这条与上面那条 400 一起把「白名单管语义、图管能力」的分界钉住。
-            # S4.5a 后 rtgi_nrd_radiance 等 RTGI 附件在出厂图里已常驻（reserved），
+            # S4.5a 后 rtgi_denoise_radiance 等 RTGI 附件在出厂图里已常驻（reserved），
             # 于是只有 rtgi_signal 仍是真正缺席的那枚——拿旧名字会拿到 200（假红）。
             check("反向：/readback attachments 点名图里没有的白名单附件 → 404（能力事实）",
                   rpc_status("POST", "/readback",

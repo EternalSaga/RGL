@@ -1,12 +1,12 @@
 # 去噪尾补齐计划（只做 ReSTIR：让自研尾在推拉下可用）
 
-> 🔴 **术语，先对齐，别再混**：本文件说的「**自研尾**」= **我们自己实现的 NRD 形状尾**
-> （配置门 `rtgi.nrd_shape`；代码 `rgl/frame/rtgi_nrd*.cppm` + `rgl/shaders/rtgi_nrd_*.slang`，
-> 没有一行 NVIDIA 代码）。
+> 🔴 **术语，先对齐，别再混**：本文件说的「**自研尾**」= **我们自己实现的 denoise 形状尾**
+> （旧称 NRD 形状尾；2026-12-09 起实现名 = `denoise`。配置门 `rtgi.denoise_shape`；代码
+> `rgl/frame/rtgi_denoise*.cppm` + `rgl/shaders/rtgi_denoise_*.slang`，没有一行 NVIDIA 代码）。
 > **不是** NVIDIA NRD：那条 vendor 路径（原 `rtgi.nrd_external` + `RGL_NRD`，**2026-11-20
 > 用户拍板全删**）**受许可证约束，不可交付**，它从未进本路线。正文与读数表里凡是提到
 > 「真 NRD / `--nrd` vendor 臂」的条目都是**历史读数**（采集于删除前），只作归因参考，
-> 不可复跑。`imgqa` 现存的 `--nrd` 旗标只有一个：`temporal-tail --motion step --nrd`，
+> 不可复跑。`imgqa` 现存的旗标只有一个：`temporal-tail --motion step --denoise`（旧名 `--nrd`），
 > 它量的是**自研尾**，与 vendor 无关。
 
 > 🔴 **2026-11-22 状态（债-202 / 债-204）**：湿面运动方斑已由用户窗口目检确认消失
@@ -14,7 +14,22 @@
 > `rtgi_wet_spec_filter` / 四张 `_spec` 历史与对应配置键）已整条摘除（**债-204**），
 > `rtgi.denoise.wet_spec_filter` 等六枚键不再存在。本文 §13 / §14 与各批实验表里关于
 > 「湿面水洼 / 湿面火星 / wet spec 滤波」的表述是删除前的历史记录，不构成现行指令；
-> 现行出厂尾 = `rtgi.restir` + `rtgi.nrd_shape` + `rtgi.nrd_split_tail` 三枚 true。
+> 现行出厂尾 = `rtgi.restir` + `rtgi.denoise_shape` + `rtgi.denoise_split_tail` 三枚 true。
+
+## 改名记录（2026-12-09，纯改名）
+
+自研去噪尾的实现名 `nrd` → `denoise`；**不改算法、数值、pass 读写关系**，像素锚逐位不变
+（`rtgi-gate-on` 的 `649ede97e5f6d2f7` 命中）。映射：
+
+- 标识符：`RtgiNrd*`/`kRtgiNrd*`/`rtgiNrd*` → `RtgiDenoise*`/`kRtgiDenoise*`/`rtgiDenoise*`（含 `rtgiNrdShape` 等运行时字段）。
+- pass/attachment/state/函数名：`rtgi_nrd_*` → `rtgi_denoise_*`（如 `rtgi_nrd_pack` → `rtgi_denoise_pack`、`nrdNormHitDist` → `denoiseNormHitDist`）。
+- 配置键：`rtgi.nrd_shape` / `rtgi.nrd_split_tail` → `rtgi.denoise_shape` / `rtgi.denoise_split_tail`（旧键不静默别名，启动日志明确报改名）。
+- 源文件：`rgl/frame/rtgi_nrd*.cppm` → `rtgi_denoise*.cppm`；shader：`rgl/shaders/rtgi_nrd_*.slang` → `rtgi_denoise_*.slang`；`tools/imgqa/temporal_step_denoise.cpp`（原名 temporal_step_nrd.cpp）；imgqa 旗标 `--nrd` → `--denoise`。
+- 文档：`docs/denoise_shape_plan.md`（原名 nrd_shape_plan.md；全仓链接已更新）。
+
+保留 `nrd` 的位置（明确是外部参考/历史）：`docs/nrd_public_algorithm_survey.md`、
+`docs/nrd_shape_math_review.md`、`review/nrd_math/`（外部 NRD 算法调研/数学复核）；
+`docs/restir_cleanroom_plan.md`、`docs/restir_standard_adoption.md` 与 `qa/log/**` 的历史读数。
 
 ## 0. 口径（用户裁决，2026-11-15）
 
@@ -39,15 +54,15 @@
 
 1. **两条尾共用同一份 à-trous SPV**，只换喂进去的图
    （`rgl/frame/rtgi_realtime_denoise.cppm::atrousInputNames`：门关 = `rtgi_fixed`/`rtgi_fixed2`，
-   门开 = `rtgi_nrd_accum`/`rtgi_nrd_accum2`）。⟹「à-trous 不可用」与「à-trous 可用」是**同一份
+   门开 = `rtgi_denoise_accum`/`rtgi_denoise_accum2`）。⟹「à-trous 不可用」与「à-trous 可用」是**同一份
    代码**上的两个读数 ⟹ 嫌疑首先在**喂给它的信号**，不在核本身。这也解释了为什么调核形 / 半径 /
    轮数 / 权重阈值一直按不动东西（§5）。
-2. **自研尾的入口是臂无关的**：`rtgi_nrd_pack` 只读 `rtgi_fixed` + G-buffer（depth / normal /
+2. **自研尾的入口是臂无关的**：`rtgi_denoise_pack` 只读 `rtgi_fixed` + G-buffer（depth / normal /
    metalrough / velocity），而 `rtgi_fixed` / `rtgi_fixed2` **两条臂都有**——RTGI 臂由
    `rtgi_temporal` + `rtgi_history_fix` 写（二阶矩在那边是真值：`history_fix` 把 `L_prior²` 与
    `rtgi_accum2` 按同一个 confidence 做 lerp），ReSTIR 臂由 `restir_resolve` 写。
    ⟹ 这条尾与"GI 从哪来"解耦，可以整体搬去别的臂（**本阶段不搬**，见 §0）。
-3. **插入条件是硬编码的 `restir && nrdShape`**（图侧装饰器 + 配置蕴含校验）
+3. **插入条件是硬编码的 `restir && denoiseShape`**（图侧装饰器 + 配置蕴含校验）
    ⟹ 换臂 = 解耦这一条判断，不是新功能。
 
 ## 2. D0：先用现有量具把"推拉下烂"变成可读的数（**先做，不改代码**）
@@ -70,7 +85,7 @@ RTGI 臂不跑（用户明确暂时不管）。
 ⚠ 每台量具必须先证明它对"用户说的坏"**敏感**：拿已知最坏的一档（ReSTIR + legacy 尾）当阳性对照，
 它读不出坏 ⟹ 量具不合格、读数不算（先例 = 细节保真度量具第一版把盒模糊读成"更清晰"）。
 
-**D0 已完成（2026-11-15，零代码改动）：读数与守卫结论 → `docs/nrd_shape_plan.md` §6.1.0.13。**
+**D0 已完成（2026-11-15，零代码改动）：读数与守卫结论 → `docs/denoise_shape_plan.md` §6.1.0.13。**
 三条把口径改准的实测（都是"命令按原写法跑不通/读不出东西"，不是选择）：
 
 1. 🔴 **`Δ(a)` / `Δ(b)` 这两列不合格**：实现是**全帧均值亮度之差**（标量），两臂都贴在
@@ -90,8 +105,8 @@ RTGI 臂不跑（用户明确暂时不管）。
 两件事，按读数排：
 
 1. **默认尾**：`restir=true` 今天默认落到 legacy 尾 = 用户实测"完全不可用"；而自研尾
-   （`nrd_shape`）默认 false、且配置校验把它钉成"必须 restir=true"。
-   ⟹ 把尾的选择改成随 `restir` 走（`nrd_shape` 默认"跟随 restir"：`restir=true` 用自研尾，
+   （`denoise_shape`）默认 false、且配置校验把它钉成"必须 restir=true"。
+   ⟹ 把尾的选择改成随 `restir` 走（`denoise_shape` 默认"跟随 restir"：`restir=true` 用自研尾，
    `restir=false` 时该门 inert，出厂档逐位不变）。**出厂锚不受影响**（出厂档 `restir=false`）。
    判据 = D0 的两列（Δ(a) / 往返 Δ(b)）+ 静态读数**成对**证明自研尾更好。
    ⚠ **D0 已把这条改准**：Δ(a)/Δ(b) 实测是「全帧均值亮度之差」，两臂都贴在 0.01–0.07 LSB、
@@ -109,7 +124,7 @@ RTGI 臂不跑（用户明确暂时不管）。
 ReSTIR 臂的默认尾换掉**不动出厂锚**：出厂档是 `restir=false`，四枚截图锚都在那一档。
 只有在"把 ReSTIR 档本身当交付档"那一天才需要换代锚，判据仍是 D0 那几列（列的取舍 → §2「D0 已完成」条）+ 静态读数成对证明。
 
-## 5. 失败总表（**上下文压缩后的唯一入口**；细节 → `docs/nrd_shape_plan.md` 对应小节）
+## 5. 失败总表（**上下文压缩后的唯一入口**；细节 → `docs/denoise_shape_plan.md` 对应小节）
 
 ### 5.1 逐刀账
 
@@ -120,12 +135,12 @@ ReSTIR 臂的默认尾换掉**不动出厂锚**：出厂档是 `restir=false`，
 | 3 | 时域盒：上一帧法向硬阈值 / 软权重 | 拖影与噪无同向改善 | 回退 | §6.1.0.8 |
 | 4 | 火点：à-trous 抽头单边限幅 k=8 / k=4 | 三条形状判据 +0.0%（k=4 反向），p99/p99.9 +5.6%/+6.9% | 回退 | §6.1.0.11 |
 | 5 | **递归历史**（单刀） | 块 std p99 **0.25×**、火点 p99.9 **0.30×**、削顶 70→0；但 lag +9.0%/+26.9%、DCR −9.9% | 单刀回退，**并入复合档 M1** | §6.1.0.14 |
-| 6 | M4 一致性加权 2×2 双线性重投影（含三处实现修正） | lag 湿面 +14.0% / 门洞 +5.3%，其余列不动。**2026-11-17 按区域重审**（A/B，nrd 臂，各自地板 + lagdiff + 目检）：**不是全好也不是全坏**——粗糙/散射面 lag 降 5–15%（wood_fabric far 0.883、glass far 0.854、wall_mineral far 0.949、foliage near 0.917、dry pavement near 0.949），镜面主导的湿石板 5 个 cell 全升 7–13%（A far/mid/near 1.072/1.131/1.120），自发光 far +9.4%；块 std/火点/DCR 全表 0.99–1.00（没拿噪声换安静）。**"按距离开启"被否**（far 中位 1.000/0.982），受益/受害由**材质（粗糙度/镜面权）**分 ⟹ 下一步 = 重投影取格门按粗糙度/镜面权关掉加权、退回头帧最近邻，而不是动时域记忆。另一条实测：M4 静态档不再逐位（13.5–21% 半字差 1 ULP，mean\|Δ\| 1e-5–2e-4，不贴深度边）⟹ "静态腿逐位不变"这个假设对加权取落幕失效 | **留，但需按粗糙度门控**（整件摘掉的旧裁决作废） | §6.1.0.15 + 2026-11-17 重审 |
-| 7 | 方差逐轮传播（SVGF §4.3） | 细节 +1.2% / 噪声 +1.0%（≈1:1），鹅卵石 med 反向。**2026-11-17 按区域重审**（A/B，nrd 臂）：仍否决——只有 `pavement_wet/near·mid` 有实感变化，方向是**更差**（块 std ×1.23、火点 65→99 = +52%、p99.9 ×1.63），而 lag÷地板 1.05→1.05 不变 ⟹ 不是滞后、是噪声；其余区域全部 ≈1.00×。"按粗糙度/方差选择性开启"**没有正例**。移植版 `/tmp/opencode/varm/varm_ported_on_HEAD.patch` | 回退 | §6.1.0.16 |
+| 6 | M4 一致性加权 2×2 双线性重投影（含三处实现修正） | lag 湿面 +14.0% / 门洞 +5.3%，其余列不动。**2026-11-17 按区域重审**（A/B，denoise 臂，各自地板 + lagdiff + 目检）：**不是全好也不是全坏**——粗糙/散射面 lag 降 5–15%（wood_fabric far 0.883、glass far 0.854、wall_mineral far 0.949、foliage near 0.917、dry pavement near 0.949），镜面主导的湿石板 5 个 cell 全升 7–13%（A far/mid/near 1.072/1.131/1.120），自发光 far +9.4%；块 std/火点/DCR 全表 0.99–1.00（没拿噪声换安静）。**"按距离开启"被否**（far 中位 1.000/0.982），受益/受害由**材质（粗糙度/镜面权）**分 ⟹ 下一步 = 重投影取格门按粗糙度/镜面权关掉加权、退回头帧最近邻，而不是动时域记忆。另一条实测：M4 静态档不再逐位（13.5–21% 半字差 1 ULP，mean\|Δ\| 1e-5–2e-4，不贴深度边）⟹ "静态腿逐位不变"这个假设对加权取落幕失效 | **留，但需按粗糙度门控**（整件摘掉的旧裁决作废） | §6.1.0.15 + 2026-11-17 重审 |
+| 7 | 方差逐轮传播（SVGF §4.3） | 细节 +1.2% / 噪声 +1.0%（≈1:1），鹅卵石 med 反向。**2026-11-17 按区域重审**（A/B，denoise 臂）：仍否决——只有 `pavement_wet/near·mid` 有实感变化，方向是**更差**（块 std ×1.23、火点 65→99 = +52%、p99.9 ×1.63），而 lag÷地板 1.05→1.05 不变 ⟹ 不是滞后、是噪声；其余区域全部 ≈1.00×。"按粗糙度/方差选择性开启"**没有正例**。移植版 `/tmp/opencode/varm/varm_ported_on_HEAD.patch` | 回退 | §6.1.0.16 |
 | 8 | 逐像素 σ = `1/√A`（替代常数 0.25） | **平手**（±1.5%），唯一收益是湿面 f256 火星块 max −16.8% | **留**（换掉一个人手常数） | §6.1.0.18 |
 | 9 | 核半径减半（远景归因） | 远景 DCR ±1% ⟹ 远景糊**不是**每帧核足迹 | 关掉"半径按距离"这条路 | §6.1.0.18 |
 | 10 | 慢历史 12→4（远景归因） | 远景 DCR rms +8.7%/+9.6%、med +26/+33%，鹅卵石 med +60%；代价块 std mean +8~11%、火星 >4：4→27 颗 | 只作归因，不落地 | §6.1.0.18 |
-| 11 | Catmull-Rom 历史重采样（SVGF §4.7） | 湿面远景 rms +34%，但 med −15%、孤立亮点 ×3.7 = **负瓣振铃**；火点 #>1 +61%/+43%。**2026-11-17 按区域重审**（A/B，nrd 臂，逐区域 + lagdiff 目检）：仍否决——伤害集中在**低粗糙度**（湿面静态火点 3→63 / 65→114、块 std 1.41–2.67×；metal/near 边缘可见双线振铃），高粗糙度区（植被/墙/木）全部 no-op ⟹ **没有"按区域选择性开启"的正例**。移植版 `/tmp/opencode/catmull/catmull_ported_on_HEAD.patch` | 整刀回退（patch 可捡回） | §6.1.0.19 |
+| 11 | Catmull-Rom 历史重采样（SVGF §4.7） | 湿面远景 rms +34%，但 med −15%、孤立亮点 ×3.7 = **负瓣振铃**；火点 #>1 +61%/+43%。**2026-11-17 按区域重审**（A/B，denoise 臂，逐区域 + lagdiff 目检）：仍否决——伤害集中在**低粗糙度**（湿面静态火点 3→63 / 65→114、块 std 1.41–2.67×；metal/near 边缘可见双线振铃），高粗糙度区（植被/墙/木）全部 no-op ⟹ **没有"按区域选择性开启"的正例**。移植版 `/tmp/opencode/catmull/catmull_ported_on_HEAD.patch` | 整刀回退（patch 可捡回） | §6.1.0.19 |
 | 12 | 满分辨率信号（`kRtgiSignalScale` 0.5→1.0） | 帧时间 17.4→**44.9 ms**（`rtgi_trace` 5.1→31.7 ms，×6.2）；墙面细节 ×2~3，但噪声 ×2~2.6（核世界足迹缩 4×） | 不采用（patch 留档） | `/tmp/opencode/sigscale/` |
 
 ### 5.2 从失败里抽出来的五条（跨刀通用，别再重推）
@@ -160,7 +175,7 @@ ReSTIR 臂的默认尾换掉**不动出厂锚**：出厂档是 `restir=false`，
 ### 5.3 当前可用基线（提交 `07d6de82`）
 
 落地 = **M1 递归 + M2/M2b 双速历史（慢 12 / 快 6 + μ±2σ 裁剪）+ M3 缩核（5×5×2）+ σ_l 逐像素 1/√A**，
-全部只开在 `rtgi.nrd_shape` 尾；legacy 尾与出厂档逐位不变（三枚门关锚 6/6，除上条那条抖动）。
+全部只开在 `rtgi.denoise_shape` 尾；legacy 尾与出厂档逐位不变（三枚门关锚 6/6，除上条那条抖动）。
 
 | 列（湿面，相对最初 HEAD） | 读数 |
 |---|---|
@@ -177,7 +192,7 @@ ReSTIR 臂的默认尾换掉**不动出厂锚**：出厂档是 `restir=false`，
 
 1. **SH/SG 方向降噪 + 全分辨率用重法线求值** —— 唯一不改射线预算就能把法线细节找回来的机制
    （低分辨率降噪方向基、全分辨率重求值；是 ReBLUR SH 模式的公开思路）。
-2. **真 hitDist + 粗糙度驱动** —— `hitDist` 已由 `restir_resolve` 写米制、`rtgi_nrd_pack`
+2. **真 hitDist + 粗糙度驱动** —— `hitDist` 已由 `restir_resolve` 写米制、`rtgi_denoise_pack`
    归一化（P1，2026-11-17）；这条仍是水洼/高光的地基。
 3. **虚拟运动重投影** —— 表面不动但反射在动（水洼糊/鬼影的根因）。
 4. **分辨率**（需先砍 `rtgi_trace` 的预算：满分辨率 31.7 ms，8 条射线/像素）。
@@ -194,7 +209,7 @@ ReSTIR 臂的默认尾换掉**不动出厂锚**：出厂档是 `restir=false`，
 
 ## 7. 不做什么
 
-- **不用 NVIDIA NRD**（任何形式：vendor、对照臂、`--nrd` 旗标）；不做深度学习。
+- **不用 NVIDIA NRD**（任何形式：vendor、对照臂、`--nrd` 旗标（今 `--denoise`））；不做深度学习。
 - 不再调核形 / 半径 / 轮数 / 权重阈值（§5 的读数在前）。
 - 不修"略微模糊"（用户明确不需要）。
 - RTGI 臂的水波纹 / 闪烁 / 色块**暂时不管**（用户明确）。
@@ -205,7 +220,7 @@ ReSTIR 臂的默认尾换掉**不动出厂锚**：出厂档是 `restir=false`，
 用户口径：**半分辨率光追带来的模糊可以接受**；1280×720 是超分前的基准分辨率，默认 720P 可接受。
 若要不糊，两条路都以**本机实测帧数 ≥60** 为准，不看 CPU/GPU 预算。
 
-现状三个旋钮（读自 `configs/runtime.lua` 与 `rgl/shaders/rtgi_nrd_shape.slang`）：
+现状三个旋钮（读自 `configs/runtime.lua` 与 `rgl/shaders/rtgi_denoise_shape.slang`）：
 - `headless_size = {1280,720}`：渲染网格 / headless 显示尺寸；
 - `render_scale = 1.0`：内部渲染分辨率倍率（渲染网格 / 窗口像素）；
 - `kRtgiSignalScale = 0.5`：RTGI 信号 = 渲染网格的一半 ⟹ 光追实际在 **640×360**。
@@ -229,7 +244,7 @@ ReSTIR 臂的默认尾换掉**不动出厂锚**：出厂档是 `restir=false`，
    退出时落 `profiles/stats_<epoch>.json`（每 zone 聚合 + 帧时长分布）⟹ **headless 就能量，不需要窗口**。
    （日志里那种 2500–6000fps 是 headless 空转，不可当帧数。）
 3. **分辨率 A/B 等帧时间读数再定**（② 先行，别同时上两条）。
-4. **third_party/nrd 与 RTXDI 痕迹**：等自研尾稳定之后，连 git 历史一起重写（当前**不动**）。
+4. **third_party/denoise 与 RTXDI 痕迹**：等自研尾稳定之后，连 git 历史一起重写（当前**不动**）。
 5. **`just smoke --sync` 的 10 条 VVL `WRITE_AFTER_WRITE`**：记成债，**不纳入** gates。
 6. **湿面主指标沉淀成常驻 imgqa 子命令**：做（这批机制定稿后动手），别继续靠一次性脚本。
 
@@ -243,9 +258,9 @@ ReSTIR 臂的默认尾换掉**不动出厂锚**：出厂档是 `restir=false`，
 
 | 参数 | 今天 | 位置 | 搬法 |
 |---|---|---|---|
-| 慢历史帽 | `12.0` | `rtgi_nrd_temporal.comp.slang` | push float |
+| 慢历史帽 | `12.0` | `rtgi_denoise_temporal.comp.slang` | push float |
 | 快历史帽 | `6.0` | 同上 | push float |
-| 快历史裁剪宽度 γ | `2.0` | `rtgi_nrd_shape.slang` | push float |
+| 快历史裁剪宽度 γ | `2.0` | `rtgi_denoise_shape.slang` | push float |
 | 深度相对容差 | `0.1` | temporal | push float |
 | 法向阈值 | `0.9` | temporal | push float |
 | σ_l 系数（legacy 档） | `1.0` | `rtgi_atrous.comp.slang` | push float |
@@ -264,7 +279,7 @@ ReSTIR 臂的默认尾换掉**不动出厂锚**：出厂档是 `restir=false`，
    判点仍在解析期（回调先 `loadRuntimeConfig` 成功才搬 ⟹ 解析期就是那条写入路径的收口处）。
    机器判据 = `tests/test_restir_gi.cppm`「降噪尾四枚热载接线源树契约」（三条变异实测过：
    值的形态 emplace / 删掉口径日志 / 回调多搬一枚图门，各自即红、还原即绿）。
-   画面级读数（同锚 64、门开 nrd 尾，产物 `/tmp/opencode/hotreload/{matrix.log,anchors_sha.txt}`）：
+   画面级读数（同锚 64、门开 denoise 尾，产物 `/tmp/opencode/hotreload/{matrix.log,anchors_sha.txt}`）：
    起跑默认 `f8f12747…` ⟹ **逐位等于**上一批 commit message 登记的那枚默认档（两批互为交叉复核）；
    起跑就写 4/2 的对照臂 `39bb3666…` 同样逐位等于上一批登记的第二档。**跑着改** 4/2（第 11 帧改的）
    ⟹ `263953ee…`：与上面两张都不同——这正是预期的第三条轨迹（前 11 帧吃 12/6、之后吃 4/2，
@@ -288,11 +303,11 @@ push 字段——通路是通的，本刀只是把"数值常数"补进去，不�
 
 **两处缺陷都不是本批引入的，是"把代码伸进没照过的角落"照出来的**：
 
-1. **`rtgi_nrd_impl.cppm` 的 temporal 启动日志：格式串与实参数对不上**。HEAD 实测 = **27 个 `{}`
+1. **`rtgi_denoise_impl.cppm` 的 temporal 启动日志：格式串与实参数对不上**。HEAD 实测 = **27 个 `{}`
    vs 28 枚实参**（"🔴 上面那三个数回声的是配置生效值…"那句因**上一行行末多一个逗号**而成了
    第一枚实参）。按 fmt 的按序取参，后果是**全行数值错位一格 + 末位 float 没人吃**——这条是
    结构推导（我手上没有 HEAD 时代这张日志的落盘物可对照），但它确实在场：
-   `python3 - <<PY` 数出来的 27/28 打的是 `git show HEAD:rgl/frame/rtgi_nrd_impl.cppm`。
+   `python3 - <<PY` 数出来的 27/28 打的是 `git show HEAD:rgl/frame/rtgi_denoise_impl.cppm`。
    处置：逗号拿掉、句子并回格式串（= 它本来的意图）。修复后同一调用 27/27，实测打印对位
    （`… half-res 640x360 … 慢历史 A≤12 与快历史 A_f≤6 … μ±2σ`，落盘在 matrix.log）。
    ⚠ **没有机器判据**：本仓没有 clang-tidy / fmt 编译期检查（`third_party/lua_cpp` 里那几条
@@ -300,11 +315,11 @@ push 字段——通路是通的，本刀只是把"数值常数"补进去，不�
    `{{}}` 转义的假阳性，**未逐条核**——真要立这条护栏得先把"什么算合法"的口径定下来。
    **是否开债交主 agent 定**（我不擅自往台账里加编号）。
 2. **构造体里形参与成员同名 + `std::move` 的自锁（本批那次 SIGSEGV 的真因）**：
-   `RtgiNrdTemporal` 的形参曾叫 `denoise`（与成员同名），把它 `std::move` 进成员之后再写
+   `RtgiDenoiseTemporal` 的形参曾叫 `denoise`（与成员同名），把它 `std::move` 进成员之后再写
    `denoise->value.X` 读的是**已移空的形参**。两种形态都实测过：判点写在 move 之后 ⟹
    "活值空指针"恒真、门开必抛（exit 255）；判点写在 move 之前、但构造体末尾那条启动日志还在读
    同名形参 ⟹ **启动期 SIGSEGV**（`gdb`：`movss (%rax)`，`rax=0`，帧栈
-   `spdlog::logger::log_ ← RtgiNrdTemporal::RtgiNrdTemporal ← make_unique ← registerRestirProduction`）。
+   `spdlog::logger::log_ ← RtgiDenoiseTemporal::RtgiDenoiseTemporal ← make_unique ← registerRestirProduction`）。
    处置：形参**改名** `denoiseLive`（遮蔽没了，坑填平），判点与日志一律读成员，两个节点体同一条
    写法，理由写进各自构造体的注释。
    ⚠ 同样**没有机器判据**（`-Wshadow-field` 只覆盖初始化列表那一半，`bugprone-use-after-move`
@@ -344,8 +359,8 @@ push 字段——通路是通的，本刀只是把"数值常数"补进去，不�
 78/78 级比值只降不升），但当时用来支撑"ReSTIR 估计器脏 150 倍"的那个数**不可用**：
 
 - 对照臂写 `rtgi_fixed` 的是 `rtgi_trace` 的**入射 L**（平滑）；
-- nrd/ReSTIR 臂写的是 `restir_resolve` 的**出射 radiance**（`O = BRDF·…`，按设计带 albedo 调制）。
-两臂的 `bstd/mean` 因此不是同一个量的统计量；nrd 臂那一列里**含 albedo 纹理（信号）**，不是噪声。
+- denoise/ReSTIR 臂写的是 `restir_resolve` 的**出射 radiance**（`O = BRDF·…`，按设计带 albedo 调制）。
+两臂的 `bstd/mean` 因此不是同一个量的统计量；denoise 臂那一列里**含 albedo 纹理（信号）**，不是噪声。
 
 **仍成立的噪声证据**（与本条无关）：
 1. varN 实验的**帧间涨落**（S2）在干净区域不随累积下降（0.94–1.00，独立应为 0.39）；
@@ -380,7 +395,7 @@ push 字段——通路是通的，本刀只是把"数值常数"补进去，不�
 
 ## 13. 旧刀的判决要重审：它们是在"合同缺一半"的信号上量的（2026-11-17）
 
-`nrd_shape` 的 pack 至今写的是 **假 hitDist 0.5 / 假 confidence 1.0 / 假 mvZ 0**，且没有
+`denoise_shape` 的 pack 至今写的是 **假 hitDist 0.5 / 假 confidence 1.0 / 假 mvZ 0**，且没有
 split/demod（外部 NRD 走的是另一条路）。上面 §5 里那些"回退"的刀，全部是在这个**输入合同
 不完整**的尾上量的——它们的判决因此是**有条件的**，不是对机制本身的终审：
 
@@ -414,9 +429,9 @@ split/demod（外部 NRD 走的是另一条路）。上面 §5 里那些"回退"
    +33%，火点 −18% 是拿 DCR 腰斩换的；M 0/8/20 帧时零成本、涨落不降（1.04×），M=20 还把门板
    滞后从 1.63 推到 2.58；**M=0 与 M=8 交付面 SSIM 0.992** ⟹ ReSTIR 自己的时域复用对最终画面
    没有独立贡献（尾在替它兜底）。
-4. **圆盘核只治静态**：见 `nrd_shape_plan.md` §6.1.0.20（静态 0.441→0.114，运动 ≤2% 无变化，
+4. **圆盘核只治静态**：见 `denoise_shape_plan.md` §6.1.0.20（静态 0.441→0.114，运动 ≤2% 无变化，
    代价 lag/火点都涨）⟹ 已回退，patch `/tmp/opencode/disc/`。
-5. **真 NRD 湿面的神秘方斑不是 hitDist 退化造成的**（P1.5 的对撞，读数 `nrd_shape_plan.md`
+5. **真 NRD 湿面的神秘方斑不是 hitDist 退化造成的**（P1.5 的对撞，读数 `denoise_shape_plan.md`
    §6.1.0.22）：同一机位同一快档 dolly，`hitdist_meter_scale` 1.0 vs 0.01 两臂——喂给 NRD 的那一格
    按公式差 100 倍、画面也确实随 s 变了（比同语义的跨批地板高 15~25 倍），而方斑的三条尺子
    （自相关规则度 0.320↔0.323、块 std 0.1538↔0.1530、基频 16 px r=0.467↔0.461）全在第三位小数
@@ -430,18 +445,18 @@ split/demod（外部 NRD 走的是另一条路）。上面 §5 里那些"回退"
 
 ### 14.3 合同缺口（正在补，P1→P3）
 
-`nrd_shape` 的 pack 现在写的是 **假 hitDist 0.5 / 假 confidence 1.0 / 假 mvZ 0**，且没有
+`denoise_shape` 的 pack 现在写的是 **假 hitDist 0.5 / 假 confidence 1.0 / 假 mvZ 0**，且没有
 split/demod（外部 NRD 走另一条路）。这三样 + 拆分解调就是"没按 NRD 要求接入"的全部内容。
 
 | 步 | 内容 | 状态 |
 |---|---|---|
-| P1 | 真 hit distance（**`restir_resolve` 写**米制、pack 归一化；`nrd_shape` 蕴含 `restir` ⟹ trace 不在图里） | **已实现、无消费者** |
+| P1 | 真 hit distance（**`restir_resolve` 写**米制、pack 归一化；`denoise_shape` 蕴含 `restir` ⟹ trace 不在图里） | **已实现、无消费者** |
 | P1.5 | 归一化按本景尺度标定：新键 `rtgi.denoise.hitdist_meter_scale`（出厂 0.01 = 本景"引擎单位/真实米"），两条消费路（pack `.w` / resolve `.a`）吃同一个活值 | **已实现、门禁全绿、门关与尾开锚逐位不变**；方斑结论见 §14.1 第 5 条 |
 | P2 | split/demod：P2a（两路 + 出口重建）+ P2b（逐路方差 + spec 跨帧历史） | **已落地**（门默认关） |
 | P3 | confidence / mvZ | 待做 |
 
 补齐后：如果自研尾接近 NRD ⟹ 问题原本在合同；如果接全了还不行 ⟹ 自研滤波器本身有问题。
-P1 的读数与量级失配推导 → `nrd_shape_plan.md` §6.1.0.21；P1.5（米刻度 s + 方斑对撞）→ 同文
+P1 的读数与量级失配推导 → `denoise_shape_plan.md` §6.1.0.21；P1.5（米刻度 s + 方斑对撞）→ 同文
 §6.1.0.22。⚠ P1.5 顺手更正了 s 语义的一处**推导反了**：0.01 就是"引擎单位/真实米"的字面值
 （1 单位 ≈ 100 真实米），不是"经验标定撞上同一个数"——所以 §14.7 那一批落地时**必须把本键改回 1.0**。
 
@@ -462,7 +477,7 @@ P1 的读数与量级失配推导 → `nrd_shape_plan.md` §6.1.0.21；P1.5（�
    而「静默少采一枚」这条路被堵在装配层。
 2. **运动档每行落整份档位名单**（`--attachments` 也喂 motion 行；同一根 `/readback` 线，
    不多一次往返 ⟹ 落帧口径一字不变）。旧文里那条「死结」（dolly 行只落一枚 + 静态必请求项
-   不可覆盖 + `splitSpecular` 就是 `nrdExternal`）之所以是死结，全部由前两条造成，
+   不可覆盖 + `splitSpecular` 就是 `denoiseExternal`）之所以是死结，全部由前两条造成，
    与 `splitSpecular` 那枚门无关 —— 那枚门的语义没动。
 3. 🔴 **旧注释错过一次**：本节与 `region_table.h` 都写着阶梯上游「四枚全是半分辨率
    rgba16f」，而 `rtgi_fixed2` 走 `kRtgiMomentFormat` = **rgba32_sfloat**，`rawViewLuma` 当时
@@ -490,17 +505,17 @@ P1 的读数与量级失配推导 → `nrd_shape_plan.md` §6.1.0.21；P1.5（�
 理由：P2 的 split/demod 参数只该在最终世界尺度上调一遍。
 🔴 本批的连带义务（漏了就是叠两次抵消）：`unitScale` 改 1.0 时把 `rtgi.denoise.hitdist_meter_scale`
 **一并改回 1.0**，并同步 `tests/test_scene_config.cppm` 的五枚默认值用例与
-`rgl/shaders/rtgi_nrd_shape.slang` / `rgl/base/runtime_config.cppm` / `configs/runtime.lua` 三处注释。
+`rgl/shaders/rtgi_denoise_shape.slang` / `rgl/base/runtime_config.cppm` / `configs/runtime.lua` 三处注释。
 
 ## 15. 当前状态（2026-11-22 后，压缩上下文入口）
 
-- **出厂默认**：`rtgi.restir` / `rtgi.nrd_shape` / `rtgi.nrd_split_tail` 三枚 true
+- **出厂默认**：`rtgi.restir` / `rtgi.denoise_shape` / `rtgi.denoise_split_tail` 三枚 true
   （2026-11-19 转默认，提交 `62b22322`）；`rtgi.denoise.wet_spec_filter` 及整条 spec 链
   已随 **债-204** 删除，键不再存在。
 - **湿面运动方斑已结案**：2026-11-22 用户窗口目检确认消失（**债-202**）；归因 = 单镜面估计器
   （交付臂 GI 只出漫反射，镜面由 IBL/SSR 提供）。摘链实测 `gpu.frame` p50 10.725→10.114 ms，
   出厂锚 `649ede97` 两侧各两次逐位相同。
-- 用户现场 `nrd_split_tail=true`：清晰度好、模糊消失、无闪烁/斑块、**噪点略多**；与读数一致
+- 用户现场 `denoise_split_tail=true`：清晰度好、模糊消失、无闪烁/斑块、**噪点略多**；与读数一致
   （逐条对照 → `docs/denoiser_replay_plan.md` §9.2）。
 - **P3 矩阵裁决（2026-11-18，七臂 × W/SP）**：`confidence_extra` 静态噪声只降 1–2%，`dcr_rms` 掉
   3.5–7.3%，`E8 ≡ G8`（全局帽 20）⟹ **时域累积不是噪点主杠杆**；两枚键出厂保持 **0**。

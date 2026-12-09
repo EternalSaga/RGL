@@ -78,9 +78,9 @@ module;
  *
  * ## NRD 形状契约（同一文件新增 op 8..12）的变异红线
  *
- *   M9  `nrdPackNormalRoughness` 交换 normal.x / normal.z → NRD 形状用例红（实测 2 条断言）。
- *   M10 `nrdMotionVectorUV` 用 `extent.yx` 代替 `extent` → NRD 形状用例红（实测 2 条）。
- *   M11 `nrdPackConfidence` 去掉 `clamp(0,1)` → NRD 形状用例红（实测 2 条）。
+ *   M9  `denoisePackNormalRoughness` 交换 normal.x / normal.z → NRD 形状用例红（实测 2 条断言）。
+ *   M10 `denoiseMotionVectorUV` 用 `extent.yx` 代替 `extent` → NRD 形状用例红（实测 2 条）。
+ *   M11 `denoisePackConfidence` 去掉 `clamp(0,1)` → NRD 形状用例红（实测 2 条）。
  *   三条还原后基线 456 断言全绿（RADV STRIX_HALO，2026-11-10）。
  *   ⚠ 这一层只验**语义/通道/往返**；NRD 的 R10G10B10A2/OCT、YCoCg、归一化 hitDist 与
  *     两个 descriptor space 是接真库时的 adapter，不能拿本用例当“NRD 已兼容”的证据。
@@ -99,7 +99,7 @@ module;
  * ｜④ γ=0 塌到 μ｜⑤ 产品档 γ=2｜⑥ 单格参与（count=1 ⟹ σ=0）｜⑦ 四格同值（count=4 ⟹ σ=0）
  * ｜⑧ 空统计（count=0）｜⑨ 无裁剪往返｜⑩ 未知子模式哨兵。
  *
- *   M12 `nrdChanStatsClip` 去掉那条 `clamp(…, mean - gamma*sd, mean + gamma*sd)`（原样往返）
+ *   M12 `denoiseChanStatsClip` 去掉那条 `clamp(…, mean - gamma*sd, mean + gamma*sd)`（原样往返）
  *       → ①②④⑤⑥⑦ 全红（③ 界内值本来就钳不住，天然看不见这一手 —— 所以 ③ 不能单独当判据）。
  *   M13 统计起点从**空**改成"待钳值自己"（把 value 也并进 add）→ ①–⑦ 全红；⑧ 的 [0..2]
  *       恰好仍是原样（钳到 value 自己），但回显的 count/sum 立刻从 0 变成非 0 ⟹ 红在回显格。
@@ -108,7 +108,7 @@ module;
  *   M15 去掉 var 的 `max(0, …)` 负方差保护 → **本批取值下不红**（只有常数区的舍入差才触发）。
  *       ⚠ 这一条的红点在**源树锚点**（`tests/test_restir_gi.cppm` 的 M2 锚 ②），不在本文件。
  *       把它写成"探针守着"就是给推测盖"实测"的章。
- *   M16 `nrdChanStatsAdd` 去掉 `valid <= 0.5` 闸门（零帧数格照样参与）→ ⑥⑧ 红
+ *   M16 `denoiseChanStatsAdd` 去掉 `valid <= 0.5` 闸门（零帧数格照样参与）→ ⑥⑧ 红
  *       （⑥ 的四格全并 ⟹ μ 不再等于 P、结果离开"钉到那一格"；⑧ 从"空"变成 count=4）。
  *       ①–⑤ 用的四格本来就全有效，天然看不见这一手 ⟹ 闸门的判据只能落在 ⑥⑧ 这两档；
  *       "永远排除"那半边同理由 ⑥ 红（全排除会给 count=0、原样返回，与"钉到 P"逐位不同）。
@@ -116,7 +116,7 @@ module;
  *       （② 的 Co 会被抬到 1/2 而不是 0；① 的 Cg 会被抬到 1/4 而不是 −1/4）。
  *   M18 `kFastClipGamma` 从 2.0 改成 1.0 → ⑤ 红（生效档回显与 `kTestFastClipGammaDefault`
  *       不符，且钳后值与 ① 重合）。这就是"γ 写错 → 探针红"。
- *   M19 `nrdLinearToYCoCg` 的 Co 与 Cg 两条 dot 互换 → ⑨（无裁剪往返）与 ①②③ 红。
+ *   M19 `denoiseLinearToYCoCg` 的 Co 与 Cg 两条 dot 互换 → ⑨（无裁剪往返）与 ①②③ 红。
  *       ⚠ **单独**互换**逆变换**的 Co/Cg 符号：往返档 ⑨ 会绿（正反一致地对消），红点是
  *       sum/sumSq 那几格（[3..8]）—— 它们由正向算出、又被 C++ 侧的独立转写比着。
  *       （与"断言独立于实现"同一条理由：正反两份都钉，才不会被"一致地错"绕过。）
@@ -133,14 +133,14 @@ module;
  * 每条红点在用例里都有**自证的阳性锚点**：期望值与"被变异的那份写法"会给出的数**必须不同**
  * （`REQUIRE` 当场判），否则该条对那个变异天然失明，却会被人读成"已覆盖"。
  *
- *   M20 `nrdHalfSampleUv` 的偏移改回块中心（`+ 0.5`，= 本刀修掉的那个错）→ ① 的三条样本点用例
+ *   M20 `denoiseHalfSampleUv` 的偏移改回块中心（`+ 0.5`，= 本刀修掉的那个错）→ ① 的三条样本点用例
  *       全红，且 ② 组合档里 mv≠0 的五条落点各差一格（pB/pC/pD/pF/pG）。
  *   M21 倍数档改错（2026-11-16 起这里**不再是**变异：`rtgi_signal_grid.slang` 的 D 从 2 换成 1
  *       = 满分辨率实验档，是合法档位）。原来那条红点拆成两条：
  *       · 换算**算式**在别的档上写错 → ⑥ 组按档红（D=1 的两条、D=4 的那条各自红，不牵连 D=2）；
  *       · 产品**取错档**（shader 的 D ≠ CPU 的 `RGL::kRtgiSignalDownscale`，或某个 pass 自己写死数字）
  *         → op23 全不红（它按显式入参跑），红的是 `tests/test_restir_gi.cppm` 的源树锚。
- *   M22 `nrdHalfTexelAt` 的 `floor` 改成 `round` → ② 的 pB/pC/pE 红 + ③ 的两条红（.5 那两格）。
+ *   M22 `denoiseHalfTexelAt` 的 `floor` 改成 `round` → ② 的 pB/pC/pE 红 + ③ 的两条红（.5 那两格）。
  *   M23 `floor` 改成裸 `int2(...)` 截断（本地看着"正数一样"）→ ② 的 pG 与 ③ 的 t2 红：画外那格
  *       本应得到 −1（消费者的 `prevPx >= 0` 守卫据此拒历史），截断给 0 = 把它当屏幕内的历史混进来。
  *   M24 产品调用点改回手抄式子（不走这两个函数）→ **op23 不红**（它测的是 shape），红的是
@@ -197,12 +197,12 @@ constexpr uint32_t kOpShade = 4;
 constexpr uint32_t kOpPack = 5;
 constexpr uint32_t kOpUnpack = 6;
 constexpr uint32_t kOpEmpty = 7;
-// NRD 形状契约用例（与 tests/shaders/restir_gi_algebra.comp.slang 的 kOpNrd* 同步）
-constexpr uint32_t kOpNrdNormal = 8;
-constexpr uint32_t kOpNrdRadiance = 9;
-constexpr uint32_t kOpNrdMotion = 10;
-constexpr uint32_t kOpNrdConfidence = 11;
-constexpr uint32_t kOpNrdDemod = 12;
+// NRD 形状契约用例（与 tests/shaders/restir_gi_algebra.comp.slang 的 kOpDenoise* 同步）
+constexpr uint32_t kOpDenoiseNormal = 8;
+constexpr uint32_t kOpDenoiseRadiance = 9;
+constexpr uint32_t kOpDenoiseMotion = 10;
+constexpr uint32_t kOpDenoiseConfidence = 11;
+constexpr uint32_t kOpDenoiseDemod = 12;
 // 测度口径用例（与 tests/shaders/restir_gi_algebra.comp.slang 的 kOp* 同步）
 constexpr uint32_t kOpJacobian = 13;
 constexpr uint32_t kOpTargetPdf = 14;
@@ -248,9 +248,9 @@ constexpr uint32_t kDiResPairwiseSeq = 14;  // 中心样本 + 0/1 个合格邻�
 // 「只有候选数」那一档（规格 §4.1 的 initial 遮挡产物），它是那条状态唯一的数值落点。
 constexpr uint32_t kDiResTemporalSeq = 15;
 
-// 邻域一/二阶矩 + μ±γσ 裁剪（`rtgi_nrd_shape.slang` 的 `nrdChanStats*` + YCoCg 对；M2 2026-11-15）。
-// 被测的是**产品真函数**：`rtgi_nrd_temporal` 那条 3×3 循环跑的就是这三个 + 那对色空间变换。
-constexpr uint32_t kOpNrdChanStats = 22;   ///< 号留给 B 刀的邻域盒（协议号不复用），语义已换成 M2 的 μ±γσ
+// 邻域一/二阶矩 + μ±γσ 裁剪（`rtgi_denoise_shape.slang` 的 `denoiseChanStats*` + YCoCg 对；M2 2026-11-15）。
+// 被测的是**产品真函数**：`rtgi_denoise_temporal` 那条 3×3 循环跑的就是这三个 + 那对色空间变换。
+constexpr uint32_t kOpDenoiseChanStats = 22;   ///< 号留给 B 刀的邻域盒（协议号不复用），语义已换成 M2 的 μ±γσ
 constexpr uint32_t kStatsSubGammaInput = 0;     ///< 用输入 [1] 的 gamma 钳
 constexpr uint32_t kStatsSubGammaDefault = 1;   ///< 用探针自带档 `kProbeClipGamma`(=2) 钳
 constexpr uint32_t kStatsSubNoClipRoundtrip = 2;  ///< 无裁剪：只测 YCoCg 正反这一对（逐位档）
@@ -264,10 +264,10 @@ constexpr uint32_t kStatsSubUnknown = 9;        ///< 未知子模式：恒 0（�
 ///    （先例 = op18 的三枚阈值；期望值不抄生成物、也不抄记忆。）
 constexpr float kTestFastClipGammaDefault = 2.0f;
 
-// 半分辨率重投影的对齐口径（`rtgi_nrd_shape.slang` 的 `nrdHalfSampleUv` / `nrdHalfTexelAt`；
-// 2026-11-14 修掉的那处 0.5 全像素错位）。被测的是**产品真函数**：`rtgi_nrd_temporal` 重投影
+// 半分辨率重投影的对齐口径（`rtgi_denoise_shape.slang` 的 `denoiseHalfSampleUv` / `denoiseHalfTexelAt`；
+// 2026-11-14 修掉的那处 0.5 全像素错位）。被测的是**产品真函数**：`rtgi_denoise_temporal` 重投影
 // 那两行吃的就是这两个 ⟹ 探针红的地方就是产品错的方。
-constexpr uint32_t kOpNrdReproject = 23;
+constexpr uint32_t kOpDenoiseReproject = 23;
 constexpr uint32_t kReprSubSampleUv = 0;    ///< 只算样本点 UV（钉「样本住在全像素 2px」）
 constexpr uint32_t kReprSubTexelAt = 1;     ///< 只算 UV → 下标（钉 floor 而不是 round / 截断）
 constexpr uint32_t kReprSubProduct = 2;     ///< 组合 = 产品那两行的形状（样本点 + mv 再量化）
@@ -284,22 +284,22 @@ constexpr float kReprFullX = 1024.0f, kReprFullY = 512.0f;
 /// 而产品的实际档位由 ⑦（无参包装 + CPU 常量派生的不变式）钉。
 constexpr float kReprTableTier = 2.0f;
 
-// NRD 的命中距离归一化（`rtgi_nrd_shape.slang::nrdNormHitDist`；P1 2026-11-17 真 hitDist）。
+// NRD 的命中距离归一化（`rtgi_denoise_shape.slang::denoiseNormHitDist`；P1 2026-11-17 真 hitDist）。
 // 被测的是**产品真函数**：pack 的 `radiance.w` 与 resolve 的 external 臂两个调用点吃的就是它
 // ⟹ 探针红的地方就是产品交付面错的地方。24/25 两个 op 号位是已整件回退的那两刀的**保留槽**
 // （§6.1.0.19 / §6.1.0.20），编号不复用，所以这里取 26。
-constexpr uint32_t kOpNrdNormHitDist = 26;
+constexpr uint32_t kOpDenoiseNormHitDist = 26;
 
-/// 历史置信度（`rtgi_nrd_shape.slang::nrdHistoryConfidence`；P3 2026-11-18）。
+/// 历史置信度（`rtgi_denoise_shape.slang::denoiseHistoryConfidence`；P3 2026-11-18）。
 /// 27 这个号位是**新开**的（24/25 = 已整件回退那两刀的保留槽，编号不复用）。
-constexpr uint32_t kOpNrdHistoryConfidence = 27;
+constexpr uint32_t kOpDenoiseHistoryConfidence = 27;
 
 // ── 2026-11-19 噪点批：交付臂的 2×2 双线性取格 + 支撑折减（op28）与粗糙度感知法向门（op29）──
 // 28/29 都是**新开**号位（24/25 仍是已整件回退那两刀的保留槽，编号不复用）。
-// 被测的是**产品真函数**：`rtgi_nrd_temporal` 交付臂那条路径调的就是 `nrdBilinearTaps` /
-// `nrdSupportFoldedAlpha`，三轮 à-trous / 湿面后置滤波 / 上采样调的就是
+// 被测的是**产品真函数**：`rtgi_denoise_temporal` 交付臂那条路径调的就是 `denoiseBilinearTaps` /
+// `denoiseSupportFoldedAlpha`，三轮 à-trous / 湿面后置滤波 / 上采样调的就是
 // `rtgiAtrousEdgeWeight` / `rtgiNormalEdgeSigma` ⟹ 探针红的地方就是交付面错的地方。
-constexpr uint32_t kOpNrdBilinearFold = 28;
+constexpr uint32_t kOpDenoiseBilinearFold = 28;
 constexpr uint32_t kFoldSubTapsTiered = 0;   ///< 取格 + 显式倍数 D（[8]）
 constexpr uint32_t kFoldSubTapsProduct = 1;  ///< 取格 + 产品**无参**包装（倍数取模块常量）
 constexpr uint32_t kFoldSubAlpha = 2;        ///< 支撑折减 alphaEff = alpha · Σw
@@ -312,7 +312,7 @@ constexpr uint32_t kEdgeSubWeight = 1;       ///< 核权重（[6]=cosθ、[7]=ro
 /// 本文件改常数会绿、产品换档会静默分叉（先例 = op22 的 `kTestFastClipGammaDefault` 与配置档对账）。
 constexpr float kProbeSigmaNormal = 0.05f;
 
-/// CPU 侧独立转写（**不调用**被测函数）：线性 RGB → YCoCg。公式出处 = `rtgi_nrd_shape.slang`
+/// CPU 侧独立转写（**不调用**被测函数）：线性 RGB → YCoCg。公式出处 = `rtgi_denoise_shape.slang`
 /// 那三条 dot；期望值的独立第二实现。
 struct Ycc3 { float y; float co; float cg; };
 
@@ -333,7 +333,7 @@ std::array<float, 3> cpuLinear(const Ycc3& v) {
  * 文件头那张表摆：
  *   [0..2] 钳后的值（线性）｜[3..5] 累加和 sum（YCoCg）｜[6..8] sumSq｜[9..10] 生效 gamma
  *   [11] 参与统计的格数 count｜[12..14] 待钳值的 YCoCg（钳之前）｜[15] = 1（跑到本分支）
- * `taps`/`frames` 的顺序 = shader 里四次 `nrdChanStatsAdd` 的顺序。
+ * `taps`/`frames` 的顺序 = shader 里四次 `denoiseChanStatsAdd` 的顺序。
  *
  * 🔴 **[3..8]/[11] 是"原始累加态"的期望，不是 μ/σ**：探针那侧也只交原始态（它若自己算
  *    mean/sqrt 就是抄一份被测物，"一起错"失明）。μ、σ、两条边只在**这里**算，用来推 [0..2]。
@@ -383,7 +383,7 @@ std::array<float, kOutFloats> clipExpected(const std::array<float, 3>& value,
     float sd[3];
     for (int i = 0; i < 3; ++i) {
         mean[i] = sum[i] / count;
-        // 总体方差（÷ count）+ 钳到 0：口径与 `nrdChanStatsClip` 逐字同（写成 Bessel 会让本文件的
+        // 总体方差（÷ count）+ 钳到 0：口径与 `denoiseChanStatsClip` 逐字同（写成 Bessel 会让本文件的
         // 逐位期望与实机分叉，那正是 M14 要红的形态）。
         const float var = std::max(0.0f, sumSq[i] / count - mean[i] * mean[i]);
         sd[i] = std::sqrt(var);
@@ -1676,7 +1676,7 @@ TEST_CASE("restir gi shader 代数：Pack / Unpack 通道映射（两个方向�
 
 
 TEST_CASE("NRD 形状契约：normal/roughness、radiance/hitDist、motion、confidence、demod 往返") {
-    // 这组用例只验**语义层**（rtgi_nrd_shape.slang 的纯函数），不验 NRD 的真实 ABI：
+    // 这组用例只验**语义层**（rtgi_denoise_shape.slang 的纯函数），不验 NRD 的真实 ABI：
     // 真 NRD 的 R10G10B10A2/OCT、YCoCg、归一化 hitDist、两个 descriptor space 是接库时的
     // adapter 细节。这里先把“通道/单位/往返”钉住，后面生产 pass 与测试共用同一份函数。
     std::vector<Case> cases;
@@ -1685,7 +1685,7 @@ TEST_CASE("NRD 形状契约：normal/roughness、radiance/hitDist、motion、con
     {
         Case c;
         c.name = "NRD normal/roughness 往返";
-        c.op = kOpNrdNormal;
+        c.op = kOpDenoiseNormal;
         c.a.pos = {0.267f, 0.535f, 0.802f};
         c.a.pdf = 0.35f;
         Fields out;
@@ -1700,7 +1700,7 @@ TEST_CASE("NRD 形状契约：normal/roughness、radiance/hitDist、motion、con
     for (const float hitDist : {0.5f, 0.05f}) {
         Case c;
         c.name = std::string{"NRD radiance/hitDist 往返 hitDist="} + std::to_string(hitDist);
-        c.op = kOpNrdRadiance;
+        c.op = kOpDenoiseRadiance;
         c.a.rad = radiance;
         c.a.pdf = hitDist;
         Fields out;
@@ -1714,7 +1714,7 @@ TEST_CASE("NRD 形状契约：normal/roughness、radiance/hitDist、motion、con
     {
         Case c;
         c.name = "NRD motion：像素位移→UV + viewZ 差";
-        c.op = kOpNrdMotion;
+        c.op = kOpDenoiseMotion;
         c.a.pos = {4.0f, -2.0f, 0.0f};
         c.a.pdf = 5.0f;       // viewZPrev
         c.a.weightSum = 4.5f; // viewZCur
@@ -1731,7 +1731,7 @@ TEST_CASE("NRD 形状契约：normal/roughness、radiance/hitDist、motion、con
     for (const float conf : {1.5f, -0.5f}) {
         Case c;
         c.name = std::string{"NRD confidence 钳制 input="} + std::to_string(conf);
-        c.op = kOpNrdConfidence;
+        c.op = kOpDenoiseConfidence;
         c.a.pdf = conf;
         Fields out;
         out.pos = {conf > 1.0f ? 1.0f : (conf < 0.0f ? 0.0f : conf), 0.0f, 0.0f};
@@ -1743,7 +1743,7 @@ TEST_CASE("NRD 形状契约：normal/roughness、radiance/hitDist、motion、con
     {
         Case c;
         c.name = "NRD demod：toOutgoing → toIncident 往返";
-        c.op = kOpNrdDemod;
+        c.op = kOpDenoiseDemod;
         c.a.rad = {0.3f, 0.4f, 0.5f};
         c.a.nrm = {0.2f, 0.3f, 0.4f};
         Fields out;
@@ -2958,11 +2958,11 @@ TEST_CASE("restir gi shader 代数：op15 是保留空槽——旧沸腾判据�
     runCases(cases);
 }
 
-// ── op22：邻域 μ±γσ 裁剪（M2 2026-11-15，**真模块** `rtgi_nrd_shape.slang`）───────────────
-// 替掉的是 B 刀（2026-11-14）的邻域包围盒那组用例：`nrdYccBox*` 整族已随 M2 删除
+// ── op22：邻域 μ±γσ 裁剪（M2 2026-11-15，**真模块** `rtgi_denoise_shape.slang`）───────────────
+// 替掉的是 B 刀（2026-11-14）的邻域包围盒那组用例：`denoiseYccBox*` 整族已随 M2 删除
 // （`docs/denoiser_mechanism_spec.md` §1.3 判"界取自本帧空间邻域"是设计性错：每帧把历史钳进
 // "邻居现在长什么样"的盒 ⟹ 邻居色度互相耦合 ⟹ 成片低频色块，而色块正是本链的主指标）。
-// 被测换成新算式 `nrdChanStatsNew/Add/Clip`，**仍然是产品的真函数** —— `rtgi_nrd_temporal`
+// 被测换成新算式 `denoiseChanStatsNew/Add/Clip`，**仍然是产品的真函数** —— `rtgi_denoise_temporal`
 // 那条 3×3 循环调的就是这三个，本 op 用同一份 ⟹ 探针红的地方就是产品错的地方。
 TEST_CASE("NRD 邻域 μ±γσ：三条边各自钳住 / γ=0 塌到 μ / 帧数闸门与格数 / 单格 σ=0 钉住 / 空统计不钳") {
     // 🔴 **取值全取 dyadic**（二进分数、有效位极短），且四格邻域按"每通道取值只出现两个不同档、
@@ -2999,7 +2999,7 @@ TEST_CASE("NRD 邻域 μ±γσ：三条边各自钳住 / γ=0 塌到 μ / 帧数
                    const std::array<std::array<float, 3>, 4>& tapSet) {
         Case c;
         c.name = name;
-        c.op = kOpNrdChanStats;
+        c.op = kOpDenoiseChanStats;
         c.random = gamma;                                   // [1]
         c.targetPdf = 4.0f;                                 // [2] 四格全交给 add（闸门在被测函数里）
         c.selectedTargetPdf = static_cast<float>(submode);  // [3]
@@ -3118,7 +3118,7 @@ TEST_CASE("NRD 邻域 μ±γσ：三条边各自钳住 / γ=0 塌到 μ / 帧数
     {
         Case c;
         c.name = "⑨无裁剪：YCoCg 正反变换逐位";
-        c.op = kOpNrdChanStats;
+        c.op = kOpDenoiseChanStats;
         c.selectedTargetPdf = static_cast<float>(kStatsSubNoClipRoundtrip);
         c.a.pos = {0.25f, 0.5f, 0.75f};      // 与③不同的一三元组（防"恰好等于 μ"蒙过）
         std::array<float, kOutFloats> e{};
@@ -3137,7 +3137,7 @@ TEST_CASE("NRD 邻域 μ±γσ：三条边各自钳住 / γ=0 塌到 μ / 帧数
     {
         Case c;
         c.name = "⑩未知子模式：全零 + 跑到位";
-        c.op = kOpNrdChanStats;
+        c.op = kOpDenoiseChanStats;
         c.selectedTargetPdf = static_cast<float>(kStatsSubUnknown);
         std::array<float, kOutFloats> e{};
         e[15] = 1.0f;
@@ -3149,7 +3149,7 @@ TEST_CASE("NRD 邻域 μ±γσ：三条边各自钳住 / γ=0 塌到 μ / 帧数
     runCases(cases);
 }
 
-// ── op23：半分辨率重投影的对齐口径（2026-11-14 那一刀，**真模块** `rtgi_nrd_shape.slang`）──────
+// ── op23：半分辨率重投影的对齐口径（2026-11-14 那一刀，**真模块** `rtgi_denoise_shape.slang`）──────
 //
 // ## 这一档在钉什么
 // 本链的信号 texel `i` 的样本**住在**渲染像素 `D·i`（生产侧 `gpix = rtgiSignalFullPix(tid)`，
@@ -3160,7 +3160,7 @@ TEST_CASE("NRD 邻域 μ±γσ：三条边各自钳住 / γ=0 塌到 μ / 帧数
 // ## 为什么静态量具抓不到它（所以必须有这条数值判据）
 // mv = 0 时 `(i+0.5)/half*half` 与 `(i+0.25)/half*half` 的 `floor` **都**是 `i` ⟹ 落点逐格相同
 // ⟹ 静态 burst 与三枚逐位锚一条都不会动。动起来才有差：换格阈值从「|mv| > 1.0 全像素」变成
-// 「|mv| > 0.5」（这个阈值的闭式核算 → `/tmp/opencode/nrd_mv/align_calc.py` 的 ②③ 段）。
+// 「|mv| > 0.5」（这个阈值的闭式核算 → `/tmp/opencode/denoise_mv/align_calc.py` 的 ②③ 段）。
 //
 // ## 期望值出处
 // 手工推的**二进分数比值**（逐条写成 `整数/2ᵏ`），不是把被测函数再跑一遍；⑤ 另加一档把 uv 换回
@@ -3183,7 +3183,7 @@ TEST_CASE("NRD 半分辨率重投影对齐：样本点 = 块左上全纹素中�
                      << " y " << blockY << "）⟹ 本条对 M20 失明");
         Case c;
         c.name = name;
-        c.op = kOpNrdReproject;
+        c.op = kOpDenoiseReproject;
         c.selectedTargetPdf = static_cast<float>(kReprSubSampleUv);   // [3]
         c.a.pos = {px, py, kReprHalfX};                               // [6][7][8]
         c.a.nrm = {kReprHalfY, kReprTableTier, 0.0f};                 // [9][10]（[10] = 显式 D）
@@ -3228,7 +3228,7 @@ TEST_CASE("NRD 半分辨率重投影对齐：样本点 = 块左上全纹素中�
                      << ")）⟹ 本条对 M22 失明");
         Case c;
         c.name = name;
-        c.op = kOpNrdReproject;
+        c.op = kOpDenoiseReproject;
         c.selectedTargetPdf = static_cast<float>(kReprSubProduct);   // [3]
         c.a.pos = {100.0f, 50.0f, kReprHalfX};                        // [6][7][8]
         c.a.nrm = {kReprHalfY, kReprTableTier, 0.0f};                // [9][10]（[10] = 显式 D）
@@ -3292,7 +3292,7 @@ TEST_CASE("NRD 半分辨率重投影对齐：样本点 = 块左上全纹素中�
             "case「" << name << "」区分不了向零截断（它会给 x = " << truncX << "）⟹ 本条对 M23 失明");
         Case c;
         c.name = name;
-        c.op = kOpNrdReproject;
+        c.op = kOpDenoiseReproject;
         c.selectedTargetPdf = static_cast<float>(kReprSubTexelAt);   // [3]
         c.a.pos = {ux, uy, kReprHalfX};                              // [6][7][8]
         c.a.nrm = {kReprHalfY, 0.0f, 0.0f};                          // [9]
@@ -3319,7 +3319,7 @@ TEST_CASE("NRD 半分辨率重投影对齐：样本点 = 块左上全纹素中�
     {
         Case c;
         c.name = "④未知子模式恒 0";
-        c.op = kOpNrdReproject;
+        c.op = kOpDenoiseReproject;
         c.selectedTargetPdf = static_cast<float>(kReprSubUnknown);
         c.a.pos = {100.0f, 50.0f, kReprHalfX};
         c.a.nrm = {kReprHalfY, 0.0f, 0.0f};
@@ -3342,7 +3342,7 @@ TEST_CASE("NRD 半分辨率重投影对齐：样本点 = 块左上全纹素中�
                                float wantFullX, float wantFullY, float wantUx, float wantUy) {
         Case c;
         c.name = name;
-        c.op = kOpNrdReproject;
+        c.op = kOpDenoiseReproject;
         c.selectedTargetPdf = static_cast<float>(kReprSubTiered);   // [3]
         c.a.pos = {px, py, kReprHalfX};                             // [6][7][8]
         c.a.nrm = {kReprHalfY, d, 0.0f};                            // [9][10]（[10] = 显式 D）
@@ -3386,7 +3386,7 @@ TEST_CASE("NRD 半分辨率重投影对齐：样本点 = 块左上全纹素中�
     const auto addWrapper = [&](const char* name, float px, float py) {
         Case c;
         c.name = name;
-        c.op = kOpNrdReproject;
+        c.op = kOpDenoiseReproject;
         c.selectedTargetPdf = static_cast<float>(kReprSubWrapper);   // [3]
         c.a.pos = {px, py, kReprHalfX};                              // [6][7][8]
         c.a.nrm = {kReprHalfY, 0.0f, 0.0f};                          // 本档不读 [10]
@@ -3466,10 +3466,10 @@ TEST_CASE("NRD 半分辨率重投影对齐：样本点 = 块左上全纹素中�
 }
 
 
-// ── op26：NRD 命中距离归一化（P1 真 hitDist，**真函数** `rtgi_nrd_shape.slang::nrdNormHitDist`）──
+// ── op26：NRD 命中距离归一化（P1 真 hitDist，**真函数** `rtgi_denoise_shape.slang::denoiseNormHitDist`）──
 //
 // ## 这一档补的是什么空洞
-// 产品式子（`rtgi_nrd_shape.slang`，注释里点明「`IN_DIFF/SPEC_RADIANCE_HITDIST.w` **必须**是这个
+// 产品式子（`rtgi_denoise_shape.slang`，注释里点明「`IN_DIFF/SPEC_RADIANCE_HITDIST.w` **必须**是这个
 // 归一化值，不是原始世界距离」）：
 //     smc = (1 − exp2(−200·r²)) · pow(saturate(r), 0.5)      // NRD 的 spec magic curve
 //     f   = (3 + |viewZ|·0.1) · lerp(20, 1, smc)             // 归一化长度（米），随视深变长、随粗糙度变短
@@ -3496,7 +3496,7 @@ TEST_CASE("NRD 命中距离归一化：t=0 恰 0 / 很远夹到 1 / 粗糙度与
                         float meterScale = 1.0f) {
         Case c;
         c.name = name;
-        c.op = kOpNrdNormHitDist;
+        c.op = kOpDenoiseNormHitDist;
         c.a.pdf = t;            // [15] 命中距离（米）
         c.a.weightSum = viewZ;  // [16] 线性视深
         c.b.pdf = rough;        // [28] 线性粗糙度
@@ -3506,7 +3506,7 @@ TEST_CASE("NRD 命中距离归一化：t=0 恰 0 / 很远夹到 1 / 粗糙度与
         e[15] = 1.0f;  // 跑到本分支
         c.expected = e;
         // 🔴 判据档 = **相对 1e-6 / 绝对 1e-9**，不是逐位。档不许现调，所以把读数摆在这：
-        //   实测（本机 RADV STRIX_HALO，2026-11-17 首跑，日志 `/home/robin/program/nrd_run/log/
+        //   实测（本机 RADV STRIX_HALO，2026-11-17 首跑，日志 `/home/robin/program/denoise_run/log/
         //   p1_testgpu2.txt`）：期望 0.25 / 0.5 / 1.0 的**五条**（②③⑤(a)⑥(a)⑥(b)）各差
         //   **相对 5.96e-8 = 2⁻²⁴ = 1 ULP**，而 ①(0)、④(夹到 1)、⑦(a)(40/80)、⑧、⑨ 逐位相同。
         //   期望值本身没算错（`actual` 打出来仍是 0.25/0.5/1，差在第 24 位）。
@@ -3634,7 +3634,7 @@ TEST_CASE("NRD 命中距离归一化：t=0 恰 0 / 很远夹到 1 / 粗糙度与
         "s 疑似连 viewZ 项一起乘了（比值应 3.88，实际 " << at(s001ViewZ) / hView1 << "）");
 }
 
-// ── op27：NRD 历史置信度（P3 真 mvZ，**真函数** `rtgi_nrd_shape.slang::nrdHistoryConfidence`）──
+// ── op27：NRD 历史置信度（P3 真 mvZ，**真函数** `rtgi_denoise_shape.slang::denoiseHistoryConfidence`）──
 //
 // ## 为什么这条只能上设备（而 P3 其余的判据都留在源树文本）
 // 本 op 的全部判点都在**数值边界**上：界上该 0、界内该 4 次幂、NaN 该降 0、eps 该兜住。
@@ -3642,16 +3642,16 @@ TEST_CASE("NRD 命中距离归一化：t=0 恰 0 / 很远夹到 1 / 粗糙度与
 // 而画面上只表现为"历史响应有点怪"——P2b 那批运动档读数已经证明这类漂移端到端量不出来。
 //
 // ## 变异红线（按本文件既有口径：预期红条数，未逐条注入实测的都标"未注入"）
-//   · 把 `kNrdDepthRelTol` 改成 0.2 → ②③④ 三条一起红（界上的点落进带内）
-//   · 删掉外层 `max(depthDenom, kNrdDepthEps)` → ⑨ 红（0.0625 → 0）
-//   · 删掉内层 `max(abs(prevZExp), kNrdDepthEps)` → ⑨ 红（同上，另一个原因）
-//   · `pow(…, kNrdConfidencePower)` 的指数改 1 → ⑤(d)(e) ⑥(a)(b)(c) ⑦ ⑩ 全红（中间带全抬起来）
+//   · 把 `kDenoiseDepthRelTol` 改成 0.2 → ②③④ 三条一起红（界上的点落进带内）
+//   · 删掉外层 `max(depthDenom, kDenoiseDepthEps)` → ⑨ 红（0.0625 → 0）
+//   · 删掉内层 `max(abs(prevZExp), kDenoiseDepthEps)` → ⑨ 红（同上，另一个原因）
+//   · `pow(…, kDenoiseConfidencePower)` 的指数改 1 → ⑤(d)(e) ⑥(a)(b)(c) ⑦ ⑩ 全红（中间带全抬起来）
 //   · 守卫 `!(prevZ > 0.0)` 改成 `prevZ == 0.0` → ⑧(b)(e) 红（负数与 NaN 被放行）
 //   · 法向阈值判式 `>=` 改 `>` → ⑤(b) 红；把 `normalDot >= thr` 那整条守卫删掉 → ⑤(a)(c) 红
 //   · 探针自己把式子重述一遍（不调产品函数）→ 本 op 对产品的错全盲（本文件反复那条）
 TEST_CASE("NRD 历史置信度：完美=1 / 阈值=0 / 法向反向=0 / 守卫与两条轴的单调 / NaN 降 0") {
-    // 被测 = 产品真函数 `nrdHistoryConfidence(prevZ, prevViewZExpected, normalDot)`
-    //   （`rtgi_nrd_shape.slang`，P3 起同时是 pack 写 `guides0.z` 与 temporal 读它做慢历史帽加成
+    // 被测 = 产品真函数 `denoiseHistoryConfidence(prevZ, prevViewZExpected, normalDot)`
+    //   （`rtgi_denoise_shape.slang`，P3 起同时是 pack 写 `guides0.z` 与 temporal 读它做慢历史帽加成
     //    的**唯一**式子来源）。为什么必须上设备：它的两个消费点都在门后进图（`just test` 只钉得到
     //    源树文本），而它的失效全在**数值边界**上 —— 比较符号反、少一层 clamp、幂指数错、
     //    eps 那一层 max 丢一个，画面上都只是"历史响应有点怪"，没有任何端到端读数能归因。
@@ -3665,7 +3665,7 @@ TEST_CASE("NRD 历史置信度：完美=1 / 阈值=0 / 法向反向=0 / 守卫�
                         float want) {
         Case c;
         c.name = name;
-        c.op = kOpNrdHistoryConfidence;
+        c.op = kOpDenoiseHistoryConfidence;
         c.a.pdf = prevZ;        // [15] prevZ（历史那一格的线性视深）
         c.a.weightSum = prevZExp;  // [16] prevViewZExpected（上一帧相机的预测）
         c.a.M = normalDot;        // [17] dot(n, nPrev)
@@ -3680,7 +3680,7 @@ TEST_CASE("NRD 历史置信度：完美=1 / 阈值=0 / 法向反向=0 / 守卫�
 
     // ── ① 两极：完美对齐必须恰 1，界外必须恰 0 ──
     // prevZ = prevZExp = 10 ⟹ Δ=0 ⟹ depthConf=1；nd=1 ⟹ normalConf=(1−0.9)/0.1=1（float 里
-    // 是 1.0000002 ⟹ 被 nrdClamp01 夹回 1）⟹ pow(1,4)=1。**这条是阳性锚点**：式子任何一处
+    // 是 1.0000002 ⟹ 被 denoiseClamp01 夹回 1）⟹ pow(1,4)=1。**这条是阳性锚点**：式子任何一处
     // 整体错（少一项 / 阈值搬丢）都先把 1 弄没，后面那些 0 就成了"一起错出来的绿"。
     const size_t iPerfect = add("① 完美对齐（Δ=0、nd=1）⟹ 恰 1", 10.0f, 10.0f, 1.0f, 1.0f);
     // 阈值**恰在界上**：Δ = 0.1·10 = 1 ⟹ depthConf = 1 − 1 = 0 ⟹ 0。
@@ -3711,7 +3711,7 @@ TEST_CASE("NRD 历史置信度：完美=1 / 阈值=0 / 法向反向=0 / 守卫�
     // 两轴同时半程：0.5·0.5 = 0.25 ⟹ 0.25⁴ = 1/256。这一条**只有**在两项先相乘再取幂时成立；
     // 若有人把 pow 分别作用到两项再相乘（pow(a⁴)·pow(b⁴) = 同样结果，其实等价），换成
     // 把两项各加一次幂的写法（a⁴·b⁴ 与 (ab)⁴ 数学同值 ⟹ 这条不分辨那条），但它钉的是
-    // **"乘完只夹一次、再取一次幂"** 这个形状：漏掉 nrdClamp01 时 0.25⁴ 不变，而把 conf 直接
+    // **"乘完只夹一次、再取一次幂"** 这个形状：漏掉 denoiseClamp01 时 0.25⁴ 不变，而把 conf 直接
     // 当 0.25 交出去（幂丢了）就给 0.25 —— 差 **64 倍**。
     add("⑦ 两轴同时半程 ⟹ (0.5·0.5)⁴ = 1/256", 10.5f, 10.0f, 0.95f, 0.00390625f);
 
@@ -3730,7 +3730,7 @@ TEST_CASE("NRD 历史置信度：完美=1 / 阈值=0 / 法向反向=0 / 守卫�
     const size_t iNdNaN
         = add("⑧(g) nd = NaN ⟹ 0（`!(nd >= thr)` 把 NaN 与反向一起拒）", 10.0f, 10.0f,
             std::numeric_limits<float>::quiet_NaN(), 0.0f);
-    add("⑧(h) nd = +∞ ⟹ 夹到 1（normalConf 的 nrdClamp01 承重）", 10.0f, 10.0f,
+    add("⑧(h) nd = +∞ ⟹ 夹到 1（normalConf 的 denoiseClamp01 承重）", 10.0f, 10.0f,
         std::numeric_limits<float>::infinity(), 1.0f);
 
     // ── ⑨ 视深 → 0 时 eps 兜底（两条 max 各钉一次）──
@@ -3785,7 +3785,7 @@ TEST_CASE("NRD 历史置信度：完美=1 / 阈值=0 / 法向反向=0 / 守卫�
 // 双线性坐标/权重的对齐口径、折减式只在 α 上、σ_eff 的 r⁴ 律、以及"粗糙面不再下溢成 0"。
 //
 // ## 为什么数值这半只能上设备
-// 三个被测函数都在入口单元之外（`rtgi_nrd_shape.slang` / `rtgi_atrous_kernel.slang`），
+// 三个被测函数都在入口单元之外（`rtgi_denoise_shape.slang` / `rtgi_atrous_kernel.slang`），
 // `just test` 那层拿不到它们；而本批改的恰恰是**只在动的时候才有后果**的东西
 // （2026-11-14 那条"静态 mv=0 时两种写法逐位相同"的教训在这里同形：对齐错了静止档读不出来）。
 //
@@ -3803,7 +3803,7 @@ TEST_CASE("NRD 交付臂 2×2 双线性取格与支撑折减：样本点对齐 /
                              float wI0x, float wI0y, float w0, float w1, float w2, float w3) {
         Case c;
         c.name = name;
-        c.op = kOpNrdBilinearFold;
+        c.op = kOpDenoiseBilinearFold;
         c.selectedTargetPdf = static_cast<float>(kFoldSubTapsTiered);   // [3]
         c.a.pos = {sx, sy, downscale};                                  // [6][7][8]
         std::array<float, kOutFloats> e{};
@@ -3875,7 +3875,7 @@ TEST_CASE("NRD 交付臂 2×2 双线性取格与支撑折减：样本点对齐 /
         const float tier = static_cast<float>(RGL::kRtgiSignalDownscale);
         Case c;
         c.name = "⑦无参包装：s = i + 0.5/D(cpu) ⟹ 落回 i（档位不变式）";
-        c.op = kOpNrdBilinearFold;
+        c.op = kOpDenoiseBilinearFold;
         c.selectedTargetPdf = static_cast<float>(kFoldSubTapsProduct);   // [3]
         c.a.pos = {100.0f + 0.5f / tier, 50.0f + 0.5f / tier, 0.0f};     // [8] 不被本档读
         std::array<float, kOutFloats> e{};
@@ -3891,7 +3891,7 @@ TEST_CASE("NRD 交付臂 2×2 双线性取格与支撑折减：样本点对齐 /
     const auto addFold = [&](const char* name, float alpha, float sumW, float want) {
         Case c;
         c.name = name;
-        c.op = kOpNrdBilinearFold;
+        c.op = kOpDenoiseBilinearFold;
         c.selectedTargetPdf = static_cast<float>(kFoldSubAlpha);        // [3]
         c.a.pos = {alpha, sumW, 0.0f};                                  // [6]=alpha [7]=sumW
         std::array<float, kOutFloats> e{};
@@ -3918,7 +3918,7 @@ TEST_CASE("NRD 交付臂 2×2 双线性取格与支撑折减：样本点对齐 /
     {
         Case c;
         c.name = "⑨未知子模式 ⟹ 恒 0";
-        c.op = kOpNrdBilinearFold;
+        c.op = kOpDenoiseBilinearFold;
         c.selectedTargetPdf = static_cast<float>(kFoldSubUnknown);
         c.a.pos = {10.25f, 20.25f, 2.0f};
         std::array<float, kOutFloats> e{};
@@ -3943,7 +3943,7 @@ TEST_CASE("NRD 交付臂 2×2 双线性取格与支撑折减：样本点对齐 /
     CHECK(at(fThreeQuarter, 0u) < 0.5f);
     // ⑪ 四组取格的权重和**逐位** = 1（"Σw ≤ 1 只在折减之后出现"这条契约的正面：几何权本身和为 1）。
     for (size_t i = 0; i + 1 < cases.size(); ++i) {
-        if (cases[i].op != kOpNrdBilinearFold)
+        if (cases[i].op != kOpDenoiseBilinearFold)
             continue;
         const float sub = cases[i].selectedTargetPdf;
         if (sub != static_cast<float>(kFoldSubTapsTiered)

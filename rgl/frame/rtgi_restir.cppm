@@ -75,7 +75,7 @@ import render_graph;         // kRestir* / kRtgiFixed* 契约常量 + resolvedRt
 import scene_data;           // SceneDataService::headerSlot（scene.slang 的 binding 22）
 import rtgi_bake;            // RtgiTraceSlots（TLAS / 颜色表 / 两张天空表 / 实例几何表）
 import compute_registry;     // ComputePassBody（本模块两个类实现的接口）
-import runtime_config;       // RtgiDenoiseLive（P1.5：命中距离米刻度的活值载体，与 rtgi_nrd 同一条路）
+import runtime_config;       // RtgiDenoiseLive（P1.5：命中距离米刻度的活值载体，与 rtgi_denoise 同一条路）
 import restir_window;        // 债-215：RestirHistoryLive（运动自适应窗活值载体 + 纯选窗函数）
 // 邻居偏移表（图案 + 自有 buffer + 堆槽）——本模块**唯一**自有 GPU 资源的定义处。
 // `export import` 而不是 `import`：`RtgiRestirSpatial` 的成员类型与它的构造参数都来自这里，
@@ -234,27 +234,27 @@ public:
 	 *        读配置（第二个判定点 = 两处可以各自判得不一样）。
 	 *        `enabled=false`（门关 / 无集中亮源）⟹ push 的 sunEnabled=0 ⟹ shader 整段不进
 	 *        ⟹ 本 pass 的算术与本刀之前**逐位相同**。
-	 * @param nrdTail 门合取 `rtgi.nrd_shape`（= 去噪尾在不在）。P1 起它多决定一件事：
+	 * @param denoiseTail 门合取 `rtgi.denoise_shape`（= 去噪尾在不在）。P1 起它多决定一件事：
 	 *        要不要写 `rtgi_hitdist`。**本类不判门、只换算**——名字一律经
-	 *        `render_graph_model.cppm::rtgiHitDistName(nrdTail)`（空串 = 尾不在），与图侧 resolve 那条
+	 *        `render_graph_model.cppm::rtgiHitDistName(denoiseTail)`（空串 = 尾不在），与图侧 resolve 那条
 	 *        **第三条输出边**同源（各判一次 = 图边指 A 而描述符指 B）。它决定两件事，必须一起决定：
 	 *        领不领那张图的 storage 槽、以及 push 位 `outHitDist`。空名时描述符**别名**到
 	 *        `g_out`（`rtgi_fixed` 的 storage 槽）——SPV 无条件声明 binding 15，mapping 必须覆盖它，
 	 *        手法逐字同 `RtgiAtrous` 的 `g_len` 门关档；此时 `outHitDist=0` 保证一次都不写
 	 *        （三处写点全在 `if (push.outHitDist != 0u)` 内）。
 	 * @param denoiseLive `rtgi.denoise` 五枚调参的**活值**载体（P1.5 起本类要用第五枚
-	 *        `hitdistMeterScale`：归一化 hitDist 的那一格必须与 `rtgi_nrd_pack` 用**同一个数**——
+	 *        `hitdistMeterScale`：归一化 hitDist 的那一格必须与 `rtgi_denoise_pack` 用**同一个数**——
 	 *        两条路各拷一份档 = 对「多远算远」给出两个答案，P2 对撞当场失去可比性）。
 	 *        🔴 nullptr = 装配接线错，判点在门关早退**之前**
-	 *        （理由逐字同 `RtgiNrdPack` / `RtgiNrdTemporal` 那两条，后者还记着一次实测 SIGSEGV）。
-	 * @param splitTail 门合取 `restir && nrd_shape && nrd_split_tail`
+	 *        （理由逐字同 `RtgiDenoisePack` / `RtgiDenoiseTemporal` 那两条，后者还记着一次实测 SIGSEGV）。
+	 * @param splitTail 门合取 `restir && denoise_shape && denoise_split_tail`
 	 *        （P2a：自研尾的分通道档，由 `assembleRtgiTrace` 折好后传进来）。它决定两件事，必须一起决定：
 	 *        领不领 `rtgi_fixed_variance` 的 storage 槽（diffuse 路的方差）、以及 push 位 `splitTail`。
 	 *        🔴 **本类不判门、只换算**——两个名字一律经
 	 *        `render_graph_model.cppm::rtgiFixedVarianceName(splitTail)`（空串 = 本档不在），与图侧 resolve
 	 *        那条输出边同源（各判一次 = 图边指 A 而描述符指 B）。空名时那枚描述符**别名**到
 	 *        `g_out2`（`rtgi_fixed2` 的 storage 槽）—— SPV 无条件声明 binding 16，mapping 必须覆盖它，
-	 *        手法逐字同上面 `nrdTail` 那枚的
+	 *        手法逐字同上面 `denoiseTail` 那枚的
 	 *        binding 15；此时 push 位 0 保证一次都不写（`g_out3` 的写点全在
 	 *        `if (push.splitTail != 0u) { … }` 花括号内）。
 	 *        ⚠ 别名目标是 `rtgi_fixed2`，而门关档那张图里装的是**二阶矩**：门判错的现场是把
@@ -265,7 +265,7 @@ public:
 		SceneDataService& sceneData, const RtgiTraceSlots& slots, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
 		vk::Extent2D renderExtent, bool enabled, bool spatial, RtgiSkyNeeSelection skyNee,
-		bool splitSpecular, bool nrdTail, bool splitTail,
+		bool splitSpecular, bool denoiseTail, bool splitTail,
 		std::shared_ptr<RtgiDenoiseLive> denoiseLive);
 
 	/**

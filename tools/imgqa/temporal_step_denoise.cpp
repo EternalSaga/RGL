@@ -23,24 +23,24 @@ using namespace tmotion;  // 本族跨 TU 的类型 / 常量 / 算子（唯一�
 
 namespace tmotion {
 
-int runNrdStepArms(const std::string& dir, const BistroCam& from, const BistroCam& to, int burst,
+int runDenoiseStepArms(const std::string& dir, const BistroCam& from, const BistroCam& to, int burst,
     int warm, double tau, int margin)
 {
     // 两臂只差 NRD 尾：N0 = ReSTIR 开、NRD 关；N1 = ReSTIR 开、NRD 开。`aa=Off` 是结构前提
     // （没有 TAA 历史参与），ReSTIR 时域历史两臂共享 ⟹ AUC 之差归因 NRD。
-    // ⚠ N0 不是"不写键"：交付配置自 2026-11-19 起 `nrd_shape` / `nrd_split_tail` 默认 true，
-    //   profile 侧必须显式写 false（`temporal_step.cpp` 的 `overrideRtgiNrdShapeOff` +
-    //   `overrideRtgiNrdSplitTailOff`；split 蕴含 shape，只关一扇门 = 启动期硬失败），
+    // ⚠ N0 不是"不写键"：交付配置自 2026-11-19 起 `denoise_shape` / `denoise_split_tail` 默认 true，
+    //   profile 侧必须显式写 false（`temporal_step.cpp` 的 `overrideRtgiDenoiseShapeOff` +
+    //   `overrideRtgiDenoiseSplitTailOff`；split 蕴含 shape，只关一扇门 = 启动期硬失败），
     //   否则 N0/N1 变成同一条臂（2026-11-20 F2 批实测：九个数逐位全同）。P4 的湿面后置滤波已
     //   随债-204 删除（旧版这里还要关 `wet_spec_filter` / `wet_spec_firefly`，键已不存在）。
     const std::vector<StepArm> arms = {
         StepArm{ .tag = "N0", .clipMode = 0.0, .feedback = 0.01, .aa = Aa::Off,
-            .nrdArm = true },
+            .denoiseArm = true },
         StepArm{ .tag = "N1", .clipMode = 0.0, .feedback = 0.01, .aa = Aa::Off,
-            .nrdArm = true, .rtgiNrdShape = true },
+            .denoiseArm = true, .rtgiDenoiseShape = true },
     };
-    std::printf("\n── NRD 臂（同一次阶跃、同一把尺；aa=off，两臂只差 rtgi.nrd_shape）──\n");
-    std::printf("  N0 = restir 开 / nrd 关；N1 = restir 开 / nrd 开。"
+    std::printf("\n── NRD 臂（同一次阶跃、同一把尺；aa=off，两臂只差 rtgi.denoise_shape）──\n");
+    std::printf("  N0 = restir 开 / denoise 关；N1 = restir 开 / denoise 开。"
                 "共享 ReSTIR 时域历史 ⟹ AUC 之差归因 NRD。\n");
 
     std::vector<StepCurve> curves;
@@ -76,12 +76,12 @@ int runNrdStepArms(const std::string& dir, const BistroCam& from, const BistroCa
     const bool stimulusOk = stimulus >= 0.02 && curves[0].maskShare > 0.0 && curves[0].den > 0.0;
 
     std::vector<Verdict> vs;
-    vs.push_back(verdictFor("temporal-tail-step-nrd-floor",
+    vs.push_back(verdictFor("temporal-tail-step-denoise-floor",
         floors[0] <= lineN0 && floors[1] <= lineN1,
         "收敛地板：N0 " + d4(floors[0]) + " ≤ " + d4(lineN0) + "；N1 " + d4(floors[1])
             + " ≤ " + d4(lineN1) + "（各自 20% × max(ghost(0), 0.001)）"));
     std::cout << "  " << vs.back().line() << "\n";
-    vs.push_back(verdictFor("temporal-tail-step-nrd-stimulus", stimulusOk,
+    vs.push_back(verdictFor("temporal-tail-step-denoise-stimulus", stimulusOk,
         "激励在场：N0 max ghost = " + d4(stimulus)
             + "（线 ≥ 0.02；掩膜占比 " + d4(curves[0].maskShare) + " / 分母 "
             + d4(curves[0].den) + "）。掉到 0 = 这一刀被 cameraJumps 当跳切切了 / 掩膜为空"));

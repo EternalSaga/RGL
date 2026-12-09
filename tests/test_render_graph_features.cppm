@@ -36,12 +36,12 @@ RgCapability allCapabilities() {
 	return capability;
 }
 
-/** S3c：默认 RuntimeConfig 的 nrd 门开着而 realtime 关 = 非法；合法基准要显式关。 */
+/** S3c：默认 RuntimeConfig 的 denoise 门开着而 realtime 关 = 非法；合法基准要显式关。 */
 RuntimeConfig baseRuntime() {
 	RuntimeConfig runtime;
 	runtime.rtgiRestirSpatial = false;
-	runtime.rtgiNrdShape = false;
-	runtime.rtgiNrdSplitTail = false;
+	runtime.rtgiDenoiseShape = false;
+	runtime.rtgiDenoiseSplitTail = false;
 	return runtime;
 }
 
@@ -463,9 +463,9 @@ TEST_CASE("rgEffectiveChoice：state 有覆盖用覆盖值，无覆盖用目录�
 TEST_CASE("provenance：base + ssr/velocity/taa 装饰后每个 pass/附件都有主") {
 	const auto catalog = builtinFeatureCatalog();
 	const auto capability = allCapabilities();
-	// 🔴 基准必须是**合法**组合（`baseRuntime` 显式关掉 restir/nrd 门）：velocity 今天走
+	// 🔴 基准必须是**合法**组合（`baseRuntime` 显式关掉 restir/denoise 门）：velocity 今天走
 	// `adoptFeature`，而它会先看 `report.selectionRefusal`（整份状态非法 = 任何特性都不落图）。
-	// 默认 RuntimeConfig 的 restir/nrd 门是开的而 realtime 关 ⟹ 那条非法会先挡住本用例。
+	// 默认 RuntimeConfig 的 restir/denoise 门是开的而 realtime 关 ⟹ 那条非法会先挡住本用例。
 	// ⚠ `buildProvenance` 不看这条判据（只读归属表），所以旧写法在它那里是绿的——别据此
 	//   认为"非法组合也能落图"。
 	RuntimeConfig runtime = baseRuntime();
@@ -651,34 +651,34 @@ void setGate(RgGraphState& state, std::string_view id, bool enabled) {
 	it->enabled = enabled;
 }
 
-/** 合法 factory 档：realtime + nrd_shape / nrd_split_tail 生效，拒绝为空。 */
+/** 合法 factory 档：realtime + denoise_shape / denoise_split_tail 生效，拒绝为空。 */
 TEST_CASE("S3c 生效集：合法 factory 组合的 activeFeatures 与 selectionRefusal") {
 	RuntimeConfig runtime = baseRuntime();
 	runtime.rtgiRealtime = true;
-	runtime.rtgiNrdShape = true;
-	runtime.rtgiNrdSplitTail = true;
+	runtime.rtgiDenoiseShape = true;
+	runtime.rtgiDenoiseSplitTail = true;
 	const auto catalog = builtinFeatureCatalog();
 	const auto state = builtinIntent(runtime, ShadowConfig{});
 	const auto report = resolve(state, catalog, allCapabilities());
 
 	CHECK_FALSE(report.selectionRefusal.refused());
 	CHECK(has(report.activeFeatures, "gi.realtime"));
-	CHECK(has(report.activeFeatures, "rtgi.nrd_shape"));
-	CHECK(has(report.activeFeatures, "rtgi.nrd_split_tail"));
+	CHECK(has(report.activeFeatures, "rtgi.denoise_shape"));
+	CHECK(has(report.activeFeatures, "rtgi.denoise_split_tail"));
 	CHECK_FALSE(has(report.activeFeatures, "rtgi.restir_spatial"));
 	CHECK(has(activeFeatureIds(state, report), "gi.realtime"));  // 单一来源：直接读报告
 }
 
 /** 非法矩阵：每条只打开一个门（或一对），断言第一条拒绝点名缺哪个前置。 */
-TEST_CASE("S3c 非法门矩阵：spatial / nrd_shape / split_tail 各有 missingFeature") {
+TEST_CASE("S3c 非法门矩阵：spatial / denoise_shape / split_tail 各有 missingFeature") {
 	const auto catalog = builtinFeatureCatalog();
 	const auto check = [&](RuntimeConfig runtime, std::string_view badId,
 			std::string_view missing, bool realtime = false) {
 		runtime.rtgiRealtime = realtime;
 		auto state = builtinIntent(runtime, ShadowConfig{});
 		if (badId == "rtgi.restir_spatial") setGate(state, badId, true);
-		if (badId == "rtgi.nrd_shape") setGate(state, badId, true);
-		if (badId == "rtgi.nrd_split_tail") setGate(state, badId, true);
+		if (badId == "rtgi.denoise_shape") setGate(state, badId, true);
+		if (badId == "rtgi.denoise_split_tail") setGate(state, badId, true);
 		const auto report = resolve(state, catalog, allCapabilities());
 		REQUIRE(report.selectionRefusal.refused());
 		CHECK(report.selectionRefusal.code == RgRefusalCode::missingFeature);
@@ -688,23 +688,23 @@ TEST_CASE("S3c 非法门矩阵：spatial / nrd_shape / split_tail 各有 missing
 	};
 
 	check(baseRuntime(), "rtgi.restir_spatial", "gi.realtime");
-	check(baseRuntime(), "rtgi.nrd_shape", "gi.realtime");
-	// split_tail 的 realtime 满足、nrd_shape 缺 → 第一条拒绝必须点 nrd_shape
-	check(baseRuntime(), "rtgi.nrd_split_tail", "rtgi.nrd_shape", /*realtime=*/true);
+	check(baseRuntime(), "rtgi.denoise_shape", "gi.realtime");
+	// split_tail 的 realtime 满足、denoise_shape 缺 → 第一条拒绝必须点 denoise_shape
+	check(baseRuntime(), "rtgi.denoise_split_tail", "rtgi.denoise_shape", /*realtime=*/true);
 }
 
 TEST_CASE("S3c 传递闭包：前置自己不生效时，下游不假装 active，拒绝不点假满足") {
 	auto runtime = baseRuntime();
-	runtime.rtgiNrdSplitTail = true;  // nrd_shape 关 ⟹ split_tail 自己就不生效
+	runtime.rtgiDenoiseSplitTail = true;  // denoise_shape 关 ⟹ split_tail 自己就不生效
 	const auto catalog = builtinFeatureCatalog();
 	const auto state = builtinIntent(runtime, ShadowConfig{});
 	const auto report = resolve(state, catalog, allCapabilities());
 
-	CHECK_FALSE(has(report.activeFeatures, "rtgi.nrd_shape"));
-	CHECK_FALSE(has(report.activeFeatures, "rtgi.nrd_split_tail"));
+	CHECK_FALSE(has(report.activeFeatures, "rtgi.denoise_shape"));
+	CHECK_FALSE(has(report.activeFeatures, "rtgi.denoise_split_tail"));
 	REQUIRE(report.selectionRefusal.refused());
-	CHECK(report.selectionRefusal.feature == "rtgi.nrd_split_tail");  // 不是下游的假满足
-	CHECK(report.selectionRefusal.anchor == "rtgi.nrd_shape");
+	CHECK(report.selectionRefusal.feature == "rtgi.denoise_split_tail");  // 不是下游的假满足
+	CHECK(report.selectionRefusal.anchor == "rtgi.denoise_shape");
 }
 
 TEST_CASE("S3c rtgi.di：蕴含烘焙能力（rtgiBake），不蕴含 realtime") {
@@ -954,8 +954,8 @@ TEST_CASE("S1b provenance：shadow + picking + highlight + 多特性的整条序
 	runtime.velocityObjectMotion = true;
 	runtime.aoMode = AoMode::rtao;
 	runtime.rtgiRealtime = true;
-	runtime.rtgiNrdShape = true;
-	runtime.rtgiNrdSplitTail = true;
+	runtime.rtgiDenoiseShape = true;
+	runtime.rtgiDenoiseSplitTail = true;
 	runtime.rtgiEnabled = true;
 	runtime.rtgiDi = true;
 	ShadowConfig shadow;

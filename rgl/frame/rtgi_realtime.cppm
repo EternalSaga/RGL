@@ -98,11 +98,11 @@ public:
 	 *                     传两个尺寸 = 两个真相源，缩放公式就有两份）
 	 * @param round        轮次 0/1/2（step = 1 << round；接线表见实现）
 	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated`）。false = 首行早退，零分配
-	 * @param nrdShape     门 `rtgi.nrd_shape`（nrdTail）：它**一次决定三枚输入槽**（同生同死，
+	 * @param denoiseShape     门 `rtgi.denoise_shape`（denoiseTail）：它**一次决定三枚输入槽**（同生同死，
 	 *                     不许拆开各判）：
-	 *                      · `g_m1` = `rtgi_nrd_accum`（temporal 的一阶矩输出）/ 关 = `rtgi_fixed`；
-	 *                      · `g_m2` = `rtgi_nrd_accum2`（temporal 的二阶矩输出）/ 关 = `rtgi_fixed2`；
-	 *                      · `g_prev` 只在 round 0 随它变（= `rtgi_nrd_accum`）/ 关 = `rtgi_fixed`，
+	 *                      · `g_m1` = `rtgi_denoise_accum`（temporal 的一阶矩输出）/ 关 = `rtgi_fixed`；
+	 *                      · `g_m2` = `rtgi_denoise_accum2`（temporal 的二阶矩输出）/ 关 = `rtgi_fixed2`；
+	 *                      · `g_prev` 只在 round 0 随它变（= `rtgi_denoise_accum`）/ 关 = `rtgi_fixed`，
 	 *                        round 1/2 恒是上一轮输出。理由：shader 用 m1 算中心亮度、用 prev 取
 	 *                        中心/邻居颜色，中心 tap 的亮度项在 `m1 == prev` 时恒为 1；只换 m1
 	 *                        不换 prev 会让中心 tap 被一个本不该存在的亮度差压掉（实测 p50 58.5→33.4）。
@@ -119,20 +119,20 @@ public:
 	 *                     布局按另一张图转，VVL 报布局不符）。
 	 * @param denoiseLive  降噪尾可调常数的**活值**载体（配置 `rtgi.denoise`，热载可改）。本类
 	 *                     **只吃 `sigmaLuma` 一枚**（σ_l 的亮度系数 K → push 的 `sigmaLumaK`）：
-	 *                     它**不随 `nrdShape` 分档**（两档共乘同一个 K，门开档只是再乘一个逐像素
+	 *                     它**不随 `denoiseShape` 分档**（两档共乘同一个 K，门开档只是再乘一个逐像素
 	 *                     尺度），所以它不是上面那个 bool 的第四个决定。
 	 *                     🔴 本类不校验值域、不写默认值（判点在解析期 → `RtgiDenoiseTuning` 声明处）。
 	 *                     🔴 为什么是 shared_ptr 而不是值（2026-11-17 热载这一刀）：本类构造期恰好
 	 *                     有**三**个实例（三轮 à-trous），拷值 = 三份冻结副本 ⟹ 热载无处可写；
 	 *                     载体与"帧边界换值不需要锁"的理由 → `RtgiDenoiseLive` 声明处。
-	 *                     nullptr = 装配层漏接，构造期当场点名（与 `RtgiNrdTemporal` 同一条）。
+	 *                     nullptr = 装配层漏接，构造期当场点名（与 `RtgiDenoiseTemporal` 同一条）。
 	 * @param splitTail 装配层折好的**分通道档合取**：本类只用它选**哪一枚编译产物**（唯一决定点
 	 *        `rtgi_realtime_denoise.cppm::atrousNormalRoughAware` + `atrousSpvPath`）。
 	 *        🔴 **不是一枚 push 位**：2026-11-19 第一版就是走 push 位，两枚逐位锚各漂
 	 *        38 / 43 个像素（σ 从编译期常量变运行时值 ⟹ `/(2σ²)` 折不成倒数），运行时门
 	 *        挡不住浮点重排（同 `light.frag` 的 IZB_CONSUME 教训）⟹ 改成按臂出变体。
-	 *        🔴 它与上面的 `nrdShape` **不是一件事**，也不许并成一个：`nrdShape` 管"读哪三张图 +
-	 *        σ_l 吃不吃 1/√A"（门关臂也在跑三轮滤波，那两件事按 nrdShape 分），本位管"法向 σ
+	 *        🔴 它与上面的 `denoiseShape` **不是一件事**，也不许并成一个：`denoiseShape` 管"读哪三张图 +
+	 *        σ_l 吃不吃 1/√A"（门关臂也在跑三轮滤波，那两件事按 denoiseShape 分），本位管"法向 σ
 	 *        吃不吃粗糙度"（本批只允许交付臂变）。自变量搞错 = 门关臂换核 = 锚 `93be0118` 红。
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、round 越界、
 	 *                           `makeMappedCompute` 的三类构造期抛
@@ -140,7 +140,7 @@ public:
 	RtgiAtrous(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		uint32_t depthSlot, uint32_t normalSlot, uint32_t metalroughSlot,
 		vk::Extent2D renderExtent, uint32_t round,
-		bool enabled, bool nrdShape, std::shared_ptr<RtgiDenoiseLive> denoiseLive,
+		bool enabled, bool denoiseShape, std::shared_ptr<RtgiDenoiseLive> denoiseLive,
 		bool splitTail);
 
 	/**
@@ -168,29 +168,29 @@ private:
 	uint32_t step = 1u;
 	/**
 	 * 输出 `.a` 写什么（0 = 常数 1.0；1 = 透传中心格 `g_m1.a` = 本帧 viewZ），**构造期**由
-	 * `atrousOutCarriesViewZ(round, nrdShape)` 定一次、`record` 只抄进 push。
+	 * `atrousOutCarriesViewZ(round, denoiseShape)` 定一次、`record` 只抄进 push。
 	 * 🔴 它是"第 0 轮的输出 = 下一帧 temporal 的颜色历史"这条跨文件事实在节点体这一侧的半边
-	 * （另半边 = 装饰器按 `kRtgiNrdRecursionRound` 挂那条 commit 的源边），理由与判据全文
+	 * （另半边 = 装饰器按 `kRtgiDenoiseRecursionRound` 挂那条 commit 的源边），理由与判据全文
 	 * 在 `rtgi_realtime_denoise.cppm` 那枚 constexpr 决定点的注释里。
 	 */
 	uint32_t outAlphaViewZ = 0u;
 	/**
 	 * M3 缩核（2026-11-16）：本轮是否退化成逐字节拷贝（1 = 拷贝，0 = 正常 5×5 滤波）。
-	 * 与 `outAlphaViewZ` 同一条纪律：**构造期**由 `atrousRoundIsCopyOnly(round, nrdShape)`
+	 * 与 `outAlphaViewZ` 同一条纪律：**构造期**由 `atrousRoundIsCopyOnly(round, denoiseShape)`
 	 * 定一次，`record` 只抄进 push —— 决定点只有一处，且门关档恒 0（出厂档逐位不变的
 	 * 根据在那条函数的第一行，不在这里）。理由全文 = `rtgi_atrous.comp.slang` 的 `copyOnly`。
 	 */
 	uint32_t copyOnly = 0u;
 	/**
 	 * 亮度边缘停止项 σ_l 的**尺度档**（0 = 尺度恒 1.0 且**不读** `g_len`（门关档）；
-	 * 1 = 尺度 = 逐像素 `1/√max(A,1)`，A = `g_len.r`（nrd 尾））。
-	 * 与上面两枚同一条纪律：**构造期**由 `atrousLumaSigmaCalibrated(nrdShape)` 定一次、`record`
+	 * 1 = 尺度 = 逐像素 `1/√max(A,1)`，A = `g_len.r`（denoise 尾））。
+	 * 与上面两枚同一条纪律：**构造期**由 `atrousLumaSigmaCalibrated(denoiseShape)` 定一次、`record`
 	 * 只抄进 push——决定点只有一处，而"门关档尺度恒 1.0"这条逐位不变的前提在那条函数的
 	 * **第一行**，不在这里。
 	 * ⚠ 2026-11-16 之前这枚位选的是**两个全局 K**（1.0 / 0.25）；0.25 已被逐像素 `1/√A` 取代并
 	 *   删除（同一个物理量不许留两份真相），所以本位现在只选"吃不吃那张 len 图"，而 K 本身住在
 	 *   下面的 `denoise.sigmaLuma`（配置）。尺度为什么是 `1/√A` 的推导 →
-	 *   `rtgi_atrous.comp.slang` 文件头「亮度 × 方差」那节 + `docs/nrd_shape_plan.md` §6.1.0.18。
+	 *   `rtgi_atrous.comp.slang` 文件头「亮度 × 方差」那节 + `docs/denoise_shape_plan.md` §6.1.0.18。
 	 */
 	uint32_t lumaSigmaCalibrated = 0u;
 	/**
@@ -248,7 +248,7 @@ public:
 	 *        产物里没有 binding 4。图侧那条读边**恒发**（附件在每一档的图里都在）。
 	 * @param renderExtent **渲染**网格（= 全分辨率输出尺寸，本 pass 不再 scale）
 	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated`）。false = 首行早退，零分配
-	 * @param nrdShape     门 `rtgi.nrd_shape`：true = `g_diffuse` 绑 `rtgi_nrd_diffuse`（unpack 刚
+	 * @param denoiseShape     门 `rtgi.denoise_shape`：true = `g_diffuse` 绑 `rtgi_denoise_diffuse`（unpack 刚
 	 *                     抄出来的那张），false = 绑 `rtgi_diffuse`（门关档，逐字不变）。🔴 与图侧
 	 *                     `appendRtgiDenoiseTail` 给本 pass 挂的那条输入边**同一个 bool**，理由
 	 *                     逐字同 `RtgiAtrous` 那条（两条独立的路各写一份迟早漂）。输出
@@ -263,7 +263,7 @@ public:
 	RtgiUpsample(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		uint32_t depthSlot, uint32_t normalSlot, uint32_t metalroughSlot,
 		vk::Extent2D renderExtent, bool enabled,
-		bool nrdShape, bool splitTail);
+		bool denoiseShape, bool splitTail);
 
 	/**
 	 * 录一次 dispatch（同链上其余类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。

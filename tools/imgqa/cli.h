@@ -54,7 +54,7 @@ const SubcommandSpec* findSubcommand(const std::string& name);
 /// `diffblock` 段的正文在 `cli_table_diffblock.cpp`（同上一条的拆法：主表撞护栏，缝按仪器切）。
 [[nodiscard]] std::vector<SubcommandSpec> diffBlockSpecs();
 
-/// `temporal-tail` / `temporal-motion` 段的正文在 `cli_table_tail.cpp`（加 `--nrd` 后主表
+/// `temporal-tail` / `temporal-motion` 段的正文在 `cli_table_tail.cpp`（加 `--denoise` 后主表
 /// 501 代码行撞护栏；缝按仪器族切）。-h 位置 = 原 `allSpecs()` 里那两条 append 之间。
 [[nodiscard]] std::vector<SubcommandSpec> tailAndMotionSpecs();
 

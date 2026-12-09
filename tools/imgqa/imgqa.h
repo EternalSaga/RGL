@@ -298,22 +298,22 @@ struct ProfileOpts {
     /// 采到的 GI 不是探针 bake）。默认两枚都**不写键** = 其他命令逐位不变。
     bool overrideRtgiRealtime = false;
     bool rtgiRealtimeValue = true;
-    /// **第 13/14 个例外门**（`temporal-tail --motion step --nrd`）：覆写交付配置
-    /// `runtime.lua` 的 `rtgi.nrd_shape` / `rtgi.nrd_split_tail`。
+    /// **第 13/14 个例外门**（`temporal-tail --motion step --denoise`）：覆写交付配置
+    /// `runtime.lua` 的 `rtgi.denoise_shape` / `rtgi.denoise_split_tail`。
     ///
     /// 判据同第 11/12 枚：NRD 尾的鬼影只能在 ReSTIR 生产段上量（pack 读的 `rtgi_fixed` 以
-    /// `restir_resolve` 为写者），而交付配置自 **2026-11-19** 起 `nrd_shape` /
-    /// `nrd_split_tail` 默认 true（`configs/runtime.lua` 的交付默认注释块）⟹ 不覆写就没有
-    /// 被测对象。**N0 用 `overrideRtgiNrdShapeOff` / `overrideRtgiNrdSplitTailOff` 显式写
+    /// `restir_resolve` 为写者），而交付配置自 **2026-11-19** 起 `denoise_shape` /
+    /// `denoise_split_tail` 默认 true（`configs/runtime.lua` 的交付默认注释块）⟹ 不覆写就没有
+    /// 被测对象。**N0 用 `overrideRtgiDenoiseShapeOff` / `overrideRtgiDenoiseSplitTailOff` 显式写
     /// false**，不能再靠"不写键 = 交付原值 false"——翻转后那样会让 N0 也带 NRD 尾，N0/N1
     /// 对比变成同一条臂（2026-11-20 F2 批实测：N0 与 N1 九个数逐位全同）。🔴
-    /// `nrd_split_tail` 蕴含 `nrd_shape`，两扇门必须一起关；只关 `nrd_shape` = 启动期硬失败
+    /// `denoise_split_tail` 蕴含 `denoise_shape`，两扇门必须一起关；只关 `denoise_shape` = 启动期硬失败
     /// （2026-11-20 实测），不是静默回落。
     /// 🔴 只在交付配置路径有实现；门开而无 `deliveryConfigDir` 一律抛（合成 profile 的
     /// runtime.lua 没有 rtgi 块，写了 = 静默不生效 = 在门关图上量 NRD）。
-    bool overrideRtgiNrdShape = false;
-    bool overrideRtgiNrdShapeOff = false;      ///< true = 显式写 `rtgi.nrd_shape = false`（N0 臂）
-    bool overrideRtgiNrdSplitTailOff = false;  ///< true = 显式写 `rtgi.nrd_split_tail = false`（N0 臂）
+    bool overrideRtgiDenoiseShape = false;
+    bool overrideRtgiDenoiseShapeOff = false;      ///< true = 显式写 `rtgi.denoise_shape = false`（N0 臂）
+    bool overrideRtgiDenoiseSplitTailOff = false;  ///< true = 显式写 `rtgi.denoise_split_tail = false`（N0 臂）
     /// 可选机位（**写进 profile 的 camera.lua**，从第 1 帧生效）。false = 不动 camera.lua。
     ///
     /// 为什么不能只靠 `Engine::setCamera`（RPC）：RPC 落在引擎已经跑了几帧之后，而那些帧是用
@@ -669,7 +669,7 @@ public:
      * @param dir 输出目录（**相对引擎 CWD = build/rgl**；引擎侧 create_directories）
      * @param prefix 文件名前缀（默认 "raw_"；manifest.json 不带前缀）
      * @param attachments 点名的 **debug 附件**（白名单 = `raw_image::kRawReadbackOptionalAttachments`：
-     *   `rtgi_fixed` / `rtgi_fixed2` / `rtgi_nrd_radiance` / `rtgi_nrd_accum` / `rtgi_diffuse` /
+     *   `rtgi_fixed` / `rtgi_fixed2` / `rtgi_denoise_radiance` / `rtgi_denoise_accum` / `rtgi_diffuse` /
      *   `rtgi_diffuse_full`）。它们只会**追加在固定三项之后** ⟹ 既有仪器（`imgqa readback` 的
      *   J1–J4 按前三项定位字节）的下标契约分毫不动。空 = 不发该字段 = 现行为逐字不变。
      *   🔴 名字不在白名单里 = 引擎 400（本函数转抛，带引擎原文）；「图里没有这枚附件」= 404。
@@ -1467,7 +1467,7 @@ int cmdTemporalTailCamera(const std::string& camera, double angleDeg, double gat
  * @param margin    掩膜**向内腐蚀**的像素数（排掉「新内容从画外入画」，那不是鬼影）
  */
 int cmdTemporalTailStep(const std::string& camera, double stepDist, int burst, int warm,
-    double tau, int margin, bool fsr = false, bool nrd = false);
+    double tau, int margin, bool fsr = false, bool denoise = false);
 
 /// 逐杆覆盖率对拍闭式（批 12.6 T4，git:docs/archive/taa_plan.md §7 第 10 条）：单帧量阶梯杆的
 /// 「黑度积分 vs 投影宽度」，TAA 关应当被二值覆盖量化破坏、TAA 开应当贴合闭式。
