@@ -179,6 +179,9 @@ catalog、能力、residency、拓扑排序仍在 C++。Lua plan 与 C++ plan �
 - 不做运行期 Lua→`RgGraphState` 写回；这是另一条线。
 - 不在现在做图优化/pass 重排；等 P5 有 profiler 读数再说。
 - 不为实验保留“C++ plan + Lua plan 双写”的兼容层；一个特性只能有一个 owner。
+- **不生成 shader**：Lua/编辑器只产 plan 和参数，不产 shader 文本、入口、binding 布局或
+  运行时 permutation；shader 的唯一真相源是 `shaders/*.slang` + schema + 反射生成物。
+  节点图若未来存在，只能是 build-time 生成器，产物入库，运行时不得再生成第二套。
 
 ## 9. 开放问题（拍板前必须回答）
 
@@ -205,3 +208,36 @@ catalog、能力、residency、拓扑排序仍在 C++。Lua plan 与 C++ plan �
 先做 **S0 + S1**（只读调研 + 手写窄 ABI 的两 pass 图），不要一上来改
 `deferredRenderGraphDesc`。S1 如果能让 Lua 图与 C++ 图的 `CompiledRenderGraph`
 逐位相同，再讨论 S2 自动绑定；如果 S1 都做不到，自动绑定没有意义。
+
+## 12. Shader 单一真相源（硬约束，2026-12-09）
+
+> **Lua/编辑器不产 shader；shader 的唯一真相源是 Slang + 反射生成物。**
+> 节点图若未来存在，只能是 build-time 生成器，产物入库，运行时不得再生成第二套。
+
+这条边界比“Lua 能不能描述图”更重要。具体分工：
+
+- **可以自动生成**：从 `just reflect` 的反射 manifest 生成 Lua 侧的参数 schema / typed
+  setter——字段名、类型、offset、数组 stride、枚举/位域。Lua 写 CPU 侧 shadow 或 mapped
+  staging，C++ 每帧批量上传。布局仍只有反射一份，Lua 不手抄 offset。
+- **不许生成**：shader 文本、entry point、binding 布局、pipeline permutation。它们必须来自
+  已入库的 `shaders/*.slang` + `*_schema.lua` + `RglReflection.cmake`。
+- **材质编辑器的合法形态**：选已注册的 shader entry / pipeline spec、调反射参数、指定贴图/
+  材质实例、选注册表里的 render state；不把节点图变成 shader 代码生成器。
+- **判据**：改 shader 契约必须走 `just reflect` + 提交生成物；Lua stub 走
+  `just lua-stub` / `lua-stub-check`；两边都不得出现第二份字段/偏移清单。
+
+## 13. 第一个真实消费者：水面 v0
+
+水面是“游戏风格”特性的理想样板：可选、可开关、需要图接线和参数，但**不需要改内核**。
+
+- 形态：catalog 加 `water` feature；`planWater` 只发 ops（插在 opaque 之后、tonemap 之前，
+  读 depth/scene color，写 `water_out` 或 redirect 消费者输入）；节点体与 water 着色器（计划名 water.slang）
+  仍是模块/注册项。
+- 参数：水面 UBO（水位、波速、波幅、法线强度、吸收、折射、泡沫、浅/深色）写进
+  water 着色器（计划名 water.slang） 的契约 struct，`just reflect` 生成 C++/Lua 两侧；编辑器只调值，不生成 shader。
+- v0 范围：先做**全屏/屏幕空间风格水**（深度重建水面 + Fresnel + 折射 scene color +
+  程序化法线），不先上平面反射/SSR；等 plan/参数/编辑器闭环跑通，再加反射、泡沫、交互。
+- 编辑器：加 `water` 开关、暴露反射参数、trial/commit 走 `RgGraphEditorService`；改 shader
+  仍要 reload，不在本层伪装热重载。
+- 验收：`just reflect` + `lua-stub-check`；plan 与 C++ golden 等价；默认/水档截图与
+  `errors=0`；不改 kernel 主接口。v0 的详细任务书 → `docs/Lua渲染管线_水面试点.md`。
