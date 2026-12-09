@@ -129,6 +129,10 @@ export inline constexpr std::string_view kDeferredLightState = "light";
  */
 export inline constexpr std::string_view kTonemapState = "tonemap";
 
+/// 水面 v0 的 compute state 名（= ComputeRegistry 条目名 = 图里 pass.state）。与
+/// `kComputePassStates` 的 `"water"` 逐字同源；消费者 = planWater / WaterPass 注册点。
+export inline constexpr std::string_view kWaterState = "water";
+
 /**
  * AO pass 的 state 名（SSAO 通道）。与 `kDeferredLightState` / `kTonemapState` 同因升为具名常量：
  * 比较侧（`planRtao` 认「哪条 pass 是 AO」的锚点、selfCheck）要用它，而构造侧
@@ -304,12 +308,16 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // `meshlet_cull` 是**图首** buffer-only compute pass（dispatch=bodyOwned，组数由节点体按 nItems
 // 决定）。登记理由与 RTGI 那族逐字相同：图里有 pass 而表里无条目 = 执行器构造期 throw 点名
 // state；它只在 meshlet.cull 开且剔除服务有项时在图里，门关时这个名字不被任何人查。
-export inline constexpr std::array<std::string_view, 16> kComputePassStates{{
+// ── 水面 v0（门 `water.enabled`，用户 2026-12-09 拍板）一条 ──
+// `water` = 屏幕空间 compute 水（读 scene_hdr + depth，写 water_out storage image）。登记理由与
+// 上面逐字相同：图里有 pass 而表里无条目 = 执行器构造期 throw 点名 state；门关时这个名字不被
+// 任何人查（水特性不进生效集 = 图里没有这条 pass）。
+export inline constexpr std::array<std::string_view, 17> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
 	"rtgi_di_initial", "rtgi_di_temporal",
-	"rtgi_di_spatial", "rtgi_di_final", "meshlet_cull"}};
+	"rtgi_di_spatial", "rtgi_di_final", "meshlet_cull", "water"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，

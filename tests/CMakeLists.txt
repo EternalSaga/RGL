@@ -108,6 +108,7 @@ set(RGL_TEST_SOURCES
     test_scene_sidecar_defaults.cppm  # 场景配置下沉批 1：sidecar `scene` 段 → SceneConfig 的**合并优先级**（全局显式标志 > sidecar 默认，四块各一条正反两例 + 🔴 只有 sh_band_gain 不算覆盖 + lights[0] 同步正反两例 + 多模型冲突点名两个文件 + enabled 三源派生 + 空 sources 门关）。规则本体 = rgl/base/scene_sidecar_defaults.cppm；判据分工：标志置位在 test_scene_config，sidecar 解析在 test_asset_profile
     test_physics.cppm           # 刚体物理世界（Jolt pimpl）：落体/堆叠/冲量扭矩/推塔/确定性/句柄生命周期；纯 CPU 无设备
     test_physics_script.cppm    # 物理脚本 system 的入口契约：LuaFunction/State::call 装载与每帧调用 + 严格全局反向用例 + 入口表缺函数点名 + FFI 契约清单是注册表现量（context 不进脚本面）
+    test_lua_graph_plan.cppm    # S1 spike：Lua 显式 typed builder 与手写 C++ plan 落图逐位等价（图/附件表摘要 + diff 三段 + compile）+ 两次求值确定性 + 未知 usage/锚点/语法错误/error() 行号 + 指令预算拦死循环
     test_lua_config.cppm        # 2026-11-10 sol2→lua_cpp 迁移：`LuaValue` 的 nil / false / 类型不符 三态边界（false 是值不是缺键；非布尔一律 nullopt 不做 truthiness 转换）——全项目每枚可选键的「缺省回落」都踩在这个判据上，而它由 VM 语义决定，不由读取侧的 `if` 决定
     test_gpu_poison.cppm        # 债-140 H3 毒化实验的纯函数面：毒值恒非零 + 逐字节小端 + 尾部不留洞不越界 + scope fail-fast + 🔴 门关三目标全 false（"门关=逐位不变"的唯一机器判据）
     test_blackbox.cppm          # 债-140 A1/A2：FNV 摘要公开向量 + 首末行摘取 hasRows 反向 + ndjson 里 COUNT 与 rows 各自在场 + 自证 push 超限不截断 + 🔴 五条自证谓词的 CPU 镜像（每条含相邻合法界；shader 侧判据唯一可单测的那一份）
@@ -275,6 +276,7 @@ set(RGL_TEST_SOURCES
     test_ssr_viewproj.cppm       # 批 15.1 SSR 尾区 @723712：字节布局互逆 + 抖动口径闭式差量（fillSsrViewProj 接缝）
     test_ssr_params.cppm         # 批 15.1/15.3 SSR 尾区两 vec4 @723776/@723792：两源布局 + fillSsrParams 填值（radius 直传/四系数落槽/空场景透传）+ 出厂默认值 = 批 15.1 常量
     test_wet_params.cppm         # 批 15.2A 湿面尾区两 vec4 @723968/@723984：两源布局 + fillWetParams 填值（六系数落槽/两槽不互换/消融档透传）+ 出厂默认值六枚（strength=1.0 = 「默认开」拍板的钉）
+    test_water_params.cppm       # 水面 v0：fillWaterParams 六个 vec4 逐字段 + 水位减渲染原点；planWater 落图（water_out + compute pass + tonemap redirect）+ compile；与 TAA/SSR/ao_apply 互斥负例；默认关图里没有 water pass
     test_rtgi_params.cppm        # 2026-11-01 RTGI 网格参数尾区 @790016（4×vec4）：契约布局/区宽 + fillRtgiParams 填值（相对 origin = aabbMin − 渲染原点，double 域做差 / consume 与 aoInLighting 落槽 / 门关 +0）
     test_evssm_math.cppm         # EVSSM 消费端公式数学契约（快路/零矩/far 矩恒等/单调/LBR，11.6d bug 回归）
     test_layout_drift.cppm       # 图外布局对账护栏的判定 + 值可读化（批 14.4b 步 2：IZB/FSR 两处护栏收成单点）

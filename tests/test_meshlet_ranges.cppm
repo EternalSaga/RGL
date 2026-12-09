@@ -299,13 +299,17 @@ constexpr uint32_t kClusterRangeEndAligned =
 	/ kSceneRegionAlign * kSceneRegionAlign;
 static_assert(kClusterRangeEndAligned == kSceneDataRtgiOffset,
 	"簇区间表之后必须紧接 RTGI 参数区（256 台阶，无重叠无空洞）");
-// B1a：RTGI 之后追加了 ObjectSkin 表与关节调色板区，RTGI 不再是尾区；本测试的 staging
-// 尾部哨兵改按 **buffer 尾 = 关节调色板区尾** 定位（makeStaging 仍多留 64B 作越界探测段）。
+// B1a：RTGI 之后追加了 ObjectSkin 表与关节调色板区，RTGI 不再是尾区；2026-12-09 水面 v0
+// 又在关节调色板之后追加了 96B 参数区，**buffer 尾 = 水面参数区尾**。本测试的 staging 尾部
+// 哨兵仍按 buffer 尾定位（makeStaging 多留 64B 作越界探测段）。
 static_assert(alignUp(kSceneDataRtgiOffset + kSceneDataRtgiBytes, kSceneRegionAlign)
 		== kSceneDataObjectSkinOffset,
 	"RTGI 参数区之后必须在下一个 256 台阶接 ObjectSkin 表（无重叠、允许对齐间隙）");
-static_assert(kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes == kSceneDataBytes,
-	"关节调色板区必须贴 buffer 尾");
+static_assert(kSceneDataWaterOffset
+		== alignUp(kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes, kSceneRegionAlign),
+	"关节调色板之后必须按 256 台阶接水面参数区");
+static_assert(kSceneDataWaterOffset + kSceneDataWaterBytes == kSceneDataBytes,
+	"水面参数区必须贴 buffer 尾");
 
 /** staging 副本：整块填 0x5a + 尾部 64B 哨兵（本区是尾区，越界即写出 buffer 尾）。 */
 std::vector<std::byte> makeStaging() {

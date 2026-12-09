@@ -126,8 +126,9 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 		a.provenance, a.residency, {}};
 	return CompiledGraphResult{std::move(a.graph), std::move(a.desc), a.deferredMode,
 		a.taaDecorated, a.velocityDecorated, a.aoApplyDecorated, a.ssrDecorated,
-		a.rtgiTraceDecorated, a.rtgiDiDecorated, a.rtaoDecorated, a.contactShadowDecorated,
-		a.pointShadowDecorated, std::move(a.highlightPlan), std::move(a.offGraphWork),
+		a.waterDecorated, a.rtgiTraceDecorated, a.rtgiDiDecorated, a.rtaoDecorated,
+		a.contactShadowDecorated, a.pointShadowDecorated, std::move(a.highlightPlan),
+		std::move(a.offGraphWork),
 		std::move(seed)};
 }
 }  // namespace RGL

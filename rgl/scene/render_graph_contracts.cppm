@@ -58,6 +58,17 @@ export inline constexpr std::string_view kSceneHdrName = "scene_hdr";
 export inline constexpr std::string_view kSceneHdrFormat = "rgba16_sfloat";
 
 /**
+ * 水面 v0 附件契约（单一真相源，2026-12-09）——`water_out`（rgba16_sfloat、全分辨率、
+ * storageImage 输出），water compute pass 写、tonemap 采样后上屏。
+ * 消费方 = planWater（图声明）+ ensureWaterOutSlot（启动期建 RT + 采样/storage 双槽）+
+ * WaterPass（storage 槽烘进 compute mapping）+ tonemap 的色输入 redirect。
+ * 格式复用 `kSceneHdrFormat`：与 scene_hdr/taa_out 同域（tonemap 前线性 HDR），
+ * 新开格式要在词表/截图落盘/通道转换三处同时挂号，v0 没有收益。
+ */
+export inline constexpr std::string_view kWaterOutName = "water_out";
+export inline constexpr std::string_view kWaterOutFormat = kSceneHdrFormat;
+
+/**
  * Phase 11 批 11.4：SSAO 附件契约（单一真相源）——ao 遮蔽量 RT（r8_unorm offscreen），
  * ao pass（state="ao"）写、tonemap pass 采样施加。消费方 = 内建 deferred 图描述 +
  * ensureAoSlot（启动期建 RT + 采样堆槽）+ addTonemapEntry（烘焙 binding 6）。

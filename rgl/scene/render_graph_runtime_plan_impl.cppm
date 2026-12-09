@@ -38,6 +38,7 @@ std::string colorSuffix(RgColorChainEnd color) {
 		case RgColorChainEnd::taaOut: return "_taa";
 		case RgColorChainEnd::aoApplied: return "_ao";
 		case RgColorChainEnd::fsrOut: return "_fsr";
+		case RgColorChainEnd::waterOut: return "_water";
 	}
 	return {};
 }
@@ -94,7 +95,8 @@ void addReservedAttachments(RgRuntimeResourcePlan& plan) {
  */
 void addColorChainVariants(RgRuntimeResourcePlan& plan) {
 	for (const auto color : {RgColorChainEnd::sceneHdr, RgColorChainEnd::ssrApplied,
-			RgColorChainEnd::taaOut, RgColorChainEnd::aoApplied, RgColorChainEnd::fsrOut})
+			RgColorChainEnd::taaOut, RgColorChainEnd::aoApplied, RgColorChainEnd::fsrOut,
+			RgColorChainEnd::waterOut})
 		addVariant(plan, RgEntryVariantKey{.role = RgPassRole::tonemap, .color = color},
 			"tonemap");
 	for (const auto color : {RgColorChainEnd::sceneHdr, RgColorChainEnd::ssrApplied})
@@ -244,7 +246,11 @@ RgVariantSelections selectVariantStates(std::span<const std::string> activeFeatu
 	if (hasFeature(activeFeatures, "aa.fsr"))
 		return out;
 	RgColorChainEnd color = RgColorChainEnd::sceneHdr;
-	if (hasFeature(activeFeatures, "ao_apply") && residency.has(RgResidencyKey::aoApply))
+	// 水面 v0：planWater 与 TAA/SSR/ao_apply 互斥（它在 activeFeatures 里看到任一即拒绝），
+	// 所以 water 生效时色链终点恒为 water_out；这个优先级不会再与下面三档同时成立。
+	if (hasFeature(activeFeatures, "water"))
+		color = RgColorChainEnd::waterOut;
+	else if (hasFeature(activeFeatures, "ao_apply") && residency.has(RgResidencyKey::aoApply))
 		color = RgColorChainEnd::aoApplied;
 	else if (hasFeature(activeFeatures, "aa.taa") && residency.has(RgResidencyKey::taaChain))
 		color = RgColorChainEnd::taaOut;

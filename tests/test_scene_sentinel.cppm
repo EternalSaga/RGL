@@ -242,7 +242,9 @@ TEST_CASE("哨兵不踩邻居区：六张表的哨兵尾 ≤ 下一区基址；b
 		== kSceneDataObjectSkinOffset);
 	CHECK(kSceneDataObjectSkinSentinelOffset + kSceneDataObjectSkinStride
 		<= kSceneDataJointPaletteOffset);
-	CHECK(kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes
+	CHECK(kSceneDataWaterOffset
+		== alignUp(kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes, kSceneRegionAlign));
+	CHECK(kSceneDataWaterOffset + kSceneDataWaterBytes
 		== static_cast<uint64_t>(kSceneDataBytes));
 	// 反向：哨兵**不能**跑到下一区里去（上面三条只钉 ≤，这里钉"哨兵首字节仍在本区内"）
 	CHECK(kSceneDataObjectMatrixSentinelOffset < kSceneDataLightArrayOffset);

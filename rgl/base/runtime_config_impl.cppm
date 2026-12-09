@@ -215,6 +215,68 @@ static void readWetBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTra
 }
 
 /**
+ * 读一个可选的三分量数字表键（`{ a, b, c }` 形态）。
+ *
+ * 前向声明：`readWaterBlock` 用到本函数，定义在本文件稍后（`readCoordinateBlock` 之前）；
+ * 声明与定义逐字同签名，避免为了一个 8 行 helper 把两个配置块上下挪动。
+ * @param block 嵌套块表（调用方保证为表）
+ * @param key   键名
+ * @param dst   三分量目标（逐分量独立可选：给了几个写几个）
+ */
+static void readDouble3Key(const LuaTable& block, const char* key, std::array<double, 3>& dst);
+
+/**
+ * `water` 嵌套块解析（水面 v0，2026-12-09 拍板）：一枚**创建期**门 `enabled` + 一组
+ * **每帧**参数（水位/波纹/折射/吸收/浅深色/泡沫）。缺块 / 缺键 = 保持 `WaterTuning`
+ * 成员默认（默认值唯一真相源 = 结构体成员初始化器，shader 侧无 fallback）。
+ *
+ * 形态先例 = readWetBlock（嵌套块 + readBoolKey/readFloatKey/readDouble3Key，无扁平键
+ * 双读兼容——两个真相源是本项目反复登记的反模式）。键轨迹在块入口**无条件**记全 15 枚，
+ * 块内拼错的键由 lintUnknownRuntimeKeys 出 warn。
+ *
+ * 值域**不在配置层校验**：`refraction = 0` / `foam_strength = 0` 是合法消融档，
+ * 与 readSsrBlock / readWetBlock 同一条纪律（配置层拦不住 RPC/直调，权威判点在消费点）。
+ * @param root runtime.lua 顶层表
+ * @param cfg 写入目标（缺块/缺键时原样保留默认）
+ * @param trace 键轨迹
+ */
+static void readWaterBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
+	trace.read.emplace_back("water.enabled");
+	trace.read.emplace_back("water.level");
+	trace.read.emplace_back("water.wave_scale");
+	trace.read.emplace_back("water.wave_speed");
+	trace.read.emplace_back("water.normal_strength");
+	trace.read.emplace_back("water.refraction");
+	trace.read.emplace_back("water.absorption_distance");
+	trace.read.emplace_back("water.absorption_color");
+	trace.read.emplace_back("water.shallow_color");
+	trace.read.emplace_back("water.deep_color");
+	trace.read.emplace_back("water.reflection_color");
+	trace.read.emplace_back("water.f0");
+	trace.read.emplace_back("water.depth_scale");
+	trace.read.emplace_back("water.foam_depth");
+	trace.read.emplace_back("water.foam_strength");
+	const LuaTable water = root.getTable("water");
+	if (!water.valid())
+		return;
+	readBoolKey(water, "enabled", cfg.water.enabled);
+	readFloatKey(water, "level", cfg.water.level);
+	readFloatKey(water, "wave_scale", cfg.water.waveScale);
+	readFloatKey(water, "wave_speed", cfg.water.waveSpeed);
+	readFloatKey(water, "normal_strength", cfg.water.normalStrength);
+	readFloatKey(water, "refraction", cfg.water.refraction);
+	readFloatKey(water, "absorption_distance", cfg.water.absorptionDistance);
+	readDouble3Key(water, "absorption_color", cfg.water.absorptionColor);
+	readDouble3Key(water, "shallow_color", cfg.water.shallowColor);
+	readDouble3Key(water, "deep_color", cfg.water.deepColor);
+	readDouble3Key(water, "reflection_color", cfg.water.reflectionColor);
+	readFloatKey(water, "f0", cfg.water.f0);
+	readFloatKey(water, "depth_scale", cfg.water.depthScale);
+	readFloatKey(water, "foam_depth", cfg.water.foamDepth);
+	readFloatKey(water, "foam_strength", cfg.water.foamStrength);
+}
+
+/**
  * `coordinate` 嵌套块解析（相对坐标计划批 3：原点 rebase 门）。只有一枚布尔
  * `rebase`，缺块 / 缺键 = 保持结构体默认（**`coordinateRebase = true` = 门开**，2026-10-26
  * 随批 5 的两条图像判据转绿而翻；门关 = 显式写 `rebase = false`）。形态先例 = readFsrBlock
@@ -558,6 +620,7 @@ static void deriveVelocityObjectMotion(RuntimeConfig& cfg, bool explicitValue) {
 		readFsrBlock(root, cfg, *trace);  // 批 14.6：FSR 调参收进嵌套块（无扁平键双读兼容）
 		readSsrBlock(root, cfg, *trace);  // 批 15.1：SSR 总开关（嵌套块，缺块/缺键 = false = 图里没有 ssr pass）
 		readWetBlock(root, cfg, *trace);  // 批 15.2：湿面参数（嵌套块，缺块/缺键 = WetTuning 默认；消费者 = deferred_geometry 湿面调制）
+		readWaterBlock(root, cfg, *trace);  // 水面 v0（嵌套块，缺块/缺键 = WaterTuning 默认；enabled = 创建期门）
 		// 相对坐标批 3：coordinate.rebase 门（嵌套块，缺块/缺键 = **true = 门开**，2026-10-26 翻；
 		// 门关 = 显式 false = projectionSystem 把原点钉零；门开 = projectionSystem 每帧算动态原点，
 		// 配置层不拦——理由 → readCoordinateBlock 注释）

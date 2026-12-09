@@ -242,6 +242,13 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"velocity"},
 		.after = {"velocity"}, .providesPasses = {"velocity_skinned"},
 		.requiresResidency = {RgResidencyKey::velocity}});
+	// 水面 v0（2026-12-09 拍板）：正交特性，屏幕空间 compute 水。`before` = 水面插在
+	// TAA/FSR/SSR/ao_apply 之前（链上顺序 water → 后处理 → tonemap）；v0 plan 自身仍要求
+	// tonemap 的色输入是 scene_hdr（TAA/SSR/ao_apply 在图上时由 plan 拒绝并点名）。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "water",
+		.switchCost = RgSwitchCost::graph,
+		.before = {"aa.taa", "aa.fsr", "ssr", "ao_apply"},
+		.providesPasses = {"water"}, .providesAttachments = {"water_out"}});
 	// FSR 的 AO 施加点（aa=fsr 时把 AO 乘进成片，tonemap 不再自己乘）：一条 pass + 一张附件。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "ao_apply",
 		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"aa.fsr"},
@@ -490,6 +497,7 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	}
 
 	feature("ssr", runtime.ssrEnabled);
+	feature("water", runtime.water.enabled);
 	feature("velocity", runtime.velocityField);
 	feature("velocity_skinned", runtime.velocityObjectMotion);
 	feature("ao_apply", runtime.aaWantsFsr());

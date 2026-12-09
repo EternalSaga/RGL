@@ -74,6 +74,9 @@ export struct RgGraphAssemblyResult {
 	bool rtaoDecorated = false;
 	bool contactShadowDecorated = false;
 	bool pointShadowDecorated = false;
+	/// 水面 v0 compute pass 是否落图（门 `water.enabled` 且 plan 未拒绝）。装配层据此
+	/// 领 water_out RT + 建 `tonemap_water` 变体条目 + 构造 WaterPass 节点体。
+	bool waterDecorated = false;
 };
 
 /**

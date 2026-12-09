@@ -195,6 +195,33 @@ void fillWetParams(FrameDrawList& out, const WetTuning& tuning, const glm::dvec3
 		static_cast<float>(offset.x), static_cast<float>(offset.y)};
 }
 
+/** 水面 v0：填 scene data 尾区的 `WaterParamsBlock` 六个 vec4（binding 53）。
+ *
+ *  水位在**渲染原点空间**：`tuning.level - origin.y`（与 `worldFromDepth` 的世界点同空间；
+ *  减法在 double 域做，最后一步才收窄，同 toRelative / wetAnchorOffset 纪律）。
+ *  其余字段是配置直传，CPU 侧不 clamp 不变式（`refraction = 0` / `foam_strength = 0` 是
+ *  合法消融档，理由 → readWaterBlock 注释）。生产者 = 本函数（可测接缝），默认值唯一真相源 =
+ *  `WaterTuning` 成员初始化器。 */
+void fillWaterParams(FrameDrawList& out, const WaterTuning& tuning, const glm::dvec3& origin) {
+	const double level = static_cast<double>(tuning.level) - origin.y;
+	out.sceneData.waterView = {static_cast<float>(level), tuning.waveScale, tuning.waveSpeed,
+		tuning.normalStrength};
+	out.sceneData.waterOptics = {tuning.refraction, tuning.absorptionDistance, tuning.foamDepth,
+		tuning.foamStrength};
+	out.sceneData.waterShallow = {static_cast<float>(tuning.shallowColor[0]),
+		static_cast<float>(tuning.shallowColor[1]), static_cast<float>(tuning.shallowColor[2]),
+		tuning.f0};
+	out.sceneData.waterDeep = {static_cast<float>(tuning.deepColor[0]),
+		static_cast<float>(tuning.deepColor[1]), static_cast<float>(tuning.deepColor[2]),
+		tuning.depthScale};
+	out.sceneData.waterAbsorption = {static_cast<float>(tuning.absorptionColor[0]),
+		static_cast<float>(tuning.absorptionColor[1]),
+		static_cast<float>(tuning.absorptionColor[2]), 0.0f};
+	out.sceneData.waterReflection = {static_cast<float>(tuning.reflectionColor[0]),
+		static_cast<float>(tuning.reflectionColor[1]),
+		static_cast<float>(tuning.reflectionColor[2]), 0.0f};
+}
+
 /** 定义（接口声明与 @param 契约见 render_list.cppm；搬移前本函数在 :impl 里就没有本地注释块，
  *  口径的单一真相源在主接口，此处不复述——doc-check 的「impl 定义处豁免」按文件名匹配
  *  `*_impl.cppm`，本分区不在它的豁免面上，故补这一句指针而不是补一份注释副本）。 */
@@ -265,9 +292,11 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm:
  *  🔴 债-152 起多带两个坐标参数（origin / anchor）走同一条「参数传进来，接缝不自己读别人」
  *  的纪律；两者都**不**在本函数做减法之外的任何加工。 */
 void fillTuningTail(FrameDrawList& out, const SceneBounds& bounds, const SsrTuning& ssr,
-	const WetTuning& wet, const glm::dvec3& origin, const glm::dvec3& anchor) {
+	const WetTuning& wet, const WaterTuning& water, const glm::dvec3& origin,
+	const glm::dvec3& anchor) {
 	fillSsrParams(out, bounds, ssr);
 	fillWetParams(out, wet, origin, anchor);
+	fillWaterParams(out, water, origin);
 }
 
 }  // namespace RGL

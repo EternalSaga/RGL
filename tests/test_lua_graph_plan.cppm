@@ -1,0 +1,304 @@
+module;
+#include <doctest/doctest.h>
+#include <filesystem>  // 临时 lua 档落盘（GMF 例外清单成员；测试 TMP 在仓库外）
+#include <fstream>
+/**
+ * test_lua_graph_plan —— S1 spike：Lua 显式 typed builder 产出的 `RgFeaturePlan`
+ * 与手写 C++ plan 逐位等价（docs/Lua渲染图_提议.md §7 S1）。
+ *
+ * ## 被测
+ *
+ * `rgl/scene/lua_graph_plan.cppm`（接口）+ `lua_graph_plan_impl.cppm`（FFI 面 / builder）。
+ * 判据分四组：
+ *  ① **正向等价**：同一份编辑（append water_out + insert compute water before tonemap +
+ *    两条 sampleRead 输入 + storageImageWrite 输出 + redirect tonemap 的场景色输入）
+ *    分别由 C++ plan 与 Lua plan 落到 `deferredRenderGraphDesc()` 的副本上 ⟹ 活动图摘要 /
+ *    附件表摘要逐位相同、diff 三段为空、两边都能过 compileRenderGraph；
+ *  ② **确定性**：同一脚本求值两次，ops 逐字段相同且落图哈希相同；
+ *  ③ **负例**：未知 usage → `invalidEdit`；未知锚点 → `applyFeaturePlan` 的
+ *    `missingAnchor`；语法错误 / `error("x")` → 消息带文件与行号；
+ *  ④ **指令预算**：`while true do end` 的 plan 返回 `invalidEdit`，进程不挂。
+ *
+ * 纯 CPU：不建 VkDevice、不启动引擎。变异红线：builder 少发一条 op、ops 顺序换了、
+ * usage 词表抄错、预算没设 ⟹ 对应组必红。
+ */
+export module test_lua_graph_plan;
+
+import rlstd;
+import render_graph;
+import render_graph_features;
+import render_graph_feature_compiler;
+import render_graph_editor_service;  // rgActiveGraphHash / rgAttachmentTableHash / rgDiffGraphs
+import lua_graph_plan;
+import vkerror;  // Error（compileRenderGraph 的 expected 失败侧）
+
+namespace RGL {
+namespace {
+
+/** 临时 Lua 档（仓库外；析构删除）。 */
+class TempLuaFile {
+  public:
+	TempLuaFile(std::string_view tag, std::string_view body)
+		: path_(std::filesystem::temp_directory_path()
+			/ ("rgl_lua_graph_" + std::string{tag} + ".lua")) {
+		std::ofstream out(path_);
+		out << body;
+	}
+	TempLuaFile(const TempLuaFile&) = delete;
+	TempLuaFile& operator=(const TempLuaFile&) = delete;
+	~TempLuaFile() {
+		std::error_code ec;
+		std::filesystem::remove(path_, ec);
+	}
+	std::string pathStr() const { return path_.string(); }
+
+  private:
+	std::filesystem::path path_;
+};
+
+/** 从 desc 现取某 pass 的场景色输入（独立于 Lua 侧实现，供 C++ plan 用）。 */
+std::string colorInputOf(const RgGraphDesc& desc, std::string_view passName) {
+	for (const auto& pass : desc.passes) {
+		if (pass.name != passName)
+			continue;
+		for (const auto& in : pass.inputs) {
+			if (in.usage != RgUsage::sampleRead)
+				continue;
+			const auto attachment = std::ranges::find_if(desc.attachments,
+				[&](const RgAttachmentDesc& a) { return a.name == in.attachment; });
+			if (attachment == desc.attachments.end())
+				continue;
+			if (attachment->kind == RgAttachmentKind::offscreen
+				|| attachment->kind == RgAttachmentKind::swapchain)
+				return in.attachment;
+		}
+	}
+	return {};
+}
+
+/** 手写 C++ 等价 plan（与下面的 Lua 脚本逐字段同形）。 */
+RgFeaturePlan cppWaterPlan(const RgGraphDesc& base) {
+	RgFeaturePlan plan;
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
+		.attachment = RgAttachmentDesc{.name = "water_out",
+			.kind = RgAttachmentKind::offscreen, .format = "rgba16_sfloat",
+			.storageImage = true}});
+	RgPassDesc water{.name = "water", .kind = RgPassKind::compute,
+		.state = "rtgi_denoise_pack"};
+	water.inputs = {
+		RgPassAttachment{.attachment = "scene_hdr", .usage = RgUsage::sampleRead},
+		RgPassAttachment{.attachment = "depth", .usage = RgUsage::sampleRead}};
+	water.outputs = {RgPassAttachment{.attachment = "water_out",
+		.usage = RgUsage::storageImageWrite}};
+	water.compute = RgComputeDesc{.workgroup = {8u, 8u, 1u},
+		.dispatch = RgComputeDispatch::imageExtent, .sizeFrom = "water_out"};
+	plan.ops.push_back(
+		RgEditOp{.kind = RgEditOpKind::insertPassBefore, .pass = std::move(water),
+			.anchor = "tonemap"});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::redirectInput,
+		.targetPass = "tonemap", .fromAttachment = colorInputOf(base, "tonemap"),
+		.toAttachment = "water_out", .usage = RgUsage::sampleRead});
+	return plan;
+}
+
+/** 与 cppWaterPlan 同一份编辑的 Lua 写法（顺序 = 调用序 = op 序）。 */
+constexpr std::string_view kWaterScript = R"lua(
+local function plan()
+  plan_append_attachment("water_out", "offscreen", "rgba16_sfloat", true)
+  plan_insert_pass_before("water", "compute", "rtgi_denoise_pack", "tonemap")
+  plan_add_input("water", "scene_hdr", "sampleRead")
+  plan_add_input("water", "depth", "sampleRead")
+  plan_add_output("water", "water_out", "storageImageWrite", "", "")
+  plan_set_compute("water", 8, 8, 1, "water_out")
+  local old = plan_color_input("tonemap")
+  plan_redirect_input("tonemap", old, "water_out", "sampleRead")
+end
+return { plan = plan }
+)lua";
+
+/** 一条 op 逐字段相同（清单 = 主接口 :model 的三枚访问器；标量字段手工列全）。 */
+void checkSameOp(const RgEditOp& a, const RgEditOp& b, size_t i) {
+	CHECK_MESSAGE(a.kind == b.kind, "op[" << i << "] kind");
+	visitAttachmentFields(a.attachment, b.attachment,
+		[&](std::string_view field, const auto& x, const auto& y) {
+			CHECK_MESSAGE(x == y, "op[" << i << "] attachment." << field);
+		});
+	visitPassFields(a.pass, b.pass,
+		[&](std::string_view field, const auto& x, const auto& y) {
+			CHECK_MESSAGE(x == y, "op[" << i << "] pass." << field);
+		});
+	REQUIRE_MESSAGE(a.pass.outputs.size() == b.pass.outputs.size(),
+		"op[" << i << "] outputs size");
+	for (size_t j = 0; j < a.pass.outputs.size(); ++j)
+		visitPassAttachmentFields(a.pass.outputs[j], b.pass.outputs[j],
+			[&](std::string_view field, const auto& x, const auto& y) {
+				CHECK_MESSAGE(x == y, "op[" << i << "] outputs[" << j << "]." << field);
+			});
+	REQUIRE_MESSAGE(a.pass.inputs.size() == b.pass.inputs.size(),
+		"op[" << i << "] inputs size");
+	for (size_t j = 0; j < a.pass.inputs.size(); ++j)
+		visitPassAttachmentFields(a.pass.inputs[j], b.pass.inputs[j],
+			[&](std::string_view field, const auto& x, const auto& y) {
+				CHECK_MESSAGE(x == y, "op[" << i << "] inputs[" << j << "]." << field);
+			});
+	CHECK_MESSAGE(a.anchor == b.anchor, "op[" << i << "] anchor");
+	CHECK_MESSAGE(a.targetPass == b.targetPass, "op[" << i << "] targetPass");
+	CHECK_MESSAGE(a.fromAttachment == b.fromAttachment, "op[" << i << "] fromAttachment");
+	CHECK_MESSAGE(a.toAttachment == b.toAttachment, "op[" << i << "] toAttachment");
+	CHECK_MESSAGE(a.usage == b.usage, "op[" << i << "] usage");
+}
+
+/** diff 三段 + 名字增删 + 两枚摘要全部无差异。 */
+void checkNoDiff(const RgGraphDiff& diff) {
+	CHECK(diff.appearedPasses.empty());
+	CHECK(diff.disappearedPasses.empty());
+	CHECK(diff.appearedAttachments.empty());
+	CHECK(diff.disappearedAttachments.empty());
+	CHECK(diff.redirectChanges.empty());
+	CHECK(diff.storeOpChanges.empty());
+	CHECK(diff.reservedChanges.empty());
+	CHECK(diff.activeGraphHashBefore == diff.activeGraphHashAfter);
+	CHECK(diff.attachmentTableHashBefore == diff.attachmentTableHashAfter);
+}
+
+}  // namespace
+
+TEST_CASE("S1 Lua graph plan：显式 builder 与手写 C++ plan 落图逐位等价") {
+	const RgGraphDesc base = deferredRenderGraphDesc();
+	TempLuaFile script{"water", kWaterScript};
+	LuaGraphPlanHost host;
+	std::string error;
+	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+
+	auto cppGraph = base;
+	CHECK_FALSE(applyFeaturePlan(cppGraph, cppWaterPlan(base)).refused());
+
+	const RgFeaturePlan luaPlan = host.evaluate(base, RgPlanInput{}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	CHECK_FALSE(luaPlan.refusal.refused());
+	auto luaGraph = base;
+	CHECK_FALSE(applyFeaturePlan(luaGraph, luaPlan).refused());
+
+	// 逐位：图摘要 / 附件表摘要 / diff 三段。
+	CHECK(rgActiveGraphHash(cppGraph) == rgActiveGraphHash(luaGraph));
+	CHECK(rgAttachmentTableHash(cppGraph) == rgAttachmentTableHash(luaGraph));
+	checkNoDiff(rgDiffGraphs(cppGraph, luaGraph, "s", "s"));
+	// 与 base 相比确实改了图（防止"两边都没落"也判绿）。
+	CHECK(rgActiveGraphHash(cppGraph) != rgActiveGraphHash(base));
+
+	const auto cppCompiled = compileRenderGraph(cppGraph);
+	const auto luaCompiled = compileRenderGraph(luaGraph);
+	const std::string cppError = cppCompiled ? std::string{} : cppCompiled.error().message;
+	const std::string luaError = luaCompiled ? std::string{} : luaCompiled.error().message;
+	CHECK_MESSAGE(cppCompiled.has_value(), cppError);
+	CHECK_MESSAGE(luaCompiled.has_value(), luaError);
+}
+
+TEST_CASE("S1 Lua graph plan：同一脚本两次求值 ops 逐字段相同、落图哈希相同") {
+	const RgGraphDesc base = deferredRenderGraphDesc();
+	TempLuaFile script{"determinism", kWaterScript};
+	LuaGraphPlanHost host;
+	std::string error;
+	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+
+	const RgFeaturePlan first = host.evaluate(base, RgPlanInput{}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	const RgFeaturePlan second = host.evaluate(base, RgPlanInput{}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	CHECK_FALSE(first.refusal.refused());
+	CHECK_FALSE(second.refusal.refused());
+	// 固定序：附件 → pass → 改道（三条）。
+	REQUIRE(first.ops.size() == 3);
+	REQUIRE(second.ops.size() == first.ops.size());
+	for (size_t i = 0; i < first.ops.size(); ++i)
+		checkSameOp(first.ops[i], second.ops[i], i);
+
+	auto a = base;
+	auto b = base;
+	CHECK_FALSE(applyFeaturePlan(a, first).refused());
+	CHECK_FALSE(applyFeaturePlan(b, second).refused());
+	CHECK(rgActiveGraphHash(a) == rgActiveGraphHash(b));
+	CHECK(rgAttachmentTableHash(a) == rgAttachmentTableHash(b));
+}
+
+TEST_CASE("S1 Lua graph plan：未知 usage 串 = invalidEdit 结构化拒绝") {
+	const RgGraphDesc base = deferredRenderGraphDesc();
+	TempLuaFile script{"bad_usage", R"lua(
+local function plan()
+  plan_insert_pass_before("bad", "compute", "rtgi_denoise_pack", "tonemap")
+  plan_add_input("bad", "scene_hdr", "notAUsage")
+end
+return { plan = plan }
+)lua"};
+	LuaGraphPlanHost host;
+	std::string error;
+	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	const RgFeaturePlan plan = host.evaluate(base, RgPlanInput{}, error);
+	CHECK(plan.refusal.code == RgRefusalCode::invalidEdit);
+	CHECK(plan.refusal.message.find("notAUsage") != std::string::npos);
+	auto graph = base;
+	CHECK(applyFeaturePlan(graph, plan).code == RgRefusalCode::invalidEdit);
+}
+
+TEST_CASE("S1 Lua graph plan：未知锚点由 applyFeaturePlan 以 missingAnchor 拒绝") {
+	const RgGraphDesc base = deferredRenderGraphDesc();
+	TempLuaFile script{"bad_anchor", R"lua(
+local function plan()
+  plan_insert_pass_before("orphan", "compute", "rtgi_denoise_pack", "no_such_anchor")
+  plan_add_input("orphan", "scene_hdr", "sampleRead")
+end
+return { plan = plan }
+)lua"};
+	LuaGraphPlanHost host;
+	std::string error;
+	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	const RgFeaturePlan plan = host.evaluate(base, RgPlanInput{}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	CHECK_FALSE(plan.refusal.refused());
+	auto graph = base;
+	CHECK(applyFeaturePlan(graph, plan).code == RgRefusalCode::missingAnchor);
+}
+
+TEST_CASE("S1 Lua graph plan：语法错误 / error() 的消息带文件与行号") {
+	{
+		TempLuaFile script{"syntax", "local function plan( end\nreturn { plan = plan }\n"};
+		LuaGraphPlanHost host;
+		std::string error;
+		CHECK_FALSE(host.load(script.pathStr(), error));
+		CHECK(error.find(script.pathStr()) != std::string::npos);
+	}
+	{
+		TempLuaFile script{"runtime_error", R"lua(
+local function plan()
+  error("boom")
+end
+return { plan = plan }
+)lua"};
+		LuaGraphPlanHost host;
+		std::string error;
+		REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+		const RgFeaturePlan plan = host.evaluate(deferredRenderGraphDesc(), RgPlanInput{}, error);
+		CHECK(error.find("boom") != std::string::npos);
+		CHECK(error.find(script.pathStr()) != std::string::npos);
+		CHECK(error.find(":2:") != std::string::npos);  // 0-based 行号：error 在第 3 行 = 2
+		CHECK(plan.refusal.code == RgRefusalCode::invalidEdit);
+	}
+}
+
+TEST_CASE("S1 Lua graph plan：死循环 plan 被指令预算拦下，进程不挂") {
+	TempLuaFile script{"budget", R"lua(
+local function plan()
+  while true do end
+end
+return { plan = plan }
+)lua"};
+	LuaGraphPlanHost host;
+	std::string error;
+	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	const RgFeaturePlan plan = host.evaluate(deferredRenderGraphDesc(), RgPlanInput{}, error);
+	CHECK_FALSE(error.empty());
+	CHECK(error.find("budget") != std::string::npos);
+	CHECK(plan.refusal.code == RgRefusalCode::invalidEdit);
+}
+
+}  // namespace RGL

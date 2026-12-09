@@ -580,6 +580,19 @@ export void fillWetParams(FrameDrawList& out, const WetTuning& tuning,
 	const glm::dvec3& origin, const glm::dvec3& anchor);
 
 /**
+ * 每帧填水面 v0 参数区（scene data 尾区 `kSceneDataWaterOffset`，binding 53 的
+ * `WaterParamsBlock` 六个 vec4）。定义在 render_list_impl（partition impl unit）。
+ * 导出为**可测接缝**（fillWetParams 同款先例）：回归断言 = 写入侧字段与 `WaterTuning`
+ * 逐字段一致；上游配置往返 = tests/test_scene_config 的 water 块用例。
+ *
+ * @param out    出参：本帧 draw list（写 sceneData.waterView/.../waterReflection）
+ * @param tuning 本帧水面参数（registry ctx，启动期由 RuntimeConfig 拷入；CPU 侧不 clamp）
+ * @param origin 本帧渲染原点（水位减法用；是参数不是全局，纪律同 fillWetParams）
+ */
+export void fillWaterParams(FrameDrawList& out, const WaterTuning& tuning,
+	const glm::dvec3& origin);
+
+/**
  * RTGI 探针网格参数（scene data 尾区 `kSceneDataRtgiOffset`，3×vec4，light.frag 的 GI 项）。
  *
  * 口径：`rtgiGrid = (consume, resX, resY, resZ)`；`rtgiOrigin = aabbMin − origin`（**渲染

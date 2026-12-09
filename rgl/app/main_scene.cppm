@@ -51,6 +51,7 @@ import rtgi_restir;    // ReSTIR GI 生产段（门 `rtgi.realtime`）：RtgiRes
                        // Spatial / Resolve
 import compute_registry;  // 同上：ComputeRegistry（节点体的登记处）
 import meshlet_cull_body;  // S4b-3b：图首 meshlet_cull 的 bodyOwned 节点体
+import water_pass;         // 水面 v0：屏幕空间 compute 节点体（门 water.enabled）
 import meshlet_cull_service;  // S4b-3b：节点体借用的剔除服务（所有权在装配层）
 import pass_vocabulary;   // S4b-3b：kMeshletCullState（compute 档 state = 注册表条目名）
 import offgraph_sync;     // OffGraphSync（图外同步发射账，本函数造、Renderer 用）
@@ -393,7 +394,7 @@ void addAoChannelEntry(ShaderRegistry& pipelines, uint32_t depthSlot, uint32_t s
 void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	SamplerLibrary& samplers, RenderTargetCache& rtCache, ShaderRegistry& pipelines,
 	bool taaDecorated, [[maybe_unused]] bool velocityDecorated, bool fsrUsable = false,
-	bool aoApplyDecorated = false, bool ssrDecorated = false,
+	bool aoApplyDecorated = false, bool ssrDecorated = false, bool waterDecorated = false,
 	const std::optional<std::array<uint32_t, 5>>& gbSlots = {},
 	std::optional<uint32_t> rtaoTlasSlot = {}) {
 	const auto hdrSlot = orThrow(ensureSceneHdrSlot(rtCache, swapchain), "scene_hdr RT 创建失败");
@@ -443,6 +444,12 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	// S4.5：ao_applied 槽也常驻（变体条目要绑它）；基础图仍按实际装饰档选色链终点。
 	const uint32_t aoAppliedSlot = orThrow(ensureAoAppliedSlot(rtCache, swapchain),
 		"ao_applied RT 创建失败");
+	// 水面 v0：water_out 的 sampled 槽（与 WaterPass 构造期 ensure 同一份 RT）。v0 plan 与
+	// TAA/SSR/ao_apply 互斥，所以它一旦在图上就是色链终点；仍按顺序覆盖写法保持与上面同形。
+	std::optional<uint32_t> waterColorSlot;
+	if (waterDecorated)
+		waterColorSlot = orThrow(ensureWaterOutSlot(rtCache, swapchain.getRenderExtent()),
+			"water_out RT 创建失败").sampled;
 	uint32_t graphColorSlot = hdrSlot;
 	if (ssrDecorated && ssrSlot)
 		graphColorSlot = *ssrSlot;
@@ -450,6 +457,8 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 		graphColorSlot = taaSlots[0];
 	if (aoApplyDecorated)
 		graphColorSlot = aoAppliedSlot;
+	if (waterColorSlot)
+		graphColorSlot = *waterColorSlot;
 	const uint32_t colorSlot = fsrUsable
 		? orThrow(resources.ensureFsrSampleSlot(), "FSR 输出采样槽领取失败") : graphColorSlot;
 	// 基础 tonemap = 旧路径（FSR 或实际末级色链）；变体条目各自绑固定色链终点。
@@ -462,6 +471,9 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 		samplers.ensureShared(), "tonemap_taa");
 	[[maybe_unused]] auto tonemapAoIdx = pipelines.addTonemapEntry(aoAppliedSlot, aoSlot,
 		samplers.ensureShared(), "tonemap_ao");
+	if (waterColorSlot)
+		[[maybe_unused]] auto tonemapWaterIdx = pipelines.addTonemapEntry(*waterColorSlot, aoSlot,
+			samplers.ensureShared(), "tonemap_water");
 	// 批 15.1 前半：SSR 专用 pass 的条目。批 15.3B 拆成 **trace + apply 两条目**（图上
 	// 也是两个 pass）。色输入**恒为 scene_hdr**——ssr plan 排在 velocity/taa/
 	// ao_apply 之前（目录 `after` 申报 + `checkAdoptionOrder` 拦住错序），两 pass 读的本帧成片
@@ -828,7 +840,8 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 批 14.5 第四批：抖动解耦（判据与"为什么在装配层算相位数"见 wireFsrJitter）
 	wireFsrJitter(registry, swapchain, fsrUsable, fsrJitter);
 	assembleHdrAoChain(swapchain, resources, samplers, rtCache, pipelines, taaDecorated,
-		velocityDecorated, fsrUsable, aoApplyDecorated, ssrDecorated, gbSlots, rtaoTlasSlot);
+		velocityDecorated, fsrUsable, aoApplyDecorated, ssrDecorated, graphResult.waterDecorated,
+		gbSlots, rtaoTlasSlot);
 
 	// Phase 7b：DGC 命令生成（NVIDIA 路 / RADV 静态路 / CPU 读回重放）的选路与构造，
 	// 含那条启动期选路日志。拆出去的判据 = 失效形态不同轴（选错路 vs 装配时序错），
@@ -903,6 +916,13 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// GI 的时域语义，与本函数的后端装配顺序不同轴；门关 = 注册表里那条链缺席，图里也没有对应 pass）。
 	registerDiChain(*computeRegistryRaw, device, resources, rtCache, sceneData,
 		swapchain, diBake, gbSlots, graphResult.rtgiDiDecorated, diMode.pairwise, diMode.raytraced);
+	// 水面 v0（2026-12-09）：门 = WaterTuning.enabled（创建期）。门关 = 不注册 body、不领
+	// water_out RT、不建 shader object ⟹ 图里也没有 water pass（planWater 只在特性生效时落图）。
+	// 门开时 body 构造期自己 ensure water_out 双槽并烘 compute mapping；scene_hdr 槽由
+	// assembleHdrAoChain 先领（缺失 = 构造期点名）。
+	if (graphResult.waterDecorated)
+		computeRegistryRaw->add(std::make_unique<WaterPass>(device, resources, rtCache, sceneData,
+			swapchain.getRenderExtent(), true), std::string{kWaterState});
 	// §P3a1/P3a2a：AS 资源名注册已上移到 main:impl 的 compileGraphOrThrow 之前（图编译先于本函数，
 	// 而注册是它的拒绝面前提；注册表进程级、幂等）。本函数只消费已注册的名字。
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。

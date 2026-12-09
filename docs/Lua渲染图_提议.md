@@ -91,7 +91,11 @@ catalog、能力、residency、拓扑排序仍在 C++。Lua plan 与 C++ plan �
 ### 4.1 `lua_cpp` 已经有的
 
 - `Extern` 自由函数 + 宿主 context（context 不进脚本签名）；
-- 实参白名单：`bool / int64_t / double / string_view / LuaValue / LuaTable / LuaFunction`；
+- extern 实参白名单（代码事实，`lua.ffi.cppm` 的 `supported_impl`）：`bool / int64_t /
+  double / string_view`、已注册 enum、≤16B 平凡聚合（>16B 走 `Boxed`）、
+  `Borrowed/Owned/Shared`、`Result<T,E>`；`LuaValue / LuaTable / LuaFunction` **不是**
+  extern 实参，它们只出现在 `State::call` 的宿主→Lua 调用通道。表不跨界是设计约束，
+  不是性能取舍；
 - `Result<T,E>` → Lua `(nil, code)`；错误永远走返回值；
 - 聚合值通道：≤16B 平凡聚合走 `Aggregate`，>16B 走 `Boxed`；借用有 epoch 防护；
 - `apigen.py`：libclang 从 AST 取字段名/顺序/参数名；运行时注册表 `--dump-contract`
@@ -99,11 +103,13 @@ catalog、能力、residency、拓扑排序仍在 C++。Lua plan 与 C++ plan �
 
 ### 4.2 不建议做的
 
-- 不要把 `rgl/**.cppm` 的整棵 AST 自动绑出去：C++20 modules 的 `export` 子树对
-  libclang 游标遍历不友好（lua_cpp ADR-0015 已记录这个坑），模板/重载/所有权策略
-  也不是工具能猜的。
+- 不要把 `rgl/**.cppm` 的整棵 AST 自动绑出去：`sig_dump` 只接受单个 `.hpp`，参数只有
+  `-I/-std/-D`，没有 `-fmodule-file`/`-fmodule-map-file`（`sig_dump.cpp` 的入口），对含
+  `import` 的 `.cppm` 不能解析；模板/重载/所有权策略也不是工具能猜的。（原稿曾把这条
+  记到 lua_cpp ADR-0015 名下，ADR 里没有这条记录，已按代码现状改写。）
 - 不要自动绑 `std::string` / `std::vector` 之类非平凡成员的所有权；图描述里用
-  builder 函数逐项传入（名字/枚举/标量），或继续用 `LuaTable` 数据档。
+  builder 函数逐项传入（名字/枚举/标量）。`LuaTable` 只用于配置层的数据档解析，
+  不能作为 extern 实参传给 builder。
 - 不要自动生成“引擎类方法绑定”。先做**自由函数 + 值类型 + 枚举**，够用且可审查。
 
 ### 4.3 建议的图 ABI
@@ -112,14 +118,16 @@ catalog、能力、residency、拓扑排序仍在 C++。Lua plan 与 C++ plan �
 
 - 枚举：`RgAttachmentKind`、`RgUsage`、`RgPassKind`、`RgLoadOp`、`RgStoreOp`、
   `RgEditOpKind`（短名 + `/// @lua` 改名）。
-- 值聚合：`RgAttachmentDesc` / `RgPassAttachment` / `RgPassDesc` / `RgEditOp` 的
-  **POD 视图**（或直接复用可平凡拷贝的字段）。
-- 自由函数：`graph_new` / `graph_add_attachment` / `graph_pass` / `graph_op` /
-  `graph_desc` / `plan_refuse` / `plan_ops`，全部返回 `Result<T,E>`。
-- 句柄：`graph` 用宿主侧 id（`uint64_t`）+ 一张进程内 builder 表；不要让 Lua 持有
-  C++ 指针。builder 生命周期 = 脚本一次调用；`graph_desc` 后释放。
+- **不要**给 `RgEditOp` / `RgPassDesc` / `RgAttachmentDesc` 做 POD 视图：它们含
+  `std::string` / `std::vector` / `std::optional`，不是平凡类型，不能跨 FFI；名字只能
+  作为函数实参的 `string_view` 传入。
+- 宿主侧 builder：`Borrowable<GraphPlan>` 对象 + `Method` 方法（`plan:new_pass` /
+  `pass:output` / `plan:insert_before` / `plan:redirect_input` / `plan:refuse`），
+  C++ 按调用序累积 `RgFeaturePlan`。每次方法调用只收标量/枚举/`string_view`。
+- 句柄生命周期 = **一次 plan 调用**：借用句柄由 lua_cpp 的 epoch 管；plan 结束即失效，
+  不支持跨调用保存。这样不需要进程内 id 表，也不会把 C++ 指针交给 Lua。
 
-这样 `apigen` 只处理”字段名/顺序/参数名”，所有权和策略仍由手写 builder 决定。
+这样 `apigen` 只处理类型注册/stub 的类型与参数名，所有权和策略仍由手写 builder 决定。
 
 ### 4.4 自动绑定的实验问题
 
@@ -163,14 +171,20 @@ catalog、能力、residency、拓扑排序仍在 C++。Lua plan 与 C++ plan �
 | 步 | 做什么 | 判据 |
 |---|---|---|
 | S0 | 读 `lua_cpp` 的 `apigen`/`sig_dump`/FFI 手册；确认 libclang 版本与模块 AST 限制 | 文档结论 + 已知限制清单，不改代码 |
-| S1 | 手写窄 ABI + builder，让 Lua 构造一个 2-pass 图；C++ 编译 | 与 C++ 等价 desc 的 `CompiledRenderGraph` 哈希/附件表逐位相同；拒绝用例有结构化错误 |
+| S1 | 手写窄 ABI + builder，让 Lua 构造一个 2-pass 图；C++ 编译 | ✅ **已完成（2026-12-09）**：`lua_graph_plan` + `test_lua_graph_plan`（6 用例 / 181 断言；预算负例真的被拦）；与 C++ plan 的图/附件表摘要逐位相同、diff 三段为空、两边都能 compile |
 | S2 | 用 `apigen` 从窄头文件生成类型表/stub；与 S1 手写版对拍 | `apigen check` 绿；改头文件不改生成物红；参数名/arity 对账 |
 | S3 | 用 Lua builder 复现内建 deferred 图 | 图哈希/附件数/pass 顺序/锚与 C++ desc 一致；截图锚不变或按规程重立 |
 | S4 | 把一条简单特性（velocity 或 ao_apply）的 plan 写成 Lua | 与 C++ plan 的 ops 等价；refusal 码/锚点一致；`applyFeaturePlan` 路径不分叉 |
 | S5 | ReSTIR/DI ops 化后，Lua plan 重写其中一条链 | 前置已完成（T2，2026-12-09）；**S5 可开工但未做**。判据：与 C++ plan 的 ops 等价、画质/锚不变 |
 
-读数口径：Lua 装载时间、单次 FFI 调用耗时（lua_cpp 实测约 170 ns/次）、生成代码行数、
-编译时间、错误消息可读性、`just lua-stub-check` 是否稳定。没有读数就不进生产路径。
+读数口径：Lua 装载时间、单次 FFI 调用耗时（lua_cpp 手册实测 lua→cpp ≈ 92 ns/次，会漂
+±20%，不进判据；170 ns 是旧口径，已废弃）、生成代码行数、编译时间、错误消息可读性、
+`just lua-stub-check` 是否稳定。没有读数就不进生产路径。
+
+> **W2 现状（2026-12-09）**：water 的生产 plan 仍是 C++；Lua 版已在 S1 测试里复现同一形状。
+> 切生产前必须先解决 `RgFeaturePlanFn` 没有 context 的问题（裸函数指针）——要么把契约改成
+> `{fn, void*}` / `std::function`，要么给装配层加一张按 feature id 查的 Lua 宿主表。
+> 这是 W2b，不与 W1 的图/参数接线混在一刀里。
 
 ## 8. 非目标
 
@@ -192,6 +206,10 @@ catalog、能力、residency、拓扑排序仍在 C++。Lua plan 与 C++ plan �
 4. Lua plan 的源位置/错误行号怎么进 `RgRefusal`？
 5. 热重载：图编辑在安全点重编译，资源槽/历史怎么办？先不做，但要在提议里留空位。
 6. 自动生成物进不进仓？建议进仓 + `check` 闸，和 `apigen` 现有口径一致。
+
+> 调研结论（2026-12-09）：Q2 已定 = 句柄只在一次 plan 调用内有效；Q3 已定 = builder
+> 逐项传入，`LuaTable` 只用于配置层；Q4 现状 = 宿主函数抛错不带位置，需 `xpcall` +
+> traceback 事后取，仍是缺口；Q5 推迟；Q6 进仓 + check。Q1 仍是 owner 决策。
 
 ## 10. 文件与命令（实验时用）
 

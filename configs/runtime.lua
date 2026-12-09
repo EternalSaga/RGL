@@ -181,6 +181,31 @@ return {
                                     -- 🔴 判定 = **场景半径比例**（无量纲）⟹ 世界 ×100 时不动
     },
 
+    -- ── 水面 v0（2026-12-09 拍板；**默认关**）──
+    -- 屏幕空间 compute 水：不建水面网格；从 depth 还原世界坐标，视线与水位平面求交，
+    -- 只有交点落在相机与场景表面之间时才着色。`enabled` 是**创建期门**（关 = 图里根本
+    -- 没有 water pass、不领 water_out RT，结构性逐位不变）；其余是每帧参数。
+    -- 默认值唯一真相源 = C++ 的 WaterTuning 成员初始化器（rgl/runtime_config.cppm）；
+    -- 本文件不写 fallback 常量，缺块/缺键 = 直接用那份默认值。
+    -- 消费者 = water.comp.slang（binding 33 的 WaterParamsBlock；scene data 尾区子范围）。
+    water = {
+        enabled = false,            -- 创建期门；水档/程序化场景显式开
+        level = 0.35,               -- 世界空间水位 Y（渲染原点相对量由 fillWaterParams 处理）
+        wave_scale = 1.6,           -- 程序化波纹尺度（弧度 / 世界单位）
+        wave_speed = 1.2,           -- 程序化波纹速度（弧度 / 秒）
+        normal_strength = 0.18,     -- 法线扰动强度
+        refraction = 0.004,         -- 屏幕空间折射 UV 强度（0 = 关，逐位旁路）
+        absorption_distance = 1.0,  -- 吸收距离系数（× 水下距离）
+        absorption_color = { 0.45, 0.20, 0.10 },  -- 吸收系数（线性 HDR）
+        shallow_color = { 0.10, 0.35, 0.38 },     -- 浅水色（线性 HDR）
+        deep_color = { 0.02, 0.07, 0.12 },        -- 深水色（线性 HDR）
+        reflection_color = { 0.55, 0.70, 0.85 },  -- 反射近似色（线性 HDR）
+        f0 = 0.02,                  -- Fresnel 端点
+        depth_scale = 3.0,          -- 浅→深水色混合距离（米）
+        foam_depth = 0.15,          -- 岸线泡沫深度阈值（0 = 关）
+        foam_strength = 0.35,       -- 岸线泡沫强度（0 = 关）
+    },
+
     -- ── ★0-b1 簇化渲染路径（meshlet 产物）资源门，🔴 **★18-C 起默认开** ──
     -- 🔴 **资源门 ≠ 块内各键的总门**（拍板 A(a) 的语义本体）：本键决定簇条目烘不烘、4 段簇 buffer
     --    与描述符槽在不在；生效前置**不含**它的只有 `mode = "overlay"` 档一枚（它的宿主是叠加段自己，

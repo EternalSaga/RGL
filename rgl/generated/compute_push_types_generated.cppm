@@ -431,6 +431,17 @@ namespace RGL {
     static_assert(offsetof(RtgiUpsamplePush, pad1) == 24, "Field RtgiUpsamplePush.pad1 offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiUpsamplePush, pad2) == 28, "Field RtgiUpsamplePush.pad2 offset does not match shader reflection (scalar layout drift!)");
 
+    export struct WaterPush {
+        uint32_t width;
+        uint32_t height;
+        float time;
+        float pad;
+    };
+    static_assert(sizeof(WaterPush) == 16, "Size of C++ struct WaterPush does not match shader reflection!");
+    static_assert(offsetof(WaterPush, height) == 4, "Field WaterPush.height offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(WaterPush, time) == 8, "Field WaterPush.time offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(WaterPush, pad) == 12, "Field WaterPush.pad offset does not match shader reflection (scalar layout drift!)");
+
 
 
 

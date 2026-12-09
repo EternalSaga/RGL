@@ -8,6 +8,7 @@ import :plans_rtgi;     // S3a：RTGI 桥（planRtgiTrace）按职责另住一�
 import :plans_picking;  // S1b：诊断 picking（与链上简单特性失效形态不同轴，§7 T8 起同批由 compileFeatures 落图）
 import :plans_highlight;  // T9a/T9b：诊断 highlight（带申报原值的 storeOp 补丁；§7 T9b 起由 compileFeatures 落图）
 import :plans_meshlet;  // S4b-3b：图首 buffer-only compute pass（与图形 pass 的布局链职责不同轴）
+import :plans_water;    // 水面 v0：tonemap 前插 screen-space compute pass（v0 与后处理链互斥）
 import rlstd;
 import render_graph;
 import render_graph_features;
@@ -445,6 +446,8 @@ RgFeaturePlanFn featurePlanFunction(std::string_view featureId) {
 		return planDiagnosticsHighlight;  // T9b：同门，次序由目录 after/before 承担
 	if (featureId == "meshlet_cull")
 		return planMeshletCull;  // S4b-3b：图首 bodyOwned compute pass
+	if (featureId == "water")
+		return planWater;  // 水面 v0：tonemap 前插 compute pass（v0 要求场景色输入 = scene_hdr）
 	// shadow.* 永远没有 plan（行为性档）。
 	return nullptr;
 }

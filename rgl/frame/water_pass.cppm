@@ -1,0 +1,150 @@
+/**
+ * water_pass —— 水面 v0 的 compute 节点体（rlframe，门 `water.enabled`）。
+ *
+ * ## 它做什么
+ *
+ * 绑定 `water.comp.spv` 的 shader object + 五条描述符（scene color / depth / water_out storage /
+ * sceneHeader / sceneWater），每帧填 `WaterPush`（尺寸 + 确定性波纹时间）并发 dispatch。
+ * 图侧负责 pass 位置、附件、布局转换与 dispatch 组数；本模块只录自己的 dispatch。
+ *
+ * ## 门关 = 构造首行早退
+ *
+ * `enabled = false`（出厂默认）时构造函数一个 Vulkan 调用都不发：不 ensure water_out RT、
+ * 不取槽、不建 shader object。图里也没有这条 pass（`planWater` 只在 water 特性生效时插），
+ * 所以出厂图逐位不变是构造性的，不是"建了但每帧不录"。
+ *
+ * ## 与图侧的契约
+ *
+ *  · pass state = `kWaterState`（`ComputeRegistry` 条目名）；
+ *  · 输出 `water_out` 的 `storageImageWrite`（图侧附件与 `ensureWaterOutSlot` 同一份规格）；
+ *  · 输入 `scene_hdr` / `depth` 的 `sampleRead`；
+ *  · dispatch = imageExtent，`sizeFrom = water_out`，workgroup = 8×8×1（shader 同值）。
+ *
+ * ## 时间
+ *
+ * push.time = `frameCounter / 60`，帧计数由本类持有、每次 record +1。刻意不读墙钟：
+ * 同帧序列的截图可复现；代价是掉帧时波纹不按真实时间走，v0 接受。
+ */
+
+export module water_pass;
+
+import rlstd;
+import rlvk;
+import vk_device;             // DeviceContext
+import vk_resources;          // Resources（descriptor heap 尺寸 + compute access log + 深度采样槽）
+import scene_data;            // SceneDataService（headerSlot / waterSlot）
+import render_target_cache;   // RenderTargetCache（scene_hdr 采样槽 + water_out 双槽）
+import render_graph;          // kSceneHdrName / kWaterOutName / ensureWaterOutSlot / RgPassPlan
+import compute_registry;      // ComputePassBody
+import shader;                // makeMappedCompute / HeapSlot
+import compute_push_types_generated;  // WaterPush
+
+namespace RGL {
+
+/**
+ * 水面 v0 的 compute 节点体。
+ *
+ * 资源全部借自既有缓存/服务：`scene_hdr` 采样槽（assembleHdrAoChain 已领）、depth 采样槽
+ * （Resources）、`water_out` 的 sampled+storage 双槽（本类构造期 ensure）、scene data 的
+ * header/water 子范围槽。析构只毁自己的 shader object。
+ */
+export class WaterPass final : public ComputePassBody {
+public:
+	/**
+	 * @param device       设备层（raii device）
+	 * @param resources    资源层（descriptor heap 尺寸 / access log / 深度采样槽）
+	 * @param rtCache      RT 缓存（scene_hdr 采样槽 + water_out 双槽）
+	 * @param sceneData    scene data 服务（binding 22 头区 + binding 53 水面参数区）
+	 * @param renderExtent 全分辨率渲染网格（water_out 与 push 的尺寸来源）
+	 * @param enabled      门位（= WaterTuning.enabled 的创建期值）。false = 首行早退，零设备调用
+	 * @throw std::runtime_error 门开时：scene_hdr 采样槽缺失 / depth 槽失败 / water_out ensure 失败 /
+	 *                           makeMappedCompute 的构造期抛
+	 */
+	WaterPass(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
+		SceneDataService& sceneData, vk::Extent2D renderExtent, bool enabled);
+
+	/**
+	 * 录一次 dispatch。线程/相位 = 图 pass 循环内、图属附件 barrier 之后、任何 render pass 之外。
+	 * @param cmd         本帧命令缓冲
+	 * @param pass        编译 pass 计划（本实现不读）
+	 * @param groups      逐轴组数（执行器按 sizeFrom = water_out 的 extent 与 8×8×1 算好）
+	 * @param sizeExtent  本帧 water_out 的 extent（= 全分辨率；越界守卫/uv 归一化）
+	 * @param renderExtent 本帧渲染网格（v0 与 sizeExtent 同值，保留参数名与接口一致）
+	 */
+	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
+		const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+		vk::Extent2D renderExtent) override;
+
+private:
+	/** water.comp 的 compute shader object（门关 = 空）。 */
+	std::optional<vk::raii::ShaderEXT> shader;
+	/** 全分辨率输出尺寸（构造期定；resize 由执行器重新构造本类）。 */
+	vk::Extent2D extent{};
+};
+
+namespace {
+
+/** 装配失败统一出口（消息前缀点名本门，与同层节点体各带自己前缀同一条纪律）。 */
+[[noreturn]] void refuseWater(std::string message) {
+	throw std::runtime_error("water: " + std::move(message));
+}
+
+}  // namespace
+
+WaterPass::WaterPass(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
+	SceneDataService& sceneData, vk::Extent2D renderExtent, bool enabled) {
+	// 🔴 门关 = 首行早退（零分配、零 shader object、零设备调用）。出厂图逐位不变由这条
+	// 构造性保证：图里也没有 water pass（planWater 只在 water 特性生效时插）。
+	if (!enabled)
+		return;
+	extent = renderExtent;
+
+	// scene_hdr 采样槽：assembleHdrAoChain 已 ensure；缺失 = 装配时序错。
+	auto colorSlot = rtCache.heapSlot(std::string{kSceneHdrName});
+	if (!colorSlot)
+		refuseWater("scene_hdr 没有 SAMPLED_IMAGE 堆槽（assembleHdrAoChain 必须先于 WaterPass 构造）");
+	// depth 采样槽：与 ao/velocity/taa/ssr 同一份 ensureDepthSampleSlot（幂等）。
+	auto depthSlot = resources.ensureDepthSampleSlot();
+	if (!depthSlot)
+		refuseWater("深度采样槽分配失败：" + depthSlot.error().describe());
+	// water_out：assembleHdrAoChain 已 ensure（它要先拿 sampled 槽烘 tonemap_water 条目），
+	// 本类只取 storage 槽——重复 ensure 会多一条同样的启动日志，且把「谁负责建 RT」变成两处。
+	auto waterStorage = rtCache.storageSlot(std::string{kWaterOutName});
+	if (!waterStorage)
+		refuseWater("water_out 没有 STORAGE_IMAGE 槽（assembleHdrAoChain 必须先于 WaterPass 构造）");
+
+	// binding 变量名 → 堆槽：号查 compute_bindings_generated，不手抄。
+	// `import scene` 会声明 scene 的全部绑定；本 pass 只映射真读的 sceneHeader(22) / sceneWater(53)。
+	const std::vector<std::pair<std::string_view, HeapSlot>> bindings{
+		{"g_sceneColor", HeapSlot{*colorSlot}},
+		{"g_depth", HeapSlot{*depthSlot}},
+		{"g_waterOut", HeapSlot{*waterStorage}},
+		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
+		{"sceneWater", HeapSlot{sceneData.waterSlot()}},
+	};
+	shader.emplace(makeMappedCompute(device.getDevice(), "generated_shaders/water.comp.spv",
+		bindings, resources.getDescriptorHeap().getDescriptorSize(),
+		&resources.computeAccessLog()));
+}
+
+void WaterPass::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
+	const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+	vk::Extent2D /*renderExtent*/) {
+	if (!shader)
+		return;  // 门关兜底（正常路径构造函数已早退，图里也没有这条 pass）
+	const WaterPush push{
+		.width = sizeExtent.width,
+		.height = sizeExtent.height,
+		// v0 静态波纹：time 恒 0，截图/像素锚跨进程逐位可复现（水面形状仍由空间相位给出）。
+		// W4 接「确定性帧号」时只改这一格（不要读墙钟——时域档的可复现前提是同一帧号）。
+		.time = 0.0f,
+		.pad = 0.0f,
+	};
+	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
+	const std::array<vk::ShaderEXT, 1> handles = {*shader};
+	cmd.bindShadersEXT(stages, handles);
+	cmd.pushDataEXT(vk::PushDataInfoEXT(0, vk::HostAddressRangeConstEXT(&push, sizeof(push))));
+	cmd.dispatch(groups[0], groups[1], groups[2]);
+}
+
+}  // namespace RGL

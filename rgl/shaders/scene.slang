@@ -659,6 +659,34 @@ float4 readWetSpatial()
     return sceneWet.spatial;
 }
 
+// ── 水面 v0 参数区（binding 53，scene data 尾区）──
+//
+// 载体 = scene data 单 buffer 的 water 子区（C++ 侧 kSceneDataWaterOffset 子范围描述符）。
+// 水面 v0 是**屏幕空间 compute**：从 depth 还原世界坐标，视线与水位平面求交，只有交点落在
+// 相机与场景表面之间时才着色；不建水面网格。参数由 `WaterTuning`（rlbase）每帧填充，
+// shader 侧**不留 fallback 常量**（默认值唯一真相源 = WaterTuning 成员初始化器）。
+//
+// 字段 = 六个 vec4（96B，scalar layout 无 padding）：
+//   view       = (水位[渲染原点相对 Y], 波尺度, 波速, 法线强度)
+//   optics     = (折射 UV 强度, 吸收距离尺度, 泡沫深度, 泡沫强度)
+//   shallow    = (浅水色 rgb, F0)
+//   deep       = (深水色 rgb, 深水色混合距离)
+//   absorption = (吸收系数 rgb, 保留)
+//   reflection = (反射近似色 rgb, 保留)
+struct WaterParamsBlock
+{
+    float4 view;
+    float4 optics;
+    float4 shallow;
+    float4 deep;
+    float4 absorption;
+    float4 reflection;
+};
+
+// 载体与 `readWater*` 访问器住 **water_params.slang**（只被 water.comp import）：binding 53
+// 若声明在本文件，所有 `import scene` 的 compute shader 都会多一条绑定（compute binding 表
+// 与 push 计数测试随之漂）。本文件只保留契约 struct 供反射/生成物使用。
+
 // AO 施加强度：契约字段 SceneHeaderBlock::envParams.w，ao.strength 键（出厂值来自 sidecar），0 = 逐位旁路。
 // ⚠ 自批 13.6 起有**两个**消费者（taa.frag 施加 / tonemap 按标志施加），故从 tonemap 的
 //   局部函数**抬进本模块**——同一个标量写两处必然漂移（本项目反复踩过）。

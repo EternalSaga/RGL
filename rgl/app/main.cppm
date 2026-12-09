@@ -191,6 +191,10 @@ export struct CompiledGraphResult {
 	/// 「ssr_applied 档」接上（taa / ao_apply / tonemap 的色输入槽跟着换）。与 taaDecorated
 	/// 是**串联**关系（SSR 先合成、TAA 后滤波），不互斥。判据全文 → `shaders/ssr_trace.frag.slang`。
 	bool ssrDecorated = false;
+	/// 水面 v0 compute pass 是否落图（门 `water.enabled` 且 `planWater` 未拒绝）。装配层据此
+	/// 决定 water_out RT / `tonemap_water` 变体条目 / WaterPass 节点体是否领建；v0 与
+	/// TAA/SSR/ao_apply 互斥（plan 在 activeFeatures 里看到它们就拒绝）。
+	bool waterDecorated = false;
 	/// 动态 GI 生产段是否落图（门 `rtgi.realtime` 开 **且**图里有 deferred 光照 pass +
 	/// 完整 G-buffer 契约）。装配层据此决定 ReSTIR 生产段与共享去噪尾的节点体是否构造并
 	/// 登记进 `ComputeRegistry`。

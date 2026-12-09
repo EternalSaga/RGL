@@ -292,6 +292,7 @@ void wireSceneSpinContext(entt::registry& rg, const SceneConfig& scene) {
 void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
 	rg.ctx().emplace<SsrTuning>(runtime.ssr);
 	rg.ctx().emplace<WetTuning>(runtime.wet);
+	rg.ctx().emplace<WaterTuning>(runtime.water);
 	// RTGI 网格消费参数（light.frag 的 GI 项）：AABB/分辨率与烘焙侧同一份配置；
 	// `consume` 先 false，烘焙成功后由 main 置真（`RtgiBake::consumable`）。
 	rg.ctx().emplace<RtgiGridTuning>(RtgiGridTuning{

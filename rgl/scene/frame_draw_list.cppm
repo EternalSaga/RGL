@@ -292,6 +292,20 @@ export struct SceneFrameData {
 	///   （分组理由照 ssrParams/ssrGate 那条，→ scene_data.cppm 该区注释）。
 	///   生产者同 fillWetParams（一次填两槽，两槽永远同源同帧）。
 	glm::vec4 wetSpatial{0.0f};
+	// ── 水面 v0 参数区，scene data 尾区 kSceneDataWaterOffset（binding 53 的
+	//    `WaterParamsBlock` 六个 vec4）──
+	/// · waterView = (水位, 波尺度, 波速, 法线强度)
+	glm::vec4 waterView{0.0f};
+	/// · waterOptics = (折射, 吸收距离尺度, 泡沫深度, 泡沫强度)
+	glm::vec4 waterOptics{0.0f};
+	/// · waterShallow = (浅水色 rgb, F0)
+	glm::vec4 waterShallow{0.0f};
+	/// · waterDeep = (深水色 rgb, 浅→深混合距离)
+	glm::vec4 waterDeep{0.0f};
+	/// · waterAbsorption = (吸收系数 rgb, 保留)
+	glm::vec4 waterAbsorption{0.0f};
+	/// · waterReflection = (反射近似色 rgb, 保留)
+	glm::vec4 waterReflection{0.0f};
 	// ── 簇化轴 ★1-a1i：per-object 簇区间表，scene data 尾区 @724224（stride 16 × 4096）──
 	/// · clusterRanges —— 按 objectSlot 索引的 `ObjectClusterRange` 表（scene data 尾区
 	///   kSceneDataClusterRangeOffset）。**生产者不是本 system**：装配层启动期用

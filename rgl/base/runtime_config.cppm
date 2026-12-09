@@ -130,6 +130,55 @@ export struct WetTuning {
 };
 
 /**
+ * 水面 v0 的参数（configs/runtime.lua `water` 块；用户 2026-12-09 拍板）。
+ *
+ * ## v0 是什么 / 不是什么
+ *
+ * 屏幕空间 compute 水：从 depth 还原世界坐标，视线与水位平面求交，只有交点落在相机与
+ * 场景表面之间时才着色；**不建水面网格**、不写深度、不参与透明排序。平面反射/SSR、
+ * 逐像素灯/阴影、半分辨率水下雾、reactive mask 都是 W4 的后续。
+ *
+ * ## 默认值唯一真相源
+ *
+ * 本结构体成员初始化值 = `WaterParamsBlock` 六个 vec4 的默认值；shader 侧**不留 fallback
+ * 常量**（同 `SsrTuning` / `WetTuning` 纪律）。生产者 = `fillWaterParams`（可测接缝），
+ * 字节布局 = `scene_forward_schema.lua` 的 `WaterParamsBlock` + `just reflect` 生成物。
+ *
+ * ## 单位 / 口径
+ *
+ *  - `level` = 世界空间水位 Y；CPU 在 `fillWaterParams` 里减渲染原点后写进 scene data
+ *    （shader 的 `worldFromDepth` 在渲染原点空间）。
+ *  - `waveScale` = 弧度 / 世界单位；`waveSpeed` = 弧度 / 秒。
+ *  - `refraction` = 屏幕 UV 偏移比例（0 = 关，逐位旁路）。
+ *  - `absorptionColor` × `absorptionDistance` = 吸收系数（线性 HDR 域）。
+ *  - `shallowColor` / `deepColor` / `reflectionColor` = 线性 HDR；`f0` = Fresnel 端点。
+ *  - `depthScale` = 浅→深水色混合距离（米）。
+ *  - `foamDepth` / `foamStrength`：0 = 关；v0 是风格化岸线，不是物理泡沫。
+ *
+ * ## enabled 是创建期门
+ *
+ * `enabled = false`（出厂）= 水特性不进生效集 ⟹ 图里没有 water pass、不领 water_out RT、
+ * 不建 compute 条目 ⟹ **结构性**逐位不变。改它要重启；其余参数是每帧量。
+ */
+export struct WaterTuning {
+	bool enabled = false;             ///< 创建期门：false = 图里没有 water pass
+	float level = 0.35f;              ///< 世界空间水位 Y
+	float waveScale = 1.6f;           ///< 程序化波纹尺度（弧度 / 世界单位）
+	float waveSpeed = 1.2f;           ///< 程序化波纹速度（弧度 / 秒）
+	float normalStrength = 0.18f;     ///< 法线扰动强度
+	float refraction = 0.004f;        ///< 屏幕空间折射 UV 强度
+	float absorptionDistance = 1.0f;  ///< 吸收距离系数（× 水下距离）
+	std::array<double, 3> absorptionColor{0.45, 0.20, 0.10};  ///< 吸收系数（线性 HDR）
+	std::array<double, 3> shallowColor{0.10, 0.35, 0.38};     ///< 浅水色（线性 HDR）
+	std::array<double, 3> deepColor{0.02, 0.07, 0.12};        ///< 深水色（线性 HDR）
+	std::array<double, 3> reflectionColor{0.55, 0.70, 0.85};  ///< 反射近似色（线性 HDR）
+	float f0 = 0.02f;                 ///< Fresnel 端点
+	float depthScale = 3.0f;          ///< 浅→深水色混合距离（米）
+	float foamDepth = 0.15f;          ///< 岸线泡沫深度阈值（0 = 关）
+	float foamStrength = 0.35f;       ///< 岸线泡沫强度
+};
+
+/**
  * denoise 形状去噪尾的 **8 枚可热载调参**（configs/runtime.lua `rtgi.denoise` 块，2026-11-17 四枚 →
  * P1.5 五枚 → P3 七枚 → P4c 八枚 → P4d 九枚；同块下另有三枚**结构键**不在这份结构里，见下）。
  *
@@ -700,6 +749,13 @@ export struct RuntimeConfig {
 	 * shader 消费者 = deferred_geometry.frag.slang 湿面调制（15.2B 接线，默认开）。
 	 */
 	WetTuning wet;
+	/**
+	 * 水面 v0 参数（configs/runtime.lua `water` 块，2026-12-09 拍板）：一枚创建期门
+	 * `enabled` + 一组每帧参数。消费链 = main 启动期 `registry.ctx().emplace<WaterTuning>` →
+	 * renderListSystem 每帧 `fillWaterParams` 写 scene data 尾区（binding 53）→ water.comp.slang。
+	 * 语义 / 单位 / 默认值唯一真相源 → `WaterTuning` 注释。
+	 */
+	WaterTuning water;
 	/**
 	 * 簇化渲染路径（meshlet 产物）**资源门**（configs/runtime.lua `meshlet` 块 `assets` 键，★0-b1）。
 	 *

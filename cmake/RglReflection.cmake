@@ -232,6 +232,8 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/restir_resolve.comp.slang
     shaders/restir_temporal.comp.slang
     shaders/restir_spatial.comp.slang
+    # 水面 v0（compute；用户 2026-12-09 拍板）：全屏屏幕空间水，输出 water_out storage image。
+    shaders/water.comp.slang
     shaders/stream_fanout.comp.slang)
 
 # GT 参考路径追踪刀 6-A：RT pipeline 的 raygen 入口 binding 表（`STAGE=raygeneration`）。
@@ -306,6 +308,8 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/restir_resolve.comp.slang
     shaders/restir_temporal.comp.slang
     shaders/restir_spatial.comp.slang
+    # 水面 v0（compute；用户 2026-12-09 拍板）：全屏屏幕空间水，输出 water_out storage image。
+    shaders/water.comp.slang
     shaders/stream_fanout.comp.slang)
 
 # features 管线（config JSON → 模板渲染，无 slangc 步骤）

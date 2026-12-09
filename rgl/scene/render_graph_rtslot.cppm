@@ -534,6 +534,25 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiDiOutSlot(
 	return ensureRtgiDiStorageSlot(rtCache, renderExtent, kRtgiDiOutName, kRtgiSignalFormat);
 }
 
+/**
+ * ensureWaterOutSlot 定义（水面 v0）：`water_out` = 全分辨率 RGBA16F、storageImage=true。
+ * 与 `ensureRtgiDiStorageSlot` 同一条 storage 规格骨架，只是名字/格式取自水面契约常量；
+ * 日志文案点名「水面」而不再借用 DI 的措辞。
+ */
+std::expected<RtgiStorageTarget, Error> ensureWaterOutSlot(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
+	const vk::Format format = resolveRgFormat(std::string{kWaterOutFormat}, vk::Format::eUndefined);
+	const std::string name{kWaterOutName};
+	auto target = ensureRtgiStorageTarget(rtCache, name, renderExtent, format);
+	if (!target)
+		return target;
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("{} ({}, 全分辨率水面): {}x{} sample slot {} / storage slot {}",
+			kWaterOutName, kWaterOutFormat, renderExtent.width, renderExtent.height,
+			target->sampled, target->storage);
+	return target;
+}
+
 /** ensureRtgiDiHistorySlot 定义（接口注释见 render_graph.cppm）：格式名解析 + 历史档两行。 */
 std::expected<RtgiHistoryTarget, Error> ensureRtgiDiHistorySlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName,

@@ -70,6 +70,21 @@ namespace RGL {
     static_assert(sizeof(WetParamsBlock) == 32, "Size of C++ struct WetParamsBlock does not match shader reflection!");
     static_assert(offsetof(WetParamsBlock, spatial) == 16, "Field WetParamsBlock.spatial offset does not match shader reflection (scalar layout drift!)");
 
+    export struct WaterParamsBlock {
+        glm::vec4 view;
+        glm::vec4 optics;
+        glm::vec4 shallow;
+        glm::vec4 deep;
+        glm::vec4 absorption;
+        glm::vec4 reflection;
+    };
+    static_assert(sizeof(WaterParamsBlock) == 96, "Size of C++ struct WaterParamsBlock does not match shader reflection!");
+    static_assert(offsetof(WaterParamsBlock, optics) == 16, "Field WaterParamsBlock.optics offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(WaterParamsBlock, shallow) == 32, "Field WaterParamsBlock.shallow offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(WaterParamsBlock, deep) == 48, "Field WaterParamsBlock.deep offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(WaterParamsBlock, absorption) == 64, "Field WaterParamsBlock.absorption offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(WaterParamsBlock, reflection) == 80, "Field WaterParamsBlock.reflection offset does not match shader reflection (scalar layout drift!)");
+
     export struct RtgiParamsBlock {
         glm::vec4 grid;
         glm::vec4 origin;

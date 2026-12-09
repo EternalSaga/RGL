@@ -861,6 +861,19 @@ export std::expected<uint32_t, Error> ensureSceneHdrSlot(
 	RenderTargetCache& rts, Swapchain& swapchain);
 
 /**
+ * 水面 v0（2026-12-09）：确保 `water_out` RT（名字/格式 = kWaterOutName/kWaterOutFormat 单一
+ * 真相源，rgba16_sfloat offscreen、storageImage=true）并返回 **sampled + storage 双槽**。
+ * 消费者 = WaterPass（storage 槽烘进 compute mapping）+ tonemap（sampled 槽由图附件表解析）+
+ * planWater（图声明）。调用时序 = `assembleHdrAoChain` 之后、WaterPass 构造之前；门关
+ * （water.enabled=false）时**不调用**（图里没有 water pass，不领 RT）。
+ * @param rts RT 缓存
+ * @param renderExtent 本帧渲染网格（全分辨率）
+ * @return sampled/storage 槽 + generation；Error = RT 创建 / 槽缺失
+ */
+export std::expected<RtgiStorageTarget, Error> ensureWaterOutSlot(
+	RenderTargetCache& rts, vk::Extent2D renderExtent);
+
+/**
  * Phase 11 批 11.4：确保 SSAO 遮蔽量 RT（名字/格式 = kAoName/kAoFormat 单一真相源，
  * r8_unorm offscreen）并返回其 SAMPLED_IMAGE 堆槽（addTonemapEntry 烘焙 binding 6）。
  * 调用时序同 ensureSceneHdrSlot（其后），且**必须早于** addTonemapEntry。

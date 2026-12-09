@@ -1,10 +1,22 @@
 # Lua 渲染管线：水面试点 v0
 
-> 状态：**提议（2026-12-09），未开工。** 目的不是先造 Lua 框架，而是用“水面”这个
+> 状态：**已拍板（2026-12-09），实现中。** 目的不是先造 Lua 框架，而是用“水面”这个
 > 游戏风格特性当第一个真实消费者，验证三件事：
-> ① Lua plan 能把新特性接进图；② Slang 反射能把 UBO 参数安全暴露给 Lua/编辑器；
+> ① Lua plan 能把新特性接进图；② Slang 反射能把参数安全暴露给 Lua/配置；
 > ③ 加/调特性不需要改引擎内核。
 > 上位约束与实验阶梯 → `docs/Lua渲染图_提议.md` §12/§13。
+
+## 决策（2026-12-09 拍板）
+
+1. **编程模型 = 显式 typed builder**：Lua 逐条调用 `plan:new_pass` / `pass:output` /
+   `plan:insert_before` / `plan:redirect_input`，C++ 按调用序累积 `RgFeaturePlan`；
+   plan 只在装载/编辑器 drain 时跑一次，不逐帧执行。
+2. **参数面 = 标量 + 枚举 + vec3**：数组、嵌套 struct、矩阵、纹理句柄推迟；Lua 不持 offset。
+3. **本轮不做编辑器**：先只在程序化场景（`qa/configs/proc_scene`）里跑通；参数由配置档注入。
+4. **本轮目标 = S1 + W0 + W1 + W2**（引擎/配置 + 截图）；W3 编辑器面板推迟到下一轮。
+5. **水面 pass = compute**（不是 `drawLight`）：水位常量，参数走 scene data 子区，
+   `water_out` 是 storage image，默认关，出厂图逐位不变。
+6. **不做 mesh 水面**：水是屏幕空间效果，需要的是 depth + scene color，不需要建模。
 
 ## 0. 非目标（先写死）
 
@@ -12,7 +24,9 @@
   binding 或 permutation。
 - 不碰 Vulkan 句柄、资源生命周期、命令录制；Lua 只产 plan/参数。
 - 不做通用节点图/材质图；v0 只做一条水的特性。
-- 不先做平面反射/SSR/交互泡沫；先把“plan + 反射参数 + 编辑器”闭环跑通。
+- **不做 mesh 水面**：v0 是屏幕空间效果，不建水面网格，也不需要水面材质/透明排序。
+- 不先做平面反射/SSR/交互泡沫；先把“plan + 反射参数 + 配置/截屏”闭环跑通。
+- **本轮不做编辑器**：ImGui/wx 参数面板、trial/commit UI 都推迟到 W3；本轮只做配置档。
 - 不为水面改 `render_graph.cppm` 主接口；只走 catalog + plan + 节点体注册。
 
 ## 1. 分层
@@ -43,7 +57,7 @@ applyFeaturePlan → compileRenderGraph → 执行器
 - 输入：depth（重建世界位置/水面高度）、scene color（折射/吸收的源）、可选 normal。
 - 输出：`water_out`；plan 把 tonemap 的色输入 redirect 到 `water_out`，或让 water pass
   直接写一个中间附件再让 tonemap 读。
-- 效果：水位平面、两层程序化法线（波速/波幅）、Fresnel、深度吸收、折射偏移、简单的
+- 效果：水位平面、两层程序化法线（波速/波幅；v0 time=0 = 静态波纹，保证截图可复现）、Fresnel、深度吸收、折射偏移、简单的
   浅/深水色；泡沫先不做或用简单深度阈值。
 - 为什么先全屏：不需要新的 mesh/场景摆放/透明排序，能把复杂度集中在 plan + 参数 +
   编辑器闭环；如果 v0 效果好，再讨论 mesh 水面/平面反射。
@@ -252,11 +266,13 @@ float3 apply_water_fog(float3 color, float3 behind, WaterFog fog, float view_dep
 ## 2.2 v0 取哪一截
 
 v0 先做**全屏/屏幕空间风格水**，不依赖新的场景几何；目标是先把
-“plan + 反射参数 + 编辑器”闭环跑通，不是一次复刻上面的完整水体系统。
+“plan + 反射参数 + 配置/截屏”闭环跑通，不是一次复刻上面的完整水体系统。
+水不需要建模：从 depth 还原世界坐标，视线与水位平面求交，只有交点落在相机与
+场景表面之间时才着色；场景表面本身仍由原图提供。
 
 | 目标形态 | v0 | 后续 |
 |---|---|---|
-| 不透明场景后、tonemap 前插水 pass | ✅ 全屏 water pass | 多 pass 水体/表面分离 |
+| 不透明场景后、tonemap 前插水 pass | ✅ 全屏 compute water pass（storage image 输出） | 多 pass 水体/表面分离 |
 | 低分辨率场景副本 + 屏幕空间折射 | 可用全分辨率 scene color 起步（参数可调） | 半分辨率副本 + 软相交 |
 | 高度场顶点位移 / 正反面材质 | ❌（全屏不需要） | mesh 水面 + 正反面 |
 | 逐像素灯列表 + 64 阴影图 | ❌（先复用现有场景光照/近似） | 接 bindless 灯/阴影 |
@@ -266,7 +282,10 @@ v0 先做**全屏/屏幕空间风格水**，不依赖新的场景几何；目标
 
 ## 3. 参数块（反射驱动）
 
-water 着色器（计划名 water.slang） 里定义一个 UBO（名字暂定 `WaterParams`）：
+v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，接在关节调色板区之后，既有区偏移不动），
+由 `scene.slang` 声明、water compute 着色器 import 后读取；CPU 侧 `WaterTuning` 住 `rlbase`，
+`renderListSystem` 每帧一次写入 `FrameDrawList.sceneData`，复用现有 staging 上传通道。
+独立 UBO 是后续可选；v0 不新增 buffer/槽/上传点。
 
 | 字段 | 类型 | 含义 |
 |---|---|---|
@@ -278,36 +297,43 @@ water 着色器（计划名 water.slang） 里定义一个 UBO（名字暂定 `W
 | `shallowColor` / `deepColor` | float3 | 风格色 |
 | `foamDepth` / `foamStrength` | float | 泡沫（可选） |
 
-- 字段/offset/stride 只来自 `just reflect`；Lua 侧生成 typed setter，不手抄偏移。
-- Lua 写 CPU shadow；C++ 每帧一次上传（不逐像素/逐实体跨界）。
-- 参数 schema 进 `just lua-stub-check`；改字段不改 stub 必须红。
+- 字段/offset/stride 只来自 `just reflect`；C++ 侧生成 typed setter，Lua 不手抄偏移。
+- 参数 schema 的 v0 类型 = 标量 + 枚举 + vec3；数组/嵌套/矩阵/纹理句柄推迟。
+- Lua/配置写 CPU shadow；C++ 每帧一次上传（不逐像素/逐实体跨界）。
+- 参数 schema 进 `just lua-stub-check`；改字段不改 stub 必须红（W0 接第三份 `ENTRIES`）。
 
 ## 4. 图接线
 
 - catalog：`water` feature，`providesPasses = {"water"}`，`providesAttachments = {"water_out"}`；
-  前置/次序按实际依赖写 `after/before`，不手写安装顺序。
+  前置/次序按实际依赖写 `after/before`，不手写安装顺序。次序 = TAA/FSR/SSR/ao_apply 之后、
+  tonemap 之前；water 自身不做时域抗锯齿，避免没有运动矢量却进 TAA 造成拖影。
 - plan：`planWater` 检查 depth/色消费者锚点；发
-  `appendAttachment(water_out)` + `insertPassBefore(tonemap)` + `redirectInput` 或
-  `appendInput`；拒绝码用 `missingAnchor` / `missingRole`。
-- pass：全屏 `drawLight` 或 compute 二选一；先按现有 fullscreen 节点体模板选一个，
-  不新造 pass kind。
+  `appendAttachment(water_out, offscreen, rgba16_sfloat, storageImage=true)` +
+  `insertPassBefore(water, tonemap)` + `redirectInput(tonemap, 旧色输入, water_out, sampleRead)`；
+  拒绝码用 `missingAnchor` / `missingRole`。
+- pass：**compute**（`RgPassKind::compute`），state = `"water"`，`compute.workgroup = {8,8,1}`，
+  `compute.sizeFrom = "water_out"`，输出 `water_out` 的 `storageImageWrite`，输入
+  `scene_hdr` + `depth` 的 `sampleRead`。节点体 = `ComputePassBody`（rlframe），
+  按 `ComputeRegistry` 注册；图只发 barrier/布局，不代发 dispatch。
 - 如果 water 需要多 pass（法线/反射/合成），再拆 plan 里的 op，不要一开始造第二套图。
 
-## 5. 编辑器
+## 5. 编辑器（本轮不做，W3 推迟）
 
-- 加 `water` 开关 + 参数面板（反射 schema 自动生成字段列表）。
+- 将来加 `water` 开关 + 参数面板（反射 schema 自动生成字段列表）。
 - 走 `RgGraphEditorService` 的 `trial` / `commit`；帧边界安全点应用，不在录制中改图。
 - 改 shader 仍走 SPV/pipeline reload；编辑器不假装热重载。
 - 编辑器不持有 Vulkan 资源，不写第二份参数 offset。
+- 本轮验证方式 = 配置档 + `just shot --config-base qa/configs/water_proc` + `imgqa` 读数。
 
 ## 6. 里程碑
 
 | 步 | 做什么 | 判据 |
 |---|---|---|
-| W0 | 只做 `WaterParams` 反射 + Lua typed setter，C++ 侧一个空 UBO 上传 | offset/stride 与 C++ 生成物逐字段一致；`lua-stub-check` 绿 |
-| W1 | water 着色器（计划名 water.slang） + 全屏 water pass 的图接线（先固定参数） | `just reflect`；图可编译；默认 smoke errors=0 |
-| W2 | planWater + catalog 登记；参数从 Lua/config 注入 | plan vs golden；开/关 A→B→A；截图 |
-| W3 | 编辑器参数面板 + trial/commit | 改参数不重编内核；trial 拒绝不改图；截图差分符合预期 |
+| S1（前置） | 手写窄图 ABI + `GraphPlan` builder；Lua 建一个 2-pass 图，C++ 应用 | 与等价 C++ plan 的 `rgActiveGraphHash` / `rgAttachmentTableHash` 逐位相同；拒绝有结构化错误 |
+| W0 | `WaterParams` 反射 + `WaterTuning` + scene data 子区 + vec3 参数类型；Lua stub 第三份 `ENTRIES` | offset/stride 与 C++ 生成物逐字段一致；`lua-stub-check` 绿；默认图逐位不变 |
+| W1 | water compute 着色器 + `WaterPassBody` + `water` state/注册表 + 图接线（先固定参数） | `just reflect`；图可编译；默认 smoke errors=0；水档 compute pass 真的 dispatch |
+| W2 | planWater + catalog 登记；`water` 配置块从 `runtime.lua` 注入；程序化场景水档 | plan vs oracle；开/关 A→B→A；水档截图 + 读数 |
+| W3 | 编辑器参数面板 + trial/commit（本轮不做） | 改参数不重编内核；trial 拒绝不改图；截图差分符合预期 |
 | W4 | 视觉迭代（泡沫/平面反射/交互） | 单独任务书；不阻塞 v0 |
 
 ## 7. 验收 / 门禁
@@ -317,12 +343,39 @@ water 着色器（计划名 water.slang） 里定义一个 UBO（名字暂定 `W
 - 图和像素判据分开：图形态用 plan golden；画面对比用截图统计，不用“看起来像水”。
 - 没有读数不宣称“Lua 更快/更灵活”；先证明闭环。
 
-## 8. 开放问题（开工前拍板）
+## 8. 已定 / 仍开放
 
-1. v0 用全屏 `drawLight` 还是 compute？先按现有 fullscreen 模板选，避免新 pass kind。
-2. 水位是常量还是从场景/编辑器拾取？v0 允许常量 + 参数面板，后续再接场景。
-3. 水面颜色/吸收用哪套色彩空间？跟现有 tonemap 前的线性 HDR 口径对齐。
-4. 参数块放 UBO 还是 push constant？按现有 bindless 规则，场景级参数进 descriptor heap，
-   不新增 push 大块。
-5. 节点体住哪个模块：`rlgfx` 还是新建 `water` 模块？先按“不扩内核主接口”选最小宿主。
-6. v0 要不要进 catalog 的默认图？建议默认关，只有水档/编辑器显式开，保证出厂逐位不变。
+已定（2026-12-09）：
+
+1. **compute pass**，不是 `drawLight`；输出 `water_out` storage image，dispatch 由图的
+   `sizeFrom` 驱动。
+2. 水位 v0 = `RuntimeConfig.water.level` 常量；后续再接场景拾取/编辑器。
+3. 色彩空间 = tonemap 前的线性 HDR；`water_out` 与 `scene_hdr`/`taa_out` 同域。
+4. 参数块 = scene data 尾区子区（binding 53），不新增 push 大块、不新增独立 UBO。
+5. 节点体住 `rlframe`（`ComputePassBody`）；plan 住 `rlscene`；参数/`WaterTuning` 住 `rlbase`；
+   生成物住 `rgl/generated`。
+6. v0 默认关，只有水档显式开；出厂图与现有截图锚逐位不变。
+
+仍开放（实现中量）：
+
+- 水位默认值/相机低于水面时的行为：v0 先假设相机在水面上方，低于水面走“全屏水下”分支。
+- 波纹函数/吸收公式的具体形状：先按 §2.1 伪代码的两层程序化法线 + 指数吸收，参数可调。
+- 反射近似：v0 先用环境/天空色乘 Fresnel，不做平面反射/SSR。
+- 水面与半透明物体的先后：v0 水面在 TAA 后、tonemap 前，半透明段已结束，不处理水后透明物体。
+
+## 9. 实现状态（2026-12-09）
+
+- **W0 完成**：`WaterParamsBlock`（scene data 尾区 binding 53）+ `WaterTuning`（rlbase）+
+  `fillWaterParams` + `readWaterBlock`；配置档 `water` 块已接。
+- **W1 完成**：`water.comp.slang` + `water_params.slang` + `WaterPass`（ComputePassBody）+
+  `water` state / `ComputeRegistry` 注册 + `ensureWaterOutSlot`；门关 = 不注册 body、不领 RT。
+- **W2 完成（C++ plan）**：`planWater` + catalog `water` 实现 + `water_out` / `tonemap_water`
+  变体 + 程序化场景 `qa/configs/water_proc`；`just shot` PASS errors=0。
+- **S1 完成**：Lua 显式 typed builder（`lua_graph_plan`）已能在测试里复现 water 形状的
+  plan（与 C++ plan 落图摘要逐位相同）。生产 `planWater` 仍是 C++，因为
+  `RgFeaturePlanFn` 是裸函数指针、没有 context；W2b 再切 Lua（计划见
+  `docs/Lua渲染图_提议.md` §7）。
+- **W3 未做**：ImGui/wx 参数面板与 trial/commit。
+- **读数**：`just gates` 全绿；`just test` 1853 例 / 367148 断言 / 0 失败；
+  `just checks --strict` 0 警告；水档截图 `build/rgl/screenshots/water_proc2.png`；
+  默认档 `just shot` PASS（水默认关，图里没有 water pass）。

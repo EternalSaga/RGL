@@ -1,0 +1,76 @@
+export module lua_graph_plan;
+
+import rlstd;
+import render_graph;                   // RgGraphDesc / RgPassDesc / RgAttachmentDesc
+import render_graph_features;          // RgRefusal / RgRefusalCode
+import render_graph_feature_compiler;  // RgFeaturePlan / RgEditOp / RgPlanInput
+
+// lua_graph_plan —— **S1 spike**：证明 Lua 能用「显式 typed builder」产出一份与 C++ plan
+// 逐位等价的 `RgFeaturePlan`（docs/Lua渲染图_提议.md §7 S1；判据 = 与手写 C++ plan 落图后
+// 的图摘要/附件表摘要相同、diff 三段为空）。
+//
+// ## 边界（硬约束，别再试别的方向）
+//
+// - **不用 userdata/metatable 方法做 plan 句柄**：`State::call` 的实参白名单
+//   （lua.embed 的 `CallArgCompatible`）只有 bool/int64/double/string_view/LuaValue/
+//   LuaTable/LuaFunction，没有 `Borrowed<T>`/`Owned<T>` ⟹ 宿主没法把 builder 当参数传进
+//   Lua 函数。所以 builder 是**宿主 context 的成员**，Lua 只调 `Extern(name, context, fn)`
+//   注册的自由函数；plan 函数不带 builder 参数。
+// - **`RgEditOp` 不跨 FFI**：它含 std::string/vector/optional，不是平凡类型。Lua 每次调用
+//   只传标量/字符串，C++ builder 在宿主侧累积 `RgFeaturePlan`。
+// - **ops 顺序 = 调用序**：builder 不遍历 Lua 表/映射来生成 ops（`pairs` 序不受控）。
+// - 句柄生命周期 = **一次 plan 调用**：`evaluate` 里新建 builder，调用结束即丢。
+
+namespace RGL {
+
+/**
+ * Lua 渲染图 plan 的宿主（rlscene，零设备）：持有一台 lua_cpp `embed::State` 与脚本
+ * `return { plan = function() ... end }` 里取出的 `plan` 函数句柄。
+ *
+ * 生命周期：构造 → `load(path)` 一次 → `evaluate(base, input)` 每次读 plan → 析构。
+ * `load` 失败不改变已装载的旧脚本（候选 State 先解析，成功才换入）。
+ */
+export class LuaGraphPlanHost {
+  public:
+	/** 构造一个空的宿主（未装载；`evaluate` 在装载前返回 invalidEdit 拒绝）。 */
+	LuaGraphPlanHost();
+	/** 销毁 Lua State（句柄先于 State 释放，顺序在实现里写死）。 */
+	~LuaGraphPlanHost();
+	/** 移动构造（独占一台 Lua State）。 */
+	LuaGraphPlanHost(LuaGraphPlanHost&& other) noexcept;
+	/** 移动赋值（同上）。 */
+	LuaGraphPlanHost& operator=(LuaGraphPlanHost&& other) noexcept;
+	/** 禁拷贝：独占一台 Lua State。 */
+	LuaGraphPlanHost(const LuaGraphPlanHost&) = delete;
+	/** 禁拷贝赋值（同上）。 */
+	LuaGraphPlanHost& operator=(const LuaGraphPlanHost&) = delete;
+
+	/**
+	 * 读 Lua 源文件、建 State、注册 `plan_*` extern、执行顶层并取出 `plan` 函数句柄。
+	 * 顶层契约 = 只定义函数 + `return { plan = plan }`（装载期没有副作用）。
+	 * 指令预算在装载和每次求值前都会重置（死循环脚本被 VM 的预算拦下，不挂进程）。
+	 * @param path 脚本路径（CWD 相对或绝对，由调用方决定）
+	 * @param error 失败消息（文件读不到 / 语法错误 / 入口表缺 `plan` 函数）
+	 * @return true = 已装载；false = 失败（旧脚本原样保留）
+	 */
+	[[nodiscard]] bool load(std::string_view path, std::string& error);
+
+	/**
+	 * 调一次 `plan()`，把 Lua 调用序翻译成 `RgFeaturePlan`。
+	 *
+	 * 每次调用新建 builder（base 只读、按引用活过本次调用）；脚本报错 / 预算耗尽时
+	 * 返回带 `invalidEdit` 拒绝的 plan，`error` = VM 给的消息（自带源码行号）。
+	 * @param base 当前工作图（只读；`plan_has_pass` / `plan_color_input` 从这里查）
+	 * @param input 计划输入（v0 不暴露给脚本，builder 保留给 W2）
+	 * @param error 失败消息
+	 * @return 累积的编辑 ops + 拒绝；调用方照常走 `applyFeaturePlan`
+	 */
+	[[nodiscard]] RgFeaturePlan evaluate(const RgGraphDesc& base, const RgPlanInput& input,
+		std::string& error);
+
+  private:
+	struct Impl;
+	std::unique_ptr<Impl> impl;
+};
+
+}  // namespace RGL

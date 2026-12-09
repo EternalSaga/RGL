@@ -1030,7 +1030,8 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	// fillWetParams 里自己去读别人的 ctx；与 toRelative 同一条纪律）。WetAnchor 缺 emplace 即抛
 	// ——静默按零锚跑 = 远工作点上图案又跟着原点走 = 债-152 复发，且只有图像级判据抓得到。
 	fillTuningTail(fresh, rg.ctx().get<SceneBounds>(), rg.ctx().get<SsrTuning>(),
-		rg.ctx().get<WetTuning>(), origin.position, rg.ctx().get<WetAnchor>().position);
+		rg.ctx().get<WetTuning>(), rg.ctx().get<WaterTuning>(), origin.position,
+		rg.ctx().get<WetAnchor>().position);
 	// RTGI 网格参数（light.frag 的 GI 项）：绝对 AABB 收窄成**相对渲染原点**再进 scene data。
 	// aoMode = AO 通道（施加点的唯一来源，默认 1 = ssao = 出厂逐位不变）；
 	// directGt = debug-only 门 rtgi.direct_gt（SceneEnv，默认 false = 出厂逐位不变）。

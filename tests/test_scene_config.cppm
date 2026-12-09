@@ -2201,6 +2201,92 @@ TEST_CASE("runtime_config：wet 块（批 15.2A 湿面参数）——缺块回�
 	}
 }
 
+TEST_CASE("runtime_config：water 块（水面 v0）——缺块回落默认、逐键命中、消融档可写出、无扁平键双读") {
+	// 判据来源 = 实读 runtime_config_impl::readWaterBlock / readFloatKey / readDouble3Key。
+	// 本用例是水面参数链的**上游一半**；下游一半（tuning → scene data 六个 vec4）=
+	// test_water_params。两半合起来才是「lua 文本 → 字节」整链。
+	//
+	// 变异红线声明：
+	//   ① readWaterBlock 漏读某枚键 → 该键的"显式命中"红（默认值 ≠ 探针值）。
+	//   ② 键名打错 → 回落默认，探针值读不到，红。
+	//   ③ 配置层给 refraction / foam_strength 加 clamp/拒绝 → 消融档用例红（0 是合法关档）。
+	//   ④ 出厂默认值被改 → 「缺块回落」红（断言字面量，不写 WaterTuning{}）。
+	{  // 缺块 = 出厂默认（enabled=false = 图里没有 water pass）
+		TempLua f("rt_water_default", "return {}\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK_FALSE(r->water.enabled);
+		CHECK(r->water.level == 0.35f);
+		CHECK(r->water.waveScale == 1.6f);
+		CHECK(r->water.waveSpeed == 1.2f);
+		CHECK(r->water.normalStrength == 0.18f);
+		CHECK(r->water.refraction == 0.004f);
+		CHECK(r->water.absorptionDistance == 1.0f);
+		CHECK(r->water.absorptionColor == std::array<double, 3>{0.45, 0.20, 0.10});
+		CHECK(r->water.shallowColor == std::array<double, 3>{0.10, 0.35, 0.38});
+		CHECK(r->water.deepColor == std::array<double, 3>{0.02, 0.07, 0.12});
+		CHECK(r->water.reflectionColor == std::array<double, 3>{0.55, 0.70, 0.85});
+		CHECK(r->water.f0 == 0.02f);
+		CHECK(r->water.depthScale == 3.0f);
+		CHECK(r->water.foamDepth == 0.15f);
+		CHECK(r->water.foamStrength == 0.35f);
+	}
+	{  // 15 枚键逐个命中（探针值互不相同、且都不等于默认值）
+		TempLua f("rt_water_full", R"lua(return { water = {
+			enabled = true, level = 0.7, wave_scale = 2.2, wave_speed = 1.8,
+			normal_strength = 0.3, refraction = 0.01, absorption_distance = 2.0,
+			absorption_color = { 0.4, 0.2, 0.1 },
+			shallow_color = { 0.1, 0.3, 0.4 },
+			deep_color = { 0.02, 0.05, 0.1 },
+			reflection_color = { 0.5, 0.6, 0.8 },
+			f0 = 0.04, depth_scale = 4.0, foam_depth = 0.2, foam_strength = 0.5,
+		} })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->water.enabled);
+		CHECK(r->water.level == 0.7f);
+		CHECK(r->water.waveScale == 2.2f);
+		CHECK(r->water.waveSpeed == 1.8f);
+		CHECK(r->water.normalStrength == 0.3f);
+		CHECK(r->water.refraction == 0.01f);
+		CHECK(r->water.absorptionDistance == 2.0f);
+		CHECK(r->water.absorptionColor == std::array<double, 3>{0.4, 0.2, 0.1});
+		CHECK(r->water.shallowColor == std::array<double, 3>{0.1, 0.3, 0.4});
+		CHECK(r->water.deepColor == std::array<double, 3>{0.02, 0.05, 0.1});
+		CHECK(r->water.reflectionColor == std::array<double, 3>{0.5, 0.6, 0.8});
+		CHECK(r->water.f0 == 0.04f);
+		CHECK(r->water.depthScale == 4.0f);
+		CHECK(r->water.foamDepth == 0.2f);
+		CHECK(r->water.foamStrength == 0.5f);
+	}
+	{  // 只写两枚 = 其余保默认（块内逐键可选）
+		TempLua f("rt_water_half", R"lua(return { water = { enabled = true, level = 0.5 } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->water.enabled);
+		CHECK(r->water.level == 0.5f);
+		CHECK(r->water.waveScale == 1.6f);
+		CHECK(r->water.foamStrength == 0.35f);
+	}
+	{  // 🔴 消融档必须写得出来：refraction=0 / foam_strength=0 是合法关档
+		TempLua f("rt_water_ablate", R"lua(return { water = {
+			enabled = true, refraction = 0.0, foam_strength = 0.0,
+		} })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->water.refraction == 0.0f);
+		CHECK(r->water.foamStrength == 0.0f);
+		CHECK(r->water.depthScale == 3.0f);  // 消融只关这两枚，其余保默认
+	}
+	{  // 没有扁平键双读：顶层 water_level 必须什么都不发生
+		TempLua f("rt_water_flat", R"lua(return { water_level = 9.0, water_enabled = true })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK_FALSE(r->water.enabled);
+		CHECK(r->water.level == 0.35f);
+	}
+}
+
 TEST_CASE("runtime_config：meshlet 块（★0-b1 簇路径总门）——缺块 = true、显式关门、无扁平键双读") {
 	// 判据来源 = 实读 runtime_config:failfast 的 readMeshletBlock / readBoolKey（缺键 = 不写目标字段）。
 	// 🔴 ★18-C 起默认 **true**（用户拍板「默认开 D=5」）。P5「门关 = 逐位不变」仍是硬护栏，

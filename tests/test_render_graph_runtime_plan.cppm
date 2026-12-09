@@ -136,7 +136,7 @@ TEST_CASE("S4.5 变体表：state 名唯一，默认键等于现有 state") {
 	const RgRuntimeResourcePlan plan = builtinRuntimeResourcePlan();
 	// tonemap 5 + taa 2 + ao_apply 2 + light 24（3 软影档 × IZB × contact × point）
 	// + contact 2 + point 1
-	REQUIRE(plan.entryVariants.size() == 36);
+	REQUIRE(plan.entryVariants.size() == 37);
 	CHECK(variantNamesUnique(plan.entryVariants));
 	const auto* tonemap = findVariant(plan, RgPassRole::tonemap);
 	REQUIRE(tonemap != nullptr);

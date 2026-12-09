@@ -145,8 +145,11 @@ static_assert(alignUp(kSceneDataClusterRangeOffset + kSceneDataClusterRangeBytes
 static_assert(alignUp(kSceneDataRtgiOffset + kSceneDataRtgiBytes, kSceneRegionAlign)
 		== kSceneDataObjectSkinOffset,
 	"ObjectSkin region must follow the RTGI region at the next 256 step");
-static_assert(kSceneDataBytes == kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes,
-	"scene data buffer tail must be the joint-palette region");
+static_assert(kSceneDataWaterOffset
+		== alignUp(kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes, kSceneRegionAlign),
+	"water params region must follow the joint-palette region at the next 256 step");
+static_assert(kSceneDataBytes == kSceneDataWaterOffset + kSceneDataWaterBytes,
+	"scene data buffer tail must be the water params region");
 
 /// 非退化 tuning（各分量互不相等、都不是 0/1 的巧合值 ⟹ 串位必改变可观察字节）。
 RtgiGridTuning probeTuning(bool consume) {
@@ -183,7 +186,7 @@ TEST_CASE("RTGI 参数区：Contract 布局 / 区宽 / 尾区相邻关系（变�
 	// B1a 起 RTGI 区之后追加两张表：ObjectSkin @806656（65552B）+ 调色板 @872448（131136B）。
 	CHECK(kSceneDataObjectSkinOffset == 806656u);
 	CHECK(kSceneDataJointPaletteOffset == 872448u);
-	CHECK(kSceneDataBytes == 1003584u);
+	CHECK(kSceneDataBytes == 1003872u);
 }
 
 TEST_CASE("fillRtgiParams：绝对 AABB − 渲染原点 → 相对 origin（double 域做差）") {

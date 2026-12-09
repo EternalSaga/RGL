@@ -73,6 +73,21 @@ return {
                 { name = "spatial", type = "vec4", offset = 16 },
             },
         },
+        -- 水面 v0 参数区（binding 53，scene data 尾区 96B = 6×vec4）：scene.slang 的
+        -- WaterParamsBlock 经子范围描述符指向 kSceneDataWaterOffset。字段语义 → scene.slang
+        -- 水面区注释；CPU 默认值唯一真相源 = WaterTuning（rlbase）。
+        {
+            name = "WaterParamsBlock",
+            stride = 96,
+            attributes = {
+                { name = "view",       type = "vec4", offset = 0 },
+                { name = "optics",     type = "vec4", offset = 16 },
+                { name = "shallow",    type = "vec4", offset = 32 },
+                { name = "deep",       type = "vec4", offset = 48 },
+                { name = "absorption", type = "vec4", offset = 64 },
+                { name = "reflection", type = "vec4", offset = 80 },
+            },
+        },
         -- RTGI 探针网格参数（binding 35，scene data 尾区 128B = 8×vec4）：
         -- light.frag 的 GI 项消费；字段语义 → scene.slang RtgiParamsBlock 注释。
         {

@@ -383,6 +383,19 @@ static std::expected<void, Error> writeSceneBulkRegions(std::byte* stage, const 
 	const WetParamsBlock wetBlock {
 		.params = list.sceneData.wetParams, .spatial = list.sceneData.wetSpatial };
 	std::memcpy(stage + kSceneDataWetOffset, &wetBlock, sizeof(wetBlock));
+	// 水面 v0：参数区（6×vec4，binding 53）。与其余尾区同一条纪律：无条件写、按契约
+	// `WaterParamsBlock` 整块 memcpy，字段位置只在反射生成物一处。
+	static_assert(sizeof(WaterParamsBlock) == kSceneDataWaterBytes,
+		"WaterParamsBlock 字节形态与水面区容量不同源（子范围描述符 range 会失同步）");
+	const WaterParamsBlock waterBlock {
+		.view = list.sceneData.waterView,
+		.optics = list.sceneData.waterOptics,
+		.shallow = list.sceneData.waterShallow,
+		.deep = list.sceneData.waterDeep,
+		.absorption = list.sceneData.waterAbsorption,
+		.reflection = list.sceneData.waterReflection,
+	};
+	std::memcpy(stage + kSceneDataWaterOffset, &waterBlock, sizeof(waterBlock));
 	// 簇化轴 ★1-a1i：per-object 簇区间表（尾区 @724224，stride 16 × 4096）。表由装配层启动期
 	// 扫产物 groups 得到、经 registry ctx 走到这里（生产者与索引口径 → SceneFrameData::clusterRanges）。
 	// 写入本体在 scene_data::writeClusterRangeRegion（**无设备 ⟹ 可单测**：门关整区全 0 /
