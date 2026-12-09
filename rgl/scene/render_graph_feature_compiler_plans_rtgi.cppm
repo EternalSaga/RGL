@@ -315,12 +315,14 @@ RgFeaturePlan planRtgiTrace(const RgGraphDesc& desc, const RgPlanInput& input) {
 
 /**
  * ReSTIR DI 的计划函数（声明/契约见主接口）：复制 desc → 旧装饰器 → 同一个 `diffPlans` 桥。
- * DI 不读任何分支门，所以这里不需要 `RgPlanInput`；保留签名只为统一 plan 入口。
+ * DI 的唯一分支门是 `rtgi.dynamic_tlas`（决定 previous TLAS ring 是否在图里申报读边）；
+ * 其余门不归它。
  */
-RgFeaturePlan planRtgiDi(const RgGraphDesc& desc, const RgPlanInput&) {
+RgFeaturePlan planRtgiDi(const RgGraphDesc& desc, const RgPlanInput& input) {
 	RgFeaturePlan plan;
 	RgGraphDesc copy = desc;  // 纯函数：旧装饰器只碰副本
-	if (!decorateRtgiDiPass(copy)) {
+	const bool previousTlas = activeHas(input, "rtgi.dynamic_tlas");
+	if (!decorateRtgiDiPass(copy, previousTlas)) {
 		// 旧装饰器的两条 false 判据与 trace 同形：无 deferred light / G-buffer 契约不齐。
 		const bool hasLight = rgDeferredLightIndex(desc).has_value();
 		plan.refusal = featureRefusal(hasLight ? RgRefusalCode::missingRole

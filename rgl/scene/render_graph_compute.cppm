@@ -257,10 +257,11 @@ export std::expected<void, Error> precheckComputePass(const RgPassDesc& pass) {
 
 /**
  * **AS 半边**的三方匹配（§P3a1；规则 1-3 按判错优先级排列）：
- *  1. `asBuildWrite` 出现在 **pass** 里 → 拒（任何 kind、任何 pass）。本刀没有图内 AS
- *     build pass：AS 的构建/refit 是图外工作项（`RgOffGraphWorkDecl::writes`）。
- *  2. `asRead` / `asBuildWrite` 引用**非 AS** 附件 → 拒（与 buffer 的 storage 规则对称：
- *     image/buffer 没有加速结构语义）。
+ *  1. `asBuildWrite` / `asCopyWrite` 出现在 **pass** 里 → 拒（任何 kind、任何 pass）。本路线
+ *     没有图内 AS build / copy pass：AS 的构建/refit 与 previous ring 拷贝都是图外工作项
+ *     （`RgOffGraphWorkDecl::writes`）。
+ *  2. `asRead` / `asBuildWrite` / `asCopyWrite` 引用**非 AS** 附件 → 拒（与 buffer 的 storage
+ *     规则对称：image/buffer 没有加速结构语义）。
  *  3. AS 附件被**非 `asRead`** 档引用 → 拒（AS 在图内只能被读；写只走图外声明）。
  * 「asRead 只准 compute」不在这里判：本函数只被 `validatePassRef` 调，而它前面已经跑过
  * pass 级预检——`precheckComputeInputs` 是唯一把 asRead 放进输入白名单的地方（其余 pass 形态
@@ -274,14 +275,15 @@ export std::expected<void, Error> precheckComputePass(const RgPassDesc& pass) {
  */
 std::expected<void, Error> validateAsUsageMatch(const RgPassDesc& pass, const RgPassAttachment& a,
 	const RgCompiledAttachment& compiled) {
-	const bool asUsage = a.usage == RgUsage::asRead || a.usage == RgUsage::asBuildWrite;
+	const bool asUsage = a.usage == RgUsage::asRead || a.usage == RgUsage::asBuildWrite
+		|| a.usage == RgUsage::asCopyWrite;
 	const bool asAttachment = compiled.kind == RgAttachmentKind::accelerationStructure;
-	// 1. AS 构建写只属于图外工作项声明，不属于 pass。
-	if (a.usage == RgUsage::asBuildWrite)
+	// 1. AS 构建 / 拷贝写只属于图外工作项声明，不属于 pass。
+	if (a.usage == RgUsage::asBuildWrite || a.usage == RgUsage::asCopyWrite)
 		return std::unexpected(rgComputeError(fmt::format(
-			"render_graph: pass '{}' declares asBuildWrite on '{}' — AS build/refit is off-graph "
-			"work (declare it in RgOffGraphWorkDecl::writes; there is no in-graph AS build pass)",
-			pass.name, a.attachment)));
+			"render_graph: pass '{}' declares {} on '{}' — AS build/refit/copy is off-graph "
+			"work (declare it in RgOffGraphWorkDecl::writes; there is no in-graph AS build or "
+			"copy pass)", pass.name, rgUsageName(a.usage), a.attachment)));
 	// 2. AS 专用 usage 只能落在 AS 附件上。
 	if (asUsage && !asAttachment)
 		return std::unexpected(rgComputeError(fmt::format(

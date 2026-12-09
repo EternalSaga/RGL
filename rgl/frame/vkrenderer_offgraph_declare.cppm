@@ -36,7 +36,8 @@ import scene_context;     // shadowDrawSource（段名单一来源）
 import render_graph;      // RgPassKind（申报锚点）
 import pass_vocabulary;   // kDeferredLightState / kTonemapState（锚点的状态名，不用字面量）
 import offgraph_contract; // RgOffGraphWorkDecl / RgOffGraphAnchor（申报表的条目与锚点类型）
-import offgraph_sync;     // RgSyncGate / kSyncGateCount / 发射账对账
+import offgraph_sync;     // RgSyncGate / kSyncGateCount / 发射账对账 / 图外写账本
+import render_graph_assembly;  // offGraphWriteCoverages / findOffGraphWriteCoverage（写账本）
 
 namespace RGL {
 
@@ -92,42 +93,67 @@ std::optional<bool> Renderer::offGraphGateActive(
 namespace {
 
 /**
- * P3a2b 第一刀 → P3b 第一半：AS 写的**发射覆盖**（帧末半边，与启动期
- * `planAccelerationStructureWrites` 配对）。
+ * P3a2b 第一刀 → P3b 第一半 → P3a2c2：图外写的**发射覆盖**（帧末半边，与启动期
+ * `buildBarrierLedger` 配对）。
  *
- * 判据：申报表里有 `rtgi_tlas_refit` 且它写 `scene_tlas/asBuildWrite` 时，本帧必须
- * ① `tlasBuildToCopy` 发过（= 构建命令真的录了；`recordTlasBuild` 早退时它是 0），且
- * ② 执行器发过图计划里的 build→ray query 内存屏障（`graphMemoryBarriers`，P3b 起这条
- * 发射权归图，`OffGraphSync` 的账里不再有它）。任一为 0 ⟹ 点名「声明了却没兑现」；
- * 与 `checkEmission` 的逐边读数互补：那条说哪条边少发，这条说声明本身没被兑现。
+ * 判据：本帧门开的每个图外写申报都要在账本（`offGraphWriteCoverages`）里有一行，且那行的
+ * 证明边真的发过；行上 `requiresGraphMemoryBarrier` 的（今天的 AS build→ray query）还要求
+ * 执行器发过图计划里的内存屏障（P3b 起这条发射权归图，`OffGraphSync` 的账里不再有它）。
+ * 任一为 0 ⟹ 点名「声明了却没兑现」；与 `checkEmission` 的逐边读数互补：那条说哪条边少发，
+ * 这条说声明本身没被兑现。
  *
- * 调用方负责门位（`tlasRefit == nullptr` = 静态 AS / 门关，不申报也不调度，直接不调本函数）。
- * 抽成自由函数是为了让 `offGraphEndFrame` 的认知复杂度留在红线内（同
- * `vkrenderer_offgraph.cppm` 的 `evssmWarnOnce` 先例），判据一条没挪。
+ * 🔴 调用方只传**本帧门开**的申报（`offGraphGateActive` 为 true）：目录申报集始终在册，
+ * 门关时模块一条证明边都不发，拿在册名单去要求发过 = 每帧假阳性。`rtgi_tlas_refit` 的门
+ * 就是 `tlasRefit != nullptr`。
  *
- * 🔴 只覆盖 AS 写这一格；buffer/image/AS 的完整期望账本是 P3a2c。
- *
- * @param activeDecls 本帧在册的图外工作申报（规范序）
+ * @param gatedDecls 本帧门开的图外工作申报
  * @param sync 本帧发射账（只读取数，不改计数语义）
  * @param graphMemoryBarriers 本帧执行器发出的图内存屏障条数（`recordPassLoop` 的读数）
  */
-void checkAsWriteEmission(const std::vector<RgOffGraphWorkDecl>& activeDecls,
+void checkOffGraphWriteEmission(std::span<const RgOffGraphWorkDecl*> gatedDecls,
 	const OffGraphSync& sync, uint32_t graphMemoryBarriers) {
-	const auto refit = std::ranges::find_if(activeDecls,
-		[](const RgOffGraphWorkDecl& decl) { return decl.name == kWorkTlasRefit; });
-	const bool declaresAsWrite = refit != activeDecls.end()
-		&& std::ranges::any_of(refit->writes, [](const RgOffGraphResourceUse& use) {
-			return use.resource == kSceneTlasResourceName && use.usage == RgUsage::asBuildWrite;
-		});
-	if (!declaresAsWrite)
+	for (const RgOffGraphWorkDecl* decl : gatedDecls)
+		for (const RgOffGraphResourceUse& write : decl->writes) {
+			const RgOffGraphWriteCoverage* row =
+				findOffGraphWriteCoverage(write.resource, write.usage);
+			if (row == nullptr) {
+				reportOffGraphViolation(Error{ErrorCode::RenderGraphInvalid, fmt::format(
+					"off-graph contract: '{}' 申报了写 '{}/{}'，但图外写账本没有这一行"
+					"（启动期 buildBarrierLedger 是同一条判据；这里兜住运行期撤回/重插）",
+					decl->name, write.resource, rgUsageName(write.usage))});
+				continue;
+			}
+			const uint32_t emitted = sync.emitted(row->proveEdge);
+			if (offGraphWriteCovered(row->requiresGraphMemoryBarrier, emitted,
+					graphMemoryBarriers))
+				continue;
+			reportOffGraphViolation(Error{ErrorCode::RenderGraphInvalid, fmt::format(
+				"off-graph contract: '{}' 申报了 '{}/{}'，但本帧没有兑现"
+				"（证明边 {}={}、图内内存屏障={}{}；模块早退？还是图计划没发？）",
+				decl->name, write.resource, rgUsageName(write.usage),
+				syncEdgeDesc(row->proveEdge).name, emitted, graphMemoryBarriers,
+				row->requiresGraphMemoryBarrier ? "（该写要求图屏障 > 0）" : "")});
+		}
+}
+
+/**
+ * 门开的图外申报 → 图外写发射覆盖（P3a2c2；拆出来是认知复杂度红线，判据一条没挪）。
+ *
+ * 🔴 调用条件只依赖 `missingGateRule`，**不再按 `tlasRefit` 外层门**：`gatedDecls` 已按运行期门
+ * 过滤（门关的申报不在里面），空集自然空循环。今天只有 `rtgi_tlas_refit` 有 writes，所以旧写法
+ * 行为等价；但泛化后若 IZB / EVSSM 等加了写申报，静态 AS 档（`tlasRefit == nullptr`）会把它们
+ * 一起静默跳过。
+ */
+void checkGatedOffGraphWrites(std::span<const RgOffGraphWorkDecl> activeDecls,
+	std::span<const bool> gate, const OffGraphSync& sync, uint32_t graphMemoryBarriers) {
+	std::vector<const RgOffGraphWorkDecl*> gatedDecls;
+	gatedDecls.reserve(gate.size());
+	for (size_t i = 0; i < gate.size(); ++i)
+		if (gate[i])
+			gatedDecls.push_back(&activeDecls[i]);
+	if (gatedDecls.empty())
 		return;
-	if (asWriteCovered(sync.emitted(RgSyncEdgeId::tlasBuildToCopy), graphMemoryBarriers))
-		return;
-	reportOffGraphViolation(Error{ErrorCode::RenderGraphInvalid, fmt::format(
-		"off-graph contract: 申报了 '{}/asBuildWrite'，但本帧 AS build 的后继没有兑现"
-		"（tlas_build_to_copy={}、图内 build→ray query 内存屏障={}；recordTlasBuild 早退？"
-		"还是图计划没发？）", kSceneTlasResourceName,
-		sync.emitted(RgSyncEdgeId::tlasBuildToCopy), graphMemoryBarriers)});
+	checkOffGraphWriteEmission(gatedDecls, sync, graphMemoryBarriers);
 }
 
 }  // namespace
@@ -141,7 +167,8 @@ void Renderer::offGraphEndFrame(const FrameDrawList& list) {
 	std::array<bool, kOffGraphWorkCount> gate{};
 	size_t gateCount = 0;
 	bool missingGateRule = false;
-	for (const auto& decl : offGraphWorks.activeDecls()) {
+	const std::vector<RgOffGraphWorkDecl> activeDecls = offGraphWorks.activeDecls();
+	for (const auto& decl : activeDecls) {
 		if (const auto g = offGraphGateActive(decl.name, list); g)
 			gate[gateCount++] = *g;
 		else {
@@ -192,13 +219,13 @@ void Renderer::offGraphEndFrame(const FrameDrawList& list) {
 	if (auto r = offGraphSync.checkEmission(std::span<const bool>{syncActive}); !r)
 		reportOffGraphViolation(r.error());
 
-	// P3a2b 第一刀 → P3b 第一半：AS 写的发射覆盖（声明与发射缺一边就出声）。启动期那一半在
-	// rlscene（`planAccelerationStructureWrites`）；`tlasRefit == nullptr`（静态 AS / 门关）
-	// 不申报也不调度 ⟹ 跳过、不误报。判据本体在 `checkAsWriteEmission`（文件头匿名 namespace），
-	// 图屏障那一半的读数来自本帧 `recordPassLoop`（发射权已归图/执行器）。
-	if (tlasRefit != nullptr)
-		checkAsWriteEmission(offGraphWorks.activeDecls(), offGraphSync,
-			graphMemoryBarrierEmissions);
+	// P3a2b 第一刀 → P3b 第一半 → P3a2c2：图外写的发射覆盖（声明与发射缺一边就出声）。
+	// 启动期那一半在 rlscene（`buildBarrierLedger`）；判据本体在 `checkGatedOffGraphWrites`
+	// （文件头匿名 namespace）。🔴 调用条件只依赖 `missingGateRule`：门位数组已经按运行期门
+	// 过滤过，门关的申报（如静态 AS 档的 rtgi_tlas_refit）不会被要求发证明边。
+	if (!missingGateRule)
+		checkGatedOffGraphWrites(activeDecls, std::span<const bool>{gate.data(), gateCount},
+			offGraphSync, graphMemoryBarrierEmissions);
 }
 
 }  // namespace RGL

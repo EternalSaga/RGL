@@ -198,6 +198,44 @@ RuntimeConfig diRuntime() {
 	return runtime;
 }
 
+/** DI + 逐帧 TLAS refit：previous ring 进图的唯一组合（ring 只在 dynamic_tlas 时分配）。 */
+RuntimeConfig diRefitRuntime() {
+	RuntimeConfig runtime = diRuntime();
+	runtime.rtgiDynamicTlas = true;
+	return runtime;
+}
+
+/** 账本里按资源名找条目（测试侧自建反查，不吃被测的查找函数）。 */
+const RgBarrierLedgerEntry* ledgerEntryOf(const RgBarrierLedger& ledger, std::string_view name) {
+	for (const RgBarrierLedgerEntry& entry : ledger.entries)
+		if (entry.resource == name)
+			return &entry;
+	return nullptr;
+}
+
+/**
+ * 最小两 pass 图（p0 = 深度写者 / p1 = 后缓冲写者），账本拒绝面直接构造用。
+ * 与 test_attachment_sync 的 twoPassGraph 同形：两个 pass 天然满足读前置。
+ */
+RgGraphDesc ledgerBaseGraph() {
+	return RgGraphDesc{
+		.attachments = {
+			RgAttachmentDesc{.name = "swapchain", .kind = RgAttachmentKind::swapchain},
+			RgAttachmentDesc{.name = "depth", .kind = RgAttachmentKind::depth},
+		},
+		.passes = {
+			RgPassDesc{.name = "p0", .kind = RgPassKind::drawMesh, .state = "opaque",
+				.drawSource = "opaque",
+				.outputs = {RgPassAttachment{.attachment = "depth",
+					.usage = RgUsage::depthWrite}}},
+			RgPassDesc{.name = "p1", .kind = RgPassKind::drawMesh, .state = "opaque",
+				.drawSource = "opaque",
+				.outputs = {RgPassAttachment{.attachment = "swapchain",
+					.usage = RgUsage::colorWrite}}},
+		},
+	};
+}
+
 }  // namespace
 
 TEST_CASE("S5a assembly：默认配置图事实、reserved 附件与 provenance") {
@@ -536,6 +574,166 @@ TEST_CASE("P3b-BUF assembly：rtgi.di 不生效 → 零条 buffer 屏障") {
 	// 阳性：门关时灯 buffer 连附件都不在图里（不是"在图里但没人读"）。
 	CHECK_FALSE(hasAttachment(assembled->desc, kDiLightBufferResourceName));
 	CHECK(bufferBarrierTotal(assembled->graph) == 0);
+}
+
+// ── P3a2c2：previous TLAS ring 进图 + 启动期期望账本 ─────────────────────────────────────
+
+TEST_CASE("P3a2c2 assembly：DI + dynamic_tlas → prev ring 进图且账本逐资源覆盖") {
+	registerAccelerationStructure(kSceneTlasResourceName);
+	registerAccelerationStructure(kSceneTlasPrevResourceName);
+	registerBufferAttachment(kDiLightBufferResourceName, [] { return vk::DeviceSize{1024}; });
+	const auto context = makeContext(diRefitRuntime(), ShadowConfig{});
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE(assembled.has_value());
+	const auto& a = *assembled;
+	// 图形态：prev 附件 = resident AS；temporal 恰一条 asRead（它是 g_prevTlas0/1 的声明边）。
+	CHECK(hasAttachment(a.desc, kSceneTlasPrevResourceName));
+	CHECK(asReadCount(a.desc, kSceneTlasPrevResourceName) == 1);
+	const auto prevAtt = std::ranges::find(a.desc.attachments,
+		std::string{kSceneTlasPrevResourceName}, &RgAttachmentDesc::name);
+	REQUIRE(prevAtt != a.desc.attachments.end());
+	CHECK(prevAtt->kind == RgAttachmentKind::accelerationStructure);
+	CHECK(prevAtt->resident);
+	CHECK(prevAtt->format == "inherit");
+
+	// 账本：逐资源条目（不是只断言总数 > 0）。
+	auto ledger = buildBarrierLedger(a.graph, a.desc, a.offGraphWork);
+	REQUIRE(ledger.has_value());
+	const RgBarrierLedgerEntry* tlas = ledgerEntryOf(*ledger, kSceneTlasResourceName);
+	REQUIRE(tlas != nullptr);
+	CHECK(tlas->kind == RgAttachmentKind::accelerationStructure);
+	CHECK(tlas->resident);
+	CHECK(tlas->graphReaders >= 3);  // DI 的 initial/spatial/final 至少三条（GI 链还会更多）
+	CHECK(tlas->coverage == RgLedgerCoverage::edge);
+	CHECK(tlas->coverageEdge == std::string{syncEdgeDesc(RgSyncEdgeId::tlasBuildToCopy).name});
+
+	const RgBarrierLedgerEntry* prev = ledgerEntryOf(*ledger, kSceneTlasPrevResourceName);
+	REQUIRE(prev != nullptr);
+	CHECK(prev->graphReaders == 1);  // 只有 temporal
+	CHECK(prev->coverage == RgLedgerCoverage::edge);
+	CHECK(prev->coverageEdge
+		== std::string{syncEdgeDesc(RgSyncEdgeId::tlasCopyToCompute).name});
+
+	const RgBarrierLedgerEntry* di = ledgerEntryOf(*ledger, kDiLightBufferResourceName);
+	REQUIRE(di != nullptr);
+	CHECK(di->kind == RgAttachmentKind::buffer);
+	CHECK(di->graphReaders == 4);  // 四条 DI pass 各一条 storageRead
+	CHECK(di->coverage == RgLedgerCoverage::graphPlan);  // P3b-BUF 的图产 buffer 屏障
+
+	// 汇总：四类都数到（至少 > 0），图外写两条都有账本行。
+	CHECK(ledger->summary.imageAttachments > 0);
+	CHECK(ledger->summary.imageTransitions > 0);
+	CHECK(ledger->summary.bufferAttachments > 0);
+	CHECK(ledger->summary.asAttachments == 2);
+	CHECK(ledger->summary.asReaders >= 4);
+	CHECK(ledger->summary.offGraphWrites == 2);
+	CHECK(ledger->summary.offGraphWriteCovered == 2);
+}
+
+TEST_CASE("P3a2c2 assembly：dynamic_tlas + prev 附件但 refit 缺 copy 写 → 拒绝并点名") {
+	registerAccelerationStructure(kSceneTlasResourceName);
+	registerAccelerationStructure(kSceneTlasPrevResourceName);
+	registerBufferAttachment(kDiLightBufferResourceName, [] { return vk::DeviceSize{1024}; });
+	auto context = makeContext(diRefitRuntime(), ShadowConfig{});
+	RgImplementationDesc* impl = catalogImplementation(context.catalog, "rtgi.dynamic_tlas");
+	REQUIRE(impl != nullptr);
+	REQUIRE(impl->offGraphWork.size() == 1);
+	auto& writes = impl->offGraphWork[0].writes;
+	for (auto it = writes.begin(); it != writes.end();) {
+		if (it->resource == kSceneTlasPrevResourceName && it->usage == RgUsage::asCopyWrite)
+			it = writes.erase(it);
+		else
+			++it;
+	}
+	REQUIRE(writes.size() == 1);  // 只剩 build 写：证明拒绝的是 copy 那一条
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE_FALSE(assembled.has_value());
+	CHECK(assembled.error().code == RgRefusalCode::missingRole);
+	CHECK(assembled.error().anchor == kSceneTlasPrevResourceName);
+	CHECK(assembled.error().message.find("asCopyWrite") != std::string::npos);
+	CHECK(assembled.error().message.find("copy") != std::string::npos);
+}
+
+TEST_CASE("P3a2c2 assembly：dynamic_tlas 关 → prev ring 不落图、不要求 copy 写") {
+	registerAccelerationStructure(kSceneTlasResourceName);
+	registerBufferAttachment(kDiLightBufferResourceName, [] { return vk::DeviceSize{1024}; });
+	const auto context = makeContext(diRuntime(), ShadowConfig{});  // dynamic_tlas 保持出厂 false
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE(assembled.has_value());
+	CHECK(hasAttachment(assembled->desc, kSceneTlasResourceName));  // 阳性：主 TLAS 在
+	CHECK_FALSE(hasAttachment(assembled->desc, kSceneTlasPrevResourceName));
+	CHECK(asReadCount(assembled->desc, kSceneTlasPrevResourceName) == 0);
+}
+
+TEST_CASE("P3a2c2 ledger：非 reserved image 零使用 → 拒；reserved 占位不误拒") {
+	RgGraphDesc desc = ledgerBaseGraph();
+	desc.attachments.push_back(RgAttachmentDesc{.name = "ledger_unused_image",
+		.kind = RgAttachmentKind::offscreen, .format = "rgba16_sfloat"});
+	auto compiled = compileRenderGraph(desc);  // 编译本身只警告（既有口径）
+	REQUIRE(compiled.has_value());
+	auto refused = buildBarrierLedger(*compiled, desc, {});
+	REQUIRE_FALSE(refused.has_value());
+	CHECK(refused.error().message.find("ledger_unused_image") != std::string::npos);
+
+	// reserved = S4.5 预规划占位：当前档没有 pass 引用是预期形态，不许拒。
+	desc.attachments.back().reserved = true;
+	auto reservedCompiled = compileRenderGraph(desc);
+	REQUIRE(reservedCompiled.has_value());
+	auto accepted = buildBarrierLedger(*reservedCompiled, desc, {});
+	REQUIRE(accepted.has_value());
+	CHECK(ledgerEntryOf(*accepted, "ledger_unused_image")->reserved);
+}
+
+TEST_CASE("P3a2c2 ledger：buffer 图内双声明缺附件↔边 行 → 拒（复用对账判据）") {
+	registerBufferAttachment("ledger_shared_buffer", [] { return vk::DeviceSize{64}; });
+	RgGraphDesc desc = ledgerBaseGraph();
+	desc.attachments.push_back(RgAttachmentDesc{
+		.name = "ledger_shared_buffer", .kind = RgAttachmentKind::buffer});
+	desc.passes[0].outputs.push_back(RgPassAttachment{
+		.attachment = "ledger_shared_buffer", .usage = RgUsage::storageWrite});
+	desc.passes[1].inputs.push_back(RgPassAttachment{
+		.attachment = "ledger_shared_buffer", .usage = RgUsage::storageRead});
+	auto compiled = compileRenderGraph(desc);  // 图内共享本身合法（plan-only）
+	REQUIRE(compiled.has_value());
+	auto refused = buildBarrierLedger(*compiled, desc, {});
+	REQUIRE_FALSE(refused.has_value());
+	CHECK(refused.error().message.find("ledger_shared_buffer") != std::string::npos);
+
+	// 阴性对照：只读（resident、无写者）是合法形态，不要求边。
+	RgGraphDesc readOnly = ledgerBaseGraph();
+	readOnly.attachments.push_back(RgAttachmentDesc{
+		.name = "ledger_readonly_buffer", .kind = RgAttachmentKind::buffer, .resident = true});
+	readOnly.passes[1].inputs.push_back(RgPassAttachment{
+		.attachment = "ledger_readonly_buffer", .usage = RgUsage::storageRead});
+	registerBufferAttachment("ledger_readonly_buffer", [] { return vk::DeviceSize{64}; });
+	auto readOnlyCompiled = compileRenderGraph(readOnly);
+	REQUIRE(readOnlyCompiled.has_value());
+	auto accepted = buildBarrierLedger(*readOnlyCompiled, readOnly, {});
+	REQUIRE(accepted.has_value());
+	CHECK(ledgerEntryOf(*accepted, "ledger_readonly_buffer")->coverage == RgLedgerCoverage::none);
+}
+
+TEST_CASE("P3a2c2 ledger：图外写申报缺账本行 → 拒；有行则计数") {
+	RgGraphDesc desc = ledgerBaseGraph();
+	auto compiled = compileRenderGraph(desc);
+	REQUIRE(compiled.has_value());
+
+	std::vector<RgOffGraphWorkDecl> work = {RgOffGraphWorkDecl{
+		.name = "ledger_fake_work",
+		.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::framePrologue},
+		.writes = {RgOffGraphResourceUse{
+			.resource = "ledger_unregistered_as", .usage = RgUsage::asBuildWrite}}}};
+	auto refused = buildBarrierLedger(*compiled, desc, work);
+	REQUIRE_FALSE(refused.has_value());
+	CHECK(refused.error().message.find("ledger_unregistered_as") != std::string::npos);
+	CHECK(refused.error().message.find("asBuildWrite") != std::string::npos);
+
+	// 同一形状换成账本里有的 (scene_tlas, asBuildWrite)：通过并逐项计数。
+	work[0].writes[0].resource = std::string{kSceneTlasResourceName};
+	auto accepted = buildBarrierLedger(*compiled, desc, work);
+	REQUIRE(accepted.has_value());
+	CHECK(accepted->summary.offGraphWrites == 1);
+	CHECK(accepted->summary.offGraphWriteCovered == 1);
 }
 
 }  // namespace RGL

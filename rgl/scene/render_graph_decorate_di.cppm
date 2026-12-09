@@ -85,7 +85,7 @@ void addGBufferInputs(RgPassDesc& pass, const std::string& depthName) {
 }  // namespace
 
 /** `decorateRtgiDiPass` 定义（声明与跳过条件见 render_graph.cppm 接口注释）。 */
-bool decorateRtgiDiPass(RgGraphDesc& desc) {
+bool decorateRtgiDiPass(RgGraphDesc& desc, bool previousTlas) {
 	// 跳过条件 1 = 锚点未命中（与 GI 装饰器同一条：没有 deferred 光照 pass 就不贴；
 	// 判据本体 = `rgDeferredLightIndex`）。
 	const auto lightIdx = rgDeferredLightIndex(desc);
@@ -102,6 +102,11 @@ bool decorateRtgiDiPass(RgGraphDesc& desc) {
 	// 不进 beginRendering）。幂等追加：本形状源可能在 trace 已落图（带着 scene_tlas）的 desc
 	// 上后跑，重复 append 会让 `applyFeaturePlan` 撞 nameCollision。
 	appendAccelerationStructureAttachment(desc, kSceneTlasResourceName);
+	// P3a2c2：上一帧 TLAS ring（逻辑名，2 个物理槽由 `RtAssembly` 轮换）。只在
+	// `rtgi.dynamic_tlas` 生效时申报——ring 只在那一档分配；图声明的是同一个 resident AS，
+	// `prevTlasSlot` 是 push 值，图不解释。幂等：helper 与这里的重复检查各挡一次。
+	if (previousTlas)
+		appendAccelerationStructureAttachment(desc, kSceneTlasPrevResourceName);
 	// 消费者边：deferred `light` pass 采 `rtgi_di_out`（binding 57）。这条边同时承担
 	// ① 布局：final 的 storage write（eGeneral）→ light 的 sampled read（SRO）；
 	// ② 「图里真有消费者」这件事的声明——没有它，DI 的输出只被写、没人读，装饰器自己
@@ -204,11 +209,14 @@ bool decorateRtgiDiPass(RgGraphDesc& desc) {
 	addDiLightBufferRead(final);
 
 	// P3a2a：`g_tlas` 的读边只给真的声明它的三条（binding 4 / 10 / 8）。
-	// 🔴 `rtgi_di_temporal` 不在内：它追的是 `g_prevTlas0/1`（previous ring），那是下一刀
-	//   P3a2b 的事。asRead 追加在末尾：既有输入次序不动（先例 = 消费者色边那条纪律）。
 	appendAccelerationStructureRead(initial, kSceneTlasResourceName);
 	appendAccelerationStructureRead(spatial, kSceneTlasResourceName);
 	appendAccelerationStructureRead(final, kSceneTlasResourceName);
+	// P3a2c2：temporal 追的是 `g_prevTlas0/1`（previous ring，binding 13/14）⟹ 它读的是
+	// `scene_tlas_prev` 这个**逻辑** resident AS（物理 2 槽由 `RtAssembly` 持有，槽选择是 push
+	// `prevTlasSlot`，图不解释）。只在 ring 存在的档（dynamic_tlas）申报。
+	if (previousTlas)
+		appendAccelerationStructureRead(temporal, kSceneTlasPrevResourceName);
 
 	const std::array<RgPassDesc, 4> ordered{initial, temporal, spatial, final};
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(*lightIdx), ordered.begin(),

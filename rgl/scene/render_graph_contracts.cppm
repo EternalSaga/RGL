@@ -918,6 +918,21 @@ export inline constexpr float kSsrTraceScale = 0.5f;
 export inline constexpr std::string_view kSceneTlasResourceName = "scene_tlas";
 
 /**
+ * 上一帧 TLAS ring 的**逻辑资源名**（P3a2c2）——`rtgi_di_temporal` 的 `g_prevTlas0/1` 读它。
+ *
+ * 🔴 它代表一个 **2 槽 ring**，不是一个 AS 实例：两个物理槽由 owner `RtAssembly` 持有并轮换
+ * （`previousTlas[2]` + `previousRing`），图只看这一个逻辑 resident 资源；选哪个槽是 push
+ * constant（`prevTlasSlot`）的值，**图不解释它**。所以图这一侧永远只有一个附件、一条读边，
+ * 不会随帧号变。owner 与 `kSceneTlasResourceName` 相同（`RtAssembly`），注册方式也相同
+ * （`registerAccelerationStructure(kSceneTlasResourceName)` 旁边的第二行注册）。
+ *
+ * 生产 = 图外工作项 `rtgi_tlas_refit` 的 `asCopyWrite`（`recordTlasBuild` ⑤ 把主 TLAS clone
+ * 进 `previous[frameSlot]`）；消费 = DI temporal 的 `asRead`。ring 只在
+ * `rtgi.dynamic_tlas` 生效时创建 ⟹ 图形态也只在那一档申报它。
+ */
+export inline constexpr std::string_view kSceneTlasPrevResourceName = "scene_tlas_prev";
+
+/**
  * 阴影深度图附件契约（单一真相源，Phase 11 批 11.2 基建）——shadow pass 写的
  * depthOffscreen RT。消费方 = buildShadowBasePasses（图声明）+ 执行器 RT 装配 +
  * 后续阴影采样侧（批 11.2 剩余部分）。

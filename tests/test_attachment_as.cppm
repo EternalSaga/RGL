@@ -233,6 +233,23 @@ TEST_CASE("asBuildWrite 出现在 pass 的 output → 拒（AS 构建是图外�
 	CHECK(msg.find("off-graph") != std::string::npos);
 }
 
+TEST_CASE("asCopyWrite 出现在 pass 的 output → 拒（AS copy 写是图外工作，图内没有这一档）") {
+	const auto asName = registerAs("rtmpAsCopyInPass");
+	RgGraphDesc d;
+	d.attachments = {
+		RgAttachmentDesc{.name = "swapchain", .kind = RgAttachmentKind::swapchain},
+		RgAttachmentDesc{.name = asName, .kind = RgAttachmentKind::accelerationStructure},
+	};
+	d.passes = {RgPassDesc{.name = "p", .kind = RgPassKind::drawMesh, .state = "opaque",
+		.drawSource = "opaque",
+		.outputs = {RgPassAttachment{.attachment = "swapchain", .usage = RgUsage::colorWrite},
+			RgPassAttachment{.attachment = asName, .usage = RgUsage::asCopyWrite}}}};
+	const auto msg = errOf(compileRenderGraph(d));
+	REQUIRE(msg.find("<编译竟然通过了>") == std::string::npos);
+	CHECK(msg.find("declares asCopyWrite") != std::string::npos);
+	CHECK(msg.find("off-graph") != std::string::npos);
+}
+
 TEST_CASE("asRead 出现在图形 pass 的 input → 拒（ray query 只在 compute shader 里）") {
 	const auto asName = registerAs("rtmpAsDrawRead");
 	RgGraphDesc d;

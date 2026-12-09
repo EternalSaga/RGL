@@ -277,8 +277,11 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 		// P3a2a：同 gi.realtime——`scene_tlas` 无前缀可匹配，逐名申报。它与 gi.realtime
 		// 都可能先落图（di_point 档 = baked GI + DI），谁先落谁负责申报，目录两边都写。
 		// P3a2c1：DI 灯 buffer 也不匹配 `rtgi_di_` 前缀（名字是 `di_light_buffer`），同样逐名申报。
+		// P3a2c2：上一帧 TLAS ring 的逻辑名（只在 dynamic_tlas 档真的落图；provides 是声明面，
+		// 不要求每档都出现）。
 		.providesAttachments = {std::string{kSceneTlasResourceName},
-			std::string{kDiLightBufferResourceName}},
+			std::string{kDiLightBufferResourceName},
+			std::string{kSceneTlasPrevResourceName}},
 		.providesAttachmentPrefixes = {"rtgi_di_"},
 		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 	// S4b-1：TLAS 逐帧 refit 的帧首段申报归位（旧表由 Renderer 硬编码）。它蕴含 rtgi.enabled
@@ -294,8 +297,12 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::framePrologue},
 			// P3a1：读写面的第一条真实申报 = TLAS 是本工作项的写资源（构建/refit）。
 			// 只声明**跨模块可见**的资源：实例数组 / scratch 是 RtAssembly 私有，不进声明。
+			// P3a2c2：第二条写 = previous ring 的 clone 目的（asCopyWrite）——同一工作项
+			// （`recordTlasBuild` 里 build 之后紧跟 copy），资源是逻辑名 `scene_tlas_prev`。
 			.writes = {RgOffGraphResourceUse{.resource = std::string{kSceneTlasResourceName},
-				.usage = RgUsage::asBuildWrite}}}}});
+						  .usage = RgUsage::asBuildWrite},
+				RgOffGraphResourceUse{.resource = std::string{kSceneTlasPrevResourceName},
+					.usage = RgUsage::asCopyWrite}}}}});
 	// 五个 RTGI trace 分支门是**正交特性**（无 plan、无 provides）：它们不改申报归属，只进
 	// `RgPlanInput::activeFeatures` 供 `planRtgiTrace` 读。S3c 起 requiresFeatures 由
 	// `computeFeatureActivation` 的前置闭包真正裁决，非法组合在 resolver/compileFeatures 拒绝。

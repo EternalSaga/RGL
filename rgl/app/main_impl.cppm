@@ -691,7 +691,8 @@ RgGraphServiceSeed completeGraphSeedResidency(RgGraphServiceSeed seed, const Rtg
 /**
  * 帧边界装配段（自 main() 抽出，判据 = 生命周期阶段 + main() 120 代码行硬红线）：
  * 接线次序即执行次序 = 配置重载 → 编辑器 doc drain → shader → 图编辑服务（入 ctx）→
- * RPC poll（入队）→ 图 drain（同帧试算），与 `docs/渲染图S5_运行期API_计划.md` §7.5 一致。
+ * RPC poll（入队）→ 图 drain（同帧试算），与图编辑服务的帧边界 drain 契约一致（实现 →
+ * `rgl/scene/render_graph_editor_service*.cppm`）。
  * 本函数只做接线，不碰 GPU 资源、不改 registry 结构。
  */
 FrameBoundaryServices wireFrameBoundaryServices(entt::registry& registry,
@@ -912,15 +913,9 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		// （派生点搬进 compileGraphOrThrow，见其函数头注释）。
 		// S1：特性层的能力快照 = **装配事实**（设备 RT 门 + 配置门），图侧只读这份值类型，
 		// 不 import DeviceContext。resolver 用它判断替换项可不可用（不静默降级）。
-		// P3a2a：`RtAssembly` 是 `scene_tlas` 的唯一 owner（句柄/设备地址/背身），但它在
-		// rlgfx 层、import 不到 render_graph（rlscene）⟹ 由装配层在**编译图之前**登记这个名字；
-		// 图侧只拿它做 kind=accelerationStructure 的拒绝面（未注册即拒）。注册表进程级、幂等，
-		// 运行期编辑器重编译也吃这一份。
-		registerAccelerationStructure(kSceneTlasResourceName);
-		// P3a2c1：DI 灯 buffer 作为 buffer 附件进图（resident = 图外生产、图内只读）。
-		// 字节数是规格常量（与门无关）：门关时 DI 不落图、这个注册无人引用，无害；门开时
-		// 图按名校验 `vk_resources:di_lights` 的分配规格。资源 owner 仍是 Resources。
-		registerBufferAttachment(kDiLightBufferResourceName, [] { return diLightBufferBytes(); });
+		// P3a2a / P3a2c1 / P3a2c2：图按名认识的跨模块资源（两枚 TLAS 逻辑名 + DI 灯 buffer）
+		// 在编译图之前注册；注册表进程级、幂等，运行期编辑器重编译也吃这一份。定义在 main:graph。
+		registerGraphResourceNames();
 		// S4b-3b：早图（includeMeshletCull=false）——cull 服务/items 要等 C1 之后才有，终图在
 		// wireMeshletPostRegistration 之后由 finalizeMeshletCullGraph 替换（slot 兼容核对通过才换）。
 		auto graphResult = compileGraphOrThrow(configPath("render_graph.lua").c_str(), configs.runtime, graphCapability, false);

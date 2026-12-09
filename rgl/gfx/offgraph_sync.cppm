@@ -374,6 +374,24 @@ export constexpr bool asWriteCovered(uint32_t buildToCopy, uint32_t graphMemoryB
 }
 
 /**
+ * 图外写覆盖的**通用纯判据**（P3a2c2；`asWriteCovered` 是它在 build 写上的特例）：
+ * 一条图外写要算"真发过"，先看它的证明边实发 > 0；若这条写的后继另有**图产内存屏障**
+ * （`requiresGraphMemoryBarrier`，今天的 build→ray query 那条），图屏障计数也必须 > 0。
+ *
+ * 为什么 copy 写不要求图屏障：copy→compute 那条夹在 copy 命令之后、仍由模块经
+ * `OffGraphSync` 发（`tlasCopyToCompute`），图插不进去。两个半边各自对应一种失效：
+ * 证明边 0 = 写没发生（或没录）；图屏障 0 = 写了但对读者不可见。
+ * @param requiresGraphMemoryBarrier 该写的后继是否另有图产内存屏障
+ * @param proveEdgeEmitted 证明边本帧实发次数
+ * @param graphMemoryBarriers 本帧执行器发出的图内存屏障条数
+ * @return true = 写发生过，且（若需要）图屏障也发过
+ */
+export constexpr bool offGraphWriteCovered(bool requiresGraphMemoryBarrier,
+	uint32_t proveEdgeEmitted, uint32_t graphMemoryBarriers) {
+	return proveEdgeEmitted > 0 && (!requiresGraphMemoryBarrier || graphMemoryBarriers > 0);
+}
+
+/**
  * 帧内发射账（Renderer 持有一个实例，按引用传给各图外模块）。
  *
  * 判据形状与 B1a 的 `OffGraphSchedule::checkCoverage` **同构**（门开 ⟺ 发生过），差别只在

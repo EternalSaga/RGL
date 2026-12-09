@@ -490,7 +490,7 @@ export [[nodiscard]] std::optional<std::string> sampledColorName(const RgGraphDe
  * 判据**（那条装饰器与 velocity 的 plan 认同同一个消费者；各写一份必然漂移）。🔴 **两条条件必须
  * 一起用**：deferred 图里「首个 sampleRead 色
  * 附件的 pass」是 light，它采的是 G-buffer 不是成片 ⟹ 只写后半句就是 2026-10-18 修掉的那个
- * 高亮破口（历史与判据 → `docs/渲染图装饰层级_讨论稿.md` §4.18）。
+ * 高亮破口（历史与判据 → skill `rgl-render-feature` 的「常见失效形态」）。
  *
  * 刻意要求「写 swapchain」：自定义 blit 上屏图用 blit 上屏（transferRead 不是 sampleRead）
  * ⟹ 返回 nullopt，链上装饰器都自动不参与该图形态。
@@ -925,14 +925,20 @@ export bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, b
  *  ① 图里没有 `kind=drawLight` 且 `state=light` 的 pass → 返回 false（不改图）；
  *  ② `kGBufferAttachments` 契约表不齐 → 返回 false；
  *  ③ depth 按角色反查（`borrowDepthFromPriorWriter`），借用不到时用规范名。
- * P3a2a 起 `scene_tlas` 以 `asRead` 进图（附件 + 真读 `g_tlas` 的三条 pass 的声明边；
- * previous ring 与 barrier 预言机仍未接）。DI 灯 buffer 不进图边（节点体按堆槽绑定）。
+ * P3a2a 起 `scene_tlas` 以 `asRead` 进图（附件 + 真读 `g_tlas` 的三条 pass 的声明边）；
+ * P3a2c2 起 `previousTlas` 档额外申报上一帧 ring 的逻辑 AS 并给 temporal 挂读边。
+ * DI 灯 buffer 不进图边（节点体按堆槽绑定）。
  *
  * 门关（`rtgi.di=false`）时**调用方不调本函数** ⟹ 附件 / 三条 pass / 四条 commit 都不落图
  * （结构性逐位不变）。
+ * @param desc 图声明（原地追加/插入）
+ * @param previousTlas `rtgi.dynamic_tlas` 是否生效：为 true 时额外申报上一帧 TLAS ring 的
+ *        逻辑 resident AS（`kSceneTlasPrevResourceName`）并给 `rtgi_di_temporal` 挂一条
+ *        `asRead`。ring 只在那一档存在；物理 2 槽与槽选择（push）归 `RtAssembly`，图不解释。
+ *        默认 false = 既有调用点/测试逐位不变。
  * @return true = 已插 pass + 附件 + commit；false = 上面任一条跳过条件命中。
  */
-export bool decorateRtgiDiPass(RgGraphDesc& desc);
+export bool decorateRtgiDiPass(RgGraphDesc& desc, bool previousTlas = false);
 
 /** G-buffer 附件契约条目 + 契约表（名字 + 格式串）——已移入叶子模块 gbuffer_contract。 */
 

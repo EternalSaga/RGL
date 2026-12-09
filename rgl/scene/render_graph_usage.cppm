@@ -121,6 +121,11 @@ export UsageInfo usageInfo(RgUsage u) {
 		case RgUsage::asBuildWrite:
 			return {std::nullopt, Stage::eAccelerationStructureBuildKHR,
 				Acc::eAccelerationStructureWriteKHR};
+		// AS copy 目的写（P3a2c2）：与 `RgSyncUsage::asCopyWrite` 同源（AllCommands / AS_WRITE）。
+		// 阶段不给 AS_COPY：那一位要 rayTracingMaintenance1（本机 RADV 未启用，VVL 会点名），
+		// AllCommands 是跨机器唯一正确的那个（理由全文 → offgraph_sync 的宽档表）。
+		case RgUsage::asCopyWrite:
+			return {std::nullopt, Stage::eAllCommands, Acc::eAccelerationStructureWriteKHR};
 	}
 	return {std::nullopt, Stage::eTopOfPipe, Acc::eNone};  // 不可达（枚举穷尽）
 }
@@ -145,6 +150,8 @@ export bool isWriteUsage(RgUsage u) {
 		// 声明里，pass 引用会在 validateUsageKindMatch 被拒——这里仍要回答它的角色，
 		// 因为那是"usage 的语义"而不是"它被允许出现在哪"。
 		case RgUsage::asBuildWrite: return true;
+		// AS copy 目的是写（与 asBuildWrite 同侧；它只在图外工作项声明里出现）。
+		case RgUsage::asCopyWrite: return true;
 		case RgUsage::sampleRead: return false;
 		case RgUsage::transferRead: return false;
 		case RgUsage::storageRead: return false;
@@ -167,6 +174,7 @@ export bool isReadUsage(RgUsage u) {
 		case RgUsage::storageWrite: return false;
 		case RgUsage::storageImageWrite: return false;
 		case RgUsage::asBuildWrite: return false;
+		case RgUsage::asCopyWrite: return false;
 	}
 	return false;  // 不可达（穷尽），消 -Wreturn-type
 }

@@ -702,6 +702,17 @@ TEST_CASE("offgraph_sync: AS 写覆盖判据 asWriteCovered（P3a2b → P3b 新�
 	CHECK(asWriteCovered(2u, 3u));
 }
 
+TEST_CASE("offgraph_sync: 图外写通用判据 offGraphWriteCovered（P3a2c2，copy 写不要图屏障）") {
+	// build 写 = asWriteCovered 的语义（两个半边都在）：见上一条；这里是它是特例的证明。
+	CHECK(offGraphWriteCovered(true, 1u, 1u));
+	CHECK_FALSE(offGraphWriteCovered(true, 0u, 1u));
+	CHECK_FALSE(offGraphWriteCovered(true, 1u, 0u));
+	// copy 写：证明边（tlasCopyToCompute）实发即可，图插不进 copy 命令之后那条边。
+	CHECK_FALSE(offGraphWriteCovered(false, 0u, 0u));  // copy 没发生 = 红
+	CHECK(offGraphWriteCovered(false, 1u, 0u));        // copy 发过 = 绿（不需要图屏障）
+	CHECK(offGraphWriteCovered(false, 1u, 5u));        // 图屏障多少与它无关
+}
+
 TEST_CASE("offgraph_sync: C1 三条边一次包围 N 实例 —— expected 恒 1，与实例数无关") {
 	// 编舞（recordSkinnedBlasUpdate）：pre 两条 → N 条 build（不进账）→ post 一条。
 	// 主 agent 复核点：N=2 时这三条各仍只发 1 次，帧末 checkEmission 不该红。

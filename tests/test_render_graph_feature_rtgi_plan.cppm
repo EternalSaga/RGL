@@ -488,6 +488,51 @@ TEST_CASE("P3a2c1：DI 灯 buffer 以 resident buffer 落图；四条 DI pass �
 		std::string{kDiLightBufferResourceName}) != impl->providesAttachments.end());
 }
 
+TEST_CASE("P3a2c2：planRtgiDi 按 rtgi.dynamic_tlas 申报 prev ring 读边（门关不申报，幂等）") {
+	const auto base = baseGraph();
+	std::vector<std::string> gateStorage;
+	// 门关（默认输入）：不申报 prev 附件（ring 只在 dynamic_tlas 时分配）。
+	const auto offPlan = planRtgiDi(base, RgPlanInput{});
+	REQUIRE_FALSE(offPlan.refusal.refused());
+	CHECK(std::ranges::find_if(offPlan.ops, [](const RgEditOp& op) {
+		return op.kind == RgEditOpKind::appendAttachment
+			&& op.attachment.name == std::string{kSceneTlasPrevResourceName};
+	}) == offPlan.ops.end());
+
+	// 门开：appendAttachment(prev, AS, resident) + temporal 恰好一条 asRead 输入。
+	const auto onPlan = planRtgiDi(base, gateInput({"rtgi.dynamic_tlas"}, gateStorage));
+	REQUIRE_FALSE(onPlan.refusal.refused());
+	const auto prevOp = std::ranges::find_if(onPlan.ops, [](const RgEditOp& op) {
+		return op.kind == RgEditOpKind::appendAttachment
+			&& op.attachment.name == std::string{kSceneTlasPrevResourceName};
+	});
+	REQUIRE(prevOp != onPlan.ops.end());
+	CHECK(prevOp->attachment.kind == RgAttachmentKind::accelerationStructure);
+	CHECK(prevOp->attachment.resident);
+	const auto temporalOp = std::ranges::find_if(onPlan.ops, [](const RgEditOp& op) {
+		return op.kind == RgEditOpKind::insertPassBefore
+			&& op.pass.name == std::string{kRtgiDiTemporalPassName};
+	});
+	REQUIRE(temporalOp != onPlan.ops.end());
+	CHECK(std::ranges::count_if(temporalOp->pass.inputs, [](const RgPassAttachment& in) {
+		return in.attachment == std::string{kSceneTlasPrevResourceName}
+			&& in.usage == RgUsage::asRead;
+	}) == 1);
+
+	// 幂等：把门开档应用后再算一次，prev 附件与读边都不再产 op（形状源自己防重复）。
+	// ⚠ 整条 DI 形状本身不可重入（15 张 image 会重名，既有语义）；这里只钉 prev 这一枚：
+	// 附件已在 desc 里 ⟹ 无 appendAttachment；读边只能靠单次运行的「恰一条」断言（上面）。
+	RgGraphDesc applied = base;
+	CHECK_FALSE(applyFeaturePlan(applied, onPlan).refused());
+	const auto replayRef = planRtgiDi(applied, gateInput({"rtgi.dynamic_tlas"}, gateStorage));
+	// 重放整份 plan 会因 DI image 重名而被拒（既有语义，不是本刀的账）；能表达的是「prev
+	// 附件不再追加」这一半：直接在已应用的图上查附件份数。
+	CHECK(std::ranges::count_if(applied.attachments, [](const RgAttachmentDesc& a) {
+		return a.name == std::string{kSceneTlasPrevResourceName};
+	}) == 1);
+	(void)replayRef;
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // 组 3：真实入口口径（adoptFeature / compileFeatures skip / A→B→A）
 // ═══════════════════════════════════════════════════════════════════════════

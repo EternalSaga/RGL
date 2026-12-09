@@ -23,10 +23,11 @@ module main:graph;
 
 import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import rlstd;
-import render_graph;              // renderGraphSelfCheck / CompiledRenderGraph
+import render_graph;              // renderGraphSelfCheck / CompiledRenderGraph / 资源名注册表
 import render_graph_config;       // loadRenderGraphConfig（configs/render_graph.lua → RgGraphDesc）
 import render_graph_assembly;     // S5a：纯图组装（base + 意图 + 能力 → 图与报告）
 import render_graph_features;     // builtinFeatureCatalog / builtinIntent / RgRefusal
+import vk_resources;              // diLightBufferBytes（DI 灯 buffer 的注册字节数，owner = Resources）
 import runtime_config;            // RuntimeConfig（四枚图形态开关的唯一来源）
 import shadow_config;             // shadowConfig()（装配期唯一读全局阴影配置的地方）
 import diagnostics;               // diagnostics().picking（进程级注入）
@@ -56,6 +57,22 @@ std::runtime_error featureRefused(std::string_view requested, const RgRefusal& r
 	return std::runtime_error(fmt::format("{} 已请求，但特性计划拒绝落图 ⟹ 启动失败（不降级）。"
 		"拒绝码 = {}，特性 = {}，锚点 = {}。{}", requested, refusalCodeName(refusal.code),
 		refusal.feature, refusal.anchor, refusal.message));
+}
+
+/**
+ * 编译图之前的跨模块资源名注册（声明与理由见 main.cppm）。
+ *
+ * 三个名字全是「图按名认识、句柄归 owner」的声明面：
+ *  - `scene_tlas` / `scene_tlas_prev`：owner = `RtAssembly`（主 TLAS 与 2 槽 previous ring）；
+ *    previous ring 只在 `rtgi.dynamic_tlas` 时分配，但**名字注册与 ring 是否已建无关**。
+ *  - DI 灯 buffer：owner = `Resources`，字节数取 `diLightBufferBytes()`（与门无关；门关时
+ *    这个注册无人引用，无害）。
+ * 注册表进程级、幂等 ⟹ 运行期编辑器重编译吃同一份。
+ */
+void registerGraphResourceNames() {
+	registerAccelerationStructure(kSceneTlasResourceName);
+	registerAccelerationStructure(kSceneTlasPrevResourceName);
+	registerBufferAttachment(kDiLightBufferResourceName, [] { return diLightBufferBytes(); });
 }
 
 /**

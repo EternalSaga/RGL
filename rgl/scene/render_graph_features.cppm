@@ -14,7 +14,7 @@ import offgraph_contract;  // RgOffGraphWorkDecl + 五个申报名常量（S4a�
 //   ② 这台机器能把它解析成哪个实现（resolve：纯函数 + 确定性 stateHash）；
 //   ③ 编译图里的每个 pass / 附件归谁（buildProvenance：base 还是某枚特性）。
 //
-// 分层要点（docs/渲染图装饰层级_讨论稿.md §1.4 / §4.13 / §4.14）：
+// 分层要点（skill `rgl-render-feature` / docs/架构.md）：
 //   · **艺术意图不含实现 id**：RgGraphState 只存语义档（shadow.quality = soft）与参数，
 //     不存 evssm / fsr 这类实现名；实现名只出现在 resolve 的产物 RgResolution 里。
 //   · **组内互斥**：RgImplementationSlot 是技术层的实现组（shadow.soft / aa / ao / gi /

@@ -6,6 +6,7 @@ import render_graph_features;   // RgFeatureCatalog / RgResolutionReport / RgPro
 import render_graph_feature_compiler;  // RgFeatureCompileResult（applied / externalConsumers）
 import render_graph_runtime_plan;      // RgRuntimeResourcePlan / selectVariantStates（S4.5）
 import offgraph_contract;       // RgOffGraphWorkDecl
+import offgraph_sync;           // RgSyncEdgeId（图外写账本行的证明边）
 import runtime_config;          // RuntimeConfig
 import shadow_config;           // ShadowConfig
 
@@ -74,6 +75,108 @@ export struct RgGraphAssemblyResult {
 	bool contactShadowDecorated = false;
 	bool pointShadowDecorated = false;
 };
+
+/**
+ * 一条**图外写申报**的账本行（P3a2c2）：`(resource, usage)` → 证明「写真的发生」的模块边。
+ *
+ * 两个半边各回答一件事：
+ *  - `proveEdge`：该写命令录过之后，模块**必发**的那条 `OffGraphSync` 边（发射账里有实发次数）。
+ *    没有这条边 = 「申报了写」只是声明，帧末无从对账。
+ *  - `requiresGraphMemoryBarrier`：写→首个图内读者那条内存屏障是否**已归图**（图计划里发）。
+ *    true 的（AS build→ray query）沿用 `asWriteCovered` 的双半边判据；false 的只要求
+ *    `proveEdge` 实发 > 0（copy→compute 那条仍归模块）。
+ */
+export struct RgOffGraphWriteCoverage {
+	std::string_view resource;             ///< 资源名（图附件名 / 注册名）
+	RgUsage usage;                         ///< 写语义（asBuildWrite / asCopyWrite）
+	RgSyncEdgeId proveEdge;                ///< 证明写发生的模块边
+	bool requiresGraphMemoryBarrier = false;  ///< 是否另需图产内存屏障计数 > 0
+};
+
+/**
+ * 图外写账本表（唯一真相源，数据面在 `:impl`）。
+ *
+ * 🔴 它的两个消费点方向相反，缺一不可：
+ *  - 启动期 `buildBarrierLedger`：每条图外写申报都必须命中一行（否则拒启动）；
+ *  - 帧末 `checkOffGraphWriteEmission`（Renderer）：每行要的证明边必须真的发过。
+ * 加一条图外写而不加行 = 启动期拒；加行而不发边 = 帧末拒。只加声明两处都静默的形态不存在。
+ * @return 全部账本行
+ */
+export std::span<const RgOffGraphWriteCoverage> offGraphWriteCoverages();
+
+/**
+ * 按 `(resource, usage)` 精确查账本行（`buildBarrierLedger` 与帧末检查共用这一条匹配口径）。
+ * @param resource 资源名
+ * @param usage    写语义
+ * @return 命中行；没有 = nullptr
+ */
+export const RgOffGraphWriteCoverage* findOffGraphWriteCoverage(std::string_view resource,
+	RgUsage usage);
+
+/** 一条账本条目的覆盖来源。 */
+export enum class RgLedgerCoverage : uint8_t {
+	none,      ///< 没有申报覆盖（resident 只读 buffer 等合法形态，或缺口）
+	graphPlan, ///< 图计划覆盖（image 布局转换 / 图产的 buffer 屏障）
+	edge,      ///< 附件↔边 表或图外写账本的模块边（`coverageEdge` 是边名）
+};
+
+/**
+ * 账本里**逐资源**的一行（P3a2c2）：数出来的是「图看见了什么、覆盖从哪来」。
+ *
+ * 读/写者数 = pass 声明面上的引用次数（input / output 各算一侧），不是发射次数；
+ * `imageTransitions` = 编译产物里针对该 slot 的 `RgPassPlan::barriers` 条数（按 slot 反查名字，
+ * buffer/AS 结构性为 0）。
+ */
+export struct RgBarrierLedgerEntry {
+	std::string resource;                    ///< 附件名
+	RgAttachmentKind kind = RgAttachmentKind::swapchain;  ///< 附件种类
+	bool resident = false;                   ///< 图外生产、图内只读（P3a2c1 语义）
+	bool reserved = false;                   ///< S4.5 预规划占位（image 零使用拒绝的豁免）
+	uint32_t graphReaders = 0;               ///< 作为 input 被引用的次数
+	uint32_t graphWriters = 0;               ///< 作为 output 被引用的次数
+	uint32_t imageTransitions = 0;            ///< 图针对本 slot 计划的布局转换条数
+	RgLedgerCoverage coverage = RgLedgerCoverage::none;  ///< 覆盖来源
+	std::string coverageEdge;                ///< coverage == edge 时的边名
+};
+
+/** 账本的汇总读数（由 `RgBarrierLedger::entries` 与图外写申报派生，不另记一份）。 */
+export struct RgBarrierLedgerSummary {
+	uint32_t imageAttachments = 0;    ///< kind=offscreen/depth/depthOffscreen/swapchain 的附件数
+	uint32_t imageTransitions = 0;     ///< 所有 pass 的 barriers 条数（布局转换期望）
+	uint32_t bufferAttachments = 0;    ///< kind=buffer 的附件数
+	uint32_t bufferEdgeCovered = 0;    ///< 其中由附件↔边 表覆盖的数（双声明判据见对账函数）
+	uint32_t asAttachments = 0;        ///< kind=accelerationStructure 的附件数
+	uint32_t asReaders = 0;            ///< asRead 输入边总数
+	uint32_t offGraphWrites = 0;       ///< 图外工作项申报的写资源总数
+	uint32_t offGraphWriteCovered = 0; ///< 其中有账本行的数
+};
+
+/** 逐资源条目 + 汇总（启动期日志与测试的观测面）。 */
+export struct RgBarrierLedger {
+	std::vector<RgBarrierLedgerEntry> entries;  ///< 声明序（= desc.attachments 序）
+	RgBarrierLedgerSummary summary;            ///< 从条目与图外写申报派生
+};
+
+/**
+ * 启动期**期望账本**：把 image / buffer / AS / 图外写四类的覆盖面数出来，并拒绝缺覆盖的形态
+ * （P3a2c2；声明与分工见 `RgBarrierLedger` 各字段）。
+ *
+ * 拒绝面（其余交给既有检查，不重复拒绝）：
+ *  - 非 reserved 的 image 附件没有任何 pass 引用（input/output）→ 拒（点名附件）；
+ *  - buffer 附件的图内双声明缺附件↔边 行 → 拒（判据本体复用 `reconcileAttachmentSyncEdges`，
+ *    这里不重写一套）；
+ *  - 图外写申报没有账本行 → 拒（点名工作项 + 资源 + usage）。
+ * AS 零读者**只统计不拒绝**：那条拒绝归 `planAccelerationStructureWrites`（装配路径上先跑），
+ * 两处各判一遍会让同一个错误出两条消息、且两条迟早漂。
+ *
+ * @param compiled 编译产物（barriers 的计数面）
+ * @param desc 终图声明（附件 kind / pass 引用 / 双声明判据）
+ * @param offGraphWork 目录申报的图外工作（不按 active 过滤）
+ * @return 账本；缺覆盖 = 结构化拒绝
+ */
+export std::expected<RgBarrierLedger, RgRefusal> buildBarrierLedger(
+	const CompiledRenderGraph& compiled, const RgGraphDesc& desc,
+	std::span<const RgOffGraphWorkDecl> offGraphWork);
 
 /**
  * S5a 第三刀：建 `RgGraphEditorService` 用的**启动期基线种子**——把启动那一次组装的事实

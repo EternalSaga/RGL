@@ -1975,6 +1975,8 @@ void expectCompileOk(const RgGraphDesc& d) {
 	// 先 registerAccelerationStructure 再装配 Renderer）。注册表进程级、幂等，放在这个
 	// 编译夹具里 = 所有真编图的用例共用一处，不逐用例抄。
 	registerAccelerationStructure(kSceneTlasResourceName);
+	// P3a2c2：上一帧 TLAS ring 的逻辑名同理（2 槽由 RtAssembly 持有，图只按名声明）。
+	registerAccelerationStructure(kSceneTlasPrevResourceName);
 	// P3a2c1：DI 灯 buffer 同理（resource owner = Resources，规格字节数 1024 = 16×64；
 	// 注册表进程级、幂等）。
 	registerBufferAttachment(kDiLightBufferResourceName, [] { return vk::DeviceSize{1024}; });
@@ -5264,6 +5266,56 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK_FALSE(decorateRtgiDiPass(noGb));
 	CHECK(noGb.passes.size() == passesBefore2);
 	CHECK(noGb.attachments.size() == attsBefore2);
+}
+
+TEST_CASE("P3a2c2：previous TLAS ring 的图声明按档申报且幂等") {
+	const auto attachCount = [](const RgGraphDesc& d, std::string_view name) {
+		return std::ranges::count_if(d.attachments,
+			[&](const RgAttachmentDesc& a) { return a.name == name; });
+	};
+	const auto inputCount = [](const RgGraphDesc& d, std::string_view passName,
+		std::string_view attName) {
+		const auto& p = d.passes[passIndexOf(d, passName)];
+		return std::ranges::count_if(p.inputs, [&](const RgPassAttachment& in) {
+			return in.attachment == attName;
+		});
+	};
+
+	// 默认档（dynamic_tlas 关 = previous ring 不分配）：不申报 prev 附件，也不挂 temporal 读边。
+	auto staticDesc = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiDiPass(staticDesc));
+	CHECK(attachCount(staticDesc, kSceneTlasPrevResourceName) == 0);
+	CHECK(inputCount(staticDesc, kRtgiDiTemporalPassName, kSceneTlasPrevResourceName) == 0);
+
+	// dynamic_tlas 档：resident AS 附件 + temporal 恰一条 asRead。
+	auto ringDesc = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiDiPass(ringDesc, /*previousTlas=*/true));
+	CHECK(attachCount(ringDesc, kSceneTlasPrevResourceName) == 1);
+	const auto att = std::ranges::find(ringDesc.attachments,
+		std::string{kSceneTlasPrevResourceName}, &RgAttachmentDesc::name);
+	REQUIRE(att != ringDesc.attachments.end());
+	CHECK(att->kind == RgAttachmentKind::accelerationStructure);
+	CHECK(att->resident);  // 图外生产（refit 的 copy 写）、图内只读
+	CHECK(att->format == "inherit");
+	const auto& temporal = ringDesc.passes[passIndexOf(ringDesc, kRtgiDiTemporalPassName)];
+	CHECK(std::ranges::count_if(temporal.inputs, [](const RgPassAttachment& in) {
+		return in.attachment == std::string{kSceneTlasPrevResourceName}
+			&& in.usage == RgUsage::asRead;
+	}) == 1);
+	// 反向：temporal 读的是 prev ring，不是主 TLAS（那三枚读者是 initial/spatial/final）。
+	CHECK(inputCount(ringDesc, kRtgiDiTemporalPassName, kSceneTlasResourceName) == 0);
+	expectCompileOk(ringDesc);
+
+	// 幂等：prev 附件已在 desc 里时不再追加（整条 DI 形状本身不可重入——15 张 image 会重名，
+	// 那是既有语义；这里只钉 prev 这一枚的重复检查）。
+	auto predeclared = deferredRenderGraphDesc();
+	predeclared.attachments.push_back(RgAttachmentDesc{
+		.name = std::string{kSceneTlasPrevResourceName},
+		.kind = RgAttachmentKind::accelerationStructure, .resident = true});
+	REQUIRE(decorateRtgiDiPass(predeclared, /*previousTlas=*/true));
+	CHECK(attachCount(predeclared, kSceneTlasPrevResourceName) == 1);
+	CHECK(inputCount(predeclared, kRtgiDiTemporalPassName, kSceneTlasPrevResourceName) == 1);
+	expectCompileOk(predeclared);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -171,11 +171,15 @@ export enum class RgUsage : uint8_t {
 	//  · asRead 只准出现在 **compute pass 的 inputs**（ray query 跑在 compute shader 里；
 	//    本路线只开 ray query、不开 rayTracingPipeline ⟹ 没有图形阶段可给，也没有 RT 管线阶段）。
 	//    stage/access 与 `OffGraphSync::RgSyncUsage::computeReadAs` 同源（CS / AS_READ）。
-	//  · asBuildWrite 只准出现在**图外工作项声明**（`RgOffGraphWorkDecl::writes`）；它出现在
-	//    任何 `RgPassDesc` 的 input/output = 编译期拒绝（本刀没有图内 AS build pass）。
-	//    stage/access = AS_BUILD / AS_WRITE（同 `RgSyncUsage::asBuildWrite`）。
+	//  · asBuildWrite / asCopyWrite 只准出现在**图外工作项声明**
+	//    （`RgOffGraphWorkDecl::writes`）；它们出现在任何 `RgPassDesc` 的 input/output =
+	//    编译期拒绝（本路线没有图内 AS build / copy pass）。
+	//    asBuildWrite 的 stage/access = AS_BUILD / AS_WRITE（同 `RgSyncUsage::asBuildWrite`）；
+	//    asCopyWrite = AllCommands / AS_WRITE（同 `RgSyncUsage::asCopyWrite`：AS copy 的阶段位
+	//    要 rayTracingMaintenance1，本机没有，AllCommands 是跨机器唯一正确的那个）。
 	asRead,        // ray query/shader 读 AS（仅 compute pass 输入；无布局）
 	asBuildWrite,  // AS 构建/refit 写（仅 offgraph 工作项声明；无布局）
+	asCopyWrite,   // AS copy 目的写（仅 offgraph 工作项声明；previous TLAS ring 槽；无布局）
 };
 
 /** 加载操作（仅写角色有意义）：clear = 清值重建，load = 保留上帧内容。 */
@@ -213,6 +217,7 @@ export inline constexpr std::string_view rgUsageName(RgUsage usage) {
 		case RgUsage::storageImageWrite: return "storageImageWrite";
 		case RgUsage::asRead: return "asRead";
 		case RgUsage::asBuildWrite: return "asBuildWrite";
+		case RgUsage::asCopyWrite: return "asCopyWrite";
 	}
 	return "?";  // 不可达（穷尽），消 -Wreturn-type
 }

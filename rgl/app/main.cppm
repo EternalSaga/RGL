@@ -335,6 +335,14 @@ export CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeCo
 	const RgCapability& capability, bool includeMeshletCull = false);
 
 /**
+ * 编译图之前的**跨模块资源名注册**（P3a2c2 收口）：`scene_tlas` / `scene_tlas_prev` 两枚
+ * AS 逻辑名 + DI 灯 buffer。三者都是「图按名认识、句柄归 owner」的声明面（`RtAssembly` /
+ * `Resources` 仍是 owner），注册表进程级、幂等；收成一处 = main:impl 的启动流只留一行调用。
+ * 定义在 main:graph。
+ */
+export void registerGraphResourceNames();
+
+/**
  * S4b-3b：两段图编译的**终图收口**（定义在 main:meshlet_graph，调用点在 wireMeshletPostRegistration
  * 之后、assembleBackEnd 之前）。早图已给 C1 用过；这里在剔除服务与 items buffer 就绪后重编一张
  * 含图首 `meshlet_cull` compute pass 的终图，并对早图的**图像**附件名→slot 做跨图核对——终图只
@@ -1654,8 +1662,9 @@ export RgNodeParamSink wireHotParamSink(entt::registry& registry);
 /**
  * S5a 第三刀：把 `service->drain()` **追加**到现有 `ConfigReloadHook` 组合链（定义在 main:wiring；
  * 无 hook 则 emplace）。排在 `wireDebugRpc` 之后挂载 ⟹ 帧边界执行序 = 配置重载 → shader →
- * RPC poll（本帧 `/graph` REST 写请求入队）→ 图 drain（同帧试算），兑现 `docs/渲染图S5_运行期API_计划.md`
- * §7.5。nullptr（门关）早退零日志；闭包捕获 shared_ptr，服务与 hook 同寿命。
+ * RPC poll（本帧 `/graph` REST 写请求入队）→ 图 drain（同帧试算），兑现图编辑服务的帧边界
+ * drain 契约（实现 → `rgl/scene/render_graph_editor_service*.cppm`）。nullptr（门关）早退零日志；
+ * 闭包捕获 shared_ptr，服务与 hook 同寿命。
  * `drain` 仅渲染线程调用（线程契约 §7.2），ConfigReloadHook 正是渲染线程帧首挂点。
  * @param registry 场景 registry（读/写 ConfigReloadHook ctx）
  * @param service 服务句柄（nullptr = 门关，早退）

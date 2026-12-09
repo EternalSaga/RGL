@@ -36,9 +36,9 @@ std::string describeAnchor(const RgOffGraphAnchor& anchor) {
  * 读写集的**声明面校验**（P3a1；落点 = `OffGraphSchedule::build`，唯一入口理由见
  * `RgOffGraphWorkDecl` 的接口注释）：
  *  · 资源名非空；
- *  · AS 两档的角色不许反着写：`asBuildWrite` 只进 writes、`asRead` 只进 reads（它们自己的
- *    语义，不是另抄一张角色表——通用读/写角色表住在 `render_graph:usage`，本模块 import 不到，
- *    也不该为一条校验把它变成公开面）；
+ *  · AS 三档的角色不许反着写：`asBuildWrite` / `asCopyWrite` 只进 writes、`asRead` 只进 reads
+ *    （它们自己的语义，不是另抄一张角色表——通用读/写角色表住在 `render_graph:usage`，
+ *    本模块 import 不到，也不该为一条校验把它变成公开面）；
  *  · 资源必须已在图侧注册（buffer 字节数表或 AS 持有者表）——图不认识的名字无法进入
  *    P3a2 的对账，放行它等于制造一条"看起来声明了"的悬空；
  *  · 同一资源在读/写两侧、或同一侧出现两次 = 冲突（两条访问无法分别归因）。
@@ -54,12 +54,13 @@ std::expected<void, Error> validateWorkResources(const RgOffGraphWorkDecl& decl)
 				return std::unexpected(contractError(fmt::format(
 					"off-graph contract: '{}' 的{}资源声明有空名（资源必须点名，否则对账无从归因）",
 					decl.name, side)));
-			const bool wrongSide = writeSide ? use.usage == RgUsage::asRead
-			                                 : use.usage == RgUsage::asBuildWrite;
+			const bool wrongSide = writeSide
+				? use.usage == RgUsage::asRead
+				: (use.usage == RgUsage::asBuildWrite || use.usage == RgUsage::asCopyWrite);
 			if (wrongSide)
 				return std::unexpected(contractError(fmt::format(
-					"off-graph contract: '{}' 的{}资源 '{}' 用了 '{}'（角色反了：asBuildWrite 只进 "
-					"writes、asRead 只进 reads）",
+					"off-graph contract: '{}' 的{}资源 '{}' 用了 '{}'（角色反了：asRead 只进 "
+					"reads、asBuildWrite / asCopyWrite 只进 writes）",
 					decl.name, side, use.resource, rgUsageName(use.usage))));
 			if (!isBufferAttachmentRegistered(use.resource)
 				&& !isAccelerationStructureRegistered(use.resource))

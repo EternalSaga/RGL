@@ -110,11 +110,12 @@ std::expected<RgPassAttachment, Error> readPassAttachment(const LuaTable& item,
 			// 只准 kind="compute" 的 pass（三方匹配 = validateUsageKindMatch）。
 			{"storageImageRead", RgUsage::storageImageRead},
 			{"storageImageWrite", RgUsage::storageImageWrite},
-			// AS 两档（§P3a1）：asRead 只准 compute pass 输入；asBuildWrite 只准图外工作项声明
-			// （出现在 pass 里由 validateUsageKindMatch 编译期拒）。词表与枚举同步加，
-			// 否则配置期就写不出这两档（债-122 的原始形态）。
+			// AS 三档（§P3a1 / P3a2c2）：asRead 只准 compute pass 输入；asBuildWrite / asCopyWrite
+			// 只准图外工作项声明（出现在 pass 里由 validateUsageKindMatch 编译期拒）。词表与枚举
+			// 同步加，否则配置期就写不出这三档（债-122 的原始形态）。
 			{"asRead", RgUsage::asRead},
-			{"asBuildWrite", RgUsage::asBuildWrite}},
+			{"asBuildWrite", RgUsage::asBuildWrite},
+			{"asCopyWrite", RgUsage::asCopyWrite}},
 		"usage", path);
 	if (!usageResult)
 		return std::unexpected(std::move(usageResult).error());

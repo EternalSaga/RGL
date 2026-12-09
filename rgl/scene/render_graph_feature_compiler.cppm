@@ -4,7 +4,7 @@ import rlstd;
 import render_graph;            // RgGraphDesc / RgAttachmentDesc / RgPassDesc
 import render_graph_features;  // RgFeatureCatalog / RgGraphState / RgResolutionReport / RgRefusal
 
-// S1 特性契约（docs/渲染图装饰层级_讨论稿.md §4.2 / §4.4）：
+// S1 特性契约（skill `rgl-render-feature`）：
 // 特性只**声明**一份小而封闭的编辑操作（`RgEditOp`），不碰 `RgGraphDesc&`；落图、锚点校验、
 // 名字冲突、申报对账都由本模块的唯一写者 `applyFeaturePlan` 做。
 //
@@ -121,10 +121,11 @@ export [[nodiscard]] RgFeaturePlan planRtgiTrace(const RgGraphDesc& desc,
 
 /**
  * ReSTIR DI 的计划函数（S3b）：纯函数，不碰入参。复制 desc → 旧 `decorateRtgiDiPass` →
- * 同一条 `diffPlans` 桥。DI 不读分支门（`RgPlanInput` 仅保持 plan 签名一致）；`rtgi.di` 的
- * 蕴含/启用检查由 `computeFeatureActivation` + `adoptFeature` 裁决（S3c）。
+ * 同一条 `diffPlans` 桥。它只读一个分支门：`rtgi.dynamic_tlas`（previous TLAS ring 是否
+ * 申报读边）；`rtgi.di` 的蕴含/启用检查由 `computeFeatureActivation` + `adoptFeature`
+ * 裁决（S3c）。
  * @param desc 当前工作图（只读）
- * @param input 计划输入（本计划忽略）
+ * @param input 计划输入（`activeFeatures` 里有 `rtgi.dynamic_tlas` 才申报 prev ring）
  * @return 编辑 ops；锚点/G-buffer 契约未过 = 拒绝
  */
 export [[nodiscard]] RgFeaturePlan planRtgiDi(const RgGraphDesc& desc,

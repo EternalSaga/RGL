@@ -21,7 +21,9 @@ import render_graph_features;
 import render_graph_feature_compiler;
 import render_graph_runtime_plan;
 import offgraph_contract;
-import offgraph_sync;  // syncUsageMasks：AS build→ray query 屏障掩码的唯一来源（见派生函数）
+import offgraph_sync;  // syncUsageMasks：AS build→ray query 屏障掩码的唯一来源（见派生函数）；
+                       // P3a2c2 起另有 图外写账本 / 附件↔边 表
+import dynamic_render_graph;  // reconcileAttachmentSyncEdges：buffer 双声明缺边的唯一判据（账本复用，不重写）
 import runtime_config;
 import shadow_config;
 import scene_data;  // kShadowMapSize / kShadowMapFormat / kActiveShadowCascades（base finalize 日志）
@@ -143,14 +145,14 @@ const RgPassDesc* firstAsReadPass(const RgGraphDesc& desc, const std::string& as
 	return nullptr;
 }
 
-/** @return 目录申报的 `rtgi_tlas_refit` 是否写了某 AS 的 `asBuildWrite`（工作项缺位 = false）。 */
-bool refitDeclaresAsWrite(std::span<const RgOffGraphWorkDecl> offGraphWork,
-	const std::string& asName) {
+/** @return 目录申报的 `rtgi_tlas_refit` 是否写了某资源的某档写（工作项缺位 = false）。 */
+bool refitDeclaresWrite(std::span<const RgOffGraphWorkDecl> offGraphWork,
+	const std::string& resource, RgUsage usage) {
 	const auto work = std::ranges::find_if(offGraphWork,
 		[](const RgOffGraphWorkDecl& decl) { return decl.name == kWorkTlasRefit; });
 	return work != offGraphWork.end()
 		&& std::ranges::any_of(work->writes, [&](const RgOffGraphResourceUse& use) {
-			return use.resource == asName && use.usage == RgUsage::asBuildWrite;
+			return use.resource == resource && use.usage == usage;
 		});
 }
 
@@ -176,26 +178,70 @@ RgExternalMemoryBarrier asBuildToReadBarrier(const std::string& asName,
 }
 
 /**
+ * 一个 AS 附件的图外写申报覆盖（P3a2c2；从 `planAccelerationStructureWrites` 拆出 = 认知
+ * 复杂度红线，判据一条没挪）：账本行按资源名回答它期望哪种写（build / copy），逐行要求
+ * `rtgi_tlas_refit` 申报；需要图内存屏障的行顺带派生一条 `RgExternalMemoryBarrier`。
+ * 账本对该资源一行都没有 = 无从对账，同样拒绝。
+ * @param att 目标 AS 附件
+ * @param firstReader 图里第一个以 asRead 读它的 pass（屏障锚点）
+ * @param offGraphWork 目录申报的图外工作
+ * @param barriers 图内存屏障的输出（原地追加）
+ * @return 空值 = 申报齐全；否则结构化拒绝
+ */
+std::expected<void, RgRefusal> checkAsWritesForAttachment(const RgAttachmentDesc& att,
+	const RgPassDesc& firstReader, std::span<const RgOffGraphWorkDecl> offGraphWork,
+	std::vector<RgExternalMemoryBarrier>& barriers) {
+	bool anyLedgerRow = false;
+	for (const RgOffGraphWriteCoverage& row : offGraphWriteCoverages()) {
+		if (row.resource != att.name)
+			continue;
+		anyLedgerRow = true;
+		if (!refitDeclaresWrite(offGraphWork, att.name, row.usage))
+			return std::unexpected(RgRefusal{.code = RgRefusalCode::missingRole,
+				.feature = "rtgi.dynamic_tlas", .anchor = att.name,
+				.message = fmt::format("AS '{}' 有图内 asRead 读者，且 'rtgi.dynamic_tlas' 生效"
+					"（逐帧 refit / previous ring 拷贝它），但图外申报 '{}' 的 writes 里没有 "
+					"'{}/{}'（{}）（声明与图不一致；不做逐帧 refit 就关掉 dynamic_tlas，"
+					"它会退回静态 resident）",
+					att.name, kWorkTlasRefit, att.name, rgUsageName(row.usage),
+					row.usage == RgUsage::asBuildWrite
+						? "TLAS 构建/refit 写" : "previous ring 的 copy 写")});
+		if (row.requiresGraphMemoryBarrier)
+			barriers.push_back(asBuildToReadBarrier(att.name, firstReader.name));
+	}
+	if (!anyLedgerRow)
+		return std::unexpected(RgRefusal{.code = RgRefusalCode::missingRole,
+			.feature = "rtgi.dynamic_tlas", .anchor = att.name,
+			.message = fmt::format("AS '{}' 在图里且有读者，但图外写账本"
+				"（offGraphWriteCoverages）没有它的行 = 无从对账（给这个 AS 登记一行）",
+				att.name)});
+	return {};
+}
+
+/**
  * AS 写声明覆盖预言机 + 图内内存屏障派生（P3a2b 第一刀 → P3b 第一半；纯函数：不发命令、
  * 不碰设备）。
  *
  * 一次扫描、两个产物：
  *
- * **① 校验**（P3a2b，语义不变）：
+ * **① 校验**（P3a2b，语义不变；P3a2c2 起按附件名泛化）：
  *  - 每个 `accelerationStructure` 附件至少有一个 `asRead` 图内读者。零读者 = 悬空声明：
  *    没人读它，既没有 barrier 可对账，也说不清它为什么在图里（拼错名字 / 删了消费者都长这样）
  *    ⟹ 拒绝，不静默。
- *  - 该 AS 有读者、且 `rtgi.dynamic_tlas` 生效时，`rtgi_tlas_refit` 申报必须写它
- *    （`asBuildWrite`）。refit 每帧重建它而申报不写 = 声明与图不一致。
- *    `rtgi.dynamic_tlas` 不生效时（出厂默认）AS 是**静态 resident**：启动期在 `RtAssembly`
- *    里建好、图内只读，不要求图外写申报——合法形态，不是漏声明。
+ *  - 该 AS 有读者、且 `rtgi.dynamic_tlas` 生效时，`rtgi_tlas_refit` 申报必须写它——
+ *    写哪种 usage 由**图外写账本**（`offGraphWriteCoverages`）按资源名回答：`scene_tlas` =
+ *    `asBuildWrite`（构建/refit）、`scene_tlas_prev` = `asCopyWrite`（previous ring clone）。
+ *    refit 每帧重建/拷贝它而申报不写 = 声明与图不一致。账本没有该资源的行 = 也无法对账，
+ *    同样拒绝。`rtgi.dynamic_tlas` 不生效时（出厂默认）AS 是**静态 resident**：启动期在
+ *    `RtAssembly` 里建好、图内只读，不要求图外写申报——合法形态，不是漏声明。
  *
  * **② 派生**（P3b 第一半）：refit 生效时，为每个被申报写的 AS 产一条
  * `RgExternalMemoryBarrier`，锚点 = `desc.passes` 里**第一个** `asRead` 读它的 pass。
  * build→ray query 这条的发射权已从 `RtAssembly` 切给图/执行器：消费者是图内 pass，锚点只有
- * 图知道。掩码**不在这里重抄**——直接取 `OffGraphSync::syncUsageMasks` 的
- * `asBuildWrite` / `computeReadAs` 两档（唯一来源；本模块在 rlscene，向下 import rlgfx 合法，
- * 反向才是禁止的）。
+ * 图知道。只有账本行 `requiresGraphMemoryBarrier` 的写（今天的 build 写）需要它；copy 写→读者
+ * 那条夹在 copy 命令之后，仍归模块（`tlasCopyToCompute`）。掩码**不在这里重抄**——直接取
+ * `OffGraphSync::syncUsageMasks` 的 `asBuildWrite` / `computeReadAs` 两档（唯一来源；本模块在
+ * rlscene，向下 import rlgfx 合法，反向才是禁止的）。
  *
  * 为什么校验与派生同一函数：两者要的恰好是同一次扫描（读者是谁、申报写没写）。拆成两个函数
  * 会出现「检查说行、派生却找到 0 个读者」这种只有一半信息的状态，而那种状态正是要防的。
@@ -226,14 +272,8 @@ std::expected<std::vector<RgExternalMemoryBarrier>, RgRefusal> planAccelerationS
 					att.name)});
 		if (!refitActive)
 			continue;  // 静态 resident AS：启动期建好、图内只读，不产帧内屏障（见函数头 ①）
-		if (!refitDeclaresAsWrite(offGraphWork, att.name))
-			return std::unexpected(RgRefusal{.code = RgRefusalCode::missingRole,
-				.feature = "rtgi.dynamic_tlas", .anchor = att.name,
-				.message = fmt::format("AS '{}' 有图内 asRead 读者，且 'rtgi.dynamic_tlas' 生效"
-					"（逐帧 refit 重建它），但图外申报 '{}' 的 writes 里没有 '{}/asBuildWrite'"
-					"（声明与图不一致；不做逐帧 refit 就关掉 dynamic_tlas，它会退回静态 resident）",
-					att.name, kWorkTlasRefit, att.name)});
-		barriers.push_back(asBuildToReadBarrier(att.name, firstReader->name));
+		if (auto r = checkAsWritesForAttachment(att, *firstReader, offGraphWork, barriers); !r)
+			return std::unexpected(std::move(r).error());
 	}
 	return barriers;
 }
@@ -339,6 +379,132 @@ GraphFlags flagsFromApplied(const std::vector<std::string>& applied) {
 		.taa = has("aa.taa"), .aoApply = has("ao_apply")};
 }
 
+// ── P3a2c2：启动期 image / buffer / AS 期望账本 ────────────────────────────────────────────
+// 分工：本账本数覆盖面 + 补「零使用 / 缺账本行」这两种别处没有的拒绝；AS 零读者、
+// buffer 双声明缺边这两条已各有唯一拒绝点（planAccelerationStructureWrites /
+// reconcileAttachmentSyncEdges），这里只复用/统计，不复制同一条错误。
+
+/** 附件名在 pass 声明面上的引用次数（inputs 或 outputs 一侧）。 */
+uint32_t countPassRefs(const RgGraphDesc& desc, const std::string& name, bool inputSide) {
+	uint32_t n = 0;
+	for (const RgPassDesc& pass : desc.passes) {
+		const auto& refs = inputSide ? pass.inputs : pass.outputs;
+		n += static_cast<uint32_t>(std::ranges::count(refs, name, &RgPassAttachment::attachment));
+	}
+	return n;
+}
+
+/** 编译产物里针对某 slot 计划的布局转换条数（buffer/AS 结构性恒 0）。 */
+uint32_t countSlotTransitions(const CompiledRenderGraph& compiled, RgAttachmentSlot slot) {
+	uint32_t n = 0;
+	for (const RgPassPlan& pass : compiled.passes)
+		n += static_cast<uint32_t>(
+			std::ranges::count(pass.barriers, slot, &RgBarrierPlan::attachment));
+	return n;
+}
+
+/** 图里有没有针对某 buffer 的图产屏障（P3b-BUF：copy→首个读者那条）。 */
+bool hasGraphBufferBarrier(const CompiledRenderGraph& compiled, const std::string& name) {
+	for (const RgPassPlan& pass : compiled.passes)
+		for (const RgBufferBarrierPlan& barrier : pass.bufferBarriers)
+			if (barrier.buffer == name)
+				return true;
+	return false;
+}
+
+/** 附件↔边 表里某附件的行（没有 = nullptr）。 */
+const RgAttachmentSyncEdge* attachmentSyncRow(std::string_view name) {
+	const auto rows = attachmentSyncEdges();
+	const auto it = std::ranges::find(rows, name, &RgAttachmentSyncEdge::attachment);
+	return it == rows.end() ? nullptr : &*it;
+}
+
+/** 图外写账本里按资源名找第一行（条目覆盖来源用；精确 (resource, usage) 匹配在
+ *  `findOffGraphWriteCoverage`）。 */
+const RgOffGraphWriteCoverage* firstCoverageRowFor(std::string_view resource) {
+	for (const RgOffGraphWriteCoverage& row : offGraphWriteCoverages())
+		if (row.resource == resource)
+			return &row;
+	return nullptr;
+}
+
+/** 账本拒绝统一构造（feature = 归属，anchor = 资源名）。 */
+RgRefusal ledgerRefusal(std::string feature, std::string anchor, std::string message) {
+	return RgRefusal{.code = RgRefusalCode::missingRole, .feature = std::move(feature),
+		.anchor = std::move(anchor), .message = std::move(message)};
+}
+
+/**
+ * 一条附件条目：逐资源计数 + 覆盖来源 + 该 kind 的拒绝面（只有 image 零使用在这里拒）。
+ * @param entry   原地填的条目（resource / kind / resident / reserved 已给）
+ * @param desc    图声明（pass 引用计数）
+ * @param compiled 编译产物（barrier / buffer 屏障反查）
+ * @param slot    附件在编译产物里的下标
+ * @return 空值 = 通过；否则结构化拒绝
+ */
+std::expected<void, RgRefusal> fillLedgerEntry(RgBarrierLedgerEntry& entry,
+	const RgGraphDesc& desc, const CompiledRenderGraph& compiled, RgAttachmentSlot slot) {
+	entry.graphReaders = countPassRefs(desc, entry.resource, /*inputSide=*/true);
+	entry.graphWriters = countPassRefs(desc, entry.resource, /*inputSide=*/false);
+	entry.imageTransitions = countSlotTransitions(compiled, slot);
+	switch (entry.kind) {
+		case RgAttachmentKind::swapchain:
+		case RgAttachmentKind::depth:
+		case RgAttachmentKind::offscreen:
+		case RgAttachmentKind::depthOffscreen:
+			// reserved = S4.5 预规划占位：它进图就是为了让变体条目绑槽，当前档可能没有任何
+			// pass 引用（编译期 warning 同样跳过它）⟹ 不误拒。非 reserved 的零使用 = 声明
+			// 了却没人碰：既没有 barrier 可对账，也说不清它为什么在图里 ⟹ 拒。
+			if (!entry.reserved && entry.graphReaders + entry.graphWriters == 0)
+				return std::unexpected(ledgerRefusal("image attachment", entry.resource,
+					fmt::format("image 附件 '{}' 在图里但没有任何 pass 引用（input/output）"
+						"= 零使用的悬空声明（reserved 占位除外）；给消费者挂引用，或删掉它",
+						entry.resource)));
+			entry.coverage = entry.imageTransitions > 0 ? RgLedgerCoverage::graphPlan
+				: RgLedgerCoverage::none;
+			return {};
+		case RgAttachmentKind::buffer:
+			// 双声明缺边由 reconcileAttachmentSyncEdges 唯一判；这里只记覆盖来源。
+			if (const RgAttachmentSyncEdge* row = attachmentSyncRow(entry.resource)) {
+				entry.coverage = RgLedgerCoverage::edge;
+				entry.coverageEdge = std::string{syncEdgeDesc(row->edge).name};
+			} else if (hasGraphBufferBarrier(compiled, entry.resource))
+				entry.coverage = RgLedgerCoverage::graphPlan;
+			return {};
+		case RgAttachmentKind::accelerationStructure:
+			if (const RgOffGraphWriteCoverage* row = firstCoverageRowFor(entry.resource)) {
+				entry.coverage = RgLedgerCoverage::edge;
+				entry.coverageEdge = std::string{syncEdgeDesc(row->proveEdge).name};
+			}
+			return {};
+	}
+	return {};
+}
+
+/** 汇总从条目派生（不另记一份）；图外写两枚计数由 buildBarrierLedger 补。 */
+void deriveLedgerSummary(RgBarrierLedger& ledger) {
+	for (const RgBarrierLedgerEntry& entry : ledger.entries) {
+		switch (entry.kind) {
+			case RgAttachmentKind::swapchain:
+			case RgAttachmentKind::depth:
+			case RgAttachmentKind::offscreen:
+			case RgAttachmentKind::depthOffscreen:
+				++ledger.summary.imageAttachments;
+				ledger.summary.imageTransitions += entry.imageTransitions;
+				break;
+			case RgAttachmentKind::buffer:
+				++ledger.summary.bufferAttachments;
+				if (entry.coverage == RgLedgerCoverage::edge)
+					++ledger.summary.bufferEdgeCovered;
+				break;
+			case RgAttachmentKind::accelerationStructure:
+				++ledger.summary.asAttachments;
+				ledger.summary.asReaders += entry.graphReaders;
+				break;
+		}
+	}
+}
+
 }  // namespace
 
 std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
@@ -380,6 +546,24 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	if (!compiledGraph)
 		return std::unexpected(compileRefused(compiledGraph.error()));
 
+	// P3a2c2：启动期期望账本（image / buffer / AS / 图外写）。失败 = 现有 RgRefusal 通道拒启动；
+	// 成功打一条汇总 + 无覆盖声明的条目。assembleGraph 只跑在启动/编辑器事务上，不进帧循环。
+	auto barrierLedger = buildBarrierLedger(*compiledGraph, desc, offGraphWork);
+	if (!barrierLedger)
+		return std::unexpected(std::move(barrierLedger).error());
+	if (auto* logger = RLLogger::getInstance()) {
+		const RgBarrierLedgerSummary& s = barrierLedger->summary;
+		logger->info("barrier ledger: images={} transitions={} / buffers={} edgeCovered={} / "
+			"AS={} readers={} / offgraphWrites={} covered={}",
+			s.imageAttachments, s.imageTransitions, s.bufferAttachments, s.bufferEdgeCovered,
+			s.asAttachments, s.asReaders, s.offGraphWrites, s.offGraphWriteCovered);
+		for (const RgBarrierLedgerEntry& e : barrierLedger->entries)
+			if (e.coverage == RgLedgerCoverage::none && !e.reserved)
+				logger->info("barrier ledger: no coverage declared for '{}' (kind={} resident={} "
+					"readers={} writers={} transitions={})", e.resource, kindName(e.kind),
+					e.resident, e.graphReaders, e.graphWriters, e.imageTransitions);
+	}
+
 	RgProvenance provenance = featureCompile.provenance;
 	annotateReservedProvenance(provenance, builtinRuntimeResourcePlan(), context.catalog,
 		featureCompile.resolution);
@@ -405,6 +589,61 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	out.contactShadowDecorated = flags.contact;
 	out.pointShadowDecorated = flags.point;
 	return out;
+}
+
+std::span<const RgOffGraphWriteCoverage> offGraphWriteCoverages() {
+	// 表行 = 「这条写申报靠哪条模块边证明」。边本身已存在（不许为账本新增边）：
+	// build 后紧跟 clone（tlasBuildToCopy）、clone 后 copy→compute（tlasCopyToCompute）。
+	static constexpr std::array<RgOffGraphWriteCoverage, 2> kRows{{
+		{.resource = kSceneTlasResourceName, .usage = RgUsage::asBuildWrite,
+			.proveEdge = RgSyncEdgeId::tlasBuildToCopy, .requiresGraphMemoryBarrier = true},
+		{.resource = kSceneTlasPrevResourceName, .usage = RgUsage::asCopyWrite,
+			.proveEdge = RgSyncEdgeId::tlasCopyToCompute, .requiresGraphMemoryBarrier = false},
+	}};
+	return kRows;
+}
+
+const RgOffGraphWriteCoverage* findOffGraphWriteCoverage(std::string_view resource, RgUsage usage) {
+	for (const RgOffGraphWriteCoverage& row : offGraphWriteCoverages())
+		if (row.resource == resource && row.usage == usage)
+			return &row;
+	return nullptr;
+}
+
+std::expected<RgBarrierLedger, RgRefusal> buildBarrierLedger(
+	const CompiledRenderGraph& compiled, const RgGraphDesc& desc,
+	std::span<const RgOffGraphWorkDecl> offGraphWork) {
+	if (compiled.attachments.size() != desc.attachments.size())
+		return std::unexpected(ledgerRefusal("barrier ledger", "",
+			fmt::format("编译产物附件数 {} 与图声明附件数 {} 不一致（两者必须同源同序）",
+				compiled.attachments.size(), desc.attachments.size())));
+	// buffer 双声明缺边的判据只有一份（dynamic_render_graph 的对账），这里复用不重写。
+	if (auto r = reconcileAttachmentSyncEdges(desc); !r)
+		return std::unexpected(ledgerRefusal("buffer attachment", "",
+			fmt::format("图内 buffer 共享与附件↔边 表对不上：{}", r.error().describe())));
+	RgBarrierLedger ledger;
+	ledger.entries.reserve(desc.attachments.size());
+	for (size_t i = 0; i < desc.attachments.size(); ++i) {
+		const RgAttachmentDesc& att = desc.attachments[i];
+		RgBarrierLedgerEntry entry{.resource = att.name, .kind = att.kind,
+			.resident = att.resident, .reserved = att.reserved};
+		if (auto r = fillLedgerEntry(entry, desc, compiled, static_cast<RgAttachmentSlot>(i)); !r)
+			return std::unexpected(std::move(r).error());
+		ledger.entries.push_back(std::move(entry));
+	}
+	for (const RgOffGraphWorkDecl& work : offGraphWork)
+		for (const RgOffGraphResourceUse& write : work.writes) {
+			++ledger.summary.offGraphWrites;
+			if (!findOffGraphWriteCoverage(write.resource, write.usage))
+				return std::unexpected(ledgerRefusal(work.name, write.resource,
+					fmt::format("图外工作项 '{}' 申报了写 '{}/{}'，但图外写账本"
+						"（offGraphWriteCoverages）没有这一行 = 没有证明边可对账"
+						"（加行并让模块发那条边，或删掉这条写申报）",
+						work.name, write.resource, rgUsageName(write.usage))));
+			++ledger.summary.offGraphWriteCovered;
+		}
+	deriveLedgerSummary(ledger);
+	return ledger;
 }
 
 }  // namespace RGL
