@@ -483,8 +483,14 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	// 上自己上游的那张成片（SSR 先插 ⟹ 上游 = ssr_applied），不可能需要读 taa_out。
 	// S4.5：ao_apply 基础条目常驻；色输入保持旧路径（FSR 档用 ssr_applied 或 scene_hdr）。
 	// 非 FSR 档 ao_apply 不会被选中（语义槽要求 aa.fsr），变体留给 FSR 路径重做时再拆。
+	// 🔴 色输入必须按**图事实** `ssrDecorated` 选，不能按 `ssrSlot` 是否存在：S4.5 起
+	// `ssr_applied` 槽在 deferred 图里**无条件常驻**，而 `--aa fsr`（不开 SSR）时图上的
+	// `ao_apply` 读的是 `scene_hdr`；若这里按槽存在绑 `ssr_applied`，那张图没人写 = 黑图，
+	// 且 `errors=0`。`--ssr --aa fsr` 两条路径恰好一致，所以只有单开 FSR 会复现。
+	// 该式与 `planAoApply` 的 `sampledColorName` 同源（都是「SSR 在图里吗」这一个布尔）。
+	const uint32_t aoApplyColorSlot = ssrDecorated && ssrSlot.has_value() ? *ssrSlot : hdrSlot;
 	[[maybe_unused]] auto aoApplyIdx = pipelines.addAoApplyEntry(
-		ssrSlot ? *ssrSlot : hdrSlot, aoSlot, samplers.ensureShared());
+		aoApplyColorSlot, aoSlot, samplers.ensureShared());
 	// S4.5：taa 基础条目绑 scene_hdr；SSR 在图时由 `taa_ssr` 变体绑 ssr_applied。
 	[[maybe_unused]] auto taaIdx = pipelines.addTaaEntry(
 		hdrSlot, taaSlots[1], depthSlot, samplers.ensureShared(),

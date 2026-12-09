@@ -1501,9 +1501,15 @@ def band_mode(*, overrides: list[str] | None = None, from_build: bool = False,
     return True, "默认交付档 ⟹ 自动判定"
 
 
-def image_verdict(png, *, judge_band: bool, band_note: str = "", say=print) -> None:
+def image_verdict(png, *, judge_band: bool, judge_black: bool | None = None,
+                  band_note: str = "", say=print) -> None:
     """出图后的像素自检：① 钳位（白侧一切档 FAIL，黑侧见 `regress.clamp_state`）
     ② 曝光带（`judge_band` 才判）。
+
+    `judge_black` 默认跟 `judge_band`；FSR 档显式传 True：`--aa fsr` 的黑图不是诊断设计态，
+    而是接线 bug（2026-12-09 实测 = `ao_apply` 条目绑了没人写的 `ssr_applied`；修复前后
+    都是 `errors=0`，只有像素能看见）。其余非交付档仍按 `regress.clamp_state` 的误杀清单
+    只出声不判。
 
     与 `verdicts` 同一条可测性纪律：输入是**已解码的像素**，函数体不碰磁盘/时钟/网络——
     解码由 main 做（它本来就要看图在不在盘上），selftest 因此能拿合成 Png 逐条驱动它。
@@ -1529,7 +1535,8 @@ def image_verdict(png, *, judge_band: bool, band_note: str = "", say=print) -> N
     # 里：gbuf 直读图与合成靶的大片纯黑是**设计态**，一律判红会误杀 `just ssr-target` /
     # `just analytic` 这类既有档）；白侧不受管辖——实测 13 条既有档无一误报，而债-141 的
     # 案发形态就是钳白。
-    state, note = regress.clamp_state(white, black, judge_black=judge_band)
+    state, note = regress.clamp_state(white, black,
+                                      judge_black=judge_band if judge_black is None else judge_black)
     if state == regress.CLAMP_CLAMPED:
         fail(f"画面零分辨力（钳位）：{note} —— 这张图上位比/统计/曝光带判据一律作废"
              "（债-141：出厂全白 8 天而 smoke/test/regress 全绿，栽的就是「白屏帧上比 sha1」）。"
@@ -1772,7 +1779,10 @@ def main() -> int:
         except (regress.PngError, OSError) as exc:
             fail(f"截图解不开（{type(exc).__name__}: {exc}）——钳位/曝光带判据无法求值，"
                  "这张图不能当画面判据（先 `python3 tools/regress.py selftest` 分读图器还是文件）")
-        image_verdict(img, judge_band=judge, band_note=band_note)
+        # FSR 档黑侧强制判定：见 image_verdict 的 judge_black 注释。gbuf 直读绕过 FSR，
+        # 不把那条诊断图的合法黑算进来。
+        image_verdict(img, judge_band=judge, band_note=band_note,
+                      judge_black=judge or (aaEff == "fsr" and gbuf is None))
     kb = shot_path.stat().st_size // 1024
     if args.mode == "smoke" and gbuf is None:
         print(f"截图   : {kb} KB（冒烟探针，随 staging 丢弃）")
@@ -2509,11 +2519,13 @@ def selftest(quiet: bool = False) -> list[str]:
         """900 像素亮度 lo + 100 像素 hi ⟹ 最近秩下 p50 = lo、p95 = hi（n = 1000）。"""
         return _img_px([lo] * 900 + [hi] * 100)
 
-    def img_run(png, *, judge_band: bool, note: str = "") -> tuple[str, list[str]]:
+    def img_run(png, *, judge_band: bool, judge_black: bool | None = None,
+                note: str = "") -> tuple[str, list[str]]:
         """跑一遍出图自检 → (FAIL 消息, 全部输出行)；没红 = FAIL 消息为空串。"""
         out: list[str] = []
         try:
-            image_verdict(png, judge_band=judge_band, band_note=note, say=out.append)
+            image_verdict(png, judge_band=judge_band, judge_black=judge_black,
+                          band_note=note, say=out.append)
         except SystemExit:
             pass
         return next((ln[len("[smoke] FAIL: "):] for ln in out
@@ -2566,6 +2578,13 @@ def selftest(quiet: bool = False) -> list[str]:
     msg, out = img_run(_img_px([0] * 100), judge_band=False)
     vok(not msg and any("只出声不判" in ln for ln in out),
         f"非交付档的全黑应出声不红：msg={msg[:60]!r} out={out[-1][:60]!r}")
+    # FSR 档的例外：黑侧显式判红，但带不跟着判（judge_black 与 judge_band 是两根线）。
+    # 缺这条，把 `judge_black` 接线删掉/改成恒 False 时，`--aa fsr` 的黑图会重新静默。
+    msg, out = img_run(_img_px([0] * 100), judge_band=False, judge_black=True)
+    vok("零分辨力（钳位）" in msg and "纯黑 100.000%" in msg,
+        f"FSR 档全黑必须红在钳位：{msg[:80]!r}")
+    vok(not any(ln.startswith("曝光带出界") for ln in out),
+        f"judge_black 不该顺手打开曝光带：{out[-1][:80]!r}")
     # 近白不钳（边界语义与 regress 侧同源，这里再钉一次接线而不是只钉算子）
     msg, _ = img_run(_img_px([254] * 100), judge_band=False)
     vok(not msg, f"全 254 不该算钳位（只报不判档）：{msg[:80]!r}")
