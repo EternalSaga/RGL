@@ -3,7 +3,7 @@
 // ## 为什么这是一条缝（不是"顺手抽个函数"）
 //
 // 同一个方向序列被**两条**生产链消费：
-//  - `rtgi_trace.comp.slang`（现有实时链，每像素 `kRaysPerPixel` 条）；
+//  - `restir_init.comp.slang`（现有实时链，每像素 `kRaysPerPixel` 条）；
 //  - `restir_init.comp.slang`（ReSTIR spike，每像素 K 条候选）。
 //
 // 两侧必须取**同一条低差异序列的同一批点**，否则「ReSTIR 臂 vs trace 臂」的读数差里混着
@@ -12,7 +12,7 @@
 // 噪声量级差一点，说不清是算法还是采样"。先例逐字 = `rtgi_probe_grid.slang::skyCellOf`
 // （查表本体从 trace 抽出来给烘焙与实时两家共用，trace 文件头那条 ⑥ 记的就是这次搬移的理由）。
 //
-// 🔴 **本文件是纯搬移，一个算术 bit 未动**（从 `rtgi_trace.comp.slang` 逐字迁来：`hashU` /
+// 🔴 **本文件是纯搬移，一个算术 bit 未动**（从 `restir_init.comp.slang` 逐字迁来：`hashU` /
 // `u01` / `cosineHemiDir` 与 R2 三枚常数）。无损性的机器证据 = 出厂实时档逐位锚
 // `a7f66306a94ffb6e…`（`rtgi.realtime=true` + `rtgi.restir=false`，`--start-frame` 口径）
 // 在搬移前后逐位相同——锚红即搬错，**不许**重立锚。
@@ -21,7 +21,7 @@
 //
 // 不 import 任何其它 shader 模块 ⟹ 消费者不会因本文件引入新的绑定/依赖边。
 // 本文件**不出现 π**（余弦采样的 pdf = cosθ/π，而 π 的相消发生在权重侧，不在方向侧；
-// 契约原文 → `rtgi_trace.comp.slang` 文件头那条 ⚠）。
+// 契约原文 → `restir_init.comp.slang` 文件头那条 ⚠）。
 
 // R2 低差异序列（Roberts 2018，plastic constant ρ = 1.3247179572447460 的有理无关幂）：
 // α = 1/ρ、β = 1/ρ²。与 `rtgi_bake.cppm::gridGoldenRay` 用的是**同一对无理数**——那边是 Kronecker

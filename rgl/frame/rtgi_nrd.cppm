@@ -45,7 +45,7 @@ export module rtgi_nrd;
  *     的垃圾混进来）。第二类今天**看起来**与 `rtgi_realtime` 同轴，但它在这里是全新的：本模块
  *     是实时链之外**第一条自己持有 history 附件的尾**，换代判据只有一份 generation 可读
  *     （`RtgiRestirTemporal` 有六份），排查路径不重合。
- * ⚠ 触发拆分的实测读数：`rtgi_realtime_impl.cppm` 拆前 **449/500** 代码行，两条节点体
+ * ⚠ 触发拆分的实测读数：当年的 rtgi 节点体实现分区拆前 **449/500** 代码行，两条节点体
  *    （构造 + record）约 80 行，混住即超线。上限不是要绕的，是要找缝的（先例 =
  *    `rtgi_restir.cppm` 那次按「臂」拆，判据写在它的文件头 ②）。
  *

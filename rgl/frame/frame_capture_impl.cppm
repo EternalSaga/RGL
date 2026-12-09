@@ -124,13 +124,11 @@ consteval bool fixedAttachmentsBound() {
  * rlbase（名单常量在那边，理由见 raw_image 文件头），而名字的真相源是这里的 `kRtgi*Name`。
  * 逐条绑死 = 图侧改名时 400 文案里那份名单不会静默变成"点了没人认的名字"。
  * 顺序即 raw_image 里那份数组的顺序（数组长度变了这里编译不过 ⟹ 漏绑一条不可能静默）。
- * ⚠ `kRtgiSignalName` 是**对照臂独有**的附件（ReSTIR 臂不申报它）——绑的是"名字与图侧常量
- *   同出一源"，不代表它在每条臂的编译图里都存在（存在性归运行期的回读层判，404 出声）。
  */
 consteval bool debugWhitelistNamesBound() {
 	constexpr std::array<std::string_view, kRawReadbackOptionalAttachments.size()> graphNames{
 		kRtgiFixedName, kRtgiFixed2Name, kRtgiNrdRadianceName, kRtgiNrdAccumName,
-		kRtgiDiffuseName, kRtgiDiffuseFullName, kRtgiSignalName, kRtgiHitDistName,
+		kRtgiDiffuseName, kRtgiDiffuseFullName, kRtgiHitDistName,
 		// ── P4 驱动量预飞行（第九~十四枚）──
 		// G-buffer 两枚走 `kGBufferAlbedoName` / `kGBufferMetalRoughName`（rlbase 的独立名字常量，
 		// 图侧装饰器申报附件时吃的就是它们，见 `render_graph_decorate_rtgi_nrd.cppm`），**不是**
@@ -161,8 +159,8 @@ consteval bool debugWhitelistNamesBound() {
  *   脚本那边"除以 255 当线性量"就成了系统性偏暗，而这里当场红。
  */
 consteval bool debugWhitelistFormatsBound() {
-	const std::string_view metalroughFormat = gbufferFormatOf(kRawReadbackOptionalAttachments[8]);
-	const std::string_view albedoFormat = gbufferFormatOf(kRawReadbackOptionalAttachments[9]);
+	const std::string_view metalroughFormat = gbufferFormatOf(kRawReadbackOptionalAttachments[7]);
+	const std::string_view albedoFormat = gbufferFormatOf(kRawReadbackOptionalAttachments[8]);
 	if (metalroughFormat != "rgba8_unorm" || albedoFormat != "rgba8_srgb")
 		return false;
 	// P4 的六枚：8-bit RGBA 两枚各 4B；signal 档四枚各 8B。`rawImageFormatBytes` 是容器格式表的**导出**

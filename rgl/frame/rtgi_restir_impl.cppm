@@ -41,7 +41,7 @@ namespace {
 /**
  * ReSTIR 初始候选数 K 的合法域上界。
  *
- * 🔴 它的值**必须**与 `rtgi_trace.comp.slang::kRaysPerPixel` 同值（那条是编译期常量 8）。
+ * 🔴 它的值**必须**与 旧实时 trace（2026-12-08 退役）的每像素射线数 8 同值。
  * 理由：第 2 段的公平对照是「K=8 无复用 vs K=4 有复用」，"公平"的含义就是两边采样率相同。
  * 两边各写一份数字 = 改 trace 采样率时这条对照静默失效；而 shader 侧**刻意不写死上界**
  * （写进去就是第三个真相源，且 shader 拿什么跑什么才是对的）。
@@ -233,7 +233,7 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 	// 候选射线起点过 `sceneToRtSpace`、天空假点也在 RT 空间，35 真被引用。`import scene` 还声明
 	// 的 27/28/29/30/31/32 未被引用即被死代码消除 ⟹ 不给它们烘 mapping
 	// （逐字同 `RtgiRealtime` 那段，理由与实测口径在那边）。
-	// ── 天空表绑哪一张：门 `rtgi.sky_nee` 的启动期判定（第 5 刀起本臂也吃这条划分）──
+	// ── 天空表绑哪一张：启动期划分判定（本臂是唯一消费者）──
 	//  · `skyNee.enabled` = 门开**且**确有集中亮源 → 绑 **B-only 表**（A 格 meanRGB 已被零掉）
 	//    ⟹ 本 pass 的 K 个余弦候选只覆盖 B，A 交给 `RtgiRestirResolve` 那根确定性阴影射线补回；
 	//  · 门关 / 无集中亮源 → 绑**原表**，候选集与本刀之前逐位相同。

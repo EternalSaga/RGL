@@ -347,34 +347,6 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 	}};
 
-	// rtgi_history_fix.comp.slang（24 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 24> kComputeBindings_rtgi_history_fix_comp_slang{{
-		{"g_m1", 10, false, true},
-		{"g_m2", 11, false, true},
-		{"g_depth", 12, false, true},
-		{"g_normal", 13, false, true},
-		{"g_out", 14, true, true},
-		{"g_out2", 15, true, true},
-		{"sceneHeader", 22, false, false},
-		{"sceneIrradiance", 27, false, false},
-		{"sceneShadowViewProj", 28, false, false},
-		{"sceneShadowParams", 29, false, false},
-		{"sceneTaa", 30, false, false},
-		{"sceneSsr", 31, false, false},
-		{"sceneWet", 32, false, false},
-		{"rtgiParams", 35, false, false},
-		{"rtgiGrid0", 36, false, true},
-		{"rtgiGrid1", 37, false, true},
-		{"rtgiGrid2", 38, false, true},
-		{"rtgiGrid3", 39, false, true},
-		{"rtgiGrid4", 40, false, true},
-		{"rtgiGrid5", 41, false, true},
-		{"rtgiGrid6", 42, false, true},
-		{"rtgiGrid7", 43, false, true},
-		{"rtgiGrid8", 44, false, true},
-		{"rtgiGridSampler", 45, false, false},
-	}};
-
 	// rtgi_nrd_pack.comp.slang（20 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 20> kComputeBindings_rtgi_nrd_pack_comp_slang{{
 		{"g_fixed", 0, false, true},
@@ -453,66 +425,12 @@ namespace RGL {
 		{"g_maskStats", 15, true, true},
 	}};
 
-	// rtgi_skynee.comp.slang（13 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 13> kComputeBindings_rtgi_skynee_comp_slang{{
-		{"g_tlas", 0, false, true},
-		{"g_signal", 1, false, true},
-		{"g_depth", 2, false, true},
-		{"g_normal", 3, false, true},
-		{"g_out", 4, true, true},
-		{"sceneHeader", 22, false, false},
-		{"sceneIrradiance", 27, false, false},
-		{"sceneShadowViewProj", 28, false, false},
-		{"sceneShadowParams", 29, false, false},
-		{"sceneTaa", 30, false, false},
-		{"sceneSsr", 31, false, false},
-		{"sceneWet", 32, false, false},
-		{"rtgiParams", 35, false, false},
-	}};
-
 	// rtgi_surface_probe.comp.slang（4 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 4> kComputeBindings_rtgi_surface_probe_comp_slang{{
 		{"g_tlas", 0, false, true},
 		{"g_rays", 1, false, true},
 		{"g_instances", 2, false, true},
 		{"g_hits", 3, true, true},
-	}};
-
-	// rtgi_temporal.comp.slang（14 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 14> kComputeBindings_rtgi_temporal_comp_slang{{
-		{"g_signal", 0, false, true},
-		{"g_hist", 1, false, true},
-		{"g_depth", 2, false, true},
-		{"g_accum", 3, true, true},
-		{"g_accum2", 4, true, true},
-		{"g_hist2", 5, false, true},
-		{"sceneHeader", 22, false, false},
-		{"sceneIrradiance", 27, false, false},
-		{"sceneShadowViewProj", 28, false, false},
-		{"sceneShadowParams", 29, false, false},
-		{"sceneTaa", 30, false, false},
-		{"sceneSsr", 31, false, false},
-		{"sceneWet", 32, false, false},
-		{"rtgiParams", 35, false, false},
-	}};
-
-	// rtgi_trace.comp.slang（15 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 15> kComputeBindings_rtgi_trace_comp_slang{{
-		{"g_tlas", 0, false, true},
-		{"g_colors", 1, false, true},
-		{"g_skyCells", 2, false, true},
-		{"g_depth", 3, false, true},
-		{"g_normal", 4, false, true},
-		{"g_out", 5, true, true},
-		{"g_skyBase", 6, false, true},
-		{"sceneHeader", 22, false, false},
-		{"sceneIrradiance", 27, false, false},
-		{"sceneShadowViewProj", 28, false, false},
-		{"sceneShadowParams", 29, false, false},
-		{"sceneTaa", 30, false, false},
-		{"sceneSsr", 31, false, false},
-		{"sceneWet", 32, false, false},
-		{"rtgiParams", 35, false, false},
 	}};
 
 	// rtgi_upsample.comp.slang（13 个 descriptor-table-slot 参数）
@@ -547,7 +465,7 @@ namespace RGL {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 29> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 25> kComputeBindingTables{{
 		{"cull.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_cull_comp_slang)},
 		{"env_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_env_prefilter_comp_slang)},
 		{"evssm_downsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_evssm_downsample_comp_slang)},
@@ -565,16 +483,12 @@ namespace RGL {
 		{"rtgi_di_initial.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_initial_comp_slang)},
 		{"rtgi_di_spatial.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_spatial_comp_slang)},
 		{"rtgi_di_temporal.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_temporal_comp_slang)},
-		{"rtgi_history_fix.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_history_fix_comp_slang)},
 		{"rtgi_nrd_pack.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_pack_comp_slang)},
 		{"rtgi_nrd_temporal.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_temporal_comp_slang)},
 		{"rtgi_nrd_unpack.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_unpack_comp_slang)},
 		{"rtgi_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_probe_comp_slang)},
 		{"rtgi_probe_grid.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_probe_grid_comp_slang)},
-		{"rtgi_skynee.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_skynee_comp_slang)},
 		{"rtgi_surface_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_surface_probe_comp_slang)},
-		{"rtgi_temporal.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_temporal_comp_slang)},
-		{"rtgi_trace.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_trace_comp_slang)},
 		{"rtgi_upsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_upsample_comp_slang)},
 		{"stream_fanout.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_stream_fanout_comp_slang)},
 	}};

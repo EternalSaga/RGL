@@ -184,18 +184,12 @@ export inline constexpr std::string_view kAoApplyPassName = "ao_apply";
 export inline constexpr std::string_view kSsrAppliedName = "ssr_applied";
 export inline constexpr std::string_view kSsrAppliedFormat = "rgba16_sfloat";
 /**
- * 实时 RTGI 链第一刀（吞吐 spike）的 `rtgi_trace` 附件契约（单一真相源）。
+ * 实时 RTGI 链的**半分辨率信号档**格式/缩放契约（单一真相源，ReSTIR / à-trous / NRD 尾共用）。
  *
- * 数据产品 = **半分辨率、逐像素的入射辐亮度 L**（`docs/rtgi_realtime_plan.md` §0.2/§2）：
- * rgb = L、a = 有效样本标志（1 = 有表面样本，0 = 天空）。消费者 = light / transparent 的 GI 项
- * （`rtgi.slang::rtgiIrradiance` 的实时分支，**π 的唯一乘处**就在那一行）。
- *
- * 🔴 四个常量的消费方**必须都从这里取**，不许装饰器 / 装配 / 模块各写一份字面量：
- *  - 装饰器 `decorateRtgiTracePass`（图声明：附件名 / 格式 / extentScale / storageImage）；
- *  - 模块 `RtgiRealtime`（启动期 `rtCache.ensure(kRtgiSignalName, halfExtent, ...)` +
- *    `storageSlot(kRtgiSignalName)` + 注册 `ComputeRegistry` 的 state 名）；
- *  - 执行器逐帧 `ensureOffscreenAttachments`（吃的是编译产物透传的位，不是这里）。
- *  名字/格式漂一处 = 「图说写 A、描述符指 B」那类静默错（先例逐字见 `kSsrTraceName` 那条）。
+ * 数据产品 = **半分辨率、逐像素的入射辐亮度 L**（rgb = L、a = 有效样本标志）。历史上这三枚
+ * 常量还命名过 `rtgi_trace` 的中间附件 `rtgi_signal`；2026-12-08 legacy 生产段退役后它不再
+ * 存在，但格式/缩放仍是整条半分辨率链的公共刻度，消费方（装饰器 / 节点体 / 执行器逐帧装配）
+ * **必须都从这里取**，不许各写一份字面量。
  *
  * **缩放刻意与 `kSsrTraceScale` 同值但独立成常量**：两者今天都是 0.5，但它们是两条契约——
  * 实时 GI 的分辨率将来会单独降档（§5「降级：四分之一分辨率」），共用一个常量会让那次调参
@@ -203,10 +197,9 @@ export inline constexpr std::string_view kSsrAppliedFormat = "rgba16_sfloat";
  * 三处挂号，这里是**不共享**一条会分叉的决策）。
  *
  * 格式 rgba16_sfloat：新开格式要在 `render_graph_formats` 词表 + frame_capture 的 captureBpp
- * + 截图落盘模块的通道转换器三处同时挂号（理由逐字 → `kVelocityFormat`），而 E 是线性 HDR 量、
+ * + 截图落盘模块的通道转换器三处同时挂号（理由逐字 → `kVelocityFormat`），而 L 是线性 HDR 量、
  * FP16 的**相对**精度对它正合适。
  */
-export inline constexpr std::string_view kRtgiSignalName = "rtgi_signal";
 export inline constexpr std::string_view kRtgiSignalFormat = "rgba16_sfloat";
 export inline constexpr float kRtgiSignalScale = 0.5f;
 /**
@@ -235,104 +228,28 @@ static_assert(kRtgiSignalDownscale == 2u || kRtgiSignalDownscale == 1u
 		|| kRtgiSignalDownscale == 4u,
 	"信号档只实测过 2（出厂半分辨率）/ 1（满渲染网格，2026-11-16 实验档）/ 4（§5 的降级档），"
 	"写别的值 = 链上其余 13 处换算没被测过，先补判据再改档");
-/** `rtgi_trace` 的 pass / state 名（state 名同时是 `ComputeRegistry` 的条目名，词表 =
- *  `pass_vocabulary::kComputePassStates`；与附件名分开是两个轴：一个附件可以被多个 pass 写）。 */
-export inline constexpr std::string_view kRtgiTracePassName = "rtgi_trace";
 /**
- * 实时 RTGI 链**时域累积**（docs/rtgi_realtime_plan.md §6 刀 4 前半）的三附件 + 两 pass 契约
- * （单一真相源，消费方与 `kRtgiSignal*` 那族完全同列：装饰器 / 节点体 / 执行器逐帧装配）。
+ * 二阶矩（rgba32_sfloat）格式契约：`rtgi_fixed2` / `rtgi_nrd_accum2` / reservoir 图共用。
  *
- * ## 三个附件各自是什么（全部半分辨率，缩放复用 `kRtgiSignalScale`）
- *
- *  - `rtgi_signal`（已有）= trace 的**本帧** L，只有 temporal 读它，消费者不再读；
- *  - `rtgi_accum` = 时域累积后的 L，`a` = **历史长度**（0 = 无历史）。去噪第一刀起它是
- *    **à-trous 的一阶矩输入**（binding 52 已两次换代、现指 `rtgi_diffuse_full`，见下面两族常量）；
- *    规格 = `storageImage=true` + 一个全图 SAMPLED_IMAGE 项（与 `rtgi_signal` 同型：temporal
- *    以 eGeneral 写它、à-trous 与 commit blit 以 SRO / Tsrc 读它）；
- *  - `rtgi_hist` = 上一帧 `rtgi_accum` 的拷贝，`history=true`、**不** `storageImage`（它只被
- *    采样、只被 blit 写）。
- *
- * ## 为什么是「提交 blit」而不是乒乓两张 accum（§7 第 4 条定案，逐字照 TAA 的形态）
- *
- * 图的 `history` 规则要求历史附件**本帧至少被一个 pass 写**（`render_graph_impl` 的⑤：否则
- * 永远读未初始化图）。乒乓（A 读 B、B 读 A）会让"本帧只读的那一块"没有写者 ⟹ **编不过**，
- * 除非把两张都声明成 history 并各写一次——那是拿图的校验规则去凑实现，不是省一次拷贝。
- * 提交形态（`taa_out` + `taa_hist` + `taa_commit` 的先例在 taa plan `planTaa`）多一条 1:1
- * 半分辨率 blit，代价明确、可归因，将来量出它贵再按 §7 第 4 条换乒乓。
- *
- * 格式与缩放**不新开常量**：`rgba16_sfloat` + `kRtgiSignalScale` 与 `rtgi_signal` 逐字同值，
- * 因为 accum 就是"同一数据产品的时域版"，而 hist 是 accum 的拷贝——blit 两端格式必须同类，
- * 分辨率必须 1:1（`recordBlitPass` 支持不同尺寸，但那是缩放拷贝，语义就不是提交了）。
- */
-export inline constexpr std::string_view kRtgiAccumName = "rtgi_accum";
-export inline constexpr std::string_view kRtgiHistName = "rtgi_hist";
-/** `rtgi_temporal` 的 pass / state 名（state 名 = `ComputeRegistry` 条目名，词表 =
- *  `pass_vocabulary::kComputePassStates`）。 */
-export inline constexpr std::string_view kRtgiTemporalPassName = "rtgi_temporal";
-/**
- * `rtgi_commit` 的 pass 名（帧末 `rtgi_accum` → `rtgi_hist` 的整幅拷贝，`RgPassKind::blit`）。
- * 🔴 **没有 state 名**：blit 档不查任何词表（`validatePass` 的 blit 分支只核对
- * blitSource/blitTarget 已解析），而 taa plan 的 `kTaaCommitPassName` 同样只当 pass 名用。
- */
-export inline constexpr std::string_view kRtgiCommitPassName = "rtgi_commit";
-/**
- * 实时 RTGI 链**去噪第一刀**（docs/rtgi_realtime_plan.md §6 刀 5 前半）的二阶矩附件契约
- * （单一真相源，消费方与 `kRtgiAccumName` 那族完全同列：装饰器 / 节点体 / 执行器逐帧装配）。
- *
- *  - `rtgi_accum2` = 与 `rtgi_accum` **同一个 α** 递推的逐像素二阶矩 E[L²]（rgb；a = 0 无消费者），
- *    `storageImage=true`（temporal 写、à-trous 采样读、commit2 blit 读）；
- *  - `rtgi_hist2` = 上一帧 accum2 的拷贝，`history=true`、**不** `storageImage`（写者是帧末
- *    `rtgi_commit2` blit）——形态逐字照 `rtgi_hist`，两图同生同死、共用同一个 `historyValid`。
- *
- * 🔴 **格式为什么新开 `rgba32_sfloat` 而不复用 `kRtgiSignalFormat`（rgba16f）**：二阶矩存的是
+ * 🔴 **为什么是 rgba32_sfloat 而不是 `kRtgiSignalFormat`（rgba16f）**：二阶矩存的是
  * **L²**——bistro 天空均值 L ~400 ⟹ L² ~1.6e5 **超出 fp16 上限 65504**，存进 rgba16f 会被静默
  * 夹到 65504，方差 `m2 − m1²` 在高亮区被系统性低估（症状 = 天空/亮面边缘过度平滑，且**没有任何
- * 读数会响**——正是 AGENTS 项目哲学点名的"看起来已完工"形态）。一阶矩（L 本身）fp16 够用，
- * accum/hist 不动。rgba32_sfloat 的三处挂号（格式词表 / frame_capture captureBpp / 截图落盘模块
- * 通道转换）**已在**（gbuffer_position 就是它），零新增。
- * ⚠ hist2 与 accum2 同格式是 blit 的硬约束（两端格式必须同类，同 `rtgi_hist` 那条理由）。
+ * 读数会响**——正是 AGENTS 项目哲学点名的"看起来已完工"形态）。一阶矩（L 本身）fp16 够用。
+ * rgba32_sfloat 的三处挂号（格式词表 / frame_capture captureBpp / 截图落盘模块通道转换）
+ * **已在**（gbuffer_position 就是它），零新增。
  */
-export inline constexpr std::string_view kRtgiAccum2Name = "rtgi_accum2";
-export inline constexpr std::string_view kRtgiHist2Name = "rtgi_hist2";
 export inline constexpr std::string_view kRtgiMomentFormat = "rgba32_sfloat";
 /**
- * 实时 RTGI 链**探针先验**（history-fix，docs/rtgi_realtime_plan.md §6 刀 6 的后半）的两张附件 +
- * 一条 pass 契约（单一真相源）。
+ * 共享去噪尾的一阶/二阶矩输出：`rtgi_fixed` / `rtgi_fixed2`（半分辨率；一阶矩 rgba16f、
+ * 二阶矩 rgba32f，`storageImage=true`、**不** history）。
  *
- *  - `rtgi_fixed` / `rtgi_fixed2` = `rtgi_history_fix` 的输出（半分辨率；一阶矩 rgba16f、
- *    二阶矩 rgba32f，与 accum/accum2 同格式同缩放，`storageImage=true`、**不** history）；
- *  - `rtgi_history_fix` = 一条 compute pass：读 `rtgi_accum`/`rtgi_accum2` + depth/normal +
- *    世界空间探针场（9 张 SH9 3D 图），对**历史置信度低**的像素用探针场 E 换算出 L 做初值，
- *    其余像素原样拷贝；写 fixed/fixed2。
- *
- * ## 为什么是独立 pass，而不是塞进 temporal（SRP）
- *
- * 时域滤波器只管"屏幕空间、L"；探针场是"世界空间、E"。塞进 temporal 会让它同时依赖
- * 探针场的绑定面与 E→L 单位换算，失效形态无法归因（"拖影"到底来自时域公式还是先验？）。
- * 独立 pass 的边界就是**唯一**做 E→L 的地方（`rtgi_units::toRadiance`），temporal 仍然只写 L。
- *
- * ## 历史提交改从 fixed 拷（先验才会被后续帧替换）
- *
- * 帧末 `rtgi_commit`/`rtgi_commit2` 的源从 accum/accum2 换成 fixed/fixed2：先验值进入历史，
- * 下一帧 temporal 按 `a`（历史长度）与当前样本混合，几帧内被实时样本替换掉。
- * `rtgi_accum`/`rtgi_accum2` 从此退为**链内部**数据（只有 history_fix 读）。
- *
- * ⚠ **不是"静态逐位不变"**（实测修正）：静态臂预热后仍有约 6.6% 像素 `len` 低（jitter 下深度
- * 遮挡校验拒掉边缘像素），先验在这些像素上生效，对 GT 1.9844 vs 1.9838 LSB（无可测影响）。
- * 门**关**的四枚锚仍逐位不变（整条链不在图里）。
+ * 写者 = `restir_resolve`（生产段收口，门 `rtgi.realtime`）；读者 = 三轮 à-trous 与 NRD 尾。
+ * 这两枚名字是生产段与去噪尾之间**唯一的接缝**：换生产段不换它们，去噪尾与消费者因此零改动。
  */
 export inline constexpr std::string_view kRtgiFixedName = "rtgi_fixed";
 export inline constexpr std::string_view kRtgiFixed2Name = "rtgi_fixed2";
-export inline constexpr std::string_view kRtgiHistoryFixPassName = "rtgi_history_fix";
 /**
- * `rtgi_commit2` 的 pass 名（帧末 `rtgi_accum2` → `rtgi_hist2` 的整幅拷贝，`RgPassKind::blit`，
- * 与 `rtgi_commit` 并列放图尾）。blit 档无 state 名（同 `kRtgiCommitPassName` 那条）。
- * 🔴 它同时是 `rtgi_hist2` 的 history 规则**唯一写者**——删掉它 = compile 期「history 从未被写」
- * 硬拒（阳性锚点 = tests/test_render_graph.cppm 同名用例，逐字照 `rtgi_commit` 那条）。
- */
-export inline constexpr std::string_view kRtgiCommit2PassName = "rtgi_commit2";
-/**
- * 实时 RTGI 链**去噪第一刀**（docs/rtgi_realtime_plan.md §6 刀 5 后半）的 à-trous 附件 +
+ * 实时 RTGI 链**去噪第一刀**（docs/rtgi_plan.md §6 刀 5 后半）的 à-trous 附件 +
  * pass/state 契约（单一真相源，消费方与上面两族完全同列）。
  *
  * ## 三张图 = 一条 A→B→C 串（全部半分辨率、rgba16_sfloat、storageImage）
@@ -363,7 +280,7 @@ export inline constexpr std::string_view kRtgiAtrous0PassName = "rtgi_atrous0";
 export inline constexpr std::string_view kRtgiAtrous1PassName = "rtgi_atrous1";
 export inline constexpr std::string_view kRtgiAtrous2PassName = "rtgi_atrous2";
 /**
- * 实时 RTGI 链**全分辨率联合双边上采样**（docs/rtgi_realtime_plan.md §6 刀 7）的附件 + pass 契约
+ * 实时 RTGI 链**全分辨率联合双边上采样**（docs/rtgi_plan.md §6 刀 7）的附件 + pass 契约
  * （单一真相源，消费方与上面三族完全同列）。
  *
  *  - `rtgi_diffuse_full` = 全分辨率 L（`rgba16_sfloat`、`storageImage=true`，**不带 extentScale**
@@ -412,7 +329,7 @@ export inline constexpr std::string_view kRtgiUpsamplePassName = "rtgi_upsample"
 //
 // 🔴 **门关时这些附件与 pass/commit 都不在图里**（装饰器既不落附件也不插 pass）⟹ 出厂四枚逐位锚
 // 的不变是**构造性**的：附件不在图里就没有那次 RT 分配、没有那枚堆槽、没有那条 barrier
-// （不是"落了但旁路"，理由逐字同 `kRtgiSignalNeeName` 那族末尾）。
+// （不是"落了但旁路"）。
 //
 // 🔴 **pack 的 radiance 仍是恒等形状，temporal 已不是恒等**：pack 写进 `.w` 的 `0.5` 是**假
 // hitDist**（占位），guides 里的 confidence 是**假 1.0**、motion 是**假 0**；仓内没有 NRD SDK，
@@ -424,7 +341,7 @@ export inline constexpr std::string_view kRtgiUpsamplePassName = "rtgi_upsample"
 // pack 的四张输出、temporal 的 accum/hist、unpack 的 diffuse 全都住在**同一个 texel 网格**上
 // （temporal 逐 texel 读 pack 的四张、à-trous 逐 texel 读 accum、commit 是 1:1 blit）：缩放不同 =
 // 「同一个像素」这个前提直接不成立，格式不同 = 两端精度不同、拷贝本身就在改值。与
-// `kRtgiSignalNeeName` 那族同一条判据方向（同生同死的两个 texel 网格共用常量才是正确的表达）。
+// 与「同生同死的两个 texel 网格共用常量」同一条判据方向。
 // ⚠ **本判据的适用范围 = 「同一张图的两端」，不是「同一条尾」**。nrd 尾今天有**两个格式族**：
 //   九张 signal 档（rgba16f：pack 的四张 + accum + diffuse + hist + 第六刀的 len 与 hist_len）与
 //   两张 moment 档（rgba32f：accum2 + hist2，见下面 `kRtgiNrdAccum2Name` 那一段）。缩放仍然十一张
@@ -443,7 +360,7 @@ export inline constexpr std::string_view kRtgiNrdDiffuseName = "rtgi_nrd_diffuse
 // 静默）。通道语义的单一来源 = `shaders/rtgi_nrd_pack.comp.slang` 文件头那张真/假表，本处只登记
 // 名字。`rtgi_nrd_accum` = temporal 的输出（`.rgb` 累积 L、`.a` 本帧 viewZ），à-trous 的 `g_m1`
 // 从这一刀起读它；`rtgi_nrd_hist` = temporal 的**颜色历史**（`history=true` + `storageImage=false`，
-// 写者是帧末 `rtgi_nrd_commit` 那条 blit，逐字照 `kRtgiHistName` 那条纪律）。🔴 **写进它的内容自
+// 写者是帧末 `rtgi_nrd_commit` 那条 blit，逐字照 `taa_hist` 那条纪律）。🔴 **写进它的内容自
 // 递归那一刀（2026-11-15）起 = 上一帧 à-trous 第 0 轮的输出**（"哪一轮"的单一真相源 =
 // `render_graph_model.cppm::kRtgiNrdRecursionRound`），`.a` 仍是本帧 viewZ（第 0 轮从 accum 透传），
 // 全文 → `docs/denoiser_mechanism_spec.md` §2 与 `rtgi_atrous.comp.slang` 的「递归历史」那节。
@@ -508,9 +425,8 @@ export inline constexpr std::string_view kRtgiNrdGuides1HistName = "rtgi_nrd_gui
 // `rtgi_hitdist` = `restir_resolve` 的**第三条**输出：被选中样本到接收面的**原始世界距离**（米），
 // `.x` 存值、`.gba` = 0。唯一读者 = `rtgi_nrd_pack`（它归一化后进 `rtgi_nrd_radiance.w`）。
 // 为什么存米而不存归一化值：见 `restir_resolve.comp.slang` 文件头那条「跨消费者口径」。
-// 🔴 **只在去噪尾存在时申报**（判点 = `restir && nrdShape`，与尾其余附件同一条合取）：它由 ReSTIR
-//   臂的 resolve 写，所以生产段换臂不影响它「在不在」，但对照臂（`restir=false`）根本没有 resolve
-//   这一条 pass ⟹ 无从申报；门关档多申报一张 = 逐位锚当场红（机器判据 = 那条门控用例的
+// 🔴 **只在去噪尾存在时申报**（判点 = `nrdShape`，与尾其余附件同一条合取）：它由
+//   `restir_resolve` 写；门关档多申报一张 = 逐位锚当场红（机器判据 = 那条门控用例的
 //   「两档附件差值恰好等于这张表」断言，见 `:decorate_rtgi_nrd` 头注释第 ② 条）。
 // 存在理由与 miss 哨兵 = `docs/nrd_shape_plan.md` §6.1.0.21。
 export inline constexpr std::string_view kRtgiHitDistName = "rtgi_hitdist";
@@ -596,15 +512,15 @@ export inline constexpr std::array<std::string_view, 5> kRtgiNrdHistNames{{
 	kRtgiNrdGuides1HistName}};
 /** `rtgi_nrd_pack` / `rtgi_nrd_temporal` / `rtgi_nrd_unpack` 的 pass / state 名（state 名 =
  *  `ComputeRegistry` 条目名，词表 = `pass_vocabulary::kComputePassStates`；三条各自登记、不并成
- *  一条的理由在那张表注释里）。`rtgi_nrd_commit` 是 **blit** 档，不进词表（逐字同 `rtgi_commit`）。 */
+ *  一条的理由在那张表注释里）。`rtgi_nrd_commit` 是 **blit** 档，不进词表（逐字同 taa_commit）。 */
 export inline constexpr std::string_view kRtgiNrdPackPassName = "rtgi_nrd_pack";
 export inline constexpr std::string_view kRtgiNrdTemporalPassName = "rtgi_nrd_temporal";
 export inline constexpr std::string_view kRtgiNrdUnpackPassName = "rtgi_nrd_unpack";
 /** 帧末把 **à-trous 第 0 轮的输出**（`rtgiNrdRecursionOutName`）提交进 `rtgi_nrd_hist` 的那条 blit
- *  （形态逐字照 `kRtgiCommitPassName`）。🔴 源自递归那一刀（2026-11-15）起不再是 `rtgi_nrd_accum`：
+ *  （形态逐字照 `taa_commit`）。🔴 源自递归那一刀（2026-11-15）起不再是 `rtgi_nrd_accum`：
  *  下一帧 temporal 的颜色历史要读"已经过一轮空间滤波的那一份"（→ `kRtgiNrdHistName` 那一段）。 */
 export inline constexpr std::string_view kRtgiNrdCommitPassName = "rtgi_nrd_commit";
-/** 帧末把 `rtgi_nrd_accum2` 提交进 `rtgi_nrd_hist2` 的那条 blit（第三刀；逐字照 `kRtgiCommit2PassName`
+/** 帧末把 `rtgi_nrd_accum2` 提交进 `rtgi_nrd_hist2` 的那条 blit（第三刀；
  *  与上面那条 `rtgi_nrd_commit` 的形态）。两条 commit 各自独立：源/目的不同、换代判据**共用**
  *  （任一代变都算 historyValid=0，见 `RtgiNrdTemporal::record`）。 */
 export inline constexpr std::string_view kRtgiNrdCommit2PassName = "rtgi_nrd_commit2";
@@ -620,55 +536,18 @@ export inline constexpr std::string_view kRtgiNrdCommitFastPassName = "rtgi_nrd_
 /** 债-215：帧末把 `rtgi_nrd_guides1`（本帧半分辨率法向）提交进 `rtgi_nrd_guides1_hist` 的那条 blit。
  *  与其余四条同形态：源/目的同格式同 extent，换代判据共用（第五枚 generation，任一变都算历史失效）。 */
 export inline constexpr std::string_view kRtgiNrdCommitGuides1PassName = "rtgi_nrd_commit_guides1";
-// ── 天空亮格显式采样（门 `rtgi.sky_nee`）的一张附件 + 一条 pass 契约（单一真相源）─────────────
-//
-// 消费方与上面几族完全同列：装饰器 `decorateRtgiTracePass`（图声明）、节点体 `RtgiSkyNee`
-// （启动期 ensure + 烘槽）、执行器逐帧 `ensureOffscreenAttachments`（吃编译产物透传的位）。
-// 名字漂一处 = 「图说写 A、描述符指 B」那类静默错。
-//
-// ## 它是什么
-//
-//  - `rtgi_signal_nee` = **trace 的本帧 L + A 格天空的显式贡献**（半分辨率、rgba16_sfloat、
-//    `storageImage=true`、纯逐帧不 history）。写者 = `rtgi_skynee`，唯一读者 = `rtgi_temporal`。
-//  - `rtgi_skynee` = 插在 `rtgi_trace` 之后、`rtgi_temporal` 之前的一条 compute pass：读
-//    `rtgi_signal` + depth + gbuffer_normal + TLAS，对启动期挑出的那一格天空发一根确定性阴影射线。
-//
-// ## 🔴 门**关**时这张附件与这条 pass 都不存在（出厂锚逐位不变的前提）
-//
-// 门关 = 装饰器既不落附件也不插 pass ⟹ `rtgi_temporal` 的 `g_signal` 输入边仍指 `rtgi_signal`
-// （装饰器按 `skyNee` 参数选附件名，节点体构造时选对应槽）。这不是"建了但旁路"——附件不在图里
-// 就没有那次 RT 分配、没有那枚堆槽、没有那条 barrier，四枚出厂锚逐位不变才是**构造性**的。
-//
-// ## 为什么格式/缩放**不新开常量**（复用 `kRtgiSignalFormat` / `kRtgiSignalScale`）
-//
-// 它与 `rtgi_signal` 是同一个数据产品的「+A 格」版本：同半分辨率（temporal 与它逐 texel 对应，
-// 缩放不同 = 重投影口径整体偏一格）、同 rgba16_sfloat（存的仍是 L，fp16 的相对精度对它正合适）。
-// 与 `kRtgiAccumName` 那族「同值但刻意不共用一个常量」的判据**相反**，所以这里要说清差别：那条
-// 防的是「将来 GI 单独降分辨率时顺手改掉 SSR 画质」，而 signal 与 signal_nee 的分辨率**必须**同生
-// 同死（它们是同一条链上相邻两个 texel 网格），共用常量才是正确的表达。
-//
-// ## 为什么是一条独立 pass 而不是塞进 trace
-//
-// trace 的 SPV 一个字不动 ⟹ 门开的读数与门关的锚之间唯一的差别就是「多了一条 pass 加了一项」，
-// 波纹的归因才干净。塞进 trace 要改它的浮点序（`L +=` 的位置变了），那条出厂实时档锚
-// `a7f66306a94ffb6e…` 就会漂——而它是**门开态**的锚，漂了就再没有东西能证明「8 spp 那条路径
-// 本身没被动过」。先例 = `light.frag` 的 IZB_CONSUME（运行时分支挡不住 slang 浮点重排）。
 
-export inline constexpr std::string_view kRtgiSignalNeeName = "rtgi_signal_nee";
-/** `rtgi_skynee` 的 pass / state 名（state 名 = `ComputeRegistry` 条目名，词表 =
- *  `pass_vocabulary::kComputePassStates`）。 */
-export inline constexpr std::string_view kRtgiSkyNeePassName = "rtgi_skynee";
-
-// ── ReSTIR GI 第 1 段（门 `rtgi.restir`）的附件 + pass 契约（单一真相源）────────────────────
+// ── ReSTIR GI 生产段的附件 + pass 契约（单一真相源；门 `rtgi.realtime`）────────────────────
 //
 // 消费方与上面 `kRtgi*` 那族完全同列：装饰器 `decorateRtgiTracePass`（图声明）、节点体
 // `RtgiRestirInit` / `RtgiRestirResolve`（启动期 ensure + 烘槽）、执行器逐帧
 // `ensureOffscreenAttachments`（吃编译产物透传的位）。名字漂一处 = 「图说写 A、描述符指 B」
 // 那类静默错。
 //
-// ## 形态：两条 compute pass **替换**掉生产段那三条，去噪尾原样复用
+// ## 形态：生产段四条 pass，去噪尾原样复用
 //
-//   `restir_init` → `restir_resolve` → `rtgi_atrous0/1/2` → `rtgi_upsample`
+//   `restir_init` → `restir_temporal` →（门开：`restir_spatial`）→ `restir_resolve` →
+//   `rtgi_atrous0/1/2` → `rtgi_upsample`
 //
 // `restir_resolve` 写的就是既有的 `rtgi_fixed` / `rtgi_fixed2`，à-trous 认的「m1 是 L、m2 是
 // 它的二阶矩」那条口径一个字没改 ⟹ 三轮 à-trous、上采样、消费者 binding 52 零改动。
@@ -681,7 +560,7 @@ export inline constexpr std::string_view kRtgiSkyNeePassName = "rtgi_skynee";
 // 🔴 **格式必须是 `kRtgiMomentFormat`（rgba32_sfloat），不是 `kRtgiSignalFormat`（rgba16f）**：
 // `weightSum` 存的是 `1/pdf`（pdf = cosθ 未归一化 ⟹ 切向候选能让它冲到 1e7），而 Finalize 之后
 // 它是"逆 PDF 意义上的权重"，量级跨好几个数量级；fp16 的 65504 上限会**静默夹住**它，症状是
-// "少数像素的 GI 突然变成常数"，既不崩也不 VVL 响。与 `kRtgiAccum2Name` 那条「二阶矩存 L² 超
+// "少数像素的 GI 突然变成常数"，既不崩也不 VVL 响。与 `kRtgiMomentFormat` 那条「二阶矩存 L² 超
 // fp16 会被静默夹住」是同一条判据的 reservoir 版。
 //
 // 🔴 **为什么是 storage image 而不是 structured buffer**：`render_graph_compute.cppm` 的
@@ -689,9 +568,9 @@ export inline constexpr std::string_view kRtgiSkyNeePassName = "rtgi_skynee";
 // is off-graph work"，启动期探针重定位正因只写 buffer 而进不了图）。完整理由与三张图的对应关系
 // 逐字写在 `restir_gi.slang` 的「存储契约」段，这里不重述。
 //
-// 🔴 **门开时不再申报** `rtgi_signal` / `rtgi_accum` / `rtgi_accum2` / `rtgi_hist` / `rtgi_hist2`
-// 与两条 `rtgi_commit*` blit：它们的写者（trace / temporal）与读者（temporal / history_fix）
-// 都被替换掉了，留着 = 白分配五张半分辨率图 + 每帧两条无人读的 blit。
+// 🔴 图里**不申报** `rtgi_signal` / `rtgi_accum` / `rtgi_accum2` / `rtgi_hist` / `rtgi_hist2`
+// 与 `rtgi_commit*` blit：它们的写者/读者随 legacy 生产段一起退役，留着 = 白分配五张半分辨率
+// 图 + 每帧无人读的 blit。
 export inline constexpr std::string_view kRestirReservoir0Name = "restir_reservoir0";
 export inline constexpr std::string_view kRestirReservoir1Name = "restir_reservoir1";
 export inline constexpr std::string_view kRestirReservoir2Name = "restir_reservoir2";
@@ -725,7 +604,7 @@ export inline constexpr std::string_view kRestirResolvePassName = "restir_resolv
 // 提交进 hist 的必须是 temporal 的结果，若 temporal 就地覆盖 init 的图，那条 blit 的源与
 // 目的就成了同一张图（Vulkan 禁止 self-copy），而"改成让 init 写另一组"只是把冲突挪一格。
 // 四张 temporal + 四张 hist 是这条链的最短路径（对照：现有链的 accum/hist + accum2/hist2
-// 也是同样的两两成对，先例 = `kRtgiAccumName` 那族常量）。
+// 也是同样的两两成对，先例 = `kRtgiNrd*Name` 那族常量）。
 //
 // 🔴 **为什么 hist 是 `history = true` 而 temporal 不是**：hist 在本帧的**第一次**接触是
 // `restir_temporal` 的**读**（读的是上一帧留下的内容），需要读前置豁免 + 帧首 barrier 把

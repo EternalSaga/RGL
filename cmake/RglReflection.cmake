@@ -209,11 +209,7 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/rtgi_probe_grid.comp.slang
     shaders/rtgi_surface_probe.comp.slang
     shaders/rtgi_atrous.comp.slang
-    shaders/rtgi_temporal.comp.slang
-    shaders/rtgi_trace.comp.slang
-    shaders/rtgi_skynee.comp.slang
     shaders/rtgi_upsample.comp.slang
-    shaders/rtgi_history_fix.comp.slang
     # NRD 形状去噪尾（门 `rtgi.nrd_shape`，**shader 先行、图后接**）：pack 把 `rtgi_fixed` +
     # 全分辨率 G-buffer 打成**四张半分辨率图**（radiance / guides0 / guides1 / motion），
     # temporal 做最小 RELAX-like 时域累积（吃 pack 四张 + 一份历史，写累积 L + 本帧 viewZ），
@@ -287,11 +283,7 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/rtgi_probe_grid.comp.slang
     shaders/rtgi_surface_probe.comp.slang
     shaders/rtgi_atrous.comp.slang
-    shaders/rtgi_temporal.comp.slang
-    shaders/rtgi_trace.comp.slang
-    shaders/rtgi_skynee.comp.slang
     shaders/rtgi_upsample.comp.slang
-    shaders/rtgi_history_fix.comp.slang
     # NRD 形状去噪尾（门 `rtgi.nrd_shape`，**shader 先行、图后接**）：pack 把 `rtgi_fixed` +
     # 全分辨率 G-buffer 打成**四张半分辨率图**（radiance / guides0 / guides1 / motion），
     # temporal 做最小 RELAX-like 时域累积（吃 pack 四张 + 一份历史，写累积 L + 本帧 viewZ），

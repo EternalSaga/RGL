@@ -535,7 +535,7 @@ TEST_CASE("rtgi TLAS refit：实例集合校验的五种形态（放行 1 + 拒�
 
 	// ② 少一枚（合成"某个 slot 缺失"的形态）。🔴 这条就是 🔴 **删掉整条集合校验** 时必红的用例：
 	//    少了实例 ⟹ `rtgi_trace` 的 g_colors[instanceIndex] 失去"构造性不越界"那条论证，
-	//    而那条越界读 VVL 不报、画面照样满（rtgi_trace.comp.slang 自己写着这个洞没有机器判据）。
+	//    而那条越界读 VVL 不报、画面照样满（restir_init.comp.slang 自己写着这个洞没有机器判据）。
 	const std::vector oneFew = {descAt(0u, 7u, 0.0), descAt(1u, 8u, 0.0)};
 	const auto few = checkTlasInstanceSetStable(oneFew, startup);
 	REQUIRE_FALSE(few.has_value());

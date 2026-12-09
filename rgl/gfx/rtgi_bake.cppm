@@ -245,7 +245,7 @@ export struct SkyTableData {
 export std::expected<SkyTableData, std::string> buildSkyTableData(const std::string& hdrPath);
 
 /**
- * 天空亮格划分（`rtgi.sky_nee`）选出的那一格 = 显式采样（NEE）的**唯一**输入。
+ * 天空亮格划分选出的那一格 = 显式采样（NEE）的**唯一**输入。
  *
  * ## 它为什么是「划分」而不是「找太阳」
  *
@@ -330,7 +330,7 @@ export RtgiSkyNeeSelection selectDominantSkyCell(const SkyTableData& table, floa
 export std::vector<RtgiSkyCell> makeSkyCellsNoSun(const SkyTableData& table, uint32_t cellIndex);
 
 /**
- * 天空亮格划分的**一次完整启动期计算**（判据 + 副本 + 出声），门 `rtgi.sky_nee` 的唯一入口。
+ * 天空亮格划分的**一次完整启动期计算**（判据 + 副本 + 出声），动态 GI 档的唯一入口。
  *
  * ## 为什么这三步合成一个函数（而不是让 `:impl` 分三次调）
  *
@@ -349,7 +349,7 @@ export struct SkyNeePartition {
 /**
  * 定义住 `rtgi_bake:sky` 分区（纯 CPU + 一行日志，与 GPU 装配的失效形态分离）。
  * @param table 天空表（`buildSkyTableData` 的产物，**原样不动**）
- * @param gateOn 门 `rtgi.sky_nee`
+ * @param gateOn 天空亮格划分开关（= rtgi.realtime）
  * @param minFluxFraction 集中度阈值（装配层给 `kSkyNeeMinFluxFraction`）
  */
 export SkyNeePartition buildSkyNeePartition(const SkyTableData& table, bool gateOn,
@@ -421,17 +421,17 @@ export struct RtgiTraceSlots {
 	uint32_t skyCells = 0;  ///< 天空细面表（storage buffer，烘焙 slotSpecs[8]）
 	/**
 	 * **B-only** 天空细面表（storage buffer，烘焙 slotSpecs[15]）= `skyCells` 的副本、通量最大那格的
-	 * meanRGB 置 0。门 `rtgi.sky_nee` 开**且**天空确有集中亮源时才是有效槽；否则 = 0（未分配），
+	 * meanRGB 置 0。动态 GI 开**且**天空确有集中亮源时才是有效槽；否则 = 0（未分配），
 	 * trace 照旧绑 `skyCells`。
 	 *
-	 * 🔴 为什么 trace 要换绑这张副本而不是改 shader：`rtgi_trace.comp.slang` 一个字不动 ⟹ 它的
+	 * 🔴 为什么 trace 要换绑这张副本而不是改 shader：`restir_init.comp.slang` 一个字不动 ⟹ 它的
 	 * SPV 与浮点序逐位不变，门开的读数与门关的锚之间唯一的差别就是「输入 buffer 换了」这一件事，
 	 * 波纹的归因才干净。两级查表仍指原 `skyBase`（副本的三边平面逐字保留，仍能定位到那一格，
 	 * 只是查出来的辐亮度是 0 = 把这一格从余弦采样里**拿掉**，交给 NEE 那根确定性射线）。
 	 */
 	uint32_t skyCellsNoSun = 0;
 	/**
-	 * 天空亮格划分的启动期结果（门 `rtgi.sky_nee`）。`enabled=false` = 门关**或**均匀阴天无集中亮源
+	 * 天空亮格划分的启动期结果（动态 GI 档）。`enabled=false` = 门关**或**均匀阴天无集中亮源
 	 * （两种来源在烘焙的汇总日志里分开点名）。它随槽号一起给，是为了让「trace 换绑副本」与
 	 * 「NEE pass 发射线」这两个动作读的是**同一次判定**——两处各判一次就有「一边换绑一边没补」的
 	 * 双计/漏计形态（= 能量偏 π 倍那一类，本刀的主判据正是能量）。
@@ -514,9 +514,10 @@ export struct RtgiBakeInput {
 	 */
 	std::string skyHdrPath;
 	/**
-	 * 门 `rtgi.sky_nee`（= `RuntimeConfig::rtgiSkyNee`）：开 = 烘焙顺手算**天空亮格划分**并上传
-	 * 一张 B-only 天空表（`RtgiTraceSlots::skyCellsNoSun`）。默认关 = 零 buffer 零堆槽零日志
-	 * （出厂锚逐位不变的构造性保证）。
+	 * 天空亮格划分开关（= 动态 GI 在不在，调用方传 `rtgi.realtime`）：开 = 烘焙顺手算**天空亮格
+	 * 划分**并上传一张 B-only 天空表（`RtgiTraceSlots::skyCellsNoSun`）。关 = 零 buffer 零堆槽零
+	 * 日志（非实时档的构造性逐位不变）。ReSTIR 是唯一生产段，它需要这次划分来把 A 格交给
+	 * NEE、把 B 格留给余弦采样。
 	 *
 	 * 🔴 为什么这件事住在烘焙而不是新开一个启动期 pass：B-only 表是天空表的**派生副本**，而天空表
 	 * 本体只在这里成形（`buildSkyTableData`）。另建一处去 `data/` 读回那张表 = 第二个真相源，

@@ -424,29 +424,24 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 		.rtOrigin = rtAssembly.rtOrigin(),  // 只喂落盘边界（加回绝对空间给 imgqa）
 		.tMax = tMax,
 		.skyHdrPath = skyHdr,  // 债-172：miss 回落的天空表从这张 env 建（空 = 输入非法）
-		// 天空亮格划分（门 rtgi.sky_nee）：开 = 烘焙顺手算判据并上传 B-only 天空表。
+		// 天空亮格划分（2026-12-08 legacy 臂退役后 = ReSTIR 唯一生产段的无条件判据）：
+		// 开 = 烘焙顺手算判据并上传 B-only 天空表。
 		// 🔴 判据住在烘焙是因为**天空表本体只在这里成形**（`buildSkyTableData`）；另建一处去读回
-		// 那张表 = 第二个真相源，而「trace 少采的那一格」与「NEE 补回的那一格」必须逐字节同源。
-		// 🔴 第 6 刀：条件放宽成「**两条臂任一条要它**」。`restir = true` 时 ReSTIR 分支自己就把
-		// A 格接走了（`restir_init` 绑 B-only + `restir_resolve` 那根确定性阴影射线），不再要求
-		// 用户同时开 `rtgi.sky_nee` —— 那一格留在随机候选里是**能量偏低 5.10%** 的成因，
-		// 不是可选的去噪档，所以本臂没有"关掉它"的旋钮（`sky_nee` 从此只管 legacy 那条 pass）。
-		// ⚠ 这里只放宽「这次划分算不算」，**没有**新增第二个判定点：两个消费者读的仍是下面
-		//   那**一个** `RtgiTraceSlots::skyNee`。两个起点才是双计/漏计，一个起点放宽条件不是。
-		// 🔴 安全不变式（不写在编译期就没人保证，故写在这）：
-		//   **划分启用 ⟹（rtgi_trace 在图里 ⟹ legacy rtgi_skynee pass 在图里）**
-		//   划分启用 = skyNee ∨ restir；trace 在图里 = ¬restir（`decorateRtgiTracePass` 的
-		//   `if (restir)` 早退换掉了整条对照臂生产段）；合取 ⟹ skyNee ∧ ¬restir，而那条 pass 的
-		//   插入条件正是 `skyNee && !restir` ⟹ 它在。⟹ trace 永远不会在"没人补 A 格"时绑 B-only。
-		// 出厂路径逐字不变：restir=false 时 `rtgiSkyNee || false == rtgiSkyNee`。
-		.skyNee = runtime.rtgiSkyNee || runtime.rtgiRestir,
+		// 那张表 = 第二个真相源，而「被划出去的 A 格」与「NEE 补回的那一格」必须逐字节同源。
+		// ReSTIR 分支自己就把 A 格接走了（`restir_init` 绑 B-only + `restir_resolve` 那根确定性
+		// 阴影射线），不再有任何 `sky_nee` 旋钮：那一格留在随机候选里是**能量偏低 5.10%** 的
+		// 成因，不是可选的去噪档。门条件 = 动态 GI 在不在（`rtgi.realtime`）：
+		// 它关时 ReSTIR pass 不在图里，划分没有消费者（也保住非实时档的启动日志与读数逐字不变）。
+		// ⚠ 这里只有一个判定点：两个消费者读的仍是下面那**一个** `RtgiTraceSlots::skyNee`。
+		//   两个起点才是双计/漏计，一个起点放宽条件不是。
+		.skyNee = runtime.rtgiRealtime,
 	};
 	if (auto ran = bake.run(input); !ran)
 		throw std::runtime_error(fmt::format("rtgi: 网格烘焙运行失败：{}", ran.error().describe()));
 }
 
 /**
- * 天空亮格（门 `rtgi.sky_nee` 的产物）与场景 **authored 方向光**的方向对账：夹角过大就 WARN。
+ * 天空亮格（ReSTIR 生产段的启动期划分产物）与场景 **authored 方向光** 的方向对账：夹角过大就 WARN。
  *
  * ## 为什么只出声、不静默覆盖美术
  *
@@ -456,7 +451,7 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
  * 让天空表的判据去迁就一个配置字段（本刀的无偏性前提就没了）。所以这里只把偏差打出来，
  * 让人去看 env 贴图与灯是否本来就不配套。
  *
- * ⚠ 判据是**信息性**的，不是闸门：门 `rtgi.sky_nee` 的正确性不依赖两者一致（亮格划分对任意天空
+ * ⚠ 判据是**信息性**的，不是闸门：划分的正确性不依赖两者一致（亮格划分对任意
  * 都无偏，见 `rtgi_bake.cppm::RtgiSkyNeeCell`），偏差大只说明「这个场景的美术灯与 env 不匹配」
  * 或「重尾不在美术认为的那个方向上」。
  *
@@ -818,7 +813,7 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 			configs.scene.environment.hdr, registry.ctx().get<Camera>().farPlane);
 		// 烘焙成功且格式可线性过滤 ⟹ 渲染器消费 GI（否则 grid.x 留 0，light.frag 早退）。
 		registry.ctx().get<RtgiGridTuning>().consume = rtgiBake.consumable();
-		// 天空亮格与场景 authored 方向光的对账（门 rtgi.sky_nee 开时；只出声，不改任何一侧）。
+		// 天空亮格与场景 authored 方向光的对账（只出声，不改任何一侧）。
 		warnIfSkyNeeSunMismatch(rtgiBake, configs.scene);
 	}
 	// RTGI GT 刀 6-A：RT pipeline 门（`rtgi.reference`）开才跑（门关整条不进 = 零分配零 pipeline

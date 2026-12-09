@@ -1,7 +1,7 @@
 module;
 /**
  * test_compute_pass —— 渲染图 **compute pass 档**（第一刀：只做机制，不接生产 pass）
- * 设计出处 = docs/rtgi_realtime_plan.md §3.2 + docs/compute_调研.md §6 D1（plan-only 红线）
+ * 设计出处 = docs/rtgi_plan.md §3.2 + docs/compute_调研.md §6 D1（plan-only 红线）
  *
  * ## 被测契约（四句话）
  *
@@ -26,7 +26,7 @@ module;
  * ## 期望值出处（不抄实现返回值）
  *
  * barrier 的 layout/stage/access 期望值出处 = Vulkan spec（storage image 读写只允许
- * GENERAL 布局；ALL_GRAPHICS 位定义不含 compute）+ `docs/rtgi_realtime_plan.md` §3.2 第 2
+ * GENERAL 布局；ALL_GRAPHICS 位定义不含 compute）+ `docs/rtgi_plan.md` §3.2 第 2
  * 条的定案；组数期望值 = 手算闭式（1280/8=160、641/8→81、361/8→46、1×1 恒 1×1×1）；
  * 错误消息的期望串 = 消息本身应当说清的事（哪个 pass、哪条附件、期望什么 usage）。
  *
@@ -51,8 +51,8 @@ module;
  *   M9. ceilDiv 的 `max(1u, …)` 去掉 → 组 2 的 extent 0 档红（0 组 dispatch = 静默不跑）。
  *  M10. `ComputeRegistry::add` 的重名 throw 删掉 → 组 4 重名拒绝红（后注册者顶掉前者 =
  *       「图里有 pass、录的却是别人的活」）。
- *  M11. 把 `rtgi_trace` 并进 kAllPassStates（compute 词表与 StateKit 词表合并）→ 组 5 的
- *       「isKnownStateName("rtgi_trace") == false」红（并表会绑架 stateNamesCoverAll，
+ *  M11. 把 `restir_init` 并进 kAllPassStates（compute 词表与 StateKit 词表合并）→ 组 5 的
+ *       「isKnownStateName("restir_init") == false」红（并表会绑架 stateNamesCoverAll，
  *       逼着给 compute 造无用的图形动态状态）。
  *  M12. Lua 词表漏登记（compute kind 或 storageImage 两档，债-122 原始形态）→ 组 6 正向红。
  *  M13. `kindName(RgPassKind)` 不加 compute → **编译不过**（穷尽 switch 无 default，这条
@@ -77,7 +77,7 @@ module;
  *
  * 🔴 **本文件测不到的**：执行器 dispatch 分支的端到端（recordComputePass → ComputeEntry
  * 真录命令）——本刀不接生产 pass、无真 shader，判据 = `just gates` 门开冒烟逐位不变 +
- * 四枚截图锚；带设备的正向录制形态随下一刀 rtgi_trace 落地（届时按 §3.6 的口径立判据，
+ * 四枚截图锚；带设备的正向录制形态随真实的 compute pass 落地（届时按 §3.6 的口径立判据，
  * 不是哈希锚）。
  */
 #include <doctest/doctest.h>
@@ -153,7 +153,7 @@ RgGraphDesc computeGraph(std::array<uint32_t, 3> workgroup = {8u, 8u, 1u},
 				.drawSource = "opaque",
 				.outputs = {RgPassAttachment{.attachment = "depth",
 					.usage = RgUsage::depthWrite}}},
-			RgPassDesc{.name = "rtgi", .kind = RgPassKind::compute, .state = "rtgi_trace",
+			RgPassDesc{.name = "rtgi", .kind = RgPassKind::compute, .state = "restir_init",
 				.compute = RgComputeDesc{.workgroup = workgroup, .sizeFrom = std::move(sizeFrom)},
 				.outputs = {RgPassAttachment{.attachment = "rt",
 					.usage = RgUsage::storageImageWrite}},
@@ -225,7 +225,7 @@ TEST_CASE("compute pass：输出转 eGeneral/Compute、不产 colors/depth/blitT
 	const auto* plan = passNamed(*g, "rtgi");
 	REQUIRE(plan != nullptr);
 	CHECK(plan->kind == RgPassKind::compute);
-	CHECK(plan->state == "rtgi_trace");
+	CHECK(plan->state == "restir_init");
 
 	// 🔴 阳性锚点（少了它下面的"零条目"会因"图根本没编出 compute"而空真）：compute 的
 	// 输出附件**确实产了一条 barrier**，且三元组 = storageImageWrite 的定义
@@ -655,7 +655,7 @@ TEST_CASE("compute bodyOwned 档：buffer-only 与图像输出均可编译、pla
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST_CASE("compute 读 history + compute 写 history 能编译；帧首读 barrier 提 AllCommands/MemoryWrite；只读不写仍被拒") {
-	// 形态 = docs/rtgi_realtime_plan.md §3.3：当前缓冲 cur + 历史 hist + 帧末 commit pass
+	// 形态 = docs/rtgi_plan.md §3.3：当前缓冲 cur + 历史 hist + 帧末 commit pass
 	//（compute 一次拷回）。hist 的"本帧第一手读"来自上一帧 ⟹ history 豁免读前置。
 	RgGraphDesc d;
 	d.attachments = {
@@ -666,13 +666,13 @@ TEST_CASE("compute 读 history + compute 写 history 能编译；帧首读 barri
 			.format = "rgba16_sfloat"},
 	};
 	d.passes = {
-		RgPassDesc{.name = "trace", .kind = RgPassKind::compute, .state = "rtgi_trace",
+		RgPassDesc{.name = "trace", .kind = RgPassKind::compute, .state = "restir_init",
 			.compute = RgComputeDesc{.workgroup = {8u, 8u, 1u}, .sizeFrom = "cur"},
 			.outputs = {RgPassAttachment{.attachment = "cur",
 				.usage = RgUsage::storageImageWrite}},
 			.inputs = {RgPassAttachment{.attachment = "hist",
 				.usage = RgUsage::storageImageRead}}},
-		RgPassDesc{.name = "commit", .kind = RgPassKind::compute, .state = "rtgi_trace",
+		RgPassDesc{.name = "commit", .kind = RgPassKind::compute, .state = "restir_init",
 			.compute = RgComputeDesc{.workgroup = {8u, 8u, 1u}, .sizeFrom = "hist"},
 			.outputs = {RgPassAttachment{.attachment = "hist",
 				.usage = RgUsage::storageImageWrite}},
@@ -714,22 +714,22 @@ TEST_CASE("compute 读 history + compute 写 history 能编译；帧首读 barri
 TEST_CASE("ComputeRegistry：add/find/contains 成对；重名与 null body 拒收且消息点名") {
 	ComputeRegistry registry;
 	// 反向先行：空表上 find/contains 都答"没有"（恒 true 的判据在这里现形）。
-	CHECK(registry.find("rtgi_trace") == nullptr);
-	CHECK_FALSE(registry.contains("rtgi_trace"));
+	CHECK(registry.find("restir_init") == nullptr);
+	CHECK_FALSE(registry.contains("restir_init"));
 
 	auto* a = new FakeBody;
-	registry.add(std::unique_ptr<ComputePassBody>(a), "rtgi_trace");
+	registry.add(std::unique_ptr<ComputePassBody>(a), "restir_init");
 	// 阳性锚点：登记 → 可查，且拿到的就是**那一个**（指针身份，不是"某个 body"）。
-	CHECK(registry.find("rtgi_trace") == a);
-	CHECK(registry.contains("rtgi_trace"));
+	CHECK(registry.find("restir_init") == a);
+	CHECK(registry.contains("restir_init"));
 	CHECK_FALSE(registry.contains("rtgi_never"));
 
 	// 变异 M10 的靶子：重名 = 装配错，当场抛且消息点名（后注册者静默顶掉前者 = 图里有
 	// pass、录的却是别人的活）。
 	auto second = std::make_unique<FakeBody>();
-	CHECK_THROWS_AS(registry.add(std::move(second), "rtgi_trace"), std::invalid_argument);
+	CHECK_THROWS_AS(registry.add(std::move(second), "restir_init"), std::invalid_argument);
 	// 抛了之后前者所有权与登记**都不变**（add 的失败路径不产生半登记）。
-	CHECK(registry.find("rtgi_trace") == a);
+	CHECK(registry.find("restir_init") == a);
 
 	// null body = 装配错（登记一个"有名字没有身体"的条目 = 录制期 nullptr 解引用）。
 	CHECK_THROWS_AS(registry.add(nullptr, "rtgi_null"), std::invalid_argument);
@@ -781,19 +781,16 @@ TEST_CASE("ComputePassBody：setFrameContext 默认空不破坏旧 body、overri
 // 组 5：compute state 词表与 StateKit 词表**分表**（红线：不并表）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("kComputePassStates 独立于 kAllPassStates：九条 rtgi state 在 compute 档、不在 StateKit 档") {
-	// 正向：compute 档认九条 rtgi state（rtgi_temporal = 时域累积那一刀加的第二枚；
-	// rtgi_atrous0/1/2 = 去噪第一刀的三轮 à-trous（一份 SPV 三条 pass，三条各自登记的理由
-	// 写在词表注释）；rtgi_upsample = 全分辨率联合双边上采样那一刀；rtgi_nrd_pack/temporal/unpack =
-	// NRD 形状去噪尾那三条 pass（门 `rtgi.nrd_shape`）；表从 1→2→5→6→…→18 枚**不改变**
-	// 分表判据，只证明这张表真的会长）。
-	CHECK(isComputePassState("rtgi_trace"));
-	CHECK(isComputePassState("rtgi_temporal"));
+TEST_CASE("kComputePassStates 独立于 kAllPassStates：compute 档的 state 都在 compute 词表、不在 StateKit 档") {
+	// 正向：compute 档认 ReSTIR 生产段、à-trous/upsample 与 NRD 尾的 state。表从 1 枚长到
+	// 今天的规模**不改变**分表判据，只证明这张表真的会长。
+	CHECK(isComputePassState("restir_init"));
+	CHECK(isComputePassState("restir_temporal"));
 	CHECK(isComputePassState("rtgi_atrous0"));
 	CHECK(isComputePassState("rtgi_atrous1"));
 	CHECK(isComputePassState("rtgi_atrous2"));
 	CHECK(isComputePassState("rtgi_upsample"));
-	CHECK(isComputePassState("rtgi_history_fix"));
+	CHECK(isComputePassState("rtgi_nrd_pack"));
 	// NRD 形状去噪尾（门 `rtgi.nrd_shape`）的三条 pass：三条**各自**登记，判据与 à-trous
 	// 那三条同一条（「图里有 pass 而表里无条目」这条核对按名查，两条共用一个名就绕过它）。
 	// `rtgi_nrd_temporal` 是第二刀新增的那条时域累积（本尾**唯一**有跨帧状态的一环）。
@@ -814,14 +811,14 @@ TEST_CASE("kComputePassStates 独立于 kAllPassStates：九条 rtgi state 在 c
 	// 🔴 分表判据（变异 M11 的靶子）：两条 rtgi state **都不在** StateKit 绑定的 kAllPassStates 里
 	// ——并进那张表会绑架 StateKit::stateNamesCoverAll 的 static_assert，逼着给 compute 造
 	// 一堆无用的图形动态状态（pass_vocabulary 注释块的原话）。
-	CHECK_FALSE(isKnownStateName("rtgi_trace"));
-	CHECK_FALSE(isMeshPassState("rtgi_trace"));
-	CHECK_FALSE(isFullscreenPassState("rtgi_trace"));
-	CHECK_FALSE(isKnownStateName("rtgi_temporal"));
-	CHECK_FALSE(isMeshPassState("rtgi_temporal"));
-	CHECK_FALSE(isFullscreenPassState("rtgi_temporal"));
+	CHECK_FALSE(isKnownStateName("restir_init"));
+	CHECK_FALSE(isMeshPassState("restir_init"));
+	CHECK_FALSE(isFullscreenPassState("restir_init"));
+	CHECK_FALSE(isKnownStateName("restir_temporal"));
+	CHECK_FALSE(isMeshPassState("restir_temporal"));
+	CHECK_FALSE(isFullscreenPassState("restir_temporal"));
 	for (const std::string s : {"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
-		 "rtgi_history_fix", "rtgi_nrd_pack", "rtgi_nrd_temporal", "rtgi_nrd_unpack"}) {
+		 "rtgi_nrd_pack", "rtgi_nrd_temporal", "rtgi_nrd_unpack"}) {
 		CHECK_FALSE_MESSAGE(isKnownStateName(s), s.c_str());
 		CHECK_FALSE_MESSAGE(isMeshPassState(s), s.c_str());
 		CHECK_FALSE_MESSAGE(isFullscreenPassState(s), s.c_str());

@@ -299,20 +299,18 @@ struct ProfileOpts {
     bool overrideRtgiRealtime = false;
     bool rtgiRealtimeValue = true;
     /// **第 13/14 个例外门**（`temporal-tail --motion step --nrd`）：覆写交付配置
-    /// `runtime.lua` 的 `rtgi.restir` / `rtgi.nrd_shape` / `rtgi.nrd_split_tail`。
+    /// `runtime.lua` 的 `rtgi.nrd_shape` / `rtgi.nrd_split_tail`。
     ///
-    /// 判据同第 11/12 枚：NRD 尾的鬼影只能在 ReSTIR 臂上量（pack 读的 `rtgi_fixed` 以
-    /// `restir_resolve` 为写者），而交付配置自 **2026-11-19** 起 `restir` / `nrd_shape` /
+    /// 判据同第 11/12 枚：NRD 尾的鬼影只能在 ReSTIR 生产段上量（pack 读的 `rtgi_fixed` 以
+    /// `restir_resolve` 为写者），而交付配置自 **2026-11-19** 起 `nrd_shape` /
     /// `nrd_split_tail` 默认 true（`configs/runtime.lua` 的交付默认注释块）⟹ 不覆写就没有
-    /// 被测对象。`restir` 只写 true；**N0 用 `overrideRtgiNrdShapeOff` /
-    /// `overrideRtgiNrdSplitTailOff` 显式写 false**，不能再靠"不写键 = 交付原值 false"——
-    /// 翻转后那样会让 N0 也带 NRD 尾，N0/N1 对比变成同一条臂（2026-11-20 F2 批实测：N0 与
-    /// N1 九个数逐位全同）。🔴 `nrd_split_tail` 蕴含 `nrd_shape`，两扇门必须一起关；只关
-    /// `nrd_shape` = 启动期硬失败（2026-11-20 实测），不是静默回落。债-204 后 P4 湿面后置
-    /// 滤波那条 pass 已整条摘掉，不再需要显式关它。
+    /// 被测对象。**N0 用 `overrideRtgiNrdShapeOff` / `overrideRtgiNrdSplitTailOff` 显式写
+    /// false**，不能再靠"不写键 = 交付原值 false"——翻转后那样会让 N0 也带 NRD 尾，N0/N1
+    /// 对比变成同一条臂（2026-11-20 F2 批实测：N0 与 N1 九个数逐位全同）。🔴
+    /// `nrd_split_tail` 蕴含 `nrd_shape`，两扇门必须一起关；只关 `nrd_shape` = 启动期硬失败
+    /// （2026-11-20 实测），不是静默回落。
     /// 🔴 只在交付配置路径有实现；门开而无 `deliveryConfigDir` 一律抛（合成 profile 的
     /// runtime.lua 没有 rtgi 块，写了 = 静默不生效 = 在门关图上量 NRD）。
-    bool overrideRtgiRestir = false;
     bool overrideRtgiNrdShape = false;
     bool overrideRtgiNrdShapeOff = false;      ///< true = 显式写 `rtgi.nrd_shape = false`（N0 臂）
     bool overrideRtgiNrdSplitTailOff = false;  ///< true = 显式写 `rtgi.nrd_split_tail = false`（N0 臂）

@@ -31,11 +31,10 @@ return {
     -- ⚠ 消费侧仍要求 frame ≥ 2：第 1 帧的读数是装配期默认的空表（见 rpc_schema.lua 注），
     --   与采集通路无关。旧形态（引擎自截后自己退、工具轮询到连接断）把「进程什么时候没」
     --   当成采集完成的信号，窗口宽度受帧率支配——换台慢机器就一条也读不到。
-    -- 2026-11-22：62b22322 把 restir/nrd_shape/nrd_split_tail 翻成出厂 true，而本靶图里
-    -- 没有实时链（restir 蕴含 realtime，默认 false）⟹ 不钉就启动即失败。三枚显式关回
+    -- 2026-11-22：62b22322 把 nrd_shape/nrd_split_tail 翻成出厂 true，而本靶图里
+    -- 没有实时链（nrd_shape 蕴含 realtime，默认 false）⟹ 不钉就启动即失败。两枚显式关回
     -- 翻转前的值 = 本目录自己的选择，不改交付默认（同 proc_scene/proc_physics）。
     rtgi = {
-        restir = false,
         nrd_shape = false,
         nrd_split_tail = false,
     },

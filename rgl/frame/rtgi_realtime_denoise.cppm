@@ -1,40 +1,41 @@
 module;
-// GMF 归属判据（逐字照 `:impl`）：本分区要 `fmt::format` 拼可归因的装配失败消息，
+// GMF 归属判据：本分区要 `fmt::format` 拼可归因的装配失败消息，
 // 接口 unit 侧一个 fmt 都不碰。
 #include <fmt/format.h>
 module rtgi_realtime:denoise;
 
 /**
  * 实时 RTGI 链**去噪尾两条节点体**（`RtgiAtrous` ×3 实例 + `RtgiUpsample`）的实现分区。
- * 2026-11-10 第三刀自 `rtgi_realtime:impl` 拆出。
+ * 2026-11-10 第三刀拆出；2026-12-08 legacy 生产段退役后，本分区是 `rtgi_realtime` 里
+ * 唯一的节点体实现（接口 unit 只剩这两类的声明）。
  *
  * ## 为什么这是一条缝（拆的判据 = 职责边界，不是文件余量）
  *
  * 三条边界叠在这里，任一条单独都够：
- *  ① **数据流方向 / 生命周期阶段**：留在 `:impl` 的是**生产段**四类（trace / skynee /
- *     temporal / history_fix），它们的产物是 `rtgi_fixed` / `rtgi_fixed2`；本分区是**去噪尾**
- *     两类，消费那两个附件、产出 `rtgi_diffuse_full` 给 light/transparent。方向相反，
- *     中间隔着一条**已经定稿的契约**（「m1 是 L、m2 是它的二阶矩」）。
- *  ② **失效形态不同轴**：生产段的错是「采样/方差/先验/NEE/历史判据错」（GI 能量偏、噪、
+ *  ① **数据流方向 / 生命周期阶段**：生产段（`rtgi_restir`）的产物是 `rtgi_fixed` /
+ *     `rtgi_fixed2`；本分区是**去噪尾**两类，消费那两个附件、产出 `rtgi_diffuse_full`
+ *     给 light/transparent。方向相反，中间隔着一条**已经定稿的契约**
+ *     （「m1 是 L、m2 是它的二阶矩」）。
+ *  ② **失效形态不同轴**：生产段的错是「采样/方差/NEE/历史判据错」（GI 能量偏、噪、
  *     去遮挡处糊）；本分区的错是「核半径 / 半→全坐标映射 / **输入图选错**」（边缘糊、GI 平移
  *     半像素、描述符指 A 而图边指 B）。两类没有一条重合。
  *  ③ **本刀改的正是这条边界**：第三刀把 à-trous 的 `g_m2` 从 `rtgi_fixed2` 换成 temporal 的
  *     `rtgi_nrd_accum2`，即"去噪尾读生产段哪张图"这件事第二次被改（第一次是第二刀的 m1）。
- *     而生产段四类一个字没动。
- * ⚠ 触发拆分的实测读数：`rtgi_realtime_impl.cppm` 拆前 **484/500** 代码行（本刀加 m2 选槽
+ *     而生产段一个字没动。
+ * ⚠ 触发拆分的实测读数：当年的 rtgi 节点体实现分区拆前 **484/500** 代码行（本刀加 m2 选槽
  *     与两个 helper 之前是 457），再混住即超线。上限不是要绕的，是要找缝的（先例 =
  *     `:decorate_rtgi` / `:decorate_rtgi_nrd` 那两次按"链段"拆，与本分区是同一条边界在
  *     图侧与节点体侧的各一半）。
  *
  * ## 为什么是**实现分区**（`module`）而不是接口分区
  *
- * 逐字照 `rtgi_realtime:impl`：六个类的**声明**全住主接口 `rtgi_realtime.cppm`（外部消费者 =
- * `main:gi`），本分区只带它们的**定义**；`refuseRtgiRealtime` 从 `:detail` 拿（两个兄弟分区
- * 共用，先例 = `render_graph:decorate_helpers`）。公开面一个名字都没多。
+ * 两个类的**声明**全住主接口 `rtgi_realtime.cppm`（外部消费者 = `main:gi`），
+ * 本分区只带它们的**定义**；`refuseRtgiRealtime` 从 `:detail` 拿
+ * （先例 = `render_graph:decorate_helpers`）。公开面一个名字都没多。
  *
- * 🔴 **拆区那一步是纯搬移**：本文件 511..778 行逐字搬自 `:impl`，函数体、注释、判据一字未改
- *   （非注释行多重集差 0，证明见第三刀的任务报告）。⚠ 那句"一字未改"只描述**拆区那一步**，
- *   不是描述本文件的现状——第四刀在下面动过（见下）。
+ * 🔴 **拆区那一步是纯搬移**：函数体、注释、判据一字未改（非注释行多重集差 0，证明见第三刀的
+ *   任务报告）。⚠ 那句"一字未改"只描述**拆区那一步**，不是描述本文件的现状——第四刀在下面
+ *   动过（见下）。
  *
  * ## 第四刀（2026-11-10，只改格式，本分区跟着简化）
  *
@@ -46,7 +47,7 @@ module rtgi_realtime:denoise;
  * 「两档只差名字」这件事从此由格式常量相同**保证**，不再靠注释——**判据少了一个自由度**。
  */
 import rtgi_realtime;
-import :detail;   // refuseRtgiRealtime（与 :impl 共用，2026-11-10 拆区）
+import :detail;   // refuseRtgiRealtime（本模块唯一的失败构造，2026-11-10 拆区）
 import rlstd;
 import rlvk;
 import rllogger;
@@ -83,7 +84,8 @@ namespace {
  *  ② 失效形态 = 绑错图。不响亮：描述符指 A 而图边指 B，画面照动、compile 照过、VVL 照静默。
  *     （第四刀起"绑错规格档"这一类**结构性消失**了，见下面 m2 那一条。）
  *
- * ## 四枚各自的口径
+import :detail;   // refuseRtgiRealtime（本模块唯一的失败构造，2026-11-10 拆区）
+import rlstd;
  *
  *  - `m1`：门关 = `rtgi_fixed`（生产段一阶矩，rgba16f）；门开 = `rtgi_nrd_accum`（temporal 的
  *    一阶矩输出）。⚠ 不是 pack 的 radiance——空间滤波要吃**已经过时域复用**的那一份（与

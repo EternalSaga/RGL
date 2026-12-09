@@ -102,7 +102,7 @@
 // 「画面某些像素随机亮一块、重启就换位置」的形态。本 pass 的守卫让 init 的"天空写零"
 // 即使漏了也只是白跑，而不是产出垃圾。
 //
-// ## 天空亮格的确定性 NEE 项（门 `rtgi.sky_nee`，第 5 刀）
+// ## 天空亮格的确定性 NEE 项（第 5 刀；生产段自带，无独立门）
 //
 // 现象：本臂的太阳格是**随机候选**（init 沿半球追射线，命中天空就查表），那一格占全天空通量
 // 约 46% 却只占 0.09% 的立体角 ⟹ 它只在"这一帧恰好有射线朝天"时进来，逐帧来去 = 交付面上
@@ -121,7 +121,7 @@
 //  ③ 二阶矩顺手就对：A 是**零方差**的确定项 ⟹ `m2 = (L_B + L_A)² + var_B`，à-trous 从
 //     `m2 − m1²` 解出来的仍是 B 那一份散布，`.x` 那格不用跟着改（它本来就是 B 候选集的方差）。
 //
-// ### 划分契约（与 `rtgi_skynee.comp.slang` 是同一条契约的两半，不许单独改一半）
+// ### 划分契约（与 旧天空 NEE pass（已退役） 是同一条契约的两半，不许单独改一半）
 //
 // A = 启动期挑出的通量最大格，B = 其余。`restir_init` 换绑 **B-only 表**（A 格 meanRGB 已零）
 // ⟹ reservoir 只覆盖 B；本 pass 对 A 做单格求积 `E_A = L_A·cosθ·Ω_A` 再 `toRadiance` 加回来。
@@ -196,7 +196,7 @@ import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍�
 /// 🔴 后 8 格与 `RtgiSkyNeePush` 的 sun 段**逐字同形同序**（同一个划分的两个消费者），
 /// 而 C++ 侧的填充只有 `skyNeeSunPayload` 一个函数（两处各写一份映射 = 迟早漂）。
 /// 方向与辐亮度**拆成标量**而不是 `float3`：`float3` 的尺寸/对齐是编译器口径而不是契约声明
-/// （逐字同 `rtgi_skynee.comp.slang` 那条）。
+/// （逐字同 旧天空 NEE pass（已退役） 那条）。
 struct RestirResolvePush
 {
     uint  halfW;           // 输出图宽（= dispatch 覆盖的像素数，越界守卫）
@@ -294,7 +294,7 @@ struct RestirResolvePush
 
 [[vk::push_constant]] RestirResolvePush push;
 
-// NEE 阴影射线的自交地板与位选择：**逐字同** `rtgi_skynee.comp.slang` 的 kNeeTMin /
+// NEE 阴影射线的自交地板与位选择：**逐字同** 旧天空 NEE pass（已退役） 的 kNeeTMin /
 // kNeeRayFlagsNone（1mm 与 RAY_FLAG_NONE + 判 `!= COMMITTED_TRIANGLE_HIT`）。
 // 🔴 两条臂的"这一格被挡住了吗"必须是同一个判据，否则同一根射线下 legacy 收到 A 格的光而
 //   restir 收不到（或反之），两条臂的能量读数就不可比 —— 而画面照动、VVL 照静默。
@@ -472,7 +472,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
     }
 
-    // ── 天空亮格 A 的显式贡献（门 `rtgi.sky_nee`；契约与判据见文件头）─────────────────────
+    // ── 天空亮格 A 的显式贡献（生产段自带；契约与判据见文件头）─────────────────────
     // 判据关掉时整段不进 ⟹ 本 pass 的算术与本刀之前**逐位相同**（不是"等价"：加零不改任何
     // 有限浮点值，而 restirGiShade 的三条分支只写有限值）。
     if (push.sunEnabled != 0u)

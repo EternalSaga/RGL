@@ -2,8 +2,8 @@
 //
 // ## 为什么抽成模块
 //
-// 这个查表原本内联在 `rtgi.slang::rtgiIrradiance` 的体网格兜底分支里。history-fix
-// （`rtgi_history_fix.comp.slang`）要把同一份场当"新露出像素的初值"，如果复制那 9 行采样 +
+// 这个查表原本内联在 `rtgi.slang::rtgiIrradiance` 的体网格兜底分支里。先去噪的先验 pass
+// （探针先验）要把同一份场当"新露出像素的初值"，如果复制那 9 行采样 +
 // `sh9Irradiance` 调用，实时链上就有**两份**"探针场在哪里、怎么线性过滤"的实现：
 // 改一处忘一处 = 先验与实时 GI 在同一个像素上读到两个不同的场，而两边都"看起来正确"。
 //
@@ -46,7 +46,7 @@ export bool rtgiVolumeFieldReady()
 
 /// 世界位置 `P`（渲染相对空间）→ 探针场的归一化采样坐标 `uvw`。
 /// **坐标口径的唯一出处**：硬件采样（`rtgiVolumeFieldIrradiance`）与手动三线性
-/// （`rtgi_history_fix.comp.slang`，compute shader object 无法映射 sampler heap 的已知限制）
+/// （compute shader object 无法映射 sampler heap 的已知限制）
 /// 都调它，改 AABB/格点数换算只改这一处。
 export float3 rtgiVolumeFieldUvw(float3 P)
 {

@@ -54,7 +54,7 @@
 //   要真正判 cameraJumps 得把 CPU 侧 `SceneBounds.radius` 暴露给 imgqa（未做），不是加大探针。
 //
 //   ⚠ 口径边界（不许越过去读）：`rtgi_diffuse_full` 的时域是 `rtgi_temporal` 的 EMA，它的历史
-//   有效性判据是**世界距离遮挡**（`rtgi_temporal.comp.slang` 文件头），**不经** `cameraJumps`；
+//   有效性判据是**世界距离遮挡**（`restir_temporal.comp.slang` 文件头），**不经** `cameraJumps`；
 //   所以本探针判的是「这一跳之后还有没有可用的历史」这个**现象**，不判「是 cameraJumps 切的
 //   还是遮挡判据拒的」。要归因到具体判据得看被测的是哪条链（普通臂 / `--nrd` 臂），
 //   命令的头注与 -h 各自写明。

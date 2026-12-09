@@ -165,7 +165,7 @@ import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍�
 /// 布局 = 6 个 4B 槽、零 padding、24B（P1.5 加米刻度 → 5 格；P2a 加 `splitTail` → 6 格；
 /// 债-204 删掉原 P4a 的 `wetSpecFilter` / `wetFarWeight` / `wetFarEnd` 三格，前六格偏移一格不动）；
 /// 尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
-/// （理由逐字同 `rtgi_trace.comp.slang` 那段，不在 shader 里手写 assert）。
+/// （理由逐字同 `restir_init.comp.slang` 那段，不在 shader 里手写 assert）。
 /// 🔴 后两格从第一刀的 `pad0/pad1` **换名成 fullW/fullH**：本 pass 现在要读全分辨率 G-buffer，
 /// 「按哪张图的 extent dispatch」与「G-buffer 有多大」是两件事，只给一对尺寸的话，尾部一列会
 /// 按错的口径 clamp（而那种错在 radiance 上是恒等的、看不出来）。

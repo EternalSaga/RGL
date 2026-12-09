@@ -37,7 +37,7 @@ BISTRO_CHECKS = (
     (r"rtgi: grid bake",
      "🔴 门开冒烟没跑烘焙（errors=0 是假绿）"),
     (r"rtgi restir: init",
-     "🔴 出厂 ReSTIR 生产段没进图（rtgi.restir 被翻回 false？）"),
+     "🔴 出厂 ReSTIR 生产段没进图（rtgi.realtime 被关？）"),
     (r"rtgi restir: temporal",
      "🔴 ReSTIR temporal 没跑（M 窗复用没接）"),
     (r"rtgi: nrd_shape pack",
@@ -170,10 +170,11 @@ def main(argv: list[str]) -> int:
 
     # proc 场景的 GT 检查必须吃本次运行的产物，先删上一次的。
     GT_CELLS.unlink(missing_ok=True)
-    # proc 配置 rtgi.realtime=false，而 restir 蕴含 realtime ⟹ 不关会被蕴含判据拒启动。
+    # proc 配置 rtgi.realtime=false ⟹ ReSTIR 生产段不在图里；去噪尾的门也显式关掉，
+    # 保证这条冒烟只验烘焙 + GT 产物（与它自己 runtime.lua 的钉法一致）。
     if run_just("smoke", "--config-base", "qa/configs/proc_scene",
                 "--set", "rtgi.enabled=true", "--set", "rtgi.reference=true",
-                "--set", "rtgi.restir=false", "--set", "rtgi.nrd_shape=false",
+                "--set", "rtgi.nrd_shape=false",
                 "--set", "rtgi.nrd_split_tail=false") != 0:
         return 1
     if not check_log(PROC_CHECKS):

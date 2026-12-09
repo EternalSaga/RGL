@@ -306,21 +306,15 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 	// 五个 RTGI trace 分支门是**正交特性**（无 plan、无 provides）：它们不改申报归属，只进
 	// `RgPlanInput::activeFeatures` 供 `planRtgiTrace` 读。S3c 起 requiresFeatures 由
 	// `computeFeatureActivation` 的前置闭包真正裁决，非法组合在 resolver/compileFeatures 拒绝。
-	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.restir",
+	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.restir_spatial",
 		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"gi.realtime"},
 		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
-	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.restir_spatial",
-		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"rtgi.restir"},
-		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.nrd_shape",
-		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"rtgi.restir"},
+		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"gi.realtime"},
 		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.nrd_split_tail",
 		.switchCost = RgSwitchCost::graph,
-		.requiresFeatures = {"rtgi.restir", "rtgi.nrd_shape"},
-		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
-	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.sky_nee",
-		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"gi.realtime"},
+		.requiresFeatures = {"rtgi.nrd_shape"},
 		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 	// S1b：两枚诊断特性。两枚都由 `compileFeatures` 落图（§7 T8 起 picking、T9b 起 highlight）：
 	// highlight 的 storeOp 补丁带申报原值（`RgEditOp::expectedOriginal`），派生出的
@@ -507,12 +501,10 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	// 无产物，状态里这枚 active 特性不出现）。终图还叠加「服务在场且 itemCount>0」的运行期
 	// 事实（见 main:meshlet_graph）——这里只映射配置意图，不做设备/装配裁决。
 	feature("meshlet_cull", runtime.meshletAssets && runtime.meshletCull);
-	// S3a：五个分支门进正交状态（无 plan，只作 `planRtgiTrace` 的输入）。
-	feature("rtgi.restir", runtime.rtgiRestir);
+	// S3a：三个分支门进正交状态（无 plan，只作 `planRtgiTrace` 的输入）。
 	feature("rtgi.restir_spatial", runtime.rtgiRestirSpatial);
 	feature("rtgi.nrd_shape", runtime.rtgiNrdShape);
 	feature("rtgi.nrd_split_tail", runtime.rtgiNrdSplitTail);
-	feature("rtgi.sky_nee", runtime.rtgiSkyNee);
 	// S1b：诊断开关不是艺术意图（进程级注入、不落盘），但图内归属/报告需要两枚正交项在 state
 	// 里，所以无论开关真假都追加；highlight 也跟着 picking 同门（两者今天共用 diagnostics.picking）。
 	feature("diagnostics.picking", diagnosticsPicking);

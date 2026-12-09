@@ -172,31 +172,6 @@ TEST_CASE("compute push struct 名单：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtgiSurfaceProbePush, tMax) == 8);
 	CHECK(offsetof(RtgiSurfaceProbePush, rayFlags) == 12);
 
-	// ── rtgi_skynee.comp.slang `struct RtgiSkyNeePush { uint halfW; uint halfH; uint fullW;
-	//      uint fullH; float tMax; float sunDirX/sunDirY/sunDirZ; float sunR/sunG/sunB;
-	//      float sunSolidAngle; uint sunEnabled; }`（sky 亮单元显式采样）──
-	// 期望值 = 声明序 + scalar layout（13 字段紧排 0..48，总 52）手算，**不抄生成物**。
-	// 🔴 为什么这条比"数一下有几个 struct"有用：C++ 侧填的是**指定初始化**，字段名写错编不过，
-	// 但**顺序**由生成物决定——若 shader 把 `sunEnabled` 从末尾挪到 `tMax` 之前而 C++ 没动，
-	// 生成物跟着换、C++ 的指定初始化照编得过，于是 0/1 被当 float 写进 tMax 的槽（射线远界 = 0
-	// 或 1.4e-45），症状 = 那条阴影射线永远打空、水波"看着减了一点其实是根本没采样"。
-	// 🔴 本枚最值钱的三条是 `tMax` @16 / `sunSolidAngle` @44 / `sunEnabled` @48：三格都是"一个
-	// 4B 槽"，同宽标量互换编译器零话，而语义完全不同（远界 / 立体角 / 开关）。
-	CHECK(sizeof(RtgiSkyNeePush) == 52);
-	CHECK(offsetof(RtgiSkyNeePush, halfW) == 0);
-	CHECK(offsetof(RtgiSkyNeePush, halfH) == 4);
-	CHECK(offsetof(RtgiSkyNeePush, fullW) == 8);
-	CHECK(offsetof(RtgiSkyNeePush, fullH) == 12);
-	CHECK(offsetof(RtgiSkyNeePush, tMax) == 16);
-	CHECK(offsetof(RtgiSkyNeePush, sunDirX) == 20);
-	CHECK(offsetof(RtgiSkyNeePush, sunDirY) == 24);
-	CHECK(offsetof(RtgiSkyNeePush, sunDirZ) == 28);
-	CHECK(offsetof(RtgiSkyNeePush, sunR) == 32);
-	CHECK(offsetof(RtgiSkyNeePush, sunG) == 36);
-	CHECK(offsetof(RtgiSkyNeePush, sunB) == 40);
-	CHECK(offsetof(RtgiSkyNeePush, sunSolidAngle) == 44);
-	CHECK(offsetof(RtgiSkyNeePush, sunEnabled) == 48);
-
 	// ── rt_gt.trace.slang `struct RtGtTracePush { uint rayCount; float tMax; uint rayFlags; }`
 	//      （RTGI GT 刀 6-A，**名单里唯一非 compute 的一枚**：RT pipeline 的 raygen 入口）──
 	// 期望值同样 = 声明序 + scalar layout 手算（三字段紧排 0/4/8，总 12），不抄生成物。
@@ -260,54 +235,24 @@ TEST_CASE("compute push struct 名单：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtGtProbeDirectPush, tMax) == 20);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 33 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 29 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
 	INFO("path = " << RGL_COMPUTE_PUSH_CPPM);
 	REQUIRE(!text.empty());
-	// 18 = cmake/RglReflection.cmake 里 rgl_reflect_compute_push 的 shader 名单长度
-	// （第 11 枚 = rt_gt.trace.slang 的 RtGtTracePush（刀 6-A），第 12 枚 =
-	//  rt_gt_sky.trace.slang 的 RtGtSkyPush（刀 6-B），第 13 枚 =
-	//  rt_gt_bounce.trace.slang 的 RtGtBouncePush（刀 6-C），第 14 枚 =
-	//  rt_gt_pixel.trace.slang 的 RtGtPixelPush（逐像素 direct），第 15 枚 =
-	//  rt_gt_probe_direct.trace.slang 的 RtGtProbeDirectPush（同探针 direct，2a），第 16 枚 =
-	//  rtgi_surface_probe.comp.slang 的 RtgiSurfaceProbePush（表面探针阶段 1 播种），第 17 枚 =
-	//  rtgi_trace.comp.slang 的 RtgiTracePush（实时链 compute pass 档第三刀，图内 trace），
-	//  第 18 枚 = rtgi_temporal.comp.slang 的 RtgiTemporalPush（实时链时域累积那一刀），
-	//  第 19 枚 = rtgi_atrous.comp.slang 的 RtgiAtrousPush（实时链去噪第一刀，à-trous 三轮共用），
-	//  第 20 枚 = rtgi_upsample.comp.slang 的 RtgiUpsamplePush（实时链全分辨率联合双边上采样），
-	//  第 21 枚 = rtgi_history_fix.comp.slang 的 RtgiHistoryFixPush（实时链探针先验），
-	//  第 22 枚 = rtgi_skynee.comp.slang 的 RtgiSkyNeePush（sky 亮单元显式采样；十三格里
-	//   方向三分量与辐亮度三分量**同宽且相邻**，串一位 = 拿辐亮度当方向归一化）。
-	//  第 23 枚 = restir_init.comp.slang 的 RestirInitPush（ReSTIR GI 第 1 段建 reservoir；九格里
-	//   `frameIndex`/尺寸四枚/`tMax`/两枚天空表形状/`instanceCount` —— 尺寸与 tMax **同宽相邻**，
-	//   串一位 = 拿像素数当米用，症状是"GI 只在画面一部分有效"）。
-	//  第 24 枚 = restir_resolve.comp.slang 的 RestirResolvePush（final shading；第 5 刀起 13 格 + 2026-11-11 splitSpecular = 14 格：
-	//   四枚尺寸 + tMax + A 格七格。前四格与加长之前逐字同偏移（`sunEnabled=0` 时算术逐位相同
-	//   的全部依据），后九格与 `RtgiSkyNeePush` 逐格同偏移（同一个划分的两个消费者）。
-	//  第 25 枚 = restir_temporal.comp.slang 的 RestirTemporalPush（ReSTIR GI 第 2 段时域复用；
-	//   前六格与 `RtgiTemporalPush` **同序同义**（帧号/四枚尺寸/historyValid），末两格是本臂独有：
-	//   `tMax`（天空样本可见性射线的远界）+ `historyWindow`（时域窗长），共 8 格 = 32B。
-	//   ⚠ 原本末尾还有沸腾过滤两格（`boilingEnabled`/`boilingStrength`，40B）——2026-11-13 随
-	//   机制删除，本枚缩回 32B、前八格一格未动（这是"与 `RtgiTemporalPush` 同尺寸"的由来）。
-	//   🔴 `historyValid` 与 `tMax`、`tMax` 与 `historyWindow` **两处都是 uint 后紧跟 float**：
-	//   串一位 = 把 1 当 1.4e-45 用（历史永远"有效"）或把 1000.0f 的位模式当 uint 用（窗长
-	//   天文数字），两种都不报错。下面那组逐字段 offsetof 与「与 RtgiTemporalPush 前六格同偏移」
-	//   的交叉断言是它的守卫）。
-	//  第 26 枚 = restir_spatial.comp.slang 的 RestirSpatialPush（ReSTIR GI 第 3 段同帧空间
-	//   重采样；八格 = 帧号/四枚尺寸/tMax + 邻居图案两格）。🔴 它比 `RestirTemporalPush` **少一格
-	//   `historyValid`**（本段没有跨帧状态），于是 `tMax` 的偏移从 24 变成 20 —— 而两枚 struct
-	//   的前五格**同名同序**。照抄 temporal 的构造体 = 把 tMax 写到 24 号偏移、
-	//   把帧号的下一格当远界用（1000.0f 读成 0 或反之），不报错、只是天空样本的可见性射线
-	//   与 Jacobian 的距离一起错。下面那条"与 temporal 前四格同偏移、第五格之后**必须分家**"
-	//   的交叉断言是它的守卫。
-	//   2026-11-10 起 @24/@28 追加 `neighborCount`(uint) / `neighborRadius`(float)（配置
-	//   `rtgi.restir_spatial_samples` / `rtgi.restir_spatial_radius`，默认 2 / 32 = 规格 §5.2 的默认档；
-	//   shader 里那两个 `kSpatialSampleCount` / `kSpatialRadius` 常量已删 ⟹ push 是唯一来源）。
-	//   本枚到这里与 temporal **同偏移、不同名、且两对都不同型**（那边 @24 是 `tMax`(float)、
-	//   @28 是 `historyWindow`(uint)）——照抄填不过编译，而"两枚到这里已经分家"由下面那组
-	//   交叉断言钉住。
+	// 29 = rgl/generated/compute_push_types_generated.cppm 里的 struct 数（名单真相源 =
+	// cmake/RglReflection.cmake 的 rgl_reflect_compute_push 参数表）。下面只列到能说明"哪些族
+	// 的 push 在这里对账"的程度，枚数本身由 REQUIRE(count == 29) 钉住：
+	//  · 管线族：Cull / EnvPrefilter / EvssmDown / EvssmMoments / Fanout / IzbCreate /
+	//    IzbPrime / MipGen；
+	//  · RTGI + ReSTIR GI 生产段与去噪尾：RtgiProbe / RtgiProbeGrid / RtgiSurfaceProbe /
+	//    RtgiAtrous / RtgiUpsample / RtgiNrdPack / RtgiNrdTemporal / RtgiNrdUnpack /
+	//    RestirInit / RestirResolve / RestirTemporal / RestirSpatial；
+	//  · RT pipeline 的 raygen：RtGtTrace / RtGtSky / RtGtBounce / RtGtPixel / RtGtProbeDirect；
+	//  · ReSTIR DI：RtgiDiInitial / RtgiDiTemporal / RtgiDiSpatial / RtgiDiFinal。
+	// 2026-12-08 退役的 legacy 生产段（trace / temporal / skynee / history_fix）四枚已删除。
+	// 🔴 各枚之间"同偏移不同名/不同型"的风险由下面各自的 TEST_CASE 钉住，本清单不重复。
 	//  第 27/29 枚 = rtgi_nrd_pack / rtgi_nrd_temporal / rtgi_nrd_unpack 的三枚 push
 	//   （NRD 形状去噪尾；各四格、各 16B）。第二刀起**三枚不再同形**：
 	//   · pack 的 @8/@12 从 pad0/pad1 **换名成 fullW/fullH**（本 pass 要读全分辨率 G-buffer，
@@ -338,14 +283,14 @@ TEST_CASE("数量锚点：生成物里恰好 33 个 struct（漏登记一枚 sha
 	// `just reflect` 走；这里只记"为什么"）。
 	// "少登记/漏编译"会让节点体按名查不到 push 布局。
 	// 变异红线 ②：那条名单少一行 → 这里少一 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 33);
+	CHECK(countOccurrences(text, "export struct ") == 29);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 33);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 29);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {
-	// 落点与理由逐字同 `RtgiTemporalPush` 那条（生成物才量得到 shader）。本枚的**独有**风险 =
+	// 落点与理由逐字同 `RestirTemporalPush` 那条（生成物才量得到 shader）。本枚的**独有**风险 =
 	// 前三枚 push（trace/temporal/atrous）**共享前四格的名字与偏移**（atrous 没有 frameIndex，
 	// 从 halfW 起）——谁把 atrous 的构造体照 temporal 抄（把 frameIndex 放第 0 格），前五格里
 	// 只有第 5 格分家（trace=tMax / temporal=historyValid / atrous=step），互不抄的钉法与
@@ -396,12 +341,10 @@ TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格�
 	// 🔴 与其余 rtgi push **不同尺寸**（本枚多出的这一格是 float，而那几枚到 32B 为止）：
 	// 照抄别枚的构造体填本枚 ⟹ 少填一格编不过，多填也编不过。
 	CHECK(sizeof(RtgiAtrousPush) != sizeof(RtgiUpsamplePush));
-	// 🔴 **同名不同偏移**：本枚没有 frameIndex（纯逐帧、无时间输入），`halfW` 在 @0，而
-	// trace/temporal 的 `halfW` 在 @4——把它们的构造体互抄，字段名全在、偏移全错，dispatch
-	// 守卫按错误的宽高跑（症状 = resize 后新像素早退或越界写）。两条 CHECK 同时钉住"两枚
-	// 不是同一份布局"，抄了必红。
-	CHECK(offsetof(RtgiAtrousPush, halfW) != offsetof(RtgiTemporalPush, halfW));
-	CHECK(offsetof(RtgiAtrousPush, halfW) != offsetof(RtgiTracePush, halfW));
+	// 🔴 **本枚没有 frameIndex**（纯逐帧、无时间输入）：`halfW` 因此落在 @0（带时域的 push
+	// 都以 frameIndex 开头、尺寸字段后移一格）⟹ 照抄带时域那族构造体会字段名对不上而编不过，
+	// 而不是悄悄把帧号当宽度用。
+	CHECK(offsetof(RtgiAtrousPush, halfW) == 0);
 }
 
 TEST_CASE("RtgiUpsamplePush 布局：32B 零 padding，downscale 在第 5 格（与 atrous 的 step 同格不同名）") {
@@ -429,29 +372,8 @@ TEST_CASE("RtgiUpsamplePush 布局：32B 零 padding，downscale 在第 5 格（
 	CHECK(offsetof(RtgiAtrousPush, step) == 16);
 }
 
-TEST_CASE("RtgiHistoryFixPush 布局：32B 零 padding，enablePrior 在第 6 格（A/B 门）") {
-	// 落点与理由逐字同 `RtgiUpsamplePush` 那条（生成物才量得到 shader）。本枚独有风险 =
-	// `enablePrior` 是**门**（0 = 逐字节拷贝），与 trustLen 同属"先验行为"但语义不同：
-	// 把两者互抄/换序，静态收敛态仍逐位相同（conf=1），只在去遮挡时静默变成"没先验"或
-	// "永远先验"——画质判据不响，只能量具 A/B 抓。本 assert 按名字量。
-	CHECK(sizeof(RtgiHistoryFixPush) == 32);
-	CHECK(offsetof(RtgiHistoryFixPush, halfW) == 0);
-	CHECK(offsetof(RtgiHistoryFixPush, halfH) == 4);
-	CHECK(offsetof(RtgiHistoryFixPush, fullW) == 8);
-	CHECK(offsetof(RtgiHistoryFixPush, fullH) == 12);
-	CHECK(offsetof(RtgiHistoryFixPush, trustLen) == 16);
-	CHECK(offsetof(RtgiHistoryFixPush, enablePrior) == 20);
-	CHECK(offsetof(RtgiHistoryFixPush, pad1) == 24);
-	CHECK(offsetof(RtgiHistoryFixPush, pad2) == 28);
-	// 与 RtgiUpsamplePush 的同名尺寸字段顺序不同（upsample = fullW/fullH/halfW/halfH；
-	// 本枚 = halfW/halfH/fullW/fullH）：互抄 ⟹ 半/全尺寸互换，dispatch 守卫按全分辨率当
-	// 半分辨率跑。按名字 offsetof 各量各的。
-	CHECK(offsetof(RtgiHistoryFixPush, halfW) != offsetof(RtgiUpsamplePush, halfW));
-	CHECK(offsetof(RtgiHistoryFixPush, fullW) != offsetof(RtgiUpsamplePush, fullW));
-}
-
 TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 同尺寸**不**可互抄（只能靠名字分辨），temporal 已分家") {
-	// 落点与理由逐字同 `RtgiHistoryFixPush` 那条（生成物才量得到 shader）。本用例的**独有**风险 =
+	// 落点与理由逐字同 `RtgiUpsamplePush` 那条（生成物才量得到 shader）。本用例的**独有**风险 =
 	// pack 与 unpack 前四格**同偏移不同名**，而第 3/4 格在三个地方**分别叫**：pack = fullW/fullH
 	// （第二刀起要读全分辨率 G-buffer）、temporal = historyValid + 帽子两枚 + γ、
 	// unpack = pad0/pad1。`RtgiAtrousPush` 的 @8/@12 也叫 fullW/fullH。照抄别枚的构造体填本枚
@@ -569,79 +491,31 @@ TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 同尺寸**不**可互抄（�
 
 }
 
-TEST_CASE("RtgiTemporalPush 布局：32B 零 padding，且与逐字同前缀的 RtgiTracePush 互不抄") {
-	// 落点与"为什么不在 .slang 里 assert"逐字同下面 `RtgiTracePush` 那条（生成物才量得到 shader）。
-	// 🔴 本用例的**独有**价值 = 这两枚 push 的前五格**同名同偏移**（frameIndex/halfW/halfH/
-	// fullW/fullH），只有第 6 格分家：trace 是 `tMax`（float @20），temporal 是 `historyValid`
-	// （uint @20）。谁把两枚的构造体互抄，`sizeof` 仍是 32、前五格仍全过 ⟹ 必须由
-	// 「第 6 格的名字在两边各自可 offsetof」+「两边第 6 格语义不同」这两条钉住。
-	// 手写的 C++ assert 在 shader 换序时照样全过（那条同义反复的教训原文在
-	// cmake/RglReflection.cmake），所以这里吃的是生成物。
-	CHECK(sizeof(RtgiTemporalPush) == 32);
-	CHECK(offsetof(RtgiTemporalPush, frameIndex) == 0);
-	CHECK(offsetof(RtgiTemporalPush, halfW) == 4);
-	CHECK(offsetof(RtgiTemporalPush, halfH) == 8);
-	CHECK(offsetof(RtgiTemporalPush, fullW) == 12);
-	CHECK(offsetof(RtgiTemporalPush, fullH) == 16);
-	CHECK(offsetof(RtgiTemporalPush, historyValid) == 20);
-	CHECK(offsetof(RtgiTemporalPush, pad0) == 24);
-	CHECK(offsetof(RtgiTemporalPush, pad1) == 28);
-	// 🔴 第 6 格两边**同名不同**：trace 那格叫 tMax（float），本枚叫 historyValid（uint）。
-	// 上面两行各按自己的名字 offsetof ⟹ 把 temporal 的字段改名成 tMax 会让本用例编译失败，
-	// 而"编译失败"正是我们要的形态（把 C++ 侧的构造体改成按 trace 那枚填 = 当场编不过，
-	// 不是运行时把 1000.0f 的位模式当 historyValid 使 = 恒真）。
-	CHECK(offsetof(RtgiTracePush, tMax) == offsetof(RtgiTemporalPush, historyValid));
-}
-
-TEST_CASE("RestirTemporalPush 布局：40B 零 padding，且前六格与 RtgiTemporalPush 同偏移") {
-	// 两条时域 pass（`rtgi_temporal` 与 `restir_temporal`）吃的是**同一套重投影口径**
-	// （prevViewProj 来自 scene data 的同一份 TAA 区、半→全纹素换算同一个 floor），
-	// 所以它们 push 的前六格同序同义。这条交叉断言守的是"两条链的时域判据可比"：
-	// 真漂移了（比如有人给其中一枚在中间插一格），A/B 读数差里就混进"尺寸字段读错"这一项。
-	CHECK(offsetof(RestirTemporalPush, frameIndex) == offsetof(RtgiTemporalPush, frameIndex));
-	CHECK(offsetof(RestirTemporalPush, halfW) == offsetof(RtgiTemporalPush, halfW));
-	CHECK(offsetof(RestirTemporalPush, halfH) == offsetof(RtgiTemporalPush, halfH));
-	CHECK(offsetof(RestirTemporalPush, fullW) == offsetof(RtgiTemporalPush, fullW));
-	CHECK(offsetof(RestirTemporalPush, fullH) == offsetof(RtgiTemporalPush, fullH));
-	CHECK(offsetof(RestirTemporalPush, historyValid) == offsetof(RtgiTemporalPush, historyValid));
-	// 🔴 末格是本枚独有的 `tMax`（float），紧贴在 historyValid（uint）之后。两者**同宽相邻**：
+TEST_CASE("RestirTemporalPush 布局：32B 零 padding，窗长是末格") {
+	// 前六格 = 帧号/四枚尺寸/historyValid（重投影口径），末两格 = tMax 与窗长。
+	CHECK(offsetof(RestirTemporalPush, frameIndex) == 0);
+	CHECK(offsetof(RestirTemporalPush, halfW) == 4);
+	CHECK(offsetof(RestirTemporalPush, historyValid) == 20);
+	// 🔴 `tMax`（float）紧贴在 historyValid（uint）之后。两者**同宽相邻**：
 	// 串一位 = 把 1 当 1.4e-45 用（历史永远"有效"）或把 1000.0f 的位模式当布尔用，
-	// 两种都不报错、不崩、不 VVL 响。上面那条 `RtgiTemporalPush::pad0` 的偏移恰等于它，
-	// 所以这里按**名字**各查各的（改名 = 编译不过，正是我们要的形态）。
+	// 两种都不报错、不崩、不 VVL 响。按**名字**查（改名 = 编译不过，正是我们要的形态）。
 	CHECK(offsetof(RestirTemporalPush, tMax) == 24);
-	CHECK(offsetof(RestirTemporalPush, tMax) == offsetof(RtgiTemporalPush, pad0));
-	// ⚠ 这里**不**断言"与 `RtgiTracePush::tMax` 同偏移"：trace 那枚有 8 格、tMax 在第 20 格，
-	// 本枚有 7 格、tMax 在第 24 格。两条链共用同一个远界常量这件事由**C++ 侧的同一个符号**
-	// （`kRtgiTraceTMaxPlaceholder`）保证，与字段位置无关——把巧合当判据，下次给任一枚
-	// push 中间插一格就会红一条没有含义的错。
 
 	// ── 第 8 格 `historyWindow`（第 4 刀：配置 `rtgi.restir_history` 经 push 进 shader）──
 	// 🔴 它**必须**排在末尾：shader 里那个 `kMaxHistoryLength` 常量已删（两份真相 = 本刀要消掉
-	//   的东西），窗长只能从 push 进来。放末尾 ⟹ 前七格偏移一格未动，上面那六条与
-	//   `RtgiTemporalPush` 的交叉断言、以及 `tMax == pad0` 那条全部照旧成立（改的是尺寸，
-	//   不是布局）。反过来，插在 historyValid 与 tMax 之间会让 `tMax` 从 24 漂到 28，
-	//   而 CPU 侧照抄的构造体不会报错 —— 那正是本用例上面几行反复钉的那类静默错。
+	//   的东西），窗长只能从 push 进来。放末尾 ⟹ 前七格偏移一格未动（改的是尺寸，不是布局）。
+	//   反过来，插在 historyValid 与 tMax 之间会让 `tMax` 从 24 漂到 28，而 CPU 侧照抄的
+	//   构造体不会报错 —— 那正是本用例上面几行反复钉的那类静默错。
 	//   ⚠ 它现在是**末格**（第 8 格）：沸腾过滤那两格 2026-11-13 已删除，本枚从 40B 缩回 32B，
 	//   而前八格一格未动（`historyWindow == 28` 就是这条的读数）。
 	CHECK(offsetof(RestirTemporalPush, historyWindow) == 28);
 	// 与 `tMax` 同宽相邻（串一位 = 把 20 当 2.8e-44 用 ⟹ 窗长恒 0 = 静默退化成 k4n）
 	CHECK(offsetof(RestirTemporalPush, historyWindow)
 		== offsetof(RestirTemporalPush, tMax) + 4);
-	// 🔴 反向半边：`RtgiTemporalPush`（对照臂那条链）**没有**这一格，它的 pad0 还占在 28。
-	// 这条断言钉的是"窗长只属于 restir 这条臂"——对照臂的窗长是编译期 α，不是运行期值。
-	CHECK(offsetof(RestirTemporalPush, historyWindow) != offsetof(RtgiTemporalPush, historyValid));
-
 	// ── 尺寸：沸腾过滤两格删除后的形态（2026-11-13）──
-	// 原来第 9/10 格是 `boilingEnabled`(uint) / `boilingStrength`(float)（40B）。它们随机制
-	// 删除 ⟹ 本枚缩回 32B，而**前八格偏移一格未动**（`tMax == 24`、`historyWindow == 28`、
-	// 上面六条与 `RtgiTemporalPush` 的交叉断言就是这句话的读数）。
+	// 沸腾过滤两格删除后本枚缩回 32B，而**前八格偏移一格未动**（`tMax == 24`、
+	// `historyWindow == 28` 就是这句话的读数）。
 	CHECK(sizeof(RestirTemporalPush) == 32);
-	// 🔴 反向半边：对照臂（`RtgiTemporalPush`）也是 32B 且前六格同偏移 ⟹ 两枚现在**同尺寸**。
-	// 这条不是"巧合"而是判据：谁给任一枚在中间插一格（比如把删掉的两格塞回去），差立刻变 4/8，
-	// 而上面那些逐字段 offsetof 照旧可能全过（插在末格之后）。
-	// ⚠ 别把它读成"两枚可以互抄构造体"：`tMax`(float,@24) 与 `historyWindow`(uint,@28) 在对照臂
-	//   那边没有（它的 @24/@28/post@28 分别是 pad1/pad2/…），照抄填本枚 = 编译不过。
-	CHECK(sizeof(RestirTemporalPush) == sizeof(RtgiTemporalPush));
 }
 
 TEST_CASE("RestirSpatialPush 布局：32B 零 padding，末两格是邻居图案，且与 RestirTemporalPush 在第五格之后**分家**") {
@@ -691,7 +565,7 @@ TEST_CASE("RestirSpatialPush 布局：32B 零 padding，末两格是邻居图案
 	CHECK(sizeof(RestirSpatialPush) == sizeof(RestirTemporalPush));
 }
 
-TEST_CASE("RestirResolvePush 布局：68B 零 padding，且 sun 段与 RtgiSkyNeePush 逐格同偏移") {
+TEST_CASE("RestirResolvePush 布局：68B 零 padding，sun 段逐格有序") {
 	// 第 5 刀：本枚从 4 格长到 13 格（+ tMax + A 格的七格）。此前它**没有**专属用例
 	//（只有上面枚数清单里那一行 + 生成物自带的 static_assert），加长之后风险变了性质：
 	//  ① 前四格（四枚尺寸）一格不许动 —— `halfW` 与 `fullW` 串位 = 半→全纹素换算整体偏一格
@@ -699,10 +573,9 @@ TEST_CASE("RestirResolvePush 布局：68B 零 padding，且 sun 段与 RtgiSkyNe
 	//    全部依据，所以这里逐格钉死偏移，不只是钉 sizeof。
 	//  ② 🔴 `sunSolidAngle`(float) 与 `sunEnabled`(uint) **相邻同宽**：串一位 = 把 9e-6 sr 的
 	//    位模式当布尔用（非零 ⟹ 恒真）= 静默给每个像素补一份 A 格的光，而画面只是"亮了一点"。
-	//    这条与 `RtgiSkyNeePush` 文件头点名的同一条风险，两家各自钉一次。
-	//  ③ 与 `RtgiSkyNeePush` 的 sun 段**逐格同偏移**：两个消费者吃同一个 `skyNeeSunPayload`，
-	//    字段序分家不算编译错，但它意味着"两边填的是不是同一个东西"没有机器保证 ——
-	//    而两边不一致时的症状正是本刀红线要抓的双计/漏计。
+	//    这条是天空亮格 NEE 在 push 侧唯一的守卫（填载荷的函数 = `skyNeeSunPayload`）。
+	//  ③ sun 段逐格有序（见下面那组 offsetof）：字段序分家不算编译错，但它意味着"填进去的
+	//    是不是同一个东西"没有机器保证 —— 而不一致时的症状正是双计/漏计。
 	// P1（真 hitDist）：60B / 15 格；P1.5（米刻度）：64B / 16 格。⚠ 两枚新格都追加在**末尾**（同 ① 那条依据：前 14 格
 	// 一格不许动，否则"门关时算术逐位不变"失去构造性保证）。它与 `splitSpecular` 是**相邻同宽的
 	// 两枚门位**（都是 uint）——串一位 = 自研尾拿到"把 fixed2 当 specular 写"而外部尾拿到"不写
@@ -735,41 +608,6 @@ TEST_CASE("RestirResolvePush 布局：68B 零 padding，且 sun 段与 RtgiSkyNe
 	CHECK(offsetof(RestirResolvePush, splitTail) == 64);
 	CHECK(sizeof(RestirResolvePush) == offsetof(RestirResolvePush, splitTail) + 4);
 	CHECK(offsetof(RestirResolvePush, outHitDist) == offsetof(RestirResolvePush, splitSpecular) + 4);
-	CHECK(offsetof(RestirResolvePush, tMax) == offsetof(RtgiSkyNeePush, tMax));
-	CHECK(offsetof(RestirResolvePush, sunDirX) == offsetof(RtgiSkyNeePush, sunDirX));
-	CHECK(offsetof(RestirResolvePush, sunDirY) == offsetof(RtgiSkyNeePush, sunDirY));
-	CHECK(offsetof(RestirResolvePush, sunDirZ) == offsetof(RtgiSkyNeePush, sunDirZ));
-	CHECK(offsetof(RestirResolvePush, sunR) == offsetof(RtgiSkyNeePush, sunR));
-	CHECK(offsetof(RestirResolvePush, sunG) == offsetof(RtgiSkyNeePush, sunG));
-	CHECK(offsetof(RestirResolvePush, sunB) == offsetof(RtgiSkyNeePush, sunB));
-	CHECK(offsetof(RestirResolvePush, sunSolidAngle)
-		== offsetof(RtgiSkyNeePush, sunSolidAngle));
-	CHECK(offsetof(RestirResolvePush, sunEnabled) == offsetof(RtgiSkyNeePush, sunEnabled));
-}
-
-TEST_CASE("RtgiTracePush 布局：32B 零 padding，且与同尺寸的其它 push 互不抄") {
-	// 任务单要求的 `static_assert(sizeof == 32)` 的**落点在这里**，不在 .slang 里——slang 没有
-	// static_assert（实测 `sizeof(A)` 直接语法错），而手抄一份 C++ struct 去 assert 是本项目
-	// 明确定案否掉的形态（cmake/RglReflection.cmake 的 rgl_reflect_compute_push 头注释：那份
-	// assert 量的是"手抄的 C++ struct 而不是 shader"，shader 换序而 C++ 没动时全过 = 同义反复）。
-	// 本用例吃的是**生成物**，所以它量得到 shader。
-	CHECK(sizeof(RtgiTracePush) == 32);
-	CHECK(offsetof(RtgiTracePush, frameIndex) == 0);
-	CHECK(offsetof(RtgiTracePush, halfW) == 4);
-	CHECK(offsetof(RtgiTracePush, halfH) == 8);
-	CHECK(offsetof(RtgiTracePush, fullW) == 12);
-	CHECK(offsetof(RtgiTracePush, fullH) == 16);
-	CHECK(offsetof(RtgiTracePush, tMax) == 20);
-	CHECK(offsetof(RtgiTracePush, skyBaseCount) == 24);
-	CHECK(offsetof(RtgiTracePush, skyCellsPerBase) == 28);
-	// 🔴 反向：任务单原写末两格是 `pad0`/`pad1`，本刀改成天空表的两个形状参数（字节布局与
-	// 32B 尺寸逐字不变）。改名的理由 = 着色器里不许有第二份天空表几何常数（同烘焙那条纪律），
-	// 而**形状参数不能靠 pad 传**——那会让"这两个数是什么"只存在于装配层的调用点。
-	// 本用例钉住"它们不是 pad"：真名必须可 offsetof（pad 版本会编译失败）。
-	// ⚠ 与 RtgiProbeGridPush 的 skyBaseCount/skyCellsPerBase **同名同值不同源**：那边住在 44B
-	// push 的第 7/8 格，这边在第 6/7 格。两侧的值都由 CPU 从 env_sh::kSkyTable* 传，
-	// 唯一真相源在 CPU，所以同名不同偏移无害。
-	CHECK(offsetof(RtgiTracePush, skyBaseCount) != offsetof(RtgiProbeGridPush, skyBaseCount));
 }
 
 TEST_CASE("反向用例：生成物里没有 MeshletCullPush（同一个 push 契约只准有一个真相源）") {

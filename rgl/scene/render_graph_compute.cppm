@@ -9,7 +9,7 @@ import vkerror;
 import :usage;  // 兄弟分区（usage 角色判据的同族；本分区不重查 usageInfo，只做 pass 级预检）
 
 // compute pass 的**图侧预检 + storage 三方匹配**（渲染图 compute pass 档第一刀，
-// docs/rtgi_realtime_plan.md §3.2 第 2/3 条）。
+// docs/rtgi_plan.md §3.2 第 2/3 条）。
 //
 // ## 为什么拆成独立接口分区（而不是继续住 :impl）
 //

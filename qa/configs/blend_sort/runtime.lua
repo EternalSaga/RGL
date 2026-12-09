@@ -19,7 +19,6 @@ return {
     -- RTGI 关态，显式钉回 62b22322 翻转前的三枚默认值（wet_spec_filter 那枚键已随
     -- 债-204 摘链删除，无需再钉）。
     rtgi = {
-        restir = false,
         nrd_shape = false,
         nrd_split_tail = false,
     },

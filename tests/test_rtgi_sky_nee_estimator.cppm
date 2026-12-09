@@ -185,43 +185,6 @@ double neeEstimate(const std::array<double, 8>& L, int cellA, bool divideByPi,
 	return acc / static_cast<double>(dirs.size()) + term;
 }
 
-/// 剥掉 `//` 行注释与 `/* */` 块注释（源树对账只准管**代码**，不准管散文——本文件与 shader
-/// 的注释里都会提到 `3.14159265` 这种反面写法，不剥就会把「注释里举反例」判成「代码里抄了一份」。
-/// ⚠ 不处理字符串字面量里的 `//`：着色器里没有字符串字面量，这条简化写在这里而不是藏起来）。
-std::string stripComments(const std::string& text) {
-	std::string out;
-	out.reserve(text.size());
-	for (size_t i = 0; i < text.size();) {
-		if (text.compare(i, 2, "//") == 0) {
-			while (i < text.size() && text[i] != '\n')
-				++i;
-			continue;
-		}
-		if (text.compare(i, 2, "/*") == 0) {
-			const size_t end = text.find("*/", i + 2);
-			i = (end == std::string::npos) ? text.size() : end + 2;
-			continue;
-		}
-		out.push_back(text[i++]);
-	}
-	return out;
-}
-
-/// 读 shader 源文件（源树对账用；`RGL_SHADER_SRC_DIR` 由 tests/CMakeLists.txt 注入）。
-std::string readShader(const std::string& file) {
-	std::ifstream in(std::string(RGL_SHADER_SRC_DIR) + "/" + file);
-	std::stringstream ss;
-	ss << in.rdbuf();
-	return ss.str();
-}
-
-int countAll(const std::string& text, const std::string& needle) {
-	int n = 0;
-	for (size_t pos = text.find(needle); pos != std::string::npos; pos = text.find(needle, pos + 1))
-		++n;
-	return n;
-}
-
 }  // namespace
 
 TEST_CASE("skyCellCentroid：由三边平面还原八分球格的格重心方向（闭式 (±1,±1,±1)/√3）") {
@@ -357,10 +320,9 @@ TEST_CASE("均匀天空：纯余弦估计量方差恒为 0 ⟹ 自动禁用不�
 	CHECK(nee.stddev > 0.0);  // 但**有**噪声 —— 均匀天空做划分是净亏
 }
 
-TEST_CASE("π 契约：漏掉 toRadiance 会让均值多出闭式的 L_A·(π−1)/4；shader 里 π 只准有一个出处") {
-	// 判据本体 = `rtgi_skynee.comp.slang` 的 `L += toRadiance(E)` 那一行 + `rtgi_units.slang`。
-	// 链上存**辐亮度 L**，π 的唯一乘处在消费者。A 格那一项算出来是**辐照度** `E_A = L·cosθ·Ω`，
-	// 必须过一次 `/π` 才准进链。
+TEST_CASE("π 契约：漏掉 toRadiance 会让均值多出闭式的 L_A·(π−1)/4") {
+	// 链上存**辐亮度 L**，π 的唯一乘处在消费者（`rtgi_units.slang::toRadiance`）。
+	// A 格那一项算出来是**辐照度** `E_A = L·cosθ·Ω`，必须过一次 `/π` 才准进链。
 	constexpr int kBatches = 100000;
 	constexpr int kSpp = 8;
 	const std::array<double, 8> spiky{0.0, 0.0, 0.0, 0.0, 400.0, 1.0, 1.0, 1.0};
@@ -383,21 +345,6 @@ TEST_CASE("π 契约：漏掉 toRadiance 会让均值多出闭式的 L_A·(π−
 	// 阳性锚点的另一半：正确臂的超出量为 0（只断「错臂偏大」会把两臂都偏也读成过）。
 	CHECK(std::abs(right.mean - truth.mu) <= tol);
 
-	// ── 源树对账：π 字面量在 shader 侧只准住 `rtgi_units.slang` ──
-	// 本文件不许出现 π 字面量（写了就是第二个出处，「两边各乘一次 = 亮 π 倍」的失效形态
-	// 从「一个可乘点」变成「两个互相不知道的乘点」—— rtgi_units.slang 文件头的 SSOT 红线）。
-	// 变异红线 ④：把 `toRadiance(E)` 改成 `E / 3.14159265` → 本条红（数值上等价，出处上不等价）。
-	// 🔴 计数前**必须剥注释**：本 shader 的文件头就写着「写 `E_A/3.14159265` 的手抄式 = 第二个
-	// π 出处」这句反面例子，不剥注释这条判据会把散文当代码（第一版就红在这里）。
-	const std::string src = stripComments(readShader("rtgi_skynee.comp.slang"));
-	CHECK_MESSAGE(!src.empty(), "读不到 rtgi_skynee.comp.slang（RGL_SHADER_SRC_DIR 漂了？）");
-	CHECK(countAll(src, "3.14159") == 0);
-	CHECK(countAll(src, "toRadiance(") == 1);
-	CHECK(src.find("import rtgi_units;") != std::string::npos);
-	// 输入是 signal 而不是「重做一遍 trace 的活」：本 pass 不读天空表、不自己撒多条射线。
-	// （同样按剥注释后的代码判：文件头拿 `kRaysPerPixel` 讲机理，那是散文不是依赖。）
-	CHECK(src.find("g_skyCells") == std::string::npos);
-	CHECK(src.find("kRaysPerPixel") == std::string::npos);
 }
 
 }  // namespace RGL

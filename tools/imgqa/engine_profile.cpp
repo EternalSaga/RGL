@@ -466,8 +466,6 @@ void applyDeliveryRuntimeLua(const std::string& outDir, const ProfileOpts& o)
     // ⚠ 交付配置自 2026-11-19 起 `restir` / `nrd_shape` / `nrd_split_tail` 默认 true ⟹ N0
     //   必须**显式写 false**，不能再靠"不写键 = 交付原值 false"（否则 N0 也带 NRD 尾，
     //   N0/N1 对比变成同一条臂）。`nrd_split_tail` 蕴含 `nrd_shape`，两扇门必须一起关。
-    if (o.overrideRtgiRestir)
-        overrideValueInTable(rt, "runtime.lua", "rtgi", "restir", "true");
     if (o.overrideRtgiNrdShapeOff)
         overrideValueInTable(rt, "runtime.lua", "rtgi", "nrd_shape", "false");
     if (o.overrideRtgiNrdShape)
@@ -722,10 +720,10 @@ std::string makeProfile(const std::string& outDir, const ProfileOpts& o)
     // 第 11/12 例外门（rtgi.enabled / rtgi.realtime，`rtgi-motion`）同罪同判据：合成 profile
     // 的 runtime.lua 是从零写的、没有 rtgi 块（写了 = 静默不生效 = 采的是探针 GI 或门关图）。
     if (o.deliveryConfigDir.empty() && (o.overrideRtgiEnabled || o.overrideRtgiRealtime
-            || o.overrideRtgiRestir || o.overrideRtgiNrdShape || o.overrideRtgiNrdShapeOff
+            || o.overrideRtgiNrdShape || o.overrideRtgiNrdShapeOff
             || o.overrideRtgiNrdSplitTailOff))
         throw std::runtime_error(
-            "overrideRtgiEnabled / overrideRtgiRealtime / overrideRtgiRestir / "
+            "overrideRtgiEnabled / overrideRtgiRealtime / "
             "overrideRtgiNrdShape / overrideRtgiNrdShapeOff / overrideRtgiNrdSplitTailOff "
             "是交付配置模式的例外门（覆写**交付** runtime.lua 的 rtgi 块），而本 opts 没给 "
             "deliveryConfigDir ⟹ 没有实现路径（合成 profile 的 runtime.lua 里根本没有 rtgi 块）。"

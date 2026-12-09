@@ -66,7 +66,7 @@ struct RtgiBake::Impl {
 	/** 债-172：天空表细面（host-mapped；1280 × 三边平面 + 面均值，48B）。 */
 	VmaBuffer skyCellBuffer;
 	/**
-	 * 门 `rtgi.sky_nee`：B-only 天空细面表（host-mapped；与 `skyCellBuffer` 同规格，只差通量最大
+	 * 天空亮格划分：B-only 天空细面表（host-mapped；与 `skyCellBuffer` 同规格，只差通量最大
 	 * 那一格的 meanRGB 被零掉）。门关/无集中亮源 = **未分配**（默认构造的空 buffer，没人读它）。
 	 */
 	VmaBuffer skyCellsNoSunBuffer;
@@ -210,7 +210,7 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	const vk::DeviceSize skyCellBytes = sizeof(RtgiSkyCell) * skyData->cells.size();
 	const vk::DeviceSize skyUnoccBytes
 		= sizeof(RtgiProbeGridPlaneTexel) * skyData->unocc.size();
-	// 天空亮格划分（门 `rtgi.sky_nee`）：判据 + B-only 表本体住 `:sky` 分区（纯 CPU，单测直接打）。
+	// 天空亮格划分（动态 GI 档）：判据 + B-only 表本体住 `:sky` 分区（纯 CPU，单测直接打）。
 	// 门关 = 首行返回空结果，零判据零副本零日志；判据说「无集中亮源」时同样不建副本，
 	// 所以下面那块 buffer 与那枚堆槽的**有无**都由 `selection.enabled` 单点决定（两处判据分家 =
 	// 「trace 换绑到空 buffer」那种错）。

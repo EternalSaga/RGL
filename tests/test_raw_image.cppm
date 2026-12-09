@@ -216,13 +216,12 @@ TEST_CASE("raw_image 名单与引擎常量绑定（改名 = 这里红）") {
 //    （同一条绑定的编译期版本在 `frame_capture_impl.cppm` 的 `rawAttachmentNamesBound`，
 //    那一版红的是构建，这一版红的是"测试读到的名单与图侧名单是不是同一批东西"）；
 //  - 把候选四项的拼法换成"就地重抄字面量" → 本文件上面那条既有常量绑定用例先红。
-TEST_CASE("raw_image: debug 白名单十五枚与图侧附件名常量/契约表绑定（改名 = 这里红）") {
+TEST_CASE("raw_image: debug 白名单十四枚与图侧附件名常量/契约表绑定（改名 = 这里红）") {
 	// 前提守卫：对空集合断言 = 假绿。⚠ 枚数只在这里钉一份（数组本身是真相源，这条钉"别偷偷少一项"）。
-	REQUIRE(RGL::kRawReadbackOptionalAttachments.size() == 15);
-	const std::array<std::string_view, 15> graphNames{RGL::kRtgiFixedName,
+	REQUIRE(RGL::kRawReadbackOptionalAttachments.size() == 14);
+	const std::array<std::string_view, 14> graphNames{RGL::kRtgiFixedName,
 		RGL::kRtgiFixed2Name, RGL::kRtgiNrdRadianceName, RGL::kRtgiNrdAccumName,
-		RGL::kRtgiDiffuseName, RGL::kRtgiDiffuseFullName, RGL::kRtgiSignalName,
-		RGL::kRtgiHitDistName,
+		RGL::kRtgiDiffuseName, RGL::kRtgiDiffuseFullName, RGL::kRtgiHitDistName,
 		// ── P4 驱动量预飞行（第九~十四枚）──
 		// G-buffer 两枚走 rlbase 的独立名字常量（图侧装饰器申报附件时吃的就是它们），
 		// 四枚半分辨率面走 `kRtgi*Name`。**不按下标取 `kGBufferAttachments`**（表序一改就指到
@@ -245,8 +244,8 @@ TEST_CASE("raw_image: debug 白名单十五枚与图侧附件名常量/契约表
 		if (gb.name == RGL::kGBufferAlbedoName)
 			CHECK_MESSAGE(gb.format == "rgba8_srgb", "albedo 换成非 sRGB 后脚本会系统性偏暗");
 	}
-	CHECK(RGL::kRawReadbackOptionalAttachments[8] == "gbuffer_metalrough");
-	CHECK(RGL::kRawReadbackOptionalAttachments[9] == "gbuffer_albedo");
+	CHECK(RGL::kRawReadbackOptionalAttachments[7] == "gbuffer_metalrough");
+	CHECK(RGL::kRawReadbackOptionalAttachments[8] == "gbuffer_albedo");
 	// 六枚新名字逐枚按名点名（同 `rtgi_hitdist` 那条的理由：size 不变而名字拼错，只有点名红）
 	for (std::string_view name : {"gbuffer_metalrough", "gbuffer_albedo",
 		 "rtgi_nrd_guides0", "rtgi_nrd_len"})
@@ -260,15 +259,15 @@ TEST_CASE("raw_image: debug 白名单十五枚与图侧附件名常量/契约表
 	//    只会因 size 那条红；而"名字拼错一个字母（rtgi_hit_distance）"的形态是 size 不变、
 	//    而这条附件永远读不到 —— 只有按名字点名才红。
 	CHECK(RGL::isRawReadbackOptionalAttachment("rtgi_hitdist"));
-	CHECK(RGL::kRawReadbackOptionalAttachments[7] == "rtgi_hitdist");
+	CHECK(RGL::kRawReadbackOptionalAttachments[6] == "rtgi_hitdist");
 	// 🔴 第十五~十六枚（矩对失配批）逐枚点名，并各钉一次**格式档**：这两枚是
 	//   `var = max(0, m2 − m1²)` 的两条输入边，读错字节数（把 16 B/px 的 rgba32f 按 8 B/px 的
 	//   rgba16f 解）不会崩、只会得到"仍然像个方差"的有偏矩 —— 而主读数就是它。编译期那半条对账
 	//   在 `frame_capture_impl.cppm::debugWhitelistFormatsBound()`，这里钉运行期读得到的那份名字。
 	for (std::string_view name : {"rtgi_nrd_accum2", "rtgi_fixed_variance"})
 		CHECK_MESSAGE(RGL::isRawReadbackOptionalAttachment(name), "白名单里没有它：" << name);
-	CHECK(RGL::kRawReadbackOptionalAttachments[12] == "rtgi_nrd_accum2");
-	CHECK(RGL::kRawReadbackOptionalAttachments[13] == "rtgi_fixed_variance");
+	CHECK(RGL::kRawReadbackOptionalAttachments[11] == "rtgi_nrd_accum2");
+	CHECK(RGL::kRawReadbackOptionalAttachments[12] == "rtgi_fixed_variance");
 	CHECK_MESSAGE(RGL::kRtgiMomentFormat == "rgba32_sfloat",
 		"矩档不再是 rgba32_sfloat（accum2 / fixed_variance 的申报格式变了，解析侧按 16B/px 解会错位）");
 	CHECK_MESSAGE(RGL::rawImageFormatBytes(RGL::kRtgiMomentFormat) == 16u,
@@ -337,7 +336,7 @@ TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单�
 	// 浮点族逐枚点名（含米制的 hitdist、P4 新加的四枚半分辨率面、矩对失配批的两张矩/方差）：
 	// 它们才吃 log 拉伸。
 	for (std::string_view name : {"rtgi_fixed", "rtgi_fixed2", "rtgi_nrd_radiance",
-		 "rtgi_nrd_accum", "rtgi_diffuse", "rtgi_diffuse_full", "rtgi_signal", "rtgi_hitdist",
+		 "rtgi_nrd_accum", "rtgi_diffuse", "rtgi_diffuse_full", "rtgi_hitdist",
 		 "rtgi_nrd_guides0", "rtgi_nrd_len",
 		 "rtgi_nrd_accum2", "rtgi_fixed_variance", "velocity"})
 		CHECK_MESSAGE(RGL::rawReadbackPngMapping(name) == RawPngMapping::kFloatRadianceLog,

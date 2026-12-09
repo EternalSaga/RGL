@@ -2,9 +2,9 @@ export module render_graph:decorate_rtgi;
 
 import render_graph;       // RgGraphDesc / kRtgi* 契约常量 / kDepthName / kGBufferAttachments（主接口 export import 的叶子模块）
 import :decorate_helpers;  // borrowDepthFromPriorWriter（与 :decorate 共用，2026-11-05 拆区）
-import :decorate_rtgi_attach;  // 实时链全部附件的申报（两条臂各自独有 + 共用的去噪尾几张，2026-11-16 拆区）
+import :decorate_rtgi_attach;  // 实时链全部附件的申报（ReSTIR 臂 + 共用的去噪尾几张，2026-11-16 拆区）
 import :decorate_rtgi_nrd; // NRD 形状尾的图声明（附件 + 三条 pass + commit，2026-11-10 第二刀拆区）
-import pass_vocabulary;    // kDeferredLightState（rtgi_trace 的锚点判据，与 :facts/:impl 同源）
+import pass_vocabulary;    // kDeferredLightState（生产段的锚点判据，与 :facts/:impl 同源）
 import rlstd;
 
 // 实时 RTGI 链的图装饰（2026-11-05 去噪链开工自 render_graph:decorate 拆出）。
@@ -33,43 +33,32 @@ import rlstd;
 // 触发点 = 本文件实测 495/500 代码行，而 à-trous 新增 `rtgi_nrd_len` 输入要往这里加一条读边
 // ——按职责拆，不压行数不找空位（先例 = `:decorate_di` 那次的触发理由正是同一枚 495）。
 //
-// ## 图现在的形状（三条臂，共用同一条去噪尾）
+// ## 图现在的形状（2026-12-08 legacy 臂退役后：ReSTIR 是唯一生产段 + 共用去噪尾）
 //
-// 对照臂（`restir = false`，出厂默认；生产段条数随门 `rtgi.sky_nee` 变，全链 8 或 9 pass + 2 blit）：
-//  `rtgi_trace` →（门开：`rtgi_skynee`）→ `rtgi_temporal` → `rtgi_history_fix` →
+// 生产段（门 `rtgi.realtime`，由调用方保证；`restir_init` → `restir_temporal` →
+// [门 `rtgi.restir_spatial`：`restir_spatial`] → `restir_resolve`）：
+//  `restir_init` → `restir_temporal` →（门开：`restir_spatial`）→ `restir_resolve` →
 //  `rtgi_atrous0/1/2` → `rtgi_upsample` → …既有 pass（light/transparent 采 `rtgi_diffuse_full`）…
-//  → 帧末 `rtgi_commit`（fixed→hist）+ `rtgi_commit2`（fixed2→hist2）。
+//  → 帧末七条 `restir_commit*`。
 //
-// ReSTIR 臂（`restir = true`，门 `rtgi.restir`，第 1 段无时间/空间复用；6 pass + 0 blit）：
-//  `restir_init` → `restir_resolve` → `rtgi_atrous0/1/2` → `rtgi_upsample` → …同一条消费者边…
-//  →（**无**帧末 commit：`rtgi_hist`/`rtgi_hist2` 在本臂没申报，唯一读者 `rtgi_temporal` 已被替换）
-//
-// 再去噪尾（门 `rtgi.nrd_shape`，蕴含 `rtgi.restir`；**图声明住在 `:decorate_rtgi_nrd`**，门关时
-// 本文件对它的调用一次都不发生）：
+// 再去噪尾（门 `rtgi.nrd_shape`；**图声明住在 `:decorate_rtgi_nrd`**，门关时本文件对它的调用一次都不发生）：
 //  `restir_resolve`（**尾在时多写一张** `rtgi_hitdist` = 被选中样本的原始米制命中距离，P1）→
 //  **`rtgi_nrd_pack`**（四出：radiance / guides0 / guides1 / motion；输入侧尾在时多读一张 hitdist）→
 //  **`rtgi_nrd_temporal`**（读四张 + 本帧 fixed2 + 两份 hist，写 accum 与 accum2 两张）→
-//  `rtgi_atrous0/1/2`（`g_m1` 换读 accum、`g_m2` 换读 accum2，第三刀起两条矩同口径）→
-//  **`rtgi_nrd_unpack`** → `rtgi_upsample`，帧末再补两条 1:1 blit：
-//  **`rtgi_nrd_commit`**（accum→hist）与 **`rtgi_nrd_commit2`**（accum2→hist2）。
+//  `rtgi_atrous0/1/2`（`g_m1` 换读 accum、`g_m2` 换读 accum2，两条矩同口径）→
+//  **`rtgi_nrd_unpack`** → `rtgi_upsample`，帧末再补几条 1:1 blit：
+//  **`rtgi_nrd_commit*`**（表 = `kRtgiNrdCommits`）。
 //  ⚠ 插入基准 `denoiseIdx` 因此**不**再等于「à-trous 第一条的下标」：pack 与 temporal 占掉前两格，
-//    函数内部按 `nrdTail` 自己加二，调用方不必知道尾上多了几条（同 `skyNee` 让生产段条数可变
-//    那次立的纪律）。
+//    函数内部按 `nrdTail` 自己加二，调用方不必知道尾上多了几条。
 //
-// 🔴 **两条臂只换生产段，不换第四格往后一个字**：`restir_resolve` 写的就是既有的
-// `rtgi_fixed`/`rtgi_fixed2`，à-trous 认的「m1 是 L、m2 是它的二阶矩」那条口径没动 ⟹
-// 三轮 à-trous、上采样、消费者 binding 52 全部零改动。这是本段读数能归因到
-// 「reservoir 数学」一件事上的前提。
-//
-// 🔴 **两门同时开是接不起来的**：`rtgi.sky_nee` 补的是「trace 的本帧 L 里少算的那一格天空」，
-// 而 `restir_init` 自己沿半球追射线查天空表、没有 signal 这个中间量。互斥判点在
-// `planRtgiTrace`（plan 输入里同时拿着几枚门），本装饰器不读配置、也不依赖它没漏判 ——
-// `if (restir)` 那条分支根本不读 `skyNee`。
+// 🔴 **生产段只写既有的 `rtgi_fixed`/`rtgi_fixed2`**：`restir_resolve` 的输出就是这两个名字，
+// à-trous 认的「m1 是 L、m2 是它的二阶矩」那条口径没动 ⟹ 三轮 à-trous、上采样、消费者 binding 52
+// 与生产段解耦。
 //
 // à-trous 三轮是**表驱动**的（`render_graph.cppm` 的 `kRtgiAtrousStages`：接线 = 数据，
 // 加轮次 = 改表 + 词表；装饰主循环、节点体接线、装配层注册全部跟着表走，零改动）。
-// ⚠ 生产段条数可变 ⟹ 去噪段的插入下标**不能**再由 `lightIdx + 常数` 推（那条硬编码在
-// `appendRtgiDenoiseTail` 的头注释里点名了为什么改成调用方给基准）。
+// ⚠ 生产段带不带 spatial 会改 pass 条数 ⟹ 去噪段的插入下标**不能**由 `lightIdx + 常数` 推
+// （那条硬编码在 `appendRtgiDenoiseTail` 的头注释里点名了为什么改成调用方给基准）。
 
 namespace RGL {
 
@@ -198,19 +187,16 @@ constexpr RtgiDenoiseTailNames rtgiDenoiseTailNames(bool nrdTail) {
 /**
  * P3a2a：给本链里**真的读 `g_tlas`** 的 pass 末尾追加 `scene_tlas / asRead` 声明边。
  *
- * 表 = shader 侧事实（逐文件对过 `g_tlas` 的声明），**不随门增减**：门只决定某条 pass 在不在
- * 图里，在就补边、不在就跳过（循环遍历已插好的 pass，天然按在场集合）。
- *  · 对照臂：`rtgi_trace`、`rtgi_skynee`（门 `rtgi.sky_nee` 时在场；binding 0，追天空射线）；
- *  · ReSTIR 臂：`restir_init`、`restir_spatial`、`restir_resolve`。
+ * 表 = shader 侧事实（逐文件对过 `g_tlas` 的声明）：`restir_init`、`restir_spatial`、
+ * `restir_resolve`。
  * 🔴 `restir_temporal` **不读** `g_tlas`（历史重投影不追射线）⟹ 不在表里。加进来 = 一条无人
  * 使用的声明边，而"多声明"与"少声明"在 P3a2b 的 barrier 预言机下都会变成差异账。
  * 本函数幂等（`appendAccelerationStructureRead` 自己防重复）。
  * @param desc 图声明（pass 已插好之后调用：边追加在各 pass 输入清单的末尾）
  */
 void appendSceneTlasReads(RgGraphDesc& desc) {
-	static constexpr std::array<std::string_view, 5> kSceneTlasReaders{
-		kRtgiTracePassName, kRtgiSkyNeePassName, kRestirInitPassName,
-		kRestirSpatialPassName, kRestirResolvePassName};
+	static constexpr std::array<std::string_view, 3> kSceneTlasReaders{
+		kRestirInitPassName, kRestirSpatialPassName, kRestirResolvePassName};
 	for (auto& pass : desc.passes)
 		if (std::ranges::any_of(kSceneTlasReaders,
 				[&](std::string_view n) { return pass.name == n; }))
@@ -219,34 +205,25 @@ void appendSceneTlasReads(RgGraphDesc& desc) {
 
 /**
  * 实时链的**后半段**（[NRD pack] + à-trous 三轮 + [NRD unpack] + 全分辨率上采样 + 消费者边 +
- * 帧末提交）。
- *
- * 从 `decorateRtgiTracePass` 拆出的判据 = 代码行红线（主函数 > 100）+ 职责可分：前半 =
- * 三条生产 pass（trace / temporal / history_fix）的插入；本段 = 去噪/上采样与**消费者/提交**
- * 这类"接线收尾"。纯搬移，行为零变化。
+ * 帧末提交）。职责 = 去噪/上采样与**消费者/提交**这类"接线收尾"（生产段在 `insertRestirPasses`）。
  *
  * @param desc       图声明（原地插入 pass、追加消费者输入边、追加帧末 blit）
- * @param denoiseIdx 本轮插入基准下标 = **生产段最后一条 pass 之后**的位置（`rtgi_trace` 之后是
- *                   `lightIdx + 1`，门 `rtgi.sky_nee` 开时中间多一条 `rtgi_skynee` ⟹ `+2`；
- *                   ReSTIR 臂生产段只有两条 ⟹ `lightIdx + 2`）。
- *                   🔴 它**不是** `lightIdx`：本函数原来直接吃 `lightIdx` 再 `+3`，那是"生产段恰好
- *                   三条"的硬编码；天空亮格那一刀让生产段条数变成可变的，基准只能由唯一知道条数的
- *                   调用方给（在两个地方各数一遍 pass 条数 = 加一条 pass 就静默错位的第二个真相源）。
+ * @param denoiseIdx 本轮插入基准下标 = **生产段最后一条 pass 之后**的位置（由
+ *                   `insertRestirPasses` 返回：`lightIdx + 3` 或 `+4`，随 spatial 门）。
+ *                   🔴 它**不是** `lightIdx`：生产段条数随 `rtgi.restir_spatial` 变，基准只能由
+ *                   唯一知道条数的调用方给（在两个地方各数一遍 pass 条数 = 加一条 pass 就静默
+ *                   错位的第二个真相源）。
  * @param depthName  按角色反查到的 depth 附件名
- * @param restir     门 `rtgi.restir`：true = **不发**帧末那两条 `rtgi_commit*` blit
- *                   （它们要写的 `rtgi_hist`/`rtgi_hist2` 在本臂没申报，唯一读者 `rtgi_temporal`
- *                   也被替换掉了）。理由全文在函数体那条 🔴。
- * @param spatial    门 `rtgi.restir_spatial`：只影响 ReSTIR 臂帧末四条 `restir_commit*` 的**源**
+ * @param spatial    门 `rtgi.restir_spatial`：只影响帧末七条 `restir_commit*` 的**源**
  *                   （开 = spatial 输出，关 = temporal 输出；标准 ST-ReSTIR 的跨帧累积）。
- * @param nrdShape   门 `rtgi.nrd_shape`：与 `restir` 合取成 `nrdTail` 后决定五件事（同进同退）——
+ * @param nrdShape   门 `rtgi.nrd_shape`（`nrdTail`）：决定四件事（同进同退）——
  *                   ① à-trous 之前插 `rtgi_nrd_pack` + `rtgi_nrd_temporal`、② à-trous 之后 /
  *                   upsample 之前插 `rtgi_nrd_unpack`、③ à-trous 的 `g_m1` **与 `g_m2`** 换读
- *                   temporal 的两条输出（第三刀起 m2 也换，两条必须同进同退）、④ upsample 的
- *                   `g_diffuse` 换读 `rtgi_nrd_diffuse`、⑤ 帧末补**三**条 commit（accum→hist、
- *                   accum2→hist2、len→hist_len，第三条是第六刀）。
- *                   🔴 为假时**所有 pass / 输入边 / commit 逐字保持原样**（出厂四枚逐位锚的前提），
- *                   插入下标也不漂：`nrdTail` 为假时三处 insert 与那三条 commit 都不发生，
- *                   `atrousIdx` 的推进与改之前逐字相同。
+ *                   temporal 的两条输出（两条必须同进同退）、④ upsample 的 `g_diffuse` 换读
+ *                   `rtgi_nrd_diffuse`。
+ *                   🔴 为假时**所有 pass / 输入边逐字保持门关档**，插入下标也不漂：`nrdTail`
+ *                   为假时三处 insert 都不发生。
+ * @param splitTail  已折好的分通道档合取（`nrdShape && rtgi.nrd_split_tail`）。
  */
 /** 自研尾：pack → temporal → à-trous×3 → unpack；返回下一个插入下标（spec 那一路已随债-204 摘除）。 */
 size_t appendRtgiNrdSelfPasses(RgGraphDesc& desc, size_t idx, const std::string& depthName,
@@ -273,14 +250,14 @@ size_t appendRtgiAtrousOnly(RgGraphDesc& desc, size_t idx, const std::string& de
 	return idx;
 }
 
-/** 按臂插入去噪段 + upsample + 消费者边 + 帧末 commit；三条形态互斥见函数体。 */
+/** 插入去噪段 + upsample + 消费者边 + 帧末提交（ReSTIR 唯一生产段；两条形态见函数体）。 */
 void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::string& depthName,
-	bool restir, bool spatial, bool nrdShape, bool splitTail) {
-	// 🔴 `nrdTail` 是本函数内**唯一**一处把两枚门折成一个量的地方（与 `appendRtgiAttachments`
-	// 里那条同形）：附件申报与 pass 插入分在两个函数，各折一次迟早漂。
+	bool spatial, bool nrdShape, bool splitTail) {
+	// 🔴 `nrdTail` 是本函数内**唯一**一处把「去噪尾在不在」折成一个量的地方（与
+	// `appendRtgiAttachments` 里那条同形）：附件申报与 pass 插入分在两个函数，各折一次迟早漂。
 	// ⚠ P1 起这个合取的**消费者**从两个变三个（`insertRestirPasses` 的 hitdist 输出边），第三个折点在
-	//   调用点（那里 `restir` 已为真，所以传的是 `nrdShape`）。合取本身仍只在上面那一行折。
-	const bool nrdTail = restir && nrdShape;
+	//   调用点（合取本身仍只在上面那一行折）。
+	const bool nrdTail = nrdShape;
 	// 三条换名的输入边读哪张图（**一个决定**，同进同退的理由见 `rtgiDenoiseTailNames`）。
 	const auto tailNames = rtgiDenoiseTailNames(nrdTail);
 	const std::string_view m1Name = tailNames.m1;
@@ -366,179 +343,27 @@ void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::stri
 	// 1:1 拷贝（不是缩放，缩放就不是"提交历史"了；1:1 档的 filter = NEAREST 的理由在
 	// vkrenderer_passrec 那条注释）。
 	//
-	// 🔴 **两条臂提交的是不同的东西**：
-	//  · 对照臂 = `fixed → hist`、`fixed2 → hist2`（去噪链的一阶/二阶矩）。
-	//  · 实验臂（第 2 段起）= temporal 的**四张**输出 → 四张 hist；spatial 门开时改提交
-	//    spatial 的四张（`restirCommits(spatial)`）—— 下一帧 temporal 读到的就是上一帧最终的
-	//    spatial reservoir，这是标准 ST-ReSTIR 的跨帧累积。第 1 段那条"本臂没有跨帧历史"的
-	//    定义已经随 temporal 一起作废；留着 `if (restir) return;` 而不补这四条 = 四张
-	//    `history = true` 的附件**本帧无人写** ⟹ 编译期⑤当场拒（响亮，不是静默）。
-	//    反过来，附件不存在时这里再 push blit 就是引用未知附件，compile 也当场拒。
-	if (restir) {
-		// 🔴 配对关系由 `RgHistoryCommit` 这个**三元组**表达（pass 名 + 源 + 目的住同一个元素），
-		// 而不是三份平行列表按下标对齐 —— 错位不会崩、不会报错，只会让"normal/M"读到上一帧的
-		// "radiance/age"，那是一整类不报错的垃圾。第 2.5 段从 4 条涨到 7 条之后这条更要紧。
-		appendCommitBlits(desc, restirCommits(spatial));
-		// ── NRD 尾自己的四条历史提交（门 `rtgi.nrd_shape`）：递归色→hist、accum2→hist2、
-		//    len→hist_len、fast→hist_fast（表 = `kRtgiNrdCommits`）──
-		// 🔴 它们**不在** `restirCommits()` 那张表里，是刻意的：那张表按 `spatial` 换源、七条同生
-		// 同死（都是 ReSTIR reservoir 面），而这两条由**另一枚门** `rtgi.nrd_shape` 决定、源是
-		// 去噪尾的 accum。并进那张表 = 「spatial 换档」与「nrd 开关」两件不相干的事共用一个判点，
-		// 而 nrd 尾的 accum 在 spatial 换档时**不该**跟着换。
-		// 🔴 排在 restir 那七条**之后**：本帧对两张 accum 的读（à-trous 三轮读 accum）此时都已
-		// 声明完，提交走的是图末那条「所有读先于写」的通用纪律（逐字同 `rtgi_commit` 的理由）。
-		// 两条由 `appendRtgiNrdCommits` 内部的一张 `RgHistoryCommit` 三元组表发出——第三刀涨到
-		// 两条之后，"commit 把 accum2 提交进 hist" 这种错位在类型上表达不出来（先例 =
-		// `kRestirCommits`），本处因此只留一个调用而不写两段字面量。
-		if (nrdTail)
-			appendRtgiNrdCommits(desc);
-		return;
-	}
-	// 对照臂的两条：三元组就地写一张两元素表（表短到不必进主接口，理由同 `:decorate` 的
-	// taa_commit 那处），顺序 = 原来的两条 push（commit → commit2）。
-	appendCommitBlits(desc, std::array<RgHistoryCommit, 2>{{
-		{kRtgiCommitPassName, kRtgiFixedName, kRtgiHistName},
-		{kRtgiCommit2PassName, kRtgiFixed2Name, kRtgiHist2Name}}});
-}
-
-/**
- * **对照臂**（`restir = false`，出厂默认）的生产段：`rtgi_trace` →（门开：`rtgi_skynee`）→
- * `rtgi_temporal` → `rtgi_history_fix`，四条 pass。逐字搬自本刀之前住在
- * `decorateRtgiTracePass` 里的那四段，**接线一字未改**（改一个字就是拿对照臂的出厂锚给实验臂买单）。
- *
- * 从装饰主函数拆出的判据 = **臂**（与 `insertRestirPasses` 是同一条边界的两半）：两条臂的生产段
- * 没有一行共享，而函数体红线（100 行）只是把这条早就存在的边界显式化了。留在主函数里的是
- * 两条臂**共享**的四步：找锚点、查 G-buffer 契约、反查 depth、装附件。
- * @return 去噪段的插入基准下标 = 生产段最后一条之后（= `temporalIdx + 2`）。🔴 由本函数返回
- *         而不是调用方写死，理由逐字同 `appendRtgiDenoiseTail` 的 `denoiseIdx` 那条。
- */
-size_t insertRtgiLegacyPasses(RgGraphDesc& desc, size_t lightIdx, const std::string& depthName,
-	bool skyNee) {
-	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx), RgPassDesc{
-		.name = std::string{kRtgiTracePassName}, .kind = RgPassKind::compute,
-		// state 名 = ComputeRegistry 的条目名（词表 = pass_vocabulary::kComputePassStates）。
-		.state = std::string{kRtgiTracePassName},
-		// dispatch 尺寸来源 = 本 pass 自己写的那张半分辨率图（执行器按它的 extent 现算组数，
-		// 口径 = computeDispatchGroups；图不猜、模块不重复算）。
-		.compute = RgComputeDesc{
-			.workgroup = {8u, 8u, 1u},  // 与 rtgi_trace.comp.slang 的 [numthreads(8,8,1)] 逐字一致
-			.sizeFrom = std::string{kRtgiSignalName},
-		},
-		// 输出：storageImageWrite（compute 不调 beginRendering，colorWrite 会被
-		// precheckComputeOutputs 拒）。loadOp/storeOp 对 image barrier 无意义（该 usage 的
-		// layout 是 eGeneral，写角色判定走 isWriteUsage ⟹ 游标照常推进）。
-		.outputs = {RgPassAttachment{.attachment = std::string{kRtgiSignalName},
-			.usage = RgUsage::storageImageWrite}},
-		.inputs = {
-			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
-				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
-			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
-				.usage = RgUsage::sampleRead}}});
-
-	// ── 天空亮格显式采样（门 `rtgi.sky_nee`）：插在 trace **之后**、temporal 之前 ──
-	// 它读 trace 本帧刚写的 `rtgi_signal`（布局链 trace(eGeneral) → 本 pass(SRO)，反过来插 =
-	// 「读前置」编译期拒），写 `rtgi_signal_nee` 给 temporal 读。
-	// 🔴 门关 = 这一整段不发生（pass 不落图、state 不查注册表、附件不落图），生产段条数因此是
-	// **可变**的，下面所有插入下标都从 `temporalIdx` 走，不再写 `lightIdx + 常数`。
-	size_t temporalIdx = lightIdx + 1;
-	if (skyNee) {
-		desc.passes.insert(desc.passes.begin() + static_cast<long>(temporalIdx), RgPassDesc{
-			.name = std::string{kRtgiSkyNeePassName}, .kind = RgPassKind::compute,
-			// state 名 = ComputeRegistry 的条目名（词表 = pass_vocabulary::kComputePassStates）。
-			.state = std::string{kRtgiSkyNeePassName},
-			// dispatch 尺寸来源 = 本 pass 自己写的那张半分辨率图（与 trace 同缩放）。
-			.compute = RgComputeDesc{
-				.workgroup = {8u, 8u, 1u},  // 与 rtgi_skynee.comp.slang 的 [numthreads(8,8,1)] 逐字一致
-				.sizeFrom = std::string{kRtgiSignalNeeName},
-			},
-			.outputs = {RgPassAttachment{.attachment = std::string{kRtgiSignalNeeName},
-				.usage = RgUsage::storageImageWrite}},
-			// 输入序 = barrier 发射序：depth（geometry 刚写）、normal（geometry 刚写）、
-			// signal（trace 刚写，🔴 排最后 = 它是本帧最新的一次写，barrier 链上必须在最末）。
-			.inputs = {
-				RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
-					.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
-				RgPassAttachment{.attachment = std::string{kGBufferNormalName},
-					.usage = RgUsage::sampleRead},
-				RgPassAttachment{.attachment = std::string{kRtgiSignalName},
-					.usage = RgUsage::sampleRead}}});
-		++temporalIdx;
-	}
-
-	// ── 时域那一档：temporal（本帧 + 上一帧累积 → accum + accum2）──
-	// 插在 trace（门开时还有 skynee）**之后**：它读的是上游本帧刚写的 signal，布局链由这两条声明的
-	// 先后决定；反过来插 = 「读前置」编译期拒。
-	// 🔴 `g_signal` 读哪张图 = `skyNee` 单点决定（门开读 `rtgi_signal_nee`，门关读 `rtgi_signal`）。
-	// 节点体那侧按**同一个** bool 选槽（`RtgiTemporal` 的构造参数），两边共用图侧这一个决定。
-	const std::string signalName(skyNee ? std::string{kRtgiSignalNeeName}
-		: std::string{kRtgiSignalName});
-	desc.passes.insert(desc.passes.begin() + static_cast<long>(temporalIdx), RgPassDesc{
-		.name = std::string{kRtgiTemporalPassName}, .kind = RgPassKind::compute,
-		.state = std::string{kRtgiTemporalPassName},
-		// dispatch 尺寸来源 = 本 pass 自己写的 accum（不是 signal：signal 由上一条 pass 写，
-		// precheckComputeOutputs 的"sizeFrom 必须命中本 pass 的 storageImageWrite 输出"拒它）。
-		// ⚠ 本 pass 有**两条** storageImageWrite 输出（accum + accum2，同 extent），precheck
-		// 只要求 sizeFrom 命中其一。
-		.compute = RgComputeDesc{
-			.workgroup = {8u, 8u, 1u},  // 与 rtgi_temporal.comp.slang 的 [numthreads(8,8,1)] 一致
-			.sizeFrom = std::string{kRtgiAccumName},
-		},
-		.outputs = {
-			RgPassAttachment{.attachment = std::string{kRtgiAccumName},
-				.usage = RgUsage::storageImageWrite},
-			// 去噪第一刀：二阶矩与一阶矩同一条递推（同一个 α），一个 pass 一次 dispatch 写完
-			// 两张——拆成两条 pass 要多一次全图 barrier，而它们连"哪些像素有效"的判断都共享。
-			RgPassAttachment{.attachment = std::string{kRtgiAccum2Name},
-				.usage = RgUsage::storageImageWrite}},
-		// 输入序 = barrier 发射序：depth（geometry 刚写）、signal（上游刚写）、hist / hist2
-		// （跨帧历史排最后，逐字照 taa plan 那条；两枚同生同死，相邻排一起）。
-		// 🔴 signal 的**名字**由 `signalName` 单点决定（门关 = `rtgi_signal` 逐字不变；门开 =
-		// `rtgi_signal_nee`）。这条边是「temporal 到底吃不吃 A 格那一项」的唯一开关，别在节点体里
-		// 再判一次（两处各判 = 一边换了一边没换 = NEE 白付或双计）。
-		.inputs = {
-			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
-				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
-			RgPassAttachment{.attachment = signalName,
-				.usage = RgUsage::sampleRead},
-			RgPassAttachment{.attachment = std::string{kRtgiHistName},
-				.usage = RgUsage::sampleRead},
-			RgPassAttachment{.attachment = std::string{kRtgiHist2Name},
-				.usage = RgUsage::sampleRead}}});
-
-	// ── pass 三：探针先验（history-fix 后半，§6 刀 6）──
-	// 读 temporal 本帧刚写的 accum / accum2 + geometry 的 depth / normal + 世界空间探针场
-	// （9 张 SH9 3D 图，binding 36..45 由 rtgi_volume_field 声明），对**历史长度低**的像素用
-	// 探针 E→L 补初值，其余逐字节拷贝；写 fixed / fixed2（à-trous 与帧末 commit 的源）。
-	// 插在 temporal 之后、à-trous 之前：顺序反了 = 「读前置」编译期拒。
-	// 🔴 下标 = `temporalIdx + 1`（temporal 刚插在它前面），不是写死的 `lightIdx + 2`——生产段条数
-	// 随门 `rtgi.sky_nee` 变，写死的数会在门开时把 history_fix 插到 temporal **前面**。
-	desc.passes.insert(desc.passes.begin() + static_cast<long>(temporalIdx) + 1, RgPassDesc{
-		.name = std::string{kRtgiHistoryFixPassName}, .kind = RgPassKind::compute,
-		.state = std::string{kRtgiHistoryFixPassName},
-		// sizeFrom = 自己的一阶矩输出（precheck 只要求命中一条 storageImageWrite）。
-		.compute = RgComputeDesc{
-			.workgroup = {8u, 8u, 1u},  // 与 rtgi_history_fix.comp.slang 的 [numthreads(8,8,1)] 一致
-			.sizeFrom = std::string{kRtgiFixedName},
-		},
-		.outputs = {
-			RgPassAttachment{.attachment = std::string{kRtgiFixedName},
-				.usage = RgUsage::storageImageWrite},
-			RgPassAttachment{.attachment = std::string{kRtgiFixed2Name},
-				.usage = RgUsage::storageImageWrite}},
-		// 输入序 = barrier 发射序：depth（geometry）、normal（geometry）、accum / accum2
-		// （temporal 刚写）。探针场的 9 张 3D 图不在图附件里（它们由烘焙持有的一次性资源），
-		// 不产生图边。
-		.inputs = {
-			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
-				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
-			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
-				.usage = RgUsage::sampleRead},
-			RgPassAttachment{.attachment = std::string{kRtgiAccumName},
-				.usage = RgUsage::sampleRead},
-			RgPassAttachment{.attachment = std::string{kRtgiAccum2Name},
-				.usage = RgUsage::sampleRead}}});
-
-	return temporalIdx + 2;
+	// 🔴 生产段 = ReSTIR（第 2 段起）：temporal 的**四张**输出 → 四张 hist；spatial 门开时改提交
+	// spatial 的四张（`restirCommits(spatial)`）—— 下一帧 temporal 读到的就是上一帧最终的
+	// spatial reservoir，这是标准 ST-ReSTIR 的跨帧累积。四张 `history = true` 的附件必须本帧
+	// 有人写，否则编译期⑤当场拒（响亮，不是静默）；反过来，附件不存在时这里再 push blit 就是
+	// 引用未知附件，compile 也当场拒。
+	// 🔴 配对关系由 `RgHistoryCommit` 这个**三元组**表达（pass 名 + 源 + 目的住同一个元素），
+	// 而不是三份平行列表按下标对齐 —— 错位不会崩、不会报错，只会让"normal/M"读到上一帧的
+	// "radiance/age"，那是一整类不报错的垃圾。第 2.5 段从 4 条涨到 7 条之后这条更要紧。
+	appendCommitBlits(desc, restirCommits(spatial));
+	// ── NRD 尾自己的历史提交（门 `rtgi.nrd_shape`；表 = `kRtgiNrdCommits`）──
+	// 🔴 它们**不在** `restirCommits()` 那张表里，是刻意的：那张表按 `spatial` 换源、七条同生
+	// 同死（都是 ReSTIR reservoir 面），而这几条由**另一枚门** `rtgi.nrd_shape` 决定、源是
+	// 去噪尾的 accum。并进那张表 = 「spatial 换档」与「nrd 开关」两件不相干的事共用一个判点，
+	// 而 nrd 尾的 accum 在 spatial 换档时**不该**跟着换。
+	// 🔴 排在 restir 那七条**之后**：本帧对两张 accum 的读（à-trous 三轮读 accum）此时都已
+	// 声明完，提交走的是图末那条「所有读先于写」的通用纪律。
+	// 由 `appendRtgiNrdCommits` 内部的一张 `RgHistoryCommit` 三元组表发出——"commit 把 accum2
+	// 提交进 hist" 这种错位在类型上表达不出来（先例 = `kRestirCommits`），本处因此只留一个调用
+	// 而不写多段字面量。
+	if (nrdTail)
+		appendRtgiNrdCommits(desc);
 }
 
 /**
@@ -549,7 +374,7 @@ size_t insertRtgiLegacyPasses(RgGraphDesc& desc, size_t lightIdx, const std::str
  * （历史错位 / 邻域图案写反 / Jacobian 与重加权只做一个）与 init 或 resolve 的都不重叠。
  *
  * 输入序 = barrier 发射序：depth、normal（geometry 刚写）→ init 的四张（本帧刚写）→
- * **四张历史排最后**（跨帧读，逐字照 taa plan / `insertRtgiLegacyPasses` 那条）。
+ * **四张历史排最后**（跨帧读，逐字照 taa plan 那条）。
  * @param lightIdx 锚点下标；本函数假定 init 已占住 `lightIdx`
  */
 void insertRestirTemporalPass(RgGraphDesc& desc, size_t lightIdx, const std::string& depthName) {
@@ -715,8 +540,7 @@ RgPassDesc restirResolvePassDesc(const std::string& depthName, bool spatial,
 		//   的堆槽 —— 图边与描述符是两条独立的路，各写一份迟早漂（本仓实测过只改一边的静默错，
 		//   理由写在 `restirResolveImageNames` 上）。判据 = tests/test_render_graph.cppm 的
 		//   正反双向（读该读的四张 + **不读**另一批四张），两档门各测一遍。
-		// ⚠ 第 5 刀起本 pass **要读** gbuffer_normal：天空亮格的 NEE 项要 cosθ（门
-		//   `rtgi.sky_nee`）。🔴 这条边**不按门分叉** —— 节点体 `RtgiRestirResolve` 恒绑
+		// ⚠ 第 5 刀起本 pass **要读** gbuffer_normal：天空亮格的 NEE 项要 cosθ（生产段自带）。🔴 这条边**不按门分叉** —— 节点体 `RtgiRestirResolve` 恒绑
 		//   g_normal/g_tlas/sceneHeader，图边也恒在。两边同进同退，否则就是本仓实测过的那条
 		//   "图边指 A 而描述符指 B"的静默错（那条注释就在下面两行之上，不重述）。
 		//   门关时的代价 = 一条 sampleRead barrier，而 gbuffer_normal 本来就被 à-trous 与
@@ -762,20 +586,19 @@ RgPassDesc restirResolvePassDesc(const std::string& depthName, bool spatial,
 }
 
 /**
- * **实验臂**（门 `rtgi.restir`）的生产段：`restir_init` → `restir_temporal` → `restir_resolve`，
- * 三条 pass。
+ * 生产段（唯一一条）：`restir_init` → `restir_temporal` →（门开：`restir_spatial`）→
+ * `restir_resolve`。
  *
- * 位置与对照臂**同相位**（依次插在 light 之前），差别全在接的附件。
- * 🔴 它替换掉的是对照臂的**整条生产段**（trace / [skynee] / temporal / history_fix），
- * 而 `rtgi_fixed` / `rtgi_fixed2` 由 `restir_resolve` 写 ⟹ 去噪尾与消费者零改动，
+ * 位置 = 依次插在 light 之前。
+ * 🔴 `rtgi_fixed` / `rtgi_fixed2` 由 `restir_resolve` 写 ⟹ 去噪尾与消费者与生产段解耦，
  * 这正是本段读数能归因到「reservoir 数学」一件事上的前提。
  * 第 2 段起中间多一条 temporal ⟹ **返回值从 `lightIdx + 2` 变成 `+ 3`**：去噪段的插入基准
- * 由本函数给出（写死的数会随生产段条数漂，那条教训原文在 `insertRtgiLegacyPasses`）。
+ * 由本函数给出（写死的数会随生产段条数漂，那条教训见 `appendRtgiDenoiseTail` 的 `denoiseIdx`）。
  *
- * @param desc      图声明（原地插入三条 pass）
- * @param lightIdx  锚点 pass 下标（三条依次插在 lightIdx / +1 / +2）
+ * @param desc      图声明（原地插入 pass）
+ * @param lightIdx  锚点 pass 下标（依次插在 lightIdx / +1 / +2 [ / +3 ]）
  * @param depthName   按角色反查到的 depth 附件名
- * @param spatial     门 `rtgi.restir_spatial`（决定 temporal 是否进图）
+ * @param spatial     门 `rtgi.restir_spatial`（决定 spatial 那条 pass 是否进图）
  * @param hitDistName 尾在时的命中距离附件名（P1 真 hitDist）；空 = 不挂那条输出边。
  *        🔴 取值只准来自 `render_graph_model.cppm::rtgiHitDistName(nrdTail)`，装配层给 resolve 节点体的
  *        push 位 `outHitDist` 吃的是**同一个函数**：两边各判一次就是「图边指 A 而描述符指 B」
@@ -875,51 +698,35 @@ size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string&
  *     本模块头部「认角色不认名字」纪律），与 ssr/velocity/taa 同款；
  *  ③ 插入用 `begin() + lightIdx`，**不**改任何既有 pass 的**色**输入（只给消费者**追加**
  *     一条 GI 输入，见下面那段）；
- *  ④ 时域那两附件 + 两 pass 照 taa plan 的**提交形态**（`taa_out` + `taa_hist` +
- *     `taa_commit`）而不是乒乓——"乒乓编不过"的确切机制 → `kRtgiAccumName` 那族常量的声明处
- *     注释；去噪第一刀的二阶矩（accum2/hist2/commit2）逐字复制该形态，两对并列。
+ *  ④ 历史提交照 taa plan 的**提交形态**（`taa_out` + `taa_hist` + `taa_commit`）而不是乒乓
+ *     ——"乒乓编不过"的确切机制 → `kRtgiNrdHistName` 那族常量的声明处注释。
  *
- * 🔴 输入序 = barrier 发射序：trace 侧 depth 在前、gbuffer_normal 在后；temporal 侧 depth、
- * signal、hist、hist2（历史**排最后**，逐字照 taa pass 那条）；à-trous 侧 depth、normal、
- * accum、accum2、prev。各 pass 读的都是 geometry/temporal/上一轮刚写的内容，声明是**幂等**的
+ * 🔴 输入序 = barrier 发射序：生产段 depth 在前、gbuffer_normal 在后；à-trous 侧 depth、
+ * normal、m1、m2、prev。各 pass 读的都是 geometry/上游刚写的内容，声明是**幂等**的
  * （不改变最终布局，只保证「本 pass 采样时布局已转换」这条保证来自图声明而不是「没人中途写它」
  * 的巧合——ssr_trace 那条延迟引信同因）。
  *
- * ## 本函数现在只做「两条臂共享的四步」，生产段交给两个 insert helper
+ * ## 本函数做四步共享装配 + 一条生产段
  *
  *  ① 找锚点（deferred 光照 pass）② 查 G-buffer 契约表 ③ 按角色反查 depth ④ 装附件。
- *  之后按 `restir` 二选一：`insertRtgiLegacyPasses`（四条）或 `insertRestirPasses`（两条），
- *  两者各自返回去噪尾的插入基准；去噪尾 `appendRtgiDenoiseTail` 两条臂共享（它自己按 `restir`
- *  决定发不发帧末那两条 commit blit）。
+ *  之后 `insertRestirPasses`（唯一生产段，门 `rtgi.realtime` 已由调用方保证）返回去噪尾的
+ *  插入基准，交给 `appendRtgiDenoiseTail`。
  *
- * ## 门 `rtgi.sky_nee`（天空亮格显式采样，**只在对照臂内部**）只动**两处**
- *
- *  ① 生产段多插一条 `rtgi_skynee`（trace 之后、temporal 之前）+ 多落一张 `rtgi_signal_nee`；
- *  ② `rtgi_temporal` 的 `g_signal` 输入边从 `rtgi_signal` 换成 `rtgi_signal_nee`。
- * 其余（history_fix / à-trous ×3 / upsample / 消费者边 / 帧末两条 commit）**一个字不改**——这正是
- * A/B 读数可归因的前提：换的只有「本帧 L 里有没有那一格天空的显式贡献」，时域/空间滤波/上采样/
- * 消费者四处逐字同图。
- * @param skyNee 门 `rtgi.sky_nee`（由 `planRtgiTrace` 从 plan 输入透传；装饰器本体**不读配置**
- *               ——第二个读配置的地方 = 两条路径可以各自认为该自己上）
- * @param restir 门 `rtgi.restir`（ReSTIR GI 第 1 段，同样由调用方透传）。开 = 生产段换成
- *               `restir_init → restir_resolve` 两条，**且** `skyNee` 被忽略（两条臂互斥，
- *               判点在 `computeFeatureActivation`；本函数不重复判，但也不依赖它没漏判 ——
- *               见下面 `if (restir)` 那条分支根本不读 skyNee）。
- * @param nrdShape 门 `rtgi.nrd_shape`（**NRD 形状去噪尾**，同样由调用方透传）。只在 `restir`
- *               为真时生效（`restir && nrdShape` 的合取各在附件申报与去噪尾里折一次，两处同形）：
- *               开 = 三轮 à-trous 之前插 pack + temporal、之后插 unpack，并把 `g_m1` / upsample
- *               的 `g_diffuse` 换读那两张新图，帧末补一条 `rtgi_nrd_commit`；关 = 去噪尾**逐字**
- *               保持原样（对照臂那条调用把实参写死 false，见函数体末尾那条 🔴）。蕴含判据
- *               （`nrd_shape` 而 `restir` 关 = 拒启动）在 `computeFeatureActivation`。
- *               🔴 第二刀起本门**不再**是「换图不换数值」：temporal 有跨帧状态，门开的画面与门关
- *               **不**逐位相同（那条锚随 pack 换成四张输出而失效，判据改走统计读数
+ * @param spatial 门 `rtgi.restir_spatial`（由 `planRtgiTrace` 从 plan 输入透传；装饰器本体
+ *               **不读配置**）。开 = 生产段多插一条 `restir_spatial`、resolve 的四张输入改指
+ *               spatial 输出、帧末提交换源。
+ * @param nrdShape 门 `rtgi.nrd_shape`（**NRD 形状去噪尾**，同样由调用方透传）。
+ *               开 = 三轮 à-trous 之前插 pack + temporal、之后插 unpack，并把 `g_m1` /
+ *               `g_m2` / upsample 的 `g_diffuse` 换读那几张新图；关 = 去噪尾**门关档**
+ *               逐字保持原样。蕴含判据（`nrd_shape` 而 `rtgi.realtime` 关 = 拒启动）在
+ *               `computeFeatureActivation`。
+ *               🔴 本门**不再是**「换图不换数值」：temporal 有跨帧状态，门开的画面与门关
+ *               **不**逐位相同（判据走统计读数
  *               → `shaders/rtgi_nrd_temporal.comp.slang` 文件头「确定性」那节）。
  * @param nrdSplitTail 门 `rtgi.nrd_split_tail`（P2a 自研尾分通道档，契约全文 → 主接口声明处）。
- *               只在 `restir` 分支被读，且与 `nrdShape` 折成 `splitTailArm`
- *               一次（折点与本文件那条 🔴）；对照臂那条调用**根本不传**（默认 false）。
+ *               与 `nrdShape` 折成 `splitTailArm` 一次（折点与本文件那条 🔴）。
  */
-bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spatial,
-	bool nrdShape, bool nrdSplitTail) {
+bool decorateRtgiTracePass(RgGraphDesc& desc, bool spatial, bool nrdShape, bool nrdSplitTail) {
 	// 跳过条件 1 = 锚点未命中：图里没有 deferred 光照 pass（kind + state 两条一起判，判据本体
 	// = `rgDeferredLightIndex`；与 `graphHasDeferredLight` 编译图侧的判据同轴——这里是 desc 侧，
 	// 那边是编译产物侧）。
@@ -941,42 +748,21 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 	// 幂等追加：DI 形状源可能在同一张 desc 上后跑（它复制的是 trace 已落图的 desc）。
 	appendAccelerationStructureAttachment(desc, kSceneTlasResourceName);
 
-	// 全部附件的申报（规格/分工的逐条理由住在 helper 与常量族注释里；门开的 signal_nee 在这一份里）。
-	// 🔴 P2a 的分通道档合取在这里折**一次**（四个裸 bool 只在这里同时在手上），同真同退的两件
+	// 全部附件的申报（规格/分工的逐条理由住在 helper 与常量族注释里）。
+	// 🔴 P2a 的分通道档合取在这里折**一次**（三个裸 bool 只在这里同时在手上），同真同退的两件
 	//   事 = 附件申报（下面那行的末实参）与 resolve 的第三条输出边（`insertRestirPasses`）。
 	//   判据本体 = `rtgiFixedVarianceName`（本文件与节点体共用它的返回值）。
-	const bool splitTailArm = restir && nrdShape && nrdSplitTail;
-	appendRtgiAttachments(desc, skyNee, restir, spatial, nrdShape, splitTailArm);
+	const bool splitTailArm = nrdShape && nrdSplitTail;
+	appendRtgiAttachments(desc, spatial, nrdShape, splitTailArm);
 
-	// ── 实验臂：两条 pass 接完就走，生产段的对照臂那三条一条都不插 ──
-	// 🔴 早退而不是把 `if (restir)` 塞进下面每一段：对照臂的四段（trace / skynee / temporal /
-	// history_fix）里任何一段被 restir 分支污染，都会让"门关逐位不变"这条出厂锚失去
-	// **构造性**保证（变成"靠每个分支都写对了"）。两条臂在插 pass 这一步就是分开的两段代码，
-	// 只有附件申报与去噪尾是共享的 —— 那两处各自按 bool 选内容。
-	if (restir) {
-		// 🔴 尾那个合取在这里折**一次**并喂给生产段（P1 的 hitdist 输出边由它决定）：
-		//   `insertRestirPasses`（本行）、本文件的 `appendRtgiDenoiseTail`、attach 文件里的
-		//   `appendRtgiAttachments` 三处都吃 `restir && nrdShape`，而本函数走到这里 `restir` 已为真，
-		//   所以这里传的是 `nrdShape`（装配层给节点体的 push 位吃同一个 `rtgiHitDistName`）。
-		appendRtgiDenoiseTail(desc,
-			insertRestirPasses(desc, *lightIdx, depthName, spatial, rtgiHitDistName(nrdShape),
-				rtgiFixedVarianceName(splitTailArm)),
-			depthName, /*restir=*/true, spatial, nrdShape, splitTailArm);
-		// 生产段已插好：给真读 g_tlas 的 pass 补 asRead 声明边（表与理由 → appendSceneTlasReads）。
-		appendSceneTlasReads(desc);
-		return true;
-	}
-
-	// ── 对照臂：生产段四条 pass（trace / [skynee] / temporal / history_fix）──
-	// 插入本体在 `insertRtgiLegacyPasses`（与实验臂的 `insertRestirPasses` 是同一条边界的两半）。
-	// 它返回去噪尾的插入基准 = 生产段最后一条之后（条数随门 `rtgi.sky_nee` 变，只有插它的那处知道）。
-	// 🔴 最后一个实参**写死 false**（不是 `nrdShape`）：本门蕴含 `restir`，走到这里 `restir` 必假，
-	// 于是 `nrdShape` 为真只可能是「配置错而判点漏了」。写死 false = 那种漏判最多让 NRD 尾
-	// 不在对照臂图里（与出厂逐位同），而不是在一条没有 pack 读者的链上插两条 pass。
-	appendRtgiDenoiseTail(desc, insertRtgiLegacyPasses(desc, *lightIdx, depthName, skyNee),
-		depthName, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false,
-		/*splitTail=*/false);
-	// 同实验臂：生产段已插好，补 asRead 声明边（对照臂的读者 = trace + 门开时的 skynee）。
+	// 🔴 尾那个合取在这里折**一次**并喂给生产段（P1 的 hitdist 输出边由它决定）：
+	//   `insertRestirPasses`（本行）、本文件的 `appendRtgiDenoiseTail`、attach 文件里的
+	//   `appendRtgiAttachments` 三处都吃 `nrdShape`（生产段唯一，不再有臂的二选一）。
+	appendRtgiDenoiseTail(desc,
+		insertRestirPasses(desc, *lightIdx, depthName, spatial, rtgiHitDistName(nrdShape),
+			rtgiFixedVarianceName(splitTailArm)),
+		depthName, spatial, nrdShape, splitTailArm);
+	// 生产段已插好：给真读 g_tlas 的 pass 补 asRead 声明边（表与理由 → appendSceneTlasReads）。
 	appendSceneTlasReads(desc);
 	return true;
 }

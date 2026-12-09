@@ -213,7 +213,6 @@ void testKeyValidation(Checker& c)
         std::filesystem::remove_all(nrdTmpN1, ec);
         ProfileOpts n0;
         n0.deliveryConfigDir = projectRoot() + "/configs";
-        n0.overrideRtgiRestir = true;
         n0.overrideRtgiNrdShapeOff = true;
         n0.overrideRtgiNrdSplitTailOff = true;
         makeProfile(nrdTmpN0, n0);

@@ -257,15 +257,6 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // 动态状态，它的 state 名**不是** RenderState 名，而是 **ComputeRegistry 的条目名**
 // （compute_registry.cppm）——两张表语义不同轴，合并才是错。
 //
-// 本表先登记 `rtgi_trace`（docs/rtgi_realtime_plan.md §3 的实时链 trace pass）：它的 shader
-// 与 ComputeEntry 随**下一刀**落地，在那之前任何图用它都会在执行器构造期被拒（缺条目 =
-// throw，消息点名 state）。表先于实现存在是有意的：词表回答「这一档将来认什么名」，
-// 条目在场与否由注册表在构造期回答。
-//
-// `rtgi_temporal` = 同一条链的**时域累积** pass（§6 刀 4 前半，与 trace 同批登记进注册表）。
-// 它的 state 名同样走这张表而**不是** StateKit 那张：它没有图形动态状态，条目名 =
-// `ComputeRegistry` 的键（分表理由逐字同上，两条 state 不改变这条判据）。
-//
 // `rtgi_atrous0/1/2` = 去噪第一刀（§6 刀 5 后半）的**三轮 à-trous 空间滤波**：一份 SPV、三条
 // pass、三个注册表条目（step 1/2/4 与输入输出接线住在节点体的 round 参数里，不占 state 名）。
 // 三条各自登记的理由 = 「图里有 pass 而表里无条目 = 执行器构造期 throw 点名 state」这条核对
@@ -274,36 +265,26 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // `rtgi_upsample` = 全分辨率联合双边上采样（§6 刀 7）：一条 pass 一个条目，消费者 binding 52
 // 从本刀起指它写的 `rtgi_diffuse_full`。登记理由同上（按名查、缺条目 = 构造期 throw）。
 //
-// `rtgi_history_fix` = 探针先验（§6 刀 6 后半）：一条 pass 一个条目，读 accum/accum2 + 探针场
-// 写 fixed/fixed2。登记理由同上。
-//
-// ── 天空亮格显式采样（门 `rtgi.sky_nee`）一条 ──
-// `rtgi_skynee` = 实时链生产段的第四条 pass（插在 trace 之后、temporal 之前）：读 trace 的本帧 L +
-// depth/normal，对启动期挑出的那一格天空发一根确定性阴影射线。登记理由与上面 rtgi 那族逐字相同
-// （按名查、缺条目 = 执行器构造期 throw 点名 state）；它**只在门开时**才在图里，而词表是编译期
-// 常量表——门关时图里没有这条 pass，多登记一个名字不被任何人查（不构成行为差异）。
-//
-// ── ReSTIR GI 第 1 段（门 `rtgi.restir`）两条 ──
-// `restir_init` / `restir_resolve` = 实验臂的生产段两条（替换掉 trace / skynee / temporal /
-// history_fix 那三条）：前者建初始 reservoir（K=4 候选 → Make/Combine/Finalize），后者做
+// ── ReSTIR GI 生产段（门 `rtgi.realtime`）──
+// `restir_init` / `restir_resolve` = 生产段的初始采样与 final shading：前者建初始 reservoir（K=4 候选 → Make/Combine/Finalize），后者做
 // final shading 写既有的 fixed/fixed2。登记理由与上面逐字相同（按名查、缺条目 = 执行器构造期
 // throw 点名 state）；同样**只在门开时**才在图里，门关时这两个名字不被任何人查。
 // 🔴 两条各自登记（不并成一条 state）：与 à-trous 那三条同一条判据——「图里有 pass 而表里无
 // 条目」这条核对按名查，两条 pass 共用一个名就绕过了它。
 //
-// ── ReSTIR GI 第 2 / 3 段（同一扇门 `rtgi.restir`）各加一条 ──
-// `restir_spatial` = 实验臂生产段第 3 段那条（同帧空间重采样：3×3 邻居 → 表面匹配 →
+// ── ReSTIR GI 第 2 / 3 段（同一扇门 `rtgi.realtime`）各加一条 ──
+// `restir_spatial` = 生产段第 3 段那条（同帧空间重采样：3×3 邻居 → 表面匹配 →
 // Jacobian → target 现算 → Combine → basic bias correction）。它**没有跨帧状态**，
 // 所以不新增 commit blit；也正因如此，它的存在与否不改变"历史从 temporal 提交"那条契约。
-// `restir_temporal` = 实验臂生产段的第二条（标准 temporal resampling：重投影 → 圆盘候选表面匹配
+// `restir_temporal` = 生产段的第二条（标准 temporal resampling：重投影 → 圆盘候选表面匹配
 // → Jacobian → target PDF 重加权 → 可见性 → Combine → basic bias correction）。登记理由逐字同
 // 上面那两条；它同样**只在门开时**才在图里。
-// ── NRD 形状去噪尾（门 `rtgi.nrd_shape`，蕴含 `rtgi.restir`）三条 ──
+// ── NRD 形状去噪尾（门 `rtgi.nrd_shape`，蕴含 `rtgi.realtime`）三条 ──
 // `rtgi_nrd_pack` = 三轮 à-trous **之前**那条入口 pass：读 `rtgi_fixed` + 三张全分辨率
 // G-buffer，写**四张**半分辨率图（radiance / guides0 / guides1 / motion）。
 // `rtgi_nrd_temporal`（第二刀新增）= 紧跟 pack 那条**时域累积**：读 pack 的四张 + `rtgi_nrd_hist`，
 // 写 `rtgi_nrd_accum`（à-trous 的 `g_m1` 从本刀起读它）。它是本尾**唯一**有跨帧状态的一环，
-// 帧末那条 `rtgi_nrd_commit` 是 **blit** 档，不进本表（逐字同 `rtgi_commit`）。
+// 帧末那条 `rtgi_nrd_commit` 是 **blit** 档，不进本表（逐字同 taa_commit）。
 // `rtgi_nrd_unpack` = atrous2 之后把 rtgi_diffuse 逐字节抄成 rtgi_nrd_diffuse 的**出口** pass。
 // 登记理由与上面 rtgi 那族逐字相同（按名查、缺条目 = 执行器构造期 throw 点名 state）；同样
 // **只在门开时**才在图里，门关时这三个名字不被任何人查。
@@ -323,9 +304,8 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // `meshlet_cull` 是**图首** buffer-only compute pass（dispatch=bodyOwned，组数由节点体按 nItems
 // 决定）。登记理由与 RTGI 那族逐字相同：图里有 pass 而表里无条目 = 执行器构造期 throw 点名
 // state；它只在 meshlet.cull 开且剔除服务有项时在图里，门关时这个名字不被任何人查。
-export inline constexpr std::array<std::string_view, 20> kComputePassStates{{
-	"rtgi_trace", "rtgi_temporal", "rtgi_history_fix", "rtgi_atrous0", "rtgi_atrous1",
-	"rtgi_atrous2", "rtgi_upsample", "rtgi_skynee",
+export inline constexpr std::array<std::string_view, 16> kComputePassStates{{
+	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_nrd_pack", "rtgi_nrd_temporal", "rtgi_nrd_unpack",
 	"rtgi_di_initial", "rtgi_di_temporal",

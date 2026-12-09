@@ -37,10 +37,6 @@ return {
     -- 而引擎明确拒绝 reference 单独开——"GT 嵌套在主门内"，所以两枚一起开。
     -- ⚠ 这会让启动期跑 GI 网格烘焙；仪器**只消费** `rt_gt_sky_cells*`，GI 产物不参与判据。
     rtgi = {
-        -- 2026-11-22：62b22322 把 restir/nrd_shape/nrd_split_tail 翻成出厂 true，而本靶
-        -- 图里没有实时链（restir 蕴含 realtime，默认 false）⟹ 不钉就启动即失败。三枚
-        -- 显式关回翻转前的值 = 本目录自己的选择，不改交付默认（同 proc_scene/proc_physics）。
-        restir = false,
         nrd_shape = false,
         nrd_split_tail = false,
         enabled = true,

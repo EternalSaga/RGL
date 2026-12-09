@@ -225,9 +225,9 @@ public:
 	 * @param spatial   门 `rtgi.restir_spatial`：四张 reservoir 输入取
 	 *                  `restirResolveImageNames(spatial)` 的哪一批。与图侧输入边同一个函数。
 	 * @param skyNee    天空亮格划分的**启动期判定结果**（`RtgiTraceSlots::skyNee` 的副本）。
-	 *        ⚠ 第 6 刀起它的启起点是 `rtgi.sky_nee || rtgi.restir`（本臂传的是 `slots.skyNee`，
-	 *        与 `RtgiRestirInit` 换绑 B-only 表读的是同一个 struct）—— 它**不是**"门 `rtgi.sky_nee`
-	 *        开没开"，而是"这次划分算不算、算出来是哪一格"。判据说"无集中亮源"时 enabled=false。
+	 *        ⚠ 它的启起点 = 动态 GI 门（本臂传的是 `slots.skyNee`，与 `RtgiRestirInit` 换绑
+	 *        B-only 表读的是同一个 struct）—— 它**不是**某枚独立开关，而是"这次划分算不算、
+	 *        算出来是哪一格"。判据说"无集中亮源"时 enabled=false。
 	 *        🔴 它必须与 `RtgiRestirInit` 换绑 B-only 表用的是**同一个 struct**：本类加 A 格的
 	 *        光，init 少算 A 格，两边不同源就是双计（都补）或漏计（都不补），症状是整体偏亮/
 	 *        偏暗一个与内容成比例的常数，而画面照动、VVL 照静默。判据不在本模块算，也不在这里

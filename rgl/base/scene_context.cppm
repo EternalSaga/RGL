@@ -1190,12 +1190,11 @@ export struct RtgiGridTuning {
 	/// 每帧经 `fillRtgiParams` 写 scene data `finalParams.x`，
 	/// 读取面唯一 = `rtgi.slang::readRtgiFinalBrdf`。
 	///
-	/// 为什么是**图事实** `rtgiTraceDecorated && rtgi.restir` 而不是配置意图 `rtgi.restir`：
+	/// 为什么是**图事实** `rtgiTraceDecorated` 而不是配置意图 `rtgi.realtime`：
 	/// 与上面 `realtimeConsume` 逐字同一条理由 —— 门开而装饰没落图 = shader 按出射口径去消费
 	/// 一张没人写的图（门关 fallback 的 1×1），GI 无声变黑。
-	/// 为什么**两枚**都要：`realtimeConsume` 单独为真时跑的是**对照臂**（trace + temporal +
-	/// history_fix），那条链写的仍是入射 L（消费者要乘 π 与 albedo），此时本位必须为 0。
-	/// 也就是说本位与 `realtimeConsume` 不是同一个数，它是它的一个**严格子集**。
+	/// 2026-12-08 legacy 臂退役后 ReSTIR 是唯一生产段：图里有它 ⟺ 本位为真
+	/// （与 `realtimeConsume` 同值，因为不再有写入射 L 的第二条链）。
 	/// 生产者 = main:impl（在 `graphResult` 可用之后、渲染循环之前一次性写）。
 	bool restirFinalBrdf = false;
 	/// ReSTIR **DI 点光源直出**可消费（= **图事实** `rtgiDiDecorated`：四条 DI pass 真的落图了）。

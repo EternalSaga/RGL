@@ -98,11 +98,10 @@ TEST_CASE("rtgi.di 键：显式 true 生效，且不蕴含 restir / nrd_shape") 
 	auto r = loadRuntimeConfig(f.pathStr());
 	REQUIRE(r.has_value());
 	CHECK(r->rtgiDi == true);
-	// 独立门：开 DI 不能把别的门一起带开（M4 的红点）。2026-11-19 起 restir/nrd_shape
+	// 独立门：开 DI 不能把别的门一起带开（M4 的红点）。2026-11-19 起 nrd_shape
 	// 出厂默认已是 true，所以这里与**空配置基线**比，不写死 false（写死 = 把"默认值"与
 	// "DI 键的副作用"两件事混成一件）。
 	const RuntimeConfig base{};
-	CHECK(r->rtgiRestir == base.rtgiRestir);
 	CHECK(r->rtgiNrdShape == base.rtgiNrdShape);
 	CHECK(r->rtgiNrdSplitTail == base.rtgiNrdSplitTail);
 }
@@ -231,11 +230,10 @@ TEST_CASE("rtgi.di 的非默认档：di_pairwise 默认 false、不蕴含 rtgi.d
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->rtgiDiPairwise == true);
-		// 🔴 键只选 mode，不把 DI 子系统门带开（restir/nrd_shape 的出厂默认 2026-11-19 起 = true，
+		// 🔴 键只选 mode，不把 DI 子系统门带开（nrd_shape 的出厂默认 2026-11-19 起 = true，
 		// 所以与空配置基线比，不写死 false）。
 		CHECK(r->rtgiDi == false);
 		const RuntimeConfig base{};
-		CHECK(r->rtgiRestir == base.rtgiRestir);
 		CHECK(r->rtgiNrdShape == base.rtgiNrdShape);
 	}
 	{
@@ -270,7 +268,6 @@ TEST_CASE("rtgi.di_raytraced 默认 false、只选 mode 不蕴含 rtgi.di；与 
 		CHECK(r->rtgiDi == false);  // 只选 mode
 		CHECK(r->rtgiDiPairwise == false);  // 互斥是装配层的启动判据，配置解析层各读各的
 		const RuntimeConfig base{};
-		CHECK(r->rtgiRestir == base.rtgiRestir);
 		CHECK(r->rtgiDynamicTlas == base.rtgiDynamicTlas);
 	}
 	{

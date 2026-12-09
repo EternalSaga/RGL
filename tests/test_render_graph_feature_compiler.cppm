@@ -61,11 +61,9 @@ RgCapability allCapabilities() {
 /** S3c：默认 RuntimeConfig 的 restir/nrd 门是开的，造「无 RTGI 图」要显式关成合法组合。 */
 RuntimeConfig baseRuntime() {
 	RuntimeConfig runtime;
-	runtime.rtgiRestir = false;
 	runtime.rtgiRestirSpatial = false;
 	runtime.rtgiNrdShape = false;
 	runtime.rtgiNrdSplitTail = false;
-	runtime.rtgiSkyNee = false;
 	return runtime;
 }
 
@@ -1554,16 +1552,16 @@ TEST_CASE("S2c 特性层：aa=fsr 收集 fsr_upscale，编译后 tonemap 前 dep
 // 组 5：S3c —— 非法选择拒绝 + 目录驱动的次序不变量
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("S3c compileFeatures：sky_nee 而 realtime 假 = 整份拒绝，base 不动") {
+TEST_CASE("S3c compileFeatures：nrd_shape 而 realtime 假 = 整份拒绝，base 不动") {
 	auto runtime = baseRuntime();
-	runtime.rtgiSkyNee = true;  // 唯一非法项：它蕴含 gi.realtime
+	runtime.rtgiNrdShape = true;  // 唯一非法项：它蕴含 gi.realtime
 	const auto fixture = makeFixture(runtime, ShadowConfig{});
 	const auto base = baseGraph();
 	const auto result = compileFeatures(base, fixture.catalog, fixture.state,
 		fixture.capability);
 	REQUIRE(result.refusal.refused());
 	CHECK(result.refusal.code == RgRefusalCode::missingFeature);
-	CHECK(result.refusal.feature == "rtgi.sky_nee");
+	CHECK(result.refusal.feature == "rtgi.nrd_shape");
 	CHECK(result.refusal.anchor == "gi.realtime");
 	CHECK(result.refusal.message.find("gi.realtime") != std::string::npos);
 	checkSameGraph(base, result.desc);

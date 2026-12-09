@@ -360,10 +360,7 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	trace.read.emplace_back("rtgi.surface_probes");  // 表面探针播种门（阶段 1，只播种不消费），键表必须有它
 	trace.read.emplace_back("rtgi.surface_probes_consume");  // 表面探针消费门（阶段 3），键表必须有它
 	trace.read.emplace_back("rtgi.realtime");  // 实时链 trace 门（compute pass 档第三刀），键表必须有它
-	trace.read.emplace_back("rtgi.history_fix");  // 探针先验门（history-fix 后半），键表必须有它
 	trace.read.emplace_back("rtgi.dynamic_tlas");  // 逐帧 refit TLAS 门（拍板 ⑥ 的一小步），键表必须有它
-	trace.read.emplace_back("rtgi.sky_nee");  // 天空亮格显式采样门（rtgi_skynee pass），键表必须有它
-	trace.read.emplace_back("rtgi.restir");
 	trace.read.emplace_back("rtgi.restir_candidates");  // ReSTIR GI 第 1 段门（restir_init + restir_resolve），键表必须有它
 	trace.read.emplace_back("rtgi.restir_spatial");  // ReSTIR 第 3 段门（restir_spatial pass），键表必须有它
 	trace.read.emplace_back("rtgi.restir_spatial_samples");  // spatial 邻居样本数（默认 2 = 规格 §5.2），键表必须有它
@@ -396,24 +393,12 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	// 表面探针消费门（阶段 3）：开 = GI 项改从表面探针查找求值。语义与"为什么 consume 无
 	// surface_probes = 启动期硬失败（不静默回落）"→ runtime_config.cppm `rtgiSurfaceProbesConsume` 声明处。
 	readBoolKey(rtgi, "surface_probes_consume", cfg.rtgiSurfaceProbesConsume);
-	// 实时链 trace 门（实时链 compute pass 档第三刀）：开 = 图里多一条 rtgi_trace 计算 pass 写
-	// rtgi_signal（**不接消费者**，本刀只量逐 pass GPU 毫秒）。语义与"为什么蕴含 rtgi.enabled
+	// 动态 GI 门：开 = ReSTIR 生产段 + 共享去噪尾落图。语义与"为什么蕴含 rtgi.enabled
 	// 且失败即抛、不静默回落"→ runtime_config.cppm `rtgiRealtime` 声明处。
 	readBoolKey(rtgi, "realtime", cfg.rtgiRealtime);
-	// 探针先验门（§6 刀 6 后半）：默认 true；A/B 对照臂写 false。语义 → runtime_config.cppm
-	// `rtgiHistoryFix` 声明处。
-	readBoolKey(rtgi, "history_fix", cfg.rtgiHistoryFix);
 	// 逐帧 refit TLAS 门（拍板 ⑥ 的一小步）：默认 false。语义与"为什么蕴含 enabled && realtime
 	// 且失败即抛、不静默回落"→ runtime_config.cppm `rtgiDynamicTlas` 声明处。
 	readBoolKey(rtgi, "dynamic_tlas", cfg.rtgiDynamicTlas);
-	// 天空亮格显式采样门：默认 false。语义与"为什么蕴含 realtime、且失败即抛不静默回落"→
-	// runtime_config.cppm `rtgiSkyNee` 声明处。判点在图侧 computeFeatureActivation。
-	readBoolKey(rtgi, "sky_nee", cfg.rtgiSkyNee);
-	// ReSTIR GI 第 1 段门：默认 false。语义与"为什么蕴含 realtime、且失败即抛不静默回落"→
-	// runtime_config.cppm `rtgiRestir` 声明处。判点在图侧
-	// computeFeatureActivation（与 sky_nee 同一条：装饰器不读配置，第二个读配置的地方 = 两条路径
-	// 可以各自认为该自己上）。
-	readBoolKey(rtgi, "restir", cfg.rtgiRestir);
 	// ReSTIR 初始候选数 K：默认 4。缺键/非整数 = 保持成员默认（逐字同上面 `rays_per_probe`
 	// 那条 inline `asUint32()` 形态，本文件没有通用的 readUintKey，不为一个键新造一份）。
 	// 🔴 这里**不校验合法域**（1..8 的权威判点在唯一消费点 `RtgiRestirInit`，配置层拦不住

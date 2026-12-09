@@ -81,11 +81,9 @@ RgCapability allCapabilities() {
  */
 RuntimeConfig legalBaseRuntime() {
 	RuntimeConfig runtime;
-	runtime.rtgiRestir = false;
 	runtime.rtgiRestirSpatial = false;
 	runtime.rtgiNrdShape = false;
 	runtime.rtgiNrdSplitTail = false;
-	runtime.rtgiSkyNee = false;
 	return runtime;
 }
 

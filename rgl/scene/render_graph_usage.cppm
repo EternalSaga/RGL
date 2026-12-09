@@ -103,7 +103,7 @@ export UsageInfo usageInfo(RgUsage u) {
 			return {std::nullopt, Stage::eAllGraphics, Acc::eShaderWrite};
 		// storageImage 两档（compute pass 档第一刀）：**有布局**（eGeneral = storage 读写 image
 		// 的唯一合法布局），与上面两档相反——它们作用在 image 上，而 image 侧的布局转换
-		// **本来就是图发的**（plan-only 红线只管 buffer/图外侧，docs/rtgi_realtime_plan.md
+		// **本来就是图发的**（plan-only 红线只管 buffer/图外侧，docs/rtgi_plan.md
 		// §3.5）。stage 只给 ComputeShader 不给 AllGraphics|Compute：这两档被 validatePassRef
 		// 限死只准 compute pass 声明，图形阶段到不了这里，给精确档而不是"看起来保险"的宽档
 		// （同 depthWrite 那条"最小覆盖"纪律）。

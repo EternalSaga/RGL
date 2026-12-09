@@ -5,8 +5,9 @@ import render_graph;        // clang 不给 partition 单元隐式 import 主接
 import :decorate_rtgi_nrd;  // appendRtgiNrdAttachments（NRD 形状尾那批附件的申报，本分区只在折点处调它）
 import rlstd;
 
-// 实时 RTGI 链的**附件申报**（两条臂各自独有的 + 共用的去噪尾那几张）。
-// 2026-11-16 本刀自 `render_graph:decorate_rtgi` 拆出。
+// 实时 RTGI 链的**附件申报**（ReSTIR 生产段 + 共用的去噪尾那几张）。
+// 2026-11-16 本刀自 `render_graph:decorate_rtgi` 拆出；2026-12-08 legacy 生产段退役后
+// 只剩 ReSTIR 一份申报。
 //
 // ## 为什么这是一条缝（拆的判据 = 职责边界，不是文件余量）
 //
@@ -32,8 +33,8 @@ import rlstd;
 // 绕的，是要找缝的（先例 = `:decorate_helpers` / `:decorate_rtgi` / `:decorate_di` /
 // `:decorate_rtgi_nrd` 四次同款，其中 `:decorate_di` 那次的触发理由就是"本文件 495/500 贴线"）。
 //
-// 🔴 **拆区那一步是纯搬移**：`appendRtgiLegacyAttachments` / `appendRestirAttachments` /
-//   `appendRtgiAttachments` 三个函数体与它们的全部注释逐字搬自 `:decorate_rtgi`，非注释行
+// 🔴 **拆区那一步是纯搬移**：`appendRestirAttachments` / `appendRtgiAttachments`
+//   函数体与它们的全部注释逐字搬自 `:decorate_rtgi`，非注释行
 //   多重集差 0（对账脚本与读数见本刀报告）。唯一的新增名字是 `appendRtgiAttachments` 的可见性
 //   ——它从"兄弟匿名命名空间"变成"同模块 namespace 作用域"（跨分区要能查到它），
 //   **没有** `export` ⟹ 不具链接名仍在模块内，主接口不 `export import` 本分区 ⟹ 模块公开面
@@ -43,61 +44,6 @@ namespace RGL {
 
 namespace {
 
-/**
- * **对照臂**（`restir = false`）独有的五张附件：signal / accum / hist / accum2 / hist2。
- * 逐字搬自本刀之前住在 `appendRtgiAttachments` 里的那五段，**规格一字未改**（改一个字就是拿
- * 对照臂的出厂锚给实验臂买单）。
- *
- * 只在 `!restir` 时调用。ReSTIR 臂里它们的写者（trace / temporal）与读者（temporal /
- * history_fix）都被替换掉了 ⟹ 留着 = 白分配五张半分辨率图 + 每帧两条无人读的 commit blit，
- * 而图的「附件从未被读」warning 会替我们响（响在 checks 里，不是响在验收上——所以本刀是
- * **不申报**，不是申报了忽略）。
- */
-void appendRtgiLegacyAttachments(RgGraphDesc& desc) {
-	desc.attachments.push_back(RgAttachmentDesc{
-		.name = std::string{kRtgiSignalName}, .kind = RgAttachmentKind::offscreen,
-		.format = std::string{kRtgiSignalFormat},
-		// 半分辨率跟随渲染网格（口径 = scaleRtExtent，与模块启动期 ensure 共用同一函数）。
-		.extentScale = kRtgiSignalScale,
-		// 🔴 compute 的 storage image 输出：不给这枚位，执行器装配出的图 usage 不含 STORAGE
-		// ⟹ storage view 非法（VVL 报 image usage 不含请求的位），而 `storageSlot()` 恒 nullopt
-		// = 模块烘不出 shader object。附件级校验（validateAttachmentStorageImage）同时要求
-		// kind=offscreen + 具名格式，两条本处都满足。
-		.storageImage = true});
-	// ── 时域那一档的两张附件（与 signal 同缩放、同格式）──
-	desc.attachments.push_back(RgAttachmentDesc{
-		.name = std::string{kRtgiAccumName}, .kind = RgAttachmentKind::offscreen,
-		.format = std::string{kRtgiSignalFormat},
-		.extentScale = kRtgiSignalScale,
-		// 与 signal 同档：temporal 以 storageImageWrite 写它（eGeneral），à-trous 与帧末 commit
-		// blit 分别以 SRO / Tsrc 读它。
-		.storageImage = true});
-	desc.attachments.push_back(RgAttachmentDesc{
-		.name = std::string{kRtgiHistName}, .kind = RgAttachmentKind::offscreen,
-		.format = std::string{kRtgiSignalFormat},
-		.extentScale = kRtgiSignalScale,
-		// 🔴 **history=true 而 storageImage=false**：本帧第一手读它的是 rtgi_temporal，读的是
-		// 上一帧留下的内容（读前置豁免 + 帧首 barrier 的 src 提到 AllCommands/MemoryWrite，
-		// 语义见 `RgAttachmentDesc::history`）；而「帧内必须至少有一个 pass 写它」那条编译期
-		// 校验由帧末 `rtgi_commit` 满足。它**不被任何 compute 写**（写者是 blit），所以不给
-		// storage 档——给了就是多要一个 STORAGE usage + 多一枚描述符，而启动期与逐帧两侧
-		// `checkSpec` 还要逐字对齐那份多出来的规格。
-		.history = true});
-	// ── 去噪第一刀：二阶矩两附件（格式换 rgba32_sfloat，理由 → kRtgiAccum2Name 那条 🔴；
-	//    其余形态与 accum/hist 逐字同型：同缩放、同 storage/history 分工）──
-	desc.attachments.push_back(RgAttachmentDesc{
-		.name = std::string{kRtgiAccum2Name}, .kind = RgAttachmentKind::offscreen,
-		.format = std::string{kRtgiMomentFormat},
-		.extentScale = kRtgiSignalScale,
-		// temporal 写（eGeneral），à-trous 三 pass 与帧末 commit2 blit 分别以 SRO / Tsrc 读。
-		.storageImage = true});
-	desc.attachments.push_back(RgAttachmentDesc{
-		.name = std::string{kRtgiHist2Name}, .kind = RgAttachmentKind::offscreen,
-		.format = std::string{kRtgiMomentFormat},
-		.extentScale = kRtgiSignalScale,
-		// 与 rtgi_hist 同一条纪律：只被采样、只被 blit（commit2）写，不给 storage 档。
-		.history = true});
-}
 
 /**
  * **实验臂**（门 `rtgi.restir`）独有的三张 reservoir 附件。三张**同规格**
@@ -165,7 +111,7 @@ void appendRestirAttachments(RgGraphDesc& desc, bool spatial) {
 	// AllCommands/MemoryWrite，语义 → `RgAttachmentDesc::history`）；而「帧内必须至少有一个
 	// pass 写它」那条编译期校验由帧末四条 `restir_commit*` blit 满足。它们**不被任何 compute 写**
 	// （写者是 blit），所以不给 storage 档——给了就是多要一个 STORAGE usage + 多一枚描述符，
-	// 而启动期与逐帧两侧 `checkSpec` 还要逐字对齐那份多出来的规格（逐字先例 = `kRtgiHistName`）。
+	// 而启动期与逐帧两侧 `checkSpec` 还要逐字对齐那份多出来的规格（逐字先例 = taa_hist）。
 	for (const auto name : kRestirHistImageNames)
 		desc.attachments.push_back(RgAttachmentDesc{
 			.name = std::string{name}, .kind = RgAttachmentKind::offscreen,
@@ -199,36 +145,22 @@ void appendRestirAttachments(RgGraphDesc& desc, bool spatial) {
  * VVL usage 红；pass 接线错 = 读前置拒 / 消费者采错图。前者今天全部逐字同构于常量族（规格
  * 三件套 extentScale/storageImage/history 各一条纪律），后者有表驱动的顺序判据。
  *
- * 两条臂的**共同**附件 = fixed / fixed2 / à-trous 三张 / diffuse_full（去噪尾，一字不改）；
- * 各自独有的部分交给上面两个 helper，本函数只决定装哪一份。
+ * 生产段附件（reservoir / history / surface）交给 `appendRestirAttachments`，本函数再接
+ * 去噪尾的 fixed / fixed2 / à-trous 三张 / diffuse_full（一字不改）。
  * @param desc 图声明（原地追加 attachments）
- * @param skyNee 门 `rtgi.sky_nee`（**对照臂内部**的分支）：开 = 多申报一张 `rtgi_signal_nee`
- *               （trace 的 L 加上天空亮格那一项的落点）。门关 = **这张附件不存在**，
- *               `rtgi_temporal` 的 signal 输入边仍指 `rtgi_signal` ⟹ 出厂锚逐位不变
- *               （结构性旁路，不是"落了但没人写"）。
- *               🔴 实验臂**不读**它：`restir_init` 自己沿半球追射线查天空表，没有"signal 的
- *               NEE 版本"这个中间量，所以两门同时开在图上是接不起来的 —— 那条互斥的判点在
- *               `planRtgiTrace`（本装饰器不读配置，plan 输入是第二个读门的地方 = 两条路径
- *               可以各自认为该自己上）。
- * @param restir 门 `rtgi.restir`：true = 装实验臂那三张 reservoir 附件，**不**装对照臂的五张。
- * @param nrdShape 门 `rtgi.nrd_shape`：true 且 `restir` = 多装 NRD 形状尾那一整批附件（条数与格式
- *                 全在那两张表里，本文件不抄数字——抄一次漂一次；P1 加 `rtgi_hitdist` 时表涨了一行，
- *                 这里一个字没动）。🔴 判点是 `restir && nrdShape` 而**不是** `nrdShape` 单独：本门
- *                 蕴含 `restir`（判点在 `computeFeatureActivation`，不满足即拒启动），但装饰器
- *                 **不依赖它没漏判**——与 `skyNee && !restir` 那条同一条纪律（`if (restir)` 那条
- *                 分支根本不读 skyNee）。规格与「门关不申报」的理由 → `:decorate_rtgi_nrd` 的
+ * @param spatial 门 `rtgi.restir_spatial`：开 = 申报 spatial 那四张附件（它们只在 pass 在图里时
+ *                 存在；门关申报 = 白分配四张半分辨率 RGBA32F + 图侧"无人使用"警告）。
+ * @param nrdShape 门 `rtgi.nrd_shape`：true = 多装 NRD 形状尾那一整批附件（条数与格式全在那两张
+ *                 表里，本文件不抄数字——抄一次漂一次；P1 加 `rtgi_hitdist` 时表涨了一行，
+ *                 这里一个字没动）。规格与「门关不申报」的理由 → `:decorate_rtgi_nrd` 的
  *                 `appendRtgiNrdAttachments`。
- * @param splitTail **已折好**的合取「自研尾的分通道档」（`restir && nrdShape &&
+ * @param splitTail **已折好**的合取「自研尾的分通道档」（`nrdShape &&
  *                 rtgi.nrd_split_tail`）。🔴 折点在 `decorateRtgiTracePass` 入口（裸 bool
  *                 只在那里同时在手上），本函数**不**自己再判一遍：它与 `insertRestirPasses` 的
  *                 第四条输出边必须同真同假，各折一次迟早漂（本仓那条"图边指 A 而描述符指 B"）。
  */
-void appendRtgiAttachments(RgGraphDesc& desc, bool skyNee, bool restir, bool spatial,
-	bool nrdShape, bool splitTail) {
-	if (restir)
-		appendRestirAttachments(desc, spatial);
-	else
-		appendRtgiLegacyAttachments(desc);
+void appendRtgiAttachments(RgGraphDesc& desc, bool spatial, bool nrdShape, bool splitTail) {
+	appendRestirAttachments(desc, spatial);
 	// ── 探针先验（history-fix）：fixed / fixed2（半分辨率；写者 history_fix，读者 à-trous 与
 	//    帧末 commit；纯逐帧不 history）──
 	desc.attachments.push_back(RgAttachmentDesc{
@@ -259,31 +191,10 @@ void appendRtgiAttachments(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 		// 写者 = rtgi_upsample（eGeneral），读者 = light / transparent（SRO）。它的采样档 =
 		// binding 52 烘进条目的那一枚（ensureRtgiDiffuseFullSlot）。
 		.storageImage = true});
-	// ── 天空亮格显式采样（门 `rtgi.sky_nee`）：`rtgi_signal_nee`（与 signal 同格式同缩放同 storage
-	//    档，纯逐帧不 history）。🔴 门关 = 这条 push_back 不发生，图里的附件项数与出厂态逐字相同
-	//    （`checkSpec` 的项数对账与四枚锚共同守着这条）。──
-	// 🔴 第 5 刀：条件从 `skyNee` 收紧成 `skyNee && !restir`。这张图是**对照臂专用**的
-	//   （写者 `rtgi_skynee` / 读者 `rtgi_temporal`，两条 pass 在实验臂里都不存在）。
-	//   实验臂的同一件事由 `restir_resolve` 内部做（划分契约与判据见那份文件头），它不需要
-	//   中间附件。放开两门共存而漏掉这条 if 的现场不是崩溃，是"白分配一张半分辨率 RGBA16F
-	//   + 每帧一条 `attachment 'rtgi_signal_nee' is never used by any pass` 警告"
-	//   （Stage 3 的 spatial 附件实测过同型形态，那次也是这么修的）。
-	if (skyNee && !restir)
-		desc.attachments.push_back(RgAttachmentDesc{
-			.name = std::string{kRtgiSignalNeeName}, .kind = RgAttachmentKind::offscreen,
-			.format = std::string{kRtgiSignalFormat},
-			.extentScale = kRtgiSignalScale,
-			// 写者 = rtgi_skynee（eGeneral），读者 = rtgi_temporal（SRO）。布局链
-			// trace(eGeneral 写 signal) → skynee(SRO 读 signal / eGeneral 写 signal_nee)
-			// → temporal(SRO 读 signal_nee)，三段全靠下面三条 pass 的**先后序**成立。
-			.storageImage = true});
 	// ── NRD 形状去噪尾（门 `rtgi.nrd_shape`）的七张附件（六张 storage + 一张 history）──
 	// 规格与「门关不申报」这条判据的逐条理由住在 `:decorate_rtgi_nrd` 的
 	// `appendRtgiNrdAttachments` 与 `kRtgiNrd*Name` 那族常量的声明处，本处只留折点。
-	// 🔴 判点是 `restir && nrdShape` 而**不是** `nrdShape` 单独：本门蕴含 `restir`
-	// （判点在 `computeFeatureActivation`，不满足即拒启动），但装饰器**不依赖它没漏判**
-	// ——与 `skyNee && !restir` 那条同一条纪律（`if (restir)` 那条分支根本不读 skyNee）。
-	if (restir && nrdShape)
+	if (nrdShape)
 		appendRtgiNrdAttachments(desc, splitTail);
 }
 

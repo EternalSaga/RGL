@@ -339,7 +339,7 @@ import rtgi_nrd_shape;
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = **8** 个 4B 槽、零 padding、**32B**（债-204 删掉原第 9 格 `specPath`）；尺寸契约单一
 /// 落点 = `rgl_reflect_compute_push` 生成物
-/// （理由逐字同 `rtgi_trace.comp.slang` 那段，不在 shader 里手写 assert）。
+/// （理由逐字同 `restir_init.comp.slang` 那段，不在 shader 里手写 assert）。
 /// 🔴 末三格（两条帽子 + γ）**不是本文件发明的字段**：它们是 `configs/runtime.lua` 的
 ///    `rtgi.denoise` 块（`slow_history` / `fast_history` / `clip_gamma`）经
 ///    `RuntimeConfig::rtgiDenoise` → `RtgiNrdTemporal::record` 填进来的，出厂值 12 / 6 / 2

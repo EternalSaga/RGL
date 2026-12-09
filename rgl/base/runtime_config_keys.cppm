@@ -106,19 +106,10 @@ constexpr std::string_view kRuntimeKeys[]{
 	// lintUnknownRuntimeKeys 报「未知键…拼错？已忽略」（键表就是解析器的真相源）。
 	// 全文 → `RuntimeConfig::rtgiRealtime` 声明处。
 	"rtgi.realtime",
-	// 实时链的探针先验门（history-fix 后半，默认 true；A/B 对照臂写 false）。
-	// 全文 → `RuntimeConfig::rtgiHistoryFix` 声明处。
-	"rtgi.history_fix",
-	// 天空亮格显式采样门（rtgi_skynee pass，默认 false）。蕴含 realtime，不满足 = 启动期硬失败
-	// 并点名。全文 → `RuntimeConfig::rtgiSkyNee` 声明处。
-	"rtgi.sky_nee",
-	// ReSTIR GI 第 1 段门（restir_init + restir_resolve，默认 false）。蕴含 realtime。
-	// 全文 → `RuntimeConfig::rtgiRestir` 声明处。
-	"rtgi.restir",
 	// ReSTIR 初始候选数 K（默认 4，合法域 1..8；判点在唯一消费点 RtgiRestirInit，非法拒启动）。
 	// 全文 → `RuntimeConfig::rtgiRestirCandidates` 声明处。
 	"rtgi.restir_candidates",
-	// ReSTIR GI 第 3 段（同帧空间重采样）门（默认 false）。蕴含 rtgi.restir。全文 →
+	// ReSTIR GI 第 3 段（同帧空间重采样）门（默认 false）。蕴含 rtgi.realtime。全文 →
 	// `RuntimeConfig::rtgiRestirSpatial` 声明处（含"为什么必须独立成门"的实测理由）。
 	"rtgi.restir_spatial",
 	// spatial 邻居样本数（默认 **2** = 规格 §5.2 的默认档，合法域 1..8；判点在唯一消费点
@@ -132,7 +123,7 @@ constexpr std::string_view kRuntimeKeys[]{
 	"rtgi.restir_history",
 	// 键 `rtgi.boiling_filter` / `rtgi.boiling_filter_strength` 已删除（2026-11-13）；如需再引入，
 	// 走新的自研判据（理由 → `RuntimeConfig` 里那条同名注）。
-	// NRD 形状去噪尾门（默认 false）。蕴含 rtgi.restir（判点在 `computeFeatureActivation`，
+	// NRD 形状去噪尾门（默认 false）。蕴含 rtgi.realtime（判点在 `computeFeatureActivation`，
 	// 不满足 = 启动期硬失败并点名）。全文 → `RuntimeConfig::rtgiNrdShape` 声明处
 	// （含"承载形状、不是 NRD 库"那条 🔴）。
 	"rtgi.nrd_shape",

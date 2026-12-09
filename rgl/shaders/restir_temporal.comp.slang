@@ -401,7 +401,7 @@ TemporalSurface historySurfaceAt(int2 hp)
 /// （旧版一种判点管两种情况，于是"投到画面外"与"在上一帧相机背后"走的是同一条支路，
 /// 而后者连**几何判据的参考量**都没有 —— 见 `depthRefUsable` 那条）。
 /// y 翻转与"写成 `0.5 + ndc.y*0.5` 只会让历史上下颠倒、静止机位看着仍收敛"那条教训
-/// 逐字同 `rtgi_temporal.comp.slang` 的重投影段（那里有变异自检读数当证据），不重述。
+/// 重投影段与已退役的旧 temporal 同源（那里有变异自检读数当证据），不重述。
 struct Reprojection
 {
     int2  texel;          ///< 上一帧的半分辨率纹素（`neighborhoodUsable` 为假时是画外的无意义下标）

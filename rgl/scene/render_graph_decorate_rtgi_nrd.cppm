@@ -262,7 +262,7 @@ export void appendRtgiNrdAttachments(RgGraphDesc& desc, bool splitTail) {
 	// （history 档），SRO ↔ eGeneral 全靠图上的先后序。
 	// 🔴 `storageImage = !history` 这条等式对本尾两张表成立，且被上面那两条「history 行与各自
 	//    的名单同数同序」的 static_assert 与整张表一起钉住：本尾没有「既非 storage 又非 history」
-	//    的附件（那种形态在 `kRtgiHistName` 那族里存在，在这里不存在）。
+	//    的附件（那种形态在 taa 的 hist 里存在，在这里不存在）。
 	// ⚠ `rtgi_nrd_diffuse` 与 pack 那四张同三件套是**刻意**的：unpack 是逐字节拷贝，
 	//    缩放/格式不同 = 恒等这个前提直接不成立。
 	auto appendRows = [&](const auto& rows) {
@@ -524,7 +524,7 @@ export RgPassDesc rtgiNrdUnpackPassDesc(bool splitTail) {
  * 放图末使本帧所有对三张输出的读（à-trous 三轮读 accum；accum2 今天只有 hist2 读；len 今天只有
  * hist_len 读）先于提交完成；下一帧的跨帧读由 history 的帧首 barrier 建立依赖。两端同格式、
  * 同半分辨率 ⟹ `recordBlitPass` 走 1:1 拷贝（不是缩放，缩放就不是「提交历史」了）。逐字照
- * `kRtgiCommitPassName` / `kRtgiCommit2PassName` 那一对的形态。
+ * taa_commit / taa_commit2 那一对的形态。
  *
  * 🔴 配对关系由 `RgHistoryCommit` 这个**三元组**表达（pass 名 + 源 + 目的住同一个元素），而不是
  * 两段字面量 —— 第二刀只有一条时错位无从发生，第三刀涨到两条之后，「commit 把 accum2 提交进

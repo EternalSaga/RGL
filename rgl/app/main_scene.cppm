@@ -46,9 +46,9 @@ import restir_window;   // 债-215：RestirHistoryLive（运动自适应窗的�
                         // 节点体只读；静止档取本函数的 rtgiRestirHistory 入参，运动档派生
 import taa_jitter;  // fsrJitterPhaseCount（抖动相位数，纯函数层；批 14.5 第四批）
 import shader_registry;
-import rtgi_realtime;  // 实时链 compute pass 档第三刀：RtgiRealtime（rtgi_trace 的节点体）
-import rtgi_restir;    // ReSTIR GI 第 1 段（门 `rtgi.restir`）：RtgiRestirInit / RtgiRestirResolve
-                       // （对照臂 `registerRtgiLegacyProduction` 的那四条在这里被这两条替换掉）
+import rtgi_realtime;  // 共享去噪尾节点体：RtgiAtrous / RtgiUpsample
+import rtgi_restir;    // ReSTIR GI 生产段（门 `rtgi.realtime`）：RtgiRestirInit / Temporal /
+                       // Spatial / Resolve
 import compute_registry;  // 同上：ComputeRegistry（节点体的登记处）
 import meshlet_cull_body;  // S4b-3b：图首 meshlet_cull 的 bodyOwned 节点体
 import meshlet_cull_service;  // S4b-3b：节点体借用的剔除服务（所有权在装配层）
@@ -730,7 +730,6 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  RGL::RtgiBake* rtgiBake, RGL::RtgiBake* diBake,
 							  uint32_t rtgiAccumSlot,
 							  uint32_t rtgiDiOutSlot,
-							  bool rtgiHistoryFix, bool rtgiSkyNee, bool rtgiRestir,
 							  uint32_t rtgiRestirCandidates,
 							  bool rtgiRestirSpatial,
 							  uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
@@ -869,7 +868,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 位移由帧循环每帧写（restir_window_tick），窗长由 RtgiRestirTemporal::record 每帧读。
 	// 静止档 = 配置 `rtgi.restir_history`（默认 8；0 = k4n 对照臂，不被自适应偷偷复活）；
 	// 运动档 = min(静止档, 2) 的派生值，判据本体在 restir_window 的纯函数里，这里只填上限。
-	// ⚠ 门关（`rtgiRestir=false`）时也照样 emplace：帧循环无条件写它、零消费者即可，
+	// ⚠ 动态 GI 门关时也照样 emplace：帧循环无条件写它、零消费者即可，
 	//    门关路径的判断仍由"载体在不在 ctx / 节点体在不在注册表"那条既有纪律承担。
 	RestirWindowTuning restirWindowTuning;
 	restirWindowTuning.staticWindow = rtgiRestirHistory;
@@ -885,7 +884,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// ⟹ 执行器构造期那条「图里有 compute pass 而表里无条目即 throw」的核对循环空转，
 	// 四枚截图锚逐位不变。
 	assembleRtgiTrace(*computeRegistryRaw, device, resources, rtCache, sceneData, swapchain,
-		gbSlots, rtgiBake, rtgiHistoryFix, rtgiSkyNee, rtgiRestir, rtgiRestirCandidates,
+		gbSlots, rtgiBake, rtgiRestirCandidates,
 		rtgiRestirSpatial, rtgiRestirSpatialSamples, rtgiRestirSpatialRadius,
 		rtgiRestirHistory, rtgiNrdShape, rtgiNrdSplitTail,
 		denoiseLive, restirWindowLive);

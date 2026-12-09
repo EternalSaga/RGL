@@ -238,11 +238,9 @@ TEST_CASE("尺度正锚②：自交地板族 = 0.1 m、近平面下限 = 0.043R�
 	const Site sites[] = {
 		{"rgl/shaders/rtgi_probe.comp.slang",      "kProbeTMin"},
 		{"rgl/shaders/rtgi_probe_grid.comp.slang", "kGridTMin"},
-		{"rgl/shaders/rtgi_skynee.comp.slang",     "kNeeTMin"},
 		{"rgl/shaders/restir_init.comp.slang",     "kTraceTMin"},
 		{"rgl/shaders/restir_resolve.comp.slang",  "kNeeTMin"},
 		{"rgl/shaders/restir_resolve.comp.slang",  "kFinalVisTMin"},
-		{"rgl/shaders/rtgi_trace.comp.slang",      "kTraceTMin"},
 	};
 	for (const auto& s : sites) {
 		const std::string text = readRepoFile(s.file);

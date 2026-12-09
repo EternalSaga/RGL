@@ -1,4 +1,4 @@
-// rtgi_atrous.comp.slang —— 实时 RTGI 链的**空间去噪（à-trous 小波滤波）**（docs/rtgi_realtime_plan.md §6 刀 5 后半）。
+// rtgi_atrous.comp.slang —— 实时 RTGI 链的**空间去噪（à-trous 小波滤波）**（docs/rtgi_plan.md §6 刀 5 后半）。
 //
 // ## 这一刀回答的问题
 //
@@ -34,7 +34,7 @@
 // ## 边缘停止的三项（乘性组合）
 //
 //  · **深度**：`exp(-Δd² / 2σ_d²)`，σ_d = kSigmaDepth（**相对深度域**的绝对阈值，与
-//    `rtgi_temporal.comp.slang` 的 kDepthTol 同量级同口径）。🔴 同那条 🔴：相对深度在远景被
+//    `restir_temporal.comp.slang` 的深度判据 同量级同口径）。🔴 同那条 🔴：相对深度在远景被
 //    投影压缩，同一个 σ 近处严远处松（远处该断的边缘断不掉 = 远景漏光），正确形态是世界空间
 //    距离——与 history-fix 一起还，本刀不修。
 //  · **法向**：`octDecode`（`scene.slang` 单一来源，与 light/ssr/trace 同一份解码）→
@@ -133,7 +133,7 @@ import rtgi_atrous_kernel;  // 深度 + 法向两相边缘停止（**与湿面�
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 9 个 4B 槽、零 padding、36B；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
-/// （理由逐字同 `rtgi_trace.comp.slang` 那段，不在 shader 里手写 assert）。
+/// （理由逐字同 `restir_init.comp.slang` 那段，不在 shader 里手写 assert）。
 struct RtgiAtrousPush
 {
     uint  halfW;           // 输出图宽 = dispatch 覆盖的像素宽（越界守卫）

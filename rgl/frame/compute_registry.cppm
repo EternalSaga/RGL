@@ -7,7 +7,7 @@ import rlvk;
 import render_graph;
 import frame_draw_list;  // S4b-3a：bodyOwned 节点体的逐帧录制上下文（rlframe → rlscene 单向，无环）
 
-// compute 条注册表（渲染图 compute pass 档第一刀；设计出处 = docs/rtgi_realtime_plan.md §3.2
+// compute 条注册表（渲染图 compute pass 档第一刀；设计出处 = docs/rtgi_plan.md §3.2
 // 第 7 条 + docs/compute_调研.md §6 D1 定案第 2 条「节点体仍由模块录」）。
 //
 // ## 为什么这是一条缝（拆的判据 = 职责边界，不是文件余量）

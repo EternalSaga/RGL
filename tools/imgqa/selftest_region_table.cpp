@@ -330,8 +330,8 @@ void checkLadderAndArgs(Checker& c)
         }());
     // ── 档位登记表（`--tiers` 的唯一合法值来源）──
     const auto& reg = regionTierRegistry();
-    c.chk("登记表：认识 >=7 档，且**前三行就是默认阶梯**（默认名单不另抄一份）",
-        reg.size() >= 7 && reg[0].name == "rtgi_fixed" && reg[1].name == "rtgi_diffuse"
+    c.chk("登记表：认识 >=6 档，且**前三行就是默认阶梯**（默认名单不另抄一份）",
+        reg.size() >= 6 && reg[0].name == "rtgi_fixed" && reg[1].name == "rtgi_diffuse"
             && reg[2].name == "rtgi_diffuse_full" && ladder.size() == 3
             && ladder[0].name == std::string(reg[0].name)
             && ladder[2].file == std::string(reg[2].file));
@@ -347,7 +347,7 @@ void checkLadderAndArgs(Checker& c)
     // 🔴 每档声明的容器格式（读回时与容器头对账的那个主人）。`rtgi_fixed2` = rgba32_sfloat
     //   是这组判据要的**修正**：旧注释写「后面四枚全是半分辨率 rgba16f」，而 `ensureRtgiFixed2Slot`
     //   吃 `kRtgiMomentFormat`（= rgba32f）⟹ 那一站在旧实现里从没跑通过（`rawViewLuma` 当时只吃 16f）。
-    c.chk("登记表：`rtgi_fixed2` 声明 rgba32_sfloat、其余六档声明 rgba16_sfloat",
+    c.chk("登记表：`rtgi_fixed2` 声明 rgba32_sfloat、其余五档声明 rgba16_sfloat",
         [&] {
             for (const auto& spec : reg) {
                 const std::string_view want
@@ -372,7 +372,7 @@ void checkLadderAndArgs(Checker& c)
                    return x.name == "rtgi_hitdist";
                })
                 == reg.end());
-    c.chk("登记表：链上游那四档都按半分辨率 (1,2) 记（与 rtgi_fixed 同尺子 ⟹ 绝对值才可比）",
+    c.chk("登记表：链上游那三档都按半分辨率 (1,2) 记（与 rtgi_fixed 同尺子 ⟹ 绝对值才可比）",
         [&] {
             for (const auto& spec : reg) {
                 if (spec.name == "rtgi_diffuse_full")
@@ -382,10 +382,11 @@ void checkLadderAndArgs(Checker& c)
             }
             return true;
         }());
-    const std::vector<TierInput> picked = regionTiersFromNames({ "rtgi_signal", "rtgi_fixed" });
-    c.chk("`--tiers` 按给定顺序装配（rtgi_signal 在前就在前，不重排成字典序/登记表序）",
-        picked.size() == 2 && picked[0].name == "rtgi_signal" && picked[1].name == "rtgi_fixed"
-            && picked[0].file == "raw_rtgi_signal.bin" && picked[0].halfGrid
+    const std::vector<TierInput> picked = regionTiersFromNames({ "rtgi_nrd_radiance", "rtgi_fixed" });
+    c.chk("`--tiers` 按给定顺序装配（rtgi_nrd_radiance 在前就在前，不重排成字典序/登记表序）",
+        picked.size() == 2 && picked[0].name == "rtgi_nrd_radiance"
+            && picked[1].name == "rtgi_fixed"
+            && picked[0].file == "raw_rtgi_nrd_radiance.bin" && picked[0].halfGrid
             && picked[0].radiusBig == 2 && picked[0].block == 32);
     c.chk("`--tiers`：不认识的名字抛、重名抛、空清单是**空**（默认三档是调用方的事，本层不猜）",
         throwsStd([] { (void)regionTiersFromNames({ "rtgi_nope" }); })
@@ -397,7 +398,7 @@ void checkLadderAndArgs(Checker& c)
                 (void)regionTiersFromNames({ "rtgi_nope" });
             } catch (const std::exception& e) {
                 const std::string msg = e.what();
-                return msg.find("rtgi_signal") != std::string::npos
+                return msg.find("rtgi_nrd_radiance") != std::string::npos
                     && msg.find("rtgi_diffuse_full") != std::string::npos;
             }
             return false;

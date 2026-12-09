@@ -83,7 +83,7 @@ import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍�
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 9 个 4B 槽、零 padding。尺寸契约单一落点 = `rgl_reflect_compute_push` 的生成物
-/// （理由逐字同 `rtgi_trace.comp.slang` 那段：slang 没有 static_assert，手写 C++ assert
+/// （理由逐字同 `restir_init.comp.slang` 那段：slang 没有 static_assert，手写 C++ assert
 /// 量不到 shader）。
 struct RestirInitPush
 {

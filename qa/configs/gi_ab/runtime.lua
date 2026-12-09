@@ -319,10 +319,6 @@ return {
     -- 默认值唯一真相源 = RuntimeConfig::rtgiEnabled 成员初始化（rgl/runtime_config.cppm）；
     -- 本文件不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
     rtgi = {
-        -- 2026-11-22：62b22322 把 restir/nrd_shape/nrd_split_tail 翻成出厂 true，而本靶
-        -- 图里没有实时链（restir 蕴含 realtime，默认 false）⟹ 不钉就启动即失败。三枚
-        -- 显式关回翻转前的值 = 本目录自己的选择，不改交付默认（同 proc_scene/proc_physics）。
-        restir = false,
         nrd_shape = false,
         nrd_split_tail = false,
         -- 🔴 **2026-11-02 出厂默认翻 on**（转正）：探针网格烘焙 + 不透明段消费 + 透明段消费

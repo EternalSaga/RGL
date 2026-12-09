@@ -5,7 +5,7 @@ module;
  * 被测 = rgl/scene/render_graph_feature_compiler_plans_rtgi.cppm：
  *   ① `diffPlans` 每种支持的 edit op 一条正例（appendAttachment / insertPassBefore /
  *      appendPass / appendInput / redirectInput / patchStoreOp）+ 无法表达的修改一条拒绝；
- *   ② `planRtgiTrace` 与旧 `decorateRtgiTracePass` 逐字段等价（factory / legacy 尾 / skynee）；
+ *   ② `planRtgiTrace` 与旧 `decorateRtgiTracePass` 逐字段等价（factory / à-trous 尾 / spatial 臂）；
  *   ③ `adoptFeature` / `compileFeatures(skip={"gi.realtime"})` 的真实生效口径 + A→B→A。
  *
  * 纯 CPU：不建 VkDevice，不启动引擎。变异红线：把 diffPlans 的任一 op 漏发、锚点选错、
@@ -314,11 +314,11 @@ TEST_CASE("diffPlans：改既有 pass 的 compute.groups / entryState 必须被�
 // ═══════════════════════════════════════════════════════════════════════════
 
 /** 一组门组合的逐字段对拍：legacy 调旧装饰器，planned 走 plan + apply。 */
-void checkRtgiEquivalent(std::initializer_list<std::string_view> gates, bool skyNee,
-	bool restir, bool spatial, bool nrdShape, bool nrdSplitTail) {
+void checkRtgiEquivalent(std::initializer_list<std::string_view> gates, bool spatial,
+	bool nrdShape, bool nrdSplitTail) {
 	const auto base = baseGraph();
 	RgGraphDesc legacy = base;
-	REQUIRE(decorateRtgiTracePass(legacy, skyNee, restir, spatial, nrdShape, nrdSplitTail));
+	REQUIRE(decorateRtgiTracePass(legacy, spatial, nrdShape, nrdSplitTail));
 	std::vector<std::string> gateStorage;
 	const auto plan = planRtgiTrace(base, gateInput(gates, gateStorage));
 	REQUIRE_FALSE(plan.refusal.refused());
@@ -327,51 +327,36 @@ void checkRtgiEquivalent(std::initializer_list<std::string_view> gates, bool sky
 	checkSameGraph(legacy, planned);
 }
 
-TEST_CASE("RTGI 等价：factory 门组合（restir + nrd_shape + nrd_split_tail）") {
-	checkRtgiEquivalent({"rtgi.restir", "rtgi.nrd_shape", "rtgi.nrd_split_tail"},
-		/*skyNee=*/false, /*restir=*/true, /*spatial=*/false,
-		/*nrdShape=*/true, /*nrdSplitTail=*/true);
+TEST_CASE("RTGI 等价：factory 门组合（nrd_shape + nrd_split_tail）") {
+	checkRtgiEquivalent({"rtgi.nrd_shape", "rtgi.nrd_split_tail"},
+		/*spatial=*/false, /*nrdShape=*/true, /*nrdSplitTail=*/true);
 }
 
-TEST_CASE("RTGI 等价：legacy 尾（nrd_shape / nrd_split_tail 关）") {
-	checkRtgiEquivalent({}, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false,
-		/*nrdShape=*/false, /*nrdSplitTail=*/false);
+TEST_CASE("RTGI 等价：à-trous 尾（nrd_shape / nrd_split_tail 关）") {
+	checkRtgiEquivalent({}, /*spatial=*/false, /*nrdShape=*/false, /*nrdSplitTail=*/false);
 }
 
-TEST_CASE("RTGI 等价：sky_nee 开（对照臂）") {
-	checkRtgiEquivalent({"rtgi.sky_nee"}, /*skyNee=*/true, /*restir=*/false,
-		/*spatial=*/false, /*nrdShape=*/false, /*nrdSplitTail=*/false);
-}
-
-TEST_CASE("RTGI 等价：spatial 臂（restir + spatial + nrd_shape + nrd_split_tail）") {
-	checkRtgiEquivalent({"rtgi.restir", "rtgi.restir_spatial", "rtgi.nrd_shape",
-		"rtgi.nrd_split_tail"},
-		/*skyNee=*/false, /*restir=*/true, /*spatial=*/true,
-		/*nrdShape=*/true, /*nrdSplitTail=*/true);
+TEST_CASE("RTGI 等价：spatial 臂（spatial + nrd_shape + nrd_split_tail）") {
+	checkRtgiEquivalent({"rtgi.restir_spatial", "rtgi.nrd_shape", "rtgi.nrd_split_tail"},
+		/*spatial=*/true, /*nrdShape=*/true, /*nrdSplitTail=*/true);
 }
 
 TEST_CASE("RTGI 等价：a8b65653 门组合（split_tail 关）") {
-	checkRtgiEquivalent({"rtgi.restir", "rtgi.nrd_shape"},
-		/*skyNee=*/false, /*restir=*/true, /*spatial=*/false,
-		/*nrdShape=*/true, /*nrdSplitTail=*/false);
-}
-
-TEST_CASE("RTGI 等价：restir 无 NRD 尾") {
-	checkRtgiEquivalent({"rtgi.restir"}, /*skyNee=*/false, /*restir=*/true,
-		/*spatial=*/false, /*nrdShape=*/false, /*nrdSplitTail=*/false);
+	checkRtgiEquivalent({"rtgi.nrd_shape"},
+		/*spatial=*/false, /*nrdShape=*/true, /*nrdSplitTail=*/false);
 }
 
 TEST_CASE("RTGI 计划纯度：plan 不碰入参，门关不产生 op") {
 	const auto base = baseGraph();
 	const auto snapshot = base;
 	std::vector<std::string> gateStorage;
-	const auto plan = planRtgiTrace(base, gateInput({"rtgi.restir"}, gateStorage));
+	const auto plan = planRtgiTrace(base, gateInput({"rtgi.nrd_shape"}, gateStorage));
 	REQUIRE_FALSE(plan.refusal.refused());
 	CHECK_FALSE(plan.ops.empty());
 	checkSameGraph(snapshot, base);  // 纯函数：入参逐字段不变
 	const auto idle = planRtgiTrace(base, gateInput({}, gateStorage));
 	REQUIRE_FALSE(idle.refusal.refused());
-	// legacy 尾仍会落整条对照链（门关指 RTGI 特性未生效，不是五个分支门全关）
+	// gi.realtime 特性生效 = ReSTIR 生产段无条件落图（分支门只决定尾的形状）
 	CHECK_FALSE(idle.ops.empty());
 }
 
@@ -388,11 +373,11 @@ TEST_CASE("P3a2a：scene_tlas 以 appendAttachment 落图；trace 末尾 asRead�
 	REQUIRE(attachmentOp != plan.ops.end());
 	CHECK(attachmentOp->attachment.kind == RgAttachmentKind::accelerationStructure);
 	CHECK(attachmentOp->attachment.format == "inherit");
-	// 对照臂的读者 = rtgi_trace（真的用 g_tlas）：它是**新 pass**，所以 asRead 骑在
+	// 生产段的读者 = restir_init（真的用 g_tlas）：它是**新 pass**，所以 asRead 骑在
 	// insertPassBefore 的 pass 载荷里（不是 appendInput——那只作用于既有 pass），且追加在输入末尾。
 	const auto traceOp = std::ranges::find_if(plan.ops, [](const RgEditOp& op) {
 		return op.kind == RgEditOpKind::insertPassBefore
-			&& op.pass.name == std::string{kRtgiTracePassName};
+			&& op.pass.name == std::string{kRestirInitPassName};
 	});
 	REQUIRE(traceOp != plan.ops.end());
 	REQUIRE_FALSE(traceOp->pass.inputs.empty());
@@ -440,8 +425,7 @@ TEST_CASE("P3a2a：scene_tlas 以 appendAttachment 落图；trace 末尾 asRead�
 	// base。🔴 非幂等追加会在这里产出**两条** appendAttachment(scene_tlas)，第二条 apply 时
 	// 撞 nameCollision（本用例因此是那条变异的机器判据）。
 	RgGraphDesc both = base;
-	REQUIRE(decorateRtgiTracePass(both, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false,
-		/*nrdShape=*/false));
+	REQUIRE(decorateRtgiTracePass(both, /*spatial=*/false, /*nrdShape=*/false));
 	REQUIRE(decorateRtgiDiPass(both));
 	CHECK(std::ranges::count_if(both.attachments, [](const RgAttachmentDesc& a) {
 		return a.name == std::string{kSceneTlasResourceName};
@@ -537,14 +521,12 @@ TEST_CASE("P3a2c2：planRtgiDi 按 rtgi.dynamic_tlas 申报 prev ring 读边（�
 // 组 3：真实入口口径（adoptFeature / compileFeatures skip / A→B→A）
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** S3c：默认 RuntimeConfig 的 restir/nrd 门开着而 realtime 关 = 非法组合；无 RTGI 的基准要显式关。 */
+/** S3c：默认 RuntimeConfig 的 nrd 门开着而 realtime 关 = 非法组合；无 RTGI 的基准要显式关。 */
 RuntimeConfig baseRuntime() {
 	RuntimeConfig runtime;
-	runtime.rtgiRestir = false;
 	runtime.rtgiRestirSpatial = false;
 	runtime.rtgiNrdShape = false;
 	runtime.rtgiNrdSplitTail = false;
-	runtime.rtgiSkyNee = false;
 	return runtime;
 }
 
@@ -552,11 +534,9 @@ RuntimeConfig baseRuntime() {
 RuntimeConfig factoryRuntime() {
 	RuntimeConfig runtime;
 	runtime.rtgiRealtime = true;
-	runtime.rtgiRestir = true;
 	runtime.rtgiRestirSpatial = false;
 	runtime.rtgiNrdShape = true;
 	runtime.rtgiNrdSplitTail = true;
-	runtime.rtgiSkyNee = false;
 	return runtime;
 }
 
@@ -564,8 +544,8 @@ TEST_CASE("adoptFeature：gi.realtime 经 activeFeatures 读到五个门，形�
 	const auto fixture = makeFixture(factoryRuntime(), ShadowConfig{});
 	const auto base = baseGraph();
 	RgGraphDesc legacy = base;
-	REQUIRE(decorateRtgiTracePass(legacy, /*skyNee=*/false, /*restir=*/true,
-		/*spatial=*/false, /*nrdShape=*/true, /*nrdSplitTail=*/true));
+	REQUIRE(decorateRtgiTracePass(legacy, /*spatial=*/false, /*nrdShape=*/true,
+		/*nrdSplitTail=*/true));
 	RgGraphDesc adopted = base;
 	CHECK_FALSE(adoptFeature(adopted, fixture.catalog, fixture.state, fixture.resolution,
 		"gi.realtime").refused());
@@ -590,8 +570,8 @@ TEST_CASE("compileFeatures：factory 门 + skip 与旧链等价；gi=baked 不�
 
 	const auto fixture = makeFixture(factoryRuntime(), ShadowConfig{});
 	RgGraphDesc legacy = base;
-	REQUIRE(decorateRtgiTracePass(legacy, /*skyNee=*/false, /*restir=*/true,
-		/*spatial=*/false, /*nrdShape=*/true, /*nrdSplitTail=*/true));
+	REQUIRE(decorateRtgiTracePass(legacy, /*spatial=*/false, /*nrdShape=*/true,
+		/*nrdSplitTail=*/true));
 	// ⚠ 这段**不再**是 main:graph 的形状（生产路径今天没有一处用 skip：装配层只剩
 	// `compileFeatures(...)` 一次调用，§7 T8 把最后一枚原位 adopt 的 picking 也收了进去）。
 	// 这里留着它，钉的是 skip 这条机制本身：已经在原位落过的实现，`compileFeatures` 不许再落一次
@@ -705,8 +685,8 @@ TEST_CASE("S3c compileFeatures：factory 门一次落 trace，与旧链逐字段
 	const auto base = baseGraph();
 	const auto fixture = makeFixture(factoryRuntime(), ShadowConfig{});
 	RgGraphDesc legacy = base;
-	REQUIRE(decorateRtgiTracePass(legacy, /*skyNee=*/false, /*restir=*/true,
-		/*spatial=*/false, /*nrdShape=*/true, /*nrdSplitTail=*/true));
+	REQUIRE(decorateRtgiTracePass(legacy, /*spatial=*/false, /*nrdShape=*/true,
+		/*nrdSplitTail=*/true));
 	const auto compiled = compileFeatures(base, fixture.catalog, fixture.state,
 		fixture.capability);
 	REQUIRE_FALSE(compiled.refusal.refused());
@@ -718,8 +698,8 @@ TEST_CASE("S3c compileFeatures：trace + DI 一次落图，与旧链两段装饰
 	const auto base = baseGraph();
 	const auto fixture = makeFixture(diRuntime(), ShadowConfig{});
 	RgGraphDesc legacy = base;
-	REQUIRE(decorateRtgiTracePass(legacy, /*skyNee=*/false, /*restir=*/true,
-		/*spatial=*/false, /*nrdShape=*/true, /*nrdSplitTail=*/true));
+	REQUIRE(decorateRtgiTracePass(legacy, /*spatial=*/false, /*nrdShape=*/true,
+		/*nrdSplitTail=*/true));
 	REQUIRE(decorateRtgiDiPass(legacy));
 	const auto compiled = compileFeatures(base, fixture.catalog, fixture.state,
 		fixture.capability);

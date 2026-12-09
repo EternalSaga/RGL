@@ -93,16 +93,7 @@ export inline constexpr std::array<std::string_view, 3> kRawReadbackCandidates{
  * 出口**——`/shot` 的 PNG 路对 rgba16f 走 `convRgba16Half` 的 `clamp(0,1)`，稀疏噪点与"整片糊
  * 成中灰"在那张图上长得一样。
  *
- * 🔴 **第七枚 `rtgi_signal` 只在对照臂（`rtgi.restir = false`）的图里存在**：它 = `rtgi_trace`
- * 写的**原始入射辐亮度 L**（`rgb = L`、`a` = 有效样本标志），是"进任何去噪环节之前"的那一手。
- * ReSTIR 臂里 `restir_init` 自己沿半球追射线、**没有 signal 这个中间量**，而且那五张连申报都没有
- * （判点与理由 → `render_graph_decorate_rtgi_attach.cppm` 的 `appendRtgiLegacyAttachments`）
- * ⟹ 在 nrd/ReSTIR 臂点名它 = 整次 `/readback` 被回读层 unresolved **404 点名**。这是要的行为：
- * 读不到就出声，不落一份"图里没人写它"的产物冒充读数（白名单管语义，见下一条）。
- * 要问"ReSTIR 臂进尾之前长什么样"，吃的是 `rtgi_fixed`（= `restir_resolve` 的输出，两条臂共用的
- * 那条接缝）与 `rtgi_nrd_radiance`（尾的 pack/适配器输出），两枚都已在名单里。
- *
- * 🔴 **第八枚 `rtgi_hitdist`（读回通路批，2026-11-18）** = `restir_resolve` 交的**原始世界米制**
+ * 🔴 **`rtgi_hitdist`（读回通路批，2026-11-18）** = `restir_resolve` 交的**原始世界米制**
  * 命中距离（`.x` 存值、`.gba` = 0；`kRtgiSignalFormat` = `rgba16_sfloat`），**只在去噪尾存在时**
  * 申报（判点 = `render_graph_model.cppm::rtgiHitDistName(nrdTail)`，与 resolve 的 push 位 `outHitDist`
  * 同一个函数）。加它的理由不是"顺手多一枚"：P1.5 之后 `radiance.w` 与 `rtgi_fixed2.a` 都是它的
@@ -157,9 +148,9 @@ export inline constexpr std::array<std::string_view, 3> kRawReadbackCandidates{
 //   **精确 FP16 字节**（判据只吃它）；同帧 PNG 走 log 拉伸那档，只是人眼观察，负值会被压黑，
 //   不可当数值判据。velocity 只在 aa="fsr"（或 rtgi.nrd_shape）的图里存在，点了名而图里没有
 //   = 回读层 unresolved ⟹ 404 点名（与其余 debug 附件同一纪律）。
-export inline constexpr std::array<std::string_view, 15> kRawReadbackOptionalAttachments{
+export inline constexpr std::array<std::string_view, 14> kRawReadbackOptionalAttachments{
 	"rtgi_fixed", "rtgi_fixed2", "rtgi_nrd_radiance", "rtgi_nrd_accum",
-	"rtgi_diffuse", "rtgi_diffuse_full", "rtgi_signal", "rtgi_hitdist",
+	"rtgi_diffuse", "rtgi_diffuse_full", "rtgi_hitdist",
 	"gbuffer_metalrough", "gbuffer_albedo", "rtgi_nrd_guides0",
 	"rtgi_nrd_len", "rtgi_nrd_accum2", "rtgi_fixed_variance", "velocity"};
 

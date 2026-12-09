@@ -118,7 +118,7 @@ static const uint kAoRayFlagsNone = 0u;
 // 是 1），逐字同 ao.frag / rtgi_trace。
 static const float kFarDepth = 0.9999;
 
-// R2 低差异序列 + 分支无关正交基：与 `rtgi_trace.comp.slang` 的 cosineHemiDir **同一组常数、
+// R2 低差异序列 + 分支无关正交基：与 `restir_init.comp.slang` 的 cosineHemiDir **同一组常数、
 // 同一套 ONB**（plastic constant 的有理无关幂）。两边共用同一序列意味着「实时 GI 的方向集」与
 // 「RTAO 的方向集」在同一个点集上取，将来拿 GI 的样本数做对照不必先证两套方向可比。
 static const float kR2Alpha = 0.75487766624669276f;

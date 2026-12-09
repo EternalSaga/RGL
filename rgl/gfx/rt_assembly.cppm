@@ -378,8 +378,8 @@ export struct PreviousTlasRing {
  *
  * ## 为什么必须有这条（而不是"信装配层每帧扫出来的当然一样"）
  * 本刀只换矩阵，不增删实体。若集合真的变了，最坏的一条不在 TLAS 里而在**消费者**那边：
- * `rtgi_trace.comp.slang` 拿 `CommittedInstanceIndex()` 直接查 `g_colors[idx]`，而它"不越界"是
- * **构造性**论证的——颜色表长度 = 建 TLAS 用的实例数（`rtgi_trace.comp.slang` 那段注释自己写着
+ * `restir_init.comp.slang` 拿 `CommittedInstanceIndex()` 直接查 `g_colors[idx]`，而它"不越界"是
+ * **构造性**论证的——颜色表长度 = 建 TLAS 用的实例数（`restir_init.comp.slang` 那段注释自己写着
  * "这条不变量在『动态实例进 TLAS』时会失效——届时颜色表要随 TLAS 重建，或这里补回上界"）。
  * 🔴 那条越界读**没有机器判据**（VVL 不报堆槽内偏移、画面照样是满的），所以只能在这里当场拒。
  *

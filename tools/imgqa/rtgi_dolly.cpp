@@ -11,7 +11,7 @@
  * ── RPC 时序（口径，不是实现细节）────────────────────────────────
  * 🔴 全程只有一种采集路径：`/shotburst start_frame=<绝对帧锚> count=1 attachment=<面>`。
  * 绝对帧锚是 `rtgi_trace` 样本序号（= `frameIndex * kRaysPerPixel + slot`，
- * `rgl/shaders/rtgi_trace.comp.slang`）的**唯一自变量**，所以「同帧号 ⟺ 同采样序列」；一旦允许
+ * `rgl/shaders/restir_init.comp.slang`）的**唯一自变量**，所以「同帧号 ⟺ 同采样序列」；一旦允许
  * 某行退化成相对锚或「睡一会儿再拍」，两臂的样本序列就错开，表里的 Δ 列不再是时域残差
  * （`Engine::shotBurstAt` 对此判死并抛，先例见其注释）。
  * 每行的落帧 = 我们**请求**的那个绝对帧号，由引擎闸门保证：`rgl/debug_rpc_exec_impl.cppm` 在

@@ -1,5 +1,5 @@
 // rtgi_upsample.comp.slang —— 实时 RTGI 链的**全分辨率联合双边上采样**
-// （docs/rtgi_realtime_plan.md §6 刀 7）。
+// （docs/rtgi_plan.md §6 刀 7）。
 //
 // ## 这一刀回答的问题
 //
@@ -88,7 +88,7 @@ import rtgi_atrous_kernel;  // 取 `rtgiNormalEdgeSigma`（法向门的 σ_eff�
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 8 个 4B 槽、零 padding；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
-/// （理由逐字同 `rtgi_trace.comp.slang` 那段，不在 shader 里手写 assert）。
+/// （理由逐字同 `restir_init.comp.slang` 那段，不在 shader 里手写 assert）。
 struct RtgiUpsamplePush
 {
     uint  fullW;      // 渲染网格宽 = dispatch 覆盖的像素宽（越界守卫）

@@ -3759,24 +3759,19 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(resolve.find(
 		"const float varScale = reservoir.est.weight * reservoir.est.weight;") != std::string::npos);
 
-	// ── 第 5 刀：两条臂的 NEE 必须是**同一个判据**（否则同一根射线下两臂能量不可比）──────
-	// 对照臂 = `rtgi_skynee.comp.slang`（trace 之后补 A 格），实验臂 = resolve 内部。
-	// 两边各写一份"这一格被挡住了吗"，症状不是崩，是同一场景下 legacy 收到 A 格的光而
-	// restir 收不到（或反之）—— 画面照动、VVL 照静默、两条臂的均值差读成"算法差异"。
-	const std::string skynee = stripComments(readShader("rtgi_skynee.comp.slang"));
-	CHECK_MESSAGE(!skynee.empty(), "读不到 rtgi_skynee.comp.slang");
+	// ── 第 5 刀：resolve 内部的天空亮格 NEE 必须仍是完整的那条判据 ──────
+	// 2026-12-08 legacy 生产段退役后，A 格 NEE 的唯一实现点就是 restir_resolve 内部
+	// （旧对照臂那条 `rtgi_skynee` pass 已删除）。
 	for (std::string_view shared : {std::string_view{"COMMITTED_TRIANGLE_HIT"},
 	         std::string_view{"cosTheta > 0.0"}, std::string_view{"toRadiance("},
 	         std::string_view{"kNeeTMin"}, std::string_view{"sunEnabled != 0u"}}) {
 		INFO("shared=" << shared);
 		CHECK(resolve.find(std::string{shared}) != std::string::npos);
-		CHECK(skynee.find(std::string{shared}) != std::string::npos);
 	}
-	// 反向半边：两条臂都不许自己算 A 格的方向/辐亮度/立体角（那三件事只准来自 push，
+	// 反向半边：不许自己算 A 格的方向/辐亮度/立体角（那三件事只准来自 push，
 	// 而 push 的唯一填充点 = `skyNeeSunPayload`）。shader 里出现 `cell.direction` 这类
 	// 字段名 = 有人把 C++ 侧的结构体抄进了 shader。
 	CHECK(resolve.find("cell.direction") == std::string::npos);
-	CHECK(skynee.find("cell.direction") == std::string::npos);
 	// 而 init 必须 import scene（`worldFromDepth` 要 skyInvVP）+ 命中法向的共享实现。
 	CHECK(init.find("import scene;") != std::string::npos);
 	CHECK(init.find("import rtgi_hit;") != std::string::npos);
@@ -4461,7 +4456,7 @@ TEST_CASE("restir 节点体的输入名单：resolve 吃 spatial、spatial 吃 t
 }
 
 
-TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE」，而 restir 本身仍默认关") {
+TEST_CASE("默认档对账：出厂即「带时域 + 带天空 NEE」") {
 	// ── 本用例钉的是**默认值**，不是机制（机制的判据在别处：窗长进 push → 布局用例；
 	//    NEE 的划分契约 → 源树契约用例）。为什么值得单独钉：第 6 刀把 0 改成 20、把划分
 	//    启点放宽成 `sky_nee || restir` 之后，`just test` **一条都没红**（实测）⟹ 这两件事
@@ -4470,14 +4465,11 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	const std::string lua = readRepoFile("configs/runtime.lua");
 	CHECK_MESSAGE(!lua.empty(), "读不到 configs/runtime.lua（RGL_MODULE_SRC_DIR 漂了？）");
 
-	// ① 出厂 lua 的键。2026-11-19 用户拍板：整条 ReSTIR 尾（restir / nrd_shape /
-	// nrd_split_tail）转出厂默认；legacy 尾回退 =
-	// `--set rtgi.restir=false --set rtgi.nrd_shape=false --set rtgi.nrd_split_tail=false`。
+	// ① 出厂 lua 的键。2026-11-19 用户拍板：ReSTIR 的去噪尾（nrd_shape /
+	// nrd_split_tail）转出厂默认；`restir` / `sky_nee` 两键已随 2026-12-08 legacy 生产段退役删除。
 	// `restir_spatial` 仍 false（它是另一条空间复用臂，不在这次转默认的范围内）。
 	CHECK(luaValue(lua, "restir_history") == "8");
-	CHECK(luaValue(lua, "restir") == "true");
 	CHECK(luaValue(lua, "restir_spatial") == "false");
-	CHECK(luaValue(lua, "sky_nee") == "false");
 	CHECK(luaValue(lua, "nrd_shape") == "true");
 	CHECK(luaValue(lua, "nrd_split_tail") == "true");
 	// 沸腾过滤已删除（2026-11-13）：这两个键**不在**出厂 lua 里，也不在键表里。
@@ -4491,9 +4483,7 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	const RuntimeConfig def{};
 	CHECK(def.rtgiRestirHistory == 8u);
 	CHECK(std::to_string(def.rtgiRestirHistory) == luaValue(lua, "restir_history"));
-	CHECK(def.rtgiRestir == true);
 	CHECK(def.rtgiRestirSpatial == false);
-	CHECK(def.rtgiSkyNee == false);
 	CHECK(def.rtgiNrdShape == true);
 	CHECK(def.rtgiNrdSplitTail == true);
 	// ReSTIR DI Stage 2 门（`rtgi.di`）：出厂 false；本刀只控制独立灯 buffer，无 shader 消费者。
@@ -4507,64 +4497,41 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	// 所以这里钉的是"默认值必须落在已实测过的那一档上界"，与那条 throw 的 20 同值）。
 	CHECK(def.rtgiRestirHistory <= 20u);
 
-	// ③ 机制的**正向锚点**：划分的启点是 `skyNee || restir`（第 6 刀的全部机制就这一行）。
-	// 反向半边在下面：旧的窄形式不许回来 —— 它回来时 `restir=true + sky_nee=false` 会
-	// 重新变成"无 NEE 的 B 臂"（实测全帧能量偏低 5.10%），而**没有任何一条别的测试会红**
-	//（`restir=true + sky_nee=true` 那条路两版代码都走得通）。
+	// ③ 机制的**正向锚点**：划分启点 = 动态 GI 门（ReSTIR 是唯一生产段，划分是它的正确性项）。
 	const std::string boot = stripComments(readRepoFile("rgl/main_rtgi_boot.cppm"));
-	CHECK_MESSAGE(boot.find(".skyNee = runtime.rtgiSkyNee || runtime.rtgiRestir,")
-		!= std::string::npos, "划分启点不是 `rtgiSkyNee || rtgiRestir`（第 6 刀的默认生效被改掉了？）");
-	CHECK(boot.find(".skyNee = runtime.rtgiSkyNee,") == std::string::npos);
+	CHECK_MESSAGE(boot.find(".skyNee = runtime.rtgiRealtime,")
+		!= std::string::npos, "划分启点不再是 rtgi.realtime（ReSTIR 的天空亮格 NEE 会静默失效）");
+	CHECK(boot.find(".skyNee = runtime.rtgiSkyNee") == std::string::npos);
 
-	// ④ 反向半边的另一半：**legacy 那一侧必须仍只吃配置 `rtgiSkyNee`**。放宽的是"划分算不算"，
-	// 不是"对照臂那条 pass 插不插"——后者一旦也跟着 restir 开，就会在实验臂图里插一条
-	// 没有输入也没有输出的 pass（第 1 段那条互斥理由说的就是这个现场）。
-	// ⚠ S3a 起所有权搬进特性层：`builtinIntent` 把配置门折成正交特性，`planRtgiTrace` 从
-	//   plan 输入读五个门再喂旧装饰器。两个读点必须同时在，且 main_graph 不再直接调装饰器；
-	//   只钉旧位置会让"门在搬运中丢了"这种现场恰好被绿掉（判据搬家，不是删判据）。
+	// ④ 门的所有权在特性层：`builtinIntent` 把配置折成正交特性，`planRtgiTrace` 从 plan
+	//   输入读门再喂旧装饰器；main_graph 不直接调装饰器。
 	const std::string catalogSrc = stripComments(
 		readRepoFile("rgl/render_graph_features_catalog.cppm"));
-	CHECK(catalogSrc.find("feature(\"rtgi.sky_nee\", runtime.rtgiSkyNee);")
-		!= std::string::npos);
 	const std::string planSrc = stripComments(
 		readRepoFile("rgl/render_graph_feature_compiler_plans_rtgi.cppm"));
-	CHECK(planSrc.find("decorateRtgiTracePass(copy, skyNee, restir, spatial, nrdShape, nrdSplitTail)")
+	CHECK(planSrc.find("decorateRtgiTracePass(copy, spatial, nrdShape, nrdSplitTail)")
 		!= std::string::npos);
 	const std::string graph = stripComments(readRepoFile("rgl/main_graph.cppm"));
 	CHECK(graph.find("decorateRtgiTracePass(") == std::string::npos);
-	// 附件/插 pass 的按臂判据仍是 `skyNee && !restir`（第 5 刀立的），本刀没动它。
-	// ⚠ 2026-11-16 这条判据所在的整段**附件申报**搬进了 `render_graph:decorate_rtgi_attach`
-	//   分区（缝 = "申报资源"与"接线 pass"两条职责，触发点 = 宿主文件 495/500 代码行贴线）；
-	//   判文本的那一行本身一字未改，只是换了个文件——所以这里改的是**读取路径**，不是判据。
-	//   同一份文本里**还有一条**判点（下面 ⑤ 的 `nrdTail` 折点）留在原分区，故分两个变量读，
-	//   别把两条判据挤到同一个文件里读：那会让"搬家搬错文件"这种现场恰好被绿掉。
-	const std::string decoAttach = stripComments(
-		readRepoFile("rgl/render_graph_decorate_rtgi_attach.cppm"));
-	CHECK(decoAttach.find("if (skyNee && !restir)") != std::string::npos);
-	const std::string deco = stripComments(readRepoFile("rgl/render_graph_decorate_rtgi.cppm"));
 
 	// ⑤ NRD 形状尾（门 `rtgi.nrd_shape`）接进图之后的**三处接线**必须同时在：本门的验收判据是
 	// "不接滤波时逐位不变"，而那条锚只有在**蕴含判点 + 图侧折点 + 装配侧折点**三处都成立时
-	// 才不是在判一条没人跑的路径。三处各写一份源文本判据（不是判机制——机制的判据在
-	// tests/test_render_graph.cppm 的 `rtgi.nrd_shape 的门控` 那条，量的是图声明）：
-	//   · 蕴含判点缺席 ⟹ "配了 nrd_shape 而 restir 关"静默什么都不发生（本仓登记的假绿形态）；
-	//   · 图侧折点写成 `nrdShape` 单独 ⟹ 对照臂的去噪尾上会插两条 pass；
-	//   · 装配侧折点缺席 ⟹ 图里有 pass 而注册表空 = 执行器构造期 throw（响亮，但要真设备才看见）。
-	// S3c：蕴含判点从 main 的 `if (runtime.rtgiNrdShape && !runtime.rtgiRestir)` 搬进目录的
-	// `requiresFeatures`，由 `computeFeatureActivation` 裁决；判据搬家，不是删判据。
+	// 才不是在判一条没人跑的路径。
+	//   · 蕴含判点缺席 ⟹ "配了 nrd_shape 而 realtime 关"静默什么都不发生（本仓登记的假绿形态）；
+	//   · 装配侧折点缺席 ⟹ 图里有 pass 而注册表空 = 执行器构造期 throw。
+	// S3c：蕴含判点住在目录的 `requiresFeatures`，由 `computeFeatureActivation` 裁决。
 	CHECK(catalogSrc.find(".id = \"rtgi.nrd_shape\",\n\t\t.switchCost = RgSwitchCost::graph, "
-		".requiresFeatures = {\"rtgi.restir\"}") != std::string::npos);
-	// S3a：三个配置位从 main 的装饰器实参搬进 `builtinIntent` 的正交特性表；plan 侧那行
-	// `decorateRtgiTracePass(copy, ... spatial, nrdShape, nrdSplitTail)` 已在 ④ 钉住。
+		".requiresFeatures = {\"gi.realtime\"}") != std::string::npos);
 	CHECK(catalogSrc.find("feature(\"rtgi.restir_spatial\", runtime.rtgiRestirSpatial);")
 		!= std::string::npos);
 	CHECK(catalogSrc.find("feature(\"rtgi.nrd_shape\", runtime.rtgiNrdShape);")
 		!= std::string::npos);
 	CHECK(catalogSrc.find("feature(\"rtgi.nrd_split_tail\", runtime.rtgiNrdSplitTail);")
 		!= std::string::npos);
-	CHECK(deco.find("const bool nrdTail = restir && nrdShape;") != std::string::npos);
-	const std::string gi = stripComments(readRepoFile("rgl/main_gi.cppm"));
-	CHECK(gi.find("const bool nrdTail = rtgiRestir && rtgiNrdShape;") != std::string::npos);
+	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi.cppm"));
+	CHECK(deco.find("const bool nrdTail = nrdShape;") != std::string::npos);
+	const std::string gi = stripComments(readRepoFile("rgl/app/main_gi.cppm"));
+	CHECK(gi.find("const bool nrdTail = rtgiNrdShape;") != std::string::npos);
 
 	// ⑤′ 🔴 **节点体侧**的 m2 换名（第三刀）——本条补的是一个**实测出来的洞**：
 	// `tests/test_render_graph.cppm` 的 nrd 用例钉的是**图声明**（三条输入边挂哪张附件），
@@ -6050,9 +6017,7 @@ TEST_CASE("RTGI 信号档单一来源：两侧同一个数、全链换算行吃 
 	// ⚠ `rtgi_nrd_temporal` **不在**这张表里：它不做格↔渲染格的纹素换算（只按 UV 取历史格），
 	//   它的单一来源判据 = 上面那条「nrd 自研尾半像素对齐源树契约」（钉它吃 nrdHalfSampleUv /
 	//   nrdHalfTexelAt，而那两条已转发/收敛到 rtgi_signal_grid）。
-	for (const auto* file : {"rtgi_trace.comp.slang", "rtgi_skynee.comp.slang",
-		 "rtgi_temporal.comp.slang", "rtgi_atrous.comp.slang", "rtgi_history_fix.comp.slang",
-		 "rtgi_nrd_pack.comp.slang",
+	for (const auto* file : {"rtgi_atrous.comp.slang", "rtgi_nrd_pack.comp.slang",
 		 "rtgi_upsample.comp.slang", "restir_init.comp.slang", "restir_resolve.comp.slang",
 		 "restir_spatial.comp.slang", "restir_temporal.comp.slang"}) {
 		const std::string text = stripComments(readShader(file));
@@ -6282,14 +6247,11 @@ TEST_CASE("2026-11-22 B′ 泛型特化源树契约：两臂各住一个实现�
 	// ── ⑦ 世界距离代理 + σ_rel：单一来源 = kernel，三个消费者只准 import（债-207 收口）──
 	// 🔴 这条判据挡的是"两份数值同式"的静默漂移：代理式抄第二份时编译全过、画面照样动，只有
 	//    改了其中一份才在另一种机位上分叉。判法 = 定义侧只许 kernel 一处 + 消费者零处本地定义。
-	const std::string temporal = stripComments(readShader("rtgi_temporal.comp.slang"));
-	REQUIRE_MESSAGE(!temporal.empty(), "读不到 rtgi_temporal.comp.slang（下面三条会在空串上恒真）");
 	CHECK_MESSAGE(countAll(kernel, "float rtgiViewDistanceProxy(float d)") == 1,
 		"世界距离代理的定义不是恰一处：" << countAll(kernel, "float rtgiViewDistanceProxy(float d)"));
 	CHECK_MESSAGE(countAll(kernel, "static const float kSigmaRelDepth = 0.02;") == 1,
 		"σ_rel 的唯一声明不是恰一处：" << countAll(kernel, "static const float kSigmaRelDepth = 0.02;"));
-	for (const auto& [name, text] : {std::pair<std::string_view, const std::string&>{"upsample", up},
-		 {"temporal", temporal}}) {
+	for (const auto& [name, text] : {std::pair<std::string_view, const std::string&>{"upsample", up}}) {
 		CHECK_MESSAGE(countAll(text, "1.0 / max(1.0 - d, 1e-4)") == 0,
 			"消费者 " << name << " 又写回了一份世界距离代理（债-207 的第二份真相）："
 			<< countAll(text, "1.0 / max(1.0 - d, 1e-4)"));
@@ -6302,14 +6264,6 @@ TEST_CASE("2026-11-22 B′ 泛型特化源树契约：两臂各住一个实现�
 	// 反向半边：两个消费者必须真的调那份单一来源（少了 = 这条收口只是把本地实现删了）。
 	CHECK_MESSAGE(countAll(up, "rtgiViewDistanceProxy(") == 2,
 		"upsample 调用世界距离代理不是两次（中心 + 候选）：" << countAll(up, "rtgiViewDistanceProxy("));
-	CHECK_MESSAGE(countAll(temporal, "rtgiViewDistanceProxy(") == 2,
-		"temporal 的遮挡校验调用世界距离代理不是两次（期望 + 历史）："
-			<< countAll(temporal, "rtgiViewDistanceProxy("));
-	// 构建侧：temporal 的 DEP 必须登记 kernel，否则改核不触发它重编译（R1）。
-	CHECK_MESSAGE(countAll(cmakeReg,
-			"rgl_shader(rtgi_temporal.comp RTGI_TEMPORAL_SPV scene rtgi_signal_grid rtgi_atrous_kernel material_class)")
-			== 1,
-		"rtgi_temporal 的 DEP 没登记 rtgi_atrous_kernel（改核不重编它的 SPV）");
 }
 
 // ── 2026-11-19 噪点批（时域 + 空间）的源树契约 ─────────────────────────────────────────────
@@ -7274,7 +7228,6 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 / pack 走 nrdNormHitDist+线性视深 / 占位 0.5 不回来 / 两侧同一个决定点") {
 	const std::string resolve = stripComments(readShader("restir_resolve.comp.slang"));
 	const std::string pack = stripComments(readShader("rtgi_nrd_pack.comp.slang"));
-	const std::string trace = stripComments(readShader("rtgi_trace.comp.slang"));
 	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_restir_impl.cppm"));
 	const std::string nrdImpl = stripComments(readRepoFile("rgl/frame/rtgi_nrd_impl.cppm"));
 	const std::string graph = stripComments(readRenderGraphSource());
@@ -7284,22 +7237,17 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 	// 🔴 每条都要先确认**读到了东西**：空串上 `find(...) == npos` 的否定式断言全恒真 = 假绿。
 	CHECK_MESSAGE(!resolve.empty(), "读不到 restir_resolve.comp.slang");
 	CHECK_MESSAGE(!pack.empty(), "读不到 rtgi_nrd_pack.comp.slang");
-	CHECK_MESSAGE(!trace.empty(), "读不到 rtgi_trace.comp.slang");
 	CHECK_MESSAGE(!impl.empty(), "读不到 rtgi_restir_impl.cppm");
 	CHECK_MESSAGE(!nrdImpl.empty(), "读不到 rtgi_nrd_impl.cppm");
 	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph 接口面（主接口 + :model）");
 	CHECK_MESSAGE(!deco.empty(), "读不到 render_graph_decorate_rtgi.cppm");
 	CHECK_MESSAGE(!nrdDeco.empty(), "读不到 render_graph_decorate_rtgi_nrd.cppm");
 
-	// ① 写者是 resolve：SPV 里那条 binding + 附件名；而 trace **不许**出现它。
+	// ① 写者是 resolve：SPV 里那条 binding + 附件名（2026-12-08 legacy 生产段退役后，
+	//    hitDist 的唯一写者就是 restir_resolve）。
 	CHECK_MESSAGE(lineWithToken(resolve, "[[vk::binding(15, 0)]] RWTexture2D<float4> g_outHitDist;")
 			.find("g_outHitDist") != std::string::npos,
 		"resolve 不再声明 binding 15 的 g_outHitDist（hitDist 没有写者了）");
-	// doctest 只吃单个二元比较：两个名字各判一次（同一件事的两半，缺一半就是漏判）。
-	CHECK_MESSAGE(trace.find("g_outHitDist") == std::string::npos,
-		"rtgi_trace 里出现了 g_outHitDist（尾存在时 trace 根本不在图里 = 那张附件永远没人写）");
-	CHECK_MESSAGE(trace.find("rtgi_hitdist") == std::string::npos,
-		"rtgi_trace 里提到了 rtgi_hitdist（同上：写者挪回 trace 是本刀明确否掉的形态）");
 	// ② 三处写点**全部**在 `if (push.outHitDist != 0u)` 之内。计数判据：写点 3 处、门 3 道，
 	//   少一道门就是 ② 那条"盖进 rtgi_fixed"的改法（数一处一处的 find 会被"多加一处写点"绕过，
 	//   所以这里两头都数）。

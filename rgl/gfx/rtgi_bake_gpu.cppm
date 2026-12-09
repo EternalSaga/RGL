@@ -106,7 +106,7 @@ export struct BakeBufferSizes {
     vk::DeviceSize skyUnoccBytes = 0;
     vk::DeviceSize skyCellBytes = 0;
     /**
-     * B-only 天空细面表（门 `rtgi.sky_nee`）。**0 = 不分配**（门关，见 `allocateBakeBuffers`
+     * B-only 天空细面表（天空亮格划分）。**0 = 不分配**（门关，见 `allocateBakeBuffers`
      * 里那条零字节跳过）——门关必须连 buffer 都不多，否则「门关 = 零新分配」这条构造性保证
      * 就不成立了。
      */
@@ -127,7 +127,7 @@ export struct BakeBuffers {
     VmaBuffer maskStat;  ///< M1b 对拍记账（GPU 写、CPU 读）
     VmaBuffer stagingA, stagingB, stagingSurface, counter, hit, stagingHits, stagingUV;
     /**
-     * B-only 天空细面表（门 `rtgi.sky_nee` 开**且**确有集中亮源时才分配；其余情况 = 默认构造的空
+     * B-only 天空细面表（动态 GI 开**且**确有集中亮源时才分配；其余情况 = 默认构造的空
      * buffer，`getDeviceAddress()` 不被读）。与 `skyCells` 同规格同长度，只差通量最大那格的
      * meanRGB 被零掉——见 `RtgiTraceSlots::skyCellsNoSun`。
      */
@@ -247,7 +247,7 @@ export void uploadSkyTable(VmaBuffer& base, VmaBuffer& cells, VmaBuffer& unocc,
 }
 
 /**
- * B-only 天空细面表写进 host-mapped buffer 并 flush（门 `rtgi.sky_nee` 开且确有集中亮源时才有
+ * B-only 天空细面表写进 host-mapped buffer 并 flush（动态 GI 开且确有集中亮源时才有
  * 这张 buffer）。与 `uploadSkyTable` **分开**而不是给它加一个「可选第二目标」参数：那张表在门关时
  * **根本不分配**，参数化会把「门关零分配」这条判据从「少一次 alloc」降级成「多传一个 0 字节」——
  * 后者在代码里读起来与前者一模一样，却把构造性保证换成了一个没人核对的约定。
@@ -261,7 +261,7 @@ export void uploadSkyCellsNoSun(VmaBuffer& dst, const std::vector<RtgiSkyCell>& 
 }
 
 /**
- * 门 `rtgi.sky_nee` 的 B-only 天空表：领 Runtime 段堆槽 + 写 storage buffer 描述符。
+ * 天空亮格划分的 B-only 天空表：领 Runtime 段堆槽 + 写 storage buffer 描述符。
  * **只装槽不上传**（上传在 `uploadBakeInputs` 里，与其余五块 buffer 同一处）——两件事分开的判据 =
  * 装槽失败要**回退整个 prepare**（返回 Error），上传失败无从失败（host-mapped memcpy）。
  *

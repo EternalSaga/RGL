@@ -83,7 +83,7 @@ export std::optional<std::string> instanceTableIssue(const RtgiBakeInput& input)
  * 颜色表与 TLAS 实例数不等（命中槽位查到的颜色会串到别的实例）——三类都在 GPU 上跑不出错，
  * 只会静默产出坏数据，所以在下发前拦掉。
  *
- * 🔴 **颜色表长度 = TLAS 实例数这条不变量还被实时侧依赖**：`rtgi_trace.comp.slang` 拿
+ * 🔴 **颜色表长度 = TLAS 实例数这条不变量还被实时侧依赖**：`restir_init.comp.slang` 拿
  * `CommittedInstanceIndex()` 直接查 `g_colors`，其"不越界是构造性保证的、不需要 push 里带上界"
  * 的论证第二环就是本函数（第一环 = `CommittedInstanceIndex()` 的定义域，第三环 = 装配层用
  * `RtAssembly::tlasWorldMatrices().size()` 同时喂两处）。改这条守卫要同步改那边的注释。

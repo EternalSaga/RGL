@@ -37,12 +37,6 @@ return {
         -- 注释与 docs/rtgi_gt_参考路径追踪.md §5 前置 2）。
         -- 本目录是 GT 一期的场景载体：`--set rtgi.reference=true` 时跑相机主射线对拍 + 探针天空项。
         reference = false,
-        -- 2026-11-19 出厂把 ReSTIR 尾（restir/nrd_shape/nrd_split_tail）转默认 true。
-        -- 本目录是 RT pipeline/GT 的最小 harness，**不是交付臂**（`realtime` 不在本配置里 =
-        -- false，而 restir 蕴含 realtime）⟹ 这里显式关回 legacy 尾，让
-        -- `--set rtgi.enabled=true --set rtgi.reference=true` 仍然只跑 GT 那条路。
-        -- （`denoise.wet_spec_filter` 键已随债-204 删除，不再需要显式关。）
-        restir = false,
         nrd_shape = false,
         nrd_split_tail = false,
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F；`--set rtgi.enabled=true` 开门后生效）。

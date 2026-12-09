@@ -83,9 +83,9 @@ struct Spec {
     bool fsrTemporal = false;  ///< 仅 aa == Fsr 时被消费
     bool fsrJitter = false;    ///< FSR 自己的抖动，与 `jitterScale` 是两个独立旋钮
     // ── `temporal-tail --motion step --nrd` 的 NRD 臂（2026-11-10）──
-    // 默认 false = 不写键 = 交付态（restir=false / nrd_shape=false），其余臂逐位不变。
-    bool rtgiRestir = false;   ///< true = 覆写交付配置 `rtgi.restir = true`
-    bool rtgiNrdShape = false; ///< true = 覆写交付配置 `rtgi.nrd_shape = true`（蕴含 restir）
+    // 默认 false = 不写键 = 交付态（nrd_shape=false），其余臂逐位不变。
+    bool nrdArm = false;       ///< true = 本臂参与 NRD 覆写（N0 显式写 nrd_shape=false）
+    bool rtgiNrdShape = false; ///< true = 覆写交付配置 `rtgi.nrd_shape = true`
 };
 
 /// `taa.feedback` 滑杆的 label（真相源 = `rgl/generated/param_semantics_generated.cppm`
@@ -366,9 +366,8 @@ struct StepArm {
     bool fsrTemporal = false;  ///< 仅 aa == Fsr 时被消费
     bool fsrJitter = false;    ///< FSR 自己的抖动，与 TAA 的 jitter_scale 是两个独立旋钮
     // ── NRD 臂（`--nrd`，2026-11-10）──
-    // 两个 bool 只写 true：N0 = restir on / nrd off（nrd 键不写 = 交付原值 false），
-    // N1 = restir on / nrd on。两臂必须同为 aa=Off ⟹ 结构上没有 TAA 历史参与。
-    bool rtgiRestir = false;
+    // N0 = nrd off（显式写 false），N1 = nrd on。两臂必须同为 aa=Off ⟹ 结构上没有 TAA 历史参与。
+    bool nrdArm = false;
     bool rtgiNrdShape = false;
 };
 

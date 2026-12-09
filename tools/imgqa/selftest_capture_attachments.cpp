@@ -151,22 +151,22 @@ void checkPlanDefaultTiers(Checker& c)
 
 void checkPlanExplicitFailures(Checker& c)
 {
-    // 🔴 点过名的缺 = 抛。三种「点过名」分开钉：`--tiers` 整张换掉、`--tiers` 里点名对照臂独有
-    //    的 `rtgi_signal`、`--attachments` 追加 —— 静默少采一枚 = 出一张看着完整的表。
+    // 🔴 点过名的缺 = 抛。三种「点过名」分开钉：`--tiers` 整张换掉、`--tiers` 里点名本图没有
+    //    的 `rtgi_nrd_radiance`、`--attachments` 追加 —— 静默少采一枚 = 出一张看着完整的表。
     c.chk("`--tiers` 点名的档图里没有 = 抛（给了名单 = 每一枚都算点过名，少一枚就不出表）",
         throwsStd([&] { (void)planCaptureAttachments(
                             { "rtgi_fixed", "rtgi_diffuse" }, {}, partialGraph()); }));
-    c.chk("`--attachments` 点名对照臂独有的 `rtgi_signal` = 抛（ReSTIR 臂没这个中间量）",
+    c.chk("`--attachments` 点名本图没有的 `rtgi_nrd_radiance` = 抛（给了名字就算点过名）",
         throwsStd([&] {
-            (void)planCaptureAttachments({}, { "rtgi_signal" }, tailGraph());
+            (void)planCaptureAttachments({}, { "rtgi_nrd_radiance" }, tailGraph());
         }));
     c.chk("抛出的文案点名「是哪一枚」+「该去哪问」（不写死一张门表，给的是指向）",
         [&] {
             try {
-                (void)planCaptureAttachments({}, { "rtgi_signal" }, tailGraph());
+                (void)planCaptureAttachments({}, { "rtgi_nrd_radiance" }, tailGraph());
             } catch (const std::exception& e) {
                 const std::string msg = e.what();
-                return msg.find("rtgi_signal") != std::string::npos
+                return msg.find("rtgi_nrd_radiance") != std::string::npos
                     && msg.find("capabilities.attachments") != std::string::npos;
             }
             return false;

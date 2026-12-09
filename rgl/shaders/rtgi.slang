@@ -39,7 +39,7 @@
 // 记住的口径：
 //
 //  ① 🔴 **π 的唯一出处 = `rtgi_units.slang`**，本文件通过 `toIrradiance(L)` 调用它（本地不再有
-//     字面量）。生产者 `rtgi_trace.comp.slang` 刻意写 L 而不是 E（它的文件头那条 ⚠ 就是留给
+//     字面量）。生产者 `restir_init.comp.slang` 刻意写 L 而不是 E（它的文件头那条 ⚠ 就是留给
 //     消费那一刀的），因为余弦加权 1 spp 的**无偏**辐照度估计是 `E = π·mean(L)`，而 π 属于
 //     **合成公式**（`lambertOutgoing` 的 `E/π·albedo·(1−metallic)`）。线性域里两边各乘一次
 //     = 亮 π 倍、都不乘 = 暗 π 倍；
@@ -65,10 +65,10 @@
 //     写 0（含 a = 0），所以本分支在天空处采到 0，与上一刀同值。
 //
 // 已知代价（本刀不修，见 §6 刀 4 后半/刀 5）：半分辨率双线性 = GI 糊半个像素块；重投影的遮挡
-// 判据是**相对世界距离**（期望上一帧深度 vs 实际值，见 `rtgi_temporal.comp.slang` 的 kRelDepthTol）；
+// 判据是**相对世界距离**（期望上一帧深度 vs 实际值，见 `restir_temporal.comp.slang` 的深度判据）；
 // 跳切（传送相机）不改 generation ⟹ 靠逐像素深度判据拒，头几帧仍有旧 GI；全分辨率引导上采样
 // 与 à-trous 去噪未做。半 texel 的存储点与名义网格差 0.5 个全分辨率纹素（trace 取左上纹素，
-// 理由见 `rtgi_trace.comp.slang` 文件头，偏移的量化在 `rtgiIrradiance` 实时分支的注释 ②）。
+// 理由见 `restir_init.comp.slang` 文件头，偏移的量化在 `rtgiIrradiance` 实时分支的注释 ②）。
 //
 // 后续阅读依赖：`scene.slang` 的 `RtgiParamsBlock`（binding 35，含 surfaceParams）+
 // `sh9Irradiance`（与全局天空 IBL 同一个求值式）+ `rtgi_surface_probe.slang`（消费端四张

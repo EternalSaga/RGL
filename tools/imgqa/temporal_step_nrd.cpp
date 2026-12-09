@@ -35,9 +35,9 @@ int runNrdStepArms(const std::string& dir, const BistroCam& from, const BistroCa
     //   随债-204 删除（旧版这里还要关 `wet_spec_filter` / `wet_spec_firefly`，键已不存在）。
     const std::vector<StepArm> arms = {
         StepArm{ .tag = "N0", .clipMode = 0.0, .feedback = 0.01, .aa = Aa::Off,
-            .rtgiRestir = true },
+            .nrdArm = true },
         StepArm{ .tag = "N1", .clipMode = 0.0, .feedback = 0.01, .aa = Aa::Off,
-            .rtgiRestir = true, .rtgiNrdShape = true },
+            .nrdArm = true, .rtgiNrdShape = true },
     };
     std::printf("\n── NRD 臂（同一次阶跃、同一把尺；aa=off，两臂只差 rtgi.nrd_shape）──\n");
     std::printf("  N0 = restir 开 / nrd 关；N1 = restir 开 / nrd 开。"

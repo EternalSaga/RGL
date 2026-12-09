@@ -320,10 +320,10 @@ void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
  *  ① 把「`rtgi_trace` 到底落图没有」这个**图事实**灌进 `RtgiGridTuning::realtimeConsume`
  *     （每帧由 `fillRtgiParams` 搬进 scene data `aoParams.z`，shader 侧唯一读取面 =
  *     `rtgi.slang::readRtgiRealtime`）；
- *  ①b 把「**哪条臂**在图里」灌进 `RtgiGridTuning::restirFinalBrdf`
- *     （= `rtgiTraceDecorated && rtgiRestir`，每帧搬进 scene data `finalParams.x`，
+ *  ①b 把「**ReSTIR 生产段在图里**」灌进 `RtgiGridTuning::restirFinalBrdf`
+ *     （= `rtgiTraceDecorated`，每帧搬进 scene data `finalParams.x`，
  *     读取面唯一 = `rtgi.slang::readRtgiFinalBrdf`）。2026-11-11 标准 BRDF final 那一刀加的：
- *     实验臂写**出射 radiance**、对照臂写**入射 L**，两条消费者分支互斥、不可双乘；
+ *     ReSTIR 写出射 radiance（legacy 臂的入射 L 已随 2026-12-08 退役消失），不可双乘；
  *  ② 领 `rtgi_diffuse_full` 的 **SAMPLED_IMAGE** 堆槽（light / model 条目的 binding 52）。
  *
  * 🔴 **全分辨率上采样那一刀起 binding 52 指向 `rtgi_diffuse_full`（联合双边上采样后的全分辨率
@@ -349,23 +349,16 @@ void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
  * 「图事实 → ctx」与「领槽」这对必须同生同死的动作收在一处（分开写 = 允许"门开了但没领槽"
  * 或"领了槽但门没开"的半装配状态）。
  * @throw std::runtime_error 槽领取失败（RT 创建 / 无采样描述符）
- * @param rtgiTraceDecorated 图事实：`rtgi_trace` 那条 compute pass 真的落图了。
- * @param rtgiRestir 配置 `rtgi.restir`（与装饰器 `decorateRtgiTracePass` 里选臂的**同一个 bool**）。
- *        它只用来把 `restirFinalBrdf` 折成「实验臂在图里」这一枚位，不参与领槽判据
- *        （binding 52 那张图两条臂共用，门关才是 1×1 fallback）。
+ * @param rtgiTraceDecorated 图事实：ReSTIR 生产段那条 compute pass 真的落图了。
  */
 uint32_t wireRtgiRealtimeConsume(RenderTargetCache& rtCache, const Swapchain& swapchain,
-	entt::registry& registry, bool rtgiTraceDecorated, bool rtgiRestir) {
+	entt::registry& registry, bool rtgiTraceDecorated) {
 	auto& tuning = registry.ctx().get<RtgiGridTuning>();
 	tuning.realtimeConsume = rtgiTraceDecorated;
-	// 🔴 ReSTIR 的 final 口径门 = **两枚图事实的合取**，不是配置意图 `rtgi.restir` 单独一个：
-	//   · `rtgiTraceDecorated` 单独为真时跑的是**对照臂**（trace + temporal + history_fix），
-	//     那条链写进 `rtgi_diffuse_full` 的仍是**入射 L**，消费者必须继续乘 π 与 albedo；
-	//   · 只有实验臂（`restir_*` 四条 pass 在图里）才写出射 radiance。
-	//   取错源 = 对照臂按出射口径消费入射 L = 少乘一个 albedo，画面只是"GI 亮了一点"，
-	//   没有任何东西会红。装配层拿不到"哪条臂"这件事的另一个来源（装饰器判的），所以本位
-	//   与装饰器必须吃同一个 bool —— 与上面 realtimeConsume 同一条纪律。
-	tuning.restirFinalBrdf = rtgiTraceDecorated && rtgiRestir;
+	// 🔴 ReSTIR 的 final 口径门 = **图事实**：ReSTIR 生产段在图里时它写出射 radiance
+	//   （legacy 臂的入射 L 已随 2026-12-08 退役消失）。取错源 = 按入射口径消费出射
+	//   radiance = 多乘一个 albedo，画面只是"GI 暗了一点"，没有任何东西会红。
+	tuning.restirFinalBrdf = rtgiTraceDecorated;
 	const RtgiStorageTarget target = orThrow(ensureRtgiDiffuseFullSlot(rtCache,
 		swapchain.getRenderExtent(), rtgiTraceDecorated),
 		"rtgi_diffuse_full 采样槽（binding 52）领取失败");
@@ -409,12 +402,11 @@ struct PreBakeConsumerSlots {
  * @throw std::runtime_error `ao` RT 创建失败（逐字同搬移之前的 `orThrow`，消息一字未改）
  */
 PreBakeConsumerSlots wirePreBakeConsumerSlots(RenderTargetCache& rtCache,
-	Swapchain& swapchain, entt::registry& registry, const CompiledGraphResult& graph,
-	const RuntimeConfig& runtime) {
+	Swapchain& swapchain, entt::registry& registry, const CompiledGraphResult& graph) {
 	PreBakeConsumerSlots out;
 	out.rtgiTraceDecorated = graph.rtgiTraceDecorated;
 	out.rtgiDiffuseSlot = wireRtgiRealtimeConsume(rtCache, swapchain, registry,
-		out.rtgiTraceDecorated, runtime.rtgiRestir);
+		out.rtgiTraceDecorated);
 	// ReSTIR DI 点光源直出门（`light.frag` binding 57 / scene data `finalParams.y`）：
 	// 真值 = **图事实** `rtgiDiDecorated`（四条 DI pass 真的落图），不是配置意图
 	// `rtgi.di`——门开而装饰没落图 = shader 去采一张没人写的 `rtgi_di_out`。同一枚位
@@ -971,8 +963,7 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		// + 图事实。两条时序契约（① 早于 C1 的 mapping 烘焙、② 图事实必须先于
 		// `std::move(graphResult)` 落局部）的完整论述在 `wirePreBakeConsumerSlots` 文件头。
 		const auto [rtgiTraceDecorated, rtgiDiffuseSlot, rtgiDiOutSlot, aoSlot] =
-			wirePreBakeConsumerSlots(rtCache, vkSwapchain, registry, graphResult,
-				configs.runtime);
+			wirePreBakeConsumerSlots(rtCache, vkSwapchain, registry, graphResult);
 		// C1：管线条目烘焙（per **unique 模型**——instancing 共享条目；addModelEntry
 		// 按 (规格,顶点 slot,纹理 slot) 组合去重兜底）
 		bakePipelineEntries(assets, configs.scene, shaderRegistry, vkResources, samplers,
@@ -1053,10 +1044,9 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 			// ReSTIR DI 点光源直出的 binding 57 采样槽（图事实 rtgiDiDecorated；门关 = 复用
 			// rtgiDiffuseSlot 的 1×1 fallback，shader 门位 0 不读）
 			rtgiDiOutSlot,
-			configs.runtime.rtgiHistoryFix, configs.runtime.rtgiSkyNee,
 			// ReSTIR GI 第 1 段门（与 planRtgiTrace 的 plan 输入同源）+ 候选数 K
 			//（合法域判点在 RtgiRestirInit，这里只透传）。
-			configs.runtime.rtgiRestir, configs.runtime.rtgiRestirCandidates,
+			configs.runtime.rtgiRestirCandidates,
 			// 第 3 段（同帧空间重采样）门 + 时域窗长。🔴 与 planRtgiTrace 的 plan 输入吃的
 			// 是同一份配置（各读各的 = 两条路可以各自认为该自己上）；窗长的合法域判点在
 			// RtgiRestirTemporal，这里只透传。

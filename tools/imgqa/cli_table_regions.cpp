@@ -134,7 +134,7 @@ std::vector<FlagSpec> regionFlagsTable()
                 "现在：**默认档**缺 = 在 stdout 与账本里响亮点名后跳过；**你点过名**的缺 = 当场抛"
                 "并说清它依赖哪枚门。\n"
                 "    合法名字只有一个来源 = "
-                "`region_table.h::regionTierRegistry()`（另含 `rtgi_signal` / `rtgi_fixed2` / "
+                "`region_table.h::regionTierRegistry()`（另含 `rtgi_fixed2` / "
                 "`rtgi_nrd_radiance` / `rtgi_nrd_accum`）；不在表里的名字**抛并列出认识的**，"
                 "而不是跳过那一档——少一列的表看起来仍然完整。为什么半径不开放给命令行：半径档 + "
                 "半/全网格决定的是尺子（`region_metric.h`「域与网格」），能填 = 能填出一把不可比的尺子。"
@@ -153,7 +153,7 @@ std::vector<FlagSpec> regionFlagsTable()
                 "`rawViewFieldStats` 那条统计）。\n"
                 "    名单缺档的两种处置（装配在 `regions_instrument.cpp::planCaptureAttachments`）："
                 "默认档而图里没有 = 响亮跳过后继续（那是该臂的正常形态）；点过名的而图里没有 = "
-                "**抛**（`rtgi_signal` 只在对照臂在场就是这一类）。名字不在引擎白名单里 = 引擎 400 "
+                "**抛**（`rtgi_hitdist` 只在去噪尾在场就是这一类）。名字不在引擎白名单里 = 引擎 400 "
                 "并点名那一项，本命令不复述名单（避免第二份真相）。",
                 FlagKind::String },
     };

@@ -191,9 +191,9 @@ export struct CompiledGraphResult {
 	/// 「ssr_applied 档」接上（taa / ao_apply / tonemap 的色输入槽跟着换）。与 taaDecorated
 	/// 是**串联**关系（SSR 先合成、TAA 后滤波），不互斥。判据全文 → `shaders/ssr_trace.frag.slang`。
 	bool ssrDecorated = false;
-	/// 实时链 compute pass 档第三刀：`rtgi_trace` 计算 pass 是否落图（门 `rtgi.realtime` 开
-	/// **且**图里有 deferred 光照 pass + 完整 G-buffer 契约）。装配层据此决定
-	/// `RtgiRealtime` 节点体是否构造并登记进 `ComputeRegistry`。
+	/// 动态 GI 生产段是否落图（门 `rtgi.realtime` 开 **且**图里有 deferred 光照 pass +
+	/// 完整 G-buffer 契约）。装配层据此决定 ReSTIR 生产段与共享去噪尾的节点体是否构造并
+	/// 登记进 `ComputeRegistry`。
 	///
 	/// 🔴 **为什么必须带出这一个布尔**（而不是让装配层自己读 `runtime.rtgiRealtime`）：
 	/// 图里有 compute pass 而注册表里没有条目 = `Renderer` 构造期 throw（那条核对是
@@ -710,7 +710,7 @@ export void runRtGtProbeSurface(std::optional<RtGtSky>& sky,
  * @param configs     启动配置（`runtime` 的门与网格参数 + `scene.environment.hdr` 的天空源）
  * @param rtgiProbe   刀 4 探针持有者（门开才构造内容）
  * @param rtgiBake    刀 5 网格烘焙持有者（🔴 必须比返回后的 `RenderBackEnd` **活得久**——
- *                    `RtgiRealtime` 把它的槽号烘进了 shader object；契约在调用点的声明序）
+ *                    ReSTIR 生产段的节点体把它的槽号烘进了 shader object；契约在调用点的声明序）
  * @param rtGt rtGtSky rtGtBounce rtGtPixel GT 刀 6 的四个持有者（门关 = 保持空 optional）
  * @param rtgiSurfaceProbe rtgiSurfaceBake 表面探针阶段 1/2 的持有者
  */
@@ -1368,10 +1368,10 @@ export struct RenderBackEnd {
 	std::unique_ptr<DgcCommands> dgc;
 	std::unique_ptr<DgcStaticCommands> dgcStatic;
 	// compute pass 档第一刀：compute 条注册表（Renderer 持引用；堆分配同 cull 的理由——
-	// 聚合返回时局部对象析构会悬空，堆地址跨 move 稳定）。实时链 compute pass 档第三刀起它
-	// **不再恒空**：门开时装着 `rtgi_trace` 的节点体（`RtgiRealtime`）。
+	// 聚合返回时局部对象析构会悬空，堆地址跨 move 稳定）。动态 GI 门开时它装着 ReSTIR
+	// 生产段与共享去噪尾的节点体。
 	//
-	// 🔴 生命周期契约「节点体必须先于 `RtgiBake` 析构」（判据本体见 `RtgiRealtime` 文件头：
+	// 🔴 生命周期契约「节点体必须先于 `RtgiBake` 析构」（判据本体见 `rtgi_restir.cppm` 文件头：
 	// 它的 shader object 把烘焙的 TLAS/颜色表/天空表槽号烘死了，`vkCreateShadersEXT` 后不可改）
 	// 由**两条既有事实**合起来保证，不需要在 RenderBackEnd 里另开一个成员持所有权：
 	//  ① 所有权在注册表（`ComputeEntry::body` 是 unique_ptr，那张表的既定模型，不为本刀改）；
@@ -1393,7 +1393,7 @@ export struct RenderBackEnd {
 // 唯一需要跨分区看见的 GI 装配入口（两条 `register*Production` 只在 main:gi 内部互调，
 // 所以不在此挂号——挂号 = 把它们变成模块对外契约的一部分，而它们不是）。
 /**
- * 实时链（两条臂）的全部节点体登记：生产段按 `rtgiRestir` 二选一 + 去噪尾共享。
+ * 实时链的全部节点体登记：ReSTIR 生产段 + 去噪尾。
  * @param rtgiDenoise 降噪尾九枚可热载调参的**活值**载体（`rtgi.denoise`）。🔴 **同一个 shared_ptr
  *                 传给两条尾**（temporal 吃其中三枚 = 帽子两枚 + γ，à-trous 吃第四枚 = σ_l 的 K）：
  *                 唯一实例由 `assembleBackEnd` 创建并 emplace 进 `registry.ctx()`，本函数只往下
@@ -1411,8 +1411,7 @@ export struct RenderBackEnd {
 export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 	Swapchain& swapchain, const std::optional<std::array<uint32_t, 5>>& gbSlots,
-	RGL::RtgiBake* rtgiBake, bool rtgiHistoryFix, bool rtgiSkyNee, bool rtgiRestir,
-	uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
+	RGL::RtgiBake* rtgiBake, uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 	uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
 	uint32_t rtgiRestirHistory, bool rtgiNrdShape,
 	bool rtgiNrdSplitTail,
@@ -1447,7 +1446,7 @@ export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& devi
  * @note G-buffer / scene_hdr RT 创建失败 → 抛 std::runtime_error
  *
  * @param rtgiBake 实时链 trace 的**资源来源**（nullptr = 门关）。非空 = `rtgi.realtime` 开且
- *                 `rtgiTraceDecorated` 为真 ⟹ 本函数构造 `RtgiRealtime` 并登记进 computeRegistry。
+ *                 `rtgiTraceDecorated` 为真 ⟹ 本函数登记 ReSTIR 生产段与去噪尾的节点体进 computeRegistry。
  *                 🔴 拿不到 trace 槽（烘焙没跑/失败）= **抛**，不静默不接（静默 = 图里有 pass
  *                 而注册表空 = Renderer 构造期 throw，消息还不点名 rtgi.enabled）。
  *                 生命周期：本指针指向的对象必须比返回的 RenderBackEnd **活得久**（装配层把
@@ -1459,20 +1458,6 @@ export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& devi
  *                 → light 条目 binding 57）。图事实 `rtgiDiDecorated` 为真时由装配层在 C1 之前经
  *                 `ensureRtgiDiOutSlot` 取；为假时复用 `rtgiDiffuseSlot` 的 1×1 fallback
  *                 （shader 门位 0 一次都不读）。
- * @param rtgiSkyNee 实时链的**天空亮格显式采样**门（`rtgi.sky_nee`，默认 false）。透给
- *                 `assembleRtgiTrace`，决定它要不要登记 `rtgi_skynee` 那条 pass 的节点体、以及
- *                 `RtgiTemporal` 的 `g_signal` 绑 `rtgi_signal` 还是 `rtgi_signal_nee`。
- *                 🔴 它必须与图侧 `decorateRtgiTracePass` 插 pass / 挂输入边时吃的是**同一个** bool
- *                 （调用点 = `configs.runtime.rtgiSkyNee` 一处取）：两处不同源 = 描述符指一张图而
- *                 barrier 布局按另一张图转（VVL 报布局不符），或门开却没注册节点体（执行器构造期
- *                 throw）。蕴含判据（`rtgi.realtime`）在图侧
- *                 `computeFeatureActivation` 已经拒过，本函数不重复判（第二个判定点 = 两处可以各自
- *                 认为该自己上）。
- * @param rtgiRestir 实时链的 **ReSTIR GI 第 1 段**门（`rtgi.restir`，默认 false）。透给
- *                 `assembleRtgiTrace`，决定生产段登记哪两条节点体（`restir_init` + `restir_resolve`
- *                 还是 `rtgi_trace` + `rtgi_skynee` + `rtgi_temporal` + `rtgi_history_fix`）。
- *                 🔴 与图侧同源的理由逐字同 `rtgiSkyNee` 那条（登记与插 pass 不同源 = 图里有 pass
- *                 而注册表空 = 执行器构造期 throw）。蕴含判据（蕴含 realtime）在 `computeFeatureActivation` 已拒过，本函数不重复判。
  * @param rtgiRestirCandidates ReSTIR 初始候选数 K（`rtgi.restir_candidates`，默认 4）。透给
  *                 `assembleRtgiTrace` → `RtgiRestirInit` 的 push。🔴 合法域 1..8 的判点在
  *                 **那个构造函数**（唯一消费点），本函数与配置层都不校验 —— 理由逐字在
@@ -1483,7 +1468,7 @@ export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& devi
  *                 `decorateRtgiTracePass` 的第三个入参同源（配置一处取）：注册与插 pass 不同源 =
  *                 图里有 pass 而注册表空 = 执行器构造期 throw；resolve 的名单不同源 = 本仓实测过
  *                 的那条静默错（描述符指 temporal 而图边指 spatial）。
- *                 蕴含判据（`restir_spatial` 而 `restir` 关）在 `computeFeatureActivation` 已拒过。
+ *                 蕴含判据（`restir_spatial` 而 `rtgi.realtime` 关）在 `computeFeatureActivation` 已拒过。
   * @param rtgiRestirSpatialSamples / rtgiRestirSpatialRadius spatial 的**邻居图案**两枚参数
   *                 （`rtgi.restir_spatial_samples` / `rtgi.restir_spatial_radius`，默认
   *                 **2 / 32** = 规格 §5.2 的默认档）。
@@ -1506,10 +1491,10 @@ export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& devi
 	 * @param rtgiNrdSplitTail 门 `rtgi.nrd_split_tail`（P2a 自研尾分通道档，默认 false）。透给
 	 *                 `assembleRtgiTrace` → `RtgiRestirResolve` 的 push 位与 `rtgi_fixed_variance`
 	 *                 的领槽判点。🔴 与图侧 `decorateRtgiTracePass` 的末实参**同一个配置源**。
-	 *                 蕴含 `restir && nrd_shape`，判点在 `main_graph.cppm`
+	 *                 蕴含 `rtgi.realtime && nrd_shape`，判点在 `main_graph.cppm`
 	 *                 的 `computeFeatureActivation`（跑在本函数之前），本函数不重复判。
  *                 绑槽不同源 = 描述符指一张图而 barrier 布局按另一张图转。蕴含判据
- *                 （`nrd_shape` 而 `restir` 关）在 `computeFeatureActivation` 已拒过，本函数不重复判。
+ *                 （`nrd_shape` 而 `rtgi.realtime` 关）在 `computeFeatureActivation` 已拒过，本函数不重复判。
  * @param rtaoTlasSlot `ao.mode = "rtao"` 的 TLAS 堆槽（透给 `assembleHdrAoChain` 选 AO 通道：
  *                 有值 = 建 `rtao` 条目，nullopt = 建 `ao`（SSAO）条目，逐位不变）。来源唯一 =
  *                 `RtgiBake::traceSlots()->tlas`，判点 = `rtaoTlasSlotOrThrow`（蕴含关系不满足
@@ -1554,9 +1539,6 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 RGL::RtgiBake* diBake = nullptr,
 									 uint32_t rtgiDiffuseSlot = 0,
 									 uint32_t rtgiDiOutSlot = 0,
-									 bool rtgiHistoryFix = true,
-									 bool rtgiSkyNee = false,
-									 bool rtgiRestir = false,
 									 uint32_t rtgiRestirCandidates = 4u,
 									 bool rtgiRestirSpatial = false,
 									 uint32_t rtgiRestirSpatialSamples = 2u,

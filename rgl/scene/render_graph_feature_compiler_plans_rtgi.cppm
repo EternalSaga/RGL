@@ -286,14 +286,12 @@ std::expected<std::vector<RgEditOp>, RgRefusal> diffPlans(const RgGraphDesc& bef
  */
 RgFeaturePlan planRtgiTrace(const RgGraphDesc& desc, const RgPlanInput& input) {
 	RgFeaturePlan plan;
-	// 五个门从 **plan 输入** 读，不从 RuntimeConfig 再读第二遍（平面图不认识配置头）。
-	const bool skyNee = activeHas(input, "rtgi.sky_nee");
-	const bool restir = activeHas(input, "rtgi.restir");
+	// 三个门从 **plan 输入** 读，不从 RuntimeConfig 再读第二遍（平面图不认识配置头）。
 	const bool spatial = activeHas(input, "rtgi.restir_spatial");
 	const bool nrdShape = activeHas(input, "rtgi.nrd_shape");
 	const bool nrdSplitTail = activeHas(input, "rtgi.nrd_split_tail");
 	RgGraphDesc copy = desc;  // 纯函数：旧装饰器只碰副本
-	if (!decorateRtgiTracePass(copy, skyNee, restir, spatial, nrdShape, nrdSplitTail)) {
+	if (!decorateRtgiTracePass(copy, spatial, nrdShape, nrdSplitTail)) {
 		const bool hasLight = rgDeferredLightIndex(desc).has_value();
 		plan.refusal = featureRefusal(hasLight ? RgRefusalCode::missingRole
 			: RgRefusalCode::missingAnchor, "gi.realtime",

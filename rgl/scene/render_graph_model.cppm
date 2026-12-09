@@ -162,7 +162,7 @@ export enum class RgUsage : uint8_t {
 	storageWrite,  // compute/graphics shader 写 storage buffer（**仅 buffer 档**，无布局）
 	// 图像 storage 两档（compute pass 档第一刀）：**仅非 buffer 附件 + 仅 compute pass**，
 	// 布局 = eGeneral（storage 读写 image 的唯一合法布局），barrier 由图正常发（image 侧
-	// 图一直在发 barrier，plan-only 红线只管 buffer/图外侧 → docs/rtgi_realtime_plan.md §3.5）。
+	// 图一直在发 barrier，plan-only 红线只管 buffer/图外侧 → docs/rtgi_plan.md §3.5）。
 	storageImageRead,   // compute shader 读 storage image（eGeneral）
 	storageImageWrite,  // compute shader 写 storage image（eGeneral）
 	// AS 两档（长程计划 §P3a1）：只作用在 `RgAttachmentKind::accelerationStructure` 上。
@@ -382,7 +382,7 @@ export struct RgPassAttachment {
  *   **state 名**绑定预建管线条目（该 kind 的 state 词表 = pass_vocabulary 的
  *   fullscreenPass 档），不走 FrameDrawList 段；outputs 恰一 colorWrite、
  *   inputs = sampleRead（barrier 自动）。
- * - compute（渲染图 compute pass 档第一刀 → docs/rtgi_realtime_plan.md §3.2）：**不
+ * - compute（渲染图 compute pass 档第一刀 → docs/rtgi_plan.md §3.2）：**不
  *   beginRendering、不消费 FrameDrawList**——节点位置（在 pass 循环内、任何 render pass
  *   之外，barrier 之后）由图定，节点体由模块注册的 ComputeEntry::record 录（compute_registry
  *   模块）。图对它的产物 = 图像布局转换（storageImage* → eGeneral）+ 校验（谁产谁消、
@@ -456,7 +456,7 @@ export inline constexpr auto restirResolveImageNames(bool spatial) {
  * 元素，错位这件事在**类型上**就表达不出来（先例 = `kRtgiAtrousStages` 的"接线 = 数据"）。
  */
 export struct RgHistoryCommit {
-    std::string_view passName;   ///< blit pass 名（不进 compute 词表，先例 = `kRtgiCommitPassName`）
+    std::string_view passName;   ///< blit pass 名（不进 compute 词表，先例 = taa_commit）
     std::string_view source;     ///< 本帧写的图（transferRead）
     std::string_view destination;///< 下一帧读的历史（transferWrite）
 };
@@ -797,7 +797,7 @@ export enum class RgComputeDispatch : uint8_t {
  *
  * 图只登记三件事：工作组尺寸、「dispatch 从哪个附件取尺寸 / 是否显式组数 / 是否交回节点体」。
  * 图**不知道**也不该知道 shader 本体、描述符、push 布局——那些全在模块的 ComputeEntry 里
- * （compute_registry 模块，`docs/rtgi_realtime_plan.md` §3.2 第 7 条：图负责节点的位置/
+ * （compute_registry 模块，`docs/rtgi_plan.md` §3.2 第 7 条：图负责节点的位置/
  * 附件/布局转换/校验，回调只负责绑 shader object、填 push、发 dispatch）。
  *
  * ⚠ 指定初始化（AGENTS 红线二）。

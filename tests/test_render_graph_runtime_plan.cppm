@@ -80,11 +80,9 @@ RgCapability allCapabilities() {
 /** 关掉与 RTGI 非法组合的几枚默认门（同 editor/assembly 夹具）。 */
 RuntimeConfig baseRuntime() {
 	RuntimeConfig runtime;
-	runtime.rtgiRestir = false;
 	runtime.rtgiRestirSpatial = false;
 	runtime.rtgiNrdShape = false;
 	runtime.rtgiNrdSplitTail = false;
-	runtime.rtgiSkyNee = false;
 	return runtime;
 }
 

@@ -816,105 +816,48 @@ export std::array<uint32_t, 4> shadowTile(uint32_t c, uint32_t tileSize, uint32_
 // 服务那两枚 RTGI/DI 装饰。问者数 = `render_graph_facts.cppm` 段头（现算，别凭记忆）。
 
 /**
- * 实时 RTGI 链第一刀（吞吐 spike）：插「`rtgi_trace` 计算 pass + `rtgi_signal` 半分辨率
- * storage-image 输出」，锚点 = 图里的 **deferred 光照 pass**，插在它**之前**。
- * 设计出处 = `docs/rtgi_realtime_plan.md` §3.1（插在哪）+ §6 刀 2（本刀只测毫秒数）。
+ * 实时 RTGI 链的图装饰：附件申报 + 生产段/去噪尾 pass 插入 + 消费者输入边。
  *
- * ## 为什么锚 light 而不是链上那个共享锚点
+ * 锚点 = 图里的 **deferred 光照 pass**（`kind == drawLight && state == kDeferredLightState`），
+ * 插在它**之前**。为什么锚 light 而不是链上那个共享锚点：ssr / taa / velocity / ao_apply 四处
+ * 编辑锚的是「写 swapchain 且 sampleRead 色附件」的 pass（= tonemap），因为它们要接进**成片
+ * 消费者链**；本链的消费者是 **light**（light 采 GI 的那张图），而它读的 depth / gbuffer_normal
+ * 由 **geometry** 写。插在 light 之前 = 天然满足「geometry 之后、light 之前」。复用
+ * `swapchainColorConsumerIndex` 会**错**：那个判据找的是 tonemap，插在那里本链就读不到本帧
+ * G-buffer 了。
  *
- * ssr plan / taa plan（`planTaa`）/ velocity plan / ao_apply plan（`planAoApply`）四处编辑锚的是
- * 「写 swapchain 且 sampleRead 色附件」的 pass（= tonemap），因为它们要接进**成片消费者链**。本 pass 不在那条链上：
- * 它的消费者是 **light**（light 要采 GI 的那张图），而它读的 depth /
- * gbuffer_normal 由 **geometry** 写。所以锚点 = `kind == drawLight && state == kDeferredLightState`
- * 的那条 pass，插在它之前 = 天然满足「geometry 之后（有 G-buffer 可读）、light 之前（light 才用得上）」。
- * 复用 `swapchainColorConsumerIndex` 会**错**：那个判据找的是 tonemap，插在那里本 pass 就读不到
- * 本帧 G-buffer 了（G-buffer 在 light 之后已被 transparent 段之后复用/覆盖）。
- *
- * ## 图里现在有四条 pass（时域这一刀起）
- *
- * `rtgi_trace`（写 `rtgi_signal`）→ `rtgi_temporal`（读 signal + hist，写 `rtgi_accum`）→
- * …既有 pass… → 帧末 `rtgi_commit`（blit：accum → hist）。前两条插在 light **之前**且相邻
- * （temporal 读 trace 本帧刚写的 signal，插反了就是「读前置」的编译期拒），第三条 append 在
- * 图末（present 之前）。历史提交用 blit 而**不是**乒乓两张 accum 的原因 →
- * `kRtgiAccumName` 那族常量的声明处。
- *
- * ## 消费者 = light 与 transparent，读的是 `rtgi_accum`（不是 signal）
- *
- * 本装饰除了插上面那三条 pass，还给 `state ∈ {light, transparent}` 的 pass **追加**一条
- * `rtgi_accum` 的 sampleRead 输入（追加在末尾，🔴 不插首位——`sampledColorName` 取的是首个
- * sampleRead 色附件，虽然它查的是 tonemap，保持纪律比"今天恰好查不到"便宜）。两条理由：
- *  ① `rtgi.slang` 的实时分支真的在采它（门 = scene data `aoParams.z`），不声明这条边 = 采样时
- *     布局未转换的 VVL 错误（与 buildShadowBasePasses 那条「不接编译器就不会为它生成布局转换」同理）；
- *  ② 布局链由这条声明生成：temporal 写 accum（eGeneral）→ light 读 accum（ShaderReadOnly）→
- *     commit blit 读 accum（TransferSrcOptimal）。`rtgi_signal` 从此**只被 temporal 读**，
- *     不再出现在任何消费者身上（上一刀的那条边在本刀被换掉，不是新增一条）。
- *
- * 图编译器的「附件从未被读」warning 现在**真的**有了消费者，不需要为它加任何东西。
- * ⚠ 画质层面：本刀之后交付图吃的是**时域累积**的 L，不再是裸 1 spp。判据 = 与 GT 的均值/RMS
- *   LSB 改善 + 相邻帧残差下降（`docs/rtgi_realtime_plan.md` §6 刀 4 的原始判据；history-fix
- *   与 variance 仍未做，拖影与远景鬼影是已知残余）。
+ * 门 `rtgi.realtime` 由调用方（`planRtgiTrace`）保证：本函数无条件插 ReSTIR 生产段
+ * （`insertRestirPasses`）+ 共享去噪尾（à-trous ×3 + upsample + 消费者边 + 帧末提交）。
  *
  * ## 跳过条件（两条，任一命中即不插、返回 false，图不变）
  *  1. 图里没有 deferred 光照 pass（锚点未命中）——自定义图没写 `state="light"` 的 drawLight。
  *  2. 图里**不**逐一有 `kGBufferAttachments` 契约表的全部通道 —— 与 ssr plan 的 `missingRole`
- *     （anchor `gbuffer`）
- *     **同一条边界**（实时 GI 是 deferred-only）与**同一条理由**：查全表（含本 pass 不读的
- *     albedo/position/emissive）判的是「这张图是不是 `deferredRenderGraphDesc` 产出的那张」，
- *     而 `emissive` 那种不被引用的通道缺了 `compileRenderGraph` **照样放行**，所以这条不是
- *     在防编译错误。判据本体与 ssr 逐字同（一份 `all_of` + 一份 `any_of`）。
- *
- * 🔴 本装饰**没有链上次序早退**（旧谓词 `graphDecoratedTooLate` 已随 §7 T9c 删除；今天的次序
- * 契约 = 目录 `after/before` + `checkAdoptionOrder`）：本 pass 的输出不进成片链（刀 3 接消费者
- * 时接的是 light / transparent，仍在 tonemap 之前）⟹ 与 taa / ao_apply 无先后关系。
- * ⚠ 命名约定与生产装饰器同形，因此它登记在 `production_decorator_checks` 的 allowlist 里，
- * 理由是**形状源**而非第二轨：唯一生产调用者 = `planRtgiTrace`，且它吃的是 desc **副本**，
- * 真实 desc 仍只由 `applyFeaturePlan` 改（长程计划 §2 不变量 6 + P2-f 终态桥）。
+ *     （anchor `gbuffer`）同一条边界（实时 GI 是 deferred-only）与同一条理由。
  *
  * @param desc   图声明（原地修改）
- * @param skyNee 门 `rtgi.sky_nee`（对照臂内部的分支：生产段多一条 `rtgi_skynee`）。
- *               🔴 `restir = true` 时本参数**被忽略**（实验臂不读它）——两门同时开的互斥判点在
- *               `computeFeatureActivation`，本函数不重复判，但结构上也不依赖它没漏判。
- * @param restir 门 `rtgi.restir`（ReSTIR GI 第 1 段）。true = 生产段换成
- *               `restir_init → restir_resolve` 两条 + 三张 reservoir 附件，**不**申报
- *               signal/accum/accum2/hist/hist2、**不**发帧末两条 `rtgi_commit*`；
- *               去噪尾（à-trous ×3 + upsample）与消费者边一字不改。
- *               false = 逐字原行为（出厂默认，四枚锚的前提）。
- * @return true = 已装饰；false = 上面两条之一未过（图不变）。🔴 两条都是「这张图不是我们要贴的
- *         那张」，不是「资源不够」——缺 depth 附件那种形态由 `compileRenderGraph` 硬拒（同
- *         ssr / taa plan 的债-129 S3-A 换契约，不重述）。
- */
-/**
- * 实时链（两条臂）的图装饰：附件申报 + pass 插入 + 消费者输入边。
- * @param skyNee  门 `rtgi.sky_nee`（对照臂内的天空亮格显式采样那条 pass）。
- * @param restir  门 `rtgi.restir`（实验臂：替换整条生产段）。
- * @param spatial 门 `rtgi.restir_spatial`（实验臂**第 3 段**：同帧空间重采样）。
- *        🔴 只在 `restir` 为真时被读；它决定三件事，而三件必须同进同退：
+ * @param spatial 门 `rtgi.restir_spatial`（生产段**第 3 段**：同帧空间重采样）。
+ *        🔴 它决定三件事，而三件必须同进同退：
  *        ① spatial 的四张附件**申报与否**（申报了不插 = 四张白分配的半分辨率 RGBA32F
  *           + 每帧一条"never used by any pass"警告，实测出现过）；
  *        ② `restir_spatial` 那条 pass 插不插；
  *        ③ `restir_resolve` 的四张输入名（走 `restirResolveImageNames`，节点体同源）。
- *        蕴含判据（`restir_spatial` 而 `restir` 关 = 拒启动）在 `computeFeatureActivation`。
- * @param nrdShape 门 `rtgi.nrd_shape`（**NRD 形状去噪尾**：两条恒等 pass 夹住 à-trous 三轮）。
- *        🔴 同样只在 `restir` 为真时被读（本门蕴含 `restir`，判点在 `computeFeatureActivation`；
- *        对照臂那条调用传的是 `false`，与 `spatial` 同形）。它为真时决定三件事，三件同进同退：
- *        ① `rtgi_nrd_radiance` / `rtgi_nrd_diffuse` 两张附件申报与否；
- *        ② `rtgi_nrd_pack`（à-trous 之前）与 `rtgi_nrd_unpack`（à-trous 之后、upsample 之前）
- *           两条 pass 插不插；
- *        ③ à-trous 三轮的 `g_m1` 输入名（`rtgi_nrd_radiance` ↔ `rtgi_fixed`）与 upsample 的
- *           `g_diffuse` 输入名（`rtgi_nrd_diffuse` ↔ `rtgi_diffuse`）。
+ * @param nrdShape 门 `rtgi.nrd_shape`（**NRD 形状去噪尾**：pack/temporal 夹住 à-trous 三轮、
+ *        unpack 在它之后）。为真时决定几件事，同进同退：
+ *        ① NRD 尾附件申报与否；
+ *        ② `rtgi_nrd_pack` / `rtgi_nrd_temporal`（à-trous 之前）与 `rtgi_nrd_unpack`（à-trous
+ *           之后、upsample 之前）三条 pass 插不插；
+ *        ③ à-trous 三轮的 `g_m1`/`g_m2` 输入名（`rtgi_nrd_accum*` ↔ `rtgi_fixed*`）与 upsample
+ *           的 `g_diffuse` 输入名（`rtgi_nrd_diffuse` ↔ `rtgi_diffuse`）。
  *        节点体吃**同一个 bool** 选同一枚堆槽（`RtgiAtrous` / `RtgiUpsample` 的构造参数）。
- * @param nrdSplitTail 门 `rtgi.nrd_split_tail`（**P2a：自研尾的分通道档**，2026-11-18）。
- *        只在 `restir && nrdShape` 时被读。它为真时决定两件事，两件同进同退：
+ * @param nrdSplitTail 门 `rtgi.nrd_split_tail`（**P2a：自研尾的分通道档**）。
+ *        与 `nrdShape` 折成 `splitTailArm` 后决定两件事，两件同进同退：
  *        ① 附件 `rtgi_fixed_variance` 申报与否（判点 = `rtgiFixedVarianceName`，唯一实现点）；
  *        ② `restir_resolve` 的**第三条**输出边（同一次 dispatch 写，不另开 pass）。
- *        ⚠ 本刀（P2a 第 1 步）**没有任何 pass 读它**：`g_out`/`g_out2` 的通道语义仍是旧的，
- *        门开档画面与门关逐位相同（这条是第 1 步的验收，不是遗漏）。
- *        节点体侧的同一个合取在 `main_gi.cppm` 折（两边各折一次 = 与 `nrdTail` 同形），
- *        反向锚点 = `tests/test_restir_gi.cppm` 的源树用例。
- * 债-204：原 `wetSpecFilter` 配置位随 spec 链一并删除（能力组那条 pass 不在图里）。
+ * @return true = 已装饰；false = 上面两条之一未过（图不变）。🔴 两条都是「这张图不是我们要贴的
+ *         那张」，不是「资源不够」。
  */
-export bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spatial,
-	bool nrdShape, bool nrdSplitTail = false);
+export bool decorateRtgiTracePass(RgGraphDesc& desc, bool spatial, bool nrdShape,
+	bool nrdSplitTail = false);
 
 /**
  * ReSTIR DI Stage 4c-2 的图装饰：在 deferred `light` pass **之前**插四条 full-res compute pass
@@ -1071,58 +1014,8 @@ export std::expected<uint32_t, Error> ensureSsrTraceSlot(
 	RenderTargetCache& rts, Swapchain& swapchain);
 
 /**
- * 实时 RTGI：取 `rtgi_signal` 的 **SAMPLED_IMAGE** 堆槽（trace 节点体与 temporal 节点体共用）。
- *
- * ## 为什么这是一条共享函数（而不是 trace 模块自己 ensure、装配层再写一份规格）
- *
- * 同一张 `rtgi_signal` 有两个 ensure 方：启动期的 trace 节点体（要 storage 槽烘 shader object）与
- * temporal 节点体（要**采样**槽读它），而 `RenderTargetCache::checkSpec` 对「同名不同规格」是
- * **项数对账当场报错**（首建 2 项、后续 1 项 = 响亮失败）。两份规格 = 一定漂，所以规格只写
- * 一次在本函数里，两侧都调它（先例 = `ensureSsrTraceSlot` 与执行器共用 `scaleRtExtent` 那条
- * 「两处各写一份 floor = 每帧重建」的教训）。
- *
- * 规格 = 按 `kRtgiSignalName` / `kRtgiSignalFormat` / `kRtgiSignalScale` ensure 半分辨率 RT，
- * `storageImage = true` + 一个全图 SAMPLED_IMAGE 项（与执行器 `ensureOffscreenAttachments` 给
- * storageImage 附件装配的那份**逐项一致**），返回**采样**槽（不是 storage 槽——trace 的
- * `g_out` 要的是 `storageSlot()`，由调用方自己再取一次）。
- *
- * 🔴 **只有门开路径**（2026-11-05 收账）：原「`enabled = false` 退 1×1 `rtgi_signal_fallback`」
- *    的关档分支与那个占位名常量**已删**。它的存在理由（binding 52 恒声明要一枚合法描述符）在
- *    时域那一刀 binding 52 改指 `rtgi_accum` 后就没了调用方，而两个节点体都在门关时首行早退
- *    （传进来的 enabled 恒 true）——躺在公开面上的死分支与"必须同步"的注释是同一类东西
- *    （AGENTS 项目哲学）。binding 52 的门关占位现在由 `ensureRtgiDiffuseFullSlot` 的关档分支交付。
- *
- * 🔴 **调用时序 = `bakePipelineEntries` 之前**（transparent 模型条目要烘 binding 52，mapping
- * 烘后不能换槽），且**必须早于** `addLightEntry`。resize 不换槽（缓存跨重建复用槽号），故启动期
- * 取一次终身有效。
- * @param rtCache     RT 缓存（ensure / heapSlot）
- * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算，不传半尺寸——
- *                    传两个尺寸 = 两个真相源，缩放公式就有两份）
- * @return signal 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
- */
-export std::expected<RtgiStorageTarget, Error> ensureRtgiSignalSlot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
-
-/**
- * 天空亮格显式采样（门 `rtgi.sky_nee`）：取 `rtgi_signal_nee` 的采样 + storage 槽。
- *
- * 与 `ensureRtgiSignalSlot` **同规格同缩放**（共用 `rtgiStorageSpec` 与 `resolvedRtExtent` 口径），
- * 只有名字进来——它就是「trace 的本帧 L 加上 A 格那一项」的落点，数据产品同轴。
- * 🔴 **只有门开路径**：门关时这条 pass 与这张附件都不在图里（装饰器不落它），两个调用方
- * （`RtgiSkyNee` 取 storage 槽、`RtgiTemporal` 取采样槽）也都在门开分支上 ⟹ 没有关档占位需求
- * （逐字同 `ensureRtgiSignalSlot` 那条 2026-11-05 收账的理由）。
- * 规格唯一落点与 `checkSpec` 项数对账纪律逐字同那边：两份规格只要项数不同就当场报漂移，
- * 那是**要的**响亮失败。
- * @param rtCache RT 缓存
- * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
- * @return 采样槽 + storage 槽 + generation；Error = RT 创建 / 描述符缺失
- */
-export std::expected<RtgiStorageTarget, Error> ensureRtgiSignalNeeSlot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
-
-/**
  * ReSTIR DI 的直出图 `rtgi_di_out`（full-res RGBA16F，compute 写）。
- * 与 `ensureRtgiSignalNeeSlot` 同规格，只是 extent **不 scale**（全分辨率）且无门关占位：
+ * 与全分辨率 storage 图同规格（不 scale），无门关占位：
  * 本图只在 `rtgi.di` 门开且 pass 落图时申报，调用方只有 `RtgiDiFinal` 一个。
  * @return 采样槽 + storage 槽 + generation；Error = RT 创建 / 描述符缺失
  */
@@ -1152,38 +1045,10 @@ export std::expected<RtgiHistoryTarget, Error> ensureRtgiDiHistorySlot(
 	std::string_view formatName);
 
 /**
- * 实时 RTGI 时域累积：取 `rtgi_accum`（一阶矩）的 **SAMPLED_IMAGE** 堆槽（à-trous 三 pass 的
- * `g_m1`；binding 52 全分辨率上采样那一刀起改指 `rtgi_diffuse_full`，见
- * `ensureRtgiDiffuseFullSlot`）。
- *
- * ## 为什么与 `ensureRtgiSignalSlot` 同型（而不是复用它）
- *
- * 两档的**形状**相同（半分辨率、`storageImage=true` + 一个全图 sampled 项），但它们是**两张
- * 不同的图**：`rtgi_signal` 是 trace 的本帧内部信号（只有 temporal 读），`rtgi_accum` 是时域
- * 后、空间滤波前的矩（temporal 写、à-trous 读 + commit blit 读）。复用一个函数就得给它加一个
- * "哪张图"的参数，而那个参数的两个取值各自还要一份名字/格式常量 —— 收成两个函数、共用同一段
- * 规格构造（`rtgiStorageSpec`），比参数化更便宜（判据同 `kRtgiSignalScale` 与 `kSsrTraceScale`
- * 刻意不合并那条：同值的两条契约不是同一条契约）。
- *
- * 🔴 **只有门开路径**（2026-11-05 去噪刀收账）：原 `enabled=false` 的 1×1 fallback 分支与
- *    `kRtgiAccumFallbackName` 已删——binding 52 换指 `rtgi_diffuse` 后该分支没了调用方
- *    （两个节点体门关时首行早退），门关占位改由后续的 `ensureRtgiDiffuseFullSlot` 关档分支交付。
- *
- * 规格漂移的防线与另一条完全相同：本函数是 `rtgi_accum` 规格的**唯一落点**，启动期节点体
- * 烘 shader object 与执行器逐帧 `ensureOffscreenAttachments` 都吃它，两份规格只要项数不同，
- * `RenderTargetCache::checkSpec` 的项数对账就当场报漂移（那是**要的**响亮失败）。
- * @param rtCache     RT 缓存（ensure / heapSlot）
- * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
- * @return accum 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
- */
-export std::expected<RtgiStorageTarget, Error> ensureRtgiAccumSlot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
-
-/**
  * 实时 RTGI 去噪第一刀：取 à-trous **中间图**（`rtgi_atrous_a` / `rtgi_atrous_b`）的
  * **SAMPLED_IMAGE** 堆槽（下一轮的 `g_prev` 与上一轮的输出写槽）。
  *
- * 与 `ensureRtgiAccumSlot` 同规格（共用 `rtgiStorageSpec`），**按名参数化**：A/B 是**同一条
+ * 与共享 storage 图同规格（共用 `rtgiStorageSpec`），**按名参数化**：A/B 是**同一条
  * 契约的三个实例中的两个**（同格式、同缩放、同 storage+sampled 双 view，只有链上位置不同），
  * 与 signal/accum 那条「两条同值契约不合并」不冲突——那条的判据是「各自还要一份名字/格式
  * 常量」，这里格式与缩放**就是**共用的 `kRtgiSignalFormat`/`kRtgiSignalScale`，只有名字进来。
@@ -1233,21 +1098,6 @@ export std::expected<RtgiStorageTarget, Error> ensureRtgiDiffuseFullSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent, bool enabled);
 
 /**
- * 实时 RTGI 去噪第一刀：取 `rtgi_accum2`（二阶矩，**rgba32_sfloat**）的 **SAMPLED_IMAGE** 堆槽
- * （à-trous 三 pass 的 `g_m2`）。
- *
- * 与 `ensureRtgiAccumSlot` 同型（同半分辨率、同 `storageImage=true` + 一个全图 sampled 项），
- * 差别只有名字与格式常量（`kRtgiMomentFormat`）；**没有 enabled 形参**——binding 52 不指它，
- * 门关时无人需要占位描述符，两个调用方（temporal 节点体取 storage 槽、à-trous 节点体取采样槽）
- * 都在门开路径上（门关 = 构造首行早退）。规格唯一落点与 `checkSpec` 对账纪律逐字同那边。
- * @param rtCache     RT 缓存（ensure / heapSlot / storageSlot）
- * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
- * @return accum2 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
- */
-export std::expected<RtgiStorageTarget, Error> ensureRtgiAccum2Slot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
-
-/**
  * 实时 RTGI 的探针先验（history-fix）：`rtgi_fixed`（一阶矩，rgba16f）的采样 + storage 槽。
  * 与 `ensureRtgiAtrousSlot` 同一规格（同格式同缩放同 storage+sampled），第三个实例直接复用。
  * @param rtCache RT 缓存
@@ -1259,7 +1109,7 @@ export std::expected<RtgiStorageTarget, Error> ensureRtgiFixedSlot(
 
 /**
  * 实时 RTGI 的探针先验（history-fix）：`rtgi_fixed2`（二阶矩，rgba32f）的采样 + storage 槽。
- * 与 `ensureRtgiAccum2Slot` 同规格（同 `kRtgiMomentFormat`、同半分辨率），只有名字不同。
+ * 与二阶矩图同规格（同 `kRtgiMomentFormat`、同半分辨率），只有名字不同。
  * @param rtCache RT 缓存
  * @param renderExtent 当前**渲染**网格
  * @return 采样槽 + storage 槽 + generation；Error = RT 创建 / 描述符缺失
@@ -1270,12 +1120,11 @@ export std::expected<RtgiStorageTarget, Error> ensureRtgiFixed2Slot(
 /**
  * 实时 RTGI 的**跨帧历史**附件（`rtgi_hist` / `rtgi_hist2`）：取采样槽 + 当前 generation。
  * 规格 = 默认 sampled 档（aspect eColor + 一个全图 SAMPLED_IMAGE 项，**无 storage**）——
- * 写者是帧末 commit/commit2 blit，不是 compute。调用方按名传 `kRtgiHistName` /
- * `kRtgiHist2Name`（两张图的规格只差名字与格式，格式由调用方给）。
+ * 写者是帧末 commit/commit2 blit，不是 compute。调用方按名传（各历史的规格只差名字与格式，格式由调用方给）。
  * @param rtCache RT 缓存
- * @param name    附件名（`kRtgiHistName` / `kRtgiHist2Name`）
+ * @param name    附件名
  * @param extent  该附件 extent（半分辨率，由 `resolvedRtExtent` 算）
- * @param format  该附件格式（hist = `kRtgiSignalFormat`；hist2 = `kRtgiMomentFormat`）
+ * @param format  该附件格式
  * @return 采样槽 + generation；Error = RT 创建 / 无采样描述符
  */
 export std::expected<RtgiHistoryTarget, Error> ensureRtgiHistoryTarget(

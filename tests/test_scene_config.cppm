@@ -1564,9 +1564,6 @@ TEST_CASE("runtime_config：rtgi 沸腾过滤两枚键已删除——写进 lua 
 	REQUIRE(r.has_value());   // 不 fail-fast：它就是两个没人读的键
 	// ② 没有字段可读 ⟹ 钉"别的字段没被这两个键带偏"（默认值仍是 8，见上面那条默认档用例）。
 	CHECK(r->rtgiRestirHistory == 8u);
-	// 2026-11-19 起 restir 出厂默认 = true；本用例判"boiling 两个废键不改变别的字段"，
-	// 因此与空配置基线比，不写死 false。
-	CHECK(r->rtgiRestir == RuntimeConfig{}.rtgiRestir);
 	// ③ 解析器**没有问**这两个键（问过就会进 read），但文件里确实有（进 present）。
 	CHECK(std::ranges::find(trace.read, "rtgi.boiling_filter") == trace.read.end());
 	CHECK(std::ranges::find(trace.read, "rtgi.boiling_filter_strength") == trace.read.end());
@@ -1577,6 +1574,38 @@ TEST_CASE("runtime_config：rtgi 沸腾过滤两枚键已删除——写进 lua 
 	const std::string delta = log.delta();
 	CHECK(hasUnknownKeyWarn(delta, "runtime", "rtgi.boiling_filter"));
 	CHECK(hasUnknownKeyWarn(delta, "runtime", "rtgi.boiling_filter_strength"));
+}
+
+TEST_CASE("runtime_config：rtgi.restir / sky_nee / history_fix 三键已删除——写进 lua 也读不出，只剩未知键 lint 出声") {
+	// 2026-12-08 动态 RTGI 完全由 ReSTIR 承担、legacy 生产段退役 ⟹ `RuntimeConfig` 不再有
+	// `rtgiRestir` / `rtgiSkyNee` / `rtgiHistoryFix` 三枚成员，`readRtgiBlock` 也不再读那三个键。
+	// 判据形态逐字沿用上面沸腾过滤那条（键表 + 解析不生效 + trace.read/present + 未知键点名）。
+	const auto known = runtimeConfigKnownKeys();
+	for (const char* key : {"rtgi.restir", "rtgi.sky_nee", "rtgi.history_fix"})
+		CHECK(std::ranges::find(known, key) == known.end());
+	// 阳性锚点：键表本身非空且仍含同一块里的 restir_spatial 键（"表读空了"不许让上面三条恒真）。
+	CHECK(std::ranges::find(known, "rtgi.restir_spatial") != known.end());
+
+	LogTailer log;
+	TempLua f("rt_rtgi_retired_keys",
+		R"lua(return { rtgi = { restir = true, sky_nee = true, history_fix = false } })lua");
+	RuntimeKeyTrace trace;
+	auto r = loadRuntimeConfig(f.pathStr(), &trace);
+	REQUIRE(r.has_value());   // 不 fail-fast：它们就是三个没人读的键
+	// 别的字段没被这三个键带偏（空配置基线）。
+	const RuntimeConfig base{};
+	CHECK(r->rtgiRealtime == base.rtgiRealtime);
+	CHECK(r->rtgiNrdShape == base.rtgiNrdShape);
+	CHECK(r->rtgiNrdSplitTail == base.rtgiNrdSplitTail);
+	// 解析器**没有问**这三个键（问过就会进 read），但文件里确实有（进 present）。
+	for (const char* key : {"rtgi.restir", "rtgi.sky_nee", "rtgi.history_fix"}) {
+		CHECK(std::ranges::find(trace.read, key) == trace.read.end());
+		CHECK(std::ranges::find(trace.present, key) != trace.present.end());
+	}
+	// 未知键 lint 逐条点名（删掉的键不会静默生效）。
+	const std::string delta = log.delta();
+	for (const char* key : {"rtgi.restir", "rtgi.sky_nee", "rtgi.history_fix"})
+		CHECK(hasUnknownKeyWarn(delta, "runtime", key));
 }
 
 TEST_CASE("runtime_config：spatial 邻居图案两枚键（默认 2/32 = 规格 §5.2 的默认档；显式覆盖读得出；无扁平键双读）") {

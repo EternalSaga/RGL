@@ -304,8 +304,8 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiStorageTarget(RenderTargetCach
  *
  * ## 为什么这是一条缝
  *
- * `rtgi_signal` / `rtgi_signal_nee` / `rtgi_accum` / à-trous 那四张是**同一条契约的四个实例**
- * （signal 档格式 + 半分辨率 + storage/sampled 双 view），函数体只差名字与日志文案。半分辨率
+ * à-trous 链上那几张是**同一条契约的多个实例**（signal 档格式 + 半分辨率 + storage/sampled
+ * 双 view），函数体只差名字与日志文案。半分辨率
  * 口径尤其不许各写一份：`resolvedRtExtent` 与执行器逐帧装配同一个函数，两处各写一次 floor =
  * 每帧 RT 重建（那条教训原文在 `scaleRtExtent` 的头注释）。
  *
@@ -334,58 +334,6 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiHalfResTarget(RenderTargetCach
 }
 
 }  // namespace
-
-/**
- * 实时 RTGI（接口注释见 render_graph.cppm）：`rtgi_signal` 的采样 + storage 槽（只有门开路径
- * ——原 `enabled=false` 的 1×1 fallback 分支与 `kRtgiSignalFallbackName` 已于 2026-11-05 收账
- * 删除，理由逐字见接口注释那条 🔴）。
- */
-std::expected<RtgiStorageTarget, Error> ensureRtgiSignalSlot(
-		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
-	return ensureRtgiHalfResTarget(rtCache, renderExtent, kRtgiSignalName, kRtgiSignalFormat,
-		[](RLLogger& logger, const RtgiStorageTarget& target, vk::Extent2D halfExtent) {
-			logger.info("rtgi_signal (RGBA16F, 半分辨率 ×{}): {}x{} sample slot {} / storage slot {}",
-				kRtgiSignalScale, halfExtent.width, halfExtent.height, target.sampled,
-				target.storage);
-		});
-}
-
-/**
- * 天空亮格显式采样（接口注释见 render_graph.cppm）：`rtgi_signal_nee` 的采样 + storage 槽。
- * 与 `ensureRtgiSignalSlot` 同规格（共用 `rtgiStorageSpec` 与 `resolvedRtExtent` 口径），只有
- * 名字进来——**规格不在这里再写一份**，那是 `checkSpec` 项数对账那条红线的成因。
- *
- * 半分辨率口径与 signal **同一个缩放常量**：temporal 逐 texel 对应地读它，
- * 两张图差一格 = 整条链的重投影口径偏一个渲染纹素（生产侧取块左上那条对齐）。
- */
-std::expected<RtgiStorageTarget, Error> ensureRtgiSignalNeeSlot(
-		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
-	return ensureRtgiHalfResTarget(rtCache, renderExtent, kRtgiSignalNeeName, kRtgiSignalFormat,
-		[](RLLogger& logger, const RtgiStorageTarget& target, vk::Extent2D halfExtent) {
-			logger.info("rtgi_signal_nee (RGBA16F, 半分辨率 ×{}, 天空亮格 NEE 后的信号): {}x{} "
-				"sample slot {} / storage slot {}",
-				kRtgiSignalScale, halfExtent.width, halfExtent.height, target.sampled,
-				target.storage);
-		});
-}
-
-/**
- * 实时 RTGI 时域累积（接口注释见 render_graph.cppm）：`rtgi_accum`（一阶矩）的采样 + storage 槽
- * （只有门开路径——原 `enabled=false` 的 1×1 fallback 分支与 `kRtgiAccumFallbackName` 随
- * 去噪第一刀收账删除，binding 52 的门关占位改由 `ensureRtgiDiffuseFullSlot` 交付）。
- *
- * 缩放常量与 signal 共用 `kRtgiSignalScale`（accum 就是同一数据产品的时域版，两条契约的
- * **取值**必须一致，否则 commit blit 的两端尺寸不同 = 缩放拷贝，语义就不是"提交历史"了）。
- */
-std::expected<RtgiStorageTarget, Error> ensureRtgiAccumSlot(
-		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
-	return ensureRtgiHalfResTarget(rtCache, renderExtent, kRtgiAccumName, kRtgiSignalFormat,
-		[](RLLogger& logger, const RtgiStorageTarget& target, vk::Extent2D halfExtent) {
-			logger.info("rtgi_accum (RGBA16F, 半分辨率 ×{}, 时域累积): {}x{} sample slot {} / storage slot {}",
-				kRtgiSignalScale, halfExtent.width, halfExtent.height, target.sampled,
-				target.storage);
-		});
-}
 
 /**
  * 实时 RTGI 去噪（接口注释见 render_graph.cppm）：à-trous 链上任意一张图（accum / A / B /
@@ -456,10 +404,9 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiDiffuseFullSlot(
 }
 
 namespace {
-
 /**
- * 二阶矩图（`rtgi_accum2` / `rtgi_fixed2`）的 ensure 骨架：`kRtgiMomentFormat` + 半分辨率 +
- * `rtgiStorageSpec`（storage + sampled 双 view）。两条契约只差名字，共用这一份。
+ * 二阶矩图（`rtgi_fixed2` / NRD accum2 / reservoir 图）的 ensure 骨架：`kRtgiMomentFormat` +
+ * 半分辨率 + `rtgiStorageSpec`（storage + sampled 双 view）。多条契约只差名字，共用这一份。
  */
 std::expected<RtgiStorageTarget, Error> ensureRtgiMomentSlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName) {
@@ -479,11 +426,6 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiMomentSlot(
 
 }  // namespace
 
-/** 二阶矩 `rtgi_accum2` 的采样 + storage 槽（接口注释见 render_graph.cppm）。 */
-std::expected<RtgiStorageTarget, Error> ensureRtgiAccum2Slot(
-		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
-	return ensureRtgiMomentSlot(rtCache, renderExtent, kRtgiAccum2Name);
-}
 
 /** 探针先验的一阶矩 `rtgi_fixed` 的采样 + storage 槽（接口注释见 render_graph.cppm）。 */
 std::expected<RtgiStorageTarget, Error> ensureRtgiFixedSlot(
@@ -498,7 +440,7 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiFixed2Slot(
 }
 
 /**
- * 实时 RTGI 的跨帧历史附件（接口注释见 render_graph.cppm）：`rtgi_hist` / `rtgi_hist2` 的
+ * 实时 RTGI 的跨帧历史附件（接口注释见 render_graph.cppm）：ReSTIR / NRD / DI 各历史图的
  * 采样槽 + 当前 generation。规格 = 默认 sampled 档（无 storage——写者是帧末 blit）。
  */
 std::expected<RtgiHistoryTarget, Error> ensureRtgiHistoryTarget(

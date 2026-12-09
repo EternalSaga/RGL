@@ -1127,11 +1127,12 @@ export struct RuntimeConfig {
 	bool rtgiSurfaceProbesConsume = false;
 
 	/**
-	 * RTGI **实时链 trace** 门（configs/runtime.lua `rtgi.realtime`，默认 false = 门关）。
-	 * 开 = 图里多一条 `rtgi_trace` **计算 pass**（半分辨率、8 ray/pixel——该数字的真相源 =
-	 * `rtgi_trace.comp.slang::kRaysPerPixel`，本声明与启动日志都是抄它的）写 `rtgi_signal`，
-	 * 且 light / transparent 的 GI 项**改采它**（`rtgi.slang::rtgiIrradiance` 的实时分支，
-	 * 门位 = scene data `aoParams.z`，π 的唯一乘处也在那一行）。
+	 * RTGI **动态 GI** 门（configs/runtime.lua `rtgi.realtime`，默认 false = 门关）。
+	 * 开 = 图里落 **ReSTIR 生产段**（`restir_init` → `restir_temporal` → [spatial] →
+	 * `restir_resolve`）+ 共享去噪尾（à-trous ×3 + 上采样），且 light / transparent 的 GI 项
+	 * **采它**（`rtgi.slang::rtgiIrradiance` 的实时分支，门位 = scene data `aoParams.z`，
+	 * π 的唯一乘处也在那一行）。2026-12-08 legacy（`restir=false`）生产段退役后，
+	 * 本门是整条动态 GI 的唯一开关——ReSTIR 是唯一生产段，没有回退臂。
 	 *
 	 * ## 两刀的分工
 	 *
@@ -1139,7 +1140,7 @@ export struct RuntimeConfig {
 	 *    硬件 ray query、bistro），§5 的预算门槛 ≤ 1.5 ms 压住了，才允许接消费者。
 	 *  - 本刀（单帧消费）把那条输出接进 GI：门开 = 交付画面的间接漫反射来自实时 trace。
 	 *    ⚠ 画质**本刀不判优**——1 spp + 半分辨率双线性比探针臂更噪是预期，判据是「通路对、
-	 *    亮度量级对、与 GT 的空间相关为正」（`docs/rtgi_realtime_plan.md` §6 刀 3 原本写的
+	 *    亮度量级对、与 GT 的空间相关为正」（`docs/rtgi_plan.md` §6 刀 3 原本写的
 	 *    「偏差随帧数收敛曲线」要等时域那一刀才有意义）。
 	 *    ✅ **现状（2026-11-06 噪声修复）——上面那句是刀 3 当时（1 spp）的口径，出厂态已不是它**：trace 抬到
 	 *    **8 ray/pixel**（R2 序号按 `frameIndex*8 + r` 连号取、行内平均 ⟹ 估计量仍无偏）+ temporal 的 α 地板
@@ -1180,105 +1181,8 @@ export struct RuntimeConfig {
 	 */
 	bool rtgiRealtime = false;
 
-	/**
-	 * 实时 RTGI 的**探针先验**（configs/runtime.lua `rtgi.history_fix`，默认 **true**）：
-	 * 开 = `rtgi_history_fix` pass 对历史长度低的像素用世界空间探针场补初值；关 = 该 pass
-	 * 逐字节拷贝（等价于没有先验，用于 A/B 量具 `imgqa rtgi-motion`）。
-	 *
-	 * 只在 `rtgi.realtime = true` 时有意义（链不在图里 = 本键无效，不额外报错）。默认开而不是
-	 * 关：静态臂上约 6.6% 的 jitter 边缘像素 `len` 低、先验会在它们上面生效，但对 GT 的差
-	 * 0.0006 LSB（1.9844 vs 1.9838，无可测影响）；真正起作用的是相机运动下的去遮挡像素
-	 * （`imgqa rtgi-motion` A/B）。A/B 时用 `history_fix = false` 做对照臂。
-	 */
-	bool rtgiHistoryFix = true;
 
-	/**
-	 * 实时 RTGI 的**天空亮格显式采样**（configs/runtime.lua `rtgi.sky_nee`，默认 **false** = 门关）。
-	 *
-	 * ## 它治的是哪一个病（不是「再降一点噪声」）
-	 *
-	 * 实时 GI 的 L 是**重尾**量：同一个像素要么命中几何 L≈0.5、要么打到天空 L≈400（bistro 出厂 env
-	 * 的天空表实测最大面均值 401.2 对全天空平均 0.78）。`rtgi_trace` 的 8 spp 压的是**平均**方差，
-	 * 而那一格亮天空的样本仍然「这一帧恰好有几条射线朝天」才进来 ⟹ 时域 EMA 之后在大面积平墙上
-	 * 留下**空间相干的低频**起伏，眼睛读成「随时间流动的波纹」而不是颗粒。判据读数 = 用户窄街机位
-	 * 静止连拍 16 帧的 32×32 块均值时序 std max（低频带），出厂实时臂 1.2981 LSB。
-	 *
-	 * 本门的做法 = 把天空表切成 A/B：A = 启动期通量最大的那一格（约占四成天空通量、约 0.3% 立体角），
-	 * 从 trace 的余弦采样里**拿掉**（trace 改绑 B-only 天空表），改由图内一条 `rtgi_skynee` pass 发
-	 * **一根确定性阴影射线**补回。那一格的逐帧方差因此恒为 0，而两边相加对任意 A 的选择都无偏
-	 * （判据 = `tests/test_rtgi_sky_nee.cppm`）。
-	 *
-	 * ## 为什么默认关
-	 * 它是一条**新 pass + 一张新半分辨率附件 + 一根射线/像素**，换的是一个具体病症。门开态的验收
-	 * = 上面那条低频判据过线（≤ 0.5 LSB）+ 全帧均值与对照臂差在噪声内（能量不偏）+ 无新拖影，
-	 * 三条全过才谈翻默认。门关 = 装饰器根本不插这条 pass、不落这张附件、trace 仍绑原天空表
-	 * （结构性旁路，出厂四枚锚逐位不变的前提，不是"建了但旁路"）。
-	 *
-	 * ## 蕴含与互斥 = 启动期硬失败，不静默回落
-	 *  - **蕴含** `rtgi.realtime`：本 pass 是**插进**实时链的（trace 之后、temporal 之前），实时链整条
-	 *    不在图里时它没有任何上下游可接。
-	 *  两条判点都在特性层（门由 `computeFeatureActivation` 裁、图形状由 `planRtgiTrace` 判），不满足 = 抛并
-	 *  点名缺哪一枚 / 撞了哪一条。静默回落 = 图看起来正常而 GI 来源不明，正是本仓反复登记的假绿形态
-	 *  （同 `rtgiRealtime` / `rtgiSurfaceProbesConsume` / `rtgiDynamicTlas` 三条同族裁决）。
-	 *
-	 * ## ⚠ 门开但**天空没有集中亮源**时它自己会退场（且必须出声）
-	 * 启动期扫天空表算集中度（`fluxFraction ≥ 0.10`），均匀阴天时判「不值得单开一根射线」：trace 绑
-	 * 回**原**天空表、`rtgi_skynee` 的 push `sunEnabled = 0`（退化成 signal 的逐字节拷贝，能量与
-	 * 门关逐位同）。这条**不是**回落开关——图在烘焙之前就编完了，编译期不可能知道这个结论，
-	 * 所以「pass 在图里但什么都不加」是必然形态，代价是一条拷贝 pass。烘焙汇总日志会打实际判据。
-	 *
-	 * ## ⚠ 第 6 刀：`rtgi.restir = true` 时**本门不再决定划分**
-	 *
-	 * 天空亮格划分（B-only 表 + 那次启动期判据）现在由 `rtgiSkyNee || rtgiRestir` 点亮
-	 * （判点 = `main_rtgi_boot.cppm` 的烘焙输入，安全不变式的证明写在那条注释里），因为
-	 * ReSTIR 分支自己就是 A 格的另一个消费者（`restir_init` 绑 B-only + `restir_resolve` 补 A）。
-	 * 本门此后**只**决定对照臂要不要插 `rtgi_skynee` 那条 pass 与那张 `rtgi_signal_nee` 附件
-	 * （判点 `skyNee && !restir`）。「蕴含 realtime」判据不变；
-	 * 出厂路径（`restir = false`）里 `rtgiSkyNee || false == rtgiSkyNee` ⟹ 逐字不变。
-	 */
-	bool rtgiSkyNee = false;
 
-	/**
-	 * RTGI **ReSTIR GI 第 1 段**门（configs/runtime.lua `rtgi.restir`，默认 **false** = 门关）。
-	 *
-	 * ## 开 = 换掉实时链的整条生产段，不换去噪尾
-	 *
-	 *   门关：`rtgi_trace` →（`rtgi_skynee`）→ `rtgi_temporal` → `rtgi_history_fix`
-	 *   门开：`restir_init` → `restir_resolve`
-	 *
-	 * 两条臂都写既有的 `rtgi_fixed` / `rtgi_fixed2`，à-trous 三轮 + upsample + 消费者 binding 52
-	 * **一个字不改** —— 这是本段读数能归因到「reservoir 数学」一件事上的前提。
-	 *
-	 * ## 第 1 段**只**做「初始 reservoir + final shading」
-	 *
-	 * 没有时间复用、没有空间复用、没有 final visibility、没有 MIS。目的单一：钉住规格 ReSTIR GI
-	 * 的 reservoir 数学接进本链之后，输出的 L 与现有 `rtgi_trace` 的 L 是不是同一个量、
-	 * 同一个单位、同一个能量。**波纹不在本段的判据里**（没有时域复用，噪声只会更高，那是预期的）。
-	 * 单位契约与闭式解 L = L̂·mean(lum Lᵢ)/lum(L̂) 的推导 → `shaders/restir_gi.slang` 文件头。
-	 *
-	 * ## 一条准入判据（特性层 `computeFeatureActivation`，不满足 = 抛并点名，不静默回落）
-	 *
-	 *  ① 蕴含 `rtgi.realtime`（本臂是**替换**实时链生产段的，链不在图里就没有下游可接）；
-	 *
-	 * ## 本臂**自带**天空亮格 NEE（第 6 刀；`rtgi.sky_nee` 对它无效，也不再与它互斥）
-	 *
-	 * 第 1 段曾把「与 `rtgi.sky_nee` 互斥」列为定义性限制，理由是那条 **pass** 在本臂既没有
-	 * 输入也没有输出 —— 那条理由到今天仍然成立，成立的是那条 pass，不是那件**事**。第 5 刀把
-	 * 这件事落到 `restir_resolve` 内部（划分契约 / π 契约 / 天空像素不补 / cosθ 判据逐字沿用
-	 * 对照臂那份），第 6 刀让它**默认生效**：`restir = true` 就点亮天空亮格划分
-	 * （判点 = `main_rtgi_boot.cppm` 的 `.skyNee = rtgiSkyNee || rtgiRestir`），
-	 * `restir_init` 绑 B-only 表、`restir_resolve` 补回 A 格。
-	 * 🔴 **本臂刻意不留"关掉 NEE"的旋钮**：那一格留在随机候选里的后果不是"噪一点"，而是
-	 *   全帧能量**偏低 5.10%**（实测：朝它的那 32.2% 像素上平均少 21.6 LSB），而对照臂那侧
-	 *   最亮的六个孤立闪点全部来自它 ⟹ 它是正确性项，不是可选的去噪档。给它留一个默认 true
-	 *   的键 = 给"看起来已完工"留一条回头路（用户拿到 −5.10% 的画面时不会知道自己少了什么）。
-	 * ⚠ `rtgi.sky_nee` 此后**只管** legacy 那条 `rtgi_skynee` pass（`restir = false` 那一侧）。
-	 *
-	 * 门关 = 装饰器既不落附件也不插 pass ⟹ 出厂锚**结构性**逐位不变（不是"落了但旁路"）。
-	 */
-	/// ⚠ 2026-11-19 交付默认 true（与 nrd_shape / nrd_split_tail 一起转）；
-	/// 本字段上方注释里的"门关/默认 false"是历史。legacy 回退见 `configs/runtime.lua` 的交付默认条。
-	bool rtgiRestir = true;
 
 	/**
 	 * ReSTIR 初始候选数 K（configs/runtime.lua `rtgi.restir_candidates`，默认 **4**，合法域 1..8）。
@@ -1309,9 +1213,9 @@ export struct RuntimeConfig {
 	 * ReSTIR GI **第 3 段：同帧空间重采样**门（configs/runtime.lua `rtgi.restir_spatial`，
 	 * 默认 **false** = 门关）。
 	 *
-	 * ## 为什么它必须独立成门，而不是跟着 `rtgi.restir` 一起开
+	 * ## 为什么它必须独立成门，而不是跟着生产段一起开
 	 *
-	 * 用户实测：开 `rtgi.restir = true` 想跑第 2 段的 temporal，结果满屏**黄色大斑块**。
+	 * 用户实测：开 ReSTIR 生产段想跑第 2 段的 temporal，结果满屏**黄色大斑块**。
 	 * 斑块不是 temporal 的，是第 3 段 spatial 的 —— 而它此前**没有自己的门**：`restir = true`
 	 * 就无条件插 `restir_spatial`、无条件让 resolve 读它的四张图。开一个实验臂实际拿到的是
 	 * **两条**臂，而现场没有任何地方说过这件事。
@@ -1330,9 +1234,9 @@ export struct RuntimeConfig {
 	 *
 	 * ## 准入判据（特性层 `computeFeatureActivation`，不满足 = 抛并点名，不静默回落）
 	 *
-	 * 蕴含 `rtgi.restir`：本门只是把 temporal 的输出再合并一次同帧邻居。`restir` 关时实时链
-	 * 生产段是 trace/temporal/history_fix 那四条，spatial 既没有输入（temporal 四张不在图里）
-	 * 也没有输出读者（resolve 不在图里）。
+	 * 蕴含 `rtgi.realtime`：本门只是把 temporal 的输出再合并一次同帧邻居。`realtime` 关时
+	 * ReSTIR 生产段不在图里，spatial 既没有输入（temporal 四张不在图里）也没有输出读者
+	 * （resolve 不在图里）。
 	 */
 	bool rtgiRestirSpatial = false;
 
@@ -1399,7 +1303,7 @@ export struct RuntimeConfig {
 	 *
 	 * ## 为什么默认 8（规格 §5.2）而不是 0（k4n）
 	 *
-	 * 默认档回答的是「用户手动开 `rtgi.restir = true` 该拿到什么」，不是「哪一端能打过 EMA」。
+	 * 默认档回答的是「用户手动开 `rtgi.realtime = true` 该拿到什么」，不是「哪一端能打过 EMA」。
 	 * 2026-11-09 起默认对齐规格 §5.2 的 `maxHistoryLength=8`（此前是 20，理由见下面旧读数）。
 	 * 旧机位实测（交付面，帧 128..143，同机位 EMA 相邻帧差 0.0228 作分母）：
 	 *   · M=0（k4n）：p99 5.17 / 32×32 块 1.03 / 相邻帧 **0.6404 = EMA 的 28 倍** ⟹ 感官是
@@ -1455,19 +1359,16 @@ export struct RuntimeConfig {
 	 *
 	 * ## 蕴含关系（判点在特性层 `computeFeatureActivation`）
 	 *
-	 * 本门**蕴含** `rtgi.restir`：两条 pass 夹的是 ReSTIR 臂的去噪尾（pack 读的 `rtgi_fixed` 由
-	 * `restir_resolve` 写），`restir` 关时生产段是 trace/temporal/history_fix，pack 的输入虽然
-	 * 也在图里，但本线的读数口径（对 ReSTIR 交付面）整条不成立。判点与 `rtgiRestirSpatial` 同族
-	 * = 特性层 `computeFeatureActivation`，不满足 = 启动期硬失败并点名，**不静默回落**。
-	 * ⚠ 为什么判点不能只靠图侧的 `restir && nrdShape` 合取：合取会让"配了 nrd_shape 而 restir 关"
-	 *   走成一次静默的什么都不发生（两条 pass 不插、两张附件不申报），而漏判的现场**不报错**——
-	 *   正是本仓反复登记的那类假绿形态，所以当场拒。
+	 * 本门**蕴含** `rtgi.realtime`：pack/temporal 夹的是 ReSTIR 生产段的去噪尾（pack 读的
+	 * `rtgi_fixed` 由 `restir_resolve` 写），`realtime` 关时生产段整条不在图里。判点与
+	 * `rtgiRestirSpatial` 同族 = 特性层 `computeFeatureActivation`，不满足 = 启动期硬失败并点名，
+	 * **不静默回落**。
 	 *
 	 * ## 门关 = 旧 à-trous 尾逐位不变
 	 *
-	 * 门关时装饰器既不落两张新附件也不插两条 pass，节点体也不注册（`assembleRtgiTrace` 里
-	 * `nrdTail = rtgiRestir && rtgiNrdShape` 折一次，三处消费同一个局部量）⟹ 出厂四枚截图锚
-	 * **结构性**逐位不变（不是"落了但旁路"，理由逐字同 `rtgiRestir` 那条末尾）。
+	 * 门关时装饰器既不落 nrd 尾附件也不插那几条 pass，节点体也不注册（`assembleRtgiTrace` 里
+	 * `nrdTail = rtgiNrdShape` 折一次，三处消费同一个局部量）⟹ 门关档**结构性**逐位不变
+	 * （不是"落了但旁路"）。
 	 */
 	bool rtgiNrdShape = true;
 
@@ -1493,7 +1394,7 @@ export struct RuntimeConfig {
 	 * 债-204（2026-11-22）起只剩 diffuse 一路：`g_out2` 仍写 `specularDemod`，但 GI 镜面已不在
 	 * 交付里（单镜面估计器），那条链的读者为 0。
 	 *
-	 * 🔴 **蕴含** `rtgi.restir` 与 `rtgi.nrd_shape`。判点 = `main_graph.cppm` 的
+	 * 🔴 **蕴含** `rtgi.realtime` 与 `rtgi.nrd_shape`。判点 = `main_graph.cppm` 的
 	 *   `computeFeatureActivation`（启动期 throw，不钳制：钳制 = 静默换档；跑在
 	 *   `assembleBackEnd` **之前**，所以节点体那侧不必重复判），图侧另有同名合取兜形状
 	 *   （`decorateRtgiTracePass` 的 `splitTailArm`，两边各折一次的纪律 → `rtgiFixedVarianceName`）。
@@ -1516,7 +1417,7 @@ export struct RuntimeConfig {
 	 * 🔴 当前消费者 = deferred `light` pass 的 binding 57（2026-11-21）：门开且图里四条 DI
 	 * pass 落图时，`light.frag` 直接加点光出射 radiance（方向光仍走 `shadeLights`，点光由
 	 * `fillLightData(pointLightsViaDi=true)` 从前向数组移进 DI 数组）。它**不蕴含**
-	 * `rtgi.restir` 或 `rtgi.nrd_*`。阶段计划与数据契约 → `docs/restir_di_plan.md`。
+	 * 不蕴含 `rtgi.realtime` 或 `rtgi.nrd_*`。阶段计划与数据契约 → `docs/restir_di_plan.md`。
 	 */
 	bool rtgiDi = false;
 

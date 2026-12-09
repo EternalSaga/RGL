@@ -126,10 +126,9 @@ StepRun captureStepRun(const std::string& dir, const std::string& name, const st
     // NRD 臂（`--nrd`）：N1 显式写 true；N0 显式写 false（交付默认自 2026-11-19 起已翻 true，
     // 不能再靠"不写键 = 交付原值 false"——那样 N0 也带 NRD 尾，N0/N1 对比变成同一条臂）。
     // ⚠ `nrd_split_tail` 蕴含 `nrd_shape`：N0 两扇门一起关，只关 shape = 启动期硬失败。
-    o.overrideRtgiRestir = sp.rtgiRestir;
     o.overrideRtgiNrdShape = sp.rtgiNrdShape;
-    o.overrideRtgiNrdShapeOff = sp.rtgiRestir && !sp.rtgiNrdShape;
-    o.overrideRtgiNrdSplitTailOff = sp.rtgiRestir && !sp.rtgiNrdShape;
+    o.overrideRtgiNrdShapeOff = sp.nrdArm && !sp.rtgiNrdShape;
+    o.overrideRtgiNrdSplitTailOff = sp.nrdArm && !sp.rtgiNrdShape;
     makeProfile(dir, o);
 
     Engine eng(dir);

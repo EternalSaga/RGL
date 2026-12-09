@@ -40,7 +40,7 @@
 // 不 import 任何其它 shader 模块（`octDecode` 由调用方解好再传进来，本层只吃 `float3` 法向），
 // 任何着色器 import 它都不引入新的 binding / 依赖边。
 
-// 深度项的 σ_d。**相对深度域**的绝对阈值（与 `rtgi_temporal.comp.slang` 的 `kDepthTol` 同量级
+// 深度项的 σ_d。**相对深度域**的绝对阈值（与 `restir_temporal.comp.slang` 的深度判据 同量级
 // 同口径）。🔴 已知不足照原样继承：相对深度在远景被投影压缩，同一个 σ 近处严远处松（远景该断
 // 的边缘断不掉），正确形态是世界空间距离 —— 与 history-fix 一起还，不在本层修（原文理由 →
 // `rtgi_atrous.comp.slang` 文件头「边缘停止的三项」）。
@@ -178,7 +178,7 @@ static const float kSigmaRelDepth = 0.02;
 /// 深度缓冲值 → 正比于世界距离的量（`1 - d ≈ near / distance`，near 同帧常量 ⟹ 相对差即世界
 /// 距离的相对差）。`1 - d` 的地板由调用方的天空判据保证（`d < 0.9999` ⟹ 分母 ≥ 1e-4）。
 ///
-/// 这是**唯一实现**：`rtgi_upsample.comp.slang` / `rtgi_temporal.comp.slang` 反向 import 本层
+/// 这是**唯一实现**：`rtgi_upsample.comp.slang` 反向 import 本层
 /// 消费它（它们本来就 import 本层取法向门的 `rtgiNormalEdgeSigma` / 不需要第二份）。
 float rtgiViewDistanceProxy(float d)
 {

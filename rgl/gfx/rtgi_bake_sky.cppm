@@ -78,7 +78,7 @@ std::expected<SkyTableData, std::string> buildSkyTableData(const std::string& hd
         .unocc = std::move(skyUnocc), .cellSolid = std::move(cellSolid)};
 }
 
-// ── 天空亮格划分（门 `rtgi.sky_nee` 的启动期判据；纯 CPU，判据在 tests/test_rtgi_sky_nee.cppm）──
+// ── 天空亮格划分（ReSTIR 生产段的启动期判据；纯 CPU，判据在 tests/test_rtgi_sky_nee.cppm）──
 
 /** 契约见主接口 `rtgi_bake.cppm` 的声明（公式与退化形态都在那里）。本定义侧只补一条实现事实：
  *  三条平面是**大圆**平面（过原点），所以两两叉积就是它们交线的方向 = 那个顶点的方向；
@@ -191,7 +191,7 @@ SkyNeePartition buildSkyNeePartition(const SkyTableData& table, bool gateOn,
     if (out.selection.enabled)
         out.cellsNoSun = makeSkyCellsNoSun(table, out.selection.cell.index);
     // 出声是这条路的**交付物**之一：门开而判据判成「不值得做」时，画面与本刀无关，日志必须能说清
-    // 「门开了、判据跑了、结论是不做」——否则「配了 rtgi.sky_nee=true 而实际什么都没发生」与
+    // 「门开了、判据跑了、结论是不做」——否则「动态 GI 开着而划分实际什么都没发生」与
     // 「配置没生效」在画面上长得一模一样（本仓反复登记的假绿形态）。
     if (auto* logger = RLLogger::getInstance()) {
         const glm::vec3& r = out.selection.cell.radiance;
@@ -205,15 +205,14 @@ SkyNeePartition buildSkyNeePartition(const SkyTableData& table, bool gateOn,
         if (out.selection.enabled)
             logger->info("rtgi: 天空亮格 NEE 启用 top-1 格 {} / 通量占比 {:.1f}%（阈值 {:.0f}%）/ "
                          "Ω {:.6f} sr / L ({:.4f}, {:.4f}, {:.4f}) / dir ({:.4f}, {:.4f}, {:.4f})"
-                         " —— 生产段改绑 B-only 表（对照臂 = rtgi_trace，ReSTIR 臂 = restir_init），"
-                         "该格从余弦采样交给一根确定性阴影射线（legacy = rtgi_skynee，"
-                         "ReSTIR 臂 = restir_resolve）",
+                         " —— 生产段改绑 B-only 表（restir_init），"
+                         "该格从余弦采样交给一根确定性阴影射线（restir_resolve）",
                 out.selection.cell.index, topPercent, thresholdPercent,
                 out.selection.cell.solidAngle, r.x, r.y, r.z, d.x, d.y, d.z);
         else
             logger->info("rtgi: 天空亮格 NEE **未启用**——无集中亮源，保持原路径（top-1 格 {} 的"
                          "通量占比 {:.4f}% < 阈值 {:.0f}%，Σ通量 {:.6f}）：均匀天空的重尾不存在，"
-                         "单开阴影射线只多一根射线不多降噪。rtgi.sky_nee 保持开着即可，本判据每次"
+                         "单开阴影射线只多一根射线不多降噪。划分无需配置开关，本判据每次"
                          "启动重算，换 env 不需要改配置",
                 out.selection.cell.index, topPercent, thresholdPercent,
                 out.selection.totalFlux);

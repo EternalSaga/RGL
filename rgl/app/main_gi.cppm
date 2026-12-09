@@ -11,8 +11,8 @@ module;
 // 是要找缝的（先例 = main:assets 那次拆，判据写在它的文件头）。缝在这里，而且是一条
 // **本来就存在**的缝：
 //
-//   · 本单元 = **GI 生产段与探针链**：两条臂（对照臂 rtgi_trace/skynee/temporal/history_fix、
-//     实验臂 restir_init/temporal/spatial/resolve）的节点体登记。它们回答的是"**GI 这一束 pass 的节点体怎么装、
+//   · 本单元 = **GI 生产段与探针链**：ReSTIR 生产段（restir_init/temporal/spatial/resolve）
+//     与共享去噪尾（à-trous/upsample）的节点体登记。它们回答的是"**GI 这一束 pass 的节点体怎么装、
 //     装错要怎么响亮地死**"。
 //   · main:scene = 场景实体注册、HDR/AO 后处理链、FSR 可用性判定、剔除候选表、Renderer
 //     构造。它回答的是"**渲染后端怎么拼起来**"。
@@ -21,8 +21,8 @@ module;
 //     每一个 throw 都在判后端装配顺序。两类失败没有一条重合。
 //
 // 顺带一条真实收益：`assembleRtgiTrace` 与 `assembleRtgiDi` 的入参表（各 9~11 项）
-// 以前和 `assembleBackEnd` 挤在同一份文件里，改一条臂的人要在 1000 行里翻；现在它们
-// 与两条 `register*Production` 同屏。
+// 以前和 `assembleBackEnd` 挤在同一份文件里，改生产段的人要在 1000 行里翻；现在它们
+// 与 `registerRestirProduction` 同屏。
 //
 // 🔴 **纯搬移的无损判据**：搬前后对「非注释非空行」做多重集差，被搬的四条函数体一字未改
 // （含全部注释与判据）。跨分区的两条入口（`assembleRtgiTrace` / `assembleRtgiDi`）
@@ -37,7 +37,7 @@ import vk_swapchain;
 import scene_data;      // SceneDataService
 import render_target_cache;  // RenderTargetCache
 import compute_registry;     // ComputeRegistry（节点体的登记处）
-import rtgi_realtime;        // RtgiRealtime / RtgiHistoryFix（对照臂生产段节点体）
+import rtgi_realtime;        // RtgiAtrous / RtgiUpsample（共享去噪尾节点体）
 import rtgi_di;              // RtgiDiInitial/Temporal/Spatial/Final（Stage 4b：DI 四条 pass）
 import rtgi_restir;          // RtgiRestirInit / Temporal / Resolve（实验臂生产段节点体）
 import rtgi_nrd;             // RtgiNrdPack / RtgiNrdTemporal / RtgiNrdUnpack（门 `rtgi.nrd_shape` 的三条节点体）
@@ -51,46 +51,6 @@ import restir_window;        // 债-215：RestirHistoryLive（运动自适应窗
 import rllogger;
 
 namespace RGL {
-
-/**
- * **对照臂**（`rtgi.restir = false`，出厂默认）生产段的四条节点体登记：
- * `rtgi_trace` →（门开：`rtgi_skynee`）→ `rtgi_temporal` → `rtgi_history_fix`。
- *
- * 从 `assembleRtgiTrace` 拆出的判据 = **臂**（与装饰器 `decorateRtgiTracePass` 里 `if (restir)`
- * 的早退同一条边界）：两条臂的生产段节点体没有一行共享。混在一个函数里就得在每条 `add` 前挂
- * `if (!restir)`，而"漏挂一个 if"的失效形态是门开时多注册一条图里不存在的 pass（不红，
- * 只是白建 shader object）—— 拆分能避免的正是这类静默。纯搬移，四条 `add` 的实参一个字未改。
- */
-void registerRtgiLegacyProduction(ComputeRegistry& computeRegistry, DeviceContext& device,
-		Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
-		Swapchain& swapchain, RGL::RtgiBake& rtgiBake, uint32_t depthSlot, uint32_t normalSlot,
-		bool rtgiHistoryFix, bool rtgiSkyNee) {
-	computeRegistry.add(std::make_unique<RtgiRealtime>(device, resources, rtCache, sceneData,
-		rtgiBake, depthSlot, normalSlot, swapchain.getRenderExtent(), /*enabled=*/true),
-		std::string{kRtgiTracePassName});
-	// ── 天空亮格显式采样（门 `rtgi.sky_nee`）：一条 pass 一个条目，插在 trace 与 temporal 之间 ──
-	// 🔴 注册条件 = **图事实**（装饰器按同一个 bool 插了这条 pass），不是配置意图。少注册 =
-	// `Renderer` 构造期 throw 点名缺的 state（同下面那条核对）；多注册（门关时注册了）不会红，
-	// 但那条节点体的 shader object 就白建了——所以本行吃的必须是 `rtgiSkyNee`，与装饰器同源。
-	// 它也借烘焙的 TLAS ⟹ 同一条「必须先于 RtgiBake 析构」红线（保证方式逐字同 trace）。
-	if (rtgiSkyNee)
-		computeRegistry.add(std::make_unique<RtgiSkyNee>(device, resources, rtCache, sceneData,
-			rtgiBake, depthSlot, normalSlot, swapchain.getRenderExtent(), /*enabled=*/true),
-			std::string{kRtgiSkyNeePassName});
-	// temporal 不碰烘焙的 TLAS / 颜色表 / 天空表（那是 trace 的活），只要 depth + scene data
-	// 的两枚子范围槽 + RT 缓存的图 ⟹ 构造参数比 trace 少两枚，也少一条"必须先于 RtgiBake
-	// 析构"的红线（它不引用烘焙）。
-	// 🔴 末尾那个 `rtgiSkyNee` 与上面装饰器插的输入边**同一个变量**：它决定 temporal 的 g_signal
-	// 绑 `rtgi_signal` 还是 `rtgi_signal_nee`，两处不同源 = 描述符指一张图而 barrier 按另一张转。
-	computeRegistry.add(std::make_unique<RtgiTemporal>(device, resources, rtCache, sceneData,
-		depthSlot, swapchain.getRenderExtent(), /*enabled=*/true, rtgiSkyNee),
-		std::string{kRtgiTemporalPassName});
-	// ── 探针先验（§6 刀 6 后半）：读 temporal 的 accum/accum2 + 探针场，写 fixed/fixed2。
-	// 不引用 RtgiBake（探针场槽走 `Resources::ensureRtgiGridSlots`，与成片 GI 同一批）。
-	computeRegistry.add(std::make_unique<RtgiHistoryFix>(device, resources, rtCache, sceneData,
-		depthSlot, normalSlot, swapchain.getRenderExtent(), /*enabled=*/true, rtgiHistoryFix),
-		std::string{kRtgiHistoryFixPassName});
-}
 
 /**
  * **实验臂**（门 `rtgi.restir`）生产段的三条节点体登记：
@@ -109,11 +69,10 @@ void registerRtgiLegacyProduction(ComputeRegistry& computeRegistry, DeviceContex
  *
  * ## 为什么 NRD 形状尾那三条也登记在这里（而不是住在去噪尾那一组）
  *
- * 去噪尾的注册点在 `assembleRtgiTrace`（à-trous×3 + upsample，**两条臂共享**），而
- * `rtgi_nrd_pack` / `rtgi_nrd_temporal` / `rtgi_nrd_unpack` 的门是 `restir && nrdShape`——与
- * `appendRtgiDenoiseTail` 里折出来的那个 `nrdTail` 逐字同形。本函数已经在 `restir` 为真时才被调，
- * 所以这里只需要再判 `nrdShape` 一枚；把三条放进共享的那一段，就得在**每条臂**的调用路径上各折
- * 一次同一个合取。
+ * 去噪尾的注册点在 `assembleRtgiTrace`（à-trous×3 + upsample），而
+ * `rtgi_nrd_pack` / `rtgi_nrd_temporal` / `rtgi_nrd_unpack` 的门是 `nrdShape`——与
+ * `appendRtgiDenoiseTail` 里折出来的那个 `nrdTail` 逐字同形。把它们放在生产段注册旁边，
+ * 图侧的同一个合取只有一处折点。
  * @param nrdShape 门 `rtgi.nrd_shape`（由 `assembleRtgiTrace` 透传，与图侧同一个配置源）。
  * @param spatialSamples / spatialRadius spatial 的**邻居图案**两枚（`rtgi.restir_spatial_samples` /
  *        `rtgi.restir_spatial_radius`，默认 **2 / 32** = 规格 §5.2 的默认档）。两枚都只透给
@@ -125,7 +84,7 @@ void registerRtgiLegacyProduction(ComputeRegistry& computeRegistry, DeviceContex
  *        ⚠ 邻居偏移**表**不在这里透传：它是节点体构造期自己生成的自有资源（8192 项常量，
  *        与配置无关），见 `RtgiRestirSpatial::neighborOffsets`。
  * @param metalroughSlot `gbuffer_metalrough` 的 SAMPLED_IMAGE 堆槽（= `(*gbSlots)[3]`，
- *        契约表序）。两条臂都要它，但**问的是两件事**：
+ *        契约表序）。两个消费者都要它，但**问的是两件事**：
  *         · `RtgiNrdPack`（第二刀起）读全分辨率 G-buffer 算 viewZ / 法向 / roughness 去噪 guide；
  *         · ReSTIR 的四条 pass（2026-11-11 起）读它算 **BRDF**：`.r = metallic`、`.g = roughness`
  *           连同 `albedoSlot` 那条一起喂 target（选择权重）与 final（出射 radiance）。
@@ -341,20 +300,14 @@ void registerAtrousStages(ComputeRegistry& computeRegistry, DeviceContext& devic
 }
 
 /**
- * 实时链的**全部节点体**：生产段（两条臂二选一）+ 去噪尾（à-trous×3 + upsample，两条臂共享）。
+ * 实时链的**全部节点体**：生产段（ReSTIR，唯一）+ 去噪尾（à-trous×3 + upsample）。
  * 所有节点体共用同一扇门（调用方给的 `rtgiBake != nullptr` = 图事实 `rtgiTraceDecorated`），
  * 少注册任何一条 = `Renderer` 构造期 throw 点名缺的 state。
  *
- * ## 两条臂（`rtgiRestir` 决定，与装饰器 `decorateRtgiTracePass` 同一个 bool）
+ * ## 生产段 = ReSTIR（门 `rtgi.realtime`，2026-12-08 legacy 臂退役）
  *
- *  · 对照臂（默认）= `rtgi_trace` →（门开：`rtgi_skynee`）→ `rtgi_temporal` → `rtgi_history_fix`
- *    四条，在 `registerRtgiLegacyProduction`；
- *  · 实验臂（门 `rtgi.restir`）= `restir_init` → `restir_resolve` 两条，
- *    在 `registerRestirProduction`。
- *
- * 拆成两个函数的判据 = **臂**（不是行数）：两条臂的生产段节点体没有一行共享，混写就要在每条
- * `add` 前挂 `if`，而漏挂一个 `if` 不红、只是白建 shader object。去噪尾**不拆**：两条臂逐字同图
- * （`restir_resolve` 写的就是 `history_fix` 写的那两个附件），共享它正是 A/B 读数可归因的前提。
+ *  `restir_init` → `restir_temporal` →（门开：`restir_spatial`）→ `restir_resolve`，
+ *  在 `registerRestirProduction`；它们写共享尾读的 `rtgi_fixed` / `rtgi_fixed2`。
  *
  * ## 为什么抽成函数
  *
@@ -364,7 +317,7 @@ void registerAtrousStages(ComputeRegistry& computeRegistry, DeviceContext& devic
  *
  * ## 三条失败判据（全部硬失败，无静默回落）
  *
- *  1. `rtgiBake == nullptr` 而图里有 `rtgi_trace` pass —— 装配错（调用方漏传），不是配置错。
+ *  1. `rtgiBake == nullptr` 而图里有 ReSTIR 生产段 pass —— 装配错（调用方漏传），不是配置错。
  *     判它没意义？不：这条把「图与装配的判据分家」从"Renderer 构造期 throw 一条不点 rtgi 的名"
  *     变成"这里 throw 并点名"。判据 = 图事实（编译产物里有没有这条 pass），不是配置意图。
  *  2. `bake->traceSlots()` 无值 —— `rtgi.realtime=true` 而 `rtgi.enabled=false`，或烘焙跑了但
@@ -398,7 +351,7 @@ void registerAtrousStages(ComputeRegistry& computeRegistry, DeviceContext& devic
 void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 	Swapchain& swapchain, const std::optional<std::array<uint32_t, 5>>& gbSlots,
-	RGL::RtgiBake* rtgiBake, bool rtgiHistoryFix, bool rtgiSkyNee, bool rtgiRestir,
+	RGL::RtgiBake* rtgiBake,
 		uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 		uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
 		uint32_t rtgiRestirHistory, bool rtgiNrdShape,
@@ -428,7 +381,7 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	// 🔴 NRD 形状尾的门在本函数里**只折这一次**（= 图侧 `appendRtgiDenoiseTail` 里那个 `nrdTail`
 	// 的装配侧对应物，同一个合取）。下面三处消费它：NRD 尾三条 pass 的注册、à-trous 的 `g_m1`、
 	// upsample 的 `g_diffuse`。逐字理由见函数头那条「折成 nrdTail 一次」。
-	const bool nrdTail = rtgiRestir && rtgiNrdShape;
+	const bool nrdTail = rtgiNrdShape;
 	// 🔴 P2a 分通道档的合取：与图侧 `decorateRtgiTracePass` 里的 `splitTailArm` **同形**（那边
 	// 多一条裸 `restir`，本行的 `nrdTail` 已含它）。两枚都只喂 `rtgiFixedVarianceName` 一个换算，
 	// 判据本体不住在这里。
@@ -452,26 +405,21 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	// 🔴 生产段 + 去噪尾全部节点体、**同一个门**（调用方给的 `rtgiBake != nullptr` = 图事实
 	// rtgiTraceDecorated）。少注册一条 = `Renderer` 构造期 throw 点名缺的那条 state（那条核对
 	// 是 compute pass 档第一刀立的），所以这里不存在"接了一半"的静默形态。
-	// ⚠ 这里**不抄 pass 条数**（原来写的"六条 / 五类"随门 `rtgi.sky_nee` 就已经是错的数）：
+	// ⚠ 这里**不抄 pass 条数**（原来写的"六条 / 五类"随生产段条数可变就已经是错的数）：
 	// 名单的唯一主人是图，核对方式是注册表按名查、缺即 throw。
 	// 顺序不敏感（注册表按 state 名查），但按图里的先后写，读起来不用回头查图。
-	// ── 生产段：两条臂二选一（与装饰器 `decorateRtgiTracePass` 的 `if (restir)` 同一个 bool）──
+	// ── 生产段：ReSTIR（唯一，门 `rtgi.realtime` 已在调用方保证）──
 	// 🔴 注册集合必须与图里**实际插了哪些 pass** 逐条对齐：少注册 = `Renderer` 构造期 throw
 	// 点名缺的那条 state（compute pass 档第一刀立的核对）；多注册不会红，只是白建 shader object。
-	// 这就是本行吃的必须是 `rtgiRestir`（与装饰器同源）的原因。
 	// 🔴 `(*gbSlots)[3]` = `gbuffer_metalrough`（**契约表序**：albedo/normal/position/metalrough/
-	// emissive，见 `kGBufferAttachments`）。第二刀起 pack 要它算 roughness guide。下标写在这里
-	// 与上面 `[0]`/`[1]` 同一条已知残余：契约表改序会静默指错通道（债-118 那个洞的又一处，
-	// 今天没有机器判据，只有这条注释 + `tests/test_render_graph.cppm` 的按名断言兜着）。
-	if (rtgiRestir)
-		registerRestirProduction(computeRegistry, device, resources, rtCache, sceneData, swapchain,
-			*slots, depthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], velocitySlot,
-			rtgiRestirCandidates, rtgiRestirSpatial, rtgiRestirSpatialSamples,
-			rtgiRestirSpatialRadius, rtgiRestirHistory, nrdTail, splitTailArm, rtgiDenoise,
-			restirWindowLive);
-	else
-		registerRtgiLegacyProduction(computeRegistry, device, resources, rtCache, sceneData,
-			swapchain, *rtgiBake, depthSlot, (*gbSlots)[1], rtgiHistoryFix, rtgiSkyNee);
+	// emissive，见 `kGBufferAttachments`）。下标写在这里与上面 `[0]`/`[1]` 同一条已知残余：
+	// 契约表改序会静默指错通道（债-118 那个洞的又一处，今天没有机器判据，只有这条注释 +
+	// `tests/test_render_graph.cppm` 的按名断言兜着）。
+	registerRestirProduction(computeRegistry, device, resources, rtCache, sceneData, swapchain,
+		*slots, depthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], velocitySlot,
+		rtgiRestirCandidates, rtgiRestirSpatial, rtgiRestirSpatialSamples,
+		rtgiRestirSpatialRadius, rtgiRestirHistory, nrdTail, splitTailArm, rtgiDenoise,
+		restirWindowLive);
 	// ── 去噪：à-trous 多轮（同一个类多个实例，round = 表的行号）──
 	// 🔴 轮数与每轮的 state 名/接线全部来自 `render_graph.cppm` 的 `kRtgiAtrousStages`——本处
 	// **不再抄第二份名字数组或 3 这个数**（加一轮只改表 + 词表；漏词表 = 编译期 static_assert 红）。
