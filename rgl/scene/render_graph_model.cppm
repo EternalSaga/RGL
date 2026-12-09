@@ -74,8 +74,9 @@ export enum class RgAttachmentKind : uint8_t {
 	//      `render_graph_impl.cppm` 的 `registerAttachment`。这条双向规则同时杀掉那五类诱惑
 	//      （scene data staging / heap host-write / pushData / 信号量 / fence 都不在表里），
 	//      而不是靠列黑名单（`docs/compute_调研.md` §6 D1 第 4 条）。
-	//   ③ **barrier 仍由模块发**（plan-only 红线，同文 §5.2）：模块走 `offgraph_sync`
-	//      的边名发 barrier，图**一行命令都不代发**。
+	//   ③ **barrier 默认仍由模块发**（plan-only 红线，同文 §5.2）：模块走 `offgraph_sync`
+	//      的边名发 barrier。例外（P3b-BUF 第一刀）= 锚点只有图知道的边（如 copy→首个图内
+	//      读者）：图产 `RgBufferBarrierPlan`，执行器按句柄注册表物化发射。
 	// 🔴 批次 B2-4③′（D5 动态图第一刀）起图是**脏驱动派生件**，本档随两条新契约走：
 	//   ④ 注册表**同名替换 = 尺寸漂移的正常路径**（不是冲突）：资源模块在 extent 漂移处
 	//      重注册新字节，图在下个安全点重编译吃到它；注册字节必须 **>0**（拒绝面，
@@ -1061,6 +1062,38 @@ export struct RgExternalMemoryBarrier {
 	RgMemoryBarrierPlan plan;   ///< 要在该 pass 前发射的屏障
 };
 
+/**
+ * 一条 **buffer 屏障**的语义计划（`vk::BufferMemoryBarrier2` 的四个掩码 + 资源名 + 归因名）：
+ * 执行器按 `buffer` 名字向 buffer 句柄注册表解析出句柄，再物化成 `BufferMemoryBarrier2`。
+ *
+ * 与 `RgMemoryBarrierPlan` 的区别 = **带资源名**：全局内存屏障挡「任意资源的访问序」，本档只挡
+ * 一枚 buffer（典型边 = 拷贝写 → shader 读）。计划**不持句柄**：句柄归资源 owner，buffer 重建
+ * 时句柄会变，图在编译期只认识名字；字节数仍由 `registerBufferAttachment` 那张表回答。
+ *
+ * 当前唯一客户 = ReSTIR DI 灯 buffer 的 copy→shader read（P3b-BUF 第一刀）。pre barrier
+ * （上一帧读 → 本帧 copy）仍归模块：图不知道上一帧的读者是谁。
+ */
+export struct RgBufferBarrierPlan {
+	std::string buffer;  ///< buffer 注册名（执行器按名解析句柄，见 registerBufferHandle）
+	vk::PipelineStageFlags2 srcStage = {};
+	vk::AccessFlags2 srcAccess = {};
+	vk::PipelineStageFlags2 dstStage = {};
+	vk::AccessFlags2 dstAccess = {};
+	std::string reason;  ///< 归因名（日志 / 帧末对账指路用；不参与发射）
+};
+
+/**
+ * 一条**图外声明的 buffer 屏障**：在 `beforePass` 这个 pass 之前发射 `plan`。
+ *
+ * 与 `RgExternalMemoryBarrier` 同族（纯计划、编译期只做锚点校验），区别 = plan 带 buffer 名，
+ * 句柄由执行器在录制期解析。`beforePass` 必须**恰好命中一个** pass（缺 / 多 = 编译期错误），
+ * buffer 名不得为空。
+ */
+export struct RgExternalBufferBarrier {
+	std::string beforePass;       ///< 锚点 pass 名（必须恰好命中一个）
+	RgBufferBarrierPlan plan;     ///< 要在该 pass 前发射的屏障
+};
+
 /** 一个渲染附件在 beginRendering 中的条目（layout/loadOp/storeOp/clear 已定）。 */
 export struct RgAttachmentPlan {
 	RgAttachmentSlot slot = kRgNoAttachment;
@@ -1090,7 +1123,7 @@ export struct RgPassPlan {
 	std::vector<RgBarrierPlan> barriers;  // 本 pass 前发射（单 DependencyInfo 批量）
 	// 本 pass 前发射的**全局内存屏障**（非 image / 非句柄；当前唯一客户 = AS build →
 	// compute ray query，见 `RgMemoryBarrierPlan`）。执行顺序**固定**：先 `barriers`
-	//（图像布局转换），后本字段，再进 pass 工作——把更宽的执行序放在最后，紧贴 pass 本体。
+	//（图像布局转换），后本字段，再 `bufferBarriers`（见字段尾），再进 pass 工作。
 	// 多条合并进一个 `vk::DependencyInfo`（每 pass 至多一条 `vkCmdPipelineBarrier2`）。
 	std::vector<RgMemoryBarrierPlan> memoryBarriers;
 	std::array<uint32_t, 4> viewport{0u, 0u, 0u, 0u};  // 见 RgPassDesc::viewport（{0,0,0,0} = 跟随渲染区域）
@@ -1112,6 +1145,11 @@ export struct RgPassPlan {
 	std::array<uint32_t, 3> computeWorkgroup{0u, 0u, 0u};
 	RgAttachmentSlot computeSizeSource = kRgNoAttachment;
 	std::array<uint32_t, 3> computeGroups{0u, 0u, 0u};
+	// 本 pass 前发射的 **buffer 屏障**（每条目一枚 `vk::BufferMemoryBarrier2`，按
+	// plan.buffer 向句柄注册表解析；多条合并进一个 `vk::DependencyInfo`）。固定执行序：
+	// `barriers`（图像）→ `memoryBarriers`（全局内存）→ 本字段 → pass 工作。
+	// 字段放在结构体末尾 = 只追加，不改既有字段的声明序（聚合初始化零改动）。
+	std::vector<RgBufferBarrierPlan> bufferBarriers;
 };
 
 /**

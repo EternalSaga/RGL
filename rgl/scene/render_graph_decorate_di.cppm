@@ -186,8 +186,10 @@ bool decorateRtgiDiPass(RgGraphDesc& desc) {
 	addGBufferInputs(final, depthName);
 
 	// ── P3a2c1：DI 灯 buffer 进图（buffer 档 + resident；第一个 buffer resident 客户）──
-	// 资源 owner = `Resources`（`vk_resources:di_lights` 分配、每帧 vkCmdCopyBuffer 写），
-	// barrier 由模块发，图只声明/校验。resident = 图外生产、图内只读 ⟹ 免「读前置」。
+	// 资源 owner = `Resources`（`vk_resources:di_lights` 分配、每帧 vkCmdCopyBuffer 写）。
+	// P3b-BUF 起 copy→首个读者那条 barrier 已归图/执行器（`RgPassPlan::bufferBarriers`），
+	// 跨帧 pre barrier 仍归模块；图在这里声明/校验附件与读边。resident = 图外生产、图内只读
+	// ⟹ 免「读前置」。
 	// 四条 pass 都真的读 `g_diLights`（binding 5 / 8 / 6 / 6，已对着色器核实）。
 	// 幂等 append：本形状源可能跑在同一张已带它的 desc 上（先例 = 上面 scene_tlas 的注释）。
 	if (!std::ranges::any_of(desc.attachments, [](const RgAttachmentDesc& a) {

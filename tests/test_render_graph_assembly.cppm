@@ -14,6 +14,7 @@ module;
 export module test_render_graph_assembly;
 
 import rlstd;
+import rlvk;  // vk::DeviceSize（灯 buffer 字节数注册）
 import render_graph;
 import render_graph_features;
 import render_graph_assembly;
@@ -145,6 +146,32 @@ size_t memoryBarrierTotal(const CompiledRenderGraph& graph) {
 	return n;
 }
 
+/** 编译产物里某 pass 的 buffer 屏障计划（找不到 pass / 没有 = nullptr）。 */
+const RgBufferBarrierPlan* bufferBarrierOf(const CompiledRenderGraph& graph,
+	std::string_view passName) {
+	for (const RgPassPlan& pass : graph.passes)
+		if (pass.name == passName)
+			return pass.bufferBarriers.empty() ? nullptr : &pass.bufferBarriers.front();
+	return nullptr;
+}
+
+/** 全图 buffer 屏障总条数（"只此一条" / "一条都没有" 的判据）。 */
+size_t bufferBarrierTotal(const CompiledRenderGraph& graph) {
+	size_t n = 0;
+	for (const RgPassPlan& pass : graph.passes)
+		n += pass.bufferBarriers.size();
+	return n;
+}
+
+/** 第一个以 `storageRead` 读某 buffer 的 pass 名（测试侧自建反查；空 = 没有读者）。 */
+std::string_view firstStorageReadPass(const RgGraphDesc& desc, std::string_view name) {
+	for (const RgPassDesc& pass : desc.passes)
+		for (const RgPassAttachment& in : pass.inputs)
+			if (in.attachment == name && in.usage == RgUsage::storageRead)
+				return pass.name;
+	return {};
+}
+
 /** 目录里某实现的可改指针（测试要制造「声明缺写」的坏目录；不在 = null）。 */
 RgImplementationDesc* catalogImplementation(RgFeatureCatalog& catalog, std::string_view id) {
 	for (RgImplementationDesc& impl : catalog.implementations)
@@ -159,6 +186,15 @@ RuntimeConfig refitRuntime() {
 	runtime.rtgiEnabled = true;
 	runtime.rtgiRealtime = true;
 	runtime.rtgiDynamicTlas = true;
+	return runtime;
+}
+
+/** ReSTIR DI + 实时 RTGI 的合法运行时组合（灯 buffer 的字节数与 AS 名字由用例现注册）。 */
+RuntimeConfig diRuntime() {
+	RuntimeConfig runtime = baseRuntime();
+	runtime.rtgiEnabled = true;
+	runtime.rtgiRealtime = true;
+	runtime.rtgiDi = true;
 	return runtime;
 }
 
@@ -457,6 +493,49 @@ TEST_CASE("P3b assembly：dynamic_tlas 不生效（静态 resident AS）→ 不�
 	// 阳性：AS 真的在图里被读——否则"零屏障"可能是"根本没有 AS"。
 	CHECK(asReadCount(assembled->desc, kSceneTlasResourceName) > 0);
 	CHECK(memoryBarrierTotal(assembled->graph) == 0);
+}
+
+// ── P3b-BUF 第一刀：DI 灯 buffer 的 copy→首个读者 barrier 发射权切给图/执行器 ──
+// 判据 = 「rtgi.di 生效 ⟹ 首个 storageRead 读者 pass 上恰有一条 copy→shader read buffer
+// 屏障，掩码与 OffGraphSync 词表逐位相同」∧「不生效 = 一条都不加」∧「插错 pass = 红」。
+
+TEST_CASE("P3b-BUF assembly：rtgi.di 生效 → 首个 storageRead 读者前恰一条 copy→read buffer 屏障") {
+	registerAccelerationStructure(kSceneTlasResourceName);
+	registerBufferAttachment(kDiLightBufferResourceName, [] { return vk::DeviceSize{1024}; });
+	const auto context = makeContext(diRuntime(), ShadowConfig{});
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE(assembled.has_value());
+
+	// 阳性：灯 buffer 真在图里、真有 storageRead 读者（否则下面的"恰一条"是空真）。
+	CHECK(hasAttachment(assembled->desc, kDiLightBufferResourceName));
+	const std::string_view reader =
+		firstStorageReadPass(assembled->desc, kDiLightBufferResourceName);
+	REQUIRE_FALSE(reader.empty());
+
+	const RgBufferBarrierPlan* plan = bufferBarrierOf(assembled->graph, reader);
+	REQUIRE(plan != nullptr);  // 落在**首个**读者上（插到后面的读者 = 这里红）
+	CHECK(bufferBarrierTotal(assembled->graph) == 1);  // 只此一条，没有多发
+	CHECK(plan->buffer == std::string{kDiLightBufferResourceName});
+
+	// 掩码 = OffGraphSync 的同一来源（图侧没有第二份字面量可漂）。
+	const RgSyncMasks copyWrite = syncUsageMasks(RgSyncUsage::transferWrite);
+	const RgSyncMasks gfxRead = syncUsageMasks(RgSyncUsage::graphicsRead);
+	const RgSyncMasks csRead = syncUsageMasks(RgSyncUsage::computeRead);
+	CHECK(plan->srcStage == copyWrite.stage);
+	CHECK(plan->srcAccess == copyWrite.access);
+	CHECK(plan->dstStage == (gfxRead.stage | csRead.stage));
+	CHECK(plan->dstAccess == (gfxRead.access | csRead.access));
+	CHECK_FALSE(plan->reason.empty());  // 归因名非空（日志指路用）
+}
+
+TEST_CASE("P3b-BUF assembly：rtgi.di 不生效 → 零条 buffer 屏障") {
+	registerAccelerationStructure(kSceneTlasResourceName);
+	const auto context = makeContext(baseRuntime(), ShadowConfig{});
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE(assembled.has_value());
+	// 阳性：门关时灯 buffer 连附件都不在图里（不是"在图里但没人读"）。
+	CHECK_FALSE(hasAttachment(assembled->desc, kDiLightBufferResourceName));
+	CHECK(bufferBarrierTotal(assembled->graph) == 0);
 }
 
 }  // namespace RGL

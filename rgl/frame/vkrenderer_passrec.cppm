@@ -184,6 +184,30 @@ struct SlotResolver {
 		profilerAddCommands(1);  // 一次调用恰发 1 条 vkCmdPipelineBarrier2（多条屏障合并在内）
 	}
 	/**
+	 * 物化 + 发射本 pass 的 **buffer 屏障**（全部条目装进一个 DependencyInfo）。
+	 *
+	 * 与 `emitMemoryBarriers` 同为「计划 → 命令」的物化点，区别 = 每条要按 `plan.buffer`
+	 * 向句柄注册表解析 VkBuffer（`materializeBufferBarrier`）。未登记 / 空句柄 = **抛出**，
+	 * 不静默跳过：跳过等于这条屏障从未存在，而图计划里明明有它。调用序固定为
+	 * `emitBarriers` → `emitMemoryBarriers` → 本函数（理由 → `RgPassPlan::bufferBarriers`）。
+	 * @param barriers 本 pass 的 buffer 屏障计划（空 = 零命令）
+	 */
+	void emitBufferBarriers(std::span<const RgBufferBarrierPlan> barriers) {
+		if (barriers.empty()) return;
+		std::vector<vk::BufferMemoryBarrier2> materialized;
+		materialized.reserve(barriers.size());
+		for (const auto& plan : barriers) {
+			auto resolved = RGL::materializeBufferBarrier(plan);
+			if (!resolved)
+				throw std::runtime_error(resolved.error().describe());
+			materialized.push_back(*resolved);
+		}
+		vk::DependencyInfo depInfo;
+		depInfo.setBufferMemoryBarriers(materialized);
+		cmd.pipelineBarrier2(depInfo);
+		profilerAddCommands(1);  // 一次调用恰发 1 条 vkCmdPipelineBarrier2（多条屏障合并在内）
+	}
+	/**
 	 * ⑫ 帧末 present 转换（图派生 plan + **按追踪布局补上真实末次访问**）。
 	 *
 	 * 🔴 为什么要补：帧内捕获（⑪.5）会把后缓冲推进到 TransferSrcOptimal 并留下一次
@@ -380,7 +404,7 @@ void Renderer::recordFixedDataPath(vk::raii::CommandBuffer& cmd, const FrameDraw
 	// ⟹ 老路径的 host 直写会踩上一帧仍在跑的 DI pass，改成帧内拷贝后写入落在本帧 GPU
 	// 时间线上（`docs/在飞帧_plan.md` §2.2 第 2 条）。
 	if (resources->recordDiLightCopy(cmd, diLightStaging[frameSlot]))
-		fixedCmds += 3;  // 前 barrier + vkCmdCopyBuffer + 后 barrier
+		fixedCmds += 2;  // 前 barrier + vkCmdCopyBuffer（后 barrier 已归图，P3b-BUF）
 
 	// ⑥.7 D 批：上一帧历史 staging → device buffer（门 velocity.object_motion；门关 = 裸指针
 	// nullptr 首行早退、零命令）。同样在 pass 循环之前，prepass 的 binding 60/61 才读得到本帧
@@ -546,10 +570,13 @@ void Renderer::recordPassLoop(vk::raii::CommandBuffer& cmd,
 		offGraph.advanceTo(offGraph.beforePassPhase(passIndex));
 		gpuProfilerBegin(cmd, pass.name);  // Phase 9.2：pass 时间戳（barrier 段计入）
 		slots.emitBarriers(pass.barriers);
-		// P3b：图计划的内存屏障（当前唯一客户 = AS build → 首个 ray query 读者 pass）。
-		// 固定排在图像 barrier 之后、pass 工作之前；条数进本帧读数供帧末覆盖判据。
+		// P3b：图计划的内存屏障（当前客户 = AS build → 首个 ray query 读者 pass）。
+		// 固定排在图像 barrier 之后、buffer barrier 之前；条数进本帧读数供帧末覆盖判据。
 		slots.emitMemoryBarriers(pass.memoryBarriers);
 		graphMemoryBarrierEmissions += static_cast<uint32_t>(pass.memoryBarriers.size());
+		// P3b-BUF：图计划的 buffer 屏障（当前客户 = DI 灯 buffer 的 copy→首个 storageRead
+		// 读者）。固定排在 image / memory barrier 之后、pass 工作之前；句柄按名解析。
+		slots.emitBufferBarriers(pass.bufferBarriers);
 		// 11.3-1d IZB 创建 sandwich（图外 compute，录在 deferred light pass 头部；
 		// 门关 = izbShadow 恒空，本调用零命令，判据全在方法体内）
 		izbLightPassPre(cmd, pass, list);

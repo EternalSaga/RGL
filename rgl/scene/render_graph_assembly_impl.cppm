@@ -238,6 +238,72 @@ std::expected<std::vector<RgExternalMemoryBarrier>, RgRefusal> planAccelerationS
 	return barriers;
 }
 
+/** @return desc 里第一个以 `storageRead` 读某 buffer 的 pass；没有读者 = nullptr。 */
+const RgPassDesc* firstStorageReadPass(const RgGraphDesc& desc, const std::string& bufferName) {
+	for (const RgPassDesc& pass : desc.passes)
+		for (const RgPassAttachment& in : pass.inputs)
+			if (in.attachment == bufferName && in.usage == RgUsage::storageRead)
+				return &pass;
+	return nullptr;
+}
+
+/**
+ * DI 灯 buffer 的 **copy→shader read** 屏障派生（P3b-BUF 第一刀；纯函数，不发命令、不碰设备）。
+ *
+ * 这条边的生产者 = 帧首 `Resources::recordDiLightCopy` 的 `vkCmdCopyBuffer`（图外、pass 循环
+ * 之前），消费者 = 图内第一个 `storageRead` 读 `di_light_buffer` 的 pass。锚点只有图知道
+ *（pass 是特性装饰器插的），所以发射权从模块切给图/执行器。
+ *
+ * 🔴 **pre barrier 不搬**：上一帧 DI 读者 → 本帧 copy 的那条跨越帧边界，图看不到上一帧的
+ * 读者，仍由模块在 copy 前发。本函数只负责 copy 之后的写→读。
+ *
+ * 掩码**不在这里重抄**：直接取 `OffGraphSync::syncUsageMasks` 的 `transferWrite` 与
+ * `graphicsRead` / `computeRead` 两档（与模块被切走前那条 post barrier 逐位相同；本模块在
+ * rlscene，向下 import rlgfx 合法）。
+ *
+ * 门关（`rtgi.di` 不生效）= 零条；灯 buffer 附件不在图里 = 零条（自定义图没这条边）。
+ * 附件在而没有任何 `storageRead` 读者 = 拒绝：灯表拷进去却没人读，屏障无处可挂，
+ * 静默跳过只会留下一个偶发数据竞争。
+ *
+ * @param desc 终图声明（featureCompile 之后、compileRenderGraph 之前）
+ * @param activeFeatures 本次解析的生效特性 id
+ * @return 交给 compileRenderGraph 的外部 buffer 屏障（门关 = 空）；失败 = 结构化拒绝
+ */
+std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal> planDiLightBufferBarrier(
+	const RgGraphDesc& desc, std::span<const std::string> activeFeatures) {
+	const bool diActive = std::ranges::any_of(activeFeatures,
+		[](const std::string& id) { return id == "rtgi.di"; });
+	if (!diActive)
+		return std::vector<RgExternalBufferBarrier>{};
+	const std::string bufferName{kDiLightBufferResourceName};
+	const bool attached = std::ranges::any_of(desc.attachments,
+		[&](const RgAttachmentDesc& a) { return a.name == bufferName; });
+	if (!attached)
+		return std::vector<RgExternalBufferBarrier>{};
+	const RgPassDesc* reader = firstStorageReadPass(desc, bufferName);
+	if (reader == nullptr)
+		return std::unexpected(RgRefusal{.code = RgRefusalCode::missingRole,
+			.feature = "rtgi.di", .anchor = bufferName,
+			.message = fmt::format("DI 灯 buffer '{}' 已进图，但没有任何 pass 以 storageRead 读它"
+				"（copy→shader read 的屏障没有锚点可挂；给 DI pass 补读边，或把附件摘掉）",
+				bufferName)});
+	const RgSyncMasks copyWrite = syncUsageMasks(RgSyncUsage::transferWrite);
+	const RgSyncMasks gfxRead = syncUsageMasks(RgSyncUsage::graphicsRead);
+	const RgSyncMasks csRead = syncUsageMasks(RgSyncUsage::computeRead);
+	return std::vector<RgExternalBufferBarrier>{RgExternalBufferBarrier{
+		.beforePass = reader->name,
+		.plan = RgBufferBarrierPlan{
+			.buffer = bufferName,
+			.srcStage = copyWrite.stage,
+			.srcAccess = copyWrite.access,
+			.dstStage = gfxRead.stage | csRead.stage,
+			.dstAccess = gfxRead.access | csRead.access,
+			.reason = fmt::format(
+				"DI lights copy→shader read: '{}/transferWrite' → 首个 storageRead 读者 '{}'",
+				bufferName, reader->name),
+		}}};
+}
+
 /** highlight 装饰失败的完整启动文案已随旧配方退场（T9b）：highlight 现在由 compileFeatures
  *  落图，拒绝走特性层 `RgRefusal`（main:graph 把它翻成启动文案）。 */
 
@@ -301,10 +367,16 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 		featureCompile.resolution.activeFeatures);
 	if (!externalMemoryBarriers)
 		return std::unexpected(std::move(externalMemoryBarriers.error()));
+	// P3b-BUF 第一刀：DI 灯 buffer 的 copy→shader read 屏障（锚点 = 首个 storageRead 读者）。
+	// 与上面同一条时机（编译图之前派生、随图编译进 pass 计划）；门关 = 零条。
+	auto externalBufferBarriers = planDiLightBufferBarrier(desc,
+		featureCompile.resolution.activeFeatures);
+	if (!externalBufferBarriers)
+		return std::unexpected(std::move(externalBufferBarriers.error()));
 
 	const GraphFlags flags = flagsFromApplied(featureCompile.applied);
 	auto compiledGraph = compileRenderGraph(desc, featureCompile.externalConsumers,
-		*externalMemoryBarriers);
+		*externalMemoryBarriers, *externalBufferBarriers);
 	if (!compiledGraph)
 		return std::unexpected(compileRefused(compiledGraph.error()));
 

@@ -669,13 +669,15 @@ std::expected<void, Error> compileOnePass(uint32_t passIdx, const RgGraphDesc& d
 /** compileRenderGraph 定义（接口注释见 render_graph.cppm）：五步 = ①registerAttachments ②逐 pass 编译（含 S2c 外部消费者注入）③④⑤历史完整性 / 帧末 present。 */
 std::expected<CompiledRenderGraph, Error> compileRenderGraph(
 	const RgGraphDesc& desc, std::span<const RgExternalConsumer> externalConsumers,
-	std::span<const RgExternalMemoryBarrier> externalMemoryBarriers) {
+	std::span<const RgExternalMemoryBarrier> externalMemoryBarriers,
+	std::span<const RgExternalBufferBarrier> externalBufferBarriers) {
 	CompileCtx ctx;
 	if (auto r = registerAttachments(desc, ctx); !r)
 		return std::unexpected(std::move(r).error());
 
-	// S2c / P3b：两族外部声明各整体校验一次（锚点唯一命中），再按同序归到锚点 pass 下标。
-	auto anchors = resolveExternalAnchors(desc, externalConsumers, externalMemoryBarriers);
+	// S2c / P3b / P3b-BUF：三族外部声明各整体校验一次（锚点唯一命中），再按同序归到锚点 pass 下标。
+	auto anchors = resolveExternalAnchors(desc, externalConsumers, externalMemoryBarriers,
+		externalBufferBarriers);
 	if (!anchors)
 		return std::unexpected(std::move(anchors).error());
 
@@ -683,8 +685,9 @@ std::expected<CompiledRenderGraph, Error> compileRenderGraph(
 		if (auto r = compileOnePass(passIdx, desc, externalConsumers, anchors->consumers, ctx); !r)
 			return std::unexpected(std::move(r).error());
 
-	// P3b：内存屏障不参与布局链，pass 计划齐了再按锚点落盘（理由见 :external 的 helper 注释）。
+	// P3b / P3b-BUF：内存/ buffer 屏障不参与布局链，pass 计划齐了再按锚点落盘（理由见 :external 的 helper 注释）。
 	injectExternalMemoryBarriers(ctx.graph, externalMemoryBarriers, anchors->memoryBarriers);
+	injectExternalBufferBarriers(ctx.graph, externalBufferBarriers, anchors->bufferBarriers);
 
 	if (auto r = checkHistoryAttachmentsWritten(ctx); !r)
 		return std::unexpected(std::move(r).error());

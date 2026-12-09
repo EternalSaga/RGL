@@ -451,8 +451,10 @@ export class Resources {
 		std::span<const GpuLight> lights, uint32_t count, RGL::VmaBuffer& staging);
 
 	/**
-	 * 帧内把 staging 拷进 DI 灯 device buffer（前 barrier + `vkCmdCopyBuffer` + 后 barrier）。
+	 * 帧内把 staging 拷进 DI 灯 device buffer（前 barrier + `vkCmdCopyBuffer`）。
 	 * 调用点 = `recordFixedDataPath`（pass 循环之前）；gate 关 / 槽未领取 = 返回 false、零命令。
+	 * 🔴 copy 之后的写→读 barrier **不在这里**：P3b-BUF 起由图的 `RgPassPlan::bufferBarriers`
+	 * 在首个 storageRead 读者前发射（图才知道那个 pass 是哪一个）。本条只留跨帧的 pre。
 	 * @param cmd 主命令缓冲（录制期）
 	 * @param staging 本帧槽 staging（`updateDiLightBuffer` 刚写过的那一份）
 	 * @return true = 真发了命令（profiler 计数用）
@@ -463,6 +465,12 @@ export class Resources {
 	[[nodiscard]] uint32_t diLightSlot() const { return diLightSlotValue; }
 	/** @return DI 灯 buffer 字节数（门关 = 0）。staging 分配 / 拷贝区间同源。 */
 	[[nodiscard]] vk::DeviceSize diLightBytes() const { return diLightBufferBytes; }
+	/**
+	 * @return DI 灯 device buffer 的**当前**句柄；门关 / 未分配 = 空句柄（`VkBuffer{}`）。
+	 * 消费者 = 装配层：分配成功后把它注册进 render_graph 的 buffer 句柄表（P3b-BUF：
+	 * 图计划只存名字，执行器帧内按名解析）。句柄所有权仍在 Resources。
+	 */
+	[[nodiscard]] VkBuffer diLightBufferHandle() const;
 
 	// ── D 批（债-35 ②）上一帧动画历史 buffer（门 velocity.object_motion；定义在分区
 	//    vk_resources:velocity_history，同 di_lights 形态）──

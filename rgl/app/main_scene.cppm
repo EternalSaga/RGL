@@ -799,8 +799,14 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 门关 = **根本不调** ⟹ 零分配/零槽/零 descriptor 写（构造性保证）。shader 消费者 =
 	// deferred `light` pass 的 binding 57（`rtgi.di_out`，点光源直出）；每帧写入在
 	// Renderer::writeSceneStaging。
-	if (diMode.di)
+	if (diMode.di) {
 		orThrow(resources.ensureDiLightSlot(), "rtgi.di 灯 buffer 槽分配失败");
+		// P3b-BUF：图只在计划里存 buffer 名字（`RgBufferBarrierPlan::buffer`），执行器到
+		// 录制期才按名解析句柄 ⟹ 这里注册即可（后端装配期，早于任何 drawFrame）。句柄归
+		// Resources；同名覆盖语义让运行期重建后重注册成为正常路径。门关 = 本行不进，
+		// 也不会有任何计划引用这个名字。
+		registerBufferHandle(kDiLightBufferResourceName, resources.diLightBufferHandle());
+	}
 	// D 批（债-35 ②）：上一帧历史 buffer，门 velocity.object_motion（默认 false = 出厂逐位不变）。
 	// 门开才领槽/分配（393344B + 两枚描述符），门关 = 本行不进 ⟹ 零分配零槽零命令。
 	// 判据源 = 装配前 wireStartupContexts 已 emplace 的 SceneAnimation（与 animationSystem 同一枚位）。

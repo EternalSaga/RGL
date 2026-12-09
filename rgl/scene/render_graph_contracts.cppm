@@ -875,7 +875,8 @@ export inline constexpr std::string_view kRtgiDiFinalPassName = "rtgi_di_final";
 /**
  * DI 独立灯 buffer 的**图资源名**（P3a2c1）——`RgAttachmentKind::buffer` + `resident` 的第一个
  * 生产客户。资源本体 = `Resources::diLightBuffer`（`vk_resources:di_lights` 分配、每帧
- * `vkCmdCopyBuffer` 写），barrier 仍由模块发；图只声明/校验。
+ * `vkCmdCopyBuffer` 写）：copy 前那条跨帧 pre barrier 仍由模块发；copy 后到首个图内
+ * `storageRead` 读者的 barrier 已归图/执行器（P3b-BUF，`RgPassPlan::bufferBarriers`）。
  *
  * 🔴 它与 `providesAttachmentPrefixes = {"rtgi_di_"}` **不匹配** ⟹ `rtgi.di` 的目录条目必须在
  * `providesAttachments` 里逐名申报它（`verifyProvides` 的 providesMismatch 拒绝面）。

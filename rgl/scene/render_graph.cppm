@@ -149,6 +149,25 @@ export bool isBufferAttachmentRegistered(std::string_view name);
 export std::optional<vk::DeviceSize> bufferAttachmentBytes(std::string_view name);
 
 /**
+ * 登记一枚 buffer 的**当前**设备句柄（P3b-BUF；数据面在 `render_graph:buffers` 分区）。
+ *
+ * 与 `registerBufferAttachment` 的分工：那张表回答「这个名字代表多大」（图编译期的尺寸真相
+ * 源），本表回答「这个名字现在指向哪块显存」（执行器录制期物化 barrier 用）。句柄**归资源
+ * owner**，图只按名解析、从不持有；同名重复注册 = 覆盖（buffer 重建后 owner 再注册一次）。
+ * 时序：必须在**首帧录制前**注册（图计划只存名字，执行器帧内解析）；图编译本身不需要它。
+ * @param name   附件名（与 `RgAttachmentDesc::name` 同一字符串）
+ * @param handle 当前句柄（`VkBuffer{}` = 空句柄；执行器物化时会明确报错）
+ */
+export void registerBufferHandle(std::string_view name, VkBuffer handle);
+
+/**
+ * 按名解析 buffer 的当前句柄（执行器物化 buffer 屏障时调用）。
+ * @param name 附件名
+ * @return 当前句柄；未登记 = nullopt
+ */
+export std::optional<VkBuffer> bufferHandle(std::string_view name);
+
+/**
  * 🔴 **写上界对账**（§7 判据 5 的落点）：模块申报"我最多往这个 buffer 里写这么多字节"，
  * 注册登记的字节数必须 ≥ 它。
  *
@@ -559,6 +578,16 @@ export vk::ImageMemoryBarrier2 materializeBarrier(const RgBarrierPlan& plan, VkI
 	vk::ImageLayout oldLayout);
 
 /**
+ * 物化：buffer 屏障的语义计划 + 按名解析出的句柄 → BufferMemoryBarrier2
+ *（句柄从 `registerBufferHandle` 的注册表取；未登记 / 空句柄 = Error，不静默跳过）。
+ * offset/size 恒 0 / VK_WHOLE_SIZE（计划不带区间，整资源屏障）。
+ * @param plan 编译产出的 buffer 屏障计划
+ * @return 填好的 vk::BufferMemoryBarrier2（queue family 均 IGNORED）；失败带定位 Error
+ */
+export std::expected<vk::BufferMemoryBarrier2, Error> materializeBufferBarrier(
+	const RgBufferBarrierPlan& plan);
+
+/**
  * 校验 + 布局链推导 + barrier 计划生成（RgGraphDesc → CompiledRenderGraph）。
  * 失败返回带定位信息的 RenderGraphInvalid Error（名字引用、同 pass 读写冲突、
  * 读先于写、后续使用的写丢 store、swapchain 永不写等，见 impl）。
@@ -571,14 +600,22 @@ export vk::ImageMemoryBarrier2 materializeBarrier(const RgBarrierPlan& plan, VkI
  * 一个 `beforePass` 锚点上，编译器把 plan 追加进该 pass 的 `RgPassPlan::memoryBarriers`
  * （执行器在图像 barrier 之后、pass 工作之前发）。`beforePass` 必须**恰好命中一个** pass。
  * 与上一条同款默认参数：既有调用点零改动。
+ *
+ * `externalBufferBarriers` = P3b-BUF 的**图外 buffer 屏障声明**：每条把一条带资源名的
+ * buffer 屏障挂到一个 `beforePass` 锚点上，编译器把 plan 追加进该 pass 的
+ * `RgPassPlan::bufferBarriers`（执行器在 image / memory barrier 之后物化发射，句柄按名
+ * 向 `registerBufferHandle` 的注册表解析）。锚点规则与内存屏障**同一条**（恰好命中一个
+ * pass），buffer 名不得为空。默认空 = 既有调用点逐位不变。
  * @param desc 渲染意图声明
  * @param externalConsumers 图外消费者边界声明（可空）
  * @param externalMemoryBarriers 图外内存屏障声明（可空）
+ * @param externalBufferBarriers 图外 buffer 屏障声明（可空）
  * @return 编译产物；校验失败返回 Error
  */
 export [[nodiscard]] std::expected<CompiledRenderGraph, Error> compileRenderGraph(
 	const RgGraphDesc& desc, std::span<const RgExternalConsumer> externalConsumers = {},
-	std::span<const RgExternalMemoryBarrier> externalMemoryBarriers = {});
+	std::span<const RgExternalMemoryBarrier> externalMemoryBarriers = {},
+	std::span<const RgExternalBufferBarrier> externalBufferBarriers = {});
 
 /** 缺省图 = forward HDR 链（defaultRenderGraph / defaultRenderGraphDesc）已删
  *  （2026-10-18 图变体收敛刀②.2，`git:docs/archive/图变体收敛_plan.md` §5：选路只剩「文件有

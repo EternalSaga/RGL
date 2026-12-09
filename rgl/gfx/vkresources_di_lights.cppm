@@ -64,6 +64,11 @@ vk::DeviceSize diLightBufferBytes() {
 	return kDiLightBytes;
 }
 
+/** `diLightBufferHandle` 定义（声明与语义见 `rgl/gfx/vkresources.cppm`）：空句柄 = 门关 / 未分配。 */
+VkBuffer Resources::diLightBufferHandle() const {
+	return diLightBuffer ? diLightBuffer->buffer : VkBuffer{};
+}
+
 std::expected<uint32_t, Error> Resources::ensureDiLightSlot() {
 	if (diLightSlotValue != kNoDiLightSlot)
 		return diLightSlotValue;
@@ -159,6 +164,8 @@ bool Resources::recordDiLightCopy(vk::raii::CommandBuffer& cmd, const RGL::VmaBu
 		return false;
 	// 前 barrier：上一帧 DI 消费（shader 读）与本帧 copy 之间。跨提交的读也在 first scope
 	// 内（同队列更早提交），与 recordFixedDataPath 里 scene data 那条同一条论证。
+	// 🔴 P3b-BUF 起**后 barrier 已归图**（copy→首个 storageRead 读者的 buffer 屏障由
+	// `RgPassPlan::bufferBarriers` 发射）；本条 pre 仍归模块：它跨帧，图看不到上一帧读者。
 	vk::BufferMemoryBarrier2 pre{};
 	pre.srcStageMask = vk::PipelineStageFlagBits2::eAllGraphics
 		| vk::PipelineStageFlagBits2::eComputeShader
@@ -178,21 +185,6 @@ bool Resources::recordDiLightCopy(vk::raii::CommandBuffer& cmd, const RGL::VmaBu
 
 	VkBufferCopy region{0, 0, kDiLightBytes};
 	::vkCmdCopyBuffer(*cmd, staging.buffer, diLightBuffer->buffer, 1, &region);
-
-	vk::BufferMemoryBarrier2 post{};
-	post.srcStageMask = vk::PipelineStageFlagBits2::eTransfer;
-	post.srcAccessMask = vk::AccessFlagBits2::eTransferWrite;
-	post.dstStageMask = vk::PipelineStageFlagBits2::eAllGraphics
-		| vk::PipelineStageFlagBits2::eComputeShader;
-	post.dstAccessMask = vk::AccessFlagBits2::eShaderRead;
-	post.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	post.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	post.buffer = diLightBuffer->buffer;
-	post.offset = 0;
-	post.size = kDiLightBytes;
-	vk::DependencyInfo postDep{};
-	postDep.setBufferMemoryBarriers(post);
-	cmd.pipelineBarrier2(postDep);
 	return true;
 }
 

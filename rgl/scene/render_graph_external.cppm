@@ -226,8 +226,39 @@ export std::expected<std::vector<uint32_t>, Error> validateExternalConsumers(
 }
 
 /**
- * 一次校验全部外部内存屏障声明并解析锚点：`beforePass` 必须**恰好命中一个** pass
- * （0 个或多个都是编译期错误，与 `resolveExternalAnchor` 同一条锚点口径）。
+ * 单条 `beforePass` 锚点解析：名字必须**恰好命中一个** pass（0 个或多个都是编译期错误，
+ * 不静默挑一个，与 `resolveExternalAnchor` 的 `(kind,state)` 口径一致）。
+ *
+ * 内存屏障与 buffer 屏障共用本函数（P3b-BUF 起）：「锚点唯一」只有一条判据，两族各写一份
+ * 迟早漂出「一族允许多命中」的形态。`what` / `reason` 只进错误消息做归因。
+ * @param desc 渲染意图声明
+ * @param beforePass 锚点 pass 名
+ * @param what 声明种类（报错用，如 "external memory barrier"）
+ * @param reason 归因名（plan.reason；报错用）
+ * @return 命中的 pass 下标；失败带定位 Error
+ */
+std::expected<uint32_t, Error> resolveBeforePassAnchor(const RgGraphDesc& desc,
+	std::string_view beforePass, std::string_view what, std::string_view reason) {
+	if (beforePass.empty())
+		return std::unexpected(rgExternalError(fmt::format(
+			"render_graph: {} has empty beforePass (reason '{}')", what, reason)));
+	uint32_t hits = 0;
+	uint32_t anchorIdx = 0;
+	for (uint32_t i = 0; i < desc.passes.size(); ++i) {
+		if (desc.passes[i].name == beforePass) {
+			anchorIdx = i;
+			++hits;
+		}
+	}
+	if (hits != 1)
+		return std::unexpected(rgExternalError(fmt::format(
+			"render_graph: {} (reason '{}') anchor pass '{}' matched {} passes "
+			"(need exactly one)", what, reason, beforePass, hits)));
+	return anchorIdx;
+}
+
+/**
+ * 一次校验全部外部内存屏障声明并解析锚点。
  *
  * 与图像消费者不同，这里没有附件/布局要解析：屏障是纯掩码计划，执行器只读它发射。
  * @param desc 渲染意图声明
@@ -239,47 +270,65 @@ export std::expected<std::vector<uint32_t>, Error> validateExternalMemoryBarrier
 	std::vector<uint32_t> anchors;
 	anchors.reserve(barriers.size());
 	for (const auto& barrier : barriers) {
-		if (barrier.beforePass.empty())
-			return std::unexpected(rgExternalError(fmt::format(
-				"render_graph: external memory barrier has empty beforePass (reason '{}')",
-				barrier.plan.reason)));
-		uint32_t hits = 0;
-		uint32_t anchorIdx = 0;
-		for (uint32_t i = 0; i < desc.passes.size(); ++i) {
-			if (desc.passes[i].name == barrier.beforePass) {
-				anchorIdx = i;
-				++hits;
-			}
-		}
-		if (hits != 1)
-			return std::unexpected(rgExternalError(fmt::format(
-				"render_graph: external memory barrier (reason '{}') anchor pass '{}' matched "
-				"{} passes (need exactly one)", barrier.plan.reason, barrier.beforePass, hits)));
-		anchors.push_back(anchorIdx);
+		auto anchor = resolveBeforePassAnchor(desc, barrier.beforePass,
+			"external memory barrier", barrier.plan.reason);
+		if (!anchor)
+			return std::unexpected(std::move(anchor).error());
+		anchors.push_back(*anchor);
 	}
 	return anchors;
 }
 
-/** 两族外部声明的锚点表（与各自声明同序）：consumers = 图像消费者，memoryBarriers = 内存屏障。 */
+/**
+ * 一次校验全部外部 buffer 屏障声明并解析锚点（锚点判据 = 上一条同一个
+ * `resolveBeforePassAnchor`；额外只查 buffer 名非空）。
+ * @param desc 渲染意图声明
+ * @param barriers 外部 buffer 屏障声明
+ * @return 与声明同序的锚点 pass 下标；失败带定位 Error
+ */
+export std::expected<std::vector<uint32_t>, Error> validateExternalBufferBarriers(
+	const RgGraphDesc& desc, std::span<const RgExternalBufferBarrier> barriers) {
+	std::vector<uint32_t> anchors;
+	anchors.reserve(barriers.size());
+	for (const auto& barrier : barriers) {
+		if (barrier.plan.buffer.empty())
+			return std::unexpected(rgExternalError(fmt::format(
+				"render_graph: external buffer barrier has empty buffer name (beforePass "
+				"'{}', reason '{}')", barrier.beforePass, barrier.plan.reason)));
+		auto anchor = resolveBeforePassAnchor(desc, barrier.beforePass,
+			"external buffer barrier", barrier.plan.reason);
+		if (!anchor)
+			return std::unexpected(std::move(anchor).error());
+		anchors.push_back(*anchor);
+	}
+	return anchors;
+}
+
+/** 三族外部声明的锚点表（与各自声明同序）：consumers = 图像消费者，memoryBarriers =
+ *  内存屏障，bufferBarriers = buffer 屏障。 */
 export struct RgExternalAnchorTables {
 	std::vector<uint32_t> consumers;
 	std::vector<uint32_t> memoryBarriers;
+	std::vector<uint32_t> bufferBarriers;
 };
 
 /**
- * 一次校验两族外部声明并解析锚点（S2c 图像消费者 / P3b 内存屏障）。
+ * 一次校验三族外部声明并解析锚点（S2c 图像消费者 / P3b 内存屏障 / P3b-BUF buffer 屏障）。
  *
- * 两族共用同一条锚点口径（恰好命中一个 pass），但载体不同：前者按 `(anchorKind, anchorState)`
- * 命中，后者按 `beforePass` 名字命中。收在一个函数里的理由 = `compileRenderGraph` 的认知
- * 复杂度红线（逐族展开 = 两层 `if` 嵌套各一次）；语义一条没挪。
+ * 三族共用同一条锚点口径（恰好命中一个 pass），但载体不同：图像消费者按
+ * `(anchorKind, anchorState)` 命中，后两族按 `beforePass` 名字命中（同一个
+ * `resolveBeforePassAnchor`）。收在一个函数里的理由 = `compileRenderGraph` 的认知复杂度
+ * 红线（逐族展开 = 一层 `if` 嵌套各一次）；语义一条没挪。
  * @param desc 渲染意图声明
  * @param consumers 外部图像消费者声明
  * @param memoryBarriers 外部内存屏障声明
+ * @param bufferBarriers 外部 buffer 屏障声明
  * @return 同序锚点表；失败带定位 Error
  */
 export std::expected<RgExternalAnchorTables, Error> resolveExternalAnchors(
 	const RgGraphDesc& desc, std::span<const RgExternalConsumer> consumers,
-	std::span<const RgExternalMemoryBarrier> memoryBarriers) {
+	std::span<const RgExternalMemoryBarrier> memoryBarriers,
+	std::span<const RgExternalBufferBarrier> bufferBarriers) {
 	RgExternalAnchorTables anchors;
 	if (!consumers.empty()) {
 		auto resolved = validateExternalConsumers(desc, consumers);
@@ -292,6 +341,12 @@ export std::expected<RgExternalAnchorTables, Error> resolveExternalAnchors(
 		if (!resolved)
 			return std::unexpected(std::move(resolved).error());
 		anchors.memoryBarriers = std::move(*resolved);
+	}
+	if (!bufferBarriers.empty()) {
+		auto resolved = validateExternalBufferBarriers(desc, bufferBarriers);
+		if (!resolved)
+			return std::unexpected(std::move(resolved).error());
+		anchors.bufferBarriers = std::move(*resolved);
 	}
 	return anchors;
 }
@@ -311,6 +366,22 @@ export void injectExternalMemoryBarriers(CompiledRenderGraph& graph,
 	std::span<const RgExternalMemoryBarrier> barriers, std::span<const uint32_t> anchors) {
 	for (size_t i = 0; i < barriers.size(); ++i)
 		graph.passes[anchors[i]].memoryBarriers.push_back(barriers[i].plan);
+}
+
+/**
+ * 图外 buffer 屏障落盘：锚点已在编译前解析成 pass 下标（`validateExternalBufferBarriers`），
+ * 这里按同序把 plan 追加进对应 pass 的 `bufferBarriers`。
+ *
+ * 与 `injectExternalMemoryBarriers` 同一条落盘时机（pass 循环之后）与同一条理由：buffer
+ * 屏障不参与布局链 / 游标，编译产物与 `desc.passes` 1:1 保序 ⟹ 注入不需要 pass 级上下文。
+ * @param graph 编译产物（passes 已填满）
+ * @param barriers 外部 buffer 屏障声明
+ * @param anchors 与 barriers 同序的锚点 pass 下标
+ */
+export void injectExternalBufferBarriers(CompiledRenderGraph& graph,
+	std::span<const RgExternalBufferBarrier> barriers, std::span<const uint32_t> anchors) {
+	for (size_t i = 0; i < barriers.size(); ++i)
+		graph.passes[anchors[i]].bufferBarriers.push_back(barriers[i].plan);
 }
 
 }  // namespace RGL

@@ -61,6 +61,8 @@ module;
  */
 #include <doctest/doctest.h>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <vulkan/vulkan.h>   // VK_WHOLE_SIZE / VK_QUEUE_FAMILY_IGNORED 等宏（rlvk 不含宏）
+#include <cstdint>
 #include <fstream>
 #include <filesystem>
 #include <string>
@@ -110,6 +112,12 @@ class TempLua {
 std::string registerBuf(std::string_view name, vk::DeviceSize bytes) {
 	registerBufferAttachment(name, [bytes] { return bytes; });
 	return std::string(name);
+}
+
+/** 假句柄（不解引用；只用于按位比较）。`reinterpret_cast` 对 VkBuffer 的指针 / 整数两种
+ *  定义都成立，所以测试不假设 64 位指针形态。 */
+VkBuffer fakeHandle(uintptr_t bits) {
+	return reinterpret_cast<VkBuffer>(bits);
 }
 
 /** 一条 storageWrite + 一条 colorWrite 的最小合法图（drawMesh 必须至少有一个渲染写附件）。 */
@@ -170,6 +178,67 @@ TEST_CASE("buffer 注册表：登记过的名字查得到、没登记的查不�
 	// 编出来的字节数走进对账 —— 对账变成拿 0 比大小，恒红或恒绿取决于方向。
 	CHECK_FALSE(isBufferAttachmentRegistered("rtmpNeverRegistered"));
 	CHECK_FALSE(bufferAttachmentBytes("rtmpNeverRegistered").has_value());
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 组 0b：buffer **句柄**注册表（P3b-BUF）——名字 → 当前 VkBuffer，同名覆盖
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("buffer 句柄注册表：登记可查、同名覆盖、未登记 = nullopt") {
+	const auto name = "rtmpHandleBasic";
+	// 反向：没登记 = nullopt（不兜空句柄：执行器要能区分"从没注册"与"注册了但资源没建"）
+	CHECK_FALSE(bufferHandle(name).has_value());
+	const auto h1 = fakeHandle(0x1001);
+	registerBufferHandle(name, h1);
+	REQUIRE(bufferHandle(name).has_value());
+	CHECK(*bufferHandle(name) == h1);
+	// 同名重复注册 = 覆盖（buffer 重建的正常路径，不是冲突）
+	const auto h2 = fakeHandle(0x2002);
+	registerBufferHandle(name, h2);
+	REQUIRE(bufferHandle(name).has_value());
+	CHECK(*bufferHandle(name) == h2);
+	CHECK(*bufferHandle(name) != h1);
+}
+
+TEST_CASE("buffer 屏障物化：按名解析句柄、四掩码透传、整资源区间；未登记 / 空句柄 = Error") {
+	const auto name = "rtmpHandleBarrier";
+	const auto h = fakeHandle(0x3003);
+	registerBufferHandle(name, h);
+	const RgBufferBarrierPlan plan{
+		.buffer = name,
+		.srcStage = vk::PipelineStageFlagBits2::eTransfer,
+		.srcAccess = vk::AccessFlagBits2::eTransferWrite,
+		.dstStage = vk::PipelineStageFlagBits2::eAllGraphics,
+		.dstAccess = vk::AccessFlagBits2::eShaderRead,
+		.reason = "test: handle materialize",
+	};
+	const auto barrier = materializeBufferBarrier(plan);
+	REQUIRE_MESSAGE(barrier.has_value(), barrier.error().message.c_str());
+	CHECK(barrier->buffer == h);
+	CHECK(barrier->srcStageMask == plan.srcStage);
+	CHECK(barrier->srcAccessMask == plan.srcAccess);
+	CHECK(barrier->dstStageMask == plan.dstStage);
+	CHECK(barrier->dstAccessMask == plan.dstAccess);
+	CHECK(barrier->srcQueueFamilyIndex == VK_QUEUE_FAMILY_IGNORED);
+	CHECK(barrier->dstQueueFamilyIndex == VK_QUEUE_FAMILY_IGNORED);
+	CHECK(barrier->offset == 0u);
+	CHECK(barrier->size == VK_WHOLE_SIZE);
+
+	// 未登记：明确 Error 并点名 buffer（不静默跳过 = 不留偶发竞争）
+	const auto unreg = materializeBufferBarrier(
+		RgBufferBarrierPlan{.buffer = "rtmpHandleNever", .reason = "test: unregistered"});
+	REQUIRE_FALSE(unreg.has_value());
+	CHECK(unreg.error().code == ErrorCode::RenderGraphInvalid);
+	CHECK(unreg.error().message.find("rtmpHandleNever") != std::string::npos);
+
+	// 登记了空句柄：另一种 Error（资源没建就注册），不是发一条无句柄屏障
+	const auto emptyName = "rtmpHandleEmpty";
+	registerBufferHandle(emptyName, VkBuffer{});
+	const auto empty = materializeBufferBarrier(
+		RgBufferBarrierPlan{.buffer = emptyName, .reason = "test: empty handle"});
+	REQUIRE_FALSE(empty.has_value());
+	CHECK(empty.error().code == ErrorCode::RenderGraphInvalid);
+	CHECK(empty.error().message.find(emptyName) != std::string::npos);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -1,4 +1,5 @@
 module;
+#include <vulkan/vulkan.h>  // VK_WHOLE_SIZE / VK_QUEUE_FAMILY_IGNORED（宏不随模块导出；VkBuffer 本身经 rlvk 可见）
 #include <fmt/format.h>
 module render_graph:buffers;
 
@@ -57,6 +58,27 @@ AccelerationStructureRegistry& asRegistry() {
 	return instance;
 }
 
+/**
+ * 句柄注册表：附件名 → **当前**设备句柄（P3b-BUF）。
+ *
+ * 与上面的字节表**分开两张**（不是同一个 map 的第二个字段），因为回答的是两个问题：
+ *  - 字节表：「这个名字代表多大」——来源是模块的规格公式，启动期一次写定，图编译用它校验；
+ *  - 句柄表：「这个名字现在指向哪块显存」——来源是资源 owner 的实际分配，buffer 重建时
+ *    会被同名覆盖（语义 = 覆盖，不是冲突），执行器到录制期才用它物化 barrier。
+ * 合成一张表会让「注册了字节」看起来等于「已经有句柄」（反之亦然），而两件事的时序不同：
+ * 图编译只需要字节，句柄可以晚到（只要在首帧录制前）。句柄**归 owner**，图只按名解析，
+ * 从不持有、从不创建、从不销毁它。
+ */
+struct BufferHandleRegistry {
+	std::map<std::string, VkBuffer> handles;
+};
+
+/** 进程级单例（同字节表：启动期/帧安全点写、录制期读，不并发 ⟹ 不加锁）。 */
+BufferHandleRegistry& handleRegistry() {
+	static BufferHandleRegistry instance;
+	return instance;
+}
+
 }  // namespace
 
 /**
@@ -89,6 +111,31 @@ std::optional<vk::DeviceSize> bufferAttachmentBytes(std::string_view name) {
 	if (it == entries.end())
 		return std::nullopt;
 	return (it->second)();
+}
+
+/**
+ * 登记一枚 buffer 的**当前**设备句柄（句柄归资源 owner；图只按名解析）。
+ * 同名重复注册 = 覆盖：buffer 重建（resize / 重分配）后 owner 再调一次即可，
+ * 不需要先注销，也不存在"旧句柄还在表里"的第二份真相。
+ * @param name   附件名（与 `registerBufferAttachment` 同一个字符串）
+ * @param handle 当前句柄（空句柄也允许登记，但执行器物化时会明确报错而不是发一条无句柄屏障）
+ */
+void registerBufferHandle(std::string_view name, VkBuffer handle) {
+	handleRegistry().handles[std::string(name)] = handle;
+}
+
+/**
+ * 按名解析 buffer 的当前句柄。
+ * @param name 附件名
+ * @return 当前句柄；未登记 = nullopt（**不兜空句柄**：调用方要能区分"从没注册"与
+ *         "注册了但资源还没建"，两者报错文案不同）
+ */
+std::optional<VkBuffer> bufferHandle(std::string_view name) {
+	const auto& handles = handleRegistry().handles;
+	const auto it = handles.find(std::string(name));
+	if (it == handles.end())
+		return std::nullopt;
+	return it->second;
 }
 
 /**
@@ -133,6 +180,43 @@ std::expected<void, Error> checkBufferWriteBound(std::string_view name, vk::Devi
 		                               "只在画面上留下解释不了的垃圾。要么容量算漏了，要么写上界申报错"
 		                               "了（对账方向是单向：注册 ≥ 写上界，注册偏大不判红）",
 		                               name, writeBound, *bytes, writeBound - *bytes)});
+}
+
+/**
+ * 物化一条 buffer 屏障：名字 → 当前句柄（`bufferHandle`）→ `vk::BufferMemoryBarrier2`。
+ *
+ * 🔴 未登记 / 登记了空句柄 = **Error，不静默跳过**：跳过等于这条屏障从未存在，而图计划里
+ * 明明有它（编译期已按锚点校验过）⟹ 只会剩一个偶发的数据竞争，不崩不报。两种原因分开报，
+ * 因为修复位置不同（忘了注册 vs 资源还没建就注册了）。
+ *
+ * offset/size = 0 / `VK_WHOLE_SIZE`：计划不带区间，屏障覆盖整枚资源；尺寸真相源仍是字节注册表
+ * （`registerBufferAttachment`），不在这里抄第二份。
+ * @param plan buffer 屏障的语义计划
+ * @return 填好的屏障（queue family 均 IGNORED）；失败带定位 Error
+ */
+std::expected<vk::BufferMemoryBarrier2, Error> materializeBufferBarrier(
+	const RgBufferBarrierPlan& plan) {
+	const auto handle = bufferHandle(plan.buffer);
+	if (!handle)
+		return std::unexpected(Error{ErrorCode::RenderGraphInvalid, fmt::format(
+			"buffer barrier: '{}' 没有登记过句柄（reason '{}'）——执行器按名解析不到 buffer；"
+			"资源 owner 必须在首帧录制前调 registerBufferHandle（注册表 = "
+			"rgl/scene/render_graph_buffers.cppm）", plan.buffer, plan.reason)});
+	if (!*handle)
+		return std::unexpected(Error{ErrorCode::RenderGraphInvalid, fmt::format(
+			"buffer barrier: '{}' 登记的句柄是空的（reason '{}'）——资源还没建就注册了；"
+			"owner 应在分配成功后注册（门关路径不该产这条屏障）", plan.buffer, plan.reason)});
+	vk::BufferMemoryBarrier2 barrier{};
+	barrier.srcStageMask = plan.srcStage;
+	barrier.srcAccessMask = plan.srcAccess;
+	barrier.dstStageMask = plan.dstStage;
+	barrier.dstAccessMask = plan.dstAccess;
+	barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	barrier.buffer = *handle;
+	barrier.offset = 0;
+	barrier.size = VK_WHOLE_SIZE;
+	return barrier;
 }
 
 }  // namespace RGL
