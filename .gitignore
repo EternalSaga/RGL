@@ -396,6 +396,8 @@ FodyWeavers.xsd
 
 # local build dirs
 build_min/
+# 本机 build/ 挂 zram 时的磁盘冷备（2026-12-09，xfs/zram 方案）
+build.disk/
 
 # local assets / scratch (2026-09-09)
 Bistro_v5_2/

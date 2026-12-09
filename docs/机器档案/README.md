@@ -6,7 +6,7 @@
 | hostname | 档案 | 一句话 |
 |---|---|---|
 | `gentoo-9950x` | `gentoo-9950x.md` | 三卡：RTX 5090 + Arc Pro B50 + Raphael iGPU；显示接 iGPU；HDR 开 |
-| `strixhalo-gentoo` | `strixhalo-gentoo.md` | 单卡 Strix Halo（Radeon 8060S / RDNA3.5）；BIOS 切 32 GiB 作专属 VRAM、Linux 只见 ~31 GiB；eDP 带屏；**无 OMM**，position fetch 可用 |
+| `strixhalo-gentoo` | `strixhalo-gentoo.md` | 单卡 Strix Halo（Radeon 8060S / RDNA3.5）；显存 Auto（按需最多 32 GiB）、Linux 可见 ~61 GiB；eDP 带屏；**无 OMM**，position fetch 可用 |
 | `Robin-Nas` | `robin-nas.md` | Windows 11 原生：RTX 5060 Ti 16 GB（clang 22.1.8 + vcpkg 齐；2026-11-27 已同步 `f9a5f47f` 并构建通过，移植改动在 `windows_test` 分支）；WSL 无实机 Vulkan |
 
 ## 跑 just 前可设的环境变量
