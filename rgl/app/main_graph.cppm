@@ -27,6 +27,8 @@ import render_graph;              // renderGraphSelfCheck / CompiledRenderGraph 
 import render_graph_config;       // loadRenderGraphConfig（configs/render_graph.lua → RgGraphDesc）
 import render_graph_assembly;     // S5a：纯图组装（base + 意图 + 能力 → 图与报告）
 import render_graph_features;     // builtinFeatureCatalog / builtinIntent / RgRefusal
+import render_graph_feature_compiler;  // RgPlanProvider（W2b：外部 Lua plan）
+import lua_plan_provider;         // LuaPlanProvider（W2b：水面 plan 的生产实现）
 import vk_resources;              // diLightBufferBytes（DI 灯 buffer 的注册字节数，owner = Resources）
 import runtime_config;            // RuntimeConfig（四枚图形态开关的唯一来源）
 import shadow_config;             // shadowConfig()（装配期唯一读全局阴影配置的地方）
@@ -76,16 +78,54 @@ void registerGraphResourceNames() {
 }
 
 /**
+ * W2b：按 runtime 的 water 门装载 Lua plan provider（`rgl/data/water_plan.lua`）。
+ * 门关 = 返回空（不读脚本）；门开但装载失败 = 返回空 + error。
+ * @param runtime 运行配置（只读 water.enabled）
+ * @param error 失败消息
+ * @return provider（可能为空）
+ */
+std::shared_ptr<const RgPlanProvider> loadWaterPlanProvider(const RuntimeConfig& runtime,
+	std::string& error) {
+	error.clear();
+	if (!runtime.water.enabled)
+		return {};
+#ifdef RGL_SOURCE_ROOT
+	const std::string path = std::string{RGL_SOURCE_ROOT} + "/data/water_plan.lua";
+#else
+	const std::string path = "data/water_plan.lua";  // 打包态：CWD = build/rgl，由 RglRuntimeAssets 拷贝
+#endif
+	auto provider = std::make_shared<LuaPlanProvider>();
+	if (!provider->load("water", path, error))
+		return {};
+	return provider;
+}
+
+/**
+ * W2b：装配版本——water 门开而脚本装载失败 = 抛启动错误（不回落 C++ plan）。
+ * @param runtime 运行配置
+ * @return provider（门关时为空）
+ */
+std::shared_ptr<const RgPlanProvider> loadWaterPlanProviderOrThrow(const RuntimeConfig& runtime) {
+	std::string error;
+	auto provider = loadWaterPlanProvider(runtime, error);
+	if (runtime.water.enabled && !provider)
+		throw std::runtime_error("water.enabled=true 但 Lua plan 装载失败：" + error);
+	return provider;
+}
+
+/**
  * 启动期图组装薄包装：load config → 纯值 context → builtinIntent → assembleGraph →
  * 逐字段映射到 CompiledGraphResult。图规模日志留在这里（纯组装不认识"启动日志"）。
  * @param path   render_graph.lua 的路径（调用点给 `configPath(...)`）
  * @param runtime 已解析的 runtime 配置（四枚开关的唯一来源）
  * @param capability 设备/装配能力快照
  * @param includeMeshletCull 终图标志（早图 false / 终图 true）
+ * @param planProvider 可选外部 plan provider（W2b：Lua plan；随 context 进 seed 保活）
  * @return 编译图 + 各装饰是否落图；任何拒绝都抛与搬前同形态的 std::runtime_error
  */
 CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& runtime,
-	const RgCapability& capability, bool includeMeshletCull) {
+	const RgCapability& capability, bool includeMeshletCull,
+	std::shared_ptr<const RgPlanProvider> planProvider) {
 	auto graphConfig = loadRenderGraphConfig(path);
 	if (!graphConfig)
 		throw std::runtime_error(graphConfig.error().describe());
@@ -97,6 +137,7 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	context.runtime = runtime;
 	context.shadow = shadowConfig();
 	context.diagnosticsPicking = diagnostics().picking;
+	context.planProvider = std::move(planProvider);
 	const RgGraphState featureState =
 		builtinIntent(runtime, context.shadow, context.diagnosticsPicking);
 	auto assembled = assembleGraph(context, featureState, includeMeshletCull, {});

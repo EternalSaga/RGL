@@ -517,7 +517,8 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 		suppressMeshletCullForEarlyGraph(effectiveState);
 
 	RgFeatureCompileResult featureCompile =
-		compileFeatures(desc, context.catalog, effectiveState, context.capability, overrides);
+		compileFeatures(desc, context.catalog, effectiveState, context.capability, overrides, {},
+			context.planProvider.get());
 	logFeatureResolution(featureCompile.resolution);
 	if (featureCompile.refusal.refused())
 		return std::unexpected(featureCompile.refusal);

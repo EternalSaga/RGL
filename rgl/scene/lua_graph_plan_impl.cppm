@@ -6,6 +6,7 @@ import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;
 import lua.embed;
+import lua_script_source;  // readLuaScript（IO 从本文件拆出，控 500 行）
 
 // lua_graph_plan 的实现分区：FFI 词汇表 + 宿主上下文 + 累积 RgFeaturePlan 的 builder。
 //
@@ -185,6 +186,45 @@ struct GraphPlanBuilder {
 		return false;
 	}
 
+	/** `activeFeatures` 里有没有 name（W2b：v0 的 TAA/SSR/ao_apply 互斥门在 Lua 侧判）。 */
+	bool activeFeature(std::string_view name) const {
+		if (input == nullptr)
+			return false;
+		for (const auto& feature : input->activeFeatures)
+			if (feature == name)
+				return true;
+		return false;
+	}
+
+	/**
+	 * 把 anchor 之前最近一个 `depthWrite` 输出的 storeOp 补成 store（水面读 depth 的前置）。
+	 * 与 C++ `planWater` 的 `priorDepthWriter` + `patchStoreOp` 同形；找不到 = 不动图。
+	 * @param anchor 锚点 pass 名（通常 = tonemap）
+	 * @return true = 找到了前驱 depth 写者并追加 patch；false = 无锚点/无前驱
+	 */
+	bool patchDepthStore(std::string_view anchor) {
+		size_t anchorIdx = base->passes.size();
+		for (size_t i = 0; i < base->passes.size(); ++i)
+			if (base->passes[i].name == anchor) {
+				anchorIdx = i;
+				break;
+			}
+		if (anchorIdx == base->passes.size())
+			return false;
+		for (size_t i = anchorIdx; i-- > 0;) {
+			for (const auto& out : base->passes[i].outputs) {
+				if (out.usage != RgUsage::depthWrite)
+					continue;
+				plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
+					.targetPass = base->passes[i].name,
+					.targetAttachment = out.attachment, .usage = RgUsage::depthWrite,
+					.storeOp = RgStoreOp::store});
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/**
 	 * 某 pass 的「场景色输入」：第一条 `sampleRead` 且附件是颜色/swapchain 的输入。
 	 * 读 **base** desc（不是 builder 的半成品）：与 C++ plan 读同一张图。
@@ -358,7 +398,10 @@ struct GraphPlanBuilder {
 	RgFeaturePlan finish() const {
 		RgFeaturePlan out;
 		out.refusal = plan.refusal;
-		out.ops.reserve(attachments.size() + passes.size() + redirects.size());
+		// 直接 op（W2b：patchStoreOp 等）先发，再发附件/pass/改道；顺序 = 作者调用序里
+		// 「直接 op」先于构造型 op，与 C++ planWater 的 patch → append → insert → redirect 同形。
+		out.ops = plan.ops;
+		out.ops.reserve(plan.ops.size() + attachments.size() + passes.size() + redirects.size());
 		for (const auto& attachment : attachments)
 			out.ops.push_back(
 				RgEditOp{.kind = RgEditOpKind::appendAttachment, .attachment = attachment});
@@ -440,6 +483,16 @@ bool ffiHasPass(PlanHostContext& context, std::string_view name) {
 	return context.current != nullptr && context.current->hasPass(name);
 }
 
+/** FFI：`plan_active_feature(name)` → bool（本计划输入的 activeFeatures 查询）。 */
+bool ffiActiveFeature(PlanHostContext& context, std::string_view name) {
+	return context.current != nullptr && context.current->activeFeature(name);
+}
+
+/** FFI：`plan_patch_depth_store(anchor)` → bool（把前驱 depth 写者的 storeOp 补成 store）。 */
+bool ffiPatchDepthStore(PlanHostContext& context, std::string_view anchor) {
+	return context.current != nullptr && context.current->patchDepthStore(anchor);
+}
+
 /** FFI：`plan_color_input(pass)` → 场景色输入名；找不到给 `(nil, code)`。 */
 lua::ffi::Result<std::string_view, PlanLookupError> ffiColorInput(
 	PlanHostContext& context, std::string_view pass) {
@@ -487,23 +540,11 @@ void registerPlanFfi(lua::embed::State& state, PlanHostContext& context) {
 	state.Extern("plan_set_compute", context, &ffiSetCompute);
 	state.Extern("plan_redirect_input", context, &ffiRedirectInput);
 	state.Extern("plan_has_pass", context, &ffiHasPass);
+	state.Extern("plan_active_feature", context, &ffiActiveFeature);
+	state.Extern("plan_patch_depth_store", context, &ffiPatchDepthStore);
 	state.Extern("plan_color_input", context, &ffiColorInput);
 	state.Extern("plan_refuse", context, &ffiRefuse);
 	state.Extern("plan_pass_count", context, &ffiPassCount);
-}
-
-/** 读整份脚本（只做 IO，不猜路径、不回落）。 */
-bool readSourceFile(std::string_view path, std::string& source, std::string& error) {
-	std::ifstream in{std::string{path}};
-	if (!in.is_open()) {
-		error = "cannot open lua graph plan script " + quoted(path);
-		return false;
-	}
-	source.clear();
-	char buffer[4096];
-	while (in.read(buffer, sizeof buffer) || in.gcount() > 0)
-		source.append(buffer, static_cast<size_t>(in.gcount()));
-	return true;
 }
 
 }  // namespace
@@ -544,7 +585,7 @@ bool LuaGraphPlanHost::load(std::string_view path, std::string& error) {
 		return false;
 	}
 	std::string source;
-	if (!readSourceFile(path, source, error))
+	if (!readLuaScript(path, source, error))
 		return false;
 	// 候选 State 先解析（顶层零副作用）⟹ 失败时旧脚本原样保留。
 	auto candidate = impl->makeState();

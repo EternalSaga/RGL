@@ -89,9 +89,31 @@ export struct RgPlanInput {
 /**
  * 特性计划函数（纯函数）：只读当前工作图 + 计划输入，返回计划。
  * 例：`planVelocity` / `planContactShadowSs` / `planRtgiTrace` / `planRtgiDi`。
+ *
+ * 从裸函数指针改成 `std::function`（2026-12-10，W2b）：Lua plan 宿主需要捕获自己的
+ * `LuaGraphPlanHost`，裸指针没有 context。计划求值只在启动/编辑器安全点、不在逐帧热路径，
+ * 这点间接调用成本可忽略；静态 C++ plan 仍可直接隐式转换。
  */
-export using RgFeaturePlanFn = RgFeaturePlan (*)(const RgGraphDesc& desc,
-	const RgPlanInput& input);
+export using RgFeaturePlanFn = std::function<RgFeaturePlan(const RgGraphDesc& desc,
+	const RgPlanInput& input)>;
+
+/**
+ * 外部 plan 提供者（W2b）：装配层可选注入，用来把某个 feature 的 plan 交给 Lua 宿主。
+ *
+ * 编译器**不 import Lua**：它只认这个抽象接口；`LuaPlanProvider`（lua_graph_plan 模块）
+ * 实现它，main 启动期创建并挂到 `RgGraphAssemblyContext::planProvider`。
+ * 返回空 = 本 provider 不接管该 feature，回落到静态 C++ 表。
+ */
+export class RgPlanProvider {
+  public:
+	/** 虚析构：provider 经 `shared_ptr<const RgPlanProvider>` 持有，删除器必须走基类。 */
+	virtual ~RgPlanProvider() = default;
+	/**
+	 * @param featureId 实现 id（例："water"）
+	 * @return 该 feature 的 plan 函数；空 = 不接管 / 未装载
+	 */
+	[[nodiscard]] virtual RgFeaturePlanFn resolve(std::string_view featureId) const = 0;
+};
 
 /**
  * RTGI trace 的计划函数（S3a；T1 起显式 ops）：纯函数，不碰入参。直接发
@@ -177,9 +199,11 @@ export [[nodiscard]] RgFeaturePlan planWater(const RgGraphDesc& desc, const RgPl
 /**
  * 查某实现的计划函数。
  * @param featureId 实现 id（例："velocity" / "point_shadows.rt"）
- * @return 计划函数；nullptr = 还没迁移到 plan/ops（`legacyNotPlanned`）
+ * @param provider 可选外部 provider（W2b：Lua plan）；空 = 只查静态 C++ 表
+ * @return 计划函数；空 = 还没迁移到 plan/ops（`legacyNotPlanned`）
  */
-export [[nodiscard]] RgFeaturePlanFn featurePlanFunction(std::string_view featureId);
+export [[nodiscard]] RgFeaturePlanFn featurePlanFunction(std::string_view featureId,
+	const RgPlanProvider* provider = nullptr);
 
 /**
  * 应用一份计划（**唯一写者**）。每条 op 当场校验锚点/名字/引用；任一失败 = 整份计划不落
@@ -199,11 +223,12 @@ export [[nodiscard]] RgRefusal applyFeaturePlan(RgGraphDesc& desc, const RgFeatu
  * @param report 解析报告（判断该实现在当前是否生效）
  * @param featureId 要落的实现 id
  * @param params 节点/槽参数（S1 的简单特性不用；留给 S2）
+ * @param provider 可选外部 plan provider（W2b：Lua plan）
  * @return 结构化拒绝；`refused()` 为 false = 已落图且申报对上
  */
 export [[nodiscard]] RgRefusal adoptFeature(RgGraphDesc& desc, const RgFeatureCatalog& catalog,
 	const RgGraphState& state, const RgResolutionReport& report, std::string_view featureId,
-	std::span<const RgParamValue> params = {});
+	std::span<const RgParamValue> params = {}, const RgPlanProvider* provider = nullptr);
 
 /**
  * 按语义槽落图：取该槽当前解析出的实现，再走 `adoptFeature`。
@@ -214,12 +239,13 @@ export [[nodiscard]] RgRefusal adoptFeature(RgGraphDesc& desc, const RgFeatureCa
  * @param report 解析报告
  * @param intentSlot 语义槽 id（例："contact_shadow"）
  * @param params 节点/槽参数
+ * @param provider 可选外部 plan provider（W2b：Lua plan）
  * @return 结构化拒绝；`refused()` 为 false = 已落图
  */
 export [[nodiscard]] RgRefusal adoptIntentSlot(RgGraphDesc& desc,
 	const RgFeatureCatalog& catalog, const RgGraphState& state,
 	const RgResolutionReport& report, std::string_view intentSlot,
-	std::span<const RgParamValue> params = {});
+	std::span<const RgParamValue> params = {}, const RgPlanProvider* provider = nullptr);
 
 /**
  * 一次全量特性编译：从 base 图出发，按 `after`/`before` 拓扑排序应用**所有已迁移到
@@ -262,12 +288,13 @@ export struct RgFeatureCompileResult {
  * @param capability 能力快照
  * @param overrides 会话 override
  * @param skip 本次跳过不落图的 id（S3a：`gi.realtime` 已在原位 `adoptFeature`，避免重复落图）
+ * @param provider 可选外部 plan provider（W2b：Lua plan）
  * @return 编译结果（失败时不动 base，`refusal` 带结构化原因）
  */
 export [[nodiscard]] RgFeatureCompileResult compileFeatures(const RgGraphDesc& base,
 	const RgFeatureCatalog& catalog, const RgGraphState& state,
 	const RgCapability& capability, std::span<const RgResolutionOverride> overrides = {},
-	std::initializer_list<std::string_view> skip = {});
+	std::initializer_list<std::string_view> skip = {}, const RgPlanProvider* provider = nullptr);
 
 /**
  * 编辑操作种类的可读名（日志/报错共用）。

@@ -30,6 +30,7 @@ import render_graph_features;
 import render_graph_feature_compiler;
 import render_graph_editor_service;  // rgActiveGraphHash / rgAttachmentTableHash / rgDiffGraphs
 import lua_graph_plan;
+import lua_plan_provider;  // W2b：生产 water_plan.lua 的 provider
 import vkerror;  // Error（compileRenderGraph 的 expected 失败侧）
 
 namespace RGL {
@@ -116,6 +117,15 @@ end
 return { plan = plan }
 )lua";
 
+/** 生产 water_plan.lua 的源树路径（测试 target 有 RGL_MODULE_SRC_DIR）。 */
+std::string waterPlanPath() {
+#ifdef RGL_MODULE_SRC_DIR
+	return std::string{RGL_MODULE_SRC_DIR} + "/data/water_plan.lua";
+#else
+	return "rgl/data/water_plan.lua";
+#endif
+}
+
 /** 一条 op 逐字段相同（清单 = 主接口 :model 的三枚访问器；标量字段手工列全）。 */
 void checkSameOp(const RgEditOp& a, const RgEditOp& b, size_t i) {
 	CHECK_MESSAGE(a.kind == b.kind, "op[" << i << "] kind");
@@ -162,6 +172,36 @@ void checkNoDiff(const RgGraphDiff& diff) {
 }
 
 }  // namespace
+
+TEST_CASE("W2b LuaPlanProvider：生产 water_plan.lua 与 C++ planWater 落图逐位等价") {
+	const RgGraphDesc base = deferredRenderGraphDesc();
+	LuaPlanProvider provider;
+	std::string error;
+	REQUIRE(provider.load("water", waterPlanPath(), error));
+	std::vector<std::string> features{"water"};
+	const RgPlanInput input{.activeFeatures = features};
+	const auto planFn = provider.resolve("water");
+	REQUIRE(planFn);
+	const RgFeaturePlan luaPlan = planFn(base, input);
+	const RgFeaturePlan cppPlan = planWater(base, input);
+	CHECK_FALSE(luaPlan.refusal.refused());
+	CHECK_FALSE(cppPlan.refusal.refused());
+
+	RgGraphDesc luaGraph = base;
+	RgGraphDesc cppGraph = base;
+	CHECK_FALSE(applyFeaturePlan(luaGraph, luaPlan).refused());
+	CHECK_FALSE(applyFeaturePlan(cppGraph, cppPlan).refused());
+	CHECK(rgActiveGraphHash(luaGraph) == rgActiveGraphHash(cppGraph));
+	CHECK(rgAttachmentTableHash(luaGraph) == rgAttachmentTableHash(cppGraph));
+	checkNoDiff(rgDiffGraphs(luaGraph, cppGraph, "lua", "cpp"));
+
+	// v0 互斥门：生产脚本也必须拒绝 TAA/SSR/ao_apply，而不是静默旁路。
+	std::vector<std::string> blocked{"water", "aa.taa"};
+	const RgPlanInput blockedInput{.activeFeatures = blocked};
+	const RgFeaturePlan blockedPlan = planFn(base, blockedInput);
+	CHECK(blockedPlan.refusal.refused());
+	CHECK(blockedPlan.refusal.code == RgRefusalCode::invalidEdit);
+}
 
 TEST_CASE("S1 Lua graph plan：显式 builder 与手写 C++ plan 落图逐位等价") {
 	const RgGraphDesc base = deferredRenderGraphDesc();

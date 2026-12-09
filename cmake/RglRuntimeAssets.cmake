@@ -162,6 +162,14 @@ set(PLAY_SCRIPT_SOURCES
 rgl_copy_files(PLAY_SCRIPT_OUTPUTS data ${PLAY_SCRIPT_SOURCES})
 add_custom_target(copy_play_script ALL DEPENDS ${PLAY_SCRIPT_OUTPUTS})
 
+# ─── rgl/data/water_plan.lua → build/data/（W2b：水面生产 plan）─────────────────
+# 同一条运行期资源惯例（CWD 相对 `data/`，引擎 CWD = build/rgl/）；门关不读，门开缺档 =
+# LuaPlanProvider 装载失败 = 启动期拒图（不回落 C++ plan）。
+set(WATER_PLAN_SOURCES
+    "${PROJECT_SOURCE_DIR}/rgl/data/water_plan.lua")
+rgl_copy_files(WATER_PLAN_OUTPUTS data ${WATER_PLAN_SOURCES})
+add_custom_target(copy_water_plan ALL DEPENDS ${WATER_PLAN_OUTPUTS})
+
 # ─── assets/<dir>/*.png → build skybox/<dir>/（Phase 5.5）────────────────────
 # 6 面 cubemap 素材（nightSky/rainbow，面顺序定案见 git:phase5_5_plan.md）。
 # 新增素材目录需在此加 dir 名 + just config（GLOB 于 configure 时求值）。

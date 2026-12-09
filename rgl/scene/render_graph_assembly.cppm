@@ -43,6 +43,9 @@ export struct RgGraphAssemblyContext {
 	RuntimeConfig runtime;
 	ShadowConfig shadow;
 	bool diagnosticsPicking = false;
+	/// 可选外部 plan provider（W2b：Lua plan）。空 = 只用静态 C++ 表；装配层/编辑器服务
+	/// 复制 context 时 shared_ptr 一起保活（provider 生命周期盖住所有 assembleGraph 调用）。
+	std::shared_ptr<const RgPlanProvider> planProvider;
 };
 
 /**

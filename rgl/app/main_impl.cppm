@@ -909,9 +909,13 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		// P3a2a / P3a2c1 / P3a2c2：图按名认识的跨模块资源（两枚 TLAS 逻辑名 + DI 灯 buffer）
 		// 在编译图之前注册；注册表进程级、幂等，运行期编辑器重编译也吃这一份。定义在 main:graph。
 		registerGraphResourceNames();
+		// W2b：水面 plan 走 Lua。门关 = provider 为空（不读脚本）；门开但脚本装载失败 =
+		// 拒启动，不回落 C++（一个特性只能有一个 plan owner）。
+		auto planProvider = loadWaterPlanProviderOrThrow(configs.runtime);
 		// S4b-3b：早图（includeMeshletCull=false）——cull 服务/items 要等 C1 之后才有，终图在
 		// wireMeshletPostRegistration 之后由 finalizeMeshletCullGraph 替换（slot 兼容核对通过才换）。
-		auto graphResult = compileGraphOrThrow(configPath("render_graph.lua").c_str(), configs.runtime, graphCapability, false);
+		auto graphResult = compileGraphOrThrow(configPath("render_graph.lua").c_str(),
+			configs.runtime, graphCapability, false, std::move(planProvider));
 		// 图规模日志已随本刀原位搬进 compileGraphOrThrow（main() 120 代码行红线，见其函数尾）。
 		// 门组合自检（gate_lint 批，git:docs/archive/gate_lint_plan.md §3-C）
 		runGateLint(configs.runtime, vkDevice, graphResult);

@@ -23,6 +23,7 @@ import shadow_config;       // ContactShadowMode（接触阴影三档：gBufferS
 import vulkan_window;       // SDLWindow
 import render_graph;        // CompiledRenderGraph
 import render_graph_features;  // RgCapability（compileGraphOrThrow 的能力快照入参）
+import render_graph_feature_compiler;  // RgPlanProvider（W2b：外部 Lua plan）
 import render_graph_assembly;  // RgGraphServiceSeed（启动那一次组装的基线种子）
 import render_graph_editor_service;  // RgGraphEditorService（帧边界装配返回的服务句柄）
 import offgraph_contract;  // RgOffGraphWorkDecl（CompiledGraphResult 带出的特性图外申报）
@@ -336,7 +337,27 @@ export int runWxEditor(int argc, char** argv);
  * @note 任何图错误、或任何「配置请求了本图接不了的能力」→ 抛 std::runtime_error
  */
 export CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& runtime,
-	const RgCapability& capability, bool includeMeshletCull = false);
+	const RgCapability& capability, bool includeMeshletCull = false,
+	std::shared_ptr<const RgPlanProvider> planProvider = nullptr);
+
+/**
+ * W2b：按 runtime 的 water 门装载 Lua plan provider（`rgl/data/water_plan.lua`）。
+ * 门关 = 返回空（不读脚本）；门开但脚本装载失败 = 返回空 + error，调用方拒启动。
+ * @param runtime 运行配置（只读 water.enabled）
+ * @param error 失败消息
+ * @return provider（可能为空）
+ */
+export std::shared_ptr<const RgPlanProvider> loadWaterPlanProvider(const RuntimeConfig& runtime,
+	std::string& error);
+
+/**
+ * W2b：`loadWaterPlanProvider` 的装配版本——water 门开而脚本装载失败 = 抛启动错误
+ * （不回落 C++ plan；一个特性只能有一个 plan owner）。门关 = 返回空。
+ * @param runtime 运行配置
+ * @return provider（门关时为空）
+ */
+export std::shared_ptr<const RgPlanProvider> loadWaterPlanProviderOrThrow(
+	const RuntimeConfig& runtime);
 
 /**
  * 编译图之前的**跨模块资源名注册**（P3a2c2 收口）：`scene_tlas` / `scene_tlas_prev` 两枚

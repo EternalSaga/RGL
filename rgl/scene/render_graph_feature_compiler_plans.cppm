@@ -414,10 +414,8 @@ RgFeaturePlan planRtao(const RgGraphDesc& desc, const RgPlanInput&) {
 	return plan;
 }
 
-}  // namespace
-
-/** 计划函数查表（声明与契约见主接口）。 */
-RgFeaturePlanFn featurePlanFunction(std::string_view featureId) {
+/** 静态 C++ plan 表（外部 provider 没接管时的回落）。 */
+RgFeaturePlanFn staticFeaturePlanFunction(std::string_view featureId) {
 	if (featureId == "velocity")
 		return planVelocity;
 	if (featureId == "velocity_skinned")
@@ -446,10 +444,21 @@ RgFeaturePlanFn featurePlanFunction(std::string_view featureId) {
 		return planDiagnosticsHighlight;  // T9b：同门，次序由目录 after/before 承担
 	if (featureId == "meshlet_cull")
 		return planMeshletCull;  // S4b-3b：图首 bodyOwned compute pass
-	if (featureId == "water")
-		return planWater;  // 水面 v0：tonemap 前插 compute pass（v0 要求场景色输入 = scene_hdr）
+	// 水面 v0 的 plan 由 **LuaPlanProvider** 接管（W2b，2026-12-10）；C++ `planWater`
+	// 保留为测试 oracle，不在生产静态表里（一个特性只能有一个 plan owner）。
 	// shadow.* 永远没有 plan（行为性档）。
 	return nullptr;
+}
+
+}  // namespace
+
+/** 计划函数查表（声明与契约见主接口）：外部 provider 优先，再查静态 C++ 表。 */
+RgFeaturePlanFn featurePlanFunction(std::string_view featureId, const RgPlanProvider* provider) {
+	if (provider != nullptr) {
+		if (auto fn = provider->resolve(featureId))
+			return fn;
+	}
+	return staticFeaturePlanFunction(featureId);
 }
 
 }  // namespace RGL

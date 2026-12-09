@@ -708,6 +708,8 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_script_impl.cppm" # 同上（实现分区单元；Lua 类型只在本分区，接口侧零 lua.embed）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan.cppm"      # S1 spike：Lua 显式 typed builder → RgFeaturePlan 的宿主接口（pimpl 把 Lua 类型挡在接口外；判据 = 与手写 C++ plan 落图摘要逐位相同）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan_impl.cppm" # 同上（实现分区单元：plan_* extern 词汇表 + 宿主 context + 按调用序累积 ops 的 builder）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_plan_provider.cppm"   # W2b：LuaGraphPlanHost → 编译器 RgPlanProvider 的适配层（只这层同时 import 两边；main 用 shared_ptr 放进装配 context，随 seed 保活）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_script_source.cppm"   # 读整份 Lua 脚本源（IO 从 lua_graph_plan_impl 拆出：那边顶 500 行护栏；本模块只做 IO，错误点名路径）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/velocity_oracle.cppm"  # D 批：诊断用闭式 oracle 读数采集（从 renderListSystem 拆出；纯值/span，零设备，缝 = "draw list 装配" vs "阳性锚闭式参照"）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list_impl.cppm"

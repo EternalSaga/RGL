@@ -285,10 +285,11 @@ bool pending(const std::vector<std::string>& active, const std::vector<std::stri
 /** 收集“已迁移且当前生效”的特性 id（目录序）。已迁移但不可用 = 拒绝，不静默丢。 */
 template <typename Skip>
 std::vector<std::string> collectPlannedActive(const RgFeatureCatalog& catalog,
-	const RgFeatureReport& report, const Skip& skip, RgRefusal& refusal) {
+	const RgFeatureReport& report, const Skip& skip, RgRefusal& refusal,
+	const RgPlanProvider* provider) {
 	std::vector<std::string> active;
 	for (const auto& impl : catalog.implementations) {
-		if (!featurePlanFunction(impl.id) || skipped(impl.id, skip))
+		if (!featurePlanFunction(impl.id, provider) || skipped(impl.id, skip))
 			continue;
 		const auto* entry = featureReportEntry(report, impl.id);
 		if (!entry)
@@ -345,8 +346,9 @@ std::optional<std::string> nextReady(const RgFeatureCatalog& catalog,
 /** 已迁移特性的确定性拓扑排序（并列 = 目录序）。 */
 template <typename Skip>
 std::vector<std::string> plannedActiveOrder(const RgFeatureCatalog& catalog,
-	const RgFeatureReport& report, const Skip& skip, RgRefusal& refusal) {
-	const auto active = collectPlannedActive(catalog, report, skip, refusal);
+	const RgFeatureReport& report, const Skip& skip, RgRefusal& refusal,
+	const RgPlanProvider* provider) {
+	const auto active = collectPlannedActive(catalog, report, skip, refusal, provider);
 	if (refusal.refused())
 		return {};
 	std::vector<std::string> order;
@@ -404,7 +406,8 @@ const std::vector<RgParamValue>* storedParamsForFeature(const RgFeatureCatalog& 
  */
 RgRefusal adoptFeatureInternal(RgGraphDesc& desc, const RgFeatureCatalog& catalog,
 	const RgGraphState& state, const RgResolutionReport& report, std::string_view featureId,
-	std::span<const RgParamValue> params, RgFeaturePlan* appliedPlan) {
+	std::span<const RgParamValue> params, RgFeaturePlan* appliedPlan,
+	const RgPlanProvider* provider) {
 	const auto* impl = catalog.implementation(featureId);
 	if (!impl)
 		return featureRefusal(RgRefusalCode::unknownFeature, std::string{featureId}, "",
@@ -418,7 +421,7 @@ RgRefusal adoptFeatureInternal(RgGraphDesc& desc, const RgFeatureCatalog& catalo
 	if (const RgRefusal order = checkAdoptionOrder(desc, catalog, featureId); order.refused())
 		return order;
 
-	const auto planFn = featurePlanFunction(featureId);
+	const auto planFn = featurePlanFunction(featureId, provider);
 	if (!planFn)
 		return featureRefusal(RgRefusalCode::legacyNotPlanned, std::string{featureId}, "",
 			fmt::format("'{}' 没有计划函数（不在 featurePlanFunction 的表里：未迁移，"
@@ -538,13 +541,13 @@ RgRefusal applyFeaturePlan(RgGraphDesc& desc, const RgFeaturePlan& plan) {
 
 RgRefusal adoptFeature(RgGraphDesc& desc, const RgFeatureCatalog& catalog,
 	const RgGraphState& state, const RgResolutionReport& report, std::string_view featureId,
-	std::span<const RgParamValue> params) {
-	return adoptFeatureInternal(desc, catalog, state, report, featureId, params, nullptr);
+	std::span<const RgParamValue> params, const RgPlanProvider* provider) {
+	return adoptFeatureInternal(desc, catalog, state, report, featureId, params, nullptr, provider);
 }
 
 RgRefusal adoptIntentSlot(RgGraphDesc& desc, const RgFeatureCatalog& catalog,
 	const RgGraphState& state, const RgResolutionReport& report, std::string_view intentSlot,
-	std::span<const RgParamValue> params) {
+	std::span<const RgParamValue> params, const RgPlanProvider* provider) {
 	if (!catalog.intentSlot(intentSlot))
 		return featureRefusal(RgRefusalCode::unknownSlot, std::string{intentSlot}, "",
 			fmt::format("语义槽 '{}' 不在目录里", intentSlot));
@@ -556,13 +559,13 @@ RgRefusal adoptIntentSlot(RgGraphDesc& desc, const RgFeatureCatalog& catalog,
 		return resolution->refusal.refused() ? resolution->refusal
 			: featureRefusal(RgRefusalCode::capabilityMissing, std::string{intentSlot},
 				resolution->implementationSlot, "语义槽没有可用实现");
-	return adoptFeature(desc, catalog, state, report, resolution->implementation, params);
+	return adoptFeature(desc, catalog, state, report, resolution->implementation, params, provider);
 }
 
 RgFeatureCompileResult compileFeatures(const RgGraphDesc& base,
 	const RgFeatureCatalog& catalog, const RgGraphState& state,
 	const RgCapability& capability, std::span<const RgResolutionOverride> overrides,
-	std::initializer_list<std::string_view> skip) {
+	std::initializer_list<std::string_view> skip, const RgPlanProvider* provider) {
 	RgFeatureCompileResult result;
 	result.desc = base;
 	result.resolution = resolve(state, catalog, capability, overrides);
@@ -576,7 +579,7 @@ RgFeatureCompileResult compileFeatures(const RgGraphDesc& base,
 	}
 	result.externalConsumers = std::move(*consumers);
 
-	const auto order = plannedActiveOrder(catalog, result.report, skip, result.refusal);
+	const auto order = plannedActiveOrder(catalog, result.report, skip, result.refusal, provider);
 	if (result.refusal.refused())
 		return result;  // 根因（如 gi.realtime 缺能力）先报，不被 gate 的 missingFeature 盖住
 	// S3c：非法正交选择在整份编译层就拒绝（例如 restir=true 而 realtime=false）；
@@ -597,7 +600,7 @@ RgFeatureCompileResult compileFeatures(const RgGraphDesc& base,
 			result.resolution, featureId,
 			params ? std::span<const RgParamValue>{*params}
 			       : std::span<const RgParamValue>{},
-			&appliedPlan);
+			&appliedPlan, provider);
 		if (refused.refused()) {
 			result.refusal = refused;
 			result.desc = base;
