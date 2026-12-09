@@ -1397,7 +1397,7 @@ export struct RuntimeConfig {
 	 * 🔴 **蕴含** `rtgi.realtime` 与 `rtgi.nrd_shape`。判点 = `main_graph.cppm` 的
 	 *   `computeFeatureActivation`（启动期 throw，不钳制：钳制 = 静默换档；跑在
 	 *   `assembleBackEnd` **之前**，所以节点体那侧不必重复判），图侧另有同名合取兜形状
-	 *   （`decorateRtgiTracePass` 的 `splitTailArm`，两边各折一次的纪律 → `rtgiFixedVarianceName`）。
+	 *   （`planRtgiTrace` 的 `splitTailArm`，两边各折一次的纪律 → `rtgiFixedVarianceName`）。
 	 * ⚠ 本档今天的射程 = 矩的独立落点 + unpack 出射重建；spec 那一路（temporal / 三轮 à-trous /
 	 *   湿面滤波）已随债-204 摘除。
 	 */

@@ -320,7 +320,7 @@ void printDomainCaveat(RtgiMotionReport& r, const RtgiMotionArm& a, const RtgiMo
     r.print("\n── 🔴 两臂**不同域**（这条链上的 meanLuma / p50 / p95 比值因此不可读，先读这段）──\n");
     r.print("  事实：臂 %s 的日志里有 \"%s\"（ReSTIR 生产段），臂 %s 没有 ⟹ 两臂跑的是两条生产段。\n",
         a.log.restirArm ? "A" : "B", kRtgiLogRestir, a.log.restirArm ? "B" : "A");
-    r.print("  写这一面的 pass：**同一个**（`rgl/scene/render_graph_decorate_rtgi.cppm` 的 "
+    r.print("  写这一面的 pass：**同一个**（`rgl/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm` 的 "
             "`rtgi_upsample` 写 `rtgi_diffuse_full`，两条臂共用同一张 `rtgi_upsample.comp.slang`）。\n");
     r.print("  但**喂进去的量不同域**：对照臂 `rtgi_fixed` ← `rtgi_history_fix`（入射辐亮度 L）；"
             "ReSTIR 臂 `rtgi_fixed` ← `restir_resolve`（**出射 radiance**，已乘 BRDF·visibility）"

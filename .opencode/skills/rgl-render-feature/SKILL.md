@@ -61,7 +61,7 @@ RGL 现在是**三层**，不要混：
 | 形态 | 例子 | 实现位置 | 判据 |
 |---|---|---|---|
 | **image-only 后处理/全屏** | velocity、SSR、TAA、ao_apply、picking、highlight | catalog 登记 + `RgFeaturePlan` 的 ops | 生产路径只经 `applyFeaturePlan`；形状/schema 等价；次序矩阵 |
-| **复杂链桥** | RTGI trace、ReSTIR DI | 复制 desc → `decorateRtgi*` 形状源 → `diffPlans` | 真实 desc 只由 apply 改；桥只在 allowlist；6 组等价 |
+| **复杂链 plan（形状分区）** | RTGI trace、ReSTIR DI | catalog + `RgFeaturePlan` 的 ops；形状住 `render_graph_feature_compiler_plans_rtgi*.cppm` | 真实 desc 只由 apply 改；plan-only 形状 golden；门矩阵 |
 | **无条件 base pass** | shadow（csm/pcss/evssm 的行为档） | `buildShadowBasePasses`（`:builtin`），永远没有 plan | 图形状逐位不变；四档 smoke |
 | **图外逐帧工作** | GPU culling、TLAS refit、IZB、EVSSM、FSR 上采样 | `RgOffGraphWorkDecl` + `OffGraphSync` 边 | `checkCoverage` + `checkEmission`；写资源有账本 |
 | **buffer/AS 资源** | DI 灯 buffer、`scene_tlas`、previous TLAS ring | 资源注册 + 图附件声明（`resident` 视情况）+ 图外读写申报 | 资源名注册在编译图之前；写有 barrier 后继 |
@@ -132,25 +132,25 @@ RgFeaturePlan planXxx(const RgGraphDesc& desc, const RgPlanInput& input);
   dispatch + buffer/AS barrier，执行器不再代发。
 - blit/readback：用 `RgPassKind::blit` 或既有 compute 体，不要新造“半渲染半拷贝”的 pass。
 
-## 2. 复杂链终态桥（ReSTIR GI / ReSTIR DI）
+## 2. 复杂链 plan（ReSTIR GI trace / ReSTIR DI 显式 ops）
 
 > 2026-12-09 起 legacy 动态 RTGI 生产段（`rtgi_trace` / `rtgi_skynee` / `rtgi_temporal` /
 > `rtgi_history_fix`）已退役；`rtgi.realtime` 开 = **ReSTIR 生产段 + 共享 à-trous/上采样/NRD
-> 尾**。本节讲的是 ReSTIR GI / DI 的**终态桥**，不是旧 trace 臂。
+> 尾**。本节讲的是 ReSTIR GI / DI 的 plan，不是旧 trace 臂。
 
-- `planRtgiTrace` / `planRtgiDi` 的唯一合法写法：复制 `desc` → 调 `decorateRtgiTracePass`
-  （ReSTIR 生产段 + 共享尾）或 `decorateRtgiDiPass` 作为**形状源** → `diffPlans`。
-  真实 desc 只由 `applyFeaturePlan` 改。
-- 生产型 `decorateXxx` 已全部退场；allowlist 只剩 **2 条**：ReSTIR 的 trace 形状源 +
-  ReSTIR DI 的形状源。`production_decorator_checks` 要求 allowlist 非空且至少一条
-  `decorate*Pass`；不要为了让检查过而新造装饰器。
-- 这个桥是**终态桥**，不是临时迁移脚手架：除非把 ReSTIR/DI 全部改成显式 `RgEditOp`
-  （已排为后续独立任务），否则它不退场。新增形状源 = 架构变更，先拿 owner 裁决；
-  不要把“千行 ops”手抄进 plan。
+- `planRtgiTrace` 直接产出显式 `RgEditOp`（T1 起；旧桥与形状源已随 T2 删除）：附件住
+  `render_graph_feature_compiler_plans_rtgi_attach.cppm`、pass 接线住 `..._passes.cppm`、
+  NRD 尾与分通道折点住 `..._denoise.cppm`、编排与拒绝面住 `..._rtgi.cppm`。真实 desc 只由
+  `applyFeaturePlan` 改。形状 golden = `tests/test_render_graph_feature_rtgi_plan.cppm`。
+- `planRtgiDi` 同样直接产出显式 `RgEditOp`（D1b，2026-12-09）：`decorateRtgiDiPass` 与
+  `render_graph:decorate_di` 已删。
+- 生产型 `decorateXxx` 已全部退场（T2，2026-12-09 清空 allowlist）：
+  `PRODUCTION_DECORATOR_ALLOWLIST` 是空的，规则是「零入口终态」；不要为了让检查过而新造装饰器。
+- 新增形状 = 往现有 plan 分区发 `RgEditOp`（或按职责新开分区）；不要再造 `decorate*Pass` 形状源。
 - `rtgi.restir_spatial` / `rtgi.nrd_shape` / `rtgi.nrd_split_tail` 仍是 ReSTIR 的可选分支门；
   `rtgi.restir` / `rtgi.sky_nee` / `rtgi.history_fix` 键已删除，不要再写。
-- 验收：ReSTIR/DI 的图形状等价（plan 落图 vs 形状源结果）、门矩阵、撤回、
-  `just rtgi-gate-on` 锚；共享尾/消费者边不能被生产段改动带偏。
+- 验收：plan-only 形状 golden（op 计数 / 附件份数 / pass 顺序 / 关键边 / commit 表）、门矩阵、
+  撤回、`just rtgi-gate-on` 锚；共享尾/消费者边不能被生产段改动带偏。
 
 ## 3. buffer / AS 资源
 
@@ -259,10 +259,10 @@ just reflect                  # 改 shader 契约/schema 时
 | 职责 | 文件 |
 |---|---|
 | 特性描述 / 目录 / 能力 / residency | `rgl/scene/render_graph_features.cppm`、`render_graph_features_catalog.cppm` |
-| plan 函数 / ops / apply / diffPlans | `render_graph_feature_compiler.cppm`、`_impl.cppm`、`render_graph_feature_compiler_plans*.cppm` |
+| plan 函数 / ops / apply | `render_graph_feature_compiler.cppm`、`_impl.cppm`、`render_graph_feature_compiler_plans*.cppm` |
 | 图模型 / 编译 / 外部锚点 | `render_graph_model.cppm`、`render_graph.cppm`、`render_graph_impl.cppm`、`render_graph_external.cppm` |
 | 装配 / base finalize / 账本 | `render_graph_assembly.cppm`、`_impl.cppm`、`render_graph_builtin.cppm` |
-| RTGI 形状源 | `render_graph_decorate_rtgi.cppm`、`_decorate_di.cppm`、`_decorate_rtgi_nrd.cppm`、`render_graph_decorate_helpers.cppm` |
+| RTGI 形状（显式 plan 分区） | `render_graph_feature_compiler_plans_rtgi.cppm`、`_plans_rtgi_attach.cppm`、`_plans_rtgi_passes.cppm`、`_plans_rtgi_denoise.cppm` |
 | 资源名 / 字节表 / 句柄表 | `render_graph_contracts.cppm`、`render_graph_buffers.cppm` |
 | 图外工作申报 / 同步边 | `rgl/scene/offgraph_contract.cppm`、`rgl/gfx/offgraph_sync.cppm`、`offgraph_sync_edges.cppm` |
 | 执行器 / 图外编舞 | `rgl/frame/vkrenderer_passrec.cppm`、`vkrenderer.cppm`、`vkrenderer_offgraph*.cppm` |

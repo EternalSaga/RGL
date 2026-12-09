@@ -698,19 +698,10 @@ PRODUCTION_DECORATOR_SCAN_DIRS = ("rgl",)  # 全部 .cppm（排除 generated/）
 #   （声明与定义同名），所以不为此分叉；「确实有定义」由 `_balanced_bodies` 判，取不到体 → 出声。
 PRODUCTION_DECORATOR_RE = r"^[A-Za-z_][A-Za-z0-9_:<>&* ]* (decorate[A-Z]\w*Pass)\s*\("
 # allowlist = 扫描面里**允许存在**的 `decorate*Pass` 定义 → 为什么允许。
-# 🔴 理由要回答两件事：① 它为什么不是「第二轨」（哪条不变量/裁决允许它）② 哪一刀把它划掉。
-#   名单只准随退场缩小；新增一条 = 当场有人开了第二条改图路径，理由得能让 review 判真伪。
-PRODUCTION_DECORATOR_ALLOWLIST: dict[str, str] = {
-    # ── 形状源（§2 不变量 6 + P2-f：裁为终态桥，只改副本，不是第二编辑路径）──
-    "decorateRtgiTracePass":
-        "RTGI plan 桥的形状源：`rgl/` 内唯一生产调用者 = `planRtgiTrace`，它吃的是 `RgGraphDesc` "
-        "**副本**，真实 desc 仍只由 `applyFeaturePlan` 改 ⟹ 不受 §2 不变量 1 约束（P2-f 裁为终态桥；"
-        "手抄它的显式 ops ≈ 千行漂移风险）。T10 裁决保留原名：本规则要求扫描面里至少有一条 "
-        "`decorate*Pass` 定义、allowlist 非空；真要改名 `buildRtgiTraceShape` 须同批改规则。",
-    "decorateRtgiDiPass":
-        "同 trace：DI 侧形状源，唯一生产调用者 = `planRtgiDi`（副本 + 同一个 `diffPlans` 桥），"
-        "P2-f 终态桥；T10 裁决保留原名（理由同 trace）。",
-}
+# 🔴 终态是**零入口**（T2，2026-12-09：RTGI trace 那最后一枚形状源也删了）：空名单 + 零定义 =
+#   合法终态。名单只准随退场缩小；再出现任何定义 = 当场有人开了第二条改图路径，规则直接 ERROR
+#   （要留一枚基础图 finalize / 形状源，先改名别占 `decorate*Pass` 这个约定名，再在这里登记理由）。
+PRODUCTION_DECORATOR_ALLOWLIST: dict[str, str] = {}
 
 # ─── 对话黑话冻结（规则 = rules_text.jargon_ratchet_checks，§16）───
 # 病根不是"模型爱装"：AGENTS.md + skills 每次开工都进上下文，模型照那个文体回话 ⟹ **文档是这套

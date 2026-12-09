@@ -16,8 +16,9 @@ import render_graph_features;  // RgFeatureCatalog / RgGraphState / RgResolution
 // 见 docs/渲染图重构_长程计划.md §3「无条件 base 图」）。有人 adopt 它们时
 // `adoptFeature` 返回 `legacyNotPlanned` 出声，不静默跳过。⚠ 码名里的 "legacy" 是历史口径：
 // 今天"表外"不等于"还没迁"（改码名要连 RPC 与测试一起，本任务不动）。
-// 复杂链（RTGI）的 plan 是「复制 desc → 旧装饰器当形状源 → `diffPlans`」的桥 —— 桥是计划
-// 实现细节，不是第二条生产改图路径（裁决 → 同上 §3）。
+// ⚠ T1（2026-12-09）起 RTGI trace 的 plan（`planRtgiTrace`）也直接产出显式 `RgEditOp`：
+// 形状住 `:plans_rtgi_attach` / `:plans_rtgi_passes` / `:plans_rtgi_denoise`。
+// 历史指针：通用桥 `diffPlans` 与旧 `decorateRtgiTracePass` 已随 T2（2026-12-09）删除。
 
 namespace RGL {
 
@@ -77,8 +78,8 @@ export struct RgFeaturePlan {
  *
  * 🔴 `activeFeatures` 不是从 `params` 里再抄一份 bool，也不是「enabled 就算 active」：它是
  * `computeFeatureActivation` 满足前置闭包后的生效集（`RgResolutionReport::activeFeatures`），
- * 无 plan 的 gate 标志只有在蕴含成立时才在里面。RTGI 五个分支门据此读，旧装饰器本体只吃
- * 裸 bool（diffPlans 桥的形状源）。
+ * 无 plan 的 gate 标志只有在蕴含成立时才在里面。RTGI 五个分支门据此读（旧装饰器本体与
+ * `diffPlans` 桥已随 T2 删除，它们当年只吃裸 bool）。
  */
 export struct RgPlanInput {
 	std::span<const RgParamValue> params;       ///< 本实现的节点/槽参数
@@ -93,25 +94,10 @@ export using RgFeaturePlanFn = RgFeaturePlan (*)(const RgGraphDesc& desc,
 	const RgPlanInput& input);
 
 /**
- * 两张图之间求最小开放编辑集（S3a 通用桥，S3b 的 DI 也吃它）：`planRtgiTrace` / `planRtgiDi`
- * 复制 desc → 调旧装饰器 →
- * 由本函数把「旧装饰器做了什么」翻成 `RgEditOp`，避免手抄显式 ops。
- *
- * 支持面 = 追加附件 / 前插新 pass / 图末追加 pass / 既有 pass 追加输入 / 同 usage 的输入
- * 换附件 / 既有 output 改 storeOp。**无法表达的修改一律拒绝**（不返回半份 ops）：删附件、
- * 改已有附件字段、删/重排 pass、改既有 pass 的身份/种类/状态/条目变体(entryState)/viewport/
- * compute、删输入、改已有输入
- * 的 load/store、给既有 pass 加 output。
- * @param before 起始图（只读）
- * @param after 目标图（只读）
- * @return 按应用序排列的 ops；失败 = `invalidEdit` 拒绝，消息点名 pass/附件
- */
-export [[nodiscard]] std::expected<std::vector<RgEditOp>, RgRefusal> diffPlans(
-	const RgGraphDesc& before, const RgGraphDesc& after);
-
-/**
- * RTGI trace 的计划函数（S3a）：纯函数，不碰入参。复制 desc → 旧 `decorateRtgiTracePass`
- * → `diffPlans`。门从 `RgPlanInput::activeFeatures` 读。
+ * RTGI trace 的计划函数（S3a；T1 起显式 ops）：纯函数，不碰入参。直接发
+ * `appendAttachment` / `insertPassBefore` / `appendInput` / `patchStoreOp` / `appendPass`，
+ * 门从 `RgPlanInput::activeFeatures` 读。显式 ops；旧 oracle（`planRtgiTrace` /
+ * `diffPlans`）已随 T2 删除。
  * @param desc 当前工作图（只读）
  * @param input 计划输入（五个 gate 标志在 `activeFeatures` 里）
  * @return 编辑 ops；锚点/G-buffer 契约未过 = 拒绝
@@ -120,10 +106,10 @@ export [[nodiscard]] RgFeaturePlan planRtgiTrace(const RgGraphDesc& desc,
 	const RgPlanInput& input);
 
 /**
- * ReSTIR DI 的计划函数（S3b）：纯函数，不碰入参。复制 desc → 旧 `decorateRtgiDiPass` →
- * 同一条 `diffPlans` 桥。它只读一个分支门：`rtgi.dynamic_tlas`（previous TLAS ring 是否
- * 申报读边）；`rtgi.di` 的蕴含/启用检查由 `computeFeatureActivation` + `adoptFeature`
- * 裁决（S3c）。
+ * ReSTIR DI 的计划函数（S3b/D1a）：纯函数，不碰入参。直接产出显式 `RgEditOp`；旧 DI
+ * 装饰器已随 D1b（2026-12-09）删除。它只读一个分支门：`rtgi.dynamic_tlas`
+ * （previous TLAS ring 是否申报读边）；`rtgi.di` 的蕴含/启用检查由 `computeFeatureActivation`
+ * + `adoptFeature` 裁决（S3c）。
  * @param desc 当前工作图（只读）
  * @param input 计划输入（`activeFeatures` 里有 `rtgi.dynamic_tlas` 才申报 prev ring）
  * @return 编辑 ops；锚点/G-buffer 契约未过 = 拒绝

@@ -594,7 +594,7 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
 - **接线**：`light.frag` 增 `[[vk::binding(57)]] rtgiDiOut`，门 = scene data `finalParams.y`
   （CPU 真值 = **图事实** `rtgiDiDecorated`，读取面 `rtgi.slang::readRtgiDiConsume`）；
   `rtgi_di_out` 是**出射 radiance**（`BRDF·cos·L·visibility·weightSum`），消费者**直接加**，
-  不再乘 albedo/π。图侧 `decorateRtgiDiPass` 在 `light` 末尾追加 `rtgi_di_out` 的
+  不再乘 albedo/π。图侧 `planRtgiDi` 在 `light` 末尾追加 `rtgi_di_out` 的
   `sampleRead` 边（布局 eGeneral → SRO + “真有消费者”的声明）。
 - **不双计的类型分家**：`fillLightData` 增 `pointLightsViaDi`（生产值 = `RtgiGridTuning::diConsume`）。
   true 时**点光只进 DI 数组、方向光只进前向数组**；`shadeLights` 仍只算方向光，`light.frag`

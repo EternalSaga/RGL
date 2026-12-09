@@ -4504,13 +4504,15 @@ TEST_CASE("默认档对账：出厂即「带时域 + 带天空 NEE」") {
 	CHECK(boot.find(".skyNee = runtime.rtgiSkyNee") == std::string::npos);
 
 	// ④ 门的所有权在特性层：`builtinIntent` 把配置折成正交特性，`planRtgiTrace` 从 plan
-	//   输入读门再喂旧装饰器；main_graph 不直接调装饰器。
+	//   输入读门并发显式 ops（T1 起不再喂旧装饰器）；main_graph 不直接调装饰器。
 	const std::string catalogSrc = stripComments(
 		readRepoFile("rgl/render_graph_features_catalog.cppm"));
 	const std::string planSrc = stripComments(
 		readRepoFile("rgl/render_graph_feature_compiler_plans_rtgi.cppm"));
-	CHECK(planSrc.find("decorateRtgiTracePass(copy, spatial, nrdShape, nrdSplitTail)")
-		!= std::string::npos);
+	// T2（2026-12-09）：旧桥与形状源已删；生产 plan 必须发显式 op，且源码里不得再出现装饰器调用
+	// （这两条反向判据留作防回潮：名字再出现 = 有人把第二入口抄回来了）。
+	CHECK(planSrc.find("decorateRtgiTracePass(") == std::string::npos);
+	CHECK(planSrc.find("appendRtgiPassOps(") != std::string::npos);
 	const std::string graph = stripComments(readRepoFile("rgl/main_graph.cppm"));
 	CHECK(graph.find("decorateRtgiTracePass(") == std::string::npos);
 
@@ -4528,8 +4530,9 @@ TEST_CASE("默认档对账：出厂即「带时域 + 带天空 NEE」") {
 		!= std::string::npos);
 	CHECK(catalogSrc.find("feature(\"rtgi.nrd_split_tail\", runtime.rtgiNrdSplitTail);")
 		!= std::string::npos);
-	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi.cppm"));
-	CHECK(deco.find("const bool nrdTail = nrdShape;") != std::string::npos);
+	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm"));
+	// T2：旧 `const bool nrdTail = nrdShape;` 随形状源删除；新形状里同一个折点 = 这张表选哪一档尾。
+	CHECK(deco.find("rtgiDenoiseTailNames(nrdShape)") != std::string::npos);
 	const std::string gi = stripComments(readRepoFile("rgl/app/main_gi.cppm"));
 	CHECK(gi.find("const bool nrdTail = rtgiNrdShape;") != std::string::npos);
 
@@ -4609,7 +4612,7 @@ TEST_CASE("默认档对账：出厂即「带时域 + 带天空 NEE」") {
 			return std::string{"signal"};
 		return std::string{"<no-format-on-that-line>"};
 	};
-	const std::string nrdDeco = stripComments(readRepoFile("rgl/render_graph_decorate_rtgi_nrd.cppm"));
+	const std::string nrdDeco = stripComments(readRepoFile("rgl/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
 	const std::string nrdImpl = stripComments(readRepoFile("rgl/rtgi_nrd_impl.cppm"));
 	// 三张历史（第六刀起多一张 hist_len）：格式在两侧都是显式常量，逐行直接对。
 	// ⚠ 新增一张历史若忘了在这里加一行，本用例**不会**红（它按行名查）——真正兜住"漏登记"的是
@@ -5296,7 +5299,7 @@ TEST_CASE("P3 真 mvZ 与历史置信度源树契约：预测独立于历史 / �
 	const std::string shape = stripComments(readShader("rtgi_nrd_shape.slang"));
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
 	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_nrd_impl.cppm"));
-	const std::string nrdDeco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi_nrd.cppm"));
+	const std::string nrdDeco = stripComments(readRepoFile("rgl/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
 	// 装配层那份**不剥注释**：lit 路径的实参写法本身就是判据的一部分（指定初始化 +
 	// 行内注明语义），剥掉注释就只剩一串位置实参（债-118 那个洞的形态）。
 	// 🔴 2026-11-19 噪点批起 temporal 有**两条完整路径**（门关/legacy 在 `main` 的 else 支、
@@ -5311,7 +5314,7 @@ TEST_CASE("P3 真 mvZ 与历史置信度源树契约：预测独立于历史 / �
 	for (const std::pair<std::string_view, const std::string&> f :
 		{std::pair<std::string_view, const std::string&>{"pack", pack},
 		 {"temporal", temporal}, {"shape", shape}, {"atrous", atrous},
-		 {"rtgi_nrd_impl", impl}, {"decorate_rtgi_nrd", nrdDeco}, {"main_gi", giApp}})
+		 {"rtgi_nrd_impl", impl}, {"plans_rtgi_denoise", nrdDeco}, {"main_gi", giApp}})
 		CHECK_MESSAGE(!f.second.empty(), "读不到 " << f.first << "（判据会在空串上恒真）");
 
 	// ── ① mvZ 的来源 = `prevViewProj`（矩阵），🔴 **不是** `h.a − curZ` ──
@@ -5550,14 +5553,14 @@ TEST_CASE("nrd 自研尾历史判据源树契约：首帧 / 换代 / 相机跳�
 //  · 把天空分支写成 `float4(0,0,0,1)` → ③ 红（历史里那格 `prevZ = 1.0` 冒充有效深度）；
 //  · 把 `g_history2` 换成 `histSlots[0]` 或把 commit2 的源换成滤过的图 → ④ 红。
 TEST_CASE("nrd 自研尾递归历史源树契约：颜色历史 = à-trous 第 0 轮输出 / 那一轮的 .a 带 viewZ / 矩历史 = 未滤波 accum2") {
-	const std::string deco = stripComments(readRepoFile("rgl/render_graph_decorate_rtgi_nrd.cppm"));
+	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
 	const std::string graph = stripComments(readRenderGraphSource());
 	const std::string dn = stripComments(readRepoFile("rgl/rtgi_realtime_denoise.cppm"));
 	const std::string impl = stripComments(readRepoFile("rgl/rtgi_nrd_impl.cppm"));
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
 	const std::string temporal = stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
 	// 读空 = 「必须不含」那几条全部假通过（本文件 repoPath 那条注释点名的同一个洞）。
-	CHECK_MESSAGE(!deco.empty(), "读不到 render_graph_decorate_rtgi_nrd.cppm（判据会在空串上恒真）");
+	CHECK_MESSAGE(!deco.empty(), "读不到 plans_rtgi_denoise（判据会在空串上恒真）");
 	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph 接口面（主接口 + :model）");
 	CHECK_MESSAGE(!dn.empty(), "读不到 rtgi_realtime_denoise.cppm");
 	CHECK_MESSAGE(!impl.empty(), "读不到 rtgi_nrd_impl.cppm");
@@ -5753,11 +5756,11 @@ TEST_CASE("nrd 尾 σ_l 逐像素 1/√A 源树契约：门只认门 / 尺度来
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
 	const std::string dn = stripComments(readRepoFile("rgl/frame/rtgi_realtime_denoise.cppm"));
 	const std::string graph = stripComments(readRenderGraphSource());
-	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi.cppm"));
+	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm"));
 	CHECK_MESSAGE(!atrous.empty(), "读不到 rtgi_atrous.comp.slang（判据会在空串上恒真）");
 	CHECK_MESSAGE(!dn.empty(), "读不到 rtgi_realtime_denoise.cppm");
 	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph 接口面（主接口 + :model）");
-	CHECK_MESSAGE(!deco.empty(), "读不到 render_graph_decorate_rtgi.cppm");
+	CHECK_MESSAGE(!deco.empty(), "读不到 plans_rtgi_passes");
 
 	// ①a **图边/领槽**那一侧的决定点：门关返回空串，门开只准返回那一枚契约常量。
 	const std::string lenFn = functionBody(graph, "rtgiAtrousLenName(bool nrdShape)");
@@ -6306,9 +6309,9 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 	const std::string shape = stripComments(readShader("rtgi_nrd_shape.slang"));
 	const std::string temporal = stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
 	const std::string dn = stripComments(readRepoFile("rgl/frame/rtgi_realtime_denoise.cppm"));
-	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi.cppm"));
+	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm"));
 	const std::string nrdDeco
-		= stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi_nrd.cppm"));
+		= stripComments(readRepoFile("rgl/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
 	const std::string giApp = stripComments(readRepoFile("rgl/app/main_gi.cppm"));
 	const std::string cmakeReg = readRepoFile("rgl/CMakeLists.txt");  // 登记处：不剥注释（注释里有先例说明）
 	for (const std::pair<std::string_view, const std::string&> f :
@@ -6316,7 +6319,7 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 		 {"rtgi_atrous", atrous}, {"rtgi_upsample", up},
 		 {"rtgi_nrd_shape", shape}, {"rtgi_nrd_temporal", temporal},
 		 {"rtgi_realtime_denoise", dn},
-		 {"decorate_rtgi", deco}, {"decorate_rtgi_nrd", nrdDeco}, {"main_gi", giApp},
+		 {"plans_rtgi_passes", deco}, {"plans_rtgi_denoise", nrdDeco}, {"main_gi", giApp},
 		 {"rgl/CMakeLists.txt", cmakeReg}})
 		CHECK_MESSAGE(!f.second.empty(), "读不到 " << f.first << "（判据会在空串上恒真）");
 	const std::string legacyPath = nrdLegacyPath(temporal);
@@ -6404,9 +6407,9 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 	const std::string atrousDesc
 		= functionBody(deco, "RgPassDesc rtgiAtrousPassDesc(const RtgiAtrousStage& stage");
 	REQUIRE_MESSAGE(!atrousDesc.empty(), "切不到 rtgiAtrousPassDesc 的函数体");
-	CHECK_MESSAGE(countAll(atrousDesc, "std::string{kGBufferMetalRoughName}") == 1,
+	CHECK_MESSAGE(countAll(atrousDesc, "sampleRead(kGBufferMetalRoughName)") == 1,
 		"à-trous 的 metalrough 读边不是恰一条："
-		<< countAll(atrousDesc, "std::string{kGBufferMetalRoughName}"));
+		<< countAll(atrousDesc, "sampleRead(kGBufferMetalRoughName)"));
 	// 这条边**不判门**（附件在 deferred 图每一档都在）：判据 = desc 里按门的分支仍只有原来两条。
 	CHECK_MESSAGE(countAll(atrousDesc, "if (!lenName.empty())") == 1,
 		"à-trous desc 里 lenName 那条按门发边的分支不再是恰一条（形状变了 = 下面那条 metalrough "
@@ -6414,8 +6417,8 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 	CHECK_MESSAGE(countAll(atrousDesc, "if (stage.prevName != kRtgiFixedName)") == 1,
 		"à-trous desc 里按门发边的分支条数变了（多出一条 = metalrough 被按门分叉，"
 		"而 mapping 是无条件烘的 ⟹ 门关档采样一枚图里没有的描述符）");
-	CHECK_MESSAGE(countAll(functionBody(deco, "void appendRtgiDenoiseTail("),
-		"std::string{kGBufferMetalRoughName}") == 1,
+	CHECK_MESSAGE(countAll(functionBody(deco, "RgPassDesc rtgiUpsamplePassDesc("),
+		"sampleRead(kGBufferMetalRoughName)") == 1,
 		"upsample 的 metalrough 读边不是恰一条");
 	// mapping：三处恒烘（à-trous / upsample 两臂接口相同 + 湿面那一枚只在交付臂存在）。
 	CHECK_MESSAGE(countAll(dn,
@@ -7231,17 +7234,17 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_restir_impl.cppm"));
 	const std::string nrdImpl = stripComments(readRepoFile("rgl/frame/rtgi_nrd_impl.cppm"));
 	const std::string graph = stripComments(readRenderGraphSource());
-	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi.cppm"));
+	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm"));
 	const std::string nrdDeco
-		= stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi_nrd.cppm"));
+		= stripComments(readRepoFile("rgl/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
 	// 🔴 每条都要先确认**读到了东西**：空串上 `find(...) == npos` 的否定式断言全恒真 = 假绿。
 	CHECK_MESSAGE(!resolve.empty(), "读不到 restir_resolve.comp.slang");
 	CHECK_MESSAGE(!pack.empty(), "读不到 rtgi_nrd_pack.comp.slang");
 	CHECK_MESSAGE(!impl.empty(), "读不到 rtgi_restir_impl.cppm");
 	CHECK_MESSAGE(!nrdImpl.empty(), "读不到 rtgi_nrd_impl.cppm");
 	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph 接口面（主接口 + :model）");
-	CHECK_MESSAGE(!deco.empty(), "读不到 render_graph_decorate_rtgi.cppm");
-	CHECK_MESSAGE(!nrdDeco.empty(), "读不到 render_graph_decorate_rtgi_nrd.cppm");
+	CHECK_MESSAGE(!deco.empty(), "读不到 plans_rtgi_passes");
+	CHECK_MESSAGE(!nrdDeco.empty(), "读不到 plans_rtgi_denoise");
 
 	// ① 写者是 resolve：SPV 里那条 binding + 附件名（2026-12-08 legacy 生产段退役后，
 	//    hitDist 的唯一写者就是 restir_resolve）。
@@ -7382,12 +7385,12 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 		"挂载循环里少了 hitDistName（P1 那条边静默消失）：" << optLoop);
 	CHECK_MESSAGE(optLoop.find("momentsName") != std::string::npos,
 		"挂载循环里少了 momentsName（diffuse 那张方差图没人写）：" << optLoop);
-	CHECK_MESSAGE(lineWithToken(deco, "insertRestirPasses(desc, *lightIdx, depthName, spatial,")
+	CHECK_MESSAGE(lineWithToken(deco, "restirResolvePassDesc(depthName, spatial, rtgiHitDistName(")
 			.find("rtgiHitDistName(") != std::string::npos,
 		"生产段那条输出边不再吃决定点的返回值（自己判门 = 与节点体各判一次）");
 	// 那条调用已长到两行，按**片段**找（整行锚会随折行漂，理由逐字同上面 pack 那三条片段锚）。
 	const bool varianceArg = !lineWithToken(deco,
-		"rtgiFixedVarianceName(splitTailArm)),").empty();
+		"rtgiFixedVarianceName(splitTail)),").empty();
 	CHECK_MESSAGE(varianceArg,
 		"方差图的判点不再是那个决定点的返回值（自己判门 = 与节点体各判一次）");
 	// ⚠ 2026-11-18 P2a：节点体那两段（换算 + 领槽/别名）合成了一个 helper
@@ -7449,14 +7452,14 @@ TEST_CASE("P2a 矩搬家与 diffuse 纯方差源树契约：写者=resolve / 三
 	const std::string resolve = stripComments(readShader("restir_resolve.comp.slang"));
 	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_restir_impl.cppm"));
 	const std::string graph = stripComments(readRenderGraphSource());
-	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi.cppm"));
+	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm"));
 	const std::string nrdDeco
-		= stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi_nrd.cppm"));
+		= stripComments(readRepoFile("rgl/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
 	const std::string gi = stripComments(readRepoFile("rgl/app/main_gi.cppm"));
 	for (const auto& [name, text] : {
 		std::pair<std::string_view, const std::string&>{"restir_resolve.comp.slang", resolve},
-		{"rtgi_restir_impl", impl}, {"render_graph", graph}, {"decorate_rtgi", deco},
-		{"decorate_rtgi_nrd", nrdDeco}, {"main_gi", gi}})
+		{"rtgi_restir_impl", impl}, {"render_graph", graph}, {"plans_rtgi_passes", deco},
+		{"plans_rtgi_denoise", nrdDeco}, {"main_gi", gi}})
 		CHECK_MESSAGE(!text.empty(), "读不到 " << name << "（判据会在空串上恒真）");
 
 	// ① 写者 = resolve：binding 16 (g_out3) 在，binding 17 (g_out4) 已随 spec 链删除。

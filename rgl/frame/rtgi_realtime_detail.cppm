@@ -13,11 +13,11 @@ import rlstd;  // std::string / std::move / std::runtime_error
 //
 // 它回答的只有一个问题：「本模块的节点体装配失败时，抛出去的消息长什么样」。它**不认识任何
 // 一张图、任何一个 pass、任何一个门**，唯一消费方 = `:denoise` 的去噪尾两类。逐字先例 =
-// `render_graph:decorate_helpers`（匿名的 helper 跨不了分区，解法 = 接口分区内导出）。
+// `render_graph:decorate_helpers`（已随 T2 删除；匿名的 helper 跨不了分区，解法 = 接口分区内导出）。
 //
 // ## 为什么是**接口分区**（`export module`）而不是实现分区
 //
-// 同样逐字照 `:decorate_helpers`：本函数只被本模块的兄弟分区消费，主接口 `rtgi_realtime` 里
+// 同样逐字照已删的 `:decorate_helpers`：本函数只被本模块的兄弟分区消费，主接口 `rtgi_realtime` 里
 // 没有它的声明 ⟹ 外部模块 import 不到，公开面一个名字都没多。写成实现分区就得把声明抬进主
 // 接口，那是为了搬文件而扩大 API。
 //

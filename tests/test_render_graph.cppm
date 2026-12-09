@@ -136,6 +136,35 @@ RgRefusal applyPlanned(RgGraphDesc& desc, std::string_view feature) {
 }
 
 /**
+ * 落 DI 的显式 plan（D1b：旧 `decorateRtgiDiPass` 已删；门名单手工给定，不经目录）。
+ * `previousTlas` = `rtgi.dynamic_tlas` 是否生效（决定 prev ring 附件与 temporal 读边）。
+ */
+RgRefusal applyRtgiDiPlan(RgGraphDesc& desc, bool previousTlas = false) {
+	std::vector<std::string> gates;
+	if (previousTlas)
+		gates.emplace_back("rtgi.dynamic_tlas");
+	return applyFeaturePlan(desc,
+		planRtgiDi(desc, RgPlanInput{.params = {}, .activeFeatures = gates}));
+}
+
+/**
+ * 落 RTGI trace 的显式 plan（T2：旧 `decorateRtgiTracePass` 已删；门名单手工给定，不经目录）。
+ * 三个 bool 对应门 `rtgi.restir_spatial` / `rtgi.nrd_shape` / `rtgi.nrd_split_tail`。
+ */
+RgRefusal applyRtgiTracePlan(RgGraphDesc& desc, bool spatial, bool nrdShape,
+	bool nrdSplitTail = false) {
+	std::vector<std::string> gates;
+	if (spatial)
+		gates.emplace_back("rtgi.restir_spatial");
+	if (nrdShape)
+		gates.emplace_back("rtgi.nrd_shape");
+	if (nrdSplitTail)
+		gates.emplace_back("rtgi.nrd_split_tail");
+	return applyFeaturePlan(desc,
+		planRtgiTrace(desc, RgPlanInput{.params = {}, .activeFeatures = gates}));
+}
+
+/**
  * 整图**形状指纹**：附件名 + 每条 pass 的名字 / 每条输出的「附件+storeOp」/ 每条输入的附件名。
  * 拒绝侧「不许改图」的判据用它，而不是只数 `attachments.size()` / `passes.size()`——那两格挡不住
  * 「附件加在最后而 light 已经多了一条输入」这类半成品装饰，而拒绝路径本应**整条**不生效。
@@ -2803,7 +2832,7 @@ TEST_CASE("ssr plan 与 taa / ao_apply 可复合：装配序下链自动接成"
     }
 }
 
-TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾追加** rtgi_diffuse_full，"
+TEST_CASE("planRtgiTrace 的消费者边：light / transparent **末尾追加** rtgi_diffuse_full，"
 	"transparent 缺席时只接 light，整图可编译") {
 	// 本用例钉的是「实时 GI 消费」这条链在**图侧**的全部承诺。为什么值得单独钉：这三条
 	// 失效形态在真机上都不炸——
@@ -2822,7 +2851,7 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	const auto lightInputsBefore = d.passes[lightBefore].inputs;
 	const auto transInputsBefore = d.passes[transBefore].inputs;
 
-	REQUIRE(decorateRtgiTracePass(d, /*spatial=*/false, /*nrdShape=*/false));
+	REQUIRE_FALSE(applyRtgiTracePlan(d, /*spatial=*/false, /*nrdShape=*/false).refused());
 
 	// ── 2026-12-08 legacy 生产段退役：四条旧 pass 与六张旧附件一个都不许在 ──
 	// 这是退役本身的机器判据（图上真有它们 = 删代码没落到装饰器）。
@@ -2993,7 +3022,7 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	const size_t drop = passIndexOf(d2, "transparent");
 	REQUIRE(drop != d2.passes.size());
 	d2.passes.erase(d2.passes.begin() + static_cast<long>(drop));
-	REQUIRE(decorateRtgiTracePass(d2, /*spatial=*/false, /*nrdShape=*/false));
+	REQUIRE_FALSE(applyRtgiTracePlan(d2, /*spatial=*/false, /*nrdShape=*/false).refused());
 	const size_t light2 = passIndexOf(d2, "light");
 	CHECK(inputIndexOf(d2.passes[light2], std::string{kRtgiDiffuseFullName})
 		== d2.passes[light2].inputs.size() - 1);
@@ -3019,7 +3048,7 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 TEST_CASE("rtgi 生产段 + restir_spatial 的图声明：四条 pass、二十二张图齐、七条历史提交按三元组配对") {
 	// ── 生产段：四条 pass（spatial 门开）──
 	auto on = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(on, /*spatial=*/true, /*nrdShape=*/false));
+	REQUIRE_FALSE(applyRtgiTracePlan(on, /*spatial=*/true, /*nrdShape=*/false).refused());
 	const size_t initIdx = passIndexOf(on, kRestirInitPassName);
 	const size_t temporalIdx = passIndexOf(on, kRestirTemporalPassName);
 	const size_t spatialIdx = passIndexOf(on, kRestirSpatialPassName);
@@ -3262,7 +3291,7 @@ TEST_CASE("rtgi.restir_spatial 的门控：门关 = spatial 的 pass 与四张�
 
 	// ── 档 A：restir 开、spatial 关（= 出厂实验臂默认）──
 	auto a = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(a, /*spatial=*/false, /*nrdShape=*/false));
+	REQUIRE_FALSE(applyRtgiTracePlan(a, /*spatial=*/false, /*nrdShape=*/false).refused());
 	// ① 三条 pass：init/temporal/resolve 在，spatial **不在**
 	CHECK(passIndexOf(a, kRestirInitPassName) != a.passes.size());
 	CHECK(passIndexOf(a, kRestirTemporalPassName) != a.passes.size());
@@ -3323,7 +3352,7 @@ TEST_CASE("rtgi.restir_spatial 的门控：门关 = spatial 的 pass 与四张�
 	// ── 档 B：restir 开、spatial 开（= 第 3 段原行为，逐字由上面那条主用例覆盖形态）──
 	// 这里只钉"两档必须真的不同"这一条：门开时四张附件在、pass 在、resolve 换读 spatial。
 	auto b = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(b, /*spatial=*/true, /*nrdShape=*/false));
+	REQUIRE_FALSE(applyRtgiTracePlan(b, /*spatial=*/true, /*nrdShape=*/false).refused());
 	CHECK(passIndexOf(b, kRestirSpatialPassName) != b.passes.size());
 	for (const auto name : spatialNames)
 		CHECK(std::ranges::find(b.attachments, std::string{name}, &RgAttachmentDesc::name)
@@ -3352,9 +3381,9 @@ TEST_CASE("生产段的 à-trous 输入边照指 rtgi_fixed（写者是 resolve�
 	// fixed 图，à-trous 就会读一张没人写的图（读前置当场拒 = 好事），或者更糟：
 	// 装饰器两档各挂一份 à-trous 接线（第二个真相源，加轮次就要改两处）。
 	auto on = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(on, /*spatial=*/true, /*nrdShape=*/false));
+	REQUIRE_FALSE(applyRtgiTracePlan(on, /*spatial=*/true, /*nrdShape=*/false).refused());
 	auto off = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(off, /*spatial=*/false, /*nrdShape=*/false));
+	REQUIRE_FALSE(applyRtgiTracePlan(off, /*spatial=*/false, /*nrdShape=*/false).refused());
 
 	for (const auto& stage : kRtgiAtrousStages) {
 		const size_t a = passIndexOf(on, stage.passName);
@@ -3402,8 +3431,8 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 	//      "本帧无人写"，前者只是 warning、后者才是编译期拒——所以这里按名双向钉死方向）；
 	//   ⑥ 第二刀新增：pack 的四张输出少接一张 —— 那条通道指到别的图的 storage 槽，画面照动、
 	//      compile 照过、VVL 照静默。按 `kRtgiNrdPackOutputNames` 逐项钉。
-	// 蕴含判点（`nrd_shape` 而 `restir` 关 = 拒启动）住在 `decorateRtgiTraceOrThrow`，本用例
-	// 同时钉**装饰器自己不依赖那个判点没漏判**：`restir=false + nrdShape=true` 时下面两张表里的
+	// 蕴含判点（`nrd_shape` 而 `restir` 关 = 拒启动）住在目录的 `requiresFeatures`（`computeFeatureActivation` 裁决），本用例
+	// 同时钉**plan 自己不依赖那个判点没漏判**：`restir=false + nrdShape=true` 时下面两张表里的
 	// 每一个名字也一个都不许在（与 `skyNee && !restir` 那条同一条纪律）。
 	// 🔴 十四张附件**逐行连格式一起**钉（第四刀起 nrd 尾有两个格式族：十二张 signal 存 L / guides /
 	// 打包后的 diffuse / 两条历史计数（第六刀的 len、M2 的 fast）/ P1 的原始命中距离，
@@ -3458,8 +3487,8 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 
 	// ── 档 A：门关（出厂默认，两条臂都关）──
 	auto off = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(off, /*spatial=*/false,
-		/*nrdShape=*/false));
+	REQUIRE_FALSE(applyRtgiTracePlan(off, /*spatial=*/false,
+		/*nrdShape=*/false).refused());
 	for (const auto name : nrdPasses)
 		CHECK(passIndexOf(off, name) == off.passes.size());
 	for (const auto& w : nrdAtts)
@@ -3472,8 +3501,8 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 
 	// ── 档 B：门开（restir 开 + nrd_shape 开）──
 	auto on = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(on, /*spatial=*/false,
-		/*nrdShape=*/true));
+	REQUIRE_FALSE(applyRtgiTracePlan(on, /*spatial=*/false,
+		/*nrdShape=*/true).refused());
 	// pack 现在把速度场声明成输入边（NRD 的 IN_MV 必须读**本帧**速度场）。生产路径的
 	// `deriveVelocityField` 在 `rtgi.nrd_shape` 下恒为真，所以这里补上同一次落图；
 	// velocity plan 会把 velocity pass 插在 pack 之前（插入点见 `planVelocity`）。
@@ -3528,8 +3557,8 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 	// 速度场两档都装饰（`aa=fsr` 时它恒在；`nrd_shape` 是它的第二来源），否则 +11 那条会被
 	// 「多了一张 velocity」污染成 +12。
 	auto restirOff = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(restirOff, /*spatial=*/false,
-		/*nrdShape=*/false));
+	REQUIRE_FALSE(applyRtgiTracePlan(restirOff, /*spatial=*/false,
+		/*nrdShape=*/false).refused());
 	REQUIRE_FALSE(applyPlanned(restirOff, "velocity").refused());
 
 	// 十四张附件齐。缩放十四张**全部**同一个 `kRtgiSignalScale`（temporal 逐 texel 读 pack 的四张、
@@ -4531,8 +4560,8 @@ TEST_CASE("rtgi.nrd_split_tail 的门控：门开多两张附件（方差 + view
 
 	// ── 档 A：分通道档关（自研尾出厂态）──
 	auto off = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(off, /*spatial=*/false,
-		/*nrdShape=*/true, /*nrdSplitTail=*/false));
+	REQUIRE_FALSE(applyRtgiTracePlan(off, /*spatial=*/false,
+		/*nrdShape=*/true, /*nrdSplitTail=*/false).refused());
 	REQUIRE_FALSE(applyPlanned(off, "velocity").refused());
 	CHECK_FALSE(hasAttachment(off, kRtgiFixedVarianceName));
 	CHECK_FALSE(hasAttachment(off, kRtgiNrdViewZName));
@@ -4543,8 +4572,8 @@ TEST_CASE("rtgi.nrd_split_tail 的门控：门开多两张附件（方差 + view
 
 	// ── 档 B：门开（restir + nrd_shape + split_tail）──
 	auto on = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(on, /*spatial=*/false,
-		/*nrdShape=*/true, /*nrdSplitTail=*/true));
+	REQUIRE_FALSE(applyRtgiTracePlan(on, /*spatial=*/false,
+		/*nrdShape=*/true, /*nrdSplitTail=*/true).refused());
 	REQUIRE_FALSE(applyPlanned(on, "velocity").refused());
 	REQUIRE(hasAttachment(on, kRtgiFixedVarianceName));
 	REQUIRE(hasAttachment(on, kRtgiNrdViewZName));
@@ -4629,8 +4658,8 @@ TEST_CASE("rtgi.nrd_split_tail 的门控：门开多两张附件（方差 + view
 
 	// ── 反向半边 ①：`nrd_shape` 关而 split_tail 开 ⟹ 附件与边都不在 ──
 	auto noShape = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(noShape, /*spatial=*/false,
-		/*nrdShape=*/false, /*nrdSplitTail=*/true));
+	REQUIRE_FALSE(applyRtgiTracePlan(noShape, /*spatial=*/false,
+		/*nrdShape=*/false, /*nrdSplitTail=*/true).refused());
 	CHECK_FALSE(hasAttachment(noShape, kRtgiFixedVarianceName));
 	CHECK_FALSE(hasOutput(noShape.passes[passIndexOf(noShape, kRestirResolvePassName)],
 		kRtgiFixedVarianceName));
@@ -4638,8 +4667,8 @@ TEST_CASE("rtgi.nrd_split_tail 的门控：门开多两张附件（方差 + view
 
 	// ── 反向半边 ②：`nrd_shape` 关 ⟹ 分通道档合取为假，不申报方差图 ──
 	auto legacy = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(legacy, /*spatial=*/false,
-		/*nrdShape=*/false, /*nrdSplitTail=*/true));
+	REQUIRE_FALSE(applyRtgiTracePlan(legacy, /*spatial=*/false,
+		/*nrdShape=*/false, /*nrdSplitTail=*/true).refused());
 	CHECK(passIndexOf(legacy, kRestirResolvePassName) != legacy.passes.size());
 	CHECK_FALSE(hasAttachment(legacy, kRtgiFixedVarianceName));
 	expectCompileOk(legacy);
@@ -4674,7 +4703,7 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	auto on = deferredRenderGraphDesc();
 	const size_t lightIdx = passIndexOf(on, "light");
 	REQUIRE(lightIdx != on.passes.size());
-	REQUIRE(decorateRtgiDiPass(on));
+	REQUIRE_FALSE(applyRtgiDiPlan(on).refused());
 	// P3a2a：scene_tlas 由 DI 形状源幂等申报（本图没先跑 trace 形状源，所以是 DI 落的）。
 	const auto tlasAtt = attachOf(on, kSceneTlasResourceName);
 	REQUIRE(tlasAtt != on.attachments.end());
@@ -4906,30 +4935,35 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	predeclared.attachments.push_back(RgAttachmentDesc{
 		.name = std::string{kDiLightBufferResourceName},
 		.kind = RgAttachmentKind::buffer, .resident = true});
-	REQUIRE(decorateRtgiDiPass(predeclared));
+	REQUIRE_FALSE(applyRtgiDiPlan(predeclared).refused());
 	CHECK(std::ranges::count_if(predeclared.attachments, [](const RgAttachmentDesc& a) {
 		return a.name == std::string{kDiLightBufferResourceName};
 	}) == 1);
 
-	// 跳过条件 1：图里没有 state=light 的 drawLight pass → 返回 false、不改图。
+	// 跳过条件 1：图里没有 state=light 的 drawLight pass → 结构化拒绝 missingAnchor(light)、
+	// 不改图（plan 纯函数；apply 未调用）。
 	auto noLight = deferredRenderGraphDesc();
 	const size_t li = passIndexOf(noLight, "light");
 	REQUIRE(li != noLight.passes.size());
 	noLight.passes.erase(noLight.passes.begin() + static_cast<long>(li));
-	const size_t passesBefore = noLight.passes.size();
-	CHECK_FALSE(decorateRtgiDiPass(noLight));
-	CHECK(noLight.passes.size() == passesBefore);
+	const std::string noLightShape = graphShape(noLight);
+	const auto noLightPlan = planRtgiDi(noLight, RgPlanInput{});
+	CHECK(noLightPlan.refusal.code == RgRefusalCode::missingAnchor);
+	CHECK(noLightPlan.refusal.anchor == std::string{kDeferredLightState});
+	CHECK(noLightPlan.ops.empty());
+	CHECK(graphShape(noLight) == noLightShape);
 
-	// 跳过条件 2：G-buffer 契约表不齐 → 返回 false、不改图。
+	// 跳过条件 2：G-buffer 契约表不齐 → 结构化拒绝 missingRole(gbuffer)、不改图。
 	auto noGb = deferredRenderGraphDesc();
 	const auto gbIt = attachOf(noGb, kGBufferAlbedoName);
 	REQUIRE(gbIt != noGb.attachments.end());
 	noGb.attachments.erase(gbIt);
-	const size_t passesBefore2 = noGb.passes.size();
-	const size_t attsBefore2 = noGb.attachments.size();
-	CHECK_FALSE(decorateRtgiDiPass(noGb));
-	CHECK(noGb.passes.size() == passesBefore2);
-	CHECK(noGb.attachments.size() == attsBefore2);
+	const std::string noGbShape = graphShape(noGb);
+	const auto noGbPlan = planRtgiDi(noGb, RgPlanInput{});
+	CHECK(noGbPlan.refusal.code == RgRefusalCode::missingRole);
+	CHECK(noGbPlan.refusal.anchor == std::string{"gbuffer"});
+	CHECK(noGbPlan.ops.empty());
+	CHECK(graphShape(noGb) == noGbShape);
 }
 
 TEST_CASE("P3a2c2：previous TLAS ring 的图声明按档申报且幂等") {
@@ -4947,13 +4981,13 @@ TEST_CASE("P3a2c2：previous TLAS ring 的图声明按档申报且幂等") {
 
 	// 默认档（dynamic_tlas 关 = previous ring 不分配）：不申报 prev 附件，也不挂 temporal 读边。
 	auto staticDesc = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiDiPass(staticDesc));
+	REQUIRE_FALSE(applyRtgiDiPlan(staticDesc).refused());
 	CHECK(attachCount(staticDesc, kSceneTlasPrevResourceName) == 0);
 	CHECK(inputCount(staticDesc, kRtgiDiTemporalPassName, kSceneTlasPrevResourceName) == 0);
 
 	// dynamic_tlas 档：resident AS 附件 + temporal 恰一条 asRead。
 	auto ringDesc = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiDiPass(ringDesc, /*previousTlas=*/true));
+	REQUIRE_FALSE(applyRtgiDiPlan(ringDesc, /*previousTlas=*/true).refused());
 	CHECK(attachCount(ringDesc, kSceneTlasPrevResourceName) == 1);
 	const auto att = std::ranges::find(ringDesc.attachments,
 		std::string{kSceneTlasPrevResourceName}, &RgAttachmentDesc::name);
@@ -4976,7 +5010,7 @@ TEST_CASE("P3a2c2：previous TLAS ring 的图声明按档申报且幂等") {
 	predeclared.attachments.push_back(RgAttachmentDesc{
 		.name = std::string{kSceneTlasPrevResourceName},
 		.kind = RgAttachmentKind::accelerationStructure, .resident = true});
-	REQUIRE(decorateRtgiDiPass(predeclared, /*previousTlas=*/true));
+	REQUIRE_FALSE(applyRtgiDiPlan(predeclared, /*previousTlas=*/true).refused());
 	CHECK(attachCount(predeclared, kSceneTlasPrevResourceName) == 1);
 	CHECK(inputCount(predeclared, kRtgiDiTemporalPassName, kSceneTlasPrevResourceName) == 1);
 	expectCompileOk(predeclared);

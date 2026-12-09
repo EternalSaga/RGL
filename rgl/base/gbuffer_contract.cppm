@@ -75,7 +75,7 @@ export inline constexpr std::string_view kGBufferEmissiveName = "gbuffer_emissiv
 export inline constexpr std::string_view kGBufferMetalRoughName = "gbuffer_metalrough";
 
 /**
- * G-buffer **normal** 通道名（实时链 compute pass 档第三刀）。判据 = `decorateRtgiTracePass` 的
+ * G-buffer **normal** 通道名（实时链 compute pass 档第三刀）。判据 = `planRtgiTrace` 的
  * 输入引用它（trace 的法向半球就来自这一通道）。与 `kGBufferEmissiveName` / `kGBufferMetalRoughName`
  * 同一条先例：比较侧用本常量、名字与契约表由下面的 static_assert 绑定——改名 = 编译不过，
  * 而不是留下恒 false 的死判据。
@@ -94,7 +94,7 @@ export inline constexpr std::string_view kGBufferPositionName = "gbuffer_positio
 
 /**
  * G-buffer **albedo** 通道名（ReSTIR spatial 材质相似，2026-11-09）。判据 =
- * `restir_spatial.comp.slang` 的 `g_albedo` 绑定与 `decorateRtgiTracePass` 的输入边：
+ * `restir_spatial.comp.slang` 的 `g_albedo` 绑定与 `planRtgiTrace` 的输入边：
  * 邻居表面匹配除了法向/深度，还要拒掉跨材质（白墙 vs 门板）的复用。名字与契约表由下面的
  * static_assert 绑定（改名 = 编译不过）。
  */

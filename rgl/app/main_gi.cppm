@@ -165,8 +165,9 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 		// P1.5 末位 = 活值载体（命中距离米刻度，与下面 pack 传的是**同一个 shared_ptr**）。
 		// P2a 的末实参 = 调用方（`assembleRtgiTrace`）**已经折好**的合取 `splitTailArm`
 		// （`restir && nrd_shape && nrd_split_tail`）。本函数不再自己判一遍：
-		// 与图侧 `decorateRtgiTracePass` 的 `splitTailArm` 同形（那边多一条裸 `restir`，本函数
-		// 已在 restir 为真时被调）。节点体内部经 `rtgiFixedVarianceName` 换算成名字，与图侧那条
+		// 与图侧 `planRtgiTrace` 的 `splitTailArm` 同形（那边由 `rtgiSplitTailArm` 折
+		// `nrd_shape && nrd_split_tail`；本函数已在 restir 为真时被调，两者等价）。节点体内部经
+		// `rtgiFixedVarianceName` 换算成名字，与图侧那条
 		// **第四条输出边**同一个函数。
 		// `splitSpecular`（首枚 bool）= 让 resolve 把 `rtgi_fixed2` 写成原始 specular 的档位；
 		// 它原先只由 vendor 真 NRD 尾（门已于 2026-11-20 删除）驱动，自研尾
@@ -382,9 +383,9 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	// 的装配侧对应物，同一个合取）。下面三处消费它：NRD 尾三条 pass 的注册、à-trous 的 `g_m1`、
 	// upsample 的 `g_diffuse`。逐字理由见函数头那条「折成 nrdTail 一次」。
 	const bool nrdTail = rtgiNrdShape;
-	// 🔴 P2a 分通道档的合取：与图侧 `decorateRtgiTracePass` 里的 `splitTailArm` **同形**（那边
-	// 多一条裸 `restir`，本行的 `nrdTail` 已含它）。两枚都只喂 `rtgiFixedVarianceName` 一个换算，
-	// 判据本体不住在这里。
+	// 🔴 P2a 分通道档的合取：与图侧 `planRtgiTrace` 里的 `splitTailArm` **同形**（那边
+	// 由 `rtgiSplitTailArm` 折 `nrd_shape && nrd_split_tail`，本行的 `nrdTail` 已含 restir）。
+	// 两枚都只喂 `rtgiFixedVarianceName` 一个换算，判据本体不住在这里。
 	const bool splitTailArm = nrdTail && rtgiNrdSplitTail;
 	// NRD pack 的第四张全分辨率输入 velocity：槽由 `assembleHdrAoChain` 领（它在
 	// `assembleRtgiTrace` 之前跑），这里按名取号、**不** ensure（第二份规格）。门是

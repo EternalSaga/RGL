@@ -1058,7 +1058,7 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 			configs.runtime.rtgiRestirSpatialSamples, configs.runtime.rtgiRestirSpatialRadius,
 			configs.runtime.rtgiRestirHistory,
 			// NRD 形状去噪尾门（`rtgi.nrd_shape`）。🔴 同上：与图侧 computeFeatureActivation /
-			// decorateRtgiTracePass 吃同一份配置，注册与插 pass 不同源 = 执行器构造期 throw。
+			// planRtgiTrace 吃同一份配置，注册与插 pass 不同源 = 执行器构造期 throw。
 			configs.runtime.rtgiNrdShape,
 			// DI 档位三元组：门 + 两个非默认 mode 的读取收敛在 diModeFromConfig 一处。
 			RGL::diModeFromConfig(configs.runtime),
@@ -1081,7 +1081,7 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 			configs.runtime.rtgiDenoise,
 			// 自研尾分通道档门（`rtgi.nrd_split_tail`，P2a）。🔴 排在**最末**而不是插进上面那串
 			// bool：那串全是 bool，中间插一格而漏改一处调用点 = 编译器不响、`rtgiDi` 拿到本门的值
-			// （理由 → 声明处那条 ⚠）。与图侧 decorateRtgiTracePass 的末实参同一个配置源。
+			// （理由 → 声明处那条 ⚠）。与图侧 planRtgiTrace 的末实参同一个配置源。
 			configs.runtime.rtgiNrdSplitTail,
 			// S4b-3b：meshlet_cull 节点体的服务来源；所有权仍在 meshletAssembly（声明序先于
 			// backEnd），这里只借裸指针在 ComputeRegistry 注册 bodyOwned 节点体。

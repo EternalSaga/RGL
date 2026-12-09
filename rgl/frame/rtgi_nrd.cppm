@@ -61,7 +61,7 @@ export module rtgi_nrd;
  * ## 门关 = 构造首行早退
  *
  * `enabled = false`（出厂默认）时三个构造函数**一个 Vulkan 调用都不发**：不 ensure RT、不领槽、
- * 不建 shader object、不打日志。而门关时图里也没有这三条 pass（`:decorate_rtgi_nrd` 按
+ * 不建 shader object、不打日志。而门关时图里也没有这三条 pass（`:plans_rtgi_denoise` 按
  * `restir && nrdShape` 插）⟹ 出厂四枚截图锚逐位不变是**构造性**的，不是"建了但旁路"。
  */
 

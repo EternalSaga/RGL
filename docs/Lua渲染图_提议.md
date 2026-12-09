@@ -152,7 +152,9 @@ catalog、能力、residency、拓扑排序仍在 C++。Lua plan 与 C++ plan �
 ## 6. 与 ops 化的关系
 
 - ReSTIR/DI 全部 ops 化是**前置工作**：桥消失后，Lua plan 才有稳定的 ops 词汇。
-- 顺序：先 C++ 显式 ops（ReSTIR/DI）→ 再把 ops 绑 Lua → 用 ReSTIR/DI 做第一个
+  **进度（2026-12-09）**：✅ 前置完成——DI（D1b）与 trace（T2）都已是显式 ops，`diffPlans` 桥与
+  形状源已删，allowlist 清零。S5 可开工，但**尚未做**（Lua plan 还没有重写任何一条链）。
+- 顺序：✅ C++ 显式 ops（trace）已完成 → 下一步把 ops 绑 Lua → 用 ReSTIR/DI 做第一个
   复杂链 Lua plan 实验。
 - 不要在桥还在时给 Lua 开一个“调 decorateXxx”的后门；那会把终态桥又变成第二入口。
 
@@ -165,7 +167,7 @@ catalog、能力、residency、拓扑排序仍在 C++。Lua plan 与 C++ plan �
 | S2 | 用 `apigen` 从窄头文件生成类型表/stub；与 S1 手写版对拍 | `apigen check` 绿；改头文件不改生成物红；参数名/arity 对账 |
 | S3 | 用 Lua builder 复现内建 deferred 图 | 图哈希/附件数/pass 顺序/锚与 C++ desc 一致；截图锚不变或按规程重立 |
 | S4 | 把一条简单特性（velocity 或 ao_apply）的 plan 写成 Lua | 与 C++ plan 的 ops 等价；refusal 码/锚点一致；`applyFeaturePlan` 路径不分叉 |
-| S5 | ReSTIR/DI ops 化后，Lua plan 重写其中一条链 | 复杂链桥可退场（届时另裁）；画质/锚不变 |
+| S5 | ReSTIR/DI ops 化后，Lua plan 重写其中一条链 | 前置已完成（T2，2026-12-09）；**S5 可开工但未做**。判据：与 C++ plan 的 ops 等价、画质/锚不变 |
 
 读数口径：Lua 装载时间、单次 FFI 调用耗时（lua_cpp 实测约 170 ns/次）、生成代码行数、
 编译时间、错误消息可读性、`just lua-stub-check` 是否稳定。没有读数就不进生产路径。

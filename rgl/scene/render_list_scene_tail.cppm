@@ -35,7 +35,7 @@ module;
  * 调用，跨分区靠 **module 链接**（`namespace RGL` 下的非导出实体）可见——搬移前后它们都在
  * `namespace RGL`，一个字符没改（:impl 的匿名 namespace 在 makeOpaqueCall 之后就结束了，
  * 这七枚从来不在里面）。⟹ 公开面零增长：外部 `import render_list;` 的调用方与
- * tests/test_render_list_*.cppm 一行都不用改。先例 = rt_assembly:core / :decorate_helpers
+ * tests/test_render_list_*.cppm 一行都不用改。先例 = rt_assembly:core / :decorate_helpers（已删）
  * 那两次「兄弟分区之间搬自由函数」，那两次的函数原本住匿名 namespace、必须改挂 module 链接，
  * 本次连那一步都不需要。
  *

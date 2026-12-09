@@ -202,7 +202,7 @@ std::vector<const char*> rtgiMotionHelp()
                 "`just imgqa rtgi-motion --dolly 0.001 --burst 16 --warm 0 --config-b <restir 配置> "
                 "--ladder rtgi_fixed,rtgi_atrous_a,rtgi_atrous_b,rtgi_diffuse_full,delivery "
                 "--out build/rgl/rtgi_motion_ladder`。`rtgi_accum` **不进**这份清单：它是对照臂独有"
-                "的五张附件之一（`render_graph_decorate_rtgi.cppm` 只在 `!restir` 时申报），ReSTIR 臂"
+                "的五张附件之一（`render_graph_feature_compiler_plans_rtgi_passes.cppm` 只在 `!restir` 时申报），ReSTIR 臂"
                 "采它会拿到引擎的 `not in the compiled render graph`——那一格要用单面跑补"
                 "（`--attachment rtgi_accum --config configs`）。第三臂 = `--nrd`（自研尾 vs 真 NRD 尾"
                 "在同一张锚点表上的对照），它**不与** --config-b 混用：两臂都装 NRD 尾，A/A 自检照跑。"

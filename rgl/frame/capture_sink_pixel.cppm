@@ -6,7 +6,7 @@ import vk_renderer;  // Renderer::FrameCapture（回读产物的载体）
 
 // 回读字节 → RGBA8 的**映射档**（`capture_sink` 的**接口分区**；主接口不 re-export ⟹ 外部模块
 // import 不到，公开面一个名字都没多。形态逐字照 `rtgi_realtime:detail` /
-// `render_graph:decorate_helpers`：原住 `:capture` 的匿名 namespace，两个兄弟分区都要用，
+// `render_graph:decorate_helpers`（已随 T2 删除）：原住 `:capture` 的匿名 namespace，两个兄弟分区都要用，
 // 而匿名 namespace 跨不了分区）。
 //
 // ## 为什么这是一条缝（判据 = 职责边界，不是文件余量）

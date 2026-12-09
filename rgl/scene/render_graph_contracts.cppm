@@ -14,6 +14,7 @@ import rlstd;
 //
 // 触发点 = render_graph.cppm 主接口实测 485/500 代码行贴线，连续三刀（decorate_rtgi_nrd /
 // 去噪尾 / restir 第 3 段）都要往这里加契约常量——按职责拆，不压行数不找空位。
+// （历史：那些装饰分区已随 T2（2026-12-09）删除，契约常量仍是单一真相源。）
 //
 // ## 为什么是**接口分区 + 主接口 export import**（与 :usage/:compute 的差别）
 //
@@ -301,7 +302,7 @@ export inline constexpr std::string_view kRtgiUpsamplePassName = "rtgi_upsample"
 
 // ── NRD 形状去噪尾（门 `rtgi.nrd_shape`）的十一张附件 + 三条 pass + 三条 commit 契约（单一真相源）──
 //
-// 消费方与上面几族完全同列：装饰器 `decorateRtgiTracePass`（图声明）、节点体 `RtgiNrdPack` /
+// 消费方与上面几族完全同列：plan `planRtgiTrace`（图声明）、节点体 `RtgiNrdPack` /
 // `RtgiNrdTemporal` / `RtgiNrdUnpack`（启动期 ensure + 烘槽）、执行器逐帧
 // `ensureOffscreenAttachments`（吃编译产物透传的位）。名字漂一处 = 「图说写 A、描述符指 B」
 // 那类静默错。
@@ -427,7 +428,7 @@ export inline constexpr std::string_view kRtgiNrdGuides1HistName = "rtgi_nrd_gui
 // 为什么存米而不存归一化值：见 `restir_resolve.comp.slang` 文件头那条「跨消费者口径」。
 // 🔴 **只在去噪尾存在时申报**（判点 = `nrdShape`，与尾其余附件同一条合取）：它由
 //   `restir_resolve` 写；门关档多申报一张 = 逐位锚当场红（机器判据 = 那条门控用例的
-//   「两档附件差值恰好等于这张表」断言，见 `:decorate_rtgi_nrd` 头注释第 ② 条）。
+//   「两档附件差值恰好等于这张表」断言，见 `:plans_rtgi_denoise` 头注释第 ② 条）。
 // 存在理由与 miss 哨兵 = `docs/nrd_shape_plan.md` §6.1.0.21。
 export inline constexpr std::string_view kRtgiHitDistName = "rtgi_hitdist";
 // ── 逐样本方差的独立落点（P2a，2026-11-18 第 1 步落地、第 2 步改载荷并改名）────────────────
@@ -439,7 +440,7 @@ export inline constexpr std::string_view kRtgiHitDistName = "rtgi_hitdist";
 // 1️⃣ **存在理由只有一个**：分通道档（`rtgi.nrd_split_tail`）要把 `g_out`/`g_out2` 让给两路
 //   demod radiance（diffuse / specular），而"本格有多不确定"这个量不能被顶掉——à-trous 的
 //   `var = max(0, m2 − m1²)` 三条输入边必须**同进同退**（顶掉 m2 的现场在本仓是白墙，逐像素
-//   p99 0.789→1.598，读数在 `render_graph_decorate_rtgi.cppm` 的 `RtgiDenoiseTailNames`
+//   p99 0.789→1.598，读数在 `render_graph_feature_compiler_plans_rtgi_passes.cppm` 的 `rtgiDenoiseTailNames`
 //   头注释）。这是 `docs/denoiser_replay_plan.md` §4「P2 不能只把 `g_out2` 换成 specular」的落地。
 // 2️⃣ 🔴 **为什么载荷是方差、不是二阶矩**（第 2 步的实测推论，不是设计偏好）：à-trous 只认
 //   `var = max(0, m2 − m1²)`，而分通道档的 `m1` 是**demod** 信号（不含 albedo/F0），二阶矩若仍
@@ -454,7 +455,7 @@ export inline constexpr std::string_view kRtgiHitDistName = "rtgi_hitdist";
 // 🔴 **存在理由只有一个**：分通道档（`rtgi.nrd_split_tail`）要把 `g_out`/`g_out2` 让给两路
 //   demod radiance（diffuse / specular），而矩不能被顶掉——à-trous 的 `var = max(0, m2 − m1²)`
 //   三条输入边必须**同进同退**（顶掉 m2 的现场在本仓是白墙，逐像素 p99 0.789→1.598，
-//   读数在 `render_graph_decorate_rtgi.cppm` 的 `RtgiDenoiseTailNames` 头注释）。
+//   读数在 `render_graph_feature_compiler_plans_rtgi_passes.cppm` 的 `rtgiDenoiseTailNames` 头注释）。
 //   这是 `docs/denoiser_replay_plan.md` §4「P2 不能只把 `g_out2` 换成 specular」那条的落地。
 // 🔴 **只在分通道档申报**（判点 = `restir && nrdShape && nrd_split_tail`，唯一
 //   实现点 `render_graph_model.cppm::rtgiFixedVarianceName`）：门关档多申报一张 = 逐位锚当场红，
@@ -539,7 +540,7 @@ export inline constexpr std::string_view kRtgiNrdCommitGuides1PassName = "rtgi_n
 
 // ── ReSTIR GI 生产段的附件 + pass 契约（单一真相源；门 `rtgi.realtime`）────────────────────
 //
-// 消费方与上面 `kRtgi*` 那族完全同列：装饰器 `decorateRtgiTracePass`（图声明）、节点体
+// 消费方与上面 `kRtgi*` 那族完全同列：plan `planRtgiTrace`（图声明）、节点体
 // `RtgiRestirInit` / `RtgiRestirResolve`（启动期 ensure + 烘槽）、执行器逐帧
 // `ensureOffscreenAttachments`（吃编译产物透传的位）。名字漂一处 = 「图说写 A、描述符指 B」
 // 那类静默错。

@@ -5,7 +5,7 @@ import render_graph;            // RgGraphDesc / RgAttachmentDesc / RgPassDesc
 import render_graph_features;  // RgRefusal / RgFeatureState / RgResolutionReport
 
 // S1 plan/ops 的共享原语（接口分区：只被本模块的 :impl / :plans 消费，主接口不 re-export
-// ⟹ 公开面零增长。先例 = render_graph:decorate_helpers）。
+// ⟹ 公开面零增长。先例 = render_graph:decorate_helpers（已删））。
 
 namespace RGL {
 

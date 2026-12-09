@@ -1465,7 +1465,7 @@ export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& devi
  * @param rtgiRestirSpatial 实验臂**第 3 段**（同帧空间重采样）门（`rtgi.restir_spatial`，默认
  *                 false）。透给 `assembleRtgiTrace` → 决定 `RtgiRestirSpatial` 注册不注册、以及
  *                 `RtgiRestirResolve` 吃 temporal 还是 spatial 的四张。🔴 与图侧
- *                 `decorateRtgiTracePass` 的第三个入参同源（配置一处取）：注册与插 pass 不同源 =
+ *                 `planRtgiTrace` 的第三个入参同源（配置一处取）：注册与插 pass 不同源 =
  *                 图里有 pass 而注册表空 = 执行器构造期 throw；resolve 的名单不同源 = 本仓实测过
  *                 的那条静默错（描述符指 temporal 而图边指 spatial）。
  *                 蕴含判据（`restir_spatial` 而 `rtgi.realtime` 关）在 `computeFeatureActivation` 已拒过。
@@ -1486,11 +1486,11 @@ export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& devi
  *                 `assembleRtgiTrace`，决定它要不要登记 `rtgi_nrd_pack` / `rtgi_nrd_temporal` /
  *                 `rtgi_nrd_unpack` 三条节点体、以及 `RtgiAtrous` 的 `g_m1` 与 `RtgiUpsample` 的
  *                 `g_diffuse` 绑旧图还是绑那两张 nrd 新图（m1 从第二刀起绑 **`rtgi_nrd_accum`**
- *                 = temporal 的输出）。🔴 与图侧 `decorateRtgiTracePass` 的第五个入参同源（配置
+ *                 = temporal 的输出）。🔴 与图侧 `planRtgiTrace` 的第五个入参同源（配置
  *                 一处取）：注册与插 pass 不同源 = 图里有 pass 而注册表空 = 执行器构造期 throw；
 	 * @param rtgiNrdSplitTail 门 `rtgi.nrd_split_tail`（P2a 自研尾分通道档，默认 false）。透给
 	 *                 `assembleRtgiTrace` → `RtgiRestirResolve` 的 push 位与 `rtgi_fixed_variance`
-	 *                 的领槽判点。🔴 与图侧 `decorateRtgiTracePass` 的末实参**同一个配置源**。
+	 *                 的领槽判点。🔴 与图侧 `planRtgiTrace` 的末实参**同一个配置源**。
 	 *                 蕴含 `rtgi.realtime && nrd_shape`，判点在 `main_graph.cppm`
 	 *                 的 `computeFeatureActivation`（跑在本函数之前），本函数不重复判。
  *                 绑槽不同源 = 描述符指一张图而 barrier 布局按另一张图转。蕴含判据

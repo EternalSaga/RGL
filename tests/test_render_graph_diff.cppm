@@ -28,6 +28,7 @@ export module test_render_graph_diff;
 import rlstd;
 import render_graph;
 import render_graph_features;
+import render_graph_feature_compiler;  // planRtgiDi / applyFeaturePlan（D1b：DI 走显式 plan）
 import render_graph_assembly;
 import render_graph_editor_service;
 import runtime_config;
@@ -102,6 +103,15 @@ RgGraphDesc handBuiltDesc() {
 	return desc;
 }
 
+/** 落 DI 的显式 plan（D1b：旧 `decorateRtgiDiPass` 已删；门名单手工给定）。 */
+RgRefusal applyRtgiDiPlan(RgGraphDesc& desc, bool previousTlas = false) {
+	std::vector<std::string> gates;
+	if (previousTlas)
+		gates.emplace_back("rtgi.dynamic_tlas");
+	return applyFeaturePlan(desc,
+		planRtgiDi(desc, RgPlanInput{.params = {}, .activeFeatures = gates}));
+}
+
 /**
  * 哈希字节锚的夹具四张（顺序承重，与下面的期望表一一对应）：
  *  ① `handBuiltDesc()` 手构最小图（每格字段都能单独改，最能暴露"少一格"）；
@@ -117,7 +127,7 @@ std::vector<RgGraphDesc> hashAnchorGraphs() {
 	buildShadowBasePasses(base, 4096u);
 	graphs.push_back(base);
 	RgGraphDesc di = base;
-	REQUIRE(decorateRtgiDiPass(di));
+	REQUIRE_FALSE(applyRtgiDiPlan(di).refused());
 	graphs.push_back(di);
 	auto assembled = assembleGraph(makeContext(),
 		builtinIntent(baseRuntime(), ShadowConfig{}, false), /*includeMeshletCull=*/true, {});
@@ -352,7 +362,7 @@ TEST_CASE("S5b snapshot：两枚 hash 与直接对 committedDesc 现算逐位相
  *    loadOp/storeOp 的不对称裁决）才允许改这八个字面量；顺手改 = 把哈希漂移动混在别的改动里。
  */
 TEST_CASE("图哈希字节锚：字段清单少一格 / 换顺序 / 改拼写都必红") {
-	// P3a2a（2026-12-09）重录 graph[2] 两枚：那张图 = base + decorateRtgiDiPass，本刀给它加了
+	// P3a2a（2026-12-09）重录 graph[2] 两枚：那张图 = base + planRtgiDi 落图，本刀给它加了
 	// `scene_tlas` 附件与三条 asRead 读边 ⟹ 图**内容**变了，摘要字段清单没变。其余六枚逐位不变
 	//（重录范围只到变动那张，这就是"单列、不顺手"的口径）。
 	// P3a2c1（2026-12-09）再录：① 四枚 attachmentTableHash 全变——`visitAttachmentFields` 新增

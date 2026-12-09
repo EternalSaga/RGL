@@ -131,7 +131,7 @@ consteval bool debugWhitelistNamesBound() {
 		kRtgiDiffuseName, kRtgiDiffuseFullName, kRtgiHitDistName,
 		// ── P4 驱动量预飞行（第九~十四枚）──
 		// G-buffer 两枚走 `kGBufferAlbedoName` / `kGBufferMetalRoughName`（rlbase 的独立名字常量，
-		// 图侧装饰器申报附件时吃的就是它们，见 `render_graph_decorate_rtgi_nrd.cppm`），**不是**
+		// 图侧装饰器申报附件时吃的就是它们，见 `render_graph_feature_compiler_plans_rtgi_denoise.cppm`），**不是**
 		// 拿白名单自身占位——那样等于两边各抄一遍字面量互比（改名时一起改、判据照样绿）。
 		// 格式那一半在第 ④ 道，由 `gbufferFormatOf()` 去契约表里按名取行。
 		kGBufferMetalRoughName, kGBufferAlbedoName,
@@ -493,7 +493,7 @@ void FrameCapturer::recordRawAttachments(vk::raii::CommandBuffer& cmd,
 		// 源依赖取「颜色附件写 ∪ 着色器读 ∪ **计算着色的读写** ∪ 附件写」的并集：raw 通路面对
 		// 任意附件，不能假定它一定被采样过（同 recordNamedAttachment 的理由），**也不能假定它是
 		// 图形管线写的**——P0 读回的 debug 附件（rtgi_fixed / rtgi_nrd_* / rtgi_diffuse* / signal）
-		// 写者全是 compute pass（storage image 以 eGeneral 写，见 render_graph_decorate_rtgi），
+		// 写者全是 compute pass（storage image 以 eGeneral 写，见 render_graph_feature_compiler_plans_rtgi_passes），
 		// 少了 eComputeShader + eShaderWrite 这半边，回读拷贝对那次写就没有执行依赖
 		// ⟹ syncval 报 SYNC-HAZARD 而 .bin 里可能是一次撕裂读。多声明的方向只是过度同步
 		// （只发生在挂了 /readback 的那一帧），不改任何像素。

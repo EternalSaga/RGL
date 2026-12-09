@@ -2486,22 +2486,22 @@ def production_decorator_checks() -> list[Warning]:
     - **命中** = 按命名约定（行首 `返回类型 decorate<大写>…Pass(`）认出的名字，且能在**同一文件**里
       取到配对花括号的**函数体**（复用 `_balanced_bodies`：声明以 `;` 收尾，`[^;]*?` 吃不过去 ⟹
       主接口里的声明不会被算成定义，只由它所在分区那条命中）。
-    - **allowlist**（`PRODUCTION_DECORATOR_ALLOWLIST`，名字 → 理由）= 在案例外的入口。本阶段的理由
-      分三类：待退（picking，挂 §7 T8 删除任务号；ao_apply 已随 §7 T7b2b2 退场并从名单划掉）、
-      基础图 finalize（shadow，§2 不变量 2）、
-      RTGI plan 桥的形状源（trace / di，§2 不变量 6 + P2-f 终态桥，只改副本）。
+    - **allowlist**（`PRODUCTION_DECORATOR_ALLOWLIST`，名字 → 理由）= 在案例外的入口。
+      🔴 **终态 = 零入口**（T2，2026-12-09：RTGI trace 那最后一枚形状源也删了）：空名单 + 扫描面
+      零定义 = **合法终态**，不是「未做对账」。名单非空时每条仍须写理由（基础图 finalize /
+      只改副本的形状源；后者请先改名别占 `decorate*Pass` 这个约定名）。
     - 🔴 **理由为空 = ERROR**：一条没理由的登记既挡不住下一个，review 也判不了真伪。
     - **未登记的新定义 = ERROR**：走 plan/ops；若这是基础图 finalize 或形状源，请改名（别叫
       `decorate*Pass`）并登记进 allowlist 写清理由。
-    - **名单里的名字在扫描面里找不到 = ERROR**：它已经退场或改名了而表没缩——T8 / T10
-      必须**同批**缩表（T7b2b2 已经这么做过一次：2026-12-08 删 `decorateAoApplyPass` 与缩表同批），
+    - **名单里的名字在扫描面里找不到 = ERROR**：它已经退场或改名了而表没缩——删装饰器的那一刀
+      必须**同批**缩表（T2 已经这么做过：删 `decorateRtgiTracePass` 与清空名单同批），
       否则这条规则会把"名单比代码长"读成正常状态。
     - 🔴 **零基线、无额度**（同 §14）：给它开登记处 = 把护栏改成额度。
 
     ## 失效必须出声
-    四种"没数"各一条 ERROR，都不许被读成"零警告 = 路径干净"：扫描面目录里一个 `.cppm` 也没有（或
-    目录不存在）/ 面里有文件读不到 / 按命名约定解析出 0 个命中（约定改了）/ 命中了却一个函数体都取
-    不到（定义搬出扫描面了 ⟹ 名单在、账上没有）。另加一条配置自检：allowlist 为空或读不到。
+    三种"没数"各一条 ERROR，都不许被读成"零警告 = 路径干净"：扫描面目录里一个 `.cppm` 也没有（或
+    目录不存在）/ 面里有文件读不到 / 命中了却一个函数体都取不到（定义搬出扫描面了 ⟹ 名单在、账上
+    没有）。零命中**不是**失效：它正是终态（此时若 allowlist 非空，逐条报 stale）。
 
     ## 盲区（写下来不装没看见）
     - **只认命名约定**：一枚改真实 desc 的函数若改叫 `applyFooPassLater` 就扫不到。刻意如此——
@@ -2529,13 +2529,26 @@ def production_decorator_checks() -> list[Warning]:
             mentioned.setdefault(name, rel)
             if _balanced_bodies(code, [name]).get(name) is not None and name not in bodies:
                 bodies[name] = rel
+    registered = set(PRODUCTION_DECORATOR_ALLOWLIST)
+    out += [Warning("tools/checks/config.py", 0,
+        f"allowlist 里的 `{n}` **没有理由**：一条不写理由的登记既挡不住下一个入口，review 也判不了"
+        "真伪。理由要回答两件事：① 它为什么不是第二条生产改图路径（哪条不变量/裁决允许它）"
+        "② 哪一刀把它从名单里划掉。", "error")
+        for n in sorted(registered) if not str(PRODUCTION_DECORATOR_ALLOWLIST[n]).strip()]
+    unregistered = [n for n in sorted(bodies) if n not in registered]
+    stale = [n for n in sorted(registered) if n not in bodies]
+    SCAN_PRODUCTION_DECORATORS.clear()
+    SCAN_PRODUCTION_DECORATORS.update({
+        "found": len(bodies), "allowlisted": len(bodies) - len(unregistered),
+        "registered": len(registered), "unregistered": len(unregistered), "stale": len(stale)})
+    stale_warnings = [Warning("tools/checks/config.py", 0,
+        f"allowlist 里的 `{n}` 在扫描面里**找不到对应的函数定义** = 它已退场 / 改名 / 搬走，而名单没"
+        "缩。删装饰器的那一刀必须**同一批**把它从 PRODUCTION_DECORATOR_ALLOWLIST 划掉（否则这张表"
+        "会一直比代码长，而「名单里有 = 已记账」的读法就废了）。", "error") for n in stale]
     if not mentioned:
-        out.append(Warning("tools/checks/config.py", 0,
-            "生产装饰器对账**本次未做任何对账**：按命名约定（行首 `返回类型 decorate<大写>…Pass(`）"
-            "在 " + str(len(files)) + " 个 .cppm 里解析出 0 条命中（约定改了？同步改 "
-            "tools/checks/config.py 的 PRODUCTION_DECORATOR_RE，别让这条规则静默空跑）"
-            "——「零警告」不是「生产路径没有第二轨」", "error"))
-        return out
+        # 终态：扫描面零定义。allowlist 为空 = 合法（本函数返回零警告，读数仍打印五个 0）；
+        # 名单非空 = 上面那批 stale 各一条 ERROR。
+        return out + stale_warnings
     # 命中了名字却取不到函数体 = 只有声明、定义在扫描面外（搬家）⟹ 它照样是生产入口，但本规则
     # 对它一无所知。宁可红一次让人回答"定义搬哪了"，不可静默放行（同 §14 的保守取向）。
     homeless = [n for n, f in mentioned.items() if n not in bodies]
@@ -2549,38 +2562,16 @@ def production_decorator_checks() -> list[Warning]:
             "函数体（定义整个不在扫描面内 ⟹ 名单在、账上没有）——先修扫描面，别把「没数」读成"
             "「生产路径干净」", "error"))
         return out
-    if not PRODUCTION_DECORATOR_ALLOWLIST:
-        out.append(Warning("tools/checks/config.py", 0,
-            "生产装饰器对账**本次未做任何对账**：`PRODUCTION_DECORATOR_ALLOWLIST` 为空或读不到"
-            "⟹ 扫描面里的每条入口都会被判「未登记」，而那不是本规则想说的话（名单与理由的唯一"
-            "真相源就是这个 dict，别把它清空来找绿）", "error"))
-        return out
-    registered = set(PRODUCTION_DECORATOR_ALLOWLIST)
-    out += [Warning("tools/checks/config.py", 0,
-        f"allowlist 里的 `{n}` **没有理由**：一条不写理由的登记既挡不住下一个入口，review 也判不了"
-        "真伪。理由要回答两件事：① 它为什么不是第二条生产改图路径（哪条不变量/裁决允许它）"
-        "② 哪一刀把它从名单里划掉。", "error")
-        for n in sorted(registered) if not str(PRODUCTION_DECORATOR_ALLOWLIST[n]).strip()]
-    unregistered = [n for n in sorted(bodies) if n not in registered]
-    stale = [n for n in sorted(registered) if n not in bodies]
-    SCAN_PRODUCTION_DECORATORS.clear()
-    SCAN_PRODUCTION_DECORATORS.update({
-        "found": len(bodies), "allowlisted": len(bodies) - len(unregistered),
-        "registered": len(registered), "unregistered": len(unregistered), "stale": len(stale)})
     out += [Warning(bodies[n], 0,
         f"生产装饰器 `{n}` = 直接改真实 `RgGraphDesc` 的图编辑入口，而**特性**的图拓扑只有一条来路 "
         "= catalog 登记 feature id + plan 函数产 `RgEditOp` + `applyFeaturePlan` 落图（长程计划 §2 "
         "不变量 1）。新写一枚链效果请走这条（velocity / contact_shadow / ssr / aa.taa 都是样板）；"
-        "若它确实不是特性装饰（基础图 finalize、或只改副本的 plan 桥形状源），**请改名**（别占 "
+        "若它确实不是特性装饰（基础图 finalize、或只改副本的 plan 形状源），**请改名**（别占 "
         "`decorate*Pass` 这个约定名）并登记进 `tools/checks/config.py` 的 "
         "PRODUCTION_DECORATOR_ALLOWLIST 写清理由。🔴 本规则没有基线可登记——开额度 = 把护栏改成额度。"
         "（次序契约不归本条：目录 `after/before` + `checkAdoptionOrder`，行为矩阵 = "
         "tests/test_render_graph_order.cppm）", "error") for n in unregistered]
-    out += [Warning("tools/checks/config.py", 0,
-        f"allowlist 里的 `{n}` 在扫描面里**找不到对应的函数定义** = 它已退场 / 改名 / 搬走，而名单没"
-        "缩。删装饰器的那一刀必须**同一批**把它从 PRODUCTION_DECORATOR_ALLOWLIST 划掉（否则这张表"
-        "会一直比代码长，而「名单里有 = 已记账」的读法就废了）。", "error") for n in stale]
-    return out
+    return out + stale_warnings
 
 
 # ─── 对话黑话冻结（§16；对照表 = skill rgl-glossary）─────────────────────────────

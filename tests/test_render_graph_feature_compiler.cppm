@@ -1151,7 +1151,7 @@ TEST_CASE("ao.rtao plan 的形状契约（golden）：只改既有 pass 的身�
 	REQUIRE_FALSE(applyPlanned(d, "ao.rtao").refused());
 
 	// ① 结构不变：本特性**不新增** pass / 附件（它是「改既有 pass 的身份」，不是「加一条链」——
-	//    这也是它不住 `:decorate_rtgi` 而住 `:decorate` 的原判据）。同一条 pass 原地换身份。
+	//    这也是它当年不住 `:decorate_rtgi`（已随 T2 删除）而住 `:decorate` 的原判据）。同一条 pass 原地换身份。
 	REQUIRE(d.passes.size() == base.passes.size());
 	REQUIRE(d.attachments.size() == base.attachments.size());
 	CHECK(indexOfPass(d, "ao") == std::string_view::npos);  // 图上不再有 ao 身份

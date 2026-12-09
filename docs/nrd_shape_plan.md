@@ -931,9 +931,9 @@ A/B/A 三台对照（同一台机器、同一会话、串行；日志见 §6.1.0
 - `rgl/frame/rtgi_nrd.cppm` / `_impl.cppm`（pack/temporal/unpack 节点体）、`rgl/frame/rtgi_realtime_denoise.cppm`
   （à-trous/upsample 选槽）、rgl/rtgi_nrd_external.cppm / `_impl.cppm`（adapter/external/unpack）、
   `rgl/frame/rtgi_restir.cppm` / `_impl.cppm`（resolve 的 splitSpecular）。
-- `rgl/scene/render_graph_decorate_rtgi_nrd.cppm`（附件/ pass / commit 的唯一图声明）。
+- `git:rgl/scene/render_graph_decorate_rtgi_nrd.cppm`（附件/ pass / commit 的唯一图声明）。
 - `rgl/scene/render_graph_contracts.cppm`（纯契约常量分区；主接口 350 行）、
-  `rgl/scene/render_graph_decorate_rtgi_nrd.cppm`（NRD 尾的图声明）。
+  `git:rgl/scene/render_graph_decorate_rtgi_nrd.cppm`（NRD 尾的图声明）。
 
 ### 文档分工（本次规划各写在哪）
 
@@ -2140,7 +2140,7 @@ M27、§6.1.0.7 的变异 C 同一个洞）。这四条只能红在源树锚点�
 
 1. 🔴 **"三枚锚不变"对任何动 à-trous 的刀按构造不可能满足**（本轮实测，不是推测）：出厂
    `nrd_shape=false` 那条路**也在跑 à-trous** —— `appendRtgiDenoiseTail` 的 `else` 分支 =
-   `appendRtgiAtrousOnly`（`rgl/scene/render_graph_decorate_rtgi.cppm:489`），`rtgi.realtime` 出厂
+   `appendRtgiAtrousOnly`（`git:rgl/scene/render_graph_decorate_rtgi.cppm:489`），`rtgi.realtime` 出厂
    `true`（`configs/runtime.lua:375`），本会话 gates 冒烟后的 `build/rgl/logs/gllog.txt` 里
    `rtgi: realtime atrous0/1/2` 三行都在。三枚锚与 `just gates` 第五步的门开锚**是同一枚**
    （`Justfile` 的 `rtgi-gate-on` 硬编码）。所以将来谁要把这刀捡回来：要么按 `Justfile` 自己写的流程换代出厂锚并
@@ -3674,7 +3674,7 @@ C **0.9888** / A 0.9783 / B 0.9824 ⟹ 在**已被去噪抹平**的图面上再�
 | 改在哪 | 改动 |
 |---|---|
 | `render_graph.cppm` | 新增单一真相源 `kRtgiNrdRecursionRound = 0u` + `rtgiNrdRecursionOutName()`（从接线表第 k 轮现取 outName）。**"哪一轮"只此一处**，装饰器与节点体各自取它。 |
-| `render_graph_decorate_rtgi_nrd.cppm` | `kRtgiNrdCommits` 第一条的**源**：`rtgi_nrd_accum` → `rtgiNrdRecursionOutName()`。目的端三张都没换 ⟹ `kRtgiNrdHistNames` 与节点体三枚 generation 的**"同生同死"判据一字未改**（没有引进第四张历史）。 |
+| `git:render_graph_decorate_rtgi_nrd.cppm` | `kRtgiNrdCommits` 第一条的**源**：`rtgi_nrd_accum` → `rtgiNrdRecursionOutName()`。目的端三张都没换 ⟹ `kRtgiNrdHistNames` 与节点体三枚 generation 的**"同生同死"判据一字未改**（没有引进第四张历史）。 |
 | `rtgi_atrous.comp.slang` + `rtgi_realtime_denoise.cppm` | push 的保留格 `pad0` 升成**语义位** `outAlphaViewZ`（布局未变：@20、32B 零 padding），决定点 = `atrousOutCarriesViewZ(round, nrdShape)`（`nrdShape && round == kRtgiNrdRecursionRound`）。**为什么必须动它**：第 0 轮的输出从此跨帧，而 temporal 的深度判据吃 `g_history[prevPx].a` = 上一帧那格的 **viewZ** —— 那张图不再由 temporal 写，通道契约就跟着跨环了。 |
 | `rtgi_nrd_temporal.comp.slang` | **只改注释**（绑定面表 + 「输出格式」+ 新增「已接（第七刀）」那节）。逐像素算式一字未动。 |
 
@@ -3971,7 +3971,7 @@ DCR〔median3〕rms −0.0%、med −0.2…−0.4%）。按 §4.4 的处置规�
 **一处报备的偏离**（随第三批一起撤销，记在这里是因为理由本身仍然成立）：`eps` 写成
 `kDepthEpsAbs(1 mm) + kDepthEpsRel(2⁻¹¹ ≈ 4.88e-4)·curZ`，而不是论文里那个绝对常数。原因是本链
 `prevZ`（历史 `.a`）与 `curZ`（`guides0.x`）**两边都住在 `rgba16_sfloat`**
-（`render_graph_decorate_rtgi_nrd.cppm:88/101`：`guides0` 与 `hist` 同为 `kRtgiSignalFormat`）：
+（`git:render_graph_decorate_rtgi_nrd.cppm:88/101`：`guides0` 与 `hist` 同为 `kRtgiSignalFormat`）：
 20 m 处 fp16 自己的量子就 ~10 mm，只给绝对 eps 会让**平坦而远**的表面每格都被判死——症状与容差
 过紧一模一样，根因却是通道精度。0.049% 仍比原来的 1% 紧 20 倍，注释里写明"这是存储量子、不是
 τ 换名回来"。

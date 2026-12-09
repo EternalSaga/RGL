@@ -377,7 +377,7 @@ export bool graphHasPassState(std::span<const RgPassPlan> passes, RgPassKind kin
  * 🔴 与 `graphHasDeferredLight`（编译产物侧，吃 `std::span<const RgPassPlan>`）**是两个函数、
  * 不许合并**：两者输入类型不同轴——本函数吃的是**装饰前的意图**（`RgGraphDesc`，装饰器据此
  * 决定"这张图我能不能贴、往哪儿贴"），那边吃的是**编译产物**（装配期之后有人问"这图里有没有
- * deferred 光照"）。合并会把"查询面"与"改图前判据"搅在一起（同 `decorate_rtgi` 里那条
+ * deferred 光照"）。合并会把"查询面"与"改图前判据"搅在一起（同已删的 `:decorate_rtgi` 里那条
  * 「这里是 desc 侧，那边是编译产物侧」的轴）。
  *
  * 收口前这条判据有 5 份实现：4 份内联在 `render_graph:decorate{,_di,_rtgi}`（`find_if` 谓词
@@ -412,7 +412,7 @@ export [[nodiscard]] bool rgGBufferContractHeld(const RgGraphDesc& desc);
 // ─── 图编辑原语（P1-d 单源；定义 = render_graph_facts.cppm）───────────────────────
 //
 // 🔴 **为什么这四条要抬进主接口**：收口前它们**每个消费模块各写一份**——`priorDepthWriter`
-// 两份（`render_graph:decorate_helpers` 返回整条 `RgPassAttachment` ／
+// 两份（`render_graph:decorate_helpers`（已删，T2）返回整条 `RgPassAttachment` ／
 // `render_graph_feature_compiler:helpers` 返回 `std::string`）、`isColorAttachment` /
 // `sampledColorName` / `swapchainColorConsumerIndex` 各两份（`render_graph:decorate` 的匿名
 // namespace ／ `:helpers` 的导出版）。四对谓词体逐字同义**而不同源** ⟹ 改一处漂一处；而锚点
@@ -434,8 +434,9 @@ export [[nodiscard]] bool rgGBufferContractHeld(const RgGraphDesc& desc);
  *
  * 为什么从 `borrowDepthFromPriorWriter`（边查边改）拆成纯查询：B2-5 起「改前驱 storeOp」这件事
  * 要能被**记录 + 还原**（撤 pass 时必须还原成原值），于是补丁得先算成数据（`RgStoreOpPatch`）
- * 再由 apply 落盘 —— 边查边改的函数产不出「原值是什么」这条信息。带副作用那一半仍留在
- * `render_graph:decorate_helpers` 的 `borrowDepthFromPriorWriter`（它改的是 desc，不是判据）。
+ * 再由 apply 落盘 —— 边查边改的函数产不出「原值是什么」这条信息。带副作用那一半曾住在
+ * `render_graph:decorate_helpers` 的 `borrowDepthFromPriorWriter`（它改的是 desc，不是判据；
+ * 该分区与函数已随 T2 删除，plan 现在自己发 `patchStoreOp`）。
  *
  * 🔴 **返回整条 `RgPassAttachment` 而不是名字**（收口时以这一版为准）：highlight 的 plan
  * （`planDiagnosticsHighlight`）还要读 `storeOp`
@@ -777,7 +778,8 @@ export std::array<uint32_t, 4> shadowTile(uint32_t c, uint32_t tileSize, uint32_
 // 🔴 **P2-d（2026-12-08，长程计划 §7 T8）退场的最后一枚「待退」装饰器**：`decoratePickingPass`
 // 的声明与定义（含只服务它的那条 depth 写者谓词）都已删除，**同一批**已从 `PRODUCTION_DECORATOR_ALLOWLIST`
 // 划掉 → docs/风格检查规则.md §15.3。allowlist 当时剩 3 条 = shadow 基础图 finalize + RTGI trace/di
-// 两枚形状源，**没有一枚是「待退」**（T10 又把 shadow 改名划掉 ⟹ 今天 2 条 = RTGI trace/di）。拾取现在只有一条来路 = feature id `diagnostics.picking` →
+// 名单已清零（T2，2026-12-09：RTGI trace 那最后一枚形状源也删了）⟹ 今天扫描面里一枚 `decorate*Pass` 定义都没有。
+// 拾取现在只有一条来路 = feature id `diagnostics.picking` →
 // `planDiagnosticsPicking`（`render_graph_feature_compiler_plans_picking.cppm`），与链上特性同批由
 // `compileFeatures` 落图（装配层的原位 adopt 与 skip 参数已删）。契约与形状 → 本文件里那条指针块
 // （原声明位置）+ 下方「已退场的装饰器」段。
@@ -785,8 +787,9 @@ export std::array<uint32_t, 4> shadowTile(uint32_t c, uint32_t tileSize, uint32_
 // ── 已退场的装饰器（逐条留指针，别在别处另抄一份"谁还在"）──────────────────────────
 //
 // decorateAoApplyPass 已退场（2026-12-08，长程计划 §7 T7b2b2）。
-// decorateRtgiTracePass 已搬进接口分区 `:decorate_rtgi`（2026-11-05 去噪链开工，纯搬移；
-// 拆的判据 = 它锚 deferred light 而非成片消费者链，与链装饰器职责不同轴）。
+// decorateRtgiTracePass 已退场（T2，2026-12-09）：trace 生产路径 = planRtgiTrace 显式 ops
+// （形状住 `render_graph_feature_compiler:plans_rtgi` / `:plans_rtgi_attach` /
+// `:plans_rtgi_passes` / `:plans_rtgi_denoise`）。
 // 🔴 **P2-b（§7 T6）退场的三枚**：`decorateContactShadowPass` / `decoratePointShadowPass` /
 // `applyRtaoChannel`。生产路径 = catalog + `featurePlanFunction` + `applyFeaturePlan`：
 //  - 接触阴影 ss / rt 档 → `planContactShadowSs` / `planContactShadowRt`（`contact_shadow.ss` /
@@ -810,78 +813,12 @@ export std::array<uint32_t, 4> shadowTile(uint32_t c, uint32_t tileSize, uint32_
 // 一条 `appendAttachment`（object_id，r32_uint）+ 一条 `insertPassAfter`（锚点 = 首个
 // `drawSource=="opaque"` 且带 depthWrite 输出的 drawMesh pass），两张输出（object_id clear
 // **四个分量全零** + 借来的 depth load/store）。
-// ⚠ 共享原语没有跟着退场：`swapchainColorConsumerIndex` / `sampledColorName` /
-// `priorDepthWriter` / `isColorAttachment`（`:facts` 定义）仍服务 `:plans` + `:plans_highlight`
-// 与 `:decorate_rtgi` / `:decorate_di`；`borrowDepthFromPriorWriter`（`:decorate_helpers`）
-// 服务那两枚 RTGI/DI 装饰。问者数 = `render_graph_facts.cppm` 段头（现算，别凭记忆）。
+// decorateRtgiDiPass 已退场（D1b，2026-12-09）：DI 生产路径 = planRtgiDi 显式 ops。
+// ⚠ 共享原语：`swapchainColorConsumerIndex` / `sampledColorName` / `priorDepthWriter` /
+// `isColorAttachment`（`:facts` 定义）仍服务 `:plans` + `:plans_highlight`；
+// `borrowDepthFromPriorWriter`（`:decorate_helpers`）已删（T2）——plan 用 `priorDepthWriter`
+// 查前驱、再发 `patchStoreOp` 补 store。问者数 = `render_graph_facts.cppm` 段头（现算，别凭记忆）。
 
-/**
- * 实时 RTGI 链的图装饰：附件申报 + 生产段/去噪尾 pass 插入 + 消费者输入边。
- *
- * 锚点 = 图里的 **deferred 光照 pass**（`kind == drawLight && state == kDeferredLightState`），
- * 插在它**之前**。为什么锚 light 而不是链上那个共享锚点：ssr / taa / velocity / ao_apply 四处
- * 编辑锚的是「写 swapchain 且 sampleRead 色附件」的 pass（= tonemap），因为它们要接进**成片
- * 消费者链**；本链的消费者是 **light**（light 采 GI 的那张图），而它读的 depth / gbuffer_normal
- * 由 **geometry** 写。插在 light 之前 = 天然满足「geometry 之后、light 之前」。复用
- * `swapchainColorConsumerIndex` 会**错**：那个判据找的是 tonemap，插在那里本链就读不到本帧
- * G-buffer 了。
- *
- * 门 `rtgi.realtime` 由调用方（`planRtgiTrace`）保证：本函数无条件插 ReSTIR 生产段
- * （`insertRestirPasses`）+ 共享去噪尾（à-trous ×3 + upsample + 消费者边 + 帧末提交）。
- *
- * ## 跳过条件（两条，任一命中即不插、返回 false，图不变）
- *  1. 图里没有 deferred 光照 pass（锚点未命中）——自定义图没写 `state="light"` 的 drawLight。
- *  2. 图里**不**逐一有 `kGBufferAttachments` 契约表的全部通道 —— 与 ssr plan 的 `missingRole`
- *     （anchor `gbuffer`）同一条边界（实时 GI 是 deferred-only）与同一条理由。
- *
- * @param desc   图声明（原地修改）
- * @param spatial 门 `rtgi.restir_spatial`（生产段**第 3 段**：同帧空间重采样）。
- *        🔴 它决定三件事，而三件必须同进同退：
- *        ① spatial 的四张附件**申报与否**（申报了不插 = 四张白分配的半分辨率 RGBA32F
- *           + 每帧一条"never used by any pass"警告，实测出现过）；
- *        ② `restir_spatial` 那条 pass 插不插；
- *        ③ `restir_resolve` 的四张输入名（走 `restirResolveImageNames`，节点体同源）。
- * @param nrdShape 门 `rtgi.nrd_shape`（**NRD 形状去噪尾**：pack/temporal 夹住 à-trous 三轮、
- *        unpack 在它之后）。为真时决定几件事，同进同退：
- *        ① NRD 尾附件申报与否；
- *        ② `rtgi_nrd_pack` / `rtgi_nrd_temporal`（à-trous 之前）与 `rtgi_nrd_unpack`（à-trous
- *           之后、upsample 之前）三条 pass 插不插；
- *        ③ à-trous 三轮的 `g_m1`/`g_m2` 输入名（`rtgi_nrd_accum*` ↔ `rtgi_fixed*`）与 upsample
- *           的 `g_diffuse` 输入名（`rtgi_nrd_diffuse` ↔ `rtgi_diffuse`）。
- *        节点体吃**同一个 bool** 选同一枚堆槽（`RtgiAtrous` / `RtgiUpsample` 的构造参数）。
- * @param nrdSplitTail 门 `rtgi.nrd_split_tail`（**P2a：自研尾的分通道档**）。
- *        与 `nrdShape` 折成 `splitTailArm` 后决定两件事，两件同进同退：
- *        ① 附件 `rtgi_fixed_variance` 申报与否（判点 = `rtgiFixedVarianceName`，唯一实现点）；
- *        ② `restir_resolve` 的**第三条**输出边（同一次 dispatch 写，不另开 pass）。
- * @return true = 已装饰；false = 上面两条之一未过（图不变）。🔴 两条都是「这张图不是我们要贴的
- *         那张」，不是「资源不够」。
- */
-export bool decorateRtgiTracePass(RgGraphDesc& desc, bool spatial, bool nrdShape,
-	bool nrdSplitTail = false);
-
-/**
- * ReSTIR DI Stage 4c-2 的图装饰：在 deferred `light` pass **之前**插四条 full-res compute pass
- * （`rtgi_di_initial` → `rtgi_di_temporal` → `rtgi_di_spatial` → `rtgi_di_final`），申报 15 张
- * 附件（含 final 写回的 shade 两张），并在图末追加四条历史提交 blit（reservoir 源 = shade）。
- *
- * 与 `decorateRtgiTracePass` 同一条锚点/跳过纪律：
- *  ① 图里没有 `kind=drawLight` 且 `state=light` 的 pass → 返回 false（不改图）；
- *  ② `kGBufferAttachments` 契约表不齐 → 返回 false；
- *  ③ depth 按角色反查（`borrowDepthFromPriorWriter`），借用不到时用规范名。
- * P3a2a 起 `scene_tlas` 以 `asRead` 进图（附件 + 真读 `g_tlas` 的三条 pass 的声明边）；
- * P3a2c2 起 `previousTlas` 档额外申报上一帧 ring 的逻辑 AS 并给 temporal 挂读边。
- * DI 灯 buffer 不进图边（节点体按堆槽绑定）。
- *
- * 门关（`rtgi.di=false`）时**调用方不调本函数** ⟹ 附件 / 三条 pass / 四条 commit 都不落图
- * （结构性逐位不变）。
- * @param desc 图声明（原地追加/插入）
- * @param previousTlas `rtgi.dynamic_tlas` 是否生效：为 true 时额外申报上一帧 TLAS ring 的
- *        逻辑 resident AS（`kSceneTlasPrevResourceName`）并给 `rtgi_di_temporal` 挂一条
- *        `asRead`。ring 只在那一档存在；物理 2 槽与槽选择（push）归 `RtAssembly`，图不解释。
- *        默认 false = 既有调用点/测试逐位不变。
- * @return true = 已插 pass + 附件 + commit；false = 上面任一条跳过条件命中。
- */
-export bool decorateRtgiDiPass(RgGraphDesc& desc, bool previousTlas = false);
 
 /** G-buffer 附件契约条目 + 契约表（名字 + 格式串）——已移入叶子模块 gbuffer_contract。 */
 

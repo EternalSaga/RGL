@@ -441,7 +441,7 @@ export inline constexpr std::string_view kindName(RgPassKind kind) {
  * ⟹ 两处必须吃**同一个函数**，而不是各写一份三元表达式（各写一份 = 迟早要漂的那两份）。
  *
  * @param spatial 图事实 `rtgi.restir_spatial`（门开 = spatial 那条 pass 在图里）。
- *                🔴 与 `decorateRtgiTracePass` / `registerRestirProduction` 吃的是同一个 bool
+ *                🔴 与 `planRtgiTrace` / `registerRestirProduction` 吃的是同一个 bool
  *                （配置一处取）。两处不同源 = 图里插了 pass 而描述符按另一档指。
  */
 export inline constexpr auto restirResolveImageNames(bool spatial) {
@@ -674,7 +674,7 @@ export inline constexpr std::string_view rtgiNrdRecursionOutName() {
  * 本来就在两侧手上（`atrousInputNames` 的另外三枚同型），换 optional 会让四个字段变成两种类型。
  *
  * 🔴 **门关返回空**这件事本身是"legacy 尾与出厂档逐位不变"的机器落点之一：门关既不发边也不
- *    领新槽，`rtgi_nrd_len` 那张图在门关档**根本不存在**（`:decorate_rtgi_nrd` 整段不落地），
+ *    领新槽，`rtgi_nrd_len` 那张图在门关档**根本不存在**（`:plans_rtgi_denoise` 门关时整段不落地），
  *    所以"别名到 g_m1"在类型上与尺寸上都自洽。判点 = `tests/test_restir_gi.cppm` 的
  *    「σ_l 逐像素 1/√A 源树契约」①（把这一行的短路删掉 ⟹ 门关去领一张不存在的图）。
  */
@@ -699,7 +699,7 @@ export constexpr auto rtgiAtrousLenName(bool nrdShape) -> std::string_view {
  * 读取的图」；而全仓所有 signal 附件都是 **storage 写 + 采样读**（`kRtgiNrdAttachmentRows` 那张
  * 表的格式列就是这条口径的登记表）。写者换成生产段末条 pass（= resolve，它今天已经是
  * `rtgi_fixed`/`rtgi_fixed2` 的写者）零风险，且米制距离在链上**只有它**能算（trace 臂在尾存在时
- * 根本不在图里，见 `:decorate_rtgi` 头注释那两条臂）。
+ * 根本不在图里，见 `:plans_rtgi_passes` 头注释）。
  *
  * ## 为什么存**原始米制**而不是归一化值（跨消费者口径）
  *
@@ -719,9 +719,9 @@ export constexpr auto rtgiHitDistName(bool nrdTail) -> std::string_view {
  *
  * 🔴 形状逐字同上面 `rtgiHitDistName`（同一类静默错只有一个来源才堵得住）：入参是**已经折好**
  * 的合取「自研尾的分通道档」= `restir && nrdShape && nrd_split_tail`。图侧折**一**
- * 次（`decorateRtgiTracePass` 定义处，裸 bool 只在那里同时在手上），折好的值同时给
+ * 次（`planRtgiTrace` 定义处，裸 bool 只在那里同时在手上），折好的值同时给
  * `appendRtgiAttachments` 与 `insertRestirPasses`；节点体侧折一次（`main_gi.cppm`）。
- * 本函数**不**自己读配置：装饰器不读配置是 `:decorate_rtgi` 头注释里那条纪律（第二个读配置的
+ * 本函数**不**自己读配置：plan 不读配置是 `planRtgiTrace` 契约注释里那条纪律（第二个读配置的
  * 地方 = 两条路径可以各自认为该自己上）。
  *
  * 空串 = 三件事同时不发生：装饰器不申报附件、resolve 不挂那条输出边、节点体把 `g_out3`
@@ -771,7 +771,7 @@ export constexpr std::string_view rtgiNrdMomentsName(bool splitTail) {
  *
  * 🔴 顺序**必须**与 contracts 表逐字对齐（`kRtgiNrdHistNames`）：下标承重（节点体
  *    `histGenerations[i]` 与 `kRtgiNrdHistSpecs[i]` 按同一个 i 走）。判据 = `rtgi_nrd_impl.cppm`
- *    那条「同序同数」的 static_assert + `:decorate_rtgi_nrd` 那条按名逐个比。
+ *    那条「同序同数」的 static_assert + `:plans_rtgi_denoise` 那条按名逐个比。
  * ⚠ 债-204 起只有这一族（spec 那一路的四张已删除），本函数不带"哪一路"参数。
  */
 export constexpr auto rtgiNrdHistNames() -> std::span<const std::string_view> {
@@ -881,7 +881,7 @@ export {
  * storageImage, reserved, resident`（= 附件表摘要 `computeAttachmentTableHash` 的现状顺序）。
  *
  * ⚠ 两个消费口径**刻意不同**，都从这里取同一份清单：
- *  - 桥 `diffPlans` 的 `sameAttachment` **全等**比较（含 `reserved` / `resident`）：翻转它 =
+ *  - 已删的桥（T2）`diffPlans` 的 `sameAttachment` **全等**比较（含 `reserved` / `resident`；下面两条是桥当年的口径）：翻转它 =
  *    已有附件字段变了 = 按现有纪律结构化拒绝，不新造 op；
  *  - `applyAppendAttachment` 的 `sameAttachmentShape` **跳过 `reserved`**：预规划占位附件与
  *    特性 plan 的附件本来就该在这一格不同（那正是「同名同形状 = 空操作」这条幂等规则的语义）。

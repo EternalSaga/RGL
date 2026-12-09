@@ -438,7 +438,7 @@ RgFeaturePlanFn featurePlanFunction(std::string_view featureId) {
 	if (featureId == "gi.realtime")
 		return planRtgiTrace;
 	if (featureId == "rtgi.di")
-		return planRtgiDi;  // S3b：同一条 diffPlans 桥；蕴含由 computeFeatureActivation 判
+		return planRtgiDi;  // S3b：显式 ops；蕴含由 computeFeatureActivation 判
 	if (featureId == "diagnostics.picking")
 		return planDiagnosticsPicking;  // S1b：显式 ops（§7 T8 起与链上特性同批由 compileFeatures 落图）
 	if (featureId == "diagnostics.highlight")

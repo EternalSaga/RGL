@@ -24,14 +24,14 @@ module rtgi_realtime:denoise;
  *     而生产段一个字没动。
  * ⚠ 触发拆分的实测读数：当年的 rtgi 节点体实现分区拆前 **484/500** 代码行（本刀加 m2 选槽
  *     与两个 helper 之前是 457），再混住即超线。上限不是要绕的，是要找缝的（先例 =
- *     `:decorate_rtgi` / `:decorate_rtgi_nrd` 那两次按"链段"拆，与本分区是同一条边界在
+ *     `:decorate_rtgi` / `:decorate_rtgi_nrd` 那两次按"链段"拆（两分区已随 T2 删除，形状在 `:plans_rtgi*`），与本分区是同一条边界在
  *     图侧与节点体侧的各一半）。
  *
  * ## 为什么是**实现分区**（`module`）而不是接口分区
  *
  * 两个类的**声明**全住主接口 `rtgi_realtime.cppm`（外部消费者 = `main:gi`），
  * 本分区只带它们的**定义**；`refuseRtgiRealtime` 从 `:detail` 拿
- * （先例 = `render_graph:decorate_helpers`）。公开面一个名字都没多。
+ * （先例 = 已删的 `render_graph:decorate_helpers`）。公开面一个名字都没多。
  *
  * 🔴 **拆区那一步是纯搬移**：函数体、注释、判据一字未改（非注释行多重集差 0，证明见第三刀的
  *   任务报告）。⚠ 那句"一字未改"只描述**拆区那一步**，不是描述本文件的现状——第四刀在下面
@@ -105,7 +105,7 @@ import rlstd;
  *  - `len`（2026-11-16 本刀新增）：σ_l 的逐像素历史长度 `A`，**唯一取值入口 =
  *    `render_graph_model.cppm::rtgiAtrousLenName`**（门关返回空串）。它不在"三枚同进同退"那条不变式
  *    里——它**是**那条不变式的第四个成员：门开读 temporal 的第三条输出，门关连那张图都没有
- *    （`:decorate_rtgi_nrd` 整段不落地）⟹ 节点体只能把描述符**别名**到本轮 `g_m1`（理由与
+ *    （`:plans_rtgi_denoise` 门关时整段不落地）⟹ 节点体只能把描述符**别名**到本轮 `g_m1`（理由与
  *    自证见 `ensureAtrousInputSlots` 里那条 🔴）。
  */
 struct AtrousInputNames {
@@ -341,7 +341,7 @@ AtrousInputSlots ensureAtrousInputSlots(RenderTargetCache& rtCache, vk::Extent2D
 	// signal 档 rgba16f 半分辨率，见 `:contracts` 的 `kRtgiNrdLenName` 声明处）⟹ 这枚描述符
 	// 在类型、维度、尺寸上都自洽，"顺手挑一张"则会多一个失败自由度（选到 moment 档 =
 	// 视图格式与 shader 的 float4 采样不符，而它只在门关档发生 ⟹ 出厂档当场红，白付一次启动）。
-	// ⚠ 门关档 `rtgi_nrd_len` 这张附件**根本不存在**（`:decorate_rtgi_nrd` 整段不落地），
+	// ⚠ 门关档 `rtgi_nrd_len` 这张附件**根本不存在**（`:plans_rtgi_denoise` 门关时整段不落地），
 	//   所以"按名领槽"这条路在门关走不通——判点 = `rtgiAtrousLenName` 的空串（源树锚 ①）。
 	if (names.len.empty())
 		out.sampled[3] = out.sampled[0];
