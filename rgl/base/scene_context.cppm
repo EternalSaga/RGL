@@ -1000,9 +1000,9 @@ export struct ViewProjection {
 export struct TaaState {
 	// ── 簿记（上一帧位姿，taaSystem 帧尾推进）──
 	glm::mat4 prevViewProj{1.0f};  ///< 上一帧**抖动后** proj·view（与历史图内容同口径）
-	glm::mat4 prevView{1.0f};      ///< 上一帧 world→view（真 NRD 的 worldToViewMatrixPrev 的 view 那半）
-	glm::mat4 prevProjUnjittered{1.0f};      ///< 上一帧**未抖投影**（真 NRD 的 viewToClipMatrixPrev）
-	glm::vec2 prevJitter{};        ///< 上一帧相机抖动（像素，真 NRD 的 cameraJitterPrev）
+	glm::mat4 prevView{1.0f};      ///< 上一帧 world→view（外部参考实现的 worldToViewMatrixPrev 的 view 那半）
+	glm::mat4 prevProjUnjittered{1.0f};      ///< 上一帧**未抖投影**（外部参考实现的 viewToClipMatrixPrev）
+	glm::vec2 prevJitter{};        ///< 上一帧相机抖动（像素，外部参考实现的 cameraJitterPrev）
 	glm::vec2 prevContentShift{};  ///< 上一帧**内容位移** c_{t−1}（像素；= 历史图自己那帧的位移）
 	glm::mat4 prevSpin{1.0f};      ///< 上一帧 SceneSpin::matrix
 	glm::dvec3 prevOrigin{};       ///< 上一帧的**渲染原点**（绝对层）；门关恒 (0,0,0) ⇒ ΔO 恒 0
@@ -1017,8 +1017,8 @@ export struct TaaState {
 	glm::mat4 payloadMotion{1.0f};  ///< 自旋比 `prevSpin·inverse(curSpin)` **复合两帧原点差**
 	                                ///< （门关 = 逐位退化成那条纯旋转式子）
 	bool historyValid = false;      ///< 本帧历史可否复用（false = shader 输出本帧）
-	/// 真 NRD 的历史可用性：判据与 `historyValid` 同源（首帧 / resize / 相机跳切），但**不看
-	/// `aa` 开关**——NRD 尾在 `aa=off` 下也跑，不能把 TAA 的门当成 NRD 的门。`taaSystem` 每帧写。
+	/// 去噪尾的历史可用性：判据与 `historyValid` 同源（首帧 / resize / 相机跳切），但**不看
+	/// `aa` 开关**——去噪尾在 `aa=off` 下也跑，不能把 TAA 的门当成去噪尾的门。`taaSystem` 每帧写。
 	bool denoiseHistoryValid = false;
 };
 

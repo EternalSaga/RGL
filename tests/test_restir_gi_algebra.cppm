@@ -76,14 +76,14 @@ module;
  * （分别 8/8/4/22/14/12 条断言红），M8 TEST=1（哨兵-期望值互斥断言 5 条红）；每条还原后
  * 重建并重跑基线 = 全绿。
  *
- * ## NRD 形状契约（同一文件新增 op 8..12）的变异红线
+ * ## 去噪形状契约（同一文件新增 op 8..12）的变异红线
  *
- *   M9  `denoisePackNormalRoughness` 交换 normal.x / normal.z → NRD 形状用例红（实测 2 条断言）。
- *   M10 `denoiseMotionVectorUV` 用 `extent.yx` 代替 `extent` → NRD 形状用例红（实测 2 条）。
- *   M11 `denoisePackConfidence` 去掉 `clamp(0,1)` → NRD 形状用例红（实测 2 条）。
+ *   M9  `denoisePackNormalRoughness` 交换 normal.x / normal.z → 去噪形状用例红（实测 2 条断言）。
+ *   M10 `denoiseMotionVectorUV` 用 `extent.yx` 代替 `extent` → 去噪形状用例红（实测 2 条）。
+ *   M11 `denoisePackConfidence` 去掉 `clamp(0,1)` → 去噪形状用例红（实测 2 条）。
  *   三条还原后基线 456 断言全绿（RADV STRIX_HALO，2026-11-10）。
- *   ⚠ 这一层只验**语义/通道/往返**；NRD 的 R10G10B10A2/OCT、YCoCg、归一化 hitDist 与
- *     两个 descriptor space 是接真库时的 adapter，不能拿本用例当“NRD 已兼容”的证据。
+ *   ⚠ 这一层只验**语义/通道/往返**；外部参考实现的 R10G10B10A2/OCT、YCoCg、归一化 hitDist 与
+ *     两个 descriptor space 是接真库时的 adapter，不能拿本用例当“厂商去噪器已兼容”的证据。
  *
  * ⚠ M2 刻意**不声明为已测**：本文件第一条用例只有 `M=1` 的 incoming，乘不乘 M 在数值上
  * 不可区分。写出来是为了防止后来人把"Combine 测过了"读成"M 那一项也测过了"。
@@ -197,7 +197,7 @@ constexpr uint32_t kOpShade = 4;
 constexpr uint32_t kOpPack = 5;
 constexpr uint32_t kOpUnpack = 6;
 constexpr uint32_t kOpEmpty = 7;
-// NRD 形状契约用例（与 tests/shaders/restir_gi_algebra.comp.slang 的 kOpDenoise* 同步）
+// 去噪形状契约用例（与 tests/shaders/restir_gi_algebra.comp.slang 的 kOpDenoise* 同步）
 constexpr uint32_t kOpDenoiseNormal = 8;
 constexpr uint32_t kOpDenoiseRadiance = 9;
 constexpr uint32_t kOpDenoiseMotion = 10;
@@ -284,7 +284,7 @@ constexpr float kReprFullX = 1024.0f, kReprFullY = 512.0f;
 /// 而产品的实际档位由 ⑦（无参包装 + CPU 常量派生的不变式）钉。
 constexpr float kReprTableTier = 2.0f;
 
-// NRD 的命中距离归一化（`rtgi_denoise_shape.slang::denoiseNormHitDist`；P1 2026-11-17 真 hitDist）。
+// 去噪命中距离归一化（`rtgi_denoise_shape.slang::denoiseNormHitDist`；P1 2026-11-17 真 hitDist）。
 // 被测的是**产品真函数**：pack 的 `radiance.w` 与 resolve 的 external 臂两个调用点吃的就是它
 // ⟹ 探针红的地方就是产品交付面错的地方。24/25 两个 op 号位是已整件回退的那两刀的**保留槽**
 // （§6.1.0.19 / §6.1.0.20），编号不复用，所以这里取 26。
@@ -1675,16 +1675,16 @@ TEST_CASE("restir gi shader 代数：Pack / Unpack 通道映射（两个方向�
 }
 
 
-TEST_CASE("NRD 形状契约：normal/roughness、radiance/hitDist、motion、confidence、demod 往返") {
-    // 这组用例只验**语义层**（rtgi_denoise_shape.slang 的纯函数），不验 NRD 的真实 ABI：
-    // 真 NRD 的 R10G10B10A2/OCT、YCoCg、归一化 hitDist、两个 descriptor space 是接库时的
+TEST_CASE("去噪形状契约：normal/roughness、radiance/hitDist、motion、confidence、demod 往返") {
+    // 这组用例只验**语义层**（rtgi_denoise_shape.slang 的纯函数），不验厂商去噪器的真实 ABI：
+    // 厂商去噪器的 R10G10B10A2/OCT、YCoCg、归一化 hitDist、两个 descriptor space 是接库时的
     // adapter 细节。这里先把“通道/单位/往返”钉住，后面生产 pass 与测试共用同一份函数。
     std::vector<Case> cases;
 
     // ① normal + roughness 往返（线性原型；roughness 两两不同才看得出通道交换）
     {
         Case c;
-        c.name = "NRD normal/roughness 往返";
+        c.name = "去噪 normal/roughness 往返";
         c.op = kOpDenoiseNormal;
         c.a.pos = {0.267f, 0.535f, 0.802f};
         c.a.pdf = 0.35f;
@@ -1699,7 +1699,7 @@ TEST_CASE("NRD 形状契约：normal/roughness、radiance/hitDist、motion、con
     const std::array<float, 3> radiance{0.4f, 0.5f, 0.6f};
     for (const float hitDist : {0.5f, 0.05f}) {
         Case c;
-        c.name = std::string{"NRD radiance/hitDist 往返 hitDist="} + std::to_string(hitDist);
+        c.name = std::string{"去噪 radiance/hitDist 往返 hitDist="} + std::to_string(hitDist);
         c.op = kOpDenoiseRadiance;
         c.a.rad = radiance;
         c.a.pdf = hitDist;
@@ -1713,7 +1713,7 @@ TEST_CASE("NRD 形状契约：normal/roughness、radiance/hitDist、motion、con
     // ③ motion：像素位移 → UV、viewZ 差；extent 用非方形，防 x/y 写反
     {
         Case c;
-        c.name = "NRD motion：像素位移→UV + viewZ 差";
+        c.name = "去噪 motion：像素位移→UV + viewZ 差";
         c.op = kOpDenoiseMotion;
         c.a.pos = {4.0f, -2.0f, 0.0f};
         c.a.pdf = 5.0f;       // viewZPrev
@@ -1730,7 +1730,7 @@ TEST_CASE("NRD 形状契约：normal/roughness、radiance/hitDist、motion、con
     // ④ confidence 钳制：上界/下界各一条反向半边
     for (const float conf : {1.5f, -0.5f}) {
         Case c;
-        c.name = std::string{"NRD confidence 钳制 input="} + std::to_string(conf);
+        c.name = std::string{"去噪 confidence 钳制 input="} + std::to_string(conf);
         c.op = kOpDenoiseConfidence;
         c.a.pdf = conf;
         Fields out;
@@ -1742,7 +1742,7 @@ TEST_CASE("NRD 形状契约：normal/roughness、radiance/hitDist、motion、con
     // ⑤ demodulation 往返：outgoing = L·diffFactor，再除回去必须回到 L
     {
         Case c;
-        c.name = "NRD demod：toOutgoing → toIncident 往返";
+        c.name = "去噪 demod：toOutgoing → toIncident 往返";
         c.op = kOpDenoiseDemod;
         c.a.rad = {0.3f, 0.4f, 0.5f};
         c.a.nrm = {0.2f, 0.3f, 0.4f};
@@ -2964,7 +2964,7 @@ TEST_CASE("restir gi shader 代数：op15 是保留空槽——旧沸腾判据�
 // "邻居现在长什么样"的盒 ⟹ 邻居色度互相耦合 ⟹ 成片低频色块，而色块正是本链的主指标）。
 // 被测换成新算式 `denoiseChanStatsNew/Add/Clip`，**仍然是产品的真函数** —— `rtgi_denoise_temporal`
 // 那条 3×3 循环调的就是这三个，本 op 用同一份 ⟹ 探针红的地方就是产品错的地方。
-TEST_CASE("NRD 邻域 μ±γσ：三条边各自钳住 / γ=0 塌到 μ / 帧数闸门与格数 / 单格 σ=0 钉住 / 空统计不钳") {
+TEST_CASE("去噪邻域 μ±γσ：三条边各自钳住 / γ=0 塌到 μ / 帧数闸门与格数 / 单格 σ=0 钉住 / 空统计不钳") {
     // 🔴 **取值全取 dyadic**（二进分数、有效位极短），且四格邻域按"每通道取值只出现两个不同档、
     //    各两次"来配 ⟹ 每通道的 var 恰为二进分数的平方 ⟹ `sqrt` 也是精确的二进分数 ⟹ 连同色空间
     //    往返全程在 fp32 里**逐步精确**，于是可按**逐位**判（`relTol = absTol = 0` ⟹ `expectNear`
@@ -3165,7 +3165,7 @@ TEST_CASE("NRD 邻域 μ±γσ：三条边各自钳住 / γ=0 塌到 μ / 帧数
 // ## 期望值出处
 // 手工推的**二进分数比值**（逐条写成 `整数/2ᵏ`），不是把被测函数再跑一遍；⑤ 另加一档把 uv 换回
 // 全纹素坐标后 REQUIRE「恰为 `2·px`」——那是"样本在全像素 2px 的中心"这条性质的直接表达。
-TEST_CASE("NRD 半分辨率重投影对齐：样本点 = 块左上全纹素中心 / 取整是 floor 不是 round") {
+TEST_CASE("去噪半分辨率重投影对齐：样本点 = 块左上全纹素中心 / 取整是 floor 不是 round") {
     std::vector<Case> cases;
 
     // ── ① 样本点 UV（只钉「原点在哪」这一件事）──
@@ -3466,16 +3466,16 @@ TEST_CASE("NRD 半分辨率重投影对齐：样本点 = 块左上全纹素中�
 }
 
 
-// ── op26：NRD 命中距离归一化（P1 真 hitDist，**真函数** `rtgi_denoise_shape.slang::denoiseNormHitDist`）──
+// ── op26：去噪命中距离归一化（P1 真 hitDist，**真函数** `rtgi_denoise_shape.slang::denoiseNormHitDist`）──
 //
 // ## 这一档补的是什么空洞
 // 产品式子（`rtgi_denoise_shape.slang`，注释里点明「`IN_DIFF/SPEC_RADIANCE_HITDIST.w` **必须**是这个
 // 归一化值，不是原始世界距离」）：
-//     smc = (1 − exp2(−200·r²)) · pow(saturate(r), 0.5)      // NRD 的 spec magic curve
+//     smc = (1 − exp2(−200·r²)) · pow(saturate(r), 0.5)      // 外部参考实现的 spec magic curve
 //     f   = (3 + |viewZ|·0.1) · lerp(20, 1, smc)             // 归一化长度（米），随视深变长、随粗糙度变短
 //     h   = saturate(t / max(f, 1e-6))                        // 交付值 ∈ [0,1]
 // P1 之前它**一个判据都没有**：两个调用点都在门后进图（`just test` 摸不到设备），而 pack 侧写的是
-// 假常数 0.5 —— 连"调用"都没有。今天它成了 NRD 合同的 `.w`，写反 / 忘 `abs` / 量纲错（把欧氏距离
+// 假常数 0.5 —— 连"调用"都没有。今天它成了外部参考合同的 `.w`，写反 / 忘 `abs` / 量纲错（把欧氏距离
 // 当线性视深传进来）全都不响亮，只在画面上表现为"远处糊成一片/近处不降噪"。
 //
 // ## 期望值出处（不抄被测函数）
@@ -3484,7 +3484,7 @@ TEST_CASE("NRD 半分辨率重投影对齐：样本点 = 块左上全纹素中�
 // 60 / 80 / 800 / 1060；t 取 f 的四分之一 / 二分之一 / 恰等 / 两倍，于是 t/f 是 0.25 / 0.5 / 1 /
 // 1 这类**手推得出**的数（⑧ 那条闭式 = 分数 50/53）。期望值一个都不是从被测函数跑出来的。
 // 判据档 = 相对 1e-6（**不是**逐位），为什么不逐位与实测的 1 ULP 地板 → 下面 `add` 那条注释。
-TEST_CASE("NRD 命中距离归一化：t=0 恰 0 / 很远夹到 1 / 粗糙度与视深各自缩短与拉长 f / 符号与值域") {
+TEST_CASE("去噪命中距离归一化：t=0 恰 0 / 很远夹到 1 / 粗糙度与视深各自缩短与拉长 f / 符号与值域") {
     std::vector<Case> cases;
     // 一条 case = (名字, t 引擎单位, viewZ, rough, 期望 h, 米刻度 s)。s **默认 1.0** ⟹ 下面
     // ①–⑨ 那批 s=1 的期望值与 P1（加这枚参数之前）**逐字一条没改**：这比"另写一条 s=1 的对照"
@@ -3500,7 +3500,7 @@ TEST_CASE("NRD 命中距离归一化：t=0 恰 0 / 很远夹到 1 / 粗糙度与
         c.a.pdf = t;            // [15] 命中距离（米）
         c.a.weightSum = viewZ;  // [16] 线性视深
         c.b.pdf = rough;        // [28] 线性粗糙度
-        c.b.weightSum = meterScale;  // [29] 米刻度 s（P1.5；默认 1.0 = NRD 标准档）
+        c.b.weightSum = meterScale;  // [29] 米刻度 s（P1.5；默认 1.0 = 外部参考实现标准档）
         std::array<float, kOutFloats> e{};
         e[0] = want;
         e[15] = 1.0f;  // 跑到本分支
@@ -3533,7 +3533,7 @@ TEST_CASE("NRD 命中距离归一化：t=0 恰 0 / 很远夹到 1 / 粗糙度与
     add("⑤(c) t=+∞ ⟹ 1.0 而不是 NaN", std::numeric_limits<float>::infinity(), 0.0f, 0.0f, 1.0f);
     // 负 t 不是本链会产出的输入（resolve 写的是 `length(...)` ≥ 0），但 `saturate` 的下界在这里
     // 才有唯一一次被钉到：只夹上界（= `clamp(x,0,1)` 写成 `min(x,1)`）在这一条红，而那种错
-    // 会一路进 NRD 的 `.w`（REBLUR 拿负数当"表面后面的命中"）。
+    // 会一路进厂商去噪器的 `.w`（REBLUR 拿负数当"表面后面的命中"）。
     add("⑤(d) t=−3 ⟹ 夹到 0（saturate 的下界也承重）", -3.0f, 0.0f, 0.0f, 0.0f);
 
     // ── ⑥ 粗糙度那一条轴：r=1 ⟹ smc=1 ⟹ f = 3·lerp(20,1,1) = 3·1 = **3** ──
@@ -3634,7 +3634,7 @@ TEST_CASE("NRD 命中距离归一化：t=0 恰 0 / 很远夹到 1 / 粗糙度与
         "s 疑似连 viewZ 项一起乘了（比值应 3.88，实际 " << at(s001ViewZ) / hView1 << "）");
 }
 
-// ── op27：NRD 历史置信度（P3 真 mvZ，**真函数** `rtgi_denoise_shape.slang::denoiseHistoryConfidence`）──
+// ── op27：去噪历史置信度（P3 真 mvZ，**真函数** `rtgi_denoise_shape.slang::denoiseHistoryConfidence`）──
 //
 // ## 为什么这条只能上设备（而 P3 其余的判据都留在源树文本）
 // 本 op 的全部判点都在**数值边界**上：界上该 0、界内该 4 次幂、NaN 该降 0、eps 该兜住。
@@ -3649,7 +3649,7 @@ TEST_CASE("NRD 命中距离归一化：t=0 恰 0 / 很远夹到 1 / 粗糙度与
 //   · 守卫 `!(prevZ > 0.0)` 改成 `prevZ == 0.0` → ⑧(b)(e) 红（负数与 NaN 被放行）
 //   · 法向阈值判式 `>=` 改 `>` → ⑤(b) 红；把 `normalDot >= thr` 那整条守卫删掉 → ⑤(a)(c) 红
 //   · 探针自己把式子重述一遍（不调产品函数）→ 本 op 对产品的错全盲（本文件反复那条）
-TEST_CASE("NRD 历史置信度：完美=1 / 阈值=0 / 法向反向=0 / 守卫与两条轴的单调 / NaN 降 0") {
+TEST_CASE("去噪历史置信度：完美=1 / 阈值=0 / 法向反向=0 / 守卫与两条轴的单调 / NaN 降 0") {
     // 被测 = 产品真函数 `denoiseHistoryConfidence(prevZ, prevViewZExpected, normalDot)`
     //   （`rtgi_denoise_shape.slang`，P3 起同时是 pack 写 `guides0.z` 与 temporal 读它做慢历史帽加成
     //    的**唯一**式子来源）。为什么必须上设备：它的两个消费点都在门后进图（`just test` 只钉得到
@@ -3794,7 +3794,7 @@ TEST_CASE("NRD 历史置信度：完美=1 / 阈值=0 / 法向反向=0 / 守卫�
 //   M2 双线性换回 floor 单格（不减 0.5/D）  → op28 ①/② 的权重与落点红（w0 从 1 变 0.5625）
 //   M3 折减换成归一化满权重（alphaEff=alpha）→ op28 ③ 的 fold 组三条全红
 //   M7 对齐项写成 `s - 0.5`（漏除 D）        → op28 ① 的 ①(D=2) 与 ⑤(D=1) 各红一边
-TEST_CASE("NRD 交付臂 2×2 双线性取格与支撑折减：样本点对齐 / 权和恒 1 / D=1 退化 / floor 不是截断 / α 按 Σw 打折") {
+TEST_CASE("去噪交付臂 2×2 双线性取格与支撑折减：样本点对齐 / 权和恒 1 / D=1 退化 / floor 不是截断 / α 按 Σw 打折") {
     std::vector<Case> cases;
     // 取值全取 dyadic（1/4、1/8、1/16、1/32）⟹ `f` 与四个乘积在 fp32 里**逐步精确** ⟹
     // 逐位判（relTol = absTol = 0）。这不是洁癖：`0.5625` 这类数一旦进容差，

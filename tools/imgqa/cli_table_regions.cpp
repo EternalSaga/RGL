@@ -147,7 +147,7 @@ std::vector<FlagSpec> regionFlagsTable()
                 "🔴 静态采集**与 motion 每一行**都吃它（此前只喂静态 ⟹ 运动档永远搭不出 ①②③"
                 "四级阶梯，问「方斑在哪一级出现」没有原料）。不多发一次 RPC：同一根 `/readback` "
                 "线，多几枚只是多几个落盘 ⟹ 落帧口径一字不变。\n"
-                "    例：外部 NRD 臂点 `rtgi_fixed2`（= 送进 NRD 的那份归一化 hitDist，rgba32f）、"
+                "    例：外部厂商臂点 `rtgi_fixed2`（= 送进厂商去噪器的那份归一化 hitDist，rgba32f）、"
                 "自研臂点 `rtgi_hitdist`（= 原始米制距离，rgba16f；它**故意不在**阶梯登记表里 —— "
                 "区域的 DCR/带通/火点阈值是线性辐亮度域的数，对距离场不成立，只走"
                 "`rawViewFieldStats` 那条统计）。\n"

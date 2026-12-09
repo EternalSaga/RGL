@@ -49,7 +49,7 @@ vk::Format denoiseFormat(std::string_view formatName) {
 }
 
 /**
- * NRD 尾**三**张跨帧历史的 **(名字, 格式)** 对。
+ * 去噪尾**三**张跨帧历史的 **(名字, 格式)** 对。
  *
  * 🔴 **必须与图侧 `kRtgiDenoiseAttachmentRows` 的三条 history 行逐字同**，而这条一致性**没有
  * 运行期机器判据**：`RenderTargetCache::ensure` 对同名附件的 format 失配是**重建**
@@ -664,7 +664,7 @@ void RtgiDenoiseTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan&
 	}
 
 	// ── 相机跳切 / 瞬移（CPU 侧一位，**不占描述符**）──
-	// 真 NRD 那条路一直有它（`resetHistory = firstFrame || !cam.historyValid`），本尾此前只判
+	// 厂商去噪器那条路一直有它（`resetHistory = firstFrame || !cam.historyValid`），本尾此前只判
 	// 换代与首帧 ⟹ 跳切那一帧把**另一个视图**当成"同一视图的上一帧"混进来（能量叠加 / 拖影）：
 	// temporal 的重投影只吃 pack 的 velocity，而 velocity 里从来没有这个跳切位移量。
 	// 这一位的来源含首帧 / resize / 跳切三种形态（判据本体 = `base/taa_jitter.cppm::

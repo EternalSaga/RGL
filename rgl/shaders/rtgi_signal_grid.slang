@@ -2,7 +2,7 @@
 //
 // ## 为什么这是一条缝（不是"又一份工具函数"）
 //
-// 实时 GI 链有一族附件（`rtgi_signal` / `rtgi_accum` / `rtgi_fixed` / à-trous 三张 / NRD 尾那
+// 实时 GI 链有一族附件（`rtgi_signal` / `rtgi_accum` / `rtgi_fixed` / à-trous 三张 / 去噪尾那
 // 十三张）住在**信号网格**上，而它们逐格读的 G-buffer（depth / normal / metalrough / velocity）
 // 住在**渲染网格**上。于是链上每一个 pass 都要做一次"格坐标 ↔ 格坐标"的换算。本刀之前它被写成
 // **字面量 `* 2`**，散在 13 个文件里（trace / skynee / temporal / à-trous / history-fix /

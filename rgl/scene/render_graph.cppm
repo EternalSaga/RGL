@@ -1093,7 +1093,7 @@ export std::expected<RtgiStorageTarget, Error> ensureRestirStorageSlot(
  *
  * 为什么不直接复用那个名字更长的（它功能完全相同）：那条链的接口注释钉的是
  * `kRestirScale == kRtgiSignalScale` 这条**它自己的**同值不变式，而本尾的缩放常量本来就是
- * `kRtgiSignalScale` 本体、不需要那条对账；更要紧的是**归属**——从 NRD 节点体里调一个叫
+ * `kRtgiSignalScale` 本体、不需要那条对账；更要紧的是**归属**——从去噪节点体里调一个叫
  * `ensureRestir*` 的函数，会让"这张 RT 属于哪条链"在代码里说不清，而排查 RT 漂移时那正是
  * 第一个要问的问题。多一个三行薄壳换一条清楚的归属，比省三行值。
  *
@@ -1113,7 +1113,7 @@ export std::expected<RtgiStorageTarget, Error> ensureRtgiDenoiseMomentSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName);
 
 /**
- * 真 NRD 尾的**半分辨率 aux 图**（viewZ / normal+roughness / YCoCg / NRD 输出）的采样 + storage
+ * 去噪尾的**半分辨率 aux 图**（viewZ / normal+roughness / YCoCg / 去噪输出）的采样 + storage
  * 槽 + generation。与 `ensureRtgiDenoiseMomentSlot` 同型，只是格式名由调用方给（`kRtgiDenoise*Format`）。
  *
  * 🔴 格式名必须与图侧附件表的行同值：执行器逐帧装配吃 `att.format`，本函数吃调用方传的

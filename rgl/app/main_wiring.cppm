@@ -118,7 +118,7 @@ void applyRtgiDenoiseHotReload(entt::registry& registry, const std::string& path
 		logger->info("hot_reload: runtime.lua 已套用 rtgi.denoise 六枚 **生效值** "
 			"slow_history={} fast_history={} clip_gamma={} sigma_luma={}"
 			" hitdist_meter_scale={} confidence_extra={}"
-			"（第五枚 = 命中距离归一化的米刻度，两条消费路 pack/resolve 同一个值，1.0 = NRD 标准档；"
+			"（第五枚 = 命中距离归一化的米刻度，两条消费路 pack/resolve 同一个值，1.0 = 外部参考实现标准档；"
 			"第六枚 = 慢历史帽的置信度加成，0 = 帽子逐位等于 slow_history = 出厂档）"
 			"（其余 runtime 键一律不热载 = 图形态，重启才生效）",
 			t.slowHistory, t.fastHistory, t.clipGamma, t.sigmaLuma, t.hitdistMeterScale,

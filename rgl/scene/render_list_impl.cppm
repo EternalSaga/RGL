@@ -67,14 +67,14 @@ struct Pending {
  * @return {叠加段采集开, 原位取代生效}
  */
 /**
- * 真 NRD 的相机快照：**未抖** viewToClip + view + 独立 jitter。
+ * 去噪尾的相机快照：**未抖** viewToClip + view + 独立 jitter。
  *
  * 为什么不是直接从 `SceneFrameData` 的 taa/ssr 字段推：那两个字段是**抖动后** proj·view 与
- * 上一帧抖动后矩阵，而 NRD `CommonSettings` 明确要求非抖动矩阵、抖动另给。这里用
+ * 上一帧抖动后矩阵，而外部参考实现的 `CommonSettings` 明确要求非抖动矩阵、抖动另给。这里用
  * `projUnjittered` 与 `TaaState` 的成对簿记；aa=off 时 jitter=0、两个矩阵与抖动版逐位相同。
  */
 void fillDenoiseCamera(FrameDrawList& out, const ViewProjection& viewProj, const TaaState& taa) {
-	// NRD 的 CommonSettings 契约（`DenoiseIntegration.cpp:365-369`）：`viewToClip` = **投影矩阵**
+	// 外部参考实现的 CommonSettings 契约（`DenoiseIntegration.cpp:365-369`）：`viewToClip` = **投影矩阵**
 	// （view→clip），不是 proj·view；`worldToViewPrev` = 当前世界→上一帧 view。世界空间在本仓
 	// 会随 `SceneSpin` / 渲染原点差变化，所以后者要复合 `payloadMotion`（当前世界→上一帧世界）。
 	out.sceneData.denoiseView = viewProj.view;

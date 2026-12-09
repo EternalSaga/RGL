@@ -1,5 +1,5 @@
 // restir_gi_algebra.comp.slang —— [测试专用] 真 `restir_gi.slang` / `rtgi_denoise_shape.slang`
-// 的设备端代数与 NRD 形状契约探针
+// 的设备端代数与去噪形状契约探针
 //
 // ## 为什么需要它
 //
@@ -25,8 +25,8 @@
 //   [0] op                    0=Make（`Push` 的 target 取 1）1=合并（`PushNormalized`）
 //                             2=收尾 basic（`Close`）3=收尾 bias-corrected（`Close`）
 //                             4=Shade 5=Pack 6=Unpack 7=空状态（零初始化）
-//                             8=NRD normal/roughness 9=NRD radiance/hitDist
-//                             10=NRD motion 11=NRD confidence 12=NRD demod roundtrip
+//                             8=去噪 normal/roughness 9=去噪 radiance/hitDist
+//                             10=去噪 motion 11=去噪 confidence 12=去噪 demod roundtrip
 //                             13=Jacobian（**两因子** + 两条带的处置，成对判）14=TargetPdf（**标准 BRDF 口径**）
 //                             15=（保留：原 boiling 判据，2026-11-13 删除，编号不复用）
 //                             16=ValidNeighbor（表面匹配：法向 + 线性视深相对差）
@@ -43,7 +43,7 @@
 //                             24/25 = **保留空槽**（24 = 原 Catmull-Rom 重采样那一刀的探针，刀已
 //                                整件回退，见 `docs/denoise_shape_plan.md` §6.1.0.19；25 = 原 à-trous
 //                                径向圆盘核探针，同刀回退，归因见 §6.1.0.20。编号**不复用**）
-//                             26=DenoiseNormHitDist（NRD 命中距离归一化 `denoiseNormHitDist`；P1 真 hitDist，P1.5 加米刻度 s，
+//                             26=DenoiseNormHitDist（去噪命中距离归一化 `denoiseNormHitDist`；P1 真 hitDist，P1.5 加米刻度 s，
 //                                详见下面 op26 那一条）
 //                             27=DenoiseHistoryConfidence（历史置信度 `denoiseHistoryConfidence`；P3 真 mvZ
 //                                与慢历史帽加成，详见下面 op27 那一条）
@@ -234,7 +234,7 @@
 
 import restir_gi;
 import rtgi_units;     // cosToSolidAnglePdf（op14 要独立拿密度，不能只拿 target）
-import rtgi_denoise_shape;  // NRD 形状语义契约（纯函数；本文件是它的 GPU 探针）
+import rtgi_denoise_shape;  // 去噪形状语义契约（纯函数；本文件是它的 GPU 探针）
 import rtgi_signal_grid;  // 信号格 ↔ 渲染格的换算（op23 的**显式档位档**测的就是这四个函数）
 import rtgi_di_light;   // DI 灯采样纯函数契约（Stage 1；op20 的**被测真模块**）
 import rtgi_di_reservoir;  // DI reservoir 代数（Stage 4a；op21 的**被测真模块**）
@@ -266,7 +266,7 @@ static const uint kBRadiance = 25u;
 static const uint kBPdf = 28u;
 static const uint kBWeightSum = 29u;  // op16 复用为 depthThreshold
 
-// NRD 形状用例的 op（与 C++ 侧同名常量同步；输入槽位复用上面的 A/B 字段）
+// 去噪形状用例的 op（与 C++ 侧同名常量同步；输入槽位复用上面的 A/B 字段）
 static const uint kOpDenoiseNormal = 8u;
 static const uint kOpDenoiseRadiance = 9u;
 static const uint kOpDenoiseMotion = 10u;
@@ -314,12 +314,12 @@ static const uint kReprSubProduct = 2u;     // 组合 = 产品那两行的形状
 static const uint kReprSubTiered = 3u;      // 显式倍数档（2026-11-16：D=1/2/4 三档各自算得对不对）
 static const uint kReprSubWrapper = 4u;     // 产品**无参**包装（倍数取模块常量；档位不变式档）
 static const uint kReprSubUnknown = 9u;     // 未知子模式：恒 0（协议哨兵）
-// NRD 的命中距离归一化（`rtgi_denoise_shape.slang::denoiseNormHitDist`；P1 2026-11-17 真 hitDist）。
+// 去噪命中距离归一化（`rtgi_denoise_shape.slang::denoiseNormHitDist`；P1 2026-11-17 真 hitDist）。
 // 槽位：A.pdf = 命中距离（**世界米**）、A.weightSum = 接收面**线性视深**（可负，函数内取 abs）、
 //       B.pdf = 接收面线性粗糙度。输出 [0] = 归一化值、[15] = 1（跑到本分支）。
 // 🔴 **这条 op 补的是一个真空洞**：`denoiseNormHitDist` 在本探针之前**一个判据都没有** —— 它的两个
 //   调用点（pack 的 `.w`、resolve 的 external 臂）都在门后进图，`just test` 摸不到设备；而 pack
-//   侧此前写的是假常数 0.5，连"调用"都没有。它的值直接是 NRD `IN_*_RADIANCE_HITDIST.w` 的语义，
+//   侧此前写的是假常数 0.5，连"调用"都没有。它的值直接是外部参考实现 `IN_*_RADIANCE_HITDIST.w` 的语义，
 //   写反/忘 abs/量纲错（欧氏距离当线性视深）全都不响亮。
 // 🔴 探针**不重述**式子：只调产品函数，期望值全部由**测试侧手工推的二进制精确值**给出
 //   （t/f 取 dyadic 有理数 ⟹ 逐位判，容差 0）。24/25 两个号位是已回退刀的保留槽，**不复用**。
@@ -331,7 +331,7 @@ static const uint kHitRough = kBPdf;         // [28] 线性粗糙度
 // 参数之前**逐字同一条**（这就是"公式没变、只多了一个乘子"的机器形态：`3.0 * 1.0` 在 IEEE 下
 // 逐位是 3.0）。s=0.01 那一组与它的大小关系另做性质判据（见 C++ 侧 ⑩⑪）。
 static const uint kHitMeterScale = kBWeightSum;  // [29] 米刻度 s
-static const float kHitMeterScaleDefault = 1.0;  // 探针默认档 = NRD 标准档（旧行为）
+static const float kHitMeterScaleDefault = 1.0;  // 探针默认档 = 外部参考实现标准档（旧行为）
 // 历史置信度（`rtgi_denoise_shape.slang::denoiseHistoryConfidence`；P3 2026-11-18 真 mvZ + 慢历史帽）。
 // 槽位：A.pdf = `prevZ`（历史那一格的线性视深）、A.weightSum = `prevViewZExpected`（上一帧相机
 //       对**本帧这个点**的预测视深 = mvZ 的另一侧）、A.M = `normalDot`（本帧法向 · 历史格法向）。
@@ -1344,7 +1344,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    case kOpDenoiseNormHitDist:  // 26：NRD 命中距离归一化（**真函数** denoiseNormHitDist）
+    case kOpDenoiseNormHitDist:  // 26：去噪命中距离归一化（**真函数** denoiseNormHitDist）
         {
             // 🔴 本 case 只有"调一次产品函数"这一件事。在这里再写一遍 `saturate(t/f)` 就等于
             //   把被测物抄一份，对"产品与探针一起错"完全失明（本文件反复强调的那条）。

@@ -469,11 +469,11 @@ return {
         -- 全文 → runtime_config.cppm `rtgiRestirHistory` 声明处。
         restir_history = 8,
         -- RTGI **denoise 形状去噪尾**门（默认 **false** = 门关）。
-        -- 🔴 本门**不链 NRD**、仓内也没有 NRD SDK：它承载的是把去噪尾改成 denoise 形状的**输入/输出
+        -- 🔴 本门**不链厂商去噪器**、仓内也没有厂商去噪 SDK：它承载的是把去噪尾改成 denoise 形状的**输入/输出
         --   契约**——`rtgi_denoise_pack` 在 à-trous 前把 rtgi_fixed 抄成 rtgi_denoise_radiance（`.w` 是
         --   **假 hitDist** 0.5，只为通道占位），`rtgi_denoise_unpack` 在它之后把 rtgi_diffuse 逐字节
         --   抄成 rtgi_denoise_diffuse。语义/通道的单一来源 = shaders/rtgi_denoise_shape.slang（那份文件头
-        --   逐条写着我们和 NRD v4.18 真实 ABI 还差哪些，别把这里的 float4 当它的 ABI）。
+        --   逐条写着我们和外部参考实现 v4.18 真实 ABI 还差哪些，别把这里的 float4 当它的 ABI）。
         -- 为什么先做两条**恒等** pass：要验的第一件事是"换图不换数值"，判据 = 把 à-trous/upsample
         --   的输入切到新图之后**不接滤波时逐位不变**。真滤波器是后面几刀，届时它有自己的画质判据。
         -- 🔴 蕴含 `rtgi.realtime`（几条 pass 夹的是 ReSTIR 生产段的去噪尾），判点在图侧
@@ -527,7 +527,7 @@ return {
             -- 命中距离归一化的**米刻度** s（默认 **1.0**；合法域 **> 0**；P1.5 立、2026-11-17
             --    随**世界单位归一到米**改回 1.0，`docs/world_units_plan.md`）。
             -- 语义 = **引擎单位 / 真实米**。落点 = 两条消费路同一个数：`rtgi_denoise_pack` 的
-            -- `radiance.w`（自研尾）与 `restir_resolve` 写进 `rtgi_fixed2.a` 的那一份（外部 NRD
+            -- `radiance.w`（自研尾）与 `restir_resolve` 写进 `rtgi_fixed2.a` 的那一份（外部厂商
             -- 臂）。算式：`f = (3·s + 0.1·|viewZ|) · lerp(20, 1, specMagic(rough))`、
             -- `h = saturate(hitDist / f)`（`s` 只乘 A=3，因为只有它带长度量纲；B=0.1 无量纲、
             -- C=20 在 lerp 里 —— 推导全文在 `rgl/shaders/rtgi_denoise_shape.slang::denoiseNormHitDist`）。

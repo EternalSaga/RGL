@@ -185,7 +185,7 @@ export inline constexpr std::string_view kAoApplyPassName = "ao_apply";
 export inline constexpr std::string_view kSsrAppliedName = "ssr_applied";
 export inline constexpr std::string_view kSsrAppliedFormat = "rgba16_sfloat";
 /**
- * 实时 RTGI 链的**半分辨率信号档**格式/缩放契约（单一真相源，ReSTIR / à-trous / NRD 尾共用）。
+ * 实时 RTGI 链的**半分辨率信号档**格式/缩放契约（单一真相源，ReSTIR / à-trous / 去噪尾共用）。
  *
  * 数据产品 = **半分辨率、逐像素的入射辐亮度 L**（rgb = L、a = 有效样本标志）。历史上这三枚
  * 常量还命名过 `rtgi_trace` 的中间附件 `rtgi_signal`；2026-12-08 legacy 生产段退役后它不再
@@ -244,7 +244,7 @@ export inline constexpr std::string_view kRtgiMomentFormat = "rgba32_sfloat";
  * 共享去噪尾的一阶/二阶矩输出：`rtgi_fixed` / `rtgi_fixed2`（半分辨率；一阶矩 rgba16f、
  * 二阶矩 rgba32f，`storageImage=true`、**不** history）。
  *
- * 写者 = `restir_resolve`（生产段收口，门 `rtgi.realtime`）；读者 = 三轮 à-trous 与 NRD 尾。
+ * 写者 = `restir_resolve`（生产段收口，门 `rtgi.realtime`）；读者 = 三轮 à-trous 与去噪尾。
  * 这两枚名字是生产段与去噪尾之间**唯一的接缝**：换生产段不换它们，去噪尾与消费者因此零改动。
  */
 export inline constexpr std::string_view kRtgiFixedName = "rtgi_fixed";
@@ -322,7 +322,7 @@ export inline constexpr std::string_view kRtgiUpsamplePassName = "rtgi_upsample"
 //  - `rtgi_denoise_hist` = temporal 的**颜色历史**（`history=true`、`storageImage=false`，写者是帧末那条
 //    blit）。🔴 **它的内容自递归那一刀（2026-11-15）起 = 上一帧 à-trous 第 0 轮的输出**，不再 =
 //    上一帧的 accum（`docs/denoiser_mechanism_spec.md` §2：空间滤波的结果要进历史）。
-//    ⚠ 名字里那个「hist」从来只说"NRD 尾的历史"，不说"accum 的副本"——今天仍然不是副本，
+//    ⚠ 名字里那个「hist」从来只说"去噪尾的历史"，不说"accum 的副本"——今天仍然不是副本，
 //    而是**另一张图的跨帧存档**；`.a` 通道 = 本帧 viewZ（由第 0 轮从 accum 透传过来），
 //    temporal 的深度判据吃的就是它，别在 à-trous 那侧把它写回常数 1.0。
 //  - `rtgi_denoise_diffuse` = unpack 的输出（与 accum 同规格）：把第 3 轮的 `rtgi_diffuse` 逐字节抄一份，
@@ -333,9 +333,9 @@ export inline constexpr std::string_view kRtgiUpsamplePassName = "rtgi_upsample"
 // （不是"落了但旁路"）。
 //
 // 🔴 **pack 的 radiance 仍是恒等形状，temporal 已不是恒等**：pack 写进 `.w` 的 `0.5` 是**假
-// hitDist**（占位），guides 里的 confidence 是**假 1.0**、motion 是**假 0**；仓内没有 NRD SDK，
-// 也没有 R10G10B10A2 法向 / YCoCg radiance / `NRD_MaterialFactors` demodulation 那三件事。
-// 通道与公式的单一来源 = `shaders/rtgi_denoise_shape.slang`，别据这几张图给「已支持 NRD」下结论。
+// hitDist**（占位），guides 里的 confidence 是**假 1.0**、motion 是**假 0**；仓内没有厂商去噪 SDK，
+// 也没有 R10G10B10A2 法向 / YCoCg radiance / 外部参考实现的 `MaterialFactors` demodulation 那三件事。
+// 通道与公式的单一来源 = `shaders/rtgi_denoise_shape.slang`，别据这几张图给「已支持厂商去噪器」下结论。
 //
 // ## 为什么格式/缩放**不新开常量**（复用 `kRtgiSignalFormat` / `kRtgiSignalScale`）
 //
@@ -466,7 +466,7 @@ export inline constexpr std::string_view kRtgiHitDistName = "rtgi_hitdist";
 export inline constexpr std::string_view kRtgiFixedVarianceName = "rtgi_fixed_variance";
 // ── `rtgi_denoise_viewz`：自研尾分通道档的**线性视深**附件 ────────────────────────────────────
 // pack（binding 12）在 `denoise_split_tail` 档写它，temporal 读它（confidence / 深度判据的
-// prevZ 一路）。历史注：vendor 真 NRD 尾（门已于 2026-11-20 删除）的
+// prevZ 一路）。历史注：vendor 去噪尾（门已于 2026-11-20 删除）的
 // adapter 曾写过一张**同名同格式、不同写者**的图，两档当时互斥，这张图恒只有一个写者。
 export inline constexpr std::string_view kRtgiDenoiseViewZName = "rtgi_denoise_viewz";
 /**
@@ -495,7 +495,7 @@ export inline constexpr std::array<std::string_view, 4> kRtgiDenoisePackOutputNa
 export inline constexpr std::array<std::string_view, 4> kRtgiDenoiseTemporalOutputNames{{
 	kRtgiDenoiseAccumName, kRtgiDenoiseAccum2Name, kRtgiDenoiseLenName, kRtgiDenoiseFastName}};
 /**
- * NRD 尾的**五张跨帧历史**名单（accum 的、accum2 的、len 的、fast 的、法向的）。两个消费方、同一条
+ * 去噪尾的**五张跨帧历史**名单（accum 的、accum2 的、len 的、fast 的、法向的）。两个消费方、同一条
  * 判据：装饰器按它申报五张 `history=true` 附件，节点体按它领五枚采样槽 + 记五枚 generation。
  * 🔴 第五张（债-215）= 上一帧 `rtgi_denoise_guides1` 的快照：temporal 的去遮挡判据拿**本帧**法向
  * 配上一帧屏幕坐标，推拉时会把狐狸/静止球亮毛的历史混进刚露出的地面（贴地亮环）。快照 appended
@@ -708,7 +708,7 @@ export inline constexpr std::string_view kRtgiDiOutName = "rtgi_di_out";
  * 没有契约）⟹ 位型必须住在整数图里，blit 才是逐位拷贝。这就是规格 §9 第 14 行「3 个结构化
  * 缓冲轮转」那条性质在纹理侧的等价物。
  *
- * ⚠ 只给 DI reservoir 用：GI / NRD 的 moment 附件仍用 `kRtgiMomentFormat`（rgba32f），
+ * ⚠ 只给 DI reservoir 用：GI / 去噪尾的 moment 附件仍用 `kRtgiMomentFormat`（rgba32f），
  * 不要合并——那会把它们的采样语义一起改成整数。
  */
 export inline constexpr std::string_view kRtgiDiReservoirFormat = "rgba32_uint";

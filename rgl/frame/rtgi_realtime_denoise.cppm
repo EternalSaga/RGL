@@ -406,7 +406,7 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	this->step = stage.step;
 
 	// ── 输入：一阶矩 / 二阶矩 / 上一轮 / 历史长度（四枚**一个决定**，见 `ensureAtrousInputSlots`）──
-	// 🔴 绑错的形态是**内容**差一项：门开却读了 fixed ⟹ 整条 NRD 尾白跑，画面与门关逐位相同、
+	// 🔴 绑错的形态是**内容**差一项：门开却读了 fixed ⟹ 整条去噪尾白跑，画面与门关逐位相同、
 	//   没有任何一条断言会红。（⚠ 别说"格式不符会被 `checkSpec` 咬住"——`checkSpec` 只比
 	//   **描述符项数**，格式失配在 RT 缓存那一侧是**重建**：每帧 ping-pong + generation 每帧变。
 	//   第四刀把 m2 两档统一到 moment 档之后，本函数内部**只剩名字**这一个自由度，

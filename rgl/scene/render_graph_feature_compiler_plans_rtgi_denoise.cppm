@@ -8,7 +8,7 @@ import rlstd;
 //
 // ## 为什么这是一条缝（拆的判据 = 职责边界，不是文件余量）
 //
-// 这里住的是「NRD 形状尾」这一条**自成闭环的子链**的数据与描述：附件行表、pack / temporal /
+// 这里住的是「自研去噪尾」这一条**自成闭环的子链**的数据与描述：附件行表、pack / temporal /
 // unpack 三条 pass 的描述构造函数、帧末 commit 表。它与同目录 `:plans_rtgi_passes` 的分界 =
 // **门**：本分区的一切只在 `rtgi.denoise_shape` 开时被消费（门关 = 一个函数都不被调用），而
 // 生产段 / à-trous / upsample / 消费者边是无条件骨架。失效形态也不同轴：本分区错 =
@@ -41,7 +41,7 @@ bool rtgiSplitTailArm(bool denoiseShape, bool denoiseSplitTail) {
 namespace {
 
 /**
- * NRD 形状尾的**附件行**（名字 + 格式 + 是否历史）——逐字搬自 `:decorate_rtgi_denoise`。
+ * 自研去噪尾的**附件行**（名字 + 格式 + 是否历史）——逐字搬自 `:decorate_rtgi_denoise`。
  *
  * 顺序 = 链上的先后（pack 的四张输出 = `kRtgiDenoisePackOutputNames` → `rtgi_hitdist` →
  * temporal 的 accum、accum2、len、fast → unpack 的 diffuse → 五张跨帧历史）。
@@ -172,7 +172,7 @@ std::vector<RgPassAttachment> rtgiDenoiseStorageOutputs(std::span<const std::str
 }  // namespace
 
 /**
- * NRD 形状尾的全部附件 op（门 `rtgi.denoise_shape` 开时由 `:plans_rtgi_attach` 调）。
+ * 自研去噪尾的全部附件 op（门 `rtgi.denoise_shape` 开时由 `:plans_rtgi_attach` 调）。
  * @param splitTail 已折好的 `splitTailArm`（`rtgiSplitTailArm` 的唯一返回值）。
  */
 void appendRtgiDenoiseAttachmentOps(RgFeaturePlan& plan, bool splitTail) {
@@ -302,7 +302,7 @@ RgPassDesc rtgiDenoiseUnpackPassDesc(bool splitTail) {
 	return out;
 }
 
-/** 五条 NRD 历史提交的 appendPass op（门 `rtgi.denoise_shape` 开时由 orchestrator 调）。 */
+/** 五条去噪历史提交的 appendPass op（门 `rtgi.denoise_shape` 开时由 orchestrator 调）。 */
 void appendRtgiDenoiseCommitOps(RgFeaturePlan& plan) {
 	for (const auto& commit : kRtgiDenoiseCommits)
 		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendPass,

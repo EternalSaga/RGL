@@ -387,7 +387,7 @@ void taaSystem(entt::registry& rg, const RGL::FrameTime& ft) {
 	// **帧序契约**：本段必须在推进簿记之前算（用的还是上一帧的值）。
 	taa.historyValid = taaHistoryUsable(env.taaEnabled, taa.frameIndex, taa.prevExtent, now,
 		taa.prevCamPos, camPos, taa.prevForward, forward, bounds.radius);
-	// 真 NRD 的历史判据：**同一个函数、同一个帧序位置**，但把 `enabled` 写死 true —— NRD 尾
+	// 厂商去噪器的历史判据：**同一个函数、同一个帧序位置**，但把 `enabled` 写死 true —— 去噪尾
 	// 在 aa=off 下也跑，不能继承 TAA 的开关。首帧 / resize / 相机跳切三种形态与 TAA 逐位同源
 	// （`prev*` 簿记在下面 ④ 一起推进，所以两枚门永远看同一对帧）。
 	taa.denoiseHistoryValid = taaHistoryUsable(/*enabled=*/true, taa.frameIndex, taa.prevExtent, now,
@@ -432,9 +432,9 @@ void taaSystem(entt::registry& rg, const RGL::FrameTime& ft) {
 	taa.payloadPrevViewProj = taa.prevViewProj;
 	taa.payloadPrevContentShift = taa.prevContentShift;
 	// 🔴 自 2026-11-11 起本条**不再**与 `taa.historyValid` 合取：`payloadMotion` 的消费者
-	// 不止 TAA——`velocity.frag`（FSR / 真 NRD 的 IN_MV）与 SSR 都读它，而这两条在 `aa=off`
+	// 不止 TAA——`velocity.frag`（FSR / 厂商去噪器的 IN_MV）与 SSR 都读它，而这两条在 `aa=off`
 	// 下照样跑。旧式 `env.taaMotionCompensation && taa.historyValid` 在 aa=off 时恒为假 ⟹
-	// 场景自旋（`scene.spin`）在速度场里**整段丢失**，NRD 会把静止表面判成运动。TAA 自己在
+	// 场景自旋（`scene.spin`）在速度场里**整段丢失**，厂商去噪器会把静止表面判成运动。TAA 自己在
 	// historyValid=false 时直接输出本帧，不看 motion，所以去掉后半条对 TAA 逐位无影响。
 	const glm::mat4 spinRatio = env.taaMotionCompensation
 			? taa.prevSpin * glm::inverse(spin.matrix)
@@ -465,8 +465,8 @@ void taaSystem(entt::registry& rg, const RGL::FrameTime& ft) {
 	// 「渲染出这张历史图的那个矩阵」。门关时 proj 未被碰过 ⇒ 与未抖那份逐位相同 ⇒
 	// 门红线（关 = 基线逐位不变）自动成立，jitter_scale=0 时同理。
 	taa.prevViewProj = viewProj.proj * viewProj.view;
-	// 真 NRD 的 CommonSettings 要**非抖动**矩阵 + 独立 jitter 值；这两个字段与 prevViewProj
-	// 同刻推进，保证下一帧 NRD 看到的「上一帧」与 TAA 看到的是同一帧。
+	// 外部参考实现的 CommonSettings 要**非抖动**矩阵 + 独立 jitter 值；这两个字段与 prevViewProj
+	// 同刻推进，保证下一帧去噪尾看到的「上一帧」与 TAA 看到的是同一帧。
 	taa.prevView = viewProj.view;
 	taa.prevProjUnjittered = viewProj.projUnjittered;
 	taa.prevJitter = viewProj.jitterPx;

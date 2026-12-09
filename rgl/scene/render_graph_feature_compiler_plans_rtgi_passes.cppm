@@ -12,7 +12,7 @@ import rlstd;
 //
 // 本分区只回答「哪条 pass 插在哪、读谁写谁」：生产段四条、à-trous 三轮、upsample、
 // 消费者边、ReSTIR 七条帧末提交，以及 depth 借用 / AS 读边这类接线动作。附件规格住在
-// `:plans_rtgi_attach`，NRD 尾的行表与三条尾 pass 描述住在 `:plans_rtgi_denoise`。
+// `:plans_rtgi_attach`，去噪尾的行表与三条尾 pass 描述住在 `:plans_rtgi_denoise`。
 // 失效形态 = 「插入顺序漂了」（去噪段落到 light 之后）与「输入边接错图」，与附件侧的
 // 「规格档选错 / 多申一张」不同轴。
 //
@@ -276,7 +276,7 @@ void appendRtgiPassOps(const RgGraphDesc& desc, size_t lightIdx, const std::stri
 	insertBefore(plan, restirResolvePassDesc(depthName, spatial, rtgiHitDistName(denoiseShape),
 		rtgiFixedVarianceName(splitTail)), anchor);
 
-	// ── NRD 入口两条（门 `rtgi.denoise_shape`）：依次插在三轮 à-trous 之前，先后不能换 ──
+	// ── 去噪入口两条（门 `rtgi.denoise_shape`）：依次插在三轮 à-trous 之前，先后不能换 ──
 	const RtgiDenoiseTailNames tailNames = rtgiDenoiseTailNames(denoiseShape);
 	if (denoiseShape) {
 		insertBefore(plan, rtgiDenoisePackPassDesc(depthName, splitTail), anchor);

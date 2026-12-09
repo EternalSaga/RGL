@@ -3503,7 +3503,7 @@ TEST_CASE("rtgi.denoise_shape 的门控：门开 = pack/temporal 在 à-trous �
 	auto on = deferredRenderGraphDesc();
 	REQUIRE_FALSE(applyRtgiTracePlan(on, /*spatial=*/false,
 		/*denoiseShape=*/true).refused());
-	// pack 现在把速度场声明成输入边（NRD 的 IN_MV 必须读**本帧**速度场）。生产路径的
+	// pack 现在把速度场声明成输入边（外部参考实现的 IN_MV 必须读**本帧**速度场）。生产路径的
 	// `deriveVelocityField` 在 `rtgi.denoise_shape` 下恒为真，所以这里补上同一次落图；
 	// velocity plan 会把 velocity pass 插在 pack 之前（插入点见 `planVelocity`）。
 	REQUIRE_FALSE(applyPlanned(on, "velocity").refused());

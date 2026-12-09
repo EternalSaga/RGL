@@ -320,7 +320,7 @@ bool hasAttachmentOp(const RgFeaturePlan& plan, std::string_view name) {
 /**
  * trace plan 落图后的图事实 golden（plan-only；op 计数在 `checkTracePlanShape`，
  * 这里单独成函数以便 adopt / compileFeatures 入口测试复用）。
- * 覆盖：pass 顺序全序、AS 读边、commit 表、消费者边、NRD commit。
+ * 覆盖：pass 顺序全序、AS 读边、commit 表、消费者边、去噪 commit。
  */
 void checkTraceGraphFacts(const RgGraphDesc& graph, bool spatial, bool denoiseShape) {
 	std::vector<std::string_view> order{kRestirInitPassName, kRestirTemporalPassName};
@@ -363,12 +363,12 @@ void checkTraceGraphFacts(const RgGraphDesc& graph, bool spatial, bool denoiseSh
 		CHECK(graph.passes[idx].inputs[0].attachment == std::string{commit.source});
 		CHECK(graph.passes[idx].outputs[0].attachment == std::string{commit.destination});
 	}
-	// 五条 NRD commit：只在尾开时落图；第一条源 = à-trous 递归轮输出。
+	// 五条去噪 commit：只在尾开时落图；第一条源 = à-trous 递归轮输出。
 	for (const auto name : {kRtgiDenoiseCommitPassName, kRtgiDenoiseCommit2PassName,
 	         kRtgiDenoiseCommitLenPassName, kRtgiDenoiseCommitFastPassName,
 	         kRtgiDenoiseCommitGuides1PassName}) {
 		const size_t idx = passIndex(graph, name);
-		CHECK_MESSAGE((idx < graph.passes.size()) == denoiseShape, "NRD commit 落图档错了：" << name);
+		CHECK_MESSAGE((idx < graph.passes.size()) == denoiseShape, "去噪 commit 落图档错了：" << name);
 	}
 	if (denoiseShape) {
 		const size_t idx = passIndex(graph, kRtgiDenoiseCommitPassName);
@@ -390,7 +390,7 @@ void checkTraceGraphFacts(const RgGraphDesc& graph, bool spatial, bool denoiseSh
 /**
  * trace plan 的 op 计数 + 落图后的关键事实（plan-only；与等价矩阵互补：
  * 等价只证"两侧同形"，证不了"两侧同错"）。
- * 四档代表组合各有一条调用：无尾 / NRD 尾 / spatial / split_tail。
+ * 四档代表组合各有一条调用：无尾 / 去噪尾 / spatial / split_tail。
  */
 void checkTracePlanShape(bool spatial, bool denoiseShape, bool denoiseSplitTail, bool afterDi = false) {
 	CAPTURE(spatial);
@@ -406,12 +406,12 @@ void checkTracePlanShape(bool spatial, bool denoiseShape, bool denoiseSplitTail,
 
 	const bool splitTailArm = denoiseShape && denoiseSplitTail;
 	// 附件：scene_tlas（幂等）+ restir 18/22 + fixed/fixed2 + à-trous 3 + diffuse_full
-	//       + [NRD 15] + [split 2]。
+	//       + [去噪 15] + [split 2]。
 	const long expectedAttachments = (afterDi ? 0 : 1) + (spatial ? 22 : 18) + 2 + 3 + 1
 		+ (denoiseShape ? 15 : 0) + (splitTailArm ? 2 : 0);
 	CHECK(opCount(plan, RgEditOpKind::appendAttachment) == static_cast<size_t>(expectedAttachments));
 	CHECK(opCount(plan, RgEditOpKind::patchStoreOp) == 1);  // depth 借用补 store
-	// pass：生产段 3/4 + à-trous 3 + upsample 1 + [NRD 3]。
+	// pass：生产段 3/4 + à-trous 3 + upsample 1 + [去噪 3]。
 	CHECK(opCount(plan, RgEditOpKind::insertPassBefore)
 		== static_cast<size_t>(7 + (spatial ? 1 : 0) + (denoiseShape ? 3 : 0)));
 	CHECK(opCount(plan, RgEditOpKind::appendPass) == static_cast<size_t>(7 + (denoiseShape ? 5 : 0)));
@@ -467,7 +467,7 @@ void checkTracePlanShape(bool spatial, bool denoiseShape, bool denoiseSplitTail,
 	CHECK(inputCountOf(upsample->pass, denoiseShape ? kRtgiDenoiseDiffuseName : kRtgiDiffuseName,
 			  RgUsage::sampleRead) == 1);
 
-	// NRD pack / temporal：hitdist 边；viewz 两条边只随 splitTailArm；五张历史读边恒在。
+	// 去噪 pack / temporal：hitdist 边；viewz 两条边只随 splitTailArm；五张历史读边恒在。
 	const auto* pack = findPassOp(plan, RgEditOpKind::insertPassBefore, kRtgiDenoisePackPassName);
 	CHECK((pack != nullptr) == denoiseShape);
 	if (pack) {
@@ -501,7 +501,7 @@ TEST_CASE("RTGI 形状 golden：无尾（门全关）") {
 	checkTracePlanShape(/*spatial=*/false, /*denoiseShape=*/false, /*denoiseSplitTail=*/false);
 }
 
-TEST_CASE("RTGI 形状 golden：NRD 尾（denoise_shape 开、split_tail 关）") {
+TEST_CASE("RTGI 形状 golden：去噪尾（denoise_shape 开、split_tail 关）") {
 	checkTracePlanShape(/*spatial=*/false, /*denoiseShape=*/true, /*denoiseSplitTail=*/false);
 }
 
@@ -513,7 +513,7 @@ TEST_CASE("RTGI 形状 golden：split_tail（denoise_shape + denoise_split_tail�
 	checkTracePlanShape(/*spatial=*/false, /*denoiseShape=*/true, /*denoiseSplitTail=*/true);
 }
 
-TEST_CASE("RTGI 形状 golden：spatial + NRD 尾 + split_tail（三门全开）") {
+TEST_CASE("RTGI 形状 golden：spatial + 去噪尾 + split_tail（三门全开）") {
 	checkTracePlanShape(/*spatial=*/true, /*denoiseShape=*/true, /*denoiseSplitTail=*/true);
 }
 

@@ -67,7 +67,7 @@ namespace RGL {
  * 比静默好；反过来，**多**注册（门关时注册）不红但白建 shader object，所以本函数只在
  * 门开时被调（调用方 = `assembleRtgiTrace`，与装饰器同一个 bool 同源）。
  *
- * ## 为什么 NRD 形状尾那三条也登记在这里（而不是住在去噪尾那一组）
+ * ## 为什么去噪尾那三条也登记在这里（而不是住在去噪尾那一组）
  *
  * 去噪尾的注册点在 `assembleRtgiTrace`（à-trous×3 + upsample），而
  * `rtgi_denoise_pack` / `rtgi_denoise_temporal` / `rtgi_denoise_unpack` 的门是 `denoiseShape`——与
@@ -170,7 +170,7 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 		// `rtgiFixedVarianceName` 换算成名字，与图侧那条
 		// **第四条输出边**同一个函数。
 		// `splitSpecular`（首枚 bool）= 让 resolve 把 `rtgi_fixed2` 写成原始 specular 的档位；
-		// 它原先只由 vendor 真 NRD 尾（门已于 2026-11-20 删除）驱动，自研尾
+		// 它原先只由 vendor 去噪尾（门已于 2026-11-20 删除）驱动，自研尾
 		// 恒不用 ⟹ 装配层固定传 false。push 位与 shader 分支保留（layout 不承重的一侧）。
 		spatial, slots.skyNee, /*splitSpecular=*/false, denoiseShape, denoiseSplitTail, denoise),
 		std::string{kRestirResolvePassName});
@@ -379,15 +379,15 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 			"对不上 = 装配接线被改过，查 gBufferSlotsAndLightEntry 的 deferredMode 分支");
 	const auto depthSlot = orThrow(resources.ensureDepthSampleSlot(),
 		"rtgi.realtime: 深度采样槽分配失败");
-	// 🔴 NRD 形状尾的门在本函数里**只折这一次**（= 图侧 `appendRtgiDenoiseTail` 里那个 `denoiseTail`
-	// 的装配侧对应物，同一个合取）。下面三处消费它：NRD 尾三条 pass 的注册、à-trous 的 `g_m1`、
+	// 🔴 去噪尾的门在本函数里**只折这一次**（= 图侧 `appendRtgiDenoiseTail` 里那个 `denoiseTail`
+	// 的装配侧对应物，同一个合取）。下面三处消费它：去噪尾三条 pass 的注册、à-trous 的 `g_m1`、
 	// upsample 的 `g_diffuse`。逐字理由见函数头那条「折成 denoiseTail 一次」。
 	const bool denoiseTail = rtgiDenoiseShape;
 	// 🔴 P2a 分通道档的合取：与图侧 `planRtgiTrace` 里的 `splitTailArm` **同形**（那边
 	// 由 `rtgiSplitTailArm` 折 `denoise_shape && denoise_split_tail`，本行的 `denoiseTail` 已含 restir）。
 	// 两枚都只喂 `rtgiFixedVarianceName` 一个换算，判据本体不住在这里。
 	const bool splitTailArm = denoiseTail && rtgiDenoiseSplitTail;
-	// NRD pack 的第四张全分辨率输入 velocity：槽由 `assembleHdrAoChain` 领（它在
+	// 去噪 pack 的第四张全分辨率输入 velocity：槽由 `assembleHdrAoChain` 领（它在
 	// `assembleRtgiTrace` 之前跑），这里按名取号、**不** ensure（第二份规格）。门是
 	// `deriveVelocityField` 派生的 `aa=fsr || rtgi.denoise_shape`，走到 `denoiseTail` 时后者必真 ⟹
 	// 槽必在；取不到 = 派生 / 图装饰 / 装配三者之一漂了，响亮 throw 而不是烘 0 号槽

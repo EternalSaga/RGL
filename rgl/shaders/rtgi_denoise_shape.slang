@@ -2,18 +2,18 @@
 //
 // ## 这份文件是什么 / 不是什么
 //
-// **是**：把 NRD 去噪器需要的几个语义量（linear viewZ / normal+roughness / motion vector /
+// **是**：把厂商去噪器需要的几个语义量（linear viewZ / normal+roughness / motion vector /
 // radiance+hit distance / confidence / demodulation）定义成唯一一份纯函数，供
 // `rtgi_denoise_pack` / `rtgi_denoise_unpack` 与测试 shader 共用。它先解决“数据面长什么样”，
 // 不解决“用哪个滤波器”。
 //
-// **不是**：不是 NRD SDK 的兼容层。NRD v4.18 的真实编码还有：
+// **不是**：不是厂商去噪 SDK 的兼容层。外部参考实现 v4.18 的真实编码还有：
 //   · `IN_NORMAL_ROUGHNESS` 的 R10G10B10A2/OCT 打包；
 //   · REBLUR 的 YCoCg radiance + 归一化 hitDist；
-//   · `NRD_MaterialFactors` 的 `(1−Fenv)` demodulation；
+//   · 厂商 `MaterialFactors` 的 `(1−Fenv)` demodulation；
 //   · 两个 descriptor space + binding offset。
-// 这些是**第二阶段接真 NRD 时**的 adapter 细节；本文件先把语义/通道/公式钉住。别把这里的
-// `float4` 布局当成 NRD 的 ABI。
+// 这些是**第二阶段接厂商去噪器时**的 adapter 细节；本文件先把语义/通道/公式钉住。别把这里的
+// `float4` 布局当成外部厂商去噪器的 ABI。
 //
 // ## 为什么单独一层
 //
@@ -24,28 +24,28 @@
 //
 // ## 单位口径（与本仓现有链一致）
 //
-// 本仓链上的产品是**入射辐亮度 L = E/π**（`rtgi_units.slang` 是 π 的唯一出处）。NRD 最终要
+// 本仓链上的产品是**入射辐亮度 L = E/π**（`rtgi_units.slang` 是 π 的唯一出处）。外部参考实现最终要
 // 的是**已 demodulate 的出射 radiance**；本文件的 `denoiseToOutgoing` / `denoiseToIncident` 是这层
 // 换算的语义占位：
 //
 //   outgoing = incidentL · diffFactor
 //   incidentL = outgoing / diffFactor
 //
-// `diffFactor` 由调用方给（先可用 `albedo·(1−metallic)` 假数据；接真 NRD 时换成
-// `NRD_MaterialFactors` 的 `(1−Fenv)` 口径）。π 不在这里出现：`incidentL` 已经是 E/π，
-// 乘 `diffFactor` 后就是本仓消费者口径下的出射量；真 NRD 需要 E 时由调用方先过
+// `diffFactor` 由调用方给（先可用 `albedo·(1−metallic)` 假数据；接厂商去噪器时换成
+// 其 `MaterialFactors` 的 `(1−Fenv)` 口径）。π 不在这里出现：`incidentL` 已经是 E/π，
+// 乘 `diffFactor` 后就是本仓消费者口径下的出射量；厂商去噪器需要 E 时由调用方先过
 // `rtgi_units::toIrradiance`，本文件不另写一个 π。
 
 import rtgi_signal_grid;  // kRtgiSignalDownscale / rtgiSignalGridSampleUv（信号格 ↔ 渲染格的唯一来源）
 
-/// 法向 + 线性粗糙度（NRD `IN_NORMAL_ROUGHNESS` 的语义，不是它的 ABI）。
+/// 法向 + 线性粗糙度（外部参考实现 `IN_NORMAL_ROUGHNESS` 的语义，不是它的 ABI）。
 struct DenoiseNormalRoughness
 {
     float3 normal;
     float  roughness;
 };
 
-/// 去噪信号 + hit distance（NRD `IN_*_RADIANCE_HITDIST` 的语义）。
+/// 去噪信号 + hit distance（外部参考实现 `IN_*_RADIANCE_HITDIST` 的语义）。
 struct DenoiseRadianceHitDist
 {
     float3 radiance;
@@ -57,7 +57,7 @@ float denoiseClamp01(float x)
     return clamp(x, 0.0, 1.0);
 }
 
-/// 法向 + roughness 打包。原型 = 线性 float4；真 NRD 的 R10G10B10A2/OCT 打包在 adapter 层做。
+/// 法向 + roughness 打包。原型 = 线性 float4；厂商去噪器的 R10G10B10A2/OCT 打包在 adapter 层做。
 float4 denoisePackNormalRoughness(float3 normal, float roughness)
 {
     return float4(normal, denoiseClamp01(roughness));
@@ -72,7 +72,7 @@ DenoiseNormalRoughness denoiseUnpackNormalRoughness(float4 packed)
 }
 
 /// radiance + hit distance 打包。原型 = 线性 float4；REBLUR 的 YCoCg/归一化 hitDist 在 adapter 层做。
-/// @param hitDist 必须 ≥ 0；负值在这里归 0（NRD 的 guide 不允许负 hit distance）。
+/// @param hitDist 必须 ≥ 0；负值在这里归 0（外部参考实现的 guide 不允许负 hit distance）。
 float4 denoisePackRadianceHitDist(float3 radiance, float hitDist)
 {
     return float4(max(radiance, float3(0.0, 0.0, 0.0)), max(hitDist, 0.0));
@@ -86,7 +86,7 @@ DenoiseRadianceHitDist denoiseUnpackRadianceHitDist(float4 packed)
     return r;
 }
 
-/// 像素位移 → NRD 期望的 UV 位移（`prevUv − curUv`）。
+/// 像素位移 → 外部参考实现期望的 UV 位移（`prevUv − curUv`）。
 /// 本仓 `velocity` 已经是 prev−cur（像素单位、y 向下），所以这里只除以分辨率。
 /// @param extent 去噪分辨率（宽, 高）
 float2 denoiseMotionVectorUV(float2 mvPixels, float2 extent)
@@ -225,7 +225,7 @@ float denoiseSupportFoldedAlpha(float alpha, float sumW)
     return alpha * sumW;
 }
 
-/// 历史置信度钳到 [0,1]（NRD 的 `IN_*_CONFIDENCE` 语义）。
+/// 历史置信度钳到 [0,1]（外部参考实现的 `IN_*_CONFIDENCE` 语义）。
 float denoisePackConfidence(float confidence)
 {
     return denoiseClamp01(confidence);
@@ -318,10 +318,10 @@ float3 denoiseToIncident(float3 outgoing, float3 diffFactor)
 }
 
 
-// ── NRD 公式的编码层（2026-11-11 为 descriptor-set 后端接线搬入；vendor NRD 路径
+// ── 参考实现公式的编码层（2026-11-11 为 descriptor-set 后端接线搬入；vendor 去噪路径
 // 2026-11-20 已删除，留下的函数由**自研尾**消费：temporal 的色空间钳位与 pack/resolve 的
 // 归一化 hitDist 吃的就是这里）──────────────────────────────────────────────────────────
-// 下面这些函数把 NRD v4.18 的 front-end/back-end 公式搬进本仓的单一来源。它们与
+// 下面这些函数把外部参考实现 v4.18 的 front-end/back-end 公式搬进本仓的单一来源。它们与
 // `rtgi_denoise_shape` 之前那套「语义原型」并存：语义原型服务通道统计，这里服务色空间与
 // hitDist 口径。
 
@@ -345,7 +345,7 @@ float3 denoiseYCoCgToLinear(float3 color)
     return max(r, float3(0.0, 0.0, 0.0));
 }
 
-/// NRD REBLUR 的命中距离归一化（`NRD.hlsli::_REBLUR_GetHitDistanceNormalization` +
+/// 外部参考实现 REBLUR 的命中距离归一化（`_REBLUR_GetHitDistanceNormalization` +
 /// `REBLUR_FrontEnd_GetNormHitDist`，默认 `ReblurHitDistanceParameters {A=3, B=0.1, C=20}`）。
 /// `IN_DIFF/SPEC_RADIANCE_HITDIST.w` 必须是这个归一化值，不是原始世界距离。
 ///
@@ -365,7 +365,7 @@ float3 denoiseYCoCgToLinear(float3 color)
 ///
 /// 出厂默认 `s = 1.0`（键 `rtgi.denoise.hitdist_meter_scale`）= **恒等**，因为**世界单位已经
 /// 归一到米**（2026-11-17 落地，`docs/world_units_plan.md` §2/§6）：1 引擎单位 = 1 真实米
-/// ⟹ s 的定义「引擎单位 / 真实米」自己就是 1 ⟹ `f` 逐字就是 NRD 标准档那把米尺，上面那条
+/// ⟹ s 的定义「引擎单位 / 真实米」自己就是 1 ⟹ `f` 逐字就是外部参考实现标准档那把米尺，上面那条
 /// "s=1 与加这枚参数之前的构建逐位相同"从此**就是出厂态**，不再是实验档。
 /// 历史（**已作废的旧标定**，保留是为了防止有人把 1.0 当"没标定"改回 0.01）：世界还是 1:100
 /// 微缩时（`asset.unitScale = 0.01` ⟹ glb 的 174×184 m 被缩成 1.74×1.84 个单位 ⟹ 1 单位 ≈
@@ -391,10 +391,10 @@ float3 denoiseYCoCgToLinear(float3 color)
 /// @param meterScale 米刻度 s（引擎单位 / 真实米），见上面那段推导
 float denoiseNormHitDist(float hitDist, float viewZ, float roughness, float meterScale)
 {
-    // _NRD_GetSpecMagicCurve(roughness, 0.5)
+    // 外部参考实现的 _GetSpecMagicCurve(roughness, 0.5)
     float smc = 1.0 - exp2(-200.0 * roughness * roughness);
     smc *= pow(saturate(roughness), 0.5);
-    // (A·s + |viewZ|·B) · lerp(C, 1, smc)，A/B/C = NRD ReblurHitDistanceParameters 默认值，
+    // (A·s + |viewZ|·B) · lerp(C, 1, smc)，A/B/C = 外部参考实现 ReblurHitDistanceParameters 默认值，
     // s = meterScale（A 是唯一带长度量纲的那一项，所以只有它乘 s）。
     const float f = (3.0 * meterScale + abs(viewZ) * 0.1) * lerp(20.0, 1.0, smc);
     return saturate(hitDist / max(f, 1e-6));

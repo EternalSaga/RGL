@@ -22,7 +22,7 @@
 //     它只补偿相机运动 + 场景整体自旋，**没有逐物体运动**（per-entity 动画是债-35 的另一半）。
 //     🔴 图侧把 `velocity` 声明成本 pass 的输入边、且 velocity pass 排在 pack **之前**
 //     （velocity plan 的插入点 + `rtgiDenoisePackPassDesc` 的末尾那条边）：漏掉任一，
-//     pack 读到的是上一帧的速度场，NRD 按旧位移重投影（静态机位看不出来，一动就拖）。
+//     pack 读到的是上一帧的速度场，去噪尾按旧位移重投影（静态机位看不出来，一动就拖）。
 //   · **真** —— radiance.w = hitDist（P1，2026-11-17）。来源 = 输入 9 `rtgi_hitdist`：
 //     `restir_resolve` 交的**原始世界米制**命中距离（被选中的那条 reservoir 样本到接收面的
 //     `length(hit.point − P)`），本 pass 只做归一化（下面「hitDist 的归一化」那节给推导与值域）。
@@ -47,16 +47,16 @@
 //     🔴 这条来源**不是** `h.a − viewZ`（那是 temporal 的输出图，pack 读不到，而且那是**循环定义**：
 //     用历史去判历史）。mvZ 于是成为独立于历史的**预测量**，temporal 的深度判据才第一次有了
 //     一个非历史的一侧（见 `rtgi_denoise_temporal` 文件头「P3」那节）。
-//     ⚠ 三档都写：门关档与外部臂今天都不读 `.z`（自研尾门关的深度判据是旧的欧氏式，外部 NRD 的
+//     ⚠ 三档都写：门关档与外部臂今天都不读 `.z`（自研尾门关的深度判据是旧的欧氏式，外部参考实现的
 //     REBLUR 也不用 MV.z）——写它不是为了有人读，是为了**别让这一格继续当假 0**（假 0 与真 0
 //     在图上不可分辨，下一刀接 2.5D 判据时没法归因）。
 //
 // 上面这张表到 P3 为止**全部是真值**（分通道档），只剩门关/外部两档的 guides0.z 是常数 1.0。
-// 别据"形状对了三档"给「已支持 NRD ABI」下结论（那是文件末尾「这不是 NRD 的 ABI」那一节）。
+// 别据"形状对了三档"给「已支持厂商 ABI」下结论（那是文件末尾「这不是外部厂商去噪器的 ABI」那一节）。
 //
 // ## hitDist 的归一化（P1：为什么是这个式子、值域、miss 取什么）
 //
-// NRD 的合同是「`IN_*_RADIANCE_HITDIST.w` 必须是**归一化**到 [0,1] 的命中距离，不是原始米数」，
+// 外部参考实现的合同是「`IN_*_RADIANCE_HITDIST.w` 必须是**归一化**到 [0,1] 的命中距离，不是原始米数」，
 // 而 REBLUR 的默认参数把这把尺定成**随视深与粗糙度变**的长度（抄的是契约、不是代码：本仓那份
 // 式子在 `rtgi_denoise_shape.slang::denoiseNormHitDist`，它是单一来源，本 pass 只是调用点）：
 //
@@ -73,19 +73,19 @@
 // 值域与端点：`h = 0` ⟺ 命中就在接收面上；`h = 1` ⟺ 命中超过 f 米（已被 saturate 夹住）。
 // **线性视深**吃的是 `sceneViewDepth(P)`（= dot(P−eye, 视线前向)），🔴 **不是**上面给 guides0.x 的
 // 那个欧氏 `viewZ = length(P − eye)`：两者差一个 cosθ，斜面上能差 2 倍以上，而 f 里的 0.1 是**按
-// 视深**标定的系数（NRD 的 IN_VIEWZ 同口径）。这是本文件里两个"viewZ"并存的全部理由，别合并。
+// 视深**标定的系数（外部参考实现的 IN_VIEWZ 同口径）。这是本文件里两个"viewZ"并存的全部理由，别合并。
 // miss / 天空 / 空 reservoir：resolve 写 `push.tMax`（出厂 1000 m）当哨兵，经上式后**在近处**
 // （|viewZ| ≲ 1e4）恒为 1、在**极远**面上会略小于 1（`tMax < f` 时），读数见 op26 的 ⑧⑨。
 // 天空 texel 不走这条路：`valid == false` 时本 pass 直接写 **0**（与 guides 的 `.w = 0` 同一个
 // "这一格没有信息"的表示），不拿哨兵冒充"射线打到了很远"。
 //
-// ## 这不是 NRD 的 ABI
+// ## 这不是外部厂商去噪器的 ABI
 //
-// NRD v4.18 的 `IN_NORMAL_ROUGHNESS` 是 R10G10B10A2/OCT 单张图、`IN_*_RADIANCE_HITDIST` 在 REBLUR
+// 外部参考实现 v4.18 的 `IN_NORMAL_ROUGHNESS` 是 R10G10B10A2/OCT 单张图、`IN_*_RADIANCE_HITDIST` 在 REBLUR
 // 下要 YCoCg + 归一化 hitDist、RELAX 才允许 hitDist 退化成一个常数权重。本文件把 normal 与 roughness
 // **拆成两张图**（guides0 / guides1）也不是它的形态：拆开是为了让 temporal 能只读 guides0 做深度判据、
 // 只在真要看法向时才读 guides1。语义/通道/公式的单一来源 = `rtgi_denoise_shape.slang`（那份文件头列了
-// 与真 NRD 的全部差异），本文件只是它的绑定面。
+// 与外部厂商去噪器的全部差异），本文件只是它的绑定面。
 //
 // ## 🔴 π 契约（本文件永远不许出现 π）
 //
@@ -178,8 +178,8 @@ struct RtgiDenoisePackPush
     // P1.5（2026-11-17）：命中距离归一化的**米刻度** s（引擎单位 / 真实米）。
     // 🔴 与 `restir_resolve` 的 `hitDistMeterScale` **同一个活值**（`rtgi.denoise
     //   .hitdist_meter_scale` → `RtgiDenoiseLive`），两条消费路各填一份就必须同源；
-    //   两档不一致的现场 = 自研尾与外部 NRD 臂对"多远算远"给出两个答案，P2 对撞失去可比性。
-    //   值 1.0 逐字回到 NRD 标准档（`3·1 + 0.1|z|`，IEEE 下 3.0*1.0 逐位是 3.0）。
+    //   两档不一致的现场 = 自研尾与外部厂商臂对"多远算远"给出两个答案，P2 对撞失去可比性。
+    //   值 1.0 逐字回到外部参考实现标准档（`3·1 + 0.1|z|`，IEEE 下 3.0*1.0 逐位是 3.0）。
     float hitDistMeterScale;
     /// P2a 第 2 步（门 `rtgi.denoise_split_tail`）：1 = 分通道档（本 pass 读 binding 13 那张历史算
     ///   confidence、写 binding 12 那张线性视深附件）；0 = 门关档，一次都不读写它们。
@@ -255,7 +255,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 不是同一个点，那种错不报错，症状是 guides 贴错表面。
     const float2 uv = (float2(gpix) + 0.5) / float2(float(push.fullW), float(push.fullH));
     // 🔴 天空/无效像素**不**做远平面反投影：d=1 时 clip.w→0，worldFromDepth 可能产出 inf/NaN，
-    // 而 guides 的契约（NRD 与自研 temporal 都一样）是「guide 里不许有 inf」。.w=0 已经足以
+    // 而 guides 的契约（外部参考实现与自研 temporal 都一样）是「guide 里不许有 inf」。.w=0 已经足以
     // 让 temporal 早退，但相邻格仍会读到 .x 做拒绝比较；写 0 让那条比较也保持在有限域。
     const float3 P = valid ? worldFromDepth(uv, d) : float3(0.0, 0.0, 0.0);
     const float viewZ = valid ? length(P - readSceneEyePos()) : 0.0;
@@ -276,7 +276,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 法向走 `scene.slang::octDecode` **单一来源**（light / ssr_trace / rtgi_trace / à-trous 同一份）。
     const float3 n = octDecode(g_normal.Load(int3(gpix, 0)).xy);
     // roughness 取 G-buffer `.g`（`.r` = metallic，本链的 guides 今天不带它——RELAX 要的是
-    // roughness + albedo 的 demodulate 因子，那是接真 NRD 那一刀的活，不在这里顺手加）。
+    // roughness + albedo 的 demodulate 因子，那是接厂商去噪器那一刀的活，不在这里顺手加）。
     const float rough = g_metalrough.Load(int3(gpix, 0)).g;
 
     // 运动矢量：`velocity.frag` 的 `.xy` 已是 prev−cur **像素**（基空间，抖动已扣掉），`.z` 是有效位。
@@ -297,7 +297,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     // radiance.w（P1 真 hitDist）：`.x` 是米，归一化走单一来源 `denoiseNormHitDist`，
     // 线性视深走 `sceneViewDepth(P)`（🔴 不是 guides0.x 那个欧氏 viewZ，推导与值域见文件头那节）。
     // `max(..., 0)`：负距离不是本链会产出的值（resolve 写的是 `length(...)`），夹一下是为了
-    // 让"saturate 只夹上界"那类错不会经由这张图混进 NRD（判据 = op26 的 ⑤(d)）。
+    // 让"saturate 只夹上界"那类错不会经由这张图混进去噪器（判据 = op26 的 ⑤(d)）。
     // 天空/无效格**不读**那条输入：写 0，与 guides 的 `.w = 0` 同一个"这一格没有信息"的表示
     // （哨兵 tMax 是"射线打到了远界"的意思，天空那一格连射线都没有）。
     const float hitMeters = valid ? max(g_hitdist.Load(int3(px, 0)).x, 0.0) : 0.0;
@@ -367,7 +367,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     // ── P3：线性视深那张图（`rtgi_denoise_viewz`，分通道档专用；temporal 读它）──
     // 存在的理由：`rtgi_denoise_temporal` **不 import scene**（不重建世界点，绑定面因此少 8 段，
     // 这条性质由 `tests/test_compute_bindings.cppm` 钉着），所以"上一帧该在哪条视深上"这件事
-    // 只能由 pack 换算好交过来。写的是**线性**视深（与 NRD 的 `IN_VIEWZ`、与上面 mvZ 的两侧
+    // 只能由 pack 换算好交过来。写的是**线性**视深（与外部参考实现的 `IN_VIEWZ`、与上面 mvZ 的两侧
     // 同一个测度）；🔴 不是 guides0 `.x` 那个欧氏距离。
     // 天空/无效格写 0：与 guides0 `.w`、radiance `.w` 同一个"这一格没有信息"的表示，而
     // temporal 那侧 `prevViewZExpected > 0` 那条守卫正好把它拒掉。

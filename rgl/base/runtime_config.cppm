@@ -216,7 +216,7 @@ export struct RtgiDenoiseTuning {
 	/// 命中距离归一化的**米刻度** s（`rtgi.denoise.hitdist_meter_scale`，默认 **1.0**；
 	/// 合法域 **> 0**）。落点 = **两条**消费路同一个数：`rtgi_denoise_pack` 的
 	/// `push.hitDistMeterScale`（自研尾 `radiance.w`）与 `restir_resolve` 的同名格
-	/// （外部 NRD 臂写进 `rtgi_fixed2.a`）。语义与推导全文 =
+	/// （外部厂商臂写进 `rtgi_fixed2.a`）。语义与推导全文 =
 	/// `rgl/shaders/rtgi_denoise_shape.slang::denoiseNormHitDist` 的文件头，一句话：
 	/// `f = (3·s + 0.1·|viewZ|) · lerp(20, 1, smc)`，s 是「引擎单位 / 真实米」。
 	/// 🔴 **默认 1.0 = 恒等，因为世界已经归一到米**（2026-11-17，`docs/world_units_plan.md`）：
@@ -637,7 +637,7 @@ export struct RuntimeConfig {
 	 * **纯派生件**——唯一置重点 = `deriveVelocityField`（`runtime_config_impl.cppm`，在
 	 * **所有**键解析完之后调一次；`applyAaKey` 不再自己写它）。两条来源：
 	 *   ① `aa = "fsr"` —— FSR 的 motionVectors 输入就是那张图（原裁决，未变）；
-	 *   ② `rtgi.denoise_shape = true` —— NRD 形状尾的 temporal 要用真 MV 重投影历史。它不经过
+	 *   ② `rtgi.denoise_shape = true` —— 自研去噪尾的 temporal 要用真 MV 重投影历史。它不经过
 	 *      FSR、不做升频，所以 `aa=off` / `aa=taa` 下也会有这张图（`aa=taa` 时 velocity 与
 	 *      taa 第一次可以同时在图里——目录的 `aa.taa.after = {velocity}` + `checkAdoptionOrder`
 	 *      仍拒绝"velocity 落在 taa 之后"，那条防御性覆盖因此变成可达判据）。
@@ -1338,20 +1338,20 @@ export struct RuntimeConfig {
 	/**
 	 * RTGI **denoise 形状去噪尾**门（configs/runtime.lua `rtgi.denoise_shape`，默认 **false** = 门关）。
 	 *
-	 * ## 本门承载的是「形状」，**不是** NRD 库
+	 * ## 本门承载的是「形状」，**不是**厂商去噪库
 	 *
-	 * 🔴 仓内**没有** NRD SDK，本门不引入、也不打算"先接个壳"。它承载的是把 ReSTIR GI 的去噪尾
-	 * 改成 **NRD 形状的输入/输出契约**这条实验线：`rtgi_denoise_pack` 在 à-trous 之前把 `rtgi_fixed`
+	 * 🔴 仓内**没有**厂商去噪 SDK，本门不引入、也不打算"先接个壳"。它承载的是把 ReSTIR GI 的去噪尾
+	 * 改成 **外部参考去噪形状的输入/输出契约**这条实验线：`rtgi_denoise_pack` 在 à-trous 之前把 `rtgi_fixed`
 	 * 抄成 `rtgi_denoise_radiance`，`rtgi_denoise_unpack` 在它之后把 `rtgi_diffuse` 抄成
 	 * `rtgi_denoise_diffuse`。语义/通道/公式的单一来源 = `shaders/rtgi_denoise_shape.slang`（纯函数、
-	 * 零绑定），它的文件头逐条写着「我们和 NRD v4.18 真实 ABI 还差哪些」（R10G10B10A2 法向打包、
-	 * YCoCg radiance、`NRD_MaterialFactors` 的 demodulation、两个 descriptor space）。
+	 * 零绑定），它的文件头逐条写着「我们和外部参考实现 v4.18 真实 ABI 还差哪些」（R10G10B10A2 法向打包、
+	 * YCoCg radiance、外部参考实现的 `MaterialFactors` 的 demodulation、两个 descriptor space）。
 	 * ⚠ pack 写进 `.w` 的 `0.5` 是**假 hitDist**（占位，见 `rtgi_denoise_pack.comp.slang` 文件头），
 	 *   别据这张图说"hitDist 已支持"。
 	 *
 	 * ## 为什么先做两条恒等 pass（而不是直接接滤波器）
 	 *
-	 * 本线要回答的第一个问题不是"NRD 滤得好不好"，而是"**换图不换数值**这件事能不能被机器验"。
+	 * 本线要回答的第一个问题不是"外部参考实现滤得好不好"，而是"**换图不换数值**这件事能不能被机器验"。
 	 * 两条恒等 pass 让 à-trous/upsample 的输入切到新图之后，验收判据是
 	 * **不接滤波时逐位不变**：数据契约（谁读哪张、单位是不是同一个入射 L、尺寸是不是同一档）
 	 * 一旦接错，锚当场红，而不是留到"画面有点糊"那一层去归因。真滤波器是后面几刀的事，

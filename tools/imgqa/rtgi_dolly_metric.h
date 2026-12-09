@@ -34,8 +34,8 @@
 //   ## ③ 「本步长有没有把历史切掉」为什么只能**当场量**
 //
 //   引擎的跳切判据 `cameraJumps`（`rgl/taa_jitter.cppm`）：单帧位移 > 0.25·sceneRadius
-//   ⟹ `historyValid = 0`。本仓两处消费它：TAA 历史，以及**真 NRD 尾**的 `denoiseHistoryValid`
-//   （`rgl/ecs_impl.cppm` 把同一个纯函数以 `enabled=true` 再调一次，注释写明「NRD 尾在 aa=off
+//   ⟹ `historyValid = 0`。本仓两处消费它：TAA 历史，以及**去噪尾**的 `denoiseHistoryValid`
+//   （`rgl/ecs_impl.cppm` 把同一个纯函数以 `enabled=true` 再调一次，注释写明「去噪尾在 aa=off
 //   下也跑」）。而阈值里的 `sceneRadius` 是 CPU 侧 `SceneBounds.radius`，**imgqa 不链 rgl、
 //   拿不到**（`temporal_step.cpp` 记过同一课）。所以本量具不猜阈值，改成**同一次运行内的两点标定**：
 //

@@ -457,7 +457,7 @@ TEST_CASE("velocity_skinned plan 的形状契约（golden）：prepass 紧跟 ve
 
 	// ① 只多一条 pass，且**紧跟** velocity：全屏 pass 先 clear + 写全部像素的相机速度，本 pass
 	//    再 load + 只覆盖蒙皮像素。（它在 denoise_pack 之前这条由 `test_render_graph.cppm` 的
-	//    NRD 尾用例钉——本文件的 base 图没有 pack。）
+	//    去噪尾用例钉——本文件的 base 图没有 pack。）
 	REQUIRE(d.passes.size() == base.passes.size() + 2);
 	const size_t skIdx = indexOfPass(d, kVelocitySkinnedPassName);
 	REQUIRE(skIdx != std::string_view::npos);

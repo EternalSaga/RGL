@@ -204,8 +204,9 @@ std::vector<const char*> rtgiMotionHelp()
                 "--out build/rgl/rtgi_motion_ladder`。`rtgi_accum` **不进**这份清单：它是对照臂独有"
                 "的五张附件之一（`render_graph_feature_compiler_plans_rtgi_passes.cppm` 只在 `!restir` 时申报），ReSTIR 臂"
                 "采它会拿到引擎的 `not in the compiled render graph`——那一格要用单面跑补"
-                "（`--attachment rtgi_accum --config configs`）。第三臂 = `--denoise`（自研尾 vs 真 NRD 尾"
-                "在同一张锚点表上的对照），它**不与** --config-b 混用：两臂都装 NRD 尾，A/A 自检照跑。"
+                "（`--attachment rtgi_accum --config configs`）。第三臂 = `--denoise`（自研去噪尾档；"
+                "厂商去噪尾已于 2026-11-20 删除，不再有 vendor 对照臂），它**不与** --config-b 混用："
+                "A/A 自检照跑；两臂只差 `rtgi.denoise_shape`。"
                 "逐级表每面一行的比值只在**两臂同域**时可读（见上面那段），跨域的那几行只说明口径差。",
     };
 }
@@ -330,9 +331,9 @@ std::vector<const char*> rtgiDollyHelp()
                 "不重叠，所以默认都跑。滞后比 lag/signal = Δ(a) 的归一化版：分母是一档的静态台阶，"
                 "于是它读「这一行离它的收敛态有几档远」，跨 --step 可比。",
                 "**cameraJumps 坑**：引擎的跳切判据（`rgl/taa_jitter.cppm`）在单帧位移 >"
-                " 0.25·sceneRadius 时把历史作废；两处消费它——TAA 历史，以及**真 NRD 尾**的"
+                " 0.25·sceneRadius 时把历史作废；两处消费它——TAA 历史，以及**去噪尾**的"
                 " denoiseHistoryValid（`rgl/ecs_impl.cppm` 用同一个纯函数以 enabled=true 再调一次，"
-                "注释写明「NRD 尾在 aa=off 下也跑」）。阈值里的 sceneRadius 是 CPU 侧 SceneBounds"
+                "注释写明「去噪尾在 aa=off 下也跑」）。阈值里的 sceneRadius 是 CPU 侧 SceneBounds"
                 ".radius，imgqa 不链 rgl **拿不到**（temporal_step 记过同一课），所以 G6 原设计"
                 "是同一次运行内两点标定：静态参考的 spN（历史活着且已收敛）↔ --probe 大跳后首帧的"
                 " spN（历史死了）。🔴 **实测（2026-11-11，doorframe）这个标定不成立**：`--probe -1`"
@@ -341,7 +342,7 @@ std::vector<const char*> rtgiDollyHelp()
                 "不能当「历史在场」的证明，加大 --probe 也不是有效处置。⚠ 口径边界：默认采的交付"
                 "面后缓冲，其 GI 成分的时域是 rtgi_temporal 的 EMA（判据是世界距离遮挡，**不经**"
                 " cameraJumps），而交付配置 aa=off ⟹ 本命令**不覆盖**「TAA 被跳切」那一格；"
-                "真 NRD 尾那一格确实消费 cameraJumps，但 G6 的探针量不到它（见上）。本命令的"
+                "真去噪尾那一格确实消费 cameraJumps，但 G6 的探针量不到它（见上）。本命令的"
                 "硬证据是 G1（只平移）与 G3（锚点逐行兑现）。",
                 "**为什么两臂不承诺逐位相同**（A/A 的口径）：`rtgi_trace` 的样本序号 = frameIndex ×"
                 " kRaysPerPixel + r（那份文件头的确定性契约）。锚点表本身是帧号的纯函数，G3 又"
@@ -352,7 +353,7 @@ std::vector<const char*> rtgiDollyHelp()
                 "中位数 ×2，不借外部画质线），并逐行打印两臂帧号。要逐位可复现的运动态采集请用"
                 " `imgqa rtgi-motion`（零 RPC 写相机，代价 = 只有旋转、无视差）。",
                 "复现：`just imgqa rtgi-dolly`（默认 doorframe、A/A 自检、普通实时 GI 臂）；"
-                "`just imgqa rtgi-dolly --denoise`（真 NRD 尾）；`just imgqa rtgi-dolly --step 0.006`"
+                "`just imgqa rtgi-dolly --denoise`（去噪尾）；`just imgqa rtgi-dolly --step 0.006`"
                 "（把每跳位移抬到 3 倍，看 G6 是否翻成「被切」；--stride 保持默认，G3 才不红）；"
                 "`just imgqa rtgi-dolly --attachment rtgi_diffuse_full`（只看 GI 链尾，不掺材质与"
                 " tonemap）；`just imgqa rtgi-dolly --no-roundtrip --ref-warm 0`（只留相邻帧差的"

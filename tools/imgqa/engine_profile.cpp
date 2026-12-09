@@ -462,9 +462,9 @@ void applyDeliveryRuntimeLua(const std::string& outDir, const ProfileOpts& o)
     if (o.overrideRtgiRealtime)
         overrideValueInTable(rt, "runtime.lua", "rtgi", "realtime",
             o.rtgiRealtimeValue ? "true" : "false");
-    // 第 13/14 例外门（`temporal-tail --motion step --denoise`）：NRD 鬼影量具的**自变量**。
+    // 第 13/14 例外门（`temporal-tail --motion step --denoise`）：去噪鬼影量具的**自变量**。
     // ⚠ 交付配置自 2026-11-19 起 `restir` / `denoise_shape` / `denoise_split_tail` 默认 true ⟹ N0
-    //   必须**显式写 false**，不能再靠"不写键 = 交付原值 false"（否则 N0 也带 NRD 尾，
+    //   必须**显式写 false**，不能再靠"不写键 = 交付原值 false"（否则 N0 也带去噪尾，
     //   N0/N1 对比变成同一条臂）。`denoise_split_tail` 蕴含 `denoise_shape`，两扇门必须一起关。
     if (o.overrideRtgiDenoiseShapeOff)
         overrideValueInTable(rt, "runtime.lua", "rtgi", "denoise_shape", "false");
@@ -727,7 +727,7 @@ std::string makeProfile(const std::string& outDir, const ProfileOpts& o)
             "overrideRtgiDenoiseShape / overrideRtgiDenoiseShapeOff / overrideRtgiDenoiseSplitTailOff "
             "是交付配置模式的例外门（覆写**交付** runtime.lua 的 rtgi 块），而本 opts 没给 "
             "deliveryConfigDir ⟹ 没有实现路径（合成 profile 的 runtime.lua 里根本没有 rtgi 块）。"
-            "开着门却静默不生效 = 在门关态上量「实时链 / ReSTIR / NRD 的运动态」，拒绝生成");
+            "开着门却静默不生效 = 在门关态上量「实时链 / ReSTIR / 去噪的运动态」，拒绝生成");
     fs::create_directories(outDir);
     // ── 交付配置模式（批 13.1e）：基底 = 仓库 configs/，只覆写 headless / rpc / taa ──
     // 判据必须在**用户实际跑的那份配置**上求值（ProfileOpts::deliveryConfigDir 的注释里

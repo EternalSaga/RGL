@@ -27,7 +27,7 @@
 //   ⑧ 历史在场性三态：分开时贴静态端 = Alive、贴大跳端 = Cut、中间 = Indeterminate；
 //      两端没分开 = Indeterminate（**不绿**）；`static = 0` 的平坦图必须靠**绝对**地板兜住
 //      （只用相对判据会让 0.5 的抖动被 100% 比值判成「分开了」）；NaN 输入 = Indeterminate。
-//   ⑨ （原「第 15 枚配置门」判据钉的是 vendor 真 NRD 尾的注入；那条路径 2026-11-20 已删除，
+//   ⑨ （原「第 15 枚配置门」判据钉的是 vendor 去噪尾的注入；那条路径 2026-11-20 已删除，
 //      这一格退场。「未注释键恰 1 行」的算子教训见 git 历史。）
 //   ⑩ 挂号：CLI 有 rtgi-dolly，且**默认值过 `rtgiDollySchedule` 的守卫**（stride ≥ dwell + 2）。
 //      这不是形式主义：默认参数抛 = 用户第一次敲 `just imgqa rtgi-dolly` 就撞墙，而 -h 上
@@ -381,7 +381,7 @@ void checkDollyHistoryState(Checker& c)
 }
 
 /// ⑩ 挂号（CLI 面，与上面「字节进、数字出」的断言不是一类东西）。
-/// （原 ⑨「第 15 枚配置门」三条随 vendor 真 NRD 尾删除而退场。）
+/// （原 ⑨「第 15 枚配置门」三条随 vendor 去噪尾删除而退场。）
 void checkDollyConfigGateAndRegistration(Checker& c)
 {
     const SubcommandSpec* spec = findSubcommand("rtgi-dolly");

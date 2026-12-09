@@ -1,7 +1,7 @@
 #pragma once
 //
 // rtgi_gates.h —— RTGI 量具**共用**的一件事：「这一跑该出现哪几行引擎日志」的指纹清单。
-//（历史注：原先这里还住 `--denoise` 的起跑前构建门确认（读 CMakeCache 对 vendor NRD 开关），
+//（历史注：原先这里还住 `--denoise` 的起跑前构建门确认（读 CMakeCache 对 vendor 去噪开关），
 // 那条 vendor 路径已于 2026-11-20 删除，确认器随之退场。）
 //
 // ## 为什么这是一条缝（判据 = 职责边界，不是「哪个文件有空位」）
@@ -72,7 +72,7 @@ struct RtgiLogNeedle {
  * 「这一跑（采集面 = `cliAttachment`）的引擎日志里**必须**出现哪几行」。
  * 纯函数 ⟹ selftest 闭式直测（G2 红了先怀疑这张表，而不是怀疑引擎）。
  * 清单 = 链在场（恒一条）+ 尾在场（恒一条 à-trous）+ 面在场（交付面无槽行，故少一条并出声）。
- * 历史注：原先这里按 `denoiseTail`（vendor 真 NRD 臂）分岔成两套清单，那条臂已删，分岔退场。
+ * 历史注：原先这里按 `denoiseTail`（vendor 去噪臂）分岔成两套清单，那条臂已删，分岔退场。
  */
 [[nodiscard]] std::vector<RtgiLogNeedle> rtgiRequiredLogNeedles(
     const std::string& cliAttachment);

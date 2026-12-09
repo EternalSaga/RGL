@@ -989,8 +989,8 @@ export [[nodiscard]] inline bool writeJointPaletteRegion(std::span<std::byte> st
  * 去噪尾的相机快照（CPU 侧，**不进 scene data buffer**）。
  *
  * 由 `renderListSystem` 从 `ViewProjection` / `TaaState` 填进 `FrameDrawList`，Renderer 在
- * pass 循环前以本结构交给 `SceneDataService`；自研 NRD 形状尾的 temporal 在 record 里读它的
- * `historyValid`（相机跳切 = 历史作废）。矩阵与 jitter 字段是 vendor 真 NRD 尾
+ * pass 循环前以本结构交给 `SceneDataService`；自研去噪尾的 temporal 在 record 里读它的
+ * `historyValid`（相机跳切 = 历史作废）。矩阵与 jitter 字段是 vendor 去噪尾
  * （2026-11-20 已删除）留下的共用点：全部是**未抖**矩阵 + 独立 jitter 的口径保留。
  */
 export struct DenoiseCameraSnapshot {
@@ -1000,7 +1000,7 @@ export struct DenoiseCameraSnapshot {
 	glm::mat4 worldToViewPrev{1.0f}; ///< 当前世界 → 上一帧 view（复合 scene spin / 原点差）
 	glm::vec2 jitter{0.0f};          ///< 本帧相机抖动（像素）
 	glm::vec2 jitterPrev{0.0f};      ///< 上一帧相机抖动（像素）
-	bool historyValid = false;       ///< 首帧 / resize / 相机跳切 = false（NRD 清历史）
+	bool historyValid = false;       ///< 首帧 / resize / 相机跳切 = false（去噪尾清历史）
 };
 
 /** SceneData buffer 服务（详细职责见上段；构造于 Resources 之后、Renderer 之前）。 */
@@ -1165,7 +1165,7 @@ export class SceneDataService {
 		return sceneJointPaletteSlot;
 	}
 
-	/** 更新真 NRD 的相机快照（Renderer 每帧 pass 循环前调；纯 CPU，不碰 GPU）。 */
+	/** 更新去噪尾的相机快照（Renderer 每帧 pass 循环前调；纯 CPU，不碰 GPU）。 */
 	void setDenoiseCamera(const DenoiseCameraSnapshot& snapshot) { denoiseCameraSnapshot = snapshot; }
 	/** @return 最近一次 setDenoiseCamera 的快照（未设置 = 单位矩阵 / 零抖动）。 */
 	[[nodiscard]] const DenoiseCameraSnapshot& denoiseCamera() const { return denoiseCameraSnapshot; }

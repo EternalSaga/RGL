@@ -432,7 +432,7 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	// 也没有它）。
 	// denoise 形状去噪尾门：默认 false。图侧两条恒等 pass 与蕴含判点已接好（`rtgi.denoise_shape`
 	// 而 `restir` 关 = `computeFeatureActivation` 拒启动），本处只解析。
-	// 语义与"为什么承载形状而不是 NRD 库 / 为什么蕴含 restir / 门关为什么逐位不变"→
+	// 语义与"为什么承载形状而不是厂商去噪库 / 为什么蕴含 restir / 门关为什么逐位不变"→
 	// runtime_config.cppm `rtgiDenoiseShape` 声明处。
 	readBoolKey(rtgi, "denoise_shape", cfg.rtgiDenoiseShape);
 	// 自研尾分通道档（P2a）：默认 false。蕴含 restir + denoise_shape，
@@ -465,11 +465,11 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
  *
  * `velocityField` 是纯派生件，两条来源：
  *   ① `aa = "fsr"` —— FSR 的 motionVectors 输入就是那张图；
- *   ② `rtgi.denoise_shape = true` —— NRD 形状尾的 temporal 要真 MV 重投影历史。它不经过 FSR、
+ *   ② `rtgi.denoise_shape = true` —— 自研去噪尾的 temporal 要真 MV 重投影历史。它不经过 FSR、
  *      不做升频，所以 `aa=off` / `aa=taa` 下也要有这张图。
  *
  * 🔴 必须在**所有**键解析完之后调用一次：`aa` 与 `rtgi.denoise_shape` 分属两个解析段，任何一个
- * 提前置点都会让另一个来源失效——症状不是报错，而是 NRD 的 motion 静默退回假 0（运动机位
+ * 提前置点都会让另一个来源失效——症状不是报错，而是去噪器的 motion 静默退回假 0（运动机位
  * 拖影）/ FSR 拿不到速度场（vendor 每帧 reset）。调用点只有 `loadRuntimeConfig` 一处。
  * @param cfg 解析完成的配置（只写 `velocityField` 一个字段）
  */
@@ -482,7 +482,7 @@ static void deriveVelocityField(RuntimeConfig& cfg) {
  * aa 蕴含形态，但这里配置显式值赢）。
  *
  * 为什么默认跟 aa 走：`aa="fsr"` 是唯一「缺物体速度就会拖尾」的模式，它已经隐含打开速度场；
- * 而 `aa="off"` 时速度场只给 NRD，物体速度对 NRD 的收益远小于 384 KB 历史 buffer + 每帧
+ * 而 `aa="off"` 时速度场只给去噪尾，物体速度对去噪尾的收益远小于 384 KB 历史 buffer + 每帧
  * 393344 B `vkCmdCopyBuffer` + 一次 prepass 的成本。默认值跟着 aa 走 ⟹ 出厂 off 档零分配
  * 零命令（锚 649ede97e5f6d2f7 逐位不变），fsr 档一开就拿到正确速度，不需要手配第二枚键。
  * 显式写 true/false 仍然赢（A/B 臂要能在 fsr 下关掉它对照）——来源由启动日志那行出声。

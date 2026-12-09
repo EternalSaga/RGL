@@ -15,7 +15,7 @@ import pass_vocabulary;                // kDeferredLightState
 // RTGI trace 的 plan（T1 起是显式 ops，不再走桥）。**职责边界** 仍是「图 → 图的最小开放
 // 编辑集」这一层：本分区只做门读取、拒绝面与 op 编排，形状的细节分别住在
 // `:plans_rtgi_attach`（附件）/ `:plans_rtgi_passes`（pass 接线）/ `:plans_rtgi_denoise`
-// （NRD 尾与 split_tail 折点）。
+// （去噪尾与 split_tail 折点）。
 //
 // ⚠ 历史指针：桥本体（`diffPlans` 一族）与旧 `decorateRtgiTracePass` 已随 T2（2026-12-09）
 // 删除；本分区只剩显式 plan。

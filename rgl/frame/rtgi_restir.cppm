@@ -293,7 +293,7 @@ private:
 	RtgiSkyNeeSunPayload sun{};
 	/** restir_resolve.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
-	/** true = `g_out2` 写原始 specular（真 NRD 尾）；false = 写二阶矩（自研 à-trous 尾）。 */
+	/** true = `g_out2` 写原始 specular（厂商去噪尾）；false = 写二阶矩（自研 à-trous 尾）。 */
 	bool splitSpecular = false;
 	/**
 	 * true = push 的 `outHitDist` 置 1，⟹ `g_outHitDist` 写 `rtgi_hitdist`（原始米制命中距离）。

@@ -263,7 +263,7 @@ TEST_CASE("数量锚点：生成物里恰好 29 个 struct（漏登记一枚 sha
 	//   pad0 ——照抄别枚的构造体填本枚，全分辨率尺寸会被当 pad 丢掉、越界守卫拿到 0
 	//   （`tid.x >= 0u` 恒假 ⟹ 整张图静默不写），或把尺寸数当布尔用（恒真）。下面那三条按名字
 	//   offsetof 的用例就是这三把锁。
-	// ⚠ 序号注：原第 34/35 枚是 vendor 真 NRD 尾的 adapter / external_unpack 两枚 push，
+	// ⚠ 序号注：原第 34/35 枚是 vendor 去噪尾的 adapter / external_unpack 两枚 push，
 	//   该路径 2026-11-20 已删除（`just reflect` 后生成物少两枚），下面序号相应前移两格。
 	// 第 30 枚 = rtgi_di_initial.comp.slang 的 RtgiDiInitialPush（ReSTIR DI Stage 4b）：
 	// 四格全 uint；第 33 枚 = rtgi_di_temporal.comp.slang 的 RtgiDiTemporalPush

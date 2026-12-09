@@ -507,7 +507,7 @@ add_executable(imgqa
     temporal_tail_camera.cpp
     temporal_step.cpp
     temporal_step_fsr.cpp
-    temporal_step_denoise.cpp      # `temporal-tail --motion step --denoise` 的 NRD 臂集（同台仪器、另一族臂）
+    temporal_step_denoise.cpp      # `temporal-tail --motion step --denoise` 的去噪臂集（同台仪器、另一族臂）
     # `temporal-flicker`（护栏逼的一刀：temporal_flicker.cpp 571 代码行 > 500），缝按**仪器层次**切、
     # 缝说明全文见 `temporal_flicker_metric.h` 头注释。`temporal_flicker_metric.cpp` = **口径层**
     # （闭式解 / 反标定 / Hann 半谱 / 帧差分位 / 边缘定位 / measureGroup，不碰引擎、selftest 用

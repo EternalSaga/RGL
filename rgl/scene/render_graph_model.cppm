@@ -607,7 +607,7 @@ export constexpr auto rtgiAtrousStages() -> std::span<const RtgiAtrousStage> {
 }
 
 /**
- * NRD 自研尾的**递归历史**住在哪一轮（表下标）：第 `kRtgiDenoiseRecursionRound` 轮 à-trous 的输出
+ * 自研去噪尾的**递归历史**住在哪一轮（表下标）：第 `kRtgiDenoiseRecursionRound` 轮 à-trous 的输出
  * 除了喂下一轮，**还**是帧末 `rtgi_denoise_commit` 的源 = 下一帧 temporal 的颜色历史
  * （`docs/denoiser_mechanism_spec.md` §2，SVGF 的递归历史）。
  *
@@ -620,7 +620,7 @@ export constexpr auto rtgiAtrousStages() -> std::span<const RtgiAtrousStage> {
  * 「denoise 自研尾递归历史源树契约」，两条变异（源接回 accum / `.a` 不再透传）各自红一条。
  */
 /**
- * NRD 自研尾**实际做空间滤波的 à-trous 轮数**（M3 缩核，2026-11-16）：前 `kRtgiDenoiseAtrousRounds`
+ * 自研去噪尾**实际做空间滤波的 à-trous 轮数**（M3 缩核，2026-11-16）：前 `kRtgiDenoiseAtrousRounds`
  * 轮正常跑 5×5 孔洞核（step 1、2），其余轮退化成逐字节拷贝（push 位 `copyOnly`，见
  * `rtgi_atrous.comp.slang` 那枚字段的注释）。`kRtgiAtrousStages` 本身**不变**（仍三轮），
  * 变的只有"门开档每轮干什么"。
@@ -685,7 +685,7 @@ export constexpr auto rtgiAtrousLenName(bool denoiseShape) -> std::string_view {
 }
 
 /**
- * 真命中距离附件 `rtgi_hitdist` 的**存在判据**（P1：补 NRD 合同里 hitDist 那一半）。
+ * 真命中距离附件 `rtgi_hitdist` 的**存在判据**（P1：补外部参考契约里 hitDist 那一半）。
  *
  * 🔴 **尾存在 ⟺ 本附件存在** ⟺ resolve 的 push 位 `outHitDist` 为 1，两处必须同源：装饰器按它
  * 申报附件 + 挂 resolve 的输出边 + pack 的输入边，装配层按它给 push 位与描述符（判点 =

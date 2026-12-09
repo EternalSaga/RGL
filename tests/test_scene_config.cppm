@@ -1427,9 +1427,9 @@ TEST_CASE("runtime_config：aa 三态（批 14.6；缺键 = off、三值命中�
 		CHECK(r->aaWantsFsr() == false);
 		CHECK(r->velocityField == false);  // 键已撤并 = 纯派生件，手写 true 不算来源
 	}
-	// 第四刀：NRD 形状尾是速度场的**第二条来源**（`rtgi.denoise_shape` ⇒ 真 MV）。
+	// 第四刀：去噪尾是速度场的**第二条来源**（`rtgi.denoise_shape` ⇒ 真 MV）。
 	// 变异红线：把 derive 退回 applyAaKey 内一行（只认 aa=fsr）→ 下面两条 denoise 用例红，
-	// 失效形态 = NRD temporal 的 motion 静默全 0（静态机位读数全绿、运动机位拖影）。
+	// 失效形态 = 去噪 temporal 的 motion 静默全 0（静态机位读数全绿、运动机位拖影）。
 	{
 		TempLua f("rt_denoise_off_vel", R"lua(return { aa = "off",
 			rtgi = { enabled = true, realtime = true, restir = true, denoise_shape = true } })lua");
@@ -1458,7 +1458,7 @@ TEST_CASE("runtime_config：aa 三态（批 14.6；缺键 = off、三值命中�
 		REQUIRE(r.has_value());
 		CHECK(r->velocityField == false);
 	}
-	// 反向：denoise_shape 而 rtgi.enabled = false —— 没有 RT 烘焙就没有 NRD 尾，不派生速度场。
+	// 反向：denoise_shape 而 rtgi.enabled = false —— 没有 RT 烘焙就没有去噪尾，不派生速度场。
 	{
 		TempLua f("rt_denoise_disabled_vel", R"lua(return { aa = "off",
 			rtgi = { enabled = false, denoise_shape = true } })lua");

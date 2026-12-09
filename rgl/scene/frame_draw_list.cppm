@@ -243,18 +243,18 @@ export struct SceneFrameData {
 	///   细线的 box5 随抖动相位双峰 ⟹ 静止机位残余 97.8% 住在这条路上（`git:调试历史` 2026-10-06）。
 	glm::vec4 taaClipControl{0.0f};
 	// ── 去噪尾的相机快照（**不进 scene data buffer**：无 shader 消费者，纯 CPU 侧）。
-	//    现状唯一被读的字段 = `denoiseHistoryValid`（自研 NRD 形状尾的 temporal 读它判相机跳切）；
-	//    矩阵与 jitter 字段是 vendor 真 NRD 尾（2026-11-20 已删除）留下的共用点，保留不改结构。
+	//    现状唯一被读的字段 = `denoiseHistoryValid`（自研去噪尾的 temporal 读它判相机跳切）；
+	//    矩阵与 jitter 字段是 vendor 去噪尾（2026-11-20 已删除）留下的共用点，保留不改结构。
 	/// 本帧 world→view（非抖动）。
 	glm::mat4 denoiseView{1.0f};
 	/// 上一帧 world→view。
 	glm::mat4 denoisePrevView{1.0f};
-	/// 本帧**未抖投影**（view→clip；NRD 的 `viewToClipMatrix`，**不是** proj·view）。
+	/// 本帧**未抖投影**（view→clip；外部参考实现的 `viewToClipMatrix`，**不是** proj·view）。
 	glm::mat4 denoiseViewToClip{1.0f};
-	/// 上一帧**未抖投影**（NRD 的 `viewToClipMatrixPrev`）。
+	/// 上一帧**未抖投影**（外部参考实现的 `viewToClipMatrixPrev`）。
 	glm::mat4 denoisePrevViewToClip{1.0f};
-	/// 当前世界 → 上一帧 view（= `prevView · payloadMotion`；NRD 的 `worldToViewMatrixPrev`）。
-	/// 世界空间随场景自旋/渲染原点差变化，单给 `prevView` 会让 NRD 的 `mv.z` 与
+	/// 当前世界 → 上一帧 view（= `prevView · payloadMotion`；外部参考实现的 `worldToViewMatrixPrev`）。
+	/// 世界空间随场景自旋/渲染原点差变化，单给 `prevView` 会让外部参考实现的 `mv.z` 与
 	/// `Xprev` 重建错一个刚体变换。
 	glm::mat4 denoiseWorldToViewPrev{1.0f};
 	/// 本帧相机抖动（像素，[-0.5,0.5]）。aa=off ⇒ 0。

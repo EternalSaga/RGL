@@ -207,10 +207,10 @@ TEST_CASE("🔴 原点差不许被 historyValid / taaMotionCompensation 一起�
 }
 
 TEST_CASE("🔴 自旋补偿不许被 historyValid 门掉（aa=off 下速度场也要真 MV）") {
-	// `velocity.frag`（FSR / 真 NRD 的 IN_MV）在 `aa=off` 下照样每帧输出，而 `taaEnabled=false`
+	// `velocity.frag`（FSR / 厂商去噪器的 IN_MV）在 `aa=off` 下照样每帧输出，而 `taaEnabled=false`
 	// 会把 `historyValid` 恒置 false。旧把 `payloadMotion` 写成
 	// `(motionCompensation && historyValid) ? spinRatio : I`，于是 aa=off + scene.spin 时
-	// 速度场里的自旋项**整段消失**，NRD 把静止表面判成运动。本条把「historyValid=false 时
+	// 速度场里的自旋项**整段消失**，厂商去噪器把静止表面判成运动。本条把「historyValid=false 时
 	// 自旋比仍然在场」钉成断言；把 `&& taa.historyValid` 加回去立刻红。
 	entt::registry rg;
 	TaaFrameSource frames;
@@ -316,8 +316,8 @@ TEST_CASE("反向用例：payloadMotion 不是「只把 spinRatio 抄一遍」�
 }
 
 TEST_CASE("denoiseHistoryValid：首帧 / resize / 相机跳切换历史，静态第二帧可用（与 aa 开关无关）") {
-	// 真 NRD 的历史 reset 判据。它**不能**直接复用 `taa.historyValid`：后者第一项是
-	// `enabled`（aa=taa），而 NRD 尾在 aa=off 下也跑。本条钉 `denoiseHistoryValid` 的四种形态，
+	// 去噪尾的历史 reset 判据。它**不能**直接复用 `taa.historyValid`：后者第一项是
+	// `enabled`（aa=taa），而去噪尾在 aa=off 下也跑。本条钉 `denoiseHistoryValid` 的四种形态，
 	// 变异红线 = 把 `taaHistoryUsable(/*enabled=*/true, ...)` 改回 `env.taaEnabled`（第二帧
 	// 立刻红），或删掉 `taaSystem` 里那条赋值（全部红）。
 	entt::registry rg;
@@ -331,7 +331,7 @@ TEST_CASE("denoiseHistoryValid：首帧 / resize / 相机跳切换历史，静�
 	auto& bounds = rg.ctx().emplace<SceneBounds>();
 	rg.ctx().emplace<RenderOrigin>();
 
-	env.taaEnabled = false;  // NRD 在 aa=off 下也要有历史判据
+	env.taaEnabled = false;  // 去噪尾在 aa=off 下也要有历史判据
 	extent.width = 1280;
 	extent.height = 720;
 	bounds.radius = 10.0f;

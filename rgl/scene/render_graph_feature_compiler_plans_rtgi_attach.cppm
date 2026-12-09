@@ -2,7 +2,7 @@ module render_graph_feature_compiler:plans_rtgi_attach;
 
 import render_graph_feature_compiler;  // RgFeaturePlan / RgEditOp / RgEditOpKind
 import :helpers;                       // hasAttachment（scene_tlas 的幂等判据）
-import :plans_rtgi_denoise;             // appendRtgiDenoiseAttachmentOps（NRD 尾那批行表）
+import :plans_rtgi_denoise;             // appendRtgiDenoiseAttachmentOps（去噪尾那批行表）
 import render_graph;                   // RgGraphDesc / RgAttachmentDesc / kRestir* / kRtgi*
 import rlstd;
 
@@ -96,11 +96,11 @@ void appendRestirAttachmentOps(RgFeaturePlan& plan, bool spatial) {
 
 /**
  * 实时链全部附件 op：`scene_tlas`（幂等）+ ReSTIR 生产段 + fixed/fixed2 + à-trous 三张 +
- * diffuse_full + [NRD 尾] + [split_tail]。
+ * diffuse_full + [去噪尾] + [split_tail]。
  *
  * @param desc      当前图（只读；`scene_tlas` 已存在则跳过，旧形状源同一条幂等判据）
  * @param spatial   门 `rtgi.restir_spatial`
- * @param denoiseShape  门 `rtgi.denoise_shape`（NRD 尾那一整批只在门开时申报）
+ * @param denoiseShape  门 `rtgi.denoise_shape`（去噪尾那一整批只在门开时申报）
  * @param splitTail 已折好的 `splitTailArm`（`rtgiSplitTailArm` 的唯一返回值）
  * @param plan      目标计划（只追加 op）
  */

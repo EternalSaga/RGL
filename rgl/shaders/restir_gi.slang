@@ -532,7 +532,7 @@ float3 restirGiShade(const RestirGiReservoir reservoir)
 
 /// final shading 的**拆分形态**（规格 §3.4 的两半各自乘入射 radiance）：
 /// `diffuse` = `NdotL/π · radiance`（不含 albedo），`specular` = `GGX·NdotL · radiance`
-/// （含 F0）。真 NRD 的 diffuse/specular 两路信号与 demodulation 都从这里取；
+/// （含 F0）。厂商去噪器的 diffuse/specular 两路信号与 demodulation 都从这里取；
 /// 合并口径仍是上面的 `restirGiFinalReflectedRadiance`，两者共用同一条
 /// `restirGiSampleDir` / `restirGiBrdfSplit`，不会分叉。
 RestirGiBrdfSplit restirGiFinalReflectedSplit(const RestirGiReservoir reservoir, float visibility,

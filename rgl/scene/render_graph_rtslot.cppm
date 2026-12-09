@@ -405,7 +405,7 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiDiffuseFullSlot(
 
 namespace {
 /**
- * 二阶矩图（`rtgi_fixed2` / NRD accum2 / reservoir 图）的 ensure 骨架：`kRtgiMomentFormat` +
+ * 二阶矩图（`rtgi_fixed2` / 去噪 accum2 / reservoir 图）的 ensure 骨架：`kRtgiMomentFormat` +
  * 半分辨率 + `rtgiStorageSpec`（storage + sampled 双 view）。多条契约只差名字，共用这一份。
  */
 std::expected<RtgiStorageTarget, Error> ensureRtgiMomentSlot(
@@ -440,7 +440,7 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiFixed2Slot(
 }
 
 /**
- * 实时 RTGI 的跨帧历史附件（接口注释见 render_graph.cppm）：ReSTIR / NRD / DI 各历史图的
+ * 实时 RTGI 的跨帧历史附件（接口注释见 render_graph.cppm）：ReSTIR / 去噪 / DI 各历史图的
  * 采样槽 + 当前 generation。规格 = 默认 sampled 档（无 storage——写者是帧末 blit）。
  */
 std::expected<RtgiHistoryTarget, Error> ensureRtgiHistoryTarget(
@@ -481,7 +481,7 @@ std::expected<RtgiStorageTarget, Error> ensureRestirStorageSlot(
  * 两个链各自的薄壳只负责把归属名字说清楚。这正是本仓「单一来源要有人消费」那条：格式常量
  * 只被 `ensureRtgiMomentSlot` 读一次，新增一档若忘了走它，两侧规格立刻分叉、`checkSpec` 响。
  *
- * ⚠ 本尾**不需要** restir 那条 `kRestirScale == kRtgiSignalScale` 对账：NRD 尾的缩放常量
+ * ⚠ 本尾**不需要** restir 那条 `kRestirScale == kRtgiSignalScale` 对账：去噪尾的缩放常量
  *   就是 `kRtgiSignalScale` 本体（`kRtgiDenoise*Name` 那族声明处写明），而 helper 内部用的也是它。
  */
 std::expected<RtgiStorageTarget, Error> ensureRtgiDenoiseMomentSlot(
@@ -491,7 +491,7 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiDenoiseMomentSlot(
 
 /**
  * ensureRtgiDenoiseAuxSlot 定义（接口注释见 render_graph.cppm）：按调用方给的格式名建半分辨率
- * 真 NRD aux 图，返回采样 + storage 槽 + generation。
+ * 真去噪尾 aux 图，返回采样 + storage 槽 + generation。
  */
 std::expected<RtgiStorageTarget, Error> ensureRtgiDenoiseAuxSlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName,

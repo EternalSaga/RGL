@@ -125,7 +125,7 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 走新的自研判据（理由 → `RuntimeConfig` 里那条同名注）。
 	// denoise 形状去噪尾门（默认 false）。蕴含 rtgi.realtime（判点在 `computeFeatureActivation`，
 	// 不满足 = 启动期硬失败并点名）。全文 → `RuntimeConfig::rtgiDenoiseShape` 声明处
-	// （含"承载形状、不是 NRD 库"那条 🔴）。
+	// （含"承载形状、不是厂商去噪库"那条 🔴）。
 	"rtgi.denoise_shape",
 	// 降噪尾的 **6 枚可热载常数**（`rtgi.denoise` 块；债-204 起 spec 链与湿面滤波整条摘除，
 	// `confidence_extra_spec` / `wet_far_weight` / `wet_far_end` 三枚键随之删除）。

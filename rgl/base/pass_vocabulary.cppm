@@ -291,8 +291,8 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // 🔴 三条各自登记（不并成一条 state）：与 à-trous 那三条同一条判据。
 // ⚠ 「恒等」今天只对 **unpack** 与 **pack 的 radiance .rgb** 成立（第一刀的验收判据是"不接滤波
 // 时逐位不变"）；temporal 有跨帧状态，门开的画面与门关**不**逐位相同，它的判据是统计读数。
-// 而「恒等」说的从来都是**数值**、不是"这条 pass 可以省"——它承载的是 NRD 的输入/输出**形状**，
-// 语义单一来源 = `shaders/rtgi_denoise_shape.slang`；仓内没有 NRD SDK，别把这三条读成"已接 NRD"。
+// 而「恒等」说的从来都是**数值**、不是"这条 pass 可以省"——它承载的是外部参考去噪的输入/输出**形状**，
+// 语义单一来源 = `shaders/rtgi_denoise_shape.slang`；仓内没有厂商去噪 SDK，别把这三条读成"已接厂商去噪器"。
 // ── ReSTIR DI Stage 4b（门 `rtgi.di`）四条 ──
 // `rtgi_di_initial` = DI 的 initial sampling（读 G-buffer + TLAS + DI 灯 buffer，写 finalized
 // reservoir + 本帧表面历史）；`rtgi_di_temporal` = 标准时域复用（读本帧/上一帧 reservoir +

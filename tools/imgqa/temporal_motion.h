@@ -82,9 +82,9 @@ struct Spec {
     double renderScale = 1.0;  ///< 1.0 = 不写键 = 交付态
     bool fsrTemporal = false;  ///< 仅 aa == Fsr 时被消费
     bool fsrJitter = false;    ///< FSR 自己的抖动，与 `jitterScale` 是两个独立旋钮
-    // ── `temporal-tail --motion step --denoise` 的 NRD 臂（2026-11-10）──
+    // ── `temporal-tail --motion step --denoise` 的去噪臂（2026-11-10）──
     // 默认 false = 不写键 = 交付态（denoise_shape=false），其余臂逐位不变。
-    bool denoiseArm = false;       ///< true = 本臂参与 NRD 覆写（N0 显式写 denoise_shape=false）
+    bool denoiseArm = false;       ///< true = 本臂参与去噪覆写（N0 显式写 denoise_shape=false）
     bool rtgiDenoiseShape = false; ///< true = 覆写交付配置 `rtgi.denoise_shape = true`
 };
 
@@ -365,7 +365,7 @@ struct StepArm {
     double renderScale = 1.0;  ///< 1.0 = 不写键 = 交付态（原生分辨率）
     bool fsrTemporal = false;  ///< 仅 aa == Fsr 时被消费
     bool fsrJitter = false;    ///< FSR 自己的抖动，与 TAA 的 jitter_scale 是两个独立旋钮
-    // ── NRD 臂（`--denoise`，2026-11-10）──
+    // ── 去噪臂（`--denoise`，2026-11-10）──
     // N0 = denoise off（显式写 false），N1 = denoise on。两臂必须同为 aa=Off ⟹ 结构上没有 TAA 历史参与。
     bool denoiseArm = false;
     bool rtgiDenoiseShape = false;
@@ -711,12 +711,12 @@ int runFsrStepArms(const std::string& dir, const BistroCam& from, const BistroCa
     int warm, double tau, int margin, bool taaGuardsOk);
 
 /**
- * `temporal-tail --motion step --denoise` 的 **NRD 臂集**（2026-11-10，缝 = 同一台仪器的
- * TAA/FSR 臂 vs NRD 臂；先例 = `runFsrStepArms`）。
+ * `temporal-tail --motion step --denoise` 的 **去噪臂集**（2026-11-10，缝 = 同一台仪器的
+ * TAA/FSR 臂 vs 去噪臂；先例 = `runFsrStepArms`）。
  *
  * 两臂 = `N0`（`aa=Off` + `rtgi.realtime`（ReSTIR）+ denoise 关）与 `N1`（同上 + `rtgi.denoise_shape=true`）。
- * 两臂共享同一份 ReSTIR 时域历史，唯一差别 = NRD 尾 ⟹ AUC 之差就是 NRD 对鬼影的贡献。
- * 🔴 **只出数**：NRD 没有 TAA 那条 `ghost(n) = (1−α)ⁿ` 闭式锚，也不设优劣阈值；只保留
+ * 两臂共享同一份 ReSTIR 时域历史，唯一差别 = 去噪尾 ⟹ AUC 之差就是去噪尾对鬼影的贡献。
+ * 🔴 **只出数**：去噪尾没有 TAA 那条 `ghost(n) = (1−α)ⁿ` 闭式锚，也不设优劣阈值；只保留
  * 「收敛态不稳定地板」这条量具守卫（地板超过本臂 ghost(0) 的 20% 时读数不可用）。
  */
 int runDenoiseStepArms(const std::string& dir, const BistroCam& from, const BistroCam& to, int burst,

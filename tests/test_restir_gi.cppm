@@ -4516,7 +4516,7 @@ TEST_CASE("默认档对账：出厂即「带时域 + 带天空 NEE」") {
 	const std::string graph = stripComments(readRepoFile("rgl/main_graph.cppm"));
 	CHECK(graph.find("decorateRtgiTracePass(") == std::string::npos);
 
-	// ⑤ NRD 形状尾（门 `rtgi.denoise_shape`）接进图之后的**三处接线**必须同时在：本门的验收判据是
+	// ⑤ 去噪尾（门 `rtgi.denoise_shape`）接进图之后的**三处接线**必须同时在：本门的验收判据是
 	// "不接滤波时逐位不变"，而那条锚只有在**蕴含判点 + 图侧折点 + 装配侧折点**三处都成立时
 	// 才不是在判一条没人跑的路径。
 	//   · 蕴含判点缺席 ⟹ "配了 denoise_shape 而 realtime 关"静默什么都不发生（本仓登记的假绿形态）；
@@ -4678,7 +4678,7 @@ TEST_CASE("DI 灯采样源树契约：本仓线性衰减 / 方向光远处点 / 
 }
 
 
-// ── NRD 自研尾的**双速历史 + clamp-to-fast**（M2，2026-11-15 全机制批次）源树契约 ──────────
+// ── 自研去噪尾的**双速历史 + clamp-to-fast**（M2，2026-11-15 全机制批次）源树契约 ──────────
 //
 // ## 为什么这批是源树对账而不是数值对账
 // 被钉的东西**有跨帧状态**（四张历史图），"界有没有真的生效"在单帧截图里看不出来；而它的四种
@@ -5033,7 +5033,7 @@ TEST_CASE("降噪尾九枚调参接线源树契约：shader 零常量 / 节点�
 	const std::string shape = stripComments(readShader("rtgi_denoise_shape.slang"));
 	const std::string denoiseImpl = stripComments(readRepoFile("rgl/frame/rtgi_denoise_impl.cppm"));
 	const std::string dnImpl = stripComments(readRepoFile("rgl/frame/rtgi_realtime_denoise.cppm"));
-	// P1.5：米刻度的第二条消费路（外部 NRD 臂 = resolve），所以它的节点体也进本用例的扫描面。
+	// P1.5：米刻度的第二条消费路（外部厂商臂 = resolve），所以它的节点体也进本用例的扫描面。
 	const std::string restirImpl = stripComments(readRepoFile("rgl/frame/rtgi_restir_impl.cppm"));
 	for (const std::pair<std::string_view, const std::string&> f :
 		{std::pair<std::string_view, const std::string&>{"temporal", temporal},
@@ -5104,7 +5104,7 @@ TEST_CASE("降噪尾九枚调参接线源树契约：shader 零常量 / 节点�
 		"rtgi_denoise_impl（自研尾 pack）里米刻度填值不是恰一处："
 			<< countAll(denoiseImpl, ".hitDistMeterScale = denoise->value.hitdistMeterScale"));
 	CHECK_MESSAGE(countAll(restirImpl, ".hitDistMeterScale = denoise->value.hitdistMeterScale") == 1,
-		"rtgi_restir_impl（外部 NRD 臂 resolve）里米刻度填值不是恰一处："
+		"rtgi_restir_impl（外部厂商臂 resolve）里米刻度填值不是恰一处："
 			<< countAll(restirImpl, ".hitDistMeterScale = denoise->value.hitdistMeterScale"));
 	for (std::string_view file : {std::string_view{"rtgi_denoise_impl"},
 		 std::string_view{"rtgi_realtime_denoise"}, std::string_view{"rtgi_restir_impl"}}) {
@@ -5202,7 +5202,7 @@ TEST_CASE("降噪尾九枚热载接线源树契约：一份活值 / 节点体只
 	CHECK_MESSAGE(countAll(rtIf, "std::shared_ptr<RtgiDenoiseLive> denoise;") == 1,
 		"rtgi_realtime.cppm 的 à-trous 成员不再是 shared_ptr 形态");
 	CHECK_MESSAGE(countAll(restirIf, "std::shared_ptr<RtgiDenoiseLive> denoise;") == 1,
-		"rtgi_restir.cppm 的 resolve 成员不在场（米刻度的第二条消费路 = 外部 NRD 臂）");
+		"rtgi_restir.cppm 的 resolve 成员不在场（米刻度的第二条消费路 = 外部厂商臂）");
 	// ③ 反向半边：**按值**的旧形态整条不许残留（哪怕只剩一份，那一条尾就退回"改档要重启"）。
 	for (const std::pair<std::string_view, const std::string&> f :
 		{std::pair<std::string_view, const std::string&>{"rtgi_denoise.cppm", denoiseIf},
@@ -5657,7 +5657,7 @@ TEST_CASE("denoise 自研尾递归历史源树契约：颜色历史 = à-trous �
 		"alpha 不再只吃帧数（回到 max(alphaBase, …) 或乘进 confidence/来源判据 = 递归与权重的读数再次分不开）");
 }
 
-// ── NRD 自研尾的 **M3 缩核**（2026-11-16）源树契约 ──────────────────────────────────────
+// ── 自研去噪尾的 **M3 缩核**（2026-11-16）源树契约 ──────────────────────────────────────
 //
 // ## 为什么又是源树对账
 // 被测的事实是"**门开档的第 2 轮不滤波、legacy 尾的第 2 轮照旧滤波**"——两档共用同一份 SPV、
@@ -5730,7 +5730,7 @@ TEST_CASE("denoise 尾 M3 缩核源树契约：拷贝档只吃门与轮数常量
 		"最后一轮不再是 rtgi_diffuse 的写者（拷贝档也得有人写交付图）");
 }
 
-// ── NRD 自研尾的 **σ_l 逐像素尺度（1/√A）**（2026-11-16）源树契约 ───────────────────────────
+// ── 自研去噪尾的 **σ_l 逐像素尺度（1/√A）**（2026-11-16）源树契约 ───────────────────────────
 //
 // ## 为什么这也是一条源树对账
 // 被测的事实是「**denoise 尾的 σ_l 尺度 = 逐像素 `1/√max(A,1)`，A 读 `rtgi_denoise_len.r`；legacy 尾与
@@ -5862,7 +5862,7 @@ TEST_CASE("denoise 尾 σ_l 逐像素 1/√A 源树契约：门只认门 / 尺�
 		"g_len 不再是 binding 6（改号要连节点体的映射表与 test_compute_bindings 的号锚一起改）");
 }
 
-// ── NRD 自研尾的**半分辨率对齐口径**（2026-11-14：修掉重投影的 0.5 全像素错位）────────────────
+// ── 自研去噪尾的**半分辨率对齐口径**（2026-11-14：修掉重投影的 0.5 全像素错位）────────────────
 //
 // ## 为什么这条要同时钉三处（而不是只钉被改的那一行）
 // 这个对齐是**一个事实、三个消费点**：生产侧写 `gpix = tid * 2`（块左上），消费者要按同一个口径
@@ -7221,7 +7221,7 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 //     自己（`rtgi_fixed` 的 storage 槽），漏一处 = 把米制距离盖进一阶矩 ⟹ 出厂/legacy 画面当场
 //     炸。这条改法**是**响亮的，但响的位置离改动点很远（在另一个门上）。
 //  ③ pack 里把归一化换成 `t/(t+viewZ)` 或 `min(t/maxDist,1)` 这类"自己推一份"：同一条链上两把尺
-//     （resolve 的 external 臂已经在用 `denoiseNormHitDist`），P2 与真 NRD 对撞时差里掺进归一化之差。
+//     （resolve 的 external 臂已经在用 `denoiseNormHitDist`），P2 与厂商去噪器对撞时差里掺进归一化之差。
 //     数值判据在设备探针 op26；这条文本锚钉的是"调用点吃的是那个函数"。
 //  ④ pack 拿 guides0.x 那个**欧氏** viewZ 去归一化（两个 viewZ 就在相邻两行，最容易顺手拿错）：
 //     斜面上差一个 cosθ，f 随之偏，症状是边缘处的历史权重错。
@@ -7325,7 +7325,7 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 	// 🔴 `.w` 那一格喂给打包函数的必须是归一化值，而不是占位常数或米制值
 	CHECK_MESSAGE(lineWithToken(pack, "g_outRadiance[px] = denoisePackRadianceHitDist(")
 			.find("normHitDist)") != std::string::npos,
-		"radiance.w 不再吃归一化值（.w 又变成常数或米数 = NRD 合同的量纲破掉）");
+		"radiance.w 不再吃归一化值（.w 又变成常数或米数 = 外部参考合同的量纲破掉）");
 	// ⑦（P1.5）米刻度 s 的**两条消费路都吃 push**，而公式只有**一处**（`denoiseNormHitDist`）。
 	// 🔴 判的不是"有这个字"，而是"两个调用点各喂了一次实参"：少喂一处 = 那一臂自己拿 1.0 的
 	//   旧档跑（画面上只是"那一臂的 hitDist 又扁了"），而两臂对撞正好就废在这一点上。
@@ -7333,7 +7333,7 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 		"pack 的归一化调用不再恰好吃一次 push.hitDistMeterScale："
 			<< countAll(pack, "push.hitDistMeterScale"));
 	CHECK_MESSAGE(countAll(resolve, "push.hitDistMeterScale") == 1,
-		"resolve（外部 NRD 臂）的归一化调用不再恰好吃一次 push.hitDistMeterScale："
+		"resolve（外部厂商臂）的归一化调用不再恰好吃一次 push.hitDistMeterScale："
 			<< countAll(resolve, "push.hitDistMeterScale"));
 	const std::string shape = stripComments(readShader("rtgi_denoise_shape.slang"));
 	CHECK_MESSAGE(!shape.empty(), "读不到 rtgi_denoise_shape.slang");

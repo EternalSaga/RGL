@@ -782,7 +782,7 @@ TEST_CASE("ComputePassBody：setFrameContext 默认空不破坏旧 body、overri
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST_CASE("kComputePassStates 独立于 kAllPassStates：compute 档的 state 都在 compute 词表、不在 StateKit 档") {
-	// 正向：compute 档认 ReSTIR 生产段、à-trous/upsample 与 NRD 尾的 state。表从 1 枚长到
+	// 正向：compute 档认 ReSTIR 生产段、à-trous/upsample 与去噪尾的 state。表从 1 枚长到
 	// 今天的规模**不改变**分表判据，只证明这张表真的会长。
 	CHECK(isComputePassState("restir_init"));
 	CHECK(isComputePassState("restir_temporal"));

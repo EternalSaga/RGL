@@ -153,7 +153,7 @@
 // 被选中样本的世界位置，`length(reservoir.hit.point − P_rt)` 就是同一个距离（P_rt = P 搬进
 // 样本所在的 RT 空间，债-210；本刀之前它只在
 // `splitSpecular` 那一支里算过一次，见文件末尾）。语义差异也说清：trace 的 t 是"这条射线打到哪"，
-// 本 pass 交的是"**RIS 选中的那条**候选打到哪"—— 对下游（NRD 把 `.w` 读成"这一格 L 来自多远"）
+// 本 pass 交的是"**RIS 选中的那条**候选打到哪"—— 对下游（去噪器把 `.w` 读成"这一格 L 来自多远"）
 // 后者才是对的口径，前者是逐候选的、还要再平均一次才能用。
 //
 // 值域 = [0, tMax]，哨兵 = **`push.tMax`**（天空 / 空 reservoir 两处早退与"射线未命中"同一枚值；
@@ -214,7 +214,7 @@ struct RestirResolvePush
     float sunSolidAngle;   // A 格立体角（sr）。E_A = L·cosθ·Ω 里的那个 Ω
     uint  sunEnabled;      // 0 = 门关或无集中亮源 ⟹ 整段不进，输出与本刀之前**逐位相同**
     // 0 = `g_out2` 写「O² + var·weightSum²」（自研 à-trous 的二阶矩）；1 = `g_out2` 写**原始 specular
-    // 出射 radiance**。两种形态由节点体单点选择（位 1 原先只由已删除的 vendor 真 NRD 尾驱动，
+    // 出射 radiance**。两种形态由节点体单点选择（位 1 原先只由已删除的厂商去噪尾驱动，
     // 自研装配恒传 0）；同一张 `rtgi_fixed2` 附件因此是**尾相关语义**，见
     // `render_graph_contracts.cppm` 的 `kRtgiFixed2Name` 注释。
     uint  splitSpecular;
@@ -229,7 +229,7 @@ struct RestirResolvePush
     /// 门一错等于把距离盖进 `rtgi_fixed`（画面当场炸 = 响亮，不是静默）。
     uint  outHitDist;
     // P1.5（2026-11-17）：命中距离归一化的**米刻度** s（引擎单位 / 真实米），只在
-    // `splitSpecular != 0`（外部 NRD 臂把 norm hitDist 写进 `rtgi_fixed2.a`）那一支被用到。
+    // `splitSpecular != 0`（外部厂商臂把 norm hitDist 写进 `rtgi_fixed2.a`）那一支被用到。
     // 🔴 与 `rtgi_denoise_pack` 的同名格**同一个活值**（`rtgi.denoise.hitdist_meter_scale`），
     //   两条消费路不一致 = 自研尾与外部臂对"多远算远"给出两个答案，P2 对撞失去可比性。
     //   放在结构体**末尾**：前面 15 格一格不许动（逐位判据，见 `test_compute_push_layout`）。
@@ -239,7 +239,7 @@ struct RestirResolvePush
     /// 0 = 本位**一次都不写** `g_out3`（那两档的图里没有 `rtgi_fixed_variance` 附件，
     /// 节点体把那枚描述符**别名**到 `g_out2` 的 storage 槽 ——
     /// 手法逐字同上面 `outHitDist` 与 `rtgi_atrous` 的 `g_len` 门关档）。
-    /// 🔴 与 `splitSpecular` **互斥**：后者 = 外部 NRD 臂（`g_out2.a` 装归一化 hitDist、下游没有
+    /// 🔴 与 `splitSpecular` **互斥**：后者 = 外部厂商臂（`g_out2.a` 装归一化 hitDist、下游没有
     ///   二阶矩消费者）。本格刻意**不复用** `splitSpecular`：那一枚的语义已经是"外部臂"，把它
     ///   同时当两条臂的旗标 = 两条臂从此共用一个开关，而它们要写的东西不同。两枚同时配 true
     ///   = 装配前置**拒启动**（判点 `main_gi.cppm`，钳制 = 静默换档）。
@@ -523,7 +523,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     //   自研出厂：`g_out = (O, 0)`、`g_out2 = (O² + var·weightSum², 0)`、`g_out3` 不写。
     //   自研分通道：`g_out = (diffuseDemod, 0)`、`g_out2 = (specularDemod, 0)`、
     //              `g_out3 = (diffuse 路的方差, 0)`（**不是二阶矩**，理由见下面那处写点）。
-    //   （真 NRD 那一档的 `g_out2.a = normHitDist` 随 vendor 尾一起删除，2026-11-20。）
+    //   （厂商去噪那一档的 `g_out2.a = normHitDist` 随 vendor 尾一起删除，2026-11-20。）
     //   `diffuseDemod` 是**不含 albedo** 的 `Λ·L`，`specularDemod` 已除 `F0`；adapter 直接
     //   转 YCoCg，不再做除法（除法放这里 = 用同一个样本的 BRDF，不会在材质边缘错配）。
      //   ⚠ `splitTail` 这一档下面另有**两条**写点（`g_out2` 的 else-if 与 `g_out3`），
@@ -532,7 +532,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float3 specularDemod = specularO / max(F0, float3(0.01, 0.01, 0.01));
     // 🔴 三档而不是两档（P2a 第 2 步）：外部臂（`splitSpecular`）与自研分通道档（`splitTail`）
     //   都要 `g_out = diffuseDemod`，但 `g_out2` / `g_out3` 的语义不同（见下面那两段）。
-    //   `splitSpecular` 的驱动门（vendor 真 NRD 尾）已于 2026-11-20 删除，装配层恒传 false
+    //   `splitSpecular` 的驱动门（vendor 去噪尾）已于 2026-11-20 删除，装配层恒传 false
     //   （`main_gi.cppm`），所以今天不会与 `splitTail` 同时为 1；push 位保留只为 layout。
     g_out[px] = (push.splitSpecular != 0u || push.splitTail != 0u)
         ? float4(diffuseO, 0.0) : float4(O, 0.0);
@@ -552,7 +552,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     //   真要收它，改的是 fixed 的格式而不是这里。
     const float var = restirGiUnpackVariance(meta);
     const float varScale = reservoir.est.weight * reservoir.est.weight;
-    // 真 NRD 的 hitDist：用被选中样本（final reservoir）到接收面的世界距离，按 NRD 的
+    // 厂商去噪器的 hitDist：用被选中样本（final reservoir）到接收面的世界距离，按其
     // `REBLUR_FrontEnd_GetNormHitDist` 归一化。自研尾不读 `.a`，仍写 0（保持 `.a` 语义不变）。
     float normHitDist = 0.0;
     // 🔴 这一行从 `if (push.splitSpecular != 0u)` 里**提到外面**（P1：两条臂都要用同一个距离）。

@@ -15,7 +15,7 @@ module vk_resources:di_lights;
  *
  * ## 门关零分配（构造性保证）
  * `ensureDiLightSlot` 只在 `rtgi.di = true` 的装配分支被调用；门关时本文件一个函数都不进
- * ⟹ 零 buffer、零槽、零 descriptor 写。与 NRD 门关同一条纪律。
+ * ⟹ 零 buffer、零槽、零 descriptor 写。与去噪门关同一条纪律。
  *
  * ## 数据形态
  * `kDiLightMaxLights = 16`（`lights_schema.lua` 生成物，覆盖 bistro 12 盏）× `sizeof(GpuLight)`

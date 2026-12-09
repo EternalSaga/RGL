@@ -75,7 +75,7 @@ export inline constexpr float kRtgiTraceTMaxPlaceholder = 1000.0f;
  *
  * ## 纯逐帧 ⟹ 本类没有帧号、没有 generation、没有历史判据
  *
- * 输入全是**本帧**刚写的图（生产者是 ReSTIR resolve 或 NRD 尾）——时域递归的确定性负担在这里
+ * 输入全是**本帧**刚写的图（生产者是 ReSTIR resolve 或去噪尾）——时域递归的确定性负担在这里
  * 一条都不存在；跨帧一致性全部由上游 ReSTIR temporal 负责，本类是它的消费者。这也是 à-trous
  * 不需要 history/commit 附件的原因（装饰器侧同一条理由）。
  */

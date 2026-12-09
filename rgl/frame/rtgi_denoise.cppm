@@ -8,7 +8,7 @@ export module rtgi_denoise;
  *
  * ## 这一刀回答的问题换过了
  *
- * 第一刀只回答「把三轮 à-trous 的输入/输出各换成一张 NRD 形状的图，画面会不会变」，答案是
+ * 第一刀只回答「把三轮 à-trous 的输入/输出各换成一张自研去噪尾形状的图，画面会不会变」，答案是
  * 「不变」，判据 = **不接滤波时逐位不变**。第二刀接进 `rtgi_denoise_temporal` 之后，那条锚**作废**：
  * temporal 有跨帧状态，门开的画面与门关不再逐位相同（同一份场景跑两遍只有在历史也逐位相同时
  * 才逐位相同）。今天的判据分成三条，各自住在各自的类注释里：
@@ -17,7 +17,7 @@ export module rtgi_denoise;
  *  ② `RtgiDenoiseTemporal` 的判据是**统计读数**（时域方差 / 边缘保持 / 拖影长度），不是逐位锚；
  *  ③ `RtgiDenoiseUnpack` 仍是**恒等**拷贝（四格全带），那条锚在它这一端还成立。
  *
- * 🔴 **恒等形状 ≠ NRD 的 ABI**。仓内没有 NRD SDK，本模块也不引入。pack 写进 radiance `.w` 的
+ * 🔴 **恒等形状 ≠ 厂商去噪器的 ABI**。仓内没有厂商去噪 SDK，本模块也不引入。pack 写进 radiance `.w` 的
  * `0.5` 是**假 hitDist**、guides0 `.z` 的 `1.0` 是**假 confidence**、motion `.z` 的 `0` 是
  * **假 mvZ**（`.xy` 自第四刀起是 `velocity.frag` 的真 MV，但只含相机运动 + 场景自旋，
  * 没有逐物体运动）；temporal 侧还缺真 confidence、上一帧法向、邻域 clamp
@@ -25,10 +25,10 @@ export module rtgi_denoise;
  *   并把帽子放到 32 帧 ⟹ **稳态已改**；M2b（2026-11-16）实测把帽子收回 **12**（滞后与细节都
  *   付太多、噪声余量没用完），见
  *   `rtgi_denoise_temporal.comp.slang` 文件头「M2」那节。下面那句"静态读数不变"只对第六刀成立，
- * 判据与"为什么取 10"写在 `rtgi_denoise_temporal.comp.slang` 文件头）。NRD 真实 ABI 差的三件事
+ * 判据与"为什么取 10"写在 `rtgi_denoise_temporal.comp.slang` 文件头）。外部参考实现真实 ABI 差的三件事
  * （R10G10B10A2 法向打包、YCoCg radiance、
- * `NRD_MaterialFactors` 的 demodulation）逐条写在 `shaders/rtgi_denoise_shape.slang` 的文件头。
- * 别据本模块的三张图给「已支持 NRD」下结论。
+ * 外部参考实现的 `MaterialFactors` 的 demodulation）逐条写在 `shaders/rtgi_denoise_shape.slang` 的文件头。
+ * 别据本模块的三张图给「已支持厂商去噪器」下结论。
  *
  * ## 为什么这是一条缝（拆的判据 = 职责边界，不是文件余量）
  *
@@ -104,7 +104,7 @@ public:
 	 * @param metalroughSlot `gbuffer_metalrough` 的 SAMPLED_IMAGE 堆槽（`.g` = 线性 roughness）
 	 * @param velocitySlot   `velocity` 的 SAMPLED_IMAGE 堆槽（`.xy` = prev−cur 像素、`.z` = 有效位）。
 	 *                       它的门由 `runtime_config.cppm::deriveVelocityField` 派生：
-	 *                       `aa=fsr` **或** `rtgi.denoise_shape`（两条来源，不是"NRD 绑到 FSR"）。
+	 *                       `aa=fsr` **或** `rtgi.denoise_shape`（两条来源，不是"去噪尾绑到 FSR"）。
 	 *                       本类**不** ensure 它——槽由 `assembleHdrAoChain` 领，本函数只收号。
 	 * @param renderExtent   **渲染**网格（半分辨率由 `resolvedRtExtent` 现算，不传半尺寸——
 	 *                       传两个尺寸 = 两个真相源，缩放公式就有两份）
@@ -114,7 +114,7 @@ public:
 	 *                       填 push，空指针 = 第一帧录制期解引用；理由与判点逐字同
 	 *                       `RtgiDenoiseTemporal` 那条，那里还记着一次实测 SIGSEGV）。
 	 *                       走活值而**不是**按值拷一份，为的是与 `restir_resolve` 那一路拿到
-	 *                       **同一个数**：两条消费路各自拷档 = 自研尾与外部 NRD 臂对"多远算远"
+	 *                       **同一个数**：两条消费路各自拷档 = 自研尾与外部厂商臂对"多远算远"
 	 *                       给出两个答案，P2 对撞当场失去可比性。
 	 * @param enabled        门位（= 图事实：装饰器按 `restir && denoiseShape` 插了这条 pass）。
 	 *                       false = 首行早退，零分配
@@ -190,7 +190,7 @@ private:
  *   跨 TU 的编译期判据写不出来，两侧一致性由 `tests/test_restir_gi.cppm` 的源文本锚钉
  *   （改任何一侧的格式常量都会让它红，实测过）。
  *
- * 本模块**唯一**持有跨帧状态的类（**三枚** generation + 一个帧号）。它是整条 NRD 尾上唯一
+ * 本模块**唯一**持有跨帧状态的类（**三枚** generation + 一个帧号）。它是整条去噪尾上唯一
  * 「同一份输入跑两遍不保证逐位同」的一环 ⟹ 它的验收判据不是逐位锚而是统计读数
  * （时域方差 / 边缘保持 / 拖影长度，→ `rtgi_denoise_temporal.comp.slang` 文件头「确定性」）。
  *
@@ -270,7 +270,7 @@ public:
 	 * 🔴 第三条**同样置 0** 的形态 = **相机跳切 / 瞬移**（读 `sceneData.denoiseCamera().historyValid`，
 	 *   CPU 侧一位，不占描述符）。缺它的现场不是"画面糊一下"：本帧的屏幕系与上一帧根本不是同一个
 	 *   视图，而 temporal 只吃 pack 的 velocity 做重投影，跳切那一帧的 velocity 里没有这个位移量
-	 *   ⟹ 另一个视图的历史被按"同一视图的上一帧"混进来（能量叠加 / 拖影）。真 NRD 那条路一直有
+	 *   ⟹ 另一个视图的历史被按"同一视图的上一帧"混进来（能量叠加 / 拖影）。厂商去噪器那条路一直有
 	 *   这一条（`resetHistory = firstFrame || !cam.historyValid`），本尾是补齐它，不是新语义。
 	 *   ⚠ 这一位**不门控 `aa`**：`denoiseHistoryValid` 走 `taaHistoryUsable(enabled=true, …)`
 	 *   （`rgl/frame/ecs_impl.cppm`），aa=off 下照样逐帧算，所以静止机位下它恒 true（除首帧）。

@@ -6,7 +6,7 @@
 // 收成唯一一份纯函数，供 Stage 2 的灯 buffer builder / Stage 3 的 initial sampling pass 与
 // 测试 shader 共用。它先解决“数据面长什么样”，不解决“接哪条 pass / 存哪种 buffer”。
 //
-// **不是**：不是 NRD/GI 的 reservoir，也不读灯 buffer、不声明任何绑定。Stage 1 不接图、
+// **不是**：不是厂商去噪器/GI 的 reservoir，也不读灯 buffer、不声明任何绑定。Stage 1 不接图、
 // 不改任何输出；零渲染影响。
 //
 // ## 规格出处与偏离（规格 → `docs/restir_spec.md`；判决 → `docs/restir_di_plan.md` §3）

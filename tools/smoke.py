@@ -1201,7 +1201,7 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     #   ① 具名旗标：--ssr / --aa taa|fsr
     #   ② `--set [runtime:]KEY=VALUE` 这条**等价**来路（低频/一次性臂的唯一入口）
     #   ③ 引擎解析期的**隐含依赖**：aa=fsr 隐含打开速度场（`deriveVelocityField`），
-    #      `rtgi.denoise_shape` 是**第二条**独立来源（NRD temporal 要真 MV 重投影历史）
+    #      `rtgi.denoise_shape` 是**第二条**独立来源（去噪 temporal 要真 MV 重投影历史）
     # 🔴 债-129 S2.5-C：velocity_field 键已撤并 ⟹ 本判据不读任何独立速度场键，只复刻引擎
     # 那两条来源（留一个能独立置真的字段 = 在工具层复刻刚删掉的不正交形态）。
     # aa_eff 在 main 开头算（guard_flags 也要它），这里只派生其余三态。
