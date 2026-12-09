@@ -123,9 +123,10 @@ IZB / EVSSM 的 barrier 位置在 **renderpass 寿命之内**（"barrier 已发�
 
 🔴 **plan-only 那条边界约束的是"谁发 barrier"，不是"谁调度 pass"**（§5.2 B 档那条**仍然有效**的否决：
 图代发 barrier ⟹ 模块无从返回真实布局 ⟹ `layoutDrift` 对账变恒真）。
-（P3b 第一半起 AS build→ray query 那条是经长程计划裁决的例外：图产 `RgMemoryBarrierPlan`、
-执行器在首个 `scene_tlas/asRead` 读者 pass 前发；模块侧的其余 AS 边不动。见
-`docs/渲染图重构_长程计划.md` §P3。）
+（P3b 起的例外 = 经长程计划裁决的两条：① AS build→ray query，图产 `RgMemoryBarrierPlan`，
+执行器在首个 `scene_tlas/asRead` 读者 pass 前发；② DI 灯 buffer copy→读者，图产
+`RgBufferBarrierPlan`，句柄按名注册表解析、在首个 `di_light_buffer/storageRead` 读者前发。
+模块侧的其余 AS/buffer 边不动。见 `docs/渲染图重构_长程计划.md` §P3。）
 **它推不出"不该有 compute pass 档"**——这两件事在本篇与 `offgraph_contract` 里被混用成一件了。
 
 **定案（owner 2026-10-28）**：真正的渲染图化**推迟**到**逐帧实时**（`docs/rtgi_plan.md` §8 形式 2）
