@@ -83,10 +83,11 @@
  ② `--attachments` **必填**——它定义"哪些附件是测试对象"；给了不在图里的名字 = 404 硬失败。
  ③ 任一前置失败（引擎退出码 / 日志 [error] / HTTP 非 200 / manifest.frame ≠ N / rawdiff rc=3）
     **硬失败并点名**；rawdiff 不在场（imgqa 未编）同样硬失败，绝不跳过或回落成"只看 PNG"。
- 实测过的 split 门关档配方（本机 2026-11-22，rtgi.restir=true + nrd_shape=true +
- nrd_split_tail=false；`/readback` 回 200、15 个文件、manifest.frame=64）:
+ 实测过的 split 门关档配方（本机 2026-11-22，nrd_shape=true + nrd_split_tail=false；
+ 2026-12-09 起 legacy 动态 RTGI 退役，`rtgi.restir` 键已删除，`rtgi.realtime` 开即 ReSTIR；
+ `/readback` 回 200、15 个文件、manifest.frame=64）:
     just regress raw --ref HEAD --runs 2 --start-frame 64 \
-      --set rtgi.restir=true --set rtgi.nrd_shape=true --set rtgi.nrd_split_tail=false \
+      --set rtgi.nrd_shape=true --set rtgi.nrd_split_tail=false \
       --attachments rtgi_fixed,rtgi_fixed2,rtgi_nrd_radiance,rtgi_nrd_accum,rtgi_diffuse,rtgi_diffuse_full,rtgi_hitdist,gbuffer_metalrough,gbuffer_albedo,rtgi_nrd_guides0,rtgi_nrd_len,rtgi_nrd_accum2
  名单来源 = 按 `raw_image::kRawReadbackOptionalAttachments` 全集点名后由引擎逐枚试出来
  （不是从 /state 猜：capabilities 只说"图里有没有"，不说"落盘认识哪种数据语义"）。

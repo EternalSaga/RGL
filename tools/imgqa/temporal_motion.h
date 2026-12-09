@@ -714,7 +714,7 @@ int runFsrStepArms(const std::string& dir, const BistroCam& from, const BistroCa
  * `temporal-tail --motion step --nrd` 的 **NRD 臂集**（2026-11-10，缝 = 同一台仪器的
  * TAA/FSR 臂 vs NRD 臂；先例 = `runFsrStepArms`）。
  *
- * 两臂 = `N0`（`aa=Off` + `rtgi.restir=true` + nrd 关）与 `N1`（同上 + `rtgi.nrd_shape=true`）。
+ * 两臂 = `N0`（`aa=Off` + `rtgi.realtime`（ReSTIR）+ nrd 关）与 `N1`（同上 + `rtgi.nrd_shape=true`）。
  * 两臂共享同一份 ReSTIR 时域历史，唯一差别 = NRD 尾 ⟹ AUC 之差就是 NRD 对鬼影的贡献。
  * 🔴 **只出数**：NRD 没有 TAA 那条 `ghost(n) = (1−α)ⁿ` 闭式锚，也不设优劣阈值；只保留
  * 「收敛态不稳定地板」这条量具守卫（地板超过本臂 ghost(0) 的 20% 时读数不可用）。

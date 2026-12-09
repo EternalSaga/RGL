@@ -484,7 +484,7 @@ void RtgiRestirResolve::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /
 		.halfH = halfExtent.height,
 		.fullW = fullExtent.width,
 		.fullH = fullExtent.height,
-		// 🔴 远界与 trace / rtgi_skynee / restir_init 的 tMax **同一个常量**：两个数不同 =
+		// 🔴 远界与 restir_init / 烘焙 trace 的 tMax **同一个常量**：两个数不同 =
 		// "trace 认为远处没东西而 NEE 打到了"这类不一致会**静默改能量**。
 		.tMax = kRtgiTraceTMaxPlaceholder,
 		.sunDirX = sun.dirX, .sunDirY = sun.dirY, .sunDirZ = sun.dirZ,

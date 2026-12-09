@@ -29,8 +29,9 @@ export import :mask;
  * 决定 A），由 ray query 追 TLAS 烘出，落盘供 `imgqa rtgi-grid` 闭式对拍。
  * 🔴 **它不逐帧、不进渲染图，但并非零消费者**：烘出的 9 枚 SH9 3D 图由
  * `Resources::installRtgiGridImages` 装进 `light.frag` 的 GI 采样槽（binding 36..44），
- * 是 GI 的**共享 provider**：`gi = baked` 直接消费它，`gi = realtime` 把它当
- * `rtgi_history_fix` 的先验。两条路径共用同一份 bake，切换不重烘、不重启
+ * 是 GI 的**共享 provider**：`gi = baked` 直接消费它；`gi = realtime` 现行 = ReSTIR 生产段 +
+ * 共享去噪尾（legacy `rtgi_history_fix` 已退役，生产段不再读这份探针先验）。两条路径共用同一份
+ * bake，切换不重烘、不重启
  * （见 skill `rgl-render-feature` 的「复杂链（RTGI 桥）」一节）。
  *
  * ## 为什么不是"图外第 5 个逐帧客户"（§1.11.1 的红字，别读漂）

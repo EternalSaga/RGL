@@ -1132,7 +1132,7 @@ export std::expected<RtgiHistoryTarget, Error> ensureRtgiHistoryTarget(
 	vk::Format format);
 
 /**
- * ReSTIR GI 第 1 段（门 `rtgi.restir`）的三张 reservoir 图：采样 + storage 槽 + generation。
+ * ReSTIR GI 第 1 段（门 `rtgi.realtime`）的三张 reservoir 图：采样 + storage 槽 + generation。
  *
  * 就是 `ensureRtgiMomentSlot` 的**按名参数化薄壳**（同 `kRtgiMomentFormat`、同半分辨率、同
  * `rtgiStorageSpec`）。开这一个函数的理由不是新规格，是**格式名解析要收在 rtslot 这一侧**

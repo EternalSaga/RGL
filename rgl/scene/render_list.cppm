@@ -598,7 +598,7 @@ export void fillWetParams(FrameDrawList& out, const WetTuning& tuning,
  *
  * `aoParams.zw` 自实时单帧消费这一刀起占用（此前恒 0 的「保留」位）：z =
  * `tuning.realtimeConsume`（图事实 `rtgiTraceDecorated`，1 ⟹ `rtgiIrradiance` 改采
- * `rtgi_signal` 并乘 π），w = `kRtgiSignalScale`（半→全 uv 换算常数，消费者不写死）。
+ * `rtgi_diffuse_full` 并乘 π），w = `kRtgiSignalScale`（历史半→全 uv 换算常数，消费者不写死）。
  * 门关 z 恰为 0、w 恒为那个常量 ⟹ **门关路径的尾区字节仍可预测**（w 不是脏值，是从常量导出的）。
  */
 export void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning,

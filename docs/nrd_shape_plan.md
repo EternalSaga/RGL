@@ -1,3 +1,5 @@
+
+> ⚠ **2026-12-09 历史命令标注**：legacy 动态 RTGI 退役后 `rtgi.restir` / `rtgi.sky_nee` / `rtgi.history_fix` 键已删除；`rtgi.realtime` 开即 ReSTIR。本文里 `--set rtgi.restir=...` 的历史命令不再有效；自研 NRD 尾的设计与读数仍有效。
 > 🔴 **vendor NV NRD 路径（third_party/nrd 子模块 + `RGL_NRD` 开关 + nrd_backend* 模块 +
 > `rtgi.nrd_external` 门 + adapter / external / external_unpack shader 与三条图 pass）已于
 > 2026-11-20 用户拍板全删。** 本文凡是记「真 NRD / vendor / `rtgi.nrd_external`」的检查点、
@@ -987,7 +989,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
 - 输出 = A/B/`rtgi_diffuse`，再由 `rtgi_upsample` 写全分辨率 `rtgi_diffuse_full`；
 - 只有入射 L / diffuse，没有 specular、viewZ、normal+roughness 合并图、MV、hitDist、confidence。
 - 接线表单一真相源 = `rgl/scene/render_graph.cppm` 的 `kRtgiAtrousStages`；节点体实际吃
-  `rtgi_fixed`/`rtgi_fixed2`（`rgl/frame/rtgi_realtime_impl.cppm:531-541`）。shader 文件头仍写
+  `rtgi_fixed`/`rtgi_fixed2`（`rgl/frame/rtgi_realtime_denoise.cppm:531-541`）。shader 文件头仍写
   `rtgi_accum/accum2`，是过期注释。
 
 ## 2.5 FSR / velocity 依赖（为什么 MV 现在还是假 0）
@@ -3119,7 +3121,7 @@ knife_ff.patch`（901 行）**通过** ⟹ 想重开这条路，落补丁 + `jus
   仍绑 `rtgi_fixed`。à-trous 用 `g_m1` 算中心亮度 `lumaC`、用 `g_prev` 取中心颜色 `cQ`，
   中心 tap 的亮度项变成 `exp(-(luma(cQ)-lumaC)²/2σ²)`，两者不同图 ⟹ 中心被误杀。
   实测 p50 58.5→33.4、纯黑 30.8%；修法 = round0 的 `g_prev` 也读 `nrd_accum`（节点体
-  `rtgi_realtime_impl.cppm`），修后 p50 58.6、纯黑 0.088%。图侧只声明 m1 一条边，`g_prev`
+  `rtgi_realtime_denoise.cppm`），修后 p50 58.6、纯黑 0.088%。图侧只声明 m1 一条边，`g_prev`
   的槽不在编译期判据里——这是本刀最贵的教训。
 - **64 帧静态 burst（用户机位，start_frame=128；单位 LSB）**：
 
@@ -3273,7 +3275,7 @@ C/A 成品 2.7375→2.7922、C/B 0.9223→0.9385 ⟹ **方向全部同向**，�
 
 **读法**：C 链上**时域只拿走 3.0%**（0.9705）、**à-trous 拿走 18.2%**（0.8178）——一步顶六级。
 「A 的 `rtgi_fixed` 已是时域输出」是**代码事实**：legacy 路径那一格的写者是
-`rgl/shaders/rtgi_history_fix.comp.slang`，restir 臂那一格由 `restir_resolve.comp.slang` 写
+`rgl/shaders/restir_resolve.comp.slang`，restir 臂那一格由 `restir_resolve.comp.slang` 写
 ⟹ A 臂 `fixed→diffuse` **就是纯空间那一步**。而「同一把 à-trous」也是**代码事实**：两档走
 **同一份** `rtgi_atrous.comp.spv` 与同一组 step，`nrd_shape` 只换**喂哪三张图**
 （`rgl/frame/rtgi_realtime_denoise.cppm` 的 `atrousInputNames(stage.prevName, nrdShape)`，

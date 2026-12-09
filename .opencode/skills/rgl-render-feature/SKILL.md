@@ -1,6 +1,6 @@
 ---
 name: rgl-render-feature
-description: 给 RGL 渲染图添加或修改特性——先判断形态（image-only / 复杂链桥 / 无条件 base / 图外工作 / buffer-AS 资源），再按 catalog + plan/ops + 附件/资源 + 图编译/执行 + 测试门禁逐项接线。触发词：加渲染特性、新 pass、plan/ops、catalog、RgImplementationDesc、providesPasses、providesAttachments、RgPlanInput、compileFeatures、图编辑、渲染图、加附件、加 buffer、加 AS、resident、offgraph、RTGI、SSR、TAA、FSR、阴影。
+description: 给 RGL 渲染图添加或修改东西——先裁决住哪一层（内建固定 base / Lua 自定义图 / catalog + plan/ops 特性 / 图外工作 / 启动期），再按资源、barrier、图编译/执行、测试门禁逐项接线。触发词：加渲染特性、新 pass、plan/ops、catalog、RgImplementationDesc、providesPasses、providesAttachments、RgPlanInput、compileFeatures、图编辑、渲染图、render_graph.lua、自定义图、Lua 图、加附件、加 buffer、加 AS、resident、offgraph、RTGI、SSR、TAA、FSR、阴影。
 ---
 
 # 给渲染图加特性
@@ -8,7 +8,55 @@ description: 给 RGL 渲染图添加或修改特性——先判断形态（image
 先选形态，再写代码。选错形态的代价不是“多写几行”，而是**同一条东西有两个来源**：
 装饰器改真实图、plan 改副本、执行器又按配置猜一次——三份判据里坏一份，画面只是“看起来不对”。
 
-## 0. 形态分类（从这张表开始）
+## 0. 先裁决：这东西该住哪一层
+
+RGL 现在是**三层**，不要混：
+
+1. **基础图（base desc）**：内建 deferred 图，或 Lua 自定义图。只放拓扑和所有图都需要的
+   固定 base pass；**不是特性开关层**。
+2. **特性层**：catalog + plan/ops + `RgGraphState`。带开关、要运行期编辑、要能力/前置裁决的
+   东西住这里；生产特性只能走这里。
+3. **执行/图外层**：执行器 + 模块节点体 + `RgGraphNode`/`OffGraphSync`。图外逐帧工作、
+   启动期烘焙住这里。
+
+开工前先回答四个问题，按顺序落：
+
+| 你加的是 | 实现位置 | 常见错法 |
+|---|---|---|
+| 基础拓扑实验 / 自定义 pass / 变体 | `configs/render_graph.lua` 的 `attachments` / `passes`（Lua 扩展） | 直接改 C++ built-in desc，再补一个“像特性”的开关 |
+| 所有图都需要的固定 base pass | `:builtin` 的 `deferredRenderGraphDesc` / base finalize（shadow 那种） | 给它 catalog + plan，假装可关 |
+| 带开关、运行期可切、要能力/前置裁决的特性 | catalog + plan/ops + `RgGraphState` | 直接改 built-in desc / 新写 `decorateXxx` |
+| 逐帧图外工作 / 启动期烘焙 | `RgOffGraphWorkDecl` + `OffGraphSync` / startup module | 塞进 plan 假装图内 pass |
+
+### 0.1 Lua 基础图：空表不是坏了
+
+- `configs/render_graph.lua` 的出厂内容是注释 + `return {}`：**空表 = 内建 deferred 图**，
+  这是显式选路，不是文件被删。**不要删它**；删文件会变成 warn + 回退内建图。
+- 写 `attachments` / `passes` 任一键 = **自定义 Lua 基础图**；加载器仍支持，`compileRenderGraph`
+  仍校验。`variant` 键已删除，出现即启动报错。
+- **Lua 不是第二特性入口**：不要为了加特性去改 `render_graph.lua`；也不要因为“内建图在 C++ 里”
+  就把一个本来只是自定义变体的 pass 直接塞进 built-in desc。
+- 一个特性如果要同时支持内建图和自定义图，新增锚点/附件假设时**两档都要测**；只测内建图
+  等于把自定义图留给下一个人踩。
+- 运行期 `/graph` 改的是 `RgGraphState`，**暂不写回 Lua**；写回格式还没拍板。别在 Lua 和
+  state 之间造第二条真相源。
+- 🔴 `lua_cpp` 不是“只能读 `LuaTable`”：配置层只是它的数据档用法；脚本宿主已经在用 typed
+  FFI（`Extern` 函数 / 聚合值 / `LuaFunction` / `Result<T,E>` / 严格全局）。以后若把 ops
+  暴露给 Lua，优先做**typed builder**（函数 + 聚合参数 + 枚举常量），不要退化成
+  `{ kind = "appendAttachment", ... }` 的字符串协议；字符串表只适合纯数据档/序列化。
+  正式 FFI 仍走 `apigen` / producer / `tools/lua/*_api.lua` stub + `just lua-stub-check`，
+  不手写第二套绑定。完整提议与实验计划 → `docs/Lua渲染图_提议.md`。
+
+### 0.2 “一股脑加 C++”的边界
+
+- 加在 C++ **不代表**写进 `deferredRenderGraphDesc`。生产特性加在 catalog/plan/ops；只有
+  “所有图都有、且没有合法关闭形态”的 base pass 才进 built-in/base finalize。
+- 如果一个东西需要“先试试自定义图能不能表达”，先用 Lua 做实验；实验转正时再迁进
+  base（固定 pass）或 catalog（可开关特性），不要两步一起做。
+- 新的内置 base pass 必须在 skill 里能回答：为什么 Lua 表达不了？为什么必须所有图都有？
+  答不出就还在实验层，先放 Lua。
+
+## 0.3 形态分类（基础图裁决之后）
 
 | 形态 | 例子 | 实现位置 | 判据 |
 |---|---|---|---|
@@ -84,15 +132,25 @@ RgFeaturePlan planXxx(const RgGraphDesc& desc, const RgPlanInput& input);
   dispatch + buffer/AS barrier，执行器不再代发。
 - blit/readback：用 `RgPassKind::blit` 或既有 compute 体，不要新造“半渲染半拷贝”的 pass。
 
-## 2. 复杂链（RTGI 桥）
+## 2. 复杂链终态桥（ReSTIR GI / ReSTIR DI）
 
-- `planRtgiTrace` / `planRtgiDi` 的唯一合法写法：复制 `desc` → 调旧 `decorateRtgi*` 作为**形状源** →
-  `diffPlans`。真实 desc 只由 `applyFeaturePlan` 改。
-- 生产型 `decorateXxx` 已全部退场；allowlist 只剩 RTGI trace/DI 两条形状源。
-  `production_decorator_checks` 要求 allowlist 非空且至少一条 `decorate*Pass`；不要为了让检查过而
-  新造装饰器。
-- 新增形状源 = 架构变更，先拿 owner 裁决；不要把“千行 ops”手抄进 plan。
-- 验收：6 组等价（plan 落图 vs 旧装饰结果）、门矩阵、撤回、`just rtgi-gate-on` 锚。
+> 2026-12-09 起 legacy 动态 RTGI 生产段（`rtgi_trace` / `rtgi_skynee` / `rtgi_temporal` /
+> `rtgi_history_fix`）已退役；`rtgi.realtime` 开 = **ReSTIR 生产段 + 共享 à-trous/上采样/NRD
+> 尾**。本节讲的是 ReSTIR GI / DI 的**终态桥**，不是旧 trace 臂。
+
+- `planRtgiTrace` / `planRtgiDi` 的唯一合法写法：复制 `desc` → 调 `decorateRtgiTracePass`
+  （ReSTIR 生产段 + 共享尾）或 `decorateRtgiDiPass` 作为**形状源** → `diffPlans`。
+  真实 desc 只由 `applyFeaturePlan` 改。
+- 生产型 `decorateXxx` 已全部退场；allowlist 只剩 **2 条**：ReSTIR 的 trace 形状源 +
+  ReSTIR DI 的形状源。`production_decorator_checks` 要求 allowlist 非空且至少一条
+  `decorate*Pass`；不要为了让检查过而新造装饰器。
+- 这个桥是**终态桥**，不是临时迁移脚手架：除非把 ReSTIR/DI 全部改成显式 `RgEditOp`
+  （已排为后续独立任务），否则它不退场。新增形状源 = 架构变更，先拿 owner 裁决；
+  不要把“千行 ops”手抄进 plan。
+- `rtgi.restir_spatial` / `rtgi.nrd_shape` / `rtgi.nrd_split_tail` 仍是 ReSTIR 的可选分支门；
+  `rtgi.restir` / `rtgi.sky_nee` / `rtgi.history_fix` 键已删除，不要再写。
+- 验收：ReSTIR/DI 的图形状等价（plan 落图 vs 形状源结果）、门矩阵、撤回、
+  `just rtgi-gate-on` 锚；共享尾/消费者边不能被生产段改动带偏。
 
 ## 3. buffer / AS 资源
 

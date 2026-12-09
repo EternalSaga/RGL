@@ -1,6 +1,8 @@
 
 # ReSTIR DI/GI 净室重写
 
+> ⚠ **2026-12-09 历史命令标注**：legacy 动态 RTGI 退役后 `rtgi.restir` 键已删除，`rtgi.realtime` 开即 ReSTIR；本文历史对照臂命令里的 `--set rtgi.restir=...` 不再有效，净室结论与读数的语义按「ReSTIR 生产段」理解。
+
 ## 0. 要解决的问题
 
 ReSTIR DI / GI 两条链的实现，历史上是按一份**外部参考实现**推导出来的。代码本身是重新写的

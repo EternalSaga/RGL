@@ -1180,7 +1180,7 @@ export struct RtgiGridTuning {
 	/// 读取面唯一 = `rtgi.slang::readRtgiRealtime`。
 	///
 	/// 为什么是**图事实**而不是配置意图 `rtgi.realtime`：门开而装饰没落图 = shader 去采一张
-	/// 没人写的 `rtgi_signal`（门关 fallback 的 1×1 图），GI 无声变黑；取图事实让「shader 采不采」
+	/// 没人写的 GI 输入图（门关 fallback 的 1×1 图），GI 无声变黑；取图事实让「shader 采不采」
 	/// 与「图里有没有生产者」结构上同真同假（同 `taaDecorated` / `fsrUsable` 那条既有纪律）。
 	/// 生产者 = main:impl（在 `graphResult` 可用之后、渲染循环之前一次性写）。
 	bool realtimeConsume = false;

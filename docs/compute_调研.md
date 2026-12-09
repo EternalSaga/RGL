@@ -136,11 +136,11 @@ IZB / EVSSM 的 barrier 位置在 **renderpass 寿命之内**（"barrier 已发�
 **2026-11-05：触发条件成立，第一刀已落地（机制）**：`RgPassKind::compute`、图像 storage 读写
 （`storageImageRead/Write` → `eGeneral`）、compute 预检、`computeDispatchGroups`、执行器 compute
 分支（pass 循环内、`emitBarriers` 之后、`beginRendering` 之前，录完 continue）与
-`ComputeRegistry` 都已进仓；实时链三刀已接（`rtgi_trace` / `rtgi_temporal` / `rtgi_atrous0-2`，门 `rtgi.realtime` 默认关；
-720p 半分辨率 1 spp，去噪后对 GT **2.600 LSB / corr +0.9944**，整链 0.835 ms，见
-`docs/rtgi_realtime_plan.md` §5）。同批把 `sampleRead` 的 stage 改宽为 `AllGraphics | ComputeShader`
-——`ALL_GRAPHICS` 位不含 compute，不改宽就是 compute 采样 image 的静默漏同步。形状、残余与下一刀
-→ `docs/rtgi_realtime_plan.md` §3/§6。
+`ComputeRegistry` 都已进仓；现行实时链 = **ReSTIR 生产段 + 共享 à-trous/上采样**（门
+`rtgi.realtime`；legacy `rtgi_trace` / `rtgi_temporal` / `rtgi_history_fix` 已于 2026-12-09 退役，
+旧设计稿删除）。同批把 `sampleRead` 的 stage 改宽为 `AllGraphics | ComputeShader`
+——`ALL_GRAPHICS` 位不含 compute，不改宽就是 compute 采样 image 的静默漏同步。ReSTIR 规格 →
+`docs/restir_spec.md`。
 
 **图的边界之外、本来就不该进图的部分**（这些不是债，是设计）：descriptor/sampler heap 的
 host-write barrier、scene data staging 拷贝、swapchain 信号量、帧槽 fence。

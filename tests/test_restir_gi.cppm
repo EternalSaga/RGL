@@ -16,7 +16,7 @@ module;
 #include <vector>
 
 /**
- * test_restir_gi —— ReSTIR GI 第 1 段（门 `rtgi.restir`）的 **reservoir 估计量代数面**判据。
+ * test_restir_gi —— ReSTIR GI 第 1 段（门 `rtgi.realtime`）的 **reservoir 估计量代数面**判据。
  *
  * ## 本文件测什么（与图侧测试的分界）
  *
@@ -5278,7 +5278,7 @@ TEST_CASE("降噪尾九枚热载接线源树契约：一份活值 / 节点体只
 // ## 为什么这一族只能钉文本（与 op27 的分工）
 // 被钉的六件事实分别住在 `rtgi_nrd_pack` 的 mvZ/confidence 那两段、`rtgi_nrd_temporal` 的三条
 // 深度式与 `slowCap`、`RtgiNrd*` 三个节点体的 mapping 与 push 构造体、图侧两条 pass desc。
-// 它们**全部在门后进图**（门 `rtgi.restir` + `rtgi.nrd_shape` + `rtgi.nrd_split_tail`），
+// 它们**全部在门后进图**（门 `rtgi.realtime` + `rtgi.nrd_shape` + `rtgi.nrd_split_tail`），
 // `just test` 拿不到运行体；而"式子算得对不对"这件事已经由 **op27**（`nrdHistoryConfidence`
 // 的设备端探针，`tests/test_restir_gi_algebra.cppm`）在纯函数层钉了。
 // 本用例因此**只钉接线与唯一来源**，不复述算式：钉的是

@@ -46,7 +46,7 @@ namespace {
 
 
 /**
- * **实验臂**（门 `rtgi.restir`）独有的三张 reservoir 附件。三张**同规格**
+ * **实验臂**（门 `rtgi.realtime`）独有的三张 reservoir 附件。三张**同规格**
  * （`kRtgiMomentFormat` + `kRestirScale` + storage 档），所以吃 `kRestirReservoirNames`
  * 那张表而不是三段字面量 —— 先例 = `kRtgiAtrousStages`（接线 = 数据）。
  *

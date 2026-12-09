@@ -485,7 +485,7 @@ B 臂全程静止在 P_MID；两臂钉同一绝对帧、同一机位、同一灯
    `valid ? … : 0.0` 早退保留；顺手改掉错误注释（旧文说"逐字同 velocity.frag 那一族消费点"，
    但 velocity **是乘了 motion 的**，那句话正是漏乘的来源），并同步文件头 P3 段那句同样漏写
    motion 的描述。
-2. `rgl/shaders/rtgi_temporal.comp.slang:233-236` —— 一阶 / 二阶矩重投影；天空在
+2. `rgl/shaders/restir_temporal.comp.slang:233-236` —— 一阶 / 二阶矩重投影；天空在
    `d >= kFarDepth` 早退里已挡，不再重复判。
 3. `rgl/shaders/rtgi_di_temporal.comp.slang:335-340` —— 单像素重投影 `prevPos`；天空在
    `temporalResample` 入口的 `d >= kFarDepth` 早退已挡。`sceneToRtSpace(prevP)` 那枚 DEBT 注释

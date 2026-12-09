@@ -1,5 +1,7 @@
 # RTGI 立项（光线追踪间接光：地基、三条硬账、判据设计、裁决点）
 
+> ⚠ **2026-12-09 历史标注**：动态 RTGI 的 legacy 生产段（trace/skynee/temporal/history_fix）已退役，形式 2 现行 = ReSTIR 生产段 + 共享去噪尾。本文形式 1/3、命中着色与 GT 契约仍是现行依据；形式 2 的 trace/时域段落只作历史，旧设计稿与旧命令不再有效。
+
 > 🔴 **与 `docs/mdi_plan.md` P7 的关系 = 本文曾是翻案申请，2026-11-02 已获批并落地。** P7 判的是
 > 「GI 路线不开」，`docs/vulkan_extensions_2025_调研.md` 判的是光追扩展「不引入」——后一条的
 > **理由原文**是"项目无 RT 路线"，该前提已随 RTGI 落地消失，**那条判定必须重开**，不许继续引用
@@ -444,14 +446,14 @@ query 统一原语，pipeline 按形式 2 性能数据触发。⑥ **动态几�
 | 形式 | 调度 | 落在哪个机制 | 先例 |
 |---|---|---|---|
 | 1 载入预烘 | 启动期一次性 | 资产管线 | `env_prefilter`（同为"烘一张缓存给 light pass 查"） |
-| 3 异步重烘 | 参数桶触发 + 每帧预算摊销 | **图内 compute 节点**（compute 档已落地；脏块调度待形式 3） | IZB/FSR 同族；`chunks_per_frame` = 配置键；`docs/rtgi_realtime_plan.md` §8 |
-| 2 实时低精度 | 每帧半分辨率追光 + 时域 + 空间去噪 | **图内 compute pass**（2026-11-05 落地，门默认关） | 渲染图 compute 档；`docs/rtgi_realtime_plan.md` |
+| 3 异步重烘 | 参数桶触发 + 每帧预算摊销 | **图内 compute 节点**（compute 档已落地；脏块调度待形式 3） | IZB/FSR 同族；`chunks_per_frame` = 配置键 |
+| 2 实时低精度 | 每帧 ReSTIR 生产段 + 共享 à-trous/上采样 | **图内 compute pass**（门 `rtgi.realtime`；2026-12-09 legacy trace/temporal/history_fix 退役） | 渲染图 compute 档；ReSTIR 规格 → `docs/restir_spec.md` |
 
 - **统一原语 = `VK_KHR_ray_query`（compute 内求交）起步**：三形式全是普通 compute dispatch，
   **无 SBT、无 raygen-indirect**——§1 担心的接缝与债-140 相邻的命令流面都不碰；设备能力本机
   实测 true（§2）。升级条件（拍板 ⑤）：仅当形式 2 实测需要 per-ray 重排/去重时，**单独**把
   形式 2 升到 `ray_tracing_pipeline`，动一档不动架构。
-- **命中着色只有一份 `.slang`**，三写者共享（单一真相源推广到光照层）。⚠ **当前实时 trace 尚未接这份公共函数**：它只复用颜色表/天空表（`docs/rtgi_realtime_plan.md` §1 的待还项），形式 1/GT 仍各一份。
+- **命中着色只有一份 `.slang`**，三写者共享（单一真相源推广到光照层）。⚠ **当前 ReSTIR 生产段也没接这份公共函数**：`restir_init` 自己沿半球追射线查颜色表/天空表，形式 1/GT 仍各一份。
 - **BLAS/TLAS = 新长命资源类**：所有权进资产层（生命周期纪律：不进 main 局部块）；BLAS 启动
   建一次，TLAS 更新策略 = §3.2 未关的那笔。
 - **确定性三条**：chunk 内容 = (场景, 太阳参数桶, chunk 序号) 的纯函数，帧边界只定"烘多少块"
@@ -460,8 +462,8 @@ query 统一原语，pipeline 按形式 2 性能数据触发。⑥ **动态几�
   逐位只立同机同驱动（`regress floor` 纪律），跨驱动走容差。
 - **门关态不启用 RT 扩展**（设备形态逐位不变——与 §4.2 不许动 `shadeAmbient` 同一个守护逻辑：
   "off" 必须永远是那张图）；三驱动（RADV/NV/ANV）能力门 clean no-op。
-- **实际执行顺序 = 1 → 2 → 3**（2026-11-05 更新；原「1 → 3 → 2」已被实际排期取代）：形式 1
-  已交付（出厂 GI 的消费源），形式 2 的实时链已落地三刀（trace / 时域 / 去噪，门默认关），
+- **实际执行顺序 = 1 → 2 → 3**：形式 1 已交付（出厂 GI 的消费源）；形式 2 现行 =
+  ReSTIR 生产段 + 共享去噪尾（legacy trace/temporal/history_fix 已于 2026-12-09 退役）；
   形式 3（异步重烘）顺延。每级独立可发布。形式 1 交付 §4.1 的增量①（屏幕外能量）且判据
   全闭式——§5 担心的"只剩统计判据 = 降级"在缓存形态下不成立。
 - **§3.3 的问题被本节改写**：「同帧 vs 错帧」→「缓存多新 + 修正档多准」。稳态每帧只剩查表 +
@@ -472,14 +474,14 @@ query 统一原语，pipeline 按形式 2 性能数据触发。⑥ **动态几�
 BLAS-TLAS 生命周期 / 命中着色 / 缓存契约四层全活）。路径追踪**不在可见范围**（→ §6），
 故"PT 是渲染器身份"这一能反转本裁决的世界观在当前路线下不成立。
 
-**形式 2 的写法（2026-11-05 已落地，门默认关）**：逐帧实时不等于把烘焙搬进帧里。它是一条
-「半分辨率追光（L）→ 时域累积（一阶/二阶矩）→ 方差引导的 3 轮 à-trous → 消费者乘 π」的链，
-数据产品是屏幕空间逐像素辐亮度的累积，和 SH9 探针场是两回事（探针场退为历史修复的先验，
-本刀尚未接）。它作为渲染图的 compute 节点存在：`RgPassKind::compute` + 图像 storage 用法 +
-跨帧 history + 提交 blit；barrier 仍由图的布局链发（buffer 侧仍走模块，plan-only 不变）。
-实测 2026-11-05：trace 0.618 / temporal 0.022 / à-trous 0.167 / commit 0.028 ms，合计
-0.835 ms；去噪后 vs GT **2.600 LSB / corr +0.9944**。设计与分刀 →
-`docs/rtgi_realtime_plan.md`。
+**形式 2 的现行写法（2026-12-09）**：逐帧实时不等于把烘焙搬进帧里。`rtgi.realtime` 开 =
+**ReSTIR 生产段**（`restir_init` → `restir_temporal` → [门 `rtgi.restir_spatial`：
+`restir_spatial`] → `restir_resolve`）+ **共享 à-trous ×3 / 上采样**；数据产品仍是
+屏幕空间逐像素辐亮度 L，和 SH9 探针场是两回事。它作为渲染图的 compute 节点存在：
+`RgPassKind::compute` + 图像 storage 用法 + 跨帧 history + 提交 blit；barrier 仍由图的布局链发
+（buffer 侧仍走模块，plan-only 不变）。legacy 的 `rtgi_trace` / `rtgi_skynee` /
+`rtgi_temporal` / `rtgi_history_fix` 已退役，旧设计稿与旧读数不再作为现行依据；ReSTIR 规格 →
+`docs/restir_spec.md`。
 
 - 🔴 **路由无关签名规矩（防 query 路线自己长包袱的机制）**：命中着色必须写成
   `shadeHit(材质, 命中事实, 光样本参数…)` 形态——入参是**命中事实**（InstanceIndex /
@@ -506,9 +508,9 @@ BLAS-TLAS 生命周期 / 命中着色 / 缓存契约四层全活）。路径追�
 🔴 **本节存在的原因 = §8 立项时把这件事整个漏了**，与 §4.2 漏 IBL 是同一种漏法（立项当天全文
 没有一处提到 IBL；本节当天全文没有一处提到"动态物体怎么进光线"）。事实：三种形式**全部只对着
 静态几何打光线**——BLAS 启动建一次、喂 bistro 那 1591 个图元，动态物体自始至终不在加速结构里。
-⚠ **2026-11-05 现状**：形式 2 的 trace/时域/去噪/上采样/探针先验已落地；**动态实例进 TLAS**
-只落了最小一格（同一句柄逐帧 refit，门 `rtgi.dynamic_tlas` 默认关，见
-`docs/rtgi_realtime_plan.md` §6 刀 7.5）。**没做**：拍板 ⑥ 的 RT 原点随相机走、per-entity 动画
+⚠ **2026-12-09 现状**：形式 2 = ReSTIR 生产段 + 共享去噪尾；**动态实例进 TLAS** 只落了最小一格
+（同一句柄逐帧 refit，门 `rtgi.dynamic_tlas` 默认关，见 `docs/架构.md` 的 `rt_assembly` 行与
+`docs/渲染图重构_长程计划.md` §P3）。**没做**：拍板 ⑥ 的 RT 原点随相机走、per-entity 动画
 （当前激励只有 `SceneSpin`）。所以下面的"动态参与 ✅"只在 refit 门开时成立，出厂仍是目标语义。
 于是形式 2 的"每帧半分辨率修正"修的是**缓存的新鲜度**（太阳转了 0.3 度），不是**场景的完整性**
 （刚走进门洞的一个人）。收成一句话：**动态只查表，不参与。**

@@ -219,7 +219,7 @@ void RtgiDiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pa
 	const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
 	vk::Extent2D renderExtent) {
 	fullExtent = sizeExtent;
-	// 换代判据（与 `restir_temporal` / `rtgi_temporal` 同一条）：四张历史图必须同新旧，
+	// 换代判据（与 `restir_temporal` 同一条）：四张历史图必须同新旧，
 	// 任一代变都算换代（新图内容未定义）。首帧（frameIndex 0）也没有上一帧。
 	bool histSameImage = frameIndex > 0u;
 	for (size_t i = 0; i < kDiAllHistNames.size(); ++i) {

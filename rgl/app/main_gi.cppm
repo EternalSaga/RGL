@@ -53,7 +53,7 @@ import rllogger;
 namespace RGL {
 
 /**
- * **实验臂**（门 `rtgi.restir`）生产段的三条节点体登记：
+ * **实验臂**（门 `rtgi.realtime`）生产段的三条节点体登记：
  * `restir_init` → `restir_temporal` → `restir_resolve`。
  *
  * 与对照臂同一条核对（少注册 = `Renderer` 构造期 throw 点名 state），差别只在接的附件。

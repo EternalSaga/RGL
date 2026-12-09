@@ -319,7 +319,7 @@ export struct SceneFrameData {
 	///   `readAoMode`）。编码唯一产地 = `aoModeSceneValue`。
 	///   y=1 ⟹ 🔴 debug-only：light.frag 的 GI 项改采 binding 47 的屏幕空间逐像素直接辐照度
 	///   （`readRtgiDirectGt`；默认 0 = 出厂 bake 逐位不变）。
-	///   z=1 ⟹ 实时单帧消费：`rtgiIrradiance` 改采 binding 52 的 `rtgi_signal` 并乘 π
+	///   z=1 ⟹ 实时单帧消费：`rtgiIrradiance` 改采 binding 52 的 `rtgi_diffuse_full` 并乘 π
 	///   （`readRtgiRealtime`；= 图事实 `rtgiTraceDecorated`，默认 0 = 逐位不变）。
 	///   w = `kRtgiSignalScale`（消费者把全分辨率像素折回半分辨率网格，不在 shader 里写死）。
 	///   生产者 = fillRtgiParams（值来自 SceneEnv::aoMode / SceneEnv::directGt /

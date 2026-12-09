@@ -3,7 +3,7 @@ module;
 export module rtgi_restir;
 
 /**
- * rtgi_restir —— ReSTIR GI 第 1 段的两条 **compute pass 节点体**（门 `rtgi.restir`，rlframe）。
+ * rtgi_restir —— ReSTIR GI 第 1 段的两条 **compute pass 节点体**（门 `rtgi.realtime`，rlframe）。
  *
  * ## 这一段只回答一个问题
  *
@@ -18,15 +18,15 @@ export module rtgi_restir;
  * 三条独立的边界叠在这里，任何一条单独都足以立模块：
  *  ① **图 vs 节点体**：与 `rtgi_realtime` 同一条（图管位置/附件/布局/校验，模块管 shader object
  *    /push/dispatch）。先例逐字在那个字模块文件头。
- *  ② **臂 vs 臂**：对照臂（trace/temporal/history_fix）与实验臂（init/resolve）的生产段
- *    **没有一行共享**，而两条臂的准入判据（`computeFeatureActivation`）保证它们永不同时在场。
- *    混进 `rtgi_realtime.cppm` 会让那个 500+ 行的接口 unit 再长一截，更要紧的是让「对照臂的
- *    出厂锚」与「实验臂的读数」共用一份文件头 —— 两份契约互相解释不清。
+ *  ② **生产段 vs 共享尾**：ReSTIR 生产段（init/temporal/resolve）与共享 à-trous/上采样尾
+ *    没有一行节点体共享；2026-12-09 legacy 对照臂退役后，本模块是实时 GI 唯一生产段。
+ *    混进 `rtgi_realtime.cppm` 会让那个接口 unit 再长一截，也让「生产段的 reservoir 契约」与
+ *    「共享尾的 L/二阶矩契约」共用一份文件头 —— 两份契约互相解释不清。
  *  ③ **reservoir 的存储面**：本模块是 C++ 侧唯一知道「一个 reservoir = 三张 RGBA32F 图、
  *    哪张装哪三个字段」的地方（`RtgiStorageTarget` 的三枚槽号在这里领、在这里烘进描述符）。
  *    通道号的真相源在 `restir_gi.slang`，**槽号**的真相源在这里，两处各一枚、互不复述。
  *
- * ## 与对照臂共享的东西（就两样，都点名）
+ * ## 与烘焙/共享尾共享的东西（就两样，都点名）
  *
  *  · `RtgiBake::traceSlots()` 借来的 TLAS / 颜色表 / 两张天空表 / 实例几何表（**同一批**，
  *    不另建 = AGENTS 哲学第 1 条）；
@@ -114,7 +114,7 @@ public:
 	 * @param metalroughSlot `gbuffer_metalrough` 的 SAMPLED_IMAGE 堆槽（binding 14，契约表序
 	 *                     `[3]`：`.r = metallic`、`.g = roughness`）。与 albedoSlot 同一条纪律。
 	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算，不传半尺寸）
-	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated` **且** 配置 `rtgi.restir`）。
+	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated` **且** 配置 `rtgi.realtime`）。
 	 *                     false = 首行早退，零分配
 	 * @param candidates   每像素每帧的初始候选数 K（配置 `rtgi.restir_candidates`，默认 4）。
 	 *                     🔴 **合法域 1..8 的权威判点就在这里**（本构造函数）：配置层只解析、
@@ -234,7 +234,7 @@ public:
 	 *        读配置（第二个判定点 = 两处可以各自判得不一样）。
 	 *        `enabled=false`（门关 / 无集中亮源）⟹ push 的 sunEnabled=0 ⟹ shader 整段不进
 	 *        ⟹ 本 pass 的算术与本刀之前**逐位相同**。
-	 * @param nrdTail 门合取 `rtgi.nrd_shape && rtgi.restir`（= 去噪尾在不在）。P1 起它多决定一件事：
+	 * @param nrdTail 门合取 `rtgi.nrd_shape`（= 去噪尾在不在）。P1 起它多决定一件事：
 	 *        要不要写 `rtgi_hitdist`。**本类不判门、只换算**——名字一律经
 	 *        `render_graph_model.cppm::rtgiHitDistName(nrdTail)`（空串 = 尾不在），与图侧 resolve 那条
 	 *        **第三条输出边**同源（各判一次 = 图边指 A 而描述符指 B）。它决定两件事，必须一起决定：
@@ -359,7 +359,7 @@ public:
 	 * @param resources    资源层（descriptor heap 尺寸 + compute 访问日志）
 	 * @param rtCache      RT 缓存（init 四张与 temporal 四张的 storage/sampled 槽 + 四张 hist 的采样槽）
 	 * @param sceneData    scene data 服务（binding 22 头区 + **binding 30 TAA 区**：重投影要吃
-	 *                     上一帧的 proj·view，与 `rtgi_temporal` 同一份）
+	 *                     上一帧的 proj·view，与 `restir_temporal` 同一份）
 	 * @param depthSlot    主深度图的 **SAMPLED_IMAGE** 堆槽（与 init/trace 同一份）
 	 * @param normalSlot   `gbuffer_normal` 的 SAMPLED_IMAGE 堆槽（与 init 同一份）
 	 * @param albedoSlot   `gbuffer_albedo` 的 SAMPLED_IMAGE 堆槽（binding 17）。🔴 2026-11-11
@@ -368,7 +368,7 @@ public:
 	 *                     （规格 §3.2：`target(h, 当前面)`，接收面参数 = 当前表面）。
 	 * @param metalroughSlot `gbuffer_metalrough` 的 SAMPLED_IMAGE 堆槽（binding 18）。
 	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算，不传半尺寸）
-	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated` **且** 配置 `rtgi.restir`）。
+	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated` **且** 配置 `rtgi.realtime`）。
 	 *                     false = 首行早退，零分配
 	 * @throw std::runtime_error 门开时：RT ensure 失败、任一图无对应堆槽、`makeMappedCompute`
 	 *                           的三类构造期抛（SPV 缺失 / binding 名解析失败 / 未申报 hazard）
@@ -497,7 +497,7 @@ public:
 	 *                     albedo，target 吃整条材质），别混 —— 判据问"能不能复用邻居"，
 	 *                     target 问"这个样本对我多重要"。
 	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
-	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated` **且** 配置 `rtgi.restir`）。
+	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated` **且** 配置 `rtgi.realtime`）。
 	 *                     false = 首行早退，零分配（**含**邻居偏移表：门关连那 64 KiB 都不建）
 	 * @param samples      邻居样本数（配置 `rtgi.restir_spatial_samples`，规格默认 **2**，§5.2）。
 	 *                     🔴 合法域 **1..8** 的权威判点就在这里（与上面 `RtgiRestirInit` 的

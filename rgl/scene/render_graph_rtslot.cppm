@@ -457,7 +457,7 @@ std::expected<RtgiHistoryTarget, Error> ensureRtgiHistoryTarget(
 	return RtgiHistoryTarget{*slot, (*rt)->generation};
 }
 
-// ── ReSTIR GI 第 1 段（门 `rtgi.restir`）的 RT 装配 ────────────────────────────────────────
+// ── ReSTIR GI 第 1 段（门 `rtgi.realtime`）的 RT 装配 ────────────────────────────────────────
 
 /**
  * ensureRestirStorageSlot 定义（接口注释见 render_graph.cppm）。

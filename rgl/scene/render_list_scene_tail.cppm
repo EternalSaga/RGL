@@ -245,12 +245,12 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm:
 	out.sceneData.rtgiGridShift = {static_cast<float>(rtgiGridShift.x), static_cast<float>(rtgiGridShift.y),
 		static_cast<float>(rtgiGridShift.z), 0.0f};
 	// finalParams（2026-11-11 标准 BRDF final）：x = tuning.restirFinalBrdf（**图事实**
-	// `rtgiTraceDecorated && rtgi.restir`，装配层收敛成一枚位，见 RtgiGridTuning 那条）；
+	// `rtgiTraceDecorated`（ReSTIR 是唯一生产段），装配层收敛成一枚位，见 RtgiGridTuning 那条）；
 	// y = tuning.diConsume（DI 点光源直出门）；zw 保留。
 	// 🔴 这一位决定消费者走哪条 GI 分支：1 = 直接加 `rtgi_diffuse_full`（出射 radiance），
 	//   0 = 走 `rtgiDiffuse`（入射 L → 乘 π 与 albedo/π）。两条**互斥且不可双乘**，
 	//   所以它的真值必须与「resolve 那条 pass 到底在不在图里」同真同假 —— 取图事实不取配置。
-	// 出厂默认（rtgi.restir = false）= 0 ⟹ 分支不进，交付图逐位不变（红线）。
+	// 门关（realtime=false）= 0 ⟹ 分支不进，交付图逐位不变（红线）。
 	// y = ReSTIR DI 点光源直出门（图事实 rtgiDiDecorated；读取面 rtgi.slang::readRtgiDiConsume）。
 	out.sceneData.rtgiFinalParams = {tuning.restirFinalBrdf ? 1.0f : 0.0f,
 		tuning.diConsume ? 1.0f : 0.0f, 0.0f, 0.0f};
