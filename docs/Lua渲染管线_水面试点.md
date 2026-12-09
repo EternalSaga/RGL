@@ -330,7 +330,7 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
 | 步 | 做什么 | 判据 |
 |---|---|---|
 | S1（前置） | 手写窄图 ABI + `GraphPlan` builder；Lua 建一个 2-pass 图，C++ 应用 | 与等价 C++ plan 的 `rgActiveGraphHash` / `rgAttachmentTableHash` 逐位相同；拒绝有结构化错误 |
-| W0 | `WaterParams` 反射 + `WaterTuning` + scene data 子区 + vec3 参数类型；Lua stub 第三份 `ENTRIES` | offset/stride 与 C++ 生成物逐字段一致；`lua-stub-check` 绿；默认图逐位不变 |
+| W0 | `WaterParams` 反射 + `WaterTuning` + scene data 子区；**Lua stub / typed setter 推迟到 W3**（没有编辑器消费者，先不做装饰性产物） | offset/stride 与 C++ 生成物逐字段一致；默认图逐位不变；`lua-stub-check` 只覆盖现有 physics/play 两份 |
 | W1 | water compute 着色器 + `WaterPassBody` + `water` state/注册表 + 图接线（先固定参数） | `just reflect`；图可编译；默认 smoke errors=0；水档 compute pass 真的 dispatch |
 | W2 | planWater + catalog 登记；`water` 配置块从 `runtime.lua` 注入；程序化场景水档 | plan vs oracle；开/关 A→B→A；水档截图 + 读数 |
 | W3 | 编辑器参数面板 + trial/commit（本轮不做） | 改参数不重编内核；trial 拒绝不改图；截图差分符合预期 |
@@ -365,8 +365,9 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
 
 ## 9. 实现状态（2026-12-09）
 
-- **W0 完成**：`WaterParamsBlock`（scene data 尾区 binding 53）+ `WaterTuning`（rlbase）+
-  `fillWaterParams` + `readWaterBlock`；配置档 `water` 块已接。
+- **W0 完成（C++/配置侧）**：`WaterParamsBlock`（scene data 尾区 binding 53）+ `WaterTuning`
+  （rlbase）+ `fillWaterParams` + `readWaterBlock`；配置档 `water` 块已接。**Lua `---@meta`
+  stub / typed setter 未做**——没有编辑器消费者，按「不造装饰性产物」推迟到 W3。
 - **W1 完成**：`water.comp.slang` + `water_params.slang` + `WaterPass`（ComputePassBody）+
   `water` state / `ComputeRegistry` 注册 + `ensureWaterOutSlot`；门关 = 不注册 body、不领 RT。
 - **W2 完成（C++ plan）**：`planWater` + catalog `water` 实现 + `water_out` / `tonemap_water`

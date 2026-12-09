@@ -182,9 +182,15 @@ catalog、能力、residency、拓扑排序仍在 C++。Lua plan 与 C++ plan �
 `just lua-stub-check` 是否稳定。没有读数就不进生产路径。
 
 > **W2 现状（2026-12-09）**：water 的生产 plan 仍是 C++；Lua 版已在 S1 测试里复现同一形状。
-> 切生产前必须先解决 `RgFeaturePlanFn` 没有 context 的问题（裸函数指针）——要么把契约改成
-> `{fn, void*}` / `std::function`，要么给装配层加一张按 feature id 查的 Lua 宿主表。
-> 这是 W2b，不与 W1 的图/参数接线混在一刀里。
+> 切生产前必须先解决三件事：
+> ① `RgFeaturePlanFn` 没有 context（裸函数指针）——要么改成 `std::function` + 覆盖表，
+>   要么给装配层加一张按 feature id 查的 Lua 宿主表；
+> ② builder 还缺生产 plan 需要的查询/op（`activeFeatures`、`patchStoreOp`、前驱 depth 写者）；
+> ③ 脚本源目录与「一个特性一个 plan owner」的归属（建议放 `rgl/data/` 下，文件名
+>    water_plan.lua，尚未创建；C++ `planWater` 降为测试 oracle，不留在生产表）。
+>
+> **W0 现状**：反射已产 C++ `WaterParamsBlock`；Lua `---@meta` stub / typed setter 未接
+> （没有编辑器消费者，W3 再做，不在 W0 造假绿）。
 
 ## 8. 非目标
 
