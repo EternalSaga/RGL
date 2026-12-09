@@ -11,7 +11,7 @@ import rlstd;
 import rlvk;
 import rllogger;
 import vkerror;
-import offgraph_sync;  // OffGraphSync / RgSyncEdgeId：逐帧 refit 的三条 barrier 走发射账
+import offgraph_sync;  // OffGraphSync / RgSyncEdgeId：逐帧 refit 的模块侧 barrier 走发射账
 import VmaRaii;
 import vulkan_utils;  // submitCmdBufferAndWait（启动期一次性提交的现成路）
 import vk_device;

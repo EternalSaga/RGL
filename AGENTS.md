@@ -25,8 +25,9 @@
   不重跑 → `rgl-subagent-review`。只读调研交 `researcher`，实现交 `worker`。
 - **「按下葫芦浮起瓢」是换路径的信号**：同一类症状换位置出现时停手，回标准答案/根因测量，
   别继续扫参数（读数 → `docs/rtgi_realtime_plan.md` §7.1–§7.2）。
-- 命中触发词先读对应 skill；高频入口：改渲染 → `rgl-verify` · 写测试 → `rgl-test-discipline` ·
-  建模块 → `rgl-new-module` · 抄参考实现 → `rgl-copy-homework` · 构建/门禁 → `rgl-build`。
+- 命中触发词先读对应 skill；高频入口：改渲染 → `rgl-verify` · 加渲染特性 → `rgl-render-feature` ·
+  写测试 → `rgl-test-discipline` · 建模块 → `rgl-new-module` · 抄参考实现 → `rgl-copy-homework` ·
+  构建/门禁 → `rgl-build`。
 
 ## 开工必知
 

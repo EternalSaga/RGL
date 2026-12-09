@@ -1,0 +1,217 @@
+---
+name: rgl-render-feature
+description: 给 RGL 渲染图添加或修改特性——先判断形态（image-only / 复杂链桥 / 无条件 base / 图外工作 / buffer-AS 资源），再按 catalog + plan/ops + 附件/资源 + 图编译/执行 + 测试门禁逐项接线。触发词：加渲染特性、新 pass、plan/ops、catalog、RgImplementationDesc、providesPasses、providesAttachments、RgPlanInput、compileFeatures、图编辑、渲染图、加附件、加 buffer、加 AS、resident、offgraph、RTGI、SSR、TAA、FSR、阴影。
+---
+
+# 给渲染图加特性
+
+先选形态，再写代码。选错形态的代价不是“多写几行”，而是**同一条东西有两个来源**：
+装饰器改真实图、plan 改副本、执行器又按配置猜一次——三份判据里坏一份，画面只是“看起来不对”。
+
+## 0. 形态分类（从这张表开始）
+
+| 形态 | 例子 | 实现位置 | 判据 |
+|---|---|---|---|
+| **image-only 后处理/全屏** | velocity、SSR、TAA、ao_apply、picking、highlight | catalog 登记 + `RgFeaturePlan` 的 ops | 生产路径只经 `applyFeaturePlan`；形状/schema 等价；次序矩阵 |
+| **复杂链桥** | RTGI trace、ReSTIR DI | 复制 desc → `decorateRtgi*` 形状源 → `diffPlans` | 真实 desc 只由 apply 改；桥只在 allowlist；6 组等价 |
+| **无条件 base pass** | shadow（csm/pcss/evssm 的行为档） | `buildShadowBasePasses`（`:builtin`），永远没有 plan | 图形状逐位不变；四档 smoke |
+| **图外逐帧工作** | GPU culling、TLAS refit、IZB、EVSSM、FSR 上采样 | `RgOffGraphWorkDecl` + `OffGraphSync` 边 | `checkCoverage` + `checkEmission`；写资源有账本 |
+| **buffer/AS 资源** | DI 灯 buffer、`scene_tlas`、previous TLAS ring | 资源注册 + 图附件声明（`resident` 视情况）+ 图外读写申报 | 资源名注册在编译图之前；写有 barrier 后继 |
+| **启动期/离线** | RTGI bake/probe、资产上传 | 启动期模块，不进帧图 | 不进 `drawFrame` 命令流 |
+
+不确定时先问 owner。不要为了“看起来统一”新造 pass kind / 第二套 descriptor 绑定 / 第二条改图入口。
+
+## 1. 加一个 image-only 特性（最短路径）
+
+### 1.1 常量与附件名
+
+- 名字、格式、pass 名放进 `rgl/scene/render_graph_contracts.cppm`（或该特性自己的契约头），
+  不要在 catalog / plan / 执行器各写一份字面量。
+- 图附件 kind 默认 `offscreen`；只有 swapchain/depth 等真正特殊的才换 kind。
+- 附件尺寸/格式由 `RenderTargetCache::ensure*` 在装配期落槽；图里只写名字。
+- `resident` 只给 buffer/AS（图外生产、图内只读）；image 不要设 `resident`（编译期拒）。
+
+### 1.2 catalog 登记
+
+`rgl/scene/render_graph_features_catalog.cppm` 加一条 `RgImplementationDesc`：
+
+- `id`：实现名（`ssr`、`aa.taa`、`ao_apply`…），不是显示名。
+- `implementationSlot`：属于哪个语义组；正交特性留空。
+- `executionMode`：图内 pass = `graphPass`；图外工作 = `offGraphWork`；vendor/独立 CB = `external`；
+  启动期 = `startupBake`。
+- `switchCost`：hot / graph / device / reload；运行期能不能切由它和 `runtimeEditable` 共同决定。
+- `requiresFeatures`：图内前置（例 `aa.fsr` 要 `velocity`）；不满足由 resolver/`computeFeatureActivation` 拒绝。
+- `requiresCapabilities`：设备/装配事实（rayTracing、accelerationStructure、rtgiBake…）。
+- `requiresResidency`：运行期切换前必须已在场的常驻资源（`RgResidencyKey`）。
+- `providesPasses` / `providesAttachments` / `providesAttachmentPrefixes`：**这个实现真的会产出的东西**。
+  少报 = 落图时“未申报的 pass/附件”被拒；多报 = 资源表指向不存在的东西。
+- `after` / `before`：只写**必要的次序约束**；实际拓扑由 `checkAdoptionOrder`/拓扑序算，不靠手写插入顺序。
+- 行为性档（shadow.csm/pcss）填 `structural=false` + `shadowMode`；它们没有 plan。
+
+### 1.3 plan 函数
+
+在 `render_graph_feature_compiler_plans.cppm`（或 `_plans_rtgi.cppm`）写：
+
+```cpp
+RgFeaturePlan planXxx(const RgGraphDesc& desc, const RgPlanInput& input);
+```
+
+硬规则：
+
+- **纯函数**：只读 `desc`，返回 `RgFeaturePlan{ops}` 或 `RgFeaturePlan{refusal}`；不原地改图。
+- 不读 `RuntimeConfig`、不读全局门；分支门只读 `input.activeFeatures`（它已经是前置闭包后的生效集）。
+- 锚点用**名字/state 常量**，不用下标；锚点必须恰好命中一个 pass，缺/多都返回结构化拒绝。
+- 用现成 `RgEditOpKind`：`appendAttachment`、`insertPassBefore/After`、`appendPass`、`redirectInput`、
+  `appendInput`、`patchStoreOp`、`replacePassIdentity`。表达不了 = 先讨论扩 op，不要绕过 apply 直接改图。
+- `redirectInput` 只改图上的输入名；**真正读哪张图由管线条目烘死的 heap 槽决定**。两边必须由同一个
+  图事实选择（FSR + `ao_apply` 的黑图事故就是这里：`ssr_applied` 槽无条件常驻，条目按槽存在选，
+  而图上 `ao_apply` 读 `scene_hdr`）。改这类链路时，把“图输入名”和“烘槽选择”写成同一个布尔/同一个查询。
+- 幂等：形状源可能在同一张 desc 上跑两次（重编译/trial）；重复 append 前先查名字。
+- 完成后在 `featurePlanFunction` 里注册 id → plan。
+
+### 1.4 落图与撤回
+
+- 生产路径只有 `applyFeaturePlan` / `adoptFeature`（`render_graph.cppm` / `_impl.cppm`）。
+- 图编辑服务、trial、commit 也走同一条；`/decorate` 是 DEBUG-ONLY，不是第二条生产路径。
+- 撤回测试：同一 intent 换回 off，图应回到基线；附件/资源仍可常驻（S4.5），但 pass/边必须消失。
+
+### 1.5 pass、state、管线条目
+
+- pass 的 `state` 必须在 `pass_vocabulary` 里有名字，并在 `ShaderRegistry` / `main_scene` 里有条目；
+  否则构造期抛（这是有意的 fail-fast）。
+- 全屏 post pass：`RgPassKind::drawLight` + 对应 state；条目色输入/采样槽在 `main_scene` 烘死。
+- 图内 compute：`RgPassKind::compute`；节点体实现 `ComputePassBody`，`ownsDispatch()==true` 时自己录
+  dispatch + buffer/AS barrier，执行器不再代发。
+- blit/readback：用 `RgPassKind::blit` 或既有 compute 体，不要新造“半渲染半拷贝”的 pass。
+
+## 2. 复杂链（RTGI 桥）
+
+- `planRtgiTrace` / `planRtgiDi` 的唯一合法写法：复制 `desc` → 调旧 `decorateRtgi*` 作为**形状源** →
+  `diffPlans`。真实 desc 只由 `applyFeaturePlan` 改。
+- 生产型 `decorateXxx` 已全部退场；allowlist 只剩 RTGI trace/DI 两条形状源。
+  `production_decorator_checks` 要求 allowlist 非空且至少一条 `decorate*Pass`；不要为了让检查过而
+  新造装饰器。
+- 新增形状源 = 架构变更，先拿 owner 裁决；不要把“千行 ops”手抄进 plan。
+- 验收：6 组等价（plan 落图 vs 旧装饰结果）、门矩阵、撤回、`just rtgi-gate-on` 锚。
+
+## 3. buffer / AS 资源
+
+### 3.1 注册（编译图之前）
+
+- buffer：`registerBufferAttachment(name, [] { return bytes; })`；字节表的唯一真相源是 owner 给的函数。
+- AS：`registerAccelerationStructure(name)`；句柄/地址仍归 owner（`RtAssembly` / `RtgiBake`）。
+- 执行器按名解析句柄：`registerBufferHandle(name, VkBuffer)`，同名覆盖；未注册 = 明确 error，不静默跳过。
+- 注册点必须在 `compileRenderGraph` 之前（图编译是拒绝面消费者）；句柄可在后端装配后、首帧前注册。
+
+### 3.2 图附件声明
+
+- buffer/AS 用 `RgAttachmentDesc{name, kind, resident}`；`resident=true` = 图外生产、图内只读，
+  读前置豁免。当前 `transient` 还没有实现，不要发明 lifetime 字段。
+- AS 用法只有三档：
+  - `asRead`：只准出现在 compute pass 的 inputs（ray query）。
+  - `asBuildWrite`：只准出现在图外工作项的 writes（TLAS build/refit）。
+  - `asCopyWrite`：只准出现在图外工作项的 writes（previous TLAS ring 的 clone）。
+- 同一个 AS 可以同时有 build 写、copy 写、多个读者；启动期 `checkAccelerationStructureCoverage`
+  要求每个 AS 附件至少一个读者，动态写必须申报。
+- 上一帧 TLAS ring 是一个逻辑 resident AS 名（`scene_tlas_prev`），物理 2 槽由 owner 轮换；
+  图不解释 push constant 的槽选择。
+
+### 3.3 barrier 归属（别发第二份）
+
+- **image 布局链**：图产 `RgPassPlan::barriers`，执行器发。
+- **AS build → 首个 `asRead` 读者**：图产 `RgMemoryBarrierPlan`，执行器发。
+- **DI 灯 buffer copy → 首个 `storageRead` 读者**：图产 `RgBufferBarrierPlan`，执行器按名解析句柄发。
+- **其余 buffer/AS 边**：模块经 `OffGraphSync::emit` 发，边表 `RgSyncEdgeId` + `expectedPerFrame` +
+  帧末 `checkEmission`。新增一条边 = 边表加行 + 归属模块发一次 + 单测钉死；只加行不发/只发不加行都红。
+- 跨帧、图插不进去的边（build→copy、copy reader、实例数组 host write、scratch 复用）继续归模块；
+  不要为了“统一”把一条命令拆到两个发射点。
+
+## 4. 图外工作
+
+- 申报 `RgOffGraphWorkDecl{name, anchor, reads, writes}`：
+  - anchor = `framePrologue` 或 `beforePass`（passKind + state）；锚点必须恰好一个 pass。
+  - `mayBeAbsent` 只给条件工作项（债-128）；`framePrologue + mayBeAbsent` 无意义，build 会拒。
+  - reads/writes 只写**跨模块可见**的资源（已注册 buffer/AS）。实例数组、scratch、IZB 私有
+    head/nodes、EVSSM 私有矩图不要申报——申报了只是假账。
+- 门位：`Renderer::offGraphGateActive(name)` 必须加一条“门与输入”的规则；在册却无规则 = 帧末出声。
+- 覆盖：`OffGraphSchedule::checkCoverage` 查“门开 ⟺ 录过”；`OffGraphSync::checkEmission` 查“实发 vs 应发”。
+- 应发次数在构造期 `expectCount` 覆写，不要在录制期自己出题自己答。
+- 新增写资源时，启动期 barrier 账本（`buildBarrierLedger` / `RgOffGraphWriteCoverage`）必须能查到
+  它的后继边；否则拒启动。帧末 `checkOffGraphWriteEmission` 要求证明边真的发过（AS build 还要求
+  图内存屏障计数）。
+
+## 5. 测试与门禁（缺一条都别算完）
+
+| 要测什么 | 住哪 |
+|---|---|
+| plan 形状 / ops 逐字段 / 拒绝码 | `tests/test_render_graph_feature_compiler.cppm`、`tests/test_render_graph.cppm` |
+| 目录 resolves / provides / 能力门 | `tests/test_render_graph_features.cppm` 一类 |
+| 次序矩阵（after/before、锚点歧义） | `tests/test_render_graph_order.cppm` |
+| 装配（compiled graph、附件数、barrier 计划、AS/buffer 账本） | `tests/test_render_graph_assembly.cppm` |
+| 资源注册 / 句柄 / 物化 barrier | `tests/test_attachment_buffer.cppm` |
+| 图外边表 / 应发次数 / 帧末判据 | `tests/test_offgraph_sync.cppm` |
+| 生命周期 / P4a 读数 | `tests/test_render_graph_lifetime.cppm` |
+
+每条行为判据都要有**阳性锚点**（能红）和**反向用例**（换错位置/错 mask 时红）。变异测试至少：
+删派生 → 红；锚到错 pass → 红；mask 对调 → 红；恢复 → 重编绿。
+
+命令（仓库根）：
+
+```sh
+just build
+just test
+just checks --strict          # 词表 / 生产装饰器 / doc / 风格
+just gates                    # build → test → tools-check → checks --strict → rtgi-gate-on → velocity-check
+just smoke --aa fsr           # 画面特性改动：至少跑一个真实帧；FSR 档现在应当是正常画面
+just shot --name xxx          # 需要看图时
+just reflect                  # 改 shader 契约/schema 时
+```
+
+- 别用 `just gates 2>&1 | grep 全绿` 判绿：管道会把失败吞成退出码 0。
+- 画面特性必须看真实帧；单测只证明图和命令的形状，不证明画面对。
+- 性能数字绑机器：先 `hostname`，读 `docs/机器档案/`，跨机先复测再比较。
+- 改 shader 契约 / schema / 模板后提交生成物（`just reflect`）。
+
+## 5.5 运行期编辑（S5）
+
+- 生产编辑只有一条路：`RgGraphEditorService` 的 `submitState` / `trial` / `commit`；REST 入口在
+  `rgl/frame/debug_rpc_graph*.cppm`。`/decorate` 是 DEBUG-ONLY，不是第二条生产改图路径。
+- 内核无历史：undo = 重新提交上一份 `RgGraphState`；trial 在副本上 `adoptFeature`，成功才 commit。
+- 图编辑的安全点 = 帧边界 drain；不要在渲染录制中途改图/重建资源。
+- 第二个消费者出现再抽通用 mailbox / ring；现在不要把一条 ticket 通道泛化成总线。
+- 新增可变参数：值类型 + `RgNodeParamSchema` + 生效档（hot/graph/device/reload）；热改字段清单
+  由 `source_checks` 的每帧热重载覆盖检查管，不要手写第二份名单。
+
+## 6. 常见失效形态
+
+1. **provides 少报**：plan 插了 pass/附件，catalog 没申报 → 落图拒绝（正确）；不要靠“先落图再补申报”。
+2. **字面量漂移**：pass 名/state 名/附件名在 plan、catalog、执行器各写一份 → 用契约常量。
+3. **锚点歧义**：`before`/`after` 只写意图；锚点命中 0/多 = 结构化拒绝，不要 warn+继续。
+4. **同 pass 读写**：同一附件在一条 pass 同时读/写会被拒；拆 pass 或换资源。
+5. **读前置**：非 resident 附件被读之前必须已有写者；resident 才豁免。
+6. **描述符烘槽与图输入不一致**：改 `redirectInput` 时同步改条目绑定的 heap 槽，且由同一个图事实选择。
+7. **plan 读配置**：plan 只吃 `RgPlanInput`；配置在装配层解析成 activeFeatures / 参数。
+8. **双份 barrier**：图已经产的边（AS build→读者、DI buffer copy→读者）不要在模块再发一次；
+   `OffGraphSync` 只留模块自己发的边。
+9. **私有资源进申报**：`RgOffGraphWorkDecl` 只收跨模块可见的 buffer/AS；私有 scratch 不进账本。
+10. **只跑单测不看帧**：图绿、命令数绿，画面可能仍是黑/白（FSR + ao_apply 就是这样被发现的）。
+
+## 7. 文件地图
+
+| 职责 | 文件 |
+|---|---|
+| 特性描述 / 目录 / 能力 / residency | `rgl/scene/render_graph_features.cppm`、`render_graph_features_catalog.cppm` |
+| plan 函数 / ops / apply / diffPlans | `render_graph_feature_compiler.cppm`、`_impl.cppm`、`render_graph_feature_compiler_plans*.cppm` |
+| 图模型 / 编译 / 外部锚点 | `render_graph_model.cppm`、`render_graph.cppm`、`render_graph_impl.cppm`、`render_graph_external.cppm` |
+| 装配 / base finalize / 账本 | `render_graph_assembly.cppm`、`_impl.cppm`、`render_graph_builtin.cppm` |
+| RTGI 形状源 | `render_graph_decorate_rtgi.cppm`、`_decorate_di.cppm`、`_decorate_rtgi_nrd.cppm`、`render_graph_decorate_helpers.cppm` |
+| 资源名 / 字节表 / 句柄表 | `render_graph_contracts.cppm`、`render_graph_buffers.cppm` |
+| 图外工作申报 / 同步边 | `rgl/scene/offgraph_contract.cppm`、`rgl/gfx/offgraph_sync.cppm`、`offgraph_sync_edges.cppm` |
+| 执行器 / 图外编舞 | `rgl/frame/vkrenderer_passrec.cppm`、`vkrenderer.cppm`、`vkrenderer_offgraph*.cppm` |
+| 管线条目 / 装配层 | `rgl/app/main_scene.cppm`、`main_impl.cppm`、`main_graph.cppm` |
+| shader 契约 | `rgl/shaders/*.slang`、`just reflect` 生成物、`docs/风格检查规则.md` |
+
+## 8. 一句话验收
+
+形状对（plan/ops 与 golden）、拒绝对（缺锚点/缺资源/错序都结构化拒）、次序对（目录边 + 矩阵）、
+真实帧对（smoke/截图）、门禁绿（`just gates` 六步逐条取退出码）。只做到其中一条，不算加完特性。

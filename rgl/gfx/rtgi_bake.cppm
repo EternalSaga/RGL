@@ -31,7 +31,7 @@ export import :mask;
  * `Resources::installRtgiGridImages` 装进 `light.frag` 的 GI 采样槽（binding 36..44），
  * 是 GI 的**共享 provider**：`gi = baked` 直接消费它，`gi = realtime` 把它当
  * `rtgi_history_fix` 的先验。两条路径共用同一份 bake，切换不重烘、不重启
- * （见 `docs/渲染图装饰层级_讨论稿.md` §4.13.3）。
+ * （见 skill `rgl-render-feature` 的「复杂链（RTGI 桥）」一节）。
  *
  * ## 为什么不是"图外第 5 个逐帧客户"（§1.11.1 的红字，别读漂）
  *
