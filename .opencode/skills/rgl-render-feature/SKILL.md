@@ -1,6 +1,6 @@
 ---
 name: rgl-render-feature
-description: 给 RGL 渲染图添加或修改东西——先裁决住哪一层（内建固定 base / Lua 自定义图 / catalog + plan/ops 特性 / 图外工作 / 启动期），再按资源、barrier、图编译/执行、测试门禁逐项接线。触发词：加渲染特性、新 pass、plan/ops、catalog、RgImplementationDesc、providesPasses、providesAttachments、RgPlanInput、compileFeatures、图编辑、渲染图、render_graph.lua、自定义图、Lua 图、加附件、加 buffer、加 AS、resident、offgraph、RTGI、SSR、TAA、FSR、阴影。
+description: 给 RGL 渲染图添加或修改东西——先裁决住哪一层（内建固定 base / Lua 自定义图 / catalog + plan/ops 特性 / 图外工作 / 启动期），再按资源、barrier、图编译/执行、测试门禁逐项接线；Lua plan 现在走 Borrowed 对象 builder + apigen 生成绑定。触发词：加渲染特性、新 pass、plan/ops、catalog、RgImplementationDesc、providesPasses、providesAttachments、RgPlanInput、compileFeatures、图编辑、渲染图、render_graph.lua、自定义图、Lua 图、Lua plan、water_plan、LuaPlanProvider、apigen bind、Borrowed builder、字符串政策、加附件、加 buffer、加 AS、resident、offgraph、RTGI、SSR、TAA、FSR、阴影、水面。
 ---
 
 # 给渲染图加特性
@@ -40,12 +40,20 @@ RGL 现在是**三层**，不要混：
   等于把自定义图留给下一个人踩。
 - 运行期 `/graph` 改的是 `RgGraphState`，**暂不写回 Lua**；写回格式还没拍板。别在 Lua 和
   state 之间造第二条真相源。
-- 🔴 `lua_cpp` 不是“只能读 `LuaTable`”：配置层只是它的数据档用法；脚本宿主已经在用 typed
-  FFI（`Extern` 函数 / 聚合值 / `LuaFunction` / `Result<T,E>` / 严格全局）。以后若把 ops
-  暴露给 Lua，优先做**typed builder**（函数 + 聚合参数 + 枚举常量），不要退化成
-  `{ kind = "appendAttachment", ... }` 的字符串协议；字符串表只适合纯数据档/序列化。
-  正式 FFI 仍走 `apigen` / producer / `tools/lua/*_api.lua` stub + `just lua-stub-check`，
-  不手写第二套绑定。完整提议与实验计划 → `docs/Lua渲染图_提议.md`。
+- 🔴 `lua_cpp` 不是“只能读 `LuaTable`”：配置层只是它的数据档用法。**数据形状不能跨界
+  ≠ 只能自由函数**：`Borrowed` / `Owned` / `Shared` 让 Lua 持有宿主对象并调 `Method`。
+  图 plan 已走对象模型（`Borrowed<GraphPlan>` / `Borrowed<PassBuilder>` /
+  `Borrowed<AttachmentBuilder>` + `Scalar<Enum>` + 生成常量），不要退化成
+  `{ kind = "appendAttachment", ... }` 或 `plan_append_attachment("water_out", "offscreen")`
+  的字符串命令流。字符串表只适合纯数据档/序列化。
+- 绑定胶水**全部生成**：窄 API 头 `tools/lua_graph_plan_api.hpp` → `apigen bind` →
+  `rgl/scene/lua_graph_plan_bindings.gen.cppm` + `tools/lua/lua_graph_plan_api.lua` +
+  `.meta.json`；手写 `state.Method` 行应为 0。`just lua-graph-api-check` 已进
+  `tools-check` = `gates`。
+- **裸字符串默认 = error**（`Freeform/Path/ExternalId/Identifier` 四类显式注解放行，
+  合法字符串仍打读数）；已知 pass/附件/state/format/feature/draw 名必须用
+  `rg.name/state/format/feature/draw` 生成常量，枚举必须 `Scalar<Enum>`。
+  完整提议/实验阶梯与对象模型后续用途 → `docs/Lua渲染图_提议.md` §4。
 
 ### 0.2 “一股脑加 C++”的边界
 
@@ -116,6 +124,10 @@ RgFeaturePlan planXxx(const RgGraphDesc& desc, const RgPlanInput& input);
   而图上 `ao_apply` 读 `scene_hdr`）。改这类链路时，把“图输入名”和“烘槽选择”写成同一个布尔/同一个查询。
 - 幂等：形状源可能在同一张 desc 上跑两次（重编译/trial）；重复 append 前先查名字。
 - 完成后在 `featurePlanFunction` 里注册 id → plan。
+- `RgFeaturePlanFn` 现在是 `std::function`（2026-12-10），`featurePlanFunction(id, provider)`
+  先问 provider 再查静态 C++ 表；`compileFeatures` / `adoptFeature` / `adoptIntentSlot`
+  多一个可选 `const RgPlanProvider*`，`RgGraphAssemblyContext::planProvider` 用 shared_ptr
+  保活。C++ plan 仍可直接返回函数指针（隐式转换）。
 
 ### 1.4 落图与撤回
 
@@ -131,6 +143,56 @@ RgFeaturePlan planXxx(const RgGraphDesc& desc, const RgPlanInput& input);
 - 图内 compute：`RgPassKind::compute`；节点体实现 `ComputePassBody`，`ownsDispatch()==true` 时自己录
   dispatch + buffer/AS barrier，执行器不再代发。
 - blit/readback：用 `RgPassKind::blit` 或既有 compute 体，不要新造“半渲染半拷贝”的 pass。
+
+### 1.6 Lua plan（对象 builder；成功案例 = 水面 v0）
+
+生产 plan 可以是 C++，也可以是 Lua；**一个特性只能有一个 owner**。适合 Lua 的：游戏风格/
+可插拔、想不重编内核改拓扑或参数；C++ plan 仍适合与编译器强耦合的稳定链（RTGI/DI）。
+
+接线顺序：
+
+1. catalog 仍照 §1.2 登记（`providesPasses` / `providesAttachments` 不变）。
+2. 要用到的 pass/附件/state/format/feature/draw 名先进 C++ 单一来源
+   （`k*Name`、`kAllPassStates` / `kComputePassStates`、格式表、特性目录 `.id`、
+   `kAllDrawSources`），再跑 `just lua-graph-api` 生成 `rg.*` 常量。
+3. 写 `rgl/data/<feature>_plan.lua`（模板 = `rgl/data/water_plan.lua`）：
+   顶层只定义函数 + `return { plan = plan }`；用对象 builder，不写字符串命令流。
+
+```lua
+local function plan()
+  local g = graph_new()
+  if g:active_feature(rg.feature.aa_taa) then
+    g:refuse(rg.refusal.invalidEdit, "xxx")
+    return
+  end
+  local att = g:new_attachment(rg.name.xxx_out, rg.kind.offscreen, rg.format.rgba16_sfloat)
+  att:storage_image(true)
+  g:append(att)
+  local pass = g:new_pass(rg.name.xxx, rg.pass.compute)
+  pass:state(rg.state.xxx):workgroup(8, 8, 1):size_from(rg.name.xxx_out)
+  pass:input(rg.name.scene_hdr, rg.usage.sampleRead)
+  pass:output(rg.name.xxx_out, rg.usage.storageImageWrite, rg.load.clear, rg.store.store)
+  g:insert_before(pass, rg.name.tonemap)
+  local old = g:color_input(rg.name.tonemap)
+  if old == nil then
+    g:refuse(rg.refusal.missingRole, "tonemap 没有色输入")
+    return
+  end
+  g:redirect_input(rg.name.tonemap, old, rg.name.xxx_out, rg.usage.sampleRead)
+end
+return { plan = plan }
+```
+
+4. `main` 用 `LuaPlanProvider` 装载（`rgl/data/<feature>_plan.lua`），挂到
+   `RgGraphAssemblyContext::planProvider`；provider 用 `shared_ptr` 随 seed 保活。
+   门开但脚本装载失败 = 拒启动，**不回落 C++**。当前 `main_graph.cppm` 的
+   `loadWaterPlanProvider` 只装 water；新特性要加自己的 loader 或把 provider
+   改成按 feature id 装载（一个 provider 可持多个 host）。
+5. 生产静态表里**移除**同一个 feature 的 C++ plan；C++ `planXxx` 只留测试 oracle。
+6. 测试：Lua plan 与 C++ oracle 落图哈希/diff 相同；数据档 lint 无裸字面量；
+   门开/关截图；`just lua-graph-api-check` 绿。
+7. 生成/修改 API 头或词表后必须跑 `just lua-graph-api` 并提交生成物；手写
+   `state.Method` 行 = 0，否则 `lua-graph-api-check` 红。
 
 ## 2. 复杂链 plan（ReSTIR GI trace / ReSTIR DI 显式 ops）
 
@@ -223,6 +285,9 @@ just gates                    # build → test → tools-check → checks --stri
 just smoke --aa fsr           # 画面特性改动：至少跑一个真实帧；FSR 档现在应当是正常画面
 just shot --name xxx          # 需要看图时
 just reflect                  # 改 shader 契约/schema 时
+just lua-graph-api           # 改 tools/lua_graph_plan_api.hpp 或图词表后重新生成绑定/stub
+just lua-graph-api-check     # 进 tools-check = gates（逐字节 + 注解 + 数据档 lint）
+just shot --config-base qa/configs/water_proc  # Lua plan 特性的真实帧
 ```
 
 - 别用 `just gates 2>&1 | grep 全绿` 判绿：管道会把失败吞成退出码 0。
@@ -253,6 +318,15 @@ just reflect                  # 改 shader 契约/schema 时
    `OffGraphSync` 只留模块自己发的边。
 9. **私有资源进申报**：`RgOffGraphWorkDecl` 只收跨模块可见的 buffer/AS；私有 scratch 不进账本。
 10. **只跑单测不看帧**：图绿、命令数绿，画面可能仍是黑/白（FSR + ao_apply 就是这样被发现的）。
+11. **Lua plan 写裸字符串 / 枚举字符串**：`lua-graph-api-check` 会红；用 `rg.name/state/
+    format/feature/draw` + `rg.usage/...`，不要 `plan_append_attachment("water_out",
+    "offscreen")` 或 `pass:state("water")` 手打。
+12. **C++ plan 和 Lua provider 同时拥有一个 feature**：两个 plan owner；生产静态表必须移除
+    同 id 的 C++ plan，C++ 只留测试 oracle。
+13. **provider 生命周期短于装配**：`RgGraphAssemblyContext::planProvider` 必须是 shared_ptr
+    并随 seed/编辑器服务保活；临时对象会在编辑器重编译时悬空。
+14. **prelude 枚举常量用裸整数**：Lua 侧会报 "RgPassKind expected, got number"；必须走
+    `rg_kind/rg_pass/...` 包装器（生成器已处理，别手写第二份 prelude）。
 
 ## 7. 文件地图
 
@@ -267,9 +341,15 @@ just reflect                  # 改 shader 契约/schema 时
 | 图外工作申报 / 同步边 | `rgl/scene/offgraph_contract.cppm`、`rgl/gfx/offgraph_sync.cppm`、`offgraph_sync_edges.cppm` |
 | 执行器 / 图外编舞 | `rgl/frame/vkrenderer_passrec.cppm`、`vkrenderer.cppm`、`vkrenderer_offgraph*.cppm` |
 | 管线条目 / 装配层 | `rgl/app/main_scene.cppm`、`main_impl.cppm`、`main_graph.cppm` |
+| Lua plan 宿主 / 对象 builder | `rgl/scene/lua_graph_plan.cppm`、`lua_graph_plan_builder.cppm`、`lua_graph_plan_impl.cppm`、`lua_plan_provider.cppm`、`lua_script_source.cppm` |
+| Lua plan 生成器 / 生成物 | `tools/lua_graph_plan_api.hpp`、`tools/lua_graph_api.py`、`rgl/scene/lua_graph_plan_bindings.gen.cppm`、`lua_graph_vocabulary.gen.cppm`、`tools/lua/lua_graph_plan_api.lua` |
+| 生产 Lua plan | `rgl/data/water_plan.lua`（新特性照它写） |
 | shader 契约 | `rgl/shaders/*.slang`、`just reflect` 生成物、`docs/风格检查规则.md` |
 
 ## 8. 一句话验收
 
 形状对（plan/ops 与 golden）、拒绝对（缺锚点/缺资源/错序都结构化拒）、次序对（目录边 + 矩阵）、
 真实帧对（smoke/截图）、门禁绿（`just gates` 六步逐条取退出码）。只做到其中一条，不算加完特性。
+
+若走 Lua plan：再加三条——Lua 与 C++ oracle 的落图摘要/截图逐位相同；生产静态表里没有
+同一个 feature 的 C++ plan（一个 owner）；`just lua-graph-api-check` 绿且数据档没有裸标识符。
