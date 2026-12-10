@@ -8,8 +8,12 @@
 
 ## 决策（2026-12-09 拍板）
 
-1. **编程模型 = 显式 typed builder**：Lua 逐条调用 `plan:new_pass` / `pass:output` /
-   `plan:insert_before` / `plan:redirect_input`，C++ 按调用序累积 `RgFeaturePlan`；
+1. **编程模型 = 显式 typed builder 的对象模型**：`graph_new()` 返回
+   `Borrowed<GraphPlan>`；`g:new_pass` / `g:new_attachment` 返回
+   `Borrowed<PassBuilder>` / `Borrowed<AttachmentBuilder>`，setter 链式调用；
+   `g:insert_before` / `g:redirect_input` 等 C++ 按调用序累积 `RgFeaturePlan`。
+   枚举是 `Scalar<Enum>`（`rg.*` 常量），名字来自生成的 `rg.name/state/format`。
+   绑定胶水由 `apigen` 从 `tools/lua_graph_plan_api.hpp` 生成（builder 方法体手写）。
    plan 只在装载/编辑器 drain 时跑一次，不逐帧执行。
 2. **参数面 = 标量 + 枚举 + vec3**：数组、嵌套 struct、矩阵、纹理句柄推迟；Lua 不持 offset。
 3. **本轮不做编辑器**：先只在程序化场景（`qa/configs/proc_scene`）里跑通；参数由配置档注入。
@@ -377,7 +381,15 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
 - **S1 完成**：Lua 显式 typed builder（`lua_graph_plan`）+ `plan_active_feature` /
   `plan_patch_depth_store` 两个生产所需查询/op；`RgFeaturePlanFn` 改为 `std::function`，
   编译器通过 `RgPlanProvider` 抽象接口接 Lua，不 import Lua。
+- **W2b-2 完成（2026-12-10，对象 API + 生成绑定）**：字符串命令流换成
+  `Borrowed/Method` 对象模型（`GraphPlan` / `PassBuilder` / `AttachmentBuilder`，
+  `take/is_consumed` 消费语义）；`apigen` 从 `tools/lua_graph_plan_api.hpp` 生成
+  `lua_graph_plan_bindings.gen.cppm` + `lua_graph_plan_api.lua` + `.meta.json`
+  （手写 `state.Method<&...>` 行 = 0）；`water_plan.lua` 只用 `rg.*` 常量；
+  FFI 字符串默认 error，只有 `@ffi string:freeform|path|external-id|identifier`
+  显式分类才放行（每条允许的字符串仍打读数）。
 - **W3 未做**：ImGui/wx 参数面板与 trial/commit。
-- **读数**：`just gates` 全绿；`just test` 1853 例 / 367148 断言 / 0 失败；
-  `just checks --strict` 0 警告；水档截图 `build/rgl/screenshots/water_proc2.png`；
-  默认档 `just shot` PASS（水默认关，图里没有 water pass）。
+- **读数（2026-12-10，W2b-2 收尾）**：`just gates` 六步全绿；`just test` 1854 例 /
+  0 失败（断言数随可选资产档浮动，别把某一轮的数当常量）；`just checks --strict`
+  0 警告；水档截图 `build/rgl/screenshots/water_lua_obj3.png`，PNG 哈希 `fb144db9…`
+  与锚逐字节相同（PASS errors=0）；默认档 `just shot` PASS（水默认关，图里没有 water pass）。

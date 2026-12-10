@@ -102,17 +102,20 @@ RgFeaturePlan cppWaterPlan(const RgGraphDesc& base) {
 	return plan;
 }
 
-/** 与 cppWaterPlan 同一份编辑的 Lua 写法（顺序 = 调用序 = op 序）。 */
+/** 与 cppWaterPlan 同一份编辑的 Lua 写法（对象模型 + 类型化枚举 + 链式 setter）。 */
 constexpr std::string_view kWaterScript = R"lua(
 local function plan()
-  plan_append_attachment("water_out", "offscreen", "rgba16_sfloat", true)
-  plan_insert_pass_before("water", "compute", "rtgi_denoise_pack", "tonemap")
-  plan_add_input("water", "scene_hdr", "sampleRead")
-  plan_add_input("water", "depth", "sampleRead")
-  plan_add_output("water", "water_out", "storageImageWrite", "", "")
-  plan_set_compute("water", 8, 8, 1, "water_out")
-  local old = plan_color_input("tonemap")
-  plan_redirect_input("tonemap", old, "water_out", "sampleRead")
+  local g = graph_new()
+  local att = g:new_attachment("water_out", rg.kind.offscreen, rg.format.rgba16_sfloat)
+  att:storage_image(true)
+  g:append(att)
+  local pass = g:new_pass("water", rg.pass.compute)
+  pass:state("rtgi_denoise_pack"):workgroup(8, 8, 1):size_from("water_out")
+  pass:input("scene_hdr", rg.usage.sampleRead):input("depth", rg.usage.sampleRead)
+  pass:output("water_out", rg.usage.storageImageWrite, rg.load.clear, rg.store.store)
+  g:insert_before(pass, "tonemap")
+  local old = g:color_input("tonemap")
+  g:redirect_input("tonemap", old, "water_out", rg.usage.sampleRead)
 end
 return { plan = plan }
 )lua";
@@ -184,12 +187,13 @@ TEST_CASE("W2b LuaPlanProvider：生产 water_plan.lua 与 C++ planWater 落图�
 	REQUIRE(planFn);
 	const RgFeaturePlan luaPlan = planFn(base, input);
 	const RgFeaturePlan cppPlan = planWater(base, input);
-	CHECK_FALSE(luaPlan.refusal.refused());
-	CHECK_FALSE(cppPlan.refusal.refused());
+	CHECK_MESSAGE(!luaPlan.refusal.refused(), luaPlan.refusal.message);
+	CHECK_MESSAGE(!cppPlan.refusal.refused(), cppPlan.refusal.message);
 
 	RgGraphDesc luaGraph = base;
 	RgGraphDesc cppGraph = base;
-	CHECK_FALSE(applyFeaturePlan(luaGraph, luaPlan).refused());
+	const RgRefusal luaApply = applyFeaturePlan(luaGraph, luaPlan);
+	CHECK_MESSAGE(!luaApply.refused(), luaApply.message);
 	CHECK_FALSE(applyFeaturePlan(cppGraph, cppPlan).refused());
 	CHECK(rgActiveGraphHash(luaGraph) == rgActiveGraphHash(cppGraph));
 	CHECK(rgAttachmentTableHash(luaGraph) == rgAttachmentTableHash(cppGraph));
@@ -261,12 +265,14 @@ TEST_CASE("S1 Lua graph plan：同一脚本两次求值 ops 逐字段相同、�
 	CHECK(rgAttachmentTableHash(a) == rgAttachmentTableHash(b));
 }
 
-TEST_CASE("S1 Lua graph plan：未知 usage 串 = invalidEdit 结构化拒绝") {
+TEST_CASE("S1 Lua graph plan：字符串冒充枚举 = Lua 类型错误（Scalar 强类型）") {
 	const RgGraphDesc base = deferredRenderGraphDesc();
-	TempLuaFile script{"bad_usage", R"lua(
+	TempLuaFile script{"bad_enum", R"lua(
 local function plan()
-  plan_insert_pass_before("bad", "compute", "rtgi_denoise_pack", "tonemap")
-  plan_add_input("bad", "scene_hdr", "notAUsage")
+  local g = graph_new()
+  local p = g:new_pass("bad", "compute")  -- 第二参要 RgPassKind，不是字符串
+  p:input("scene_hdr", rg.usage.sampleRead)
+  g:insert_before(p, "tonemap")
 end
 return { plan = plan }
 )lua"};
@@ -275,17 +281,17 @@ return { plan = plan }
 	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
 	const RgFeaturePlan plan = host.evaluate(base, RgPlanInput{}, error);
 	CHECK(plan.refusal.code == RgRefusalCode::invalidEdit);
-	CHECK(plan.refusal.message.find("notAUsage") != std::string::npos);
-	auto graph = base;
-	CHECK(applyFeaturePlan(graph, plan).code == RgRefusalCode::invalidEdit);
+	CHECK_FALSE(error.empty());
 }
 
 TEST_CASE("S1 Lua graph plan：未知锚点由 applyFeaturePlan 以 missingAnchor 拒绝") {
 	const RgGraphDesc base = deferredRenderGraphDesc();
 	TempLuaFile script{"bad_anchor", R"lua(
 local function plan()
-  plan_insert_pass_before("orphan", "compute", "rtgi_denoise_pack", "no_such_anchor")
-  plan_add_input("orphan", "scene_hdr", "sampleRead")
+  local g = graph_new()
+  local p = g:new_pass("orphan", rg.pass.compute)
+  p:input("scene_hdr", rg.usage.sampleRead)
+  g:insert_before(p, "no_such_anchor")
 end
 return { plan = plan }
 )lua"};

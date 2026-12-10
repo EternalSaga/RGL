@@ -33,10 +33,12 @@ struct Vec3;
 // ─── 输入（引擎事实：电平与按下边沿都由输入层算，脚本不自己记上一帧）───────────
 
 /// 动作是否按住（电平）。探针的"前进"按**或**并入，不取代键盘。
+/// @ffi string:external-id configs/input.lua 的动作名（运行期配置，C++ 无法枚举）
 /// @return boolean
 void input_held(PlayScriptContext& ctx, std::string_view name);
 
 /// 动作本帧是否被按下（**边沿**，由 InputMap 算）。探针的 E 脉冲按或并入。
+/// @ffi string:external-id configs/input.lua 的动作名（运行期配置，C++ 无法枚举）
 /// @return boolean
 void input_pressed(PlayScriptContext& ctx, std::string_view name);
 
@@ -95,14 +97,17 @@ void chest_placement_id(PlayScriptContext& ctx);
 void set_hero_pose(PlayScriptContext& ctx, double x, double y, double z, double yaw);
 
 /// 写主角播放态（clip 传空串 = 不改名，只重置起点与 loop）。
+/// @ffi string:external-id 场景 glTF 的动画名（资产内容，C++ 无法枚举）
 /// @return true | nil, Err
 void set_hero_animation(PlayScriptContext& ctx, std::string_view clip, bool loop);
 
 /// 写宝箱播放态（一次性开/关盖传 loop=false ⟹ C++ 侧夹到末帧停住）。
+/// @ffi string:external-id 场景 glTF 的动画名（资产内容，C++ 无法枚举）
 /// @return true | nil, Err
 void set_chest_animation(PlayScriptContext& ctx, std::string_view clip, bool loop);
 
 /// 把脚本日志接进引擎日志（脚本层不碰 stdio）。**无 context**（纯函数）。
+/// @ffi string:freeform 日志消息是人类可读文本，没有机器语义。
 /// @return 无
 void log(std::string_view msg);
 

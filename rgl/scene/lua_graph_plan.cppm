@@ -11,11 +11,11 @@ import render_graph_feature_compiler;  // RgFeaturePlan / RgEditOp / RgPlanInput
 //
 // ## 边界（硬约束，别再试别的方向）
 //
-// - **不用 userdata/metatable 方法做 plan 句柄**：`State::call` 的实参白名单
-//   （lua.embed 的 `CallArgCompatible`）只有 bool/int64/double/string_view/LuaValue/
-//   LuaTable/LuaFunction，没有 `Borrowed<T>`/`Owned<T>` ⟹ 宿主没法把 builder 当参数传进
-//   Lua 函数。所以 builder 是**宿主 context 的成员**，Lua 只调 `Extern(name, context, fn)`
-//   注册的自由函数；plan 函数不带 builder 参数。
+// - **builder 句柄走返回值/方法 self，不作为普通实参传进 Lua 函数**：`State::call` 的实参
+//   白名单（lua.embed 的 `CallArgCompatible`）只有 bool/int64/double/string_view/LuaValue/
+//   LuaTable/LuaFunction，没有 `Borrowed<T>`/`Owned<T>`。`graph_new()` 把 `Borrowed<GraphPlan>`
+//   **返回**给脚本、`state.Method<&T::m>` 以借用句柄作 self 是允许的；但宿主不能把 builder
+//   当参数塞给一个 Lua 回调。plan 函数本身不带 builder 参数。
 // - **`RgEditOp` 不跨 FFI**：它含 std::string/vector/optional，不是平凡类型。Lua 每次调用
 //   只传标量/字符串，C++ builder 在宿主侧累积 `RgFeaturePlan`。
 // - **ops 顺序 = 调用序**：builder 不遍历 Lua 表/映射来生成 ops（`pairs` 序不受控）。
@@ -46,7 +46,8 @@ export class LuaGraphPlanHost {
 	LuaGraphPlanHost& operator=(const LuaGraphPlanHost&) = delete;
 
 	/**
-	 * 读 Lua 源文件、建 State、注册 `plan_*` extern、执行顶层并取出 `plan` 函数句柄。
+	 * 读 Lua 源文件、建 State、注册图 plan 的 FFI 面（`graph_new` + 生成的
+	 * Borrowable/Method）、执行顶层并取出 `plan` 函数句柄。
 	 * 顶层契约 = 只定义函数 + `return { plan = plan }`（装载期没有副作用）。
 	 * 指令预算在装载和每次求值前都会重置（死循环脚本被 VM 的预算拦下，不挂进程）。
 	 * @param path 脚本路径（CWD 相对或绝对，由调用方决定）

@@ -1,0 +1,173 @@
+// lua_graph_plan_api.hpp —— Lua 图 plan **对象模型**的窄 API 头（只给生成器读，不被引擎 include）。
+//
+// 用途：给 lua_cpp 的 `third_party/lua_cpp/tools/ffi/apigen.py` 提供类/方法/参数名与字符串分类。语义来源
+// （哪些方法真的注册、脚本可见名字）由本文件 + 生成物逐字节 check 钉住；生成物 =
+//   - `rgl/scene/lua_graph_plan_bindings.gen.cppm`（C++ 注册片段）
+//   - `tools/lua/lua_graph_plan_api.lua`（`---@meta` stub）
+//   - `tools/lua/lua_graph_plan_api.meta.json`（数据档 lint 用的机器元数据）
+//
+// **为什么住 tools/ 而不是 rgl/scene/**：rgl/ 禁 .h/.hpp/.hh（模块优先，见
+// docs/风格检查规则.md）；同一类"只给生成器看的契约头"已有两份先例
+// （physics_script_api.hpp / play_script_api.hpp）。本文件不被任何 TU include。
+//
+// 声明形态照真实 `.cppm` 写（返回类型用不完整类型/模板前向声明表达，只为 AST 词法）：
+//   - 类上的 `/// @ffi ownership borrowed` 是**必填**：生成器不猜所有权档；
+//   - 字符串参数/返回必须分类（未标注 = error）：
+//       `@ffi string:freeform`            人类可读文本（日志/错误消息/UI 标签）
+//       `@ffi string:path`                文件系统路径
+//       `@ffi string:external-id <来源>`  外部不透明标识（C++ 侧无法枚举，点名来源）
+//       `@ffi string:identifier <常量>`   有限词表的标识符；`rg.<表>` = 生成的常量表，
+//                                         其它值必须是 C++ 常量名（闸核它存在）
+//   - 枚举一律强类型（`RgPassKind` 等），**不许**写成字符串；
+//   - `@ffi skip` 可把一条方法排除出生成物。
+#pragma once
+
+#include <cstdint>
+#include <string_view>
+
+namespace RGL::graph_plan_api {
+
+struct GraphPlan;
+struct PassBuilder;
+struct AttachmentBuilder;
+// 上面三条是脚本可见类型的词法替身（真实类型在 lua_graph_plan_builder.cppm /
+// render_graph）。前向声明正上方不许有注释（含普通 //）：`-fparse-all-comments` 下
+// clang 会把重声明注释合并到定义上，让类定义读到的注释是前向声明那份（实测丢了
+// `@ffi ownership`）。文档只写在定义处。
+/// 借用句柄（真实类型 `lua::ffi::Borrowed<T>`）。
+template <class T>
+struct Borrowed;
+/// 可失败返回值（真实类型 `lua::ffi::Result<V, E>`）。
+template <class V, class E>
+struct Result;
+
+/// 强类型标量：pass 种类（真实类型 `RGL::RgPassKind`）。
+enum class RgPassKind : std::int32_t;
+/// 强类型标量：附件用途（真实类型 `RGL::RgUsage`）。
+enum class RgUsage : std::int32_t;
+/// 强类型标量：loadOp（真实类型 `RGL::RgLoadOp`）。
+enum class RgLoadOp : std::int32_t;
+/// 强类型标量：storeOp（真实类型 `RGL::RgStoreOp`）。
+enum class RgStoreOp : std::int32_t;
+/// 强类型标量：附件种类（真实类型 `RGL::RgAttachmentKind`）。
+enum class RgAttachmentKind : std::int32_t;
+/// 强类型标量：拒绝码（真实类型 `RGL::RgRefusalCode`）。
+enum class RgRefusalCode : std::int32_t;
+/// 强类型标量：`color_input` 的失败码（真实类型 `RGL::PlanLookupError`）。
+enum class PlanLookupError : std::int32_t;
+
+// ─── GraphPlan：一次 plan 调用的入口 ─────────────────────────────────────────
+/// 一次 plan 调用的宿主侧累积器。方法返回的 builder 都是借用句柄，只活本次调用。
+/// @ffi ownership borrowed
+class GraphPlan {
+  public:
+	/// 新建一条 pass builder（未落地；`insert_before/after` 才落地）。
+	/// @ffi string:identifier rg.name
+	/// @return PassBuilder
+	Borrowed<PassBuilder> new_pass(std::string_view name, RgPassKind kind);
+	/// 新建一条附件 builder（未落地；`append` 才落地）。
+	/// @ffi string:name:identifier rg.name
+	/// @ffi string:format:identifier rg.format
+	/// @return AttachmentBuilder
+	Borrowed<AttachmentBuilder> new_attachment(std::string_view name, RgAttachmentKind kind,
+		std::string_view format);
+	/// 把附件追加到图末（消费 builder）。
+	void append(Borrowed<AttachmentBuilder> attachment);
+	/// 在 anchor 前插入 pass（消费 builder）。
+	/// @ffi string:identifier rg.name
+	void insert_before(Borrowed<PassBuilder> pass, std::string_view anchor);
+	/// 在 anchor 后插入 pass（消费 builder）。
+	/// @ffi string:identifier rg.name
+	void insert_after(Borrowed<PassBuilder> pass, std::string_view anchor);
+	/// 把 targetPass 的一条输入从 from 改到 to。
+	/// @ffi string:targetPass:identifier rg.name
+	/// @ffi string:from:identifier rg.name
+	/// @ffi string:to:identifier rg.name
+	void redirect_input(std::string_view targetPass, std::string_view from,
+		std::string_view to, RgUsage usage);
+	/// 给 targetPass 追加一条输入边。
+	/// @ffi string:targetPass:identifier rg.name
+	/// @ffi string:attachment:identifier rg.name
+	void append_input(std::string_view targetPass, std::string_view attachment, RgUsage usage);
+	/// 改别的 pass 的 storeOp（直接 op；applyFeaturePlan 裁决目标是否存在）。
+	/// @ffi string:targetPass:identifier rg.name
+	/// @ffi string:targetAttachment:identifier rg.name
+	void patch_store_op(std::string_view targetPass, std::string_view targetAttachment,
+		RgUsage usage, RgStoreOp store);
+	/// 把 anchor 之前最近一个 depthWrite 的 storeOp 补成 store；返回 false = 没找到。
+	/// @ffi string:identifier rg.name
+	bool patch_depth_store(std::string_view anchor);
+	/// activeFeatures 里有没有该 id（v0 互斥门在 Lua 侧判；id 词表 = 特性目录）。
+	/// @ffi string:identifier rg.feature
+	bool active_feature(std::string_view feature);
+	/// 图里有没有该 pass（base 已有或本 plan 将插）。
+	/// @ffi string:identifier rg.name
+	bool has_pass(std::string_view pass);
+	/// 某 pass 的场景色输入；找不到 = `(nil, notFound)`。
+	/// @ffi string:identifier rg.name
+	Result<std::string_view, PlanLookupError> color_input(std::string_view pass);
+	/// base pass 数 + 本 plan 将插的 pass 数。
+	std::int64_t pass_count();
+	/// 显式拒绝（覆盖此前自动拒绝）。
+	/// @ffi string:freeform
+	void refuse(RgRefusalCode code, std::string_view message);
+};
+
+// ─── PassBuilder：链式 setter ────────────────────────────────────────────────
+/// 一条待完成 pass 的类型化 builder。setter 返回自身借用句柄，可链式调用。
+/// @ffi ownership borrowed
+class PassBuilder {
+  public:
+	/// 设 RenderState 名。
+	/// @ffi string:identifier rg.state
+	/// @return PassBuilder
+	Borrowed<PassBuilder> state(std::string_view name);
+	/// 设条目变体名（空 = 用 state）。
+	/// @ffi string:identifier rg.state
+	/// @return PassBuilder
+	Borrowed<PassBuilder> entry_state(std::string_view name);
+	/// 设 FrameDrawList 段名（drawMesh 必填）。
+	/// @ffi string:identifier rg.draw
+	/// @return PassBuilder
+	Borrowed<PassBuilder> draw_source(std::string_view name);
+	/// compute 工作组尺寸（三轴 ≥1）。
+	/// @return PassBuilder
+	Borrowed<PassBuilder> workgroup(std::int64_t x, std::int64_t y, std::int64_t z);
+	/// compute dispatch 尺寸来源（必须命中本 pass 的 storageImageWrite 输出）。
+	/// @ffi string:identifier rg.name
+	/// @return PassBuilder
+	Borrowed<PassBuilder> size_from(std::string_view attachment);
+	/// 追加一条读边。
+	/// @ffi string:identifier rg.name
+	/// @return PassBuilder
+	Borrowed<PassBuilder> input(std::string_view attachment, RgUsage usage);
+	/// 追加一条写边（load/store 是类型化枚举）。
+	/// @ffi string:identifier rg.name
+	/// @return PassBuilder
+	Borrowed<PassBuilder> output(std::string_view attachment, RgUsage usage, RgLoadOp load,
+		RgStoreOp store);
+	/// 设 pass 的 viewport/renderArea 子矩形（{0,0,0,0} = 跟随渲染区域）。
+	/// @return PassBuilder
+	Borrowed<PassBuilder> viewport(std::int64_t x, std::int64_t y, std::int64_t w, std::int64_t h);
+};
+
+// ─── AttachmentBuilder：链式附件属性 ─────────────────────────────────────────
+/// 一条待 append 附件的类型化 builder。
+/// @ffi ownership borrowed
+class AttachmentBuilder {
+  public:
+	/// storageImage=true（compute 输出必须置真；仅 offscreen）。
+	/// @return AttachmentBuilder
+	Borrowed<AttachmentBuilder> storage_image(bool on);
+	/// 跟随窗口的缩放档（0 = 关闭；仅 offscreen）。
+	/// @return AttachmentBuilder
+	Borrowed<AttachmentBuilder> extent_scale(double scale);
+	/// 跨帧历史附件（TAA 类）。
+	/// @return AttachmentBuilder
+	Borrowed<AttachmentBuilder> history(bool on);
+	/// 预规划占位附件（reserved）。
+	/// @return AttachmentBuilder
+	Borrowed<AttachmentBuilder> reserved(bool on);
+};
+
+}  // namespace RGL::graph_plan_api

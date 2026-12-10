@@ -707,7 +707,10 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_script.cppm"      # 刚体物理的脚本 system：lua_cpp embed::State 装载 Lua，on_start/on_frame 经 FFI 调批量 kernel（脚本只编排，不逐实体跨界）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_script_impl.cppm" # 同上（实现分区单元；Lua 类型只在本分区，接口侧零 lua.embed）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan.cppm"      # S1 spike：Lua 显式 typed builder → RgFeaturePlan 的宿主接口（pimpl 把 Lua 类型挡在接口外；判据 = 与手写 C++ plan 落图摘要逐位相同）
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan_impl.cppm" # 同上（实现分区单元：plan_* extern 词汇表 + 宿主 context + 按调用序累积 ops 的 builder）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan_builder.cppm"  # W2b-2：Lua 图 plan 的对象模型（GraphPlan / PassBuilder / AttachmentBuilder；Borrowed 句柄 + 链式 setter + 类型化枚举）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_vocabulary.gen.cppm"  # 生成物（tools/lua_graph_api.py）：rg.name 常量 + 格式词表；单一来源 = render_graph_contracts / pass_vocabulary / render_graph_formats
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan_bindings.gen.cppm"  # 生成物（lua_cpp apigen）：Borrowable/Method 注册；来源 = tools/lua_graph_plan_api.hpp（手写 Method 行 = 0）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan_impl.cppm" # 同上（实现分区单元：宿主 State + FFI 类型/方法注册 + rg 枚举 prelude）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_plan_provider.cppm"   # W2b：LuaGraphPlanHost → 编译器 RgPlanProvider 的适配层（只这层同时 import 两边；main 用 shared_ptr 放进装配 context，随 seed 保活）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_script_source.cppm"   # 读整份 Lua 脚本源（IO 从 lua_graph_plan_impl 拆出：那边顶 500 行护栏；本模块只做 IO，错误点名路径）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list.cppm"

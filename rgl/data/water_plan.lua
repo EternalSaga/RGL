@@ -6,45 +6,58 @@
 -- 本文件只产 `RgEditOp`，不生成 shader、不碰 Vulkan/资源；参数（水位/颜色/吸收）在
 -- scene data 的 WaterParamsBlock 里，由 WaterTuning 每帧填。
 --
+-- API = 对象模型：`graph_new()` 给 `Borrowed<GraphPlan>`；`g:new_pass` / `g:new_attachment`
+-- 给 `Borrowed<PassBuilder>` / `Borrowed<AttachmentBuilder>`；setter 可链式调用。
+-- 名字不手打：`rg.name.*` / `rg.state.*` / `rg.format.*` 是宿主从 C++ 单一来源
+-- （k*Name 常量 / pass 词表 / 格式词表）生成的常量表；枚举走 `rg.kind/pass/usage/...`。
+-- 裸字符串字面量会被 `just lua-graph-api-check` 的数据档 lint 拒绝。
+--
 -- v0 形状边界：只读 scene_hdr + depth，插在 tonemap 前；与 TAA/FSR/SSR/ao_apply 互斥
 -- （水面尚未接后处理链）。违反 = 结构化 invalidEdit，启动期拒图。
 --
 -- 顶层契约：只定义函数 + return { plan = plan }（装载期零副作用）。
 
 local function plan()
+    local g = graph_new()
+
     -- v0 互斥门：这些后处理在图上时，水面读 scene_hdr 再 redirect tonemap = 静默旁路
     -- 那条后处理链。拒绝并点名，等 W4 支持后处理链头部插入。
-    if plan_active_feature("aa.taa") or plan_active_feature("aa.fsr")
-        or plan_active_feature("ssr") or plan_active_feature("ao_apply") then
-        plan_refuse("invalidEdit",
+    -- 特性 id 来自特性目录（C++ 侧固定词表，生成成 rg.feature 常量）。
+    if g:active_feature(rg.feature.aa_taa) or g:active_feature(rg.feature.aa_fsr)
+        or g:active_feature(rg.feature.ssr) or g:active_feature(rg.feature.ao_apply) then
+        g:refuse(rg.refusal.invalidEdit,
             "water v0 与 TAA/FSR/SSR/ao_apply 互斥（水面只读 scene_hdr，尚未接后处理链）；"
             .. "先关掉该特性再开水，或等 W4 支持后处理链头部插入")
         return
     end
 
     -- 水面读 depth：前驱 depth 写者若 storeOp=dontCare，读到的就是未定义内容。
-    -- 与 C++ planWater 的 priorDepthWriter + patchStoreOp 同形；找不到前驱就交给图编译拒绝。
-    plan_patch_depth_store("tonemap")
+    -- 找不到前驱就交给图编译拒绝。
+    g:patch_depth_store(rg.name.tonemap)
 
-    plan_append_attachment("water_out", "offscreen", "rgba16_sfloat", true)
-    plan_insert_pass_before("water", "compute", "water", "tonemap")
-    plan_add_input("water", "scene_hdr", "sampleRead")
-    plan_add_input("water", "depth", "sampleRead")
-    plan_add_output("water", "water_out", "storageImageWrite", "", "")
-    plan_set_compute("water", 8, 8, 1, "water_out")
+    local att = g:new_attachment(rg.name.water_out, rg.kind.offscreen, rg.format.rgba16_sfloat)
+    att:storage_image(true)
+    g:append(att)
 
-    local old = plan_color_input("tonemap")
+    local pass = g:new_pass(rg.name.water, rg.pass.compute)
+    pass:state(rg.state.water):workgroup(8, 8, 1):size_from(rg.name.water_out)
+    pass:input(rg.name.scene_hdr, rg.usage.sampleRead)
+    pass:input(rg.name.depth, rg.usage.sampleRead)
+    pass:output(rg.name.water_out, rg.usage.storageImageWrite, rg.load.clear, rg.store.store)
+    g:insert_before(pass, rg.name.tonemap)
+
+    local old = g:color_input(rg.name.tonemap)
     if old == nil then
-        plan_refuse("missingRole", "tonemap 没有 sampleRead 的色输入（水面不知道该替谁）")
+        g:refuse(rg.refusal.missingRole, "tonemap 没有 sampleRead 的色输入（水面不知道该替谁）")
         return
     end
-    if old ~= "scene_hdr" then
-        plan_refuse("invalidEdit",
+    if old ~= rg.name.scene_hdr then
+        g:refuse(rg.refusal.invalidEdit,
             "water v0 要求 tonemap 的色输入仍是 scene_hdr（当前 = '" .. old
             .. "'）；先关掉 TAA/SSR/ao_apply 再开水")
         return
     end
-    plan_redirect_input("tonemap", old, "water_out", "sampleRead")
+    g:redirect_input(rg.name.tonemap, old, rg.name.water_out, rg.usage.sampleRead)
 end
 
 return { plan = plan }

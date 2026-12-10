@@ -1,0 +1,492 @@
+{
+ "header": "../../tools/lua_graph_plan_api.hpp",
+ "classes": [
+  {
+   "name": "AttachmentBuilder",
+   "ownership": "borrowed",
+   "methods": [
+    {
+     "name": "extent_scale",
+     "lua": "extent_scale",
+     "returns": "Borrowed<AttachmentBuilder>",
+     "params": [
+      {
+       "name": "scale",
+       "type": "double",
+       "lua": "number",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "history",
+     "lua": "history",
+     "returns": "Borrowed<AttachmentBuilder>",
+     "params": [
+      {
+       "name": "on",
+       "type": "bool",
+       "lua": "boolean",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "reserved",
+     "lua": "reserved",
+     "returns": "Borrowed<AttachmentBuilder>",
+     "params": [
+      {
+       "name": "on",
+       "type": "bool",
+       "lua": "boolean",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "storage_image",
+     "lua": "storage_image",
+     "returns": "Borrowed<AttachmentBuilder>",
+     "params": [
+      {
+       "name": "on",
+       "type": "bool",
+       "lua": "boolean",
+       "string": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "GraphPlan",
+   "ownership": "borrowed",
+   "methods": [
+    {
+     "name": "active_feature",
+     "lua": "active_feature",
+     "returns": "bool",
+     "params": [
+      {
+       "name": "feature",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.feature"
+      }
+     ]
+    },
+    {
+     "name": "append",
+     "lua": "append",
+     "returns": "void",
+     "params": [
+      {
+       "name": "attachment",
+       "type": "Borrowed<AttachmentBuilder>",
+       "lua": "AttachmentBuilder",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "append_input",
+     "lua": "append_input",
+     "returns": "void",
+     "params": [
+      {
+       "name": "targetPass",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "attachment",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "usage",
+       "type": "RgUsage",
+       "lua": "RgUsage",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "color_input",
+     "lua": "color_input",
+     "returns": "Result<std::string_view, PlanLookupError>",
+     "params": [
+      {
+       "name": "pass",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
+     "name": "has_pass",
+     "lua": "has_pass",
+     "returns": "bool",
+     "params": [
+      {
+       "name": "pass",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
+     "name": "insert_after",
+     "lua": "insert_after",
+     "returns": "void",
+     "params": [
+      {
+       "name": "pass",
+       "type": "Borrowed<PassBuilder>",
+       "lua": "PassBuilder",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "anchor",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
+     "name": "insert_before",
+     "lua": "insert_before",
+     "returns": "void",
+     "params": [
+      {
+       "name": "pass",
+       "type": "Borrowed<PassBuilder>",
+       "lua": "PassBuilder",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "anchor",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
+     "name": "new_attachment",
+     "lua": "new_attachment",
+     "returns": "Borrowed<AttachmentBuilder>",
+     "params": [
+      {
+       "name": "name",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "kind",
+       "type": "RgAttachmentKind",
+       "lua": "RgAttachmentKind",
+       "string": null
+      },
+      {
+       "name": "format",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.format"
+      }
+     ]
+    },
+    {
+     "name": "new_pass",
+     "lua": "new_pass",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "name",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "kind",
+       "type": "RgPassKind",
+       "lua": "RgPassKind",
+       "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
+     "name": "pass_count",
+     "lua": "pass_count",
+     "returns": "std::int64_t",
+     "params": []
+    },
+    {
+     "name": "patch_depth_store",
+     "lua": "patch_depth_store",
+     "returns": "bool",
+     "params": [
+      {
+       "name": "anchor",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
+     "name": "patch_store_op",
+     "lua": "patch_store_op",
+     "returns": "void",
+     "params": [
+      {
+       "name": "targetPass",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "targetAttachment",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "usage",
+       "type": "RgUsage",
+       "lua": "RgUsage",
+       "string": null
+      },
+      {
+       "name": "store",
+       "type": "RgStoreOp",
+       "lua": "RgStoreOp",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "redirect_input",
+     "lua": "redirect_input",
+     "returns": "void",
+     "params": [
+      {
+       "name": "targetPass",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "from",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "to",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "usage",
+       "type": "RgUsage",
+       "lua": "RgUsage",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "refuse",
+     "lua": "refuse",
+     "returns": "void",
+     "params": [
+      {
+       "name": "code",
+       "type": "RgRefusalCode",
+       "lua": "RgRefusalCode",
+       "string": "freeform"
+      },
+      {
+       "name": "message",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "freeform"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "PassBuilder",
+   "ownership": "borrowed",
+   "methods": [
+    {
+     "name": "draw_source",
+     "lua": "draw_source",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "name",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.draw"
+      }
+     ]
+    },
+    {
+     "name": "entry_state",
+     "lua": "entry_state",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "name",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.state"
+      }
+     ]
+    },
+    {
+     "name": "input",
+     "lua": "input",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "attachment",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "usage",
+       "type": "RgUsage",
+       "lua": "RgUsage",
+       "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
+     "name": "output",
+     "lua": "output",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "attachment",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "usage",
+       "type": "RgUsage",
+       "lua": "RgUsage",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "load",
+       "type": "RgLoadOp",
+       "lua": "RgLoadOp",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "store",
+       "type": "RgStoreOp",
+       "lua": "RgStoreOp",
+       "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
+     "name": "size_from",
+     "lua": "size_from",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "attachment",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
+     "name": "state",
+     "lua": "state",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "name",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.state"
+      }
+     ]
+    },
+    {
+     "name": "viewport",
+     "lua": "viewport",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "x",
+       "type": "std::int64_t",
+       "lua": "number",
+       "string": null
+      },
+      {
+       "name": "y",
+       "type": "std::int64_t",
+       "lua": "number",
+       "string": null
+      },
+      {
+       "name": "w",
+       "type": "std::int64_t",
+       "lua": "number",
+       "string": null
+      },
+      {
+       "name": "h",
+       "type": "std::int64_t",
+       "lua": "number",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "workgroup",
+     "lua": "workgroup",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "x",
+       "type": "std::int64_t",
+       "lua": "number",
+       "string": null
+      },
+      {
+       "name": "y",
+       "type": "std::int64_t",
+       "lua": "number",
+       "string": null
+      },
+      {
+       "name": "z",
+       "type": "std::int64_t",
+       "lua": "number",
+       "string": null
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

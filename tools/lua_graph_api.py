@@ -1,0 +1,668 @@
+#!/usr/bin/env python3
+"""lua_graph_api — Lua 图 plan 对象模型的生成物 + 数据档 lint（stdlib-only）。
+
+三份真相来源，职责不重叠：
+
+  * **API 面**：`tools/lua_graph_plan_api.hpp`（类/方法/参数名/字符串分类）。
+  * **图词表**：`rgl/scene/render_graph_contracts.cppm` 的 `k*Name` 常量、
+    `rgl/base/pass_vocabulary.cppm` 的 `kAllPassStates` / `kComputePassStates`、
+    `rgl/scene/render_graph_formats.cppm` 的格式表。
+  * **绑定语义**：lua_cpp 的 `apigen.py`（所有权注解、字符串政策、逐字节生成）。
+
+生成物（全部进仓库；`--check` 重新生成并逐字节比对）：
+
+  * `rgl/scene/lua_graph_vocabulary.gen.cppm`：`rg.name` 的 C++ 常量来源
+    （只列常量名，键 = 值本身，不抄第二份字面量；格式表没有具名常量 ⟹ 字面量是
+    派生的，由逐字节 check 守住）。
+  * `rgl/scene/lua_graph_plan_bindings.gen.cppm`：Borrowable/Method 注册（apigen）。
+  * `tools/lua/lua_graph_plan_api.lua`：`---@meta` stub（apigen）。
+  * `tools/lua/lua_graph_plan_api.meta.json`：数据档 lint 的机器元数据（apigen）。
+
+另有两道判据：
+
+  * **标识符注解必须指到真东西**：API 头里每个 `@ffi string:identifier X`
+    要么是 `rg.name/state/format` 表，要么是 C++ 里真实存在的 `k*` 常量。
+  * **数据档不许手打裸字面量**：`rgl/data/*.lua` 里 builder 调用的字符串实参
+    必须命中生成常量表；给枚举参数传字符串 = error。
+
+用法：
+
+    python3 tools/lua_graph_api.py             # 重新生成全部
+    python3 tools/lua_graph_api.py --check     # 逐字节 + 注解 + 数据档 lint（进 gates）
+    python3 tools/lua_graph_api.py --negctl    # 本脚本自己的负对照
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BUILD = ROOT / "build"
+
+CONTRACTS = "rgl/scene/render_graph_contracts.cppm"
+STATES = "rgl/base/pass_vocabulary.cppm"
+FORMATS = "rgl/scene/render_graph_formats.cppm"
+API_HEADER = "tools/lua_graph_plan_api.hpp"
+APIGEN = "third_party/lua_cpp/tools/ffi/apigen.py"
+GEN_VOCAB = "rgl/scene/lua_graph_vocabulary.gen.cppm"
+GEN_BINDINGS = "rgl/scene/lua_graph_plan_bindings.gen.cppm"
+GEN_STUB = "tools/lua/lua_graph_plan_api.lua"
+GEN_META = "tools/lua/lua_graph_plan_api.meta.json"
+DATA_DIR = "rgl/data"
+
+VOCAB_MODULE = "lua_graph_vocabulary"
+BINDINGS_MODULE = "lua_graph_plan_bindings"
+BINDINGS_FUNCTION = "registerGraphPlanBindings"
+BINDINGS_IMPORT = "lua_graph_plan_builder"
+
+
+class ApiError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- C++ 来源解析
+_CONST_RE = re.compile(
+    r'export\s+inline\s+constexpr\s+std::string_view\s+(k\w+)\s*=\s*"([^"]*)"\s*;')
+_FORMAT_PAIR_RE = re.compile(r'std::pair\{"([^"]+)",\s*vk::Format')
+_ALL_STATE_RE = re.compile(r'\{\s*"([^"]+)",\s*RgStateScope::')
+_COMPUTE_BLOCK_RE = re.compile(r"kComputePassStates\{\{(.*?)\}\};", re.S)
+_IMPL_ID_RE = re.compile(r'RgImplementationDesc\{\.id = "([^"]+)"')
+_DRAW_BLOCK_RE = re.compile(r"kAllDrawSources\{\{(.*?)\}\};", re.S)
+_DRAW_ENTRY_RE = re.compile(r'\{\s*"([^"]+)",\s*RgDrawSourceMatch::')
+_QUOTED_RE = re.compile(r'"([^"]+)"')
+CATALOG = "rgl/scene/render_graph_features_catalog.cppm"
+
+
+def _read(rel):
+    return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def _dedupe(items):
+    seen, out = set(), []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def parse_vocabulary():
+    """C++ 单一来源 → 词表与常量表。解析不到锚点 = 抛（空语料与没写检查一样）。"""
+    contracts = _read(CONTRACTS)
+    consts = {m.group(1): m.group(2) for m in _CONST_RE.finditer(contracts)}
+    if not consts:
+        raise ApiError(f"{CONTRACTS}: 一条 `inline constexpr std::string_view k*` 都没解析到")
+
+    states_src = _read(STATES)
+    state_consts = {m.group(1): m.group(2) for m in _CONST_RE.finditer(states_src)}
+    all_states = [m.group(1) for m in _ALL_STATE_RE.finditer(states_src)]
+    block = _COMPUTE_BLOCK_RE.search(states_src)
+    if not all_states or block is None:
+        raise ApiError(f"{STATES}: 解析不到 kAllPassStates / kComputePassStates")
+    compute_states = _QUOTED_RE.findall(block.group(1))
+    state_values = _dedupe(all_states + compute_states)
+
+    formats_src = _read(FORMATS)
+    format_values = _dedupe(_FORMAT_PAIR_RE.findall(formats_src) + ["inherit"])
+
+    # 特性 id：只认 RgImplementationDesc 的 `.id`（RgImplementationSlot / 特性描述里也有
+    # `.id`，按 `RgImplementationDesc{` 前缀排除）。draw source：kAllDrawSources 表项。
+    catalog_src = _read(CATALOG)
+    feature_values = _dedupe(_IMPL_ID_RE.findall(catalog_src))
+    draw_block = _DRAW_BLOCK_RE.search(states_src)
+    if draw_block is None:
+        raise ApiError(f"{STATES}: 解析不到 kAllDrawSources")
+    draw_values = _dedupe(_DRAW_ENTRY_RE.findall(draw_block.group(1)))
+
+    name_consts = {k: v for k, v in consts.items() if k.endswith("Name")}
+    if not name_consts:
+        raise ApiError(f"{CONTRACTS}: 没有 k*Name 常量")
+    # rg.name = 图里能出现的名字：附件名（k*Name）+ pass 名（与 state 名同源）。
+    name_values = _dedupe([v for v in name_consts.values()] + state_values)
+
+    # 锚点：解析器必须真的看见了生产文件里的东西（换写法会让正则静默变空）。
+    for anchor in ("scene_hdr", "depth", "water_out"):
+        if anchor not in name_values:
+            raise ApiError(f"{CONTRACTS}: 锚点 {anchor!r} 不在名字词表里（解析器失效？）")
+    for anchor in ("tonemap", "water"):
+        if anchor not in state_values:
+            raise ApiError(f"{STATES}: 锚点 {anchor!r} 不在状态词表里（解析器失效？）")
+    if "rgba16_sfloat" not in format_values:
+        raise ApiError(f"{FORMATS}: 锚点 'rgba16_sfloat' 不在格式词表里（解析器失效？）")
+    for anchor in ("aa.taa", "ssr", "ao_apply"):
+        if anchor not in feature_values:
+            raise ApiError(f"{CATALOG}: 锚点 {anchor!r} 不在实现 id 里（解析器失效？）")
+    for anchor in ("opaque", "transparent"):
+        if anchor not in draw_values:
+            raise ApiError(f"{STATES}: 锚点 {anchor!r} 不在 draw source 词表里（解析器失效？）")
+
+    return {
+        "consts": consts,
+        "state_consts": state_consts,
+        "name_consts": name_consts,
+        "name_values": name_values,
+        "state_values": state_values,
+        "format_values": format_values,
+        "feature_values": feature_values,
+        "draw_values": draw_values,
+    }
+
+
+# ---------------------------------------------------------------- 生成物：词表模块
+def gen_vocabulary(vocab):
+    lines = [
+        "// 由 tools/lua_graph_api.py 从 C++ 单一来源生成；**不要手改**。",
+        f"// 来源：{CONTRACTS}（k*Name）、{STATES}（kAllPassStates / kComputePassStates /",
+        f"//       kAllDrawSources）、{FORMATS}（格式表）、{CATALOG}（实现 id）",
+        "// 重新生成：python3 tools/lua_graph_api.py",
+        "//",
+        "// 表项只写**常量名**（有常量时）：键 = 值本身，prelude 在运行期取值，不抄第二份",
+        "// 字面量。格式/特性/draw source 词表没有具名常量 ⟹ 这里的字面量是派生的，",
+        "// 由 `just lua-graph-api-check` 逐字节守住。",
+        f"export module {VOCAB_MODULE};",
+        "",
+        "import rlstd;",
+        "import render_graph;",
+        "",
+        "namespace RGL {",
+        "",
+        "/** 图里的附件名（`k*Name` 常量；pass 名与 state 同源，prelude 再并进 state）。 */",
+        "export inline constexpr std::string_view kRgNameVocabulary[] = {",
+    ]
+    for name in vocab["name_consts"]:
+        lines.append(f"\t{name},")
+    lines += [
+        "};",
+        "",
+        "/** 附件格式词表（`rgFormatTable` + `rgDepthFormatTable` + inherit 的派生副本）。 */",
+        "export inline constexpr std::string_view kRgFormatVocabulary[] = {",
+    ]
+    for value in vocab["format_values"]:
+        lines.append(f'\t"{value}",')
+    lines += [
+        "};",
+        "",
+        "/** 特性 id 词表（`RgImplementationDesc::id` 的派生副本；键在 prelude 里把 `.` 换成 `_`）。 */",
+        "export inline constexpr std::string_view kRgFeatureVocabulary[] = {",
+    ]
+    for value in vocab["feature_values"]:
+        lines.append(f'\t"{value}",')
+    lines += [
+        "};",
+        "",
+        "/** FrameDrawList 段名词表（`kAllDrawSources` 的派生副本）。 */",
+        "export inline constexpr std::string_view kRgDrawVocabulary[] = {",
+    ]
+    for value in vocab["draw_values"]:
+        lines.append(f'\t"{value}",')
+    lines += ["};", "", "}  // namespace RGL", ""]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- sig_dump / apigen
+def ensure_sig_dump():
+    exe = BUILD / "third_party" / "lua_cpp" / "sig_dump"
+    if not exe.is_file():
+        subprocess.run(["cmake", "--build", str(BUILD), "--target", "sig_dump",
+                        "--parallel", str(os.cpu_count() or 4)], check=True)
+    if not exe.is_file():
+        raise ApiError(f"找不到 {exe}（libclang 缺失？configure 不会失败，但这里必须响）")
+    out = BUILD / "sig_dump"
+    out.write_bytes(exe.read_bytes())
+    return out
+
+
+def dump_sig(header=API_HEADER):
+    ensure_sig_dump()
+    r = subprocess.run([str(BUILD / "sig_dump"), str(ROOT / header)],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise ApiError(f"sig_dump {header} 失败：\n{r.stdout}{r.stderr}")
+    return json.loads(r.stdout)
+
+
+def run_apigen(mode, extra):
+    env = dict(os.environ, LUACPP_BUILD=str(BUILD))
+    cmd = [sys.executable, str(ROOT / APIGEN), mode,
+           "--header", str(ROOT / API_HEADER), *extra]
+    r = subprocess.run(cmd, cwd=str(ROOT), env=env)
+    if r.returncode != 0:
+        raise ApiError(f"apigen {mode} 失败（rc={r.returncode}）")
+
+
+# ---------------------------------------------------------------- 标识符注解判据
+_ANN_RE = re.compile(r"@ffi string:(\S+)(?:\s+(.*))?")
+_STRING_CATEGORIES = ("freeform", "path", "external-id", "identifier")
+_KNOWN_TABLES = ("name", "state", "format", "feature", "draw")
+
+
+def _iter_annotations(sig):
+    """遍历 AST 里真实声明上的注解 → (where, line, target, category, detail)。"""
+    for fn in sig.get("functions", []):
+        if fn.get("skip"):
+            continue
+        for m in _ANN_RE.finditer(fn.get("comment", "") or ""):
+            head, detail = m.group(1), (m.group(2) or "").strip()
+            target, _, cat = head.rpartition(":")
+            yield f"function {fn['name']}", fn.get("line", 0), target or "*", cat, detail
+    for cls in sig.get("classes", []):
+        for meth in cls.get("methods", []):
+            if meth.get("skip"):
+                continue
+            for m in _ANN_RE.finditer(meth.get("comment", "") or ""):
+                head, detail = m.group(1), (m.group(2) or "").strip()
+                target, _, cat = head.rpartition(":")
+                yield (f"{cls['name']}:{meth.get('lua') or meth['name']}",
+                       meth.get("line", 0), target or "*", cat, detail)
+
+
+def check_identifier_annotations(sig, vocab):
+    """每个 string 注解的类别/细节必须成立；identifier 必须指到真常量或真表。"""
+    errors = []
+    for where, line, target, cat, detail in _iter_annotations(sig):
+        pos = f"{API_HEADER}:{line}"
+        if cat not in _STRING_CATEGORIES:
+            errors.append(f"{pos}: {where} '{target}': 未知字符串类别 string:{cat}")
+            continue
+        if cat in ("external-id", "identifier") and not detail:
+            errors.append(f"{pos}: {where} '{target}': string:{cat} 必须点名细节")
+            continue
+        if cat != "identifier":
+            continue
+        if detail.startswith("rg."):
+            if detail[3:] not in _KNOWN_TABLES:
+                errors.append(
+                    f"{pos}: {where} '{target}': {detail} 不是生成的词表"
+                    f"（允许：{', '.join('rg.' + t for t in _KNOWN_TABLES)}）")
+        elif detail not in vocab["consts"] and detail not in vocab["state_consts"]:
+            errors.append(
+                f"{pos}: {where} '{target}': string:identifier 指向的 C++ 常量 "
+                f"{detail} 不存在（{CONTRACTS} / {STATES} 里都没有）")
+    return errors
+
+
+# ---------------------------------------------------------------- 数据档 lint
+def parse_meta(meta):
+    """apigen 的 meta JSON → Lua 方法名 → 参数表（同名方法参数不同 = 歧义，判红）。"""
+    methods = {}
+    ambiguous = set()
+    for cls in meta.get("classes", []):
+        for meth in cls.get("methods", []):
+            key = meth["lua"]
+            if key in methods and methods[key] != meth["params"]:
+                ambiguous.add(key)
+            else:
+                methods[key] = meth["params"]
+    for key in ambiguous:
+        methods.pop(key, None)
+    return methods, ambiguous
+
+
+def _skip_string(src, i):
+    quote = src[i]
+    i += 1
+    while i < len(src):
+        if src[i] == "\\":
+            i += 2
+            continue
+        if src[i] == quote:
+            return i + 1
+        i += 1
+    return i
+
+
+def _skip_long_bracket(src, i):
+    m = re.match(r"\[(=*)\[", src[i:])
+    if not m:
+        return None
+    close = "]" + m.group(1) + "]"
+    j = src.find(close, i + m.end())
+    return len(src) if j < 0 else j + len(close)
+
+
+def scan_calls(src):
+    """产出 `:method(...)` 调用 (方法名, 实参文本, 行号)；跳过注释与字符串。"""
+    i, n, line = 0, len(src), 1
+    while i < n:
+        ch = src[i]
+        if ch == "\n":
+            line += 1
+            i += 1
+            continue
+        if src.startswith("--", i):
+            end = _skip_long_bracket(src, i + 2)
+            if end is None:
+                j = src.find("\n", i)
+                end = n if j < 0 else j
+            line += src.count("\n", i, end)
+            i = end
+            continue
+        if ch in "\"'":
+            i = _skip_string(src, i)
+            continue
+        if ch == "[":
+            end = _skip_long_bracket(src, i)
+            if end is not None:
+                line += src.count("\n", i, end)
+                i = end
+                continue
+        m = re.match(r":([A-Za-z_]\w*)\s*\(", src[i:])
+        if m:
+            open_at = i + m.end() - 1
+            args_text, end = _read_balanced(src, open_at)
+            yield m.group(1), args_text, line
+            line += src.count("\n", i, end)
+            i = end
+            continue
+        i += 1
+
+
+def _read_balanced(src, open_at):
+    depth, i = 0, open_at
+    while i < len(src):
+        ch = src[i]
+        if ch in "\"'":
+            i = _skip_string(src, i)
+            continue
+        if src.startswith("--", i):
+            j = src.find("\n", i)
+            i = len(src) if j < 0 else j
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return src[open_at + 1:i], i + 1
+        i += 1
+    return src[open_at + 1:], len(src)
+
+
+def split_args(text):
+    out, depth, start, i = [], 0, 0, 0
+    while i < len(text):
+        ch = text[i]
+        if ch in "\"'":
+            i = _skip_string(text, i)
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            out.append(text[start:i])
+            start = i + 1
+        i += 1
+    tail = text[start:]
+    if tail.strip() or out:
+        out.append(tail)
+    return out
+
+
+_LITERAL_RE = re.compile(r'^"((?:[^"\\]|\\.)*)"$|^\'((?:[^\'\\]|\\.)*)\'$')
+
+
+def literal_value(arg):
+    """纯字符串字面量 → 值；拼接/变量/常量访问 → None（不猜）。"""
+    m = _LITERAL_RE.match(arg.strip())
+    if not m:
+        return None
+    raw = m.group(1) if m.group(1) is not None else m.group(2)
+    return raw.replace('\\"', '"').replace("\\'", "'").replace("\\n", "\n") \
+        .replace("\\\\", "\\")
+
+
+def _allowed_set(detail, vocab):
+    if detail == "rg.name":
+        return set(vocab["name_values"])
+    if detail == "rg.state":
+        return set(vocab["state_values"])
+    if detail == "rg.format":
+        return set(vocab["format_values"])
+    if detail == "rg.feature":
+        return set(vocab["feature_values"])
+    if detail == "rg.draw":
+        return set(vocab["draw_values"])
+    if detail in vocab["consts"]:
+        return {vocab["consts"][detail]}
+    if detail in vocab["state_consts"]:
+        return {vocab["state_consts"][detail]}
+    return None
+
+
+def lint_source(methods, src, vocab, label="<lua>"):
+    """一份 Lua 源里的 builder 调用对账 → (errors, readings)。"""
+    errors, readings = [], []
+    for name, args_text, line in scan_calls(src):
+        if name not in methods:
+            continue
+        params = methods[name]
+        for idx, arg in enumerate(split_args(args_text)):
+            lit = literal_value(arg)
+            if lit is None or idx >= len(params):
+                continue
+            p = params[idx]
+            pos = f"{label}:{line}"
+            if p["lua"] != "string":
+                errors.append(
+                    f"{pos}: {name} 的第 {idx} 个参数 '{p['name']}' 是 {p['lua']}"
+                    f"（枚举/标量），却传了字符串 {lit!r}——用 rg.* 常量或类型化值")
+                continue
+            cat = p.get("string") or ""
+            cat_name, _, detail = cat.partition(":")
+            if not cat_name:
+                errors.append(
+                    f"{pos}: {name} 的参数 '{p['name']}' 是裸字符串 {lit!r}"
+                    "（API 头没给 string 分类）")
+            elif cat_name in ("freeform", "path", "external-id"):
+                readings.append(f"{pos}: {name} '{p['name']}' = string:{cat_name} {lit!r}")
+            elif cat_name == "identifier":
+                allowed = _allowed_set(detail, vocab)
+                if allowed is None:
+                    errors.append(f"{pos}: {name} 的参数 '{p['name']}' 引用了未知常量表 {detail}")
+                elif lit not in allowed:
+                    errors.append(
+                        f"{pos}: 标识符 {lit!r} 不在生成常量表 {detail} 里"
+                        "（Lua 脚本用 rg.* 常量，不手打裸字面量）")
+                else:
+                    readings.append(f"{pos}: {name} '{p['name']}' = {detail}.{lit}")
+            else:
+                errors.append(f"{pos}: {name} 的参数 '{p['name']}': 未知分类 {cat}")
+    return errors, readings
+
+
+def lint_data_files(meta_text, vocab):
+    methods, ambiguous = parse_meta(json.loads(meta_text))
+    errors, readings = [], []
+    for path in sorted((ROOT / DATA_DIR).glob("*.lua")):
+        rel = str(path.relative_to(ROOT))
+        src = path.read_text(encoding="utf-8")
+        for name, _, line in scan_calls(src):
+            if name in ambiguous:
+                errors.append(f"{rel}:{line}: 方法 {name} 在多个类上同名且参数不同，lint 无法判定")
+        e, r = lint_source(methods, src, vocab, label=rel)
+        errors += e
+        readings += r
+    return errors, readings
+
+
+# ---------------------------------------------------------------- check
+def _diff(expected, actual, what):
+    exp, act = expected.splitlines(), actual.splitlines()
+    for i in range(max(len(exp), len(act))):
+        e = exp[i] if i < len(exp) else "<缺行>"
+        a = act[i] if i < len(act) else "<多行>"
+        if e != a:
+            return (f"{what} 第 {i + 1} 行不一致：\n  仓库里：{e!r}\n  重新生成：{a!r}")
+    return f"{what} 长度不一致"
+
+
+def _compare(path, expected, failures, what):
+    try:
+        old = (ROOT / path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        old = None
+    if old != expected:
+        failures.append(_diff(old or "", expected, f"{what}（{path}）"))
+
+
+def check():
+    vocab = parse_vocabulary()
+    sig = dump_sig()
+    failures = []
+
+    _compare(GEN_VOCAB, gen_vocabulary(vocab), failures, "词表模块")
+
+    # apigen 重新生成三份绑定产物并与仓库里的比。
+    tmp = BUILD / "lua_graph_api_check"
+    tmp.mkdir(parents=True, exist_ok=True)
+    run_apigen("bind", [
+        "--module", BINDINGS_MODULE, "--function", BINDINGS_FUNCTION,
+        "--imports", BINDINGS_IMPORT, "--namespace", "RGL",
+        "--cpp-out", str(tmp / "bindings.gen.cppm"),
+        "--stub-out", str(tmp / "api.lua"),
+        "--meta-out", str(tmp / "api.meta.json"),
+        "--strict-strings"])
+    for path, name in ((GEN_BINDINGS, "bindings.gen.cppm"),
+                       (GEN_STUB, "api.lua"), (GEN_META, "api.meta.json")):
+        _compare(path, (tmp / name).read_text(encoding="utf-8"), failures, "绑定生成物")
+
+    errors = check_identifier_annotations(sig, vocab)
+    meta_text = (ROOT / GEN_META).read_text(encoding="utf-8")
+    lint_errors, readings = lint_data_files(meta_text, vocab)
+
+    for r in readings:
+        print(f"[data-lint] {r}")
+    for e in errors + lint_errors:
+        print(f"[data-lint] ✗ {e}")
+        failures.append(e)
+
+    for f in failures:
+        print("  ✗ " + f)
+    if failures:
+        return 1
+    print(f"  ✓ 词表/绑定/stub/元数据逐字节一致；注解与 {DATA_DIR}/*.lua 全绿"
+          f"（{len(readings)} 条读数）")
+    return 0
+
+
+# ---------------------------------------------------------------- 负对照
+def negctl():
+    fails = []
+
+    def cell(tag, ok):
+        print(f"  {'✓' if ok else '✗'} {tag}")
+        if not ok:
+            fails.append(tag)
+
+    vocab = parse_vocabulary()
+
+    def sig_with(comment):
+        return {"classes": [{
+            "name": "G", "ownership": "borrowed", "line": 1,
+            "comment": "/// @ffi ownership borrowed",
+            "methods": [{"name": "m", "lua": "m", "returns": "void", "line": 2,
+                         "comment": comment,
+                         "params": [{"name": "s", "type": "std::string_view",
+                                     "line": 2}]}]}]}
+
+    # N1 标识符注解指向不存在的常量 ⇒ 必须报
+    cell("N1 identifier 指向不存在的常量",
+         bool(check_identifier_annotations(
+             sig_with("/// @ffi string:identifier kNoSuchConstant"), vocab)))
+    # N2 rg.<未知表> ⇒ 必须报
+    cell("N2 identifier 指向未知 rg 表",
+         bool(check_identifier_annotations(
+             sig_with("/// @ffi string:identifier rg.nope"), vocab)))
+    # N3 合法注解 ⇒ 不报
+    cell("N3 合法 identifier 注解",
+         not check_identifier_annotations(
+             sig_with("/// @ffi string:identifier rg.name"), vocab))
+
+    def methods(params):
+        return {"new_pass": params, "refuse": [
+            {"name": "code", "type": "RgRefusalCode", "lua": "RgRefusalCode",
+             "string": None},
+            {"name": "message", "type": "std::string_view", "lua": "string",
+             "string": "freeform"}]}
+
+    name_param = [{"name": "name", "type": "std::string_view", "lua": "string",
+                   "string": "identifier:rg.name"},
+                  {"name": "kind", "type": "RgPassKind", "lua": "RgPassKind",
+                   "string": None}]
+    # N4 枚举参数写裸字符串 ⇒ 必须报（"compute" 不是 RgPassKind）
+    errs, _ = lint_source(methods(name_param),
+                          'g:new_pass("water", "compute")\n', vocab)
+    cell("N4 枚举参数写裸字符串", bool(errs))
+    # N5 标识符字面量不在生成常量表 ⇒ 必须报
+    errs, _ = lint_source(methods(name_param),
+                          'g:new_pass("watre", rg.pass.compute)\n', vocab)
+    cell("N5 标识符不在常量表", bool(errs))
+    # N6 合法标识符 ⇒ 不报
+    errs, _ = lint_source(methods(name_param),
+                          'g:new_pass(rg.name.water, rg.pass.compute)\n', vocab)
+    cell("N6 合法标识符", not errs)
+    # N7 合法 freeform（日志消息）⇒ 不报 error，只留读数
+    errs, readings = lint_source(methods(name_param),
+                                 'g:refuse(rg.refusal.invalidEdit, "boom")\n', vocab)
+    cell("N7 合法 freeform 只留读数", not errs and len(readings) == 1)
+
+    # N8 特性 id 不在 kRgFeatureVocabulary ⇒ 必须报
+    feature_param = [{"name": "feature", "type": "std::string_view", "lua": "string",
+                      "string": "identifier:rg.feature"}]
+    errs, _ = lint_source({"active_feature": feature_param},
+                          'g:active_feature("nope")\n', vocab)
+    cell("N8 特性 id 不在常量表", bool(errs))
+    # N9 draw source 写裸字符串且不在词表 ⇒ 必须报
+    draw_param = [{"name": "name", "type": "std::string_view", "lua": "string",
+                   "string": "identifier:rg.draw"}]
+    errs, _ = lint_source({"draw_source": draw_param},
+                          'p:draw_source("nope")\n', vocab)
+    cell("N9 draw source 不在常量表", bool(errs))
+    # N10 词表内容一变，生成物就变 ⇒ 逐字节 check 会红（不重生成 = 漂移）
+    drift = dict(vocab)
+    drift["feature_values"] = vocab["feature_values"] + ["zz.new"]
+    cell("N10 词表漂移 = 生成物漂移", gen_vocabulary(drift) != gen_vocabulary(vocab))
+
+    if fails:
+        print(f"== lua_graph_api 负对照：{len(fails)} 格不符 ==")
+        return 1
+    print("== lua_graph_api 负对照：10/10 判定正确 ==")
+    return 0
+
+
+# ---------------------------------------------------------------- main
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true",
+                        help="重新生成并逐字节比对 + 注解/数据档判据")
+    parser.add_argument("--negctl", action="store_true", help="本脚本自己的负对照")
+    args = parser.parse_args(argv)
+
+    try:
+        if args.negctl:
+            return negctl()
+        if args.check:
+            return check()
+        vocab = parse_vocabulary()
+        (ROOT / GEN_VOCAB).write_text(gen_vocabulary(vocab), encoding="utf-8")
+        print(f"lua-graph-api: 写入 {GEN_VOCAB}")
+        run_apigen("bind", [
+            "--module", BINDINGS_MODULE, "--function", BINDINGS_FUNCTION,
+            "--imports", BINDINGS_IMPORT, "--namespace", "RGL",
+            "--cpp-out", str(ROOT / GEN_BINDINGS),
+            "--stub-out", str(ROOT / GEN_STUB),
+            "--meta-out", str(ROOT / GEN_META),
+            "--strict-strings"])
+        return 0
+    except ApiError as e:
+        print(f"lua-graph-api: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

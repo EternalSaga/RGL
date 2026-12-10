@@ -1,0 +1,154 @@
+-- 由 tools/ffi/apigen.py 生成；**不要手改**。
+-- 来源：../../tools/lua_graph_plan_api.hpp
+-- 重新生成：python3 tools/ffi/apigen.py bind --header ../../tools/lua_graph_plan_api.hpp --stub-out <file>
+-- 这是 `---@meta` stub（编辑器补全 / 人读；引擎不加载它）。
+
+---@meta
+
+---@class AttachmentBuilder
+--- 跟随窗口的缩放档（0 = 关闭；仅 offscreen）。
+---@param scale number
+---@return AttachmentBuilder
+function AttachmentBuilder:extent_scale(scale) end
+
+--- 跨帧历史附件（TAA 类）。
+---@param on boolean
+---@return AttachmentBuilder
+function AttachmentBuilder:history(on) end
+
+--- 预规划占位附件（reserved）。
+---@param on boolean
+---@return AttachmentBuilder
+function AttachmentBuilder:reserved(on) end
+
+--- storageImage=true（compute 输出必须置真；仅 offscreen）。
+---@param on boolean
+---@return AttachmentBuilder
+function AttachmentBuilder:storage_image(on) end
+
+---@class GraphPlan
+--- activeFeatures 里有没有该 id（v0 互斥门在 Lua 侧判；id 词表 = 特性目录）。
+---@param feature string
+---@return boolean
+function GraphPlan:active_feature(feature) end
+
+--- 把附件追加到图末（消费 builder）。
+---@param attachment AttachmentBuilder
+function GraphPlan:append(attachment) end
+
+--- 给 targetPass 追加一条输入边。
+---@param targetPass string
+---@param attachment string
+---@param usage RgUsage
+function GraphPlan:append_input(targetPass, attachment, usage) end
+
+--- 某 pass 的场景色输入；找不到 = `(nil, notFound)`。
+---@param pass string
+---@return string|nil value, PlanLookupError|nil err
+function GraphPlan:color_input(pass) end
+
+--- 图里有没有该 pass（base 已有或本 plan 将插）。
+---@param pass string
+---@return boolean
+function GraphPlan:has_pass(pass) end
+
+--- 在 anchor 后插入 pass（消费 builder）。
+---@param pass PassBuilder
+---@param anchor string
+function GraphPlan:insert_after(pass, anchor) end
+
+--- 在 anchor 前插入 pass（消费 builder）。
+---@param pass PassBuilder
+---@param anchor string
+function GraphPlan:insert_before(pass, anchor) end
+
+--- 新建一条附件 builder（未落地；`append` 才落地）。
+---@param name string
+---@param kind RgAttachmentKind
+---@param format string
+---@return AttachmentBuilder
+function GraphPlan:new_attachment(name, kind, format) end
+
+--- 新建一条 pass builder（未落地；`insert_before/after` 才落地）。
+---@param name string
+---@param kind RgPassKind
+---@return PassBuilder
+function GraphPlan:new_pass(name, kind) end
+
+--- base pass 数 + 本 plan 将插的 pass 数。
+---@return number
+function GraphPlan:pass_count() end
+
+--- 把 anchor 之前最近一个 depthWrite 的 storeOp 补成 store；返回 false = 没找到。
+---@param anchor string
+---@return boolean
+function GraphPlan:patch_depth_store(anchor) end
+
+--- 改别的 pass 的 storeOp（直接 op；applyFeaturePlan 裁决目标是否存在）。
+---@param targetPass string
+---@param targetAttachment string
+---@param usage RgUsage
+---@param store RgStoreOp
+function GraphPlan:patch_store_op(targetPass, targetAttachment, usage, store) end
+
+--- 把 targetPass 的一条输入从 from 改到 to。
+---@param targetPass string
+---@param from string
+---@param to string
+---@param usage RgUsage
+function GraphPlan:redirect_input(targetPass, from, to, usage) end
+
+--- 显式拒绝（覆盖此前自动拒绝）。
+---@param code RgRefusalCode
+---@param message string
+function GraphPlan:refuse(code, message) end
+
+---@class PassBuilder
+--- 设 FrameDrawList 段名（drawMesh 必填）。
+---@param name string
+---@return PassBuilder
+function PassBuilder:draw_source(name) end
+
+--- 设条目变体名（空 = 用 state）。
+---@param name string
+---@return PassBuilder
+function PassBuilder:entry_state(name) end
+
+--- 追加一条读边。
+---@param attachment string
+---@param usage RgUsage
+---@return PassBuilder
+function PassBuilder:input(attachment, usage) end
+
+--- 追加一条写边（load/store 是类型化枚举）。
+---@param attachment string
+---@param usage RgUsage
+---@param load RgLoadOp
+---@param store RgStoreOp
+---@return PassBuilder
+function PassBuilder:output(attachment, usage, load, store) end
+
+--- compute dispatch 尺寸来源（必须命中本 pass 的 storageImageWrite 输出）。
+---@param attachment string
+---@return PassBuilder
+function PassBuilder:size_from(attachment) end
+
+--- 设 RenderState 名。
+---@param name string
+---@return PassBuilder
+function PassBuilder:state(name) end
+
+--- 设 pass 的 viewport/renderArea 子矩形（{0,0,0,0} = 跟随渲染区域）。
+---@param x number
+---@param y number
+---@param w number
+---@param h number
+---@return PassBuilder
+function PassBuilder:viewport(x, y, w, h) end
+
+--- compute 工作组尺寸（三轴 ≥1）。
+---@param x number
+---@param y number
+---@param z number
+---@return PassBuilder
+function PassBuilder:workgroup(x, y, z) end

@@ -59,7 +59,8 @@ def run_apigen(header: str, stub: str, producer: str, out: str) -> int:
     env = dict(os.environ, LUACPP_BUILD=str(BUILD))
     return subprocess.run(
         [sys.executable, APIGEN, "stub",
-         "--header", header, "--stub", stub, "--producer", producer, "--out", out],
+         "--header", header, "--stub", stub, "--producer", producer, "--out", out,
+         "--strict-strings"],
         cwd=str(ROOT), env=env,
     ).returncode
 

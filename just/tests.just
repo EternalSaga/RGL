@@ -28,3 +28,11 @@ lua-stub:
 # 重新生成并逐字节比对 Lua stub（进 tools-check = 进 gates）
 lua-stub-check:
     @python "{{ WORKSPACE }}/tools/lua_stub.py" --check
+
+# 重新生成 Lua 图 plan 的绑定/词表/stub（改了 tools/lua_graph_plan_api.hpp 或图词表之后）
+lua-graph-api:
+    @python "{{ WORKSPACE }}/tools/lua_graph_api.py"
+
+# 重新生成并逐字节比对 + 注解/数据档 lint（进 tools-check = 进 gates）
+lua-graph-api-check:
+    @python "{{ WORKSPACE }}/tools/lua_graph_api.py" --check

@@ -95,6 +95,7 @@ void physics_push(ScriptContext& ctx);
 void physics_reset(ScriptContext& ctx);
 
 /// 把脚本日志接进引擎日志（脚本层不碰 stdio）。**无 context**（纯函数）。
+/// @ffi string:freeform 日志消息是人类可读文本，没有机器语义。
 /// @return 无
 void log(const char* msg);
 
