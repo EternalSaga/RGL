@@ -194,10 +194,20 @@ typed setter，不按字符串名字查字段。
 | S0 | 读 `lua_cpp` 的 `apigen`/`sig_dump`/FFI 手册，确认限制 | ✅ 调研完成 |
 | S1 | 手写窄 ABI + builder，让 Lua 构造一个 2-pass 图；C++ 编译 | ✅ 2026-12-09：`lua_graph_plan` + `test_lua_graph_plan`（6 用例 / 181 断言）；与 C++ plan 的摘要逐位相同 |
 | S2 | `apigen` 从窄头生成绑定/stub；与 S1 手写版对拍 | ✅ 2026-12-10：绑定全生成，`just lua-graph-api-check` 逐字节 |
-| S3 | 用 Lua builder 复现内建 deferred 图 | 未做 |
+| S3 | 用 Lua builder 复现内建 deferred 图 | ✅ 2026-12-12：9 附件 + 5 pass 摘要逐位相同；补 `append_pass`；查询改为 apply 工作副本 |
 | S4 | 把一条简单特性（velocity 或 ao_apply）的 plan 写成 Lua | 未做 |
 | S5 | ReSTIR/DI ops 化后，Lua plan 重写其中一条链 | 前置已完成，可开工，未做 |
 | W2b | 水面生产 plan 切 Lua | ✅ 2026-12-10：`water_plan.lua` 生产，C++ `planWater` 仅 oracle |
+
+S3 的额外产出（2026-12-12）：
+
+- `append_pass` 是第一条缺口：ops 词汇里本来就有 `appendPass`，Lua 入口没有。
+- 查询此前在 builder 里自己模拟插入顺序与改道重放（第二套 apply 语义）；现在统一成
+  「把当前 ops 交给 `applyFeaturePlan` 算一份工作副本再查」，计划求值只在安全点，代价可忽略。
+- 读边 `load/store` 由 builder 显式写 `load/store`：编译器不消费这两格，但图摘要含它们。
+- 独立发现（第三方，不是图 API）：lua_cpp db96de4 的表构造器有 off-by-one，
+  `local t = { "a", "b", "c" }` 实测 `t[1] == "b"`。数组构造器在脚本里会读错元素，
+  S3 脚本因此改成逐条显式调用；待上游修或换子模块版本。
 
 读数口径：Lua 装载时间、单次 FFI 调用耗时（lua_cpp 手册实测 lua→cpp ≈ 92 ns/次，会漂
 ±20%，不进判据）、生成代码行数、编译时间、错误消息可读性、`just lua-stub-check` 是否稳定。
@@ -228,6 +238,9 @@ typed setter，不按字符串名字查字段。
 2. Q4 Lua plan 的源位置/错误行号怎么进 `RgRefusal`？现状 = 宿主函数抛错不带位置，
    需 `xpcall` + traceback 事后取，仍是缺口。
 3. Q5 热重载：图编辑在安全点重编译，资源槽/历史怎么办？先不做，留空位。
+4. Q7 shader 条目选择：pass 的 shader 身份 = `state` + `entryState`（条目名），不是 SPV 路径。
+   `entryState` 的变体名（`tonemap_ssr` / `taa_ssr` / `contact_shadow_rt` …）不在 `rg.state`
+   词表里，Lua 现在选不到。合法补法 = 把**已注册条目名**生成成 `rg.entry.*`，仍不开放裸 SPV。
 
 ## 10. 文件与命令
 
@@ -247,8 +260,8 @@ typed setter，不按字符串名字查字段。
 
 ## 11. 下一步
 
-剩余阶梯按依赖顺序：S3（Lua 复现内建图，验证 builder 表达力上限）→ S4（一条简单特性的
-Lua plan）→ S5（ReSTIR/DI 链）。并行的小项：Q4 的错误位置、W3（水面参数的 Lua typed setter）、
+S3 已完成。剩余阶梯按依赖顺序：S4（一条简单特性的 Lua plan）→ S5（ReSTIR/DI 链）。
+并行的小项：Q4 的错误位置、Q7 的 shader 条目词表、W3（水面参数的 Lua typed setter）、
 W4（水面接后处理链头部插入）。
 
 ## 12. Shader 单一真相源（硬约束）
