@@ -159,6 +159,12 @@ export class GraphPlan {
 	 */
 	[[nodiscard]] lua::ffi::Result<std::string_view, PlanLookupError> color_input(
 		std::string_view pass) const;
+	/**
+	 * 写 swapchain 且读一张色附件的 pass 名（图尾消费点；plan 视角）。
+	 * 找不到 = `(nil, notFound)`。
+	 */
+	[[nodiscard]] lua::ffi::Result<std::string_view, PlanLookupError>
+	swapchain_color_consumer() const;
 	/** base pass 数 + 本 plan 将插的 pass 数。 */
 	[[nodiscard]] int64_t pass_count() const;
 	/** 显式拒绝（覆盖此前自动拒绝）。 */
@@ -510,6 +516,16 @@ inline lua::ffi::Result<std::string_view, PlanLookupError> GraphPlan::color_inpu
 
 inline int64_t GraphPlan::pass_count() const {
 	return static_cast<int64_t>(planView().passes.size());
+}
+
+inline lua::ffi::Result<std::string_view, PlanLookupError>
+GraphPlan::swapchain_color_consumer() const {
+	using Lookup = lua::ffi::Result<std::string_view, PlanLookupError>;
+	const RgGraphDesc view = planView();
+	const auto index = swapchainColorConsumerIndex(view);
+	if (!index)
+		return Lookup::fail(PlanLookupError::notFound);
+	return Lookup::ok(view.passes[*index].name);
 }
 
 inline void GraphPlan::refuse(RgRefusalCode code, std::string_view message) {

@@ -111,6 +111,10 @@ class GraphPlan {
 	/// 某 pass 的场景色输入（plan 视角）；找不到 = `(nil, notFound)`。
 	/// @ffi string:identifier rg.name
 	Result<std::string_view, PlanLookupError> color_input(std::string_view pass);
+	/// 写 swapchain 且读一张色附件的 pass 名（图尾消费点；plan 视角）。
+	/// 找不到 = `(nil, notFound)`。
+	/// @ffi string:identifier rg.name
+	Result<std::string_view, PlanLookupError> swapchain_color_consumer() const;
 	/// base pass 数 + 本 plan 将插的 pass 数。
 	std::int64_t pass_count();
 	/// 显式拒绝（覆盖此前自动拒绝）。

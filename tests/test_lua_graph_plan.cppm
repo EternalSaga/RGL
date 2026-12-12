@@ -305,6 +305,76 @@ return { plan = plan }
 	CHECK_MESSAGE(compiled.has_value(), compileError);
 }
 
+TEST_CASE("S4 Lua graph plan：ao_apply 特性 plan 与 C++ plan 逐位等价") {
+	// 第一个真实特性 plan 的 Lua 版：角色查询（swapchain 消费点 / 它的色输入）走
+	// plan 视角，不写死 tonemap；与 C++ planAoApply 落图逐位对拍，并核对 TAA 互斥的
+	// 拒绝面。
+	TempLuaFile script{"ao_apply", R"lua(
+local function plan()
+  local g = graph_new()
+  if g:has_pass(rg.name.taa) then
+    g:refuse(rg.refusal.orderConflict, "AO 施加点只能有一个（TAA 已在图里）")
+    return
+  end
+  local consumer = g:swapchain_color_consumer()
+  if consumer == nil then
+    g:refuse(rg.refusal.missingRole, "图里没有写 swapchain 且读色附件的 pass")
+    return
+  end
+  local color = g:color_input(consumer)
+  if color == nil then
+    g:refuse(rg.refusal.missingRole, "swapchain 消费者没有 sampleRead 色输入")
+    return
+  end
+  local att = g:new_attachment(rg.name.ao_applied, rg.kind.offscreen, rg.format.rgba16_sfloat)
+  g:append(att)
+  local p = g:new_pass(rg.name.ao_apply, rg.pass.drawLight)
+  p:state(rg.state.ao_apply)
+  p:output(rg.name.ao_applied, rg.usage.colorWrite, rg.load.clear, rg.store.store)
+  p:input(color, rg.usage.sampleRead)
+  p:input(rg.name.ao, rg.usage.sampleRead)
+  g:insert_before(p, consumer)
+  g:redirect_input(consumer, color, rg.name.ao_applied, rg.usage.sampleRead)
+end
+return { plan = plan }
+)lua"};
+	LuaGraphPlanHost host;
+	std::string error;
+	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+
+	const RgGraphDesc base = deferredRenderGraphDesc();
+	const RgFeaturePlan luaPlan = host.evaluate(base, RgPlanInput{}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	const RgFeaturePlanFn cppPlanFn = featurePlanFunction("ao_apply");
+	REQUIRE(cppPlanFn);
+	const RgFeaturePlan cppPlan = cppPlanFn(base, RgPlanInput{});
+	CHECK_MESSAGE(!luaPlan.refusal.refused(), luaPlan.refusal.message);
+	CHECK_MESSAGE(!cppPlan.refusal.refused(), cppPlan.refusal.message);
+
+	RgGraphDesc luaGraph = base;
+	RgGraphDesc cppGraph = base;
+	const RgRefusal luaApplied = applyFeaturePlan(luaGraph, luaPlan);
+	CHECK_MESSAGE(!luaApplied.refused(), luaApplied.message);
+	CHECK_FALSE(applyFeaturePlan(cppGraph, cppPlan).refused());
+	CHECK(rgActiveGraphHash(luaGraph) == rgActiveGraphHash(cppGraph));
+	CHECK(rgAttachmentTableHash(luaGraph) == rgAttachmentTableHash(cppGraph));
+	checkNoDiff(rgDiffGraphs(luaGraph, cppGraph, "lua", "cpp"));
+
+	// 拒绝面：图里已有 taa pass 时，两边都必须 orderConflict 而不是各写一张图。
+	RgGraphDesc withTaa = base;
+	withTaa.passes.push_back(
+		RgPassDesc{.name = "taa", .kind = RgPassKind::drawLight, .state = "taa"});
+	const RgFeaturePlan luaBlocked = host.evaluate(withTaa, RgPlanInput{}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	const RgFeaturePlan cppBlocked = cppPlanFn(withTaa, RgPlanInput{});
+	CHECK(luaBlocked.refusal.code == RgRefusalCode::orderConflict);
+	CHECK(cppBlocked.refusal.code == RgRefusalCode::orderConflict);
+
+	const auto compiled = compileRenderGraph(luaGraph);
+	const std::string compileError = compiled ? std::string{} : compiled.error().message;
+	CHECK_MESSAGE(compiled.has_value(), compileError);
+}
+
 TEST_CASE("S1 Lua graph plan：显式 builder 与手写 C++ plan 落图逐位等价") {
 	const RgGraphDesc base = deferredRenderGraphDesc();
 	TempLuaFile script{"water", kWaterScript};

@@ -378,9 +378,11 @@ RgFeaturePlan planAoApply(const RgGraphDesc& desc, const RgPlanInput&) {
 				.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::clear,
 				.storeOp = RgStoreOp::store}},
 			.inputs = {
-				RgPassAttachment{.attachment = colorAtt, .usage = RgUsage::sampleRead},
+				RgPassAttachment{.attachment = colorAtt, .usage = RgUsage::sampleRead,
+					.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
 				RgPassAttachment{.attachment = std::string{kAoName},
-					.usage = RgUsage::sampleRead}}},
+					.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
+					.storeOp = RgStoreOp::store}}},
 		.anchor = desc.passes[*consumerIdx].name});
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::redirectInput,
 		.targetPass = desc.passes[*consumerIdx].name, .fromAttachment = colorAtt,

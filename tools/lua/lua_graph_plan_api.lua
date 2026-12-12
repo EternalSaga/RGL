@@ -112,6 +112,11 @@ function GraphPlan:redirect_input(targetPass, from, to, usage) end
 ---@param message string
 function GraphPlan:refuse(code, message) end
 
+--- 写 swapchain 且读一张色附件的 pass 名（图尾消费点；plan 视角）。
+--- 找不到 = `(nil, notFound)`。
+---@return string|nil value, PlanLookupError|nil err
+function GraphPlan:swapchain_color_consumer() end
+
 ---@class PassBuilder
 --- 设 FrameDrawList 段名（drawMesh 必填）。
 ---@param name string

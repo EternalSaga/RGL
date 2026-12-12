@@ -347,6 +347,12 @@
        "string": "freeform"
       }
      ]
+    },
+    {
+     "name": "swapchain_color_consumer",
+     "lua": "swapchain_color_consumer",
+     "returns": "Result<std::string_view, PlanLookupError>",
+     "params": []
     }
    ]
   },
