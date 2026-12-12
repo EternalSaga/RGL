@@ -195,7 +195,7 @@ typed setter，不按字符串名字查字段。
 | S1 | 手写窄 ABI + builder，让 Lua 构造一个 2-pass 图；C++ 编译 | ✅ 2026-12-09：`lua_graph_plan` + `test_lua_graph_plan`（6 用例 / 181 断言）；与 C++ plan 的摘要逐位相同 |
 | S2 | `apigen` 从窄头生成绑定/stub；与 S1 手写版对拍 | ✅ 2026-12-10：绑定全生成，`just lua-graph-api-check` 逐字节 |
 | S3 | 用 Lua builder 复现内建 deferred 图 | ✅ 2026-12-12：9 附件 + 5 pass 摘要逐位相同；补 `append_pass`；查询改为 apply 工作副本 |
-| S4 | 把一条简单特性（velocity 或 ao_apply）的 plan 写成 Lua | 未做 |
+| S4 | 把一条简单特性（velocity 或 ao_apply）的 plan 写成 Lua | ✅ 2026-12-12：ao_apply；补 `swapchain_color_consumer` |
 | S5 | ReSTIR/DI ops 化后，Lua plan 重写其中一条链 | 前置已完成，可开工，未做 |
 | W2b | 水面生产 plan 切 Lua | ✅ 2026-12-10：`water_plan.lua` 生产，C++ `planWater` 仅 oracle |
 
@@ -259,7 +259,7 @@ S3 的额外产出（2026-12-12）：
 
 ## 11. 下一步
 
-S3 已完成。剩余阶梯按依赖顺序：S4（一条简单特性的 Lua plan）→ S5（ReSTIR/DI 链）。
+S3/S4 已完成。剩余阶梯：S5（ReSTIR/DI 链）。
 并行的小项：Q4 的错误位置、Q7 的 shader 条目词表、W3（水面参数的 Lua typed setter）、
 W4（水面接后处理链头部插入）。
 
