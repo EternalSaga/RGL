@@ -81,10 +81,11 @@ struct ParamSpy {
 	}
 };
 
-/** 把 service 的 assignment 真的写进 SceneEnv/SsrTuning 的 spy（验的是画面用的那份活值）。 */
+/** 把 service 的 assignment 真的写进 SceneEnv/SsrTuning/WaterTuning 的 spy（验画面用的活值）。 */
 struct MirrorSpy {
 	SceneEnv env;
 	SsrTuning tuning;
+	WaterTuning water;
 	int calls = 0;
 	std::vector<RgNodeParamAssignment> last;
 
@@ -93,7 +94,7 @@ struct MirrorSpy {
 			++calls;
 			last.assign(assignments.begin(), assignments.end());
 			for (const auto& item : assignments)
-				applyHotParam(item.node, item.value, env, tuning);
+				applyHotParam(item.node, item.value, env, tuning, water);
 		};
 	}
 };

@@ -102,6 +102,17 @@ class GraphPlan {
 	/// activeFeatures 里有没有该 id（v0 互斥门在 Lua 侧判；id 词表 = 特性目录）。
 	/// @ffi string:identifier rg.feature
 	bool active_feature(std::string_view feature);
+	/// 本实现的数值参数（`RgPlanInput::params` 按名字取）；没有 = `(nil, notFound)`。
+	/// 类型由调用方按参数 schema 决定（getter 不判类型）。
+	/// @ffi string:name:external-id RgParamValue::name
+	Result<double, PlanLookupError> param_number(std::string_view name) const;
+	/// 本实现的布尔参数；没有 = `(nil, notFound)`。
+	/// @ffi string:name:external-id RgParamValue::name
+	Result<bool, PlanLookupError> param_bool(std::string_view name) const;
+	/// 本实现的枚举/文本参数；没有 = `(nil, notFound)`。
+	/// @ffi string:name:external-id RgParamValue::name
+	/// @ffi string:external-id RgParamDesc::choices
+	Result<std::string_view, PlanLookupError> param_text(std::string_view name) const;
 	/// 图里有没有该 pass（base 已有或本 plan 将插）。
 	/// @ffi string:identifier rg.name
 	bool has_pass(std::string_view pass);
@@ -131,8 +142,8 @@ class PassBuilder {
 	/// @ffi string:identifier rg.state
 	/// @return PassBuilder
 	Borrowed<PassBuilder> state(std::string_view name);
-	/// 设条目变体名（空 = 用 state）。
-	/// @ffi string:identifier rg.state
+	/// 设条目变体名（空 = 用 state；base 条目就是空串，不另列进 rg.entry）。
+	/// @ffi string:identifier rg.entry
 	/// @return PassBuilder
 	Borrowed<PassBuilder> entry_state(std::string_view name);
 	/// 设 FrameDrawList 段名（drawMesh 必填）。

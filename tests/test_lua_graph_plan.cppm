@@ -28,6 +28,7 @@ import rlstd;
 import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;
+import render_graph_runtime_plan;  // builtinRuntimeResourcePlan（rg.entry 的独立见证）
 import render_graph_editor_service;  // rgActiveGraphHash / rgAttachmentTableHash / rgDiffGraphs
 import lua_graph_plan;
 import lua_plan_provider;  // W2b：生产 water_plan.lua 的 provider
@@ -215,6 +216,26 @@ TEST_CASE("W2b LuaPlanProvider：生产 water_plan.lua 与 C++ planWater 落图�
 	const RgFeaturePlan blockedPlan = planFn(base, blockedInput);
 	CHECK(blockedPlan.refusal.refused());
 	CHECK(blockedPlan.refusal.code == RgRefusalCode::invalidEdit);
+
+	// W3：参数面接通后，shader 会静默吞掉的组合在图解析期拒绝；正常值不改变落图。
+	std::vector<RgParamValue> badFoam{
+		{.name = "foamDepth", .number = 0.0},
+		{.name = "foamStrength", .number = 1.0}};
+	const RgFeaturePlan badFoamPlan =
+		planFn(base, RgPlanInput{.params = badFoam, .activeFeatures = features});
+	CHECK(badFoamPlan.refusal.refused());
+	CHECK(badFoamPlan.refusal.code == RgRefusalCode::invalidEdit);
+
+	std::vector<RgParamValue> badAbsorption{{.name = "absorptionDistance", .number = -1.0}};
+	CHECK(planFn(base, RgPlanInput{.params = badAbsorption, .activeFeatures = features})
+			.refusal.refused());
+
+	std::vector<RgParamValue> goodParams{
+		{.name = "foamDepth", .number = 0.2},
+		{.name = "foamStrength", .number = 0.3},
+		{.name = "absorptionDistance", .number = 1.0}};
+	CHECK_FALSE(planFn(base, RgPlanInput{.params = goodParams, .activeFeatures = features})
+			.refusal.refused());
 }
 
 TEST_CASE("S3 Lua graph plan：从空图复现内建 deferred 图") {
@@ -534,6 +555,59 @@ return { plan = plan }
 		CHECK(error.find(":2:") != std::string::npos);  // 0-based 行号：error 在第 3 行 = 2
 		CHECK(plan.refusal.code == RgRefusalCode::invalidEdit);
 	}
+}
+
+TEST_CASE("Q7 Lua graph plan：rg.entry 覆盖内建条目变体名") {
+	// 独立见证 = builtinRuntimeResourcePlan() 的 entryVariants（C++ 侧规划表）。
+	// 脚本由它生成，逐名核对 rg.entry.<name> == "<name>"；不存在的名字必须为 nil。
+	// 变异红线：prelude 少列一条变体 / 键值抄错 ⟹ 对应名字那行把 ok 置假 ⟹ 拒绝非空。
+	std::string body = "local function plan()\n  local g = graph_new()\n  local ok = true\n";
+	for (const RgEntryVariant& variant : builtinRuntimeResourcePlan().entryVariants) {
+		body += "  if rg.entry." + variant.stateName + " ~= \"" + variant.stateName
+			+ "\" then ok = false end\n";
+	}
+	body += "  if rg.entry.not_a_real_entry ~= nil then ok = false end\n";
+	body += "  if not ok then g:refuse(rg.refusal.invalidEdit, "
+		"\"rg.entry 与 builtinRuntimeResourcePlan 不一致\") end\n";
+	body += "end\nreturn { plan = plan }\n";
+	TempLuaFile script{"entry_vocabulary", body};
+	LuaGraphPlanHost host;
+	std::string error;
+	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	const RgFeaturePlan plan = host.evaluate(deferredRenderGraphDesc(), RgPlanInput{}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	CHECK_FALSE(plan.refusal.refused());
+}
+
+TEST_CASE("W3 Lua graph plan：param_number/bool/text 读 RgPlanInput::params") {
+	// 通道 = GraphPlan 读 RgPlanInput::params（不补 schema 默认值）：命中的值按字段返回，
+	// 缺的名字 = (nil, notFound)。类型由调用方按 schema 决定。
+	// 变异红线：getter 读错字段 / 找不到时不返回 notFound ⟹ 脚本拒绝非空。
+	TempLuaFile script{"params", R"lua(
+local function plan()
+  local g = graph_new()
+  local n = g:param_number("level")
+  local b = g:param_bool("enabled")
+  local t = g:param_text("mode")
+  local missing, code = g:param_number("nope")
+  if n ~= 1.25 or b ~= true or t ~= "soft" or missing ~= nil
+      or code ~= rg.lookup.notFound then
+    g:refuse(rg.refusal.invalidEdit, "参数读取与 RgPlanInput::params 不一致")
+  end
+end
+return { plan = plan }
+)lua"};
+	LuaGraphPlanHost host;
+	std::string error;
+	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	std::vector<RgParamValue> params{
+		{.name = "level", .number = 1.25},
+		{.name = "enabled", .boolean = true},
+		{.name = "mode", .text = "soft"}};
+	const RgFeaturePlan plan = host.evaluate(deferredRenderGraphDesc(),
+		RgPlanInput{.params = params}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	CHECK_FALSE(plan.refusal.refused());
 }
 
 TEST_CASE("S1 Lua graph plan：死循环 plan 被指令预算拦下，进程不挂") {

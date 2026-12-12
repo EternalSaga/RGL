@@ -58,9 +58,11 @@ std::vector<ParamPage> buildDebugParamPages(entt::registry& rg, RGL::AssetTable&
 	ParamPage renderPage{.name = "渲染"};
 	auto& env = rg.ctx().get<SceneEnv>();
 	auto& tuning = rg.ctx().get<SsrTuning>();
+	auto& water = rg.ctx().get<WaterTuning>();
 	// S5 参数面：ao.strength / TAA 的写入与 service 的 param sink 共用 applyHotParam。
-	auto writeHot = [&env, &tuning](std::string_view node, std::string param, float v) {
-		applyHotParam(node, RgParamValue{.name = std::move(param), .number = v}, env, tuning);
+	auto writeHot = [&env, &tuning, &water](std::string_view node, std::string param, float v) {
+		applyHotParam(node, RgParamValue{.name = std::move(param), .number = v}, env, tuning,
+			water);
 	};
 	renderPage.sliders.push_back({.label = std::string(semantics::kEnvExposure.label),
 		.minValue = semantics::kEnvExposure.minValue, .maxValue = semantics::kEnvExposure.maxValue,

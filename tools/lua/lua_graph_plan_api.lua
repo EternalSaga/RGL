@@ -84,6 +84,22 @@ function GraphPlan:new_attachment(name, kind, format) end
 ---@return PassBuilder
 function GraphPlan:new_pass(name, kind) end
 
+--- 本实现的布尔参数；没有 = `(nil, notFound)`。
+---@param name string
+---@return boolean|nil value, PlanLookupError|nil err
+function GraphPlan:param_bool(name) end
+
+--- 本实现的数值参数（`RgPlanInput::params` 按名字取）；没有 = `(nil, notFound)`。
+--- 类型由调用方按参数 schema 决定（getter 不判类型）。
+---@param name string
+---@return number|nil value, PlanLookupError|nil err
+function GraphPlan:param_number(name) end
+
+--- 本实现的枚举/文本参数；没有 = `(nil, notFound)`。
+---@param name string
+---@return string|nil value, PlanLookupError|nil err
+function GraphPlan:param_text(name) end
+
 --- base pass 数 + 本 plan 将插的 pass 数。
 ---@return number
 function GraphPlan:pass_count() end
@@ -123,7 +139,7 @@ function GraphPlan:swapchain_color_consumer() end
 ---@return PassBuilder
 function PassBuilder:draw_source(name) end
 
---- 设条目变体名（空 = 用 state）。
+--- 设条目变体名（空 = 用 state；base 条目就是空串，不另列进 rg.entry）。
 ---@param name string
 ---@return PassBuilder
 function PassBuilder:entry_state(name) end

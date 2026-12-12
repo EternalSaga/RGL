@@ -232,6 +232,27 @@ TEST_CASE("builtinIntent：配置枚举映射成语义档，且不出现实现�
 	CHECK(featureOf("shadow.izb"));
 	CHECK(featureOf("rtgi.di"));
 
+	// W3：water 标量参数从 RuntimeConfig 种进图状态，schema 与种子同一份名字表。
+	runtime.water.level = 1.5f;
+	state = builtinIntent(runtime, shadow);
+	const auto water = std::ranges::find_if(state.orthogonal,
+		[](const RgFeatureState& s) { return s.id == "water"; });
+	REQUIRE(water != state.orthogonal.end());
+	const auto level = std::ranges::find_if(water->params,
+		[](const RgParamValue& v) { return v.name == "level"; });
+	REQUIRE(level != water->params.end());
+	CHECK(level->number == doctest::Approx(1.5));
+	// 目录必须先落地再取指针：`builtinFeatureCatalog().nodeParamSchema(...)` 的目录是临时量，
+	// 指针在语句末就悬空（实测：唯一超过 SSO 的参数名读出的是已释放堆字节）。
+	const RgFeatureCatalog catalog = builtinFeatureCatalog();
+	const RgNodeParamSchema* waterSchema = catalog.nodeParamSchema("water");
+	REQUIRE(waterSchema != nullptr);
+	CHECK(waterSchema->params.size() == water->params.size());
+	for (const RgParamValue& value : water->params)
+		CHECK_MESSAGE(std::ranges::any_of(waterSchema->params,
+			[&](const RgParamDesc& desc) { return desc.name == value.name; }),
+			"seeded param '" << value.name << "' 不在 water schema 里");
+
 	// 艺术意图不含实现 id：整份状态的字符串里不能出现目录里的实现名。
 	for (const auto& slot : state.intent)
 		for (const auto& impl : builtinFeatureCatalog().implementations)
@@ -800,7 +821,7 @@ TEST_CASE("S1b 节点参数目录：宿主合法、名字唯一、范围有序�
 	const ShadowConfig shadowDefaults;
 	const SceneConfig sceneDefaults;
 	const RuntimeConfig runtimeDefaults;
-	CHECK(catalog.nodeParams.size() == 4);
+	CHECK(catalog.nodeParams.size() == 5);
 	for (const auto& schema : catalog.nodeParams) {
 		const bool knownHost = catalog.intentSlot(schema.node) != nullptr
 			? true : catalog.implementation(schema.node) != nullptr;

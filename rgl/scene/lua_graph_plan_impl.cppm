@@ -9,6 +9,7 @@ import rlstd;
 import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;
+import render_graph_runtime_plan;  // builtinRuntimeResourcePlan（rg.entry 的单一来源）
 import pass_vocabulary;  // kAllPassStates / kComputePassStates（rg.state 的单一来源）
 import lua.embed;
 
@@ -180,8 +181,16 @@ std::string makeEnumPrelude() {
 	for (std::string_view state : uniqueStates)
 		if (std::ranges::find(names, state) == names.end())
 			names.push_back(state);
+	// rg.entry：已规划的 fullscreen 条目变体名（base 条目 = 空 entryState，所以不重复列）。
+	// 名字只来自 builtinRuntimeResourcePlan()，命名规则仍只有 variantStateName 一份。
+	const RgRuntimeResourcePlan entryPlan = builtinRuntimeResourcePlan();
+	std::vector<std::string_view> entries;
+	for (const RgEntryVariant& variant : entryPlan.entryVariants)
+		if (std::ranges::find(entries, variant.stateName) == entries.end())
+			entries.push_back(variant.stateName);
 	appendStringVocabulary(s, "name", names);
 	appendStringVocabulary(s, "state", uniqueStates);
+	appendStringVocabulary(s, "entry", entries);
 	appendStringVocabulary(s, "format", kRgFormatVocabulary);
 	appendStringVocabulary(s, "feature", kRgFeatureVocabulary);
 	appendStringVocabulary(s, "draw", kRgDrawVocabulary);

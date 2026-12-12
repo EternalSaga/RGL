@@ -237,7 +237,10 @@ def run_apigen(mode, extra):
 # ---------------------------------------------------------------- 标识符注解判据
 _ANN_RE = re.compile(r"@ffi string:(\S+)(?:\s+(.*))?")
 _STRING_CATEGORIES = ("freeform", "path", "external-id", "identifier")
-_KNOWN_TABLES = ("name", "state", "format", "feature", "draw")
+# entry = 运行期词表：条目名由 variantStateName 从 builtinRuntimeResourcePlan 派生，
+# Python 侧不重算命名规则（那会变成第二份真相源）；成员存在性由 C++ 测试对账。
+_KNOWN_TABLES = ("name", "state", "entry", "format", "feature", "draw")
+DYNAMIC_TABLE = object()
 
 
 def _iter_annotations(sig):
@@ -421,6 +424,8 @@ def _allowed_set(detail, vocab):
         return set(vocab["name_values"])
     if detail == "rg.state":
         return set(vocab["state_values"])
+    if detail == "rg.entry":
+        return DYNAMIC_TABLE
     if detail == "rg.format":
         return set(vocab["format_values"])
     if detail == "rg.feature":
@@ -462,7 +467,10 @@ def lint_source(methods, src, vocab, label="<lua>"):
                 readings.append(f"{pos}: {name} '{p['name']}' = string:{cat_name} {lit!r}")
             elif cat_name == "identifier":
                 allowed = _allowed_set(detail, vocab)
-                if allowed is None:
+                if allowed is DYNAMIC_TABLE:
+                    readings.append(
+                        f"{pos}: {name} '{p['name']}' = {detail}.{lit}（运行期词表）")
+                elif allowed is None:
                     errors.append(f"{pos}: {name} 的参数 '{p['name']}' 引用了未知常量表 {detail}")
                 elif lit not in allowed:
                     errors.append(

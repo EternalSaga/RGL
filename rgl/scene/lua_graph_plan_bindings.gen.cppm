@@ -30,6 +30,9 @@ export void registerGraphPlanBindings(lua::embed::State& state) {
   state.Method<&GraphPlan::insert_before>("GraphPlan", "insert_before");
   state.Method<&GraphPlan::new_attachment>("GraphPlan", "new_attachment");
   state.Method<&GraphPlan::new_pass>("GraphPlan", "new_pass");
+  state.Method<&GraphPlan::param_bool>("GraphPlan", "param_bool");
+  state.Method<&GraphPlan::param_number>("GraphPlan", "param_number");
+  state.Method<&GraphPlan::param_text>("GraphPlan", "param_text");
   state.Method<&GraphPlan::pass_count>("GraphPlan", "pass_count");
   state.Method<&GraphPlan::patch_depth_store>("GraphPlan", "patch_depth_store");
   state.Method<&GraphPlan::patch_store_op>("GraphPlan", "patch_store_op");

@@ -365,6 +365,30 @@ void addMeshletCullImplementation(RgFeatureCatalog& catalog) {
 }
 
 /**
+ * water 参数表：schema 声明与 builtinIntent 种值共用同一份名字 + 成员指针。
+ * 两处各抄一份名字 = 第二个真相源（schema 叫 foamDepth、种值时叫 foam_depth 也不会报错）。
+ * 只收标量：RgParamType 没有 vec3，四个颜色数组仍只在 WaterTuning 里。
+ */
+struct WaterParamField {
+	std::string_view name;      ///< 参数名（schema / 图状态 / Lua 共用）
+	float WaterTuning::* member;///< WaterTuning 字段（默认值与当前值都从这里取）
+	std::string_view unit;     ///< 单位（可空；只进 schema 文档面）
+};
+
+constexpr WaterParamField kWaterParamFields[] = {
+	{"level", &WaterTuning::level, "m"},
+	{"waveScale", &WaterTuning::waveScale, "rad/m"},
+	{"waveSpeed", &WaterTuning::waveSpeed, "rad/s"},
+	{"normalStrength", &WaterTuning::normalStrength, ""},
+	{"refraction", &WaterTuning::refraction, ""},
+	{"absorptionDistance", &WaterTuning::absorptionDistance, ""},
+	{"f0", &WaterTuning::f0, ""},
+	{"depthScale", &WaterTuning::depthScale, "m"},
+	{"foamDepth", &WaterTuning::foamDepth, "m"},
+	{"foamStrength", &WaterTuning::foamStrength, ""},
+};
+
+/**
  * S1b 节点参数 schema 第一版：只收有真实配置来源的节点。
  * 默认值从配置结构体的默认实例读（不抄数字：抄一次漂一次）；GI 有跨参数约束、
  * tonemap 没有 base-node 存储，两族等后续刀再做。
@@ -427,6 +451,16 @@ void addNodeParamSchemas(RgFeatureCatalog& catalog) {
 			numeric("blur_scale", RgParamType::floating, 0.0, 0.0,
 				runtimeDefaults.ssr.blurScale, false, "px", RgParamEffect::hot)},
 		.effect = RgParamEffect::hot});
+
+	// water 是正交实现：参数进 RgFeatureState.params，plan 经 RgPlanInput 读取。
+	// 全部 hot（只写 scene data）、bounded=false（上下界未定，不抄数字）。
+	std::vector<RgParamDesc> waterParams;
+	for (const WaterParamField& field : kWaterParamFields)
+		waterParams.push_back(numeric(std::string{field.name}, RgParamType::floating, 0.0, 0.0,
+			runtimeDefaults.water.*field.member, false, std::string{field.unit},
+			RgParamEffect::hot));
+	catalog.nodeParams.push_back(RgNodeParamSchema{.node = "water", .slot = "",
+		.params = std::move(waterParams), .effect = RgParamEffect::hot});
 }
 
 }  // namespace
@@ -517,6 +551,14 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	// 里，所以无论开关真假都追加；highlight 也跟着 picking 同门（两者今天共用 diagnostics.picking）。
 	feature("diagnostics.picking", diagnosticsPicking);
 	feature("diagnostics.highlight", diagnosticsPicking);
+	// W3：water 的标量参数从 RuntimeConfig 种进图状态（名字/成员与 schema 同一份表）。
+	for (RgFeatureState& entry : state.orthogonal) {
+		if (entry.id != "water")
+			continue;
+		for (const WaterParamField& field : kWaterParamFields)
+			entry.params.push_back(RgParamValue{.name = std::string{field.name},
+				.number = static_cast<double>(runtime.water.*field.member)});
+	}
 	return state;
 }
 

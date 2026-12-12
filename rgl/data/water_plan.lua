@@ -26,6 +26,24 @@ local function plan()
         return
     end
 
+    -- W3：参数来自图状态（builtinIntent 从 RuntimeConfig 种入，schema = water 节点）。
+    -- 缺参数 = 宿主没接参数面（单测 / 旧调用点）：此时不判，保持与 C++ oracle 同形。
+    -- 两条都是「shader 会静默吞掉你的值」的配置，宁可在图解析期点名。
+    local foamDepth = g:param_number("foamDepth")
+    local foamStrength = g:param_number("foamStrength")
+    if foamDepth and foamStrength and foamStrength > 0 and foamDepth <= 0 then
+        g:refuse(rg.refusal.invalidEdit,
+            "水面参数 foamStrength > 0 但 foamDepth <= 0：shader 会静默不出泡沫；"
+            .. "改 foamDepth 或关掉 foamStrength")
+        return
+    end
+    local absorptionDistance = g:param_number("absorptionDistance")
+    if absorptionDistance and absorptionDistance <= 0 then
+        g:refuse(rg.refusal.invalidEdit,
+            "水面参数 absorptionDistance <= 0 会被 shader 静默 clamp 到 1e-4；请给正值")
+        return
+    end
+
     -- v0 互斥门：这些后处理在图上时，水面读 scene_hdr 再 redirect tonemap = 静默旁路
     -- 那条后处理链。拒绝并点名，等 W4 支持后处理链头部插入。
     -- 特性 id 来自特性目录（C++ 侧固定词表，生成成 rg.feature 常量）。

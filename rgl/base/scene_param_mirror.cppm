@@ -3,12 +3,12 @@ export module scene_param_mirror;
 import rlstd;
 import param_value;       // RgParamValue（同在 rlbase，无反向依赖）
 import scene_context;     // SceneEnv（hot 镜像的一半）
-import runtime_config;    // SsrTuning（hot 镜像的另一半）
+import runtime_config;    // SsrTuning / WaterTuning（hot 镜像的另一半）
 
 // hot 参数 → 运行时镜像的**唯一映射表**（S5 最后一刀）。
 //
 // ## 为什么独立成模块（拆的判据 = 输入输出类型 + 失效形态）
-// 输入只有 (node, param, RgParamValue)，输出只有两枚 ctx 结构体的字段；不碰 service、
+// 输入只有 (node, param, RgParamValue)，输出只有三枚 ctx 结构体的字段；不碰 service、
 // 队列、图、RPC。失效形态 = 「改了参数但画面没动」（漏映射 / 写错字段），与 service 的
 // 「换错版本、漏 ticket」完全不同轴。零设备 ⟹ rlbase（与 scene_param_defaults 相邻但职责
 // 不同：那枚管出厂默认值，本枚管运行期写入落点）。
@@ -29,6 +29,16 @@ enum class Target : uint8_t {
 	thicknessPx,
 	biasPx,
 	blurScale,
+	waterLevel,
+	waterWaveScale,
+	waterWaveSpeed,
+	waterNormalStrength,
+	waterRefraction,
+	waterAbsorptionDistance,
+	waterF0,
+	waterDepthScale,
+	waterFoamDepth,
+	waterFoamStrength,
 	count,
 };
 
@@ -50,6 +60,16 @@ constexpr HotMapping kHotMappings[] = {
 	{"ssr", "thickness_px", Target::thicknessPx, false},
 	{"ssr", "bias_px", Target::biasPx, false},
 	{"ssr", "blur_scale", Target::blurScale, false},
+	{"water", "level", Target::waterLevel, false},
+	{"water", "waveScale", Target::waterWaveScale, false},
+	{"water", "waveSpeed", Target::waterWaveSpeed, false},
+	{"water", "normalStrength", Target::waterNormalStrength, false},
+	{"water", "refraction", Target::waterRefraction, false},
+	{"water", "absorptionDistance", Target::waterAbsorptionDistance, false},
+	{"water", "f0", Target::waterF0, false},
+	{"water", "depthScale", Target::waterDepthScale, false},
+	{"water", "foamDepth", Target::waterFoamDepth, false},
+	{"water", "foamStrength", Target::waterFoamStrength, false},
 };
 
 /** 按 (node, param) 查映射；未命中 = 目录新增了 hot 参数而本表没跟上。 */
@@ -72,7 +92,7 @@ export [[nodiscard]] bool isHotParamMapped(std::string_view node, std::string_vi
  * @throws std::logic_error 映射表里没有这条参数（响亮的启动期/测试红，绝不静默忽略）
  */
 export void applyHotParam(std::string_view node, const RgParamValue& value,
-	SceneEnv& env, SsrTuning& tuning) {
+	SceneEnv& env, SsrTuning& tuning, WaterTuning& water) {
 	const HotMapping* mapping = findMapping(node, value.name);
 	if (!mapping)
 		throw std::logic_error("hot 参数没有运行时镜像映射: " + std::string{node} + "."
@@ -88,6 +108,16 @@ export void applyHotParam(std::string_view node, const RgParamValue& value,
 	case Target::thicknessPx:    tuning.thicknessPx = number; return;
 	case Target::biasPx:         tuning.biasPx = number; return;
 	case Target::blurScale:      tuning.blurScale = number; return;
+	case Target::waterLevel:     water.level = number; return;
+	case Target::waterWaveScale: water.waveScale = number; return;
+	case Target::waterWaveSpeed: water.waveSpeed = number; return;
+	case Target::waterNormalStrength: water.normalStrength = number; return;
+	case Target::waterRefraction: water.refraction = number; return;
+	case Target::waterAbsorptionDistance: water.absorptionDistance = number; return;
+	case Target::waterF0:        water.f0 = number; return;
+	case Target::waterDepthScale: water.depthScale = number; return;
+	case Target::waterFoamDepth: water.foamDepth = number; return;
+	case Target::waterFoamStrength: water.foamStrength = number; return;
 	case Target::count: break;
 	}
 	throw std::logic_error("hot 参数映射表的 target 未接上: " + std::string{node} + "."

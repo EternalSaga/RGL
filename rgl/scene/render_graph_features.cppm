@@ -329,7 +329,7 @@ export struct RgFeatureCatalog {
 	std::vector<RgIntentSlot> intentSlots;           ///< 艺术语义槽
 	std::vector<RgImplementationSlot> implementationSlots;  ///< 技术实现组
 	std::vector<RgImplementationDesc> implementations;      ///< 具体实现 + 正交特性
-	std::vector<RgNodeParamSchema> nodeParams;              ///< S1b 节点参数 schema（第一版 = shadow / aa / ao / ssr）
+	std::vector<RgNodeParamSchema> nodeParams;              ///< S1b 节点参数 schema（shadow / aa / ao / ssr / water）
 
 	/**
 	 * 按 id 查语义槽。

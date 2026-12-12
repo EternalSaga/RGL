@@ -198,6 +198,8 @@ typed setter，不按字符串名字查字段。
 | S4 | 把一条简单特性（velocity 或 ao_apply）的 plan 写成 Lua | ✅ 2026-12-12：ao_apply；补 `swapchain_color_consumer` |
 | S5 | ReSTIR/DI ops 化后，Lua plan 重写其中一条链 | 前置已完成，可开工，未做 |
 | W2b | 水面生产 plan 切 Lua | ✅ 2026-12-10：`water_plan.lua` 生产，C++ `planWater` 仅 oracle |
+| Q7 | 已注册条目名进 Lua 词表（`rg.entry.*`） | ✅ 2026-12-12：`entry_state` 只认 `rg.entry`；词表从 `builtinRuntimeResourcePlan` 派生 |
+| W3 | 参数块接进 Lua（读侧） | ✅ 2026-12-12：`param_number/bool/text` 读 `RgPlanInput::params`；water schema + `builtinIntent` 种值；编辑器写侧仍推迟 |
 
 S3 的额外产出（2026-12-12）：
 
@@ -259,8 +261,8 @@ S3 的额外产出（2026-12-12）：
 
 ## 11. 下一步
 
-S3/S4 已完成。剩余阶梯：S5（ReSTIR/DI 链）。
-并行的小项：Q4 的错误位置、Q7 的 shader 条目词表、W3（水面参数的 Lua typed setter）、
+S3/S4 已完成，Q7 与 W3 读侧也已完成。剩余阶梯：S5（ReSTIR/DI 链）。
+并行的小项：Q4 的错误位置、W3 写侧（编辑器面板 + trial/commit）、
 W4（水面接后处理链头部插入）。
 
 ## 12. Shader 单一真相源（硬约束）
@@ -280,6 +282,28 @@ W4（水面接后处理链头部插入）。
 - **判据**：改 shader 契约必须走 `just reflect` + 提交生成物；Lua stub 走
   `just lua-stub` / `lua-stub-check`；两边都不得出现第二份字段/偏移清单。
 
+### 12.1 实现族开放的四层边界（2026-12-12 拍板）
+
+用户裁决：**④ 运行期 shader 否决；③ 构建期注册是边界，已经足够**。先做 ① + ②。
+
+| 层 | 形态 | 新 shader 真相源？ | 裁决 |
+|---|---|---|---|
+| ① 选条目 | Lua 从已注册条目名里选 `entryState`（`rg.entry.*`，Q7） | 无 | **做** |
+| ② 传参数 | 反射 manifest → Lua typed setter（W3） | 无 | **做** |
+| ③ 构建期注册 | 一份 Slang + schema + 反射产物入库，Lua 按名字引用 | 有，但构建期、入库、过反射 | 边界，暂不扩 |
+| ④ 运行期 SPV/源码 | Lua 交文件路径或 shader 文本 | 运行期第二套 | **否决** |
+
+④ 的理由不是保守：图编译器的安全链建立在「SPV 声明了哪些 binding，图就必须声明对应的边」
+这条机器对账上（`check_shader_deps.py` 的 R1/R5/R6/R7、`bakeBindingMappings`）。运行期塞任意
+SPV = barrier 推导、描述符布局、entry point、DEP 闭包全部没有出处，还会造出第二套 shader
+真相源。
+
+开放与否的判据：**变化只影响风格/场景观感，还是引擎语义？** 前者可以开放实现族（水面、材质、
+后处理风格），后者不开放（light / geometry / tonemap 的语义）。基础光照 operation 仍关闭。
+
+③ 的形态（将来真需要时）：自定义 operation = 在构建期注册一个**带 schema 的 kernel**，
+不是运行期 JIT；组合发生在算子层，扩展发生在注册层。
+
 ## 13. 第一个真实消费者：水面 v0（已落地）
 
 水面是“游戏风格”特性的样板：可选、可开关、需要图接线和参数，但不改内核。
@@ -290,7 +314,9 @@ W4（水面接后处理链头部插入）。
   与 TAA/FSR/SSR/ao_apply 互斥（水面尚未接后处理链），违反 = 结构化 invalidEdit、启动期拒图。
 - 参数：水面 UBO（水位、波速、波幅、法线强度、吸收、折射、泡沫、浅/深色）写进 water 着色器
   契约 struct，`just reflect` 生成 C++/Lua 两侧；编辑器只调值，不生成 shader。
-  **W0 现状**：反射已产 C++ `WaterParamsBlock`；Lua `---@meta` stub / typed setter 未接
-  （没有编辑器消费者，W3 再做）。
+  **W3 现状（2026-12-12）**：读侧已接——`water` 节点参数（标量，默认值取自 `WaterTuning`）
+  由 `builtinIntent` 种进图状态，Lua plan 用 `param_number/bool/text` 读 `RgPlanInput::params`；
+  水面 plan 已用它拒绝 shader 会静默吞掉的组合。`WaterParamsBlock` 的 `---@meta` stub 与
+  编辑器写侧仍待 W3 后续（没有编辑器消费者，先不做装饰性产物）。
 - 后续：平面反射/SSR、泡沫、交互（W4 起）。
 - 详细任务书 → `docs/Lua渲染管线_水面试点.md`。

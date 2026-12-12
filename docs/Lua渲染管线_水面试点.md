@@ -337,7 +337,7 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
 | W0 | `WaterParams` 反射 + `WaterTuning` + scene data 子区；**Lua stub / typed setter 推迟到 W3**（没有编辑器消费者，先不做装饰性产物） | offset/stride 与 C++ 生成物逐字段一致；默认图逐位不变；`lua-stub-check` 只覆盖现有 physics/play 两份 |
 | W1 | water compute 着色器 + `WaterPassBody` + `water` state/注册表 + 图接线（先固定参数） | `just reflect`；图可编译；默认 smoke errors=0；水档 compute pass 真的 dispatch |
 | W2 | planWater + catalog 登记；`water` 配置块从 `runtime.lua` 注入；程序化场景水档；**W2b：生产 plan 切 Lua** | plan vs oracle；开/关 A→B→A；水档截图 + 读数；Lua/C++ 两版落图摘要与截图哈希逐位相同 |
-| W3 | 编辑器参数面板 + trial/commit（本轮不做） | 改参数不重编内核；trial 拒绝不改图；截图差分符合预期 |
+| W3 | 参数读进 plan（2026-12-12 完成读侧）+ 编辑器参数面板 / trial-commit（写侧仍推迟） | 读侧：`water` schema 与 `builtinIntent` 种值同源，Lua plan 经 `param_*` 读取并对 shader 会静默吞掉的组合结构化拒绝；写侧判据不变 |
 | W4 | 视觉迭代（泡沫/平面反射/交互） | 单独任务书；不阻塞 v0 |
 
 ## 7. 验收 / 门禁
@@ -388,7 +388,11 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
   （手写 `state.Method<&...>` 行 = 0）；`water_plan.lua` 只用 `rg.*` 常量；
   FFI 字符串默认 error，只有 `@ffi string:freeform|path|external-id|identifier`
   显式分类才放行（每条允许的字符串仍打读数）。
-- **W3 未做**：ImGui/wx 参数面板与 trial/commit。
+- **W3 读侧完成（2026-12-12）**：`water` 节点参数 schema（标量，默认值取 `WaterTuning`）
+  与 `builtinIntent` 的种值共用 `kWaterParamFields` 一张表；Lua `GraphPlan` 新增
+  `param_number/bool/text` 读 `RgPlanInput::params`，水面 plan 用它们拒绝
+  `foamStrength > 0 而 foamDepth <= 0` / `absorptionDistance <= 0` 这类 shader 会静默
+  吞掉的配置。**写侧未做**：ImGui/wx 参数面板与 trial/commit。
 - **读数（2026-12-10，W2b-2 收尾）**：`just gates` 六步全绿；`just test` 1854 例 /
   0 失败（断言数随可选资产档浮动，别把某一轮的数当常量）；`just checks --strict`
   0 警告；水档截图 `build/rgl/screenshots/water_lua_obj3.png`，PNG 哈希 `fb144db9…`

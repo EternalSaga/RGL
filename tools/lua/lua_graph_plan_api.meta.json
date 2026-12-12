@@ -249,6 +249,45 @@
      ]
     },
     {
+     "name": "param_bool",
+     "lua": "param_bool",
+     "returns": "Result<bool, PlanLookupError>",
+     "params": [
+      {
+       "name": "name",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "external-id:RgParamValue::name"
+      }
+     ]
+    },
+    {
+     "name": "param_number",
+     "lua": "param_number",
+     "returns": "Result<double, PlanLookupError>",
+     "params": [
+      {
+       "name": "name",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "external-id:RgParamValue::name"
+      }
+     ]
+    },
+    {
+     "name": "param_text",
+     "lua": "param_text",
+     "returns": "Result<std::string_view, PlanLookupError>",
+     "params": [
+      {
+       "name": "name",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "external-id:RgParamValue::name"
+      }
+     ]
+    },
+    {
      "name": "pass_count",
      "lua": "pass_count",
      "returns": "std::int64_t",
@@ -382,7 +421,7 @@
        "name": "name",
        "type": "std::string_view",
        "lua": "string",
-       "string": "identifier:rg.state"
+       "string": "identifier:rg.entry"
       }
      ]
     },

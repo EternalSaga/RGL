@@ -149,6 +149,14 @@ export class GraphPlan {
 	bool patch_depth_store(std::string_view anchor);
 	/** activeFeatures 里有没有该 id（v0 互斥门在 Lua 侧判）。 */
 	[[nodiscard]] bool active_feature(std::string_view feature) const;
+	/** 数值参数（`RgPlanInput::params` 按名字取）；没有 = `(nil, notFound)`。 */
+	[[nodiscard]] lua::ffi::Result<double, PlanLookupError> param_number(
+		std::string_view name) const;
+	/** 布尔参数；没有 = `(nil, notFound)`。 */
+	[[nodiscard]] lua::ffi::Result<bool, PlanLookupError> param_bool(std::string_view name) const;
+	/** 枚举/文本参数；没有 = `(nil, notFound)`。 */
+	[[nodiscard]] lua::ffi::Result<std::string_view, PlanLookupError> param_text(
+		std::string_view name) const;
 	/** 图里有没有该 pass（base 已有或本 plan 将插）。 */
 	[[nodiscard]] bool has_pass(std::string_view pass) const;
 	/** 图里有没有该附件（base、已 append、或本 plan 建过的 builder）。 */
@@ -512,6 +520,44 @@ inline lua::ffi::Result<std::string_view, PlanLookupError> GraphPlan::color_inpu
 		return Lookup::fail(PlanLookupError::notFound);
 	}
 	return Lookup::fail(PlanLookupError::notFound);
+}
+
+/** 在 plan 输入参数里按名字找；没有 = nullptr（不补 schema 默认值）。
+ *  住模块命名空间而不是匿名空间：导出的 inline 方法要调它（TU-local 不许暴露）。 */
+inline const RgParamValue* findPlanParam(const RgPlanInput* input, std::string_view name) {
+	if (input == nullptr)
+		return nullptr;
+	for (const RgParamValue& value : input->params)
+		if (value.name == name)
+			return &value;
+	return nullptr;
+}
+
+inline lua::ffi::Result<double, PlanLookupError> GraphPlan::param_number(
+	std::string_view name) const {
+	using Lookup = lua::ffi::Result<double, PlanLookupError>;
+	const RgParamValue* value = findPlanParam(input, name);
+	if (value == nullptr)
+		return Lookup::fail(PlanLookupError::notFound);
+	return Lookup::ok(value->number);
+}
+
+inline lua::ffi::Result<bool, PlanLookupError> GraphPlan::param_bool(
+	std::string_view name) const {
+	using Lookup = lua::ffi::Result<bool, PlanLookupError>;
+	const RgParamValue* value = findPlanParam(input, name);
+	if (value == nullptr)
+		return Lookup::fail(PlanLookupError::notFound);
+	return Lookup::ok(value->boolean);
+}
+
+inline lua::ffi::Result<std::string_view, PlanLookupError> GraphPlan::param_text(
+	std::string_view name) const {
+	using Lookup = lua::ffi::Result<std::string_view, PlanLookupError>;
+	const RgParamValue* value = findPlanParam(input, name);
+	if (value == nullptr)
+		return Lookup::fail(PlanLookupError::notFound);
+	return Lookup::ok(value->text);
 }
 
 inline int64_t GraphPlan::pass_count() const {
