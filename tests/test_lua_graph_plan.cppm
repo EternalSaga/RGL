@@ -87,8 +87,10 @@ RgFeaturePlan cppWaterPlan(const RgGraphDesc& base) {
 	RgPassDesc water{.name = "water", .kind = RgPassKind::compute,
 		.state = "rtgi_denoise_pack"};
 	water.inputs = {
-		RgPassAttachment{.attachment = "scene_hdr", .usage = RgUsage::sampleRead},
-		RgPassAttachment{.attachment = "depth", .usage = RgUsage::sampleRead}};
+		RgPassAttachment{.attachment = "scene_hdr", .usage = RgUsage::sampleRead,
+			.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
+		RgPassAttachment{.attachment = "depth", .usage = RgUsage::sampleRead,
+			.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store}};
 	water.outputs = {RgPassAttachment{.attachment = "water_out",
 		.usage = RgUsage::storageImageWrite}};
 	water.compute = RgComputeDesc{.workgroup = {8u, 8u, 1u},
@@ -213,6 +215,94 @@ TEST_CASE("W2b LuaPlanProvider：生产 water_plan.lua 与 C++ planWater 落图�
 	const RgFeaturePlan blockedPlan = planFn(base, blockedInput);
 	CHECK(blockedPlan.refusal.refused());
 	CHECK(blockedPlan.refusal.code == RgRefusalCode::invalidEdit);
+}
+
+TEST_CASE("S3 Lua graph plan：从空图复现内建 deferred 图") {
+	// 内建 deferred 图（deferredRenderGraphDesc）逐 pass 用 Lua builder 重搭：
+	// 9 附件 + 5 pass（geometry / ao / light / transparent / tonemap），全部走 append。
+	// 判据 = 两张图的活动图摘要 / 附件表摘要逐位相同、diff 为空、两边都能编译。
+	// 这一步的用途是压 builder 的表达力上限；缺哪个 setter 就在这里红。
+	TempLuaFile script{"builtin_deferred", R"lua(
+local function plan()
+  local g = graph_new()
+  local function att(name, kind, format)
+    local a = g:new_attachment(name, kind, format)
+    g:append(a)
+  end
+  att("swapchain", rg.kind.swapchain, rg.format.inherit)
+  att(rg.name.depth, rg.kind.depth, rg.format.inherit)
+  att(rg.name.scene_hdr, rg.kind.offscreen, rg.format.rgba16_sfloat)
+  att(rg.name.ao, rg.kind.offscreen, rg.format.r8_unorm)
+  att("gbuffer_albedo", rg.kind.offscreen, rg.format.rgba8_srgb)
+  att("gbuffer_normal", rg.kind.offscreen, rg.format.rg16_snorm)
+  att("gbuffer_position", rg.kind.offscreen, rg.format.rgba32_sfloat)
+  att("gbuffer_metalrough", rg.kind.offscreen, rg.format.rgba8_unorm)
+  att("gbuffer_emissive", rg.kind.offscreen, rg.format.rgba16_sfloat)
+
+  local geometry = g:new_pass("geometry", rg.pass.drawMesh)
+  geometry:state(rg.state.opaque):draw_source(rg.draw.opaque)
+  geometry:output("gbuffer_albedo", rg.usage.colorWrite, rg.load.clear, rg.store.store)
+  geometry:output("gbuffer_normal", rg.usage.colorWrite, rg.load.clear, rg.store.store)
+  geometry:output("gbuffer_position", rg.usage.colorWrite, rg.load.clear, rg.store.store)
+  geometry:output("gbuffer_metalrough", rg.usage.colorWrite, rg.load.clear, rg.store.store)
+  geometry:output("gbuffer_emissive", rg.usage.colorWrite, rg.load.clear, rg.store.store)
+  geometry:output(rg.name.depth, rg.usage.depthWrite, rg.load.clear, rg.store.store)
+  g:append_pass(geometry)
+
+  local ao = g:new_pass(rg.name.ao, rg.pass.drawLight)
+  ao:state(rg.state.ao)
+  ao:output(rg.name.ao, rg.usage.colorWrite, rg.load.clear, rg.store.store)
+  ao:input(rg.name.depth, rg.usage.sampleRead)
+  g:append_pass(ao)
+
+  local light = g:new_pass(rg.name.light, rg.pass.drawLight)
+  light:state(rg.state.light)
+  light:input("gbuffer_albedo", rg.usage.sampleRead)
+  light:input("gbuffer_normal", rg.usage.sampleRead)
+  light:input("gbuffer_position", rg.usage.sampleRead)
+  light:input("gbuffer_metalrough", rg.usage.sampleRead)
+  light:input("gbuffer_emissive", rg.usage.sampleRead)
+  light:input(rg.name.ao, rg.usage.sampleRead)
+  light:output(rg.name.scene_hdr, rg.usage.colorWrite, rg.load.clear, rg.store.store)
+  g:append_pass(light)
+
+  local transparent = g:new_pass(rg.name.transparent, rg.pass.drawMesh)
+  transparent:state(rg.state.transparent):draw_source(rg.draw.transparent)
+  transparent:output(rg.name.scene_hdr, rg.usage.colorWrite, rg.load.load, rg.store.store)
+  transparent:output(rg.name.depth, rg.usage.depthWrite, rg.load.load, rg.store.store)
+  transparent:input(rg.name.ao, rg.usage.sampleRead)
+  g:append_pass(transparent)
+
+  local tonemap = g:new_pass(rg.name.tonemap, rg.pass.drawLight)
+  tonemap:state(rg.state.tonemap)
+  tonemap:output("swapchain", rg.usage.colorWrite, rg.load.clear, rg.store.store)
+  tonemap:input(rg.name.scene_hdr, rg.usage.sampleRead)
+  tonemap:input(rg.name.ao, rg.usage.sampleRead)
+  g:append_pass(tonemap)
+end
+return { plan = plan }
+)lua"};
+	LuaGraphPlanHost host;
+	std::string error;
+	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+
+	const RgGraphDesc expected = deferredRenderGraphDesc();
+	const RgGraphDesc empty;
+	const RgFeaturePlan plan = host.evaluate(empty, RgPlanInput{}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	REQUIRE_MESSAGE(!plan.refusal.refused(), plan.refusal.message);
+
+	RgGraphDesc actual;
+	const RgRefusal applied = applyFeaturePlan(actual, plan);
+	REQUIRE_MESSAGE(!applied.refused(), applied.message);
+
+	CHECK(rgActiveGraphHash(actual) == rgActiveGraphHash(expected));
+	CHECK(rgAttachmentTableHash(actual) == rgAttachmentTableHash(expected));
+	checkNoDiff(rgDiffGraphs(actual, expected, "lua", "builtin"));
+
+	const auto compiled = compileRenderGraph(actual);
+	const std::string compileError = compiled ? std::string{} : compiled.error().message;
+	CHECK_MESSAGE(compiled.has_value(), compileError);
 }
 
 TEST_CASE("S1 Lua graph plan：显式 builder 与手写 C++ plan 落图逐位等价") {

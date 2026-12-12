@@ -132,6 +132,8 @@ export class GraphPlan {
 	void insert_before(Borrowed<PassBuilder> pass, std::string_view anchor);
 	/** 在 anchor 后插入 pass（消费 builder）。 */
 	void insert_after(Borrowed<PassBuilder> pass, std::string_view anchor);
+	/** 把 pass 追加到图末（消费 builder；从空图搭整张图时用）。 */
+	void append_pass(Borrowed<PassBuilder> pass);
 	/** 把 targetPass 的一条输入从 from 改到 to。 */
 	void redirect_input(std::string_view targetPass, std::string_view from,
 		std::string_view to, RgUsage usage);
@@ -173,24 +175,27 @@ export class GraphPlan {
 	[[nodiscard]] const RgAttachmentDesc* findAttachment(std::string_view name) const;
 
   private:
-	/** 一条待落地 pass（insert op 在 finish 时成型）。 */
+	/** 一条待落地 pass（insert/append op 在 finish 时成型）。 */
 	struct PendingPass {
 		RgPassDesc desc;       ///< pass 声明
-		std::string anchor;    ///< 锚点 pass 名
+		std::string anchor;    ///< 锚点 pass 名（append 不用）
 		bool before = true;    ///< true = insert before
+		bool append = false;   ///< true = 追加到图末
 	};
 
 	/**
-	 * plan 视角下的 pass 顺序：base 顺序 + 按调用序模拟 insert（与 applyFeaturePlan
-	 * 的「逐条插在锚点前/后」一致）。查询（color_input / patch_depth_store）用它，
-	 * 避免「has_pass 说有、别的查询说没有」。
+	 * 当前已排队 op 的落图序（与 finish() 完全一致）：附件 → pass → 直接 op（patch）
+	 * → redirect。
 	 */
-	[[nodiscard]] std::vector<const RgPassDesc*> orderedPasses() const;
-	/** 一条 pass 的第一条场景色输入（找不到 = 空）。 */
-	[[nodiscard]] std::string_view firstColorInput(const RgPassDesc& pass) const;
-	/** 把已排队的改道 / 追加输入按调用序重放到 current 上。 */
-	[[nodiscard]] std::string_view replayInputEdits(std::string_view pass,
-		std::string_view current) const;
+	[[nodiscard]] std::vector<RgEditOp> collectOps() const;
+	/**
+	 * plan 视角的图：base + collectOps() 逐条过**真正的** applyFeaturePlan（忽略拒绝）。
+	 *
+	 * 为什么不让 builder 自己模拟：插入顺序、改道重放、patch 目标这些语义只有
+	 * applyFeaturePlan 一处权威；在 builder 里再写一份 = 两份会漂的实现。
+	 * 计划求值只在启动/编辑器安全点，复制一份 desc 的代价可以忽略。
+	 */
+	[[nodiscard]] RgGraphDesc planView() const;
 
 	const RgGraphDesc* base = nullptr;
 	const RgPlanInput* input = nullptr;
@@ -272,8 +277,10 @@ inline Borrowed<PassBuilder> PassBuilder::input(std::string_view attachment, RgU
 				"PassBuilder.input: attachment '" + std::string{attachment}
 					+ "' is not in the base graph or created by this plan");
 		else
-			desc.inputs.push_back(
-				RgPassAttachment{.attachment = std::string{attachment}, .usage = usage});
+			// 读边的 load/store 编译器不消费，但图摘要含这两格：显式写 load/store
+			// （与内建图的手写读边同一约定），别让默认值 clear/store 变成假差异。
+			desc.inputs.push_back(RgPassAttachment{.attachment = std::string{attachment},
+				.usage = usage, .loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store});
 	}
 	return Borrowed<PassBuilder>{this};
 }
@@ -405,6 +412,14 @@ inline void GraphPlan::insert_after(Borrowed<PassBuilder> pass, std::string_view
 		PendingPass{.desc = pass.p->take(), .anchor = std::string{anchor}, .before = false});
 }
 
+inline void GraphPlan::append_pass(Borrowed<PassBuilder> pass) {
+	if (pass.p == nullptr || pass.p->is_consumed()) {
+		refuseOnce(RgRefusalCode::invalidEdit, "GraphPlan.append_pass: null or already inserted pass");
+		return;
+	}
+	pendingPasses.push_back(PendingPass{.desc = pass.p->take(), .append = true});
+}
+
 inline void GraphPlan::redirect_input(std::string_view targetPass, std::string_view from,
 	std::string_view to, RgUsage usage) {
 	redirects.push_back(RgEditOp{.kind = RgEditOpKind::redirectInput,
@@ -427,18 +442,21 @@ inline void GraphPlan::patch_store_op(std::string_view targetPass, std::string_v
 }
 
 inline bool GraphPlan::patch_depth_store(std::string_view anchor) {
-	const std::vector<const RgPassDesc*> order = orderedPasses();
-	const auto anchorIt = std::ranges::find_if(order,
-		[&](const RgPassDesc* pass) { return pass->name == anchor; });
-	if (anchorIt == order.end())
+	const RgGraphDesc view = planView();
+	size_t anchorIdx = view.passes.size();
+	for (size_t i = 0; i < view.passes.size(); ++i)
+		if (view.passes[i].name == anchor) {
+			anchorIdx = i;
+			break;
+		}
+	if (anchorIdx == view.passes.size())
 		return false;
-	const size_t anchorIdx = static_cast<size_t>(anchorIt - order.begin());
 	for (size_t i = anchorIdx; i-- > 0;) {
-		for (const auto& out : order[i]->outputs) {
+		for (const auto& out : view.passes[i].outputs) {
 			if (out.usage != RgUsage::depthWrite)
 				continue;
 			plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
-				.targetPass = order[i]->name, .targetAttachment = out.attachment,
+				.targetPass = view.passes[i].name, .targetAttachment = out.attachment,
 				.usage = RgUsage::depthWrite, .storeOp = RgStoreOp::store});
 			return true;
 		}
@@ -456,90 +474,42 @@ inline bool GraphPlan::active_feature(std::string_view feature) const {
 }
 
 inline bool GraphPlan::has_pass(std::string_view pass) const {
-	for (const auto& basePass : base->passes)
-		if (basePass.name == pass)
-			return true;
-	for (const auto& pending : pendingPasses)
-		if (pending.desc.name == pass)
-			return true;
-	return false;
+	const RgGraphDesc view = planView();
+	return std::ranges::any_of(view.passes,
+		[&](const RgPassDesc& candidate) { return candidate.name == pass; });
 }
 
 inline bool GraphPlan::has_attachment(std::string_view attachment) const {
-	return findAttachment(attachment) != nullptr;
-}
-
-inline std::vector<const RgPassDesc*> GraphPlan::orderedPasses() const {
-	std::vector<const RgPassDesc*> order;
-	order.reserve(base->passes.size() + pendingPasses.size());
-	for (const auto& pass : base->passes)
-		order.push_back(&pass);
-	for (const auto& pending : pendingPasses) {
-		const auto anchor = std::ranges::find_if(order,
-			[&](const RgPassDesc* pass) { return pass->name == pending.anchor; });
-		if (anchor == order.end()) {
-			// 锚点不存在：apply 会 missingAnchor；查询先放末尾，不让它凭空消失。
-			order.push_back(&pending.desc);
-			continue;
-		}
-		const auto at = anchor - order.begin() + (pending.before ? 0 : 1);
-		order.insert(order.begin() + at, &pending.desc);
-	}
-	return order;
-}
-
-inline std::string_view GraphPlan::firstColorInput(const RgPassDesc& pass) const {
-	for (const auto& in : pass.inputs) {
-		if (in.usage != RgUsage::sampleRead)
-			continue;
-		const RgAttachmentDesc* attachment = findAttachment(in.attachment);
-		if (attachment == nullptr)
-			continue;
-		if (attachment->kind == RgAttachmentKind::offscreen
-			|| attachment->kind == RgAttachmentKind::swapchain)
-			return in.attachment;
-	}
-	return {};
-}
-
-inline std::string_view GraphPlan::replayInputEdits(std::string_view pass,
-	std::string_view current) const {
-	// 已排队的改道按调用序重放：查询看到的是 plan 落图后的输入。
-	for (const RgEditOp& op : redirects) {
-		if (op.targetPass != pass || op.usage != RgUsage::sampleRead)
-			continue;
-		if (op.kind == RgEditOpKind::redirectInput && op.fromAttachment == current) {
-			current = op.toAttachment;
-		} else if (op.kind == RgEditOpKind::appendInput && current.empty()) {
-			const RgAttachmentDesc* attachment = findAttachment(op.input.attachment);
-			if (attachment != nullptr
-				&& (attachment->kind == RgAttachmentKind::offscreen
-					|| attachment->kind == RgAttachmentKind::swapchain))
-				current = op.input.attachment;
-		}
-	}
-	return current;
+	const RgGraphDesc view = planView();
+	return std::ranges::any_of(view.attachments,
+		[&](const RgAttachmentDesc& candidate) { return candidate.name == attachment; });
 }
 
 inline lua::ffi::Result<std::string_view, PlanLookupError> GraphPlan::color_input(
 	std::string_view pass) const {
 	using Lookup = lua::ffi::Result<std::string_view, PlanLookupError>;
-	const RgPassDesc* found = nullptr;
-	for (const RgPassDesc* candidate : orderedPasses())
-		if (candidate->name == pass) {
-			found = candidate;
-			break;
+	const RgGraphDesc view = planView();
+	for (const auto& candidate : view.passes) {
+		if (candidate.name != pass)
+			continue;
+		for (const auto& in : candidate.inputs) {
+			if (in.usage != RgUsage::sampleRead)
+				continue;
+			const auto attachment = std::ranges::find_if(view.attachments,
+				[&](const RgAttachmentDesc& a) { return a.name == in.attachment; });
+			if (attachment == view.attachments.end())
+				continue;
+			if (attachment->kind == RgAttachmentKind::offscreen
+				|| attachment->kind == RgAttachmentKind::swapchain)
+				return Lookup::ok(in.attachment);
 		}
-	if (found == nullptr)
 		return Lookup::fail(PlanLookupError::notFound);
-	const std::string_view current = replayInputEdits(pass, firstColorInput(*found));
-	if (current.empty())
-		return Lookup::fail(PlanLookupError::notFound);
-	return Lookup::ok(current);
+	}
+	return Lookup::fail(PlanLookupError::notFound);
 }
 
 inline int64_t GraphPlan::pass_count() const {
-	return static_cast<int64_t>(base->passes.size() + pendingPasses.size());
+	return static_cast<int64_t>(planView().passes.size());
 }
 
 inline void GraphPlan::refuse(RgRefusalCode code, std::string_view message) {
@@ -548,26 +518,39 @@ inline void GraphPlan::refuse(RgRefusalCode code, std::string_view message) {
 	plan.refusal.message = std::string{message};
 }
 
-inline RgFeaturePlan GraphPlan::finish() const {
-	RgFeaturePlan out;
-	out.refusal = plan.refusal;
-	out.ops.reserve(attachments.size() + pendingPasses.size() + plan.ops.size()
+inline std::vector<RgEditOp> GraphPlan::collectOps() const {
+	std::vector<RgEditOp> ops;
+	ops.reserve(attachments.size() + pendingPasses.size() + plan.ops.size()
 		+ redirects.size());
 	for (const auto& attachment : attachments)
-		out.ops.push_back(
+		ops.push_back(
 			RgEditOp{.kind = RgEditOpKind::appendAttachment, .attachment = attachment});
 	for (const auto& pass : pendingPasses) {
 		RgEditOp op;
-		op.kind = pass.before ? RgEditOpKind::insertPassBefore : RgEditOpKind::insertPassAfter;
+		op.kind = pass.append ? RgEditOpKind::appendPass
+			: (pass.before ? RgEditOpKind::insertPassBefore
+				       : RgEditOpKind::insertPassAfter);
 		op.pass = pass.desc;
 		op.anchor = pass.anchor;
-		out.ops.push_back(std::move(op));
+		ops.push_back(std::move(op));
 	}
 	// patch 排在 insert 之后：补丁可能指向本 plan 刚插入的 pass（apply 逐条执行）。
-	out.ops.insert(out.ops.end(), plan.ops.begin(), plan.ops.end());
-	for (const auto& redirect : redirects)
-		out.ops.push_back(redirect);
-	return out;
+	ops.insert(ops.end(), plan.ops.begin(), plan.ops.end());
+	ops.insert(ops.end(), redirects.begin(), redirects.end());
+	return ops;
+}
+
+inline RgGraphDesc GraphPlan::planView() const {
+	RgGraphDesc view = *base;
+	RgFeaturePlan ops;
+	ops.ops = collectOps();
+	// 拒绝 = 这一条及其后没落上，查询看到的是落图前的状态，与最终 apply 的可见结果一致。
+	(void)applyFeaturePlan(view, ops);
+	return view;
+}
+
+inline RgFeaturePlan GraphPlan::finish() const {
+	return RgFeaturePlan{.ops = collectOps(), .refusal = plan.refusal};
 }
 
 }  // namespace RGL

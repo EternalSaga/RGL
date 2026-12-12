@@ -42,6 +42,10 @@ function GraphPlan:append(attachment) end
 ---@param usage RgUsage
 function GraphPlan:append_input(targetPass, attachment, usage) end
 
+--- 把 pass 追加到图末（消费 builder）。
+---@param pass PassBuilder
+function GraphPlan:append_pass(pass) end
+
 --- 某 pass 的场景色输入（plan 视角）；找不到 = `(nil, notFound)`。
 ---@param pass string
 ---@return string|nil value, PlanLookupError|nil err

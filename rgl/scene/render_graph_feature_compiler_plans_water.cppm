@@ -150,9 +150,11 @@ RgFeaturePlan planWater(const RgGraphDesc& desc, const RgPlanInput& input) {
 				.storeOp = RgStoreOp::store}},
 			.inputs = {
 				RgPassAttachment{.attachment = std::string{kSceneHdrName},
-					.usage = RgUsage::sampleRead},
+					.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
+					.storeOp = RgStoreOp::store},
 				RgPassAttachment{.attachment = std::string{kDepthName},
-					.usage = RgUsage::sampleRead}}},
+					.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
+					.storeOp = RgStoreOp::store}}},
 		.anchor = tonemap->name});
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::redirectInput,
 		.targetPass = tonemap->name, .fromAttachment = *colorInput,

@@ -79,6 +79,8 @@ class GraphPlan {
 	/// 在 anchor 后插入 pass（消费 builder）。
 	/// @ffi string:anchor:identifier rg.name
 	void insert_after(Borrowed<PassBuilder> pass, std::string_view anchor);
+	/// 把 pass 追加到图末（消费 builder）。
+	void append_pass(Borrowed<PassBuilder> pass);
 	/// 把 targetPass 的一条输入从 from 改到 to。
 	/// @ffi string:targetPass:identifier rg.name
 	/// @ffi string:from:identifier rg.name

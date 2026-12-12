@@ -115,6 +115,19 @@
      ]
     },
     {
+     "name": "append_pass",
+     "lua": "append_pass",
+     "returns": "void",
+     "params": [
+      {
+       "name": "pass",
+       "type": "Borrowed<PassBuilder>",
+       "lua": "PassBuilder",
+       "string": null
+      }
+     ]
+    },
+    {
      "name": "color_input",
      "lua": "color_input",
      "returns": "Result<std::string_view, PlanLookupError>",
