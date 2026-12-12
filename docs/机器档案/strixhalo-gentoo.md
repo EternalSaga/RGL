@@ -14,7 +14,7 @@
 | 内存 | 物理 64 GiB；**2026-12-09 起 BIOS 显存分配 = Auto**（不再固定切 32 GiB）：Linux 可见 ~61 GiB（MemTotal 64,957,820 kB），GPU 按需从系统内存分配，用户实测上限 32 GiB；当前 idle `mem_info_vram_total` = 512 MiB，GTT ≈31 GiB |
 | 工具链 | clang 23.1.6 · CMake 4.3.4 · Ninja 1.13.2 · Release |
 | 仓库 | `~/program/RGL`（2026-11-24 在架；开工前先 `git pull` 对齐本机 HEAD） |
-| 构建目录 | `build/`（同其它机器，CWD = `build/rgl/`） |
+| 构建目录 | `build/`（同其它机器，CWD = `build/rgl/`）；本机 `build/` 挂 zram、冷备 `build.disk/`，命令 → `docs/构建.md` §构建目录挂 zram |
 
 ## 单块 GPU
 
