@@ -196,10 +196,22 @@ typed setter，不按字符串名字查字段。
 | S2 | `apigen` 从窄头生成绑定/stub；与 S1 手写版对拍 | ✅ 2026-12-10：绑定全生成，`just lua-graph-api-check` 逐字节 |
 | S3 | 用 Lua builder 复现内建 deferred 图 | ✅ 2026-12-12：9 附件 + 5 pass 摘要逐位相同；补 `append_pass`；查询改为 apply 工作副本 |
 | S4 | 把一条简单特性（velocity 或 ao_apply）的 plan 写成 Lua | ✅ 2026-12-12：ao_apply；补 `swapchain_color_consumer` |
-| S5 | ReSTIR/DI ops 化后，Lua plan 重写其中一条链 | 前置已完成，可开工，未做 |
+| S5 | ReSTIR/DI ops 化后，Lua plan 重写其中一条链 | ✅ 2026-12-12：rtgi.di；两档 dynamic_tlas 落图摘要逐位相同，拒绝面同轴 |
 | W2b | 水面生产 plan 切 Lua | ✅ 2026-12-10：`water_plan.lua` 生产，C++ `planWater` 仅 oracle |
 | Q7 | 已注册条目名进 Lua 词表（`rg.entry.*`） | ✅ 2026-12-12：`entry_state` 只认 `rg.entry`；词表从 `builtinRuntimeResourcePlan` 派生 |
 | W3 | 参数块接进 Lua（读侧） | ✅ 2026-12-12：`param_number/bool/text` 读 `RgPlanInput::params`；water schema + `builtinIntent` 种值；编辑器写侧仍推迟 |
+
+S5 的额外产出（2026-12-12）：
+
+- `rg.name` 原来漏了 G-buffer 通道名：它们住叶子模块 `gbuffer_contract.cppm`，而词表生成器
+  只扫 `render_graph_contracts`。生成器补扫该模块后 `gbuffer_normal` 等才可用。
+- 新原语（都从 C++ 单一来源转发，不在 Lua 侧重算）：`deferred_light`（`rgDeferredLightIndex`）、
+  `has_gbuffer_contract`（`rgGBufferContractHeld`）、`depth_source`（前驱 depth 写者名）、
+  `has_input`；`input_ops`（显式 load/store）与 `resident`（AS/buffer 附件）。
+- 提交 blit 的 pass 名（`rtgi_di_commit_*`）不是 `k*Name` 常量，Lua 只能写字面量；S5 的判据是
+  落图等价，所以先这样。生产化前要么把它们变成常量，要么给一条表驱动的 op。
+- 顺手修了 S4 留下的两个真 UAF：`color_input` / `swapchain_color_consumer` 返回的
+  `string_view` 指向 `planView()` 的局部副本。现在名字先拷进 `GraphPlan::scratchName`。
 
 S3 的额外产出（2026-12-12）：
 
@@ -261,9 +273,8 @@ S3 的额外产出（2026-12-12）：
 
 ## 11. 下一步
 
-S3/S4 已完成，Q7 与 W3 读侧也已完成。剩余阶梯：S5（ReSTIR/DI 链）。
-并行的小项：Q4 的错误位置、W3 写侧（编辑器面板 + trial/commit）、
-W4（水面接后处理链头部插入）。
+S3/S4/S5 已完成，Q7 与 W3 读侧也已完成。后续小项：Q4 的错误位置、
+W3 写侧（编辑器面板 + trial/commit）、W4（水面接后处理链头部插入）。
 
 ## 12. Shader 单一真相源（硬约束）
 

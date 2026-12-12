@@ -1,6 +1,7 @@
 // 由 tools/lua_graph_api.py 从 C++ 单一来源生成；**不要手改**。
-// 来源：rgl/scene/render_graph_contracts.cppm（k*Name）、rgl/base/pass_vocabulary.cppm（kAllPassStates / kComputePassStates /
-//       kAllDrawSources）、rgl/scene/render_graph_formats.cppm（格式表）、rgl/scene/render_graph_features_catalog.cppm（实现 id）
+// 来源：rgl/scene/render_graph_contracts.cppm（k*Name）、rgl/base/gbuffer_contract.cppm（G-buffer 通道名）、
+//       rgl/base/pass_vocabulary.cppm（kAllPassStates / kComputePassStates / kAllDrawSources）、
+//       rgl/scene/render_graph_formats.cppm（格式表）、rgl/scene/render_graph_features_catalog.cppm（实现 id）
 // 重新生成：python3 tools/lua_graph_api.py
 //
 // 表项只写**常量名**（有常量时）：键 = 值本身，prelude 在运行期取值，不抄第二份
@@ -121,6 +122,11 @@ export inline constexpr std::string_view kRgNameVocabulary[] = {
 	kSceneTlasResourceName,
 	kSceneTlasPrevResourceName,
 	kShadowMapName,
+	kGBufferEmissiveName,
+	kGBufferMetalRoughName,
+	kGBufferNormalName,
+	kGBufferPositionName,
+	kGBufferAlbedoName,
 };
 
 /** 附件格式词表（`rgFormatTable` + `rgDepthFormatTable` + inherit 的派生副本）。 */

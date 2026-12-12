@@ -21,6 +21,11 @@ function AttachmentBuilder:history(on) end
 ---@return AttachmentBuilder
 function AttachmentBuilder:reserved(on) end
 
+--- 常驻附件（AS / buffer 这类不由特性 plan 拥有的资源）。
+---@param on boolean
+---@return AttachmentBuilder
+function AttachmentBuilder:resident(on) end
+
 --- storageImage=true（compute 输出必须置真；仅 offscreen）。
 ---@param on boolean
 ---@return AttachmentBuilder
@@ -51,10 +56,31 @@ function GraphPlan:append_pass(pass) end
 ---@return string|nil value, PlanLookupError|nil err
 function GraphPlan:color_input(pass) end
 
+--- deferred light pass 的名字（kind=drawLight 且 state=kDeferredLightState）。
+--- 找不到 = `(nil, notFound)`。
+---@return string|nil value, PlanLookupError|nil err
+function GraphPlan:deferred_light() end
+
+--- anchor 之前最近一个 depthWrite 输出的附件名；没有 = 规范深度名（rg.name.depth）。
+---@param anchor string
+---@return string
+function GraphPlan:depth_source(anchor) end
+
 --- 图里有没有该附件（base、已 append、或本 plan 建过的 builder）。
 ---@param attachment string
 ---@return boolean
 function GraphPlan:has_attachment(attachment) end
+
+--- G-buffer 契约表（kGBufferAttachments）的每个通道是否都在附件表里。
+---@return boolean
+function GraphPlan:has_gbuffer_contract() end
+
+--- pass 是否已有该附件 + usage 的输入边。
+---@param targetPass string
+---@param attachment string
+---@param usage RgUsage
+---@return boolean
+function GraphPlan:has_input(targetPass, attachment, usage) end
 
 --- 图里有没有该 pass（base 已有或本 plan 将插）。
 ---@param pass string
@@ -144,11 +170,19 @@ function PassBuilder:draw_source(name) end
 ---@return PassBuilder
 function PassBuilder:entry_state(name) end
 
---- 追加一条读边。
+--- 追加一条读边（load/store 显式写 load/store）。
 ---@param attachment string
 ---@param usage RgUsage
 ---@return PassBuilder
 function PassBuilder:input(attachment, usage) end
+
+--- 追加一条读边并显式给 load/store（要默认 clear/store 的形状时用）。
+---@param attachment string
+---@param usage RgUsage
+---@param load RgLoadOp
+---@param store RgStoreOp
+---@return PassBuilder
+function PassBuilder:input_ops(attachment, usage, load, store) end
 
 --- 追加一条写边（load/store 是类型化枚举）。
 ---@param attachment string

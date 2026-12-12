@@ -18,13 +18,18 @@ export void registerGraphPlanBindings(lua::embed::State& state) {
   state.Method<&AttachmentBuilder::extent_scale>("AttachmentBuilder", "extent_scale");
   state.Method<&AttachmentBuilder::history>("AttachmentBuilder", "history");
   state.Method<&AttachmentBuilder::reserved>("AttachmentBuilder", "reserved");
+  state.Method<&AttachmentBuilder::resident>("AttachmentBuilder", "resident");
   state.Method<&AttachmentBuilder::storage_image>("AttachmentBuilder", "storage_image");
   state.Method<&GraphPlan::active_feature>("GraphPlan", "active_feature");
   state.Method<&GraphPlan::append>("GraphPlan", "append");
   state.Method<&GraphPlan::append_input>("GraphPlan", "append_input");
   state.Method<&GraphPlan::append_pass>("GraphPlan", "append_pass");
   state.Method<&GraphPlan::color_input>("GraphPlan", "color_input");
+  state.Method<&GraphPlan::deferred_light>("GraphPlan", "deferred_light");
+  state.Method<&GraphPlan::depth_source>("GraphPlan", "depth_source");
   state.Method<&GraphPlan::has_attachment>("GraphPlan", "has_attachment");
+  state.Method<&GraphPlan::has_gbuffer_contract>("GraphPlan", "has_gbuffer_contract");
+  state.Method<&GraphPlan::has_input>("GraphPlan", "has_input");
   state.Method<&GraphPlan::has_pass>("GraphPlan", "has_pass");
   state.Method<&GraphPlan::insert_after>("GraphPlan", "insert_after");
   state.Method<&GraphPlan::insert_before>("GraphPlan", "insert_before");
@@ -42,6 +47,7 @@ export void registerGraphPlanBindings(lua::embed::State& state) {
   state.Method<&PassBuilder::draw_source>("PassBuilder", "draw_source");
   state.Method<&PassBuilder::entry_state>("PassBuilder", "entry_state");
   state.Method<&PassBuilder::input>("PassBuilder", "input");
+  state.Method<&PassBuilder::input_ops>("PassBuilder", "input_ops");
   state.Method<&PassBuilder::output>("PassBuilder", "output");
   state.Method<&PassBuilder::size_from>("PassBuilder", "size_from");
   state.Method<&PassBuilder::state>("PassBuilder", "state");

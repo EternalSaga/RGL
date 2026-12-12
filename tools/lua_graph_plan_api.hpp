@@ -126,6 +126,20 @@ class GraphPlan {
 	/// 找不到 = `(nil, notFound)`。
 	/// @ffi string:identifier rg.name
 	Result<std::string_view, PlanLookupError> swapchain_color_consumer() const;
+	/// deferred light pass 的名字（kind=drawLight 且 state=kDeferredLightState）。
+	/// 找不到 = `(nil, notFound)`。
+	/// @ffi string:identifier rg.name
+	Result<std::string_view, PlanLookupError> deferred_light() const;
+	/// G-buffer 契约表（kGBufferAttachments）的每个通道是否都在附件表里。
+	bool has_gbuffer_contract() const;
+	/// anchor 之前最近一个 depthWrite 输出的附件名；没有 = 规范深度名（rg.name.depth）。
+	/// @ffi string:anchor:identifier rg.name
+	/// @ffi string:external-id RgAttachmentDesc::name
+	std::string_view depth_source(std::string_view anchor) const;
+	/// pass 是否已有该附件 + usage 的输入边。
+	/// @ffi string:targetPass:identifier rg.name
+	/// @ffi string:attachment:identifier rg.name
+	bool has_input(std::string_view targetPass, std::string_view attachment, RgUsage usage) const;
 	/// base pass 数 + 本 plan 将插的 pass 数。
 	std::int64_t pass_count();
 	/// 显式拒绝（覆盖此前自动拒绝）。
@@ -157,10 +171,15 @@ class PassBuilder {
 	/// @ffi string:identifier rg.name
 	/// @return PassBuilder
 	Borrowed<PassBuilder> size_from(std::string_view attachment);
-	/// 追加一条读边。
+	/// 追加一条读边（load/store 显式写 load/store）。
 	/// @ffi string:identifier rg.name
 	/// @return PassBuilder
 	Borrowed<PassBuilder> input(std::string_view attachment, RgUsage usage);
+	/// 追加一条读边并显式给 load/store（要默认 clear/store 的形状时用）。
+	/// @ffi string:identifier rg.name
+	/// @return PassBuilder
+	Borrowed<PassBuilder> input_ops(std::string_view attachment, RgUsage usage, RgLoadOp load,
+		RgStoreOp store);
 	/// 追加一条写边（load/store 是类型化枚举）。
 	/// @ffi string:identifier rg.name
 	/// @return PassBuilder
@@ -188,6 +207,9 @@ class AttachmentBuilder {
 	/// 预规划占位附件（reserved）。
 	/// @return AttachmentBuilder
 	Borrowed<AttachmentBuilder> reserved(bool on);
+	/// 常驻附件（AS / buffer 这类不由特性 plan 拥有的资源）。
+	/// @return AttachmentBuilder
+	Borrowed<AttachmentBuilder> resident(bool on);
 };
 
 }  // namespace RGL::graph_plan_api

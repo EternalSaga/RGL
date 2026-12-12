@@ -52,6 +52,9 @@ export class PassBuilder {
 	Borrowed<PassBuilder> size_from(std::string_view attachment);
 	/** 追加一条读边（附件必须已在 base 或本 plan 的 new_attachment 里）。 */
 	Borrowed<PassBuilder> input(std::string_view attachment, RgUsage usage);
+	/** 追加一条读边并显式给 load/store（要默认 clear/store 的形状时用）。 */
+	Borrowed<PassBuilder> input_ops(std::string_view attachment, RgUsage usage, RgLoadOp load,
+		RgStoreOp store);
 	/** 追加一条写边（load/store 是类型化枚举；compute 输出用 storageImageWrite）。 */
 	Borrowed<PassBuilder> output(std::string_view attachment, RgUsage usage, RgLoadOp load,
 		RgStoreOp store);
@@ -87,6 +90,8 @@ export class AttachmentBuilder {
 	Borrowed<AttachmentBuilder> history(bool on);
 	/** 预规划占位附件（reserved）。 */
 	Borrowed<AttachmentBuilder> reserved(bool on);
+	/** 常驻附件（AS / buffer 这类不由特性 plan 拥有的资源）。 */
+	Borrowed<AttachmentBuilder> resident(bool on);
 
 	/**
 	 * 构造一条附件 builder（GraphPlan 调用；脚本不直接构造）。
@@ -173,6 +178,18 @@ export class GraphPlan {
 	 */
 	[[nodiscard]] lua::ffi::Result<std::string_view, PlanLookupError>
 	swapchain_color_consumer() const;
+	/**
+	 * deferred light pass 的名字（kind=drawLight 且 state=kDeferredLightState）；
+	 * 找不到 = `(nil, notFound)`。
+	 */
+	[[nodiscard]] lua::ffi::Result<std::string_view, PlanLookupError> deferred_light() const;
+	/** G-buffer 契约表（kGBufferAttachments）的每个通道是否都在附件表里。 */
+	[[nodiscard]] bool has_gbuffer_contract() const;
+	/** anchor 之前最近一个 depthWrite 输出的附件名；没有 = 规范深度名。 */
+	[[nodiscard]] std::string_view depth_source(std::string_view anchor) const;
+	/** pass 是否已有该附件 + usage 的输入边。 */
+	[[nodiscard]] bool has_input(std::string_view targetPass, std::string_view attachment,
+		RgUsage usage) const;
 	/** base pass 数 + 本 plan 将插的 pass 数。 */
 	[[nodiscard]] int64_t pass_count() const;
 	/** 显式拒绝（覆盖此前自动拒绝）。 */
@@ -213,6 +230,12 @@ export class GraphPlan {
 
 	const RgGraphDesc* base = nullptr;
 	const RgPlanInput* input = nullptr;
+	/**
+	 * FFI 字符串返回的落地缓冲。`planView()` 是局部副本，返回指向它的 `string_view`
+	 * 会在 lua_cpp 把值复制进 Lua 之前悬空（S4 的两个方法实测踩过这个形状）。
+	 * 名字一律先拷进这里；Lua 侧 `put` 立即复制，下一次调用覆盖它是安全的。
+	 */
+	mutable std::string scratchName;
 	RgFeaturePlan plan;
 	std::vector<std::unique_ptr<PassBuilder>> passBuilders;
 	std::vector<std::unique_ptr<AttachmentBuilder>> attachmentBuilders;
@@ -285,16 +308,21 @@ inline Borrowed<PassBuilder> PassBuilder::size_from(std::string_view attachment)
 }
 
 inline Borrowed<PassBuilder> PassBuilder::input(std::string_view attachment, RgUsage usage) {
+	// 读边的 load/store 编译器不消费，但图摘要含这两格：显式写 load/store
+	// （与内建图的手写读边同一约定），别让默认值 clear/store 变成假差异。
+	return input_ops(attachment, usage, RgLoadOp::load, RgStoreOp::store);
+}
+
+inline Borrowed<PassBuilder> PassBuilder::input_ops(std::string_view attachment, RgUsage usage,
+	RgLoadOp load, RgStoreOp store) {
 	if (!consumed) {
 		if (owner->findAttachment(attachment) == nullptr)
 			owner->refuseOnce(RgRefusalCode::invalidEdit,
-				"PassBuilder.input: attachment '" + std::string{attachment}
+				"PassBuilder read edge: attachment '" + std::string{attachment}
 					+ "' is not in the base graph or created by this plan");
 		else
-			// 读边的 load/store 编译器不消费，但图摘要含这两格：显式写 load/store
-			// （与内建图的手写读边同一约定），别让默认值 clear/store 变成假差异。
 			desc.inputs.push_back(RgPassAttachment{.attachment = std::string{attachment},
-				.usage = usage, .loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store});
+				.usage = usage, .loadOp = load, .storeOp = store});
 	}
 	return Borrowed<PassBuilder>{this};
 }
@@ -358,6 +386,12 @@ inline Borrowed<AttachmentBuilder> AttachmentBuilder::history(bool on) {
 inline Borrowed<AttachmentBuilder> AttachmentBuilder::reserved(bool on) {
 	if (!consumed)
 		desc.reserved = on;
+	return Borrowed<AttachmentBuilder>{this};
+}
+
+inline Borrowed<AttachmentBuilder> AttachmentBuilder::resident(bool on) {
+	if (!consumed)
+		desc.resident = on;
 	return Borrowed<AttachmentBuilder>{this};
 }
 
@@ -514,50 +548,44 @@ inline lua::ffi::Result<std::string_view, PlanLookupError> GraphPlan::color_inpu
 			if (attachment == view.attachments.end())
 				continue;
 			if (attachment->kind == RgAttachmentKind::offscreen
-				|| attachment->kind == RgAttachmentKind::swapchain)
-				return Lookup::ok(in.attachment);
+				|| attachment->kind == RgAttachmentKind::swapchain) {
+				scratchName = in.attachment;  // 别返回局部 view 的成员（见 scratchName）
+				return Lookup::ok(scratchName);
+			}
 		}
 		return Lookup::fail(PlanLookupError::notFound);
 	}
 	return Lookup::fail(PlanLookupError::notFound);
 }
 
-/** 在 plan 输入参数里按名字找；没有 = nullptr（不补 schema 默认值）。
+/** 在 plan 输入参数里按名字取字段；没有 = notFound（不补 schema 默认值）。
  *  住模块命名空间而不是匿名空间：导出的 inline 方法要调它（TU-local 不许暴露）。 */
-inline const RgParamValue* findPlanParam(const RgPlanInput* input, std::string_view name) {
-	if (input == nullptr)
-		return nullptr;
-	for (const RgParamValue& value : input->params)
-		if (value.name == name)
-			return &value;
-	return nullptr;
+template <class T, class Pick>
+lua::ffi::Result<T, PlanLookupError> lookupParam(const RgPlanInput* input, std::string_view name,
+	Pick pick) {
+	using Lookup = lua::ffi::Result<T, PlanLookupError>;
+	if (input != nullptr)
+		for (const RgParamValue& value : input->params)
+			if (value.name == name)
+				return Lookup::ok(pick(value));
+	return Lookup::fail(PlanLookupError::notFound);
 }
 
 inline lua::ffi::Result<double, PlanLookupError> GraphPlan::param_number(
 	std::string_view name) const {
-	using Lookup = lua::ffi::Result<double, PlanLookupError>;
-	const RgParamValue* value = findPlanParam(input, name);
-	if (value == nullptr)
-		return Lookup::fail(PlanLookupError::notFound);
-	return Lookup::ok(value->number);
+	return lookupParam<double>(input, name, [](const RgParamValue& v) { return v.number; });
 }
 
 inline lua::ffi::Result<bool, PlanLookupError> GraphPlan::param_bool(
 	std::string_view name) const {
-	using Lookup = lua::ffi::Result<bool, PlanLookupError>;
-	const RgParamValue* value = findPlanParam(input, name);
-	if (value == nullptr)
-		return Lookup::fail(PlanLookupError::notFound);
-	return Lookup::ok(value->boolean);
+	return lookupParam<bool>(input, name, [](const RgParamValue& v) { return v.boolean; });
 }
 
 inline lua::ffi::Result<std::string_view, PlanLookupError> GraphPlan::param_text(
 	std::string_view name) const {
-	using Lookup = lua::ffi::Result<std::string_view, PlanLookupError>;
-	const RgParamValue* value = findPlanParam(input, name);
-	if (value == nullptr)
-		return Lookup::fail(PlanLookupError::notFound);
-	return Lookup::ok(value->text);
+	// 显式返回 string_view：按值返回 std::string 会在 ok() 之后悬空（实测读到空串）。
+	return lookupParam<std::string_view>(input, name,
+		[](const RgParamValue& v) -> std::string_view { return v.text; });
 }
 
 inline int64_t GraphPlan::pass_count() const {
@@ -571,7 +599,48 @@ GraphPlan::swapchain_color_consumer() const {
 	const auto index = swapchainColorConsumerIndex(view);
 	if (!index)
 		return Lookup::fail(PlanLookupError::notFound);
-	return Lookup::ok(view.passes[*index].name);
+	scratchName = view.passes[*index].name;
+	return Lookup::ok(scratchName);
+}
+
+inline lua::ffi::Result<std::string_view, PlanLookupError> GraphPlan::deferred_light() const {
+	using Lookup = lua::ffi::Result<std::string_view, PlanLookupError>;
+	const RgGraphDesc view = planView();
+	const auto index = rgDeferredLightIndex(view);
+	if (!index)
+		return Lookup::fail(PlanLookupError::notFound);
+	scratchName = view.passes[*index].name;
+	return Lookup::ok(scratchName);
+}
+
+inline bool GraphPlan::has_gbuffer_contract() const {
+	return rgGBufferContractHeld(planView());
+}
+
+inline std::string_view GraphPlan::depth_source(std::string_view anchor) const {
+	const RgGraphDesc view = planView();
+	const auto pass = std::ranges::find_if(
+		view.passes, [&](const RgPassDesc& p) { return p.name == anchor; });
+	// 找不到 anchor 时从图尾扫（与 anchor 在图末同义）；只回答名字，不发 op。
+	for (size_t i = static_cast<size_t>(pass - view.passes.begin()); i-- > 0;)
+		for (const RgPassAttachment& out : view.passes[i].outputs)
+			if (out.usage == RgUsage::depthWrite) {
+				scratchName = out.attachment;
+				return scratchName;
+			}
+	scratchName = kDepthName;
+	return scratchName;
+}
+
+inline bool GraphPlan::has_input(std::string_view targetPass, std::string_view attachment,
+	RgUsage usage) const {
+	const RgGraphDesc view = planView();
+	const auto pass = std::ranges::find_if(
+		view.passes, [&](const RgPassDesc& p) { return p.name == targetPass; });
+	return pass != view.passes.end() && std::ranges::any_of(pass->inputs,
+		[&](const RgPassAttachment& in) {
+			return in.attachment == attachment && in.usage == usage;
+		});
 }
 
 inline void GraphPlan::refuse(RgRefusalCode code, std::string_view message) {

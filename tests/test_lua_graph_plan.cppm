@@ -610,6 +610,208 @@ return { plan = plan }
 	CHECK_FALSE(plan.refusal.refused());
 }
 
+TEST_CASE("S5 Lua graph plan：rtgi.di 链与 C++ planRtgiDi 落图逐位等价") {
+	// 最大的一条真实链：4 条 DI pass + 15 张图属附件 + AS/灯 buffer + 消费者边 + 4 条提交。
+	// 判据 = 落图摘要/diff 逐位相同（op 顺序不是判据：builder 的 finish 有固定分组）。
+	// 变异红线：附件规格/输入序/门读错 ⟹ 摘要或 diff 必红。
+	TempLuaFile script{"rtgi_di", R"lua(
+local function plan()
+  local g = graph_new()
+
+  local light = g:deferred_light()
+  if light == nil then
+    g:refuse(rg.refusal.missingAnchor, "图里没有 deferred light pass（RTGI DI 锚在它之前）")
+    return
+  end
+  if not g:has_gbuffer_contract() then
+    g:refuse(rg.refusal.missingRole, "G-buffer 契约不齐 = 这张图不是 deferred 图")
+    return
+  end
+
+  local previousTlas = g:active_feature(rg.feature.rtgi_dynamic_tlas)
+
+  -- depth 借用：先取名字（纯查询），再发 patch（与 C++ appendDiDepthPatch 同形）。
+  local depth = g:depth_source(light)
+  g:patch_depth_store(light)
+
+  local function att(name, format, history, storage)
+    local a = g:new_attachment(name, rg.kind.offscreen, format)
+    if history then a:history(true) end
+    if storage then a:storage_image(true) end
+    g:append(a)
+  end
+  local function residentAtt(name, kind)
+    local a = g:new_attachment(name, kind, rg.format.inherit)
+    a:resident(true)
+    g:append(a)
+  end
+
+  if not g:has_attachment(rg.name.scene_tlas) then
+    residentAtt(rg.name.scene_tlas, rg.kind.accelerationStructure)
+  end
+  if previousTlas and not g:has_attachment(rg.name.scene_tlas_prev) then
+    residentAtt(rg.name.scene_tlas_prev, rg.kind.accelerationStructure)
+  end
+  -- 8 张 reservoir（本帧，storage）
+  att(rg.name.rtgi_di_res0, rg.format.rgba32_uint, false, true)
+  att(rg.name.rtgi_di_res1, rg.format.rgba32_uint, false, true)
+  att(rg.name.rtgi_di_tmp_res0, rg.format.rgba32_uint, false, true)
+  att(rg.name.rtgi_di_tmp_res1, rg.format.rgba32_uint, false, true)
+  att(rg.name.rtgi_di_spatial_res0, rg.format.rgba32_uint, false, true)
+  att(rg.name.rtgi_di_spatial_res1, rg.format.rgba32_uint, false, true)
+  att(rg.name.rtgi_di_shade_res0, rg.format.rgba32_uint, false, true)
+  att(rg.name.rtgi_di_shade_res1, rg.format.rgba32_uint, false, true)
+  -- 2 张本帧表面（storage）
+  att(rg.name.rtgi_di_surf0, rg.format.rgba16_sfloat, false, true)
+  att(rg.name.rtgi_di_surf1, rg.format.rgba16_sfloat, false, true)
+  -- 4 张历史（history，不 storage）
+  att(rg.name.rtgi_di_hist_res0, rg.format.rgba32_uint, true, false)
+  att(rg.name.rtgi_di_hist_res1, rg.format.rgba32_uint, true, false)
+  att(rg.name.rtgi_di_surf_hist0, rg.format.rgba16_sfloat, true, false)
+  att(rg.name.rtgi_di_surf_hist1, rg.format.rgba16_sfloat, true, false)
+  -- 直出 + 灯 buffer（buffer resident）
+  att(rg.name.rtgi_di_out, rg.format.rgba16_sfloat, false, true)
+  if not g:has_attachment(rg.name.di_light_buffer) then
+    residentAtt(rg.name.di_light_buffer, rg.kind.buffer)
+  end
+
+  local function computePass(name, sizeFrom)
+    local p = g:new_pass(name, rg.pass.compute)
+    p:state(name):workgroup(8, 8, 1):size_from(sizeFrom)
+    return p
+  end
+  local function gbufferInputs(p)
+    p:input(depth, rg.usage.sampleRead)  -- 深度读边显式 load/store（与 C++ 同形）
+    p:input_ops(rg.name.gbuffer_normal, rg.usage.sampleRead, rg.load.clear, rg.store.store)
+    p:input_ops(rg.name.gbuffer_albedo, rg.usage.sampleRead, rg.load.clear, rg.store.store)
+    p:input_ops(rg.name.gbuffer_metalrough, rg.usage.sampleRead, rg.load.clear, rg.store.store)
+  end
+  local function lightBuffer(p)
+    p:input_ops(rg.name.di_light_buffer, rg.usage.storageRead, rg.load.clear, rg.store.store)
+  end
+  local function tlas(p, name)
+    p:input_ops(name, rg.usage.asRead, rg.load.clear, rg.store.store)
+  end
+  local function storageWrite(p, name)
+    p:output(name, rg.usage.storageImageWrite, rg.load.clear, rg.store.store)
+  end
+
+  local p = computePass(rg.name.rtgi_di_initial, rg.name.rtgi_di_res0)
+  storageWrite(p, rg.name.rtgi_di_res0)
+  storageWrite(p, rg.name.rtgi_di_res1)
+  storageWrite(p, rg.name.rtgi_di_surf0)
+  storageWrite(p, rg.name.rtgi_di_surf1)
+  gbufferInputs(p)
+  lightBuffer(p)
+  tlas(p, rg.name.scene_tlas)
+  g:insert_before(p, light)
+
+  p = computePass(rg.name.rtgi_di_temporal, rg.name.rtgi_di_tmp_res0)
+  storageWrite(p, rg.name.rtgi_di_tmp_res0)
+  storageWrite(p, rg.name.rtgi_di_tmp_res1)
+  p:input_ops(rg.name.rtgi_di_res0, rg.usage.sampleRead, rg.load.clear, rg.store.store)
+  p:input_ops(rg.name.rtgi_di_res1, rg.usage.sampleRead, rg.load.clear, rg.store.store)
+  p:input_ops(rg.name.rtgi_di_hist_res0, rg.usage.sampleRead, rg.load.clear, rg.store.store)
+  p:input_ops(rg.name.rtgi_di_hist_res1, rg.usage.sampleRead, rg.load.clear, rg.store.store)
+  gbufferInputs(p)
+  p:input_ops(rg.name.rtgi_di_surf_hist0, rg.usage.sampleRead, rg.load.clear, rg.store.store)
+  p:input_ops(rg.name.rtgi_di_surf_hist1, rg.usage.sampleRead, rg.load.clear, rg.store.store)
+  lightBuffer(p)
+  if previousTlas then tlas(p, rg.name.scene_tlas_prev) end
+  g:insert_before(p, light)
+
+  p = computePass(rg.name.rtgi_di_spatial, rg.name.rtgi_di_spatial_res0)
+  storageWrite(p, rg.name.rtgi_di_spatial_res0)
+  storageWrite(p, rg.name.rtgi_di_spatial_res1)
+  p:input_ops(rg.name.rtgi_di_tmp_res0, rg.usage.sampleRead, rg.load.clear, rg.store.store)
+  p:input_ops(rg.name.rtgi_di_tmp_res1, rg.usage.sampleRead, rg.load.clear, rg.store.store)
+  gbufferInputs(p)
+  lightBuffer(p)
+  tlas(p, rg.name.scene_tlas)
+  g:insert_before(p, light)
+
+  p = computePass(rg.name.rtgi_di_final, rg.name.rtgi_di_out)
+  storageWrite(p, rg.name.rtgi_di_out)
+  storageWrite(p, rg.name.rtgi_di_shade_res0)
+  storageWrite(p, rg.name.rtgi_di_shade_res1)
+  p:input_ops(rg.name.rtgi_di_spatial_res0, rg.usage.sampleRead, rg.load.clear, rg.store.store)
+  p:input_ops(rg.name.rtgi_di_spatial_res1, rg.usage.sampleRead, rg.load.clear, rg.store.store)
+  gbufferInputs(p)
+  lightBuffer(p)
+  tlas(p, rg.name.scene_tlas)
+  g:insert_before(p, light)
+
+  if not g:has_input(light, rg.name.rtgi_di_out, rg.usage.sampleRead) then
+    g:append_input(light, rg.name.rtgi_di_out, rg.usage.sampleRead)
+  end
+
+  local function commit(passName, source, destination)
+    local blit = g:new_pass(passName, rg.pass.blit)
+    blit:input_ops(source, rg.usage.transferRead, rg.load.clear, rg.store.store)
+    blit:output(destination, rg.usage.transferWrite, rg.load.clear, rg.store.store)
+    g:append_pass(blit)
+  end
+  commit("rtgi_di_commit_res0", rg.name.rtgi_di_shade_res0, rg.name.rtgi_di_hist_res0)
+  commit("rtgi_di_commit_res1", rg.name.rtgi_di_shade_res1, rg.name.rtgi_di_hist_res1)
+  commit("rtgi_di_commit_surf0", rg.name.rtgi_di_surf0, rg.name.rtgi_di_surf_hist0)
+  commit("rtgi_di_commit_surf1", rg.name.rtgi_di_surf1, rg.name.rtgi_di_surf_hist1)
+end
+return { plan = plan }
+)lua"};
+	LuaGraphPlanHost host;
+	std::string error;
+	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+
+	RgGraphDesc base = deferredRenderGraphDesc();
+	buildShadowBasePasses(base, 4096u);
+	for (const bool previousTlas : {false, true}) {
+		std::vector<std::string> features{"rtgi.di"};
+		if (previousTlas)
+			features.push_back("rtgi.dynamic_tlas");
+		const RgPlanInput input{.params = {}, .activeFeatures = features};
+		const RgFeaturePlan cppPlan = planRtgiDi(base, input);
+		const RgFeaturePlan luaPlan = host.evaluate(base, input, error);
+		REQUIRE_MESSAGE(error.empty(), error);
+		CHECK_MESSAGE(!cppPlan.refusal.refused(), cppPlan.refusal.message);
+		CHECK_MESSAGE(!luaPlan.refusal.refused(), luaPlan.refusal.message);
+		RgGraphDesc cppGraph = base;
+		RgGraphDesc luaGraph = base;
+		const RgRefusal cppApply = applyFeaturePlan(cppGraph, cppPlan);
+		const RgRefusal luaApply = applyFeaturePlan(luaGraph, luaPlan);
+		CHECK_MESSAGE(!cppApply.refused(), cppApply.message);
+		CHECK_MESSAGE(!luaApply.refused(), luaApply.message);
+		CHECK(rgActiveGraphHash(luaGraph) == rgActiveGraphHash(cppGraph));
+		CHECK(rgAttachmentTableHash(luaGraph) == rgAttachmentTableHash(cppGraph));
+		checkNoDiff(rgDiffGraphs(luaGraph, cppGraph, "lua", "cpp"));
+	}
+
+	// 拒绝面同一轴：无 light = missingAnchor；G-buffer 契约不齐 = missingRole。
+	RgGraphDesc noLight = base;
+	const RgGraphDesc withLight = noLight;
+	noLight.passes.clear();
+	for (const RgPassDesc& pass : withLight.passes)
+		if (pass.name != "light")
+			noLight.passes.push_back(pass);
+	const RgFeaturePlan cppNoLight = planRtgiDi(noLight, RgPlanInput{});
+	const RgFeaturePlan luaNoLight = host.evaluate(noLight, RgPlanInput{}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	CHECK(cppNoLight.refusal.code == RgRefusalCode::missingAnchor);
+	CHECK(luaNoLight.refusal.code == RgRefusalCode::missingAnchor);
+
+	RgGraphDesc noGBuffer = base;
+	const std::string removed{std::string{kGBufferAttachments.front().name}};
+	const RgGraphDesc withGBuffer = noGBuffer;
+	noGBuffer.attachments.clear();
+	for (const RgAttachmentDesc& attachment : withGBuffer.attachments)
+		if (attachment.name != removed)
+			noGBuffer.attachments.push_back(attachment);
+	const RgFeaturePlan cppNoGBuffer = planRtgiDi(noGBuffer, RgPlanInput{});
+	const RgFeaturePlan luaNoGBuffer = host.evaluate(noGBuffer, RgPlanInput{}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	CHECK(cppNoGBuffer.refusal.code == RgRefusalCode::missingRole);
+	CHECK(luaNoGBuffer.refusal.code == RgRefusalCode::missingRole);
+}
+
 TEST_CASE("S1 Lua graph plan：死循环 plan 被指令预算拦下，进程不挂") {
 	TempLuaFile script{"budget", R"lua(
 local function plan()

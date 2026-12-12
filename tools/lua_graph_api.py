@@ -5,6 +5,7 @@
 
   * **API 面**：`tools/lua_graph_plan_api.hpp`（类/方法/参数名/字符串分类）。
   * **图词表**：`rgl/scene/render_graph_contracts.cppm` 的 `k*Name` 常量、
+    `rgl/base/gbuffer_contract.cppm` 的 G-buffer 通道名、
     `rgl/base/pass_vocabulary.cppm` 的 `kAllPassStates` / `kComputePassStates`、
     `rgl/scene/render_graph_formats.cppm` 的格式表。
   * **绑定语义**：lua_cpp 的 `apigen.py`（所有权注解、字符串政策、逐字节生成）。
@@ -44,6 +45,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 
 CONTRACTS = "rgl/scene/render_graph_contracts.cppm"
+GBUFFER = "rgl/base/gbuffer_contract.cppm"
 STATES = "rgl/base/pass_vocabulary.cppm"
 FORMATS = "rgl/scene/render_graph_formats.cppm"
 API_HEADER = "tools/lua_graph_plan_api.hpp"
@@ -96,6 +98,12 @@ def parse_vocabulary():
     consts = {m.group(1): m.group(2) for m in _CONST_RE.finditer(contracts)}
     if not consts:
         raise ApiError(f"{CONTRACTS}: 一条 `inline constexpr std::string_view k*` 都没解析到")
+    # G-buffer 通道名住叶子模块 gbuffer_contract（render_graph 转出口）；漏了它，
+    # rg.name 里就没有 gbuffer_normal 这类名字，plan 只能手打裸字面量。
+    gbuffer = {m.group(1): m.group(2) for m in _CONST_RE.finditer(_read(GBUFFER))}
+    if not gbuffer:
+        raise ApiError(f"{GBUFFER}: 一条 `inline constexpr std::string_view k*` 都没解析到")
+    consts.update(gbuffer)
 
     states_src = _read(STATES)
     state_consts = {m.group(1): m.group(2) for m in _CONST_RE.finditer(states_src)}
@@ -125,7 +133,7 @@ def parse_vocabulary():
     name_values = _dedupe([v for v in name_consts.values()] + state_values)
 
     # 锚点：解析器必须真的看见了生产文件里的东西（换写法会让正则静默变空）。
-    for anchor in ("scene_hdr", "depth", "water_out"):
+    for anchor in ("scene_hdr", "depth", "water_out", "gbuffer_normal"):
         if anchor not in name_values:
             raise ApiError(f"{CONTRACTS}: 锚点 {anchor!r} 不在名字词表里（解析器失效？）")
     for anchor in ("tonemap", "water"):
@@ -156,8 +164,9 @@ def parse_vocabulary():
 def gen_vocabulary(vocab):
     lines = [
         "// 由 tools/lua_graph_api.py 从 C++ 单一来源生成；**不要手改**。",
-        f"// 来源：{CONTRACTS}（k*Name）、{STATES}（kAllPassStates / kComputePassStates /",
-        f"//       kAllDrawSources）、{FORMATS}（格式表）、{CATALOG}（实现 id）",
+        f"// 来源：{CONTRACTS}（k*Name）、{GBUFFER}（G-buffer 通道名）、",
+        f"//       {STATES}（kAllPassStates / kComputePassStates / kAllDrawSources）、",
+        f"//       {FORMATS}（格式表）、{CATALOG}（实现 id）",
         "// 重新生成：python3 tools/lua_graph_api.py",
         "//",
         "// 表项只写**常量名**（有常量时）：键 = 值本身，prelude 在运行期取值，不抄第二份",

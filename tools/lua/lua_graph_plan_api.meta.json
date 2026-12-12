@@ -45,6 +45,19 @@
      ]
     },
     {
+     "name": "resident",
+     "lua": "resident",
+     "returns": "Borrowed<AttachmentBuilder>",
+     "params": [
+      {
+       "name": "on",
+       "type": "bool",
+       "lua": "boolean",
+       "string": null
+      }
+     ]
+    },
+    {
      "name": "storage_image",
      "lua": "storage_image",
      "returns": "Borrowed<AttachmentBuilder>",
@@ -141,6 +154,25 @@
      ]
     },
     {
+     "name": "deferred_light",
+     "lua": "deferred_light",
+     "returns": "Result<std::string_view, PlanLookupError>",
+     "params": []
+    },
+    {
+     "name": "depth_source",
+     "lua": "depth_source",
+     "returns": "std::string_view",
+     "params": [
+      {
+       "name": "anchor",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
      "name": "has_attachment",
      "lua": "has_attachment",
      "returns": "bool",
@@ -150,6 +182,37 @@
        "type": "std::string_view",
        "lua": "string",
        "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
+     "name": "has_gbuffer_contract",
+     "lua": "has_gbuffer_contract",
+     "returns": "bool",
+     "params": []
+    },
+    {
+     "name": "has_input",
+     "lua": "has_input",
+     "returns": "bool",
+     "params": [
+      {
+       "name": "targetPass",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "attachment",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "usage",
+       "type": "RgUsage",
+       "lua": "RgUsage",
+       "string": null
       }
      ]
     },
@@ -440,6 +503,37 @@
        "name": "usage",
        "type": "RgUsage",
        "lua": "RgUsage",
+       "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
+     "name": "input_ops",
+     "lua": "input_ops",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "attachment",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "usage",
+       "type": "RgUsage",
+       "lua": "RgUsage",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "load",
+       "type": "RgLoadOp",
+       "lua": "RgLoadOp",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "store",
+       "type": "RgStoreOp",
+       "lua": "RgStoreOp",
        "string": "identifier:rg.name"
       }
      ]
