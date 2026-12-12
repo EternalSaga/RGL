@@ -8,6 +8,17 @@ description: RGL 的 Lua 用法手册——判断一份数据/逻辑该不该用
 一句话：**Lua 适合「逻辑级、每帧少量跨界调用」的编排；C++ 适合批量 kernel、引擎规则和生命周期。**
 不是「逻辑不能写 Lua」，也不是「什么都搬 Lua」——分界线是**每帧跨界次数**和**事实归属**。
 
+## 语言硬事实：lua_cpp 不是标准 Lua，先读这两条
+
+1. **一切索引 0-based。** `t[0]` 是首元素；`#t`、`string.sub/find`、`select`、错误行/列
+   全按 0-based 口径（规范 → `third_party/lua_cpp/DIALECT.md`）。写 `for i = 1, #t`
+   会漏掉首元素、多走一格。
+2. **严格 local/global：每个名字必须显式归属。** 局部要 `local`，全局要先 `global x`
+   声明；裸 `x = 1` 或直接读未声明的 `x` = **编译错误**（`variable 'x' not declared`，
+   ADR-0011）。唯一例外 = 当前真的装上的 stdlib 全局（`print` / `pairs` / `string` …，
+   名单从 VM 推导）与宿主注册的 extern。`_G.x = 1` 这类表索引写不受影响。
+   辅助函数一律 `local function`，脚本顶层只写 `local` + `return { ... }`。
+
 ## 0. 现状（2026-12-07）
 
 - 配置层：`lua_config`（`rgl/base/lua_config.cppm`）已全量跑 lua_cpp。
@@ -110,9 +121,8 @@ local function on_frame(frame, dt, step_index, frame_seconds, frame_driven) ... 
 return { on_start = on_start, on_frame = on_frame }
 ```
 
-- 严格全局（ADR-0011）：未声明全局 = 解析错误；所有入口/辅助函数用 `local function`；
-  已注册 extern 免声明。
-- 0-based 方言；`Lib::External` = Base|Table|String|Math|Utf8，没有 io/os/debug/package。
+- 严格 local/global 与 0-based 见开头「语言硬事实」；`Lib::External` =
+  Base|Table|String|Math|Utf8，没有 io/os/debug/package。
 - 字符串拼接用 `..`；`string.format` 是 fmtlib 实现，`%d`/`%.2f` 别当 Lua 语义用。
 - 顶层不要 spawn/写全局/读外部状态——热重载要靠「解析期无副作用」。
 - 时间：截图/帧驱动档用 `frame_seconds`（位置是步号的纯函数）；交互档用 `dt`。
