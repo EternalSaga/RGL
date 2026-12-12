@@ -62,7 +62,7 @@ enum class PlanLookupError : std::int32_t;
 class GraphPlan {
   public:
 	/// 新建一条 pass builder（未落地；`insert_before/after` 才落地）。
-	/// @ffi string:identifier rg.name
+	/// @ffi string:name:identifier rg.name
 	/// @return PassBuilder
 	Borrowed<PassBuilder> new_pass(std::string_view name, RgPassKind kind);
 	/// 新建一条附件 builder（未落地；`append` 才落地）。
@@ -74,10 +74,10 @@ class GraphPlan {
 	/// 把附件追加到图末（消费 builder）。
 	void append(Borrowed<AttachmentBuilder> attachment);
 	/// 在 anchor 前插入 pass（消费 builder）。
-	/// @ffi string:identifier rg.name
+	/// @ffi string:anchor:identifier rg.name
 	void insert_before(Borrowed<PassBuilder> pass, std::string_view anchor);
 	/// 在 anchor 后插入 pass（消费 builder）。
-	/// @ffi string:identifier rg.name
+	/// @ffi string:anchor:identifier rg.name
 	void insert_after(Borrowed<PassBuilder> pass, std::string_view anchor);
 	/// 把 targetPass 的一条输入从 from 改到 to。
 	/// @ffi string:targetPass:identifier rg.name
@@ -103,7 +103,10 @@ class GraphPlan {
 	/// 图里有没有该 pass（base 已有或本 plan 将插）。
 	/// @ffi string:identifier rg.name
 	bool has_pass(std::string_view pass);
-	/// 某 pass 的场景色输入；找不到 = `(nil, notFound)`。
+	/// 图里有没有该附件（base、已 append、或本 plan 建过的 builder）。
+	/// @ffi string:identifier rg.name
+	bool has_attachment(std::string_view attachment);
+	/// 某 pass 的场景色输入（plan 视角）；找不到 = `(nil, notFound)`。
 	/// @ffi string:identifier rg.name
 	Result<std::string_view, PlanLookupError> color_input(std::string_view pass);
 	/// base pass 数 + 本 plan 将插的 pass 数。

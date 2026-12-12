@@ -20,6 +20,12 @@
 local function plan()
     local g = graph_new()
 
+    -- 幂等：water_out 已落过 = 空 ops（与 C++ planWater 同形）。重编译 / 编辑器 trial
+    -- 可能在同一张已经应用过的图上再跑一次；不先判会让下面读到自己改过的 tonemap 输入。
+    if g:has_attachment(rg.name.water_out) then
+        return
+    end
+
     -- v0 互斥门：这些后处理在图上时，水面读 scene_hdr 再 redirect tonemap = 静默旁路
     -- 那条后处理链。拒绝并点名，等 W4 支持后处理链头部插入。
     -- 特性 id 来自特性目录（C++ 侧固定词表，生成成 rg.feature 常量）。

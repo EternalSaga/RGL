@@ -128,6 +128,19 @@
      ]
     },
     {
+     "name": "has_attachment",
+     "lua": "has_attachment",
+     "returns": "bool",
+     "params": [
+      {
+       "name": "attachment",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
      "name": "has_pass",
      "lua": "has_pass",
      "returns": "bool",
@@ -149,7 +162,7 @@
        "name": "pass",
        "type": "Borrowed<PassBuilder>",
        "lua": "PassBuilder",
-       "string": "identifier:rg.name"
+       "string": null
       },
       {
        "name": "anchor",
@@ -168,7 +181,7 @@
        "name": "pass",
        "type": "Borrowed<PassBuilder>",
        "lua": "PassBuilder",
-       "string": "identifier:rg.name"
+       "string": null
       },
       {
        "name": "anchor",
@@ -218,7 +231,7 @@
        "name": "kind",
        "type": "RgPassKind",
        "lua": "RgPassKind",
-       "string": "identifier:rg.name"
+       "string": null
       }
      ]
     },

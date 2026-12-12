@@ -199,6 +199,14 @@ TEST_CASE("W2b LuaPlanProvider：生产 water_plan.lua 与 C++ planWater 落图�
 	CHECK(rgAttachmentTableHash(luaGraph) == rgAttachmentTableHash(cppGraph));
 	checkNoDiff(rgDiffGraphs(luaGraph, cppGraph, "lua", "cpp"));
 
+	// 幂等：同一份 plan 在已应用的图上再跑 = 空 ops、不拒绝（与 C++ oracle 同形）。
+	const RgFeaturePlan luaSecond = planFn(luaGraph, input);
+	const RgFeaturePlan cppSecond = planWater(luaGraph, input);
+	CHECK_MESSAGE(!luaSecond.refusal.refused(), luaSecond.refusal.message);
+	CHECK_FALSE(cppSecond.refusal.refused());
+	CHECK(luaSecond.ops.empty());
+	CHECK(cppSecond.ops.empty());
+
 	// v0 互斥门：生产脚本也必须拒绝 TAA/SSR/ao_apply，而不是静默旁路。
 	std::vector<std::string> blocked{"water", "aa.taa"};
 	const RgPlanInput blockedInput{.activeFeatures = blocked};
@@ -263,6 +271,43 @@ TEST_CASE("S1 Lua graph plan：同一脚本两次求值 ops 逐字段相同、�
 	CHECK_FALSE(applyFeaturePlan(b, second).refused());
 	CHECK(rgActiveGraphHash(a) == rgActiveGraphHash(b));
 	CHECK(rgAttachmentTableHash(a) == rgAttachmentTableHash(b));
+}
+
+TEST_CASE("Lua graph plan：本 plan 待插入的 pass 对查询可见，patch 排在 insert 之后") {
+	const RgGraphDesc base = deferredRenderGraphDesc();
+	TempLuaFile script{"pending_view", R"lua(
+local function plan()
+  local g = graph_new()
+  local p = g:new_pass("probe_pass", rg.pass.compute)
+  p:input(rg.name.scene_hdr, rg.usage.sampleRead)
+  p:output(rg.name.depth, rg.usage.depthWrite, rg.load.load, rg.store.dontCare)
+  g:insert_before(p, rg.name.tonemap)
+  if not g:has_pass("probe_pass") then
+    g:refuse(rg.refusal.invalidEdit, "has_pass 看不到本 plan 的 pass")
+    return
+  end
+  if g:color_input("probe_pass") ~= rg.name.scene_hdr then
+    g:refuse(rg.refusal.invalidEdit, "color_input 看不到本 plan 的 pass")
+    return
+  end
+  if not g:patch_depth_store(rg.name.tonemap) then
+    g:refuse(rg.refusal.invalidEdit, "patch_depth_store 没找到 depth 写者")
+  end
+end
+return { plan = plan }
+)lua"};
+	LuaGraphPlanHost host;
+	std::string error;
+	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	const RgFeaturePlan plan = host.evaluate(base, RgPlanInput{}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	CHECK_MESSAGE(!plan.refusal.refused(), plan.refusal.message);
+	REQUIRE(plan.ops.size() == 2);
+	CHECK(plan.ops[0].kind == RgEditOpKind::insertPassBefore);
+	CHECK(plan.ops[0].pass.name == "probe_pass");
+	CHECK(plan.ops[1].kind == RgEditOpKind::patchStoreOp);
+	CHECK(plan.ops[1].targetPass == "probe_pass");
+	CHECK(plan.ops[1].targetAttachment == "depth");
 }
 
 TEST_CASE("S1 Lua graph plan：字符串冒充枚举 = Lua 类型错误（Scalar 强类型）") {

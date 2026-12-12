@@ -61,7 +61,7 @@ export class LuaGraphPlanHost {
 	 *
 	 * 每次调用新建 builder（base 只读、按引用活过本次调用）；脚本报错 / 预算耗尽时
 	 * 返回带 `invalidEdit` 拒绝的 plan，`error` = VM 给的消息（自带源码行号）。
-	 * @param base 当前工作图（只读；`plan_has_pass` / `plan_color_input` 从这里查）
+	 * @param base 当前工作图（只读；`has_pass` / `has_attachment` / `color_input` 从这里查）
 	 * @param input 计划输入（v0 不暴露给脚本，builder 保留给 W2）
 	 * @param error 失败消息
 	 * @return 累积的编辑 ops + 拒绝；调用方照常走 `applyFeaturePlan`

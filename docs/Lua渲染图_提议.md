@@ -65,8 +65,8 @@ local old = g:color_input(rg.name.tonemap)
 g:redirect_input(rg.name.tonemap, old, rg.name.water_out, rg.usage.sampleRead)
 ```
 
-`RgPlanInput` 只读暴露 activeFeatures / 参数 / 少量图查询（`has_pass`、`color_input`、
-`pass_count`）；catalog、能力、residency、拓扑排序仍在 C++。Lua plan 与 C++ plan 返回同一个
+`RgPlanInput` 只读暴露 activeFeatures / 参数 / 少量图查询（`has_pass`、`has_attachment`、
+`color_input`、`pass_count`）；catalog、能力、residency、拓扑排序仍在 C++。Lua plan 与 C++ plan 返回同一个
 `RgFeaturePlan`，走同一个 `applyFeaturePlan`。门开但脚本装载失败 = 拒启动，不回落 C++。
 
 ## 4. C++→Lua 绑定：只绑窄 ABI（对象模型）

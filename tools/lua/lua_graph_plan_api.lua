@@ -42,10 +42,15 @@ function GraphPlan:append(attachment) end
 ---@param usage RgUsage
 function GraphPlan:append_input(targetPass, attachment, usage) end
 
---- 某 pass 的场景色输入；找不到 = `(nil, notFound)`。
+--- 某 pass 的场景色输入（plan 视角）；找不到 = `(nil, notFound)`。
 ---@param pass string
 ---@return string|nil value, PlanLookupError|nil err
 function GraphPlan:color_input(pass) end
+
+--- 图里有没有该附件（base、已 append、或本 plan 建过的 builder）。
+---@param attachment string
+---@return boolean
+function GraphPlan:has_attachment(attachment) end
 
 --- 图里有没有该 pass（base 已有或本 plan 将插）。
 ---@param pass string

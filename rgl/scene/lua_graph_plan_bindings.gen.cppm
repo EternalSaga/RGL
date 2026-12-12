@@ -23,6 +23,7 @@ export void registerGraphPlanBindings(lua::embed::State& state) {
   state.Method<&GraphPlan::append>("GraphPlan", "append");
   state.Method<&GraphPlan::append_input>("GraphPlan", "append_input");
   state.Method<&GraphPlan::color_input>("GraphPlan", "color_input");
+  state.Method<&GraphPlan::has_attachment>("GraphPlan", "has_attachment");
   state.Method<&GraphPlan::has_pass>("GraphPlan", "has_pass");
   state.Method<&GraphPlan::insert_after>("GraphPlan", "insert_after");
   state.Method<&GraphPlan::insert_before>("GraphPlan", "insert_before");
