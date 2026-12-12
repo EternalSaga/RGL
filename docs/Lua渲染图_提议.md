@@ -205,9 +205,8 @@ S3 的额外产出（2026-12-12）：
 - 查询此前在 builder 里自己模拟插入顺序与改道重放（第二套 apply 语义）；现在统一成
   「把当前 ops 交给 `applyFeaturePlan` 算一份工作副本再查」，计划求值只在安全点，代价可忽略。
 - 读边 `load/store` 由 builder 显式写 `load/store`：编译器不消费这两格，但图摘要含它们。
-- 独立发现（第三方，不是图 API）：lua_cpp db96de4 的表构造器有 off-by-one，
-  `local t = { "a", "b", "c" }` 实测 `t[1] == "b"`。数组构造器在脚本里会读错元素，
-  S3 脚本因此改成逐条显式调用；待上游修或换子模块版本。
+- lua_cpp 是 **0-based 方言**（`third_party/lua_cpp/DIALECT.md`）：数组构造器首元素是
+  `t[0]`、`#t` 也按方言口径。S3 脚本按字面量逐条写，不用 `for i = 1, #t`。
 
 读数口径：Lua 装载时间、单次 FFI 调用耗时（lua_cpp 手册实测 lua→cpp ≈ 92 ns/次，会漂
 ±20%，不进判据）、生成代码行数、编译时间、错误消息可读性、`just lua-stub-check` 是否稳定。
