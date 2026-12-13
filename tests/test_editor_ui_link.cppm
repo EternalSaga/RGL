@@ -9,6 +9,8 @@ export module test_editor_ui_link;
  *  M1  undoRequest 改成普通 uint32_t（非原子）      → 并发计数不丢步用例红/UB
  *  M2  tool 改成普通枚举（水平量非原子）             → 并发写后读到的值不在枚举集内
  *  M3  setStatus/statusLine 去掉 mutex               → 双线程覆盖测试出现撕裂（概率性，见说明）
+ *  M4  assetList 返回内部引用而非副本                → 「后续 setAssetList 不改已取出的视图」红
+ *  M5  dragGuide 返回内部引用而非副本                → 「内部清空不影响已取出的视图」红
  */
 
 import rlstd;
@@ -70,6 +72,49 @@ TEST_CASE("editor_ui_link：并发写状态行不撕裂（长度与内容始终�
 	}
 	writer.join();
 	CHECK_FALSE(torn);
+}
+
+TEST_CASE("editor_ui_link：资产表发布一次、副本读不受后续写入影响") {
+	EditorUiLink link;
+	CHECK(link.assetList().empty());
+	link.setAssetList({
+		EditorAssetEntry{.asset = 1, .label = "proto", .widthM = 2.2, .depthM = 3.2,
+			.heightM = 3.0, .poolCapacity = 16},
+		EditorAssetEntry{.asset = 7, .label = "house_small", .widthM = 2.5, .depthM = 3.5,
+			.heightM = 2.0, .poolCapacity = 6},
+	});
+	// 绑到 const&：返回副本时它是独立的临时量，返回内部引用时它会跟着后续写入变。
+	const auto& entries = link.assetList();
+	REQUIRE(entries.size() == 2);
+	CHECK(entries[1].label == "house_small");
+	CHECK(entries[1].poolCapacity == 6u);
+	link.setAssetList({});
+	CHECK(entries.size() == 2);  // M4：返回内部引用会在这里红
+	CHECK(link.assetList().empty());
+	link.placeAssetIndex = 1;
+	CHECK(link.placeAssetIndex.load() == 1u);
+	link.selectedAsset = 7;
+	CHECK(link.selectedAsset.load() == 7u);
+}
+
+TEST_CASE("editor_ui_link：拖动辅助线整块覆盖，读出来的是副本") {
+	EditorUiLink link;
+	CHECK(link.dragGuide().empty());
+	link.setDragGuide(EditorDragGuide{
+		.lines = {EditorGuideLine{.x0 = 1.0f, .y0 = 2.0f, .x1 = 3.0f, .y1 = 4.0f,
+			.kind = EditorGuideLineKind::Grid},
+			EditorGuideLine{.x0 = 5.0f, .y0 = 6.0f, .x1 = 7.0f, .y1 = 8.0f,
+				.kind = EditorGuideLineKind::TargetOutline}},
+		.labels = {EditorGuideText{.x = 9.0f, .y = 10.0f, .text = "x+2"}}});
+	const EditorDragGuide guide = link.dragGuide();
+	REQUIRE(guide.lines.size() == 2u);
+	CHECK(guide.lines[0].kind == EditorGuideLineKind::Grid);
+	CHECK(guide.lines[1].kind == EditorGuideLineKind::TargetOutline);
+	REQUIRE(guide.labels.size() == 1u);
+	CHECK(guide.labels[0].text == "x+2");
+	link.setDragGuide({});
+	CHECK(link.dragGuide().empty());
+	CHECK(guide.lines.size() == 2u);  // 副本：内部清空不影响已取出的视图
 }
 
 }  // namespace RGL

@@ -57,6 +57,9 @@ constexpr std::string_view kAssetProfileKeys[]{
 	// 资产原生 AABB 尺寸（子键是数字 ⟹ 采集器不往里钻，与 asset.bounds 同一处已知盲区；
 	// 形态违例由 parseAssetSize 兜住 = 它是摆放盒的唯一尺寸来源，不许静默）
 	"asset.size",
+	// 资产组标志（多图元资产的唯一分组依据；缺省 = 单图元，目录层回落文件名基名）。
+	// 值是非空字符串，形态违例由 parseAssetSection 的 readStrOpt 兜住。
+	"asset.groupId",
 	"materials.name",
 	"materials.style",
 	// 外观覆写（逐材质可选；entry 级白名单在 parseMaterialEntry，未知键 = 启动错误）
@@ -239,6 +242,22 @@ std::expected<std::string, Error> readStrReq(const LuaTable& t, std::string_view
 	return v;
 }
 
+/** 可选非空字符串键：缺 = nullopt；非 string = 类型错；空串 = 形态错。
+ *  与 readStrReq 的唯一差别是"缺失合法"，其余判据逐字相同（空串同样拒绝：组标志没有
+ *  「空组」语义，写成 "" 等于登记了一个所有模型都能撞上的组名）。 */
+std::expected<std::optional<std::string>, Error> readStrOpt(const LuaTable& t, const char* key,
+	std::string_view keyPath) {
+	const LuaType ty = t[key].get_type();
+	if (isMissingKind(ty))
+		return {std::nullopt};
+	if (ty != LuaType::String)
+		return std::unexpected(typeError(keyPath, "string", ty));
+	std::string v = t[key].asString().value_or(std::string{});
+	if (v.empty())
+		return std::unexpected(shapeError(keyPath, "不得为空串"));
+	return {std::move(v)};
+}
+
 /**
  * `asset.bounds` 子段严格解析（文档性数据不许说谎，见模块头）：bounds 在场 ⟹
  * center = 三数字表 + radius = 数字，缺任一分量/类型错 = 启动错误点名。
@@ -324,6 +343,7 @@ std::expected<void, Error> parseAssetSection(const LuaTable& root, AssetProfile&
 	trace.read.emplace_back("asset.materialCount");
 	trace.read.emplace_back("asset.bounds");
 	trace.read.emplace_back("asset.size");
+	trace.read.emplace_back("asset.groupId");
 	auto sec = readSection(root, "asset");
 	if (!sec)
 		return std::unexpected(sec.error());
@@ -352,6 +372,12 @@ std::expected<void, Error> parseAssetSection(const LuaTable& root, AssetProfile&
 	if (!m)
 		return std::unexpected(m.error());
 	profile.asset.materialCount = *m;
+
+	// 资产组标志（可选；多图元资产的放行判据在目录层，本层只管"登记形态对不对"）。
+	auto g = readStrOpt(asset, "groupId", "asset.groupId");
+	if (!g)
+		return std::unexpected(g.error());
+	profile.asset.groupId = std::move(*g);
 
 	if (auto r = parseBounds(asset, profile); !r)
 		return std::unexpected(r.error());

@@ -115,11 +115,10 @@
 
 ### 3.4 驱动风险（不是账，是税）
 
-债-140（`docs/债140_跨驱动与上游取证.md`）已定案：gfx1151 上「MDI 间接命令 × mesh 真取数链」
-概率性 CP 卡死，上游 bisect 到 cac681c9，**截至本文未修**，引擎靠 `meshlet.mdi_shadow_direct="auto"`
-绕。含义有两条：① 任何新增的 GPU 驱动路径都要在这台机器上带 workaround 跑；② RT 的间接派发
-（`raygen` 走 indirect / SBT）与 MDI 是**同一类"命令流供给"面**，别假设它干净——复现器
-（`tools/debt140_repro/`）的骨架可以直接改造成 RT 版的压力测试。
+债-140（`docs/债140_跨驱动与上游取证.md`）已结案：gfx1151 上「MDI 间接命令 × mesh 真取数链」
+概率性 CP 卡死，上游已由 MR !46471 在 Mesa main 修复并关闭 #16670（预期回移植 26.2.9 / 26.3.2）；
+修复版驱动到达前，引擎靠 `meshlet.mdi_shadow_direct="auto"` 绕。含义有两条：① 任何新增的 GPU 驱动路径都要在这台机器上带 workaround 跑；② RT 的间接派发
+（`raygen` 走 indirect / SBT）与 MDI 是**同一类"命令流供给"面**，别假设它干净——原独立复现器骨架已随结案删除，需要时从 git 历史取了改造 RT 版压力测试。
 
 ## 4. 与现有光照项的分工：SSR 的增量、IBL 的能量交接
 

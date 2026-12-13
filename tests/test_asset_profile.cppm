@@ -102,6 +102,13 @@ module;
 //     数字键不往里钻（present 里没有 `asset.size[1]`）由「正解析」那条钉住 = 与 bounds 同一处
 //     已知盲区，兜底是这里的严格解析而不是采集器。
 //
+// 资产组批（`asset.groupId` = 多图元资产的分组标志，用户拍板「分组必须显式」）：
+//
+// 28. `"asset.groupId"` 从 kAssetProfileKeys 删掉 / parseAssetSection 不记 `trace.read` →
+//     「键覆盖率护栏」双向红；`readStrOpt` 的 string 类型判据删掉 → 数字/表/布尔三条红；
+//     空串判据删掉 → 空串那条红（"" = 所有模型都撞得上的组名，等于没分组）；把解析挪到
+//     一个不执行的分支（如 bounds 缺省早退之后）→ 「正解析」红。
+//
 // ## 临时文件与日志策略
 //
 // loader 只吃文件路径（dofile），形态照 test_scene_config::TempLua（那份住在测试文件里
@@ -276,6 +283,7 @@ TEST_CASE("缺省 = 现状语义：空表 ⟹ unitScale 逐位 1.0f、无对账�
 	CHECK_FALSE(p.asset.materialCount.has_value());
 	CHECK_FALSE(p.asset.bounds.has_value());
 	CHECK_FALSE(p.asset.size.has_value());  // 无 size 登记 = 不进摆放盒目录（门关 = 回落原型表）
+	CHECK_FALSE(p.asset.groupId.has_value());  // 无组标志 = 单图元回落（目录层派生文件名基名）
 	CHECK(p.materials.empty());
 	CHECK_FALSE(p.pack.mustL0Diag.has_value());
 }
@@ -976,6 +984,50 @@ TEST_CASE("asset_profile：asset.size 进键表 ⟹ 覆盖率双向 + 正确拼�
 	const std::string delta = log.delta();
 	CHECK_FALSE(hasUnknownKeyWarn(delta, "asset.size"));  // 已知键不误报
 	CHECK(hasUnknownKeyWarn(delta, "asset.sizex"));       // 拼错照喊
+}
+
+TEST_CASE("asset_profile：asset.groupId 正解析 = 非空字符串；缺省 nullopt；类型错/空串点名") {
+	// 变异红线 28：键表/读键点删一处 → 覆盖率双向红；readStrOpt 的 string 判据删掉 →
+	// 数字/表两条红；空串判据删掉 → 空串那条红（"" = 所有模型都能撞上的组名 = 等于没分组）。
+	// 正向锚点先钉"真读到值"，防"恒 nullopt"冒充缺省语义。
+	TempLua ok("gid_ok", "return { asset = { groupId = \"village_fantasy_gatehouse\" } }\n");
+	auto r = loadAssetProfile(ok.pathStr());
+	REQUIRE(r.has_value());
+	REQUIRE(r->has_value());
+	REQUIRE(r->value().asset.groupId.has_value());
+	CHECK(*r->value().asset.groupId == "village_fantasy_gatehouse");
+	// 键轨迹在场/不在场都必须记一遍（覆盖率护栏的输入与文件内容无关）
+	AssetProfileKeyTrace trace;
+	REQUIRE(loadAssetProfile(ok.pathStr(), &trace).has_value());
+	CHECK(std::ranges::count(trace.read, "asset.groupId") == 1);
+	CHECK(containsKey(trace.present, "asset.groupId"));
+	// 缺省 = nullopt（单图元可省略；目录层回落文件名基名）
+	TempLua none("gid_none", "return { asset = { unitScale = 2.0 } }\n");
+	auto rn = loadAssetProfile(none.pathStr());
+	REQUIRE(rn.has_value());
+	REQUIRE(rn->has_value());
+	CHECK_FALSE(rn->value().asset.groupId.has_value());
+	struct { const char* tag; const char* body; const char* needle; } cases[] = {
+		{"gid_num", "return { asset = { groupId = 7 } }\n", "asset.groupId"},
+		{"gid_tbl", "return { asset = { groupId = { \"g\" } } }\n", "asset.groupId"},
+		{"gid_bool", "return { asset = { groupId = true } }\n", "asset.groupId"},
+		{"gid_empty", "return { asset = { groupId = \"\" } }\n", "不得为空串"},
+	};
+	for (const auto& c : cases) {
+		INFO("tag=" << std::string(c.tag));
+		TempLua f(c.tag, c.body);
+		const auto bad = loadAssetProfile(f.pathStr());
+		REQUIRE_FALSE(bad.has_value());
+		CHECK(bad.error().code == ErrorCode::ConfigLoadFailed);
+		CHECK(msgHas(bad.error(), c.needle));
+	}
+	// 未知键 lint：正确拼写不误报，拼错照喊（groupId 的 'd' 大小写是真实的手滑形态）
+	LogTailer log;
+	TempLua typo("gid_typo", "return { asset = { groupID = \"x\" } }\n");
+	REQUIRE(loadAssetProfile(typo.pathStr()).has_value());
+	const std::string delta = log.delta();
+	CHECK_FALSE(hasUnknownKeyWarn(delta, "asset.groupId"));
+	CHECK(hasUnknownKeyWarn(delta, "asset.groupID"));
 }
 
 TEST_CASE("pack.mustL0Diag：double 解析；0 = 合法（关）；缺失 = nullopt（Phase 1 只存不读）") {

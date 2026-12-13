@@ -34,8 +34,8 @@ module;
  *
  * ## 资产表：优先用装配期目录，没有才回落硬编码原型
  * 摆放盒的尺寸有两个来源，**优先级只有一个拼写处**（`placementCatalog()`）：
- * ① registry.ctx() 里的 `PlacementAssetCatalog`（`main:assets` 扫 sidecar `asset.size` 建的，
- *    见 `buildPlacementCatalogFromSidecars`，ctx 里是 `shared_ptr<const PlacementAssetCatalog>`）；
+ * ① registry.ctx() 里的 `PlacementAssetCatalog`（`main:placement_catalog` 扫 sidecar `asset.size`
+ *    建的，见 `buildPlacementCatalogFromSidecars`，ctx 里是 `shared_ptr<const PlacementAssetCatalog>`）；
  *    ② 回落表 `kCellMapAssets`（包成同一形态的进程内静态目录）（原型 2.2×3.2×3.0，
  *    asset=1 = scene.lua 的 16 枚 proc_box，分布由启动日志实测确认）。
  * 出厂与 qa/configs/mesh_cell 里没有任何 `asset.size` 登记 ⟹ 目录不存在 ⟹ 走 ② ⟹ 画面逐位不变；
@@ -77,7 +77,7 @@ constexpr std::string_view kCellMapPath = "data/cell_map.lua";
  * proc_* 预设场景（合成模型没有路径、也就没有 sidecar）继续可编辑 = 出厂锚逐位不变的半边。
  */
 constexpr PlacementAssetInfo kCellMapAssets[]{
-	{.asset = 1, .width = 2.2, .depth = 3.2, .height = 3.0},
+	{.asset = 1, .name = "proto", .width = 2.2, .depth = 3.2, .height = 3.0},
 };
 
 /**
@@ -397,6 +397,30 @@ void warnCellMap(std::string_view message) {
 		logger->warn("cell_map: {}", message);
 }
 
+/**
+ * 资产表发布一次（面板下拉 + 放置池容量预检的唯一来源）。
+ * 容量 = runtime 里对应池的槽数；目录条目没有池 = 0（防御性：正常接线在建 runtime
+ * 时已拒绝缺池）。列表顺序 = 目录序（asset 升序），与池绑定日志同序可逐条对账。
+ */
+void publishAssetList(EditorUiLink& ui, std::span<const PlacementAssetInfo> catalog,
+	const std::vector<CellMapRuntime::Pool>& pools) {
+	std::vector<EditorAssetEntry> entries;
+	entries.reserve(catalog.size());
+	for (const PlacementAssetInfo& info : catalog) {
+		uint32_t capacity = 0;
+		for (const CellMapRuntime::Pool& pool : pools)
+			if (pool.asset == info.asset) {
+				capacity = static_cast<uint32_t>(pool.slots.size());
+				break;
+			}
+		entries.push_back(EditorAssetEntry{.asset = info.asset,
+			.label = info.name.empty() ? fmt::format("asset {}", info.asset) : info.name,
+			.widthM = info.width, .depthM = info.depth, .heightM = info.height,
+			.poolCapacity = capacity});
+	}
+	ui.setAssetList(std::move(entries));
+}
+
 /** 从 registry ctx 取 EditorUiLink（无外壳 = nullptr，走探针/静态路径）。 */
 EditorUiLink* findUiLink(entt::registry& registry) {
 	if (auto* slot = registry.ctx().find<std::shared_ptr<EditorUiLink>>(); slot && *slot)
@@ -456,6 +480,8 @@ export void wireCellMapDrain(entt::registry& registry) {
 	const CellProbeKind probeKind = cellProbeFromEnv();
 	auto camera = std::make_shared<Camera>(registry.ctx().get<Camera>());  // 探针视角回显
 	auto cellRuntime = std::make_shared<CellMapRuntime>(std::move(*runtime));
+	if (ui != nullptr)  // 面板/驱动要的资产表：建好 runtime 才有池容量，只发布一次
+		publishAssetList(*ui, catalog->entries, cellRuntime->pools);
 	// asset= 那一段是 asset id 列表（回落态恒 "1"，与旧日志逐字相同；目录态是 "1,7,9" 这种），
 	// 括号里是 MeshRef 实测分布 —— 两侧对上才说明"目录里的每个 asset 都真建了池"。
 	if (auto* logger = RLLogger::getInstance())

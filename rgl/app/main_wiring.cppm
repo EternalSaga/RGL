@@ -39,6 +39,7 @@ import input_sdl;       // SdlInputDevice（手柄设备，rlframe；窗口模�
 import hot_reload;  // HotReloader（配置热重载机制模块，10.3）
 import shader_hot_reload;  // ShaderHotReloader（shader 热重载 L1，10.4）
 import picking;  // PickingService（wirePicking 桥接，10.5）
+import editor_ui_link;  // EditorUiLink（编辑器会话在 ctx 里 = 选中由编辑器驱动，不接 GPU 点选写者）
 import physics;  // PhysicsWorld（物理脚本热重载要拿世界）
 import physics_script;  // PhysicsScript::reload / path（场景加载了脚本才登记监视链）
 import ecs;  // ConfigReloadHook / PickingHook ctx（帧边界挂点类型，10.3）
@@ -409,9 +410,14 @@ std::unique_ptr<PickingService> wirePicking(entt::registry& registry, Resources&
 		renderer.getRenderGraphRef());
 	renderer.setPickingService(service.get());
 	PickingHook hook;
-	hook.requestPick = [svc = service.get()](float x, float y) {
-		svc->request(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
-	};
+	// 编辑器会话里选中只有一个权威：CellMap 驱动经 view 快照写 `SelectedObject`。
+	// GPU 点选服务仍留在图里（highlight pass 与它同门），但不再发拾取请求——两个写者会让
+	// 选中的摆放被地形或单个成员图元覆盖（实测：点中草后整片地形变亮，因为 id pass 命中的
+	// 是它身后的地形）。没有 EditorUiLink（普通场景 / QA 探针）时行为不变。
+	if (registry.ctx().find<std::shared_ptr<EditorUiLink>>() == nullptr)
+		hook.requestPick = [svc = service.get()](float x, float y) {
+			svc->request(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+		};
 	hook.takeResult = [svc = service.get()] { return svc->take(); };
 	registry.ctx().emplace<PickingHook>(std::move(hook));
 	return service;

@@ -53,6 +53,53 @@ void appendMaterialControls(ParamPage& page, RGL::AssetTable& assets, uint32_t m
 		.set = [&mat](float v) { mat.alphaCutoff = v; }});
 }
 
+/**
+ * “选中”页：`SelectedObject` ctx（编辑器视图快照写；普通场景里 GPU 点选也写）→ 实体信息行
+ * + 该实体材质五参数（`appendMaterialControls` 复用，编辑影响共享该材质的全部实体）。
+ * 选中实体不一定是图元：资产组实例的绑定实体是 root（只有 Transform，没有材质），
+ * 对它直接 `get<MaterialRef>` 会读到不存在的组件（Release 下接着用就是崩溃），故用 try_get。
+ * 未选中/钩子未挂 = 空页提示。
+ */
+ParamPage buildSelectionPage(entt::registry& rg, AssetTable& assets) {
+	ParamPage page{.name = "选中"};
+	auto* picked = rg.ctx().find<SelectedObject>();
+	if (picked == nullptr || picked->entity == static_cast<entt::entity>(entt::null)) {
+		page.texts.push_back({.text = [] {
+			return std::string("未选中——左键点击模型（面板外区域）；Esc 取消选中");
+		}});
+		return page;
+	}
+	const entt::entity entity = picked->entity;
+	const uint32_t slot = picked->objectSlot;
+	if (const MaterialRef* material = rg.try_get<MaterialRef>(entity); material != nullptr) {
+		const uint32_t matId = material->material;
+		// 批 10.7：共享实体数（材质是共享资产，编辑波及全部引用者——与「材质」页同一
+		// 口径明示范围；高亮也按材质染，同材质实体一起亮）
+		uint32_t sharedCount = 0;
+		rg.view<MaterialRef>().each(
+			[&](const MaterialRef& m) { if (m.material == matId) ++sharedCount; });
+		page.texts.push_back({.text = [slot, matId, sharedCount] {
+			return "点中 objectSlot " + std::to_string(slot) + " → 材质 M"
+				+ std::to_string(matId) + " · 共享该材质的实体数 "
+				+ std::to_string(sharedCount); }});
+		if (matId < assets.materialSize())
+			appendMaterialControls(page, assets, matId);
+	} else {
+		page.texts.push_back({.text = [slot] {
+			return "点中 objectSlot " + std::to_string(slot)
+				+ "（选中实体是组根，没有材质）";
+		}});
+	}
+	// 批 10.7：点选跳转——本帧有新选中时把本页标为跳转目标（消费即清零，故不会
+	// 把用户从别的页反复弹回）。imgui 层只认这个标记，不认页名字符串。
+	if (auto* panel = rg.ctx().find<DebugPanelState>();
+		panel != nullptr && panel->pendingSelectJump) {
+		page.selectOnPick = true;
+		panel->pendingSelectJump = false;
+	}
+	return page;
+}
+
 /** buildDebugParamPages 定义（接口注释见 param_pages.cppm）。 */
 std::vector<ParamPage> buildDebugParamPages(entt::registry& rg, RGL::AssetTable& assets) {
 	ParamPage renderPage{.name = "渲染"};
@@ -155,40 +202,7 @@ std::vector<ParamPage> buildDebugParamPages(entt::registry& rg, RGL::AssetTable&
 	}
 
 	out.push_back(std::move(matPage));
-
-	// "选中"页（Phase 10 批 10.5，D5 点选实体上下文）：SelectedObject ctx（pickingTick
-	// 反查写入）→ 实体信息行 + 该实体材质五参数（appendMaterialControls 复用，编辑
-	// 影响共享该材质的全部实体——同材质页语义）。未选中/钩子未挂 = 空页提示。
-	ParamPage selPage{.name = "选中"};
-	if (auto* picked = rg.ctx().find<SelectedObject>();
-		picked && picked->entity != static_cast<entt::entity>(entt::null)) {
-		const auto entity = picked->entity;
-		const auto slot = picked->objectSlot;
-		const uint32_t matId = rg.get<MaterialRef>(entity).material;
-		// 批 10.7：共享实体数（材质是共享资产，编辑波及全部引用者——与「材质」页同一
-		// 口径明示范围；高亮也按材质染，同材质实体一起亮）
-		uint32_t sharedCount = 0;
-		rg.view<MaterialRef>().each(
-			[&](const MaterialRef& m) { if (m.material == matId) ++sharedCount; });
-		selPage.texts.push_back({.text = [slot, matId, sharedCount] {
-			return "点中 objectSlot " + std::to_string(slot) + " → 材质 M"
-				+ std::to_string(matId) + " · 共享该材质的实体数 "
-				+ std::to_string(sharedCount); }});
-		if (matId < assets.materialSize())
-			appendMaterialControls(selPage, assets, matId);
-		// 批 10.7：点选跳转——本帧有新选中时把本页标为跳转目标（消费即清零，故不会
-		// 把用户从别的页反复弹回）。imgui 层只认这个标记，不认页名字符串。
-		if (auto* panel = rg.ctx().find<DebugPanelState>();
-			panel != nullptr && panel->pendingSelectJump) {
-			selPage.selectOnPick = true;
-			panel->pendingSelectJump = false;
-		}
-	} else {
-		selPage.texts.push_back({.text = [] {
-			return std::string("未选中——picking 开启后左键点击模型（面板外区域）；"
-				"Esc 取消选中"); }});
-	}
-	out.push_back(std::move(selPage));
+	out.push_back(buildSelectionPage(rg, assets));
 	return out;
 }
 

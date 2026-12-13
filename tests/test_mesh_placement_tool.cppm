@@ -29,6 +29,12 @@ module;
  *      注：±yaw 的符号翻转在 90° 倍数上被中心对称抵消，做不到可观测判据，
  *      所以红线钉"整个逆变换丢失"而不是"符号写反"。
  *  M12 `pickPlacement` 取"任意/最远命中"而非 t 最小 → 「两条叠放取最近 id」红。
+ *  M13 `dragAnchorOffset` 不夹紧 / 无按下格不回中心格 → 「拖拽锚点偏移」红。
+ *  M14 `dragTargetMin` 负分量直接 cast 回绕不拒 → 「拖拽目标最小角」红。
+ *  M15 `autoFootprint` 漏 epsilon → 「刚超一点仍取 5 格」红；floor/trunc →
+ *      「精确整除 4×6」或「至少 1 格」红。
+ *  M16 `draggedPlacement` 不取目标足迹最高层 / 越界不拒 → 「拖拽落位」红。
+ *  M17 `planPlacement` 层取 lowest / 不分配 id / 越界不拒 → 「放置规划」红。
  *
  * ## 期望值出处
  * 0.33 米例：min(2*0.33/2.2, 3*0.33/3.2) = min(0.30, 0.309375) = 0.30；
@@ -94,8 +100,8 @@ Placement samplePlacement(uint32_t id) {
 }
 
 /** 失败时错误串必须带各自字段名（两两可辨，不靠调用点猜是哪条规则）。 */
-void expectError(const std::expected<double, std::string>& result,
-	std::string_view needle) {
+template <class T>
+void expectError(const std::expected<T, std::string>& result, std::string_view needle) {
 	REQUIRE(!result.has_value());
 	CHECK(result.error().find(needle) != std::string::npos);
 }
@@ -233,6 +239,32 @@ TEST_CASE("mesh_placement_tool：适配与手柄的反向用例错误串两两�
 	const auto nanBounds = PlacementBounds{
 		.width = std::numeric_limits<double>::quiet_NaN(), .depth = 3.2, .height = 4.0};
 	expectError(fitScale(nanBounds, 2, 3, 0.33), "bounds.width");
+}
+
+TEST_CASE("mesh_placement_tool：自动足迹 ceil、epsilon 边界与至少 1 格") {
+	const auto exact = autoFootprint({.width = 2.0, .depth = 3.0, .height = 1.0}, 0.5);
+	REQUIRE(exact.has_value());
+	CHECK(*exact == FootprintCells{.width = 4, .depth = 6});  // 精确整除不多进位
+	// 恰好整除但商带浮点噪声（5.0000000002）：不减 epsilon 会 ceil 成 6 格。
+	const auto noisy = autoFootprint({.width = 2.5000000001, .depth = 1.0}, 0.5);
+	REQUIRE(noisy.has_value());
+	CHECK(*noisy == FootprintCells{.width = 5, .depth = 2});  // M15
+	const auto justOver = autoFootprint({.width = 2.5001, .depth = 1.0}, 0.5);
+	REQUIRE(justOver.has_value());
+	CHECK(*justOver == FootprintCells{.width = 6, .depth = 2});  // 真超一格 = 进位
+	const auto tiny = autoFootprint({.width = 0.1, .depth = 0.1}, 1.0);
+	REQUIRE(tiny.has_value());
+	CHECK(*tiny == FootprintCells{.width = 1, .depth = 1});  // 至少 1 格，不许变 0
+}
+
+TEST_CASE("mesh_placement_tool：自动足迹反向用例点名字段") {
+	expectError(autoFootprint({.width = 0.0, .depth = 1.0}, 0.5), "bounds.width");
+	expectError(autoFootprint({.width = 1.0, .depth = -1.0}, 0.5), "bounds.depth");
+	expectError(autoFootprint({.width = std::numeric_limits<double>::infinity(),
+		.depth = 1.0}, 0.5), "bounds.width");
+	expectError(autoFootprint({.width = 1.0, .depth = 1.0}, 0.0), "unit_meters");
+	expectError(autoFootprint({.width = 1.0, .depth = 1.0},
+		std::numeric_limits<double>::quiet_NaN()), "unit_meters");
 }
 
 TEST_CASE("mesh_placement_tool：缩放手柄 5% 往返、clamp、非法 factor 报错") {
@@ -388,6 +420,88 @@ TEST_CASE("mesh_placement_tool：pickPlacement 偏开/背后/t<=0/缺尺寸一�
 		.height = 1.0}}};
 	CHECK(!pickPlacement(map, {1.0, 3.0, 1.0}, {0.0, -1.0, 0.0}, other).has_value());
 	CHECK(!pickPlacement(map, {1.0, 3.0, 1.0}, {0.0, -1.0, 0.0}, {}).has_value());
+}
+
+TEST_CASE("mesh_placement_tool：拖拽锚点偏移夹到足迹内、无按下格取中心") {
+	const CellRect rect{.x = 2, .z = 1, .width = 3, .depth = 2};
+	CHECK(dragAnchorOffset(rect, CellCorner{.x = 2, .z = 1}) == CellCorner{.x = 0, .z = 0});
+	CHECK(dragAnchorOffset(rect, CellCorner{.x = 4, .z = 2}) == CellCorner{.x = 2, .z = 1});
+	// 点在足迹外（OBB 立面/邻居格）：夹到最近的边，不产生越界偏移。
+	CHECK(dragAnchorOffset(rect, CellCorner{.x = 0, .z = 0}) == CellCorner{.x = 0, .z = 0});
+	CHECK(dragAnchorOffset(rect, CellCorner{.x = 9, .z = 9}) == CellCorner{.x = 2, .z = 1});  // M13
+	CHECK(dragAnchorOffset(rect, std::nullopt) == CellCorner{.x = 1, .z = 1});  // 中心格
+	CHECK(dragAnchorOffset(CellRect{.x = 2, .z = 1}, CellCorner{.x = 2, .z = 1})
+		== CellCorner{});  // 空足迹没有可夹范围
+}
+
+TEST_CASE("mesh_placement_tool：拖拽目标最小角与负分量拒绝") {
+	const auto hit = dragTargetMin(CellCorner{.x = 5, .z = 4}, CellCorner{.x = 2, .z = 1});
+	REQUIRE(hit.has_value());
+	CHECK(*hit == CellCorner{.x = 3, .z = 3});
+	// M14：负分量 cast 回绕会变成地图另一头的巨大格号。
+	CHECK(!dragTargetMin(CellCorner{.x = 1, .z = 4}, CellCorner{.x = 2, .z = 1}).has_value());
+	CHECK(!dragTargetMin(CellCorner{.x = 5, .z = 0}, CellCorner{.x = 2, .z = 1}).has_value());
+	CHECK(dragTargetMin(CellCorner{.x = 2, .z = 1}, CellCorner{.x = 2, .z = 1})
+		== std::optional{CellCorner{}});  // 偏移等于光标格 = 原点，不是 nullopt
+}
+
+TEST_CASE("mesh_placement_tool：拖拽落位取目标足迹最高层、越界报错") {
+	const CellMap map = terrainMap();  // 5×5：右下 (3..4, 3..4) 最高层 = 5
+	Placement before;
+	before.id = 3;
+	before.asset = 7;
+	before.cellX = 0;
+	before.cellZ = 0;
+	before.width = 2;
+	before.depth = 2;
+	before.level = 1;
+	before.scale = 0.5;
+	const auto moved = draggedPlacement(map, before, CellCorner{.x = 3, .z = 3});
+	REQUIRE(moved.has_value());
+	CHECK(moved->cellX == 3u);
+	CHECK(moved->cellZ == 3u);
+	CHECK(moved->level == 5u);  // M16：取目标足迹最高层，不是沿用 before.level=1
+	CHECK(moved->id == 3u);     // 其余字段原样保留
+	CHECK(moved->asset == 7u);
+	CHECK(moved->scale == 0.5);
+	const auto outside = draggedPlacement(map, before, CellCorner{.x = 4, .z = 4});  // 4+2 > 5
+	REQUIRE(!outside.has_value());
+	CHECK(outside.error().find("越出地图") != std::string::npos);
+}
+
+TEST_CASE("mesh_placement_tool：放置规划拼足迹/层/缩放并分配 id") {
+	CellMap map = terrainMap();  // 5×5、unit=0.33、平坦处 level=1
+	const PlacementBounds bounds{.width = 0.66, .depth = 0.66, .height = 1.0};  // 2×2 格
+	const auto plan = planPlacement(map, 7, CellCorner{.x = 0, .z = 0}, bounds);
+	REQUIRE(plan.has_value());
+	CHECK(plan->rect == CellRect{.x = 0, .z = 0, .width = 2, .depth = 2});
+	CHECK(plan->placement.id == 1u);  // M17：不分配 id 会留 0（保留值）
+	CHECK(plan->placement.asset == 7u);
+	CHECK(plan->placement.level == 1u);  // (0..1, 0..1) 全 1；取 lowest 也碰巧是 1
+	CHECK(plan->placement.width == 2u);
+	CHECK(plan->placement.depth == 2u);
+	CHECK(plan->placement.yaw == 0u);
+	CHECK(plan->scale == doctest::Approx(1.0));  // min(2×0.33/0.66, 2×0.33/0.66)
+	map.placements.push_back(plan->placement);
+	// (2,0)+2×2：z0 两格 = 2、z1 两格 = 2/3 ⟹ 最高 3（取 lowest 会是 2，红）。
+	const auto second = planPlacement(map, 9, CellCorner{.x = 2, .z = 0}, bounds);
+	REQUIRE(second.has_value());
+	CHECK(second->placement.id == 2u);
+	CHECK(second->placement.level == 3u);  // M17
+	// 越界：4+2 > 5。
+	const auto outside = planPlacement(map, 9, CellCorner{.x = 4, .z = 4}, bounds);
+	REQUIRE(!outside.has_value());
+	CHECK(outside.error().find("越出地图") != std::string::npos);
+	// 坏尺寸：自动足迹自己报错（错误串来自 autoFootprint，不在这里重写）。
+	const auto badBounds = planPlacement(map, 9, CellCorner{.x = 0, .z = 0},
+		PlacementBounds{.width = 0.0});
+	REQUIRE(!badBounds.has_value());
+	CHECK(badBounds.error().find("bounds.width") != std::string::npos);
+	// id 空间耗尽：最大 id=65534。
+	map.placements.back().id = 65534;
+	const auto exhausted = planPlacement(map, 9, CellCorner{.x = 0, .z = 0}, bounds);
+	REQUIRE(!exhausted.has_value());
+	CHECK(exhausted.error().find("空间耗尽") != std::string::npos);
 }
 
 TEST_CASE("mesh_placement_tool：checkPlacement 覆盖 P1 全字段并支持 ignoreId") {

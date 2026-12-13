@@ -259,13 +259,13 @@ export class DeviceContext {
 	const RGL::DgcSupport& getDgcSupport() const { return dgcSupport; }
 	/**
 	 * 债-140 §26/§27：**MDI 间接命令 × mesh 真取数链崩溃**的受影响平台判据（gfx1151 workaround
-	 * 的设备识别脚，上游 issue 已投 **Mesa#16670**，2026-10-23）。
+	 * 的设备识别脚，上游 **Mesa#16670 已修复结案**，MR !46471 合入 Mesa main）。
 	 *
 	 * 判据 = PCI (vendor 0x1002, device 0x1586)。**0x1586 = 本机实测**（Radeon 8060S /
 	 * RADV STRIX_HALO，`/sys/bus/pci/devices/0000:65:00.0/{vendor,device}` 亲读）。
 	 * ⚠ gfx1151（RDNA 3.5 Strix 系）家族另有近亲 SKU 的 device id（Strix Point 的 890M/880M
-	 * 等）——**本机未实测，一律不列进判据**；要扩列的准入 = 该机器上先用 `ab/repro/ --chain`
-	 * 复现器复红（§27 口径），再进来。宁缺勿滥的理由：漏列 = 那台机器维持现状（照崩但行为
+	 * 等）——**本机未实测，一律不列进判据**；要扩列的准入 = 该机器上先复现同签名挂死
+	 * （原独立复现器已随结案删除，见 git 历史；§27 口径），再进来。宁缺勿滥的理由：漏列 = 那台机器维持现状（照崩但行为
 	 * 不变），错列 = 在未验证设备上静默换派发形态。
 	 *
 	 * 消费者唯一 = `wireMeshletMdiShadowActivation`（喂 `resolveMdiShadowDirectEmu` 的

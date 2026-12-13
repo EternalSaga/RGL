@@ -22,6 +22,10 @@ module;
 //            GpuCull / DGC / Renderer（C3）。
 //   ⟹ 判据 = 烘出来的条目是"**画东西 / 打光**"的（本单元）还是"**后处理**"的（main:scene）。
 //
+// 摆放目录（sidecar `asset.size`/`groupId` → CellMap 编辑器的 PlacementAssetCatalog）已拆到
+// main:placement_catalog（2026-12-13：加资产组后本单元实测 468/500 代码行；缝 = 产物只给编辑器
+// 消费，与上传/烘焙的失效形态不同轴。判据与 asset id 口径 → 该文件头）。
+//
 // ⚠ 一条**如实记下的不完美**：gBufferSlotsAndLightEntry 跟着搬过来了，而它吃两枚图形态标志
 //   （deferredMode / ssrDecorated）当**闸门**。上面那条"资产驱动 vs 图形态驱动"的缝对它只成立
 //   一半。搬它的理由是另外两条更硬的：① 它烘的是 **light 光照条目**，按上面的判据属本单元；
@@ -500,90 +504,6 @@ void applySidecarDerivedFacts(SceneConfig& scene, const UploadedAssets& assets,
 	buildPlayRequestFromSceneConfig(scene, registry);
 }
 
-namespace {
-
-/**
- * 一个已上传模型 → 一条摆放盒目录条目。**没登记 `asset.size` = nullopt**（门关，不是错误：
- * proc_* 预设与所有旧 sidecar 都走这里）；登记了却用不了 = **抛**并点名文件：
- *  - 🔴 **不是单 primitive** ⟹ 拒启动。CellMap 的池按 `MeshRef.asset` 分组、一条摆放只吃一个
- *    asset id，而同一 file 的多个 primitive 各占一枚 id ⟹ 多部件资产会裂成多个池，
- *    症状是"摆一次只落一个部件，其余停在装配期位姿"。这种静默错位比拒启动难查一个量级，
- *    所以登记错了炸在登记处（多部件资产组本刀不支持）。
- *  - 尺寸不可用（非有限 / 非正）⟹ 拒启动。解析侧已把过一遍值域，这里兜的是"有人绕过
- *    loadAssetProfile 手填 profile"那种形态（0 会进摆放矩阵的除数）。
- * @note 抽成独立函数 = 认知复杂度红线（并回调用点是 18 > 15 实测），缝 = 逐资产判定 vs 目录装配。
- */
-std::optional<PlacementAssetInfo> placementEntryOf(const UploadedModel& um) {
-	if (!um.profile || !um.profile->asset.size)
-		return std::nullopt;
-	const size_t prims = um.model ? um.model->primitives.size() : 0u;
-	if (prims != 1u || um.assetIds.empty())
-		throw std::runtime_error(fmt::format(
-			"资产 {} 的 sidecar 登记了 asset.size，但它是 {} 个图元 —— CellMap 摆放盒只支持"
-			"**单 primitive** 资产（多部件会裂成多个池，摆放只落到第一个 asset id 上）。"
-			"要么在导出侧合并图元，要么等资产组支持（本刀未做）。", um.file, prims));
-	const auto entry = placementInfoFromNativeSize(um.assetIds[0], *um.profile->asset.size);
-	if (!entry)
-		throw std::runtime_error(fmt::format(
-			"资产 {} 的 sidecar asset.size 不是可用的盒子尺寸（三枚都须有限且 > 0）", um.file));
-	return entry;
-}
-
-/** 目录的启动读数：逐条 `asset=宽×高×深`。抽出来的理由同上一条（只出声、不参与判定）。 */
-void logPlacementCatalog(const std::vector<PlacementAssetInfo>& entries) {
-	auto* logger = RLLogger::getInstance();
-	if (logger == nullptr)
-		return;
-	std::string ids;
-	for (const PlacementAssetInfo& info : entries)
-		ids += fmt::format("{}{}={:.3g}×{:.3g}×{:.3g}", ids.empty() ? "" : ", ", info.asset,
-			info.width, info.height, info.depth);
-	logger->info("cell_map: 资产目录 {} 条（asset=宽×高×深，米，来自 sidecar asset.size）：{}",
-		entries.size(), ids);
-}
-
-}  // namespace
-
-/**
- * buildPlacementCatalogFromSidecars 定义（声明与时序契约见 main.cppm）。
- *
- * ## 为什么这是一条独立的缝（不并进 applySceneDefaultsFromSidecars）
- * 那个函数答「这份资产在场时**场景**默认长什么样」，产物在装配期改写 SceneConfig；
- * 本函数答「这份资产**能不能被摆进网格盒**」，产物是一条只给 CellMap 编辑器看的目录。
- * 输入同一份 UploadedAssets，输出类型与消费者完全不同轴——并进去等于让一次调用同时管两件事。
- *
- * ## 门关（出厂逐位不变的半边）
- * 没有任何 sidecar 登记 `asset.size` ⟹ entries 为空 ⟹ **不 emplace**（ctx 里查不到这个类型）
- * ⟹ `main:cell_map` 原样用它自己的硬编码原型表。qa/configs/mesh_cell 的场景全是 proc_* 预设
- * （合成模型没有路径、也就没有 sidecar）⟹ 恒走这条回落路（另一半边 = geom 缺省 1.0 除 1 不变）。
- */
-void buildPlacementCatalogFromSidecars(const UploadedAssets& assets, entt::registry& registry) {
-	std::vector<PlacementAssetInfo> entries;
-	for (const UploadedModel& um : assets.models)
-		if (const auto entry = placementEntryOf(um))
-			entries.push_back(*entry);
-	if (entries.empty())
-		return;  // 门关：ctx 里不建这个类型，编辑器回落原型表
-	std::ranges::sort(entries, [](const PlacementAssetInfo& a, const PlacementAssetInfo& b) {
-		return a.asset < b.asset;  // 目录序 = asset 升序（日志与池绑定同序，读数可逐条对账）
-	});
-	// 🔴 ctx 里放的是 `shared_ptr<const …>`，不是值本身。两条理由：
-	// ① 消费侧（`main:cell_map` 的帧首 drain 闭包、交互驱动）要**跨帧**指着这张表，而 entt 的
-	//    ctx 是 dense_map（元素内联、再 emplace 别的类型时会搬家）——放值就等于让消费侧押注
-	//    "vector 的移动只搬堆缓冲"这种没人会去复核的语义。同文件 `EditorChannel` /
-	//    `EditorUiLink` 的既有形态就是 shared_ptr 进 ctx，照它做。
-	// ② const 让"装配期一次写入、之后只读"这条约束由类型兜住（改它 = 编译错，不是注释）。
-	// 🔴 读数**从 ctx 里那份 catalog 打**，不从 `entries` 打：本函数原先是先
-	// `std::move(entries)` 进 ctx、再 `logPlacementCatalog(entries)`，读的是**已搬空的**vector
-	// ⟹ 村庄那轮端到端实测这一行恒打「资产目录 0 条（）」，而同一进程的池绑定行明明列着
-	// asset=1..9（`git:docs/网格编辑器_语义与进度.md` P3-village）。目录建没建成功只有这一行
-	// 能证明，读数说谎比没有读数更坏（会被读成"sidecar 一行都没生效"）。先建 shared_ptr、
-	// 后出声 = 日志与 ctx 是同一份对象，结构上不可能再不一致。
-	auto catalog = std::make_shared<const PlacementAssetCatalog>(
-		PlacementAssetCatalog{.entries = std::move(entries)});
-	registry.ctx().emplace<std::shared_ptr<const PlacementAssetCatalog>>(catalog);
-	logPlacementCatalog(catalog->entries);
-}
 
 /** env cubemap 上传 + SceneEnv 回填（hdr 优先路径缺失回落 faces PNG）。 */
 void uploadEnvironment(Resources& resources, Environment& env, DeviceContext& device,

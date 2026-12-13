@@ -17,6 +17,30 @@ return {
     specs = {
         { name = "deferred_geometry", mesh = "generated_shaders/model.mesh.spv",
           frag = "generated_shaders/deferred_geometry.frag.spv" },
+        -- 零贴图程序化材质（rgl/shaders/procedural_geometry.frag.slang）：每个图案一份特化 SPV。
+        -- 资产侧只登记 style = 下面的 name；图案参数（颜色/粗糙度/金属度）仍走 glb 材质因子。
+        { name = "proc_brick", mesh = "generated_shaders/model.mesh.spv",
+          frag = "generated_shaders/proc_brick.frag.spv" },
+        { name = "proc_wood", mesh = "generated_shaders/model.mesh.spv",
+          frag = "generated_shaders/proc_wood.frag.spv" },
+        { name = "proc_stone", mesh = "generated_shaders/model.mesh.spv",
+          frag = "generated_shaders/proc_stone.frag.spv" },
+        { name = "proc_grass", mesh = "generated_shaders/model.mesh.spv",
+          frag = "generated_shaders/proc_grass.frag.spv" },
+        { name = "proc_thatch", mesh = "generated_shaders/model.mesh.spv",
+          frag = "generated_shaders/proc_thatch.frag.spv" },
+        { name = "proc_leather", mesh = "generated_shaders/model.mesh.spv",
+          frag = "generated_shaders/proc_leather.frag.spv" },
+        { name = "proc_metal", mesh = "generated_shaders/model.mesh.spv",
+          frag = "generated_shaders/proc_metal.frag.spv" },
+        { name = "proc_leaf", mesh = "generated_shaders/model.mesh.spv",
+          frag = "generated_shaders/proc_leaf.frag.spv" },
+        { name = "proc_paint", mesh = "generated_shaders/model.mesh.spv",
+          frag = "generated_shaders/proc_paint.frag.spv" },
+        { name = "proc_water", mesh = "generated_shaders/model.mesh.spv",
+          frag = "generated_shaders/proc_water.frag.spv" },
+        { name = "proc_waterweed", mesh = "generated_shaders/model.mesh.spv",
+          frag = "generated_shaders/proc_waterweed.frag.spv" },
         { name = "transparent", mesh = "generated_shaders/model.mesh.spv",
           frag = "generated_shaders/transparent.frag.spv" },
         { name = "transparent_unlit", mesh = "generated_shaders/model.mesh.spv",
@@ -28,6 +52,18 @@ return {
     -- 风格恒返回各自 fallback。装载器不要求两族成对（见 material_wiring）。
     routes = {
         { style = "unlit", family = "transparent", spec = "transparent_unlit" },
+        -- 零贴图程序化材质：deferred 族按风格键选图案 SPV（风格键 = 资产 sidecar 的 style）。
+        { style = "proc_brick", family = "deferred", spec = "proc_brick" },
+        { style = "proc_wood", family = "deferred", spec = "proc_wood" },
+        { style = "proc_stone", family = "deferred", spec = "proc_stone" },
+        { style = "proc_grass", family = "deferred", spec = "proc_grass" },
+        { style = "proc_thatch", family = "deferred", spec = "proc_thatch" },
+        { style = "proc_leather", family = "deferred", spec = "proc_leather" },
+        { style = "proc_metal", family = "deferred", spec = "proc_metal" },
+        { style = "proc_leaf", family = "deferred", spec = "proc_leaf" },
+        { style = "proc_paint", family = "deferred", spec = "proc_paint" },
+        { style = "proc_water", family = "deferred", spec = "proc_water" },
+        { style = "proc_waterweed", family = "deferred", spec = "proc_waterweed" },
         -- Bistro 室内的透明材质分组（2026-11-21，docs/场景档_plan.md）。今天四格都落到基础
         -- transparent 规格：类别仍走逐物体 od.materialClass（材质类别收敛刀 C 的设计），
         -- **不是**每格需要一份 SPV。分组的意义 = 资产 sidecar 按语义登记（glass / wine /

@@ -33,6 +33,20 @@ rgl_shader_specialize(meshlet.mesh MESHLET_MESH_TINT_SPV MeshletTint meshlet.mes
 # Phase 8 ③a：normal 贴图导数 TBN + ORM（normalmap.slang 契约，与已删除的 forward 路
 # 严格同源——历史对偶，见 git history @ < 2026-10-18）
 rgl_shader(deferred_geometry.frag DEFERRED_GEOM_FRAG_SPV model material scene normalmap scene_tables material_class)
+# 零贴图程序化材质：同一份泛型入口按图案类型特化（-specialize <Pattern>），图案数学在
+# procedural_patterns.slang（噪声基元 procedural_noise.slang）。spec 名 → SPV 的接线 =
+# configs/material_wiring.lua；资产 sidecar 只登记风格键，不写 SPV 路径。
+rgl_shader_specialize(procedural_geometry.frag PROC_BRICK_FRAG_SPV BrickPattern proc_brick.frag model material scene normalmap scene_tables material_class procedural_patterns procedural_noise)
+rgl_shader_specialize(procedural_geometry.frag PROC_WOOD_FRAG_SPV WoodPattern proc_wood.frag model material scene normalmap scene_tables material_class procedural_patterns procedural_noise)
+rgl_shader_specialize(procedural_geometry.frag PROC_STONE_FRAG_SPV StonePattern proc_stone.frag model material scene normalmap scene_tables material_class procedural_patterns procedural_noise)
+rgl_shader_specialize(procedural_geometry.frag PROC_GRASS_FRAG_SPV GrassPattern proc_grass.frag model material scene normalmap scene_tables material_class procedural_patterns procedural_noise)
+rgl_shader_specialize(procedural_geometry.frag PROC_THATCH_FRAG_SPV ThatchPattern proc_thatch.frag model material scene normalmap scene_tables material_class procedural_patterns procedural_noise)
+rgl_shader_specialize(procedural_geometry.frag PROC_LEATHER_FRAG_SPV LeatherPattern proc_leather.frag model material scene normalmap scene_tables material_class procedural_patterns procedural_noise)
+rgl_shader_specialize(procedural_geometry.frag PROC_METAL_FRAG_SPV MetalPattern proc_metal.frag model material scene normalmap scene_tables material_class procedural_patterns procedural_noise)
+rgl_shader_specialize(procedural_geometry.frag PROC_LEAF_FRAG_SPV LeafPattern proc_leaf.frag model material scene normalmap scene_tables material_class procedural_patterns procedural_noise)
+rgl_shader_specialize(procedural_geometry.frag PROC_PAINT_FRAG_SPV PaintPattern proc_paint.frag model material scene normalmap scene_tables material_class procedural_patterns procedural_noise)
+rgl_shader_specialize(procedural_geometry.frag PROC_WATER_FRAG_SPV WaterPattern proc_water.frag model material scene normalmap scene_tables material_class procedural_patterns procedural_noise)
+rgl_shader_specialize(procedural_geometry.frag PROC_WATERWEED_FRAG_SPV WaterweedPattern proc_waterweed.frag model material scene normalmap scene_tables material_class procedural_patterns procedural_noise)
 # 材质类别收敛刀 B：deferred 类别 wrapper 已删——类别走逐物体 od.materialClass（运行时），
 # 本文件一份覆盖四类别（旧 Phase 8 批次 F 的 #define wrapper 形态作废）。
 # 透明混合管线刀1（docs/透明混合管线_plan.md §1-3）：BLEND 图元的前向着色 frag + 类别 wrapper
@@ -818,6 +832,7 @@ set(RGL_GAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_placement_tool.cppm"  # P2a 摆放工具的纯算术面（rlgame，纯 CPU）：世界→格吸附 floor 边界、足迹层号范围、id 分配/yaw 90° 步进/等比适配与缩放手柄 clamp；进出只有数字与只读 CellMap，不改 doc/不入栈/不发布。判据 = tests/test_mesh_placement_tool.cppm（M1–M8 变异红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_session.cppm"  # P2a CellMap 会话层（rlgame，纯 CPU）：doc 唯一权威 + CellMapCommand 撤销/重做栈 + 每次成功操作/撤销/重做各领一个发布序号；拒绝与无变化不入栈不发布，载荷整图 toLuaSource。不碰 ECS/UI/渲染，沿用旧会话的发布语义；判据 = tests/test_mesh_cell_session.cppm（M1–M9 变异红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_apply.cppm"  # P2b-1 CellMap → ECS 投影（rlgame）：Placement.asset 直接选池、objectSlot 升序；视觉=资产尺寸×scale 不改 footprint；先 park 全池到 y=-50 再按 id 分配，失败全在写前判定。只消费内核组件、零设备 ⟹ rlgame；判据 = tests/test_mesh_cell_apply.cppm（M1–M10 变异红线）
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_apply_impl.cppm"  # mesh_cell_apply 的实现单元（`:impl`，2026-12-13 拆）：接口答类型与契约（目录条目/池/绑定/运行时快照 + 轴序映射 + 三份量拼写），本单元答 registry 执行（组实例发现、容量/健全性校验、组矩阵写入、绑定回填）。拆的判据 = 职责 + 输入输出类型（entt::registry + CellMap → ApplyReport），触发 = 加多图元资产组后接口实测 464/500 代码行。判据不变 = tests/test_mesh_cell_apply.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_play_rules.cppm"  # P3-play 试玩**格子规则查询层**（rlgame，纯 CPU、零设备、不写日志、**不含状态机**）：cellWalkable（界内∧Walkable∧非Blocked∧placement==kNoPlacement）/ canStep（同层可站；跨层只认显式 link，双向命中都算；只许正交相邻一格）/ levelAt / flagsAt / placementAt / cellCenterWorld / levelSurfaceY / unitMeters / findPlacementByAsset / placementCenterWorld。本项目第一个 Walkable 消费者。🔴 只有查询：走格顺序/progress/朝向/E 射程判定全部住 rgl/data/play_demo.lua（用户裁决 2026-12-06：游戏逻辑用 Lua），这十一条同时是 PlayScript 的 FFI 面。判据 = tests/test_mesh_play_rules.cppm（M1–M6 变异红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/play_script.cppm"  # P3-play 试玩控制器**宿主**接口（rlgame）：PlayScript（持一台 lua_cpp embed::State + 两个入口句柄）+ PlayTargets（两枚实体/整图快照/尺度）+ PlayRequest（scene.lua 的 play 块经 ctx 送进来）+ PlayProbeInput（无头探针的输入替身）。住 rlgames 而非 main:play = **测试要能链到真宿主**（tests 不链入口模块）；不能住 rlscene = FFI 要调 mesh_play_rules（分层闸门禁内核 import 编辑器层）。先例形态 = rlscene 的 physics_script。🔴 宿主不含玩法
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/play_script_impl.cppm"  # play_script 的实现分区（`:impl`）：FFI 词汇表（PlayVec3/PlayError + 17 条 extern（16 条带 context 的引擎面：一半转发 mesh_play_rules 查询、三写 Transform/AnimationState；外加无 context 的 log）+ 宿主上下文（Extern 携带，无文件静态指针）+ State 生命周期（load 跑 on_start / frame 类型化实参调 on_frame）。契约清单 = PlayScript::ffiContractJson()，对账 = just lua-stub-check + tests/test_play_script.cppm
@@ -841,13 +856,17 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_physics.cppm"  # 物理启动期装配分区（刚体世界 + 脚本 system 的 on_start），自 main:impl 拆出（合并 restir-standard 后 main:impl 508 > 500；判据 = 生命周期阶段「实体注册之后、后端装配之前把 ECS 事实交给 Jolt」，与 main:impl 的主启动流、main:scene 的实体注册/后端装配失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_assets.cppm"  # 资产上传 + 逐资产/逐光源管线条目烘焙分区（A0/A1/A2 + env + C1 + 克隆 + light 条目），自 main:scene 拆出（该文件已顶到 500 行代码上限，实测 500/500；缝在"资产驱动 vs 图形态驱动"的数据流上，判据 → main_assets.cppm 文件头）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_placement_catalog.cppm"  # sidecar 资产元数据（size/groupId）→ CellMap 摆放目录的分区（`main:placement_catalog`），自 main:assets 拆出（加资产组后实测 468/500 代码行，先拆再改）。缝 = 产物只有编辑器消费（ctx 目录 + 读数），与上传/烘焙的失效形态不同轴。🔴 asset id 是**逻辑 id = 模型首现序**（cell_map 的历史口径），成员表 primAssets 映射物理图元；单图元场景两者相等 ⟹ 旧日志逐位不变
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_gi.cppm"  # GI 链节点体登记与装配分区（对照臂四条 / 实验臂 restir 四条），自 main:scene 拆出（该文件 465/500，而 ReSTIR 第 3 段要往 registerRestirProduction 再加一条节点体登记；缝 = **被测对象是不是 GI 的时域/探针语义**——本单元每个 throw 都判 GI 的蕴含关系，main:scene 的每个 throw 判后端装配顺序，两类失败无一条重合；判据 → main_gi.cppm 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wiring.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map.cppm"  # P2b-2c：CellMap 编辑器的**唯一**引擎侧接线（main:cell_map）——旧 4×4 编辑器路径已删除；缝 = 接线（通道/首版/帧首 drain/view 选中投影）vs 交互驱动（main:cell_map_ui）vs 无头脚本（main:cell_map_probe）vs wx 控件（main:cell_panel），失效形态不同轴。driver/probe/静态三形态共用帧首 drain；cellMapDocPresent() 为真才接线
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_ui.cppm"  # P2b-2b：CellMap 交互驱动（main:cell_map_ui）——把 wx 面板命令与鼠标射线翻成 CellMapSession 命令并发布 doc/view；与 main:cell_map 的「通道接线」、main:cell_map_probe 的「无头脚本」失效形态不同轴（命令没到 vs 通道断 vs 帧号写错），不 import 待删的旧网格探针
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_support.cppm"  # P2b-2d：CellMap 驱动无状态支撑面（main:cell_map_support）——目录查表 + 三向箭头几何发布 + Gizmo 松手提交计算；有状态 tick/拖拽/发布仍在 main:cell_map_ui（算错一格 vs tick 顺序错，不同轴 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_probe.cppm"  # P2b-2b：CellMap 无头验收脚本（main:cell_map_probe）——RGL_EDITOR_PROBE 四段 cell-* 脚本 + 每步 doc/view 发布与验收日志；与旧网格探针互不依赖（不 import Probe/ProbeStep/driveProbe），P2b-2c 删旧时零牵动
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_play.cppm"  # P3-play：村庄试玩的**引擎接线**分区（main:play）——play.lua 存在性开关 + 严格解析、池槽→实体、挂 AnimationState、每帧写主角 Transform、E 交互换宝箱 clip、postCamera 帧槽（既有槽则串接不覆盖）。拆的判据 = 生命周期阶段 + 职责：规则住 rlgame 的 mesh_play（纯值，可离线钉），本分区只做「配置→ECS 事实→帧槽」；失效形态是「接线时序/池认不出/组件没挂上/帧槽被占」，与「判错一格」不同轴。无 play.lua = 一行都不做（village / mesh_cell 旧锚逐字节不变就是这条的判据）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_panel.cppm"  # P2b-2b：CellMap 专用 wx 面板（main:cell_panel）——pimpl 藏 wx 类型，接口只前向声明 wxWindow；控件只 ++EditorUiLink 计数信号，不碰会话/设备。与 main_wx 的旧面板并存，按 cellMapDocPresent() 分支选其一，旧面板代码逐字不动
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_overlay.cppm"  # P2b-2d：画面内三向箭头 Gizmo（main:cell_overlay）——只在选中摆放旁画 X/Z/Y 三根箭头并把拖动翻成 EditorUiLink 目标格/层水平量；按钮/下拉/状态全留 wx 面板，不复刻、不碰 CellMapSession/doc/registry。挂点 = ImGuiLayer::setCustomDraw（main:imgui_wiring 装配）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_imgui_wiring.cppm"  # P2b-2d：ImGui 层钩子装配分区（main:imgui_wiring）——四段挂载（InputFilter.consume / Renderer 帧末钩子 / 参数页构建器 / 编辑器叠加层绘制回调），自 main:impl 按职责拆出（加叠加层后 505/500；钩子装配 vs 启动编排失效形态不同轴 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wx.cppm"  # wxWidgets 外壳分区（wxFrame + 视口 + 操作面板 + 引擎线程）；无 wx 构建时退化成拒绝入口
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland.cppm"  # 原生 Wayland 视口桥主接口（聚合 iface + impl 两个分区）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland_iface.cppm"  # 原生 Wayland 视口桥接口分区（WaylandViewport / WaylandHost 声明，零 GTK 头）

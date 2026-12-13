@@ -18,6 +18,8 @@ module;
  * 组内按 `objectSlot` 升序；`Placement.asset` 指向的那一组就是它的槽池。构建期只校验被摆放
  * 引用的 asset 都有非空池；容量在 apply 前统一查（摆放会变、池子不变）。识别/归因失败时
  * 错误里带**实际 asset→数量分布**，不静默挑一组。
+ * 多图元资产（一个 glTF 文件多枚物理图元）由目录的 `primAssets` 成员表聚成**资产组**：
+ * 一个实例 = 一个场景 root 子树，池槽 = root，容量按实例数（见 `CellMapRuntime::Pool`）。
  *
  * ## 摆放的几何：玩法占格定位置，两组尺寸定视觉
  * footprint 来自 `footprintOf`（yaw 90/270 交换 w/d）；中心 x/z = origin + (格 + 半足迹)*unit，
@@ -30,7 +32,7 @@ module;
  * ground 实体，`CellMap.level` 只决定摆放的 y，不会在这里生成地形 mesh。
  *
  * ## `PlacementAssetCatalog` 是装配期传进来的，不是这里猜的
- * 目录（哪些 asset 有登记的盒子）由 `main:assets` 扫 UploadedModels 的 sidecar 建好、
+ * 目录（哪些 asset 有登记的盒子）由 `main:placement_catalog` 扫 UploadedModels 的 sidecar 建好、
  * emplace 进 registry.ctx()，`main:cell_map` 取它替代硬编码原型表。空目录 = ctx 里没这个类型
  * = 编辑器回落原型表（qa/configs/mesh_cell 那条 proc_box 路径的门关半边）。轴序映射
  * （`asset.size` 的 x/y/z → 本模块的 width/height/depth）只有 `placementInfoFromNativeSize`
@@ -43,7 +45,7 @@ module;
  * **全部槽**停到 y=-50 的地下停靠点（保留装配期尺度），再按 placement id 升序依次取槽 0、1…
  * ——换图/删摆放后槽位可重排，画面仍一致。所有失败都在写任何 Transform 之前判定。
  *
- * 判据 = tests/test_mesh_cell_apply.cppm（M1–M15 变异红线）。
+ * 判据 = tests/test_mesh_cell_apply.cppm（M1–M22 变异红线）。
  */
 export module mesh_cell_apply;
 
@@ -53,7 +55,6 @@ import editor_channel;     // ApplyReport（引擎 → 编辑器的应用事实�
 import scene_context;      // Transform / MeshRef（内核组件，只读组件契约、不写内核代码）
 
 namespace RGL {
-
 /**
  * 一类资产的两组尺寸（米）：`(width,depth,height)` = **想要的视觉尺寸**，
  * `(geomWidth,geomDepth,geomHeight)` = **mesh 自己的原生尺寸**。由调用方从真实资产 AABB 填入，
@@ -70,7 +71,37 @@ namespace RGL {
  * ⟹ 缩放 = (W×scale)/W ≈ scale（一般不是逐位，所以闭式用例走 `Approx`）。
  */
 export struct PlacementAssetInfo {
-	uint32_t asset = 0;              ///< 资产 id（对应 Placement.asset 与 MeshRef.asset）
+	/**
+	 * 逻辑资产 id = `Placement.asset` 的匹配键，也是目录/面板/池的排序键。
+	 * 装配期按模型在场景里的**首现序**登记（`UploadedAssets::models` 下标，地形也占号）：
+	 * cell_map 的 asset id 从村庄第一天起就是这个口径。
+	 * 🔴 它**不必等于** MeshRef.asset：多图元模型一个文件占多枚物理 id，`primAssets` 才是
+	 * 成员表；`primAssets` 为空时才是老形态（本 id 就是物理 MeshRef id，回落原型表）。
+	 */
+	uint32_t asset = 0;
+	/**
+	 * 展示短名（面板下拉/状态行用；空 = 调用方按 asset id 显示）。
+	 * 由装配期从模型文件路径派生（main:placement_catalog），本模块不读文件名、也不解析它。
+	 * `= {}`（而非裸声明）是为了不让既有的指定初始化器触发
+	 * -Wmissing-field-initializers（-Werror 下会红）。
+	 */
+	std::string name = {};
+	/**
+	 * 资产组标志（sidecar `asset.groupId`；空 = 单图元回落/老调用方）。
+	 * 语义 = 「这些图元在玩法上是同一个可摆放对象」的**显式**依据（用户拍板：分组必须显式，
+	 * 不许按文件序/图元序猜）。本模块只用它做展示与目录唯一性断言；成员关系看下面的
+	 * `primAssets`（装配层按模型真实图元序填，不靠顺序猜）。
+	 */
+	std::string groupId = {};
+	/**
+	 * 该资产组的**全部图元物理 asset id**（= UploadedModel::assetIds，图元序）。
+	 * 空 = 老形态：`asset` 本身就是 MeshRef.asset（回落原型表与旧测试夹具走这条）。
+	 * 非空 = 本条目代表一个模型，成员逐一列在这里。
+	 * 🔴 为什么需要它：多图元模型一个文件占多枚 AssetTable id，而 cell_map 的
+	 * `Placement.asset` 一直是「模型首现序」一枚模型一枚 id（地形也占号）——两者在多图元
+	 * 场景里不再相等。只按第一枚物理 id 认池，摆放会落到别的模型上（村庄预览实测过）。
+	 */
+	std::vector<uint32_t> primAssets = {};
 	double width = 1.0;              ///< 想要的视觉 x 方向尺寸（米，= 摆放盒的宽）
 	double depth = 1.0;              ///< 想要的视觉 z 方向尺寸（米，= 摆放盒的深）
 	double height = 1.0;             ///< 想要的视觉 y 方向尺寸（米；中心抬升量取它的一半）
@@ -90,7 +121,7 @@ export struct PlacementAssetInfo {
  * 是"高与深互换"——画面里房子躺倒或悬空半米，而没有任何东西会喊。判据见
  * tests/test_mesh_cell_apply.cppm 的「placementInfoFromNativeSize 钉轴序」那条（逐字段断言，
  * 三轴取值互不相等，互换任何两轴都红）。
- * @param asset       资产 id（= 该模型唯一 primitive 的 MeshRef.asset）
+ * @param asset       逻辑资产 id（目录条目的匹配键；单图元老形态下 = 该 primitive 的 MeshRef.asset）
  * @param sizeMeters  原生尺寸 [x, y, z]（米；= `AssetProfile::Asset::size` 原值）
  * @return 三枚都有限且 > 0 = 条目；否则 nullopt（调用方点名文件拒装配，不进目录）
  */
@@ -108,6 +139,49 @@ export std::optional<PlacementAssetInfo> placementInfoFromNativeSize(uint32_t as
 }
 
 /**
+ * 一个已上传模型进摆放目录前的形态输入（装配层 `main:assets` 填；本模块不读文件、
+ * 不查 GPU、不认识 AssetProfile）。
+ */
+export struct PlacementModelShape {
+	uint32_t asset = 0;                   ///< 逻辑摆放 id（= 模型在场景里的首现序）
+	std::vector<uint32_t> primAssets = {}; ///< 全部图元物理 asset id（= UploadedModel::assetIds）
+	std::array<double, 3> nativeSize{};    ///< sidecar `asset.size`（米，x/y/z）
+	std::string name = {};                ///< 展示短名（面板/日志）
+	std::optional<std::string> groupId = {}; ///< sidecar 显式组标志（多图元必填）
+	std::string fallbackGroupId = {};      ///< 未登记时的文件名基名（仅内部/展示，向后兼容）
+};
+
+/**
+ * 一个已上传模型 → 一条摆放盒目录条目，或一条**点名到文件**的拒启动理由。
+ *
+ * 三条判据（顺序即失败优先级）：
+ *  ① 至少要有一个图元 asset id（空模型已在装配层更早处被 diagnoseUploadableModel 拦下，
+ *    这里是防"有人绕过它手填 shape"的兜底）；
+ *  ② 🔴 **多图元必须有 groupId**：一个 glTF 文件里的图元属于同一个可摆放对象，但这件事
+ *    只有 DCC 导出时登记的组标志能说清。没登记就进目录 ⟹ 池按单个图元裂开、摆放只落一个
+ *    部件、其余停在装配期位姿——这种静默错位比拒启动难查一个量级，所以炸在登记处。
+ *     不许按文件顺序/图元顺序猜分组（用户拍板）；修法只有补 groupId 或拆模型两条。
+ *  ③ `asset.size` 三枚必须有限且 > 0（值域判据本体在 placementInfoFromNativeSize，
+ *    这里只负责把文件点名加进消息）。
+ *
+ * @param shape 形态输入（成员、尺寸、名字、组标志）
+ * @param file  模型路径（只进错误消息）
+ * @return 目录条目；失败 = 可读的拒启动理由（调用方 main:assets 抛 runtime_error）
+ */
+export std::expected<PlacementAssetInfo, std::string> placementEntryForModel(
+	const PlacementModelShape& shape, std::string_view file);
+
+/**
+ * 目录级 groupId 唯一性断言（装配期调用一次）。同组标志分给两个模型 = 摆放分不清该动
+ * 哪一个，且高亮/面板/日志都会把两者混成一条 ⟹ 启动错误，消息点名两者（asset + 展示名）。
+ * 空 groupId 不参与（老调用方/回落原型表没登记组）。
+ * @param entries 已建好的目录条目
+ * @return 重复 = 错误串；否则 ok
+ */
+export std::expected<void, std::string> validateGroupIds(
+	std::span<const PlacementAssetInfo> entries);
+
+/**
  * 装配期从资产 sidecar 建出来的**可摆放资产目录**（rlgame 的类型，两侧经 registry.ctx() 传递：
  * `main:assets` 建并 emplace、`main:cell_map` 取用）。
  * 语义 = 「本场景里哪些资产有登记的盒子」；`entries` 按 asset 升序 = 池绑定与日志的稳定序。
@@ -118,20 +192,41 @@ export struct PlacementAssetCatalog {
 	std::vector<PlacementAssetInfo> entries;  ///< 按 asset 升序
 };
 
-/** 一条 placement → primitive 的绑定（选中/高亮要的是 MeshRef.objectSlot，不是数组下标）。 */
+/**
+ * 一条 placement → 池槽的绑定（选中/高亮要的是实体 + 槽号，不是数组下标）。
+ * 资产组槽是实例 root（没有 MeshRef）：`entity` = root（高亮按子树展开，组内图元全亮），
+ * `objectSlot` = 首成员槽号（只作读数/点选窗口，不承担高亮正确性）。
+ */
 export struct PlacementBinding {
 	uint32_t id = 0;                 ///< placement id
-	entt::entity entity = entt::null; ///< 承载该摆放的 primitive 实体
-	uint32_t objectSlot = 0;         ///< 从 MeshRef 读出的场景矩阵表槽号
+	entt::entity entity = entt::null; ///< 承载该摆放的池槽实体（单图元 = primitive；组 = root）
+	uint32_t objectSlot = 0;         ///< 单图元 = 自己的 MeshRef；组 = 首成员槽号
 };
 
 /** 一次构建的资产池快照：组装期只读 registry，apply 期只读本对象。 */
 export struct CellMapRuntime {
-	/** 一个资产的所有 primitive 槽；slots 按 objectSlot 升序，baseScales 与之一一对应。 */
+	/**
+	 * 组实例的一员（只有多图元资产组才有）：图元实体 + 它相对实例 root 的装配期矩阵。
+	 * `relativeToRoot` = root.absolute⁻¹ × member.absolute（构建期从 registry 读一次），
+	 * apply/park 时写成 `摆放矩阵 × relativeToRoot`——这样一条摆放只写一份组矩阵，
+	 * 每个图元保住自己的部件偏移（各写一遍全矩阵会把所有部件叠到同一点）。
+	 */
+	struct GroupMember {
+		entt::entity entity = entt::null; ///< 图元实体（带 Transform + MeshRef）
+		glm::dmat4 relativeToRoot{1.0};   ///< 相对实例 root 的装配期矩阵（模型空间）
+		uint32_t objectSlot = 0;          ///< MeshRef.objectSlot（绑定/高亮的读数）
+	};
+	/**
+	 * 一个资产的槽池。单图元与资产组共用同一形态，差别只在 members：
+	 *  - 单图元（老形态）：slots = primitive 实体，members[i] 为空，apply 直接写那个 primitive；
+	 *  - 资产组（多图元）：slots = **实例 root**（一条摆放占一个实例），members[i] = 该实例
+	 *    全部图元（按 objectSlot 升序）。root 自身没有 MeshRef，绑定时 objectSlot 取首成员。
+	 */
 	struct Pool {
-		uint32_t asset = 0;              ///< 资产 id
-		std::vector<entt::entity> slots; ///< 该池全部槽（按 MeshRef.objectSlot 升序）
-		std::vector<glm::dvec3> baseScales; ///< 装配期尺度（只给闲置槽停靠用）
+		uint32_t asset = 0;              ///< 逻辑资产 id（= Placement.asset）
+		std::vector<entt::entity> slots; ///< 该池全部槽（按槽号序）
+		std::vector<glm::dvec3> baseScales; ///< 装配期尺度（闲置槽停靠用；组 = root 的）
+		std::vector<std::vector<GroupMember>> members; ///< 与 slots 平行；单图元槽 = 空
 	};
 
 	std::vector<Pool> pools;      ///< 被摆放引用的池，按 asset 升序
@@ -145,7 +240,7 @@ export struct CellMapRuntime {
  * （本模块 apply 路径）与试玩层（`main:play` 每帧挪主角）必须写同一份三份量，否则其中一条
  * 只更新 `absolute` 就会让渲染读到旧 `world`（`render_list` 读的是 world，绝对层归原点用）。
  * @param rg         场景 registry（取该实体的 Transform 组件；缺组件 = UB，调用方先验）
- * @param primitive  目标 primitive 实体
+ * @param primitive  目标实体（单图元槽 = primitive 本身；资产组槽 = 实例 root）
  * @param m          本帧世界矩阵（绝对层 double）
  */
 export void writeTransform(entt::registry& rg, entt::entity primitive, const glm::dmat4& m) {
@@ -154,282 +249,21 @@ export void writeTransform(entt::registry& rg, entt::entity primitive, const glm
 	tf.world = glm::mat4(m);     // 派生：world = mat4(absolute)
 	tf.local = tf.world;         // 本 spike 无层级求值，primitive 的 local 无消费者
 }
-
-namespace {
-
 /**
- * asset → 实体数的可读分布（失败时点名实际值，不猜）。
- * 🔴 **这条串同时是"池绑定成功"那一行的读数**（`main:cell_map` 的 `绑定 asset=…（…）`），
- * 不只是失败归因 ⟹ 上限必须 ≥ 一个真实场景的资产池数，否则**验收要看的尾部资产被截掉**。
- * 原值 8 是"错误别刷成几 KB"的直觉数，村庄场景实测 10 组（1 地形 + 9 可摆放）正好越界：
- * asset=8、asset=9 两条被刷成 `…（共 10 组）`，端到端没法核对池容量。16 组按实测串长约
- * 280 B（每组 `asset=N:M, ` ≈ 12 B），仍然远远谈不上刷屏；再往上的规模（>16 池）本身就该
- * 换更窄的量具（点名单个 asset），不是把这条继续加长。
- */
-std::string formatAssetDistribution(
-	const std::map<uint32_t, std::vector<entt::entity>>& byAsset) {
-	constexpr size_t kMaxListed = 16;
-	std::string out;
-	size_t listed = 0;
-	for (const auto& [asset, ents] : byAsset) {
-		if (listed == kMaxListed) {
-			out += fmt::format("…（共 {} 组）", byAsset.size());
-			break;
-		}
-		if (!out.empty())
-			out += ", ";
-		out += fmt::format("asset={}:{}", asset, ents.size());
-		++listed;
-	}
-	return out.empty() ? "<无 MeshRef 实体>" : out;
-}
-
-/** 装配期读槽位尺度：absolute 三列基向量长度；缺 Transform 时用零向量占位，apply 会拦。 */
-glm::dvec3 scaleOf(const Transform& tf) {
-	return {glm::length(glm::dvec3(tf.absolute[0])),
-		glm::length(glm::dvec3(tf.absolute[1])), glm::length(glm::dvec3(tf.absolute[2]))};
-}
-
-/** 闲置槽停靠点：网格原点 x/z、y=-50（沿用旧 4×4 投影器的隐藏先例），保留装配期尺度。 */
-glm::dmat4 parkedTransform(const CellMap& map, const glm::dvec3& baseScale) {
-	const glm::dmat4 moved = glm::translate(glm::dmat4{1.0},
-		glm::dvec3{map.originX, -50.0, map.originZ});
-	return glm::scale(moved, baseScale);
-}
-
-/**
- * 一条摆放的世界矩阵：translate(中心) * rotateY(yaw 弧度) * scale(视觉 ÷ 原生)。
- * 视觉三轴 = 资产尺寸 × placement.scale；**矩阵缩放**逐轴再除以 mesh 原生尺寸（geom），
- * 因为进 render list 的是"这份几何要放大几倍"，而不是"这栋建筑该有多大"。
- * 🔴 geom 缺省 1.0（中心在原点的单位盒，proc_box 先例）⟹ 除 1.0 逐位不变 = 旧路零特判；
- * 真 glb 目录里视觉与原生同值 ⟹ 缩放恰等于 scale。
- * 底在 y=0（几何 AABB 中心 = 原点的导出约定），再抬到 baseY + level*levelHeight + 视觉高度/2
- * 让桩底贴该层表面——**抬升量用视觉高度**，不是缩放系数（两条在 geom≠1 时必须分开）。
- */
-glm::dmat4 placementTransform(const CellMap& map, const Placement& p,
-	const PlacementAssetInfo& info) {
-	const CellRect rect = footprintOf(p);
-	const glm::dvec3 visual{info.width * p.scale, info.height * p.scale, info.depth * p.scale};
-	const glm::dvec3 center{
-		map.originX + (static_cast<double>(rect.x) + rect.width * 0.5) * map.unitMeters,
-		map.baseY + static_cast<double>(p.level) * map.levelHeight + visual.y * 0.5,
-		map.originZ + (static_cast<double>(rect.z) + rect.depth * 0.5) * map.unitMeters};
-	glm::dmat4 m = glm::translate(glm::dmat4{1.0}, center);
-	m = glm::rotate(m, glm::radians(static_cast<double>(p.yaw)), glm::dvec3{0.0, 1.0, 0.0});
-	const glm::dvec3 geomScale{visual.x / info.geomWidth, visual.y / info.geomHeight,
-		visual.z / info.geomDepth};
-	return glm::scale(m, geomScale);
-}
-
-/** 按 asset 找 info；缺 info 是 apply 期错误，不在构建期拦。 */
-const PlacementAssetInfo* infoFor(std::span<const PlacementAssetInfo> assets, uint32_t asset) {
-	for (const PlacementAssetInfo& info : assets) {
-		if (info.asset == asset)
-			return &info;
-	}
-	return nullptr;
-}
-
-/** 按 asset 找池；runtime 只收录被摆放引用的 asset，缺池是防御性分支。 */
-const CellMapRuntime::Pool* poolFor(const CellMapRuntime& runtime, uint32_t asset) {
-	for (const CellMapRuntime::Pool& pool : runtime.pools) {
-		if (pool.asset == asset)
-			return &pool;
-	}
-	return nullptr;
-}
-
-/** placement id 升序的下标序列（map.placements 按 id 升序存放，这里显式排以防手改）。 */
-std::vector<size_t> placementOrder(const CellMap& map) {
-	std::vector<size_t> order(map.placements.size());
-	for (size_t i = 0; i < order.size(); ++i)
-		order[i] = i;
-	std::sort(order.begin(), order.end(), [&map](size_t a, size_t b) {
-		return map.placements[a].id < map.placements[b].id;
-	});
-	return order;
-}
-
-/** 失败报告的统一样式：ok=false 且 generation 留 0（本模块不碰发布序号）。 */
-ApplyReport rejection(std::string failedDocId, std::string reason) {
-	return ApplyReport{.ok = false, .failedDocId = std::move(failedDocId),
-		.reason = std::move(reason)};
-}
-
-/**
- * 一个池槽的健全性：实体有效、有 Transform（写绝对矩阵的前提）、有 MeshRef（槽号真相源）。
- * 三种失败各自点名，错误串两两不同。只读，不写任何 Transform。
- */
-std::optional<ApplyReport> validateSlot(const entt::registry& rg, uint32_t asset,
-	size_t index, entt::entity e) {
-	const std::string id = fmt::format("asset={}[{}]", asset, index);
-	if (!rg.valid(e))
-		return rejection(id, fmt::format("池 asset={} 的第 {} 槽实体已失效", asset, index));
-	if (!rg.all_of<Transform>(e))
-		return rejection(id, fmt::format("池 asset={} 的第 {} 槽实体缺 Transform", asset, index));
-	if (!rg.all_of<MeshRef>(e))
-		return rejection(id, fmt::format("池 asset={} 的第 {} 槽实体缺 MeshRef", asset, index));
-	return std::nullopt;
-}
-
-/**
- * 池子自身的健全性：baseScales 与槽一一对应，且每槽都过 validateSlot。
- * 拆出逐槽函数是为了让本函数远离认知复杂度上限，也让"缺哪一类组件"可区分。
- */
-std::optional<ApplyReport> validatePools(const entt::registry& rg,
-	const CellMapRuntime& runtime) {
-	for (const CellMapRuntime::Pool& pool : runtime.pools) {
-		if (pool.baseScales.size() != pool.slots.size())
-			return rejection(fmt::format("asset={}", pool.asset),
-				fmt::format("池 asset={} 的 baseScales 长度 {} != 槽数 {}", pool.asset,
-					pool.baseScales.size(), pool.slots.size()));
-		for (size_t i = 0; i < pool.slots.size(); ++i) {
-			if (const auto failure = validateSlot(rg, pool.asset, i, pool.slots[i]))
-				return failure;
-		}
-	}
-	return std::nullopt;
-}
-
-/**
- * 绑定所需的校验：摆放的 asset 有池、容量够、池本身健全。apply 与纯查询版共用这一份，
- * 保证两者给出的映射一致；不查 asset info（纯查询版没有 info 参数）。
- */
-std::optional<ApplyReport> validateBindingInputs(const entt::registry& rg,
-	const CellMap& map, const CellMapRuntime& runtime) {
-	std::map<uint32_t, size_t> counts;
-	for (const Placement& p : map.placements)
-		++counts[p.asset];
-	for (const auto& [asset, count] : counts) {
-		const CellMapRuntime::Pool* pool = poolFor(runtime, asset);
-		if (pool == nullptr)
-			return rejection(fmt::format("asset={}", asset),
-				fmt::format("摆放引用的 asset={} 在 runtime 中没有池", asset));
-		if (count > pool->slots.size())
-			return rejection(fmt::format("asset={}", asset),
-				fmt::format("asset={} 的摆放数 {} 超过池容量 {}（不截断、不半应用）",
-					asset, count, pool->slots.size()));
-	}
-	return validatePools(rg, runtime);
-}
-
-/**
- * 一组尺寸能不能用来算摆放矩阵：非有限或非正 = 不能。视觉三轴与原生三轴**共用**这条判据——
- * 后者是矩阵缩放的**除数**，0 会把 inf 写进 render list（症状 = 资产消失或撑爆剔除球），
- * 与视觉尺寸写 0 的失效形态同族，所以不许只查一半。
- */
-bool badDims(double first, double second, double third) {
-	return !std::isfinite(first) || !std::isfinite(second) || !std::isfinite(third)
-		|| first <= 0.0 || second <= 0.0 || third <= 0.0;
-}
-
-/**
- * 一条摆放的 asset info 缺失 / 视觉尺寸非法 / **原生几何尺寸非法** / scale 非法，
- * 四类失败两两可归因（文案刻意不互为子串，见下）。
- */
-std::optional<ApplyReport> checkAssetInfo(const Placement& p,
-	std::span<const PlacementAssetInfo> assets) {
-	const PlacementAssetInfo* info = infoFor(assets, p.asset);
-	const std::string id = fmt::format("id={}", p.id);
-	if (info == nullptr)
-		return rejection(id, fmt::format("placement id={} 的 asset={} 缺 PlacementAssetInfo",
-			p.id, p.asset));
-	if (badDims(info->width, info->depth, info->height))
-		return rejection(id, fmt::format(
-			"placement id={} 的 asset={} 尺寸非正或非有限：w={}, d={}, h={}",
-			p.id, p.asset, info->width, info->depth, info->height));
-	if (badDims(info->geomWidth, info->geomDepth, info->geomHeight))
-		return rejection(id, fmt::format(
-			"placement id={} 的 asset={} 原生几何尺寸非法（矩阵缩放要除以它）：geomW={}, "
-			"geomD={}, geomH={}", p.id, p.asset, info->geomWidth, info->geomDepth,
-			info->geomHeight));
-	if (!std::isfinite(p.scale) || p.scale <= 0.0)
-		return rejection(id, fmt::format("placement id={} 的 scale 非正或非有限：{}",
-			p.id, p.scale));
-	return std::nullopt;
-}
-
-/** apply 前总校验：先查绑定面，再查每条摆放的 info；全部通过 = nullopt。 */
-std::optional<ApplyReport> validateApplyInputs(const entt::registry& rg,
-	const CellMap& map, const CellMapRuntime& runtime,
-	std::span<const PlacementAssetInfo> assets) {
-	if (const auto failure = validateBindingInputs(rg, map, runtime))
-		return failure;
-	for (const Placement& p : map.placements) {
-		if (const auto failure = checkAssetInfo(p, assets))
-			return failure;
-	}
-	return std::nullopt;
-}
-
-/**
- * 按 placement id 升序算 id→entity→objectSlot 映射；槽号从 MeshRef 读，不猜、不拿下标顶替。
- * 调用前必须通过 validateBindingInputs（这里保留 poolFor 的防御性跳过）。
- */
-std::vector<PlacementBinding> collectBindings(const entt::registry& rg, const CellMap& map,
-	const CellMapRuntime& runtime) {
-	std::map<uint32_t, size_t> cursors;
-	std::vector<PlacementBinding> out;
-	out.reserve(map.placements.size());
-	for (const size_t index : placementOrder(map)) {
-		const Placement& p = map.placements[index];
-		const CellMapRuntime::Pool* pool = poolFor(runtime, p.asset);
-		if (pool == nullptr || cursors[p.asset] >= pool->slots.size())
-			continue;
-		const entt::entity e = pool->slots[cursors[p.asset]++];
-		out.push_back(PlacementBinding{.id = p.id, .entity = e,
-			.objectSlot = rg.get<MeshRef>(e).objectSlot});
-	}
-	return out;
-}
-
-} // namespace
-
-/**
- * 从 registry 建一次 CellMap→池子的绑定。按 `asset` 分组，`Placement.asset` 指向哪组就用哪组；
- * 组内按 `objectSlot` 升序（注册序即槽号序）。
+ * 从 registry 建一次 CellMap→池子的绑定。按逻辑 `asset` 分组，`Placement.asset` 指向哪组就用哪组。
  *
  * `assets` 是"本编辑器可能摆放的资产"声明：**即使当前地图一条摆放都没有，也要为它们建池**
  * （否则空图启动后放第一栋建筑会因为"runtime 里没有池"被拒）；地图实际引用的 asset 也一并
  * 收录，让"缺 info"与"缺池"保持两条可区分的错误。任何被收录的 asset 找不到非空池 = Error，
  * 消息带实际分布。
+ *
+ * 两种池形态由目录条目的成员数决定（`primAssets`）：一枚 = 老的单图元池（槽 = primitive 实体，
+ * 组内按 objectSlot 升序）；多枚 = **资产组实例池**（槽 = 实例 root，一条摆放占一个实例，
+ * 容量按实例数）。成员关系来自目录的显式成员表 + Relationship 结构，不靠图元顺序猜。
  */
 export std::expected<CellMapRuntime, std::string> buildCellMapRuntime(
 	entt::registry& rg, const CellMap& map,
-	std::span<const PlacementAssetInfo> assets) {
-	std::map<uint32_t, std::vector<entt::entity>> byAsset;
-	for (auto&& [e, mesh] : rg.view<MeshRef>().each())
-		byAsset[mesh.asset].push_back(e);
-	const std::string distribution = formatAssetDistribution(byAsset);
-
-	std::set<uint32_t> wanted;
-	for (const PlacementAssetInfo& info : assets)
-		wanted.insert(info.asset);  // 声明可摆放：空图也要建池，否则首栋摆放被拒
-	for (const Placement& p : map.placements)
-		wanted.insert(p.asset);
-	CellMapRuntime runtime;
-	runtime.distribution = distribution;
-	for (const uint32_t asset : wanted) {
-		const auto found = byAsset.find(asset);
-		if (found == byAsset.end() || found->second.empty())
-			return std::unexpected(fmt::format(
-				"摆放引用的 asset={} 找不到非空池；实际分布 = {}", asset, distribution));
-		CellMapRuntime::Pool pool;
-		pool.asset = asset;
-		pool.slots = found->second;
-		std::sort(pool.slots.begin(), pool.slots.end(), [&rg](entt::entity a, entt::entity b) {
-			return rg.get<MeshRef>(a).objectSlot < rg.get<MeshRef>(b).objectSlot;
-		});
-		pool.baseScales.reserve(pool.slots.size());
-		for (const entt::entity e : pool.slots) {
-			const glm::dvec3 scale = rg.all_of<Transform>(e) ? scaleOf(rg.get<Transform>(e))
-				: glm::dvec3{0.0};  // 缺 Transform 由 validatePools 点名，不在构建期半拦
-			pool.baseScales.push_back(scale);
-		}
-		runtime.pools.push_back(std::move(pool));
-	}
-	return runtime;
-}
+	std::span<const PlacementAssetInfo> assets);
 
 /**
  * 应用一张 CellMap：每个池的全部槽先停到 y=-50（保留装配期尺度），再按 placement id 升序
@@ -438,35 +272,13 @@ export std::expected<CellMapRuntime, std::string> buildCellMapRuntime(
  */
 export ApplyReport applyCellMap(entt::registry& rg, const CellMap& map,
 	const CellMapRuntime& runtime, std::span<const PlacementAssetInfo> assets,
-	std::vector<PlacementBinding>* bindings) {
-	if (const auto failure = validateApplyInputs(rg, map, runtime, assets))
-		return *failure;
-	for (const CellMapRuntime::Pool& pool : runtime.pools) {
-		for (size_t i = 0; i < pool.slots.size(); ++i)
-			writeTransform(rg, pool.slots[i], parkedTransform(map, pool.baseScales[i]));
-	}
-	std::map<uint32_t, size_t> cursors;
-	for (const size_t index : placementOrder(map)) {
-		const Placement& p = map.placements[index];
-		const CellMapRuntime::Pool* pool = poolFor(runtime, p.asset);
-		const size_t slot = cursors[p.asset]++;
-		const entt::entity e = pool->slots[slot];
-		writeTransform(rg, e, placementTransform(map, p, *infoFor(assets, p.asset)));
-	}
-	if (bindings != nullptr)
-		*bindings = collectBindings(rg, map, runtime);
-	return ApplyReport{.ok = true};
-}
+	std::vector<PlacementBinding>* bindings);
 
 /**
  * 不写 registry 的纯查询版：返回与 apply 相同的 id→entity→objectSlot 映射，给拾取/选中用。
  * 只校验容量与池的健全性（不查 asset info），任一摆放缺池/超容量/槽失效都返回 Error。
  */
 export std::expected<std::vector<PlacementBinding>, std::string> bindCellMapPlacements(
-	const entt::registry& rg, const CellMap& map, const CellMapRuntime& runtime) {
-	if (const auto failure = validateBindingInputs(rg, map, runtime))
-		return std::unexpected(failure->reason);
-	return collectBindings(rg, map, runtime);
-}
+	const entt::registry& rg, const CellMap& map, const CellMapRuntime& runtime);
 
 }  // namespace RGL

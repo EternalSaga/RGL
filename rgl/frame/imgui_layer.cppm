@@ -48,10 +48,13 @@ export class ImGuiLayer {
 	 * 任一步失败 = 回滚已建部分 + 日志 + false（调用方按"无 UI 继续跑"降级）。
 	 * 字体在 context 建成后、后端 init 前加载（探测链见 impl kUiFontCandidates；
 	 * git:docs/archive/phase10b_plan.md 批 11b.1）。
+	 * 无 SDL 窗口的路径（wx 原生 Wayland 外部 wl_surface）：SDL3 平台后端必须有窗口，
+	 * 这里跳过它，鼠标输入由 handleEvent 自己翻译、DeltaTime 由 renderFrame 维护
+	 *（契约与理由 → impl）。
 	 * @param app 实例层（instance 句柄）
 	 * @param device 设备层（device/graphics queue/family）
 	 * @param swapchain 交换链（color format + imageCount）
-	 * @param window SDL 窗口（sdl3-binding 事件挂钩）
+	 * @param window SDL 窗口（sdl3-binding 事件挂钩；外部 surface 模式下内部窗口为空）
 	 * @param fontPath 面板字体路径（configs runtime.lua ui_font；空 = 自动探测链）
 	 * @param fontSize 面板字号 px（非正数 = 回落 18）
 	 * @return 成功 = active() 变 true
@@ -86,6 +89,15 @@ export class ImGuiLayer {
 	}
 
 	/**
+	 * 自定义绘制回调挂载点（编辑器叠加 UI 等；main 装配，缺省空 = 不画叠加层）。
+	 * 回调在 renderFrame 的 NewFrame 之后、Render 之前由 buildPanels 末尾调用一次
+	 * （跑在全部调试窗口画完之后）；它跑在 imgui 帧内，只许通过外部捕获的命令面
+	 * 写状态——本层不认识 ECS/registry（不 import 任何编辑器类型）。
+	 * @param draw 绘制回调（如 `makeCellOverlayDraw(ui)` 的产物；空 = 清除）
+	 */
+	void setCustomDraw(std::function<void()> draw) { customDraw = std::move(draw); }
+
+	/**
 	 * 帧末 UI 渲染段（Renderer setFrameEndHook 挂载点；当前 CB 录制中、swapchain
 	 * 已推进到 COLOR_ATTACHMENT_OPTIMAL 是调用方契约）。
 	 * NewFrame → buildPanels → Render → beginRendering(load) → 后端画 → end。
@@ -107,6 +119,13 @@ export class ImGuiLayer {
 	void observeUiScale(vk::Extent2D extent);
 
 	bool initialized = false;
+	// SDL3 平台后端是否已初始化。false = wx 原生 Wayland 外部 wl_surface 路径：
+	// SDLWindow 没有 SDL 窗口（SDL 只初始化 EVENTS/GAMEPAD），平台后端必须有窗口才能
+	// Init（理由 → init/impl），于是本层自己翻译鼠标事件并维护 DeltaTime。
+	bool sdlPlatform = false;
+	// 外部 surface 路径的帧间隔（无平台后端时 NewFrame 的 DeltaTime 来源；SDL_GetTicks 毫秒）
+	uint64_t lastFrameTicks = 0;
+	bool haveFrameTime = false;
 	// UI 缩放观测：首帧是否已回显 / 漂移是否已告警过（observeUiScale；理由见 impl）
 	bool coordLogged = false;
 	bool scaleDriftWarned = false;
@@ -119,6 +138,8 @@ export class ImGuiLayer {
 	VkFormat uiColorFormat = VkFormat{};
 	// 参数页构建器（Phase 10 批 10.2b，setPageBuilder 装配；空 = 面板只显示读数区）
 	std::function<std::vector<ParamPage>()> pageBuilder;
+	// 自定义绘制回调（setCustomDraw 装配；空 = 不画叠加层，现有调试面板行为逐位不变）
+	std::function<void()> customDraw;
 };
 
 }  // namespace RGL

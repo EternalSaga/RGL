@@ -133,6 +133,37 @@ bool loadUiFont(ImGuiIO& io, std::string_view configuredPath, float fontSize,
 	return true;
 }
 
+/**
+ * 平台后端初始化（init 的一格，拆出以守住认知复杂度阈值）：
+ * - 有 SDL 窗口 → 装 ImGui SDL3 平台后端（正常窗口路径，输入由后端翻译）；
+ * - 无 SDL 窗口（wx 原生 Wayland 外部 wl_surface；SDL 只初始化了 EVENTS/GAMEPAD）
+ *   → 跳过。ImGui_ImplSDL3_Init 第一件事就 SDL_GetWindowID(window)，空指针直接段错误
+ *   （2026-12-13 实测核心转储）。此后鼠标事件由 feedExternalMouseEvent 翻译、
+ *   DeltaTime 由 renderFrame 维护。
+ * @param sdlWindow SDL 窗口（外部 surface 路径为空）
+ * @param io imgui IO（外部路径写 BackendPlatformName）
+ * @param sdlPlatform 出参：true = SDL3 平台后端已装
+ * @param logger 日志（可空）
+ * @return false = SDL3 后端初始化失败（调用方回滚 context）；外部路径返回 true
+ */
+bool initPlatformBackend(SDL_Window* sdlWindow, ImGuiIO& io, bool& sdlPlatform,
+	RLLogger* logger) {
+	if (sdlWindow == nullptr) {
+		io.BackendPlatformName = "rgl_external_surface";
+		if (logger)
+			logger->info("imgui: 无 SDL 窗口（外部 wl_surface），跳过 SDL3 平台后端，"
+				"鼠标输入由本层翻译");
+		return true;
+	}
+	if (!ImGui_ImplSDL3_InitForVulkan(sdlWindow)) {
+		if (logger)
+			logger->error("imgui: SDL3 后端初始化失败，面板关闭");
+		return false;
+	}
+	sdlPlatform = true;
+	return true;
+}
+
 // ─── 参数条目 widget（Phase 10 批 10.2b）：每帧从源同步临时值 → widget → 编辑才写回
 //（get 每帧跑 = 配置热重载/外部改动自动反映）；label 帧间稳定 = imgui id 稳定 ───
 
@@ -236,9 +267,8 @@ bool ImGuiLayer::init(AppContext& app, DeviceContext& device, Swapchain& swapcha
 	// 否则分数缩放桌面下 UI 相对变小（本机 1.75 ⟹ 18 会变成"看起来 10.3"）。
 	loadUiFont(io, fontPath, fontSize * uiScale, logger);
 
-	if (!ImGui_ImplSDL3_InitForVulkan(static_cast<SDL_Window*>(window))) {
-		if (logger)
-			logger->error("imgui: SDL3 后端初始化失败，面板关闭");
+	// 平台后端（有 SDL 窗口才装；外部 wl_surface 的降级理由 → initPlatformBackend）
+	if (!initPlatformBackend(static_cast<SDL_Window*>(window), io, sdlPlatform, logger)) {
 		ImGui::DestroyContext(ctx);
 		return false;
 	}
@@ -303,7 +333,10 @@ void ImGuiLayer::shutdown() {
 		return;
 	initialized = false;
 	ImGui_ImplVulkan_Shutdown();
-	ImGui_ImplSDL3_Shutdown();
+	if (sdlPlatform)
+		ImGui_ImplSDL3_Shutdown();
+	sdlPlatform = false;
+	haveFrameTime = false;
 	ImGui::DestroyContext();
 }
 
@@ -341,6 +374,42 @@ void scaleEventMousePos(SDL_Event& e, float scale) {
 	}
 }
 
+/**
+ * 无 SDL3 平台后端时的鼠标事件翻译（外部 wl_surface 路径；语义逐条照
+ * imgui_impl_sdl3 的 ProcessEvent，只覆盖鼠标——键盘导航在 init 里已被清除、
+ * 叠加层无文本输入，键事件继续只走引擎动作层）。
+ * @param event 已换算到帧缓冲像素空间的鼠标事件副本（wx 推入 SDL 队列的坐标恒为逻辑点）
+ */
+void feedExternalMouseEvent(const SDL_Event& event) {
+	ImGuiIO& io = ImGui::GetIO();
+	switch (event.type) {
+		case SDL_EVENT_MOUSE_MOTION:
+			io.AddMousePosEvent(event.motion.x, event.motion.y);
+			break;
+		case SDL_EVENT_MOUSE_BUTTON_DOWN:
+		case SDL_EVENT_MOUSE_BUTTON_UP: {
+			int button = -1;
+			switch (event.button.button) {
+				case SDL_BUTTON_LEFT: button = 0; break;
+				case SDL_BUTTON_RIGHT: button = 1; break;
+				case SDL_BUTTON_MIDDLE: button = 2; break;
+				case SDL_BUTTON_X1: button = 3; break;
+				case SDL_BUTTON_X2: button = 4; break;
+				default: break;
+			}
+			if (button >= 0)
+				io.AddMouseButtonEvent(button, event.button.down);
+			break;
+		}
+		case SDL_EVENT_MOUSE_WHEEL:
+			// x 取负 = 与 imgui_impl_sdl3 同款（SDL 与 imgui 的水平滚向相反）
+			io.AddMouseWheelEvent(-event.wheel.x, event.wheel.y);
+			break;
+		default:
+			break;
+	}
+}
+
 /** ImGuiLayer::handleEvent 定义（接口注释）：WantCapture 门；窗口生命周期事件恒放行。 */
 bool ImGuiLayer::handleEvent(const void* sdlEvent) {
 	if (!initialized || !sdlEvent)
@@ -349,12 +418,19 @@ bool ImGuiLayer::handleEvent(const void* sdlEvent) {
 	// 鼠标坐标换算（UI 坐标系 = 帧缓冲像素，而 SDL 鼠标恒为逻辑点 → 理由见
 	// scaleEventMousePos）。**只改副本**：调用方 eventSystem 拿到的原始事件保持逻辑口径，
 	// 引擎其它消费方（相机拖拽等）不受影响。
-	if (uiScale != 1.0f && isScalableMouseEvent(event->type)) {
+	if (sdlPlatform) {
+		if (uiScale != 1.0f && isScalableMouseEvent(event->type)) {
+			SDL_Event scaled = *event;
+			scaleEventMousePos(scaled, uiScale);
+			ImGui_ImplSDL3_ProcessEvent(&scaled);
+		} else {
+			ImGui_ImplSDL3_ProcessEvent(event);
+		}
+	} else if (isScalableMouseEvent(event->type)) {
+		// 外部 wl_surface 没有 SDL3 平台后端（见 init）：同一套坐标换算后自己喂给 imgui。
 		SDL_Event scaled = *event;
 		scaleEventMousePos(scaled, uiScale);
-		ImGui_ImplSDL3_ProcessEvent(&scaled);
-	} else {
-		ImGui_ImplSDL3_ProcessEvent(event);
+		feedExternalMouseEvent(scaled);
 	}
 	ImGuiIO& io = ImGui::GetIO();
 	switch (event->type) {
@@ -424,9 +500,25 @@ bool ImGuiLayer::renderFrame(vk::raii::CommandBuffer& cmd, vk::Extent2D extent,
 	vk::ImageView swapchainView) {
 	if (!initialized)
 		return false;
-	ImGui_ImplSDL3_NewFrame();
+	if (sdlPlatform) {
+		ImGui_ImplSDL3_NewFrame();
+	} else {
+		// 无平台后端（外部 wl_surface）：DeltaTime 自己算（首帧保留 imgui 默认 1/60；
+		// 夹到 [1ms, 100ms] 防暂停后动画跳变）。SDL_GetTicks 在 SDL3 里自初始化时钟。
+		const uint64_t nowMs = SDL_GetTicks();
+		if (haveFrameTime) {
+			const float dtMs = static_cast<float>(nowMs - lastFrameTicks);
+			ImGui::GetIO().DeltaTime = std::clamp(dtMs / 1000.0f, 0.001f, 0.1f);
+		}
+		lastFrameTicks = nowMs;
+		haveFrameTime = true;
+	}
 	ImGui_ImplVulkan_NewFrame();
-	observeUiScale(extent);  // 必须排在下一行之前（要读后端未覆盖前的值）
+	// 缩放观测只对有平台后端的路径有意义：无后端时 io.DisplaySize 是本层上一帧自己钉的，
+	// "extent / DisplaySize" 恒为 1，会误报一次"桌面缩放已变"。外部 wl_surface 的 uiScale
+	// 来自 ExternalViewport（wx 线程写），这里没有新的观测源。
+	if (sdlPlatform)
+		observeUiScale(extent);  // 必须排在下一行之前（要读后端未覆盖前的值）
 	useFramebufferPixelSpace(extent);
 	ImGui::NewFrame();
 	buildPanels();
@@ -475,6 +567,11 @@ void ImGuiLayer::buildPanels() {
 	ImGui::Separator();
 	buildParamTabs();
 	ImGui::End();
+	// 自定义绘制（编辑器叠加 UI）：全部调试窗口画完之后、ImGui::Render 之前调用一次。
+	// 空回调 = 一行不跑 ⟹ 现有调试面板的行序与输出逐位不变；回调跑在 imgui 帧内，
+	// 只许通过外部捕获的命令面写状态（本层不认识 ECS/registry，见接口注释）。
+	if (customDraw)
+		customDraw();
 }
 
 /** 渲染参数页（契约 = param_registry）：TabItem per page；非当前页不渲染

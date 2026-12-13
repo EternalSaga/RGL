@@ -36,6 +36,17 @@ module;
  *      「分布读数逐组点名到真实场景规模」红：尾部 asset 被刷成省略号，而成功路径的
  *      `绑定 asset=…（…）` 那行读的就是这条串（端到端验收核对池容量的唯一读数）。
  *      同用例的另一半钉"上限还在"（40 组仍以 …（共 40 组） 收尾），防"不截断"冒充判据。
+ *  资产组批（多图元 glTF = 一条摆放占一个实例 root）：
+ *  M18 组成员各写一遍**全矩阵**（`writeSlot` 里成员用 `m` 而不是 `m * relativeToRoot`）→
+ *      「组应用」的成员平移断言红（所有部件叠到组中心，x/z 偏移消失）。
+ *  M19 只写 root、不传播给成员（循环删掉）→ 「组应用」的成员断言红（仍停在装配期 y=-3），
+ *      以及「闲置组停靠」的成员断言红（park 同样只写 root）。
+ *  M20 容量按图元数而不是实例数（`pool.slots` 塞进每个成员而不是每 root 一枚）→
+ *      「容量按实例计」红（两条摆放本应被拒，却都接受了）。
+ *  M21 bindings 回填首成员实体而不是 root → 「组应用」的 `bindings[0].entity == root` 红
+ *      （高亮子树不再覆盖组内全部图元）。
+ *  M22 `placementEntryForModel` 的 groupId 门删掉 → 「目录条目门」的多图元缺 groupId 用例红；
+ *      `primAssets` 不落进条目 → 同用例成员数断言红（池又会按物理 id 裂开）。
  *  实测至少三条：见交付报告（改哪行 / 哪条断言红 / 已还原）。
  *
  * ## 期望值出处
@@ -147,6 +158,65 @@ void requireSameBindings(const std::vector<PlacementBinding>& actual,
 		CHECK(actual[i].entity == expected[i].entity);
 		CHECK(actual[i].objectSlot == expected[i].objectSlot);
 	}
+}
+
+/**
+ * 建一个多图元资产组实例：root（Relationship 根，Transform = rootMatrix）+ 逐图元 child
+ * （Transform = rootMatrix × childLocals[i]，MeshRef{primAssets[i], slots[i]}，parent = root）。
+ * childLocals 刻意互不相同（平移），这样"成员各写一遍全矩阵"与"只写 root"两种错都能被平移断言分开。
+ * @return root 实体；children 非空时回填 child 实体（按 childLocals 序）
+ */
+entt::entity addGroupInstance(entt::registry& rg, const std::vector<uint32_t>& primAssets,
+	const std::vector<uint32_t>& slots, const glm::dmat4& rootMatrix,
+	const std::vector<glm::dmat4>& childLocals,
+	std::vector<entt::entity>* outChildren = nullptr) {
+	REQUIRE(primAssets.size() == childLocals.size());
+	REQUIRE(primAssets.size() == slots.size());
+	const entt::entity root = rg.create();
+	auto& rootTf = rg.emplace<Transform>(root);
+	rootTf.absolute = rootMatrix;
+	rootTf.world = glm::mat4(rootTf.absolute);
+	rootTf.local = rootTf.world;
+	rg.emplace<Relationship>(root);  // parent = null
+	for (size_t i = 0; i < primAssets.size(); ++i) {
+		const entt::entity e = rg.create();
+		auto& tf = rg.emplace<Transform>(e);
+		tf.absolute = rootMatrix * childLocals[i];
+		tf.world = glm::mat4(tf.absolute);
+		tf.local = tf.world;
+		rg.emplace<MeshRef>(e, MeshRef{.asset = primAssets[i], .objectSlot = slots[i]});
+		rg.emplace<Relationship>(e, Relationship{.parent = root});
+		if (outChildren != nullptr)
+			outChildren->push_back(e);
+	}
+	return root;
+}
+
+/** 资产组目录条目：逻辑 id + 全部物理图元 id + 一组闭式尺寸（视觉 = 原生 ⟹ 缩放 = scale）。 */
+PlacementAssetInfo groupInfo(uint32_t logicalAsset, std::initializer_list<uint32_t> prims,
+	std::string_view groupId = "group") {
+	PlacementAssetInfo info;
+	info.asset = logicalAsset;
+	info.groupId = std::string(groupId);
+	info.primAssets.assign(prims.begin(), prims.end());
+	info.width = 2.0;
+	info.depth = 4.0;
+	info.height = 2.0;
+	info.geomWidth = 2.0;
+	info.geomDepth = 4.0;
+	info.geomHeight = 2.0;
+	return info;
+}
+
+/** 无旋转/无缩放的平地网格：unit=1、origin=(0,0)、baseY=0、层高 1（期望值闭式可手算）。 */
+CellMap flatMap() { return mapOf(10, 10, 1.0, 0.0, 0.0, 0.0, 1.0); }
+
+/** 平移列逐分量断言（组矩阵的阳性锚点；任何一位错都归因到轴）。 */
+void requireTranslation(const glm::dmat4& m, double x, double y, double z) {
+	CHECK(m[3].x == doctest::Approx(x));
+	CHECK(m[3].y == doctest::Approx(y));
+	CHECK(m[3].z == doctest::Approx(z));
+	CHECK(m[3].w == doctest::Approx(1.0));
 }
 
 } // namespace
@@ -616,6 +686,208 @@ TEST_CASE("mesh_cell_apply：placementInfoFromNativeSize 钉轴序（x→宽 y�
 		std::array<double, 3>{1.0, 1.0, std::numeric_limits<double>::quiet_NaN()}).has_value());
 	CHECK_FALSE(placementInfoFromNativeSize(1u,
 		std::array<double, 3>{1.0, std::numeric_limits<double>::infinity(), 1.0}).has_value());
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 资产组（多图元 glTF）：M18–M22
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("mesh_cell_apply：资产组应用 root 吃组矩阵、成员吃 root×相对，bindings 给 root") {
+	// M18/M19/M21 的正靶。求值链实测结论：现行 ECS **无层级求值**（render_list 逐 MeshRef
+	// 读自己的 Transform.absolute，见 main_scene::findSinglePrimitive 的注释），所以"只写 root"
+	// 不会传播；正确写法 = root 写组矩阵、成员写「组矩阵 × 装配期相对」（不是每个成员各写
+	// 一遍组矩阵，那会把部件全叠到组中心）。
+	const CellMap map = flatMap();
+	CellMap doc = map;
+	doc.placements.push_back(placement(1u, 7u, 0u, 0u, 1u, 1u, 0u, 0u, 1.0));
+	const std::vector<PlacementAssetInfo> infos = {groupInfo(7u, {101u, 102u})};
+
+	const glm::dmat4 rootAssembly = glm::translate(glm::dmat4{1.0}, glm::dvec3{0.0, -3.0, 0.0});
+	const std::vector<glm::dmat4> locals = {
+		glm::translate(glm::dmat4{1.0}, glm::dvec3{1.0, 0.0, 0.0}),
+		glm::translate(glm::dmat4{1.0}, glm::dvec3{0.0, 0.0, 2.0})};
+	entt::registry rg;
+	std::vector<entt::entity> children;
+	const entt::entity root = addGroupInstance(rg, {101u, 102u}, {11u, 12u}, rootAssembly,
+		locals, &children);
+	auto built = buildCellMapRuntime(rg, doc, infos);
+	REQUIRE(built.has_value());
+	REQUIRE(built->pools.size() == 1u);
+	CHECK(built->pools[0].slots.size() == 1u);  // 一条摆放占一个实例，不是一个图元
+	REQUIRE(built->pools[0].members.size() == 1u);
+	CHECK(built->pools[0].members[0].size() == 2u);
+
+	std::vector<PlacementBinding> bindings;
+	REQUIRE(applyCellMap(rg, doc, *built, infos, &bindings).ok);
+	REQUIRE(bindings.size() == 1u);
+	CHECK(bindings[0].id == 1u);
+	CHECK(bindings[0].entity == root);    // M21：绑定给 root（高亮子树才覆盖全部图元）
+	CHECK(bindings[0].objectSlot == 11u); // root 无 MeshRef ⟹ 取首成员槽号
+
+	// 组矩阵：格 (0,0)、足迹 1×1、unit=1、origin=0、视觉高 2 ⟹ 中心 (0.5, 1, 0.5)。
+	requireTranslation(rg.get<Transform>(root).absolute, 0.5, 1.0, 0.5);
+	// 成员 = 组矩阵 × 相对（相对 = 装配期 local，root 的平移被反解掉）。
+	requireTranslation(rg.get<Transform>(children[0]).absolute, 1.5, 1.0, 0.5);
+	requireTranslation(rg.get<Transform>(children[1]).absolute, 0.5, 1.0, 2.5);
+	// 反向锚点：各写一遍全矩阵会让两个成员都落在 (0.5, 1, 0.5)。
+	CHECK_FALSE(rg.get<Transform>(children[0]).absolute[3].x == doctest::Approx(0.5));
+	CHECK_FALSE(rg.get<Transform>(children[1]).absolute[3].z == doctest::Approx(0.5));
+
+	// 空图再 apply：整组停到 y=-50，成员偏移保留（park 走同一份组矩阵）。
+	const CellMap empty = map;
+	REQUIRE(applyCellMap(rg, empty, *built, infos, nullptr).ok);
+	requireTranslation(rg.get<Transform>(root).absolute, 0.0, -50.0, 0.0);
+	requireTranslation(rg.get<Transform>(children[0]).absolute, 1.0, -50.0, 0.0);
+	requireTranslation(rg.get<Transform>(children[1]).absolute, 0.0, -50.0, 2.0);
+
+	// 成员没挂进 root（Relationship 缺失）：构建期点名拒绝，不静默只动一部分。
+	entt::registry broken;
+	std::vector<entt::entity> brokenChildren;
+	addGroupInstance(broken, {101u, 102u}, {11u, 12u}, rootAssembly, locals, &brokenChildren);
+	broken.remove<Relationship>(brokenChildren[1]);
+	const auto brokenBuilt = buildCellMapRuntime(broken, empty, infos);
+	REQUIRE_FALSE(brokenBuilt.has_value());
+	CHECK(brokenBuilt.error().find("Relationship") != std::string::npos);
+	CHECK(brokenBuilt.error().find("asset=7") != std::string::npos);
+}
+
+TEST_CASE("mesh_cell_apply：两条摆放占两个实例，组间不串扰（槽按首成员槽号升序）") {
+	CellMap doc = flatMap();
+	// 乱序存放：id 序才是占槽序。
+	doc.placements.push_back(placement(2u, 7u, 2u, 0u, 1u, 1u, 0u, 0u, 1.0));
+	doc.placements.push_back(placement(1u, 7u, 0u, 0u, 1u, 1u, 0u, 0u, 1.0));
+	const std::vector<PlacementAssetInfo> infos = {groupInfo(7u, {101u, 102u})};
+	const std::vector<glm::dmat4> locals = {
+		glm::translate(glm::dmat4{1.0}, glm::dvec3{1.0, 0.0, 0.0}),
+		glm::translate(glm::dmat4{1.0}, glm::dvec3{0.0, 0.0, 2.0})};
+	entt::registry rg;
+	std::vector<entt::entity> firstChildren;
+	std::vector<entt::entity> secondChildren;
+	// 先建槽号大的实例：池排序必须按槽号，不按创建序。
+	const entt::entity first = addGroupInstance(rg, {101u, 102u}, {21u, 22u},
+		glm::translate(glm::dmat4{1.0}, glm::dvec3{0.0, -3.0, 0.0}), locals, &firstChildren);
+	const entt::entity second = addGroupInstance(rg, {101u, 102u}, {11u, 12u},
+		glm::translate(glm::dmat4{1.0}, glm::dvec3{5.0, -3.0, 5.0}), locals, &secondChildren);
+	auto built = buildCellMapRuntime(rg, doc, infos);
+	REQUIRE(built.has_value());
+	REQUIRE(built->pools[0].slots.size() == 2u);
+
+	std::vector<PlacementBinding> bindings;
+	REQUIRE(applyCellMap(rg, doc, *built, infos, &bindings).ok);
+	REQUIRE(bindings.size() == 2u);
+	CHECK(bindings[0].id == 1u);
+	CHECK(bindings[0].entity == second);  // 首成员槽号 11 < 21
+	CHECK(bindings[1].id == 2u);
+	CHECK(bindings[1].entity == first);
+	// id=1 在格 (0,0) ⟹ 中心 (0.5,1,0.5)；id=2 在格 (2,0) ⟹ (2.5,1,0.5)。
+	requireTranslation(rg.get<Transform>(second).absolute, 0.5, 1.0, 0.5);
+	requireTranslation(rg.get<Transform>(first).absolute, 2.5, 1.0, 0.5);
+	requireTranslation(rg.get<Transform>(secondChildren[0]).absolute, 1.5, 1.0, 0.5);
+	requireTranslation(rg.get<Transform>(firstChildren[0]).absolute, 3.5, 1.0, 0.5);
+}
+
+TEST_CASE("mesh_cell_apply：资产组容量按实例数计，超容量拒绝且不写任何 Transform") {
+	CellMap doc = flatMap();
+	doc.placements.push_back(placement(1u, 7u, 0u, 0u, 1u, 1u, 0u, 0u, 1.0));
+	doc.placements.push_back(placement(2u, 7u, 2u, 0u, 1u, 1u, 0u, 0u, 1.0));
+	const std::vector<PlacementAssetInfo> infos = {groupInfo(7u, {101u, 102u})};
+	const std::vector<glm::dmat4> locals = {
+		glm::translate(glm::dmat4{1.0}, glm::dvec3{1.0, 0.0, 0.0}),
+		glm::translate(glm::dmat4{1.0}, glm::dvec3{0.0, 0.0, 2.0})};
+	entt::registry rg;
+	std::vector<entt::entity> children;
+	const entt::entity root = addGroupInstance(rg, {101u, 102u}, {11u, 12u},
+		glm::translate(glm::dmat4{1.0}, glm::dvec3{0.0, -3.0, 0.0}), locals, &children);
+	auto built = buildCellMapRuntime(rg, doc, infos);
+	REQUIRE(built.has_value());
+	REQUIRE(built->pools[0].slots.size() == 1u);  // M20：按图元数会是 2
+
+	std::vector<PlacementBinding> bindings;
+	const ApplyReport report = applyCellMap(rg, doc, *built, infos, &bindings);
+	CHECK(!report.ok);
+	CHECK(report.failedDocId.find("asset=7") != std::string::npos);
+	CHECK(report.reason.find("超过池容量 1") != std::string::npos);
+	CHECK(bindings.empty());
+	// 阳性锚点：一个都没写（root 与成员都停在装配期位姿）。
+	requireTranslation(rg.get<Transform>(root).absolute, 0.0, -3.0, 0.0);
+	requireTranslation(rg.get<Transform>(children[0]).absolute, 1.0, -3.0, 0.0);
+
+	// 反向半边：一条摆放必须成功（防「恒拒」冒充容量判据）。
+	CellMap one = flatMap();
+	one.placements.push_back(placement(1u, 7u, 0u, 0u, 1u, 1u, 0u, 0u, 1.0));
+	REQUIRE(applyCellMap(rg, one, *built, infos, nullptr).ok);
+}
+
+TEST_CASE("mesh_cell_apply：目录条目门（M22）多图元缺 groupId 拒、单图元回落、合法组字段落库") {
+	const std::array<double, 3> size{1.0, 2.0, 3.0};
+	// 多图元 + 没登记 groupId = 拒，消息点名文件、图元数与修法。
+	const auto noGroup = placementEntryForModel(PlacementModelShape{
+		.asset = 7u, .primAssets = {101u, 102u}, .nativeSize = size,
+		.name = "gatehouse", .fallbackGroupId = "village_fantasy_gatehouse"},
+		"models/village_fantasy_gatehouse.glb");
+	REQUIRE_FALSE(noGroup.has_value());
+	CHECK(noGroup.error().find("village_fantasy_gatehouse.glb") != std::string::npos);
+	CHECK(noGroup.error().find("groupId") != std::string::npos);
+	CHECK(noGroup.error().find("2 个图元") != std::string::npos);
+
+	// 单图元可省略：回落文件名基名，老行为（成员一枚）不变。
+	const auto single = placementEntryForModel(PlacementModelShape{
+		.asset = 3u, .primAssets = {55u}, .nativeSize = size,
+		.name = "lamp", .fallbackGroupId = "village_fantasy_lamp"},
+		"models/village_fantasy_lamp.glb");
+	REQUIRE(single.has_value());
+	CHECK(single->asset == 3u);
+	CHECK(single->groupId == "village_fantasy_lamp");
+	CHECK(single->primAssets.size() == 1u);
+
+	// 多图元 + 显式 groupId = 放行；成员表与展示名原样落库。
+	const auto group = placementEntryForModel(PlacementModelShape{
+		.asset = 7u, .primAssets = {101u, 102u}, .nativeSize = size,
+		.name = "gatehouse", .groupId = std::string("village_fantasy_gatehouse"),
+		.fallbackGroupId = "ignored"}, "models/village_fantasy_gatehouse.glb");
+	REQUIRE(group.has_value());
+	CHECK(group->groupId == "village_fantasy_gatehouse");
+	CHECK(group->primAssets.size() == 2u);
+	CHECK(group->name == "gatehouse");
+
+	// 尺寸不可用 = 拒（值域判据本体在 placementInfoFromNativeSize，这里只钉文件被点名）。
+	const auto badSize = placementEntryForModel(PlacementModelShape{
+		.asset = 7u, .primAssets = {101u}, .nativeSize = {1.0, 0.0, 3.0}},
+		"models/bad.glb");
+	REQUIRE_FALSE(badSize.has_value());
+	CHECK(badSize.error().find("bad.glb") != std::string::npos);
+	CHECK(badSize.error().find("asset.size") != std::string::npos);
+
+	// 空成员表 = 拒（防手填 shape 绕过更早的空模型判据）。
+	const auto noPrims = placementEntryForModel(PlacementModelShape{
+		.asset = 7u, .nativeSize = size}, "models/empty.glb");
+	REQUIRE_FALSE(noPrims.has_value());
+	CHECK(noPrims.error().find("empty.glb") != std::string::npos);
+}
+
+TEST_CASE("mesh_cell_apply：目录 groupId 唯一性断言点名两个模型，空 groupId 不参与") {
+	PlacementAssetInfo a;
+	a.asset = 1u; a.name = "gatehouse"; a.groupId = "village_fantasy_gatehouse";
+	PlacementAssetInfo b;
+	b.asset = 2u; b.name = "inn"; b.groupId = "village_fantasy_gatehouse";
+	const std::vector<PlacementAssetInfo> dup{a, b};
+	const auto bad = validateGroupIds(dup);
+	REQUIRE_FALSE(bad.has_value());
+	CHECK(bad.error().find("village_fantasy_gatehouse") != std::string::npos);
+	CHECK(bad.error().find("gatehouse") != std::string::npos);
+	CHECK(bad.error().find("inn") != std::string::npos);
+	CHECK(bad.error().find("asset=1") != std::string::npos);
+	CHECK(bad.error().find("asset=2") != std::string::npos);
+
+	b.groupId = "village_fantasy_inn";
+	const std::vector<PlacementAssetInfo> unique{a, b};
+	CHECK(validateGroupIds(unique).has_value());
+
+	// 空 groupId = 老调用方/回落原型表：不参与唯一性（两条空不算重复）。
+	PlacementAssetInfo c;
+	c.asset = 3u;
+	const std::vector<PlacementAssetInfo> withEmpty{a, c};
+	CHECK(validateGroupIds(withEmpty).has_value());
 }
 
 }  // namespace RGL

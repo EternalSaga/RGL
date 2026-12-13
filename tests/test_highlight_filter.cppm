@@ -93,6 +93,39 @@ TEST_CASE("collectHighlightSlots：选根亮整棵子树，选枝只亮那一枝
 	CHECK(slots.empty());
 }
 
+TEST_CASE("collectHighlightSlots：选中摆放根时，同场景根下的地形子树一个槽都不进集合") {
+	entt::registry rg;
+	// 地形与摆放共用场景根：错的判据（“与选中共享祖先”）会在这里把地形也收进来。
+	const entt::entity sceneRoot = rg.create();
+	const entt::entity terrainRoot = rg.create();
+	rg.emplace<Relationship>(terrainRoot, Relationship{.parent = sceneRoot});
+	const entt::entity terrainMid = rg.create();
+	rg.emplace<Relationship>(terrainMid, Relationship{.parent = terrainRoot});
+	const entt::entity terrainDeep = addPrim(rg, 100u, terrainMid);
+	const entt::entity terrainNear = addPrim(rg, 101u, terrainRoot);
+	(void)terrainDeep; (void)terrainNear;
+	// 摆放 = 资产组实例根 + 两个成员图元（apply 的绑定实体就是 root）。
+	const entt::entity placementRoot = rg.create();
+	rg.emplace<Relationship>(placementRoot, Relationship{.parent = sceneRoot});
+	const entt::entity body = addPrim(rg, 7u, placementRoot);
+	const entt::entity roof = addPrim(rg, 8u, placementRoot);
+	(void)body; (void)roof;
+
+	std::vector<uint32_t> slots;
+	collectHighlightSlots(rg, placementRoot, slots);
+	REQUIRE(slots.size() == 2u);
+	CHECK(slots[0] == 7u);
+	CHECK(slots[1] == 8u);
+	CHECK(std::ranges::find(slots, 100u) == slots.end());  // 地形深层图元不进
+	CHECK(std::ranges::find(slots, 101u) == slots.end());  // 地形近层图元也不进
+
+	// 阳性对照：同一夹具里选地形根，地形两枚都亮（证明上面的“不进集合”不是恒空）。
+	collectHighlightSlots(rg, terrainRoot, slots);
+	REQUIRE(slots.size() == 2u);
+	CHECK(slots[0] == 100u);
+	CHECK(slots[1] == 101u);
+}
+
 }  // namespace
 
 }  // namespace RGL

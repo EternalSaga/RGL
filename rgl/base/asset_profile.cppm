@@ -117,6 +117,23 @@ export struct AssetProfile {
 		 * 不是在这里悄悄猜一个）。缺省 nullopt = 未登记 = 该资产不进摆放盒目录（门关）。
 		 */
 		std::optional<std::array<double, 3>> size;
+		/**
+		 * 资产组标志（sidecar `asset.groupId`，字符串）：同一个 glTF 文件里的全部图元属于
+		 * **一个可摆放资产组**（一栋多部件村庄房子 = 一条摆放，不是一个图元一条）。
+		 *
+		 * ## 为什么必须显式登记（用户拍板的分组原则）
+		 * 面归哪个材质归 DCC 管（glTF 的材质划分原样尊重），但"哪些图元在玩法上是同一个
+		 * 可摆放对象"不是 DCC 能从几何里推出来的事实：按文件顺序/图元顺序猜分组，改名或
+		 * 重排图元就会把两栋房子的一半拼成一栋。⛔ 因此多图元资产**只有登记了本键**才允许
+		 * 进 CellMap 摆放目录；没登记 = 目录层拒启动并点名文件（判据在
+		 * `mesh_cell_apply::placementEntryForModel`，调用点 `main:assets`）。
+		 * 单图元资产可省略：目录层回落到文件名基名（`village_fantasy_gatehouse`），
+		 * 仅内部/展示用，不改变单图元的既有行为。
+		 *
+		 * 唯一性 = 目录级断言（同目录两个模型登记同一个 groupId = 启动错误点名两者，
+		 * `mesh_cell_apply::validateGroupIds`）。空串 = 启动错误（组标志没有"空组"语义）。
+		 */
+		std::optional<std::string> groupId;
 	};
 	/** `materials` 段单条目：glTF 材质**精确名** → 风格键 + 可选外观覆写（重名在装载期已拒）。 */
 	struct Material {

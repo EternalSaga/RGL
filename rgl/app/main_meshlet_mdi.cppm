@@ -134,7 +134,8 @@ uint32_t bindMdiShadowEntryToAssets(ShaderRegistry& pipelines, const AssetTable&
 }
 
 /**
- * 债-140 §27 直派模拟的**裁决本体**（gfx1151 workaround，上游 Mesa#16670，判据 → §26/§27）：
+ * 债-140 §27 直派模拟的**裁决本体**（gfx1151 workaround，上游 Mesa#16670 已修复结案，
+ * MR !46471 合入 Mesa main；修复版到达前仍是本机绕行，判据 → §26/§27）：
  * 两脚 = 三态键 × 受影响设备（`resolveMdiShadowDirectEmu` 纯函数，tests/test_mdi_direct_emu 钉）
  * + 容量回落（grid 判负 = 退回 MDI 并出声，workaround 自己不许把画面搞没）+ 自证冲突出声。
  * 结果只喂一个消费者（`addShadowMeshletMdiEntry` → 条目 directTaskDispatch 位 + task SPV 变体，

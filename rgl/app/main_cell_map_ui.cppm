@@ -13,9 +13,14 @@ module;
  * 唯一的交互驱动。
  *
  * ## 口径
- * 左键边沿 + 面板计数信号 → 会话命令；选中 = 视觉 OBB 最近命中优先、地面格兜底，
- * 且拾取按**每条摆放自己的 asset** 查尺寸（资产表 = 装配期目录或接线侧的回落原型表）；
- * 放置 = 固定 2×3 足迹 + 资产表首条目的 scale。
+ * 左键边沿 + 面板计数信号 → 会话命令；选中 = 视觉 OBB 最近命中，未命中即取消选中
+ *（不再按地面格兜底：点空地就一定是"没选中"，不会因为射线穿到建筑后方的格而换选中），
+ * 且拾取按**每条摆放自己的 asset** 查尺寸（资产表 = 装配期目录或接线侧的回落原型表，
+ * 目录外 asset 的摆放因此不可点选——靠目录完整性，而不是兜底猜尺寸）；
+ * 三向箭头的屏幕命中优先于普通拾取：按下压在箭头上时由驱动认领，同帧不走 selectAt。
+ * 放置 = planPlacement（自动足迹 + fitScale + 层 + id），预检池满/重叠后经会话 add；
+ * 选择工具按住左键在建筑上拖动 = 移动摆放（松手一次性提交一条 Modify，移动与层变化同一
+ * 步撤销），单击不动 = 只选中。
  * 与无头验收脚本 `main:cell_map_probe` 互斥：ctx 有 EditorUiLink 就走这里，否则走探针。
  *
  * ## 相机快照为什么在本文件
@@ -29,20 +34,17 @@ import rlstd;
 import ecs;                  // WindowExtent / RenderExtent / WindowScale
 import editor_channel;      // EditorChannel / DocSnapshot / ViewSnapshot
 import editor_ui_link;      // EditorUiLink / EditorTool
+import :cell_map_support;   // 目录查表 + Gizmo 几何/拖动状态机/辅助线（无状态支撑面）
 import input_types;         // InputSnapshot / MouseButton
 import camera;              // Camera / cameraView / composeProj / screenRay / CameraFollowTarget
-import mesh_cell_map;       // CellMap / Placement / CellCorner / footprintOf / kNoPlacement
+import mesh_cell_map;       // CellMap / Placement / CellCorner / footprintOf
 import mesh_cell_apply;     // PlacementAssetInfo / PlacementBounds 的视觉尺寸口径
+import mesh_cell_edit;      // CellMapCommand / PlacementEdit（拖拽落位的一条 Modify）
 import mesh_cell_session;   // CellMapSession（doc 权威副本 + 命令栈）
-import mesh_placement_tool; // cellUnderRay / levelsUnder / fitScale / scaledScale / nextPlacementId
+import mesh_placement_tool; // cellUnderRay / drag* / draggedPlacement / planPlacement / placementCount
 import rllogger;
 
 namespace RGL {
-
-// 模块内部链接（不 export）：被导出的内联成员使用，放匿名 namespace 会触发
-// -WTU-local-entity-exposure。
-/** 面板只暴露 Select/Place；EditorTool 也只剩这两个值（旧高度笔刷已删除）。 */
-bool isPlaceTool(EditorTool tool) { return tool == EditorTool::Place; }
 
 /** Camera → ViewSnapshot::camera（九行逐元素写；这里是唯一一份）。 */
 void fillCellCameraSnapshot(CameraSnapshot& out, const Camera& camera) {
@@ -58,48 +60,6 @@ void fillCellCameraSnapshot(CameraSnapshot& out, const Camera& camera) {
 	out.fovY = camera.fov;
 }
 
-/** 一条资产的尺寸面（视觉三轴）；摆放工具与拾取表都从这里取，字段序只在这一处拼写。 */
-PlacementBounds boundsOf(const PlacementAssetInfo& info) {
-	return {.width = info.width, .depth = info.depth, .height = info.height};
-}
-
-/** 整张资产表 → 拾取用的 `asset → 尺寸` 表（pickPlacement 按每条摆放自己的 asset 查）。 */
-std::vector<AssetBounds> pickTableOf(std::span<const PlacementAssetInfo> assets) {
-	std::vector<AssetBounds> table;
-	table.reserve(assets.size());
-	for (const PlacementAssetInfo& info : assets)
-		table.push_back(AssetBounds{.asset = info.asset, .bounds = boundsOf(info)});
-	return table;
-}
-
-/**
- * **已选中**的摆放该按哪条资产算尺寸 = 按它自己的 `asset` 查目录。
- * 同一个"按 asset 查"在三处结论不同，别合并（这也是为什么这里回落、拾取那边跳过）：
- *   · Place 工具放的是目录**首条目**那类资产，没有"选中项"可查 → 用 `prototype()`；
- *   · 建筑拾取要的是"这条摆放占多大"，查不到**只能跳过**——拿首条目尺寸去量第二类资产
- *     会命中错的建筑（见 `pickTableOf` 与 `pickPlacement`）；
- *   · 本函数服务的是**已经选中**的摆放（适配占格 / 相机跟随），而选中项来自 **doc**
- *     （`selectedPlacement` 扫 `session.doc().placements`），不是来自 apply 的结果。
- *     doc 里完全可能有目录没登记的 asset：那种摆放引擎侧会被 apply **整批拒绝**并点名
- *     （`ApplyReport` 的"缺 PlacementAssetInfo"，实测读数见
- *     docs/网格编辑器_语义与进度.md 的 P2c-1 节），但编辑器这边照旧可看可改，所以这里
- *     必须还能算出一个尺寸 —— 按已定口径回落首条目（= 原型尺寸）。两处不同处理不是随手：
- *     拾取拿错尺寸会**选中错的建筑**（错的对象比错的数字难查），而这里最差是"尺寸不对"，
- *     面板撤销一次就退回来；apply 那边也已经点名过这条摆放没登记，不再重复喊。
- * 目录非空由 `placementCatalog()` 保证（ctx 目录只在非空时建；回落那份恒 1 条）。
- */
-const PlacementAssetInfo& infoForAsset(const PlacementAssetCatalog& catalog, uint32_t asset) {
-	for (const PlacementAssetInfo& info : catalog.entries)
-		if (info.asset == asset)
-			return info;
-	return catalog.entries.front();  // 回落：理由见上一段注释
-}
-
-/** 把 0..255 的整数层号夹住再转 uint8（±1 不会回绕到 255/0 之外）。 */
-uint8_t clampLevel(int level) {
-	return static_cast<uint8_t>(std::clamp(level, 0, 255));
-}
-
 /**
  * CellMap 交互驱动：每个帧首（doc drain 内）调一次 `tick`。
  * 生命周期 = 一次 CellMap 编辑器会话；引用成员由 `main:cell_map` 的闭包持有。
@@ -112,10 +72,11 @@ public:
 	 * @param ui       外壳命令/状态面（原子量）
 	 * @param session  CellMap 会话（doc 权威副本 + 命令栈）
 	 * @param catalog  可摆放资产目录（装配期 sidecar 建的，或接线侧包成同一形态的回落原型表）。
-	 *                 **首条目** = Place 工具要放的那类资产；整张表用于建筑拾取（每条摆放按
-	 *                 自己的 asset 查尺寸）。恒非空由 `placementCatalog()` 保证（ctx 目录只在
-	 *                 非空时建；回落那份恒 1 条）。持 shared_ptr = 本驱动自己钉住数据，
-	 *                 不依赖 registry ctx 的容器语义（跨帧持有的既有教训 → main:cell_map）。
+	 *                 整张表用于建筑拾取（每条摆放按自己的 asset 查尺寸）与放置（面板选中的
+	 *                 asset 在这里查尺寸；查不到 / 没有资产表时回落**首条目**）。恒非空由
+	 *                 `placementCatalog()` 保证（ctx 目录只在非空时建；回落那份恒 1 条）。
+	 *                 持 shared_ptr = 本驱动自己钉住数据，不依赖 registry ctx 的容器语义
+	 *                 （跨帧持有的既有教训 → main:cell_map）。
 	 * @param initialSelection 初始选中的摆放 id；-1 = 无
 	 */
 	CellMapUiDriver(entt::registry& registry, EditorChannel& channel, EditorUiLink& ui,
@@ -135,12 +96,13 @@ public:
 private:
 	/** 鼠标逻辑坐标 → 渲染像素（与旧驱动同口径：WindowScale / RenderExtent / WindowExtent）。 */
 	[[nodiscard]] glm::vec2 cursorPixel() const;
-	/** Place 工具要放的原型 = 目录**首条目**（恒非空，判据在构造函数注释与接线侧）。
-	 * 🔴 只给 Place 用：Place 放的就是首条目那类资产，用它是**对的**。适配占格 / 相机跟随的
-	 * 对象是**已选中的那条摆放**，尺寸必须按它自己的 asset 查（`infoForAsset`）——多资产目录
-	 * 里拿原型算这两件事 = 错的 scale、错的跟随高度，而且没有任何东西会喊。
-	 * ⚠ 这两处没有自动化判据（wx 交互路径不在无头探针/截图锚里）——口径以注释为准；
-	 * 要补判据得先给本驱动做一条可无头调用的入口（本刀未做，已上报）。
+	/** 放置工具的**回落**原型 = 目录首条目（恒非空，判据在构造函数注释与接线侧）。
+	 * 🔴 只有两条路读它：资产表为空（外壳还没发布）或下拉选中的 asset 不在目录里。
+	 * 正常路径按选中条目查（`findAssetInfo`）。适配占格 / 相机跟随的对象是**已选中的那条
+	 * 摆放**，尺寸必须按它自己的 asset 查（`infoForAsset`）——多资产目录里拿原型算这两件事
+	 * = 错的 scale、错的跟随高度，而且没有任何东西会喊。
+	 * ⚠ 这些交互路径没有自动化判据（wx 路径不在无头探针/截图锚里）——纯算术部分已搬到
+	 * `mesh_placement_tool` 并由单测钉住；驱动自身的状态机口径以注释为准。
 	 */
 	[[nodiscard]] const PlacementAssetInfo& prototype() const { return catalog->entries.front(); }
 	/** 鼠标像素 → 世界射线（一次算 view/proj，建筑拾取与地面格共用同一条射线）。 */
@@ -156,15 +118,35 @@ private:
 	void publishDoc(const DocSnapshot& snapshot, std::string note);
 	/** 发布一版 view（选中 + doc 版本 + 相机）。 */
 	void publishView();
-	/** 更新外壳可见的会话状态（doc 版本/撤销深度/选中摆放）。 */
+	/** 更新外壳可见的会话状态（doc 版本/撤销深度/选中摆放与它的 asset）。 */
 	void publishStatus();
 
-	/** 左键按下：Select = 拾取选中；Place = 放一栋；其余工具按 Select。 */
+	/** 左键按下：Select = 拾取选中并进入待拖拽；Place = 放一栋；其余工具按 Select。 */
 	void handlePress(glm::vec2 pixel);
-	/** 选择工具：视觉 OBB 最近命中优先；没命中建筑才回落到地面格 → placement[]。 */
-	void selectAt(const std::optional<ScreenRay>& ray, std::optional<CellCorner> cell);
+	/** 本帧鼠标边沿：箭头认领 → 普通按下 → 箭头拖动/普通拖拽推进 → 松手；再更新悬停。 */
+	void handleMouseEdges();
+	/** 按下沿：箭头优先认领，否则走普通拾取/放置。 */
+	void pressAt(glm::vec2 pixel);
+	/** 箭头拖动按住/松手：推进目标，松手提交一次。 */
+	void holdGizmo(glm::vec2 pixel, bool left, bool released);
+	/** 选择工具：视觉 OBB 最近命中；未命中 = 取消选中（不按地面格兜底）。 */
+	void selectAt(const std::optional<ScreenRay>& ray);
+
+	/** 拖拽状态：在摆放上按下 → pending；光标格离开原格 → active；松手一次性落位。 */
+	struct DragState {
+		bool pending = false;      ///< 已按下摆放，等待拖动/松手
+		bool active = false;       ///< 目标格与当前格不同（松手才提交）
+		bool targetValid = false;  ///< 最近一次目标格有效（光标在图内且不为负）
+		uint32_t id = 0;           ///< 被拖的摆放 id
+		CellCorner anchor{};       ///< 锚点偏移（按下格 − 足迹最小角，已夹紧）
+		CellCorner target{};       ///< 最近一次目标最小角
+	};
+	/** 按住左键期间：光标格 → 目标最小角，更新状态行与拖动辅助线（不发布 doc）。 */
+	void updateDrag(glm::vec2 pixel);
+	/** 左键松开：拖拽中且目标合法才提交一条 Modify（移动 + 层变化一步撤销）。 */
+	void finishDrag();
 	/**
-	 * 放置工具：固定 2×3 足迹，预检通过后经会话 add。
+	 * 放置工具：按面板选中资产（无资产表 = 原型）的自动足迹放置，池满/越界/重叠预检后经会话 add。
 	 * 🔴 这里**只看地面格、不做建筑 OBB 拾取**：放置回答的是"新建筑落在哪一格"，
 	 * 看落点而非看已有建筑；点中一栋建筑的立面不应该把它当成空地改写。
 	 */
@@ -188,8 +170,6 @@ private:
 	void scaleSelected(double factor, const char* label);
 	/** 改选中摆放的底面层（delta = ±1，0..255 夹住）。 */
 	void levelSelected(int delta, const char* label);
-	/** 相机跟随选中摆放（每帧把足迹中心写进 CameraFollowTarget）。 */
-	void updateFollow();
 
 	entt::registry& registry;
 	EditorChannel& channel;
@@ -207,7 +187,9 @@ private:
 	uint32_t lastLevelUp = 0;
 	uint32_t lastLevelDown = 0;
 	uint32_t lastDelete = 0;
+	CellGizmoDragState gizmoDrag;  ///< 三向箭头拖动（命中/目标/提交都在驱动侧，叠加层只画）
 	bool leftHeld = false;      ///< 上一帧左键 level（边沿用）
+	DragState drag;             ///< 选择工具的拖拽状态（按下 → 拖动 → 松手落位）
 	int64_t selected = -1;      ///< 摆放 id；-1 = 无
 	uint64_t viewSeq = 1;       ///< view 发布序号（装配期首版 doc 已用 1）
 };
@@ -268,6 +250,9 @@ inline void CellMapUiDriver::publishStatus() {
 	ui.undoDepth = static_cast<uint32_t>(session.undoDepth());
 	ui.redoDepth = static_cast<uint32_t>(session.redoDepth());
 	ui.selectedPlacement = selected;
+	const Placement* at = selectedPlacement();
+	ui.selectedAsset = at != nullptr ? at->asset : 0;  // 面板按它在资产表里查 label
+	publishCellGizmoGeometry(registry, session, *catalog, selected, ui);
 }
 
 inline void CellMapUiDriver::publishView() {
@@ -280,35 +265,19 @@ inline void CellMapUiDriver::publishView() {
 	channel.publishView(std::move(view));
 }
 
-inline void CellMapUiDriver::selectAt(const std::optional<ScreenRay>& ray,
-	std::optional<CellCorner> cell) {
-	// 建筑优先：点中顶部/立面时射线还没到地面，旧口径会选到它后方的格（或邻居）。
+inline void CellMapUiDriver::selectAt(const std::optional<ScreenRay>& ray) {
+	// 只认视觉 OBB：点中顶部/立面时射线还没到地面，旧口径会选到它后方的格（或邻居）。
 	// 拾取表 = 整张资产表：每条摆放按**自己的** asset 查尺寸（目录里多类资产时，
 	// 拿原型尺寸去拾取别的资产会把盒子画歪一格）；表里没有该 asset = pickPlacement
-	// 自己跳过那条（既有语义 = 不猜尺寸）。
-	if (ray) {
-		if (const auto hit = pickPlacement(session.doc(), ray->origin, ray->direction,
-			pickTable)) {
-			selected = static_cast<int64_t>(*hit);
-			ui.setStatus(fmt::format("选中摆放 id={}（点中建筑）", *hit));
-			publishStatus();
-			publishView();
-			return;
-		}
-	}
-	// 没点中建筑才回落到地面格：格上有摆放仍可选中（从下方/缝隙点中的兜底）。
-	if (!cell) {
-		selected = -1;
-		ui.setStatus("点到了空处：取消选中");
+	// 自己跳过那条（既有语义 = 不猜尺寸；代价是目录外 asset 的摆放点不中，靠目录完整性）。
+	const std::optional<uint32_t> hit = ray
+		? pickPlacement(session.doc(), ray->origin, ray->direction, pickTable) : std::nullopt;
+	if (hit) {
+		selected = static_cast<int64_t>(*hit);
+		ui.setStatus(fmt::format("选中摆放 id={}（点中建筑）", *hit));
 	} else {
-		const uint16_t id = session.doc().placement[session.doc().index(cell->x, cell->z)];
-		if (id == kNoPlacement) {
-			selected = -1;
-			ui.setStatus(fmt::format("格 ({}, {}) 没有摆放：取消选中", cell->x, cell->z));
-		} else {
-			selected = static_cast<int64_t>(id);
-			ui.setStatus(fmt::format("选中摆放 id={}（格 {}, {}）", id, cell->x, cell->z));
-		}
+		selected = -1;
+		ui.setStatus("没点中建筑：取消选中");
 	}
 	publishStatus();
 	publishView();
@@ -320,46 +289,135 @@ inline void CellMapUiDriver::placeAt(std::optional<CellCorner> cell) {
 		return;
 	}
 	const CellMap& map = session.doc();
-	const CellRect rect{.x = cell->x, .z = cell->z, .width = 2, .depth = 3};
-	const auto levels = levelsUnder(map, rect);
-	if (!levels) {
-		ui.setStatus(fmt::format("放置失败：2×3 足迹从格 ({}, {}) 越出地图", cell->x, cell->z));
+	// 资产下拉的条目（引擎装配期发布）：空表 = 还没接上，按原型走、不预检池。
+	const std::vector<EditorAssetEntry> assetList = ui.assetList();
+	const EditorAssetEntry* entry = assetList.empty() ? nullptr
+		: &assetList[std::min<size_t>(ui.placeAssetIndex.load(), assetList.size() - 1)];
+	const PlacementAssetInfo* info = entry != nullptr
+		? findAssetInfo(*catalog, entry->asset) : &prototype();
+	std::string note;
+	if (info == nullptr) {  // 下拉里的 asset 不在目录：点名回落，不静默换尺寸
+		note = fmt::format("资产 {} 不在目录，回落原型 asset={}；",
+			entry->asset, prototype().asset);
+		info = &prototype();
+	}
+	if (entry != nullptr
+		&& placementCount(map, entry->asset) >= entry->poolCapacity) {
+		// 池满预检：apply 会整批拒绝，这里先点名是哪类资产、满到什么程度。
+		ui.setStatus(fmt::format("放置失败：资产 {} 池已放满（{}/{}）",
+			entry->label.empty() ? std::to_string(entry->asset) : entry->label,
+			placementCount(map, entry->asset), entry->poolCapacity));
 		return;
 	}
-	const auto scale = fitScale(boundsOf(prototype()), rect.width, rect.depth, map.unitMeters);
-	if (!scale) {
-		ui.setStatus(fmt::format("放置失败：{}", scale.error()));
+	const auto plan = planPlacement(map, info->asset, *cell, boundsOf(*info));
+	if (!plan) {
+		ui.setStatus(fmt::format("放置失败：{}{}", note, plan.error()));
 		return;
 	}
-	const auto id = nextPlacementId(map);
-	if (!id) {
-		ui.setStatus(fmt::format("放置失败：id 空间耗尽（{}）", id.error()));
+	if (const auto rejection = checkPlacement(map, plan->placement); !rejection) {
+		ui.setStatus(fmt::format("放置被拒绝：{}{}", note, rejection.error()));
 		return;
 	}
-	Placement candidate{.id = *id, .asset = prototype().asset, .cellX = cell->x,
-		.cellZ = cell->z, .width = static_cast<uint16_t>(rect.width),
-		.depth = static_cast<uint16_t>(rect.depth),
-		.level = levels->highest, .yaw = 0, .scale = *scale};
-	if (const auto rejection = checkPlacement(map, candidate); !rejection) {
-		ui.setStatus(fmt::format("放置被拒绝：{}", rejection.error()));
+	if (std::optional<DocSnapshot> snapshot = session.addPlacement(plan->placement)) {
+		selected = static_cast<int64_t>(plan->placement.id);
+		publishDoc(*snapshot, fmt::format(
+			"放置摆放 id={}（格 {}, {} {}×{}，层 {}，资产 {}）",
+			plan->placement.id, cell->x, cell->z, plan->rect.width, plan->rect.depth,
+			plan->placement.level,
+			info->name.empty() ? std::to_string(info->asset) : info->name));
 		return;
 	}
-	if (std::optional<DocSnapshot> snapshot = session.addPlacement(candidate)) {
-		selected = static_cast<int64_t>(*id);
-		publishDoc(*snapshot, fmt::format("放置摆放 id={}（格 {}, {} 2×3，层 {}）",
-			*id, cell->x, cell->z, candidate.level));
-		return;
-	}
-	ui.setStatus(fmt::format("放置失败：会话拒绝 id={}（足迹/重叠）", *id));
+	ui.setStatus(fmt::format("放置失败：会话拒绝 id={}（足迹/重叠）", plan->placement.id));
 }
 
 inline void CellMapUiDriver::handlePress(glm::vec2 pixel) {
 	const std::optional<ScreenRay> ray = rayAt(pixel);  // view/proj 只算一次
 	const std::optional<CellCorner> cell = ray ? cellAt(*ray) : std::nullopt;
-	if (isPlaceTool(ui.tool.load()))
-		placeAt(cell);
+	drag = DragState{};  // 新按下：上一次没松手的拖拽状态作废
+	ui.setDragGuide({});  // 上一次拖动的辅助线也不留
+	if (isPlaceTool(ui.tool.load())) {
+		placeAt(cell);  // 放置不拖拽：按下即放
+		return;
+	}
+	selectAt(ray);
+	if (const Placement* at = selectedPlacement()) {  // 命中摆放：进入待拖拽
+		const CellRect rect = footprintOf(*at);
+		drag = {.pending = true, .id = at->id,
+			.anchor = dragAnchorOffset(rect, cell),  // 空按下格 = 中心，越界 = 夹紧
+			.target = {.x = rect.x, .z = rect.z}};
+	}
+}
+
+inline void CellMapUiDriver::updateDrag(glm::vec2 pixel) {
+	const Placement* at = selectedPlacement();
+	if (at == nullptr) {  // 拖拽期间选中项消失（撤销/删除）：放弃，不提交
+		drag = DragState{};
+		ui.setDragGuide({});
+		return;
+	}
+	const std::optional<CellCorner> cell = cellAt(pixel);
+	const std::optional<CellCorner> target = cell
+		? dragTargetMin(*cell, drag.anchor) : std::nullopt;
+	drag.targetValid = target.has_value();
+	const CellRect current = footprintOf(*at);
+	drag.active = target && (target->x != current.x || target->z != current.z);
+	if (!target) {
+		ui.setDragGuide({});
+		ui.setStatus(fmt::format(
+			"移动摆放 id={}：光标不在可落格上（拖出地图/负格），松手取消", drag.id));
+		return;
+	}
+	drag.target = *target;
+	// 拖动辅助线：在目标足迹所在层的平面上画格线与轮廓（层取地形最高层 = 松手落层口径）。
+	const CellRect targetRect{.x = target->x, .z = target->z,
+		.width = current.width, .depth = current.depth};
+	const auto levels = levelsUnder(session.doc(), targetRect);
+	const bool inMap = target->x + current.width <= session.doc().width
+		&& target->z + current.depth <= session.doc().height;
+	CellGizmoDragState guide{};
+	guide.targetX = static_cast<int32_t>(target->x);
+	guide.targetZ = static_cast<int32_t>(target->z);
+	guide.targetLevel = levels ? static_cast<int32_t>(levels->highest)
+		: static_cast<int32_t>(at->level);
+	guide.targetValid = inMap;
+	publishCellDragGuide(registry, session, *at, guide, ui);
+	if (!drag.active)
+		return;  // 还在原格：只保留按下时的选中状态行，不刷屏
+	ui.setStatus(fmt::format("移动摆放 id={} → 格 ({}, {})，松手落位",
+		drag.id, target->x, target->z));
+}
+
+inline void CellMapUiDriver::finishDrag() {
+	const DragState state = drag;
+	drag = DragState{};
+	ui.setDragGuide({});
+	if (!state.pending || !state.active || !state.targetValid)
+		return;  // 单击不动 / 拖出地图：按下时的选中保留
+	const Placement* at = selectedPlacement();
+	if (at == nullptr)
+		return;
+	const Placement before = *at;  // apply 会改 doc：先把 before 拷出来
+	const auto after = draggedPlacement(session.doc(), before, state.target);
+	if (!after) {
+		ui.setStatus(fmt::format("移动摆放 id={} 被拒绝：{}", before.id, after.error()));
+		return;
+	}
+	// 预检排除自身：checkPlacement 的 ignoreId 就是 Modify 的 before.id，
+	// 不排除的话移动后的自己与自己重叠，永远被拒。
+	if (const auto rejection = checkPlacement(session.doc(), *after, before.id);
+		!rejection) {
+		ui.setStatus(fmt::format("移动摆放 id={} 被拒绝：{}", before.id, rejection.error()));
+		return;
+	}
+	CellMapCommand cmd{.placements = {PlacementEdit{
+		.kind = PlacementChangeKind::Modify, .before = before, .after = *after}}};
+	// 一条 Modify 同时带格与层 = 一步撤销；level 没变也一样（命令层只认 before/after）。
+	if (std::optional<DocSnapshot> snapshot = session.apply(std::move(cmd)))
+		publishDoc(*snapshot, fmt::format("移动摆放 id={} → 格 ({}, {})，层 {}（doc 版本 {}）",
+			after->id, after->cellX, after->cellZ, static_cast<int>(after->level),
+			snapshot->generation));
 	else
-		selectAt(ray, cell);
+		ui.setStatus(fmt::format("移动摆放 id={}：无变化（doc 不变）", before.id));
 }
 
 inline void CellMapUiDriver::scaleSelected(double factor, const char* label) {
@@ -513,33 +571,48 @@ inline void CellMapUiDriver::handleCommands() {
 	handleDelete();
 }
 
-inline void CellMapUiDriver::updateFollow() {
-	auto& follow = registry.ctx().get<CameraFollowTarget>();
-	const Placement* at = selectedPlacement();
-	follow.valid = ui.followSelected.load() && at != nullptr;
-	if (!follow.valid)
+inline void CellMapUiDriver::pressAt(glm::vec2 pixel) {
+	// 箭头命中优先于普通左键路径：按下压在箭头上就由它认领，同帧不走 selectAt
+	//（否则普通拾取会先改选中，箭头的拖动目标随即失去对象）。
+	if (beginCellGizmoDrag(gizmoDrag, ui, selectedPlacement(), pixel))
+		drag = DragState{};  // 普通拖拽让位：同一帧只走一条落位路径
+	else
+		handlePress(pixel);
+}
+
+inline void CellMapUiDriver::holdGizmo(glm::vec2 pixel, bool left, bool released) {
+	if (left)
+		updateCellGizmoDrag(gizmoDrag, registry, session, ui, pixel);
+	if (!released)
 		return;
-	const CellRect rect = footprintOf(*at);
-	const CellMap& map = session.doc();
-	// 跟随高度 = 选中项**自己那条资产**的视觉高度 × 它的 scale（中心抬升量的口径与
-	// `placementTransform` 一致 → mesh_cell_apply）。原先固定用首条目：多资产目录里选中
-	// 第二类建筑时相机停在错的高度上（画面里 = 钻地或悬空，日志没有任何异常）。
-	const double visualHeight = infoForAsset(*catalog, at->asset).height * at->scale;
-	follow.point = {map.originX + (static_cast<double>(rect.x) + rect.width * 0.5)
-			* map.unitMeters,
-		map.baseY + static_cast<double>(at->level) * map.levelHeight + 0.5 * visualHeight,
-		map.originZ + (static_cast<double>(rect.z) + rect.depth * 0.5) * map.unitMeters};
+	const CellGizmoCommitOutcome outcome = finishCellGizmoDrag(gizmoDrag, session, ui, selected);
+	if (outcome.publish)
+		publishDoc(outcome.snapshot, outcome.status);
+}
+
+inline void CellMapUiDriver::handleMouseEdges() {
+	const auto& snapshot = registry.ctx().get<InputSnapshot>();
+	const bool left = snapshot.mouseButtons[static_cast<size_t>(MouseButton::Left)];
+	const bool pressed = left && !leftHeld;
+	const bool released = !left && leftHeld;
+	leftHeld = left;
+	const glm::vec2 pixel = cursorPixel();
+	if (pressed)
+		pressAt(pixel);
+	else if (gizmoDrag.active)
+		holdGizmo(pixel, left, released);
+	else if (drag.pending && left)
+		updateDrag(pixel);  // 按住期间只更新状态行与辅助线，不发布 doc
+	else if (released)
+		finishDrag();  // 松手一次性落位（拖出地图再回来也不补线）
+	if (!gizmoDrag.active)
+		updateCellGizmoHover(ui, pixel);
 }
 
 inline void CellMapUiDriver::tick(uint64_t frame) {
 	handleCommands();
-	const auto& snapshot = registry.ctx().get<InputSnapshot>();
-	const bool left = snapshot.mouseButtons[static_cast<size_t>(MouseButton::Left)];
-	const bool pressed = left && !leftHeld;
-	leftHeld = left;
-	if (pressed)
-		handlePress(cursorPixel());
-	updateFollow();
+	handleMouseEdges();
+	updateCellCameraFollow(registry, session, *catalog, selected, ui);
 	publishStatus();
 	if (auto* logger = RLLogger::getInstance(); logger != nullptr && frame % 600 == 1)
 		logger->debug("cell_map[wx]: 工具={} 选中摆放={} doc gen={} undo={} redo={}",

@@ -135,7 +135,8 @@ export struct MaterialRef {
  * 高亮的过滤键 = 选中实体的 **objectSlot 集合**（实体 + 子树，render_list 展开），
  * 不是材质：材质是共享资产，按材质过滤会让同预设的 16 根 proc_box 一起亮。
  * 写者：QA 侧 GPU 点选（pickingTick）与编辑器侧的视图快照（`view.selection` 经 doc id
- * 映射，住 rlgame）。编辑器模式里后者是权威，前者只在没有发布 view 时用。
+ * 映射，住 rlgame）。编辑器模式（ctx 有 EditorUiLink）里 GPU 点选不发拾取请求，视图快照是
+ * 唯一写者；普通场景仍是点选写。
  */
 export struct SelectedObject {
 	entt::entity entity = static_cast<entt::entity>(entt::null);

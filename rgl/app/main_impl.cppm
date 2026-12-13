@@ -20,6 +20,8 @@ import main;  // clang 不给 partition impl unit 隐式 import 主接口——�
 import :animation;  // 启动期动画预检（容量 + clip 存在性；本文件顶到 500 行代码上限后拆出）
 import :rtgi;  // RTGI 装配数据准备分区（实例颜色/几何表；2026-11-01 M1 拆出）
 import :shadow_resolve;  // S3d：启动期 shadow 解析 → 装配事实（在 ShaderRegistry 之前调用）
+import :cell_overlay;  // 画面内三向箭头 Gizmo（只画箭头、只写 EditorUiLink 目标量；按钮/下拉/状态全留 wx 面板）
+import :imgui_wiring;  // ImGui 层钩子装配（调试面板 + 编辑器叠加层；自 main:impl 按职责拆出）
 import rlstd;
 import rlvk;  // vk::raii::CommandBuffer 等（imgui hook lambda 形参类型）
 import vulkan_window;
@@ -73,7 +75,6 @@ import picking;  // PickingService（Phase 10 批 10.5 装配）
 import debug_rpc;       // DebugRpcServer（Phase 10b 批 11b.2 传输层：帧循环后显式 stop）
 import debug_rpc_exec;  // wireDebugRpc（11b.2 执行层 + 装配，门 = diagnostics.rpc 默认关）
 import param_registry;  // DebugPanelState ctx（面板跨帧 UI 态，10.2c）
-import param_pages;  // buildDebugParamPages（参数页构建器，批 10.6 自 ecs 拆出）
 import ecs;
 import rllogger;
 import vkerror;
@@ -571,38 +572,11 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 }
 
 /**
- * IMGUI 调试面板装配 = `main()` 的**调试面阶段之一**（与 wireHotReload / wirePicking 同族）。
- * 三段挂载（consume 挂点 + 帧末钩子 + 参数页构建器）自 main() 逐字搬来，短路顺序与门判据
- * 零变化（门关 / 无窗 / init 失败三条路都不进 if 体 = 与拆前一致降级不崩）。
- * 🔴 `imguiLayer` 本体**留在 main() 声明**（声明序契约 → 调用点注释，此处不复述），
- * 本函数只接它的**引用**做 init + 挂两个钩子 + 装参数页构建器。
- * @param imguiLayer main() 栈上的面板层，本函数就地 init
- * @param registry   场景 registry（写 InputFilter.consume 挂点）
- * @param backEnd    已装配的后端（写 Renderer 帧末钩子）
- * @param pre        建窗派生量（headless 门 + 窗口句柄）
- * @param configs    启动配置（读 runtime 的 uiFont / uiFontSize）
- * @param assetTable 资产表（参数页构建器的第二入参——imgui 层不认识 ECS 与资产表）
+ * IMGUI 调试面板装配已按职责拆到 main:imgui_wiring（`wireImGuiLayer`）。加编辑器叠加层后
+ * 本文件实测 505/500 代码行（拆前 499 本就贴线），钩子装配与启动编排互不影响、失效形态
+ * 不同轴（UI 不出现但引擎照跑 vs 起不来）——拆的判据写在 main_imgui_wiring.cppm 文件头。
+ * 调用点仍在本文件 runEngine 里，声明序契约不变（imguiLayer 是本文件栈上的 RAII 对象）。
  */
-void wireImGuiLayer(RGL::ImGuiLayer& imguiLayer, entt::registry& registry,
-	RenderBackEnd& backEnd, AppContext& vkInstance, DeviceContext& vkDevice,
-	Swapchain& vkSwapchain, const PreWindow& pre, const StartupConfigs& configs,
-	AssetTable& assetTable) {
-	if (!pre.headless && RGL::diagnostics().imgui && pre.window
-		&& imguiLayer.init(vkInstance, vkDevice, vkSwapchain, *pre.window,
-			configs.runtime.uiFont, configs.runtime.uiFontSize)) {
-		registry.ctx().get<InputFilter>().consume = [layer = &imguiLayer](const void* e) {
-			return layer->handleEvent(e);
-		};
-		backEnd.renderer.setFrameEndHook([layer = &imguiLayer](
-			vk::raii::CommandBuffer& cmd, vk::Extent2D extent, vk::ImageView view) {
-			return layer->renderFrame(cmd, extent, view);
-		});
-		// 参数页构建器（10.2b/c）：imgui 层不认识 ECS，页 = buildDebugParamPages(registry, 资产表)
-		imguiLayer.setPageBuilder([&registry, &assetTable] {
-			return buildDebugParamPages(registry, assetTable);
-		});
-	}
-}
 
 /**
  * DIAG 可见窗 fault 排查的每帧回调工厂 = `main()` 的**调试面阶段之二**。

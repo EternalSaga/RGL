@@ -3,6 +3,7 @@ module;
 #include <wx/wx.h>       // wx 控件只在实现单元（本文件 GMF）出现，接口只前向声明 wxWindow
 #include <wx/button.h>
 #include <wx/checkbox.h>
+#include <wx/choice.h>
 #include <wx/panel.h>
 #include <wx/radiobox.h>
 #include <wx/stattext.h>
@@ -62,22 +63,74 @@ namespace {
 /** 控件 id：与外壳的视口/定时器 id 错开，同一 frame 里控件事件互不抢。 */
 enum : int {
 	kCellTool = wxID_HIGHEST + 1000,
-	kCellRotate, kCellScaleUp, kCellScaleDown, kCellFit,
+	kCellAsset, kCellRotate, kCellScaleUp, kCellScaleDown, kCellFit,
 	kCellLevelUp, kCellLevelDown, kCellDelete, kCellUndo, kCellRedo,
 	kCellFollow,
 };
 
 /** 工具单选顺序 = 面板只暴露的两个工具；其余 EditorTool 一律不出现在这里。 */
 constexpr EditorTool kCellTools[] = {EditorTool::Select, EditorTool::Place};
-constexpr const char* kCellToolNames[] = {"选择（左键拾取）", "放置建筑（左键放 2×3）"};
+constexpr const char* kCellToolNames[] = {"选择（左键拾取 / 拖动建筑 = 移动）",
+	"放置建筑（左键放置，足迹自动）"};
 
 }  // namespace
 
 /** pimpl 的 wx 侧实现：控件指针 + 事件绑定，接口面看不到 wx 类型。 */
 struct CellMapPanel::Impl {
 	wxRadioBox* tools = nullptr;
+	wxChoice* assetChoice = nullptr;
 	wxCheckBox* follow = nullptr;
 	wxStaticText* status = nullptr;
+	// 下拉内容的本地缓存：size + 首条 label 判变，避免每 150ms 重建（选择会丢）。
+	size_t assetCount = 0;
+	std::string firstAssetLabel;
+
+	/** 资产下拉：列表版本（size + 首条 label）变了才重填；选择跟随 placeAssetIndex（夹界）。 */
+	void syncAssets(EditorUiLink& link, const std::vector<EditorAssetEntry>& entries) {
+		const std::string first = entries.empty() ? std::string{} : entries.front().label;
+		if (entries.size() != assetCount || first != firstAssetLabel) {
+			assetCount = entries.size();
+			firstAssetLabel = first;
+			assetChoice->Clear();
+			for (const EditorAssetEntry& entry : entries)
+				assetChoice->Append(wxString::FromUTF8(entry.label.empty()
+					? fmt::format("asset {}", entry.asset) : entry.label));
+		}
+		if (assetChoice->GetCount() == 0)
+			return;
+		const int index = static_cast<int>(std::min<uint32_t>(link.placeAssetIndex.load(),
+			static_cast<uint32_t>(assetChoice->GetCount()) - 1));
+		if (assetChoice->GetSelection() != index)
+			assetChoice->SetSelection(index);
+	}
+
+	/** 引擎状态行（穷尽 switch 不写 default）。 */
+	static std::string engineLine(EditorEngineState state) {
+		switch (state) {
+			case EditorEngineState::Starting: return "引擎：启动中…\n";
+			case EditorEngineState::Running: return "引擎：运行中\n";
+			case EditorEngineState::Stopped: return "引擎：已停止\n";
+			case EditorEngineState::Failed: return "引擎：失败（看日志）\n";
+		}
+		return {};
+	}
+
+	/** 选中摆放行：id + 资产 label（按 selectedAsset 在表里查，查不到只显示 id）。 */
+	static std::string selectionLine(EditorUiLink& link,
+		const std::vector<EditorAssetEntry>& entries) {
+		const int64_t placement = link.selectedPlacement.load();
+		if (placement < 0)
+			return "选中摆放 id：无（用“选择”工具左键点一栋建筑）\n";
+		std::string line = fmt::format("选中摆放 id={}", placement);
+		const uint32_t asset = link.selectedAsset.load();
+		for (const EditorAssetEntry& entry : entries)
+			if (entry.asset == asset) {
+				line += fmt::format("（{}）", entry.label.empty()
+					? fmt::format("asset {}", asset) : entry.label);
+				break;
+			}
+		return line + "\n";
+	}
 
 	/** 建右侧竖排：标题 → 工具 → 九个命令按钮 → 跟随 → 状态 → 提示。 */
 	void buildUi(wxWindow* parent, EditorUiLink& link) {
@@ -109,6 +162,15 @@ struct CellMapPanel::Impl {
 		}, kCellTool);
 		link.tool = EditorTool::Select;
 
+		// 资产下拉：条目由引擎装配期发布（refresh 里按变更重填），这里只先建空控件。
+		assetChoice = std::make_unique<wxChoice>(parent, kCellAsset).release();
+		add(assetChoice);
+		assetChoice->Bind(wxEVT_CHOICE, [&link](wxCommandEvent& event) {
+			const int selection = event.GetSelection();
+			if (selection >= 0)
+				link.placeAssetIndex = static_cast<uint32_t>(selection);  // 水平量
+		}, kCellAsset);
+
 		struct ButtonSpec { int id; const char* label; std::atomic<uint32_t> EditorUiLink::*request; };
 		const ButtonSpec specs[] = {
 			{kCellRotate, "旋转 90°", &EditorUiLink::rotateRequest},
@@ -139,6 +201,7 @@ struct CellMapPanel::Impl {
 
 		auto* hint = std::make_unique<wxStaticText>(parent, wxID_ANY, wxString::FromUTF8(
 			"左键 = 当前工具，右键拖 = 轨道，滚轮 = 缩放，WASD/方向键 = 移动。\n"
+			"选择工具按住左键拖动建筑 = 移动摆放，松手落位。\n"
 			"Ctrl+Z 撤销 / Ctrl+Y 重做。")).release();
 		hint->SetForegroundColour(wxColour(80, 80, 80));
 		hint->Wrap(240);
@@ -163,22 +226,14 @@ void CellMapPanel::build(wxWindow* parent, EditorUiLink& link) {
 }
 
 void CellMapPanel::refresh(EditorUiLink& link) {
-	if (impl == nullptr || impl->status == nullptr)
+	if (impl == nullptr || impl->status == nullptr || impl->assetChoice == nullptr)
 		return;
-	std::string text;
-	switch (link.engineState.load()) {
-		case EditorEngineState::Starting: text = "引擎：启动中…\n"; break;
-		case EditorEngineState::Running: text = "引擎：运行中\n"; break;
-		case EditorEngineState::Stopped: text = "引擎：已停止\n"; break;
-		case EditorEngineState::Failed: text = "引擎：失败（看日志）\n"; break;
-	}
+	const std::vector<EditorAssetEntry> assets = link.assetList();
+	impl->syncAssets(link, assets);
+	std::string text = Impl::engineLine(link.engineState.load());
 	text += fmt::format("doc 版本：{}\n撤销栈：{}　重做栈：{}\n",
 		link.docGeneration.load(), link.undoDepth.load(), link.redoDepth.load());
-	const int64_t placement = link.selectedPlacement.load();
-	if (placement >= 0)
-		text += fmt::format("选中摆放 id={}\n", placement);
-	else
-		text += "选中摆放 id：无（用“选择”工具左键点一栋建筑）\n";
+	text += Impl::selectionLine(link, assets);
 	const std::string line = link.statusLine();
 	if (!line.empty())
 		text += "\n" + line;
