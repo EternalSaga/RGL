@@ -1,6 +1,6 @@
 # Lua 渲染管线：水面试点 v0
 
-> 状态：**已拍板（2026-12-09），实现中。** 目的不是先造 Lua 框架，而是用“水面”这个
+> 状态：**v0 已落地（2026-12-14；W0–W3 写侧完成，W4 视觉迭代开放）。** 目的不是先造 Lua 框架，而是用“水面”这个
 > 游戏风格特性当第一个真实消费者，验证三件事：
 > ① Lua plan 能把新特性接进图；② Slang 反射能把参数安全暴露给 Lua/配置；
 > ③ 加/调特性不需要改引擎内核。
@@ -321,23 +321,31 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
   按 `ComputeRegistry` 注册；图只发 barrier/布局，不代发 dispatch。
 - 如果 water 需要多 pass（法线/反射/合成），再拆 plan 里的 op，不要一开始造第二套图。
 
-## 5. 编辑器（本轮不做，W3 推迟）
+## 5. 编辑器（W3 写侧，2026-12-14 完成）
 
-- 将来加 `water` 开关 + 参数面板（反射 schema 自动生成字段列表）。
-- 走 `RgGraphEditorService` 的 `trial` / `commit`；帧边界安全点应用，不在录制中改图。
-- 改 shader 仍走 SPV/pipeline reload；编辑器不假装热重载。
-- 编辑器不持有 Vulkan 资源，不写第二份参数 offset。
-- 本轮验证方式 = 配置档 + `just shot --config-base qa/configs/water_proc` + `imgqa` 读数。
+- ImGui `RGL Debug` 窗口新增「水面」页：10 个标量滑杆 + 4 个颜色 + 运行期 pass 开关；
+  代码在 `rgl/frame/param_pages_impl.cppm` 的 `buildWaterPage`，控件元数据住
+  `rgl/param_semantics.json`（`just reflect` 生成）。
+- 标量走 `applyHotParam`（与水图状态同一张映射表），颜色直接写 `WaterTuning`；
+  开关走 `RgGraphEditorService::submitState` 整份状态提交（帧边界生效），提交前把面板
+  当前标量同步回 state，避免一次开关把刚调的参数打回启动值。
+- `WaterTuning::enabled` 仍是创建期门：门关时页面只调参数、不给开关；要彻底移除
+  water_out / 节点体 / tonemap 变体得改 `runtime.lua` 后重启。
+- v0 波纹时间恒 0，`waveSpeed` 滑杆要等 W4 接确定性帧号才有可见效果（面板已就地提示）。
+- 不新增 wx/app 侧面板，不改 `rgl/app`；债-226 的编辑器重构仍未启动。
+- 验证：`just wx-editor <config-dir>` 打开新村庄
+  `/home/robin/program/goldensun_assets/village_fantasy/preview_config`，Tab 栏可见
+  「水面」；`just shot --config-base ...` 水档 errors=0。
 
 ## 6. 里程碑
 
 | 步 | 做什么 | 判据 |
 |---|---|---|
 | S1（前置） | 手写窄图 ABI + `GraphPlan` builder；Lua 建一个 2-pass 图，C++ 应用 | 与等价 C++ plan 的 `rgActiveGraphHash` / `rgAttachmentTableHash` 逐位相同；拒绝有结构化错误 |
-| W0 | `WaterParams` 反射 + `WaterTuning` + scene data 子区；**Lua stub / typed setter 推迟到 W3**（没有编辑器消费者，先不做装饰性产物） | offset/stride 与 C++ 生成物逐字段一致；默认图逐位不变；`lua-stub-check` 只覆盖现有 physics/play 两份 |
+| W0 | `WaterParams` 反射 + `WaterTuning` + scene data 子区；**Lua stub / typed setter 仍搁置**（编辑器面板走 C++ ImGui，不需要 Lua 侧消费者） | offset/stride 与 C++ 生成物逐字段一致；默认图逐位不变；`lua-stub-check` 只覆盖现有 physics/play 两份 |
 | W1 | water compute 着色器 + `WaterPassBody` + `water` state/注册表 + 图接线（先固定参数） | `just reflect`；图可编译；默认 smoke errors=0；水档 compute pass 真的 dispatch |
 | W2 | planWater + catalog 登记；`water` 配置块从 `runtime.lua` 注入；程序化场景水档；**W2b：生产 plan 切 Lua** | plan vs oracle；开/关 A→B→A；水档截图 + 读数；Lua/C++ 两版落图摘要与截图哈希逐位相同 |
-| W3 | 参数读进 plan（2026-12-12 完成读侧）+ 编辑器参数面板 / trial-commit（写侧仍推迟） | 读侧：`water` schema 与 `builtinIntent` 种值同源，Lua plan 经 `param_*` 读取并对 shader 会静默吞掉的组合结构化拒绝；写侧判据不变 |
+| W3 | 参数读进 plan（2026-12-12 完成读侧）+ 编辑器「水面」页 / 水面 pass 开关（2026-12-14 完成写侧；通用 trial-commit UI 仍未做） | 读侧：`water` schema 与 `builtinIntent` 种值同源，Lua plan 经 `param_*` 读取并对 shader 会静默吞掉的组合结构化拒绝；写侧：标量下一帧生效、开关帧边界生效，且开关不重置面板已调参数 |
 | W4 | 视觉迭代（泡沫/平面反射/交互） | 单独任务书；不阻塞 v0 |
 
 ## 7. 验收 / 门禁
@@ -353,7 +361,7 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
 
 1. **compute pass**，不是 `drawLight`；输出 `water_out` storage image，dispatch 由图的
    `sizeFrom` 驱动。
-2. 水位 v0 = `RuntimeConfig.water.level` 常量；后续再接场景拾取/编辑器。
+2. 水位 v0 = `RuntimeConfig.water.level` 常量；编辑器「水面」页可直接改它，场景拾取仍未接。
 3. 色彩空间 = tonemap 前的线性 HDR；`water_out` 与 `scene_hdr`/`taa_out` 同域。
 4. 参数块 = scene data 尾区子区（binding 53），不新增 push 大块、不新增独立 UBO。
 5. 节点体住 `rlframe`（`ComputePassBody`）；plan 住 `rlscene`；参数/`WaterTuning` 住 `rlbase`；
@@ -366,12 +374,15 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
 - 波纹函数/吸收公式的具体形状：先按 §2.1 伪代码的两层程序化法线 + 指数吸收，参数可调。
 - 反射近似：v0 先用环境/天空色乘 Fresnel，不做平面反射/SSR。
 - 水面与半透明物体的先后：v0 水面在 TAA 后、tonemap 前，半透明段已结束，不处理水后透明物体。
+- pass 只凭 depth 判水：低于水位的垂直侧壁（地形侧裙）也会被当作水；v0 不读法线，
+  村庄预览的岛缘蓝边是这条边界，河内部不受影响。
 
 ## 9. 实现状态（2026-12-09）
 
 - **W0 完成（C++/配置侧）**：`WaterParamsBlock`（scene data 尾区 binding 53）+ `WaterTuning`
   （rlbase）+ `fillWaterParams` + `readWaterBlock`；配置档 `water` 块已接。**Lua `---@meta`
-  stub / typed setter 未做**——没有编辑器消费者，按「不造装饰性产物」推迟到 W3。
+  stub / typed setter 未做**——编辑器面板走 C++ ImGui（直写 `WaterTuning`），不需要 Lua 侧
+  消费者；按「不造装饰性产物」继续搁置。
 - **W1 完成**：`water.comp.slang` + `water_params.slang` + `WaterPass`（ComputePassBody）+
   `water` state / `ComputeRegistry` 注册 + `ensureWaterOutSlot`；门关 = 不注册 body、不领 RT。
 - **W2 完成（Lua plan，W2b）**：`planWater` + catalog `water` 实现 + `water_out` /
@@ -392,8 +403,18 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
   与 `builtinIntent` 的种值共用 `kWaterParamFields` 一张表；Lua `GraphPlan` 新增
   `param_number/bool/text` 读 `RgPlanInput::params`，水面 plan 用它们拒绝
   `foamStrength > 0 而 foamDepth <= 0` / `absorptionDistance <= 0` 这类 shader 会静默
-  吞掉的配置。**写侧未做**：ImGui/wx 参数面板与 trial/commit。
+  吞掉的配置。**写侧完成（2026-12-14）**：`RGL Debug` 的「水面」页（10 标量 + 4 颜色 +
+  pass 开关）；标量经 `applyHotParam` 下一帧生效，开关走 `submitState` 整份状态提交、
+  帧边界生效；不新增 wx/app 面板。
+- **村庄接入（2026-12-14）**：`goldensun_assets/village_fantasy` 的地形 glb 删掉占位水面
+  （原 `mat_water` 的 3134 个三角形），河床顶面改铺 `mat_dirt_dark`；水面完全由 WaterPass
+  按 `water.level=-0.04` 生成。`preview_config/runtime.lua` 的水块按深泥底重调
+  （absorptionDistance=3.0、浅/深/反射色）；村庄的 make_docs.py 不再每次覆盖 runtime.lua。
+  验证：水档 `just shot` errors=0，河床/桥/岸边泡沫都由 pass 出；编辑器「水面」页可见。
 - **读数（2026-12-10，W2b-2 收尾）**：`just gates` 六步全绿；`just test` 1854 例 /
   0 失败（断言数随可选资产档浮动，别把某一轮的数当常量）；`just checks --strict`
   0 警告；水档截图 `build/rgl/screenshots/water_lua_obj3.png`，PNG 哈希 `fb144db9…`
   与锚逐字节相同（PASS errors=0）；默认档 `just shot` PASS（水默认关，图里没有 water pass）。
+- **读数（2026-12-14，W3 写侧 + 村庄接入）**：`just gates` 六步全绿；`just test` 1884 例 /
+  367756 断言 / 0 失败；新村庄 preview_config 水档 `just shot` PASS errors=0，
+  水面由 pass 单独生成（地形 glb 无水面网格）；编辑器「水面」页可见。

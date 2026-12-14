@@ -22,8 +22,8 @@
  *
  * ## 时间
  *
- * push.time = `frameCounter / 60`，帧计数由本类持有、每次 record +1。刻意不读墙钟：
- * 同帧序列的截图可复现；代价是掉帧时波纹不按真实时间走，v0 接受。
+ * v0 的 push.time 恒 0 = 静态水面（截图/像素锚跨进程逐位可复现）。W4 接确定性帧号时
+ * 只改 record 里的 `.time`（同一帧号 → 同一张水面）；不要读墙钟。
  */
 
 export module water_pass;

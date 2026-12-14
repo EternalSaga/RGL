@@ -46,10 +46,24 @@ export inline constexpr SliderMeta kMatAlpha{"不透明度 α", 0.0f, 1.0f, 0.01
 export inline constexpr SliderMeta kMatRoughness{"roughness", 0.0f, 1.0f, 0.01f};
 export inline constexpr SliderMeta kMatMetallic{"metallic", 0.0f, 1.0f, 0.01f};
 export inline constexpr SliderMeta kMatAlphaCutoff{"alphaCutoff（MASK 生效）", 0.0f, 1.0f, 0.01f};
+export inline constexpr SliderMeta kWaterLevel{"水位 level (m)", -5.0f, 5.0f, 0.01f};
+export inline constexpr SliderMeta kWaterWaveScale{"波纹尺度 waveScale", 0.0f, 8.0f, 0.01f};
+export inline constexpr SliderMeta kWaterWaveSpeed{"波纹速度 waveSpeed", 0.0f, 8.0f, 0.01f};
+export inline constexpr SliderMeta kWaterNormalStrength{"法线强度 normalStrength", 0.0f, 1.0f, 0.005f};
+export inline constexpr SliderMeta kWaterRefraction{"折射 refraction", 0.0f, 0.05f, 0.0005f};
+export inline constexpr SliderMeta kWaterAbsorptionDistance{"吸收距离 absorptionDistance", 0.01f, 10.0f, 0.01f};
+export inline constexpr SliderMeta kWaterF0{"Fresnel f0", 0.0f, 1.0f, 0.005f};
+export inline constexpr SliderMeta kWaterDepthScale{"浅深混合 depthScale (m)", 0.1f, 20.0f, 0.05f};
+export inline constexpr SliderMeta kWaterFoamDepth{"泡沫深度 foamDepth (m)", 0.0f, 2.0f, 0.005f};
+export inline constexpr SliderMeta kWaterFoamStrength{"泡沫强度 foamStrength", 0.0f, 2.0f, 0.01f};
 export inline constexpr ColorMeta kMatBaseColor{"基色 baseColor rgb"};
 export inline constexpr ColorMeta kMatEmissive{"自发光 emissive"};
 export inline constexpr ColorMeta kLightColor{"光色 L"};
 export inline constexpr ColorMeta kLightAmbient{"环境色 ambient（主光）"};
+export inline constexpr ColorMeta kWaterAbsorptionColor{"吸收色 absorptionColor"};
+export inline constexpr ColorMeta kWaterShallowColor{"浅水色 shallowColor"};
+export inline constexpr ColorMeta kWaterDeepColor{"深水色 deepColor"};
+export inline constexpr ColorMeta kWaterReflectionColor{"反射色 reflectionColor"};
 export inline constexpr Drag3Meta kLightDirection{"方向 L", -10.0f, 10.0f, 0.05f};
 
 }  // namespace RGL::semantics

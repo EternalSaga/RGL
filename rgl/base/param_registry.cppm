@@ -55,6 +55,13 @@ export struct SliderIntEntry {
 	std::function<void(int)> set;
 };
 
+/** 布尔开关条目（运行期图特性开关等；点击时 set 一次）。 */
+export struct BoolEntry {
+	std::string label;
+	std::function<bool()> get;
+	std::function<void(bool)> set;
+};
+
 /** 只读文本行（信息提示：如"材质 M3 · 共享实体数 12"）。 */
 export struct TextEntry {
 	std::function<std::string()> text;
@@ -85,6 +92,7 @@ export struct ParamPage {
 	bool selectOnPick = false;
 	std::vector<SliderEntry> sliders;
 	std::vector<SliderIntEntry> intSliders;
+	std::vector<BoolEntry> bools;
 	std::vector<Color3Entry> colors;
 	std::vector<Drag3Entry> drags;
 	std::vector<TextEntry> texts;

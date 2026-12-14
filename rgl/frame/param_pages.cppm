@@ -23,8 +23,8 @@ namespace RGL {
  * 构建调试参数页（imgui_layer builder 回调消费；每帧重建，调试路径分配）。
  *
  * 页 = "渲染"（SceneEnv ctx：曝光/env 强度/mip）+ "灯光"（Light 组件按 index 升序，
- * index 0 主光附共享 ambient）+ "材质"（选择器 + 五参数，10.2c）+ "选中"（点选实体
- * 材质上下文，10.5）。回调捕获组件/资产指针当帧即用（面板不增删 entity，entt 组件
+ * index 0 主光附共享 ambient）+ "水面"（W3 写侧：WaterTuning 参数 + 图特性开关）+
+ * "材质"（选择器 + 五参数，10.2c）+ "选中"（点选实体材质上下文，10.5）。回调捕获组件/资产指针当帧即用（面板不增删 entity，entt 组件
  * 地址稳定；材质表仅注册期增长）。写回 = 改组件/ctx/材质表本体，下一帧渲染生效。
  * @param rg 场景 registry（读 SceneEnv/Light/MaterialRef/SelectedObject/DebugPanelState ctx）
  * @param assets 资产表（材质可变写通道）

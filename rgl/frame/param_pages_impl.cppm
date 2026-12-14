@@ -15,6 +15,9 @@ import scene_context;     // Light / MaterialRef / SceneEnv 组件与 ctx
 import runtime_config;    // SsrTuning ctx（hot 镜像的另一半）
 import scene_param_mirror;  // applyHotParam（/param 的 ao/TAA 写入走同一映射，不另建第二套）
 import param_value;    // RgParamValue（hot 写入载荷；与镜像表同一枚值类型）
+import render_graph_editor_service;  // 水面 pass 运行期开关（setFeatureEnabled 提交）
+import render_graph_features;        // RgFeatureState（开关读面）
+import rllogger;                     // 队列满时点名（不静默吞点击）
 
 namespace RGL {
 
@@ -100,6 +103,131 @@ ParamPage buildSelectionPage(entt::registry& rg, AssetTable& assets) {
 	return page;
 }
 
+/**
+ * 水面页（W3 写侧）：标量全部走 `applyHotParam`（与图编辑服务的 param sink 同一张映射表，
+ * 不另建第二条写路）；四个颜色直接写 `WaterTuning`（scene data 每帧从它填）。
+ * pass 开关走 `RgGraphEditorService::submitState` 整份状态提交（帧边界生效），提交前把
+ * 面板标量同步回 state，避免一次开关把刚调的参数打回启动值。
+ *
+ * `WaterTuning::enabled` 是**创建期**门：它决定 water_out RT / WaterPass 节点体 / tonemap
+ * 变体条目是否领建。门关时本页只调参数、不给开关（运行期补建资源 = 另一个刀）。
+ */
+ParamPage buildWaterPage(entt::registry& rg, SceneEnv& env, SsrTuning& ssr,
+	WaterTuning& water) {
+	ParamPage page{.name = "水面"};
+	auto writeHot = [&env, &ssr, &water](std::string name, float v) {
+		applyHotParam("water", RgParamValue{.name = std::move(name), .number = v}, env, ssr,
+			water);
+	};
+	const auto addSlider = [&page](const auto& meta, auto get, auto set) {
+		page.sliders.push_back({.label = std::string(meta.label), .minValue = meta.minValue,
+			.maxValue = meta.maxValue, .speed = meta.speed, .get = std::move(get),
+			.set = std::move(set)});
+	};
+	addSlider(semantics::kWaterLevel, [&water] { return water.level; },
+		[writeHot](float v) { writeHot("level", v); });
+	addSlider(semantics::kWaterWaveScale, [&water] { return water.waveScale; },
+		[writeHot](float v) { writeHot("waveScale", v); });
+	addSlider(semantics::kWaterWaveSpeed, [&water] { return water.waveSpeed; },
+		[writeHot](float v) { writeHot("waveSpeed", v); });
+	addSlider(semantics::kWaterNormalStrength, [&water] { return water.normalStrength; },
+		[writeHot](float v) { writeHot("normalStrength", v); });
+	addSlider(semantics::kWaterRefraction, [&water] { return water.refraction; },
+		[writeHot](float v) { writeHot("refraction", v); });
+	addSlider(semantics::kWaterAbsorptionDistance, [&water] { return water.absorptionDistance; },
+		[writeHot](float v) { writeHot("absorptionDistance", v); });
+	addSlider(semantics::kWaterF0, [&water] { return water.f0; },
+		[writeHot](float v) { writeHot("f0", v); });
+	addSlider(semantics::kWaterDepthScale, [&water] { return water.depthScale; },
+		[writeHot](float v) { writeHot("depthScale", v); });
+	addSlider(semantics::kWaterFoamDepth, [&water] { return water.foamDepth; },
+		[writeHot](float v) { writeHot("foamDepth", v); });
+	addSlider(semantics::kWaterFoamStrength, [&water] { return water.foamStrength; },
+		[writeHot](float v) { writeHot("foamStrength", v); });
+
+	const auto addColor = [&page](const auto& meta, std::array<double, 3>& dst) {
+		page.colors.push_back({.label = std::string(meta.label),
+			.get = [&dst] {
+				return glm::vec3(static_cast<float>(dst[0]), static_cast<float>(dst[1]),
+					static_cast<float>(dst[2]));
+			},
+			.set = [&dst](const glm::vec3& v) { dst = {v.x, v.y, v.z}; }});
+	};
+	addColor(semantics::kWaterAbsorptionColor, water.absorptionColor);
+	addColor(semantics::kWaterShallowColor, water.shallowColor);
+	addColor(semantics::kWaterDeepColor, water.deepColor);
+	addColor(semantics::kWaterReflectionColor, water.reflectionColor);
+
+	page.texts.push_back({.text = [] {
+		return std::string("v0 波纹时间恒 0（静态）：waveSpeed 待 W4 接确定性帧号后生效；"
+			"waveScale / normalStrength / 颜色立即生效");
+	}});
+
+	auto* serviceSlot = rg.ctx().find<std::shared_ptr<RgGraphEditorService>>();
+	if (water.enabled && serviceSlot != nullptr && static_cast<bool>(*serviceSlot)) {
+		std::shared_ptr<RgGraphEditorService> service = *serviceSlot;
+		// 提交整份状态：把面板当前的 10 个标量同步回图状态，否则 service 在 commit 后按
+		// 启动时种的旧值回写 hot 镜像，一次开关就把刚调的参数打回原形。只改 state 里已有
+		// 的同名参数（不补 schema 默认值，保持 service 的稀疏语义）。
+		const auto syncWaterParams = [&water](RgFeatureState& feature) {
+			const auto set = [&feature](std::string_view name, double value) {
+				for (RgParamValue& param : feature.params)
+					if (param.name == name) {
+						param.number = value;
+						return;
+					}
+			};
+			set("level", water.level);
+			set("waveScale", water.waveScale);
+			set("waveSpeed", water.waveSpeed);
+			set("normalStrength", water.normalStrength);
+			set("refraction", water.refraction);
+			set("absorptionDistance", water.absorptionDistance);
+			set("f0", water.f0);
+			set("depthScale", water.depthScale);
+			set("foamDepth", water.foamDepth);
+			set("foamStrength", water.foamStrength);
+		};
+		page.bools.push_back({.label = "水面 pass（运行期图特性）",
+			.get = [service] {
+				const RgGraphStateView view = service->state();
+				for (const RgFeatureState& feature : view.state.orthogonal)
+					if (feature.id == "water")
+						return feature.enabled;
+				return false;
+			},
+			.set = [service, syncWaterParams](bool v) {
+				const RgGraphStateView view = service->state();
+				RgGraphState desired = view.state;
+				for (RgFeatureState& feature : desired.orthogonal) {
+					if (feature.id != "water")
+						continue;
+					feature.enabled = v;
+					syncWaterParams(feature);
+				}
+				const auto ticket = service->submitState(std::move(desired), view.overrides,
+					RgEditMode::commit);
+				if (!ticket) {
+					if (auto* logger = RLLogger::getInstance())
+						logger->warn("水面开关提交失败：图编辑队列满（本次点击未生效）");
+				}
+			}});
+		page.texts.push_back({.text = [] {
+			return std::string("开关走图提交（帧边界生效）；参数下一帧生效");
+		}});
+	} else if (water.enabled) {
+		page.texts.push_back({.text = [] {
+			return std::string("图编辑服务未装配：只能调参数，pass 开关不可用");
+		}});
+	} else {
+		page.texts.push_back({.text = [] {
+			return std::string("水面启动门关（runtime.lua water.enabled=false）：改配置后重启；"
+				"运行期不能补建 water_out/节点体");
+		}});
+	}
+	return page;
+}
+
 /** buildDebugParamPages 定义（接口注释见 param_pages.cppm）。 */
 std::vector<ParamPage> buildDebugParamPages(entt::registry& rg, RGL::AssetTable& assets) {
 	ParamPage renderPage{.name = "渲染"};
@@ -180,6 +308,7 @@ std::vector<ParamPage> buildDebugParamPages(entt::registry& rg, RGL::AssetTable&
 	std::vector<ParamPage> out;
 	out.push_back(std::move(renderPage));
 	out.push_back(std::move(lightPage));
+	out.push_back(buildWaterPage(rg, env, tuning, water));
 
 	// 材质页（Phase 10 批 10.2c）：id 选择器（DebugPanelState 持久）→ 选中材质五参数
 	//（baseColor rgb+α / metallic / roughness / emissive / alphaCutoff）+ 共享实体数提示

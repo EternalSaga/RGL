@@ -19,13 +19,27 @@
         { "key": "MatAlpha",       "label": "不透明度 α",               "min": 0.0, "max": 1.0,  "speed": 0.01 },
         { "key": "MatRoughness",   "label": "roughness",                "min": 0.0, "max": 1.0,  "speed": 0.01 },
         { "key": "MatMetallic",    "label": "metallic",                 "min": 0.0, "max": 1.0,  "speed": 0.01 },
-        { "key": "MatAlphaCutoff", "label": "alphaCutoff（MASK 生效）", "min": 0.0, "max": 1.0,  "speed": 0.01 }
+        { "key": "MatAlphaCutoff", "label": "alphaCutoff（MASK 生效）", "min": 0.0, "max": 1.0,  "speed": 0.01 },
+        { "key": "WaterLevel",             "label": "水位 level (m)",                    "min": -5.0, "max": 5.0,  "speed": 0.01 },
+        { "key": "WaterWaveScale",         "label": "波纹尺度 waveScale",               "min": 0.0,  "max": 8.0,  "speed": 0.01 },
+        { "key": "WaterWaveSpeed",         "label": "波纹速度 waveSpeed",               "min": 0.0,  "max": 8.0,  "speed": 0.01 },
+        { "key": "WaterNormalStrength",    "label": "法线强度 normalStrength",          "min": 0.0,  "max": 1.0,  "speed": 0.005 },
+        { "key": "WaterRefraction",        "label": "折射 refraction",                  "min": 0.0,  "max": 0.05, "speed": 0.0005 },
+        { "key": "WaterAbsorptionDistance","label": "吸收距离 absorptionDistance",      "min": 0.01, "max": 10.0, "speed": 0.01 },
+        { "key": "WaterF0",                "label": "Fresnel f0",                       "min": 0.0,  "max": 1.0,  "speed": 0.005 },
+        { "key": "WaterDepthScale",        "label": "浅深混合 depthScale (m)",          "min": 0.1,  "max": 20.0, "speed": 0.05 },
+        { "key": "WaterFoamDepth",         "label": "泡沫深度 foamDepth (m)",           "min": 0.0,  "max": 2.0,  "speed": 0.005 },
+        { "key": "WaterFoamStrength",      "label": "泡沫强度 foamStrength",            "min": 0.0,  "max": 2.0,  "speed": 0.01 }
     ],
     "colors": [
         { "key": "MatBaseColor", "label": "基色 baseColor rgb" },
         { "key": "MatEmissive",  "label": "自发光 emissive" },
         { "key": "LightColor",   "label": "光色 L" },
-        { "key": "LightAmbient", "label": "环境色 ambient（主光）" }
+        { "key": "LightAmbient", "label": "环境色 ambient（主光）" },
+        { "key": "WaterAbsorptionColor", "label": "吸收色 absorptionColor" },
+        { "key": "WaterShallowColor",    "label": "浅水色 shallowColor" },
+        { "key": "WaterDeepColor",       "label": "深水色 deepColor" },
+        { "key": "WaterReflectionColor", "label": "反射色 reflectionColor" }
     ],
     "drags3": [
         { "key": "LightDirection", "label": "方向 L", "min": -10.0, "max": 10.0, "speed": 0.05 }

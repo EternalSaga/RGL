@@ -197,17 +197,26 @@ void renderSliderInt(const SliderIntEntry& e) {
 		e.set(v);
 }
 
+/** 布尔开关（BoolEntry）。 */
+void renderBool(const BoolEntry& e) {
+	bool v = e.get();
+	if (ImGui::Checkbox(e.label.c_str(), &v))
+		e.set(v);
+}
+
 /** 只读文本行（TextEntry，次要色）。 */
 void renderText(const TextEntry& e) {
 	ImGui::TextDisabled("%s", e.text().c_str());
 }
 
-/** 单页条目渲染（五类 widget 顺序：float/int 滑条、颜色、三维拖拽、文本）。 */
+/** 单页条目渲染（六类 widget 顺序：float/int 滑条、布尔开关、颜色、三维拖拽、文本）。 */
 void renderPageEntries(const ParamPage& page) {
 	for (const SliderEntry& e : page.sliders)
 		renderSlider(e);
 	for (const SliderIntEntry& e : page.intSliders)
 		renderSliderInt(e);
+	for (const BoolEntry& e : page.bools)
+		renderBool(e);
 	for (const Color3Entry& e : page.colors)
 		renderColor3(e);
 	for (const Drag3Entry& e : page.drags)

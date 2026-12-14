@@ -10,9 +10,10 @@ run:
 run-procedural:
     @python "{{ WORKSPACE }}/tools/run_engine.py" --config-dir qa/configs/proc_scene
 
-# wx CellMap 编辑器（qa/configs/mesh_cell）：选择/放置建筑 + 旋转/缩放/适配/撤销/重做
-wx-editor:
-    @python "{{ WORKSPACE }}/tools/run_engine.py" --config-dir qa/configs/mesh_cell --wx
+# wx CellMap 编辑器：默认 qa/configs/mesh_cell；可传配置目录，例如
+#   just wx-editor /home/robin/program/goldensun_assets/village_fantasy/preview_config
+wx-editor config="qa/configs/mesh_cell":
+    @python "{{ WORKSPACE }}/tools/run_engine.py" --config-dir {{ config }} --wx
 
 # 物理演示窗口（qa/configs/proc_physics）；改 rgl/data/physics_demo.lua 下一帧生效
 run-physics:
