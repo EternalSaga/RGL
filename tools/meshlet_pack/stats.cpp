@@ -73,6 +73,23 @@ void printStats(const PackedAsset& a, const std::vector<SourcePrim>& prims, cons
         hand.total ? 100.0 * double(hand.negative) / double(hand.total) : 0.0,
         (unsigned long long)hand.negative, (unsigned long long)hand.total);
 
+    // 切线来源（口径 = primitive 数）：baked = glb 自带 TANGENT 原样进池；generated = 缺
+    // TANGENT 按 UV 累加生成（tangents.h）；frisvad = 整顶点 UV 退化回落解析基；error =
+    // 材质有 normalTexture 却缺 TANGENT——该档抛错中止，能走到这里就恒 0（列出来是为了
+    // 「三档都在读数里」，不是计数）。
+    uint64_t baked = 0, generated = 0, frisvad = 0, tangentError = 0;
+    for (const SourcePrim& p : prims) {
+        switch (p.tangentSource) {
+        case TangentSource::Baked: ++baked; break;
+        case TangentSource::GeneratedUv: ++generated; break;
+        case TangentSource::Frisvad: ++frisvad; break;
+        case TangentSource::Error: ++tangentError; break;
+        }
+    }
+    std::fprintf(out, "tangent source    baked %llu / generated(UV) %llu / frisvad %llu / error %llu  (prims; error 档中止打包，正常恒 0)\n",
+        (unsigned long long)baked, (unsigned long long)generated,
+        (unsigned long long)frisvad, (unsigned long long)tangentError);
+
     // ─── shadow proxy N10 P1：must_L0 判据读数（对账面 = tools/shadow_proxy_probe.py 的数 6）──
     // 🔴 三个承重读数（must_L0 分量数 / 被钉 group 数 / 额外 L0 三角）是**移植正确性判据**：
     // 门槛 100 源单位（= bistro 世界 1m）下应复现探针在 v1 产物上量到的 6,672 / 18 / 16,380。

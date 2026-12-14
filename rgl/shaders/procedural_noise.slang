@@ -35,6 +35,15 @@ float valueNoise(float2 p)
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 
+/**
+ * 一维平滑扭曲：t 加一层低频、小幅度的值噪声（振幅 amp，频率 freq 周期/单位，seed 错开相位）。
+ * 用来打破规则格网（砌块行高、缝线走向）而不引入高频颗粒：函数单调、C1 连续。
+ */
+float warp1(float t, float freq, float amp, float seed)
+{
+    return t + amp * (valueNoise(float2(t * freq, seed)) - 0.5);
+}
+
 /** 分形叠加值噪声，值域 [0,1)。每层平移错开，避免各层同相。 */
 float fbm(float2 p, int octaves)
 {
@@ -53,7 +62,7 @@ float fbm(float2 p, int octaves)
 
 /**
  * Voronoi（F1）：返回 {到最近特征点的距离, 该特征点的格点哈希}。
- * 距离是第一近邻距离；第二近邻没有消费者，不返回（需要时再开 out 参数）。
+ * 距离是第一近邻距离；第二近邻只在 voronoiBorder 里消费，本函数不返回。
  */
 float2 voronoi(float2 p)
 {
@@ -76,4 +85,36 @@ float2 voronoi(float2 p)
         }
     }
     return float2(best, hash12(bestCell));
+}
+
+/**
+ * Voronoi 边界距离（F2 − F1，胞单位）：0 = 恰在胞界上，越大越深入胞内。
+ * 只返回距离；需要胞 hash（边界门控、胞内半径）时另行调用 voronoi。
+ * 与 voronoi 分开而不是加 out 参数：F1 的消费者不付第二次近邻的代价。
+ */
+float voronoiBorder(float2 p)
+{
+    float2 n = floor(p);
+    float2 f = frac(p);
+    float f1 = 8.0;
+    float f2 = 8.0;
+    for (int j = -1; j <= 1; ++j)
+    {
+        for (int i = -1; i <= 1; ++i)
+        {
+            float2 g = float2(float(i), float(j));
+            float2 o = hash22(n + g);
+            float d = length(g + o - f);
+            if (d < f1)
+            {
+                f2 = f1;
+                f1 = d;
+            }
+            else if (d < f2)
+            {
+                f2 = d;
+            }
+        }
+    }
+    return f2 - f1;
 }

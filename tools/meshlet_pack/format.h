@@ -95,7 +95,10 @@ namespace RGL::meshpack {
 
 inline constexpr char kMagic[8] = {'R', 'G', 'L', 'C', 'L', 'O', 'D', 0};
 inline constexpr uint32_t kFormatVersion = 2;  ///< 产物布局版本（本文件描述的布局；版本史见头注）
-inline constexpr uint32_t kToolVersion = 1;    ///< 打包器版本（算法改动时抬）
+/// 打包器版本（**LOD 算法口径**改动时抬）。缺 TANGENT 输入的切线修复不抬：它不改簇化/
+/// 选级的任何输入输出（有 TANGENT 的资产产物逐位不变，bistro 重打 sha256 实测相同），
+/// 引擎侧的选级阈值也不消费切线。
+inline constexpr uint32_t kToolVersion = 1;
 inline constexpr uint32_t kSectionAlign = 16;
 inline constexpr uint32_t kVertexStride = 48;  ///< ModelVertex 契约（model_schema.lua）
 inline constexpr uint32_t kHierarchyNodeWidth = 8;  ///< §7.2 层级 8,705 节点的口径

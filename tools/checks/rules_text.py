@@ -47,6 +47,9 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     JARGON_UPDATE_CMD,
                     MODERN_BANNED,
                     NEW_DELETE_EXEMPT,
+                    PROCEDURAL_COLOR_MAX, PROCEDURAL_COLOR_MIN,
+                    PROCEDURAL_COLOR_WEIGHT_CALLS, PROCEDURAL_PATTERN_FACTOR_EXEMPT,
+                    PROCEDURAL_PATTERN_FACTORS, PROCEDURAL_PATTERNS_FILE,
                     PRODUCTION_DECORATOR_ALLOWLIST, PRODUCTION_DECORATOR_RE,
                     PRODUCTION_DECORATOR_SCAN_DIRS,
                     RAW_VULKAN_BASELINE_COMMENT, RAW_VULKAN_BASELINE_FILE,
@@ -1460,6 +1463,227 @@ def slang_load_bitcast_checks() -> list[Warning]:
                 warnings.append(Warning(rel, lineno,
                     "ByteAddressBuffer.Load 返回 uint 位模式——floatN 裸赋值会被 slang "
                     "降低成 ConvertUToF（数值转换非位转，静默出错）；须 asfloat(buf.Load…)"))
+    return warnings
+
+
+# ─── 程序化图案：三因子必须透传 + 底色禁绝对颜色常量（§21）────────────────────
+
+# float3 的**纯数值**三元组。表达式（float3(luma)、float3(-grad.x, …)）不算：
+# 相对派生写出来是乘子表达式，绝对色才是一串裸数字。允许 `.5` 与 `1.` 写法，
+# 不认科学计数法 / 带符号分量（本仓现状没有；负分量本来就 < 下限，判不出颜色）。
+_FLOAT3_NUM = r"(?:\d+\.?\d*|\.\d+)"
+_FLOAT3_TRIPLE_RX = re.compile(
+    rf"float3\(\s*({_FLOAT3_NUM})[fF]?\s*,\s*({_FLOAT3_NUM})[fF]?\s*,"
+    rf"\s*({_FLOAT3_NUM})[fF]?\s*\)")
+# 图案 struct 与它的求值函数（只认 `struct X : IPattern` 这一种形态）。
+_PATTERN_STRUCT_RX = re.compile(r"\bstruct\s+(\w+)\s*:\s*IPattern\b")
+_PATTERN_EVAL_RX = re.compile(r"\bSurfaceSample\s+eval\s*\(")
+
+SCAN_PROCEDURAL_PATTERN: dict[str, int] = {}
+
+
+def procedural_pattern_readout() -> str:
+    """最近一次程序化图案检查的覆盖面读数；没跑过 = 空串（调用方据此判规则有没有跑）。"""
+    if not SCAN_PROCEDURAL_PATTERN:
+        return ""
+    return " / ".join(f"{k} {v}" for k, v in SCAN_PROCEDURAL_PATTERN.items())
+
+
+def _match_delim(src: str, open_idx: int, open_ch: str, close_ch: str) -> int | None:
+    """从 open_idx 处的开定界符找配对的闭定界符下标；不闭合 = None。
+
+    只做括号计数，不认字符串/字符字面量：调用点是剥过注释的 .slang 图案文件，
+    体内没有带括号的字符串（真出现了会以「解析失败」error 出声，不会静默错判）。
+    """
+    depth = 0
+    for i in range(open_idx, len(src)):
+        if src[i] == open_ch:
+            depth += 1
+        elif src[i] == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+    return None
+
+
+def _pattern_factor_warnings(code: str) -> tuple[list[Warning], dict[str, tuple[str, ...]]]:
+    """§21 ①：每个图案 eval 的**函数体**必须引用 baseColor / roughness / metallic。
+
+    只数函数体内的标识符：形参声明在签名里，天然不算；注释已在 code 里剥掉。
+    语义豁免只认 `config.PROCEDURAL_PATTERN_FACTOR_EXEMPT` 的具名条目（图案名 + 理由），
+    不提供宽泛跳过。返回 (警告, {检查过的图案名: 缺的因子})；空元组 = 该项通过。
+    """
+    warnings: list[Warning] = []
+    missing_by: dict[str, tuple[str, ...]] = {}
+    for m in _PATTERN_STRUCT_RX.finditer(code):
+        name, line = m.group(1), code[:m.start()].count("\n") + 1
+        if name in PROCEDURAL_PATTERN_FACTOR_EXEMPT:
+            continue
+        missing_by[name] = ()  # 先按通过登记；解析失败只出 error，不静默丢出名单
+        struct_open = code.find("{", m.end())
+        struct_end = (_match_delim(code, struct_open, "{", "}")
+                      if struct_open >= 0 else None)
+        if struct_end is None:
+            warnings.append(Warning(PROCEDURAL_PATTERNS_FILE, line,
+                f"图案 {name} 的 struct 体解析不到闭合括号（写法变了？同步改 "
+                "tools/checks/rules_text.py::_pattern_factor_warnings）"
+                "——本条对它是空跑，别把空跑读成通过", "error"))
+            continue
+        struct_body = code[struct_open:struct_end]
+        ev = _PATTERN_EVAL_RX.search(struct_body)
+        if ev is None:
+            warnings.append(Warning(PROCEDURAL_PATTERNS_FILE, line,
+                f"图案 {name} 里找不到 `SurfaceSample eval(`（写法变了？）"
+                "——三因子判据对它是空跑", "error"))
+            continue
+        fn_open = struct_body.find("{", ev.end())
+        fn_end = (_match_delim(struct_body, fn_open, "{", "}")
+                  if fn_open >= 0 else None)
+        if fn_end is None:
+            warnings.append(Warning(PROCEDURAL_PATTERNS_FILE, line,
+                f"图案 {name} 的 eval 函数体解析不到（写法变了？）"
+                "——三因子判据对它是空跑", "error"))
+            continue
+        fn_body = struct_body[fn_open:fn_end]
+        missing = tuple(f for f in PROCEDURAL_PATTERN_FACTORS
+                        if not re.search(rf"\b{f}\b", fn_body))
+        missing_by[name] = missing
+        if missing:
+            warnings.append(Warning(PROCEDURAL_PATTERNS_FILE, line,
+                f"图案 {name} 的 eval 没有用到材质因子 {'、'.join(missing)}"
+                "——图案只该决定空间结构，不该拒绝材质作者给的值（让因子透传或参与调制；"
+                "确实语义上不用的，在 config.PROCEDURAL_PATTERN_FACTOR_EXEMPT 具名登记理由）"))
+    return warnings, missing_by
+
+
+def _enclosing_call(text: str, pos: int) -> str | None:
+    """text 的 pos 处实参所属的最内层调用名；找不到 = None。
+
+    括号计数向左扫：成对的括号组是同级表达式，跳过；第一个「未配对的开括号」才是包围者。
+    跨行也成立（扫的是整份文本）——本仓图案的调用写全在一行，但不是判据依赖这一点。
+    """
+    depth = 0
+    for i in range(pos - 1, -1, -1):
+        if text[i] == ")":
+            depth += 1
+        elif text[i] == "(":
+            if depth == 0:
+                m = re.search(r"([A-Za-z_]\w*)\s*$", text[max(0, i - 80):i])
+                return m.group(1) if m else None
+            depth -= 1
+    return None
+
+
+def _color_literal_warnings(code: str) -> tuple[list[Warning], int, int]:
+    """§21 ②：底色禁止绝对颜色常量（float3 数值三元组三分量全 ∈ [0.03, 0.98]）。
+
+    结构排除：三元组是 `config.PROCEDURAL_COLOR_WEIGHT_CALLS`（目前只有 dot）的实参
+    = 亮度权重/方向，不是颜色。排除按**外层调用名**，不按行、不按逐条名单。
+    返回 (警告, 扫到的三元组数, 落在区间内的三元组数)。
+    """
+    warnings: list[Warning] = []
+    triples = in_range = 0
+    for m in _FLOAT3_TRIPLE_RX.finditer(code):
+        triples += 1
+        vals = [float(g) for g in m.groups()]
+        if not all(PROCEDURAL_COLOR_MIN <= v <= PROCEDURAL_COLOR_MAX for v in vals):
+            continue
+        in_range += 1
+        if _enclosing_call(code, m.start()) in PROCEDURAL_COLOR_WEIGHT_CALLS:
+            continue
+        warnings.append(Warning(PROCEDURAL_PATTERNS_FILE,
+            code[:m.start()].count("\n") + 1,
+            f"绝对颜色常量 {' '.join(m.group(0).split())}（三分量全在 "
+            f"[{PROCEDURAL_COLOR_MIN}, {PROCEDURAL_COLOR_MAX}]）"
+            "——底色必须从材质底色相对派生（乘一个至少一分量 ≥1 的乘子，或先按 "
+            "baseColor 亮度派生再加权）；写死绝对色会在别的底色上露出不属于它的色相"
+            "（skill rgl-procedural-texture §1）"))
+    return warnings, triples, in_range
+
+
+# 合成夹具（判据的判据）：每条同时断言「该报的报」与「不该报的不报」。
+# 形态 = (名字, 源码, ①期望的 {图案: 缺因子}, ②期望绝对色条数)。
+_PROCEDURAL_FIXTURES: tuple[tuple[str, str, dict[str, tuple[str, ...]], int], ...] = (
+    ("三因子透传 + 相对乘子 ⟹ 两条都干净",
+     "struct Good : IPattern {\n"
+     "    SurfaceSample eval(float2 uv, float3 baseColor, float roughness, float metallic) {\n"
+     "        float3 albedo = baseColor * float3(1.03, 1.00, 0.95);\n"
+     "        return makeSurface(albedo, roughness * 0.9, metallic, float3(0.0, 0.0, 1.0));\n"
+     "    }\n"
+     "};\n", {"Good": ()}, 0),
+    ("拒绝材质因子（Thatch 旧形态：形参在、函数体不用）",
+     "struct Bad : IPattern {\n"
+     "    SurfaceSample eval(float2 uv, float3 baseColor, float roughness, float metallic) {\n"
+     "        return makeSurface(baseColor, 0.85 + 0.15 * uv.x, 0.0, float3(0.0, 0.0, 1.0));\n"
+     "    }\n"
+     "};\n", {"Bad": ("roughness", "metallic")}, 0),
+    ("亮度权重 dot 不是颜色 ⟹ 结构排除",
+     "float luma = dot(baseColor, float3(0.299, 0.587, 0.114));\n", {}, 0),
+    ("同一行：dot 权重放过、旁边的绝对色照报",
+     "float3 c = dot(baseColor, float3(0.2, 0.7, 0.1)) + float3(0.1, 0.2, 0.3);\n", {}, 1),
+    ("真绝对色（Brick 砂浆旧形态）",
+     "float3 mortar = baseColor * 0.55 + float3(0.05, 0.048, 0.044);\n", {}, 1),
+    ("几何常数与区间外乘子不算绝对色",
+     "float3 n = float3(0.0, 0.0, 1.0);\n"
+     "float3 rust = substrate * float3(1.05, 0.60, 0.38);\n", {}, 0),
+    ("注释里的绝对色不算（先剥注释）",
+     "// float3 old = float3(0.16, 0.15, 0.14);\n", {}, 0),
+)
+
+
+def _procedural_selftest() -> str | None:
+    """跑合成夹具 → 不符时返回一句人话（None = 全对）。"""
+    for i, (name, text, want_missing, want_colors) in enumerate(_PROCEDURAL_FIXTURES, 1):
+        code = strip_comments(text)
+        _factor_ws, missing_by = _pattern_factor_warnings(code)
+        color_ws, _triples, _in_range = _color_literal_warnings(code)
+        if missing_by != want_missing:
+            return f"夹具 {i}（{name}）期望缺因子 {want_missing}，实得 {missing_by}"
+        if len(color_ws) != want_colors:
+            return (f"夹具 {i}（{name}）期望绝对色 {want_colors} 条，"
+                    f"实得 {len(color_ws)} 条")
+    return None
+
+
+def procedural_pattern_checks() -> list[Warning]:
+    """§21：程序化图案的两条文本判据（三因子必须透传 + 底色禁绝对颜色常量）。
+
+    扫描面 = `config.PROCEDURAL_PATTERNS_FILE` 单个 .slang，先剥注释（行号不漂）。
+    这是**会静默失效**的规则（正则漂了 = 零命中 = 看起来全绿），所以：
+    规则本体先跑合成夹具；夹具失败 / 文件读不到 / 图案解析出 0 个 / float3 三元组
+    扫出 0 条 ⟹ 一律 error 明写「本次未做任何对账」，绝不把「没数」读成「图案都守约」。
+    """
+    SCAN_PROCEDURAL_PATTERN.clear()  # 先清：早退时不许留上一轮的数被读成本轮读数
+    bad = _procedural_selftest()
+    if bad:
+        return [Warning("tools/checks/rules_text.py", 1,
+            f"程序化图案规则自检失败：{bad}——规则本体已不可信，本次**未做任何对账**"
+            "（先修 _pattern_factor_warnings / _color_literal_warnings，"
+            "别把「零警告」读成「图案都守约」）", "error")]
+    src = read_text(Path(ROOT) / PROCEDURAL_PATTERNS_FILE)
+    if src is None:
+        return [Warning(PROCEDURAL_PATTERNS_FILE, 0,
+            f"程序化图案检查**未执行**：{PROCEDURAL_PATTERNS_FILE} 读不到（改名/搬走了？"
+            "同步改 tools/checks/config.py）——「零警告」不是「图案都守约」", "error")]
+    code = strip_comments(src)
+    factor_ws, missing_by = _pattern_factor_warnings(code)
+    color_ws, triples, in_range = _color_literal_warnings(code)
+    SCAN_PROCEDURAL_PATTERN.update({
+        "图案": len(missing_by),
+        "三因子缺": sum(1 for v in missing_by.values() if v),
+        "float3 三元组": triples,
+        "区间内": in_range,
+        "绝对色": len(color_ws),
+    })
+    warnings = factor_ws + color_ws
+    if not missing_by:
+        warnings.append(Warning(PROCEDURAL_PATTERNS_FILE, 1,
+            "三因子检查**未做任何对账**：一个 `struct X : IPattern` 都没解析到"
+            "（写法变了？），别把「零警告」读成「每个图案都用满了三因子」", "error"))
+    if triples == 0:
+        warnings.append(Warning(PROCEDURAL_PATTERNS_FILE, 1,
+            "绝对颜色检查**未做任何对账**：一个 float3 数值三元组都没扫到"
+            "（_FLOAT3_TRIPLE_RX 坏了？）", "error"))
     return warnings
 
 

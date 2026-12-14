@@ -21,13 +21,21 @@
 
 namespace RGL::meshpack {
 
+/// 切线来源（--stats 汇总口径；记在 SourcePrim 上，不落盘）：
+///   Baked        glb 自带 TANGENT，原样进池（字节不变）
+///   GeneratedUv  缺 TANGENT，本次按 UV 累加生成（Lengyel；见 tangents.h）
+///   Frisvad      缺 TANGENT 且整顶点 UV 退化，回落 Frisvad 解析正交基
+///   Error        材质有 normalTexture 却缺 TANGENT（该档抛错中止，--stats 到不了，故正常恒 0）
+enum class TangentSource : uint8_t { Baked, GeneratedUv, Frisvad, Error };
+
 struct SourcePrim {
     uint32_t vertexCount = 0;
     uint32_t material = 0xFFFFFFFF;
-    // loader 语义镜像（gltf_loader_impl.cppm fillTangents：w 只在 hasTangent && hasUv
-    // 时逐三角推）——只服务 --stats 的手性读数分母，不参与打包
+    // loader 语义镜像（gltf_loader_impl.cppm fillTangents：w 在有 UV 时逐三角推）——
+    // 只服务 --stats 的手性读数分母，不参与打包
     bool hasUv = false;
     bool hasTangent = false;
+    TangentSource tangentSource = TangentSource::Baked;  ///< 见上；--stats 的「切线来源」行
     std::vector<uint8_t> vertices;   ///< vertexCount × kVertexStride（ModelVertex）
     std::vector<uint32_t> indices;   ///< 数量恒为 3 的倍数；primitive-local 下标
 };

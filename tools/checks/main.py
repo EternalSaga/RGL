@@ -89,6 +89,7 @@ from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         raw_vulkan_readout, raw_vulkan_resource_checks,
                         raw_vulkan_scan, raw_vulkan_scope_checks,
                         write_raw_vulkan_baseline,
+                        procedural_pattern_checks, procedural_pattern_readout,
                         production_decorator_checks, production_decorator_readout,
                         rg_enum_vocab_checks, rg_enum_vocab_readout,
                         retired_config_key_checks, retired_config_key_readout,
@@ -350,6 +351,8 @@ def main() -> None:
         # 护栏的护栏：豁免名单与名单宽度靠合成输入钉住（理由同 RT 豁免锚）
         warnings.extend(raw_vulkan_scope_checks())
         warnings.extend(slang_load_bitcast_checks())
+        # 程序化图案的两条契约（§21）：eval 必须用满三因子、底色禁绝对颜色三元组。
+        warnings.extend(procedural_pattern_checks())
         warnings.extend(meshlet_spec_checks())
         warnings.extend(modern_cpp_checks())
         # 确定性 T0：墙钟读取面 = 允许名单（名单外新增一处就红），锚点吃规则本体防静默失效
@@ -594,6 +597,11 @@ def main() -> None:
         selftest_readout = imgqa_selftest_readout()
         print("[style-check] imgqa selftest 对账: "
               + (selftest_readout if selftest_readout else "**本次未执行**（规则没跑到）"))
+        # 程序化图案契约的读数（§21）：解析到的图案数与三元组数一起印——「零警告」既可能是
+        # 都守约，也可能是正则没扫到东西；这两个数让两种状态一眼可分。
+        pp_readout = procedural_pattern_readout()
+        print("[style-check] 程序化图案契约: "
+              + (pp_readout if pp_readout else "**本次未执行**（规则没跑到）"))
         # 对话黑话棘轮的读数（§16）：覆盖面 + 棘轮词数 + 基线存量。「0 警告」既可能是"没人再
         # 新增黑话"也可能是"表解析出 0 条所以没词可数"——两个数一起印，一眼可分（同 §10–§13）。
         print("[style-check] 每帧热重载覆盖: "

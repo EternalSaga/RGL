@@ -1,14 +1,23 @@
 // glb 读取实现。tinygltf 面 = 引擎 rgl/gltf_loader_impl.cppm 的同一条路（bufferView +
 // byteStride 定位元素流），但**不 import 引擎**——§7.8 拍板 3：引擎不链 meshoptimizer、
 // 工具不链引擎，两侧只共享格式契约（format.h）不共享代码，谁也不把对方的依赖面拖进来。
+// 缺 TANGENT 的输入在这里按材质合法性分流（normalTexture = 报错；否则 UV 累加生成 +
+// warning，风格键读同目录 sidecar）：判据与生成算法在 tangents.cpp，本文件只负责把
+// tinygltf 的材质面和 sidecar 拼成 MaterialLegality。
 #include "glb_source.h"
 
 #include <cstring>
+#include <fstream>
+#include <iterator>
+#include <map>
 #include <stdexcept>
+#include <string_view>
 
 #define TINYGLTF_NO_STB_IMAGE
 #define TINYGLTF_NO_STB_IMAGE_WRITE
 #include <tiny_gltf.h>
+
+#include "tangents.h"
 
 namespace RGL::meshpack {
 
@@ -173,13 +182,108 @@ void readPrimIndices(const tinygltf::Model& model, size_t meshIndex, const tinyg
             throw std::runtime_error(where + "索引越出顶点范围");
 }
 
+// ─── sidecar 风格表（资产合法性提示的来源，不是打包前提）─────────────────────────
+// materials 段实际形态（goldensun export/*.rgl.lua，逐行看过）：
+//   materials = {
+//       { name = "mat_wood", style = "proc_wood" },
+//       { name = "mat_stone", style = "proc_stone" },
+//   },
+// 最小解析 = 只认块内每个 { ... } 条目里的 name="..." 与 style="..." 配对。任何一步
+// 找不到就返回空表（= 无风格信息，走普通 warning）——sidecar 格式变化绝不该中断打包。
+using StyleMap = std::map<std::string, std::string>;
+
+std::string quotedAfter(std::string_view text, std::string_view key)
+{
+    size_t p = text.find(key);
+    if (p == std::string_view::npos) return {};
+    p = text.find('"', p + key.size());
+    if (p == std::string_view::npos) return {};
+    const size_t end = text.find('"', p + 1);
+    if (end == std::string_view::npos) return {};
+    return std::string(text.substr(p + 1, end - p - 1));
+}
+
+/// 配对定界符区间：从 open 处的 `{` 找配对的 `}`，返回 {open, close}；不闭合 = 双 npos。
+std::pair<size_t, size_t> matchBraces(std::string_view text, size_t open)
+{
+    int depth = 0;
+    for (size_t i = open; i < text.size(); ++i) {
+        if (text[i] == '{') ++depth;
+        else if (text[i] == '}' && --depth == 0) return {open, i};
+    }
+    return {std::string_view::npos, std::string_view::npos};
+}
+
+/// sidecar 路径 = glb 去掉 .glb 扩展名 + `.rgl.lua`（同目录同基名）；读不到 = 空串。
+std::string readSidecar(const std::string& glbPath)
+{
+    std::string sidecar = glbPath;
+    if (sidecar.ends_with(".glb")) sidecar.resize(sidecar.size() - 4);
+    sidecar += ".rgl.lua";
+    std::ifstream in(sidecar);
+    if (!in) return {};
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+/// materials 块内的逐条目 { name, style } 配对：解析不全的条目直接跳过（不脆断）。
+StyleMap parseMaterialEntries(std::string_view text, size_t blockBegin, size_t blockEnd)
+{
+    StyleMap styles;
+    size_t i = blockBegin + 1;
+    while (i < blockEnd) {
+        const size_t entryOpen = text.find('{', i);
+        if (entryOpen == std::string_view::npos || entryOpen >= blockEnd) break;
+        const auto [open, close] = matchBraces(text, entryOpen);
+        if (close == std::string_view::npos || close > blockEnd) break;
+        const std::string_view entry = text.substr(open, close - open + 1);
+        const std::string name = quotedAfter(entry, "name");
+        const std::string style = quotedAfter(entry, "style");
+        if (!name.empty() && !style.empty()) styles[name] = style;
+        i = close + 1;
+    }
+    return styles;
+}
+
+StyleMap parseSidecarStyles(const std::string& glbPath)
+{
+    const std::string text = readSidecar(glbPath);
+    const size_t key = text.find("materials");
+    const size_t open = key == std::string::npos ? std::string::npos : text.find('{', key);
+    if (open == std::string::npos) return {};
+    const auto [blockOpen, blockClose] = matchBraces(text, open);
+    if (blockClose == std::string::npos) return {};
+    return parseMaterialEntries(text, blockOpen, blockClose);
+}
+
+// 缺 TANGENT 的三档判据（判据全文 = tangents.h 头注）：材质信息 = tinygltf 材质
+// （normalTexture 在场与否）+ sidecar 风格键（程序化风格只影响 warning 措辞）。
+void resolveTangents(const tinygltf::Model& model, const tinygltf::Primitive& prim,
+                     const std::string& assetPath, size_t primIndex, const StyleMap& styles,
+                     SourcePrim& out)
+{
+    if (out.hasTangent) {
+        out.tangentSource = TangentSource::Baked;
+        return;
+    }
+    MaterialLegality material;
+    if (prim.material >= 0 && size_t(prim.material) < model.materials.size()) {
+        const tinygltf::Material& mat = model.materials[size_t(prim.material)];
+        material.name = mat.name;
+        material.hasNormalTexture = mat.normalTexture.index >= 0;
+        if (const auto it = styles.find(mat.name); it != styles.end()) material.style = it->second;
+    }
+    out.tangentSource = resolveMissingTangents(out, assetPath, primIndex, material);
+}
+
 // 缝 = 失败面：顶点段（属性 accessor 形态）与索引段（组件宽度/范围）各有各的红，
 // 出错信息里一眼定位是哪段炸的（认知复杂度护栏同时逼的刀，>15 不许整住一个函数）。
-void expandPrim(const tinygltf::Model& model, size_t meshIndex, const tinygltf::Primitive& prim, SourcePrim& out)
+void expandPrim(const tinygltf::Model& model, size_t meshIndex, const tinygltf::Primitive& prim,
+                const std::string& assetPath, size_t primIndex, const StyleMap& styles, SourcePrim& out)
 {
     out.material = prim.material >= 0 ? uint32_t(prim.material) : 0xFFFFFFFF;
     readPrimVertices(model, prim, out);
     readPrimIndices(model, meshIndex, prim, out);
+    resolveTangents(model, prim, assetPath, primIndex, styles, out);
 }
 
 }  // namespace
@@ -192,6 +296,7 @@ std::vector<SourcePrim> loadGlbSource(const std::string& path)
     std::string err, warn;
     if (!loader.LoadBinaryFromFile(&model, &err, &warn, path))
         throw std::runtime_error("glb 加载失败: " + path + ": " + err);
+    const StyleMap styles = parseSidecarStyles(path);
 
     // 枚举序 = meshes[].primitives[] 展平（= dump.py / §7 对拍口径，不是节点序）
     std::vector<SourcePrim> prims;
@@ -199,7 +304,7 @@ std::vector<SourcePrim> loadGlbSource(const std::string& path)
         const tinygltf::Mesh& mesh = model.meshes[m];
         for (const tinygltf::Primitive& prim : mesh.primitives) {
             prims.emplace_back();
-            expandPrim(model, m, prim, prims.back());
+            expandPrim(model, m, prim, path, prims.size() - 1, styles, prims.back());
         }
     }
     return prims;

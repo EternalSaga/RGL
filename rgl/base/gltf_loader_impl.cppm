@@ -248,7 +248,8 @@ static std::string readVertexAttributes(const tinygltf::Model& gltf, int meshInd
 	};
 	if (!readAccessorFloats(gltf, accessorOf("POSITION"), 3, pos))
 		return fmt::format("missing or malformed POSITION attribute (mesh {})", meshIndex);
-	// NORMAL 缺失 = 补法线（A 批）；TEXCOORD_0 缺失 = D9 白纹理；TANGENT 缺失 = Frisvad 兜底。
+	// NORMAL 缺失 = 补法线（A 批）；TEXCOORD_0 缺失 = D9 白纹理；TANGENT 缺失 = 按 UV
+	// 累加生成（无 UV 才回落 Frisvad，见 resolveVertexTangents）。
 	// 三者共用同一条 "缺键不算错 / 键在数据畸形即整体失败" 判据（readOptionalAttribute）。
 	if (const auto e = readOptionalAttribute(gltf, accessorOf("NORMAL"), 3, "NORMAL",
 		meshIndex, nrm, hasNormal)) return *e;
@@ -305,50 +306,82 @@ static float uvTriangleHandedness(const std::vector<uint32_t>& indices,
 	return (s1x * s2y - s2x * s1y) < 0.0f ? -1.0f : 1.0f;
 }
 
-/**
- * 顶点切线解析（expandPrimitive 切线填充抽出）：xyz 用烘焙 TANGENT（坏 texel 长度
- * < 1e-6 → Frisvad(N) 兜底），缺失整体走 Frisvad(N) 兜底。
- * @param out 输出 primitive（vertices[vi].normal 已就位）
- * @param vi 去索引顶点下标（取 normal 用）
- * @param src 源顶点下标（= indices[vi]，取 tan 属性流用）
- * @param tan TANGENT 属性流（交错 3 分量；hasTangent=false 时忽略）
- * @param hasTangent 是否有烘焙 TANGENT
- * @return 单位切线
- */
-static glm::vec3 resolveVertexTangent(const GltfPrimitive& out, size_t vi, size_t src,
-	const std::vector<float>& tan, bool hasTangent) {
-	if (hasTangent) {
-		glm::vec3 t3 = glm::vec3(tan[src * 3], tan[src * 3 + 1], tan[src * 3 + 2]);
-		if (glm::length(t3) < 1e-6f)  // 坏 texel 防御（pack 理论不产出）
-			return frisvadTangent(glm::normalize(out.vertices[vi].normal));
-		return t3;
-	}
-	return frisvadTangent(glm::normalize(out.vertices[vi].normal));
+/** 交错 float 属性 → vec3（切线只取 xyz；空输入 = 空输出）。 */
+static std::vector<glm::vec3> toVec3(const std::vector<float>& f) {
+	std::vector<glm::vec3> out(f.size() / 3);
+	for (size_t i = 0; i < out.size(); ++i)
+		out[i] = glm::vec3(f[i * 3], f[i * 3 + 1], f[i * 3 + 2]);
+	return out;
+}
+
+/** 交错 float 属性 → vec2（UV）。 */
+static std::vector<glm::vec2> toVec2(const std::vector<float>& f) {
+	std::vector<glm::vec2> out(f.size() / 2);
+	for (size_t i = 0; i < out.size(); ++i)
+		out[i] = glm::vec2(f[i * 2], f[i * 2 + 1]);
+	return out;
 }
 
 /**
- * 逐三角形切线填充（Phase 8 方案 A，expandPrimitive 抽出）：手性 w 按 uv Jacobian
- * det 符号逐三角形推、整三角形同值；xyz 见 resolveVertexTangent。
+ * 逐三角形切线落位（expandPrimitive 抽出）：xyz = resolveVertexTangents 的逐源顶点结果，
+ * 手性 w 按 uv Jacobian det 符号逐三角形推、整三角形同值（有 UV 才有意义；无 UV 恒 +1）。
  * @param out 输出 primitive（vertices 已按去索引展开，indices 与之对应）
  * @param indices primitive 索引
  * @param uv 顶点 UV
- * @param tan TANGENT 属性流
- * @param hasTangent 是否有烘焙 TANGENT
+ * @param tangents 逐源顶点切线（resolveVertexTangents 产物）
+ * @param hasUv 是否有 TEXCOORD_0
  */
 static void fillTangents(GltfPrimitive& out, const std::vector<uint32_t>& indices,
-	const std::vector<float>& uv, const std::vector<float>& tan, bool hasTangent) {
+	const std::vector<float>& uv, const std::vector<glm::vec3>& tangents, bool hasUv) {
 	const size_t triCount = indices.size() / 3;
 	for (size_t t = 0; t < triCount; ++t) {
-		const float w = (hasTangent && out.hasUv)
-			? uvTriangleHandedness(indices, uv, t)
-			: 1.0f;
+		const float w = hasUv ? uvTriangleHandedness(indices, uv, t) : 1.0f;
 		for (int k = 0; k < 3; ++k) {
 			const size_t vi = t * 3 + k;
-			const size_t src = indices[vi];
-			out.vertices[vi].tangent = glm::vec4(
-				resolveVertexTangent(out, vi, src, tan, hasTangent), w);
+			out.vertices[vi].tangent = glm::vec4(tangents[indices[vi]], w);
 		}
 	}
+}
+
+/**
+ * NORMAL 缺失时的源顶点法线补全（expandPrimitive 抽出）：面积加权累加 + 点名 warn。
+ * 补全**先于展开**、按源顶点下标累加（展开后累加只会得到面法线）。
+ */
+static void ensureSourceNormals(const std::string& path, int meshIndex, int primIndex,
+	const std::vector<glm::vec3>& srcPos, const std::vector<uint32_t>& indices,
+	std::vector<float>& nrm, bool hasNormal) {
+	if (hasNormal) return;
+	const auto synth = synthesizeVertexNormals(srcPos, indices);
+	const uint32_t vertexCount = static_cast<uint32_t>(srcPos.size());
+	nrm.resize(static_cast<size_t>(vertexCount) * 3);
+	for (uint32_t i = 0; i < vertexCount; ++i)
+		for (int k = 0; k < 3; ++k) nrm[i * 3 + k] = synth.normals[i][k];
+	if (auto* logger = RLLogger::getInstance())
+		logger->warn("glTF ({}) mesh {} primitive {}: NORMAL missing — synthesized "
+			"area-weighted vertex normals from {} source vertices ({} degenerate)",
+			path, meshIndex, primIndex, vertexCount, synth.degenerateCount);
+}
+
+/**
+ * 切线解析 + 缺失告警（expandPrimitive 抽出）：烘焙逐位原样；缺失按 UV 累加
+ * （退化才 Frisvad）。缺 TANGENT 是数据质量事实，必须出声——程序化图案/法线贴图都靠
+ * 切线基，静默兜底会把图案梯度静默丢掉。
+ * @return 逐源顶点切线（resolveVertexTangents 产物）
+ */
+static std::vector<glm::vec3> resolveSourceTangents(const std::string& path, int meshIndex,
+	int primIndex, const std::vector<glm::vec3>& srcPos, const std::vector<float>& nrm,
+	const std::vector<float>& uv, const std::vector<float>& tan,
+	const std::vector<uint32_t>& indices, bool hasTangent, bool hasUv) {
+	std::vector<glm::vec3> tangents = resolveVertexTangents(
+		srcPos, toVec3(nrm), toVec2(uv), indices, toVec3(tan), hasTangent);
+	if (!hasTangent) {
+		if (auto* logger = RLLogger::getInstance())
+			logger->warn("glTF ({}) mesh {} primitive {}: TANGENT missing — {}", path, meshIndex,
+				primIndex, hasUv
+					? "generated UV-accumulated tangents (degenerate vertices fall back to Frisvad)"
+					: "no TEXCOORD_0, tangents fall back to Frisvad analytic basis");
+	}
+	return tangents;
 }
 
 /**
@@ -356,6 +389,8 @@ static void fillTangents(GltfPrimitive& out, const std::vector<uint32_t>& indice
  * 三角形 i 的 3 个连续顶点 = i*3..i*3+2；无 indices = 顺序展开；切线填充见 fillTangents。
  * 骨骼动画 A 批：蒙皮平行数组由 gltf_animation::parsePrimitiveSkin 与 vertices 同序产出；
  * 法线补全**先于展开**、按源顶点下标累加（展开后累加只会得到面法线）。
+ * 材质合法性：有 normalTexture 却缺 TANGENT → 整体失败并点名（不自动补掩盖）；
+ * 缺 TANGENT 的其余情况按 UV 累加生成并 warn（判据 → resolveVertexTangents）。
  * @return 错误描述（空 = 成功；调用方整体失败）
  */
 static std::string expandPrimitive(const tinygltf::Model& gltf, const std::string& path,
@@ -366,22 +401,21 @@ static std::string expandPrimitive(const tinygltf::Model& gltf, const std::strin
 	if (const std::string attrErr = readVertexAttributes(gltf, meshIndex, prim, pos, nrm, uv,
 		tan, out.hasUv, hasTangent, hasNormal); !attrErr.empty())
 		return attrErr;
+	if (!hasTangent && prim.material >= 0 && prim.material < static_cast<int>(gltf.materials.size())
+		&& gltf.materials[static_cast<size_t>(prim.material)].normalTexture.index >= 0) {
+		return fmt::format("material '{}' provides a normal texture but primitive has no TANGENT "
+			"(mesh {}): 切线基是法线贴图的前提，请导出切线或去掉法线贴图",
+			gltf.materials[static_cast<size_t>(prim.material)].name, meshIndex);
+	}
 	const uint32_t vertexCount = static_cast<uint32_t>(pos.size() / 3);
 	std::vector<uint32_t> indices;
 	if (const std::string idxErr = resolvePrimitiveIndices(gltf, meshIndex, prim, vertexCount, indices); !idxErr.empty())
 		return idxErr;
-	if (auto* logger = RLLogger::getInstance(); !hasNormal) {
-		std::vector<glm::vec3> srcPos(vertexCount);
-		for (uint32_t i = 0; i < vertexCount; ++i)
-			srcPos[i] = glm::vec3(pos[i * 3 + 0], pos[i * 3 + 1], pos[i * 3 + 2]);
-		const auto synth = synthesizeVertexNormals(srcPos, indices);
-		nrm.resize(static_cast<size_t>(vertexCount) * 3);
-		for (uint32_t i = 0; i < vertexCount; ++i)
-			for (int k = 0; k < 3; ++k) nrm[i * 3 + k] = synth.normals[i][k];
-		logger->warn("glTF ({}) mesh {} primitive {}: NORMAL missing — synthesized "
-			"area-weighted vertex normals from {} source vertices ({} degenerate)",
-			path, meshIndex, primIndex, vertexCount, synth.degenerateCount);
-	}
+	const std::vector<glm::vec3> srcPos = toVec3(pos);
+	ensureSourceNormals(path, meshIndex, primIndex, srcPos, indices, nrm, hasNormal);
+	// 切线：烘焙属性逐位原样；缺失按 UV 累加（退化才 Frisvad）。
+	const std::vector<glm::vec3> tangents = resolveSourceTangents(path, meshIndex, primIndex,
+		srcPos, nrm, uv, tan, indices, hasTangent, out.hasUv);
 	auto skin = parsePrimitiveSkin(gltf, meshIndex, prim, nodeIndex, skeletons, vertexCount, indices);
 	if (!skin) return skin.error();
 	out.skinIndex = skin->skinIndex;
@@ -395,7 +429,7 @@ static std::string expandPrimitive(const tinygltf::Model& gltf, const std::strin
 		v.uv = glm::vec2(uv[idx * 2 + 0], uv[idx * 2 + 1]);
 		out.vertices.push_back(v);
 	}
-	fillTangents(out, indices, uv, tan, hasTangent);
+	fillTangents(out, indices, uv, tangents, out.hasUv);
 	out.triangleCount = static_cast<uint32_t>(indices.size() / 3);
 	return {};
 }

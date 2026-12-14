@@ -64,8 +64,13 @@ void main<PatternType : IPattern>(
     // geometric specular AA 与 deferred_geometry 同口径：喂几何法线，不是 shading 法线。
     float roughness = clamp(s.roughness, 0.04, 1.0);
     roughness = normalFiltering(roughness, geoN);
+    // 出口兜底：glTF 电介质 albedo 的值域是 [0,1]（baseColorFactor 契约），图案的乘子链
+    // 允许局部峰值 >1 来给结构对比，但写进 G-buffer 前必须回到合法值域——超过 1 的部分
+    // 不是能量，只是数值溢出（能量守恒由光照侧 F0=0.04 + 漫反射 albedo/π 保证）。
+    // 与上面的 roughness clamp 同位：都是出口契约的兜底，不替代图案内部的区间设计。
+    float3 albedo = clamp(s.albedo, 0.0, 1.0);
 
-    outAlbedo = float4(s.albedo, 1.0);
+    outAlbedo = float4(albedo, 1.0);
     outNormal = octEncode(worldN);
     outWorldPos = float4(P, 0.0);
     outMetalRough = float4(clamp(s.metallic, 0.0, 1.0), roughness, 0.0, 1.0);

@@ -11,6 +11,7 @@
 //
 // TU 切缝（tools/ 侧样式规则：单文件 < 500 代码行；缝按改动面切，imgqa 先例）：
 //   · glb_source.*  = 输入侧（tinygltf 读 glb，no-op image loader；口径 = §7 dump.py）
+//   · tangents.*    = 输入修复（缺 TANGENT 的合法性三档 + UV 累加切线；手性口径见其头注）
 //   · packer.*      = 转换（clodBuild 逐 prim + clodBuildHierarchy 全局一次；钉死配置）
 //   · components.*  = 判据（位置焊接 + 连通分量 + 逐级覆盖 → must_L0）与 L0 段 group 重排
 //   · verify.*      = 自检与变异红线（判据本体）

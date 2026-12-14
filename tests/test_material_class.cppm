@@ -20,6 +20,19 @@ TEST_CASE("classFromStyle：四档各自命中 + 缺省 Pbr") {
 	CHECK(classFromStyle(false, std::string_view{"unknown"}, "") == MaterialClass::Pbr);
 }
 
+TEST_CASE("classFromStyle：程序化材质风格键（proc_*）的类别映射") {
+	// 植物三件套 = 植被类（光照侧 forcesDielectric）；反向邻项：同前缀的非植物 proc_* 仍是 Pbr。
+	CHECK(classFromStyle(false, std::string_view{"proc_leaf"}, "") == MaterialClass::Vegetation);
+	CHECK(classFromStyle(false, std::string_view{"proc_grass"}, "") == MaterialClass::Vegetation);
+	CHECK(classFromStyle(false, std::string_view{"proc_waterweed"}, "") == MaterialClass::Vegetation);
+	CHECK(classFromStyle(false, std::string_view{"proc_wood"}, "") == MaterialClass::Pbr);
+	CHECK(classFromStyle(false, std::string_view{"proc_stone"}, "") == MaterialClass::Pbr);
+	CHECK(classFromStyle(false, std::string_view{"proc_rock"}, "") == MaterialClass::Pbr);
+	CHECK(classFromStyle(false, std::string_view{"proc_thatch"}, "") == MaterialClass::Pbr);
+	// 屋瓦是普通不透明 Pbr 面（默认落 Pbr，不需要在 classFromStyle 里加分支，但要有断言钉住）。
+	CHECK(classFromStyle(false, std::string_view{"proc_tile"}, "") == MaterialClass::Pbr);
+}
+
 TEST_CASE("classFromStyle：unlit 元数据最高优先（压过 sidecar 风格登记）") {
 	// KHR_materials_unlit 是资产自身元数据，查序里压过按名字登记（同 resolvePipelineSpecName）。
 	CHECK(classFromStyle(true, std::string_view{"vegetation"}, "Foliage_x") == MaterialClass::Unlit);

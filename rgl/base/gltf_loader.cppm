@@ -9,6 +9,9 @@ import model_types_generated;
 // decodeSkinVertex / synthesizeVertexNormals）。re-export ⟹ `import gltf_loader;` 的
 // 既有消费者不改一行就看得见新类型；拆模块理由见 gltf_skin.cppm 头注。
 export import gltf_skin;
+// 切线数学的纯值层（Frisvad 退化回落 + UV 累加生成，gltf_tangent.cppm）：re-export ⟹
+// 既有 `import gltf_loader;` 的消费者（procedural_model / 测试）不改一行就看得见。
+export import gltf_tangent;
 
 namespace RGL {
 
@@ -111,40 +114,8 @@ export struct GltfModel {
 /**
  * 加载 glTF / glTF-Binary：每个 mesh 的每个 primitive 展开为一个 GltfPrimitive
  *（POSITION 必需；NORMAL 缺失 → 按源顶点面积加权补全并日志点名；TEXCOORD_0 可选
- * （D9，缺失 → 白纹理）+ 去索引展开 + baseColorFactor/baseColorTexture/alphaMode +
- * 纹理源数据 bufferData/images + A 批的骨架/动画/平行 joints+weights）。
- * 节点世界矩阵经层级 TRS + 父链合成（nodeWorld；环防御 = 残留退化 local + warn）。
- * 实现体在 gltf_loader_impl.cppm（tinygltf 解析 + accessor 读取 helper）。
- * @param path 文件路径（.gltf / .glb）
- * @return 解析好的 GltfModel；任一 primitive 缺必需属性/数据畸形 → 整体失败
- *         （返回 GltfLoadFailed，不带部分结果）
- */
-/**
- * Frisvad 2012 解析正交基切线（无 TANGENT 属性资产的兜底；与 bistro_pack.py 的
- * degenerate 分支同式）：返回单位 tangent ⟂ 单位 n。
- * 式 = `a = 1/(1 + n.z)`，t = (1 − n.x²·a, −n.x·n.y·a, −n.x)——**构造即单位长**
- * （10⁵ 随机球面样本数值验证 worst |dot(n,t)| = 2e-14、worst |len−1| = 7e-13，
- * 轴向精确）。奇点在 n.z = −1，由 guard 显式回落 (0,−1,0)。
- * ⚠️ 两个已证伪的"记忆公式"（都别再抄回去，单测会红）：
- * ① `1/(1 − n.z)`（2026-10-01 前的仓库原式）——奇点搬到 +1 而 guard 守的是 −1 →
- *   法线恰 (0,0,1) 的顶点得 **NaN 切线** → shader TBN 0×NaN 污染 → 受光面整面纯黑
- *   （黑面 bug，git:调试历史 2026-10-01）；
- * ② `-1/(n.z + 1)`——NaN 安全但**正交性错**（n=(1,0,0) 处 dot=0.89，靠 shader 端
- *   Gram-Schmidt 兜住才不会出事，不满足本函数自身的 ⟂ 契约）。
- * 导出供单测钉住（tests/test_frisvad_tangent.cppm，变异红线：改回任一旧式必红）。
- */
-export inline glm::vec3 frisvadTangent(const glm::vec3& n) {
-	if (n.z < -0.9999999f)
-		return glm::vec3(0.0f, -1.0f, 0.0f);
-	const float a = 1.0f / (1.0f + n.z);
-	const float b = -n.x * n.y * a;
-	return glm::normalize(glm::vec3(1.0f - n.x * n.x * a, b, -n.x));
-}
-
-/**
- * 加载 glTF / glTF-Binary：每个 mesh 的每个 primitive 展开为一个 GltfPrimitive
- *（POSITION 必需；NORMAL 缺失 → 按源顶点面积加权补全并日志点名；TEXCOORD_0 可选
- * （D9，缺失 → 白纹理）+ 去索引展开 + baseColorFactor/baseColorTexture/alphaMode +
+ * （D9，缺失 → 白纹理）；缺 TANGENT → 按 UV 累加生成（材质有 normalTexture 却缺
+ * TANGENT = 整体失败点名）；去索引展开 + baseColorFactor/baseColorTexture/alphaMode +
  * 纹理源数据 bufferData/images + A 批的骨架/动画/平行 joints+weights）。
  * 节点世界矩阵经层级 TRS + 父链合成（nodeWorld；环防御 = 残留退化 local + warn）。
  * 实现体在 gltf_loader_impl.cppm（tinygltf 解析 + accessor 读取 helper）。

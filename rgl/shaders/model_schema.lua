@@ -39,7 +39,9 @@ return {
         {
             -- Phase 8（方案 A）：tangent vec4 @32 —— 切线 xyz + 手性 w（loader 按 uv
             -- Jacobian 符号逐三角形推）。bistro 由 bistro_pack.py CPU 烘 Lengyel 平滑
-            -- 切线（glTF core TANGENT）；无切线资产 loader 以 Frisvad 基兜底（w=+1）。
+            -- 切线（glTF core TANGENT）；无切线资产 loader 按 UV 累加生成（整顶点 UV
+            -- 退化才回落 Frisvad 基）。打包路同法生成 xyz，w 由 meshlet.mesh.slang
+            -- 逐三角重算（顶点池的 w 只是规范占位 +1）。
             name = "ModelVertex",
             stride = 48,
             attributes = {

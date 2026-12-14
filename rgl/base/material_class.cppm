@@ -19,6 +19,10 @@ namespace RGL {
  * 从 GltfPrimitive 的装载期字段派生材质类别。查序与 `resolvePipelineSpecName` 的风格键部分一致：
  * unlit 元数据（KHR_materials_unlit）→ Unlit；sidecar 精确名登记的风格键（style）→ 对应类；
  * 材质名 pattern 兜底（未登记资产的兼容层，出厂为空）→ 对应类；否则 Pbr。
+ *
+ * 程序化材质风格键（`proc_*`，见 configs/material_wiring.lua）同在这条查序上：植物类
+ * （proc_leaf / proc_grass / proc_waterweed）归 Vegetation，光照侧据此强制电介质；
+ * 石/木/砖/漆/金属/皮革/茅草是普通不透明 Pbr 面（茅草是干草，不按活植被算）。
  * @param unlit  KHR_materials_unlit 存在性（优先级最高，资产自身元数据）
  * @param style  sidecar 登记的风格键（nullopt = 未登记）
  * @param name   glTF material 名（pattern 兜底用）
@@ -31,6 +35,9 @@ export inline MaterialClass classFromStyle(bool unlit,
 		if (s == "vegetation") return MaterialClass::Vegetation;
 		if (s == "light") return MaterialClass::Light;
 		if (s == "unlit") return MaterialClass::Unlit;
+		// 程序化材质风格键：植物三件套归植被（光照侧 forcesDielectric），其余落 Pbr。
+		if (s == "proc_leaf" || s == "proc_grass" || s == "proc_waterweed")
+			return MaterialClass::Vegetation;
 		return MaterialClass::Pbr;
 	};
 	if (style)

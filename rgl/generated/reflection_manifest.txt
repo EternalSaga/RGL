@@ -1,6 +1,6 @@
 # reflection input hashes — regenerate with: just reflect
 6fd2c5c1935bdbe25fb5d4555a143c88fbeeb51a  rgl/shaders/model.slang
-88912be0fecab0065c26d3b90230cd9d19ca7299  rgl/shaders/model_schema.lua
+675a2a2af51007d885beabfbc5725ec9637db878  rgl/shaders/model_schema.lua
 65fe9b3d834a6da847ee4b66b71c5334dcca550b  tools/templates/types_cppm.inja
 1fcc129efc10436b1bde98348a4af5325e0aeeb0  rgl/shaders/material.slang
 4985667adb62643ce794f7b9e9c77698ca5c3595  rgl/shaders/material_schema.lua
@@ -81,9 +81,9 @@ db854a9ecd279d5f942795ad49d9379e91f67226  rgl/shaders/meshlet_cull.slang
 39b5fba32ba80482970a7339b004d30f82e7aa31  rgl/shaders/pbr.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
 bffc231f19842a8dd7e56aa4c5c53e7607ab0a5c  rgl/shaders/point_shadow.frag.slang
-f20613193da71e979252f205514709b02808b3d5  rgl/shaders/procedural_geometry.frag.slang
-013baa5e812f629c720b14efc08c5e9a1367bf84  rgl/shaders/procedural_noise.slang
-ac39a62876161a15df963c2586638b4324b9063e  rgl/shaders/procedural_patterns.slang
+3fc30fba7bc2244776b6359c9870e574af123051  rgl/shaders/procedural_geometry.frag.slang
+389df8eec3e4ad74a20167fbf8650d05ef63cdad  rgl/shaders/procedural_noise.slang
+cbf7549c4ba19a5e547371e33add0b8e02d546ba  rgl/shaders/procedural_patterns.slang
 363d8d7e67889196eab8bc3b50a621dae180c721  rgl/shaders/restir_gi.slang
 02a3347ce81ffd97f46cda914dd16554b986987f  rgl/shaders/restir_gi_offsets.slang
 2fe8a12e40fd06dd060c056f46fea061c5df7d82  rgl/shaders/rt_gt.trace.slang
@@ -174,9 +174,9 @@ db854a9ecd279d5f942795ad49d9379e91f67226  rgl/shaders/meshlet_cull.slang
 39b5fba32ba80482970a7339b004d30f82e7aa31  rgl/shaders/pbr.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
 bffc231f19842a8dd7e56aa4c5c53e7607ab0a5c  rgl/shaders/point_shadow.frag.slang
-f20613193da71e979252f205514709b02808b3d5  rgl/shaders/procedural_geometry.frag.slang
-013baa5e812f629c720b14efc08c5e9a1367bf84  rgl/shaders/procedural_noise.slang
-ac39a62876161a15df963c2586638b4324b9063e  rgl/shaders/procedural_patterns.slang
+3fc30fba7bc2244776b6359c9870e574af123051  rgl/shaders/procedural_geometry.frag.slang
+389df8eec3e4ad74a20167fbf8650d05ef63cdad  rgl/shaders/procedural_noise.slang
+cbf7549c4ba19a5e547371e33add0b8e02d546ba  rgl/shaders/procedural_patterns.slang
 363d8d7e67889196eab8bc3b50a621dae180c721  rgl/shaders/restir_gi.slang
 02a3347ce81ffd97f46cda914dd16554b986987f  rgl/shaders/restir_gi_offsets.slang
 2fe8a12e40fd06dd060c056f46fea061c5df7d82  rgl/shaders/rt_gt.trace.slang
@@ -254,9 +254,9 @@ db854a9ecd279d5f942795ad49d9379e91f67226  rgl/shaders/meshlet_cull.slang
 39b5fba32ba80482970a7339b004d30f82e7aa31  rgl/shaders/pbr.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
 bffc231f19842a8dd7e56aa4c5c53e7607ab0a5c  rgl/shaders/point_shadow.frag.slang
-f20613193da71e979252f205514709b02808b3d5  rgl/shaders/procedural_geometry.frag.slang
-013baa5e812f629c720b14efc08c5e9a1367bf84  rgl/shaders/procedural_noise.slang
-ac39a62876161a15df963c2586638b4324b9063e  rgl/shaders/procedural_patterns.slang
+3fc30fba7bc2244776b6359c9870e574af123051  rgl/shaders/procedural_geometry.frag.slang
+389df8eec3e4ad74a20167fbf8650d05ef63cdad  rgl/shaders/procedural_noise.slang
+cbf7549c4ba19a5e547371e33add0b8e02d546ba  rgl/shaders/procedural_patterns.slang
 363d8d7e67889196eab8bc3b50a621dae180c721  rgl/shaders/restir_gi.slang
 02a3347ce81ffd97f46cda914dd16554b986987f  rgl/shaders/restir_gi_offsets.slang
 8c2817cf650a95e76688de6d84bb1b34b91297bd  rgl/shaders/restir_init.comp.slang
@@ -347,9 +347,9 @@ db854a9ecd279d5f942795ad49d9379e91f67226  rgl/shaders/meshlet_cull.slang
 39b5fba32ba80482970a7339b004d30f82e7aa31  rgl/shaders/pbr.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
 bffc231f19842a8dd7e56aa4c5c53e7607ab0a5c  rgl/shaders/point_shadow.frag.slang
-f20613193da71e979252f205514709b02808b3d5  rgl/shaders/procedural_geometry.frag.slang
-013baa5e812f629c720b14efc08c5e9a1367bf84  rgl/shaders/procedural_noise.slang
-ac39a62876161a15df963c2586638b4324b9063e  rgl/shaders/procedural_patterns.slang
+3fc30fba7bc2244776b6359c9870e574af123051  rgl/shaders/procedural_geometry.frag.slang
+389df8eec3e4ad74a20167fbf8650d05ef63cdad  rgl/shaders/procedural_noise.slang
+cbf7549c4ba19a5e547371e33add0b8e02d546ba  rgl/shaders/procedural_patterns.slang
 363d8d7e67889196eab8bc3b50a621dae180c721  rgl/shaders/restir_gi.slang
 02a3347ce81ffd97f46cda914dd16554b986987f  rgl/shaders/restir_gi_offsets.slang
 8c2817cf650a95e76688de6d84bb1b34b91297bd  rgl/shaders/restir_init.comp.slang
@@ -458,9 +458,9 @@ db854a9ecd279d5f942795ad49d9379e91f67226  rgl/shaders/meshlet_cull.slang
 39b5fba32ba80482970a7339b004d30f82e7aa31  rgl/shaders/pbr.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
 bffc231f19842a8dd7e56aa4c5c53e7607ab0a5c  rgl/shaders/point_shadow.frag.slang
-f20613193da71e979252f205514709b02808b3d5  rgl/shaders/procedural_geometry.frag.slang
-013baa5e812f629c720b14efc08c5e9a1367bf84  rgl/shaders/procedural_noise.slang
-ac39a62876161a15df963c2586638b4324b9063e  rgl/shaders/procedural_patterns.slang
+3fc30fba7bc2244776b6359c9870e574af123051  rgl/shaders/procedural_geometry.frag.slang
+389df8eec3e4ad74a20167fbf8650d05ef63cdad  rgl/shaders/procedural_noise.slang
+cbf7549c4ba19a5e547371e33add0b8e02d546ba  rgl/shaders/procedural_patterns.slang
 363d8d7e67889196eab8bc3b50a621dae180c721  rgl/shaders/restir_gi.slang
 02a3347ce81ffd97f46cda914dd16554b986987f  rgl/shaders/restir_gi_offsets.slang
 ae4798b0c9c31e3cf40cc05b77382b09078049e1  rgl/shaders/rt_gt_sky.slang

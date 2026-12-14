@@ -14,6 +14,7 @@ add_executable(meshlet_pack
     # TU 切缝 = 输入 / 转换 / 自检 / 输出 / 读数 / 缓存键 / CLI（理由全文见 main.cpp 头注释）
     main.cpp
     glb_source.cpp
+    tangents.cpp           # 缺 TANGENT 的三档判据 + UV 累加切线生成（glb_source 的输入修复层）
     tinygltf_impl.cpp      # tinygltf 实现 TU（port 只装头文件，rgl/tinygltf_impl.cpp 同法）
     packer.cpp             # 唯一的 CLUSTERLOD_IMPLEMENTATION 单元
     components.cpp         # must_L0 判据（焊接/并查集/逐级覆盖）+ L0 段 group 重排

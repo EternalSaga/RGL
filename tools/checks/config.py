@@ -794,3 +794,27 @@ WALLCLOCK_ALLOWED_FILES = {
     "rgl/scene/texture_pool.cppm": "纹理解码耗时日志（诊断旁路）",
     "rgl/scene/render_graph_editor_service_impl.cppm": "RgEdit trial 的 CPU 耗时统计（trialNs，只进性能读数，不进画面/模拟决策）",
 }
+
+# ─── 程序化图案：三因子必须透传 + 底色禁绝对颜色常量（规则 = rules_text.procedural_pattern_checks，§21）──
+# 图案本体只有一个文件，两条判据都吃它（skill rgl-procedural-texture §1 的 PBR 通道契约 → 机器判据）：
+# ① 每个 `struct XxxPattern : IPattern` 的 eval **函数体**必须引用材质给的三个因子。
+#    背景教训：Thatch 曾把粗糙度写死 0.85+0.15×噪声、metallic 写死 0，图案测试全绿，
+#    而图案等于拒绝了材质作者的值——图案只该决定空间结构，不该改写 PBR 因子。
+# ② 底色禁止绝对颜色常量：float3 数值三元组三分量全落在 [下限, 上限] 内 = 绝对色。
+#    设计依据：合法的相对派生乘子至少有一个分量 ≥1（(1.03,1.00,0.95) 暖偏、(1.05,0.60,0.38)
+#    锈红移），纯几何常数 (0,0,1) 分量含 0 被下限排除。写死 (0.16,0.15,0.14) 这类数在红屋顶上
+#    会得到比红漆还亮的绿分量 = 斑点发灰发绿像动物皮斑（skill §1 第四条）。
+PROCEDURAL_PATTERNS_FILE = "rgl/shaders/procedural_patterns.slang"
+# ① eval 必须引用的因子名（逐个按标识符边界对函数体计数，不数形参声明行）。
+PROCEDURAL_PATTERN_FACTORS = ("baseColor", "roughness", "metallic")
+# ① 具名豁免：图案名 → 语义上确实不该用某个因子的理由。
+# 🔴 空表 = 当前 12 个图案全部用满三因子。加一格必须写清「哪个因子、为什么不透传」，
+#    不许拿它当「先让它绿」的出口（Thatch 的教训就是这么来的）。
+PROCEDURAL_PATTERN_FACTOR_EXEMPT: dict[str, str] = {}
+# ② 的判定区间：三分量都在 [下限, 上限] 内 ⟹ 绝对颜色。
+PROCEDURAL_COLOR_MIN = 0.03
+PROCEDURAL_COLOR_MAX = 0.98
+# ② 的结构排除：字面量是这些调用的实参时是权重/方向，不是颜色。
+# 亮度权重 dot(baseColor, float3(0.299, 0.587, 0.114)) 是当前唯一形态；排除按**外层调用名**
+# 而不是按行或逐条名单 ⟹ 同一行里另一个真正的绝对色照样报，也不存在"豁免名单"这条路。
+PROCEDURAL_COLOR_WEIGHT_CALLS = ("dot",)

@@ -4,9 +4,9 @@ module;
 #include <cmath>  // std::isfinite（宏/自由函数不经 BMI 保证传递，GMF 自带）
 #include <initializer_list>  // 范围 for 的花括号列表（modules 下不从 import 带进来）
 
-// Frisvad 切线兜底契约回归（批 12.3b）——被测对象 = rgl/gltf_loader.cppm 的
-// export inline frisvadTangent（无 TANGENT 属性资产的 loader 兜底，bistro_pack.py
-// 同式）。
+// 切线兜底契约回归（批 12.3b）——被测对象 = rgl/gltf_loader.cppm 的
+// export inline frisvadTangent（UV 退化时的解析基兜底，bistro_pack.py 同式）+
+// export resolveVertexTangents（缺 TANGENT 时 UV 累加生成；烘焙路径逐位原样）。
 //
 // ## 为什么值得钉（黑面 bug 根因，git:调试历史 2026-10-01）
 //
@@ -20,6 +20,8 @@ module;
 //
 // 把公式改回旧式 `1.0f/(1.0f - n.z)` → 「轴向法线」用例的 (0,0,+1) 立刻 NaN 变红；
 // 删掉奇点 guard → (0,0,-1) 变红。两条断言都不可由"恒假"或"恒真"的实现通过。
+// resolveVertexTangents 的三条：把 UV 生成换回 Frisvad → 四边形用例红；把退化回落删掉
+//（返回零向量）→ 退化 UV 用例红；把烘焙路径加一次 normalize → 逐位不变用例红。
 
 export module test_frisvad_tangent;
 
@@ -28,6 +30,7 @@ import test_support;
 import gltf_loader;
 
 using RGL::frisvadTangent;
+using RGL::resolveVertexTangents;
 using RGL::testing::expectNear;
 using RGL::testing::Lcg;
 
@@ -82,6 +85,62 @@ TEST_CASE("随机单位法线（Lcg 写死种子）：2000 样本全部有限、
 			rng.uniform(-1.0, 1.0), rng.uniform(-1.0, 1.0), rng.uniform(-1.0, 1.0)));
 		INFO("i = ", i, "  n = ", n.x, ", ", n.y, ", ", n.z);
 		checkTangent(n, frisvadTangent(n));
+	}
+}
+
+TEST_CASE("缺切线：UV 主向对齐的四边形得到 +X 切线（不是任意旋转的 Frisvad 基）") {
+	// 平面 z=0、uv = (x,y) 米制坐标：∂P/∂u 恒 +X。Frisvad 在 N=(0,0,1) 时给的也是 +X，
+	// 所以再加一个绕 N 旋转 45° 的 UV 四边形断言方向跟着 UV 转——那才是这条判据的靶。
+	const std::vector<glm::vec3> pos = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}};
+	const std::vector<glm::vec3> nrm(4, glm::vec3(0, 0, 1));
+	const std::vector<glm::vec2> uv = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+	const std::vector<uint32_t> idx = {0, 1, 2, 2, 1, 3};
+	const std::vector<glm::vec3> t = resolveVertexTangents(pos, nrm, uv, idx, {}, false);
+	REQUIRE(t.size() == pos.size());
+	for (const glm::vec3& v : t) {
+		expectNear(v.x, 1.0, 1e-5);
+		expectNear(v.y, 0.0, 1e-5);
+		expectNear(v.z, 0.0, 1e-5);
+	}
+	// UV 绕 N 转 45°：d1、d2 同转 ⟹ ∂P/∂u 转 −45°（u 轴在新 UV 下指向 (1,−1)/√2 的原像）。
+	const float s = std::sqrt(0.5f);
+	const std::vector<glm::vec2> uvRot = {{0, 0}, {s, s}, {-s, s}, {0, 2 * s}};
+	const std::vector<glm::vec3> tRot = resolveVertexTangents(pos, nrm, uvRot, idx, {}, false);
+	REQUIRE(tRot.size() == pos.size());
+	expectNear(tRot[0].x, s, 1e-5);
+	expectNear(tRot[0].y, -s, 1e-5);
+}
+
+TEST_CASE("退化 UV：整顶点回落 Frisvad（旧兜底语义只在没有 UV 信息时保留）") {
+	const std::vector<glm::vec3> pos = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+	const std::vector<glm::vec3> nrm = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+	const std::vector<glm::vec2> uv(3, glm::vec2(0.5f));  // 全同 UV ⟹ det = 0
+	const std::vector<uint32_t> idx = {0, 1, 2};
+	const std::vector<glm::vec3> t = resolveVertexTangents(pos, nrm, uv, idx, {}, false);
+	REQUIRE(t.size() == pos.size());
+	for (size_t i = 0; i < t.size(); ++i) {
+		const glm::vec3 f = frisvadTangent(nrm[i]);
+		INFO("i = ", i);
+		CHECK(t[i].x == f.x);
+		CHECK(t[i].y == f.y);
+		CHECK(t[i].z == f.z);
+	}
+}
+
+TEST_CASE("有烘焙切线：逐位不变（不归一化、不重正交、不换方向）") {
+	const std::vector<glm::vec3> pos = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+	const std::vector<glm::vec3> nrm = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+	const std::vector<glm::vec2> uv = {{0, 0}, {1, 0}, {0, 1}};
+	const std::vector<uint32_t> idx = {0, 1, 2};
+	// 故意非单位长（2,0,0）与非 UV 方向：烘焙路径必须原样，归一化/重正交都会改变它。
+	const std::vector<glm::vec3> baked = {{2, 0, 0}, {0, 0.5f, 0}, {0.6f, 0.8f, 0}};
+	const std::vector<glm::vec3> t = resolveVertexTangents(pos, nrm, uv, idx, baked, true);
+	REQUIRE(t.size() == baked.size());
+	for (size_t i = 0; i < baked.size(); ++i) {
+		INFO("i = ", i);
+		CHECK(t[i].x == baked[i].x);
+		CHECK(t[i].y == baked[i].y);
+		CHECK(t[i].z == baked[i].z);
 	}
 }
 
