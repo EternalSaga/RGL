@@ -18,8 +18,12 @@ import rlstd;
  * ## 三层裁决（顺序即语义，不拉成一张全局数字表）
  *
  * 0. **owner/模式一致性（第零层）**：`ControlRequest::owner.mode` 必须等于 dispatcher 的当前
- *    模式，否则 `Refuse`（`modeLifecycle` 也不能绕过：生命周期命令仍必须属于当前模式 owner）。
+ *    模式，否则 `Refuse`。唯一豁免 = **外壳的模式生命周期命令**（`Shell` 来源 +
+ *    `ModeLifecycle` 目标）：外壳是模式宿主，它提交命令时 owner 是外壳自己，不属于当前模式。
+ *    其余来源标 `modeLifecycle` 不能绕过这一层。
  * 1. **模式门（权限，不是优先级）**：当前模式决定“有没有资格进入”。
+ *    **逃生命令**（`Shell` + `ModeLifecycle` + `modeLifecycle = true`）不受模式门屏蔽：
+ *    试玩模式里也必须能回编辑器。反过来：只有外壳来源能发 `ModeLifecycle`，外壳来源也只能发它。
  *    试玩模式拒绝编辑器写控制（`Refuse`，不是伪装成 `Drop`）；编辑器模式不激活试玩游戏设计
  *    控制器。模式生命周期命令（停止试玩、保存、切模式）是外壳/会话命令，用
  *    `ControlRequest::modeLifecycle` 标出，不受此门屏蔽。
@@ -65,6 +69,7 @@ export enum class ControlSource {
 	WxPanel,       ///< wx 面板控件（意图 / 命令）
 	ImGuiOverlay,  ///< 视口内 ImGui 叠加层的语义控制请求（绘制/焦点捕获走原生路径，不进本层）
 	GameDesign,    ///< 试玩/正式游戏的设计控制器（玩法、剧情/规则相机、游戏内 UI）
+	Shell,         ///< 编辑器外壳（wx 宿主/模式宿主）：**只**用于模式生命周期命令（逃生命令）
 };
 
 /** 目标域：优先级只在同一域内比较（设计稿 §1.1 的域内表）。 */
@@ -75,6 +80,7 @@ export enum class ControlTarget {
 	CameraView,
 	RenderParam,
 	Overlay,
+	ModeLifecycle, ///< 模式生命周期（启动/停止试玩、回编辑器）：只有 Shell 来源能发
 };
 
 /** 请求的连续性形态（决定能否合并、能否被遮挡）。 */
@@ -122,7 +128,8 @@ export struct ControlOwner {
  *   优先级占用、owner 冲突、合并都按它分组；空串 = 整域一个通道。
  * - `importance`：**域内**重要度/等级，只在同模式、同来源层、同目标域、同 channel 内比较。
  * - `modeLifecycle`：true = 外壳/会话命令（停止试玩、保存、切模式）。它不是“被屏蔽的编辑器
- *   控制”，模式门必须放行（设计稿 §1.1 裁决顺序第 1 条）。
+ *   控制”，模式门必须放行（设计稿 §1.1 裁决顺序第 1 条）。只有 `Shell` 来源能把它和
+ *   `ModeLifecycle` 目标一起用；普通来源标它不能绕过 owner/模式一致性。
  */
 export struct ControlRequest {
 	ControlSource source = ControlSource::Sdl3Viewport;
@@ -310,7 +317,7 @@ export class ControlDispatcher {
 
 	/** 跑三层裁决并记账（dispatch 的非模板主体）。 */
 	ControlDecision decide(const ControlRequest& request);
-	/** 第零层：owner 声明的模式必须等于当前模式（modeLifecycle 也不能绕过）。 */
+	/** 第零层：owner 声明的模式必须等于当前模式（外壳生命周期是唯一豁免；其余 modeLifecycle 也不能绕过）。 */
 	std::optional<ControlDecision> ownerModeGate(const ControlRequest& request) const;
 	/** 第一层：模式门（权限）。被拒 = Refuse，不返回 Drop。 */
 	std::optional<ControlDecision> modeGate(const ControlRequest& request) const;

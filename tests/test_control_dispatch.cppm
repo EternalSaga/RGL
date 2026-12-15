@@ -147,17 +147,27 @@ TEST_CASE("control_dispatch：模式门是权限不是优先级（试玩 Refuse 
 	CHECK(blocked.error().route == ControlTarget::CameraView);
 	requireNamed(blocked.error(), "Playtest", "editor.tool", "EditorControl");
 
-	// 模式生命周期命令（停止试玩）不属于被屏蔽的编辑器控制：同模式 owner + modeLifecycle 即放行
-	ControlRequest stop = makeRequest(ControlSource::EditorControl, ControlTarget::EditCommand,
-		kEditorToolPlaytest, "session.stop_playtest", ControlContinuity::Single, false);
+	// 外壳逃生命令（停止试玩）：Shell 来源 + ModeLifecycle 目标，试玩模式里也放行
+	ControlRequest stop = makeRequest(ControlSource::Shell, ControlTarget::ModeLifecycle,
+		ControlOwner{ControlMode::Editor, "editor.shell"}, "mode.stop_playtest",
+		ControlContinuity::Single, false);
 	stop.modeLifecycle = true;
 	const auto allowed = playtest.dispatch(stop, 3);
 	REQUIRE(allowed.has_value());
 	CHECK(allowed->decision().disposition == ControlDisposition::Accept);
-	// 但 modeLifecycle 不能绕过 owner/模式一致性
+	// 但普通来源标 modeLifecycle 不能绕过 owner/模式一致性
 	ControlRequest stopFromEditor = stop;
+	stopFromEditor.source = ControlSource::EditorControl;
+	stopFromEditor.target = ControlTarget::EditCommand;
 	stopFromEditor.owner = kEditorTool;
 	CHECK_FALSE(playtest.dispatch(stopFromEditor, 4).has_value());
+	// 普通来源即使 owner 属当前模式，也不能发生命周期请求（只有外壳能）
+	ControlRequest sameModeLifecycle = stop;
+	sameModeLifecycle.source = ControlSource::EditorControl;
+	sameModeLifecycle.owner = kEditorToolPlaytest;
+	const auto notShell = playtest.dispatch(sameModeLifecycle, 5);
+	REQUIRE_FALSE(notShell.has_value());
+	requireNamed(notShell.error(), "shell", "EditorControl");
 
 	// 反向：编辑器模式下同一请求被接受
 	ControlDispatcher editor(ControlMode::Editor);

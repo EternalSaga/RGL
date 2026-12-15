@@ -25,7 +25,10 @@ struct SourceRank {
 //   试玩模式    GameDesign(40) > ImGuiOverlay(30)（“游戏设计控制大于一切”）
 // 未被点名的对子沿用同一组数字序；遇到真实消费者冲突再调这张表，不在调用点写魔法 if。
 // 被模式门挡掉的来源仍然在表里（0），只是永远走不到比较——表保持穷尽，门保持唯一。
-constexpr std::array<SourceRank, 10> kSourceRanks{{
+constexpr std::array<SourceRank, 12> kSourceRanks{{
+	// 外壳模式生命周期 = 逃生命令：权威最高，但只对 ModeLifecycle 目标开放（见 modeGate）。
+	{ControlMode::Editor, ControlSource::Shell, 100},
+	{ControlMode::Playtest, ControlSource::Shell, 100},
 	{ControlMode::Editor, ControlSource::EditorControl, 40},
 	{ControlMode::Editor, ControlSource::ImGuiOverlay, 30},
 	{ControlMode::Editor, ControlSource::WxPanel, 20},
@@ -53,13 +56,14 @@ struct TargetPolicy {
 	bool coalescible;    ///< 连续量可同帧合并
 };
 
-constexpr std::array<TargetPolicy, 6> kTargetPolicies{{
+constexpr std::array<TargetPolicy, 7> kTargetPolicies{{
 	{ControlTarget::InputAction, false, true},
 	{ControlTarget::EditIntent, false, true},
 	{ControlTarget::EditCommand, true, false}, // 命令：有序、不合并、不 Drop
 	{ControlTarget::CameraView, false, true},
 	{ControlTarget::RenderParam, false, true},
 	{ControlTarget::Overlay, false, true},
+	{ControlTarget::ModeLifecycle, true, false}, // 模式生命周期：一次一条、不合并
 }};
 
 /** @return 目标域策略（表不命中 = 保守档：不可合并、非命令） */
@@ -113,6 +117,7 @@ constexpr std::string_view sourceName(ControlSource source) {
 	case ControlSource::WxPanel: return "WxPanel";
 	case ControlSource::ImGuiOverlay: return "ImGuiOverlay";
 	case ControlSource::GameDesign: return "GameDesign";
+	case ControlSource::Shell: return "Shell";
 	}
 	return "Unknown";
 }
@@ -126,6 +131,7 @@ constexpr std::string_view targetName(ControlTarget target) {
 	case ControlTarget::CameraView: return "CameraView";
 	case ControlTarget::RenderParam: return "RenderParam";
 	case ControlTarget::Overlay: return "Overlay";
+	case ControlTarget::ModeLifecycle: return "ModeLifecycle";
 	}
 	return "Unknown";
 }
@@ -213,6 +219,9 @@ ControlDecision ControlDispatcher::decide(const ControlRequest& request) {
 
 std::optional<ControlDecision> ControlDispatcher::ownerModeGate(
 	const ControlRequest& request) const {
+	// 外壳逃生命令：owner 是外壳自己（Editor 模式），而它要在任意当前模式下提交。
+	if (request.source == ControlSource::Shell && request.target == ControlTarget::ModeLifecycle)
+		return std::nullopt;
 	if (request.owner.mode == activeMode)
 		return std::nullopt;
 	std::string reason = "mode gate: owner '";
@@ -227,6 +236,32 @@ std::optional<ControlDecision> ControlDispatcher::ownerModeGate(
 }
 
 std::optional<ControlDecision> ControlDispatcher::modeGate(const ControlRequest& request) const {
+	// 模式生命周期：只有外壳来源能发，且必须显式标 modeLifecycle；它是逃生口，不受模式门屏蔽。
+	if (request.target == ControlTarget::ModeLifecycle) {
+		if (request.source != ControlSource::Shell) {
+			std::string reason = "mode gate: only the shell source may issue mode lifecycle "
+				"requests (got ";
+			reason += sourceName(request.source);
+			reason += " from '";
+			reason += request.owner.id;
+			reason += "')";
+			return makeDecision(request, ControlDisposition::Refuse, ControlCause::ModeGate,
+				std::move(reason));
+		}
+		if (!request.modeLifecycle) {
+			return makeDecision(request, ControlDisposition::Refuse, ControlCause::ModeGate,
+				"mode gate: shell lifecycle request must set modeLifecycle");
+		}
+		return std::nullopt;  // 逃生命令：试玩模式里也必须能回编辑器
+	}
+	// 外壳来源只能做模式生命周期；拿它做普通控制 = 越权。
+	if (request.source == ControlSource::Shell) {
+		std::string reason = "mode gate: shell source is only for mode lifecycle requests (got ";
+		reason += targetName(request.target);
+		reason += ")";
+		return makeDecision(request, ControlDisposition::Refuse, ControlCause::ModeGate,
+			std::move(reason));
+	}
 	const bool editorWrite = request.source == ControlSource::EditorControl
 		|| (request.source == ControlSource::WxPanel
 			&& (request.target == ControlTarget::EditIntent

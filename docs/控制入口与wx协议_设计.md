@@ -208,6 +208,8 @@ ControllerDesc {
 - **写归属**：每个域的运行态只有一份写入口；Lua 控制器只调本域宿主给的写原语。**doc 仍然只由编辑器会话写**：编辑器的试玩控制器只能写运行期快照/临时世界，停止时丢运行期，doc 不变。
 - **相位不拍平**：`physics_demo` 的 `on_frame` 必须在物理固定步之前，`play_demo` 必须在 `cameraSystem` 之后、`animationSystem` 之前（沿用现有 `frame_hooks` 相位）；调度器按 `phase + order` 执行，不能为了统一全搬到帧首。输入帧仍在帧首冻结，所有相位读同一份。
 
+**模式栈骨架已落（2026-12-15，本批只到骨架）**：纯值模型住 `rgl/base/mode_stack.cppm`（Editor 唯一底层、同模式最多一层、底层不可 pop）。外壳逃生命令只有三条：StartPlaytest / StopPlaytest / ReturnToEditor，构造入口是 `shellLifecycleRequest`（Shell 来源 + ModeLifecycle 目标 + `modeLifecycle`），在 dispatcher 里不受模式门屏蔽（试玩模式也必须能回编辑器）；`ReturnToEditor` 是幂等的“清回底层”，未来覆盖层一并清掉。**背景策略** `BackgroundPolicy{Paused, Continue}` 先作为接口/数据保留：当前调度器没有实现 Continue，模式宿主必须拒绝声明它的激活（不静默当 Paused）。**未做**：实际 play 控制器接线、wx 按钮/模式切换 UI、mode host 接进 app、模式栈序列化（等 doc 定稿）。
+
 示例：
 
 | 模式 | 激活控制器 | 输入档 | 写入边界 |
@@ -296,7 +298,7 @@ ControllerDesc {
 0. **dispatcher 的纯裁决内核**
    - 先定义 `ControlRequest/ControlDecision`、目标域优先级表、`Routed<T>` 凭据和路由/丢弃/拒绝原因；零 wx/SDL/ECS，用假请求单测。
    - 验收：同一目标域高优先级遮挡低优先级连续量时后者 Drop 且原因可读；命令/边沿永远不会被 Drop（只能 Accept/Refuse）；两个 owner 抢同一动作在激活/准入时 Refuse；没有凭据的 lane 提交在编译期不过。
-   - **已落地（2026-12-15）**：`rgl/base/control_dispatch.cppm`（+ `_impl`）；判据 = `tests/test_control_dispatch.cppm`（10 例 / 160 断言，全绿）。已知边界：占用表只遮挡后到者，先签发的低优先级凭据不回收（见 §1.1）。
+   - **已落地（2026-12-15）**：`rgl/base/control_dispatch.cppm`（+ `_impl`）；判据 = `tests/test_control_dispatch.cppm`（10 例 / 163 断言，全绿）。已知边界：占用表只遮挡后到者，先签发的低优先级凭据不回收（见 §1.1）。
 1. **输入单路径收尾**（低风险）
    - `Ctrl+Z/Y` 改走动作层；`CellMapUiDriver` 读 `InputActions`/`InputFrame`；物理 F/G/R 迁成 `physics.*` 动作并删遗留 `InputEvents` 读路；坐标换算唯一化；动作绑定档按模式选；归一后的动作请求进 dispatcher。
    - **已完成（2026-12-15）**：Ctrl+Z/Y 走 `editor.undo/redo` 动作、`Pointer` 换算唯一化（入口填一次）、物理 F/G/R 迁 `physics.*` 且遗留 `InputEvents` 已删。**仍未做**：绑定档按运行时模式切换（仍是 `--wx` 启动期选档）、归一后的动作请求进 dispatcher。
@@ -308,7 +310,8 @@ ControllerDesc {
 3. **控制器注册表 + 域宿主**
    - 先物理（已是独立脚本宿主、最简单）再试玩（状态归属/热重载要先定）；`play_demo` 动作名改为自己的域；模式栈、动作归属冲突拒绝、每实例隔离与错误归因；探针注入改为统一输入帧；控制器向渲染视图/参数的请求按目标域优先级进裁决。
    - 验收：同一时刻两个 Lua 控制器按声明顺序运行、动作互不串；同一动作被两个激活控制器声明时激活拒绝；一个控制器运行期出错不影响另一个；用假 `InputFrame` 就能无 SDL 无 GPU 测试；`play_demo` 在编辑器试玩与游戏模式跑同一份脚本。
-   - **本次只落地清单 + 校验（2026-12-15）**：`rgl/base/controller_registry.cppm`（+ `_impl`），判据 = `tests/test_control_registry.cppm`（5 例 / 100 断言，全绿）；执行调度、域宿主迁移、Lua 宿主搬迁、physics/play 接线**未做**。
+   - **本次只落地清单 + 校验（2026-12-15）**：`rgl/base/controller_registry.cppm`（+ `_impl`），判据 = `tests/test_control_registry.cppm`（5 例 / 101 断言，全绿）；执行调度、域宿主迁移、Lua 宿主搬迁、physics/play 接线**未做**。
+   - **模式骨架（2026-12-15）**：`rgl/base/mode_stack.cppm`（纯模式栈 + 外壳逃生命令请求 + 背景策略接口），判据 = `tests/test_mode_stack.cppm`（5 例 / 87 断言）；mode host 接 app / play_script、后台更新执行仍未做。
 4. **预算与外部脚本**
    - lua_cpp 每帧指令预算策略落地后，才允许从配置/编辑器插拔任意 Lua 控制器；超限停该控制器并报告，帧循环继续。
 

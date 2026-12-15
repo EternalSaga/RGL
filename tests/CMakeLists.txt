@@ -151,6 +151,7 @@ set(RGL_TEST_SOURCES
     test_input_sdl.cppm         # SDL 设备层（不依赖窗口）：P0 跨帧 KeyDown 持有 / KeyUp 清除 / 失焦清键鼠保手柄；P1 摇杆成对径向死区闭式 + 扳机不套死区
     test_control_dispatch.cppm  # 控制裁决内核（rlbase，纯 CPU 零设备）：模式门（试玩 Refuse 编辑器写控制且非 Drop / 生命周期命令放行 / 编辑器不激活试玩控制器）+ 来源权威（编辑器控制压 SDL3 相机连续量 Drop、无占用反向 Accept、ImGui > wx、试玩游戏设计 > ImGui）+ 域内重要度与跨域不比较 + coalesceKey 同帧最新 revision 与跨帧重置 + 命令/边沿只 Refuse 绝不 Drop + owner 冲突点名双方/不同模式不误报 + owner.mode 必须等于当前模式（modeLifecycle 也不绕过）+ Routed<T> 不可伪造且 payload 零拷贝 + 四态统计正反读数；M1–M14 变异红线
     test_control_registry.cppm  # 控制器清单与元数据（rlbase，纯 CPU 零设备）：五条当前控制器全部在册且 order 严格升序 / 域分类（physics 演示与遗留 F-G-R 在 Legacy、play_demo 在 Field、相机与编辑器工具在 Native）/ Legacy 不进正式模式查询 / 默认表校验零问题（同一校验器对坏表必须出声）/ 合成坏表九种形态逐项点名（空 id、重复 id、Legacy 带模式、Legacy 缺 reason、非 Legacy 缺模式、非 Legacy 缺 consumer、Lua 缺 script、Native 带 script、modes 重复）；V1–V13 变异红线
+    test_mode_stack.cppm        # 模式栈骨架（rlbase，纯 CPU 零设备）：Editor 唯一底层且不能弹、回编辑器幂等 / Start-Stop-Return 与重复压栈、非法命令 / Continue 只是数据、激活被拒且不静默当 Paused / 外壳生命周期请求形状（Shell 来源、ModeLifecycle 目标、editor.shell owner、Single 不可丢弃、通道互异）/ 试玩下 Shell 生命周期 Accept 而普通来源（owner 不匹配或同模式）仍被拒、Shell 非生命周期被拒、未标 modeLifecycle 被拒；S-M1–S-M9 变异红线
     test_camera_follow.cppm     # 相机动作消费纯函数 + 跟随姿态：目标 A→B 收敛 / 无输入与 invalid 逐位不动 / 60Hz vs 120Hz <1mm / 硬跟随与退化点不出 NaN / fps 平移与 zoom 半径闭式 / registry 夹具只装 Camera+Actions+Follow；M1–M8 变异红线
     test_camera.cppm            # 相机数学
     test_camera_absolute_domain.cppm  # 债-151 的守卫：绝对层量不许先收窄成 float32 再相减（一族四处）
