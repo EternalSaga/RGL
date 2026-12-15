@@ -176,39 +176,6 @@ export YawPin frameDrivenYawPin(float yawPinned, float yawPerFrame, uint32_t fra
 }
 
 /**
- * 遗留输入事件（仅供 physicsInputSystem 的 F/G/R 读；**所有消费者只读**）。
- *
- * 事件流的所有权已改为「eventSystem 每帧开头清一次上帧残留，其后帧内所有消费者只读」
- *（设计稿 §0/§7）。相机不再读这条流——它消费 InputActions。键码字段保留 SDL 语义数值，
- * 由设备层写入，内核不解释、不映射（物理只比对 ASCII 的 f/g/r）。
- */
-export struct InputEvent {
-	/** 事件种类（按类型取用字段：key / button+pressed / delta / amount，其余字段无意义）。 */
-	enum class Type {
-		KeyDown,
-		KeyUp,
-		MouseButton,
-		MouseDelta,
-		Wheel,
-	};
-	Type type = Type::KeyDown;
-	uint32_t key = 0;      // SDL 键码（KeyDown/KeyUp）
-	uint8_t button = 0;    // SDL 鼠标按键（MouseButton）
-	bool pressed = false;  // MouseButton：true = 按下
-	glm::vec2 delta{};     // MouseDelta（xrel/yrel 增量）
-	glm::vec2 pos{};       // MouseButton/MouseDelta：窗口内绝对坐标（Phase 10 点选/imgui 用；其余类型无意义）
-	float amount = 0.0f;   // Wheel（y 增量）
-};
-
-/**
- * 遗留输入事件流（registry context；**eventSystem 每帧开头清一次**，帧内所有消费者只读；
- * 退出/窗口状态不走事件，见 ecs.cppm 的 AppExit/WindowExtent）。
- */
-export struct InputEvents {
-	std::deque<InputEvent> events;
-};
-
-/**
  * 相机前向（视线）方向：由 yaw/pitch 推导的世界空间单位向量。
  * @param camera 相机姿态（读 yaw/pitch）
  * @return (-sin yaw·cos pitch, sin pitch, -cos yaw·cos pitch)；yaw=0, pitch=0 时为 (0,0,-1)
@@ -405,7 +372,7 @@ constexpr float kMaxMouseDeltaPerFrame = 100.0f;
 /** 单帧滚轮增量限幅（动机同 kMaxMouseDeltaPerFrame）。 */
 constexpr float kMaxWheelPerFrame = 10.0f;
 
-/** 本帧消费 InputEvents 后的增量累积（delta/wheel 事件求和）。 */
+/** 本帧鼠标/滚轮增量的累积（来自 InputSnapshot 的冲量字段）。 */
 struct FrameInput {
 	glm::vec2 mouseDelta{0.0f};
 	float wheel = 0.0f;

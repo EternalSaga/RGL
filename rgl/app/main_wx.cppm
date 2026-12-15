@@ -51,6 +51,7 @@ import editor_ui_link;  // EditorUiLink / EditorEngineState
 import external_viewport;  // ExternalViewport（原生 Wayland 外部 surface 的共享尺寸描述）
 import wx_wayland;  // WaylandViewport + wl_surface/wl_subsurface 桥（GTK 头隔离在该模块）
 import wx_input;    // wx 键码 → SDL 键码 + 事件投递
+import input_types; // KeyModifiers（修饰键随 SDL 事件携带，wx 不再特判快捷键）
 
 #ifdef RGL_WX_EDITOR
 namespace RGL {
@@ -155,24 +156,20 @@ private:
 	void BindInput() {
 		// 只投递一次：视口 handler **不 Skip**（否则同一事件会冒泡到 frame 的 handler
 		// 再投一遍）。frame 上的 handler 只接“焦点不在视口”的那些键（如点在面板按钮上）。
-		auto keyHandler = [this](wxKeyEvent& event, bool down) {
+		auto keyHandler = [](wxKeyEvent& event, bool down) {
 			wxWindow* focus = wxWindow::FindFocus();
 			if (focusIsTextInput(focus))
 				return;
-			// Ctrl+Z / Ctrl+Y：编辑器命令走 UI 链路，不依赖 input.lua 的键位语法。
-			if (down && event.ControlDown()) {
-				const int code = event.GetKeyCode();
-				if (code == 'Z' && !event.ShiftDown()) {
-					++link->undoRequest;
-					return;
-				}
-				if ((code == 'Z' && event.ShiftDown()) || code == 'Y') {
-					++link->redoRequest;
-					return;
-				}
+			// 修饰键随事件走：Ctrl+Z/Y 现在由 input.lua 的 editor.undo/redo 动作消费，
+			// wx 不再特判快捷键。
+			const KeyModifiers modifiers{event.ControlDown(), event.ShiftDown(),
+				event.AltDown(), event.MetaDown()};
+			if (!pushKey(event.GetKeyCode(), static_cast<uint32_t>(event.GetUnicodeKey()), down,
+					event.IsAutoRepeat(), modifiers)) {
+				if (auto* logger = RLLogger::getInstance())
+					logger->warn("wx editor: SDL_PushEvent(key {}) 失败（事件队列满或未初始化）",
+						event.GetKeyCode());
 			}
-			pushKey(event.GetKeyCode(), static_cast<uint32_t>(event.GetUnicodeKey()), down,
-				event.IsAutoRepeat());
 		};
 		viewport->Bind(wxEVT_KEY_DOWN, [keyHandler](wxKeyEvent& e) { keyHandler(e, true); });
 		viewport->Bind(wxEVT_KEY_UP, [keyHandler](wxKeyEvent& e) { keyHandler(e, false); });
@@ -314,11 +311,12 @@ private:
 			motion.type = SDL_EVENT_MOUSE_MOTION;
 			motion.motion.x = static_cast<float>(p.x);
 			motion.motion.y = static_cast<float>(p.y);
-			// 增量按缓冲像素给（相机 sensitivity 的口径是 rad/px）；绝对坐标保持逻辑点，
-			// 拾取侧再乘 WindowScale（main:cell_map_ui 的 cursorPixel）。
-			motion.motion.xrel = static_cast<float>((p.x - lastMouse.x) * wl.scale);
-			motion.motion.yrel = static_cast<float>((p.y - lastMouse.y) * wl.scale);
-			SDL_PushEvent(&motion);
+			// 增量只给**前端逻辑点**增量，与 SDL 原生路径的 xrel 同口径（SDL 鼠标坐标恒为
+			// 逻辑点）。这里再乘 wl.scale 会让 wx Wayland 与原生 SDL/X11 差一个显示缩放，
+			// 同一个手势在两条入口上转出不同角度。像素换算统一在 eventSystem 的 Pointer 处做。
+			motion.motion.xrel = static_cast<float>(p.x - lastMouse.x);
+			motion.motion.yrel = static_cast<float>(p.y - lastMouse.y);
+			pushEvent(motion, "mouse motion");
 			lastMouse = p;
 			e.Skip();
 		});
@@ -330,7 +328,7 @@ private:
 			event.button.down = down;
 			event.button.x = static_cast<float>(e.GetX());
 			event.button.y = static_cast<float>(e.GetY());
-			SDL_PushEvent(&event);
+			pushEvent(event, "mouse button");
 			// 只有 Wayland 转发路径需要 wx 抓鼠标：拖出视口后仍收得到 motion/up。
 			// X11 下鼠标由 SDL 自己 select，wx 抓指针会把 SDL 的事件截走。
 			if (wayland) {
@@ -359,7 +357,7 @@ private:
 		viewport->Bind(wxEVT_MIDDLE_UP, [button](wxMouseEvent& e) {
 			button(e, SDL_BUTTON_MIDDLE, false);
 		});
-		viewport->Bind(wxEVT_MOUSEWHEEL, [](wxMouseEvent& e) {
+		viewport->Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent& e) {
 			SDL_Event wheel{};
 			wheel.type = SDL_EVENT_MOUSE_WHEEL;
 			const int delta = e.GetWheelDelta() != 0 ? e.GetWheelDelta() : 120;
@@ -368,7 +366,7 @@ private:
 			wheel.wheel.x = 0.0f;
 			wheel.wheel.mouse_x = static_cast<float>(e.GetX());
 			wheel.wheel.mouse_y = static_cast<float>(e.GetY());
-			SDL_PushEvent(&wheel);
+			pushEvent(wheel, "mouse wheel");
 			e.Skip();
 		});
 		// resize：Wayland 没有 X ConfigureNotify；wx SIZE 是唯一来源。先同步 subsurface
@@ -388,8 +386,16 @@ private:
 			resize.type = SDL_EVENT_WINDOW_RESIZED;
 			resize.window.data1 = external->width.load();
 			resize.window.data2 = external->height.load();
-			SDL_PushEvent(&resize);
+			pushEvent(resize, "window resized");
 		});
+	}
+
+	/** 投递一条 SDL 事件并归因失败（队列满/未初始化不得静默丢事件）。 */
+	void pushEvent(SDL_Event event, const char* what) {
+		if (SDL_PushEvent(&event))
+			return;
+		if (auto* logger = RLLogger::getInstance())
+			logger->warn("wx editor: SDL_PushEvent({}) 失败（事件队列满或未初始化）", what);
 	}
 
 	/** 把引擎侧状态刷进面板（100–150ms 一次，足够看；不做每帧同步）。 */

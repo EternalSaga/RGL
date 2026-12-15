@@ -37,9 +37,9 @@ namespace RGL {
 /**
  * 物理交互请求（registry context，`physicsInputSystem` 写、`physicsSystem` 消费并清零）。
  *
- * 为什么用"一帧请求"而不是直接调物理：输入系统排在 camera **之前**（camera 会清空
- * `InputEvents`），而投球方向要用**本帧**相机姿态 ⟹ 两段分开，请求跨一帧的那个 context
- * 就是这枚结构。三个布尔都是"按一下触发一次"，不做按住连发。
+ * 为什么用"一帧请求"而不是直接调物理：输入翻译排在 camera **之前**（投球方向要用本帧
+ * 相机姿态），步进排在 camera **之后** ⟹ 两段分开，请求跨一帧的那个 context 就是这枚
+ * 结构。三个布尔都是"按一下触发一次"（由 physics.* 动作的按下沿置位），不做按住连发。
  */
 export struct PhysicsActions {
 	bool throwBall = false;  ///< F：从相机位置沿视线投一枚球

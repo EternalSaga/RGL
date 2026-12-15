@@ -17,6 +17,7 @@ import vk_swapchain;
 import vulkan_window;
 import profiler;  // 面板读数 = profilerSnapshotNow（Phase 10 批 10.1）
 import param_registry;  // ParamPage/条目渲染（Phase 10 批 10.2b）
+import overlay_primitives;  // OverlayFrame（通用叠加层的中性图元）
 
 namespace RGL {
 
@@ -553,6 +554,34 @@ bool ImGuiLayer::renderFrame(vk::raii::CommandBuffer& cmd, vk::Extent2D extent,
 	ImGui_ImplVulkan_RenderDrawData(drawData, *cmd);
 	::vkCmdEndRendering(*cmd);
 	return true;
+}
+
+/** `makeOverlayDraw` 定义（接口注释）：中性 OverlayFrame → ImGui 前景绘制列表。 */
+std::function<void()> makeOverlayDraw(std::function<OverlayFrame()> build,
+	std::function<void(bool)> onPointerCapture) {
+	if (!build)
+		return {};
+	return [build = std::move(build), onPointerCapture = std::move(onPointerCapture)] {
+		const bool captured = ImGui::GetIO().WantCaptureMouse;
+		if (onPointerCapture)
+			onPointerCapture(captured);
+		const OverlayFrame frame = build();
+		ImDrawList* draw = ImGui::GetForegroundDrawList();
+		const auto colorOf = [](OverlayColor c) -> ImU32 {
+			return IM_COL32(c.r, c.g, c.b, c.a);
+		};
+		for (const OverlayLine& line : frame.lines)
+			draw->AddLine(ImVec2{line.a.x, line.a.y}, ImVec2{line.b.x, line.b.y},
+				colorOf(line.color), line.thickness);
+		for (const OverlayTriangle& tri : frame.triangles)
+			draw->AddTriangleFilled(ImVec2{tri.a.x, tri.a.y}, ImVec2{tri.b.x, tri.b.y},
+				ImVec2{tri.c.x, tri.c.y}, colorOf(tri.color));
+		for (const OverlayCircle& circle : frame.circles)
+			draw->AddCircleFilled(ImVec2{circle.center.x, circle.center.y}, circle.radius,
+				colorOf(circle.color));
+		for (const OverlayText& text : frame.texts)
+			draw->AddText(ImVec2{text.pos.x, text.pos.y}, colorOf(text.color), text.text.c_str());
+	};
 }
 
 /** 面板内容（接口注释）：帧率读数 + profiler 读数区 + 参数页 TabBar（builder 非空时）。 */

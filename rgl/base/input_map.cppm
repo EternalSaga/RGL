@@ -13,8 +13,15 @@ export module input_map;
  * 与 camera 的分工：内核只认动作 id，不认 `interact` / `party.step` 这类玩法语义（设计稿 §2）。
  *
  * 错误策略（设计稿 §3）：未知前缀 / 未知键名 / 未知手柄按钮 / 非法死区 / actions 非表 /
- * 重复动作 / 空动作 = 解析失败并点名文件与动作，**不静默回落默认**；只有「文件不存在」才
- * 回落到内置默认表并 warn 一次（QA 配置目录不必各自复制 input.lua）。
+ * 重复动作 / 空动作 / 未知或重复修饰键 / 空键段 = 解析失败并点名文件与动作，**不静默回落默认**；
+ * 只有「文件不存在」才回落到内置默认表并 warn 一次（QA 配置目录不必各自复制 input.lua）。
+ *
+ * ## 绑定语法（大小写不敏感）
+ *
+ * `key:<修饰键>+<键名>`：修饰键可写 `ctrl`（=`control`）、`shift`、`alt`、`gui`（=`super`），
+ * 以 `+` 分段、最后一段是键名，如 `key:ctrl+shift+z`。语义：**声明了修饰键的绑定必须与快照
+ * 修饰键精确相等**（否则 ctrl+z 与 ctrl+shift+z 会同时成立）；没声明修饰键的绑定保持旧行为
+ * （按住 shift 不影响 WASD/鼠标键）。
  */
 
 import rlstd;
@@ -36,6 +43,7 @@ export struct CompiledBinding {
 	uint16_t index = 0;   ///< 枚举序号（key / mouse button / gamepad button / gamepad axis）
 	float sign = 1.0f;    ///< 轴的 + / -（设计稿 §3 的 `pad:left_y-`）
 	bool axisRectified = false;  ///< 绑定写了显式 + / - ⟹ 只取该半轴（另一半交给反向动作）
+	KeyModifiers modifiers{};   ///< 声明要求的修饰键（空 = 不要求，保持旧行为）
 };
 
 /**
@@ -72,13 +80,61 @@ bool isAlpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); 
 /** ASCII 字母数字判定（键名后续字符）。 */
 bool isAlnum(char c) { return isAlpha(c) || (c >= '0' && c <= '9'); }
 
+/** @return 该 token 是不是已知修饰键名（大小写已归一） */
+[[nodiscard]] bool isModifierName(std::string_view token) {
+	return token == "ctrl" || token == "control" || token == "shift" || token == "alt"
+		|| token == "gui" || token == "super";
+}
+
+/** 置位一枚修饰键；@return false = 它已经出现过（重复） */
+[[nodiscard]] bool setModifier(KeyModifiers& modifiers, std::string_view token) {
+	if (token == "ctrl" || token == "control") {
+		const bool had = modifiers.ctrl;
+		modifiers.ctrl = true;
+		return !had;
+	}
+	if (token == "shift") {
+		const bool had = modifiers.shift;
+		modifiers.shift = true;
+		return !had;
+	}
+	if (token == "alt") {
+		const bool had = modifiers.alt;
+		modifiers.alt = true;
+		return !had;
+	}
+	if (token == "gui" || token == "super") {
+		const bool had = modifiers.gui;
+		modifiers.gui = true;
+		return !had;
+	}
+	return false;
+}
+
 /** 四种前缀各自的解析器（拆的判据 = 输入前缀不同、失败归因不同）。 */
 [[nodiscard]] std::expected<CompiledBinding, std::string> parseKeyBinding(std::string_view name,
 	std::string_view text) {
-	const auto key = keyFromName(name);
+	KeyModifiers modifiers;
+	std::string_view keyName = name;
+	// 修饰键前缀按 '+' 分段，最后一段是键名：ctrl+shift+z。
+	for (size_t plus = keyName.find('+'); plus != std::string_view::npos;
+		plus = keyName.find('+')) {
+		const std::string_view token = keyName.substr(0, plus);
+		if (token.empty())
+			return std::unexpected(fmt::format("绑定 '{}' 有空键段（多余的 '+'）", text));
+		if (!isModifierName(token))
+			return std::unexpected(fmt::format("未知修饰键 '{}'（绑定 '{}'）", token, text));
+		if (!setModifier(modifiers, token))
+			return std::unexpected(fmt::format("重复修饰键 '{}'（绑定 '{}'）", token, text));
+		keyName.remove_prefix(plus + 1);
+	}
+	if (keyName.empty())
+		return std::unexpected(fmt::format("绑定 '{}' 缺少键名（修饰键后面为空）", text));
+	const auto key = keyFromName(keyName);
 	if (!key)
-		return std::unexpected(fmt::format("未知键名 '{}'（绑定 '{}'）", name, text));
-	return CompiledBinding{.kind = BindingKind::Key, .index = static_cast<uint16_t>(*key)};
+		return std::unexpected(fmt::format("未知键名 '{}'（绑定 '{}'）", keyName, text));
+	return CompiledBinding{.kind = BindingKind::Key, .index = static_cast<uint16_t>(*key),
+		.modifiers = modifiers};
 }
 
 /** 鼠标绑定：按键或 motion_x/motion_y 冲量。 */
@@ -156,6 +212,13 @@ InputMap defaultInputMap() {
 	map.bindings["interact"] = {{"key:e"}, {"pad:south"}};
 	map.bindings["confirm"] = {{"key:enter"}, {"pad:south"}};
 	map.bindings["cancel"] = {{"key:escape"}, {"pad:east"}};
+	// 编辑器撤销/重做：走动作层（wx 不再特判 Ctrl+Z/Y）。
+	map.bindings["editor.undo"] = {{"key:ctrl+z"}};
+	map.bindings["editor.redo"] = {{"key:ctrl+y"}, {"key:ctrl+shift+z"}};
+	// 物理演示：F/G/R 迁成动作（残留的 InputEvents 已删）。
+	map.bindings["physics.throw"] = {{"key:f"}};
+	map.bindings["physics.push"] = {{"key:g"}};
+	map.bindings["physics.reset"] = {{"key:r"}};
 	// 内置表也必须编译：缺文件走这条路，帧循环只读 compiled（不因来源不同而分叉）。
 	const auto compiled = compileInputMap(map, "builtin-default");
 	if (!compiled)
@@ -176,12 +239,58 @@ void skipLineComment(std::string_view source, size_t& i) {
 			++i;
 }
 
-/** 行首的 `identifier =` → (键名, 标识符结束位)；不是键形态 = nullopt。 */
+/** @return 从 i 起跳过 ASCII 空白后的位置 */
+[[nodiscard]] size_t skipSpaces(std::string_view source, size_t i) {
+	while (i < source.size() && isSpace(source[i]))
+		++i;
+	return i;
+}
+
+/**
+ * 引号内的键名（不含引号）；没有闭合引号或跨行 = nullopt。
+ * @return (键名, 闭引号之后的位置)
+ */
+[[nodiscard]] std::optional<std::pair<std::string_view, size_t>> quotedNameAt(
+	std::string_view source, size_t i) {
+	if (i >= source.size() || source[i] != '"')
+		return std::nullopt;
+	const size_t begin = ++i;
+	while (i < source.size() && source[i] != '"') {
+		if (source[i] == '\n')
+			return std::nullopt;
+		++i;
+	}
+	if (i >= source.size())
+		return std::nullopt;
+	return std::pair{source.substr(begin, i - begin), i + 1};
+}
+
+/**
+ * `["动作.名"] =` 的方括号键形态（动作名含点号时 Lua 必须这样写）；引号内不支持转义。
+ * @return (键名, 结束位置)；不是该形态 = nullopt
+ */
+[[nodiscard]] std::optional<std::pair<std::string_view, size_t>> bracketKeyAt(
+	std::string_view source, size_t i) {
+	const auto name = quotedNameAt(source, skipSpaces(source, i + 1));  // i = '['
+	if (!name)
+		return std::nullopt;
+	size_t j = skipSpaces(source, name->second);
+	if (j >= source.size() || source[j] != ']')
+		return std::nullopt;
+	j = skipSpaces(source, j + 1);
+	if (j >= source.size() || source[j] != '=')
+		return std::nullopt;
+	return std::pair{name->first, j};
+}
+
+/** 行首的 `identifier =` 或 `["name"] =` → (键名, 结束位置)；不是键形态 = nullopt。 */
 [[nodiscard]] std::optional<std::pair<std::string_view, size_t>> keyAt(std::string_view source,
 	size_t i) {
 	size_t j = i;
 	while (j < source.size() && isSpace(source[j]))
 		++j;
+	if (j < source.size() && source[j] == '[')
+		return bracketKeyAt(source, j);
 	if (j >= source.size() || !(isAlpha(source[j]) || source[j] == '_'))
 		return std::nullopt;
 	const size_t begin = j;
@@ -401,13 +510,24 @@ export [[nodiscard]] std::expected<InputMap, Error> loadInputMap(std::string_vie
 	return parseInputMap(source, path);
 }
 
+/**
+ * 绑定声明的修饰键是否满足。
+ * - 没声明修饰键：恒 true（普通键保持旧行为，按住 shift 不影响 WASD/鼠标键）；
+ * - 声明了：快照修饰键必须**精确等于**声明集合。为什么不取“子集”（按住即可）：
+ *   `ctrl+z`（撤销）与 `ctrl+shift+z`（重做）会同时成立，一次按键触发两个动作。
+ */
+[[nodiscard]] bool modifiersSatisfied(const KeyModifiers& held, const KeyModifiers& required) {
+	return !required.any() || held == required;
+}
+
 /** 一条绑定在当前快照下的 (值, 是否激活)；冲量类的 held = 本帧增量非零。 */
 [[nodiscard]] static std::pair<float, bool> bindingValue(const CompiledBinding& binding,
 	const InputSnapshot& snapshot) {
 	const int index = static_cast<int>(binding.index);
 	switch (binding.kind) {
 		case BindingKind::Key: {
-			const bool h = snapshot.keys[index];
+			const bool h = snapshot.keys[index]
+				&& modifiersSatisfied(snapshot.modifiers, binding.modifiers);
 			return {h ? 1.0f : 0.0f, h};
 		}
 		case BindingKind::MouseButton: {
@@ -433,6 +553,20 @@ export [[nodiscard]] std::expected<InputMap, Error> loadInputMap(std::string_vie
 		}
 	}
 	return {0.0f, false};  // 不可达（枚举穷尽）；满足编译器「非空返回」要求
+}
+
+/**
+ * 两路触发的合并：一次性边沿（如动作 pressed）与单调计数（如面板按钮的信号量）同帧只算一次。
+ * 计数用引用记住上次值（跨帧状态由调用方持有）；两路同时为真也只返回一次 true。
+ * @param edge 本帧边沿
+ * @param last 上次计数（原地更新为 counter）
+ * @param counter 本帧计数
+ * @return true = 本帧应执行一次
+ */
+export bool mergeTrigger(bool edge, uint32_t& last, uint32_t counter) {
+	const bool changed = counter != last;
+	last = counter;
+	return edge || changed;
 }
 
 /**

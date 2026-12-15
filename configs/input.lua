@@ -25,5 +25,13 @@ return {
         interact       = { "key:E", "pad:south" },
         confirm        = { "key:Enter", "pad:south" },
         cancel         = { "key:Escape", "pad:east" },
+        -- 编辑器撤销/重做：走动作层（wx 不再特判 Ctrl+Z/Y）。点号动作名在 Lua 里必须用
+        -- ["..."] 方括号键；带修饰键的绑定精确匹配（ctrl+shift+z 不会同时触发 ctrl+z）。
+        ["editor.undo"] = { "key:ctrl+z" },
+        ["editor.redo"] = { "key:ctrl+y", "key:ctrl+shift+z" },
+        -- 物理演示：F/G/R 迁成动作（遗留 InputEvents 已删）
+        ["physics.throw"] = { "key:F" },
+        ["physics.push"]  = { "key:G" },
+        ["physics.reset"] = { "key:R" },
     },
 }

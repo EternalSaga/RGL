@@ -168,9 +168,61 @@ export [[nodiscard]] std::optional<GamepadAxis> gamepadAxisFromName(std::string_
 }
 
 /**
+ * 键盘修饰键的**电平**状态（不是增量）：由设备层从 SDL3 事件的 `mod` 状态位写入，
+ * 跨帧保留，失焦时由 clearKeyboardMouseLevel 清掉。
+ */
+export struct KeyModifiers {
+	bool ctrl = false;
+	bool shift = false;
+	bool alt = false;
+	bool gui = false;  ///< Super/Command（SDL 的 GUI 位）
+
+	/** 至少按住一枚修饰键。 */
+	[[nodiscard]] bool any() const { return ctrl || shift || alt || gui; }
+	/** 逐字段相等（绑定求解按它判定）。 */
+	bool operator==(const KeyModifiers&) const = default;
+};
+
+/**
+ * 视口指针位置：同一入口同时给出**前端逻辑点**与**渲染像素点**。
+ *
+ * 两个坐标空间必须分开存：前端（wx Wayland / SDL / X11）给的是逻辑点，而点选回读、
+ * Gizmo 命中、屏幕射线用的是渲染像素（renderScale ≠ 1 时两者还差一层比例）。消费者
+ * 一律读 `pixel`，不再各自乘 WindowScale / RenderExtent。
+ */
+export struct Pointer {
+	glm::vec2 logical{0.0f, 0.0f};  ///< 前端给的视口逻辑坐标（level，跨帧保留）
+	glm::vec2 pixel{0.0f, 0.0f};    ///< 渲染像素坐标（由 logicalToRenderPixel 在入口换算一次）
+	/** 逐字段相等。 */
+	bool operator==(const Pointer&) const = default;
+};
+
+/**
+ * 逻辑点 → 渲染像素的**唯一**共享换算（入口调一次，消费者不再各算一份）：
+ * `logical × displayScale × (renderExtent / windowExtent)`。
+ *
+ * 任一分母 ≤ 0 时（无窗口 / headless / 尺寸未就绪）该轴比例回落 1.0，不产生 NaN/Inf；
+ * `displayScale ≤ 0` 同样按 1.0 处理。用两个 extent 的比值而不是直接读 renderScale：
+ * 比值取自实际分配出的网格，取整后比例仍精确。
+ * @param logical 前端逻辑坐标
+ * @param displayScale 窗口内容缩放（WindowScale，通常是 1 或分数缩放如 1.75）
+ * @param windowExtent 窗口物理像素尺寸
+ * @param renderExtent 渲染网格像素尺寸
+ * @return 渲染像素坐标
+ */
+export [[nodiscard]] glm::vec2 logicalToRenderPixel(glm::vec2 logical, float displayScale,
+	glm::vec2 windowExtent, glm::vec2 renderExtent) {
+	const float scale = displayScale > 0.0f ? displayScale : 1.0f;
+	const float sx = windowExtent.x > 0.0f ? renderExtent.x / windowExtent.x : 1.0f;
+	const float sy = windowExtent.y > 0.0f ? renderExtent.y / windowExtent.y : 1.0f;
+	return glm::vec2{logical.x * scale * sx, logical.y * scale * sy};
+}
+
+/**
  * 一帧规范化设备快照。**两类字段的生命周期不同**（P0 回归护栏）：
- *   · level（keys / mouseButtons / gamepadButtons / gamepadAxes / mousePos）= 当前状态，
- *     跨帧保留——KeyDown 只在按下那一帧来一次，下一帧整体清零会让「按住 W」只动一帧；
+ *   · level（keys / mouseButtons / gamepadButtons / gamepadAxes / modifiers / pointer）=
+ *     当前状态，跨帧保留——KeyDown 只在按下那一帧来一次，下一帧整体清零会让「按住 W」
+ *     只动一帧；
  *   · impulse（mouseMotion / wheelY）= 本帧增量，每帧开头由 beginInputFrame 清零。
  * 设备层只在收到对应事件或每帧轮询时写 level，绝不整包赋值（否则又回到丢按键）。
  */
@@ -179,8 +231,9 @@ export struct InputSnapshot {
 	std::array<bool, static_cast<size_t>(MouseButton::Count)> mouseButtons{};
 	std::array<bool, static_cast<size_t>(GamepadButton::Count)> gamepadButtons{};
 	std::array<float, static_cast<size_t>(GamepadAxis::Count)> gamepadAxes{};
-	glm::vec2 mouseMotion{0.0f, 0.0f};  ///< 本帧相对增量（像素；冲量）
-	glm::vec2 mousePos{0.0f, 0.0f};     ///< 窗口内绝对坐标（逻辑点；level，跨帧保留）
+	KeyModifiers modifiers{};          ///< 键盘修饰键（level）
+	Pointer pointer{};                 ///< 视口指针（logical 由前端写，pixel 由入口换算）
+	glm::vec2 mouseMotion{0.0f, 0.0f};  ///< 本帧相对增量（逻辑点；冲量）
 	float wheelY = 0.0f;                ///< 本帧滚轮增量（冲量）
 
 	/** 逐字段相等（无输入路径的逐位不动判据用）。 */
@@ -188,7 +241,7 @@ export struct InputSnapshot {
 };
 
 /**
- * 每帧开头的唯一清零入口：**只清冲量**，level 一律保留。
+ * 每帧开头的唯一清零入口：**只清冲量**，level（含 modifiers / pointer）一律保留。
  * 🔴 变异红线：改成 `*snapshot = InputSnapshot{}` → 按住键第二帧丢失（跨帧测试红）。
  */
 export void beginInputFrame(InputSnapshot& snapshot) {
@@ -196,12 +249,13 @@ export void beginInputFrame(InputSnapshot& snapshot) {
 	snapshot.wheelY = 0.0f;
 }
 
-/** 窗口失焦时收不到 KeyUp/MouseButtonUp，必须主动清掉这两组 level（手柄可保留）。 */
+/** 窗口失焦时收不到 KeyUp/MouseButtonUp，必须主动清掉键鼠 level 与修饰键（手柄可保留）。 */
 export void clearKeyboardMouseLevel(InputSnapshot& snapshot) {
 	for (bool& held : snapshot.keys)
 		held = false;
 	for (bool& held : snapshot.mouseButtons)
 		held = false;
+	snapshot.modifiers = KeyModifiers{};
 }
 
 /** 手柄摇杆的径向死区（纯函数，零 SDL）：|v| ≤ dz → 0，否则按 (|v|−dz)/(1−dz) 重标定。 */

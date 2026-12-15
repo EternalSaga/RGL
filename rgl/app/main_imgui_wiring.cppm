@@ -3,7 +3,8 @@ module;
 /**
  * main:imgui_wiring —— ImGui 层的**装配分区**（module main:imgui_wiring;）：
  * `wireImGuiLayer` = 四段挂载（InputFilter.consume / Renderer 帧末钩子 / 参数页构建器 /
- * 编辑器叠加层绘制回调）。
+ * 编辑器叠加层绘制回调）。编辑器语义在 rlgame 产中性 `OverlayFrame`，rlframe 的
+ * `makeOverlayDraw` 负责画；本分区只把两者注册到 `ImGuiLayer::setCustomDraw`，零 ImGui 类型。
  *
  * ## 这条缝的判据（职责，不是"哪边有空位"）
  * main:impl 的职责是"启动编排骨架"（按阶段排装配顺序）；本分区只做「imgui 层就绪后往谁身上
@@ -32,7 +33,7 @@ import param_pages;    // buildDebugParamPages（参数页构建器）
 import asset_table;    // AssetTable（参数页构建器第二入参）
 import diagnostics;    // diagnostics().imgui（调试面板总门）
 import editor_ui_link;  // EditorUiLink（编辑器叠加层命令面 / 门判据）
-import :cell_overlay;   // makeCellOverlayDraw（叠加层绘制回调工厂）
+import mesh_cell_overlay;  // buildCellOverlayFrame（rlgame 的中性叠加原语）
 import ecs;             // InputFilter（consume 挂点）
 import rllogger;        // 叠加层挂上时的可见日志
 
@@ -76,9 +77,12 @@ void wireImGuiLayer(RGL::ImGuiLayer& imguiLayer, entt::registry& registry,
 		imguiLayer.setPageBuilder([&registry, &assetTable] {
 			return buildDebugParamPages(registry, assetTable);
 		});
-		// 画面内三向箭头 Gizmo（main:cell_overlay）：只写 gizmo 水平量，按钮/状态全留 wx。
+		// 画面内三向箭头 Gizmo：editor 语义在 rlgame 产中性原语，rlframe 的通用叠加层负责画。
 		if (editorUiPresent) {
-			imguiLayer.setCustomDraw(makeCellOverlayDraw(*uiSlot));
+			const std::shared_ptr<EditorUiLink> ui = *uiSlot;
+			imguiLayer.setCustomDraw(makeOverlayDraw(
+				[ui] { return buildCellOverlayFrame(*ui); },
+				[ui](bool captured) { ui->pointerCaptured = captured; }));
 			if (auto* logger = RLLogger::getInstance())
 				logger->info("imgui: 编辑器三向箭头已挂上（选中摆放旁 X/Z/Y，拖动挪位）");
 		}

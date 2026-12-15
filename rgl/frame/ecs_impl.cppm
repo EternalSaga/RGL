@@ -683,7 +683,7 @@ std::optional<Error> drawFrameChecked(RGL::Renderer& renderer, entt::registry& r
  * 按 `framePhaseOrder` 构建本帧 system 表——**顺序的唯一真相源在 `frame_hooks`**，本函数只做
  * 「相位 → 实现」的映射。出厂帧内数据流：
  *   preCamera?（组合根填的「相机前」槽）
- *   → camera（InputEvents→Camera；消费事件时会清空队列）
+ *   → camera（InputActions→Camera；动作只读，不清空）
  *   → postCamera?（组合根填的「相机后」槽）
  *   → animation（SceneSpin）→ bounds（Bounds→SceneBounds）
  *   → projection（Camera+SceneBounds+WindowExtent→ViewProjection，**并生产 RenderOrigin**：

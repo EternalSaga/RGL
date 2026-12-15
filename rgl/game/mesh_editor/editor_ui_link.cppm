@@ -4,6 +4,7 @@
  * ## 为什么是一条独立的缝
  * `EditorChannel` 的所有权是「编辑器线程写 doc/view，引擎线程读并回事实」；而 wx 外壳里
  * **doc 权威副本仍住引擎线程的编辑器会话**（会话要读 registry/相机做拾取，跨线程搬不动）。
+ * 叠加层构建（`mesh_cell_overlay`）只读本对象发布量产出中性原语，rlframe 的通用叠加层负责画。
  * 外壳只产生「用户想做什么」：换工具、选放置资产、撤销/重做、旋转/缩放/适配/层/删除、
  * 跟随选中；引擎回「doc 现在长什么样」：发布序号、撤销深度、选中摆放 id/asset/格/层、
  * 资产表、以及选中摆放的屏幕空间箭头几何与拖动辅助线（叠加层没有相机，不自己算投影）。
@@ -21,7 +22,7 @@
  *
  * ## 边界
  * 本模块零 wx、零 SDL、零 registry；wx 外壳、`main:cell_map_ui` 与画面内叠加层
- *（`main:cell_overlay`）都只是 import 它；叠加层只写「ImGui 是否抓着鼠标」一枚，箭头命中、
+ *（`mesh_cell_overlay`）都只是 import 它；叠加层只写「ImGui 是否抓着鼠标」一枚，箭头命中、
  * 拖动目标与提交都由驱动写，叠加层不认识会话与相机（投影由驱动侧发布）。
  * 判据 = tests/test_editor_ui_link.cppm（并发读写计数信号不丢步、状态行覆盖）。
  */
@@ -132,7 +133,7 @@ public:
 	std::atomic<uint32_t> levelDownRequest{0}; ///< 底面层 −1
 	std::atomic<uint32_t> deleteRequest{0};    ///< 删除选中摆放
 
-	// ── 画面内三向箭头（main:cell_overlay）绘制输入 ───────────────────────
+	// ── 画面内三向箭头（mesh_cell_overlay）绘制输入 ───────────────────────
 	// 命中与拖动归驱动（main:cell_map_ui）：叠加层只读这些量画线，不写它们。
 	std::atomic<EditorGizmoAxis> gizmoHoverAxis{EditorGizmoAxis::None};  ///< 光标悬停的箭头轴（驱动写）
 	std::atomic<EditorGizmoAxis> gizmoAxis{EditorGizmoAxis::None};       ///< 拖动中的箭头轴（驱动写）

@@ -449,8 +449,13 @@ get_property(RGL_SPV GLOBAL PROPERTY RGL_SPV_OUTPUTS)
 set(RGL_BASE_MODULE_SOURCES
     # ── 纯值 / 数学 / 配置解析 / 资产解析 —— **整层无设备依赖** ──
     "${CMAKE_CURRENT_SOURCE_DIR}/base/camera.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/overlay_primitives.cppm"  # 屏幕空间中性绘制原语（rlbase，纯值、零 ImGui）：Line/Triangle/Circle/Text/OverlayFrame，rlgame 产原语、rlframe 的通用 ImGui 叠加层消费（债-226：app 零 ImGui 依赖）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/input_types.cppm"   # 规范化输入值层（零 SDL / 零设备）：Key/MouseButton/GamepadButton/GamepadAxis/InputSnapshot/ActionValue。拆的判据 = 输入输出类型：它是设备后端与动作层共用的**值**，既不属于 SDL 后端（rlbase 不 link SDL）也不属于规则解析（input_map）。判据 = tests/test_input_map.cppm / test_camera_follow.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/input_map.cppm"     # configs/input.lua 的解析 + 每帧 resolve（rlbase，纯 CPU）。拆的判据 = 输入形态：input_types 吃设备值，本模块吃「源文件 + 快照」吐动作，失效形态不同轴（规则错 vs 设备翻译错）。判据 = tests/test_input_map.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/control_dispatch.cppm"  # 控制请求的纯裁决内核（rlbase：零 SDL / 零 wx / 零 ECS / 零 GPU 类型，只 import rlstd）：三层裁决（模式门 → 来源权威 → 目标域内重要度）+ 四态处置 + Routed<T> 准入凭据。拆的判据 = 输入输出类型与职责边界：它不认识设备事件、不搬 payload、不持业务状态，只吃请求元数据吐裁决；与 input_types/input_map（设备值与动作映射）失效形态不同轴（越权/冲突/遮挡 vs 翻译错）。判据 = tests/test_control_dispatch.cppm；设计稿 = docs/控制入口与wx协议_设计.md §1.1 / §5 第 0 段
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/control_dispatch_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身——接口只留类型/策略形状/声明，裁决机制（策略表 + 三层算法 + 原因拼装）住本例）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/controller_registry.cppm"  # 控制器清单与元数据（rlbase：零 SDL/wx/ECS/Vulkan，只 import rlstd + control_dispatch 的 ControlMode）：ControllerDesc（域/后端/脚本/相位/显式序/模式集合/输入集合/消费者）+ 三个域（Native/Field/Legacy 统一兜底桶）+ 查询与校验。为什么单独一个模块（拆的判据 = 职责边界）：它是声明清单，不是调度器也不是裁决器；dispatcher 回答“这条请求能不能进”，注册表回答“有哪些控制器、元数据对不对”，失效形态不同轴（越权/冲突 vs 分类错/悬空引用）。不 import frame_hooks（带 entt）而自持相位词表，保持纯逻辑可单测。判据 = tests/test_control_registry.cppm；设计稿 = docs/控制入口与wx协议_设计.md §3.1/§3.2
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/controller_registry_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身——接口只留类型/查询声明，清单数据表 + 校验机制住本例）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/external_viewport.cppm"  # 宿主窗口自建 present surface 的线程安全描述（平台/display/surface/像素尺寸/缩放）：wx 原生 Wayland 的 wl_subsurface 走外部 VkSurfaceKHR 时用。零 Vulkan/SDL/wx ⟹ rlbase；GUI 线程写尺寸、引擎线程读
     "${CMAKE_CURRENT_SOURCE_DIR}/base/procedural_geometry.cppm"  # RTGI 批 1：程序化几何生成器（盒 / UV 球）。三条光追依赖性质（绕序朝外 / 全局索引 / UV 手性一致）全部闭式可判，零设备 ⟹ rlbase。判据 = tests/test_procedural_geometry.cppm；为什么需要它 → docs/rtgi_plan.md §9.5
     "${CMAKE_CURRENT_SOURCE_DIR}/base/procedural_geometry_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET）
@@ -840,6 +845,8 @@ set(RGL_GAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/play_script.cppm"  # P3-play 试玩控制器**宿主**接口（rlgame）：PlayScript（持一台 lua_cpp embed::State + 两个入口句柄）+ PlayTargets（两枚实体/整图快照/尺度）+ PlayRequest（scene.lua 的 play 块经 ctx 送进来）+ PlayProbeInput（无头探针的输入替身）。住 rlgames 而非 main:play = **测试要能链到真宿主**（tests 不链入口模块）；不能住 rlscene = FFI 要调 mesh_play_rules（分层闸门禁内核 import 编辑器层）。先例形态 = rlscene 的 physics_script。🔴 宿主不含玩法
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/play_script_impl.cppm"  # play_script 的实现分区（`:impl`）：FFI 词汇表（PlayVec3/PlayError + 17 条 extern（16 条带 context 的引擎面：一半转发 mesh_play_rules 查询、三写 Transform/AnimationState；外加无 context 的 log）+ 宿主上下文（Extern 携带，无文件静态指针）+ State 生命周期（load 跑 on_start / frame 类型化实参调 on_frame）。契约清单 = PlayScript::ffiContractJson()，对账 = just lua-stub-check + tests/test_play_script.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/editor_ui_link.cppm"  # wx 外壳 ↔ 引擎线程的命令/状态面（水平量 + 计数信号 + 状态行）；零 wx/SDL/registry ⟹ rlgame；判据 = main:cell_map_ui 交互驱动与 wx 面板共用（旧高度/推箱字段已随 P2b-2c 删除）
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_support.cppm"  # P2b-2d（债-226 搬家）：CellMap 驱动无状态支撑面（mesh_cell_support）——目录查表 + 三向箭头几何发布 + Gizmo 命中/拖动/提交计算 + 辅助线投影；零 ECS/零 ImGui，相机/渲染尺寸由 app 传 CellMapView。判据 = 纯算术测试 + 驱动/叠加层共用；从 main:cell_map_support 下沉到 rlgame
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_overlay.cppm"  # P2b-2d（债-226 搬家）：画面内三向箭头/辅助线的**中性绘制原语构建**（mesh_cell_overlay）——只读 EditorUiLink 发布量产出 OverlayFrame，不 include ImGui/不建窗口；rlframe 的 makeOverlayDraw 负责画，app 只注册（rgl/app 零 ImGui.h）。从 main:cell_overlay 下沉到 rlgame
 )
 
 set(RGL_APP_MODULE_SOURCES
@@ -864,11 +871,9 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wiring.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map.cppm"  # P2b-2c：CellMap 编辑器的**唯一**引擎侧接线（main:cell_map）——旧 4×4 编辑器路径已删除；缝 = 接线（通道/首版/帧首 drain/view 选中投影）vs 交互驱动（main:cell_map_ui）vs 无头脚本（main:cell_map_probe）vs wx 控件（main:cell_panel），失效形态不同轴。driver/probe/静态三形态共用帧首 drain；cellMapDocPresent() 为真才接线
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_ui.cppm"  # P2b-2b：CellMap 交互驱动（main:cell_map_ui）——把 wx 面板命令与鼠标射线翻成 CellMapSession 命令并发布 doc/view；与 main:cell_map 的「通道接线」、main:cell_map_probe 的「无头脚本」失效形态不同轴（命令没到 vs 通道断 vs 帧号写错），不 import 待删的旧网格探针
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_support.cppm"  # P2b-2d：CellMap 驱动无状态支撑面（main:cell_map_support）——目录查表 + 三向箭头几何发布 + Gizmo 松手提交计算；有状态 tick/拖拽/发布仍在 main:cell_map_ui（算错一格 vs tick 顺序错，不同轴 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_probe.cppm"  # P2b-2b：CellMap 无头验收脚本（main:cell_map_probe）——RGL_EDITOR_PROBE 四段 cell-* 脚本 + 每步 doc/view 发布与验收日志；与旧网格探针互不依赖（不 import Probe/ProbeStep/driveProbe），P2b-2c 删旧时零牵动
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_play.cppm"  # P3-play：村庄试玩的**引擎接线**分区（main:play）——play.lua 存在性开关 + 严格解析、池槽→实体、挂 AnimationState、每帧写主角 Transform、E 交互换宝箱 clip、postCamera 帧槽（既有槽则串接不覆盖）。拆的判据 = 生命周期阶段 + 职责：规则住 rlgame 的 mesh_play（纯值，可离线钉），本分区只做「配置→ECS 事实→帧槽」；失效形态是「接线时序/池认不出/组件没挂上/帧槽被占」，与「判错一格」不同轴。无 play.lua = 一行都不做（village / mesh_cell 旧锚逐字节不变就是这条的判据）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_panel.cppm"  # P2b-2b：CellMap 专用 wx 面板（main:cell_panel）——pimpl 藏 wx 类型，接口只前向声明 wxWindow；控件只 ++EditorUiLink 计数信号，不碰会话/设备。与 main_wx 的旧面板并存，按 cellMapDocPresent() 分支选其一，旧面板代码逐字不动
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_overlay.cppm"  # P2b-2d：画面内三向箭头 Gizmo（main:cell_overlay）——只在选中摆放旁画 X/Z/Y 三根箭头并把拖动翻成 EditorUiLink 目标格/层水平量；按钮/下拉/状态全留 wx 面板，不复刻、不碰 CellMapSession/doc/registry。挂点 = ImGuiLayer::setCustomDraw（main:imgui_wiring 装配）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_imgui_wiring.cppm"  # P2b-2d：ImGui 层钩子装配分区（main:imgui_wiring）——四段挂载（InputFilter.consume / Renderer 帧末钩子 / 参数页构建器 / 编辑器叠加层绘制回调），自 main:impl 按职责拆出（加叠加层后 505/500；钩子装配 vs 启动编排失效形态不同轴 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wx.cppm"  # wxWidgets 外壳分区（wxFrame + 视口 + 操作面板 + 引擎线程）；无 wx 构建时退化成拒绝入口
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland.cppm"  # 原生 Wayland 视口桥主接口（聚合 iface + impl 两个分区）

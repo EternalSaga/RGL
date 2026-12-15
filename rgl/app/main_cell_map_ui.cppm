@@ -31,11 +31,12 @@ export module main:cell_map_ui;
 
 import main;
 import rlstd;
-import ecs;                  // WindowExtent / RenderExtent / WindowScale
+import ecs;                  // RenderExtent
 import editor_channel;      // EditorChannel / DocSnapshot / ViewSnapshot
 import editor_ui_link;      // EditorUiLink / EditorTool
-import :cell_map_support;   // 目录查表 + Gizmo 几何/拖动状态机/辅助线（无状态支撑面）
-import input_types;         // InputSnapshot / MouseButton
+import mesh_cell_support;   // 目录查表 + Gizmo 几何/拖动状态机/辅助线（rlgame 无状态支撑面；相机视图由本驱动传入）
+import input_types;         // InputSnapshot / InputActions / MouseButton
+import input_map;           // mergeTrigger（面板计数与动作边沿合并）
 import camera;              // Camera / cameraView / composeProj / screenRay / CameraFollowTarget
 import mesh_cell_map;       // CellMap / Placement / CellCorner / footprintOf
 import mesh_cell_apply;     // PlacementAssetInfo / PlacementBounds 的视觉尺寸口径
@@ -94,8 +95,10 @@ public:
 	void tick(uint64_t frame);
 
 private:
-	/** 鼠标逻辑坐标 → 渲染像素（与旧驱动同口径：WindowScale / RenderExtent / WindowExtent）。 */
+	/** 指针渲染像素（入口已统一换算，见 input_types::logicalToRenderPixel）。 */
 	[[nodiscard]] glm::vec2 cursorPixel() const;
+	/** 当前相机 + 渲染尺寸 → 本帧投影视图（传给 rlgame 支撑面）。 */
+	[[nodiscard]] CellMapView cellView() const;
 	/** 放置工具的**回落**原型 = 目录首条目（恒非空，判据在构造函数注释与接线侧）。
 	 * 🔴 只有两条路读它：资产表为空（外壳还没发布）或下拉选中的 asset 不在目录里。
 	 * 正常路径按选中条目查（`findAssetInfo`）。适配占格 / 相机跟随的对象是**已选中的那条
@@ -154,8 +157,12 @@ private:
 
 	/** 处理面板的计数信号（旋转/缩放/适配/层/删除/撤销/重做）。 */
 	void handleCommands();
-	/** 撤销/重做计数信号。 */
+	/** 撤销/重做：面板计数差值与 editor.undo/redo 按下沿合并后各执行一次。 */
 	void handleUndoRedo();
+	/** 执行一次会话撤销并发布。 */
+	void applyUndo();
+	/** 执行一次会话重做并发布。 */
+	void applyRedo();
 	/** 旋转计数信号。 */
 	void handleRotate();
 	/** 等比缩放计数信号（两个方向各自记上次值）。 */
@@ -195,16 +202,13 @@ private:
 };
 
 inline glm::vec2 CellMapUiDriver::cursorPixel() const {
-	const auto& snapshot = registry.ctx().get<InputSnapshot>();
-	const auto& window = registry.ctx().get<WindowExtent>();
-	const auto& render = registry.ctx().get<RenderExtent>();
-	// 鼠标是前端逻辑点（Wayland 按逻辑点给），先乘 displayScale，再按 render_scale 换算。
-	const float uiScale = registry.ctx().get<WindowScale>().value;
-	const float sx = window.width > 0 ? static_cast<float>(render.width)
-			/ static_cast<float>(window.width) : 1.0f;
-	const float sy = window.height > 0 ? static_cast<float>(render.height)
-			/ static_cast<float>(window.height) : 1.0f;
-	return {snapshot.mousePos.x * uiScale * sx, snapshot.mousePos.y * uiScale * sy};
+	// 入口（eventSystem）已用共享换算把逻辑点折算成渲染像素——这里不再乘任何 scale。
+	return registry.ctx().get<InputSnapshot>().pointer.pixel;
+}
+
+inline CellMapView CellMapUiDriver::cellView() const {
+	const auto& extent = registry.ctx().get<RenderExtent>();
+	return makeCellMapView(registry.ctx().get<Camera>(), extent.width, extent.height);
 }
 
 inline std::optional<ScreenRay> CellMapUiDriver::rayAt(glm::vec2 pixel) const {
@@ -252,7 +256,7 @@ inline void CellMapUiDriver::publishStatus() {
 	ui.selectedPlacement = selected;
 	const Placement* at = selectedPlacement();
 	ui.selectedAsset = at != nullptr ? at->asset : 0;  // 面板按它在资产表里查 label
-	publishCellGizmoGeometry(registry, session, *catalog, selected, ui);
+	publishCellGizmoGeometry(cellView(), session, *catalog, selected, ui);
 }
 
 inline void CellMapUiDriver::publishView() {
@@ -380,7 +384,7 @@ inline void CellMapUiDriver::updateDrag(glm::vec2 pixel) {
 	guide.targetLevel = levels ? static_cast<int32_t>(levels->highest)
 		: static_cast<int32_t>(at->level);
 	guide.targetValid = inMap;
-	publishCellDragGuide(registry, session, *at, guide, ui);
+	publishCellDragGuide(cellView(), session, *at, guide, ui);
 	if (!drag.active)
 		return;  // 还在原格：只保留按下时的选中状态行，不刷屏
 	ui.setStatus(fmt::format("移动摆放 id={} → 格 ({}, {})，松手落位",
@@ -537,29 +541,42 @@ inline void CellMapUiDriver::handleDelete() {
 	ui.setStatus(fmt::format("删除：摆放 id={} 不存在（doc 不变）", id));
 }
 
+inline void CellMapUiDriver::applyUndo() {
+	if (std::optional<DocSnapshot> snapshot = session.undo()) {
+		if (selectedPlacement() == nullptr)
+			selected = -1;  // 撤销后选中 id 已不存在
+		publishDoc(*snapshot, fmt::format("撤销 → doc 版本 {}（撤销栈 {} / 重做栈 {}）",
+			snapshot->generation, session.undoDepth(), session.redoDepth()));
+	} else
+		ui.setStatus("撤销栈为空");
+}
+
+inline void CellMapUiDriver::applyRedo() {
+	if (std::optional<DocSnapshot> snapshot = session.redo()) {
+		if (selectedPlacement() == nullptr)
+			selected = -1;
+		publishDoc(*snapshot, fmt::format("重做 → doc 版本 {}（撤销栈 {} / 重做栈 {}）",
+			snapshot->generation, session.undoDepth(), session.redoDepth()));
+	} else
+		ui.setStatus("重做栈为空");
+}
+
 inline void CellMapUiDriver::handleUndoRedo() {
-	const uint32_t undo = ui.undoRequest.load();
-	if (undo != lastUndo) {
-		lastUndo = undo;
-		if (std::optional<DocSnapshot> snapshot = session.undo()) {
-			if (selectedPlacement() == nullptr)
-				selected = -1;  // 撤销后选中 id 已不存在
-			publishDoc(*snapshot, fmt::format("撤销 → doc 版本 {}（撤销栈 {} / 重做栈 {}）",
-				snapshot->generation, session.undoDepth(), session.redoDepth()));
-		} else
-			ui.setStatus("撤销栈为空");
-	}
-	const uint32_t redo = ui.redoRequest.load();
-	if (redo != lastRedo) {
-		lastRedo = redo;
-		if (std::optional<DocSnapshot> snapshot = session.redo()) {
-			if (selectedPlacement() == nullptr)
-				selected = -1;
-			publishDoc(*snapshot, fmt::format("重做 → doc 版本 {}（撤销栈 {} / 重做栈 {}）",
-				snapshot->generation, session.undoDepth(), session.redoDepth()));
-		} else
-			ui.setStatus("重做栈为空");
-	}
+	// 两路触发合并成同一会话操作，同帧只执行一次：
+	//   · 面板计数（wx 按钮，计数差值）；
+	//   · InputActions 的按下沿（Ctrl+Z / Ctrl+Y，快捷键不再由 wx 特判）。
+	// OR 之后只调一次 apply，而不是两路各调一次（否则同帧撤销两步）。
+	const auto* actions = registry.ctx().find<InputActions>();
+	const bool undoEdge = actions != nullptr && actions->get("editor.undo").pressed;
+	const bool redoEdge = actions != nullptr && actions->get("editor.redo").pressed;
+
+	const bool undoRequested = mergeTrigger(undoEdge, lastUndo, ui.undoRequest.load());
+	const bool redoRequested = mergeTrigger(redoEdge, lastRedo, ui.redoRequest.load());
+
+	if (undoRequested)
+		applyUndo();
+	if (redoRequested)
+		applyRedo();
 }
 
 inline void CellMapUiDriver::handleCommands() {
@@ -582,7 +599,7 @@ inline void CellMapUiDriver::pressAt(glm::vec2 pixel) {
 
 inline void CellMapUiDriver::holdGizmo(glm::vec2 pixel, bool left, bool released) {
 	if (left)
-		updateCellGizmoDrag(gizmoDrag, registry, session, ui, pixel);
+		updateCellGizmoDrag(gizmoDrag, cellView(), session, ui, pixel);
 	if (!released)
 		return;
 	const CellGizmoCommitOutcome outcome = finishCellGizmoDrag(gizmoDrag, session, ui, selected);
@@ -612,7 +629,8 @@ inline void CellMapUiDriver::handleMouseEdges() {
 inline void CellMapUiDriver::tick(uint64_t frame) {
 	handleCommands();
 	handleMouseEdges();
-	updateCellCameraFollow(registry, session, *catalog, selected, ui);
+	updateCellCameraFollow(registry.ctx().get<CameraFollowTarget>(), session, *catalog, selected,
+		ui.followSelected.load());
 	publishStatus();
 	if (auto* logger = RLLogger::getInstance(); logger != nullptr && frame % 600 == 1)
 		logger->debug("cell_map[wx]: 工具={} 选中摆放={} doc gen={} undo={} redo={}",

@@ -107,6 +107,7 @@ set(RGL_TEST_SOURCES
     test_light_orbit.cppm       # 点光按帧绕圈（在飞帧计划 §3.2 的激励源）：位置是帧号纯函数的三个锚 + 场景档 orbit 解析正反用例 + direction 仍被拒
     test_scene_sidecar_defaults.cppm  # 场景配置下沉批 1：sidecar `scene` 段 → SceneConfig 的**合并优先级**（全局显式标志 > sidecar 默认，四块各一条正反两例 + 🔴 只有 sh_band_gain 不算覆盖 + lights[0] 同步正反两例 + 多模型冲突点名两个文件 + enabled 三源派生 + 空 sources 门关）。规则本体 = rgl/base/scene_sidecar_defaults.cppm；判据分工：标志置位在 test_scene_config，sidecar 解析在 test_asset_profile
     test_physics.cppm           # 刚体物理世界（Jolt pimpl）：落体/堆叠/冲量扭矩/推塔/确定性/句柄生命周期；纯 CPU 无设备
+    test_physics_input.cppm     # 物理输入翻译（physicsInputSystem，纯 CPU 零设备）：physics.* 的 pressed 边沿 → PhysicsActions 三标志 / held-only 不触发（反向半边，钉边沿不钉电平）/ 缺 InputActions 或 PhysicsActions 安全 no-op / 动作名不匹配不置位；P-M1–P-M4 变异红线
     test_physics_script.cppm    # 物理脚本 system 的入口契约：LuaFunction/State::call 装载与每帧调用 + 严格全局反向用例 + 入口表缺函数点名 + FFI 契约清单是注册表现量（context 不进脚本面）
     test_lua_graph_plan.cppm    # S1 spike：Lua 显式 typed builder 与手写 C++ plan 落图逐位等价（图/附件表摘要 + diff 三段 + compile）+ 两次求值确定性 + 未知 usage/锚点/语法错误/error() 行号 + 指令预算拦死循环
     test_lua_config.cppm        # 2026-11-10 sol2→lua_cpp 迁移：`LuaValue` 的 nil / false / 类型不符 三态边界（false 是值不是缺键；非布尔一律 nullopt 不做 truthiness 转换）——全项目每枚可选键的「缺省回落」都踩在这个判据上，而它由 VM 语义决定，不由读取侧的 `if` 决定
@@ -120,6 +121,7 @@ set(RGL_TEST_SOURCES
     test_mesh_cell_map.cppm     # P1 CellMap SoA 数据层（rlgame，纯 CPU）：非方形/1500² 行主序索引 + 四列 11.25MB 锚 + 四 yaw 足迹 + 派生列重建（填/清/越界/重叠点名）+ validate 全规则反向（尺寸/上限/单位/原点/列长/id/足迹/yaw/scale/door/重叠/漂移/links）+ 576 脏块边界与跨块裁剪；M1–M9 变异红线
     test_mesh_placement_tool.cppm  # P2a 摆放工具纯函数（rlgame，纯 CPU）：吸附 floor 边界/负坐标/右或下界外/非整数 origin/unit 0.33 + 足迹层号平与起伏 + id 分配与耗尽 + yaw 四档与负/400 步 + 2.2×3.2 适配 0.33/1.1 闭式与上下界 clamp + 缩放手柄往返/非法值 + checkPlacement 全字段与 ignoreId；M1–M8 变异红线
     test_mesh_gizmo_hit.cppm       # 三向箭头屏幕命中纯算术（rlgame，纯 CPU）：线段距离夹端点/退化线段 + 命中半径外不认 + 共用原点按方向破平局（次序反过来仍取对的那根）+ 步数半步进位与负向对称/非法步长 + 格线窗口小图整图/大图 ±16 夹图界；M1–M5 变异红线
+    test_mesh_cell_overlay.cppm   # 债-226：叠加层中性原语构建（rlgame，纯 CPU、零 ImGui）：空状态 + 辅助线样式/文字 + 放置工具不画箭头 + 三轴次序与颜色 + 活动轴优先悬停 + 无效/退化轴过滤；M1–M5 变异红线
     test_mesh_cell_session.cppm  # P2a 会话层（rlgame，纯 CPU）：首版 gen1/payload 往返 + 自动与显式 id + add/remove/move/rotate/scale/level/fit 各自 doc 正确、undo/redo 逐字段还原 + 新编辑截断重做 + 拒绝/无变化/空命令不领序号 + 旋转后越界或重叠拒绝 + 混合命令一条撤销；M1–M9 变异红线
     test_mesh_cell_apply.cppm   # P2b-1 CellMap → ECS 投影（rlgame，零设备）：闭式矩阵逐列（yaw=90 足迹交换、中心 x/z + 视觉三轴×scale + 层高半高）+ 三份 Transform 派生 + CullSphere 不变 + 同资产 id 升序占槽/删后重排/旧槽 y=-50 保留 baseScale + 多资产不串池 + 容量/缺 info/缺池/缺 Transform/非法尺寸失败且哨兵逐位不变 + bindings 与纯查询一致/空摆放空绑定 + 按 objectSlot 升序与失败分布；M1–M10 变异红线
     test_camera_ray.cppm        # 相机/投影/射线共享判据（rlbase camera）：composeProj 与 glm::perspective 逐位同 + 中心像素方向 + Y 翻转/非对称视口 + 投影→反投影往返 + 退化视口/奇异矩阵 nullopt
@@ -146,6 +148,8 @@ set(RGL_TEST_SOURCES
     test_root_transform_absolute.cppm  # 相对坐标批 3 第二刀：绝对层是不是**真** double 位姿——1e6 工作点上「配置小数 → 相对值」的闭式保真度（含 float 影子反向半边 + 在网格上的控制样本否掉断言恒真）/ rootTransformOf 的乘法顺序 T·Rx·Ry·Rz·S（线性部分逐位 + 与换序形态分家 + 出厂形态逐位相同 = 出厂锚不必改的机器理由）（生产点落库那条随内建 cube 一并删除）
     test_input_map.cppm         # 规范化输入值 + Lua 动作映射：解析正反（未知前缀/键名/手柄按钮/非法死区/actions 非表/重复动作/空动作）+ 求解（多绑定 OR、键盘/鼠标/手柄、冲量 vs level、± 轴、pressed/released 边沿、上一帧状态）+ 死区闭式 + 缺文件默认表复现 WASD/左键/滚轮；M1–M10 变异红线
     test_input_sdl.cppm         # SDL 设备层（不依赖窗口）：P0 跨帧 KeyDown 持有 / KeyUp 清除 / 失焦清键鼠保手柄；P1 摇杆成对径向死区闭式 + 扳机不套死区
+    test_control_dispatch.cppm  # 控制裁决内核（rlbase，纯 CPU 零设备）：模式门（试玩 Refuse 编辑器写控制且非 Drop / 生命周期命令放行 / 编辑器不激活试玩控制器）+ 来源权威（编辑器控制压 SDL3 相机连续量 Drop、无占用反向 Accept、ImGui > wx、试玩游戏设计 > ImGui）+ 域内重要度与跨域不比较 + coalesceKey 同帧最新 revision 与跨帧重置 + 命令/边沿只 Refuse 绝不 Drop + owner 冲突点名双方/不同模式不误报 + owner.mode 必须等于当前模式（modeLifecycle 也不绕过）+ Routed<T> 不可伪造且 payload 零拷贝 + 四态统计正反读数；M1–M14 变异红线
+    test_control_registry.cppm  # 控制器清单与元数据（rlbase，纯 CPU 零设备）：五条当前控制器全部在册且 order 严格升序 / 域分类（physics 演示与遗留 F-G-R 在 Legacy、play_demo 在 Field、相机与编辑器工具在 Native）/ Legacy 不进正式模式查询 / 默认表校验零问题（同一校验器对坏表必须出声）/ 合成坏表九种形态逐项点名（空 id、重复 id、Legacy 带模式、Legacy 缺 reason、非 Legacy 缺模式、非 Legacy 缺 consumer、Lua 缺 script、Native 带 script、modes 重复）；V1–V13 变异红线
     test_camera_follow.cppm     # 相机动作消费纯函数 + 跟随姿态：目标 A→B 收敛 / 无输入与 invalid 逐位不动 / 60Hz vs 120Hz <1mm / 硬跟随与退化点不出 NaN / fps 平移与 zoom 半径闭式 / registry 夹具只装 Camera+Actions+Follow；M1–M8 变异红线
     test_camera.cppm            # 相机数学
     test_camera_absolute_domain.cppm  # 债-151 的守卫：绝对层量不许先收窄成 float32 再相减（一族四处）

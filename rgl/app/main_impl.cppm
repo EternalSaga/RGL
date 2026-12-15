@@ -20,7 +20,6 @@ import main;  // clang 不给 partition impl unit 隐式 import 主接口——�
 import :animation;  // 启动期动画预检（容量 + clip 存在性；本文件顶到 500 行代码上限后拆出）
 import :rtgi;  // RTGI 装配数据准备分区（实例颜色/几何表；2026-11-01 M1 拆出）
 import :shadow_resolve;  // S3d：启动期 shadow 解析 → 装配事实（在 ShaderRegistry 之前调用）
-import :cell_overlay;  // 画面内三向箭头 Gizmo（只画箭头、只写 EditorUiLink 目标量；按钮/下拉/状态全留 wx 面板）
 import :imgui_wiring;  // ImGui 层钩子装配（调试面板 + 编辑器叠加层；自 main:impl 按职责拆出）
 import rlstd;
 import rlvk;  // vk::raii::CommandBuffer 等（imgui hook lambda 形参类型）
@@ -532,8 +531,8 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	const PreWindow& pre, const std::shared_ptr<EditorUiLink>& editorUi) {
 	// 窗口/应用状态（eventSystem 写）+ 每帧 system 的单例数据（context）：
 	// WindowExtent/AppExit（ecs.cppm）、SceneSpin/SceneBounds/ViewProjection（scene.cppm）、
-	// FrameDrawList（vkrenderer.cppm，渲染 system 产出、drawFrame 消费）、
-	// InputEvents（camera.cppm，遗留事件流；规范化快照/动作/跟随槽见 wireInputContexts）
+	// FrameDrawList（vkrenderer.cppm，渲染 system 产出、drawFrame 消费）
+	//（规范化快照/动作/跟随槽见 wireInputContexts）
 	wireWindowContexts(registry, pre);
 	// wx 外壳命令/状态面（main:cell_map_ui 的交互驱动与 main:wx 共用同一枚）；
 	// 必须在 wireHotReload（→ wireCellMapDrain）之前进 ctx。
@@ -541,7 +540,6 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 		registry.ctx().emplace<std::shared_ptr<EditorUiLink>>(editorUi);
 	registry.ctx().emplace<AppExit>();
 	registry.ctx().emplace<Camera>(std::move(configs.camera.camera));
-	registry.ctx().emplace<InputEvents>();
 	registry.ctx().emplace<InputFilter>();  // Phase 10 调试层输入先手过滤器（imgui 装配；缺省空 = 不过滤）
 	registry.ctx().emplace<DebugPanelState>();  // 面板跨帧 UI 态（材质选择器等，10.2c）
 	// 输入层（InputMap/InputSnapshot/InputActions/CameraFollowTarget/SdlInputDevice）

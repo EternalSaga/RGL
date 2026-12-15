@@ -2,6 +2,7 @@ module;
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_events.h>
 #include <entt/entt.hpp>
+#include <glm/glm.hpp>  // glm::vec2（Pointer 的逻辑点/像素点）
 export module ecs:frame_input;
 
 /**
@@ -53,8 +54,7 @@ import vk_resources;
 import diagnostics;     // pickingProbeTick 的脚本化点选探针门（configs/diagnostics.lua）
 import param_registry;   // DebugPanelState（批 10.7 点选跳页请求位）
 import scene_context;   // SelectedObject / MeshRef / MaterialRef（applyPickedSlot）
-import camera;          // InputEvent / InputEvents（遗留事件流类型，物理只读）
-import input_types;     // InputSnapshot / InputActions（规范化快照 + 每帧动作）
+import input_types;     // InputSnapshot / InputActions / Pointer / logicalToRenderPixel
 import input_map;       // InputMap / resolveActions（动作映射的唯一求解入口）
 import input_sdl;       // SdlInputDevice / keyToSdlKey（唯一认识 SDL 的设备层）
 import input_probe;     // ProbeEvent / ProbeEventSink + uiClickProbeTick / cameraProbeTick
@@ -67,8 +67,8 @@ namespace RGL {
  *
  * 必须在 filter 之前判定：imgui 的 WantCaptureKeyboard 是**粘性**状态（点过面板后
  * 恒为真，见 git:调试历史 "面板吞键盘"事故），若让 Esc 先过 imgui 就会被吞掉、
- * 永远到不了这里。返回 true = 本事件是 Esc（调用方据此跳过 filter，键事件仍照常
- * 产 InputEvents——Esc 非相机绑定键，相机自然无响应）。
+ * 永远到不了这里。返回 true = 本事件是 Esc（调用方据此跳过 filter，键事件仍照常写快照——
+ * Esc 非相机绑定键，相机自然无响应）。
  */
 bool handleEscapeDeselect(entt::registry& rg, const SDL_Event& event) {
 	if (event.type != SDL_EVENT_KEY_DOWN || event.key.key != SDLK_ESCAPE)
@@ -106,45 +106,51 @@ void applyWindowResizeExtent(entt::registry& rg, WindowExtent& extent, const SDL
 }
 
 /**
+ * 本帧指针（逻辑点 → 渲染像素的**唯一换算点**）：读 WindowScale / WindowExtent /
+ * RenderExtent，调用 input_types 的共享函数 `logicalToRenderPixel`。
+ * eventSystem 与点选请求共用它，不再各写一份公式。
+ * @param rg registry（读 WindowScale/WindowExtent/RenderExtent）
+ * @param logical 前端逻辑坐标
+ * @return 同时带逻辑点与渲染像素点的 Pointer
+ */
+[[nodiscard]] Pointer pointerAt(entt::registry& rg, glm::vec2 logical) {
+	const auto* scale = rg.ctx().find<WindowScale>();
+	const auto& window = rg.ctx().get<WindowExtent>();
+	const auto& render = rg.ctx().get<RenderExtent>();
+	return Pointer{.logical = logical,
+		.pixel = logicalToRenderPixel(logical, scale ? scale->value : 1.0f,
+			{static_cast<float>(window.width), static_cast<float>(window.height)},
+			{static_cast<float>(render.width), static_cast<float>(render.height)})};
+}
+
+/**
  * 左键点选请求（eventSystem 内联逻辑提出，控 eventSystem 认知复杂度）。
- * **坐标换算在此**：SDL 鼠标事件是逻辑点，而点选回读的 objectID 附件按**渲染像素**
- * 索引 ⟹ 两级换算：
- *   ① 逻辑点 → 窗口像素：乘 `WindowScale`（未装配 = 1.0，等价于无缩放/无窗口路径）；
- *   ② 窗口像素 → 渲染像素：乘 `RenderExtent / WindowExtent`（批 14.3，renderScale≠1
- *      时才 ≠1；漏掉它 = 点窗口右下角会采样到 RT 之外，被 clamp 到边缘 → 打偏）。
+ * 坐标换算走 `pointerAt`（与帧首 Pointer 同一份公式）：SDL 鼠标事件是逻辑点，
+ * 而点选回读的 objectID 附件按**渲染像素**索引。
  * 脚本化探针 pickingProbeTick 直接以像素坐标调钩子，故不经此处（否则会被二次缩放）。
  * 钩子未挂 = 零调用（与原内联写法等价）。
- *
- * 第 ② 级用**两个 extent 的比值**而不是直接读 renderScale：比值取自实际分配出的网格，
- * 取整后（1001×0.75=751 而非 750.75）比例仍然精确，不会与 RT 尺寸差半个像素。
- * WindowExtent 为 0（理论上不该发生：建窗即有尺寸）时比值回落 1.0 = 退化成旧行为。
  */
 void requestPickAtCursor(entt::registry& rg, float logicalX, float logicalY) {
 	auto* pk = rg.ctx().find<PickingHook>();
 	if (!pk || !pk->requestPick)
 		return;
-	const auto* scale = rg.ctx().find<WindowScale>();
-	const float s = scale ? scale->value : 1.0f;
-	const auto& we = rg.ctx().get<WindowExtent>();
-	const auto& re = rg.ctx().get<RenderExtent>();
-	const float rx = we.width > 0u ? static_cast<float>(re.width) / static_cast<float>(we.width) : 1.0f;
-	const float ry = we.height > 0u ? static_cast<float>(re.height) / static_cast<float>(we.height) : 1.0f;
-	pk->requestPick(logicalX * s * rx, logicalY * s * ry);
+	const Pointer pointer = pointerAt(rg, glm::vec2{logicalX, logicalY});
+	pk->requestPick(pointer.pixel.x, pointer.pixel.y);
 }
 
 /**
  * 中央事件轮询（唯一 SDL_PollEvent 调用点，设计稿 §0/§7 的事件流所有权）：
- *   · `InputEvents` **每帧只在这里清一次上帧残留**，其后帧内所有消费者（物理 F/G/R、编辑器）
- *     只读——相机不再消费/清空这条流；
- *   · SDL 键/鼠标/手柄经 SdlInputDevice 翻成规范化 `InputSnapshot`，再用 `InputMap`
- *     求解出本帧 `InputActions`（相机唯一输入源）；
+ *   · SDL 键/鼠标/手柄经 SdlInputDevice 翻成规范化 `InputSnapshot`（含修饰键与逻辑指针），
+ *     再用 `InputMap` 求解出本帧 `InputActions`；
+ *   · 本帧事件轮询之后、动作求解之前把 `Pointer` 的渲染像素换算一次（唯一换算点）；
  *   · 窗口状态（WindowExtent/AppExit）直接写入，不走事件；InputFilter 仍先手吞调试层事件；
  *   · 手柄热插拔事件先于 filter 处理（不涉及 UI 焦点）。
- * @param rg registry（写 WindowExtent/AppExit/InputEvents/InputSnapshot/InputActions；读 InputFilter/InputMap/SdlInputDevice）
+ * @param rg registry（写 WindowExtent/AppExit/InputSnapshot/InputActions；
+ *   读 InputFilter/InputMap/SdlInputDevice）
  */
 /** 翻译一条 SDL 事件；返回 true = 被 InputFilter 吞掉（不计入设备快照）。 */
 [[nodiscard]] bool translateOneEvent(entt::registry& rg, const SDL_Event& event,
-	InputSnapshot& snapshot, InputEvents& legacy, InputFilter* filter) {
+	InputSnapshot& snapshot, InputFilter* filter) {
 	const bool isGamepad = event.type == SDL_EVENT_GAMEPAD_ADDED
 		|| event.type == SDL_EVENT_GAMEPAD_REMOVED;
 	const bool isFocusLost = event.type == SDL_EVENT_WINDOW_FOCUS_LOST;
@@ -172,7 +178,7 @@ void requestPickAtCursor(entt::registry& rg, float logicalX, float logicalY) {
 		case SDL_EVENT_GAMEPAD_REMOVED:
 		case SDL_EVENT_WINDOW_FOCUS_LOST:
 			if (deviceSlot && *deviceSlot)
-				(*deviceSlot)->handleEvent(event, snapshot, legacy);
+				(*deviceSlot)->handleEvent(event, snapshot);
 			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT)
 				requestPickAtCursor(rg, event.button.x, event.button.y);
 			break;
@@ -195,24 +201,24 @@ void finishInputFrame(entt::registry& rg, const InputActions& prev) {
 
 /**
  * 中央事件轮询（唯一 SDL_PollEvent 点，设计稿 §0/§7 的事件所有权）：
- * 每帧开头只清一次上帧 InputEvents；帧内所有消费者只读；键鼠/手柄翻成 InputSnapshot，
- * 再经 InputMap 求解出 InputActions（相机唯一输入源，物理仍读遗留事件流）。
+ * 轮询本帧 SDL 事件 → 填规范化 InputSnapshot（键鼠/手柄/修饰键/逻辑指针）→ 统一换算
+ * Pointer 的渲染像素 → 经 InputMap 求解 InputActions（相机与各控制器的唯一输入源）。
  */
 export void eventSystem(entt::registry& rg) {
-	auto& events = rg.ctx().get<InputEvents>();
 	auto& snapshot = rg.ctx().get<InputSnapshot>();
 	auto* filter = rg.ctx().find<InputFilter>();
 	auto* logger = RLLogger::getInstance();
 	int swallowed = 0;
 
-	events.events.clear();  // 唯一清点位：上帧残留，帧内所有消费者只读
 	beginInputFrame(snapshot);  // P0：只清冲量；按住的 level 跨帧保留
 	const InputActions prev = rg.ctx().get<InputActions>();
 
 	SDL_Event event;
 	while (SDL_PollEvent(&event))
-		if (translateOneEvent(rg, event, snapshot, events, filter))
+		if (translateOneEvent(rg, event, snapshot, filter))
 			++swallowed;
+	// 事件轮询之后、动作求解之前：指针换算一次（消费者只读 Pointer::pixel）
+	snapshot.pointer = pointerAt(rg, snapshot.pointer.logical);
 	finishInputFrame(rg, prev);
 	if (swallowed > 0 && logger)
 		logger->debug("eventSystem: 本帧 {} 个输入事件被 InputFilter（调试层）吞没", swallowed);

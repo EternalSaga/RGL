@@ -16,7 +16,7 @@ export module test_camera_follow;
  *  M5  smoothing=0 不特判硬跟随                                       → 硬跟用例红
  *  M6  applyCameraActions 用 orbit 以外的键判拖拽                      → 纯函数拖拽用例红
  *  M7  丢掉 debug_log_pose.pressed 边沿                               → 边沿用例红（日志计数）
- *  M8  cameraSystem 改回读 InputEvents                               → registry 夹具用例红（没装该 ctx）
+ *  M8  cameraSystem 改回直接读设备快照（绕过 InputActions）           → registry 夹具用例红（没装该 ctx）
  */
 
 import rlstd;
@@ -164,7 +164,7 @@ TEST_CASE("相机动作：fps 平移吃动作值 × fpsSpeed × dt，方向与 f
 		expectNear(camera.position[k] - baseCamera().position[k], want[k], 1e-5, 1e-5);
 }
 
-TEST_CASE("cameraSystem：只装 Camera/InputActions/CameraFollowTarget 就能跟目标（无需 InputEvents）") {
+TEST_CASE("cameraSystem：只装 Camera/InputActions/CameraFollowTarget 就能跟目标（无需设备快照）") {
 	entt::registry rg;
 	auto& camera = rg.ctx().emplace<Camera>(baseCamera());
 	auto& actions = rg.ctx().emplace<InputActions>();

@@ -1,17 +1,15 @@
 module;
-#include <entt/entt.hpp>  // registry 引用（main 各分区同款 GMF include）
 #include <fmt/format.h>
 #include <glm/glm.hpp>
 /**
- * main:cell_map_support —— CellMap 驱动与画面内叠加层之间的**无状态支撑面**
- *（module main:cell_map_support;）。
+ * mesh_cell_support —— CellMap 编辑器驱动与叠加层的**无状态支撑面**（rlgame）。
  *
  * ## 这条缝的判据（职责，不是"哪边有空位"）
- * `main:cell_map_ui` 是有状态的逐帧驱动（工具/选中/拖拽/计数信号的 tick）；本分区收它和
- * 叠加层都需要、但不该由任何一方私有的计算：
+ * CellMap 的逐帧交互驱动（main:cell_map_ui）和叠加层构建（mesh_cell_overlay）都需要、
+ * 但不该由任何一方私有的计算都在这里：
  *   1. 目录查表（资产尺寸、拾取表、选中项尺寸回落、层夹紧）——输入是目录+id，输出是值；
- *   2. 三向箭头几何与相机跟随点发布——输入是相机+会话+选中摆放，输出是 `EditorUiLink` 的
- *      屏幕坐标量与 `CameraFollowTarget` 的跟随点；
+ *   2. 三向箭头几何与相机跟随点计算——输入是相机视图+会话+选中摆放，输出是 `EditorUiLink`
+ *      的屏幕坐标量与 `CameraFollowTarget` 的跟随点；
  *   3. 三向箭头拖动状态机——命中、目标格/层推进、松手提交。状态实例住在驱动里，本分区只
  *      按参数推进它；箭头拖动和普通拾取是两套独立输入（一套点箭头、一套点建筑），分开成组
  *      才能各自说清失效形态；
@@ -19,24 +17,25 @@ module;
  * 四类的共性是"一次调用算完、不在本分区留跨帧状态"；跨帧进度（上次计数、拖拽状态、
  * 发布时机）仍全在驱动里，所以两边失效形态不同轴（算错一格/算错终点 vs tick 顺序错）。
  *
+ * 本模块零 ECS/零设备：需要相机/渲染尺寸时由 app 侧从 registry 取出后传 `CellMapView`，
+ * 不 import ecs；零 ImGui：叠加层只由 `mesh_cell_overlay` 产出中性图元。
+ *
  * ## Gizmo 提交口径（与普通拖拽落位同源）
  * 预检用 `checkPlacement(map, after, before.id)` 排除自身，提交是一条
  * `PlacementEdit::Modify`（格与层同一条 = 一步撤销）；X/Z 箭头只改目标格、Y 箭头只改目标层，
  * 不像普通拖拽那样落位时按地形重算层高——箭头轴的含义就是"只动这一轴"。
  */
-export module main:cell_map_support;
+export module mesh_cell_support;
 
 import rlstd;
-import ecs;               // RenderExtent（投影的像素口径）
 import editor_channel;    // DocSnapshot（提交结果）
 import editor_ui_link;    // EditorUiLink / EditorGizmoAxis
-import camera;            // Camera / cameraView / composeProj
+import camera;            // Camera / cameraView / composeProj / CameraFollowTarget
 import mesh_cell_map;     // CellMap / Placement / footprintOf / checkPlacement
 import mesh_cell_apply;   // PlacementAssetInfo / PlacementAssetCatalog / PlacementBounds 口径入参
 import mesh_cell_edit;    // CellMapCommand / PlacementEdit
 import mesh_cell_session; // CellMapSession
 import mesh_placement_tool;  // PlacementBounds / AssetBounds
-import rllogger;
 
 namespace RGL {
 
@@ -97,6 +96,36 @@ export uint8_t clampLevel(int level) {
 /** 箭头屏幕长度（像素；与世界一格对应的投影再归一化，不随距离缩放）。 */
 export inline constexpr float kCellGizmoArrowLengthPx = 64.0f;
 
+/**
+ * 本帧的相机投影视图（app 从 registry 取出相机/渲染尺寸后构造）。
+ * `valid=false` = 尺寸退化或投影不可用，依赖屏幕坐标的调用方应关闭对应绘制/命中门。
+ */
+export struct CellMapView {
+	glm::mat4 viewProj{1.0f};  ///< view × proj（未抖，与本地拾取同一份相机口径）
+	glm::vec2 extentPx{0.0f};  ///< 渲染像素宽高
+	bool valid = false;        ///< 是否可用
+};
+
+/**
+ * 从相机与渲染尺寸构造本帧投影视图（与拾取射线同口径：view 用原点 0、proj 吃渲染宽高比）。
+ * @param camera 场景相机
+ * @param width 渲染像素宽
+ * @param height 渲染像素高
+ * @return 投影视图；宽高为 0 = invalid
+ */
+export CellMapView makeCellMapView(const Camera& camera, uint32_t width, uint32_t height) {
+	if (width == 0 || height == 0)
+		return CellMapView{};
+	CellMapView view;
+	view.viewProj = composeProj(camera.fov,
+			static_cast<float>(width) / static_cast<float>(height),
+			camera.nearPlane, camera.farPlane)
+		* cameraView(camera, glm::dvec3{0.0});
+	view.extentPx = glm::vec2{static_cast<float>(width), static_cast<float>(height)};
+	view.valid = true;
+	return view;
+}
+
 namespace {
 
 /** 按 id 查摆放（只读；调用方保证查到的指针在下次 mutate 前有效）。 */
@@ -126,20 +155,6 @@ std::optional<glm::vec2> projectToPixel(const glm::mat4& viewProj, const glm::dv
 
 /** 标记本帧无可用箭头（无选中 / 投影失败）：选中格层量保留现状，只关绘制门。 */
 void invalidateGizmo(EditorUiLink& ui) { ui.gizmoValid = false; }
-
-/** 当前相机 → (viewProj, 帧缓冲像素尺寸)；渲染尺寸退化 = nullopt（调用方关绘制门）。 */
-std::optional<std::pair<glm::mat4, glm::vec2>> cellViewProj(entt::registry& registry) {
-	const auto& extent = registry.ctx().get<RenderExtent>();
-	if (extent.width == 0 || extent.height == 0)
-		return std::nullopt;
-	const Camera& camera = registry.ctx().get<Camera>();
-	const glm::mat4 viewProj = composeProj(camera.fov,
-			static_cast<float>(extent.width) / static_cast<float>(extent.height),
-			camera.nearPlane, camera.farPlane)
-		* cameraView(camera, glm::dvec3{0.0});
-	return std::pair{viewProj, glm::vec2{static_cast<float>(extent.width),
-		static_cast<float>(extent.height)}};
-}
 
 /** 格线窗口 → 屏幕线段（一条线两端都投影成功才收；失败 = 本帧不画这条）。 */
 template <class Project>
@@ -224,13 +239,13 @@ void appendStepLabel(EditorDragGuide& guide, const EditorUiLink& ui, int32_t ste
  * 原点 = 选中摆放世界中心（足迹中心 + 视觉高度一半，与相机跟随同口径）；三枚终点 =
  * 原点 + 对应世界轴投影方向归一化 × `kCellGizmoArrowLengthPx`（一格/一层在屏幕上
  * 无论远近都是同一像素长，拖拽阈值才能稳定）。投影方向近零的轴终点与原点重合（不画）。
- * @param registry 场景 registry（读相机与渲染尺寸）
- * @param session  CellMap 会话（只读 doc）
- * @param catalog  可摆放资产目录（选中项按自己的 asset 查视觉高度）
+ * @param view 本帧相机投影视图
+ * @param session CellMap 会话（只读 doc）
+ * @param catalog 可摆放资产目录（选中项按自己的 asset 查视觉高度）
  * @param selectedId 当前选中摆放 id；-1 = 无选中
  * @param ui 命令/状态面（引擎侧量写在这里）
  */
-export void publishCellGizmoGeometry(entt::registry& registry, const CellMapSession& session,
+export void publishCellGizmoGeometry(const CellMapView& view, const CellMapSession& session,
 	const PlacementAssetCatalog& catalog, int64_t selectedId, EditorUiLink& ui) {
 	const Placement* at = placementById(session, selectedId);
 	if (at == nullptr) {
@@ -243,13 +258,12 @@ export void publishCellGizmoGeometry(entt::registry& registry, const CellMapSess
 	ui.selectedCellX = static_cast<int32_t>(at->cellX);
 	ui.selectedCellZ = static_cast<int32_t>(at->cellZ);
 	ui.selectedLevel = static_cast<int32_t>(at->level);
-	const auto vp = cellViewProj(registry);
-	if (!vp) {
+	if (!view.valid) {
 		invalidateGizmo(ui);
 		return;
 	}
-	const glm::mat4& viewProj = vp->first;
-	const glm::vec2 extentPx = vp->second;
+	const glm::mat4& viewProj = view.viewProj;
+	const glm::vec2 extentPx = view.extentPx;
 	const CellMap& map = session.doc();
 	const CellRect rect = footprintOf(*at);
 	const double visualHeight = infoForAsset(catalog, at->asset).height * at->scale;
@@ -289,17 +303,16 @@ export void publishCellGizmoGeometry(entt::registry& registry, const CellMapSess
 /**
  * 相机跟随槽：选中摆放存在且外壳勾了跟随时，把足迹中心与视觉高度一半写成跟随点
  *（与 OBB 中心、箭头原点同一公式）；否则只关 valid。每帧调用，无跨帧状态。
- * @param registry 场景 registry（写 CameraFollowTarget）
- * @param session  CellMap 会话（只读 doc）
- * @param catalog  资产目录（按选中项自己的 asset 查视觉高度）
+ * @param follow 相机跟随目标槽（registry context）
+ * @param session CellMap 会话（只读 doc）
+ * @param catalog 资产目录（按选中项自己的 asset 查视觉高度）
  * @param selectedId 当前选中摆放 id；-1 = 无
- * @param ui       命令/状态面（读 followSelected）
+ * @param followSelected 外壳是否勾选跟随
  */
-export void updateCellCameraFollow(entt::registry& registry, const CellMapSession& session,
-	const PlacementAssetCatalog& catalog, int64_t selectedId, EditorUiLink& ui) {
-	auto& follow = registry.ctx().get<CameraFollowTarget>();
+export void updateCellCameraFollow(CameraFollowTarget& follow, const CellMapSession& session,
+	const PlacementAssetCatalog& catalog, int64_t selectedId, bool followSelected) {
 	const Placement* at = placementById(session, selectedId);
-	follow.valid = ui.followSelected.load() && at != nullptr;
+	follow.valid = followSelected && at != nullptr;
 	if (!follow.valid)
 		return;
 	const CellRect rect = footprintOf(*at);
@@ -375,22 +388,21 @@ export struct CellGizmoDragState {
 /**
  * 发布拖动辅助线：在被拖摆放所在层的平面上画格线窗口，目标足迹画亮色轮廓，
  * 当前轴有非零步数时在箭头尖旁放一枚步数小字（如 x+2）。
- * 只读相机/会话/箭头端点，输出整块写进 `EditorUiLink`（叠加层照画，不自己算投影）。
- * @param registry 场景 registry（读相机与渲染尺寸）
- * @param session  CellMap 会话（只读 doc 的尺寸/原点/单位/层高）
- * @param dragged  被拖的摆放（取足迹宽深与当前层）
- * @param target   本帧目标（格/层/步数/轴；targetValid=false 时不画目标轮廓）
- * @param ui       命令/状态面（写拖动辅助线表）
+ * 只读相机视图/会话/箭头端点，输出整块写进 `EditorUiLink`（叠加层照画，不自己算投影）。
+ * @param view 本帧相机投影视图
+ * @param session CellMap 会话（只读 doc 的尺寸/原点/单位/层高）
+ * @param dragged 被拖的摆放（取足迹宽深与当前层）
+ * @param target 本帧目标（格/层/步数/轴；targetValid=false 时不画目标轮廓）
+ * @param ui 命令/状态面（写拖动辅助线表）
  */
-export void publishCellDragGuide(entt::registry& registry, const CellMapSession& session,
+export void publishCellDragGuide(const CellMapView& view, const CellMapSession& session,
 	const Placement& dragged, const CellGizmoDragState& target, EditorUiLink& ui) {
-	const auto vp = cellViewProj(registry);
-	if (!vp) {
+	if (!view.valid) {
 		ui.setDragGuide({});
 		return;
 	}
-	const glm::mat4& viewProj = vp->first;
-	const glm::vec2 extentPx = vp->second;
+	const glm::mat4& viewProj = view.viewProj;
+	const glm::vec2 extentPx = view.extentPx;
 	const CellMap& map = session.doc();
 	const CellRect foot = footprintOf(dragged);
 	const int32_t maxX = static_cast<int32_t>(map.width > 0 ? map.width - 1 : 0);
@@ -416,8 +428,8 @@ export void publishCellDragGuide(entt::registry& registry, const CellMapSession&
  * 成功 = 冻结起点并点亮 `gizmoActive`/`gizmoAxis`/`gizmoHoverAxis`；调用方据此跳过普通拾取。
  * 调试窗口抓着鼠标（pointerCaptured）时不认领：那一击属于窗口。
  * @param state 驱动持有的拖动状态（本函数整体重置）
- * @param ui    命令/状态面（读箭头几何与工具；写认领标志）
- * @param at    当前选中的摆放；nullptr = 没有可拖对象
+ * @param ui 命令/状态面（读箭头几何与工具；写认领标志）
+ * @param at 当前选中的摆放；nullptr = 没有可拖对象
  * @param pixel 光标像素
  * @return true = 已认领，本帧左键不再走普通拾取/拖拽
  */
@@ -460,13 +472,13 @@ export bool beginCellGizmoDrag(CellGizmoDragState& state, EditorUiLink& ui,
 /**
  * 按住期间推进目标：光标沿箭头方向的位移整成步数，X/Z 改目标格、Y 改目标层（0..255 夹紧），
  * 并把辅助线发布给叠加层。摆放中途消失（撤销/删除）= 取消本次拖动，不提交。
- * @param state    拖动状态（更新目标量；取消时清回默认）
- * @param registry 场景 registry（辅助线投影读相机）
- * @param session  CellMap 会话（只读）
- * @param ui       命令/状态面（写轴/悬停/辅助线）
- * @param pixel    光标像素
+ * @param state 拖动状态（更新目标量；取消时清回默认）
+ * @param view 本帧相机投影视图（辅助线投影用）
+ * @param session CellMap 会话（只读）
+ * @param ui 命令/状态面（写轴/悬停/辅助线）
+ * @param pixel 光标像素
  */
-export void updateCellGizmoDrag(CellGizmoDragState& state, entt::registry& registry,
+export void updateCellGizmoDrag(CellGizmoDragState& state, const CellMapView& view,
 	const CellMapSession& session, EditorUiLink& ui, glm::vec2 pixel) {
 	if (!state.active)
 		return;
@@ -503,7 +515,7 @@ export void updateCellGizmoDrag(CellGizmoDragState& state, entt::registry& regis
 		&& static_cast<uint64_t>(state.targetZ) + rect.depth <= session.doc().height;
 	ui.gizmoAxis = state.axis;
 	ui.gizmoHoverAxis = state.axis;
-	publishCellDragGuide(registry, session, *at, state, ui);
+	publishCellDragGuide(view, session, *at, state, ui);
 }
 
 /** 一次箭头拖动松手的提交结果（驱动据此发布 doc 或清选中；拒绝行已由提交函数写进状态行）。 */
@@ -578,9 +590,9 @@ export CellGizmoCommitOutcome commitCellGizmoMove(CellMapSession& session, Edito
 
 /**
  * 松手：先清认领与辅助线，再按最后的目标提交。目标越界则只写状态行、不提交。
- * @param state    拖动状态（清回默认）
- * @param session  CellMap 会话
- * @param ui       命令/状态面
+ * @param state 拖动状态（清回默认）
+ * @param session CellMap 会话
+ * @param ui 命令/状态面
  * @param selected 驱动选中 id（提交发现摆放已不存在时清成 -1）
  * @return 提交结果；驱动 publish=true 时发布 doc
  */
@@ -607,7 +619,7 @@ export CellGizmoCommitOutcome finishCellGizmoDrag(CellGizmoDragState& state,
 /**
  * 空闲时的悬停：光标压在哪根箭头上就写哪根，叠加层据此提亮。
  * 放置工具 / 没有选中 / 箭头不可用时一律写 None（不留下上一帧的悬停）。
- * @param ui    命令/状态面（写 gizmoHoverAxis）
+ * @param ui 命令/状态面（写 gizmoHoverAxis）
  * @param pixel 光标像素
  */
 export void updateCellGizmoHover(EditorUiLink& ui, glm::vec2 pixel) {

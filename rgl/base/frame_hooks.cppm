@@ -13,7 +13,7 @@ module;
  *
  * ## 为什么顺序住在这里，而不是留在 ecs_impl
  *
- * 顺序本身就是契约（相机消费 `InputEvents` 时会清空队列 ⟹ 输入翻译必须在相机前；投球方向要用
+ * 顺序本身就是契约（输入翻译必须在相机前，物理输入在同一帧动作上取边沿；投球方向要用
  * **本帧**相机姿态 ⟹ 步进必须在相机后）。既然两侧都有人需要它——插槽的人要知道自己插在哪个相位、
  * 帧循环要按它生成 system 表——它就必须有第三个地方住。**留在 `ecs` 里 = 组合根得反过来问渲染侧
  * 顺序**，那正是本模块要拆掉的边；放进 `rlframe` = 物理侧（rlscene）要 import 渲染侧才能注册，
@@ -43,7 +43,7 @@ namespace RGL {
  */
 export enum class FramePhase {
 	preCamera,   ///< 可选槽：`cameraSystem` 之前（物理输入翻译是它的第一个消费者）
-	camera,      ///< `cameraSystem`（消费 InputEvents 时会清空队列）
+	camera,      ///< `cameraSystem`（只读 InputActions，不清空）
 	postCamera,  ///< 可选槽：`cameraSystem` 之后、`animation` 之前（物理步进）
 	animation,   ///< `animationSystem`（SceneSpin）
 	bounds,      ///< `boundsSystem`（Bounds → SceneBounds）

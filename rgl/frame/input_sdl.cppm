@@ -8,9 +8,9 @@ export module input_sdl;
  *
  * ## 为什么这是一条缝
  *
- * 输入输出类型：本模块吃 SDL 事件 / gamepad 句柄，吐 input_types 的规范化快照与遗留
- * `InputEvents`。生命周期：手柄打开/关闭与窗口同作用域（RAII），每帧在 eventSystem 内
- * 轮询一次。换 wx 前端只换这一层，动作层与相机零改动（设计稿 §2）。
+ * 输入输出类型：本模块吃 SDL 事件 / gamepad 句柄，吐 input_types 的规范化快照
+ *（键/鼠标/手柄/修饰键/逻辑指针）。生命周期：手柄打开/关闭与窗口同作用域（RAII），
+ * 每帧在 eventSystem 内轮询一次。换 wx 前端只换这一层，动作层与相机零改动（设计稿 §2）。
  *
  * 🔴 rlbase 的 input_types / input_map 不 import 本模块、不出现任何 SDL 类型或键码常量；
  *   `SDL_Event` 只在本 TU 的 GMF 里可见。
@@ -18,7 +18,6 @@ export module input_sdl;
 
 import rlstd;
 import rllogger;
-import camera;         // InputEvents / InputEvent（物理 F/G/R 的遗留只读流）
 import input_types;
 
 namespace RGL {
@@ -128,6 +127,14 @@ namespace {
 	}
 }
 
+/** SDL3 的 `mod` 是**状态位**（当前按住的修饰键集合），不是增量：整份覆盖，不做异或。 */
+void applyModifiers(InputSnapshot& snapshot, SDL_Keymod mod) {
+	snapshot.modifiers.ctrl = (mod & SDL_KMOD_CTRL) != 0;
+	snapshot.modifiers.shift = (mod & SDL_KMOD_SHIFT) != 0;
+	snapshot.modifiers.alt = (mod & SDL_KMOD_ALT) != 0;
+	snapshot.modifiers.gui = (mod & SDL_KMOD_GUI) != 0;
+}
+
 }  // namespace
 
 /**
@@ -161,8 +168,8 @@ export class SdlInputDevice {
 	/** 不可赋值（同上）。 */
 	SdlInputDevice& operator=(const SdlInputDevice&) = delete;
 
-	/** 事件翻译：手柄热插拔日志 + 键/鼠标写入规范化快照与遗留事件流。 */
-	void handleEvent(const SDL_Event& event, InputSnapshot& snapshot, InputEvents& legacy) {
+	/** 事件翻译：手柄热插拔日志 + 键/鼠标/修饰键/指针写入规范化快照（不产遗留事件流）。 */
+	void handleEvent(const SDL_Event& event, InputSnapshot& snapshot) {
 		switch (event.type) {
 			case SDL_EVENT_GAMEPAD_ADDED: {
 				if (!gamepad && open(event.gdevice.which))
@@ -178,17 +185,16 @@ export class SdlInputDevice {
 				break;
 			}
 			case SDL_EVENT_WINDOW_FOCUS_LOST: {
-				// 失焦收不到 KeyUp/MouseButtonUp，主动清 level；手柄物理状态仍在，保留
+				// 失焦收不到 KeyUp/MouseButtonUp，主动清 level（含修饰键）；手柄物理状态仍在，保留
 				clearKeyboardMouseLevel(snapshot);
 				break;
 			}
 			case SDL_EVENT_KEY_DOWN:
 			case SDL_EVENT_KEY_UP: {
 				const bool down = event.type == SDL_EVENT_KEY_DOWN;
+				applyModifiers(snapshot, event.key.mod);
 				if (const auto key = sdlKeyToKey(event.key.key))
 					snapshot.keys[static_cast<size_t>(*key)] = down;
-				legacy.events.push_back(InputEvent{.type = down ? InputEvent::Type::KeyDown
-					: InputEvent::Type::KeyUp, .key = event.key.key});
 				break;
 			}
 			case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -197,25 +203,21 @@ export class SdlInputDevice {
 				const auto button = sdlMouseButton(event.button.button);
 				if (button)
 					snapshot.mouseButtons[static_cast<size_t>(*button)] = down;
-				legacy.events.push_back(InputEvent{.type = InputEvent::Type::MouseButton,
-					.button = static_cast<uint8_t>(event.button.button), .pressed = down,
-					.pos = {event.button.x, event.button.y}});
+				// 按键事件自带绝对坐标：没有 motion 的点击也必须刷新指针（否则消费者读到旧位置）。
+				snapshot.pointer.logical = {event.button.x, event.button.y};
 				break;
 			}
 			case SDL_EVENT_MOUSE_MOTION: {
 				snapshot.mouseMotion += glm::vec2{static_cast<float>(event.motion.xrel),
 					static_cast<float>(event.motion.yrel)};
-				snapshot.mousePos = {event.motion.x, event.motion.y};
-				legacy.events.push_back(InputEvent{.type = InputEvent::Type::MouseDelta,
-					.delta = {static_cast<float>(event.motion.xrel),
-						static_cast<float>(event.motion.yrel)},
-					.pos = {event.motion.x, event.motion.y}});
+				// 只记前端逻辑点；渲染像素由 eventSystem 统一换算（入口唯一换算点）
+				snapshot.pointer.logical = {event.motion.x, event.motion.y};
 				break;
 			}
 			case SDL_EVENT_MOUSE_WHEEL: {
 				snapshot.wheelY += static_cast<float>(event.wheel.y);
-				legacy.events.push_back(InputEvent{.type = InputEvent::Type::Wheel,
-					.amount = static_cast<float>(event.wheel.y)});
+				// 滚轮事件同样带指针绝对坐标（mouse_x/mouse_y），与按键分支同一条规则。
+				snapshot.pointer.logical = {event.wheel.mouse_x, event.wheel.mouse_y};
 				break;
 			}
 			default: break;

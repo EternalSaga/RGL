@@ -14,7 +14,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
-                    AGENTS_INDEX_STATUS_WORDS, C_ABI_BRIDGE_HEADERS,
+                    AGENTS_INDEX_STATUS_WORDS, APP_IMGUI_MSG, APP_IMGUI_SCAN_DIR,
+                    C_ABI_BRIDGE_HEADERS,
                     DOC_POINTER_BARE_EXTS, DOC_POINTER_BASELINE_COMMENT,
                     DOC_POINTER_BASELINE_FILE, DOC_POINTER_EXAMPLE_FILES,
                     DOC_POINTER_IMGQA_CLI_TABLE, DOC_POINTER_JUSTFILE,
@@ -204,6 +205,89 @@ def text_checks() -> list[Warning]:
                 ".cpp 文件——模块优先：仅单头库实现单元（tinygltf_impl/vam_impl）"
                 "允许 .cpp"))
     return warnings
+
+
+# ─── 债-226：rgl/app 零 ImGui（编辑器 ImGui 语义住 rlgame，适配住 rlframe）──────────
+_APP_IMGUI_INCLUDE_RE = re.compile(r"^\s*#\s*include\s*[<\"][^>\"]*imgui[^>\"]*[>\"]", re.M)
+_APP_IMGUI_IMPORT_RE = re.compile(r"^\s*import\s+imgui(?:\s*:|::|\s*;)", re.M)
+_APP_IMGUI_CODE_RE = re.compile(
+    r"\bImGui\b|\bImGui[A-Za-z0-9_]*\s*::|\bImDrawList\b|\bImDrawData\b|"
+    r"\bImGuiIO\b|\bImVec2\b|\bImVec4\b|\bImU32\b|\bImFont\b|\bImFontConfig\b|"
+    r"\bImGuiContext\b|\bImGuiStyle\b|\bIM_[A-Z0-9_]+\b|\busing\s+namespace\s+ImGui\b")
+
+APP_IMGUI_SCAN_NOTES: dict[str, int] = {}
+
+
+def _scan_app_imgui(files: dict[str, str]) -> list[Warning]:
+    """扫描给定路径→源码表里的 ImGui include/类型/宏（剥注释后判定）。"""
+    warnings: list[Warning] = []
+    for rel, src in sorted(files.items()):
+        code = strip_comments(src)
+        for i, line in enumerate(code.splitlines(), 1):
+            if (_APP_IMGUI_INCLUDE_RE.search(line) or _APP_IMGUI_IMPORT_RE.search(line)
+                    or _APP_IMGUI_CODE_RE.search(line)):
+                warnings.append(Warning(rel, i, APP_IMGUI_MSG, "error"))
+    return warnings
+
+
+# 自检锚点：(名字, {路径: 源码}, 是否必须报)。第一条 = 阳性对照，后两条 = 合规阴性。
+_APP_IMGUI_ANCHORS: tuple[tuple[str, dict[str, str], bool], ...] = (
+    ("违规样本：#include <imgui.h> 必须报（阳性对照）",
+     {"rgl/app/probe.cppm": "module;\n#include <imgui.h>\nexport module probe;\nvoid f() {}\n"},
+     True),
+    ("违规样本：ImGui::GetIO() 必须报",
+     {"rgl/app/probe.cppm": "module;\nexport module probe;\nvoid f() { ImGui::GetIO(); }\n"},
+     True),
+    ("合规样本：wx/SDL 与通用 ImGuiLayer 引用不报",
+     {"rgl/app/probe.cppm": "module;\nexport module probe;\nimport imgui_layer;\n"
+                            "void f(ImGuiLayer& layer) { layer.setCustomDraw({}); }\n"},
+     False),
+    ("合规样本：注释里的 ImGui 字样不报（剥注释生效）",
+     {"rgl/app/probe.cppm": "module;\nexport module probe;\n// #include <imgui.h>\n"
+                            "/* ImGui::GetIO() */\nvoid f() {}\n"},
+     False),
+)
+
+
+def app_no_imgui_checks() -> list[Warning]:
+    """债-226 护栏：`rgl/app` 不许 include/使用 ImGui（规则自检 + 实际扫描）。"""
+    out: list[Warning] = []
+    # 先自检规则本体：阳性样本必须红、阴性样本必须绿；自检失败 = 规则不可信。
+    for name, files, want in _APP_IMGUI_ANCHORS:
+        hits = _scan_app_imgui(files)
+        if want and not hits:
+            out.append(Warning("tools/checks/config.py", 0,
+                f"rgl/app 零 ImGui 规则自检失败：「{name}」没报——规则失效", "error"))
+        if not want and hits:
+            out.append(Warning("tools/checks/config.py", 0,
+                f"rgl/app 零 ImGui 规则自检失败：「{name}」误报——规则误伤合规代码", "error"))
+    # 实际扫描 rgl/app 全部 .cppm（读失败静默跳过是 fs.read_text 口径；扫描面为空要出声）。
+    prefix = APP_IMGUI_SCAN_DIR.rstrip("/") + "/"
+    paths = [rel for rel in rgl_tree_files(".cppm") if rel.startswith(prefix)]
+    APP_IMGUI_SCAN_NOTES.clear()
+    APP_IMGUI_SCAN_NOTES["文件"] = len(paths)
+    if not paths:
+        out.append(Warning("tools/checks/config.py", 0,
+            f"rgl/app 零 ImGui 检查**未执行**：{APP_IMGUI_SCAN_DIR} 下扫不到 .cppm"
+            "（规则静默失效，别把 0 警告读成干净）", "error"))
+        return out
+    files: dict[str, str] = {}
+    for rel in paths:
+        src = read_text(Path(ROOT) / rel)
+        if src is not None:
+            files[rel] = src
+    hits = _scan_app_imgui(files)
+    APP_IMGUI_SCAN_NOTES["命中"] = len(hits)
+    out.extend(hits)
+    return out
+
+
+def app_no_imgui_readout() -> str:
+    """覆盖面读数；空串 = 扫描面没跑起来。"""
+    n = APP_IMGUI_SCAN_NOTES.get("文件", 0)
+    if not n:
+        return ""
+    return f"{APP_IMGUI_SCAN_DIR} 扫描 {n} 个 .cppm / ImGui 命中 {APP_IMGUI_SCAN_NOTES.get('命中', 0)} 条"
 
 
 def _module_structure_checks(

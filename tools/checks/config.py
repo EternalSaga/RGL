@@ -115,6 +115,10 @@ FORBIDDEN_EDGES = {
     "ecs": {"capture_sink"},
 }
 
+# 债-226：编辑器 ImGui 语义只许住 rlframe/rlgame，rgl/app 零 ImGui 依赖（include/类型/宏）。
+APP_IMGUI_SCAN_DIR = "rgl/app"
+APP_IMGUI_MSG = "rgl/app 不许 include/使用 ImGui——编辑器语义住 rlgame，ImGui 适配住 rlframe（债-226）"
+
 # ─── 库分层闭合（批 12.2d；规则 = rules_layers.lib_layering_checks）──────────────
 # 与 rgl/CMakeLists.txt 的六份清单**同源**：清单顺序即层级序（0 = 最底层）。
 # 判据只有一条「import 边只能同层或向下」，它把「rlbase 整层无设备依赖」间接包住

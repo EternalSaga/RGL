@@ -103,7 +103,7 @@ TEST_CASE("beginInputFrame：只清冲量，level（键/鼠标/手柄/绝对坐�
 	snap.mouseButtons[static_cast<size_t>(MouseButton::Left)] = true;
 	snap.gamepadButtons[static_cast<size_t>(GamepadButton::South)] = true;
 	snap.gamepadAxes[static_cast<size_t>(GamepadAxis::LeftX)] = 0.7f;
-	snap.mousePos = {123.0f, 456.0f};
+	snap.pointer.logical = {123.0f, 456.0f};
 	snap.mouseMotion = {8.0f, -3.0f};
 	snap.wheelY = 2.0f;
 	beginInputFrame(snap);
@@ -111,7 +111,7 @@ TEST_CASE("beginInputFrame：只清冲量，level（键/鼠标/手柄/绝对坐�
 	CHECK(snap.mouseButtons[static_cast<size_t>(MouseButton::Left)]);
 	CHECK(snap.gamepadButtons[static_cast<size_t>(GamepadButton::South)]);
 	CHECK(snap.gamepadAxes[static_cast<size_t>(GamepadAxis::LeftX)] == doctest::Approx(0.7f));
-	CHECK(snap.mousePos.x == doctest::Approx(123.0f));
+	CHECK(snap.pointer.logical.x == doctest::Approx(123.0f));
 	CHECK(snap.mouseMotion.x == 0.0f);
 	CHECK(snap.mouseMotion.y == 0.0f);
 	CHECK(snap.wheelY == 0.0f);
@@ -224,6 +224,11 @@ TEST_CASE("默认表：缺文件时回退，W/A/S/D + 左键 + 滚轮逐项生�
 	CHECK(map->deadzone == doctest::Approx(0.15f));
 	CHECK(map->bindings.at("camera_forward")[0] == "key:w");
 	CHECK(map->bindings.at("orbit")[0] == "mouse:left");
+	CHECK(map->bindings.at("editor.undo")[0] == "key:ctrl+z");
+	CHECK(map->bindings.at("editor.redo")[0] == "key:ctrl+y");
+	CHECK(map->bindings.at("physics.throw")[0] == "key:f");
+	CHECK(map->bindings.at("physics.push")[0] == "key:g");
+	CHECK(map->bindings.at("physics.reset")[0] == "key:r");
 
 	InputSnapshot w;
 	w.keys[static_cast<size_t>(Key::W)] = true;
@@ -234,6 +239,130 @@ TEST_CASE("默认表：缺文件时回退，W/A/S/D + 左键 + 滚轮逐项生�
 	InputSnapshot wheel;
 	wheel.wheelY = 1.0f;
 	CHECK(resolveActions(*map, InputActions{}, wheel).get("zoom").value == 1.0f);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 组 4：Pointer 换算（入口唯一共享函数）
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("Pointer 换算：逻辑点 × displayScale × (渲染/窗口)，零尺寸回落 1.0") {
+	// scale=2、窗口 800×600、渲染 800×600 → 2 倍
+	const glm::vec2 a = logicalToRenderPixel({100.0f, 50.0f}, 2.0f, {800.0f, 600.0f},
+		{800.0f, 600.0f});
+	CHECK(a.x == doctest::Approx(200.0f));
+	CHECK(a.y == doctest::Approx(100.0f));
+	// scale=1.75、render_scale=0.75（渲染 600×450）
+	const glm::vec2 b = logicalToRenderPixel({100.0f, 50.0f}, 1.75f, {800.0f, 600.0f},
+		{600.0f, 450.0f});
+	CHECK(b.x == doctest::Approx(100.0f * 1.75f * 0.75f));
+	CHECK(b.y == doctest::Approx(50.0f * 1.75f * 0.75f));
+	// 同一逻辑点、不同 scale 不得恒等（换算真的承重，不是恒等函数）
+	CHECK(a.x != doctest::Approx(b.x));
+	CHECK(a.y != doctest::Approx(b.y));
+	// 零窗口尺寸：比例回落 1.0，只剩 displayScale（不产生 NaN/Inf）
+	const glm::vec2 c = logicalToRenderPixel({10.0f, 20.0f}, 2.0f, {0.0f, 0.0f}, {600.0f, 450.0f});
+	CHECK(c.x == doctest::Approx(20.0f));
+	CHECK(c.y == doctest::Approx(40.0f));
+	CHECK(std::isfinite(c.x));
+	CHECK(std::isfinite(c.y));
+	// displayScale 非法（0）：按 1.0 处理
+	const glm::vec2 d = logicalToRenderPixel({10.0f, 20.0f}, 0.0f, {100.0f, 100.0f},
+		{100.0f, 100.0f});
+	CHECK(d.x == doctest::Approx(10.0f));
+	CHECK(d.y == doctest::Approx(20.0f));
+	// 同一输入两次调用同输出（确定性）
+	const glm::vec2 e1 = logicalToRenderPixel({3.5f, 4.5f}, 1.75f, {800.0f, 600.0f},
+		{600.0f, 450.0f});
+	const glm::vec2 e2 = logicalToRenderPixel({3.5f, 4.5f}, 1.75f, {800.0f, 600.0f},
+		{600.0f, 450.0f});
+	CHECK(e1.x == e2.x);
+	CHECK(e1.y == e2.y);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 组 5：修饰键绑定（解析 + 精确匹配求解）
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("input_map 修饰键：ctrl+z / ctrl+shift+z 解析，精确匹配求解，普通键不受影响") {
+	const auto map = parseInputMap(R"lua(return { actions = {
+	  camera_forward = { "key:W" },
+	  ["editor.undo"] = { "key:ctrl+z" },
+	  ["editor.redo"] = { "key:ctrl+shift+z" },
+	} })lua", "mods.lua");
+	REQUIRE(map.has_value());
+	// 编译形态带修饰键
+	const CompiledBinding& undo = map->compiled.at("editor.undo")[0];
+	CHECK(undo.modifiers.ctrl);
+	CHECK_FALSE(undo.modifiers.shift);
+	const CompiledBinding& redo = map->compiled.at("editor.redo")[0];
+	CHECK(redo.modifiers.ctrl);
+	CHECK(redo.modifiers.shift);
+
+	InputSnapshot snap;
+	snap.keys[static_cast<size_t>(Key::Z)] = true;
+	// 无 Ctrl：不触发
+	CHECK_FALSE(resolveActions(*map, InputActions{}, snap).get("editor.undo").held);
+	// Ctrl：只触发 undo（精确匹配，redo 不跟着亮）
+	snap.modifiers.ctrl = true;
+	InputActions actions = resolveActions(*map, InputActions{}, snap);
+	CHECK(actions.get("editor.undo").held);
+	CHECK_FALSE(actions.get("editor.redo").held);
+	// Ctrl+Shift：只触发 redo（若是“子集”语义 undo 会同时亮 = 一次按键两个动作）
+	snap.modifiers.shift = true;
+	actions = resolveActions(*map, InputActions{}, snap);
+	CHECK_FALSE(actions.get("editor.undo").held);
+	CHECK(actions.get("editor.redo").held);
+	// 普通键在 Shift 按住时照常工作（旧行为不变：没有声明修饰键的绑定不判修饰键）
+	snap.keys[static_cast<size_t>(Key::W)] = true;
+	CHECK(resolveActions(*map, InputActions{}, snap).get("camera_forward").held);
+}
+
+TEST_CASE("input_map 修饰键解析失败：未知 / 重复 / 空键段 / 缺键名各点名") {
+	CHECK(parseFailsWith(R"lua(return { actions = { a = { "key:hyper+z" } } })lua",
+		"未知修饰键"));
+	CHECK(parseFailsWith(R"lua(return { actions = { a = { "key:ctrl+ctrl+z" } } })lua",
+		"重复修饰键"));
+	CHECK(parseFailsWith(R"lua(return { actions = { a = { "key:ctrl++z" } } })lua",
+		"空键段"));
+	CHECK(parseFailsWith(R"lua(return { actions = { a = { "key:ctrl+" } } })lua",
+		"缺少键名"));
+	CHECK(parseFailsWith(R"lua(return { actions = { a = { "key:ctrl+nosuchkey" } } })lua",
+		"未知键名"));
+}
+
+TEST_CASE("input_map 重复动作源扫描：方括号点号键与普通标识符键都抓") {
+	CHECK(parseFailsWith(R"lua(return { actions = {
+	  ["editor.undo"] = { "key:ctrl+z" },
+	  ["editor.undo"] = { "key:ctrl+y" },
+	} })lua", "重复动作"));
+	// 普通标识符键形态保持原样
+	CHECK(parseFailsWith(
+		R"lua(return { actions = { a = { "key:W" }, a = { "key:S" } } })lua", "重复动作"));
+	// 正向：不同的点号键不是重复
+	const auto ok = parseInputMap(R"lua(return { actions = {
+	  ["editor.undo"] = { "key:ctrl+z" },
+	  ["editor.redo"] = { "key:ctrl+y" },
+	} })lua", "two.lua");
+	CHECK(ok.has_value());
+}
+
+TEST_CASE("mergeTrigger：边沿与计数差值同帧只算一次，计数记住最新值") {
+	uint32_t last = 3;
+	// 两路都真：仍只返回一次 true（同帧不会执行两次）
+	CHECK(mergeTrigger(true, last, 4));
+	CHECK(last == 4);
+	// 同一计数再来、无边沿：不再触发
+	CHECK_FALSE(mergeTrigger(false, last, 4));
+	// 只剩边沿
+	CHECK(mergeTrigger(true, last, 4));
+	// 计数变化（无沿）也算一次，并记住
+	CHECK(mergeTrigger(false, last, 7));
+	CHECK(last == 7);
+	// 反向：计数没变且无边沿
+	CHECK_FALSE(mergeTrigger(false, last, 7));
+	// 计数回退（面板重置）也算变化
+	CHECK(mergeTrigger(false, last, 0));
+	CHECK(last == 0);
 }
 
 }  // namespace RGL

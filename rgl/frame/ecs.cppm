@@ -85,7 +85,7 @@ export struct AppExit {
 /**
  * 输入过滤器钩子（registry context，Phase 10 调试层可选挂接；main 装配，缺省空）：
  * eventSystem 在翻译每条 SDL 事件**之前**过一遍过滤器——返回 true = 事件被消费
- * （imgui 控件接管），不再产 InputEvents（相机等下游不响应）。空 = 零行为变化。
+ * （imgui 控件接管），不再写输入快照（相机等下游不响应）。空 = 零行为变化。
  * **参数为 `const SDL_Event*` 的 void\* 类型擦除**：ecs 接口刻意不 GMF include SDL
  * （GMF 收敛）且不在 purview 前置声明 SDL_Event（GMF 全局模块实体 vs purview 模块
  * 实体同名双声明地雷）；唯一两个调用侧（ecs_impl / imgui_layer）各自 GMF 有完整
@@ -137,8 +137,8 @@ export struct PickingHook {
 };
 
 // 中央事件轮询（唯一 SDL_PollEvent 调用点）：窗口状态（WindowExtent/AppExit）+
-// 遗留 InputEvents（每帧开头只清一次，物理 F/G/R 只读）+ 规范化 InputSnapshot →
-// InputMap 求解 InputActions（相机唯一输入源；键位只在 configs/input.lua，退出/窗口状态不走事件流）
+// 规范化 InputSnapshot（含修饰键/指针）→ InputMap 求解 InputActions（所有控制器共用的
+// 唯一输入源；键位只在 configs/input.lua，退出/窗口状态不走事件流）
 
 // 窗口尺寸变化（WindowExtent 与 swapchain 实际尺寸不一致）时重建 swapchain + 深度图。
 // 深度图必须与 swapchain extent 同步重建，否则 renderArea 会超出图像范围。
@@ -216,7 +216,7 @@ export void taaSystem(entt::registry& rg, const FrameTime& ft);
  * → resizeSystem（尺寸变化重建）→ 显式 system 链（顺序由 `frame_hooks::framePhaseOrder` 给出：
  * preCamera?→camera→postCamera?→animation→bounds→projection→taa→renderlist，两个问号位是
  * 组合根填的通用帧槽，没填就不插对应 system）→ drawFrame 盲执行 FrameDrawList。
- * @param rg registry（读写全部每帧 context：WindowExtent/AppExit/InputEvents/Camera/
+ * @param rg registry（读写全部每帧 context：WindowExtent/AppExit/InputSnapshot/InputActions/Camera/
  *   SceneSpin/SceneBounds/ViewProjection/FrameDrawList）
  * @param renderer 执行器（resize/drawFrame；swapchain/resources 引用经它取）
  * @param assets 资产表（renderListSystem/texelCanaryCheck 消费；F 拆出不再经内核取）

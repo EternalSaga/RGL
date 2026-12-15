@@ -18,7 +18,8 @@ import physics_script; // PhysicsScript（脚本 system；有脚本时由它编�
 import physics_scene_types;  // PhysicsActions / 球池 / 投球模板（物理自己的场景契约）
 import scene_context;
 import scene_data; // kSceneMatrixCapacity（球池的对象矩阵槽预算）
-import camera;    // InputEvents / Camera / cameraForward
+import camera;    // Camera / cameraForward（批量 kernel 的入参与投球方向）
+import input_types;  // InputActions（physics.* 动作的按下沿）
 import rllogger;
 
 namespace RGL {
@@ -274,19 +275,16 @@ void physicsInputSystem(entt::registry& rg) {
 	auto* actions = rg.ctx().find<PhysicsActions>();
 	if (!actions)
 		return;
-	const auto* events = rg.ctx().find<InputEvents>();
-	if (!events)
+	const auto* input = rg.ctx().find<InputActions>();
+	if (!input)
 		return;
-	for (const auto& event : events->events) {
-		if (event.type != InputEvent::Type::KeyDown)
-			continue;
-		if (event.key == static_cast<uint32_t>('f'))
-			actions->throwBall = true;
-		else if (event.key == static_cast<uint32_t>('g'))
-			actions->pushTower = true;
-		else if (event.key == static_cast<uint32_t>('r'))
-			actions->reset = true;
-	}
+	// 按下沿（pressed）而不是电平（held）：按住 F 只投一枚球，否则每帧都投。
+	if (input->get("physics.throw").pressed)
+		actions->throwBall = true;
+	if (input->get("physics.push").pressed)
+		actions->pushTower = true;
+	if (input->get("physics.reset").pressed)
+		actions->reset = true;
 }
 
 /**

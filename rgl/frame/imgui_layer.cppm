@@ -9,8 +9,20 @@ import vk_device;     // DeviceContext（device/queue/family → 后端 init）
 import vk_swapchain;  // Swapchain（color format + imageCount → 后端 init）
 import vulkan_window; // SDLWindow（sdl3-binding 挂窗）
 import param_registry;  // ParamPage（参数页构建器返回类型，Phase 10 批 10.2b）
+import overlay_primitives;  // OverlayFrame（通用叠加层的屏幕空间中性图元）
 
 namespace RGL {
+
+/**
+ * 造一个把中性屏幕图元画到 ImGui 前景层的回调（给 `ImGuiLayer::setCustomDraw` 用）。
+ * 图元类型住 rlbase，画法（ImDrawList）只在本层；编辑器/游戏侧只产出原语，rgl/app 零
+ * ImGui 依赖（债-226）。
+ * @param build 每帧返回 `OverlayFrame` 的构建器（在 imgui NewFrame 之后、Render 之前调用）
+ * @param onPointerCapture 可选：每帧把 `io.WantCaptureMouse` 转给调用方（只写状态，不参与绘制）
+ * @return 绘制回调；`build` 为空时返回空 function（不画叠加层）
+ */
+export std::function<void()> makeOverlayDraw(std::function<OverlayFrame()> build,
+	std::function<void(bool)> onPointerCapture = {});
 
 /**
  * IMGUI 调试面板层（Phase 10 批 10.1 骨架；git:docs/archive/phase10_plan.md §4）。
@@ -93,7 +105,7 @@ export class ImGuiLayer {
 	 * 回调在 renderFrame 的 NewFrame 之后、Render 之前由 buildPanels 末尾调用一次
 	 * （跑在全部调试窗口画完之后）；它跑在 imgui 帧内，只许通过外部捕获的命令面
 	 * 写状态——本层不认识 ECS/registry（不 import 任何编辑器类型）。
-	 * @param draw 绘制回调（如 `makeCellOverlayDraw(ui)` 的产物；空 = 清除）
+	 * @param draw 绘制回调（如 `makeOverlayDraw(build, onCapture)` 的产物；空 = 清除）
 	 */
 	void setCustomDraw(std::function<void()> draw) { customDraw = std::move(draw); }
 

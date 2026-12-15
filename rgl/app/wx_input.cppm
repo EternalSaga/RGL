@@ -8,6 +8,7 @@ module;
 export module wx_input;
 
 import rlstd;
+import input_types;  // KeyModifiers（wx 修饰键 → SDL 状态位的中间形态）
 
 namespace RGL {
 
@@ -40,17 +41,38 @@ export uint32_t sdlKeyFromWx(int keyCode, uint32_t unicode) {
 	return 0;
 }
 
-/** 投递一条 SDL 键盘事件（wx 线程 → 引擎唯一的 SDL_PollEvent 点）。 */
-export void pushKey(int keyCode, uint32_t unicode, bool down, bool repeat) {
+/**
+ * 投递一条 SDL 键盘事件（wx 线程 → 引擎唯一的 SDL_PollEvent 点）。
+ *
+ * 修饰键随事件携带（SDL3 的 `key.mod` 是**状态位**，由 input_sdl 整份覆盖进快照）；
+ * wx 不再自己解释 Ctrl+Z/Y，快捷键与普通键走同一条动作层。
+ * @param keyCode wxKeyEvent::GetKeyCode()
+ * @param unicode wxKeyEvent::GetUnicodeKey()（0 = 无字符）
+ * @param down true = 按下，false = 松开
+ * @param repeat 是否自动重复
+ * @param modifiers 本事件的 Ctrl/Shift/Alt/Gui 状态
+ * @return false = SDL_PushEvent 失败（队列满/未初始化），调用方必须 warn 归因
+ */
+export bool pushKey(int keyCode, uint32_t unicode, bool down, bool repeat,
+	KeyModifiers modifiers) {
 	const uint32_t key = sdlKeyFromWx(keyCode, unicode);
 	if (key == 0)
-		return;
+		return true;  // 不投递的键不是失败
 	SDL_Event sdl{};
 	sdl.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
 	sdl.key.key = key;
 	sdl.key.down = down;
 	sdl.key.repeat = repeat;
-	SDL_PushEvent(&sdl);
+	sdl.key.mod = SDL_KMOD_NONE;
+	if (modifiers.ctrl)
+		sdl.key.mod |= SDL_KMOD_CTRL;
+	if (modifiers.shift)
+		sdl.key.mod |= SDL_KMOD_SHIFT;
+	if (modifiers.alt)
+		sdl.key.mod |= SDL_KMOD_ALT;
+	if (modifiers.gui)
+		sdl.key.mod |= SDL_KMOD_GUI;
+	return SDL_PushEvent(&sdl);
 }
 
 }  // namespace RGL
