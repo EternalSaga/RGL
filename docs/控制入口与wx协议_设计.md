@@ -304,6 +304,7 @@ ControllerDesc {
 2. **编辑器协议替换 `EditorUiLink` 的 wx 面**
    - 定义协议值类型与帧边界执行器；wx 面板/CellMap 驱动经 dispatcher 迁移；引擎内部叠加层数据搬出协议；观测改整份快照；旧 `lastX` 计数和混合字段删除。
    - 验收：并发提交命令/读快照无撕裂且每版完整；命令按提交序执行；拒绝有码和原因；队列满当场拒绝；无头命令注入可驱动同一执行器（不只点按钮）。
+   - **第一批已落地（2026-12-15）**：`rgl/game/mesh_editor/editor_protocol.cppm`（+ `_impl`，意图 LWW / 有界命令 FIFO / 整快照观测）+ 驱动的控制车道分区 `main:cell_map_control`（dispatcher 准入、动作层快捷键与面板命令同一执行路径）。面板只 import 协议，不再 import/使用 `EditorUiLink`；`EditorUiLink` 只剩 gizmo/叠加层/停止旗标/内部状态行。判据 = `tests/test_editor_protocol.cppm`（8 例 / 802 断言）。**未做**：wx 协议替换其余内部字段、ticket 通道、鼠标/gizmo 全部走协议。
 3. **控制器注册表 + 域宿主**
    - 先物理（已是独立脚本宿主、最简单）再试玩（状态归属/热重载要先定）；`play_demo` 动作名改为自己的域；模式栈、动作归属冲突拒绝、每实例隔离与错误归因；探针注入改为统一输入帧；控制器向渲染视图/参数的请求按目标域优先级进裁决。
    - 验收：同一时刻两个 Lua 控制器按声明顺序运行、动作互不串；同一动作被两个激活控制器声明时激活拒绝；一个控制器运行期出错不影响另一个；用假 `InputFrame` 就能无 SDL 无 GPU 测试；`play_demo` 在编辑器试玩与游戏模式跑同一份脚本。

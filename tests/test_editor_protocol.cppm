@@ -1,0 +1,313 @@
+module;
+#include <doctest/doctest.h>
+export module test_editor_protocol;
+
+/**
+ * wx ↔ 内核协议契约（被测 = rgl/game/mesh_editor/editor_protocol.cppm + _impl.cppm，纯 CPU）。
+ *
+ * 设计稿 = docs/控制入口与wx协议_设计.md §4.2（四条车道）/ §4.4（帧边界）/ §4.5（失败与校验）：
+ * 意图 LWW、命令有序 FIFO 且满即拒、观测整快照且 revision 单调、稳定 asset id、拒绝可归因。
+ *
+ * 变异红线（改哪一行会红，逐条自证）：
+ *  P-M1  setIntent 不覆盖（保留第一次）                     → 意图 LWW 用例红
+ *  P-M2  takeCommand 取 back() 而不是 front()                → 命令 FIFO 用例红（序号倒序）
+ *  P-M3  submitCommand 不判容量                              → 队列满用例红
+ *  P-M4  publish 把 engineState/拒绝账/资产表抹回默认值      → 观测保留用例红
+ *  P-M5  bumpRevision 不递增（revision 恒定）                → revision 单调用例红
+ *  P-M6  commandRequest 的 droppable 改 true                 → 请求形状用例红
+ *  P-M7  noteRejection 不累加 rejectedCommands               → 拒绝计数用例红
+ *  P-M8  assets() 返空表（或把意图改成下标语义）            → 稳定 asset id 用例红
+ *  P-M9  main_cell_panel.cppm 重新 import editor_ui_link     → 面板源树判据红
+ *  P-M10 shortcutRequest 的来源改成 WxPanel                  → 快捷键形状用例红
+ *  P-M11 noteCommandOutcome 无视 applied、恒加 appliedCommands → 命令结果记账用例红
+ */
+
+import rlstd;
+import control_dispatch;
+import editor_protocol;
+
+namespace RGL {
+namespace {
+
+constexpr std::array<EditorCommandKind, 9> kAllCommands{{
+	EditorCommandKind::Rotate, EditorCommandKind::ScaleUp, EditorCommandKind::ScaleDown,
+	EditorCommandKind::Fit, EditorCommandKind::LevelUp, EditorCommandKind::LevelDown,
+	EditorCommandKind::DeleteSelected, EditorCommandKind::Undo, EditorCommandKind::Redo,
+}};
+
+constexpr std::array<EditorIntentField, 3> kAllIntentFields{{
+	EditorIntentField::Tool, EditorIntentField::PlaceAsset, EditorIntentField::FollowSelected,
+}};
+
+constexpr std::array<EditorCommandKind, 2> kShortcutCommands{{
+	EditorCommandKind::Undo, EditorCommandKind::Redo,
+}};
+
+/** @return 文件全文；读不到 = 空串 */
+std::string readSource(std::string_view path) {
+	std::ifstream in{std::string(path)};
+	return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+}
+
+/**
+ * @return 去掉行注释与块注释后的源码
+ * 只服务本文件那条“面板不碰 EditorUiLink”的判据：注释里说明“不再使用它”是合法的，
+ * 判据只该看代码。不处理字符串里出现注释符的情形（该面板源码没有）。
+ */
+std::string stripComments(std::string_view source) {
+	std::string out;
+	for (size_t i = 0; i < source.size();) {
+		if (source.compare(i, 2, "//") == 0) {
+			while (i < source.size() && source[i] != '\n')
+				++i;
+			continue;
+		}
+		if (source.compare(i, 2, "/*") == 0) {
+			const size_t end = source.find("*/", i + 2);
+			if (end == std::string_view::npos)
+				break;
+			i = end + 2;
+			continue;
+		}
+		out += source[i++];
+	}
+	return out;
+}
+
+}  // namespace
+
+TEST_CASE("editor_protocol：状态意图是 last-write-wins，不累积") {
+	EditorProtocol protocol;
+	CHECK(protocol.intents().tool == EditorTool::Select);  // 默认
+	protocol.setIntent(
+		EditorIntents{.tool = EditorTool::Place, .placeAsset = 7, .followSelected = true});
+	CHECK(protocol.intents().tool == EditorTool::Place);
+	CHECK(protocol.intents().placeAsset == 7u);
+	CHECK(protocol.intents().followSelected);
+	// 第二份整份覆盖：中间值不留
+	protocol.setIntent(
+		EditorIntents{.tool = EditorTool::Select, .placeAsset = 9, .followSelected = false});
+	const EditorIntents latest = protocol.intents();
+	CHECK(latest.tool == EditorTool::Select);
+	CHECK(latest.placeAsset == 9u);
+	CHECK_FALSE(latest.followSelected);
+	// 意图是输入不是观测：setIntent 不推进观测 revision（不制造每帧噪音）
+	const uint64_t revisionBefore = protocol.observation().revision;
+	protocol.setIntent(EditorIntents{.tool = EditorTool::Place});
+	CHECK(protocol.observation().revision == revisionBefore);
+}
+
+TEST_CASE("editor_protocol：命令 FIFO 顺序、序号单调，队列满当场拒绝，取空 = nullopt") {
+	EditorProtocol protocol;
+	for (size_t i = 0; i < kEditorCommandCapacity; ++i) {
+		const SubmitResult result = protocol.submitCommand(kAllCommands[i % kAllCommands.size()]);
+		CHECK(result.accepted);
+		CHECK_FALSE(result.reason.empty());
+	}
+	CHECK(protocol.pendingCommands() == kEditorCommandCapacity);
+	const SubmitResult full = protocol.submitCommand(EditorCommandKind::Undo);
+	CHECK_FALSE(full.accepted);
+	CHECK(full.reason.find(std::to_string(kEditorCommandCapacity)) != std::string::npos);
+
+	// 取出顺序 = 提交顺序（序号严格递增；取 back 或跳条会立刻破坏这条）
+	uint64_t previous = 0;
+	for (size_t i = 0; i < kEditorCommandCapacity; ++i) {
+		const std::optional<EditorCommand> command = protocol.takeCommand();
+		REQUIRE(command.has_value());
+		CHECK(command->kind == kAllCommands[i % kAllCommands.size()]);
+		CHECK(command->sequence > previous);
+		previous = command->sequence;
+	}
+	CHECK_FALSE(protocol.takeCommand().has_value());
+	CHECK(protocol.pendingCommands() == 0);
+}
+
+TEST_CASE("editor_protocol：观测是整快照，revision 单调，publish 不抹掉其他写者的字段") {
+	EditorProtocol protocol;
+	protocol.setEngineState(EditorEngineState::Running);
+	protocol.publishAssets({EditorAssetEntry{.asset = 7, .label = "tree", .poolCapacity = 4},
+		EditorAssetEntry{.asset = 9, .label = "rock", .poolCapacity = 2}});
+	const uint64_t afterAssets = protocol.observation().revision;
+	CHECK(afterAssets > 0);
+
+	protocol.publish(EditorPublish{.docGeneration = 11, .undoDepth = 2, .redoDepth = 1,
+		.selectedPlacement = 42, .selectedAsset = 9, .selectedCellX = 3, .selectedCellZ = 4,
+		.selectedLevel = 5, .statusLine = "first"});
+	const EditorObservation first = protocol.observation();
+	CHECK(first.revision > afterAssets);
+	CHECK(first.docGeneration == 11);
+	CHECK(first.selectedPlacement == 42);
+	CHECK(first.statusLine == "first");
+	CHECK(first.engineState == EditorEngineState::Running); // wx 写的生命周期不被 publish 抹掉
+	CHECK(first.assets.size() == 2);                        // 资产表也不被抹掉
+
+	protocol.noteRejection(EditorRejection{.code = "test.code", .detail = "why", .sequence = 7});
+	const EditorObservation second = protocol.observation();
+	CHECK(second.revision == first.revision + 1);
+	REQUIRE(second.lastRejection.has_value());
+	CHECK(second.lastRejection->code == "test.code");
+	CHECK(second.rejectedCommands == 1);
+	CHECK(second.docGeneration == 11);  // 其余字段仍是上一版（整块保留）
+
+	// 第二次 publish：驱动拥有的字段整份覆盖，其他写者的账继续保留
+	protocol.publish(EditorPublish{.docGeneration = 12, .statusLine = "second"});
+	const EditorObservation third = protocol.observation();
+	CHECK(third.revision > second.revision);
+	CHECK(third.docGeneration == 12);
+	CHECK(third.statusLine == "second");
+	CHECK(third.selectedPlacement == -1);    // 本次没给 → 归默认（整份覆盖，不是“保留旧值”）
+	CHECK(third.lastRejection.has_value());  // 拒绝账跨 publish 保留
+	CHECK(third.engineState == EditorEngineState::Running);
+	CHECK(third.assets.size() == 2);
+}
+
+TEST_CASE("editor_protocol：拒绝原因可读且计数累加") {
+	EditorProtocol protocol;
+	protocol.noteRejection(EditorRejection{.code = "command.queue_full", .detail = "queue full (32)",
+		.sequence = 3});
+	protocol.noteRejection(EditorRejection{.code = "dispatch.refused", .detail = "outranked",
+		.sequence = 4});
+	const EditorObservation observation = protocol.observation();
+	REQUIRE(observation.lastRejection.has_value());
+	CHECK(observation.lastRejection->code == "dispatch.refused");  // 最近一条
+	CHECK(observation.lastRejection->detail == "outranked");
+	CHECK(observation.lastRejection->sequence == 4);
+	CHECK(observation.rejectedCommands == 2);  // 累计，不是只留最近
+}
+
+TEST_CASE("editor_protocol：资产表按稳定 asset id 传递，不用列表下标") {
+	EditorProtocol protocol;
+	protocol.publishAssets({EditorAssetEntry{.asset = 7, .label = "tree", .poolCapacity = 4},
+		EditorAssetEntry{.asset = 9, .label = "rock", .poolCapacity = 2}});
+	protocol.setIntent(EditorIntents{.placeAsset = 9});
+	// 重新排序发布：同一个意图 id 仍解析到 rock（下标语义会变成 tree）
+	protocol.publishAssets({EditorAssetEntry{.asset = 9, .label = "rock", .poolCapacity = 2},
+		EditorAssetEntry{.asset = 7, .label = "tree", .poolCapacity = 4}});
+	const std::vector<EditorAssetEntry> assets = protocol.assets();
+	REQUIRE(assets.size() == 2);
+	uint32_t capacity = 0;
+	std::string label;
+	for (const EditorAssetEntry& entry : assets)
+		if (entry.asset == protocol.intents().placeAsset) {
+			capacity = entry.poolCapacity;
+			label = entry.label;
+		}
+	CHECK(capacity == 2u);
+	CHECK(label == "rock");
+}
+
+TEST_CASE("editor_protocol：面板请求形状是契约（wx 来源 / Editor owner / 命令不可丢弃）") {
+	// 通道名本身是契约（controller_registry 与观测归因都按这些名字对账）：
+	// 不能只断言 request.channel == editorCommandName(kind)，否则映射表整体错位也会全绿。
+	const std::array<std::pair<EditorCommandKind, std::string_view>, 9> expectedNames{{
+		{EditorCommandKind::Rotate, "editor.rotate"},
+		{EditorCommandKind::ScaleUp, "editor.scale_up"},
+		{EditorCommandKind::ScaleDown, "editor.scale_down"},
+		{EditorCommandKind::Fit, "editor.fit"},
+		{EditorCommandKind::LevelUp, "editor.level_up"},
+		{EditorCommandKind::LevelDown, "editor.level_down"},
+		{EditorCommandKind::DeleteSelected, "editor.delete"},
+		{EditorCommandKind::Undo, "editor.undo"},
+		{EditorCommandKind::Redo, "editor.redo"},
+	}};
+	for (const auto& [kind, name] : expectedNames)
+		CHECK(editorCommandName(kind) == name);
+	for (const EditorCommandKind kind : kAllCommands) {
+		const ControlRequest request = commandRequest(EditorCommand{.kind = kind, .sequence = 3});
+		CHECK(request.source == ControlSource::WxPanel);
+		CHECK(request.target == ControlTarget::EditCommand);
+		CHECK(request.owner.mode == ControlMode::Editor);
+		CHECK(request.owner.id == "wx.panel");
+		CHECK(request.continuity == ControlContinuity::Single);
+		CHECK_FALSE(request.droppable); // 命令绝不 Drop
+		CHECK_FALSE(request.modeLifecycle);
+		CHECK(request.channel == editorCommandName(kind));
+	}
+	for (const EditorIntentField field : kAllIntentFields) {
+		const ControlRequest request = intentRequest(field);
+		CHECK(request.source == ControlSource::WxPanel);
+		CHECK(request.target == ControlTarget::EditIntent);
+		CHECK(request.owner.mode == ControlMode::Editor);
+		CHECK(request.droppable);
+	}
+	// 通道名两两不同（相同 = 两条意图互相遮挡/互相覆盖）
+	for (size_t i = 0; i < kAllIntentFields.size(); ++i)
+		for (size_t j = 0; j < i; ++j)
+			CHECK(intentRequest(kAllIntentFields[i]).channel
+				!= intentRequest(kAllIntentFields[j]).channel);
+
+	// 快捷键是**另一个来源**：不是 wx 面板，channel 与命令同名
+	for (const EditorCommandKind kind : kShortcutCommands) {
+		const ControlRequest shortcut = shortcutRequest(kind);
+		CHECK(shortcut.source == ControlSource::Sdl3Viewport);
+		CHECK(shortcut.target == ControlTarget::EditCommand);
+		CHECK(shortcut.owner.mode == ControlMode::Editor);
+		CHECK(shortcut.owner.id == "editor.shortcut");
+		CHECK(shortcut.continuity == ControlContinuity::Single);
+		CHECK_FALSE(shortcut.droppable);
+		CHECK(shortcut.channel == editorCommandName(kind));
+		// 与面板命令同 channel、不同来源（不是同一份请求形状）
+		CHECK(shortcut.source != commandRequest(EditorCommand{.kind = kind}).source);
+		CHECK(shortcut.owner.id != commandRequest(EditorCommand{.kind = kind}).owner.id);
+	}
+
+	// 真 dispatcher 全准入：面板请求的默认形状不会自己把自己挡在门外
+	ControlDispatcher dispatcher(ControlMode::Editor);
+	dispatcher.beginFrame();
+	for (const EditorCommandKind kind : kAllCommands)
+		CHECK(dispatcher.dispatch(commandRequest(EditorCommand{.kind = kind}), kind).has_value());
+	for (const EditorIntentField field : kAllIntentFields)
+		CHECK(dispatcher.dispatch(intentRequest(field), field).has_value());
+}
+
+TEST_CASE("editor_protocol：wx 面板只 import 协议，不碰 EditorUiLink（源树判据）") {
+	const std::string source = readSource(std::string(RGL_MODULE_SRC_DIR) + "/app/main_cell_panel.cppm");
+	REQUIRE_FALSE(source.empty());  // 阳性锚点：真的读到了那份文件
+	const std::string code = stripComments(source);
+	CHECK(code.find("import editor_protocol;") != std::string::npos);
+	// 反向：面板不许再认识内部状态面（import 或直接用都算；注释不算）
+	CHECK(code.find("editor_ui_link") == std::string::npos);
+	CHECK(code.find("EditorUiLink") == std::string::npos);
+}
+
+TEST_CASE("editor_protocol：命令结果记账（失败不计 applied，写拒绝原因）") {
+	EditorProtocol protocol;
+	protocol.noteCommandOutcome(EditorCommand{.kind = EditorCommandKind::Undo, .sequence = 4},
+		CommandOutcome{.applied = true});
+	EditorObservation observation = protocol.observation();
+	CHECK(observation.appliedCommands == 1);
+	CHECK(observation.rejectedCommands == 0);
+	CHECK_FALSE(observation.lastRejection.has_value());
+
+	protocol.noteCommandOutcome(EditorCommand{.kind = EditorCommandKind::Undo, .sequence = 5},
+		CommandOutcome{.applied = false, .code = "command.undo_empty",
+			.detail = "撤销栈为空"});
+	observation = protocol.observation();
+	CHECK(observation.appliedCommands == 1);  // 失败不计 applied
+	CHECK(observation.rejectedCommands == 1);
+	REQUIRE(observation.lastRejection.has_value());
+	CHECK(observation.lastRejection->sequence == 5);
+	CHECK(observation.lastRejection->code == "command.undo_empty");
+	CHECK(observation.lastRejection->detail == "撤销栈为空");
+}
+
+TEST_CASE("editor_protocol：并发提交与取走不丢命令") {
+	EditorProtocol protocol;
+	constexpr int kTotal = 500;
+	std::thread producer([&protocol] {
+		for (int i = 0; i < kTotal; ++i)
+			while (!protocol.submitCommand(EditorCommandKind::Rotate).accepted)
+				std::this_thread::yield();  // 队列满就等引擎取走，不丢
+	});
+	std::vector<uint64_t> sequences;
+	while (sequences.size() < static_cast<size_t>(kTotal)) {
+		if (std::optional<EditorCommand> command = protocol.takeCommand())
+			sequences.push_back(command->sequence);
+	}
+	producer.join();
+	REQUIRE(sequences.size() == kTotal);
+	for (size_t i = 1; i < sequences.size(); ++i)
+		CHECK(sequences[i - 1] < sequences[i]);  // 不丢步、不重号、不乱序
+}
+
+}  // namespace RGL

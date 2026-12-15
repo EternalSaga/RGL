@@ -13,9 +13,9 @@ module;
  * main:cell_panel —— CellMap 编辑器的 wx 操作面板（模块 main 的接口分区）。
  *
  * ## 这条缝的判据（职责，不是"哪边有空位"）
- * `main_wx` 负责窗口/视口/输入转发/引擎线程；本分区只负责右侧面板的控件与可见状态：
- * 每个按钮只 `++EditorUiLink` 的计数信号，不读 doc、不碰会话、不碰设备。旧 4×4
- * 面板已随 P2b-2c 删除，这里是唯一的编辑器面板，由 `main_wx` 无条件建一次。
+ * `main_wx` 负责窗口/视口/输入转发/引擎线程；本分区只负责右侧面板的控件与可见状态。
+ * 每个控件只经 `EditorProtocol` 说话：工具/资产/跟随写**状态意图**，按钮提交**命令**，
+ * 状态文字读**观测快照**。面板**不 import、也不认识 `EditorUiLink`**（设计稿 §4.6 第 1 条）。
  * 失效形态不同轴：面板按钮没接上（本分区）vs doc 发布/应用链断（main:cell_map）。
  *
  * ## pimpl 为什么必要
@@ -25,7 +25,7 @@ module;
 export module main:cell_panel;
 
 import rlstd;
-import editor_ui_link;  // EditorUiLink / EditorTool（面板只写命令/读状态）
+import editor_protocol;  // 意图 / 命令 / 观测（面板唯一的跨线程面）
 import rllogger;
 
 #ifndef RGL_WX_EDITOR
@@ -47,9 +47,9 @@ public:
 	CellMapPanel& operator=(const CellMapPanel&) = delete;
 
 	/** 建控件并绑事件；parent 由外壳提供（通常是右侧 wxPanel）。 */
-	void build(wxWindow* parent, EditorUiLink& link);
-	/** 把引擎侧状态（doc 版本/栈深/选中摆放/状态行）刷进状态文字。 */
-	void refresh(EditorUiLink& link);
+	void build(wxWindow* parent, EditorProtocol& protocol);
+	/** 把观测快照（doc 版本/栈深/选中/状态行/拒绝原因）刷进状态文字。 */
+	void refresh(EditorProtocol& protocol);
 
 private:
 	struct Impl;
@@ -73,6 +73,14 @@ constexpr EditorTool kCellTools[] = {EditorTool::Select, EditorTool::Place};
 constexpr const char* kCellToolNames[] = {"选择（左键拾取 / 拖动建筑 = 移动）",
 	"放置建筑（左键放置，足迹自动）"};
 
+/** @return 工具在单选框里的下标（未知 = 0） */
+int toolIndex(EditorTool tool) {
+	for (size_t i = 0; i < std::size(kCellTools); ++i)
+		if (kCellTools[i] == tool)
+			return static_cast<int>(i);
+	return 0;
+}
+
 }  // namespace
 
 /** pimpl 的 wx 侧实现：控件指针 + 事件绑定，接口面看不到 wx 类型。 */
@@ -84,13 +92,17 @@ struct CellMapPanel::Impl {
 	// 下拉内容的本地缓存：size + 首条 label 判变，避免每 150ms 重建（选择会丢）。
 	size_t assetCount = 0;
 	std::string firstAssetLabel;
+	std::vector<EditorAssetEntry> cachedAssets;
+	// 命令队列满等“提交当场被拒”的原因：观测里还没有它，先显示在面板自己的状态区。
+	std::string localStatus;
 
-	/** 资产下拉：列表版本（size + 首条 label）变了才重填；选择跟随 placeAssetIndex（夹界）。 */
-	void syncAssets(EditorUiLink& link, const std::vector<EditorAssetEntry>& entries) {
+	/** 资产下拉：列表版本（size + 首条 label）变了才重填；选中按**稳定 asset id** 映射回下标。 */
+	void syncAssets(const std::vector<EditorAssetEntry>& entries, uint32_t selectedAsset) {
 		const std::string first = entries.empty() ? std::string{} : entries.front().label;
 		if (entries.size() != assetCount || first != firstAssetLabel) {
 			assetCount = entries.size();
 			firstAssetLabel = first;
+			cachedAssets = entries;
 			assetChoice->Clear();
 			for (const EditorAssetEntry& entry : entries)
 				assetChoice->Append(wxString::FromUTF8(entry.label.empty()
@@ -98,8 +110,12 @@ struct CellMapPanel::Impl {
 		}
 		if (assetChoice->GetCount() == 0)
 			return;
-		const int index = static_cast<int>(std::min<uint32_t>(link.placeAssetIndex.load(),
-			static_cast<uint32_t>(assetChoice->GetCount()) - 1));
+		int index = 0;
+		for (size_t i = 0; i < cachedAssets.size(); ++i)
+			if (cachedAssets[i].asset == selectedAsset) {
+				index = static_cast<int>(i);
+				break;
+			}
 		if (assetChoice->GetSelection() != index)
 			assetChoice->SetSelection(index);
 	}
@@ -116,24 +132,30 @@ struct CellMapPanel::Impl {
 	}
 
 	/** 选中摆放行：id + 资产 label（按 selectedAsset 在表里查，查不到只显示 id）。 */
-	static std::string selectionLine(EditorUiLink& link,
-		const std::vector<EditorAssetEntry>& entries) {
-		const int64_t placement = link.selectedPlacement.load();
-		if (placement < 0)
+	static std::string selectionLine(const EditorObservation& observation) {
+		if (observation.selectedPlacement < 0)
 			return "选中摆放 id：无（用“选择”工具左键点一栋建筑）\n";
-		std::string line = fmt::format("选中摆放 id={}", placement);
-		const uint32_t asset = link.selectedAsset.load();
-		for (const EditorAssetEntry& entry : entries)
-			if (entry.asset == asset) {
+		std::string line = fmt::format("选中摆放 id={}", observation.selectedPlacement);
+		for (const EditorAssetEntry& entry : observation.assets)
+			if (entry.asset == observation.selectedAsset) {
 				line += fmt::format("（{}）", entry.label.empty()
-					? fmt::format("asset {}", asset) : entry.label);
+					? fmt::format("asset {}", observation.selectedAsset) : entry.label);
 				break;
 			}
 		return line + "\n";
 	}
 
+	/** 命令提交：被拒（队列满）时留下面板本地原因，并写进协议观测（不静默）。 */
+	void submit(EditorProtocol& protocol, EditorCommandKind kind) {
+		const SubmitResult result = protocol.submitCommand(kind);
+		localStatus = result.accepted ? std::string{} : result.reason;
+		if (!result.accepted)
+			protocol.noteRejection(EditorRejection{.code = "command.queue_full",
+				.detail = result.reason, .sequence = 0});
+	}
+
 	/** 建右侧竖排：标题 → 工具 → 九个命令按钮 → 跟随 → 状态 → 提示。 */
-	void buildUi(wxWindow* parent, EditorUiLink& link) {
+	void buildUi(wxWindow* parent, EditorProtocol& protocol) {
 		// wx 控件由父窗口/SetSizer 接管所有权：make_unique 建完 release 交给 wx，
 		// 既满足"禁裸 new"的护栏，也不在面板析构时二次释放。
 		auto* root = std::make_unique<wxBoxSizer>(wxVERTICAL).release();
@@ -153,50 +175,58 @@ struct CellMapPanel::Impl {
 			names.Add(wxString::FromUTF8(name));
 		tools = std::make_unique<wxRadioBox>(parent, kCellTool, wxString::FromUTF8("工具"),
 			wxDefaultPosition, wxDefaultSize, names, 1, wxRA_SPECIFY_COLS).release();
-		tools->SetSelection(0);
+		tools->SetSelection(toolIndex(protocol.intents().tool));
 		add(tools);
-		tools->Bind(wxEVT_RADIOBOX, [&link](wxCommandEvent& event) {
+		tools->Bind(wxEVT_RADIOBOX, [&protocol](wxCommandEvent& event) {
 			const int selection = event.GetSelection();
-			if (selection >= 0 && selection < static_cast<int>(std::size(kCellTools)))
-				link.tool = kCellTools[selection];  // 水平量：引擎侧 tick 每帧读
+			if (selection < 0 || selection >= static_cast<int>(std::size(kCellTools)))
+				return;
+			EditorIntents intents = protocol.intents();  // 读-改-写：整份 LWW
+			intents.tool = kCellTools[selection];
+			protocol.setIntent(intents);
 		}, kCellTool);
-		link.tool = EditorTool::Select;
 
 		// 资产下拉：条目由引擎装配期发布（refresh 里按变更重填），这里只先建空控件。
 		assetChoice = std::make_unique<wxChoice>(parent, kCellAsset).release();
 		add(assetChoice);
-		assetChoice->Bind(wxEVT_CHOICE, [&link](wxCommandEvent& event) {
+		assetChoice->Bind(wxEVT_CHOICE, [this, &protocol](wxCommandEvent& event) {
 			const int selection = event.GetSelection();
-			if (selection >= 0)
-				link.placeAssetIndex = static_cast<uint32_t>(selection);  // 水平量
+			if (selection < 0 || static_cast<size_t>(selection) >= cachedAssets.size())
+				return;
+			EditorIntents intents = protocol.intents();
+			intents.placeAsset = cachedAssets[static_cast<size_t>(selection)].asset;  // 稳定 id
+			protocol.setIntent(intents);
 		}, kCellAsset);
 
-		struct ButtonSpec { int id; const char* label; std::atomic<uint32_t> EditorUiLink::*request; };
+		struct ButtonSpec { int id; const char* label; EditorCommandKind kind; };
 		const ButtonSpec specs[] = {
-			{kCellRotate, "旋转 90°", &EditorUiLink::rotateRequest},
-			{kCellScaleUp, "缩放 +5%", &EditorUiLink::scaleUpRequest},
-			{kCellScaleDown, "缩放 −5%", &EditorUiLink::scaleDownRequest},
-			{kCellFit, "适配占格", &EditorUiLink::fitRequest},
-			{kCellLevelUp, "层 +1", &EditorUiLink::levelUpRequest},
-			{kCellLevelDown, "层 −1", &EditorUiLink::levelDownRequest},
-			{kCellDelete, "删除", &EditorUiLink::deleteRequest},
-			{kCellUndo, "撤销", &EditorUiLink::undoRequest},
-			{kCellRedo, "重做", &EditorUiLink::redoRequest},
+			{kCellRotate, "旋转 90°", EditorCommandKind::Rotate},
+			{kCellScaleUp, "缩放 +5%", EditorCommandKind::ScaleUp},
+			{kCellScaleDown, "缩放 −5%", EditorCommandKind::ScaleDown},
+			{kCellFit, "适配占格", EditorCommandKind::Fit},
+			{kCellLevelUp, "层 +1", EditorCommandKind::LevelUp},
+			{kCellLevelDown, "层 −1", EditorCommandKind::LevelDown},
+			{kCellDelete, "删除", EditorCommandKind::DeleteSelected},
+			{kCellUndo, "撤销", EditorCommandKind::Undo},
+			{kCellRedo, "重做", EditorCommandKind::Redo},
 		};
 		for (const auto& spec : specs) {
 			auto* button = std::make_unique<wxButton>(parent, spec.id,
 				wxString::FromUTF8(spec.label)).release();
-			button->Bind(wxEVT_BUTTON, [&link, request = spec.request](wxCommandEvent&) {
-				++(link.*request);
+			button->Bind(wxEVT_BUTTON, [this, &protocol, kind = spec.kind](wxCommandEvent&) {
+				submit(protocol, kind);
 			}, spec.id);
 			add(button);
 		}
 
 		follow = std::make_unique<wxCheckBox>(parent, kCellFollow,
 			wxString::FromUTF8("相机跟随选中摆放")).release();
+		follow->SetValue(protocol.intents().followSelected);
 		add(follow);
-		follow->Bind(wxEVT_CHECKBOX, [&link](wxCommandEvent& event) {
-			link.followSelected = event.IsChecked();
+		follow->Bind(wxEVT_CHECKBOX, [&protocol](wxCommandEvent& event) {
+			EditorIntents intents = protocol.intents();
+			intents.followSelected = event.IsChecked();
+			protocol.setIntent(intents);
 		}, kCellFollow);
 
 		auto* hint = std::make_unique<wxStaticText>(parent, wxID_ANY, wxString::FromUTF8(
@@ -218,28 +248,35 @@ struct CellMapPanel::Impl {
 
 CellMapPanel::~CellMapPanel() = default;
 
-void CellMapPanel::build(wxWindow* parent, EditorUiLink& link) {
+void CellMapPanel::build(wxWindow* parent, EditorProtocol& protocol) {
 	impl = std::make_unique<Impl>();
-	impl->buildUi(parent, link);
+	impl->buildUi(parent, protocol);
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("wx editor: CellMap 面板已接上（选择/放置/旋转/缩放/适配/层/删除）");
+		logger->info("wx editor: CellMap 面板已接上（选择/放置/旋转/缩放/适配/层/删除，经协议）");
 }
 
-void CellMapPanel::refresh(EditorUiLink& link) {
+void CellMapPanel::refresh(EditorProtocol& protocol) {
 	if (impl == nullptr || impl->status == nullptr || impl->assetChoice == nullptr)
 		return;
-	const std::vector<EditorAssetEntry> assets = link.assetList();
-	impl->syncAssets(link, assets);
-	std::string text = Impl::engineLine(link.engineState.load());
+	// 一次 copy 拿整版观测：下面每个字段都来自同一 revision，不逐字段拼混合态。
+	const EditorObservation observation = protocol.observation();
+	const EditorIntents intents = protocol.intents();
+	impl->syncAssets(observation.assets, intents.placeAsset);
+	std::string text = Impl::engineLine(observation.engineState);
 	text += fmt::format("doc 版本：{}\n撤销栈：{}　重做栈：{}\n",
-		link.docGeneration.load(), link.undoDepth.load(), link.redoDepth.load());
-	text += Impl::selectionLine(link, assets);
-	const std::string line = link.statusLine();
-	if (!line.empty())
-		text += "\n" + line;
+		observation.docGeneration, observation.undoDepth, observation.redoDepth);
+	text += Impl::selectionLine(observation);
+	if (!observation.statusLine.empty())
+		text += "\n" + observation.statusLine;
+	if (!impl->localStatus.empty())
+		text += "\n" + impl->localStatus;
+	if (observation.lastRejection) {
+		text += fmt::format("\n最近拒绝：{}（累计 {}）",
+			observation.lastRejection->detail, observation.rejectedCommands);
+	}
 	impl->status->SetLabel(wxString::FromUTF8(text));
 	impl->status->Wrap(240);
-	impl->follow->SetValue(link.followSelected.load());
+	impl->follow->SetValue(intents.followSelected);
 	if (auto* parent = impl->status->GetParent())
 		parent->Layout();
 }
@@ -248,11 +285,11 @@ void CellMapPanel::refresh(EditorUiLink& link) {
 
 struct CellMapPanel::Impl {};
 CellMapPanel::~CellMapPanel() = default;
-void CellMapPanel::build(wxWindow*, EditorUiLink&) {
+void CellMapPanel::build(wxWindow*, EditorProtocol&) {
 	if (auto* logger = RLLogger::getInstance())
 		logger->error("CellMap 面板需要 wxWidgets + GTK3（本次构建未找到）");
 }
-void CellMapPanel::refresh(EditorUiLink&) {}
+void CellMapPanel::refresh(EditorProtocol&) {}
 
 #endif
 

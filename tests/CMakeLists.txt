@@ -114,6 +114,7 @@ set(RGL_TEST_SOURCES
     test_gpu_poison.cppm        # 债-140 H3 毒化实验的纯函数面：毒值恒非零 + 逐字节小端 + 尾部不留洞不越界 + scope fail-fast + 🔴 门关三目标全 false（"门关=逐位不变"的唯一机器判据）
     test_blackbox.cppm          # 债-140 A1/A2：FNV 摘要公开向量 + 首末行摘取 hasRows 反向 + ndjson 里 COUNT 与 rows 各自在场 + 自证 push 超限不截断 + 🔴 五条自证谓词的 CPU 镜像（每条含相邻合法界；shader 侧判据唯一可单测的那一份）
     test_editor_channel.cppm    # 编辑器→引擎通道的所有权与合并语义（rlgame）：1000 版覆盖写只留最新 + take 不重复给 + 后发布覆盖先发布（不比较 generation、不加守卫）+ view/doc 独立 + 编辑器侧撤销重放旧内容领新序号 101..180 且哈希 = 第 80 版 + view 适用性正反两半 + 本地拾取纯函数（签名不许带通道）+ 试玩生命周期 + 队满返回 false + 双线程 10000 版单调/无撕裂。契约九例原样保留，只改 CMake 归属
+    test_editor_protocol.cppm   # wx ↔ 内核协议（rlgame，纯 CPU）：意图 LWW 不累积 / 命令 FIFO 且序号单调、满 32 当场拒绝、取空 nullopt / 观测整快照与 revision 单调（publish 不抹 engineState、拒绝账、资产表）/ 拒绝原因与累计计数 / 资产表按稳定 asset id 而非下标 / 面板请求形状契约（wx 来源、Editor owner、命令不可丢弃）且真 dispatcher 全准入 / 并发提交与取走不丢命令；P-M1–P-M8 变异红线
     test_editor_ui_link.cppm    # wx 外壳 ↔ 引擎线程命令面（rlgame）：计数信号并发自增不丢步（4 线程 × 2000）+ 水平量 last-write-wins + 状态行覆盖/清空 + 双线程写读不撕裂
     test_mesh_cell_edit.cppm    # P1 撤销命令格式 apply/revert（rlgame，纯 CPU）：单/三通道 cell 改值整体比回原件 + Add/Remove/Modify 三种摆放编辑 + 过期/重叠/越界/重复 cell/改 id/二次 apply 失败且 map 逐字段不变 + 空命令 + 1500² 边界格与跨块足迹脏集合正反同集；M1–M9 变异红线
     test_mesh_cell_map_io.cppm  # P1 CellMap Lua wire format（rlgame，纯 CPU）：小地图/1500² 九带往返逐字段恒等 + 两次序列化字节相同 + payload < 32KiB + 相邻同值 run 归一化 + level_height 缺省；反向覆盖未知键（含派生列 placement）/版本/run 形态/placement 与 link 坏值；M1–M9 变异红线

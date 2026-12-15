@@ -13,7 +13,8 @@ export module main;
 import rlstd;
 import camera_config;       // CameraConfig
 import input_map;           // InputMap（configs/input.lua；动作映射的唯一真相源）
-import editor_ui_link;      // EditorUiLink（wx 外壳 ↔ 引擎线程的命令/状态面）
+import editor_ui_link;      // EditorUiLink（引擎内部 gizmo/叠加层/状态面）
+import editor_protocol;     // EditorProtocol（wx 面板 ↔ 内核的类型化协议）
 import external_viewport;   // ExternalViewport（wx 原生 Wayland 的 wl_subsurface → 外部 VkSurfaceKHR）
 import scene_config;        // SceneConfig
 import sim_config;          // SimTuning（T1a 时间参数包）
@@ -107,6 +108,7 @@ export struct StartupConfigs {
  */
 export struct EngineLaunchOptions {
 	std::shared_ptr<EditorUiLink> editorUi;  ///< 空 = 没有外壳（探针/普通运行）
+	std::shared_ptr<EditorProtocol> editorProtocol;  ///< wx 面板协议；空 = 没有外壳
 	bool editorInput = false;                ///< true = 读 input_editor.lua（缺文件回落 input.lua）
 	uintptr_t x11Window = 0;                 ///< 非 0 = 包装该 X11 窗口（wx 视口，XWayland 兜底）
 	int windowWidth = 0;                     ///< 包装窗口的像素宽（兜底/日志）

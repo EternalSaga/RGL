@@ -7,13 +7,13 @@ module;
  *
  * ## 这条缝的判据（职责，不是"哪边有空位"）
  * `main:cell_map` 管通道接线（装配期建会话、帧首 takeDoc→apply→takeView），本分区把
- * wx 面板的水平量（工具/旋转/缩放/层/删除/撤销）与视口的鼠标动作翻成 CellMapSession
- * 命令，并把结果发布成 doc/view 快照。它不建窗口、不碰 wx 控件、不写 registry 组件
+ * wx 协议（`EditorProtocol` 的状态意图 / 命令 FIFO）与视口的鼠标动作翻成 CellMapSession
+ * 命令，并把结果发布成 doc/view 快照与协议观测。它不建窗口、不碰 wx 控件、不写 registry 组件
  * （只读相机，写 CameraFollowTarget）。旧 4×4 编辑器已随 P2b-2c 删除，本分区是
  * 唯一的交互驱动。
  *
  * ## 口径
- * 左键边沿 + 面板计数信号 → 会话命令；选中 = 视觉 OBB 最近命中，未命中即取消选中
+ * 左键边沿 + 协议命令（面板 FIFO / 动作层快捷键边沿）→ 会话命令；选中 = 视觉 OBB 最近命中，未命中即取消选中
  *（不再按地面格兜底：点空地就一定是"没选中"，不会因为射线穿到建筑后方的格而换选中），
  * 且拾取按**每条摆放自己的 asset** 查尺寸（资产表 = 装配期目录或接线侧的回落原型表，
  * 目录外 asset 的摆放因此不可点选——靠目录完整性，而不是兜底猜尺寸）；
@@ -21,7 +21,8 @@ module;
  * 放置 = planPlacement（自动足迹 + fitScale + 层 + id），预检池满/重叠后经会话 add；
  * 选择工具按住左键在建筑上拖动 = 移动摆放（松手一次性提交一条 Modify，移动与层变化同一
  * 步撤销），单击不动 = 只选中。
- * 与无头验收脚本 `main:cell_map_probe` 互斥：ctx 有 EditorUiLink 就走这里，否则走探针。
+ * 与无头验收脚本 `main:cell_map_probe` 互斥：ctx 有 EditorUiLink + EditorProtocol 就走这里，
+ * 否则走探针。
  *
  * ## 相机快照为什么在本文件
  * `fillCellCameraSnapshot` 的九行在这里**唯一一份**（旧 4×4 探针的同类函数已随
@@ -33,10 +34,11 @@ import main;
 import rlstd;
 import ecs;                  // RenderExtent
 import editor_channel;      // EditorChannel / DocSnapshot / ViewSnapshot
-import editor_ui_link;      // EditorUiLink / EditorTool
+import editor_ui_link;      // EditorUiLink（gizmo/叠加层/状态行的引擎内部面）
+import editor_protocol;    // EditorProtocol（意图 / 命令 / 观测：wx 的唯一控制面）
+import control_dispatch;   // ControlDispatcher / ControlRequest（面板请求的准入裁决）
 import mesh_cell_support;   // 目录查表 + Gizmo 几何/拖动状态机/辅助线（rlgame 无状态支撑面；相机视图由本驱动传入）
 import input_types;         // InputSnapshot / InputActions / MouseButton
-import input_map;           // mergeTrigger（面板计数与动作边沿合并）
 import camera;              // Camera / cameraView / composeProj / screenRay / CameraFollowTarget
 import mesh_cell_map;       // CellMap / Placement / CellCorner / footprintOf
 import mesh_cell_apply;     // PlacementAssetInfo / PlacementBounds 的视觉尺寸口径
@@ -70,7 +72,8 @@ public:
 	/**
 	 * @param registry 场景 registry（读相机/输入/尺寸，写 CameraFollowTarget）
 	 * @param channel  doc/view 通道（发布快照）
-	 * @param ui       外壳命令/状态面（原子量）
+	 * @param ui       引擎内部状态面（gizmo/叠加层/状态行；wx 面板不再读写它）
+	 * @param protocol wx ↔ 内核协议（状态意图 / 命令 FIFO / 观测）
 	 * @param session  CellMap 会话（doc 权威副本 + 命令栈）
 	 * @param catalog  可摆放资产目录（装配期 sidecar 建的，或接线侧包成同一形态的回落原型表）。
 	 *                 整张表用于建筑拾取（每条摆放按自己的 asset 查尺寸）与放置（面板选中的
@@ -81,15 +84,8 @@ public:
 	 * @param initialSelection 初始选中的摆放 id；-1 = 无
 	 */
 	CellMapUiDriver(entt::registry& registry, EditorChannel& channel, EditorUiLink& ui,
-		CellMapSession& session, std::shared_ptr<const PlacementAssetCatalog> catalog,
-		int64_t initialSelection = -1)
-		: registry(registry), channel(channel), ui(ui), session(session),
-		  catalog(std::move(catalog)), pickTable(pickTableOf(this->catalog->entries)),
-		  lastUndo(ui.undoRequest.load()), lastRedo(ui.redoRequest.load()),
-		  lastRotate(ui.rotateRequest.load()), lastScaleUp(ui.scaleUpRequest.load()),
-		  lastScaleDown(ui.scaleDownRequest.load()), lastFit(ui.fitRequest.load()),
-		  lastLevelUp(ui.levelUpRequest.load()), lastLevelDown(ui.levelDownRequest.load()),
-		  lastDelete(ui.deleteRequest.load()), selected(initialSelection) {}
+		EditorProtocol& protocol, CellMapSession& session,
+		std::shared_ptr<const PlacementAssetCatalog> catalog, int64_t initialSelection = -1);
 
 	/** 本帧交互（帧首、eventSystem 之后调用；相机与鼠标快照都是本帧最新值）。 */
 	void tick(uint64_t frame);
@@ -100,7 +96,7 @@ private:
 	/** 当前相机 + 渲染尺寸 → 本帧投影视图（传给 rlgame 支撑面）。 */
 	[[nodiscard]] CellMapView cellView() const;
 	/** 放置工具的**回落**原型 = 目录首条目（恒非空，判据在构造函数注释与接线侧）。
-	 * 🔴 只有两条路读它：资产表为空（外壳还没发布）或下拉选中的 asset 不在目录里。
+	 * 🔴 只有两条路读它：资产表为空（外壳还没发布）或意图里的 asset 不在目录里。
 	 * 正常路径按选中条目查（`findAssetInfo`）。适配占格 / 相机跟随的对象是**已选中的那条
 	 * 摆放**，尺寸必须按它自己的 asset 查（`infoForAsset`）——多资产目录里拿原型算这两件事
 	 * = 错的 scale、错的跟随高度，而且没有任何东西会喊。
@@ -121,8 +117,10 @@ private:
 	void publishDoc(const DocSnapshot& snapshot, std::string note);
 	/** 发布一版 view（选中 + doc 版本 + 相机）。 */
 	void publishView();
-	/** 更新外壳可见的会话状态（doc 版本/撤销深度/选中摆放与它的 asset）。 */
+	/** 更新引擎内部镜像（选中 + gizmo 几何）；wx 面由 publishObservation 负责。 */
 	void publishStatus();
+	/** 发布本帧完整观测快照（每帧最多一次）。 */
+	void publishObservation();
 
 	/** 左键按下：Select = 拾取选中并进入待拖拽；Place = 放一栋；其余工具按 Select。 */
 	void handlePress(glm::vec2 pixel);
@@ -149,57 +147,108 @@ private:
 	/** 左键松开：拖拽中且目标合法才提交一条 Modify（移动 + 层变化一步撤销）。 */
 	void finishDrag();
 	/**
-	 * 放置工具：按面板选中资产（无资产表 = 原型）的自动足迹放置，池满/越界/重叠预检后经会话 add。
+	 * 放置工具：按意图选中资产（无资产表 = 原型）的自动足迹放置，池满/越界/重叠预检后经会话 add。
 	 * 🔴 这里**只看地面格、不做建筑 OBB 拾取**：放置回答的是"新建筑落在哪一格"，
 	 * 看落点而非看已有建筑；点中一栋建筑的立面不应该把它当成空地改写。
 	 */
 	void placeAt(std::optional<CellCorner> cell);
 
-	/** 处理面板的计数信号（旋转/缩放/适配/层/删除/撤销/重做）。 */
+	/** 把协议状态意图经 dispatcher 准入后应用到本地镜像（工具/资产/跟随）。 */
+	void applyIntents();
+	/** 单个意图字段的准入；被拒时写拒绝账。
+	 * @param field 意图字段
+	 * @return true = 准入通过
+	 */
+	bool admitIntent(EditorIntentField field);
+	/** 协议命令 FIFO + 动作层 editor.undo/redo 边沿，全部走 executeCommand。 */
 	void handleCommands();
-	/** 撤销/重做：面板计数差值与 editor.undo/redo 按下沿合并后各执行一次。 */
-	void handleUndoRedo();
-	/** 执行一次会话撤销并发布。 */
-	void applyUndo();
-	/** 执行一次会话重做并发布。 */
-	void applyRedo();
-	/** 旋转计数信号。 */
-	void handleRotate();
-	/** 等比缩放计数信号（两个方向各自记上次值）。 */
-	void handleScale();
-	/** 适配占格计数信号。 */
-	void handleFit();
-	/** 层 +1/−1 计数信号。 */
-	void handleLevel();
-	/** 删除计数信号；成功后清空选中。 */
-	void handleDelete();
-	/** 等比缩放选中摆放（factor = 1.05/0.95）；无选中/非法/无变化 = 状态行点名，不发布。 */
-	void scaleSelected(double factor, const char* label);
-	/** 改选中摆放的底面层（delta = ±1，0..255 夹住）。 */
-	void levelSelected(int delta, const char* label);
+	/** 一条命令的 dispatcher 准入 + 执行；准入被拒或执行失败都写观测拒绝原因（不静默）。
+	 * @param command 命令（sequence 进归因）
+	 * @param request 该命令的请求形状（面板 WxPanel / 快捷键 Sdl3Viewport）
+	 * @param label 来源标签（面板 / 快捷键）
+	 */
+	void executeCommand(const EditorCommand& command, const ControlRequest& request,
+		std::string_view label);
+	/** 真正执行一条已准入命令（穷尽 switch）。
+	 * @param kind 命令种类
+	 * @return 执行结果（只有 doc 真变了才 applied）
+	 */
+	CommandOutcome runCommand(EditorCommandKind kind);
+	/** 记一条拒绝：状态行 + 协议观测。
+	 * @param decision dispatcher 的拒绝裁决
+	 * @param label 来源标签
+	 * @param sequence 相关命令序号（0 = 非命令）
+	 */
+	void noteRefusal(const ControlDecision& decision, std::string_view label, uint64_t sequence);
+
+	/** 执行一次会话撤销并发布。
+	 * @return 执行结果
+	 */
+	CommandOutcome applyUndo();
+	/** 执行一次会话重做并发布。
+	 * @return 执行结果
+	 */
+	CommandOutcome applyRedo();
+	/** 旋转选中摆放 90°。
+	 * @return 执行结果（无选中/被拒 = applied false + 原因）
+	 */
+	CommandOutcome rotateSelected();
+	/** 适配选中摆放占格。
+	 * @return 执行结果
+	 */
+	CommandOutcome fitSelected();
+	/** 删除选中摆放。
+	 * @return 执行结果
+	 */
+	CommandOutcome deleteSelected();
+	/** 等比缩放选中摆放（factor = 1.05/0.95）；无选中/非法/无变化 = applied false + 原因。
+	 * @param factor 缩放倍率
+	 * @param label 状态行前缀
+	 * @return 执行结果
+	 */
+	CommandOutcome scaleSelected(double factor, const char* label);
+	/** 改选中摆放的底面层（delta = ±1，0..255 夹住）。
+	 * @param delta 层变化
+	 * @param label 状态行前缀
+	 * @return 执行结果
+	 */
+	CommandOutcome levelSelected(int delta, const char* label);
 
 	entt::registry& registry;
 	EditorChannel& channel;
 	EditorUiLink& ui;
+	EditorProtocol& protocol;
 	CellMapSession& session;
 	std::shared_ptr<const PlacementAssetCatalog> catalog;  ///< 目录或回落表（首条目 = Place 原型）
 	std::vector<AssetBounds> pickTable;                    ///< 拾取视图（构造期算一次）
+	ControlDispatcher control{ControlMode::Editor};       ///< 面板请求的准入裁决（编辑器模式）
 
-	uint32_t lastUndo = 0;
-	uint32_t lastRedo = 0;
-	uint32_t lastRotate = 0;
-	uint32_t lastScaleUp = 0;
-	uint32_t lastScaleDown = 0;
-	uint32_t lastFit = 0;
-	uint32_t lastLevelUp = 0;
-	uint32_t lastLevelDown = 0;
-	uint32_t lastDelete = 0;
+	EditorTool currentTool = EditorTool::Select;  ///< 意图镜像（ui.tool 是给叠加层的同一份）
+	uint32_t placeAsset = 0;                      ///< 放置资产（稳定 id；0 = 未选）
+	bool followSelected = false;                  ///< 相机跟随选中
 	CellGizmoDragState gizmoDrag;  ///< 三向箭头拖动（命中/目标/提交都在驱动侧，叠加层只画）
 	bool leftHeld = false;      ///< 上一帧左键 level（边沿用）
 	DragState drag;             ///< 选择工具的拖拽状态（按下 → 拖动 → 松手落位）
 	int64_t selected = -1;      ///< 摆放 id；-1 = 无
 	uint64_t viewSeq = 1;       ///< view 发布序号（装配期首版 doc 已用 1）
 };
+
+/** @return 处置的机器码（拒绝账用，不解析自由文本） */
+
+/** @return 处置的可读名（状态行用） */
+
+inline CellMapUiDriver::CellMapUiDriver(entt::registry& registry, EditorChannel& channel,
+	EditorUiLink& ui, EditorProtocol& protocol, CellMapSession& session,
+	std::shared_ptr<const PlacementAssetCatalog> catalog, int64_t initialSelection)
+	: registry(registry), channel(channel), ui(ui), protocol(protocol), session(session),
+	  catalog(std::move(catalog)), pickTable(pickTableOf(this->catalog->entries)),
+	  selected(initialSelection) {
+	const EditorIntents intents = protocol.intents();
+	currentTool = intents.tool;
+	placeAsset = intents.placeAsset;
+	followSelected = intents.followSelected;
+	ui.tool = currentTool;  // 叠加层/支撑面读的内部镜像（wx 不写）
+}
 
 inline glm::vec2 CellMapUiDriver::cursorPixel() const {
 	// 入口（eventSystem）已用共享换算把逻辑点折算成渲染像素——这里不再乘任何 scale。
@@ -250,12 +299,8 @@ inline void CellMapUiDriver::publishDoc(const DocSnapshot& snapshot, std::string
 }
 
 inline void CellMapUiDriver::publishStatus() {
-	ui.docGeneration = session.lastGeneration();
-	ui.undoDepth = static_cast<uint32_t>(session.undoDepth());
-	ui.redoDepth = static_cast<uint32_t>(session.redoDepth());
+	// 只写引擎内部镜像（gizmo 命中读它）；面向 wx 的字段由 publishObservation 一次发布。
 	ui.selectedPlacement = selected;
-	const Placement* at = selectedPlacement();
-	ui.selectedAsset = at != nullptr ? at->asset : 0;  // 面板按它在资产表里查 label
 	publishCellGizmoGeometry(cellView(), session, *catalog, selected, ui);
 }
 
@@ -294,9 +339,13 @@ inline void CellMapUiDriver::placeAt(std::optional<CellCorner> cell) {
 	}
 	const CellMap& map = session.doc();
 	// 资产下拉的条目（引擎装配期发布）：空表 = 还没接上，按原型走、不预检池。
-	const std::vector<EditorAssetEntry> assetList = ui.assetList();
-	const EditorAssetEntry* entry = assetList.empty() ? nullptr
-		: &assetList[std::min<size_t>(ui.placeAssetIndex.load(), assetList.size() - 1)];
+	const std::vector<EditorAssetEntry> assetList = protocol.assets();
+	const EditorAssetEntry* entry = nullptr;
+	for (const EditorAssetEntry& candidate : assetList)  // 按稳定 asset id 查，不用列表下标
+		if (candidate.asset == placeAsset) {
+			entry = &candidate;
+			break;
+		}
 	const PlacementAssetInfo* info = entry != nullptr
 		? findAssetInfo(*catalog, entry->asset) : &prototype();
 	std::string note;
@@ -339,7 +388,7 @@ inline void CellMapUiDriver::handlePress(glm::vec2 pixel) {
 	const std::optional<CellCorner> cell = ray ? cellAt(*ray) : std::nullopt;
 	drag = DragState{};  // 新按下：上一次没松手的拖拽状态作废
 	ui.setDragGuide({});  // 上一次拖动的辅助线也不留
-	if (isPlaceTool(ui.tool.load())) {
+	if (isPlaceTool(currentTool)) {
 		placeAt(cell);  // 放置不拖拽：按下即放
 		return;
 	}
@@ -424,170 +473,6 @@ inline void CellMapUiDriver::finishDrag() {
 		ui.setStatus(fmt::format("移动摆放 id={}：无变化（doc 不变）", before.id));
 }
 
-inline void CellMapUiDriver::scaleSelected(double factor, const char* label) {
-	const Placement* at = selectedPlacement();
-	if (at == nullptr) {
-		ui.setStatus(fmt::format("{}：先用“选择”工具选中一个摆放", label));
-		return;
-	}
-	const auto next = scaledScale(at->scale, factor);
-	if (!next) {
-		ui.setStatus(fmt::format("{}：缩放被拒绝（{}）", label, next.error()));
-		return;
-	}
-	if (std::optional<DocSnapshot> snapshot = session.setPlacementScale(at->id, *next))
-		publishDoc(*snapshot, fmt::format("{}：摆放 id={} scale={:.4f}（doc 版本 {}）",
-			label, at->id, *next, snapshot->generation));
-	else
-		ui.setStatus(fmt::format("{}：摆放 id={} 无变化（doc 不变）", label, at->id));
-}
-
-inline void CellMapUiDriver::levelSelected(int delta, const char* label) {
-	const Placement* at = selectedPlacement();
-	if (at == nullptr) {
-		ui.setStatus(fmt::format("{}：先用“选择”工具选中一个摆放", label));
-		return;
-	}
-	const uint8_t level = clampLevel(static_cast<int>(at->level) + delta);
-	if (std::optional<DocSnapshot> snapshot = session.setPlacementLevel(at->id, level))
-		publishDoc(*snapshot, fmt::format("{}：摆放 id={} 层={}（doc 版本 {}）",
-			label, at->id, static_cast<int>(level), snapshot->generation));
-	else
-		ui.setStatus(fmt::format("{}：摆放 id={} 无变化（doc 不变）", label, at->id));
-}
-
-inline void CellMapUiDriver::handleRotate() {
-	const uint32_t seq = ui.rotateRequest.load();
-	if (seq == lastRotate)
-		return;
-	lastRotate = seq;
-	const Placement* at = selectedPlacement();
-	if (at == nullptr) {
-		ui.setStatus("旋转 90°：先用“选择”工具选中一个摆放");
-		return;
-	}
-	if (std::optional<DocSnapshot> snapshot = session.rotatePlacement(at->id, 1))
-		publishDoc(*snapshot, fmt::format("旋转 90°：摆放 id={}（doc 版本 {}）",
-			at->id, snapshot->generation));
-	else
-		ui.setStatus(fmt::format("旋转 90°：摆放 id={} 被拒绝或无变化（doc 不变）", at->id));
-}
-
-inline void CellMapUiDriver::handleScale() {
-	const uint32_t up = ui.scaleUpRequest.load();
-	if (up != lastScaleUp) {
-		lastScaleUp = up;
-		scaleSelected(1.05, "缩放 +5%");
-	}
-	const uint32_t down = ui.scaleDownRequest.load();
-	if (down != lastScaleDown) {
-		lastScaleDown = down;
-		scaleSelected(0.95, "缩放 −5%");
-	}
-}
-
-inline void CellMapUiDriver::handleFit() {
-	const uint32_t seq = ui.fitRequest.load();
-	if (seq == lastFit)
-		return;
-	lastFit = seq;
-	const Placement* at = selectedPlacement();
-	if (at == nullptr) {
-		ui.setStatus("适配占格：先用“选择”工具选中一个摆放");
-		return;
-	}
-	// 适配的尺寸 = 选中项**自己那条资产**的视觉尺寸（不是目录首条目）。fitScale 的算式是
-	// min(格宽×unit ÷ assetW, 格深×unit ÷ assetD) 再夹到上下界 —— 资产尺寸是**除数**，
-	// 拿别的资产的尺寸来算就得到错的 scale；`fitPlacement` 只写 Placement::scale、不动
-	// footprint（见其 @note），所以后果是"占格还对、画面里的盒子大小错"。
-	if (std::optional<DocSnapshot> snapshot = session.fitPlacement(at->id,
-			boundsOf(infoForAsset(*catalog, at->asset))))
-		publishDoc(*snapshot, fmt::format("适配占格：摆放 id={}（doc 版本 {}）",
-			at->id, snapshot->generation));
-	else
-		ui.setStatus(fmt::format("适配占格：摆放 id={} 被拒绝或无变化（doc 不变）", at->id));
-}
-
-inline void CellMapUiDriver::handleLevel() {
-	const uint32_t up = ui.levelUpRequest.load();
-	if (up != lastLevelUp) {
-		lastLevelUp = up;
-		levelSelected(+1, "层 +1");
-	}
-	const uint32_t down = ui.levelDownRequest.load();
-	if (down != lastLevelDown) {
-		lastLevelDown = down;
-		levelSelected(-1, "层 −1");
-	}
-}
-
-inline void CellMapUiDriver::handleDelete() {
-	const uint32_t seq = ui.deleteRequest.load();
-	if (seq == lastDelete)
-		return;
-	lastDelete = seq;
-	const Placement* at = selectedPlacement();
-	if (at == nullptr) {
-		ui.setStatus("删除：先用“选择”工具选中一个摆放");
-		return;
-	}
-	const uint32_t id = at->id;
-	if (std::optional<DocSnapshot> snapshot = session.removePlacement(id)) {
-		selected = -1;  // 删除后选中 id 不存在了：必须清空
-		publishDoc(*snapshot, fmt::format("删除摆放 id={}（doc 版本 {}）",
-			id, snapshot->generation));
-		return;
-	}
-	ui.setStatus(fmt::format("删除：摆放 id={} 不存在（doc 不变）", id));
-}
-
-inline void CellMapUiDriver::applyUndo() {
-	if (std::optional<DocSnapshot> snapshot = session.undo()) {
-		if (selectedPlacement() == nullptr)
-			selected = -1;  // 撤销后选中 id 已不存在
-		publishDoc(*snapshot, fmt::format("撤销 → doc 版本 {}（撤销栈 {} / 重做栈 {}）",
-			snapshot->generation, session.undoDepth(), session.redoDepth()));
-	} else
-		ui.setStatus("撤销栈为空");
-}
-
-inline void CellMapUiDriver::applyRedo() {
-	if (std::optional<DocSnapshot> snapshot = session.redo()) {
-		if (selectedPlacement() == nullptr)
-			selected = -1;
-		publishDoc(*snapshot, fmt::format("重做 → doc 版本 {}（撤销栈 {} / 重做栈 {}）",
-			snapshot->generation, session.undoDepth(), session.redoDepth()));
-	} else
-		ui.setStatus("重做栈为空");
-}
-
-inline void CellMapUiDriver::handleUndoRedo() {
-	// 两路触发合并成同一会话操作，同帧只执行一次：
-	//   · 面板计数（wx 按钮，计数差值）；
-	//   · InputActions 的按下沿（Ctrl+Z / Ctrl+Y，快捷键不再由 wx 特判）。
-	// OR 之后只调一次 apply，而不是两路各调一次（否则同帧撤销两步）。
-	const auto* actions = registry.ctx().find<InputActions>();
-	const bool undoEdge = actions != nullptr && actions->get("editor.undo").pressed;
-	const bool redoEdge = actions != nullptr && actions->get("editor.redo").pressed;
-
-	const bool undoRequested = mergeTrigger(undoEdge, lastUndo, ui.undoRequest.load());
-	const bool redoRequested = mergeTrigger(redoEdge, lastRedo, ui.redoRequest.load());
-
-	if (undoRequested)
-		applyUndo();
-	if (redoRequested)
-		applyRedo();
-}
-
-inline void CellMapUiDriver::handleCommands() {
-	handleUndoRedo();
-	handleRotate();
-	handleScale();
-	handleFit();
-	handleLevel();
-	handleDelete();
-}
-
 inline void CellMapUiDriver::pressAt(glm::vec2 pixel) {
 	// 箭头命中优先于普通左键路径：按下压在箭头上就由它认领，同帧不走 selectAt
 	//（否则普通拾取会先改选中，箭头的拖动目标随即失去对象）。
@@ -627,14 +512,18 @@ inline void CellMapUiDriver::handleMouseEdges() {
 }
 
 inline void CellMapUiDriver::tick(uint64_t frame) {
-	handleCommands();
+	// 帧边界：清上一帧的占用/合并键（同一通道跨帧重新准入；命令 FIFO 仍逐条走 dispatcher）。
+	control.beginFrame();
+	applyIntents();   // 状态意图 → dispatcher 准入 → 本地镜像（同帧切工具再点鼠标，读到的是新工具）
+	handleCommands(); // 协议命令 FIFO + 动作层快捷键（同一执行路径）
 	handleMouseEdges();
 	updateCellCameraFollow(registry.ctx().get<CameraFollowTarget>(), session, *catalog, selected,
-		ui.followSelected.load());
-	publishStatus();
+		followSelected);
+	publishStatus();      // 引擎内部镜像（gizmo 几何等）
+	publishObservation(); // 协议观测：每帧最多一次完整快照
 	if (auto* logger = RLLogger::getInstance(); logger != nullptr && frame % 600 == 1)
 		logger->debug("cell_map[wx]: 工具={} 选中摆放={} doc gen={} undo={} redo={}",
-			static_cast<int>(ui.tool.load()), selected, session.lastGeneration(),
+			static_cast<int>(currentTool), selected, session.lastGeneration(),
 			session.undoDepth(), session.redoDepth());
 }
 

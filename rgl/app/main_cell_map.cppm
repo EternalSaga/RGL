@@ -51,7 +51,8 @@ import play_script;        // P3-play：PlayProbeInput / PlayRequest / PlayScrip
 import rlstd;
 import ecs;               // appendConfigReloadHook（帧边界组合挂点）
 import editor_channel;    // EditorChannel / DocSnapshot / ApplyReport / ViewSnapshot
-import editor_ui_link;    // EditorUiLink（失败计数 + 状态行；只在 ctx 里有它时启用）
+import editor_ui_link;    // EditorUiLink（引擎内部 gizmo/状态面；只在 ctx 里有它时启用）
+import editor_protocol;   // EditorProtocol（wx 协议：资产表/观测/命令；面板的唯一控制面）
 import lua_config;        // parseLuaConfig（payload = Lua 源码文本）
 import camera;            // Camera（探针的视角回显）
 import scene_context;     // SelectedObject（view 选中 → objectSlot 的唯一落点）
@@ -257,21 +258,25 @@ ApplyReport applyCellMapPayload(entt::registry& registry, const DocSnapshot& sna
 
 /**
  * 应用一版 doc 并把事实回给编辑器；**成功才推进** lastAppliedDocGen。
- * 失败时若有 EditorUiLink 则累加失败数 + 写状态行（wx 面板可见）。
+ * 失败时写状态行并记进协议观测（wx 面板看得到“为什么没生效”），不只留在 EditorUiLink。
  */
 void applyCellMapSnapshot(entt::registry& registry, const DocSnapshot& snapshot,
 	const CellMapRuntime& runtime, std::shared_ptr<const PlacementAssetCatalog> catalog,
 	EditorChannel& channel, uint64_t& lastAppliedDocGen,
-	EditorUiLink* ui, std::vector<PlacementBinding>& bindings) {
+	EditorUiLink* ui, EditorProtocol* protocol, std::vector<PlacementBinding>& bindings) {
 	ApplyReport report = applyCellMapPayload(registry, snapshot, runtime, std::move(catalog), bindings);
 	report.generation = snapshot.generation;
 	channel.publishApplyReport(report);
 	if (report.ok)
 		lastAppliedDocGen = snapshot.generation;
-	else if (ui != nullptr) {
-		++ui->applyFailures;
-		ui->setStatus(fmt::format("ApplyReport 失败 generation={}: {}",
-			report.generation, report.reason));
+	else {
+		const std::string text = fmt::format("ApplyReport 失败 generation={}: {}",
+			report.generation, report.reason);
+		if (ui != nullptr)
+			ui->setStatus(text);
+		if (protocol != nullptr)
+			protocol->noteRejection(EditorRejection{.code = "apply.failed",
+				.detail = text, .sequence = report.generation});
 	}
 	auto* logger = RLLogger::getInstance();
 	if (logger == nullptr)
@@ -342,9 +347,10 @@ void applyViewSelection(entt::registry& registry, const ViewSnapshot& view,
 std::function<void()> makeCellMapDrain(entt::registry& registry,
 	std::shared_ptr<EditorChannel> channel, std::shared_ptr<CellMapSession> session,
 	std::shared_ptr<CellMapRuntime> runtime, std::shared_ptr<Camera> camera,
-	CellProbeKind probeKind, EditorUiLink* ui,
+	CellProbeKind probeKind, EditorUiLink* ui, EditorProtocol* protocol,
 	std::shared_ptr<const PlacementAssetCatalog> catalog) {
-	const bool interactive = ui != nullptr;
+	// 交互驱动要同时有内部状态面（gizmo/叠加层）与 wx 协议；缺一即走探针/静态路径。
+	const bool interactive = ui != nullptr && protocol != nullptr;
 	const bool probing = !interactive && probeKind != CellProbeKind::None
 		&& probeKind != CellProbeKind::Unknown;
 	auto frame = std::make_shared<uint64_t>(0);
@@ -366,10 +372,11 @@ std::function<void()> makeCellMapDrain(entt::registry& registry,
 	// 交互驱动的资产表 = 整张目录（拾取按每条摆放自己的 asset 查尺寸）；Place 工具用的
 	// 原型取首条目，由驱动内部定。
 	auto driver = interactive ? std::make_shared<CellMapUiDriver>(
-		registry, *channel, *ui, *session, catalog) : nullptr;
+		registry, *channel, *ui, *protocol, *session, catalog) : nullptr;
 	return [&registry, channel = std::move(channel), session = std::move(session),
 		runtime = std::move(runtime), camera = std::move(camera), probeKind, frame,
-		lastAppliedDocGen, pendingView, bindings, probeCtx, driver, ui, probing, catalog] {
+		lastAppliedDocGen, pendingView, bindings, probeCtx, driver, ui, protocol, probing,
+		catalog] {
 		++*frame;
 		if (driver) {
 			driver->tick(*frame);
@@ -379,7 +386,7 @@ std::function<void()> makeCellMapDrain(entt::registry& registry,
 		}
 		if (const std::optional<DocSnapshot> snapshot = channel->takeDoc())
 			applyCellMapSnapshot(registry, *snapshot, *runtime, catalog, *channel,
-				*lastAppliedDocGen, ui, *bindings);
+				*lastAppliedDocGen, ui, protocol, *bindings);
 		if (auto view = channel->takeView())
 			*pendingView = std::move(*view);
 		if (*pendingView && (*pendingView)->docGeneration <= *lastAppliedDocGen) {
@@ -402,7 +409,7 @@ void warnCellMap(std::string_view message) {
  * 容量 = runtime 里对应池的槽数；目录条目没有池 = 0（防御性：正常接线在建 runtime
  * 时已拒绝缺池）。列表顺序 = 目录序（asset 升序），与池绑定日志同序可逐条对账。
  */
-void publishAssetList(EditorUiLink& ui, std::span<const PlacementAssetInfo> catalog,
+void publishAssetList(EditorProtocol& protocol, std::span<const PlacementAssetInfo> catalog,
 	const std::vector<CellMapRuntime::Pool>& pools) {
 	std::vector<EditorAssetEntry> entries;
 	entries.reserve(catalog.size());
@@ -418,7 +425,14 @@ void publishAssetList(EditorUiLink& ui, std::span<const PlacementAssetInfo> cata
 			.widthM = info.width, .depthM = info.depth, .heightM = info.height,
 			.poolCapacity = capacity});
 	}
-	ui.setAssetList(std::move(entries));
+	protocol.publishAssets(std::move(entries));
+}
+
+/** 从 registry ctx 取 EditorProtocol（无外壳 = nullptr；面板/驱动都不创建）。 */
+EditorProtocol* findEditorProtocol(entt::registry& registry) {
+	if (auto* slot = registry.ctx().find<std::shared_ptr<EditorProtocol>>(); slot && *slot)
+		return slot->get();
+	return nullptr;
 }
 
 /** 从 registry ctx 取 EditorUiLink（无外壳 = nullptr，走探针/静态路径）。 */
@@ -429,11 +443,11 @@ EditorUiLink* findUiLink(entt::registry& registry) {
 }
 
 /** 启动期点名当前驱动形态（面板 / 无头脚本 / 静态），排障时先分清是哪条路。 */
-void logCellMapMode(const EditorUiLink* ui, CellProbeKind probeKind) {
+void logCellMapMode(bool interactive, CellProbeKind probeKind) {
 	auto* logger = RLLogger::getInstance();
 	if (logger == nullptr)
 		return;
-	if (ui != nullptr)
+	if (interactive)
 		logger->info("cell_map: CellMap 面板/驱动已接上（选择/放置/旋转/缩放/适配/层/删除/撤销）");
 	else if (probeKind != CellProbeKind::None && probeKind != CellProbeKind::Unknown)
 		logger->info("cell_map: 无头脚本 = {}（P2b-2b 验收；wx 驱动停用）",
@@ -477,18 +491,19 @@ export void wireCellMapDrain(entt::registry& registry) {
 	auto session = std::make_shared<CellMapSession>(std::move(*sessionOpt));
 	channel->publishDoc(session->initialSnapshot());  // 首版仍只发一次
 	EditorUiLink* ui = findUiLink(registry);
+	EditorProtocol* protocol = findEditorProtocol(registry);
 	const CellProbeKind probeKind = cellProbeFromEnv();
 	auto camera = std::make_shared<Camera>(registry.ctx().get<Camera>());  // 探针视角回显
 	auto cellRuntime = std::make_shared<CellMapRuntime>(std::move(*runtime));
-	if (ui != nullptr)  // 面板/驱动要的资产表：建好 runtime 才有池容量，只发布一次
-		publishAssetList(*ui, catalog->entries, cellRuntime->pools);
+	if (protocol != nullptr)  // 面板/驱动要的资产表：建好 runtime 才有池容量，只发布一次
+		publishAssetList(*protocol, catalog->entries, cellRuntime->pools);
 	// asset= 那一段是 asset id 列表（回落态恒 "1"，与旧日志逐字相同；目录态是 "1,7,9" 这种），
 	// 括号里是 MeshRef 实测分布 —— 两侧对上才说明"目录里的每个 asset 都真建了池"。
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("cell_map: 绑定 asset={}（{}），摆放 {} 条已发布（gen {}）",
 			assetIdList(catalog->entries), cellRuntime->distribution, placementCount,
 			session->lastGeneration());
-	logCellMapMode(ui, probeKind);
+	logCellMapMode(ui != nullptr && protocol != nullptr, probeKind);
 	// P3-play 试玩层接线，位置在 `makeCellMapDrain` 被调用**之前**（它是 appendConfigReloadHook
 	// 的实参，所以本行必须排在下面那条之前）：drain 闭包构造时要把 ctx 里的 `PlayProbeInput`
 	// 交给探针上下文，晚一步接上就会让 cell-play-* 两段脚本空跑。
@@ -496,7 +511,7 @@ export void wireCellMapDrain(entt::registry& registry) {
 	// ⟹ wirePlay 第一行就返回，老配置一个 ctx 键、一枚组件、一个帧槽、一台 Lua VM 都不加。
 	wirePlay(registry, session->doc(), *cellRuntime, catalog);
 	appendConfigReloadHook(registry, makeCellMapDrain(registry, channel, std::move(session),
-		std::move(cellRuntime), std::move(camera), probeKind, ui, catalog));
+		std::move(cellRuntime), std::move(camera), probeKind, ui, protocol, catalog));
 }
 
 }  // namespace RGL

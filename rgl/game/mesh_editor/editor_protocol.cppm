@@ -1,0 +1,260 @@
+export module editor_protocol;
+
+import rlstd;
+import control_dispatch;  // ControlRequest / ControlMode（面板请求的准入形状）
+
+/**
+ * editor_protocol —— wx 控件 ↔ 内核的**类型化协议**（rlgame：零 wx / 零 SDL / 零 ECS /
+ * 零 Vulkan）。设计稿 = docs/控制入口与wx协议_设计.md §4.1–§4.6、§5 第 2 段。
+ *
+ * ## 这条缝是什么
+ *
+ * wx 面板与引擎线程之间只过这一份契约，四条车道各有各的语义（§4.2）：
+ * - **状态意图**（wx → 引擎）：最新覆盖（last-write-wins）。工具、放置资产（**稳定 asset
+ *   id**，不是列表下标）、相机跟随选中。
+ * - **命令**（wx → 引擎）：有序 FIFO，每条执行一次、不合并；固定容量，满时提交当场拒绝
+ *   并给原因。旋转/缩放/适配/层/删除/撤销/重做。
+ * - **观测**（引擎 → wx）：一份完整不可变快照（revision 单调），面板一次 copy 拿到同一版
+ *   的引擎状态、doc 版本、栈深、选中（id/asset/格/层）、资产表、状态行、最近拒绝原因/计数。
+ * - **票据**：本版**不预埋**（§4.2 末行；满足 ticket 计划 §6.0 才有）。
+ *
+ * ## 线程模型
+ *
+ * 一把 mutex 保护全部槽；临界区只做值拷贝/移动，不做会话、文件或 GPU 操作；没有 condvar、
+ * 没有 wait、不忙等。wx 线程只写意图/提交命令、读观测；引擎线程只读意图/取命令、写观测。
+ * 命令满 = 立即返回拒绝（不阻塞 wx、不自动扩容）。
+ *
+ * ## 什么不跨这条协议
+ *
+ * 引擎内部叠加层状态（gizmo 原点/轴端点/悬停轴、拖动辅助线、pointerCaptured）仍住
+ * `EditorUiLink`，wx 不读它们，也不塞进观测（§4.3）。doc/view 投影仍是 `EditorChannel`
+ * 的内部通道，协议不把 doc 权威交给 wx（§4.1 单写者）。
+ *
+ * ## 为什么类型在这里而不是 editor_ui_link
+ *
+ * `EditorTool` / `EditorEngineState` / `EditorAssetEntry` 原来住 `EditorUiLink`；但面板
+ * 只许 import 协议，所以它们搬到本模块，`editor_ui_link` 反过来 import 并 re-export。
+ * 一份定义，两个消费者，不复制。
+ *
+ * 判据 = tests/test_editor_protocol.cppm。
+ */
+
+namespace RGL {
+
+/** 命令队列容量（固定；满时 submitCommand 当场拒绝，不阻塞、不扩容）。 */
+export inline constexpr size_t kEditorCommandCapacity = 32;
+
+/** 编辑工具（面板单选 → 引擎左键分支）；旧高度笔刷三值已随 P2b-2c 删除。 */
+export enum class EditorTool : uint8_t {
+	Select,  ///< 左键选择：点中建筑 OBB 或地面格上的摆放，只改选中
+	Place,   ///< 左键放置：地面格落点，按足迹 + 原型 scale 放一栋
+};
+
+/** 引擎生命周期（外壳状态栏用；不参与任何判据）。 */
+export enum class EditorEngineState : uint8_t { Starting, Running, Stopped, Failed };
+
+/**
+ * 资产下拉/池容量预检的一条展示信息（引擎装配期从摆放目录 + runtime 池发布一次）。
+ * `asset` 是**稳定资产 id**：协议里跨线程传的永远是它，不是列表下标。
+ */
+export struct EditorAssetEntry {
+	uint32_t asset = 0;          ///< 资产 id（Placement.asset）
+	std::string label = {};      ///< 展示短名（空 = 按 asset id 显示）
+	double widthM = 0.0;         ///< 视觉宽（米）
+	double depthM = 0.0;         ///< 视觉深（米）
+	double heightM = 0.0;        ///< 视觉高（米）
+	uint32_t poolCapacity = 0;  ///< 该资产的池槽数；0 = 没有池
+};
+
+/** 状态意图里可单独准入的字段（每个字段一条 dispatcher 通道）。 */
+export enum class EditorIntentField : uint8_t {
+	Tool,           ///< 当前工具
+	PlaceAsset,     ///< 放置选中资产（稳定 asset id）
+	FollowSelected, ///< 相机跟随选中摆放
+};
+
+/**
+ * 状态意图的整份值（last-write-wins）：wx 线程整份写，引擎每帧读一次。
+ * 面板控件改一个字段时也整份写回（读-改-写在同一 UI 线程，不需要额外 CAS）。
+ */
+export struct EditorIntents {
+	EditorTool tool = EditorTool::Select;   ///< 当前工具
+	uint32_t placeAsset = 0;                 ///< 放置资产 id；0 = 未选
+	bool followSelected = false;             ///< 相机跟随选中
+};
+
+/** 面板命令种类（有序 FIFO；每条执行一次）。 */
+export enum class EditorCommandKind : uint8_t {
+	Rotate,        ///< 旋转 90°
+	ScaleUp,       ///< 缩放 +5%
+	ScaleDown,     ///< 缩放 −5%
+	Fit,           ///< 适配占格
+	LevelUp,       ///< 层 +1
+	LevelDown,     ///< 层 −1
+	DeleteSelected,///< 删除选中摆放
+	Undo,          ///< 撤销
+	Redo,          ///< 重做
+};
+
+/** 一条已入队的命令：`sequence` 由协议在提交时分配（拒绝原因归因用，单调递增）。 */
+export struct EditorCommand {
+	EditorCommandKind kind = EditorCommandKind::Undo;  ///< 命令种类
+	uint64_t sequence = 0;                              ///< 提交序号（协议分配）
+};
+
+/** 一次拒绝/失败的结构化归因（code 机器可判，detail 给人看）。 */
+export struct EditorRejection {
+	std::string code;      ///< 机器码（如 "command.queue_full" / "dispatch.refused"）
+	std::string detail;    ///< 可读原因（点名命令/owner/处置）
+	uint64_t sequence = 0; ///< 相关命令序号；0 = 非命令来源
+};
+
+/** 驱动每帧发布的、由它拥有的观测字段（其余字段由协议保留）。 */
+export struct EditorPublish {
+	uint64_t docGeneration = 0;   ///< doc 发布序号
+	uint32_t undoDepth = 0;       ///< 撤销栈深
+	uint32_t redoDepth = 0;       ///< 重做栈深
+	int64_t selectedPlacement = -1;  ///< 选中摆放 id；-1 = 无
+	uint32_t selectedAsset = 0;   ///< 选中摆放的 asset；无选中 = 0
+	int32_t selectedCellX = -1;   ///< 选中足迹最小角 x；无选中 = -1
+	int32_t selectedCellZ = -1;   ///< 选中足迹最小角 z；无选中 = -1
+	int32_t selectedLevel = 0;    ///< 选中摆放层；无选中 = 0
+	std::string statusLine;      ///< 状态行（引擎内部状态的投影）
+};
+
+/**
+ * 完整观测快照（引擎 → wx）：一次 copy 拿到同一版全部字段。
+ *
+ * `revision` 由协议在每次写入时递增（调用方给不了、也不需要给）；资产表在装配/池建好后
+ * 发布一次，此后随整快照一起被复制。
+ */
+export struct EditorObservation {
+	uint64_t revision = 0;            ///< 单调递增的观测版本
+	EditorEngineState engineState = EditorEngineState::Starting;  ///< 外壳生命周期
+	uint64_t docGeneration = 0;      ///< doc 发布序号
+	uint32_t undoDepth = 0;          ///< 撤销栈深
+	uint32_t redoDepth = 0;          ///< 重做栈深
+	int64_t selectedPlacement = -1;  ///< 选中摆放 id；-1 = 无
+	uint32_t selectedAsset = 0;      ///< 选中摆放 asset；无 = 0
+	int32_t selectedCellX = -1;      ///< 选中足迹最小角 x
+	int32_t selectedCellZ = -1;      ///< 选中足迹最小角 z
+	int32_t selectedLevel = 0;       ///< 选中层
+	std::vector<EditorAssetEntry> assets;  ///< 资产表（稳定 asset id）
+	std::string statusLine;          ///< 状态行
+	std::optional<EditorRejection> lastRejection;  ///< 最近一次拒绝/失败
+	uint64_t rejectedCommands = 0;   ///< 累计拒绝命令数
+	uint64_t appliedCommands = 0;    ///< 累计执行命令数
+};
+
+/** 一条命令的执行结果（驱动填，协议据此记账）。 */
+export struct CommandOutcome {
+	bool applied = false;  ///< 真的改变了 doc（只有这样才计入 appliedCommands）
+	std::string code;      ///< applied=false 的机器码（如 "command.no_selection"）
+	std::string detail;    ///< 可读原因（面板据此看到“为什么没生效”）
+};
+
+/** 命令提交结果：满/非法 = accepted false + 可读原因。 */
+export struct SubmitResult {
+	bool accepted = false;  ///< 是否入队
+	std::string reason;     ///< 拒绝原因（accepted 时也给一句确认）
+};
+
+/**
+ * 协议本体：一把 mutex 保护意图、命令队列与最新观测。
+ *
+ * 生命周期 = wx 外壳的 frame（与 EditorUiLink 并存）；不可拷贝（共享语义用 shared_ptr）。
+ */
+export class EditorProtocol {
+  public:
+	/** 空协议：默认意图 + 默认观测（revision 0）。 */
+	EditorProtocol() = default;
+	/** 不可拷贝（mutex + 共享语义）。 */
+	EditorProtocol(const EditorProtocol&) = delete;
+	/** 不可赋值（同拷贝）。 */
+	EditorProtocol& operator=(const EditorProtocol&) = delete;
+
+	// ── wx 线程写 ──────────────────────────────────────────────────────────
+	/**
+	 * 整份覆盖状态意图（last-write-wins）。
+	 * 🔴 **不推进观测 revision**：意图是 wx → 引擎的输入，不是引擎发布的观测；
+	 * 推进它会让面板自己的每次点击都制造一版“新观测”，revision 也就不再表示
+	 * “引擎发布了新状态”。这里刻意不制造每帧噪音。
+	 */
+	void setIntent(EditorIntents intents);
+	/**
+	 * 提交一条面板命令（有序 FIFO）。
+	 * @param kind 命令种类
+	 * @return accepted=false 时 reason 点名队列已满；成功时带分配的序号说明
+	 */
+	SubmitResult submitCommand(EditorCommandKind kind);
+	/** 设置外壳生命周期（wx 线程；引擎发布观测不覆盖它）。 */
+	void setEngineState(EditorEngineState state);
+	/** 写状态行展示文本（引擎/外壳都可写；不参与裁决）。 */
+	void noteStatus(std::string text);
+	/** 记一条拒绝/失败（累加 rejectedCommands；不覆盖调用方拥有的字段）。 */
+	void noteRejection(EditorRejection rejection);
+	/**
+	 * 记一条命令的执行结果：applied → 累加 appliedCommands；否则写最近拒绝原因
+	 *（code/detail/sequence）并累加 rejectedCommands。
+	 * @param command 原命令（sequence 进归因；快捷键命令 sequence = 0）
+	 * @param outcome 驱动的执行结果
+	 */
+	void noteCommandOutcome(const EditorCommand& command, CommandOutcome outcome);
+
+	// ── 引擎线程读 / 写 ───────────────────────────────────────────────────
+	/** @return 当前状态意图副本 */
+	[[nodiscard]] EditorIntents intents() const;
+	/** @return 队首命令（取走）；空 = nullopt */
+	[[nodiscard]] std::optional<EditorCommand> takeCommand();
+	/** @return 待处理命令数 */
+	[[nodiscard]] size_t pendingCommands() const;
+	/** 发布驱动拥有的观测字段（revision 自增；engineState/拒绝账/资产表保留）。 */
+	void publish(EditorPublish update);
+	/** 发布资产表（装配/池建好后一次；revision 自增）。 */
+	void publishAssets(std::vector<EditorAssetEntry> assets);
+	/** @return 最新观测的完整副本（wx 线程读；字段来自同一版） */
+	[[nodiscard]] EditorObservation observation() const;
+	/** @return 资产表副本（驱动放置预检查用） */
+	[[nodiscard]] std::vector<EditorAssetEntry> assets() const;
+
+  private:
+	/** 每次写入后的公共收尾：递增 revision（持锁调用）。 */
+	void bumpRevision();
+
+	mutable std::mutex mutex;          ///< 保护下面全部字段
+	EditorIntents currentIntents;     ///< 状态意图（LWW）
+	std::deque<EditorCommand> commands;///< 有界命令 FIFO
+	EditorObservation latest;         ///< 最新完整观测
+	uint64_t nextRevision = 0;         ///< 观测版本发号器
+	uint64_t nextCommandSequence = 0;  ///< 命令序号发号器
+};
+
+/** @return 命令的动作/通道名（dispatcher channel 与归因用；点号命名） */
+export [[nodiscard]] std::string_view editorCommandName(EditorCommandKind kind);
+
+/**
+ * 面板命令 → dispatcher 请求。形状是契约（可单测）：wx 来源、编辑命令目标、
+ * owner 属 Editor 模式、一次性、不可丢弃、channel = 命令名。
+ * @param command 已入队的命令（sequence 进拒绝归因）
+ * @return 待准入的请求
+ */
+export [[nodiscard]] ControlRequest commandRequest(const EditorCommand& command);
+
+/**
+ * 状态意图字段 → dispatcher 请求（EditIntent 准入）：wx 来源、Editor 模式 owner、
+ * channel 按字段名区分。
+ * @param field 意图字段
+ * @return 待准入的请求
+ */
+export [[nodiscard]] ControlRequest intentRequest(EditorIntentField field);
+
+/**
+ * 动作层快捷键 → dispatcher 请求。**不是 wx 面板**：来源是 SDL3 视口的动作层，
+ * owner 是 `{Editor, "editor.shortcut"}`，channel 仍与对应命令同名（`editor.undo` /
+ * `editor.redo`），一次性不可丢弃。
+ * @param kind 命令种类（当前快捷键只产生 Undo/Redo）
+ * @return 待准入的请求
+ */
+export [[nodiscard]] ControlRequest shortcutRequest(EditorCommandKind kind);
+
+}  // namespace RGL

@@ -63,7 +63,8 @@ import vk_indirect_commands;  // Phase 7b：DGC 命令生成（NVIDIA 路，管�
 import material_types_generated;  // DrawArgs（push constant 尺寸契约检查）
 import camera;
 import camera_config;
-import editor_ui_link;  // EditorUiLink（wx 外壳命令/状态面；普通路径为空、零行为变化）
+import editor_ui_link;  // EditorUiLink（引擎内部状态面；普通路径为空、零行为变化）
+import editor_protocol; // EditorProtocol（wx 协议；普通路径为空、零行为变化）
 import runtime_config;  // 2026-09-08 env→配置：runtime.lua（headless/窗口模式）
 import diagnostics;      // diagnostics.lua 诊断单例（须先于一切 GPU 对象构造 setDiagnostics）
 import shadow_config;    // 批 N6a：configs/shadow.lua（阴影路线枚举）——本批**只回显不回灌**
@@ -528,7 +529,8 @@ void logStartupBaseline(const Resources& res, const ShaderRegistry& registry,
  * @param pre      建窗派生量（WindowExtent 初值 + 窗口指针，headless 窗口为空）
  */
 void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
-	const PreWindow& pre, const std::shared_ptr<EditorUiLink>& editorUi) {
+	const PreWindow& pre, const std::shared_ptr<EditorUiLink>& editorUi,
+	const std::shared_ptr<EditorProtocol>& editorProtocol) {
 	// 窗口/应用状态（eventSystem 写）+ 每帧 system 的单例数据（context）：
 	// WindowExtent/AppExit（ecs.cppm）、SceneSpin/SceneBounds/ViewProjection（scene.cppm）、
 	// FrameDrawList（vkrenderer.cppm，渲染 system 产出、drawFrame 消费）
@@ -538,6 +540,8 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	// 必须在 wireHotReload（→ wireCellMapDrain）之前进 ctx。
 	if (editorUi)
 		registry.ctx().emplace<std::shared_ptr<EditorUiLink>>(editorUi);
+	if (editorProtocol)
+		registry.ctx().emplace<std::shared_ptr<EditorProtocol>>(editorProtocol);
 	registry.ctx().emplace<AppExit>();
 	registry.ctx().emplace<Camera>(std::move(configs.camera.camera));
 	registry.ctx().emplace<InputFilter>();  // Phase 10 调试层输入先手过滤器（imgui 装配；缺省空 = 不过滤）
@@ -724,12 +728,14 @@ int reportRenderError(const Error& error) {
 std::function<void(uint32_t)> makeEditorFrameCallback(const PreWindow& pre,
 	const EngineLaunchOptions& options, entt::registry& registry) {
 	auto diag = makeDiagShowWindowCallback(pre);
-	return [diag = std::move(diag), &registry, ui = options.editorUi](uint32_t frame) {
+	return [diag = std::move(diag), &registry, ui = options.editorUi,
+		protocol = options.editorProtocol](uint32_t frame) {
 		if (diag)
 			diag(frame);
+		if (protocol)
+			protocol->setEngineState(EditorEngineState::Running);
 		if (!ui)
 			return;
-		ui->engineState = EditorEngineState::Running;
 		if (ui->stopRequested.load())
 			registry.ctx().get<AppExit>().requested = true;
 	};
@@ -775,7 +781,7 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		// 阶段：registry 每帧 context 装配（WindowExtent/AppExit/SceneSpin/SceneEnv/TaaState/
 		// SsrTuning/WetTuning/RenderOrigin + 一批空 ctx）。为什么这段能搬、RAII 声明段不能搬
 		// → wireStartupContexts 注释。
-		wireStartupContexts(registry, configs, pre, options.editorUi);
+		wireStartupContexts(registry, configs, pre, options.editorUi, options.editorProtocol);
 
 		AppContext vkInstance(pre.window.get(), pre.headless, configs.runtime.headlessBackend);
 		// 第二参 = diagnostics.fault_poll（masked fault 轮询门）。🔴 传的是**门**不是"驱动支持"：

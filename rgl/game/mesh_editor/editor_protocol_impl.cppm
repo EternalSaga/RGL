@@ -1,0 +1,178 @@
+module editor_protocol:impl;
+
+import editor_protocol;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import rlstd;
+import control_dispatch;
+
+namespace RGL {
+
+namespace {
+
+/** 命令/意图请求共同的 owner：wx 面板实例，属 Editor 模式。 */
+constexpr ControlOwner kWxPanelOwner{ControlMode::Editor, "wx.panel"};
+
+}  // namespace
+
+void EditorProtocol::bumpRevision() {
+	latest.revision = ++nextRevision;
+}
+
+void EditorProtocol::setIntent(EditorIntents intents) {
+	std::lock_guard<std::mutex> lock(mutex);
+	currentIntents = intents;
+}
+
+SubmitResult EditorProtocol::submitCommand(EditorCommandKind kind) {
+	std::lock_guard<std::mutex> lock(mutex);
+	if (commands.size() >= kEditorCommandCapacity) {
+		std::string reason = "command queue full (";
+		reason += std::to_string(kEditorCommandCapacity);
+		reason += "): '";
+		reason += editorCommandName(kind);
+		reason += "' not queued";
+		return SubmitResult{false, std::move(reason)};
+	}
+	const uint64_t sequence = ++nextCommandSequence;
+	commands.push_back(EditorCommand{.kind = kind, .sequence = sequence});
+	std::string note = "queued '";
+	note += editorCommandName(kind);
+	note += "' sequence ";
+	note += std::to_string(sequence);
+	return SubmitResult{true, std::move(note)};
+}
+
+void EditorProtocol::setEngineState(EditorEngineState state) {
+	std::lock_guard<std::mutex> lock(mutex);
+	latest.engineState = state;
+	bumpRevision();
+}
+
+void EditorProtocol::noteStatus(std::string text) {
+	std::lock_guard<std::mutex> lock(mutex);
+	latest.statusLine = std::move(text);
+	bumpRevision();
+}
+
+void EditorProtocol::noteRejection(EditorRejection rejection) {
+	std::lock_guard<std::mutex> lock(mutex);
+	latest.lastRejection = std::move(rejection);
+	++latest.rejectedCommands;
+	bumpRevision();
+}
+
+void EditorProtocol::noteCommandOutcome(const EditorCommand& command, CommandOutcome outcome) {
+	std::lock_guard<std::mutex> lock(mutex);
+	if (outcome.applied) {
+		++latest.appliedCommands;
+	} else {
+		latest.lastRejection = EditorRejection{.code = std::move(outcome.code),
+			.detail = std::move(outcome.detail), .sequence = command.sequence};
+		++latest.rejectedCommands;
+	}
+	bumpRevision();
+}
+
+EditorIntents EditorProtocol::intents() const {
+	std::lock_guard<std::mutex> lock(mutex);
+	return currentIntents;
+}
+
+std::optional<EditorCommand> EditorProtocol::takeCommand() {
+	std::lock_guard<std::mutex> lock(mutex);
+	if (commands.empty())
+		return std::nullopt;
+	const EditorCommand command = commands.front();
+	commands.pop_front();
+	return command;
+}
+
+size_t EditorProtocol::pendingCommands() const {
+	std::lock_guard<std::mutex> lock(mutex);
+	return commands.size();
+}
+
+void EditorProtocol::publish(EditorPublish update) {
+	std::lock_guard<std::mutex> lock(mutex);
+	// 只覆盖驱动拥有的字段：engineState / 拒绝账 / 资产表由各自写入口维护，
+	// 一次 publish 不把它们抹回默认值（否则 wx 线程刚写的生命周期会被下一帧吃掉）。
+	latest.docGeneration = update.docGeneration;
+	latest.undoDepth = update.undoDepth;
+	latest.redoDepth = update.redoDepth;
+	latest.selectedPlacement = update.selectedPlacement;
+	latest.selectedAsset = update.selectedAsset;
+	latest.selectedCellX = update.selectedCellX;
+	latest.selectedCellZ = update.selectedCellZ;
+	latest.selectedLevel = update.selectedLevel;
+	latest.statusLine = std::move(update.statusLine);
+	bumpRevision();
+}
+
+void EditorProtocol::publishAssets(std::vector<EditorAssetEntry> assets) {
+	std::lock_guard<std::mutex> lock(mutex);
+	latest.assets = std::move(assets);
+	bumpRevision();
+}
+
+EditorObservation EditorProtocol::observation() const {
+	std::lock_guard<std::mutex> lock(mutex);
+	return latest;
+}
+
+std::vector<EditorAssetEntry> EditorProtocol::assets() const {
+	std::lock_guard<std::mutex> lock(mutex);
+	return latest.assets;
+}
+
+std::string_view editorCommandName(EditorCommandKind kind) {
+	switch (kind) {
+		case EditorCommandKind::Rotate: return "editor.rotate";
+		case EditorCommandKind::ScaleUp: return "editor.scale_up";
+		case EditorCommandKind::ScaleDown: return "editor.scale_down";
+		case EditorCommandKind::Fit: return "editor.fit";
+		case EditorCommandKind::LevelUp: return "editor.level_up";
+		case EditorCommandKind::LevelDown: return "editor.level_down";
+		case EditorCommandKind::DeleteSelected: return "editor.delete";
+		case EditorCommandKind::Undo: return "editor.undo";
+		case EditorCommandKind::Redo: return "editor.redo";
+	}
+	return "editor.unknown";
+}
+
+ControlRequest commandRequest(const EditorCommand& command) {
+	ControlRequest request;
+	request.source = ControlSource::WxPanel;
+	request.target = ControlTarget::EditCommand;
+	request.owner = kWxPanelOwner;
+	request.continuity = ControlContinuity::Single;  // 一次性命令
+	request.droppable = false;                        // 命令绝不 Drop
+	request.channel = editorCommandName(command.kind);
+	return request;
+}
+
+ControlRequest shortcutRequest(EditorCommandKind kind) {
+	ControlRequest request;
+	request.source = ControlSource::Sdl3Viewport;  // 动作层，不是 wx 面板
+	request.target = ControlTarget::EditCommand;
+	request.owner = ControlOwner{ControlMode::Editor, "editor.shortcut"};
+	request.continuity = ControlContinuity::Single;
+	request.droppable = false;  // 命令绝不 Drop
+	request.channel = editorCommandName(kind);
+	return request;
+}
+
+ControlRequest intentRequest(EditorIntentField field) {
+	ControlRequest request;
+	request.source = ControlSource::WxPanel;
+	request.target = ControlTarget::EditIntent;
+	request.owner = kWxPanelOwner;
+	request.continuity = ControlContinuity::Level;
+	request.droppable = true;
+	switch (field) {
+		case EditorIntentField::Tool: request.channel = "editor.tool"; break;
+		case EditorIntentField::PlaceAsset: request.channel = "editor.place_asset"; break;
+		case EditorIntentField::FollowSelected: request.channel = "editor.follow_selected"; break;
+	}
+	return request;
+}
+
+}  // namespace RGL

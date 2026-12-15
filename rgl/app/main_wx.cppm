@@ -52,6 +52,7 @@ import external_viewport;  // ExternalViewport（原生 Wayland 外部 surface �
 import wx_wayland;  // WaylandViewport + wl_surface/wl_subsurface 桥（GTK 头隔离在该模块）
 import wx_input;    // wx 键码 → SDL 键码 + 事件投递
 import input_types; // KeyModifiers（修饰键随 SDL 事件携带，wx 不再特判快捷键）
+import editor_protocol; // EditorProtocol（面板 ↔ 内核协议；wx 面板只认识它）
 
 #ifdef RGL_WX_EDITOR
 namespace RGL {
@@ -76,15 +77,15 @@ bool focusIsTextInput(wxWindow* focus) {
 void runEngineThread(EngineLaunchOptions options) {
 	try {
 		const int rc = runEngine(options);
-		if (options.editorUi)
-			options.editorUi->engineState = rc == 0 ? EditorEngineState::Stopped
-												   : EditorEngineState::Failed;
+		if (options.editorProtocol)
+			options.editorProtocol->setEngineState(
+				rc == 0 ? EditorEngineState::Stopped : EditorEngineState::Failed);
 	} catch (const std::exception& error) {
 		if (auto* logger = RLLogger::getInstance())
 			logger->error("wx editor: engine thread 异常: {}", error.what());
-		if (options.editorUi) {
-			options.editorUi->engineState = EditorEngineState::Failed;
-			options.editorUi->setStatus(std::string("引擎启动失败: ") + error.what());
+		if (options.editorProtocol) {
+			options.editorProtocol->setEngineState(EditorEngineState::Failed);
+			options.editorProtocol->noteStatus(std::string("引擎启动失败: ") + error.what());
 		}
 	}
 }
@@ -108,6 +109,7 @@ public:
 			return false;
 		}
 		link = std::make_shared<EditorUiLink>();
+		protocol = std::make_shared<EditorProtocol>();
 		frame = new wxFrame(nullptr, wxID_ANY, wxString::FromUTF8("RGL 网格编辑器（wx + Vulkan）"),
 			wxDefaultPosition, wxSize(1600, 900));
 		frame->SetClientSize(1600, 900);
@@ -119,7 +121,7 @@ public:
 
 		// 唯一的面板：CellMap（旧 4×4 面板已随 P2b-2c 删除）。
 		cellPanel = std::make_unique<CellMapPanel>();
-		cellPanel->build(panel, *link);
+		cellPanel->build(panel, *protocol);
 		auto* sizer = new wxBoxSizer(wxHORIZONTAL);
 		sizer->Add(viewport, 1, wxEXPAND);
 		sizer->Add(panel, 0, wxEXPAND);
@@ -210,11 +212,12 @@ private:
 			return;
 		if (++probeAttempts > 200) {
 			engineTimer.Stop();
-			link->setStatus("视口 surface 2 秒内没就绪（看日志里的 GDK/Wayland 错误）");
+			protocol->noteStatus("视口 surface 2 秒内没就绪（看日志里的 GDK/Wayland 错误）");
 			return;
 		}
 		EngineLaunchOptions options;
 		options.editorUi = link;
+		options.editorProtocol = protocol;
 		options.editorInput = true;
 		if (wayland) {
 			if (!waylandReady)
@@ -238,13 +241,13 @@ private:
 		std::string note;
 		if (!waylandHost.init(widget, note)) {
 			if (probeAttempts % 40 == 1)
-				link->setStatus("Wayland 初始化未就绪：" + note);
+				protocol->noteStatus("Wayland 初始化未就绪：" + note);
 			return false;
 		}
 		std::string error;
 		if (!waylandHost.create(widget, wl, error)) {
 			if (probeAttempts % 40 == 1)
-				link->setStatus("自建 wl_subsurface 未就绪：" + error);
+				protocol->noteStatus("自建 wl_subsurface 未就绪：" + error);
 			return false;
 		}
 		waylandReady = true;
@@ -274,7 +277,7 @@ private:
 		auto* frameWidget = static_cast<GtkWidget*>(frame->GetHandle());
 		if (frameWidget != nullptr && window == gtk_widget_get_window(frameWidget)) {
 			engineTimer.Stop();
-			link->setStatus("视口与顶层共用 X window；X11 兜底路径需要独立子窗口");
+			protocol->noteStatus("视口与顶层共用 X window；X11 兜底路径需要独立子窗口");
 			return false;
 		}
 		const uintptr_t xid = static_cast<uintptr_t>(gdk_x11_window_get_xid(window));
@@ -400,7 +403,7 @@ private:
 
 	/** 把引擎侧状态刷进面板（100–150ms 一次，足够看；不做每帧同步）。 */
 	void RefreshStatus() {
-		cellPanel->refresh(*link);  // doc 版本/栈深/选中摆放 id/状态行都在面板分区里
+		cellPanel->refresh(*protocol);  // 观测快照（doc 版本/栈深/选中/状态行/拒绝原因）
 	}
 
 	/** 关窗：先让引擎退出并 join，再销毁窗口（SDL 包的是视口窗口，不能反过来）。 */
@@ -419,7 +422,8 @@ private:
 		frame->Destroy();
 	}
 
-	std::shared_ptr<EditorUiLink> link;
+	std::shared_ptr<EditorUiLink> link;      ///< 引擎内部状态面（gizmo/叠加层/停止旗标）
+	std::shared_ptr<EditorProtocol> protocol; ///< wx 面板 ↔ 内核协议
 	std::unique_ptr<CellMapPanel> cellPanel;  ///< 唯一的面板（CellMap）
 	wxFrame* frame = nullptr;
 	wxWindow* viewport = nullptr;
