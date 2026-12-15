@@ -99,6 +99,21 @@ void CellMapUiDriver::handleCommands() {
 			shortcutRequest(EditorCommandKind::Redo), "快捷键 editor.redo");
 }
 
+void CellMapUiDriver::suspendEditorInteraction() {
+	// 试玩里没有鼠标路径推进这些临时态：保留到回来 = 拿旧锚点落位。
+	drag = DragState{};
+	gizmoDrag = CellGizmoDragState{};
+	ui.gizmoActive = false;
+	ui.gizmoAxis = EditorGizmoAxis::None;
+	ui.gizmoHoverAxis = EditorGizmoAxis::None;
+	ui.gizmoValid = false;  // tick 在试玩下不调 publishStatus ⟹ 箭头层保持隐藏
+	ui.setDragGuide({});
+	// 左键电平同步到当前值：不同步的话，回到编辑器第一帧会凭旧电平伪造一次按下/松开边沿。
+	const auto* snapshot = registry.ctx().find<InputSnapshot>();
+	leftHeld = snapshot != nullptr
+		&& snapshot->mouseButtons[static_cast<size_t>(MouseButton::Left)];
+}
+
 void CellMapUiDriver::executeCommand(const EditorCommand& command, const ControlRequest& request,
 	std::string_view label) {
 	const auto routed = control.dispatch(request, command.kind);

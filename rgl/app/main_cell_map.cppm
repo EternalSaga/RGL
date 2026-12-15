@@ -47,6 +47,7 @@ import main;              // configDir / cellMapDocPresent / wireCellMapDrain �
 import :cell_map_ui;      // CellMapUiDriver（wx 面板/鼠标 → 会话命令）
 import :cell_map_probe;   // cellProbeFromEnv / driveCellProbe / CellProbeContext（无头验收）
 import :play;             // P3-play：wirePlay（试玩层接线，装配期四件事，无玩法）
+import :mode;             // ModeHost（外壳模式命令 → 当前模式；有协议才创建）
 import play_script;        // P3-play：PlayProbeInput / PlayRequest / PlayScript（rlgame 的宿主侧类型）
 import rlstd;
 import ecs;               // appendConfigReloadHook（帧边界组合挂点）
@@ -348,9 +349,10 @@ std::function<void()> makeCellMapDrain(entt::registry& registry,
 	std::shared_ptr<EditorChannel> channel, std::shared_ptr<CellMapSession> session,
 	std::shared_ptr<CellMapRuntime> runtime, std::shared_ptr<Camera> camera,
 	CellProbeKind probeKind, EditorUiLink* ui, EditorProtocol* protocol,
+	std::shared_ptr<ModeHost> modeHost,
 	std::shared_ptr<const PlacementAssetCatalog> catalog) {
-	// 交互驱动要同时有内部状态面（gizmo/叠加层）与 wx 协议；缺一即走探针/静态路径。
-	const bool interactive = ui != nullptr && protocol != nullptr;
+	// 交互驱动要同时有内部状态面（gizmo/叠加层）、wx 协议与模式宿主；缺一即走探针/静态路径。
+	const bool interactive = ui != nullptr && protocol != nullptr && modeHost != nullptr;
 	const bool probing = !interactive && probeKind != CellProbeKind::None
 		&& probeKind != CellProbeKind::Unknown;
 	auto frame = std::make_shared<uint64_t>(0);
@@ -372,12 +374,15 @@ std::function<void()> makeCellMapDrain(entt::registry& registry,
 	// 交互驱动的资产表 = 整张目录（拾取按每条摆放自己的 asset 查尺寸）；Place 工具用的
 	// 原型取首条目，由驱动内部定。
 	auto driver = interactive ? std::make_shared<CellMapUiDriver>(
-		registry, *channel, *ui, *protocol, *session, catalog) : nullptr;
+		registry, *channel, *ui, *protocol, *modeHost, *session, catalog) : nullptr;
 	return [&registry, channel = std::move(channel), session = std::move(session),
 		runtime = std::move(runtime), camera = std::move(camera), probeKind, frame,
-		lastAppliedDocGen, pendingView, bindings, probeCtx, driver, ui, protocol, probing,
-		catalog] {
+		lastAppliedDocGen, pendingView, bindings, probeCtx, driver, ui, protocol, modeHost,
+		probing, catalog] {
 		++*frame;
+		// 外壳模式命令先于本帧编辑命令：切到试玩后，同帧稍后的编辑命令会被模式门拒绝。
+		if (modeHost && protocol)
+			modeHost->tick(registry, *protocol);
 		if (driver) {
 			driver->tick(*frame);
 		} else if (probing) {
@@ -492,6 +497,14 @@ export void wireCellMapDrain(entt::registry& registry) {
 	channel->publishDoc(session->initialSnapshot());  // 首版仍只发一次
 	EditorUiLink* ui = findUiLink(registry);
 	EditorProtocol* protocol = findEditorProtocol(registry);
+	// 模式宿主：只有编辑器外壳（有协议）才存在。无外壳路径不建它，行为与之前逐位相同。
+	// 放进 ctx 供 CellMap 驱动与 main:play 的帧槽查询；shared_ptr = 跨帧持有不随 ctx 桶搬家。
+	std::shared_ptr<ModeHost> modeHost;
+	if (protocol != nullptr) {
+		modeHost = std::make_shared<ModeHost>();
+		registry.ctx().emplace<std::shared_ptr<ModeHost>>(modeHost);
+		protocol->publishMode(modeHost->mode());  // 初始模式也经整快照观测发布一版
+	}
 	const CellProbeKind probeKind = cellProbeFromEnv();
 	auto camera = std::make_shared<Camera>(registry.ctx().get<Camera>());  // 探针视角回显
 	auto cellRuntime = std::make_shared<CellMapRuntime>(std::move(*runtime));
@@ -511,7 +524,7 @@ export void wireCellMapDrain(entt::registry& registry) {
 	// ⟹ wirePlay 第一行就返回，老配置一个 ctx 键、一枚组件、一个帧槽、一台 Lua VM 都不加。
 	wirePlay(registry, session->doc(), *cellRuntime, catalog);
 	appendConfigReloadHook(registry, makeCellMapDrain(registry, channel, std::move(session),
-		std::move(cellRuntime), std::move(camera), probeKind, ui, protocol, catalog));
+		std::move(cellRuntime), std::move(camera), probeKind, ui, protocol, modeHost, catalog));
 }
 
 }  // namespace RGL

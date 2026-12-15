@@ -37,9 +37,14 @@ module;
  *     所以红的是端到端截图（主角背对宝箱）——同样点名"这条不在本文件的可判面内"。
  *  M6 把宿主 `frame()` 的 `frame_driven` 实参恒传 false ⟹ 帧驱动档的时间基准失效，
  *     "前进两格"用到的帧数变了 ⟹ 精确帧号那两条断言红。
+ *  M7 `reset` 先把新 State 换入再跑 on_start（失败也换）⟹「reset 失败保留旧 State」红
+ *     （下一帧读到新 State 的帧号 0 而不是旧 State 的 3）。
+ *  M8 `reset` 只重跑 on_start、不换 State（或忘了 frameIndex = 0）⟹「reset 换入新 State
+ *     且帧号归零」红（counter 续数 / frame 参数不归零）。
  * 🔴 **实跑状态**（别把上面的表读成"都验过"）：M1–M4 于 2026-12-07 本机实跑，逐条的
  * 失败断言行号与还原后重绿见 `docs/网格编辑器_语义与进度.md` 的 P3-play 节。
  * M5/M6 只是"按代码推该红"，**没有实跑**（M5 的判据在截图面，M6 需要先造第二档时间基准）。
+ * M7/M8 于 2026-12-15 本机实跑（见交付报告）。
  */
 export module test_play_script;
 
@@ -484,6 +489,105 @@ TEST_CASE("play_script：装载前的 frame 是 no-op；重复 load 点名失败
 	CHECK_FALSE(h.script.load(RGL_PLAY_DEMO_SCRIPT, h.rg, h.targets, second));
 	CHECK(second.find("already loaded") != std::string::npos);
 	CHECK(h.script.loaded());
+}
+
+TEST_CASE("play_script：reset 丢弃运行态（位姿/clip 回到 on_start，帧号归零）") {
+	Harness h;
+	std::string error;
+	REQUIRE(h.load(error));
+	// 走两格到宝箱 footprint 前，再开箱：离开出生点的状态是 reset 要丢弃的东西。
+	h.probe->forward = true;
+	h.run(3, 38);
+	h.probe->forward = false;
+	h.run(41, 20);
+	h.probe->interactPulse = true;
+	h.frame(61);
+	h.probe->interactPulse = false;
+	h.frame(62);
+	const glm::dvec2 cell22 = closedFormCenter(*h.map, 16, 22);
+	CHECK(h.heroPosition().z == doctest::Approx(cell22.y));
+	CHECK(h.chestClip() == "open");
+
+	std::string resetError;
+	REQUIRE(h.script.reset(h.rg, resetError));
+	CHECK(resetError.empty());
+	const glm::dvec2 spawn = closedFormCenter(*h.map, kSpawnX, kSpawnZ);
+	CHECK(h.heroPosition().x == doctest::Approx(spawn.x));
+	CHECK(h.heroPosition().z == doctest::Approx(spawn.y));
+	CHECK(h.heroClip() == "idle");
+	CHECK(h.chestClip() == "base");
+
+	// 新 State 的帧号从 0 起：同样的帧表再来一遍能走到同一格（旧 frameIndex 不续）。
+	h.probe->forward = true;
+	h.run(1, 38);
+	h.probe->forward = false;
+	CHECK(h.heroPosition().z == doctest::Approx(cell22.y));
+}
+
+TEST_CASE("play_script：reset 换入新 State 且帧号归零（Lua 局部量与帧号都不续）") {
+	const std::string path = std::filesystem::temp_directory_path().string()
+		+ "/rgl_play_reset_counter.lua";
+	{
+		std::ofstream out(path);
+		// counter 是 State 私有的局部量：换 State ⟹ 重新从 0 数；不换 ⟹ 接着数。
+		// x 写 counter，y 写宿主给的 frame：两个维度各自能红。
+		out << "local counter = 0\n"
+			<< "local function on_start() end\n"
+			<< "local function on_frame(frame)\n"
+			<< "  counter = counter + 1\n"
+			<< "  set_hero_pose(counter, frame, 0, 0)\n"
+			<< "end\n"
+			<< "return { on_start = on_start, on_frame = on_frame }\n";
+	}
+	Harness h;
+	std::string error;
+	REQUIRE(h.script.load(path, h.rg, h.targets, error));
+	h.frame(0);  // counter 1, frame 0
+	h.frame(1);  // counter 2, frame 1
+	h.frame(2);  // counter 3, frame 2
+	REQUIRE(h.heroPosition().x == doctest::Approx(3.0));
+	REQUIRE(h.heroPosition().y == doctest::Approx(2.0));
+
+	REQUIRE(h.script.reset(h.rg, error));
+	h.frame(0);
+	CHECK(h.heroPosition().x == doctest::Approx(1.0));  // 不换 State 会是 4
+	CHECK(h.heroPosition().y == doctest::Approx(0.0));  // 不归零帧号会是 3
+	std::filesystem::remove(path);
+}
+
+TEST_CASE("play_script：reset 失败保留旧 State（on_start 失败不半装载）") {
+	const std::string path = std::filesystem::temp_directory_path().string()
+		+ "/rgl_play_reset_fail.lua";
+	{
+		std::ofstream out(path);
+		// on_start 依赖宝箱实体：它不在时索引 nil 会报错。on_frame 只写帧号。
+		out << "local function on_start()\n"
+			<< "  local chest = chest_position()\n"
+			<< "  set_hero_pose(chest.x, chest.y, chest.z, 0)\n"
+			<< "end\n"
+			<< "local function on_frame(frame)\n"
+			<< "  set_hero_pose(frame, 0, 0, 0)\n"
+			<< "end\n"
+			<< "return { on_start = on_start, on_frame = on_frame }\n";
+	}
+	Harness h;
+	std::string error;
+	REQUIRE(h.script.load(path, h.rg, h.targets, error));
+	h.frame(0);
+	h.frame(1);
+	h.frame(2);
+	REQUIRE(h.heroPosition().x == doctest::Approx(2.0));
+
+	h.rg.destroy(h.chest);  // 让新 State 的 on_start 失败
+	std::string resetError;
+	CHECK_FALSE(h.script.reset(h.rg, resetError));
+	CHECK_FALSE(resetError.empty());
+	CHECK(h.script.loaded());  // 旧 State 还在
+
+	// 旧 State 的 frameIndex 继续（3），不是新 State 的 0：先换 State 再跑 on_start 会在这里红。
+	h.frame(3);
+	CHECK(h.heroPosition().x == doctest::Approx(3.0));
+	std::filesystem::remove(path);
 }
 
 }  // namespace RGL

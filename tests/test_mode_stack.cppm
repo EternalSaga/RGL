@@ -19,6 +19,11 @@ export module test_mode_stack;
  *  S-M7  ownerModeGate 不豁免 Shell 生命周期                  → 试玩下 Shell 生命周期 Accept 用例红
  *  S-M8  modeGate 允许 Shell 做普通控制                       → Shell 非生命周期用例红
  *  S-M9  modeGate 不查“只有 Shell 能发生命周期”               → 普通来源生命周期用例红
+ *  S-M10 applyShellMode 的 Start 不看 playAvailable             → “Start 需要已装载控制器”用例红
+ *  S-M11 applyShellMode 的 Stop 接受后不置 resetPlayScript      → “退出试玩丢弃运行态”用例红
+ *  S-M12 applyShellMode 的 Return 从试玩回来不置 resetPlayScript → 同上（Return 那半）
+ *  S-M13 editorInteractionActive 在 Playtest 返回 true          → 模式谓词用例红
+ *  S-M14 playControllerActive 在 Editor 返回 true               → 模式谓词用例红
  */
 
 import rlstd;
@@ -192,6 +197,88 @@ TEST_CASE("mode_stack：试玩模式下外壳生命周期 Accept（逃生口）�
 	editor.beginFrame();
 	CHECK(editor.dispatch(shellLifecycleRequest(ShellModeCommand::StartPlaytest), 7)
 		.has_value());
+}
+
+TEST_CASE("mode_stack：外壳命令的可用性、拒绝码与退出试玩标记（纯逻辑）") {
+	ModeStack stack;
+	// ① 没有已装载的 play 控制器：Start 拒绝并点名，栈不动。
+	{
+		const ShellModeOutcome outcome = applyShellMode(stack, ShellModeCommand::StartPlaytest,
+			/*playAvailable=*/false);
+		CHECK_FALSE(outcome.accepted);
+		CHECK_FALSE(outcome.modeChanged);
+		CHECK_FALSE(outcome.resetPlayScript);
+		CHECK(outcome.code == "mode.play_not_loaded");
+		CHECK(outcome.detail.find("PlayScript") != std::string::npos);
+		CHECK(stack.top().mode == ControlMode::Editor);
+		CHECK(stack.depth() == 1);
+	}
+	// ② 可用：进入试玩；此时不重置（刚开始跑）。
+	{
+		const ShellModeOutcome outcome = applyShellMode(stack, ShellModeCommand::StartPlaytest,
+			/*playAvailable=*/true);
+		CHECK(outcome.accepted);
+		CHECK(outcome.modeChanged);
+		CHECK_FALSE(outcome.resetPlayScript);
+		CHECK(outcome.code == "mode.playtest_started");
+		CHECK(stack.top().mode == ControlMode::Playtest);
+		CHECK(stack.depth() == 2);
+	}
+	// ③ 已在试玩：重复 Start 被栈拒绝（可用性不改变这条）。
+	{
+		const ShellModeOutcome outcome = applyShellMode(stack, ShellModeCommand::StartPlaytest,
+			/*playAvailable=*/true);
+		CHECK_FALSE(outcome.accepted);
+		CHECK_FALSE(outcome.modeChanged);
+		CHECK(outcome.code == "mode.rejected");
+		CHECK(stack.depth() == 2);
+	}
+	// ④ Stop：回到编辑器，并要求丢弃 play 运行态。
+	{
+		const ShellModeOutcome outcome = applyShellMode(stack, ShellModeCommand::StopPlaytest,
+			/*playAvailable=*/true);
+		CHECK(outcome.accepted);
+		CHECK(outcome.modeChanged);
+		CHECK(outcome.resetPlayScript);
+		CHECK(outcome.code == "mode.playtest_stopped");
+		CHECK(stack.top().mode == ControlMode::Editor);
+	}
+	// ⑤ 不在试玩时 Stop：拒绝，不设重置标记。
+	{
+		const ShellModeOutcome outcome = applyShellMode(stack, ShellModeCommand::StopPlaytest,
+			/*playAvailable=*/true);
+		CHECK_FALSE(outcome.accepted);
+		CHECK_FALSE(outcome.resetPlayScript);
+		CHECK(outcome.code == "mode.rejected");
+	}
+	// ⑥ Return 从试玩清回编辑器：同样丢弃运行态。
+	CHECK(applyShellMode(stack, ShellModeCommand::StartPlaytest, true).accepted);
+	{
+		const ShellModeOutcome outcome = applyShellMode(stack, ShellModeCommand::ReturnToEditor,
+			/*playAvailable=*/true);
+		CHECK(outcome.accepted);
+		CHECK(outcome.modeChanged);
+		CHECK(outcome.resetPlayScript);
+		CHECK(outcome.code == "mode.returned_to_editor");
+		CHECK(stack.top().mode == ControlMode::Editor);
+		CHECK(stack.depth() == 1);
+	}
+	// ⑦ 基线 Return 幂等：接受但既不切模式也不重置。
+	{
+		const ShellModeOutcome outcome = applyShellMode(stack, ShellModeCommand::ReturnToEditor,
+			/*playAvailable=*/true);
+		CHECK(outcome.accepted);
+		CHECK_FALSE(outcome.modeChanged);
+		CHECK_FALSE(outcome.resetPlayScript);
+		CHECK(outcome.detail.find("already") != std::string::npos);
+	}
+}
+
+TEST_CASE("mode_stack：模式谓词（编辑器交互只在 Editor，play 控制器只在 Playtest）") {
+	CHECK(editorInteractionActive(ControlMode::Editor));
+	CHECK_FALSE(editorInteractionActive(ControlMode::Playtest));
+	CHECK(playControllerActive(ControlMode::Playtest));
+	CHECK_FALSE(playControllerActive(ControlMode::Editor));
 }
 
 }  // namespace RGL

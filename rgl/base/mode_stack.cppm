@@ -32,9 +32,12 @@ import control_dispatch;  // ControlMode / ControlRequest / ControlSource / Cont
  * `ModeStack::push` 会**拒绝**声明 Continue 的层并点名原因，绝不静默当成 Paused 处理。
  * 这枚枚举值与 `ModeLayer::background` 字段作为接口/数据保留，等调度器实现后再放开。
  *
- * ## 本批不做
+ * ## 已接 / 未接
  *
- * 实际 play 控制器接线、模式切换 UI/wx 按钮、模式栈序列化（等 doc 定稿）、后台更新执行。
+ * 已接：`main:mode` 的 `ModeHost` 持本栈 + dispatcher，在帧边界 drain 协议的外壳命令队列，
+ * 起停试玩、把模式发布进观测、切模式时清本帧输入、退出试玩时丢弃 play 运行态（`PlayScript::reset`）。
+ * 未接：模式栈序列化（等 doc 定稿）、`BackgroundPolicy::Continue` 的后台更新执行、
+ * 按模式切动作绑定档、真实多控制器调度。
  */
 
 namespace RGL {
@@ -210,6 +213,99 @@ inline ModeChange ModeStack::apply(ShellModeCommand command) {
 			return returnToEditor();
 	}
 	return reject("unknown shell command");
+}
+
+/**
+ * 一条外壳命令在 app 侧的执行结果：栈变更 + 之后要做的动作。
+ *
+ * 这是模式宿主里**可测的那一半**：可用性判据（Start 需要已装载的 play 控制器）、拒绝码、
+ * 以及“这次是否真的切了模式、是否要丢弃 play 运行态”都由本函数回答；真正碰 registry /
+ * dispatcher / 协议的部分留在 `main:mode`（入口模块不可被测试链接）。
+ */
+export struct ShellModeOutcome {
+	bool accepted = false;      ///< 命令是否生效
+	bool modeChanged = false;   ///< 栈顶是否变了（清输入、发布观测的判据）
+	bool resetPlayScript = false;///< 是否退出了试玩（丢弃 play 运行态，不假装序列化）
+	std::string code;           ///< 机器码（观测/测试按它归因，不解析 detail）
+	std::string detail;         ///< 可读原因
+};
+
+/**
+ * 应用一条外壳命令并给出后续动作（纯逻辑，不碰 registry / dispatcher / 协议）。
+ *
+ * 规则：
+ * - `StartPlaytest` 要求 `playAvailable`（registry ctx 里有**已装载**的 `PlayScript`）；否则
+ *   拒绝并点名，栈不动。可用性不是栈的事实，所以由调用方传进来。
+ * - `StopPlaytest` / `ReturnToEditor` 一旦真的离开试玩，`resetPlayScript = true`：退出试玩
+ *   丢弃运行态（新 State 重跑 `on_start`），不写快照。
+ * - `ReturnToEditor` 在基线是幂等的：接受但 `modeChanged = false`。
+ * @param stack 模式栈（原地更新）
+ * @param command 外壳命令
+ * @param playAvailable 是否有已装载的 play 控制器
+ * @return 结果 + 机器码 + 可读原因
+ */
+export [[nodiscard]] ShellModeOutcome applyShellMode(ModeStack& stack,
+	ShellModeCommand command, bool playAvailable) {
+	ShellModeOutcome out;
+	switch (command) {
+		case ShellModeCommand::StartPlaytest: {
+			if (!playAvailable) {
+				out.code = "mode.play_not_loaded";
+				out.detail = "StartPlaytest refused: registry ctx has no loaded PlayScript "
+					"(scene.lua needs a play block and wirePlay must have loaded it)";
+				return out;
+			}
+			const ModeChange change = stack.apply(command);
+			out.accepted = change.accepted;
+			out.modeChanged = change.accepted;
+			out.code = change.accepted ? "mode.playtest_started" : "mode.rejected";
+			out.detail = change.reason;
+			return out;
+		}
+		case ShellModeCommand::StopPlaytest: {
+			const ModeChange change = stack.apply(command);
+			out.accepted = change.accepted;
+			out.modeChanged = change.accepted;
+			out.resetPlayScript = change.accepted;  // 离开试玩 = 丢弃运行态
+			out.code = change.accepted ? "mode.playtest_stopped" : "mode.rejected";
+			out.detail = change.reason;
+			return out;
+		}
+		case ShellModeCommand::ReturnToEditor: {
+			const bool wasPlaytest = stack.contains(ControlMode::Playtest);
+			const bool wasEditorOnly = stack.depth() == 1 && stack.top().mode == ControlMode::Editor;
+			const ModeChange change = stack.apply(command);
+			out.accepted = change.accepted;
+			out.modeChanged = change.accepted && !wasEditorOnly;
+			out.resetPlayScript = change.accepted && wasPlaytest;
+			out.code = change.accepted ? "mode.returned_to_editor" : "mode.rejected";
+			out.detail = wasEditorOnly ? "already in Editor (idempotent)" : change.reason;
+			return out;
+		}
+	}
+	out.code = "mode.unknown";
+	out.detail = "unknown shell command";
+	return out;
+}
+
+/**
+ * 编辑器交互（鼠标 / gizmo / 工具意图 / 相机跟随）是否允许：**只在 Editor 模式**。
+ * 试玩模式下编辑器控制被模式门屏蔽（设计稿 §1.1），驱动据此整段跳过交互。
+ * @param mode 当前模式
+ * @return true = 允许编辑器交互
+ */
+export [[nodiscard]] constexpr bool editorInteractionActive(ControlMode mode) {
+	return mode == ControlMode::Editor;
+}
+
+/**
+ * play 控制器是否应每帧运行：**只在 Playtest 模式**。
+ * 编辑器模式下 play 控制器不激活（设计稿 §1.1 的模式门）。
+ * @param mode 当前模式
+ * @return true = 允许 play 控制器跑
+ */
+export [[nodiscard]] constexpr bool playControllerActive(ControlMode mode) {
+	return mode == ControlMode::Playtest;
 }
 
 }  // namespace RGL

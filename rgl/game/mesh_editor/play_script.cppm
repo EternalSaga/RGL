@@ -36,6 +36,7 @@ module;
  *   `return { … }`；宿主 `Extern` 注册的名字免声明；
  * - 表永不跨界：脚本的格子表/状态只活在 Lua 侧，C++ 只收标量/聚合体；
  * - **没有热重载**（`physics_script` 有）：试玩没有编辑器写路径，本次不做（→ 交付单「未做」）。
+ *   `reset` 不是热重载：它不换脚本内容，只在退出试玩时丢弃运行态（同一份源码重跑）。
  * - 每帧脚本做 O(输入数 + 格子查询数) 次 FFI（个位数），不是逐实体热循环。
  */
 export module play_script;
@@ -145,6 +146,20 @@ export class PlayScript {
 	 * @return true = 本帧脚本跑完；false = 错误（调用方记日志，不崩帧循环）
 	 */
 	[[nodiscard]] bool frame(entt::registry& rg, const RGL::FrameTime& ft, std::string& error);
+
+	/**
+	 * **丢弃运行态**：用装载时的同一份脚本源码重建一台 State，重新取得入口句柄并重跑
+	 * `on_start()`（帧号归零）。退出试玩时由模式宿主调用——不写快照、不把 Lua 状态镜像到
+	 * C++，只是回到起点。
+	 *
+	 * 失败语义：**旧 State 与旧入口句柄原样保留**（新 State 先在旁边解析并跑完 on_start，
+	 * 成功才换入）；`error` 点名原因。注意 `on_start` 本身不是事务：它若中途失败，世界可能
+	 * 已被改了半截（Lua 侧没有回滚），但宿主至少不会留下半装载的 State。
+	 * @param rg 场景 registry（on_start 的写落点；读 SceneAnimation）
+	 * @param error 失败消息（未装载 / 缺 SceneAnimation / 解析或 on_start 运行期错误）
+	 * @return true = 新 State 已换入且 on_start 成功；false = 失败（旧 State 保留）
+	 */
+	[[nodiscard]] bool reset(entt::registry& rg, std::string& error);
 
 	/** @return `load` 是否成功过（false = `frame` no-op）。 */
 	[[nodiscard]] bool loaded() const;

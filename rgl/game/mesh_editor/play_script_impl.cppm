@@ -380,6 +380,7 @@ struct PlayScript::Impl {
 	lua::embed::LuaFunction onStart;
 	lua::embed::LuaFunction onFrame;
 	std::string scriptPath;
+	std::string source;  ///< 装载时的脚本全文（reset 重解析同一份，不重读盘、不换内容）
 	bool loaded = false;
 	int64_t frameIndex = 0;
 };
@@ -425,6 +426,7 @@ bool PlayScript::load(std::string_view path, entt::registry& rg, const PlayTarge
 	impl->onStart = std::move(onStart);
 	impl->onFrame = std::move(onFrame);
 	impl->scriptPath = std::string(path);
+	impl->source = std::move(source);
 	impl->frameIndex = 0;
 
 	const auto startResult = impl->state->call(impl->onStart);
@@ -433,6 +435,38 @@ bool PlayScript::load(std::string_view path, entt::registry& rg, const PlayTarge
 		return false;  // 半成品不留：调用方点名，修好脚本后可以再 load
 	}
 	impl->loaded = true;
+	return true;
+}
+
+bool PlayScript::reset(entt::registry& rg, std::string& error) {
+	if (!impl || !impl->loaded) {
+		error = "play script not loaded; reset has nothing to restart";
+		return false;
+	}
+	const auto* animation = rg.ctx().find<SceneAnimation>();
+	if (animation == nullptr) {
+		error = "play script reset needs SceneAnimation ctx (runtime.lua 的 animation 块)";
+		return false;  // 旧 State 不动
+	}
+	impl->context.rg = &rg;
+	impl->context.stepIndex = animation->stepIndex;
+
+	// 候选人先跑：解析 + on_start 全成功才换入（失败保留旧 State，不半装载）。
+	auto candidate = impl->makeState();
+	lua::embed::LuaFunction onStart;
+	lua::embed::LuaFunction onFrame;
+	if (!extractEntry(*candidate, impl->scriptPath, impl->source, onStart, onFrame, error))
+		return false;
+	const auto startResult = candidate->call(onStart);
+	if (!startResult.outcome.ok) {
+		error = startResult.outcome.message;
+		return false;  // 旧 State / 旧句柄 / frameIndex 全部保留
+	}
+	// 成员序承重：先放掉旧句柄（旧 State 仍活着），再换 State。
+	impl->onStart = std::move(onStart);
+	impl->onFrame = std::move(onFrame);
+	impl->state = std::move(candidate);
+	impl->frameIndex = 0;
 	return true;
 }
 

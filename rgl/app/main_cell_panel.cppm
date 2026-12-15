@@ -26,6 +26,8 @@ export module main:cell_panel;
 
 import rlstd;
 import editor_protocol;  // 意图 / 命令 / 观测（面板唯一的跨线程面）
+import control_dispatch; // ControlMode（观测里的当前模式，按钮启用/禁用按它）
+import mode_stack;       // ShellModeCommand（外壳模式命令）
 import rllogger;
 
 #ifndef RGL_WX_EDITOR
@@ -65,7 +67,7 @@ enum : int {
 	kCellTool = wxID_HIGHEST + 1000,
 	kCellAsset, kCellRotate, kCellScaleUp, kCellScaleDown, kCellFit,
 	kCellLevelUp, kCellLevelDown, kCellDelete, kCellUndo, kCellRedo,
-	kCellFollow,
+	kCellFollow, kCellStartPlaytest, kCellStopPlaytest, kCellReturnEditor,
 };
 
 /** 工具单选顺序 = 面板只暴露的两个工具；其余 EditorTool 一律不出现在这里。 */
@@ -89,6 +91,10 @@ struct CellMapPanel::Impl {
 	wxChoice* assetChoice = nullptr;
 	wxCheckBox* follow = nullptr;
 	wxStaticText* status = nullptr;
+	wxButton* startPlaytest = nullptr;
+	wxButton* stopPlaytest = nullptr;
+	wxButton* returnEditor = nullptr;
+	std::vector<wxButton*> commandButtons;  ///< 九个编辑命令按钮（试玩下整组禁用）
 	// 下拉内容的本地缓存：size + 首条 label 判变，避免每 150ms 重建（选择会丢）。
 	size_t assetCount = 0;
 	std::string firstAssetLabel;
@@ -154,6 +160,15 @@ struct CellMapPanel::Impl {
 				.detail = result.reason, .sequence = 0});
 	}
 
+	/** 外壳模式命令提交：拒绝（队列满）时同一条口径，不静默。 */
+	void submitShell(EditorProtocol& protocol, ShellModeCommand command) {
+		const SubmitResult result = protocol.submitShellCommand(command);
+		localStatus = result.accepted ? std::string{} : result.reason;
+		if (!result.accepted)
+			protocol.noteRejection(EditorRejection{.code = "mode.queue_full",
+				.detail = result.reason, .sequence = 0});
+	}
+
 	/** 建右侧竖排：标题 → 工具 → 九个命令按钮 → 跟随 → 状态 → 提示。 */
 	void buildUi(wxWindow* parent, EditorProtocol& protocol) {
 		// wx 控件由父窗口/SetSizer 接管所有权：make_unique 建完 release 交给 wx，
@@ -169,6 +184,28 @@ struct CellMapPanel::Impl {
 		font.SetWeight(wxFONTWEIGHT_BOLD);
 		title->SetFont(font);
 		add(title);
+
+		// 外壳模式命令：按钮只提交协议，不 import/不认识 EditorUiLink（设计稿 §4.6）。
+		// 启用状态按观测里的当前模式刷新（refresh）；提交被拒（队列满）显示原因。
+		struct ShellSpec { int id; const char* label; ShellModeCommand command; };
+		const ShellSpec shellSpecs[] = {
+			{kCellStartPlaytest, "进入试玩", ShellModeCommand::StartPlaytest},
+			{kCellStopPlaytest, "停止试玩", ShellModeCommand::StopPlaytest},
+			{kCellReturnEditor, "返回编辑器", ShellModeCommand::ReturnToEditor},
+		};
+		for (const ShellSpec& spec : shellSpecs) {
+			auto* button = std::make_unique<wxButton>(parent, spec.id,
+				wxString::FromUTF8(spec.label)).release();
+			button->Bind(wxEVT_BUTTON, [this, &protocol, command = spec.command](wxCommandEvent&) {
+				submitShell(protocol, command);
+			}, spec.id);
+			add(button);
+			switch (spec.command) {
+				case ShellModeCommand::StartPlaytest: startPlaytest = button; break;
+				case ShellModeCommand::StopPlaytest: stopPlaytest = button; break;
+				case ShellModeCommand::ReturnToEditor: returnEditor = button; break;
+			}
+		}
 
 		wxArrayString names;
 		for (const char* name : kCellToolNames)
@@ -217,6 +254,7 @@ struct CellMapPanel::Impl {
 				submit(protocol, kind);
 			}, spec.id);
 			add(button);
+			commandButtons.push_back(button);
 		}
 
 		follow = std::make_unique<wxCheckBox>(parent, kCellFollow,
@@ -262,7 +300,10 @@ void CellMapPanel::refresh(EditorProtocol& protocol) {
 	const EditorObservation observation = protocol.observation();
 	const EditorIntents intents = protocol.intents();
 	impl->syncAssets(observation.assets, intents.placeAsset);
+	// 当前模式（异步刷新最多落后 150ms；真正提交仍由模式宿主裁决，按钮只是先手提示）。
+	const bool editing = observation.mode == ControlMode::Editor;
 	std::string text = Impl::engineLine(observation.engineState);
+	text += fmt::format("模式：{}\n", editing ? "编辑器" : "试玩");
 	text += fmt::format("doc 版本：{}\n撤销栈：{}　重做栈：{}\n",
 		observation.docGeneration, observation.undoDepth, observation.redoDepth);
 	text += Impl::selectionLine(observation);
@@ -277,6 +318,15 @@ void CellMapPanel::refresh(EditorProtocol& protocol) {
 	impl->status->SetLabel(wxString::FromUTF8(text));
 	impl->status->Wrap(240);
 	impl->follow->SetValue(intents.followSelected);
+	// 试玩下停用编辑器交互（工具/资产/跟随/九个命令按钮）；外壳按钮按模式互斥启用。
+	impl->tools->Enable(editing);
+	impl->assetChoice->Enable(editing);
+	impl->follow->Enable(editing);
+	for (wxButton* button : impl->commandButtons)
+		button->Enable(editing);
+	impl->startPlaytest->Enable(editing);
+	impl->stopPlaytest->Enable(!editing);
+	impl->returnEditor->Enable(!editing);
 	if (auto* parent = impl->status->GetParent())
 		parent->Layout();
 }

@@ -37,6 +37,7 @@ import editor_channel;      // EditorChannel / DocSnapshot / ViewSnapshot
 import editor_ui_link;      // EditorUiLink（gizmo/叠加层/状态行的引擎内部面）
 import editor_protocol;    // EditorProtocol（意图 / 命令 / 观测：wx 的唯一控制面）
 import control_dispatch;   // ControlDispatcher / ControlRequest（面板请求的准入裁决）
+import :mode;              // ModeHost（当前模式 + 与外壳命令共用的 dispatcher）
 import mesh_cell_support;   // 目录查表 + Gizmo 几何/拖动状态机/辅助线（rlgame 无状态支撑面；相机视图由本驱动传入）
 import input_types;         // InputSnapshot / InputActions / MouseButton
 import camera;              // Camera / cameraView / composeProj / screenRay / CameraFollowTarget
@@ -74,6 +75,7 @@ public:
 	 * @param channel  doc/view 通道（发布快照）
 	 * @param ui       引擎内部状态面（gizmo/叠加层/状态行；wx 面板不再读写它）
 	 * @param protocol wx ↔ 内核协议（状态意图 / 命令 FIFO / 观测）
+	 * @param modeHost 模式宿主（当前模式 + 准入裁决器；外壳命令在 drain 里先于本驱动执行）
 	 * @param session  CellMap 会话（doc 权威副本 + 命令栈）
 	 * @param catalog  可摆放资产目录（装配期 sidecar 建的，或接线侧包成同一形态的回落原型表）。
 	 *                 整张表用于建筑拾取（每条摆放按自己的 asset 查尺寸）与放置（面板选中的
@@ -84,7 +86,7 @@ public:
 	 * @param initialSelection 初始选中的摆放 id；-1 = 无
 	 */
 	CellMapUiDriver(entt::registry& registry, EditorChannel& channel, EditorUiLink& ui,
-		EditorProtocol& protocol, CellMapSession& session,
+		EditorProtocol& protocol, ModeHost& modeHost, CellMapSession& session,
 		std::shared_ptr<const PlacementAssetCatalog> catalog, int64_t initialSelection = -1);
 
 	/** 本帧交互（帧首、eventSystem 之后调用；相机与鼠标快照都是本帧最新值）。 */
@@ -126,6 +128,11 @@ private:
 	void handlePress(glm::vec2 pixel);
 	/** 本帧鼠标边沿：箭头认领 → 普通按下 → 箭头拖动/普通拖拽推进 → 松手；再更新悬停。 */
 	void handleMouseEdges();
+	/**
+	 * 试玩模式下挂起编辑器交互：清拖拽/gizmo 临时态与辅助线，并把左键电平同步到当前值
+	 * （不同步的话回到编辑器的那一帧会凭旧电平伪造一次按下/松开边沿）。
+	 */
+	void suspendEditorInteraction();
 	/** 按下沿：箭头优先认领，否则走普通拾取/放置。 */
 	void pressAt(glm::vec2 pixel);
 	/** 箭头拖动按住/松手：推进目标，松手提交一次。 */
@@ -218,10 +225,11 @@ private:
 	EditorChannel& channel;
 	EditorUiLink& ui;
 	EditorProtocol& protocol;
+	ModeHost& modeHost;          ///< 模式事实（栈顶 + dispatcher 的当前模式）
 	CellMapSession& session;
 	std::shared_ptr<const PlacementAssetCatalog> catalog;  ///< 目录或回落表（首条目 = Place 原型）
 	std::vector<AssetBounds> pickTable;                    ///< 拾取视图（构造期算一次）
-	ControlDispatcher control{ControlMode::Editor};       ///< 面板请求的准入裁决（编辑器模式）
+	ControlDispatcher& control;  ///< = modeHost.dispatcher()（同一枚裁决器，不复制模式状态）
 
 	EditorTool currentTool = EditorTool::Select;  ///< 意图镜像（ui.tool 是给叠加层的同一份）
 	uint32_t placeAsset = 0;                      ///< 放置资产（稳定 id；0 = 未选）
@@ -238,10 +246,11 @@ private:
 /** @return 处置的可读名（状态行用） */
 
 inline CellMapUiDriver::CellMapUiDriver(entt::registry& registry, EditorChannel& channel,
-	EditorUiLink& ui, EditorProtocol& protocol, CellMapSession& session,
+	EditorUiLink& ui, EditorProtocol& protocol, ModeHost& modeHost, CellMapSession& session,
 	std::shared_ptr<const PlacementAssetCatalog> catalog, int64_t initialSelection)
-	: registry(registry), channel(channel), ui(ui), protocol(protocol), session(session),
-	  catalog(std::move(catalog)), pickTable(pickTableOf(this->catalog->entries)),
+	: registry(registry), channel(channel), ui(ui), protocol(protocol), modeHost(modeHost),
+	  session(session), catalog(std::move(catalog)),
+	  pickTable(pickTableOf(this->catalog->entries)), control(modeHost.dispatcher()),
 	  selected(initialSelection) {
 	const EditorIntents intents = protocol.intents();
 	currentTool = intents.tool;
@@ -514,12 +523,21 @@ inline void CellMapUiDriver::handleMouseEdges() {
 inline void CellMapUiDriver::tick(uint64_t frame) {
 	// 帧边界：清上一帧的占用/合并键（同一通道跨帧重新准入；命令 FIFO 仍逐条走 dispatcher）。
 	control.beginFrame();
-	applyIntents();   // 状态意图 → dispatcher 准入 → 本地镜像（同帧切工具再点鼠标，读到的是新工具）
+	const bool editing = modeHost.editorInteractionAllowed();
+	if (editing)
+		applyIntents();  // 状态意图 → dispatcher 准入 → 本地镜像（同帧切工具再点鼠标，读到的是新工具）
+	// 状态意图是 LWW 当前值、不是队列：试玩下不消费（面板控件已禁用），回到编辑器后按最新值生效。
+	// 命令**两种模式都 drain**：试玩下 dispatcher 的模式门逐条拒绝并写观测，
+	// 不能留在 FIFO 里等回到编辑器后偷偷执行。
 	handleCommands(); // 协议命令 FIFO + 动作层快捷键（同一执行路径）
-	handleMouseEdges();
-	updateCellCameraFollow(registry.ctx().get<CameraFollowTarget>(), session, *catalog, selected,
-		followSelected);
-	publishStatus();      // 引擎内部镜像（gizmo 几何等）
+	if (editing) {
+		handleMouseEdges();
+		updateCellCameraFollow(registry.ctx().get<CameraFollowTarget>(), session, *catalog,
+			selected, followSelected);
+		publishStatus();  // 引擎内部镜像（gizmo 几何等）；试玩下不发布 = 箭头层隐藏
+	} else {
+		suspendEditorInteraction();  // 试玩：鼠标/gizmo/跟随整段停用，不留半截拖动状态
+	}
 	publishObservation(); // 协议观测：每帧最多一次完整快照
 	if (auto* logger = RLLogger::getInstance(); logger != nullptr && frame % 600 == 1)
 		logger->debug("cell_map[wx]: 工具={} 选中摆放={} doc gen={} undo={} redo={}",

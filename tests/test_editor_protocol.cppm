@@ -20,11 +20,15 @@ export module test_editor_protocol;
  *  P-M9  main_cell_panel.cppm 重新 import editor_ui_link     → 面板源树判据红
  *  P-M10 shortcutRequest 的来源改成 WxPanel                  → 快捷键形状用例红
  *  P-M11 noteCommandOutcome 无视 applied、恒加 appliedCommands → 命令结果记账用例红
+ *  P-M12 takeShellCommand 取 back() 而不是 front()             → 外壳命令 FIFO 用例红
+ *  P-M13 submitShellCommand 不判容量                           → 外壳命令队列满用例红
+ *  P-M14 publishMode 不写 latest.mode 或 publish 抹掉模式      → 模式观测用例红
  */
 
 import rlstd;
 import control_dispatch;
 import editor_protocol;
+import mode_stack;  // ShellModeCommand（外壳模式命令队列的元素）
 
 namespace RGL {
 namespace {
@@ -159,6 +163,68 @@ TEST_CASE("editor_protocol：观测是整快照，revision 单调，publish 不�
 	CHECK(third.lastRejection.has_value());  // 拒绝账跨 publish 保留
 	CHECK(third.engineState == EditorEngineState::Running);
 	CHECK(third.assets.size() == 2);
+}
+
+TEST_CASE("editor_protocol：外壳模式命令 FIFO、容量满当场拒绝、取空 = nullopt") {
+	EditorProtocol protocol;
+	constexpr std::array<ShellModeCommand, 3> kCycle{{
+		ShellModeCommand::StartPlaytest, ShellModeCommand::StopPlaytest,
+		ShellModeCommand::ReturnToEditor,
+	}};
+	for (size_t i = 0; i < kShellCommandCapacity; ++i) {
+		const SubmitResult result = protocol.submitShellCommand(kCycle[i % kCycle.size()]);
+		CHECK(result.accepted);
+		CHECK_FALSE(result.reason.empty());
+	}
+	CHECK(protocol.pendingShellCommands() == kShellCommandCapacity);
+	const SubmitResult full = protocol.submitShellCommand(ShellModeCommand::ReturnToEditor);
+	CHECK_FALSE(full.accepted);
+	CHECK(full.reason.find(std::to_string(kShellCommandCapacity)) != std::string::npos);
+	CHECK(protocol.pendingShellCommands() == kShellCommandCapacity);  // 拒绝不入队
+	// 取出顺序 = 提交顺序（取 back 或跳条会立刻破坏这条）
+	for (size_t i = 0; i < kShellCommandCapacity; ++i) {
+		const std::optional<ShellModeCommand> command = protocol.takeShellCommand();
+		REQUIRE(command.has_value());
+		CHECK(*command == kCycle[i % kCycle.size()]);
+	}
+	CHECK_FALSE(protocol.takeShellCommand().has_value());
+	CHECK(protocol.pendingShellCommands() == 0);
+}
+
+TEST_CASE("editor_protocol：当前模式是整快照观测字段，publish 不抹掉它") {
+	EditorProtocol protocol;
+	CHECK(protocol.observation().mode == ControlMode::Editor);  // 默认
+	const uint64_t before = protocol.observation().revision;
+	protocol.publishMode(ControlMode::Playtest);
+	const EditorObservation switched = protocol.observation();
+	CHECK(switched.mode == ControlMode::Playtest);
+	CHECK(switched.revision > before);  // 模式发布也推进版本
+
+	protocol.publish(EditorPublish{.docGeneration = 3, .statusLine = "frame"});
+	const EditorObservation afterPublish = protocol.observation();
+	CHECK(afterPublish.mode == ControlMode::Playtest);  // 驱动整份发布不抹模式
+	CHECK(afterPublish.docGeneration == 3);
+
+	protocol.publishMode(ControlMode::Editor);
+	CHECK(protocol.observation().mode == ControlMode::Editor);
+}
+
+TEST_CASE("editor_protocol：外壳命令并发提交与取走不丢") {
+	EditorProtocol protocol;
+	constexpr int kTotal = 200;
+	std::thread producer([&protocol] {
+		for (int i = 0; i < kTotal; ++i)
+			while (!protocol.submitShellCommand(ShellModeCommand::ReturnToEditor).accepted)
+				std::this_thread::yield();  // 队列满就等引擎取走，不丢
+	});
+	size_t taken = 0;
+	while (taken < static_cast<size_t>(kTotal)) {
+		if (protocol.takeShellCommand())
+			++taken;
+	}
+	producer.join();
+	CHECK(taken == static_cast<size_t>(kTotal));
+	CHECK(protocol.pendingShellCommands() == 0);
 }
 
 TEST_CASE("editor_protocol：拒绝原因可读且计数累加") {

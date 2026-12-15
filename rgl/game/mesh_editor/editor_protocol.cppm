@@ -2,6 +2,7 @@ export module editor_protocol;
 
 import rlstd;
 import control_dispatch;  // ControlRequest / ControlMode（面板请求的准入形状）
+import mode_stack;       // ShellModeCommand（外壳模式命令队列的元素类型）
 
 /**
  * editor_protocol —— wx 控件 ↔ 内核的**类型化协议**（rlgame：零 wx / 零 SDL / 零 ECS /
@@ -14,8 +15,12 @@ import control_dispatch;  // ControlRequest / ControlMode（面板请求的准�
  *   id**，不是列表下标）、相机跟随选中。
  * - **命令**（wx → 引擎）：有序 FIFO，每条执行一次、不合并；固定容量，满时提交当场拒绝
  *   并给原因。旋转/缩放/适配/层/删除/撤销/重做。
+ * - **外壳模式命令**（wx → 引擎）：进入试玩 / 停止试玩 / 返回编辑器，复用
+ *   `mode_stack::ShellModeCommand`。同样是小的有序 FIFO（容量 8，满即拒），由
+ *   `main:mode` 的模式宿主在帧边界取走；它不是编辑命令，不受编辑器工具状态影响。
  * - **观测**（引擎 → wx）：一份完整不可变快照（revision 单调），面板一次 copy 拿到同一版
- *   的引擎状态、doc 版本、栈深、选中（id/asset/格/层）、资产表、状态行、最近拒绝原因/计数。
+ *   的引擎状态、**当前模式**、doc 版本、栈深、选中（id/asset/格/层）、资产表、状态行、
+ *   最近拒绝原因/计数。
  * - **票据**：本版**不预埋**（§4.2 末行；满足 ticket 计划 §6.0 才有）。
  *
  * ## 线程模型
@@ -43,6 +48,9 @@ namespace RGL {
 
 /** 命令队列容量（固定；满时 submitCommand 当场拒绝，不阻塞、不扩容）。 */
 export inline constexpr size_t kEditorCommandCapacity = 32;
+
+/** 外壳模式命令队列容量（固定；满时 submitShellCommand 当场拒绝）。 */
+export inline constexpr size_t kShellCommandCapacity = 8;
 
 /** 编辑工具（面板单选 → 引擎左键分支）；旧高度笔刷三值已随 P2b-2c 删除。 */
 export enum class EditorTool : uint8_t {
@@ -131,6 +139,7 @@ export struct EditorPublish {
 export struct EditorObservation {
 	uint64_t revision = 0;            ///< 单调递增的观测版本
 	EditorEngineState engineState = EditorEngineState::Starting;  ///< 外壳生命周期
+	ControlMode mode = ControlMode::Editor;  ///< 当前控制模式（模式宿主在切换时发布）
 	uint64_t docGeneration = 0;      ///< doc 发布序号
 	uint32_t undoDepth = 0;          ///< 撤销栈深
 	uint32_t redoDepth = 0;          ///< 重做栈深
@@ -187,6 +196,13 @@ export class EditorProtocol {
 	 * @return accepted=false 时 reason 点名队列已满；成功时带分配的序号说明
 	 */
 	SubmitResult submitCommand(EditorCommandKind kind);
+	/**
+	 * 提交一条外壳模式命令（进入试玩 / 停止试玩 / 返回编辑器；有序 FIFO，容量 8）。
+	 * wx 线程调用；引擎线程由 `main:mode` 的模式宿主在帧边界取走。
+	 * @param command 外壳命令
+	 * @return accepted=false 时 reason 点名队列已满；成功时给一句确认
+	 */
+	SubmitResult submitShellCommand(ShellModeCommand command);
 	/** 设置外壳生命周期（wx 线程；引擎发布观测不覆盖它）。 */
 	void setEngineState(EditorEngineState state);
 	/** 写状态行展示文本（引擎/外壳都可写；不参与裁决）。 */
@@ -208,7 +224,13 @@ export class EditorProtocol {
 	[[nodiscard]] std::optional<EditorCommand> takeCommand();
 	/** @return 待处理命令数 */
 	[[nodiscard]] size_t pendingCommands() const;
-	/** 发布驱动拥有的观测字段（revision 自增；engineState/拒绝账/资产表保留）。 */
+	/** @return 队首外壳模式命令（取走）；空 = nullopt */
+	[[nodiscard]] std::optional<ShellModeCommand> takeShellCommand();
+	/** @return 待处理的外壳模式命令数 */
+	[[nodiscard]] size_t pendingShellCommands() const;
+	/** 发布当前控制模式（模式宿主在切换时调用；revision 自增，其余字段保留）。 */
+	void publishMode(ControlMode mode);
+	/** 发布驱动拥有的观测字段（revision 自增；engineState/模式/拒绝账/资产表保留）。 */
 	void publish(EditorPublish update);
 	/** 发布资产表（装配/池建好后一次；revision 自增）。 */
 	void publishAssets(std::vector<EditorAssetEntry> assets);
@@ -224,6 +246,7 @@ export class EditorProtocol {
 	mutable std::mutex mutex;          ///< 保护下面全部字段
 	EditorIntents currentIntents;     ///< 状态意图（LWW）
 	std::deque<EditorCommand> commands;///< 有界命令 FIFO
+	std::deque<ShellModeCommand> shellCommands;  ///< 有界外壳模式命令 FIFO
 	EditorObservation latest;         ///< 最新完整观测
 	uint64_t nextRevision = 0;         ///< 观测版本发号器
 	uint64_t nextCommandSequence = 0;  ///< 命令序号发号器

@@ -43,6 +43,7 @@ export module main:play;
 
 import main;                 // configDir()
 import rlstd;
+import :mode;                // ModeHost（有外壳时：play 控制器只在 Playtest 跑）
 import scene_context;        // Transform / MeshRef / AnimationState
 import mesh_cell_map;        // CellMap / kNoPlacement
 import mesh_cell_apply;      // CellMapRuntime / PlacementAssetCatalog / PlacementAssetInfo
@@ -81,12 +82,17 @@ const PlacementAssetInfo* infoForAsset(const PlacementAssetCatalog& catalog, uin
 /**
  * 每帧驱动一次控制器（postCamera 钩子体）。
  * 没接线 = ctx 里没有 PlayScript，早退零副作用。
+ * 有模式宿主（wx 编辑器）时只在 Playtest 跑：编辑器模式下 play 控制器不激活
+ *（设计稿 §1.1 的模式门）。没有 ModeHost（普通非 wx 运行）保持原行为。
  * 脚本运行期错误 = `logger->error`（与 `physics_script` 同一条口径：响，但不因脚本报错
  * 打断帧循环；`just shot` 的 `[error]` 判据会把它接住，不会静默画成"试玩照常跑"）。
  */
 void runPlayFrame(entt::registry& rg, const RGL::FrameTime& ft) {
 	auto* script = rg.ctx().find<PlayScript>();
 	if (script == nullptr)
+		return;
+	if (const auto* host = rg.ctx().find<std::shared_ptr<ModeHost>>();
+		host != nullptr && *host != nullptr && !(*host)->playControllerAllowed())
 		return;
 	std::string error;
 	if (!script->frame(rg, ft, error)) {

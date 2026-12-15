@@ -3,6 +3,7 @@ module editor_protocol:impl;
 import editor_protocol;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import rlstd;
 import control_dispatch;
+import mode_stack;  // shellModeCommandName（拒绝原因里点名命令）
 
 namespace RGL {
 
@@ -38,6 +39,23 @@ SubmitResult EditorProtocol::submitCommand(EditorCommandKind kind) {
 	note += editorCommandName(kind);
 	note += "' sequence ";
 	note += std::to_string(sequence);
+	return SubmitResult{true, std::move(note)};
+}
+
+SubmitResult EditorProtocol::submitShellCommand(ShellModeCommand command) {
+	std::lock_guard<std::mutex> lock(mutex);
+	if (shellCommands.size() >= kShellCommandCapacity) {
+		std::string reason = "shell command queue full (";
+		reason += std::to_string(kShellCommandCapacity);
+		reason += "): '";
+		reason += shellModeCommandName(command);
+		reason += "' not queued";
+		return SubmitResult{false, std::move(reason)};
+	}
+	shellCommands.push_back(command);
+	std::string note = "queued shell command '";
+	note += shellModeCommandName(command);
+	note += "'";
 	return SubmitResult{true, std::move(note)};
 }
 
@@ -91,9 +109,29 @@ size_t EditorProtocol::pendingCommands() const {
 	return commands.size();
 }
 
+std::optional<ShellModeCommand> EditorProtocol::takeShellCommand() {
+	std::lock_guard<std::mutex> lock(mutex);
+	if (shellCommands.empty())
+		return std::nullopt;
+	const ShellModeCommand command = shellCommands.front();
+	shellCommands.pop_front();
+	return command;
+}
+
+size_t EditorProtocol::pendingShellCommands() const {
+	std::lock_guard<std::mutex> lock(mutex);
+	return shellCommands.size();
+}
+
+void EditorProtocol::publishMode(ControlMode mode) {
+	std::lock_guard<std::mutex> lock(mutex);
+	latest.mode = mode;
+	bumpRevision();
+}
+
 void EditorProtocol::publish(EditorPublish update) {
 	std::lock_guard<std::mutex> lock(mutex);
-	// 只覆盖驱动拥有的字段：engineState / 拒绝账 / 资产表由各自写入口维护，
+	// 只覆盖驱动拥有的字段：engineState / 模式 / 拒绝账 / 资产表由各自写入口维护，
 	// 一次 publish 不把它们抹回默认值（否则 wx 线程刚写的生命周期会被下一帧吃掉）。
 	latest.docGeneration = update.docGeneration;
 	latest.undoDepth = update.undoDepth;

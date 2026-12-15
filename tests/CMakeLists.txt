@@ -114,7 +114,7 @@ set(RGL_TEST_SOURCES
     test_gpu_poison.cppm        # 债-140 H3 毒化实验的纯函数面：毒值恒非零 + 逐字节小端 + 尾部不留洞不越界 + scope fail-fast + 🔴 门关三目标全 false（"门关=逐位不变"的唯一机器判据）
     test_blackbox.cppm          # 债-140 A1/A2：FNV 摘要公开向量 + 首末行摘取 hasRows 反向 + ndjson 里 COUNT 与 rows 各自在场 + 自证 push 超限不截断 + 🔴 五条自证谓词的 CPU 镜像（每条含相邻合法界；shader 侧判据唯一可单测的那一份）
     test_editor_channel.cppm    # 编辑器→引擎通道的所有权与合并语义（rlgame）：1000 版覆盖写只留最新 + take 不重复给 + 后发布覆盖先发布（不比较 generation、不加守卫）+ view/doc 独立 + 编辑器侧撤销重放旧内容领新序号 101..180 且哈希 = 第 80 版 + view 适用性正反两半 + 本地拾取纯函数（签名不许带通道）+ 试玩生命周期 + 队满返回 false + 双线程 10000 版单调/无撕裂。契约九例原样保留，只改 CMake 归属
-    test_editor_protocol.cppm   # wx ↔ 内核协议（rlgame，纯 CPU）：意图 LWW 不累积 / 命令 FIFO 且序号单调、满 32 当场拒绝、取空 nullopt / 观测整快照与 revision 单调（publish 不抹 engineState、拒绝账、资产表）/ 拒绝原因与累计计数 / 资产表按稳定 asset id 而非下标 / 面板请求形状契约（wx 来源、Editor owner、命令不可丢弃）且真 dispatcher 全准入 / 并发提交与取走不丢命令；P-M1–P-M8 变异红线
+    test_editor_protocol.cppm   # wx ↔ 内核协议（rlgame，纯 CPU）：意图 LWW 不累积 / 命令 FIFO 且序号单调、满 32 当场拒绝、取空 nullopt / 观测整快照与 revision 单调（publish 不抹 engineState、拒绝账、资产表）/ 拒绝原因与累计计数 / 资产表按稳定 asset id 而非下标 / 面板请求形状契约（wx 来源、Editor owner、命令不可丢弃）且真 dispatcher 全准入 / 并发提交与取走不丢命令；外壳模式命令 FIFO/容量满拒绝/取空、模式观测字段（publish 不抹）、并发不丢；P-M1–P-M14 变异红线
     test_editor_ui_link.cppm    # wx 外壳 ↔ 引擎线程命令面（rlgame）：计数信号并发自增不丢步（4 线程 × 2000）+ 水平量 last-write-wins + 状态行覆盖/清空 + 双线程写读不撕裂
     test_mesh_cell_edit.cppm    # P1 撤销命令格式 apply/revert（rlgame，纯 CPU）：单/三通道 cell 改值整体比回原件 + Add/Remove/Modify 三种摆放编辑 + 过期/重叠/越界/重复 cell/改 id/二次 apply 失败且 map 逐字段不变 + 空命令 + 1500² 边界格与跨块足迹脏集合正反同集；M1–M9 变异红线
     test_mesh_cell_map_io.cppm  # P1 CellMap Lua wire format（rlgame，纯 CPU）：小地图/1500² 九带往返逐字段恒等 + 两次序列化字节相同 + payload < 32KiB + 相邻同值 run 归一化 + level_height 缺省；反向覆盖未知键（含派生列 placement）/版本/run 形态/placement 与 link 坏值；M1–M9 变异红线
@@ -151,7 +151,7 @@ set(RGL_TEST_SOURCES
     test_input_sdl.cppm         # SDL 设备层（不依赖窗口）：P0 跨帧 KeyDown 持有 / KeyUp 清除 / 失焦清键鼠保手柄；P1 摇杆成对径向死区闭式 + 扳机不套死区
     test_control_dispatch.cppm  # 控制裁决内核（rlbase，纯 CPU 零设备）：模式门（试玩 Refuse 编辑器写控制且非 Drop / 生命周期命令放行 / 编辑器不激活试玩控制器）+ 来源权威（编辑器控制压 SDL3 相机连续量 Drop、无占用反向 Accept、ImGui > wx、试玩游戏设计 > ImGui）+ 域内重要度与跨域不比较 + coalesceKey 同帧最新 revision 与跨帧重置 + 命令/边沿只 Refuse 绝不 Drop + owner 冲突点名双方/不同模式不误报 + owner.mode 必须等于当前模式（modeLifecycle 也不绕过）+ Routed<T> 不可伪造且 payload 零拷贝 + 四态统计正反读数；M1–M14 变异红线
     test_control_registry.cppm  # 控制器清单与元数据（rlbase，纯 CPU 零设备）：五条当前控制器全部在册且 order 严格升序 / 域分类（physics 演示与遗留 F-G-R 在 Legacy、play_demo 在 Field、相机与编辑器工具在 Native）/ Legacy 不进正式模式查询 / 默认表校验零问题（同一校验器对坏表必须出声）/ 合成坏表九种形态逐项点名（空 id、重复 id、Legacy 带模式、Legacy 缺 reason、非 Legacy 缺模式、非 Legacy 缺 consumer、Lua 缺 script、Native 带 script、modes 重复）；V1–V13 变异红线
-    test_mode_stack.cppm        # 模式栈骨架（rlbase，纯 CPU 零设备）：Editor 唯一底层且不能弹、回编辑器幂等 / Start-Stop-Return 与重复压栈、非法命令 / Continue 只是数据、激活被拒且不静默当 Paused / 外壳生命周期请求形状（Shell 来源、ModeLifecycle 目标、editor.shell owner、Single 不可丢弃、通道互异）/ 试玩下 Shell 生命周期 Accept 而普通来源（owner 不匹配或同模式）仍被拒、Shell 非生命周期被拒、未标 modeLifecycle 被拒；S-M1–S-M9 变异红线
+    test_mode_stack.cppm        # 模式栈骨架（rlbase，纯 CPU 零设备）：Editor 唯一底层且不能弹、回编辑器幂等 / Start-Stop-Return 与重复压栈、非法命令 / Continue 只是数据、激活被拒且不静默当 Paused / 外壳生命周期请求形状（Shell 来源、ModeLifecycle 目标、editor.shell owner、Single 不可丢弃、通道互异）/ 试玩下 Shell 生命周期 Accept 而普通来源（owner 不匹配或同模式）仍被拒、Shell 非生命周期被拒、未标 modeLifecycle 被拒 / 外壳命令可用性（Start 需要已装载 play 控制器、拒绝码、退出试玩标记）与模式谓词；S-M1–S-M14 变异红线
     test_camera_follow.cppm     # 相机动作消费纯函数 + 跟随姿态：目标 A→B 收敛 / 无输入与 invalid 逐位不动 / 60Hz vs 120Hz <1mm / 硬跟随与退化点不出 NaN / fps 平移与 zoom 半径闭式 / registry 夹具只装 Camera+Actions+Follow；M1–M8 变异红线
     test_camera.cppm            # 相机数学
     test_camera_absolute_domain.cppm  # 债-151 的守卫：绝对层量不许先收窄成 float32 再相减（一族四处）
@@ -255,7 +255,7 @@ set(RGL_TEST_SOURCES
     test_animation_asset.cppm    # 骨骼动画 A 批：补法线面积加权阳性锚 + 反向（展开后累加必红）/ Fox 真实资产 24 joints·3 clips·1728 顶点权重和 65535 / LFS 指针检测 / 纯函数与 GLB 结构畸形反向用例
     test_animation_state.cppm   # P3-play 逐实例动画状态的**时间数学**（rlbase，零设备）：sampleTime 两条臂（loop=false 夹到末帧 / loop=true 与 wrapTime 逐位同）+ duration<=0 兜底 + instanceFrameTime 步号差在整数域算（1e7 量级步号）+ 回退按 0 + animationFinished 只在一次性片段为真；M1–M6 变异红线（回卷/夹取互换、删零时长兜底、先转 float 再相减、去 !loop 守卫）
     test_mesh_play_rules.cppm  # P3-play 试玩**格子规则查询层**（rlgame，零设备）：越界/层号/标志/派生列的安全默认值 + 通行三判据（Walkable 必要位 / Blocked 一票否决 / placement==kNoPlacement 挡 footprint）+ canStep 同层正交与跨层 link 正反 + 斜走/跳格/原地一律拒 + 格心与摆放中心闭式坐标 + yaw 90 足迹交换；M1–M6 变异红线。🔴 不测玩法状态机（那住 rgl/data/play_demo.lua，判据 = test_play_script.cppm）
-    test_play_script.cppm  # P3-play 试玩控制器**宿主**（rlgame，零设备）：真宿主跑真 play_demo.lua —— 装载/入口表/严格全局（缺 on_frame、未声明全局各点名）、on_start 把主角放到出生格并定 idle/base、按住前进 2 格后停在宝箱 footprint 前（脚本删 can_step 即红）、E 在射程内 toggle 与射程外不触发（脚本删射程判定即红）、缺组件/缺 SceneAnimation 的失败半边、FFI 契约清单 17 条名字+arity+has_context 与脚本调用点对账；M1–M3 变异红线
+    test_play_script.cppm  # P3-play 试玩控制器**宿主**（rlgame，零设备）：真宿主跑真 play_demo.lua —— 装载/入口表/严格全局（缺 on_frame、未声明全局各点名）、on_start 把主角放到出生格并定 idle/base、按住前进 2 格后停在宝箱 footprint 前（脚本删 can_step 即红）、E 在射程内 toggle 与射程外不触发（脚本删射程判定即红）、缺组件/缺 SceneAnimation 的失败半边、FFI 契约清单 17 条名字+arity+has_context 与脚本调用点对账、reset 三例（真脚本回到 on_start 起点、换新 State 且帧号归零、on_start 失败保留旧 State）；M1–M8 变异红线
     test_animation_eval.cppm     # 骨骼动画 B 批前置：clip 采样 → 调色板纯函数闭式判据（绑定姿态严格单位/单关节 90°/父链/关键帧/slerp 短弧/循环/CUBICSPLINE/确定性/畸形点名）
     test_meshlet_asset.cppm      # ★0-b1 meshlet 产物读取侧：合成缓冲正向 + 21 条反向（错误串两两不同 = 可归因）
     test_meshlet_cull.cppm       # ★0.5-a CPU 参考簇剔除器：六面逐条归因 + 保守判据 + 半径缩放上界 + 三角合计

@@ -208,7 +208,9 @@ ControllerDesc {
 - **写归属**：每个域的运行态只有一份写入口；Lua 控制器只调本域宿主给的写原语。**doc 仍然只由编辑器会话写**：编辑器的试玩控制器只能写运行期快照/临时世界，停止时丢运行期，doc 不变。
 - **相位不拍平**：`physics_demo` 的 `on_frame` 必须在物理固定步之前，`play_demo` 必须在 `cameraSystem` 之后、`animationSystem` 之前（沿用现有 `frame_hooks` 相位）；调度器按 `phase + order` 执行，不能为了统一全搬到帧首。输入帧仍在帧首冻结，所有相位读同一份。
 
-**模式栈骨架已落（2026-12-15，本批只到骨架）**：纯值模型住 `rgl/base/mode_stack.cppm`（Editor 唯一底层、同模式最多一层、底层不可 pop）。外壳逃生命令只有三条：StartPlaytest / StopPlaytest / ReturnToEditor，构造入口是 `shellLifecycleRequest`（Shell 来源 + ModeLifecycle 目标 + `modeLifecycle`），在 dispatcher 里不受模式门屏蔽（试玩模式也必须能回编辑器）；`ReturnToEditor` 是幂等的“清回底层”，未来覆盖层一并清掉。**背景策略** `BackgroundPolicy{Paused, Continue}` 先作为接口/数据保留：当前调度器没有实现 Continue，模式宿主必须拒绝声明它的激活（不静默当 Paused）。**未做**：实际 play 控制器接线、wx 按钮/模式切换 UI、mode host 接进 app、模式栈序列化（等 doc 定稿）。
+**模式栈骨架与 app 模式宿主已落（2026-12-15）**：纯值模型住 `rgl/base/mode_stack.cppm`（Editor 唯一底层、同模式最多一层、底层不可 pop）。外壳逃生命令只有三条：StartPlaytest / StopPlaytest / ReturnToEditor，构造入口是 `shellLifecycleRequest`（Shell 来源 + ModeLifecycle 目标 + `modeLifecycle`），在 dispatcher 里不受模式门屏蔽（试玩模式也必须能回编辑器）；`ReturnToEditor` 是幂等的“清回底层”，未来覆盖层一并清掉。**背景策略** `BackgroundPolicy{Paused, Continue}` 先作为接口/数据保留：当前调度器没有实现 Continue，模式宿主必须拒绝声明它的激活（不静默当 Paused）。
+
+**已接进 app（2026-12-15）**：`main:mode` 的 `ModeHost`（持模式栈 + 同一枚 `ControlDispatcher`）在帧边界 drain 协议的外壳命令队列（面板按钮提交，容量 8）。Start 先查 registry ctx 有**已装载**的 `PlayScript`，没有就 `mode.play_not_loaded` 拒绝且不切模式；接受后 dispatcher 与整快照观测都跟随栈顶，并清掉本帧 `InputActions` 的电平/边沿。退出试玩（Stop/Return）时 `PlayScript::reset` 用同一份源码新建 State 重跑 `on_start` 丢弃运行态（不写快照、不假装持久化；失败保留旧 State 并进观测）。play 控制器只在 Playtest 跑；编辑器的鼠标/gizmo/意图/跟随在 Playtest 停用，但**协议里的编辑命令仍每帧 drain**，由 dispatcher 的模式门逐条拒绝并写观测（不留给回到 Editor 后偷偷执行）。**仍未做**：`BackgroundPolicy::Continue` 的后台更新执行、按模式切换动作绑定档、真实多控制器调度、模式栈序列化（等 doc 定稿）。
 
 示例：
 
@@ -306,12 +308,12 @@ ControllerDesc {
 2. **编辑器协议替换 `EditorUiLink` 的 wx 面**
    - 定义协议值类型与帧边界执行器；wx 面板/CellMap 驱动经 dispatcher 迁移；引擎内部叠加层数据搬出协议；观测改整份快照；旧 `lastX` 计数和混合字段删除。
    - 验收：并发提交命令/读快照无撕裂且每版完整；命令按提交序执行；拒绝有码和原因；队列满当场拒绝；无头命令注入可驱动同一执行器（不只点按钮）。
-   - **第一批已落地（2026-12-15）**：`rgl/game/mesh_editor/editor_protocol.cppm`（+ `_impl`，意图 LWW / 有界命令 FIFO / 整快照观测）+ 驱动的控制车道分区 `main:cell_map_control`（dispatcher 准入、动作层快捷键与面板命令同一执行路径）。面板只 import 协议，不再 import/使用 `EditorUiLink`；`EditorUiLink` 只剩 gizmo/叠加层/停止旗标/内部状态行。判据 = `tests/test_editor_protocol.cppm`（8 例 / 802 断言）。**未做**：wx 协议替换其余内部字段、ticket 通道、鼠标/gizmo 全部走协议。
+   - **第一批已落地（2026-12-15）**：`rgl/game/mesh_editor/editor_protocol.cppm`（+ `_impl`，意图 LWW / 有界命令 FIFO / 整快照观测）+ 驱动的控制车道分区 `main:cell_map_control`（dispatcher 准入、动作层快捷键与面板命令同一执行路径）。面板只 import 协议，不再 import/使用 `EditorUiLink`；`EditorUiLink` 只剩 gizmo/叠加层/停止旗标/内部状态行。判据 = `tests/test_editor_protocol.cppm`（12 例 / 885 断言；含模式命令队列与模式观测）。**未做**：wx 协议替换其余内部字段、ticket 通道、鼠标/gizmo 全部走协议。
 3. **控制器注册表 + 域宿主**
    - 先物理（已是独立脚本宿主、最简单）再试玩（状态归属/热重载要先定）；`play_demo` 动作名改为自己的域；模式栈、动作归属冲突拒绝、每实例隔离与错误归因；探针注入改为统一输入帧；控制器向渲染视图/参数的请求按目标域优先级进裁决。
    - 验收：同一时刻两个 Lua 控制器按声明顺序运行、动作互不串；同一动作被两个激活控制器声明时激活拒绝；一个控制器运行期出错不影响另一个；用假 `InputFrame` 就能无 SDL 无 GPU 测试；`play_demo` 在编辑器试玩与游戏模式跑同一份脚本。
    - **本次只落地清单 + 校验（2026-12-15）**：`rgl/base/controller_registry.cppm`（+ `_impl`），判据 = `tests/test_control_registry.cppm`（5 例 / 101 断言，全绿）；执行调度、域宿主迁移、Lua 宿主搬迁、physics/play 接线**未做**。
-   - **模式骨架（2026-12-15）**：`rgl/base/mode_stack.cppm`（纯模式栈 + 外壳逃生命令请求 + 背景策略接口），判据 = `tests/test_mode_stack.cppm`（5 例 / 87 断言）；mode host 接 app / play_script、后台更新执行仍未做。
+   - **模式骨架（2026-12-15）**：`rgl/base/mode_stack.cppm`（纯模式栈 + 外壳逃生命令请求 + 背景策略接口 + 外壳命令可用性/拒绝码/退出试玩标记的纯逻辑），判据 = `tests/test_mode_stack.cppm`（7 例 / 127 断言）；`main:mode` 的 `ModeHost` 已接 app（试玩起停/回编辑器、模式观测、清输入、退出试玩丢弃运行态），`PlayScript::reset` 判据 = `tests/test_play_script.cppm`。后台更新执行、按模式切绑定档、模式栈序列化仍未做。
 4. **预算与外部脚本**
    - lua_cpp 每帧指令预算策略落地后，才允许从配置/编辑器插拔任意 Lua 控制器；超限停该控制器并报告，帧循环继续。
 
