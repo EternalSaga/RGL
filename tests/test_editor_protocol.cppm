@@ -3,7 +3,7 @@ module;
 export module test_editor_protocol;
 
 /**
- * wx ↔ 内核协议契约（被测 = rgl/game/mesh_editor/editor_protocol.cppm + _impl.cppm，纯 CPU）。
+ * wx ↔ 内核协议契约（被测 = rgl/game/editor/editor_protocol.cppm + _impl.cppm，纯 CPU）。
  *
  * 设计稿 = docs/控制入口与wx协议_设计.md §4.2（四条车道）/ §4.4（帧边界）/ §4.5（失败与校验）：
  * 意图 LWW、命令有序 FIFO 且满即拒、观测整快照且 revision 单调、稳定 asset id、拒绝可归因。
@@ -17,7 +17,7 @@ export module test_editor_protocol;
  *  P-M6  commandRequest 的 droppable 改 true                 → 请求形状用例红
  *  P-M7  noteRejection 不累加 rejectedCommands               → 拒绝计数用例红
  *  P-M8  assets() 返空表（或把意图改成下标语义）            → 稳定 asset id 用例红
- *  P-M9  main_cell_panel.cppm 重新 import editor_ui_link     → 面板源树判据红
+ *  P-M9  editor_cell_panel.cppm 重新 import editor_ui_link     → 面板源树判据红
  *  P-M10 shortcutRequest 的来源改成 WxPanel                  → 快捷键形状用例红
  *  P-M11 noteCommandOutcome 无视 applied、恒加 appliedCommands → 命令结果记账用例红
  *  P-M12 takeShellCommand 取 back() 而不是 front()             → 外壳命令 FIFO 用例红
@@ -327,7 +327,7 @@ TEST_CASE("editor_protocol：面板请求形状是契约（wx 来源 / Editor ow
 }
 
 TEST_CASE("editor_protocol：wx 面板只 import 协议，不碰 EditorUiLink（源树判据）") {
-	const std::string source = readSource(std::string(RGL_MODULE_SRC_DIR) + "/app/main_cell_panel.cppm");
+	const std::string source = readSource(std::string(RGL_MODULE_SRC_DIR) + "/game/editor/editor_cell_panel.cppm");
 	REQUIRE_FALSE(source.empty());  // 阳性锚点：真的读到了那份文件
 	const std::string code = stripComments(source);
 	CHECK(code.find("import editor_protocol;") != std::string::npos);

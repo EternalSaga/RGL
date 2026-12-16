@@ -9,7 +9,7 @@ module;
  * 本分区消费 `CellMap` 的 RLE 四列 + 摆放（足迹/朝向/缩放）+ 链接：池子按 `MeshRef.asset`
  * 分组、同组内按 objectSlot 升序取槽，地形只决定 y。失效形态是"asset 池认不出 /
  * 摆放写不进 primitive / view 选中映射不到 objectSlot"，与窗口外壳（main:wx）、
- * 面板控件（main:cell_panel）、交互驱动（main:cell_map_ui）、无头脚本（main:cell_map_probe）
+ * 面板控件（editor_cell_panel，game/editor）、交互驱动（main:cell_map_ui）、无头脚本（main:cell_map_probe）
  * 各自独立。接线独占本分区：建通道 → 装载首版 doc → 建池 → 建会话 → 追加帧首 drain。
  *
  * ## 模式边界

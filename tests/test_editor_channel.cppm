@@ -1,7 +1,7 @@
 /**
  * test_editor_channel —— 编辑器 → 引擎通道的**所有权与合并语义**判据（纯 CPU，零设备）。
  *
- * 被测 = rgl/base/editor_channel.cppm。这里不接 Vulkan / registry / UI，也不实现真 doc；
+ * 被测 = rgl/game/editor/editor_channel.cppm。这里不接 Vulkan / registry / UI，也不实现真 doc；
  * 撤销、拾取都在编辑器侧本地完成，通道只负责把「最新」快照交给引擎帧首取走。
  *
  * 契约：generation 是编辑器分配的**单调递增发布序号（消息 id）**，不是 doc 内容版本。

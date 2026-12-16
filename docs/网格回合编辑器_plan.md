@@ -425,7 +425,7 @@ UI 外壳 → 编辑内核；不 import 游戏运行时内部。
 - **资产元数据**：可摆放资产的网格元数据优先扩现有 per-model sidecar，
   不另造第二份资产事实源；机制见 `docs/资产元数据_plan.md`。
 - **拾取**：编辑器拾取 = 本地对 doc 求交（OBB 最近命中）；QA/普通场景仍用 GPU object-id 拾取。**没有** `AuthoringId` 这类运行时字段。
-- **ImGui 层**：不再是大候选外壳。面板归 wx；ImGui 只留视口叠加层与调试参数页（`imgui_layer` / `param_pages`）。
+- **ImGui 层**：不再是大候选外壳。面板归 wx；ImGui 只留视口叠加层，宿主与绘制收在 `game/editor` 的 `editor::imgui` 包装（未来 HUD 另立 `hud::imgui`）；调试参数页改走 wx 参数弹窗（`param_bridge` / `param_panel_engine` / `editor_param_panel`）。
 - **调试 RPC**：只做 QA/自动化；若选外部进程编辑器，另建双向命令/事件通道，不复用调试 RPC 生命周期。
 - **分层检查**：新库登记进 `rgl/CMakeLists.txt` 与 `tools/checks/rules_layers.py`，否则等于没护栏。
 - **验证入口**：`just test`（纯规则）、`just regress` / `just shot`（镜头/集成）；
@@ -500,8 +500,13 @@ UI 外壳 → 编辑内核；不 import 游戏运行时内部。
 
 #### B. 参数面板 → wx（同一段做，因为它是 shader 调节器的前置）
 
+> **状态（2026-12-16）**：已完成并收口。ImGui 的多页参数 Tab 与“RGL Debug”性能读数已移除，
+> 改为 `param_bridge`（rlbase 纯值快照/写请求）+ `param_panel_engine`（rlframe 帧边界建页/应用/发布）
+> + `game/editor` 的 `editor_param_panel` / `editor_param_page` / `editor_param_row`（wx 弹窗组）。
+> 页面按快照存在性出现（水面仅 `water.enabled`；“选中”仅选中实体并自动弹出），`main_wx` 只接线。
+
 - 现状已经把**模型**和**视图**分开了：`ParamRegistry`（rlbase）是纯数据 + get/set 回调，
-  `param_pages`（rlframe）只把 registry 拼成 `ParamPage`，ImGui 只在视图里。
+  `param_pages`（rlframe）只把 registry 拼成 `ParamPage`，wx 视图只消费纯值快照。
   所以这不是重写，是给 `ParamPage` 写一个 wx 视图。
 - 控件映射：`SliderEntry` → `wxSlider` + 数值框；`Color3Entry` → `wxColourPickerCtrl` +
   数值输入（颜色是 HDR 线性域，取色器只有 8 位 sRGB，**不能只靠取色器**）；

@@ -117,7 +117,7 @@ FORBIDDEN_EDGES = {
 
 # 债-226：编辑器 ImGui 语义只许住 rlframe/rlgame，rgl/app 零 ImGui 依赖（include/类型/宏）。
 APP_IMGUI_SCAN_DIR = "rgl/app"
-APP_IMGUI_MSG = "rgl/app 不许 include/使用 ImGui——编辑器语义住 rlgame，ImGui 适配住 rlframe（债-226）"
+APP_IMGUI_MSG = "rgl/app 不许 include/使用 ImGui——编辑器 UI 住 game/editor 的 editor::imgui 包装（rlgame），app 只接线"
 
 # ─── 库分层闭合（批 12.2d；规则 = rules_layers.lib_layering_checks）──────────────
 # 与 rgl/CMakeLists.txt 的六份清单**同源**：清单顺序即层级序（0 = 最底层）。
@@ -783,7 +783,7 @@ WALLCLOCK_MSG = (
 WALLCLOCK_ALLOWED_FILES = {
     "rgl/frame/ecs_impl.cppm": "帧循环唯一采样点（循环前基准 + 每帧 advanceFrame 入参）；T0 单一时间入口",
     "rgl/frame/ecs_frame_diag.cppm": "FrameStatsTracker 帧尾时刻（SDL_GetTicksNS），只进帧时长统计",
-    "rgl/frame/imgui_layer_impl.cppm": "ImGui UI 刷新节流，不进画面/模拟决策",
+    "rgl/game/editor/editor_imgui_impl.cppm": "ImGui 宿主帧间隔维护（外部 surface 路径），只服务 UI，不进画面/模拟决策",
     "rgl/frame/capture_sink_impl.cppm": "system_clock 只用于截图落盘文件名去重（IO 命名）",
     "rgl/frame/shader_hot_reload_impl.cppm": "steady_clock 只做临时目录唯一后缀（文件名防碰撞）",
     "rgl/base/profiler.cppm": "profile zone 的时间单位是 steady_clock ns（观测通道的类型注释）",

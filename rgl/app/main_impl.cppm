@@ -65,12 +65,13 @@ import camera;
 import camera_config;
 import editor_ui_link;  // EditorUiLink（引擎内部状态面；普通路径为空、零行为变化）
 import editor_protocol; // EditorProtocol（wx 协议；普通路径为空、零行为变化）
+import param_bridge;    // ParamBridge（wx 参数弹窗值通道；普通路径为空、零行为变化）
 import runtime_config;  // 2026-09-08 env→配置：runtime.lua（headless/窗口模式）
 import diagnostics;      // diagnostics.lua 诊断单例（须先于一切 GPU 对象构造 setDiagnostics）
 import shadow_config;    // 批 N6a：configs/shadow.lua（阴影路线枚举）——本批**只回显不回灌**
 import profiler;         // Phase 9：帧循环 zone 收口 dump（git:docs/archive/phase9_plan.md 批 9.1）
 import gpu_profiler;     // Phase 9.2：GPU 时间戳会话（main 栈持有 = device 生命周期内）
-import imgui_layer;  // Phase 10 批 10.1：IMGUI 调试面板层（main 装配 = 唯一认识 imgui 的地方之一）
+import editor_imgui;  // 编辑器 ImGui 宿主（game/editor 包装：editor::imgui::Layer）
 import picking;  // PickingService（Phase 10 批 10.5 装配）
 import debug_rpc;       // DebugRpcServer（Phase 10b 批 11b.2 传输层：帧循环后显式 stop）
 import debug_rpc_exec;  // wireDebugRpc（11b.2 执行层 + 装配，门 = diagnostics.rpc 默认关）
@@ -530,7 +531,8 @@ void logStartupBaseline(const Resources& res, const ShaderRegistry& registry,
  */
 void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	const PreWindow& pre, const std::shared_ptr<EditorUiLink>& editorUi,
-	const std::shared_ptr<EditorProtocol>& editorProtocol) {
+	const std::shared_ptr<EditorProtocol>& editorProtocol,
+	const std::shared_ptr<ParamBridge>& paramBridge) {
 	// 窗口/应用状态（eventSystem 写）+ 每帧 system 的单例数据（context）：
 	// WindowExtent/AppExit（ecs.cppm）、SceneSpin/SceneBounds/ViewProjection（scene.cppm）、
 	// FrameDrawList（vkrenderer.cppm，渲染 system 产出、drawFrame 消费）
@@ -542,6 +544,8 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 		registry.ctx().emplace<std::shared_ptr<EditorUiLink>>(editorUi);
 	if (editorProtocol)
 		registry.ctx().emplace<std::shared_ptr<EditorProtocol>>(editorProtocol);
+	if (paramBridge)
+		registry.ctx().emplace<std::shared_ptr<ParamBridge>>(paramBridge);
 	registry.ctx().emplace<AppExit>();
 	registry.ctx().emplace<Camera>(std::move(configs.camera.camera));
 	registry.ctx().emplace<InputFilter>();  // Phase 10 调试层输入先手过滤器（imgui 装配；缺省空 = 不过滤）
@@ -670,6 +674,7 @@ FrameBoundaryServices wireFrameBoundaryServices(entt::registry& registry,
 	RgGraphServiceSeed seed) {
 	FrameBoundaryServices out;
 	wireHotReload(registry);
+	wireParamPanel(registry, assetTable);
 	wireShaderHotReload(registry, shaderRegistry, backEnd);
 	// commit 的唯一写出点：借 Renderer（不持有、不延长其寿命）。服务只在帧边界 drain 里调
 	// sink；停机走 cancelPending，不调 sink，因此没有生命周期窗口。
@@ -781,7 +786,8 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		// 阶段：registry 每帧 context 装配（WindowExtent/AppExit/SceneSpin/SceneEnv/TaaState/
 		// SsrTuning/WetTuning/RenderOrigin + 一批空 ctx）。为什么这段能搬、RAII 声明段不能搬
 		// → wireStartupContexts 注释。
-		wireStartupContexts(registry, configs, pre, options.editorUi, options.editorProtocol);
+		wireStartupContexts(registry, configs, pre, options.editorUi, options.editorProtocol,
+			options.paramBridge);
 
 		AppContext vkInstance(pre.window.get(), pre.headless, configs.runtime.headlessBackend);
 		// 第二参 = diagnostics.fault_poll（masked fault 轮询门）。🔴 传的是**门**不是"驱动支持"：
@@ -1087,15 +1093,12 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		GpuProfiler gpuProfiler(vkDevice);
 		bindGpuProfiler(&gpuProfiler);
 
-		// Phase 10 批 10.1：IMGUI 调试面板（git:docs/archive/phase10_plan.md §4）。装配门 = 有窗 &&
-		// diagnostics.imgui（headless 天然关）；声明序在 backEnd 之后 = 析构序其先
-		//（后端 shutdown 需 device/swapchain 存活）。init 失败 = 日志 + 无 UI 继续（降级不崩）。
-		// 挂载点两处：InputFilter.consume（事件先手，WantCapture 门）+ Renderer 帧末扩展段
-		//（UI 渲染段，布局推进由执行器负责，契约见 setFrameEndHook 注释）。
-		// 本行只留声明（析构序契约），init + 两个钩子 + 参数页构建器在 wireImGuiLayer。
-		RGL::ImGuiLayer imguiLayer;
+		// 编辑器 ImGui 宿主（game/editor 的 editor::imgui 包装；只有 --wx 编辑器路径装配）。
+		// 声明序在 backEnd 之后 = 析构序其先（后端 shutdown 需 device/swapchain 存活）。
+		// 本行只留声明（析构序契约），init + 两个钩子 + 叠加层注册在 wireImGuiLayer。
+		editor::imgui::Layer imguiLayer;
 		wireImGuiLayer(imguiLayer, registry, backEnd, vkInstance, vkDevice, vkSwapchain,
-			pre, configs, assetTable);
+			pre, configs);
 
 		// 帧边界服务装配（配置/shader 热重载 → 图编辑服务 → picking → RPC poll（入队）→ 图 drain
 		// 同帧试算）。三个所有权持有者的声明/析构序契约见 `FrameBoundaryServices`；门全关 = 链上

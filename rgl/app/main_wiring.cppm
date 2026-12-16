@@ -40,6 +40,9 @@ import hot_reload;  // HotReloader（配置热重载机制模块，10.3）
 import shader_hot_reload;  // ShaderHotReloader（shader 热重载 L1，10.4）
 import picking;  // PickingService（wirePicking 桥接，10.5）
 import editor_ui_link;  // EditorUiLink（编辑器会话在 ctx 里 = 选中由编辑器驱动，不接 GPU 点选写者）
+import param_bridge;    // ParamBridge（wx 参数弹窗值通道；有它才接参数面板 tick）
+import param_panel_engine;  // ParamPanelEngine（帧边界取写 → 建页 → 发布快照）
+import asset_table;     // AssetTable（wireParamPanel 形参）
 import physics;  // PhysicsWorld（物理脚本热重载要拿世界）
 import physics_script;  // PhysicsScript::reload / path（场景加载了脚本才登记监视链）
 import ecs;  // ConfigReloadHook / PickingHook ctx（帧边界挂点类型，10.3）
@@ -358,7 +361,10 @@ void wireShaderHotReload(entt::registry& registry, ShaderRegistry& pipelines,
 std::shared_ptr<RgGraphEditorService> wireGraphEditorService(
 	entt::registry& registry, RgGraphServiceSeed seed, RgGraphCommitSink sink,
 	RgNodeParamSink paramSink) {
-	if (!diagnostics().rpc && !diagnostics().imgui)
+	// wx 参数弹窗的水面 pass 开关也要图编辑服务（即使 diagnostics.imgui/rpc 全关）。
+	const auto* panel = registry.ctx().find<std::shared_ptr<ParamBridge>>();
+	const bool paramPanel = panel != nullptr && *panel != nullptr;
+	if (!diagnostics().rpc && !diagnostics().imgui && !paramPanel)
 		return nullptr;
 	auto service = std::make_shared<RgGraphEditorService>(std::move(seed), std::move(sink),
 		std::move(paramSink));
@@ -394,6 +400,22 @@ void wireGraphEditorDrain(entt::registry& registry,
 	if (!service)
 		return;
 	appendConfigReloadHook(registry, [svc = service] { svc->drain(); });
+}
+
+/**
+ * 渲染参数弹窗的引擎侧接线（定义见 main.cppm 声明；无 bridge = 一行不接）。
+ * 挂在 ConfigReloadHook（doc drain 之后、图 drain 之前）：本帧的选中已落 ctx，
+ * 取走 wx 写请求 → 重建 ParamPage 并应用 → 发布整份快照（含性能读数）。
+ */
+void wireParamPanel(entt::registry& registry, AssetTable& assetTable) {
+	const auto* slot = registry.ctx().find<std::shared_ptr<ParamBridge>>();
+	if (slot == nullptr || *slot == nullptr)
+		return;
+	std::shared_ptr<ParamBridge> bridge = *slot;
+	auto engine = std::make_shared<ParamPanelEngine>();
+	appendConfigReloadHook(registry, [engine, &registry, &assetTable, bridge] {
+		engine->tick(registry, assetTable, *bridge);
+	});
 }
 
 /**

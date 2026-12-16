@@ -2,8 +2,8 @@
  * overlay_primitives —— 屏幕空间中性绘制原语（rlbase，纯值、零设备、零 ImGui）。
  *
  * 编辑器/游戏侧只产出这一组与 UI 后端无关的屏幕空间图元（线段、三角形、圆、文字），
- * rlframe 的通用 ImGui 叠加层负责把它们翻成 ImDrawList 调用。这样编辑器语义住在
- * rlgame（债-226），而 ImGui 头只留在 rlframe 的调试层实现单元里。
+ * game/editor 的 `editor::imgui` 包装负责把它们翻成 ImDrawList 调用。这样编辑器语义住在
+ * rlgame（债-226），而 ImGui 头只留在 game/editor 的 `editor_imgui_impl` 实现单元里。
  */
 export module overlay_primitives;
 

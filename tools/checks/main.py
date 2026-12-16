@@ -77,6 +77,8 @@ from rules_reflection import reflection_contract_checks, scan_readout
 from rules_rpc import rpc_schema_checks, rpc_schema_readout
 from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         app_no_imgui_checks, app_no_imgui_readout,
+                        editor_ui_home_checks, editor_ui_home_readout,
+                        imgui_namespace_checks, imgui_namespace_readout,
                         doc_moved_counts, doc_pointer_checks,
                         doc_pointer_counts, doc_pointer_readout,
                         generated_init_checks, generated_init_counts,
@@ -328,8 +330,10 @@ def main() -> None:
 
     if run_style:
         warnings.extend(text_checks())
-        # 债-226：rgl/app 零 ImGui（规则自检 + 扫描实际 .cppm）
+        # 编辑器 UI 归位：rgl/app 零 ImGui + 裸 ImGui 只能住 editor::imgui / hud::imgui 包装
         warnings.extend(app_no_imgui_checks())
+        warnings.extend(imgui_namespace_checks())
+        warnings.extend(editor_ui_home_checks())
         warnings.extend(forbidden_vulkan_checks())
         # 护栏的护栏：RT 豁免的射程锚（合成输入喂规则本体，秒级）。它红 = 上面那条规则真的坏了，
         # 而"0 警告"当时会被读成"没人偷偷用旧式 API"——理由 → rules_text.rt_exemption_scope_checks。
@@ -352,6 +356,8 @@ def main() -> None:
               f"命中 {sum(raw_vulkan_counts().values())} 条 / "
               f"基线 {sum(load_raw_vulkan_baseline()[0].values())} 条")
         print(f"[style-check] rgl/app 零 ImGui: {app_no_imgui_readout() or '**本次未执行**（规则没跑到）'}")
+        print(f"[style-check] ImGui 命名空间: {imgui_namespace_readout() or '**本次未执行**（规则没跑到）'}")
+        print(f"[style-check] 编辑器 UI 归位: {editor_ui_home_readout() or '**本次未执行**（规则没跑到）'}")
         # 护栏的护栏：豁免名单与名单宽度靠合成输入钉住（理由同 RT 豁免锚）
         warnings.extend(raw_vulkan_scope_checks())
         warnings.extend(slang_load_bitcast_checks())

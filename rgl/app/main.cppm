@@ -15,6 +15,7 @@ import camera_config;       // CameraConfig
 import input_map;           // InputMap（configs/input.lua；动作映射的唯一真相源）
 import editor_ui_link;      // EditorUiLink（引擎内部 gizmo/叠加层/状态面）
 import editor_protocol;     // EditorProtocol（wx 面板 ↔ 内核的类型化协议）
+import param_bridge;        // ParamBridge（wx 参数弹窗 ↔ 引擎的线程安全值通道）
 import external_viewport;   // ExternalViewport（wx 原生 Wayland 的 wl_subsurface → 外部 VkSurfaceKHR）
 import scene_config;        // SceneConfig
 import sim_config;          // SimTuning（T1a 时间参数包）
@@ -109,6 +110,7 @@ export struct StartupConfigs {
 export struct EngineLaunchOptions {
 	std::shared_ptr<EditorUiLink> editorUi;  ///< 空 = 没有外壳（探针/普通运行）
 	std::shared_ptr<EditorProtocol> editorProtocol;  ///< wx 面板协议；空 = 没有外壳
+	std::shared_ptr<ParamBridge> paramBridge;  ///< wx 参数弹窗值通道；空 = 无参数面板
 	bool editorInput = false;                ///< true = 读 input_editor.lua（缺文件回落 input.lua）
 	uintptr_t x11Window = 0;                 ///< 非 0 = 包装该 X11 窗口（wx 视口，XWayland 兜底）
 	int windowWidth = 0;                     ///< 包装窗口的像素宽（兜底/日志）
@@ -1615,6 +1617,16 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
  *                 调用序已在前面，取不到 = 装配漂了，回调如实 warn 不静默）
  */
 export void wireHotReload(entt::registry& registry);
+
+/**
+ * 渲染参数弹窗的引擎侧接线（定义在 main:wiring）：registry ctx 里存在
+ * `shared_ptr<ParamBridge>`（wx 外壳）时，往 ConfigReloadHook 链尾追加参数面板 tick
+ * （取写请求 → 重建 ParamPage 并应用 → 发布整份快照 + 性能读数）。无 bridge =
+ * 一行不接、零开销；不改变任何渲染路径。
+ * @param registry 场景 registry（读 ParamBridge ctx；tick 读/写参数来源）
+ * @param assets 资产表（材质写入通道）
+ */
+export void wireParamPanel(entt::registry& registry, AssetTable& assets);
 
 /**
  * CellMap 编辑器**唯一**的引擎侧接线（定义在 main:cell_map，由 wireHotReload **末尾**调用，

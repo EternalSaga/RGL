@@ -74,21 +74,20 @@ export struct TextEntry {
  */
 export struct DebugPanelState {
 	uint32_t materialSel = 0;  // 材质页当前材质 id（buildDebugParamPages 每帧按 materialSize 钳位）
-	// 批 10.7：点选跳转请求（一次性）。pickingTick 检出「本帧有新选中」时置位，
-	// buildParamTabs 消费后清零——不跨帧保持，故不会把用户从别的页反复弹回。
-	// 为什么不用 imgui 自己的 tab 记忆：BeginTabBar 的选中态由 imgui 内部按 label
-	// 维持，外部无法「主动切过去」，只能靠 ImGuiTabItemFlags_SetSelected 触发
-	// 一次切换（仍需知道自己想切到哪一页，故要有这个请求位）。
+	// 点选跳转请求（一次性）。pickingTick 检出「本帧有新选中」时置位，
+	// buildDebugParamPages 消费后清零——不跨帧保持，故不会把用户从别处反复弹回。
 	bool pendingSelectJump = false;
+	// 上一次构建“选中”页时的选中实体键（0 = 无选中）。实体变化时生成一次 selectOnPick，
+	// 让 wx 自动弹出 / 置前“选中”参数窗口（不依赖页面名，构建器只声明跳转目标）。
+	uint64_t lastSelectionKey = 0;
 };
 
-/** 参数页（面板一个 Tab 页；页名 = 参数组名，如"渲染"/"灯光"）。 */
+/** 参数页（wx 面板的一个弹窗页；页名 = 参数组名，如"渲染"/"灯光"）。 */
 export struct ParamPage {
 	std::string name;
-	// 批 10.7：点选跳转目标标记——true = 「点中物体后应切到本页」。构建器在
-	// DebugPanelState.pendingSelectJump 为真时给「选中」页置位，buildParamTabs 据此
-	// 传 ImGuiTabItemFlags_SetSelected 并清零请求。放在页结构上（而非让 imgui 层
-	// 认页名字符串）= 跳转目标由构建器声明，渲染层零业务知识。
+	// 点选跳转目标标记——true = 「选中物体后应自动弹出 / 置前本页」。构建器在
+	// 选中实体变化或 pendingSelectJump 为真时给「选中」页置位；wx 视图只消费页上的
+	// 这个标记，不认页名字符串。放在页结构上 = 跳转目标由构建器声明，界面零业务知识。
 	bool selectOnPick = false;
 	std::vector<SliderEntry> sliders;
 	std::vector<SliderIntEntry> intSliders;

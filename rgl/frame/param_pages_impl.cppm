@@ -59,25 +59,19 @@ void appendMaterialControls(ParamPage& page, RGL::AssetTable& assets, uint32_t m
 /**
  * “选中”页：`SelectedObject` ctx（编辑器视图快照写；普通场景里 GPU 点选也写）→ 实体信息行
  * + 该实体材质五参数（`appendMaterialControls` 复用，编辑影响共享该材质的全部实体）。
+ * 只在确实有选中实体时由 `buildDebugParamPages` 调用（没选中就不出现该页/窗口）。
  * 选中实体不一定是图元：资产组实例的绑定实体是 root（只有 Transform，没有材质），
  * 对它直接 `get<MaterialRef>` 会读到不存在的组件（Release 下接着用就是崩溃），故用 try_get。
- * 未选中/钩子未挂 = 空页提示。
  */
 ParamPage buildSelectionPage(entt::registry& rg, AssetTable& assets) {
 	ParamPage page{.name = "选中"};
-	auto* picked = rg.ctx().find<SelectedObject>();
-	if (picked == nullptr || picked->entity == static_cast<entt::entity>(entt::null)) {
-		page.texts.push_back({.text = [] {
-			return std::string("未选中——左键点击模型（面板外区域）；Esc 取消选中");
-		}});
-		return page;
-	}
-	const entt::entity entity = picked->entity;
-	const uint32_t slot = picked->objectSlot;
+	const auto& picked = rg.ctx().get<SelectedObject>();
+	const entt::entity entity = picked.entity;
+	const uint32_t slot = picked.objectSlot;
 	if (const MaterialRef* material = rg.try_get<MaterialRef>(entity); material != nullptr) {
 		const uint32_t matId = material->material;
-		// 批 10.7：共享实体数（材质是共享资产，编辑波及全部引用者——与「材质」页同一
-		// 口径明示范围；高亮也按材质染，同材质实体一起亮）
+		// 共享实体数（材质是共享资产，编辑波及全部引用者——与「材质」页同一口径明示范围；
+		// 高亮也按材质染，同材质实体一起亮）
 		uint32_t sharedCount = 0;
 		rg.view<MaterialRef>().each(
 			[&](const MaterialRef& m) { if (m.material == matId) ++sharedCount; });
@@ -93,12 +87,13 @@ ParamPage buildSelectionPage(entt::registry& rg, AssetTable& assets) {
 				+ "（选中实体是组根，没有材质）";
 		}});
 	}
-	// 批 10.7：点选跳转——本帧有新选中时把本页标为跳转目标（消费即清零，故不会
-	// 把用户从别的页反复弹回）。imgui 层只认这个标记，不认页名字符串。
-	if (auto* panel = rg.ctx().find<DebugPanelState>();
-		panel != nullptr && panel->pendingSelectJump) {
-		page.selectOnPick = true;
+	// 选中实体变化 / 点选显式请求 → 让 wx 视图自动弹出并置前“选中”窗口（消费即清，
+	// 不会反复弹）。视图只认页面上的 selectOnPick，不认页名字符串。
+	const uint64_t selectionKey = static_cast<uint64_t>(static_cast<uint32_t>(entity)) + 1u;
+	if (auto* panel = rg.ctx().find<DebugPanelState>(); panel != nullptr) {
+		page.selectOnPick = panel->pendingSelectJump || panel->lastSelectionKey != selectionKey;
 		panel->pendingSelectJump = false;
+		panel->lastSelectionKey = selectionKey;
 	}
 	return page;
 }
@@ -215,14 +210,9 @@ ParamPage buildWaterPage(entt::registry& rg, SceneEnv& env, SsrTuning& ssr,
 		page.texts.push_back({.text = [] {
 			return std::string("开关走图提交（帧边界生效）；参数下一帧生效");
 		}});
-	} else if (water.enabled) {
-		page.texts.push_back({.text = [] {
-			return std::string("图编辑服务未装配：只能调参数，pass 开关不可用");
-		}});
 	} else {
 		page.texts.push_back({.text = [] {
-			return std::string("水面启动门关（runtime.lua water.enabled=false）：改配置后重启；"
-				"运行期不能补建 water_out/节点体");
+			return std::string("图编辑服务未装配：只能调参数，pass 开关不可用");
 		}});
 	}
 	return page;
@@ -307,16 +297,21 @@ std::vector<ParamPage> buildDebugParamPages(entt::registry& rg, RGL::AssetTable&
 
 	std::vector<ParamPage> out;
 	out.push_back(std::move(renderPage));
-	out.push_back(std::move(lightPage));
-	out.push_back(buildWaterPage(rg, env, tuning, water));
+	if (!lightPage.sliders.empty())  // 没有灯光实体时不留空页/空窗口
+		out.push_back(std::move(lightPage));
+	// 水面是场景级全局特性（不是实体/水体对象）：只在创建期门开启时出现；
+	// 门关场景连窗口都不出现（后续水体对象化见债-228）。
+	if (water.enabled)
+		out.push_back(buildWaterPage(rg, env, tuning, water));
 
 	// 材质页（Phase 10 批 10.2c）：id 选择器（DebugPanelState 持久）→ 选中材质五参数
 	//（baseColor rgb+α / metallic / roughness / emissive / alphaCutoff）+ 共享实体数提示
 	//（材质值去重共享，编辑影响全部引用者——面板明示）。
-	ParamPage matPage{.name = "材质"};
-	if (auto* panel = rg.ctx().find<DebugPanelState>(); panel != nullptr && assets.materialSize() > 0) {
+	if (auto* panel = rg.ctx().find<DebugPanelState>();
+		panel != nullptr && assets.materialSize() > 0) {
 		panel->materialSel = std::min(panel->materialSel, assets.materialSize() - 1);
 		const uint32_t sel = panel->materialSel;
+		ParamPage matPage{.name = "材质"};
 		matPage.intSliders.push_back({.label = "材质 id",
 			.minValue = 0, .maxValue = static_cast<int>(assets.materialSize()) - 1,
 			.get = [panel] { return static_cast<int>(panel->materialSel); },
@@ -328,10 +323,17 @@ std::vector<ParamPage> buildDebugParamPages(entt::registry& rg, RGL::AssetTable&
 			return "材质 M" + std::to_string(sel) + " · 共享该材质的实体数 " +
 				std::to_string(sharedCount); }});
 		appendMaterialControls(matPage, assets, sel);
+		out.push_back(std::move(matPage));
 	}
 
-	out.push_back(std::move(matPage));
-	out.push_back(buildSelectionPage(rg, assets));
+	// “选中”页只在确实选中实体时出现；选中消失时重置键，下次选中会再次自动弹出。
+	const auto* picked = rg.ctx().find<SelectedObject>();
+	const bool hasSelection = picked != nullptr
+		&& picked->entity != static_cast<entt::entity>(entt::null);
+	if (hasSelection)
+		out.push_back(buildSelectionPage(rg, assets));
+	else if (auto* panel = rg.ctx().find<DebugPanelState>(); panel != nullptr)
+		panel->lastSelectionKey = 0;
 	return out;
 }
 

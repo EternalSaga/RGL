@@ -65,8 +65,8 @@
 
 | 通道 | 语义 | 现有实现 | 缺什么 |
 |---|---|---|---|
-| **状态槽** | last-write-wins，中间版本可丢 | `EditorChannel::docSlot` / `viewSlot`（`rgl/game/mesh_editor/editor_channel.cppm`） | 无（这是对的，不要改） |
-| **UI 命令面** | 水平量 / 计数信号，丢了不要求补 | `EditorUiLink`（`rgl/game/mesh_editor/editor_ui_link.cppm`）：tool / undo·redo·rotate·scale·fit·level·delete 计数 | 无（这是对的，不要改） |
+| **状态槽** | last-write-wins，中间版本可丢 | `EditorChannel::docSlot` / `viewSlot`（`rgl/game/editor/editor_channel.cppm`） | 无（这是对的，不要改） |
+| **UI 命令面** | 水平量 / 计数信号，丢了不要求补 | `EditorUiLink`（`rgl/game/editor/editor_ui_link.cppm`）：tool / undo·redo·rotate·scale·fit·level·delete 计数 | 无（这是对的，不要改） |
 | **命令 FIFO** | 每条都执行，顺序固定 | `EditorChannel::runCommands`，容量 8，`pushRunCommand` / `takeRunCommand` | 没有票据、没有结果；**CellMap 当前没有消费者**（试玩运行期未实现） |
 | **事实槽** | 最新值，窥视不消费 | `RunStatus` / `ApplyReport`，`publishStatus` / `publishApplyReport` | 只能表达“最新是什么”，不能表达“我这条怎样了” |
 | **图事务票据** | 每条 edit/read 一个 ticket | `RgGraphEditorService`：队列 / 结果表 / `expectedRevision` / `cancelPending` | 已有；语义是图事务，不并入本计划 |
@@ -199,7 +199,7 @@ CellMap doc drain 在 ticket drain 之前，所以 `SaveDoc` / `RunStart` 读到
 
 | 位置 | 改什么 |
 |---|---|
-| `rgl/game/mesh_editor/editor_channel.cppm` | 增加票据队列 + 结果表 + `cancelPending`；保留 doc/view/事实槽不动 |
+| `rgl/game/editor/editor_channel.cppm` | 增加票据队列 + 结果表 + `cancelPending`；保留 doc/view/事实槽不动 |
 | `rgl/app/main_cell_map.cppm` | 消费 `RunCommand`（改走票据或保留 FIFO）；实现 `drainCellMapOps`；暴露 `wireCellMapTicketDrain(registry)`（从 ctx 取通道） |
 | `rgl/app/main_impl.cppm` | 在 `wireGraphEditorDrain` **之后**调 `wireCellMapTicketDrain`——执行序 = 图 drain 之后（§4.1） |
 | `rgl/app/main_wiring.cppm` | 不碰票据语义；只保留通用的 `appendConfigReloadHook` |

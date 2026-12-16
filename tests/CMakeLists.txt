@@ -190,6 +190,8 @@ set(RGL_TEST_SOURCES
     test_render_graph_commit.cppm  # S5b-2：commit 写者契约（fake sink 的成功/拒绝/无 sink/常驻门先于写者/混合队列/取消/幂等/A→B→A）；按职责从 editor 用例拆出（事务时序 vs 队列副作用），原文件已贴 500 行护栏
     test_render_graph_params.cppm  # S5 最后一刀：参数面（hot-only / 图提交 / 无操作三分类，效果门与实现门，节点新激活全量同步）；fake sink 纯 CPU
     test_scene_param_mirror.cppm   # S5 最后一刀：hot 参数镜像表（目录全覆盖 + 非默认逐字段读回 + 未知参数响亮拒绝）；拆自参数面用例的判据 = 输入输出对象不同（ctx 字段 vs service 事务）
+    test_param_bridge.cppm      # 参数面板值通道（rlgame: game/editor，纯 CPU）：六类 ParamPage → 纯值快照 / 写回按 page+label+kind 精确匹配并夹范围 / 写请求同 key 合并与容量拒绝 / 快照 revision 单调 + 双线程读写不撕裂；B-M1–B-M5 变异红线
+    test_param_pages.cppm       # 参数页可见性（rlframe，纯 CPU）：水面仅在 WaterTuning.enabled=true 出现且控件写回真实参数 / 无灯光无材质无选中不留空页 / “选中”页只在有选中实体时出现，选中变化只触发一次 selectOnPick、取消选中后重置可再弹；P-M1–P-M3 变异红线
     test_render_graph_concurrency.cppm  # S5b-3：整份状态 + 单所有者跨线程读（T1 版本自洽 / T2 跨类型 FIFO / T3 owner 守卫 / T4 并发压力 / T5 停机终态 / submitState 校验 / overrides 随操作走）；失效形态 = 读回复混版与 ticket 悬挂，独立成文件
     test_render_graph_feature_compiler.cppm  # S1 特性契约：plan/ops 与旧装饰器逐字段等价（velocity / velocity_skinned / contact_shadow / point_shadows）+ adoptFeature/adoptIntentSlot 拒绝面 + 每种 edit op 的校验
     test_render_graph_order.cppm  # 长程计划 §4 P2-c / §7 T7b2a：目录次序（`RgImplementationDesc::after`）的**行为矩阵**——链上七对前驱/后继按两种顺序落图（装配序成且位置稳定 / 错序 `orderConflict` 且不动图）+ 组 1 的申报面独立见证 + 组 3 的自敏感变异（删一条 after 边 ⟹ 错序放行、坏图 compile 照样过）。旧护栏 `decoration_order_predicate_checks` 退役后，**次序**这一半由本文件承担（入口那一半 = checks 的 `production_decorator_checks`，docs/风格检查规则.md §15）

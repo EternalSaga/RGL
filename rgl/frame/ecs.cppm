@@ -64,7 +64,7 @@ export struct WindowPixelQuery {
  * SDL_WINDOW_HIGH_PIXEL_DENSITY 回读值逐位相同，不随 pixels 变），而点选回读的是
  * **帧缓冲像素**上的 objectID 附件 ⟹ 两个坐标空间必须换算，否则分数缩放桌面
  *（本机 KDE Wayland 1.75）下点选整体偏 scale 倍——点窗口右下角会采样到窗外。
- * imgui 侧的同类换算在 ImGuiLayer::handleEvent（那边 UI 坐标系被钉成像素）。
+ * imgui 侧的同类换算在 editor::imgui::Layer::handleEvent（那边 UI 坐标系被钉成像素）。
  */
 export struct WindowScale {
 	float value = 1.0f;
@@ -88,7 +88,7 @@ export struct AppExit {
  * （imgui 控件接管），不再写输入快照（相机等下游不响应）。空 = 零行为变化。
  * **参数为 `const SDL_Event*` 的 void\* 类型擦除**：ecs 接口刻意不 GMF include SDL
  * （GMF 收敛）且不在 purview 前置声明 SDL_Event（GMF 全局模块实体 vs purview 模块
- * 实体同名双声明地雷）；唯一两个调用侧（ecs_impl / imgui_layer）各自 GMF 有完整
+ * 实体同名双声明地雷）；唯一两个调用侧（ecs_impl / editor_imgui_impl）各自 GMF 有完整
  * SDL_Event 定义，static_cast 即还原类型安全。
  */
 export struct InputFilter {

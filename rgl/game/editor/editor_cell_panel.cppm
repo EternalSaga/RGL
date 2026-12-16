@@ -10,19 +10,20 @@ module;
 #endif
 #include <fmt/format.h>
 /**
- * main:cell_panel —— CellMap 编辑器的 wx 操作面板（模块 main 的接口分区）。
+ * editor_cell_panel —— CellMap 编辑器的 wx 操作面板（rlgame：`game/editor` 编辑器 UI）。
  *
  * ## 这条缝的判据（职责，不是"哪边有空位"）
- * `main_wx` 负责窗口/视口/输入转发/引擎线程；本分区只负责右侧面板的控件与可见状态。
- * 每个控件只经 `EditorProtocol` 说话：工具/资产/跟随写**状态意图**，按钮提交**命令**，
- * 状态文字读**观测快照**。面板**不 import、也不认识 `EditorUiLink`**（设计稿 §4.6 第 1 条）。
- * 失效形态不同轴：面板按钮没接上（本分区）vs doc 发布/应用链断（main:cell_map）。
+ * `main:wx`（app 外壳）只负责窗口/视口/输入转发/引擎线程；本模块属于**编辑器 UI 内容**，
+ * 住 game/editor（打包内核时可随编辑器层一起取舍）。每个控件只经 `EditorProtocol` 说话：
+ * 工具/资产/跟随写**状态意图**，按钮提交**命令**，状态文字读**观测快照**。面板不 import、
+ * 也不认识 `EditorUiLink`（设计稿 §4.6 第 1 条）。失效形态不同轴：面板按钮没接上（本模块）
+ * vs doc 发布/应用链断（main:cell_map）。
  *
  * ## pimpl 为什么必要
  * 接口面只有 `wxWindow*`（前向声明），wx 控件类型全部藏在私有 `Impl` 里——wx 头只在
  * 本文件 GMF 出现，且无 wx 构建时仍满足"每个 .cppm 必须登记"的门（build/refresh 空实现）。
  */
-export module main:cell_panel;
+export module editor_cell_panel;
 
 import rlstd;
 import editor_protocol;  // 意图 / 命令 / 观测（面板唯一的跨线程面）

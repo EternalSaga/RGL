@@ -207,7 +207,7 @@ def text_checks() -> list[Warning]:
     return warnings
 
 
-# ─── 债-226：rgl/app 零 ImGui（编辑器 ImGui 语义住 rlgame，适配住 rlframe）──────────
+# ─── 编辑器 UI 归位（2026-12-16）：rgl/app 零 ImGui；裸 ImGui 仅 allowed in editor::imgui/hud::imgui ──
 _APP_IMGUI_INCLUDE_RE = re.compile(r"^\s*#\s*include\s*[<\"][^>\"]*imgui[^>\"]*[>\"]", re.M)
 _APP_IMGUI_IMPORT_RE = re.compile(r"^\s*import\s+imgui(?:\s*:|::|\s*;)", re.M)
 _APP_IMGUI_CODE_RE = re.compile(
@@ -238,9 +238,9 @@ _APP_IMGUI_ANCHORS: tuple[tuple[str, dict[str, str], bool], ...] = (
     ("违规样本：ImGui::GetIO() 必须报",
      {"rgl/app/probe.cppm": "module;\nexport module probe;\nvoid f() { ImGui::GetIO(); }\n"},
      True),
-    ("合规样本：wx/SDL 与通用 ImGuiLayer 引用不报",
-     {"rgl/app/probe.cppm": "module;\nexport module probe;\nimport imgui_layer;\n"
-                            "void f(ImGuiLayer& layer) { layer.setCustomDraw({}); }\n"},
+    ("合规样本：wx/SDL 与 editor::imgui 包装引用不报",
+     {"rgl/app/probe.cppm": "module;\nexport module probe;\nimport editor_imgui;\n"
+                            "void f(editor::imgui::Layer& layer) { layer.setCustomDraw({}); }\n"},
      False),
     ("合规样本：注释里的 ImGui 字样不报（剥注释生效）",
      {"rgl/app/probe.cppm": "module;\nexport module probe;\n// #include <imgui.h>\n"
@@ -288,6 +288,227 @@ def app_no_imgui_readout() -> str:
     if not n:
         return ""
     return f"{APP_IMGUI_SCAN_DIR} 扫描 {n} 个 .cppm / ImGui 命中 {APP_IMGUI_SCAN_NOTES.get('命中', 0)} 条"
+
+
+# ─── ImGui 命名空间即依赖判据（2026-12-16 用户裁决）：所有编辑器 UI 归 game/editor；
+# 裸用 `ImGui::` / imgui 头只允许出现在 `RGL::editor::imgui`（未来 `RGL::hud::imgui`）包装里。 ──
+_IMGUI_INCLUDE_RE = _APP_IMGUI_INCLUDE_RE
+_IMGUI_IMPORT_RE = _APP_IMGUI_IMPORT_RE
+_IMGUI_CODE_RE = re.compile(
+    r"\bImGui\b|\bImGui(?!Overlay\b)[A-Za-z0-9_]*::|\bImDraw(List|Data|Vertex|Index)\b|"
+    r"\bImVec[234]\b|\bImU32\b|\bImFont[A-Za-z0-9_]*\b|"
+    r"\bImGui(?!Overlay\b)[A-Za-z0-9_]*\b|\bIM_[A-Z0-9_]+\b|\busing\s+namespace\s+ImGui\b")
+
+IMGUI_SCAN_NOTES: dict[str, int] = {}
+
+
+def _imgui_wrapper_allowed(rel: str, code: str) -> bool:
+    """@return true = 该文件的 ImGui 裸用被包装命名空间豁免（路径 + 模块 + 命名空间三者同源）。"""
+    scan = parse_module_file(code)
+    module = (scan.name or "").split(":", 1)[0]
+    if module == "editor_imgui":
+        return rel.startswith("rgl/game/editor/") and (
+            "namespace RGL::editor::imgui" in code
+            or re.search(r"namespace\s+RGL\s*::\s*editor\s*::\s*imgui", code) is not None)
+    if module == "hud_imgui":
+        return rel.startswith("rgl/game/") and (
+            "namespace RGL::hud::imgui" in code
+            or re.search(r"namespace\s+RGL\s*::\s*hud\s*::\s*imgui", code) is not None)
+    return False
+
+
+def _scan_imgui_namespace(files: dict[str, str]) -> list[Warning]:
+    warnings: list[Warning] = []
+    for rel, src in sorted(files.items()):
+        code = strip_comments(src)
+        hits: list[tuple[int, str]] = []
+        for i, line in enumerate(code.splitlines(), 1):
+            if _IMGUI_INCLUDE_RE.search(line) or _IMGUI_IMPORT_RE.search(line):
+                hits.append((i, "include/import 裸 imgui 头/模块"))
+            elif _IMGUI_CODE_RE.search(line):
+                hits.append((i, "裸用 ImGui 符号"))
+        if not hits or _imgui_wrapper_allowed(rel, code):
+            continue
+        for line, what in hits:
+            warnings.append(Warning(rel, line,
+                f"裸用 ImGui（{what}）——必须放在 game/editor 的 editor::imgui 或未来 "
+                f"hud::imgui 包装模块内；别的模块只 import 包装后的接口（命名空间即依赖判据）"))
+    return warnings
+
+
+IMGUI_ANCHORS: tuple[tuple[str, dict[str, str], bool], ...] = (
+    ("违规样本：kernel 文件 #include <imgui.h> 必须报",
+     {"rgl/frame/probe.cppm": "module;\n#include <imgui.h>\nexport module probe;\n"
+                              "namespace RGL { void f() {} }\n"},
+     True),
+    ("违规样本：非包装模块裸用 ImGui:: 必须报",
+     {"rgl/app/probe.cppm": "export module probe;\nnamespace RGL { void f() { ImGui::NewFrame(); } }\n"},
+     True),
+    ("合规样本：editor_imgui 模块 + editor::imgui 命名空间不报",
+     {"rgl/game/editor/editor_imgui_probe.cppm":
+      "module;\n#include <imgui.h>\nexport module editor_imgui;\n"
+      "namespace RGL::editor::imgui { void f() { ImGui::NewFrame(); } }\n"},
+     False),
+    ("合规样本：hud_imgui 模块 + hud::imgui 命名空间（未来 HUD）不报",
+     {"rgl/game/hud/hud_imgui_probe.cppm":
+      "module;\n#include <imgui.h>\nexport module hud_imgui;\n"
+      "namespace RGL::hud::imgui { void f() { ImGui::NewFrame(); } }\n"},
+     False),
+    ("合规样本：项目枚举名 ControlSource::ImGuiOverlay 不是裸用 ImGui 不报",
+     {"rgl/base/probe.cppm":
+      "export module probe;\nnamespace RGL { enum class ControlSource { ImGuiOverlay }; "
+      "const char* name() { return \"ImGuiOverlay\"; } }\n"},
+     False),
+    ("合规样本：注释里的 ImGui 字样不报（剥注释生效）",
+     {"rgl/frame/probe.cppm": "export module probe;\n// #include <imgui.h> ImGui::NewFrame()\n"
+                              "void f() {}\n"},
+     False),
+)
+
+
+def imgui_namespace_checks() -> list[Warning]:
+    """2026-12-16 护栏：裸 ImGui 只允许住 editor::imgui / hud::imgui 包装（规则自检 + 全仓扫描）。"""
+    out: list[Warning] = []
+    for name, files, want in IMGUI_ANCHORS:
+        hits = _scan_imgui_namespace(files)
+        if want and not hits:
+            out.append(Warning("tools/checks/config.py", 0,
+                f"ImGui 命名空间规则自检失败：「{name}」没报——规则失效", "error"))
+        if not want and hits:
+            out.append(Warning("tools/checks/config.py", 0,
+                f"ImGui 命名空间规则自检失败：「{name}」误报——规则误伤合规代码", "error"))
+    paths = rgl_cppm_files()
+    IMGUI_SCAN_NOTES.clear()
+    IMGUI_SCAN_NOTES["文件"] = len(paths)
+    if not paths:
+        out.append(Warning("tools/checks/config.py", 0,
+            "ImGui 命名空间规则**未执行**：rgl/ 下扫不到 .cppm", "error"))
+        return out
+    files: dict[str, str] = {}
+    for rel in paths:
+        src = read_text(Path(ROOT) / rel)
+        if src is not None:
+            files[rel] = src
+    hits = _scan_imgui_namespace(files)
+    IMGUI_SCAN_NOTES["命中"] = len(hits)
+    out.extend(hits)
+    return out
+
+
+def imgui_namespace_readout() -> str:
+    """@return 覆盖面读数；空串 = 规则没跑起来"""
+    n = IMGUI_SCAN_NOTES.get("文件", 0)
+    if not n:
+        return ""
+    return f"rgl 扫描 {n} 个 .cppm / 裸 ImGui 越界 {IMGUI_SCAN_NOTES.get('命中', 0)} 条"
+
+
+# ─── 编辑器 UI 归位（2026-12-16）：wx 控件/头只允许住 game/editor 或 app 的 wx 外壳；
+# 内核四库（rlbase/rlgfx/rlscene/rlframe）不许直接链接 imgui / wx。 ───────────────
+_WX_INCLUDE_RE = re.compile(r"^\s*#\s*include\s*[<\"](wx/[^>\"]+)[>\"]", re.M)
+_WX_SHELL_FILES = frozenset({"rgl/app/main_wx.cppm", "rgl/app/wx_input.cppm"})
+_KERNEL_LIBS = ("rlbase", "rlgfx", "rlscene", "rlframe")
+_EDITOR_UI_HOME_ANCHORS: tuple[tuple[str, dict[str, str], bool], ...] = (
+    ("违规样本：内核模块 #include <wx/button.h> 必须报",
+     {"rgl/frame/probe.cppm": "module;\n#include <wx/button.h>\nexport module probe;\n"},
+     True),
+    ("违规样本：app 普通分区 #include <wx/button.h> 必须报",
+     {"rgl/app/probe.cppm": "module;\n#include <wx/button.h>\nexport module probe;\n"},
+     True),
+    ("合规样本：game/editor 的 wx 面板不报",
+     {"rgl/game/editor/probe.cppm": "module;\n#include <wx/button.h>\nexport module probe;\n"},
+     False),
+    ("合规样本：app 的 wx 外壳 main_wx 不报",
+     {"rgl/app/main_wx.cppm": "module;\n#include <wx/frame.h>\nexport module main:wx;\n"},
+     False),
+)
+
+EDITOR_UI_HOME_SCAN_NOTES: dict[str, int] = {}
+
+
+def _scan_wx_home(files: dict[str, str]) -> list[Warning]:
+    warnings: list[Warning] = []
+    for rel, src in sorted(files.items()):
+        if rel.startswith("rgl/game/editor/") or rel in _WX_SHELL_FILES:
+            continue
+        for m in _WX_INCLUDE_RE.finditer(src):
+            line = src[:m.start()].count("\n") + 1
+            warnings.append(Warning(rel, line,
+                f"#include <{m.group(1)}>——wx 编辑器 UI 只允许住 rgl/game/editor（或 app 的 "
+                "wx 外壳 main_wx / wx_input）；内核四库零 wx", "error"))
+    return warnings
+
+
+def _scan_kernel_gui_links(cmake: str) -> list[Warning]:
+    warnings: list[Warning] = []
+    for m in re.finditer(r"target_link_libraries\(\s*(\w+)(.*?)\)", cmake, re.S):
+        target = m.group(1)
+        if target not in _KERNEL_LIBS:
+            continue
+        body = m.group(2)
+        for token in ("imgui::imgui", "wx::"):
+            idx = body.find(token)
+            if idx < 0:
+                continue
+            line = cmake[:m.start(2) + idx].count("\n") + 1
+            warnings.append(Warning("rgl/CMakeLists.txt", line,
+                f"内核库 {target} 链接了 {token}——ImGui/wx 只允许链 rlgame（editor::imgui / "
+                "game/editor 面板）或 rgl 可执行外壳", "error"))
+    return warnings
+
+
+def editor_ui_home_checks() -> list[Warning]:
+    """2026-12-16 护栏：编辑器 wx UI 归 game/editor；内核库不链 imgui/wx（规则自检 + 全仓扫描）。"""
+    out: list[Warning] = []
+    for name, files, want in _EDITOR_UI_HOME_ANCHORS:
+        hits = _scan_wx_home(files)
+        if want and not hits:
+            out.append(Warning("tools/checks/config.py", 0,
+                f"编辑器 UI 归位规则自检失败：「{name}」没报——规则失效", "error"))
+        if not want and hits:
+            out.append(Warning("tools/checks/config.py", 0,
+                f"编辑器 UI 归位规则自检失败：「{name}」误报——规则误伤合规代码", "error"))
+    # CMake 链接面规则自检（合成输入喂规则本体；真实 CMake 走同一套解析）
+    bad_link = _scan_kernel_gui_links(
+        "target_link_libraries(rlframe PUBLIC rlbase)\n"
+        "target_link_libraries(rlframe PRIVATE imgui::imgui)\n")
+    good_link = _scan_kernel_gui_links(
+        "target_link_libraries(rlgame PRIVATE imgui::imgui)\n"
+        "target_link_libraries(rgl PRIVATE wx::core wx::base)\n")
+    if not bad_link or good_link:
+        out.append(Warning("tools/checks/config.py", 0,
+            "编辑器 UI 归位规则自检失败：内核库链接 imgui/wx 的合成样本未按预期判定", "error"))
+
+    cmake = read_text(Path(ROOT) / "rgl/CMakeLists.txt")
+    if cmake is None:
+        out.append(Warning("rgl/CMakeLists.txt", 0,
+            "编辑器 UI 归位检查**未执行**：读不到 rgl/CMakeLists.txt", "error"))
+    else:
+        out.extend(_scan_kernel_gui_links(cmake))
+    paths = rgl_cppm_files()
+    EDITOR_UI_HOME_SCAN_NOTES.clear()
+    EDITOR_UI_HOME_SCAN_NOTES["文件"] = len(paths)
+    if not paths:
+        out.append(Warning("tools/checks/config.py", 0,
+            "编辑器 UI 归位检查**未执行**：rgl/ 下扫不到 .cppm", "error"))
+        return out
+    files: dict[str, str] = {}
+    for rel in paths:
+        src = read_text(Path(ROOT) / rel)
+        if src is not None:
+            files[rel] = src
+    hits = _scan_wx_home(files)
+    EDITOR_UI_HOME_SCAN_NOTES["命中"] = len(hits)
+    out.extend(hits)
+    return out
+
+
+def editor_ui_home_readout() -> str:
+    """@return 覆盖面读数；空串 = 规则没跑起来"""
+    n = EDITOR_UI_HOME_SCAN_NOTES.get("文件", 0)
+    if not n:
+        return ""
+    return f"rgl 扫描 {n} 个 .cppm / wx 越界 {EDITOR_UI_HOME_SCAN_NOTES.get('命中', 0)} 条"
 
 
 def _module_structure_checks(

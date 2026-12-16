@@ -441,7 +441,8 @@ get_property(RGL_SPV GLOBAL PROPERTY RGL_SPV_OUTPUTS)
 #
 # ⚠️ include 面 / 编译宏的归属判据 = **哪个库拥有用它的那个 TU**，不是"谁在用它"。
 #   批 12.2c 在这两处各踩一次：imgui 头挂在 rlgfx 而唯一 include 它的是 rlframe 的
-#   imgui_layer_impl；RGL_SLANGC_PATH 宏留在 rgl 而用它的 shader_hot_reload* 已搬进
+#   imgui_layer_impl；2026-12-16 起 imgui 头只进 rlgame/game/editor/editor_imgui_impl（编辑器 UI 归 game/editor）。
+#   RGL_SLANGC_PATH 宏留在 rgl 而用它的 shader_hot_reload* 已搬进
 #   rlframe。后者症状极偏：`#ifdef` 落进 #else 分支（那里是 return，编译期仍继续
 #   解析）→ 后面某行报 "undeclared identifier 'ec'"。
 # ═══════════════════════════════════════════════════════════════════════════
@@ -776,8 +777,6 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shadow_blackbox_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/vkrenderer_offgraph.cppm"  # 批 14.3：图外 compute 编舞（IZB/EVSSM；14.5 FSR 的家）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/vkrenderer_offgraph_declare.cppm"  # 同上模块的**接口分区** :offgraph_declare（TLAS 逐帧 refit 那一刀拆出）。拆的判据 = 职责边界而不是文件余量：:offgraph = 各**图外客户**的录制编舞（失效 = 画面错），本分区 = 申报面 + 门位规则 + 帧末两条对账这套**护栏机制**在 Renderer 侧的胶水（失效 = 判据静默不响而画面全对）——两类东西对账方式与修复位置都不同，"加一个图外客户"要同时改两件事时最容易漏掉后者。机制侧本仓早已是独立模块（offgraph_contract / offgraph_sync），本分区是同一条缝在 Renderer 内的延伸；先例 = rt_assembly:core（接口分区供兄弟分区 import 自由函数，匿名 namespace 改挂 module 链接那一步同理）。触发点 = :offgraph 493/500 贴线 + 本刀要往两处表各加一项
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/imgui_layer.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/imgui_layer_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_exec.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_exec_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_claim.cppm"  # 请求认领阶段（查表 + 方法核对 + 形状闸）自 debug_rpc_exec_impl 拆出：它是纯分类前半段（无运行期状态），与分发/跨帧编排不同职责；拆前分发宿主被 /readback 一条路由顶过 500 行红线
@@ -826,30 +825,45 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/param_pages_impl.cppm"
 )
 
-# ── rlgame：游戏侧模块（当前 = 网格编辑器；用户裁决：编辑器/游戏规则不许进 rlbase / rlscene 内核）───────
-# 依赖方向只有 `rgl(app) → rlgame → rlscene/rlbase`；内核四库不得 import 本清单任何成员。
-# `.cppm` 住在 rgl/game/<子域>/（本刀 = mesh_editor），不占五层目录名。
+# ── rlgame：游戏侧模块（mesh_editor 游戏域 + game/editor 编辑器 UI）───────────────────
+# 依赖方向只有 `rgl(app) → rlgame → rlframe/rlscene/rlbase`；内核四库不得 import 本清单任何成员。
+# `.cppm` 住在 rgl/game/<子域>/（mesh_editor = 游戏域，editor = 所有编辑器 UI），不占六层目录名。
 # 三枚模块此前分别在 rlbase / rlscene，现整体搬来：契约逐字不变（editor_channel 的
 # 发布序号 / view.docGeneration / 覆盖写与 9 个测试原样保留），只改归属与身份识别方式
 # （不碰 SceneEntityDesc / scene_context，按 MeshRef.asset + objectSlot 建绑定）。
 set(RGL_GAME_MODULE_SOURCES
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/editor_channel.cppm"  # 编辑器线程 → 引擎线程的单槽快照通道（doc/view 覆盖写 + 有界命令队列 + status/report 事实槽）；generation = 单调递增发布序号（不是内容版本，撤销重放领新号），view 带 docGeneration 供引擎裁决适用性。编辑器语义而非内核原语 ⟹ rlgame；判据 = tests/test_editor_channel.cppm（9 例原样）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_map.cppm"  # P1 格子地图 SoA（rlgame，纯 CPU）：等长四列 + placement/link 真相表 + 派生列重算/全量校验 + 64×64 脏块集合。判据 = tests/test_mesh_cell_map.cppm；不碰 ECS/渲染；旧 4×4 高度 spike 已随 P2b-2c 删除
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_map_io.cppm"  # P1 CellMap 的 Lua wire format（rlgame，纯 CPU）：白名单 + RLE 展开/合并 + 摆放/link 规范化 + 派生列重建与全量校验；判据 = tests/test_mesh_cell_map_io.cppm（往返恒等 + 1500² payload < 32KiB）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_terrain_io.cppm"  # P3-minimal 地形 sidecar 导入（rlgame，纯 CPU、零设备）：terrain sidecar（四列 RLE + links + mesh/mesh_hash）+ doc（表头 + 摆放）→ 一张整图；表头逐字段对账、mesh 全文件 SHA1 对账、links 键**必填**（与 cell_map doc 的可缺省刻意不同）、doc 里出现列/links = 两份真相直接拒。拆的判据 = 输入输出与失效形态不同轴：`mesh_cell_map_io` 吃一份文件吐一张图（失效 = 语法错），本模块吃**两份**文件吐一张图（失效 = 两份真相漂移 / 换了 mesh 没重导），继续塞进 io 就会让"io 只懂一种格式"的自述变成谎话。列/表头/links/摆放四段读取全部复用 io 导出的切片（同一份 wire 方言只有一份实现）。判据 = tests/test_mesh_terrain_io.cppm（M1–M9 变异红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_edit.cppm"  # P1 撤销命令格式与 apply/revert（rlgame，纯 CPU）：cell 多通道 + placement 增删改，工作副本两阶段提交保证失败零修改，派生列重建 + 脏块标记；判据 = tests/test_mesh_cell_edit.cppm
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_placement_tool.cppm"  # P2a 摆放工具的纯算术面（rlgame，纯 CPU）：世界→格吸附 floor 边界、足迹层号范围、id 分配/yaw 90° 步进/等比适配与缩放手柄 clamp；进出只有数字与只读 CellMap，不改 doc/不入栈/不发布。判据 = tests/test_mesh_placement_tool.cppm（M1–M8 变异红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_session.cppm"  # P2a CellMap 会话层（rlgame，纯 CPU）：doc 唯一权威 + CellMapCommand 撤销/重做栈 + 每次成功操作/撤销/重做各领一个发布序号；拒绝与无变化不入栈不发布，载荷整图 toLuaSource。不碰 ECS/UI/渲染，沿用旧会话的发布语义；判据 = tests/test_mesh_cell_session.cppm（M1–M9 变异红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_apply.cppm"  # P2b-1 CellMap → ECS 投影（rlgame）：Placement.asset 直接选池、objectSlot 升序；视觉=资产尺寸×scale 不改 footprint；先 park 全池到 y=-50 再按 id 分配，失败全在写前判定。只消费内核组件、零设备 ⟹ rlgame；判据 = tests/test_mesh_cell_apply.cppm（M1–M10 变异红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_apply_impl.cppm"  # mesh_cell_apply 的实现单元（`:impl`，2026-12-13 拆）：接口答类型与契约（目录条目/池/绑定/运行时快照 + 轴序映射 + 三份量拼写），本单元答 registry 执行（组实例发现、容量/健全性校验、组矩阵写入、绑定回填）。拆的判据 = 职责 + 输入输出类型（entt::registry + CellMap → ApplyReport），触发 = 加多图元资产组后接口实测 464/500 代码行。判据不变 = tests/test_mesh_cell_apply.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_play_rules.cppm"  # P3-play 试玩**格子规则查询层**（rlgame，纯 CPU、零设备、不写日志、**不含状态机**）：cellWalkable（界内∧Walkable∧非Blocked∧placement==kNoPlacement）/ canStep（同层可站；跨层只认显式 link，双向命中都算；只许正交相邻一格）/ levelAt / flagsAt / placementAt / cellCenterWorld / levelSurfaceY / unitMeters / findPlacementByAsset / placementCenterWorld。本项目第一个 Walkable 消费者。🔴 只有查询：走格顺序/progress/朝向/E 射程判定全部住 rgl/data/play_demo.lua（用户裁决 2026-12-06：游戏逻辑用 Lua），这十一条同时是 PlayScript 的 FFI 面。判据 = tests/test_mesh_play_rules.cppm（M1–M6 变异红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/play_script.cppm"  # P3-play 试玩控制器**宿主**接口（rlgame）：PlayScript（持一台 lua_cpp embed::State + 两个入口句柄）+ PlayTargets（两枚实体/整图快照/尺度）+ PlayRequest（scene.lua 的 play 块经 ctx 送进来）+ PlayProbeInput（无头探针的输入替身）。住 rlgames 而非 main:play = **测试要能链到真宿主**（tests 不链入口模块）；不能住 rlscene = FFI 要调 mesh_play_rules（分层闸门禁内核 import 编辑器层）。先例形态 = rlscene 的 physics_script。🔴 宿主不含玩法
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/play_script_impl.cppm"  # play_script 的实现分区（`:impl`）：FFI 词汇表（PlayVec3/PlayError + 17 条 extern（16 条带 context 的引擎面：一半转发 mesh_play_rules 查询、三写 Transform/AnimationState；外加无 context 的 log）+ 宿主上下文（Extern 携带，无文件静态指针）+ State 生命周期（load 跑 on_start / frame 类型化实参调 on_frame）。契约清单 = PlayScript::ffiContractJson()，对账 = just lua-stub-check + tests/test_play_script.cppm
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/editor_ui_link.cppm"  # 编辑器**引擎内部**状态面（gizmo/叠加层/选中镜像/停止旗标/状态行）；wx 控制面已迁到 editor_protocol。零 wx/SDL/registry ⟹ rlgame；判据 = main:cell_map_ui 交互驱动与画面内叠加层共用
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/editor_protocol.cppm"  # wx 控件 ↔ 内核的**类型化协议**（rlgame：零 wx/SDL/ECS/Vulkan）：意图 LWW（工具/稳定 asset id/跟随）+ 有界有序命令 FIFO（满即拒）+ 整快照观测（revision 单调，含资产表/拒绝原因）。四条车道语义分道，不合并成邮箱；票据通道不预埋（设计稿 §4）。类型 EditorTool/EditorEngineState/EditorAssetEntry 从 editor_ui_link 搬来（面板只 import 协议）。判据 = tests/test_editor_protocol.cppm
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/editor_protocol_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身——接口只留类型/声明，互斥保护的车道实现 + 请求形状构造住本例）
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_support.cppm"  # P2b-2d（债-226 搬家）：CellMap 驱动无状态支撑面（mesh_cell_support）——目录查表 + 三向箭头几何发布 + Gizmo 命中/拖动/提交计算 + 辅助线投影；零 ECS/零 ImGui，相机/渲染尺寸由 app 传 CellMapView。判据 = 纯算术测试 + 驱动/叠加层共用；从 main:cell_map_support 下沉到 rlgame
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_overlay.cppm"  # P2b-2d（债-226 搬家）：画面内三向箭头/辅助线的**中性绘制原语构建**（mesh_cell_overlay）——只读 EditorUiLink 发布量产出 OverlayFrame，不 include ImGui/不建窗口；rlframe 的 makeOverlayDraw 负责画，app 只注册（rgl/app 零 ImGui.h）。从 main:cell_overlay 下沉到 rlgame
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_channel.cppm"  # 编辑器线程 → 引擎线程的单槽快照通道（doc/view 覆盖写 + 有界命令队列 + status/report 事实槽）；generation = 单调递增发布序号（不是内容版本，撤销重放领新号），view 带 docGeneration 供引擎裁决适用性。编辑器语义而非内核原语 ⟹ rlgame；判据 = tests/test_editor_channel.cppm（9 例原样）
+
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_protocol.cppm"  # wx 控件 ↔ 内核的**类型化协议**（rlgame：零 wx/SDL/ECS/Vulkan）：意图 LWW（工具/稳定 asset id/跟随）+ 有界有序命令 FIFO（满即拒）+ 整快照观测（revision 单调，含资产表/拒绝原因）。四条车道语义分道，不合并成邮箱；票据通道不预埋（设计稿 §4）。类型 EditorTool/EditorEngineState/EditorAssetEntry 从 editor_ui_link 搬来（面板只 import 协议）。判据 = tests/test_editor_protocol.cppm
+
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_protocol_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身——接口只留类型/声明，互斥保护的车道实现 + 请求形状构造住本例）
+
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_ui_link.cppm"  # 编辑器**引擎内部**状态面（gizmo/叠加层/选中镜像/停止旗标/状态行）；wx 控制面已迁到 editor_protocol。零 wx/SDL/registry ⟹ rlgame；判据 = main:cell_map_ui 交互驱动与画面内叠加层共用
+
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/mesh_cell_support.cppm"  # P2b-2d（债-226 搬家）：CellMap 驱动无状态支撑面（mesh_cell_support）——目录查表 + 三向箭头几何发布 + Gizmo 命中/拖动/提交计算 + 辅助线投影；零 ECS/零 ImGui，相机/渲染尺寸由 app 传 CellMapView。判据 = 纯算术测试 + 驱动/叠加层共用；从 main:cell_map_support 下沉到 rlgame
+
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/mesh_cell_overlay.cppm"  # P2b-2d（债-226 搬家）：画面内三向箭头/辅助线的**中性绘制原语构建**（mesh_cell_overlay）——只读 EditorUiLink 发布量产出 OverlayFrame，不 include ImGui/不建窗口；game/editor 的 editor::imgui::makeOverlayDraw 负责画，app 只注册（rgl/app 零 ImGui.h）。从 main:cell_overlay 下沉到 rlgame
+
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/mesh_placement_tool.cppm"  # P2a 摆放工具的纯算术面（rlgame，纯 CPU）：世界→格吸附 floor 边界、足迹层号范围、id 分配/yaw 90° 步进/等比适配与缩放手柄 clamp；进出只有数字与只读 CellMap，不改 doc/不入栈/不发布。判据 = tests/test_mesh_placement_tool.cppm（M1–M8 变异红线）
+
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_imgui.cppm"  # 编辑器 ImGui 包装模块（rlgame: game/editor，命名空间 RGL::editor::imgui）：ImGui 宿主 Layer + 中性 OverlayFrame → ImDrawList 的 makeOverlayDraw。所有编辑器 ImGui 依赖收在这一个包装命名空间里（未来 HUD 另立 hud::imgui）；裸用 ImGui 由 imgui_namespace_checks 拦截。
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_imgui_impl.cppm"  # editor_imgui 实现分区：imgui.h / SDL3 / Vulkan 后端的唯一 GMF include 面；rlframe 不再链接 imgui。
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_cell_panel.cppm"  # CellMap 编辑器 wx 面板（rlgame: game/editor；原 app/main_cell_panel）：pimpl 藏 wx 类型，只经 EditorProtocol 说话；app 的 main_wx 只负责窗口/视口/输入/引擎线程。
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/param_bridge.cppm"  # 参数面板的线程安全值通道（rlgame: game/editor，零设备）：ParamPage ↔ 纯值快照/写请求，渲染参数从 ImGui 搬 wx 弹窗的唯一跨线程面。拆的判据 = 输入输出类型（值 vs 回调）与线程边界：回调只在引擎线程读，GUI 线程只拿快照/提交写；判据 = tests/test_param_bridge.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/param_panel_engine.cppm"  # 参数面板引擎线程驱动（rlgame: game/editor）：帧边界取写请求 → buildDebugParamPages → 应用 → 汇总帧率/profiler → 发布 ParamPanelSnapshot。拆的判据 = 生命周期阶段（帧边界一个 tick vs ParamPage 的纯构建；无 wx/设备）；判据 = tests/test_param_bridge.cppm + 无头面板序列化
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_param_panel.cppm"  # 渲染参数 wx 弹窗组（rlgame: game/editor）：ParamBridge 纯值通道，页面按快照存在性出现（水面仅 water.enabled；“选中”仅选中实体并自动弹出），提供“窗口”菜单与“性能”小窗；单页控件拆到 editor_param_page。
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_param_page.cppm"  # 渲染参数单页 wx 容器（rlgame: game/editor）：滚动窗口 + 结构签名（标签/种类/范围变了才重建行）+ ParamEntryRow 生命周期；事件与控件映射住 editor_param_row。拆的判据 = 职责边界（页面容器 vs 单行条目控件 vs 面板菜单）。
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_param_row.cppm"  # 渲染参数单行条目 wx 控件（rlgame: game/editor）：ParamEntryView 六类条目 ↔ wxSlider/wxSpinCtrl/wxCheckBox/wxColourPickerCtrl/数值框/静态文本；事件提交 ParamWrite 回引擎线程，刷新不覆盖聚焦输入框。拆的判据 = 单条目职责 + 500 行上限。
 )
 
 set(RGL_APP_MODULE_SOURCES
@@ -872,14 +886,13 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_placement_catalog.cppm"  # sidecar 资产元数据（size/groupId）→ CellMap 摆放目录的分区（`main:placement_catalog`），自 main:assets 拆出（加资产组后实测 468/500 代码行，先拆再改）。缝 = 产物只有编辑器消费（ctx 目录 + 读数），与上传/烘焙的失效形态不同轴。🔴 asset id 是**逻辑 id = 模型首现序**（cell_map 的历史口径），成员表 primAssets 映射物理图元；单图元场景两者相等 ⟹ 旧日志逐位不变
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_gi.cppm"  # GI 链节点体登记与装配分区（对照臂四条 / 实验臂 restir 四条），自 main:scene 拆出（该文件 465/500，而 ReSTIR 第 3 段要往 registerRestirProduction 再加一条节点体登记；缝 = **被测对象是不是 GI 的时域/探针语义**——本单元每个 throw 都判 GI 的蕴含关系，main:scene 的每个 throw 判后端装配顺序，两类失败无一条重合；判据 → main_gi.cppm 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wiring.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map.cppm"  # P2b-2c：CellMap 编辑器的**唯一**引擎侧接线（main:cell_map）——旧 4×4 编辑器路径已删除；缝 = 接线（通道/首版/帧首 drain/view 选中投影）vs 交互驱动（main:cell_map_ui）vs 无头脚本（main:cell_map_probe）vs wx 控件（main:cell_panel），失效形态不同轴。driver/probe/静态三形态共用帧首 drain；cellMapDocPresent() 为真才接线
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map.cppm"  # P2b-2c：CellMap 编辑器的**唯一**引擎侧接线（main:cell_map）——旧 4×4 编辑器路径已删除；缝 = 接线（通道/首版/帧首 drain/view 选中投影）vs 交互驱动（main:cell_map_ui）vs 无头脚本（main:cell_map_probe）vs wx 控件（game/editor/editor_cell_panel），失效形态不同轴。driver/probe/静态三形态共用帧首 drain；cellMapDocPresent() 为真才接线
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_ui.cppm"  # P2b-2b：CellMap 交互驱动（main:cell_map_ui）——把 wx 面板命令与鼠标射线翻成 CellMapSession 命令并发布 doc/view；与 main:cell_map 的「通道接线」、main:cell_map_probe 的「无头脚本」失效形态不同轴（命令没到 vs 通道断 vs 帧号写错），不 import 待删的旧网格探针
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_control.cppm"  # main:cell_map_control：交互驱动的**控制车道**分区（意图/命令/会话操作/观测发布）。拆的判据 = 职责边界（控制准入与执行 vs 鼠标/gizmo/拾取交互），直接触发 = main_cell_map_ui 实测 537/500 代码行；成员定义住同模块另一分区，类声明仍在 main:cell_map_ui
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_probe.cppm"  # P2b-2b：CellMap 无头验收脚本（main:cell_map_probe）——RGL_EDITOR_PROBE 四段 cell-* 脚本 + 每步 doc/view 发布与验收日志；与旧网格探针互不依赖（不 import Probe/ProbeStep/driveProbe），P2b-2c 删旧时零牵动
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_play.cppm"  # P3-play：村庄试玩的**引擎接线**分区（main:play）——play.lua 存在性开关 + 严格解析、池槽→实体、挂 AnimationState、每帧写主角 Transform、E 交互换宝箱 clip、postCamera 帧槽（既有槽则串接不覆盖）。拆的判据 = 生命周期阶段 + 职责：规则住 rlgame 的 mesh_play（纯值，可离线钉），本分区只做「配置→ECS 事实→帧槽」；失效形态是「接线时序/池认不出/组件没挂上/帧槽被占」，与「判错一格」不同轴。无 play.lua = 一行都不做（village / mesh_cell 旧锚逐字节不变就是这条的判据）
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_mode.cppm"  # 模式宿主（main:mode）：持 ModeStack + ControlDispatcher，帧边界 drain 协议的外壳模式命令（进入/停止试玩、返回编辑器）→ dispatcher 准入 → Start 前查已装载 PlayScript → 应用栈 → 发布模式观测 → 清本帧 InputActions → 退出试玩时 PlayScript::reset 丢弃运行态。拆的判据 = 职责（模式事实的接线 vs 编辑器交互驱动 main:cell_map_ui vs wx 控件 main:cell_panel）；无 EditorProtocol 的路径不创建它，行为不变
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_panel.cppm"  # P2b-2b：CellMap 专用 wx 面板（main:cell_panel）——pimpl 藏 wx 类型，接口只前向声明 wxWindow；控件只 ++EditorUiLink 计数信号，不碰会话/设备。与 main_wx 的旧面板并存，按 cellMapDocPresent() 分支选其一，旧面板代码逐字不动
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_imgui_wiring.cppm"  # P2b-2d：ImGui 层钩子装配分区（main:imgui_wiring）——四段挂载（InputFilter.consume / Renderer 帧末钩子 / 参数页构建器 / 编辑器叠加层绘制回调），自 main:impl 按职责拆出（加叠加层后 505/500；钩子装配 vs 启动编排失效形态不同轴 → 文件头）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_mode.cppm"  # 模式宿主（main:mode）：持 ModeStack + ControlDispatcher，帧边界 drain 协议的外壳模式命令（进入/停止试玩、返回编辑器）→ dispatcher 准入 → Start 前查已装载 PlayScript → 应用栈 → 发布模式观测 → 清本帧 InputActions → 退出试玩时 PlayScript::reset 丢弃运行态。拆的判据 = 职责（模式事实的接线 vs 编辑器交互驱动 main:cell_map_ui vs wx 控件 game/editor/editor_cell_panel）；无 EditorProtocol 的路径不创建它，行为不变
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_imgui_wiring.cppm"  # P2b-2d：编辑器 ImGui 宿主装配分区（main:imgui_wiring）——InputFilter.consume / Renderer 帧末钩子 / 编辑器叠加层绘制回调；宿主实现与三向箭头绘制在 game/editor 的 editor_imgui（editor::imgui），app 只接线、零 ImGui 类型
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wx.cppm"  # wxWidgets 外壳分区（wxFrame + 视口 + 操作面板 + 引擎线程）；无 wx 构建时退化成拒绝入口
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland.cppm"  # 原生 Wayland 视口桥主接口（聚合 iface + impl 两个分区）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland_iface.cppm"  # 原生 Wayland 视口桥接口分区（WaylandViewport / WaylandHost 声明，零 GTK 头）
@@ -1115,7 +1128,7 @@ add_dependencies(rlbase reflection_check)
 
 # ── rlgfx：Vulkan 抽象 + 设备 / 资源。vam_impl 是 VmaRaii 模块的实现 TU ─────
 # include 面归属：SDL3 头由 sdl3window.cppm（vulkan_window，本库）的 GMF include；
-# imgui 头由 imgui_layer_impl.cppm（**rlframe**）的 GMF include → 必须挂 rlframe。
+# imgui 头由 game/editor/editor_imgui_impl.cppm（**rlgame**）的 GMF include → 挂 rlgame。
 add_library(rlgfx STATIC vam_impl.cpp)
 # 外部 wl_surface 的 VkSurfaceKHR 创建（wx 原生 Wayland 视口）需要 Vulkan 的 Wayland WSI
 # 类型；rlvk.cppm 与 sdl3window.cppm 必须用同一个宏编译，否则 vk::WaylandSurfaceCreateInfoKHR
@@ -1155,10 +1168,10 @@ target_sources(rlframe PUBLIC
     FILE_SET CXX_MODULES
     FILES ${RGL_FRAME_MODULE_SOURCES}
 )
-# imgui 的 include 面在本库（imgui_layer_impl.cppm 的 GMF）——见 rlgfx 段注
+# imgui 的 include 面在 rlgame（editor_imgui_impl.cppm 的 GMF）——见 rlgfx 段注，内核四库不链接 imgui
 target_link_libraries(rlframe
     PUBLIC rlbase rlgfx rlscene
-    PRIVATE imgui::imgui httplib::httplib nlohmann_json::nlohmann_json)
+    PRIVATE httplib::httplib nlohmann_json::nlohmann_json)
 # Phase 10 批 10.4 shader 热重载（L1）：fork slangc 重编源树 shaders/ 所需三件套
 # （D11：flags = SLANG_FLAGS_STR 同源派生串，与构建期 SPV 编译 flag 恒一致；
 #  路径/flags 缺失 = wireShaderHotReload 降级关并日志）。归属 **本库**：
@@ -1169,24 +1182,11 @@ target_compile_definitions(rlframe PRIVATE
 	"RGL_SOURCE_SHADER_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/shaders\"")
 add_dependencies(rlframe reflection_check)
 
-# ── rlgame：编辑器专属层（rgl/game/<子域>/，本刀 = mesh_editor）────────────────────
-# PUBLIC 链 rlscene rlbase：game 只吃内核的组件/配置契约，内核四库零反向边（分层闸门会拦
-# 住 rlscene/rlbase import 本清单）。零 Vulkan 直接依赖；设备能力随 rlscene 传递。
-add_library(rlgame STATIC)
-target_sources(rlgame PUBLIC
-    FILE_SET CXX_MODULES
-    FILES ${RGL_GAME_MODULE_SOURCES}
-)
-target_link_libraries(rlgame PUBLIC rlscene rlbase)
-target_compile_features(rlgame PUBLIC cxx_std_23)
-target_compile_definitions(rlgame PUBLIC ${RGL_GLM_DEFINES})
-add_dependencies(rlgame reflection_check)
-
-
 # ── wxWidgets 外壳（P2 第一刀）：GUI 主循环住 wx，引擎线程渲染到包装的视口 X11 窗 ──
 # 只认 Linux/X11（XWayland）：原生 Wayland 下 wx 普通子控件没有独立 surface（spike §4.1），
 # 需要下一刀的自建 wl_subsurface + 外部 VkSurfaceKHR，本块不假装支持。
-# wx 与 GTK 都是第三方头——只在 main:wx 的 GMF 里出现（模块内部 ifdef 守门）。
+# wx 与 GTK 都是第三方头——只在 wx 外壳（main:wx / wx_input）与 game/editor 的 wx 面板里出现
+# （模块内部 ifdef 守门）；内核四库不链接 wx。
 set(RGL_WX_EDITOR_AVAILABLE FALSE)
 if(UNIX AND NOT APPLE)
     find_package(PkgConfig QUIET)
@@ -1203,6 +1203,28 @@ if(UNIX AND NOT APPLE)
         set(RGL_WX_EDITOR_AVAILABLE TRUE)
     endif()
 endif()
+
+# ── rlgame：编辑器专属层（rgl/game/<子域>/：mesh_editor 游戏域 + editor 编辑器 UI）────
+# PUBLIC 链 rlframe rlscene rlbase：game 层在 rlframe 之上（参数面板引擎用帧边界 ECS/页面契约）；
+# 内核四库零反向边（分层闸门会拦住 rlbase/rlgfx/rlscene/rlframe import 本清单）。
+# 零 Vulkan 直接依赖；设备能力随 rlscene 传递。
+add_library(rlgame STATIC)
+target_sources(rlgame PUBLIC
+    FILE_SET CXX_MODULES
+    FILES ${RGL_GAME_MODULE_SOURCES}
+)
+target_link_libraries(rlgame PUBLIC rlframe rlscene rlbase)
+target_compile_features(rlgame PUBLIC cxx_std_23)
+target_compile_definitions(rlgame PUBLIC ${RGL_GLM_DEFINES})
+# editor UI（game/editor）依赖 ImGui / wx：内核四库不再链接它们；editor::imgui 包装是唯一
+# 的 imgui 头/符号面（未来 hud::imgui 同理），wx 面板只在 RGL_WX_EDITOR_AVAILABLE 时编译。
+target_link_libraries(rlgame PRIVATE imgui::imgui)
+if(RGL_WX_EDITOR_AVAILABLE)
+    target_link_libraries(rlgame PRIVATE wx::core wx::base)
+    target_compile_definitions(rlgame PRIVATE RGL_WX_EDITOR=1)
+endif()
+add_dependencies(rlgame reflection_check)
+
 
 # rgl 可执行文件：vam_impl（VMA 编译单元）+ SPV 产物 + **剩余**模块（GLOB 减去 rlcore）
 # ── rgl 可执行文件：SPV 产物 + 入口模块（main*，含 main()）─────────────────
@@ -1261,8 +1283,4 @@ target_link_libraries(rgl
     GPUOpen::VulkanMemoryAllocator
     )
 
-# ─── Phase 10 批 10.1：IMGUI 调试面板（imgui[core,sdl3-binding,vulkan-binding,
-# docking-experimental]，features 见 vcpkg.json；头仅被 imgui_layer_impl GMF include，
-# 引擎其余模块零 imgui 依赖）───
-find_package(imgui CONFIG REQUIRED)
-target_link_libraries(rgl PRIVATE imgui::imgui)
+# ─── 编辑器 ImGui（editor::imgui，rglgame）与 wx 外壳；内核四库不直接链接 imgui ───

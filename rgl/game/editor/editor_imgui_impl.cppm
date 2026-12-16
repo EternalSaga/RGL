@@ -1,13 +1,12 @@
 module;
 #include <SDL3/SDL.h>
-#include <glm/glm.hpp>  // ParamPage 条目 get/set 用 glm::vec3（Color3/Drag3）
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_vulkan.h>
 
-module imgui_layer:impl;
+module editor_imgui:impl;
 
-import imgui_layer;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import editor_imgui;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import rlstd;
 import rlvk;
 import rllogger;
@@ -15,11 +14,9 @@ import vk_instance;
 import vk_device;
 import vk_swapchain;
 import vulkan_window;
-import profiler;  // 面板读数 = profilerSnapshotNow（Phase 10 批 10.1）
-import param_registry;  // ParamPage/条目渲染（Phase 10 批 10.2b）
 import overlay_primitives;  // OverlayFrame（通用叠加层的中性图元）
 
-namespace RGL {
+namespace RGL::editor::imgui {
 
 namespace {
 
@@ -165,74 +162,13 @@ bool initPlatformBackend(SDL_Window* sdlWindow, ImGuiIO& io, bool& sdlPlatform,
 	return true;
 }
 
-// ─── 参数条目 widget（Phase 10 批 10.2b）：每帧从源同步临时值 → widget → 编辑才写回
-//（get 每帧跑 = 配置热重载/外部改动自动反映）；label 帧间稳定 = imgui id 稳定 ───
-
-/** 标量滑条（SliderEntry）。 */
-void renderSlider(const SliderEntry& e) {
-	float v = e.get();
-	if (ImGui::SliderFloat(e.label.c_str(), &v, e.minValue, e.maxValue, "%.3f"))
-		e.set(v);
-}
-
-/** 颜色编辑（Color3Entry，HDR 线性域）。 */
-void renderColor3(const Color3Entry& e) {
-	const glm::vec3 c = e.get();
-	float rgb[3] = {c.x, c.y, c.z};
-	if (ImGui::ColorEdit3(e.label.c_str(), rgb))
-		e.set(glm::vec3(rgb[0], rgb[1], rgb[2]));
-}
-
-/** 三维拖拽（Drag3Entry）。 */
-void renderDrag3(const Drag3Entry& e) {
-	const glm::vec3 v3 = e.get();
-	float arr[3] = {v3.x, v3.y, v3.z};
-	if (ImGui::DragFloat3(e.label.c_str(), arr, e.speed, e.minValue, e.maxValue, "%.3f"))
-		e.set(glm::vec3(arr[0], arr[1], arr[2]));
-}
-
-/** 整型滑条（SliderIntEntry）。 */
-void renderSliderInt(const SliderIntEntry& e) {
-	int v = e.get();
-	if (ImGui::SliderInt(e.label.c_str(), &v, e.minValue, e.maxValue))
-		e.set(v);
-}
-
-/** 布尔开关（BoolEntry）。 */
-void renderBool(const BoolEntry& e) {
-	bool v = e.get();
-	if (ImGui::Checkbox(e.label.c_str(), &v))
-		e.set(v);
-}
-
-/** 只读文本行（TextEntry，次要色）。 */
-void renderText(const TextEntry& e) {
-	ImGui::TextDisabled("%s", e.text().c_str());
-}
-
-/** 单页条目渲染（六类 widget 顺序：float/int 滑条、布尔开关、颜色、三维拖拽、文本）。 */
-void renderPageEntries(const ParamPage& page) {
-	for (const SliderEntry& e : page.sliders)
-		renderSlider(e);
-	for (const SliderIntEntry& e : page.intSliders)
-		renderSliderInt(e);
-	for (const BoolEntry& e : page.bools)
-		renderBool(e);
-	for (const Color3Entry& e : page.colors)
-		renderColor3(e);
-	for (const Drag3Entry& e : page.drags)
-		renderDrag3(e);
-	for (const TextEntry& e : page.texts)
-		renderText(e);
-}
-
 }  // namespace
 
 /** 析构兜底：未显式 shutdown（异常路径）也不泄漏 imgui context。 */
-ImGuiLayer::~ImGuiLayer() { shutdown(); }
+Layer::~Layer() { shutdown(); }
 
-/** ImGuiLayer::init 定义（接口注释）：ctx → 字体（探测链）→ SDL3 后端 → Vulkan 后端（dynamic rendering）。 */
-bool ImGuiLayer::init(AppContext& app, DeviceContext& device, Swapchain& swapchain, SDLWindow& window,
+/** Layer::init 定义（接口注释）：ctx → 字体（探测链）→ SDL3 后端 → Vulkan 后端（dynamic rendering）。 */
+bool Layer::init(AppContext& app, DeviceContext& device, Swapchain& swapchain, SDLWindow& window,
 	std::string_view fontPath, float fontSize) {
 	auto* logger = RLLogger::getInstance();
 	if (initialized)
@@ -337,8 +273,8 @@ bool ImGuiLayer::init(AppContext& app, DeviceContext& device, Swapchain& swapcha
 	return true;
 }
 
-/** ImGuiLayer::shutdown 定义（接口注释）：后端逆序反初始化，幂等。 */
-void ImGuiLayer::shutdown() {
+/** Layer::shutdown 定义（接口注释）：后端逆序反初始化，幂等。 */
+void Layer::shutdown() {
 	if (!initialized)
 		return;
 	initialized = false;
@@ -420,8 +356,8 @@ void feedExternalMouseEvent(const SDL_Event& event) {
 	}
 }
 
-/** ImGuiLayer::handleEvent 定义（接口注释）：WantCapture 门；窗口生命周期事件恒放行。 */
-bool ImGuiLayer::handleEvent(const void* sdlEvent) {
+/** Layer::handleEvent 定义（接口注释）：WantCapture 门；窗口生命周期事件恒放行。 */
+bool Layer::handleEvent(const void* sdlEvent) {
 	if (!initialized || !sdlEvent)
 		return false;
 	const auto* event = static_cast<const SDL_Event*>(sdlEvent);
@@ -467,7 +403,7 @@ bool ImGuiLayer::handleEvent(const void* sdlEvent) {
  * 为什么需要②：字号与样式在 init 期按 uiScale 烘焙，运行中改桌面缩放（或窗口拖到另一块
  * 不同缩放的屏）不会重烘焙 ⟹ 会**静默**画错尺寸的 UI。宁可 warn 也不静默。
  */
-void ImGuiLayer::observeUiScale(vk::Extent2D extent) {
+void Layer::observeUiScale(vk::Extent2D extent) {
 	const ImGuiIO& io = ImGui::GetIO();
 	const float backendScale = io.DisplaySize.x > 0.0f
 		? static_cast<float>(extent.width) / io.DisplaySize.x
@@ -499,14 +435,14 @@ void ImGuiLayer::observeUiScale(vk::Extent2D extent) {
  * 配套另两条（缺一即"UI 变大 / 鼠标偏 scale 倍 / 仍糊"）：字号与样式缩放 → init；
  * 鼠标坐标 ×scale → handleEvent。
  */
-void ImGuiLayer::useFramebufferPixelSpace(vk::Extent2D extent) {
+void Layer::useFramebufferPixelSpace(vk::Extent2D extent) {
 	ImGuiIO& io = ImGui::GetIO();
 	io.DisplaySize = ImVec2(static_cast<float>(extent.width), static_cast<float>(extent.height));
 	io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
 }
 
-/** ImGuiLayer::renderFrame 定义（接口注释）：空 draw data 早退（不浪费 begin/end）。 */
-bool ImGuiLayer::renderFrame(vk::raii::CommandBuffer& cmd, vk::Extent2D extent,
+/** Layer::renderFrame 定义（接口注释）：空 draw data 早退（不浪费 begin/end）。 */
+bool Layer::renderFrame(vk::raii::CommandBuffer& cmd, vk::Extent2D extent,
 	vk::ImageView swapchainView) {
 	if (!initialized)
 		return false;
@@ -531,7 +467,8 @@ bool ImGuiLayer::renderFrame(vk::raii::CommandBuffer& cmd, vk::Extent2D extent,
 		observeUiScale(extent);  // 必须排在下一行之前（要读后端未覆盖前的值）
 	useFramebufferPixelSpace(extent);
 	ImGui::NewFrame();
-	buildPanels();
+	if (customDraw)
+		customDraw();
 	ImGui::Render();
 	ImDrawData* drawData = ImGui::GetDrawData();
 	if (!drawData || !drawData->Valid || drawData->CmdLists.empty())
@@ -584,57 +521,4 @@ std::function<void()> makeOverlayDraw(std::function<OverlayFrame()> build,
 	};
 }
 
-/** 面板内容（接口注释）：帧率读数 + profiler 读数区 + 参数页 TabBar（builder 非空时）。 */
-void ImGuiLayer::buildPanels() {
-	const ProfilerSnapshot snap = profilerSnapshotNow();
-	ImGui::Begin("RGL Debug");
-	// 帧率读数（上屏状态下的常显行，不依赖 profiler 门——profiler 默认关，原来整段只剩提示语）。
-	// 口径 = imgui demo overlay 同款：Framerate 是 imgui 按 io.DeltaTime 自带的 60 帧滚动平均
-	//（NewFrame 内更新），DeltaTime 由 SDL3 后端每帧按墙钟重算（相邻 NewFrame 间隔 = 帧周期）。
-	const ImGuiIO& io = ImGui::GetIO();
-	ImGui::Text("fps %.1f   %.2f ms/frame", io.Framerate, io.DeltaTime * 1000.0f);
-	if (!snap.enabled) {
-		ImGui::TextUnformatted("profiler = 0（configs/diagnostics.lua 设 profiler=N 出读数）");
-	} else {
-		ImGui::Text("frame %llu / 窗口样本 %u 帧",
-			static_cast<unsigned long long>(snap.frame), snap.sampleFrames);
-		ImGui::Text("frame      last %.2f ms   avg %.2f ms", snap.lastFrameMs, snap.frameAvgMs);
-		ImGui::Text("cpu.record avg %.2f ms", snap.cpuRecordAvgMs);
-		ImGui::Text("gpu.frame  avg %.2f ms", snap.gpuFrameAvgMs);
-	}
-	ImGui::Separator();
-	buildParamTabs();
-	ImGui::End();
-	// 自定义绘制（编辑器叠加 UI）：全部调试窗口画完之后、ImGui::Render 之前调用一次。
-	// 空回调 = 一行不跑 ⟹ 现有调试面板的行序与输出逐位不变；回调跑在 imgui 帧内，
-	// 只许通过外部捕获的命令面写状态（本层不认识 ECS/registry，见接口注释）。
-	if (customDraw)
-		customDraw();
-}
-
-/** 渲染参数页（契约 = param_registry）：TabItem per page；非当前页不渲染
- *  （条目回调不跑 = 零副作用）。 */
-void ImGuiLayer::buildParamTabs() {
-	if (!pageBuilder)
-		return;
-	const std::vector<ParamPage> pages = pageBuilder();
-	if (pages.empty())
-		return;
-	if (!ImGui::BeginTabBar("rgl_params"))
-		return;
-	for (const ParamPage& page : pages) {
-		// 批 10.7：点选跳转——构建器给「选中」页标了 selectOnPick（一次性请求，
-		// 构建器已清零）。SetSelected 让 imgui 本帧切到该页并**打断**用户当前所在
-		// 页（点选后立刻看到该物体的材质控件，是 usability 诉求本身）。
-		const ImGuiTabItemFlags flags = page.selectOnPick
-			? ImGuiTabItemFlags_SetSelected
-			: ImGuiTabItemFlags_None;
-		if (!ImGui::BeginTabItem(page.name.c_str(), nullptr, flags))
-			continue;  // 非当前页不渲染（条目回调不跑 = 零副作用）
-		renderPageEntries(page);
-		ImGui::EndTabItem();
-	}
-	ImGui::EndTabBar();
-}
-
-}  // namespace RGL
+}  // namespace RGL::editor::imgui

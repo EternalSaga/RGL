@@ -3,7 +3,7 @@ module;
 export module test_editor_ui_link;
 
 /**
- * 编辑器**引擎内部**状态面（被测 = rgl/game/mesh_editor/editor_ui_link.cppm，纯 CPU）。
+ * 编辑器**引擎内部**状态面（被测 = rgl/game/editor/editor_ui_link.cppm，纯 CPU）。
  *
  * wx 控制面（意图/命令/观测/资产表）已迁到 editor_protocol，判据在
  * tests/test_editor_protocol.cppm；本文件只钉剩下的内部状态：

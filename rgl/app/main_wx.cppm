@@ -8,7 +8,7 @@ module;
 #include <wx/wx.h>
 #include <wx/dcclient.h>   // wxPaintDC（视口重绘）
 #include <wx/msgdlg.h>     // wxMessageBox（后端未识别）
-#include <wx/panel.h>      // 右侧面板容器（控件本体在 main:cell_panel）
+#include <wx/panel.h>      // 右侧面板容器（控件本体住 game/editor）
 #include <wx/spinctrl.h>   // focusIsTextInput 的 wxSpinCtrl/wxSpinButton 判定
 #include <gtk/gtk.h>
 #include <gdk/gdkx.h>
@@ -37,14 +37,16 @@ module;
  * `SDL_PushEvent` 投进引擎唯一的轮询点。动作层（input_map）与相机零改动。
  *
  * ## 本文件不做什么
- * 不持 doc、不做拾取、不直接改 session、不建面板控件：分别住 `main:cell_map`（接线）、
- * `main:cell_map_ui`（驱动）、`main:cell_panel`（面板）。这里只管窗口/视口/输入转发/
- * 引擎线程——doc 的唯一写者仍是引擎侧的 CellMapSession。旧 4×4 编辑器已随 P2b-2c 删除。
+ * 不持 doc、不做拾取、不直接改 session、不建编辑器 UI 内容：面板住 `game/editor` 的
+ * `editor_cell_panel` / `editor_param_panel` 模块，编辑器语义住 `rlgame`。这里只管
+ * 窗口/视口/输入转发/引擎线程——doc 的唯一写者仍是引擎侧的 CellMapSession。
  */
 module main:wx;
 
 import main;
-import :cell_panel;  // CellMap 面板（唯一的面板；pimpl 藏 wx 类型）
+import editor_cell_panel;  // CellMap 编辑器 wx 面板（rlgame: game/editor）
+import editor_param_panel; // 渲染参数 wx 弹窗（rlgame: game/editor）
+import param_bridge;       // 参数值通道（引擎侧发布快照，wx 侧提交写）
 import rlstd;
 import rllogger;
 import editor_ui_link;  // EditorUiLink / EditorEngineState
@@ -58,7 +60,7 @@ import editor_protocol; // EditorProtocol（面板 ↔ 内核协议；wx 面板�
 namespace RGL {
 namespace {
 
-/** 本文件仍需的控件 id：视口 + 两个定时器；面板控件 id 全在 main:cell_panel。 */
+/** 本文件仍需的控件 id：视口 + 两个定时器；面板控件 id 全在 game/editor 的 editor_cell_panel / editor_param_panel。 */
 enum : int {
 	kIdViewport = wxID_HIGHEST + 1,
 	kIdStatusTimer,
@@ -110,6 +112,7 @@ public:
 		}
 		link = std::make_shared<EditorUiLink>();
 		protocol = std::make_shared<EditorProtocol>();
+		paramBridge = std::make_shared<ParamBridge>();
 		frame = new wxFrame(nullptr, wxID_ANY, wxString::FromUTF8("RGL 网格编辑器（wx + Vulkan）"),
 			wxDefaultPosition, wxSize(1600, 900));
 		frame->SetClientSize(1600, 900);
@@ -119,9 +122,11 @@ public:
 		viewport->SetBackgroundStyle(wxBG_STYLE_PAINT);
 		auto* panel = new wxPanel(frame, wxID_ANY);
 
-		// 唯一的面板：CellMap（旧 4×4 面板已随 P2b-2c 删除）。
+		// 右侧 CellMap 操作面板 + 独立的参数弹窗（“窗口”菜单挂在 frame 上）。
 		cellPanel = std::make_unique<CellMapPanel>();
 		cellPanel->build(panel, *protocol);
+		paramPanel = std::make_unique<ParamPanel>();
+		paramPanel->build(frame, *paramBridge);
 		auto* sizer = new wxBoxSizer(wxHORIZONTAL);
 		sizer->Add(viewport, 1, wxEXPAND);
 		sizer->Add(panel, 0, wxEXPAND);
@@ -218,6 +223,7 @@ private:
 		EngineLaunchOptions options;
 		options.editorUi = link;
 		options.editorProtocol = protocol;
+		options.paramBridge = paramBridge;
 		options.editorInput = true;
 		if (wayland) {
 			if (!waylandReady)
@@ -401,9 +407,10 @@ private:
 			logger->warn("wx editor: SDL_PushEvent({}) 失败（事件队列满或未初始化）", what);
 	}
 
-	/** 把引擎侧状态刷进面板（100–150ms 一次，足够看；不做每帧同步）。 */
+	/** 把引擎侧状态刷进面板与参数弹窗（150ms 一次，足够看；不做每帧同步）。 */
 	void RefreshStatus() {
 		cellPanel->refresh(*protocol);  // 观测快照（doc 版本/栈深/选中/状态行/拒绝原因）
+		paramPanel->refresh(*paramBridge);  // 参数页快照（不存在的页不出现）
 	}
 
 	/** 关窗：先让引擎退出并 join，再销毁窗口（SDL 包的是视口窗口，不能反过来）。 */
@@ -415,6 +422,7 @@ private:
 		link->stopRequested = true;
 		if (engineThread.joinable())
 			engineThread.join();
+		paramPanel->shutdown();
 		if (waylandReady) {
 			waylandHost.destroy(wl);
 			waylandReady = false;
@@ -424,7 +432,9 @@ private:
 
 	std::shared_ptr<EditorUiLink> link;      ///< 引擎内部状态面（gizmo/叠加层/停止旗标）
 	std::shared_ptr<EditorProtocol> protocol; ///< wx 面板 ↔ 内核协议
-	std::unique_ptr<CellMapPanel> cellPanel;  ///< 唯一的面板（CellMap）
+	std::shared_ptr<ParamBridge> paramBridge; ///< 参数弹窗 ↔ 引擎值通道
+	std::unique_ptr<CellMapPanel> cellPanel;  ///< 右侧编辑器面板（CellMap）
+	std::unique_ptr<ParamPanel> paramPanel;   ///< 渲染参数弹窗（“窗口”菜单）
 	wxFrame* frame = nullptr;
 	wxWindow* viewport = nullptr;
 	wxTimer* statusTimer = nullptr;
