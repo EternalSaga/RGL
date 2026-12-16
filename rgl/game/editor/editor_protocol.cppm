@@ -5,7 +5,7 @@ import control_dispatch;  // ControlRequest / ControlMode（面板请求的准�
 import mode_stack;       // ShellModeCommand（外壳模式命令队列的元素类型）
 
 /**
- * editor_protocol —— wx 控件 ↔ 内核的**类型化协议**（rlgame：零 wx / 零 SDL / 零 ECS /
+ * editor_protocol —— wx 控件 ↔ 内核的**类型化协议**（rleditor：零 wx / 零 SDL / 零 ECS /
  * 零 Vulkan）。设计稿 = docs/控制入口与wx协议_设计.md §4.1–§4.6、§5 第 2 段。
  *
  * ## 这条缝是什么
@@ -102,6 +102,7 @@ export enum class EditorCommandKind : uint8_t {
 	DeleteSelected,///< 删除选中摆放
 	Undo,          ///< 撤销
 	Redo,          ///< 重做
+	Save,          ///< 规范化 doc 原子保存到项目文件（不算 doc 编辑；刷新脏位）
 };
 
 /** 一条已入队的命令：`sequence` 由协议在提交时分配（拒绝原因归因用，单调递增）。 */
@@ -124,6 +125,7 @@ export struct EditorPublish {
 	uint32_t redoDepth = 0;       ///< 重做栈深
 	int64_t selectedPlacement = -1;  ///< 选中摆放 id；-1 = 无
 	uint32_t selectedAsset = 0;   ///< 选中摆放的 asset；无选中 = 0
+	bool dirty = false;           ///< 当前 doc 与保存点是否有差异（规范化字节摘要）
 	int32_t selectedCellX = -1;   ///< 选中足迹最小角 x；无选中 = -1
 	int32_t selectedCellZ = -1;   ///< 选中足迹最小角 z；无选中 = -1
 	int32_t selectedLevel = 0;    ///< 选中摆放层；无选中 = 0
@@ -145,6 +147,7 @@ export struct EditorObservation {
 	uint32_t redoDepth = 0;          ///< 重做栈深
 	int64_t selectedPlacement = -1;  ///< 选中摆放 id；-1 = 无
 	uint32_t selectedAsset = 0;      ///< 选中摆放 asset；无 = 0
+	bool dirty = false;              ///< 当前 doc 与保存点是否有差异（规范化字节摘要）
 	int32_t selectedCellX = -1;      ///< 选中足迹最小角 x
 	int32_t selectedCellZ = -1;      ///< 选中足迹最小角 z
 	int32_t selectedLevel = 0;       ///< 选中层
@@ -274,8 +277,8 @@ export [[nodiscard]] ControlRequest intentRequest(EditorIntentField field);
 /**
  * 动作层快捷键 → dispatcher 请求。**不是 wx 面板**：来源是 SDL3 视口的动作层，
  * owner 是 `{Editor, "editor.shortcut"}`，channel 仍与对应命令同名（`editor.undo` /
- * `editor.redo`），一次性不可丢弃。
- * @param kind 命令种类（当前快捷键只产生 Undo/Redo）
+ * `editor.redo` / `editor.save`），一次性不可丢弃。
+ * @param kind 命令种类（当前快捷键产生 Undo/Redo/Save）
  * @return 待准入的请求
  */
 export [[nodiscard]] ControlRequest shortcutRequest(EditorCommandKind kind);

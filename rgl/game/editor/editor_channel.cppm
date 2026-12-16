@@ -5,7 +5,7 @@
 //
 // ## 缝的判据（不是文件余量）
 // 这份通信搬的是编辑器线程 ↔ 引擎线程的 doc/view/命令与事实槽，属于**编辑器语义**：
-// 零 VkDevice、零 ECS、零 JSON、零网络，但按用户裁决住 rlgame（rgl/game/mesh_editor/），
+// 零 VkDevice、零 ECS、零 JSON、零网络，但按分层裁决住 rleditor（rgl/game/editor/），
 // 不进 rlbase 内核。它不能被塞进渲染侧：编辑器侧要能在没有设备、没有场景库的单测里
 // 直接构造并断言；也不能塞进 UI 侧：引擎线程是另一个 TU，只能 import 同一份类型才能
 // 不重编出第二套协议。契约（发布序号 / view.docGeneration / 覆盖写）本刀逐字不变。

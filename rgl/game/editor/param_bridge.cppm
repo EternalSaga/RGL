@@ -2,7 +2,7 @@ module;
 #include <glm/glm.hpp>  // ParamPage 的颜色 / 三维向量回调值
 
 /**
- * param_bridge —— 渲染参数页的**线程安全值通道**（rlgame: `game/editor`；零 wx / 零 SDL / 零 ECS / 零设备）。
+ * param_bridge —— 渲染参数页的**线程安全值通道**（rleditor: `game/editor`；零 wx / 零 SDL / 零 ECS / 零设备）。
  *
  * ## 为什么需要它
  * 参数页（`ParamPage`）里的 get/set 回调直接读写 registry / AssetTable，只能在引擎线程执行；

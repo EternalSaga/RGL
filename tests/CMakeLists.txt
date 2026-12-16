@@ -113,17 +113,18 @@ set(RGL_TEST_SOURCES
     test_lua_config.cppm        # 2026-11-10 sol2→lua_cpp 迁移：`LuaValue` 的 nil / false / 类型不符 三态边界（false 是值不是缺键；非布尔一律 nullopt 不做 truthiness 转换）——全项目每枚可选键的「缺省回落」都踩在这个判据上，而它由 VM 语义决定，不由读取侧的 `if` 决定
     test_gpu_poison.cppm        # 债-140 H3 毒化实验的纯函数面：毒值恒非零 + 逐字节小端 + 尾部不留洞不越界 + scope fail-fast + 🔴 门关三目标全 false（"门关=逐位不变"的唯一机器判据）
     test_blackbox.cppm          # 债-140 A1/A2：FNV 摘要公开向量 + 首末行摘取 hasRows 反向 + ndjson 里 COUNT 与 rows 各自在场 + 自证 push 超限不截断 + 🔴 五条自证谓词的 CPU 镜像（每条含相邻合法界；shader 侧判据唯一可单测的那一份）
-    test_editor_channel.cppm    # 编辑器→引擎通道的所有权与合并语义（rlgame）：1000 版覆盖写只留最新 + take 不重复给 + 后发布覆盖先发布（不比较 generation、不加守卫）+ view/doc 独立 + 编辑器侧撤销重放旧内容领新序号 101..180 且哈希 = 第 80 版 + view 适用性正反两半 + 本地拾取纯函数（签名不许带通道）+ 试玩生命周期 + 队满返回 false + 双线程 10000 版单调/无撕裂。契约九例原样保留，只改 CMake 归属
-    test_editor_protocol.cppm   # wx ↔ 内核协议（rlgame，纯 CPU）：意图 LWW 不累积 / 命令 FIFO 且序号单调、满 32 当场拒绝、取空 nullopt / 观测整快照与 revision 单调（publish 不抹 engineState、拒绝账、资产表）/ 拒绝原因与累计计数 / 资产表按稳定 asset id 而非下标 / 面板请求形状契约（wx 来源、Editor owner、命令不可丢弃）且真 dispatcher 全准入 / 并发提交与取走不丢命令；外壳模式命令 FIFO/容量满拒绝/取空、模式观测字段（publish 不抹）、并发不丢；P-M1–P-M14 变异红线
-    test_editor_ui_link.cppm    # wx 外壳 ↔ 引擎线程命令面（rlgame）：计数信号并发自增不丢步（4 线程 × 2000）+ 水平量 last-write-wins + 状态行覆盖/清空 + 双线程写读不撕裂
-    test_mesh_cell_edit.cppm    # P1 撤销命令格式 apply/revert（rlgame，纯 CPU）：单/三通道 cell 改值整体比回原件 + Add/Remove/Modify 三种摆放编辑 + 过期/重叠/越界/重复 cell/改 id/二次 apply 失败且 map 逐字段不变 + 空命令 + 1500² 边界格与跨块足迹脏集合正反同集；M1–M9 变异红线
+    test_editor_channel.cppm    # 编辑器→引擎通道的所有权与合并语义（rleditor）：1000 版覆盖写只留最新 + take 不重复给 + 后发布覆盖先发布（不比较 generation、不加守卫）+ view/doc 独立 + 编辑器侧撤销重放旧内容领新序号 101..180 且哈希 = 第 80 版 + view 适用性正反两半 + 本地拾取纯函数（签名不许带通道）+ 试玩生命周期 + 队满返回 false + 双线程 10000 版单调/无撕裂。契约九例原样保留，只改 CMake 归属
+    test_editor_protocol.cppm   # wx ↔ 内核协议（rleditor，纯 CPU）：意图 LWW 不累积 / 命令 FIFO 且序号单调、满 32 当场拒绝、取空 nullopt / 观测整快照与 revision 单调（publish 不抹 engineState、拒绝账、资产表）/ 拒绝原因与累计计数 / 资产表按稳定 asset id 而非下标 / 面板请求形状契约（wx 来源、Editor owner、命令不可丢弃）且真 dispatcher 全准入 / 并发提交与取走不丢命令；外壳模式命令 FIFO/容量满拒绝/取空、模式观测字段（publish 不抹）、并发不丢；P-M1–P-M14 变异红线
+    test_editor_ui_link.cppm    # wx 外壳 ↔ 引擎线程命令面（rleditor）：计数信号并发自增不丢步（4 线程 × 2000）+ 水平量 last-write-wins + 状态行覆盖/清空 + 双线程写读不撕裂
+    test_mesh_cell_edit.cppm    # P1 撤销命令格式 apply/revert（rleditor，纯 CPU）：单/三通道 cell 改值整体比回原件 + Add/Remove/Modify 三种摆放编辑 + 过期/重叠/越界/重复 cell/改 id/二次 apply 失败且 map 逐字段不变 + 空命令 + 1500² 边界格与跨块足迹脏集合正反同集；M1–M9 变异红线
     test_mesh_cell_map_io.cppm  # P1 CellMap Lua wire format（rlgame，纯 CPU）：小地图/1500² 九带往返逐字段恒等 + 两次序列化字节相同 + payload < 32KiB + 相邻同值 run 归一化 + level_height 缺省；反向覆盖未知键（含派生列 placement）/版本/run 形态/placement 与 link 坏值；M1–M9 变异红线
+    test_mesh_cell_map_doc.cppm  # 网格编辑器 doc 磁盘出口（rlgame，纯 CPU）：FNV-1a 64 公开向量 + 原子 tmp/rename 写出规范化字节 + 重读往返/覆盖写 + 非法地图/缺目录/rename 失败不改已有文件且不留 tmp；D-M1–D-M7 变异红线
     test_mesh_terrain_io.cppm  # P3-minimal 地形 sidecar 导入（rlgame，纯 CPU）：sidecar 四列逐格 + links 排序规范化 + mesh 身份逐值；links 键必填与空表可收成对；表头七字段逐个失配点名两边值；doc 带列/links = 两份真相拒；摆放叠加 + 派生列手铺锚 + 列只来自 sidecar；mesh_hash 正反（临时文件，期望值取自 python/sha1sum/openssl 三方一致）+ 缺失/脏形态各点名；parseCellMap 遇 terrain_source 拒（含"列齐全夹带该键会被静默收下"那条阳性锚点）；file_sha1 已知答案（空串 / "abc" / 56B 跨块填充 / 1e6 长输入 / 64KiB+7 流式）；文件头声明 M1–M9 变异红线，本刀实跑 M1–M6 各自红
     test_mesh_cell_map.cppm     # P1 CellMap SoA 数据层（rlgame，纯 CPU）：非方形/1500² 行主序索引 + 四列 11.25MB 锚 + 四 yaw 足迹 + 派生列重建（填/清/越界/重叠点名）+ validate 全规则反向（尺寸/上限/单位/原点/列长/id/足迹/yaw/scale/door/重叠/漂移/links）+ 576 脏块边界与跨块裁剪；M1–M9 变异红线
-    test_mesh_placement_tool.cppm  # P2a 摆放工具纯函数（rlgame，纯 CPU）：吸附 floor 边界/负坐标/右或下界外/非整数 origin/unit 0.33 + 足迹层号平与起伏 + id 分配与耗尽 + yaw 四档与负/400 步 + 2.2×3.2 适配 0.33/1.1 闭式与上下界 clamp + 缩放手柄往返/非法值 + checkPlacement 全字段与 ignoreId；M1–M8 变异红线
-    test_mesh_gizmo_hit.cppm       # 三向箭头屏幕命中纯算术（rlgame，纯 CPU）：线段距离夹端点/退化线段 + 命中半径外不认 + 共用原点按方向破平局（次序反过来仍取对的那根）+ 步数半步进位与负向对称/非法步长 + 格线窗口小图整图/大图 ±16 夹图界；M1–M5 变异红线
-    test_mesh_cell_overlay.cppm   # 债-226：叠加层中性原语构建（rlgame，纯 CPU、零 ImGui）：空状态 + 辅助线样式/文字 + 放置工具不画箭头 + 三轴次序与颜色 + 活动轴优先悬停 + 无效/退化轴过滤；M1–M5 变异红线
-    test_mesh_cell_session.cppm  # P2a 会话层（rlgame，纯 CPU）：首版 gen1/payload 往返 + 自动与显式 id + add/remove/move/rotate/scale/level/fit 各自 doc 正确、undo/redo 逐字段还原 + 新编辑截断重做 + 拒绝/无变化/空命令不领序号 + 旋转后越界或重叠拒绝 + 混合命令一条撤销；M1–M9 变异红线
+    test_mesh_placement_tool.cppm  # P2a 摆放工具纯函数（rleditor，纯 CPU）：吸附 floor 边界/负坐标/右或下界外/非整数 origin/unit 0.33 + 足迹层号平与起伏 + id 分配与耗尽 + yaw 四档与负/400 步 + 2.2×3.2 适配 0.33/1.1 闭式与上下界 clamp + 缩放手柄往返/非法值 + checkPlacement 全字段与 ignoreId；M1–M8 变异红线
+    test_mesh_gizmo_hit.cppm       # 三向箭头屏幕命中纯算术（rleditor，纯 CPU）：线段距离夹端点/退化线段 + 命中半径外不认 + 共用原点按方向破平局（次序反过来仍取对的那根）+ 步数半步进位与负向对称/非法步长 + 格线窗口小图整图/大图 ±16 夹图界；M1–M5 变异红线
+    test_mesh_cell_overlay.cppm   # 债-226：叠加层中性原语构建（rleditor，纯 CPU、零 ImGui）：空状态 + 辅助线样式/文字 + 放置工具不画箭头 + 三轴次序与颜色 + 活动轴优先悬停 + 无效/退化轴过滤；M1–M5 变异红线
+    test_mesh_cell_session.cppm  # P2a 会话层（rleditor，纯 CPU）：首版 gen1/payload 往返 + 自动与显式 id + add/remove/move/rotate/scale/level/fit 各自 doc 正确、undo/redo 逐字段还原 + 新编辑截断重做 + 拒绝/无变化/空命令不领序号 + 旋转后越界或重叠拒绝 + 混合命令一条撤销 + 内容哈希脏判断（编辑脏/保存干净/撤销回保存点干净/加载旧格式按规范化字节干净/保存失败不改保存点）；M1–M9 变异红线
     test_mesh_cell_apply.cppm   # P2b-1 CellMap → ECS 投影（rlgame，零设备）：闭式矩阵逐列（yaw=90 足迹交换、中心 x/z + 视觉三轴×scale + 层高半高）+ 三份 Transform 派生 + CullSphere 不变 + 同资产 id 升序占槽/删后重排/旧槽 y=-50 保留 baseScale + 多资产不串池 + 容量/缺 info/缺池/缺 Transform/非法尺寸失败且哨兵逐位不变 + bindings 与纯查询一致/空摆放空绑定 + 按 objectSlot 升序与失败分布；M1–M10 变异红线
     test_camera_ray.cppm        # 相机/投影/射线共享判据（rlbase camera）：composeProj 与 glm::perspective 逐位同 + 中心像素方向 + Y 翻转/非对称视口 + 投影→反投影往返 + 退化视口/奇异矩阵 nullopt
     test_highlight_filter.cppm  # 高亮选择两条纯判据（rlscene）：highlightMatches 空集合/多槽命中/邻槽不亮 + collectHighlightSlots 选根亮子树（深度 2）/选枝只亮一枝/空选中；旧「按材质过滤」的失效形态（选中就全亮）在这里必红
@@ -190,7 +191,7 @@ set(RGL_TEST_SOURCES
     test_render_graph_commit.cppm  # S5b-2：commit 写者契约（fake sink 的成功/拒绝/无 sink/常驻门先于写者/混合队列/取消/幂等/A→B→A）；按职责从 editor 用例拆出（事务时序 vs 队列副作用），原文件已贴 500 行护栏
     test_render_graph_params.cppm  # S5 最后一刀：参数面（hot-only / 图提交 / 无操作三分类，效果门与实现门，节点新激活全量同步）；fake sink 纯 CPU
     test_scene_param_mirror.cppm   # S5 最后一刀：hot 参数镜像表（目录全覆盖 + 非默认逐字段读回 + 未知参数响亮拒绝）；拆自参数面用例的判据 = 输入输出对象不同（ctx 字段 vs service 事务）
-    test_param_bridge.cppm      # 参数面板值通道（rlgame: game/editor，纯 CPU）：六类 ParamPage → 纯值快照 / 写回按 page+label+kind 精确匹配并夹范围 / 写请求同 key 合并与容量拒绝 / 快照 revision 单调 + 双线程读写不撕裂；B-M1–B-M5 变异红线
+    test_param_bridge.cppm      # 参数面板值通道（rleditor: game/editor，纯 CPU）：六类 ParamPage → 纯值快照 / 写回按 page+label+kind 精确匹配并夹范围 / 写请求同 key 合并与容量拒绝 / 快照 revision 单调 + 双线程读写不撕裂；B-M1–B-M5 变异红线
     test_param_pages.cppm       # 参数页可见性（rlframe，纯 CPU）：水面仅在 WaterTuning.enabled=true 出现且控件写回真实参数 / 无灯光无材质无选中不留空页 / “选中”页只在有选中实体时出现，选中变化只触发一次 selectOnPick、取消选中后重置可再弹；P-M1–P-M3 变异红线
     test_render_graph_concurrency.cppm  # S5b-3：整份状态 + 单所有者跨线程读（T1 版本自洽 / T2 跨类型 FIFO / T3 owner 守卫 / T4 并发压力 / T5 停机终态 / submitState 校验 / overrides 随操作走）；失效形态 = 读回复混版与 ticket 悬挂，独立成文件
     test_render_graph_feature_compiler.cppm  # S1 特性契约：plan/ops 与旧装饰器逐字段等价（velocity / velocity_skinned / contact_shadow / point_shadows）+ adoptFeature/adoptIntentSlot 拒绝面 + 每种 edit op 的校验
@@ -479,7 +480,7 @@ target_sources(rgl_tests PRIVATE ${IZB_SPIKE_MESH_SPV} ${IZB_SPIKE_FRAG_SPV}
 # 判别 = doctest 测试套件（本构建 TEST_CASE 宏只接受一个参数，tag 形态不存在），
 # 不是 tag，也不是链接面。
 target_link_libraries(rgl_tests
-    PUBLIC rgl_test_support rlbase rlgfx rlscene rlframe rlgame
+    PUBLIC rgl_test_support rlbase rlgfx rlscene rlframe rlgame rleditor
     PRIVATE Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator SDL3::SDL3 imgui::imgui
             nlohmann_json::nlohmann_json)  # test_burst_protocol 的入参类型（rlbase 里是 PRIVATE，不传递）
 # 图像编解码/tinygltf 随 rlbase 传递（静态库 PRIVATE 链接经 $<LINK_ONLY:…> 保序），

@@ -10,7 +10,7 @@ module;
 #endif
 #include <fmt/format.h>
 /**
- * editor_cell_panel —— CellMap 编辑器的 wx 操作面板（rlgame：`game/editor` 编辑器 UI）。
+ * editor_cell_panel —— CellMap 编辑器的 wx 操作面板（rleditor：`game/editor` 编辑器 UI）。
  *
  * ## 这条缝的判据（职责，不是"哪边有空位"）
  * `main:wx`（app 外壳）只负责窗口/视口/输入转发/引擎线程；本模块属于**编辑器 UI 内容**，
@@ -67,7 +67,7 @@ namespace {
 enum : int {
 	kCellTool = wxID_HIGHEST + 1000,
 	kCellAsset, kCellRotate, kCellScaleUp, kCellScaleDown, kCellFit,
-	kCellLevelUp, kCellLevelDown, kCellDelete, kCellUndo, kCellRedo,
+	kCellLevelUp, kCellLevelDown, kCellDelete, kCellUndo, kCellRedo, kCellSave,
 	kCellFollow, kCellStartPlaytest, kCellStopPlaytest, kCellReturnEditor,
 };
 
@@ -95,7 +95,7 @@ struct CellMapPanel::Impl {
 	wxButton* startPlaytest = nullptr;
 	wxButton* stopPlaytest = nullptr;
 	wxButton* returnEditor = nullptr;
-	std::vector<wxButton*> commandButtons;  ///< 九个编辑命令按钮（试玩下整组禁用）
+	std::vector<wxButton*> commandButtons;  ///< 编辑命令按钮（含保存；试玩下整组禁用）
 	// 下拉内容的本地缓存：size + 首条 label 判变，避免每 150ms 重建（选择会丢）。
 	size_t assetCount = 0;
 	std::string firstAssetLabel;
@@ -170,7 +170,33 @@ struct CellMapPanel::Impl {
 				.detail = result.reason, .sequence = 0});
 	}
 
-	/** 建右侧竖排：标题 → 工具 → 九个命令按钮 → 跟随 → 状态 → 提示。 */
+	/** 命令按钮组：旋转/缩放/适配/层/删除/撤销/重做/保存（试玩下由 refresh 整组禁用）。 */
+	void buildCommandButtons(wxWindow* parent, wxBoxSizer* root, EditorProtocol& protocol) {
+		struct ButtonSpec { int id; const char* label; EditorCommandKind kind; };
+		const ButtonSpec specs[] = {
+			{kCellRotate, "旋转 90°", EditorCommandKind::Rotate},
+			{kCellScaleUp, "缩放 +5%", EditorCommandKind::ScaleUp},
+			{kCellScaleDown, "缩放 −5%", EditorCommandKind::ScaleDown},
+			{kCellFit, "适配占格", EditorCommandKind::Fit},
+			{kCellLevelUp, "层 +1", EditorCommandKind::LevelUp},
+			{kCellLevelDown, "层 −1", EditorCommandKind::LevelDown},
+			{kCellDelete, "删除", EditorCommandKind::DeleteSelected},
+			{kCellUndo, "撤销", EditorCommandKind::Undo},
+			{kCellRedo, "重做", EditorCommandKind::Redo},
+			{kCellSave, "保存", EditorCommandKind::Save},
+		};
+		for (const auto& spec : specs) {
+			auto* button = std::make_unique<wxButton>(parent, spec.id,
+				wxString::FromUTF8(spec.label)).release();
+			button->Bind(wxEVT_BUTTON, [this, &protocol, kind = spec.kind](wxCommandEvent&) {
+				submit(protocol, kind);
+			}, spec.id);
+			root->Add(button, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
+			commandButtons.push_back(button);
+		}
+	}
+
+	/** 建右侧竖排：标题 → 工具 → 命令按钮 → 跟随 → 状态 → 提示。 */
 	void buildUi(wxWindow* parent, EditorProtocol& protocol) {
 		// wx 控件由父窗口/SetSizer 接管所有权：make_unique 建完 release 交给 wx，
 		// 既满足"禁裸 new"的护栏，也不在面板析构时二次释放。
@@ -236,27 +262,7 @@ struct CellMapPanel::Impl {
 			protocol.setIntent(intents);
 		}, kCellAsset);
 
-		struct ButtonSpec { int id; const char* label; EditorCommandKind kind; };
-		const ButtonSpec specs[] = {
-			{kCellRotate, "旋转 90°", EditorCommandKind::Rotate},
-			{kCellScaleUp, "缩放 +5%", EditorCommandKind::ScaleUp},
-			{kCellScaleDown, "缩放 −5%", EditorCommandKind::ScaleDown},
-			{kCellFit, "适配占格", EditorCommandKind::Fit},
-			{kCellLevelUp, "层 +1", EditorCommandKind::LevelUp},
-			{kCellLevelDown, "层 −1", EditorCommandKind::LevelDown},
-			{kCellDelete, "删除", EditorCommandKind::DeleteSelected},
-			{kCellUndo, "撤销", EditorCommandKind::Undo},
-			{kCellRedo, "重做", EditorCommandKind::Redo},
-		};
-		for (const auto& spec : specs) {
-			auto* button = std::make_unique<wxButton>(parent, spec.id,
-				wxString::FromUTF8(spec.label)).release();
-			button->Bind(wxEVT_BUTTON, [this, &protocol, kind = spec.kind](wxCommandEvent&) {
-				submit(protocol, kind);
-			}, spec.id);
-			add(button);
-			commandButtons.push_back(button);
-		}
+		buildCommandButtons(parent, root, protocol);
 
 		follow = std::make_unique<wxCheckBox>(parent, kCellFollow,
 			wxString::FromUTF8("相机跟随选中摆放")).release();
@@ -271,7 +277,7 @@ struct CellMapPanel::Impl {
 		auto* hint = std::make_unique<wxStaticText>(parent, wxID_ANY, wxString::FromUTF8(
 			"左键 = 当前工具，右键拖 = 轨道，滚轮 = 缩放，WASD/方向键 = 移动。\n"
 			"选择工具按住左键拖动建筑 = 移动摆放，松手落位。\n"
-			"Ctrl+Z 撤销 / Ctrl+Y 重做。")).release();
+			"Ctrl+Z 撤销 / Ctrl+Y 重做 / Ctrl+S 保存。")).release();
 		hint->SetForegroundColour(wxColour(80, 80, 80));
 		hint->Wrap(240);
 		add(hint);
@@ -305,8 +311,9 @@ void CellMapPanel::refresh(EditorProtocol& protocol) {
 	const bool editing = observation.mode == ControlMode::Editor;
 	std::string text = Impl::engineLine(observation.engineState);
 	text += fmt::format("模式：{}\n", editing ? "编辑器" : "试玩");
-	text += fmt::format("doc 版本：{}\n撤销栈：{}　重做栈：{}\n",
-		observation.docGeneration, observation.undoDepth, observation.redoDepth);
+	text += fmt::format("doc 版本：{}（{}）\n撤销栈：{}　重做栈：{}\n",
+		observation.docGeneration, observation.dirty ? "有未保存更改" : "已保存",
+		observation.undoDepth, observation.redoDepth);
 	text += Impl::selectionLine(observation);
 	if (!observation.statusLine.empty())
 		text += "\n" + observation.statusLine;

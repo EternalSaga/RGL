@@ -226,6 +226,7 @@ TEST_CASE("默认表：缺文件时回退，W/A/S/D + 左键 + 滚轮逐项生�
 	CHECK(map->bindings.at("orbit")[0] == "mouse:left");
 	CHECK(map->bindings.at("editor.undo")[0] == "key:ctrl+z");
 	CHECK(map->bindings.at("editor.redo")[0] == "key:ctrl+y");
+	CHECK(map->bindings.at("editor.save")[0] == "key:ctrl+s");
 	CHECK(map->bindings.at("physics.throw")[0] == "key:f");
 	CHECK(map->bindings.at("physics.push")[0] == "key:g");
 	CHECK(map->bindings.at("physics.reset")[0] == "key:r");

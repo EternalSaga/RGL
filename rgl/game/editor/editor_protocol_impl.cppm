@@ -138,6 +138,7 @@ void EditorProtocol::publish(EditorPublish update) {
 	latest.redoDepth = update.redoDepth;
 	latest.selectedPlacement = update.selectedPlacement;
 	latest.selectedAsset = update.selectedAsset;
+	latest.dirty = update.dirty;
 	latest.selectedCellX = update.selectedCellX;
 	latest.selectedCellZ = update.selectedCellZ;
 	latest.selectedLevel = update.selectedLevel;
@@ -172,6 +173,7 @@ std::string_view editorCommandName(EditorCommandKind kind) {
 		case EditorCommandKind::DeleteSelected: return "editor.delete";
 		case EditorCommandKind::Undo: return "editor.undo";
 		case EditorCommandKind::Redo: return "editor.redo";
+		case EditorCommandKind::Save: return "editor.save";
 	}
 	return "editor.unknown";
 }

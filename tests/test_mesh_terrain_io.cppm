@@ -167,6 +167,14 @@ return {
 }
 )";
 
+/** 序列化成功（失败时把完整 Error 串摊出来）。 */
+std::string luaSourceOrFail(const CellMap& map) {
+	auto text = toLuaSource(map);
+	if (!text.has_value())
+		FAIL("序列化失败：" << text.error().message);
+	return *text;
+}
+
 /** 解析 sidecar 成功（失败时把完整 Error 串摊出来，否则红得没法归因）。 */
 TerrainSidecar sidecarOrFail(std::string_view source) {
 	auto parsed = parseTerrainSidecar(rootOf(source));
@@ -235,7 +243,7 @@ TEST_CASE("mesh_terrain_io：sidecar 正解析——四列逐格、links 规范�
 TEST_CASE("mesh_terrain_io：sidecar 的列/links 与 cell_map wire format 同构（toLuaSource 往返）") {
 	const CellMap terrain = sidecarOrFail(kSidecar).map;
 	// 共享读取器的意义：sidecar 的图序列化后能当普通 doc 读回来，逐字段相等（同一条方言）。
-	const std::string text = toLuaSource(terrain);
+	const std::string text = luaSourceOrFail(terrain);
 	auto roundTrip = parseCellMap(rootOf(text));
 	REQUIRE(roundTrip.has_value());
 	CHECK(roundTrip->level == terrain.level);
@@ -295,8 +303,10 @@ TEST_CASE("mesh_terrain_io：反向 — mesh / mesh_hash / terrain_version / 未
 	CHECK(std::size(kTerrainSidecarKeys) == 14u);
 	CHECK(std::ranges::find(kTerrainSidecarKeys, "mesh") != std::end(kTerrainSidecarKeys));
 	CHECK(std::ranges::find(kTerrainSidecarKeys, "placements") == std::end(kTerrainSidecarKeys));
-	CHECK(std::size(kCellMapKeys) == 14u);
+	CHECK(std::size(kCellMapKeys) == 16u);
 	CHECK(std::ranges::find(kCellMapKeys, "terrain_source") != std::end(kCellMapKeys));
+	CHECK(std::ranges::find(kCellMapKeys, "terrain_mesh") != std::end(kCellMapKeys));
+	CHECK(std::ranges::find(kCellMapKeys, "terrain_mesh_hash") != std::end(kCellMapKeys));
 	CHECK(std::ranges::find(kCellMapKeys, "mesh_hash") == std::end(kCellMapKeys));
 }
 
@@ -390,10 +400,38 @@ TEST_CASE("mesh_terrain_io：mergeTerrainDoc 摆放叠加 + 派生列 + 列/link
 	// 合并结果仍是合法的整图（会话/apply 直接吃它）
 	CHECK(validateCellMap(merged).has_value());
 	// 往返：整图序列化后能当普通 doc 读回（terrain_source 不在载荷里，见 main 的 drain 口径）
-	const std::string text = toLuaSource(merged);
+	const std::string text = luaSourceOrFail(merged);
 	auto back = parseCellMap(rootOf(text));
 	REQUIRE(back.has_value());
 	CHECK(*back == merged);
+}
+
+TEST_CASE("mesh_terrain_io：TerrainSidecar 重载产出自包含 doc（provenance 写回 + parseCellMap 往返）") {
+	const TerrainSidecar sidecar = sidecarOrFail(kSidecar);
+	auto merged = mergeTerrainDoc(rootOf(kDoc), sidecar);
+	REQUIRE(merged.has_value());
+	CHECK(merged->terrainMesh == sidecar.mesh);
+	CHECK(merged->terrainMeshHash == kSha1Abc);
+	// 合并产物是完整 doc：toLuaSource 不再写 terrain_source，parseCellMap 直接读回。
+	const std::string text = luaSourceOrFail(*merged);
+	CHECK(text.find("terrain_source") == std::string::npos);
+	CHECK(text.find("terrain_mesh = \"models/w2_terrain.glb\",") != std::string::npos);
+	CHECK(text.find("terrain_mesh_hash = \"a9993e364706816aba3e25717850c26c9cd0d89d\",")
+		!= std::string::npos);
+	auto back = parseCellMap(rootOf(text));
+	REQUIRE(back.has_value());
+	CHECK(*back == *merged);
+	// 大写 sidecar hash 进 doc 时归一成小写；形状脏单独拒，不把坏值写进 doc。
+	TerrainSidecar upper = sidecar;
+	upper.meshHash = "A9993E364706816ABA3E25717850C26C9CD0D89D";
+	auto upperMerged = mergeTerrainDoc(rootOf(kDoc), upper);
+	REQUIRE(upperMerged.has_value());
+	CHECK(upperMerged->terrainMeshHash == kSha1Abc);
+	TerrainSidecar dirty = sidecar;
+	dirty.meshHash = "not-a-sha1";
+	auto dirtyMerged = mergeTerrainDoc(rootOf(kDoc), dirty);
+	REQUIRE(!dirtyMerged.has_value());
+	CHECK(msgHas(dirtyMerged.error(), "40 位"));
 }
 
 TEST_CASE("mesh_terrain_io：verifyTerrainMeshHash 正反 + 文件缺失 + 形态脏") {

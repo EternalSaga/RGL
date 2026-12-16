@@ -10,7 +10,7 @@ module;
 #endif
 #include <fmt/format.h>
 /**
- * editor_param_row —— 渲染参数**单行条目**的 wx 控件（rlgame：`game/editor` 编辑器 UI）。
+ * editor_param_row —— 渲染参数**单行条目**的 wx 控件（rleditor：`game/editor` 编辑器 UI）。
  *
  * 从 `editor_param_page` 拆出（拆的判据 = 职责边界，兼守 500 行上限）：
  * - 本模块只负责「一条 `ParamEntryView` ↔ 一行 wx 控件」：按 kind 建控件、绑事件、

@@ -24,6 +24,7 @@ return {
         -- ["..."] 方括号键；带修饰键的绑定精确匹配（ctrl+shift+z 不会同时触发 ctrl+z）。
         ["editor.undo"] = { "key:ctrl+z" },
         ["editor.redo"] = { "key:ctrl+y", "key:ctrl+shift+z" },
+        ["editor.save"] = { "key:ctrl+s" },
         -- 物理演示：F/G/R 迁成动作（遗留 InputEvents 已删）
         ["physics.throw"] = { "key:F" },
         ["physics.push"]  = { "key:G" },

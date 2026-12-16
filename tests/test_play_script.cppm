@@ -83,7 +83,7 @@ CellMap villageMap() {
 	REQUIRE(sidecarRoot.has_value());
 	const auto sidecar = parseTerrainSidecar(*sidecarRoot);
 	REQUIRE(sidecar.has_value());
-	const auto merged = mergeTerrainDoc(*docRoot, sidecar->map);
+	const auto merged = mergeTerrainDoc(*docRoot, *sidecar);
 	REQUIRE(merged.has_value());
 	// 夹具自证：这张图确实有试玩要用的两个事实（否则下面的断言全是在测空气）。
 	REQUIRE(merged->width == 32u);

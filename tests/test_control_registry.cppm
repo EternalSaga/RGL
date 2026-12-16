@@ -138,6 +138,7 @@ TEST_CASE("controller_registry：域分类（physics 演示进 Legacy，play 进
 	CHECK(editorTool->phase == ControllerPhase::FrameBoundary);
 	CHECK(declares(*editorTool, "mouse.left"));
 	CHECK(declares(*editorTool, "editor.follow_selected")); // CellMapUiDriver::tick 读面板跟随开关
+	CHECK(declares(*editorTool, "editor.save"));            // Ctrl+S 保存动作
 
 	const ControllerDesc* play = findController("field.play");
 	REQUIRE(play != nullptr);

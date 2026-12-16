@@ -1,5 +1,7 @@
 module;
 #include <doctest/doctest.h>
+#include <filesystem>        // 保存测试临时目录（GMF 例外清单成员）
+#include <fstream>           // 保存/读回文件
 #include <initializer_list>  // modules 环境坑：initializer_list 不随 import 带进来
 /**
  * test_mesh_cell_session —— CellMap 会话层的判据（rlgame，纯 CPU）。
@@ -22,6 +24,11 @@ module;
  *  M7 `fitPlacement` 写死 scale=1.0 → 「适配占格算出 0.30」红。
  *  M8 `apply` 混合命令的 cell 通道丢失 → 「混合命令 undo 全撤」红。
  *  M9 撤销/重做复用旧序号 → 「发布序号单调」红。
+ *  M10 `publish` 不更新 currentHash → 「编辑后 dirty=true / currentHash 变化」红。
+ *  M11 `saveToFile` 成功不更新 savedHash（或失败也更新）→ 「保存干净 / 保存失败不改保存点」红。
+ *  M12 `create` 的 savedHash 直接由原始文本/不规范化算或不同初始化为当前摘要 →
+ *      「加载非规范文本仍干净 / create 即干净」红。
+ *  M13 `undo` 回保存点后 dirty 仍 true（哈希不复原）→ 「撤销回保存点干净」红。
  *
  * ## 期望值出处
  * 序号从 1 起、每笔成功编辑/撤销/重做 +1（对齐旧会话 的发布语义）；
@@ -33,6 +40,7 @@ export module test_mesh_cell_session;
 import rlstd;
 import mesh_cell_map;
 import mesh_cell_map_io;
+import mesh_cell_map_doc;
 import mesh_cell_edit;
 import mesh_placement_tool;
 import mesh_cell_session;
@@ -98,12 +106,45 @@ void checkRoundTrip(const DocSnapshot& snapshot, const CellMap& doc) {
 	CHECK(parsePayload(snapshot.payload) == doc);
 }
 
+/** 独立临时目录（构造重建、析构删除）；tag 唯一 = 用例互不踩。 */
+class TempDir {
+  public:
+	explicit TempDir(std::string_view tag)
+	: path_(std::filesystem::temp_directory_path() / ("rgl_session_" + std::string(tag))) {
+		std::error_code ec;
+		std::filesystem::remove_all(path_, ec);
+		std::filesystem::create_directories(path_, ec);
+	}
+	TempDir(const TempDir&) = delete;
+	TempDir& operator=(const TempDir&) = delete;
+	~TempDir() {
+		std::error_code ec;
+		std::filesystem::remove_all(path_, ec);
+	}
+	[[nodiscard]] std::filesystem::path file(std::string_view name) const {
+		return path_ / std::string{name};
+	}
+
+  private:
+	std::filesystem::path path_;
+};
+
+/** 读文件全文；读不到 = FAIL。 */
+std::string readTextFile(const std::filesystem::path& path) {
+	std::ifstream in(path, std::ios::binary);
+	if (!in.is_open())
+		FAIL("读不到文件：" << path.string());
+	return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+}
+
 }  // namespace
 
 TEST_CASE("mesh_cell_session：create 校验、首版 gen=1、payload 往返、空栈初值") {
 	CellMapSession session = makeSession();
 	CHECK(session.lastGeneration() == 0u);  // 阳性锚点：发布前先钉 0
-	const DocSnapshot first = session.initialSnapshot();
+	const auto firstOpt = session.initialSnapshot();
+	REQUIRE(firstOpt.has_value());
+	const DocSnapshot first = *firstOpt;
 	CHECK(first.generation == 1u);
 	CHECK(session.lastGeneration() == 1u);
 	CHECK(session.undoDepth() == 0u);
@@ -339,6 +380,88 @@ TEST_CASE("mesh_cell_session：apply 混合命令（cell + 摆放）成功且 un
 	REQUIRE(redone.has_value());
 	CHECK(session.doc().level[0] == 9u);
 	CHECK(session.doc().placements[0] == placed(1, 2, 2));
+}
+
+
+TEST_CASE("mesh_cell_session：哈希脏判断——创建干净/编辑脏/撤销回干净/保存干净/保存失败不改保存点") {
+	const TempDir dir("dirty");
+	CellMapSession session = makeSession();
+	CHECK_FALSE(session.dirty());  // 创建即“加载后的保存点”，未编辑 = 干净
+	CHECK(session.currentHash() == session.savedHash());
+	const uint64_t initialHash = session.currentHash();
+	REQUIRE(session.initialSnapshot().has_value());
+	CHECK(session.currentHash() == initialHash);  // 首版发布不改变内容摘要（同内容）
+
+	REQUIRE(session.addPlacement(placed(0, 0, 0)).has_value());
+	CHECK(session.dirty());
+	CHECK(session.currentHash() != session.savedHash());
+	const uint64_t editedHash = session.currentHash();
+	REQUIRE(session.undo().has_value());
+	CHECK_FALSE(session.dirty());  // 撤销回到保存点 = 重新干净（不是靠 generation）
+	CHECK(session.currentHash() == initialHash);
+	CHECK(session.savedHash() == initialHash);
+	REQUIRE(session.redo().has_value());
+	CHECK(session.dirty());
+
+	const std::filesystem::path target = dir.file("cell_map.lua");
+	auto saved = session.saveToFile(target.string());
+	REQUIRE(saved.has_value());
+	CHECK(*saved == editedHash);
+	CHECK(session.currentHash() == editedHash);
+	CHECK(session.savedHash() == editedHash);
+	CHECK_FALSE(session.dirty());
+	// 写出的文件重读 = 当前 doc（逐字段相等）。
+	auto savedText = parseLuaConfig(readTextFile(target), target.string());
+	REQUIRE(savedText.has_value());
+	auto savedMap = parseCellMap(*savedText);
+	REQUIRE(savedMap.has_value());
+	CHECK(*savedMap == session.doc());
+
+	// 保存后再编辑 → 脏；撤销回刚保存的那点 → 又干净。
+	REQUIRE(session.setPlacementLevel(1, 3).has_value());
+	CHECK(session.dirty());
+	REQUIRE(session.undo().has_value());
+	CHECK_FALSE(session.dirty());
+
+	// 保存失败（父目录不存在）不改保存点、不改当前摘要，仍为脏。
+	REQUIRE(session.setPlacementLevel(1, 4).has_value());
+	const uint64_t beforeFailCurrent = session.currentHash();
+	const uint64_t beforeFailSaved = session.savedHash();
+	auto failed = session.saveToFile(dir.file("missing_dir/cell_map.lua").string());
+	REQUIRE(!failed.has_value());
+	CHECK(failed.error().message.find("cell_map.lua") != std::string::npos);
+	CHECK(session.currentHash() == beforeFailCurrent);
+	CHECK(session.savedHash() == beforeFailSaved);
+	CHECK(session.dirty());
+}
+
+TEST_CASE("mesh_cell_session：加载后保存点按解析后规范化字节算（不背旧文本假脏）") {
+	const TempDir dir("noncanonical");
+	const std::filesystem::path target = dir.file("old_cell_map.lua");
+	CellMapSession source = makeSession();
+	auto canonical = toLuaSource(source.doc());
+	REQUIRE(canonical.has_value());
+	// 旧文件带额外注释/格式：合法 Lua、解析结果相同，但磁盘字节 ≠ 规范化字节。
+	const std::string raw = "-- 旧版文件头注释与手工排版\n" + *canonical;
+	{
+		std::ofstream out(target, std::ios::binary | std::ios::trunc);
+		out.write(raw.data(), static_cast<std::streamsize>(raw.size()));
+		REQUIRE(out.good());
+	}
+	// 阳性锚点：旧文本字节摘要确实不同于规范化字节摘要（否则“不信旧字节”测不出来）。
+	REQUIRE(cellMapContentHash(raw) != cellMapContentHash(*canonical));
+
+	auto loadedText = readTextFile(target);
+	auto root = parseLuaConfig(loadedText, target.string());
+	REQUIRE(root.has_value());
+	auto loaded = parseCellMap(*root);
+	REQUIRE(loaded.has_value());
+	auto sessionOpt = CellMapSession::create(*loaded);
+	REQUIRE(sessionOpt.has_value());
+	CellMapSession session = std::move(*sessionOpt);
+	CHECK_FALSE(session.dirty());
+	CHECK(session.savedHash() == cellMapContentHash(*canonical));
+	CHECK(session.currentHash() == session.savedHash());
 }
 
 }  // namespace RGL

@@ -215,6 +215,7 @@ InputMap defaultInputMap() {
 	// 编辑器撤销/重做：走动作层（wx 不再特判 Ctrl+Z/Y）。
 	map.bindings["editor.undo"] = {{"key:ctrl+z"}};
 	map.bindings["editor.redo"] = {{"key:ctrl+y"}, {"key:ctrl+shift+z"}};
+	map.bindings["editor.save"] = {{"key:ctrl+s"}};
 	// 物理演示：F/G/R 迁成动作（残留的 InputEvents 已删）。
 	map.bindings["physics.throw"] = {{"key:f"}};
 	map.bindings["physics.push"] = {{"key:g"}};

@@ -13,7 +13,7 @@
 
 ## 归属面（模块住在哪一层）
 
-真相源 = `rgl/CMakeLists.txt` 的**六份清单**，解析直接复用 `rules_layers`
+真相源 = `rgl/CMakeLists.txt` 的**七份清单**，解析直接复用 `rules_layers`
 （`parse_layer_of_file` / `module_names`）——**另起一套解析就是两个真相源**，本仓最忌讳。
 因此这里的分层与 `libcore_closure` 那条分层规则**必然同口径**，改名一起漂、一起喊。
 
@@ -130,7 +130,7 @@ class Report:
     modules: list[Module] = field(default_factory=list)
     tus: list[TestTU] = field(default_factory=list)
     tu_unreadable: list[str] = field(default_factory=list)
-    # 不在六份清单里的 import 名 → 命中它的 TU 数（rlstd / 测试自身模块 / 第三方）
+    # 不在七份清单里的 import 名 → 命中它的 TU 数（rlstd / 测试自身模块 / 第三方）
     unmatched: dict[str, int] = field(default_factory=dict)
     files_per_layer: dict[int, int] = field(default_factory=dict)
 
@@ -182,7 +182,7 @@ def _suite_case_counts(src: str) -> tuple[int, int]:
 
 
 def collect() -> Report:
-    """采集归属面（六份清单）× 消费者面（tests/ import 边）。**不判对错**。"""
+    """采集归属面（七份清单）× 消费者面（tests/ import 边）。**不判对错**。"""
     rep = Report()
     layer_of_file = parse_layer_of_file()
     names = module_names(layer_of_file)
@@ -306,7 +306,7 @@ def _pct(n: int, d: int) -> str:
 def render_table(rep: Report) -> str:
     out: list[str] = []
     w = out.append
-    w("分层测试覆盖量具（债-15）｜归属真相源 = rgl/CMakeLists.txt 六份清单｜"
+    w("分层测试覆盖量具（债-15）｜归属真相源 = rgl/CMakeLists.txt 七份清单｜"
       "消费者 = tests/*.cppm 直接 import")
     w("口径 direct  = 被 ≥1 个测试 TU 直接 import（分区按主模块；不认链接面、不认传递闭包）")
     w("     offline = 其中被「含非 gpu 套件 TEST_CASE 的测试 TU」直接 import ⟹ just test 真跑到")
@@ -326,7 +326,7 @@ def render_table(rep: Report) -> str:
       f"gpu {sum(1 for t in rep.tus if t.kind == 'gpu')} / "
       f"fixture {sum(1 for t in rep.tus if t.kind == 'fixture')}")
     if rep.unmatched:
-        w("未归属 import 名（不在六份清单里：rlstd / rllogger / 测试自身模块 / 第三方）："
+        w("未归属 import 名（不在七份清单里：rlstd / rllogger / 测试自身模块 / 第三方）："
           + "、".join(f"{k}×{v}" for k, v in sorted(rep.unmatched.items(),
                                                     key=lambda kv: (-kv[1], kv[0]))))
     w("")
@@ -368,7 +368,7 @@ def main(argv: list[str]) -> int:
     """`just coverage`：默认出全表；`--json` 出机器可读形态（只出数，不裁决）。"""
     rep = collect()
     if not rep.modules or not rep.tus:
-        print("分层测试覆盖：**扫描面为空**（六份清单或 tests/ 没解析出东西）——"
+        print("分层测试覆盖：**扫描面为空**（七份清单或 tests/ 没解析出东西）——"
               "没数不是 0%，先修扫描面", file=sys.stderr)
         return 2
     if "--json" in argv:

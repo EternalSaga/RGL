@@ -11,7 +11,7 @@ module;
  * 接口单元答「摆放投影的数据长什么样、对外承诺什么」：PlacementAssetInfo / Catalog /
  * Binding / CellMapRuntime 四个类型、两枚纯函数（placementInfoFromNativeSize 的轴序映射、
  * writeTransform 的三份量拼写）、以及五个入口的契约声明。本单元答「registry 怎么被读、槽怎么被
- * 选、矩阵怎么写回去」：输入是 entt::registry + CellMap，输出是 ApplyReport / bindings，
+ * 选、矩阵怎么写回去」：输入是 entt::registry + CellMap，输出是 CellMapApplyResult / bindings，
  * 失效形态是"池认错 / 容量漏查 / 写错实体"。
  * 拆的硬触发 = 加资产组支持后接口实测 464/500 代码行（tools/checks/main.py --only style），
  * 下一刀必撞红线；先例 = asset_profile:impl（同一种"类型与契约在接口 / 执行在实现"的形态）。
@@ -33,7 +33,6 @@ module mesh_cell_apply:impl;
 import mesh_cell_apply;  // 接口单元（类型与契约）；分区 impl 不隐式 import 主接口
 import rlstd;
 import mesh_cell_map;
-import editor_channel;
 import scene_context;
 
 namespace RGL {
@@ -215,9 +214,9 @@ std::vector<size_t> placementOrder(const CellMap& map) {
 	return order;
 }
 
-/** 失败报告的统一样式：ok=false 且 generation 留 0（本模块不碰发布序号）。 */
-ApplyReport rejection(std::string failedDocId, std::string reason) {
-	return ApplyReport{.ok = false, .failedDocId = std::move(failedDocId),
+/** 失败报告的统一样式：ok=false，点名的对象串交给编辑器适配层。 */
+CellMapApplyResult rejection(std::string failedItemId, std::string reason) {
+	return CellMapApplyResult{.ok = false, .failedItemId = std::move(failedItemId),
 		.reason = std::move(reason)};
 }
 
@@ -225,7 +224,7 @@ ApplyReport rejection(std::string failedDocId, std::string reason) {
  * 一个池槽的健全性：实体有效、有 Transform（写绝对矩阵的前提）、有 MeshRef（槽号真相源）。
  * 三种失败各自点名，错误串两两不同。只读，不写任何 Transform。
  */
-std::optional<ApplyReport> validateSlot(const entt::registry& rg, uint32_t asset,
+std::optional<CellMapApplyResult> validateSlot(const entt::registry& rg, uint32_t asset,
 	size_t index, entt::entity e) {
 	const std::string id = fmt::format("asset={}[{}]", asset, index);
 	if (!rg.valid(e))
@@ -242,7 +241,7 @@ std::optional<ApplyReport> validateSlot(const entt::registry& rg, uint32_t asset
  * 与 validateSlot 分开的理由 = 判据不同轴：单图元槽本身就是图元（槽号从它读），组实例的
  * root 只是落位锚（没有 MeshRef），成员才是图元。两类失败串各自点名到槽/成员。
  */
-std::optional<ApplyReport> validateGroupInstance(const entt::registry& rg, uint32_t asset,
+std::optional<CellMapApplyResult> validateGroupInstance(const entt::registry& rg, uint32_t asset,
 	size_t index, entt::entity root,
 	const std::vector<CellMapRuntime::GroupMember>& members) {
 	const std::string id = fmt::format("asset={}[{}]", asset, index);
@@ -272,7 +271,7 @@ std::optional<ApplyReport> validateGroupInstance(const entt::registry& rg, uint3
  * （单图元 = validateSlot，组实例 = validateGroupInstance）。
  * 拆出逐槽函数是为了让本函数远离认知复杂度上限，也让"缺哪一类组件"可区分。
  */
-std::optional<ApplyReport> validatePools(const entt::registry& rg,
+std::optional<CellMapApplyResult> validatePools(const entt::registry& rg,
 	const CellMapRuntime& runtime) {
 	for (const CellMapRuntime::Pool& pool : runtime.pools) {
 		if (pool.baseScales.size() != pool.slots.size())
@@ -298,7 +297,7 @@ std::optional<ApplyReport> validatePools(const entt::registry& rg,
  * 绑定所需的校验：摆放的 asset 有池、容量够、池本身健全。apply 与纯查询版共用这一份，
  * 保证两者给出的映射一致；不查 asset info（纯查询版没有 info 参数）。
  */
-std::optional<ApplyReport> validateBindingInputs(const entt::registry& rg,
+std::optional<CellMapApplyResult> validateBindingInputs(const entt::registry& rg,
 	const CellMap& map, const CellMapRuntime& runtime) {
 	std::map<uint32_t, size_t> counts;
 	for (const Placement& p : map.placements)
@@ -330,7 +329,7 @@ bool badDims(double first, double second, double third) {
  * 一条摆放的 asset info 缺失 / 视觉尺寸非法 / **原生几何尺寸非法** / scale 非法，
  * 四类失败两两可归因（文案刻意不互为子串，见下）。
  */
-std::optional<ApplyReport> checkAssetInfo(const Placement& p,
+std::optional<CellMapApplyResult> checkAssetInfo(const Placement& p,
 	std::span<const PlacementAssetInfo> assets) {
 	const PlacementAssetInfo* info = infoFor(assets, p.asset);
 	const std::string id = fmt::format("id={}", p.id);
@@ -353,7 +352,7 @@ std::optional<ApplyReport> checkAssetInfo(const Placement& p,
 }
 
 /** apply 前总校验：先查绑定面，再查每条摆放的 info；全部通过 = nullopt。 */
-std::optional<ApplyReport> validateApplyInputs(const entt::registry& rg,
+std::optional<CellMapApplyResult> validateApplyInputs(const entt::registry& rg,
 	const CellMap& map, const CellMapRuntime& runtime,
 	std::span<const PlacementAssetInfo> assets) {
 	if (const auto failure = validateBindingInputs(rg, map, runtime))
@@ -555,7 +554,7 @@ std::expected<CellMapRuntime, std::string> buildCellMapRuntime(
  * 把摆放写进槽 0、1…。失败在写任何 Transform 之前判定（见 validateApplyInputs），不留半应用
  * 画面。`bindings` 非空时按 id 升序回填 {id, entity, objectSlot}。
  */
-ApplyReport applyCellMap(entt::registry& rg, const CellMap& map,
+CellMapApplyResult applyCellMap(entt::registry& rg, const CellMap& map,
 	const CellMapRuntime& runtime, std::span<const PlacementAssetInfo> assets,
 	std::vector<PlacementBinding>* bindings) {
 	if (const auto failure = validateApplyInputs(rg, map, runtime, assets))
@@ -573,7 +572,7 @@ ApplyReport applyCellMap(entt::registry& rg, const CellMap& map,
 	}
 	if (bindings != nullptr)
 		*bindings = collectBindings(rg, map, runtime);
-	return ApplyReport{.ok = true};
+	return CellMapApplyResult{.ok = true};
 }
 
 /**

@@ -18,13 +18,15 @@ module;
  * 存在 ⟹ 编辑器场景，按下面三形态之一驱动；不存在 ⟹ 纯 scene.lua 场景，不接线
  * （通道也不进 ctx）。wx 面板只认 ctx 里的 `EditorChannel`，不关心是哪形态。
  *
- * ## 首版 doc 的两条来源（P3-minimal 起）
- * `parseCellMapSource` 只负责"源码 → 根表"，往下由 `parseCellMapDoc` 分一次流：
- * 根表带 `terrain_source` ⟹ `importTerrainDoc`（读同目录 sidecar → 解析 → 与 doc 合并 →
- * mesh 全文件 SHA1 对账，mesh 按 **CWD** 相对解析）；不带 ⟹ 原 `parseCellMap` 路径，逐字不变。
- * 两条路的失败口径同一条：warn + 不接线，**不回落**（回落到"当普通 doc 解析"会发布一张
- * 合法的全零整图）。帧首 drain 那侧不受影响：会话载荷是 `toLuaSource` 的整图（含列、无
- * terrain_source），仍走 `parseCellMap`。
+ * ## 首版 doc 的两条来源（P2 起地形归 doc；旧式 terrain_source 仅作导入/迁移输入）
+ * `parseCellMapSource` 先把 Lua 源码按 `CellMapParseLimits` 解析成根表，再由 `parseCellMapDoc`
+ * 分一次流：根表带旧式 `terrain_source` ⟹ `importTerrainDoc`（读同目录 sidecar → 解析 →
+ * 与 doc 合并成自包含整图 + `terrain_mesh`/`terrain_mesh_hash` provenance → mesh 全文件 SHA1
+ * 对账，mesh 按 **CWD** 相对解析；sidecar 只作导入输入，运行期不再依赖它）；不带 ⟹
+ * `parseCellMap` 直接读自包含 doc（含地形列/links/provenance）。两条路失败都 warn + 不接线，
+ * **不回落**（回落到"当普通 doc 解析"会发布一张合法的全零整图）。帧首 drain 载荷是
+ * `toLuaSource` 的规范化自包含整图（无 terrain_source），统一走 `parseCellMapLua`；
+ * 保存（编辑器 Ctrl+S/按钮）也写同一份自包含规范化 doc，因此写侧与读侧是同一格式。
  *
  * ## 三种驱动形态（P2b-2b）
  * ctx 有 `EditorUiLink` ⟹ `CellMapUiDriver`（wx 面板 + 鼠标）；否则 `RGL_EDITOR_PROBE`
@@ -146,9 +148,10 @@ std::optional<std::string> readCellMapSource(const std::string& path) {
 }
 
 /**
- * terrain 导入链（P3-minimal）：doc 根表 + sidecar 两份文件 → 一张整图。
- * 读 sidecar（配置目录/data/<name>）→ parseTerrainSidecar → mergeTerrainDoc（表头对账 +
- * doc 摆放叠加）→ verifyTerrainMeshHash（mesh 键**原值**，CWD 相对 = `build/rgl/`）。
+ * terrain 导入链（P3-minimal 起，P2 起作为旧式 doc 的迁移入口）：doc 根表 + sidecar 两份文件
+ * → 自包含整图。读 sidecar（配置目录/data/<name>）→ parseTerrainSidecar → mergeTerrainDoc
+ * （表头对账 + doc 摆放叠加 + provenance 写回）→ verifyTerrainMeshHash（mesh 键**原值**，
+ * CWD 相对 = `build/rgl/`）。
  * 任一步失败 = warn + nullopt：**不发布、不回落**。"回落到当普通 doc 解析"的结果是一张合法的
  * 全零整图（doc 里没有列），画面上是「地形没了但编辑器照常开」，比响亮失败难查一个量级。
  * 成功打一行读数（来源文件 / 格数 / links 条数 / 哈希核对）——排查"导入到哪一步"只看这一行。
@@ -169,7 +172,7 @@ std::optional<CellMap> importTerrainDoc(const LuaTable& docRoot, std::string_vie
 			sidecar.error().message));
 		return std::nullopt;
 	}
-	auto merged = mergeTerrainDoc(docRoot, sidecar->map);
+	auto merged = mergeTerrainDoc(docRoot, *sidecar);
 	if (!merged) {
 		warnTerrain(fmt::format("doc 与 {} 合并失败（不发布）: {}", sidecarPath,
 			merged.error().message));
@@ -208,10 +211,10 @@ std::optional<CellMap> parseCellMapDoc(const LuaTable& root, const std::string& 
 
 /** Lua 源码 → CellMap；解析两步任一步失败 = warn + nullopt（不发布半份 doc）。 */
 std::optional<CellMap> parseCellMapSource(const std::string& source, const std::string& path) {
-	auto root = parseLuaConfig(source, path);
+	auto root = parseCellMapLuaRoot(source, path);
 	if (!root) {
 		if (auto* logger = RLLogger::getInstance())
-			logger->warn("cell_map: {} 不是合法 Lua（不发布）: {}", path, root.error());
+			logger->warn("cell_map: {} 解析失败（不发布）: {}", path, root.error().message);
 		return std::nullopt;
 	}
 	return parseCellMapDoc(*root, path);
@@ -233,14 +236,7 @@ std::optional<CellMap> loadInitialCellMap() {
 ApplyReport applyCellMapPayload(entt::registry& registry, const DocSnapshot& snapshot,
 	const CellMapRuntime& runtime, std::shared_ptr<const PlacementAssetCatalog> catalog,
 	std::vector<PlacementBinding>& bindings) {
-	auto root = parseLuaConfig(snapshot.payload, "cell_map");
-	if (!root) {
-		ApplyReport report;
-		report.generation = snapshot.generation;
-		report.reason = fmt::format("doc payload 不是合法 Lua: {}", root.error());
-		return report;
-	}
-	auto map = parseCellMap(*root);
+	auto map = parseCellMapLua(snapshot.payload, "cell_map");
 	if (!map) {
 		ApplyReport report;
 		report.generation = snapshot.generation;
@@ -248,8 +244,13 @@ ApplyReport applyCellMapPayload(entt::registry& registry, const DocSnapshot& sna
 		return report;
 	}
 	std::vector<PlacementBinding> fresh;
-	ApplyReport report = applyCellMap(registry, *map, runtime, catalog->entries, &fresh);
+	const CellMapApplyResult result =
+		applyCellMap(registry, *map, runtime, catalog->entries, &fresh);
+	ApplyReport report;
 	report.generation = snapshot.generation;
+	report.ok = result.ok;
+	report.failedDocId = result.failedItemId;
+	report.reason = result.reason;
 	if (report.ok) {  // 失败时保留原始归因，不能用"摆放 N 条"盖掉；绑定也不换
 		bindings = std::move(fresh);
 		report.reason = fmt::format("摆放 {} 条已落到 primitive transform", bindings.size());
@@ -374,7 +375,8 @@ std::function<void()> makeCellMapDrain(entt::registry& registry,
 	// 交互驱动的资产表 = 整张目录（拾取按每条摆放自己的 asset 查尺寸）；Place 工具用的
 	// 原型取首条目，由驱动内部定。
 	auto driver = interactive ? std::make_shared<CellMapUiDriver>(
-		registry, *channel, *ui, *protocol, *modeHost, *session, catalog) : nullptr;
+		registry, *channel, *ui, *protocol, *modeHost, *session, catalog,
+		cellMapConfigPath()) : nullptr;
 	return [&registry, channel = std::move(channel), session = std::move(session),
 		runtime = std::move(runtime), camera = std::move(camera), probeKind, frame,
 		lastAppliedDocGen, pendingView, bindings, probeCtx, driver, ui, protocol, modeHost,
@@ -494,7 +496,12 @@ export void wireCellMapDrain(entt::registry& registry) {
 		return;
 	}
 	auto session = std::make_shared<CellMapSession>(std::move(*sessionOpt));
-	channel->publishDoc(session->initialSnapshot());  // 首版仍只发一次
+	auto firstSnapshot = session->initialSnapshot();
+	if (!firstSnapshot) {
+		warnCellMap("首版 doc 序列化失败（不发布）");
+		return;
+	}
+	channel->publishDoc(std::move(*firstSnapshot));  // 首版仍只发一次
 	EditorUiLink* ui = findUiLink(registry);
 	EditorProtocol* protocol = findEditorProtocol(registry);
 	// 模式宿主：只有编辑器外壳（有协议）才存在。无外壳路径不建它，行为与之前逐位相同。

@@ -131,6 +131,8 @@ struct Node {
 	std::string string;
 	size_t length = 0;
 	std::vector<std::pair<NodePtr, NodePtr>> entries;
+	/// 数组部分 0..length-1 的 O(1) 索引（与 entries 共享节点，不重复拷贝）。
+	std::vector<NodePtr> array;
 };
 
 /** 递归复制 embed 值 → 自有值树（装载函数返回前调用，VM 之后可析构）。 */
@@ -163,8 +165,24 @@ NodePtr copyValue(const lua::embed::LuaValue& value) {
 			if (!table)
 				break;
 			node->length = table->length();
-			for (const auto& [key, item] : table->entries())
-				node->entries.emplace_back(copyValue(key), copyValue(item));
+			const auto pairs = table->entries();
+			// 数组索引容量不超过实际条目数：稀疏大下标（#t 可能很大）不触发巨额分配。
+			node->array.resize(std::min(node->length, pairs.size()));
+			node->entries.reserve(pairs.size());
+			for (const auto& [key, item] : pairs) {
+				NodePtr keyNode = copyValue(key);
+				NodePtr valueNode = copyValue(item);
+				// 0-based 数组键（Lua integer 子类）填进数组索引：大 RLE 表逐下标读
+				// 从 O(n) 线性扫描降到 O(1)，否则整列解析退化成二次。
+				if (keyNode->type == LuaType::Number && keyNode->isInteger
+					&& keyNode->number >= 0.0
+					&& keyNode->number < static_cast<double>(node->length)) {
+					const auto index = static_cast<size_t>(keyNode->number);
+					if (index < node->array.size())
+						node->array[index] = valueNode;
+				}
+				node->entries.emplace_back(std::move(keyNode), std::move(valueNode));
+			}
 			break;
 		}
 		case lua::embed::LuaValue::Kind::Function:
@@ -237,6 +255,13 @@ inline LuaValue LuaTable::operator[](std::string_view key) const {
 inline LuaValue LuaTable::operator[](int index) const {
 	if (!node)
 		return {};
+	// 连续数组键的常规路径：拷贝时已建好索引，逐下标读 O(1)。
+	if (index >= 0) {
+		const auto at = static_cast<size_t>(index);
+		if (at < node->array.size())
+			return node->array[at] ? LuaValue(node->array[at]) : LuaValue{};
+	}
+	// 负下标/数组边界外（稀疏表）保留原始扫描语义。
 	const double key = static_cast<double>(index);
 	for (const auto& [k, value] : node->entries)
 		if (k->type == LuaType::Number && k->isInteger && k->number == key)
@@ -268,23 +293,59 @@ inline std::vector<std::pair<LuaValue, LuaValue>> LuaTable::entries() const {
 	return out;
 }
 
+/** 配置源码解析的资源上限；0 = 不设该上限（默认档保持既有调用方零变化）。 */
+export struct LuaParseLimits {
+	size_t maxSourceBytes = 0;      ///< 源码字节数上限；0 = 不限
+	int64_t maxInstructions = 0;    ///< 指令预算；0 = 不限
+	size_t maxMemoryBytes = 0;      ///< VM 堆上限；0 = 不限
+};
+
 /**
- * 执行一段配置源码并取其返回值（必须恰有一张表）。
- * 错误对象一律是值通道（不抛异常），消息带 chunk 名。
+ * 带显式资源上限的配置解析（只给需要把不可信/巨型文本挡在 VM 外的调用方用）。
+ * 超限一律走值通道并点名是哪一种上限，不把预算/内存耗尽混成普通语法错。
+ * @param source Lua 源码文本
+ * @param chunkName 错误消息里的 chunk 名
+ * @param limits 源码字节/指令预算/堆上限；0 = 该项不限
+ * @return 根表；语法错或超限 = 可读错误串
  */
-export std::expected<LuaTable, std::string> parseLuaConfig(std::string_view source,
-	std::string_view chunkName) {
+export std::expected<LuaTable, std::string> parseLuaConfigWithLimits(std::string_view source,
+	std::string_view chunkName, const LuaParseLimits& limits) {
+	if (limits.maxSourceBytes > 0 && source.size() > limits.maxSourceBytes)
+		return std::unexpected(std::string(chunkName) + ": 配置源码长度 "
+			+ std::to_string(source.size()) + " 字节超过上限 "
+			+ std::to_string(limits.maxSourceBytes) + " 字节");
 	// Lib::None：配置是**纯数据**，不需要任何标准库，也不给脚本任何 IO/OS 面。
 	lua::embed::State state{lua::embed::Lib::None};
+	if (limits.maxInstructions > 0)
+		state.set_budget(limits.maxInstructions);
+	if (limits.maxMemoryBytes > 0)
+		state.set_memory_limit(limits.maxMemoryBytes);
 	lua::embed::RunResult result = state.run_values(source, chunkName);
-	if (!result.outcome.ok)
+	if (!result.outcome.ok) {
+		if (result.outcome.over_budget)
+			return std::unexpected(std::string(chunkName) + ": 解析超过指令预算 "
+				+ std::to_string(limits.maxInstructions) + " 条指令");
+		if (result.outcome.over_memory)
+			return std::unexpected(std::string(chunkName) + ": 解析超过内存上限 "
+				+ std::to_string(limits.maxMemoryBytes) + " 字节");
 		return std::unexpected(result.outcome.message);
+	}
 	if (result.values.empty())
 		return std::unexpected("配置没有返回值（必须 `return { … }`）");
 	const lua::embed::LuaValue& root = result.values.front();
 	if (!root.is_table())
 		return std::unexpected("根须 return 一张表（同 scene.lua 形态）");
 	return LuaTable(detail::copyValue(root));
+}
+
+/**
+ * 执行一段配置源码并取其返回值（必须恰有一张表）。
+ * 错误对象一律是值通道（不抛异常），消息带 chunk 名。
+ * 资源上限走 `parseLuaConfigWithLimits`；本入口等价于不限上限的默认档。
+ */
+export std::expected<LuaTable, std::string> parseLuaConfig(std::string_view source,
+	std::string_view chunkName) {
+	return parseLuaConfigWithLimits(source, chunkName, LuaParseLimits{});
 }
 
 /** 读一份 Lua 配置文件并执行（文件读失败 = 错误，不回落默认值）。 */

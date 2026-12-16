@@ -60,8 +60,7 @@ export module test_mesh_cell_apply;
 
 import rlstd;
 import mesh_cell_map;      // CellMap / Placement / makeCellMap / footprintOf
-import mesh_cell_apply;    // 被判据模块
-import editor_channel;     // ApplyReport（模块类型不可隐式带进来）
+import mesh_cell_apply;    // 被判据模块（含 CellMapApplyResult）
 import scene_context;      // 内核组件 Transform / MeshRef / CullSphere
 
 namespace RGL {
@@ -243,9 +242,9 @@ TEST_CASE("mesh_cell_apply：闭式变换（足迹 yaw 交换 + 中心 + 视觉�
 	auto built = buildCellMapRuntime(rg, doc, infos);
 	REQUIRE(built.has_value());
 	std::vector<PlacementBinding> bindings;
-	const ApplyReport report = applyCellMap(rg, doc, *built, infos, &bindings);
+	const CellMapApplyResult report = applyCellMap(rg, doc, *built, infos, &bindings);
 	CHECK(report.ok);
-	CHECK(report.failedDocId.empty());
+	CHECK(report.failedItemId.empty());
 	CHECK(report.reason.empty());
 	REQUIRE(bindings.size() == 1u);
 	CHECK(bindings[0].entity == idle);       // 槽 0 的实体是后建的 idle
@@ -359,9 +358,9 @@ TEST_CASE("mesh_cell_apply：容量不足失败且不写任何 Transform（哨�
 	REQUIRE(built.has_value());
 
 	std::vector<PlacementBinding> bindings;
-	const ApplyReport report = applyCellMap(rg, doc, *built, infos, &bindings);
+	const CellMapApplyResult report = applyCellMap(rg, doc, *built, infos, &bindings);
 	CHECK(!report.ok);
-	CHECK(report.failedDocId.find("asset=5") != std::string::npos);
+	CHECK(report.failedItemId.find("asset=5") != std::string::npos);
 	CHECK(report.reason.find("超过池容量") != std::string::npos);
 	CHECK(bindings.empty());                  // 失败时一个绑定也不回填
 	requireSentinel(rg, only);                // 阳性锚点：写入从未发生
@@ -382,9 +381,9 @@ TEST_CASE("mesh_cell_apply：缺 info / 缺池 / 槽缺 Transform / 非法尺寸
 		const entt::entity e = addSlot(rg, kAsset, 0u);
 		auto built = buildCellMapRuntime(rg, doc, infos);
 		REQUIRE(built.has_value());
-		const ApplyReport report = applyCellMap(rg, doc, *built, {}, nullptr);
+		const CellMapApplyResult report = applyCellMap(rg, doc, *built, {}, nullptr);
 		CHECK(!report.ok);
-		CHECK(report.failedDocId.find("id=1") != std::string::npos);
+		CHECK(report.failedItemId.find("id=1") != std::string::npos);
 		CHECK(report.reason.find("缺 PlacementAssetInfo") != std::string::npos);
 		reasons.push_back(report.reason);
 		requireSentinel(rg, e);
@@ -409,7 +408,7 @@ TEST_CASE("mesh_cell_apply：缺 info / 缺池 / 槽缺 Transform / 非法尺寸
 		const entt::entity healthy = addSlot(rg, kAsset, 1u);
 		auto built = buildCellMapRuntime(rg, doc, infos);
 		REQUIRE(built.has_value());            // 构建期只查池存在，Transform 由 apply 前统一查
-		const ApplyReport report = applyCellMap(rg, doc, *built, infos, nullptr);
+		const CellMapApplyResult report = applyCellMap(rg, doc, *built, infos, nullptr);
 		CHECK(!report.ok);
 		CHECK(report.reason.find("缺 Transform") != std::string::npos);
 		reasons.push_back(report.reason);
@@ -424,12 +423,12 @@ TEST_CASE("mesh_cell_apply：缺 info / 缺池 / 槽缺 Transform / 非法尺寸
 		auto built = buildCellMapRuntime(rg, doc, {});
 		REQUIRE(built.has_value());
 		const auto zero = oneInfo(kAsset, 0.0, 1.0, 1.0);
-		const ApplyReport badWidth = applyCellMap(rg, doc, *built, zero, nullptr);
+		const CellMapApplyResult badWidth = applyCellMap(rg, doc, *built, zero, nullptr);
 		CHECK(!badWidth.ok);
 		CHECK(badWidth.reason.find("尺寸非正或非有限") != std::string::npos);
 		reasons.push_back(badWidth.reason);
 		const auto nan = oneInfo(kAsset, 1.0, std::numeric_limits<double>::quiet_NaN(), 1.0);
-		const ApplyReport badDepth = applyCellMap(rg, doc, *built, nan, nullptr);
+		const CellMapApplyResult badDepth = applyCellMap(rg, doc, *built, nan, nullptr);
 		CHECK(!badDepth.ok);
 		CHECK(badDepth.reason.find("尺寸非正或非有限") != std::string::npos);
 		const auto negative = oneInfo(kAsset, 1.0, 1.0, -1.0);
@@ -635,20 +634,20 @@ TEST_CASE("mesh_cell_apply：原生尺寸非法（0 / 负 / NaN）= 写前拒绝
 
 	const std::vector<PlacementAssetInfo> zero = {PlacementAssetInfo{
 		.asset = kAsset, .geomWidth = 0.0}};
-	const ApplyReport badZero = applyCellMap(rg, doc, *built, zero, nullptr);
+	const CellMapApplyResult badZero = applyCellMap(rg, doc, *built, zero, nullptr);
 	CHECK(!badZero.ok);
 	CHECK(badZero.reason.find("原生几何尺寸非法") != std::string::npos);
 	requireSentinel(rg, e);
 
 	const std::vector<PlacementAssetInfo> neg = {PlacementAssetInfo{
 		.asset = kAsset, .geomHeight = -2.0}};
-	const ApplyReport badNeg = applyCellMap(rg, doc, *built, neg, nullptr);
+	const CellMapApplyResult badNeg = applyCellMap(rg, doc, *built, neg, nullptr);
 	CHECK(!badNeg.ok);
 	CHECK(badNeg.reason.find("原生几何尺寸非法") != std::string::npos);
 
 	const std::vector<PlacementAssetInfo> nan = {PlacementAssetInfo{
 		.asset = kAsset, .geomDepth = std::numeric_limits<double>::quiet_NaN()}};
-	const ApplyReport badNan = applyCellMap(rg, doc, *built, nan, nullptr);
+	const CellMapApplyResult badNan = applyCellMap(rg, doc, *built, nan, nullptr);
 	CHECK(!badNan.ok);
 	CHECK(badNan.reason.find("原生几何尺寸非法") != std::string::npos);
 
@@ -803,9 +802,9 @@ TEST_CASE("mesh_cell_apply：资产组容量按实例数计，超容量拒绝且
 	REQUIRE(built->pools[0].slots.size() == 1u);  // M20：按图元数会是 2
 
 	std::vector<PlacementBinding> bindings;
-	const ApplyReport report = applyCellMap(rg, doc, *built, infos, &bindings);
+	const CellMapApplyResult report = applyCellMap(rg, doc, *built, infos, &bindings);
 	CHECK(!report.ok);
-	CHECK(report.failedDocId.find("asset=7") != std::string::npos);
+	CHECK(report.failedItemId.find("asset=7") != std::string::npos);
 	CHECK(report.reason.find("超过池容量 1") != std::string::npos);
 	CHECK(bindings.empty());
 	// 阳性锚点：一个都没写（root 与成员都停在装配期位姿）。

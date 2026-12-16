@@ -20,10 +20,10 @@ constexpr std::array<std::string_view, 9> kCameraInputs{{
 }};
 
 // CellMapUiDriver 当前读的原始量与 EditorUiLink 面板计数（动作迁移后目标 = editor.*）。
-constexpr std::array<std::string_view, 14> kEditorToolInputs{{
+constexpr std::array<std::string_view, 15> kEditorToolInputs{{
 	"mouse.left", "mouse.position",
 	"editor.tool", "editor.place_asset", "editor.follow_selected",
-	"editor.undo", "editor.redo", "editor.rotate",
+	"editor.undo", "editor.redo", "editor.save", "editor.rotate",
 	"editor.scale_up", "editor.scale_down", "editor.fit",
 	"editor.level_up", "editor.level_down", "editor.delete",
 }};

@@ -204,7 +204,7 @@ CellMap doc drain 在 ticket drain 之前，所以 `SaveDoc` / `RunStart` 读到
 | `rgl/app/main_impl.cppm` | 在 `wireGraphEditorDrain` **之后**调 `wireCellMapTicketDrain`——执行序 = 图 drain 之后（§4.1） |
 | `rgl/app/main_wiring.cppm` | 不碰票据语义；只保留通用的 `appendConfigReloadHook` |
 | `rgl/app/main_cell_map_ui.cppm` | UI 侧 `submit` / `poll`；保存按钮（若保存是首个消费者）；不要把现有原子计数搬进票据 |
-| `rgl/game/mesh_editor/mesh_cell_session.cppm` | 保存/导出的数据出口（`toLuaSource` 已有）；不在这里做 registry/ECS 适配 |
+| `rgl/game/editor/mesh_cell_session.cppm` | 保存/导出的数据出口（`toLuaSource` 已有）；不在这里做 registry/ECS 适配 |
 | `rgl/app/main_cell_map_probe.cppm` | 无头验收路径：同一条 op 能从探针触发，不能只有 wx 按钮 |
 | `physics_scene` / `sim_clock` | **不接**；CellMap 的试玩是格子规则（`planStep` / `planPush`），不是 `SimControl` / Jolt |
 

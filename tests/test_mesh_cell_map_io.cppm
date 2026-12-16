@@ -2,6 +2,7 @@ module;
 #include <doctest/doctest.h>
 #include <fmt/format.h>          // 拼 Lua 字面量（GMF 头，不随 import 带进来）
 #include <initializer_list>      // modules 环境坑：initializer_list 不随 import 带进来
+#include <limits>                // numeric_limits（极值/NaN 测试向量）
 /**
  * test_mesh_cell_map_io —— CellMap Lua wire format 的判据（rlgame，纯 CPU）。
  *
@@ -23,6 +24,14 @@ module;
  *  M7 `kindFromString` 把未知串当 ramp → 「kind 闭集合」红。
  *  M8 `readHeader` 不把 level_height 缺省成 unit_meters → 「缺省层高」红。
  *  M9 `parseCellMap` 不跑 rebuild/validate → 「坏 yaw/坏 scale 也解析成功」红。
+ *  M10 `formatCanonicalDouble` 不补 ".0" / 不用最短往返 → 「规范化字节 golden」或
+ *      「double 向量逐位往返（-0/次正规/极值）」红。
+ *  M11 版本检查只认"在场"不认号 → 「旧版本/未来版本点名」红（M5 的另一半）。
+ *  M12 `CellMapParseLimits` 任一上限检查删掉（格数/run 数/摆放/link）→ 对应超限用例红。
+ *  M13 `parseCellMapLua` 不把上限传给 VM 解析 → 「源码长度/指令预算」红。
+ *  M14 `toLuaSource` 不校验非法地图（NaN/Inf/非法 kind）→ 拒绝写出用例红。
+ *  M15 字段表/嵌套表白名单与 writer 漂移 → 规范化 golden 与键表计数红。
+ *  M16 整数键下标查询退回线性扫描（lua_config 数组索引失效）→ 4 万 run 用例超时/红。
  *
  * ## 期望值出处
  * wire format = 研究文档 §2/§3 的 RLE 约定；1500² 九条等高带 ⟹ level_runs 只有 9 个 run、
@@ -46,6 +55,14 @@ LuaTable rootOf(std::string_view source) {
 	if (!loaded.has_value())
 		FAIL("装载失败：" << source << " ⟹ " << loaded.error());
 	return *loaded;
+}
+
+/** 序列化成功断言（失败时带完整 Error 串）。 */
+std::string luaSourceOrFail(const CellMap& map) {
+	auto text = toLuaSource(map);
+	if (!text.has_value())
+		FAIL("序列化失败：" << text.error().message);
+	return *text;
 }
 
 /** 解析成功断言（失败时带完整 Error 串）。 */
@@ -127,18 +144,23 @@ return {
 
 TEST_CASE("mesh_cell_map_io：小地图往返恒等（含 placement/link）+ 两次序列化逐字节相同") {
 	const CellMap original = smallMap();
-	const std::string text = toLuaSource(original);
+	const std::string text = luaSourceOrFail(original);
 	CHECK(text.find("cell_map_version = 1") != std::string::npos);
 	CHECK(text.find("level_runs = { {0, 4}, {2, 2} }") != std::string::npos);
 	CHECK(text.find("flags_runs = { {1, 6} }") != std::string::npos);
 	CHECK(text.find("kind = \"stairs\"") != std::string::npos);
 	const CellMap parsed = parsedOrFail(text);
 	CHECK(parsed == original);
-	CHECK(toLuaSource(parsed) == text);  // 幂等，不随调用次数漂
+	CHECK(luaSourceOrFail(parsed) == text);  // 幂等，不随调用次数漂
 	// 白名单与解析器同源，且派生列 placement 不在 wire 里。
 	CHECK(std::ranges::find(kCellMapKeys, "cell_map_version") != std::end(kCellMapKeys));
 	CHECK(std::ranges::find(kCellMapKeys, "placements") != std::end(kCellMapKeys));
 	CHECK(std::ranges::find(kCellMapKeys, "placement") == std::end(kCellMapKeys));
+	CHECK(std::size(kPlacementKeys) == 11u);
+	CHECK(std::size(kLinkKeys) == 5u);
+	CHECK(std::size(kCellMapKeys) == 16u);
+	CHECK(std::ranges::find(kCellMapKeys, "terrain_mesh") != std::end(kCellMapKeys));
+	CHECK(std::ranges::find(kCellMapKeys, "terrain_mesh_hash") != std::end(kCellMapKeys));
 }
 
 TEST_CASE("mesh_cell_map_io：1500² 合成九带地图往返 + payload < 32KiB（sanity 上限）") {
@@ -163,7 +185,7 @@ TEST_CASE("mesh_cell_map_io：1500² 合成九带地图往返 + payload < 32KiB�
 	link.kind = LinkKind::Ramp;
 	map.links.push_back(link);
 	REQUIRE(rebuildPlacementColumn(map).has_value());
-	const std::string text = toLuaSource(map);
+	const std::string text = luaSourceOrFail(map);
 	// 硬断言：payload 超限说明 RLE 没合并，继续解析这份巨量文本会把测试拖成 OOM。
 	REQUIRE(text.size() < 32u * 1024u);
 	const CellMap parsed = parsedOrFail(text);
@@ -178,7 +200,7 @@ TEST_CASE("mesh_cell_map_io：相邻同值 run 拆开输入归一化到同一 Ce
 		"level_runs = { {0, 2}, {0, 2}, {2, 2} }");
 	const CellMap unmerged = parsedOrFail(split);
 	CHECK(unmerged == merged);
-	CHECK(toLuaSource(unmerged) == toLuaSource(merged));
+	CHECK(luaSourceOrFail(unmerged) == luaSourceOrFail(merged));
 	CHECK(merged.level == std::vector<uint8_t>{0, 0, 0, 0, 2, 2});
 }
 
@@ -200,7 +222,7 @@ TEST_CASE("mesh_cell_map_io：double 用最短往返（高精度 origin/scale �
 	map.unitMeters = 1.0 / 3.0;
 	map.levelHeight = map.unitMeters;
 	map.placements[0].scale = 0.123456789012345;
-	const std::string text = toLuaSource(map);
+	const std::string text = luaSourceOrFail(map);
 	// 截到 6 位（%.6f）就读回另一个 double：这条断言是「double 最短往返」的阳性锚点。
 	CHECK(text.find("0.123456789") != std::string::npos);
 	const CellMap parsed = parsedOrFail(text);
@@ -237,7 +259,7 @@ return {
 	CHECK(map.links[0].fromCell == 0u);
 	CHECK(map.links[1].fromCell == 5u);
 	// 序列化按同一顺序，且规范化后的地图仍能往返。
-	const std::string text = toLuaSource(map);
+	const std::string text = luaSourceOrFail(map);
 	const size_t id1 = text.find("id = 1,");
 	const size_t id2 = text.find("id = 2,");
 	CHECK(id1 != std::string::npos);
@@ -282,6 +304,219 @@ TEST_CASE("mesh_cell_map_io：反向 — placement 重复 id / 坏 yaw / scale=0
 	expectParseError(replaced(kBaseLua, "kind = \"stairs\"", "kind = \"portal\""),
 		"kind='portal'");
 	expectParseError(replaced(kBaseLua, "from = 4,", "from = 99,"), "from 越界");
+}
+
+TEST_CASE("mesh_cell_map_io：规范化字节契约（固定键序/缩进/浮点 .0/RLE 合并）") {
+	const std::string text = luaSourceOrFail(smallMap());
+	constexpr const char* kExpected = R"(-- 网格编辑器 CellMap（mesh_cell_map_io::toLuaSource 生成；字段白名单见 parseCellMap）
+return {
+    cell_map_version = 1,
+    unit_meters = 0.33,
+    level_height = 0.33,
+    origin_x = 0.0,
+    origin_z = 0.0,
+    base_y = 0.0,
+    width = 3,
+    height = 2,
+    level_runs = { {0, 4}, {2, 2} },
+    flags_runs = { {1, 6} },
+    terrain_runs = { {7, 6} },
+    placements = {
+        { id = 1, asset = 7, x = 1, z = 0, w = 2, d = 2, level = 2, yaw = 90, scale = 1.0, interior = 0, door = 4 },
+    },
+    links = {
+        { from = 4, from_level = 2, to = 5, to_level = 3, kind = "stairs" },
+    },
+}
+)";
+	CHECK(text == kExpected);
+}
+
+TEST_CASE("mesh_cell_map_io：double 最短往返向量（-0/次正规/极值）且逐位保留") {
+	CellMap map = smallMap();
+	map.originX = -0.0;
+	map.originZ = std::numeric_limits<double>::denorm_min();
+	map.baseY = std::numeric_limits<double>::lowest();
+	map.unitMeters = std::numeric_limits<double>::min();
+	map.levelHeight = std::numeric_limits<double>::max();
+	map.placements[0].scale = 1.0 / 3.0;
+	const std::string text = luaSourceOrFail(map);
+	CHECK(text.find("origin_x = -0.0,") != std::string::npos);
+	CHECK(text.find("origin_z = 5e-324,") != std::string::npos);
+	CHECK(text.find("base_y = -1.7976931348623157e+308,") != std::string::npos);
+	CHECK(text.find("unit_meters = 2.2250738585072014e-308,") != std::string::npos);
+	CHECK(text.find("level_height = 1.7976931348623157e+308,") != std::string::npos);
+	const CellMap parsed = parsedOrFail(text);
+	// 逐位比：`==` 对 -0.0 与 0.0 会给 true，抓不住符号位丢失。
+	const auto bits = [](double v) { return std::bit_cast<uint64_t>(v); };
+	CHECK(bits(parsed.originX) == bits(map.originX));
+	CHECK(bits(parsed.originZ) == bits(map.originZ));
+	CHECK(bits(parsed.baseY) == bits(map.baseY));
+	CHECK(bits(parsed.unitMeters) == bits(map.unitMeters));
+	CHECK(bits(parsed.levelHeight) == bits(map.levelHeight));
+	CHECK(bits(parsed.placements[0].scale) == bits(map.placements[0].scale));
+	CHECK(luaSourceOrFail(parsed) == text);
+}
+
+TEST_CASE("mesh_cell_map_io：toLuaSource 拒绝非法地图（NaN/Inf/非法 link 枚举/派生列漂移）") {
+	CellMap nanMap = smallMap();
+	nanMap.originX = std::numeric_limits<double>::quiet_NaN();
+	auto nanText = toLuaSource(nanMap);
+	REQUIRE(!nanText.has_value());
+	CHECK(nanText.error().message.find("cell_map: ") == 0u);
+	CHECK(nanText.error().message.find("非有限") != std::string::npos);
+
+	CellMap infMap = smallMap();
+	infMap.placements[0].scale = std::numeric_limits<double>::infinity();
+	auto infText = toLuaSource(infMap);
+	REQUIRE(!infText.has_value());
+	CHECK(infText.error().message.find("非有限") != std::string::npos);
+
+	CellMap badKind = smallMap();
+	badKind.links[0].kind = static_cast<LinkKind>(250);
+	auto kindText = toLuaSource(badKind);
+	REQUIRE(!kindText.has_value());
+	CHECK(kindText.error().message.find("kind") != std::string::npos);
+
+	CellMap drift = smallMap();
+	drift.placement[0] = 0;
+	auto driftText = toLuaSource(drift);
+	REQUIRE(!driftText.has_value());
+	CHECK(driftText.error().message.find("派生列") != std::string::npos);
+}
+
+TEST_CASE("mesh_cell_map_io：版本契约（旧版本/未来版本都点名，不猜测迁移）") {
+	CHECK(kCellMapVersion == 1u);
+	expectParseError(replaced(kBaseLua, "cell_map_version = 1", "cell_map_version = 0"),
+		"旧版本");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 1", "cell_map_version = 99"),
+		"未来版本");
+}
+
+TEST_CASE("mesh_cell_map_io：解析上限（格数/run 数/摆放条数/link 条数）各点名") {
+	auto root = rootOf(kBaseLua);
+	{
+		CellMapParseLimits limits;
+		limits.maxCells = 1;
+		auto parsed = parseCellMapWithLimits(root, limits);
+		REQUIRE(!parsed.has_value());
+		CHECK(parsed.error().message.find("格数 6 超过上限 1") != std::string::npos);
+	}
+	{
+		CellMapParseLimits limits;
+		limits.maxRunsPerColumn = 1;
+		auto parsed = parseCellMapWithLimits(root, limits);
+		REQUIRE(!parsed.has_value());
+		CHECK(parsed.error().message.find("run 数 2 超过上限 1") != std::string::npos);
+	}
+	{
+		CellMapParseLimits limits;
+		limits.maxPlacements = 0;
+		auto parsed = parseCellMapWithLimits(root, limits);
+		REQUIRE(!parsed.has_value());
+		CHECK(parsed.error().message.find("placements 条数 1 超过上限 0") != std::string::npos);
+	}
+	{
+		CellMapParseLimits limits;
+		limits.maxLinks = 0;
+		auto parsed = parseCellMapWithLimits(root, limits);
+		REQUIRE(!parsed.has_value());
+		CHECK(parsed.error().message.find("links 条数 1 超过上限 0") != std::string::npos);
+	}
+}
+
+TEST_CASE("mesh_cell_map_io：parseCellMapLua 源码字节/指令预算/语法错带 cell_map 前缀") {
+	auto ok = parseCellMapLua(kBaseLua, "unit_doc");
+	REQUIRE(ok.has_value());
+	CHECK(*ok == smallMap());
+	CellMapParseLimits tiny;
+	tiny.maxSourceBytes = 8;
+	auto tooBig = parseCellMapLua(kBaseLua, "unit_doc", tiny);
+	REQUIRE(!tooBig.has_value());
+	CHECK(tooBig.error().message.find("cell_map: ") == 0u);
+	CHECK(tooBig.error().message.find("源码长度") != std::string::npos);
+	CHECK(tooBig.error().message.find("超过上限") != std::string::npos);
+	CellMapParseLimits tight;
+	tight.maxInstructions = 1;
+	auto budget = parseCellMapLua(kBaseLua, "unit_doc", tight);
+	REQUIRE(!budget.has_value());
+	CHECK(budget.error().message.find("cell_map: ") == 0u);
+	CHECK(budget.error().message.find("指令预算") != std::string::npos);
+	auto badSyntax = parseCellMapLua("return {", "bad_doc");
+	REQUIRE(!badSyntax.has_value());
+	CHECK(badSyntax.error().message.find("cell_map: ") == 0u);
+	CHECK(badSyntax.error().message.find("bad_doc") != std::string::npos);
+}
+
+TEST_CASE("mesh_cell_map_io：地形 provenance 可选字段 + Lua 字符串转义往返") {
+	CellMap map = smallMap();
+	// 含引号/反斜杠/换行/回车/制表/控制字符/UTF-8：每类都由 appendLuaString 固定转义。
+	const std::string weird = std::string{"models/terrain \"q\"\\l\n\r\t\x01中文.glb"};
+	map.terrainMesh = weird;
+	map.terrainMeshHash = "0123456789abcdef0123456789abcdef01234567";
+	const std::string text = luaSourceOrFail(map);
+	REQUIRE(text.find("terrain_mesh = \"models/terrain") != std::string::npos);
+	CHECK(text.find("\\001") != std::string::npos);
+	CHECK(text.find("terrain_mesh_hash = \"0123456789abcdef0123456789abcdef01234567\",")
+		!= std::string::npos);
+	const CellMap parsed = parsedOrFail(text);
+	CHECK(parsed == map);
+	CHECK(parsed.terrainMesh == weird);
+	CHECK(luaSourceOrFail(parsed) == text);
+	// 大写 hash 输入被规范化成小写；重序列化逐字节等于规范文本。
+	const std::string upper = replaced(text, "0123456789abcdef",
+		"0123456789ABCDEF");
+	const CellMap upperParsed = parsedOrFail(upper);
+	CHECK(upperParsed.terrainMeshHash == map.terrainMeshHash);
+	CHECK(luaSourceOrFail(upperParsed) == text);
+	// 反向：只写一半、空 mesh、长度/字符集脏各自点名。
+	expectParseError(replaced(text,
+		"    terrain_mesh_hash = \"0123456789abcdef0123456789abcdef01234567\",\n", ""),
+		"成对出现");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 1",
+		"cell_map_version = 1, terrain_mesh = \"\", terrain_mesh_hash = "
+		"\"0123456789abcdef0123456789abcdef01234567\""), "非空字符串");
+	expectParseError(replaced(text,
+		"terrain_mesh_hash = \"0123456789abcdef0123456789abcdef01234567\"",
+		"terrain_mesh_hash = \"0123\""), "不是 40 位十六进制");
+	expectParseError(replaced(text,
+		"terrain_mesh_hash = \"0123456789abcdef0123456789abcdef01234567\"",
+		"terrain_mesh_hash = \"0123456789abcdef0123456789abcdef0123456z\""),
+		"不是十六进制串");
+	// validateCellMap 自身也守成对/小写（代码构造的 map 经 toLuaSource 也会被拒）。
+	CellMap half = smallMap();
+	half.terrainMesh = "models/terrain.glb";
+	auto rejected = toLuaSource(half);
+	REQUIRE(!rejected.has_value());
+	CHECK(rejected.error().message.find("成对出现") != std::string::npos);
+}
+
+TEST_CASE("mesh_cell_map_io：最坏交替图（200×200 = 4 万 run）解析保持线性") {
+	constexpr uint32_t kSide = 200;
+	constexpr size_t kCells = static_cast<size_t>(kSide) * kSide;
+	std::string source = "return {\n"
+		"    cell_map_version = 1,\n"
+		"    unit_meters = 0.33,\n"
+		"    origin_x = 0, origin_z = 0, base_y = 0,\n"
+		"    width = 200, height = 200,\n"
+		"    level_runs = {";
+	source.reserve(source.size() + kCells * 10);
+	for (size_t i = 0; i < kCells; ++i) {
+		if (i > 0) source += ", ";
+		source += (i % 2 == 0 ? "{0, 1}" : "{1, 1}");
+	}
+	source += " },\n"
+		"    flags_runs = { {1, 40000} },\n"
+		"    terrain_runs = { {0, 40000} },\n"
+		"    placements = {},\n"
+		"    links = {},\n"
+		"}\n";
+	const CellMap map = parsedOrFail(source);
+	REQUIRE(map.level.size() == kCells);
+	CHECK(map.level[0] == 0u);
+	CHECK(map.level[1] == 1u);
+	CHECK(map.level[kCells - 1] == 1u);
+	CHECK(map.flags == std::vector<uint8_t>(kCells, 1u));
 }
 
 }  // namespace RGL

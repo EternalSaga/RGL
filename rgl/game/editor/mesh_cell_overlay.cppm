@@ -1,8 +1,8 @@
 /**
- * mesh_cell_overlay —— CellMap 编辑器画面内叠加层的**中性绘制原语构建**（rlgame）。
+ * mesh_cell_overlay —— CellMap 编辑器画面内叠加层的**中性绘制原语构建**（rleditor）。
  *
  * ## 这条缝的判据（职责，不是"哪边有空位"）
- * 编辑器语义（三向箭头颜色/热点、拖动辅助线样式、放置工具不画箭头）住在 rlgame；本模块
+ * 编辑器语义（三向箭头颜色/热点、拖动辅助线样式、放置工具不画箭头）住在 rleditor；本模块
  * 只把 `EditorUiLink` 上驱动发布的只读量翻成 `OverlayFrame`（屏幕线段/三角/圆/文字），
  * 不 include ImGui、不建窗口、不碰会话/相机/registry。`editor::imgui`（game/editor 的包装）负责把
  * 中性原语画到 ImGui 前景层；app 只做注册。内核（rlbase/rlgfx/rlscene/rlframe）零 ImGui 依赖。

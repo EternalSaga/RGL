@@ -3,7 +3,7 @@ module;
 #include <glm/glm.hpp>  // 射线起点/方向（与 camera::ScreenRay 同一类型）
 #include <glm/gtc/matrix_transform.hpp>  // pickPlacement 的 rotate(-yaw) 逆变换
 /**
- * mesh_placement_tool —— 摆放工具的纯算术面（rlgame，纯 CPU、零设备、零 ECS）。
+ * mesh_placement_tool —— 摆放工具的纯算术面（rleditor，纯 CPU、零设备、零 ECS）。
  *
  * ## 这条缝的判据（职责，不是文件余量）
  * 摆放工具要回答的是"鼠标这一下落到哪一格、这一格下面几层、缩放该取多少、朝向转到哪"，

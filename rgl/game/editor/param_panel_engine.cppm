@@ -2,7 +2,7 @@ module;
 #include <entt/entt.hpp>  // tick 签名含 entt::registry
 
 /**
- * param_panel_engine —— 渲染参数面板的**引擎线程驱动**（rlgame: `game/editor`；零 wx / 零设备）。
+ * param_panel_engine —— 渲染参数面板的**引擎线程驱动**（rleditor: `game/editor`；零 wx / 零设备）。
  *
  * 每帧帧边界做四件事（`ConfigReloadHook` 末尾挂一次）：
  * 1. 取走 wx 线程提交的参数写请求；

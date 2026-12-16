@@ -404,10 +404,10 @@ def imgui_namespace_readout() -> str:
 
 
 # ─── 编辑器 UI 归位（2026-12-16）：wx 控件/头只允许住 game/editor 或 app 的 wx 外壳；
-# 内核四库（rlbase/rlgfx/rlscene/rlframe）不许直接链接 imgui / wx。 ───────────────
+# 内核四库（rlbase/rlgfx/rlscene/rlframe）与游戏领域层 rlgame 不许直接链接 imgui / wx。 ──
 _WX_INCLUDE_RE = re.compile(r"^\s*#\s*include\s*[<\"](wx/[^>\"]+)[>\"]", re.M)
 _WX_SHELL_FILES = frozenset({"rgl/app/main_wx.cppm", "rgl/app/wx_input.cppm"})
-_KERNEL_LIBS = ("rlbase", "rlgfx", "rlscene", "rlframe")
+_KERNEL_LIBS = ("rlbase", "rlgfx", "rlscene", "rlframe", "rlgame")
 _EDITOR_UI_HOME_ANCHORS: tuple[tuple[str, dict[str, str], bool], ...] = (
     ("违规样本：内核模块 #include <wx/button.h> 必须报",
      {"rgl/frame/probe.cppm": "module;\n#include <wx/button.h>\nexport module probe;\n"},
@@ -452,13 +452,13 @@ def _scan_kernel_gui_links(cmake: str) -> list[Warning]:
                 continue
             line = cmake[:m.start(2) + idx].count("\n") + 1
             warnings.append(Warning("rgl/CMakeLists.txt", line,
-                f"内核库 {target} 链接了 {token}——ImGui/wx 只允许链 rlgame（editor::imgui / "
-                "game/editor 面板）或 rgl 可执行外壳", "error"))
+                f"内核/游戏领域库 {target} 链接了 {token}——ImGui/wx 只允许链 rleditor"
+                "（editor::imgui / game/editor 面板）或 rgl 可执行外壳", "error"))
     return warnings
 
 
 def editor_ui_home_checks() -> list[Warning]:
-    """2026-12-16 护栏：编辑器 wx UI 归 game/editor；内核库不链 imgui/wx（规则自检 + 全仓扫描）。"""
+    """2026-12-16 护栏：编辑器 wx UI 归 game/editor；内核库与 rlgame 不链 imgui/wx（规则自检 + 全仓扫描）。"""
     out: list[Warning] = []
     for name, files, want in _EDITOR_UI_HOME_ANCHORS:
         hits = _scan_wx_home(files)
@@ -473,7 +473,7 @@ def editor_ui_home_checks() -> list[Warning]:
         "target_link_libraries(rlframe PUBLIC rlbase)\n"
         "target_link_libraries(rlframe PRIVATE imgui::imgui)\n")
     good_link = _scan_kernel_gui_links(
-        "target_link_libraries(rlgame PRIVATE imgui::imgui)\n"
+        "target_link_libraries(rleditor PRIVATE imgui::imgui)\n"
         "target_link_libraries(rgl PRIVATE wx::core wx::base)\n")
     if not bad_link or good_link:
         out.append(Warning("tools/checks/config.py", 0,

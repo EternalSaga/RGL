@@ -88,6 +88,13 @@ target_link_libraries(ffi_contract_dump PRIVATE rlscene rlstd)
 add_executable(play_ffi_contract_dump play_ffi_contract_dump.cpp)
 target_link_libraries(play_ffi_contract_dump PRIVATE rlgame rlstd)
 
+# cell_map_bench：CellMap doc 序列化/解析/校验/apply 的离线读数工具（P3 测量）。
+# EXCLUDE_FROM_ALL 继承本目录（不进 just build/gates）；`just cell-map-bench` 显式构建。
+# 链路 = rlgame（doc 模型/io/terrain/apply）+ rlstd；不碰编辑器层与设备。
+add_executable(cell_map_bench cell_map_bench/main.cpp)
+target_compile_features(cell_map_bench PRIVATE cxx_std_23)
+target_link_libraries(cell_map_bench PRIVATE rlgame rlstd)
+
 # imgqa：区域归因图像判据工具箱（EXCLUDE_FROM_ALL 继承本目录；just imgqa 显式构建）
 add_subdirectory(imgqa)
 # meshlet_pack：离线簇化打包器（簇化轴 ★0-a；EXCLUDE_FROM_ALL 继承本目录，

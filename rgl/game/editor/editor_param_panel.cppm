@@ -8,7 +8,7 @@ module;
 #endif
 #include <fmt/format.h>
 /**
- * editor_param_panel —— 渲染参数页的 **wx 弹出窗口组**（rlgame：`game/editor` 编辑器 UI）。
+ * editor_param_panel —— 渲染参数页的 **wx 弹出窗口组**（rleditor：`game/editor` 编辑器 UI）。
  *
  * 与 `editor_cell_panel` 同形：接口只前向声明 wxFrame，wx 控件全部藏在 pimpl / GMF；
  * 引擎线程与 GUI 线程之间只经 `ParamBridge` 传纯值（参数快照 + 写请求），不跨线程

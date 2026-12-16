@@ -1,7 +1,7 @@
 module;
 #include <fmt/format.h>
 /**
- * mesh_cell_session —— CellMap 的会话层：doc 权威 + 撤销栈 + 发布序号（rlgame，纯 CPU）。
+ * mesh_cell_session —— CellMap 的会话层：doc 权威 + 撤销栈 + 发布序号（rleditor，纯 CPU）。
  *
  * ## 这条缝的判据（职责，不是文件余量）
  * 数据层只答"一张图是什么"，命令层只答"一笔怎么应用/撤销"，摆放工具只答"这一下落到
@@ -16,11 +16,17 @@ module;
  * 为唯一入栈/发布条件。自动分配 id 只在 add 且 p.id==0 时发生，显式冲突不许静默改成
  * 另一个 id。新编辑截断重做分支，否则 Ctrl+Y 会把已废弃的分支写回来。
  *
- * ## 发布代价
+ * ## 发布代价与脏判断
  * 载荷是整张图的 toLuaSource；1500² 约 11MB 数据每次都重序列化。P2 的交互编辑先接受
  * 这个代价，P4 分块发布时才改增量（本模块不假装它便宜）。`commit` 为了判定"命令成功
  * 但 doc 没变"还会先复制一份 doc（1500² 约 11MB）；这是"不领空发布序号"的代价，
  * P4 改成命令级变更标记后再去掉这份拷贝。
+ *
+ * 脏判断（D7）= 规范化 doc 字节的 64 位 FNV-1a 摘要：`currentHash` 随每次发布更新，
+ * `savedHash` 在成功保存时更新、创建时按**解析后重新规范化**的 doc 初始化（不信磁盘旧
+ * 字节），`dirty() = currentHash != savedHash`；撤销回到保存点自然重新变干净。哈希只在
+ * 发布/保存路径算，不引入每帧全图扫描。保存走 `writeCellMapFile`（同目录 tmp + rename），
+ * 失败不更新 `savedHash`、不改 doc。
  *
  * ## 变异红线
  * 见 tests/test_mesh_cell_session.cppm 头部 M1..M9：拒绝路径也发布、undo 写新值、
@@ -31,8 +37,10 @@ module;
 export module mesh_cell_session;
 
 import rlstd;
+import vkerror;               // Error（saveToFile 失败归因）
 import mesh_cell_map;         // CellMap / Placement / checkPlacement / footprintOf
 import mesh_cell_map_io;      // toLuaSource（发布载荷）
+import mesh_cell_map_doc;     // cellMapContentHash / writeCellMapFile（保存与脏判断）
 import mesh_cell_edit;        // CellMapCommand / PlacementEdit / applyCommand / revertCommand
 import mesh_placement_tool;   // nextPlacementId / rotateYaw / fitScale / 缩放上下界
 import editor_channel;        // DocSnapshot（只产出，不碰槽）
@@ -72,8 +80,24 @@ public:
 
 	/**
 	 * 首版快照：领发布序号 1 并序列化当前 doc。装配期调一次，之后由成功操作自动发布。
+	 * @return 首版快照；写出失败（不变量破坏）= nullopt
 	 */
-	DocSnapshot initialSnapshot() { return publish(); }
+	std::optional<DocSnapshot> initialSnapshot() { return publish(); }
+
+	/**
+	 * 把当前 doc 规范化后原子保存到 `path`（源树配置目录里的项目文件）。
+	 * 成功 = 更新 `savedHash`/`currentHash` 并返回摘要；失败 = Error，doc/保存点不变。
+	 * @param path 目标文件路径
+	 * @return 写出的规范化字节内容摘要；失败 = Error（message 带路径）
+	 */
+	std::expected<uint64_t, Error> saveToFile(std::string_view path) {
+		auto written = writeCellMapFile(document, path);
+		if (!written)
+			return std::unexpected(std::move(written).error());
+		currentDigest = written->contentHash;
+		savedDigest = written->contentHash;
+		return written->contentHash;
+	}
 
 	/**
 	 * 新增摆放。`p.id == 0` 时自动分配"当前最大 id + 1"；显式 id 冲突 = 被拒绝。
@@ -116,13 +140,19 @@ public:
 	[[nodiscard]] size_t redoDepth() const { return redoStack.size(); }
 	/** @return 最近一次发布的序号（0 = 还没发布过） */
 	[[nodiscard]] uint64_t lastGeneration() const { return publishSeq; }
+	/** @return 当前 doc 规范化字节的内容摘要（发布/保存路径维护） */
+	[[nodiscard]] uint64_t currentHash() const { return currentDigest; }
+	/** @return 上次保存点的内容摘要（创建时 = 当前 doc 规范化后的摘要） */
+	[[nodiscard]] uint64_t savedHash() const { return savedDigest; }
+	/** @return 当前 doc 与保存点是否不同（规范化字节摘要比较；撤销回保存点 = false） */
+	[[nodiscard]] bool dirty() const { return currentDigest != savedDigest; }
 
 private:
 	/** 私有构造：只由 create 调用，防止绕过校验。 */
 	explicit CellMapSession(CellMap initial) : document(std::move(initial)) {}
 
-	/** 唯一的序号产出点：递增后序列化整图。 */
-	DocSnapshot publish();
+	/** 唯一的序号产出点：先序列化（失败不领序号），成功再递增并产出快照。 */
+	std::optional<DocSnapshot> publish();
 
 	/**
 	 * 应用一条命令：applyCommand 成功且 doc 逐字段变化才入栈、清重做分支并发布。
@@ -134,19 +164,32 @@ private:
 	std::vector<CellMapCommand> undoStack;
 	std::vector<CellMapCommand> redoStack;
 	uint64_t publishSeq = 0;
+	uint64_t currentDigest = 0;  ///< 当前 doc 规范化字节摘要（publish 更新）
+	uint64_t savedDigest = 0;    ///< 保存点摘要（create = 当前；saveToFile 成功更新）
 };
 
 inline std::expected<CellMapSession, std::string> CellMapSession::create(CellMap initial) {
 	if (auto valid = validateCellMap(initial); !valid)
 		return std::unexpected(fmt::format("cell_map_session: 初始地图非法：{}",
 			valid.error()));
-	return CellMapSession{std::move(initial)};
+	auto canonical = toLuaSource(initial);
+	if (!canonical)
+		return std::unexpected(fmt::format("cell_map_session: 初始地图无法规范化：{}",
+			canonical.error().message));
+	CellMapSession session{std::move(initial)};
+	session.currentDigest = cellMapContentHash(*canonical);
+	session.savedDigest = session.currentDigest;  // 创建即“加载后的保存点”，未编辑 = 干净
+	return session;
 }
 
-inline DocSnapshot CellMapSession::publish() {
+inline std::optional<DocSnapshot> CellMapSession::publish() {
+	auto payload = toLuaSource(document);
+	if (!payload)
+		return std::nullopt;
+	currentDigest = cellMapContentHash(*payload);
 	DocSnapshot out;
 	out.generation = ++publishSeq;
-	out.payload = toLuaSource(document);
+	out.payload = std::move(*payload);
 	return out;
 }
 

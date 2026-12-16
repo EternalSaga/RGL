@@ -1,5 +1,5 @@
 /**
- * editor_ui_link —— 编辑器**引擎内部**的状态面（rlgame，纯 CPU）。
+ * editor_ui_link —— 编辑器**引擎内部**的状态面（rleditor，纯 CPU）。
  *
  * ## 这条缝现在是什么（2026-12-15 批 4 起）
  * wx 面板的控制面已迁到 `editor_protocol`（意图 / 命令 / 观测）：面板只 import 协议，

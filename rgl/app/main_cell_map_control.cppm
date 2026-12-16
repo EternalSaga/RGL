@@ -97,6 +97,9 @@ void CellMapUiDriver::handleCommands() {
 	if (actions->get("editor.redo").pressed)
 		executeCommand(EditorCommand{.kind = EditorCommandKind::Redo},
 			shortcutRequest(EditorCommandKind::Redo), "快捷键 editor.redo");
+	if (actions->get("editor.save").pressed)
+		executeCommand(EditorCommand{.kind = EditorCommandKind::Save},
+			shortcutRequest(EditorCommandKind::Save), "快捷键 editor.save");
 }
 
 void CellMapUiDriver::suspendEditorInteraction() {
@@ -139,6 +142,7 @@ CommandOutcome CellMapUiDriver::runCommand(EditorCommandKind kind) {
 		case EditorCommandKind::DeleteSelected: return deleteSelected();
 		case EditorCommandKind::Undo: return applyUndo();
 		case EditorCommandKind::Redo: return applyRedo();
+		case EditorCommandKind::Save: return saveDocument();
 	}
 	return rejected("command.unknown", "未知命令");
 }
@@ -259,6 +263,17 @@ CommandOutcome CellMapUiDriver::applyRedo() {
 	return rejected("command.redo_empty", "重做栈为空");
 }
 
+CommandOutcome CellMapUiDriver::saveDocument() {
+	if (savePath.empty())
+		return rejected("command.save_unavailable", "保存：没有配置保存路径");
+	auto saved = session.saveToFile(savePath);
+	if (!saved)
+		return rejected("command.save_failed",
+			fmt::format("保存失败（{}）：{}", savePath, saved.error().message));
+	ui.setStatus(fmt::format("已保存 {}（内容摘要 {:016x}）", savePath, *saved));
+	return applied();
+}
+
 void CellMapUiDriver::publishObservation() {
 	const Placement* at = selectedPlacement();
 	protocol.publish(EditorPublish{
@@ -267,6 +282,7 @@ void CellMapUiDriver::publishObservation() {
 		.redoDepth = static_cast<uint32_t>(session.redoDepth()),
 		.selectedPlacement = selected,
 		.selectedAsset = at != nullptr ? at->asset : 0,
+		.dirty = session.dirty(),
 		.selectedCellX = at != nullptr ? static_cast<int32_t>(at->cellX) : -1,
 		.selectedCellZ = at != nullptr ? static_cast<int32_t>(at->cellZ) : -1,
 		.selectedLevel = at != nullptr ? static_cast<int32_t>(at->level) : 0,

@@ -6,7 +6,7 @@ module;
 #include <wx/sizer.h>
 #endif
 /**
- * editor_param_page —— 渲染参数**单个页面**的 wx 弹窗容器（rlgame：`game/editor` 编辑器 UI）。
+ * editor_param_page —— 渲染参数**单个页面**的 wx 弹窗容器（rleditor：`game/editor` 编辑器 UI）。
  *
  * 从 `editor_param_panel` 拆出（拆的判据 = 职责边界，兼守 500 行上限）：
  * - 本模块负责一页的滚动窗口、结构签名（条目种类/标签/范围变了才重建）与行对象生命周期；

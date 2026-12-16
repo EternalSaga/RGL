@@ -112,6 +112,10 @@ export struct CellMap {
 	std::vector<uint16_t> placement; ///< 派生列：每格所属 placement id；kNoPlacement = 空
 	std::vector<Placement> placements; ///< 摆放属性表（按 id 升序；真相源）
 	std::vector<CellLink> links;       ///< 层间连接（按端点+kind 升序）
+	/// 可选地形来源记录（doc 自包含后的 provenance；与 terrainMeshHash 成对出现）
+	std::optional<std::string> terrainMesh;
+	/// 可选来源地形网格全文件 SHA1（40 位小写 hex；与 terrainMesh 成对出现）
+	std::optional<std::string> terrainMeshHash;
 
 	/** 总格数 = width*height（uint64 域乘，避免 32 位溢出后截断）。 */
 	[[nodiscard]] size_t cellCount() const {
@@ -203,6 +207,26 @@ std::expected<void, std::string> fillPlacementColumn(const CellMap& map,
 	return {};
 }
 
+/** 可选地形 provenance 字段：成对、非空 mesh、40 位小写 hex hash。 */
+std::optional<std::string> validateTerrainProvenance(const CellMap& map) {
+	if (map.terrainMesh.has_value() != map.terrainMeshHash.has_value())
+		return std::string{"terrain_mesh 与 terrain_mesh_hash 必须成对出现"};
+	if (map.terrainMesh && map.terrainMesh->empty())
+		return std::string{"terrain_mesh 不能为空字符串"};
+	if (!map.terrainMeshHash)
+		return std::nullopt;
+	if (map.terrainMeshHash->size() != 40)
+		return fmt::format("terrain_mesh_hash 长度 {}，不是 40 位小写十六进制",
+			map.terrainMeshHash->size());
+	const bool hex = std::ranges::all_of(*map.terrainMeshHash, [](char c) {
+		return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+	});
+	if (!hex)
+		return fmt::format("terrain_mesh_hash '{}' 不是 40 位小写十六进制",
+			*map.terrainMeshHash);
+	return std::nullopt;
+}
+
 /** 表头校验：尺寸、容量、单位与原点；每条独立返回，错误串两两不同。 */
 std::optional<std::string> validateHeader(const CellMap& map) {
 	if (map.width == 0 || map.height == 0)
@@ -219,7 +243,7 @@ std::optional<std::string> validateHeader(const CellMap& map) {
 		return fmt::format("origin_z 非有限：{}", map.originZ);
 	if (!std::isfinite(map.baseY))
 		return fmt::format("base_y 非有限：{}", map.baseY);
-	return std::nullopt;
+	return validateTerrainProvenance(map);
 }
 
 /** 四列等长校验（列长不对会让 index 越界读，比画面错误更糟）。 */

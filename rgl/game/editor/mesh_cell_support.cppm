@@ -2,7 +2,7 @@ module;
 #include <fmt/format.h>
 #include <glm/glm.hpp>
 /**
- * mesh_cell_support —— CellMap 编辑器驱动与叠加层的**无状态支撑面**（rlgame）。
+ * mesh_cell_support —— CellMap 编辑器驱动与叠加层的**无状态支撑面**（rleditor）。
  *
  * ## 这条缝的判据（职责，不是"哪边有空位"）
  * CellMap 的逐帧交互驱动（main:cell_map_ui）和叠加层构建（mesh_cell_overlay）都需要、

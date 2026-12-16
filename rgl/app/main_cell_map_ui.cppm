@@ -83,11 +83,13 @@ public:
 	 *                 `placementCatalog()` 保证（ctx 目录只在非空时建；回落那份恒 1 条）。
 	 *                 持 shared_ptr = 本驱动自己钉住数据，不依赖 registry ctx 的容器语义
 	 *                 （跨帧持有的既有教训 → main:cell_map）。
+	 * @param savePath 保存目标（配置目录的 data/cell_map.lua；空 = 保存不可用）
 	 * @param initialSelection 初始选中的摆放 id；-1 = 无
 	 */
 	CellMapUiDriver(entt::registry& registry, EditorChannel& channel, EditorUiLink& ui,
 		EditorProtocol& protocol, ModeHost& modeHost, CellMapSession& session,
-		std::shared_ptr<const PlacementAssetCatalog> catalog, int64_t initialSelection = -1);
+		std::shared_ptr<const PlacementAssetCatalog> catalog, std::string savePath = {},
+		int64_t initialSelection = -1);
 
 	/** 本帧交互（帧首、eventSystem 之后调用；相机与鼠标快照都是本帧最新值）。 */
 	void tick(uint64_t frame);
@@ -196,6 +198,10 @@ private:
 	 * @return 执行结果
 	 */
 	CommandOutcome applyRedo();
+	/** 规范化 doc 原子保存到 savePath（失败不改保存点；成功刷新未保存标记）。
+	 * @return 执行结果
+	 */
+	CommandOutcome saveDocument();
 	/** 旋转选中摆放 90°。
 	 * @return 执行结果（无选中/被拒 = applied false + 原因）
 	 */
@@ -228,6 +234,7 @@ private:
 	ModeHost& modeHost;          ///< 模式事实（栈顶 + dispatcher 的当前模式）
 	CellMapSession& session;
 	std::shared_ptr<const PlacementAssetCatalog> catalog;  ///< 目录或回落表（首条目 = Place 原型）
+	std::string savePath;                                  ///< 配置目录 data/cell_map.lua
 	std::vector<AssetBounds> pickTable;                    ///< 拾取视图（构造期算一次）
 	ControlDispatcher& control;  ///< = modeHost.dispatcher()（同一枚裁决器，不复制模式状态）
 
@@ -247,9 +254,10 @@ private:
 
 inline CellMapUiDriver::CellMapUiDriver(entt::registry& registry, EditorChannel& channel,
 	EditorUiLink& ui, EditorProtocol& protocol, ModeHost& modeHost, CellMapSession& session,
-	std::shared_ptr<const PlacementAssetCatalog> catalog, int64_t initialSelection)
+	std::shared_ptr<const PlacementAssetCatalog> catalog, std::string savePath,
+	int64_t initialSelection)
 	: registry(registry), channel(channel), ui(ui), protocol(protocol), modeHost(modeHost),
-	  session(session), catalog(std::move(catalog)),
+	  session(session), catalog(std::move(catalog)), savePath(std::move(savePath)),
 	  pickTable(pickTableOf(this->catalog->entries)), control(modeHost.dispatcher()),
 	  selected(initialSelection) {
 	const EditorIntents intents = protocol.intents();

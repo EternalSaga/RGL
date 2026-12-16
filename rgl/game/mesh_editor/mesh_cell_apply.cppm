@@ -9,9 +9,9 @@ module;
  * ## 这条缝的判据（职责，不是文件余量）
  * `mesh_cell_map` 只答"doc 说了什么"（摆放在哪格、占几格、朝向、缩放），`mesh_cell_session`
  * 只答"哪一步可撤、何时发哪一版"，本模块只答"这份摆放落到 ECS 上长什么样"。它需要
- * entt::registry 与内核 `Transform` / `MeshRef` 组件，但**不需要 VkDevice**；编辑器专属逻辑
- * 住 rlgame，依赖方向只有 `rlgame → rlscene/rlbase`，内核零反向边。接线与 UI 是下一片，
- * 本模块既不读通道槽、也不碰 app/wx/配置/渲染/qa。
+ * entt::registry 与内核 `Transform` / `MeshRef` 组件，但**不需要 VkDevice**；本模块是
+ * 游戏领域层的只读投影，依赖方向只有 `rlgame → rlbase`，不 import 编辑器层（通道/会话/UI），
+ * 内核零反向边。接线与 UI 住 rleditor/app，本模块既不读通道槽、也不碰 configs/渲染/qa。
  *
  * ## 池子识别：Placement.asset 直接指定，不再猜"数量 == 格数"
  * 内核没有"作者 id"字段，也不给实体挂新组件。本模块扫 `view<MeshRef>`，按 `asset` 分组、
@@ -51,7 +51,6 @@ export module mesh_cell_apply;
 
 import rlstd;
 import mesh_cell_map;      // CellMap / Placement / footprintOf
-import editor_channel;     // ApplyReport（引擎 → 编辑器的应用事实槽）
 import scene_context;      // Transform / MeshRef（内核组件，只读组件契约、不写内核代码）
 
 namespace RGL {
@@ -266,11 +265,23 @@ export std::expected<CellMapRuntime, std::string> buildCellMapRuntime(
 	std::span<const PlacementAssetInfo> assets);
 
 /**
+ * 游戏领域层的应用结果（不含编辑器通道的发布序号）。
+ * `failedItemId` = 失败点名的对象/槽位/资产诊断串（如 `id=1` / `asset=5[0]`），不是 doc id；
+ * 成功时为空。编辑器侧适配器把它包成 `ApplyReport` 并补上发布序号——游戏领域层不 import
+ * 编辑器通道类型。
+ */
+export struct CellMapApplyResult {
+	bool ok = true;              ///< 是否应用成功
+	std::string failedItemId;    ///< 失败时的对象/槽位/资产诊断串（成功时为空）
+	std::string reason;          ///< 失败事由（成功时为空）
+};
+
+/**
  * 应用一张 CellMap：每个池的全部槽先停到 y=-50（保留装配期尺度），再按 placement id 升序
  * 把摆放写进槽 0、1…。失败在写任何 Transform 之前判定（见 validateApplyInputs），不留半应用
  * 画面。`bindings` 非空时按 id 升序回填 {id, entity, objectSlot}。
  */
-export ApplyReport applyCellMap(entt::registry& rg, const CellMap& map,
+export CellMapApplyResult applyCellMap(entt::registry& rg, const CellMap& map,
 	const CellMapRuntime& runtime, std::span<const PlacementAssetInfo> assets,
 	std::vector<PlacementBinding>* bindings);
 

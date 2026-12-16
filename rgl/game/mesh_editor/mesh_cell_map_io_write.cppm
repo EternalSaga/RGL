@@ -1,0 +1,256 @@
+module;
+#include <fmt/format.h>
+/**
+ * mesh_cell_map_io 的规范化写出分区（`module mesh_cell_map_io:write;`）：
+ * CellMap → 固定键序/缩进/RLE 合并/最短往返 double/Lua 字符串转义的 Lua 源码文本。
+ *
+ * 写出前先跑 `validateCellMap`：非法地图（含 NaN/Inf、坏派生列、非法 link 枚举）拒绝写出，
+ * 不产出半份坏 doc。键名全部走主接口的 `wire_keys`，与解析侧同一份。判据 =
+ * tests/test_mesh_cell_map_io.cppm（golden 字节、double 向量、拒绝分支）。
+ */
+module mesh_cell_map_io:write;
+
+import mesh_cell_map_io;
+import rlstd;
+import vkerror;
+import mesh_cell_map;
+
+namespace RGL {
+namespace {
+
+/** 统一的 Error 构造（与解析分区同前缀，日志里统一按 cell_map 归因）。 */
+Error writeError(std::string_view message) {
+	return Error{ErrorCode::ConfigLoadFailed, fmt::format("cell_map: {}", message)};
+}
+
+/** link 排序键（元组，顺序与 validateCellMap 一致）。 */
+auto linkKey(const CellLink& link) {
+	return std::make_tuple(link.fromCell, link.fromLevel, link.toCell, link.toLevel,
+		static_cast<uint8_t>(link.kind));
+}
+
+/** 枚举 → kind 字符串；越界枚举返回 nullopt（写出拒绝，不静默回落 ramp）。 */
+std::optional<std::string_view> kindName(LinkKind kind) {
+	switch (kind) {
+		case LinkKind::Ramp: return "ramp";
+		case LinkKind::Stairs: return "stairs";
+		case LinkKind::Ladder: return "ladder";
+		case LinkKind::Drop: return "drop";
+		case LinkKind::Elevator: return "elevator";
+	}
+	return std::nullopt;
+}
+
+/** 浮点最短往返文本（整数形态补 ".0"；非有限拒绝）。 */
+std::expected<std::string, Error> formatCanonicalDouble(double value, std::string_view field) {
+	if (!std::isfinite(value))
+		return std::unexpected(writeError(fmt::format(
+			"字段 '{}' 不是有限数（NaN/Inf 拒绝写出）", field)));
+	char buffer[64];
+	const auto result = std::to_chars(buffer, buffer + sizeof buffer, value);
+	if (result.ec != std::errc{})
+		return std::unexpected(writeError(fmt::format(
+			"字段 '{}' 的 double 无法格式化", field)));
+	std::string text(buffer, result.ptr);
+	if (text.find_first_of(".eE") == std::string::npos)
+		text += ".0";
+	return text;
+}
+
+/** 追加 `    key = <double>,\n`；失败上抛字段名。 */
+std::expected<void, Error> appendDoubleLine(std::string& out, std::string_view key,
+	std::string_view field, double value) {
+	auto text = formatCanonicalDouble(value, field);
+	if (!text)
+		return std::unexpected(std::move(text).error());
+	out += "    ";
+	out += key;
+	out += " = ";
+	out += *text;
+	out += ",\n";
+	return {};
+}
+
+/** 追加 Lua 字符串字面量（固定转义；UTF-8 字节原样输出）。 */
+void appendLuaString(std::string& out, std::string_view text) {
+	out.push_back('"');
+	for (const unsigned char c : text) {
+		switch (c) {
+			case '"': out += "\\\""; break;
+			case '\\': out += "\\\\"; break;
+			case '\n': out += "\\n"; break;
+			case '\r': out += "\\r"; break;
+			case '\t': out += "\\t"; break;
+			default:
+				if (c < 0x20 || c == 0x7f) {
+					out.push_back('\\');
+					out.push_back(static_cast<char>('0' + c / 100));
+					out.push_back(static_cast<char>('0' + (c / 10) % 10));
+					out.push_back(static_cast<char>('0' + c % 10));
+				} else {
+					out.push_back(static_cast<char>(c));
+				}
+				break;
+		}
+	}
+	out.push_back('"');
+}
+
+/** 把 RLE 列追加成 `{ {值, 长度}, ... }`，相邻同值合并（全零地图 = 一个 run）。 */
+void appendRuns(std::string& out, std::string_view key,
+	const std::vector<uint8_t>& column) {
+	out += "    ";
+	out += key;
+	out += " = {";
+	bool first = true;
+	for (size_t i = 0; i < column.size();) {
+		const uint8_t value = column[i];
+		size_t end = i + 1;
+		while (end < column.size() && column[end] == value)
+			++end;
+		out += first ? "" : ",";
+		out += " {";
+		out += std::to_string(value);
+		out += ", ";
+		out += std::to_string(end - i);
+		out += "}";
+		first = false;
+		i = end;
+	}
+	out += " },\n";
+}
+
+/** 追加一条 placement（固定字段序；可选 door 只在存在时写）。 */
+std::expected<void, Error> appendPlacement(std::string& out, const Placement& p) {
+	out += "        { id = ";
+	out += std::to_string(p.id);
+	out += ", asset = ";
+	out += std::to_string(p.asset);
+	out += ", x = ";
+	out += std::to_string(p.cellX);
+	out += ", z = ";
+	out += std::to_string(p.cellZ);
+	out += ", w = ";
+	out += std::to_string(p.width);
+	out += ", d = ";
+	out += std::to_string(p.depth);
+	out += ", level = ";
+	out += std::to_string(p.level);
+	out += ", yaw = ";
+	out += std::to_string(p.yaw);
+	out += ", scale = ";
+	auto scale = formatCanonicalDouble(p.scale, "placements.scale");
+	if (!scale)
+		return std::unexpected(std::move(scale).error());
+	out += *scale;
+	out += ", interior = ";
+	out += std::to_string(p.interiorMap);
+	if (p.doorCell) {
+		out += ", door = ";
+		out += std::to_string(*p.doorCell);
+	}
+	out += " },\n";
+	return {};
+}
+
+/** 追加一条 link（kind 闭集合；未知枚举拒绝写出）。 */
+std::expected<void, Error> appendLink(std::string& out, const CellLink& link) {
+	auto kind = kindName(link.kind);
+	if (!kind)
+		return std::unexpected(writeError(fmt::format(
+			"link kind 枚举值 {} 非法，拒绝写出", static_cast<int>(link.kind))));
+	out += "        { from = ";
+	out += std::to_string(link.fromCell);
+	out += ", from_level = ";
+	out += std::to_string(link.fromLevel);
+	out += ", to = ";
+	out += std::to_string(link.toCell);
+	out += ", to_level = ";
+	out += std::to_string(link.toLevel);
+	out += ", kind = ";
+	appendLuaString(out, *kind);
+	out += " },\n";
+	return {};
+}
+
+/** 追加一条 `    key = "<escaped>",\n`。 */
+void appendStringLine(std::string& out, std::string_view key, std::string_view value) {
+	out += "    ";
+	out += key;
+	out += " = ";
+	appendLuaString(out, value);
+	out += ",\n";
+}
+
+/** 追加一条 `    key = <uint>,\n`。 */
+void appendUintLine(std::string& out, std::string_view key, uint64_t value) {
+	out += "    ";
+	out += key;
+	out += " = ";
+	out += std::to_string(value);
+	out += ",\n";
+}
+
+}  // namespace
+
+/** CellMap → 规范化 Lua 源码文本（非法地图/非有限值/非法枚举拒写）。 */
+std::expected<std::string, Error> toLuaSource(const CellMap& map) {
+	if (auto validated = validateCellMap(map); !validated)
+		return std::unexpected(writeError(fmt::format(
+			"拒绝写出非法地图：{}", validated.error())));
+	std::string out;
+	out += "-- 网格编辑器 CellMap（mesh_cell_map_io::toLuaSource 生成；字段白名单见 parseCellMap）\n";
+	out += "return {\n";
+	appendUintLine(out, wire_keys::Version, kCellMapVersion);
+	if (map.terrainMesh)
+		appendStringLine(out, wire_keys::TerrainMesh, *map.terrainMesh);
+	if (map.terrainMeshHash)
+		appendStringLine(out, wire_keys::TerrainMeshHash, *map.terrainMeshHash);
+	if (auto e = appendDoubleLine(out, wire_keys::UnitMeters, "unit_meters",
+		map.unitMeters); !e)
+		return std::unexpected(std::move(e).error());
+	if (auto e = appendDoubleLine(out, wire_keys::LevelHeight, "level_height",
+		map.levelHeight); !e)
+		return std::unexpected(std::move(e).error());
+	if (auto e = appendDoubleLine(out, wire_keys::OriginX, "origin_x",
+		map.originX); !e)
+		return std::unexpected(std::move(e).error());
+	if (auto e = appendDoubleLine(out, wire_keys::OriginZ, "origin_z",
+		map.originZ); !e)
+		return std::unexpected(std::move(e).error());
+	if (auto e = appendDoubleLine(out, wire_keys::BaseY, "base_y",
+		map.baseY); !e)
+		return std::unexpected(std::move(e).error());
+	appendUintLine(out, wire_keys::Width, map.width);
+	appendUintLine(out, wire_keys::Height, map.height);
+	appendRuns(out, wire_keys::LevelRuns, map.level);
+	appendRuns(out, wire_keys::FlagsRuns, map.flags);
+	appendRuns(out, wire_keys::TerrainRuns, map.terrain);
+	out += "    ";
+	out += wire_keys::Placements;
+	out += " = {\n";
+	std::vector<Placement> placements = map.placements;
+	std::ranges::sort(placements, [](const Placement& a, const Placement& b) {
+		return a.id < b.id;
+	});
+	for (const Placement& placement : placements) {
+		if (auto e = appendPlacement(out, placement); !e)
+			return std::unexpected(std::move(e).error());
+	}
+	out += "    },\n";
+	out += "    ";
+	out += wire_keys::Links;
+	out += " = {\n";
+	std::vector<CellLink> links = map.links;
+	std::ranges::sort(links, [](const CellLink& a, const CellLink& b) {
+		return linkKey(a) < linkKey(b);
+	});
+	for (const CellLink& link : links) {
+		if (auto e = appendLink(out, link); !e)
+			return std::unexpected(std::move(e).error());
+	}
+	out += "    },\n}\n";
+	return out;
+}
+
+}  // namespace RGL

@@ -40,10 +40,14 @@ module;
  *   M5 `LuaTable::operator[](std::string_view)` 的键类型判据退化（例如命中第一个条目）
  *      → 缺键格反而拿到值 ⟹ M3 那组红；而「值在场」前置断言（第二条用例的 `CHECK(v.valid())`）
  *      会同时把「退化成了什么都读不到」那种反向退化也抓住。
+ *   M6 数组索引回填把下标记错（例如 i+1 或漏掉边界）→「大数组下标读取」逐元素断言红。
+ *   M7 `parseLuaConfigWithLimits` 忽略源码字节/指令预算/内存上限任一档 →
+ *      「资源上限三档各自点名」对应那条红（阳性锚点先断言宽松上限能过）。
  * 每条还原后重跑全量基线全绿。
  */
 #include <doctest/doctest.h>
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 
 export module test_lua_config;
@@ -231,6 +235,62 @@ line2
 	CHECK_FALSE(bad.has_value());
 	CHECK(!bad.error().empty());
 	CHECK(bad.error().find("bad_chunk") != std::string::npos);
+}
+
+TEST_CASE("LuaTable：大数组下标读取与顺序保真（拷贝期建立 O(1) 索引）") {
+	std::string source = "return { arr = {";
+	for (int i = 0; i < 5000; ++i) {
+		if (i > 0) source += ",";
+		source += std::to_string(i);
+	}
+	source += "} }";
+	auto loaded = parseLuaConfig(source, "test_lua_config");
+	REQUIRE(loaded.has_value());
+	const LuaTable arr = loaded->getTable("arr");
+	REQUIRE(arr.valid());
+	CHECK(arr.size() == 5000u);
+	// 首尾与中间都逐值核对（漏回填/错位时不会只因首元素碰巧对而绿）。
+	for (const int i : {0, 1, 2499, 4998, 4999}) {
+		INFO("index = " << i);
+		REQUIRE(arr[i].asUint32().has_value());
+		CHECK(*arr[i].asUint32() == static_cast<uint32_t>(i));
+	}
+	CHECK_FALSE(arr[5000].valid());
+	CHECK_FALSE(arr[-1].valid());
+	// 稀疏大下标：数组索引容量不得超过条目数，且越界键仍可由回退扫描读到。
+	auto sparseLoaded = parseLuaConfig("return { t = { [1000000000] = 7 } }", "sparse");
+	REQUIRE(sparseLoaded.has_value());
+	const LuaTable sparse = sparseLoaded->getTable("t");
+	REQUIRE(sparse.valid());
+	CHECK_FALSE(sparse[0].valid());
+	REQUIRE(sparse[1000000000].asUint32().has_value());
+	CHECK(*sparse[1000000000].asUint32() == 7u);
+}
+
+TEST_CASE("parseLuaConfigWithLimits：源码字节 / 指令预算 / 内存上限各自点名，宽松档仍可读") {
+	// 阳性锚点：同一份源码在宽松档必须成功，否则下面的拒绝可能是别的原因。
+	auto ok = parseLuaConfigWithLimits("return { a = 1 + 2 + 3 }", "chunk_ok",
+		LuaParseLimits{.maxSourceBytes = 1024, .maxInstructions = 10000,
+			.maxMemoryBytes = 1u << 20});
+	REQUIRE(ok.has_value());
+	auto tooBig = parseLuaConfigWithLimits("return { a = 1 + 2 + 3 }", "chunk_bytes",
+		LuaParseLimits{.maxSourceBytes = 8});
+	REQUIRE(!tooBig.has_value());
+	CHECK(tooBig.error().find("源码长度") != std::string::npos);
+	CHECK(tooBig.error().find("超过上限") != std::string::npos);
+	CHECK(tooBig.error().find("chunk_bytes") != std::string::npos);
+	auto budget = parseLuaConfigWithLimits("return { a = 1 + 2 + 3 }", "chunk_budget",
+		LuaParseLimits{.maxInstructions = 1});
+	REQUIRE(!budget.has_value());
+	CHECK(budget.error().find("指令预算") != std::string::npos);
+	// 堆上限：把长字符串塞进字面量，VM 分配超过 4KiB 必须走 over_memory，不误报成语法错。
+	std::string big = "return { s = \"";
+	big.append(200000, 'a');
+	big += "\" }";
+	auto memory = parseLuaConfigWithLimits(big, "chunk_mem",
+		LuaParseLimits{.maxMemoryBytes = 4096});
+	REQUIRE(!memory.has_value());
+	CHECK(memory.error().find("内存上限") != std::string::npos);
 }
 
 }  // namespace RGL

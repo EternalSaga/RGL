@@ -9,6 +9,7 @@ module;
 #include <atomic>  // std::atomic（blackbox 生产端零锁环形缓冲；缺名补这里，不在调用点加头）
 #include <bit>     // std::bit_cast（RTGI 批 2 刀 4b-0：颜色/半轴的**逐位**比较判据用；缺名补这里）
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
@@ -36,6 +37,7 @@ module;
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <string_view>
 #include <thread>
 #include <type_traits>
@@ -155,6 +157,8 @@ using std::strlen;
 using std::strtoull;
 using std::system;
 using std::thread;
+using std::to_chars;
+using std::errc;
 using std::to_string;
 using std::tolower;
 using std::toupper;
@@ -206,6 +210,7 @@ using std::ios_base;
 using std::istream;
 using std::istreambuf_iterator;  // 2026-11-21 材质接线档文本层守卫读源用
 using std::streamoff;  // 2026-10-12 补（★0-b1）：meshlet_asset 读产物文件 tellg 尺寸用
+using std::streamsize;  // 2026-12-16 补：CellMap doc 原子写文件 write 字节数用
 using std::ostream;
 using std::ofstream;
 }  // namespace std

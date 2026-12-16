@@ -7,9 +7,12 @@ module;
  * ## 这条缝的判据（职责，不是"哪个文件有空位"）
  * 一次地形导入吃**两份文件**、吐**一张整图**：sidecar 给视觉之外的全部逻辑（四列 + links +
  * 表头 + mesh 身份），doc 给作者事实（表头 + 摆放）。两者必须**合并**才成图，而合并的前提是
- * 「两边说的是同一张图」——表头逐字段对账、mesh 与 mesh_hash 对账。这条链的输入输出与
- * `mesh_cell_map_io`（一种格式的读写）不同轴：那边失败 = 语法错，这边失败 = **两份真相漂移**
- * （表头不一致 / 换了 mesh 没重导 sidecar / 缺 links），所以另立模块而不是往 io 里续。
+ * 「两边说的是同一张图」——表头逐字段对账、mesh 与 mesh_hash 对账。合并产物是**自包含 doc**：
+ * 四列 + links + 摆放 + 可选 provenance（`terrain_mesh` / `terrain_mesh_hash`）都写回 doc，
+ * 之后运行期只经一份 doc 解析入口，sidecar 只作 DCC 导入输入/中间产物（D3）。
+ * 这条链的输入输出与 `mesh_cell_map_io`（一种格式的读写）不同轴：那边失败 = 语法错，
+ * 这边失败 = **两份真相漂移**（表头不一致 / 换了 mesh 没重导 sidecar / 缺 links），所以另立
+ * 模块而不是往 io 里续。
  *
  * ## 失效形态（每条都在这里被拒，不静默）
  * - sidecar 缺 `links` → 按 cell_map 的可缺省口径会得到"这张图没有任何拓扑"，而研究文档 §5
@@ -197,7 +200,8 @@ export std::expected<TerrainSidecar, Error> parseTerrainSidecar(const LuaTable& 
 }
 
 /**
- * doc（带 `terrain_source`）+ sidecar 整图 → 解析后的整图 CellMap。
+ * doc（带 `terrain_source`）+ sidecar 整图 → 解析后的整图 CellMap（保留旧半边；不写 provenance，
+ * 需要自包含迁移走 TerrainSidecar 重载）。
  * 判据顺序：根表合法 → `cell_map_version` → `terrain_source` 必须在场（本函数只服务地形 doc）
  * → doc 不许出现四列/links（两份真相）→ 表头逐字段与 sidecar 对账 → 取 sidecar 的四列 + links
  * 与 doc 的 placements → 派生列重建 + `validateCellMap`。
@@ -234,6 +238,34 @@ export std::expected<CellMap, Error> mergeTerrainDoc(const LuaTable& docRoot,
 	if (auto rebuilt = rebuildPlacementColumn(map); !rebuilt)
 		return std::unexpected(terrainError(fmt::format(
 			"派生列重建失败：{}", std::move(rebuilt).error())));
+	if (auto validated = validateCellMap(map); !validated)
+		return std::unexpected(terrainError(fmt::format(
+			"合并后地图校验失败：{}", std::move(validated).error())));
+	return map;
+}
+
+/**
+ * 自包含地形 doc 的迁移/导入入口：合并 doc 摆放 + sidecar 地形，并把 `terrain_mesh` /
+ * `terrain_mesh_hash` 写进 CellMap provenance（hash 归一为小写）。合并产物经 `toLuaSource`
+ * 写回后不再依赖 sidecar，运行期 `parseCellMap` 可直接读回。
+ * @param docRoot 带 terrain_source 的旧式地形 doc 根表
+ * @param sidecar 已解析的 sidecar（含 mesh/mesh_hash）
+ * @return 自包含整图；表头/mesh_hash 形态/非法地图 = Error
+ */
+export std::expected<CellMap, Error> mergeTerrainDoc(const LuaTable& docRoot,
+	const TerrainSidecar& sidecar) {
+	if (auto shape = checkHashShape(sidecar.meshHash); !shape)
+		return std::unexpected(std::move(shape).error());
+	auto merged = mergeTerrainDoc(docRoot, sidecar.map);
+	if (!merged)
+		return std::unexpected(std::move(merged).error());
+	std::string hash = sidecar.meshHash;
+	std::ranges::transform(hash, hash.begin(), [](char c) {
+		return (c >= 'A' && c <= 'F') ? char(c - 'A' + 'a') : c;
+	});
+	CellMap map = std::move(*merged);
+	map.terrainMesh = sidecar.mesh;
+	map.terrainMeshHash = std::move(hash);
 	if (auto validated = validateCellMap(map); !validated)
 		return std::unexpected(terrainError(fmt::format(
 			"合并后地图校验失败：{}", std::move(validated).error())));

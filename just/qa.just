@@ -1,3 +1,9 @@
+# CellMap doc 序列化/解析/校验/apply 的离线测量（P3 读数）：可传真实 data 目录，
+# 另固定跑 1500² 平滑/最坏交替合成图。口径 → tools/cell_map_bench/main.cpp 头注。
+cell-map-bench *ARGS="":
+    @cmake --build {{ BUILD }} --target cell_map_bench
+    @{{ BUILD }}/tools/cell_map_bench {{ ARGS }}
+
 # 区域来自几何：objectID 反解可见 piece / 闭式解逐面预测 vs 观测亮度簇 / 开关影响域
 # imgqa：区域归因的图像判据工具箱（子命令真相源 = imgqa -h）
 imgqa *ARGS="":

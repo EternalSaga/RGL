@@ -33,18 +33,19 @@ import mode_stack;  // ShellModeCommand（外壳模式命令队列的元素）
 namespace RGL {
 namespace {
 
-constexpr std::array<EditorCommandKind, 9> kAllCommands{{
+constexpr std::array<EditorCommandKind, 10> kAllCommands{{
 	EditorCommandKind::Rotate, EditorCommandKind::ScaleUp, EditorCommandKind::ScaleDown,
 	EditorCommandKind::Fit, EditorCommandKind::LevelUp, EditorCommandKind::LevelDown,
 	EditorCommandKind::DeleteSelected, EditorCommandKind::Undo, EditorCommandKind::Redo,
+	EditorCommandKind::Save,
 }};
 
 constexpr std::array<EditorIntentField, 3> kAllIntentFields{{
 	EditorIntentField::Tool, EditorIntentField::PlaceAsset, EditorIntentField::FollowSelected,
 }};
 
-constexpr std::array<EditorCommandKind, 2> kShortcutCommands{{
-	EditorCommandKind::Undo, EditorCommandKind::Redo,
+constexpr std::array<EditorCommandKind, 3> kShortcutCommands{{
+	EditorCommandKind::Undo, EditorCommandKind::Redo, EditorCommandKind::Save,
 }};
 
 /** @return 文件全文；读不到 = 空串 */
@@ -135,12 +136,13 @@ TEST_CASE("editor_protocol：观测是整快照，revision 单调，publish 不�
 	CHECK(afterAssets > 0);
 
 	protocol.publish(EditorPublish{.docGeneration = 11, .undoDepth = 2, .redoDepth = 1,
-		.selectedPlacement = 42, .selectedAsset = 9, .selectedCellX = 3, .selectedCellZ = 4,
-		.selectedLevel = 5, .statusLine = "first"});
+		.selectedPlacement = 42, .selectedAsset = 9, .dirty = true, .selectedCellX = 3,
+		.selectedCellZ = 4, .selectedLevel = 5, .statusLine = "first"});
 	const EditorObservation first = protocol.observation();
 	CHECK(first.revision > afterAssets);
 	CHECK(first.docGeneration == 11);
 	CHECK(first.selectedPlacement == 42);
+	CHECK(first.dirty);
 	CHECK(first.statusLine == "first");
 	CHECK(first.engineState == EditorEngineState::Running); // wx 写的生命周期不被 publish 抹掉
 	CHECK(first.assets.size() == 2);                        // 资产表也不被抹掉
@@ -160,6 +162,7 @@ TEST_CASE("editor_protocol：观测是整快照，revision 单调，publish 不�
 	CHECK(third.docGeneration == 12);
 	CHECK(third.statusLine == "second");
 	CHECK(third.selectedPlacement == -1);    // 本次没给 → 归默认（整份覆盖，不是“保留旧值”）
+	CHECK_FALSE(third.dirty);                // 脏位同样整份覆盖
 	CHECK(third.lastRejection.has_value());  // 拒绝账跨 publish 保留
 	CHECK(third.engineState == EditorEngineState::Running);
 	CHECK(third.assets.size() == 2);
@@ -265,7 +268,7 @@ TEST_CASE("editor_protocol：资产表按稳定 asset id 传递，不用列表�
 TEST_CASE("editor_protocol：面板请求形状是契约（wx 来源 / Editor owner / 命令不可丢弃）") {
 	// 通道名本身是契约（controller_registry 与观测归因都按这些名字对账）：
 	// 不能只断言 request.channel == editorCommandName(kind)，否则映射表整体错位也会全绿。
-	const std::array<std::pair<EditorCommandKind, std::string_view>, 9> expectedNames{{
+	const std::array<std::pair<EditorCommandKind, std::string_view>, 10> expectedNames{{
 		{EditorCommandKind::Rotate, "editor.rotate"},
 		{EditorCommandKind::ScaleUp, "editor.scale_up"},
 		{EditorCommandKind::ScaleDown, "editor.scale_down"},
@@ -275,6 +278,7 @@ TEST_CASE("editor_protocol：面板请求形状是契约（wx 来源 / Editor ow
 		{EditorCommandKind::DeleteSelected, "editor.delete"},
 		{EditorCommandKind::Undo, "editor.undo"},
 		{EditorCommandKind::Redo, "editor.redo"},
+		{EditorCommandKind::Save, "editor.save"},
 	}};
 	for (const auto& [kind, name] : expectedNames)
 		CHECK(editorCommandName(kind) == name);

@@ -11,7 +11,7 @@ import vulkan_window; // SDLWindow（sdl3-binding 挂窗）
 import overlay_primitives;  // OverlayFrame（编辑器叠加层的屏幕空间中性图元）
 
 /**
- * editor_imgui —— 编辑器侧 **ImGui 包装命名空间 `RGL::editor::imgui`**（rlgame，`game/editor`）。
+ * editor_imgui —— 编辑器侧 **ImGui 包装命名空间 `RGL::editor::imgui`**（rleditor，`game/editor`）。
  *
  * ## 依赖判据（用户裁决 2026-12-16）
  * 所有编辑器 UI 必须归 game/editor；ImGui 不是内核依赖。裸用 `ImGui::` / imgui 头只允许出现在

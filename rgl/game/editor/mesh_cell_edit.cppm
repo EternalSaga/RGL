@@ -1,7 +1,7 @@
 module;
 #include <fmt/format.h>
 /**
- * mesh_cell_edit —— CellMap 的撤销命令与 apply/revert（rlgame，纯 CPU、零设备）。
+ * mesh_cell_edit —— CellMap 的撤销命令与 apply/revert（rleditor，纯 CPU、零设备）。
  *
  * ## 这条缝的判据（职责，不是文件余量）
  * 一笔编辑 = 一组格子通道改值 + 一组摆放增删改。命令携带 before/after，所以 revert
