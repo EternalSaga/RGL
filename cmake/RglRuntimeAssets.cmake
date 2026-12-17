@@ -162,6 +162,16 @@ set(PLAY_SCRIPT_SOURCES
 rgl_copy_files(PLAY_SCRIPT_OUTPUTS data ${PLAY_SCRIPT_SOURCES})
 add_custom_target(copy_play_script ALL DEPENDS ${PLAY_SCRIPT_OUTPUTS})
 
+# ─── assets/audio/** → build audio/（村庄试玩三路声音）────────────────────────────
+# 同一条运行期资源惯例（CWD 相对，引擎 CWD = build/rgl/）；audio.lua 里写
+# audio/village_play/<file>。assets/** 走 Git LFS；新增资产需在此加一行 + just config。
+set(AUDIO_ASSET_SOURCES
+    "${PROJECT_SOURCE_DIR}/assets/audio/village_play/footstep.wav"
+    "${PROJECT_SOURCE_DIR}/assets/audio/village_play/chest_ding.wav"
+    "${PROJECT_SOURCE_DIR}/assets/audio/village_play/voyage.mp3")
+rgl_copy_files(AUDIO_ASSET_OUTPUTS audio/village_play ${AUDIO_ASSET_SOURCES})
+add_custom_target(copy_audio_assets ALL DEPENDS ${AUDIO_ASSET_OUTPUTS})
+
 # ─── rgl/data/water_plan.lua → build/data/（W2b：水面生产 plan）─────────────────
 # 同一条运行期资源惯例（CWD 相对 `data/`，引擎 CWD = build/rgl/）；门关不读，门开缺档 =
 # LuaPlanProvider 装载失败 = 启动期拒图（不回落 C++ plan）。

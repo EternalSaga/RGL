@@ -20,6 +20,7 @@ import main;  // clang 不给 partition impl unit 隐式 import 主接口——�
 import :animation;  // 启动期动画预检（容量 + clip 存在性；本文件顶到 500 行代码上限后拆出）
 import :rtgi;  // RTGI 装配数据准备分区（实例颜色/几何表；2026-11-01 M1 拆出）
 import :shadow_resolve;  // S3d：启动期 shadow 解析 → 装配事实（在 ShaderRegistry 之前调用）
+import :audio;  // 音频生命周期挂载点（Runtime Host 分区；必须在 wireHotReload/wirePlay 之后接帧槽）
 import :imgui_wiring;  // ImGui 层钩子装配（调试面板 + 编辑器叠加层；自 main:impl 按职责拆出）
 import rlstd;
 import rlvk;  // vk::raii::CommandBuffer 等（imgui hook lambda 形参类型）
@@ -67,6 +68,7 @@ import editor_ui_link;  // EditorUiLink（引擎内部状态面；普通路径�
 import editor_protocol; // EditorProtocol（wx 协议；普通路径为空、零行为变化）
 import param_bridge;    // ParamBridge（wx 参数弹窗值通道；普通路径为空、零行为变化）
 import runtime_config;  // 2026-09-08 env→配置：runtime.lua（headless/窗口模式）
+import audio_config;    // 可选 audio.lua 解析结果（wireFrameBoundaryServices 传给 main:audio）
 import diagnostics;      // diagnostics.lua 诊断单例（须先于一切 GPU 对象构造 setDiagnostics）
 import shadow_config;    // 批 N6a：configs/shadow.lua（阴影路线枚举）——本批**只回显不回灌**
 import profiler;         // Phase 9：帧循环 zone 收口 dump（git:docs/archive/phase9_plan.md 批 9.1）
@@ -670,10 +672,13 @@ RgGraphServiceSeed completeGraphSeedResidency(RgGraphServiceSeed seed, const Rtg
  */
 FrameBoundaryServices wireFrameBoundaryServices(entt::registry& registry,
 	ShaderRegistry& shaderRegistry, RenderBackEnd& backEnd, AssetTable& assetTable,
-	const RuntimeConfig& runtime, Resources& resources, RenderTargetCache& rts,
-	RgGraphServiceSeed seed) {
+	const RuntimeConfig& runtime, const std::optional<AudioConfig>& audio,
+	Resources& resources, RenderTargetCache& rts, RgGraphServiceSeed seed) {
 	FrameBoundaryServices out;
 	wireHotReload(registry);
+	// 音频挂载必须排在 wireHotReload（→ wirePlay 装 postCamera 钩子）之后：同帧玩法发事件 →
+	// 音频消费。没有 audio.lua / enabled=false 时 wireAudio 第一行返回（零副作用）。
+	wireAudio(registry, audio, runtime.headless);
 	wireParamPanel(registry, assetTable);
 	wireShaderHotReload(registry, shaderRegistry, backEnd);
 	// commit 的唯一写出点：借 Renderer（不持有、不延长其寿命）。服务只在帧边界 drain 里调
@@ -1106,7 +1111,7 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		// S5b 第一刀：seed 的常驻快照在此补上应用事实（assembleBackEnd 已完成 ⟹ FSR 可信）。
 		// 用 helper 的返回值直接当实参，main() 代码行不增（仍 ≤120）。
 		auto frameServices = wireFrameBoundaryServices(registry, shaderRegistry, backEnd, assetTable,
-			configs.runtime, vkResources, rtCache, completeGraphSeedResidency(std::move(graphSeed), rtgiBake, backEnd.renderer));
+			configs.runtime, configs.audio, vkResources, rtCache, completeGraphSeedResidency(std::move(graphSeed), rtgiBake, backEnd.renderer));
 
 		/**
 		 * DIAG（可见窗 fault 排查）每帧回调：隐藏窗启动、frame == showAfter 时

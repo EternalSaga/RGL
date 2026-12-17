@@ -84,5 +84,14 @@ function set_hero_animation(clip, loop) end
 ---@return true|nil ok, Err|nil err
 function set_chest_animation(clip, loop) end
 
+---@param name string
+function emit_event(name) end
+
+---@param name string
+---@param x number
+---@param y number
+---@param z number
+function emit_event_at(name, x, y, z) end
+
 ---@param msg string
 function log(msg) end

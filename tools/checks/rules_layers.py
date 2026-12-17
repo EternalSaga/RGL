@@ -345,3 +345,186 @@ def render_closure_readout() -> str:
             f"{SCAN_RENDER_CLOSURE['渲染起点']} 个（rlgfx+rlframe，分区并入主模块）/ "
             f"闭包内物理模块 {SCAN_RENDER_CLOSURE['闭包内物理模块']} 个 / 越界边 "
             f"{SCAN_RENDER_CLOSURE['越界边']} 条")
+
+
+# ─── 音频闭包（docs/音频系统_plan.md §2 不变量 1）─────────────────────────────
+# 「rlgfx / rlframe / rlgame 的传递 import 闭包里不许出现 audio* 模块」。渲染/游戏层不认识
+# 音频实现；游戏逻辑只经中性的 game_events 发事件，音频挂载点住 rgl/app + plugins/audio。
+AUDIO_CLOSURE_LAYERS = (1, 3, 4)  # rlgfx / rlframe / rlgame（层序 = LIB_LAYER_ORDER）
+AUDIO_MODULE_PREFIX = "audio"
+SCAN_AUDIO_CLOSURE: dict[str, str] = {}
+
+
+def audio_closure_checks() -> list[Warning]:
+    """从 `rlgfx` / `rlframe` / `rlgame` 的全部模块出发做传递闭包，命中 `audio*` 即 error。
+
+    口径与 `render_closure_checks` 相同（归属解析唯一、分区并入主模块、export import 算边、
+    失效必须出声）；起点多收 rlgame —— 游戏逻辑必须只发中性事件，不许 import 音频契约/配置。
+    每条坏边报一条（不是每个起点报一条），给最短链与直接边 `文件:行号`。
+
+    @return 每条越界边一个 error 级 Warning；失效形态报 error，绝不静默返回 0 条。
+    """
+    warnings: list[Warning] = []
+    SCAN_AUDIO_CLOSURE.clear()
+    layer_of_file = parse_layer_of_file()
+    if not layer_of_file:
+        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+            "audio_closure: 读不到库分层清单（LIB_LAYER_LIST_VARS 与 CMakeLists 的 set() "
+            "名不匹配？），音频闭包规则本次**未执行**——这条 error 的含义是护栏没跑，"
+            "不是闭包干净", "error"))
+        return warnings
+
+    adj, where, broken = build_module_graph(layer_of_file)
+    if broken:
+        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+            f"audio_closure: {len(broken)} 个已登记模块解析失败 ⟹ 闭包**不完整**"
+            f"（前 3 条：{'；'.join(broken[:3])}）", "error"))
+    if not where:
+        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+            "audio_closure: 七份清单里一个模块名都没解析出来（模块声明形态改了？），"
+            "音频闭包规则本次未执行", "error"))
+        return warnings
+
+    roots = sorted(base for base, (layer, _f) in where.items()
+                   if layer in AUDIO_CLOSURE_LAYERS)
+    if not roots:
+        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+            f"audio_closure: 找不到任何渲染/游戏层模块（rlgfx / rlframe / rlgame 清单为空或"
+            f"层序号对不上 LIB_LAYER_ORDER={LIB_LAYER_ORDER}），规则未执行", "error"))
+        return warnings
+    missing_layers = [LIB_LAYER_ORDER[layer] for layer in AUDIO_CLOSURE_LAYERS
+                      if not any(l == layer for _b, (l, _f) in where.items())]
+    if missing_layers:
+        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+            f"audio_closure: 渲染/游戏层 {'、'.join(missing_layers)} 在本仓一个模块都没找到"
+            "（清单变量或层序号与 CMakeLists 脱钩？），那一层的闭包本次**没查**", "error"))
+
+    for base in roots:
+        if base.startswith(AUDIO_MODULE_PREFIX):
+            warnings.append(Warning(where[base][1], 0,
+                f"audio_closure: 渲染/游戏层 {LIB_LAYER_ORDER[where[base][0]]} 里登记着音频模块 "
+                f"'{base}'——起点集合本身含音频，闭包判据失去意义（音频模块应只住 base 契约层"
+                f"或 rgl/app，不登记进 rlgfx/rlframe/rlgame）", "error"))
+
+    parent: dict[str, str | None] = {base: None for base in roots}
+    queue = deque(roots)
+    while queue:
+        cur = queue.popleft()
+        for target in sorted(adj.get(cur, {})):
+            if target in parent:
+                continue
+            parent[target] = cur
+            if not target.startswith(AUDIO_MODULE_PREFIX):
+                queue.append(target)
+
+    bad_edges: list[tuple[str, str, str, int]] = []
+    for src in sorted(parent):
+        if src.startswith(AUDIO_MODULE_PREFIX):
+            continue
+        for dst, (rel, line) in sorted(adj.get(src, {}).items()):
+            if dst.startswith(AUDIO_MODULE_PREFIX):
+                bad_edges.append((src, dst, rel, line))
+    for src, dst, rel, line in bad_edges:
+        chain = [src]
+        node = parent.get(src)
+        while node is not None:
+            chain.append(node)
+            node = parent.get(node)
+        chain.reverse()
+        root = chain[0]
+        warnings.append(Warning(rel, line,
+            f"音频闭包越界：{LIB_LAYER_ORDER[where[root][0]]} 的 '{root}'（{where[root][1]}）"
+            f"的传递 import 闭包含音频模块 '{dst}'"
+            f"{'（' + where[dst][1] + '）' if dst in where else ''}。"
+            f"直接边 = {' → '.join(chain)} → {dst}，语句在 {rel}:{line}。"
+            f"渲染内核与游戏层不许认识音频（docs/音频系统_plan.md §2）：游戏逻辑只发中性事件 "
+            f"`game_events`，音频契约/配置/插件只在 rlbase 契约与 rgl/app + plugins/audio",
+            "error"))
+
+    SCAN_AUDIO_CLOSURE.clear()
+    SCAN_AUDIO_CLOSURE.update({
+        "模块": str(len(where)),
+        "边": str(sum(len(v) for v in adj.values())),
+        "起点": str(len(roots)),
+        "闭包内音频模块": str(len({dst for _s, dst, _r, _l in bad_edges})),
+        "越界边": str(len(bad_edges)),
+    })
+    return warnings
+
+
+def audio_closure_readout() -> str:
+    """音频闭包扫描面读数；没跑过 = 空串（main.py 据此打「未执行」）。"""
+    if not SCAN_AUDIO_CLOSURE:
+        return ""
+    return (f"模块 {SCAN_AUDIO_CLOSURE['模块']} 个基名 / import 边 "
+            f"{SCAN_AUDIO_CLOSURE['边']} 条（含分区与 export import）/ 起点 "
+            f"{SCAN_AUDIO_CLOSURE['起点']} 个（rlgfx+rlframe+rlgame，分区并入主模块）/ "
+            f"闭包内音频模块 {SCAN_AUDIO_CLOSURE['闭包内音频模块']} 个 / 越界边 "
+            f"{SCAN_AUDIO_CLOSURE['越界边']} 条")
+
+
+# ─── 音频链接面（docs/音频系统_plan.md §2 不变量 2）────────────────────────────
+# 主程序不链接音频后端：rgl 可执行目标不许直接链 rgliaudio / 假插件 / miniaudio；
+# 后端必须是独立 SHARED 动态库（rgliaudio），由 main:audio 在运行时按需 dlopen。
+AUDIO_PLUGIN_TARGET = "rgliaudio"
+AUDIO_LINK_FORBIDDEN_IN_RGL = ("rgliaudio", "rgl_audio_fake_plugin", "miniaudio")
+
+
+def _strip_cmake_comments(text: str) -> str:
+    """剥掉 CMake 行注释（# 开头到行尾；本项目没有含 # 的字符串字面量）。"""
+    return "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+
+
+def _cmake_call_blocks(text: str, pattern: str) -> list[str]:
+    """抓 CMake 命令调用的括号体（非嵌套；本仓相关调用都是平铺参数）。"""
+    return re.findall(pattern, text, re.S)
+
+
+def audio_link_surface_checks() -> list[Warning]:
+    """主程序/后端链接面静态对账（error 级；失效必须出声）。
+
+    @return 越界或 CMake 文件读不到时的 error Warning；通过 = 空表。
+    """
+    warnings: list[Warning] = []
+    rgl_cmake = read_text(f"{ROOT}/rgl/CMakeLists.txt")
+    plugin_cmake = read_text(f"{ROOT}/plugins/audio/CMakeLists.txt")
+    if rgl_cmake is None or plugin_cmake is None:
+        return [Warning("plugins/audio/CMakeLists.txt", 0,
+            "audio_link_surface: 读不到 rgl/CMakeLists.txt 或 plugins/audio/CMakeLists.txt，"
+            "链接面规则本次**未执行**——这条 error 不是链接面通过", "error")]
+    rgl_clean = _strip_cmake_comments(rgl_cmake)
+    plugin_clean = _strip_cmake_comments(plugin_cmake)
+    rgl_blocks = _cmake_call_blocks(
+        rgl_clean, r"target_link_libraries\s*\(\s*rgl\b(.*?)\)")
+    if not rgl_blocks:
+        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+            "audio_link_surface: 找不到 target_link_libraries(rgl ...) 调用，链接面规则未执行",
+            "error"))
+    rgl_line = 1
+    for idx, line in enumerate(rgl_cmake.splitlines(), 1):
+        if "target_link_libraries(rgl" in line:
+            rgl_line = idx
+            break
+    for block in rgl_blocks:
+        for token in AUDIO_LINK_FORBIDDEN_IN_RGL:
+            if re.search(rf"(?<![\w-]){re.escape(token)}(?![\w-])", block):
+                warnings.append(Warning("rgl/CMakeLists.txt", rgl_line,
+                    f"音频链接面越界：rgl 可执行目标链接了 '{token}'。主程序只允许链接 "
+                    f"rlaudio_host（宿主支持库，不含 miniaudio）；音频后端必须留在独立 "
+                    f"SHARED 插件 rgliaudio 中，由 main:audio 运行时按需 dlopen", "error"))
+    if not re.search(r"add_library\s*\(\s*rgliaudio\s+SHARED\b", plugin_clean):
+        warnings.append(Warning("plugins/audio/CMakeLists.txt", 0,
+            "音频链接面：rgliaudio 必须是独立 SHARED 动态库目标（add_library(rgliaudio SHARED)）",
+            "error"))
+    plugin_blocks = _cmake_call_blocks(
+        plugin_clean, r"target_link_libraries\s*\(\s*rgliaudio\b(.*?)\)")
+    for block in plugin_blocks:
+        if re.search(r"(?<![\w-])rgl(?![\w-])", block):
+            warnings.append(Warning("plugins/audio/CMakeLists.txt", 0,
+                "音频链接面越界：rgliaudio 链接了 rgl 可执行目标（后端插件必须独立构建，"
+                "不得依赖宿主可执行）", "error"))
+        if re.search(r"(?<![\w-])rlaudio_host(?![\w-])", block):
+            warnings.append(Warning("plugins/audio/CMakeLists.txt", 0,
+                "音频链接面越界：rgliaudio 链接了 rlaudio_host（宿主与插件只能共享纯值 "
+                "audio_api 契约，不能共享宿主生命周期实现）", "error"))
+    return warnings

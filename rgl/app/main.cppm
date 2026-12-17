@@ -12,6 +12,7 @@ export module main;
 
 import rlstd;
 import camera_config;       // CameraConfig
+import audio_config;        // AudioConfig（可选 audio.lua；缺失/关闭 = 不挂载）
 import input_map;           // InputMap（configs/input.lua；动作映射的唯一真相源）
 import editor_ui_link;      // EditorUiLink（引擎内部 gizmo/叠加层/状态面）
 import editor_protocol;     // EditorProtocol（wx 面板 ↔ 内核的类型化协议）
@@ -97,6 +98,7 @@ export struct StartupConfigs {
 	SceneConfig scene;
 	RuntimeConfig runtime;
 	SimTuning sim;  ///< T1a：sim.lua 的解析结果，装配物理/帧循环的唯一来源
+	std::optional<AudioConfig> audio;  ///< 可选 audio.lua；缺失 = 不挂载音频（零副作用）
 };
 
 /**

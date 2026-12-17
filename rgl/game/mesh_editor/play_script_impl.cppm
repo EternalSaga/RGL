@@ -7,12 +7,12 @@ module;
  * play_script 的实现分区（module play_script:impl;）。
  *
  * 这里放三样东西（职责边界见 `play_script.cppm` 文件头）：
- * 1. **FFI 词汇表**：`PlayVec3` / `PlayError` + 全部 17 条 extern（16 条带 context：一半查询、
- *    三写状态；外加无 context 的 `log` 一条）；
+ * 1. **FFI 词汇表**：`PlayVec3` / `PlayError` + 全部 19 条 extern（18 条带 context：查询、
+ *    写状态、发语义事件；外加无 context 的 `log` 一条）；
  * 2. **宿主上下文**：经 lua_cpp 的 `Extern(name, context, fn)` 携带，**没有文件静态指针**；
  * 3. **State 生命周期**：装载脚本、取入口句柄、每帧 `call(on_frame, …)`。
  *
- * 🔴 逐条 extern 的body 只做「取值 / 转发给 `mesh_play_rules` / 写组件」三件事。
+ * 🔴 逐条 extern 的body 只做「取值 / 转发给 `mesh_play_rules` / 写组件 / 追加中性事件」。
  * **不允许出现任何玩法判断**（不许有 `if forward then cell++`、不许在这里比射程、
  * 不许在这里决定 clip 名）。出现了就是本次裁决被推翻，判据 = `tests/test_play_script.cppm`
  * 里"控制器行为由脚本决定"那几条 + 端到端截图。
@@ -28,6 +28,7 @@ import mesh_play_rules;  // 全部格子查询（canStep / cellWalkable / cellCe
 import mesh_cell_apply;  // writeTransform（写 primitive 三量的唯一拼写处）
 import input_types;      // InputActions（脚本只认动作名）
 import frame_time;       // FrameTime
+import game_events;      // 中性语义事件队列（仅追加；不 import 任何音频模块）
 import rllogger;
 
 namespace RGL {
@@ -275,6 +276,29 @@ VoidResult ffiSetChestAnimation(PlayScriptContext& ctx, std::string_view clip, b
 	return setAnimation(ctx, ctx.targets.chest, clip, loop);
 }
 
+/**
+ * FFI：`emit_event(name)`（无位置语义事件）。
+ * 只在 registry ctx 里存在 `GameEventQueue`（= 音频已挂载）时追加；没有队列 = no-op。
+ * 这里不认识音频、不做事件名到音效的映射——那是 audio.lua / main:audio 的事。
+ */
+void ffiEmitEvent(PlayScriptContext& ctx, std::string_view name) {
+	if (!ready(ctx) || name.empty())
+		return;
+	if (auto* queue = ctx.rg->ctx().find<GameEventQueue>(); queue != nullptr)
+		queue->push(name);
+}
+
+/**
+ * FFI：`emit_event_at(name, x, y, z)`（带世界坐标的语义事件）。
+ * 坐标非有限/空名字被队列丢弃；没有队列 = no-op（与 ffiEmitEvent 同一口径）。
+ */
+void ffiEmitEventAt(PlayScriptContext& ctx, std::string_view name, double x, double y, double z) {
+	if (!ready(ctx) || name.empty())
+		return;
+	if (auto* queue = ctx.rg->ctx().find<GameEventQueue>(); queue != nullptr)
+		queue->pushAt(name, x, y, z);
+}
+
 /** FFI：把脚本日志接进引擎日志（脚本层不碰 stdio；前缀 `play script:` 便于日志分拣）。 */
 void ffiLog(std::string_view msg) {
 	if (auto* logger = RLLogger::getInstance())
@@ -310,6 +334,8 @@ void registerFfi(lua::embed::State& state, PlayScriptContext& context) {
 	state.Extern("set_hero_pose", context, &ffiSetHeroPose);
 	state.Extern("set_hero_animation", context, &ffiSetHeroAnimation);
 	state.Extern("set_chest_animation", context, &ffiSetChestAnimation);
+	state.Extern("emit_event", context, &ffiEmitEvent);
+	state.Extern("emit_event_at", context, &ffiEmitEventAt);
 	state.Extern("log", &ffiLog);
 }
 

@@ -79,6 +79,7 @@
       "version>=": "1.3"
     },
     "joltphysics",
+    "miniaudio",
     "doctest",
     {
       "name": "gtk3",

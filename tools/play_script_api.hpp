@@ -106,6 +106,18 @@ void set_hero_animation(PlayScriptContext& ctx, std::string_view clip, bool loop
 /// @return true | nil, Err
 void set_chest_animation(PlayScriptContext& ctx, std::string_view clip, bool loop);
 
+// ─── 语义事件（中性队列；脚本不认识音频，映射归 audio.lua）──────────────────────
+
+/// 发送一条不带世界坐标的语义事件（无事件队列时 no-op）。
+/// @ffi string:freeform 语义事件名（如 play.ping）；由 audio.lua 映射到音效，脚本不认识音频
+/// @return 无
+void emit_event(PlayScriptContext& ctx, std::string_view name);
+
+/// 发送一条带世界坐标的语义事件（无事件队列或坐标非有限时 no-op）。
+/// @ffi string:freeform 语义事件名（如 play.footstep）；由 audio.lua 映射到音效，脚本不认识音频
+/// @return 无
+void emit_event_at(PlayScriptContext& ctx, std::string_view name, double x, double y, double z);
+
 /// 把脚本日志接进引擎日志（脚本层不碰 stdio）。**无 context**（纯函数）。
 /// @ffi string:freeform 日志消息是人类可读文本，没有机器语义。
 /// @return 无

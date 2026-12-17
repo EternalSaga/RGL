@@ -3,6 +3,8 @@ module;
 #include <entt/entt.hpp>                // 与引擎侧同款 GMF include
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>  // 闭式期望（宝箱位姿）
+#include <cmath>
+#include <cstdlib>
 #include <initializer_list>
 #include <nlohmann/json.hpp>            // FFI 契约清单对账（照 test_physics_script 同一条）
 /**
@@ -59,6 +61,7 @@ import lua_config;         // loadLuaConfigFile
 import scene_context;      // Transform / MeshRef / AnimationState / SceneAnimation
 import input_types;        // InputActions（键盘那半条输入路径）
 import frame_time;         // FrameTime
+import game_events;        // GameEventQueue（语义事件判据）
 
 namespace RGL {
 namespace {
@@ -100,6 +103,34 @@ FrameTime frameTimeOf(uint64_t stepIndex) {
 	ft.stepIndex = stepIndex;
 	ft.stepsThisFrame = 1u;
 	return ft;
+}
+
+/**
+ * 从真实脚本源码读 `SPEED`（米/秒）。手感受参数不属于契约，测试不把某个速度写死：
+ * 否则用户调一次手感（如 2.0 → 0.33）就会红 6 条与速度无关的断言。
+ */
+double scriptSpeedMetersPerSecond() {
+	std::ifstream in{RGL_PLAY_DEMO_SCRIPT};
+	REQUIRE_MESSAGE(in.is_open(), "cannot open play_demo.lua");
+	const std::string source{std::istreambuf_iterator<char>{in},
+		std::istreambuf_iterator<char>{}};
+	const size_t speedPos = source.find("local SPEED");
+	REQUIRE_MESSAGE(speedPos != std::string::npos, "play_demo.lua 缺少 local SPEED");
+	const size_t eq = source.find('=', speedPos);
+	REQUIRE_MESSAGE(eq != std::string::npos, "local SPEED 缺少数值");
+	const double speed = std::strtod(source.c_str() + eq + 1, nullptr);
+	REQUIRE_MESSAGE(speed > 0.0, "local SPEED 必须 > 0");
+	return speed;
+}
+
+/** 走一格所需帧数（由脚本 SPEED + 地图 unitMeters + 帧时长推导，多留 1 帧余量）。 */
+int framesPerCell() {
+	static const int frames = [] {
+		const double unitMeters = villageMap().unitMeters;
+		const double exact = unitMeters / (scriptSpeedMetersPerSecond() * kFrameSeconds);
+		return std::max(1, static_cast<int>(std::ceil(exact)) + 1);
+	}();
+	return frames;
 }
 
 /**
@@ -154,6 +185,19 @@ class Harness {
 	void run(uint64_t from, int steps) {
 		for (int i = 0; i < steps; ++i)
 			frame(from + static_cast<uint64_t>(i));
+	}
+
+	/**
+	 * 按住探针"前进"走 `cells` 格（会被地图阻挡/足迹提前停下），松手再空转几帧收口。
+	 * @return 下一次可用的帧号
+	 */
+	uint64_t walkForward(int cells, uint64_t from = 3) {
+		const int holdFrames = cells * framesPerCell() + 10;
+		probe->forward = true;
+		run(from, holdFrames);
+		probe->forward = false;
+		run(from + static_cast<uint64_t>(holdFrames), 5);
+		return from + static_cast<uint64_t>(holdFrames) + 5u;
 	}
 
 	[[nodiscard]] glm::dvec3 heroPosition() const {
@@ -253,17 +297,14 @@ TEST_CASE("play_script：按探针的前进 2 格后停在宝箱 footprint 前�
 	Harness h;
 	std::string error;
 	REQUIRE(h.load(error));
-	h.probe->forward = true;
-	h.run(3, 38);            // 探针档：f3..f40 按住前进（与 cell-play-walk 脚本同一帧表）
-	h.probe->forward = false;
-	h.run(41, 10);
+	h.walkForward(2);
 
 	// 出生 (16,24) 向北（z 减小）走两格 = (16,22)；(16,21) 是宝箱 id=31 的 footprint 角 ⟹ 停。
 	const glm::dvec2 cell22 = closedFormCenter(*h.map, 16, 22);
 	CHECK(h.heroPosition().x == doctest::Approx(cell22.x));
 	CHECK(h.heroPosition().z == doctest::Approx(cell22.y));
 	// 继续空转也不许再往北（挡住它的是规则层给的 false，不是脚本数了帧数）。
-	h.run(51, 40);
+	h.run(10000, 40);
 	CHECK(h.heroPosition().z == doctest::Approx(cell22.y));
 	// 停下来之后 clip 必须回 idle（"walk 卡住"是这次最容易出的形态）。
 	CHECK(h.heroClip() == "idle");
@@ -271,7 +312,7 @@ TEST_CASE("play_script：按探针的前进 2 格后停在宝箱 footprint 前�
 	Harness walking;
 	REQUIRE(walking.load(error));
 	walking.probe->forward = true;
-	walking.run(3, 8);
+	walking.run(3, 3);
 	CHECK(walking.heroClip() == "walk");
 	CHECK(walking.heroPosition().z < closedFormCenter(*walking.map, 16, 24).y);  // 确实在向北挪
 }
@@ -288,23 +329,20 @@ TEST_CASE("play_script：E 在射程内 toggle open→close；出生帧射程外
 	CHECK(h.chestClip() == "base");   // 不该被 open 顶掉（M2 的变异会在这里红）
 
 	// ② 走到宝箱前一格 (16,22)（中心距 ≈0.79 m）后再按 E → open（一次性，loop=false）。
-	h.probe->forward = true;
-	h.run(3, 38);
-	h.probe->forward = false;
-	h.run(41, 20);
+	const uint64_t next = h.walkForward(2);
 	h.probe->interactPulse = true;
-	h.frame(61);
+	h.frame(next);
 	h.probe->interactPulse = false;
-	h.frame(62);
+	h.frame(next + 1u);
 	CHECK(h.chestClip() == "open");
 	CHECK(h.chestLoop() == false);
 	CHECK(h.targets.chestId == 31.0);  // 脚本日志点名的 id 来自 doc（夹具没写死 31）
 
 	// ③ 再按一次 → close（"从开到关"那条一次性片段），并且不会自己回到 base。
 	h.probe->interactPulse = true;
-	h.frame(63);
+	h.frame(next + 2u);
 	h.probe->interactPulse = false;
-	h.frame(64);
+	h.frame(next + 3u);
 	CHECK(h.chestClip() == "close");
 	CHECK(h.chestLoop() == false);
 }
@@ -324,10 +362,7 @@ TEST_CASE("play_script：跨层没有 link 不动 / 补上 link 就能上（脚�
 		h.targets.map = h.map;
 		std::string error;
 		REQUIRE(h.load(error));
-		h.probe->forward = true;
-		h.run(3, 60);
-		h.probe->forward = false;
-		h.run(63, 10);
+		h.walkForward(3);
 		return h.heroPosition().z;
 	};
 	const double blockedZ = runTo(blocked);
@@ -346,10 +381,11 @@ TEST_CASE("play_script：键盘与探针喂同一段 Lua（两条输入源汇成
 	Harness h;
 	std::string error;
 	REQUIRE(h.load(error));
-	// 键盘路径走 14 帧（不足一格）后松手：当前这一步自己走完（不半路卡住）→ 停在 (16,23)。
-	// 一格 = 15 帧（SPEED 2.0 ÷ unit 0.5 = 0.25 s，frame_seconds = 0.0166667）。
-	h.holdFrom("camera_forward", 3, 14);
-	h.run(17, 20);
+	// 键盘路径按住不足一格后松手：当前这一步自己走完（不半路卡住）→ 停在 (16,23)。
+	const int cellFrames = framesPerCell();
+	const int holdFrames = std::max(1, cellFrames - 3);
+	h.holdFrom("camera_forward", 3, holdFrames);
+	h.run(3 + static_cast<uint64_t>(holdFrames), cellFrames + 5);
 	const glm::dvec2 cell23 = closedFormCenter(*h.map, 16, 23);
 	CHECK(h.heroPosition().z == doctest::Approx(cell23.y));   // 键盘也能走（不是只有探针能动）
 	CHECK(h.heroClip() == "idle");                            // 松手后回到 idle
@@ -357,20 +393,17 @@ TEST_CASE("play_script：键盘与探针喂同一段 Lua（两条输入源汇成
 	// 键盘 E：先把主角走到射程内（探针路径），再用键盘按一次 E（只有第一帧是边沿）。
 	Harness h2;
 	REQUIRE(h2.load(error));
-	h2.probe->forward = true;
-	h2.run(3, 38);
-	h2.probe->forward = false;
-	h2.run(41, 20);
+	const uint64_t next = h2.walkForward(2);
 	CHECK(h2.chestClip() == "base");
-	h2.holdFrom("interact", 61, 6);
+	h2.holdFrom("interact", next, 6);
 	CHECK(h2.chestClip() == "open");      // 一次按下 = 一次 toggle（按住 6 帧不该连翻）
-	h2.run(67, 10);
+	h2.run(next + 6u, 10);
 	CHECK(h2.chestClip() == "open");      // 之后没有新边沿 ⟹ 不许自己翻回去
-	h2.holdFrom("interact", 77, 3);
+	h2.holdFrom("interact", next + 16u, 3);
 	CHECK(h2.chestClip() == "close");     // 第二次按下 = 翻回关（close 是"从开到关"）
 }
 
-TEST_CASE("play_script：契约清单是注册表现量（17 条 extern 的名字 / arity / context）") {
+TEST_CASE("play_script：契约清单是注册表现量（19 条 extern 的名字 / arity / context）") {
 	const nlohmann::json contract = nlohmann::json::parse(PlayScript::ffiContractJson());
 	REQUIRE(contract.contains("functions"));
 	struct Expected {
@@ -389,6 +422,7 @@ TEST_CASE("play_script：契约清单是注册表现量（17 条 extern 的名�
 		{"hero_height", 0, true},          {"chest_position", 0, true},
 		{"chest_placement_id", 0, true},   {"set_hero_pose", 4, true},
 		{"set_hero_animation", 2, true},   {"set_chest_animation", 2, true},
+		{"emit_event", 1, true},           {"emit_event_at", 4, true},
 		{"log", 1, false},
 	};
 	for (const auto& want : expected) {
@@ -471,8 +505,7 @@ TEST_CASE("play_script：装载失败的四条路径各自点名（不静默降�
 		std::string error;
 		REQUIRE(h.load(error));
 		CHECK_FALSE(h.rg.all_of<AnimationState>(h.hero));
-		h.probe->forward = true;
-		h.run(3, 40);
+		h.walkForward(2);
 		const glm::dvec2 cell22 = closedFormCenter(*h.map, 16, 22);
 		CHECK(h.heroPosition().z == doctest::Approx(cell22.y));  // 移动不受组件缺失影响
 	}
@@ -496,14 +529,11 @@ TEST_CASE("play_script：reset 丢弃运行态（位姿/clip 回到 on_start，�
 	std::string error;
 	REQUIRE(h.load(error));
 	// 走两格到宝箱 footprint 前，再开箱：离开出生点的状态是 reset 要丢弃的东西。
-	h.probe->forward = true;
-	h.run(3, 38);
-	h.probe->forward = false;
-	h.run(41, 20);
+	const uint64_t next = h.walkForward(2);
 	h.probe->interactPulse = true;
-	h.frame(61);
+	h.frame(next);
 	h.probe->interactPulse = false;
-	h.frame(62);
+	h.frame(next + 1u);
 	const glm::dvec2 cell22 = closedFormCenter(*h.map, 16, 22);
 	CHECK(h.heroPosition().z == doctest::Approx(cell22.y));
 	CHECK(h.chestClip() == "open");
@@ -518,9 +548,7 @@ TEST_CASE("play_script：reset 丢弃运行态（位姿/clip 回到 on_start，�
 	CHECK(h.chestClip() == "base");
 
 	// 新 State 的帧号从 0 起：同样的帧表再来一遍能走到同一格（旧 frameIndex 不续）。
-	h.probe->forward = true;
-	h.run(1, 38);
-	h.probe->forward = false;
+	h.walkForward(2, 1);
 	CHECK(h.heroPosition().z == doctest::Approx(cell22.y));
 }
 
@@ -587,6 +615,100 @@ TEST_CASE("play_script：reset 失败保留旧 State（on_start 失败不半装�
 	// 旧 State 的 frameIndex 继续（3），不是新 State 的 0：先换 State 再跑 on_start 会在这里红。
 	h.frame(3);
 	CHECK(h.heroPosition().x == doctest::Approx(3.0));
+	std::filesystem::remove(path);
+}
+
+TEST_CASE("play_script：每走一格发一次 play.footstep，开箱发一次 play.chest_opened") {
+	Harness h;
+	h.rg.ctx().emplace<GameEventQueue>();
+	std::string error;
+	REQUIRE(h.load(error));
+	auto& queue = h.rg.ctx().get<GameEventQueue>();
+	CHECK(queue.empty());  // on_start 不发移动/开箱事件
+
+	// 按住前进 2 格（与「停在宝箱 footprint 前」同一张帧表）。
+	const uint64_t next = h.walkForward(2);
+	const auto steps = queue.drain();
+	REQUIRE(steps.size() == 2u);  // 每开始走一格恰好一次（不是每帧）
+	for (const auto& event : steps) {
+		CHECK(event.name == "play.footstep");
+		CHECK(event.hasPosition == true);
+		CHECK(event.x == doctest::Approx(0.25));
+		CHECK(event.y == doctest::Approx(1.02));
+	}
+	// 第一格从出生格 (16,24) 起步，第二格从 (16,23) 起步；event 坐标取各自起步时的格心/半高。
+	// （第二格起步可能带极小的 progress 结转，所以 z 给 0.01 m 容差。）
+	CHECK(steps[0].z == doctest::Approx(4.25));
+	CHECK(steps[1].z == doctest::Approx(3.75).epsilon(0.01));
+
+	// 射程内开箱：恰好一条 chest_opened，坐标 = 宝箱当前世界位置。
+	h.probe->interactPulse = true;
+	h.frame(next);
+	h.probe->interactPulse = false;
+	h.frame(next + 1u);
+	const auto opened = queue.drain();
+	REQUIRE(opened.size() == 1u);
+	CHECK(opened[0].name == "play.chest_opened");
+	CHECK(opened[0].hasPosition == true);
+	const glm::dmat4& chestMatrix = h.rg.get<Transform>(h.chest).absolute;
+	CHECK(opened[0].x == doctest::Approx(chestMatrix[3][0]));
+	CHECK(opened[0].y == doctest::Approx(chestMatrix[3][1]));
+	CHECK(opened[0].z == doctest::Approx(chestMatrix[3][2]));
+
+	// 再按 E 关箱：只有 open 才发 chest_opened。
+	h.probe->interactPulse = true;
+	h.frame(next + 2u);
+	h.probe->interactPulse = false;
+	h.frame(next + 3u);
+	CHECK(queue.empty());
+}
+
+TEST_CASE("play_script：没有 GameEventQueue 时 emit_event* 是 no-op（不创建队列、不崩）") {
+	Harness h;
+	REQUIRE(h.rg.ctx().find<GameEventQueue>() == nullptr);  // 阳性锚点：夹具初始没有队列
+	std::string error;
+	REQUIRE(h.load(error));
+	const uint64_t next = h.walkForward(2);
+	h.probe->interactPulse = true;
+	h.frame(next);
+	h.probe->interactPulse = false;
+	h.frame(next + 1u);
+	CHECK(h.chestClip() == "open");
+	CHECK(h.rg.ctx().find<GameEventQueue>() == nullptr);  // FFI 不许顺手创建队列
+}
+
+TEST_CASE("play_script：emit_event 与 emit_event_at 写入中性队列（无位置/带位置）") {
+	const std::string path = std::filesystem::temp_directory_path().string()
+		+ "/rgl_play_emit_events.lua";
+	{
+		std::ofstream out(path);
+		out << "local function on_start() end\n"
+			<< "local function on_frame(frame)\n"
+			<< "  if frame == 0 then\n"
+			<< "    emit_event(\"play.ping\")\n"
+			<< "    emit_event_at(\"play.at\", 1.5, 2.5, 3.5)\n"
+			<< "  end\n"
+			<< "end\n"
+			<< "return { on_start = on_start, on_frame = on_frame }\n";
+	}
+	Harness h;
+	h.rg.ctx().emplace<GameEventQueue>();
+	std::string error;
+	REQUIRE(h.script.load(path, h.rg, h.targets, error));
+	h.frame(0);
+	h.frame(1);
+	const auto events = h.rg.ctx().get<GameEventQueue>().drain();
+	REQUIRE(events.size() == 2u);
+	CHECK(events[0].name == "play.ping");
+	CHECK(events[0].hasPosition == false);
+	CHECK(events[0].x == 0.0);
+	CHECK(events[1].name == "play.at");
+	CHECK(events[1].hasPosition == true);
+	CHECK(events[1].x == 1.5);
+	CHECK(events[1].y == 2.5);
+	CHECK(events[1].z == 3.5);
+	h.frame(2);
+	CHECK(h.rg.ctx().get<GameEventQueue>().empty());  // 只在 frame==0 发，不会重复
 	std::filesystem::remove(path);
 }
 

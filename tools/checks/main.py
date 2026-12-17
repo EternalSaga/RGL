@@ -71,8 +71,9 @@ from rules_ecs import (ecs_component_home_checks, ecs_component_purity_checks,
                        ecs_global_state_checks, ecs_rules_readout,
                        ecs_scheduler_ban_checks, write_ecs_global_baseline)
 from rules_metrics import evaluate_metrics
-from rules_layers import (lib_layering_checks, render_closure_checks,
-                          render_closure_readout)
+from rules_layers import (audio_closure_checks, audio_closure_readout,
+                          audio_link_surface_checks, lib_layering_checks,
+                          render_closure_checks, render_closure_readout)
 from rules_reflection import reflection_contract_checks, scan_readout
 from rules_rpc import rpc_schema_checks, rpc_schema_readout
 from rules_text import (agents_doc_index_checks, agents_index_status_checks,
@@ -422,6 +423,10 @@ def main() -> None:
         warnings.extend(lib_layering_checks())
         # 渲染闭包（物理模块化 §3 第一行）：与分层同组、同一个归属解析（rules_layers 文件头）
         warnings.extend(render_closure_checks())
+        # 音频闭包（docs/音频系统_plan.md §2 不变量 1）：rlgfx/rlframe/rlgame 闭包零 audio*
+        warnings.extend(audio_closure_checks())
+        # 音频链接面（同 §2 不变量 2）：rgl 可执行目标不链后端/假插件/miniaudio
+        warnings.extend(audio_link_surface_checks())
         warnings.extend(reflection_contract_checks())
         # ECS 规范护栏（债-14）：规范 2 调度器禁令 + 规范 5 组件纯度/定义位 + 规范 3 全局可变状态
         warnings.extend(ecs_scheduler_ban_checks())
@@ -567,6 +572,9 @@ def main() -> None:
         rc_readout = render_closure_readout()
         print("[style-check] 渲染闭包对账: "
               + (rc_readout if rc_readout else "**本次未执行**（规则没跑到）"))
+        ac_readout = audio_closure_readout()
+        print("[style-check] 音频闭包对账: "
+              + (ac_readout if ac_readout else "**本次未执行**（规则没跑到）"))
         # ECS 规范护栏的读数（债-14）：同覆盖量具的纪律——有读数才有「它今天跑了、
         # 覆盖面多大」的凭据（判据与盲区 → docs/风格检查规则.md §9）。
         # 🔴 收账守卫只看 R-EC4 自己的读数（ecs_global_readout），混不得（见 rules_ecs 注释）。

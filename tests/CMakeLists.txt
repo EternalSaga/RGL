@@ -91,6 +91,9 @@ set(RGL_TEST_SOURCES
     test_main.cppm              # DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN + main()
     test_frame_time.cppm        # 确定性 T0/T1a：advanceFrame 单入口（正常 / 上限恰好 / 负增量夹 0 / 帧号 0 起单调连续）+ 显式 maxDeltaSeconds（0.1 与 0.05 两档）+ 阳性锚点先钉初值；四条变异红线（去掉上/下限 clamp、返回前自增帧号、硬编码 0.1）
     test_sim_config.cppm        # 确定性 T1a/T1b-1：configs/sim.lua 严格解析（四键必填 / 未知键 fail-fast / 类型错 / 三范围两端接受与越界拒绝 / mode 闭集合 / fixedStepSeconds 逐位 + 120Hz 派生）+ 阳性锚点先解析字段再派生；变异红线 M3（忽略未知键）/ 删范围检查 / 硬编码 1/60
+    test_audio_config.cppm      # 独立音频配置 audio.lua 的严格解析（rlbase，零设备）：合法档逐字段 + 缺省值（省略 enabled=true、spatial=false、volume=1）+ enabled=false 合法但仍校验 + 未知根/clip 键 + listener 只认 camera + 音量非负有限（负值/NaN）+ events/music 引用不存在 clip + 类型错与空串逐项点名；M1–M7 变异红线
+    test_game_events.cppm       # 中性语义事件队列（rlbase，零设备）：带/不带位置事件逐字段与顺序 + drain 取走后清空不串帧 + 空名字/NaN/±inf 丢弃 + clear；G1–G5 变异红线
+    test_audio_host.cppm        # 音频宿主（rlaudio_host，不属于引擎七层）+ 假插件真 dlopen：相机→监听者闭式、mount 的 clips 编号/流式标志/音量、startMusic 循环 2D、update 事件→play 请求逐字段与队列清空/未映射忽略、缺插件/入口空/ABI 版本/结构大小/空函数表/创建失败/加载失败/播放失败；H1–H7 变异红线
     test_sim_clock.cppm         # 确定性 T1b-1：advanceSim 调度（deterministic 1 步/帧 + 步号 1..10 + 不碰累积器；realtime 逐字复刻累积器：60/120Hz、上限 1 vs 4 丢 5 vs 2、夹 0.01 vs 0.1、负/零 dt、u64 跨帧累加） + M1–M3 变异红线
     test_sim_control.cppm       # 确定性 T2a：会话控制纯逻辑 + advanceSim 消费（pause 0 步/dt=0/不动累积器；step(3) 排队逐帧 1 步；恢复清 pending；step+paused=false 互斥拒绝；step/speed 会话边界；deterministic 拒 speed!=1；空 edit 只读；realtime speed=2 步数与 dt 翻倍；speed<=0 不崩） + M1–M4 变异红线
     test_sim_schedule.cppm      # 确定性 T1b-2b：sim_schedule 环形缓冲（空快照/初始 total+mode 阳性锚点、连续 3 条逐字段、kCapacity+5 覆盖顺序首条第 6/末条第 517、dropped 交错累加、mode+total）+ M1–M5 变异红线
@@ -480,7 +483,7 @@ target_sources(rgl_tests PRIVATE ${IZB_SPIKE_MESH_SPV} ${IZB_SPIKE_FRAG_SPV}
 # 判别 = doctest 测试套件（本构建 TEST_CASE 宏只接受一个参数，tag 形态不存在），
 # 不是 tag，也不是链接面。
 target_link_libraries(rgl_tests
-    PUBLIC rgl_test_support rlbase rlgfx rlscene rlframe rlgame rleditor
+    PUBLIC rgl_test_support rlbase rlgfx rlscene rlframe rlgame rleditor rlaudio_host
     PRIVATE Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator SDL3::SDL3 imgui::imgui
             nlohmann_json::nlohmann_json)  # test_burst_protocol 的入参类型（rlbase 里是 PRIVATE，不传递）
 # 图像编解码/tinygltf 随 rlbase 传递（静态库 PRIVATE 链接经 $<LINK_ONLY:…> 保序），
@@ -554,6 +557,13 @@ target_compile_definitions(rgl_tests PRIVATE
 # 引擎 SPV 由 rgl 目标的 slang 规则产出：rgl_tests 直接依赖它，否则 `just test-gpu`
 # 单测目标时拿到陈旧 SPV（"改完 shader 没重建就报全通过"的 modules 环境坑同款）。
 add_dependencies(rgl_tests rgl)
+# 音频宿主测试用假插件（不碰声卡；动态库目标 EXCLUDE_FROM_ALL，靠依赖随 rgl_tests 构建）。
+# 真插件也必须先建好：真 miniaudio 插件测试用 Null 后端加载 WAV/MP3，不依赖声卡。
+add_dependencies(rgl_tests rgl_audio_fake_plugin rgliaudio)
+target_compile_definitions(rgl_tests PRIVATE
+    RGL_FAKE_AUDIO_PLUGIN_PATH="$<TARGET_FILE:rgl_audio_fake_plugin>"
+    RGL_REAL_AUDIO_PLUGIN_PATH="$<TARGET_FILE:rgliaudio>"
+    RGL_AUDIO_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/audio/village_play")
 
 # 测试代码不纳入 source_checks（tools/checks 扫的是 rgl/）：doctest 宏会触发大量
 # 误报（GMF 白名单、行数阈值、函数长度对 TEST_CASE 全是噪声）。测试代码的质量由

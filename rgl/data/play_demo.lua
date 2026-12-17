@@ -43,6 +43,7 @@
 --   chest_placement_id() -> number      宝箱摆放 id（日志点名用）
 --   set_hero_pose(x,y,z,yaw) -> true | nil,Err
 --   set_hero_animation(clip, loop) / set_chest_animation(clip, loop) -> true | nil,Err
+--   emit_event(name) / emit_event_at(name,x,y,z)  中性语义事件（无音频队列时 no-op）
 --   log(s)
 --
 -- ## 宝箱的三个 clip（资产事实，别和玩法混起来）
@@ -53,7 +54,7 @@
 
 -- ─── 试玩参数（几何与手感；play.lua 那套 C++ 配置表已删，事实只在这里）───────
 local SPAWN = { x = 16, z = 24 } -- 出生格（村庄地图南侧空地）
-local SPEED = 2.0                -- 米/秒
+local SPEED = 0.33                -- 米/秒
 local RANGE = 1.5                -- 交互射程（世界米，2D）
 local MAX_CELLS_PER_FRAME = 4    -- 一帧最多跨几格（dt 异常大时宁可少走，不许无界循环）
 
@@ -84,11 +85,17 @@ local function pickDirection()
 	return fx, fz
 end
 
+--- 主角中心的世界坐标（定义在下方，先声明让 beginStep 可以发带坐标的事件）。
+local heroCenter
+
 --- 起步：定目标格 + 朝向（模型 +Z 朝前）。progress 由调用方管（余量要结转）。
+--- 每开始走一格发一次 `play.footstep` 语义事件（音频映射在 audio.lua，脚本不认识音频）。
 local function beginStep(dx, dz)
 	targetX, targetZ = cellX + dx, cellZ + dz
 	moving = true
 	facing = math.atan(dx, dz)
+	local x, y, z = heroCenter()
+	emit_event_at("play.footstep", x, y, z)
 end
 
 --- 抵达目标格：cell 追上 target（余量留给下一步的结转）。
@@ -119,7 +126,7 @@ local function settle()
 end
 
 --- 主角中心的世界坐标 = 两格格心按 progress 插值，y 再加半高（模型 AABB 中心 = 原点）。
-local function heroCenter()
+heroCenter = function()
 	local from = cell_center(cellX, cellZ)
 	local to = cell_center(targetX, targetZ)
 	local half = hero_height() * 0.5
@@ -172,6 +179,10 @@ local function tryInteract()
 		return
 	end
 	chestOpen = not chestOpen
+	if chestOpen then
+		-- 只在关→开时发一次；关箱不发（语义事件是"宝箱打开了"，不是 toggle）。
+		emit_event_at("play.chest_opened", chest.x, chest.y, chest.z)
+	end
 	local clip = chestOpen and CHEST_OPEN or CHEST_CLOSE
 	local ok, err = set_chest_animation(clip, false)
 	if ok then

@@ -450,6 +450,10 @@ get_property(RGL_SPV GLOBAL PROPERTY RGL_SPV_OUTPUTS)
 set(RGL_BASE_MODULE_SOURCES
     # ── 纯值 / 数学 / 配置解析 / 资产解析 —— **整层无设备依赖** ──
     "${CMAKE_CURRENT_SOURCE_DIR}/base/camera.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/audio_api.cppm"  # 音频宿主 ↔ 插件窄 ABI 契约（纯 POD + 函数表 + 版本；零设备、零 miniaudio 头，宿主和插件共同 import 同一份 BMI）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/audio_config.cppm"  # audio.lua 纯值类型 + 严格解析器接口（rlbase，零设备零文件 IO）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/audio_config_impl.cppm"  # audio_config 实现分区（未知键/类型/引用校验与根表编排；GMF 只在这里含 fmt）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/game_events.cppm"  # 中性语义事件队列（游戏逻辑只发 play.* 事件，不认识音频；仅音频挂载时由组合根放进 ctx）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/overlay_primitives.cppm"  # 屏幕空间中性绘制原语（rlbase，纯值、零 ImGui）：Line/Triangle/Circle/Text/OverlayFrame，rleditor 产原语、rlframe 的通用 ImGui 叠加层消费（债-226：app 零 ImGui 依赖）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/input_types.cppm"   # 规范化输入值层（零 SDL / 零设备）：Key/MouseButton/GamepadButton/GamepadAxis/InputSnapshot/ActionValue。拆的判据 = 输入输出类型：它是设备后端与动作层共用的**值**，既不属于 SDL 后端（rlbase 不 link SDL）也不属于规则解析（input_map）。判据 = tests/test_input_map.cppm / test_camera_follow.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/input_map.cppm"     # configs/input.lua 的解析 + 每帧 resolve（rlbase，纯 CPU）。拆的判据 = 输入形态：input_types 吃设备值，本模块吃「源文件 + 快照」吐动作，失效形态不同轴（规则错 vs 设备翻译错）。判据 = tests/test_input_map.cppm
@@ -892,6 +896,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_control.cppm"  # main:cell_map_control：交互驱动的**控制车道**分区（意图/命令/会话操作/观测发布）。拆的判据 = 职责边界（控制准入与执行 vs 鼠标/gizmo/拾取交互），直接触发 = main_cell_map_ui 实测 537/500 代码行；成员定义住同模块另一分区，类声明仍在 main:cell_map_ui
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_probe.cppm"  # P2b-2b：CellMap 无头验收脚本（main:cell_map_probe）——RGL_EDITOR_PROBE 四段 cell-* 脚本 + 每步 doc/view 发布与验收日志；与旧网格探针互不依赖（不 import Probe/ProbeStep/driveProbe），P2b-2c 删旧时零牵动
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_play.cppm"  # P3-play：村庄试玩的**引擎接线**分区（main:play）——play.lua 存在性开关 + 严格解析、池槽→实体、挂 AnimationState、每帧写主角 Transform、E 交互换宝箱 clip、postCamera 帧槽（既有槽则串接不覆盖）。拆的判据 = 生命周期阶段 + 职责：规则住 rlgame 的 mesh_play（纯值，可离线钉），本分区只做「配置→ECS 事实→帧槽」；失效形态是「接线时序/池认不出/组件没挂上/帧槽被占」，与「判错一格」不同轴。无 play.lua = 一行都不做（village / mesh_cell 旧锚逐字节不变就是这条的判据）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_audio.cppm"  # 音频生命周期挂载点分区（main:audio）：audio.lua 门关零副作用；经 audio_host 挂载动态库插件、把 GameEventQueue/AudioHost 放进 ctx 并把更新串到 postCamera 尾部（必须在 wirePlay 之后，同帧玩法事件→音频）。失效形态 = 动态库/设备/文件失败时回滚不挂载，不阻断游戏与渲染
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_mode.cppm"  # 模式宿主（main:mode）：持 ModeStack + ControlDispatcher，帧边界 drain 协议的外壳模式命令（进入/停止试玩、返回编辑器）→ dispatcher 准入 → Start 前查已装载 PlayScript → 应用栈 → 发布模式观测 → 清本帧 InputActions → 退出试玩时 PlayScript::reset 丢弃运行态。拆的判据 = 职责（模式事实的接线 vs 编辑器交互驱动 main:cell_map_ui vs wx 控件 game/editor/editor_cell_panel）；无 EditorProtocol 的路径不创建它，行为不变
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_imgui_wiring.cppm"  # P2b-2d：编辑器 ImGui 宿主装配分区（main:imgui_wiring）——InputFilter.consume / Renderer 帧末钩子 / 编辑器叠加层绘制回调；宿主实现与三向箭头绘制在 game/editor 的 editor_imgui（editor::imgui），app 只接线、零 ImGui 类型
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wx.cppm"  # wxWidgets 外壳分区（wxFrame + 视口 + 操作面板 + 引擎线程）；无 wx 构建时退化成拒绝入口
@@ -1245,7 +1250,7 @@ target_sources(rgl PUBLIC
     FILE_SET CXX_MODULES
     FILES ${RGL_APP_MODULE_SOURCES}
 )
-target_link_libraries(rgl PRIVATE rlframe rlgame rleditor)
+target_link_libraries(rgl PRIVATE rlframe rlgame rleditor rlaudio_host)
 target_compile_features(rgl PRIVATE cxx_std_23)
 if(RGL_WX_EDITOR_AVAILABLE)
     # wx::core / wx::base（vcpkg 的 wxWidgetsConfig.cmake）+ GTK3（只取 GDK X11 的 XID）

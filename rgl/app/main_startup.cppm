@@ -40,7 +40,8 @@ import runtime_config;  // loadRuntimeConfig + RuntimeConfig（窗口/headless �
 import diagnostics;     // loadDiagnosticsConfig + setDiagnostics（启动期单例唯一写入点）
 import shadow_config;   // loadShadowConfig + setShadowConfig（批 N6b 回灌）
 import sim_config;      // SimTuning / parseSimTuning（确定性 T1a 时间参数）
-import lua_config;      // loadLuaConfigFile（sim.lua 的文件读取点）
+import audio_config;    // 可选 audio.lua 的解析（缺文件 = 不挂载；解析错 = 启动报错）
+import lua_config;      // loadLuaConfigFile（sim.lua / audio.lua 的文件读取点）
 import rllogger;
 
 namespace RGL {
@@ -82,6 +83,35 @@ std::expected<SimTuning, Error> loadSimConfig(std::string_view path) {
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("sim config ({}): {}", path, loaded.error())});
 	return parseSimTuning(*loaded);
+}
+
+/** 启动期错误统一出口（避免各调用点重复 logger 空判）。 */
+void logStartupError(std::string_view message) {
+	if (auto* logger = RLLogger::getInstance())
+		logger->error("错误: {}", message);
+}
+
+/**
+ * 可选 audio.lua：文件不存在 = 外层有值且内层空（不挂载）；存在 = 严格读取并解析。
+ * 解析失败在函数内记 error 并返回空外层（启动失败，点名路径/键），不静默回落到无音频。
+ * @return 空 = 启动失败；有值 = 内层 optional 为音频配置（nullopt = 无 audio.lua）
+ */
+std::optional<std::optional<AudioConfig>> loadOptionalAudioConfig() {
+	using Result = std::optional<std::optional<AudioConfig>>;
+	const std::string path = configPath("audio.lua");
+	if (!std::filesystem::exists(path))
+		return Result{std::optional<AudioConfig>{}};
+	auto loaded = loadLuaConfigFile(path);
+	if (!loaded) {
+		logStartupError(fmt::format("audio config ({}): {}", path, loaded.error()));
+		return std::nullopt;
+	}
+	auto parsed = parseAudioConfig(*loaded);
+	if (!parsed) {
+		logStartupError(fmt::format("audio config ({}): {}", path, parsed.error().describe()));
+		return std::nullopt;
+	}
+	return Result{std::optional<AudioConfig>{std::move(*parsed)}};
 }
 
 /**
@@ -133,12 +163,15 @@ std::optional<StartupConfigs> loadAllConfigs(bool editorInput) {
 	auto sceneResult = loadConfigChecked(loadSceneConfig(configPath("scene.lua").c_str()));
 	if (!sceneResult)
 		return std::nullopt;
+	// 可选音频配置（独立 audio.lua；缺文件 = 不挂载，坏档 = 启动失败点名）。
+	auto audioResult = loadOptionalAudioConfig();
+	if (!audioResult)
+		return std::nullopt;
 	// 场景档机位（docs/场景档_plan.md §3.5）：机位是启动期量，loadSceneConfig 已经把场景档
 	// 的 camera 合并进 sceneCamera；这里在相机加载之后统一作用，并重算 yaw/pitch/up。
 	// 与 camera.lua 的 mode/position/target 同时写 = 两份来源无规则打架 ⟹ 启动错误点名双方。
 	if (auto error = applySceneCameraPose(*cameraResult, *sceneResult); error) {
-		auto* logger = RLLogger::getInstance();
-		if (logger) logger->error("错误: {}", *error);
+		logStartupError(*error);
 		return std::nullopt;
 	}
 	// 2026-09-08 env→配置：runtime.lua（运行/窗口模式）+ diagnostics.lua（诊断开关单例）
@@ -169,7 +202,8 @@ std::optional<StartupConfigs> loadAllConfigs(bool editorInput) {
 			simModeName(simResult->mode), simResult->fixedHz, simResult->maxSubSteps,
 			simResult->frameDeltaClampSeconds);
 	return StartupConfigs{std::move(*cameraResult), std::move(*inputResult),
-		std::move(*sceneResult), std::move(*runtimeResult), std::move(*simResult)};
+		std::move(*sceneResult), std::move(*runtimeResult), std::move(*simResult),
+		std::move(*audioResult)};
 }
 
 /** 建交互窗（headless = nullptr + 日志；show_after ≥ 0 = 隐藏窗启动；建窗失败抛错）。 */
