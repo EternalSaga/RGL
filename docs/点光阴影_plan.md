@@ -41,9 +41,14 @@
 `N = octDecode(normalTex.Load(px))`；`P_rt = P + readRtgiParams().rtgiGridShift.xyz`。
 对 slot i = 1..3：若 `i < readLightCount()` 且 `readGpuLight(i).params.y > 0.5`（点光）且
 color 非零，追一条 `Origin = P_rt + N·1e-3`、`TMin = 1e-4`、`TMax = dist − 1e-3` 的射线；
-committed triangle hit = 0.0、否则 1.0。**1e-3 抬升 / 1e-4 tmin 是米制常数**（项目世界单位
-2026-11-17 归一到米），理由是防自交；不抄 contact shadow 的 `SceneBounds.radius` 比例
-（那是旧微缩世界遗留）。早退一律写 1.0（失效方向 = 不压暗）。
+P2b 起以 `VK_RAY_FLAG_FORCE_NO_OPAQUE = 0x2` 走 non-opaque candidate 循环逐个查材质：
+不透明命中 = 0；透射命中按 transmission × 体积透射率衰减后继续；强自发光体（线性 luma > 1，
+如灯泡网格）跳过不遮挡（否则灯位在灯泡内会自遮挡、点光整条被杀）；无遮挡 = 1。
+**1e-3 抬升 / 1e-4 tmin 是米制常数**（项目世界单位 2026-11-17 归一到米），理由是防自交；
+不抄 contact shadow 的 `SceneBounds.radius` 比例（那是旧微缩世界遗留）。早退一律写 1.0
+（失效方向 = 不压暗）。🔴 ray flag 常量必须是 `0x2`（`0x8` 是几何实例标志
+`VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR`，P2b 曾误用导致遍历器自动 commit opaque hit、
+候选循环看不到遮挡、点光阴影整体失效；回归锚 = `tests/test_scene_visibility.cppm`）。
 
 ## 5. 已知边界（第一版刻意不做）
 

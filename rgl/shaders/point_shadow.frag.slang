@@ -80,15 +80,16 @@ static const float kPointTMinMeters = 1e-4;
 // 打中灯自身几何（若灯是由实体几何表示的）。退让 1 mm 不改变遮挡语义。
 static const float kPointTEndMarginMeters = 1e-3;
 
-// P2b：VkRayFlagsKHR 的 FORCE_NO_OPAQUE = 0x8（Vulkan 位图；不是 DXR 的 0x2）。
+// P2b：VkRayFlagsFlagBitsKHR 的 FORCE_NO_OPAQUE = 0x2。
 // 为什么必须强制非不透明：BLAS 几何在构建时标记为不透明（buildSceneBlas），不强制的话
-// 首个候选就是 opaque、无法“看穿”。本 pass 因此自己逐个候选查材质：
-//   · 不透明命中（transmission ≤ 0）⟹ 硬遮挡，visibility = 0；
-//   · 透射命中（transmission > 0）⟹ 按 transmission × 体积透射率衰减后**继续**追。
-// 🔴 Slang 自带 RAY_FLAG_FORCE_NON_OPAQUE 常量，但它的数值是 DXR/HLSL 口径；本 shader 的
-// flags 原样进 OpRayQueryInitializeKHR，按 Vulkan 位图解释 ⟹ 不混用两种编号。
-// 权威位图出处 = Vulkan-Docs 的 rayTraversalFlags（VK_RAY_FLAG_FORCE_NO_OPAQUE = 0x00000008）。
-static const uint kPointRayFlagsNonOpaque = 8u;
+// 不透明命中会被遍历器自动 commit、不会作为 non-opaque candidate 进入 `q.Proceed()` 循环
+// ⟹ 本 pass 的候选循环一个命中都看不见，可见度恒 1 = 点光**完全没阴影**。
+// 🔴 位图区分：0x2 = RAY_FLAG_FORCE_NO_OPAQUE（ray flag）；0x8 = 几何实例标志
+// `VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR`（另一个枚举，不适用于 RayQuery 的
+// TraceRayInline flags）。P2b 曾混用 0x8，实测导致点光阴影整体失效（前后图像差 ≈ 0）。
+// Slang 自带的 `RAY_FLAG_FORCE_NON_OPAQUE` 常量同样是 DXR/HLSL 口径，这里仍按 Vulkan
+// 位图写字面量，不混用两种编号。
+static const uint kPointRayFlagsNonOpaque = 2u;
 
 // 单条射线的候选命中上限：射线长度已被 TMax 截断，正常场景候选有限；这条只是死循环保险丝
 // （超限 = 保留已累积的 trans 并停，不崩、不反转成全亮）。
@@ -100,6 +101,13 @@ static const uint kPointMaxPassedInstances = 8u;
 
 // 累积透射率到此即视为完全遮挡（省后续候选；不是精确判据，0.01 已低于可感知）。
 static const float kPointMinTransmittance = 0.01;
+
+// 强自发光体（灯泡网格，如 two_story 的 M_LampBulb：emissive [1,0.72,0.4] × strength 6）
+// 在点光阴影里按「不遮挡」跳过：点光源位于灯泡内部，否则每条表面→灯位射线都会先命中
+// 自己的灯泡外壳（opaque，transmission=0）⟹ 点光被自己的灯泡整条杀掉（实测：灯不亮也
+// 无硬影）。阈值 1.0 是线性亮度量级：普通 emissiveFactor ≤ 1 的弱自发光材质仍正常遮挡；
+// 透射灯罩（transmission=0.3）仍走上面的透射衰减分支，不被这条跳过。
+static const float kPointSelfEmissionLumaThreshold = 1.0;
 
 // 天空判据阈值：G-buffer position 清 0 = 无几何。无量纲数值零判据，不动
 // （同 contact_shadow_rt::kSkySqEps，理由逐字同那处：清的是精确 0，任何非零阈值都判得对）。
@@ -175,6 +183,10 @@ float4 main(PointShadowInput input) : SV_Target0
             const float t = saturate(ext.transmission);
             if (t <= 0.0)
             {
+                const ObjectDraw od = readObjectDraw(instance);
+                const float emisLuma = dot(od.emissive.rgb, float3(0.2126, 0.7152, 0.0722));
+                if (emisLuma > kPointSelfEmissionLumaThreshold)
+                    continue;  // 强自发光体（灯泡）不遮挡自己的点光源
                 trans = 0.0;  // 不透明命中 = 硬遮挡
                 break;
             }

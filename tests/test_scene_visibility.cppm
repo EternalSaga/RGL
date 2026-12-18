@@ -1,6 +1,9 @@
 module;
 #include <doctest/doctest.h>
 #include <glm/glm.hpp>
+#include <fstream>
+#include <iterator>
+#include <string>
 
 // P3 主相机剖视/可见性（docs/室内场景渲染能力与编辑器接入_plan.md §3 R4）：
 // 被测 = rgl/base/scene_visibility.cppm（策略 + 纯函数）+ MeshAsset::visibility 载体 +
@@ -187,6 +190,17 @@ TEST_CASE("scene_visibility：collectHideableGroups 去重保序并跳过不可�
 	CHECK(groups[0].hideGroup == "ceiling");
 	CHECK(groups[1].hideGroup == "wall_e");
 	CHECK(groups[2].hideGroup == "pendant");
+}
+
+TEST_CASE("point_shadow shader：FORCE_NO_OPAQUE 用 ray flag 0x2（错写成几何实例 0x8 会让点光阴影整体失效）") {
+	std::ifstream in(std::string{RGL_SHADER_SRC_DIR} + "/point_shadow.frag.slang");
+	REQUIRE(in.is_open());  // 读不到 shader = 判据不存在，FAIL 不 SKIP
+	const std::string src{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+	CHECK(src.find("kPointRayFlagsNonOpaque = 2u") != std::string::npos);
+	CHECK(src.find("kPointRayFlagsNonOpaque = 8u") == std::string::npos);
+	// 灯位在灯泡内部：强自发光体必须跳过，否则点光会被自己的灯泡外壳完全挡死。
+	CHECK(src.find("kPointSelfEmissionLumaThreshold = 1.0") != std::string::npos);
+	CHECK(src.find("emisLuma > kPointSelfEmissionLumaThreshold") != std::string::npos);
 }
 
 TEST_CASE("MeshAsset::visibility 载体往返 + 隐藏组资产仍进入阴影 caster 收集（通道分离）") {
