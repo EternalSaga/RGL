@@ -83,6 +83,33 @@ SubmitResult EditorProtocol::submitShellCommand(ShellModeCommand command) {
 	return SubmitResult{true, std::move(note)};
 }
 
+uint64_t EditorProtocol::assignSceneRequestId(SceneActivationIntent& intent) {
+	uint64_t id = intent.requestId();
+	if (id == 0)
+		id = ++nextSceneRequestId;
+	else if (id > nextSceneRequestId)
+		nextSceneRequestId = id;  // 调用方自带号：保留，但计数器不许倒退
+	if (intent.isLoad())
+		intent.load.requestId = id;
+	else
+		intent.unload.requestId = id;
+	return id;
+}
+
+SubmitResult EditorProtocol::submitSceneActivation(SceneActivationIntent intent) {
+	std::lock_guard<std::mutex> lock(mutex);
+	const uint64_t id = assignSceneRequestId(intent);
+	std::optional<uint64_t> replaced;
+	if (sceneActivation)
+		replaced = sceneActivation->requestId();
+	sceneActivation = std::move(intent);
+	std::string note = "queued scene activation ";
+	note += std::to_string(id);
+	if (replaced)
+		note += "（覆盖未取走的旧请求 " + std::to_string(*replaced) + "）";
+	return SubmitResult{true, std::move(note), id};
+}
+
 void EditorProtocol::setEngineState(EditorEngineState state) {
 	std::lock_guard<std::mutex> lock(mutex);
 	latest.engineState = state;
@@ -145,6 +172,30 @@ std::optional<ShellModeCommand> EditorProtocol::takeShellCommand() {
 size_t EditorProtocol::pendingShellCommands() const {
 	std::lock_guard<std::mutex> lock(mutex);
 	return shellCommands.size();
+}
+
+std::optional<SceneActivationIntent> EditorProtocol::takeSceneActivation() {
+	std::lock_guard<std::mutex> lock(mutex);
+	if (!sceneActivation)
+		return std::nullopt;
+	std::optional<SceneActivationIntent> intent = std::move(sceneActivation);
+	sceneActivation.reset();
+	return intent;
+}
+
+bool EditorProtocol::hasPendingSceneActivation() const {
+	std::lock_guard<std::mutex> lock(mutex);
+	return sceneActivation.has_value();
+}
+
+void EditorProtocol::publishSceneState(const SceneHostSnapshot& state) {
+	std::lock_guard<std::mutex> lock(mutex);
+	latest.sceneRequestId = state.requestId;
+	latest.scenePhase = state.phase;
+	latest.sceneGeneration = state.generation;
+	latest.activeScene = state.activeScene;
+	latest.sceneError = state.lastError;
+	bumpRevision();
 }
 
 void EditorProtocol::publishMode(ControlMode mode) {

@@ -1,5 +1,6 @@
 module;
 #include <doctest/doctest.h>
+#include <glm/glm.hpp>  // glm::dvec3（SceneSpawnPoint 的机位字段；模块 GMF include 不传递给 importer）
 export module test_editor_protocol;
 
 /**
@@ -23,6 +24,9 @@ export module test_editor_protocol;
  *  P-M12 takeShellCommand 取 back() 而不是 front()             → 外壳命令 FIFO 用例红
  *  P-M13 submitShellCommand 不判容量                           → 外壳命令队列满用例红
  *  P-M14 publishMode 不写 latest.mode 或 publish 抹掉模式      → 模式观测用例红
+ *  P-M15 场景激活覆盖旧待处理（退化成 FIFO/保留首条）   → latest-wins 用例红 / 被覆盖 requestId 断言红
+ *  P-M16 publishSceneState 不写五字段（或 publish 抹掉场景段）  → 场景观测互不抹写用例红
+ *  P-M17 submitSceneActivation 丢掉 spawn 载荷或重号        → 机位往返/请求号用例红
  */
 
 import rlstd;
@@ -30,6 +34,7 @@ import control_dispatch;
 import editor_protocol;
 import mesh_cell_map;  // CellMapStyle（P4 SetStyle 载荷）
 import mode_stack;  // ShellModeCommand（外壳模式命令队列的元素）
+import runtime_scene;  // SceneCommand / SceneSpawnPoint / SceneHostSnapshot（运行期换场车道）
 
 namespace RGL {
 namespace {
@@ -397,6 +402,103 @@ TEST_CASE("editor_protocol：并发提交与取走不丢命令") {
 	REQUIRE(sequences.size() == kTotal);
 	for (size_t i = 1; i < sequences.size(); ++i)
 		CHECK(sequences[i - 1] < sequences[i]);  // 不丢步、不重号、不乱序
+}
+
+TEST_CASE("editor_protocol：场景激活单槽 latest-wins、请求号单调、观测与 publish 互不抹写") {
+	EditorProtocol protocol;
+	// 阳性锚：空槽 + 默认观测（不先回读，后面的「恒 0」会假绿）。
+	CHECK_FALSE(protocol.hasPendingSceneActivation());
+	CHECK_FALSE(protocol.takeSceneActivation().has_value());
+	CHECK(protocol.observation().sceneRequestId == 0);
+	CHECK(protocol.observation().scenePhase == SceneHostPhase::Unloaded);
+	CHECK(protocol.observation().sceneGeneration == 0);
+	CHECK(protocol.observation().activeScene.empty());
+
+	// 第一次提交：协议单调发号；spawn 载荷原样保存。
+	SceneActivationIntent first;
+	first.kind = SceneActivationKind::Load;
+	first.load.sceneProfile = "sceneflow_a";
+	first.load.spawn.position = glm::dvec3{1.0, 2.0, 3.0};
+	first.load.spawn.cameraMode = std::string("trackball");
+	const SubmitResult r1 = protocol.submitSceneActivation(first);
+	CHECK(r1.accepted);
+	CHECK(r1.requestId == 1);
+	CHECK(protocol.hasPendingSceneActivation());
+
+	// 第二次提交**覆盖**未取走的旧请求（latest-wins，不是 FIFO 排队）：
+	// 取走的只会是最新那条，旧 requestId 在返回的 reason 里点名。
+	SceneActivationIntent second;
+	second.kind = SceneActivationKind::Load;
+	second.load.sceneProfile = "sceneflow_b";
+	const SubmitResult r2 = protocol.submitSceneActivation(second);
+	CHECK(r2.accepted);
+	CHECK(r2.requestId == 2);
+	CHECK(r2.reason.find("覆盖") != std::string::npos);
+	CHECK(r2.reason.find("1") != std::string::npos);
+	const auto taken = protocol.takeSceneActivation();
+	REQUIRE(taken.has_value());
+	CHECK(taken->requestId() == 2);           // 旧请求 1 永远不执行
+	CHECK(taken->load.sceneProfile == "sceneflow_b");
+	CHECK_FALSE(taken->load.spawn.provided());
+	CHECK_FALSE(protocol.takeSceneActivation().has_value());  // 取走即清
+
+	// Unload 与 Load 共用同一个槽：后到的覆盖先到的。
+	CHECK(protocol.submitSceneActivation(SceneActivationIntent{
+		.kind = SceneActivationKind::Load, .load = {.sceneProfile = "x"}}).accepted);
+	const SubmitResult rUnload = protocol.submitSceneActivation(
+		SceneActivationIntent{.kind = SceneActivationKind::Unload});
+	CHECK(rUnload.requestId == 4);  // 3 已被上面那条 Load 用掉
+	const auto unload = protocol.takeSceneActivation();
+	REQUIRE(unload.has_value());
+	CHECK(unload->kind == SceneActivationKind::Unload);
+
+	// 调用方自带非零号：保留，且内部计数器不许倒退。
+	CHECK(protocol.submitSceneActivation(SceneActivationIntent{
+		.kind = SceneActivationKind::Load, .load = {.requestId = 40}}).requestId == 40);
+	REQUIRE(protocol.takeSceneActivation().has_value());
+	CHECK(protocol.submitSceneActivation(SceneActivationIntent{
+		.kind = SceneActivationKind::Load}).requestId == 41);
+
+	// 观测：publishSceneState 写五字段；普通 publish 不抹场景段（反向亦然）。
+	const uint64_t before = protocol.observation().revision;
+	protocol.publishSceneState(SceneHostSnapshot{.requestId = 7, .generation = 3,
+		.phase = SceneHostPhase::Loaded, .activeScene = "sceneflow_b", .lastError = "x"});
+	const EditorObservation obs = protocol.observation();
+	CHECK(obs.sceneRequestId == 7);
+	CHECK(obs.sceneGeneration == 3);
+	CHECK(obs.scenePhase == SceneHostPhase::Loaded);
+	CHECK(obs.activeScene == "sceneflow_b");
+	CHECK(obs.sceneError == "x");
+	CHECK(obs.revision > before);
+	protocol.publish(EditorPublish{.docGeneration = 1});
+	const EditorObservation after = protocol.observation();
+	CHECK(after.sceneRequestId == 7);  // publish 不抹场景段
+	CHECK(after.activeScene == "sceneflow_b");
+	CHECK(after.docGeneration == 1);   // publishSceneState 也不抹 publish 字段
+}
+
+TEST_CASE("editor_protocol：场景激活并发提交与取走不撕裂（序号单调、最后一条必达）") {
+	EditorProtocol protocol;
+	constexpr int kTotal = 200;
+	std::thread producer([&protocol] {
+		for (int i = 0; i < kTotal; ++i)
+			protocol.submitSceneActivation(SceneActivationIntent{
+				.kind = SceneActivationKind::Load, .load = {.sceneProfile = "s"}});
+	});
+	std::vector<uint64_t> taken;
+	while (true) {
+		auto intent = protocol.takeSceneActivation();
+		if (!intent)
+			break;
+		taken.push_back(intent->requestId());
+	}
+	producer.join();
+	while (auto intent = protocol.takeSceneActivation())
+		taken.push_back(intent->requestId());
+	REQUIRE(!taken.empty());
+	for (size_t i = 1; i < taken.size(); ++i)
+		CHECK(taken[i - 1] < taken[i]);  // 不重号、不乱序（latest-wins 允许跳号）
+	CHECK(taken.back() == static_cast<uint64_t>(kTotal));  // 最后提交的那条不会被丢
 }
 
 

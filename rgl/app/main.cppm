@@ -31,6 +31,7 @@ import render_graph_assembly;  // RgGraphServiceSeed（启动那一次组装的�
 import render_graph_editor_service;  // RgGraphEditorService（帧边界装配返回的服务句柄）
 import offgraph_contract;  // RgOffGraphWorkDecl（CompiledGraphResult 带出的特性图外申报）
 import vk_device;           // DeviceContext
+import vk_instance;         // AppContext（runSceneHost 持久层形参）
 import rlvk;               // vk::raii::PhysicalDevice（checkMeshletDeviceFit 入参）
 import vk_swapchain;        // Swapchain
 import vk_resources;        // Resources
@@ -150,6 +151,14 @@ export std::string configPath(const char* fileName);
  * @return true = 启用 CellMap 编辑器；false = 纯场景（不接线）
  */
 export bool cellMapDocPresent();
+
+/**
+ * CellMap 文档的装载前预检（运行期换场校验用；定义在 main:cell_map）：
+ * 复用首版 doc 的同一条解析链（Lua 解析 + doc / terrain 导入），**不发布、不建池**。
+ * 没有 `data/cell_map.lua` = 纯 scene.lua 场景，直接通过。
+ * @return nullopt = 没有文档或它能解析；有值 = 错误原因（调用方拒绝换场并保留旧场景）
+ */
+export std::optional<std::string> precheckCellMapDoc();
 
 /**
  * 加载七份启动配置（camera/input/scene/runtime/diagnostics/shadow/sim）并应用诊断单例（setDiagnostics
@@ -324,6 +333,39 @@ export std::optional<PreWindow> prepareWindow(const StartupConfigs& configs,
  * @return 进程退出码（0 = 正常；-1 = 配置/装配/渲染失败，错误已日志）
  */
 export int runEngine(const EngineLaunchOptions& options);
+
+/**
+ * 单个场景世界的一次装配 + 帧循环的入参（实现与逐段契约 = main:scene_world）。
+ * 全部字段都是引用或可空回调；调用方（main:scene_host）保证它们活过本次调用。
+ */
+export struct SceneWorldIo {
+	StartupConfigs& configs;  ///< 本场景配置（camera 会被 move 进 registry；调用方持有）
+	const PreWindow& pre;     ///< 建窗派生量（持久）
+	const EngineLaunchOptions& options;  ///< 启动方式（编辑器协议/外壳链接口）
+	AppContext& instance;     ///< Vulkan 实例（持久）
+	DeviceContext& device;    ///< 设备（持久）
+	Swapchain& swapchain;     ///< 交换链（持久）
+	Resources& resources;     ///< 资源层（持久；场景槽作用域由宿主开关）
+	std::function<bool()> frameBoundaryLeave;  ///< 帧边界退出判据（场景宿主；空 = 不询问）
+	std::function<void()> onSceneReady;        ///< 世界装配完成、帧循环前回调（可空）
+};
+
+/**
+ * 装配并运行一个场景世界，直到 AppExit / frameBoundaryLeave / 渲染错误。
+ * 返回即整个场景世界已析构（换场/卸载的下一个动作因此安全）。
+ * @return 0 = 正常收尾；-1 = 装配/渲染错误（已日志）
+ */
+export int runSceneWorld(SceneWorldIo& io);
+
+/**
+ * 运行期场景宿主：持久设备层之上驱动初始场景 → 换场/卸载 → 退出的外层循环。
+ * 命令来源 = 编辑器协议单槽意图（latest-wins）或无头探针 `RGL_SCENE_PROBE`；
+ * 换场前在 CPU 侧完整校验目标场景，失败保留旧场景（详见 main:scene_host 文件头）。
+ * @return 0 = 正常退出；-1 = 场景装配/渲染错误
+ */
+export int runSceneHost(AppContext& instance, DeviceContext& device, Swapchain& swapchain,
+	Resources& resources, const StartupConfigs& configs, const PreWindow& pre,
+	const EngineLaunchOptions& options);
 
 /**
  * wx 编辑器外壳入口（定义在 `main:wx`）：建 wxFrame/视口/操作面板，在引擎线程上调用

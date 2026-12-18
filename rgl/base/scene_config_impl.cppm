@@ -508,9 +508,28 @@ std::expected<void, Error> parseEnvironment(const LuaTable& root, SceneConfig& c
 
 }  // namespace
 
-/** loadSceneConfig 定义（接口注释见 scene_config.cppm）：沙箱 dofile + 段调度（entities/pipelines/lights/environment/material_styles/deferred_styles 各 parse* helper，Phase ②b 拆债；原 styles 段随刀②.2 删除）；缺文件回落默认。键轨迹 + 未知键 lint 同 diagnostics（债-11）。 */
-[[nodiscard]] std::expected<SceneConfig, Error> loadSceneConfig(
-	std::string_view path, SceneKeyTrace* trace) {
+/**
+ * 显式请求的场景档覆盖 scene.lua 自己的选择键（运行期换场入口用）。
+ * 抽成函数而不是留在 loadSceneConfigImpl 里：那个函数的认知复杂度已贴 15 上限。
+ * 空 override = 门关（什么都不做，既有语义逐位不变）；覆盖时打一行 info 点名两个来源。
+ * @param cfg 已解析的全局场景配置（读写 sceneProfileName）
+ * @param profileOverride 目标场景档名；空 = 保留文件里的选择键
+ */
+void applyProfileOverride(SceneConfig& cfg, std::string_view profileOverride) {
+	if (profileOverride.empty())
+		return;
+	if (!cfg.sceneProfileName.empty() && cfg.sceneProfileName != profileOverride)
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("scene profile: 显式请求 {} 覆盖 scene.lua 的 {}",
+				profileOverride, cfg.sceneProfileName);
+	cfg.sceneProfileName = std::string(profileOverride);
+}
+
+/** loadSceneConfig 定义（接口注释见 scene_config.cppm）：沙箱 dofile + 段调度（entities/pipelines/lights/environment/material_styles/deferred_styles 各 parse* helper，Phase ②b 拆债；原 styles 段随刀②.2 删除）；缺文件回落默认。键轨迹 + 未知键 lint 同 diagnostics（债-11）。
+ *  profileOverride 非空 = 显式请求的场景档，覆盖 scene.lua 自己的 scene_profile 键
+ *  （运行期换场按名字加载的入口；空串 = 既有语义逐位不变）。 */
+[[nodiscard]] std::expected<SceneConfig, Error> loadSceneConfigImpl(
+	std::string_view path, SceneKeyTrace* trace, std::string_view profileOverride) {
 	auto* logger = RLLogger::getInstance();
 	// 键轨迹**总是**记录（未知键 lint 在启动期就要工作，main 传 nullptr 也不例外）；
 	// 调用方给了出参就带出去，没给就落在本地局部量（diagnostics 同口径）。
@@ -628,6 +647,8 @@ std::expected<void, Error> parseEnvironment(const LuaTable& root, SceneConfig& c
 		// 场景档（docs/场景档_plan.md §3）：scene_profile 非空时，从 scene.lua 同目录的
 		// scenes/<name>.lua 读档并合并。路径拼接与合并体都在 scene_config_profile（避免本文件
 		// 贴 500 行上限），失败原样返回（点名完整路径 / 冲突来源，不静默回落默认场景）。
+		// 显式请求覆盖文件里的选择键（运行期换场：调用方已经决定要哪个场景）。
+		applyProfileOverride(cfg, profileOverride);
 		if (auto r = loadAndApplySceneProfile(cfg, path); !r)
 			return std::unexpected(r.error());
 
@@ -636,6 +657,18 @@ std::expected<void, Error> parseEnvironment(const LuaTable& root, SceneConfig& c
 
 		return cfg;
 	}
+}
+
+/** 既有入口（接口注释见 scene_config.cppm）：不覆盖 scene.lua 自己的场景档选择。 */
+[[nodiscard]] std::expected<SceneConfig, Error> loadSceneConfig(std::string_view path,
+	SceneKeyTrace* trace) {
+	return loadSceneConfigImpl(path, trace, {});
+}
+
+/** 运行期换场入口：显式指定场景档（空串 = 与 loadSceneConfig 逐位同语义）。 */
+[[nodiscard]] std::expected<SceneConfig, Error> loadSceneConfigProfile(std::string_view path,
+	std::string_view profileOverride, SceneKeyTrace* trace) {
+	return loadSceneConfigImpl(path, trace, profileOverride);
 }
 
 /** sceneConfigKnownKeys 定义（接口注释见 scene_config.cppm）。 */

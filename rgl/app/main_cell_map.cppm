@@ -230,6 +230,7 @@ std::optional<CellMap> loadInitialCellMap() {
 	return parseCellMapSource(*source, path);
 }
 
+
 /**
  * 一份 take 到的 doc payload → ApplyReport（纯数据变换，不碰通道槽 / registry ctx）。
  * generation 在入口回填，apply 只认内容、不认消息 id；bindings 只用于点名落地的摆放数。
@@ -432,6 +433,15 @@ std::function<void()> makeCellMapDrain(entt::registry& registry,
 }
 
 }  // namespace
+
+/** 装载前预检（契约见 main.cppm）：复用首版 doc 的同一条解析链，不发布、不建池。 */
+std::optional<std::string> precheckCellMapDoc() {
+	if (!cellMapDocPresent())
+		return std::nullopt;
+	if (loadInitialCellMap())
+		return std::nullopt;
+	return std::string("cell_map 文档解析失败（详见上方日志）");
+}
 
 /** 装配期 warn（失败串自带归因；抽函数是为了让 wireCellMapDrain 远离认知上限）。 */
 void warnCellMap(std::string_view message) {

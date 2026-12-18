@@ -778,6 +778,26 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, RGL::Resources& r
 	return systems;
 }
 
+/**
+ * 会话 ctx 的惰性装配（SimSchedule / SimControl）：反复调用 renderSystem 不重复 emplace。
+ * 两段同类装配收在一处 = renderSystem 的认知复杂度回到上限以下（运行期换场加帧边界判据的
+ * 那一刀），语义与逐行写回来完全一致（先 find 再建，只多一次 O(1) 写入）。
+ */
+void ensureSimSessionContexts(entt::registry& rg, const RGL::SimTuning& sim) {
+	if (rg.ctx().find<SimSchedule>() == nullptr)
+		rg.ctx().emplace<SimSchedule>(sim.mode);
+	if (rg.ctx().find<SimControl>() == nullptr)
+		rg.ctx().emplace<SimControl>(sim.mode);
+}
+
+/**
+ * 场景宿主帧边界退出判据：空 = 不询问（默认路径零行为变化）；非空 = 调一次并取结果。
+ * 抽成函数 = renderSystem 的认知复杂度上限（同 ensureSimSessionContexts 的理由）。
+ */
+bool frameBoundaryLeaveRequested(const std::function<bool()>& leave) {
+	return leave && leave();
+}
+
 }  // namespace
 
 /** 实现流水（语义/契约见接口声明）：按 `framePhaseOrder` 构建显式 system 列表
@@ -790,7 +810,7 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, RGL::Resources& r
 
 std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& renderer,
 	const RGL::AssetTable& assets, const RGL::SimTuning& sim,
-	std::function<void(uint32_t)> onFrame) {
+	std::function<void(uint32_t)> onFrame, std::function<bool()> frameBoundaryLeave) {
 	auto& swapchain = renderer.getSwapchainRef();
 	auto& resources = renderer.getResourcesRef();
 	auto* logger = RLLogger::getInstance();
@@ -807,13 +827,10 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 	SimDropLogThrottle dropThrottle;
 	// T1b-2b：调度环随 registry 存活（GET /sim/schedule 从同一枚 ctx 读）；先 find 再建，
 	// 反复调用 renderSystem 不重复 emplace。只多一次 O(1) 写入，不改模拟/渲染行为。
-	if (rg.ctx().find<SimSchedule>() == nullptr)
-		rg.ctx().emplace<SimSchedule>(sim.mode);
+	// T2a：会话控制随 registry ctx 存活（GET|POST /sim/control 读写同一枚）；构造收 sim.mode
+	// 且无默认值。两段同类装配收在 helper 里（renderSystem 的认知复杂度已贴 15 上限）。
+	ensureSimSessionContexts(rg, sim);
 	auto& simSchedule = rg.ctx().get<SimSchedule>();
-	// T2a：会话控制随 registry ctx 存活（GET|POST /sim/control 读写同一枚）；先 find 再建，
-	// 反复调用 renderSystem 不重复 emplace。构造收 sim.mode 且无默认值。
-	if (rg.ctx().find<SimControl>() == nullptr)
-		rg.ctx().emplace<SimControl>(sim.mode);
 	auto& simControl = rg.ctx().get<SimControl>();
 	// texel 回读金丝雀：帧号门控 + 单次触发标记（触发逻辑见 texelCanaryOnce）
 	const uint64_t canaryFrame = diagnostics().texelCanary;
@@ -908,6 +925,11 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 		// 由 advanceFrame 承担推进，这里显式 +1 保住原读数与触发时机。
 		logFrameClock(rg, ft.frameId + 1, stats.n > 0);
 		stats.tick();
+		// 场景宿主帧边界（默认空 = 不询问，零变化）：本帧 submit 已完成、下一帧录制未开始，
+		// 是安全点。true = 正常收尾退出（循环外 waitForIdle 与 AppExit 路径共用）。
+		// 判据收在 helper 里：renderSystem 的认知复杂度已贴 15 上限。
+		if (frameBoundaryLeaveRequested(frameBoundaryLeave))
+			break;
 	}
 
 	renderer.waitForIdle();

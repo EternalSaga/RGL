@@ -191,7 +191,7 @@ export class Resources {
 	[[nodiscard]] std::expected<uint32_t, Error> ensureDepthSampleSlot() {
 		if (depthSampleSlot != kNoDepthSampleSlot)
 			return depthSampleSlot;
-		auto slot = allocSlot(RGL::SlotSegment::Runtime, "depth.sample");
+		auto slot = allocSlotPersistent(RGL::SlotSegment::Runtime, "depth.sample");
 		if (!slot)
 			return std::unexpected(std::move(slot).error());
 		depthSampleSlot = *slot;
@@ -217,7 +217,7 @@ export class Resources {
 			{&izbSlots.primed, "izb.primed"}, {&izbSlots.mask, "izb.mask"},
 		};
 		for (auto& take : takes) {
-			auto slot = allocSlot(RGL::SlotSegment::Runtime, take.name);
+			auto slot = allocSlotPersistent(RGL::SlotSegment::Runtime, take.name);
 			if (!slot)
 				return std::unexpected(std::move(slot).error());
 			*take.dst = *slot;
@@ -265,7 +265,7 @@ export class Resources {
 	[[nodiscard]] std::expected<uint32_t, Error> ensureEvssmSampleSlot() {
 		if (evssmSampleSlot != kNoEvssmSampleSlot)
 			return evssmSampleSlot;
-		auto slot = allocSlot(RGL::SlotSegment::Runtime, "evssm.moments");
+		auto slot = allocSlotPersistent(RGL::SlotSegment::Runtime, "evssm.moments");
 		if (!slot)
 			return std::unexpected(std::move(slot).error());
 		evssmSampleSlot = *slot;
@@ -359,7 +359,7 @@ export class Resources {
 	[[nodiscard]] std::expected<uint32_t, Error> ensureFsrSampleSlot() {
 		if (fsrSampleSlot != kNoFsrSampleSlot)
 			return fsrSampleSlot;
-		auto slot = allocSlot(RGL::SlotSegment::Runtime, "fsr.output");
+		auto slot = allocSlotPersistent(RGL::SlotSegment::Runtime, "fsr.output");
 		if (!slot)
 			return std::unexpected(std::move(slot).error());
 		fsrSampleSlot = *slot;
@@ -622,30 +622,65 @@ export class Resources {
 	 * @return 槽号；段容量越界 → DescriptorSlotOutOfBounds 错误
 	 */
 	[[nodiscard]] std::expected<uint32_t, Error> allocSlot(SlotSegment segment, const char* name) {
-		const size_t i = segmentIndex(segment);
-		auto* logger = RLLogger::getInstance();
-		// B2-4③′ 债-124：free-list 归还者优先（最小号优先 = 确定性；出厂档无任何归还，
-		// 发号序列与旧行为逐位相同）。
-		auto& frees = freeSlots[i];
-		auto best = frees.begin();
-		for (auto it = frees.begin(); it != frees.end(); ++it)
-			if (best == frees.end() || *it < *best)
-				best = it;
-		if (best != frees.end()) {
-			const uint32_t slot = *best;
-			frees.erase(best);
-			if (logger)
-				logger->debug("descriptor heap slot {}: {} ({}, reused)", slot, name,
-					segmentName(segment));
-			return slot;
-		}
-		if (nextSlots[i] >= segmentEnds[i])
-			return std::unexpected(Error{ErrorCode::DescriptorSlotOutOfBounds,
-				fmt::format("{} slot capacity exceeded ({} >= {}): {}",
-					segmentName(segment), nextSlots[i], segmentEnds[i], name)});
-		const uint32_t slot = nextSlots[i]++;
-		if (logger) logger->debug("descriptor heap slot {}: {} ({})", slot, name, segmentName(segment));
+		auto slot = allocSlotPersistent(segment, name);
+		// 场景作用域：记进场景账，卸载时一次性归还（默认单场景从不 end ⟹ 发号序列不变）。
+		if (slot && sceneSlotScopeDepth > 0)
+			sceneOwnedSlots[segmentIndex(segment)].insert(*slot);
 		return slot;
+	}
+
+	/**
+	 * 进入**场景槽作用域**（runEngine 在初始场景装配前开；每次换场销毁旧世界后再开）。
+	 *
+	 * 作用域内经 `allocSlot` 领到的槽记进场景账，`endSceneScope` 一次性还回各段 free-list
+	 * ——否则每次重建场景都会重新领几何/纹理/运行时槽，单调游标几步就耗尽。
+	 * `Resources` 自己的**持久缓存槽**（ensure* 那一族：深度采样 / IZB / EVSSM / FSR /
+	 * RTGI 网格与表面表 / DI 灯 / velocity 历史 / direct-GT）走 `allocSlotPersistent`，
+	 * **不进**场景账：它们的背身 image/buffer 是 Resources 成员，跨场景存活。
+	 * 可嵌套（深度计数）；默认单场景路径只开不关 ⟹ 零回收、零日志、发号逐位不变。
+	 */
+	void beginSceneScope() { ++sceneSlotScopeDepth; }
+
+	/**
+	 * 结束场景槽作用域：深度归零且 recycle=true 时把场景账里的槽全部还进段内 free-list，
+	 * 并打一行汇总（debug 逐槽归还 + info 一行总数）。
+	 *
+	 * 🔴 调用方义务：必须已 waitIdle 且场景世界（含所有引用这些槽的 Renderer/RT）已析构。
+	 * 本函数不查在飞帧——与 `freeSlot` 同一条纪律，只是批量。
+	 * recycle=false = 进程退出的最后一代：什么都不还（不需要，也避免给默认路径加日志）。
+	 * @param recycle true = 归还并记日志（换场/卸载）；false = 只丢弃账本（最终退出）
+	 */
+	void endSceneScope(bool recycle = true) {
+		if (sceneSlotScopeDepth == 0)
+			return;
+		if (--sceneSlotScopeDepth > 0)
+			return;
+		std::array<size_t, kSlotSegmentCount> counts{};
+		for (size_t i = 0; i < kSlotSegmentCount; ++i) {
+			counts[i] = sceneOwnedSlots[i].size();
+			if (recycle)
+				for (uint32_t slot : sceneOwnedSlots[i])
+					freeSlots[i].push_back(slot);
+			sceneOwnedSlots[i].clear();
+		}
+		if (!recycle)
+			return;
+		const size_t total = counts[0] + counts[1] + counts[2];
+		if (total == 0)
+			return;
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("scene slot scope: 回收 geometry={} texture={} runtime={}（共 {}）",
+				counts[0], counts[1], counts[2], total);
+	}
+
+	/** @return 场景作用域深度（0 = 未开；默认单场景路径最终停在 1 = 只开不关）。 */
+	[[nodiscard]] uint32_t sceneScopeDepth() const { return sceneSlotScopeDepth; }
+	/** @return 场景账里尚未归还的槽数（按段求和；判据/日志用）。 */
+	[[nodiscard]] size_t sceneOwnedSlotCount() const {
+		size_t n = 0;
+		for (const auto& owned : sceneOwnedSlots)
+			n += owned.size();
+		return n;
 	}
 
 	/**
@@ -659,6 +694,9 @@ export class Resources {
 	 * @param slot    此前由 allocSlot 发出的槽号
 	 */
 	void freeSlot(SlotSegment segment, uint32_t slot) {
+		// 场景账同步：该槽若还是场景自有，从这里移除（卸载时不得二次归还）。
+		if (auto& owned = sceneOwnedSlots[segmentIndex(segment)]; !owned.empty())
+			owned.erase(slot);
 		freeSlots[segmentIndex(segment)].push_back(slot);
 		if (auto* logger = RLLogger::getInstance())
 			logger->debug("descriptor heap slot {} freed ({})", slot, segmentName(segment));
@@ -704,6 +742,44 @@ export class Resources {
 	/** @return 驱动保留槽位数（用户槽起点，三段分配器基址；闭源驱动 3024 /
 	 * RADV·Intel 0，见 createDescriptorHeap）。 */
 	uint32_t reservedSlots() const { return descriptorHeap.getReservedSlots(); }
+
+	/**
+	 * 持久槽分配口 = 原 `allocSlot` 本体（段内 free-list 最小号优先 → 段内单调）。
+	 *
+	 * 只给 **Resources 自己的持久缓存槽**（ensure* 那一族）用：它们的槽号与背身
+	 * image/buffer 都跨场景存活。内容层的场景槽一律走公开的 `allocSlot`（场景作用域内
+	 * 自动入账、卸载归还）——在内容层调本函数 = 该槽永不回收，几轮换场后段耗尽。
+	 * @param segment 槽用途段
+	 * @param name 槽用途名（仅日志）
+	 * @return 槽号；段容量越界 → DescriptorSlotOutOfBounds
+	 */
+	[[nodiscard]] std::expected<uint32_t, Error> allocSlotPersistent(SlotSegment segment,
+		const char* name) {
+		const size_t i = segmentIndex(segment);
+		auto* logger = RLLogger::getInstance();
+		// B2-4③′ 债-124：free-list 归还者优先（最小号优先 = 确定性；出厂档无任何归还，
+		// 发号序列与旧行为逐位相同）。
+		auto& frees = freeSlots[i];
+		auto best = frees.begin();
+		for (auto it = frees.begin(); it != frees.end(); ++it)
+			if (best == frees.end() || *it < *best)
+				best = it;
+		if (best != frees.end()) {
+			const uint32_t slot = *best;
+			frees.erase(best);
+			if (logger)
+				logger->debug("descriptor heap slot {}: {} ({}, reused)", slot, name,
+					segmentName(segment));
+			return slot;
+		}
+		if (nextSlots[i] >= segmentEnds[i])
+			return std::unexpected(Error{ErrorCode::DescriptorSlotOutOfBounds,
+				fmt::format("{} slot capacity exceeded ({} >= {}): {}",
+					segmentName(segment), nextSlots[i], segmentEnds[i], name)});
+		const uint32_t slot = nextSlots[i]++;
+		if (logger) logger->debug("descriptor heap slot {}: {} ({})", slot, name, segmentName(segment));
+		return slot;
+	}
 
 	/** @return SlotSegment 的稳定数组下标（与 enum class 定义顺序一致）。 */
 	static constexpr size_t segmentIndex(SlotSegment segment) { return static_cast<size_t>(segment); }
@@ -925,6 +1001,11 @@ export class Resources {
 	static constexpr uint32_t kGeometrySlotCapacity = 4096;
 	static constexpr uint32_t kTextureSlotCapacity = 4096;
 	static constexpr uint32_t kRuntimeSlotCapacity = 1024;
+	// ── 场景槽作用域（运行期换场的槽回收；默认单场景路径只开不关 = 零行为变化）──
+	/** 作用域深度：beginSceneScope 加、endSceneScope 减；>0 时 allocSlot 入场景账。 */
+	uint32_t sceneSlotScopeDepth = 0;
+	/** 场景账：每段一份「尚未归还」的槽集合（freeSlot 即时移除；endSceneScope 批量归还）。 */
+	std::array<std::set<uint32_t>, kSlotSegmentCount> sceneOwnedSlots{};
 };
 
 /**

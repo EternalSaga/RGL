@@ -483,4 +483,41 @@ return {
 	CHECK(a->camera.up != glm::vec3(0.0f, 1.0f, 0.0f));
 }
 
+TEST_CASE("scene_profile：loadSceneConfigProfile 按名字覆盖 scene.lua 的选择键（空串 = 原语义）") {
+	TempProfileRoot t("explicit_profile");
+	t.writeScene("return { scene_profile = \"p\" }\n");
+	t.writeProfile("p", R"lua(
+return { entities = { { type = "proc_box" } } }
+)lua");
+	t.writeProfile("q", R"lua(
+return { entities = { { type = "proc_sphere" }, { type = "proc_box" } } }
+)lua");
+	// 空串 = 与 loadSceneConfig 逐位同语义（走 scene.lua 的 p）。
+	const auto viaFile = loadSceneConfigProfile(t.scenePath(), "");
+	REQUIRE(viaFile.has_value());
+	CHECK(viaFile->sceneProfileName == "p");
+	REQUIRE(viaFile->entities.size() == 1);
+	CHECK(viaFile->entities[0].type == "proc_box");
+	// 显式 q：覆盖文件里的 p，entities 来自 q。
+	const auto viaOverride = loadSceneConfigProfile(t.scenePath(), "q");
+	REQUIRE(viaOverride.has_value());
+	CHECK(viaOverride->sceneProfileName == "q");
+	REQUIRE(viaOverride->entities.size() == 2);
+	CHECK(viaOverride->entities[0].type == "proc_sphere");
+	// 既有入口一字不动：仍读 p。
+	const auto viaLegacy = loadSceneConfig(t.scenePath());
+	REQUIRE(viaLegacy.has_value());
+	CHECK(viaLegacy->sceneProfileName == "p");
+	// 目标档不存在 = 响亮失败并点名完整路径（不静默回落默认场景）。
+	const auto missing = loadSceneConfigProfile(t.scenePath(), "nope");
+	REQUIRE_FALSE(missing.has_value());
+	CHECK(missing.error().message.find("nope.lua") != std::string::npos);
+	// scene.lua 没有选择键时，显式请求也能装档。
+	t.writeScene("return {}\n");
+	const auto noKey = loadSceneConfigProfile(t.scenePath(), "q");
+	REQUIRE(noKey.has_value());
+	CHECK(noKey->sceneProfileName == "q");
+	CHECK(noKey->entities.size() == 2);
+}
+
 }  // namespace RGL

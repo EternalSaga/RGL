@@ -406,7 +406,7 @@ Resources::ensureRtgiGridSlots() {
 			return std::unexpected(Error{ErrorCode::VulkanError, "rtgi grid 占位图 fence 超时"});
 	}
 	for (uint32_t i = 0; i < kRtgiGridImageCount; ++i) {
-		auto slot = allocSlot(RGL::SlotSegment::Runtime, "rtgi.grid");
+		auto slot = allocSlotPersistent(RGL::SlotSegment::Runtime, "rtgi.grid");
 		if (!slot)
 			return std::unexpected(std::move(slot).error());
 		rtgiGridSlots[i] = *slot;

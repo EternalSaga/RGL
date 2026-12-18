@@ -1,0 +1,292 @@
+# 编辑器 / 运行时边界与场景 API
+
+> **状态（2026-12-18）**：v1 已落地并接入 app 运行时。本文是**编辑器与运行时边界、场景装载/卸载 API 的统一入口**；
+> 实施阶段与验收记录见 `docs/运行时场景装载卸载_plan.md`，模块内部实现以各 `.cppm` 文件头为准。
+> 以后编辑器/玩法侧新增跨边界能力，先在这里登记职责、生命周期和 API，再改代码。
+
+---
+
+## 1. 一句话边界
+
+**编辑器拥有作者数据与意图，app 运行时拥有活动场景的生命周期，渲染器内核只消费中性的绘制契约与场景级资源操作。**
+
+- 编辑器/文档（`rlgame`、`rleditor`）：CellMap doc、编辑会话/撤销/保存/脏位、场景激活意图的提交方；
+  不直接碰 Vulkan、registry、Renderer、GPU 句柄。
+- 协议/纯值层（`runtime_scene`、`editor_protocol`）：跨线程单槽场景意图、场景宿主快照、状态机；
+  零设备、零 I/O、零 ECS。
+- app 运行时（`main:scene_host` / `main:scene_world` / `main:impl`）：唯一执行场景装载/卸载事务的地方；
+  持久设备层之上创建、运行、销毁单个场景世界。
+- 渲染器内核（`rlbase`/`rlgfx`/`rlscene`/`rlframe`）：`SceneDataService`、`AssetTable`、`Renderer`、图、RT/TLAS 等；
+  **不 import CellMap/Editor，不认识场景档/出生点语义**；只提供中性资源生命周期支撑（场景槽作用域、
+  时间性状态随世界重建自然清空、可选帧边界退出判据）。
+
+### 1.1 模块归属与依赖方向
+
+| 模块 | 层 | 职责 | 明确不做 |
+|---|---|---|---|
+| `runtime_scene` | rlbase | `SceneSpawnPoint` / `SceneLoadRequest` / `SceneUnloadRequest` / `SceneActivationIntent` / `SceneHostSnapshot` / `RuntimeSceneState`（单槽 latest-wins 状态机） | 不读文件、不碰设备、不建 registry、不做跨线程锁 |
+| `editor_protocol` | rleditor（rlgame/editor） | 线程安全单槽场景意图提交/取走、场景快照发布、请求号分配、编辑命令 FIFO 保持原样 | 不执行换场、不校验场景档、不碰渲染器 |
+| `main:scene_host` | app（持久层） | 意图来源（协议 / 无头探针）、来源期望对账、CPU 预检、先校验后卸旧、空场景等待、驱动世界循环 | 不把场景业务规则塞进渲染内核；不持有场景 GPU 资源 |
+| `main:scene_world` | app（场景实例） | 单个场景世界的一次装配 + 帧循环；返回即整个场景世界析构 | 不跨场景保留状态（除经持久层传入的引用） |
+| `main:impl` | app（持久层） | 配置/窗口、Vulkan 实例/设备/交换链/Resources、`GpuProfiler`、编辑器协议宿主、`runSceneHost` 外层 | 不持有场景 registry / 渲染器 / 资产表 |
+| `scene_config` / `scene_config_profile` | rlbase | `loadSceneConfigProfile(path, profileOverride)` 支持按名字覆盖场景档选择键 | 不改既有 `loadSceneConfig` 语义；不碰设备 |
+| `vk_resources` | rlgfx | `beginSceneScope` / `endSceneScope` 场景槽记账与回收；持久缓存槽走持久分配口 | 不回收持久槽；不在帧路径做批量回收 |
+| `ecs::renderSystem` | rlframe | 新增可选 `frameBoundaryLeave` 帧边界退出判据（默认空 = 零变化） | 不认识场景宿主/场景档 |
+| `compute_access_log` | rlbase | `clear()` 只在场景重建边界调用（槽号跨场景复用，避免旧记录派生假 hazard） | 不做每帧清空 |
+
+---
+
+## 2. 生命周期：持久层 vs 场景世界
+
+### 2.1 持久层（`runEngine`，跨场景存活）
+
+- `StartupConfigs` 中全局归属部分（runtime / sim / input / audio 等；场景配置每场景重新解析）；
+- `AppContext`、`DeviceContext`、`Swapchain`、`Resources`、`GpuProfiler`；
+- 窗口/外壳对象：`PreWindow`、`EditorUiLink`、`EditorProtocol`、`ParamBridge`；
+- 诊断账注册（`registerDiagnosticReporters` 仅一次）；`exitDiagnostics` 仅最终退出一次；
+- **`Resources` 持久缓存槽**：`ensureDepthSampleSlot` / `ensureIzbSlots` / `ensureEvssmSampleSlot` /
+  `ensureFsrSampleSlot` / `ensureRtgiGridSlots` / `ensureRtgiSurfaceSlots` / `ensureDiLightSlot` /
+  `ensureVelocityHistorySlots` / `ensureDirectGtSlot`（走持久分配口，不入场景账）。
+
+### 2.2 场景世界（`runSceneWorld`，每次加载新建、卸载整份销毁）
+
+`entt::registry` 及全部每帧 context、`SceneDataService`、`SamplerLibrary`、`Environment`、
+`RenderTargetCache`、`AssetTable`、`MeshletAssetStore` / `MeshletGeometryStore`、`RtAssembly`、
+`RtgiProbe` / `RtgiBake` / `RtGt*` / `RtgiSurface*`、`ShaderRegistry`、`UploadedAssets`、
+`MeshletAssembly` 与场景网格/阴影/剔除表、`RenderBackEnd`（Renderer/ComputeRegistry/DGC/Cull/Sync）、
+`CompiledGraphResult`、`DebugRpcServer`、`PickingService`、`RgGraphEditorService`、
+ImGui Layer、音频挂载、CellMap 会话/通道/驱动、场景级帧钩子与风格/可见性基线。
+
+- 声明序即析构逆序：与原先一次性启动装配保持同一契约（`Renderer` 引用 `ShaderRegistry` /
+  `AssetTable` / `SceneDataService` / `Environment` / RT 缓存等，不能提前析构）。
+- 退出帧循环时 `Renderer::waitForIdle()`；场景世界返回后其全部 RAII 对象已析构，
+  随后 `Resources::endSceneScope(true)` 才整批归还场景自有描述符槽。
+- 场景重建自动清空时域历史（TAA / RTGI / ReSTIR / 去噪 / 速度历史等随新世界重新建立）；
+  `computeAccessLog().clear()` 清掉旧世界的访问记录；`render_graph_buffers` 的名字/句柄按名覆盖，
+  sampler 台账按 owner 幂等（重建后拿回同槽）。
+
+---
+
+## 3. API 手册
+
+### 3.1 `runtime_scene`（rlbase，纯值/状态机）
+
+```cpp
+enum class SceneHostPhase : uint8_t { Unloaded, Loaded, Failed };
+enum class SceneActivationKind : uint8_t { Load, Unload };
+inline constexpr std::string_view kSceneStaleSourceCode = "scene.stale_source";
+
+struct SceneSpawnPoint {
+    std::optional<glm::dvec3> position;
+    std::optional<glm::dvec3> target;
+    std::optional<std::string> cameraMode;  // "fps" | "trackball"；空 = 不换
+    bool provided() const;
+};
+
+struct SceneLoadRequest {
+    uint64_t requestId = 0;          // 0 = 由协议分配
+    std::string sceneProfile;        // 空 = 用 scene.lua 自己的 scene_profile；非空 = 覆盖
+    SceneSpawnPoint spawn;           // 调用方解析好的出生机位；全缺省 = 用场景档 camera
+    std::string expectedSourceScene; // 空 = 不校验来源场景
+    uint64_t expectedSourceGeneration = 0;  // 0 = 不校验来源代数
+};
+
+struct SceneUnloadRequest {
+    uint64_t requestId = 0;
+    std::string expectedSourceScene;
+    uint64_t expectedSourceGeneration = 0;
+};
+
+struct SceneActivationIntent {
+    SceneActivationKind kind = SceneActivationKind::Load;
+    SceneLoadRequest load;
+    SceneUnloadRequest unload;
+    bool isLoad() const;
+    uint64_t requestId() const;
+    const std::string& expectedSourceScene() const;
+    uint64_t expectedSourceGeneration() const;
+};
+
+struct SceneHostSnapshot {
+    uint64_t requestId = 0;      // 最近一次完成处理（commit 或 reject）的请求号
+    uint64_t generation = 0;     // 已提交的场景代数（每次 Loaded/Unloaded +1；失败不跳号）
+    SceneHostPhase phase = SceneHostPhase::Unloaded;
+    std::string activeScene;     // 正在渲染的场景档名；空 = 默认场景 / 无场景
+    std::string lastError;       // 最近一次失败原因；成功换场后清空
+};
+
+struct SceneRejection { std::string code; std::string detail; };
+
+class RuntimeSceneState {  // 单线程（引擎线程独占）
+    std::optional<uint64_t> submit(SceneActivationIntent);  // 覆盖旧 pending，返回被覆盖 requestId
+    std::optional<uint64_t> submitLoad(SceneLoadRequest);
+    std::optional<uint64_t> submitUnload(SceneUnloadRequest = {});
+    const SceneActivationIntent* pending() const;
+    const SceneActivationIntent* accepted() const;
+    std::optional<SceneRejection> staleSource(const SceneActivationIntent&) const;
+    bool rejectPending(std::string error);   // 清 pending、记 lastError/requestId；有旧场景则保留旧场景
+    bool acceptPending();                    // pending → accepted（旧场景仍在渲染）
+    bool commitLoaded(std::string_view activeScene);
+    bool commitUnloaded();
+    bool commitFailed(std::string error);    // GPU 构建失败（旧场景已卸）→ Failed，generation 不变
+    SceneHostSnapshot snapshot() const;
+    bool hasActiveScene() const;
+};
+```
+
+语义要点：
+- **单槽 latest-wins**：任何时刻最多一个 pending；新提交覆盖旧的，旧的 `requestId` 由
+  `submit`/`SubmitResult` 回报；不排队、不补执行旧中间跳。
+- **来源期望**：`expectedSourceScene`/`expectedSourceGeneration` 任一缺省 = 该项不校验；
+  填了就必须与执行时的 `activeScene`/`generation` 一致，否则 `staleSource` 返回
+  `scene.stale_source`，拒绝且**不动当前场景**。
+- **失败保留旧场景**：CPU 校验失败走 `rejectPending`——有旧场景时 `phase` 仍 `Loaded`、
+  `activeScene`/`generation` 不变，只更新 `lastError`/`requestId`；无场景时才落 `Failed`。
+- **commit 一次性**：重复/种类不匹配的 commit 返回 `false` 且不改状态。
+
+### 3.2 `editor_protocol`（跨线程 API）
+
+```cpp
+struct SubmitResult {
+    bool accepted = false;
+    std::string reason;
+    uint64_t requestId = 0;  // 场景激活车道分配/保留的请求号（其他车道恒 0）
+};
+
+class EditorProtocol {
+    SubmitResult submitSceneActivation(SceneActivationIntent intent);
+    std::optional<SceneActivationIntent> takeSceneActivation();  // 取走即清
+    bool hasPendingSceneActivation() const;
+    void publishSceneState(const SceneHostSnapshot& state);       // 引擎线程调用
+    // 观测（EditorObservation）新增字段：
+    // sceneRequestId / scenePhase / sceneGeneration / activeScene / sceneError
+};
+```
+
+- **线程模型**：一把 mutex 保护意图、命令队列与观测；wx/玩法线程只提交意图/读快照，短临界区不做
+  校验/文件/GPU 操作；引擎线程在帧边界 `takeSceneActivation()` 取走消费。
+- **不是 FIFO**：场景激活与编辑命令 FIFO 分开。编辑器旋转/撤销/保存仍走原有序命令 FIFO；
+  场景切换走单槽 latest-wins。新意图覆盖未取走的旧意图，返回 `reason` 点名被替换的旧
+  requestId；`requestId == 0` 时协议单调发号；调用方自带非零号时保留并抬高计数器。
+- **调用方顺序**：需要背靠背两次切换（A→B→C）时，等观测 `activeScene`/`scenePhase` 进入
+  `Loaded`/`Unloaded` 后再提交下一跳，不靠队列背压。
+- **保存后切换**：编辑器先执行并确认保存（或明确放弃脏 doc），再提交场景激活意图；
+  两条车道不靠混排保证顺序。v1 运行时不会替编辑器自动保存/回滚未保存 doc。
+- **观测互不抹写**：`publishSceneState` 只写五个场景字段并递增 `revision`；普通 `publish(...)`
+  不覆盖场景字段，反向亦然。
+
+### 3.3 app 运行时入口（`main`）
+
+```cpp
+struct SceneWorldIo {
+    StartupConfigs& configs;          // 本场景配置（camera 已应用场景档/出生机位）
+    const PreWindow& pre;
+    const EngineLaunchOptions& options;
+    AppContext& instance;
+    DeviceContext& device;
+    Swapchain& swapchain;
+    Resources& resources;
+    std::function<bool()> frameBoundaryLeave;  // 帧边界退出判据
+    std::function<void()> onSceneReady;        // 世界装配完成、帧循环前回调
+};
+
+int runSceneWorld(SceneWorldIo& io);  // 装配 + 帧循环；返回即场景世界已析构
+int runSceneHost(AppContext&, DeviceContext&, Swapchain&, Resources&,
+                 const StartupConfigs&, const PreWindow&, const EngineLaunchOptions&);
+```
+
+协同接口：
+- `scene_config::loadSceneConfigProfile(path, profileOverride, trace = nullptr)`：
+  非空 `profileOverride` 覆盖 `scene.lua` 自己的 `scene_profile`；空串与 `loadSceneConfig` 逐位同语义；
+  冲突/未知键/缺文件口径沿用同一实现。
+- `ecs::renderSystem(..., onFrame = {}, frameBoundaryLeave = {})`：每帧末尾（统计之后）询问
+  `frameBoundaryLeave`，true = 与 `AppExit` 同一收尾路径退出（循环外 `waitForIdle`）。默认空 = 零变化。
+- `Resources::beginSceneScope()` / `endSceneScope(bool recycle = true)` / `sceneScopeDepth()` /
+  `sceneOwnedSlotCount()`：场景作用域内 `allocSlot` 记入场景账，`freeSlot` 即时出账；
+  `endSceneScope(true)` 批量归还到各段 free-list（最小号优先）；`recycle=false` 仅进程最终退出用。
+  调用前必须已 `waitIdle` 且场景世界已析构。
+- `main::precheckCellMapDoc()`：装载前复用 CellMap 解析链，不发布、不建池。
+
+### 3.4 无头探针 `RGL_SCENE_PROBE`
+
+语法：`tick:action[;tick:action…]`，`tick` 非降序，`action`：
+
+- `load:<场景档>[@x,y,z]`：加载场景档，可带出生机位；
+- `loadstale:<场景档>`：故意带陈旧来源期望（激励 `scene.stale_source` 拒绝）；
+- `unload`：卸载当前场景进入空场景等待态；
+- `quit`：正常退出。
+
+例：
+```bash
+RGL_SCENE_PROBE="8:load:sceneflow_b@1,2,3;16:loadstale:sceneflow_bad;24:unload;28:load:sceneflow_a;36:quit" \
+python3 tools/smoke.py shot --config-base qa/configs/sceneflow --name sceneflow --frames 36 --sync
+```
+日志关键行：`scene: 加载 '…' 完成（request=… generation=…）`、
+`scene: 拒绝请求 …: …`、`scene: 已卸载（request=… generation=…）`、
+`scene slot scope: 回收 geometry=… texture=… runtime=…（共 …）`。
+
+---
+
+## 4. 事务顺序与错误语义
+
+### 4.1 加载（Load）
+
+1. 初始场景：启动期解析的 `configs` 经状态机记为 generation 1（默认路径不额外打日志）。
+2. 帧边界取意图（协议或探针）→ `submit` 单槽覆盖 → `staleSource` 对账。
+3. **CPU 预检（不碰 GPU、旧场景仍在渲染）**：`loadSceneConfigProfile` 解析 scene.lua + 目标场景档、
+   重读 camera.lua、应用场景档 camera 或调用方出生机位、检查模型文件存在性、CellMap 文档可解析。
+   任一失败 = `rejectPending` + 日志/协议状态行，旧场景继续。
+   - 环境 HDR 缺失**不**在预检硬拒：沿用生产路径“告警 + 回落 PNG faces”的既有语义。
+   - sidecar 对账、RTGI 烘焙、资产上传等只能在建场时验证的失败，走建场失败路径。
+4. 预检通过 → `acceptPending` → 当前帧循环在帧边界收尾退出（`renderSystem` 调 `waitForIdle`）→
+   场景世界全部析构 → `endSceneScope(true)` 归还槽位 → 下一轮装配新世界。
+5. 新世界装配完成、帧循环前 `commitLoaded`（generation+1、phase=Loaded、清 `lastError`），
+   按场景档/出生机位重建 Camera、实体、灯光、环境、图、RTGI、CellMap 会话与风格/可见性投影。
+6. 建场阶段 GPU 异常 = 记录并返回 `-1` 退出进程（旧世界已在帧边界析构，不回退）；不留下半套世界。
+
+### 4.2 卸载（Unload）
+
+- 帧边界接受后 `waitIdle` → 世界析构 → `endSceneScope(true)` → `commitUnloaded`
+  （generation+1、phase=Unloaded、activeScene 清空），进入空场景等待态。
+- 空场景态没有 renderer/registry：只有持久层、编辑器协议、外壳停止旗标与探针驱动；
+  可继续接受 Load 或退出。空场景上重复 Unload 是幂等兑现（generation 仍单调递增）。
+
+### 4.3 错误码 / 归因
+
+- `scene.stale_source`：请求携带的 `expectedSourceScene`/`expectedSourceGeneration` 与执行时状态不符；
+  拒绝且不动当前场景。
+- 场景档配置错误：沿用 `scene_config_profile` 既有错误串（文件不存在、未知键、来源冲突、灯数超限等）。
+- 相机/出生机位错误：沿用 `camera_config` 的 `mode` 合法性与场景档/`camera.lua` 机位互斥口径。
+- 模型文件缺失：`模型文件不存在: <path>`。
+- CellMap 文档解析失败：`cell_map 文档解析失败（详见上方日志）`。
+- 拒绝经 `EditorProtocol::noteStatus("scene: " + lastError)` 写状态行并随观测快照发布。
+
+---
+
+## 5. 已知边界（v1）
+
+- **单活动场景**：同一时刻只有一个场景世界；**多场景驻留 / 传送门双视图 / 跨场景同时可见暂不做**
+  （对内核资源生命周期、资产预算与美术拆分都是另一级工程，后续单独立项）。
+- **整场景重建代价**：换场重建资产上传、管线、加速结构、图编译、RTGI 烘焙；接受黑屏/加载停顿；
+  不做增量资源复用/后台预取。
+- **时间与帧号**：`FrameClock`/`SimClock` 是 `renderSystem` 局部量，换场后从 0 重新开始；
+  跨场景身份由 `requestId`/`generation` 承担。
+- **空场景等待态**：不泵 SDL 事件（窗口模式关闭按钮不响应；wx 外壳经 `stopRequested` 正常退出）；
+  RPC 端点随场景世界销毁（RPC 属于场景世界）。
+- **文档会话**：CellMap 文档按磁盘上的 `data/cell_map.lua` 重建会话；运行时不会保存/回滚未保存编辑。
+- **持久槽**：IZB/EVSSM/FSR 等持久槽由每个场景的 owner 重写描述符；默认探针配置全关时该路径未实跑覆盖。
+- **RTGI 环境天空表**：沿用既有边界，运行期换 HDR 在 RTGI 烘焙在场时明确拒绝（非本次改动面）。
+- **CPU 预检范围**：只覆盖解析/存在性/机位/文档可解析；不预跑 GPU 构建与 sidecar 对账。
+
+---
+
+## 6. 判据与验证入口
+
+- `tests/test_runtime_scene.cppm`：状态机初值、spawn 往返、单槽覆盖 A→B/A→C 只执行 C、
+  来源期望匹配/未填/陈旧拒绝、失败保留旧场景、generation 单调、越步调用、GPU 失败相位（M1–M8）。
+- `tests/test_editor_protocol.cppm`：场景激活单槽 latest-wins、请求号单调、观测互不抹写、
+  并发提交/取走不撕裂。
+- `tests/test_render_target_cache.cppm`：场景槽作用域回收/复用、`freeSlot` 不二次归还、持久槽不入账（M11）。
+- `tests/test_scene_profile.cppm`：`loadSceneConfigProfile` 覆盖/空串原语义/缺档响亮失败。
+- 无头换场冒烟：`qa/configs/sceneflow` 配 `RGL_SCENE_PROBE`（见 §3.4），验证换场、坏档保留旧场景、
+  陈旧来源拒绝、卸载后再加载、`--sync` 0 hazard 与默认路径冒烟不变。

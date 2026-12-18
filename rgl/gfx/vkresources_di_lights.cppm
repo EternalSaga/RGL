@@ -72,7 +72,7 @@ VkBuffer Resources::diLightBufferHandle() const {
 std::expected<uint32_t, Error> Resources::ensureDiLightSlot() {
 	if (diLightSlotValue != kNoDiLightSlot)
 		return diLightSlotValue;
-	auto slot = allocSlot(SlotSegment::Runtime, "rtgi.di.lights");
+	auto slot = allocSlotPersistent(SlotSegment::Runtime, "rtgi.di.lights");
 	if (!slot)
 		return std::unexpected(std::move(slot).error());
 

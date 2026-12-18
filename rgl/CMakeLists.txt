@@ -518,6 +518,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config_entity.cppm"  # entities 段单条目解析（物理子表让 :impl 越过 500 行红线后的职责拆分；键轨迹仍住 :impl）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config_styles.cppm"  # 「风格 ↔ 管线规格名」那几张映射表的**装载期写入入口**（rlbase）：material_styles / deferred_styles / transparent_styles 三段解析 + 同目录 material_wiring.lua 的覆盖（写 SceneConfig 的 materialRules/deferredStyleMap/transparentStyleMap）。拆的判据 = 生命周期阶段（本模块只写表；`patternStyleForMaterial` / `resolvePipelineSpecName` 这两个**读侧**算法刻意留在 :impl，它的接口声明被 main_assets 与一批测试直接引用）。触发点 = scene_config_impl 实测 485/500 代码行（加 play 块解析后），先例 = 同处登记的 scene_config_entity
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config_profile.cppm"  # 场景档 configs/scenes/<name>.lua 的解析与合并（scene_profile 选择键）——纯函数零设备 ⟹ rlbase。拆的判据 = 输入输出类型与生命周期阶段：本模块吃「一个场景档路径」吐 SceneProfile（entities/附加点光/spin/机位），并在装配期并进 SceneConfig；:impl 吃「全局 scene.lua」吐整份配置。触发点 = :impl 贴 500 行上限（护栏纪律 = 拆，不压行数）。先例 = 上一行 scene_config_entity。判据 = tests/test_scene_profile.cppm；合并链唯一 = loadSceneConfig → loadAndApplySceneProfile
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/runtime_scene.cppm"  # 运行期场景加载/卸载的纯值 + 状态机（rlbase：零设备零 entt 零 I/O）：SceneLoadRequest（场景档 + 出生机位）/ SceneCommand / SceneHostSnapshot / RuntimeSceneState（submit → 校验 accept|reject → commit 的事务模型：失败保留旧场景、generation 单调、越步调用无效）。拆的判据 = 生命周期阶段与失效形态：它是"命令行与状态记账"，执行（卸旧世界/装新世界）住在 app 的 SceneHost 循环；不放进 editor_protocol 是因为 rlbase 的这个状态机必须能在 just test 里零设备直测，而协议层只管跨线程 FIFO。判据 = tests/test_runtime_scene.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_sidecar_defaults.cppm"  # sidecar `scene` 段 → SceneConfig 的**合并**（优先级：全局显式键 > sidecar 默认；规则唯一真相源）。为什么不并进 asset_profile：它要 import scene_config，而 `scene_config:impl → asset_profile` 已存在（rootTransformOf 吃 applyUnitScale）⟹ 成环。为什么不放 main:assets：优先级要能单测（任务验收 5），而 main 的分区只有可执行文件能 import（同 resolvePipelineSpecName 当年从 main 抬进 scene_config 的理由）。判据 = tests/test_scene_sidecar_defaults.cppm；规则与三个坑（enabled 误开 / lights[0] 同步 / 多模型冲突）→ docs/场景配置下沉_plan.md
     "${CMAKE_CURRENT_SOURCE_DIR}/base/lua_config.cppm"  # 配置层 Lua 的唯一入口：luacpp（third_party/lua_cpp）的宿主侧薄壳 + 自有值树；sol2 已整体退役
     "${CMAKE_CURRENT_SOURCE_DIR}/base/lua_read.cppm"   # 批 0（相对坐标计划）：配置层公共 Lua 三元表读取，scene_config_impl 与 camera_config_impl 共用那一份
@@ -891,7 +892,9 @@ set(RGL_EDITOR_MODULE_SOURCES
 set(RGL_APP_MODULE_SOURCES
     # ── 入口 —— 含 main()，**必须**留在可执行文件 ──
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_impl.cppm"  # 进程层（module main:impl）：持久层（实例/设备/交换链/Resources/GPU profiler）+ runEngine 外层循环；单个场景世界住 main:scene_world
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_world.cppm"  # 单个场景世界的一次装配 + 帧循环（module main:scene_world）：从原 main:impl 的 runEngine try 块按「进程活得久 vs 场景重建」这条生命周期缝整体搬出（声明序 = 析构序契约逐字保留）；返回即世界析构，换场/卸载的下一个动作才安全
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_host.cppm"  # 运行期场景宿主（module main:scene_host）：单槽 latest-wins 意图来源（编辑器协议 / RGL_SCENE_PROBE）、换场前 CPU 校验（场景档/机位/模型存在性/CellMap 可解析）、来源期望对账（scene.stale_source）、空场景等待循环；状态机本体在 rlbase 的 runtime_scene
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_entry.cppm"  # 进程入口分派（--wx vs 普通引擎），自 main:impl 拆出（wx 分支把 main_impl 推到 503/500、runEngine 134/120）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_animation.cppm"  # 启动期动画预检分区（容量 + clip 存在性），自 main:impl 拆出（B2 加入 clip 预检后 main:impl 515 > 500、main() 123 > 120；判据 = 生命周期阶段「实体注册之后、帧循环之前」+ 输入输出「registry+资产+配置 → 抛或 INFO」，与 main:impl 的「装配顺序/悬空指针」失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_shadow_slots.cppm"  # 烘焙后光追槽解析分区（rtao / contact_shadow / point_shadow 三枚 TLAS 蕴含判点 + 一次查完的打包），自 main:impl 拆出（该文件实测 489/500 代码行，本刀加第三枚蕴含判点会顶破；判据 = 生命周期阶段「烘焙之后、Renderer 装配之前」+ 输入输出类型「吃图事实/档位 + 烘焙产物，吐 TLAS 槽或异常」，与 main:impl 的主启动流失效形态不重叠 → 文件头）

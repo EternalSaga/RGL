@@ -115,7 +115,7 @@ std::expected<uint32_t, Error> Resources::ensureDirectGtSlot(vk::Extent2D extent
 	if (directGtSlot != kNoDirectGtSlot && directGtExtentValue == extent)
 		return directGtSlot;  // 幂等：同 extent 二次调用（装配多路 ensure）直接回同号
 	if (directGtSlot == kNoDirectGtSlot) {
-		auto slot = allocSlot(RGL::SlotSegment::Runtime, "rtgi.direct_gt");
+		auto slot = allocSlotPersistent(RGL::SlotSegment::Runtime, "rtgi.direct_gt");
 		if (!slot)
 			return std::unexpected(std::move(slot).error());
 		directGtSlot = *slot;

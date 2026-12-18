@@ -114,7 +114,7 @@ std::expected<std::array<uint32_t, 4>, Error> Resources::ensureRtgiSurfaceSlots(
 		return rtgiSurfaceSlots;
 	auto& dev = vkDevice.getDevice();
 	for (size_t i = 0; i < rtgiSurfaceSlots.size(); ++i) {
-		auto slot = allocSlot(SlotSegment::Runtime, kRtgiSurfaceSlotNames[i]);
+		auto slot = allocSlotPersistent(SlotSegment::Runtime, kRtgiSurfaceSlotNames[i]);
 		if (!slot)
 			return std::unexpected(std::move(slot).error());
 		rtgiSurfaceSlots[i] = *slot;

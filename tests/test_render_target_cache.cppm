@@ -49,6 +49,10 @@ module;
  *  - **M10（同刀的规格侧）把"至多一个 STORAGE_IMAGE"的拒绝加回 `checkSpec`** → 用例 1
  *    「多描述符」的 `REQUIRE(made.has_value())` 红 + 用例 8 的多 storage 段红
  *    （EVSSM 矩图那条真实规格在运行期也会被误拒，不只是测试红）。
+ *  - **M11 场景槽作用域**（运行期换场的槽回收）：a) `endSceneScope` 不把场景账还进
+ *    free-list → 「最小号复用 b/a/c」红；b) `freeSlot` 不从场景账移除 → 「end 后计数」与
+ *    二次归还（同一槽发两次）红；c) 持久缓存槽（`ensureDepthSampleSlot`）误入场景账 →
+ *    「作用域内持久槽领完后场景账仍为 0」红（换场会把持久槽还掉，旧持久对象指到被回收槽）。
  *
  * 反向用例（"不该触发的不触发"）：同 extent 二次 ensure 不 bump generation（用例 2 末段）、
  * 未 ensure 的名字 → nullopt（用例 1 末段）、合法单采样项规格不报错（用例 4 前半）、
@@ -442,6 +446,52 @@ TEST_CASE("RT 缓存 storageSlot：恰好一个 STORAGE_IMAGE 才指名；0 个 
 	REQUIRE(zero.has_value());
 	CHECK_FALSE(engine.cache.storageSlot("test.storage.none").has_value());
 	CHECK(engine.cache.heapSlot("test.storage.none").has_value());
+}
+
+TEST_CASE("场景槽作用域：整批归还 + 最小号复用；freeSlot 过的不重复还；持久槽不入账") {
+	// 这条是运行期换场（场景世界重建）的槽回收契约：
+	//  - 作用域内领的槽在 endSceneScope 一次性回 free-list（不还 = 每换一场泄漏一整代槽）；
+	//  - 期间 freeSlot 归还过的槽从场景账移除（重复还 = 同一槽发两次）。
+	EngineStack engine;
+	CHECK(engine.resources.sceneScopeDepth() == 0);
+	CHECK(engine.resources.sceneOwnedSlotCount() == 0);
+
+	// 持久槽（Resources 自己的 ensure* 缓存）：在作用域内领，但**不入场景账**。
+	engine.resources.beginSceneScope();
+	const auto persistent = engine.resources.ensureDepthSampleSlot();
+	REQUIRE(persistent.has_value());
+	CHECK(engine.resources.sceneOwnedSlotCount() == 0);  // M11c：入账了就会是 1
+	const uint32_t a = takeSlot(engine.resources, "scene.a");
+	const uint32_t b = takeSlot(engine.resources, "scene.b");
+	const uint32_t c = takeSlot(engine.resources, "scene.c");
+	CHECK(engine.resources.sceneOwnedSlotCount() == 3);
+	// freeSlot 归还过的从场景账移除（M11b：不移除 = end 时二次归还）。
+	engine.resources.freeSlot(RGL::SlotSegment::Runtime, b);
+	CHECK(engine.resources.sceneOwnedSlotCount() == 2);
+
+	// 嵌套：内层结束不归还，外层结束才整批归还。
+	engine.resources.beginSceneScope();
+	engine.resources.endSceneScope();
+	CHECK(engine.resources.sceneOwnedSlotCount() == 2);
+	engine.resources.endSceneScope();
+	CHECK(engine.resources.sceneScopeDepth() == 0);
+	CHECK(engine.resources.sceneOwnedSlotCount() == 0);
+
+	// 下一场景：free-list = {b（freeSlot 还的）, a, c（作用域结束整批还的）}，最小号优先
+	// ⟹ 依次领回 a、b、c（M11a：不还则领到全新号）。
+	engine.resources.beginSceneScope();
+	const uint32_t d = takeSlot(engine.resources, "scene.d");
+	const uint32_t e = takeSlot(engine.resources, "scene.e");
+	const uint32_t f = takeSlot(engine.resources, "scene.f");
+	CHECK(d == a);
+	CHECK(e == b);
+	CHECK(f == c);
+	CHECK(d != *persistent);  // 持久槽没被回收再发出去
+	CHECK(e != *persistent);
+	CHECK(f != *persistent);
+	// recycle=false（进程最终退出）：只清账，不还槽，也不影响任何后续（没有后续）。
+	engine.resources.endSceneScope(false);
+	CHECK(engine.resources.sceneOwnedSlotCount() == 0);
 }
 
 }  // TEST_SUITE("gpu")

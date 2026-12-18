@@ -117,7 +117,7 @@ export [[nodiscard]] inline bool isComputeHazard(
  *
  * 宿主：`Resources`（它本来就持有那座 descriptor heap，「哪个槽被哪个 dispatch 碰过」是它的话题）。
  * 生命周期：只在 **shader object 创建期**追加（EVSSM / IZB 是首帧懒构造 ⟹ 对账也在那一刻），
- * 没有每帧路径，也没有清空口——有清空口就等于允许"每帧重算"，那是本刀明确不要的形态。
+ * 没有每帧路径，也没有**每帧**清空口——那等于允许"每帧重算"，是本刀明确不要的形态；唯一的清空口 = 场景重建边界（clear() 注释）。
  *
  * 线程模型：非线程安全（与 `Resources::allocSlot` 同前提：shader object 创建是单线程）。
  */
@@ -173,6 +173,22 @@ export class ComputeAccessLog {
 	/** @return 已登记的 dispatch 实例数（= 下一个实例会拿到的号）。 */
 	[[nodiscard]] uint32_t instanceCount() const {
 		return nextInstance;
+	}
+
+	/**
+	 * 清空全部记录与派生类（**场景重建边界**，不是每帧）。
+	 *
+	 * 为什么现在有了清空口：运行期换场会销毁并重建整套 shader object，而 descriptor heap
+	 * 槽号在场景之间**回收复用**。不清账时，第二场景的记录会与第一场景同槽的旧记录配对，
+	 * 派生出一条现实中不存在的 hazard（两侧字面相同、hazard 表里查不到 ⟹ 直接拒启动）。
+	 * 这不与"没有每帧清空口"的裁决冲突：调用点只有场景世界启动一处
+	 *（`main_scene_world.cppm::runSceneWorld`），不是帧路径。实例发号器一并归零
+	 *（旧实例号只对旧记录有意义）。
+	 */
+	void clear() {
+		records.clear();
+		classes.clear();
+		nextInstance = 0;
 	}
 
     private:

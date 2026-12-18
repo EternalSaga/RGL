@@ -424,6 +424,20 @@ export [[nodiscard]] std::expected<SceneConfig, Error> loadSceneConfig(
 	std::string_view path, SceneKeyTrace* trace = nullptr);
 
 /**
+ * 「按名字加载指定场景档」的入口（运行期换场用；`loadSceneConfig` 语义不变）。
+ *
+ * 与 `loadSceneConfig` 唯一差别 = `profileOverride` 非空时覆盖 scene.lua 自己的
+ * `scene_profile` 键（覆盖前打一行 info 点名两个来源），其余解析、冲突检查、未知键 lint、
+ * 缺文件回落默认全部沿用同一份实现。空串 = 与 `loadSceneConfig` 逐位同语义。
+ * @param path scene.lua 路径
+ * @param profileOverride 目标场景档名（scenes/<name>.lua）；空 = 用文件里的选择键
+ * @param trace 可选出参：键轨迹（同 loadSceneConfig）
+ * @return 解析好的 SceneConfig；失败 = 目标档缺失/解析错/两来源冲突（不静默回落）
+ */
+export [[nodiscard]] std::expected<SceneConfig, Error> loadSceneConfigProfile(
+	std::string_view path, std::string_view profileOverride, SceneKeyTrace* trace = nullptr);
+
+/**
  * 湿面图案的**世界锚**（债-152）= 本场景各 entity 根平移的均值（绝对层）。
  *
  * 算法、三条候选锚的裁决（相机无关 / 出厂恰零 / 离场景够近）、以及「为什么不能把渲染原点

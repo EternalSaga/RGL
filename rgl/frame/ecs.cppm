@@ -224,10 +224,15 @@ export void taaSystem(entt::registry& rg, const FrameTime& ft);
  * @param onFrame （DIAG，可空）每帧 drawFrame 完成后回调（帧号从 0 起）——可见窗
  *   GPUVM fault 排查用（runtime.lua show_after：隐藏窗启动、第 N 帧后显示，隔离"分配期
  *   状态"与"present 期状态"）；默认空 = 无回调，正常路径零变化
+ * @param frameBoundaryLeave （场景宿主，可空）每帧**末尾**（onFrame 与统计之后）询问的
+ *   退出判据：true = 正常收尾退出（与 AppExit 同一条收尾：循环外 waitForIdle 后返回成功）。
+ *   调用方 = app 的 SceneHost（收到换场/卸载命令时返回 true，让场景世界整体析构重建）。
+ *   默认空 = 不询问，零行为变化。
  * @return void；resize/drawFrame 失败 → Error（正常 AppExit 退出 = 成功）
  */
 export std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& renderer,
 	const RGL::AssetTable& assets, const RGL::SimTuning& sim,
-	std::function<void(uint32_t)> onFrame = {});
+	std::function<void(uint32_t)> onFrame = {},
+	std::function<bool()> frameBoundaryLeave = {});
 
 }  // namespace RGL

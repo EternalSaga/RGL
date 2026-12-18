@@ -65,10 +65,10 @@ void writeHistorySentinels(std::byte* base) {
 std::expected<VelocityHistorySlots, Error> Resources::ensureVelocityHistorySlots() {
 	if (velocityPaletteSlotValue != kNoVelocityHistorySlot)
 		return VelocityHistorySlots{velocityPaletteSlotValue, velocityMatrixSlotValue};
-	auto paletteSlot = allocSlot(SlotSegment::Runtime, "velocity.prev_palettes");
+	auto paletteSlot = allocSlotPersistent(SlotSegment::Runtime, "velocity.prev_palettes");
 	if (!paletteSlot)
 		return std::unexpected(std::move(paletteSlot).error());
-	auto matrixSlot = allocSlot(SlotSegment::Runtime, "velocity.prev_object_matrices");
+	auto matrixSlot = allocSlotPersistent(SlotSegment::Runtime, "velocity.prev_object_matrices");
 	if (!matrixSlot)
 		return std::unexpected(std::move(matrixSlot).error());
 

@@ -4,6 +4,7 @@ import rlstd;
 import control_dispatch;  // ControlRequest / ControlMode（面板请求的准入形状）
 import mode_stack;       // ShellModeCommand（外壳模式命令队列的元素类型）
 import mesh_cell_map;    // CellMapStyle（P4 基础风格整段值；纯值 rlgame，协议只搬运）
+import runtime_scene;    // SceneActivationIntent / SceneLoadRequest / SceneSpawnPoint / SceneHostSnapshot（运行期换场车道）
 
 /**
  * editor_protocol —— wx 控件 ↔ 内核的**类型化协议**（rleditor：零 wx / 零 SDL / 零 ECS /
@@ -158,6 +159,12 @@ export struct EditorObservation {
 	int32_t selectedCellZ = -1;      ///< 选中足迹最小角 z
 	int32_t selectedLevel = 0;       ///< 选中层
 	std::optional<CellMapStyle> style;  ///< P4 当前 doc 的基础风格覆盖（nullopt = 不覆盖）
+	// ── 运行期场景（编辑器"打开场景档 / 卸载场景"车道；引擎侧 SceneHost 发布）──
+	uint64_t sceneRequestId = 0;     ///< 最近一次完成处理的场景请求号（0 = 尚无）
+	SceneHostPhase scenePhase = SceneHostPhase::Unloaded;  ///< 场景宿主相位
+	uint64_t sceneGeneration = 0;     ///< 已提交的场景代数（每次换场 +1）
+	std::string activeScene;         ///< 正在渲染的场景档名（空 = 默认场景 / 无场景）
+	std::string sceneError;          ///< 最近一次场景失败原因（成功后清空）
 	std::vector<EditorAssetEntry> assets;  ///< 资产表（稳定 asset id）
 	std::string statusLine;          ///< 状态行
 	std::optional<EditorRejection> lastRejection;  ///< 最近一次拒绝/失败
@@ -176,6 +183,8 @@ export struct CommandOutcome {
 export struct SubmitResult {
 	bool accepted = false;  ///< 是否入队
 	std::string reason;     ///< 拒绝原因（accepted 时也给一句确认）
+	/// 场景激活车道分配的请求号（其余车道恒 0；编辑器据此等待对应 snapshot）。
+	uint64_t requestId = 0;
 };
 
 /**
@@ -221,6 +230,28 @@ export class EditorProtocol {
 	 * @return accepted=false 时 reason 点名队列已满；成功时给一句确认
 	 */
 	SubmitResult submitShellCommand(ShellModeCommand command);
+	/**
+	 * 提交一条场景激活意图（wx/玩法线程；**单槽 latest-wins**，不是有序 FIFO）。
+	 *
+	 * 覆盖尚未被引擎取走的旧请求（返回的 reason 点名被替换的旧 requestId）：
+	 * 传送门式玩法两次穿门之间只该加载最后的目标，执行旧中间跳只会多加载一次场景。
+	 * 顺序性由调用方等待 snapshot（activeScene/phase/generation）后再提交下一跳，不靠队列背压。
+	 * 请求号：intent 里 requestId=0 时由本协议单调分配，并在 SubmitResult::requestId 带回；
+	 * 调用方自带非零号时保留并抬高内部计数器。
+	 * @param intent 激活意图（Load 带场景档 + 机位；Unload 无载荷；两者都可带来源期望）
+	 * @return accepted 恒 true（单槽不背压）；reason 说明入队或替换；requestId = 本次请求号
+	 */
+	SubmitResult submitSceneActivation(SceneActivationIntent intent);
+	/** @return 当前待处理场景意图（取走即清）；空 = nullopt */
+	[[nodiscard]] std::optional<SceneActivationIntent> takeSceneActivation();
+	/** @return 是否有一条待引擎取走的场景意图 */
+	[[nodiscard]] bool hasPendingSceneActivation() const;
+	/**
+	 * 发布场景宿主快照（引擎线程在每次提交/失败后调用；revision 自增，其余字段保留）。
+	 * 只覆盖五个场景字段（requestId/phase/generation/activeScene/error）——`publish`
+	 * 不碰它们，两边互不抹写。
+	 */
+	void publishSceneState(const SceneHostSnapshot& state);
 	/** 设置外壳生命周期（wx 线程；引擎发布观测不覆盖它）。 */
 	void setEngineState(EditorEngineState state);
 	/** 写状态行展示文本（引擎/外壳都可写；不参与裁决）。 */
@@ -260,11 +291,16 @@ export class EditorProtocol {
   private:
 	/** 每次写入后的公共收尾：递增 revision（持锁调用）。 */
 	void bumpRevision();
+	/** 给意图分配请求号（0 = 内部单调发号；非零 = 保留并抬高计数器）；持锁调用。 */
+	uint64_t assignSceneRequestId(SceneActivationIntent& intent);
 
 	mutable std::mutex mutex;          ///< 保护下面全部字段
 	EditorIntents currentIntents;     ///< 状态意图（LWW）
 	std::deque<EditorCommand> commands;///< 有界命令 FIFO
 	std::deque<ShellModeCommand> shellCommands;  ///< 有界外壳模式命令 FIFO
+	/** 场景激活单槽（latest-wins；不是 FIFO）：新意图覆盖未取走的旧意图。 */
+	std::optional<SceneActivationIntent> sceneActivation;
+	uint64_t nextSceneRequestId = 0;   ///< 场景请求号发号器（单调）
 	EditorObservation latest;         ///< 最新完整观测
 	uint64_t nextRevision = 0;         ///< 观测版本发号器
 	uint64_t nextCommandSequence = 0;  ///< 命令序号发号器

@@ -96,6 +96,7 @@ set(RGL_TEST_SOURCES
     test_audio_host.cppm        # 音频宿主（rlaudio_host，不属于引擎七层）+ 假插件真 dlopen：相机→监听者闭式、mount 的 clips 编号/流式标志/音量、startMusic 循环 2D、update 事件→play 请求逐字段与队列清空/未映射忽略、缺插件/入口空/ABI 版本/结构大小/空函数表/创建失败/加载失败/播放失败；H1–H7 变异红线
     test_sim_clock.cppm         # 确定性 T1b-1：advanceSim 调度（deterministic 1 步/帧 + 步号 1..10 + 不碰累积器；realtime 逐字复刻累积器：60/120Hz、上限 1 vs 4 丢 5 vs 2、夹 0.01 vs 0.1、负/零 dt、u64 跨帧累加） + M1–M3 变异红线
     test_sim_control.cppm       # 确定性 T2a：会话控制纯逻辑 + advanceSim 消费（pause 0 步/dt=0/不动累积器；step(3) 排队逐帧 1 步；恢复清 pending；step+paused=false 互斥拒绝；step/speed 会话边界；deterministic 拒 speed!=1；空 edit 只读；realtime speed=2 步数与 dt 翻倍；speed<=0 不崩） + M1–M4 变异红线
+    test_runtime_scene.cppm     # 运行期场景状态机（rgl/base/runtime_scene.cppm，纯 CPU）：初值阳性锚点 / spawn 字段往返 / pending·accepted 占用期第二条 submit 被拒 / generation 单次 +1 与重复 commit 无效 / 校验失败保留旧场景（active/generation 不动、只有 lastError 变）/ 无场景失败落 Failed / unload→load 次序与 generation 单调 / 越步调用一律无效 / GPU 失败 phase=Failed 不跳号；M1–M6 变异红线（见文件头）
     test_sim_schedule.cppm      # 确定性 T1b-2b：sim_schedule 环形缓冲（空快照/初始 total+mode 阳性锚点、连续 3 条逐字段、kCapacity+5 覆盖顺序首条第 6/末条第 517、dropped 交错累加、mode+total）+ M1–M5 变异红线
     test_sim_hash.cppm          # 确定性 T1b-2a：sim_hash 摘要（阳性锚点先回读 16 位小写 hex / 同状态同哈希；步号与三处 ctx 相位、Transform.absolute、灯 position/intensity 各自承重；不同插入序同哈希且先自证 view 序不同；空 registry 稳定；相机不进摘要）+ M1–M4 变异红线
     test_shadow_geometry.cppm   # 级联拟合球/切分/光空间盒/剔除（5a-3→5a-9 回归链）
