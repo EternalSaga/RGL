@@ -49,7 +49,7 @@ import main;              // configDir / cellMapDocPresent / wireCellMapDrain �
 import :cell_map_ui;      // CellMapUiDriver（wx 面板/鼠标 → 会话命令）
 import :cell_map_probe;   // cellProbeFromEnv / driveCellProbe / CellProbeContext（无头验收）
 import :play;             // P3-play：wirePlay（试玩层接线，装配期四件事，无玩法）
-import :cell_style;        // P5：基础风格 doc → SceneEnv/Light/SceneVisibilityPolicy 适配层
+import :cell_style;        // P5：基础风格 doc → SceneEnv/Light/SceneVisibilityPolicy + 隐藏槽位投影适配层
 import :mode;             // ModeHost（外壳模式命令 → 当前模式；有协议才创建）
 import play_script;        // P3-play：PlayProbeInput / PlayRequest / PlayScript（rlgame 的宿主侧类型）
 import rlstd;

@@ -63,6 +63,23 @@ export struct EnvironmentConfig {
 };
 
 /**
+ * 场景档预览的剖视配置（`scenes/<name>.lua` 顶层可选 `cutaway` 块；缺段 = 不启用剖视）。
+ * 与 CellMap 基础风格的 `style.cutaway` 同语义，供纯场景档预览复用同一份
+ * `SceneVisibilityPolicy` 纯函数；CellMap 文档的 style 在场时覆盖它，style 缺省 cutaway
+ * 时沿用这里的基线。字段形状与 CellMapStyle 的三枚 cutaway 字段一致，但类型住 rlbase
+ * （scene_config 不 import rlgame 的 mesh_cell_map）。
+ */
+export struct SceneCutawayConfig {
+	std::optional<bool> enabled;  ///< 是否启用剖视主相机隐藏（缺省 false）
+	std::optional<bool> autoRule; ///< 是否启用自动规则（缺省 true）
+	std::optional<std::vector<std::string>> hiddenGroups;  ///< 手动隐藏组（升序唯一）
+	/** 是否至少写了任一枚字段（空 cutaway 块不合法）。 */
+	[[nodiscard]] bool hasAny() const { return enabled || autoRule || hiddenGroups; }
+	/** 逐字段相等（场景档解析/测试）。 */
+	bool operator==(const SceneCutawayConfig&) const = default;
+};
+
+/**
  * 一条 entity 的刚体物理声明（`entities[].physics`；缺段 = 不是刚体，**旧配置逐位不变**）。
  *
  * ## `shape` 的两级来源
@@ -116,6 +133,9 @@ export struct SceneEntityDesc {
 	std::optional<PhysicsEntityDesc> physics;
 	/** D 批刚性激励：逐帧平移（绝对层米，数组 {x,y,z}）；缺段 = 不挂 RigidMotion，旧配置逐位不变。 */
 	std::optional<glm::dvec3> motion;
+	/** 实体级中性可见性组名（`entities[].visibility_group`；空 = 未分组）。只作用于主相机
+	 *  剖视/手动隐藏（SceneVisibilityPolicy::manualHiddenGroups），不改变阴影/GI/TLAS。 */
+	std::string visibilityGroup;
 };
 
 /**
@@ -208,6 +228,7 @@ export struct SceneConfig {
 	Light light;                           // Phase 5 批次 2：定向光（scene.lua light 段，可选回落默认）
 	std::vector<Light> lights;             // Phase 7 D3：多灯（scene.lua lights 列表；空则 loadSceneConfig 回落合成 [light]）
 	EnvironmentConfig environment;         // Phase 5.5：环境贴图（scene.lua environment 段，可选缺省）
+	SceneCutawayConfig cutaway;            // 场景档预览的剖视配置（scene profile cutaway 块；缺省关）
 	float exposure = 1.0f;                 // Phase 8 收尾：tonemap 曝光（scene.lua 顶层 exposure，ACES 前线性倍率，1.0 = 直通）
 	// Phase 11 批 11.4：SSAO 施加强度（scene.lua ao 段 ao.strength，进 scene data @60；
 	// 0 = 逐位旁路。半径/采样数等形状参数在 ao.frag.slang 内为常量，不走配置）

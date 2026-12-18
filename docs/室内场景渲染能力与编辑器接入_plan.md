@@ -33,9 +33,15 @@
 >   自动激活一档；清漆/sheen 零扩展分支由无扩展旧场景的逐位锚守住，效果验收靠单臂结构读数 +
 >   Cycles 参考 / 人工目检，交付后重锚当前正确图。`just regress ab --aa off` 对**无透射旧场景**的
 >   构建回归锚仍保留。
-> - 剖视按层独立场景档：每层只加载本层的建筑、家具实体与灯（由资产侧工作目录按层切分）；渲染器与
->   CellMap 不实现“整层主相机隐藏”跨层规则。切分完成前，上游 two_story_interior_ground.lua 草稿档
->   （同时含二楼建筑、二楼家具与楼上灯）不得直接当 cutaway 验收档。
+> - 剖视按层：资产本身按上下层分 glb，Blender 预览在完整场景里把另一层实体设成
+>   `visible_camera=False`（仍参与 GI/阴影/反射）。RGL 侧不把“ground/upper”业务规则写进渲染器或
+>   CellMap：场景档 `entities[].visibility_group` 给实例打中性的层组名（如 `layer_ground` /
+>   `layer_upper`），场景档 `cutaway.hidden_groups`（或 CellMap 基础风格同名块）列出要从主相机
+>   隐藏的层组；实体级组与资产节点级 `hide_group` 都只过滤主相机 opaque/transparent 与 picking
+>   身份，不影响阴影/GI/TLAS/灯。
+>   上游 `rgl_handoff/rgl_preview/scenes/two_story_interior_{ground,upper}.lua` 草稿档由
+>   「make_rgl_preview.py」生成，两份都含全部 15 个实体和 3 盏灯，接入 RGL 时在验收/整合场景档里
+>   给实体补 `visibility_group` 并在基础风格里选要隐藏的层组，不等待资产侧改草稿。
 
 ---
 
@@ -272,10 +278,30 @@ VVL/同步验证 errors=0；自定义图没有透明段时特性解析给出结�
 用户要求：**JRPG 常用“隐藏天花板 + 靠近相机的两面墙”，但隐藏不代表不参与渲染**。渲染器侧要
 提供中性的可见性通道，编辑器/game 侧提供策略。
 
-**按层独立场景档（2026-12-17 拍板）**：每层只加载本层的建筑、家具实体与本层灯（资产侧工作目录按层
-切分场景档）；主相机看不到另一层是因为另一层不在本场景内，不在渲染器/CellMap 里实现“整层主相机
-隐藏”的跨层规则。切分完成前，上游 two_story_interior_ground.lua 草稿档（同时含二楼建筑、二楼家具
-与楼上灯）不得直接当 cutaway 验收档。
+**按层剖视（2026-12-18 改口，替代早期“按层独立场景档”草案）**：资产 `previews/cutaway_ground.png` /
+`cutaway_upper.png` 的做法是**完整场景里按主相机可见性隐藏另一层**（「render_previews_blender.py」的
+`apply_cutaway` 把另一层建筑、`*_upper`/`*_ground` 家具与吊灯的 `visible_camera` 置 false，仍参与
+GI/阴影/反射），不是把另一层从场景删除。RGL 沿用同一语义：
+
+- 场景档 `entities[].visibility_group`（非空字符串，可缺省）是中性实例级可见性组名；`registerScene`
+  给该实体全部 primitive 挂 `VisibilityGroup` 组件（空 = 旧场景零额外组件）。
+- `SceneVisibilityPolicy::manualHiddenGroups`（来自场景档预览 `cutaway.hidden_groups` 或 CellMap
+  基础风格同名块）同时匹配资产节点 `hide_group`（仅 `hideable` 组）与实体 `visibility_group`
+  （整条实体，含 `hideable=false` 的 main 结构/家具；自动规则不隐藏实体组）。两层组名共用一个
+  列表，组名按实际命名避免冲突。
+- 场景档预览用顶层 `cutaway = { enabled, auto, hidden_groups }` 块（`SceneConfig::cutaway`）作为
+  剖视基线；CellMap doc 的 `style.cutaway` 在场时覆盖基线、未写 cutaway 字段时沿用基线，撤销/清除
+  回到基线。纯场景档（无 `data/cell_map.lua`）走基线即可出按层剖视图；若用 CellMap 文档跑
+  two_story 草稿档，空 `placements` 会把摆放池停到 y=-50（空地图语义），不能拿来验剖面构图。
+- 只过滤主相机 opaque/transparent 收集、picking 身份与 GPU cull 掩码；阴影 caster 收集在隐藏判断前、
+  TLAS/GI/点光阴影不经过该过滤，灯实体不挂 `VisibilityGroup` 所以 `light_persists` 由构造保证。
+- 分层：**渲染器只支持隐藏**（render_list 消费中性 `HiddenObjectSlots` objectSlot 掩码，只做成员判定）；
+  **编辑器/游戏运行时负责给出隐藏语义**——`CellMapStyle.cutaway` 经 app `main:cell_style` 投影成
+  `SceneVisibilityPolicy`，postCamera 阶段按当前相机与 `sceneObjectHidden` 解析成 `HiddenObjectSlots`；
+  场景档 `cutaway` 块只作为纯场景预览的运行时基线策略，同样走这条投影，不是渲染器输入。
+- `two_story` cutaway 配置：给一楼建筑/家具/吊灯标 `layer_ground`，二楼建筑/家具/吊灯标 `layer_upper`，
+  花园不分组；`cutaway_ground` 档的 `cutaway.hidden_groups` 写 `layer_upper`，`cutaway_upper` 写
+  `layer_ground`（均为升序唯一字符串列表）。渲染器/CellMap 不认识 ground/upper 或层号规则。
 
 1. **渲染器可见性掩码**（rlgfx/rlscene）：
    - 资产加载后，`GltfPrimitive` 携带中性可见性元数据：可见性组 id/名称、`inward_normal`、是否可隐藏、
@@ -301,10 +327,10 @@ VVL/同步验证 errors=0；自定义图没有透明段时特性解析给出结�
    - 编辑器面板暴露的也是“自动剖视 / 手动隐藏组列表”，不直接暴露渲染器内部 mask 位。剖视只处理
      当前场景档内已加载的层/组，不跨层判断。
 
-**判据**：two_story `cutaway_ground/cutaway_upper` 机位（按层独立场景档）：ceiling 主相机不可见但仍
-挡天光/投影；隐藏墙后仍参与 GI/阴影；隐藏吊灯灯体后点光继续照明；隐藏组不进主相机 draw/`object_id`，
-但仍在 shadow caster/TLAS/GI 列表（单臂结构判据；不做正常/隐藏两臂逐像素配对，画面对照 Cycles 参考
-并写差异清单）。单元测试覆盖掩码通道分离；VVL + 同步验证通过。
+**判据**：two_story `cutaway_ground/cutaway_upper` 机位（完整场景 + 实体层组隐藏）：ceiling/近墙/另一层
+实体主相机不可见但仍挡天光/投影/参与 GI/TLAS；隐藏吊灯灯体后点光继续照明；隐藏组/隐藏层不进主相机
+draw/`object_id`，但仍在 shadow caster/TLAS/GI 列表（单臂结构判据；不做正常/隐藏两臂逐像素配对，
+画面对照 Cycles 参考并写差异清单）。单元测试覆盖掩码通道分离；VVL + 同步验证通过。
 
 ---
 
@@ -431,10 +457,12 @@ VVL/同步验证 errors=0；自定义图没有透明段时特性解析给出结�
 
 - 渲染器读取中性可见性组元数据；主相机 opaque/transparent 过滤 + GPU cull 同掩码（picking pass 经
   `.drawSource = opaque` 自动继承）；阴影/TLAS/GI 不受主相机隐藏掩码影响；`light_persists` 灯实体保留。
-- `scene_visibility` 共享纯函数（自动天花板 + 近相机墙面规则 + 手动覆盖）；编辑器/试玩接入同一份。
-  按层独立场景档：每层只加载该层资产/家具/灯（资产侧切分完成后；切分前不用上游 ground 草稿档验收）。
-- 验收：按层 cutaway 机位截图；隐藏天花/近墙仍挡天光/投影/参与 TLAS；隐藏吊灯灯体点光仍照明；
-  隐藏组不进主相机 draw/`object_id`；可见性通道分离单测/阴性对照；对照验收文档单臂判据。
+- `scene_visibility` 共享纯函数（自动天花板 + 近相机墙面规则 + 手动隐藏组，含实体级
+  `visibility_group` 按层隐藏）；编辑器/试玩接入同一份；隐藏语义 = 只影响主相机可见性，
+  阴影/GI/TLAS/灯仍参与（同 Blender 预览的 `visible_camera=False` 口径）。
+- 验收：完整场景按层 cutaway 机位截图（ground/upper 各隐藏另一层实体组）；隐藏天花/近墙/另一层
+  仍挡天光/投影/参与 TLAS；隐藏吊灯灯体点光仍照明；隐藏组不进主相机 draw/`object_id`；
+  可见性通道分离单测/阴性对照；对照验收文档单臂判据。
 
 ### P4 CellMap 基础风格（文档/会话/协议层）
 
@@ -470,24 +498,36 @@ VVL/同步验证 errors=0；自定义图没有透明段时特性解析给出结�
 ## 5.1 实施期补充裁决（P3/P4/P5/P6，2026-12-18）
 
 - **P3 剖视与可见性**：
-  - 渲染器输入 = `scene_visibility::SceneVisibilityPolicy`（纯值，rlbase：`enabled/autoRule/manualHiddenGroups/roomCenter`）；
-    规则唯一实现 `visibilityGroupHidden`：`hideable=false` 永不隐藏；手动列表**追加**（仅 hideable 组生效）；
+  - 渲染器输入 = `scene_context::HiddenObjectSlots`（中性 objectSlot 升序掩码，只由 render_list 消费）；
+    **隐藏语义由编辑器/游戏运行时投影**：`main:cell_style` 持有 `scene_visibility::SceneVisibilityPolicy`
+    （纯值，rlbase：`enabled/autoRule/manualHiddenGroups/roomCenter`），在 postCamera 帧槽按当前相机调用
+    规则唯一实现 `sceneObjectHidden`（= `visibilityGroupHidden` 资产节点组 + `entityVisibilityGroupHidden`
+    实体层组）算出槽位表写进 ctx；render_list 只做 `binary_search`，不再 import `scene_visibility`、
+    不认识 policy/cutaway/组名语义。资产组的 `hideable=false` 永不隐藏；手动列表**追加**（资产组仅
+    hideable 组生效；实体组只认手动列表、自动规则不隐藏它，整条实体含 main 结构/家具都可被层组隐藏）；
     自动规则 = `cutaway_default_hidden` + `kind=="wall"` 且 `dot(inward_normal_xz, normalize(roomCenter→camera)_xz) < -0.2` 的墙。
+  - 按层隐藏：场景档 `entities[].visibility_group` 非空 → `registerScene` 给该实体每个 primitive 挂
+    `VisibilityGroup` 组件并随 `SceneEntityDesc` 解析（非法空串/非字符串硬拒）；`cutaway.hidden_groups`
+    列层组名即隐藏该层主相机可见性，阴影/TLAS/GI/灯保持参与（与 Blender 预览 `visible_camera=False` 同口径）。
   - 房间中心 `roomCenter` 来源 = 装配期扫描可隐藏 `wall/ceiling` 资产的 `Transform×CullSphere` 水平包围盒中心
     （two_story 建筑为 x/z≈0，garden 不参与）；不再依赖场景全局 `SceneBounds`（避免室外资产把中心拉偏）。
   - 主相机隐藏只作用于 `renderListSystem` 的 opaque/transparent 收集与 `cullArgs` 的 GPU 序列掩码
-    （`FrameDrawList::hiddenObjectSlots` → `writeSequenceStaging` 把对应行 `meshCmdX` 预置 0，cull shader 保留 0；
-    `cull_seq_upload_to_create` dst 相应改 `computeReadWrite`）。阴影 caster 收集在隐藏判断之前、TLAS 构建/灯数据不经过该过滤；
-    `light_persists` 由“灯实体独立于几何收集”构造性保证。
+    （`FrameDrawList::hiddenObjectSlots` ← 投影的 `HiddenObjectSlots` → `writeSequenceStaging` 把对应行
+    `meshCmdX` 预置 0，cull shader 保留 0；`cull_seq_upload_to_create` dst 相应改 `computeReadWrite`）。
+    阴影 caster 收集在隐藏判断之前、TLAS 构建/灯数据不经过该过滤；`light_persists` 由“灯实体独立于几何收集”
+    构造性保证。投影挂 postCamera 尾部（相机后、renderlist 前），编辑器改风格或相机移动同帧生效。
   - picking pass（`drawSource=opaque`）改为重放 **opaque + transparent 两段**（`replayClonedPass(..., includeTransparent=true)`）：
     opaque 先写、透明段按远→近后写且深度只测不写 ⇒ `object_id` 成为**主相机全段身份图**；隐藏组已不在 `calls` 中，
     picking 自动继承主相机可见性；非透射 BLEND 也据此可点选。
   - 已知边界不变：SSR 依赖主相机深度，隐藏墙/天花不进入 SSR 反射（需要时另开反射可见性/走 TLAS）。
 - **P4/P5 基础风格接入**：
-  - doc 的 `style` 是唯一作者数据；`main:cell_style` 是唯一单向投影：装配期捕获基线（SceneEnv/主光四件套/环境来源/房间中心），
-    每份 doc 应用时按“基线 → 在场字段覆盖”重建，避免 patch 删字段后旧值残留；清除覆盖回基线（包括环境来源回基线，必要时重载）。
+  - doc 的 `style` 是唯一作者数据；`main:cell_style` 是唯一单向投影：装配期捕获基线（SceneEnv/主光四件套/环境来源/房间中心/场景档 `cutaway` 基线策略），
+    每份 doc 应用时按“基线 → 在场字段覆盖”重建，避免 patch 删字段后旧值残留；清除覆盖回基线（含剖视回场景档基线、环境来源回基线，必要时重载）。
+  - 场景档预览的 `cutaway` 块（`enabled/auto/hidden_groups`）复用同一份 `cutawayPolicyFrom` 语义；CellMap
+    `style.cutaway` 未写任何 cutaway 字段 = 不覆盖场景档基线。
   - `cutaway.enabled` 未写但写了 `auto`/`hidden_groups` 时按启用解释；显式 `enabled=false` 优先；
-    `auto` 缺省 true；手动组仍只对 hideable 组成立。
+    `auto` 缺省 true；手动组对资产节点 `hide_group` 仍只对 `hideable` 组成立，对实体级
+    `visibility_group` 则隐藏整条实体（实例级层标签，自动规则不隐藏实体组）。
   - 环境来源切换（hdr/hdr_size）走 P6 重载；`environment.intensity`/曝光/AO/太阳四件套仍 hot。
   - ApplyReport 成功时在 reason 末尾追加“风格：…”归因；环境来源未生效时同时写状态行 + `EditorProtocol::noteStatus`。
 - **P6 环境来源运行期实时重载**：
@@ -509,6 +549,13 @@ VVL/同步验证 errors=0；自定义图没有透明段时特性解析给出结�
     `cell-style-env` 成功重载（复用 res slot 4212，日志无 error，截图 `p6_two_story_env_switch.png`）。
     P3 剖视：two_story 草稿档静态 doc style.cutaway 臂 `--sync` 0 hazard、`cull_replay="gpu_sync"` 与 CPU 臂
     截图逐字节相同；`diagnostics.picking=true` 下透明段重放 0 hazard。
+  - 按层剖视实测（2026-12-18）：two_story 完整场景用场景档 `entities[].visibility_group`（`layer_ground`/
+    `layer_upper`）+ 场景档 `cutaway` 块（ground 隐藏 `layer_upper`、upper 隐藏 `layer_ground`，auto=true）出图：
+    `two_story_cutaway_ground.png` / `two_story_cutaway_upper.png` 构图与 Cycles `cutaway_*` 参考一致（一楼隐藏二楼全部
+    实体、二楼隐藏一楼全部实体，同时天花板/近相机墙/吊灯灯体按资产组隐藏、花园保留）；ground 臂 `--sync` 0 hazard、
+    `cull_replay="gpu_sync"` PASS。⚠ 早先记录的“two_story 草稿档静态 doc style.cutaway 臂截图同哈希”用的是空
+    `placements` 的 CellMap 文档，会把场景 57 个池槽停到 y=-50，画面只有环境背景；它只证明了同步无 hazard，
+    不能算剖视构图验收，已由本条场景档按层实测取代。
 
 ---
 
@@ -538,7 +585,8 @@ VVL/同步验证 errors=0；自定义图没有透明段时特性解析给出结�
 - [ ] 基础风格字段在 CellMap doc 内可编辑/撤销/重做/保存/重载/脏判断；`cell_map_version=2`，
       v1 doc 明确拒绝不迁移；非法值与重载代价可归因；面板不碰 registry/Vulkan/调试 ParamBridge。
 - [ ] P6：环境 HDR 来源切换运行期实时重载（含失败保留旧环境与 RTGI/天空同步处理）。
-- [ ] 标准材质物理参数不进文档/ sidecar 覆写；可见性组来源只有 glb extras 一份。
+- [ ] 标准材质物理参数不进文档/ sidecar 覆写；资产节点可见性组来自 glb extras 一份，实体层组来自
+      场景档 `entities[].visibility_group` 实例事实一份（不写进材质/资产物理参数）。
 - [ ] `just gates` 六步逐条通过；VVL errors=0，新增图形态 `--sync` 无 hazard；相关测试阳性/阴性
       用例齐备。
 

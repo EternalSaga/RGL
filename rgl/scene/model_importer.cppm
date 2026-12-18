@@ -57,11 +57,13 @@ export [[nodiscard]] std::expected<std::vector<uint32_t>, Error> uploadModelMesh
  * @param rootTransform 场景根变换（**绝对层 double**，默认 identity；批 3 第二刀起直接吃
  *   rootTransformOf 的 double 产物，per-primitive 的复合也在 double 域乘——旧形态在 float 域
  *   乘完再提升，1e6 工作点上会把 node 平移圆到 0.0625 m 网格上）
+ * @param visibilityGroup 实体级可见性组（`entities[].visibility_group`；非空时给每个 primitive
+ *   挂 `VisibilityGroup` 组件，供主相机剖视按层隐藏；空 = 不挂组件、旧场景逐位不变）
  * @return 场景根 entity
  */
 export entt::entity registerScene(entt::registry& rg, const RGL::GltfModel& model,
 	std::span<const uint32_t> assetIds, std::span<const uint32_t> primitiveTextureIds,
 	RGL::Resources& resources, RGL::AssetTable& assets, const glm::dmat4& rootTransform = glm::dmat4(1.0),
-	const glm::dvec3& motionPerFrame = glm::dvec3(0.0));
+	const glm::dvec3& motionPerFrame = glm::dvec3(0.0), std::string_view visibilityGroup = {});
 
 }  // namespace RGL

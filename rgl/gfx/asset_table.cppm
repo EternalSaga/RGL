@@ -162,7 +162,8 @@ export struct MeshAsset {
 	// 来自 glb 节点 extras 的中性元数据（hide_group/hide_kind/hideable/cutaway_default_hidden/
 	// inward_normal/light_persists）。挂在 per-primitive 的 MeshAsset 而不是按 materialIndex
 	// 去重的 MaterialAsset 上：同一材质可能出现在不同隐藏组的节点里。render_list 只按
-	// SceneVisibilityPolicy 过滤主相机 opaque/transparent 收集；阴影 caster 收集与 TLAS/GI
+	// 编辑器/游戏运行时按 SceneVisibilityPolicy 解析成 HiddenObjectSlots 投影给渲染器；
+	// render_list 只按该掩码过滤主相机 opaque/transparent 收集；阴影 caster 收集与 TLAS/GI
 	// 仍读全部实体（通道分离）。
 	GltfVisibilityMeta visibility;
 };

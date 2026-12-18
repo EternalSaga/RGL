@@ -104,9 +104,16 @@
 - 静态读数用 `aa = "off"`；时域档只做观感，不用于逐像素读数。
 - 每个机位先采正常配置的掩膜并核对**阳性掩膜前提**：被测材质/隐藏组掩膜的像素数 `>= 128`；
   不足 128 像素的掩膜上任何「0 变化 / 通过」都是假绿，该条判据必须直接失败而不是跳过。
-- **cutaway 按层独立场景档**：每层只加载本层的建筑、家具实体与灯（资产侧工作目录按层切分）；
-  切分完成前，上游 two_story_interior_ground.lua 草稿档（同时含二楼建筑/家具/楼上灯）不得直接
-  当 cutaway 验收档。
+- **cutaway 按层**：资产是分层的（`interior_ground_floor.glb` / `interior_upper_floor.glb`，家具实体名
+  带 `_ground`/`_upper`）；Blender 预览在完整场景里用主相机可见性隐藏另一层（「render_previews_blender.py」
+  的 `apply_cutaway` 置 `visible_camera=False`，仍参与 GI/阴影/反射）。RGL 场景档用
+  `entities[].visibility_group` 给实体标中性层组（如 `layer_ground` / `layer_upper`），场景档预览的
+  `cutaway.hidden_groups`（或 CellMap 基础风格同名块）选择要从主相机隐藏的层组；完整场景继续加载
+  两层，不靠删掉另一层来“看起来对”。上游
+  `rgl_handoff/rgl_preview/scenes/two_story_interior_{ground,upper}.lua` 草稿档由
+  「make_rgl_preview.py」生成，两份都列了全部 15 个实体和 3 盏灯，接入 RGL 时在验收/整合配置里补层的
+  `visibility_group` 与顶层 `cutaway` 块。⚠ 若改用 `data/cell_map.lua` 的 `style.cutaway` 驱动 two_story，
+  `placements` 不能为空：空地图会把资产池全部停到 y=-50（只剩环境背景）。
 
 ---
 
@@ -175,8 +182,10 @@ A/B 对照，也不设特性门。
 
 ### 3.5 剖视 / 主相机可见性（JRPG 室内）
 
-**配置**：按层独立场景档（每层只加载本层建筑/家具/灯），同机位静态读数。被隐藏组的像素位置由
-正常可见条件下同机位的**几何身份掩膜**定位（只定位，不与正常臂画面逐像素配对求差）。
+**配置**：完整场景 + 按层剖视（场景档 `entities[].visibility_group` 标 `layer_ground`/`layer_upper`，
+场景档 `cutaway` 块或 CellMap 基础风格 `cutaway.hidden_groups` 选要隐藏的另一层组），同机位静态读数。
+延迟语义先由 app/运行时解析成 `HiddenObjectSlots` 掩码再投影给 render_list（渲染器只做槽位成员判定）。
+被隐藏组/隐藏层的像素位置由正常可见条件下同机位的**几何身份掩膜**定位（只定位，不与正常臂画面逐像素配对求差）。
 
 | # | 掩膜 | 读数 | 通过条件 |
 |---|---|---|---|
@@ -228,8 +237,8 @@ A/B 对照，也不设特性门。
    只把「哪些材质在哪个机位有多少像素」钉死）。
 2. P2 落透射 / clearcoat / sheen 后按 §3.2–§3.4 采单臂读数，标定阈值并固定到判据表（`judgments.lua`），
    同批记录人工目检/Cycles 差异清单并重锚当前正确图（`gbuffer_emissive` / `scene_hdr` 已在 §2.1 白名单）。
-3. P3 落剖视后按层独立场景档采正常可见掩膜 + cutaway 结构读数/截图对照，按 §3.5 标定；同批把
-   `hide_group` 掩膜读数与 `light_persists` 写进无头探针。
+3. P3 落剖视后按完整场景按层剖视配置（层组隐藏）采正常可见掩膜 + cutaway 结构读数/截图对照，
+   按 §3.5 标定；同批把 `hide_group`/层组掩膜读数与 `light_persists` 写进无头探针。
 4. P5 编辑器基础风格接入后，在无头探针里跑一遍「改风格 → ApplyReport → 渲染 → 掩膜/截图」
    的端到端链（见 §3.6 E1–E6；2026-12-18 已跑通 `cell-style` / `cell-style-undo` / `cell-style-env` /
    `cell-style-env-bad` / `cell-style-env-undo` / `cell-style` 的 RTGI 拒绝臂）。

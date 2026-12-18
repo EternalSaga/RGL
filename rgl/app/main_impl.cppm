@@ -965,6 +965,9 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		// 旧场景（无 physics 段）连 PhysicsWorld 都不 emplace ⟹ 帧循环里的两个 physics
 		// system 首行早退，零行为变化。
 		wirePhysicsScene(registry, configs.scene, configs.sim);
+		// P3：剖视隐藏槽位投影（app/运行时按策略+相机解析成 HiddenObjectSlots；渲染器只消费掩码）。
+		// 挂在所有 postCamera 既有钩子之后（物理/玩法/音频先跑），本帧相机更新后、renderlist 前生效。
+		installCellStyleVisibilityProjection(registry);
 		// 簇化轴 ★1-a1i + ★1-a1ii-β-1：簇区间表装配 + 原位取代开关落地（**必须在实体注册之后**——
 		// 两步都读 MeshRef，且开关的逐资产对账要读区间表；顺序契约内聚在 helper）。门关 = 两步
 		// 各自首行返回，ctx 不建条目 ⟹ scene data 尾区 @724224 全 0（逐位不变）。

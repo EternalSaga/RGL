@@ -240,6 +240,15 @@ export std::expected<SceneEntityDesc, Error> parseEntityItem(const LuaTable& ite
 	// 走 readVec3 的唯一解析实现（double 精度，绝对层）。
 	if (item.getTable("motion").valid())
 		ent.motion = readVec3(item, "motion", glm::dvec3{0.0});
+	// 实体级可见性组（缺段 = 空 = 不分组；写在场必须是非空字符串，空串会被当"分组了但
+	// 永远匹配不到"）。
+	if (const LuaValue raw = item["visibility_group"]; raw.valid()) {
+		const std::optional<std::string> group = raw.asString();
+		if (!group || group->empty())
+			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("scene config: entities[{}].visibility_group must be a non-empty string", i)});
+		ent.visibilityGroup = *group;
+	}
 	return ent;
 }
 

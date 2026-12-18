@@ -11,8 +11,8 @@
 2. **它还不能算「自带默认场景」**：资产不在 `assets/`（只在 `build/rgl/models/`，未入库）、没有
    sidecar、`configs/scene.lua` 没有选择场景的入口、相机与点光没有归位、没有截图基线。
 3. **`scenes/` 层的最小形态**：`configs/scenes/<name>.lua` + `configs/scene.lua` 的
-   `scene_profile` 选择键。场景档只拥有 **entities / 附加点光 / 相机机位 / spin**；天空、太阳、
-   曝光、AO 强度仍走资产 sidecar（那是「这份资产在场时的默认」）。没有选择键 = 今天的行为，
+   `scene_profile` 选择键。场景档拥有 **entities / 附加点光 / 相机机位 / spin / 预览剖视 cutaway**；
+   天空、太阳、曝光、AO 强度仍走资产 sidecar（那是「这份资产在场时的默认」）。没有选择键 = 今天的行为，
    逐位不变。
 4. **点光数组的归属**：场景档里的 `lights` 只放 `type = 1` 的点光，**追加在太阳（index 0）之后**；
    太阳的 direction/color/intensity/ambient 仍由资产 sidecar 的 `scene.light` 给。这样同一颗
@@ -198,7 +198,7 @@ configs/
 
 ### 3.4 优先级与冲突
 
-- 场景档是**显式选择**：选了它，`entities` / `lights` / `spin` / 相机机位就以它为准。
+- 场景档是**显式选择**：选了它，`entities` / `lights` / `spin` / 相机机位 / 预览 `cutaway` 就以它为准。
 - 如果全局 `scene.lua` 同一次运行里也写了这些键 → **启动错误，点名两个来源**。理由与
   sidecar 的 B5 同一条：两份都写着时，「取第一个 / 取最后一个 / 逐字段合并」都没有规则，
   而「取第一个」会把结果绑到文件顺序上。迁移完成后，工厂 `configs/scene.lua` 不再写这几段。

@@ -409,7 +409,7 @@ return {
   entities = {
     { type = "proc_box" },
     { type = "model", file = "x.glb", position = { 1, 2, 3 },
-      rotation = { 10, 20, 30 }, scale = 2 },
+      rotation = { 10, 20, 30 }, scale = 2, visibility_group = "layer_upper" },
   },
 }
 )lua");
@@ -430,6 +430,8 @@ return {
 	expectNear(r->entities[1].rotation.y, 20.0, 0.0, 1e-5);
 	expectNear(r->entities[1].rotation.z, 30.0, 0.0, 1e-5);
 	expectNear(r->entities[1].scale, 2.0, 0.0, 1e-6);
+	CHECK(r->entities[0].visibilityGroup.empty());
+	CHECK(r->entities[1].visibilityGroup == "layer_upper");
 	// 反向锚点：entities 在场时**权威**——缺段合成不得凭旧 model 字段追加实体
 	CHECK(r->entities.size() == 2);
 }

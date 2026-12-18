@@ -10,19 +10,25 @@ namespace RGL {
 /**
  * 主相机剖视/隐藏策略（P3，纯值层 · rlbase）。
  *
- * 语义归属：这是**渲染器认识的中性策略值**——只谈「哪些可见性组从主相机隐藏」，不认识
- * CellMap / CellMapStyle / 编辑器协议。app 适配层负责把 CellMapStyle.cutaway 等作者数据单向
- * 投影成本结构；render_list / 编辑器预览 / 游戏试玩共享同一份 `scene_visibility` 纯函数。
+ * 本模块是**编辑器/游戏运行时**的剖视策略纯值层（rlbase，零设备）：这里答「哪些可见性组
+ * 从主相机隐藏」，不直接驱动渲染器。app 适配层/游戏运行时按策略 + 当前相机算出隐藏槽位
+ * 并写成 `scene_context::HiddenObjectSlots` 投影给渲染器；render_list 只消费该掩码，不读
+ * 本策略、不认识 cutaway/hide_group/visibility_group 的业务含义。CellMapStyle.cutaway
+ * 由 app `main:cell_style` 投影成这里的策略；场景档预览可给同一份策略做运行时基线。
  *
  * 规则（与资产侧 scene_layout.cutaway_hidden_groups 同式）：
  *   - `enabled=false` ⟹ 任何组都不隐藏（所有旧场景的行为，构造性逐位不变）。
- *   - `manualHiddenGroups` 是**追加**的手动隐藏组名列表（只对 meta.hideable 的组生效）；
- *     要单独用手动列表而不跑自动规则，把 `autoRule` 设 false。
+ *   - `manualHiddenGroups` 是**追加**的手动隐藏组名列表：既匹配资产节点 `hide_group`
+ *     （只对 meta.hideable 的组生效），也匹配场景实体的 `visibility_group`（整条实体按层
+ *     隐藏，见 `entityVisibilityGroupHidden`）；要单独用手动列表而不跑自动规则，把
+ *     `autoRule` 设 false。
  *   - `autoRule=true` 时：
  *       ① meta.cutawayDefaultHidden 的 hideable 组（ceiling / pendant 等）默认隐藏；
  *       ② meta.hideKind == "wall" 且带 inwardNormal 的组，按
  *          dot(inward_normal_xz, normalize(roomCenter→camera)_xz) < -0.2 隐藏朝相机的近墙。
- *   - 不满足 meta.hideable 的组（如 main 结构/家具）永远不被隐藏（自动与手动都拒绝）。
+ *   - 不满足 meta.hideable 的资产组（如 main 结构/家具）永远不被资产规则隐藏（自动与手动都
+ *     拒绝）；但**实体 visibility_group** 是实例级层标签（同一资产可摆在任一层），不走
+ *     hideable 门，只由 `manualHiddenGroups` 决定。
  *   - roomCenter 的 y 不参与判定；默认 (0,0,0) 与 two_story 资产 sidecar 的 room_center 默认一致。
  *     场景层可显式给出房间水平中心（P5 app 适配层按地图原点/建筑包围盒填写）。
  */
@@ -39,9 +45,9 @@ export struct SceneVisibilityPolicy {
  * 单个可见性组是否被当前策略从**主相机**隐藏（纯函数，唯一规则实现）。
  *
  * 隐藏只作用于主相机 opaque/transparent 绘制与 GPU cull 主相机序列；阴影 caster 收集、
- * TLAS 实例、GI/点光阴影的消费面都不读取本判据（通道分离是结构性的：调用点只在 render_list
- * 主相机路径）。隐藏组里的 `light_persists` 几何只隐藏网格，不会删除灯实体——灯数据不在
- * 本函数的射程内。
+ * TLAS 实例、GI/点光阴影的消费面都不读取本判据。隐藏定位交 `sceneObjectHidden` + 运行时
+ * 投影成 `HiddenObjectSlots`；隐藏组里的 `light_persists` 几何只隐藏网格，不会删除灯实体
+ * ——灯数据不在本函数射程内。
  * @param policy 隐藏策略（enabled=false ⟹ 恒 false）
  * @param meta   资产节点的可见性元数据（glb extras）
  * @param cameraWorld 主相机世界位置（绝对层）
@@ -68,6 +74,43 @@ export [[nodiscard]] bool visibilityGroupHidden(const SceneVisibilityPolicy& pol
 	const double denom = len > 0.0 ? len : 1.0;
 	return (static_cast<double>(meta.inwardNormal.x) * dx
 		+ static_cast<double>(meta.inwardNormal.z) * dz) / denom < -0.2;
+}
+
+/**
+ * 场景实体级可见性组是否被当前策略从**主相机**隐藏（纯函数）。
+ *
+ * 与资产组判据分开：实体组是场景实例事实（例如按层给实体标 `layer_upper`），同一 glb
+ * 资产在不同实例可以属于不同组，也不受资产节点 `hideable=false` 限制（层内的 `main`
+ * 结构/家具同样要随层隐藏）。规则只有一条：策略启用且实体组名在 `manualHiddenGroups`
+ * 里；自动规则（默认隐藏组/近相机墙）不作用于实体组。隐藏仍只作用于主相机 draw 与
+ * GPU cull 掩码；阴影 caster、TLAS、GI、灯数据都不读本判据。
+ * @param policy 隐藏策略（enabled=false ⟹ 恒 false）
+ * @param entityGroup 实体级可见性组名（空 = 未分组）
+ * @return true = 该实体的几何从主相机隐藏
+ */
+export [[nodiscard]] bool entityVisibilityGroupHidden(const SceneVisibilityPolicy& policy,
+	std::string_view entityGroup) {
+	if (!policy.enabled || entityGroup.empty())
+		return false;
+	return std::ranges::any_of(policy.manualHiddenGroups,
+		[&](const std::string& group) { return std::string_view{group} == entityGroup; });
+}
+
+/**
+ * 单个场景对象是否应从主相机隐藏（资产节点组 OR 实体级层组；编辑器/运行时投影唯一入口）。
+ * `visibilityGroupHidden` 负责资产节点组（自动规则 + 手动组），`entityVisibilityGroupHidden`
+ * 负责实体实例层级组；两者合起来才投成 `HiddenObjectSlots`。
+ * @param policy 剖视策略
+ * @param meta 该实例资产的节点可见性元数据（AssetTable::visibility）
+ * @param cameraWorld 主相机世界位置
+ * @param entityGroup 该实体实例的可见性组名（空 = 未分组）
+ * @return true = 该实例应从主相机隐藏
+ */
+export [[nodiscard]] bool sceneObjectHidden(const SceneVisibilityPolicy& policy,
+	const GltfVisibilityMeta& meta, const glm::dvec3& cameraWorld,
+	std::string_view entityGroup = {}) {
+	return visibilityGroupHidden(policy, meta, cameraWorld)
+		|| entityVisibilityGroupHidden(policy, entityGroup);
 }
 
 /**

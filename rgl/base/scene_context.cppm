@@ -104,6 +104,29 @@ export struct MeshRef {
 };
 
 /**
+ * 场景实体级中性可见性组（可选组件，挂在有 `entities[].visibility_group` 的实体全部
+ * primitive 上；缺组件 = 未分组，旧场景零额外组件）。组名只被主相机剖视隐藏策略
+ * `SceneVisibilityPolicy::manualHiddenGroups` 匹配（按层隐藏整层实体时用）；阴影 caster /
+ * TLAS / GI / 灯数据不读它，灯实体本来就不挂本组件所以灯不会随几何隐藏。
+ */
+export struct VisibilityGroup {
+	std::string name;
+};
+
+/**
+ * 编辑器/游戏运行时投影给渲染器的**主相机隐藏槽位掩码**（中性渲染输入，registry ctx）。
+ *
+ * 策略由 app 适配层/游戏运行时用 `scene_visibility` 纯函数解析成 objectSlot 列表后写入；
+ * 渲染器（renderListSystem）只做成员判定，不认识 `SceneVisibilityPolicy`、`cutaway`、
+ * `hide_group` 或 `visibility_group` 的语义。槽位列表必须升序去重（投影方负责排序）。
+ * 只影响主相机 opaque/transparent 与 GPU cull 主相机序列；阴影 caster 收集、TLAS、GI、
+ * 灯数据都不消费本 ctx。缺省不在 ctx（或空列表）= 不隐藏任何物（旧场景逐位不变）。
+ */
+export struct HiddenObjectSlots {
+	std::vector<uint32_t> slots;
+};
+
+/**
  * 对象矩阵槽分配器（registry context，Phase 6 instancing；main 启动期 emplace）：
  * 容量契约 = kSceneMatrixCapacity（scene data @128 矩阵表，main 注册完成后检查）。
  */

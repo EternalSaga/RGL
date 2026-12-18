@@ -6,7 +6,6 @@ module;
 module render_list:impl;
 
 import render_list;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
-import scene_visibility;  // P3：主相机剖视隐藏策略（纯值 + 纯函数）
 import :scene_tail;  // scene data 尾区填充七枚的定义（兄弟分区，本单元只调用；2026-11-07 拆出）
 import :object_tables;  // per-object 表条目族（fillObjectDraw / 蒙皮 / 材质扩展 / 镜像）的定义（P2a 拆出）
 import rlstd;
@@ -40,6 +39,13 @@ import rtgi_tlas_instances;  // collectTlasInstances（RTGI 逐帧 refit 的实�
 namespace RGL {
 
 namespace {
+
+/** 主相机隐藏判据（渲染器侧只做成员判定）：objectSlot 命中运行时投影的隐藏掩码。
+ *  只被 renderListSystem 主相机路径调用；阴影/TLAS/GI/灯不读本判据。 */
+bool mainCameraHidden(const HiddenObjectSlots* hidden, uint32_t objectSlot) {
+	return hidden != nullptr
+		&& std::ranges::binary_search(hidden->slots, objectSlot);
+}
 
 /**
  * 骨骼动画 B2：蒙皮实例（本帧有调色板 = 动画门开且确实蒙皮）的静态 CullSphere 是
@@ -770,10 +776,12 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	// 簇化轴 ★18-B2：阴影远级联 LOD 选级表（装配层 wireClusterRangeTable 判定后 emplace，
 	// 本层只读；不 emplace = 门关 = 候选全部不可切 = 逐位不变，「存在即生效」同 MeshletSwitchOn）
 	const auto* shadowLodTable = rg.ctx().find<MeshletShadowLodTable>();
-	// P3 主相机剖视：策略由 app 适配层/P5 写进 registry ctx；缺省未 emplace = 不隐藏任何组
-	// （旧场景逐位不变）。只服务主相机 opaque/transparent 收集 + GPU cull 序列掩码；
-	// 阴影 caster / TLAS / GI / 灯不计入本判据（通道分离 = 调用点只在主相机分桶处）。
-	const SceneVisibilityPolicy* visibilityPolicy = rg.ctx().find<SceneVisibilityPolicy>();
+	// P3 主相机剖视：策略由编辑器/游戏运行时解析成隐藏 objectSlot 掩码（HiddenObjectSlots ctx）
+	// 投影进渲染器；渲染器只做成员判定，不读 SceneVisibilityPolicy / cutaway / hide_group 语义。
+	// 缺省不在 ctx（或空列表）= 不隐藏任何物（旧场景逐位不变）。只服务主相机 opaque/transparent
+	// 收集 + GPU cull 序列掩码；阴影 caster / TLAS / GI / 灯不计入本判据（通道分离 = 调用点只在
+	// 主相机分桶处）。
+	const auto* hiddenSlots = rg.ctx().find<HiddenObjectSlots>();
 	// N10 P3 阴影代理钉段表（同为 registry ctx，存在即生效）：门关 = 装配层根本不建 = nullptr
 	// = 候选的钉段四字段全 0 = **一条 draw 都不多发**（逐位不变的构造性保证，不靠"读了但结果一样"）。
 	const auto* shadowProxyTable = rg.ctx().find<ShadowProxyTable>();
@@ -818,8 +826,8 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	// 同守卫：pipelineIndex 有效 / groupCount>0 / 不透明；透明留 CPU 排序路径不入候选）
 	std::vector<RGL::DrawArgs> cullArgs;
 	rg.view<RGL::Transform, RGL::MeshRef, RGL::MaterialRef, RGL::CullSphere>().each(
-		[&](const RGL::Transform& tf, const RGL::MeshRef& meshRef, const RGL::MaterialRef& matRef,
-			const RGL::CullSphere& cull) {
+		[&](const RGL::Transform& tf, const RGL::MeshRef& meshRef,
+			const RGL::MaterialRef& matRef, const RGL::CullSphere& cull) {
 			const auto& asset = assets.get(meshRef.asset);
 			// B1b：蒙皮表在剔除/门判之前填；门关时 paletteOffset=哨兵 ⟹ jointCount=0，画面逐位不变。
 			state.skins[meshRef.objectSlot] = objectSkinOf(asset, paletteOffsetForSlot(state, meshRef.objectSlot));
@@ -829,8 +837,7 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 				return;  // 不渲染（0 三角形）
 			const auto& mat = assets.getMaterial(matRef.material);  // 批次 2：材质资产表解析
 			const bool candidate = !mat.isTransparent();  // GPU culling 候选 = 不透明（与 main C3 同守卫）
-			const bool mainCamHidden = visibilityPolicy != nullptr
-				&& visibilityGroupHidden(*visibilityPolicy, asset.visibility, camera.position);
+			const bool mainCamHidden = mainCameraHidden(hiddenSlots, meshRef.objectSlot);
 			auto& args = state.args[meshRef.objectSlot];
 			// 世界矩阵（无 view/proj）= 全场景旋转 × **本消费者的相对世界矩阵**。
 			// 生产式收在 coordinate_rebase.cppm::toRelativeModel（那里写了为什么必须和

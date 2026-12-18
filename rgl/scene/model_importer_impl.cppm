@@ -460,7 +460,7 @@ static std::vector<uint32_t> checkMaterialConsistency(RGL::AssetTable& assets,
 entt::entity registerScene(entt::registry& rg, const RGL::GltfModel& model,
 	std::span<const uint32_t> assetIds, std::span<const uint32_t> primitiveTextureIds,
 	RGL::Resources&, RGL::AssetTable& assets, const glm::dmat4& rootTransform,
-	const glm::dvec3& motionPerFrame) {
+	const glm::dvec3& motionPerFrame, std::string_view visibilityGroup) {
 	auto sceneRoot = rg.create();
 	rg.emplace<Relationship>(sceneRoot);  // parent = null（根）；children 不存储（单向，E5.2）
 	// 场景根位姿（Phase 6 批次 5：多模型场景 entity 级 transform）：根 local =
@@ -526,6 +526,9 @@ entt::entity registerScene(entt::registry& rg, const RGL::GltfModel& model,
 		rg.emplace<MaterialRef>(e).material = primitiveMaterialIds[i];  // 真引用（批次 2，E5.3）
 		rg.emplace<Relationship>(e).parent = sceneRoot;
 		rg.emplace<CullSphere>(e, prim.bounds.center, prim.bounds.radius);  // Phase 7 批次 4：node-local 剔除球
+		// 按层剖视的实体级可见性组：只挂非空组（空 = 旧场景零额外组件 = 逐位不变）。
+		if (!visibilityGroup.empty())
+			rg.emplace<VisibilityGroup>(e).name = std::string{visibilityGroup};
 	}
 	return sceneRoot;
 }

@@ -159,6 +159,39 @@ return {
 	expectVec3(*cfg->sceneCamera->target, glm::vec3{0.0f, 2.0f, -12.0f});
 }
 
+TEST_CASE("scene_profile：entities[].visibility_group 解析、缺省为空、非法值拒绝") {
+	TempProfileRoot t("visibility_group");
+	t.writeScene("return { scene_profile = \"p\" }\n");
+	t.writeProfile("p", R"lua(
+return {
+  entities = {
+    { type = "model", file = "models/a.glb" },
+    { type = "model", file = "models/b.glb", visibility_group = "layer_upper" },
+  },
+}
+)lua");
+	auto cfg = loadSceneConfig(t.scenePath());
+	REQUIRE(cfg.has_value());
+	REQUIRE(cfg->entities.size() == 2);
+	CHECK(cfg->entities[0].visibilityGroup.empty());
+	CHECK(cfg->entities[1].visibilityGroup == "layer_upper");
+
+	for (const auto& [tag, body, needle] : {
+		std::tuple{"vg_empty", R"lua(return { entities = { { type = "model", file = "m.glb", visibility_group = "" } } })lua", "non-empty"},
+		std::tuple{"vg_num", R"lua(return { entities = { { type = "model", file = "m.glb", visibility_group = 5 } } })lua", "non-empty"},
+	}) {
+		INFO("tag=" << tag);
+		TempProfileRoot bad{std::string(tag)};
+		bad.writeScene("return { scene_profile = \"p\" }\n");
+		bad.writeProfile("p", std::string(body) + "\n");
+		auto r = loadSceneConfig(bad.scenePath());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+		CHECK(r.error().message.find("visibility_group") != std::string::npos);
+		CHECK(r.error().message.find(needle) != std::string::npos);
+	}
+}
+
 TEST_CASE("scene_profile：applySceneProfile 直接调用（跳过后不泄漏 profile 的 moved-from 状态）") {
 	SceneProfile profile;
 	profile.entities.push_back(SceneEntityDesc{.type = "model", .file = "models/d.glb"});
@@ -191,8 +224,51 @@ TEST_CASE("scene_profile：applySceneProfile 直接调用（跳过后不泄漏 p
 	CHECK(*cfg.sceneCamera->mode == "trackball");
 	// applySceneProfile 是纯合并：没有 sceneProfileName 也不该凭空造一个
 	CHECK(cfg.sceneProfileName.empty());
-	// 键表 = 四个顶层键（与解析白名单同源）
-	CHECK(sceneProfileKnownKeys().size() == 4);
+	// 键表 = 五个顶层键（与解析白名单同源）
+	CHECK(sceneProfileKnownKeys().size() == 5);
+}
+
+TEST_CASE("scene_profile：cutaway 块解析（enabled/auto/hidden_groups 规范化）、缺省关闭与非法值拒绝") {
+	TempProfileRoot t("cutaway");
+	t.writeScene("return { scene_profile = \"p\" }\n");
+	t.writeProfile("p", R"lua(
+return {
+  entities = { { type = "model", file = "models/m.glb" } },
+  cutaway = { enabled = true, auto = false, hidden_groups = { "wall_n", "layer_upper", "ceiling" } },
+}
+)lua");
+	auto cfg = loadSceneConfig(t.scenePath());
+	REQUIRE(cfg.has_value());
+	CHECK(cfg->cutaway.enabled == true);
+	CHECK(cfg->cutaway.autoRule == false);
+	REQUIRE(cfg->cutaway.hiddenGroups.has_value());
+	CHECK((*cfg->cutaway.hiddenGroups == std::vector<std::string>{"ceiling", "layer_upper", "wall_n"}));
+
+	// 缺段 = 不启用（旧场景行为不变）
+	TempProfileRoot absent("cutaway_absent");
+	absent.writeScene("return { scene_profile = \"p\" }\n");
+	absent.writeProfile("p", R"lua(return { entities = { { type = "model", file = "models/m.glb" } } })lua");
+	auto plain = loadSceneConfig(absent.scenePath());
+	REQUIRE(plain.has_value());
+	CHECK_FALSE(plain->cutaway.hasAny());
+	CHECK_FALSE(plain->cutaway.enabled.has_value());
+
+	for (const auto& [tag, body, needle] : {
+		std::tuple{"cut_empty", R"lua(return { entities = { { type = "model", file = "m.glb" } }, cutaway = {} })lua", "空表"},
+		std::tuple{"cut_bad_bool", R"lua(return { entities = { { type = "model", file = "m.glb" } }, cutaway = { enabled = "yes" } })lua", "bool"},
+		std::tuple{"cut_bad_groups", R"lua(return { entities = { { type = "model", file = "m.glb" } }, cutaway = { hidden_groups = "layer_upper" } })lua", "字符串数组"},
+		std::tuple{"cut_empty_group", R"lua(return { entities = { { type = "model", file = "m.glb" } }, cutaway = { hidden_groups = { "" } } })lua", "非空字符串"},
+		std::tuple{"cut_dup", R"lua(return { entities = { { type = "model", file = "m.glb" } }, cutaway = { hidden_groups = { "a", "a" } } })lua", "重复"},
+	}) {
+		INFO("tag=" << tag);
+		TempProfileRoot bad{std::string(tag)};
+		bad.writeScene("return { scene_profile = \"p\" }\n");
+		bad.writeProfile("p", std::string(body) + "\n");
+		auto r = loadSceneConfig(bad.scenePath());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+		CHECK(r.error().message.find(needle) != std::string::npos);
+	}
 }
 
 // ── ② 没有 scene_profile：逐位等于今天 ───────────────────────────────────────────

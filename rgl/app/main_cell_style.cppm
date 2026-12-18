@@ -15,6 +15,10 @@ module;
  *     回到基线（清除覆盖 = 等价于不覆盖）；环境来源切换走 P6 运行期实时重载
  *     （`reloadEnvCubeMapHdr`：CPU 解码/重投影/上传成功 → 复用旧 env 堆槽原子替换；
  *     失败保留旧环境并在 ApplyReport/状态行给归因）。
+ *   - `installCellStyleVisibilityProjection`：把 `SceneVisibilityPolicy` + 当前相机按
+ *     `scene_visibility` 纯函数解析成 `HiddenObjectSlots`（objectSlot 升序列表）投影给
+ *     渲染器；渲染器只消费该中性掩码，不读策略/组名。Editor CellMap style 改策略→下一帧
+ *     投影生效；场景档 `cutaway` 块只作为运行时预览的基线策略，不是渲染器输入。
  *
  * ## 已知边界（v1）
  * - 风格只覆盖 v1 白名单字段；材质物理参数仍只来自 glb 标准扩展。
@@ -32,8 +36,11 @@ import rlstd;
 import main;                 // partition impl unit 必须显式 import 主接口
 import scene_config;        // SceneConfig / EnvironmentConfig
 import scene_context;       // SceneEnv / Light / SceneEnv
-import scene_visibility;    // SceneVisibilityPolicy（主相机隐藏策略）
+import scene_visibility;    // SceneVisibilityPolicy / sceneObjectHidden（编辑器/运行时策略纯函数）
 import asset_table;         // AssetTable / MeshAsset::visibility
+import camera;              // Camera（投影隐藏槽位时取本帧主相机位置）
+import frame_hooks;         // postCamera 帧槽（相机后、renderlist 前投影隐藏槽位）
+import frame_time;          // FrameTime（PostCameraHook 回调签名）
 import mesh_cell_map;       // CellMap / CellMapStyle
 import environment;         // Environment（P6 环境重载上下文）
 import env_cube_reload;     // reloadEnvCubeMapHdr（P6）
@@ -73,6 +80,7 @@ struct CellStyleBaseline {
 	std::string envHdr;
 	uint32_t envHdrSize = 2048;
 	glm::dvec3 roomCenter{0.0, 0.0, 0.0};
+	SceneVisibilityPolicy cutawayPolicy;  ///< 场景档/默认基线剖视策略（style 缺省字段回这里）
 };
 
 /** registry ctx 里的适配层状态（分区私有；只有本分区读写）。 */
@@ -85,6 +93,7 @@ struct CellStyleState {
 	DeviceContext* device = nullptr;
 	Resources* resources = nullptr;
 	Environment* environment = nullptr;
+	const AssetTable* assets = nullptr;  ///< 资产表（投影隐藏槽位时查 MeshAsset::visibility；装配期捕获）
 	bool rtgiSkyFrozen = false;      ///< RTGI 烘焙内嵌启动期天空表 → 拒绝运行期换源
 };
 
@@ -206,20 +215,33 @@ std::string syncEnvSource(CellStyleState& state, entt::registry& registry,
 	return fmt::format("环境来源已重载 '{}'（hdr_size={}）", desiredHdr, desiredSize);
 }
 
-/** 把 style 的 cutaway 字段翻成中性主相机隐藏策略（未写任何 cutaway 字段 = 关）。 */
-SceneVisibilityPolicy cutawayPolicyOf(const CellMapStyle& style, const glm::dvec3& roomCenter) {
+/** 三枚 cutaway 可选字段 → 中性主相机隐藏策略（CellMapStyle 与场景档剖视共用同一语义）。 */
+SceneVisibilityPolicy cutawayPolicyFrom(std::optional<bool> enabled, std::optional<bool> autoRule,
+	const std::optional<std::vector<std::string>>& hiddenGroups, const glm::dvec3& roomCenter) {
 	SceneVisibilityPolicy policy;
 	policy.roomCenter = roomCenter;
-	const bool anyCutaway = style.cutawayEnabled || style.cutawayAuto || style.cutawayHiddenGroups;
-	if (!anyCutaway)
+	if (!enabled && !autoRule && !hiddenGroups)
 		return policy;
 	// 写了 auto/hidden_groups 但没写 enabled：按“写了规则即启用”解释；显式 enabled 优先。
-	policy.enabled = style.cutawayEnabled.value_or(
-		style.cutawayAuto.has_value() || style.cutawayHiddenGroups.has_value());
-	policy.autoRule = style.cutawayAuto.value_or(true);
-	if (style.cutawayHiddenGroups)
-		policy.manualHiddenGroups = *style.cutawayHiddenGroups;
+	policy.enabled = enabled.value_or(autoRule.has_value() || hiddenGroups.has_value());
+	policy.autoRule = autoRule.value_or(true);
+	if (hiddenGroups)
+		policy.manualHiddenGroups = *hiddenGroups;
 	return policy;
+}
+
+/** 把 style 的 cutaway 字段翻成中性主相机隐藏策略（未写任何 cutaway 字段 = 关）。 */
+SceneVisibilityPolicy cutawayPolicyOf(const CellMapStyle& style, const glm::dvec3& roomCenter) {
+	return cutawayPolicyFrom(style.cutawayEnabled, style.cutawayAuto, style.cutawayHiddenGroups,
+		roomCenter);
+}
+
+/** CellMap style 在场时取剖视策略：style 写了 cutaway 字段走 style，否则沿用场景档基线。 */
+SceneVisibilityPolicy visibilityPolicyForStyle(const CellMapStyle& style,
+	const SceneVisibilityPolicy& baseline, const glm::dvec3& roomCenter) {
+	if (style.cutawayEnabled || style.cutawayAuto || style.cutawayHiddenGroups)
+		return cutawayPolicyOf(style, roomCenter);
+	return baseline;
 }
 
 /** 构造一行风格应用归因（hot 字段 / 环境来源同步结果 / 主光缺失警告）。 */
@@ -267,17 +289,20 @@ export void captureCellStyleBaseline(entt::registry& registry, const SceneConfig
 	state.baseline.envHdr = scene.environment.hdr;
 	state.baseline.envHdrSize = scene.environment.hdrSize;
 	state.baseline.roomCenter = computeRoomCenter(registry, assets);
+	state.baseline.cutawayPolicy = cutawayPolicyFrom(scene.cutaway.enabled,
+		scene.cutaway.autoRule, scene.cutaway.hiddenGroups, state.baseline.roomCenter);
 	state.currentEnvHdr = state.baseline.envHdr;
 	state.currentEnvHdrSize = state.baseline.envHdrSize;
 	state.hadStyle = false;
 	state.device = device;
 	state.resources = resources;
 	state.environment = environment;
+	state.assets = &assets;
 	state.rtgiSkyFrozen = false;
 	assignCtx<CellStyleState>(registry, std::move(state));
-	// 剖视默认不启用（缺省策略 = 不隐藏任何组；P3 的 render_list 找不到也按关处理）。
-	if (!registry.ctx().contains<SceneVisibilityPolicy>())
-		registry.ctx().emplace<SceneVisibilityPolicy>();
+	// 剖视基线 = 场景档 cutaway 块（缺省关；CellMap style 在场时由 apply 覆盖，缺省字段回这里）。
+	assignCtx<SceneVisibilityPolicy>(registry,
+		registry.ctx().get<CellStyleState>().baseline.cutawayPolicy);
 	const auto& stored = registry.ctx().get<CellStyleState>();
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("cell_style: 基线捕获 exposure={:.4g} ao={:.4g} env_intensity={:.4g} "
@@ -287,10 +312,55 @@ export void captureCellStyleBaseline(entt::registry& registry, const SceneConfig
 			stored.baseline.roomCenter.x, stored.baseline.roomCenter.z);
 }
 
+/** 每帧投影（postCamera）：策略 + 当前相机 → 主相机隐藏 objectSlot 列表（升序去重）。
+ *  渲染器只消费 HiddenObjectSlots；阴影/TLAS/GI/灯不受影响。策略关闭/缺资产表 = 空列表。 */
+void projectCellStyleVisibility(entt::registry& registry) {
+	const auto* state = registry.ctx().find<CellStyleState>();
+	const auto* policy = registry.ctx().find<SceneVisibilityPolicy>();
+	const auto* camera = registry.ctx().find<Camera>();
+	HiddenObjectSlots hidden;
+	if (state != nullptr && state->assets != nullptr && policy != nullptr && camera != nullptr) {
+		registry.view<MeshRef>().each([&](entt::entity entity, const MeshRef& meshRef) {
+			const auto& meta = state->assets->get(meshRef.asset).visibility;
+			const auto* group = registry.try_get<VisibilityGroup>(entity);
+			const std::string_view entityGroup = group != nullptr
+				? std::string_view{group->name} : std::string_view{};
+			if (sceneObjectHidden(*policy, meta, camera->position, entityGroup))
+				hidden.slots.push_back(meshRef.objectSlot);
+		});
+		std::ranges::sort(hidden.slots);
+		hidden.slots.erase(std::unique(hidden.slots.begin(), hidden.slots.end()),
+			hidden.slots.end());
+	}
+	assignCtx<HiddenObjectSlots>(registry, std::move(hidden));
+}
+
 /** P6：RTGI 烘焙完成后登记“天空表已冻结”（true = 运行期换 HDR 明确拒绝并提示代价）。 */
 export void setCellStyleRtgiSkyFrozen(entt::registry& registry, bool frozen) {
 	if (auto* state = registry.ctx().find<CellStyleState>(); state != nullptr)
 		state->rtgiSkyFrozen = frozen;
+}
+
+/**
+ * 安装剖视隐藏槽位投影（postCamera 尾部追加；不覆盖已有物理/玩法/音频钩子）。
+ * 必须在实体注册与 `captureCellStyleBaseline` 之后、帧循环之前调用一次。
+ * 投影时机 = cameraSystem 之后、renderlist 之前：编辑器改风格或相机移动同帧生效。
+ * @param registry 场景 registry（读策略/相机/实体/资产表，写 HiddenObjectSlots ctx）
+ */
+export void installCellStyleVisibilityProjection(entt::registry& registry) {
+	auto& hooks = ensureFrameHooks(registry);
+	if (!hooks.postCamera) {
+		hooks.postCamera = PostCameraHook{.name = "cell_visibility",
+			.fn = [](entt::registry& rg, const FrameTime&) { projectCellStyleVisibility(rg); }};
+		return;
+	}
+	const std::string_view previousName = hooks.postCamera->name;
+	auto previous = std::move(hooks.postCamera->fn);
+	hooks.postCamera = PostCameraHook{.name = previousName,
+		.fn = [previous = std::move(previous)](entt::registry& rg, const FrameTime& ft) {
+			previous(rg, ft);
+			projectCellStyleVisibility(rg);
+		}};
 }
 
 /**
@@ -314,11 +384,10 @@ export CellStyleApplyResult applyCellMapStyle(entt::registry& registry, const Ce
 		state = registry.ctx().find<CellStyleState>();
 	}
 	auto& env = registry.ctx().get<SceneEnv>();
-	SceneVisibilityPolicy policy;
-	policy.roomCenter = state->baseline.roomCenter;
+	SceneVisibilityPolicy policy = state->baseline.cutawayPolicy;
 	if (!map.style) {
 		if (state->hadStyle) {
-			// 清除覆盖：所有受控字段回基线，剖视恢复默认关，环境源回基线来源（必要时重载）。
+			// 清除覆盖：所有受控字段回基线（剖视回场景档 cutaway 基线），环境源回基线来源（必要时重载）。
 			env.exposure = state->baseline.exposure;
 			env.aoStrength = state->baseline.aoStrength;
 			env.intensity = state->baseline.envIntensity;
@@ -355,7 +424,8 @@ export CellStyleApplyResult applyCellMapStyle(entt::registry& registry, const Ce
 	const uint32_t desiredSize = style.environmentHdrSize.value_or(state->baseline.envHdrSize);
 	const std::string envNote = syncEnvSource(*state, registry, desiredHdr, desiredSize,
 		result.needsReload);
-	policy = cutawayPolicyOf(style, state->baseline.roomCenter);
+	policy = visibilityPolicyForStyle(style, state->baseline.cutawayPolicy,
+		state->baseline.roomCenter);
 	assignCtx<SceneVisibilityPolicy>(registry, std::move(policy));
 	result.detail = styleDetail(style, envNote, pressedLight);
 	if (auto* logger = RLLogger::getInstance()) {

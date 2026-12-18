@@ -15,6 +15,9 @@ module;
 // - defaultHidden 与控制规则混在墙分支 → 无 inward_normal 的 pendant 默认隐藏红；
 // - collectHideableGroups 不去重/不滤 hideable → 对应用例红；
 // - hiddenVisibilityGroups 不排序 → 排序断言红；
+// - entityVisibilityGroupHidden 忽略 enabled / 空组 / 手动列表 → 实体组用例红；
+// - 资产 hideable 门误套到实体组 / 自动规则误隐藏实体组 → 实体组用例红；
+// - sceneObjectHidden 漏掉任一分支（资产组或实体组）→ 合并判据用例红；
 // - AssetTable::addMesh 不存 visibility → 载体往返红；
 // - collectShadowCasters 误读 visibility 隐藏 → 「隐藏组资产仍进阴影候选」红。
 export module test_scene_visibility;
@@ -137,6 +140,40 @@ TEST_CASE("scene_visibility：不可隐藏组（main）自动/手动都拒绝；
 	policy.manualHiddenGroups.push_back("pendant");
 	CHECK(visibilityGroupHidden(policy, pendantMeta(), cam));
 	CHECK(pendantMeta().lightPersists);
+}
+
+TEST_CASE("scene_visibility：实体级可见性组按层手动隐藏，自动规则不隐藏它，不受资产 hideable 门影响") {
+	const SceneVisibilityPolicy off{};  // enabled = false
+	CHECK_FALSE(entityVisibilityGroupHidden(off, "layer_upper"));
+	auto policy = cutawayPolicy();
+	// 自动规则只作用于资产节点组（默认隐藏组 + 近墙）；实体组只认 manualHiddenGroups。
+	CHECK_FALSE(entityVisibilityGroupHidden(policy, "layer_upper"));
+	CHECK_FALSE(entityVisibilityGroupHidden(policy, ""));
+	policy.manualHiddenGroups = {"layer_upper"};
+	CHECK(entityVisibilityGroupHidden(policy, "layer_upper"));
+	CHECK_FALSE(entityVisibilityGroupHidden(policy, "layer_ground"));
+	// 实体组是实例级层标签：不需要资产 meta.hideable=true（mainMeta 是 hideable=false）。
+	CHECK_FALSE(visibilityGroupHidden(policy, mainMeta(), glm::dvec3{2.0, 2.0, 2.0}));
+	// auto=false 不影响手动实体组（手动列表命中即隐藏）。
+	policy.autoRule = false;
+	CHECK(entityVisibilityGroupHidden(policy, "layer_upper"));
+}
+
+TEST_CASE("scene_visibility：sceneObjectHidden 合并资产节点组与实体层组（编辑器/运行时投影入口）") {
+	const glm::dvec3 cam{2.0, 2.0, 2.0};
+	// 仅实体组命中（资产 main 不可隐藏）：实体层组隐藏成立。
+	auto policy = cutawayPolicy();
+	policy.manualHiddenGroups = {"layer_upper"};
+	CHECK(sceneObjectHidden(policy, mainMeta(), cam, "layer_upper"));
+	CHECK_FALSE(sceneObjectHidden(policy, mainMeta(), cam, "layer_ground"));
+	// 仅资产节点组命中（实体未分组）：自动规则隐藏 ceiling。
+	CHECK(sceneObjectHidden(policy, ceilingMeta(), cam, ""));
+	CHECK(sceneObjectHidden(policy, ceilingMeta(), cam, "layer_ground"));
+	// 两边都不命中 → 不隐藏（反向对照）。
+	CHECK_FALSE(sceneObjectHidden(policy, mainMeta(), cam, ""));
+	// 总开关关：两者都不成立。
+	const SceneVisibilityPolicy off{};
+	CHECK_FALSE(sceneObjectHidden(off, ceilingMeta(), cam, "layer_upper"));
 }
 
 TEST_CASE("scene_visibility：collectHideableGroups 去重保序并跳过不可隐藏/空组名") {
