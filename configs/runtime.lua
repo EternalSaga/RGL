@@ -680,7 +680,7 @@ return {
         -- 🔴 本门**蕴含** `enabled`（要那枚 TLAS 在）**且** `realtime`（否则没有任何逐帧射线消费者，
         -- refit 白做）；不满足 = **启动期硬失败并点名缺哪一枚**，不静默回落（回落 = "动态到底生效
         -- 没有"无从判断，而本门的判据正是 TLAS/光栅对账的 WARN 从有到无）。
-        -- 判据与读数 → `docs/rtgi批2_场景TLAS.md`；全文 → runtime_config.cppm `rtgiDynamicTlas`。
+        -- 判据与读数 → `git:docs/rtgi批2_场景TLAS.md`；全文 → runtime_config.cppm `rtgiDynamicTlas`。
         dynamic_tlas = false,
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F）：**没有自己的门**——烘焙与探针同档
         -- （enabled 开才跑），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员

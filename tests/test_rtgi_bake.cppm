@@ -39,7 +39,7 @@ module;
  *  · `kGridRayMultiplier` 改成 2 → 「两档共用同一批射线」红（工具侧镜像常数会读不到文件）
  *  · `sh9.slang` 的 l1 顺序改成 x,y,z → 「SH 约定源树对账」红（这是本文件唯一能抓它的一条）
  *  · `gridScanIssues` 的 NaN 判据改成 `v != v`（漏 Inf）→ 「NaN/Inf 计数」红
- * 实跑读数 → docs/rtgi批2_场景TLAS.md §1.11（在途读数住批文档；台账行由主 agent 收账时写）。
+ * 实跑读数 → git:docs/rtgi批2_场景TLAS.md §1.11（在途读数住批文档；台账行由主 agent 收账时写）。
  */
 export module test_rtgi_bake;
 

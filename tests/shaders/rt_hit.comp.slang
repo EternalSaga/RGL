@@ -1,7 +1,7 @@
 // rt_hit.comp.slang —— RTGI 批 1 刀 1：ray query 命中事实探针（**测试专用**，不入引擎 SPV 面）
 //
 // 存在的目的只有一个：把「RADV + 本引擎的 device 形态上，加速结构能不能建、ray query 能不能打到
-// 正确的三角形」从推断变成读数（`docs/rtgi批1_加速结构装配.md` §2 的 Q1…Q7）。仓库里此前关于
+// 正确的三角形」从推断变成读数（`git:docs/rtgi批1_加速结构装配.md` §2 的 Q1…Q7）。仓库里此前关于
 // ray query 的全部证据只有"slang 能编"（`tools/rt_probe/`），**没有任何一条**跑通过的读数。
 //
 // 🔴 输出的是**命中事实**（instanceIndex / geometryIndex / primitiveIndex / distance /

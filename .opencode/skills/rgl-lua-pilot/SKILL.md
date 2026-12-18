@@ -25,7 +25,7 @@ description: RGL 的 Lua 用法手册——判断一份数据/逻辑该不该用
 - typed FFI 两个真实消费者：
   - `physics_script`（rlscene）：物理演示，`on_start` 建世界、`on_frame` 编排投/推/重置。
   - `play_script`（rlgame）：村庄试玩控制器，每帧读输入/格子、写 `Transform`/`AnimationState`；
-    走格、朝向、E 开箱的决策全在 `rgl/data/play_demo.lua`。
+    走格、朝向、E 开箱的决策全在 `rgl/data/scripts/play_demo.lua`。
 - 契约：`just lua-stub` / `just lua-stub-check` 同时校验 physics/play 两份 FFI
   （各自 `tools/*_api.hpp` + producer + `tools/lua/*_api.lua`）。
 - 还没做：play 热重载（跨帧状态归属未定）、每帧指令预算、C++ so 的 unload/reload。

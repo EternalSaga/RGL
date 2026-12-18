@@ -155,7 +155,7 @@ RgFeaturePlan planXxx(const RgGraphDesc& desc, const RgPlanInput& input);
 2. 要用到的 pass/附件/state/format/feature/draw 名先进 C++ 单一来源
    （`k*Name`、`kAllPassStates` / `kComputePassStates`、格式表、特性目录 `.id`、
    `kAllDrawSources`），再跑 `just lua-graph-api` 生成 `rg.*` 常量。
-3. 写 `rgl/data/<feature>_plan.lua`（模板 = `rgl/data/water_plan.lua`）：
+3. 写 `rgl/data/<feature>_plan.lua`（模板 = `rgl/data/plans/water_plan.lua`）：
    顶层只定义函数 + `return { plan = plan }`；用对象 builder，不写字符串命令流。
 
 ```lua
@@ -343,7 +343,7 @@ just shot --config-base qa/configs/water_proc  # Lua plan 特性的真实帧
 | 管线条目 / 装配层 | `rgl/app/main_scene.cppm`、`main_impl.cppm`、`main_graph.cppm` |
 | Lua plan 宿主 / 对象 builder | `rgl/scene/lua_graph_plan.cppm`、`lua_graph_plan_builder.cppm`、`lua_graph_plan_impl.cppm`、`lua_plan_provider.cppm`、`lua_script_source.cppm` |
 | Lua plan 生成器 / 生成物 | `tools/lua_graph_plan_api.hpp`、`tools/lua_graph_api.py`、`rgl/scene/lua_graph_plan_bindings.gen.cppm`、`lua_graph_vocabulary.gen.cppm`、`tools/lua/lua_graph_plan_api.lua` |
-| 生产 Lua plan | `rgl/data/water_plan.lua`（新特性照它写） |
+| 生产 Lua plan | `rgl/data/plans/water_plan.lua`（新特性照它写） |
 | shader 契约 | `rgl/shaders/*.slang`、`just reflect` 生成物、`docs/风格检查规则.md` |
 
 ## 8. 一句话验收

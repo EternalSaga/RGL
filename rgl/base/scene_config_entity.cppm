@@ -61,7 +61,7 @@ void readFloat(const LuaTable& table, const char* key, float& into) {
  *（点名 proc_ground / proc_box / proc_sphere），避免"配置写了、没人画"的假支持。
  *
  * ⚠ 加类型的**同步面**（本文件之外，全部有测试钉住，漏一处即红）：`main:assets` 的上传分支、
- * `main:scene` 的注册分支、`rgl/data/procedural_presets.lua` 的预设数据档（proc_* 才需要）。
+ * `main:scene` 的注册分支、`rgl/data/presets/procedural_presets.lua` 的预设数据档（proc_* 才需要）。
  * 后两者都走 `proceduralPresetOf` 那**一张表**（表本体 = 装载后的数据档），所以 proc_* 加类型
  * 实际只动本表 + 数据档两处；而本表里那几个 `proc_*` 字面量的**权威拼写**住在数据档
  * （绊线 = `tests/test_scene_config.cppm` 的白名单用例，它**遍历加载表**按 `ProceduralPreset::type`

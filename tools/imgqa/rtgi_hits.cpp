@@ -1,6 +1,6 @@
 // rtgi_hits.cpp —— `imgqa rtgi-hits`：逐像素闭式对拍（RTGI 批 2 刀 4b-1）。
 //
-// ## 这台仪器判什么（brief = docs/rtgi批2_场景TLAS.md §1.10）
+// ## 这台仪器判什么（brief = git:docs/rtgi批2_场景TLAS.md §1.10）
 //
 // 自己把引擎开着 RT 起跑 → 读探针落盘的 `rtgi_probe_rays.bin` + `rtgi_probe_hits.bin` →
 // 用独立第二实现（rtgi_closed_form.cpp，场景事实来自两份数据档）算出每条射线该打中什么 →

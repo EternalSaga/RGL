@@ -41,7 +41,7 @@ import control_dispatch;  // ControlMode（模式集合的唯一词表，不在�
  * ## 谁不在清单里（核对过，刻意排除）
  *
  * - `configs/input.lua` / `configs/input_editor.lua`：**绑定档数据**，不是控制器（设计稿 §3.1）；
- * - `rgl/data/water_plan.lua`、渲染图 plan 脚本：渲染图计划，不是控制逻辑（设计稿 §3.1）；
+ * - `rgl/data/plans/water_plan.lua`、渲染图 plan 脚本：渲染图计划，不是控制逻辑（设计稿 §3.1）；
  * - wx 面板按钮 / `Ctrl+Z` 快捷键 / ImGui 叠加层：UI 命令与界面来源，不是控制器；它们经
  *   编辑器协议 / dispatcher 进入，不占用控制器清单；
  * - `input_probe`：诊断探针（只读校验输入链），不是控制器。

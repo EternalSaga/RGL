@@ -534,11 +534,11 @@ return { entities = {
 
 TEST_CASE("scene_config：physics.script 解析（顶层脚本路径 / 缺省空）") {
 	TempLua f("sc_physics_script", R"lua(
-return { physics = { script = "data/physics_demo.lua" } }
+return { physics = { script = "data/scripts/physics_demo.lua" } }
 )lua");
 	auto r = loadSceneConfig(f.pathStr());
 	REQUIRE(r.has_value());
-	CHECK(r->physicsScript == "data/physics_demo.lua");
+	CHECK(r->physicsScript == "data/scripts/physics_demo.lua");
 
 	// 反向：没有 physics 段 = 空路径（不跑脚本；旧场景逐位不变）
 	TempLua none("sc_physics_script_none", "return {}\n");
@@ -550,11 +550,11 @@ return { physics = { script = "data/physics_demo.lua" } }
 TEST_CASE("scene_config：play 块解析（脚本路径 + 两枚资产身份；块不在 = 试玩层不接）") {
 	// 正例照 qa/configs/village_play/scene.lua 的真实写法（那份配置是本用例的对照物）。
 	TempLua f("sc_play_block", R"lua(
-return { play = { script = "data/play_demo.lua", hero_asset = 10, chest_asset = 11 } }
+return { play = { script = "data/scripts/play_demo.lua", hero_asset = 10, chest_asset = 11 } }
 )lua");
 	auto r = loadSceneConfig(f.pathStr());
 	REQUIRE(r.has_value());
-	CHECK(r->playScript == "data/play_demo.lua");
+	CHECK(r->playScript == "data/scripts/play_demo.lua");
 	CHECK(r->playHeroAsset == 10u);
 	CHECK(r->playChestAsset == 11u);
 
@@ -602,7 +602,7 @@ return { play = { script = "data/x.lua", hero_asset = -3 } }
 TEST_CASE("scene_config：entities 白名单 ⊥ 预设清单（proc_* 的拼写绊线，RTGI 批 2 / 刀 4b-0 改数据驱动）") {
 	// 🔴 **绊线**（写法先例 = `tests/test_aa_target.cppm` 的杆表绊线）：type 白名单本体在
 	// `scene_config_entity.cppm::kEntityTypes`（字面量），而 proc_* 各型的**权威拼写**住在
-	// **数据档** `rgl/data/procedural_presets.lua`（刀 4b-0 起从 C++ 常量搬进档，装载 =
+	// **数据档** `rgl/data/presets/procedural_presets.lua`（刀 4b-0 起从 C++ 常量搬进档，装载 =
 	// `procedural_preset_data`）。两处各写一份是有意的
 	// （配置模块不该为了一个字符串去 import 资产模块，那会把 gltf_loader 拖进解析器的编译前置），
 	// 于是"改一处没改另一处"必须有人红。它的失效形态本来完全静默：scene.lua 里写了 proc_box、

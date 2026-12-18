@@ -52,7 +52,7 @@ struct RtgiProbeGridCell
 // 【RtgiProbeGridColor】instanceIndex（= objectSlot，决定 A 的稠密排布）→ 命中辐照度。
 // 决定 C：命中亮度 = 被命中预设的 baseColor（每枚预设是常数发射面）——颜色由装配层从
 // registry 的 MaterialRef → AssetTable::MaterialAsset::baseColor（**线性域**，glTF 契约）取，
-// 与闭式侧读的 `rgl/data/procedural_presets.lua` 同一来源（引擎读 build 副本、工具读同一份
+// 与闭式侧读的 `rgl/data/presets/procedural_presets.lua` 同一来源（引擎读 build 副本、工具读同一份
 // 的源树本体，两份由 copy_if_different 同步——刀 4b-0 的既有口径）。pad 显式写 0：
 // 未初始化字节进 dump = 判据读数的噪声底不可复现。
 struct RtgiProbeGridColor

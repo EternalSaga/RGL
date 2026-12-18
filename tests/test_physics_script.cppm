@@ -14,7 +14,7 @@ module;
  * （改用 `Extern(name, context, fn)`）；同时 embedding 默认**严格全局**（与 CLI 同档）。
  * 本文件钉住这三件事的**可观察行为**，不需要 GPU / 窗口：
  *
- * 1. 真实脚本（源树 `rgl/data/physics_demo.lua`）能装载、取到入口函数、每帧调用
+ * 1. 真实脚本（源树 `rgl/data/scripts/physics_demo.lua`）能装载、取到入口函数、每帧调用
  *    —— 形态 = `local function … end` + `return { on_start = …, on_frame = … }`；
  * 2. 未声明全局 = **装载失败**（反向用例：同一形状去掉 `foo = 1` 必须成功）；
  * 3. 入口表缺 `on_frame` = 装载期点名失败（不是跑到某一帧才炸）；

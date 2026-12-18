@@ -15,7 +15,7 @@ run-procedural:
 wx-editor config="qa/configs/mesh_cell":
     @python "{{ WORKSPACE }}/tools/run_engine.py" --config-dir {{ config }} --wx
 
-# 物理演示窗口（qa/configs/proc_physics）；改 rgl/data/physics_demo.lua 下一帧生效
+# 物理演示窗口（qa/configs/proc_physics）；改 rgl/data/scripts/physics_demo.lua 下一帧生效
 run-physics:
     @python "{{ WORKSPACE }}/tools/run_engine.py" --config-dir qa/configs/proc_physics
 

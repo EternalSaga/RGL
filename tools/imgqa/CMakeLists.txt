@@ -893,13 +893,13 @@ add_executable(imgqa
     probe.cpp
     registry_read.cpp
     wiring.cpp  # `wiring`：材质接线表的逐字节 dump（唯一数据档 configs/material_wiring.lua + 共享装载器 material_wiring）。不起引擎、纯数据；搬家金标准 = 前后 diff 逐字节相同
-    # `rtgi-hits`（RTGI 批 2 刀 4b-1：逐像素闭式对拍，brief = docs/rtgi批2_场景TLAS.md §1.10）。
+    # `rtgi-hits`（RTGI 批 2 刀 4b-1：逐像素闭式对拍，brief = git:docs/rtgi批2_场景TLAS.md §1.10）。
     # 缝按**职责**切四个 TU（每层失效形态不同，混在一起红了分不清是谁坏）：
     #   · imgqa_lua_data.cpp   = **数据档读取**（full Lua via `lua_config` → LuaValue 树）。拆出来
     #     是因为它被「场景事实装配」与「配置门位语义」两条访问路径共用，且失效形态不同：
     #     这里坏在读不懂却静默读成缺省值，装配层坏在把读对的表装错。
     #   · rtgi_scene_facts.cpp  = **数据消费层**——两份数据档
-    #     （rgl/data/procedural_presets.lua + <config>/scene.lua/camera.lua）→ 带类型场景事实。
+    #     （rgl/data/presets/procedural_presets.lua + <config>/scene.lua/camera.lua）→ 带类型场景事实。
     #     🔴 闭式侧不 import 引擎、不手抄数值（刀 4b-0 把参数搬进数据档就是为了这条路）。
     #   · rtgi_closed_form.cpp  = **闭式追交层**（纯函数，selftest 直接打）：射线→期望命中 +
     #     逐像素容差（盒 = float32 舍入；球 = 由生成器参数化枚举出的弦高界，决定 C）。

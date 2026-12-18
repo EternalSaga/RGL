@@ -20,7 +20,7 @@
 
 ### 0.1 2026-12-07 更新：Lua 已用于「玩法控制器」，不再只是数据/试点
 
-- 第二个真实消费者 = **村庄试玩控制器**（`rgl/data/play_demo.lua` + `play_script` 宿主）。
+- 第二个真实消费者 = **村庄试玩控制器**（`rgl/data/scripts/play_demo.lua` + `play_script` 宿主）。
   它在帧边界的 postCamera 每帧跑 `on_frame`，用 17 条类型化 FFI 读输入/格子、写
   `Transform`/`AnimationState`；走格、朝向、E 开箱的决策全部在 Lua，C++ 只保留
   `mesh_play_rules` 查询层与写状态原语。
@@ -137,7 +137,7 @@
 
 **背景**：用户明确要求游戏逻辑用 Lua，不用 C++。第一版 C++ 状态机被推翻；重做后：
 
-- **玩法**：`rgl/data/play_demo.lua`（`on_start`/`on_frame`；状态机、常量、日志都在这）。
+- **玩法**：`rgl/data/scripts/play_demo.lua`（`on_start`/`on_frame`；状态机、常量、日志都在这）。
 - **宿主**：`rgl/game/mesh_editor/play_script.cppm` + `play_script_impl.cppm`（pimpl、
   `load`/`frame`/`ffiContractJson`；17 条 `Extern`，context 不进脚本签名）。
 - **规则**：`rgl/game/mesh_editor/mesh_play_rules.cppm`（11 条纯查询；`canStep` 仍留引擎）。
@@ -211,7 +211,7 @@ cmake --build build --target imgqa --parallel 20
 ./build/tools/imgqa/imgqa selftest
 python3 tools/checks/main.py --strict
 
-# P3-play 控制器（无头；脚本 = rgl/data/play_demo.lua）
+# P3-play 控制器（无头；脚本 = rgl/data/scripts/play_demo.lua）
 ./build/tests/rgl_tests -tc='*play_script*'
 just lua-stub-check
 just shot --config-base qa/configs/village_play --name play_base --start-frame 3000

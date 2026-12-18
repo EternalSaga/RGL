@@ -11,7 +11,7 @@ module;
  *
  * ## 本文件的存在理由：本刀的核心风险不是"装不上"，是"该炸的时候不炸"
  *
- * 预设参数从 C++ constexpr 搬进 `rgl/data/procedural_presets.lua` 之后，"单一来源"这句话本身
+ * 预设参数从 C++ constexpr 搬进 `rgl/data/presets/procedural_presets.lua` 之后，"单一来源"这句话本身
  * 什么都不担保（AGENTS 项目哲学第 1 条：单一来源不承重，**访问路径必须消费那个来源**才承重）。
  * 真正承重的是两条**对称**的判据：
  *
@@ -121,7 +121,7 @@ return {
  * 形态照 RGL_GATE_LINT_GOLDEN_DIR）**并在首次装载之前**把它送进装载器。
  *
  * 🔴 每个用到内置档的用例**第一行**都要调它（幂等）。忘记调的用例会在第一次装载时报
- * "数据档打不开（data/procedural_presets.lua）"——红得清楚，不会假绿。
+ * "数据档打不开（data/presets/procedural_presets.lua）"——红得清楚，不会假绿。
  * @return 源树绝对路径；宏没注入 = 直接 FAIL（构建配置漂了，不是"测试环境问题"）
  */
 std::string_view builtinDataPath() {
@@ -251,7 +251,7 @@ TEST_CASE("proc_preset_data：内置档路径在场且可打开（rgl_tests 走�
 	std::ifstream probe{std::string(path)};
 	CHECK(probe.is_open());
 	// 宏给的是**源树**那份（工具侧 tools/proc_preset_data.py 读的也是它），不是 build 副本
-	CHECK(path.find("/rgl/data/procedural_presets.lua") != std::string::npos);
+	CHECK(path.find("/rgl/data/presets/procedural_presets.lua") != std::string::npos);
 	// 覆盖已生效：装载器**不传路径**时用的就是它（正半：能装上）
 	CHECK(proceduralPresetDataPath() == path);
 	CHECK(loadProceduralPresetData().has_value());
@@ -282,7 +282,7 @@ TEST_CASE("proc_preset_data：惰性装载两半边（非 proc_ 类型不碰装�
 	// 🔴 **成对的两半，缺半边等于没测**（本批已两次栽在"只钉一半"上）：
 	// 只测半边 ①，"永远不装载"的假实现全绿；只测半边 ②，"无条件装载"的旧实现也全绿。
 	// 引擎侧的行为判据（出厂缺文件照跑 / proc 缺文件必须炸）是**跑出来的**，
-	// 读数 → docs/rtgi批2_场景TLAS.md §1.9.6；本条钉的是它的**进程内**对应物。
+	// 读数 → git:docs/rtgi批2_场景TLAS.md §1.9.6；本条钉的是它的**进程内**对应物。
 
 	// 半边 ①：非 proc_ 的类型名**不可能是**预设，且不触发装载
 	CHECK_FALSE(procPresetTypeMaybe("model"));
@@ -307,12 +307,12 @@ TEST_CASE("proc_preset_data：惰性装载两半边（非 proc_ 类型不碰装�
 }
 
 TEST_CASE("proc_preset_data：proc 场景在数据档缺失时必须炸（惰性不是「把校验删了」）") {
-	// 半边 ②的**引擎侧**形态：引擎按 CWD 相对路径 `data/procedural_presets.lua` 读，
+	// 半边 ②的**引擎侧**形态：引擎按 CWD 相对路径 `data/presets/procedural_presets.lua` 读，
 	// 而 rgl_tests 的 CWD 不是 build/rgl/ ⟹ 那份相对路径在这里**必然不存在**
 	// （这条同时是"相对路径确实被解析、不是被宏短路"的证据）。
 	// ⚠ 用显式传相对路径而不是改 CWD：测试进程改 CWD 会影响同进程其它用例，不可接受。
 	std::ifstream probe{std::string(kProcPresetDataRelativePath)};
-	INFO("若这条红 = rgl_tests 的 CWD 恰好有 data/procedural_presets.lua，判据要换形态");
+	INFO("若这条红 = rgl_tests 的 CWD 恰好有 data/presets/procedural_presets.lua，判据要换形态");
 	CHECK_FALSE(probe.is_open());
 	const auto got = loadProceduralPresetData(kProcPresetDataRelativePath);
 	REQUIRE_FALSE(got.has_value());

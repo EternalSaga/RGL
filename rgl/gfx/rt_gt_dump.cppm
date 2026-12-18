@@ -24,7 +24,7 @@ export module rt_gt:dump;
  *
  * 🔴 两件全走 `writeIfChanged`（**内容变了才换文件**，不加"要不要落盘"的开关）：门开态每次启动
  * 都跑到这里，而重复启动内容本就相同 ⟹ 静默跳过，磁盘与 mtime 都不动。完整因果 →
- * `docs/rtgi批2_场景TLAS.md` §1.8（刀 4 立的理由，本刀原样继承，不重述）。
+ * `git:docs/rtgi批2_场景TLAS.md` §1.8（刀 4 立的理由，本刀原样继承，不重述）。
  */
 
 import rt_gt;     // clang 不给 partition 单元隐式 import 主接口——必须显式（RtGtInput 经它可见）

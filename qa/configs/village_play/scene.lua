@@ -93,13 +93,13 @@ return {
     -- P3-play 村庄试玩控制器：**玩法逻辑住 Lua，不住 C++**（用户裁决 2026-12-06）。
     -- 本块只说两件事："跑哪份脚本" + "哪两枚资产是主角/宝箱"。
     --   script      = 控制器本体，**CWD 相对**（引擎 CWD = build/rgl/，与 physics.script 同一条
-    --                 运行期资源惯例；源文件 = rgl/data/play_demo.lua，由 copy_play_script 拷进来）
+    --                 运行期资源惯例；源文件 = rgl/data/scripts/play_demo.lua，由 copy_play_script 拷进来）
     --   hero_asset / chest_asset = scene.lua 的首次出现序（10=hero 11=chest），用来在 CellMap
     --                 的资产池里认出实体；chest 同时用来查 doc 里那条摆放（射程中心 + 日志 id）
     -- 🔴 出生格 / 速度 / 射程 **不在这里**：它们是玩法参数，唯一来源 = play_demo.lua 顶部常量。
     -- 配置侧再镜像一份就有两份真相（改一处漏一处的形态）。删掉本块 = 试玩层一行都不接。
     play = {
-        script = "data/play_demo.lua",
+        script = "data/scripts/play_demo.lua",
         hero_asset = 10,
         chest_asset = 11,
     },

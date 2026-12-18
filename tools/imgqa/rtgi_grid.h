@@ -2,7 +2,7 @@
 #define RGL_IMGQA_RTGI_GRID_H
 // rtgi_grid.h —— `imgqa rtgi-grid`（RTGI 批 2 刀 5：世界空间 SH9 探针网格的闭式对拍）的跨 TU 面。
 //
-// ## 这台仪器判什么（brief = docs/rtgi批2_场景TLAS.md §1.11）
+// ## 这台仪器判什么（brief = git:docs/rtgi批2_场景TLAS.md §1.11）
 //
 // 引擎开着 rtgi 起跑 → 读烘焙落盘的 `rtgi_grid_probes.bin` + `rtgi_grid_rays.bin` +
 // `rtgi_grid_cells_r{R}.bin` / `rtgi_grid_cells_r{4R}.bin` → **独立第二实现**算出每个探针每个

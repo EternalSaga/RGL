@@ -17,7 +17,7 @@ C++ 负责 `applyFeaturePlan`、编译和执行。**没有采用**数据表式�
 | `lua_config`（`rgl/base/lua_config.cppm`） | LuaTable 数据档解析 | `configs/render_graph.lua` 的 attachments/passes 走这里；空表 = 内建图 |
 | typed FFI（`physics_script` / `play_script`） | `Extern` 函数、聚合实参、`LuaFunction`、`Result`、严格全局 | 证明 Lua 可以每帧做少量类型化跨界调用，不靠字符串协议 |
 | `apigen.py`（`third_party/lua_cpp/tools/ffi`） | libclang 从 C++ AST 取字段名/顺序/参数名；运行时注册表提供语义；生成类型表 + Lua stub；`check` 逐字节对账 | 自动绑定的地基 |
-| graph plan 对象模型 | `graph_new()` + `GraphPlan` / `PassBuilder` / `AttachmentBuilder`；绑定胶水全部由 `apigen` 生成 | 图 plan 的最终作者化形态；生产实例 = `rgl/data/water_plan.lua` |
+| graph plan 对象模型 | `graph_new()` + `GraphPlan` / `PassBuilder` / `AttachmentBuilder`；绑定胶水全部由 `apigen` 生成 | 图 plan 的最终作者化形态；生产实例 = `rgl/data/plans/water_plan.lua` |
 
 所以“Lua 只能读表”是误读：**配置层用 LuaTable，脚本层用 typed FFI + 对象模型**，两条都成立。
 
@@ -49,7 +49,7 @@ C++ applyFeaturePlan → compileRenderGraph → CompiledRenderGraph
 
 ### 3.2 特性 plan：对象 builder（最终形态）
 
-摘自 `rgl/data/water_plan.lua`（生产 plan）：
+摘自 `rgl/data/plans/water_plan.lua`（生产 plan）：
 
 ```lua
 local g = graph_new()
@@ -268,7 +268,7 @@ S3 的额外产出（2026-12-12）：
 - `rgl/scene/render_graph_model.cppm`：`RgGraphDesc` / `RgEditOp` 的现行类型。
 - `rgl/scene/render_graph_config.cppm`：LuaTable 基础图解析。
 - `rgl/scene/render_graph_feature_compiler.cppm`：plan/ops/refusal 的 C++ 契约。
-- `rgl/data/water_plan.lua`：生产 Lua plan 模板。
+- `rgl/data/plans/water_plan.lua`：生产 Lua plan 模板。
 - `just lua-graph-api` / `just lua-graph-api-check` / `just lua-stub` / `just lua-stub-check`。
 
 ## 11. 下一步
@@ -319,7 +319,7 @@ SPV = barrier 推导、描述符布局、entry point、DEP 闭包全部没有出
 
 水面是“游戏风格”特性的样板：可选、可开关、需要图接线和参数，但不改内核。
 
-- 生产 plan = `rgl/data/water_plan.lua`（W2b）；C++ `planWater` 只留测试 oracle，
+- 生产 plan = `rgl/data/plans/water_plan.lua`（W2b）；C++ `planWater` 只留测试 oracle，
   生产静态表里没有它。节点体与 water 着色器仍是模块/注册项。
 - v0 形状：只读 `scene_hdr` + depth，插在 tonemap 前，并 redirect tonemap 的色输入；
   与 TAA/FSR/SSR/ao_apply 互斥（水面尚未接后处理链），违反 = 结构化 invalidEdit、启动期拒图。

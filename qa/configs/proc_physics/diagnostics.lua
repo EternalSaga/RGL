@@ -20,7 +20,7 @@ return {
     texture_force_unorm = false,
     profiler = 0,
     imgui = false,
-    -- 物理演示是**脚本开发场**：开配置热重载 = 改 `rgl/data/physics_demo.lua` 下一帧生效
+    -- 物理演示是**脚本开发场**：开配置热重载 = 改 `rgl/data/scripts/physics_demo.lua` 下一帧生效
     -- （帧边界换入，on_start 重跑、脚本 spawn 的塔/球先拆；口径 → physics_script::reload）。
     -- 同一条链还会热套 scene/camera/log_level 与 runtime.lua 的 rtgi.denoise 五枚——那些
     -- 字段都是就地改 ctx 活值，不改图形态；本目录的日常用途（看物理）不受影响。

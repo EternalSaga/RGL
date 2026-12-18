@@ -41,7 +41,7 @@ module;
  * 堵法不在本文件（给 DeviceContext 加一个只为测试存在的 getter = 无判据的预留接口），
  * 而是 RTGI 批 1 刀 3b 的第一条验收：门开态真建一枚 AS，建不出来即红
  *（`VUID-vkCmdBuildAccelerationStructuresKHR-accelerationStructure-08923`）。
- * 读数与推理 → `docs/rtgi批1_加速结构装配.md` §6b。
+ * 读数与推理 → `git:docs/rtgi批1_加速结构装配.md` §6b。
  */
 #include <doctest/doctest.h>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import 带进来

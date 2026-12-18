@@ -125,10 +125,10 @@ rgl_keep_existing_village(ASSET_RGL_LUA_SOURCES ${ASSET_RGL_LUA_SOURCES})
 rgl_copy_files(ASSET_RGL_LUA_OUTPUTS models ${ASSET_RGL_LUA_SOURCES})
 add_custom_target(copy_asset_profiles ALL DEPENDS ${ASSET_RGL_LUA_OUTPUTS})
 
-# ─── rgl/data/*.lua → build data/（RTGI 批 2 刀 4b-0：程序化预设的**参数本体**）──────
+# ─── rgl/data/presets/*.lua → build data/presets/（RTGI 批 2 刀 4b-0：程序化预设的**参数本体**）──
 # 🔴 **不是配置**：它进不了 configs/，否则会被 `--config-base` 按目录复制走 ⟹ "每份验证配置
-# 各带一份内置资产几何" = 按目录复制的第二个真相源（裁决全文 → docs/rtgi批2_场景TLAS.md §1.9.2）。
-# 但它与 configs/ 那族**同一条运行期资源惯例**：引擎按 **CWD 相对路径** `data/procedural_presets.lua`
+# 各带一份内置资产几何" = 按目录复制的第二个真相源（裁决全文 → git:docs/rtgi批2_场景TLAS.md §1.9.2）。
+# 但它与 configs/ 那族**同一条运行期资源惯例**：引擎按 **CWD 相对路径** `data/presets/procedural_presets.lua`
 # 读（引擎 CWD = build/rgl/），相对路径常量的唯一出处 = `rgl/procedural_preset_data.cppm` 的
 # `kProcPresetDataRelativePath`——**本条的 DEST_SUB 必须与它一致**，常驻判据 =
 # `tests/test_procedural_preset_data.cppm` 的「相对路径常量与构建期拷贝同一条路径」那条
@@ -139,27 +139,27 @@ add_custom_target(copy_asset_profiles ALL DEPENDS ${ASSET_RGL_LUA_OUTPUTS})
 # 而 proc 场景少了它**必须炸**（两半判据的实测读数都在 §1.9.6）。
 # 新增数据档需在此加一行 + just config（照 MODEL_GLB 形态）。
 set(PROC_PRESET_DATA_SOURCES
-    "${PROJECT_SOURCE_DIR}/rgl/data/procedural_presets.lua")
-rgl_copy_files(PROC_PRESET_DATA_OUTPUTS data ${PROC_PRESET_DATA_SOURCES})
+    "${PROJECT_SOURCE_DIR}/rgl/data/presets/procedural_presets.lua")
+rgl_copy_files(PROC_PRESET_DATA_OUTPUTS data/presets ${PROC_PRESET_DATA_SOURCES})
 add_custom_target(copy_proc_preset_data ALL DEPENDS ${PROC_PRESET_DATA_OUTPUTS})
 
-# ─── rgl/data/physics_demo.lua → build/data/（物理脚本 system 的示例）────────────
+# ─── rgl/data/scripts/physics_demo.lua → build/data/scripts/（物理脚本 system 示例）────────
 # 与上面同一条运行期资源惯例（CWD 相对 `data/`）。脚本由 `physics_script` 用
 # lua_cpp 装载；缺文件 = 配置点名要跑脚本却打不开 ⟹ 启动期抛，不静默降级。
 # 新增脚本照此加一行（或把此块扩成目录 copy；第一版只有一份示例）。
 set(PHYSICS_SCRIPT_SOURCES
-    "${PROJECT_SOURCE_DIR}/rgl/data/physics_demo.lua")
-rgl_copy_files(PHYSICS_SCRIPT_OUTPUTS data ${PHYSICS_SCRIPT_SOURCES})
+    "${PROJECT_SOURCE_DIR}/rgl/data/scripts/physics_demo.lua")
+rgl_copy_files(PHYSICS_SCRIPT_OUTPUTS data/scripts ${PHYSICS_SCRIPT_SOURCES})
 add_custom_target(copy_physics_script ALL DEPENDS ${PHYSICS_SCRIPT_OUTPUTS})
 
-# ─── rgl/data/play_demo.lua → build/data/（P3-play 村庄试玩的**控制器**）─────────
+# ─── rgl/data/scripts/play_demo.lua → build/data/scripts/（P3-play 村庄试玩控制器）──────
 # 同一条运行期资源惯例（CWD 相对 `data/`，引擎 CWD = build/rgl/）。这份脚本是玩法本体
 # （走格/朝向/E 开箱），由 `play_script` 宿主装载、由 `scene.lua` 的 `play.script` 点名。
 # 🔴 缺文件 = 配置点名要跑控制器却打不开 ⟹ `main:play` warn + 不接线（画面退回静态 doc 态），
 # 与 physics 那条同一口径：不做"静默画成没有试玩"的降级。
 set(PLAY_SCRIPT_SOURCES
-    "${PROJECT_SOURCE_DIR}/rgl/data/play_demo.lua")
-rgl_copy_files(PLAY_SCRIPT_OUTPUTS data ${PLAY_SCRIPT_SOURCES})
+    "${PROJECT_SOURCE_DIR}/rgl/data/scripts/play_demo.lua")
+rgl_copy_files(PLAY_SCRIPT_OUTPUTS data/scripts ${PLAY_SCRIPT_SOURCES})
 add_custom_target(copy_play_script ALL DEPENDS ${PLAY_SCRIPT_OUTPUTS})
 
 # ─── assets/audio/** → build audio/（村庄试玩三路声音）────────────────────────────
@@ -172,12 +172,12 @@ set(AUDIO_ASSET_SOURCES
 rgl_copy_files(AUDIO_ASSET_OUTPUTS audio/village_play ${AUDIO_ASSET_SOURCES})
 add_custom_target(copy_audio_assets ALL DEPENDS ${AUDIO_ASSET_OUTPUTS})
 
-# ─── rgl/data/water_plan.lua → build/data/（W2b：水面生产 plan）─────────────────
+# ─── rgl/data/plans/water_plan.lua → build/data/plans/（W2b：水面生产 plan）──────────────
 # 同一条运行期资源惯例（CWD 相对 `data/`，引擎 CWD = build/rgl/）；门关不读，门开缺档 =
 # LuaPlanProvider 装载失败 = 启动期拒图（不回落 C++ plan）。
 set(WATER_PLAN_SOURCES
-    "${PROJECT_SOURCE_DIR}/rgl/data/water_plan.lua")
-rgl_copy_files(WATER_PLAN_OUTPUTS data ${WATER_PLAN_SOURCES})
+    "${PROJECT_SOURCE_DIR}/rgl/data/plans/water_plan.lua")
+rgl_copy_files(WATER_PLAN_OUTPUTS data/plans ${WATER_PLAN_SOURCES})
 add_custom_target(copy_water_plan ALL DEPENDS ${WATER_PLAN_OUTPUTS})
 
 # ─── assets/<dir>/*.png → build skybox/<dir>/（Phase 5.5）────────────────────

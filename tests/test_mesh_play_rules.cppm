@@ -9,7 +9,7 @@ module;
  * origin (-2,-2)、一条 2×2 宝箱摆在 (4,2) ⟹ 占 (4,2)(5,2)(4,3)(5,3)）；期望值全部闭式手算。
  *
  * 🔴 **本文件不测玩法状态机**（走格顺序、progress、朝向、E 射程判定都不在这里）：那些住
- * `rgl/data/play_demo.lua`（用户裁决：游戏逻辑用 Lua），判据 = tests/test_play_script.cppm
+ * `rgl/data/scripts/play_demo.lua`（用户裁决：游戏逻辑用 Lua），判据 = tests/test_play_script.cppm
  * （真脚本 + 真宿主）与端到端截图。本文件只钉"Lua 拿不到的那部分事实"——查询判据一旦漂了，
  * 脚本再正确也会走进宝箱或涉水。
  *

@@ -12,7 +12,7 @@ module;
  *
  * ## 这条判据在测什么（三样都是真的）
  *  1. **真宿主**：`PlayScript`（不是替身），FFI 注册、State 生命周期、每帧 `call` 全走生产路径；
- *  2. **真脚本**：`rgl/data/play_demo.lua`（宏 `RGL_PLAY_DEMO_SCRIPT` 指源树那份）。
+ *  2. **真脚本**：`rgl/data/scripts/play_demo.lua`（宏 `RGL_PLAY_DEMO_SCRIPT` 指源树那份）。
  *     夹具里绝不另写一份"长得一样的"Lua —— 那等于没测（脚本改了测试不红 = 假绿）；
  *  3. **真地图**：`qa/configs/village_play/data/{cell_map,terrain.rgl}.lua` 经引擎自己的
  *     `parseTerrainSidecar` + `mergeTerrainDoc` 解析出来的那张 32×32（含 id=31 的宝箱摆放）。

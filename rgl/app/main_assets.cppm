@@ -492,7 +492,7 @@ void applySceneDefaultsFromSidecars(SceneConfig& scene, const UploadedAssets& as
  * 参数：`main_impl.cppm` 实测 498/500 代码行，多一个参数就没地方放（按职责拆 main_impl 是
  * 另一刀的事，不该由本刀顺手做）；理由全文 → `play_script.cppm` 的 `PlayRequest` 注释。
  * 🔴 本函数只搬"哪份脚本 + 两枚资产身份"。速度/出生格/射程是**玩法参数**，住
- * `rgl/data/play_demo.lua`；在这里镜像一份就有两份真相（改一处漏一处的形态）。
+ * `rgl/data/scripts/play_demo.lua`；在这里镜像一份就有两份真相（改一处漏一处的形态）。
  */
 void buildPlayRequestFromSceneConfig(const SceneConfig& scene, entt::registry& registry) {
 	if (scene.playScript.empty())

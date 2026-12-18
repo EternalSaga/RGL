@@ -135,7 +135,7 @@ CompiledGraphResult compileEarlyGraph(const RuntimeConfig& runtime,
 }
 
 /**
- * W2b：按 runtime 的 water 门装载 Lua plan provider（`rgl/data/water_plan.lua`）。
+ * W2b：按 runtime 的 water 门装载 Lua plan provider（`rgl/data/plans/water_plan.lua`）。
  * 门关 = 返回空（不读脚本）；门开但装载失败 = 返回空 + error。
  * @param runtime 运行配置（只读 water.enabled）
  * @param error 失败消息
@@ -147,9 +147,9 @@ std::shared_ptr<const RgPlanProvider> loadWaterPlanProvider(const RuntimeConfig&
 	if (!runtime.water.enabled)
 		return {};
 #ifdef RGL_SOURCE_ROOT
-	const std::string path = std::string{RGL_SOURCE_ROOT} + "/data/water_plan.lua";
+	const std::string path = std::string{RGL_SOURCE_ROOT} + "/data/plans/water_plan.lua";
 #else
-	const std::string path = "data/water_plan.lua";  // 打包态：CWD = build/rgl，由 RglRuntimeAssets 拷贝
+	const std::string path = "data/plans/water_plan.lua";  // 打包态：CWD = build/rgl，由 RglRuntimeAssets 拷贝
 #endif
 	auto provider = std::make_shared<LuaPlanProvider>();
 	if (!provider->load("water", path, error))

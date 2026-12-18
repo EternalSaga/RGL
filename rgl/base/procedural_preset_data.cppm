@@ -1,5 +1,5 @@
 /**
- * procedural_preset_data —— 程序化预设**数据档**（`rgl/data/procedural_presets.lua`）的
+ * procedural_preset_data —— 程序化预设**数据档**（`rgl/data/presets/procedural_presets.lua`）的
  * **装载生命周期**（**纯 CPU、零设备**，rlbase）：按哪条路径装载、什么时候装载（惰性）、
  * 装载几次（进程内一份）、失败怎么出声（抛）。类型与判据本体在 `procedural_preset_types`
  * （本模块 `export import` 它，消费者只需 import 本模块），**解析与校验在 `procedural_preset_parse`**。
@@ -42,7 +42,7 @@ namespace RGL {
  *
  * 🔴 本仓对**运行期资源**的惯例：程序按 CWD 相对路径读，构建期 `copy_if_different` 增量拷贝
  * （`cmake/RglRuntimeAssets.cmake` 头部两行写明），configs / models / skybox / env 全走那条，
- * 本档也走。引擎 CWD = `build/rgl/` ⟹ 实际读的是 `build/rgl/data/procedural_presets.lua`。
+ * 本档也走。引擎 CWD = `build/rgl/` ⟹ 实际读的是 `build/rgl/data/presets/procedural_presets.lua`。
  * **不烘源码树绝对路径**：那会让"把 build 目录拷走 / 源码树挪位置"直接起不来，且出厂场景会
  * 因为一个它根本不用的调试资产参数多一条启动失败路径（本刀实测：mv 走数据档 → `just smoke` RC=1）。
  *
@@ -51,7 +51,7 @@ namespace RGL {
  * `tests/test_procedural_preset_data.cppm` 的「相对路径常量与构建期拷贝同一条路径」
  * （断言源树绝对路径以本常量结尾，漂了即红）。
  */
-export constexpr std::string_view kProcPresetDataRelativePath = "data/procedural_presets.lua";
+export constexpr std::string_view kProcPresetDataRelativePath = "data/presets/procedural_presets.lua";
 
 /**
  * 程序化预设类型名的**公共前缀**（惰性装载的判据，见 `proceduralPresetOf`）。
@@ -78,7 +78,7 @@ export bool procPresetTypeMaybe(std::string_view type);
  * 🔴 **这里刻意不看任何编译期宏**：`#ifdef` 看的是"编译该定义所在 TU 时"的宏状态，而本模块的
  * 实现编在 rlbase 里——把 `RGL_PROCEDURAL_PRESET_DATA` 写进本函数的实现，rlbase 上没有那个宏
  * （只有 `rgl_tests` 有），测试目标**永远拿不到它**（本刀实测踩过：装载器报
- * "数据档打不开（data/procedural_presets.lua）"）。
+ * "数据档打不开（data/presets/procedural_presets.lua）"）。
  * ⟹ 测试侧改用运行期覆盖 `setProceduralPresetDataPathForTest`（宏在**测试自己的 TU** 里展开，
  * 先例 = `RGL_GATE_LINT_GOLDEN_DIR` 在 `tests/test_gate_lint.cppm` 里直接判宏）。
  * @return 已设覆盖则给覆盖值，否则给 CWD 相对路径
@@ -91,7 +91,7 @@ export std::string_view proceduralPresetDataPath();
  * 🔴 为什么需要它、又为什么**不能**用编译期宏：本模块的实现编在 rlbase 里，
  * `#ifdef RGL_PROCEDURAL_PRESET_DATA` 看的是"编译那个 TU 时"的宏状态，而 rlbase 上
  * **没有**这个宏（只有 `rgl_tests` 有）⟹ 把宏写进 `proceduralPresetDataPath()` 的实现，
- * 测试目标永远拿不到它（本刀实测踩过：装载器报"数据档打不开（data/procedural_presets.lua）"）。
+ * 测试目标永远拿不到它（本刀实测踩过：装载器报"数据档打不开（data/presets/procedural_presets.lua）"）。
  * 而把宏挂到 rlbase 上又等于"烘源码树绝对路径进二进制"——正是本刀要改掉的那个毛病。
  * ⟹ 引擎侧**恒为 CWD 相对路径**；`rgl_tests` 的 CWD 不是 `build/rgl/`，由测试自己把
  * 源树绝对路径（宏 `RGL_PROCEDURAL_PRESET_DATA`，定义在 `tests/CMakeLists.txt`）

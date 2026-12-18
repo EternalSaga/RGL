@@ -398,7 +398,7 @@ export CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeCo
 	bool sceneHasTransmission = false);
 
 /**
- * W2b：按 runtime 的 water 门装载 Lua plan provider（`rgl/data/water_plan.lua`）。
+ * W2b：按 runtime 的 water 门装载 Lua plan provider（`rgl/data/plans/water_plan.lua`）。
  * 门关 = 返回空（不读脚本）；门开但脚本装载失败 = 返回空 + error，调用方拒启动。
  * @param runtime 运行配置（只读 water.enabled）
  * @param error 失败消息
@@ -554,7 +554,7 @@ export std::optional<std::string> modelDedupKeyOf(const SceneEntityDesc& ent);
 /**
  * RTGI 批 1 刀 5b：遍历资产表的每个网格资产，逐个建一枚 BLAS，最后一次性提交（门开才执行）。
  *
- * 这条真实调用就是 `docs/rtgi批1_加速结构装配.md` §6b 的 **M3** 的堵法：「三条扩展照 push、特性结构
+ * 这条真实调用就是 `git:docs/rtgi批1_加速结构装配.md` §6b 的 **M3** 的堵法：「三条扩展照 push、特性结构
  * 不链」在 `vkCreateDevice` 上零报错，冒烟与单测都抓不到，只有第一次真正调 AS 构建入口才炸
  * （`VUID-vkCmdBuildAccelerationStructuresKHR-accelerationStructure-08923`）。
  *
@@ -634,10 +634,10 @@ export void runRtgiProbe(RtgiProbe& probe, const RtAssembly& rtAssembly, entt::r
 
 /**
  * RTGI 批 2 刀 5：门开时跑一次启动期 SH9 探针网格烘焙（形式 1 的缓存本体，**零消费者**——
- * 不接光照、不改任何 frag、不动渲染图；brief → `docs/rtgi批2_场景TLAS.md` §1.11）。从
+ * 不接光照、不改任何 frag、不动渲染图；brief → `git:docs/rtgi批2_场景TLAS.md` §1.11）。从
  * `RtAssembly` 取 TLAS 设备地址/尺寸/实例数，从 registry 取逐实例 baseColor（决定 C 的颜色
  * 来源 = `view<MeshRef, MaterialRef>` → `AssetTable::getMaterial`，与闭式侧读的
- * `rgl/data/procedural_presets.lua` 同一来源），从 RuntimeConfig 取网格参数（决定 F），
+ * `rgl/data/presets/procedural_presets.lua` 同一来源），从 RuntimeConfig 取网格参数（决定 F），
  * 喂给 `RtgiBake::run`。门关 = 调用点整条不进（零分配零 shader object 零命令）。
  *
  * 🔴 调用时序契约：`buildSceneTlas` **之后**（烘焙吃 TLAS 设备地址；与 `runRtgiProbe` 互不

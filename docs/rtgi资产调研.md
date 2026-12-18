@@ -40,7 +40,7 @@
 - **来源**：`loadGltfModel` 解析 glb 后**逐 primitive 去索引展开**成 `ModelVertex`（48B 交错：
   position@0 / normal@12 / uv@24 / tangent@32）→ `rgl/base/gltf_loader.cppm:18-23`、
   `rgl/generated/model_types_generated.cppm`（`static_assert(sizeof(ModelVertex)==48)`，
-  `docs/rtgi批1_加速结构装配.md:49-52`）。
+  `git:docs/rtgi批1_加速结构装配.md:49-52`）。
 - **doubleSided 背面副本**：加载期对 doubleSided primitive 追加绕序翻转 + 法线取反的拷贝，
   **顶点数与三角形数同时翻倍** → `rgl/base/gltf_loader_impl.cppm:459-482`（`duplicateForDoubleSided`）、
   `:623-624`（调用点）。
@@ -77,7 +77,7 @@
 
 > 本轮实测：`meshlet_pack --verify --stats`（簇侧全数）、python 解析 glb（doubleSided/池大小）。
 > 沿用旧读数（未重跑，需 GPU+引擎）：471 MiB AS、315 ms 构建（`docs/rtgi_plan.md:88-96`、
-> `docs/rtgi批1_加速结构装配.md:486`）。
+> `git:docs/rtgi批1_加速结构装配.md:486`）。
 
 | 项 | 路 A（去索引池，**现状**） | 路 B（簇 L0，§9.1 原案） | 出处 / 口径 |
 |---|---|---|---|
@@ -92,7 +92,7 @@
 
 **推算公式（路 B AS）**：`471 MiB × (2,832,120 / 3,111,330) ≈ 428 MiB`。
 依据 = 「AS 尺寸跟**三角形数**走，没被量出来的是顶点数与索引宽度在大网格上的影响」
-→ `docs/rtgi批1_加速结构装配.md:150`（C3 变异：2→1 三角，as 576B→384B）。**非实测，是一阶估计。**
+→ `git:docs/rtgi批1_加速结构装配.md:150`（C3 变异：2→1 三角，as 576B→384B）。**非实测，是一阶估计。**
 
 **§9.1 的 34MB 复核（怎么来的）**：`2,832,120(L0 三角) × 3(索引/三角) × 4B(uint32) = 33,985,440 B ≈ 34 MB`。
 它 = 「把簇 L0 的 8bit 局部索引 + remap 解回全局 uint32 索引」需要的新 buffer。

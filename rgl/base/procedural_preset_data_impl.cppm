@@ -12,7 +12,7 @@ module;
  *     （惰性早退过头 ⟹ 出厂场景被拖去要文件；寻址漂 ⟹ 烘了源码树绝对路径；
  *      首装旗说谎 ⟹ "永远不装载"的假实现全绿）。
  * 两套判据互不相干，压在一个文件里会互相掩护，而 4b-1（闭式追交器）要加的校验**只属于前一侧**。
- * 完整裁决 → `procedural_preset_parse.cppm` 头注释 + docs/rtgi批2_场景TLAS.md §1.9.6。
+ * 完整裁决 → `procedural_preset_parse.cppm` 头注释 + git:docs/rtgi批2_场景TLAS.md §1.9.6。
  *
  * 【搬移无损性】本单元的函数体逐字搬自拆分前的自己（除 loadProceduralPresetData 的调用序列
  * 整段搬进 parseProceduralPresetFile），非注释行多重集差 = 0 的核对与读数 → §1.9.6。

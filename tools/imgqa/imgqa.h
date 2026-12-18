@@ -1183,7 +1183,7 @@ int cmdProbe(const std::string& configDir, int x, int y, Vec3 albedo, double rou
     double metallic, Vec3 l, double intensity, int tol, bool lightOverride = false);
 
 /// 逐像素闭式对拍（RTGI 批 2 刀 4b-1，`rtgi-hits`）：引擎开着 rtgi.enabled 起跑 → 读探针
-/// dump 的 rays/hits bin → 独立第二实现（场景事实只来自 rgl/data/procedural_presets.lua +
+/// dump 的 rays/hits bin → 独立第二实现（场景事实只来自 rgl/data/presets/procedural_presets.lua +
 /// <config>/scene.lua，闭式侧**不 import 引擎**）逐像素对拍 (hitKind, instanceIndex,
 /// distanceT)。判据成对：正半 = 真实射线全过；反半 = hits 字节注入必须恰红在注入格。
 /// entities 全 proc 预设 → 全量 + 反半；含 glb（cube 已删除）→ 弱判据（格式 + 非平凡性，🔴 不判

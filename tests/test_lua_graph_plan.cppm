@@ -126,9 +126,9 @@ return { plan = plan }
 /** 生产 water_plan.lua 的源树路径（测试 target 有 RGL_MODULE_SRC_DIR）。 */
 std::string waterPlanPath() {
 #ifdef RGL_MODULE_SRC_DIR
-	return std::string{RGL_MODULE_SRC_DIR} + "/data/water_plan.lua";
+	return std::string{RGL_MODULE_SRC_DIR} + "/data/plans/water_plan.lua";
 #else
-	return "rgl/data/water_plan.lua";
+	return "rgl/data/plans/water_plan.lua";
 #endif
 }
 

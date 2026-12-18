@@ -50,7 +50,7 @@ export struct TlasInstanceDesc {
 	 * 世界矩阵（**绝对空间**，double = 唯一被写的那份世界矩阵那一层）。
 	 * 取 double 而不是 float：减 RT 原点 + 收窄只发生在 `placeTlasInstances` 一处（且被单测钉住），
 	 * 而"谁负责收窄"若散在调用点，第二个消费者出现时就会有两种答案。⚠ 它与光栅那份的对账
-	 * 红线 → `docs/rtgi批2_场景TLAS.md` §1.1 决定 B。
+	 * 红线 → `git:docs/rtgi批2_场景TLAS.md` §1.1 决定 B。
 	 */
 	glm::dmat4 world{1.0};
 	/**

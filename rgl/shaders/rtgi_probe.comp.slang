@@ -1,7 +1,7 @@
 // rtgi_probe.comp.slang —— RTGI 批 2 刀 4：引擎里第一个真的追射线的 pass（启动期一次性探针）。
 //
 // 吃刀 3 建好的 TLAS，逐条追 CPU 侧生成的主射线，输出**命中事实**（不是颜色）——
-// 范围改判与交付形态 → `docs/rtgi批2_场景TLAS.md` §1.7。与夹具 `tests/shaders/rt_hit.comp.slang`
+// 范围改判与交付形态 → `git:docs/rtgi批2_场景TLAS.md` §1.7。与夹具 `tests/shaders/rt_hit.comp.slang`
 // 的差别只有三处：绑定走引擎的 descriptor heap + shader object（夹具刀 2 已实测该通路，TC4/TC5）、
 // 元素类型住可 import 的 `rtgi_probe.slang`（R3 闸门，夹具不在扫描面才躲过）、射线由 CPU 生成
 // （射线由 CPU 生成——债-164 起与 TLAS 同在 **RT 原点空间**：装配层减好 rtOrigin 再上传，

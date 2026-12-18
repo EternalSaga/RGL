@@ -12,7 +12,7 @@
 // 先例 = 同一仪器的 sh/replay/inject/engine/arms/judge 那条「按被测层切」的缝（rtgi_grid.h 头注释）。
 //
 // 判据本体（四条 + 两条「不许」的权威全文）→ tools/imgqa/data/judgments.lua 浅臂段 +
-// docs/rtgi批2_场景TLAS.md §1.12.2；编排与分流 → rtgi_grid.cpp::runWeakArm。
+// git:docs/rtgi批2_场景TLAS.md §1.12.2；编排与分流 → rtgi_grid.cpp::runWeakArm。
 #include "rtgi_grid_judge.h"
 
 #include "rtgi_grid.h"

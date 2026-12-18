@@ -373,7 +373,7 @@ void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky,
 
 /**
  * RTGI 批 2 刀 5：门开时跑一次启动期 SH9 探针网格烘焙（契约见 main.cppm 声明处；
- * brief → `docs/rtgi批2_场景TLAS.md` §1.11）。
+ * brief → `git:docs/rtgi批2_场景TLAS.md` §1.11）。
  *
  * 颜色表按 **objectSlot 稠密排布**（决定 A 的兑现点，同 TLAS 实例数组）：扫
  * `view<MeshRef, MaterialRef>`，每枚实体把 `AssetTable::getMaterial(...).baseColor` 的

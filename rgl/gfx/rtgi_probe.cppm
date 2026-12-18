@@ -15,7 +15,7 @@ export import rtgi_probe_types_generated;  // RtgiProbeRay / RtgiProbeHit（布�
 
 /**
  * rtgi_probe —— 引擎里**第一个真的追射线**的 pass：启动期跑一次的 ray query 命中探针
- * （RTGI 批 2 刀 4，rlgfx）。范围改判成"启动期一次性"的理由 → `docs/rtgi批2_场景TLAS.md` §1.7.1。
+ * （RTGI 批 2 刀 4，rlgfx）。范围改判成"启动期一次性"的理由 → `git:docs/rtgi批2_场景TLAS.md` §1.7.1。
  *
  * ## 它证明什么（批 1/2/3 到今天才第一次能问的问题）
  *
@@ -240,7 +240,7 @@ export [[nodiscard]] std::optional<std::vector<std::byte>> readFileBytes(const c
  * 也**不用"哈希输入、输入没变就跳过"**：那个哈希必须列全能改变输出的每一样东西
  * （场景 / 相机 / 分辨率 / 预设 / **探针 shader 自己的二进制**），漏一项就给出**一张看起来很新的
  * 过期命中图**——比输出就不用列清单，比较对象本身就是全部输入的函数。
- * 完整因果 → `docs/rtgi批2_场景TLAS.md` §1.8。
+ * 完整因果 → `git:docs/rtgi批2_场景TLAS.md` §1.8。
  *
  * @param path 目标路径（相对 CWD）
  * @param bytes 本次要写的内容

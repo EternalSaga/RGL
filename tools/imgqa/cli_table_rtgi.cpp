@@ -24,7 +24,7 @@ std::vector<SubcommandSpec> rtgiHitsSpecs()
             },
             {
                 "判什么：引擎开着 rtgi.enabled 起跑 → 读探针落盘的 rtgi_probe_rays.bin + "
-                "rtgi_probe_hits.bin → 闭式侧（场景事实只来自 rgl/data/procedural_presets.lua "
+                "rtgi_probe_hits.bin → 闭式侧（场景事实只来自 rgl/data/presets/procedural_presets.lua "
                 "+ <config>/scene.lua，一个数值不手抄）算出每条射线该打中什么 → 逐像素比 "
                 "(hitKind, instanceIndex, distanceT)。决定 A：射线吃引擎 dump 的，闭式侧不算"
                 "相机；决定 B：primitiveIndex 只作合法区间信息位；决定 C：球的容差由网格参数"

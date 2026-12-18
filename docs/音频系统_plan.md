@@ -33,7 +33,7 @@
   - **script_spike 当时未验**“插件自身也是 `.cppm` 编译成 `.so`”；开工第一步先做一个极小目标钉死这一点。
 - 村庄试玩现状（接线依据）：
   - 配置：`qa/configs/village_play/scene.lua` 的顶层 `play` 块（只声明脚本与主角/宝箱 asset id）。
-  - 玩法：`rgl/data/play_demo.lua`，FFI 宿主是 `rgl/game/mesh_editor/play_script.cppm` / `play_script_impl.cppm`，调研时 17 条 extern（实现后 19 条，见 §9）。
+  - 玩法：`rgl/data/scripts/play_demo.lua`，FFI 宿主是 `rgl/game/mesh_editor/play_script.cppm` / `play_script_impl.cppm`，调研时 17 条 extern（实现后 19 条，见 §9）。
   - 帧槽：`rgl/base/frame_hooks.cppm` 只有 `preCamera` / `postCamera` 两个具名槽。
   - 装配顺序：`main:assets` 的 `applySidecarDerivedFacts` 先把 `PlayRequest` 放进 registry ctx；
     `main:wiring` 的 `wireHotReload` 末尾调用 `wireCellMapDrain`，再到 `wirePlay`，此时 `wirePlay`
@@ -127,7 +127,7 @@ Camera ctx ──每帧取位置/前向/上方向──▶ main:audio ──▶ 
   - 二者只在 registry ctx 有 `GameEventQueue` 时追加，否则 no-op；不 import 任何音频模块。
   - 更新 `tools/play_script_api.hpp`、`tools/lua/play_demo_api.lua`、契约 dump producer 与
     `tests/test_play_script.cppm` 的 extern 清单（17 → 19 条），跑 `just lua-stub-check`。
-- `rgl/data/play_demo.lua`：
+- `rgl/data/scripts/play_demo.lua`：
   - 每次 `beginStep`（包含连续走动时 `arrive()` 后立刻开始的下一格）发
     `emit_event_at("play.footstep", heroCenter 坐标)`；
   - 宝箱从关到开（`not chestOpen` 变 `true`）时发
@@ -375,7 +375,7 @@ return {
   - `play_script` FFI 17 → 19 条，新增 `emit_event(name)` / `emit_event_at(name,x,y,z)`；无
     `GameEventQueue` 时 no-op，不 import 任何音频模块；`tools/play_script_api.hpp` 与
     `tools/lua/play_demo_api.lua` 已由 `just lua-stub` 重新生成，`just lua-stub-check` 通过。
-  - `rgl/data/play_demo.lua`：每次 `beginStep` 发 `play.footstep`（带主角中心坐标）；宝箱
+  - `rgl/data/scripts/play_demo.lua`：每次 `beginStep` 发 `play.footstep`（带主角中心坐标）；宝箱
     关→开发一次 `play.chest_opened`（关箱不发）。
   - `tests/test_play_script.cppm`：14 例 / 1090 断言通过（含走 2 格 = 2 条 footstep、开箱 1 条
     chest_opened、关箱 0 条、无队列 no-op、两个 emit 原语逐字段用例）。

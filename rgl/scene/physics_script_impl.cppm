@@ -20,7 +20,7 @@ module;
  * **类型化实参**直接调用：零重解析、零全局写、脚本侧也不再需要未声明的全局
  * （embedding 现在默认严格全局，与 CLI 同档）。
  *
- * ## 脚本契约（`rgl/data/physics_demo.lua`）
+ * ## 脚本契约（`rgl/data/scripts/physics_demo.lua`）
  *
  *   --!strict                      -- 可选：宿主已默认严格，这行只能收紧
  *   local function on_start() … end

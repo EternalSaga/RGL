@@ -14,7 +14,7 @@ module;
  * ④ 装载 Lua 控制器并把 `PlayScript::frame` 接进 `frame_hooks` 的 postCamera。
  *
  * ## 🔴 这里没有玩法（用户裁决 2026-12-06：游戏逻辑用 Lua，不是 C++）
- * 走格顺序、progress、朝向、E 射程判定、宝箱开合状态**全部**在 `rgl/data/play_demo.lua`；
+ * 走格顺序、progress、朝向、E 射程判定、宝箱开合状态**全部**在 `rgl/data/scripts/play_demo.lua`；
  * 出生格/速度/射程这三个数也住在那份脚本里（所以本分区不认识任何坐标常量）。
  * 想在本文件加"如果按住前进就 z-1"之前先停：那正是要从 C++ 里搬走的东西。
  * 判据分工：控制器行为 = `tests/test_play_script.cppm`（真宿主跑真脚本）+ 端到端截图；

@@ -1519,7 +1519,7 @@ export struct RuntimeConfig {
 	 * ## 这是拍板 ⑥ 的**一小步**，不是那笔账的结清
 	 * 只还「实例矩阵逐帧跟住场景」那一格。**没还**「RT 原点随相机走」那一格——`rtOrigin` 本刀
 	 * 全程不变（烘焙 / 网格 / 天空表都在那个空间，换原点要连它们一起 rebase）。
-	 * 完整形态与剩余边界 → `RtAssembly::rtOrigin()` 注释与 `docs/rtgi批2_场景TLAS.md` §1.6。
+	 * 完整形态与剩余边界 → `RtAssembly::rtOrigin()` 注释与 `git:docs/rtgi批2_场景TLAS.md` §1.6。
 	 *
 	 * ## 为什么默认关
 	 * 出厂 spin 关、运行期无实体增删 ⟹ 每帧 refit 的结果与启动那次**逐位相同**，纯属白付一次

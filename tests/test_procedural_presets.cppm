@@ -17,7 +17,7 @@ module;
  *
  * ## 🔴 刀 4b-0 之后：判据的**输入**换成了加载值，判据本身一条没少
  *
- * 参数从 C++ constexpr 搬进 `rgl/data/procedural_presets.lua` 之后，本文件原先读常量的那几条
+ * 参数从 C++ constexpr 搬进 `rgl/data/presets/procedural_presets.lua` 之后，本文件原先读常量的那几条
  * （「四枚颜色两两不同（色度距离）」、「地面明显暗于其余三枚」、「墙是薄板」）**必须改成对实际
  * 加载进来的值跑同一条检查**。这不是收尾工作，是本刀的全部风险：值一旦来自档而判据还读常量，
  * 改档把地面调回纯白 ⟹ 测试照样绿 ⟹ **那等于把判据删了**，比不做更糟。
@@ -138,7 +138,7 @@ using testing::expectNear;
  * 形态照 RGL_GATE_LINT_GOLDEN_DIR）**并在首次装载之前**把它送进装载器。
  *
  * 🔴 每个用到内置档的用例**第一行**都要调它（幂等）。忘记调的用例会在第一次装载时报
- * "数据档打不开（data/procedural_presets.lua）"——红得清楚，不会假绿。
+ * "数据档打不开（data/presets/procedural_presets.lua）"——红得清楚，不会假绿。
  * @return 源树绝对路径；宏没注入 = 直接 FAIL（构建配置漂了，不是"测试环境问题"）
  */
 std::string_view builtinDataPath() {

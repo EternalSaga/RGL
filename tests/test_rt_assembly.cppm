@@ -115,7 +115,7 @@ module;
  * 变异形态都保留了变量使用（C1 写 `static_cast<VkIndexType>(kEngineIndexType - 1)`、C3 写
  * `indexCount / 3u - 1u`），拿到的都是判据红而不是 `-Werror=unused-*` 的编译失败。
  *
- * ## 实测读数（本机；逐问的完整表 → `docs/rtgi批1_加速结构装配.md` §2）
+ * ## 实测读数（本机；逐问的完整表 → `git:docs/rtgi批1_加速结构装配.md` §2）
  *
  * - **Q1** 2 三角形的 BLAS：`as=576B`、**`scratch=65848B`**；TLAS 2 实例 `704B` / 1 实例 `448B`。
  *   ⚠ scratch 是**每次构建**要的、不是每 AS 常驻 ⟹ 装配批的显存账要按"构建次数 × 64KB"记，

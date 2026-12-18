@@ -83,7 +83,7 @@ namespace {
 /**
  * VkRayFlagsKHR 的 NONE 位。🔴 本环境的 Vulkan 头**根本不声明**这个枚举（vcpkg 357 / 系统 363 都
  * 零命中），权威值只能从 slang 侧实测：NONE=0 / FORCE_OPAQUE=1 / CULL_FRONT=0x20 / CULL_BACK=0x10
- * （`docs/rtgi批1_加速结构装配.md` §2b）。**把 CULL_BACK 写成 0x1 的症状是"剔除完全没发生"，
+ * （`git:docs/rtgi批1_加速结构装配.md` §2b）。**把 CULL_BACK 写成 0x1 的症状是"剔除完全没发生"，
  * 不报错、不出声**。刀 4 首版取 NONE：两侧面都可命中，最近命中 = 第一层表面，探针判"打没打中"
  * 不同时赌绕序。
  */
@@ -122,7 +122,7 @@ std::expected<VmaBuffer, Error> makeProbeBuffer(const vk::raii::Device& device,
 /**
  * 往 descriptor heap 的某槽写一条描述符（AS 与 storage buffer 同路，只差 type）。
  * 🔴 AS 也走 `data.pAddressRange`——`VkResourceDescriptorInfoEXT` 的 union 里**没有 AS 专属分支**
- * （夹具 TC4 实测，`docs/rtgi批2_场景TLAS.md` §1.7.3）；AS 地址须 256 对齐
+ * （夹具 TC4 实测，`git:docs/rtgi批2_场景TLAS.md` §1.7.3）；AS 地址须 256 对齐
  * （VUID-VkResourceDescriptorInfoEXT-type-11454）。⚠ 这里曾写着"设备 AS 地址天然满足"——**错了**：
  * 天然的是 16/64，不是 256。实录 = bistro 门开首跑本函数被 VVL 拦下
  * （`pAddressRange->address (0xffff8001cfd11380) is not aligned to 256`），修的是**分配侧**
@@ -277,7 +277,7 @@ ProbeDumpResult dumpProbeOutputs(const std::vector<RtgiProbeRay>& rays,
  * 打汇总行（INFO，恒打——本行是刀 4 的主要可观测产物）+ 两条 WARN。
  *
  * 🔴 WARN 只在**场景无关**的坏形态上响（门开冒烟要求 warnings=0，恒响的警告等于没有警告——
- * `docs/rtgi批2_场景TLAS.md` §1.1 改判的同一条理由）：
+ * `git:docs/rtgi批2_场景TLAS.md` §1.1 改判的同一条理由）：
  *  ① 全空 = 射线根本没打出去 / TLAS 是空的（画面可以"看着像一片背景"骗过目检）；
  *  ② 命中 instanceIndex 越出实例数组 = 排布/地址接错（决定 A 的稠密性被破坏）。
  * 闭式对拍（判据 3）**不做成 WARN**："y=0 是地面"是 proc_scene 的场景事实，出厂 bistro 档不成立，
@@ -358,7 +358,7 @@ std::optional<std::vector<std::byte>> readFileBytes(const char* path) {
  * 是本项目最贵的那类错法（`docs/rtgi_plan.md` 立项哲学点名的"看起来已完工的半吊子"）。
  * **比输出就不用列清单**：比较对象本身就是全部输入的函数，没有能漏的东西。
  * 代价是探针照跑，但它本来就便宜（9 万条射线、几毫秒），省的是磁盘动作不是计算。
- * 完整因果与 owner 否掉"另开一个调试键"的理由 → `docs/rtgi批2_场景TLAS.md` §1.8。
+ * 完整因果与 owner 否掉"另开一个调试键"的理由 → `git:docs/rtgi批2_场景TLAS.md` §1.8。
  *
  * ## 为什么绕这一圈而不是直接 `fopen(path, "wb")`
  * 直接截断重写，中途失败（磁盘满 / 进程被杀）会留下**半张图**，而半张图能被读成"命中变少了"

@@ -1,6 +1,6 @@
 // rtgi_grid.cpp —— `imgqa rtgi-grid`：SH9 探针网格的闭式对拍（RTGI 批 2 刀 5）· **基线臂**。
 //
-// ## 这台仪器判什么（brief = docs/rtgi批2_场景TLAS.md §1.11；判据分层 → rtgi_grid.h 头注释）
+// ## 这台仪器判什么（brief = git:docs/rtgi批2_场景TLAS.md §1.11；判据分层 → rtgi_grid.h 头注释）
 //
 // 自己把引擎开着 rtgi 起跑 → 读烘焙落盘的五件产物 → 用独立第二实现（rtgi_grid_sh.cpp /
 // rtgi_grid_replay.cpp）算出每个探针每个系数该是多少并对拍。🔴 判的是"追交 + 加权 + 归约 +
@@ -264,13 +264,13 @@ int runWeakArm(const std::string& configDir, const RtgiSceneFacts& facts, const 
 int cmdRtgiGrid(const std::string& configDir, bool weak)
 {
     // ① 场景事实（数据消费层；坏数据 = 抛，rc 3）。网格判据读**引擎实际吃的** build 副本
-    //    （引擎按 CWD 相对 data/procedural_presets.lua 装载；源树那份由 copy_if_different
+    //    （引擎按 CWD 相对 data/presets/procedural_presets.lua 装载；源树那份由 copy_if_different
     //    同步——读引擎吃的那份才是"同一来源"的字面兑现，敏感性臂改的也是它）。
     const std::string run = buildRglDir();
     GridCtx c;
     Baseline base;
     std::vector<RtgiExactProbe> exact;
-    RtgiSceneFacts facts = loadRtgiSceneFacts(configDir, run + "/data/procedural_presets.lua");
+    RtgiSceneFacts facts = loadRtgiSceneFacts(configDir, run + "/data/presets/procedural_presets.lua");
     // 🔴 决定 G 的分流点 = 原 fullyModeled 守卫：weak = 显式要浅臂（出厂场景的债-167 修法），
     // 非 weak 保持原行为（不可全量 = 抛，点名原因）。**不做自动降级**——配置一漂就从强判据
     // 静默变弱判据，正是本项目最怕的假绿形态。
@@ -356,7 +356,7 @@ int cmdRtgiGrid(const std::string& configDir, bool weak)
     printVerdictsFrom(vs, beforeInj);
 
     // ⑤ 敏感性臂 + 门关臂（rtgi_grid_arms.cpp：各自再跑一次引擎）。
-    const GridSensitivityInput sensIn {configDir, profile, run, run + "/data/procedural_presets.lua",
+    const GridSensitivityInput sensIn {configDir, profile, run, run + "/data/presets/procedural_presets.lua",
         &facts, &base.rays, &base.hitInst, &base.cellsHigh, c.probeCount, c.raysHigh,
         c.maxRadiance};
     vs.push_back(runGridSensitivityArm(sensIn));

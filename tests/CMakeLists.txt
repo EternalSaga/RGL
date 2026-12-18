@@ -264,7 +264,7 @@ set(RGL_TEST_SOURCES
     test_scene_visibility.cppm  # P3 主相机剖视/可见性纯函数：总开关/自动规则（default hidden + -0.2 近墙阈值）/不可隐藏组拒绝/手动追加/collectHideableGroups 去重保序 + MeshAsset.visibility 载体往返 + collectShadowCasters 通道分离
     test_animation_asset.cppm    # 骨骼动画 A 批：补法线面积加权阳性锚 + 反向（展开后累加必红）/ Fox 真实资产 24 joints·3 clips·1728 顶点权重和 65535 / LFS 指针检测 / 纯函数与 GLB 结构畸形反向用例
     test_animation_state.cppm   # P3-play 逐实例动画状态的**时间数学**（rlbase，零设备）：sampleTime 两条臂（loop=false 夹到末帧 / loop=true 与 wrapTime 逐位同）+ duration<=0 兜底 + instanceFrameTime 步号差在整数域算（1e7 量级步号）+ 回退按 0 + animationFinished 只在一次性片段为真；M1–M6 变异红线（回卷/夹取互换、删零时长兜底、先转 float 再相减、去 !loop 守卫）
-    test_mesh_play_rules.cppm  # P3-play 试玩**格子规则查询层**（rlgame，零设备）：越界/层号/标志/派生列的安全默认值 + 通行三判据（Walkable 必要位 / Blocked 一票否决 / placement==kNoPlacement 挡 footprint）+ canStep 同层正交与跨层 link 正反 + 斜走/跳格/原地一律拒 + 格心与摆放中心闭式坐标 + yaw 90 足迹交换；M1–M6 变异红线。🔴 不测玩法状态机（那住 rgl/data/play_demo.lua，判据 = test_play_script.cppm）
+    test_mesh_play_rules.cppm  # P3-play 试玩**格子规则查询层**（rlgame，零设备）：越界/层号/标志/派生列的安全默认值 + 通行三判据（Walkable 必要位 / Blocked 一票否决 / placement==kNoPlacement 挡 footprint）+ canStep 同层正交与跨层 link 正反 + 斜走/跳格/原地一律拒 + 格心与摆放中心闭式坐标 + yaw 90 足迹交换；M1–M6 变异红线。🔴 不测玩法状态机（那住 rgl/data/scripts/play_demo.lua，判据 = test_play_script.cppm）
     test_play_script.cppm  # P3-play 试玩控制器**宿主**（rlgame，零设备）：真宿主跑真 play_demo.lua —— 装载/入口表/严格全局（缺 on_frame、未声明全局各点名）、on_start 把主角放到出生格并定 idle/base、按住前进 2 格后停在宝箱 footprint 前（脚本删 can_step 即红）、E 在射程内 toggle 与射程外不触发（脚本删射程判定即红）、缺组件/缺 SceneAnimation 的失败半边、FFI 契约清单 17 条名字+arity+has_context 与脚本调用点对账、reset 三例（真脚本回到 on_start 起点、换新 State 且帧号归零、on_start 失败保留旧 State）；M1–M8 变异红线
     test_animation_eval.cppm     # 骨骼动画 B 批前置：clip 采样 → 调色板纯函数闭式判据（绑定姿态严格单位/单关节 90°/父链/关键帧/slerp 短弧/循环/CUBICSPLINE/确定性/畸形点名）
     test_meshlet_asset.cppm      # ★0-b1 meshlet 产物读取侧：合成缓冲正向 + 21 条反向（错误串两两不同 = 可归因）
@@ -526,20 +526,20 @@ target_compile_definitions(rgl_tests PRIVATE RGL_GATE_LINT_GOLDEN_DIR="${CMAKE_S
 # 后果与判据 → `cmake/RglRuntimeAssets.cmake` 的 `copy_proc_preset_data` 段注）。
 # ⚠ 这里给的是**源树**那份（工具侧 `tools/proc_preset_data.py` 读的也是它）；引擎读的是
 # `build/rgl/data/` 那份拷贝。两份由 `copy_if_different` 保持一致，而"改源 → just build →
-# 引擎加载行跟着变"是**实测**判据（→ docs/rtgi批2_场景TLAS.md §1.9.6），不靠单元测试假装钉住。
+# 引擎加载行跟着变"是**实测**判据（→ git:docs/rtgi批2_场景TLAS.md §1.9.6），不靠单元测试假装钉住。
 target_compile_definitions(rgl_tests PRIVATE
-    RGL_PROCEDURAL_PRESET_DATA="${CMAKE_SOURCE_DIR}/rgl/data/procedural_presets.lua")
+    RGL_PROCEDURAL_PRESET_DATA="${CMAKE_SOURCE_DIR}/rgl/data/presets/procedural_presets.lua")
 # 物理脚本 system 的**示例脚本源树路径**（tests/test_physics_script.cppm 用它装载真实脚本）。
-# 同一条惯例：只定义在 rgl_tests 上；引擎按 CWD 相对 `data/physics_demo.lua` 读的是
+# 同一条惯例：只定义在 rgl_tests 上；引擎按 CWD 相对 `data/scripts/physics_demo.lua` 读的是
 # `build/rgl/data/` 那份拷贝（cmake/RglRuntimeAssets.cmake 的 copy_physics_script 段）。
 target_compile_definitions(rgl_tests PRIVATE
-    RGL_PHYSICS_DEMO_SCRIPT="${CMAKE_SOURCE_DIR}/rgl/data/physics_demo.lua")
+    RGL_PHYSICS_DEMO_SCRIPT="${CMAKE_SOURCE_DIR}/rgl/data/scripts/physics_demo.lua")
 # P3-play 试玩**控制器**的脚本源树路径（tests/test_play_script.cppm 用它装载真实脚本）。
-# 同一条惯例：只定义在 rgl_tests 上；引擎按 CWD 相对 `data/play_demo.lua` 读的是
+# 同一条惯例：只定义在 rgl_tests 上；引擎按 CWD 相对 `data/scripts/play_demo.lua` 读的是
 # `build/rgl/data/` 那份拷贝（cmake/RglRuntimeAssets.cmake 的 copy_play_script 段）。
 # 🔴 判据测的是**真脚本**：夹具里再写一份"长得一样的"Lua 就等于没测（脚本改了测试不红 = 假绿）。
 target_compile_definitions(rgl_tests PRIVATE
-    RGL_PLAY_DEMO_SCRIPT="${CMAKE_SOURCE_DIR}/rgl/data/play_demo.lua")
+    RGL_PLAY_DEMO_SCRIPT="${CMAKE_SOURCE_DIR}/rgl/data/scripts/play_demo.lua")
 # P3-play 试玩宿主判据的**真地图夹具**：qa/configs/village_play/data 目录（cell_map.lua +
 # terrain.rgl.lua）。测试用引擎自己的 `parseTerrainSidecar` + `mergeTerrainDoc` 读它，
 # 而不是手铺一份"看起来一样"的 32×32 —— 后者会让"doc 里把宝箱挪走"这种改动在测试里绿、

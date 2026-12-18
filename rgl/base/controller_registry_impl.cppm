@@ -90,14 +90,14 @@ constexpr std::array<ControllerDesc, 5> kControllers{{
 		.id = "legacy.physics.demo",
 		.domain = ControllerDomain::Legacy,
 		.backend = ControllerBackend::LuaScript,
-		.script = "data/physics_demo.lua",
+		.script = "data/scripts/physics_demo.lua",
 		.tick = ControllerTick::Frame,
 		.phase = ControllerPhase::PostCamera,
 		.order = 40,
 		.modes = kNoFormalModes,
 		.inputs = kPhysicsDemoInputs,
 		.consumer = "physics_script host (rgl/scene/physics_script.cppm) + "
-			"rgl/data/physics_demo.lua；on_frame 的 action 实参来自 physics.* 动作"
+			"rgl/data/scripts/physics_demo.lua；on_frame 的 action 实参来自 physics.* 动作"
 			"（由 legacy.physics.input 翻译）",
 		.legacyReason = "物理演示：消费者未明确、纯演示用途（没有正式模式）；"
 			"等正式消费者出现后迁到对应域并从 Legacy 删除",
@@ -106,14 +106,14 @@ constexpr std::array<ControllerDesc, 5> kControllers{{
 		.id = "field.play",
 		.domain = ControllerDomain::Field,
 		.backend = ControllerBackend::LuaScript,
-		.script = "data/play_demo.lua",
+		.script = "data/scripts/play_demo.lua",
 		.tick = ControllerTick::Frame,
 		.phase = ControllerPhase::PostCamera,
 		.order = 50,
 		.modes = kPlaytestModeOnly,
 		.inputs = kFieldPlayInputs,
 		.consumer = "play_script host (rgl/game/mesh_editor/play_script.cppm) + "
-			"rgl/data/play_demo.lua；脚本当前读 camera_* 动作（迁移目标 field.*）",
+			"rgl/data/scripts/play_demo.lua；脚本当前读 camera_* 动作（迁移目标 field.*）",
 	},
 }};
 

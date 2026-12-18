@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""RTGI 批 2 刀 4b-0：独立解析**预设数据档**（`rgl/data/procedural_presets.lua`）。
+"""RTGI 批 2 刀 4b-0：独立解析**预设数据档**（`rgl/data/presets/procedural_presets.lua`）。
 
-存在理由（→ `docs/rtgi批2_场景TLAS.md` §1.9.2 第 5 条）：本刀把预设的几何参数与外观从
+存在理由（→ `git:docs/rtgi批2_场景TLAS.md` §1.9.2 第 5 条）：本刀把预设的几何参数与外观从
 C++ constexpr 搬进一份 lua 数据档，代价是**必须证明这份档可被独立解析**——否则"两侧消费
 同一份数据"只是引擎一侧的自说自话。刀 4b-1 的闭式追交器将吃这份档，而它**不许 import 引擎**
 （`tools/imgqa/CMakeLists.txt` 明写"别照本行推广"，理由：闭式解的价值是"独立第二实现"）。
@@ -12,7 +12,7 @@ C++ constexpr 搬进一份 lua 数据档，代价是**必须证明这份档可�
 用法：
     python3 tools/proc_preset_data.py                     # 打印四枚预设参数（与引擎日志同格式）
     python3 tools/proc_preset_data.py --compare-engine < 引擎日志里的 proc_preset: 行
-    python3 tools/proc_preset_data.py --data rgl/data/procedural_presets.lua
+    python3 tools/proc_preset_data.py --data rgl/data/presets/procedural_presets.lua
 
 口径：数值按 **6 位有效数字**打印（与引擎 `proc_preset:` 那几行的 `{:.6g}` 同格式），
 比对时按**数值**比（不是按字节），因为两侧格式化器（libstdc++/fmt 与 CPython）在极端值上

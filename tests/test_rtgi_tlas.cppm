@@ -442,13 +442,13 @@ TEST_CASE("rtgi TLAS：首帧对账读数（原点=0 档：相同=0 / 单槽定�
 	// WARN 阈值钉值：它定的是"**补上两份原点之差之后**剩下的那条 float32 收窄噪声底"的容差
 	// （出厂门开态引擎冒烟当年实测残差 1.192e-07，阈值 1e-6 留 8.4 倍余量），调大它 = 把护栏调松。
 	// 判据**不判**两个原点自身的平移（那是按设计的事实：TLAS 住 rtOrigin、光栅住 RenderOrigin，
-	// 对账用它们的差对齐 → docs/rtgi批2_场景TLAS.md §1.6）。
+	// 对账用它们的差对齐 → git:docs/rtgi批2_场景TLAS.md §1.6）。
 	CHECK(kTlasReconcileWarn == 1e-6);
 }
 
 
 // ── 债-164 之后的判据核心：两侧各住自己的空间，对账补上「两份原点之差」这一个纯平移 ─────────
-// 因果 → `coordinate_rebase::reconcileTlasTransforms` 头注释与 docs/rtgi批2_场景TLAS.md §1.6。
+// 因果 → `coordinate_rebase::reconcileTlasTransforms` 头注释与 git:docs/rtgi批2_场景TLAS.md §1.6。
 // 三组必须**成对**：同空间阳性（残差恰 0）+ 同空间反向（额外 0.25 ⟹ 残差 0.25、槽号对）+
 // 跨空间（传原点差 ⟹ 残差 0；传零 ⟹ 残差 = 原点差）。缺任一组都会被一种假实现骗过：
 // 只有阳性时"残差恒 0"全绿；只有反向时"根本没补原点差"也能过；跨空间那一组专门钉

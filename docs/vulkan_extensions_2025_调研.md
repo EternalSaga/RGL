@@ -473,7 +473,7 @@ no-op"（§九 总原则），不能把收益只记在 5090 上还指望跨卡�
 | OMM | 命中处 alpha-test：`docs/rtgi_plan.md` §9.4 登记为缺机制。KHR 版 spec 明确覆盖 **ray query**（`OpRayQueryGetIntersectionCandidateAABBOpaqueKHR`） | **暂缓，顺序定死**：先做 portable cutout（取 alpha → `ignoreHit`；AMD/Intel 没有 OMM，这条路无论如何要写），OMM 只作 NV 快路径。失效条件 = MASK 资产进实时 RT（bistro 是唯一有 10 个 MASK 的资产，尚未进 RT）+ cutout 已落地 + any-hit 成本实测进预算 |
 | invocation reorder | 重排发生在 ray tracing pipeline 的 raygen（compute + ray query 没有入口） | **不引入**。失效条件 = 形式 2（RT pipeline 进实时链），随 `docs/rtgi_plan.md` §6 一并重评 |
 | cluster AS | cluster BLAS 是 BLAS 变体，TLAS 引用后可被 ray query 命中（已核 spec，无"query 吃不到"问题）；收益 = 动态几何 BLAS 构建时间 | **不引入**：BLAS 静态一次构建（1591 条 / 471 MiB），零构建时间可省；且需集群生成工具链。失效条件 = 蒙皮/形变几何进 RT 且 BLAS 构建进帧预算 |
-| partitioned AS | PTLAS 对 shader 等价 TLAS；收益 = 海量实例增量更新 | **不引入**：1591 实例 / 上限 4096，TLAS 1.85–4.74 ms 主要花在 CPU 直写 + 一次 GPU 往返（`docs/rtgi批2_场景TLAS.md` §1.5），分区不治这个。失效条件 = 实例数逼近上限且每帧重建进预算 |
+| partitioned AS | PTLAS 对 shader 等价 TLAS；收益 = 海量实例增量更新 | **不引入**：1591 实例 / 上限 4096，TLAS 1.85–4.74 ms 主要花在 CPU 直写 + 一次 GPU 往返（`git:docs/rtgi批2_场景TLAS.md` §1.5），分区不治这个。失效条件 = 实例数逼近上限且每帧重建进预算 |
 | linear swept spheres | 头发/曲线几何 | **无接缝**（无曲线资产） |
 | ARM pipeline OMM | 管线级"禁用 OMM"的性能提示，方向相反 | **不引入** |
 

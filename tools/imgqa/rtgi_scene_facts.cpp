@@ -1,6 +1,6 @@
 // rtgi_scene_facts.cpp —— `rtgi-hits` 的**数据消费层**（缝 = 输入形态与失效形态）。
 //
-// 输入 = 磁盘上的 lua 文本（rgl/data/procedural_presets.lua + <config>/scene.lua +
+// 输入 = 磁盘上的 lua 文本（rgl/data/presets/procedural_presets.lua + <config>/scene.lua +
 // <config>/camera.lua）；失效形态 = 「该炸的时候没炸」（解析器把坏数据读成好数据）。
 // 本层不认识射线、不认识 hits.bin、不做任何几何算术（那是 rtgi_closed_form.cpp）。
 //
@@ -465,7 +465,7 @@ RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
 {
     RtgiSceneFacts facts;
     const std::string presetPath = presetPathOverride.empty()
-        ? projectRoot() + "/rgl/data/procedural_presets.lua"
+        ? projectRoot() + "/rgl/data/presets/procedural_presets.lua"
         : presetPathOverride;
     const std::vector<LoadedPreset> presets = loadPresets(presetPath);
     const LuaValue sceneRoot = parseLuaFile(configDir + "/scene.lua");

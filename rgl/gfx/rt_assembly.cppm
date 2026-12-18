@@ -24,7 +24,7 @@ import coordinate_rebase;  // 实例世界矩阵的「绝对 → RT 原点空间
  *
  * ## 本模块存在的唯一理由：把"扩展启了"与"特性链了"焊成一次真实调用
  *
- * `docs/rtgi批1_加速结构装配.md` §6b 登记过一条**冒烟和单元测试都抓不到**的分叉（M3）：设备创建期
+ * `git:docs/rtgi批1_加速结构装配.md` §6b 登记过一条**冒烟和单元测试都抓不到**的分叉（M3）：设备创建期
  * 三条 RT 扩展照 push、而 `accelerationStructure` 的特性结构没链进 pNext 时，`vkCreateDevice` 零
  * 报错（VVL 没有"pNext 缺 feature 结构"这条检查，实测 RADV 直接把特性当 FALSE），导出面上也没有
  * "本 device 启用了哪些特性结构"的可查路径。案发点是第一次真正调 AS 构建入口
@@ -71,7 +71,7 @@ import coordinate_rebase;  // 实例世界矩阵的「绝对 → RT 原点空间
  * ### 决定 A：实例数组下标 = `objectSlot`（稠密无洞）
  *
  * ray query 提交命中后 `CommittedInstanceIndex()` 返回的是**实例数组下标**，**不是**
- * `instanceCustomIndex`（`docs/rtgi批1_加速结构装配.md` §2 Q3 的分辨器读数）。而 `objectSlot` 由
+ * `instanceCustomIndex`（`git:docs/rtgi批1_加速结构装配.md` §2 Q3 的分辨器读数）。而 `objectSlot` 由
  * `NextObjectSlot` 单调领取 ⟹ 天然稠密 `0..M-1`。把数组按 slot 排布，刀 4 的着色器就能拿
  * `instanceIndex` 直接当 `objectIndex` 查 `ObjectDraw` / 材质表，**不需要任何反查表**。
  * 排布这件事住在纯函数 `placeTlasInstances` 里（判据 = tests/test_rtgi_tlas，无设备、`just test` 跑）。
@@ -200,7 +200,7 @@ export using TlasRowMajor3x4 = std::array<std::array<float, 4>, 3>;
  * `VkAccelerationStructureInstanceKHR::instanceCustomIndex` 的取值：**恒 0**。
  *
  * 🔴 故意**不**填 `objectSlot`。两者同值 ⟹ "误读 customIndex" 这类错在刀 4 的判据上永远看不出来
- * （`docs/rtgi批1_加速结构装配.md` §2 Q3 那条分辨器正是靠两者不同才成立）。命中索引的唯一契约 =
+ * （`git:docs/rtgi批1_加速结构装配.md` §2 Q3 那条分辨器正是靠两者不同才成立）。命中索引的唯一契约 =
  * 数组下标（决定 A）。判据 = tests/test_rtgi_tlas「四枚实例常量」那条（改值即红）。
  */
 export constexpr uint32_t kTlasInstanceCustomIndex = 0u;
@@ -239,7 +239,7 @@ static_assert(kTlasInstanceFlags < (1u << 8));
  *
  * 式子 `out[row][col] = world[col][row]`（glm 的下标是 `[列][行]`）。🔴 **不能 memcpy**：两侧都是
  * 48/64B 的 float 数组，memcpy 编得过、跑得通、VVL 一声不响，只有几何会"斜着摆"
- * （`docs/rtgi批1_加速结构装配.md` §2 Q4 实测：转置写错时命中点逐分量不符）。
+ * （`git:docs/rtgi批1_加速结构装配.md` §2 Q4 实测：转置写错时命中点逐分量不符）。
  * 第 4 行（透视分量）被丢弃——TLAS 实例变换只吃仿射，规范里没有 4×4 的实例矩阵。
  *
  * @param world 4×4 列主序世界矩阵

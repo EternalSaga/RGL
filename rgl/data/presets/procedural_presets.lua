@@ -1,9 +1,9 @@
--- rgl/data/procedural_presets.lua —— 程序化场景预设的**参数本体**（RTGI 批 2 刀 4b-0）。
+-- rgl/data/presets/procedural_presets.lua —— 程序化场景预设的**参数本体**（RTGI 批 2 刀 4b-0）。
 --
 -- ## 这份文件是什么（以及为什么它存在）
 --
 -- 四枚 `proc_*` 预设的**几何参数 + 外观**原先写死在 `rgl/procedural_presets.cppm` 的 C++
--- constexpr 里。那带来一个结构性缺口：`docs/rtgi批2_场景TLAS.md` §1.9.1 的逐像素闭式对拍
+-- constexpr 里。那带来一个结构性缺口：`git:docs/rtgi批2_场景TLAS.md` §1.9.1 的逐像素闭式对拍
 -- 需要知道半轴 / 半径 / 面数，而闭式解**不许 import 引擎**
 -- （`tools/imgqa/CMakeLists.txt` 明写"别照本行推广"，理由：闭式解的价值是"独立第二实现"）。
 -- ⟹ 参数搬进这份**数据档**，引擎与工具**两侧都消费同一份**。

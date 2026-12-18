@@ -155,8 +155,8 @@ wx 面板意图/命令 ───────────────────
 | 现有文件 | 现在是什么 | 在新分层里是什么 |
 |---|---|---|
 | `configs/input.lua`、`configs/input_editor.lua` | 动作绑定表；`--wx` 时整份替换 | **绑定档数据**（按模式选择），不是控制器 |
-| `rgl/data/play_demo.lua` | `play_script` 绑定的场地试玩控制器；读 `camera_*` 动作；状态在 Lua 局部变量 | **field 域 Lua 控制器**；读 `field.*` 动作；同一份脚本用于试玩与正式游戏 |
-| `rgl/data/physics_demo.lua` | `physics_script` 绑定的物理编排；输入走 `physicsInputSystem` 的 `physics.*` 动作 | **Legacy 统一兜底域**（消费者未明确/演示用，无正式模式）；输入改走同一份 `InputFrame/InputActions` 后再迁出 |
+| `rgl/data/scripts/play_demo.lua` | `play_script` 绑定的场地试玩控制器；读 `camera_*` 动作；状态在 Lua 局部变量 | **field 域 Lua 控制器**；读 `field.*` 动作；同一份脚本用于试玩与正式游戏 |
+| `rgl/data/scripts/physics_demo.lua` | `physics_script` 绑定的物理编排；输入走 `physicsInputSystem` 的 `physics.*` 动作 | **Legacy 统一兜底域**（消费者未明确/演示用，无正式模式）；输入改走同一份 `InputFrame/InputActions` 后再迁出 |
 | 编辑器工具/相机（C++） | 直接读 `InputSnapshot` / `InputActions` 各一半 | **内建控制器**，与控制逻辑同栈、同输入帧、同归属规则 |
 | `lua_graph_plan` / `water_plan.lua` | 渲染图计划脚本 | 不是控制逻辑，不纳入本设计 |
 
@@ -167,8 +167,8 @@ wx 面板意图/命令 ───────────────────
 | `native.editor_tool` | Native | Editor | C++ | 帧首 | `CellMapUiDriver` + `mesh_cell_support`：当前读 `InputSnapshot` 与面板计数，迁移目标 `editor.*` |
 | `legacy.physics.input` | **Legacy** | 无 | C++ | preCamera | `physicsInputSystem`：`physics.*` 动作边沿 → `PhysicsActions` |
 | `native.camera` | Native | Editor | C++ | camera | `cameraSystem`，读 `camera_*` / `look_*` / `orbit` / `zoom` |
-| `legacy.physics.demo` | **Legacy** | 无 | Lua `data/physics_demo.lua` | postCamera | 物理演示，消费者未明确 |
-| `field.play` | Field | Playtest | Lua `data/play_demo.lua` | postCamera | 试玩控制器；当前读 `camera_*` / `interact`，迁移目标 `field.*` |
+| `legacy.physics.demo` | **Legacy** | 无 | Lua `data/scripts/physics_demo.lua` | postCamera | 物理演示，消费者未明确 |
+| `field.play` | Field | Playtest | Lua `data/scripts/play_demo.lua` | postCamera | 试玩控制器；当前读 `camera_*` / `interact`，迁移目标 `field.*` |
 
 **Legacy = 唯一统一兜底桶**：没有正式模式激活（modes 为空）、必须写明 `legacyReason`、不参与正式域承诺；等真正消费者明确后迁出到对应域并从 Legacy 删除。物理演示与遗留 F/G/R 输入都在这里，**不**为了表格好看硬塞进一个并不存在的正式 Physics/Field 域。另：`input.lua` / `input_editor.lua` 是绑定档数据不是控制器；`water_plan.lua` / 渲染图 plan 不是控制逻辑；wx 面板按钮、`Ctrl+Z` 快捷键、ImGui 叠加层是 UI 命令/界面来源，不是控制器。
 

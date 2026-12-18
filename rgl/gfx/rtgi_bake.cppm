@@ -20,7 +20,7 @@ export import :mask;
 
 /**
  * rtgi_bake —— 世界空间 SH9 辐照度探针网格的**启动期一次性烘焙**（RTGI 批 2 刀 5，rlgfx）。
- * brief 全文 = `docs/rtgi批2_场景TLAS.md` §1.11（六条设计决定的原文）；本头注释只记模块边界。
+ * brief 全文 = `git:docs/rtgi批2_场景TLAS.md` §1.11（六条设计决定的原文）；本头注释只记模块边界。
  *
  * ## 它交付什么、不交付什么
  *
@@ -473,7 +473,7 @@ export struct RtgiBakeInput {
 	/**
 	 * instanceIndex（= objectSlot，决定 A 的稠密排布）→ 命中辐照度（决定 C：baseColor，
 	 * **线性域**）。装配层从 `view<MeshRef, MaterialRef>` → `AssetTable::getMaterial` 取，
-	 * 与闭式侧读的 `rgl/data/procedural_presets.lua` 同一来源（引擎吃 build 副本）。
+	 * 与闭式侧读的 `rgl/data/presets/procedural_presets.lua` 同一来源（引擎吃 build 副本）。
 	 */
 	std::vector<glm::vec3> instanceColors;
 	/** M1：每实例的几何访问信息（命中处读 UV 的唯一来源）；长度必须 = instanceCount。 */

@@ -5,7 +5,7 @@
 -- - 地面 = 24m 见方的 proc_ground（静态刚体；顶面 y = 0）；
 -- - 左侧 1m proc_box = **网格模板**（本身是静态道具；脚本用它的资产 spawn 塔）；
 -- - 右侧 1m proc_sphere = **球模板**（动态；C++ 的投球池从它复制）；
--- - 塔由 `data/physics_demo.lua` 的 `on_start()` 用 FFI `spawn_box` 摆 6 层；
+-- - 塔由 `data/scripts/physics_demo.lua` 的 `on_start()` 用 FFI `spawn_box` 摆 6 层；
 -- - `physics.script` = 脚本 system 入口（缺文件 = 启动期抛）。
 --
 -- ## 为什么地面/模板留在 scene.lua，而不是全交给脚本
@@ -37,7 +37,7 @@ return {
 
     -- 脚本 system：on_start 摆塔、on_frame 投球/推塔/重置；FFI 面见脚本头注释。
     physics = {
-        script = "data/physics_demo.lua",
+        script = "data/scripts/physics_demo.lua",
     },
 
     environment = {

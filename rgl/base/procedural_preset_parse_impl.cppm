@@ -13,7 +13,7 @@ module;
  *
  * 【搬移无损性】本单元的函数体**逐字搬自** procedural_preset_data_impl.cppm（除下面
  * parseProceduralPresetFile 是把原先写在装载器里的调用序列整段搬过来），非注释行多重集差 = 0
- * 的核对方式与读数 → docs/rtgi批2_场景TLAS.md §1.9.6。
+ * 的核对方式与读数 → git:docs/rtgi批2_场景TLAS.md §1.9.6。
  *
  * 【可见性】定义**不带 export**（导出实体在接口 procedural_preset_parse.cppm 里声明）；
  * §1.1 禁 partition 实现单元内带 export 的实体。

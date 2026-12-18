@@ -134,7 +134,7 @@
    `main_physics` 自己注册。`main_wiring` 不再 import `physics` / `physics_script`。
 
 **验收**：`rlframe` 不再 import `physics_scene`；纯逻辑测试钉住钩子顺序；手动改
-`rgl/data/physics_demo.lua` 仍下一帧生效（脚本热重载不回退）。
+`rgl/data/scripts/physics_demo.lua` 仍下一帧生效（脚本热重载不回退）。
 
 **风险**：钩子顺序是承重的（相机消费输入会清空队列）。测试必须直接断言顺序，不靠注释。
 

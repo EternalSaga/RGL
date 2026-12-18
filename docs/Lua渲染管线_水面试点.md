@@ -387,7 +387,7 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
   `water` state / `ComputeRegistry` 注册 + `ensureWaterOutSlot`；门关 = 不注册 body、不领 RT。
 - **W2 完成（Lua plan，W2b）**：`planWater` + catalog `water` 实现 + `water_out` /
   `tonemap_water` 变体 + 程序化场景 `qa/configs/water_proc`；生产 plan =
-  `rgl/data/water_plan.lua`（`LuaPlanProvider`），C++ `planWater` 只保留为测试 oracle。
+  `rgl/data/plans/water_plan.lua`（`LuaPlanProvider`），C++ `planWater` 只保留为测试 oracle。
   Lua 版与 C++ 版落图摘要逐位相同，水档截图 PNG 哈希也相同（`fb144db9…`）。
 - **S1 完成**：Lua 显式 typed builder（`lua_graph_plan`）+ `plan_active_feature` /
   `plan_patch_depth_store` 两个生产所需查询/op；`RgFeaturePlanFn` 改为 `std::function`，

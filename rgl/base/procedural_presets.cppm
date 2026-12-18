@@ -6,8 +6,8 @@ module;
  *
  * ## 🔴 刀 4b-0：这四样**不再**是本文件的 constexpr，而是从数据档装载的
  *
- * 参数本体在 `rgl/data/procedural_presets.lua`，装载与校验在 `procedural_preset_data`。
- * 本文件只剩「参数 → 网格 → 模型 → 外观」这一步。为什么必须搬：`docs/rtgi批2_场景TLAS.md`
+ * 参数本体在 `rgl/data/presets/procedural_presets.lua`，装载与校验在 `procedural_preset_data`。
+ * 本文件只剩「参数 → 网格 → 模型 → 外观」这一步。为什么必须搬：`git:docs/rtgi批2_场景TLAS.md`
  * §1.9.1 的逐像素闭式对拍需要半轴 / 半径 / 面数，而闭式解**不许 import 引擎**
  * （`tools/imgqa/CMakeLists.txt` 明写"别照本行推广"）⟹ 参数留在 C++ 里，工具侧就只能手抄。
  * 项目哲学第 1 条：单一来源不承重，**访问路径必须消费那个来源**才承重。
@@ -22,11 +22,11 @@ module;
  *
  * `proceduralPresetOf` 先做一次 `proc_` 前缀判断，不匹配就直接返回空、**不碰文件**。
  * ⟹ 出厂 bistro（全 `type = "model"`）少这份数据档**照跑**；proc 场景少了它**必须炸**。
- * 两半都有实测判据（→ `docs/rtgi批2_场景TLAS.md` §1.9.6）。为什么不能无条件装载：
+ * 两半都有实测判据（→ `git:docs/rtgi批2_场景TLAS.md` §1.9.6）。为什么不能无条件装载：
  * 那等于让"一个出厂场景根本不用的调试资产参数"给出厂路径新增一条启动失败路径
  * （owner 实测：mv 走数据档 → `just smoke` RC=1）。
  *
- * 数据档的**寻址**走本仓运行期资源惯例（CWD 相对 `data/procedural_presets.lua` +
+ * 数据档的**寻址**走本仓运行期资源惯例（CWD 相对 `data/presets/procedural_presets.lua` +
  * 构建期 `copy_if_different`，见 `cmake/RglRuntimeAssets.cmake`），**不烘源码树绝对路径**。
  *
  * ## 它在 RTGI 批 2 里到底交付了什么（不是"两个网格函数"）
@@ -171,7 +171,7 @@ inline const std::vector<GltfModel>& presetModels() {
  * 文件不在也照跑，不会因为一个它根本不用的调试资产参数多一条启动失败路径。
  * 这条惰性**安全的前提**是"每枚预设的 type 都以 `proc_` 开头"，常驻判据 =
  * `tests/test_procedural_presets.cppm`「清单自洽」里的前缀断言；两半行为判据
- * （出厂缺文件照跑 / proc 缺文件必须炸）的实测读数 → `docs/rtgi批2_场景TLAS.md` §1.9.6。
+ * （出厂缺文件照跑 / proc 缺文件必须炸）的实测读数 → `git:docs/rtgi批2_场景TLAS.md` §1.9.6。
  *
  * ⚠ 首次真正命中 proc_* 时才触发装载（失败即抛，见 `procPresets()`）；这是"预设合成前多一次
  * 装载"的唯一发生点，出厂截图三锚逐位不变 = 本刀没动几何与外观的**数值**的机器判据。

@@ -2,7 +2,7 @@
 #define RGL_IMGQA_RTGI_HITS_H
 // rtgi_hits.h —— `imgqa rtgi-hits`（RTGI 批 2 刀 4b-1：逐像素闭式对拍）的跨 TU 共享层。
 //
-// ## 这台仪器判什么（brief = docs/rtgi批2_场景TLAS.md §1.10，三条设计决定 A/B/C 照做）
+// ## 这台仪器判什么（brief = git:docs/rtgi批2_场景TLAS.md §1.10，三条设计决定 A/B/C 照做）
 //
 // 引擎开着 RT 起跑 → 读探针落盘的 `rtgi_probe_rays.bin` + `rtgi_probe_hits.bin` →
 // **独立第二实现**算出每条射线该打中什么 → 逐像素对拍 `(hitKind, instanceIndex, distanceT)`。
@@ -11,7 +11,7 @@
 // ## 缝按职责切在四个 TU（每层失效形态不同，混在一起红了分不清是谁坏）
 //
 //   · `rtgi_scene_facts.cpp` = **数据消费层**：lua 子集解析器 + 两份数据档
-//     （rgl/data/procedural_presets.lua + <config>/scene.lua + <config>/camera.lua）→
+//     （rgl/data/presets/procedural_presets.lua + <config>/scene.lua + <config>/camera.lua）→
 //     带类型的场景事实。失效形态 = 「把数据档读错」（解析/校验/继承规则）。
 //   · `rtgi_closed_form.cpp` = **闭式追交层**（纯函数，selftest 直接打）：射线 → 期望命中 +
 //     逐像素容差（盒 = float32 舍入；球 = 由网格参数推导的界，决定 C）。失效形态 = 「算错」。
@@ -111,9 +111,9 @@ struct RtgiSceneFacts {
 };
 
 /// 读一份配置目录的场景事实（scene.lua + camera.lua + runtime.lua 的 rtgi.grid）+ 预设数据档。
-/// 数据档路径 = `<projectRoot>/rgl/data/procedural_presets.lua`（与引擎读同一份文件本体）；
+/// 数据档路径 = `<projectRoot>/rgl/data/presets/procedural_presets.lua`（与引擎读同一份文件本体）；
 /// `presetPathOverride` 非空 = 改读该文件（刀 5 输入敏感性判据读**引擎实际吃的** build 副本——
-/// 引擎按 CWD 相对 `data/procedural_presets.lua` 装载，那份才是它的真相源）。
+/// 引擎按 CWD 相对 `data/presets/procedural_presets.lua` 装载，那份才是它的真相源）。
 /// 解析失败 / 必填键缺失 / 值域非法 ⟹ **抛**（带文件与键名；「读错数据档」不许静默）。
 RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
     const std::string& presetPathOverride = "");

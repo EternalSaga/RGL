@@ -16,7 +16,7 @@ module;
  *
  * ## 🔴 这里没有玩法
  * "读输入 → 选方向 → 维护 progress/朝向 → 问 can_step → 写 pose → E 开箱"全部在
- * `rgl/data/play_demo.lua`（用户裁决 2026-12-06：游戏逻辑用 Lua，不是 C++）。
+ * `rgl/data/scripts/play_demo.lua`（用户裁决 2026-12-06：游戏逻辑用 Lua，不是 C++）。
  * 判据分工：本宿主 + 规则查询 = `tests/test_play_script.cppm` /
  * `tests/test_mesh_play_rules.cppm`；控制器行为 = 同一份 `play_demo.lua` 跑在真宿主上的
  * 用例 + 端到端截图（`docs/网格编辑器_语义与进度.md` P3-play）。

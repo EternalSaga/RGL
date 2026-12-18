@@ -5,7 +5,7 @@ module;
  *
  * ## 这条缝是什么
  *
- * 同一份数据档（`rgl/data/procedural_presets.lua`）的两个出口按**产物类型**分家：
+ * 同一份数据档（`rgl/data/presets/procedural_presets.lua`）的两个出口按**产物类型**分家：
  * - `procedural_presets` = 预设 → **渲染几何 + 外观**（`GltfModel`）；
  * - 本模块 = 预设 → **碰撞形状**（`PhysicsShape`）。
  *
