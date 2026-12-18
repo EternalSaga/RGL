@@ -5,6 +5,10 @@ export module gltf_loader;
 import rlstd;
 import vkerror;
 import model_types_generated;
+// 标准材质/节点元数据的中性值层（GltfSampler / GltfMaterialExtensions / GltfVisibilityMeta）。
+// re-export ⟹ `import gltf_loader;` 的消费者不改一行就看得见这些类型（同 gltf_tangent 先例）；
+// 解析本体在 gltf_material_parse.cppm，只有 loader impl 看得见。
+export import gltf_material;
 // 骨骼动画 A 批：骨架/动画的纯值层（Skeleton / AnimationClip / GltfNodeGraph /
 // decodeSkinVertex / synthesizeVertexNormals）。re-export ⟹ `import gltf_loader;` 的
 // 既有消费者不改一行就看得见新类型；拆模块理由见 gltf_skin.cppm 头注。
@@ -34,7 +38,7 @@ export struct GltfPrimitive {
 	glm::mat4 nodeWorld{1.0f};  // 所属 node 世界矩阵（Phase 7：TRS + 父链合成，不烘进顶点；无 node = identity）
 	BoundingSphere bounds;       // 节点局部包围球（over raw vertices.position，不含 nodeWorld；剔除时 modelMatrix 再乘）
 	glm::vec4 baseColor{1.0f};    // material 的 baseColorFactor
-	int baseColorTextureIndex = -1;  // material baseColorTexture 的 image 下标（-1 = 无纹理 → 白纹理）
+	int baseColorTextureIndex = -1;  // material baseColorTexture 的 **image 下标**（经 textures[].source 解析；-1 = 无纹理 → 白纹理）
 	int normalTextureIndex = -1;              // material normalTexture 的 image 下标（-1 = 无 → 中性法线纹理）
 	int metallicRoughnessTextureIndex = -1;   // pbrMetallicRoughness.metallicRoughnessTexture 的 image 下标
 	                                       //（glTF ORM 约定 R=Occlusion/G=Roughness/B=Metalness；-1 = 无 → 白纹理）
@@ -75,7 +79,88 @@ export struct GltfPrimitive {
 	std::vector<glm::u16vec4> joints;
 	std::vector<glm::u16vec4> weights;  // 整数归一化：四项和恰 65535（loader 端归一，shader 端除）
 	int skinIndex = -1;                 // 所属 glTF skin 下标（-1 = 无蒙皮；越界 = 整体失败）
+	// ─── P1：标准 glTF 元数据（docs/室内场景渲染能力与编辑器接入_plan.md §3 R0）─────────
+	// 全部带默认值 ⟹ 既有构造点零改动（本仓无位置式 GltfPrimitive 聚合初始化）。
+	/** 材质 KHR 扩展参数（transmission/ior/volume/clearcoat/sheen；默认 = 零扩展）。
+	 *  与 MaterialAsset::materialExtensions 同型：进资产表时逐字段一致对账。 */
+	GltfMaterialExtensions materialExtensions;
+	/** 法线贴图约定：false = 标准 glTF/OpenGL +Y（默认），true = 旧 DirectX（flip-G）。
+	 *  loader 自己不填（默认 false）：唯一写入者 = asset_profile::applyProfileNormalConvention
+	 *  （sidecar `asset.normal_convention = "dx"` 显式兼容标记，不按资产名猜）。 */
+	bool normalConventionDx = false;
+	// 四个纹理槽各自的 sampler（wrap/filter）；texture index = -1 时无意义。缺省 = 规范默认。
+	GltfSampler baseColorSampler;
+	GltfSampler normalSampler;
+	GltfSampler metallicRoughnessSampler;
+	GltfSampler emissiveSampler;
+	/** 节点 extras 的可见性元数据（hide_group/hide_kind/hideable/cutaway_default_hidden/
+	 *  inward_normal/light_persists）。默认空 = 该节点没登记；同 mesh 多 node 实例化时只取
+	 *  首个引用该 mesh 的 node（见 gltf_loader_impl 的 buildMeshToNode 已知限制）。 */
+	GltfVisibilityMeta visibility;
+
+	/**
+	 * 透明段材质判据（P2b）：BLEND 或 transmission > 0。判据本体 =
+	 * `gltf_material::isTransparentMaterial`（GltfPrimitive 与 MaterialAsset 共用一份）。
+	 * 消费者 = render_list 分桶/剔除/阴影排除、管线族路由（resolvePipelineSpecName）、
+	 * 透明段支持的装配期对账（validateBlendSupport）。
+	 */
+	[[nodiscard]] bool isTransparent() const {
+		return isTransparentMaterial(alphaModeBlend, materialExtensions.transmission);
+	}
 };
+
+/**
+ * 把 glTF material 的解析结果（`gltf_material_parse::parseMaterialMetadata`）并进图元：
+ * 基础 PBR 字段 + 四个纹理槽（**image 下标**，已过 `textures[].source` 间接层）及其 sampler +
+ * KHR 扩展参数。materialIndex 不在这里写（它标识"来源 material"，由调用方设置）。
+ * 拆成独立纯函数的判据 = 它只做值投影（GltfMaterialMetadata → GltfPrimitive），
+ * 解析（tinygltf 侧）与投影（本函数）分属两个模块、两种失效形态。
+ * @param prim 输出图元（覆盖材质相关字段）
+ * @param meta 解析结果
+ */
+export void applyMaterialMetadata(GltfPrimitive& prim, const GltfMaterialMetadata& meta) {
+	prim.baseColor = meta.baseColor;
+	prim.materialName = meta.name;
+	prim.metallic = meta.metallic;
+	prim.roughness = meta.roughness;
+	prim.unlit = meta.unlit;
+	prim.alphaModeBlend = meta.alphaModeBlend;
+	prim.alphaModeMask = meta.alphaModeMask;
+	prim.alphaCutoff = meta.alphaCutoff;
+	prim.doubleSided = meta.doubleSided;
+	prim.emissive = meta.emissive;
+	prim.baseColorTextureIndex = meta.baseColorTexture.imageIndex;
+	prim.baseColorSampler = meta.baseColorTexture.sampler;
+	prim.normalTextureIndex = meta.normalTexture.imageIndex;
+	prim.normalSampler = meta.normalTexture.sampler;
+	prim.metallicRoughnessTextureIndex = meta.metallicRoughnessTexture.imageIndex;
+	prim.metallicRoughnessSampler = meta.metallicRoughnessTexture.sampler;
+	prim.emissiveTextureIndex = meta.emissiveTexture.imageIndex;
+	prim.emissiveSampler = meta.emissiveTexture.sampler;
+	prim.materialExtensions = meta.extensions;
+}
+
+/**
+ * 采样器槽选择规则（纯函数，供 main 的管线条目烘焙与叠加条目共用；单测
+ * tests/test_gltf_attributes.cppm）：
+ * 引擎每个管线条目只有**一个** sampler binding（binding 2），因此只要该 primitive
+ * **实际使用**的任一纹理槽要求 CLAMP_TO_EDGE，就整个 primitive 选 clamp 槽。
+ * 已知边界（v1）：同一材质里 REPEAT 与 CLAMP_TO_EDGE 混用时无法逐槽区分，
+ * 非 clamp 槽也会被 clamp 采样（平铺 UV 越界的部分会被钳成边缘纹素）。
+ * texture index = -1（无纹理 → 白纹理）的槽不参与判定：没有采样就没有 wrap 语义。
+ * @param prim 已解析的图元（纹理下标 + sampler 由 loader 填）
+ * @return true = 应使用 clamp sampler 槽
+ */
+export bool prefersClampToEdgeSampler(const GltfPrimitive& prim) {
+	auto clamps = [](int textureIndex, const GltfSampler& s) {
+		return textureIndex >= 0 && (s.wrapS == GltfWrapMode::ClampToEdge
+			|| s.wrapT == GltfWrapMode::ClampToEdge);
+	};
+	return clamps(prim.baseColorTextureIndex, prim.baseColorSampler)
+		|| clamps(prim.normalTextureIndex, prim.normalSampler)
+		|| clamps(prim.metallicRoughnessTextureIndex, prim.metallicRoughnessSampler)
+		|| clamps(prim.emissiveTextureIndex, prim.emissiveSampler);
+}
 
 /**
  * 纹理源数据（Phase 3）：span 指向 GltfModel::bufferData（自 tinygltf buffer 0 move 而来，

@@ -6,6 +6,7 @@ import rlstd;
 import rlvk;
 import VmaRaii;
 import gltf_skin;  // B1a：Skeleton / AnimationClip / GltfNodeGraph（rlbase 纯值层；只向下 import）
+export import gltf_material;  // P1：GltfMaterialExtensions（loader 材质扩展参数的同型载体）；P3：GltfVisibilityMeta 随 MeshAsset 一并导出
 import model_types_generated;
 import scene_forward_types_generated;  // MaterialClass（反射生成 enum，材质类别字段类型）
 
@@ -157,6 +158,13 @@ export struct MeshAsset {
 	std::shared_ptr<const std::vector<glm::vec3>> bindPositions;
 	std::shared_ptr<const std::vector<glm::u16vec4>> skinJoints;
 	std::shared_ptr<const std::vector<glm::u16vec4>> skinWeights;
+	// ── P3 主相机剖视/可见性（docs/室内场景渲染能力与编辑器接入_plan.md §3 R4）──
+	// 来自 glb 节点 extras 的中性元数据（hide_group/hide_kind/hideable/cutaway_default_hidden/
+	// inward_normal/light_persists）。挂在 per-primitive 的 MeshAsset 而不是按 materialIndex
+	// 去重的 MaterialAsset 上：同一材质可能出现在不同隐藏组的节点里。render_list 只按
+	// SceneVisibilityPolicy 过滤主相机 opaque/transparent 收集；阴影 caster 收集与 TLAS/GI
+	// 仍读全部实体（通道分离）。
+	GltfVisibilityMeta visibility;
 };
 
 /**
@@ -262,6 +270,19 @@ export struct MaterialAsset {
 	float alphaCutoff = 0.5f;     // Phase 8 C1：MASK 截止（进 ObjectDraw.emissive.w；非 MASK = 0 = 不测）
 	bool doubleSided = false;     // Phase 8 C1：doubleSided（背面不剔 + 法线翻向）
 	MaterialClass materialClass = MaterialClass::Pbr;  // 材质类别收敛刀 A：含语义的 enum（进 ObjectDraw.materialClass）
+	// P1：标准材质扩展参数（与 GltfPrimitive::materialExtensions 同型 ⟹ 装载期金丝雀逐字段对账）
+	GltfMaterialExtensions materialExtensions;
+	// P1：法线贴图约定（true = 旧 DirectX flip-G；由 sidecar 显式兼容标记写入，不按名字猜）
+	bool normalConventionDx = false;
+
+	/**
+	 * 透明段材质判据（P2b）：BLEND 或 transmission > 0。判据本体 =
+	 * `gltf_material::isTransparentMaterial`（GltfPrimitive 与 MaterialAsset 共用一份）。
+	 * 消费者 = render_list 的分桶/剔除/阴影排除与 main 的 GPU 候选表。
+	 */
+	[[nodiscard]] bool isTransparent() const {
+		return isTransparentMaterial(alphaModeBlend, materialExtensions.transmission);
+	}
 };
 
 /**
@@ -293,7 +314,8 @@ export class AssetTable {
 	 * heapSlot = 本 primitive 所在块的绝对槽（同块 primitive 共享同一槽）。
 	 */
 	uint32_t addMesh(std::shared_ptr<VmaBuffer> vertexBuffer, uint32_t heapSlot,
-		uint32_t triangleCount, uint32_t vertexOffset) {
+		uint32_t triangleCount, uint32_t vertexOffset,
+		const GltfVisibilityMeta& visibility = {}) {
 		const uint32_t groupCount = (triangleCount + kTrianglesPerGroup - 1) / kTrianglesPerGroup;
 		// 🔴 指定初始化（AGENTS 项目哲学 2 / 债-118：位置式聚合初始化让「同类型换序、字段改名、
 		// 漏项」三件事全部静默不红，加字段正是最容易错序的时刻）。未列出的字段取默认成员初值。
@@ -309,6 +331,7 @@ export class AssetTable {
 			.vertexOffset = vertexOffset,
 			.indexBuffer = std::nullopt,
 			.indexHeapSlot = std::nullopt,
+			.visibility = visibility,
 		});
 		return static_cast<uint32_t>(meshes.size() - 1);
 	}
@@ -446,7 +469,9 @@ export class AssetTable {
 				materials[i].alphaModeMask == material.alphaModeMask &&
 				materials[i].alphaCutoff == material.alphaCutoff &&
 				materials[i].doubleSided == material.doubleSided &&
-				materials[i].materialClass == material.materialClass)
+				materials[i].materialClass == material.materialClass &&
+				materials[i].materialExtensions == material.materialExtensions &&
+				materials[i].normalConventionDx == material.normalConventionDx)
 				return i;
 		materials.push_back(material);
 		return static_cast<uint32_t>(materials.size() - 1);

@@ -7,11 +7,11 @@ module;
  * + assetProfileKnownKeys。
  *
  * ## 这条缝的判据（职责 + 生命周期阶段，不是"哪个文件有空位"）
- * 接口单元答「一份 sidecar 长什么样、拿它怎么判」：`AssetProfile` 类型 + 六枚**零 Lua** 的纯判据
+ * 接口单元答「一份 sidecar 长什么样、拿它怎么判」：`AssetProfile` 类型 + 七枚**零 Lua** 的纯判据
  * 函数（materialForName / styleForMaterial / reconcileAssetCounts / applyUnitScale / sidecarPathFor
  * / countDistinctMaterialIndices）+ 三个装载入口的声明。本单元答「**Lua 文本怎么变成那个类型**」：
  * 输入是 LuaTable、生效阶段是装载期、失效形态是「键被静默忽略 / 登记错了没炸在登记处」——
- * 与接口那六枚的输入输出类型、失效形态都不同轴。
+ * 与接口那七枚的输入输出类型、失效形态都不同轴。
  * 先例 = 本仓全部 `*_impl.cppm`（skill rgl-new-module）。触发时机 = 2026-12-06 加 `asset.size`
  * 键：搬移前接口侧实测 480/500 代码行（现算 `tools/checks/main.py --only style --file-threshold 1`），
  * 新键本体约 30 行 ⟹ 必撞红线。缝本身是本文件头注释早就画好的那一条（「类型+判据在接口，装载在
@@ -60,6 +60,8 @@ constexpr std::string_view kAssetProfileKeys[]{
 	// 资产组标志（多图元资产的唯一分组依据；缺省 = 单图元，目录层回落文件名基名）。
 	// 值是非空字符串，形态违例由 parseAssetSection 的 readStrOpt 兜住。
 	"asset.groupId",
+	// 法线贴图约定（"gl" 缺省 / "dx" 旧 DirectX 显式兼容）；值域与错误口径 → parseNormalConvention
+	"asset.normal_convention",
 	"materials.name",
 	"materials.style",
 	// 外观覆写（逐材质可选；entry 级白名单在 parseMaterialEntry，未知键 = 启动错误）
@@ -333,7 +335,33 @@ std::expected<void, Error> parseSize(const LuaTable& asset, AssetProfile& profil
 }
 
 /**
- * `asset` 段解析（键轨迹在段入口**无条件**记全五个字段键 = 覆盖率护栏输入，parseEntities 同口径）。
+ * `asset.normal_convention` 解析（"gl" = 标准 +Y，缺省；"dx" = 旧 DirectX 兼容标记）。
+ * 值不是这两串 = 启动错误（点名键与实得值）——法线约定错了整个画面翻面，静默回落
+ * 比拒启动贵一整条归因链；"按名字猜"则被本键的显式性从结构上排除。
+ * 拆成独立函数 = parseAssetSection 认知复杂度预算（同 parseBounds/parseSize 的缝）。
+ * @param asset   asset 段表
+ * @param profile 目标 profile（键在场时写 asset.normalConvention）
+ */
+std::expected<void, Error> parseNormalConvention(const LuaTable& asset, AssetProfile& profile) {
+	const LuaType ty = asset["normal_convention"].get_type();
+	if (isMissingKind(ty))
+		return {};  // 缺键 = 标准 glTF +Y（现状语义）
+	if (ty != LuaType::String)
+		return std::unexpected(typeError("asset.normal_convention", "string", ty));
+	const std::string value = asset["normal_convention"].asString().value_or(std::string{});
+	if (value == "gl")
+		profile.asset.normalConvention = NormalConvention::OpenGl;
+	else if (value == "dx")
+		profile.asset.normalConvention = NormalConvention::DirectX;
+	else
+		return std::unexpected(shapeError("asset.normal_convention",
+			fmt::format("只接受 \"gl\"（标准 +Y，缺省）或 \"dx\"（旧 DirectX 兼容），实得 \"{}\"",
+				value)));
+	return {};
+}
+
+/**
+ * `asset` 段解析（键轨迹在段入口**无条件**记全字段键 = 覆盖率护栏输入，parseEntities 同口径）。
  * @return 结构/类型违例 = Error
  */
 std::expected<void, Error> parseAssetSection(const LuaTable& root, AssetProfile& profile,
@@ -344,6 +372,7 @@ std::expected<void, Error> parseAssetSection(const LuaTable& root, AssetProfile&
 	trace.read.emplace_back("asset.bounds");
 	trace.read.emplace_back("asset.size");
 	trace.read.emplace_back("asset.groupId");
+	trace.read.emplace_back("asset.normal_convention");
 	auto sec = readSection(root, "asset");
 	if (!sec)
 		return std::unexpected(sec.error());
@@ -381,7 +410,9 @@ std::expected<void, Error> parseAssetSection(const LuaTable& root, AssetProfile&
 
 	if (auto r = parseBounds(asset, profile); !r)
 		return std::unexpected(r.error());
-	return parseSize(asset, profile);
+	if (auto r = parseSize(asset, profile); !r)
+		return std::unexpected(r.error());
+	return parseNormalConvention(asset, profile);
 }
 
 /**

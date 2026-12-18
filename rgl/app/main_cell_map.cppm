@@ -49,6 +49,7 @@ import main;              // configDir / cellMapDocPresent / wireCellMapDrain �
 import :cell_map_ui;      // CellMapUiDriver（wx 面板/鼠标 → 会话命令）
 import :cell_map_probe;   // cellProbeFromEnv / driveCellProbe / CellProbeContext（无头验收）
 import :play;             // P3-play：wirePlay（试玩层接线，装配期四件事，无玩法）
+import :cell_style;        // P5：基础风格 doc → SceneEnv/Light/SceneVisibilityPolicy 适配层
 import :mode;             // ModeHost（外壳模式命令 → 当前模式；有协议才创建）
 import play_script;        // P3-play：PlayProbeInput / PlayRequest / PlayScript（rlgame 的宿主侧类型）
 import rlstd;
@@ -235,7 +236,9 @@ std::optional<CellMap> loadInitialCellMap() {
  */
 ApplyReport applyCellMapPayload(entt::registry& registry, const DocSnapshot& snapshot,
 	const CellMapRuntime& runtime, std::shared_ptr<const PlacementAssetCatalog> catalog,
-	std::vector<PlacementBinding>& bindings) {
+	std::vector<PlacementBinding>& bindings, bool* styleNeedsReload = nullptr) {
+	if (styleNeedsReload != nullptr)
+		*styleNeedsReload = false;
 	auto map = parseCellMapLua(snapshot.payload, "cell_map");
 	if (!map) {
 		ApplyReport report;
@@ -254,8 +257,35 @@ ApplyReport applyCellMapPayload(entt::registry& registry, const DocSnapshot& sna
 	if (report.ok) {  // 失败时保留原始归因，不能用"摆放 N 条"盖掉；绑定也不换
 		bindings = std::move(fresh);
 		report.reason = fmt::format("摆放 {} 条已落到 primitive transform", bindings.size());
+		// P5：基础风格与摆放同一份 doc 单向下游投影（doc 进、运行期状态出）。
+		const CellStyleApplyResult style = applyCellMapStyle(registry, *map);
+		if (!style.detail.empty())
+			report.reason += "；风格：" + style.detail;
+		if (styleNeedsReload != nullptr)
+			*styleNeedsReload = style.needsReload && style.ok;
 	}
 	return report;
+}
+
+/** 应用失败/风格待重载的状态行与协议观测（applyCellMapSnapshot 抽出，降认知复杂度）。 */
+void reportApplyFailure(const ApplyReport& report, EditorUiLink* ui, EditorProtocol* protocol) {
+	const std::string text = fmt::format("ApplyReport 失败 generation={}: {}",
+		report.generation, report.reason);
+	if (ui != nullptr)
+		ui->setStatus(text);
+	if (protocol != nullptr)
+		protocol->noteRejection(EditorRejection{.code = "apply.failed",
+			.detail = text, .sequence = report.generation});
+}
+
+/** 基础风格环境来源未生效（待重载/重载失败）：写状态行 + 协议观测，不悄悄无效。 */
+void noteStyleNeedsReload(EditorUiLink* ui, EditorProtocol* protocol) {
+	const std::string text =
+		"基础风格：环境来源切换未生效（需要重载或重载失败；详见 ApplyReport 原因，已保留旧环境）";
+	if (ui != nullptr)
+		ui->setStatus(text);
+	if (protocol != nullptr)
+		protocol->noteStatus(text);
 }
 
 /**
@@ -266,19 +296,17 @@ void applyCellMapSnapshot(entt::registry& registry, const DocSnapshot& snapshot,
 	const CellMapRuntime& runtime, std::shared_ptr<const PlacementAssetCatalog> catalog,
 	EditorChannel& channel, uint64_t& lastAppliedDocGen,
 	EditorUiLink* ui, EditorProtocol* protocol, std::vector<PlacementBinding>& bindings) {
-	ApplyReport report = applyCellMapPayload(registry, snapshot, runtime, std::move(catalog), bindings);
+	bool styleNeedsReload = false;
+	ApplyReport report = applyCellMapPayload(registry, snapshot, runtime, std::move(catalog),
+		bindings, &styleNeedsReload);
 	report.generation = snapshot.generation;
 	channel.publishApplyReport(report);
-	if (report.ok)
+	if (report.ok) {
 		lastAppliedDocGen = snapshot.generation;
-	else {
-		const std::string text = fmt::format("ApplyReport 失败 generation={}: {}",
-			report.generation, report.reason);
-		if (ui != nullptr)
-			ui->setStatus(text);
-		if (protocol != nullptr)
-			protocol->noteRejection(EditorRejection{.code = "apply.failed",
-				.detail = text, .sequence = report.generation});
+		if (styleNeedsReload)
+			noteStyleNeedsReload(ui, protocol);
+	} else {
+		reportApplyFailure(report, ui, protocol);
 	}
 	auto* logger = RLLogger::getInstance();
 	if (logger == nullptr)

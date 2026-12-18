@@ -16,6 +16,7 @@ module gltf_loader:impl;
 
 import gltf_loader;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import gltf_animation;  // accessor 流定位 / node TRS / skin+animation 解码（同 rlbase 叶子）
+import gltf_material_parse;  // 材质扩展 / 纹理间接层+sampler / 节点 extras（P1，rlbase 叶子）
 import rlstd;
 import rllogger;
 import vkerror;
@@ -45,6 +46,7 @@ static bool readAccessorFloats(const tinygltf::Model& gltf, int accessorIndex, u
 	if (acc.componentType != TINYGLTF_COMPONENT_TYPE_FLOAT) return false;
 	if (components == 2 && acc.type != TINYGLTF_TYPE_VEC2) return false;
 	if (components == 3 && acc.type != TINYGLTF_TYPE_VEC3) return false;
+	if (components == 4 && acc.type != TINYGLTF_TYPE_VEC4) return false;
 	const auto stream = locateAccessorStream(gltf, accessorIndex, static_cast<size_t>(components) * sizeof(float));
 	if (!stream) return false;
 
@@ -160,67 +162,22 @@ static std::vector<int> buildMeshToNode(const tinygltf::Model& gltf) {
 	return meshToNode;
 }
 
-/** 扩展对象数字字段读取（KHR_materials_emissive_strength 等泛型扩展，同 unlit 的
- * extensions map 查法；缺字段/非对象/非数字 = fallback）。 */
-static double extNumber(const tinygltf::Value& value, const char* key, double fallback) {
-	if (!value.IsObject() || !value.Has(key))
-		return fallback;
-	const auto& v = value.Get(key);
-	if (v.IsReal())
-		return v.Get<double>();
-	if (v.IsInt())
-		return static_cast<double>(v.Get<int>());
-	return fallback;
-}
-
 /**
- * 材质字段提取（baseColorFactor + baseColorTexture + normalTexture +
- * metallicRoughnessTexture（Phase 8 ③a：ORM 贴图 R=Occlusion/G=Roughness/B=Metalness）+
- * alphaMode（BLEND/MASK/cutoff）+ doubleSided + metallic/roughness/unlit 风格字段 +
- * emissiveStrength 预乘（Phase 8 A）+ 材质下标——批次 2 去重键）。
+ * 材质字段提取（P1 起解析本体搬去 gltf_material_parse，本函数只剩守卫 + 投影）：
+ * baseColorFactor + 四个纹理槽（经 `textures[].source` 间接层解出 image 下标，各自带
+ * sampler wrap/filter）+ alphaMode（BLEND/MASK/cutoff）+ doubleSided + metallic/roughness/
+ * unlit 风格字段 + emissiveFactor×strength 预乘 + KHR 材质扩展参数 + 材质下标（批次 2 去重键）。
+ * 拆的判据 = gltf_loader_impl 已在 500 行红线附近：解析吃 tinygltf、投影只吃值，两者失效
+ * 形态不同轴（坏元数据回落并出声 vs 坏几何整体失败）。
  * @param gltf 已加载的 tinygltf 模型
  * @param materialIndex materials 数组下标（-1 = 无材质，只写 materialIndex）
- * @param out 输出 primitive（覆盖材质相关字段；image 下标越界保留 -1）
+ * @param out 输出 primitive（覆盖材质相关字段；纹理越界保留 -1）
  */
 static void fillMaterialFields(const tinygltf::Model& gltf, int materialIndex, GltfPrimitive& out) {
 	if (materialIndex < 0 || materialIndex >= static_cast<int>(gltf.materials.size()))
 		return;
-	const auto& mat = gltf.materials[materialIndex];
 	out.materialIndex = materialIndex;
-	const auto& f = mat.pbrMetallicRoughness.baseColorFactor;
-	if (f.size() == 4)
-		out.baseColor = glm::vec4(
-			static_cast<float>(f[0]), static_cast<float>(f[1]),
-			static_cast<float>(f[2]), static_cast<float>(f[3]));
-	const auto& tc = mat.pbrMetallicRoughness.baseColorTexture;
-	if (tc.index >= 0 && tc.index < static_cast<int>(gltf.images.size()))
-		out.baseColorTextureIndex = tc.index;
-	const auto& nt = mat.normalTexture;
-	if (nt.index >= 0 && nt.index < static_cast<int>(gltf.images.size()))
-		out.normalTextureIndex = nt.index;
-	const auto& mrt = mat.pbrMetallicRoughness.metallicRoughnessTexture;
-	if (mrt.index >= 0 && mrt.index < static_cast<int>(gltf.images.size()))
-		out.metallicRoughnessTextureIndex = mrt.index;
-	const auto& ef = mat.emissiveFactor;  // Phase 8 ③：emissiveFactor（缺省 [0,0,0] = 不发光）
-	if (ef.size() == 3)
-		out.emissive = glm::vec3(
-			static_cast<float>(ef[0]), static_cast<float>(ef[1]), static_cast<float>(ef[2]));
-	// Phase 8 A：KHR_materials_emissive_strength（HDR 发光强度，spec 值域 ≥1.0）CPU 端
-	// 预乘进 factor——ObjectDraw/scene.slang/两路 frag 零改动即得 HDR 亮度
-	if (const auto es = mat.extensions.find("KHR_materials_emissive_strength");
-		es != mat.extensions.end())
-		out.emissive *= static_cast<float>(extNumber(es->second, "emissiveStrength", 1.0));
-	const auto& et = mat.emissiveTexture;
-	if (et.index >= 0 && et.index < static_cast<int>(gltf.images.size()))
-		out.emissiveTextureIndex = et.index;
-	out.alphaModeBlend = (mat.alphaMode == "BLEND");
-	out.alphaModeMask = (mat.alphaMode == "MASK");  // Phase 8 C1：alpha-test cutout
-	out.alphaCutoff = static_cast<float>(mat.alphaCutoff);
-	out.doubleSided = mat.doubleSided;
-	out.materialName = mat.name;  // Phase 8：植被路由判据（OPAQUE 花床 Foliage_Paris_Flowers 不满足 MASK+DS）
-	out.metallic = static_cast<float>(mat.pbrMetallicRoughness.metallicFactor);
-	out.roughness = static_cast<float>(mat.pbrMetallicRoughness.roughnessFactor);
-	out.unlit = mat.extensions.count("KHR_materials_unlit") > 0;
+	applyMaterialMetadata(out, parseMaterialMetadata(gltf, materialIndex));
 }
 
 /** 可选属性读取：缺键 = present=false 且不算错；键在但数据畸形 = 点名失败。 */
@@ -233,6 +190,41 @@ static std::optional<std::string> readOptionalAttribute(const tinygltf::Model& g
 }
 
 /**
+ * TANGENT 可选属性：标准 glTF core 是 VEC4（xyz 切线 + w 手性），仓库既有 bistro 资产
+ * 是历史 VEC3（无 w，手性按 UV Jacobian 推）。两种都接受；其他类型/坏数据仍整体失败。
+ * VEC4 拆出 xyz 给 resolveVertexTangents 并填 bakedW；VEC3 的 tanW 留空（fillTangents 回落 UV）。
+ * @return 错误描述（空 = 成功）
+ */
+static std::optional<std::string> readOptionalTangent(const tinygltf::Model& gltf, int accIndex,
+	int meshIndex, std::vector<float>& tanXyz, std::vector<float>& tanW, bool& present) {
+	present = false;
+	if (accIndex < 0)
+		return std::nullopt;
+	if (accIndex >= static_cast<int>(gltf.accessors.size()))
+		return fmt::format("malformed TANGENT attribute (mesh {})", meshIndex);
+	const auto& acc = gltf.accessors[static_cast<size_t>(accIndex)];
+	const bool vec4 = acc.type == TINYGLTF_TYPE_VEC4;
+	const bool vec3 = acc.type == TINYGLTF_TYPE_VEC3;
+	if (!vec4 && !vec3)
+		return fmt::format("malformed TANGENT attribute (mesh {})", meshIndex);
+	std::vector<float> raw;
+	if (!readAccessorFloats(gltf, accIndex, vec4 ? 4u : 3u, raw))
+		return fmt::format("malformed TANGENT attribute (mesh {})", meshIndex);
+	present = true;
+	const size_t stride = vec4 ? 4 : 3;
+	const size_t n = raw.size() / stride;
+	tanXyz.resize(n * 3);
+	if (vec4) tanW.resize(n);
+	for (size_t i = 0; i < n; ++i) {
+		tanXyz[i * 3 + 0] = raw[i * stride + 0];
+		tanXyz[i * 3 + 1] = raw[i * stride + 1];
+		tanXyz[i * 3 + 2] = raw[i * stride + 2];
+		if (vec4) tanW[i] = raw[i * 4 + 3];
+	}
+	return std::nullopt;
+}
+
+/**
  * 读取并校验 POSITION（必需）+ NORMAL（可选，A 批新契约：缺失 → 调用方在**去索引展开前**
  * 按源顶点面积加权补全）+ TEXCOORD_0（可选，D9：缺失 → uv 填 0 走白纹理，存在但数据
  * 畸形 → 整体失败）；在场的数组顶点数须一致（不一致 = 契约违例）。
@@ -240,8 +232,8 @@ static std::optional<std::string> readOptionalAttribute(const tinygltf::Model& g
  */
 static std::string readVertexAttributes(const tinygltf::Model& gltf, int meshIndex,
 	const tinygltf::Primitive& prim, std::vector<float>& pos, std::vector<float>& nrm,
-	std::vector<float>& uv, std::vector<float>& tan, bool& hasUv, bool& hasTangent,
-	bool& hasNormal) {
+	std::vector<float>& uv, std::vector<float>& tan, std::vector<float>& tanW, bool& hasUv,
+	bool& hasTangent, bool& hasNormal) {
 	auto accessorOf = [&](const char* name) -> int {
 		auto it = prim.attributes.find(name);
 		return it == prim.attributes.end() ? -1 : it->second;
@@ -255,12 +247,13 @@ static std::string readVertexAttributes(const tinygltf::Model& gltf, int meshInd
 		meshIndex, nrm, hasNormal)) return *e;
 	if (const auto e = readOptionalAttribute(gltf, accessorOf("TEXCOORD_0"), 2, "TEXCOORD_0",
 		meshIndex, uv, hasUv)) return *e;
-	if (const auto e = readOptionalAttribute(gltf, accessorOf("TANGENT"), 3, "TANGENT",
-		meshIndex, tan, hasTangent)) return *e;
+	if (const auto e = readOptionalTangent(gltf, accessorOf("TANGENT"), meshIndex, tan, tanW,
+		hasTangent)) return *e;
 	const uint32_t vertexCount = static_cast<uint32_t>(pos.size() / 3);
 	if ((hasNormal && vertexCount != nrm.size() / 3) ||
 		(hasUv && vertexCount != uv.size() / 2) ||
-		(hasTangent && vertexCount != tan.size() / 3))
+		(hasTangent && vertexCount != tan.size() / 3) ||
+		(hasTangent && !tanW.empty() && vertexCount != tanW.size()))
 		return fmt::format("attribute vertex counts differ (mesh {})", meshIndex);
 	if (!hasUv)
 		uv.assign(static_cast<size_t>(vertexCount) * 2, 0.0f);
@@ -323,22 +316,32 @@ static std::vector<glm::vec2> toVec2(const std::vector<float>& f) {
 }
 
 /**
- * 逐三角形切线落位（expandPrimitive 抽出）：xyz = resolveVertexTangents 的逐源顶点结果，
- * 手性 w 按 uv Jacobian det 符号逐三角形推、整三角形同值（有 UV 才有意义；无 UV 恒 +1）。
+ * 逐三角形切线落位（expandPrimitive 抽出）：xyz = resolveVertexTangents 的逐源顶点结果。
+ * 手性 w：标准 glTF VEC4 TANGENT 的 w（±1，逐顶点保留，同一三角形不同顶点可不同）优先；
+ * 无 w（历史 VEC3 形态 / w 为 0 或非有限）才按 uv Jacobian det 符号逐三角形推、整三角形同值
+ *（有 UV 才有意义；无 UV 恒 +1）。
  * @param out 输出 primitive（vertices 已按去索引展开，indices 与之对应）
  * @param indices primitive 索引
  * @param uv 顶点 UV
  * @param tangents 逐源顶点切线（resolveVertexTangents 产物）
+ * @param bakedW 逐源顶点烘焙手性（仅 VEC4 TANGENT 非空）
+ * @param hasBakedW 是否有烘焙手性（false = 历史 VEC3 形态，走 UV Jacobian）
  * @param hasUv 是否有 TEXCOORD_0
  */
 static void fillTangents(GltfPrimitive& out, const std::vector<uint32_t>& indices,
-	const std::vector<float>& uv, const std::vector<glm::vec3>& tangents, bool hasUv) {
+	const std::vector<float>& uv, const std::vector<glm::vec3>& tangents,
+	const std::vector<float>& bakedW, bool hasBakedW, bool hasUv) {
 	const size_t triCount = indices.size() / 3;
 	for (size_t t = 0; t < triCount; ++t) {
-		const float w = hasUv ? uvTriangleHandedness(indices, uv, t) : 1.0f;
+		const float uvW = hasUv ? uvTriangleHandedness(indices, uv, t) : 1.0f;
 		for (int k = 0; k < 3; ++k) {
 			const size_t vi = t * 3 + k;
-			out.vertices[vi].tangent = glm::vec4(tangents[indices[vi]], w);
+			const uint32_t src = indices[vi];
+			// w：VEC4 的烘焙手性（非有限 / 0 视为坏值，回落 UV Jacobian）；VEC3 无 w ⟹ 恒走 UV。
+			const bool baked = hasBakedW && src < bakedW.size()
+				&& std::isfinite(bakedW[src]) && bakedW[src] != 0.0f;
+			const float w = baked ? (bakedW[src] < 0.0f ? -1.0f : 1.0f) : uvW;
+			out.vertices[vi].tangent = glm::vec4(tangents[src], w);
 		}
 	}
 }
@@ -396,10 +399,10 @@ static std::vector<glm::vec3> resolveSourceTangents(const std::string& path, int
 static std::string expandPrimitive(const tinygltf::Model& gltf, const std::string& path,
 	int meshIndex, int primIndex, const tinygltf::Primitive& prim, int nodeIndex,
 	const std::vector<Skeleton>& skeletons, GltfPrimitive& out) {
-	std::vector<float> pos, nrm, uv, tan;
+	std::vector<float> pos, nrm, uv, tan, tanW;
 	bool hasTangent = false, hasNormal = false;
 	if (const std::string attrErr = readVertexAttributes(gltf, meshIndex, prim, pos, nrm, uv,
-		tan, out.hasUv, hasTangent, hasNormal); !attrErr.empty())
+		tan, tanW, out.hasUv, hasTangent, hasNormal); !attrErr.empty())
 		return attrErr;
 	if (!hasTangent && prim.material >= 0 && prim.material < static_cast<int>(gltf.materials.size())
 		&& gltf.materials[static_cast<size_t>(prim.material)].normalTexture.index >= 0) {
@@ -429,7 +432,7 @@ static std::string expandPrimitive(const tinygltf::Model& gltf, const std::strin
 		v.uv = glm::vec2(uv[idx * 2 + 0], uv[idx * 2 + 1]);
 		out.vertices.push_back(v);
 	}
-	fillTangents(out, indices, uv, tangents, out.hasUv);
+	fillTangents(out, indices, uv, tangents, tanW, hasTangent, out.hasUv);
 	out.triangleCount = static_cast<uint32_t>(indices.size() / 3);
 	return {};
 }
@@ -553,12 +556,56 @@ static std::string expandMeshPrimitive(const tinygltf::Model& gltf, const std::s
 	// 暂取首个，无 node → identity，见 struct 注释）
 	if (nodeIndex >= 0) {
 		out.nodeWorld = nodeWorlds[nodeIndex];
+		// 节点 extras 可见性元数据（中性资产事实；字段坏只回落 + warn，不整体失败）。
+		// 已知限制同 nodeWorld：同 mesh 多 node 实例化时只读首个 node 的 extras。
+		out.visibility = parseNodeVisibility(gltf.nodes[nodeIndex], nodeIndex);
 	} else if (auto* logger = RLLogger::getInstance()) {
 		logger->warn("glTF: mesh {} has no owning node, nodeWorld defaults to identity", meshIndex);
 	}
 	fillMaterialFields(gltf, prim.material, out);
 	return expandPrimitive(gltf, path, static_cast<int>(meshIndex), static_cast<int>(primIndex),
 		prim, nodeIndex, skeletons, out);
+}
+
+/** P1 元数据计数累加器（logMetadataSummary 的逐图元半边；拆开 = 认知复杂度预算）。 */
+struct MetadataCounts {
+	uint32_t transmission = 0, ior = 0, clearcoat = 0, sheen = 0;
+	uint32_t clampSampler = 0, hideable = 0, visibilityGroups = 0;
+	std::set<std::string> hideGroupNames;
+	/** 累加一个图元（每个条件一条，互不嵌套）。 */
+	void add(const GltfPrimitive& p) {
+		if (p.materialExtensions.transmission > 0.0f) transmission++;
+		if (p.materialExtensions.ior != 1.5f) ior++;
+		if (p.materialExtensions.clearcoat > 0.0f) clearcoat++;
+		if (p.materialExtensions.sheenColor != glm::vec3(0.0f)) sheen++;
+		if (prefersClampToEdgeSampler(p)) clampSampler++;
+		if (p.visibility.hideable) hideable++;
+		if (!p.visibility.hideGroup.empty()) {
+			visibilityGroups++;
+			hideGroupNames.insert(p.visibility.hideGroup);
+		}
+	}
+	/** @return 是否有任何一项非零（零 = 不打印，出厂老资产零新增日志）。 */
+	bool any() const {
+		return transmission + ior + clearcoat + sheen + clampSampler + hideable
+			+ visibilityGroups > 0;
+	}
+};
+
+/**
+ * P1 元数据证据行（只统计、只在非零时打印）：扩展参数 / 采样器槽需求 / 可见性组。
+ * 拆出独立函数 = 认知复杂度预算（logLoadSummary 加这段实测 22 > 15）。
+ */
+static void logMetadataSummary(RLLogger* logger, const std::string& path, const GltfModel& model) {
+	MetadataCounts c;
+	for (const auto& p : model.primitives)
+		c.add(p);
+	if (!c.any())
+		return;
+	logger->info("glTF metadata ({}): transmission={} ior!=1.5={} clearcoat={} sheen={} "
+		"clampSampler={} hideable={} visibilityGroups={} ({} distinct names)",
+		path, c.transmission, c.ior, c.clearcoat, c.sheen, c.clampSampler, c.hideable,
+		c.visibilityGroups, c.hideGroupNames.size());
 }
 
 /** 加载成功后的统计日志：逐 primitive 汇总纹理/法线/ORM 计数 + 骨架/动画数 + 总顶点数。 */
@@ -579,6 +626,7 @@ static void logLoadSummary(RLLogger* logger, const std::string& path, const Gltf
 		model.skippedAnimationChannels, model.droppedAnimationClips,
 		model.bounds.center.x, model.bounds.center.y, model.bounds.center.z,
 		model.bounds.radius);
+	logMetadataSummary(logger, path, model);
 }
 
 /**

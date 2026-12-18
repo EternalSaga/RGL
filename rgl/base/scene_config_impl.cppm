@@ -17,6 +17,7 @@ import lua_config;
 import lua_read;  // 批 0（相对坐标计划）：readVec3 的唯一一份实现（这里与 camera_config_impl 曾各有一份逐行同构副本）
 import asset_profile;  // 债-161 批 B：applyUnitScale（rootTransformOf 的资产单位修正，恒等早退 = 门关逐位不变）
 import material_wiring;  // 材质接线收敛刀 2：从同目录 material_wiring.lua 覆盖 pipelines/两族风格表/pattern
+import gltf_material;  // P2b：isTransparentMaterial（透明段族判据的唯一 C++ 出处）
 
 namespace RGL {
 
@@ -110,7 +111,7 @@ const std::string* patternStyleForMaterial(const SceneConfig& scene, std::string
  * patternStyleForMaterial（→ main_assets.cppm::warnPatternFallbacks）。
  */
 std::string resolvePipelineSpecName(const SceneConfig& scene, std::string_view materialName,
-	bool unlit, bool alphaModeBlend, std::string_view profileStyle) {
+	bool unlit, bool alphaModeBlend, std::string_view profileStyle, bool transmission) {
 	std::string style = unlit ? "unlit" : "pbr";
 	if (!unlit) {
 		if (!profileStyle.empty())
@@ -118,12 +119,14 @@ std::string resolvePipelineSpecName(const SceneConfig& scene, std::string_view m
 		else if (const std::string* hit = patternStyleForMaterial(scene, materialName))
 			style = *hit;  // 兼容层（装载期审计对它点名一次一个名字，见函数头）
 	}
-	// 🔴 族判据在风格查表**之前**：blend 图元永不查 deferredStyleMap（护栏本体，理由见接口注释）
-	const auto& map = alphaModeBlend ? scene.transparentStyleMap : scene.deferredStyleMap;
+	// 🔴 族判据在风格查表**之前**：透明段图元永不查 deferredStyleMap（护栏本体，理由见接口注释）。
+	// P2b：判据与 render_list 的分桶同源 = isTransparentMaterial（BLEND 或 transmission > 0）。
+	const bool transparentFamily = isTransparentMaterial(alphaModeBlend, transmission);
+	const auto& map = transparentFamily ? scene.transparentStyleMap : scene.deferredStyleMap;
 	const auto it = map.find(style);
 	if (it != map.end())
 		return it->second;
-	return alphaModeBlend ? std::string{kTransparentSpec} : std::string{kDeferredGeometrySpec};
+	return transparentFamily ? std::string{kTransparentSpec} : std::string{kDeferredGeometrySpec};
 }
 
 namespace {

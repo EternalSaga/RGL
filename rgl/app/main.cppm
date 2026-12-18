@@ -202,6 +202,11 @@ export struct CompiledGraphResult {
 	/// 决定 water_out RT / `tonemap_water` 变体条目 / WaterPass 节点体是否领建；v0 与
 	/// TAA/SSR/ao_apply 互斥（plan 在 activeFeatures 里看到它们就拒绝）。
 	bool waterDecorated = false;
+	/// 标准透射（P2b）是否落图：场景有 transmission>0 的 primitive（builtinIntent 自动激活）
+	/// 且 `planMaterialTransmission` 未拒绝。装配层据此决定 transmission_color RT 的
+	/// sampled 槽是否在 C1 前领、TransmissionCopyPass 节点体是否构造并登记进 ComputeRegistry；
+	/// false = 图里没有 transmission_copy / 透明段条目绑白纹理槽 / 默认场景逐位不变。
+	bool transmissionDecorated = false;
 	/// 动态 GI 生产段是否落图（门 `rtgi.realtime` 开 **且**图里有 deferred 光照 pass +
 	/// 完整 G-buffer 契约）。装配层据此决定 ReSTIR 生产段与共享去噪尾的节点体是否构造并
 	/// 登记进 `ComputeRegistry`。
@@ -340,11 +345,15 @@ export int runWxEditor(int argc, char** argv);
  * @param includeMeshletCull S4b-3b 两段编译开关：false = 早图（C1 用，不含 cull pass）；
  *        true = 终图（cull 服务/items 就绪后重编，含图首 cull compute pass）。默认 false 保持
  *        旧调用语义，但唯一生产调用点必须**显式**传值。
+ * @param sceneHasTransmission P2b：场景有任意 primitive transmission > 0（来自 uploadModelAssets
+ *        的 UploadedAssets；调用点因此必须在它之后）。它是 `material.transmission` 自动激活的
+ *        唯一判据；默认 false = 不插透射 pass、不领 RT，默认场景逐位不变。
  * @note 任何图错误、或任何「配置请求了本图接不了的能力」→ 抛 std::runtime_error
  */
 export CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& runtime,
 	const RgCapability& capability, bool includeMeshletCull = false,
-	std::shared_ptr<const RgPlanProvider> planProvider = nullptr);
+	std::shared_ptr<const RgPlanProvider> planProvider = nullptr,
+	bool sceneHasTransmission = false);
 
 /**
  * W2b：按 runtime 的 water 门装载 Lua plan provider（`rgl/data/water_plan.lua`）。
@@ -854,6 +863,28 @@ export void applySidecarDerivedFacts(SceneConfig& scene, const UploadedAssets& a
 	entt::registry& registry);
 
 /**
+ * P2b：场景是否需要标准透射（任意 primitive 的 `transmissionFactor > 0`）——`material.transmission`
+ * 自动激活的唯一判据。判据源 = `UploadedAssets` 的 `GltfPrimitive`（图编译在 C1 之前，材质表
+ * 那时还不存在）。不看 `alphaModeBlend`（既有透明路径不需要背景色副本）。定义在 main:assets。
+ * @param uploaded 已解析/上传的资产
+ * @return true = 图里要插 transmission_copy、领 transmission_color
+ */
+export bool sceneNeedsTransmission(const UploadedAssets& uploaded);
+
+/**
+ * 早图编译的装配段（runEngine 的一个生命周期阶段）：资源名注册 → water plan provider →
+ * `compileGraphOrThrow`（早图，不含 cull pass）→ 门组合自检。定义在 main:graph。
+ * 收成一步 = main() 120 代码行红线（先例 = main:startup 的各 phase helper）。
+ * @param runtime 运行配置（water 门 + 图形态开关）
+ * @param capability 设备/装配能力快照
+ * @param device 设备上下文（门组合自检的事实来源）
+ * @param assets 已上传资产（P2b：透射自动激活判据来自它）
+ * @return 早图产物；任何图错误 = 抛 std::runtime_error（语义同 compileGraphOrThrow）
+ */
+export CompiledGraphResult compileEarlyGraph(const RuntimeConfig& runtime,
+	const RgCapability& capability, DeviceContext& device, const UploadedAssets& assets);
+
+/**
  * BLEND 图元的**装配期对账**（透明混合管线刀2）：有 BLEND 图元而 ① 图里没人画透明段
  * 或 ② 没有 env cubemap ⟹ **抛**（拒启动），两条的症状与"为什么必须早于 C1"的实测
  * 全在定义处注释（main_scene.cppm）。
@@ -877,12 +908,19 @@ export void validateBlendSupport(const UploadedAssets& uploaded, const Environme
  *        `transparent.frag` 自 2026-11-06 起采它，rtao 档乘在 GI 项上）。来源 = `ensureAoSlot`，
  *        🔴 **必须早于本函数**（同 binding 52 那条：mapping 烘后不能换槽）。`ensureAoSlot` 幂等 ⟹
  *        后面 light 条目与 ao/tonemap/taa/ao_apply 条目再 ensure 拿到的是**同一枚**号。
+ * @param transmissionColorSlot P2b：透射背景副本的 **SAMPLED_IMAGE** 槽（addModelEntry 的
+ *        **binding 55**）。nullopt = `material.transmission` 没落图 ⟹ 条目绑白纹理首槽
+ *        （SampleLevel 恒 1.0）；有值 = `ensureTransmissionColorSlot` 的 sampled 槽，
+ *        🔴 **必须早于本函数**（同 binding 52/46 的时序契约）。
+ * @param pointShadowSlot P2b：点光硬阴影可见度的 **SAMPLED_IMAGE** 槽（addModelEntry 的
+ *        **binding 14**）。nullopt = `point_shadows` 没落图 ⟹ 白纹理首槽（IEEE 精确旁路）。
  */
 export void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 								ShaderRegistry& pipelines, Resources& resources,
 								SamplerLibrary& samplers, AssetTable& assets,
 								RenderTargetCache& rtCache, uint32_t rtgiDiffuseSlot,
-								uint32_t aoSlot);
+								uint32_t aoSlot, std::optional<uint32_t> transmissionColorSlot,
+								std::optional<uint32_t> pointShadowSlot);
 
 /**
  * 克隆管线条目（Phase 10 批 10.5 picking / 10.7 highlight，门 = `diagnostics.picking`
@@ -1088,7 +1126,8 @@ export MeshletAssembly wireMeshletOverlay(
 	const MeshletGeometryStore& meshletGeometry, const UploadedAssets& uploaded,
 	const SceneConfig& scene, ShaderRegistry& pipelines, AssetTable& assets,
 	SamplerLibrary& samplers, RenderTargetCache& rtCache, const RuntimeConfig& cfg,
-	SceneDataService& sceneData);
+	SceneDataService& sceneData, std::optional<uint32_t> transmissionColorSlot,
+	std::optional<uint32_t> pointShadowSlot);
 
 /**
  * ★M-1a（docs/mdi_plan.md §19.5）：真 MDI 阴影段**行表 GPU 载体**的接线（零消费者，一条 draw 都不接）。

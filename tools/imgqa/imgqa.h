@@ -1917,6 +1917,28 @@ int cmdMeanDiff(const std::string& aPath, const std::string& bPath, double core,
 int cmdAttachmentStats(const std::string& velPath, const std::string& maskPath,
     double threshold, int maskId, const std::string& jsonPath);
 
+/**
+ * `imgqa material-check`：按材质 / 隐藏组从 object_id PNG + glb 构造掩膜，在掩膜上读
+ * G-buffer 材质通道（albedo / metalrough / 可选 emissive）与线性场景色，并可带 baseline 臂
+ * 做 A/B 配对差。口径与掩膜存在判据 → `material_mask.h` 头注；命令生命周期 → `material_check_cmd.cpp`。
+ * report-only（0 = 出了读数；用法=2；读盘/尺寸/缺附件=3）。
+ * @param armArg / glbArg / objectIdArg 必填：目标帧目录 / glb / object_id PNG
+ * @param baselineArmArg / baselineObjectIdArg 可选 baseline 臂（A/B）
+ * @param materialsArg / groupsArg 逗号分隔选择器（都空 = glb 全部材质）
+ * @param imageArg / baselineImageArg 可选交付 PNG（没有 scene_hdr 时作线性 luma 回落）
+ * @param jsonArg 可选 JSON 落盘路径
+ * @param sceneArg 可选 scene.lua（多 glb 场景清单；与 glbArg 二选一）
+ * @param modelsDirArg 多 glb 场景的模型目录（空 = build/rgl/models）
+ * @param transparentObjectIdArg 可选透明段 identity PNG（与 opaque object_id 合并：opaque=0 处取它）
+ */
+int cmdMaterialCheck(const std::string& armArg, const std::string& glbArg,
+    const std::string& objectIdArg, const std::string& baselineArmArg,
+    const std::string& baselineObjectIdArg, const std::string& materialsArg,
+    const std::string& groupsArg, const std::string& imageArg,
+    const std::string& baselineImageArg, const std::string& jsonArg,
+    const std::string& sceneArg = {}, const std::string& modelsDirArg = {},
+    const std::string& transparentObjectIdArg = {});
+
 /// `imgqa ssim`：两图**变化检测**（同图=1.0 / PNG 与 raw `.bin` 两种装载 / 域与网格两道守卫）。
 /// 用途边界（不是画质评判）与阈值标定依据 → `tools/imgqa/ssim.cpp` 头注释与
 /// `data/judgments.lua` 的 `ssim-similarity`。退出码 PASS=0 / FAIL=1（要能进 just 脚本当闸门）。

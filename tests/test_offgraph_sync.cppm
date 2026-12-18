@@ -377,7 +377,8 @@ TEST_CASE("offgraph_sync: 边表逐条钉死 = 旧代码 24 处 barrier 调用�
 		{RgSyncEdgeId::cullSceneCopyToReads, "cull_scene_copy_to_reads", buffer, cull,
 			Stage::eTransfer, Acc::eTransferWrite, Stage::eAllGraphics, Acc::eShaderRead},
 		{RgSyncEdgeId::cullSeqUploadToCreate, "cull_seq_upload_to_create", buffer, cull,
-			Stage::eTransfer, Acc::eTransferWrite, Stage::eComputeShader, Acc::eShaderWrite},
+			Stage::eTransfer, Acc::eTransferWrite, Stage::eComputeShader,
+			Acc::eShaderRead | Acc::eShaderWrite},
 		{RgSyncEdgeId::cullSeqWriteToReadback, "cull_seq_write_to_readback", buffer, cull,
 			Stage::eComputeShader, Acc::eShaderWrite, Stage::eTransfer, Acc::eTransferRead},
 		// 与上一条四条掩码**逐位相同**（旧代码就是 `cntBarrier = seqBarrier` 只换 buffer），

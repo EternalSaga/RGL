@@ -179,10 +179,10 @@ private:
 	void executeCommand(const EditorCommand& command, const ControlRequest& request,
 		std::string_view label);
 	/** 真正执行一条已准入命令（穷尽 switch）。
-	 * @param kind 命令种类
+	 * @param command 完整命令（SetStyle 需读 style 载荷）
 	 * @return 执行结果（只有 doc 真变了才 applied）
 	 */
-	CommandOutcome runCommand(EditorCommandKind kind);
+	CommandOutcome runCommand(const EditorCommand& command);
 	/** 记一条拒绝：状态行 + 协议观测。
 	 * @param decision dispatcher 的拒绝裁决
 	 * @param label 来源标签
@@ -198,6 +198,11 @@ private:
 	 * @return 执行结果
 	 */
 	CommandOutcome applyRedo();
+	/** P4：发布一次基础风格编辑后的 doc/snapshot（与摆放编辑同一条发布路径）。
+	 * @param snapshot 新快照
+	 * @return applied
+	 */
+	CommandOutcome publishStyle(const DocSnapshot& snapshot);
 	/** 规范化 doc 原子保存到 savePath（失败不改保存点；成功刷新未保存标记）。
 	 * @return 执行结果
 	 */

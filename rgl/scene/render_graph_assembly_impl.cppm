@@ -360,7 +360,7 @@ RgRefusal compileRefused(const E& error) {
 struct GraphFlags {
 	bool rtgiTrace = false, rtgiDi = false, rtao = false;
 	bool contact = false, point = false, ssr = false, velocity = false;
-	bool taa = false, aoApply = false, water = false;
+	bool taa = false, aoApply = false, water = false, transmission = false;
 };
 
 /**
@@ -376,7 +376,8 @@ GraphFlags flagsFromApplied(const std::vector<std::string>& applied) {
 	return GraphFlags{.rtgiTrace = has("gi.realtime"), .rtgiDi = has("rtgi.di"),
 		.rtao = has("ao.rtao"), .contact = has("contact_shadow.ss") || has("contact_shadow.rt"),
 		.point = has("point_shadows.rt"), .ssr = has("ssr"), .velocity = has("velocity"),
-		.taa = has("aa.taa"), .aoApply = has("ao_apply"), .water = has("water")};
+		.taa = has("aa.taa"), .aoApply = has("ao_apply"), .water = has("water"),
+		.transmission = has("material.transmission")};
 }
 
 // ── P3a2c2：启动期 image / buffer / AS 期望账本 ────────────────────────────────────────────
@@ -590,6 +591,7 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	out.contactShadowDecorated = flags.contact;
 	out.pointShadowDecorated = flags.point;
 	out.waterDecorated = flags.water;
+	out.transmissionDecorated = flags.transmission;
 	return out;
 }
 

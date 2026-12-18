@@ -1,0 +1,189 @@
+module;
+#include <doctest/doctest.h>
+#include <glm/glm.hpp>
+
+// P3 主相机剖视/可见性（docs/室内场景渲染能力与编辑器接入_plan.md §3 R4）：
+// 被测 = rgl/base/scene_visibility.cppm（策略 + 纯函数）+ MeshAsset::visibility 载体 +
+// render_list::collectShadowCasters 的通道分离（隐藏元数据不进入阴影判据）。
+//
+// ## 变异红线声明（改哪个 → 哪条红）
+// - visibilityGroupHidden 忽略 enabled → 「总开关关 = 恒不隐藏」红；
+// - hideable 判据删掉 → 「不可隐藏组（main）手动/自动都拒绝」红；
+// - autoRule 墙规则删掉/符号反 → 「近相机墙隐藏、对侧墙保留」红；
+// - 只比较 x 或 z（丢水平归一化/另一轴）→ 「角落机位隐藏两面墙」红；
+// - 阈值改成 <= / 0（例如 0.0）→ 阈值边界用例红；
+// - defaultHidden 与控制规则混在墙分支 → 无 inward_normal 的 pendant 默认隐藏红；
+// - collectHideableGroups 不去重/不滤 hideable → 对应用例红；
+// - hiddenVisibilityGroups 不排序 → 排序断言红；
+// - AssetTable::addMesh 不存 visibility → 载体往返红；
+// - collectShadowCasters 误读 visibility 隐藏 → 「隐藏组资产仍进阴影候选」红。
+export module test_scene_visibility;
+
+import rlstd;
+import scene_visibility;
+import gltf_material;
+import asset_table;
+import render_list;      // collectShadowCasters
+import scene_context;   // ShadowVolume（render_list 导出）
+import shadow_config;   // setShadowConfig
+import material_types_generated;  // HeapSlotGeometryBase（addMesh 间接）
+import model_types_generated;
+
+namespace RGL {
+namespace {
+
+GltfVisibilityMeta ceilingMeta() {
+	return GltfVisibilityMeta{.hideGroup = "ceiling", .hideKind = "ceiling",
+		.hideable = true, .cutawayDefaultHidden = true, .lightPersists = false,
+		.hasInwardNormal = true, .inwardNormal = glm::vec3(0.0f, -1.0f, 0.0f)};
+}
+
+GltfVisibilityMeta wallMeta(std::string name, glm::vec3 inward) {
+	return GltfVisibilityMeta{.hideGroup = std::move(name), .hideKind = "wall",
+		.hideable = true, .cutawayDefaultHidden = false, .lightPersists = false,
+		.hasInwardNormal = true, .inwardNormal = inward};
+}
+
+GltfVisibilityMeta pendantMeta() {
+	return GltfVisibilityMeta{.hideGroup = "pendant", .hideKind = "pendant_lamp",
+		.hideable = true, .cutawayDefaultHidden = true, .lightPersists = true,
+		.hasInwardNormal = false, .inwardNormal = glm::vec3(0.0f)};
+}
+
+GltfVisibilityMeta mainMeta() {
+	return GltfVisibilityMeta{.hideGroup = "main", .hideKind = "structure",
+		.hideable = false, .cutawayDefaultHidden = false, .lightPersists = false,
+		.hasInwardNormal = false, .inwardNormal = glm::vec3(0.0f)};
+}
+
+SceneVisibilityPolicy cutawayPolicy() {
+	SceneVisibilityPolicy p;
+	p.enabled = true;
+	p.autoRule = true;
+	p.roomCenter = glm::dvec3(0.0, 1.5, 0.0);
+	return p;
+}
+
+}  // namespace
+
+TEST_CASE("scene_visibility：总开关关 = 恒不隐藏（旧场景构造性逐位不变）") {
+	const SceneVisibilityPolicy off{};  // enabled = false
+	const glm::dvec3 cam{3.5, 2.0, 2.5};
+	CHECK_FALSE(visibilityGroupHidden(off, ceilingMeta(), cam));
+	CHECK_FALSE(visibilityGroupHidden(off, wallMeta("wall_e", glm::vec3(-1.0f, 0.0f, 0.0f)), cam));
+	CHECK_FALSE(visibilityGroupHidden(off, pendantMeta(), cam));
+	const auto hidden = hiddenVisibilityGroups(off,
+		std::array{ceilingMeta(), wallMeta("wall_e", glm::vec3(-1.0f, 0.0f, 0.0f)), pendantMeta()}, cam);
+	CHECK(hidden.empty());
+}
+
+TEST_CASE("scene_visibility：自动规则 = 默认隐藏组 + dot(inward, center→cam) < -0.2 近相机墙") {
+	const auto policy = cutawayPolicy();
+	// 相机在房间东南角上方：近墙 = 东墙（inward -x）+ 南墙（inward -z），对侧西墙/北墙保留。
+	const glm::dvec3 cam{2.0, 2.0, 2.0};
+	const auto east = wallMeta("wall_e", glm::vec3(-1.0f, 0.0f, 0.0f));
+	const auto south = wallMeta("wall_s", glm::vec3(0.0f, 0.0f, -1.0f));
+	const auto west = wallMeta("wall_w", glm::vec3(1.0f, 0.0f, 0.0f));
+	const auto north = wallMeta("wall_n", glm::vec3(0.0f, 0.0f, 1.0f));
+	CHECK(visibilityGroupHidden(policy, ceilingMeta(), cam));
+	CHECK(visibilityGroupHidden(policy, pendantMeta(), cam));
+	CHECK(visibilityGroupHidden(policy, east, cam));
+	CHECK(visibilityGroupHidden(policy, south, cam));
+	CHECK_FALSE(visibilityGroupHidden(policy, west, cam));
+	CHECK_FALSE(visibilityGroupHidden(policy, north, cam));
+	// 两轴都参与（只比 x 的实现会漏掉 south）。
+	const auto set = hiddenVisibilityGroups(policy,
+		std::array{ceilingMeta(), pendantMeta(), east, south, west, north}, cam);
+	REQUIRE(set.size() == 4);
+	CHECK(set[0] == "ceiling");
+	CHECK(set[1] == "pendant");
+	CHECK(set[2] == "wall_e");
+	CHECK(set[3] == "wall_s");
+}
+
+TEST_CASE("scene_visibility：阈值 -0.2 边界 + 相机在房间中心不隐藏任何墙") {
+	const auto policy = cutawayPolicy();
+	// 相机方向正对 +x，墙法线 inward = -x ⟹ 点积 = -1 < -0.2 隐藏；
+	// 斜 45° 朝 +x/+z：east dot = -1/√2≈-0.707 隐藏；north dot = +0.707 保留。
+	CHECK(visibilityGroupHidden(policy,
+		wallMeta("wall_e", glm::vec3(-1.0f, 0.0f, 0.0f)), glm::dvec3{2.0, 1.5, 0.0}));
+	// 法线 (1,0,-0.1)：相机方向 +x 时 dot = 1/|(1,0,-0.1)| ≈ 0.995（保留）；反转法线 −1 → −0.995 隐藏。
+	const auto shallow = wallMeta("w", glm::vec3(1.0f, 0.0f, -0.1f));
+	CHECK_FALSE(visibilityGroupHidden(policy, shallow, glm::dvec3{2.0, 1.5, 0.0}));
+	CHECK(visibilityGroupHidden(policy, shallow, glm::dvec3{-2.0, 1.5, 0.0}));
+	// 相机在 roomCenter：方向为零向量 ⟹ 点积 0，不隐藏墙也不崩。
+	CHECK_FALSE(visibilityGroupHidden(policy,
+		wallMeta("wall_e", glm::vec3(-1.0f, 0.0f, 0.0f)), glm::dvec3{0.0, 1.5, 0.0}));
+	// 完全水平（相机与中心同高）也照常按 x/z 判。
+	CHECK(visibilityGroupHidden(policy,
+		wallMeta("wall_s", glm::vec3(0.0f, 0.0f, -1.0f)), glm::dvec3{0.0, 1.5, 2.0}));
+}
+
+TEST_CASE("scene_visibility：不可隐藏组（main）自动/手动都拒绝；手动列表只追加 hideable 组") {
+	auto policy = cutawayPolicy();
+	policy.autoRule = false;
+	policy.manualHiddenGroups = {"ceiling", "main", "not_exists"};
+	const glm::dvec3 cam{2.0, 2.0, 2.0};
+	// main 的 hideable=false：即使被列进 manual 也绝不隐藏（main 是结构/家具）。
+	CHECK_FALSE(visibilityGroupHidden(policy, mainMeta(), cam));
+	// 手动列表里的 ceiling（hideable）在 auto=false 时仍被手动隐藏。
+	CHECK(visibilityGroupHidden(policy, ceilingMeta(), cam));
+	// 自动关闭时近墙不隐藏（只有手动列表命中才隐藏）。
+	CHECK_FALSE(visibilityGroupHidden(policy,
+		wallMeta("wall_e", glm::vec3(-1.0f, 0.0f, 0.0f)), cam));
+	// pendant 不在手动列表且 auto 关 → 不隐藏。
+	CHECK_FALSE(visibilityGroupHidden(policy, pendantMeta(), cam));
+	// 手动加 pendant → 隐藏，且 light_persists 元数据原样保留（隐藏的是网格而非灯）。
+	policy.manualHiddenGroups.push_back("pendant");
+	CHECK(visibilityGroupHidden(policy, pendantMeta(), cam));
+	CHECK(pendantMeta().lightPersists);
+}
+
+TEST_CASE("scene_visibility：collectHideableGroups 去重保序并跳过不可隐藏/空组名") {
+	GltfVisibilityMeta noGroup;
+	noGroup.hideable = true;  // 空组名仍拒绝（没有可称呼的隐藏组）
+	std::array<GltfVisibilityMeta, 7> metas{
+		ceilingMeta(), mainMeta(), wallMeta("wall_e", glm::vec3(-1.0f, 0.0f, 0.0f)),
+		ceilingMeta(), noGroup, pendantMeta(), wallMeta("wall_e", glm::vec3(-1.0f, 0.0f, 0.0f))};
+	const auto groups = collectHideableGroups(metas);
+	REQUIRE(groups.size() == 3);
+	CHECK(groups[0].hideGroup == "ceiling");
+	CHECK(groups[1].hideGroup == "wall_e");
+	CHECK(groups[2].hideGroup == "pendant");
+}
+
+TEST_CASE("MeshAsset::visibility 载体往返 + 隐藏组资产仍进入阴影 caster 收集（通道分离）") {
+	AssetTable table;
+	const auto meta = ceilingMeta();
+	const uint32_t id = table.addMesh(nullptr, 9u, 12u, 0u, meta);
+	CHECK(table.get(id).visibility == meta);
+	// 缺省 = 全默认（既有 addMesh 调用不用改，也不产生虚假隐藏组）。
+	const uint32_t plain = table.addMesh(nullptr, 9u, 12u, 0u);
+	CHECK(table.get(plain).visibility == GltfVisibilityMeta{});
+
+	// 通道分离：collectShadowCasters 的输入只有资产/材质几何，不读 SceneVisibilityPolicy；
+	// 即便资产的 visibility 是「自动剖视默认隐藏」的 ceiling，只要有有效阴影管线仍进阴影候选，
+	// 且透明/transmission 才被排除（现有守卫不变）。
+	ShadowConfig cfg;
+	cfg.mode = ShadowMode::csm;
+	setShadowConfig(cfg);
+	MeshAsset asset;
+	asset.shadowPipelineIndex = 7u;
+	asset.groupCount = 4u;
+	asset.visibility = meta;
+	std::vector<ShadowCandidate> out;
+	collectShadowCasters(asset, MaterialAsset{}, glm::vec3{0.0f}, 0.5f, /*objectSlot=*/3u,
+		nullptr, nullptr, 0.0f, out);
+	REQUIRE(out.size() == 1);
+	CHECK(out[0].objectSlot == 3u);
+	CHECK(out[0].pipeline == 7u);
+	// 反向：transmission 材质仍不进 CSM 投射体（P2b 的既有排除在隐藏机制下不变）。
+	MaterialAsset glass;
+	glass.materialExtensions.transmission = 1.0f;
+	collectShadowCasters(asset, glass, glm::vec3{0.0f}, 0.5f, /*objectSlot=*/4u,
+		nullptr, nullptr, 0.0f, out);
+	CHECK(out.size() == 1);
+	setShadowConfig(ShadowConfig{});
+}
+
+}  // namespace RGL

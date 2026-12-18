@@ -1703,9 +1703,11 @@ TEST_CASE("ao_apply plan 产物形状：ao_applied 附件 + pass 插在 tonemap 
     REQUIRE(bAo != nullptr);
     CHECK(bAo->newLayout == vk::ImageLayout::eShaderReadOnlyOptimal);
     // srcAccess 取的是**上一条使用者**的 access（帧内写→读），ao 的上一条 = ao pass 的
-    // colorWrite ⟹ eColorAttachmentWrite。别抄成 eMemoryWrite——那是 history 附件跨
-    // submission 才有的分支（见 planBarrier 的帧间分析注释）。
-    CHECK(bAo->srcAccess == vk::AccessFlagBits2::eColorAttachmentWrite);
+    // colorWrite ⟹ 读+写（P2b 起颜色附件的 access 含 READ：LOAD 会读它，见
+    // render_graph:usage 的 usageInfo 注释；与 depthWrite 已含 read 同形）。
+    // 别抄成 eMemoryWrite——那是 history 附件跨 submission 才有的分支（见 planBarrier 的帧间分析注释）。
+    CHECK(bAo->srcAccess
+        == (vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite));
     const RgPassPlan* compiledTone = nullptr;
     for (const auto& p : g->passes)
         if (p.name == "tonemap") compiledTone = &p;

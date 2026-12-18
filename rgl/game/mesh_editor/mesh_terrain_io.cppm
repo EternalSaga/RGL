@@ -231,6 +231,7 @@ export std::expected<CellMap, Error> mergeTerrainDoc(const LuaTable& docRoot,
 	if (auto e = compareHeaders(*docGeometry, terrain); !e)
 		return std::unexpected(std::move(e).error());
 	CellMap map = terrain;  // 四列 + links 只有一份真相：sidecar
+	map.style = docGeometry->style;  // P4 v2：基础风格覆盖属于 doc（sidecar 无 style 段）
 	auto placements = readCellMapPlacements(docRoot, map.cellCount());
 	if (!placements)
 		return std::unexpected(std::move(placements).error());

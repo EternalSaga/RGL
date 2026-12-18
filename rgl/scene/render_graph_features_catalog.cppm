@@ -249,6 +249,14 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 		.switchCost = RgSwitchCost::graph,
 		.before = {"aa.taa", "aa.fsr", "ssr", "ao_apply"},
 		.providesPasses = {"water"}, .providesAttachments = {"water_out"}});
+	// 标准透射（P2b）：正交特性，场景有 transmission>0 的 primitive 时自动激活
+	// （builtinIntent 的 sceneHasTransmission），不设强制关门。plan 在 transparent 之前
+	// 插 transmission_copy 并让透明段采样 transmission_color。`runtimeEditable=false`：
+	// 激活事实来自场景资产内容，不是运行期旋钮。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "material.transmission",
+		.switchCost = RgSwitchCost::graph, .runtimeEditable = false,
+		.providesPasses = {std::string{kTransmissionCopyPassName}},
+		.providesAttachments = {std::string{kTransmissionColorName}}});
 	// FSR 的 AO 施加点（aa=fsr 时把 AO 乘进成片，tonemap 不再自己乘）：一条 pass + 一张附件。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "ao_apply",
 		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"aa.fsr"},
@@ -493,7 +501,7 @@ std::vector<RgOffGraphWorkDecl> offGraphWorkDecls(const RgFeatureCatalog& catalo
 
 /** 配置枚举 → 语义档的映射（声明与契约见主接口）。 */
 RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
-	bool diagnosticsPicking) {
+	bool diagnosticsPicking, bool sceneHasTransmission) {
 	RgGraphState state;
 	state.preset = "builtin.deferred";
 	auto intent = [&](std::string slot, std::string choice) {
@@ -532,6 +540,10 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 
 	feature("ssr", runtime.ssrEnabled);
 	feature("water", runtime.water.enabled);
+	// P2b：标准透射由**场景资产事实**自动激活（任意 primitive transmission > 0），没有强制关
+	// 特性门（用户 2026-12-17 拍板：不做特性关/开 A/B 配对臂）。false = 图里不插 transmission_copy、
+	// 不领 transmission_color、透明段条目绑白纹理槽 ⟹ 默认场景逐位不变。
+	feature("material.transmission", sceneHasTransmission);
 	feature("velocity", runtime.velocityField);
 	feature("velocity_skinned", runtime.velocityObjectMotion);
 	feature("ao_apply", runtime.aaWantsFsr());

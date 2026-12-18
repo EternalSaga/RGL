@@ -133,6 +133,11 @@ export inline constexpr std::string_view kTonemapState = "tonemap";
 /// `kComputePassStates` 的 `"water"` 逐字同源；消费者 = planWater / WaterPass 注册点。
 export inline constexpr std::string_view kWaterState = "water";
 
+/// 标准透射颜色副本 pass 的 compute state 名（P2b，= ComputeRegistry 条目名 = 图里
+/// pass.state = 契约常量 `kTransmissionCopyPassName` 同一字符串）。消费者 =
+/// planMaterialTransmission / TransmissionCopyPass 注册点。
+export inline constexpr std::string_view kTransmissionCopyState = "transmission_copy";
+
 /**
  * AO pass 的 state 名（SSAO 通道）。与 `kDeferredLightState` / `kTonemapState` 同因升为具名常量：
  * 比较侧（`planRtao` 认「哪条 pass 是 AO」的锚点、selfCheck）要用它，而构造侧
@@ -312,12 +317,15 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // `water` = 屏幕空间 compute 水（读 scene_hdr + depth，写 water_out storage image）。登记理由与
 // 上面逐字相同：图里有 pass 而表里无条目 = 执行器构造期 throw 点名 state；门关时这个名字不被
 // 任何人查（水特性不进生效集 = 图里没有这条 pass）。
-export inline constexpr std::array<std::string_view, 17> kComputePassStates{{
+// ── 标准透射（P2b，特性 `material.transmission`，场景有 transmission>0 自动激活）一条 ──
+// `transmission_copy` = 透明段之前的背景色副本（读 scene_hdr，写 transmission_color storage
+// image）。登记理由同上；没有透射材质的场景里特性不生效 = 图里没有这条 pass。
+export inline constexpr std::array<std::string_view, 18> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
 	"rtgi_di_initial", "rtgi_di_temporal",
-	"rtgi_di_spatial", "rtgi_di_final", "meshlet_cull", "water"}};
+	"rtgi_di_spatial", "rtgi_di_final", "meshlet_cull", "water", "transmission_copy"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，
@@ -353,6 +361,8 @@ static_assert(isKnownStateName(kContactShadowState)
 // 同名常量与词表：改名或删表条目 = 编译不过，而不是留下一个恒假的静默死判据。
 static_assert(isComputePassState(kMeshletCullState),
 	"kMeshletCullState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
+static_assert(isComputePassState(kTransmissionCopyState),
+	"kTransmissionCopyState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
 static_assert(isKnownStateName(kPointShadowState) && isFullscreenPassState(kPointShadowState),
 	"kPointShadowState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
 

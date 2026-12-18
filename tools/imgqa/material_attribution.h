@@ -50,6 +50,10 @@ struct GlbPrim {
     std::string mesh;        ///< meshes[i].name（无名 = "mesh<i>"）
     std::string material;    ///< materials[m].name（无名 = "mat<m>"，无材质 = "no-material"）
     int32_t materialIndex = -1;
+    /// 所属 node.extras 的可见性分组（中性资产事实；无 extras = 空串）。
+    /// 用途 = `material-mask` 按 `hide_group` 取剖视相关掩膜，不按 mesh 名猜。
+    std::string hideGroup;
+    std::string hideKind;
 };
 
 /**

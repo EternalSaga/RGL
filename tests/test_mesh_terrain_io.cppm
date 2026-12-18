@@ -141,7 +141,7 @@ return {
 /** 与 kSidecar 表头逐字段相同的 doc（摆放是它唯一的地形事实来源）。 */
 constexpr const char* kDoc = R"(
 return {
-    cell_map_version = 1,
+    cell_map_version = 2,
     terrain_source = "w2_terrain.rgl.lua",
     unit_meters = 0.5,
     level_height = 0.5,
@@ -157,7 +157,7 @@ return {
 /** 一张**列齐全、没有 links、没有 terrain_source** 的普通 cell_map doc（对照两种格式的缺省口径）。 */
 constexpr const char* kDocNoLinks = R"(
 return {
-    cell_map_version = 1,
+    cell_map_version = 2,
     unit_meters = 0.5, level_height = 0.5,
     origin_x = -8.0, origin_z = -8.0, base_y = 0.0,
     width = 3, height = 2,
@@ -292,7 +292,7 @@ TEST_CASE("mesh_terrain_io：反向 — mesh / mesh_hash / terrain_version / 未
 	expectSidecarError(replaced(kSidecar, "    terrain_version = 1,\n", ""),
 		"'terrain_version' 缺失");
 	// 两种格式的 version 键不互认：把 cell_map 的版本键写进 sidecar ⟹ sidecar 的 lint 先拒
-	expectSidecarError(replaced(kSidecar, "terrain_version = 1", "cell_map_version = 1"),
+	expectSidecarError(replaced(kSidecar, "terrain_version = 1", "cell_map_version = 2"),
 		"未知键 'cell_map_version'");
 	// 白名单差异本身就是契约：摆放属于 doc，出现在 sidecar 里必须拒（不是"读不到就忽略"）
 	expectSidecarError(replaced(kSidecar, "    width = 3, height = 2,",
@@ -303,7 +303,7 @@ TEST_CASE("mesh_terrain_io：反向 — mesh / mesh_hash / terrain_version / 未
 	CHECK(std::size(kTerrainSidecarKeys) == 14u);
 	CHECK(std::ranges::find(kTerrainSidecarKeys, "mesh") != std::end(kTerrainSidecarKeys));
 	CHECK(std::ranges::find(kTerrainSidecarKeys, "placements") == std::end(kTerrainSidecarKeys));
-	CHECK(std::size(kCellMapKeys) == 16u);
+	CHECK(std::size(kCellMapKeys) == 17u);
 	CHECK(std::ranges::find(kCellMapKeys, "terrain_source") != std::end(kCellMapKeys));
 	CHECK(std::ranges::find(kCellMapKeys, "terrain_mesh") != std::end(kCellMapKeys));
 	CHECK(std::ranges::find(kCellMapKeys, "terrain_mesh_hash") != std::end(kCellMapKeys));
@@ -376,7 +376,7 @@ TEST_CASE("mesh_terrain_io：mergeTerrainDoc 反向 — doc 带列/links 任一�
 	expectMergeError(replaced(kDoc, "    width = 3, height = 2,", "    width = 3, height = 2,\n    bogus = 1,"),
 		terrain, "未知键 'bogus'");
 	// doc 版本不对也点名（版本键仍归各自格式，只是这条走 cell_map 的判据）
-	expectMergeError(replaced(kDoc, "cell_map_version = 1", "cell_map_version = 3"),
+	expectMergeError(replaced(kDoc, "cell_map_version = 2", "cell_map_version = 3"),
 		terrain, "不支持的 cell_map_version=3");
 }
 
@@ -472,8 +472,8 @@ TEST_CASE("mesh_terrain_io：parseCellMap 遇 terrain_source = 拒（不许静�
 	// 它也只是改报"缺 level_runs"，读者会以为是笔误漏列。所以再加一条**列齐全**的 doc：
 	// 那种输入如果被放行，解析会**成功**并得到一张带地形列的普通地图（会话/apply 照吃），
 	// 也就是"走错路径但没人报错"。这条把 M7 变成会红的断言，而不是只换个错误串。
-	const std::string fullDocWithSource = replaced(kDocNoLinks, "cell_map_version = 1",
-		"cell_map_version = 1,\n    terrain_source = \"w2_terrain.rgl.lua\"");
+	const std::string fullDocWithSource = replaced(kDocNoLinks, "cell_map_version = 2",
+		"cell_map_version = 2,\n    terrain_source = \"w2_terrain.rgl.lua\"");
 	auto smuggled = parseCellMap(rootOf(fullDocWithSource));
 	REQUIRE(!smuggled.has_value());
 	CHECK(msgHas(smuggled.error(), "导入路径"));

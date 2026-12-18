@@ -12,7 +12,8 @@ import rllogger;
 import vkerror;
 import vk_device;
 import vk_resources;
-import scene_data;  // kSceneData* 布局常量 + 三张表写端接缝 + writeSceneSentinels
+import scene_data;  // kSceneData* 布局常量
+import scene_data_writes;  // 写端接缝：writeSceneSentinels + write*Region（P2a 自 scene_data 拆出）
 import velocity_field;  // D 批：kVelocityHistory* 容量/毒值（与 scene_data 交叉断言同源）
 import frame_draw_list;  // FrameDrawList / SceneFrameData / writeRtgiRegion
 import scene_forward_types_generated;  // SceneHeaderBlock / ObjectMatrix / 各类 typed block
@@ -210,6 +211,21 @@ std::expected<void, Error> Renderer::writeVelocityHistoryIfEnabled(const FrameDr
 }
 
 /**
+ * P2b：透射参数区（1×vec4 viewport，binding 56）的 typed block 写端（自 `writeSceneStaging`
+ * 拆出 = 函数体 100 行护栏；先例 = 同一次拆分里的 `writeSceneBulkRegions`）。与其余尾区同一条
+ * 纪律：无条件写、按契约 `TransmissionParamsBlock` 整块 memcpy，字段位置只在反射生成物一处。
+ * viewport 的单一来源 = RenderExtent（经 SceneFrameData），shader 不抄第二份分辨率。
+ */
+void writeTransmissionParamsRegion(std::byte* stage, const SceneFrameData& sd) {
+	static_assert(sizeof(TransmissionParamsBlock) == kSceneDataTransmissionBytes,
+		"TransmissionParamsBlock 字节形态与透射参数区容量不同源（子范围描述符 range 会失同步）");
+	const TransmissionParamsBlock transmissionBlock{.viewport = sd.transmissionViewport};
+	std::memcpy(stage + kSceneDataTransmissionOffset, &transmissionBlock,
+		sizeof(transmissionBlock));
+}
+
+
+/**
  * scene data 的**表/数组类区**写端接缝（从 writeSceneStaging 按职责拆出）：对象矩阵 / MVP /
  * ObjectDraw / 灯数组 / B1a 蒙皮表 + 调色板 / 辐照度 SH9。与上面的 typed block 写端不同，这些区
  * 的失败形态是**容量越界**（超容量必须抛并点名，不静默截断），故返回 expected<void,Error>。
@@ -259,6 +275,12 @@ static std::expected<void, Error> writeSceneBulkRegions(std::byte* stage, const 
 	                             sd.jointPalettes))
 		return std::unexpected(Error{ErrorCode::Unknown,
 			"scene jointPalettes exceeds capacity (same contract as objectDraws)"});
+	// P2a：per-object 材质扩展表（clearcoat/sheen/透射参数/法线 Y 约定，按 objectSlot 索引）。
+	// 空 span = 整区全 0 ⟹ shader 侧 normalYSign 0 归标准 +1、hasShadingExt 假 = 老场景路径。
+	if (!writeObjectMaterialExtRegion(std::span<std::byte> {stage, kSceneDataBytes},
+	                                  sd.objectMaterialExts))
+		return std::unexpected(Error{ErrorCode::Unknown,
+			"scene objectMaterialExts exceeds capacity (same contract as objectDraws)"});
 	// Phase 8 批次 ④a：漫反射辐照度 SH9 上传（scene data 尾区 kSceneDataIrradianceOffset，
 	// 迁移批 2 起消费端 = scene.slang binding 27 的 IrradianceBlock；静态数据，随每帧 mirror
 	// 拷入）。**按生成 struct 整块写**：尺寸取 sizeof(IrradianceBlock)（与区字节数的同步
@@ -266,6 +288,17 @@ static std::expected<void, Error> writeSceneBulkRegions(std::byte* stage, const 
 	// （std::array<glm::vec4, 9> 与生成字段同型同布局）。
 	std::memcpy(stage + kSceneDataIrradianceOffset, sd.irradianceSH.data(),
 		sizeof(IrradianceBlock));
+	// 水面 v0：参数区（6×vec4，binding 53）。与其余尾区同一条纪律：无条件写、按契约
+	// `WaterParamsBlock` 整块 memcpy，字段位置只在反射生成物一处。
+	static_assert(sizeof(WaterParamsBlock) == kSceneDataWaterBytes,
+		"WaterParamsBlock 字节形态与水面区容量不同源（子范围描述符 range 会失同步）");
+	const WaterParamsBlock waterBlock {
+		.view = sd.waterView, .optics = sd.waterOptics, .shallow = sd.waterShallow,
+		.deep = sd.waterDeep, .absorption = sd.waterAbsorption,
+		.reflection = sd.waterReflection,
+	};
+	std::memcpy(stage + kSceneDataWaterOffset, &waterBlock, sizeof(waterBlock));
+	writeTransmissionParamsRegion(stage, sd);
 	return {};
 }
 
@@ -383,19 +416,6 @@ static std::expected<void, Error> writeSceneBulkRegions(std::byte* stage, const 
 	const WetParamsBlock wetBlock {
 		.params = list.sceneData.wetParams, .spatial = list.sceneData.wetSpatial };
 	std::memcpy(stage + kSceneDataWetOffset, &wetBlock, sizeof(wetBlock));
-	// 水面 v0：参数区（6×vec4，binding 53）。与其余尾区同一条纪律：无条件写、按契约
-	// `WaterParamsBlock` 整块 memcpy，字段位置只在反射生成物一处。
-	static_assert(sizeof(WaterParamsBlock) == kSceneDataWaterBytes,
-		"WaterParamsBlock 字节形态与水面区容量不同源（子范围描述符 range 会失同步）");
-	const WaterParamsBlock waterBlock {
-		.view = list.sceneData.waterView,
-		.optics = list.sceneData.waterOptics,
-		.shallow = list.sceneData.waterShallow,
-		.deep = list.sceneData.waterDeep,
-		.absorption = list.sceneData.waterAbsorption,
-		.reflection = list.sceneData.waterReflection,
-	};
-	std::memcpy(stage + kSceneDataWaterOffset, &waterBlock, sizeof(waterBlock));
 	// 簇化轴 ★1-a1i：per-object 簇区间表（尾区 @724224，stride 16 × 4096）。表由装配层启动期
 	// 扫产物 groups 得到、经 registry ctx 走到这里（生产者与索引口径 → SceneFrameData::clusterRanges）。
 	// 写入本体在 scene_data::writeClusterRangeRegion（**无设备 ⟹ 可单测**：门关整区全 0 /

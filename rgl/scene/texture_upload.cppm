@@ -145,11 +145,13 @@ export [[nodiscard]] std::expected<void, Error> uploadCubeMap(RGL::Resources& re
  * @param faces 6 面 half 像素指针（各 size×size×8B）
  * @param size 面边长（必须 2 的幂）
  * @param name 日志名
+ * @param reuseSlot P6 运行期重载：非空 = 复用该既有 env 堆槽（不 allocSlot，mapping 继续有效；
+ *        调用方须先 waitIdle 再调，旧 env 于成功后析构）；空 = 启动期新分配。
  * @return void（成功）；失败 Error（size 非 2 幂 / 格式无采样能力 / VMA / submit / fence）
  */
 export [[nodiscard]] std::expected<void, Error> uploadCubeMap16F(RGL::Resources& resources,
 	RGL::Environment& env, RGL::DeviceContext& device, std::span<const uint8_t* const, 6> faces,
-	uint32_t size, const char* name);
+	uint32_t size, const char* name, std::optional<uint32_t> reuseSlot = {});
 
 
 

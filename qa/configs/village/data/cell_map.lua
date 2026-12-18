@@ -4,7 +4,7 @@
 -- asset id = scene.lua 首次出现序：1=house_small 2=inn 3=windmill 4=well
 -- 5=tree 6=crate 7=barrel 8=fence 9=lamp（启动日志分布核对，不靠猜）。
 return {
-    cell_map_version = 1,
+    cell_map_version = 2,
     terrain_source = "terrain.rgl.lua",
     unit_meters = 0.5,
     level_height = 0.5,

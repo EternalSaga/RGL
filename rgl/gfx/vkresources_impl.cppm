@@ -177,7 +177,8 @@ std::expected<RGL::VmaDescriptorHeap, Error> Resources::createDescriptorHeap() {
  * 背景与容量构成见接口注释。实现：步长 = samplerDescriptorSize（运行时查询）；
  * reservedSlots = ceil(minSamplerHeapReservedRange / 步长)（NVIDIA = 512B → 16 槽 @32B，
  * RADV/Intel = 0）；capacity = reserved + 8（固定小裕量：用户槽由 `Resources::claimSamplerSlot`
- * 申报发放，现行归属者 3 个 = 共享 LINEAR / AO point / sky env，余量 5）；实测值打日志。
+ * 申报发放，现行归属者 4 个 = 共享 LINEAR / AO point / sky env / 材质 clamp（P1），余量 4）；
+ * 实测值打日志。
  * ⚠ 裕量随归属者数涨，领不到时 claimSamplerSlot 打 error + 返回 Error（不静默越界），
  * 改这里的同时记得看启动日志的 sampler heap 台账行。
  */

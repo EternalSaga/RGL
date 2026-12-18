@@ -139,11 +139,16 @@ std::optional<AssetProfile> loadAndMergeProfile(const std::string& modelFile, Gl
 	const uint32_t mats = countDistinctMaterialIndices(model);
 	orThrow(reconcileAssetCounts(*profile, prims, mats), "资产 sidecar 对账失败");
 	orThrow(applyProfileStyles(model, *profile), "资产 sidecar 风格合并失败");
+	// 法线约定是 asset 段字段（不是 materials 条目）：applyProfileStyles 在空 materials 时
+	// 早退，所以必须单独调用（同一条 profile 里两者互不依赖）。
+	applyProfileNormalConvention(model, *profile);
 	// 生效证据（谁申请不等于谁执行：门开了到底吃没吃到，得在日志里读得到，不能只靠截图反推）
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("asset profile: {} ← {} 生效 unitScale={} prims={} mats={} styles={}",
+		logger->info("asset profile: {} ← {} 生效 unitScale={} prims={} mats={} styles={} "
+			"normalConvention={}",
 			modelFile, sidecarPathFor(modelFile), profile->asset.unitScale, prims, mats,
-			profile->materials.size());
+			profile->materials.size(),
+			profile->asset.normalConvention == NormalConvention::DirectX ? "dx" : "gl");
 	return profile;
 }
 
@@ -311,9 +316,10 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	return gbSlots;
 }
 /**
- * BLEND 图元的**装配期对账**（透明混合管线刀2，docs/透明混合管线_plan.md §1-4）。
- * 场景里没有 BLEND 图元 ⟹ 本函数**一条判据都不跑**（出厂 bistro = 122 OPAQUE + 10 MASK +
- * 0 BLEND，零成本零风险）。有 BLEND 而下面两条任一不过 = **拒启动**，不 warn + 继续：
+ * 透明段图元的**装配期对账**（透明混合管线刀2，docs/透明混合管线_plan.md §1-4；
+ * P2b 起判据扩到标准透射）。场景里没有透明段图元（BLEND 或 transmission > 0）⟹ 本函数
+ * **一条判据都不跑**（出厂 bistro = 122 OPAQUE + 10 MASK + 0 BLEND + 0 transmission，
+ * 零成本零风险）。有透明段图元而下面两条任一不过 = **拒启动**，不 warn + 继续：
  *
  * ① **图里没人消费透明段** ⟹ 整类几何静默不落地，而画面照出。这不是假想的：图变体收敛
  *    刀②.2 删 forward 之后就是这个状态，一直持续到本管线落地，而交付场景 0 BLEND 让它在
@@ -328,8 +334,9 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
  * 🔴 **时序契约 = `uploadEnvironment` 之后、`bakePipelineEntries` 之前**（调用点在本仓
  * main_impl 的 C1 前一行）。这条不是风格：②的崩溃就发生在 C1 烘焙里——本对账第一版放在
  * `assembleBackEnd`（C3），实测**根本没跑到**就先撞 VUID-11292（2026-10-18）。
- * 同理判据源只能是 `UploadedAssets` 里的 `GltfPrimitive.alphaModeBlend`，不能是
- * `AssetTable` 的材质记录——材质要到 C2 `registerScene` 才进表，那时 C1 早烘完了。
+ * 同理判据源只能是 `UploadedAssets` 里的 `GltfPrimitive`（`isTransparent()` = BLEND 或
+ * transmission > 0），不能是 `AssetTable` 的材质记录——材质要到 C2 `registerScene` 才进表，
+ * 那时 C1 早烘完了。
  *
  * 为什么住装配层而不是 gate_lint：lint 的契约明写「lint 不阻止启动（诊断门不该让程序起不来）」
  * （`main_impl.cppm::runGateLint` 头注释），而这两条的失败形态正是本仓反复登记的病
@@ -337,25 +344,27 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
  */
 void validateBlendSupport(const UploadedAssets& uploaded, const Environment& env,
 	const CompiledRenderGraph& graph) {
-	const bool anyBlend = std::ranges::any_of(uploaded.models,
+	const bool anyTransparent = std::ranges::any_of(uploaded.models,
 		[](const UploadedModel& um) {
 			return std::ranges::any_of(um.model->primitives,
-				[](const GltfPrimitive& p) { return p.alphaModeBlend; });
+				[](const GltfPrimitive& p) { return p.isTransparent(); });
 		});
-	if (!anyBlend)
+	if (!anyTransparent)
 		return;
 	if (!graphDrawsTransparentSegment(graph.passes))
 		throw std::runtime_error(
-			"场景含 alphaMode=\"BLEND\" 图元，但渲染图里没有任何 pass 的 draws = \"transparent\" —— "
-			"透明图元会被静默丢弃（renderListSystem 照旧排那一段，只是没人画它）。"
+			"场景含透明段图元（alphaMode=\"BLEND\" 或 KHR_materials_transmission > 0），但渲染图里"
+			"没有任何 pass 的 draws = \"transparent\" —— 透明/透射图元会被静默丢弃"
+			"（renderListSystem 照旧排那一段，只是没人画它）。"
 			"修法：内建 deferred 图本来就带 transparent 段（删掉 configs/render_graph.lua 的 "
 			"attachments/passes 两键即回落），自定义图请补一段 "
 			"{ state = \"transparent\", draws = \"transparent\" } 并让它 load scene_hdr。");
 	if (env.get() == nullptr)
 		throw std::runtime_error(
-			"场景含 alphaMode=\"BLEND\" 图元，但没有生效的 environment 段 —— "
-			"透明前向着色（transparent.frag）要采 env cubemap（binding 4/5），没有 env 资产就烘不出 "
-			"mapping，Vulkan 会在建 shader 时报 VUID-VkShaderCreateInfoEXT-flags-11292。"
+			"场景含透明段图元（alphaMode=\"BLEND\" 或 KHR_materials_transmission > 0），但没有生效的 "
+			"environment 段 —— 透明前向着色（transparent.frag）要采 env cubemap（binding 4/5），"
+			"没有 env 资产就烘不出 mapping，Vulkan 会在建 shader 时报 "
+			"VUID-VkShaderCreateInfoEXT-flags-11292。"
 			"修法：给该模型的 sidecar（出厂场景 = assets/bistro_exterior.rgl.lua 的 "
 			"scene.environment 段）或全局 configs/scene.lua 的 environment 段配 hdr 或 dir/faces"
 			"（全局写了来源字段就整块用全局来源；只写 intensity 不压来源）或把该资产的材质改成 OPAQUE。");
@@ -496,6 +505,21 @@ void buildPlayRequestFromSceneConfig(const SceneConfig& scene, entt::registry& r
 			" 会话建好之后）", scene.playScript, scene.playHeroAsset, scene.playChestAsset);
 }
 
+/**
+ * P2b：场景是否需要标准透射（任意 primitive 的 `transmissionFactor > 0`）——`material.transmission`
+ * 自动激活的唯一判据。判据源与 `validateBlendSupport` 同一条纪律：`UploadedAssets` 的
+ * `GltfPrimitive`（材质要到 C2 才进资产表，而图编译在 C1 之前）。不看 `alphaModeBlend`
+ * （那是既有透明路径，不需要背景色副本）。
+ * @param uploaded 已解析/上传的资产
+ * @return true = 图里要插 transmission_copy、领 transmission_color
+ */
+bool sceneNeedsTransmission(const UploadedAssets& uploaded) {
+	return std::ranges::any_of(uploaded.models, [](const UploadedModel& um) {
+		return std::ranges::any_of(um.model->primitives,
+			[](const GltfPrimitive& p) { return p.materialExtensions.transmission > 0.0f; });
+	});
+}
+
 /** applySidecarDerivedFacts 定义（次序与"为什么要包成一步"见 main.cppm 声明处）。 */
 void applySidecarDerivedFacts(SceneConfig& scene, const UploadedAssets& assets,
 	entt::registry& registry) {
@@ -555,15 +579,37 @@ void uploadEnvironment(Resources& resources, Environment& env, DeviceContext& de
  *  git:docs/archive/图变体收敛_plan.md §5。 */
 std::string resolvePrimitiveSpecName(const SceneConfig& scene, const GltfPrimitive& prim) {
 	// prim.style = sidecar 精确名登记的装载期投影（nullopt = 未登记 ⟹ 查序自行回落 pattern）
+	// P2b：transmission > 0 与 BLEND 同属透明段族判据（玻璃即使 alphaMode=OPAQUE 也拿透明段规格）。
 	return resolvePipelineSpecName(scene, prim.materialName, prim.unlit, prim.alphaModeBlend,
-		prim.style ? std::string_view{*prim.style} : std::string_view{});
+		prim.style ? std::string_view{*prim.style} : std::string_view{},
+		prim.materialExtensions.transmission > 0.0f);
 }
 /** C1 管线条目烘焙（per unique 模型；风格派生 + 条目去重 + DIAG 分布日志）。 */
 void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 						 ShaderRegistry& pipelines, Resources& resources, SamplerLibrary& samplers,
 						 AssetTable& assetTable, RenderTargetCache& rtCache,
-						 uint32_t rtgiAccumSlot, uint32_t aoSlot) {
+						 uint32_t rtgiAccumSlot, uint32_t aoSlot,
+						 std::optional<uint32_t> transmissionColorSlot,
+						 std::optional<uint32_t> pointShadowSlot) {
 	const uint32_t samplerSlot = samplers.ensureShared();
+	// P2b：透射背景副本 / 点光可见度的采样槽（特性关 = 白纹理首槽，恒 1.0 精确旁路）。
+	// 槽号由 wirePreBakeConsumerSlots 在 C1 之前落定（mapping 烘后不能换槽）；这里只做
+	// 「有真槽用真槽、否则白纹理」的单一处选择。
+	const uint32_t transmissionSlot
+		= transmissionColorSlot.value_or(assetTable.getTexture(0).heapSlot);
+	const uint32_t pointShadowColorSlot
+		= pointShadowSlot.value_or(assetTable.getTexture(0).heapSlot);
+	// 每 primitive 的 sampler 槽：缺省 = 共享 REPEAT 槽；材质**实际使用**的任一纹理槽是
+	// CLAMP_TO_EDGE 才懒领 clamp 槽。懒领是红线不是优化：默认场景（全 REPEAT）一条都不建 ⟹
+	// sampler heap 槽序与出厂截图锚逐位不变。规则本体 = gltf_loader::prefersClampToEdgeSampler。
+	std::optional<uint32_t> clampSamplerSlot;
+	auto samplerFor = [&](const GltfPrimitive& prim) {
+		if (!prefersClampToEdgeSampler(prim))
+			return samplerSlot;
+		if (!clampSamplerSlot)
+			clampSamplerSlot = samplers.ensureMaterialClamp();
+		return *clampSamplerSlot;
+	};
 	// Phase 11 批 11.2：阴影图槽必须在**模型条目烘焙之前**领掉（堆槽号由 ensure 时分配，
 	// 烘焙后再拿到就太晚）。与 env 槽同轴（AGENTS：环境上传 = A2 后、addModelEntry 前）。
 	// 无条件建（不看 diagnostics.shadow_pass）——光照管线无条件烘这个槽。
@@ -578,8 +624,8 @@ void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 		auto& model = *um.model;
 		const auto& texIds = um.textureIds;
 		// 管线条目（Phase 4 批次 2：按 (规格,顶点 slot,base 纹理 slot,normal slot,
-		// orm slot,emissive slot) 六元组组合去重——同模型全 primitive 共享一个拼接顶点
-		// slot，仅纹理槽差异决定条目拆分；纹理/sampler slot 烘焙进 binding mapping，每帧
+		// orm slot,emissive slot,sampler slot) 七元组组合去重——同模型全 primitive 共享一个拼接顶点
+		// slot，仅纹理槽/sampler 槽差异决定条目拆分；纹理/sampler slot 烘焙进 binding mapping，每帧
 		// 零成本；Phase 8 ③a 扩 normal/orm 槽、③ 扩 emissive 槽）。批次 3：风格派生（loader unlit
 		// 字段即数据源，与 MaterialAsset 一致性由 registerScene 金丝雀保证）→ 风格键经
 		// deferred_styles 表映射到管线规格名（缺表回落 deferred_geometry；forward 的 styles 表
@@ -593,6 +639,7 @@ void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 		// 叠加条目与本体条目同源；原 lambda 删除——独立计分注释随宿主一并搬至定义处）。
 		auto addPrimitiveEntry = [&](const GltfPrimitive& prim, size_t i) {
 			const uint32_t id = um.assetIds[i];
+			const uint32_t primSamplerSlot = samplerFor(prim);  // REPEAT 或缺 clamp 二选一（见上）
 			const uint32_t entryIdx = pipelines.addModelEntry(
 				resolvePrimitiveSpecName(scene, prim),
 				assetTable.get(id).heapSlot,  // = 模型拼接顶点 slot（同模型全 primitive 相同）
@@ -600,8 +647,8 @@ void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 				assetTable.getTexture(texIds.normal[i]).heapSlot,
 				assetTable.getTexture(texIds.orm[i]).heapSlot,
 				assetTable.getTexture(texIds.emissive[i]).heapSlot,
-				samplerSlot, shadowSlot, samplers.ensurePointSampler(), evssmSlot,
-				rtgiAccumSlot, aoSlot);
+				primSamplerSlot, shadowSlot, samplers.ensurePointSampler(), evssmSlot,
+				rtgiAccumSlot, aoSlot, transmissionSlot, pointShadowColorSlot);
 			pipelines.bindToAsset(id, entryIdx);
 			// Phase 11 批 11.2：阴影 depth-only 管线条目。按 vertexSlot 去重（addShadowEntry
 			// 内部有表）——bistro 1591 个 primitive 共用约 8 个拼接块槽 → 仅 8 条目。
@@ -615,7 +662,7 @@ void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 			if (prim.alphaModeMask)
 				pipelines.bindShadowMaskToAsset(id,
 					pipelines.addShadowMaskEntry(assetTable.get(id).heapSlot,
-						assetTable.getTexture(texIds.base[i]).heapSlot, samplerSlot));
+						assetTable.getTexture(texIds.base[i]).heapSlot, primSamplerSlot));
 			// 批 11.3-1d 后半：IZB mask 条目（门关零创建；重放点经 vertexSlot 反查，
 			// 不挂资产——同 vertexSlot 去重）。门 = shadow.lua 的 izb.on（N6b）
 			if (activeShadowFormPlan().consumeIzbMask)

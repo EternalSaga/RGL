@@ -243,6 +243,29 @@ MaterialRow materialRow(const std::string& name, const MatAcc& m, const FrameTot
 
 }  // namespace
 
+/// 找首个引用该 mesh 的 node，读它 extras 里的 hide_group / hide_kind（缺省空串）。
+/// 不进判据：坏类型静默回落成空串，由 `material-mask` 的 group 掩膜为空显式暴露。
+std::pair<std::string, std::string> glbMeshHideExtras(const json& j, size_t meshIndex)
+{
+    if (!j.contains("nodes") || !j.at("nodes").is_array())
+        return {};
+    for (const auto& node : j.at("nodes")) {
+        if (!node.is_object() || !node.contains("mesh") || !node.at("mesh").is_number_integer())
+            continue;
+        if (node.at("mesh").get<int>() != static_cast<int>(meshIndex))
+            continue;
+        if (!node.contains("extras") || !node.at("extras").is_object())
+            continue;
+        const auto& e = node.at("extras");
+        const auto str = [&e](const char* key) {
+            return e.contains(key) && e.at(key).is_string()
+                ? e.at(key).get<std::string>() : std::string();
+        };
+        return { str("hide_group"), str("hide_kind") };
+    }
+    return {};
+}
+
 std::vector<GlbPrim> parseGlbPrimitives(const std::string& glbPath)
 {
     const json j = parseGlbJson(glbPath);
@@ -258,9 +281,14 @@ std::vector<GlbPrim> parseGlbPrimitives(const std::string& glbPath)
         std::string name = glbMeshName(m, mi);
         if (!m.is_object() || !m.contains("primitives") || !m.at("primitives").is_array())
             continue;
+        const auto hide = glbMeshHideExtras(j, mi);
         const auto& prims = m.at("primitives");
-        for (const auto& p: prims)
-            out.push_back(glbPrimIdentity(j, p, name, static_cast<int32_t>(out.size())));
+        for (const auto& p: prims) {
+            GlbPrim g = glbPrimIdentity(j, p, name, static_cast<int32_t>(out.size()));
+            g.hideGroup = hide.first;
+            g.hideKind = hide.second;
+            out.push_back(std::move(g));
+        }
     }
     if (out.empty())
         throw std::runtime_error("glb 的 meshes[] 里一个 primitive 都没有: " + glbPath);

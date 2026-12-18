@@ -24,6 +24,7 @@ import main;          // partition impl unit 必须显式 import 主接口（cla
 import :cell_map_ui;  // CellMapUiDriver（声明在交互分区，成员定义可以住同一模块的另一个分区）
 import rlstd;
 import editor_protocol;  // EditorIntents / EditorCommand / EditorPublish / CommandOutcome
+import mesh_cell_map;   // CellMapStyle（P4 SetStyle 载荷）
 import control_dispatch; // ControlDispatcher / ControlDecision / ControlRequest
 import input_types;      // InputActions（动作层快捷键边沿）
 import rllogger;
@@ -124,15 +125,15 @@ void CellMapUiDriver::executeCommand(const EditorCommand& command, const Control
 		noteRefusal(routed.error(), label, command.sequence);
 		return;
 	}
-	const CommandOutcome outcome = runCommand(command.kind);
+	const CommandOutcome outcome = runCommand(command);
 	if (!outcome.applied)
 		ui.setStatus(outcome.detail);  // 引擎内部状态行（会投影进观测）
 	// 记账在协议里：applied 才累加 appliedCommands，否则写拒绝原因（code/detail/sequence）。
 	protocol.noteCommandOutcome(command, outcome);
 }
 
-CommandOutcome CellMapUiDriver::runCommand(EditorCommandKind kind) {
-	switch (kind) {
+CommandOutcome CellMapUiDriver::runCommand(const EditorCommand& command) {
+	switch (command.kind) {
 		case EditorCommandKind::Rotate: return rotateSelected();
 		case EditorCommandKind::ScaleUp: return scaleSelected(1.05, "缩放 +5%");
 		case EditorCommandKind::ScaleDown: return scaleSelected(0.95, "缩放 −5%");
@@ -143,6 +144,12 @@ CommandOutcome CellMapUiDriver::runCommand(EditorCommandKind kind) {
 		case EditorCommandKind::Undo: return applyUndo();
 		case EditorCommandKind::Redo: return applyRedo();
 		case EditorCommandKind::Save: return saveDocument();
+		case EditorCommandKind::SetStyle: {
+			if (std::optional<DocSnapshot> snapshot = session.setStyle(command.style))
+				return publishStyle(*snapshot);
+			return rejected("command.style_rejected",
+				"基础风格被拒绝或无变化（非法值/未改值；doc 不变）");
+		}
 	}
 	return rejected("command.unknown", "未知命令");
 }
@@ -263,6 +270,11 @@ CommandOutcome CellMapUiDriver::applyRedo() {
 	return rejected("command.redo_empty", "重做栈为空");
 }
 
+CommandOutcome CellMapUiDriver::publishStyle(const DocSnapshot& snapshot) {
+	publishDoc(snapshot, fmt::format("基础风格已更新（doc 版本 {}）", snapshot.generation));
+	return applied();
+}
+
 CommandOutcome CellMapUiDriver::saveDocument() {
 	if (savePath.empty())
 		return rejected("command.save_unavailable", "保存：没有配置保存路径");
@@ -287,6 +299,7 @@ void CellMapUiDriver::publishObservation() {
 		.selectedCellZ = at != nullptr ? static_cast<int32_t>(at->cellZ) : -1,
 		.selectedLevel = at != nullptr ? static_cast<int32_t>(at->level) : 0,
 		.statusLine = ui.statusLine(),
+		.style = session.doc().style,
 	});
 }
 

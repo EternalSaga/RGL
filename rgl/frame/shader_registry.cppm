@@ -295,9 +295,11 @@ export class ShaderRegistry {
 	 * 首参 specName = 管线规格名（Phase 4 批次 3：风格→规格名映射在装配层经
 	 * resolvePrimitiveSpecName（material_rules / deferred_styles）完成，本函数只认规格名）；
 	 * 按 (规格, 顶点 slot, base 纹理 slot, normal slot,
-	 * orm slot, emissive slot) 六元组组合去重——同组合返回既有条目下标（不重复建 shader
-	 * object）；新组合建条目并记入 indexByName / 去重表。返回条目下标，调用方经 bindToAsset
-	 * 写回资产记录（renderListSystem 经资产表解析管线，无字符串约定）。失败（规格缺失 /
+	 * orm slot, emissive slot, sampler slot) 七元组组合去重——同组合返回既有条目下标（不重复建
+	 * shader object）；新组合建条目并记入 indexByName / 去重表。sampler 进键是 P1 的修正：
+	 * 同一组纹理槽配 REPEAT 与 CLAMP_TO_EDGE 两个 sampler 时 binding 2 的偏移不同，旧键会
+	 * 错误复用第一个条目（条目名也带 sampler 槽，同一处拼写）。返回条目下标，调用方经
+	 * bindToAsset 写回资产记录（renderListSystem 经资产表解析管线，无字符串约定）。失败（规格缺失 /
 	 * SPV 加载失败等）抛出（同构造期路径）。
 	 * @param specName 管线规格名（resolvePrimitiveSpecName 产物 / findSpec 回落词表）
 	 * @param vertexSlot 顶点 buffer heap 槽（binding 0；模型顶点/索引共享同一 buffer）
@@ -305,7 +307,8 @@ export class ShaderRegistry {
 	 * @param normalSlot normal 贴图 SAMPLED_IMAGE heap 槽（binding 6；无贴图 = 中性法线纹理槽）
 	 * @param ormSlot ORM 贴图 SAMPLED_IMAGE heap 槽（binding 7；无贴图 = 白纹理槽）
 	 * @param emissiveSlot emissive 贴图 SAMPLED_IMAGE heap 槽（binding 8；无贴图 = 白纹理槽）
-	 * @param samplerSlot 共享 sampler 的 sampler heap 槽（binding 2，ensureSharedSampler 产物）
+	 * @param samplerSlot 本条目使用的 sampler heap 槽（binding 2；默认 = 共享 REPEAT 槽
+	 *        ensureShared，材质任一实际纹理槽 CLAMP_TO_EDGE 时 = ensureMaterialClamp）
 	 * @param shadowMapSlot 阴影图 SAMPLED_IMAGE 槽（**binding 12**，Phase 11 批 11.2；无条件
 	 *        传入，批 M 按 SPV 声明过滤烘焙——不 import shadow.slang 的风格不声明 = 不烘，
 	 *        import 了 = 声明了 = 必有此条）
@@ -327,12 +330,23 @@ export class ShaderRegistry {
 	 *        按 `ao.mode` 选定的施加点采它）。与 36..45 / 48..52 同一条「无条件追加」纪律，
 	 *        未声明该 binding 的变体由批 M 过滤裁掉。槽号来源 = 装配层 **C1 之前**的
 	 *        `ensureAoSlot`（与 addLightEntry 的 binding 46 同一枚号，mapping 烘后不能换槽）
+	 * @param transmissionColorSlot 透射背景副本 `transmission_color` 的 SAMPLED_IMAGE 槽
+	 *        （**binding 55**，P2b；`transparent.frag` 的 transmission 分支按屏幕 uv 采它）。
+	 *        **无条件传入**：特性落图 = `ensureTransmissionColorSlot` 的真槽（C1 之前领），
+	 *        特性关 = 1×1 白纹理槽（`AssetTable::getTexture(0).heapSlot`）⟹ SampleLevel 恒 1.0、
+	 *        不越界。未声明 binding 55 的条目由批 M 过滤裁掉。
+	 * @param pointShadowSlot 点光硬阴影可见度 RGBA8 的 SAMPLED_IMAGE 槽（**binding 14**；
+	 *        `transparent.frag` 的 transmission 分支把它交给 `shadeLights` 的点光分支。
+	 *        ⚠ 不是 light.frag 的 19：簇路径 mesh 阶段占用 19（Tris 流），同一 shader object
+	 *        的 mapping 按 binding 号共享。无条件传入：特性落图 = 真槽，门关 = 1×1 白纹理槽
+	 *        （IEEE 精确旁路）。
 	 * @return 条目下标（新组合 = entries 追加）
 	 */
 	[[nodiscard]] uint32_t addModelEntry(const std::string& specName, uint32_t vertexSlot,
 		uint32_t textureSlot, uint32_t normalSlot, uint32_t ormSlot, uint32_t emissiveSlot,
 		uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
-		uint32_t evssmMapSlot, uint32_t rtgiDiffuseSlot, uint32_t aoSlot);
+		uint32_t evssmMapSlot, uint32_t rtgiDiffuseSlot, uint32_t aoSlot,
+		uint32_t transmissionColorSlot, uint32_t pointShadowSlot);
 
 	/**
 	 * 簇化轴 ★1-a1ii-α：簇路径**影子叠加**管线条目（docs/mdi_plan.md §10.2）。
@@ -341,8 +355,9 @@ export class ShaderRegistry {
 	 *  · **mesh SPV 换成 meshlet.mesh**（variant 选正常/DEBUG_OFFSET/TINT 变体——门 = 选
 	 *    SPV 变体不是运行时 flag，2026-10-02 slang fp 重排教训）；
 	 *    frag 与同规格模型条目**同一个 SPV**（输出接口同为 ModelVertexOutput）。
-	 *  · 去重键 = (规格, base/normal/orm/emissive 纹理槽, variant)，**不含顶点槽**——
-	 *    簇路径全局只有一份顶点池（§10.2「条目退化成按纹理集键控」）。
+	 *  · 去重键 = (规格, base/normal/orm/emissive 纹理槽, sampler 槽, variant)，**不含顶点槽**——
+	 *    簇路径全局只有一份顶点池（§10.2「条目退化成按纹理集键控」）；sampler 槽进键的
+	 *    理由与 addModelEntry 同（wrap 不同的条目 binding 2 不同，不能复用）。
 	 * 材质绑定与模型条目逐条同值（binding 1/2/6/7/8/12/13/15/16 + 3 + 4/5），追加簇 buffer 的
 	 * **固定 binding**（17=顶点池 / 18=簇表 / 19=Tris / 20=Remap / 21=逐簇可见标志，
 	 * §10.2「全局单例进固定 binding，不进 per-entry 描述符」；描述符内容由装配层
@@ -355,18 +370,25 @@ export class ShaderRegistry {
 	 * 候选序对账）。
 	 * @param specName 管线规格名（与同 primitive 的模型条目同名 = 同一 frag）
 	 * @param textureSlot/normalSlot/ormSlot/emissiveSlot 材质纹理 heap 槽（同模型条目）
-	 * @param samplerSlot 共享 sampler 槽（binding 2）
+	 * @param samplerSlot 本条目使用的 sampler heap 槽（binding 2；与同 primitive 的模型条目选
+	 *        同一个槽：默认共享 REPEAT，材质任一实际纹理槽 CLAMP_TO_EDGE 时 = clamp 槽）
 	 * @param shadowMapSlot/shadowSamplerSlot 阴影图 + NEAREST sampler（binding 12/13）
 	 * @param evssmMapSlot EVSSM 矩图槽（binding 15）
 	 * @param clusterSlots 5 个簇 buffer 描述符槽（vertexPool/clusters/tris/remap/clusterVisible
 	 *        序 = binding 17-21 升序，🔴 binding 号 ≠ 槽号：这里传的是**槽号**）
 	 * @param variant mesh SPV 变体（base/debugOffset/tint，见 MeshletMeshVariant）
+	 * @param transmissionColorSlot 透射背景副本 SAMPLED_IMAGE 槽（binding 55，与
+	 *        addModelEntry 同名同值：特性落图 = 真槽，特性关 = 白纹理槽）
+	 * @param pointShadowSlot 点光硬阴影 SAMPLED_IMAGE 槽（binding 14，同 addModelEntry；
+	 *        ⚠ 刻意不用 light.frag 的 19：簇条目这一侧 binding 19 归 Tris 流，同一 shader
+	 *        object 的 mapping 按 binding 号共享，一个号不能既是 storage buffer 又是 sampled image）
 	 * @return 条目下标（同键重复调用返回既有下标）
 	 */
 	[[nodiscard]] uint32_t addMeshletEntry(const std::string& specName, uint32_t textureSlot,
 		uint32_t normalSlot, uint32_t ormSlot, uint32_t emissiveSlot, uint32_t samplerSlot,
 		uint32_t shadowMapSlot, uint32_t shadowSamplerSlot, uint32_t evssmMapSlot,
-		std::array<uint32_t, 5> clusterSlots, MeshletMeshVariant variant);
+		std::array<uint32_t, 5> clusterSlots, MeshletMeshVariant variant,
+		uint32_t transmissionColorSlot, uint32_t pointShadowSlot);
 
 	/** 簇路径叠加条目写回资产记录（★1-a1ii-α，与 bindShadowToAsset 同节奏）。
 	 * @param assetId mesh 资产记录 id
@@ -1051,12 +1073,12 @@ export class ShaderRegistry {
 	RGL::PipelineSpec tonemapHdrSpec;
 	std::map<std::string, RGL::PipelineSpec> styles;          // 规格名 → SPV 规格（scene.lua pipelines 表；成员名沿用历史）
 	std::map<std::string, uint32_t> indexByName;              // 条目名 → 下标（启动期 name 解析）
-	std::map<std::tuple<std::string, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>, uint32_t> modelEntryBySlot;  // 模型条目去重表：(规格名, 顶点 slot, base 纹理 slot, normal slot, orm slot, emissive slot) → 下标
+	std::map<std::tuple<std::string, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>, uint32_t> modelEntryBySlot;  // 模型条目去重表：(规格名, 顶点 slot, base 纹理 slot, normal slot, orm slot, emissive slot, sampler slot) → 下标。sampler 进键 = 同纹理集但 wrap 不同的条目不能复用（binding 2 烘的是 sampler 偏移）
 	// 簇路径叠加条目去重表（★1-a1ii-α）：(规格名, base/normal/orm/emissive 纹理 slot,
-	// variant) → 下标。**无顶点 slot**（全局一份顶点池，§10.2）；variant 进键 =
-	// 三个 SPV 变体（base/debug/tint）结构上不可能共用条目。
-	std::map<std::tuple<std::string, uint32_t, uint32_t, uint32_t, uint32_t, MeshletMeshVariant>,
-		uint32_t>
+	// sampler slot, variant) → 下标。**无顶点 slot**（全局一份顶点池，§10.2）；variant 进键 =
+	// 三个 SPV 变体（base/debug/tint）结构上不可能共用条目；sampler 进键 = 与本体条目同一理由。
+	std::map<std::tuple<std::string, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+		MeshletMeshVariant>, uint32_t>
 		meshletEntryByKey;
 	// 阴影条目去重表：唯一变量 = vertexSlot（见 addShadowEntry 注释）
 	std::map<uint32_t, uint32_t> shadowEntryBySlot;

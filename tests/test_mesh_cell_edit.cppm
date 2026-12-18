@@ -271,4 +271,61 @@ TEST_CASE("mesh_cell_edit：脏块标记（边界格 + 跨块足迹 + apply/reve
 	CHECK(map == before);
 }
 
+
+TEST_CASE("mesh_cell_edit：style 命令 apply/revert / 过期 / 非法值与失败零修改") {
+	CellMap map = baseMap();
+	const CellMap before = map;
+	CellMapStyle style;
+	style.exposure = 1.5;
+	style.cutawayEnabled = true;
+	style.cutawayHiddenGroups = std::vector<std::string>{"ceiling", "wall_n"};
+	const CellMapCommand set{.style = StyleEdit{.before = std::nullopt, .after = style}};
+	REQUIRE(applyCommand(map, set).has_value());
+	REQUIRE(map.style.has_value());
+	CHECK(map.style->exposure == 1.5);
+	CHECK(map.style->cutawayEnabled == true);
+	CHECK(map != before);
+	REQUIRE(revertCommand(map, set).has_value());
+	CHECK(map == before);
+	CHECK_FALSE(map.style.has_value());
+
+	// 第二次 apply 同一命令 = 过期（当前已无 style，before 是 nullopt 仍匹配 ⟹ 再 apply 仍成功）；
+	// 改坏 before 使其过期。
+	CellMapCommand stale = set;
+	stale.style->before = style;
+	expectFailUnchanged(map, stale, "命令已过期");
+	CellMapStyle invalid;
+	invalid.exposure = 0.0;
+	const CellMapCommand bad{.style = StyleEdit{.before = std::nullopt, .after = invalid}};
+	expectFailUnchanged(map, bad, "style.exposure");
+
+	// 清除覆盖命令：apply/revert 双向。
+	map.style = style;
+	const CellMap withStyle = map;
+	const CellMapCommand clear{.style = StyleEdit{.before = style, .after = std::nullopt}};
+	REQUIRE(applyCommand(map, clear).has_value());
+	CHECK_FALSE(map.style.has_value());
+	REQUIRE(revertCommand(map, clear).has_value());
+	CHECK(map == withStyle);
+	CHECK(map.style == style);
+}
+
+TEST_CASE("mesh_cell_edit：style 命令不碰派生列/格子列（混合命令清空 style 同时改格）") {
+	CellMap map = baseMap();
+	CellMapStyle style;
+	style.exposure = 1.1;
+	map.style = style;
+	const uint8_t bit = static_cast<uint8_t>(CellChannel::Terrain);
+	const CellMapCommand cmd{
+		.cells = {CellEdit{.cell = 0, .mask = bit, .oldTerrain = 5, .newTerrain = 9}},
+		.style = StyleEdit{.before = style, .after = std::nullopt}};
+	const CellMap before = map;
+	REQUIRE(applyCommand(map, cmd).has_value());
+	CHECK_FALSE(map.style.has_value());
+	CHECK(map.terrain[0] == 9u);
+	CHECK(map.placement == before.placement);
+	REQUIRE(revertCommand(map, cmd).has_value());
+	CHECK(map == before);
+}
+
 }  // namespace RGL

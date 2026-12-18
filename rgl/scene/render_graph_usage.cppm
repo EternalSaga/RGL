@@ -42,10 +42,18 @@ struct UsageInfo {
 
 /**
  * usage → {layout, stage, access} 推导表（接口注释速览的权威实现，单一真相源）：
- * colorWrite→CAO/写/ColorAttachmentOutput；depthWrite→DSAO/读+写/Early+LateFragmentTests；
+ * colorWrite→CAO/ColorAttachmentOutput/读+写；depthWrite→DSAO/读+写/Early+LateFragmentTests；
  * sampleRead→SRO/ShaderRead/AllGraphics|ComputeShader；transferRead→TsrcO/TransferRead/Transfer；
  * transferWrite→TdstO/TransferWrite/Transfer；storageImageRead→General/ShaderRead/Compute；
  * storageImageWrite→General/ShaderWrite/Compute。
+ *
+ * 🔴 **colorWrite 的 access 是读+写**（P2b 实测补的，与 depthWrite 同形）：一个颜色附件
+ *   在一个 pass 里既可能被 load（读，`LOAD_OP_LOAD`）又可能被 store/clear（写）。只给
+ *   WRITE 时，若前一个使用者在别的布局（例：透射背景副本 sampleRead 之后），那条
+ *   SRO→CAO 的布局转换会写图，而紧随其后的 `vkCmdBeginRendering` 以 LOAD 读它 →
+ *   syncval 报 `READ_AFTER_WRITE ... must allow COLOR_ATTACHMENT_READ`（two_story +
+ *   `--sync` 实测 10 条）。多给 READ 位只多一次无谓等待、不改像素，与 depthWrite 已经
+ *   含 read 的口径一致。
  *
  * 🔴 **sampleRead 的 stage 必须是 AllGraphics | ComputeShader**（渲染图 compute pass 档
  * 第一刀改宽，此前只有 AllGraphics）：`VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT` **不包含**
@@ -74,7 +82,7 @@ export UsageInfo usageInfo(RgUsage u) {
 	switch (u) {
 		case RgUsage::colorWrite:
 			return {vk::ImageLayout::eColorAttachmentOptimal, Stage::eColorAttachmentOutput,
-				Acc::eColorAttachmentWrite};
+				Acc::eColorAttachmentRead | Acc::eColorAttachmentWrite};
 		case RgUsage::depthWrite:
 			return {vk::ImageLayout::eDepthStencilAttachmentOptimal,
 				Stage::eEarlyFragmentTests | Stage::eLateFragmentTests,

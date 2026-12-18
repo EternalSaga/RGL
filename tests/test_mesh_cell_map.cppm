@@ -317,4 +317,62 @@ TEST_CASE("mesh_cell_map：ChunkDirtySet markRect 跨块/裁剪/幂等/全标/�
 	CHECK(!degenerate.any());
 }
 
+
+TEST_CASE("mesh_cell_map：v2 CellMapStyle 校验（空段/范围/hdr_size/向量/组名升序）") {
+	CellMapStyle empty;
+	CHECK_FALSE(empty.hasAny());
+	CHECK(validateCellMapStyle(empty).has_value());
+	CellMapStyle good;
+	good.environmentHdr = "env/day.hdr";
+	good.environmentHdrSize = 1024;
+	good.environmentIntensity = 0.0;
+	good.lightDirection = std::array<double, 3>{0.0, -1.0, 0.0};
+	good.lightColor = std::array<double, 3>{1.0, 1.0, 1.0};
+	good.lightIntensity = 3.0;
+	good.lightAmbient = std::array<double, 3>{0.0, 0.0, 0.0};
+	good.exposure = 1.25;
+	good.aoStrength = 0.0;
+	good.cutawayEnabled = false;
+	good.cutawayAuto = true;
+	good.cutawayHiddenGroups = std::vector<std::string>{"ceiling", "wall_n"};
+	CHECK_FALSE(validateCellMapStyle(good).has_value());
+	CellMap map = validMap();
+	map.style = good;
+	CHECK(validateCellMap(map).has_value());
+
+	auto bad = good;
+	bad.environmentHdr = "";
+	CHECK(validateCellMapStyle(bad)->find("environment.hdr") != std::string::npos);
+	bad = good;
+	bad.environmentHdrSize = 1000;
+	CHECK(validateCellMapStyle(bad)->find("hdr_size") != std::string::npos);
+	bad = good;
+	bad.environmentIntensity = -0.1;
+	CHECK(validateCellMapStyle(bad)->find("environment.intensity") != std::string::npos);
+	bad = good;
+	bad.lightDirection = std::array<double, 3>{0.0, 0.0, 0.0};
+	CHECK(validateCellMapStyle(bad)->find("零向量") != std::string::npos);
+	bad = good;
+	bad.lightColor = std::array<double, 3>{-1.0, 0.0, 0.0};
+	CHECK(validateCellMapStyle(bad)->find("light.color") != std::string::npos);
+	bad = good;
+	bad.exposure = 0.0;
+	CHECK(validateCellMapStyle(bad)->find("exposure") != std::string::npos);
+	bad = good;
+	bad.aoStrength = 1.5;
+	CHECK(validateCellMapStyle(bad)->find("ao.strength") != std::string::npos);
+	bad = good;
+	bad.cutawayHiddenGroups = std::vector<std::string>{"wall_n", "ceiling"};
+	CHECK(validateCellMapStyle(bad)->find("严格升序") != std::string::npos);
+	bad = good;
+	bad.cutawayHiddenGroups = std::vector<std::string>{"ceiling", ""};
+	CHECK(validateCellMapStyle(bad)->find("不能为空字符串") != std::string::npos);
+	bad = good;
+	bad.cutawayHiddenGroups = std::vector<std::string>{"ceiling", "ceiling"};
+	CHECK(validateCellMapStyle(bad)->find("严格升序") != std::string::npos);
+	CellMap mapBad = validMap();
+	mapBad.style = bad;
+	CHECK_FALSE(validateCellMap(mapBad).has_value());
+}
+
 }  // namespace RGL

@@ -150,6 +150,11 @@ export struct SceneFrameData {
 	// ObjectDrawGpu 已删；布局 @0 totalTri|vertOff|roughnessMetallic / @16 baseColor /
 	// @32 emissive，emissive.w = MASK alphaCutoff）
 	std::span<const ObjectDraw> objectDraws;
+	// P2a：per-object 材质扩展表（scene data 尾区 kSceneDataObjectMaterialExtOffset，按 objectSlot
+	// 索引；clearcoat/sheen/透射参数/法线 Y 约定，字段 → scene.slang ObjectMaterialExt）。
+	// 与 objectDraws 同为帧局部存储 span，录制期由 Renderer::writeSceneStaging 读取；
+	// 空 span = 整区全 0（无扩展的老场景路径：shader 侧 normalYSign 0 归 +1、hasShadingExt 假）。
+	std::span<const ObjectMaterialExt> objectMaterialExts;
 	// 骨骼动画 B1a：per-object 蒙皮表（scene data @kSceneDataObjectSkinOffset，按 objectSlot
 	// 索引；renderListSystem 从 MeshAsset 的 BDA/关节数填，jointCount 恒 0 = **本批零消费者**）。
 	// 与 objectDraws 同为帧局部存储 span，录制期由 Renderer::writeSceneStaging 读取。
@@ -306,6 +311,13 @@ export struct SceneFrameData {
 	glm::vec4 waterAbsorption{0.0f};
 	/// · waterReflection = (反射近似色 rgb, 保留)
 	glm::vec4 waterReflection{0.0f};
+	// ── 标准透射参数区（P2b），scene data 尾区 kSceneDataTransmissionOffset（binding 56 的
+	//    `TransmissionParamsBlock`）──
+	/// · transmissionViewport = (渲染宽, 渲染高, 1/宽, 1/高)：透明段把 SV_Position.xy 折成
+	///   屏幕 uv（采样 transmission_color / point_shadow）的唯一分辨率来源。
+	///   🔴 单一真相源 = registry 的 `RenderExtent`（渲染网格，与投影/抖动同口径），由
+	///   renderListSystem 经参数传入 fillTuningTail 写入——**不**手抄第二个分辨率来源。
+	glm::vec4 transmissionViewport{0.0f};
 	// ── 簇化轴 ★1-a1i：per-object 簇区间表，scene data 尾区 @724224（stride 16 × 4096）──
 	/// · clusterRanges —— 按 objectSlot 索引的 `ObjectClusterRange` 表（scene data 尾区
 	///   kSceneDataClusterRangeOffset）。**生产者不是本 system**：装配层启动期用
@@ -523,6 +535,13 @@ export struct FrameDrawList {
 	// 同守卫，render_list 与 main C3 双处契约）。mvp 在剔除测试**前**算（被剔候选也要有
 	// 值——序列 CPU 侧全量装配）；重放/DGC 消费 = 与 CPU drawOne 位级同源的 DrawArgs。
 	std::vector<RGL::DrawArgs> cullArgs;
+	/**
+	 * P3 主相机剖视：本帧被隐藏组过滤的 objectSlot（升序）。`cullArgs` 仍按候选表**全量**
+	 * 保留（cullArgs[i] ↔ entries[i] 顺序契约不变），本向量交给 CullDriver 在序列 staging 里
+	 * 把对应行的 meshCmdX 写 0（cull shader 对 CPU 已置 0 的行保持不可见）⟹ GPU cull 的
+	 * 可见集与 CPU opaque 段一致，DGC/读回重放都不会画隐藏几何。空 = 无隐藏（逐位不变）。
+	 */
+	std::vector<uint32_t> hiddenObjectSlots;
 	/**
 	 * RTGI **逐帧 refit TLAS** 的实例描述（门 `rtgi.dynamic_tlas`；执行器直接读，纯 CPU 侧每帧量）。
 	 *

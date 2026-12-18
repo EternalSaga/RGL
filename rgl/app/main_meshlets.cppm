@@ -319,7 +319,7 @@ void bakeMeshletEntries(const UploadedAssets& uploaded, const SceneConfig& scene
 	ShaderRegistry& pipelines, AssetTable& assets, Resources& resources,
 	SamplerLibrary& samplers, RenderTargetCache& rtCache,
 	const MeshletGeometryStore& meshletGeometry, const std::optional<MeshletBindingSlots>& slots,
-	MeshletMeshVariant variant) {
+	MeshletMeshVariant variant, uint32_t transmissionColorSlot, uint32_t pointShadowSlot) {
 	// 🔴 **`meshlet.mode = "off"` 时调用方不进来**（P4 启动瘦身，见 `wireMeshletOverlay`）：这批
 	// 条目只有两个消费者——① α 影子叠加段（`collectMeshletOverlay`，仅 "overlay" 档）、② β-1
 	// 的原位取代（`makeOpaqueCall` 读 `asset.meshletPipelineIndex`，仅 "switch" 档）。mode = "off"
@@ -330,6 +330,17 @@ void bakeMeshletEntries(const UploadedAssets& uploaded, const SceneConfig& scene
 	// 材质侧三槽幂等重取 = 与模型条目同号（bakePipelineEntries 已领；binding 12/13/15
 	// 无条件烘焙纪律同源——光照 frag 声明的 descriptor 缺 mapping 才是 VVL 错误）。
 	const uint32_t samplerSlot = samplers.ensureShared();
+	// 每 primitive 的 sampler 槽与本体条目（main:assets 的 bakePipelineEntries）同一规则、
+	// 同一懒领语义：默认 REPEAT 不建 clamp 槽；addModelEntry 与 meshlet 条目必须为同一个
+	// primitive 选同一个槽，否则两族管线采到的 wrap 不同。
+	std::optional<uint32_t> clampSamplerSlot;
+	auto samplerFor = [&](const GltfPrimitive& prim) {
+		if (!prefersClampToEdgeSampler(prim))
+			return samplerSlot;
+		if (!clampSamplerSlot)
+			clampSamplerSlot = samplers.ensureMaterialClamp();
+		return *clampSamplerSlot;
+	};
 	const auto shadowSlot = ensureShadowMapSlot(rtCache, kShadowMapSize);
 	if (!shadowSlot)
 		throw std::runtime_error("meshlet overlay: 阴影图 RT 创建失败: " + shadowSlot.error().describe());
@@ -346,19 +357,20 @@ void bakeMeshletEntries(const UploadedAssets& uploaded, const SceneConfig& scene
 		for (size_t i = 0; i < um.assetIds.size(); ++i) {
 			const uint32_t id = um.assetIds[i];
 			// 规格名与本体条目**同一函数**（★1-a1ii-α 的单一真相源）。⚠ 透明混合管线刀1 起
-			// blend 图元会解析到 transparent 族——本函数**不**为此加过滤：簇路径的两个消费者
-			//（collectMeshletOverlay 与 makeOpaqueCall 的原位取代）本就各自排除 blend
-			//（render_list_impl.cppm 那两条 `!mat.alphaModeBlend` / `mat.alphaModeBlend` 守卫），
+			// blend 图元会解析到 transparent 族，P2b 起 transmission 图元同样如此——本函数
+			// **不**为此加过滤：簇路径的两个消费者（collectMeshletOverlay 与 makeOpaqueCall
+			// 的原位取代）本就各自排除透明段材质（render_list_impl.cppm 那两条
+			// `!mat.isTransparent()` / `mat.isTransparent()` 守卫），
 			// 所以这里烘出来的透明族簇条目是**按构造不可达**的条目（零 draw、零像素）。
-			// 加过滤要新增一处"谁懂 blend 规则"，比留一条永不执行的条目更贵。
+			// 加过滤要新增一处"谁懂透明段规则"，比留一条永不执行的条目更贵。
 			const uint32_t entryIdx = pipelines.addMeshletEntry(
 				resolvePrimitiveSpecName(scene, um.model->primitives[i]),
 				assets.getTexture(um.textureIds.base[i]).heapSlot,
 				assets.getTexture(um.textureIds.normal[i]).heapSlot,
 				assets.getTexture(um.textureIds.orm[i]).heapSlot,
 				assets.getTexture(um.textureIds.emissive[i]).heapSlot,
-				samplerSlot, *shadowSlot, shadowSamplerSlot, *evssmSlot, clusterSlots,
-				variant);
+				samplerFor(um.model->primitives[i]), *shadowSlot, shadowSamplerSlot,
+				*evssmSlot, clusterSlots, variant, transmissionColorSlot, pointShadowSlot);
 			pipelines.bindMeshletToAsset(id, entryIdx);
 			++baked;
 		}
@@ -452,7 +464,8 @@ MeshletAssembly wireMeshletOverlay(Resources& resources,
 	const MeshletGeometryStore& meshletGeometry, const UploadedAssets& uploaded,
 	const SceneConfig& scene, ShaderRegistry& pipelines, AssetTable& assets,
 	SamplerLibrary& samplers, RenderTargetCache& rtCache, const RuntimeConfig& cfg,
-	SceneDataService& sceneData) {
+	SceneDataService& sceneData, std::optional<uint32_t> transmissionColorSlot,
+	std::optional<uint32_t> pointShadowSlot) {
 	MeshletAssembly assembly;
 	const auto slots = wireMeshletBindings(resources, device, meshletGeometry, cfg.meshletAssets,
 		sceneData, assembly.cullService, cfg.meshletCull);
@@ -466,7 +479,9 @@ MeshletAssembly wireMeshletOverlay(Resources& resources,
 	const MeshletMeshVariant variant = pickMeshletMeshVariant(cfg);
 	if (cfg.meshletMode != MeshletMode::off)
 		bakeMeshletEntries(uploaded, scene, pipelines, assets, resources, samplers,
-			rtCache, meshletGeometry, slots, variant);
+			rtCache, meshletGeometry, slots, variant,
+			transmissionColorSlot.value_or(assets.getTexture(0).heapSlot),
+			pointShadowSlot.value_or(assets.getTexture(0).heapSlot));
 	// ★18-B1：阴影段簇路径条目（**只建条目不接 draw**，接线归 B2）。放在 bakeMeshletEntries
 	// 之后 = 同一份 slots 复用、且不打乱既有条目序之前的任何一条（本条目是纯追加）。
 	// 🔴 它**不**受 `meshlet.mode` 管辖：factory 默认 shadow_lod = 7 需要它，即使 mode = off。

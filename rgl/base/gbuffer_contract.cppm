@@ -45,6 +45,10 @@ export struct RgGBufferDesc {
  * 格式串 = isKnownRgFormat 词表可解析名（render_graph::resolveRgFormat 物化）。
  * 顺序即 light.frag binding 4-7 + 尾部 11 = emissive（albedo/normal/position/
  * metalrough/emissive——Phase 8 剩余批次 B 加的第 5 通道 emissive，RGBA16F 保 HDR 域）。
+ * 🔴 通道内语义：`gbuffer_position` 的 `.xyz` = 渲染相对空间世界位置，`.w` 自 P2a 起 =
+ *   objectIndex（`deferred_geometry.frag` 写、`light.frag` 读，用来索引 per-object 材质扩展表
+ *   binding 54）。`.w` 此前的口径是恒 0；全部既有消费者只读 `.xyz`（`/readback` 的
+ *   `rt_gt_pixel_math`、接触阴影、点光阴影、SSR 同理），.w 的改动不改任何已有判据。
  */
 export inline constexpr std::array<RgGBufferDesc, 5> kGBufferAttachments{{
 	{"gbuffer_albedo", "rgba8_srgb"},

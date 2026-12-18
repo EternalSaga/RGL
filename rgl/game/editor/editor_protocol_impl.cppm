@@ -25,6 +25,8 @@ void EditorProtocol::setIntent(EditorIntents intents) {
 
 SubmitResult EditorProtocol::submitCommand(EditorCommandKind kind) {
 	std::lock_guard<std::mutex> lock(mutex);
+	if (kind == EditorCommandKind::SetStyle)
+		return SubmitResult{false, "SetStyle 需要 style 载荷，请走 submitStyle()"};
 	if (commands.size() >= kEditorCommandCapacity) {
 		std::string reason = "command queue full (";
 		reason += std::to_string(kEditorCommandCapacity);
@@ -37,6 +39,28 @@ SubmitResult EditorProtocol::submitCommand(EditorCommandKind kind) {
 	commands.push_back(EditorCommand{.kind = kind, .sequence = sequence});
 	std::string note = "queued '";
 	note += editorCommandName(kind);
+	note += "' sequence ";
+	note += std::to_string(sequence);
+	return SubmitResult{true, std::move(note)};
+}
+
+SubmitResult EditorProtocol::submitStyle(std::optional<CellMapStyle> style) {
+	std::lock_guard<std::mutex> lock(mutex);
+	if (style && !style->hasAny())
+		return SubmitResult{false, "style 为空：不覆盖任何字段时请用 std::nullopt 清除覆盖"};
+	if (commands.size() >= kEditorCommandCapacity) {
+		std::string reason = "command queue full (";
+		reason += std::to_string(kEditorCommandCapacity);
+		reason += "): '";
+		reason += editorCommandName(EditorCommandKind::SetStyle);
+		reason += "' not queued";
+		return SubmitResult{false, std::move(reason)};
+	}
+	const uint64_t sequence = ++nextCommandSequence;
+	commands.push_back(EditorCommand{.kind = EditorCommandKind::SetStyle, .sequence = sequence,
+		.style = std::move(style)});
+	std::string note = "queued '";
+	note += editorCommandName(EditorCommandKind::SetStyle);
 	note += "' sequence ";
 	note += std::to_string(sequence);
 	return SubmitResult{true, std::move(note)};
@@ -143,6 +167,7 @@ void EditorProtocol::publish(EditorPublish update) {
 	latest.selectedCellZ = update.selectedCellZ;
 	latest.selectedLevel = update.selectedLevel;
 	latest.statusLine = std::move(update.statusLine);
+	latest.style = std::move(update.style);
 	bumpRevision();
 }
 
@@ -174,6 +199,7 @@ std::string_view editorCommandName(EditorCommandKind kind) {
 		case EditorCommandKind::Undo: return "editor.undo";
 		case EditorCommandKind::Redo: return "editor.redo";
 		case EditorCommandKind::Save: return "editor.save";
+		case EditorCommandKind::SetStyle: return "editor.set_style";
 	}
 	return "editor.unknown";
 }

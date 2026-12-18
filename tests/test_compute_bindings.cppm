@@ -327,7 +327,7 @@ TEST_CASE("rtgi_denoise_pack / rtgi_denoise_temporal 的绑定面：22 键 / 15 
 	//   其余是**声明面**而非存活面（逐字同 restir_spatial 那条的理由：死代码消除后 SPV 里没有，
 	//   表里照列，所以不能在这里断言"没有 sceneTaa"）。"sceneTaa 真的被映射了"那条判据在
 	//   `tests/test_restir_gi.cppm` 的「P3 真 mvZ 与历史置信度源树契约」③（本表看不得出映射）。
-	REQUIRE(pack.size() == 20);
+	REQUIRE(pack.size() == 21);
 	const std::array<std::pair<std::string_view, uint32_t>, 13> wantPack{{
 		{"g_fixed", 0}, {"g_depth", 1}, {"g_normal", 2}, {"g_metalrough", 3},
 		{"g_velocity", 4},
@@ -556,7 +556,7 @@ TEST_CASE("restir_spatial 的绑定面：15 条、号升序（12 空号已让给
 	// 号写死而**不查生成物**：查它就是恒真断言（本项目「单一来源不承重、访问路径必须消费
 	// 那个来源」那条反的形态）——这里判的是"shader 侧的号与我声明的一致"。
 	const auto b = computeBindings("restir_spatial.comp.slang");
-	REQUIRE(b.size() == 22);   // 14 条真资源 + sceneHeader + 7 条 scene 声明的 ConstantBuffer
+	REQUIRE(b.size() == 23);   // 14 条真资源 + sceneHeader + 8 条 scene 声明的 ConstantBuffer
 	const std::array<std::pair<std::string_view, uint32_t>, 15> want{{
 		{"g_depth", 0}, {"g_normal", 1},
 		{"g_src0", 2}, {"g_src1", 3}, {"g_src2", 4}, {"g_srcMeta", 5},
@@ -611,8 +611,8 @@ TEST_CASE("restir_resolve 的绑定面：17 条真资源 + scene 声明的 Const
 	//   "没有 sceneTaa"（那是拿 SPV 的语义要求这张表，会红一条没有含义的错）。
 	//   "resolve 不吃跨帧矩阵"这条主张的机器落点在 `tests/test_restir_gi.cppm` 的源树契约。
 	const auto b = computeBindings("restir_resolve.comp.slang");
-	REQUIRE(b.size() == 25);   // 18 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist
-	                           // + P2a/P2b 的两张方差）+ 7 条 scene* ConstantBuffer + rtgiParams
+	REQUIRE(b.size() == 26);   // 18 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist
+	                           // + P2a/P2b 的两张方差）+ 8 条 scene* ConstantBuffer + rtgiParams
 	const std::array<std::pair<std::string_view, uint32_t>, 18> want{{
 		{"g_depth", 0},
 		{"g_reservoir0", 1}, {"g_reservoir1", 2}, {"g_reservoir2", 3},

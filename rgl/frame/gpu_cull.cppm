@@ -109,8 +109,11 @@ export class GpuCull {
 	 * @param slot 帧 slot（staging ring 下标，0/1）
 	 * @param args 逐 candidate DrawArgs（candidate 序，render_list 产出；
 	 *             size 必须 = candidateCount，否则越界）
+	 * @param hiddenObjectSlots P3：本帧被主相机隐藏的 objectSlot（升序）；命中者的
+	 *        meshCmdX 基值写 0（cull shader 保留 CPU 预置的不可见），Shadow/TLAS 不受影响。
 	 */
-	void writeSequenceStaging(uint32_t slot, const std::vector<RGL::DrawArgs>& args);
+	void writeSequenceStaging(uint32_t slot, const std::vector<RGL::DrawArgs>& args,
+		std::span<const uint32_t> hiddenObjectSlots = {});
 	/**
 	 * 在指定命令缓冲上录制 culling 数据通路（自含：heap 边 → scene data 拷贝 →
 	 * 序列 staging 拷贝（CPU 基值 → device 序列）+ Transfer→Compute 边 → heap 绑定 →

@@ -23,7 +23,8 @@ export import asset_profile_scene;  // sidecar `scene` 段的 plain 类型 + 严
  * 先例见 lua_read.cppm。
  *
  * ## 本模块有两条单元（2026-12-06 拆）
- * 这里（接口）= `AssetProfile` 类型 + 六枚**零 Lua** 的纯判据函数 + 三个装载入口的声明；
+ * 这里（接口）= `AssetProfile` 类型 + 七枚**零 Lua** 的纯判据函数（含 P1 的
+ * `applyProfileNormalConvention`）+ 装载入口的声明；
  * `asset_profile_impl.cppm`（`module asset_profile:impl;`）= 键表 / 键轨迹 / 未知键 lint /
  * 四个段解析器 / `loadAssetProfile` 与 `applyProfileStyles` 的定义。缝与拆的时机 → 那个文件的头注释。
  * 消费者不必知道这条缝：一句 `import asset_profile;` 两侧都用得到。
@@ -83,6 +84,18 @@ export import asset_profile_scene;  // sidecar `scene` 段的 plain 类型 + 严
 namespace RGL {
 
 /**
+ * 法线贴图约定（sidecar `asset.normal_convention`，缺省 OpenGl = 标准 glTF `+Y`）。
+ * `DirectX` = 旧资产的历史 flip-G 兼容标记：**显式登记**才走，不按资产名/材质名/目录猜
+ *（用户拍板，docs/室内场景渲染能力与编辑器接入_plan.md §已拍板）。
+ * 本枚举是中性数据；真正消费它的 flip-G 开关在 shader 端（P2 的 per-object 扩展表），
+ * P1 只负责把它写进 GltfPrimitive/MaterialAsset。
+ */
+export enum class NormalConvention : uint8_t {
+	OpenGl,   ///< 标准 glTF/OpenGL `+Y`（缺省）
+	DirectX,  ///< 旧 DirectX `-Y` 兼容（sidecar 显式 `"dx"`）
+};
+
+/**
  * 一份资产 profile（sidecar 的内存形态）。缺省值 = 现状语义：
  * 无 sidecar（loadAssetProfile 返回 nullopt）或某键缺失 = 引擎行为逐位不变。
  */
@@ -134,6 +147,13 @@ export struct AssetProfile {
 		 * `mesh_cell_apply::validateGroupIds`）。空串 = 启动错误（组标志没有"空组"语义）。
 		 */
 		std::optional<std::string> groupId;
+		/**
+		 * 法线贴图约定（sidecar `asset.normal_convention`：`"gl"`（缺省）| `"dx"`）。
+		 * `DirectX` = 旧资产的显式兼容标记（flip-G），由 `applyProfileNormalConvention`
+		 * 投影进每个图元；缺键 = 标准 glTF `+Y`。值不是这两串（或不是字符串）= 启动错误，
+		 * 消息点名键与实得值。
+		 */
+		NormalConvention normalConvention = NormalConvention::OpenGl;
 	};
 	/** `materials` 段单条目：glTF 材质**精确名** → 风格键 + 可选外观覆写（重名在装载期已拒）。 */
 	struct Material {
@@ -326,5 +346,23 @@ export uint32_t countDistinctMaterialIndices(const GltfModel& model) {
  * @return 有登记名 0 命中 = ConfigLoadFailed（消息点名全部未命中名）；否则 ok
  */
 export std::expected<void, Error> applyProfileStyles(GltfModel& model, const AssetProfile& profile);
+
+/**
+ * 法线约定投影（sidecar `asset.normal_convention` → 每个 `GltfPrimitive::normalConventionDx`）。
+ *
+ * 与 applyProfileStyles 分开是判据不是控复杂度：后者在 `materials` 为空时**早退**（空登记面
+ * 无投影可做），而本约定是 `asset` 段的字段，没有 materials 条目也必须生效。两者也都
+ * 不写同一个字段，合并只会让"空 materials 早退"这条正确行为变成 bug。
+ *
+ * 幂等、无失败路径（枚举已在装载期校验过）；默认 profile（OpenGl）= 逐图元写 false =
+ * 与 loader 缺省逐位相同。
+ * @param model   loader 产物（就地写 primitives[].normalConventionDx）
+ * @param profile 已装载的 sidecar
+ */
+export void applyProfileNormalConvention(GltfModel& model, const AssetProfile& profile) {
+	const bool dx = profile.asset.normalConvention == NormalConvention::DirectX;
+	for (auto& prim : model.primitives)
+		prim.normalConventionDx = dx;
+}
 
 }  // namespace RGL

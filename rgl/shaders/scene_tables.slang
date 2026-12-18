@@ -6,7 +6,7 @@
 // ——它们自带 binding 3 的独立小 buffer，历史上与 scene.slang 的 `sceneData` 显式撞号（批 N+1 起 sceneData 已退役，撞号约束消失，**但 binding 布局不挪回去**——见两文件头注释）。
 // 把 `StructuredBuffer` 声明放进 scene.slang 等于把这条撞号重新埋回去；把三个结构体搬出 scene.slang
 // 又动反射输入。故本模块只做**消费者侧**：结构体仍留在 scene.slang（反射契约零改动），本模块
-// `import scene;` 取用它们，四张表以 `StructuredBuffer<T>` 落在各自独立 binding。
+// `import scene;` 取用它们，逐对象表以 `StructuredBuffer<T>` 落在各自独立 binding。
 //
 // 【类型化买到什么】
 //  - 元素步长由类型系统给（`buf[id]` 自动 ×stride），C++ 侧 `sizeof` 与 shader 侧元素步长在
@@ -33,6 +33,10 @@ import scene;
 [[vk::binding(26, 0)]] StructuredBuffer<ObjectDraw> objectDrawTable;
 // 逐对象簇区间表（旧 sceneData 字节 740608..806144，stride 16 × 4096 + 1 哨兵）
 [[vk::binding(33, 0)]] StructuredBuffer<ObjectClusterRange> objectClusterRangeTable;
+// 逐对象材质扩展表（scene data 尾区 @kSceneDataObjectMaterialExtOffset，stride 64 × 4096 + 1 哨兵；
+// 字段语义与零扩展约定 → scene.slang ObjectMaterialExt 注释）。P2a 的消费者 =
+// deferred_geometry（法线 Y 约定）、light.frag / transparent.frag（clearcoat/sheen 着色）。
+[[vk::binding(54, 0)]] StructuredBuffer<ObjectMaterialExt> objectMaterialExtTable;
 
 // 以下四个读取函数**沿用批 T1 之前的名字与语义**，消费端只需多一句 `import scene_tables;`。
 // 函数体不再出现任何字节字面量：基址由 binding 承载，步长由元素类型承载。
@@ -59,4 +63,12 @@ ObjectDraw readObjectDraw(uint objectIndex)
 ObjectClusterRange readObjectClusterRange(uint objectIndex)
 {
     return objectClusterRangeTable[objectIndex];
+}
+
+/// 按实例 id 读材质扩展条目（clearcoat/sheen/透射参数/法线 Y 约定）。id 合法域 [0, 4096)；
+/// 越界读到 poison 哨兵（NaN/巨大值）而不是静默邻区数据。空表（无对象）= 整区全 0 ⟹
+/// `tangentNormalYSign()` 归标准 +1、`hasShadingExt()` 假 = 老场景路径。
+ObjectMaterialExt readObjectMaterialExt(uint objectIndex)
+{
+    return objectMaterialExtTable[objectIndex];
 }

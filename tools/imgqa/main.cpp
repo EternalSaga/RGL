@@ -272,6 +272,13 @@ int dispatch(const std::string& cmd, const Args& P)
              return cmdAttachmentStats(a.get("--vel"), a.get("--mask"), a.number("--threshold"),
                  a.integer("--mask-id"), a.get("--json"));
           } },
+        { "material-check", +[](const Args& a) {
+             return cmdMaterialCheck(a.get("--arm"), a.get("--glb"), a.get("--objectid"),
+                 a.get("--baseline-arm"), a.get("--baseline-objectid"), a.get("--materials"),
+                 a.get("--groups"), a.get("--image"), a.get("--baseline-image"),
+                 a.get("--json"), a.get("--scene"), a.get("--models-dir"),
+                 a.get("--objectid-transparent"));
+          } },
         { "diffblock", +[](const Args& a) {
              return cmdDiffBlock(a.get("--a"), a.get("--b"), a.integer("--r"), a.number("--tau"),
                  a.integer("--top"), a.get("--json"));

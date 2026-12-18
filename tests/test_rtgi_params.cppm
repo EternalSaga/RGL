@@ -148,8 +148,16 @@ static_assert(alignUp(kSceneDataRtgiOffset + kSceneDataRtgiBytes, kSceneRegionAl
 static_assert(kSceneDataWaterOffset
 		== alignUp(kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes, kSceneRegionAlign),
 	"water params region must follow the joint-palette region at the next 256 step");
-static_assert(kSceneDataBytes == kSceneDataWaterOffset + kSceneDataWaterBytes,
-	"scene data buffer tail must be the water params region");
+static_assert(kSceneDataObjectMaterialExtOffset
+		== alignUp(kSceneDataWaterOffset + kSceneDataWaterBytes, kSceneRegionAlign),
+	"material-ext table must follow the water params region at the next 256 step");
+static_assert(kSceneDataTransmissionOffset
+		== alignUp(kSceneDataObjectMaterialExtOffset + kSceneDataObjectMaterialExtBytes,
+			kSceneRegionAlign),
+	"transmission params region must follow the material-ext table at the next 256 step");
+static_assert(kSceneDataBytes
+		== kSceneDataTransmissionOffset + kSceneDataTransmissionBytes,
+	"scene data buffer tail must be the transmission params region (P2b)");
 
 /// 非退化 tuning（各分量互不相等、都不是 0/1 的巧合值 ⟹ 串位必改变可观察字节）。
 RtgiGridTuning probeTuning(bool consume) {
@@ -186,7 +194,10 @@ TEST_CASE("RTGI 参数区：Contract 布局 / 区宽 / 尾区相邻关系（变�
 	// B1a 起 RTGI 区之后追加两张表：ObjectSkin @806656（65552B）+ 调色板 @872448（131136B）。
 	CHECK(kSceneDataObjectSkinOffset == 806656u);
 	CHECK(kSceneDataJointPaletteOffset == 872448u);
-	CHECK(kSceneDataBytes == 1003872u);
+	// P2a：水面区（96B）之后追加材质扩展表（4097×64B）⟹ buffer 尾随之后移。
+	CHECK(kSceneDataWaterOffset == 1003776u);
+	CHECK(kSceneDataObjectMaterialExtOffset == 1004032u);
+	CHECK(kSceneDataBytes == 1266448u);
 }
 
 TEST_CASE("fillRtgiParams：绝对 AABB − 渲染原点 → 相对 origin（double 域做差）") {
@@ -592,6 +603,27 @@ TEST_CASE("🔴 回归锚：只写 reservedGi0（其余全零）⟹ 第 80..95 �
 	// 源指针算偏一格正好写进它——本条就是那格的哨兵。
 	CHECK(readVec4At(staging, kSceneDataRtgiOffset + kSlangFinalParamsFieldOffset)
 		== glm::vec4 {0.0f});
+}
+
+// ── P2b：透射参数区（binding 56）的尾区镜像 ─────────────────────────────────────────────
+// 变异红线：transmissionViewportOf 写成 (w,h,w,h)（不取倒数）→ 两条倒数断言红；
+// 0 尺寸不守卫 → inf 断言红；区基址派生漂了 → 上面布局 static_assert 先红。
+TEST_CASE("transmissionViewportOf：viewport=(w,h,1/w,1/h)，0 尺寸不产生 inf") {
+	const glm::vec4 v = transmissionViewportOf(1280, 720);
+	CHECK(v.x == 1280.0f);
+	CHECK(v.y == 720.0f);
+	CHECK(v.z == doctest::Approx(1.0f / 1280.0f));
+	CHECK(v.w == doctest::Approx(1.0f / 720.0f));
+	// shader 侧做的就是 svPosition.xy × zw ⟹ 乘回去必须是 1（像素 → uv 的口径判据）。
+	CHECK(v.x * v.z == doctest::Approx(1.0f));
+	CHECK(v.y * v.w == doctest::Approx(1.0f));
+	const glm::vec4 zero = transmissionViewportOf(0, 0);  // 窗口最小化：按 1 处理，不出 inf/NaN
+	CHECK(zero.x == 1.0f);
+	CHECK(zero.y == 1.0f);
+	CHECK(zero.z == 1.0f);
+	CHECK(zero.w == 1.0f);
+	// 契约宽与生成物同源（字段偏移由 scene_forward_types_generated 的 offsetof assert 钉）。
+	CHECK(sizeof(TransmissionParamsBlock) == kSceneDataTransmissionBytes);
 }
 
 }  // namespace RGL

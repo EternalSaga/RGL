@@ -33,6 +33,8 @@ import vk_resources;              // diLightBufferBytes（DI 灯 buffer 的注�
 import runtime_config;            // RuntimeConfig（四枚图形态开关的唯一来源）
 import shadow_config;             // shadowConfig()（装配期唯一读全局阴影配置的地方）
 import diagnostics;               // diagnostics().picking（进程级注入）
+import gate_lint;  // 门组合自检（runGateLint，早图阶段的一部分）
+import vk_device;  // DeviceContext（门组合自检的能力事实）
 import rllogger;
 
 namespace RGL {
@@ -75,6 +77,61 @@ void registerGraphResourceNames() {
 	registerAccelerationStructure(kSceneTlasResourceName);
 	registerAccelerationStructure(kSceneTlasPrevResourceName);
 	registerBufferAttachment(kDiLightBufferResourceName, [] { return diLightBufferBytes(); });
+}
+
+/**
+ * 门组合自检（gate_lint 批 §3-C，git:docs/archive/gate_lint_plan.md）：启动期跑一次全量表。
+ * 门在进程内不可变（setDiagnostics 全仓仅此一处运行期调用）→ 结论对全程权威。
+ * 时序契约 = compileGraphOrThrow 之后（要图事实）、GPU 大对象装配之前（findings
+ * 早于一切渲染日志，先于问题现场）。lint **不阻止启动**（诊断门不该让程序起不来）。
+ * （自 main:impl 搬入：它是早图编译阶段的一部分，与 compileEarlyGraph 同生共死。）
+ * @param runtime runtime.lua 产物（headless 消费前提 + meshlet 块生效值，债-106）
+ * @param device 设备上下文（staticGraphicsIndirect 能力事实）
+ * @param graphResult 编译图产物（passes = 图事实；2026-10-18 刀② 起 lint 只吃图事实）
+ */
+void runGateLint(const RuntimeConfig& runtime, const DeviceContext& device,
+	const CompiledGraphResult& graphResult) {
+	GateEnv gateEnv;
+	gateEnv.headless = runtime.headless;
+	gateEnv.staticGraphicsIndirect = device.getDgcSupport().staticGraphicsIndirect;
+	// device fault 的 masked 上报是否**真的启用了**（探测事实，fault_poll 的生效前置）
+	gateEnv.deviceFaultMasked = device.getDeviceFaultSupport().reportMasked;
+	gateEnv.printfBufferSet = printfBufferEnabled();  // 债-140 A2 自证的生效前置（口径在 diagnostics）
+	// 三份配置各带一份出厂默认（第二份 = 「只报偏离出厂值的门」的比对基准）；
+	// shadow 侧与 diagnostics 侧同为「启动期单例」口径（loadAllConfigs 已回灌），
+	// runtime 侧的基准 = `RuntimeConfig{}`（meshlet 块出厂态 assets + shadow_lod = 5，债-106）。
+	const auto findings = lintDiagnosticsGates(diagnostics(), DiagnosticsConfig{},
+		shadowConfig(), ShadowConfig{}, runtime, RuntimeConfig{},
+		graphResult.graph.passes, gateEnv);
+	const uint32_t errors = logGateFindings(findings);
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("gate_lint: {} findings ({} error)", findings.size(), errors);
+}
+
+/**
+ * 早图编译的装配段（runEngine 的一个生命周期阶段）：资源名注册 → water plan provider →
+ * `compileGraphOrThrow`（早图，不含 cull pass）→ 门组合自检。
+ *
+ * 为什么收成一步：main() 顶在 120 代码行上限（AGENTS 红线），P2b 的透射判据与资产前移让这段
+ * 变成一个完整的阶段；先例 = main:startup 的各 phase helper。定义在 main:graph = 「启动期
+ * 渲染图这一族」，与 compileGraphOrThrow 的包装层同处。
+ * @param runtime 运行配置（water 门 + 图形态开关）
+ * @param capability 设备/装配能力快照
+ * @param device 设备上下文（门组合自检的事实来源）
+ * @param assets 已上传资产（P2b：透射自动激活判据来自它）
+ * @return 早图产物；任何图错误 = 抛 std::runtime_error（语义同 compileGraphOrThrow）
+ */
+CompiledGraphResult compileEarlyGraph(const RuntimeConfig& runtime,
+	const RgCapability& capability, DeviceContext& device, const UploadedAssets& assets) {
+	registerGraphResourceNames();
+	// W2b：水面 plan 走 Lua。门关 = provider 为空（不读脚本）；门开但脚本装载失败 =
+	// 拒启动，不回落 C++（一个特性只能有一个 plan owner）。
+	auto planProvider = loadWaterPlanProviderOrThrow(runtime);
+	auto graphResult = compileGraphOrThrow(configPath("render_graph.lua").c_str(), runtime,
+		capability, /*includeMeshletCull=*/false, std::move(planProvider),
+		sceneNeedsTransmission(assets));
+	runGateLint(runtime, device, graphResult);
+	return graphResult;
 }
 
 /**
@@ -125,7 +182,7 @@ std::shared_ptr<const RgPlanProvider> loadWaterPlanProviderOrThrow(const Runtime
  */
 CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& runtime,
 	const RgCapability& capability, bool includeMeshletCull,
-	std::shared_ptr<const RgPlanProvider> planProvider) {
+	std::shared_ptr<const RgPlanProvider> planProvider, bool sceneHasTransmission) {
 	auto graphConfig = loadRenderGraphConfig(path);
 	if (!graphConfig)
 		throw std::runtime_error(graphConfig.error().describe());
@@ -139,7 +196,7 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	context.diagnosticsPicking = diagnostics().picking;
 	context.planProvider = std::move(planProvider);
 	const RgGraphState featureState =
-		builtinIntent(runtime, context.shadow, context.diagnosticsPicking);
+		builtinIntent(runtime, context.shadow, context.diagnosticsPicking, sceneHasTransmission);
 	auto assembled = assembleGraph(context, featureState, includeMeshletCull, {});
 	if (!assembled) {
 		const RgRefusal& refusal = assembled.error();
@@ -167,9 +224,8 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 		a.provenance, a.residency, {}};
 	return CompiledGraphResult{std::move(a.graph), std::move(a.desc), a.deferredMode,
 		a.taaDecorated, a.velocityDecorated, a.aoApplyDecorated, a.ssrDecorated,
-		a.waterDecorated, a.rtgiTraceDecorated, a.rtgiDiDecorated, a.rtaoDecorated,
-		a.contactShadowDecorated, a.pointShadowDecorated, std::move(a.highlightPlan),
-		std::move(a.offGraphWork),
-		std::move(seed)};
+		a.waterDecorated, a.transmissionDecorated, a.rtgiTraceDecorated, a.rtgiDiDecorated,
+		a.rtaoDecorated, a.contactShadowDecorated, a.pointShadowDecorated,
+		std::move(a.highlightPlan), std::move(a.offGraphWork), std::move(seed)};
 }
 }  // namespace RGL

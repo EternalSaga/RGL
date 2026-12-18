@@ -6,7 +6,9 @@ module;
 module render_list:impl;
 
 import render_list;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import scene_visibility;  // P3：主相机剖视隐藏策略（纯值 + 纯函数）
 import :scene_tail;  // scene data 尾区填充七枚的定义（兄弟分区，本单元只调用；2026-11-07 拆出）
+import :object_tables;  // per-object 表条目族（fillObjectDraw / 蒙皮 / 材质扩展 / 镜像）的定义（P2a 拆出）
 import rlstd;
 import rllogger;
 import material_types_generated;
@@ -133,7 +135,7 @@ RGL::DrawCall makeOpaqueCall(const RGL::MeshAsset& asset, const RGL::MaterialAss
     // （position G-buffer 逐位同、β-1 只差 0.045%），但换机位就是洞 ⟹ 不接管，留旧路径。
     // 正解另立批次（产物侧复制副本 / 或 shader 端按 gl_FrontFacing 翻法线 + 不剔背面），
     // 口径 → docs/mdi_plan.md §16。
-    if (meshletInPlace && !mat.alphaModeBlend && !mat.doubleSided
+    if (meshletInPlace && !mat.isTransparent() && !mat.doubleSided
         && asset.meshletPipelineIndex != kInvalidPipelineIndex
         && table != nullptr && objectSlot < table->bySlot.size()
         && table->bySlot[objectSlot].l0Count > 0)
@@ -290,7 +292,7 @@ void collectMeshletOverlay(const RGL::MeshAsset& asset, const RGL::MaterialAsset
      std::span<const std::byte> pushData, std::vector<RGL::DrawCall>& out) {
      // 判据 5/6 在前（「本段要不要存在」），1-4 在后（「本图元能不能画」）。
      if (!overlayActive || meshletInPlace || asset.meshletPipelineIndex == kInvalidPipelineIndex
-         || mat.alphaModeBlend || table == nullptr || objectSlot >= table->bySlot.size())
+         || mat.isTransparent() || table == nullptr || objectSlot >= table->bySlot.size())
          return;
      const uint32_t l0Count = table->bySlot[objectSlot].l0Count;
      if (l0Count == 0)
@@ -312,7 +314,7 @@ void collectShadowCasters(const RGL::MeshAsset& asset, const RGL::MaterialAsset&
     const MeshletShadowLodTable* lodTable, const ShadowProxyTable* proxyTable, float worldScale,
     std::vector<ShadowCandidate>& out) {
     if (!activeShadowFormPlan().drawAtlas
-        || asset.shadowPipelineIndex == kInvalidPipelineIndex || mat.alphaModeBlend)
+        || asset.shadowPipelineIndex == kInvalidPipelineIndex || mat.isTransparent())
         return;
     ShadowCandidate cand{worldCenter, worldRadius, objectSlot,
         asset.shadowPipelineIndex, asset.groupCount};
@@ -638,86 +640,6 @@ Light fillLightData(entt::registry& rg, const glm::dvec3& cameraPosition,
 // 早已在主接口，另三枚本就非导出）。拆出为纯结构搬运，无行为改动。先例 = render_list:mdi。
 
 /**
- * 骨骼动画 B1b：从资产记录 + 本帧调色板起点派生 ObjectSkin 条目（指定初始化，债-118 纪律）。
- * 地址拆 lo/hi 两枚 u32（BDA 64 位，shader 侧重组）；非蒙皮资产地址 0 ⟹ 两枚都 0。
- * 🔴 门关 / 无调色板实例（paletteOffset == kNoPaletteOffset）⟹ jointCount=0 且 offset=0，
- * skinning.slang 第一行早退 ⟹ 画面逐位不变。offset 有效时 jointCount 取资产真实关节数。
- */
-static RGL::ObjectSkin objectSkinOf(const RGL::MeshAsset& asset, uint32_t paletteOffset) {
-	const bool skinned = paletteOffset != RGL::kNoPaletteOffset;
-	return RGL::ObjectSkin{
-		.skinVertexAddressLo = static_cast<uint32_t>(asset.skinVertexAddress),
-		.skinVertexAddressHi = static_cast<uint32_t>(asset.skinVertexAddress >> 32),
-		.paletteOffset = skinned ? paletteOffset : 0u,
-		.jointCount = skinned ? asset.jointCount : 0u,
-	};
-}
-
-/** 骨骼动画 B1b：本 objectSlot 的调色板起点（animationSystem 本帧写；门关/越界 = 哨兵）。
- *  抽成独立接缝 = objectSkinOf 的入参生产与实体循环解耦，也让 renderListSystem 守 120 行红线。 */
-static uint32_t paletteOffsetForSlot(const RenderListState& state, uint32_t slot) {
-	return slot < state.paletteOffsetBySlot.size()
-		? state.paletteOffsetBySlot[slot] : RGL::kNoPaletteOffset;
-}
-
-/**
- * 填本实例的 ObjectDraw 表项（Phase 7b+ 从 push 搬到 per-object 表的那一组字段）。
- * 拆的判据 = 输入输出类型：吃「资产几何 + 材质事实」，吐一条**纯值** ObjectDraw，与
- * renderListSystem 的「世界矩阵 → 剔除 → 段排序」事件流无交集；B2 加动画旁路后该函数
- * 顶到 123/120，抽这段（唯一一处写 ObjectDraw 字段）比压行数更对职责边界。
- */
-static void fillObjectDraw(ObjectDraw& draw, const RGL::MeshAsset& asset,
-	const RGL::MaterialAsset& mat) {
-	draw.totalTriangles = asset.triangleCount;
-	draw.vertexOffset = asset.vertexOffset;  // 拼接 buffer 内块字节偏移（Phase 4 批次 2）
-	draw.baseColor = mat.baseColor;
-	draw.roughnessMetallic = roughnessMetallic(mat);  // 字段序单源 = asset_table::roughnessMetallic
-	// 自发光 xyz=factor；w = MASK alphaCutoff（w>0 且 alpha<w 才丢；非 MASK 写 0 = 恒不测）
-	draw.emissive = glm::vec4(mat.emissive, mat.alphaModeMask ? mat.alphaCutoff : 0.0f);
-	draw.materialClass = mat.materialClass;  // 材质类别收敛刀 A（逐位不变：class 0 写 Pbr）
-}
-
-/** 簇化轴 ★1-a1i：把四张 **per-objectSlot 表**镜像进本帧 draw list（对象矩阵 / MVP / ObjectDraw
- *  / 簇区间）。抽出来的理由 = 上面 fillTuningTail 同一条：renderListSystem 已在 120 行代码红线，
- *  四张表同构（state 或 ctx → span，录制期读取即完成使命），一处镜像比四处散写更难漏掉一张。
- *  前三张的存储住在 `RenderListState`（本 system 每帧填）；第四张是**启动期静态数据**，住在
- *  registry ctx（装配层 `wireClusterRangeTable` 写，生产者与"为什么走 ctx" → ClusterRangeTable
- *  注释），本层只搬 span。门 `meshlet.assets` 关 = ctx 无该条目 = 空 span ⟹ 执行器把 scene data
- *  该区写成**全 0**（逐位不变）。 */
-void mirrorObjectTables(FrameDrawList& out, entt::registry& rg, RenderListState& state) {
-	out.sceneData.objectMatrices = std::span<const glm::mat4>{state.matrices};
-	out.sceneData.objectMvps = std::span<const glm::mat4>{state.mvps};
-	out.sceneData.objectDraws = std::span<const ObjectDraw>{state.draws};
-	// 骨骼动画 B1b：蒙皮表按 objectSlot 镜像（长度 = 已用槽数，与上面三张表同构）；
-	// 调色板 span = animationSystem（animation 相位，早于本 system）本帧填好的那份。
-	// 门关 = 空 span ⟹ 写端把整区清 0，画面逐位不变（构造性旁路，不靠"算了但值相同"）。
-	out.sceneData.objectSkins = std::span<const ObjectSkin>{state.skins};
-	out.sceneData.jointPalettes = std::span<const glm::mat4>{state.jointPalettes};
-	// D 批：上一帧三件快照（animationSystem 在 animation 相位清空前换出；门关 = 全空 span）。
-	out.sceneData.prevJointPalettes = std::span<const glm::mat4>{state.prevJointPalettes};
-	out.sceneData.prevPaletteOffsetBySlot =
-		std::span<const uint32_t>{state.prevPaletteOffsetBySlot};
-	out.sceneData.prevObjectMatrices = std::span<const glm::mat4>{state.prevMatrices};
-	// 债-212：movedSlots 由 animation 相位（physics 之后）算好并镜进来——那一相位此刻
-	//   prevAbsoluteMatrices 还装着上一帧的值，先比后换；放到这里再算会把快照覆盖掉恒判 false。
-	// 门关 = 空 span ⟹ 执行器零新增 draw（构造性旁路）。
-	out.sceneData.movedObjectSlots = std::span<const uint8_t>{state.movedSlots};
-	if (const auto* ranges = rg.ctx().find<ClusterRangeTable>(); ranges != nullptr)
-		out.sceneData.clusterRanges = std::span<const ObjectClusterRange>{ranges->bySlot};
-	// RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`）：本帧实例描述 = 启动那份遍历 + **本帧 spin**。
-	// 判据读 ctx 的 `refitActive`（装配层与 `Renderer::tlasRefitActive()` 同源同值，见那条注释）；
-	// 门关 = 一个字节都不填，`rtgiTlasInstances` 恒空 ⟹ 执行器首行早退（逐位不变的构造性保证）。
-	// 🔴 视图与上面光栅那条**刻意不同**（射线打得到 ≠ 画得出来），共用一条就是静默分叉。
-	if (const auto* snapshot = rg.ctx().find<RtgiTlasSnapshot>();
-		snapshot != nullptr && snapshot->refitActive) {
-		out.rtgiTlasInstances = collectTlasInstances(rg, &rg.ctx().get<SceneSpin>().matrix);
-		// C1：CPU 蒙皮结果按帧局部存储镜像成 span（不 resize、不拥有）；门关时 animationSystem
-		// 根本不填，这里也走不到，故出厂路径零新增容量与零新增命令。
-		out.skinnedPositions = std::span<const SkinnedPositionBatch>{state.skinnedPositions};
-	}
-}
-
-/**
  * 帧局部 push/matrix 存储的循环前一次性 resize（★M-1b 自 renderListSystem 搬出 = 纯结构
  * 搬运，120 行红线；调用点 = 唯一消费者）。
  *
@@ -737,6 +659,7 @@ void resizeFrameStorage(RenderListState& state, uint32_t objectSlotCount) {
 	state.mvps.resize(objectSlotCount, glm::mat4(1.0f));
 	state.draws.resize(objectSlotCount);
 	state.skins.resize(objectSlotCount);  // B1a：与 draws 同一条 resize-before-loop 红线
+	state.materialExts.resize(objectSlotCount);  // P2a：同上（零初始化 = 无扩展，循环内逐个覆写）
 	// Phase 11 批 11.2：阴影 push 数组（分块号 × objectSlot，见 RenderListState::shadowArgs）
 	state.shadowArgs.resize(static_cast<size_t>(kActiveShadowCascades) * objectSlotCount);
 	// 簇化轴 ★18-B2：阴影簇路径 push 数组（ShadowMeshletDrawArgs 12B，同一分块公式）
@@ -799,9 +722,24 @@ static void fillVelocityOracleMetadata(FrameDrawList& fresh, const RenderListSta
 			glm::vec2{fresh.sceneData.taaPrevContentShift.x, fresh.sceneData.taaPrevContentShift.y});
 }
 
+/** 把逐级阴影 draw 合成 FrameDrawList 的级主序扁平段（自 renderListSystem 按 120 行红线拆出）。 */
+void appendShadowCalls(FrameDrawList& fresh,
+	const std::array<std::vector<RGL::DrawCall>, kActiveShadowCascades>& shadowCasters) {
+	fresh.shadowBoundaries[0] = 0;
+	uint32_t total = 0;
+	for (uint32_t c = 0; c < kActiveShadowCascades; ++c)
+		total += static_cast<uint32_t>(shadowCasters[c].size());
+	fresh.shadowCalls.reserve(total);
+	for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
+		for (const auto& call : shadowCasters[c])
+			fresh.shadowCalls.push_back(call);
+		fresh.shadowBoundaries[c + 1] = static_cast<uint32_t>(fresh.shadowCalls.size());
+	}
+}
+
 void renderListSystem(entt::registry& rg, RGL::Resources&,
 	RGL::Environment& envService, const RGL::AssetTable& assets, RenderListState& state,
-	uint32_t frameSlot) {
+	uint32_t frameSlot, glm::uvec2 renderExtent) {
 	auto& list = rg.ctx().get<FrameDrawList>();	const auto& viewProj = rg.ctx().get<ViewProjection>();
 	const auto& spin = rg.ctx().get<SceneSpin>();
 	const auto& camera = rg.ctx().get<Camera>();
@@ -832,6 +770,10 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	// 簇化轴 ★18-B2：阴影远级联 LOD 选级表（装配层 wireClusterRangeTable 判定后 emplace，
 	// 本层只读；不 emplace = 门关 = 候选全部不可切 = 逐位不变，「存在即生效」同 MeshletSwitchOn）
 	const auto* shadowLodTable = rg.ctx().find<MeshletShadowLodTable>();
+	// P3 主相机剖视：策略由 app 适配层/P5 写进 registry ctx；缺省未 emplace = 不隐藏任何组
+	// （旧场景逐位不变）。只服务主相机 opaque/transparent 收集 + GPU cull 序列掩码；
+	// 阴影 caster / TLAS / GI / 灯不计入本判据（通道分离 = 调用点只在主相机分桶处）。
+	const SceneVisibilityPolicy* visibilityPolicy = rg.ctx().find<SceneVisibilityPolicy>();
 	// N10 P3 阴影代理钉段表（同为 registry ctx，存在即生效）：门关 = 装配层根本不建 = nullptr
 	// = 候选的钉段四字段全 0 = **一条 draw 都不多发**（逐位不变的构造性保证，不靠"读了但结果一样"）。
 	const auto* shadowProxyTable = rg.ctx().find<ShadowProxyTable>();
@@ -886,7 +828,9 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 			if (asset.groupCount == 0)
 				return;  // 不渲染（0 三角形）
 			const auto& mat = assets.getMaterial(matRef.material);  // 批次 2：材质资产表解析
-			const bool candidate = !mat.alphaModeBlend;  // GPU culling 候选 = 不透明（与 main C3 同守卫）
+			const bool candidate = !mat.isTransparent();  // GPU culling 候选 = 不透明（与 main C3 同守卫）
+			const bool mainCamHidden = visibilityPolicy != nullptr
+				&& visibilityGroupHidden(*visibilityPolicy, asset.visibility, camera.position);
 			auto& args = state.args[meshRef.objectSlot];
 			// 世界矩阵（无 view/proj）= 全场景旋转 × **本消费者的相对世界矩阵**。
 			// 生产式收在 coordinate_rebase.cppm::toRelativeModel（那里写了为什么必须和
@@ -908,6 +852,7 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 			// Phase 7b+（NV DGC 规避）：材质/几何进 per-object 表（不再进 DrawArgs），
 			// DrawArgs 仅剩 objectIndex（4B push，绕 NV DGC push 挂死）
 			fillObjectDraw(state.draws[meshRef.objectSlot], asset, mat);
+			fillObjectMaterialExt(state.materialExts[meshRef.objectSlot], mat);  // P2a
 			args.objectIndex = meshRef.objectSlot;  // bindless 各表下标（实例级，instancing）
 			if (candidate)
 				cullArgs.push_back(args);
@@ -923,9 +868,17 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 			collectShadowCasters(asset, mat, wc,
 				animatedSkin ? worldRadius + kAnimatedShadowRadiusPad : worldRadius,
 				meshRef.objectSlot, shadowLodTable, shadowProxyTable, scale, shadowCandidates);
+			if (mainCamHidden) {
+				// P3：隐藏组只关闭**主相机**可见性（不加入 opaque/transparent/meshlet overlay）。
+				// 阴影 caster 收集在上一行、已发生；TLAS/GI/点光阴影根本不经过本 system；
+				// 灯实体也不在此循环（light_persists 由「灯数据独立于几何收集」构造性保证）。
+				// cullArgs 仍保留该 opaque 候选（顺序契约），由 hiddenObjectSlots 让 GPU 序列 meshCmdX=0。
+				fresh.hiddenObjectSlots.push_back(meshRef.objectSlot);
+				return;
+			}
 			if (!animatedSkin && !sphereInFrustum(frustum, wc, worldRadius))
 				return;
-			auto& bucket = mat.alphaModeBlend ? transparent : opaque;  // MASK 走 opaque（shader 内 discard，Phase 8 C1）
+			auto& bucket = mat.isTransparent() ? transparent : opaque;  // MASK 走 opaque（shader 内 discard，Phase 8 C1）
 			// 债-135：排序键 = **世界包围球心 wc**（cull.center 经 modelMatrix 变换，已在相对
 			// 渲染原点系）到相机的距离²；相机经 toRelative 进同一相对系（唯一换空间入口）。
 			// 不再用节点原点平移列 tf.world[3]：原点偏离几何中心的资产（整栋楼、开着的门）
@@ -985,16 +938,7 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	//（深度测试与光方向无关，排序只多花 O(n log n) 且不改结果）。
 	// 逐级拼成一条**级主序**的扁平序列 + 段边界（与 calls/transparentStart 的既有风格同构）：
 	// 采样端按段名后缀取子段（FrameDrawList::shadowSegment），故扁平序必须是级主序。
-	fresh.shadowBoundaries[0] = 0;
-	uint32_t total = 0;
-	for (uint32_t c = 0; c < kActiveShadowCascades; ++c)
-		total += static_cast<uint32_t>(shadowCasters[c].size());
-	fresh.shadowCalls.reserve(total);
-	for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
-		for (const auto& call : shadowCasters[c])
-			fresh.shadowCalls.push_back(call);
-		fresh.shadowBoundaries[c + 1] = static_cast<uint32_t>(fresh.shadowCalls.size());
-	}
+	appendShadowCalls(fresh, shadowCasters);
 	// 簇化轴 ★1-a1ii-α：叠加段整体搬入（实体迭代序 = 确定性；执行点 = opaque 段之后，
 	// 见 vkrenderer_passrec executePassDraws）。门关 = 空向量。
 	fresh.meshletCalls = std::move(meshletPending);
@@ -1031,7 +975,7 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	// ——静默按零锚跑 = 远工作点上图案又跟着原点走 = 债-152 复发，且只有图像级判据抓得到。
 	fillTuningTail(fresh, rg.ctx().get<SceneBounds>(), rg.ctx().get<SsrTuning>(),
 		rg.ctx().get<WetTuning>(), rg.ctx().get<WaterTuning>(), origin.position,
-		rg.ctx().get<WetAnchor>().position);
+		rg.ctx().get<WetAnchor>().position, renderExtent);
 	// RTGI 网格参数（light.frag 的 GI 项）：绝对 AABB 收窄成**相对渲染原点**再进 scene data。
 	// aoMode = AO 通道（施加点的唯一来源，默认 1 = ssao = 出厂逐位不变）；
 	// directGt = debug-only 门 rtgi.direct_gt（SceneEnv，默认 false = 出厂逐位不变）。
@@ -1044,11 +988,12 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	fillShadowData(fresh, shadowNear, shadowFar, shadowVolumes,
 		activeShadowFormPlan().drawAtlas,
 		shadowConfig().csm.forceCascade);  // 诊断键（csm.force_cascade）；-1 = 关 = splits 逐位不变
-	// 四张 per-objectSlot 表（矩阵/MVP/ObjectDraw/簇区间）一次镜像，见 mirrorObjectTables。
-	// 前三张住在 state（本 system 每帧填），第四张住在 ctx（装配层启动期填）。
+	// 各 per-objectSlot 表（矩阵/MVP/ObjectDraw/材质扩展/蒙皮/调色板/簇区间）一次镜像，
+	// 见 mirrorObjectTables。多数住在 state（本 system 每帧填），簇区间表住在 ctx（装配层启动期填）。
 	mirrorObjectTables(fresh, rg, state);
 	fillVelocityOracleMetadata(fresh, state, viewProj, taa, rg);  // D 批：闭式 oracle 诊断读数
 	fresh.cullArgs = std::move(cullArgs);
+	std::ranges::sort(fresh.hiddenObjectSlots);
 
 	// Phase 7b：GPU culling 每帧输入（与上方 CPU 剔除同源同值——planes = 同一 frustum
 	// 对象，GPU/CPU 对账基准一致）；sequenceCount 由 Renderer 填

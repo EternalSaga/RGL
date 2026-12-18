@@ -148,11 +148,19 @@ export inline constexpr std::array<std::string_view, 3> kRawReadbackCandidates{
 //   **精确 FP16 字节**（判据只吃它）；同帧 PNG 走 log 拉伸那档，只是人眼观察，负值会被压黑，
 //   不可当数值判据。velocity 只在 aa="fsr"（或 rtgi.denoise_shape）的图里存在，点了名而图里没有
 //   = 回读层 unresolved ⟹ 404 点名（与其余 debug 附件同一纪律）。
-export inline constexpr std::array<std::string_view, 14> kRawReadbackOptionalAttachments{
+// 🔴 **第十六~十七枚 `gbuffer_emissive` / `scene_hdr`（室内场景验收批，2026-12-17）**：
+//   · `gbuffer_emissive`（`rgba16_sfloat`）= G-buffer 自发光通道（透明材质不写它；灯罩自发光
+//     仍需不透明基线与 Cycles 对拍时读 HDR 线性亮度，避免 `/shot` 的 8-bit 截断）；
+//   · `scene_hdr`（`rgba16_sfloat`）= tonemap 前的场景线性 HDR（`imgqa material-check` 的
+//     材质掩膜 A/B 配对差用它，而不是交付 PNG 的 8-bit 量化值）。
+// 两枚都按 `kFloatRadianceLog` 档落盘 PNG（数值判据吃 `.bin`）。存在性仍由运行期图决定
+// （`scene_hdr` 在自定义图可能没有；点名而图里没有 = 404）。
+export inline constexpr std::array<std::string_view, 16> kRawReadbackOptionalAttachments{
 	"rtgi_fixed", "rtgi_fixed2", "rtgi_denoise_radiance", "rtgi_denoise_accum",
 	"rtgi_diffuse", "rtgi_diffuse_full", "rtgi_hitdist",
 	"gbuffer_metalrough", "gbuffer_albedo", "rtgi_denoise_guides0",
-	"rtgi_denoise_len", "rtgi_denoise_accum2", "rtgi_fixed_variance", "velocity"};
+	"rtgi_denoise_len", "rtgi_denoise_accum2", "rtgi_fixed_variance", "velocity",
+	"gbuffer_emissive", "scene_hdr"};
 
 /** 名字在 debug 白名单里吗（顺序契约与 PNG 映射档都由它决定，见上一条）。 */
 export constexpr bool isRawReadbackOptionalAttachment(std::string_view name) {

@@ -9,25 +9,35 @@
 // Filament 同样立场：lit 材质编译期强制 TANGENTS 属性，FS 零 dFdx 造 TBN 路径。
 //
 // 约定（README 石锤）：
-//   - normal 贴图 = DirectX 约定（Y-up）→ 解码 flip-G（y = -(g*2-1)）
+//   - normal 贴图的 Y 约定**默认标准 glTF/OpenGL（+Y）**：y = g*2−1。旧 DirectX 资产（y 取负）
+//     只能经 sidecar 显式兼容标记 `asset.normal_convention = "dx"` 选择旧路径（逐资产事实，
+//     不按名字猜；标记经 MaterialAsset::normalConventionDx → per-object 扩展表 normalYSign 到
+//     本文件）——室内场景计划拍板，旧 bistro 资产已补标记保锚。
 //   - 可能 BC5 压缩无 Z 通道 → z = sqrt(saturate(1 - x² - y²)) 重建
-//   - 中性 normal 纹理 RGBA8 (128,128,255,255) = (0.5,0.5,1,1) 是"flip-G 后 *2-1"
-//     解码的不动点（flip 后仍 (0.5,0.5) → (0,0) → z=1）：无 normal 贴图的 primitive
-//     绑它（texture_pool::ensureNeutralNormalTexture），shader 端零特判
+//   - 中性 normal 纹理 RGBA8 (128,128,255,255) = (0.5,0.5,1,1) 是"*2-1"解码的不动点
+//     （两种约定下 y 都是 0）：无 normal 贴图的 primitive 绑它
+//     （texture_pool::ensureNeutralNormalTexture），shader 端零特判
 //
 // 本文件只传值无 buffer struct（Slang float3 16B 对齐陷阱不涉及）。
 
 /**
- * 解码 DirectX 约定 normal 贴图 texel 为切线空间法线（flip-G + Z 重建）。
- * DX 的 g 通道对应 -y（OpenGL 约定），故 y 取负；BC5 无 Z 时重建
- * z = sqrt(saturate(1 - x² - y²))（saturate 防浮点误差出负）。
+ * 解码切线空间 normal 贴图 texel（默认标准 glTF/OpenGL `+Y`；DirectX 资产翻 G）。
+ * 两种约定除 y 的符号外完全相同，Z 重建与归一化共用：
+ *   gl（ySign ≥ 0）：y =  g*2−1     ← 标准 glTF/OpenGL，缺省
+ *   dx（ySign < 0）：y = −(g*2−1)   ← 旧 DirectX 兼容标记
+ * BC5 无 Z 时重建 z = sqrt(saturate(1 - x² - y²))（saturate 防浮点误差出负）。
  * @param texel normal 贴图采样值（rgb ∈ [0,1]；中性 (0.5,0.5,1) → 输出 (0,0,1) 不动点）
+ * @param ySign  Y 符号：+1 = 标准 glTF/OpenGL（0 也按它）；−1 = DirectX 兼容
+ *               （来源 = ObjectMaterialExt::tangentNormalYSign()，见 scene.slang）
  * @return 归一化切线空间法线
  */
-float3 decodeNormalDx(float4 texel)
+float3 decodeTangentNormal(float4 texel, float ySign)
 {
     float x = texel.r * 2.0 - 1.0;
-    float y = -(texel.g * 2.0 - 1.0);
+    // 🔴 两个分支各自保留对应历史的**逐字表达式**：dx 分支必须与旧 decodeNormalDx 逐位相同
+    // （旧 bistro 资产的回归锚），gl 分支是标准解码。不要合并成 `(g*2−1)*ySign`：乘法与取负
+    // 对有限值同值，但逐位锚只接受"逐字同运算序"，不接受"同值"论证。
+    float y = ySign < 0.0 ? -(texel.g * 2.0 - 1.0) : (texel.g * 2.0 - 1.0);
     float z = sqrt(saturate(1.0 - x * x - y * y));
     return normalize(float3(x, y, z));
 }
@@ -48,7 +58,7 @@ float3 decodeNormalDx(float4 texel)
  * 合理光照（沉默跳过 = 假绿）。数据正确性由 loader 侧单测钉住（test_frisvad_tangent）。
  * @param worldN 世界空间顶点法线（归一化）
  * @param worldT 世界空间切线 xyz + 手性 ±1（worldTangent() 输出）
- * @param texTangent 解码后的切线空间法线（decodeNormalDx 产物，已 flip-G + Z 重建）
+ * @param texTangent 解码后的切线空间法线（decodeTangentNormal 产物，已按约定解 Y + Z 重建）
  * @return 世界空间法线（归一化）
  */
 float3 applyNormalMapTBN(float3 worldN, float4 worldT, float3 texTangent)

@@ -173,13 +173,13 @@ constexpr std::array<RgSyncEdgeDesc, static_cast<size_t>(RgSyncEdgeId::count)> k
 		.dst = RgSyncUsage::graphicsRead,
 		.gate = RgSyncGate::cull,
 	},
-	// ④ 序列 CPU 基值拷入 → cull dispatch 覆盖 meshCmd.x（dst 是**写**不是读：kernel
-	//    随后写同一行，WAR/WAW 都要挡住）
+	// ④ 序列 CPU 基值拷入 → cull dispatch 读 meshCmd.x（P3：保留 CPU 隐藏预置 0）并写回
+	//    meshCmd.x（WAR/WAW/RAW 都要挡住，dst = 既读又写）
 	RgSyncEdgeDesc{
 		.name = "cull_seq_upload_to_create",
 		.scope = RgSyncScope::buffer,
 		.src = RgSyncUsage::transferWrite,
-		.dst = RgSyncUsage::computeWrite,
+		.dst = RgSyncUsage::computeReadWrite,
 		.gate = RgSyncGate::cull,
 	},
 	RgSyncEdgeDesc{

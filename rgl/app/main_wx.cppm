@@ -45,6 +45,7 @@ module main:wx;
 
 import main;
 import editor_cell_panel;  // CellMap 编辑器 wx 面板（rlgame: game/editor）
+import editor_cell_style_panel;  // 基础风格编辑页（P4/P5，经 EditorProtocol submitStyle FIFO）
 import editor_param_panel; // 渲染参数 wx 弹窗（rlgame: game/editor）
 import param_bridge;       // 参数值通道（引擎侧发布快照，wx 侧提交写）
 import rlstd;
@@ -125,11 +126,16 @@ public:
 		// 右侧 CellMap 操作面板 + 独立的参数弹窗（“窗口”菜单挂在 frame 上）。
 		cellPanel = std::make_unique<CellMapPanel>();
 		cellPanel->build(panel, *protocol);
+		// P5：基础风格页挂在 CellMap 面板右侧（独立 wxPanel；内容仍住 game/editor，只认协议）。
+		auto* stylePanelWindow = new wxPanel(frame, wxID_ANY);
+		stylePanel = std::make_unique<CellStylePanel>();
+		stylePanel->build(stylePanelWindow, *protocol);
 		paramPanel = std::make_unique<ParamPanel>();
 		paramPanel->build(frame, *paramBridge);
 		auto* sizer = new wxBoxSizer(wxHORIZONTAL);
 		sizer->Add(viewport, 1, wxEXPAND);
 		sizer->Add(panel, 0, wxEXPAND);
+		sizer->Add(stylePanelWindow, 0, wxEXPAND);
 		frame->SetSizer(sizer);
 
 		// GTK 不要重绘视口（Vulkan 的 present 才是内容来源；spike §4.2 的实测修复）。
@@ -410,6 +416,8 @@ private:
 	/** 把引擎侧状态刷进面板与参数弹窗（150ms 一次，足够看；不做每帧同步）。 */
 	void RefreshStatus() {
 		cellPanel->refresh(*protocol);  // 观测快照（doc 版本/栈深/选中/状态行/拒绝原因）
+		if (stylePanel)
+			stylePanel->refresh(*protocol);  // 基础风格回显（撤销/重做/载入后跟随观测）
 		paramPanel->refresh(*paramBridge);  // 参数页快照（不存在的页不出现）
 	}
 
@@ -434,6 +442,7 @@ private:
 	std::shared_ptr<EditorProtocol> protocol; ///< wx 面板 ↔ 内核协议
 	std::shared_ptr<ParamBridge> paramBridge; ///< 参数弹窗 ↔ 引擎值通道
 	std::unique_ptr<CellMapPanel> cellPanel;  ///< 右侧编辑器面板（CellMap）
+	std::unique_ptr<CellStylePanel> stylePanel;  ///< 基础风格编辑页（P5 挂入外壳）
 	std::unique_ptr<ParamPanel> paramPanel;   ///< 渲染参数弹窗（“窗口”菜单）
 	wxFrame* frame = nullptr;
 	wxWindow* viewport = nullptr;

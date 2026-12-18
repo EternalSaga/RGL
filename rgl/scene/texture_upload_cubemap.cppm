@@ -458,7 +458,8 @@ void cubeCanary(RGL::Resources& resources, RGL::DeviceContext& device, CubeImage
  * @return slot 分配 / 槽地址查询失败 = Error
  */
 std::expected<void, Error> registerCubeEnv(RGL::Resources& resources, RGL::Environment& env, RGL::DeviceContext& device,
-	CubeImages& images, uint32_t size, const CubeFormat& fmt, const char* name) {
+	CubeImages& images, uint32_t size, const CubeFormat& fmt, const char* name,
+	std::optional<uint32_t> reuseSlot = {}) {
 	auto* logger = RLLogger::getInstance();
 	auto& dev = device.getDevice();
 	vk::ImageViewCreateInfo viewCreate{};
@@ -468,10 +469,18 @@ std::expected<void, Error> registerCubeEnv(RGL::Resources& resources, RGL::Envir
 	viewCreate.subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, images.mipLevels, 0, 6};
 	auto view = vk::raii::ImageView(dev, viewCreate);
 
-	auto slotResult = resources.allocSlot(RGL::SlotSegment::Texture, name);
-	if (!slotResult)
-		return std::unexpected(std::move(slotResult).error());
-	const uint32_t slot = *slotResult;
+	uint32_t slot = 0;
+	if (reuseSlot) {
+		if (env.get() == nullptr)
+			return std::unexpected(Error{ErrorCode::TextureDecodeFailed,
+				fmt::format("cubemap {}: reuseSlot={} 但当前没有已上传 env", name, *reuseSlot)});
+		slot = *reuseSlot;
+	} else {
+		auto slotResult = resources.allocSlot(RGL::SlotSegment::Texture, name);
+		if (!slotResult)
+			return std::unexpected(std::move(slotResult).error());
+		slot = *slotResult;
+	}
 	const auto& heap = resources.getDescriptorHeap();
 
 	TextureAsset asset{std::move(images.image), viewCreate, std::move(view), slot, size, size,
@@ -504,7 +513,7 @@ std::expected<void, Error> registerCubeEnv(RGL::Resources& resources, RGL::Envir
  */
 std::expected<void, Error> uploadCubeMapCore(RGL::Resources& resources, RGL::Environment& env,
 	RGL::DeviceContext& device, std::span<const uint8_t* const, 6> faces, uint32_t size,
-	const CubeFormat& fmt, const char* name) {
+	const CubeFormat& fmt, const char* name, std::optional<uint32_t> reuseSlot = {}) {
 	if (size == 0 || (size & (size - 1)) != 0)
 		return std::unexpected(Error{ErrorCode::TextureDecodeFailed,
 			fmt::format("cubemap {}: size {} 必须为 2 的幂", name, size)});
@@ -514,7 +523,7 @@ std::expected<void, Error> uploadCubeMapCore(RGL::Resources& resources, RGL::Env
 	if (auto r = recordCubeUpload(env, device, *images, faces, size, fmt, name); !r)
 		return std::unexpected(std::move(r).error());
 	cubeCanary(resources, device, *images, faces, size, fmt, name);
-	return registerCubeEnv(resources, env, device, *images, size, fmt, name);
+	return registerCubeEnv(resources, env, device, *images, size, fmt, name, reuseSlot);
 }
 
 }  // namespace
@@ -546,7 +555,7 @@ std::expected<void, Error> uploadCubeMapCore(RGL::Resources& resources, RGL::Env
  */
 [[nodiscard]] std::expected<void, Error> uploadCubeMap16F(RGL::Resources& resources, RGL::Environment& env,
 	RGL::DeviceContext& device, std::span<const uint8_t* const, 6> faces, uint32_t size,
-	const char* name) {
+	const char* name, std::optional<uint32_t> reuseSlot) {
 	auto* logger = RLLogger::getInstance();
 	const vk::Format format = vk::Format::eR16G16B16A16Sfloat;
 	const auto props = device.getPhysicalDevice().getFormatProperties(format);
@@ -562,7 +571,7 @@ std::expected<void, Error> uploadCubeMapCore(RGL::Resources& resources, RGL::Env
  	// GGX 预滤波开启：mip 链走 heap compute（mipFilter 对 16F 路径失效——不再 blit）。
  	// EnvPrefilter 构造期已校验 RGBA16F STORAGE_IMAGE 能力（缺则启动即抛），故此处恒开安全。
  	const CubeFormat fmt{format, 8, linearBlit ? VK_FILTER_LINEAR : VK_FILTER_NEAREST, "HDR16F", true};
-	return uploadCubeMapCore(resources, env, device, faces, size, fmt, name);
+	return uploadCubeMapCore(resources, env, device, faces, size, fmt, name, reuseSlot);
 }
 
 

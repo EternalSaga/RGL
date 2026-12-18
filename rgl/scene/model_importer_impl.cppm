@@ -216,7 +216,7 @@ static std::vector<uint32_t> registerPrimAssets(RGL::AssetTable& assets, const R
 	for (uint32_t i = 0; i < primitiveCount; ++i) {
 		const auto& prim = model.primitives[i];
 		const uint32_t id = assets.addMesh(chunkBuffers[primChunk[i].chunk], chunkSlots[primChunk[i].chunk],
-			prim.triangleCount, primChunk[i].offset);
+			prim.triangleCount, primChunk[i].offset, prim.visibility);
 		assetIds.push_back(id);
 	}
 	return assetIds;
@@ -398,19 +398,32 @@ static std::map<int, uint32_t> buildMaterialAssets(RGL::AssetTable& assets,
 	for (const auto& [index, first] : firstPrimOfIndex) {
 		const auto& prim = model.primitives[first];
 		const uint32_t textureId = resolveMaterialTexture(model, n, primitiveTextureIds, first);
-		materialOfIndex[index] = assets.addMaterial(
-			MaterialAsset{prim.baseColor, textureId, prim.alphaModeBlend,
-				prim.metallic, prim.roughness, prim.unlit, prim.emissive,
-				prim.alphaModeMask, prim.alphaCutoff, prim.doubleSided,
-				classFromStyle(prim.unlit, prim.style, prim.materialName)});
+		// 指定初始化（AGENTS 项目哲学 2 / 债-118：位置式聚合初始化对加字段/换序全部静默）：
+		// 字段名逐个写出来，P1 新增的两枚（materialExtensions / normalConventionDx）不会错位。
+		materialOfIndex[index] = assets.addMaterial(MaterialAsset{
+			.baseColor = prim.baseColor,
+			.textureId = textureId,
+			.alphaModeBlend = prim.alphaModeBlend,
+			.metallic = prim.metallic,
+			.roughness = prim.roughness,
+			.unlit = prim.unlit,
+			.emissive = prim.emissive,
+			.alphaModeMask = prim.alphaModeMask,
+			.alphaCutoff = prim.alphaCutoff,
+			.doubleSided = prim.doubleSided,
+			.materialClass = classFromStyle(prim.unlit, prim.style, prim.materialName),
+			.materialExtensions = prim.materialExtensions,
+			.normalConventionDx = prim.normalConventionDx,
+		});
 	}
 	return materialOfIndex;
 }
 
 /** per-primitive 材质引用解析 + 一致性金丝雀（glTF 格式保证同 materialIndex = 同材质字段：
- * baseColorFactor/alphaMode/metallicFactor/roughnessFactor/unlit 扩展/emissiveFactor；违例 = loader bug，
- * 启动期直接报错，不静默带病渲染）。不校验 textureId：材质可引用有数据的 image 但全部 primitive 无 uv
- *（有效纹理 = 白），该投影含 per-primitive 的 hasUv，不是材质级格式保证。返回 primitive 序 material id。 */
+ * baseColorFactor/alphaMode/metallicFactor/roughnessFactor/unlit 扩展/emissiveFactor/扩展参数/
+ * 法线约定；违例 = loader bug，启动期直接报错，不静默带病渲染）。不校验 textureId：材质可引用
+ * 有数据的 image 但全部 primitive 无 uv（有效纹理 = 白），该投影含 per-primitive 的 hasUv，
+ * 不是材质级格式保证。返回 primitive 序 material id。 */
 static std::vector<uint32_t> checkMaterialConsistency(RGL::AssetTable& assets,
 	const RGL::GltfModel& model, size_t n, std::map<int, uint32_t>& materialOfIndex) {
 	std::vector<uint32_t> primitiveMaterialIds(n);
@@ -422,7 +435,11 @@ static std::vector<uint32_t> checkMaterialConsistency(RGL::AssetTable& assets,
 			mat.unlit != prim.unlit || mat.emissive != prim.emissive ||
 			mat.alphaModeMask != prim.alphaModeMask || mat.alphaCutoff != prim.alphaCutoff ||
 			mat.doubleSided != prim.doubleSided ||
-			mat.materialClass != classFromStyle(prim.unlit, prim.style, prim.materialName)) {
+			mat.materialClass != classFromStyle(prim.unlit, prim.style, prim.materialName) ||
+			// P1：扩展参数与法线约定也必须在两侧一致（同 materialIndex = 同材质字段是
+			// glTF 格式保证；漂了 = loader 或投影的 bug，启动期直接报错）
+			mat.materialExtensions != prim.materialExtensions ||
+			mat.normalConventionDx != prim.normalConventionDx) {
 			throw std::runtime_error(fmt::format(
 				"glTF material inconsistency: primitive {} (materialIndex {})", i, prim.materialIndex));
 		}

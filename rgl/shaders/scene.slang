@@ -4,8 +4,8 @@ import material_class;
 //
 // 物理载体 = 单一 storage buffer（Resources::ensureSceneData 创建，每帧 staging →
 // vkCmdCopyBuffer 更新，见 vkrenderer.cppm）。🔴 批 N+1 起它**没有全区 binding 号了**：
-// shader 侧一律经 12 条**子范围描述符**按类型化载体访问（binding 22/23/24/25/26/27/28/
-// 29/30/31/32/33，逐行 = SceneDataService::writeRegionDescriptors）。
+// shader 侧一律经**子范围描述符**按类型化载体访问（逐行 = SceneDataService::writeRegionDescriptors；
+// binding 表不在此抄，抄一次漂一次）。
 // 🔴 类型化迁移（git:docs/archive/constantbuffer_迁移计划.md §9）：各区逐批从「binding 3 + 手写字节
 // 偏移」迁到**类型化载体**（本文件零字节数）；已迁区 = 湿面（binding 32，批 1）、
 // 辐照度（binding 27，批 2）、灯数组（binding 24，批 3，消费端在 lights.slang）、
@@ -182,6 +182,47 @@ struct ObjectDraw
 };
 
 // readObjectDraw 已迁 **scene_tables.slang**（批 T1，StructuredBuffer<ObjectDraw> @binding 25）。
+
+// 室内场景 P2a：per-object **材质扩展表**条目（scene data 尾区 @kSceneDataObjectMaterialExtOffset，
+// stride 64，容量 4096 + 1 毒化哨兵，按 objectIndex 索引；读取面 = scene_tables.slang binding 54）。
+// 布局唯一真相源 = 本声明（scene_forward_schema 登记 → C API 反射生成同名 C++ struct +
+// 逐字段 offsetof static_assert）。字段按使用方分组（transmission/ior/volume、clearcoat、sheen、
+// 法线约定），**零/中性值 = 无扩展 = 老场景路径**：
+//   · transmission / ior / thickness / attenuationDistance / attenuationColor —— 透射+体积
+//     （KHR_materials_transmission / ior / volume；消费者归 P2b 的透射特性，本批只落表）；
+//   · clearcoat / clearcoatRoughness —— KHR_materials_clearcoat；
+//   · sheenColor / sheenRoughness        —— KHR_materials_sheen；
+//   · normalYSign —— 法线贴图 Y 约定（+1 = 标准 glTF/OpenGL +Y，缺省；−1 = 旧 DirectX 兼容，
+//     sidecar `asset.normal_convention = "dx"` 显式登记）。CPU 对所有对象都填 ±1；表项全零
+//     （空表 / 越界邻区）时读 0，`tangentNormalYSign()` 把 0 归为标准 +1。
+struct ObjectMaterialExt
+{
+    float transmission;         // @0
+    float ior;                  // @4
+    float thickness;            // @8
+    float attenuationDistance;  // @12
+    float4 attenuationColor;    // @16
+    float clearcoat;            // @32
+    float clearcoatRoughness;   // @36
+    float sheenRoughness;       // @40
+    float normalYSign;          // @44
+    float4 sheenColor;          // @48
+};
+
+/** 材质扩展条目的具名谓词（语义只拼写一次；open interval 魔数不进消费者）。 */
+extension ObjectMaterialExt
+{
+    /// 法线贴图的 Y 符号：+1 = 标准 glTF/OpenGL +Y，−1 = DirectX 兼容。
+    /// 🔴 0（空表 / 未写）按 **+1 标准约定**处理——若把 0 当 −1 或直接乘 0，法线 y 会变成 0
+    /// （几何法线退化），无扩展的老场景会静默变色。
+    float tangentNormalYSign() { return normalYSign < 0.0 ? -1.0 : 1.0; }
+    /// 着色扩展层是否有活（clearcoat 或 sheen 非零）。**零扩展 = 精确旁路**的唯一判据
+    /// （pbr.slang 的所有新增数学都住在本谓词为真的分支里）。transmission 归 P2b 透射特性，不在此。
+    bool hasShadingExt()
+    {
+        return clearcoat > 0.0 || dot(sheenColor.rgb, sheenColor.rgb) > 0.0;
+    }
+}
 
 // 骨骼动画 B1a：per-object **蒙皮表**条目（scene_forward_schema 登记 → C API 反射生成
 // 同名 C++ struct + 逐字段 offsetof static_assert）。stride 16，按 objectSlot 索引，
@@ -686,6 +727,28 @@ struct WaterParamsBlock
 // 载体与 `readWater*` 访问器住 **water_params.slang**（只被 water.comp import）：binding 53
 // 若声明在本文件，所有 `import scene` 的 compute shader 都会多一条绑定（compute binding 表
 // 与 push 计数测试随之漂）。本文件只保留契约 struct 供反射/生成物使用。
+
+// ── 标准透射参数区（P2b，binding 56，scene data 尾区 kSceneDataTransmissionOffset）──
+//
+// 载体 = scene data 单 buffer 的 transmission 子区（C++ 侧子范围 UBO 描述符）。字段 =
+// 一个 vec4 `viewport` = (渲染宽, 渲染高, 1/宽, 1/高)，由 renderListSystem 从 registry 的
+// `RenderExtent` 每帧填入（与投影 / TAA 抖动同一个渲染网格口径——shader 里**没有**第二份
+// 分辨率常量，这就是唯一真相源）。
+// 消费者 = transparent.frag 的 transmission 分支：SV_Position.xy 是像素中心（framebuffer
+// 坐标、原点左上），乘 zw 即归一屏幕 uv（Vulkan 纹理 uv 同为左上原点），用于采样
+// transmission_color（binding 55）与 point_shadow（binding 14）。
+struct TransmissionParamsBlock
+{
+    float4 viewport;  // (width, height, 1/width, 1/height)
+};
+
+[[vk::binding(56, 0)]]
+ConstantBuffer<TransmissionParamsBlock> sceneTransmission;
+
+float4 readTransmissionViewport()
+{
+    return sceneTransmission.viewport;
+}
 
 // AO 施加强度：契约字段 SceneHeaderBlock::envParams.w，ao.strength 键（出厂值来自 sidecar），0 = 逐位旁路。
 // ⚠ 自批 13.6 起有**两个**消费者（taa.frag 施加 / tonemap 按标志施加），故从 tonemap 的

@@ -139,7 +139,9 @@ consteval bool debugWhitelistNamesBound() {
 		// ── 矩对失配批：`var = max(0, m2 − m1²)` 的 m2 侧与注入项侧 ──
 		kRtgiDenoiseAccum2Name, kRtgiFixedVarianceName,
 		// 第十五枚（D 批）：速度场附件（与图侧 kVelocityName 同出一源）。
-		kVelocityName};
+		kVelocityName,
+		// 第十六~十七枚（室内场景验收批）：G-buffer emissive + tonemap 前线性场景色。
+		kGBufferEmissiveName, kSceneHdrName};
 	for (size_t i = 0; i < graphNames.size(); ++i)
 		if (kRawReadbackOptionalAttachments[i] != graphNames[i] || graphNames[i].empty())
 			return false;
@@ -181,6 +183,15 @@ consteval bool debugWhitelistFormatsBound() {
 	// 第十五枚 velocity = rgba16_sfloat（8B/px），容器必须认这个格式，否则回读侧把 half 当
 	// float 前半解 → 速度值整体有偏而 "中位数对不上闭式" 会被误判成 prepass 错。
 	if (kVelocityFormat != "rgba16_sfloat" || rawImageFormatBytes(kVelocityFormat) != 8u)
+		return false;
+	// 第十六~十七枚：gbuffer_emissive 的格式以 G-buffer 契约为准；scene_hdr 与 kSceneHdrFormat 同档。
+	// 这里直接用字面量格式名做容器认识表查询（对跨模块 constexpr 数组元素调函数在本机
+	// clang 23 module 环境里不是常量表达式；名字已由 debugWhitelistNamesBound 逐项绑死）。
+	const std::string_view emissiveFormat = gbufferFormatOf(kRawReadbackOptionalAttachments[14]);
+	if (emissiveFormat != "rgba16_sfloat" || rawImageFormatBytes("rgba16_sfloat") != 8u)
+		return false;
+	if (kRawReadbackOptionalAttachments[15] != kSceneHdrName
+		|| kSceneHdrFormat != "rgba16_sfloat" || rawImageFormatBytes("rgba16_sfloat") != 8u)
 		return false;
 	return true;
 }

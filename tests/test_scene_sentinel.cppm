@@ -1,7 +1,7 @@
 module;
 /**
- * test_scene_sentinel —— scene data 迁移批 T0：六张 per-object 表尾**毒化哨兵元素**护栏
- * （§9.9 替代护栏本体，纯 CPU、无设备）。
+ * test_scene_sentinel —— scene data 迁移批 T0：各 per-object 表尾**毒化哨兵元素**护栏
+ * （§9.9 替代护栏本体，纯 CPU、无设备；P2a 起含材质扩展表，共七张）。
  *
  * ## 为什么需要它（护栏的护栏）
  *
@@ -19,15 +19,16 @@ module;
  *   (b) **位置**：哨兵相对表基址恒 = 可用容量 × stride（= "下标 capacity 那一格"），
  *       且它是该区**最后一个**元素（区 = 容量 + 1）。绝对地址另用手抄字面量钉第二源。
  *   (c) **可用容量语义不变**：容量常量仍是 4096。区变宽 ≠ 能多装一个实例。
- *   (d) **写侧不覆盖**：`writeSceneSentinels` 只写那 6 个窗口（邻居字节一个不碰），
- *       而每帧跑的 `writeClusterRangeRegion` / B1a 的两张新表写者在**满表**与**空表**两态下
- *       都不碰哨兵。
+ *   (d) **写侧不覆盖**：`writeSceneSentinels` 只写那 7 个窗口（邻居字节一个不碰），
+ *       而每帧跑的 `writeClusterRangeRegion` / B1a 的两张表 / P2a 的材质扩展表写者在
+ *       **满表**与**空表**两态下都不碰哨兵。
  *
  * ## 两源结构
  *
- * 写侧 = `scene_data.cppm` 的哨兵常量与 `writeSceneSentinels`；读回侧 = 本文件**手抄的绝对
- * 字面量**（262400 / 525568 / 722432 / 789760）+ 手抄的邻居区基址。手抄值与 C++ 常量各写
- * 一份、互为对账（先例 = test_ssr_params / test_meshlet_ranges 的"两源"）。
+ * 写侧 = `scene_data_writes.cppm`（P2a 自 scene_data 拆出）的 `writeSceneSentinels` 与各表写端，
+ * 常量来自 `scene_data` / `scene_data_material`；读回侧 = 本文件**手抄的绝对字面量**
+ * （262400 / 525568 / 738816 / 806144 / 872192 / 1003520 / 1266176）+ 手抄的邻居区基址。
+ * 手抄值与 C++ 常量各写一份、互为对账（先例 = test_ssr_params / test_meshlet_ranges 的"两源"）。
  *
  * ## 变异红线声明（哪个变异让我红）
  *
@@ -40,10 +41,13 @@ module;
  *      且 (d) 的"哨兵落在区内"红（哨兵越出区 = 写进邻居区）。
  *   ⑤ `writeClusterRangeRegion` 的 memset 长度写回 `kSceneDataClusterRangeBytes - usedBytes`
  *      （= 每帧抹掉哨兵）→ (d) 的空表态与满表态**都**红。
- *   ⑥ `writeSceneSentinels` 少写一张表（删掉 fill 六行里的任意一行）→ (d) 的"六窗口全毒"红；
+ *   ⑥ `writeSceneSentinels` 少写一张表（删掉 fill 七行里的任意一行）→ (d) 的"七窗口全毒"红；
  *      多写（把窗口长度写成 stride 的两倍）→ (d) 的"窗口外字节不动"红。
  *   ⑧ B1a 的 writeObjectSkinRegion / writeJointPaletteRegion 把清零段写进哨兵（长度写成区宽）
  *      → 新增的"两张新表满/空表都不覆盖哨兵"两用例红。
+ *   ⑨ P2a 的 writeObjectMaterialExtRegion 把清零段写成区宽（或容量闸门 `>` 写成 `>=`）→
+ *      "材质扩展表满/空表/容量闸门"三用例红；writeSceneSentinels 删掉材质扩展那一行 → ⑥ 的
+ *      "七窗口全毒"红。
  *   ⑦ 把某张表的哨兵窗口整体挪进**邻居区**（如把矩阵表哨兵写成 +4097 格）→ (d) 的邻居
  *      字节断言红 + (b) 的绝对字面量红。
  *   ⚠ 本测试**测不到**的：着色器真的把越界读读成 NaN 并改变像素（那是端到端判据 =
@@ -61,7 +65,8 @@ module;
 export module test_scene_sentinel;
 
 import rlstd;
-import scene_data;  // 六张表的基址/区大小/哨兵偏移 + kSceneSentinelWord + 三个写端接缝
+import scene_data;  // 各表的基址/区大小/哨兵偏移 + kSceneSentinelWord（写端接缝 → scene_data_writes）
+import scene_data_writes;  // 写端接缝（P2a 自 scene_data 拆出）：writeSceneSentinels + write*Region
 import scene_forward_types_generated;  // ObjectClusterRange（writeClusterRangeRegion 的入参类型）
 
 namespace RGL {
@@ -77,19 +82,23 @@ constexpr uint32_t kSentinelDraw = 738816;
 constexpr uint32_t kSentinelCluster = 806144;
 constexpr uint32_t kSentinelSkin = 872192;
 constexpr uint32_t kSentinelPalette = 1003520;
+// P2a：材质扩展表 1004032 + 4096×64 = 1266176（水面尾 1003872 按 256 取整）。
+constexpr uint32_t kSentinelMaterialExt = 1266176;
 
-/** 手抄的六张表基址、stride、容量（同上，独立写死，不复用被测常量做期望值）。 */
+/** 手抄的各表基址、stride、容量（同上，独立写死，不复用被测常量做期望值）。 */
 constexpr uint32_t kBaseMatrix = 256;
 constexpr uint32_t kBaseMvp = 263424;
 constexpr uint32_t kBaseDraw = 525824;
 constexpr uint32_t kBaseCluster = 740608;
 constexpr uint32_t kBaseSkin = 806656;
 constexpr uint32_t kBasePalette = 872448;
+constexpr uint32_t kBaseMaterialExt = 1004032;
 constexpr uint32_t kStrideMatrix = 64;
 constexpr uint32_t kStrideDraw = 52;
 constexpr uint32_t kStrideCluster = 16;
 constexpr uint32_t kStrideSkin = 16;
 constexpr uint32_t kStridePalette = 64;
+constexpr uint32_t kStrideMaterialExt = 64;
 constexpr uint32_t kCapacity = 4096;
 constexpr uint32_t kCapacityPalette = 2048;
 
@@ -135,6 +144,8 @@ std::vector<SentinelWindow> sentinelWindows() {
 		{ kSceneDataClusterRangeSentinelOffset, kSceneDataClusterRangeStride, "clusterRange" },
 		{ kSceneDataObjectSkinSentinelOffset, kSceneDataObjectSkinStride, "objectSkin" },
 		{ kSceneDataJointPaletteSentinelOffset, kSceneDataJointPaletteStride, "jointPalette" },
+		{ kSceneDataObjectMaterialExtSentinelOffset, kSceneDataObjectMaterialExtStride,
+			"objectMaterialExt" },
 	};
 }
 
@@ -175,6 +186,7 @@ TEST_CASE("哨兵位置：相对表基址 = 容量×stride、是区最后一个�
 	CHECK(kSceneDataClusterRangeCapacity == kCapacity);
 	CHECK(kSceneDataObjectSkinCapacity == kCapacity);
 	CHECK(kSceneDataJointPaletteCapacity == kCapacityPalette);
+	CHECK(kSceneDataObjectMaterialExtCapacity == kCapacity);
 
 	struct Row {
 		uint64_t base, sentinel, stride;
@@ -194,8 +206,10 @@ TEST_CASE("哨兵位置：相对表基址 = 容量×stride、是区最后一个�
 			kSceneDataObjectSkinBytes, kCapacity, "objectSkin" },
 		{ kSceneDataJointPaletteOffset, kSceneDataJointPaletteSentinelOffset, kStridePalette,
 			kSceneDataJointPaletteBytes, kCapacityPalette, "jointPalette" },
+		{ kSceneDataObjectMaterialExtOffset, kSceneDataObjectMaterialExtSentinelOffset,
+			kStrideMaterialExt, kSceneDataObjectMaterialExtBytes, kCapacity, "objectMaterialExt" },
 	};
-	CHECK(rows.size() == 6);  // 前提守卫：表为空时下面全是空断言（假绿）
+	CHECK(rows.size() == 7);  // 前提守卫：表为空时下面全是空断言（假绿）
 
 	for (const auto& r : rows) {
 		INFO(r.name);
@@ -219,12 +233,15 @@ TEST_CASE("哨兵位置：相对表基址 = 容量×stride、是区最后一个�
 	CHECK(kSceneDataJointPaletteOffset == kBasePalette);
 	CHECK(kSceneDataObjectSkinSentinelOffset == kSentinelSkin);
 	CHECK(kSceneDataJointPaletteSentinelOffset == kSentinelPalette);
+	CHECK(kSceneDataObjectMaterialExtOffset == kBaseMaterialExt);
+	CHECK(kSceneDataObjectMaterialExtSentinelOffset == kSentinelMaterialExt);
 	// stride 也是两源对账（stride 漂了 ⟹ 上面所有"容量×stride"的期望值一起漂）
 	CHECK(kSceneMatrixStride == kStrideMatrix);
 	CHECK(kSceneDrawStride == kStrideDraw);
 	CHECK(kSceneDataClusterRangeStride == kStrideCluster);
 	CHECK(kSceneDataObjectSkinStride == kStrideSkin);
 	CHECK(kSceneDataJointPaletteStride == kStridePalette);
+	CHECK(kSceneDataObjectMaterialExtStride == kStrideMaterialExt);
 }
 
 TEST_CASE("哨兵不踩邻居区：六张表的哨兵尾 ≤ 下一区基址；buffer 尾 = 关节调色板区尾") {
@@ -244,7 +261,14 @@ TEST_CASE("哨兵不踩邻居区：六张表的哨兵尾 ≤ 下一区基址；b
 		<= kSceneDataJointPaletteOffset);
 	CHECK(kSceneDataWaterOffset
 		== alignUp(kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes, kSceneRegionAlign));
-	CHECK(kSceneDataWaterOffset + kSceneDataWaterBytes
+	// P2a：水面区之后接材质扩展表；P2b：材质扩展表之后接透射参数区（无哨兵），buffer 尾 =
+	// 透射参数区尾。
+	CHECK(kSceneDataObjectMaterialExtOffset
+		== alignUp(kSceneDataWaterOffset + kSceneDataWaterBytes, kSceneRegionAlign));
+	CHECK(kSceneDataTransmissionOffset
+		== alignUp(kSceneDataObjectMaterialExtOffset + kSceneDataObjectMaterialExtBytes,
+			kSceneRegionAlign));
+	CHECK(kSceneDataTransmissionOffset + kSceneDataTransmissionBytes
 		== static_cast<uint64_t>(kSceneDataBytes));
 	// 反向：哨兵**不能**跑到下一区里去（上面三条只钉 ≤，这里钉"哨兵首字节仍在本区内"）
 	CHECK(kSceneDataObjectMatrixSentinelOffset < kSceneDataLightArrayOffset);
@@ -254,12 +278,12 @@ TEST_CASE("哨兵不踩邻居区：六张表的哨兵尾 ≤ 下一区基址；b
 
 // ─── (d) 写侧：只写六个窗口、且每帧写者不覆盖 ───────────────────────────────
 
-TEST_CASE("writeSceneSentinels：六个窗口整格毒化，窗口外一个字节都不动") {
+TEST_CASE("writeSceneSentinels：七个窗口整格毒化，窗口外一个字节都不动") {
 	auto staging = makeStaging();  // 初值 0xa5（非 0，"没写"与"写 0"可区分）
 	writeSceneSentinels(std::span<std::byte> { staging.data(), staging.size() });
 
 	const auto windows = sentinelWindows();
-	CHECK(windows.size() == 6);  // 前提守卫
+	CHECK(windows.size() == 7);  // 前提守卫
 	for (const auto& w : windows) {
 		INFO(w.name);
 		CHECK(windowPoisoned(staging, w.at, w.bytes));  // 阳性：窗口真的被写了
@@ -267,7 +291,7 @@ TEST_CASE("writeSceneSentinels：六个窗口整格毒化，窗口外一个字�
 	// 反向：窗口之外**全部**保持初值 ⟹ 既没多写（覆盖邻居/覆盖可用槽），也没少写别的窗口
 	for (const auto& w : windows)
 		for (uint64_t i = w.at; i < w.at + w.bytes; ++i)
-			staging[i] = std::byte { 0xa5 };  // 先把六个窗口擦回初值，剩下的应处处是 0xa5
+			staging[i] = std::byte { 0xa5 };  // 先把七个窗口擦回初值，剩下的应处处是 0xa5
 	CHECK(firstByteNot(staging, 0, staging.size(), std::byte { 0xa5 }) == -1);
 }
 
@@ -283,6 +307,7 @@ TEST_CASE("writeSceneSentinels 的窗口不落在任何表的可用槽里（可�
 		{ kSceneDataClusterRangeOffset, kSceneDataClusterRangeStride, kCapacity },
 		{ kSceneDataObjectSkinOffset, kSceneDataObjectSkinStride, kCapacity },
 		{ kSceneDataJointPaletteOffset, kSceneDataJointPaletteStride, kCapacityPalette },
+		{ kSceneDataObjectMaterialExtOffset, kSceneDataObjectMaterialExtStride, kCapacity },
 	};
 	for (const auto& [base, stride, capacity] : usableEnds) {
 		const uint64_t lastUsable = base + static_cast<uint64_t>(capacity - 1u) * stride;
@@ -342,6 +367,9 @@ TEST_CASE("每帧写者的写入上界恰停在哨兵之前（容量闸门与哨
 		== static_cast<uint64_t>(kSceneDataObjectSkinCapacity) * kSceneDataObjectSkinStride);
 	CHECK(kSceneDataJointPaletteSentinelOffset - kSceneDataJointPaletteOffset
 		== static_cast<uint64_t>(kSceneDataJointPaletteCapacity) * kSceneDataJointPaletteStride);
+	CHECK(kSceneDataObjectMaterialExtSentinelOffset - kSceneDataObjectMaterialExtOffset
+		== static_cast<uint64_t>(kSceneDataObjectMaterialExtCapacity)
+			* kSceneDataObjectMaterialExtStride);
 }
 
 // ─── (e) B1a 两张新表的每帧写者：满表 / 空表都不许覆盖哨兵 ───────────────────

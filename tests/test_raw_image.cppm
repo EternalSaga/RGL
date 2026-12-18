@@ -216,10 +216,10 @@ TEST_CASE("raw_image 名单与引擎常量绑定（改名 = 这里红）") {
 //    （同一条绑定的编译期版本在 `frame_capture_impl.cppm` 的 `rawAttachmentNamesBound`，
 //    那一版红的是构建，这一版红的是"测试读到的名单与图侧名单是不是同一批东西"）；
 //  - 把候选四项的拼法换成"就地重抄字面量" → 本文件上面那条既有常量绑定用例先红。
-TEST_CASE("raw_image: debug 白名单十四枚与图侧附件名常量/契约表绑定（改名 = 这里红）") {
+TEST_CASE("raw_image: debug 白名单十六枚与图侧附件名常量/契约表绑定（改名 = 这里红）") {
 	// 前提守卫：对空集合断言 = 假绿。⚠ 枚数只在这里钉一份（数组本身是真相源，这条钉"别偷偷少一项"）。
-	REQUIRE(RGL::kRawReadbackOptionalAttachments.size() == 14);
-	const std::array<std::string_view, 14> graphNames{RGL::kRtgiFixedName,
+	REQUIRE(RGL::kRawReadbackOptionalAttachments.size() == 16);
+	const std::array<std::string_view, 16> graphNames{RGL::kRtgiFixedName,
 		RGL::kRtgiFixed2Name, RGL::kRtgiDenoiseRadianceName, RGL::kRtgiDenoiseAccumName,
 		RGL::kRtgiDiffuseName, RGL::kRtgiDiffuseFullName, RGL::kRtgiHitDistName,
 		// ── P4 驱动量预飞行（第九~十四枚）──
@@ -230,7 +230,9 @@ TEST_CASE("raw_image: debug 白名单十四枚与图侧附件名常量/契约表
 		RGL::kRtgiDenoiseGuides0Name, RGL::kRtgiDenoiseLenName,
 		// ── 矩对失配批（第十五~十六枚）：`var = max(0, m2 − m1²)` 的 m2 侧与注入项侧 ──
 		RGL::kRtgiDenoiseAccum2Name, RGL::kRtgiFixedVarianceName,
-		RGL::kVelocityName};  // D 批：速度场附件（.bin = 精确 FP16 速度读数）
+		RGL::kVelocityName,  // D 批：速度场附件（.bin = 精确 FP16 速度读数）
+		// ── 室内场景验收批（第十六~十七枚）：G-buffer emissive + 线性 scene_hdr ──
+		RGL::kGBufferEmissiveName, RGL::kSceneHdrName};
 	for (std::size_t i = 0; i < graphNames.size(); ++i)
 		CHECK(RGL::kRawReadbackOptionalAttachments[i] == graphNames[i]);
 	// 🔴 上面两枚 G-buffer 名字常量只保证"名字同源"，**通道语义靠格式**：
@@ -268,6 +270,11 @@ TEST_CASE("raw_image: debug 白名单十四枚与图侧附件名常量/契约表
 		CHECK_MESSAGE(RGL::isRawReadbackOptionalAttachment(name), "白名单里没有它：" << name);
 	CHECK(RGL::kRawReadbackOptionalAttachments[11] == "rtgi_denoise_accum2");
 	CHECK(RGL::kRawReadbackOptionalAttachments[12] == "rtgi_fixed_variance");
+	// 室内场景验收批两枚按名点名（size 不变而拼错名字的形态只有点名抓得住）。
+	CHECK(RGL::isRawReadbackOptionalAttachment("gbuffer_emissive"));
+	CHECK(RGL::isRawReadbackOptionalAttachment("scene_hdr"));
+	CHECK(RGL::kRawReadbackOptionalAttachments[14] == "gbuffer_emissive");
+	CHECK(RGL::kRawReadbackOptionalAttachments[15] == "scene_hdr");
 	CHECK_MESSAGE(RGL::kRtgiMomentFormat == "rgba32_sfloat",
 		"矩档不再是 rgba32_sfloat（accum2 / fixed_variance 的申报格式变了，解析侧按 16B/px 解会错位）");
 	CHECK_MESSAGE(RGL::rawImageFormatBytes(RGL::kRtgiMomentFormat) == 16u,
@@ -280,7 +287,7 @@ TEST_CASE("raw_image: debug 白名单十四枚与图侧附件名常量/契约表
 	for (const std::string_view name : {std::string_view{"ao"},
 		 std::string_view{"gbuffer_position"}, std::string_view{"gbuffer_normal"},
 		 std::string_view{"probe_irradiance"}, std::string_view{"swapchain"},
-		 std::string_view{"scene_hdr"}, std::string_view{"rtgi_fixed_full"},
+		 std::string_view{"probe_irradiance_2"}, std::string_view{"rtgi_fixed_full"},
 		 std::string_view{"RTGI_FIXED"}, std::string_view{}}) {
 		CHECK_FALSE(RGL::isRawReadbackOptionalAttachment(name));
 	}
@@ -338,7 +345,8 @@ TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单�
 	for (std::string_view name : {"rtgi_fixed", "rtgi_fixed2", "rtgi_denoise_radiance",
 		 "rtgi_denoise_accum", "rtgi_diffuse", "rtgi_diffuse_full", "rtgi_hitdist",
 		 "rtgi_denoise_guides0", "rtgi_denoise_len",
-		 "rtgi_denoise_accum2", "rtgi_fixed_variance", "velocity"})
+		 "rtgi_denoise_accum2", "rtgi_fixed_variance", "velocity",
+		 "gbuffer_emissive", "scene_hdr"})
 		CHECK_MESSAGE(RGL::rawReadbackPngMapping(name) == RawPngMapping::kFloatRadianceLog,
 			"这枚是浮点面，不该走字节直存档：" << name);
 	// 🔴 白名单**外**也是答案的一种：固定三项必须走那条从没变过的交付外观档。
@@ -353,12 +361,13 @@ TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单�
 	std::size_t accounted = 0;
 	for (const auto name : RGL::kRawReadbackOptionalAttachments)
 		accounted += (name == "gbuffer_metalrough" || name == "gbuffer_albedo"
+			|| name == "gbuffer_emissive" || name == "scene_hdr"
 			|| name == "velocity" || std::string_view{name}.starts_with("rtgi_")) ? 1u : 0u;
 	CHECK_MESSAGE(accounted == RGL::kRawReadbackOptionalAttachments.size(),
 		"白名单里有附件没被显式归过 PNG 档（accounted " << accounted << " / 名单 "
 			<< RGL::kRawReadbackOptionalAttachments.size() << "）");
 	// 反向：名单外的东西不该享受任何一档 debug 映射（白名单是语义闸，档位不能反过来当名单用）。
-	for (std::string_view name : {"gbuffer_emissive", "gbuffer_position", "gbuffer_normal",
+	for (std::string_view name : {"gbuffer_position", "gbuffer_normal",
 		 "swapchain", "object_id"})
 		CHECK_MESSAGE(RGL::rawReadbackPngMapping(name) == RawPngMapping::kDeliveryAppearance,
 			"白名单外的名字落进了 debug 档：" << name);

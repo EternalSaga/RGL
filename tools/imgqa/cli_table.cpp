@@ -509,6 +509,8 @@ std::vector<SubcommandSpec> allSpecs()
     append(readbackSpecs());
     // D 批：速度附件掩膜内中位/分位（正文住 cli_table_attachment_stats.cpp）。
     append(attachmentStatsSpecs());
+    // `material-check`：按材质/隐藏组的 G-buffer 掩膜读数（正文住 cli_table_material_check.cpp）。
+    append(materialCheckSpecs());
     // `ao-gt` 追加在表尾（正文住 `cli_table_ao_gt.cpp`）：同各段的理由——-h 顺序只是打印序，
     // 不插进既有条目之间。它紧挨 readback：直接消费后者的三容器，而且同样是 RPC 驱动的
     // 「引擎写出来的东西工具侧要独立对账」的仪器。

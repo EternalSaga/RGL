@@ -32,7 +32,6 @@
     "rgl/base/procedural_model.cppm": 1,
     "rgl/base/shadow_config.cppm": 1,
     "rgl/data/procedural_presets.lua": 2,
-    "rgl/frame/gpu_cull_impl.cppm": 1,
     "rgl/frame/vkrenderer.cppm": 1,
     "rgl/shaders/rt_gt_sky.trace.slang": 1,
     "rgl/shaders/scene.slang": 1,

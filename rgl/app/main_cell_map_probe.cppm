@@ -61,6 +61,8 @@ constexpr uint32_t kProbeCellZ = 1;
 export enum class CellProbeKind : uint8_t {
 	None, Place, Edit, Undo, Delete,
 	PlayWalk, PlayOpen,
+	Style, StyleUndo,
+	StyleEnv, StyleEnvBad, StyleEnvUndo,
 	Unknown,
 };
 
@@ -76,9 +78,15 @@ export CellProbeKind cellProbeFromEnv() {
 	if (name == "cell-delete") return CellProbeKind::Delete;
 	if (name == "cell-play-walk") return CellProbeKind::PlayWalk;
 	if (name == "cell-play-open") return CellProbeKind::PlayOpen;
+	if (name == "cell-style") return CellProbeKind::Style;
+	if (name == "cell-style-undo") return CellProbeKind::StyleUndo;
+	if (name == "cell-style-env") return CellProbeKind::StyleEnv;
+	if (name == "cell-style-env-bad") return CellProbeKind::StyleEnvBad;
+	if (name == "cell-style-env-undo") return CellProbeKind::StyleEnvUndo;
 	if (auto* logger = RLLogger::getInstance())
 		logger->warn("cell_map_probe: 未知的 RGL_EDITOR_PROBE='{}'（只认 cell-place/"
-			"cell-edit/cell-undo/cell-delete/cell-play-walk/cell-play-open），按不跑处理",
+			"cell-edit/cell-undo/cell-delete/cell-play-walk/cell-play-open/cell-style/"
+			"cell-style-undo/cell-style-env/cell-style-env-bad/cell-style-env-undo），按不跑处理",
 			std::string{name});
 	return CellProbeKind::Unknown;
 }
@@ -93,6 +101,11 @@ export std::string_view cellProbeName(CellProbeKind kind) {
 		case CellProbeKind::Delete: return "cell-delete";
 		case CellProbeKind::PlayWalk: return "cell-play-walk";
 		case CellProbeKind::PlayOpen: return "cell-play-open";
+		case CellProbeKind::Style: return "cell-style";
+		case CellProbeKind::StyleUndo: return "cell-style-undo";
+		case CellProbeKind::StyleEnv: return "cell-style-env";
+		case CellProbeKind::StyleEnvBad: return "cell-style-env-bad";
+		case CellProbeKind::StyleEnvUndo: return "cell-style-env-undo";
 		case CellProbeKind::Unknown: return "<unknown>";
 	}
 	return "<invalid>";  // 穷尽枚举不写 default：新增脚本必须在这里补分支
@@ -288,6 +301,11 @@ void driveDocProbe(CellProbeContext& ctx, CellProbeKind kind, uint64_t frame) {
 				break;  // cell-place 只放不撤
 			case CellProbeKind::PlayWalk:
 			case CellProbeKind::PlayOpen:
+			case CellProbeKind::Style:
+			case CellProbeKind::StyleUndo:
+			case CellProbeKind::StyleEnv:
+			case CellProbeKind::StyleEnvBad:
+			case CellProbeKind::StyleEnvUndo:
 			case CellProbeKind::None:
 			case CellProbeKind::Unknown:
 				break;  // 上面已分流；这几条只为穷尽枚举（不写 default）
@@ -321,10 +339,41 @@ void driveDocProbe(CellProbeContext& ctx, CellProbeKind kind, uint64_t frame) {
 	}
 }
 
+/** P5：基础风格探针的固定 style（hot 字段 + 剖视自动规则；环境来源不写，避免与 P6 重载混淆）。 */
+CellMapStyle probeStyle() {
+	CellMapStyle style;
+	style.exposure = 1.35;
+	style.aoStrength = 0.25;
+	style.environmentIntensity = 0.75;
+	style.cutawayEnabled = true;
+	style.cutawayAuto = true;
+	return style;
+}
+
+/** P5 风格脚本：第 3 帧应用一份基础风格（cell-style 保留；cell-style-undo 第 5 帧撤销回基线）。 */
+void driveStyleProbe(CellProbeContext& ctx, CellProbeKind kind, uint64_t frame) {
+	if (frame == 3) {
+		CellMapStyle style = probeStyle();
+		if (kind == CellProbeKind::StyleEnv || kind == CellProbeKind::StyleEnvUndo) {
+			style.environmentHdr = "env/night_sky_2k.hdr";
+			style.environmentHdrSize = 512;
+			style.environmentIntensity = 0.5;
+		} else if (kind == CellProbeKind::StyleEnvBad) {
+			style.environmentHdr = "env/__missing_env_for_p6_probe__.hdr";
+			style.environmentHdrSize = 512;
+		}
+		(void)publishMutation(ctx, ctx.session.setStyle(style), "style-set");
+		return;
+	}
+	if (frame == 5
+		&& (kind == CellProbeKind::StyleUndo || kind == CellProbeKind::StyleEnvUndo))
+		(void)publishMutation(ctx, ctx.session.undo(), "style-undo");
+}
+
 }  // namespace
 
 /**
- * 按帧号驱动脚本。两条路：`cell-play-*` 只写试玩输入（不碰 doc），`cell-*` 四段改 doc。
+ * 按帧号驱动脚本。两条路：`cell-play-*` 只写试玩输入（不碰 doc），`cell-*` 改 doc（含 P5 style）。
  * 🔴 外层 switch **不写 default**：新增 `CellProbeKind` 忘了分流就是编译错（当年 cell-*
  * 四段的漏分支就是靠这条抓住的）。`cell-edit` 的第 5/7/9 帧依次旋转、缩放、改层；
  * `cell-undo` / `cell-delete` 的第 5 帧退回基线。`frame` 从 1 起，与旧探针口径一致。
@@ -341,6 +390,13 @@ export void driveCellProbe(CellProbeContext& ctx, CellProbeKind kind, uint64_t f
 		case CellProbeKind::Undo:
 		case CellProbeKind::Delete:
 			driveDocProbe(ctx, kind, frame);
+			return;
+		case CellProbeKind::Style:
+		case CellProbeKind::StyleUndo:
+		case CellProbeKind::StyleEnv:
+		case CellProbeKind::StyleEnvBad:
+		case CellProbeKind::StyleEnvUndo:
+			driveStyleProbe(ctx, kind, frame);
 			return;
 		case CellProbeKind::None:
 		case CellProbeKind::Unknown:

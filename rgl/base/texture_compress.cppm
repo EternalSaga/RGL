@@ -21,7 +21,7 @@
  * | baseColor | BC7 RGBA | sRGB | 颜色，硬件解码；**alpha 必须保住**（MASK 材质靠它 discard） |
  * | emissive  | BC7 RGBA | sRGB | 同上（颜色） |
  * | orm       | BC7 RGBA | UNORM | 三个线性数据通道，sRGB 解码会污染数值（批次 ③a G-buffer 实证） |
- * | normal    | BC5 RG   | UNORM | 只有两个自由度：BC5 存 RG、Z 由 shader `decodeNormalDx` 重建（零 shader 改动） |
+ * | normal    | BC5 RG   | UNORM | 只有两个自由度：BC5 存 RG、Z 由 shader `decodeTangentNormal` 重建（零 shader 改动） |
  *
  * 🔴 **BC5 的通道约定只写在桥接层一处**：basisu 的 `cTFBC5_RG` 取 R 作 X、**A** 作 Y，而 glTF
  * 法线贴图的 Y 在 G ⟹ 重排（`R=src.R, A=src.G`）由 `rglBasisuEncodeBc5` 内部做，调用方给

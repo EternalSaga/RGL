@@ -5,7 +5,7 @@
 -- 一栋 yaw=0、一栋 yaw=90，验证 footprintOf 的宽深交换与按 objectSlot 升序取槽。
 -- 资产真实尺寸由 app 侧原型表给 2.2×3.2×3.0，scale=0.30 ⟹ 视觉 0.66×0.96×0.90。
 return {
-    cell_map_version = 1,
+    cell_map_version = 2,
     unit_meters = 0.33,
     level_height = 0.33,
     origin_x = -2.0, origin_z = -2.0, base_y = 0.0,

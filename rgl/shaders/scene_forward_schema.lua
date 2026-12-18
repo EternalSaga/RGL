@@ -18,7 +18,7 @@ return {
             },
         },
         -- Phase 10 批 10.2a 单源化：per-object 材质/几何表条目（scene.slang ObjectDraw，
-        -- 表基址 @525824 stride 48，见 scene_data.cppm kSceneDataDrawTableOffset）。
+        -- 表基址 @525824 stride 52，见 scene_data.cppm kSceneDataDrawTableOffset）。
         -- 生成 C++ struct 替换手写 ObjectDrawGpu（双源消除）；字段声明序 = 内存序
         --（scalar layout 0/4/8/16/32 无 padding，shader 端 Load<ObjectDraw> 整读）。
         {
@@ -31,6 +31,38 @@ return {
                 { name = "baseColor",         type = "vec4", offset = 16 },
                 { name = "emissive",          type = "vec4", offset = 32 },
                 { name = "materialClass",     type = "MaterialClass", offset = 48 },
+            },
+        },
+        -- 室内场景 P2a：per-object 材质扩展表条目（scene.slang ObjectMaterialExt，表基址 =
+        -- scene_data_material.cppm kSceneDataObjectMaterialExtOffset，stride 64 × (4096 + 1 哨兵)，
+        -- 读取面 = scene_tables.slang binding 54）。字段按使用方分组（transmission/ior/volume、
+        -- clearcoat、sheen、法线约定），零/中性值 = 无扩展。字段序 = 内存序（scalar layout 下
+        -- 0/4/8/12/16/32/36/40/44/48 无 padding）。
+        {
+            name = "ObjectMaterialExt",
+            stride = 64,
+            attributes = {
+                { name = "transmission",        type = "float", offset = 0 },
+                { name = "ior",                 type = "float", offset = 4 },
+                { name = "thickness",           type = "float", offset = 8 },
+                { name = "attenuationDistance", type = "float", offset = 12 },
+                { name = "attenuationColor",    type = "vec4",  offset = 16 },
+                { name = "clearcoat",           type = "float", offset = 32 },
+                { name = "clearcoatRoughness",  type = "float", offset = 36 },
+                { name = "sheenRoughness",      type = "float", offset = 40 },
+                { name = "normalYSign",         type = "float", offset = 44 },
+                { name = "sheenColor",          type = "vec4",  offset = 48 },
+            },
+        },
+        -- 室内场景 P2b：透射参数区（scene.slang TransmissionParamsBlock，binding 56，区基址 =
+        -- scene_data_transmission.cppm kSceneDataTransmissionOffset，16B = 1×vec4）。
+        -- viewport = (渲染宽, 渲染高, 1/宽, 1/高)：透明段把 SV_Position.xy 折成屏幕 uv 的
+        -- 唯一分辨率来源（RenderExtent → SceneFrameData → 本块，不手抄第二份）。
+        {
+            name = "TransmissionParamsBlock",
+            stride = 16,
+            attributes = {
+                { name = "viewport", type = "vec4", offset = 0 },
             },
         },
         -- 骨骼动画 B1a：per-object 蒙皮表条目（scene.slang ObjectSkin，表基址由

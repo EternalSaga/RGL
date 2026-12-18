@@ -10,6 +10,8 @@ import rllogger;
 import lights_types_generated;  // GpuLight struct + kMaxLights/kGpuLightStride/kSceneDataLightArrayBase
 import scene_forward_types_generated;  // 前向头 SceneLight（C API 反射生成）
 export import scene_data_water;  // 水面 v0 参数区布局常量（本文件只保留与关节调色板尾的连接断言；export = 消费者照旧只 import scene_data）
+export import scene_data_material;  // per-object 材质扩展表（ObjectMaterialExt）布局常量（P2a；同 water 的拆法：主文件只保留派生关系与总字节数）
+export import scene_data_transmission;  // 透射参数区（TransmissionParamsBlock）布局常量（P2b；同 water/material 的拆法）
 import VmaRaii;
 import vk_device;
 import vk_resources;  // 架构债务续账（2026-09-19）：服务向内核领 buffer/slot——单向依赖，内核不认识本模块
@@ -803,18 +805,34 @@ static_assert(kSceneDataJointPaletteBytes == 131136 && kSceneDataJointPaletteStr
 // kSceneRegionAlign 取整，改前面的容量/尾区会同时红。
 static_assert(kSceneDataWaterOffset == alignUp(kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes, kSceneRegionAlign), "water params region base must stay the joint-palette tail aligned to 256");
 
-/** scene data buffer 总字节数 = **尾区（水面参数区）末端**
- *  （= 1003776 + 96 = 1003872B，编译期派生）。批 L 起各区基址按 256 取整、区间存在
+// P2a：per-object 材质扩展表（水面区之后）：布局常量住 `scene_data_material.cppm`
+// （同 water 的拆法）。派生关系留在这里：基址必须是水面区尾按 kSceneRegionAlign 取整。
+static_assert(kSceneDataObjectMaterialExtOffset
+		== alignUp(kSceneDataWaterOffset + kSceneDataWaterBytes, kSceneRegionAlign),
+	"material-ext region base must stay the water-params tail aligned to 256");
+
+// P2b：透射参数区（材质扩展表之后，最后一个尾区）：布局常量住 `scene_data_transmission.cppm`
+// （同 water/material 的拆法）。派生关系留在这里：基址必须是材质扩展表尾按 kSceneRegionAlign 取整。
+static_assert(kSceneDataTransmissionOffset
+		== alignUp(kSceneDataObjectMaterialExtOffset + kSceneDataObjectMaterialExtBytes,
+			kSceneRegionAlign),
+	"transmission region base must stay the material-ext tail aligned to 256");
+
+/** scene data buffer 总字节数 = **尾区（透射参数区）末端**
+ *  （= 1266432 + 16 = 1266448B，编译期派生）。批 L 起各区基址按 256 取整、区间存在
  *  对齐间隙 ⟹ 旧的「各区字节数求和」公式失真（求和会漏掉间隙），改为直接取尾区末端——
  *  它同时就是「最后一个区无重叠无空洞且贴 buffer 尾」的构造性定义。SceneDataService::ensure
  *  的分配尺寸与 drawFrame 每帧 staging 拷贝区尺寸均为本值（vkrenderer.cppm ⑥.5）。
  *  ⚠ 2026-11-22 B1a 从 806544 长到 1003584（+197040）：RTGI 区之后追加 ObjectSkin 表
  *  (4097×16=65552B，基址 806656) 与关节调色板区 (2049×64=131136B，基址 872448)。
  *  ⚠ 2026-12-09 水面 v0 追加 96B（基址 1003776，关节调色板尾 1003584 按 256 对齐）。
+ *  ⚠ 2026-12-17 P2a 追加材质扩展表 262208B（基址 1004032，水面尾 1003872 按 256 对齐）。
+ *  ⚠ 2026-12-17 P2b 追加透射参数区 16B（基址 1266432，材质扩展表尾 1266240 按 256 对齐）。
  *  分配与每帧 staging 拷贝都**取自本常量**，仓库里没有第二处硬编码（这正是它当初改成
  *  派生式的理由）。 */
-export inline constexpr vk::DeviceSize kSceneDataBytes = kSceneDataWaterOffset + kSceneDataWaterBytes;
-static_assert(kSceneDataBytes == 1003872, "kSceneDataBytes drifted from the documented 1003872");
+export inline constexpr vk::DeviceSize kSceneDataBytes =
+	kSceneDataTransmissionOffset + kSceneDataTransmissionBytes;
+static_assert(kSceneDataBytes == 1266448, "kSceneDataBytes drifted from the documented 1266448");
 
 /** 批 L 布局红线（§9.7）：**所有区基址 256B 对齐**——子范围描述符（§9.2）的唯一前置。
  *  新增区时把基址加进本组（漏加 = 本 assert 红，而不是运行期 VUID 炸）。 */
@@ -832,7 +850,9 @@ static_assert(kSceneDataObjectMatrixOffset % kSceneRegionAlign == 0
 	&& kSceneDataClusterRangeOffset % kSceneRegionAlign == 0
 	&& kSceneDataRtgiOffset % kSceneRegionAlign == 0
 	&& kSceneDataObjectSkinOffset % kSceneRegionAlign == 0
-	&& kSceneDataJointPaletteOffset % kSceneRegionAlign == 0,
+	&& kSceneDataJointPaletteOffset % kSceneRegionAlign == 0
+	&& kSceneDataObjectMaterialExtOffset % kSceneRegionAlign == 0
+	&& kSceneDataTransmissionOffset % kSceneRegionAlign == 0,
 	"every scene data region base must be kSceneRegionAlign (256B) aligned (VUID-12350/12351)");
 
 /** 批 T0 哨兵红线（§9.9）：四张 per-object 表的**区大小 = 可用容量 + 1 个元素**，且哨兵恒在
@@ -847,10 +867,13 @@ static_assert(kSceneDataObjectMatrixBytes == (kSceneMatrixCapacity + 1u) * kScen
 			== (kSceneDataClusterRangeCapacity + 1u) * kSceneDataClusterRangeStride
 		&& kSceneDataObjectSkinBytes == (kSceneDataObjectSkinCapacity + 1u) * kSceneDataObjectSkinStride
 		&& kSceneDataJointPaletteBytes
-			== (kSceneDataJointPaletteCapacity + 1u) * kSceneDataJointPaletteStride,
+			== (kSceneDataJointPaletteCapacity + 1u) * kSceneDataJointPaletteStride
+		&& kSceneDataObjectMaterialExtBytes
+			== (kSceneDataObjectMaterialExtCapacity + 1u) * kSceneDataObjectMaterialExtStride,
 	"per-object table region must be capacity + 1 elements wide (the extra one is the poison sentinel)");
 static_assert(kSceneMatrixCapacity == 4096u && kSceneDataClusterRangeCapacity == 4096u
-		&& kSceneDataObjectSkinCapacity == 4096u && kSceneDataJointPaletteCapacity == 2048u,
+		&& kSceneDataObjectSkinCapacity == 4096u && kSceneDataJointPaletteCapacity == 2048u
+		&& kSceneDataObjectMaterialExtCapacity == 4096u,
 	"usable capacity must stay 4096 (palette 2048) — the sentinel widens the REGION, never the capacity");
 /** 哨兵相对各自表基址的偏移恒 = 可用容量 × stride（= "下标 capacity 那一格"），且它正是该区
  *  最后一个元素（哨兵尾 = 区尾 = 下一区尾对齐前的最后一个字节）。 */
@@ -865,7 +888,9 @@ static_assert(kSceneDataObjectMatrixSentinelOffset - kSceneDataObjectMatrixOffse
 		&& kSceneDataObjectSkinSentinelOffset - kSceneDataObjectSkinOffset
 			== kSceneDataObjectSkinCapacity * kSceneDataObjectSkinStride
 		&& kSceneDataJointPaletteSentinelOffset - kSceneDataJointPaletteOffset
-			== kSceneDataJointPaletteCapacity * kSceneDataJointPaletteStride,
+			== kSceneDataJointPaletteCapacity * kSceneDataJointPaletteStride
+		&& kSceneDataObjectMaterialExtSentinelOffset - kSceneDataObjectMaterialExtOffset
+			== kSceneDataObjectMaterialExtCapacity * kSceneDataObjectMaterialExtStride,
 	"sentinel must sit exactly at index == capacity of its own table (that is the first OOB slot)");
 static_assert(kSceneDataObjectMatrixSentinelOffset + kSceneMatrixStride
 			== kSceneDataObjectMatrixOffset + kSceneDataObjectMatrixBytes
@@ -878,7 +903,9 @@ static_assert(kSceneDataObjectMatrixSentinelOffset + kSceneMatrixStride
 		&& kSceneDataObjectSkinSentinelOffset + kSceneDataObjectSkinStride
 			== kSceneDataObjectSkinOffset + kSceneDataObjectSkinBytes
 		&& kSceneDataJointPaletteSentinelOffset + kSceneDataJointPaletteStride
-			== kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes,
+			== kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes
+		&& kSceneDataObjectMaterialExtSentinelOffset + kSceneDataObjectMaterialExtStride
+			== kSceneDataObjectMaterialExtOffset + kSceneDataObjectMaterialExtBytes,
 	"sentinel must be the LAST element of its region (region = capacity+1 elements, no slack)");
 /** 哨兵落点的**绝对地址**（手抄字面量 = 第二源）：区大小或任何前区尺寸单边漂移都会在这里炸，
  *  而上面的派生式对那种漂移是"跟着一起漂"的（派生式自己抓不到"整体错位"）。 */
@@ -887,101 +914,15 @@ static_assert(kSceneDataObjectMatrixSentinelOffset == 262400
 		&& kSceneDataDrawTableSentinelOffset == 738816
 		&& kSceneDataClusterRangeSentinelOffset == 806144
 		&& kSceneDataObjectSkinSentinelOffset == 872192
-		&& kSceneDataJointPaletteSentinelOffset == 1003520,
+		&& kSceneDataJointPaletteSentinelOffset == 1003520
+		&& kSceneDataObjectMaterialExtSentinelOffset == 1266176,
 	"sentinel absolute address drifted (region width or some upstream region changed size)");
 
 /**
- * 把四张 per-object 表尾的**毒化哨兵元素**写进 staging（批 T0，§9.9 替代护栏本体）。
- *
- * 调用点**只有一个**：`Renderer::createSceneStaging` 分配每个 staging ring slot 之后各调一次。
- * 之后 `writeSceneStaging` 每帧只写各区的有效段（矩阵/MVP/材质三表 memcpy 长度 = 实际条目数，
- * 簇区间表的清零段止于哨兵之前），**永不碰**这 4×(48|64|16) 字节；每帧的 `kSceneDataBytes`
- * 全量 `vkCmdCopyBuffer` 把毒值原样带进 device buffer ⟹ "分配时写一次"就一直在。
- *
- * 判据（有牙）：把任一 read 的下标临时 +capacity（正好读进哨兵）→ 两档锚点 sha 必变；
- * 还原回锚。这条排掉"哨兵其实没被毒化 / 位置不对 / 每帧被覆盖"三种护栏失效。
- *
- * @param staging 整块 scene data staging（大小须 ≥ `kSceneDataBytes`）
+ * 写端接缝（哨兵写入 / 簇区间表 / 通用表写端 / 蒙皮表 / 关节调色板 / 材质扩展表）住
+ * **`scene_data_writes.cppm`**（P2a 按职责拆出：主文件只答"布局是什么"与"载体怎么建"，
+ * 写端答"每帧怎么把字节写进 staging"，失效形态互不同轴）。消费者 import 那个模块。
  */
-export inline void writeSceneSentinels(std::span<std::byte> staging) {
-	const auto fill = [&](uint32_t offset, uint32_t bytes) {
-		for (uint32_t i = 0; i < bytes; i += sizeof(uint32_t)) {
-			const uint32_t word = kSceneSentinelWord;
-			std::memcpy(staging.data() + offset + i, &word, sizeof(word));
-		}
-	};
-	fill(kSceneDataObjectMatrixSentinelOffset, kSceneMatrixStride);
-	fill(kSceneDataMvpTableSentinelOffset, kSceneMatrixStride);
-	fill(kSceneDataDrawTableSentinelOffset, kSceneDrawStride);
-	fill(kSceneDataClusterRangeSentinelOffset, kSceneDataClusterRangeStride);
-	// B1a：两张新表复用同一份毒值机制（不另写第二份 fill），同样的"分配期写一次、每帧全量拷贝
-	// 带进 device buffer、writeSceneStaging 永不覆盖"生命周期。
-	fill(kSceneDataObjectSkinSentinelOffset, kSceneDataObjectSkinStride);
-	fill(kSceneDataJointPaletteSentinelOffset, kSceneDataJointPaletteStride);
-}
-
-/**
- * 把 per-object 簇区间表写进 staging 的 ★1-a1i 尾区（**可测接缝**：本函数不需要 VkDevice，
- * 故「门关 = 整区全 0」与「有效段之外清零」两条能在 `just test` 里逐字节验）。
- *
- * 先清尾再写有效段 = 「门 `meshlet.assets` 关（表空）⟹ 整区全 0」是**构造性**成立，不依赖
- * staging 映射内存的初值（VMA 不保证新分配内存为 0，未初始化字节会静默变成一条假区间）。
- *
- * @param staging 整块 scene data staging（大小须 ≥ `kSceneDataBytes`，调用方 =
- *                `Renderer::writeSceneStaging`，尺寸由 `SceneDataService::ensure` 保证）
- * @param ranges  按 objectSlot 索引的表（空 = 门关）
- * @return false = 表超出容量（调用方报错；**不静默截断**——截断的失效形态是「排在容量之外
- *         的实例没有区间」= 静默少画一块，与 `objectDraws` 的容量契约同纪律）
- */
-export [[nodiscard]] inline bool writeClusterRangeRegion(
-	std::span<std::byte> staging, std::span<const ObjectClusterRange> ranges) {
-	if (ranges.size() > kSceneDataClusterRangeCapacity)
-		return false;
-	const size_t usedBytes = ranges.size() * sizeof(ObjectClusterRange);
-	auto* tail = staging.data() + kSceneDataClusterRangeOffset;
-	if (usedBytes > 0)
-		std::memcpy(tail, ranges.data(), usedBytes);
-	// 🔴 清零段**止于哨兵之前**（批 T0）：写成 `kSceneDataClusterRangeBytes - usedBytes` 会把
-	// 表尾那个毒化哨兵元素一起抹成 0 = 每帧拆一次护栏（§9.9 的"写一次就一直在"前提正是
-	// "没人每帧覆盖它"）。tests/test_scene_sentinel 的「写侧不覆盖哨兵」用例钉死这条。
-	std::memset(tail + usedBytes, 0,
-		static_cast<size_t>(kSceneDataClusterRangeCapacity) * sizeof(ObjectClusterRange)
-			- usedBytes);
-	return true;
-}
-
-/**
- * 骨骼动画 B1a：两张新尾区（ObjectSkin 表 / 关节调色板）的写端接缝（无设备 → 可单测）。
- * 与 writeClusterRangeRegion 同形：先写有效段、清零段止于哨兵之前，故"空 span = 整区全 0"
- * 构造性成立（不依赖 VMA 新分配内存的初值），且每帧都**不碰**分配期写一次的毒化哨兵。
- * @return false = 条目数超容量（调用方抛并点名，不静默截断——同 objectDraws 契约）
- */
-template <typename T>
-[[nodiscard]] inline bool writeTableRegion(std::span<std::byte> staging, uint32_t offset,
-	uint32_t capacity, std::span<const T> entries) {
-	if (entries.size() > capacity)
-		return false;
-	const size_t usedBytes = entries.size() * sizeof(T);
-	std::byte* tail = staging.data() + offset;
-	if (usedBytes > 0)
-		std::memcpy(tail, entries.data(), usedBytes);
-	std::memset(tail + usedBytes, 0, static_cast<size_t>(capacity) * sizeof(T) - usedBytes);
-	return true;
-}
-
-/** ObjectSkin 表（按 objectSlot 索引；jointCount 由 B1b 的 animationSystem 经 paletteOffset 填）。 */
-export [[nodiscard]] inline bool writeObjectSkinRegion(std::span<std::byte> staging,
-	std::span<const ObjectSkin> skins) {
-	return writeTableRegion(staging, kSceneDataObjectSkinOffset,
-		kSceneDataObjectSkinCapacity, skins);
-}
-
-/** 关节调色板区（mat4 列主序；门关 span 空 = 整区全 0，B1b 门开时写绑定姿态）。 */
-export [[nodiscard]] inline bool writeJointPaletteRegion(std::span<std::byte> staging,
-	std::span<const glm::mat4> palettes) {
-	return writeTableRegion(staging, kSceneDataJointPaletteOffset,
-		kSceneDataJointPaletteCapacity, palettes);
-}
 
 /**
  * SceneData buffer 服务（2026-09-19 架构债务续账步骤 1：原 Resources::ensureSceneData/
@@ -1128,6 +1069,14 @@ export class SceneDataService {
 	[[nodiscard]] uint32_t waterSlot() { ensure(); return sceneWaterSlot; }  // 幂等取号（同 wetSlot）
 
 	/**
+	 * 透射参数区 UBO 子范围槽号（P2b，shader 端 binding 56；用法与 wetSlot 同型，
+	 * PipelineBindings::slotSceneTransmissionParams）。描述符内容 = {buffer 基址 +
+	 * kSceneDataTransmissionOffset, sizeof(TransmissionParamsBlock)} 的 eUniformBuffer。
+	 * 消费者 = 透明段（transparent.frag 用 viewport 把 svPosition 折成屏幕 uv）。
+	 */
+	[[nodiscard]] uint32_t transmissionParamsSlot() { ensure(); return sceneTransmissionSlot; }
+
+	/**
 	 * 逐对象世界矩阵表 SSBO 子范围槽号（类型化迁移 批 T1，shader 端 binding 23；
 	 * PipelineBindings::slotObjectMatrices）。描述符内容 = {buffer 基址 +
 	 * kSceneDataObjectMatrixOffset, kSceneDataObjectMatrixBytes} 的 eStorageBuffer——
@@ -1154,6 +1103,14 @@ export class SceneDataService {
 	[[nodiscard]] uint32_t objectClusterRangeSlot() {
 		ensure();  // 幂等取号（同 wetSlot）
 		return sceneObjectClusterRangeSlot;
+	}
+
+	/** P2a：逐对象材质扩展表 SSBO 子范围槽号（shader 端 binding 54；同 objectMatrixSlot
+	 *  形态）。描述符 = {buffer 基址 + kSceneDataObjectMaterialExtOffset, kSceneDataObjectMaterialExtBytes}，
+	 *  长度**含尾部哨兵**（越界索引读到 poison 而非 buffer 外 UB）。 */
+	[[nodiscard]] uint32_t objectMaterialExtSlot() {
+		ensure();  // 幂等取号（同 wetSlot）
+		return sceneObjectMaterialExtSlot;
 	}
 
 	/** RTGI 探针网格参数区 UBO 子范围槽号（shader 端 binding 35；同 wetSlot 形态）。
@@ -1187,7 +1144,7 @@ export class SceneDataService {
 	/** 区槽总数（含全区 scene.data 本身）= ensure 领槽数 = writeRegionDescriptors 行数。
 	 *  🔴 每迁一区 +1 时**只改这一处**：四张 std::array 都以它取尺寸，漏写描述符行会
 	 *  编译失败（初始化列表元素多于 N），而不是留到运行期读脏槽。 */
-	static constexpr size_t kRegionSlotCount = 16;  // 水面 v0：+Water(53) 一条 UBO
+	static constexpr size_t kRegionSlotCount = 18;  // P2a：+MaterialExt(54)；P2b：+Transmission(56)
 
 	/**
 	 * 全部区槽描述符一次写（ensure 领槽后调用；实现见文件下方）。
@@ -1215,10 +1172,12 @@ export class SceneDataService {
 	uint32_t sceneObjectMvpSlot = 0;  // MVP 表 SSBO 子范围槽号（批 T1，binding 25）
 	uint32_t sceneObjectDrawSlot = 0;  // 绘制属性表 SSBO 子范围槽号（批 T1，binding 26）
 	uint32_t sceneObjectClusterRangeSlot = 0;  // 簇区间表 SSBO 子范围槽号（批 T1，binding 33）
+	uint32_t sceneObjectMaterialExtSlot = 0;  // 材质扩展表 SSBO 子范围槽号（P2a，binding 54）
 	uint32_t sceneRtgiSlot = 0;  // RTGI 网格参数区 UBO 子范围槽号（binding 35）
 	uint32_t sceneObjectSkinSlot = 0;  // 蒙皮表 SSBO 子范围槽号（binding 58，骨骼动画 B1b）
 	uint32_t sceneJointPaletteSlot = 0;  // 关节调色板 SSBO 子范围槽号（binding 59，骨骼动画 B1b）
 	uint32_t sceneWaterSlot = 0;  // 水面参数区 UBO 子范围槽号（binding 53，水面 v0）
+	uint32_t sceneTransmissionSlot = 0;  // 透射参数区 UBO 子范围槽号（binding 56，P2b）
 	bool sceneDataReady = false;  // 就绪标记（ensure 幂等守卫）
 };
 
@@ -1335,11 +1294,13 @@ inline void SceneDataService::ensure() {
 	sceneObjectMvpSlot = allocRuntimeSlot("scene.object_mvps");  // binding 25
 	sceneObjectDrawSlot = allocRuntimeSlot("scene.object_draws");  // binding 26
 	sceneObjectClusterRangeSlot = allocRuntimeSlot("scene.object_cluster_ranges");  // binding 33
+	sceneObjectMaterialExtSlot = allocRuntimeSlot("scene.object_material_exts");  // binding 54（P2a）
 	sceneRtgiSlot = allocRuntimeSlot("scene.rtgi");  // binding 35：RTGI 网格参数（light.frag）
 	// 骨骼动画 B1b：两条新尾区各领一枚 SSBO 子范围槽（与批 T1 四张表同型）
 	sceneObjectSkinSlot = allocRuntimeSlot("scene.object_skins");    // binding 58
 	sceneJointPaletteSlot = allocRuntimeSlot("scene.joint_palettes");  // binding 59
 	sceneWaterSlot = allocRuntimeSlot("scene.water");  // binding 53：水面 v0 参数区
+	sceneTransmissionSlot = allocRuntimeSlot("scene.transmission");  // binding 56：透射参数区（P2b）
 
 	writeRegionDescriptors();
 	sceneDataReady = true;
@@ -1377,9 +1338,11 @@ inline void SceneDataService::writeRegionDescriptors() {
 		{base + kSceneDataMvpTableOffset, kSceneDataMvpTableBytes},  // — binding 25
 		{base + kSceneDataDrawTableOffset, kSceneDataDrawTableBytes},  // — binding 26
 		{base + kSceneDataClusterRangeOffset, kSceneDataClusterRangeBytes},  // — binding 33
+		{base + kSceneDataObjectMaterialExtOffset, kSceneDataObjectMaterialExtBytes},  // — binding 54
 		{base + kSceneDataRtgiOffset, sizeof(RtgiParamsBlock)},  // — binding 35
 		{base + kSceneDataObjectSkinOffset, kSceneDataObjectSkinBytes},  // — binding 58
-		{base + kSceneDataJointPaletteOffset, kSceneDataJointPaletteBytes}, {base + kSceneDataWaterOffset, sizeof(WaterParamsBlock)}}};  // binding 59 / 53
+		{base + kSceneDataJointPaletteOffset, kSceneDataJointPaletteBytes}, {base + kSceneDataWaterOffset, sizeof(WaterParamsBlock)},
+		{base + kSceneDataTransmissionOffset, sizeof(TransmissionParamsBlock)}}};  // binding 59 / 53 / 56
 	std::array<vk::DescriptorType, kRegionSlotCount> types{{
 		vk::DescriptorType::eUniformBuffer,  // 头区
 		vk::DescriptorType::eUniformBuffer,  // 湿面
@@ -1393,14 +1356,18 @@ inline void SceneDataService::writeRegionDescriptors() {
 		vk::DescriptorType::eStorageBuffer,  // 对象 MVP 表
 		vk::DescriptorType::eStorageBuffer,  // 对象绘制属性表
 		vk::DescriptorType::eStorageBuffer,  // 对象簇区间表
+		vk::DescriptorType::eStorageBuffer,  // 材质扩展表（P2a）
 		vk::DescriptorType::eUniformBuffer,  // RTGI 网格参数
 		vk::DescriptorType::eStorageBuffer,  // 蒙皮表（B1b）
-		vk::DescriptorType::eStorageBuffer, vk::DescriptorType::eUniformBuffer}};  // 关节调色板（B1b）+ 水面参数（binding 53）
+		vk::DescriptorType::eStorageBuffer, vk::DescriptorType::eUniformBuffer,
+		vk::DescriptorType::eUniformBuffer}};  // 关节调色板（B1b）+ 水面参数（53）+ 透射参数（56）
 	std::array<uint32_t, kRegionSlotCount> slots{{sceneHeaderSlot, sceneWetSlot,
 		sceneIrradianceSlot, sceneLightArraySlot, sceneShadowViewProjSlot, sceneShadowParamsSlot,
 		sceneSsrSlot, sceneTaaSlot, sceneObjectMatrixSlot,
 		sceneObjectMvpSlot, sceneObjectDrawSlot, sceneObjectClusterRangeSlot,
-		sceneRtgiSlot, sceneObjectSkinSlot, sceneJointPaletteSlot, sceneWaterSlot}};  // 59 + 53
+		sceneObjectMaterialExtSlot,
+		sceneRtgiSlot, sceneObjectSkinSlot, sceneJointPaletteSlot, sceneWaterSlot,
+		sceneTransmissionSlot}};  // 54 + 59 + 53 + 56
 	std::array<vk::ResourceDescriptorInfoEXT, kRegionSlotCount> descs{};
 	std::array<vk::HostAddressRangeEXT, kRegionSlotCount> dsts{};
 	const vk::DeviceSize heapStride = kernel.getDescriptorHeap().getDescriptorSize();

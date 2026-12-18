@@ -13,15 +13,16 @@
  * double 用最短往返表示，逐条钉死。
  *
  * ## 格式版本
- * `cell_map_version` = 整份 doc 的格式/语义版本，当前只认 `kCellMapVersion = 1`。
- * v1 的定稿契约包含地形列/links 与可选 provenance（`terrain_mesh` / `terrain_mesh_hash`）；
- * 此后再新增字段/改变语义时升版本，旧版本先明确拒绝并点名版本号，不自动迁移（迁移函数
- * 另写）。未知键（含未来版本的新键）始终响亮拒绝，不静默忽略。旧式 `terrain_source` 只作
- * 导入/迁移输入（`mesh_terrain_io` 合并后写回为自包含 doc），不是 canonical v1 运行时形态。
+ * `cell_map_version` = 整份 doc 的格式/语义版本，当前只认 `kCellMapVersion = 2`。
+ * v2 = v1 的地形列/links + 可选 provenance + 可选 `style` 基础风格段（P4，逐字段可选覆盖
+ * environment/light/exposure/ao/cutaway；缺省 = 不覆盖场景档/资产默认）。**v1 直接拒绝、
+ * 不迁移**（旧地图重做；读取器点名当前版本与要求版本，不静默补默认 style）。未知键
+ * （含未来版本的新键）始终响亮拒绝，不静默忽略。旧式 `terrain_source` 只作导入/迁移输入
+ * （`mesh_terrain_io` 合并后写回为自包含 doc），不是 canonical v2 运行时形态。
  *
  * ## 规范化字节契约
- * - 固定键序：`cell_map_version` → 可选 `terrain_mesh`/`terrain_mesh_hash` → 表头 →
- *   三列 RLE → `placements` → `links`；4 空格缩进、LF 换行、无尾随空白、无时间戳/随机数；
+ * - 固定键序：`cell_map_version` → 可选 `style` → 可选 `terrain_mesh`/`terrain_mesh_hash`
+ *   → 表头 → 三列 RLE → `placements` → `links`；4 空格缩进、LF 换行、无尾随空白、无时间戳/随机数；
  * - RLE 相邻同值必合并，空列不可能出现（合法地图宽高 > 0）；
  * - placements 按 id 升序、links 按 (from, from_level, to, to_level, kind) 升序；
  * - 可选 provenance 必须成对（mesh 非空、hash 40 位小写十六进制）；
@@ -62,12 +63,31 @@ import mesh_cell_map;
 namespace RGL {
 
 /** 当前唯一支持的 cell_map doc 格式版本。 */
-export inline constexpr uint32_t kCellMapVersion = 1;
+export inline constexpr uint32_t kCellMapVersion = 2;
 
 /** 键名单一来源（顶层 / placement 嵌套 / link 嵌套；writer 与 lint 共用）。 */
 namespace wire_keys {
 
 constexpr std::string_view Version = "cell_map_version";
+constexpr std::string_view Style = "style";
+constexpr std::string_view Environment = "environment";
+constexpr std::string_view Hdr = "hdr";
+constexpr std::string_view HdrSize = "hdr_size";
+constexpr std::string_view Intensity = "intensity";
+constexpr std::string_view Light = "light";
+constexpr std::string_view Direction = "direction";
+constexpr std::string_view Color = "color";
+constexpr std::string_view Ambient = "ambient";
+constexpr std::string_view Exposure = "exposure";
+constexpr std::string_view Ao = "ao";
+constexpr std::string_view Strength = "strength";
+constexpr std::string_view Cutaway = "cutaway";
+constexpr std::string_view Enabled = "enabled";
+constexpr std::string_view Auto = "auto";
+constexpr std::string_view HiddenGroups = "hidden_groups";
+constexpr std::string_view VecX = "x";
+constexpr std::string_view VecY = "y";
+constexpr std::string_view VecZ = "z";
 constexpr std::string_view TerrainSource = "terrain_source";
 constexpr std::string_view TerrainMesh = "terrain_mesh";
 constexpr std::string_view TerrainMeshHash = "terrain_mesh_hash";
@@ -110,11 +130,25 @@ constexpr std::string_view Kind = "kind";
  * （`rgl/app/main_cell_map.cppm` 的 parseCellMapSource），合并产物写回自包含 doc（无该键）。
  */
 export constexpr std::string_view kCellMapKeys[]{
-	wire_keys::Version, wire_keys::TerrainMesh, wire_keys::TerrainMeshHash,
+	wire_keys::Version, wire_keys::Style, wire_keys::TerrainMesh, wire_keys::TerrainMeshHash,
 	wire_keys::TerrainSource, wire_keys::UnitMeters, wire_keys::LevelHeight,
 	wire_keys::OriginX, wire_keys::OriginZ, wire_keys::BaseY, wire_keys::Width,
 	wire_keys::Height, wire_keys::LevelRuns, wire_keys::FlagsRuns, wire_keys::TerrainRuns,
 	wire_keys::Placements, wire_keys::Links};
+
+/** 基础风格嵌套表白名单（P4；各自未知键同样响亮拒绝）。 */
+export constexpr std::string_view kStyleKeys[]{
+	wire_keys::Environment, wire_keys::Light, wire_keys::Exposure, wire_keys::Ao,
+	wire_keys::Cutaway};
+export constexpr std::string_view kStyleEnvironmentKeys[]{
+	wire_keys::Hdr, wire_keys::HdrSize, wire_keys::Intensity};
+export constexpr std::string_view kStyleLightKeys[]{
+	wire_keys::Direction, wire_keys::Color, wire_keys::Intensity, wire_keys::Ambient};
+export constexpr std::string_view kStyleAoKeys[]{wire_keys::Strength};
+export constexpr std::string_view kStyleCutawayKeys[]{
+	wire_keys::Enabled, wire_keys::Auto, wire_keys::HiddenGroups};
+export constexpr std::string_view kStyleVec3Keys[]{
+	wire_keys::VecX, wire_keys::VecY, wire_keys::VecZ};
 
 /** terrain doc 指向 sidecar 的可选键（值 = 同目录相对文件名，如 "terrain.rgl.lua"）。 */
 export constexpr std::string_view kTerrainSourceKey = wire_keys::TerrainSource;

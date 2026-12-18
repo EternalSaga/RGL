@@ -2,13 +2,13 @@ import model;
 import material;  // 统一 push constant（DrawArgs 超集）
 import scene;     // 场景级 bindless（binding 23 对象矩阵表，worldPos/worldNormal）
 import scene_tables;  // 批 T1：逐对象四张表 StructuredBuffer 读取面（binding 23/25/26/33）
-import normalmap;  // Phase 8 方案 A：normal 贴图标准 TBN + DX flip-G 解码（binding 6/7 消费）
+import normalmap;  // Phase 8 方案 A：normal 贴图标准 TBN + 逐对象 Y 约定解码（P2a，binding 6/7 消费）
 
 // Phase 7 D1：G-buffer 几何 pass fragment。复用 model.mesh.slang（同 ModelVertexOutput、
 // 同绑定 binding0 顶点/1 baseColorTex/2 sampler/3 空位/6 normalTex/7 ormTex），
 // **不做光照**——只把材质几何/外观属性写进 4 个 MRT，供 light pass 光照。材质数据与
 // 与已删除的 forward 路严格同源（历史对偶；albedo = baseColor.rgb × baseColorTexture；法线 = 导数 TBN 后世界
-// 法线 oct 编码（Phase 8 ③a normal 贴图，DX flip-G + Z 重建）；metal/rough = 材质 factor
+// 法线 oct 编码（Phase 8 ③a normal 贴图，逐对象 Y 约定 + Z 重建）；metal/rough = 材质 factor
 // × ORM 贴图 B/G 通道（Phase 8 ③a））——D1 判据史 = deferred 与 forward 单灯着色等价（forward 已随刀②.2 删除）。
 //
 // Phase 8 批次 F：材质类别宏 → emissive.a 通道（light pass 按类分支复刻已删除的 forward 专属
@@ -40,8 +40,10 @@ import material_class;
 // MRT 布局（= deferred 图 pass.colors 顺序 = color index，格式见 render_graph deferred desc）：
 //   SV_Target0 albedo      RGBA8_SRGB         (linear 值写入，硬件 sRGB 编码)
 //   SV_Target1 normal      RG16_SNORM         (octahedral 编码，范围 [-1,1])
-//   SV_Target2 worldPos    RGBA32_SFLOAT      (世界空间位置，.xyz；RGBA32 系 RADV 对 RGB32_SFLOAT
-//                                              采样报 FORMAT_NOT_SUPPORTED 的规避——spec 上 RGB32 可采样，见 devlog 勘误)
+//   SV_Target2 worldPos    RGBA32_SFLOAT      (世界空间位置 .xyz；.w = objectIndex，P2a 起
+//                                              light.frag 经它索引 per-object 材质扩展表；
+//                                              RGBA32 系 RADV 对 RGB32_SFLOAT 采样报
+//                                              FORMAT_NOT_SUPPORTED 的规避——spec 上 RGB32 可采样，见 devlog 勘误)
 //   SV_Target3 metalRough  RGBA8_UNORM        (.r=metallic .g=roughness，[0,1] 直存 unorm)
 //   SV_Target4 emissive    RGBA16_SFLOAT      (Phase 8 剩余批次 B：HDR 自发光 = emissiveFactor ×
 //                                              emissiveTexture，与已删除的 forward 相加项同源；16F 保 HDR 域)
@@ -112,6 +114,8 @@ void main(
 {
     float4 texel = baseColorTexture.Sample(baseColorSampler, input.uv);
     const ObjectDraw od = readObjectDraw(drawArgs.objectIndex);  // Phase 7b+：材质进 heap
+    // P2a：材质扩展（法线 Y 约定；clearcoat/sheen 只进光照，**不写 G-buffer**）。
+    const ObjectMaterialExt ext = readObjectMaterialExt(drawArgs.objectIndex);
     float3 albedo = od.baseColor.rgb * texel.rgb;
     // Phase 8 C1：MASK cutout（同已删除的 forward model_pbr_ibl；cutoff = od.emissive.w，0 = 不测）
     if (od.alphaDiscard(od.baseColor.a * texel.a))
@@ -123,10 +127,12 @@ void main(
     float3 N = geoN;
 
     // Phase 8 ③a：ORM 贴图（G=roughness B=metallic，R=AO 采样不应用，白纹理回落 factor）
-    // + normal 贴图（导数 TBN，DX flip-G + Z 重建）——公式与已删除的 forward model_pbr_ibl
+    // + normal 贴图（标准 TBN，逐对象 Y 约定 + Z 重建）——公式与已删除的 forward model_pbr_ibl
     // 严格同源（历史对偶；当年 G-buffer 与 forward 的等价性依赖此）
     float4 orm = ormTexture.Sample(baseColorSampler, input.uv);
-    float3 tangentNormal = decodeNormalDx(normalTexture.Sample(baseColorSampler, input.uv));
+    // P2a：法线 Y 约定逐对象（标准 glTF +Y 缺省；旧 DirectX 资产经显式兼容标记 = −1）。
+    float3 tangentNormal = decodeTangentNormal(normalTexture.Sample(baseColorSampler, input.uv),
+        ext.tangentNormalYSign());
     // Phase 8 方案 A：标准 TBN（CPU 烘切线 + GS + 手性，无导数）——掠射角白噪点根治
     N = applyNormalMapTBN(N, worldTangent(M, input.tangentOS), tangentNormal);
     // Phase 8 C1：doubleSided 背面法线翻向（同已删除的 forward 路；cull 开时恒真 = 无副作用）
@@ -187,7 +193,10 @@ void main(
 
     outAlbedo = float4(albedo, 1.0);
     outNormal = octEncode(N);
-    outWorldPos = float4(P, 0.0);
+    // .w = objectIndex（P2a）：light.frag 是固定全屏 pass、本身没有对象身份，靠这一格把
+    // per-object 材质扩展表的下标带到光照段（读方 = light.frag，只用 .w，.xyz 语义不变）。
+    // 4096 个槽远小于 float 的精确整数域（2^24），写读往返逐位精确。
+    outWorldPos = float4(P, float(drawArgs.objectIndex));
     outMetalRough = float4(metallic, roughness, 0.0, 1.0);
     // Phase 8 剩余批次 B：emissive HDR 写第 5 G-buffer（binding 8 已烘焙进模型条目，此前空转）
     // .a = 材质类别（逐物体 od.materialClass，刀 B；light.frag 按具名 enum 谓词消费）。

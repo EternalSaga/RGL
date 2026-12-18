@@ -746,9 +746,13 @@ export class Renderer {
 	 * @param purpose 克隆用途（picking = 整段重放；highlight = 按 objectSlot 集合过滤）
 	 * @param slotFilter 空 span = 不过滤（picking）；非空 = 只重放 objectSlot ∈ 集合的
 	 *   draw（判据 = highlightMatches；选中实体及其子树由 render_list 展开）
+	 * @param includeTransparent true = picking 也重放透明段（P3：主相机全段身份输出——opaque 先写、
+	 *   透明段按远→近后写且深度只测不写，前方透明面覆盖背景 id；隐藏组已由 render_list 挡在
+	 *   calls 之外）。highlight 保持 false（高亮只针对 opaque 选择集）。
 	 */
 	void replayClonedPass(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
-		ClonePurpose purpose, std::span<const uint32_t> slotFilter);
+		ClonePurpose purpose, std::span<const uint32_t> slotFilter,
+		bool includeTransparent = false);
 	/**
 	 * D 批（债-35 ②）：蒙皮速度 prepass 的克隆重放。逐 opaque 段 draw，只重放
 	 * `objectSkins[objectIndex].jointCount > 0` 的蒙皮实例（非动画对象**零 draw** ⟹ 逐字节不变），

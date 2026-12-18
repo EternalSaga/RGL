@@ -1,4 +1,5 @@
 import scene;    // SceneLight/readSceneLight（共享 eyePos/ambient，头区 UBO binding 22）
+import scene_tables;  // P2a：per-object 材质扩展表读取面（binding 54，readObjectMaterialExt）
 import lights;   // 多灯载体（binding 24）；readLightCount/readGpuLight 的**调用点**已随刀0 进 pbr
 import sky;      // 天穹射线重建：skyClipToWorld（读 @64 invViewProj）——sky 背景合成（@64 字段名 skyboxInvViewProj 的来历 = 已删的 forward skybox pass，契约字段保留）
 import shadow;   // Phase 11 批 11.2：级联阴影采样（binding 12/13；forward 三个光照风格曾与本路共用，已随刀②.2 删除）
@@ -147,7 +148,11 @@ float4 main(LightInput input) : SV_Target0
     float2 uv = input.uv;
     float3 albedo = albedoTex.Sample(gbufferSampler, uv).rgb;
     float3 N = octDecode(normalTex.Sample(gbufferSampler, uv).xy);
-    float3 P = positionTex.Sample(gbufferSampler, uv).xyz;
+    // .w = objectIndex（deferred_geometry 写的对象身份）：本 pass 是固定全屏 pass，没有别的
+    // 对象身份来源；per-object 材质扩展表（binding 54）靠它索引。天空像素 .w = 0 且下面
+    // 天空分支早退，不会用它。
+    float4 posSample = positionTex.Sample(gbufferSampler, uv);
+    float3 P = posSample.xyz;
     float4 mr = metalRoughTex.Sample(gbufferSampler, uv);
     float metallic = clamp(mr.r, 0.0, 1.0);
     float roughness = clamp(mr.g, 0.04, 1.0);
@@ -218,6 +223,9 @@ float4 main(LightInput input) : SV_Target0
     // 几何像素 ambient 项（Phase 8 批次 ④a 完整版 IBL）：算式本体在 pbr.shadeAmbient
     //（2026-10-18 刀0 抽出，与透明 frag 同源；逐式理由——Lambert 1/π、植被 env 镜面归零、
     //  mipRange=0 回落常 ambient——写在该函数注释里）
+    // P2a：per-object 材质扩展（clearcoat/sheen/法线约定）。天空已在上面早退，这里才读表。
+    const ObjectMaterialExt ext
+        = readObjectMaterialExt(uint(posSample.w + 0.5));
     // AO 施加点（选路键 = configs/runtime.lua `ao.mode`，两条通道**互斥**）：
     //   ssao → 只乘 **IBL 漫反射**（下面 shadeAmbient 那一支），GI 项乘 1.0；
     //   rtao → 只乘 **GI 间接漫反射**（再下面那一支），IBL 漫反射乘 1.0。
@@ -244,7 +252,7 @@ float4 main(LightInput input) : SV_Target0
     const bool giConsumed = rtgiGridReady();
     const float iblDiffuseWeight = giConsumed ? 0.0 : 1.0;
     float3 color = shadeAmbient(envMapL, envSamplerL, N, V, albedo, metallic, roughness,
-        mc, env, shared.ambient, aoOnIbl, iblDiffuseWeight);
+        mc, env, shared.ambient, aoOnIbl, iblDiffuseWeight, ext);
     // RTGI 静态烘焙的间接漫反射（单次弹射、**只含命中面**）：E_GI / π · albedo（Lambert，
     // 与 shadeAmbient 的漫反射项同一 1/π 口径）。🔴 **rtao 档才乘 AO**（`aoOnGi`）：SSAO 那一条
     // 通道乘的是「还没被 GI 记账的天空/环境光」，两条通道各乘一项、不双施（债-184 的修法本体，
@@ -302,7 +310,7 @@ float4 main(LightInput input) : SV_Target0
     // 直接光多灯循环（Phase 8 ③）——算式本体在 pbr.shadeLights（刀0 抽出）。🔴 color 作**初值
     // 累加**进去（不是「返回直接光再相加」）：浮点结合律不成立，抽出前后必须逐次同序
     color = shadeLights(color, N, V, P, albedo, metallic, roughness, mc, shadowFactor,
-        pointVisibility, shared);
+        pointVisibility, shared, ext);
     // ── ReSTIR DI 的点光源直出（门 = scene data finalParams.y，CPU 真值 = 图事实
     // `rtgiDiDecorated`）────────────────────────────────────────────────────────────
     // `rtgi_di_out` 里是 **出射 radiance**：`BRDF·cos·L·visibility·weightSum`（diffuse+specular

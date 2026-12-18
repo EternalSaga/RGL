@@ -69,6 +69,26 @@ export inline constexpr std::string_view kWaterOutName = "water_out";
 export inline constexpr std::string_view kWaterOutFormat = kSceneHdrFormat;
 
 /**
+ * 标准透射（P2b，`material.transmission` 特性）的附件 + pass 契约（单一真相源）。
+ *
+ * `transmission_color` = 透明段着色前那份**已着色背景副本**（rgba16_sfloat、全分辨率、
+ * storageImage=true）：`transmission_copy` compute pass 从 `scene_hdr` 逐像素拷来，透明段
+ * （`transparent.frag` 的 transmission 分支）按屏幕 uv 采样它当折射背景。`transmission_copy`
+ * 插在 `transparent` 之前（它要读的是 light 之后、透明叠加之前的成片）。
+ *
+ * 格式复用 `kSceneHdrFormat`：同一线性 HDR 域，且新开格式要在词表/frame_capture/截图落盘
+ * 三处同时挂号（理由 → `kWaterOutName` 那段）。
+ *
+ * 消费方 = `planMaterialTransmission`（图声明）+ `ensureTransmissionColorSlot`（启动期建 RT +
+ * sampled/storage 双槽，仅在透射装饰落图时调）+ `TransmissionCopyPass`（storage 槽烘进
+ * compute mapping）+ `addModelEntry`/`addMeshletEntry`（transmission_color 的 sampled 槽烘进
+ * binding 55；特性关 = 1×1 白纹理槽）。
+ */
+export inline constexpr std::string_view kTransmissionColorName = "transmission_color";
+export inline constexpr std::string_view kTransmissionColorFormat = kSceneHdrFormat;
+export inline constexpr std::string_view kTransmissionCopyPassName = "transmission_copy";
+
+/**
  * Phase 11 批 11.4：SSAO 附件契约（单一真相源）——ao 遮蔽量 RT（r8_unorm offscreen），
  * ao pass（state="ao"）写、tonemap pass 采样施加。消费方 = 内建 deferred 图描述 +
  * ensureAoSlot（启动期建 RT + 采样堆槽）+ addTonemapEntry（烘焙 binding 6）。

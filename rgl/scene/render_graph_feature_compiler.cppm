@@ -197,6 +197,18 @@ export [[nodiscard]] RgFeaturePlan planMeshletCull(const RgGraphDesc& desc,
 export [[nodiscard]] RgFeaturePlan planWater(const RgGraphDesc& desc, const RgPlanInput& input);
 
 /**
+ * 标准透射的计划函数（P2b）：append `transmission_color` + 在透明段前插 compute pass
+ * `transmission_copy`（读 scene_hdr 写副本）+ 给透明段追加 `transmission_color` 的 sampleRead
+ * 输入。缺透明段 = `missingAnchor`；多个透明段 = `ambiguousAnchor`；缺 scene_hdr / deferred
+ * light = `missingRole` / `missingAnchor`。已接过 = 空 ops。
+ * @param desc 当前工作图（只读）
+ * @param input 计划输入（本计划忽略；透射参数在 per-object 材质扩展表）
+ * @return 编辑 ops
+ */
+export [[nodiscard]] RgFeaturePlan planMaterialTransmission(const RgGraphDesc& desc,
+	const RgPlanInput& input);
+
+/**
  * 查某实现的计划函数。
  * @param featureId 实现 id（例："velocity" / "point_shadows.rt"）
  * @param provider 可选外部 provider（W2b：Lua plan）；空 = 只查静态 C++ 表

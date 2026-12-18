@@ -31,6 +31,7 @@ import render_graph_features;
 import render_graph_feature_compiler;
 import runtime_config;
 import shadow_config;
+import pass_vocabulary;  // kTransmissionCopyState（P2b 透射副本的 compute state 名）
 
 namespace RGL {
 namespace {
@@ -666,12 +667,14 @@ TEST_CASE("point_shadows plan 的形状契约（golden）：与 contact_shadow �
 		return in.attachment == std::string{kPointShadowName};
 	}) == 1);
 
-	// ③b 纯增量：除「表末多一张附件 + light 前多一条 pass + light 末尾多一条输入」之外全图不动
-	//     （与 contact 那条同一条判据；旧函数的等价用例比的正是这个，删掉就是净减覆盖）。
+	// ③b 纯增量：除「表末多一张附件 + light 前多一条 pass + light 末尾多一条输入 +
+	//     transparent 末尾多一条 point_shadow 输入（P2b：透射分支要接收点光可见度）」之外
+	//     全图不动（与 contact 那条同一条判据；旧函数的等价用例比的正是这个，删掉就是净减覆盖）。
 	for (size_t i = 0, j = 0; i < base.passes.size(); ++i) {
 		if (j == psIdx)
 			++j;
-		if (j == lightIdx) {
+		// light 与 transparent 是消费者：各多一条输入（下面单独断言），标量字段仍逐项比。
+		if (j == lightIdx || base.passes[i].name == "transparent") {
 			visitPassFields(base.passes[i], d.passes[j],
 				[&](std::string_view field, const auto& x, const auto& y) {
 					CHECK_MESSAGE(x == y, "base pass[" << i << "] " << field);
@@ -681,6 +684,15 @@ TEST_CASE("point_shadows plan 的形状契约（golden）：与 contact_shadow �
 		}
 		checkSamePass(base.passes[i], d.passes[j], i);
 		++j;
+	}
+	// P2b：透明段恰好一条 point_shadow 输入（排在既有输入末尾）。
+	{
+		const size_t trIdx = indexOfPass(d, "transparent");
+		const size_t baseTrIdx = indexOfPass(base, "transparent");
+		REQUIRE(trIdx != std::string_view::npos);
+		REQUIRE(baseTrIdx != std::string_view::npos);
+		REQUIRE(d.passes[trIdx].inputs.size() == base.passes[baseTrIdx].inputs.size() + 1);
+		CHECK(d.passes[trIdx].inputs.back().attachment == std::string{kPointShadowName});
 	}
 	for (size_t i = 0; i < base.attachments.size(); ++i)
 		checkSameAttachment(base.attachments[i], d.attachments[i], i);
@@ -700,6 +712,8 @@ TEST_CASE("point_shadows plan 的形状契约（golden）：与 contact_shadow �
 	};
 	CHECK(countIn(both.passes[bothLight], kContactShadowName) == 1);
 	CHECK(countIn(both.passes[bothLight], kPointShadowName) == 1);
+	// P2b：透明段也恰好一条 point_shadow 读边（两枚特性各加各的，互不覆盖）。
+	CHECK(countIn(both.passes[indexOfPass(both, "transparent")], kPointShadowName) == 1);
 	CHECK(both.passes[bothLight].inputs.back().attachment == std::string{kPointShadowName});
 
 	// ⑤ 阳性锚点：两张图各自整图可编译。
@@ -707,6 +721,118 @@ TEST_CASE("point_shadows plan 的形状契约（golden）：与 contact_shadow �
 	CHECK_MESSAGE(compiled.has_value(), errOf(compiled));
 	const auto bothCompiled = compileRenderGraph(both);
 	CHECK_MESSAGE(bothCompiled.has_value(), errOf(bothCompiled));
+}
+
+TEST_CASE("material.transmission plan 的形状契约（golden）：透明段前插背景副本 + 透明段采样"
+	" + 幂等 + 四条拒绝") {
+	const RgGraphDesc base = baseGraph();
+	RgGraphDesc d = baseGraph();
+	REQUIRE_FALSE(applyPlanned(d, "material.transmission").refused());
+
+	// ① 附件：rgba16_sfloat、storageImage=true（compute 写），挂表末。
+	REQUIRE(d.attachments.size() == base.attachments.size() + 1);
+	const size_t attIdx = indexOfAttachment(d, kTransmissionColorName);
+	REQUIRE(attIdx != std::string_view::npos);
+	CHECK(attIdx == d.attachments.size() - 1);
+	CHECK(d.attachments[attIdx].kind == RgAttachmentKind::offscreen);
+	CHECK(d.attachments[attIdx].format == std::string{kTransmissionColorFormat});
+	CHECK(d.attachments[attIdx].storageImage);
+	CHECK_FALSE(d.attachments[attIdx].history);
+
+	// ② pass：compute，紧贴 transparent 之前（读的是 light 之后、透明叠加之前的成片）。
+	REQUIRE(d.passes.size() == base.passes.size() + 1);
+	const size_t trIdx = indexOfPass(d, kTransmissionCopyPassName);
+	const size_t transparentIdx = indexOfPass(d, "transparent");
+	REQUIRE(trIdx != std::string_view::npos);
+	REQUIRE(transparentIdx != std::string_view::npos);
+	CHECK(trIdx + 1 == transparentIdx);
+	const auto& pass = d.passes[trIdx];
+	CHECK(pass.kind == RgPassKind::compute);
+	CHECK(pass.state == std::string{kTransmissionCopyState});
+	CHECK(pass.compute.dispatch == RgComputeDispatch::imageExtent);
+	CHECK(pass.compute.sizeFrom == std::string{kTransmissionColorName});
+	CHECK(pass.compute.workgroup == std::array<uint32_t, 3>{8u, 8u, 1u});
+	REQUIRE(pass.outputs.size() == 1);
+	CHECK(pass.outputs[0].attachment == std::string{kTransmissionColorName});
+	CHECK(pass.outputs[0].usage == RgUsage::storageImageWrite);
+	CHECK(pass.outputs[0].loadOp == RgLoadOp::clear);
+	CHECK(pass.outputs[0].storeOp == RgStoreOp::store);
+	REQUIRE(pass.inputs.size() == 1);
+	CHECK(pass.inputs[0].attachment == std::string{kSceneHdrName});
+	CHECK(pass.inputs[0].usage == RgUsage::sampleRead);
+
+	// ③ 消费者：透明段末尾恰好一条 transmission_color 读边。
+	const auto& transparent = d.passes[transparentIdx];
+	const auto& baseTransparent = base.passes[indexOfPass(base, "transparent")];
+	REQUIRE(transparent.inputs.size() == baseTransparent.inputs.size() + 1);
+	CHECK(transparent.inputs.back().attachment == std::string{kTransmissionColorName});
+	CHECK(transparent.inputs.back().usage == RgUsage::sampleRead);
+	CHECK(std::ranges::count_if(transparent.inputs, [&](const RgPassAttachment& in) {
+		return in.attachment == std::string{kTransmissionColorName};
+	}) == 1);
+
+	// ④ 纯增量：除「表末多一张附件 + 透明前多一条 pass + 透明段末尾多一条输入」之外全图不动。
+	for (size_t i = 0, j = 0; i < base.passes.size(); ++i) {
+		if (j == trIdx)
+			++j;
+		if (base.passes[i].name == "transparent") {
+			visitPassFields(base.passes[i], d.passes[j],
+				[&](std::string_view field, const auto& x, const auto& y) {
+					CHECK_MESSAGE(x == y, "base pass[" << i << "] " << field);
+				});
+			++j;
+			continue;
+		}
+		checkSamePass(base.passes[i], d.passes[j], i);
+		++j;
+	}
+	for (size_t i = 0; i < base.attachments.size(); ++i)
+		checkSameAttachment(base.attachments[i], d.attachments[i], i);
+
+	// ⑤ 幂等：同一张图上再算一次 = 空 ops（不是再插一条）。
+	const RgPlanInput input{};
+	const RgFeaturePlan again = planMaterialTransmission(d, input);
+	CHECK_FALSE(again.refusal.refused());
+	CHECK(again.ops.empty());
+
+	// ⑥ 阳性锚点：整图可编译（读先于写、布局链自洽）。
+	const auto compiled = compileRenderGraph(d);
+	CHECK_MESSAGE(compiled.has_value(), errOf(compiled));
+
+	// ⑦ 拒绝面（每条都先构造坏图，再断言 code）。
+	const auto planOf = [](const RgGraphDesc& g) {
+		return featurePlanFunction("material.transmission")(g, RgPlanInput{});
+	};
+	const auto erasePassNamed = [](RgGraphDesc& g, std::string_view name) {
+		for (auto it = g.passes.begin(); it != g.passes.end();)
+			it = it->name == name ? g.passes.erase(it) : it + 1;
+	};
+	const auto eraseAttachmentNamed = [](RgGraphDesc& g, std::string_view name) {
+		for (auto it = g.attachments.begin(); it != g.attachments.end();)
+			it = it->name == name ? g.attachments.erase(it) : it + 1;
+	};
+	{
+		RgGraphDesc noTransparent = baseGraph();
+		erasePassNamed(noTransparent, "transparent");
+		CHECK(planOf(noTransparent).refusal.code == RgRefusalCode::missingAnchor);
+	}
+	{
+		RgGraphDesc noLight = baseGraph();
+		erasePassNamed(noLight, "light");
+		CHECK(planOf(noLight).refusal.code == RgRefusalCode::missingAnchor);
+	}
+	{
+		RgGraphDesc noHdr = baseGraph();
+		eraseAttachmentNamed(noHdr, kSceneHdrName);
+		CHECK(planOf(noHdr).refusal.code == RgRefusalCode::missingRole);
+	}
+	{
+		RgGraphDesc twoTransparent = baseGraph();
+		RgPassDesc second = *findPass(twoTransparent, "transparent");
+		second.name = "transparent_second";
+		twoTransparent.passes.push_back(std::move(second));
+		CHECK(planOf(twoTransparent).refusal.code == RgRefusalCode::ambiguousAnchor);
+	}
 }
 
 TEST_CASE("ssr plan 的形状契约（golden）：两附件挂表末 + trace→apply 紧贴 tonemap 之前 + tonemap 只被换掉那一条色输入 + 纯增量") {

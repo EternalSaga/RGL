@@ -96,6 +96,43 @@ export struct CellRect {
 	bool operator==(const CellRect&) const = default;
 };
 
+/**
+ * 一张地图的**基础风格**（P4）：作者在 CellMap doc 内对场景档/资产默认的显式覆盖。
+ * 语义 = 每个 optional 字段"在场才覆盖"：`std::nullopt` 表示不覆盖、沿用 scene.lua /
+ * 资产 sidecar 的默认；整段 `CellMap.style` 缺省 = 不覆盖任何字段。字段来源单一真相源
+ * 仍是资产侧 glb 标准扩展 / scene 配置，文档只存作者选择的路由与场景参数。
+ *
+ * 字段分组（与 scene.lua 同形但只收 v1 白名单；详见 docs/室内场景渲染能力与编辑器接入_plan.md）：
+ *  - environment：hdr / hdr_size（2 的幂）/ intensity（>=0）；
+ *  - light：direction（非零有限向量）/ color / intensity / ambient；
+ *  - exposure（>0）；ao.strength（[0,1]）；
+ *  - cutaway：enabled / auto / hidden_groups（手动隐藏的**资产中性组名**，不定义 ceiling 业务含义）。
+ */
+export struct CellMapStyle {
+	std::optional<std::string> environmentHdr;          ///< KHR HDR / 预设 id（非空）
+	std::optional<uint32_t> environmentHdrSize;         ///< 重投影面边长（2 的幂）
+	std::optional<double> environmentIntensity;         ///< 环境总强度（>=0）
+	std::optional<std::array<double, 3>> lightDirection;///< 太阳入射方向（非零）
+	std::optional<std::array<double, 3>> lightColor;    ///< 太阳颜色（各分量 >=0）
+	std::optional<double> lightIntensity;               ///< 太阳强度（>=0）
+	std::optional<std::array<double, 3>> lightAmbient;  ///< 场景共享 ambient（各分量 >=0）
+	std::optional<double> exposure;                     ///< tonemap 曝光倍率（>0）
+	std::optional<double> aoStrength;                   ///< AO 强度 [0,1]
+	std::optional<bool> cutawayEnabled;                 ///< 是否启用剖视主相机隐藏
+	std::optional<bool> cutawayAuto;                    ///< 是否启用自动剖视规则
+	std::optional<std::vector<std::string>> cutawayHiddenGroups;  ///< 手动隐藏组（升序唯一）
+
+	/** 是否至少设置了一个覆盖字段（空 style 段非法，canonical 不写空表）。 */
+	[[nodiscard]] bool hasAny() const {
+		return environmentHdr || environmentHdrSize || environmentIntensity
+			|| lightDirection || lightColor || lightIntensity || lightAmbient || exposure
+			|| aoStrength || cutawayEnabled || cutawayAuto || cutawayHiddenGroups;
+	}
+
+	/** 逐字段相等（撤销/命令 before-after/文档相等判据）。 */
+	bool operator==(const CellMapStyle&) const = default;
+};
+
 /** 格子地图：一组等长连续数组（SoA），索引 = z*width + x。 */
 export struct CellMap {
 	uint32_t width = 0;      ///< 列数（x 方向）
@@ -116,6 +153,8 @@ export struct CellMap {
 	std::optional<std::string> terrainMesh;
 	/// 可选来源地形网格全文件 SHA1（40 位小写 hex；与 terrainMesh 成对出现）
 	std::optional<std::string> terrainMeshHash;
+	/// P4 v2 可选基础风格覆盖；缺省 = 不覆盖场景档/资产默认。
+	std::optional<CellMapStyle> style;
 
 	/** 总格数 = width*height（uint64 域乘，避免 32 位溢出后截断）。 */
 	[[nodiscard]] size_t cellCount() const {
@@ -419,14 +458,107 @@ export std::expected<void, std::string> rebuildPlacementColumn(CellMap& map) {
 	return {};
 }
 
+/** 向量三枚分量的共同检查；allNonNegative = color/ambient 额外要求 >= 0。 */
+std::optional<std::string> validateStyleVec3(const std::array<double, 3>& v,
+	std::string_view field, bool allNonNegative, bool requireNonZero) {
+	for (double c : v)
+		if (!std::isfinite(c))
+			return fmt::format("style.{} 必须有限", field);
+	if (allNonNegative)
+		for (double c : v)
+			if (c < 0.0)
+				return fmt::format("style.{} 各分量必须 >= 0", field);
+	if (requireNonZero && (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) <= 1e-12)
+		return fmt::format("style.{} 不能为零向量", field);
+	return std::nullopt;
+}
+
+/** environment 子块校验（hdr 非空 / hdr_size 为 2 的幂 / intensity >= 0）。 */
+std::optional<std::string> validateStyleEnvironment(const CellMapStyle& style) {
+	if (style.environmentHdr && style.environmentHdr->empty())
+		return std::string{"style.environment.hdr 必须是非空字符串"};
+	if (style.environmentHdrSize) {
+		const uint32_t s = *style.environmentHdrSize;
+		if (s == 0u || (s & (s - 1u)) != 0u)
+			return fmt::format("style.environment.hdr_size {} 须为 2 的幂", s);
+	}
+	if (style.environmentIntensity
+		&& (!std::isfinite(*style.environmentIntensity) || *style.environmentIntensity < 0.0))
+		return std::string{"style.environment.intensity 必须 >= 0 且有限"};
+	return std::nullopt;
+}
+
+/** light 子块校验（direction 非零、color/ambient 非负、intensity >= 0）。 */
+std::optional<std::string> validateStyleLight(const CellMapStyle& style) {
+	if (style.lightDirection)
+		if (auto e = validateStyleVec3(*style.lightDirection, "light.direction", false, true); e)
+			return e;
+	if (style.lightColor)
+		if (auto e = validateStyleVec3(*style.lightColor, "light.color", true, false); e)
+			return e;
+	if (style.lightIntensity
+		&& (!std::isfinite(*style.lightIntensity) || *style.lightIntensity < 0.0))
+		return std::string{"style.light.intensity 必须 >= 0 且有限"};
+	if (style.lightAmbient)
+		if (auto e = validateStyleVec3(*style.lightAmbient, "light.ambient", true, false); e)
+			return e;
+	return std::nullopt;
+}
+
+/** exposure / ao.strength 校验（exposure > 0；ao.strength ∈ [0,1]）。 */
+std::optional<std::string> validateStyleScalars(const CellMapStyle& style) {
+	if (style.exposure && (!std::isfinite(*style.exposure) || *style.exposure <= 0.0))
+		return std::string{"style.exposure 必须 > 0 且有限"};
+	if (style.aoStrength
+		&& (!std::isfinite(*style.aoStrength) || *style.aoStrength < 0.0
+			|| *style.aoStrength > 1.0))
+		return std::string{"style.ao.strength 必须在 [0, 1] 内且有限"};
+	return std::nullopt;
+}
+
+/** cutaway.hidden_groups 校验（非空、严格升序、不重复）。 */
+std::optional<std::string> validateStyleCutaway(const CellMapStyle& style) {
+	if (!style.cutawayHiddenGroups)
+		return std::nullopt;
+	const auto& groups = *style.cutawayHiddenGroups;
+	for (size_t i = 0; i < groups.size(); ++i) {
+		if (groups[i].empty())
+			return fmt::format("style.cutaway.hidden_groups[{}] 不能为空字符串", i);
+		if (i > 0 && !(groups[i - 1] < groups[i]))
+			return fmt::format("style.cutaway.hidden_groups 必须严格升序且不重复（'{}' 在 '{}' 之后）",
+				groups[i - 1], groups[i]);
+	}
+	return std::nullopt;
+}
+
+/**
+ * 基础风格校验（唯一一份；doc 解析/会话命令/写出都复用）。空 `CellMapStyle`（没有任何
+ * 覆盖字段）拒绝：canonical 用 `std::nullopt` 表达"不覆盖"，避免空表与缺段两种等价写法。
+ * @param style 待校验值
+ * @return 违例消息；nullopt = 合法
+ */
+export std::optional<std::string> validateCellMapStyle(const CellMapStyle& style) {
+	if (!style.hasAny())
+		return std::string{"style 段不能为空（不覆盖任何字段时请删除 style）"};
+	for (const auto& e : {validateStyleEnvironment(style), validateStyleLight(style),
+			validateStyleScalars(style), validateStyleCutaway(style)})
+		if (e)
+			return e;
+	return std::nullopt;
+}
+
 /**
  * 全量合法性校验：表头 → 列长 → id → 两两重叠 → 单条字段（复用 checkPlacement）→
- * links → 派生列。单条字段只在这里有一份实现，避免与摆放工具/会话分叉。
+ * links → style → 派生列。单条字段只在这里有一份实现，避免与摆放工具/会话分叉。
  * 错误串两两不同且点名具体字段/下标/id/格子，解析失败能直接归因，不静默补值。
  */
 export std::expected<void, std::string> validateCellMap(const CellMap& map) {
 	if (auto e = validateHeader(map); e)
 		return std::unexpected(std::move(*e));
+	if (map.style) {
+		if (auto e = validateCellMapStyle(*map.style); e)
+			return std::unexpected(std::move(*e));
+	}
 	if (auto e = validateColumns(map); e)
 		return std::unexpected(std::move(*e));
 	if (auto e = validatePlacementIds(map); e)

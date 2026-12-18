@@ -500,10 +500,13 @@ export [[nodiscard]] std::vector<RgOffGraphWorkDecl> offGraphWorkDecls(
  * @param runtime runtime.lua 解析结果
  * @param shadow shadow.lua 解析结果
  * @param diagnosticsPicking 进程级诊断门（不落盘；两枚 diagnostics.* 都按它置 enabled）
+ * @param sceneHasTransmission 场景事实：任意 primitive 的 transmissionFactor > 0（P2b）。
+ *        true = 正交特性 `material.transmission` 进意图（自动激活，无强制关门）；
+ *        默认 false ⟹ 既有调用/测试语义不变、无透射场景不插 pass。
  * @return 内建预设的持久意图
  */
 export RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
-	bool diagnosticsPicking = false);
+	bool diagnosticsPicking = false, bool sceneHasTransmission = false);
 
 /**
  * 纯函数解析：语义档 + 能力 + 会话 override → 每个实现组选一个实现。

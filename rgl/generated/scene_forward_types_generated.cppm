@@ -41,6 +41,34 @@ namespace RGL {
     static_assert(offsetof(ObjectDraw, emissive) == 32, "Field ObjectDraw.emissive offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(ObjectDraw, materialClass) == 48, "Field ObjectDraw.materialClass offset does not match shader reflection (scalar layout drift!)");
 
+    export struct ObjectMaterialExt {
+        float transmission;
+        float ior;
+        float thickness;
+        float attenuationDistance;
+        glm::vec4 attenuationColor;
+        float clearcoat;
+        float clearcoatRoughness;
+        float sheenRoughness;
+        float normalYSign;
+        glm::vec4 sheenColor;
+    };
+    static_assert(sizeof(ObjectMaterialExt) == 64, "Size of C++ struct ObjectMaterialExt does not match shader reflection!");
+    static_assert(offsetof(ObjectMaterialExt, ior) == 4, "Field ObjectMaterialExt.ior offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectMaterialExt, thickness) == 8, "Field ObjectMaterialExt.thickness offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectMaterialExt, attenuationDistance) == 12, "Field ObjectMaterialExt.attenuationDistance offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectMaterialExt, attenuationColor) == 16, "Field ObjectMaterialExt.attenuationColor offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectMaterialExt, clearcoat) == 32, "Field ObjectMaterialExt.clearcoat offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectMaterialExt, clearcoatRoughness) == 36, "Field ObjectMaterialExt.clearcoatRoughness offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectMaterialExt, sheenRoughness) == 40, "Field ObjectMaterialExt.sheenRoughness offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectMaterialExt, normalYSign) == 44, "Field ObjectMaterialExt.normalYSign offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectMaterialExt, sheenColor) == 48, "Field ObjectMaterialExt.sheenColor offset does not match shader reflection (scalar layout drift!)");
+
+    export struct TransmissionParamsBlock {
+        glm::vec4 viewport;
+    };
+    static_assert(sizeof(TransmissionParamsBlock) == 16, "Size of C++ struct TransmissionParamsBlock does not match shader reflection!");
+
     export struct ObjectSkin {
         uint32_t skinVertexAddressLo;
         uint32_t skinVertexAddressHi;

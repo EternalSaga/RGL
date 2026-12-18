@@ -16,8 +16,9 @@
 // 附件 RGBA8 四通道 = 前向灯槽 0..3：**通道 0 = 太阳恒 1.0**（本 pass 不处理定向光），
 // 点光只占 slot 1..3。最多 4 个前向灯槽；`i >= readLightCount()` / 非点光 /
 // 强度 0 / early-out 一律写 1.0（失效方向 = **不压暗**，与 contact shadow 一致）。
-// **硬影，无软影/PCF**：committed triangle hit = 0，否则 1。
-// **透明段第一版不接**：transparent.frag 给 shadeLights 传 float4(1.0)，逐位不变。
+// **硬影，无软影/PCF**：不透明命中 = 0；透射命中（P2b）按 transmission × 体积透射率衰减后继续。
+// **透明段（P2b 起）接收点光可见度**：transparent.frag 的 transmission 分支把本附件交给
+// `shadeLights` 的点光分支（非透射 BLEND 仍传 float4(1.0) = 旧行为逐位不变）。
 //
 // ## 门关 = 逐位不变（本文件存在的红线）
 //
@@ -46,6 +47,7 @@
 //  24 = `lights.slang` 的 `LightArrayBlock`（`readLightCount` / `readGpuLight`，本 pass 的灯位）
 //  31 = `scene.slang` 的 `sceneSsr`（本文件不读，import scene 带出）
 //  35 = `scene.slang` 的 `rtgiParams`（只取 `rtgiGridShift.xyz` = 渲染原点 → RT 原点的平移）
+//  54 = `scene_tables.slang` 的材质扩展表（P2b：按候选实例下标查 transmission/volume）
 //
 // 🔴 6/7/8 与 contact_shadow_rt 同号：两者都是各自 pass 的私有绑定，descriptor heap 按
 // 条目映射，不冲突；号若 C++ 侧与 shader 侧不一致，mapping 按 SPV 真声明裁掉 ⟹ 启动期
@@ -54,6 +56,8 @@
 import scene;   // octDecode（G-buffer 法线解码单一来源）+ readRtgiParams（binding 35，
                 // 只取 rtgiGridShift.xyz 做「渲染相对 → RT 原点」平移）
 import lights;  // GpuLight / readLightCount / readGpuLight（binding 24，本 pass 的灯位）
+import scene_tables;  // P2b：readObjectMaterialExt（binding 54）按实例查透射率/体积参数
+import transmission;  // P2b：volumeTransmittance（与 transparent.frag 同一份 Beer–Lambert）
 
 [[vk::binding(6, 0)]] Texture2D<float4> positionTex;
 [[vk::binding(7, 0)]] Texture2D<float2> normalTex;
@@ -76,9 +80,26 @@ static const float kPointTMinMeters = 1e-4;
 // 打中灯自身几何（若灯是由实体几何表示的）。退让 1 mm 不改变遮挡语义。
 static const float kPointTEndMarginMeters = 1e-3;
 
-// VkRayFlagsKHR 的 ACCEPT_FIRST_HIT_AND_END_SEARCH = 4（二值硬影，命中即可停）。
-// 权威位图只有一份，在 rtgi_probe_impl 的 kProbeRayFlagsNone 注释。
-static const uint kPointRayFlagsFirstHit = 4u;
+// P2b：VkRayFlagsKHR 的 FORCE_NO_OPAQUE = 0x8（Vulkan 位图；不是 DXR 的 0x2）。
+// 为什么必须强制非不透明：BLAS 几何在构建时标记为不透明（buildSceneBlas），不强制的话
+// 首个候选就是 opaque、无法“看穿”。本 pass 因此自己逐个候选查材质：
+//   · 不透明命中（transmission ≤ 0）⟹ 硬遮挡，visibility = 0；
+//   · 透射命中（transmission > 0）⟹ 按 transmission × 体积透射率衰减后**继续**追。
+// 🔴 Slang 自带 RAY_FLAG_FORCE_NON_OPAQUE 常量，但它的数值是 DXR/HLSL 口径；本 shader 的
+// flags 原样进 OpRayQueryInitializeKHR，按 Vulkan 位图解释 ⟹ 不混用两种编号。
+// 权威位图出处 = Vulkan-Docs 的 rayTraversalFlags（VK_RAY_FLAG_FORCE_NO_OPAQUE = 0x00000008）。
+static const uint kPointRayFlagsNonOpaque = 8u;
+
+// 单条射线的候选命中上限：射线长度已被 TMax 截断，正常场景候选有限；这条只是死循环保险丝
+// （超限 = 保留已累积的 trans 并停，不崩、不反转成全亮）。
+static const uint kPointMaxCandidateHits = 64u;
+
+// 每条射线最多记多少个“已穿过”的实例（同一实例只衰减一次的去重表）。
+// 薄壳玻璃/灯罩有内外两层，不去重就是 T²（0.3 → 0.09）。超限时后续命中照旧衰减（保守于亮）。
+static const uint kPointMaxPassedInstances = 8u;
+
+// 累积透射率到此即视为完全遮挡（省后续候选；不是精确判据，0.01 已低于可感知）。
+static const float kPointMinTransmittance = 0.01;
 
 // 天空判据阈值：G-buffer position 清 0 = 无几何。无量纲数值零判据，不动
 // （同 contact_shadow_rt::kSkySqEps，理由逐字同那处：清的是精确 0，任何非零阈值都判得对）。
@@ -135,11 +156,45 @@ float4 main(PointShadowInput input) : SV_Target0
         rd.TMin = kPointTMinMeters;
         rd.TMax = dist - kPointTEndMarginMeters;
 
-        RayQuery<kPointRayFlagsFirstHit> q;
-        q.TraceRayInline(g_tlas, kPointRayFlagsFirstHit, 0xFFu, rd);
-        q.Proceed();
-        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
-            visibility[i] = 0.0;  // 硬影：命中即全遮挡
+        // P2b：逐候选查询 + 透射穿透（口径见文件头与 kPointRayFlagsNonOpaque）。
+        RayQuery<kPointRayFlagsNonOpaque> q;
+        q.TraceRayInline(g_tlas, kPointRayFlagsNonOpaque, 0xFFu, rd);
+        float trans = 1.0;
+        uint passed[kPointMaxPassedInstances];
+        uint passedCount = 0;
+        uint candidateHits = 0;
+        // 不 commit 任何候选 = 忽略它并继续（Slang/DXR 语义：Proceed 推进到下一个候选）。
+        while (q.Proceed())
+        {
+            if (++candidateHits > kPointMaxCandidateHits)
+                break;  // 保险丝：保留已累积的 trans，不崩
+            if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
+                continue;
+            const uint instance = q.CandidateInstanceIndex();  // = objectSlot（决定 A）
+            const ObjectMaterialExt ext = readObjectMaterialExt(instance);
+            const float t = saturate(ext.transmission);
+            if (t <= 0.0)
+            {
+                trans = 0.0;  // 不透明命中 = 硬遮挡
+                break;
+            }
+            bool seen = false;
+            for (uint k = 0; k < passedCount; ++k)
+                seen = seen || passed[k] == instance;
+            if (!seen)
+            {
+                // 体积染色按亮度折成一枚标量：可见度是单通道（RGBA8 的通道 i），三通道各
+                // 衰减一次会让同一层玻璃在 RGB 上分家，而输出只有一个数。
+                const float3 volume = volumeTransmittance(ext);
+                const float volumeLuma = dot(volume, float3(0.2126, 0.7152, 0.0722));
+                trans *= t * volumeLuma;
+                if (passedCount < kPointMaxPassedInstances)
+                    passed[passedCount++] = instance;
+            }
+            if (trans <= kPointMinTransmittance)
+                break;
+        }
+        visibility[i] = trans;
     }
     return visibility;
 }

@@ -150,9 +150,9 @@ void Renderer::prepareMdiShadowRows(const FrameDrawList& list, uint32_t frameSlo
  *   draw（highlight：选中实体及其子树，判据 = highlightMatches）
  */
 void Renderer::replayClonedPass(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
-	ClonePurpose purpose, std::span<const uint32_t> slotFilter) {
-	const auto seg = segmentSpan("opaque", list);
+	ClonePurpose purpose, std::span<const uint32_t> slotFilter, bool includeTransparent) {
 	uint32_t clonedDraws = 0;  // 批 9.5：实际发出的 draw 数（跳过项不计）
+	auto replaySpan = [&](std::span<const RGL::DrawCall> seg) {
 	for (const auto& call : seg) {
 		if (!slotFilter.empty()) {
 			// objectIndex 在 pushData 里（DrawArgs 4B，同 cull_driver 的 reinterpret 手法）；
@@ -173,6 +173,12 @@ void Renderer::replayClonedPass(vk::raii::CommandBuffer& cmd, const FrameDrawLis
 		cmd.drawMeshTasksEXT(call.groupCount, 1, 1);
 		++clonedDraws;
 	}
+	};
+	replaySpan(segmentSpan("opaque", list));
+	if (includeTransparent && list.transparentStart < list.calls.size())
+		replaySpan(std::span<const RGL::DrawCall>{
+			list.calls.data() + list.transparentStart,
+			list.calls.size() - list.transparentStart});
 	profilerAddDraws(clonedDraws);  // 批 9.5：picking/highlight 克隆重放段（门默认关 = 0）
 }
 
@@ -218,7 +224,7 @@ void Renderer::executePassDraws(vk::raii::CommandBuffer& cmd, const RgPassPlan& 
 		// 绑定/scene data 全 bindless 已就位（recordFixedDataPath 在 pass 循环前），
 		// per-draw 只差 push 的 DrawArgs(objectIndex)。不走 cull/DGC（遮挡由 depth
 		// 测试保证，点选正确性与剔除无关）；非 model 族 draw（天空盒/光）无克隆 = 跳过。
-		replayClonedPass(cmd, list, ClonePurpose::picking, {});
+		replayClonedPass(cmd, list, ClonePurpose::picking, {}, /*includeTransparent=*/true);
 	} else if (pass.state == "velocity_skinned") {
 		// D 批（债-35 ②）：蒙皮对象速度 prepass。只重放有蒙皮数据的 draw（非动画对象零 draw），
 		// 走 velocitySkinned 克隆管线（binding 60/61 读上一帧历史 buffer）。门关 = 图里没这条 pass。

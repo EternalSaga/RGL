@@ -21,6 +21,7 @@ import :animation;  // 启动期动画预检（容量 + clip 存在性；本文�
 import :rtgi;  // RTGI 装配数据准备分区（实例颜色/几何表；2026-11-01 M1 拆出）
 import :shadow_resolve;  // S3d：启动期 shadow 解析 → 装配事实（在 ShaderRegistry 之前调用）
 import :audio;  // 音频生命周期挂载点（Runtime Host 分区；必须在 wireHotReload/wirePlay 之后接帧槽）
+import :cell_style;  // P5：基础风格基线捕获（实体注册后、doc 应用前）
 import :imgui_wiring;  // ImGui 层钩子装配（调试面板 + 编辑器叠加层；自 main:impl 按职责拆出）
 import rlstd;
 import rlvk;  // vk::raii::CommandBuffer 等（imgui hook lambda 形参类型）
@@ -383,19 +384,24 @@ struct PreBakeConsumerSlots {
 	uint32_t rtgiDiOutSlot = 0u;
 	/** AO 可见度槽（binding 46）。 */
 	uint32_t aoSlot = 0u;
+	/** 透射背景副本的 binding 55 采样槽（P2b；nullopt = 特性没落图 ⟹ 条目绑白纹理）。 */
+	std::optional<uint32_t> transmissionColorSlot;
+	/** 点光硬阴影的 binding 14 采样槽（P2b；nullopt = 点光阴影没落图 ⟹ 条目绑白纹理）。 */
+	std::optional<uint32_t> pointShadowSlot;
 };
 
 /**
  * C1（`bakePipelineEntries`）之前的消费者堆槽（一次领完）。
  *
- * ## 为什么这四枚是一句（拆的判据 = 一条共享的时序契约，不是 main() 的行数余量）
+ * ## 为什么这几枚是一句（拆的判据 = 一条共享的时序契约，不是 main() 的行数余量）
  *
  * 三段代码在搬之前各自带一条注释，而三条说的是**同一句话**（原文在两处出现：
  * 「🔴 **必须在 C1 之前领**，与上面 binding 52 同一条时序契约」）：
- *  ① 消费者 `transparent.frag` / `light.frag` 的 binding 46/52/57 是在 C1 由
- *    `addModelEntry` **烘进 mapping** 的，而 mapping 烘后不能换槽 ⟹ 槽号必须先于 C1 落定；
- *    领晚了不报错，只是条目里指的是另一张图（`ensureAoSlot` 按名缓存，同尺寸/格式返回同槽，
- *    所以"漂"的现场是拿到**不同规格**的那张，静默）。
+ *  ① 消费者 `transparent.frag` / `light.frag` 的 binding 46/52/57（P2b 起再加透明段的
+ *    55/14）是在 C1 由 `addModelEntry` **烘进 mapping** 的，而 mapping 烘后不能换槽 ⟹
+ *    槽号必须先于 C1 落定；领晚了不报错，只是条目里指的是另一张图
+ *    （`ensureAoSlot` 按名缓存，同尺寸/格式返回同槽，所以"漂"的现场是拿到**不同规格**的
+ *    那张，静默）。
  *  ② 图事实 `rtgiTraceDecorated` 必须在这里落成局部量：
  *    `assembleBackEnd` 的实参里有 `std::move(graphResult)`，同一个调用里再读它的成员
  *    = 吃「实参求值序未指定」（那条红线的原文在下面的调用点）。
@@ -404,7 +410,7 @@ struct PreBakeConsumerSlots {
  * （同一条「main() 贴 120 代码行上限 + 这几行是同一个生命周期阶段」的裁决，定义已搬到那个分区）。
  *
  * @param graph 编译图产物（🔴 必须在调用方 move 走它**之前**调，见契约 ②）
- * @throw std::runtime_error `ao` RT 创建失败（逐字同搬移之前的 `orThrow`，消息一字未改）
+ * @throw std::runtime_error `ao` / `transmission_color` / `point_shadow` RT 创建失败
  */
 PreBakeConsumerSlots wirePreBakeConsumerSlots(RenderTargetCache& rtCache,
 	Swapchain& swapchain, entt::registry& registry, const CompiledGraphResult& graph) {
@@ -429,6 +435,18 @@ PreBakeConsumerSlots wirePreBakeConsumerSlots(RenderTargetCache& rtCache,
 		out.rtgiDiOutSlot = out.rtgiDiffuseSlot;
 	}
 	out.aoSlot = orThrow(ensureAoSlot(rtCache, swapchain), "ao RT 创建失败");
+	// P2b：透射背景副本的 sampled 槽必须在 C1 之前领（transparent.frag 的 binding 55 在
+	// addModelEntry 烘进 mapping，烘后不能换槽）。只有图事实落图时才领 ⟹ 没透射的场景不多
+	// 领槽、不建 RT（默认场景逐位不变）。storage 槽由 TransmissionCopyPass 构造期取。
+	if (graph.transmissionDecorated)
+		out.transmissionColorSlot = orThrow(
+			ensureTransmissionColorSlot(rtCache, swapchain.getRenderExtent()),
+			"transmission_color 采样槽（binding 55）领取失败").sampled;
+	// P2b：点光可见度槽同理提前（binding 14 在 C1 烘进映射）。幂等：assembleBackEnd 的
+	// wirePostBakeTlasSlots 之后还会 ensure 同名同尺寸，命中缓存返回同槽。
+	if (graph.pointShadowDecorated)
+		out.pointShadowSlot = orThrow(ensurePointShadowSlot(rtCache, swapchain),
+			"point_shadow RT 创建失败");
 	return out;
 }
 
@@ -446,35 +464,6 @@ RgCapability graphCapabilityOf(const DeviceContext& device, const RuntimeConfig&
 	capability.set(RgCapabilityKey::rtgiBake, runtime.rtgiEnabled);
 	capability.set(RgCapabilityKey::fsrUpscaler, runtime.aaWantsFsr());
 	return capability;
-}
-
-/**
- * 门组合自检（gate_lint 批 §3-C，git:docs/archive/gate_lint_plan.md）：启动期跑一次全量表。
- * 门在进程内不可变（setDiagnostics 全仓仅此一处运行期调用）→ 结论对全程权威。
- * 时序契约 = compileGraphOrThrow 之后（要图事实）、GPU 大对象装配之前（findings
- * 早于一切渲染日志，先于问题现场）。lint **不阻止启动**（诊断门不该让程序起不来）。
- * @param runtime runtime.lua 产物（headless 消费前提 + meshlet 块生效值，债-106）
- * @param device 设备上下文（staticGraphicsIndirect 能力事实）
- * @param graphResult 编译图产物（passes = 图事实；2026-10-18 刀② 起 lint 只吃图事实——
- *   原 variant 参数 = 配置意图 + 两者交叉校验，随 `RgGraphVariant` 枚举一起删除）
- */
-void runGateLint(const RuntimeConfig& runtime, const DeviceContext& device,
-	const CompiledGraphResult& graphResult) {
-	GateEnv gateEnv;
-	gateEnv.headless = runtime.headless;
-	gateEnv.staticGraphicsIndirect = device.getDgcSupport().staticGraphicsIndirect;
-	// device fault 的 masked 上报是否**真的启用了**（探测事实，fault_poll 的生效前置）
-	gateEnv.deviceFaultMasked = device.getDeviceFaultSupport().reportMasked;
-	gateEnv.printfBufferSet = printfBufferEnabled();  // 债-140 A2 自证的生效前置（口径在 diagnostics）
-	// 三份配置各带一份出厂默认（第二份 = 「只报偏离出厂值的门」的比对基准）；
-	// shadow 侧与 diagnostics 侧同为「启动期单例」口径（loadAllConfigs 已回灌），
-	// runtime 侧的基准 = `RuntimeConfig{}`（meshlet 块出厂态 assets + shadow_lod = 5，债-106）。
-	const auto findings = lintDiagnosticsGates(diagnostics(), DiagnosticsConfig{},
-		shadowConfig(), ShadowConfig{}, runtime, RuntimeConfig{},
-		graphResult.graph.passes, gateEnv);
-	const uint32_t errors = logGateFindings(findings);
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("gate_lint: {} findings ({} error)", findings.size(), errors);
 }
 
 /**
@@ -895,37 +884,27 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		// （派生点搬进 compileGraphOrThrow，见其函数头注释）。
 		// S1：特性层的能力快照 = **装配事实**（设备 RT 门 + 配置门），图侧只读这份值类型，
 		// 不 import DeviceContext。resolver 用它判断替换项可不可用（不静默降级）。
-		// P3a2a / P3a2c1 / P3a2c2：图按名认识的跨模块资源（两枚 TLAS 逻辑名 + DI 灯 buffer）
-		// 在编译图之前注册；注册表进程级、幂等，运行期编辑器重编译也吃这一份。定义在 main:graph。
-		registerGraphResourceNames();
-		// W2b：水面 plan 走 Lua。门关 = provider 为空（不读脚本）；门开但脚本装载失败 =
-		// 拒启动，不回落 C++（一个特性只能有一个 plan owner）。
-		auto planProvider = loadWaterPlanProviderOrThrow(configs.runtime);
-		// S4b-3b：早图（includeMeshletCull=false）——cull 服务/items 要等 C1 之后才有，终图在
+		// P2b：资产解析/上传**前移到图编译之前**（它不依赖图产物）——`material.transmission`
+		// 的自动激活判据（任意 primitive transmission > 0）只能从 UploadedAssets 读，而图编译
+		// 必须先知道这个场景事实。后续 `applySidecarDerivedFacts`、BLAS、env、validate、C1 的
+		// 相对顺序全部保持不变（只移动这一段）。
+		auto assets = uploadModelAssets(vkDevice, vkResources, samplers, assetTable, configs.scene,
+			configs.runtime.meshletAssets, meshletAssets, meshletGeometry);
+		// 早图（含资源名注册 / water plan / 门组合自检，定义在 main:graph）：
+		// S4b-3b：includeMeshletCull=false——cull 服务/items 要等 C1 之后才有，终图在
 		// wireMeshletPostRegistration 之后由 finalizeMeshletCullGraph 替换（slot 兼容核对通过才换）。
-		auto graphResult = compileGraphOrThrow(configPath("render_graph.lua").c_str(),
-			configs.runtime, graphCapability, false, std::move(planProvider));
-		// 图规模日志已随本刀原位搬进 compileGraphOrThrow（main() 120 代码行红线，见其函数尾）。
-		// 门组合自检（gate_lint 批，git:docs/archive/gate_lint_plan.md §3-C）
-		runGateLint(configs.runtime, vkDevice, graphResult);
+		auto graphResult = compileEarlyGraph(configs.runtime, graphCapability, vkDevice, assets);
 		// Renderer 构造下移至 deferred G-buffer RT / light 管线就绪之后（deferred 模式需在构造前
 		// addLightEntry 供 Renderer 取 light 管线下标）；compiledGraph 此时保持存活（下方 move 进 Renderer）
 
 		// Phase 5.5 契约检查（validateEnvironmentContract）已随刀②.2 删除——它吃的
 		// styles 表与三条 forward 规格同刀消失（tombstone → main.cppm）。
 
-		// CPU 解析 + GPU 上传 + 纹理 + ECS 注册：资产数据（buffer/slot/三角形数/管线条目引用、
-		// 纹理资产、材质资产）全部在 Resources 资产表（初始化层 owner，生命周期不依赖
-		// main 作用域——TexturePool 局部对象 UAF 教训，git:docs/archive/heap_texture_research.md §12.6/§12.7）
-		// Phase 6 批次 5：scene.lua entities 列表 = 场景构成数据源（画不画 = entity 有无，
-		// ECS 规范 3；缺段兼容合成见 scene_config loader）。三段时序：A 解析 + GPU 上传
-		// 全部模型（顶点/纹理槽按段分配）→ B env 上传（**调用序契约 = 管线烘焙前**，
-		// env 纹理仍走纹理段，白纹理首槽由段首固定校验）→ C 管线烘焙
-		// + ECS 注册。CPU 解析产物（GltfModel）活到 C（unique_ptr 稳定地址）；资产数据
-		// （buffer/slot/纹理/材质）全部在 Resources 资产表（初始化层 owner——TexturePool
-		// 局部对象 UAF 教训，git:docs/archive/heap_texture_research.md §12.6/§12.7）
-		auto assets = uploadModelAssets(vkDevice, vkResources, samplers, assetTable, configs.scene,
-			configs.runtime.meshletAssets, meshletAssets, meshletGeometry);
+		// 资产解析/上传（原 A 段）已在图编译之前完成（P2b：图要读 sceneHasTransmission 这个
+		// 场景事实，见上方 uploadModelAssets 调用点）。CPU 解析产物（GltfModel）活到 C
+		//（unique_ptr 稳定地址）；资产数据（buffer/slot/纹理/材质）全部在 Resources 资产表
+		// （初始化层 owner，生命周期不依赖 main 作用域——TexturePool 局部对象 UAF 教训，
+		// git:docs/archive/heap_texture_research.md §12.6/§12.7）。以下保持原 B → C 时序。
 		// 装配期「**sidecar 派生事实**」这一段（两步同一条缝、次序在定义处钉死）：
 		// ① 场景默认的第二来源 = 资产 sidecar 的 `scene` 段（值在 models/*.rgl.lua，规则与判据
 		//    → docs/场景配置下沉_plan.md）。🔴 **两条时序契约**：必须在 uploadModelAssets 之后
@@ -956,12 +935,12 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		// C1 之前必须领完的**消费者堆槽**（实时 RTGI binding 52 / DI binding 57 / AO binding 46）
 		// + 图事实。两条时序契约（① 早于 C1 的 mapping 烘焙、② 图事实必须先于
 		// `std::move(graphResult)` 落局部）的完整论述在 `wirePreBakeConsumerSlots` 文件头。
-		const auto [rtgiTraceDecorated, rtgiDiffuseSlot, rtgiDiOutSlot, aoSlot] =
-			wirePreBakeConsumerSlots(rtCache, vkSwapchain, registry, graphResult);
+		const auto preBake = wirePreBakeConsumerSlots(rtCache, vkSwapchain, registry, graphResult);
 		// C1：管线条目烘焙（per **unique 模型**——instancing 共享条目；addModelEntry
 		// 按 (规格,顶点 slot,纹理 slot) 组合去重兜底）
 		bakePipelineEntries(assets, configs.scene, shaderRegistry, vkResources, samplers,
-			assetTable, rtCache, rtgiDiffuseSlot, aoSlot);
+			assetTable, rtCache, preBake.rtgiDiffuseSlot, preBake.aoSlot,
+			preBake.transmissionColorSlot, preBake.pointShadowSlot);
 		// 克隆管线条目（Phase 10 批 10.5 picking / 10.7 highlight）：契约与门控见 helper
 		// 注释；自 main() 抽出（★0-b2 装配层行数预算，纯代码搬移零行为变化）。
 		addDiagnosticCloneEntries(shaderRegistry);
@@ -972,9 +951,13 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		// ★1-a2-i / ★M-1a：返回装配持有者（🔴 所有权在装配层，声明序 = 本行 = backEnd 之前
 		// ⟹ 析构序在其后；两格各持 GPU buffer，Renderer 只持裸指针，块尾析构 = 帧循环读到已销毁的 VA）。
 		auto meshletAssembly = wireMeshletOverlay(vkResources, vkDevice, meshletGeometry, assets,
-			configs.scene, shaderRegistry, assetTable, samplers, rtCache, configs.runtime, sceneData);
+			configs.scene, shaderRegistry, assetTable, samplers, rtCache, configs.runtime, sceneData,
+			preBake.transmissionColorSlot, preBake.pointShadowSlot);
 		// C2/C2b：场景实体注册（模型/预设/灯）+ 实例矩阵槽容量契约
 		registerSceneEntities(registry, assets, configs.scene, vkResources, assetTable);
+		// P5：基础风格适配层基线（SceneEnv/主光/环境来源/可隐藏建筑组房间中心）。必须在实体
+		// 注册之后（Light/CullSphere 才齐）、wireCellMapDrain 的首个 doc 应用之前捕获。
+		captureCellStyleBaseline(registry, configs.scene, assetTable, &vkDevice, &vkResources, &env);
 		// 骨骼动画 B1b/B2：容量 + clip 存在性启动预检（本体在 main:animation 分区，门关零开销）
 		precheckAnimation(registry, assetTable, configs.runtime, configs.scene);
 		// 刚体物理（scene.lua 有 entities[].physics 段才建）：世界住 registry ctx，
@@ -1001,6 +984,9 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 		runRtgiStartupPasses(vkDevice, vkResources, rtAssembly, registry, assetTable, configs,
 			rtgiProbe, rtgiBake, rtGt, rtGtSky, rtGtBounce, rtGtPixel, rtgiSurfaceProbe,
 			rtgiSurfaceBake);
+		// P6：RTGI 烘焙完成即冻结其天空表（运行期换 HDR 不能表面换图而 GI 仍用旧天空；
+		// cell_style 对来源切换给明确拒绝归因并保留旧环境）。
+		setCellStyleRtgiSkyFrozen(registry, rtgiBake.traceSlots().has_value());
 
 		// 烘焙之后的**三枚 TLAS 堆槽 + 两档阴影档位**（rtao / 接触阴影 / 点光硬阴影）。四条同源判据
 		// ——判据是烘焙事实（必须排在 `runRtgiStartupPasses` 之后）、必须在下面
@@ -1027,17 +1013,17 @@ int RGL::runEngine(const RGL::EngineLaunchOptions& options) {
 			std::move(graphResult), registry,
 			// 批 14.6：FSR 开关 = aa 三态推导（原 fsr_upscaler 键已删）；两枚调参留在 fsr 块
 			configs.runtime.aaWantsFsr(), configs.runtime.fsrTemporal, configs.runtime.fsrJitter,
-			rtgiTraceDecorated ? &rtgiBake : nullptr,
+			preBake.rtgiTraceDecorated ? &rtgiBake : nullptr,
 			// ReSTIR DI Stage 4b 的 TLAS 来源：门是 **rtgi.enabled**（不是 rtgiTraceDecorated）。
 			// DI 与实时 GI 两条子系统独立；`rtgi.di=true` 而 `rtgi.enabled=false` 已在
 			// `compileFeatures` 拒启动，这里再传 nullptr = 装配缺陷（assembleRtgiDi 会抛）。
 			configs.runtime.rtgiEnabled ? &rtgiBake : nullptr,
 			// 实时 RTGI 的 binding 52 采样槽（与 bakePipelineEntries 同一个槽号——light 与
 			// transparent 条目吃同一组堆槽，36..45 / 48..51 同先例）
-			rtgiDiffuseSlot,
+			preBake.rtgiDiffuseSlot,
 			// ReSTIR DI 点光源直出的 binding 57 采样槽（图事实 rtgiDiDecorated；门关 = 复用
 			// rtgiDiffuseSlot 的 1×1 fallback，shader 门位 0 不读）
-			rtgiDiOutSlot,
+			preBake.rtgiDiOutSlot,
 			// ReSTIR GI 第 1 段门（与 planRtgiTrace 的 plan 输入同源）+ 候选数 K
 			//（合法域判点在 RtgiRestirInit，这里只透传）。
 			configs.runtime.rtgiRestirCandidates,

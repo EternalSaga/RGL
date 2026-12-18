@@ -14,6 +14,7 @@ import image_codec;  // 图片解码（PNG/JPEG → RGBA8，替代旧 stb_image�
 import asset_cache;  // 资产衍生产物的磁盘缓存（P2a 纹理解码 + P2b 环境重投影 + P2c BC 压缩，rlbase）：键 = 源字节内容哈希
 import texture_compress;  // P2c：TextureRole / bcFormatForRole / encodeBc（RGBA8 → BC7/BC5 全 mip 链）
 import texture_upload;     // bcFormatForVk / bcFormatSupported / uploadTextureBc（BC 上传路径）
+import env_cube_reload;    // P6：环境 CPU 重投影共享实现（reprojectEnvFacesRgba16F；环境重载本体同模块）
 import diagnostics;  // texture_force_* 诊断单例（configs/diagnostics.lua）
 import vkerror;
 import vk_device;
@@ -443,9 +444,9 @@ export struct ModelTextureIds {
 
 /**
  * 1×1 中性法线纹理（Phase 8 批次 ③a：无 normal 贴图的 primitive 回落槽，RGBA8
- * (128,128,255,255) = (0.5,0.5,1,1)）：是 shader "flip-G 后 *2-1" 解码（normalmap.slang
- * decodeNormalDx）的不动点（flip 后仍 (0.5,0.5) → (0,0) → z=1），导数 TBN 退化时亦回落
- * 顶点法线——无 normal 贴图的 primitive 绑它 = shader 路径单一。
+ * (128,128,255,255) = (0.5,0.5,1,1)）：是 shader "*2-1" 解码（normalmap.slang
+ * decodeTangentNormal，gl/dx 两种 Y 约定共用）的不动点（都落在 (0.5,0.5) → (0,0) → z=1），
+ * 切线退化时亦回落顶点法线——无 normal 贴图的 primitive 绑它 = shader 路径单一。
  * 幂等（调用序契约：紧随 ensureWhiteTexture——纹理第 2 槽；textureSize() > 1 = 已建，
  * 直接返回 1）。
  * @param resources 资源层（资产表 + slot 分配器 + descriptor heap + VMA 分配器）
@@ -650,41 +651,6 @@ export [[nodiscard]] std::expected<void, Error> loadEnvCubeMapFiles(RGL::Resourc
 
 namespace {
 
-/** 圆周率（M_PI 是 <cmath> 宏、不随 import 传播，本地常量替代）。 */
-constexpr float kPi = 3.14159265358979323846f;
-
-/**
- * 等距柱状 float RGB 图双线性采样（经度环绕、纬度钳制，像素中心对齐）。
- * @param src 源图（top-down，W×H×3 float）
- * @param dir 采样方向（任意长度）
- * @return 采样 rgb（越界钳制，无 NaN 源假设）
- */
-glm::vec3 sampleEquirect(const DecodedImageF& src, glm::vec3 dir) {
-	dir = glm::normalize(dir);
-	const float lon = std::atan2(dir.x, -dir.z);           // [−π, π]
-	const float u = (lon + kPi) / (2.0f * kPi);
-	const float v = 0.5f - std::asin(std::clamp(dir.y, -1.0f, 1.0f)) / kPi;
-	const float W = static_cast<float>(src.width);
-	const float H = static_cast<float>(src.height);
-	const float cx = u * W - 0.5f;
-	const float cy = v * H - 0.5f;
-	const float fx = cx - std::floor(cx);
-	const float fy = cy - std::floor(cy);
-	const auto wrap = [W](float c) { return static_cast<uint32_t>(std::fmod(std::fmod(c, W) + W, W)); };
-	const auto rowY = [H](float c) {
-		return static_cast<uint32_t>(std::clamp(std::floor(c), 0.0f, H - 1.0f));
-	};
-	const uint32_t x0 = wrap(cx);
-	const uint32_t x1 = wrap(cx + 1.0f);
-	const uint32_t y0 = rowY(cy);
-	const uint32_t y1 = rowY(cy + 1.0f);
-	const auto at = [&](uint32_t x, uint32_t y) {
-		return glm::make_vec3(&src.rgb[(static_cast<size_t>(y) * src.width + x) * 3]);
-	};
-	return glm::mix(glm::mix(at(x0, y0), at(x1, y0), fx),
-		glm::mix(at(x0, y1), at(x1, y1), fx), fy);
-}
-
 /**
  * env 单例已入库边长与本次 faceSize 不符的防御性提示（理论不可达——env 启动期只建一次，
  * resize 留后）。缓存命中/未命中两条路共用这一份文案（P2b 前 miss 路内联同一段，抽出后
@@ -697,33 +663,6 @@ void warnEnvFaceSizeDrift(const RGL::Environment& env, uint32_t faceSize) {
 	}
 }
 
-/**
- * 等距柱状 → 6 面 RGBA16F CPU 重投影（`loadEnvCubeMapHdr` 的原双重循环**逐字搬移**，
- * 拆函数 = 认知复杂度护栏要求，数学一个符号没动，P2b 缓存的产物与此前逐位同）：
- * 逐 texel `sampleEquirect` 双线性 → 钳位 → `packHalf2x16`，面序 = Vulkan 层序 0..5。
- * @param src 源图（decodeHdr 产物，等距柱状 float RGB）
- * @param faceSize 重投影面边长
- * @return 6 面 × faceSize²×8 B（RGBA16F）
- */
-std::array<std::vector<uint8_t>, 6> reprojectFacesRgba16F(const DecodedImageF& src,
-	uint32_t faceSize) {
-	std::array<std::vector<uint8_t>, 6> faces;
-	for (uint32_t face = 0; face < 6; ++face) {
-		faces[face].resize(static_cast<size_t>(faceSize) * faceSize * 8);
-		auto* dst = reinterpret_cast<glm::u32vec2*>(faces[face].data());
-		for (uint32_t y = 0; y < faceSize; ++y)
-			for (uint32_t x = 0; x < faceSize; ++x) {
-				// 太阳等超亮 texel（RGBE 指数 255 → float32 天文值）packHalf2x16 溢出成 inf →
-				// 三线性混合 inf×0 = NaN → 反射命中处 radiance NaN → ACES NaN → 黑块（git:调试历史 2026-09-13）。
-				// 钳到 half 安全域 6e4（天空 p50 的 ~1.4 万倍，视觉无损）。
-				glm::vec3 rgb = glm::clamp(
-					sampleEquirect(src, cubeFaceDir(face, x, y, faceSize)), 0.0f, 60000.0f);
-				*dst++ = glm::u32vec2{glm::packHalf2x16({rgb.x, rgb.y}),
-					glm::packHalf2x16({rgb.z, 1.0f})};
-			}
-	}
-	return faces;
-}
 
 }  // namespace
 
@@ -775,7 +714,7 @@ export [[nodiscard]] std::expected<void, Error> loadEnvCubeMapHdr(RGL::Resources
 	const auto sh = projectRadianceSH9(*src);
 	env.setIrradianceSH(sh);
 	warnEnvFaceSizeDrift(env, faceSize);
-	auto faces = reprojectFacesRgba16F(*src, faceSize);
+	auto faces = reprojectEnvFacesRgba16F(*src, faceSize);
 	std::array<const uint8_t*, 6> ptrs;
 	for (uint32_t face = 0; face < 6; ++face) ptrs[face] = faces[face].data();
 	auto result = uploadCubeMap16F(resources, env, device, ptrs, faceSize, name);
@@ -824,5 +763,6 @@ export [[nodiscard]] std::expected<void, Error> loadEnvCubeMapHdr(RGL::Resources
 	env.setIrradianceSH(projectFacesSH9(ptrs, size, srgb));  // Phase 8 ④a：回落面近似 SH
 	return {};
 }
+
 
 }  // namespace RGL

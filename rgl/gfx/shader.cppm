@@ -591,6 +591,9 @@ export struct PipelineBindings {
 	                             // UBO 子范围槽（SceneDataService::ssrSlot；裁未声明者同批 M）
 	uint32_t slotSceneTaa = 0;  // binding 30（迁移批 S-4，hasSceneData 恒带上）：TAA 区
 	                             // UBO 子范围槽（SceneDataService::taaSlot；裁未声明者同批 M）
+	uint32_t slotSceneTransmissionParams = 0;  // binding 56（P2b，hasSceneData 恒带上）：
+	                             // 透射参数区 UBO 子范围槽（SceneDataService::transmissionParamsSlot；
+	                             // 未声明 binding 56 的条目由批 M 的 SPV 声明过滤自动裁掉）
 	// 类型化迁移 批 T1：逐对象四张表的 SSBO 子范围槽（SceneDataService::objectMatrixSlot 等）。
 	// 与上面三条同纪律 = hasSceneData 一律带上、C++ 侧不登记谁用，未声明的 binding 由批 M 的
 	// SPV 声明过滤自动裁掉。元素步长由 shader 侧 StructuredBuffer<T> 的类型给（R4 逐次构建
@@ -599,6 +602,9 @@ export struct PipelineBindings {
 	uint32_t slotObjectDraws = 0;      // binding 26：对象绘制属性表（StructuredBuffer<ObjectDraw>）
 	uint32_t slotObjectMVPs = 0;       // binding 25：对象 MVP 表（StructuredBuffer<ObjectMatrix>）
 	uint32_t slotObjectClusterRanges = 0;  // binding 33：对象簇区间表（StructuredBuffer<ObjectClusterRange>）
+	// P2a：per-object 材质扩展表（binding 54，StructuredBuffer<ObjectMaterialExt>）。与上面四张表
+	// 同纪律 = hasSceneData 一律带上，未声明 binding 54 的条目由批 M 的 SPV 声明过滤自动裁掉。
+	uint32_t slotObjectMaterialExts = 0;  // binding 54：材质扩展表（clearcoat/sheen/透射/法线约定）
 	uint32_t slotSceneRtgi = 0;  // binding 35：RTGI 网格参数区（ConstantBuffer<RtgiParamsBlock>；
 	                             // 未声明 binding 35 的条目由批 M 的 SPV 声明过滤自动裁掉）
 	// 骨骼动画 B1b：蒙皮表与关节调色板区（binding 58/59，SSBO 子范围载体）。与批 T1 四张表同
@@ -839,8 +845,10 @@ namespace shaderDetail {
 				{28, bindings.slotSceneShadowViewProj}, {29, bindings.slotSceneShadowParams},
 				{31, bindings.slotSceneSsr}, {30, bindings.slotSceneTaa},
 				{35, bindings.slotSceneRtgi},
+				{56, bindings.slotSceneTransmissionParams},
 				{23, bindings.slotObjectMatrices}, {25, bindings.slotObjectMVPs},
 				{26, bindings.slotObjectDraws}, {33, bindings.slotObjectClusterRanges},
+				{54, bindings.slotObjectMaterialExts},
 				{58, bindings.slotObjectSkins}, {59, bindings.slotJointPalettes}};
 			for (const auto& [regionBinding, regionSlot] : sceneRegions)
 				add(regionBinding, slotBytes(regionSlot, descriptorSize), descriptorSize);

@@ -26,7 +26,7 @@ struct KnownTexel {
 	std::array<uint8_t, 4> expect;
 };
 
-// 白 = 全 255（sRGB/UNORM 双路同值）；中性法线 = (128,128,255,255) UNORM（decodeNormalDx
+// 白 = 全 255（sRGB/UNORM 双路同值）；中性法线 = (128,128,255,255) UNORM（decodeTangentNormal
 // 解码不动点）。两条都登记的理由（2026-09-30 黑面 bug 实证）：白纹理活 ≠ 全纹理活——
 // 无贴图画全走的中性法线槽被覆写成 (64,64,122)-ish 时，白 canary 全绿而画面受光面纯黑。
 inline constexpr KnownTexel kKnownTexels[] = {

@@ -63,27 +63,29 @@ rgl_shader_specialize(procedural_geometry.frag PROC_WATERWEED_FRAG_SPV Waterweed
 # 逐物体 od.materialClass）+ unlit 特化 `TransparentUnlit`（早退折成死码，见 shader 里的接口注释）。
 # 2026-11-22 起 unlit 不再是 `#define` + `#include` 的 wrapper 文件，产物名沿用 `transparent_unlit.frag.spv`
 # ⟹ registry / configs / 测试一字不改。
-rgl_shader_specialize(transparent.frag TRANSPARENT_FRAG_SPV TransparentLit transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class)
-rgl_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnlit transparent_unlit.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class)
+rgl_shader_specialize(transparent.frag TRANSPARENT_FRAG_SPV TransparentLit transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission)
+rgl_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnlit transparent_unlit.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission)
 # Phase 7 D1：light pass（全屏大三角 mesh + 采样 G-buffer 的 deferred 光照 frag）。
 # DEP 里的 pbr = 共享着色核（2026-10-18 透明混合管线刀0 抽出，docs/透明混合管线_plan.md §1-2）：
 # 改 pbr.slang 必须触发 light.frag **全部六个变体**重编译（漏一个 = 该变体吃陈旧 SPV，
 # 而门关/门开各档分别红，是最难归因的一类静默错图）；lights 仍留在 DEP 是 R1 的**传递闭包**
 # 要求（light.frag → pbr → lights），不是本文件直接 import。rtgi = GI 取样面（2026-11-02 自
 # 本文件抽出，透明段同吃）：改它必须触发 light.frag 六个变体 + 四个 transparent 变体重编译。
+# scene_tables（P2a）：light.frag 经 readObjectMaterialExt 读 per-object 材质扩展表（binding 54）
+# ⟹ 改它必须重编 light 六个变体（六个变体逐一登记，漏一个 = 该变体吃陈旧 SPV）。
 rgl_shader(light.mesh LIGHT_MESH_SPV)
-rgl_shader(light.frag LIGHT_FRAG_SPV scene lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class)
+rgl_shader(light.frag LIGHT_FRAG_SPV scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class)
 # 批 11.3-1e：IZB 消费变体（-DIZB_CONSUME；门关选原版 = 逐位红线构造性保证，见 RglSlang.cmake）
-rgl_shader_defined(light.frag LIGHT_IZB_FRAG_SPV IZB_CONSUME scene lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
+rgl_shader_defined(light.frag LIGHT_IZB_FRAG_SPV IZB_CONSUME scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
 # 批 11.5：PCSS 接触硬化软阴影变体（-DPCSS_SOFT；阴影采样 frag = light.frag 一族——
 # forward 三个 import shadow 的 frag 已随刀②删除）。
 # 门关选原版 = 逐位红线构造性保证；IZB×PCSS 组合 = 双 define（registry 拼接顺序 = 此处顺序））
-rgl_shader_defined(light.frag LIGHT_PCSS_FRAG_SPV PCSS_SOFT scene lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
-rgl_shader_defined2(light.frag LIGHT_IZB_PCSS_FRAG_SPV IZB_CONSUME PCSS_SOFT scene lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
+rgl_shader_defined(light.frag LIGHT_PCSS_FRAG_SPV PCSS_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
+rgl_shader_defined2(light.frag LIGHT_IZB_PCSS_FRAG_SPV IZB_CONSUME PCSS_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
 # 批 11.6d-2：EVSSM 远场软阴影变体（-DEVSSM_SOFT；同 light.frag 一族 + IZB 组合，
 # 门控模式同 11.5。两门同开 = shadow.slang 内 EVSSM 优先分支）
-rgl_shader_defined(light.frag LIGHT_EVSSM_FRAG_SPV EVSSM_SOFT scene lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
-rgl_shader_defined2(light.frag LIGHT_IZB_EVSSM_FRAG_SPV IZB_CONSUME EVSSM_SOFT scene lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
+rgl_shader_defined(light.frag LIGHT_EVSSM_FRAG_SPV EVSSM_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
+rgl_shader_defined2(light.frag LIGHT_IZB_EVSSM_FRAG_SPV IZB_CONSUME EVSSM_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
 # Phase 11 批 11.2：级联阴影 depth-only 管线。mesh 自带 8B push（objectIndex +
 # cascadeIndex）——**不 import material.slang**：共享的 4B DrawArgs 契约不能为阴影多加一个
 # 字段（改了 = 1591 条模型条目全重建），故阴影管线自带 push 块。frag 空壳（无输出）。
@@ -165,7 +167,7 @@ rgl_shader(contact_shadow_rt.frag CONTACT_SHADOW_RT_FRAG_SPV scene material_clas
 # → pbr.slang::shadeLights 的**点光分支**（与 contact shadow 那条定向光轴互不覆盖）。门关 = 图里
 # 没有这条 pass = 出厂形态**结构性**不变（同 contact shadow 的纪律）。DEP = scene（octDecode /
 # readRtgiParams）+ lights（readLightCount / readGpuLight，binding 24 灯位）。
-rgl_shader(point_shadow.frag POINT_SHADOW_FRAG_SPV scene lights material_class)
+rgl_shader(point_shadow.frag POINT_SHADOW_FRAG_SPV scene lights material_class scene_tables transmission)
 rgl_shader(velocity.frag VELOCITY_FRAG_SPV scene material_class)   # 批 14.4：逐像素速度场（全屏 pass，消费 scene data 既有槽位）
 # D 批（债-35 ②）：蒙皮对象速度 prepass（独立入口，不动 skinning.slang）。mesh 用上一帧调色板/
 # 对象矩阵算 prevClip（binding 60/61 来自独立历史 buffer）；frag 按 velocity.frag 同式算基空间速度
@@ -324,6 +326,8 @@ rgl_shader(rtgi_denoise_pack.comp RTGI_DENOISE_PACK_SPV scene rtgi_denoise_shape
 # 水面 v0（2026-12-09 拍板）：屏幕空间 compute 水，只 import scene（worldFromDepth / 参数区）。
 # DEP = scene：改 scene.slang 的契约/头区必须触发本 SPV 重编译（R1 闭包对账）。
 rgl_shader(water.comp WATER_SPV scene water_params material_class)
+# 标准透射（P2b）：透明段之前的 scene_hdr → transmission_color 背景副本（8×8 全屏 compute）。
+rgl_shader(transmission_copy.comp TRANSMISSION_COPY_COMP_SPV)
 # temporal 的 DEP（B 刀 2026-11-14 起有一条）：`rtgi_denoise_shape` = 邻域包围盒算式与 YCoCg 正反
 # 变换的**单一来源**（`denoiseYccBox*` / `denoiseLinearToYCoCg` / `denoiseYCoCgToLinear`），与探针 op22 吃同一份
 # —— 漏登 = 改盒的算式不触发本 SPV 重编译（R1 会拒），而"钳位钳在哪个色空间"这种漂只表现为画面
@@ -531,6 +535,9 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/gltf_skin.cppm"  # 骨骼动画 A 批：蒙皮/动画的**纯值层**（Skeleton/AnimationClip/GltfNodeGraph + decodeSkinVertex/synthesizeVertexNormals）。缝 = 输入输出类型与生命周期：进出全是 POD/值，零 tinygltf 零设备 ⟹ 纯函数能在 just test 里直测畸形权重/越界关节/glb 无关的补法线；拆的硬触发 = gltf_loader_impl 413/500 代码行，新增解析不能压进去
     "${CMAKE_CURRENT_SOURCE_DIR}/base/gltf_tangent.cppm"  # 切线数学的纯值层（frisvadTangent 退化回落 + resolveVertexTangents 的 UV 累加生成）。缝 = 输入输出类型：进出全是 vec/索引数组，零 tinygltf 零设备零 GltfPrimitive；gltf_loader `export import` 回主接口。拆的硬触发 = gltf_loader_impl 501/500 代码行（本次实测），纯函数不该随 tinygltf 重编译
     "${CMAKE_CURRENT_SOURCE_DIR}/base/gltf_animation.cppm"  # 骨骼动画 A 批：tinygltf 的 skin/animation/JOINTS_0/WEIGHTS_0 解码（字节流 → gltf_skin 的值）。缝 = 数据流方向：它吃 accessor 字节、吐 Skeleton/AnimationClip/平行 joints+weights，不产 ModelVertex 不碰渲染；accessor 流定位与 node TRS 也从 gltf_loader_impl 搬到这里与 skin 解码共用，避免两份 TRS 公式漂移
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_visibility.cppm"  # P3（docs/室内场景渲染能力与编辑器接入_plan.md §3 R4）：主相机剖视/可见性隐藏策略 + 纯函数（enabled/autoRule/manual groups/inward_normal 近墙规则）。零设备零编辑器类型 ⟹ rlbase；render_list 与 P5 app 适配层/编辑器预览共用同一份规则
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/gltf_material.cppm"  # P1（docs/室内场景渲染能力与编辑器接入_plan.md §3 R0）：标准材质/节点元数据的**纯值层**（GltfWrapMode/GltfFilter/GltfSampler/GltfTextureBinding/GltfMaterialExtensions/GltfMaterialMetadata/GltfVisibilityMeta）。缝 = 输入输出类型：进出全是 POD/值，零 tinygltf 零设备零 GltfPrimitive；`gltf_loader` export import 回主接口（GltfPrimitive 内嵌这些类型），解析本体在同名 _parse。拆的硬触发 = gltf_loader_impl 实测 487/500 代码行（P1 开工前现算），三块新解析压不进去
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/gltf_material_parse.cppm"  # P1：tinygltf 侧的元数据解析（textures[]→images[] 间接层 + samplers[] wrap/filter、KHR 材质扩展参数、节点 extras 可见性）。缝 = 数据流方向 + 失效形态：吃 tinygltf 的 extensions/extras/纹理表吐 gltf_material 的值；元数据字段坏 = 回落默认 + warn 一次（不整体失败），与几何坏数据的整体失败口径不同轴
     "${CMAKE_CURRENT_SOURCE_DIR}/base/animation.cppm"  # 骨骼动画 B 批前置：clip 采样 → 逐节点局部矩阵 → 关节调色板（world·inverseBind，资产局部空间）。缝 = 数据流方向 + 生命周期：A 批三块是「字节 → 值 → 资产」，本模块是「值 → 值」（时间轴采样 + 父链合成），下游 animationSystem 才把 mat4[] 写进 scene data；进出全是 POD/值（mat4[]/vec4/TRS），零 tinygltf 零设备零 ECS ⟹ 纯函数能在 just test 里用合成骨架与闭式解直测。rest TRS 单一来源 = GltfNodeGraph（loader 装载期填，matrix 节点分解一次并 warn），不每帧分解 restLocal。判据 = tests/test_animation_eval.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/gltf_loader.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/gltf_loader_impl.cppm"
@@ -672,6 +679,9 @@ set(RGL_SCENE_MODULE_SOURCES
     # ── 场景数据 / 渲染图 / 环境 / 纹理 / 模型 / draw list ──
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_water.cppm"  # 水面 v0 参数区布局常量（基址/字节数/契约 sizeof）。为什么独立：scene_data.cppm 加水面区后顶破 500 代码行护栏；这三条事实自包含、不碰 SceneDataService 私有成员，拆出去后主文件只留「基址 = 关节调色板尾按 256 对齐」的连接断言
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_material.cppm"  # P2a：per-object 材质扩展表（ObjectMaterialExt）布局常量（基址 1004032 / 容量 4096+1 哨兵 / stride 64 / 区字节数 / 哨兵偏移）。为什么独立：与 water 同一条先例与同一种拆法——scene_data.cppm 实测恰 500 代码行护栏，本区事实自包含；主文件只留「基址 = 水面区尾按 256 对齐」的派生断言与总字节数
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_transmission.cppm"  # P2b：透射参数区（TransmissionParamsBlock::viewport，stride 16）布局常量（基址 = 材质扩展表尾按 256 对齐 / 字节数 / 契约 sizeof）。与 water/material 同一种拆法：本区事实自包含，主文件只留派生断言与总字节数
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_writes.cppm"  # P2a：scene data staging 的写端接缝（writeSceneSentinels / 簇区间表 / 通用表写端 / 蒙皮表 / 关节调色板 / 材质扩展表）。拆的判据 = 职责边界：主模块答「布局是什么 + 载体怎么建」，本模块答「每帧怎么把字节写进 staging」；失效形态不同轴（写端错 = 越界踩哨兵 / 门关残值 / 静默截断，无 VVL，正是 tests/test_scene_sentinel、test_meshlet_ranges 直接打的那批函数）。触发点 = P2a 要给主文件加材质扩展表而它恰 500 行；纯搬移（函数体与断言逐字未改）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_contracts.cppm"  # 2026-11-10 纯结构拆分：把 render_graph 主接口的**契约常量**（TAA/commit/rtgi/restir/denoise/ssr/shadow 各族的 inline constexpr 名字·格式·缩放·pass/state 名 + 自带 static_assert）抽成**接口分区** :contracts。缝 = 职责边界：本分区只装「单一真相源」的纯名字/格式数据（失效形态 = 名字漂一处 = 「图说写 A、描述符指 B」那类静默错），与主接口吃 RgGraphDesc / 吐编译产物的图编译器逻辑（失效形态 = 布局链推错 / barrier 计划错）不同轴；先例 = :usage / :compute / :decorate 那几次按职责拆。触发点 = 主接口实测 485/500 代码行贴线、连续三刀都要往这里加契约常量——按职责拆，不压行数不找空位。与 :usage/:compute 的**唯一形态差别**：这里的名字本就是 render_graph 的公开 API（装饰器 / 节点体 / 执行器 / 测试全经 `import render_graph` 拿它们）⟹ 主接口 `export import :contracts;` 重新导出，消费方零改动（先例 = rtgi_bake:mask，分区**不** import 主接口以断环）。与类型强耦合的常量（RgHistoryCommit / RtgiAtrousStage 及其 kRestirCommits* / kRtgiAtrousStages / restirCommits / restirResolveImageNames）**刻意留主接口**——搬进本分区会逼它反过来 import 主接口而成环。**纯搬移**（非注释行多重集差 0，逐字不动）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/dynamic_render_graph.cppm"  # B2-4③′：脏驱动的图派生件（D5 第一刀，纯逻辑可 just test）
@@ -715,6 +725,7 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_highlight.cppm"  # T9a 诊断 highlight（:plans_highlight）：显式 insertPassBefore + 带申报原值的 patchStoreOp（T9c 起是唯一 plan，旧可逆配方已删）。缝 = 职责边界 + 失效形态：与 :plans_picking 同属诊断，但 picking 缺 depth 锚点，highlight 缺成片消费者/前驱 depth 写者、且是通用 ops 里唯一要保留原值（撤回还原）的 plan；塞进同一分区会让「诊断」那一档混住两条数据流
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_meshlet.cppm"  # S4b-3b（:plans_meshlet）：图首 buffer-only bodyOwned compute pass 的两张 buffer 附件 + 前插 op。缝 = 生命周期阶段 + 失效形态：图形 pass 错 = 合成顺序/布局错，本计划错 = 剔除 dispatch 不在一切消费者之前 / buffer 名与注册表分家；且 items 是启动期 off-graph 产物，producer-only 标记与 IZB 同形，理由写在文件头
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_water.cppm"  # 水面 v0（:plans_water）：append water_out + tonemap 前插 compute pass + redirect。缝 = 职责边界：v0 的 scene_hdr/互斥前提只属于水面试点，不混进通用链；失效形态 = 读错图/静默旁路后处理链
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_transmission.cppm"  # P2b 标准透射（:plans_transmission）：append transmission_color + 透明段前插 transmission_copy compute pass + 透明段追加 sampleRead。缝 = 职责边界：透射的锚点前提（透明段唯一、scene_hdr、deferred light）只属于透射特性；失效形态 = 读没人写过的图（黑玻璃）/读到正在写的图（反馈回路）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_impl.cppm"     # 唯一写者 + 生效判定 + 申报对账（:impl）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_slot_compat.cppm"  # S4b-3b：两段图编译的图像附件名→slot 跨图对账（纯函数，零设备依赖）；缝 = 「编译一张图」vs「核对两张图的 slot 不变」，须被无设备单测直接吃
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/offgraph_contract.cppm"    # 批次 B1：图外工作申报面（挂点/读写面 → 数据；零设备调用 → just test 可测）
@@ -728,6 +739,8 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/texture_upload_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/texture_upload_cubemap.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/texture_pool.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/env_cube_reload.cppm"  # P6 运行期环境 HDR 实时重载 + 环境 CPU 重投影共享实现（自 texture_pool 按 500 行红线拆出；启动/重载吃同一份 reprojectEnvFacesRgba16F）
+
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/model_importer.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/model_importer_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_scene.cppm"       # ECS ↔ 刚体世界胶水（启动注册 + F/G/R 输入 + 每帧步进/位姿回写）。需 entt/registry + camera，但不需 VkDevice ⟹ rlscene（同 render_list 的「要场景上下文、不要设备」先例）
@@ -746,6 +759,7 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list_mdi.cppm"    # ★M-1b（§19.2 D4）：真 MDI 阴影段采集机械室（partition render_list:mdi）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list_scene_tail.cppm"  # 2026-11-07 拆区：scene data 尾区填充七枚（fillFsr*/fillTaa*/fillSsr*/fillWet*/fillRtgi*/fillTuningTail）的实现分区 render_list:scene_tail。拆的判据 = 数据流方向：「每帧 ctx/配置调参 → SceneFrameData 尾区字节」这条边（失效 = 某后处理 pass 拿错参数），与 :impl 的 draw 采集/级联几何（失效 = 画错对象、候选序对账 MISMATCH）不同轴；七枚不依赖 :impl 任何私有助手 ⟹ 无需第三个共享分区，:impl 单向 import :scene_tail 无环。触发点 = :impl 实测 469/500 代码行贴线。纯搬移（搬移块 201 行逐字节相同，唯一新增是三行指针注释 = 0 代码行；出厂截图锚逐位不变）；实现分区不 export ⟹ 公开面零增长。先例 = render_list:mdi
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list_object_tables.cppm"  # P2a：per-object 表条目族（fillObjectDraw / 蒙皮条目 / 材质扩展 fillObjectMaterialExt / 各表镜像 mirrorObjectTables）的实现分区 render_list:object_tables。拆的判据 = 职责边界：本分区只回答「每个 objectSlot 的表条目装什么」（资产/state → 表值与 span），不做实体遍历/剔除/draw 段装配；失效形态不同轴（本分区错 = 某对象读到别的材质/扩展参数，draw 数一条不少 vs :impl 错 = 画错对象/影子丢失/候选序 MISMATCH）。触发点 = P2a 给 :impl 加材质扩展填充时实测 495/500（现算），按职责拆不压行数。纯搬移 + 一枚新函数；:impl 单向 import 本分区，无环，公开面零增长（fillObjectMaterialExt 的 export 声明在主接口）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/frame_draw_list.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/rtgi_tlas_instances.cppm"  # RTGI 逐帧 refit：「场景里有哪些 TLAS 实例」的唯一那份遍历（启动期 buildSceneTlas 与逐帧填 draw list 共用）。单独成模块的判据 = 职责而不是余量：render_list 生产**光栅**那份（view<Transform,MeshRef,MaterialRef,CullSphere> + 两条守卫，画得出来才进表），本模块生产**射线**那份（view<MeshRef,Transform>，射线打得到 ≠ 画得出来）——两条视图刻意不同，放进同一个模块下一个人就会顺手共用其中一条，而那正是"光栅画着而射线打不到"这类静默分叉的入口（两份实现互验一致性 = 对账判据退化成同义反复）。零设备调用 ⟹ rlscene（层位跟输入走：MeshRef/Transform 住 scene_context）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/meshlet_cull_service.cppm"   # ★1-a2-i：逐簇剔除的 GPU 侧载体（要 VkDevice + scene data → rlscene）
@@ -802,6 +816,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shader_registry_shadow.cppm"  # ★18-B1 / ★M-1b：阴影簇条目 + 真 MDI 变体条目（partition :shadow）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/compute_registry.cppm"  # compute pass 档第一刀：compute 条注册表（名字→节点体）。**不并进 shader_registry** 的判据 = 条目类型不同轴（那边是图形 RenderPipeline 全套 dynamic-rendering 语义），文件头有完整裁决记录；本模块零设备调用，判据 = tests/test_compute_pass.cppm 的 fake body
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/water_pass.cppm"  # 水面 v0 的 compute 节点体（门 water.enabled）：绑 water.comp.spv + scene_hdr/depth/water_out/sceneHeader/sceneWater 五条描述符，填 WaterPush 发 dispatch。资源全借自 RT 缓存/Resources/SceneDataService，零自有 GPU 资源；门关 = 构造首行早退
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/transmission_pass.cppm"  # P2b 标准透射的背景色副本 compute 节点体（只在 material.transmission 装饰落图时构造）：绑 transmission_copy.comp.spv + scene_hdr 采样槽 + transmission_color storage 槽，填 TransmissionCopyPush{width,height} 发 dispatch。资源全借自 RT 缓存/SceneDataService；没透射场景完全不构造 ⟹ 不插 pass/不领 RT/不建 shader object
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/meshlet_cull_body.cppm"  # S4b-3b：`meshlet_cull` 的 bodyOwned 节点体（图首 compute pass 的 dispatch/组数/buffer barrier 归它）。缝 = dispatch 所有权那一半：图只管位置/附件/图像 barrier，服务管 buffer barrier；非拥有引用 + 当帧 FrameDrawList 指针，生命周期契约写在文件头
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_realtime.cppm"        # 实时链共享去噪尾（à-trous ×3 + upsample）的节点体接口：`RtgiAtrous` / `RtgiUpsample`，另带 ReSTIR 生产段共用的射线远界常量 `kRtgiTraceTMaxPlaceholder`。2026-12-08 legacy 生产段（trace / skynee / temporal / history_fix，连同实现分区）退役后只剩这两类。缝 = compute_registry 头注释那条分工的 image 侧实例：图管位置/附件/布局/校验，本模块管绑 shader object + 填 push + 发 dispatch。资源全是**借来的槽号**（A/B/diffuse 归 RT 缓存、depth/normal/metalrough 采样槽归装配层）⟹ 零自有 GPU 资源
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_realtime_denoise.cppm"  # 2026-11-10 第三刀：`RtgiAtrous`（×3 实例）+ `RtgiUpsample` 的实现分区 `:denoise`。缝 = 三条职责边界：① 数据流方向相反——生产段**产出** rtgi_fixed/fixed2，本分区两类**消费**它们再产出 rtgi_diffuse_full，中间隔着「m1 是 L、m2 是它的二阶矩」这条已定稿契约；② 失效形态不同轴——生产段 = 采样/方差/先验/NEE/历史判据（GI 能量偏、噪、去遮挡糊），本分区 = 核半径/半→全坐标映射/**输入图选错**（边缘糊、GI 平移半像素、描述符指 A 而图边指 B）；③ 本刀改的正是这条边界（à-trous 的 g_m2 从 fixed2 换成 temporal 的 denoise_accum2，是"去噪尾读生产段哪张图"第二次被改，而生产段四类一个字没动）。触发点 = `:impl` 实测 484/500 代码行（本刀加 m2 选槽与两个 helper 之前 457），再混住即超线。先例 = `:decorate_rtgi` / `:decorate_rtgi_denoise` 那两次按"链段"拆，本分区是同一条边界在节点体侧的那一半。**拆区那一步是纯搬移**（函数体逐字不动，非注释行多重集差 0）；同日第四刀把 accum2/hist2 改回 rgba32f 后，本分区的 m2 两档同格式，`ensureAtrousInputSlots` 的 `m2IsMomentFormat` 分叉参数随之删除
@@ -838,6 +853,7 @@ set(RGL_GAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_map.cppm"  # 格子地图 SoA（rlgame，纯 CPU）：等长四列 + placement/link 真相表 + 派生列重算/全量校验 + 64×64 脏块集合。判据 = tests/test_mesh_cell_map.cppm；不碰 ECS/渲染
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_map_io.cppm"  # CellMap 的 Lua wire format（rlgame，纯 CPU）：接口（键表/版本/解析上限/声明）+ 规范化字节契约；实现分 `:parse`/`:write` 两分区（超 500 行后按读/写职责拆）。判据 = tests/test_mesh_cell_map_io.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_map_io_parse.cppm"  # mesh_cell_map_io 解析分区（`:parse`）：白名单/版本/RLE/摆放/link/上限 + 源码入口；键名走主接口 wire_keys 单一来源
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_map_io_style_parse.cppm"  # mesh_cell_map_io:style_parse —— P4 v2 style 基础风格段读取分区（`:parse` 代码行护栏拆出；类型/空组/未知键/值域走 validateCellMapStyle 单一真相源）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_map_io_write.cppm"  # mesh_cell_map_io 写出分区（`:write`）：固定键序/缩进、RLE 合并、std::to_chars 最短往返（整数补 .0）、Lua 字符串转义、非法地图拒写
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_cell_map_doc.cppm"  # 网格编辑器 doc 的磁盘出口与内容摘要（rlgame，纯 CPU）：toLuaSource 规范化 + 同目录 tmp/rename 原子写 + FNV-1a 64 内容哈希（D7）；保存目标由调用方给源树配置目录，不写 build 副本
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/mesh_terrain_io.cppm"  # 地形 sidecar 导入（rlgame，纯 CPU、零设备）：terrain sidecar（四列 RLE + links + mesh/mesh_hash）+ doc（表头 + 摆放）→ 一张整图；表头逐字段对账、mesh 全文件 SHA1 对账、links 键**必填**（与 cell_map doc 的可缺省刻意不同）、doc 里出现列/links = 两份真相直接拒。判据 = tests/test_mesh_terrain_io.cppm（M1–M9 变异红线）
@@ -864,6 +880,7 @@ set(RGL_EDITOR_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_imgui.cppm"  # 编辑器 ImGui 包装模块（rleditor: game/editor，命名空间 RGL::editor::imgui）：ImGui 宿主 Layer + 中性 OverlayFrame → ImDrawList 的 makeOverlayDraw。所有编辑器 ImGui 依赖收在这一个包装命名空间里（未来 HUD 另立 hud::imgui）；裸用 ImGui 由 imgui_namespace_checks 拦截。
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_imgui_impl.cppm"  # editor_imgui 实现分区：imgui.h / SDL3 / Vulkan 后端的唯一 GMF include 面；内核四库与 rlgame 都不链接 imgui。
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_cell_panel.cppm"  # CellMap 编辑器 wx 面板（rleditor: game/editor；原 app/main_cell_panel）：pimpl 藏 wx 类型，只经 EditorProtocol 说话；app 的 main_wx 只负责窗口/视口/输入/引擎线程。
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_cell_style_panel.cppm"  # P4 CellMap 基础风格编辑页（rleditor：wx pimpl + EditorProtocol submitStyle FIFO；无 wx 编译为空实现）。判据 = tests/test_editor_protocol.cppm / mesh_cell_* 系列
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/param_bridge.cppm"  # 参数面板的线程安全值通道（rleditor: game/editor，零设备）：ParamPage ↔ 纯值快照/写请求，渲染参数从 ImGui 搬 wx 弹窗的唯一跨线程面。拆的判据 = 输入输出类型（值 vs 回调）与线程边界：回调只在引擎线程读，GUI 线程只拿快照/提交写；判据 = tests/test_param_bridge.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/param_panel_engine.cppm"  # 参数面板引擎线程驱动（rleditor: game/editor）：帧边界取写请求 → buildDebugParamPages → 应用 → 汇总帧率/profiler → 发布 ParamPanelSnapshot。拆的判据 = 生命周期阶段（帧边界一个 tick vs ParamPage 的纯构建；无 wx/设备）；判据 = tests/test_param_bridge.cppm + 无头面板序列化
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_param_panel.cppm"  # 渲染参数 wx 弹窗组（rleditor: game/editor）：ParamBridge 纯值通道，页面按快照存在性出现（水面仅 water.enabled；“选中”仅选中实体并自动弹出），提供“窗口”菜单与“性能”小窗；单页控件拆到 editor_param_page。
@@ -894,6 +911,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map.cppm"  # P2b-2c：CellMap 编辑器的**唯一**引擎侧接线（main:cell_map）——旧 4×4 编辑器路径已删除；缝 = 接线（通道/首版/帧首 drain/view 选中投影）vs 交互驱动（main:cell_map_ui）vs 无头脚本（main:cell_map_probe）vs wx 控件（game/editor/editor_cell_panel），失效形态不同轴。driver/probe/静态三形态共用帧首 drain；cellMapDocPresent() 为真才接线
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_ui.cppm"  # P2b-2b：CellMap 交互驱动（main:cell_map_ui）——把 wx 面板命令与鼠标射线翻成 CellMapSession 命令并发布 doc/view；与 main:cell_map 的「通道接线」、main:cell_map_probe 的「无头脚本」失效形态不同轴（命令没到 vs 通道断 vs 帧号写错），不 import 待删的旧网格探针
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_control.cppm"  # main:cell_map_control：交互驱动的**控制车道**分区（意图/命令/会话操作/观测发布）。拆的判据 = 职责边界（控制准入与执行 vs 鼠标/gizmo/拾取交互），直接触发 = main_cell_map_ui 实测 537/500 代码行；成员定义住同模块另一分区，类声明仍在 main:cell_map_ui
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_style.cppm"  # P5：CellMap 基础风格 doc → 渲染器运行期状态的唯一单向适配层（main:cell_style）——基线捕获 + hot 字段投影（SceneEnv/Light/SceneVisibilityPolicy）+ 环境来源切换 needsReload 归因；rglapp 组合根，rlscene/rlgame 零互 import
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_probe.cppm"  # P2b-2b：CellMap 无头验收脚本（main:cell_map_probe）——RGL_EDITOR_PROBE 四段 cell-* 脚本 + 每步 doc/view 发布与验收日志；与旧网格探针互不依赖（不 import Probe/ProbeStep/driveProbe），P2b-2c 删旧时零牵动
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_play.cppm"  # P3-play：村庄试玩的**引擎接线**分区（main:play）——play.lua 存在性开关 + 严格解析、池槽→实体、挂 AnimationState、每帧写主角 Transform、E 交互换宝箱 clip、postCamera 帧槽（既有槽则串接不覆盖）。拆的判据 = 生命周期阶段 + 职责：规则住 rlgame 的 mesh_play（纯值，可离线钉），本分区只做「配置→ECS 事实→帧槽」；失效形态是「接线时序/池认不出/组件没挂上/帧槽被占」，与「判错一格」不同轴。无 play.lua = 一行都不做（village / mesh_cell 旧锚逐字节不变就是这条的判据）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_audio.cppm"  # 音频生命周期挂载点分区（main:audio）：audio.lua 门关零副作用；经 audio_host 挂载动态库插件、把 GameEventQueue/AudioHost 放进 ctx 并把更新串到 postCamera 尾部（必须在 wirePlay 之后，同帧玩法事件→音频）。失效形态 = 动态库/设备/文件失败时回滚不挂载，不阻断游戏与渲染

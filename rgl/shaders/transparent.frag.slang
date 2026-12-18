@@ -35,7 +35,7 @@ import model;      // ModelVertexOutput + 纹理绑定（1 baseColor / 2 sampler
 import material;   // 统一 push constant（DrawArgs 超集，Phase 4）
 import scene;      // 场景级 bindless：readSceneLight（eyePos）+ readObjectMatrix + worldPos/worldNormal/worldTangent
 import scene_tables;  // 逐对象四张表读取面（binding 23/25/26/33），readObjectDraw 在此
-import normalmap;  // 标准 TBN + DX flip-G 解码 + 几何法线导数 roughness AA（与 deferred_geometry 同源）
+import normalmap;  // 标准 TBN + 逐对象 Y 约定解码 + 几何法线导数 roughness AA（与 deferred_geometry 同源）
 import env;        // 环境 cubemap 采样源（binding 4/5；本 pass 不占 G-buffer 槽位，与 light.frag 不同）
 import lights;     // 多灯载体（binding 24）；调用点在 pbr
 import shadow;     // 级联阴影采样（binding 12/13）
@@ -43,6 +43,7 @@ import pbr;        // 🔴 共享着色核：EnvParams/readEnvParams + shadeAmbi
 import material_class;  // MaterialClass 具名谓词（材质类别收敛刀 A′）
 import rtgi;       // RTGI SH9 探针网格取样面（binding 36..45；与 light.frag 同一份
                    // rtgiIrradiance/rtgiGridReady/rtgiDiffuse，2026-11-02 起透明段也消费）
+import transmission;  // P2b：transmissionF0 / volumeTransmittance（与 point_shadow.frag 共用一份）
 
 // 材质类别收敛刀 C：veg/lamp 的类别来源是逐物体 `od.materialClass`（一份 base SPV 覆盖
 // Pbr/Vegetation/Light 三类）。unlit 仍是**独立特化**（2026-11-22 起由 `-specialize
@@ -81,6 +82,18 @@ interface ITransparentShading
 // deferredRenderGraphDesc），否则编译器不为它生成 → SHADER_READ_ONLY 的布局转换。
 [[vk::binding(46, 0)]] Texture2D<float> aoTexLight;
 
+// 透射背景副本（P2b，binding 55）：transmission_copy pass 写进 transmission_color 的已打光
+// 成片。只有 transmission 分支读它；特性关时绑 1×1 白纹理（恒 1.0，且分支根本不执行）。
+// 采样器复用本条目已映射的共享 LINEAR sampler（binding 2）——SampleLevel 不需要导数。
+[[vk::binding(55, 0)]] Texture2D<float4> transmissionColorTex;
+
+// 点光硬阴影可见度（P2b，binding 14，RGBA8，通道 i = 前向灯槽 i）。只有 transmission 分支
+// 把它交给 shadeLights 的点光分支；🔴 用 SampleLevel 不用 Load：特性关时绑 1×1 白纹理，
+// Load 会按像素坐标越界读 0，把点光整条杀掉（同 light.frag binding19 那条口径）。
+// 为什么不是 light.frag 的 19：簇路径的 mesh 阶段占用 19（Tris 流），同一 shader object 的
+// mapping 按 binding 号共享；透明段与 light 是不同条目，没有跨条目共享 binding 号的要求。
+[[vk::binding(14, 0)]] Texture2D<float4> pointShadowTex;
+
 [shader("fragment")]
 float4 main<V : ITransparentShading>(ModelVertexOutput input, bool frontFace : SV_IsFrontFace,
     float4 svPosition : SV_Position) : SV_Target
@@ -105,9 +118,79 @@ float4 main<V : ITransparentShading>(ModelVertexOutput input, bool frontFace : S
     return shading.shade(surface);
 }
 
-/// 交付态：Pbr / Vegetation / Light 三类共用一份 SPV，类别从逐物体数据读。
-struct TransparentLit : ITransparentShading
+/// P2b：标准透射着色（`KHR_materials_transmission` 的 v1 近似，只在 ext.transmission > 0 时
+/// 调用；旧 BLEND 路径与零扩展不经过这里）。
+///
+/// 能量口径：
+///   · F0 由 IOR 推（`transmissionF0`），Schlick Fresnel `F(NdotV)`；
+///   · 反射/直接光 = 共享 pbr 核：albedo 乘 `(1 − T)`、F0 按 T 插值到 IOR F0 ⟹ 灯罩 T=0.3
+///     保留 70% 布罩漫反射/自发光，玻璃 T=1 只剩反射（不当白色漫反射体）；
+///   · 透射背景 = `transmission_color`（已打光成片）× 体积透射率（Beer–Lambert）× `(1 − F)`；
+///   · alpha 恒 1：本输出已含背景，透明段再做 SRC_ALPHA/ONE_MINUS_SRC_ALPHA 会把背景混两次。
+///
+/// 近似边界（v1 刻意不做，账挂 docs/室内场景渲染能力与编辑器接入_plan.md §7）：没有屏幕空间
+/// 折射位移（窗玻璃近平面时位移 ≈ 0）；不追层间多次反弹；背景是 1:1 副本，无模糊/色散；
+/// 多层玻璃的排序仍由透明段的远→近统一负责。
+///
+/// @param surface 前向公共量（uv / svPosition / od / albedo）
+/// @param N       着色法线（已含法线贴图与背面翻向）
+/// @param P       世界位置（渲染相对空间）
+/// @param metallic/roughness 已 clamp 的材质参数
+/// @param ext     本物体材质扩展（transmission/ior/volume + clearcoat/sheen）
+float4 shadeTransmission(TransparentSurface surface, float3 N, float3 P, float metallic,
+    float roughness, ObjectMaterialExt ext)
 {
+    const float T = saturate(ext.transmission);
+    const ObjectDraw od = surface.od;
+    const float3 albedo = surface.albedo;
+    const MaterialClass mc = od.materialClass;
+
+    SceneLight shared = readSceneLight();
+    const float3 V = normalize(shared.eyePos - P);
+    EnvParams env = readEnvParams();
+    const bool giConsumed = rtgiGridReady();
+    // AO 施加点与不透明段同一条选路（理由 → TransparentLit 里那条逐字相同）。
+    const float aoOnGi = (readAoMode() > 1.5)
+        ? lerp(1.0, aoTexLight.Load(int3(int2(surface.svPosition.xy), 0)).r, readAoStrength())
+        : 1.0;
+
+    // 屏幕 uv：唯一分辨率来源 = scene data 透射参数区（binding 56，RenderExtent 每帧填入）。
+    // SV_Position.xy 是像素中心、原点左上；Vulkan 纹理 uv 同为左上 ⟹ 直接乘 1/extent。
+    const float4 viewport = readTransmissionViewport();
+    const float2 screenUv = saturate(surface.svPosition.xy * viewport.zw);
+
+    // 点光可见度：SampleLevel，绝不 Load（特性关 = 1×1 白纹理；Load 的越界坐标读 0 会把
+    // 点光整条杀掉）。uv 已 saturate。
+    const float4 pointVisibility = pointShadowTex.SampleLevel(baseColorSampler, screenUv, 0);
+
+    const float3 F0t = transmissionF0(ext.ior);
+    const float NdotV = saturate(dot(N, V));
+    const float3 F = F0t + (float3(1.0) - F0t) * pow(1.0 - NdotV, 5.0);
+
+    // 不透明 PBR 项按 (1 − T) 保能量；F0 在 T 上插值：T=0 与旧式逐位同（但本分支 T>0 才进）。
+    const float3 effAlbedo = albedo * (1.0 - T);
+    const float3 effF0 = lerp(lerp(float3(0.04), albedo, metallic), F0t, T);
+
+    float3 color = shadeAmbient(envMap, envSampler, N, V, effAlbedo, metallic, roughness,
+        mc, env, shared.ambient, 1.0, giConsumed ? 0.0 : 1.0, ext, effF0);
+    if (readRtgiFinalBrdf() > 0.5)
+        color += rtgiRealtimeRadiance(surface.svPosition.xy) * aoOnGi;
+    else
+        color += rtgiDiffuse(P, N, effAlbedo, metallic, surface.svPosition.xy) * aoOnGi;
+    const float shadowFactor = sampleShadow1Tap(P, N);
+    color = shadeLights(color, N, V, P, effAlbedo, metallic, roughness, mc, shadowFactor,
+        pointVisibility, shared, ext, effF0);
+    // 自发光与不透明段同式（灯罩的暖色自发光不因透射而丢）。
+    color += od.emissive.rgb * emissiveTexture.Sample(baseColorSampler, surface.input.uv).rgb
+        * mc.emissiveScale();
+    // 透射背景最后叠：体积染色 + Fresnel 剩余能量。
+    const float3 background = transmissionColorTex.SampleLevel(baseColorSampler, screenUv, 0).rgb;
+    color += background * volumeTransmittance(ext) * (1.0 - F);
+    return float4(color, 1.0);
+}
+
+/// 交付态：Pbr / Vegetation / Light 三类共用一份 SPV，类别从逐物体数据读。
+struct TransparentLit : ITransparentShading{
     MaterialClass materialClass(ObjectDraw od) { return od.materialClass; }
 
     float4 shade(TransparentSurface surface)
@@ -127,7 +210,11 @@ struct TransparentLit : ITransparentShading
         // CPU 烘切线 + 手性，无导数）+ doubleSided 背面翻向 —— 全部与 deferred_geometry 逐式同源，
         // 差别只是结果不进 G-buffer 而直接进光照。
         float4 orm = ormTexture.Sample(baseColorSampler, input.uv);
-        float3 tangentNormal = decodeNormalDx(normalTexture.Sample(baseColorSampler, input.uv));
+        // P2a：材质扩展（法线 Y 约定 + clearcoat/sheen）从 per-object 扩展表读，与不透明段
+        // light.frag 同一张表、同一份着色核参数。
+        const ObjectMaterialExt ext = readObjectMaterialExt(drawArgs.objectIndex);
+        float3 tangentNormal = decodeTangentNormal(normalTexture.Sample(baseColorSampler, input.uv),
+            ext.tangentNormalYSign());
         N = applyNormalMapTBN(N, worldTangent(M, input.tangentOS), tangentNormal);
         if (!surface.frontFace)
             N = -N;
@@ -139,6 +226,11 @@ struct TransparentLit : ITransparentShading
         // 类别语义与 light.frag 的具名谓词**同判据同处置**：植被/光源强制电介质。
         if (mc.forcesDielectric())
             metallic = 0.0;
+
+        // P2b：标准透射走独立分支（判据 = 扩展表 transmission > 0）。下面旧的 BLEND 路径
+        // 一个字未改 ⟹ 零扩展 / 旧场景输出与运算序逐位不变。着色口径 → shadeTransmission。
+        if (saturate(ext.transmission) > 0.0)
+            return shadeTransmission(surface, N, P, metallic, roughness, ext);
 
         // ── 光照（② 算式在 pbr，与 light.frag 同源）──
         SceneLight shared = readSceneLight();   // 共享项：eyePos@12、ambient@36
@@ -166,7 +258,7 @@ struct TransparentLit : ITransparentShading
             ? lerp(1.0, aoTexLight.Load(int3(int2(svPosition.xy), 0)).r, readAoStrength())
             : 1.0;
         float3 color = shadeAmbient(envMap, envSampler, N, V, albedo, metallic, roughness,
-            mc, env, shared.ambient, 1.0, giConsumed ? 0.0 : 1.0);
+            mc, env, shared.ambient, 1.0, giConsumed ? 0.0 : 1.0, ext);
         // 位置与 light.frag 一致：shadeAmbient 之后、shadeLights 之前（累加次序是语义）。
         // 屏幕像素坐标 = svPosition.xy（本文件 2026-11-05 起多带一枚 SV_Position 语义参数，与
         // light.frag 的 `input.position.xy` 同值）——实时 GI 门开时 `rtgiIrradiance` 要按它把
@@ -185,7 +277,7 @@ struct TransparentLit : ITransparentShading
         // 前向点光硬阴影**第一版不接透明段**：传 float4(1.0) = IEEE 精确旁路，与改动前逐位同
         // （透明表面不在不透明 TLAS 的遮挡判据里，接它需要另一套口径，留待后续裁决）。
         color = shadeLights(color, N, V, P, albedo, metallic, roughness, mc, shadowFactor,
-            float4(1.0), shared);
+            float4(1.0), shared, ext);
 
         // 自发光相加（emissiveFactor × emissiveTexture，HDR 域，tonemap 链收）。光源类 ×1/4 = 还原
         // strength 预乘，**与 light.frag 的 isLamp 分支同值**——透明玻璃与不透明玻璃的自发光电平

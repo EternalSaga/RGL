@@ -154,7 +154,7 @@ std::expected<void, Error> CullDriver::submitCullPass(uint32_t frameSlot, uint64
 		                          .sequenceCount = gpuCull->candidateCount()};
 		// 序列 CPU 侧基值（execSlot + DrawArgs + meshCmd 基值；args 序 = candidate 序
 		// 契约校验在 writeSequenceStaging 内——size 不符即抛）
-		gpuCull->writeSequenceStaging(frameSlot, list.cullArgs);
+		gpuCull->writeSequenceStaging(frameSlot, list.cullArgs, list.hiddenObjectSlots);
 		gpuCull->recordCullPass(ccmd, cullInput, sceneStaging, frameSlot, sync);
 		gpuProfilerEnd(ccmd);  // Phase 9.2：cull CB 终点时间戳（dispatch+barrier 完整窗口）
 		ccmd.end();

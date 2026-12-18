@@ -464,4 +464,90 @@ TEST_CASE("mesh_cell_session：加载后保存点按解析后规范化字节算�
 	CHECK(session.currentHash() == session.savedHash());
 }
 
+
+TEST_CASE("mesh_cell_session：setStyle/patchStyle/清除 + undo/redo/无变化不发布 + dirty 哈希") {
+	CellMapSession session = makeSession();
+	(void)session.initialSnapshot();
+	const uint64_t gen0 = session.lastGeneration();
+	CellMapStyle style;
+	style.environmentIntensity = 0.8;
+	style.exposure = 1.25;
+	const auto set = session.setStyle(style);
+	REQUIRE(set.has_value());
+	CHECK(set->generation == gen0 + 1);
+	REQUIRE(session.doc().style.has_value());
+	CHECK(session.doc().style->environmentIntensity == 0.8);
+	CHECK(session.doc().style->exposure == 1.25);
+	CHECK(session.undoDepth() == 1u);
+	checkRoundTrip(*set, session.doc());
+	CHECK(session.dirty());
+
+	// 同值 setStyle = nullopt，不入栈、不发布。
+	CHECK(!session.setStyle(style).has_value());
+	CHECK(session.lastGeneration() == set->generation);
+	CHECK(session.undoDepth() == 1u);
+
+	// patchStyle 只改在场面字段：environmentIntensity 保持，新增 aoStrength。
+	CellMapStyle patch;
+	patch.aoStrength = 0.4;
+	const auto patched = session.patchStyle(patch);
+	REQUIRE(patched.has_value());
+	REQUIRE(session.doc().style.has_value());
+	CHECK(session.doc().style->environmentIntensity == 0.8);
+	CHECK(session.doc().style->aoStrength == 0.4);
+	CHECK(session.undoDepth() == 2u);
+	checkRoundTrip(*patched, session.doc());
+
+	// 空 patch = nullopt；非法值拒绝且 doc/序号不变。
+	CHECK(!session.patchStyle(CellMapStyle{}).has_value());
+	const uint64_t genBeforeBad = session.lastGeneration();
+	CellMapStyle invalid;
+	invalid.exposure = -1.0;
+	CHECK(!session.setStyle(invalid).has_value());
+	CHECK(session.lastGeneration() == genBeforeBad);
+	CHECK(session.undoDepth() == 2u);
+
+	// undo 两笔回到无 style，且回到保存点干净；redo 恢复。
+	REQUIRE(session.undo().has_value());
+	CHECK(session.doc().style.has_value());
+	CHECK_FALSE(session.doc().style->aoStrength.has_value());
+	REQUIRE(session.undo().has_value());
+	CHECK_FALSE(session.doc().style.has_value());
+	CHECK_FALSE(session.dirty());
+	REQUIRE(session.redo().has_value());
+	REQUIRE(session.doc().style.has_value());
+	CHECK(session.doc().style->exposure == 1.25);
+
+	// 清除覆盖 = setStyle(nullopt)，可撤销。
+	const auto cleared = session.setStyle(std::nullopt);
+	REQUIRE(cleared.has_value());
+	CHECK_FALSE(session.doc().style.has_value());
+	checkRoundTrip(*cleared, session.doc());
+	REQUIRE(session.undo().has_value());
+	REQUIRE(session.doc().style.has_value());
+	CHECK(session.doc().style->exposure == 1.25);
+	CHECK_FALSE(session.doc().style->aoStrength.has_value());
+}
+
+TEST_CASE("mesh_cell_session：混合命令（格子+style）一步撤销，hash 随 style 变化") {
+	CellMapSession session = makeSession();
+	(void)session.initialSnapshot();
+	const uint64_t hash0 = session.currentHash();
+	CellMapStyle style;
+	style.cutawayEnabled = true;
+	style.cutawayHiddenGroups = std::vector<std::string>{"ceiling", "wall_n"};
+	const CellMapCommand cmd{
+		.cells = {CellEdit{.cell = 0, .mask = kLevelBit, .oldLevel = 1, .newLevel = 9}},
+		.style = StyleEdit{.before = std::nullopt, .after = style}};
+	const auto applied = session.apply(cmd);
+	REQUIRE(applied.has_value());
+	CHECK(session.doc().level[0] == 9u);
+	CHECK(session.doc().style.has_value());
+	CHECK(session.currentHash() != hash0);
+	checkRoundTrip(*applied, session.doc());
+	REQUIRE(session.undo().has_value());
+	CHECK(session.doc() == baseMap());
+	CHECK(session.currentHash() == hash0);
+}
+
 }  // namespace RGL

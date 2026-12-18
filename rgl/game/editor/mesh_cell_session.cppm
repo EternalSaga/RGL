@@ -123,7 +123,23 @@ public:
 	/** 适配占格：用当前足迹宽深与 doc.unitMeters 算等比缩放，只写 scale。 */
 	std::optional<DocSnapshot> fitPlacement(uint32_t id, PlacementBounds bounds);
 
-	/** 通用入口：一条混合命令（格子 + 摆放）；空命令/无变化 = nullopt。 */
+	/**
+	 * 替换整份基础风格覆盖（P4）：style = std::nullopt 清除覆盖等于回到场景档/资产默认；
+	 * 非法 style / 同值 = nullopt（不入栈、不发布）；成功走同一条 CellMapCommand 撤销栈。
+	 * @param style 新风格覆盖（nullopt = 清除）
+	 * @return 新快照；拒绝/无变化 = nullopt
+	 */
+	std::optional<DocSnapshot> setStyle(std::optional<CellMapStyle> style);
+
+	/**
+	 * 按 patch 的在场面字段合并到当前 style（P4）：未在 patch 出现的 optional 保持原值；
+	 * patch 没有任何字段 = nullopt；结果仍经校验收口。
+	 * @param patch 局部风格覆盖
+	 * @return 新快照；拒绝/无变化 = nullopt
+	 */
+	std::optional<DocSnapshot> patchStyle(const CellMapStyle& patch);
+
+	/** 通用入口：一条混合命令（格子 + 摆放 + 风格）；空命令/无变化 = nullopt。 */
 	std::optional<DocSnapshot> apply(CellMapCommand cmd);
 
 	/** 撤销最近一条编辑并领新序号；空栈 = nullopt。 */
@@ -285,6 +301,34 @@ inline std::optional<DocSnapshot> CellMapSession::fitPlacement(uint32_t id,
 	Placement after = *at;
 	after.scale = *scale;
 	return commit(modifyCommand(*at, after));
+}
+
+inline std::optional<DocSnapshot> CellMapSession::setStyle(std::optional<CellMapStyle> style) {
+	CellMapCommand cmd{.style = StyleEdit{.before = document.style, .after = std::move(style)}};
+	return commit(std::move(cmd));
+}
+
+inline std::optional<DocSnapshot> CellMapSession::patchStyle(const CellMapStyle& patch) {
+	if (!patch.hasAny())
+		return std::nullopt;
+	CellMapStyle merged = document.style.value_or(CellMapStyle{});
+	auto over = [](auto& dst, const auto& src) {
+		if (src)
+			dst = src;
+	};
+	over(merged.environmentHdr, patch.environmentHdr);
+	over(merged.environmentHdrSize, patch.environmentHdrSize);
+	over(merged.environmentIntensity, patch.environmentIntensity);
+	over(merged.lightDirection, patch.lightDirection);
+	over(merged.lightColor, patch.lightColor);
+	over(merged.lightIntensity, patch.lightIntensity);
+	over(merged.lightAmbient, patch.lightAmbient);
+	over(merged.exposure, patch.exposure);
+	over(merged.aoStrength, patch.aoStrength);
+	over(merged.cutawayEnabled, patch.cutawayEnabled);
+	over(merged.cutawayAuto, patch.cutawayAuto);
+	over(merged.cutawayHiddenGroups, patch.cutawayHiddenGroups);
+	return setStyle(std::move(merged));
 }
 
 inline std::optional<DocSnapshot> CellMapSession::apply(CellMapCommand cmd) {

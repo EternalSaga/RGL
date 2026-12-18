@@ -36,6 +36,7 @@ import vkerror;
 import rllogger;  // LogTailer 逼出 logger 构造（warn 阳性锚点的观测通道，见类注释）
 import procedural_preset_data;  // procPresets()（白名单拼写绊线的另一侧：刀 4b-0 起权威拼写在**数据档**，见那条用例）
 import physics_types;           // entities[].physics 的枚举值（PhysicsMotion / PhysicsShapeKind）
+import gltf_material;           // P2b：isTransparentMaterial（透明段判据本体）
 
 namespace RGL {
 namespace {
@@ -1127,6 +1128,43 @@ TEST_CASE("查序：unlit 元数据 > sidecar 精确名登记 > pattern 回落 >
 	// 刀 B：deferred 风格表空（类别走运行时 enum）⟹ 即便登记 light 也仍落 deferred_geometry 一份。
 	CHECK(resolvePipelineSpecName(factory, "Emissive_Lamp", false, false, "light")
 		== "deferred_geometry");
+}
+
+// ── P2b：transmission 与 BLEND 同属透明段族 ──────────────────────────────────────────────
+// 判据本体 = gltf_material::isTransparentMaterial + resolvePipelineSpecName 的族判据。
+// 🔴 **变异红线**（改坏被测码必须让本用例红）：
+//  M 判据写成只认 BLEND（`return alphaModeBlend;`）→ ② 的 OPAQUE+transmission 三条红；
+//  N 判据写成只认 transmission（`return transmission > 0;`）→ ① 的旧 BLEND 一条红；
+//  O 族判据不吃 transmission（resolve 里仍只看 alphaModeBlend）→ ② 的"不查 deferred 族"红；
+//  P 边界写成 `>= 0`（零 transmission 也算透明）→ ③ 的普通不透明一条红。
+TEST_CASE("isTransparentMaterial / resolvePipelineSpecName：transmission 与 BLEND 同族，永不拿 deferred 规格") {
+	// ① 旧 BLEND 路径两向不变
+	CHECK(isTransparentMaterial(true, 0.0f));
+	CHECK(isTransparentMaterial(true, 1.0f));
+	// ② OPAQUE + transmission（玻璃/灯罩的常见组合）也是透明段
+	CHECK(isTransparentMaterial(false, 0.3f));
+	CHECK(isTransparentMaterial(false, 1.0f));
+	// ③ 普通不透明（transmission 恰 0 = 无扩展）
+	CHECK_FALSE(isTransparentMaterial(false, 0.0f));
+
+	SceneConfig d = defaultSceneConfig();
+	// ② 玻璃即使 glb alphaMode=OPAQUE（blend=false）也必须拿透明槽的 spec：
+	//    style={"pbr"} 落到 transparent fallback（transparentStyleMap 出厂只有 unlit 一格）。
+	CHECK(resolvePipelineSpecName(d, "M_GlassWindow", false, false, "pbr", true)
+		== "transparent");
+	CHECK(resolvePipelineSpecName(d, "M_GlassWindow", false, false, {}, true)
+		== "transparent");
+	// 风格键仍决定**族内**哪一支：transparent_styles 命中就用它。
+	d.transparentStyleMap["glass"] = "transparent_glass";
+	CHECK(resolvePipelineSpecName(d, "", false, false, "glass", true) == "transparent_glass");
+	// 🔴 同一风格键在 deferred 表里也有值时，transmission 图元**不许**查 deferred 表。
+	d.deferredStyleMap["glass"] = "deferred_geometry_glass";
+	CHECK(resolvePipelineSpecName(d, "", false, false, "glass", true) == "transparent_glass");
+	// 反向用例：没有 transmission 时同一风格键照旧落 deferred 族。
+	CHECK(resolvePipelineSpecName(d, "", false, false, "glass", false)
+		== "deferred_geometry_glass");
+	// BLEND + transmission 同时成立也是透明族（判据是或，不是异或）。
+	CHECK(resolvePipelineSpecName(d, "", false, true, {}, true) == "transparent");
 }
 
 // ── patternStyleForMaterial：匹配本体（查序第二档与装载期回落审计共用的那一份循环）──────

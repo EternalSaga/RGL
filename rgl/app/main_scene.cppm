@@ -52,6 +52,7 @@ import rtgi_restir;    // ReSTIR GI 生产段（门 `rtgi.realtime`）：RtgiRes
 import compute_registry;  // 同上：ComputeRegistry（节点体的登记处）
 import meshlet_cull_body;  // S4b-3b：图首 meshlet_cull 的 bodyOwned 节点体
 import water_pass;         // 水面 v0：屏幕空间 compute 节点体（门 water.enabled）
+import transmission_pass;  // P2b：透射背景色副本 compute 节点体（图事实 transmissionDecorated）
 import meshlet_cull_service;  // S4b-3b：节点体借用的剔除服务（所有权在装配层）
 import pass_vocabulary;   // S4b-3b：kMeshletCullState（compute 档 state = 注册表条目名）
 import offgraph_sync;     // OffGraphSync（图外同步发射账，本函数造、Renderer 用）
@@ -626,7 +627,7 @@ std::vector<CullEntry> buildCullCandidates(const AssetTable& assets, entt::regis
 			if (asset.groupCount == 0)
 				return;
 			const auto& mat = assets.getMaterial(matRef.material);
-			if (mat.alphaModeBlend)
+			if (mat.isTransparent())
 				return;
 			// 🔴 **指定初始化**不是风格选择（债-118 实测教训）：位置聚合初始化与字段名**无关**——
 			// CullEntry 现在是反射生成物，改 cull_tables.slang 的字段名会编译失败，但**同类型字段换序**
@@ -923,6 +924,12 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	if (graphResult.waterDecorated)
 		computeRegistryRaw->add(std::make_unique<WaterPass>(device, resources, rtCache, sceneData,
 			swapchain.getRenderExtent(), true), std::string{kWaterState});
+	// 标准透射（P2b）：图事实 transmissionDecorated = 图里有 transmission_copy pass。
+	// 没透射的场景**完全不构造**（不插 pass、不领 RT、不建 shader object）⟹ 默认场景逐位不变。
+	// 构造期取 transmission_color 的 storage 槽（sampled 槽已在 C1 前由 wirePreBakeConsumerSlots 领）。
+	if (graphResult.transmissionDecorated)
+		computeRegistryRaw->add(std::make_unique<TransmissionCopyPass>(device, resources, rtCache,
+			swapchain.getRenderExtent(), true), std::string{kTransmissionCopyState});
 	// §P3a1/P3a2a：AS 资源名注册已上移到 main:impl 的 compileGraphOrThrow 之前（图编译先于本函数，
 	// 而注册是它的拒绝面前提；注册表进程级、幂等）。本函数只消费已注册的名字。
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。

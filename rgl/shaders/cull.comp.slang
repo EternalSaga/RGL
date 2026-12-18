@@ -90,16 +90,21 @@ void main(uint3 tid : SV_DispatchThreadID)
     float scale = max(length(m0.xyz), max(length(m1.xyz), length(m2.xyz)));
     float wr = r * scale;
 
+    // P3：主相机隐藏组由 CPU 序列基值置 meshCmdX=0；该行保持不可见（6 面测试不必跑）。
+    // 这复用已有的序列 staging 通路，不另增每帧 buffer / 同步边。
+    bool visible = sequences[i].meshCmdX != 0u;
     // 6 面测试（保守：球心到任平面距离 < −r 才剔——跨界/含内含均判可见；
     // 与 CPU sphereInFrustum 同式同值，对账基准一致）
-    bool visible = true;
-    for (uint p = 0u; p < 6u; ++p)
+    if (visible)
     {
-        float4 pl = push.planes[p];
-        if (dot(pl.xyz, wc) + pl.w < -wr)
+        for (uint p = 0u; p < 6u; ++p)
         {
-            visible = false;
-            break;
+            float4 pl = push.planes[p];
+            if (dot(pl.xyz, wc) + pl.w < -wr)
+            {
+                visible = false;
+                break;
+            }
         }
     }
 

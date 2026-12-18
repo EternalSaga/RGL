@@ -53,6 +53,7 @@ import runtime_config;   // SsrTuning / WetTuning（configs/runtime.lua 的 ssr/
 import taa_jitter;       // contentShiftPx（内容位移口径唯一出处；批 13.5 起 fillTaaData 要用）
 import coordinate_rebase;  // wetAnchorOffset（债-152：湿面图案的世界锚定偏移，减法在 double 域做）
 import render_graph;     // kRtgiSignalScale（rtgiAoParams.w 的半→全缩放常数）
+import scene_data_transmission;  // transmissionViewportOf（透射 viewport 公式唯一出处，P2b）
 
 namespace RGL {
 
@@ -293,10 +294,17 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm:
  *  的纪律；两者都**不**在本函数做减法之外的任何加工。 */
 void fillTuningTail(FrameDrawList& out, const SceneBounds& bounds, const SsrTuning& ssr,
 	const WetTuning& wet, const WaterTuning& water, const glm::dvec3& origin,
-	const glm::dvec3& anchor) {
+	const glm::dvec3& anchor, glm::uvec2 renderExtent) {
 	fillSsrParams(out, bounds, ssr);
 	fillWetParams(out, wet, origin, anchor);
 	fillWaterParams(out, water, origin);
+	// P2b：透射参数区的 viewport（binding 56）= (宽, 高, 1/宽, 1/高)。
+	// 🔴 单一真相源 = 调用方传进来的 RenderExtent（渲染网格，与投影 / TAA 抖动同口径）；
+	// shader 用它把 SV_Position.xy 折成屏幕 uv，因此这里**不许**再出现第二个分辨率来源。
+	// 公式本体 = scene_data_transmission::transmissionViewportOf（同一份给单测）。
+	// 无条件写（同尾区纪律：特性关 = 这枚 UBO 没人读，写它不改像素）；0 尺寸有守卫。
+	out.sceneData.transmissionViewport
+		= transmissionViewportOf(renderExtent.x, renderExtent.y);
 }
 
 }  // namespace RGL

@@ -332,7 +332,8 @@ void GpuCull::createCullShaders(vk::raii::Device& device) {
 	}
 }
 
-void GpuCull::writeSequenceStaging(uint32_t slot, const std::vector<RGL::DrawArgs>& args) {
+void GpuCull::writeSequenceStaging(uint32_t slot, const std::vector<RGL::DrawArgs>& args,
+	std::span<const uint32_t> hiddenObjectSlots) {
 	// 契约：args.size() == nCandidates（candidate 序；render_list 与 main C3 同守卫同序）
 	if (args.size() != entryTable.size())
 		throw std::runtime_error(fmt::format(
@@ -350,8 +351,11 @@ void GpuCull::writeSequenceStaging(uint32_t slot, const std::vector<RGL::DrawArg
 		// objectIndex，Phase 7b+ bindless 化；mvp/材质字段走 scene data 表）。它能整只落在
 		// drawArgs..meshCmdX 的保留槽区内 = gpu_cull.cppm 的 static_assert #3。
 		std::memcpy(&row.drawArgs, &args[i], sizeof(RGL::DrawArgs));
-		// meshCmd 基值（GPU dispatch 只覆盖 x）：x=groupCount y=z=1
-		row.meshCmdX = entryTable[i].groupCount;
+		// meshCmd 基值（GPU dispatch 只覆盖 x）：x=groupCount y=z=1。P3：主相机隐藏组
+		// 在 CPU 侧预置 meshCmdX=0；cull shader 读回该值并保留 0（不因视锥可见而重开）。
+		const bool hidden = std::ranges::find(hiddenObjectSlots, entryTable[i].objectSlot)
+			!= hiddenObjectSlots.end();
+		row.meshCmdX = hidden ? 0u : entryTable[i].groupCount;
 		row.meshCmdY = 1;
 		row.meshCmdZ = 1;
 		// 🔴 drawArgsSlack（保留宽度）**刻意不写**——迁移前的 memcpy 也没碰它，逐字节保持现状
@@ -384,7 +388,7 @@ void GpuCull::recordCullPass(vk::raii::CommandBuffer& cmd, const CullFrameInput&
 		// dst=AllGraphics/ShaderRead 覆盖不到下一次 copy 的 TransferWrite）。
 		// ⚠ size 等价性：原现场是 `size = kSceneDataBytes` 而非 VK_WHOLE_SIZE，而 emit 的
 		// buffer 重载刻意不留 size 参数（接口注释给了理由）。等价性的**出处** =
-		// `rgl/scene_data.cppm:1042`——scene data buffer 创建时 `info.size = kSceneDataBytes`，
+		// `rgl/scene/scene_data.cppm` 的 `info.size = kSceneDataBytes`（SceneDataService::ensure）——scene data buffer 创建时 `info.size = kSceneDataBytes`，
 		// 即 buffer 恰好等于该长度 ⟹ 两者逐字节等价。若哪天 buffer 变大，WHOLE_SIZE 只会
 		// **更宽**（过度同步，不是漏同步）。
 		sync.emit(cmd, RgSyncEdgeId::cullScenePriorToCopy, sceneBuffer.buffer);

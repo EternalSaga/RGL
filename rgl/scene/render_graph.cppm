@@ -874,6 +874,25 @@ export std::expected<RtgiStorageTarget, Error> ensureWaterOutSlot(
 	RenderTargetCache& rts, vk::Extent2D renderExtent);
 
 /**
+ * 标准透射（P2b）：确保 `transmission_color` RT（名字/格式 = kTransmissionColorName/
+ * kTransmissionColorFormat 单一真相源，rgba16_sfloat offscreen、storageImage=true）并返回
+ * **sampled + storage 双槽**。
+ *
+ * 消费者 = TransmissionCopyPass（storage 槽烘进 compute mapping）+ 透明段材质条目
+ * （sampled 槽烘进 binding 55）+ planMaterialTransmission（图声明）。
+ * 🔴 调用时序 = **C1 烘焙之前**（`wirePreBakeConsumerSlots`）：槽号一经烘进 mapping 即终身
+ * 有效，晚领不报错、只是条目指到另一张图。规格必须与执行器逐帧 `ensureOffscreenAttachments`
+ * 对 storageImage 附件的那份逐项一致（sampled 在前、storage 由 ensure 归一化追加），否则
+ * `checkSpec` 当场报漂移。
+ * 特性关（场景无 transmission>0）= **不调用**：不建 RT、不多领槽、默认场景逐位不变。
+ * @param rts RT 缓存
+ * @param renderExtent 本帧渲染网格（全分辨率）
+ * @return sampled/storage 槽 + generation；Error = RT 创建 / 槽缺失
+ */
+export std::expected<RtgiStorageTarget, Error> ensureTransmissionColorSlot(
+	RenderTargetCache& rts, vk::Extent2D renderExtent);
+
+/**
  * Phase 11 批 11.4：确保 SSAO 遮蔽量 RT（名字/格式 = kAoName/kAoFormat 单一真相源，
  * r8_unorm offscreen）并返回其 SAMPLED_IMAGE 堆槽（addTonemapEntry 烘焙 binding 6）。
  * 调用时序同 ensureSceneHdrSlot（其后），且**必须早于** addTonemapEntry。

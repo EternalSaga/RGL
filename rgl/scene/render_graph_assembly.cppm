@@ -80,6 +80,10 @@ export struct RgGraphAssemblyResult {
 	/// 水面 v0 compute pass 是否落图（门 `water.enabled` 且 plan 未拒绝）。装配层据此
 	/// 领 water_out RT + 建 `tonemap_water` 变体条目 + 构造 WaterPass 节点体。
 	bool waterDecorated = false;
+	/// 标准透射是否落图（P2b：场景有 transmission>0 的 primitive 且 planMaterialTransmission
+	/// 未拒绝）。装配层据此领 transmission_color RT + 构造 TransmissionCopyPass 节点体；
+	/// false = 图里没有 transmission_copy、透明段条目绑白纹理槽、默认场景逐位不变。
+	bool transmissionDecorated = false;
 };
 
 /**

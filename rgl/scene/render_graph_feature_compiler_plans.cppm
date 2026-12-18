@@ -9,6 +9,7 @@ import :plans_picking;  // S1b：诊断 picking（与链上简单特性失效形
 import :plans_highlight;  // T9a/T9b：诊断 highlight（带申报原值的 storeOp 补丁；§7 T9b 起由 compileFeatures 落图）
 import :plans_meshlet;  // S4b-3b：图首 buffer-only compute pass（与图形 pass 的布局链职责不同轴）
 import :plans_water;    // 水面 v0：tonemap 前插 screen-space compute pass（v0 与后处理链互斥）
+import :plans_transmission;  // 标准透射：透明段前插背景色副本 + 透明段采样它
 import rlstd;
 import render_graph;
 import render_graph_features;
@@ -194,7 +195,7 @@ RgFeaturePlan planContactShadowRt(const RgGraphDesc& desc, const RgPlanInput&) {
 	return plan;
 }
 
-/** point_shadows = rt：一附件 + 一全屏 pass + light 输入。 */
+/** point_shadows = rt：一附件 + 一全屏 pass + light 输入 +（透明段在场时）transparent 输入。 */
 RgFeaturePlan planPointShadowRt(const RgGraphDesc& desc, const RgPlanInput&) {
 	RgFeaturePlan plan;
 	if (hasPass(desc, kPointShadowPassName))
@@ -226,6 +227,16 @@ RgFeaturePlan planPointShadowRt(const RgGraphDesc& desc, const RgPlanInput&) {
 		.input = RgPassAttachment{.attachment = std::string{kPointShadowName},
 			.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
 			.storeOp = RgStoreOp::store}});
+	// P2b：透明段也要采它（transparent.frag 的 transmission 分支把 pointVisibility 交给
+	// shadeLights 的点光分支）——不声明这条读边，采样时布局未转换 = VVL。
+	// 只在透明段存在时追加：没有透明段就没有消费者（点光 pass 本身不要求透明段）。
+	for (const auto& pass : desc.passes)
+		if (pass.drawSource == "transparent")
+			plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendInput,
+				.targetPass = pass.name,
+				.input = RgPassAttachment{.attachment = std::string{kPointShadowName},
+					.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
+					.storeOp = RgStoreOp::store}});
 	return plan;
 }
 
@@ -446,6 +457,8 @@ RgFeaturePlanFn staticFeaturePlanFunction(std::string_view featureId) {
 		return planDiagnosticsHighlight;  // T9b：同门，次序由目录 after/before 承担
 	if (featureId == "meshlet_cull")
 		return planMeshletCull;  // S4b-3b：图首 bodyOwned compute pass
+	if (featureId == "material.transmission")
+		return planMaterialTransmission;  // P2b：背景色副本 + 透明段采样
 	// 水面 v0 的 plan 由 **LuaPlanProvider** 接管（W2b，2026-12-10）；C++ `planWater`
 	// 保留为测试 oracle，不在生产静态表里（一个特性只能有一个 plan owner）。
 	// shadow.* 永远没有 plan（行为性档）。

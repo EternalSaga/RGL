@@ -61,9 +61,10 @@ SamplerState baseColorSampler;
 // sampler binding）。不 import 本文件的风格（light 等；skybox 已随刀②.2 删除）
 // 不声明 = 无影响；import 但不消费的风格（原 model.frag unlit 等，同刀删除）Slang 剔除未用全局 = SPV 无此描述符，
 // 烘焙的 mapping 空转（既证无害，同 binding 4/5 对不 import env 的风格）。
-// normal 贴图：DirectX 约定（Y-up，README "Normal (DirectX)"）+ 可能 BC5 压缩无 Z——
-// flip-G 与 Z 重建在 normalmap.slang（decodeNormalDx）处理，本处只声明采样源；
-// 无 normal 贴图的 primitive 绑中性法线纹理 (0.5,0.5,1,1)（flip-G 解码不动点，
+// normal 贴图：默认标准 glTF/OpenGL（+Y），旧 DirectX 资产由 sidecar 显式标记切到翻 G
+// 兼容路径（逐对象 normalYSign）+ 可能 BC5 压缩无 Z——按约定解 Y 与 Z 重建在
+// normalmap.slang（decodeTangentNormal）处理，本处只声明采样源；
+// 无 normal 贴图的 primitive 绑中性法线纹理 (0.5,0.5,1,1)（两种约定下的解码不动点，
 // texture_pool::ensureNeutralNormalTexture），shader 路径单一。
 [[vk::binding(6, 0)]]
 Texture2D<float4> normalTexture;

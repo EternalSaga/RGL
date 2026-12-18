@@ -46,10 +46,12 @@ EnvParams readEnvParams()
 }
 
 // 单灯 GGX 贡献（与 model_pbr.frag 逐式相同，epsilon 相对化 1e-7·a2）；atten = 距离衰减
+// f0Override：P2b 透射分支传 IOR 推导的 F0（x < 0 = 不覆盖，走原有的 lerp(0.04, albedo, metallic)
+// ⟹ 非透射路径逐位不变）。只改 F0 这一枚常量，GGX/D/G 算式与运算序一字不动。
 float3 shadeLight(float3 N, float3 V, float3 albedo, float metallic, float roughness,
-                  float3 L, float3 radiance, float atten)
+                  float3 L, float3 radiance, float atten, float3 f0Override = float3(-1.0))
 {
-    float3 F0 = lerp(float3(0.04), albedo, metallic);
+    float3 F0 = f0Override.x >= 0.0 ? f0Override : lerp(float3(0.04), albedo, metallic);
     float NdotL = saturate(dot(N, L));
     float NdotV = max(dot(N, V), 1e-4);
     float3 H = normalize(V + L);
@@ -103,6 +105,84 @@ float3 shadeLightVeg(float3 N, float3 V, float3 albedo, float roughness,
     return atten * radiance * (NdotL * specular + diffuseWrap + transmit);
 }
 
+// ── 材质扩展层（P2a：clearcoat / sheen）──
+//
+// 参数来源 = per-object 扩展表（ObjectMaterialExt，scene.slang）：light.frag 经 G-buffer 的
+// objectIndex、transparent.frag 经 DrawArgs.objectIndex 读**同一张表**，本文件仍是唯一算式。
+//
+// 🔴 **零扩展 = 精确旁路**：所有新增数学只住在 `ext.hasShadingExt()` 为真的分支里；分支外
+// 一个算术都不加（基础 GGX/IBL 表达式的运算序逐字不动）⟹ 老场景输出与接线前逐位相同。
+// Slang 不会常量折叠运行时 if，但也不需要在分支外为它付任何算术代价。
+//
+// clearcoat（KHR_materials_clearcoat 语义的标准近似，同 Khronos glTF Sample Viewer / Filament 形态）：
+//   第二层**各向同性 GGX 镜面**，F0 = 0.04、Schlick Fresnel、roughness = clearcoatRoughness，
+//   强度 × clearcoatFactor。基础层能量分配 = 被清漆反射掉的那一份从基础层扣：
+//     base' = base · (1 − clearcoat·Fcc) + clearcoat·ccSpec
+//   Fcc = 0.04 + 0.96·(1−cosθ)^5（直接光用 half-vector 角 VdotH；IBL 用 NdotV）。
+//   近似边界：两层各算各的、不追踪层间多次反弹，也不做清漆自身的吸收。
+//
+// sheen（KHR_materials_sheen）：掠射角织物光泽，Charlie 微面分布
+// （Neubelt & Pettineo 2013, "Crafting a Physically Based BRDF for Real-Time Rendering of Cloth"）：
+//   D = (2 + 1/α)·sin(θh)^(1/α) / (2π)，α = sheenRoughness²（与 GGX 同一 perceptual→α 口径）
+//   V = 1 / (4·(NdotL + NdotV − NdotL·NdotV))（含 1/(4·NL·NV) 的 Smith 近似）
+//   sheen = sheenColor · D · V · NdotL · radiance
+//   IBL 侧复用 split-sum：env 采样按 sheenRoughness 选 mip、envBrdfFactor 以 sheenColor 作 F0
+//   （掠射项的一阶近似）。v1 不衰减基础漫反射（能量再分配留到有标定数据时），已写明是近似。
+
+/// 清漆层的 Schlick Fresnel（F0 = 0.04，KHR_materials_clearcoat 规定）。
+float clearcoatFresnel(float cosTheta)
+{
+    return 0.04 + 0.96 * pow(1.0 - saturate(cosTheta), 5.0);
+}
+
+/// 布料 sheen 的 Charlie 分布（见上方公式来源）；a = max(roughness², 1e-3) 防 1/α 爆。
+float sheenCharlieD(float NdotH, float roughness)
+{
+    float a = max(roughness * roughness, 1e-3);
+    float invA = 1.0 / a;
+    float sinTheta = sqrt(saturate(1.0 - NdotH * NdotH));
+    return (2.0 + invA) * pow(sinTheta, invA) / 6.28318531;
+}
+
+/// 布料 sheen 的可见性项（Neubelt 2013 的 Smith 近似，已含 1/(4·NL·NV)）。
+float sheenVisibility(float NdotL, float NdotV)
+{
+    return 1.0 / (4.0 * (NdotL + NdotV - NdotL * NdotV) + 1e-4);
+}
+
+/// 单灯 clearcoat + sheen 贡献（只在 hasShadingExt 分支里调用；baseScale 出参 = 基础层能量
+/// 衰减因子，初值 1.0 = 不衰减）。
+float3 shadeLightExt(float3 N, float3 V, float3 L, float3 radiance, float atten,
+                     ObjectMaterialExt ext, inout float baseScale)
+{
+    float3 specular = float3(0.0);
+    float NdotL = saturate(dot(N, L));
+    float NdotV = max(dot(N, V), 1e-4);
+    float3 H = normalize(V + L);
+    float NdotH = saturate(dot(N, H));
+    float VdotH = saturate(dot(V, H));
+    if (ext.clearcoat > 0.0)
+    {
+        float cc = saturate(ext.clearcoat);
+        float ccRough = clamp(ext.clearcoatRoughness, 0.04, 1.0);
+        float a = ccRough * ccRough;
+        float a2 = a * a;
+        float d = NdotH * NdotH * (a2 - 1.0) + 1.0;
+        float D = a2 / (3.14159265 * d * d + 1e-7 * a2);
+        float k = a * 0.5;
+        float G = (NdotV / (NdotV * (1.0 - k) + k)) * (NdotL / (NdotL * (1.0 - k) + k));
+        float F = clearcoatFresnel(VdotH);
+        specular += cc * D * G * F / (4.0 * NdotV * NdotL + 1e-4) * NdotL * atten * radiance;
+        baseScale = 1.0 - cc * F;
+    }
+    if (dot(ext.sheenColor.rgb, ext.sheenColor.rgb) > 0.0)
+    {
+        float D = sheenCharlieD(NdotH, clamp(ext.sheenRoughness, 0.04, 1.0));
+        specular += ext.sheenColor.rgb * D * sheenVisibility(NdotL, NdotV) * NdotL * atten * radiance;
+    }
+    return specular;
+}
+
 // 环境光项（Phase 8 批次 ④a 完整版 IBL）：漫反射 = SH9 辐照度 irradianceSH(N)（scene.slang），
 // 镜面 = prefiltered env × BRDF split-sum（envBrdfFactor）。env.mipRange=0（无环境）回落常
 // ambient（旧行为 BIT 兼容）。植被 env 镜面 = 0（掠射天空镜像 = 油亮湿感，探针定案）。
@@ -119,20 +199,40 @@ float3 shadeLightVeg(float3 N, float3 V, float3 albedo, float roughness,
 ///   GI 关闭（`grid.x = 0`）时恒 1.0 ⟹ `× 1.0` 逐位不变。
 /// @param mc 材质类别（具名 enum，见 material_class.slang）——植被镜面归零等判据走
 ///   `mc.isVegetation()` 具名谓词，不再有 `isVeg` 裸 bool / 开区间魔数（材质类别收敛刀 A′）。
+/// @param ext 逐对象材质扩展（clearcoat/sheen；零扩展时新增数学整段不执行，见上方「材质扩展层」段）。
+/// @param f0Override P2b 透射分支的 F0 覆盖（x < 0 = 不覆盖；非透射调用点不传 ⟹ 逐位不变）。
 float3 shadeAmbient(TextureCube<float4> envMap, SamplerState envSampler,
                     float3 N, float3 V, float3 albedo, float metallic, float roughness,
                     MaterialClass mc, EnvParams env, float3 ambientConstant, float aoVisibility,
-                    float diffuseWeight)
+                    float diffuseWeight, ObjectMaterialExt ext,
+                    float3 f0Override = float3(-1.0))
 {
-    float3 F0 = lerp(float3(0.04), albedo, metallic);
+    float3 F0 = f0Override.x >= 0.0 ? f0Override : lerp(float3(0.04), albedo, metallic);
     float NdotV = max(dot(N, V), 1e-4);
     if (env.mipRange > 0.0)
     {
         float3 R = reflect(-V, N);
         float3 irradiance = irradianceSH(N);
         float3 envSpec    = envMap.SampleLevel(envSampler, R, roughness * env.mipRange).rgb;
-        return (irradiance / 3.14159265 * albedo * (1.0 - metallic) * aoVisibility * diffuseWeight
-            + envSpec * envBrdfFactor(NdotV, roughness, F0) * (mc.isVegetation() ? 0.0 : 1.0)) * env.intensity;
+        float3 ambient = irradiance / 3.14159265 * albedo * (1.0 - metallic) * aoVisibility * diffuseWeight
+            + envSpec * envBrdfFactor(NdotV, roughness, F0) * (mc.isVegetation() ? 0.0 : 1.0);
+        // 扩展层（零扩展不进）：清漆先按 Fresnel 扣基础层能量再叠自己的环境镜面；sheen 叠加。
+        if (ext.hasShadingExt())
+        {
+            if (ext.clearcoat > 0.0)
+            {
+                float cc = saturate(ext.clearcoat);
+                float ccRough = clamp(ext.clearcoatRoughness, 0.04, 1.0);
+                ambient *= 1.0 - cc * clearcoatFresnel(NdotV);
+                ambient += cc * envMap.SampleLevel(envSampler, R, ccRough * env.mipRange).rgb
+                    * envBrdfFactor(NdotV, ccRough, float3(0.04));
+            }
+            if (dot(ext.sheenColor.rgb, ext.sheenColor.rgb) > 0.0)
+                ambient += envMap.SampleLevel(envSampler, R,
+                    clamp(ext.sheenRoughness, 0.04, 1.0) * env.mipRange).rgb
+                    * envBrdfFactor(NdotV, clamp(ext.sheenRoughness, 0.04, 1.0), ext.sheenColor.rgb);
+        }
+        return ambient * env.intensity;
     }
     return ambientConstant * albedo * (1.0 - metallic) * aoVisibility * diffuseWeight;
 }
@@ -145,19 +245,31 @@ float3 shadeAmbient(TextureCube<float4> envMap, SamplerState envSampler,
 // 自发光不乘）。pointVisibility（RGBA8，通道 i = 前向灯槽 i）由 `point_shadow` pass 产，只乘
 // **点光**分支（configs/shadow.lua `point_shadows = "off"` 时调用方传 float4(1.0) = IEEE 精确旁路）。
 // 两条阴影轴互不覆盖：太阳走 shadowFactor，点光走 pointVisibility[i]；累加次序一字未动。
+/// @param ext 逐对象材质扩展（clearcoat/sheen；零扩展时整段旁路，见上方「材质扩展层」段）。
+/// @param f0Override P2b 透射分支的 F0 覆盖（x < 0 = 不覆盖；非透射调用点不传 ⟹ 逐位不变）。
 float3 shadeLights(float3 color, float3 N, float3 V, float3 P, float3 albedo,
                    float metallic, float roughness, MaterialClass mc, float shadowFactor,
-                   float4 pointVisibility, SceneLight shared)
+                   float4 pointVisibility, SceneLight shared, ObjectMaterialExt ext,
+                   float3 f0Override = float3(-1.0))
 {
     uint n = readLightCount();
+    const bool extActive = ext.hasShadingExt();
     if (n == 0)
     {
         // count=0 回落 @0 头单灯（shadeLightVeg 已含植被透射项 ≈ 其 forward 回落的
         // shadeDirect+shadeTransmit）
         float3 L0 = -shared.direction;
-        color += (mc.isVegetation() ? shadeLightVeg(N, V, albedo, roughness, L0, shared.color, 1.0)
-                        : shadeLight(N, V, albedo, metallic, roughness, L0, shared.color, 1.0))
+        float3 direct = (mc.isVegetation() ? shadeLightVeg(N, V, albedo, roughness, L0, shared.color, 1.0)
+                        : shadeLight(N, V, albedo, metallic, roughness, L0, shared.color, 1.0,
+                            f0Override))
             * shadowFactor;
+        if (extActive)
+        {
+            float baseScale = 1.0;
+            float3 spec = shadeLightExt(N, V, L0, shared.color, 1.0, ext, baseScale);
+            direct = direct * baseScale + spec * shadowFactor;
+        }
+        color += direct;
     }
     else
     {
@@ -187,11 +299,18 @@ float3 shadeLights(float3 color, float3 N, float3 V, float3 P, float3 albedo,
             // 定向光分支仍逐字乘 shadowFactor ⟹ 外景单太阳路径逐位不变。
             const float pointVis = i < 4 ? pointVisibility[i] : 1.0;
             const float lightShadow = (gl.params.y < 0.5) ? shadowFactor : pointVis;
-            if (mc.isVegetation())
-                color += shadeLightVeg(N, V, albedo, roughness, L, gl.color.rgb, atten) * lightShadow;
-            else
-                color += shadeLight(N, V, albedo, metallic, roughness, L, gl.color.rgb, atten)
-                    * lightShadow;
+            float3 direct = (mc.isVegetation()
+                    ? shadeLightVeg(N, V, albedo, roughness, L, gl.color.rgb, atten)
+                    : shadeLight(N, V, albedo, metallic, roughness, L, gl.color.rgb, atten,
+                        f0Override))
+                * lightShadow;
+            if (extActive)
+            {
+                float baseScale = 1.0;
+                float3 spec = shadeLightExt(N, V, L, gl.color.rgb, atten, ext, baseScale);
+                direct = direct * baseScale + spec * lightShadow;
+            }
+            color += direct;
         }
     }
     return color;

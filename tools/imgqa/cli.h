@@ -88,6 +88,9 @@ const SubcommandSpec* findSubcommand(const std::string& name);
 /// `attachment-stats` 段的正文在 `cli_table_attachment_stats.cpp`（D 批，缝按仪器切）。
 [[nodiscard]] std::vector<SubcommandSpec> attachmentStatsSpecs();
 
+/// `material-check` 段的正文在 `cli_table_material_check.cpp`（按材质/隐藏组的 G-buffer 掩膜读数）。
+[[nodiscard]] std::vector<SubcommandSpec> materialCheckSpecs();
+
 /// `rawdiff` 段的正文在 `cli_table_rawdiff.cpp`（同 readback 段的拆法：主表撞「单文件 < 500
 /// 代码行」，缝按仪器切）。-h 位置 = 表尾（理由见 `cli_table.cpp` 的 allSpecs() 注）。
 [[nodiscard]] std::vector<SubcommandSpec> rawdiffSpecs();

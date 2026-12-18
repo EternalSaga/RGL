@@ -58,6 +58,10 @@ export struct RenderListState {
 	// Phase 7b+（NV DGC 规避）：per-objectSlot 材质/几何表（scene data 尾区上传，
 	// shader readObjectDraw 消费；DrawArgs 仅剩 objectIndex）
 	std::vector<ObjectDraw> draws;
+	// P2a：per-objectSlot 材质扩展表（scene data 尾区，按 objectSlot 索引；与 draws 同一条
+	// resize-before-loop 红线）。条目由 fillObjectMaterialExt 从 MaterialAsset 映射，
+	// mirrorObjectTables 镜成 SceneFrameData::objectMaterialExts。
+	std::vector<ObjectMaterialExt> materialExts;
 	// 骨骼动画 B1a：per-objectSlot 蒙皮表（scene data 尾区，按 objectSlot 索引；与 draws
 	// 同一条 resize-before-loop 红线）。B1b：jointCount / paletteOffset 由 animationSystem
 	// 本帧先写进 paletteOffsetBySlot，再由 renderListSystem 的 objectSkinOf 取真实值。
@@ -143,7 +147,8 @@ export struct RenderListState {
  * 画不画 = 实体有无（数据驱动）。
  *
  * Phase 5 透明排序（roadmap 决策：排序在 renderSystem 内做，不单独建 system）：
- * 经 MaterialRef → MaterialAsset.alphaModeBlend（glTF alphaMode == "BLEND"）分桶——
+ * 经 MaterialRef → MaterialAsset.isTransparent()（= alphaMode == "BLEND" 或标准透射
+ * transmission > 0，判据本体 = gltf_material::isTransparentMaterial）分桶——
  * 不透明段保持实体迭代序（深度写正确），透明段按相机距离² 降序（back-to-front）稳定排序，
  * 产出 [opaque | transparent 远→近] 单列表 + transparentStart 边界
  *（drawFrame 段首各 applyDynamicState 一次，见 vkrenderer.cppm；原 skybox 段与
@@ -169,10 +174,13 @@ export struct RenderListState {
  * @param frameSlot ★M-1b：本帧**录制槽**号（= `FrameSession::currentFrameSlot()`，由调用它的
  *   帧循环在 drawFrame **之前**取——slot 只在 drawFrame 末尾 advance ⟹ 采集与录制同值）。
  *   仅 MDI 生效档消费（同源 pair 的一半输入）；门关时传什么都不影响画面。
+ * @param renderExtent 本帧**渲染网格**（registry `RenderExtent` 的值，由帧循环传入——rlscene
+ *   低于 rlframe，不能反向 import ecs）。唯一消费者 = 透射参数区 viewport（binding 56），
+ *   shader 用它把像素坐标折成 uv；它是分辨率的单一来源，别在 shader 里再写死一份。
  */
 export void renderListSystem(entt::registry& rg, RGL::Resources& resources,
 	RGL::Environment& envService, const RGL::AssetTable& assets, RenderListState& state,
-	uint32_t frameSlot);
+	uint32_t frameSlot, glm::uvec2 renderExtent);
 
 /**
  * 每帧填阴影 scene data（尾区阴影 VP 区 + 4 个 vec4 采样参数子区）。定义在
@@ -199,6 +207,25 @@ export void renderListSystem(entt::registry& rg, RGL::Resources& resources,
  */
 export void fillShadowData(FrameDrawList& out, float shadowNear, float shadowFar,
 	std::span<const ShadowVolume> volumes, bool shadowPassEnabled, int forceCascade);
+
+/**
+ * P2a：`MaterialAsset` → per-object 材质扩展表条目（`ObjectMaterialExt`）的纯映射。
+ *
+ * 定义在 `:object_tables` 分区（per-object 表条目族），导出为**可测接缝**：映射错位不报错、
+ * 只让画面上某类材质静默换了外观（法线翻向 / 清漆消失），所以字段级期望由
+ * `tests/test_object_material_ext.cppm` 独立于实现钉死。
+ *
+ * 口径：
+ *  - `transmission/ior/thickness/attenuationDistance/attenuationColor/clearcoat/
+ *    clearcoatRoughness/sheenColor/sheenRoughness` = `MaterialAsset::materialExtensions` 逐字段直传
+ *    （缺省值即 glTF 规范默认 = 无扩展）；
+ *  - `normalYSign` = `normalYSignOf(mat.normalConventionDx)`（+1 标准 glTF/OpenGL，−1 DirectX
+ *    兼容标记）——**每个对象都写 ±1**，绝不写 0（0 会被 shader 归 +1，但"表里是 0"与"表根本没写"
+ *    从此不可区分，诊断时读不出来）。
+ * @param ext 出参：本对象槽的表条目（整体覆写，不读旧值）
+ * @param mat 材质资产（扩展参数 + 法线约定的唯一来源）
+ */
+export void fillObjectMaterialExt(ObjectMaterialExt& ext, const MaterialAsset& mat);
 
 /**
  * 级联包围球（4 级，与写进 scene data 的 texel 尺寸同一套几何）。定义在 render_list_impl

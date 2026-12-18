@@ -124,7 +124,7 @@ CellMap smallMap() {
 /** 基准 wire 源码：level_runs 一段可替换，便于拆/合 run 与反向用例。 */
 constexpr const char* kBaseLua = R"(
 return {
-    cell_map_version = 1,
+    cell_map_version = 2,
     unit_meters = 0.33,
     origin_x = 0, origin_z = 0, base_y = 0,
     width = 3, height = 2,
@@ -145,7 +145,7 @@ return {
 TEST_CASE("mesh_cell_map_io：小地图往返恒等（含 placement/link）+ 两次序列化逐字节相同") {
 	const CellMap original = smallMap();
 	const std::string text = luaSourceOrFail(original);
-	CHECK(text.find("cell_map_version = 1") != std::string::npos);
+	CHECK(text.find("cell_map_version = 2") != std::string::npos);
 	CHECK(text.find("level_runs = { {0, 4}, {2, 2} }") != std::string::npos);
 	CHECK(text.find("flags_runs = { {1, 6} }") != std::string::npos);
 	CHECK(text.find("kind = \"stairs\"") != std::string::npos);
@@ -158,7 +158,7 @@ TEST_CASE("mesh_cell_map_io：小地图往返恒等（含 placement/link）+ 两
 	CHECK(std::ranges::find(kCellMapKeys, "placement") == std::end(kCellMapKeys));
 	CHECK(std::size(kPlacementKeys) == 11u);
 	CHECK(std::size(kLinkKeys) == 5u);
-	CHECK(std::size(kCellMapKeys) == 16u);
+	CHECK(std::size(kCellMapKeys) == 17u);
 	CHECK(std::ranges::find(kCellMapKeys, "terrain_mesh") != std::end(kCellMapKeys));
 	CHECK(std::ranges::find(kCellMapKeys, "terrain_mesh_hash") != std::end(kCellMapKeys));
 }
@@ -235,7 +235,7 @@ TEST_CASE("mesh_cell_map_io：double 用最短往返（高精度 origin/scale �
 TEST_CASE("mesh_cell_map_io：乱序 placements/links 解析后按 canonical 升序") {
 	constexpr const char* source = R"(
 return {
-    cell_map_version = 1,
+    cell_map_version = 2,
     unit_meters = 0.33, origin_x = 0, origin_z = 0, base_y = 0,
     width = 3, height = 2,
     level_runs = { {0, 6} },
@@ -269,11 +269,11 @@ return {
 }
 
 TEST_CASE("mesh_cell_map_io：反向 — 未知键（含顶层 placement 派生列）/嵌套未知键/缺字段") {
-	expectParseError(replaced(kBaseLua, "cell_map_version = 1",
-		"cell_map_version = 1, bogus = 9"), "未知键 'bogus'");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, bogus = 9"), "未知键 'bogus'");
 	// placement（单数）是派生列，不许出现在 wire：出现在顶层必须报错而不是忽略。
-	expectParseError(replaced(kBaseLua, "cell_map_version = 1",
-		"cell_map_version = 1, placement = {}"), "未知键 'placement'");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, placement = {}"), "未知键 'placement'");
 	expectParseError(replaced(kBaseLua, "id = 1, asset",
 		"id = 1, bogus = 2, asset"), "placements[0] 未知键 'bogus'");
 	expectParseError(replaced(kBaseLua, "asset = 7, ", ""), "placements[0].asset");
@@ -281,8 +281,8 @@ TEST_CASE("mesh_cell_map_io：反向 — 未知键（含顶层 placement 派生�
 }
 
 TEST_CASE("mesh_cell_map_io：反向 — 版本 / run 形态（count 0 / 总数不符 / 值越界 / 元素数）") {
-	expectParseError(replaced(kBaseLua, "cell_map_version = 1", "cell_map_version = 2"),
-		"不支持的 cell_map_version=2");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2", "cell_map_version = 1"),
+		"旧版本");
 	expectParseError(replaced(kBaseLua, "flags_runs = { {1, 6} }",
 		"flags_runs = { {1, 0} }"), "count 必须 > 0");
 	expectParseError(replaced(kBaseLua, "flags_runs = { {1, 6} }",
@@ -310,7 +310,7 @@ TEST_CASE("mesh_cell_map_io：规范化字节契约（固定键序/缩进/浮点
 	const std::string text = luaSourceOrFail(smallMap());
 	constexpr const char* kExpected = R"(-- 网格编辑器 CellMap（mesh_cell_map_io::toLuaSource 生成；字段白名单见 parseCellMap）
 return {
-    cell_map_version = 1,
+    cell_map_version = 2,
     unit_meters = 0.33,
     level_height = 0.33,
     origin_x = 0.0,
@@ -385,11 +385,13 @@ TEST_CASE("mesh_cell_map_io：toLuaSource 拒绝非法地图（NaN/Inf/非法 li
 	CHECK(driftText.error().message.find("派生列") != std::string::npos);
 }
 
-TEST_CASE("mesh_cell_map_io：版本契约（旧版本/未来版本都点名，不猜测迁移）") {
-	CHECK(kCellMapVersion == 1u);
-	expectParseError(replaced(kBaseLua, "cell_map_version = 1", "cell_map_version = 0"),
+TEST_CASE("mesh_cell_map_io：版本契约（v1 直接拒绝不迁移；旧/未来版本都点名）") {
+	CHECK(kCellMapVersion == 2u);
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2", "cell_map_version = 0"),
 		"旧版本");
-	expectParseError(replaced(kBaseLua, "cell_map_version = 1", "cell_map_version = 99"),
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2", "cell_map_version = 1"),
+		"不支持的 cell_map_version=1");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2", "cell_map_version = 99"),
 		"未来版本");
 }
 
@@ -473,8 +475,8 @@ TEST_CASE("mesh_cell_map_io：地形 provenance 可选字段 + Lua 字符串转�
 	expectParseError(replaced(text,
 		"    terrain_mesh_hash = \"0123456789abcdef0123456789abcdef01234567\",\n", ""),
 		"成对出现");
-	expectParseError(replaced(kBaseLua, "cell_map_version = 1",
-		"cell_map_version = 1, terrain_mesh = \"\", terrain_mesh_hash = "
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, terrain_mesh = \"\", terrain_mesh_hash = "
 		"\"0123456789abcdef0123456789abcdef01234567\""), "非空字符串");
 	expectParseError(replaced(text,
 		"terrain_mesh_hash = \"0123456789abcdef0123456789abcdef01234567\"",
@@ -495,7 +497,7 @@ TEST_CASE("mesh_cell_map_io：最坏交替图（200×200 = 4 万 run）解析保
 	constexpr uint32_t kSide = 200;
 	constexpr size_t kCells = static_cast<size_t>(kSide) * kSide;
 	std::string source = "return {\n"
-		"    cell_map_version = 1,\n"
+		"    cell_map_version = 2,\n"
 		"    unit_meters = 0.33,\n"
 		"    origin_x = 0, origin_z = 0, base_y = 0,\n"
 		"    width = 200, height = 200,\n"
@@ -517,6 +519,74 @@ TEST_CASE("mesh_cell_map_io：最坏交替图（200×200 = 4 万 run）解析保
 	CHECK(map.level[1] == 1u);
 	CHECK(map.level[kCells - 1] == 1u);
 	CHECK(map.flags == std::vector<uint8_t>(kCells, 1u));
+}
+
+
+TEST_CASE("mesh_cell_map_io：style 可选段全字段往返 + 规范化键序（v2）") {
+	CellMap map = smallMap();
+	CellMapStyle style;
+	style.environmentHdr = "env/noon.hdr";
+	style.environmentHdrSize = 1024;
+	style.environmentIntensity = 0.75;
+	style.lightDirection = std::array<double, 3>{0.3, -1.0, 0.25};
+	style.lightColor = std::array<double, 3>{1.0, 0.95, 0.9};
+	style.lightIntensity = 3.5;
+	style.lightAmbient = std::array<double, 3>{0.03, 0.03, 0.035};
+	style.exposure = 1.2;
+	style.aoStrength = 0.5;
+	style.cutawayEnabled = true;
+	style.cutawayAuto = true;
+	style.cutawayHiddenGroups = std::vector<std::string>{"ceiling", "wall_n"};
+	map.style = style;
+	const std::string text = luaSourceOrFail(map);
+	CHECK(text.find("    style = {\n") != std::string::npos);
+	CHECK(text.find("hdr = \"env/noon.hdr\"") != std::string::npos);
+	CHECK(text.find("hdr_size = 1024,") != std::string::npos);
+	CHECK(text.find("direction = { x = 0.3, y = -1.0, z = 0.25 },") != std::string::npos);
+	CHECK(text.find("hidden_groups = { \"ceiling\", \"wall_n\" },") != std::string::npos);
+	const CellMap parsed = parsedOrFail(text);
+	CHECK(parsed == map);
+	REQUIRE(parsed.style.has_value());
+	CHECK(luaSourceOrFail(parsed) == text);
+	CHECK(text.find("cell_map_version = 2") != std::string::npos);
+}
+
+TEST_CASE("mesh_cell_map_io：style 缺省 = 不覆盖；空格/未知键/非法值分别点名") {
+	const CellMap bare = parsedOrFail(kBaseLua);
+	CHECK_FALSE(bare.style.has_value());
+	CHECK(luaSourceOrFail(bare).find("style =") == std::string::npos);
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, style = {}"), "style 段不能为空");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, style = { bogus = 1 }"), "style 未知键 'bogus'");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, style = { environment = { hdr_size = 1000 } }"),
+		"2 的幂");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, style = { exposure = 0 }"), "style.exposure");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, style = { ao = { strength = 1.5 } }"), "style.ao.strength");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, style = { light = { direction = { x = 0, y = 0, z = 0 } } }"),
+		"不能为零向量");
+	const std::string unsorted = replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, style = { cutaway = { hidden_groups = { \"wall_n\", \"ceiling\" } } }");
+	const CellMap sortedMap = parsedOrFail(unsorted);
+	REQUIRE(sortedMap.style.has_value());
+	REQUIRE(sortedMap.style->cutawayHiddenGroups.has_value());
+	CHECK((*sortedMap.style->cutawayHiddenGroups)[0] == "ceiling");
+	CHECK(luaSourceOrFail(sortedMap).find("hidden_groups = { \"ceiling\", \"wall_n\" }")
+		!= std::string::npos);
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, style = { cutaway = { hidden_groups = { \"ceiling\", \"ceiling\" } } }"),
+		"重复 'ceiling'");
+	CellMap bad = smallMap();
+	CellMapStyle invalid;
+	invalid.lightColor = std::array<double, 3>{-1.0, 0.0, 0.0};
+	bad.style = invalid;
+	auto rejected = toLuaSource(bad);
+	REQUIRE(!rejected.has_value());
+	CHECK(rejected.error().message.find("style.light.color") != std::string::npos);
 }
 
 }  // namespace RGL

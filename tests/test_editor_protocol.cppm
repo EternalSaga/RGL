@@ -28,6 +28,7 @@ export module test_editor_protocol;
 import rlstd;
 import control_dispatch;
 import editor_protocol;
+import mesh_cell_map;  // CellMapStyle（P4 SetStyle 载荷）
 import mode_stack;  // ShellModeCommand（外壳模式命令队列的元素）
 
 namespace RGL {
@@ -268,7 +269,7 @@ TEST_CASE("editor_protocol：资产表按稳定 asset id 传递，不用列表�
 TEST_CASE("editor_protocol：面板请求形状是契约（wx 来源 / Editor owner / 命令不可丢弃）") {
 	// 通道名本身是契约（controller_registry 与观测归因都按这些名字对账）：
 	// 不能只断言 request.channel == editorCommandName(kind)，否则映射表整体错位也会全绿。
-	const std::array<std::pair<EditorCommandKind, std::string_view>, 10> expectedNames{{
+	const std::array<std::pair<EditorCommandKind, std::string_view>, 11> expectedNames{{
 		{EditorCommandKind::Rotate, "editor.rotate"},
 		{EditorCommandKind::ScaleUp, "editor.scale_up"},
 		{EditorCommandKind::ScaleDown, "editor.scale_down"},
@@ -279,6 +280,7 @@ TEST_CASE("editor_protocol：面板请求形状是契约（wx 来源 / Editor ow
 		{EditorCommandKind::Undo, "editor.undo"},
 		{EditorCommandKind::Redo, "editor.redo"},
 		{EditorCommandKind::Save, "editor.save"},
+		{EditorCommandKind::SetStyle, "editor.set_style"},
 	}};
 	for (const auto& [kind, name] : expectedNames)
 		CHECK(editorCommandName(kind) == name);
@@ -328,6 +330,15 @@ TEST_CASE("editor_protocol：面板请求形状是契约（wx 来源 / Editor ow
 		CHECK(dispatcher.dispatch(commandRequest(EditorCommand{.kind = kind}), kind).has_value());
 	for (const EditorIntentField field : kAllIntentFields)
 		CHECK(dispatcher.dispatch(intentRequest(field), field).has_value());
+	// SetStyle 走同一条命令请求形状（载荷由 submitStyle 入队，不在 submitCommand 裸调）。
+	{
+		const ControlRequest req = commandRequest(EditorCommand{.kind = EditorCommandKind::SetStyle});
+		CHECK(req.source == ControlSource::WxPanel);
+		CHECK(req.target == ControlTarget::EditCommand);
+		CHECK(req.channel == "editor.set_style");
+		CHECK_FALSE(req.droppable);
+		CHECK(dispatcher.dispatch(req, EditorCommandKind::SetStyle).has_value());
+	}
 }
 
 TEST_CASE("editor_protocol：wx 面板只 import 协议，不碰 EditorUiLink（源树判据）") {
@@ -338,6 +349,14 @@ TEST_CASE("editor_protocol：wx 面板只 import 协议，不碰 EditorUiLink（
 	// 反向：面板不许再认识内部状态面（import 或直接用都算；注释不算）
 	CHECK(code.find("editor_ui_link") == std::string::npos);
 	CHECK(code.find("EditorUiLink") == std::string::npos);
+	const std::string styleSource = readSource(std::string(RGL_MODULE_SRC_DIR)
+		+ "/game/editor/editor_cell_style_panel.cppm");
+	REQUIRE_FALSE(styleSource.empty());
+	const std::string styleCode = stripComments(styleSource);
+	CHECK(styleCode.find("import editor_protocol;") != std::string::npos);
+	CHECK(styleCode.find("editor_ui_link") == std::string::npos);
+	CHECK(styleCode.find("EditorUiLink") == std::string::npos);
+	CHECK(styleCode.find("submitStyle(") != std::string::npos);
 }
 
 TEST_CASE("editor_protocol：命令结果记账（失败不计 applied，写拒绝原因）") {
@@ -378,6 +397,59 @@ TEST_CASE("editor_protocol：并发提交与取走不丢命令") {
 	REQUIRE(sequences.size() == kTotal);
 	for (size_t i = 1; i < sequences.size(); ++i)
 		CHECK(sequences[i - 1] < sequences[i]);  // 不丢步、不重号、不乱序
+}
+
+
+TEST_CASE("editor_protocol：P4 SetStyle 与普通命令同一 FIFO；空 style 拒绝；载荷可清空") {
+	EditorProtocol protocol;
+	CHECK_FALSE(protocol.observation().style.has_value());
+
+	// set 载荷：与旋转/撤销交错提交，取出序必须与提交序一致。
+	CellMapStyle style;
+	style.exposure = 1.25;
+	style.cutawayEnabled = true;
+	style.cutawayHiddenGroups = std::vector<std::string>{"ceiling", "wall_n"};
+	CHECK(protocol.submitCommand(EditorCommandKind::Rotate).accepted);
+	const SubmitResult setResult = protocol.submitStyle(style);
+	CHECK(setResult.accepted);
+	CHECK(setResult.reason.find("editor.set_style") != std::string::npos);
+	CHECK(protocol.submitCommand(EditorCommandKind::Undo).accepted);
+	const SubmitResult clearResult = protocol.submitStyle(std::nullopt);
+	CHECK(clearResult.accepted);
+
+	// 空 style（没有任何在场面字段）当场拒绝，不入队。
+	const SubmitResult empty = protocol.submitStyle(CellMapStyle{});
+	CHECK_FALSE(empty.accepted);
+	CHECK(empty.reason.find("style 为空") != std::string::npos);
+	// 裸 submitCommand(SetStyle) 不带载荷也拒绝。
+	const SubmitResult bare = protocol.submitCommand(EditorCommandKind::SetStyle);
+	CHECK_FALSE(bare.accepted);
+
+	const auto first = protocol.takeCommand();
+	REQUIRE(first.has_value());
+	CHECK(first->kind == EditorCommandKind::Rotate);
+	const auto second = protocol.takeCommand();
+	REQUIRE(second.has_value());
+	CHECK(second->kind == EditorCommandKind::SetStyle);
+	REQUIRE(second->style.has_value());
+	CHECK(second->style->exposure == 1.25);
+	CHECK(second->style->cutawayHiddenGroups
+		== std::vector<std::string>{"ceiling", "wall_n"});
+	const auto third = protocol.takeCommand();
+	REQUIRE(third.has_value());
+	CHECK(third->kind == EditorCommandKind::Undo);
+	const auto fourth = protocol.takeCommand();
+	REQUIRE(fourth.has_value());
+	CHECK(fourth->kind == EditorCommandKind::SetStyle);
+	CHECK_FALSE(fourth->style.has_value());  // nullopt = 清除覆盖
+	CHECK_FALSE(protocol.takeCommand().has_value());
+
+	// publish 载荷 style 进观测；后续 publish 整份覆盖（nullopt 表示清空）。
+	protocol.publish(EditorPublish{.docGeneration = 4, .style = style});
+	REQUIRE(protocol.observation().style.has_value());
+	CHECK(protocol.observation().style->exposure == 1.25);
+	protocol.publish(EditorPublish{.docGeneration = 5});
+	CHECK_FALSE(protocol.observation().style.has_value());
 }
 
 }  // namespace RGL

@@ -3,6 +3,7 @@ export module editor_protocol;
 import rlstd;
 import control_dispatch;  // ControlRequest / ControlMode（面板请求的准入形状）
 import mode_stack;       // ShellModeCommand（外壳模式命令队列的元素类型）
+import mesh_cell_map;    // CellMapStyle（P4 基础风格整段值；纯值 rlgame，协议只搬运）
 
 /**
  * editor_protocol —— wx 控件 ↔ 内核的**类型化协议**（rleditor：零 wx / 零 SDL / 零 ECS /
@@ -103,12 +104,15 @@ export enum class EditorCommandKind : uint8_t {
 	Undo,          ///< 撤销
 	Redo,          ///< 重做
 	Save,          ///< 规范化 doc 原子保存到项目文件（不算 doc 编辑；刷新脏位）
+	SetStyle,      ///< P4：设置/清除 doc 的基础风格覆盖（必须经 submitStyle 带载荷入队）
 };
 
 /** 一条已入队的命令：`sequence` 由协议在提交时分配（拒绝原因归因用，单调递增）。 */
 export struct EditorCommand {
 	EditorCommandKind kind = EditorCommandKind::Undo;  ///< 命令种类
 	uint64_t sequence = 0;                              ///< 提交序号（协议分配）
+	/// SetStyle 载荷：有值 = 写入该风格覆盖；nullopt = 清除覆盖（回到场景档/资产默认）。
+	std::optional<CellMapStyle> style;
 };
 
 /** 一次拒绝/失败的结构化归因（code 机器可判，detail 给人看）。 */
@@ -130,6 +134,8 @@ export struct EditorPublish {
 	int32_t selectedCellZ = -1;   ///< 选中足迹最小角 z；无选中 = -1
 	int32_t selectedLevel = 0;    ///< 选中摆放层；无选中 = 0
 	std::string statusLine;      ///< 状态行（引擎内部状态的投影）
+	/// P4：当前 doc 的基础风格覆盖（nullopt = 不覆盖）；面板据此回显控件。
+	std::optional<CellMapStyle> style;
 };
 
 /**
@@ -151,6 +157,7 @@ export struct EditorObservation {
 	int32_t selectedCellX = -1;      ///< 选中足迹最小角 x
 	int32_t selectedCellZ = -1;      ///< 选中足迹最小角 z
 	int32_t selectedLevel = 0;       ///< 选中层
+	std::optional<CellMapStyle> style;  ///< P4 当前 doc 的基础风格覆盖（nullopt = 不覆盖）
 	std::vector<EditorAssetEntry> assets;  ///< 资产表（稳定 asset id）
 	std::string statusLine;          ///< 状态行
 	std::optional<EditorRejection> lastRejection;  ///< 最近一次拒绝/失败
@@ -199,6 +206,14 @@ export class EditorProtocol {
 	 * @return accepted=false 时 reason 点名队列已满；成功时带分配的序号说明
 	 */
 	SubmitResult submitCommand(EditorCommandKind kind);
+	/**
+	 * 提交一条基础风格编辑命令（P4）：与普通编辑共用同一条有序 FIFO（与旋转/撤销/重做交错
+	 * 保持提交顺序）；style 有值 = 整段覆盖，std::nullopt = 清除覆盖。空 style（没有任何
+	 * 在场面字段）当场拒绝；队列满同样当场拒绝。
+	 * @param style 新风格覆盖；nullopt = 清除
+	 * @return accepted=false 时 reason 点名空 style/队列已满
+	 */
+	SubmitResult submitStyle(std::optional<CellMapStyle> style);
 	/**
 	 * 提交一条外壳模式命令（进入试玩 / 停止试玩 / 返回编辑器；有序 FIFO，容量 8）。
 	 * wx 线程调用；引擎线程由 `main:mode` 的模式宿主在帧边界取走。

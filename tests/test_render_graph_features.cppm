@@ -556,6 +556,49 @@ TEST_CASE("provenance：base + ssr/velocity/taa 装饰后每个 pass/附件都�
 	CHECK(ownerOfAttachment(provenance, "shadow_map").owner == RgProvenanceOwnerKind::base);
 }
 
+// ── P2b：material.transmission 的自动激活 + 申报对账 + 归属 ──────────────────────────────
+// 变异红线：自动激活判据丢掉 sceneHasTransmission（恒 false）→ ② 的 active/落图红；
+// 恒 true → ① 的"没透射不激活"红；provides 少报附件/ pass → checkDeclared 红。
+TEST_CASE("material.transmission：场景有 transmission 才自动激活；目录申报 = 实际落图；有归属") {
+	const auto catalog = builtinFeatureCatalog();
+	const auto capability = allCapabilities();
+	RuntimeConfig runtime = baseRuntime();
+	ShadowConfig shadow;
+	const auto transmissionFeature = [](const RgGraphState& s) {
+		return std::ranges::find_if(s.orthogonal,
+			[](const RgFeatureState& f) { return f.id == "material.transmission"; });
+	};
+	// ① 无透射场景：状态里有这项但 disabled（builtinIntent 恒追加），解析不激活 ⟹ 不落图。
+	{
+		const auto state = builtinIntent(runtime, shadow, false, /*sceneHasTransmission=*/false);
+		const auto feature = transmissionFeature(state);
+		REQUIRE(feature != state.orthogonal.end());
+		CHECK_FALSE(feature->enabled);
+	}
+	// ② 有透射：自动激活（不设强制关门），落图产物与 provides 对上、provenance 有主。
+	const auto state = builtinIntent(runtime, shadow, false, /*sceneHasTransmission=*/true);
+	const auto feature = transmissionFeature(state);
+	REQUIRE(feature != state.orthogonal.end());
+	CHECK(feature->enabled);
+	const auto report = resolve(state, catalog, capability);
+	CHECK(std::ranges::find(report.activeFeatures, "material.transmission")
+		!= report.activeFeatures.end());
+
+	RgGraphDesc desc = deferredRenderGraphDesc();
+	buildShadowBasePasses(desc, 4096u);
+	const auto beforePasses = passNames(desc);
+	const auto beforeAttachments = attachmentNames(desc);
+	const auto refusal = adoptFeature(desc, catalog, state, report, "material.transmission");
+	INFO("material.transmission adopt 被拒：" << refusal.message);
+	REQUIRE_FALSE(refusal.refused());
+	checkDeclared(catalog, "material.transmission", addedNames(beforePasses, passNames(desc)),
+		addedNames(beforeAttachments, attachmentNames(desc)));
+	const auto provenance = buildProvenance(desc, catalog, state, report);
+	CHECK(provenance.unknownCount() == 0);
+	CHECK(ownerOfPass(provenance, "transmission_copy").feature == "material.transmission");
+	CHECK(ownerOfAttachment(provenance, "transmission_color").feature == "material.transmission");
+}
+
 TEST_CASE("provenance：RTGI 链按 legacy 前缀归属，DI 用更长前缀胜出") {
 	const auto catalog = builtinFeatureCatalog();
 	const auto capability = allCapabilities();

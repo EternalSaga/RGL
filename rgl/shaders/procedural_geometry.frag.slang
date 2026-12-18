@@ -72,7 +72,9 @@ void main<PatternType : IPattern>(
 
     outAlbedo = float4(albedo, 1.0);
     outNormal = octEncode(worldN);
-    outWorldPos = float4(P, 0.0);
+    // .w = objectIndex（与 deferred_geometry 同契约）：light.frag 经它索引 per-object
+    // 材质扩展表（binding 54），写 0 会让程序化像素误读对象 0 的 clearcoat/sheen。
+    outWorldPos = float4(P, float(drawArgs.objectIndex));
     outMetalRough = float4(clamp(s.metallic, 0.0, 1.0), roughness, 0.0, 1.0);
     outEmissive = float4(0.0, 0.0, 0.0, float(od.materialClass));
 }

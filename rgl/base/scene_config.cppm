@@ -350,11 +350,12 @@ export inline constexpr std::string_view kTransparentSpec = "transparent";
  *     不参与名字路由）；否则 `profileStyle` 非空 → 用它（= 资产 sidecar 的**精确名登记**，
  *     登记即真相）；否则 `material_styles` pattern 有序首个命中（**退役中的兼容层**，
  *     命中即 warn 点名）；否则 "pbr"。
- *  ② **族**：`alphaModeBlend` 决定查 `transparent_styles` 还是 `deferred_styles`，
- *     缺格回落各自族的基础规格（② 是透明混合管线刀1 新加的那一步）。
+ *  ② **族**：`alphaModeBlend || transmission > 0`（= `isTransparentMaterial`，透明段材质判据）
+ *     决定查 `transparent_styles` 还是 `deferred_styles`，缺格回落各自族的基础规格
+ *     （② 是透明混合管线刀1 新加的那一步；P2b 把 transmission 并入同一判据）。
  *
- * 🔴 **护栏在 ② 的顺序里**：blend 图元**永不**查 `deferredStyleMap`。透明 pass 只挂
- * `scene_hdr` 一张色附件，而 blend 图元只可能落在透明段 ⟹ 一个 5-MRT 的
+ * 🔴 **护栏在 ② 的顺序里**：透明段图元（blend 或 transmission）**永不**查 `deferredStyleMap`。
+ * 透明 pass 只挂 `scene_hdr` 一张色附件，而透明段图元只可能落在透明段 ⟹ 一个 5-MRT 的
  * `deferred_geometry*` 条目画进那张 pass 是"编译得过、VVL 才炸"的形态。把族判据放在
  * 风格查表**之前**（而不是事后校验规格名），这条就不可能被"忘了加一条检查"绕过。
  * 残余（明知不堵）：用户把 `transparent_styles` 显式指向某个 G-buffer 规格 = 自己写的
@@ -366,11 +367,16 @@ export inline constexpr std::string_view kTransparentSpec = "transparent";
  * @param alphaModeBlend glTF `alphaMode == "BLEND"`
  * @param profileStyle 资产 sidecar 登记的风格键（`GltfPrimitive::style` 解包值；空 = 未登记
  *                     ⟹ 走 pattern 回落。优先级见 ①，判据本体只有一处）
+ * @param transmission 标准透射（`KHR_materials_transmission.transmissionFactor > 0`）。与
+ *                     `alphaModeBlend` 同属「透明段材质」判据（② 族选择：`blend || transmission`
+ *                     查透明族、**永不**查 deferred 族）——`alphaMode=OPAQUE + transmission>0`
+ *                     的玻璃/灯罩也必须拿透明段规格，否则 5-MRT 条目画进单附件 pass 是 VVL 才炸的形态。
+ *                     默认 false ⟹ 既有调用语义不变。
  * @return 管线规格名（交 `ShaderRegistry::findSpec` 落 SPV 对）
  */
 export std::string resolvePipelineSpecName(const SceneConfig& scene,
 	std::string_view materialName, bool unlit, bool alphaModeBlend,
-	std::string_view profileStyle = {});
+	std::string_view profileStyle = {}, bool transmission = false);
 
 /**
  * 材质名 pattern 连连看的**匹配本体**（有序首个命中）。债-161 批 B 起它只剩两个消费者：

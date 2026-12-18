@@ -15,6 +15,7 @@ import rlstd;
 import vkerror;
 import lua_config;
 import mesh_cell_map;
+import :style_parse;  // P4 style 段解析（拆出：主文件代码行护栏）
 
 namespace RGL {
 namespace {
@@ -396,6 +397,8 @@ std::expected<CellMap, Error> readGeometry(const LuaTable& root) {
 	map.baseY = *baseY;
 	if (auto e = readTerrainProvenance(root, map); !e)
 		return std::unexpected(std::move(e).error());
+	if (auto e = readCellMapStyle(root, map); e)
+		return std::unexpected(std::move(*e));
 	return map;
 }
 

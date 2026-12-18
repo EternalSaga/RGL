@@ -80,8 +80,20 @@ export class Environment {
 	 * @return sky sampler 在 sampler heap 的槽号（台账发放）
 	 */
 	[[nodiscard]] uint32_t ensureSkySampler(uint32_t mipLevels) {
-		if (skySamplerReady)
+		if (skySamplerReady) {
+			// P6 运行期环境来源切换：槽号必须保持不变（模型/光源条目的 binding 5 已烘进
+			// mapping），只有 maxLod 随新 env 的 mip 级数原地更新描述符内容。
+			const float wanted = static_cast<float>(mipLevels > 0u ? mipLevels - 1u : 0u);
+			if (skySamplerCreateInfo.maxLod != wanted) {
+				skySamplerCreateInfo.maxLod = wanted;
+				auto slotAddr = kernel.getSamplerHeap().getSlotCpuAddress(skySamplerSlot);
+				if (!slotAddr)
+					throw std::runtime_error(slotAddr.error().describe());
+				vk::HostAddressRangeEXT dst{*slotAddr, kernel.getSamplerHeap().getDescriptorSize()};
+				device.getDevice().writeSamplerDescriptorsEXT(skySamplerCreateInfo, dst);
+			}
 			return skySamplerSlot;
+		}
 		const auto& samplerHeap = kernel.getSamplerHeap();
 		vk::SamplerCreateInfo info{};
 		info.magFilter = vk::Filter::eLinear;

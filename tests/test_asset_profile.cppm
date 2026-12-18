@@ -109,6 +109,13 @@ module;
 //     空串判据删掉 → 空串那条红（"" = 所有模型都撞得上的组名，等于没分组）；把解析挪到
 //     一个不执行的分支（如 bounds 缺省早退之后）→ 「正解析」红。
 //
+// 法线约定批（`asset.normal_convention` = 显式兼容标记，P1）：
+//
+// 29. 键表/读键点删一处 → 覆盖率双向红；"dx" 不解析或非法串静默回落 → 对应用例红
+//     （法线约定错了整个画面翻面，登记错了必须炸在登记处）。
+// 30. `applyProfileNormalConvention` 改成复用 `applyProfileStyles`（空 materials 早退）
+//     或只写首个图元 → 「空 materials 也生效」那条红。
+//
 // ## 临时文件与日志策略
 //
 // loader 只吃文件路径（dofile），形态照 test_scene_config::TempLua（那份住在测试文件里
@@ -1045,6 +1052,71 @@ TEST_CASE("pack.mustL0Diag：double 解析；0 = 合法（关）；缺失 = null
 	CHECK(*r2->value().pack.mustL0Diag == 0.0);
 }
 
+TEST_CASE("asset.normal_convention：缺省 gl；\"dx\" 显式；键轨迹记一遍；未知串/非串点名键与值") {
+	// 变异红线 29：缺键回落非 OpenGl / "dx" 解析丢失 → 对应断言红；键表或读键点删一处 →
+	// 覆盖率双向红；非法串静默回落 → 点名用例红（法线约定错了整个画面翻面，必须炸在登记处，
+	// 且不按资产名猜 = 本键存在的理由）。
+	TempLua none("nc_none", "return {}\n");
+	auto r0 = loadAssetProfile(none.pathStr());
+	REQUIRE(r0.has_value());
+	REQUIRE(r0->has_value());
+	CHECK(r0->value().asset.normalConvention == NormalConvention::OpenGl);
+
+	TempLua gl("nc_gl", "return { asset = { normal_convention = \"gl\" } }\n");
+	auto r1 = loadAssetProfile(gl.pathStr());
+	REQUIRE(r1.has_value());
+	REQUIRE(r1->has_value());
+	CHECK(r1->value().asset.normalConvention == NormalConvention::OpenGl);
+
+	TempLua dx("nc_dx", "return { asset = { normal_convention = \"dx\" } }\n");
+	LogTailer log;
+	AssetProfileKeyTrace trace;
+	auto r2 = loadAssetProfile(dx.pathStr(), &trace);
+	REQUIRE(r2.has_value());
+	REQUIRE(r2->has_value());
+	CHECK(r2->value().asset.normalConvention == NormalConvention::DirectX);
+	CHECK(std::ranges::count(trace.read, "asset.normal_convention") == 1);
+	// 未知键 lint：正确拼写不误报，拼错照喊（键表里有它才算已知）
+	TempLua typo("nc_typo", "return { asset = { normalConvention = \"dx\" } }\n");
+	REQUIRE(loadAssetProfile(typo.pathStr()).has_value());
+	const std::string delta = log.delta();
+	CHECK_FALSE(hasUnknownKeyWarn(delta, "asset.normal_convention"));
+	CHECK(hasUnknownKeyWarn(delta, "asset.normalConvention"));
+
+	struct { const char* tag; const char* body; const char* needle; } cases[] = {
+		{"nc_unknown", "return { asset = { normal_convention = \"gltf\" } }\n", "gltf"},
+		{"nc_num", "return { asset = { normal_convention = 1 } }\n", "asset.normal_convention"},
+		{"nc_bool", "return { asset = { normal_convention = true } }\n", "asset.normal_convention"},
+	};
+	for (const auto& c : cases) {
+		INFO("tag=" << std::string(c.tag));
+		TempLua f(c.tag, c.body);
+		const auto r = loadAssetProfile(f.pathStr());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+		CHECK(msgHas(r.error(), "asset.normal_convention"));
+		CHECK(msgHas(r.error(), c.needle));  // 实得值进消息（可归因）
+	}
+}
+
+TEST_CASE("applyProfileNormalConvention：dx 写全图元；空 materials 也生效（不能靠会早退的 applyProfileStyles）") {
+	// 变异红线 30：改成复用 applyProfileStyles（materials 为空早退）→ 本用例红；
+	// 只写首个图元 → 第二枚断言红；缺省不写回 false → 反向半边红。
+	auto model = makeModel({{"A", 0}, {"B", 1}});
+	CHECK_FALSE(model.primitives[0].normalConventionDx);  // loader 缺省 = 标准 +Y
+	AssetProfile dx;
+	dx.asset.normalConvention = NormalConvention::DirectX;
+	CHECK(dx.materials.empty());  // 关键前提：没有 materials 条目（applyProfileStyles 会早退）
+	applyProfileNormalConvention(model, dx);
+	CHECK(model.primitives[0].normalConventionDx);
+	CHECK(model.primitives[1].normalConventionDx);
+	// 反向半边：默认 profile = 显式写回 false（不是"不动"）
+	model.primitives[1].normalConventionDx = true;
+	applyProfileNormalConvention(model, AssetProfile{});
+	CHECK_FALSE(model.primitives[0].normalConventionDx);
+	CHECK_FALSE(model.primitives[1].normalConventionDx);
+}
+
 TEST_CASE("出厂草稿 assets/bistro_exterior.rgl.lua：解析干净 + 实测数值 + 对账过 + 零未知键") {
 	// 变异红线 12。CWD = 仓库根（`just test`，LogTailer 同款既有事实）；文件缺失 =
 	// REQUIRE 响亮红（入库草稿不在 = 判据不存在，FAIL 不 SKIP）。
@@ -1069,6 +1141,8 @@ TEST_CASE("出厂草稿 assets/bistro_exterior.rgl.lua：解析干净 + 实测�
 	CHECK(p.asset.bounds->radius == 116.26f);
 	REQUIRE(p.pack.mustL0Diag.has_value());
 	CHECK(*p.pack.mustL0Diag == 100.0);
+	// 法线约定 = 旧 DirectX 资产的显式兼容标记（P1）：删掉或改成 "gl" = 出厂法线贴图翻向。
+	CHECK(p.asset.normalConvention == NormalConvention::DirectX);
 	// materials = 当前 material_styles 两条 pattern 的全量命中（有序首中：Emissive 先）
 	CHECK(p.materials.size() == 22);
 	const std::string* lamp = styleForMaterial(p, "Emissive_StreetLight");

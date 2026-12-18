@@ -29,6 +29,7 @@ namespace RGL {
 		b.slotSceneShadowParams = sceneData.shadowParamsSlot();  // binding 29（迁移批 S-2 阴影参数）
 		b.slotSceneSsr = sceneData.ssrSlot();  // binding 31（迁移批 S-3 SSR）
 		b.slotSceneTaa = sceneData.taaSlot();  // binding 30（迁移批 S-4 TAA）
+		b.slotSceneTransmissionParams = sceneData.transmissionParamsSlot();  // binding 56（P2b 透射）
 		b.slotSceneRtgi = sceneData.rtgiSlot();  // binding 35（RTGI 网格参数，light.frag 的 GI 项）
 		// 类型化迁移 批 T1：逐对象四张表 SSBO 子范围载体（binding 23/25/26/33）
 		b.slotObjectMatrices = sceneData.objectMatrixSlot();
@@ -38,6 +39,8 @@ namespace RGL {
 		// 骨骼动画 B1b：蒙皮表 + 关节调色板（binding 58/59；SPV 未声明的条目由批 M 过滤）
 		b.slotObjectSkins = sceneData.objectSkinSlot();
 		b.slotJointPalettes = sceneData.jointPaletteSlot();
+		// P2a：per-object 材质扩展表（binding 54；light / transparent / deferred_geometry 声明它）
+		b.slotObjectMaterialExts = sceneData.objectMaterialExtSlot();
 	}
 
 	// RTGI 表面探针消费端（阶段 3）：binding 48..51 四枚 storage buffer（记录/哈希格/参数/
@@ -60,10 +63,13 @@ namespace RGL {
 	uint32_t ShaderRegistry::addModelEntry(const std::string& specName, uint32_t vertexSlot,
 			uint32_t textureSlot, uint32_t normalSlot, uint32_t ormSlot, uint32_t emissiveSlot,
 			uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
-			uint32_t evssmMapSlot, uint32_t rtgiDiffuseSlot, uint32_t aoSlot) {
-		const auto key = std::make_tuple(specName, vertexSlot, textureSlot, normalSlot, ormSlot, emissiveSlot);
-		// 按 (规格, 顶点 slot, base 纹理 slot, normal slot, orm slot, emissive slot) 六元组组合
-		// 去重：同组合返回既有条目（不重复建 shader object）
+			uint32_t evssmMapSlot, uint32_t rtgiDiffuseSlot, uint32_t aoSlot,
+			uint32_t transmissionColorSlot, uint32_t pointShadowSlot) {
+		const auto key = std::make_tuple(specName, vertexSlot, textureSlot, normalSlot, ormSlot,
+			emissiveSlot, samplerSlot);
+		// 按 (规格, 顶点 slot, base 纹理 slot, normal slot, orm slot, emissive slot, sampler slot)
+		// 七元组组合去重：同组合返回既有条目（不重复建 shader object）。sampler 进键 = 同纹理
+		// 集不同 wrap 时 binding 2 的偏移不同，不能复用（P1）。
 		if (auto it = modelEntryBySlot.find(key); it != modelEntryBySlot.end())
 			return it->second;
 
@@ -150,9 +156,20 @@ namespace RGL {
 		// `rtgi.realtime`；门关 = 槽指向 1×1 fallback，shader 门位 0 一次都不读。采样器复用
 		// binding 45 那条（本函数上面已烘）。槽号来源 = 装配层的 ensureRtgiDiffuseFullSlot（早于本条目）。
 		b.extra.push_back({.binding = 52, .sampler = false, .heapSlot = rtgiDiffuseSlot});
-		// 条目名先落局部（批 M：RenderPipeline 的 warn/throw 消息要带条目名定位）
-		const std::string entryName = fmt::format("{}.v{}.t{}.n{}.o{}.e{}", specName, vertexSlot,
-			textureSlot, normalSlot, ormSlot, emissiveSlot);
+		// P2b：透射背景副本（binding 55，transparent.frag 的 transmission 分支按屏幕 uv 采它）
+		// + 点光硬阴影（binding 14，交给 shadeLights 的点光分支）。两条都**无条件**追加，同
+		// 36..45 / 48..52 的「恒绑定」纪律：特性关 = 1×1 白纹理槽（SampleLevel 恒 1.0、不越界，
+		// 且 x·1.0 是 IEEE 精确旁路），槽号由装配层在 C1 之前定死。
+		// 🔴 点光为什么不用 light.frag 的 binding 19：簇路径的 mesh 阶段把 binding 19 占给 Tris
+		// 流（同一 shader object 的 mapping 是按 binding 号共享的，一个号不能既是 storage buffer
+		// 又是 sampled image）。透明段与 light 是**不同条目**，binding 号没有跨条目共享的要求；
+		// 从 light.frag 继承的是「门关绑白纹理、绝不 Load」这条口径，不是号。
+		b.extra.push_back({.binding = 55, .sampler = false, .heapSlot = transmissionColorSlot});
+		b.extra.push_back({.binding = 14, .sampler = false, .heapSlot = pointShadowSlot});
+		// 条目名先落局部（批 M：RenderPipeline 的 warn/throw 消息要带条目名定位）。
+		// sampler 槽进名（P1）：同名不同 sampler 的两个条目在 indexByName 里不能互相覆盖。
+		const std::string entryName = fmt::format("{}.v{}.t{}.n{}.o{}.e{}.s{}", specName,
+			vertexSlot, textureSlot, normalSlot, ormSlot, emissiveSlot, samplerSlot);
 		// SPV 只读一次：建 pipeline 与取 fragment 输出签名（DGC execution set 准入判据）
 		// 同源，杜绝"验的是另一份码流"。
 		const RGL::ShaderEffect effect = loadShaderEffect(*spec);
@@ -274,9 +291,10 @@ namespace RGL {
 	uint32_t ShaderRegistry::addMeshletEntry(const std::string& specName, uint32_t textureSlot,
 			uint32_t normalSlot, uint32_t ormSlot, uint32_t emissiveSlot, uint32_t samplerSlot,
 			uint32_t shadowMapSlot, uint32_t shadowSamplerSlot, uint32_t evssmMapSlot,
-			std::array<uint32_t, 5> clusterSlots, MeshletMeshVariant variant) {
+			std::array<uint32_t, 5> clusterSlots, MeshletMeshVariant variant,
+			uint32_t transmissionColorSlot, uint32_t pointShadowSlot) {
 		const auto key = std::make_tuple(specName, textureSlot, normalSlot, ormSlot, emissiveSlot,
-			variant);
+			samplerSlot, variant);
 		if (auto it = meshletEntryByKey.find(key); it != meshletEntryByKey.end())
 			return it->second;
 
@@ -351,8 +369,13 @@ namespace RGL {
 		for (size_t i = 0; i < kClusterBindings.size(); ++i)
 			b.extra.push_back({.binding = kClusterBindings[i], .sampler = false,
 				.heapSlot = clusterSlots[i]});
-		const std::string entryName = fmt::format("meshlet.{}.t{}.n{}.o{}.e{}{}", specName,
-			textureSlot, normalSlot, ormSlot, emissiveSlot, kVariantSuffix[vi]);
+		// P2b：与 addModelEntry 同一组恒定映射（透明族 frag 的 transmission 分支声明它们）。
+		// 🔴 55/14 刻意避开 17-21：19 已是 Tris 流，同一 binding 不能同时是 storage buffer 与
+		// sampled image（理由逐字 → addModelEntry 同名注释）。
+		b.extra.push_back({.binding = 55, .sampler = false, .heapSlot = transmissionColorSlot});
+		b.extra.push_back({.binding = 14, .sampler = false, .heapSlot = pointShadowSlot});
+		const std::string entryName = fmt::format("meshlet.{}.t{}.n{}.o{}.e{}.s{}{}", specName,
+			textureSlot, normalSlot, ormSlot, emissiveSlot, samplerSlot, kVariantSuffix[vi]);
 		auto entry = PipelineEntry{
 			.name = entryName,
 			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,

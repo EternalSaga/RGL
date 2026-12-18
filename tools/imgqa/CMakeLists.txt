@@ -37,6 +37,12 @@ add_executable(imgqa
     attachment_stats.cpp
     attachment_stats_cmd.cpp
     selftest_velocity.cpp
+    # `material-check`：按材质 / 隐藏组的 G-buffer 掩膜读数（纯度量层 + 命令 + CLI 段 + 自检）。
+    cli_table_material_check.cpp
+    material_mask.cpp
+    material_scene.cpp
+    material_check_cmd.cpp
+    selftest_material_mask.cpp
     # `rawdiff` 的 spec 段（同 readback 段的拆法：主表撞 500 行，缝按仪器切；债-199）。
     cli_table_rawdiff.cpp
     # `ao-gt` 的 spec 段（同 readback 段的拆法：主表撞 500 行，缝按仪器切）。

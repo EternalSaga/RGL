@@ -553,6 +553,27 @@ std::expected<RtgiStorageTarget, Error> ensureWaterOutSlot(
 	return target;
 }
 
+/**
+ * ensureTransmissionColorSlot 定义（接口注释见 render_graph.cppm，P2b）：全分辨率 RGBA16F、
+ * storageImage=true 的 sampled+storage 双槽，规格与 ensureWaterOutSlot 逐项同（同一个
+ * `ensureRtgiStorageTarget` 骨架），只是名字/格式取透射契约常量、日志点名透射。
+ * 只在 `material.transmission` 落图时调用（没透射场景不领 RT、不建槽）。
+ */
+std::expected<RtgiStorageTarget, Error> ensureTransmissionColorSlot(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
+	const vk::Format format = resolveRgFormat(
+		std::string{kTransmissionColorFormat}, vk::Format::eUndefined);
+	const std::string name{kTransmissionColorName};
+	auto target = ensureRtgiStorageTarget(rtCache, name, renderExtent, format);
+	if (!target)
+		return target;
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("{} ({}, 全分辨率透射背景副本): {}x{} sample slot {} / storage slot {}",
+			kTransmissionColorName, kTransmissionColorFormat, renderExtent.width,
+			renderExtent.height, target->sampled, target->storage);
+	return target;
+}
+
 /** ensureRtgiDiHistorySlot 定义（接口注释见 render_graph.cppm）：格式名解析 + 历史档两行。 */
 std::expected<RtgiHistoryTarget, Error> ensureRtgiDiHistorySlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName,

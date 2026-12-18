@@ -182,6 +182,152 @@ void appendStringLine(std::string& out, std::string_view key, std::string_view v
 	out += ",\n";
 }
 
+/** 追加 `key = true/false`（调用方拼标点）。 */
+void appendBool(std::string& out, std::string_view key, bool value) {
+	out += key;
+	out += value ? " = true" : " = false";
+}
+
+/** 追加单行 vec3：`{ x = <d>, y = <d>, z = <d> }`（最短往返 double）。 */
+std::expected<void, Error> appendVec3(std::string& out, std::string_view key,
+	std::string_view field, const std::array<double, 3>& v) {
+	out += std::string{key};
+	out += " = { x = ";
+	auto x = formatCanonicalDouble(v[0], std::string{field} + ".x");
+	if (!x) return std::unexpected(std::move(x).error());
+	out += *x;
+	out += ", y = ";
+	auto y = formatCanonicalDouble(v[1], std::string{field} + ".y");
+	if (!y) return std::unexpected(std::move(y).error());
+	out += *y;
+	out += ", z = ";
+	auto z = formatCanonicalDouble(v[2], std::string{field} + ".z");
+	if (!z) return std::unexpected(std::move(z).error());
+	out += *z;
+	out += " }";
+	return {};
+}
+
+/** style 里的缩进 double 行（组内 12 空格 / 顶层 8 空格），沿用 canonical double。 */
+std::expected<void, Error> appendStyleDoubleLine(std::string& out, int indent,
+	std::string_view key, std::string_view field, double value) {
+	auto text = formatCanonicalDouble(value, field);
+	if (!text)
+		return std::unexpected(std::move(text).error());
+	out += std::string(static_cast<size_t>(indent), ' ') + std::string{key} + " = " + *text
+		+ ",\n";
+	return {};
+}
+
+/** style.environment 子块（存在任一字段才写）。 */
+std::expected<void, Error> appendStyleEnvironment(std::string& out, const CellMapStyle& style) {
+	out += "        environment = {\n";
+	if (style.environmentHdr) {
+		out += "            hdr = ";
+		appendLuaString(out, *style.environmentHdr);
+		out += ",\n";
+	}
+	if (style.environmentHdrSize)
+		out += "            hdr_size = " + std::to_string(*style.environmentHdrSize) + ",\n";
+	if (style.environmentIntensity)
+		if (auto e = appendStyleDoubleLine(out, 12, "intensity",
+				"style.environment.intensity", *style.environmentIntensity); !e)
+			return std::unexpected(std::move(e).error());
+	out += "        },\n";
+	return {};
+}
+
+/** style.light 子块（向量走 appendVec3；存在任一字段才写）。 */
+std::expected<void, Error> appendStyleLight(std::string& out, const CellMapStyle& style) {
+	out += "        light = {\n";
+	if (style.lightDirection) {
+		out += "            ";
+		if (auto e = appendVec3(out, "direction", "style.light.direction",
+				*style.lightDirection); !e)
+			return std::unexpected(std::move(e).error());
+		out += ",\n";
+	}
+	if (style.lightColor) {
+		out += "            ";
+		if (auto e = appendVec3(out, "color", "style.light.color", *style.lightColor); !e)
+			return std::unexpected(std::move(e).error());
+		out += ",\n";
+	}
+	if (style.lightIntensity)
+		if (auto e = appendStyleDoubleLine(out, 12, "intensity", "style.light.intensity",
+				*style.lightIntensity); !e)
+			return std::unexpected(std::move(e).error());
+	if (style.lightAmbient) {
+		out += "            ";
+		if (auto e = appendVec3(out, "ambient", "style.light.ambient", *style.lightAmbient); !e)
+			return std::unexpected(std::move(e).error());
+		out += ",\n";
+	}
+	out += "        },\n";
+	return {};
+}
+
+/** exposure / style.ao 子块。 */
+std::expected<void, Error> appendStyleScalars(std::string& out, const CellMapStyle& style) {
+	if (style.exposure)
+		if (auto e = appendStyleDoubleLine(out, 8, "exposure", "style.exposure",
+				*style.exposure); !e)
+			return std::unexpected(std::move(e).error());
+	if (style.aoStrength) {
+		out += "        ao = {\n";
+		if (auto e = appendStyleDoubleLine(out, 12, "strength", "style.ao.strength",
+				*style.aoStrength); !e)
+			return std::unexpected(std::move(e).error());
+		out += "        },\n";
+	}
+	return {};
+}
+
+/** style.cutaway 子块（enabled / auto / hidden_groups）。 */
+void appendStyleCutaway(std::string& out, const CellMapStyle& style) {
+	out += "        cutaway = {\n";
+	if (style.cutawayEnabled) {
+		out += "            ";
+		appendBool(out, "enabled", *style.cutawayEnabled);
+		out += ",\n";
+	}
+	if (style.cutawayAuto) {
+		out += "            ";
+		appendBool(out, "auto", *style.cutawayAuto);
+		out += ",\n";
+	}
+	if (style.cutawayHiddenGroups) {
+		out += "            hidden_groups = {";
+		const auto& groups = *style.cutawayHiddenGroups;
+		for (size_t i = 0; i < groups.size(); ++i) {
+			if (i > 0)
+				out += ", ";
+			else if (!groups.empty())
+				out += " ";
+			appendLuaString(out, groups[i]);
+		}
+		out += groups.empty() ? "},\n" : " },\n";
+	}
+	out += "        },\n";
+}
+
+/** 追加完整 `style = { ... },` 段；只写实际在场的字段（canonical 键序）。 */
+std::expected<void, Error> appendStyle(std::string& out, const CellMapStyle& style) {
+	out += "    style = {\n";
+	if (style.environmentHdr || style.environmentHdrSize || style.environmentIntensity)
+		if (auto e = appendStyleEnvironment(out, style); !e)
+			return std::unexpected(std::move(e).error());
+	if (style.lightDirection || style.lightColor || style.lightIntensity || style.lightAmbient)
+		if (auto e = appendStyleLight(out, style); !e)
+			return std::unexpected(std::move(e).error());
+	if (auto e = appendStyleScalars(out, style); !e)
+		return std::unexpected(std::move(e).error());
+	if (style.cutawayEnabled || style.cutawayAuto || style.cutawayHiddenGroups)
+		appendStyleCutaway(out, style);
+	out += "    },\n";
+	return {};
+}
+
 /** 追加一条 `    key = <uint>,\n`。 */
 void appendUintLine(std::string& out, std::string_view key, uint64_t value) {
 	out += "    ";
@@ -191,17 +337,12 @@ void appendUintLine(std::string& out, std::string_view key, uint64_t value) {
 	out += ",\n";
 }
 
-}  // namespace
-
-/** CellMap → 规范化 Lua 源码文本（非法地图/非有限值/非法枚举拒写）。 */
-std::expected<std::string, Error> toLuaSource(const CellMap& map) {
-	if (auto validated = validateCellMap(map); !validated)
-		return std::unexpected(writeError(fmt::format(
-			"拒绝写出非法地图：{}", validated.error())));
-	std::string out;
-	out += "-- 网格编辑器 CellMap（mesh_cell_map_io::toLuaSource 生成；字段白名单见 parseCellMap）\n";
-	out += "return {\n";
+/** version / style / provenance / 表头 / 三列 RLE 的规范写出（toLuaSource 的前半）。 */
+std::expected<void, Error> appendMetadata(std::string& out, const CellMap& map) {
 	appendUintLine(out, wire_keys::Version, kCellMapVersion);
+	if (map.style)
+		if (auto e = appendStyle(out, *map.style); !e)
+			return std::unexpected(std::move(e).error());
 	if (map.terrainMesh)
 		appendStringLine(out, wire_keys::TerrainMesh, *map.terrainMesh);
 	if (map.terrainMeshHash)
@@ -226,6 +367,21 @@ std::expected<std::string, Error> toLuaSource(const CellMap& map) {
 	appendRuns(out, wire_keys::LevelRuns, map.level);
 	appendRuns(out, wire_keys::FlagsRuns, map.flags);
 	appendRuns(out, wire_keys::TerrainRuns, map.terrain);
+	return {};
+}
+
+}  // namespace
+
+/** CellMap → 规范化 Lua 源码文本（非法地图/非有限值/非法枚举拒写）。 */
+std::expected<std::string, Error> toLuaSource(const CellMap& map) {
+	if (auto validated = validateCellMap(map); !validated)
+		return std::unexpected(writeError(fmt::format(
+			"拒绝写出非法地图：{}", validated.error())));
+	std::string out;
+	out += "-- 网格编辑器 CellMap（mesh_cell_map_io::toLuaSource 生成；字段白名单见 parseCellMap）\n";
+	out += "return {\n";
+	if (auto e = appendMetadata(out, map); !e)
+		return std::unexpected(std::move(e).error());
 	out += "    ";
 	out += wire_keys::Placements;
 	out += " = {\n";

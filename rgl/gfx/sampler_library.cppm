@@ -31,7 +31,8 @@ export class SamplerLibrary {
 	 * 共享 sampler（批次 1：owner 从 TexturePool 构造移入，架构债务续账步骤 4a 再移入本类）：
 	 * 一份 sampler 描述符（linear + mipmap LINEAR + **REPEAT**，maxLod=20，设备支持时开
 	 * **各向异性过滤**，上限 min(16, 物理 maxSamplerAnisotropy)）写 sampler heap 首个可用槽，
-	 * 全模型管线映射指向同一槽。wrap 定案 REPEAT（2026-09-13，
+	 * 默认全部模型管线映射指向同一槽（材质要求 CLAMP_TO_EDGE 时改指 ensureMaterialClamp 的槽，
+	 * P1 起）。wrap 定案 REPEAT（2026-09-13，
 	 * 见git:调试历史）：bistro 49.5% primitive 平铺 UV 越界 [0,1]（最大 V 跨度 ~77000），
 	 * CLAMP 把越界钳成边缘纹素拉平 = 大片纯色块；glb 405 sampler 全空 = glTF 默认
 	 * REPEAT，工程单 sampler 与之对齐。Phase 8 ③b 起 2D 纹理带
@@ -146,6 +147,55 @@ export class SamplerLibrary {
 		return pointSamplerSlot;
 	}
 
+	/**
+	 * 材质侧 CLAMP_TO_EDGE sampler（P1：per-material wrap，标准 glTF sampler 的
+	 * `CLAMP_TO_EDGE` 档）。与 ensureShared 的差别只有 addressModeU/V（这里 clamp；共享是
+	 * REPEAT，W 两者都是 clamp）：过滤/mipmap/AF/maxLod 语义逐条相同，理由见 ensureShared
+	 * 头注释（AF 对掠射面、maxLod 20 覆盖 mip 链）。
+	 *
+	 * 谁需要它：`gltf_loader::prefersClampToEdgeSampler(prim)` 为真的管线条目（材质任一
+	 * 实际使用纹理槽 CLAMP_TO_EDGE，如 two_story 的 M_RugKilim）。**懒创建**：默认全
+	 * REPEAT 场景一次都不调用 ⟹ sampler heap 槽序与出厂截图锚逐位不变；只有真有 clamp
+	 * 材质时才领第四个用户槽（容量 8，台账按归属者发号，见 claimSamplerSlot）。
+	 * @return clamp sampler 在 sampler heap 的槽号
+	 */
+	[[nodiscard]] uint32_t ensureMaterialClamp() {
+		if (materialClampReady)
+			return materialClampSlot;
+		const auto& samplerHeap = kernel.getSamplerHeap();
+		vk::SamplerCreateInfo info{};
+		info.magFilter = vk::Filter::eLinear;
+		info.minFilter = vk::Filter::eLinear;
+		info.mipmapMode = vk::SamplerMipmapMode::eLinear;
+		info.addressModeU = vk::SamplerAddressMode::eClampToEdge;
+		info.addressModeV = vk::SamplerAddressMode::eClampToEdge;
+		info.addressModeW = vk::SamplerAddressMode::eClampToEdge;
+		// AF/maxLod 与共享 sampler 同语义（见 ensureShared）：同一探测位、同一上限夹取。
+		const bool anisotropy = device.getOptionalFeatures().samplerAnisotropy;
+		const float deviceMaxAnisotropy
+			= device.getPhysicalDevice().getProperties().limits.maxSamplerAnisotropy;
+		info.anisotropyEnable = anisotropy;  // Bool32 隐转（rlvk 不导出 vk::False 常量）
+		if (anisotropy)
+			info.maxAnisotropy = std::min(16.0f, deviceMaxAnisotropy);
+		info.compareEnable = false;  // Bool32 隐转（rlvk 不导出 vk::False 常量）
+		info.minLod = 0.0f;
+		info.maxLod = 20.0f;
+		info.unnormalizedCoordinates = false;  // Bool32 隐转（rlvk 不导出 vk::False 常量）
+		info.borderColor = vk::BorderColor::eIntTransparentBlack;
+		auto slot = kernel.claimSamplerSlot("sampler.materialClamp");
+		if (!slot)
+			throw std::runtime_error(slot.error().describe());
+		materialClampSlot = *slot;
+		auto slotAddr = samplerHeap.getSlotCpuAddress(materialClampSlot);
+		if (!slotAddr)
+			throw std::runtime_error(slotAddr.error().describe());
+		vk::HostAddressRangeEXT dst{*slotAddr, samplerHeap.getDescriptorSize()};
+		materialClampCreateInfo = info;
+		device.getDevice().writeSamplerDescriptorsEXT(materialClampCreateInfo, dst);
+		materialClampReady = true;
+		return materialClampSlot;
+	}
+
 	/** @return mip 链生成器（Phase 8 ③b；启动期一次性基础设施，构造于本对象构造期）。
 	 * uploadTexture 2D 路径经它把 mip 链（level ≥1）录进该纹理的上传 CB：UNORM =
 	 * compute 链（descriptor heap + shader object，须先经 ensureMipGenReady 建齐 level
@@ -200,6 +250,10 @@ export class SamplerLibrary {
 	vk::SamplerCreateInfo pointSamplerCreateInfo{};
 	uint32_t pointSamplerSlot = 0;
 	bool pointSamplerReady = false;
+	// 材质侧 clamp sampler（P1）：create info 稳定存储（理由同共享 sampler），槽号经台账发号
+	vk::SamplerCreateInfo materialClampCreateInfo{};
+	uint32_t materialClampSlot = 0;
+	bool materialClampReady = false;
 };
 
 }  // namespace RGL

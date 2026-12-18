@@ -63,7 +63,8 @@ void finalizeMeshletCullGraph(const RuntimeConfig& runtime, const RgCapability& 
 	const size_t earlyPassCount = graphResult.graph.passes.size();
 
 	CompiledGraphResult finalResult = compileGraphOrThrow(
-		configPath("render_graph.lua").c_str(), runtime, capability, /*includeMeshletCull=*/true);
+		configPath("render_graph.lua").c_str(), runtime, capability, /*includeMeshletCull=*/true,
+		nullptr, graphResult.transmissionDecorated);
 
 	// 硬判据：图像附件名→slot 必须逐项相同。终图只准追加 buffer 附件 + 图首 compute pass。
 	if (const auto compat = checkImageSlotCompatibility(graphResult.graph, finalResult.graph);

@@ -178,7 +178,7 @@ ShadowLodCoverage auditShadowLod(entt::registry& registry, const AssetTable& ass
 		const MaterialRef& matRef) {
 		const auto& asset = assets.get(meshRef.asset);
 		const auto& mat = assets.getMaterial(matRef.material);
-		if (asset.shadowPipelineIndex == kInvalidPipelineIndex || mat.alphaModeBlend)
+		if (asset.shadowPipelineIndex == kInvalidPipelineIndex || mat.isTransparent())
 			return;  // 旧路径本就不出阴影 draw（同 collectShadowCasters 守卫，算进 mismatch = 误杀）
 		if (asset.shadowMeshletPipelineIndex == kInvalidPipelineIndex) {
 			++cov.noProduct;

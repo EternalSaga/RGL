@@ -64,13 +64,23 @@ export struct PlacementEdit {
 	bool operator==(const PlacementEdit&) const = default;
 };
 
+/** 基础风格编辑（P4）：整段可选 style 的 before/after；nullopt = 无该段（不覆盖）。 */
+export struct StyleEdit {
+	std::optional<CellMapStyle> before;  ///< apply 前期望值（过期检查）
+	std::optional<CellMapStyle> after;   ///< apply 后值
+
+	/** 逐字段相等。 */
+	bool operator==(const StyleEdit&) const = default;
+};
+
 /** 一笔撤销命令：cells 同一格不得出现两次，placements 顺序即 apply 顺序。 */
 export struct CellMapCommand {
 	std::vector<CellEdit> cells;            ///< 格子改值（同格至多一条）
 	std::vector<PlacementEdit> placements;  ///< 摆放增删改（顺序承重）
+	std::optional<StyleEdit> style;         ///< 基础风格覆盖（可选；整段替换/清空）
 
-	/** 空命令（两列都空）；apply/revert 是成功的空操作且不标脏。 */
-	[[nodiscard]] bool empty() const { return cells.empty() && placements.empty(); }
+	/** 空命令（三列都空）；apply/revert 是成功的空操作且不标脏。 */
+	[[nodiscard]] bool empty() const { return cells.empty() && placements.empty() && !style; }
 
 	/** 逐字段相等。 */
 	bool operator==(const CellMapCommand&) const = default;
@@ -256,6 +266,30 @@ void markDirty(ChunkDirtySet* dirty, const CellMapCommand& cmd, uint32_t width) 
 	}
 }
 
+/** 应用一条风格编辑：current == before、after 合法才写；失败不改 map。 */
+std::optional<std::string> applyOneStyle(CellMap& map, const StyleEdit& edit) {
+	if (!(map.style == edit.before))
+		return std::string{"style 命令已过期：当前 style 与 before 不一致"};
+	if (edit.after) {
+		if (auto e = validateCellMapStyle(*edit.after); e)
+			return fmt::format("style 编辑被拒绝：{}", *e);
+	}
+	map.style = edit.after;
+	return std::nullopt;
+}
+
+/** 撤销一条风格编辑：current == after、before 合法才写回。 */
+std::optional<std::string> revertOneStyle(CellMap& map, const StyleEdit& edit) {
+	if (!(map.style == edit.after))
+		return std::string{"revert style 命令已过期：当前 style 与 after 不一致"};
+	if (edit.before) {
+		if (auto e = validateCellMapStyle(*edit.before); e)
+			return fmt::format("revert style 被拒绝：{}", *e);
+	}
+	map.style = edit.before;
+	return std::nullopt;
+}
+
 /** 在工作副本上跑完步骤、重建派生列，成功后一次性提交（失败不留半份修改）。 */
 std::optional<std::string> commit(CellMap& map, CellMap& working) {
 	auto rebuilt = rebuildPlacementColumn(working);
@@ -283,6 +317,9 @@ export std::expected<void, std::string> applyCommand(CellMap& map,
 		if (auto e = applyOnePlacement(working, edit); e)
 			return std::unexpected(std::move(*e));
 	}
+	if (cmd.style)
+		if (auto e = applyOneStyle(working, *cmd.style); e)
+			return std::unexpected(std::move(*e));
 	if (auto e = commit(map, working); e)
 		return std::unexpected(std::move(*e));
 	markDirty(dirty, cmd, map.width);
@@ -305,6 +342,9 @@ export std::expected<void, std::string> revertCommand(CellMap& map,
 		if (auto e = revertOneCell(working, *it); e)
 			return std::unexpected(std::move(*e));
 	}
+	if (cmd.style)
+		if (auto e = revertOneStyle(working, *cmd.style); e)
+			return std::unexpected(std::move(*e));
 	if (auto e = commit(map, working); e)
 		return std::unexpected(std::move(*e));
 	markDirty(dirty, cmd, map.width);

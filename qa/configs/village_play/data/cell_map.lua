@@ -3,7 +3,7 @@
 -- 走动不写 doc、不进撤销栈。宝箱打开同理 = 运行期 AnimationState，不改 doc。
 -- asset id = scene.lua 首次出现序：… 9=lamp 10=hero 11=chest。
 return {
-    cell_map_version = 1,
+    cell_map_version = 2,
     terrain_source = "terrain.rgl.lua",
     unit_meters = 0.5,
     level_height = 0.5,
