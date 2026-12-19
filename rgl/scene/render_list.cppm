@@ -163,7 +163,7 @@ export struct RenderListState {
  *
  * 灯 entity 化（Phase 7，ECS 规范 3）：灯 = entity（Light 组件，画不画 = 实体有无），
  * 收集按 Light.index 落槽（不依赖 view 迭代序）：primary = index 0（写 scene data 头 @0
- * 单灯），延迟灯数组按 index 填（≤ kMaxLights）。
+ * 单灯），前向灯数组按 index 填（P2-I I1：运行期容量，无编译期槽上限）。
  *
  * @param rg registry（读 ViewProjection/SceneSpin/Camera/SceneEnv/NextObjectSlot，
  *   遍历 Transform+MeshRef+MaterialRef+CullSphere 实体 view + Light 组件 view，写 ctx FrameDrawList）
@@ -531,10 +531,11 @@ export void collectMeshletOverlay(const RGL::MeshAsset& asset, const RGL::Materi
 	std::span<const std::byte> pushData, std::vector<RGL::DrawCall>& out);
 
 /**
- * 每帧填灯数据（scene data 头单灯 + 尾区灯数组），并返回主灯。定义在
+ * 每帧填灯数据（scene data 头单灯 + 运行期灯数组），并返回主灯。定义在
  * render_list_impl（partition impl unit，实现侧不写 export）。导出为**可测接缝**
  * （批 12.3d）：测试栈上 registry 直打落槽契约（按 Light.index 落槽 = 不依赖 view
- * 迭代序；index ≥ kMaxLights 不落槽但计数），回归断言 = tests/test_render_list_light。
+ * 迭代序；P2-I I1 起容量按实体数/最大下标运行期分配，无固定槽截断），回归断言 =
+ * tests/test_render_list_light。
  *
  * 相对坐标批 4 第二刀：两个**位置量**出口（SceneLight::eyePos@12 与 GpuLight::position）
  * 都在本函数内**先减渲染原点再收窄**（减法只由 coordinate_rebase::toRelative 的点版做，

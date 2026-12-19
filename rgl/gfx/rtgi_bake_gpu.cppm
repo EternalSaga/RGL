@@ -6,7 +6,8 @@ export module rtgi_bake:gpu;
 import rtgi_bake;  // 分区 impl——clang 不给隐式 import 主接口
 // SkyTableData 的声明现在主接口（跨模块复用 + 断环 → 声明处注释），本分区经上一行拿到它。
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridInstance / RtgiProbeGridMask
-import lights_types_generated;           // LightArrayBlock / kMaxLights（命中面灯数组契约）
+import lights_types_generated;           // GpuLight（命中面灯数组元素契约）
+import scene_forward_types_generated;    // SceneHeaderBlock（lightCount 头）
 import rlstd;
 import rlvk;
 import vkerror;
@@ -120,11 +121,12 @@ export struct BakeBufferSizes {
     vk::DeviceSize maskStatBytes = 0;  ///< M1b 对拍：逐实例判定/拒绝记账（8B × 实例数）
     vk::DeviceSize uvBytes = 0;        ///< M1a：逐射线 UV 通路记录（16B × 射线数）
     /**
-     * 命中面着色的灯数组（`LightArrayBlock` 整块 = 528B，与 scene data 灯数组区同一契约）。
-     * 以 **UBO** 载体绑到 binding 24（`ConstantBuffer<LightArrayBlock>` 要求
-     * VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT；内容来自 `RtgiBakeInput::lights` 的值快照）。
+     * 命中面着色的灯数组（P2-I I1：运行期数量 storage buffer，绑定 binding 24 的
+     * `StructuredBuffer<GpuLight>`；内容来自 `RtgiBakeInput::lights` 的值快照）。
      */
     vk::DeviceSize lightBytes = 0;
+    /** 命中面灯头 UBO 快照（`SceneHeaderBlock`，binding 22；仅 lightCount 有值）。 */
+    vk::DeviceSize lightHeaderBytes = 0;
 };
 
 /** 一档烘焙的全部 buffer（顺序 = 声明序；`prepare` 逐个接管进 Impl）。 */
@@ -132,7 +134,8 @@ export struct BakeBuffers {
     VmaBuffer rays, colors, skyBase, skyUnocc, skyCells, cells, planes, surface;
     VmaBuffer instances, masks, uv;
     VmaBuffer maskStat;  ///< M1b 对拍记账（GPU 写、CPU 读）
-    VmaBuffer lights;    ///< 命中面着色的灯数组（host 写、shader 读；LightArrayBlock 整块）
+    VmaBuffer lights;    ///< 命中面着色的灯数组（host 写、shader 读；运行期容量 GpuLight[]）
+    VmaBuffer lightHeader;  ///< SceneHeaderBlock 快照（lightCount 头，binding 22）
     VmaBuffer stagingA, stagingB, stagingSurface, counter, hit, stagingHits, stagingUV;
     /**
      * B-only 天空细面表（动态 GI 开**且**确有集中亮源时才分配；其余情况 = 默认构造的空
@@ -141,6 +144,21 @@ export struct BakeBuffers {
      */
     VmaBuffer skyCellsNoSun;
 };
+
+/** 灯数组 storage buffer + 灯头 UBO 的分配（从 allocateBakeBuffers 拆出控复杂度）。 */
+std::expected<void, Error> allocateBakeLightBuffers(BakeBuffers& out,
+    const BakeBufferSizes& s,
+    const std::function<std::expected<void, Error>(VmaBuffer&, vk::DeviceSize,
+        vk::BufferUsageFlags, BakeBufferMemory, const char*)>& alloc) {
+    const auto storage = vk::BufferUsageFlagBits::eStorageBuffer
+        | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+    if (auto r = alloc(out.lights, s.lightBytes, storage,
+            BakeBufferMemory::HostWriteToGpu, "rtgi.bake/lights"); !r)
+        return r;
+    return alloc(out.lightHeader, s.lightHeaderBytes,
+        vk::BufferUsageFlagBits::eUniformBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress,
+        BakeBufferMemory::HostWriteToGpu, "rtgi.bake/lightheader");
+}
 
 /**
  * 按尺寸表分配全部烘焙 buffer（内存方向逐条见下面三张规格表：`hostSpecs` = HostWriteToGpu、
@@ -177,12 +195,7 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
         if (auto r = alloc(*spec.dst, spec.bytes, storage, BakeBufferMemory::HostWriteToGpu,
                 spec.name); !r)
             return std::unexpected(std::move(r).error());
-    // 灯数组：UBO 载体（binding 24 的 `ConstantBuffer<LightArrayBlock>` 要求
-    // VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT，VUID-VkResourceDescriptorInfoEXT-type-...），
-    // 其余（host 写 + BDA）与上面那张 host 表同档。
-    if (auto r = alloc(out.lights, s.lightBytes, vk::BufferUsageFlagBits::eUniformBuffer
-                | vk::BufferUsageFlagBits::eShaderDeviceAddress,
-            BakeBufferMemory::HostWriteToGpu, "rtgi.bake/lights"); !r)
+    if (auto r = allocateBakeLightBuffers(out, s, alloc); !r)
         return std::unexpected(std::move(r).error());
     const Spec gpuSpecs[] = {
         {&out.cells, s.cellBytes, "rtgi.bake/cells"},
@@ -311,9 +324,8 @@ std::expected<uint32_t, Error> allocSkyNeeSlot(Resources& resources,
  * `skyCellsNoSun` 无值 = 门关 / 判据说无集中亮源 ⟹ 一次 `allocSlot` 都不发，堆槽布局与出厂态逐字相同。
  */
 export struct BakeSlots {
-	// 15 枚既有 + 2 枚 C2b 的 previous TLAS + 1 枚命中面灯数组（slotSpecs 下标 17；ring 未建时
-	// 两枚 previous 兜底指当前 TLAS）。
-	std::array<uint32_t, 18> ids;
+	// 15 枚既有 + 2 枚 C2b 的 previous TLAS + 1 枚命中面灯数组（17）+ 1 枚灯头 UBO（18）。
+	std::array<uint32_t, 19> ids;
 	std::optional<uint32_t> skyCellsNoSun;  ///< 门控的 B-only 天空表（**独立** allocSlot，不在 ids 里）
 };
 
@@ -350,7 +362,7 @@ export std::expected<BakeSlots, Error> registerBakeSlots(Resources& resources,
 		uint64_t addr;
 		vk::DeviceSize size;
 	};
-	const std::array<SlotDesc, 18> slotSpecs{{
+	const std::array<SlotDesc, 19> slotSpecs{{
 		{"rtgi.bake.tlas", vk::DescriptorType::eAccelerationStructureKHR, input.tlasAddress,
 			input.tlasSize},
 		{"rtgi.bake.rays", vk::DescriptorType::eStorageBuffer, buffers.rays.getDeviceAddress(),
@@ -390,10 +402,12 @@ export std::expected<BakeSlots, Error> registerBakeSlots(Resources& resources,
 		{"rtgi.bake.prevtlas1", vk::DescriptorType::eAccelerationStructureKHR,
 			input.prevTlasAddress1 != 0 ? input.prevTlasAddress1 : input.tlasAddress,
 			input.tlasSize},
-		// 命中面着色的灯数组：UBO 载体（`ConstantBuffer<LightArrayBlock>`，与 scene data
-		// 灯数组区同一契约），内容是启动期从 registry/SceneEnv 收集的值快照。
-		{"rtgi.bake.lights", vk::DescriptorType::eUniformBuffer,
+		// 命中面着色的灯数组：运行期数量 storage buffer（`StructuredBuffer<GpuLight>`），内容是
+		// 启动期从 registry/SceneEnv 收集的值快照；灯头 UBO 快照提供 lightCount。
+		{"rtgi.bake.lights", vk::DescriptorType::eStorageBuffer,
 			buffers.lights.getDeviceAddress(), sizes.lightBytes},
+		{"rtgi.bake.lightheader", vk::DescriptorType::eUniformBuffer,
+			buffers.lightHeader.getDeviceAddress(), sizes.lightHeaderBytes},
 	}};
 	BakeSlots out;
 	for (size_t i = 0; i < slotSpecs.size(); ++i) {
@@ -478,15 +492,16 @@ export void uploadBakeInputs(BakeBuffers& buffers, const std::vector<RtgiProbeRa
 	write(buffers.colors, colors.data(), sizes.colorBytes);
 	writeInstanceTables(buffers.instances, buffers.masks, input, sizes.instanceBytes,
 		sizes.maskBytes);
-	// 灯数组快照（命中面着色）：整块 `LightArrayBlock`（count + pad + 8×GpuLight），与 scene
-	// data 灯数组区同一布局。未用的槽写零灯（不是未初始化内存——shader 只看 count 内的项，
-	// 但落盘的字节要可预测，同 colors 的 pad 纪律）。
+	// 灯数组快照（P2-I I1）：运行期数量 GpuLight[] + SceneHeaderBlock 头（lightCount）。
 	{
-		LightArrayBlock block{};
-		block.count = std::min(input.lightCount, kMaxLights);
-		for (uint32_t i = 0; i < block.count; ++i)
-			block.lights[i] = input.lights[i];
-		write(buffers.lights, &block, sizes.lightBytes);
+		const uint32_t n = static_cast<uint32_t>(input.lights.size());
+		std::vector<GpuLight> lights(sizes.lightBytes / sizeof(GpuLight), GpuLight{});
+		for (uint32_t i = 0; i < n && i < lights.size(); ++i)
+			lights[i] = input.lights[i];
+		write(buffers.lights, lights.data(), sizes.lightBytes);
+		SceneHeaderBlock header{};
+		header.lightCount = std::min(n, static_cast<uint32_t>(lights.size()));
+		write(buffers.lightHeader, &header, sizes.lightHeaderBytes);
 	}
 	uploadSkyTable(buffers.skyBase, buffers.skyCells, buffers.skyUnocc, sizes.skyBaseBytes,
 		sizes.skyCellBytes, sizes.skyUnoccBytes, skyData);

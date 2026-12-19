@@ -73,7 +73,7 @@
 //
 //   0 = depth（全分辨率）              1 = gbuffer_normal（oct）
 //   2 = gbuffer_albedo                 3 = gbuffer_metalrough
-//   4 = TLAS                           5 = DI 灯 buffer（`StructuredBuffer<GpuLight>`, 16 槽）
+//   4 = TLAS                           5 = DI 灯 buffer（`StructuredBuffer<GpuLight>`, 运行期容量）
 //   6 = RW `rtgi_di_res0`（**uint4**：asuint(weightSum), asuint(targetPdf), lightIndex, uvPacked）
 //   7 = RW `rtgi_di_res1`（**uint4**：M, age, 0, 0）
 //   8 = RW `rtgi_di_surf0`（P.xyz, valid）
@@ -94,7 +94,7 @@ struct RtgiDiInitialPush
     uint fullW;      // 渲染网格宽（越界守卫 / uv）
     uint fullH;      // 渲染网格高
     uint frameIndex; // 帧号（随机数哈希的时间输入）
-    uint maxLights;  // DI 灯槽数（= kDiLightMaxLights = 16；空槽 color=0 跳过）
+    uint maxLights;  // DI 灯槽数（= Resources::diLightCapacity，按场景灯数运行期给出；空槽 color=0 跳过）
 };
 
 [[vk::binding(0, 0)]] Texture2D<float> g_depth;

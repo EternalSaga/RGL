@@ -192,9 +192,9 @@ configs/
 - 太阳（index 0）是 `light.frag` 的头单灯，ambient 也只在 index 0 生效；它的方向/颜色/强度
   是 look 默认，归 sidecar。场景档只决定「这一张图里有没有额外点光」。
 - 场景档写 `type = 0`（定向光）= **启动错误**：太阳是单数，多一颗会把 index 0 的语义打散。
-- 数量检查：`1 + pointLights.size() ≤ kDiLightMaxLights(16)`；如果这一档不走 DI
-  （`rtgi.di = false`，点光留在前向数组），再检查 `≤ kMaxLights(8)`。超了 = 启动错误并点名
-  是哪一档、上限多少，不交给渲染器在第一帧抛。
+- 数量检查：**P2-I I1 起不再有编译期灯数上限**（旧 `≤ kMaxLights(8)` / `≤ kDiLightMaxLights(16)`
+  的解析拒绝已删）。场景档点光追加在太阳之后，前向/DI 灯 buffer 的容量按场景灯数运行期分配；
+  超真实资源预算时在 staging 更新端显式报错（不静默截断）。
 
 ### 3.4 优先级与冲突
 

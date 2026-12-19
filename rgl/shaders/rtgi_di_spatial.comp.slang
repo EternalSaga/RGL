@@ -95,7 +95,7 @@
 //   0/1 = 本帧 temporal reservoir `rtgi_di_tmp_res0/1`（sampled）
 //   2   = depth（全分辨率）        3 = gbuffer_normal
 //   4   = gbuffer_albedo           5 = gbuffer_metalrough
-//   6   = DI 灯 buffer（`StructuredBuffer<GpuLight>`, 16 槽）
+//   6   = DI 灯 buffer（`StructuredBuffer<GpuLight>`, 运行期容量）
 //   7/8 = RW `rtgi_di_spatial_res0/1`
 //   9   = `StructuredBuffer<RestirNeighborOffset>`（8192 项单位圆盘；与 GI spatial 同一份表）
 //   10  = 当前 TLAS（C2b mode 2 的邻居面可见性；复用 `rtgi.bake.tlas` 的 AS 描述符槽）

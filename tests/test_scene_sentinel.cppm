@@ -77,22 +77,22 @@ namespace {
  *  材质表 525824 + 4096×52 / 簇区间表 740608 + 4096×16（材质类别收敛刀 A 把 draw stride 48→52）/
  *  ObjectSkin 表 806656 + 4096×16 / 关节调色板 872448 + 2048×64（B1a 两枚新尾区）。 */
 constexpr uint32_t kSentinelMatrix = 262400;
-constexpr uint32_t kSentinelMvp = 525568;
-constexpr uint32_t kSentinelDraw = 738816;
-constexpr uint32_t kSentinelCluster = 806144;
-constexpr uint32_t kSentinelSkin = 872192;
-constexpr uint32_t kSentinelPalette = 1003520;
+constexpr uint32_t kSentinelMvp = 524800;
+constexpr uint32_t kSentinelDraw = 738048;
+constexpr uint32_t kSentinelCluster = 805376;
+constexpr uint32_t kSentinelSkin = 871424;
+constexpr uint32_t kSentinelPalette = 1002752;
 // P2a：材质扩展表 1004032 + 4096×64 = 1266176（水面尾 1003872 按 256 取整）。
-constexpr uint32_t kSentinelMaterialExt = 1266176;
+constexpr uint32_t kSentinelMaterialExt = 1265408;
 
 /** 手抄的各表基址、stride、容量（同上，独立写死，不复用被测常量做期望值）。 */
 constexpr uint32_t kBaseMatrix = 256;
-constexpr uint32_t kBaseMvp = 263424;
-constexpr uint32_t kBaseDraw = 525824;
-constexpr uint32_t kBaseCluster = 740608;
-constexpr uint32_t kBaseSkin = 806656;
-constexpr uint32_t kBasePalette = 872448;
-constexpr uint32_t kBaseMaterialExt = 1004032;
+constexpr uint32_t kBaseMvp = 262656;
+constexpr uint32_t kBaseDraw = 525056;
+constexpr uint32_t kBaseCluster = 739840;
+constexpr uint32_t kBaseSkin = 805888;
+constexpr uint32_t kBasePalette = 871680;
+constexpr uint32_t kBaseMaterialExt = 1003264;
 constexpr uint32_t kStrideMatrix = 64;
 constexpr uint32_t kStrideDraw = 52;
 constexpr uint32_t kStrideCluster = 16;
@@ -248,7 +248,7 @@ TEST_CASE("哨兵不踩邻居区：六张表的哨兵尾 ≤ 下一区基址；b
 	// 这条排掉的是"哨兵写进了邻居区"——那等于往活数据里撒毒，画面必炸但归因会被读成
 	// "迁移改错了偏移"，而不是"护栏位置错"。
 	CHECK(kSceneDataObjectMatrixSentinelOffset + kSceneMatrixStride
-		<= kSceneDataLightArrayOffset);
+		<= kSceneDataMvpTableOffset);
 	CHECK(kSceneDataMvpTableSentinelOffset + kSceneMatrixStride <= kSceneDataDrawTableOffset);
 	CHECK(kSceneDataDrawTableSentinelOffset + kSceneDrawStride <= kSceneDataIrradianceOffset);
 	// 2026-11-01：RTGI 参数区追加在簇区间表之后（无哨兵）⟹ 簇区间表哨兵尾落在对齐间隙；
@@ -271,7 +271,7 @@ TEST_CASE("哨兵不踩邻居区：六张表的哨兵尾 ≤ 下一区基址；b
 	CHECK(kSceneDataTransmissionOffset + kSceneDataTransmissionBytes
 		== static_cast<uint64_t>(kSceneDataBytes));
 	// 反向：哨兵**不能**跑到下一区里去（上面三条只钉 ≤，这里钉"哨兵首字节仍在本区内"）
-	CHECK(kSceneDataObjectMatrixSentinelOffset < kSceneDataLightArrayOffset);
+	CHECK(kSceneDataObjectMatrixSentinelOffset < kSceneDataMvpTableOffset);
 	CHECK(kSceneDataMvpTableSentinelOffset < kSceneDataDrawTableOffset);
 	CHECK(kSceneDataDrawTableSentinelOffset < kSceneDataIrradianceOffset);
 }

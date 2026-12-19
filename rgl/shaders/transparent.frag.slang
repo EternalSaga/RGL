@@ -87,12 +87,10 @@ interface ITransparentShading
 // 采样器复用本条目已映射的共享 LINEAR sampler（binding 2）——SampleLevel 不需要导数。
 [[vk::binding(55, 0)]] Texture2D<float4> transmissionColorTex;
 
-// 点光硬阴影可见度（P2b，binding 14，RGBA8，通道 i = 前向灯槽 i）。只有 transmission 分支
-// 把它交给 shadeLights 的点光分支；🔴 用 SampleLevel 不用 Load：特性关时绑 1×1 白纹理，
-// Load 会按像素坐标越界读 0，把点光整条杀掉（同 light.frag binding19 那条口径）。
-// 为什么不是 light.frag 的 19：簇路径的 mesh 阶段占用 19（Tris 流），同一 shader object 的
-// mapping 按 binding 号共享；透明段与 light 是不同条目，没有跨条目共享 binding 号的要求。
-[[vk::binding(14, 0)]] Texture2D<float4> pointShadowTex;
+// 点光可见度（P2-I I1，binding 63）：按灯数伸缩的 storage buffer（每像素 words 个 uint、
+// 每 uint 打包 4 盏灯）。只有 transmission 分支读它；透明 BLEND 旧路径传 usePointVisibility=false
+// 保持 1.0 旁路（与旧口径逐位同）。统一用 63（避开簇路径 mesh 阶段占用的 binding 19）。
+[[vk::binding(63, 0)]] StructuredBuffer<PointShadowWord> pointVisibilityBuffer;
 
 [shader("fragment")]
 float4 main<V : ITransparentShading>(ModelVertexOutput input, bool frontFace : SV_IsFrontFace,
@@ -159,10 +157,6 @@ float4 shadeTransmission(TransparentSurface surface, float3 N, float3 P, float m
     const float4 viewport = readTransmissionViewport();
     const float2 screenUv = saturate(surface.svPosition.xy * viewport.zw);
 
-    // 点光可见度：SampleLevel，绝不 Load（特性关 = 1×1 白纹理；Load 的越界坐标读 0 会把
-    // 点光整条杀掉）。uv 已 saturate。
-    const float4 pointVisibility = pointShadowTex.SampleLevel(baseColorSampler, screenUv, 0);
-
     const float3 F0t = transmissionF0(ext.ior);
     const float NdotV = saturate(dot(N, V));
     const float3 F = F0t + (float3(1.0) - F0t) * pow(1.0 - NdotV, 5.0);
@@ -178,8 +172,8 @@ float4 shadeTransmission(TransparentSurface surface, float3 N, float3 P, float m
     else
         color += rtgiDiffuse(P, N, effAlbedo, metallic, surface.svPosition.xy) * aoOnGi;
     const float shadowFactor = sampleShadow1Tap(P, N);
-    color = shadeLights(color, N, V, P, effAlbedo, metallic, roughness, mc, shadowFactor,
-        pointVisibility, shared, ext, effF0);
+    color = shadeLights(pointVisibilityBuffer, uint2(surface.svPosition.xy), true, color, N, V,
+        P, effAlbedo, metallic, roughness, mc, shadowFactor, shared, ext, effF0);
     // 自发光与不透明段同式（灯罩的暖色自发光不因透射而丢）。
     color += od.emissive.rgb * emissiveTexture.Sample(baseColorSampler, surface.input.uv).rgb
         * mc.emissiveScale();
@@ -274,10 +268,11 @@ struct TransparentLit : ITransparentShading{
             color += rtgiDiffuse(P, N, albedo, metallic, svPosition.xy) * aoOnGi;
         // 阴影只乘直接光（环境光 IBL 无方向 → 不乘；自发光不乘），与 light.frag 同口径。
         const float shadowFactor = sampleShadow1Tap(P, N);
-        // 前向点光硬阴影**第一版不接透明段**：传 float4(1.0) = IEEE 精确旁路，与改动前逐位同
-        // （透明表面不在不透明 TLAS 的遮挡判据里，接它需要另一套口径，留待后续裁决）。
-        color = shadeLights(color, N, V, P, albedo, metallic, roughness, mc, shadowFactor,
-            float4(1.0), shared, ext);
+        // 前向点光硬阴影**第一版不接透明段**：usePointVisibility=false = 点光因子恒 1.0 的
+        // IEEE 精确旁路，与改动前逐位同（透明表面不在不透明 TLAS 的遮挡判据里，接它需要另一套
+        // 口径，留待后续裁决）。
+        color = shadeLights(pointVisibilityBuffer, uint2(svPosition.xy), false, color, N, V, P,
+            albedo, metallic, roughness, mc, shadowFactor, shared, ext);
 
         // 自发光相加（emissiveFactor × emissiveTexture，HDR 域，tonemap 链收）。光源类 ×1/4 = 还原
         // strength 预乘，**与 light.frag 的 isLamp 分支同值**——透明玻璃与不透明玻璃的自发光电平

@@ -24,7 +24,7 @@ namespace RGL {
 		b.slotSceneHeader = sceneData.headerSlot();  // binding 22（迁移批 S-5 头区 UBO 载体）
 		b.slotSceneWet = sceneData.wetSlot();  // binding 32（迁移批 1 湿面 UBO 载体）
 		b.slotSceneIrradiance = sceneData.irradianceSlot();  // binding 27（迁移批 2 辐照度 UBO 载体）
-		b.slotSceneLights = sceneData.lightSlot();  // binding 24（迁移批 3 灯数组 UBO 载体）
+		b.slotSceneLights = res.forwardLightSlot();  // binding 24（P2-I I1 运行期灯 storage buffer）
 		b.slotSceneShadowViewProj = sceneData.shadowViewProjSlot();  // binding 28（迁移批 S-1 阴影 VP）
 		b.slotSceneShadowParams = sceneData.shadowParamsSlot();  // binding 29（迁移批 S-2 阴影参数）
 		b.slotSceneSsr = sceneData.ssrSlot();  // binding 31（迁移批 S-3 SSR）
@@ -156,16 +156,13 @@ namespace RGL {
 		// `rtgi.realtime`；门关 = 槽指向 1×1 fallback，shader 门位 0 一次都不读。采样器复用
 		// binding 45 那条（本函数上面已烘）。槽号来源 = 装配层的 ensureRtgiDiffuseFullSlot（早于本条目）。
 		b.extra.push_back({.binding = 52, .sampler = false, .heapSlot = rtgiDiffuseSlot});
-		// P2b：透射背景副本（binding 55，transparent.frag 的 transmission 分支按屏幕 uv 采它）
-		// + 点光硬阴影（binding 14，交给 shadeLights 的点光分支）。两条都**无条件**追加，同
-		// 36..45 / 48..52 的「恒绑定」纪律：特性关 = 1×1 白纹理槽（SampleLevel 恒 1.0、不越界，
-		// 且 x·1.0 是 IEEE 精确旁路），槽号由装配层在 C1 之前定死。
-		// 🔴 点光为什么不用 light.frag 的 binding 19：簇路径的 mesh 阶段把 binding 19 占给 Tris
-		// 流（同一 shader object 的 mapping 是按 binding 号共享的，一个号不能既是 storage buffer
-		// 又是 sampled image）。透明段与 light 是**不同条目**，binding 号没有跨条目共享的要求；
-		// 从 light.frag 继承的是「门关绑白纹理、绝不 Load」这条口径，不是号。
+		// P2b：透射背景副本（binding 55，transparent.frag 的 transmission 分支按屏幕 uv 采它）。
+		// P2b 旧点光硬阴影 RGBA8 槽（历史 binding 14）保留追加以兼容既有 descriptor 条目；
+		// P2-I I1 后透明段改读 binding 63 可见度 SSBO（新 SPV 不声明 14 ⟹ 批 M 过滤不烘）。
 		b.extra.push_back({.binding = 55, .sampler = false, .heapSlot = transmissionColorSlot});
 		b.extra.push_back({.binding = 14, .sampler = false, .heapSlot = pointShadowSlot});
+		// P2-I I1：点光可见度按灯数伸缩 storage buffer（light/transparent 的 shadeLights 读）。
+		b.extra.push_back({.binding = 63, .sampler = false, .heapSlot = res.pointVisibilitySlot()});
 		// 条目名先落局部（批 M：RenderPipeline 的 warn/throw 消息要带条目名定位）。
 		// sampler 槽进名（P1）：同名不同 sampler 的两个条目在 indexByName 里不能互相覆盖。
 		const std::string entryName = fmt::format("{}.v{}.t{}.n{}.o{}.e{}.s{}", specName,
@@ -369,11 +366,11 @@ namespace RGL {
 		for (size_t i = 0; i < kClusterBindings.size(); ++i)
 			b.extra.push_back({.binding = kClusterBindings[i], .sampler = false,
 				.heapSlot = clusterSlots[i]});
-		// P2b：与 addModelEntry 同一组恒定映射（透明族 frag 的 transmission 分支声明它们）。
-		// 🔴 55/14 刻意避开 17-21：19 已是 Tris 流，同一 binding 不能同时是 storage buffer 与
-		// sampled image（理由逐字 → addModelEntry 同名注释）。
+		// P2b：与 addModelEntry 同一组恒定映射（透明族 frag 的 transmission 分支声明 55/63）。
+		// 历史点光 RGBA8 槽（binding 14）保留追加作条目兼容；P2-I I1 新 SPV 不声明它。
 		b.extra.push_back({.binding = 55, .sampler = false, .heapSlot = transmissionColorSlot});
 		b.extra.push_back({.binding = 14, .sampler = false, .heapSlot = pointShadowSlot});
+		b.extra.push_back({.binding = 63, .sampler = false, .heapSlot = res.pointVisibilitySlot()});
 		const std::string entryName = fmt::format("meshlet.{}.t{}.n{}.o{}.e{}.s{}{}", specName,
 			textureSlot, normalSlot, ormSlot, emissiveSlot, samplerSlot, kVariantSuffix[vi]);
 		auto entry = PipelineEntry{
@@ -482,10 +479,11 @@ namespace RGL {
 		b.extra.push_back({.binding = 18, .sampler = true,
 			.samplerHeapOffset = static_cast<vk::DeviceSize>(samplerSlot)
 				* res.getSamplerHeap().getDescriptorSize()});
-		// 前向点光硬阴影可见度（binding 19，RGBA8，通道 i = 前向灯槽 i）：**恒绑定、不看门**
-		// （同 17/46/47/52 纪律，被强制的是 mapping 存在，删掉 = 启动期 VUID-11292）。门关时
-		// 调用点传 1×1 白纹理 ⟹ shader SampleLevel(uv,0) 恒 1.0（Load 在 1×1 上越界读 0，不可用）⟹ 点光分支 x·1.0 IEEE 精确旁路。
+		// 历史点光硬阴影 RGBA8 槽（binding 19）：P2-I I1 后 shader 改读 binding 63 可见度 SSBO，
+		// 本条映射只保留旧条目兼容，新 SPV 未声明 19 时由批 M 过滤不烘。
 		b.extra.push_back({.binding = 19, .sampler = false, .heapSlot = pointShadowSlot});
+		// P2-I I1：点光可见度按灯数伸缩 storage buffer（shadeLights 点光分支读；binding 63）。
+		b.extra.push_back({.binding = 63, .sampler = false, .heapSlot = res.pointVisibilitySlot()});
 		// RTGI 静态烘焙：9 枚 SH9 系数 3D 纹理（binding 36..44）+ 采样器（45，复用共享
 		// LINEAR）。槽号由 Resources 发号（幂等）：烘焙已跑 = 真图；门关 = 1×1×1 零占位。
 		// 🔴 槽号必须在**本条目生成之前**存在（mapping 烘焙后不能换槽）；发号与烘焙侧覆写

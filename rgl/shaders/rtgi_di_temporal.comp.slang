@@ -102,8 +102,8 @@
 // ## 🔴 两处已知偏离（别读成"已完全对齐"）
 //
 //  ① **灯索引映射是 identity**：规格的默认形态是灯集合/顺序可变时的翻译表（§9 第 13 行）；
-//     本仓的 DI 灯 buffer 是固定 16 槽、灯集合在运行期不变（Stage 2 契约）⟹ 直接沿用下标。
-//     "灯集合/顺序跨帧不变"一旦不成立，旧索引会指到别的灯（不崩、不报错）。
+//     本仓的 DI 灯 buffer 容量按场景灯数运行期确定、灯集合在会话内保持不变（P2-I I1 契约）⟹
+//     直接沿用下标。"灯集合/顺序跨帧不变"一旦不成立，旧索引会指到别的灯（不崩、不报错）。
 //  ② **`temporalP` 用当前帧材质**：规格要求 `temporalP` 在**上一帧那个面**上求值，材质也取
 //     那个面的（§4.2、§9 第 18 行）。本仓的表面历史只存 worldPos/normal/viewDepth（没有
 //     上一帧材质 G-buffer），所以 `temporalP` 的材质取**当前**帧那份。这是已知偏离，不是笔误
@@ -118,7 +118,7 @@
 //   2/3  = 上一帧 reservoir `rtgi_di_hist_res0/1`
 //   4    = depth（全分辨率）            5 = gbuffer_normal
 //   6/7  = 上一帧表面历史 `rtgi_di_surf_hist0/1`（新契约见上）
-//   8    = DI 灯 buffer（`StructuredBuffer<GpuLight>`, 16 槽）
+//   8    = DI 灯 buffer（`StructuredBuffer<GpuLight>`, 运行期容量 = 场景灯数）
 //   9/10 = RW `rtgi_di_tmp_res0/1`
 //   11   = gbuffer_albedo               12 = gbuffer_metalrough
 //   13/14 = 两枚 previous TLAS（C2b mode 2 的上一帧可见性；两枚地址启动期固定，按 push 槽选）
@@ -191,9 +191,9 @@ static const float kFarDepth = 0.9999;
 static const float kNormalThreshold = 0.5;
 static const float kDepthThreshold = 0.1;
 // M 钳制的上限**只由窗长 × 当帧候选数决定**（`push.maxHistoryLength · cur.M`，规格 §5.1）：
-// 当帧 initial 恒 16 槽 ⟹ 上限 20 × 16 = 320，`M` 是 uint32 无损字段，没有第二道护栏需要。
-// （原先这里还压一枚位宽上限 `kMaxReservoirM = 0x3fff`：那是旧打包布局的痕迹，320 远够不着它，
-//  永不触发 ⟹ 2026-11-14 随那条 `min` 一起删。）
+// 当帧 initial 的 `M` = DI 灯运行期容量（P2-I I1 起随场景灯数走），`M` 是 uint32 无损字段，
+// 没有第二道护栏需要。（原先这里还压一枚位宽上限 `kMaxReservoirM = 0x3fff`：那是旧打包布局
+// 的痕迹，320 远够不着它，永不触发 ⟹ 2026-11-14 随那条 `min` 一起删。）
 // 样本年龄上限（**本仓自定**；参考实现没有这条，它用的是"可见性年龄"）。超过就丢历史、
 // 原样写 cur：限制一条样本被无限期搬运。M 钳制仍在同一支里独立起作用。
 static const uint kMaxSampleAge = 32u;
@@ -306,7 +306,7 @@ DiReservoir temporalResample(int2 p)
         g_curRes1.Load(int3(p, 0)));
     // 🔴 入口只问「本帧这块面**数过候选没有**」（`cur.M > 0`），不问「样本能不能用」。
     // 差别落在 initial 的遮挡那一档（规格 §4.1：保候选数、清样本）：那条 reservoir 样本四格全 0
-    // 而 `M = 16`，按 `diReservoirIsValid` 判就得早退，于是这些像素的 `historyLimit = 窗长·cur.M`
+    // 而 `M = 灯运行期容量`，按 `diReservoirIsValid` 判就得早退，于是这些像素的 `historyLimit = 窗长·cur.M`
     // 塌成 0、bias correction 的 `t̂·cur.M` 也塌成 0 —— 历史窗口每帧从空重建，正是这一档要消掉的
     // 行为（2026-11-14 之前就是那样写的）。这里**不**放宽 `diReservoirIsValid`：它是"样本能不能
     // 拿来用"的读端契约，那条判据在本 pass 仍然管着 `hist`（下面那支），在 spatial / final 管着

@@ -195,10 +195,18 @@ namespace RGL {
         SceneLight light;
         glm::vec4 envParams;
         ObjectMatrix skyInvVP;
+        uint32_t lightCount;
+        uint32_t pointShadowWords;
+        uint32_t renderWidth;
+        uint32_t renderHeight;
     };
-    static_assert(sizeof(SceneHeaderBlock) == 128, "Size of C++ struct SceneHeaderBlock does not match shader reflection!");
+    static_assert(sizeof(SceneHeaderBlock) == 144, "Size of C++ struct SceneHeaderBlock does not match shader reflection!");
     static_assert(offsetof(SceneHeaderBlock, envParams) == 48, "Field SceneHeaderBlock.envParams offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(SceneHeaderBlock, skyInvVP) == 64, "Field SceneHeaderBlock.skyInvVP offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SceneHeaderBlock, lightCount) == 128, "Field SceneHeaderBlock.lightCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SceneHeaderBlock, pointShadowWords) == 132, "Field SceneHeaderBlock.pointShadowWords offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SceneHeaderBlock, renderWidth) == 136, "Field SceneHeaderBlock.renderWidth offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SceneHeaderBlock, renderHeight) == 140, "Field SceneHeaderBlock.renderHeight offset does not match shader reflection (scalar layout drift!)");
 
     export struct TaaParamsBlock {
         ObjectMatrix prevViewProj;

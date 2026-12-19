@@ -268,9 +268,9 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
 		// 命中面着色（`rtgi_hit_lighting.slang`）：环境辐照度与灯数组。
 		// 🔴 辐照度绑的是 scene data 的辐照度区（与出厂 IBL 漫反射同一个值），不是另算一份 SH；
-		// 灯数组与出厂前向是**同一份** LightArrayBlock 契约（点光位置已相对渲染原点）。
+		// 灯数组与出厂前向是**同一份**运行期灯 storage buffer（binding 24；点光位置已相对渲染原点）。
 		{"sceneIrradiance", HeapSlot{sceneData.irradianceSlot()}},
-		{"lightArray", HeapSlot{sceneData.lightSlot()}},
+		{"lightArray", HeapSlot{resources.forwardLightSlot()}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		"generated_shaders/restir_init.comp.spv", bindings,

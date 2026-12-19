@@ -171,8 +171,9 @@ rgl_shader(rtao.frag RTAO_FRAG_SPV scene material_class)
 rgl_shader(contact_shadow_ss.frag CONTACT_SHADOW_SS_FRAG_SPV scene material_class)
 rgl_shader(contact_shadow_rt.frag CONTACT_SHADOW_RT_FRAG_SPV scene material_class)
 # 前向点光硬阴影（configs/shadow.lua 顶层 `point_shadows = "off" | "rt"`，出厂 "rt"）：又一条独立
-# 全屏 fragment pass，写 RGBA8 可见度附件（通道 i = 前向灯槽 i），施加点 = light.frag binding 19
-# → pbr.slang::shadeLights 的**点光分支**（与 contact shadow 那条定向光轴互不覆盖）。门关 = 图里
+# 全屏 fragment pass，写按灯数伸缩的可见度 storage buffer（binding 63，PointShadowWord 打包
+# 8-bit/灯；旧 RGBA8 颜色附件仅保留作图形态/调试观察），施加点 = light.transparent 的
+# `shadeLights` 点光分支（与 contact shadow 那条定向光轴互不覆盖）。门关 = 图里
 # 没有这条 pass = 出厂形态**结构性**不变（同 contact shadow 的纪律）。DEP = scene（octDecode /
 # readRtgiParams）+ lights（readLightCount / readGpuLight，binding 24 灯位）。
 rgl_shader(point_shadow.frag POINT_SHADOW_FRAG_SPV scene lights material_class scene_tables transmission)
@@ -651,7 +652,8 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_direct_gt.cppm"  # vk_resources 的 direct-GT 屏幕纹理分区 :direct_gt（🔴 debug-only 门 rtgi.direct_gt：RGBA32F 纹理创建/布局/逐像素 out buffer 拷贝三成员函数定义）——缝 = 职责边界（「这张调试纹理的布局与内容」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；纹理随 Resources 只因生命周期红线），先例 rtgi_bake:dump；拆的直接触发条件 = 加完本通路后 :impl 499 代码行贴 500 红线
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_rtgi_surface.cppm"  # vk_resources 的 RTGI 表面探针消费端分区 :rtgi_surface（阶段 3：binding 48..51 两段式发号/装表 + 回退计数 buffer + 退出汇总 reporter）——缝 = 职责边界（「这套查找 buffer 的槽号/描述符/计数账」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；buffer 随 Resources 只因生命周期红线，light/transparent 条目每帧绑这些描述符），先例 vk_resources:direct_gt 同形同法
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_velocity_history.cppm"  # vk_resources 的上一帧动画历史 buffer 分区 :velocity_history（D 批：prev palette + prev 对象矩阵，容量 393344B；缝 = 职责边界「历史表 buffer 的槽/分配/每帧拷贝」vs「Resources 本体」，失效形态不重叠；先例 :di_lights 同型。门 velocity.object_motion 关 = 本分区零分配零命令）
-    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_di_lights.cppm"  # vk_resources 的 ReSTIR DI 独立灯 buffer 分区 :di_lights（Stage 2：容量 kDiLightMaxLights=16 的 host-visible StructuredBuffer<GpuLight> + Runtime 槽 + 每帧 update）。缝 = 职责边界（「DI 灯表 buffer 的槽/分配/每帧写」vs「Resources 本体：allocator/heap/显存账」，失效形态不重叠）；buffer 随 Resources 只因 Stage 3 管线条目会烘这枚槽 = AGENTS 生命周期红线。门 rtgi.di 关 = 本分区零分配，先例 vk_resources:rtgi_surface 同形
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_lights.cppm"  # vk_resources 的 P2-I I1 运行期灯存储分区 :lights（前向灯 storage buffer + 点光可见度 SSBO；缝 = 职责边界，容量运行期、不含固定槽数）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_di_lights.cppm"  # vk_resources 的 ReSTIR DI 独立灯 buffer 分区 :di_lights（P2-I I1 起容量由 ensureDiLightSlot(capacity) 按场景灯数运行期分配，host-visible StructuredBuffer<GpuLight> + Runtime 槽 + 每帧 update）。缝 = 职责边界（「DI 灯表 buffer 的槽/分配/每帧写」vs「Resources 本体：allocator/heap/显存账」，失效形态不重叠）；buffer 随 Resources 只因 DI 管线条目会烘这枚槽 = AGENTS 生命周期红线。门 rtgi.di 关 = 本分区零分配，先例 vk_resources:rtgi_surface 同形
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/izb_shadow.cppm"        # 批 11.3-1d：FTIZB IZB 数据层（图外 compute，门控构造）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/izb_shadow_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/evssm_shadow.cppm"      # 批 11.6d-1：EVSSM 矩图数据层（图外 compute，门控构造）

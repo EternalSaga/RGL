@@ -17,7 +17,7 @@ import scene_data_writes;  // 写端接缝：writeSceneSentinels + write*Region�
 import velocity_field;  // D 批：kVelocityHistory* 容量/毒值（与 scene_data 交叉断言同源）
 import frame_draw_list;  // FrameDrawList / SceneFrameData / writeRtgiRegion
 import scene_forward_types_generated;  // SceneHeaderBlock / ObjectMatrix / 各类 typed block
-import lights_types_generated;  // LightArrayBlock
+import lights_types_generated;  // GpuLight（DI 首帧日志）
 import material_types_generated;  // DrawArgs
 import VmaRaii;
 import profiler;  // zone("drawFrame.staging")
@@ -46,6 +46,52 @@ static_assert(kVelocityHistoryPaletteBytes == kSceneDataJointPaletteBytes
 	&& kVelocityHistoryMatrixCapacity == kSceneMatrixCapacity,
 	"velocity history buffer capacity drifted from scene data tables (single source = velocity_field)");
 
+namespace {
+
+/** 分配一档 mapped transfer-src staging ring（每帧槽一份；forward/DI/velocity 共用）。 */
+template <size_t N>
+void createTransferStagingRing(std::array<RGL::VmaBuffer, N>& ring,
+	RGL::Resources& vkResources, const vk::raii::Device& dev, vk::DeviceSize bytes,
+	const char* name) {
+	for (auto& staging : ring) {
+		vk::BufferCreateInfo info{};
+		info.size = bytes;
+		info.usage = vk::BufferUsageFlagBits::eTransferSrc
+			| vk::BufferUsageFlagBits::eShaderDeviceAddress;
+		VmaAllocationCreateInfo alloc{};
+		alloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+		alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT
+			| VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+		VmaAllocationInfo allocData{};
+		auto result = vkResources.getAllocator().createBufferWithAddress(
+			dev, info, alloc, &allocData, name);
+		if (!result)
+			throw std::runtime_error(fmt::format(
+				"Renderer: {} staging alloc failed: {}", name, result.error().describe()));
+		staging = std::move(*result);
+	}
+}
+
+/** P2-I I1：头区 SceneHeaderBlock 构造（旧三字段 + 运行期灯/可见度元数据）。 */
+SceneHeaderBlock buildSceneHeaderBlock(const FrameDrawList& list, const Resources& resources) {
+	const auto& sd = list.sceneData;
+	const uint32_t lightCount = sd.lightCount;
+	const uint32_t pointShadowWords = resources.pointVisibilityActive()
+		? (lightCount + 3u) / 4u : 0u;
+	return SceneHeaderBlock{
+		.light = sd.light,
+		.envParams = glm::vec4 {sd.envParams.x, sd.envParams.y, sd.exposure, sd.aoStrength},
+		.skyInvVP = ObjectMatrix {.c0 = sd.skyInvViewProj[0], .c1 = sd.skyInvViewProj[1],
+			.c2 = sd.skyInvViewProj[2], .c3 = sd.skyInvViewProj[3]},
+		.lightCount = lightCount,
+		.pointShadowWords = pointShadowWords,
+		.renderWidth = static_cast<uint32_t>(std::max(0.0f, sd.transmissionViewport.x)),
+		.renderHeight = static_cast<uint32_t>(std::max(0.0f, sd.transmissionViewport.y)),
+	};
+}
+
+}  // namespace
+
 void Renderer::createSceneStaging(RGL::Resources& vkResources) {
 		for (auto& staging : sceneStaging) {
 			vk::BufferCreateInfo info{};
@@ -72,55 +118,21 @@ void Renderer::createSceneStaging(RGL::Resources& vkResources) {
 				std::span<std::byte> { static_cast<std::byte*>(staging.getMappedData()),
 					kSceneDataBytes });
 		}
+		// P2-I I1：前向灯 staging ring（容量运行期；每帧槽一份，recordFixedDataPath 帧内拷进
+		// 灯 device buffer）。未领 buffer（不应发生）时不分配。
+		if (vkResources.forwardLightBytes() > 0)
+			createTransferStagingRing(forwardLightStaging, vkResources, vkDevice.getDevice(),
+				vkResources.forwardLightBytes(), "renderer/forward_light_staging");
 		// DI 灯 staging ring（门 rtgi.di 才建）：每帧槽一份，CPU 写本帧槽，
 		// recordFixedDataPath 在帧内拷进单份 device buffer。门关 = 零分配、零字节。
-		if (rtgiDi) {
-			const auto bytes = vkResources.diLightBytes();
-			for (auto& staging : diLightStaging) {
-				vk::BufferCreateInfo info{};
-				info.size = bytes;
-				// eShaderDeviceAddress：createBufferWithAddress 无条件查 BDA，缺 flag 会被
-				// VVL 拦（scene staging 同款，见上面那条注释）。
-				info.usage = vk::BufferUsageFlagBits::eTransferSrc |
-					vk::BufferUsageFlagBits::eShaderDeviceAddress;
-				VmaAllocationCreateInfo alloc{};
-				alloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
-				alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
-					VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
-				// 🔴 pAllocInfo 必须传：映射指针从那个出参读（VmaBuffer.cppm 的注释与
-				// rt_gt_shared / rtgi_probe 同一条坑）。
-				VmaAllocationInfo allocData{};
-				auto result = vkResources.getAllocator().createBufferWithAddress(
-					vkDevice.getDevice(), info, alloc, &allocData,
-					"renderer/di_light_staging");
-				if (!result)
-					throw std::runtime_error(fmt::format(
-						"Renderer: DI light staging alloc failed: {}", result.error().describe()));
-				staging = std::move(*result);
-			}
-		}
+		if (rtgiDi)
+			createTransferStagingRing(diLightStaging, vkResources, vkDevice.getDevice(),
+				vkResources.diLightBytes(), "renderer/di_light_staging");
 		// D 批：上一帧历史 staging ring（门 velocity.object_motion 开才建；裸指针门判据 =
 		// velocityHistory != nullptr）。门关 = 一份都不分配，逐位不变是构造性的。
-		if (velocityHistory != nullptr) {
-			const auto bytes = vkResources.velocityHistoryBytes();
-			for (auto& staging : velocityHistoryStaging) {
-				vk::BufferCreateInfo info{};
-				info.size = bytes;
-				info.usage = vk::BufferUsageFlagBits::eTransferSrc |
-					vk::BufferUsageFlagBits::eShaderDeviceAddress;
-				VmaAllocationCreateInfo alloc{};
-				alloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
-				alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
-					VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
-				VmaAllocationInfo allocData{};
-				auto result = vkResources.getAllocator().createBufferWithAddress(
-					vkDevice.getDevice(), info, alloc, &allocData, "renderer/velocity_history_staging");
-				if (!result)
-					throw std::runtime_error(fmt::format(
-						"Renderer: velocity history staging alloc failed: {}", result.error().describe()));
-				staging = std::move(*result);
-			}
-		}
+		if (velocityHistory != nullptr)
+			createTransferStagingRing(velocityHistoryStaging, vkResources, vkDevice.getDevice(),
+				vkResources.velocityHistoryBytes(), "renderer/velocity_history_staging");
 	}
 // （recreateSwapchainAndDepth 已随手术 4 迁 frame_session_impl.cppm）
  	/** drawFrame 定义（整体流程见接口声明 + 类头；逐步骤注记见体内 ①~⑮）：
@@ -143,19 +155,17 @@ void Renderer::createSceneStaging(RGL::Resources& vkResources) {
 		return updated;
 	if (!diLightsLogged) {
 		diLightsLogged = true;
+		const auto& dl = list.sceneData.diLightArray;
+		const GpuLight z{};
+		const GpuLight& l0 = dl.size() > 0u ? dl[0] : z;
+		const GpuLight& l1 = dl.size() > 1u ? dl[1] : z;
 		if (auto* logger = RLLogger::getInstance())
-			logger->info("rtgi: di lights first frame count={} / slot {} / "
+			logger->info("rtgi: di lights first frame count={} / capacity={} / slot {} / "
 				"slot0.type={} color=({},{},{}) / slot1.type={} color=({},{},{})"
 				"（门 rtgi.di；light.frag binding 57 消费点光直出）",
-				list.sceneData.diLightCount, resources->diLightSlot(),
-				list.sceneData.diLightArray[0].params.y,
-				list.sceneData.diLightArray[0].color.x,
-				list.sceneData.diLightArray[0].color.y,
-				list.sceneData.diLightArray[0].color.z,
-				list.sceneData.diLightArray[1].params.y,
-				list.sceneData.diLightArray[1].color.x,
-				list.sceneData.diLightArray[1].color.y,
-				list.sceneData.diLightArray[1].color.z);
+				list.sceneData.diLightCount, resources->diLightCapacity(),
+				resources->diLightSlot(), l0.params.y, l0.color.x, l0.color.y, l0.color.z,
+				l1.params.y, l1.color.x, l1.color.y, l1.color.z);
 	}
 	return {};
 }
@@ -239,18 +249,6 @@ static std::expected<void, Error> writeSceneBulkRegions(std::byte* stage, const 
 			"scene objectMatrices exceeds capacity (Phase 5 contract, main startup check bypassed)"});
 	std::memcpy(stage + kSceneDataObjectMatrixOffset, sd.objectMatrices.data(),
 		matricesBytes);
-	// Phase 7 D3：多灯数组写尾区（迁移批 3：**按生成 struct 整块写** LightArrayBlock，
-	// count@0 + pad + lights[8]@16 与旧 count@base + 数组@base+16 布局逐字节同；旧的两段
-	// 字节 memcpy（含 +16 字面量）清零）。count 之外：lights 尾部 = lightArray 数组的零初始化
-	// 条目、pad = 零（旧路径这些字节留 staging 残值——shader 只读 lights[i<count]，逐位不变，
-	// 阳性对照与两档锚点实测）。
-	if (sd.lightCount > kMaxLights)
-		return std::unexpected(Error{ErrorCode::Unknown,
-			"scene lightCount exceeds kMaxLights (lights_schema.lua contract)"});
-	LightArrayBlock lightBlock{};
-	lightBlock.count = sd.lightCount;
-	lightBlock.lights = sd.lightArray;  // std::array<GpuLight, kMaxLights> 同型直拷
-	std::memcpy(stage + kSceneDataLightArrayOffset, &lightBlock, sizeof(lightBlock));
 	// Phase 7b+（NV DGC 规避）：per-object MVP 表上传（尾区 @kSceneDataMvpTableOffset，
 	// scene.slang readObjectMvp 消费；值 = 原 DrawArgs.mvp，位级一致）
 	const auto mvpsBytes = sd.objectMvps.size() * sizeof(glm::mat4);
@@ -309,24 +307,11 @@ static std::expected<void, Error> writeSceneBulkRegions(std::byte* stage, const 
 	// ③.5 scene data 上传（Phase 5 批次 2；手术 5：块体提为私有方法，语义零改动）。
 	auto z = zone("drawFrame.staging");  // 批 9.5 观测：scene data 逐字段 memcpy 进 mapped 块
 	auto* stage = static_cast<std::byte*>(sceneStaging[frameSlot].getMappedData());
-	// 头区（128B）：迁移批 S-5 起合并成契约 `SceneHeaderBlock`（binding 22 载体），**按生成
-	// struct 整块写**——旧的五段 memcpy（light @0 / envParams @48 / exposure @56 /
-	// aoStrength @60 / skyInvVP @64）删除，字段偏移只在反射生成物一处。
-	// envParams 的 xy = env 两参数、z = tonemap 曝光、w = SSAO 强度（原本就是三个独立标量
-	// 各自 memcpy 进同一段 16B 保留区，合并后字节形态逐位同：vec4 的 z/w 就是 @56/@60 两格）。
-	// mat4 → ObjectMatrix 的**列直拷**与旧的「memcpy 64B」逐字节同（glm 是 col_major）。
+	// 头区（144B）：契约 SceneHeaderBlock（binding 22）+ P2-I I1 尾追灯/可见度元数据。
 	static_assert(sizeof(SceneHeaderBlock) == kSceneDataHeaderBytes
 			&& sizeof(ObjectMatrix) == sizeof(glm::mat4),
 		"SceneHeaderBlock 字节形态与头区容量不同源（列直拷前提失效）");
-	const SceneHeaderBlock headerBlock {
-		.light = list.sceneData.light,
-		.envParams = glm::vec4 {list.sceneData.envParams.x, list.sceneData.envParams.y,
-			list.sceneData.exposure, list.sceneData.aoStrength},
-		.skyInvVP = ObjectMatrix {.c0 = list.sceneData.skyInvViewProj[0],
-		                          .c1 = list.sceneData.skyInvViewProj[1],
-		                          .c2 = list.sceneData.skyInvViewProj[2],
-		                          .c3 = list.sceneData.skyInvViewProj[3]},
-	};
+	const SceneHeaderBlock headerBlock = buildSceneHeaderBlock(list, *resources);
 	std::memcpy(stage + kSceneDataHeaderOffset, &headerBlock, sizeof(headerBlock));
 	// Phase 11 批 11.2：阴影光空间 VP 区（尾区追加，4 槽）+ 采样参数子区（3 个 vec4）
 	// 迁移批 S-1：读端已换 `ConstantBuffer<ShadowViewProjBlock>`（binding 28，元素 ObjectMatrix
@@ -437,6 +422,11 @@ static std::expected<void, Error> writeSceneBulkRegions(std::byte* stage, const 
 	writeRtgiRegion(std::span<std::byte> {stage, kSceneDataBytes}, list.sceneData);
 	// 表/数组类区（容量闸门 + 抛错口径 → writeSceneBulkRegions 头注）
 	if (auto written = writeSceneBulkRegions(stage, list.sceneData); !written)
+		return written;
+	// P2-I I1：前向灯表写进本帧槽 staging（超运行期容量 = 显式 Error，不截断）。
+	if (auto written = resources->updateForwardLightBuffer(
+			list.sceneData.lightArray, list.sceneData.lightCount,
+			forwardLightStaging[frameSlot]); !written)
 		return written;
 	// ReSTIR DI Stage 2：门开 = 把本帧 DI 灯表写进独立 host-visible storage buffer。门关 =
 	// 一个字段都不碰（buffer 也根本没分配）。消费者 = deferred `light` pass binding 57；

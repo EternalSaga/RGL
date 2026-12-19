@@ -87,15 +87,18 @@ export [[nodiscard]] std::expected<ContactShadowMode, Error> parseContactShadowM
  * **前向点光硬阴影**档位（configs/shadow.lua 顶层 `point_shadows`，两值互斥；本刀新增）。
  *
  * 与 `ContactShadowMode` 同一条纪律（互斥档用枚举、未知值 fail-fast）：`"off"` = 图里
- * 根本没有 `point_shadow` pass、light 的 binding 19 指 1×1 白纹理（逐位旁路）；`"rt"` =
- * 加一条全屏 pass，**每个点光一条可见性射线**（硬影，无软影/PCF）写一张 RGBA8 附件，
- * light 按前向灯槽取通道乘到点光的直接光上。
+ * 根本没有 `point_shadow` pass、scene header `pointShadowWords = 0`（`shadeLights` 不读
+ * 可见度 buffer、点光因子恒 1.0 = 逐位旁路）；`"rt"` = 加一条全屏 pass，对**每盏前向点光**
+ * 追可见性射线（radius > 0 走 8 条软半影采样，否则单条硬影），写按灯数伸缩的
+ * `PointShadowWord` storage buffer（binding 63；每像素 words 个 uint，每 uint 打包 4 盏灯
+ * 8-bit），`shadeLights` 点光分支按灯下标读取。旧 RGBA8 颜色附件保留作图形态/调试观察，
+ * 不再是采样消费源。
  *
- * ## 边界（第一版刻意不做，写在这里免得被当漏接线）
- *  · **最多 4 个灯槽**：附件 RGBA8 四通道 = 前向灯槽 0..3；通道 0 = 太阳恒 1.0，
- *    点光只占 slot 1..3。超出部分按 1.0 = 不遮挡。
- *  · **透明段第一版不接**：transparent.frag 给 `shadeLights` 传 `float4(1.0)`，与改动前逐位同。
- *  · **硬影**：命中即 0，不命中即 1；不做软影/PCF（帧预算与判据都按二值定）。
+ * ## 边界（P2-I I1 起）
+ *  · **灯数**：容量随场景灯数运行期分配（旧 RGBA8 四通道 / 槽 1..3 上限已删）；非点光 /
+ *    空槽 / 强度 0 / 退化距离按 1.0（失效方向 = 不压暗）。
+ *  · **透明段**：transmission 分支已接点光可见度（binding 63）；非透射 BLEND 保持旧旁路。
+ *  · **软半影**：radius > 0 取 8 条黄金角圆盘射线平均；radius = 0 单条射线（理想点光）。
  *  · `"rt"` **蕴含 `rtgi.enabled`**（射线追的是启动期烘焙那枚 TLAS，与 contact shadow 的
  *    rt 档 / RTAO / RTGI 同一枚，不另建）。蕴含不满足的判点在装配层，不在这里。
  */
@@ -298,10 +301,10 @@ export struct ShadowConfig {
 	 * **前向点光硬阴影**档位（顶层 `point_shadows`）。**代码默认 off**（无配置目录的测试/
 	 * 合成靶仍走逐位原样路径）；出厂 `configs/shadow.lua` 翻到 `"rt"`。
 	 *
-	 * 形态 = 一条独立全屏 pass 写 RGBA8 可见度附件（通道 i = 前向灯槽 i，slot 0 恒 1.0），
-	 * light 条目 binding 19 采样后乘到点光分支。与接触阴影互不重叠：那条只乘定向光，
-	 * 本条只乘点光（施加点在 pbr.slang::shadeLights 的两个分支，分工明确）。
-	 * 门关 = 图里没有这条 pass、binding 19 指 1×1 白纹理 ⟹ 逐位旁路。
+	 * 形态 = 一条独立全屏 pass 对每盏前向点光写可见度，按灯数伸缩打包进 `PointShadowWord`
+	 * storage buffer（binding 63；`shadeLights` 点光分支读回）。与接触阴影互不重叠：那条只乘
+	 * 定向光，本条只乘点光（施加点在 pbr.slang::shadeLights 的两个分支，分工明确）。
+	 * 门关 = 图里没有这条 pass、header `pointShadowWords = 0` ⟹ 不读 buffer = 逐位旁路。
 	 */
 	PointShadowMode pointShadows = PointShadowMode::off;
 	ShadowCsmTuning csm{};               ///< CSM 档调参（阴影深度 pass 的光栅阶段消费，与软影滤波档无关）

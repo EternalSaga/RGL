@@ -22,9 +22,9 @@ module;
 //     比 doctest 合适（要解析 lua/shader 源码），留给后续批次（qa/ 或 tools/），
 //     本文件不臆造对账通道。
 //
-// scene_data.cppm（矩阵表容量 4096 / 头 128B 的定义处）**不在 rlcore**，所以
-// kSceneDataLightArrayBase 的重推导用 scene.slang:21 与 scene_data.cppm:70 的公式
-// 字面量——两处任何一处漂移，本文件的独立重算都会红（这正是重推导的意义）。
+// scene_data.cppm（矩阵表容量 4096 / 头 144B 的定义处）**不在 rlcore**，所以
+// SceneHeaderBlock / GpuLight / PointShadowWord 的重推导用 scene.slang 与 scene_data.cppm
+// 的公式字面量——任何一处漂移，本文件的独立重算都会红（这正是重推导的意义）。
 export module test_reflection_layout;
 
 import rlstd;
@@ -57,29 +57,23 @@ TEST_CASE("GpuLight：64B / 4 个 vec4 连续无 padding，kGpuLightStride 常�
 	CHECK(offsetof(GpuLight, color) == offsetof(GpuLight, position) + sizeof(glm::vec4));
 	CHECK(offsetof(GpuLight, params) == offsetof(GpuLight, color) + sizeof(glm::vec4));
 	CHECK(offsetof(GpuLight, params) + sizeof(glm::vec4) == sizeof(GpuLight));
-	CHECK(kMaxLights == 8);  // schema 契约常量（灯槽上限，shader 端字面量对账见文件头分工）
+	CHECK(kGpuLightStride == 64u);  // P2-I I1：灯数运行期容量，不再有 kMaxLights 上限常量
 }
 
-TEST_CASE("灯数组尾区地址：kSceneDataLightArrayBase = 头128 + 矩阵表(4096+1)×64（独立重推导）") {
-	// 该常量是 schema 字面量（生成进 C++），而 scene_data.cppm 的 C++ 侧是
-	// **独立计算式** alignUp(alignUp(头 128, 256) + 矩阵表区字节, 256)
-	// ——两者一个是数一个是公式，单边改动（矩阵容量 4096→8192、头 128→256）不会
-	// 触发 generated 的 static_assert。测试侧按 scene_data.cppm 的区大小契约（批 T0：
-	// **区 = 可用容量 + 1 个毒化哨兵元素**）在**此处独立重算**（256 取整算术就地手写，
-	// 不复用 scene_data::alignUp——重推导的意义就在于不共享被测算子）。
-	// 🔴 这里的 4097 是**故意与容量常量 4096 不同**：区宽度含哨兵。把它改回 4096 = 本用例
-	// 立刻红（schema 字面量落在矩阵表最后一个元素上 = 覆盖哨兵），这正是本用例的牙。
-	constexpr uint64_t kMatrixBase = (128ull + 255ull) / 256ull * 256ull;  // 256（批 L）
-	constexpr uint64_t kReDerived = (kMatrixBase + 4097ull * 64ull + 255ull) / 256ull * 256ull;
-	CHECK(static_cast<uint64_t>(kSceneDataLightArrayBase) == kReDerived);  // 262656
-	// 槽对齐：基址必须落在 GpuLight 槽位边界（% stride == 0），错位 = 逐灯全读到
-	// 邻灯数据（heapOffset 字节/槽混淆的同族）。
-	CHECK(kSceneDataLightArrayBase % kGpuLightStride == 0u);
-	// 尾区尺寸账：count(16B 含 padding，lights.slang @base+16 起数组) + 8×64。
-	// 尾区必须整体位于矩阵表之后（>128）且不超过 1KB——scene data 布局再插入
-	// 任何新表都必须显式改这三个常量之一，届时本组会强制对话。
-	CHECK(kSceneDataLightArrayBase > 128u);
-	CHECK(kMaxLights * kGpuLightStride == 512u);
+TEST_CASE("PointShadowWord / SceneHeaderBlock 尾追元数据：P2I-I1 契约布局") {
+	// 点光可见度打包字（binding 63 storage buffer 元素）：4B = 1×uint，无 padding。
+	static_assert(sizeof(PointShadowWord) == 4);
+	CHECK(sizeof(PointShadowWord) == 4);
+	CHECK(offsetof(PointShadowWord, packed) == 0);
+	// 头区 144B = 旧 128B 三字段不变 + 尾追 4 个 uint（灯数/可见度 words/渲染宽高）。
+	static_assert(sizeof(SceneHeaderBlock) == 144);
+	CHECK(sizeof(SceneHeaderBlock) == 144);
+	CHECK(offsetof(SceneHeaderBlock, envParams) == 48);
+	CHECK(offsetof(SceneHeaderBlock, skyInvVP) == 64);
+	CHECK(offsetof(SceneHeaderBlock, lightCount) == 128);
+	CHECK(offsetof(SceneHeaderBlock, pointShadowWords) == 132);
+	CHECK(offsetof(SceneHeaderBlock, renderWidth) == 136);
+	CHECK(offsetof(SceneHeaderBlock, renderHeight) == 140);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

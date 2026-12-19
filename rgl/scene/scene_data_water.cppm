@@ -22,7 +22,7 @@ import scene_forward_types_generated;  // WaterParamsBlock（sizeof 的唯一来
 namespace RGL {
 
 /** 水面参数区在 scene data buffer 中的字节偏移（256B 对齐）。 */
-export inline constexpr uint32_t kSceneDataWaterOffset = 1003776;
+export inline constexpr uint32_t kSceneDataWaterOffset = 1003008;
 /** 水面参数区字节数 = 契约 struct 的 sizeof（P1-E2 起 16×vec4 = 256B，恰好填满
  *  kSceneRegionAlign 的 256B 对齐间隙 ⟹ 后续区基址不动）。 */
 export inline constexpr uint32_t kSceneDataWaterBytes = sizeof(WaterParamsBlock);

@@ -35,8 +35,11 @@ import rtgi;     // RTGI SH9 探针网格取样面（binding 36..45 + rtgiIrradi
 //   （债-178 接触阴影，2026-11-07；门关 = 1×1 白纹理 ⟹ 恒 1.0 逐位旁路。12/13/14/15/16 已被
 //   阴影图 / IZB / EVSSM 占用，17/18 是 light 条目侧下一段空号——meshlet 那两个 frag 的
 //   17-20 是**簇 buffer**，不同条目不同用途，descriptor heap 按条目映射，不冲突。）
-//   **19=point_shadow(RGBA8 点光可见度，通道 i = 前向灯槽 i)**（本刀，2026-11-21；门关 =
-//   1×1 白纹理 ⟹ SampleLevel(uv,0) 恒 1.0 ⟹ 点光分支 x·1.0 逐位旁路；与 17 那条**定向光**轴互不覆盖）。
+//   **63=pointVisibility（`StructuredBuffer<PointShadowWord>`，P2-I I1）**：按灯数伸缩的点光
+//   可见度 storage buffer（每像素 words 个 uint，每 uint 打包 4 盏灯 8-bit）。生产 = 同帧
+//   `point_shadow` pass；门关 / 无灯时 scene header `pointShadowWords = 0` ⟹ shadeLights 不读
+//   buffer、点光因子恒 1.0（IEEE 精确旁路）；与 17 那条**定向光**轴互不覆盖。旧 RGBA8 附件
+//   采样路径（binding 19）已退役。
 //   **57 = rtgi_di_out（ReSTIR DI 点光源直出，RGBA16F）**：门 = scene data `finalParams.y`
 //   （图事实 `rtgiDiDecorated`）；门关 = 1×1 占位且一次都不读。
 // 注：不 import env.slang（其 envMap/envSampler 声明在 4/5，与本 pass G-buffer 冲突）——
@@ -76,21 +79,17 @@ import rtgi;     // RTGI SH9 探针网格取样面（binding 36..45 + rtgiIrradi
 // 🔴 **2026-11-21 改准**：点光**不再**乘这个因子（原先乘在 `shadeLights` 所有直接光上）。
 // 根因 = 这个因子是太阳 CSM + 沿太阳方向的接触阴影，室内整间房被建筑挡在太阳影里 ⟹
 // shadowFactor≈0 ⟹ 点光被整条杀掉（Wine 室内灯开/灯关实测只差 850 px / 0.092%）。
-// 点光改乘**自己的**可见度（binding 19 的 `point_shadow` pass，每点光一条硬影射线；
+// 点光改乘**自己的**可见度（binding 63 的 `point_shadow` pass 产物；每点光一条/一组硬影射线，
 // 设计/边界 → `docs/点光阴影_plan.md`）。定向光路径仍逐字乘 shadowFactor ⟹ 外景单太阳
-// 画面逐位不变；门关时 binding 19 指 1×1 白纹理 ⟹ 点光可见度 = 1.0 = IEEE 精确旁路。
+// 画面逐位不变；门关/无灯时 header `pointShadowWords = 0` ⟹ 点光可见度 = 1.0 = IEEE 精确旁路。
 [[vk::binding(17, 0)]] Texture2D<float> contactShadowTex;
 [[vk::binding(18, 0)]] SamplerState contactShadowSampler;
-// 前向点光硬阴影可见度（binding 19，RGBA8，通道 i = 前向灯槽 i，1 = 亮）。生产者 = 同帧本 pass
-// 之前那条独立 `point_shadow` 全屏 pass（每个点光一条 TLAS 可见性射线，硬影）。乘的位置在
-// `pbr.slang::shadeLights` 的**点光分支**（与 binding 17 那条定向光轴互不覆盖）；门关 = 1×1
-// 白纹理 ⟹ SampleLevel 恒 1.0 ⟹ IEEE 精确旁路。恒声明 = 恒绑定（VVL 静态活性看 SPV 声明不看门位）。
-// 🔴 **用 `SampleLevel(binding 18 的共享 sampler, uv, 0.0)` 而不是 `Load(像素)`**：门关时这里绑的是
-// **1×1 白纹理**，`Load(int3(px,0))` 对 px>(0,0) 全部越界 ⟹ 读到 0 ⟹ 点光被整条杀掉（实测室内
-// 门关臂 p50 从 92 掉到 80）。而 `SampleLevel` 走 sampler 的钳制寻址，1×1 恒返回 1.0 = IEEE 旁路。
-// 门开时附件与渲染网格 1:1，uv = 像素中心（light.mesh 的 framebuffer 对齐 uv）⟹ LINEAR 抽点权重
-// 恰为 (1,0)，与 `Load` 逐位同值，不引入邻域混合。sampler 复用 binding 18（不新发号、不改绑定面）。
-[[vk::binding(19, 0)]] Texture2D<float4> pointShadowTex;
+// 点光可见度（P2-I I1，binding 63）：按灯数伸缩的 storage buffer，每像素 words 个 uint、
+// 每 uint 打包 4 盏灯（8-bit/灯）。生产者 = 同帧 `point_shadow` pass；乘的位置在
+// `pbr.slang::shadeLights` 的**点光分支**（与 binding 17 定向光轴互不覆盖）。门关/无灯时
+// scene header 的 pointShadowWords = 0 → shadeLights 不读 buffer，点光因子恒 1.0（IEEE 精确旁路）。
+// 恒声明 = 恒绑定（VVL 静态活性看 SPV 声明不看门位），槽号由 Resources::pointVisibilitySlot 给。
+[[vk::binding(63, 0)]] StructuredBuffer<PointShadowWord> pointVisibilityBuffer;
 // 批 11.3-1e：IZB 消费 = **变体编译**——以下整块只存在于 -DIZB_CONSUME 变体 SPV
 // （rgl_shader_defined，registry 按 izb_shadow 门选 spec）。无 -D 原版 = 1e 之前
 // token 流 = 门关逐位红线构造性保证（运行时 flag 分支挡不住 slang 对源码差异的
@@ -303,14 +302,11 @@ float4 main(LightInput input) : SV_Target0
 #else
     const float shadowFactor = sampleShadow1Tap(P, N) * contactVis;
 #endif
-    // 前向点光硬阴影（binding 19，门关 = 1×1 白纹理）。🔴 **必须 SampleLevel(uv, 0) 而不能
-    // Load(px)**：白纹理 1×1 下 Load 对 px>(0,0) 越界读 0 = 把点光整条杀掉（室内 A/B 实测抓到）；
-    // uv = 像素中心，LINEAR 权重 (1,0) ⟹ 门开时与 Load 逐位同值。sampler 复用 binding 18。
-    const float4 pointVisibility = pointShadowTex.SampleLevel(contactShadowSampler, uv, 0.0);
     // 直接光多灯循环（Phase 8 ③）——算式本体在 pbr.shadeLights（刀0 抽出）。🔴 color 作**初值
-    // 累加**进去（不是「返回直接光再相加」）：浮点结合律不成立，抽出前后必须逐次同序
-    color = shadeLights(color, N, V, P, albedo, metallic, roughness, mc, shadowFactor,
-        pointVisibility, shared, ext);
+    // 累加**进去（不是「返回直接光再相加」）：浮点结合律不成立，抽出前后必须逐次同序。
+    // 点光可见度走 P2-I I1 的按灯数伸缩 storage buffer（binding 63 + 像素坐标寻址）。
+    color = shadeLights(pointVisibilityBuffer, uint2(input.position.xy), true, color, N, V, P,
+        albedo, metallic, roughness, mc, shadowFactor, shared, ext);
     // ── ReSTIR DI 的点光源直出（门 = scene data finalParams.y，CPU 真值 = 图事实
     // `rtgiDiDecorated`）────────────────────────────────────────────────────────────
     // `rtgi_di_out` 里是 **出射 radiance**：`BRDF·cos·L·visibility·weightSum`（diffuse+specular

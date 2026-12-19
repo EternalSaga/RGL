@@ -19,8 +19,8 @@ import compute_access_log;  // B2-2：compute 访问日志宿主（纯值、零�
 // 的入参类型。只 import 生成物、不 import rtgi_surface_consume——后者 import 链上有本模块，
 // 反向 import = 模块环，签名理由 → installRtgiSurfaceBuffers 注释）。
 import rtgi_surface_probe_types_generated;
-// DI Stage 2：独立灯 buffer 的元素契约（`GpuLight` + `kDiLightMaxLights`；与 `FrameDrawList`
-// 共用同一份反射生成物，不新开 schema）。
+// DI Stage 2：独立灯 buffer 的元素契约（`GpuLight`；容量由调用方按场景灯数运行期给出，
+// 与 `FrameDrawList` 共用同一份反射生成物，不新开 schema）。
 import lights_types_generated;
 import velocity_field;  // D 批：上一帧历史 buffer 容量常量（kVelocityHistoryBytes）
 
@@ -75,25 +75,26 @@ export struct IzbSlots {
  * 第 13 行的已知偏离）。
  *
  * @param lights 灯数组（`FrameDrawList::diLightArray` 或任何 span）
- * @param count  逻辑灯数；实现里钳到 `min(count, lights.size(), kDiLightMaxLights)` 并**把
- *               钳后的 count 一起 hash**（空数组与"一盏全零灯"因此不同）
+ * @param count  逻辑灯数；实现里取 `min(count, lights.size())` 并**把取后的 count 一起 hash**
+ *               （空数组与"一盏全零灯"因此不同；P2-I I1 起容量由调用方运行期给出、无固定上限）
  * @return FNV-1a 32-bit hash（0 不是特殊值；调用方用"上一帧 hash 是否为 0"判首帧）
  */
 export uint32_t diLightIdentityHash(std::span<const GpuLight> lights, uint32_t count);
 
 /**
- * DI 灯 buffer 的**规格字节数** = `sizeof(GpuLight) × kDiLightMaxLights`（元素契约 = 反射生成物，
- * 不手抄 64 / 1024）。
+ * DI 灯 buffer 的**规格字节数** = `sizeof(GpuLight) × capacity`（元素契约 = 反射生成物，
+ * 不手抄 64）。P2-I I1 起容量由调用方按场景灯数运行期给出（旧固定 16 槽已删）。
  *
  * 与 `Resources::diLightBytes()` 的区别（两个都要，不是重复）：
- *  · 本函数是**编译期规格**：与门 `rtgi.di` 无关、不需要 `Resources` 实例。消费方 =
+ *  · 本函数是**纯公式**：与门 `rtgi.di` 无关、不需要 `Resources` 实例。消费方 =
  *    渲染图 buffer 附件的按名注册（`registerBufferAttachment(kDiLightBufferResourceName, …)`，
  *    注册发生在图编译之前，那时 buffer 可能还没建）；
  *  · 成员函数是**运行期实况**：门关 / 未领取时答 0，staging 分配与拷贝区间吃它。
- * 定义在分区 `vk_resources:di_lights`（与 `kDiLightBytes` 同一条公式）。
+ * 定义在分区 `vk_resources:di_lights`（与 `Resources::diLightBufferBytes` 同一条公式）。
+ * @param capacity 灯槽数（≥ 1；调用方保证与 `ensureDiLightSlot(capacity)` 同值）
  * @return 灯 buffer 的规格字节数（恒 > 0）
  */
-export vk::DeviceSize diLightBufferBytes();
+export vk::DeviceSize diLightBufferBytesFor(uint32_t capacity);
 
 /**
  * GPU 资源内核（main 启动流初始化层构造顺序第 4 站：AppContext→DeviceContext→Swapchain→
@@ -424,28 +425,29 @@ export class Resources {
 	 * ReSTIR DI 的**独立灯 buffer** 槽（Stage 2，`docs/restir_di_plan.md`）。门 `rtgi.di` 开时
 	 * 领取；门关 = 本函数根本不调 ⟹ **零分配、零槽、零 descriptor 写**（构造性保证，同 denoise 门关）。
 	 *
-	 * 内容是 `StructuredBuffer<GpuLight>`（容量 `kDiLightMaxLights = 16`，覆盖 bistro 12 盏），
-	 * 字段与前向 `lightArray` **同一个反射契约**（direction/position/color/params），但它是
-	 * **独立 buffer**：前向 `kMaxLights = 8` 与 scene data 布局一个字节都不改。
+	 * 内容是 `StructuredBuffer<GpuLight>`（P2-I I1：容量 `capacity` 由调用方按场景灯数运行期
+	 * 给出，不再有固定 16 槽），字段与前向 `lightArray` **同一个反射契约**
+	 * （direction/position/color/params），但它是**独立 buffer**。
 	 *
-	 * 幂等：二次调用返回既有槽号（槽一经烘进 Stage 3 的管线条目就终身稳定）。分配 + 槽 +
-	 * 描述符 + 清零在分区 `vk_resources:di_lights` 一次完成；本刀**没有 shader 消费者**。
+	 * 幂等：已有容量足够时返回既有槽号；不足时 waitIdle 后重分配并重写同槽描述符（槽号终身
+	 * 稳定，mapping 烘后不换槽）。分配 + 槽 + 描述符 + 清零在分区 `vk_resources:di_lights`
+	 * 一次完成；消费者 = DI initial/temporal/spatial/final 与 `light.frag` binding 57。
 	 * @return 槽号；Error = 槽段耗尽 / buffer 分配或描述符写入失败
 	 */
-	[[nodiscard]] std::expected<uint32_t, Error> ensureDiLightSlot();
+	[[nodiscard]] std::expected<uint32_t, Error> ensureDiLightSlot(uint32_t capacity);
 
 	/**
 	 * 把本帧的 DI 灯表写进**调用方的 staging**（每帧槽一份，门开路径每帧调用）。
-	 * 先清零 16 槽再写 `min(count, 16, lights.size())` 项 ⟹ 尾部永远不会读到上一帧残值。
-	 * 消费者（Stage 3）必须自己用 push/uniform 传 count；本 buffer 只装灯，不装 count。
+	 * 先清零整个 capacity 槽再写 `count` 项；`count > capacity` / `> lights.size()` = 显式
+	 * Error（**不静默截断**）。消费者（Stage 3）按 buffer 尺寸取 maxLights；本 buffer 只装灯。
 	 *
 	 * 🔴 **不写 device buffer**：DI 灯 buffer 是单份、上一帧的 DI pass 可能还在读，
 	 * host 直写它就是跨帧竞争（`docs/在飞帧_plan.md` §1）。真正的写入走
 	 * `recordDiLightCopy`，落在本帧 GPU 时间线上。
 	 * @param lights 本帧灯数组（`FrameDrawList::diLightArray`）
-	 * @param count  有效灯数（`FrameDrawList::diLightCount`，≤ kDiLightMaxLights）
+	 * @param count  有效灯数（`FrameDrawList::diLightCount`，≤ diLightCapacity）
 	 * @param staging 本帧槽的 host-visible staging（大小 ≥ `diLightBytes()`；由帧层分配）
-	 * @return void；Error = 槽/buffer 尚未创建（= 门关却调用，装配错）或 staging 太小
+	 * @return void；Error = 槽/buffer 尚未创建（= 门关却调用，装配错）或超容量
 	 */
 	[[nodiscard]] std::expected<void, Error> updateDiLightBuffer(
 		std::span<const GpuLight> lights, uint32_t count, RGL::VmaBuffer& staging);
@@ -463,6 +465,8 @@ export class Resources {
 
 	/** @return DI 灯 buffer 的 storage 槽号（未领取 = 0xFFFFFFFF；Stage 3 烘 mapping 用）。 */
 	[[nodiscard]] uint32_t diLightSlot() const { return diLightSlotValue; }
+	/** @return DI 灯 buffer 的运行期容量（槽数；门关 = 0）。 */
+	[[nodiscard]] uint32_t diLightCapacity() const { return diLightCapacityValue; }
 	/** @return DI 灯 buffer 字节数（门关 = 0）。staging 分配 / 拷贝区间同源。 */
 	[[nodiscard]] vk::DeviceSize diLightBytes() const { return diLightBufferBytes; }
 	/**
@@ -471,6 +475,46 @@ export class Resources {
 	 * 图计划只存名字，执行器帧内按名解析）。句柄所有权仍在 Resources。
 	 */
 	[[nodiscard]] VkBuffer diLightBufferHandle() const;
+
+	// ── P2-I I1：前向灯数组（binding 24，运行期容量；定义在分区 vk_resources:lights）──
+	/** 前向灯数组容量（槽数）由场景灯数决定；容量不足时重分配并重写同槽描述符（幂等）。 */
+	[[nodiscard]] std::expected<uint32_t, Error> ensureForwardLightBuffer(uint32_t capacity);
+	/** @return 前向灯 storage 槽号（未领取 = 0xFFFFFFFF；fillSceneRegionSlots 烘 mapping 用）。 */
+	[[nodiscard]] uint32_t forwardLightSlot() const { return forwardLightSlotValue; }
+	/** @return 前向灯数组容量（槽数；未领取 = 0）。 */
+	[[nodiscard]] uint32_t forwardLightCapacity() const { return forwardLightCapacityValue; }
+	/** @return 前向灯 buffer 字节数（= capacity × sizeof(GpuLight)；未领取 = 0）。 */
+	[[nodiscard]] vk::DeviceSize forwardLightBytes() const { return forwardLightBufferBytes; }
+	/**
+	 * 把本帧前向灯表写进 staging（先清零 capacity 槽再写 count 项；超容量 = 显式 Error，
+	 * 不静默截断）。device buffer 写入走 `recordForwardLightCopy`（跨帧写前/写后屏障内部发）。
+	 * @param lights 本帧灯数组（`FrameDrawList::lightArray`）
+	 * @param count  有效灯数（`FrameDrawList::lightCount`，≤ forwardLightCapacity）
+	 * @param staging 本帧槽的 host-visible staging（大小 ≥ `forwardLightBytes()`）
+	 */
+	[[nodiscard]] std::expected<void, Error> updateForwardLightBuffer(
+		std::span<const GpuLight> lights, uint32_t count, RGL::VmaBuffer& staging);
+	/** 帧内把前向灯 staging 拷进 device buffer（前屏障 + copy + 写后屏障）。
+	 *  @return true = 真发了命令（未领取/空 staging = false、零命令） */
+	bool recordForwardLightCopy(vk::raii::CommandBuffer& cmd, const RGL::VmaBuffer& staging);
+
+	// ── P2-I I1：点光可见度 storage buffer（binding 63；定义在分区 vk_resources:lights）──
+	/**
+	 * 确保可见度 buffer 按 (extent, lightCapacity, active) 规格分配/更新并领槽（幂等；
+	 * 尺寸/active 变化时 waitIdle 后换 buffer 并重写同一槽描述符）。active=false 时只持有
+	 * 16B 合法占位 buffer（点光阴影关 = 门关零大分配；shader 由 header words=0 精确旁路）。
+	 * 每像素 uint 数 = ceil(max(1, lightCapacity)/4)，每 uint 打包 4 盏灯（8-bit/灯）。
+	 */
+	[[nodiscard]] std::expected<uint32_t, Error> ensurePointVisibilityBuffer(
+		vk::Extent2D extent, uint32_t lightCapacity, bool active);
+	/** 按当前已存规格刷新可见度 buffer 尺寸（resize 时由 Renderer 每帧 ensure 调；幂等）。 */
+	[[nodiscard]] std::expected<void, Error> refreshPointVisibilityBuffer(vk::Extent2D extent);
+	/** @return 可见度 storage 槽号（未领取 = 0xFFFFFFFF）。 */
+	[[nodiscard]] uint32_t pointVisibilitySlot() const { return pointVisibilitySlotValue; }
+	/** @return 图事实：点光可见度 buffer 是否处于 active 规格（false = shader words=0 旁路）。 */
+	[[nodiscard]] bool pointVisibilityActive() const { return pointVisibilityActiveValue; }
+	/** @return 可见度 buffer 的当前设备句柄（供极少数诊断/对账；空 = 未分配）。 */
+	[[nodiscard]] VkBuffer pointVisibilityBufferHandle() const;
 
 	// ── D 批（债-35 ②）上一帧动画历史 buffer（门 velocity.object_motion；定义在分区
 	//    vk_resources:velocity_history，同 di_lights 形态）──
@@ -959,13 +1003,29 @@ export class Resources {
 	bool diLightsMovedValue = false;
 	/** 本帧最大灯位位移（米；首次写入 = 0）。历史置信权重由它算。 */
 	float diLightMaxMoveValue = 0.0f;
-	/** 上一帧整份灯表（只读 position 做位移比较；最多 kDiLightMaxLights 槽，有上一帧才比较）。 */
-	std::array<GpuLight, 16> lastDiLights{};
+	/** DI 灯 buffer 运行期容量（槽数；门关 = 0）。 */
+	uint32_t diLightCapacityValue = 0;
+	/** 上一帧整份灯表（只读 position 做位移比较；容量随 diLightCapacityValue）。 */
+	std::vector<GpuLight> lastDiLights;
 	uint32_t lastDiLightPositionCount = 0;
-	/** host-visible storage buffer（`kDiLightMaxLights × sizeof(GpuLight)`；门关 = 空）。 */
+	/** host-visible storage buffer（`diLightCapacityValue × sizeof(GpuLight)`；门关 = 空）。 */
 	std::optional<VmaBuffer> diLightBuffer;
 	/** DI 灯 buffer 字节数（ensure 时写；门关 = 0）。帧层据此分配 staging 与拷贝区间。 */
 	vk::DeviceSize diLightBufferBytes = 0;
+	// ── P2-I I1：前向灯 + 点光可见度 buffer（定义全在分区 vk_resources:lights）──
+	static constexpr uint32_t kNoForwardLightSlot = 0xFFFFFFFFu;
+	uint32_t forwardLightSlotValue = kNoForwardLightSlot;
+	uint32_t forwardLightCapacityValue = 0;
+	vk::DeviceSize forwardLightBufferBytes = 0;
+	std::optional<VmaBuffer> forwardLightBuffer;
+	static constexpr uint32_t kNoPointVisibilitySlot = 0xFFFFFFFFu;
+	uint32_t pointVisibilitySlotValue = kNoPointVisibilitySlot;
+	vk::DeviceSize pointVisibilityBufferBytes = 0;
+	vk::Extent2D pointVisibilityExtent{};
+	uint32_t pointVisibilityCapacityWords = 0;
+	uint32_t pointVisibilityLightCapacity = 0;
+	bool pointVisibilityActiveValue = false;
+	std::optional<VmaBuffer> pointVisibilityBuffer;
 	// ── D 批上一帧历史 buffer（门 velocity.object_motion；定义全在分区 vk_resources:velocity_history）──
 	static constexpr uint32_t kNoVelocityHistorySlot = 0xFFFFFFFFu;
 	uint32_t velocityPaletteSlotValue = kNoVelocityHistorySlot;

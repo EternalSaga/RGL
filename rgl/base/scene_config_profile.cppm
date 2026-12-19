@@ -29,7 +29,6 @@ export module scene_config_profile;
 import scene_config;              // SceneEntityDesc / SceneConfig / CameraPoseOverride
 import scene_config_entity;       // parseEntityItem（entities 单条目解析，复用而非复制）
 import scene_context;             // Light（点光的落点类型）
-import lights_types_generated;    // kMaxLights（前向灯数组上限 8，反射产物单一来源）
 import lua_config;                // LuaTable / loadLuaConfigFile
 import lua_read;                  // readVec3（绝对层 dvec3 的唯一读取实现）
 import vkerror;                   // Error / ErrorCode
@@ -548,12 +547,8 @@ export [[nodiscard]] std::expected<void, Error> applySceneProfile(SceneConfig& c
 		cfg.spin = *profile.spin;
 	for (auto& light : profile.pointLights)
 		cfg.lights.push_back(std::move(light));  // 太阳留 index 0，点光从 1 起
-	// 🔴 灯数检查取更严的一侧：前向灯数组上限 8；DI 16 是另一条路径，本检查取更严的一侧。
-	if (cfg.lights.size() > kMaxLights)
-		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
-			fmt::format("scene profile ({}): 灯数 {} 超过上限 {}（太阳 index 0 + 场景档点光）——"
-				"前向灯数组上限 8；DI 16 是另一条路径，本检查取更严的一侧",
-				profileFile, cfg.lights.size(), kMaxLights)});
+	// P2-I I1：灯数不再有编译期上限（旧 kMaxLights=8 拒绝已删）。运行期容量由 Resources
+	// 按场景灯数分配；超真实资源预算时在 staging 写端显式报错（不在解析期写死槽数）。
 	if (!mirrorModelPath.empty())
 		cfg.modelPath = std::move(mirrorModelPath);
 	if (profile.camera.has_value())

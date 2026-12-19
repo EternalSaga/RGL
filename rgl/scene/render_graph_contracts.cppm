@@ -141,17 +141,19 @@ export inline constexpr std::string_view kContactShadowFormat = "r8_unorm";
 export inline constexpr std::string_view kContactShadowPassName = "contact_shadow";
 
 /**
- * 前向点光硬阴影附件契约（单一真相源，2026-11-21）——`point_shadow` 可见度 RT（RGBA8
- * offscreen，**通道 i = 前向灯槽 i**，1 = 亮 / 0 = 被遮挡，通道 0 恒 1.0）由 `point_shadow`
- * pass（state = 同名）写、`light` pass binding 19 采样后乘到**点光分支**。
+ * 前向点光硬阴影附件契约（单一真相源，2026-11-21；P2-I I1 更新）：`point_shadow` pass
+ * 旧 RGBA8 可见度 RT（offscreen，前 4 通道保留旧观察面：通道 i = 前向灯槽 i，通道 0 恒 1.0）。
+ * P2-I I1 起真实可见度消费源 = 按灯数伸缩的 `PointShadowWord` storage buffer（binding 63，
+ * 每像素 words 个 uint、每 uint 4 盏灯 8-bit），由同一条 pass 写、`light` / `transparent`
+ * 的 `shadeLights` 点光分支读；本 RGBA8 附件仅保留作既有图形态与调试观察，没有 shader 消费者。
  *
  * 消费方 = `point_shadows.rt` plan（图声明，见 `planPointShadowRt`；旧 `decoratePointShadowPass`
- * 已随长程计划 T6 退场）+ `ensurePointShadowSlot`（启动期建 RT + 采样堆槽）
- * + `addPointShadowEntry`（烘 binding 6/7/8）+ `addLightEntry`（烘 binding 19）。
+ * 已随长程计划 T6 退场）+ `ensurePointShadowSlot`（启动期建 RT + 旧采样槽，兼容保留）
+ * + `addPointShadowEntry`（烘 binding 6/7/8/63）+ `addLightEntry`（烘 binding 63）。
  *
- * 格式用 `rgba8_unorm`（四通道，与 R8 的 contact_shadow 不同——那条只有单个太阳因子）：
- * 可见度 ∈ [0,1] 的低动态量，8-bit/通道足够；四通道给最多 4 个前向灯槽。
- * 🔴 与 `kContactShadowName` **不是同一张附件**：那条乘定向光，本条乘点光，分工不同项。
+ * 格式保留 `rgba8_unorm`（旧四通道兼容形态）；真实可见度精度与容量在 binding 63 buffer 侧
+ *（8-bit 量化/灯、容量随灯数伸缩）。🔴 与 `kContactShadowName` **不是同一张附件**：那条乘
+ * 定向光，本条乘点光，分工不同项。
  */
 export inline constexpr std::string_view kPointShadowName = "point_shadow";
 export inline constexpr std::string_view kPointShadowFormat = "rgba8_unorm";

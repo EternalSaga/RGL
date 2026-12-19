@@ -254,7 +254,7 @@ set(RGL_TEST_SOURCES
     test_render_list_shadow.cppm # fillShadowData 尾区契约：splits 哨兵/VP 拷贝/texel/params 两态（12.3d）
     test_shadow_lod_emit.cppm    # §18 批 B2 阴影段 draw 构造：级间同源（可切即切含 c0）/×2 唯一真相源/条数不变/索引公式（collect+emit 接缝）
     test_meshlet_overlay.cppm    # 债-105 α 叠加段自有档 meshlet.mode="overlay"（债-129 S2 合并）：门关零 draw/真值表四格/四条既有判据反向/×2 同一入口/配置键探针
-    test_render_list_light.cppm  # fillLightData 落槽契约：按 index 落槽/计数封顶/重复 index（12.3d）
+    test_render_list_light.cppm  # fillLightData 运行期容量落槽契约：按 index 落槽/无固定上限截断/重复 index/DI 分家（12.3d，P2-I I1 重写）
     test_features_gates.cppm     # 能力门真值表：depthClip 双条件/presentTiming 三合一/扩展清单（12.3d）
     test_asset_table.cppm        # AssetTable::expectedGeometrySlot 槽号算术契约（12.3d）
     test_slot_ledger.cppm        # sampler heap 申报制领槽：幂等 / 不同 owner 不同槽 / 超容量不越界（2026-10-04 槽相撞事故护栏）
@@ -286,7 +286,7 @@ set(RGL_TEST_SOURCES
     test_mdi_direct_emu.cppm     # 债-140 §27 直派模拟（gfx1151 workaround，Mesa#16670）：三态裁决全表 + 保守上界网格 + 容量边界 + 组号→行号同源对账 + 空组早退 + 配置键
     test_ao_mode.cppm            # 2026-11-06 AO 双通道重构：ao.mode 两态键（缺块保默认 / 两值命中 / 未知值 fail-fast 点名 / "off" 也是未知值）+ aoModeSceneValue 线上编码（1/2、非 0、两值可分）+ 出厂默认 = ssao（四枚截图锚的地基）
     test_tonemap_curve.cppm      # P1-F1 tonemap 曲线档：tonemap.curve 两态键（缺块保默认 / 两值命中 / 未知值 fail-fast 点名 / "agx" 也是未知值=不冒充 AgX）+ 出厂默认 = aces（红线锚的地基）+ 只有两档
-    test_restir_di_stage2.cppm   # ReSTIR DI Stage 2：`rtgi.di` 默认/解析（显式 true / false / 缺块 / 空块，且不蕴含 restir/denoise）+ 容量契约 kDiLightMaxLights=16 / GpuLight stride=64 / 前向 kMaxLights=8 不动。**本刀无 shader 消费者** ⟹ 没有任何图像判据测得到它，这条是唯一机器判据
+    test_restir_di_stage2.cppm   # ReSTIR DI Stage 2：`rtgi.di` 默认/解析（显式 true / false / 缺块 / 空块，且不蕴含 restir/denoise）+ 运行期容量契约 diLightBufferBytesFor(capacity) / GpuLight stride=64 / 灯身份 hash（P2-I I1 去固定 16 槽）。**本刀无 shader 消费者** ⟹ 没有任何图像判据测得到它，这条是唯一机器判据
                                  # + ★M-1a（§19.5）尺寸/偏移算术：🔴 argsOffset 与 rowBase 同源 + 07089/07090 合一闭式边界 + 容量少 1 字节必红
     test_shader_mapping.cppm     # ★M-3T-a（§19.16）批 M mapping 过滤契约：🔴 无 task stage 不得判成解析失败（实踩：479 条误退全烘而终图逐位不变）+ task 声明进并集 + 三侧坏码流各触发 nullopt + 消费者侧条数与 running index 序
     test_shader_output_sig.cppm  # VUID-11148 判据面（2026-10-21 DGC execution set 修复）：fragment 输出签名只收 Output+Location + 声明序无关 + depth-only 空签名 + 坏码流哨兵 + 单/五输出必不同（合成 SPV，不读构建产物）

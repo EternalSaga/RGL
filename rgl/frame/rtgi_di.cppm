@@ -95,6 +95,8 @@ private:
 	vk::Extent2D fullExtent{};
 	/** 自持帧号（随机数哈希的时间输入；不读 Renderer 帧号，同 rtgi_restir 的理由）。 */
 	uint32_t frameIndex = 0;
+	/** DI 灯 buffer 运行期容量（槽数；push.maxLights；构造期从 Resources::diLightCapacity 取）。 */
+	uint32_t diLightCapacity = 1;
 	/** `rtgi_di_initial.comp` 的 shader object（门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
 };

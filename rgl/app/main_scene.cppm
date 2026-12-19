@@ -706,12 +706,13 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	const auto gbSlots = gBufferSlotsAndLightEntry(resources, samplers, rtCache, swapchain,
 		pipelines, assets, deferredMode, ssrDecorated, rtgiAccumSlot, rtgiDiOutSlot,
 		contactMode, postBakeSlots.contact, pointMode, postBakeSlots.point);
-	// ReSTIR DI Stage 2：门开 = 领独立灯 buffer 的槽 + 分配（容量 16，覆盖 bistro 12 盏）。
+	// ReSTIR DI Stage 2：门开 = 领独立灯 buffer 的槽 + 分配（P2-I I1 起容量 = 场景灯数运行期给出）。
 	// 门关 = **根本不调** ⟹ 零分配/零槽/零 descriptor 写（构造性保证）。shader 消费者 =
 	// deferred `light` pass 的 binding 57（`rtgi.di_out`，点光源直出）；每帧写入在
 	// Renderer::writeSceneStaging。
 	if (diMode.di) {
-		orThrow(resources.ensureDiLightSlot(), "rtgi.di 灯 buffer 槽分配失败");
+		orThrow(resources.ensureDiLightSlot(resources.forwardLightCapacity()),
+			"rtgi.di 灯 buffer 槽分配失败");
 		// P3b-BUF：图只在计划里存 buffer 名字（`RgBufferBarrierPlan::buffer`），执行器到
 		// 录制期才按名解析句柄 ⟹ 这里注册即可（后端装配期，早于任何 drawFrame）。句柄归
 		// Resources；同名覆盖语义让运行期重建后重注册成为正常路径。门关 = 本行不进，

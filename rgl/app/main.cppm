@@ -263,9 +263,11 @@ export struct CompiledGraphResult {
 	bool contactShadowDecorated = false;
 	/// 前向点光硬阴影（门 configs/shadow.lua 顶层 `point_shadows`，两档 off/rt）是否落图
 	/// （档 = "rt" 且图里有 deferred light pass 且 G-buffer 契约表齐）。落图 = 图里多了一条
-	/// `point_shadow` 全屏 pass + 一张 RGBA8 附件，且 light 多了一条 sampleRead 输入（binding 19）。
-	/// 装配层据此建 `point_shadow` 条目、领那张图的采样槽；关 = false = 两件事都不做，
-	/// light 的 binding 19 指向 1×1 白纹理。带出**实际图形态**的纪律同 contactShadowDecorated。
+	/// `point_shadow` 全屏 pass + 一张 RGBA8 附件（旧图形态兼容），可见度经按灯数伸缩的
+	/// storage buffer（binding 63）由 `shadeLights` 点光分支读取；`planPointShadowRt` 保留
+	/// legacy sampleRead 图边以维持既有图形态/测试契约。装配层据此建 `point_shadow` 条目并
+	/// 分配可见度 buffer；关 = false = 这一段不建，scene header `pointShadowWords = 0` 精确旁路。
+	/// 带出**实际图形态**的纪律同 contactShadowDecorated。
 	bool pointShadowDecorated = false;
 	/**
 	 * B2-5：highlight 装饰**实际落图的那张申报单**（`applicable = false` = 门没开或图形态
@@ -928,7 +930,8 @@ export bool sceneNeedsTransmission(const UploadedAssets& uploaded);
  * @return 早图产物；任何图错误 = 抛 std::runtime_error（语义同 compileGraphOrThrow）
  */
 export CompiledGraphResult compileEarlyGraph(const RuntimeConfig& runtime,
-	const RgCapability& capability, DeviceContext& device, const UploadedAssets& assets);
+	const RgCapability& capability, DeviceContext& device, const UploadedAssets& assets,
+	uint32_t lightCapacity);
 
 /**
  * BLEND 图元的**装配期对账**（透明混合管线刀2）：有 BLEND 图元而 ① 图里没人画透明段
@@ -958,8 +961,9 @@ export void validateBlendSupport(const UploadedAssets& uploaded, const Environme
  *        **binding 55**）。nullopt = `material.transmission` 没落图 ⟹ 条目绑白纹理首槽
  *        （SampleLevel 恒 1.0）；有值 = `ensureTransmissionColorSlot` 的 sampled 槽，
  *        🔴 **必须早于本函数**（同 binding 52/46 的时序契约）。
- * @param pointShadowSlot P2b：点光硬阴影可见度的 **SAMPLED_IMAGE** 槽（addModelEntry 的
- *        **binding 14**）。nullopt = `point_shadows` 没落图 ⟹ 白纹理首槽（IEEE 精确旁路）。
+ * @param pointShadowSlot P2b：点光硬阴影旧 RGBA8 附件的 **SAMPLED_IMAGE** 槽（历史
+ *        addModelEntry binding 14；P2-I I1 后 shader 改读 binding 63 可见度 SSBO，参数保留
+ *        以兼容既有 descriptor 条目/图形态；SPV 未声明时过滤不烘）。nullopt = 不落图。
  */
 export void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 								ShaderRegistry& pipelines, Resources& resources,
@@ -1621,9 +1625,10 @@ export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& devi
  * @param diBake ReSTIR DI 的 TLAS 来源（`rtgi.enabled` 的烘焙；nullptr = 门关或未烘焙）。
  *              DI initial sampling 与 `rtgi.realtime` 无关，只要求 `rtgi.enabled`。
  * @param rtgiDi 门 `rtgi.di`（ReSTIR DI Stage 2/3a）：true = 装配期领独立灯 buffer 槽
- *               （`Resources::ensureDiLightSlot`，容量 16）+ Renderer 每帧更新。门关 = 零分配。
+ *               （`Resources::ensureDiLightSlot(capacity)`，容量按场景灯数运行期给出）+
+ *               Renderer 每帧更新。门关 = 零分配。
  *               shader 消费者 = deferred `light` pass binding 57（点光源直出）；
- *               前向 `kMaxLights = 8` 不动（点光由 `fillLightData(pointLightsViaDi=true)`
+ *               前向灯数组同样按场景灯数运行期分配（点光由 `fillLightData(pointLightsViaDi=true)`
  *               从前向数组移进 DI 数组，方向光仍走 `shadeLights`）。
  * @param postBakeSlots 烘焙后一次查完的两档阴影档位 + 三枚 TLAS 堆槽（rtao / 接触阴影 /
  *                 前向点光硬阴影）。档位来自 `activeShadowFormPlan()`，本函数把每一档

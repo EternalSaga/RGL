@@ -67,7 +67,7 @@ struct ObjectMatrix
     float4 c0, c1, c2, c3;
 };
 
-// 场景头区（scene data @0，128B）的**类型化载体**（批 S-5，git:docs/archive/constantbuffer_迁移计划.md
+// 场景头区（scene data @0，144B）的**类型化载体**（批 S-5，git:docs/archive/constantbuffer_迁移计划.md
 // §9.2 / §9.4）。与 C++ 写入侧 vkrenderer_impl.cppm writeSceneStaging 的头区三段 memcpy
 // **逐字段对账**（SceneLight / envParams / skyInvVP 各一段，偏移由 scene_data.cppm 的
 // kSceneDataEnvOffset / kSceneDataSkyOffset 派生并 static_assert 钉死）：
@@ -77,16 +77,40 @@ struct ObjectMatrix
 //   · skyInvVP @64    —— inverse(proj·view) 列主序 4 列（天穹反投影 / SSR 反投影 /
 //                        shadow 级联选级取 camRight·camUp 三处同源；字段名 skybox 的来历
 //                        = 已删的 forward skybox pass，契约字段名不动）
-// 头区总 128B（= kSceneDataHeaderBytes，后 16B 是 128B 对齐填充：写入侧不写、读取侧不读）。
+// 头区总 144B（= kSceneDataHeaderBytes）：前三字段 128B 逐字节不变，P2-I I1 在尾追加运行期灯元数据。
+//   · lightCount       @128 —— 本帧前向灯数组有效数量（= scene data 灯存储 buffer count，动态）
+//   · pointShadowWords @132 —— 点光可见度 buffer 的每像素 uint 数（0 = 点光阴影关/旁路）
+//   · renderWidth      @136 —— 渲染网格宽（像素索引 / 点光可见度寻址）
+//   · renderHeight     @140 —— 渲染网格高
 struct SceneHeaderBlock
 {
     SceneLight light;       // @0
     float4 envParams;       // @48
     ObjectMatrix skyInvVP;  // @64
+    uint lightCount;        // @128
+    uint pointShadowWords;  // @132
+    uint renderWidth;       // @136
+    uint renderHeight;      // @140
 };
 
 [[vk::binding(22, 0)]]
 ConstantBuffer<SceneHeaderBlock> sceneHeader;
+
+// 头区运行期灯元数据读取面（P2-I I1：lights.slang / pbr / point_shadow 共用这一份）。
+uint readSceneLightCount()
+{
+    return sceneHeader.lightCount;
+}
+
+uint readScenePointShadowWords()
+{
+    return sceneHeader.pointShadowWords;
+}
+
+uint2 readSceneRenderSize()
+{
+    return uint2(sceneHeader.renderWidth, sceneHeader.renderHeight);
+}
 
 SceneLight readSceneLight()
 {
@@ -748,7 +772,8 @@ struct WaterParamsBlock
 // 分辨率常量，这就是唯一真相源）。
 // 消费者 = transparent.frag 的 transmission 分支：SV_Position.xy 是像素中心（framebuffer
 // 坐标、原点左上），乘 zw 即归一屏幕 uv（Vulkan 纹理 uv 同为左上原点），用于采样
-// transmission_color（binding 55）与 point_shadow（binding 14）。
+// transmission_color（binding 55）。点光可见度按像素坐标读 binding 63 SSBO（尺寸取
+// scene header 的 renderWidth/renderHeight）。
 struct TransmissionParamsBlock
 {
     float4 viewport;  // (width, height, 1/width, 1/height)

@@ -190,14 +190,14 @@ TEST_CASE("RTGI 参数区：Contract 布局 / 区宽 / 尾区相邻关系（变�
 	// 「出厂锚仍逐位」的**结构**理由（像素理由 = 门位 finalParams.x = 0，见下面那条用例）。
 	CHECK(offsetof(RtgiParamsBlock, finalParams) == 128u);
 	CHECK(sizeof(RtgiParamsBlock) == 144u);
-	CHECK(kSceneDataRtgiOffset == 806400u);
+	CHECK(kSceneDataRtgiOffset == 805632u);
 	// B1a 起 RTGI 区之后追加两张表：ObjectSkin @806656（65552B）+ 调色板 @872448（131136B）。
-	CHECK(kSceneDataObjectSkinOffset == 806656u);
-	CHECK(kSceneDataJointPaletteOffset == 872448u);
+	CHECK(kSceneDataObjectSkinOffset == 805888u);
+	CHECK(kSceneDataJointPaletteOffset == 871680u);
 	// P2a：水面区（P1-E2 起 256B，基址不变）之后追加材质扩展表（4097×64B）⟹ buffer 尾随之后移。
-	CHECK(kSceneDataWaterOffset == 1003776u);
-	CHECK(kSceneDataObjectMaterialExtOffset == 1004032u);
-	CHECK(kSceneDataBytes == 1266448u);
+	CHECK(kSceneDataWaterOffset == 1003008u);
+	CHECK(kSceneDataObjectMaterialExtOffset == 1003264u);
+	CHECK(kSceneDataBytes == 1265680u);
 }
 
 TEST_CASE("fillRtgiParams：绝对 AABB − 渲染原点 → 相对 origin（double 域做差）") {

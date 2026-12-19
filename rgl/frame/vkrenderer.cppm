@@ -490,12 +490,14 @@ export class Renderer {
 	 */
 	void createSceneStaging(RGL::Resources& vkResources);
 	/**
-	 * ③.5 scene data 上传（Phase 5 批次 2，全项目首个每帧动态 GPU 数据）：CPU 写
-	 * staging[frameSlot] 头 128B（光参数@0 / env@48 / skyInvViewProj@64）+ 对象矩阵表
-	 * @128 + 多灯数组尾区@262656（Phase 7 D3）。本 slot fence 已在 ① wait（f-2 帧命令
-	 * 跑完，staging 不再被读），写安全；录制期 vkCmdCopyBuffer 拷进 device buffer。
-	 * 容量契约（objectMatrices ≤ kSceneMatrixCapacity、lightCount ≤ kMaxLights）由 main
-	 * 启动期检查，此处防御性再校验。
+	 * Phase 7 D3 改：多灯数组（运行期容量，P2-I I1 起迁出 scene data 到独立 storage buffer，
+	 * `fillLightData` 按灯实体数/最大下标分配；不再有 8 槽截断）。
+	 * ③.5 scene data 上传（Phase 5 批次 2）：CPU 写 staging[frameSlot] 头 144B（光参数@0 /
+	 * env@48 / skyInvViewProj@64 / 灯元数据@128）+ 对象矩阵表 @128 区起（无尾区灯数组）。
+	 * 本 slot fence 已在 ① wait（f-2 帧命令跑完，staging 不再被读），写安全；录制期
+	 * vkCmdCopyBuffer 拷进 device buffer。容量契约（objectMatrices ≤ kSceneMatrixCapacity）
+	 * 由 main 启动期检查，此处防御性再校验；前向灯 staging 超运行期容量在
+	 * `updateForwardLightBuffer` 显式报错（不截断）。
 	 * @param list 每帧绘制列表（sceneData：light/envParams/skyInvViewProj/objectMatrices/灯数组）
 	 * @param frameSlot 本帧 staging slot 下标
 	 * @return void；超容量 → Error（Phase 5/7 契约，main 启动检查被绕过的兜底）
@@ -790,6 +792,10 @@ export class Renderer {
 	/** 批 11.6d-2：pass 循环头部 EVSSM sandwich（与 izbLightPassPre 同位）——仅
 	 *  deferred light pass 录矩派生 + 7 级 mip 链（图外 compute，其余 pass 零命令）。 */
 	void evssmLightPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass);
+	/** P2-I I1：点光可见度 storage buffer 的 pass 级 buffer 同步。
+	 *  `point_shadow` pass 前发「旧读者 → 本帧写」WAR；`light` pass 前发「写 → 读者」RAW
+	 *  （light 与随后的 transparent 同读）。门关/未激活 = 首行早退零命令。 */
+	void pointShadowPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass);
 	/** 批 14.5 FSR 帧首段（与 evssmPreFrame 同位、同在其**之后**，让首帧懒构造的显存
 	 *  被 `logFirstFrameMemory` 计入）。门开且图里两个输入附件齐备时构造 FsrUpscaler；
 	 *  渲染网格变化 ⟹ 重建（vendor 内部共享图按 maxRenderSize 定尺寸，**时域历史全丢**）。
@@ -1184,6 +1190,9 @@ export class Renderer {
 	// scene data staging ring（Phase 5 批次 2，见 createSceneStaging；slot 数 =
 	// FrameSession::kFramesInFlight，与帧 slot 一一对应）
 	std::array<RGL::VmaBuffer, FrameSession::kFramesInFlight> sceneStaging;
+	// P2-I I1：前向灯数组 staging ring（容量 = Resources::forwardLightBytes；每帧槽一份，
+	// device buffer 写入 = recordFixedDataPath 的 vkCmdCopyBuffer）。
+	std::array<RGL::VmaBuffer, FrameSession::kFramesInFlight> forwardLightStaging;
 	// DI 灯 staging ring（门 rtgi.di 开才分配；每帧槽一份 ⟹ CPU 写本帧槽时上一帧 GPU
 	// 读的还是另一份。device buffer 的写入 = recordFixedDataPath 的 vkCmdCopyBuffer）。
 	std::array<RGL::VmaBuffer, FrameSession::kFramesInFlight> diLightStaging;

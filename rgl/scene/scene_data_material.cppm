@@ -23,7 +23,7 @@ import scene_forward_types_generated;  // ObjectMaterialExt（stride 的唯一�
 namespace RGL {
 
 /** 材质扩展表在 scene data buffer 中的字节偏移（256B 对齐）。 */
-export inline constexpr uint32_t kSceneDataObjectMaterialExtOffset = 1004032;
+export inline constexpr uint32_t kSceneDataObjectMaterialExtOffset = 1003264;
 /** 条目字节数 = 生成 struct 的 sizeof（shader 侧由反射实查，C++ 侧漂移即编译失败）。 */
 export inline constexpr uint32_t kSceneDataObjectMaterialExtStride = sizeof(ObjectMaterialExt);
 /** 可用容量与其余 per-object 表相同（都按 objectIndex 索引 ⟹ 容量必须一致）。 */
@@ -44,7 +44,7 @@ static_assert(kSceneDataObjectMaterialExtCapacity == 4096,
 	"usable capacity must stay 4096 (the sentinel widens the REGION, never the capacity)");
 static_assert(kSceneDataObjectMaterialExtOffset % 256 == 0,
 	"material-ext region base must be 256B aligned (subrange descriptor VUID-12351)");
-static_assert(kSceneDataObjectMaterialExtSentinelOffset == 1266176,
+static_assert(kSceneDataObjectMaterialExtSentinelOffset == 1265408,
 	"sentinel absolute address drifted (hand-computed: base 1004032 + 4096×64)");
 
 }  // namespace RGL

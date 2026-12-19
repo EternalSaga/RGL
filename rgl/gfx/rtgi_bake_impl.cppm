@@ -23,7 +23,8 @@ import vk_device;
 import vk_resources;
 import shader;                             // makeMappedCompute + HeapSlot（descriptor heap 映射入口）
 import compute_push_types_generated;       // RtgiProbeGridPush（反射生成物，布局有出处）
-import lights_types_generated;             // LightArrayBlock（命中面灯数组的整块契约）
+import lights_types_generated;             // GpuLight（灯 storage buffer 元素契约）
+import scene_forward_types_generated;      // SceneHeaderBlock（灯头 UBO 快照）
 import env_sh;                             // 债-172：buildIcoSkyTable / icoSkyTableFilled（rlbase 纯数学）
 import image_codec;                        // decodeHdr（天空表的输入；同 rt_gt_sky 的解码口径）
 import rtgi_probe_grid_types_generated;    // RtgiProbeGridCell / RtgiProbeGridColor / RtgiSky*（落盘布局两侧同源）
@@ -232,7 +233,8 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		.maskStatBytes = sizeof(RtgiProbeGridMaskStat)
 			* static_cast<vk::DeviceSize>(input.instanceCount),
 		.uvBytes = uvBytes,
-		.lightBytes = sizeof(LightArrayBlock)};
+		.lightBytes = sizeof(GpuLight) * std::max<size_t>(1, input.lights.size()),
+		.lightHeaderBytes = sizeof(SceneHeaderBlock)};
 	auto buffers = allocateBakeBuffers(dev, resources, sizes);
 	if (!buffers)
 		return std::unexpected(std::move(buffers).error());
@@ -246,7 +248,7 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	const auto slots = registerBakeSlots(resources, dev, *buffers, sizes, input);
 	if (!slots)
 		return std::unexpected(std::move(slots).error());
-	const std::array<uint32_t, 18>& slotIds = slots->ids;
+	const std::array<uint32_t, 19>& slotIds = slots->ids;
 	// ③ shader object（binding **变量名** 键，号查构建期接口表；两档共用同一枚——差异全在
 	//   push，cells 复用由两档各自的 waitIdle 串行，见 Impl::shader 注释）。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
@@ -268,6 +270,8 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		// 命中面着色的灯数组（UBO 快照，启动期由 registry/SceneEnv 收集；理由 →
 		// RtgiBakeInput::lights 段）。
 		{"lightArray", HeapSlot{slotIds[17]}},
+		// P2-I I1：SceneHeaderBlock UBO 快照（readLightCount 走 header.lightCount）。
+		{"sceneHeader", HeapSlot{slotIds[18]}},
 	};
 	shader.emplace(makeMappedCompute(dev,
 		"generated_shaders/rtgi_probe_grid.comp.spv", bindings,

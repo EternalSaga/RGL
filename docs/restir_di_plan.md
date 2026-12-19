@@ -1,5 +1,11 @@
 # ReSTIR DI 接入计划（对账 / 分阶段）
 
+> **2026-12-19 P2-I I1 更新**：灯数据容量已从固定槽位解耦——前向灯数组与 DI 灯 buffer 都改为
+> 按场景灯数运行期分配的 `StructuredBuffer<GpuLight>`（DI 不再固定 16 槽，前向不再固定 8 槽，
+> scene data 尾区旧灯数组已删）。下文 §2.4 / Stage 2 中 `kMaxLights = 8`、`kDiLightMaxLights = 16`
+> 与「前向不动」的句子是 2026-11-12 立项时口径，保留作历史记录；当前契约见 `docs/画质提升_plan.md`
+> §4.I / §7 与 `rgl/gfx/vkresources_lights.cppm` / `vkresources_di_lights.cppm`。
+
 ## 0. 规格固定
 
 | 内容 | 规格章节 |

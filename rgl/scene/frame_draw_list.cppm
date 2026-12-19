@@ -174,17 +174,17 @@ export struct SceneFrameData {
 	// 否则它的物体自身速度进不了速度附件（TAA/FSR 拖影）。门关 = 空 span = 零新增 draw。
 	// 生命周期同 objectMatrices（RenderListState 帧局部存储，活到录制结束）。
 	std::span<const uint8_t> movedObjectSlots;
-	// Phase 7 D3：多灯数组（scene data 尾区 kSceneDataLightArrayOffset，4B count@base +
-	// GpuLight[count]@base+16，契约见 lights.slang / lights_schema.lua）。lightCount=0 时
-	// 该区不写。scene data 头 @0 单灯（eyePos/ambient 共享项）与之独立填，消费方见
-	// scene.slang readSceneLight。
+	// P2-I I1：前向灯数组（运行期容量，每帧由 fillLightData 按灯实体数填；不再有 8 槽上限）。
+	// lightCount = 有效槽数；写入端（Renderer::updateForwardLightBuffer 的调用点）显式校验
+	// 不超过 Resources::forwardLightCapacity；超了报错不截断。scene data 头 @0 单灯
+	// （eyePos/ambient 共享项）与之独立填，消费方见 scene.slang readSceneLight。
 	uint32_t lightCount = 0;
-	std::array<GpuLight, kMaxLights> lightArray{};
-	// DI 专用灯数组（Stage 2，`docs/restir_di_plan.md`）：容量 16（覆盖 bistro 12），**独立于**
-	// 前向 `kMaxLights = 8`。字段 = 同一反射契约 `GpuLight`；消费者 = Stage 3 的 DI initial
-	// sampling（本刀零消费者）。`fillLightData` 每帧**先清零再写**（不留上帧残值）。
+	std::vector<GpuLight> lightArray;
+	// DI 专用灯数组（Stage 2，`docs/restir_di_plan.md`）：容量由 Resources::ensureDiLightSlot
+	// 按场景灯数运行期分配（不再固定 16）。字段 = 同一反射契约 `GpuLight`；fillLightData 每帧
+	// 重新填满（不留上帧残值）。
 	uint32_t diLightCount = 0;
-	std::array<GpuLight, kDiLightMaxLights> diLightArray{};
+	std::vector<GpuLight> diLightArray;
 	// Phase 11 批 11.2：级联阴影光空间 VP（scene data 尾区 kSceneDataShadowMatrixOffset，
 	// 索引 = cascade 号，列主序，shader scene.slang readShadowViewProj 消费）。区容量 =
 	// kSceneShadowCascadeCount（一次留够 4 槽，见 scene_data.cppm 该区注释）；5a-1 只写

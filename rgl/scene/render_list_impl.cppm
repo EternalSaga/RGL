@@ -572,13 +572,26 @@ Light fillLightData(entt::registry& rg, const glm::dvec3& cameraPosition,
 	// 灯 entity 化（Phase 7，ECS 规范 3）：灯 = entity（Light 组件），画不画 = 实体有无。
 	// 收集**不依赖 view 迭代序**（无保证）——按 Light.index 显式落槽：primary = index 0
 	//（写 scene data 头 @0 单灯，deferred light/highlight/ssr/shadow 经 readSceneLight 取共享
-	// eyePos/ambient）；延迟灯数组按 index 填（≤ kMaxLights，尾区
-	// @kSceneDataLightArrayOffset，契约 lights.slang）。lightEntityCount 每帧算（非启动期常量）
-	// = 留“运行时增删灯”接缝。
-	// 🔴 两个数组必须填成**零辐亮度**的灯，不能只写 `{}`：`Light` 有默认成员初值
-	//（intensity=3 / color≈白），`std::array<Light>{}` 会把这些**亮**默认值留在被跳过的槽里。
-	// 以前每个槽都会被真实灯覆盖所以没暴露；`pointLightsViaDi` 开始**跳过**点光/方向光后，
-	// 被跳过的槽就变成"一盏默认的 3×白灯"——DI 与 forward 各白拿一盏，画面白天而配置里全是 0。
+	// eyePos/ambient）；灯数组按 index 填（P2-I I1：容量由灯实体最大下标运行期决定，
+	// **无截断**；存储容量由 Resources 按场景灯数分配，超预算在 staging 写端显式报错）。
+	// 两趟 view 遍历：第一趟只数实体数/最大下标/主灯（不依赖迭代序的显式下标落槽，同旧契约）。
+	Light primary{};  // 无灯时 = 默认 Light{}（同旧 empty() 分支）
+	uint32_t lightEntityCount = 0;
+	uint32_t maxLightIndex = 0;
+	bool anyLight = false;
+	rg.view<Light>().each([&](const Light& L) {
+		++lightEntityCount;
+		if (L.index == 0)
+			primary = L;
+		if (!anyLight || L.index > maxLightIndex)
+			maxLightIndex = L.index;
+		anyLight = true;
+	});
+	// 槽数取 max(实体数, 最大下标+1)：无灯=0；顺序 index 0..N-1 = N；重复 index 保留
+	// 旧行为（count 仍按实体数、后写覆盖先写）；index 越界的新旧上限都不再截断。
+	const uint32_t nLights = anyLight ? std::max(lightEntityCount, maxLightIndex + 1u) : 0u;
+	// 🔴 数组必须填成**零辐亮度**的灯，不能只留默认 Light{}：`Light` 默认是 3×白，
+	// 点光分家后跳过槽会变成「一盏默认的 3×白灯」→ DI 与 forward 各白拿一盏（2026-11-21 实测）。
 	// 方向给 (0,-1,0) 而不是 0：`writeGpuLight` 会 normalize，零向量 = NaN。
 	Light zeroLight;
 	zeroLight.direction = glm::vec3(0.0f, -1.0f, 0.0f);
@@ -588,28 +601,19 @@ Light fillLightData(entt::registry& rg, const glm::dvec3& cameraPosition,
 	zeroLight.position = glm::dvec3(0.0);
 	zeroLight.range = 0.0f;
 	zeroLight.type = 0u;
-	std::array<Light, kMaxLights> lightSlot;
-	lightSlot.fill(zeroLight);
-	// DI 独立灯数组（Stage 2）：容量 16，**与前向 8 槽互不影响**。同一趟 view 里按 index 落槽。
-	std::array<Light, kDiLightMaxLights> diSlot;
-	diSlot.fill(zeroLight);
-	Light primary{};  // 无灯时 = 默认 Light{}（同旧 empty() 分支）
-	uint32_t lightEntityCount = 0;
+	std::vector<Light> lightSlot(nLights, zeroLight);
+	std::vector<Light> diSlot(nLights, zeroLight);
 	rg.view<Light>().each([&](const Light& L) {
-		++lightEntityCount;
-		if (L.index == 0)
-			primary = L;
 		// ReSTIR DI 消费点光源时按类型分家：点光只进 DI 数组、方向光只进前向数组。
 		// 🔴 落槽仍按 `Light.index`（不走 view 迭代序）——DI 历史存的是槽下标，
 		// 顺序一变旧下标就指到别的灯（temporal 不报错、只错光）。
 		const bool forwardSlot = pointLightsViaDi ? (L.type == 0u) : true;
 		const bool diSlotWanted = pointLightsViaDi ? (L.type != 0u) : true;
-		if (forwardSlot && L.index < kMaxLights)
+		if (forwardSlot && L.index < nLights)
 			lightSlot[L.index] = L;
-		if (diSlotWanted && L.index < kDiLightMaxLights)
+		if (diSlotWanted && L.index < nLights)
 			diSlot[L.index] = L;
 	});
-	const uint32_t nLights = std::min(lightEntityCount, kMaxLights);
 	// eyePos 是 scene data @12 的 **float 契约**（SceneLight::eyePos，反射生成物钉布局）：
 	// 相对坐标批 4 第二刀起落库的是**相机相对渲染原点**的位置——减法只由 toRelative 做
 	// （点版重载，double 域先减、一次性收窄，顺序承重的论证在 coordinate_rebase.cppm）。
@@ -620,13 +624,13 @@ Light fillLightData(entt::registry& rg, const glm::dvec3& cameraPosition,
 		toRelative(cameraPosition, origin),
 		primary.color * primary.intensity, primary.ambient};
 	out.sceneData.lightCount = nLights;
+	out.sceneData.lightArray.resize(nLights);
 	for (uint32_t i = 0; i < nLights; ++i)
 		writeGpuLight(lightSlot[i], origin, out.sceneData.lightArray[i]);
-	// DI 独立数组：**先清零**再写本帧有效项（`FrameDrawList` 可能是复用对象；不清零 = 上帧
-	// 的灯残值被 Stage 3 读成"本帧还有灯"）。count 与 16 槽容量只影响 Stage 3，前向数组不动。
-	out.sceneData.diLightCount = std::min(lightEntityCount, kDiLightMaxLights);
-	out.sceneData.diLightArray = {};
-	for (uint32_t i = 0; i < out.sceneData.diLightCount; ++i)
+	// DI 独立数组：同一下标空间、同容量；每帧 resize + 全量重写（不留上帧残值）。
+	out.sceneData.diLightCount = nLights;
+	out.sceneData.diLightArray.resize(nLights);
+	for (uint32_t i = 0; i < nLights; ++i)
 		writeGpuLight(diSlot[i], origin, out.sceneData.diLightArray[i]);
 	return primary;
 }

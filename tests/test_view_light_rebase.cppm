@@ -57,7 +57,7 @@ import ecs;                      // projectionSystem（接线）/ RenderExtent
 import scene_context;            // Light / SceneBounds / ViewProjection / RenderOrigin
 import render_list;              // fillLightData（12.3d 接缝）
 import frame_draw_list;          // FrameDrawList
-import lights_types_generated;   // GpuLight / kMaxLights
+import lights_types_generated;   // GpuLight
 
 namespace RGL {
 namespace {

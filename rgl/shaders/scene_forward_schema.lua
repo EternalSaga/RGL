@@ -230,17 +230,22 @@ return {
         },
         -- 迁移批 S-5（§9.5 binding 22）：场景**头区**类型化载体（scene.slang
         -- SceneHeaderBlock，ConstantBuffer<SceneHeaderBlock> 经子范围描述符指向 scene data
-        -- 头区 kSceneDataHeaderOffset = 0，128B = kSceneDataHeaderBytes）。
+        -- 头区 kSceneDataHeaderOffset = 0，144B = kSceneDataHeaderBytes）。
         -- 字段序 = 头区物理序：主光 @0（sizeof(SceneLight) = 48）、env 参数 @48
         -- （= kSceneDataEnvOffset 的派生式，本处把它变成**声明**）、skyInvVP @64
-        -- （= kSceneDataSkyOffset）。后 16B 是 128B 对齐填充（写入侧不写、读取侧不读）。
+        -- （= kSceneDataSkyOffset）；P2-I I1 尾追加运行期灯元数据 @128..143（灯数/点光可见度
+        -- 每像素 uint 数/渲染宽高）——前三字段偏移逐字节不变。
         {
             name = "SceneHeaderBlock",
-            stride = 128,
+            stride = 144,
             attributes = {
-                { name = "light",      type = "SceneLight", offset = 0 },
-                { name = "envParams",  type = "vec4",       offset = 48 },
-                { name = "skyInvVP",   type = "ObjectMatrix", offset = 64 },
+                { name = "light",           type = "SceneLight",   offset = 0 },
+                { name = "envParams",       type = "vec4",         offset = 48 },
+                { name = "skyInvVP",        type = "ObjectMatrix", offset = 64 },
+                { name = "lightCount",      type = "uint",         offset = 128 },
+                { name = "pointShadowWords", type = "uint",        offset = 132 },
+                { name = "renderWidth",     type = "uint",         offset = 136 },
+                { name = "renderHeight",    type = "uint",         offset = 140 },
             },
         },
         -- 迁移批 S-4（§9.5 binding 30）：TAA 区类型化载体（scene.slang TaaParamsBlock，

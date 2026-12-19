@@ -9,7 +9,6 @@ import rlstd;
 import param_registry;        // ParamPage 条目结构
 import asset_table;           // AssetTable/MaterialAsset（材质写通道）
 import param_semantics_generated;  // 面板控件语义元数据（label/range/speed，批 10.6）
-import lights_types_generated;      // kMaxLights（灯槽数组上界）
 import ecs;               // SelectedObject ctx
 import scene_context;     // Light / MaterialRef / SceneEnv 组件与 ctx
 import runtime_config;    // SsrTuning ctx（hot 镜像的另一半）
@@ -264,13 +263,12 @@ std::vector<ParamPage> buildDebugParamPages(entt::registry& rg, RGL::AssetTable&
 		.set = [&env](float v) { env.mipRange = v; }});
 
 	ParamPage lightPage{.name = "灯光"};
-	std::array<Light*, kMaxLights> slots{};
+	// P2-I I1：灯光页不再有 8 槽固定数组；按实际存在的 Light 实体（index 升序）逐盏出控件。
+	std::map<uint32_t, Light*> slots;
 	rg.view<Light>().each([&slots](Light& L) {
-		if (L.index < kMaxLights)
-			slots[L.index] = &L;  // 组件池地址稳定（面板不增删 entity）
+		slots[L.index] = &L;  // 组件池地址稳定（面板不增删 entity）；重复 index 同旧行为后写胜
 	});
-	for (uint32_t i = 0; i < kMaxLights; ++i) {
-		Light* p = slots[i];
+	for (const auto& [i, p] : slots) {
 		if (!p)
 			continue;  // 画不画 = 实体有无（灯位空缺 = 无该 index 的 entity）
 		const std::string tag = std::to_string(i);

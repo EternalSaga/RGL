@@ -320,8 +320,9 @@ export inline glm::dvec3 lightSteppedPosition(const glm::dvec3& base, const Ligh
  * main 启动期 C2b 段按 sceneConfig.lights 顺序创建（scene_config 保证非空：lights 段缺 → 回落
  * [light]）。index = scene.lua lights 列表位（正序契约，显式钉死不靠 view 迭代序）：
  * index 0 = 主光（写 scene data @0 头单灯）；deferred light pass 按 index
- * 落槽遍历全灯（≤ kMaxLights）。type=0 定向（direction 有效，世界空间，消费时归一化）；
- * type=1 点光（position 有效，range 线性衰减）。color×intensity 预乘进 GpuLight.color。
+ * 落槽遍历全灯（运行期容量，无编译期槽上限）。type=0 定向（direction 有效，世界空间，
+ * 消费时归一化）；type=1 点光（position 有效，range 线性衰减）。color×intensity 预乘进
+ * GpuLight.color。
  */
 export struct Light {
 	uint32_t index = 0;                         // scene.lua lights 列表位（正序契约：index 0 = 主光）

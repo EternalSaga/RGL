@@ -20,7 +20,6 @@ import scene_data;
 import shader;
 import compute_registry;
 import compute_push_types_generated;  // RtgiDiInitial/Temporal/Spatial/Final Push
-import lights_types_generated;       // kDiLightMaxLights（push.maxLights）
 import rtgi_restir_offsets;          // createRestirNeighborOffsetTable（spatial 的自有 buffer）
 
 namespace RGL {
@@ -103,6 +102,7 @@ RtgiDiInitial::RtgiDiInitial(DeviceContext& device, Resources& resources,
 	if (!enabled)
 		return;
 	fullExtent = renderExtent;
+	diLightCapacity = std::max(1u, resources.diLightCapacity());
 	// Stage 4a：输出 = 两张 finalized reservoir（moment 档）+ 两张本帧表面历史（signal 档）。
 	const auto res = ensureDiStorages<2>(rtCache, renderExtent, kDiResNames, kRtgiDiReservoirFormat);
 	const auto surf = ensureDiStorages<2>(rtCache, renderExtent, kDiSurfNames, kRtgiSignalFormat);
@@ -145,7 +145,7 @@ void RtgiDiInitial::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pas
 		.fullW = renderExtent.width,
 		.fullH = renderExtent.height,
 		.frameIndex = frameIndex,
-		.maxLights = kDiLightMaxLights,
+		.maxLights = diLightCapacity,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

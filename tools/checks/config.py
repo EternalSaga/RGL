@@ -506,6 +506,7 @@ REFLECTION_SHAPE_TO_SLANG_TYPES = {
     "texture2D": ("Texture2D",),
     "samplerState": ("SamplerState",),
     "constantBuffer": ("ConstantBuffer",),
+    "storageBuffer": ("StructuredBuffer", "RWStructuredBuffer"),
 }
 
 # 面 3（schema 常量 ↔ .slang 字面量）的豁免 schema。

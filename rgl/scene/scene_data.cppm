@@ -7,7 +7,6 @@ export module scene_data;
 import rlstd;
 import rlvk;
 import rllogger;
-import lights_types_generated;  // GpuLight struct + kMaxLights/kGpuLightStride/kSceneDataLightArrayBase
 import scene_forward_types_generated;  // 前向头 SceneLight（C API 反射生成）
 export import scene_data_water;  // 水面 v0 参数区布局常量（本文件只保留与关节调色板尾的连接断言；export = 消费者照旧只 import scene_data）
 export import scene_data_material;  // per-object 材质扩展表（ObjectMaterialExt）布局常量（P2a；同 water 的拆法：主文件只保留派生关系与总字节数）
@@ -85,7 +84,7 @@ export inline constexpr uint32_t kSceneDataEnvOffset = sizeof(SceneLight);
  *  `SceneHeaderBlock::skyInvVP`，批 S-5 起 sky.slang skyClipToWorld / shadow.slang 级联选级
  *  改字段读）。 */
 export inline constexpr uint32_t kSceneDataSkyOffset = 64;
-export inline constexpr uint32_t kSceneDataHeaderBytes = 128;   // light 48 + env 16 + sky invVP 64
+export inline constexpr uint32_t kSceneDataHeaderBytes = 144;   // light 48 + env 16 + sky invVP 64 + lightMeta 16
 // 批 N+1 删掉两枚**子字段槽位**常量：`kSceneDataExposureOffset = 56` / `kSceneDataAoOffset = 60`。
 // 它们表达的是「envParams 这个 vec4 里的第 3、第 4 个 float」，而这件事现在由契约字段
 // `SceneHeaderBlock::envParams.z` / `.w` 说（生成物 + shader 字段读），留两个字节数 = 双源。
@@ -93,7 +92,7 @@ export inline constexpr uint32_t kSceneDataHeaderBytes = 128;   // light 48 + en
 // 是 tests/test_shadow_forward 字节级镜像的取材基址，kSceneDataEnvOffset 是它的派生式。
 static_assert(kSceneDataEnvOffset == 48 && kSceneDataSkyOffset == 64 &&
 	kSceneDataEnvOffset + sizeof(glm::vec4) == kSceneDataSkyOffset &&
-	kSceneDataSkyOffset + sizeof(glm::mat4) == kSceneDataHeaderBytes);
+	kSceneDataSkyOffset + sizeof(glm::mat4) + 4u * sizeof(uint32_t) == kSceneDataHeaderBytes);
 /** 迁移批 S-5：头区**类型化载体与手写偏移常量对账**。字段级对账是**传递**成立的，两侧各钉
  *  一半（引擎 GMF 样式规则 B2 禁带 <cstddef> ⟹ 本文件不能直接用 offsetof，
  *  meshlet_hand_impl.cppm 同款处置）：
@@ -138,33 +137,13 @@ export inline constexpr uint32_t kSceneDataObjectMatrixBytes =
 export inline constexpr uint32_t kSceneDataObjectMatrixSentinelOffset =
 	kSceneDataObjectMatrixOffset + kSceneMatrixCapacity * kSceneMatrixStride;
 
-/** Phase 7 D3：多灯数组区（追加于对象矩阵表之后——@0-128 头逐字节不动，forward/env/sky
- * shader 零改动 diff0）。基址 = 矩阵表尾按 256 取整（= 256 + 4097×64 = 262464 → 262656；批 T0 起表尾多一个哨兵元素）。
- * 消费端（迁移批 3 起）= lights.slang `ConstantBuffer<LightArrayBlock> lightArray`
- * （binding 24，本区**子范围 UBO 描述符**，SceneDataService::ensure 写一次）——shader 侧
- * 零字节字面量。static_assert 的三方同步降为两方 + 测试第三算（lights.slang 字面量已清零
- * = 被钉的第三方不存在了）：本派生式 ↔ 生成常量 kSceneDataLightArrayBase（lights_schema.lua
- * 字面量）↔ tests/test_reflection_layout 独立重推导，矩阵容量/头尺寸单边改动仍被抓住。 */
-export inline constexpr uint32_t kSceneDataLightArrayOffset =
-	alignUp(kSceneDataObjectMatrixOffset + kSceneDataObjectMatrixBytes, kSceneRegionAlign);
-static_assert(kSceneDataLightArrayOffset == kSceneDataLightArrayBase,
-	"scene data light-array offset drifted from lights_schema.lua kSceneDataLightArrayBase");
-/** 灯数组区字节数 = 16B lightCount 头 + kMaxLights × kGpuLightStride（= 16 + 8×64 = 528；
- * 区布局 = lights.slang LightArrayBlock 经反射，与旧字节布局逐字节同）。
- * 🔴 本值是下游 MVP 表基址的派生输入（scene.slang readObjectMvp 字面量 263424 手工同源，
- * 该区暂无独立 assert 链——尺寸漂移由下方 sizeof assert + schema 交叉校验先抓）。 */
-export inline constexpr uint32_t kSceneDataLightArrayBytes = 16u + kMaxLights * kGpuLightStride;
-static_assert(sizeof(LightArrayBlock) == kSceneDataLightArrayBytes,
-	"lights.slang LightArrayBlock (reflection-generated) size out of sync with region bytes");
-
-/** Phase 7b+（NV DGC 规避）：per-object MVP 表区（追加于灯数组之后——既有各区基址
- * 逐字节不动 diff0）。CPU 每帧写（值 = 原 DrawArgs.mvp，位级一致），shader
- * scene.slang readObjectMvp 按 objectIndex 读——DrawArgs 去 mvp 字段后 push 36B（当时值，
- * 后 bindless 化终态 4B，见 kSceneDataDrawTableOffset），
- * 绕 NV DGC PUSH token >83B 多序列挂死（见 git:调试历史）。
- * 基址 = 灯数组尾按 256 取整（262656 + 528 = 263184 → 263424，scene.slang 字面量同值）。 */
+/** Phase 7b+（NV DGC 规避）：per-object MVP 表区（P2-I I1 起紧随对象矩阵表——旧固定
+ * 8 槽灯数组区已删除，灯数据迁到运行期容量 storage buffer；下游区随之整体前移 768B）。
+ * CPU 每帧写（值 = 原 DrawArgs.mvp，位级一致），shader scene.slang readObjectMvp 按
+ * objectIndex 读——DrawArgs 去 mvp 字段后 push 36B（当时值，后 bindless 化终态 4B）。
+ * 基址 = 矩阵表尾按 256 取整（262464 → 262656）。 */
 export inline constexpr uint32_t kSceneDataMvpTableOffset =
-	alignUp(kSceneDataLightArrayOffset + kSceneDataLightArrayBytes, kSceneRegionAlign);
+	alignUp(kSceneDataObjectMatrixOffset + kSceneDataObjectMatrixBytes, kSceneRegionAlign);
 /** MVP 表**区字节数** = (可用容量 + 1 个哨兵元素) × stride（批 T0，§9.9，对象矩阵表同形）。 */
 export inline constexpr uint32_t kSceneDataMvpTableBytes =
 	(kSceneMatrixCapacity + 1u) * kSceneMatrixStride;
@@ -189,8 +168,8 @@ export inline constexpr uint32_t kSceneDataDrawTableSentinelOffset =
 	kSceneDataDrawTableOffset + kSceneMatrixCapacity * kSceneDrawStride;
 // Phase 10 批 10.2a：钉死 scene.slang readObjectDraw 的字面量基址/stride——容量常量若变
 // 而 shader 字面量未同步 = 此处编译报错（shader 侧无编译期反射通道，kTrianglesPerGroup 同纪律）
-static_assert(kSceneDataDrawTableOffset == 525824,
-	"scene.slang readObjectDraw literal 525824 out of sync");
+static_assert(kSceneDataDrawTableOffset == 525056,
+	"scene.slang readObjectDraw literal 525056 out of sync");
 static_assert(kSceneDrawStride == sizeof(ObjectDraw),
 	"scene.slang ObjectDraw (reflection-generated) stride out of sync with table stride");
 
@@ -425,8 +404,8 @@ export inline constexpr uint32_t kSceneDataTaaBytes =
 // 确认 SSR / 湿面 / 簇区间等下游绊线同步）。
 static_assert(kSceneDataTaaBytes == 192u,
 	"TaaParamsBlock (reflection-generated) size out of sync with TAA region bytes");
-static_assert(kSceneDataTaaOffset == 739840,
-	"TAA region base drifted from the documented offset 739840");
+static_assert(kSceneDataTaaOffset == 739072,
+	"TAA region base drifted from the documented offset 739072");
 
 /*
  * 契约字段 `TaaParamsBlock::prevContentShift`（@区基址 + 144）：批 13.5 历史基空间修正
@@ -641,7 +620,7 @@ export inline constexpr uint32_t kSceneDataSsrBytes =
 // 已无字节字面量（迁移批 S-3），搬家时本 assert 红 = 强制确认湿面/簇区间等下游绊线同步。
 static_assert(kSceneDataSsrBytes == 96u,
 	"SsrParamsBlock (reflection-generated) size out of sync with SSR region bytes");
-static_assert(kSceneDataSsrOffset == 740096,
+static_assert(kSceneDataSsrOffset == 739328,
 	"SSR region base drifted from the documented tail offset 740096");
 
 /** Phase 15 批 15.2 子步 A 湿面参数区（2×vec4, 32B）= 身份调制系数 + 空间变化参数
@@ -724,7 +703,7 @@ export inline constexpr uint32_t kSceneDataClusterRangeSentinelOffset =
 	kSceneDataClusterRangeOffset + kSceneDataClusterRangeCapacity * kSceneDataClusterRangeStride;
 // 钉的是「C++ 常量 == 已知的基址/布局」：改 scene_data.cppm 一侧必编译失败（本区暂无
 // shader 字面量消费者，★1-a1 接线时再补 scene.slang 侧字面量的同步注释）。
-static_assert(kSceneDataClusterRangeOffset == 740608,
+static_assert(kSceneDataClusterRangeOffset == 739840,
 	"cluster-range region drifted from the documented tail offset 740608");
 static_assert(kSceneDataClusterRangeStride == 16, "ObjectClusterRange stride drifted from 16B");
 static_assert(kSceneDataClusterRangeCapacity == kSceneMatrixCapacity,
@@ -753,7 +732,7 @@ export inline constexpr uint32_t kSceneDataRtgiBytes = sizeof(RtgiParamsBlock);
 static_assert(kSceneDataRtgiBytes == 144,
 	"RtgiParamsBlock 应为 9×vec4 = 144B（grid/origin/extent/aoParams/surfaceParams + 两个布局占位"
 	" + rtgiGridShift + finalParams）");
-static_assert(kSceneDataRtgiOffset == 806400,
+static_assert(kSceneDataRtgiOffset == 805632,
 	"RTGI 区基址漂了（= 簇区间表末端 806144 按 256 取整后的下一格）");
 
 /**
@@ -773,7 +752,7 @@ export inline constexpr uint32_t kSceneDataObjectSkinBytes =
 	(kSceneDataObjectSkinCapacity + 1u) * kSceneDataObjectSkinStride;
 export inline constexpr uint32_t kSceneDataObjectSkinSentinelOffset =
 	kSceneDataObjectSkinOffset + kSceneDataObjectSkinCapacity * kSceneDataObjectSkinStride;
-static_assert(kSceneDataObjectSkinOffset == 806656,
+static_assert(kSceneDataObjectSkinOffset == 805888,
 	"object-skin region base drifted from 806656 (RTGI tail 806544 aligned to 256)");
 static_assert(kSceneDataObjectSkinBytes == 65552 && kSceneDataObjectSkinStride == 16,
 	"object-skin region must stay (4096+1)×16B");
@@ -795,7 +774,7 @@ export inline constexpr uint32_t kSceneDataJointPaletteBytes =
 	(kSceneDataJointPaletteCapacity + 1u) * kSceneDataJointPaletteStride;
 export inline constexpr uint32_t kSceneDataJointPaletteSentinelOffset =
 	kSceneDataJointPaletteOffset + kSceneDataJointPaletteCapacity * kSceneDataJointPaletteStride;
-static_assert(kSceneDataJointPaletteOffset == 872448,
+static_assert(kSceneDataJointPaletteOffset == 871680,
 	"joint-palette region base drifted from 872448 (object-skin tail 872208 aligned to 256)");
 static_assert(kSceneDataJointPaletteBytes == 131136 && kSceneDataJointPaletteStride == 64,
 	"joint-palette region must stay (2048+1)×64B");
@@ -833,12 +812,11 @@ static_assert(kSceneDataTransmissionOffset
  *  派生式的理由）。 */
 export inline constexpr vk::DeviceSize kSceneDataBytes =
 	kSceneDataTransmissionOffset + kSceneDataTransmissionBytes;
-static_assert(kSceneDataBytes == 1266448, "kSceneDataBytes drifted from the documented 1266448");
+static_assert(kSceneDataBytes == 1265680, "kSceneDataBytes drifted from the documented 1265680");
 
 /** 批 L 布局红线（§9.7）：**所有区基址 256B 对齐**——子范围描述符（§9.2）的唯一前置。
  *  新增区时把基址加进本组（漏加 = 本 assert 红，而不是运行期 VUID 炸）。 */
 static_assert(kSceneDataObjectMatrixOffset % kSceneRegionAlign == 0
-	&& kSceneDataLightArrayOffset % kSceneRegionAlign == 0
 	&& kSceneDataMvpTableOffset % kSceneRegionAlign == 0
 	&& kSceneDataDrawTableOffset % kSceneRegionAlign == 0
 	&& kSceneDataIrradianceOffset % kSceneRegionAlign == 0
@@ -911,12 +889,12 @@ static_assert(kSceneDataObjectMatrixSentinelOffset + kSceneMatrixStride
 /** 哨兵落点的**绝对地址**（手抄字面量 = 第二源）：区大小或任何前区尺寸单边漂移都会在这里炸，
  *  而上面的派生式对那种漂移是"跟着一起漂"的（派生式自己抓不到"整体错位"）。 */
 static_assert(kSceneDataObjectMatrixSentinelOffset == 262400
-		&& kSceneDataMvpTableSentinelOffset == 525568
-		&& kSceneDataDrawTableSentinelOffset == 738816
-		&& kSceneDataClusterRangeSentinelOffset == 806144
-		&& kSceneDataObjectSkinSentinelOffset == 872192
-		&& kSceneDataJointPaletteSentinelOffset == 1003520
-		&& kSceneDataObjectMaterialExtSentinelOffset == 1266176,
+		&& kSceneDataMvpTableSentinelOffset == 524800
+		&& kSceneDataDrawTableSentinelOffset == 738048
+		&& kSceneDataClusterRangeSentinelOffset == 805376
+		&& kSceneDataObjectSkinSentinelOffset == 871424
+		&& kSceneDataJointPaletteSentinelOffset == 1002752
+		&& kSceneDataObjectMaterialExtSentinelOffset == 1265408,
 	"sentinel absolute address drifted (region width or some upstream region changed size)");
 
 /**
@@ -1010,16 +988,6 @@ export class SceneDataService {
 	[[nodiscard]] uint32_t irradianceSlot() {
 		ensure();  // 幂等取号（同 wetSlot）
 		return sceneIrradianceSlot;
-	}
-
-	/**
-	 * 灯数组区 UBO 子范围槽号（迁移批 3，shader 端 binding 24；用法与 wetSlot 同型，
-	 * PipelineBindings::slotSceneLights）。描述符内容 = {buffer 基址 +
-	 * kSceneDataLightArrayOffset, sizeof(LightArrayBlock)} 的 eUniformBuffer。
-	 */
-	[[nodiscard]] uint32_t lightSlot() {
-		ensure();  // 幂等取号（同 wetSlot）
-		return sceneLightArraySlot;
 	}
 
 	/**
@@ -1145,7 +1113,7 @@ export class SceneDataService {
 	/** 区槽总数（含全区 scene.data 本身）= ensure 领槽数 = writeRegionDescriptors 行数。
 	 *  🔴 每迁一区 +1 时**只改这一处**：四张 std::array 都以它取尺寸，漏写描述符行会
 	 *  编译失败（初始化列表元素多于 N），而不是留到运行期读脏槽。 */
-	static constexpr size_t kRegionSlotCount = 18;  // P2a：+MaterialExt(54)；P2b：+Transmission(56)
+	static constexpr size_t kRegionSlotCount = 17;  // P2a：+MaterialExt(54)；P2b：+Transmission(56)；P2-I 删灯数组区(-1)
 
 	/**
 	 * 全部区槽描述符一次写（ensure 领槽后调用；实现见文件下方）。
@@ -1164,7 +1132,6 @@ export class SceneDataService {
 	uint32_t sceneHeaderSlot = 0;  // 头区 UBO 子范围槽号（迁移批 S-5，binding 22）
 	uint32_t sceneWetSlot = 0;   // 湿面区 UBO 子范围槽号（迁移批 1，binding 32）
 	uint32_t sceneIrradianceSlot = 0;  // 辐照度区 UBO 子范围槽号（迁移批 2，binding 27）
-	uint32_t sceneLightArraySlot = 0;  // 灯数组区 UBO 子范围槽号（迁移批 3，binding 24）
 	uint32_t sceneShadowViewProjSlot = 0;  // 阴影 VP 区 UBO 子范围槽号（迁移批 S-1，binding 28）
 	uint32_t sceneShadowParamsSlot = 0;  // 阴影采样参数区 UBO 子范围槽号（迁移批 S-2，binding 29）
 	uint32_t sceneSsrSlot = 0;  // SSR 区 UBO 子范围槽号（迁移批 S-3，binding 31）
@@ -1208,7 +1175,7 @@ if (auto* logger = RLLogger::getInstance())
 				 "minStorageBufferOffsetAlignment={} maxUniformBufferRange={}（kSceneRegionAlign={}）",
 		minUboAlign, minSboAlign, maxUboRange, kSceneRegionAlign);
 constexpr uint32_t kLargestUboRegionBytes = std::max({kSceneDataHeaderBytes,
-	kSceneDataLightArrayBytes, kSceneDataIrradianceBytes, kSceneDataShadowMatrixBytes,
+	kSceneDataIrradianceBytes, kSceneDataShadowMatrixBytes,
 	kSceneDataShadowParamsBytes, kSceneDataTaaBytes, kSceneDataSsrBytes, kSceneDataWetBytes});
 // water 区（P1-E2 起 256B）不是最大 UBO 档，不进上面这张 max 表；容量断言住 scene_data_water.cppm。
 if (minUboAlign == 0 || kSceneRegionAlign % minUboAlign != 0)
@@ -1281,7 +1248,6 @@ inline void SceneDataService::ensure() {
 	sceneHeaderSlot = allocRuntimeSlot("scene.header");  // binding 22：头区（迁移批 S-5）
 	sceneWetSlot = allocRuntimeSlot("scene.wet");  // binding 32：湿面区（迁移批 1）
 	sceneIrradianceSlot = allocRuntimeSlot("scene.irradiance");  // binding 27（迁移批 2）
-	sceneLightArraySlot = allocRuntimeSlot("scene.lights");  // binding 24（迁移批 3）
 	// 迁移批 S-1：阴影光空间 VP 区（UBO 子范围，binding 28）
 	sceneShadowViewProjSlot = allocRuntimeSlot("scene.shadow_vp");  // binding 28
 	// 迁移批 S-2：阴影采样参数区（UBO 子范围，binding 29）
@@ -1330,7 +1296,6 @@ inline void SceneDataService::writeRegionDescriptors() {
 		{base + kSceneDataHeaderOffset, sizeof(SceneHeaderBlock)},  // scene.header — binding 22
 		{base + kSceneDataWetOffset, sizeof(WetParamsBlock)},  // scene.wet — binding 32
 		{base + kSceneDataIrradianceOffset, sizeof(IrradianceBlock)},  // — binding 27
-		{base + kSceneDataLightArrayOffset, sizeof(LightArrayBlock)},  // — binding 24
 		{base + kSceneDataShadowMatrixOffset, sizeof(ShadowViewProjBlock)},  // — binding 28
 		{base + kSceneDataShadowParamsOffset, sizeof(ShadowParamsBlock)},  // — binding 29
 		{base + kSceneDataSsrOffset, sizeof(SsrParamsBlock)},  // — binding 31
@@ -1348,7 +1313,6 @@ inline void SceneDataService::writeRegionDescriptors() {
 		vk::DescriptorType::eUniformBuffer,  // 头区
 		vk::DescriptorType::eUniformBuffer,  // 湿面
 		vk::DescriptorType::eUniformBuffer,  // 辐照度
-		vk::DescriptorType::eUniformBuffer,  // 灯数组
 		vk::DescriptorType::eUniformBuffer,  // 阴影光空间 VP
 		vk::DescriptorType::eUniformBuffer,  // 阴影采样参数
 		vk::DescriptorType::eUniformBuffer,  // SSR
@@ -1363,7 +1327,7 @@ inline void SceneDataService::writeRegionDescriptors() {
 		vk::DescriptorType::eStorageBuffer, vk::DescriptorType::eUniformBuffer,
 		vk::DescriptorType::eUniformBuffer}};  // 关节调色板（B1b）+ 水面参数（53）+ 透射参数（56）
 	std::array<uint32_t, kRegionSlotCount> slots{{sceneHeaderSlot, sceneWetSlot,
-		sceneIrradianceSlot, sceneLightArraySlot, sceneShadowViewProjSlot, sceneShadowParamsSlot,
+		sceneIrradianceSlot, sceneShadowViewProjSlot, sceneShadowParamsSlot,
 		sceneSsrSlot, sceneTaaSlot, sceneObjectMatrixSlot,
 		sceneObjectMvpSlot, sceneObjectDrawSlot, sceneObjectClusterRangeSlot,
 		sceneObjectMaterialExtSlot,

@@ -40,7 +40,7 @@
 //   1 = `rtgi_di_spatial_res1`（M, age, 0, 0）
 //   2 = depth          3 = gbuffer_normal
 //   4 = gbuffer_albedo 5 = gbuffer_metalrough
-//   6 = DI 灯 buffer（`StructuredBuffer<GpuLight>`, 16 槽）
+//   6 = DI 灯 buffer（`StructuredBuffer<GpuLight>`, 运行期容量）
 //   7 = RW `rtgi_di_out`
 //   8 = TLAS（final visibility 那一根射线；0..7 已占用，不挤别的号）
 //   9/10 = RW `rtgi_di_shade_res0/1`（写回 reservoir；帧末 commit → hist）

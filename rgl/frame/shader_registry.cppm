@@ -347,11 +347,9 @@ export class ShaderRegistry {
 	 *        **无条件传入**：特性落图 = `ensureTransmissionColorSlot` 的真槽（C1 之前领），
 	 *        特性关 = 1×1 白纹理槽（`AssetTable::getTexture(0).heapSlot`）⟹ SampleLevel 恒 1.0、
 	 *        不越界。未声明 binding 55 的条目由批 M 过滤裁掉。
-	 * @param pointShadowSlot 点光硬阴影可见度 RGBA8 的 SAMPLED_IMAGE 槽（**binding 14**；
-	 *        `transparent.frag` 的 transmission 分支把它交给 `shadeLights` 的点光分支。
-	 *        ⚠ 不是 light.frag 的 19：簇路径 mesh 阶段占用 19（Tris 流），同一 shader object
-	 *        的 mapping 按 binding 号共享。无条件传入：特性落图 = 真槽，门关 = 1×1 白纹理槽
-	 *        （IEEE 精确旁路）。
+	 * @param pointShadowSlot 点光硬阴影旧 RGBA8 附件的 SAMPLED_IMAGE 槽（历史 **binding 14**；
+	 *        P2-I I1 后 shader 改读 binding 63 可见度 SSBO，本参数仅为既有 descriptor 条目/
+	 *        图形态兼容保留，SPV 未声明该 binding 时由批 M 过滤裁掉）。
 	 * @return 条目下标（新组合 = entries 追加）
 	 */
 	[[nodiscard]] uint32_t addModelEntry(const std::string& specName, uint32_t vertexSlot,
@@ -391,9 +389,8 @@ export class ShaderRegistry {
 	 * @param variant mesh SPV 变体（base/debugOffset/tint，见 MeshletMeshVariant）
 	 * @param transmissionColorSlot 透射背景副本 SAMPLED_IMAGE 槽（binding 55，与
 	 *        addModelEntry 同名同值：特性落图 = 真槽，特性关 = 白纹理槽）
-	 * @param pointShadowSlot 点光硬阴影 SAMPLED_IMAGE 槽（binding 14，同 addModelEntry；
-	 *        ⚠ 刻意不用 light.frag 的 19：簇条目这一侧 binding 19 归 Tris 流，同一 shader
-	 *        object 的 mapping 按 binding 号共享，一个号不能既是 storage buffer 又是 sampled image）
+	 * @param pointShadowSlot 点光硬阴影旧 RGBA8 附件 SAMPLED_IMAGE 槽（历史 binding 14，
+	 *        同 addModelEntry；P2-I I1 后 shader 改读 binding 63 可见度 SSBO，仅作条目兼容）
 	 * @return 条目下标（同键重复调用返回既有下标）
 	 */
 	[[nodiscard]] uint32_t addMeshletEntry(const std::string& specName, uint32_t textureSlot,
@@ -458,11 +455,10 @@ export class ShaderRegistry {
 	 *        旁路（x·1.0 == x 逐位，对 [0,1] 内的有限值与 ±0 都成立）⟹ 出厂截图锚逐位不变。
 	 *        恒绑定、不看门（同 46/47/52 那条纪律：被强制的是 mapping 存在，实测删掉 = 启动期
 	 *        VUID-11292；门关只是 shader 乘 1.0，不是不绑）。
-	 * @param pointShadowSlot 前向点光硬阴影可见度（RGBA8，通道 i = 前向灯槽 i）的 SAMPLED_IMAGE
-	 *        槽（**binding 19**）。恒绑定、不看门（同 17/46/47/52 那条纪律）；门关 = 1×1 白纹理
-	 *        ⟹ `SampleLevel(uv,0)` 恒 1.0（**不能 Load(px)**：1×1 上越界读 0 = 点光被整条杀掉，
-	 *        室内 A/B 实测抓到）⟹ `pointVisibility × 1.0` IEEE 精确旁路。槽号来源 = 装配层
-	 *        `ensurePointShadowSlot`（须先于本条目——mapping 烘后不能换槽）。
+	 * @param pointShadowSlot 点光硬阴影旧 RGBA8 附件的 SAMPLED_IMAGE 槽（历史 binding 19；
+	 *        P2-I I1 后 visibility 改经按灯数伸缩的 `PointShadowWord` storage buffer
+	 *        binding 63 读取，本参数只保留 descriptor 映射兼容，SPV 未声明时过滤不烘）。
+	 *        槽号来源 = 装配层 `ensurePointShadowSlot`（须先于本条目——mapping 烘后不能换槽）。
 	 * @param stateName S4.5 条目名（= 图上 `pass.entryState`）。默认 "light" = 出厂基础条目；
 	 *        变体名由 `variantStateName` 产出，调用点不手写组合。用于去重 / `PipelineEntry.name`
 	 *        / fullscreenStateNames / 日志。
@@ -603,6 +599,7 @@ export class ShaderRegistry {
 	 *  6 = gbuffer_position（SAMPLED_IMAGE 堆槽，`Load` 直取）
 	 *  7 = gbuffer_normal（SAMPLED_IMAGE 堆槽，`Load` 直取）
 	 *  8 = TLAS（ACCELERATION_STRUCTURE 堆槽，唯一来源 = RtgiBake::traceSlots()->tlas）
+	 *  63 = 点光可见度输出 `RWStructuredBuffer<PointShadowWord>`（P2-I I1；按灯数伸缩）
 	 *  no sampler / no depth（本 pass 只 Load G-buffer，不像 ss 档 contact shadow 采深度）。
 	 * 22/24/31/35 = scene data 子范围载体（fillSceneRegionSlots，含 binding 24 灯数组）。
 	 * 🔴 position/normal 两个参数都是 uint32_t：写反不报错，症状是射线原点读到 oct 法线
@@ -1061,8 +1058,8 @@ export class ShaderRegistry {
 			{"contact_shadow_rt", "generated_shaders/light.mesh.spv",
 				"generated_shaders/contact_shadow_rt.frag.spv"},
 			// 前向点光硬阴影（门 configs/shadow.lua 顶层 `point_shadows`，两档 off/rt，出厂 rt）：
-			// 门关图里没有这条 pass、light binding 19 指白纹理；"point_shadow" spec 是门开用的
-			// 那一份（mesh 复用 light.mesh.spv 全屏大三角，只换 point_shadow.frag.spv）。
+			// 门关图里没有这条 pass、header pointShadowWords=0 精确旁路；"point_shadow" spec 是
+			// 门开用的那一份（mesh 复用 light.mesh.spv 全屏大三角，只换 point_shadow.frag.spv）。
 			{"point_shadow", "generated_shaders/light.mesh.spv",
 				"generated_shaders/point_shadow.frag.spv"},
 			{"taa", "generated_shaders/light.mesh.spv",

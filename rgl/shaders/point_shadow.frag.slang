@@ -1,8 +1,9 @@
 // point_shadow.frag.slang —— **前向点光硬阴影**（configs/shadow.lua 顶层
 // `point_shadows = "rt"`，代码默认 `"off"`，出厂 `"rt"`）：每个像素对**每个点光**沿
-// 「表面点 → 灯位」方向追**一条可见性射线**，写一张 RGBA8 附件，**通道 i = 前向灯槽 i**
-// 的可见度（1 = 亮、0 = 被遮挡）。`light.frag` binding 19 采样后，乘到 `shadeLights` 的
-// **点光分支**（`pbr.slang::shadeLights` 的 `gl.params.y > 0.5` 那一支）。
+// 「表面点 → 灯位」方向追一条（或半径 > 0 时一束 8 条）可见性射线，把每盏灯的可见度
+// 打包进按灯数伸缩的 `PointShadowWord` storage buffer（binding 63；每像素 words 个 uint，
+// 每 uint 打包 4 盏灯 8-bit）；`light.frag` / `transparent.frag` 的 `shadeLights` 点光分支
+// （`gl.params.y > 0.5`）按灯下标读回，不再受 RGBA8 四通道 / 旧槽 1..3 上限约束。
 //
 // ## 与接触阴影的分工（互不覆盖，可同时开）
 //
@@ -11,23 +12,25 @@
 // latter = pointVisibility），不是"第三条 AO"、也不是同一张图的两份副本。
 // `ao`/`rtao` 又只乘 IBL 漫反射 / GI 间接漫反射 —— 四者按光照项分工，互不双施。
 //
-// ## 通道布局与边界（第一版刻意不做，写在这里免得被当漏接线）
+// ## 存储布局与边界（P2-I I1 起）
 //
-// 附件 RGBA8 四通道 = 前向灯槽 0..3：**通道 0 = 太阳恒 1.0**（本 pass 不处理定向光），
-// 点光只占 slot 1..3。最多 4 个前向灯槽；`i >= readLightCount()` / 非点光 /
-// 强度 0 / early-out 一律写 1.0（失效方向 = **不压暗**，与 contact shadow 一致）。
+// 可见度输出 = `PointShadowWord` storage buffer（binding 63）：每像素 `words` 个 uint，
+// 每 uint 装 4 盏灯（8-bit/灯，0 = 遮挡、255 = 亮；尾字节 / 越界灯 = 0xFF 不压暗）。
+// `words = ceil(lightCount / 4)` 来自 scene header（0 = 点光阴影关/无灯，本 pass 不写）；
+// 灯下标 = 前向灯数组下标（含方向光在内的完整数组序）。非点光 / 强度 0 / 退化距离 /
+// 天空一律 1.0（失效方向 = **不压暗**，与 contact shadow 一致）。旧 RGBA8 颜色附件仍由
+// 渲染图保留（兼容图形态 / 调试观察前 4 通道），已无 shader 采样消费者。
 // **软点光阴影（P2-H1）**：灯半径 > 0（`GpuLight.params.z` = 场景档 `lights[].radius`）时，
 // 在灯球张开的锥内取 `kSoftPointRays` 条射线平均（半影）；半径 = 0 = 理想点光 = 单条射线，
 // 与旧路径逐位相同。不透明命中 = 0；透射命中（P2b）按 transmission × 体积透射率衰减后继续。
-// **透明段（P2b 起）接收点光可见度**：transparent.frag 的 transmission 分支把本附件交给
-// `shadeLights` 的点光分支（非透射 BLEND 仍传 float4(1.0) = 旧行为逐位不变）。
+// **透明段（P2b 起）接收点光可见度**：transparent.frag 的 transmission 分支读 binding 63
+// 交给 `shadeLights` 的点光分支（非透射 BLEND 仍传 `usePointVisibility=false` = 旧行为逐位不变）。
 //
 // ## 门关 = 逐位不变（本文件存在的红线）
 //
-// 门关（`point_shadows = "off"`）时图里**没有这条 pass**，而 `light.frag` 的 binding 19
-// 指向 **1×1 白纹理**（`AssetTable::getTexture(0).heapSlot` = 纹理段首槽，契约在 texture_pool）
-// ⟹ Load 恒 1.0 ⟹ `pointVisibility × 1.0` 是 **IEEE 精确**的（x·1.0 == x 逐位，对有限值与
-// ±0 都成立，而可见度 ∈ [0,1]）⟹ QA 靶目录（不写本键）的截图锚逐位不变。
+// 门关（`point_shadows = "off"`）时图里**没有这条 pass**，scene header 的 `pointShadowWords`
+// 写 0；`light.frag` binding 63 在门关时指向 16B 占位 buffer，但 `shadeLights` 见 words=0
+// 根本不读它，直接返回点光因子 1.0（IEEE 精确旁路）⟹ QA 靶目录（不写本键）的截图锚逐位不变。
 //
 // ## 蕴含 rtgi.enabled（装配期硬失败，不在这里）
 //
@@ -47,10 +50,11 @@
 //   7 = `gbuffer_normal`（RG16_SNORM oct 法线，`Load` 直取）
 //   8 = TLAS（RtgiBake 烘焙持有的那枚，与 RTAO / contact_shadow_rt 同一枚，不另建）
 //  22 = `scene.slang` 的 `sceneHeader`（本文件不读灯头，import scene 带出）
-//  24 = `lights.slang` 的 `LightArrayBlock`（`readLightCount` / `readGpuLight`，本 pass 的灯位）
+//  24 = `lights.slang` 的 `StructuredBuffer<GpuLight>`（`readLightCount` / `readGpuLight`，本 pass 的灯位）
 //  31 = `scene.slang` 的 `sceneSsr`（本文件不读，import scene 带出）
 //  35 = `scene.slang` 的 `rtgiParams`（只取 `rtgiGridShift.xyz` = 渲染原点 → RT 原点的平移）
 //  54 = `scene_tables.slang` 的材质扩展表（P2b：按候选实例下标查 transmission/volume）
+//  63 = 点光可见度输出 `RWStructuredBuffer<PointShadowWord>`（P2-I I1；按灯数伸缩）
 //
 // 🔴 6/7/8 与 contact_shadow_rt 同号：两者都是各自 pass 的私有绑定，descriptor heap 按
 // 条目映射，不冲突；号若 C++ 侧与 shader 侧不一致，mapping 按 SPV 真声明裁掉 ⟹ 启动期
@@ -65,6 +69,11 @@ import transmission;  // P2b：volumeTransmittance（与 transparent.frag 同一
 [[vk::binding(6, 0)]] Texture2D<float4> positionTex;
 [[vk::binding(7, 0)]] Texture2D<float2> normalTex;
 [[vk::binding(8, 0)]] RaytracingAccelerationStructure g_tlas;
+
+// P2-I I1：可见度输出 = 按灯数伸缩的 storage buffer（binding 63），每像素 words 个 uint，
+// 每 uint 打包 4 盏灯（8-bit/灯，0 = 遮挡、255 = 亮//失效方向不压暗）；words 来自 scene header
+// （0 = 未启用/无灯，本 pass 不写）。颜色附件仍保留（旧 4 通道语义仅供调试观察，不再有采样消费者）。
+[[vk::binding(63, 0)]] RWStructuredBuffer<PointShadowWord> pointVisibilityOut;
 
 // ---- 米制常数（项目世界单位 2026-11-17 归一到米）----
 //
@@ -185,6 +194,46 @@ float tracePointVisibility(float3 origin, float3 dir, float tMax)
     return trans;
 }
 
+/// 单盏灯对像素表面点的可见度（P2-I I1：不再按 slot 1..3 截断，调用方按灯下标遍寻全部灯）。
+/// 非点光 / 强度 0 / 退化距离 = 1.0（失效方向不压暗）；半径 > 0 走固定 N 射线软半影。
+float pointLightVisibility(const GpuLight gl, float3 P, float3 N, float3 P_rt)
+{
+    if (gl.params.y <= kPointLightTypeThreshold)
+        return 1.0;  // 定向光：不归本 pass 管
+    // 强度 0（color 全零）= 不发光 ⟹ 可见度无意义，按 1.0 早退省一条射线。
+    if (dot(gl.color.rgb, gl.color.rgb) <= 0.0)
+        return 1.0;
+    const float3 toLight = gl.position.xyz - P;
+    const float dist = length(toLight);
+    if (dist <= kPointLiftMeters + kPointTMinMeters + kPointTEndMarginMeters)
+        return 1.0;  // 退化距离：终点在抬升之后，TMax <= TMin，按 1.0
+    const float3 L = toLight / max(dist, 1e-4);
+    const float3 origin = P_rt + N * kPointLiftMeters;
+    const float tMax = dist - kPointTEndMarginMeters;
+    // 灯半径（GpuLight.params.z）> 0 = 有面积的灯 ⟹ 在它张开的锥内多采样（软半影）；
+    // 0 = 理想点光 ⟹ 单条射线，与旧路径逐位同。
+    const float radius = gl.params.z;
+    if (radius <= 0.0)
+        return tracePointVisibility(origin, L, tMax);
+    // 灯球对表面点的角半径：sinθ = r / d（d ≤ r 钳到接近半球）。
+    const float sinTheta = min(radius / max(dist, 1e-4), 0.999);
+    const float tanTheta = sinTheta / sqrt(max(1.0 - sinTheta * sinTheta, 1e-6));
+    // 与 L 正交的基（helper 不平行于 L）。
+    const float3 helper = abs(L.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    const float3 t1 = normalize(cross(L, helper));
+    const float3 t2 = cross(L, t1);
+    float sum = 1.0f * 0.0f;
+    for (uint s = 0u; s < kSoftPointRays; ++s)
+    {
+        // 均匀圆盘：径向 sqrt((s+½)/N) + 黄金角方位 ⟹ N 点铺满单位圆盘。
+        const float u = sqrt((float(s) + 0.5) / float(kSoftPointRays));
+        const float phi = float(s) * kGoldenAngle;
+        const float3 d = normalize(L + (t1 * (u * cos(phi)) + t2 * (u * sin(phi))) * tanTheta);
+        sum += tracePointVisibility(origin, d, tMax);
+    }
+    return sum / float(kSoftPointRays);
+}
+
 struct PointShadowInput
 {
     float4 position : SV_Position;  // 像素中心（framebuffer 坐标，xy 可直接当像素号）
@@ -196,67 +245,52 @@ float4 main(PointShadowInput input) : SV_Target0
 {
     // channel 0 = 太阳恒 1.0（本 pass 只管点光，定向光仍走 CSM + contact shadow）。
     float4 visibility = float4(1.0, 1.0, 1.0, 1.0);
-
-    const int2 px = int2(input.position.xy);
+    const uint words = readScenePointShadowWords();
+    if (words == 0u)
+        return visibility;
+    const uint2 renderSize = readSceneRenderSize();
+    const uint2 pU = uint2(input.position.xy);
+    if (pU.x >= renderSize.x || pU.y >= renderSize.y)
+        return visibility;
+    const uint pixelBase = (pU.y * renderSize.x + pU.x) * words;
+    const int2 px = int2(pU);
     // 渲染相对空间（G-buffer 的原生空间）。天空像素 = 位置清 0，与 light.frag 同款判据。
     const float3 P = positionTex.Load(int3(px, 0)).xyz;
     if (dot(P, P) < kSkySqEps)
+    {
+        for (uint w = 0u; w < words; ++w)
+        {
+            PointShadowWord word;
+            word.packed = 0xFFFFFFFFu;
+            pointVisibilityOut[pixelBase + w] = word;
+        }
         return visibility;
-
+    }
     // 射线要在 **RT 原点空间**追（TLAS 的实例矩阵住那个空间，烘焙时冻结的那枚原点），
     // 而 P 住**渲染相对**空间 ⟹ 平移 rtgiGridShift.xyz（= 渲染原点 − RT 原点）。
     // 🔴 用 rtgiGridShift 而不是 surfaceParams.yzw：后者门关写 0 是它有单测钉的既有契约；
     // rtgiGridShift.xyz 无条件写（同 contact_shadow_rt 那条注释）。
     const float3 P_rt = P + readRtgiParams().rtgiGridShift.xyz;
     const float3 N = octDecode(normalTex.Load(int3(px, 0)).xy);
-
-    const uint n = readLightCount();
-    // slot 0 = 太阳（visibility.r 恒 1.0），点光从 slot 1 起，最多到 slot 3。
-    for (uint i = 1; i < 4 && i < n; ++i)
+    const uint lightCount = readSceneLightCount();
+    // 每个像素写 words 个 uint；每 uint 打包 4 盏灯（8-bit/灯，0 = 遮挡、255 = 亮）。
+    for (uint w = 0u; w < words; ++w)
     {
-        const GpuLight gl = readGpuLight(i);
-        if (gl.params.y <= kPointLightTypeThreshold)
-            continue;  // 定向光：不归本 pass 管
-        // 强度 0（color 全零）= 不发光 ⟹ 可见度无意义，按 1.0 早退省一条射线。
-        if (dot(gl.color.rgb, gl.color.rgb) <= 0.0)
-            continue;
-
-        const float3 toLight = gl.position.xyz - P;
-        const float dist = length(toLight);
-        if (dist <= kPointLiftMeters + kPointTMinMeters + kPointTEndMarginMeters)
-            continue;  // 退化距离：终点在抬升之后，TMax <= TMin，按 1.0
-
-        const float3 L = toLight / max(dist, 1e-4);
-        const float3 origin = P_rt + N * kPointLiftMeters;
-        const float tMax = dist - kPointTEndMarginMeters;
-        // 灯半径（GpuLight.params.z）> 0 = 有面积的灯 ⟹ 在它张开的锥内多采样（软半影）；
-        // 0 = 理想点光 ⟹ 单条射线，与旧路径逐位同。
-        const float radius = gl.params.z;
-        if (radius > 0.0)
+        uint packed = 0xFFFFFFFFu;
+        for (uint c = 0u; c < 4u; ++c)
         {
-            // 灯球对表面点的角半径：sinθ = r / d（d ≤ r 钳到接近半球）。
-            const float sinTheta = min(radius / max(dist, 1e-4), 0.999);
-            const float tanTheta = sinTheta / sqrt(max(1.0 - sinTheta * sinTheta, 1e-6));
-            // 与 L 正交的基（helper 不平行于 L）。
-            const float3 helper = abs(L.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-            const float3 t1 = normalize(cross(L, helper));
-            const float3 t2 = cross(L, t1);
-            float sum = 0.0;
-            for (uint s = 0u; s < kSoftPointRays; ++s)
-            {
-                // 均匀圆盘：径向 sqrt((s+½)/N) + 黄金角方位 ⟹ N 点铺满单位圆盘。
-                const float u = sqrt((float(s) + 0.5) / float(kSoftPointRays));
-                const float phi = float(s) * kGoldenAngle;
-                const float3 d = normalize(L
-                    + (t1 * (u * cos(phi)) + t2 * (u * sin(phi))) * tanTheta);
-                sum += tracePointVisibility(origin, d, tMax);
-            }
-            visibility[i] = sum / float(kSoftPointRays);
+            const uint i = w * 4u + c;
+            if (i >= lightCount)
+                break;  // 尾字节保持 0xFF（失效方向 = 不压暗）
+            const float vis = pointLightVisibility(readGpuLight(i), P, N, P_rt);
+            const uint byte = uint(saturate(vis) * 255.0 + 0.5);
+            packed = (packed & ~(0xFFu << (c * 8u))) | (byte << (c * 8u));
+            if (i < 4u)
+                visibility[i] = vis;  // 颜色附件保留旧 4 通道观察面（无采样消费者）
         }
-        else
-        {
-            visibility[i] = tracePointVisibility(origin, L, tMax);
-        }
+        PointShadowWord word;
+        word.packed = packed;
+        pointVisibilityOut[pixelBase + w] = word;
     }
     return visibility;
 }

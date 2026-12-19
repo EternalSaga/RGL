@@ -6855,8 +6855,8 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 		CHECK(tmp.find("if (hist.age >= push.maxHistoryLength)") == std::string::npos);
 		CHECK(tmp.find("hist.age >= float(push.maxHistoryLength)") == std::string::npos);
 		// 🔴 反向：**那道永不触发的位宽上限护栏**不许回来（`kMaxReservoirM = 0x3fff` 是旧打包
-		// 布局的 14 位痕迹；historyLimit 吃**当帧初始**的 cur.M = 恒 16 槽 ⟹ 上限 20×16 = 320，
-		// 永远够不着 16383）。判据面 = DI 四条 pass，常量名与那个数各出现 **0 次**。
+		// 布局的 14 位痕迹；测试档 historyLimit 吃**测试 initial** 的 cur.M = 16 槽 ⟹ 上限 20×16 = 320，
+		// 永远够不着 16383；生产容量已由 P2-I I1 改为运行时 scene 灯数）。判据面 = DI 四条 pass，常量名与那个数各出现 **0 次**。
 		{
 			const auto noBitWidthClamp = [](const std::string& src, const char* tag) {
 				CHECK_MESSAGE(countAll(src, "kMaxReservoirM") == 0, tag << ": kMaxReservoirM 回来了");

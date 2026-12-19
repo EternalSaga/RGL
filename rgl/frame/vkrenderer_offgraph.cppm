@@ -672,6 +672,9 @@ void Renderer::replayIzbMaskSegment(vk::raii::CommandBuffer& cmd, const FrameDra
 std::expected<void, Error> Renderer::ensureOffscreenAttachments(vk::Extent2D extent,
 		uint64_t frame, std::vector<RtAttachment*>& offscreenRt) {
 	auto z = zone("drawFrame.offscreen");  // 批 9.5 观测：offscreen RT 幂等 ensure（稳态 = 查表）
+	// P2-I I1：点光可见度 buffer 随渲染 extent 刷新（尺寸/active 不变 = 幂等空转）。
+	if (auto refreshed = resources->refreshPointVisibilityBuffer(extent); !refreshed)
+		return std::unexpected(refreshed.error());
 	offscreenRt.assign(renderGraph.attachments.size(), nullptr);
 	// 到期退役收割（安全点语义：本函数跑在 beginFrame 围栏之后，due 帧的 GPU 引用已终结）
 	rtCache->processRetired(frame);
@@ -747,6 +750,44 @@ std::expected<void, Error> Renderer::ensureOffscreenAttachments(vk::Extent2D ext
 		}
 	}
 	return {};
+}
+
+/** P2-I I1：点光可见度 SSBO 的 pass 级 buffer 同步（见 vkrenderer.cppm 声明）。 */
+void Renderer::pointShadowPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass) {
+	if (!resources->pointVisibilityActive())
+		return;
+	const VkBuffer handle = resources->pointVisibilityBufferHandle();
+	if (handle == VK_NULL_HANDLE)
+		return;
+	const auto emit = [&](vk::PipelineStageFlags2 srcStage, vk::AccessFlags2 srcAccess,
+		vk::PipelineStageFlags2 dstStage, vk::AccessFlags2 dstAccess) {
+		vk::BufferMemoryBarrier2 bar{};
+		bar.srcStageMask = srcStage;
+		bar.srcAccessMask = srcAccess;
+		bar.dstStageMask = dstStage;
+		bar.dstAccessMask = dstAccess;
+		bar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		bar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		bar.buffer = handle;
+		bar.offset = 0;
+		bar.size = VK_WHOLE_SIZE;
+		vk::DependencyInfo dep{};
+		dep.setBufferMemoryBarriers(bar);
+		cmd.pipelineBarrier2(dep);
+	};
+	if (pass.state == "point_shadow") {
+		// 上一帧/本轮旧读者 → 本帧 fragment 写（WAR）。
+		emit(vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eComputeShader,
+			vk::AccessFlagBits2::eShaderRead,
+			vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eComputeShader,
+			vk::AccessFlagBits2::eShaderWrite);
+	} else if (pass.state == "light") {
+		// point_shadow 写 → light/transparent 读（RAW）。
+		emit(vk::PipelineStageFlagBits2::eAllGraphics,
+			vk::AccessFlagBits2::eShaderWrite,
+			vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eComputeShader,
+			vk::AccessFlagBits2::eShaderRead);
+	}
 }
 
 std::optional<Renderer::FsrInputs> Renderer::fsrInputs() {

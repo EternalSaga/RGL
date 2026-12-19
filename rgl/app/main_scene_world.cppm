@@ -306,7 +306,8 @@ struct PreBakeConsumerSlots {
 	uint32_t aoSlot = 0u;
 	/** 透射背景副本的 binding 55 采样槽（P2b；nullopt = 特性没落图 ⟹ 条目绑白纹理）。 */
 	std::optional<uint32_t> transmissionColorSlot;
-	/** 点光硬阴影的 binding 14 采样槽（P2b；nullopt = 点光阴影没落图 ⟹ 条目绑白纹理）。 */
+	/** 点光硬阴影旧 RGBA8 附件的采样槽（P2-I I1 后 shader 改读 binding 63 可见度 SSBO；
+	 *  参数保留作 legacy 条目映射，nullopt = 点光阴影没落图 ⟹ 不传槽）。 */
 	std::optional<uint32_t> pointShadowSlot;
 };
 
@@ -317,8 +318,9 @@ struct PreBakeConsumerSlots {
  *
  * 三段代码在搬之前各自带一条注释，而三条说的是**同一句话**（原文在两处出现：
  * 「🔴 **必须在 C1 之前领**，与上面 binding 52 同一条时序契约」）：
- *  ① 消费者 `transparent.frag` / `light.frag` 的 binding 46/52/57（P2b 起再加透明段的
- *    55/14）是在 C1 由 `addModelEntry` **烘进 mapping** 的，而 mapping 烘后不能换槽 ⟹
+ *  ① 消费者 `transparent.frag` / `light.frag` 的 binding 46/52/57/63（P2b 透明段另有 55）、
+ *    旧点光 RGBA8 兼容槽 14/19，是在 C1 由 `addModelEntry` / `addLightEntry` **烘进 mapping**
+ *    的，而 mapping 烘后不能换槽 ⟹
  *    槽号必须先于 C1 落定；领晚了不报错，只是条目里指的是另一张图
  *    （`ensureAoSlot` 按名缓存，同尺寸/格式返回同槽，所以"漂"的现场是拿到**不同规格**的
  *    那张，静默）。
@@ -362,8 +364,9 @@ PreBakeConsumerSlots wirePreBakeConsumerSlots(RenderTargetCache& rtCache,
 		out.transmissionColorSlot = orThrow(
 			ensureTransmissionColorSlot(rtCache, swapchain.getRenderExtent()),
 			"transmission_color 采样槽（binding 55）领取失败").sampled;
-	// P2b：点光可见度槽同理提前（binding 14 在 C1 烘进映射）。幂等：assembleBackEnd 的
-	// wirePostBakeTlasSlots 之后还会 ensure 同名同尺寸，命中缓存返回同槽。
+	// P2b：点光可见度旧 RGBA8 附件槽同理提前（历史 binding 14 在 C1 烘进映射；该槽已不被
+	// 新 SPV 采样，保留仅为图/条目兼容）。幂等：assembleBackEnd 的 wirePostBakeTlasSlots
+	// 之后还会 ensure 同名同尺寸，命中缓存返回同槽。
 	if (graph.pointShadowDecorated)
 		out.pointShadowSlot = orThrow(ensurePointShadowSlot(rtCache, swapchain),
 			"point_shadow RT 创建失败");
@@ -682,6 +685,22 @@ int runFrameLoop(entt::registry& registry, RenderBackEnd& backEnd, AssetTable& a
 	return 0;
 }
 
+/** P2-I I1：确保前向灯 storage buffer（容量 = 场景灯数）并返回容量。 */
+uint32_t ensureForwardLightStorage(Resources& vkResources, const SceneConfig& scene) {
+	const uint32_t lightCapacity = std::max<uint32_t>(1u,
+		static_cast<uint32_t>(scene.lights.size()));
+	orThrow(vkResources.ensureForwardLightBuffer(lightCapacity),
+		"lights.forward 灯 buffer 创建失败");
+	return lightCapacity;
+}
+
+/** P2-I I1：确保点光可见度 storage buffer（规格随图事实/渲染网格）。 */
+void ensurePointVisibilityStorage(Resources& vkResources, Swapchain& vkSwapchain,
+	uint32_t lightCapacity, bool pointShadowDecorated) {
+	orThrow(vkResources.ensurePointVisibilityBuffer(vkSwapchain.getRenderExtent(), lightCapacity,
+		pointShadowDecorated), "lights.point_visibility buffer 创建失败");
+}
+
 /**
  * 单个场景世界的**一次装配 + 帧循环**（运行期换场的最小单元；本分区 = main:scene_world）。
  *
@@ -810,10 +829,14 @@ int runSceneWorld(SceneWorldIo& io) {
 	// 相对顺序全部保持不变（只移动这一段）。
 	auto assets = uploadModelAssets(vkDevice, vkResources, samplers, assetTable, configs.scene,
 		configs.runtime.meshletAssets, meshletAssets, meshletGeometry);
-	// 早图（含资源名注册 / water plan / 门组合自检，定义在 main:graph）：
-	// S4b-3b：includeMeshletCull=false——cull 服务/items 要等 C1 之后才有，终图在
-	// wireMeshletPostRegistration 之后由 finalizeMeshletCullGraph 替换（slot 兼容核对通过才换）。
-	auto graphResult = compileEarlyGraph(configs.runtime, graphCapability, vkDevice, assets);
+	// P2-I I1：灯存储容量 = 场景灯数（运行期容量；无编译期 8/16 槽上限）。
+	const uint32_t lightCapacity = ensureForwardLightStorage(vkResources, configs.scene);
+	// 早图（含资源名注册 / water plan / 门组合自检，定义在 main:graph）。
+	auto graphResult = compileEarlyGraph(configs.runtime, graphCapability, vkDevice, assets,
+		lightCapacity);
+	// 点光可见度 storage buffer（binding 63）按渲染网格 × 灯容量分配；未落图 = 16B 占位。
+	ensurePointVisibilityStorage(vkResources, vkSwapchain, lightCapacity,
+		graphResult.pointShadowDecorated);
 	// Renderer 构造下移至 deferred G-buffer RT / light 管线就绪之后（deferred 模式需在构造前
 	// addLightEntry 供 Renderer 取 light 管线下标）；compiledGraph 此时保持存活（下方 move 进 Renderer）
 

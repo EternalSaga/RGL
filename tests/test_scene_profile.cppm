@@ -337,20 +337,20 @@ TEST_CASE("scene_profile：反向用例逐条点名关键键（未知键/类型/
 		CHECK(r.error().message.find("type=1") != std::string::npos);
 	}
 
-	// 点光超过 7 盏（太阳 index 0 + 8 点光 = 9 > kMaxLights 8）：消息点名上限
-	{
-		TempProfileRoot t("too_many_lights");
+	// P2-I I1：灯数不再有 8/16 编译期上限——8 / 32 盏点光均应解析成功（太阳 + 点光）。
+	for (const int pointCount : {8, 32}) {
+		TempProfileRoot t("many_lights");
 		t.writeScene("return { scene_profile = \"p\" }\n");
 		std::string body = "return { entities = { { type = \"proc_box\" } }, lights = {\n";
-		for (int i = 0; i < 8; ++i)
+		for (int i = 0; i < pointCount; ++i)
 			body += "  { type = 1, position = { 0, 0, 0 } },\n";
 		body += "} }\n";
 		t.writeProfile("p", body);
 		auto r = loadSceneConfig(t.scenePath());
-		REQUIRE_FALSE(r.has_value());
-		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
-		CHECK(r.error().message.find("上限 8") != std::string::npos);
-		CHECK(r.error().message.find("DI 16") != std::string::npos);
+		REQUIRE(r.has_value());
+		CHECK(r->lights.size() == static_cast<size_t>(pointCount + 1));
+		for (int i = 1; i <= pointCount; ++i)
+			CHECK(r->lights[static_cast<size_t>(i)].type == 1u);
 	}
 }
 

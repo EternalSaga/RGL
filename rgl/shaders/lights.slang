@@ -1,23 +1,16 @@
-// lights.slang — Phase 7 D3：多灯数据契约（第 4 条反射管线）
+// lights.slang — 多灯数据契约（前向/透明/DI 元素/RTGI 命中着色共用）
 //
-// scene data buffer 尾部**灯数组区**的单一真相源。
-// deferred light.frag 先 readLightCount()：>0 时逐灯经本文件读 GpuLight[] 累加；count=0 回落
-// scene.slang readSceneLight() 的 @0 头单灯（无显式 Light entity 时的直接光）。
-// GpuLight struct + kMaxLights 经反射管线生成 C++ struct（generated/lights_types_generated.cppm），
-// 替换了旧 LightDataGpu 手工双源债（该类型已删，@0 头 = 反射生成的 SceneLight）。
-//
-// 🔴 迁移批 3（§9.5 binding 24，先例 = 批 1 湿面 / 批 2 辐照度）：载体 =
-// `ConstantBuffer<LightArrayBlock> lightArray` 经灯数组区**子范围 UBO 描述符**
-// （C++ 侧 kSceneDataLightArrayOffset，SceneDataService::ensure 写一次）。本文件
-// **一个字节数都不写**——旧 kSceneDataLightArrayBase 字面量与手写 +16/+i*64 偏移清零。
-// LightArrayBlock = **嵌套 struct + 嵌套 struct 数组**（嵌本文件的 GpuLight），是批 R
-// 反射工具嵌套支持（§9.4"矩阵/灯必须能嵌进契约"）的实战阳性锚点：嵌套支持是假的，
-// 本文件根本生成不出/编不过。布局真相源 = 本 struct 经反射（lights_schema 登记 →
-// lights_types_generated，逐字段 offsetof static_assert）；count@0 + pad + lights@16
-// 与旧字节布局逐字节同（旧注释：@base+0 count、@base+16 GpuLight[count]）。
+// P2-I I1：灯数组不再住在 scene data 尾区固定 UBO 里（旧 kMaxLights=8 的 LightArrayBlock 已删）。
+// 运行期容量 = Resources 按场景灯数分配的 storage buffer（binding 24，StructuredBuffer<GpuLight>）：
+//   · 有效灯数 = scene data 头区 `SceneHeaderBlock::lightCount`（binding 22；由每帧 fillLightData
+//     写入、Renderer staging 上传，count 随场景灯数走，不再有 8 槽硬上限）；
+//   · 灯元素 = GpuLight（反射生成的 C++ 同源结构，stride 64，4×vec4）；
+//   · 读端（pbr.shadeLights / point_shadow / restir_init / rtgi_hit_lighting）只经下面两个
+//     函数读，消费端不碰任何槽位上限常量。
+// GpuLight struct + kGpuLightStride 经反射管线生成 C++ struct（generated/lights_types_generated.cppm）。
+// 绑定号仍为 24：对应的 heap 槽由 Resources::forwardLightSlot 提供（与旧 UBO 子范围槽同槽位契约）。
 
-// ---- 契约常量（schema 单一真相源生成 C++ constexpr；shader 端字面量必须一致）----
-static const uint kMaxLights = 8u;
+import scene;  // readSceneLightCount（binding 22 头区 lightCount）
 
 // ---- 单灯（float4 对齐，stride=64）----
 struct GpuLight
@@ -29,24 +22,22 @@ struct GpuLight
                        // .z = 发光体半径（米；0 = 理想点光），.w 留白
 };
 
-// 灯数组块（528B = count@0 + pad 补齐到 16 + 8×GpuLight@16；.pad = 旧布局 16B 头的
-// 对齐留白转正，语义不变）
-struct LightArrayBlock
+// 点光可见度打包元素（binding 63 的 storage buffer 元素；每 uint 打包 4 盏灯 8-bit 可见度）。
+// 独立命名 struct 让 stride-check 有契约类型可对账（生成为 C++ PointShadowWord）。
+struct PointShadowWord
 {
-    uint count;  // 有效灯数（≤ kMaxLights）
-    uint pad[3];
-    GpuLight lights[kMaxLights];
+    uint packed;
 };
 
 [[vk::binding(24, 0)]]
-ConstantBuffer<LightArrayBlock> lightArray;
+StructuredBuffer<GpuLight> lightArray;
 
 uint readLightCount()
 {
-    return lightArray.count;
+    return readSceneLightCount();
 }
 
 GpuLight readGpuLight(uint i)
 {
-    return lightArray.lights[i];
+    return lightArray[i];
 }

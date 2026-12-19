@@ -1556,10 +1556,10 @@ export struct RuntimeConfig {
 	/**
 	 * ReSTIR DI 子系统的门（configs/runtime.lua `rtgi.di`，默认 **false** = 门关）。
 	 *
-	 * Stage 2 起它只控制**独立 DI 灯 buffer** 是否分配/每帧更新（容量
-	 * `kDiLightMaxLights = 16`，覆盖 bistro 12 盏；前向 `kMaxLights = 8` 与 scene data 布局
-	 * 一个字节都不改）。门关 = `Resources::ensureDiLightSlot` 根本不调 ⟹ **零分配、零槽、
-	 * 零 descriptor 写**（构造性保证，同其余 rtgi 门关档）。
+	 * Stage 2 起它控制**独立 DI 灯 buffer** 是否分配/每帧更新（P2-I I1 起容量由
+	 * `ensureDiLightSlot(capacity)` 按场景灯数运行期给出，不再固定 16 槽；独立于前向灯
+	 * storage buffer 的运行期容量）。门关 = `Resources::ensureDiLightSlot` 根本不调 ⟹
+	 * **零分配、零槽、零 descriptor 写**（构造性保证，同其余 rtgi 门关档）。
 	 *
 	 * 🔴 当前消费者 = deferred `light` pass 的 binding 57（2026-11-21）：门开且图里四条 DI
 	 * pass 落图时，`light.frag` 直接加点光出射 radiance（方向光仍走 `shadeLights`，点光由

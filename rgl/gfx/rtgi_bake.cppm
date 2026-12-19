@@ -7,7 +7,7 @@ import rlstd;
 import vk_device;
 import vk_resources;
 import vkerror;
-// 命中面着色的灯契约 = 前向同一份生成物（GpuLight / LightArrayBlock / kMaxLights）
+// 命中面着色的灯契约 = 前向同一份生成物（GpuLight；数量运行期决定）
 import lights_types_generated;
 // 射线元素契约**复用刀 4 那一份**（RtgiProbeRay）：烘焙射线与探针射线是同一个字节形态，
 // 造第二个"射线 struct" = 第二个真相源（AGENTS 哲学第 1 条）。export import 同 rtgi_probe：
@@ -540,8 +540,7 @@ export struct RtgiBakeInput {
 	 * 来源**（registry 的 Light 实体 / SceneEnv），不是第二份配置。
 	 * 灯位置已相对 **RT 原点**（与射线同一空间；调用点用 `rtOrigin` 调 `fillLightData`）。
 	 */
-	std::array<GpuLight, kMaxLights> lights{};
-	uint32_t lightCount = 0;
+	std::vector<GpuLight> lights;
 	glm::vec3 sunDirection{0.0f, -1.0f, 0.0f};
 	glm::vec3 sunColor{0.0f};
 	glm::vec3 ambient{0.0f};

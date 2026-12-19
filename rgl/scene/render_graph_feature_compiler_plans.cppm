@@ -229,7 +229,9 @@ RgFeaturePlan planPointShadowRt(const RgGraphDesc& desc, const RgPlanInput&) {
 			.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
 			.storeOp = RgStoreOp::store}});
 	// P2b：透明段也要采它（transparent.frag 的 transmission 分支把 pointVisibility 交给
-	// shadeLights 的点光分支）——不声明这条读边，采样时布局未转换 = VVL。
+	// shadeLights 的点光分支）——保留这条 legacy 图边以维持既有图形态/布局查询；P2-I I1 起
+	// 真实可见度经 storage buffer binding 63 读取，由 `Renderer::pointShadowPassPre` 发
+	// RAW/WAR buffer 屏障（图边不再代表数据依赖）。
 	// 只在透明段存在时追加：没有透明段就没有消费者（点光 pass 本身不要求透明段）。
 	for (const auto& pass : desc.passes)
 		if (pass.drawSource == "transparent")

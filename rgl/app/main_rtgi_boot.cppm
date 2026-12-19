@@ -454,8 +454,7 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 		//   两个起点才是双计/漏计，一个起点放宽条件不是。
 		.skyNee = runtime.rtgiRealtime,
 		// 命中面着色的光照快照（见上）。位置相对 RT 原点 ⟹ 与命中点同一空间。
-		.lights = lightingScratch.sceneData.lightArray,
-		.lightCount = lightingScratch.sceneData.lightCount,
+		.lights = std::move(lightingScratch.sceneData.lightArray),
 		.sunDirection = lightingScratch.sceneData.light.direction,
 		.sunColor = lightingScratch.sceneData.light.color,
 		.ambient = envMipRange > 0.0f ? glm::vec3(0.0f) : lightingScratch.sceneData.light.ambient,

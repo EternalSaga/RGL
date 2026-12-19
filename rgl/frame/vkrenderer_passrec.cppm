@@ -403,6 +403,8 @@ void Renderer::recordFixedDataPath(vk::raii::CommandBuffer& cmd, const FrameDraw
 	// pass 循环之前（DI 的 initial/temporal/spatial 都用它），且**写的是单份 device buffer**
 	// ⟹ 老路径的 host 直写会踩上一帧仍在跑的 DI pass，改成帧内拷贝后写入落在本帧 GPU
 	// 时间线上（`docs/在飞帧_plan.md` §2.2 第 2 条）。
+	if (resources->recordForwardLightCopy(cmd, forwardLightStaging[frameSlot]))
+		fixedCmds += 3;  // 前 barrier + copy + 写后 barrier（运行期前向灯 buffer，无图属条目）
 	if (resources->recordDiLightCopy(cmd, diLightStaging[frameSlot]))
 		fixedCmds += 2;  // 前 barrier + vkCmdCopyBuffer（后 barrier 已归图，P3b-BUF）
 
@@ -581,6 +583,7 @@ void Renderer::recordPassLoop(vk::raii::CommandBuffer& cmd,
 		// 门关 = izbShadow 恒空，本调用零命令，判据全在方法体内）
 		izbLightPassPre(cmd, pass, list);
 		evssmLightPassPre(cmd, pass);
+		pointShadowPassPre(cmd, pass);
 		fsrTonemapPassPre(cmd, pass, list);  // 批 14.5 FSR（图外 compute，录在 tonemap
 		                                     // 之前；门关 = fsr 恒空，本调用零命令）
 		// blit pass（批次 4，offscreen 图变体的 composite）：transferRead 源 → transferWrite

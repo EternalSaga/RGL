@@ -256,6 +256,8 @@ namespace RGL {
 			{.binding = 6, .sampler = false, .heapSlot = positionSlot},
 			{.binding = 7, .sampler = false, .heapSlot = normalSlot},
 			{.binding = 8, .sampler = false, .heapSlot = tlasSlot},
+			// P2-I I1：点光可见度输出（RWStructuredBuffer<PointShadowWord>，binding 63；按灯数伸缩）。
+			{.binding = 63, .sampler = false, .heapSlot = res.pointVisibilitySlot()},
 		};
 		auto entry = PipelineEntry{.name = std::string{stateName},
 			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,

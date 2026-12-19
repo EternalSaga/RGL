@@ -8,10 +8,10 @@
  *
  * ## 这区装什么（P2b）
  * 透明段着色需要的**屏幕尺寸**（`TransmissionParamsBlock::viewport` = width/height/
- * 1/width/1/height），用于 `svPosition.xy → 归一 uv`：采样 `transmission_color`（binding 55）
- * 与 `point_shadow`（binding 14）。**单一真相源 = registry 的 `RenderExtent`**（与投影/抖动
- * 同一个渲染网格口径），由 `renderListSystem` 每帧填进 `SceneFrameData`；shader 里没有第二份
- * 分辨率常量。
+ * 1/width/1/height），用于 `svPosition.xy → 归一 uv`：采样 `transmission_color`（binding 55）；
+ * 点光可见度按像素坐标读 `PointShadowWord` storage buffer（binding 63）。**单一真相源 =
+ * registry 的 `RenderExtent`**（与投影/抖动同一个渲染网格口径），由 `renderListSystem` 每帧
+ * 填进 `SceneFrameData`；shader 里没有第二份分辨率常量。
  *
  * 基址 = 材质扩展表末端 1266240 按 `kSceneRegionAlign`（256）取整 → **1266432**。
  * `scene_data.cppm` 里有一条 `static_assert` 把它与
@@ -32,7 +32,7 @@ import scene_forward_types_generated;  // TransmissionParamsBlock（区字节数
 namespace RGL {
 
 /** 透射参数区在 scene data buffer 中的字节偏移（256B 对齐）。 */
-export inline constexpr uint32_t kSceneDataTransmissionOffset = 1266432;
+export inline constexpr uint32_t kSceneDataTransmissionOffset = 1265664;
 /** 区字节数 = 生成 struct 的 sizeof（C++ 侧漂移即编译失败）。 */
 export inline constexpr uint32_t kSceneDataTransmissionBytes = sizeof(TransmissionParamsBlock);
 

@@ -10,7 +10,8 @@ module;
  * test_restir_di_stage2 —— ReSTIR DI **Stage 2** 的配置与容量契约。
  *
  * 被测对象 = `runtime_config.cppm` 的 `rtgi.di` 键（默认 false；只在门开时分配独立灯 buffer）
- * 与 `lights_schema.lua` 生成物 `kDiLightMaxLights = 16` / `GpuLight` stride = 64。
+ * 与 `lights_schema.lua` 生成物 `GpuLight` stride = 64（容量公式 `diLightBufferBytesFor` 按
+ * 场景灯数运行期给出，P2-I I1 起无固定 16 槽）。
  *
  * 🔴 本刀**没有 shader 消费者**（Stage 3 才接 initial sampling），所以没有任何图像判据能
  * 发现本键读错——这条单测就是唯一机器判据。失效形态全都不崩：
@@ -20,7 +21,8 @@ module;
  * ## 变异红线声明（哪个变异让我红）
  *   M1 `readBoolKey(rtgi, "di", cfg.rtgiDi)` 删掉 → 「显式 true 生效」红（默认仍 false）。
  *   M2 成员默认从 false 改 true → 「出厂默认」红。
- *   M3 `kDiLightMaxLights` 改成 8 → 「容量 16」红（本文件与 test_render_list_light 双处）。
+ *   M3 `diLightBufferBytesFor` 的容量乘子改掉（或仍返回旧固定 16 槽字节）→ 「运行期容量 ×
+ *      元素契约」红（本文件与 test_render_list_light 双处）。
  *   M4 `di` 解析写成 `denoise_shape` 分支 → 「不蕴含 restir/denoise」红（true 会把别门带开）。
  * 每条还原后重跑全量基线全绿（防线④）。
  */
@@ -28,8 +30,8 @@ export module test_restir_di_stage2;
 
 import rlstd;
 import runtime_config;       // RuntimeConfig / loadRuntimeConfig
-import lights_types_generated;  // kDiLightMaxLights / kGpuLightStride / GpuLight / kMaxLights
-import vk_resources;         // diLightIdentityHash（DI 灯身份 hash 纯函数）
+import lights_types_generated;  // kGpuLightStride / GpuLight
+import vk_resources;         // diLightIdentityHash / diLightBufferBytesFor（纯函数）
 
 namespace RGL {
 namespace {
@@ -127,11 +129,13 @@ TEST_CASE("rtgi.di 键：显式 false / 缺块 / 空 rtgi 块 = false（保默�
 	}
 }
 
-TEST_CASE("diLightBufferBytes：与元素契约同一条公式（16 × 64 = 1024，与门无关）") {
-	// 规格常量而不是运行期实况：注册发生在图编译之前，那时 Resources 可能还没建 buffer
-	// （`Resources::diLightBytes()` 门关 = 0，两枚函数的区别写在声明处）。
-	CHECK(diLightBufferBytes() == sizeof(GpuLight) * kDiLightMaxLights);
-	CHECK(diLightBufferBytes() == 1024u);
+TEST_CASE("diLightBufferBytesFor：运行期容量 × 元素契约（P2-I I1 去固定 16 槽）") {
+	CHECK(diLightBufferBytesFor(1u) == sizeof(GpuLight) * 1u);
+	CHECK(diLightBufferBytesFor(1u) == 64u);
+	CHECK(diLightBufferBytesFor(12u) == 768u);
+	CHECK(diLightBufferBytesFor(16u) == 1024u);
+	CHECK(diLightBufferBytesFor(32u) == 2048u);
+	CHECK(diLightBufferBytesFor(32u) == sizeof(GpuLight) * 32u);
 }
 
 TEST_CASE("DI 灯身份 hash：位置/方向不入 hash；颜色/范围/类型/count/顺序入 hash") {
@@ -286,12 +290,11 @@ TEST_CASE("rtgi.di_raytraced 默认 false、只选 mode 不蕴含 rtgi.di；与 
 	CHECK(cfg.find("rtgiDiRaytraced") != std::string::npos);
 }
 
-TEST_CASE("DI 灯 buffer 容量契约：16 元素 / GpuLight 64B（与前向 kMaxLights=8 刻意分开）") {
-	CHECK(kDiLightMaxLights == 16u);
+TEST_CASE("DI 灯 buffer 元素契约：GpuLight 64B（容量由场景灯数运行期决定）") {
 	CHECK(kGpuLightStride == 64u);
 	CHECK(sizeof(GpuLight) == 64u);
 	CHECK(sizeof(GpuLight) == kGpuLightStride);
-	CHECK(kMaxLights == 8u);
+	CHECK(diLightBufferBytesFor(33u) == sizeof(GpuLight) * 33u);
 }
 
 }  // namespace RGL

@@ -956,12 +956,12 @@ export std::expected<uint32_t, Error> ensureContactShadowSlot(
 	RenderTargetCache& rts, Swapchain& swapchain);
 
 /**
- * 前向点光硬阴影：确保 `point_shadow` 可见度 RT（名字/格式 = `kPointShadowName` /
- * `kPointShadowFormat` 单一真相源，rgba8_unorm offscreen，**渲染分辨率**）并返回其
- * SAMPLED_IMAGE 堆槽（`addLightEntry` 烘 binding 19；`addPointShadowEntry` 写的那张图）。
- * 调用时序同 `ensureContactShadowSlot`，且**必须早于** `addLightEntry`（槽号一经烘进 binding
- * 即终身有效，resize 换图只重写描述符内容）。门关不调用（门关 = 不建附件/槽、binding 19 指
- * 1×1 白纹理 = 逐位旁路）。
+ * 前向点光硬阴影：确保 `point_shadow` 旧 RGBA8 可见度 RT（名字/格式 = `kPointShadowName` /
+ * `kPointShadowFormat` 单一真相源，offscreen，**渲染分辨率**）并返回其 SAMPLED_IMAGE 堆槽
+ * （`addPointShadowEntry` 写那张图；P2-I I1 起真实消费走 binding 63 可见度 storage buffer，
+ * 本槽仅保留旧图形态/条目映射兼容）。调用时序同 `ensureContactShadowSlot`，且**必须早于**
+ * `addLightEntry`（槽号一经烘进 mapping 即终身有效，resize 换图只重写描述符内容）。门关
+ * 不调用（门关 = 不建附件/槽，header `pointShadowWords = 0` 精确旁路）。
  * @return point_shadow RT 的 SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽分配失败
  */
 export std::expected<uint32_t, Error> ensurePointShadowSlot(

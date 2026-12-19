@@ -263,19 +263,41 @@ float3 ambientSpecularOnly(TextureCube<float4> envMap, SamplerState envSampler,
                         float3(0.0), 1.0, 0.0, ext);
 }
 
-// 直接光多灯循环（Phase 8 ③）：灯数组 = scene data 尾区 GpuLight[]；point（type=1）线性衰减
-// 1-dist/range、dir（type=0）无衰减。count=0 回落 @0 头单灯（无显式 Light entity 的旧默认场景
-// 行为，保直接光不丢）。
+/// 点光可见度读取（P2-I I1：可见度存储 = 按灯数伸缩的 SSBO，每像素 words 个 uint，
+/// 每 uint 打包 4 盏灯的 8-bit 可见度；点光阴影门关 / 无点光 = words 0 → 不读 buffer、恒 1.0
+/// = IEEE 精确旁路）。索引口径：像素行主序 × words + (灯下标 >> 2)，字节槽 = 灯下标 & 3。
+/// 灯下标 = 前向灯数组下标（含方向光在内的完整数组序，与 point_shadow 写端逐位同源）。
+float pointShadowVisibility(StructuredBuffer<PointShadowWord> pointVisibility, uint2 pixel,
+                            uint lightIndex)
+{
+    const uint words = readScenePointShadowWords();
+    if (words == 0u)
+        return 1.0;
+    const uint2 renderSize = readSceneRenderSize();
+    if (pixel.x >= renderSize.x || pixel.y >= renderSize.y)
+        return 1.0;
+    const uint index = (pixel.y * renderSize.x + pixel.x) * words + (lightIndex >> 2);
+    const PointShadowWord word = pointVisibility[index];
+    const uint byte = (word.packed >> ((lightIndex & 3u) * 8u)) & 0xFFu;
+    return float(byte) / 255.0;
+}
+
+// 直接光多灯循环（Phase 8 ③）：灯数组 = 运行期 storage buffer（lights.slang binding 24）；
+// point（type=1）线性衰减 1-dist/range、dir（type=0）无衰减。count=0 回落 @0 头单灯（无显式
+// Light entity 的旧默认场景行为，保直接光不丢）。
 // 🔴 color 作**初值累加**（不是「返回直接光再相加」）——见文件头「累加次序是语义」。
 // shadowFactor 由调用方给（只乘**定向光**：太阳 CSM + contact shadow；环境光 IBL 无方向 → 不乘；
-// 自发光不乘）。pointVisibility（RGBA8，通道 i = 前向灯槽 i）由 `point_shadow` pass 产，只乘
-// **点光**分支（configs/shadow.lua `point_shadows = "off"` 时调用方传 float4(1.0) = IEEE 精确旁路）。
-// 两条阴影轴互不覆盖：太阳走 shadowFactor，点光走 pointVisibility[i]；累加次序一字未动。
+// 自发光不乘）。pointVisibility（P2-I I1 可见度 SSBO，见上）只乘**点光**分支；`usePointVisibility=false`
+// 或场景档点光阴影关（header words=0）时不读、点光因子恒 1.0 = IEEE 精确旁路。
+// 两条阴影轴互不覆盖：太阳走 shadowFactor，点光走点光可见度；累加次序一字未动。
 /// @param ext 逐对象材质扩展（clearcoat/sheen；零扩展时整段旁路，见上方「材质扩展层」段）。
 /// @param f0Override P2b 透射分支的 F0 覆盖（x < 0 = 不覆盖；非透射调用点不传 ⟹ 逐位不变）。
-float3 shadeLights(float3 color, float3 N, float3 V, float3 P, float3 albedo,
+/// @param usePointVisibility false = 本调用点不接点光阴影（透明 BLEND 旧路径保持 1.0 旁路）。
+float3 shadeLights(StructuredBuffer<PointShadowWord> pointVisibility, uint2 pixel,
+                   bool usePointVisibility,
+                   float3 color, float3 N, float3 V, float3 P, float3 albedo,
                    float metallic, float roughness, MaterialClass mc, float shadowFactor,
-                   float4 pointVisibility, SceneLight shared, ObjectMaterialExt ext,
+                   SceneLight shared, ObjectMaterialExt ext,
                    float3 f0Override = float3(-1.0))
 {
     uint n = readLightCount();
@@ -320,11 +342,11 @@ float3 shadeLights(float3 color, float3 N, float3 V, float3 P, float3 albedo,
             // 🔴 太阳级联阴影只乘**定向光**，不乘点光。`shadowFactor` 来自 CSM（太阳光空间），
             // 把它乘到点光上 = 室内（建筑把太阳挡住、shadowFactor≈0）的点光被整条杀掉；实测
             // Wine 室内点光灯开/灯关 A/B 只有 850 px / 0.092% 差异（2026-11-21）。
-            // 点光改乘**自己的**可见度：pointVisibility[i]（通道 i = 前向灯槽 i，最多 4 槽；
-            // 越界按 1.0）。门关 = 调用方传 float4(1.0) = IEEE 精确旁路 ⟹ 与未接线前逐位同。
+            // 点光改乘**自己的**可见度（上方 pointShadowVisibility，按灯下标动态寻址）；
             // 定向光分支仍逐字乘 shadowFactor ⟹ 外景单太阳路径逐位不变。
-            const float pointVis = i < 4 ? pointVisibility[i] : 1.0;
-            const float lightShadow = (gl.params.y < 0.5) ? shadowFactor : pointVis;
+            float lightShadow = shadowFactor;
+            if (gl.params.y >= 0.5 && usePointVisibility)
+                lightShadow = pointShadowVisibility(pointVisibility, pixel, i);
             float3 direct = (mc.isVegetation()
                     ? shadeLightVeg(N, V, albedo, roughness, L, gl.color.rgb, atten)
                     : shadeLight(N, V, albedo, metallic, roughness, L, gl.color.rgb, atten,

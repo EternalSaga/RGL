@@ -1,6 +1,6 @@
 # 画质提升计划（village_fantasy 起手，不追求逐像素对齐 Cycles）
 
-> 状态（2026-12-19）：**§1 对齐与首轮实拍完成；P0-A1/A2/B1/C1、P1-D1/E1/E2/F1、P2-H1（夜景基线 + RTGI 能量解耦 + 可选软点光阴影）与 P2-H3/H4（可选 HDR bloom、夜景色调/曝光/水面夜空反射、夜景多机位与动态验收）已落地（§7），继续按 §3 推进 P1-E3、P2-G 与 P2-I 等。**
+> 状态（2026-12-19）：**§1 对齐与首轮实拍完成；P0-A1/A2/B1/C1、P1-D1/E1/E2/F1、P2-H1（夜景基线 + RTGI 能量解耦 + 可选软点光阴影）、P2-H3/H4（可选 HDR bloom、夜景色调/曝光/水面夜空反射、夜景多机位与动态验收）与 P2-I I1（灯数据/可见度运行期容量解耦、8/16/32 灯验收）已落地（§7）；继续按 §3 推进 P1-E3、P2-G 与 P2-I I2（点光阴影模型路线待低成本标定后选型）等。**
 > 目标不是复刻 Blender 离线渲染，而是把当前 RGL 光栅 + 光线查询骨架的观感拉到接近离线参考：
 > 先修能看出错的（RTGI 烘焙时序、EVSSM 转正、ReSTIR 动态降噪、SSR 正确性/可用域、水面与后处理链），
 > 再补增益项（色调、bloom、透射、天空资产）。每批给出可验的读数与回归，不靠“看着好”。
@@ -109,7 +109,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
 | **P1-F** | 色调/天空/曝光收口（AgX 试验、HDR 归档、环境重载刷新 RTGI） | 整体观感 | 小-中 | A |
 | **P2-G** | bloom + 自发光、透射 v2、植物透光、ORM AO | 细节与夜间辉光 | 中-大 | 主链稳定后 |
 | **P2-H** | **夜景照明体系（必做）**：RTGI 能量解耦、点光/自发光照明、夜曝光/色调/bloom、夜景动态稳定性（债-195 收口） | 夜景可用、夜间观感 | 中-大 | A1、G1、C（动态噪声） |
-| **P2-I** | **点光源阴影模型与灯数量解耦**：移除前向 8 / DI 16 / 点光阴影 3 盏的固定槽位上限，灯数据与可见度按运行期数量分配；点光软阴影模型（光追随机采样+降噪/PCSS vs 点光阴影贴图+PCF/PCSS）先标定后选型 | 多灯可扩展、夜间光影自然 | 中-大 | P2-H1、现有 RTGI/TLAS |
+| **P2-I** | **点光源阴影模型与灯数量解耦**：移除前向 8 / DI 16 / 点光阴影 3 盏的固定槽位上限，灯数据与可见度按运行期数量分配；点光软阴影模型（光追随机采样+降噪/PCSS vs 点光阴影贴图+PCF/PCSS）先标定后选型。**I1 已落地（2026-12-19）：前向/DI/RTGI/参数页改运行期容量，点光可见度改按灯数伸缩的 packaging storage buffer；I2 阴影模型升级待标定** | 多灯可扩展、夜间光影自然 | 中-大 | P2-H1、现有 RTGI/TLAS |
 
 ---
 
@@ -391,9 +391,9 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
 
 ---
 
-### I. 点光源阴影模型与灯数量解耦（P2，用户 2026-12-19 追加；路线待定）
+### I. 点光源阴影模型与灯数量解耦（P2，用户 2026-12-19 追加；I1 已落地、I2 路线待定）
 
-**现状（代码契约实测，不是理论限制）**：当前渲染管线对点光数量的上限来自几处固定容器，不是物理或架构上的必然：
+**立项时现状（P2-I I1 前，代码契约实测，已由 2026-12-19 I1 解除）**：当时渲染管线对点光数量的上限来自几处固定容器，不是物理或架构上的必然：
 - 前向灯数组 `GpuLight[kMaxLights]` 固定 **8** 盏（`rgl/shaders/lights.slang` / `LightArrayBlock` 嵌在
   scene data 尾区 UBO 528B；`rgl/scene/render_list_impl.cppm` 的 `fillLightData` 对 `index >= 8` 不落槽但计数
   封顶 = 静默截断；`rgl/base/scene_config_profile.cppm` 在 `lights.size() > 8` 时直接拒启动；
@@ -408,6 +408,11 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
 用户 2026-12-19 裁决：**理论上当前渲染管线不应该有点光源数量限制**；上限只应由显存/性能预算决定，不应是
 3/8/16 这种写死的槽数。点光阴影具体走哪条路线（光追随机采样 + 时域/空域降噪或 PCSS 式遮挡搜索 vs 点光
 阴影贴图/立方体图集 + PCF/PCSS）**本包先不拍板**，等标定读数后再选。
+
+用户 2026-12-19 补充裁决：**性能不作为点光阴影模型选型的硬门槛**——后续可通过「部分 DI 走烘焙、
+部分 DI 走实时」分担成本；更重要的是让灯与阴影接口能承接光追之外的其他光照模型（点光阴影贴图/PCSS、
+烘焙光照等）以后继续补充，不因当前光追路径把模型固定死。I2 路线仍待低成本标定后选型；I1 不依赖
+具体阴影实现，先把数据容量与可见度存储解耦。
 
 工作项：
 
@@ -425,6 +430,31 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
   - 验收：场景配置分别放 8/16/32 盏点光（含仅 3 盏与全部带阴影的臂）可加载运行、无截断/丢灯；每盏灯的
     亮灭 A/B 与阴影开关作用域可归因；超旧上限的夜景多灯场景有截图/读数；不作为默认交付场景，默认日景/
     校验值边界单独记录（若改 scene data 默认布局触及旧校验值，按授权记录旧/新值与影响面）。
+  - **I1 已落地（2026-12-19）**：
+    - 前向灯表 = `Resources` 运行期 `StructuredBuffer<GpuLight>`（binding 24；`ensureForwardLightBuffer` /
+      `updateForwardLightBuffer` / `recordForwardLightCopy`，容量 = 场景灯数）；`fillLightData` 前向与 DI
+      数组改 `std::vector<GpuLight>`（槽数 = `max(实体数, 最大 Light.index+1)`，重复 index 后写覆盖先写、
+      空槽零辐亮度，无静默截断）；`FrameDrawList` 新增 `SceneHeaderBlock` 运行期元数据（头区 128→144B：
+      `lightCount` @128 / `pointShadowWords` @132 / `renderWidth` @136 / `renderHeight` @140）。
+    - DI 灯 buffer `ensureDiLightSlot(capacity)` 按场景灯数运行期分配（旧 16 槽固定容量删）；DI initial
+      push `maxLights` 取 `Resources::diLightCapacity()`；超容量显式 Error 不截断。
+    - RTGI 命中面着色/烘焙改读运行期灯 storage buffer（烘焙新增灯头 `SceneHeaderBlock` UBO 快照，
+      binding 22+24）；`param_pages` 灯光页按实际存在的 `Light.index` 升序生成控件；
+      `scene_config_profile` 的 `lights.size() > 8` 启动拒绝删除；反射 schema 删 `kMaxLights` /
+      `kDiLightMaxLights` / `kSceneDataLightArrayBase` / `LightArrayBlock`。
+    - 点光可见度 = `PointShadowWord { uint packed }` 运行期 storage buffer（binding 63）：`Resources` 按
+      `extent × ceil(lightCapacity/4) × 4B` 分配（inactive 仅 16B 占位），resize 重分配并重写同槽描述符；
+      `point_shadow.frag` 写端对全部灯打包（每 uint 4 盏灯 8-bit、尾字节 0xFF），`pbr.slang::shadeLights`
+      读端按灯下标读取；`Renderer::pointShadowPassPre` 在 `point_shadow`/`light` pass 前发 WAR/RAW buffer
+      屏障。`point_shadows="off"` / 无灯由 header `pointShadowWords=0` 精确旁路（不读 buffer、因子恒 1.0）；
+      旧 RGBA8 颜色附件保留作图形态/调试观察，不再是消费源。
+    - scene data 布局：移除旧尾区固定 8 槽灯数组区（528B）后下游区基址整体前移 768B；
+      `kSceneDataHeaderBytes=144`、`kSceneDataMvpTableOffset=262656`、`kSceneDataDrawTableOffset=525056`、
+      `kSceneDataTaaOffset=739072`、`kSceneDataSsrOffset=739328`、`kSceneDataClusterRangeOffset=739840`、
+      `kSceneDataRtgiOffset=805632`、`kSceneDataObjectSkinOffset=805888`、`kSceneDataJointPaletteOffset=871680`、
+      `kSceneDataWaterOffset=1003008`、`kSceneDataObjectMaterialExtOffset=1003264`、
+      `kSceneDataTransmissionOffset=1265664`、`kSceneDataBytes=1265680`（旧值各 +768，旧
+      `kSceneDataBytes=1266448`）；相关 `static_assert` 与单测同步，默认日景锚仍 `35a0a30d2c01cddd`（§7）。
 - **I2 点光阴影模型升级（路线待定，先标定后选型）**
   - 目标：消除当前 8 条固定射线（9 个亮度级）与小有效半径带来的硬半影/台阶感，让阴影过渡在夜景多机位
     和室内可辨、运动下稳定（无闪烁/拖影）；同时评估高光/衰减的自然度（delta 光 GGX、线性 `1−d/range`
@@ -440,8 +470,9 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
     采样（+ 滤波）、衰减改为平方反比/平滑窗口、阴影区环境补光，局部放大并记录过渡宽度/亮度读数，区分
     「半影宽度」「采样级数」「衰减/材质硬边」各自贡献，再决定 I2 路线。
   - 验收：目标夜景机位阴影边缘过渡带宽/相邻像素梯度读数（用现有 `imgqa` 算子或补算子）较当前改善；多灯
-    （接 I1）开启下帧时间在预算内；同帧重跑确定性/时域稳定性（运动推拉）满足现有纪律；不靠 bloom 掩盖
-    硬边。
+    （接 I1）开启的容量与稳定性可运行、同帧重跑确定性/时域稳定性（运动推拉）满足现有纪律；不靠 bloom
+    掩盖硬边。性能读数随灯数/采样数记录，但不作为选型硬门槛（用户 2026-12-19：可用部分 DI 烘焙/部分实时
+    吸收，预留非光追光照模型后续接入）；接口上不假设阴影实现只有光追一种。
   - 依赖：I1 的灯数据/可见度容量（否则软阴影仍受 3 灯通道限制）、现有 `point_shadows` 门控与透明段/自发光
     约定、TAA/时域降噪基础设施；H3 的夜景色调/补光同步收口。
 
@@ -682,6 +713,16 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
   - **Bistro 夜档**：`qa/configs/bistro_night/runtime.lua` 增同档 bloom 块（enabled=true / threshold=0.35 / knee=0.30 / intensity=0.18 / radius_px=12）并出图 `build/rgl/screenshots/p2h3_bistro_night_bloom_on.png`（需 `--set rtgi.enabled=true` 供点光阴影 TLAS；PASS errors=0，luma mean 45.06 / p50 18.38 / p95 172.47 / 纯黑 18.591% / clip 0.001%）。
   - **验证**：`just reflect` rc=0、`just build` rc=0、`just test`（2060 cases / 378014 assertions 全绿）、`just checks --strict` 0 警告、`just smoke --sync` errors=0 / hazard 0、`just rtgi-gate-on` 出厂日景锚 `35a0a30d2c01cddd` 命中/GT 全链路、`just gates` 六步全绿；夜档 6 机位与 A/B 臂全部 PASS errors=0。
   - **残留**：① Bloom 固定 17-tap 1/4 分辨率模糊 + 固定 sigma 映射，无多 mip/bloom 链；FSR 档 bloom 在 FSR 升频/时域之前（FSR 读 bloom_out），未做输出分辨率 bloom 与 FSR+bloom 运动/稳定性专项；bloom 参数改值需重启（无热载回调）；② 夜档水面反射是 SH 低频近似，无 SSR 场景倒影、Fresnel/GGX 太阳高光、帧号波纹（E3 待做），白岸线泡沫只能靠配置置 0；③ 点光阴影仍只有槽 1..3（RGBA8 通道0给太阳）、3 盏灯点亮 11 盏灯柱，windmill/tree 仍暗（P2-I 数量解耦）；软点光 8 射线 `point_shadow` 8.75 ms/720p 是主要性能债；④ 自发光仍不进 GI（screen-only，债-195 根因②），自发光材质未加逐配置强度档；⑤ H4 未跑 `temporal-tail --motion step --denoise` 夜景臂与灯光动态变化臂；tree_closeup 夜间动态 lag 0.0268 为已知弱项；⑥ 夜景未做 Cycles 夜景参考图并排（资产无夜景参考），目检以原图/局部裁切 + 夜档基线对比为准。
+- **2026-12-19 P2-I I1 灯数据/可见度运行期容量解耦完成（worker 实现 + 主 agent 复核 + 多灯验收）**：
+  - **运行期容量**：前向灯 `StructuredBuffer<GpuLight>`（binding 24）与 DI 灯 buffer（`ensureDiLightSlot(capacity)`）容量 = 场景灯数；`fillLightData` 前向/DI 数组改 `std::vector<GpuLight>`，无 8/16 槽截断（8/12/16/32 盏与旧上限外 index 单测覆盖；重复 index 后写覆盖、空槽零辐亮度）；RTGI 烘焙/命中着色、`restir_init`、参数页同步；`scene_config_profile` 的灯数拒绝删除；`kMaxLights` / `kDiLightMaxLights` / `kSceneDataLightArrayBase` / `LightArrayBlock` 从 schema/生成物删除。`SceneHeaderBlock` 头区 128→144B（尾追 `lightCount / pointShadowWords / renderWidth / renderHeight`），旧尾区固定 8 槽灯数组（528B）删除后下游区基址整体前移 768B（新值见 §4.I）；默认日景锚 `35a0a30d2c01cddd` 仍命中。
+  - **点光可见度**：`PointShadowWord { uint packed }` storage buffer（binding 63）按 `extent × ceil(lightCapacity/4) × 4B` 分配；每像素 `words = ceil(lightCount/4)` 个 uint、每 uint 4 盏灯 8-bit（尾字节 0xFF）；`point_shadow.frag` 对所有灯打包，`pbr.slang::shadeLights` 按灯下标读取；`Renderer::pointShadowPassPre` 在 `point_shadow` / `light` pass 前发 WAR/RAW buffer 屏障；`point_shadows="off"` / 无灯由 header `pointShadowWords=0` 精确旁路（门关仅 16B 占位、不读 buffer、因子恒 1.0）。旧 RGBA8 颜色附件保留图形态/调试观察（前 4 通道），不再有采样消费者。
+  - **多灯夜档验收（派生夜景配置副本，1280×720，`--start-frame 64`；70 条出图/对照臂全部 rc=0、PASS errors=0）**：
+    - 4/9/17/33 总灯数（3/8/16/32 点光 + 1 月光）分别成功加载运行：启动日志 `lights.forward` = 4/9/17/33 slots ×64B = 256/576/1088/2112B；`lights.point_visibility` = 4/9/17/33 容量、words=1/3/5/9、3,686,400 / 11,059,200 / 18,432,000 / 33,177,600B（active=yes）。`rtgi.di=true` 的 33 灯臂亦 PASS：DI 灯 buffer 33 slots ×64B = 2112B，首帧 `count=33 / capacity=33`，DI initial/temporal/spatial/final 四条 pass 建图（`p2i_cap_v32_di.png`）。
+    - 画面亮度随点亮灯数单调上升（`imgqa luma-stats` Rec.709 字节域 mean/p50/p95）：3 点光 14.94/10.16/41.44；8 点光 19.87/10.95/92.51；16 点光 23.76/11.02/141.37；32 点光 28.88/12.02/177.20；3 vs 32 差分 217194 px = 23.57%（99.78% 变暗方向 = 多灯更亮），纯黑 0.657%→0.145%，无新增纯白（0.000%）。
+    - 逐灯亮灭 A/B：8/16/32 盏全部 56 个单灯关闭臂与满灯臂对照全部 PASS；单灯关闭差分像素占比范围 = 8 灯 7.89–11.89%、16 灯 7.38–12.60%、32 灯 6.40–13.07%（含第 1 盏与第 32 盏）；关灯更暗占差分 99.31–99.76%，`min Δ` 最轻 −0.048 / 最重 −0.432 → **无一盏被截断/丢灯**（16/32 盏全臂逐盏可归因）。
+    - 阴影开关作用域：3/8/16/32 全部点光 `point_shadows` on vs off 差分 7.86 / 14.74 / 17.30 / 22.23%，其中 99.71–99.88% 变暗（on 更暗，min Δ −0.693…−0.741）；尾灯臂（关掉前 4/8/16 盏，仅第 5..8 / 9..16 / 17..32 盏点亮）shadow on vs off 仍差分 11.36 / 15.39 / 20.29%，其中 99.72–99.87% 变暗（min Δ −0.615…−0.681）→ 旧 4 通道之外的灯确实参与投影与可见度读取，不只是前 4 槽生效。
+  - **验证**：`just reflect` rc=0、`just build` rc=0（0 警告）、`just test`（2059 cases / 378704 assertions 全过 / 81 skipped）、`just checks --strict` 0 警告、`just smoke --sync` PASS errors=0 / hazard 0、`just rtgi-gate-on` 出厂日景锚 `35a0a30d2c01cddd` 命中 / GT 全链绿、`just gates` 六步全绿。
+  - **产物/边界**：截图 `build/rgl/screenshots/p2i_v{3,8,16,32}.png`、`p2i_v{3,8,16,32}_sh_off.png`、`p2i_v{8,16,32}_off{1..N}.png`、`p2i_v{8,16,32}_tail_sh_{on,off}.png`、`p2i_cap_v32_di.png`（构建产物不入库）；衍生夜档多灯配置在 `/tmp/opencode/p2i_cfgs/`（不入库；默认交付配置/出厂场景未改）。I1 只解容量与可见度打包，未改软影采样模型（I2 待选型）；`transparent` 透射分支接点光可见度、非透射 BLEND 仍走旧旁路；极值灯数/窗口拖拽 resize 未做手工验收。
 - 待补：EVSSM 相机推拉时间序列稳定性（逐帧闪烁/爬边）；ReSTIR 高速运动/横移与 GI 链尾滞后机制项。
 
 ---
@@ -759,11 +800,25 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
     自动进 GI）未做，仅显式灯与 emissive 上屏；次级命中可见性未追（间接漏墙靠后续每命中每灯射线刀）。
 - **P2-H3/H4 取舍（2026-12-19）**：
   - **Bloom 形态与默认**：四段 1/4 分辨率 compute 链（4×4 box+曝光后软阈值→17-tap 可分离 Gaussian→手写双线性加回）；默认 `enabled=false` 结构性旁路，不改日景锚；夜档/夜室内档显式开启并标定 `threshold=0.35`/`knee=0.30`/`intensity=0.18`/`radius_px=12`（sigma=12 px）。保留 `bloom_out > water_out` 链序与 FSR 读 `bloom_out` 的口径（bloom 在 FSR 升频/时域之前），未做输出分辨率 bloom。阈值在曝光后判、输出回预曝光域，改曝光不改变辉光相对比例；`intensity=0` 为精确旁路；compute 节点无逐 pass GPU zone，bloom 成本以 gpu.frame A/B 校核在噪声内。
-  - **夜景色调/曝光**：保留 `filmic`（同条件 ACES 把夜景暗部压死：纯黑 5.5–36.8% vs 0.2–7.7%）；夜档曝光 3.25、env 1.35、ambient 0.007/0.010/0.018、月光 0.22（doc style 与 scene.lua 同改；只改派生夜档，日景/出厂默认不动）。`tree_closeup` 仍是最暗机位（仍受 3 灯上限影响）。
+  - **夜景色调/曝光**：保留 `filmic`（同条件 ACES 把夜景暗部压死：纯黑 5.5–36.8% vs 0.2–7.7%）；夜档曝光 3.25、env 1.35、ambient 0.007/0.010/0.018、月光 0.22（doc style 与 scene.lua 同改；只改派生夜档，日景/出厂默认不动）。`tree_closeup` 当时是最暗机位（受 3 灯上限影响；已由 I1 解除）。
   - **水面**：只落最小 `irradianceSH` 夜空反射（不写第二份反射算式，复用 scene.slang 共享求值）；夜档泡沫置 0 + 法线强度降 0.12 + 深/浅色压暗。E3 全量（SSR 倒影、GGX 高光、帧号波纹、粗糙度）留后续，不把未做的项伪装为已收口。
-  - **性能取舍**：实测 `point_shadow` 8.748 ms 占夜档 15.76 ms 帧的 55%（3 灯×8 射线全屏），远超 bloom（噪声内）与再入 GI 的 0 成本；本批不改软影模型/不改默认，作为 P2-I 选型与性能预算的首要输入（候选：面向/距离 early-out、减少射线或改 PCSS/阴影贴图；不能在 H3 内偷降半影质量）。自发光隔离 A/B 证明其仅贡献屏幕亮芯与 bloom、不参与 GI（债-195 根因②仍在）；同时 11 盏灯柱只有 3 盏可点亮，暴露 P2-I 灯数量固定槽位的观感代价（用户点出「限制死光源数量的恶果」）。
+  - **性能取舍**：实测 `point_shadow` 8.748 ms 占夜档 15.76 ms 帧的 55%（3 灯×8 射线全屏），远超 bloom（噪声内）与再入 GI 的 0 成本；本批不改软影模型/不改默认，当时作为 P2-I 选型与性能预算的首要输入（后续 2026-12-19 用户补充裁决：性能不是硬门槛，见下）；不能在 H3 内偷降半影质量。自发光隔离 A/B 证明其仅贡献屏幕亮芯与 bloom、不参与 GI（债-195 根因②仍在）；同时 11 盏灯柱只有 3 盏可点亮，暴露 P2-I 灯数量固定槽位的观感代价（用户点出「限制死光源数量的恶果」）。
   - **验收边界**：夜档 6 机位全部 PASS errors=0；A/B 与动态读数落 `build/rgl/screenshots/p2h3/`；未跑夜景 `temporal-tail --motion step --denoise`（工具限定交付 configs/）与灯光动态臂；资产侧无夜景 Cycles 参考图，未做并排；夜档资产配置与 asset 脚本（`run_rgl_motion.py --batch`、水面掩码脚本）不在 git 仓库，README/stats 旧表仍待重算。
 - **P2-I 计划立项（用户 2026-12-19 追加）**：用户点出当前渲染管线的点光数量上限（前向 8 / DI 16 / 点光
   阴影仅 3）是固定容器槽位而非理论必然，要求列入画质提升计划；上限只应由资源/性能预算决定。点光阴影模型
   路线（光追随机采样 + 降噪/PCSS vs 点光阴影贴图 + PCF/PCSS）**暂不拍板**，先做标定实验和灯数量解耦，
   具体拆解见 §4.I。
+- **P2-I I1 落地与边界（2026-12-19）**：
+  - **scene data 布局换代**：头区 128→144B（尾追 `lightCount / pointShadowWords / renderWidth /
+    renderHeight`），旧尾区固定 8 槽灯数组（528B）删除，下游区基址整体前移 768B（旧/新值见 §4.I I1
+    落地条）；相关 `static_assert`、哨兵/反射/RTGI 单测同步。默认日景/出厂配置/交付场景未改（点光槽位
+    约束取消只在代码与派生夜景多灯验收里体现）；出厂日景锚 `35a0a30d2c01cddd` 仍命中。
+  - **可见度存储选型**：按灯数伸缩的 `PointShadowWord` storage buffer（binding 63，每像素
+    `ceil(lightCount/4)` uint，8-bit/灯；门关 inactive 16B 占位）替代旧 RGBA8 4 通道采样；旧 RGBA8
+    颜色附件仍写前 4 通道仅供图形态/调试观察，不参与着色。`pointShadowWords=0` 精确旁路。
+  - **性能与后续模型裁决（用户 2026-12-19）**：当下不再把 `point_shadow` 成本当路线硬门槛——后续可
+    一部分 DI 烘焙、一部分实时分担；I2 模型选型需同时为光追之外的光照/阴影模型（阴影贴图/PCSS、烘焙光照、
+    其他延迟/前向模型）保留接入位，不锁死在 RT。I2 仍先做低成本标定（半径/采样数/衰减/补光）再选型。
+  - **尚未覆盖/残留**：I1 只解容量与可见度打包，不提升软影采样质量；`point_shadow` 仍为 radius>0 时 8 条
+    固定圆盘射线 / radius=0 单条硬影；`transparent` 透射分支接点光可见度但非透射 BLEND 仍走旧旁路；
+    未做 100+ 灯极值/窗口拖拽 resize 手工验收；自发光面自动进 GI（债-195 根因②）、次级命中可见性射线仍待后续。

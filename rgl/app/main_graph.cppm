@@ -29,7 +29,7 @@ import render_graph_assembly;     // S5a：纯图组装（base + 意图 + 能力
 import render_graph_features;     // builtinFeatureCatalog / builtinIntent / RgRefusal
 import render_graph_feature_compiler;  // RgPlanProvider（W2b：外部 Lua plan）
 import lua_plan_provider;         // LuaPlanProvider（W2b：水面 plan 的生产实现）
-import vk_resources;              // diLightBufferBytes（DI 灯 buffer 的注册字节数，owner = Resources）
+import vk_resources;              // diLightBufferBytesFor（DI 灯 buffer 的注册字节数，owner = Resources）
 import runtime_config;            // RuntimeConfig（四枚图形态开关的唯一来源）
 import shadow_config;             // shadowConfig()（装配期唯一读全局阴影配置的地方）
 import diagnostics;               // diagnostics().picking（进程级注入）
@@ -73,10 +73,11 @@ std::runtime_error featureRefused(std::string_view requested, const RgRefusal& r
  *    这个注册无人引用，无害）。
  * 注册表进程级、幂等 ⟹ 运行期编辑器重编译吃同一份。
  */
-void registerGraphResourceNames() {
+void registerGraphResourceNames(uint32_t lightCapacity) {
 	registerAccelerationStructure(kSceneTlasResourceName);
 	registerAccelerationStructure(kSceneTlasPrevResourceName);
-	registerBufferAttachment(kDiLightBufferResourceName, [] { return diLightBufferBytes(); });
+	registerBufferAttachment(kDiLightBufferResourceName,
+		[lightCapacity] { return diLightBufferBytesFor(lightCapacity); });
 }
 
 /**
@@ -122,8 +123,9 @@ void runGateLint(const RuntimeConfig& runtime, const DeviceContext& device,
  * @return 早图产物；任何图错误 = 抛 std::runtime_error（语义同 compileGraphOrThrow）
  */
 CompiledGraphResult compileEarlyGraph(const RuntimeConfig& runtime,
-	const RgCapability& capability, DeviceContext& device, const UploadedAssets& assets) {
-	registerGraphResourceNames();
+	const RgCapability& capability, DeviceContext& device, const UploadedAssets& assets,
+	uint32_t lightCapacity) {
+	registerGraphResourceNames(lightCapacity);
 	// W2b：水面 plan 走 Lua。门关 = provider 为空（不读脚本）；门开但脚本装载失败 =
 	// 拒启动，不回落 C++（一个特性只能有一个 plan owner）。
 	auto planProvider = loadWaterPlanProviderOrThrow(runtime);
