@@ -105,6 +105,8 @@ constexpr std::string_view kRuntimeKeys[]{
 	"water.shallow_color",
 	"water.deep_color",
 	"water.reflection_color",
+	"water.roughness",
+	"water.reflection_gain",
 	"water.f0",
 	"water.depth_scale",
 	"water.foam_depth",

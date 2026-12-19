@@ -398,10 +398,13 @@ std::string computeShaderKey(const std::string& spvPath) {
 	return key;
 }
 
-/** resolveComputeBindings 定义（契约与三类报错的口径见接口注释）。 */
-std::vector<std::pair<uint32_t, HeapSlot>> resolveComputeBindings(
+namespace {
+
+/** resolveComputeBindings / resolveComputeSamplerBindings 共用的名字→号解析本体。 */
+template <typename Slot>
+std::vector<std::pair<uint32_t, Slot>> resolveComputeBindingsTyped(
 	const std::string& spvPath,
-	std::span<const std::pair<std::string_view, HeapSlot>> named) {
+	std::span<const std::pair<std::string_view, Slot>> named) {
 	const std::string shader = computeShaderKey(spvPath);
 	// ① shader 身份先判：它不在表里时，后面每条名字的报错都会退化成"合法名：<无>"这种
 	// 指错方向的消息（真因是这枚 shader 根本没进管线名单）。
@@ -411,7 +414,7 @@ std::vector<std::pair<uint32_t, HeapSlot>> resolveComputeBindings(
 			"makeMappedCompute: shader '{}' 不在 compute binding 接口表里（spvPath={}）。"
 			"表由 compute-access 反射管线生成（名单见 cmake/RglReflection.cmake），表里现有：{}",
 			shader, spvPath, knownComputeShaderNames()));
-	std::vector<std::pair<uint32_t, HeapSlot>> resolved;
+	std::vector<std::pair<uint32_t, Slot>> resolved;
 	resolved.reserve(named.size());
 	for (const auto& [bindingName, heapSlot] : named) {
 		const auto binding = resolveComputeBinding(shader, bindingName);
@@ -433,6 +436,22 @@ std::vector<std::pair<uint32_t, HeapSlot>> resolveComputeBindings(
 		resolved.emplace_back(*binding, heapSlot);
 	}
 	return resolved;
+}
+
+}  // namespace
+
+/** resolveComputeBindings 定义（契约与三类报错的口径见接口注释）。 */
+std::vector<std::pair<uint32_t, HeapSlot>> resolveComputeBindings(
+	const std::string& spvPath,
+	std::span<const std::pair<std::string_view, HeapSlot>> named) {
+	return resolveComputeBindingsTyped<HeapSlot>(spvPath, named);
+}
+
+/** resolveComputeSamplerBindings 定义（契约见接口注释）。 */
+std::vector<std::pair<uint32_t, HeapSamplerSlot>> resolveComputeSamplerBindings(
+	const std::string& spvPath,
+	std::span<const std::pair<std::string_view, HeapSamplerSlot>> named) {
+	return resolveComputeBindingsTyped<HeapSamplerSlot>(spvPath, named);
 }
 
 /** logComputeAccess 定义（四步契约见接口注释）。 */

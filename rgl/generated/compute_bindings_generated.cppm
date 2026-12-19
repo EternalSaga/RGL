@@ -525,12 +525,15 @@ namespace RGL {
 		{"g_transmissionColor", 1, true, true},
 	}};
 
-	// water.comp.slang（13 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 13> kComputeBindings_water_comp_slang{{
+	// water.comp.slang（16 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 16> kComputeBindings_water_comp_slang{{
 		{"g_sceneColor", 0, false, true},
 		{"g_depth", 1, false, true},
 		{"g_waterOut", 2, true, true},
+		{"envMapL", 4, false, true},
+		{"envSamplerL", 5, false, false},
 		{"sceneHeader", 22, false, false},
+		{"lightArray", 24, false, true},
 		{"sceneIrradiance", 27, false, false},
 		{"sceneShadowViewProj", 28, false, false},
 		{"sceneShadowParams", 29, false, false},

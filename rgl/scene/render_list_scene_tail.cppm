@@ -217,10 +217,10 @@ void fillWaterParams(FrameDrawList& out, const WaterTuning& tuning, const glm::d
 		tuning.depthScale};
 	out.sceneData.waterAbsorption = {static_cast<float>(tuning.absorptionColor[0]),
 		static_cast<float>(tuning.absorptionColor[1]),
-		static_cast<float>(tuning.absorptionColor[2]), 0.0f};
+		static_cast<float>(tuning.absorptionColor[2]), tuning.reflectionGain};
 	out.sceneData.waterReflection = {static_cast<float>(tuning.reflectionColor[0]),
 		static_cast<float>(tuning.reflectionColor[1]),
-		static_cast<float>(tuning.reflectionColor[2]), 0.0f};
+		static_cast<float>(tuning.reflectionColor[2]), tuning.roughness};
 	// E2 水体掩码：形状的世界 XZ 减渲染原点（与水位减 origin.y 同一空间纪律：先 double 做差，
 	// 最后一步才收窄）。半径不变；`radius <= 0` = 空槽。扫描数 = 最后一个有效槽 + 1
 	// （0 = 全空 = 掩码关闭 = 旧的无限水平面行为）；中间的空槽半径 0，shader 侧贡献恒 0。

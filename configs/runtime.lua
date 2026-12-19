@@ -209,7 +209,9 @@ return {
         absorption_color = { 0.45, 0.20, 0.10 },  -- 吸收系数（线性 HDR）
         shallow_color = { 0.10, 0.35, 0.38 },     -- 浅水色（线性 HDR）
         deep_color = { 0.02, 0.07, 0.12 },        -- 深水色（线性 HDR）
-        reflection_color = { 0.55, 0.70, 0.85 },  -- 反射近似色（线性 HDR）
+        reflection_color = { 0.55, 0.70, 0.85 },  -- 环境未上传时的反射回落色（线性 HDR）
+        roughness = 0.08,           -- 水面粗糙度（环境 mip / GGX 高光 / 折射微扩散）
+        reflection_gain = 20.0,     -- Fresnel 反射权重倍率（饱和到 1；夜景倒影可读性标定，0 = 关反射）
         f0 = 0.02,                  -- Fresnel 端点
         depth_scale = 3.0,          -- 浅→深水色混合距离（米）
         foam_depth = 0.15,          -- 岸线泡沫深度阈值（0 = 关）

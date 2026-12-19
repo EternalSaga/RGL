@@ -307,9 +307,9 @@ export struct SceneFrameData {
 	glm::vec4 waterShallow{0.0f};
 	/// · waterDeep = (深水色 rgb, 浅→深混合距离)
 	glm::vec4 waterDeep{0.0f};
-	/// · waterAbsorption = (吸收系数 rgb, 保留)
+	/// · waterAbsorption = (吸收系数 rgb, 反射权重倍率 saturation(F × gain))
 	glm::vec4 waterAbsorption{0.0f};
-	/// · waterReflection = (反射近似色 rgb, 保留)
+	/// · waterReflection = (环境未上传时的反射回落色 rgb, 水面粗糙度)
 	glm::vec4 waterReflection{0.0f};
 	/// · waterMaskShapes —— 水体掩码形状（E2），每项 = 世界 XZ 的 (ax, az, bx, bz) 胶囊轴
 	///   （a == b = 圆盘；渲染原点相对，fillWaterParams 减 origin.xz）。数量 7 =
@@ -465,6 +465,9 @@ export [[nodiscard]] inline bool highlightMatches(
  * 段内逐 draw 循环不变（盲执行契约保持）。
  */
 export struct FrameDrawList {
+	/// 本帧引擎帧号（= TaaState::frameIndex = FrameTime::frameId；0 起）。水面波纹等
+	/// 「帧号纯函数」的确定性动画自变量；不读墙钟，固定 --start-frame 可跨进程复现。
+	uint32_t frameId = 0;
 	std::vector<DrawCall> calls;
 	uint32_t transparentStart = 0;
 	// Phase 11 批 11.2：阴影段（**独立向量，不属于 calls**）。为什么不拼进 calls：

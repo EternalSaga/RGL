@@ -47,6 +47,15 @@ export struct HeapSlot {
 };
 
 /**
+ * **sampler heap** 槽号的强类型包装（同 HeapSlot 的坑 5 护栏，但属于 sampler heap）。
+ *
+ * compute shader object 同时映射 resource heap 与 sampler heap 时，两者描述符尺寸不同、
+ * 字节偏移各按自己的 heap 算；混用同一个槽号类型会让"把 sampler 槽当 resource 槽乘错
+ * descriptorSize"重新变成可编译的静默错。产品侧只在 `makeMappedCompute` 的混合重载里用。
+ */
+export struct HeapSamplerSlot { uint32_t slot; };
+
+/**
  * compute binding **变量名** → shader 里 `[[vk::binding(N)]]` 号（构建期接口表查表）。
  *
  * 🔴 **纯函数**：不碰 VkDevice、不读 SPV、不做运行期反射——查的是构建期产物
@@ -120,6 +129,16 @@ export [[nodiscard]] std::vector<std::pair<uint32_t, HeapSlot>> resolveComputeBi
 	std::span<const std::pair<std::string_view, HeapSlot>> named);
 
 /**
+ * 与 `resolveComputeBindings` 同契约的 **sampler 槽**版本：把按名字给的 sampler 槽解析成
+ * (binding 号, 槽号)。用于 compute shader 同时采样资源堆（image/UBO）与 sampler 堆
+ * （独立 `SamplerState`）的映射（水面采样预滤波环境 cubemap 起）。
+ * 同样不碰设备、三类报错消息与资源版一致；返回槽类型是 `HeapSamplerSlot`，防止与
+ * resource heap 的 `HeapSlot` 混用。
+ */
+export [[nodiscard]] std::vector<std::pair<uint32_t, HeapSamplerSlot>> resolveComputeSamplerBindings(
+	const std::string& spvPath, std::span<const std::pair<std::string_view, HeapSamplerSlot>> named);
+
+/**
  * 追加 compute 访问日志并与 hazard 表对账（B2-2；`makeMappedCompute` 的构造期后半）。
  *
  * 🔴 **挂点在工厂 = 它是唯一同时知道 (shader, param → 槽) 全事实的地方**：反射只给方向
@@ -140,52 +159,6 @@ export [[nodiscard]] std::vector<std::pair<uint32_t, HeapSlot>> resolveComputeBi
  */
 export void logComputeAccess(const std::string& spvPath,
 	std::span<const std::pair<std::string_view, HeapSlot>> named, ComputeAccessLog& log);
-
-namespace {
-/**
- * 烘 (binding 号, 堆槽) → mapping 并建 shader object（两个公开入口的共同后半）。
- *
- * 🔴 **不导出**：公开面只有 `makeMappedCompute`（名字键，产品代码唯一入口）与
- * `makeMappedComputeByBinding`（按号，只给接口表面不到的探针 shader）。把这段留在匿名
- * 作用域，是为了让"绕过接口表直接给号"在模块外**没有第三条路**可走。
- */
-[[nodiscard]] vk::raii::ShaderEXT createMappedCompute(
-	vk::raii::Device& dev, const std::vector<uint32_t>& spv,
-	std::span<const std::pair<uint32_t, HeapSlot>> bindingToSlot, uint32_t descriptorSize) {
-	std::vector<VkDescriptorSetAndBindingMappingEXT> mappings;
-	mappings.reserve(bindingToSlot.size());
-	for (const auto& [binding, heapSlot] : bindingToSlot) {
-		VkDescriptorSetAndBindingMappingEXT m{};
-		m.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_AND_BINDING_MAPPING_EXT;
-		m.descriptorSet = 0;
-		m.firstBinding = binding;
-		m.bindingCount = 1;
-		m.resourceMask = VK_SPIRV_RESOURCE_TYPE_ALL_EXT;
-		m.source = VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_CONSTANT_OFFSET_EXT;
-		m.sourceData.constantOffset.heapOffset = heapSlot.slot * descriptorSize;  // 槽→字节换算现场（坑 5）
-		m.sourceData.constantOffset.heapArrayStride = descriptorSize;
-		mappings.push_back(m);
-	}
-	VkShaderDescriptorSetAndBindingMappingInfoEXT mappingInfo{};
-	mappingInfo.sType = VK_STRUCTURE_TYPE_SHADER_DESCRIPTOR_SET_AND_BINDING_MAPPING_INFO_EXT;
-	mappingInfo.mappingCount = static_cast<uint32_t>(mappings.size());
-	mappingInfo.pMappings = mappings.data();
-
-	VkShaderCreateInfoEXT raw{};
-	raw.sType = VK_STRUCTURE_TYPE_SHADER_CREATE_INFO_EXT;
-	raw.pNext = &mappingInfo;
-	raw.flags = VK_SHADER_CREATE_DESCRIPTOR_HEAP_BIT_EXT;
-	raw.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-	raw.codeType = VK_SHADER_CODE_TYPE_SPIRV_EXT;
-	raw.codeSize = spv.size() * sizeof(uint32_t);
-	raw.pCode = spv.data();
-	raw.pName = "main";
-	vk::ShaderCreateInfoEXT createInfo(raw);
-	auto shaders = dev.createShadersEXT(std::vector<vk::ShaderCreateInfoEXT>{createInfo});
-	return std::move(shaders[0]);
-}
-
-}  // namespace
 
 /**
  * heap 映射的 compute shader object：binding→heap 槽一对一（**产品代码唯一入口**）。
@@ -211,20 +184,32 @@ namespace {
 export [[nodiscard]] vk::raii::ShaderEXT
 makeMappedCompute(vk::raii::Device& dev, const std::string& spvPath,
 	std::span<const std::pair<std::string_view, HeapSlot>> bindingToSlot,
-	uint32_t descriptorSize, ComputeAccessLog* log = nullptr) {
-	auto spvResult = loadShaderSpv(spvPath);
-	if (!spvResult)
-		throw std::runtime_error(spvResult.error().describe());
-	const auto spv = std::move(*spvResult);
-	// 名字 → 号（构造期一次，见 resolveComputeBindings 的构造期红线）
-	const auto resolved = resolveComputeBindings(spvPath, bindingToSlot);
-	// 🔴 hazard 对账排在 createShadersEXT **之前**：未覆盖就抛，一个句柄都不建（零命令红线）。
-	//    放在之后也能抛，但那时已经付了一次 vkCreateShadersEXT，且"构造期 fail-fast"的现场
-	//    会多一个刚建好就销毁的句柄——归因时容易怀疑到 mapping 上。
-	if (log)
-		logComputeAccess(spvPath, bindingToSlot, *log);
-	return createMappedCompute(dev, spv, resolved, descriptorSize);
-}
+	uint32_t descriptorSize, ComputeAccessLog* log = nullptr);
+
+/**
+ * 混合映射版 `makeMappedCompute`：resource heap 绑定 + sampler heap 绑定各一表。
+ *
+ * 存在理由 = compute shader 采样**预滤波环境 cubemap**（水面反射）需要独立的
+ * `TextureCube`（resource heap）与 `SamplerState`（sampler heap）；旧单参版只认识
+ * `HeapSlot` 且把同一个 descriptorSize 乘给所有绑定，无法表达 sampler 槽。
+ * 资源绑定照旧过 `logComputeAccess` 对账 hazard；sampler 槽不是 compute 可写资源、
+ * 不进入访问日志。名字解析与三类报错同资源版；resource/sampler 若撞同一 binding 号
+ * = 映射重复，构造期抛。
+ *
+ * @param dev                  逻辑设备
+ * @param spvPath              .spv 路径
+ * @param resourceBindings     (binding 变量名, resource heap 槽) 列表
+ * @param samplerBindings      (binding 变量名, sampler heap 槽) 列表
+ * @param resourceDescriptorSize resource heap 槽大小（字节）
+ * @param samplerDescriptorSize  sampler heap 槽大小（字节）
+ * @param log                  compute 访问日志宿主（缺省 nullptr）
+ */
+export [[nodiscard]] vk::raii::ShaderEXT
+makeMappedCompute(vk::raii::Device& dev, const std::string& spvPath,
+	std::span<const std::pair<std::string_view, HeapSlot>> resourceBindings,
+	std::span<const std::pair<std::string_view, HeapSamplerSlot>> samplerBindings,
+	uint32_t resourceDescriptorSize, uint32_t samplerDescriptorSize,
+	ComputeAccessLog* log = nullptr);
 
 /**
  * 按 **binding 号**直填的 heap 映射 compute shader object——🔴 **产品代码不要用**。
@@ -239,20 +224,13 @@ makeMappedCompute(vk::raii::Device& dev, const std::string& spvPath,
  */
 export [[nodiscard]] vk::raii::ShaderEXT
 makeMappedComputeByBinding(vk::raii::Device& dev, const std::string& spvPath,
-	std::span<const std::pair<uint32_t, HeapSlot>> bindingToSlot, uint32_t descriptorSize) {
-	auto spvResult = loadShaderSpv(spvPath);
-	if (!spvResult)
-		throw std::runtime_error(spvResult.error().describe());
-	return createMappedCompute(dev, *spvResult, bindingToSlot, descriptorSize);
-}
+	std::span<const std::pair<uint32_t, HeapSlot>> bindingToSlot, uint32_t descriptorSize);
 
 /**
  * push constant 里 heap push index 的字节偏移（= 第 5 个 uint32）。
  *
  * 两个使用方（env_prefilter / mip_gen）各自的
- * `static_assert(offsetof(<各自>PushData, heapIndex) == kPushIndexByte)` 现在锁**同一个数**——
- * 比原先两份各自 `constexpr` 更强：以前两个常量可以互相漂移而各自 assert 仍然通过，
- * 于是两个模块对「push index 在哪」静默不一致。
+ * `static_assert(offsetof(<各自>PushData, heapIndex) == kPushIndexByte)` 现在锁同一个数。
  */
 export inline constexpr uint32_t kPushIndexByte = 5 * 4;
 
@@ -285,60 +263,7 @@ export [[nodiscard]] std::expected<vk::raii::ShaderEXT, Error>
 makePerLevelComputeShader(vk::raii::Device& dev, const std::vector<uint32_t>& code,
 	uint32_t srcSlot, uint32_t dstSlot, uint32_t samplerSlot,
 	uint32_t resourceDescriptorSize, uint32_t samplerDescriptorSize,
-	uint32_t levelIndex, std::string_view sub) {
-	VkDescriptorSetAndBindingMappingEXT mappings[3]{};
-	// binding 0 = src sampled image（resource heap，push-index 源，heapOffset = src 槽字节偏移）
-	mappings[0].sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_AND_BINDING_MAPPING_EXT;
-	mappings[0].firstBinding = 0;
-	mappings[0].bindingCount = 1;
-	mappings[0].resourceMask = VK_SPIRV_RESOURCE_TYPE_ALL_EXT;
-	mappings[0].source = VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_PUSH_INDEX_EXT;
-	mappings[0].sourceData.pushIndex.heapOffset = srcSlot * resourceDescriptorSize;
-	mappings[0].sourceData.pushIndex.pushOffset = kPushIndexByte;
-	mappings[0].sourceData.pushIndex.heapIndexStride = resourceDescriptorSize;
-	mappings[0].sourceData.pushIndex.heapArrayStride = resourceDescriptorSize;
-	mappings[0].sourceData.pushIndex.pEmbeddedSampler = nullptr;
-	mappings[0].sourceData.pushIndex.useCombinedImageSamplerIndex = VK_FALSE;
-	// binding 1 = dst storage image（resource heap，push-index 源）。**整条 struct 赋值继承
-	// binding 0 已填的全部字段**（含 heapIndexStride / heapArrayStride / pushOffset），随后只改
-	// firstBinding 与 heapOffset——这是原 env_prefilter / mip_gen 两份实现的既有形态，
-	// 逐字段照搬，**勿"补齐"也勿"删掉 stride"**（改了就是改渲染参数）。
-	mappings[1] = mappings[0];
-	mappings[1].firstBinding = 1;
-	mappings[1].sourceData.pushIndex.heapOffset = dstSlot * resourceDescriptorSize;
-	// binding 2 = sampler（sampler heap，constant-offset 源；一份全 level 共用、从不重写）
-	mappings[2].sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_AND_BINDING_MAPPING_EXT;
-	mappings[2].firstBinding = 2;
-	mappings[2].bindingCount = 1;
-	mappings[2].resourceMask = VK_SPIRV_RESOURCE_TYPE_ALL_EXT;
-	mappings[2].source = VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_CONSTANT_OFFSET_EXT;
-	mappings[2].sourceData.constantOffset.heapOffset = samplerSlot * samplerDescriptorSize;
-	mappings[2].sourceData.constantOffset.heapArrayStride = 0;
-	mappings[2].sourceData.constantOffset.pEmbeddedSampler = nullptr;
-
-	VkShaderDescriptorSetAndBindingMappingInfoEXT mappingInfo{};
-	mappingInfo.sType = VK_STRUCTURE_TYPE_SHADER_DESCRIPTOR_SET_AND_BINDING_MAPPING_INFO_EXT;
-	mappingInfo.mappingCount = 3;
-	mappingInfo.pMappings = mappings;
-
-	VkShaderCreateInfoEXT raw{};
-	raw.sType = VK_STRUCTURE_TYPE_SHADER_CREATE_INFO_EXT;
-	raw.pNext = &mappingInfo;
-	raw.flags = VK_SHADER_CREATE_DESCRIPTOR_HEAP_BIT_EXT;
-	raw.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-	raw.codeType = VK_SHADER_CODE_TYPE_SPIRV_EXT;
-	raw.codeSize = code.size() * sizeof(uint32_t);
-	raw.pCode = code.data();
-	raw.pName = "main";
-	vk::ShaderCreateInfoEXT createInfo(raw);
-	try {
-		auto built = dev.createShadersEXT(std::vector<vk::ShaderCreateInfoEXT>{createInfo});
-		return std::move(built[0]);
-	} catch (const vk::SystemError& e) {
-		return std::unexpected(Error{ErrorCode::VulkanError,
-			fmt::format("{}: compute shader object 创建失败（level {}）: {}", sub, levelIndex, e.what())});
-	}
-}
+	uint32_t levelIndex, std::string_view sub);
 
 /** shader 对象对的 SPV 码流（mesh + fragment 两阶段，RenderPipeline 构造输入）。 */
 export struct ShaderEffect {

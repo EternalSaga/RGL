@@ -2266,6 +2266,8 @@ TEST_CASE("runtime_config：water 块（水面 v0）——缺块回落默认、�
 		CHECK(r->water.shallowColor == std::array<double, 3>{0.10, 0.35, 0.38});
 		CHECK(r->water.deepColor == std::array<double, 3>{0.02, 0.07, 0.12});
 		CHECK(r->water.reflectionColor == std::array<double, 3>{0.55, 0.70, 0.85});
+		CHECK(r->water.roughness == 0.08f);
+		CHECK(r->water.reflectionGain == 20.0f);
 		CHECK(r->water.f0 == 0.02f);
 		CHECK(r->water.depthScale == 3.0f);
 		CHECK(r->water.foamDepth == 0.15f);
@@ -2281,6 +2283,8 @@ TEST_CASE("runtime_config：water 块（水面 v0）——缺块回落默认、�
 			shallow_color = { 0.1, 0.3, 0.4 },
 			deep_color = { 0.02, 0.05, 0.1 },
 			reflection_color = { 0.5, 0.6, 0.8 },
+			roughness = 0.22,
+			reflection_gain = 4.5,
 			f0 = 0.04, depth_scale = 4.0, foam_depth = 0.2, foam_strength = 0.5,
 			mask_feather = 0.3,
 			mask_shapes = {
@@ -2301,6 +2305,8 @@ TEST_CASE("runtime_config：water 块（水面 v0）——缺块回落默认、�
 		CHECK(r->water.shallowColor == std::array<double, 3>{0.1, 0.3, 0.4});
 		CHECK(r->water.deepColor == std::array<double, 3>{0.02, 0.05, 0.1});
 		CHECK(r->water.reflectionColor == std::array<double, 3>{0.5, 0.6, 0.8});
+		CHECK(r->water.roughness == 0.22f);
+		CHECK(r->water.reflectionGain == 4.5f);
 		CHECK(r->water.f0 == 0.04f);
 		CHECK(r->water.depthScale == 4.0f);
 		CHECK(r->water.foamDepth == 0.2f);

@@ -3,8 +3,9 @@
  *
  * ## 它做什么
  *
- * 绑定 `water.comp.spv` 的 shader object + 五条描述符（色输入 / depth / water_out storage /
- * sceneHeader / sceneWater），每帧填 `WaterPush`（尺寸 + 确定性波纹时间）并发 dispatch。
+ * 绑定 `water.comp.spv` 的 shader object + 色输入 / depth / water_out storage + scene data
+ * 子区（header / SSR / water）+ 灯数组 + 环境 cubemap（resource heap）与 sky sampler
+ * （sampler heap），每帧填 `WaterPush`（尺寸 + 帧号换算的确定性波纹时间）并发 dispatch。
  * 图侧负责 pass 位置、附件、布局转换与 dispatch 组数；本模块只录自己的 dispatch。
  *
  * ## 门关 = 构造首行早退
@@ -27,8 +28,8 @@
  *
  * ## 时间
  *
- * v0 的 push.time 恒 0 = 静态水面（截图/像素锚跨进程逐位可复现）。W4 接确定性帧号时
- * 只改 record 里的 `.time`（同一帧号 → 同一张水面）；不要读墙钟。
+ * 波纹时间 = 引擎帧号 / 60 秒（`push.time`，E3 起接上）：同一 `--start-frame` 跨进程逐位
+ * 可复现（不读墙钟），交互时随帧号连续推进。帧号由 `setFrameContext` 从 FrameDrawList 取。
  */
 
 export module water_pass;
@@ -37,7 +38,9 @@ import rlstd;
 import rlvk;
 import vk_device;             // DeviceContext
 import vk_resources;          // Resources（descriptor heap 尺寸 + compute access log + 深度采样槽）
-import scene_data;            // SceneDataService（headerSlot / waterSlot）
+import scene_data;            // SceneDataService（headerSlot / waterSlot / ssrSlot）
+import environment;           // Environment（env cubemap 槽 + sky sampler 槽）
+import frame_draw_list;       // FrameDrawList（逐帧帧号 → 确定性波纹时间）
 import render_target_cache;   // RenderTargetCache（water_out 双槽）
 import render_graph;          // kWaterOutName / ensureWaterOutSlot / RgPassPlan
 import compute_registry;      // ComputePassBody
@@ -57,9 +60,10 @@ export class WaterPass final : public ComputePassBody {
 public:
 	/**
 	 * @param device       设备层（raii device）
-	 * @param resources    资源层（descriptor heap 尺寸 / access log / 深度采样槽）
+	 * @param resources    资源层（descriptor heap 尺寸 / access log / 深度采样槽 / 灯数组槽）
+	 * @param env          环境服务（预滤波 cubemap 槽 + sky sampler 槽；未上传时回落槽 0）
 	 * @param rtCache      RT 缓存（water_out 双槽）
-	 * @param sceneData    scene data 服务（binding 22 头区 + binding 53 水面参数区）
+	 * @param sceneData    scene data 服务（binding 22 头区 + binding 31 SSR 参数 + binding 53 水面参数）
 	 * @param colorSlot    色输入的 SAMPLED_IMAGE 堆槽 = 图里 water pass 读的那张附件
 	 *                     （tonemap 的当前色输入；由装配层按与 tonemap 条目同一个图事实解析）
 	 * @param renderExtent 全分辨率渲染网格（water_out 与 push 的尺寸来源）
@@ -67,9 +71,14 @@ public:
 	 * @throw std::runtime_error 门开时：depth 槽失败 / water_out ensure 失败 /
 	 *                           makeMappedCompute 的构造期抛
 	 */
-	WaterPass(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
-		SceneDataService& sceneData, uint32_t colorSlot, vk::Extent2D renderExtent,
-		bool enabled);
+	WaterPass(DeviceContext& device, Resources& resources, Environment& env,
+		RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t colorSlot,
+		vk::Extent2D renderExtent, bool enabled);
+
+	/** 取本帧帧号（确定性波纹时间 = frameId / 60 秒；固定 --start-frame 可复现）。 */
+	void setFrameContext(const FrameDrawList& list) override {
+		frameId = list.frameId;
+	}
 
 	/**
 	 * 录一次 dispatch。线程/相位 = 图 pass 循环内、图属附件 barrier 之后、任何 render pass 之外。
@@ -88,6 +97,8 @@ private:
 	std::optional<vk::raii::ShaderEXT> shader;
 	/** 全分辨率输出尺寸（构造期定；resize 由执行器重新构造本类）。 */
 	vk::Extent2D extent{};
+	/** 本帧引擎帧号（setFrameContext 注入；只用于确定性波纹时间）。 */
+	uint32_t frameId = 0;
 };
 
 namespace {
@@ -99,8 +110,9 @@ namespace {
 
 }  // namespace
 
-WaterPass::WaterPass(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
-	SceneDataService& sceneData, uint32_t colorSlot, vk::Extent2D renderExtent, bool enabled) {
+WaterPass::WaterPass(DeviceContext& device, Resources& resources, Environment& env,
+	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t colorSlot,
+	vk::Extent2D renderExtent, bool enabled) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零设备调用）。出厂图逐位不变由这条
 	// 构造性保证：图里也没有 water pass（planWater 只在 water 特性生效时插）。
 	if (!enabled)
@@ -118,19 +130,30 @@ WaterPass::WaterPass(DeviceContext& device, Resources& resources, RenderTargetCa
 		refuseWater("water_out 没有 STORAGE_IMAGE 槽（assembleHdrAoChain 必须先于 WaterPass 构造）");
 
 	// binding 变量名 → 堆槽：号查 compute_bindings_generated，不手抄。
-	// `import scene` 会声明 scene 的全部绑定；本 pass 只映射真读的 sceneHeader(22) / sceneWater(53)。
+	// 资源堆：输出/深度/色输入 + scene data 子区（头区 22 / SSR 31 / 水面 53）+ 灯数组 24
+	// （pbr::shadeLight 高光读主方向光；SPV 声明即映射）+ 环境 cubemap（未上传回落槽 0）。
+	// sampler 堆：sky sampler（binding 5，预滤波 mip 的唯一入口；未上传回落槽 0）。
+	const uint32_t lightSlot = resources.forwardLightSlot();
+	const auto* envAsset = env.get();
+	const uint32_t envMapSlot = envAsset != nullptr ? envAsset->heapSlot : 0u;
+	const uint32_t envSamplerSlot = envAsset != nullptr
+		? env.ensureSkySampler(envAsset->mipLevels) : 0u;
 	const std::vector<std::pair<std::string_view, HeapSlot>> bindings{
 		{"g_sceneColor", HeapSlot{colorSlot}},
 		{"g_depth", HeapSlot{*depthSlot}},
 		{"g_waterOut", HeapSlot{*waterStorage}},
+		{"envMapL", HeapSlot{envMapSlot}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
-		// P2-H3：反射改读当前环境 SH 低频天空（irradianceSH → binding 27）与 env 参数（header）。
-		{"sceneIrradiance", HeapSlot{sceneData.irradianceSlot()}},
+		{"lightArray", HeapSlot{lightSlot}},
+		{"sceneSsr", HeapSlot{sceneData.ssrSlot()}},
 		{"sceneWater", HeapSlot{sceneData.waterSlot()}},
 	};
+	const std::vector<std::pair<std::string_view, HeapSamplerSlot>> samplerBindings{
+		{"envSamplerL", HeapSamplerSlot{envSamplerSlot}},
+	};
 	shader.emplace(makeMappedCompute(device.getDevice(), "generated_shaders/water.comp.spv",
-		bindings, resources.getDescriptorHeap().getDescriptorSize(),
-		&resources.computeAccessLog()));
+		bindings, samplerBindings, resources.getDescriptorHeap().getDescriptorSize(),
+		resources.getSamplerHeap().getDescriptorSize(), &resources.computeAccessLog()));
 }
 
 void WaterPass::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -141,9 +164,9 @@ void WaterPass::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
 	const WaterPush push{
 		.width = sizeExtent.width,
 		.height = sizeExtent.height,
-		// v0 静态波纹：time 恒 0，截图/像素锚跨进程逐位可复现（水面形状仍由空间相位给出）。
-		// W4 接「确定性帧号」时只改这一格（不要读墙钟——时域档的可复现前提是同一帧号）。
-		.time = 0.0f,
+		// 确定性波纹时间 = 引擎帧号 / 60（固定 60Hz 动画时钟，不读墙钟）：同一 --start-frame
+		// 跨进程逐位复现，交互时随帧号连续演进。1/60 是动画时钟带宽常数，不是画质旋钮。
+		.time = static_cast<float>(frameId) * (1.0f / 60.0f),
 		.pad = 0.0f,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};

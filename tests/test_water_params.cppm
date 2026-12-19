@@ -93,6 +93,8 @@ TEST_CASE("水面 v0：fillWaterParams 六个基础 vec4 逐字段 + 水位减�
 	tuning.shallowColor = {0.12, 0.34, 0.45};
 	tuning.deepColor = {0.02, 0.06, 0.09};
 	tuning.reflectionColor = {0.51, 0.62, 0.73};
+	tuning.roughness = 0.14f;
+	tuning.reflectionGain = 6.5f;
 	tuning.f0 = 0.035f;
 	tuning.depthScale = 5.5f;
 	const glm::dvec3 origin{0.0, 1.25, 0.0};
@@ -118,11 +120,11 @@ TEST_CASE("水面 v0：fillWaterParams 六个基础 vec4 逐字段 + 水位减�
 	CHECK(out.sceneData.waterAbsorption.x == 0.11f);
 	CHECK(out.sceneData.waterAbsorption.y == 0.22f);
 	CHECK(out.sceneData.waterAbsorption.z == 0.33f);
-	CHECK(out.sceneData.waterAbsorption.w == 0.0f);
+	CHECK(out.sceneData.waterAbsorption.w == 6.5f);
 	CHECK(out.sceneData.waterReflection.x == 0.51f);
 	CHECK(out.sceneData.waterReflection.y == 0.62f);
 	CHECK(out.sceneData.waterReflection.z == 0.73f);
-	CHECK(out.sceneData.waterReflection.w == 0.0f);
+	CHECK(out.sceneData.waterReflection.w == 0.14f);
 }
 
 TEST_CASE("水面 E2：fillWaterParams 掩码——形状减渲染原点、半径分槽、扫描数 = 末有效槽 + 1") {

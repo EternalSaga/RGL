@@ -737,8 +737,8 @@ float4 readWetSpatial()
 //   optics     = (折射 UV 强度, 吸收距离尺度, 泡沫深度, 泡沫强度)
 //   shallow    = (浅水色 rgb, F0)
 //   deep       = (深水色 rgb, 深水色混合距离)
-//   absorption = (吸收系数 rgb, 保留)
-//   reflection = (反射近似色 rgb, 保留)
+//   absorption = (吸收系数 rgb, 反射权重倍率 saturation(F × gain))
+//   reflection = (环境未上传时的反射回落色 rgb, 水面粗糙度)
 //   maskShapes[7] = 每形 (ax, az, bx, bz)：世界 XZ 的胶囊轴（渲染原点相对；a == b = 圆盘）。
 //                   水体掩码 = 这些形状的并集——只在其内合成水，修掉「无限水平面把地形
 //                   侧壁/地图边缘也当水」的亮蓝圈（E2）。来源 = 资产配置（单一真相源在

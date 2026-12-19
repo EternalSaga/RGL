@@ -153,8 +153,8 @@ ParamPage buildWaterPage(entt::registry& rg, SceneEnv& env, SsrTuning& ssr,
 	addColor(semantics::kWaterReflectionColor, water.reflectionColor);
 
 	page.texts.push_back({.text = [] {
-		return std::string("v0 波纹时间恒 0（静态）：waveSpeed 待 W4 接确定性帧号后生效；"
-			"waveScale / normalStrength / 颜色立即生效");
+		return std::string("波纹时间 = 引擎帧号/60 秒（确定性、不读墙钟）；"
+			"waveSpeed / waveScale / normalStrength / 颜色立即生效");
 	}});
 
 	auto* serviceSlot = rg.ctx().find<std::shared_ptr<RgGraphEditorService>>();

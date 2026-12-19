@@ -1,6 +1,6 @@
 # 画质提升计划（village_fantasy 起手，不追求逐像素对齐 Cycles）
 
-> 状态（2026-12-19）：**§1 对齐与首轮实拍完成；P0-A1/A2/B1/C1、P1-D1/E1/E2/F1、P2-H1（夜景基线 + RTGI 能量解耦 + 可选软点光阴影）、P2-H3/H4（可选 HDR bloom、夜景色调/曝光/水面夜空反射、夜景多机位与动态验收）、P2-I I1（灯数据/可见度运行期容量解耦、8/16/32 灯验收）与 P2-J（自发光发射面烘焙进独立 SH9 探针场，默认关、realtime/baked 两路径可叠）已落地（§4/§7）；继续按 §3 推进 P1-E3、P2-G 与 P2-I I2（点光阴影模型路线待低成本标定后选型）等。**
+> 状态（2026-12-19）：**§1 对齐与首轮实拍完成；P0-A1/A2/B1/C1、P1-D1/E1/E2/E3/F1（E3 = 水面共享 SSR 场景反射 + 预滤波环境 cubemap + 主方向光 GGX + 多频帧号确定性波纹，夜景水面痤疮与桥反射修复）、P2-H1（夜景基线 + RTGI 能量解耦 + 可选软点光阴影）、P2-H3/H4（可选 HDR bloom、夜景色调/曝光/水面夜空反射、夜景多机位与动态验收）、P2-I I1（灯数据/可见度运行期容量解耦、8/16/32 灯验收）与 P2-J（自发光发射面烘焙进独立 SH9 探针场，默认关、realtime/baked 两路径可叠）已落地（§4/§7）；继续按 §3 推进 P2-G 与 P2-I I2（点光阴影模型路线待低成本标定后选型）等。**
 > 目标不是复刻 Blender 离线渲染，而是把当前 RGL 光栅 + 光线查询骨架的观感拉到接近离线参考：
 > 先修能看出错的（RTGI 烘焙时序、EVSSM 转正、ReSTIR 动态降噪、SSR 正确性/可用域、水面与后处理链），
 > 再补增益项（色调、bloom、透射、天空资产）。每批给出可验的读数与回归，不靠“看着好”。
@@ -272,7 +272,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
   - **软岸线**：用水下距离/深度差做平滑过渡（已有 foam 参数可复用/扩展），岸线不硬切。
   - **吸收/散射**：Beer–Lambert 分通道吸收 + 浅/深水色按深度插值；确认浅水河床可见、深水才偏暗。
   - **相机低于水面**：正式定义行为（全屏水下滤镜或禁止），不留“简单分支不保证”。
-- **E3 反射与高光（把“水像水”补上）**（2026-12-19 P2-H3 已落最小部分：水面反射改读当前环境 SH 低频天空，见 §7；SSR 场景反射/GGX 高光/帧号波纹仍待）
+- **E3 反射与高光（把“水像水”补上）**（2026-12-19 已落地：共享 SSR 求交 + 预滤波环境 cubemap + 主方向光 GGX + 多频帧号确定性波纹，夜景水面痤疮与桥反射修复；读数见 §7/§8）
   - **场景反射**：复用 SSR 的 DDA trace（建议把 `ssr_trace` 的射线-深度求交抽成共享 Slang 模块，
     禁止复制第二份实现），从水面点按法线反射方向在深度图/场景色副本上求交；未命中回落
     预滤波环境 cubemap（按水面 roughness），命中给真实建筑/树/天空倒影；
@@ -284,7 +284,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
     用 `imgqa` 或脚本核算命中像素位置；开关对比有可见倒影/高光/菲涅尔梯度；多机位（尤其
     `bridge_river`/`plaza`）对比 Cycles 参考；水面帧驱动确定性哈希在固定 `--start-frame` 下一致；
     与 Cycles water 参考对比不要求像素一致，要求透射/反射/岸线性质一致。
-  - **2026-12-19 夜景目检归因（先把原因记清，代码尚未改）**：复现 = 夜景派生配置副本
+  - **2026-12-19 夜景目检归因（先记原因，同日晚 E3 修复已落地并验收，见 §7）**：复现 = 夜景派生配置副本
     （`preview_config_aligned_night` + 可选 `rtgi.emissive_bake/scale`）、1920×1080、
     `--start-frame 64`；截图 `build/rgl/screenshots/wd_*.png`，副本在 `/tmp/opencode/water_diag/`
     （均不入库）。目检红框里的“水面痤疮”不是单一来源，拆成三项：
@@ -328,6 +328,14 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
       映射当前只走 resource heap，需补 sampler heap 槽或等价路径）；Fresnel 已有 F0≈0.02
       Schlick 可复用，另补主方向光 GGX 高光与多频/帧号确定性波纹。河床 sparkle 的根治还要
       单独处理法线贴图镜面抗锯齿或水体散射/吸收标定——单靠水参数只能缓解、不能根除。
+    - **2026-12-19 E3 已落地（主 agent 实现与验收）**：已落共享 `rgl/shaders/ssr_trace.slang`
+      给 SSR trace 与水面共用；`WaterPass` 补 `sceneSsr`/`lightArray`/env cubemap + sky sampler
+      映射；`water.comp.slang` 改用预滤波环境 cubemap（roughness 选 mip）+ 屏幕空间反射命中
+      混合 + `pbr::shadeLight` 主方向光 GGX + 四频帧号确定性波纹；折射微扩散 + 水下场景色
+      `trans²` 压制河床 sparkle；`roughness`/`reflection_gain` 入 WaterTuning（默认 0.08/20，
+      写 `reflection.w`/`absorption.w`，256B 区块不变）。夜档 1920×1080 `--start-frame 64`：
+      旧椭圆大斑消失、河面暗蓝反射、桥下可见石桥倒影；水面帧驱动确定性哈希两跑一致、帧 65
+      与帧 64 有波纹差分；详细读数与残留见 §7 P1-E3 条。
 - **E4 水体对象/编辑语义（P2，可延后）**
   - 债-228：当前 `water` 是全局单块水平面；要做多水体/河流流向/编辑器点选时再把水体变成 doc
     实体（边界/水位/流向/参数），渲染侧按水体生成 mask/平面；本轮不做。
@@ -804,6 +812,16 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
     - 阴影开关作用域：3/8/16/32 全部点光 `point_shadows` on vs off 差分 7.86 / 14.74 / 17.30 / 22.23%，其中 99.71–99.88% 变暗（on 更暗，min Δ −0.693…−0.741）；尾灯臂（关掉前 4/8/16 盏，仅第 5..8 / 9..16 / 17..32 盏点亮）shadow on vs off 仍差分 11.36 / 15.39 / 20.29%，其中 99.72–99.87% 变暗（min Δ −0.615…−0.681）→ 旧 4 通道之外的灯确实参与投影与可见度读取，不只是前 4 槽生效。
   - **验证**：`just reflect` rc=0、`just build` rc=0（0 警告）、`just test`（2059 cases / 378704 assertions 全过 / 81 skipped）、`just checks --strict` 0 警告、`just smoke --sync` PASS errors=0 / hazard 0、`just rtgi-gate-on` 出厂日景锚 `35a0a30d2c01cddd` 命中 / GT 全链绿、`just gates` 六步全绿。
   - **产物/边界**：截图 `build/rgl/screenshots/p2i_v{3,8,16,32}.png`、`p2i_v{3,8,16,32}_sh_off.png`、`p2i_v{8,16,32}_off{1..N}.png`、`p2i_v{8,16,32}_tail_sh_{on,off}.png`、`p2i_cap_v32_di.png`（构建产物不入库）；衍生夜档多灯配置在 `/tmp/opencode/p2i_cfgs/`（不入库；默认交付配置/出厂场景未改）。I1 只解容量与可见度打包，未改软影采样模型（I2 待选型）；`transparent` 透射分支接点光可见度、非透射 BLEND 仍走旧旁路；极值灯数/窗口拖拽 resize 未做手工验收。
+- **2026-12-19 P1-E3 水面反射/高光/确定性波纹与夜景痤疮+桥反射修复（主 agent 实现与验收）**：
+  - **共享 SSR 求交**：新增 `rgl/shaders/ssr_trace.slang`（`SsrMarchSample`/`SsrTraceShape`/`SsrTraceResult`/`ssrSampleAlong`/`ssrNextCrossT`/`traceSsrRay`），`ssr_trace.frag.slang` 与 `water.comp.slang` 共用同一份 DDA/投影精确 t/世界空间 along 命中判据；SSR 权重式保持 `roughGate * edgeFade * distanceFade * singularityFade` 原序，`ssr.enabled=false` 默认日景锚未变。
+  - **compute sampler heap 映射与拆分**：`shader.cppm` 增 `HeapSamplerSlot`/`resolveComputeSamplerBindings`/混合 `makeMappedCompute(resource+sampler)`；实现按职责拆到 `rgl/gfx/shader_compute.cppm`（`shader.cppm` 回到 500 行内，不压行）。`WaterPass` 新映射 `envMapL`(4)/`envSamplerL`(5, sampler heap)/`lightArray`(24)/`sceneSsr`(31)，从 `Environment` 取 cubemap 槽与 sky sampler（无环境回落槽 0）；`FrameDrawList::frameId` 接 `WaterPass::setFrameContext`，`push.time = frameId / 60`（不读墙钟）。
+  - **水面 shader**：`water.comp.slang` 四频确定性波（主涌浪+斜交+碎波+细纹，振幅标定 0.10 防倒影撕碎）；反射 = 预滤波环境 cubemap（`SampleLevel` 按 `WaterTuning::roughness` 选 mip）× envIntensity 与共享 SSR 从 S 沿 R 全分辨率 depth/scene color 求交结果按三条 fade 混合（未命中回落 env，环境缺失回落 `reflection_color`）；Fresnel 保持 Schlick F0，`reflectionGain`（默认 20，`saturate(F×gain)`）作夜景可读性标定，`0` = 关反射消融；主方向光 GGX 复用 `pbr::shadeLight`（F0=shallow.a，albedo/metallic=0）；折射加 5-tap 微扩散（半径 ∝ roughness×深度，逐 tap 检查前景视深）；水下场景色按 `trans²`（月光下行+上行两次穿水）计并保持水体色混合。配置新增 `water.roughness`（默认 0.08 写入 `reflection.w`）与 `water.reflection_gain`（默认 20 写入 `absorption.w`，保持 16×vec4 区块 256B 不变）；`WaterTuning`/`WaterParamsBlock`/解析键表/runtime.lua/测试同步（`absorption.w` 语义明确为反射权重倍率）。
+  - **夜景验收（派生配置副本 `cfg_user_on`：夜景 + emissive_bake/scale=60 + 机位 15,11.5,17.5；1920×1080，`--start-frame 64`；产物 `build/rgl/screenshots/e3_final_a.png`，不入库）**：
+    - 与旧水面 `wd_user_on.png` 在含河/桥区域 (0,480)-(760,1080) 差分：89,352 px 变、>8 LSB 65,572 px、max 116、mean(nonzero) 10.62；目检旧大块蓝/暗椭圆斑消失，河面变暗蓝反射、无白色 sparkle；桥下水面出现石桥倒影。
+    - 反射消融对照 `reflection_gain=0`（同配置副本）：含河区域差分 89,660 px、>8 LSB 85,472、max 114、mean 19.58；桥下框 (320,960)-(650,1080) 差分 32,373/39,600 px、max 61、mean 12.03 → 桥下石桥倒影确实由 SSR/反射项贡献（gain=0 时为平涂青色水面）。
+    - 确定性：同配置 `--start-frame 64` 两次独立进程 `e3_final_a/b` 水面区域 (0,480)-(760,1080) 哈希同为 `6b136144cae12832`（0 px 差；整图仅 4 px / max 2 LSB 差异落在水面外露台/灯区，已存 RTGI/时域既有）；`--start-frame 65` 水面区域哈希 `b3a5490337c9963e`、差分 56,654 px（>8 4,723 / max 115 / mean 1.73）→ 波随帧号（确定性时钟）演进且可复现。
+    - 验证：`just reflect`、`just build`（0 warning；doc-check 0 warning）、`just test`（2064 cases / 379622 assertions 全绿，含新增 compute sampler 映射解析用例与 roughness/reflection_gain 参数用例）、夜档 `smoke --sync` PASS errors=0 / hazard 0、`just smoke --sync` 默认档 PASS errors=0 / hazard 0；基础夜档 `preview_config_aligned_night` 第 64 帧 PASS errors=0 warnings=8；`just gates` 六步全绿（含 `rtgi-gate-on` 出厂日景锚 `35a0a30d2c01cddd` 与 `velocity-check`）。
+  - **残留/边界**：水面仍后处理（TAA/SSR/ao_apply 之后），不写 G-buffer/无运动矢量，不参与 TAA；屏幕空间反射命中仅覆盖屏幕内可见几何，出屏/屏幕外回落预滤波环境；波纹振幅标定 0.10 与 `reflectionGain=20` 均按夜景可读性调参（偏风格化），可调配置键；河床法线贴图 sparkle 仅在水覆盖区用 `trans²` + 折射微扩散压制，`water.enabled=false` 时河床原始 sparkle 仍在（根治需法线贴图镜面 AA 或材质 roughness 调整，另账）；`water` 仍单块全局水平面（E4/债-228 未做）；采样器映射扩展仅加在 compute 路径、图形 RenderPipeline 原逻辑未动；未做 `bridge_river` Cycles 夜景参考并排（资产无夜景参考）；性能未单独量（夜间水 pass 多 SSR trace，后续如成热点再量 `water` GPU zone）。
 - 待补：EVSSM 相机推拉时间序列稳定性（逐帧闪烁/爬边）；ReSTIR 高速运动/横移与 GI 链尾滞后机制项。
 
 ---
@@ -885,6 +903,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
   - **水面**：只落最小 `irradianceSH` 夜空反射（不写第二份反射算式，复用 scene.slang 共享求值）；夜档泡沫置 0 + 法线强度降 0.12 + 深/浅色压暗。E3 全量（SSR 倒影、GGX 高光、帧号波纹、粗糙度）留后续，不把未做的项伪装为已收口。
   - **性能取舍**：实测 `point_shadow` 8.748 ms 占夜档 15.76 ms 帧的 55%（3 灯×8 射线全屏），远超 bloom（噪声内）与再入 GI 的 0 成本；本批不改软影模型/不改默认，当时作为 P2-I 选型与性能预算的首要输入（后续 2026-12-19 用户补充裁决：性能不是硬门槛，见下）；不能在 H3 内偷降半影质量。自发光隔离 A/B 证明其仅贡献屏幕亮芯与 bloom、不参与 GI（债-195 根因②仍在）；同时 11 盏灯柱只有 3 盏可点亮，暴露 P2-I 灯数量固定槽位的观感代价（用户点出「限制死光源数量的恶果」）。
   - **验收边界**：夜档 6 机位全部 PASS errors=0；A/B 与动态读数落 `build/rgl/screenshots/p2h3/`；未跑夜景 `temporal-tail --motion step --denoise`（工具限定交付 configs/）与灯光动态臂；资产侧无夜景 Cycles 参考图，未做并排；夜档资产配置与 asset 脚本（`run_rgl_motion.py --batch`、水面掩码脚本）不在 git 仓库，README/stats 旧表仍待重算。
+- **P1-E3 水面取舍（2026-12-19）**：共享求交放 `ssr_trace.slang` 而非宏/第二份复制；`traceSsrRay` 的格/步数/边缘淡出由调用方给（SSR 4px 全分辨率等效、水面 4px/256 步）。Fresnel 保持 `f0` 物理端点但以 `reflection_gain=20` 提高混合权重（夜景桥倒影可读性；`0` 为消融档），`roughness` 同时驱动 env mip/GGX/折射微扩散，`absorption.w` 复用为 reflectionGain、未扩 `WaterParamsBlock` 256B 布局；波幅内标定 0.10。边界同上：水面不进 TAA、SSR 屏幕空间、河床 off 状态 sparkle 未根治、水仍全局单块（E4）；`reflection_gain` 默认偏风格化，后续若需物理标定以配置覆盖。
 - **P2-I 计划立项（用户 2026-12-19 追加）**：用户点出当前渲染管线的点光数量上限（前向 8 / DI 16 / 点光
   阴影仅 3）是固定容器槽位而非理论必然，要求列入画质提升计划；上限只应由资源/性能预算决定。点光阴影模型
   路线（光追随机采样 + 降噪/PCSS vs 点光阴影贴图 + PCF/PCSS）**暂不拍板**，先做标定实验和灯数量解耦，

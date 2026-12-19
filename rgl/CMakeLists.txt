@@ -193,7 +193,7 @@ rgl_shader(ao_apply.frag AO_APPLY_FRAG_SPV scene material_class)
 # P1-D1：trace 的 IBL 相减改走 pbr.slang 的共享算式（ambientSpecularOnly = shadeAmbient
 # diffuseWeight=0），并按 MaterialClass/材质扩展分类 ⟹ DEP 补 pbr（自身又 import lights）、
 # scene_tables（readObjectMaterialExt，binding 54）。
-rgl_shader(ssr_trace.frag SSR_TRACE_FRAG_SPV scene material_class pbr scene_tables lights)
+rgl_shader(ssr_trace.frag SSR_TRACE_FRAG_SPV scene ssr_trace material_class pbr scene_tables lights)
 rgl_shader(ssr_apply.frag SSR_APPLY_FRAG_SPV scene material_class)
 rgl_shader(taa.frag TAA_FRAG_SPV scene material_class)
 # Phase 7b（批次 5）：GPU culling compute。契约 = cull_tables.slang（三张表的元素类型，
@@ -343,7 +343,7 @@ rgl_shader(rtgi_di_final.comp RTGI_DI_FINAL_SPV scene lights rtgi_di_light rtgi_
 rgl_shader(rtgi_denoise_pack.comp RTGI_DENOISE_PACK_SPV scene rtgi_denoise_shape rtgi_signal_grid material_class)
 # 水面 v0（2026-12-09 拍板）：屏幕空间 compute 水，只 import scene（worldFromDepth / 参数区）。
 # DEP = scene：改 scene.slang 的契约/头区必须触发本 SPV 重编译（R1 闭包对账）。
-rgl_shader(water.comp WATER_SPV scene water_params material_class)
+rgl_shader(water.comp WATER_SPV scene ssr_trace water_params pbr lights material_class)
 # HDR bloom 后处理链（G1）：prefilter 读曝光（import scene）；blur / apply 不读场景参数、
 # 零共享模块（apply/blur 的核与插值算式都在各自文件里，没有可漏登的契约文件）。
 rgl_shader(bloom_prefilter.comp BLOOM_PREFILTER_SPV scene material_class)
@@ -639,6 +639,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/features_generated.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/shader.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/shader_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/shader_compute.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/state_kit.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/gpu_profiler.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/gpu_profiler_impl.cppm"
@@ -845,7 +846,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shader_registry_fullscreen.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shader_registry_shadow.cppm"  # ★18-B1 / ★M-1b：阴影簇条目 + 真 MDI 变体条目（partition :shadow）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/compute_registry.cppm"  # compute pass 档第一刀：compute 条注册表（名字→节点体）。**不并进 shader_registry** 的判据 = 条目类型不同轴（那边是图形 RenderPipeline 全套 dynamic-rendering 语义），文件头有完整裁决记录；本模块零设备调用，判据 = tests/test_compute_pass.cppm 的 fake body
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/water_pass.cppm"  # 水面 v0 的 compute 节点体（门 water.enabled）：绑 water.comp.spv + scene_hdr/depth/water_out/sceneHeader/sceneWater 五条描述符，填 WaterPush 发 dispatch。资源全借自 RT 缓存/Resources/SceneDataService，零自有 GPU 资源；门关 = 构造首行早退
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/water_pass.cppm"  # 水面 compute 节点体（门 water.enabled）：绑 water.comp.spv + 色输入/depth/water_out + scene data 子区（header/SSR/water）+ 灯数组 + env cubemap/sky sampler，填 WaterPush 发 dispatch。资源全借自 RT 缓存/Resources/SceneDataService/Environment，零自有 GPU 资源；门关 = 构造首行早退
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/bloom_pass.cppm"  # HDR bloom 链的四段 compute 节点体（门 bloom.enabled）：按 BloomStage 绑各自 shader 与描述符（prefilter 另绑 sceneHeader 读曝光），填生成的 Bloom*Push 发 dispatch。四张 RT 双槽由装配层一次 ensure，本类只借；门关 = 构造首行早退
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/transmission_pass.cppm"  # P2b 标准透射的背景色副本 compute 节点体（只在 material.transmission 装饰落图时构造）：绑 transmission_copy.comp.spv + scene_hdr 采样槽 + transmission_color storage 槽，填 TransmissionCopyPush{width,height} 发 dispatch。资源全借自 RT 缓存/SceneDataService；没透射场景完全不构造 ⟹ 不插 pass/不领 RT/不建 shader object
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/meshlet_cull_body.cppm"  # S4b-3b：`meshlet_cull` 的 bodyOwned 节点体（图首 compute pass 的 dispatch/组数/buffer barrier 归它）。缝 = dispatch 所有权那一半：图只管位置/附件/图像 barrier，服务管 buffer barrier；非拥有引用 + 当帧 FrameDrawList 指针，生命周期契约写在文件头

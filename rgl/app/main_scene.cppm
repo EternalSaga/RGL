@@ -811,7 +811,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 门开时 body 构造期自己 ensure water_out 双槽并烘 compute mapping；色输入槽 =
 	// assembleHdrAoChain 返回的 hdrSlots.waterInput（图上 water pass 读的那张，同一图事实解析）。
 	if (graphResult.waterDecorated)
-		computeRegistryRaw->add(std::make_unique<WaterPass>(device, resources, rtCache, sceneData,
+		computeRegistryRaw->add(std::make_unique<WaterPass>(device, resources, env, rtCache, sceneData,
 			hdrSlots.waterInput, swapchain.getRenderExtent(), true), std::string{kWaterState});
 	// HDR bloom（G1）：四张 RT 已由 assembleHdrAoChain 一次 ensure，这里给四段登记节点体
 	// （state 名 = pass 名 = 注册表条目名）。门关 = hdrSlots.bloom 为空 = 整段不进。

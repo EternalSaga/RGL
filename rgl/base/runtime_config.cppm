@@ -157,13 +157,15 @@ export struct WaterMaskShape {
  * ## v0 是什么 / 不是什么
  *
  * 屏幕空间 compute 水：从 depth 还原世界坐标，视线与水位平面求交，只有交点落在相机与
- * 场景表面之间时才着色；**不建水面网格**、不写深度、不参与透明排序。平面反射/SSR、
- * 逐像素灯/阴影、半分辨率水下雾、reactive mask 都是 W4 的后续。
+ * 场景表面之间时才着色；**不建水面网格**、不写深度、不参与透明排序。E3 起含共享 SSR
+ * 屏幕空间反射、预滤波环境 cubemap 反射、主方向光 GGX 高光、多频帧号确定性波纹与折射
+ * 微扩散；逐像素灯/阴影、半分辨率水下雾、reactive mask 仍是后续。
  *
  * ## 默认值唯一真相源
  *
- * 本结构体成员初始化值 = `WaterParamsBlock` 各 vec4 的默认值（P1-E2 起 16 个，含掩码）；shader 侧**不留 fallback
- * 常量**（同 `SsrTuning` / `WetTuning` 纪律）。生产者 = `fillWaterParams`（可测接缝），
+ * 本结构体成员初始化值 = `WaterParamsBlock` 各 vec4 的默认值（P1-E2 起 16 个，含掩码；E3
+ * 起 `reflection.w`=roughness、`absorption.w`=reflectionGain，仍为 256B）；shader 侧**不留
+ * fallback 常量**（同 `SsrTuning` / `WetTuning` 纪律）。生产者 = `fillWaterParams`（可测接缝），
  * 字节布局 = `scene_forward_schema.lua` 的 `WaterParamsBlock` + `just reflect` 生成物。
  *
  * ## 单位 / 口径
@@ -173,7 +175,10 @@ export struct WaterMaskShape {
  *  - `waveScale` = 弧度 / 世界单位；`waveSpeed` = 弧度 / 秒。
  *  - `refraction` = 屏幕 UV 偏移比例（0 = 关，逐位旁路）。
  *  - `absorptionColor` × `absorptionDistance` = 吸收系数（线性 HDR 域）。
- *  - `shallowColor` / `deepColor` / `reflectionColor` = 线性 HDR；`f0` = Fresnel 端点。
+ *  - `shallowColor` / `deepColor` / `reflectionColor` = 线性 HDR；`reflectionColor` 仅环境
+ *    未上传时回落；`f0` = Fresnel 端点。
+ *  - `roughness` = 水面粗糙度（环境预滤波 mip / GGX 高光 / 折射微扩散，clamp 0.04..1）。
+ *  - `reflectionGain` = Fresnel 混合权重倍率（`saturate(F × 本值)`；0 = 关反射消融档）。
  *  - `depthScale` = 浅→深水色混合距离（米）。
  *  - `foamDepth` / `foamStrength`：0 = 关；v0 是风格化岸线，不是物理泡沫。
  *
@@ -193,7 +198,9 @@ export struct WaterTuning {
 	std::array<double, 3> absorptionColor{0.45, 0.20, 0.10};  ///< 吸收系数（线性 HDR）
 	std::array<double, 3> shallowColor{0.10, 0.35, 0.38};     ///< 浅水色（线性 HDR）
 	std::array<double, 3> deepColor{0.02, 0.07, 0.12};        ///< 深水色（线性 HDR）
-	std::array<double, 3> reflectionColor{0.55, 0.70, 0.85};  ///< 反射近似色（线性 HDR）
+	std::array<double, 3> reflectionColor{0.55, 0.70, 0.85};  ///< 反射近似色（线性 HDR；环境未上传时回落）
+	float roughness = 0.08f;          ///< 水面粗糙度（环境预滤波 mip / GGX 高光 / 折射微扩散）
+	float reflectionGain = 20.0f;     ///< Fresnel 反射权重倍率（saturate(F × 本值)；夜景色调可读性标定，可调）
 	float f0 = 0.02f;                 ///< Fresnel 端点
 	float depthScale = 3.0f;          ///< 浅→深水色混合距离（米）
 	float foamDepth = 0.15f;          ///< 岸线泡沫深度阈值（0 = 关）

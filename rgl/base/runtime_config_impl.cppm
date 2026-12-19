@@ -252,6 +252,8 @@ static void readWaterBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyT
 	trace.read.emplace_back("water.shallow_color");
 	trace.read.emplace_back("water.deep_color");
 	trace.read.emplace_back("water.reflection_color");
+	trace.read.emplace_back("water.roughness");
+	trace.read.emplace_back("water.reflection_gain");
 	trace.read.emplace_back("water.f0");
 	trace.read.emplace_back("water.depth_scale");
 	trace.read.emplace_back("water.foam_depth");
@@ -272,6 +274,8 @@ static void readWaterBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyT
 	readDouble3Key(water, "shallow_color", cfg.water.shallowColor);
 	readDouble3Key(water, "deep_color", cfg.water.deepColor);
 	readDouble3Key(water, "reflection_color", cfg.water.reflectionColor);
+	readFloatKey(water, "roughness", cfg.water.roughness);
+	readFloatKey(water, "reflection_gain", cfg.water.reflectionGain);
 	readFloatKey(water, "f0", cfg.water.f0);
 	readFloatKey(water, "depth_scale", cfg.water.depthScale);
 	readFloatKey(water, "foam_depth", cfg.water.foamDepth);

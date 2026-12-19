@@ -664,6 +664,38 @@ TEST_CASE("restir_resolve 的绑定面：17 条真资源 + scene 声明的 Const
 		}
 }
 
+TEST_CASE("compute sampler 槽解析：water 的 envSamplerL → binding 5，错名/重复可归因") {
+	// 水面 E3（2026-12-19）：反射采样预滤波环境 cubemap 需要独立 sampler heap 映射。
+	// 名字 → 号仍走 compute binding 接口表；槽号由调用方给，解析只负责校验名字并绑定号。
+	const std::vector<std::pair<std::string_view, HeapSamplerSlot>> named{
+		{"envSamplerL", HeapSamplerSlot{17}}};
+	const auto resolved = resolveComputeSamplerBindings("generated_shaders/water.comp.spv", named);
+	REQUIRE(resolved.size() == 1);
+	CHECK(resolved[0].first == 5);
+	CHECK(resolved[0].second.slot == 17);
+	// 水面引用的资源/cubemap/SSR/灯绑定号钉一次（改 shader 契约必须同步 C++ 调用点语义）。
+	CHECK(resolveComputeBinding("water.comp.slang", "envMapL") == 4u);
+	CHECK(resolveComputeBinding("water.comp.slang", "sceneSsr") == 31u);
+	CHECK(resolveComputeBinding("water.comp.slang", "lightArray") == 24u);
+
+	const auto messageOf = [](const std::vector<std::pair<std::string_view, HeapSamplerSlot>>& names) {
+		try {
+			(void)resolveComputeSamplerBindings("generated_shaders/water.comp.spv", names);
+			return std::string{};
+		} catch (const std::runtime_error& e) {
+			return std::string{e.what()};
+		}
+	};
+	const auto wrong = messageOf({{"envSamplerX", HeapSamplerSlot{1}}});
+	REQUIRE_FALSE(wrong.empty());
+	CHECK(wrong.find("envSamplerX") != std::string::npos);
+	CHECK(wrong.find("envSamplerL(5)") != std::string::npos);
+	const auto twice = messageOf({{"envSamplerL", HeapSamplerSlot{1}},
+		{"envSamplerL", HeapSamplerSlot{2}}});
+	REQUIRE_FALSE(twice.empty());
+	CHECK(twice.find("传了两次") != std::string::npos);
+}
+
 TEST_CASE("computeShaderKey：spvPath → 接口表键（basename + .spv 换 .slang）") {
 	CHECK(computeShaderKey("generated_shaders/izb_create.comp.spv") == "izb_create.comp.slang");
 	CHECK(computeShaderKey("izb_prime.comp.spv") == "izb_prime.comp.slang");

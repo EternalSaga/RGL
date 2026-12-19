@@ -805,6 +805,7 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	// fresh 提前声明：光空间体要用主灯方向（fillLightData），而灯原本在循环后才取 ——
 	// 故把 fillLightData 提到循环前，fresh 也得先于它存在。
 	FrameDrawList fresh;
+	fresh.frameId = taa.frameIndex;  // 本帧引擎帧号（ttaaSystem 顶部由 FrameTime.frameId 填）
 	// 阴影投影体候选（循环内攒，循环后配光空间体再逐级剔除，见 ShadowCandidate 注释）
 	std::vector<ShadowCandidate> shadowCandidates;
 
