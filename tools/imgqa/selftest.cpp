@@ -589,6 +589,8 @@ void runCoreChecks(Checker& c)
     testSsimMonotonicAnchors(c);
     testSsimMaskAndGuards(c);
     testSsimAlignSurface(c);
+    // `luma-stats`（P1-F1）：最近秩分位与逐像素亮度统计的口径层（纯函数、合成数据）。
+    testLumaStats(c);
 }  // （runCoreChecks 前半到此）
 
 /// 自检路由的**后半**：从 CLI 注册表开始的一切 —— 工具的**对外接口与数据表**：CLI 注册表与

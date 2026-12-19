@@ -42,6 +42,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -347,19 +348,57 @@ const BistroCam* findBistroCam(const std::string& name)
     return nullptr;
 }
 
+/**
+ * 起点机位的唯一解析出口（从 `cmdRtgiDolly` 拆出：加 `--camera-pose` 后认知复杂度 17 > 15）。
+ *
+ * 两条来源：`--camera-pose` 规格串（别的场景的机位，调用方从它的单一真相源生成）优先；
+ * 否则查仓库机位表。返回的 `BistroCam::name` 指向静态存储（机位表的字面量 / 本函数的
+ * `"cli-pose"` 字面量）⟹ 拷贝返回值不会悬空。
+ * @param error 失败时写入给用户的完整一句（调用侧只打印，不再拼文案）
+ * @return 机位；nullopt = 失败（error 已填）
+ */
+std::optional<BistroCam> resolveDollyBaseCamera(const std::string& cameraName,
+    const std::string& cameraPose, std::string& error)
+{
+    if (!cameraPose.empty()) {
+        const std::optional<RtgiDollyPose> p = rtgiDollyPoseFromSpec(cameraPose);
+        if (!p) {
+            error = "机位规格不认识: " + cameraPose
+                + "（期望 \"px,py,pz;tx,ty,tz;fov\"，七个数全为有限值、fov > 0、position ≠ target）";
+            return std::nullopt;
+        }
+        if (findBistroCam(cameraName) != nullptr)
+            std::fprintf(stderr,
+                "同时给了 --camera %s 与 --camera-pose ⟹ 用规格串（%s）；机位表那一枚忽略\n",
+                cameraName.c_str(), cameraPose.c_str());
+        return BistroCam{ "cli-pose", p->position, p->target, p->fov };
+    }
+    const BistroCam* named = findBistroCam(cameraName);
+    if (named == nullptr) {
+        error = "机位不存在: " + cameraName + "（可选 " + bistroCamNames()
+            + "；或用 --camera-pose 直接给坐标）";
+        return std::nullopt;
+    }
+    return *named;
+}
+
 }  // namespace
 
 int cmdRtgiDolly(const std::string& configDir, const std::string& configBDir,
-    const std::string& cameraName, double step, int stride, int frames, int warm, int dwell,
-    int refWarm, double probe, double edgePct, const std::string& attachment,
-    bool noRoundtrip, const std::string& outDir)
+    const std::string& cameraName, const std::string& cameraPose, double step, int stride,
+    int frames, int warm, int dwell, int refWarm, double probe, double edgePct,
+    const std::string& attachment, bool noRoundtrip, const std::string& outDir)
 {
-    const BistroCam* base = findBistroCam(cameraName);
-    if (base == nullptr) {
-        std::fprintf(stderr, "机位不存在: %s（可选 %s）\n", cameraName.c_str(),
-            bistroCamNames().c_str());
+    // 机位来源：给了 `--camera-pose` 就用它（规格串 "px,py,pz;tx,ty,tz;fov"，由调用方从场景
+    // 自己的单一真相源生成），否则查仓库机位表。解析与两条来源的取舍在 resolveDollyBaseCamera。
+    std::string camError;
+    const std::optional<BistroCam> baseOpt
+        = resolveDollyBaseCamera(cameraName, cameraPose, camError);
+    if (!baseOpt) {
+        std::fprintf(stderr, "%s\n", camError.c_str());
         return 2;
     }
+    const BistroCam* const base = &*baseOpt;
     if (!rtgiDollyArgsValid(step, stride, frames, warm, dwell, refWarm, probe, edgePct))
         return 2;
 

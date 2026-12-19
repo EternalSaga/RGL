@@ -9,6 +9,8 @@
 //   ③ 影响域交叉：变暗 ∧ roughness ≥ gate（gbuf 直读图的 metalrough .g = UNORM8）必须 = 0
 //   ④ **命中率 = |Δ|>ε ∧ 过门控 / 过门控**（15.3 子步 A 还 §3.2 未还账⑤：此前手算）——
 //     报告值不是判据；需 --gbuf 在场，缺席报「需 --gbuf」、分母 0 报「无定义」，两者都不是 0
+//   ⑤ **全图 |Δ| 的 mean / max**（线性亮度，含 |Δ| ≤ ε 的像素）——分位数只看差分集合，
+//     这两个回答的是整幅的平均差与最差单点（参数臂对里「尾部塌没塌」的第一眼读数）
 //
 // 与一次性参考实现 /tmp/opencode/ssr_subtract_check.py 的口径对账（该脚本本算子落地后作废）：
 //   · 差分集合：脚本数 `d != 0`，本算子数 `|Δ| > minDelta`（默认 1e-6）。两者对 PNG 字节图
@@ -41,6 +43,10 @@ struct DiffStructStat {
     double p10 = 0.0, p50 = 0.0, p90 = 0.0;  ///< 差分集合上 |Δ| 的 nearest-rank 分位
     double ratio = 0.0;  ///< p90/p10；p10 = 0 → +inf、差分集合为空 → NaN（两者 ratioFinite = false）
     bool ratioFinite = true;
+    /// 全图 |Δ| 的均值与最大值（线性亮度；**含** |Δ| ≤ minDelta 的像素——分位数只在差分集合上，
+    /// 这两个是整幅的能量/尾部读数，回答「平均差多少、最差一个点差多少」）。
+    double meanAbs = 0.0;
+    double maxAbs = 0.0;
     // ── 以下仅 rough 在场（--gbuf）时有效 ──
     bool hasRough = false;
     int64_t darkOutsideGate = 0;  ///< 变暗 ∧ rough ≥ gate —— **判据：必须 = 0**

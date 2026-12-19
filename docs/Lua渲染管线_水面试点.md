@@ -1,6 +1,7 @@
 # Lua 渲染管线：水面试点 v0
 
-> 状态：**v0 已落地（2026-12-14；W0–W3 写侧完成，W4 视觉迭代开放）。** 目的不是先造 Lua 框架，而是用“水面”这个
+> 状态：**v0 已落地（2026-12-14；W0–W3 写侧完成，W4 视觉迭代进行中：P1-E1 链整合、
+> P1-E2 边界/折射/吸收/水下行为已落地）。** 目的不是先造 Lua 框架，而是用“水面”这个
 > 游戏风格特性当第一个真实消费者，验证三件事：
 > ① Lua plan 能把新特性接进图；② Slang 反射能把参数安全暴露给 Lua/配置；
 > ③ 加/调特性不需要改引擎内核。
@@ -300,9 +301,13 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
 | `refraction` | float | 屏幕空间折射强度 |
 | `shallowColor` / `deepColor` | float3 | 风格色 |
 | `foamDepth` / `foamStrength` | float | 泡沫（可选） |
+| `maskShapes` | float4[7] | 水体掩码形状（P1-E2；世界 XZ 胶囊/圆盘并集） |
+| `maskRadii` / `maskRadii2` | float4 | 形状半径（<= 0 = 空槽） |
+| `maskParams` | float4 | (扫描形状数, 软边宽度, ·, ·) |
 
 - 字段/offset/stride 只来自 `just reflect`；C++ 侧生成 typed setter，Lua 不手抄偏移。
-- 参数 schema 的 v0 类型 = 标量 + 枚举 + vec3；数组/嵌套/矩阵/纹理句柄推迟。
+- 参数 schema 的 v0 类型 = 标量 + 枚举 + vec3；数组/嵌套/矩阵/纹理句柄推迟。掩码因此**只走
+  配置**（`water.mask_shapes` 由 `WaterTuning` 填进 scene data），不进水面节点参数 schema。
 - Lua/配置写 CPU shadow；C++ 每帧一次上传（不逐像素/逐实体跨界）。
 - 参数 schema 进 `just lua-stub-check`；改字段不改 stub 必须红（W0 接第三份 `ENTRIES`）。
 
@@ -317,8 +322,8 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
   拒绝码用 `missingAnchor` / `missingRole`。
 - pass：**compute**（`RgPassKind::compute`），state = `"water"`，`compute.workgroup = {8,8,1}`，
   `compute.sizeFrom = "water_out"`，输出 `water_out` 的 `storageImageWrite`，输入
-  `scene_hdr` + `depth` 的 `sampleRead`。节点体 = `ComputePassBody`（rlframe），
-  按 `ComputeRegistry` 注册；图只发 barrier/布局，不代发 dispatch。
+  **tonemap 当前色输入**（链头产物；P1-E1 起不再固定 `scene_hdr`）+ `depth` 的 `sampleRead`。
+  节点体 = `ComputePassBody`（rlframe），按 `ComputeRegistry` 注册；图只发 barrier/布局，不代发 dispatch。
 - 如果 water 需要多 pass（法线/反射/合成），再拆 plan 里的 op，不要一开始造第二套图。
 
 ## 5. 编辑器（W3 写侧，2026-12-14 完成）
@@ -370,12 +375,16 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
 
 仍开放（实现中量）：
 
-- 水位默认值/相机低于水面时的行为：v0 先假设相机在水面上方，低于水面走“全屏水下”分支。
-- 波纹函数/吸收公式的具体形状：先按 §2.1 伪代码的两层程序化法线 + 指数吸收，参数可调。
-- 反射近似：v0 先用环境/天空色乘 Fresnel，不做平面反射/SSR。
+- ~~水位默认值/相机低于水面时的行为~~（P1-E2 已定义并实现）：低于水位且在掩码内 = 全屏水下
+  过滤（逐像素路径长度 Beer–Lambert + 深水色内散射）；低于水位但在掩码外 = 恒等透传
+  （与水面关逐位相同，可测）。从水下看水面的那层表面仍不做。
+- 波纹函数/吸收公式的具体形状：P1-E2 起吸收 = 分通道 Beer–Lambert，浅→深用 smoothstep；
+  两层程序化法线不变。
+- 反射近似：v0 先用环境/天空色乘 Fresnel，不做平面反射/SSR（E3）。
 - 水面与半透明物体的先后：v0 水面在 TAA 后、tonemap 前，半透明段已结束，不处理水后透明物体。
-- pass 只凭 depth 判水：低于水位的垂直侧壁（地形侧裙）也会被当作水；v0 不读法线，
-  村庄预览的岛缘蓝边是这条边界，河内部不受影响。
+- ~~pass 只凭 depth 判水：低于水位的垂直侧壁（地形侧裙）也会被当作水~~（P1-E2 已修）：
+  水体掩码（`water.mask_shapes`，资产按水域定义生成）只在真实水域内合成水，岛缘亮蓝圈消失；
+  掩码 = 世界 XZ 的胶囊/圆盘并集 + 软边。
 
 ## 9. 实现状态（2026-12-09）
 
@@ -418,3 +427,28 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
 - **读数（2026-12-14，W3 写侧 + 村庄接入）**：`just gates` 六步全绿；`just test` 1884 例 /
   367756 断言 / 0 失败；新村庄 preview_config 水档 `just shot` PASS errors=0，
   水面由 pass 单独生成（地形 glb 无水面网格）；编辑器「水面」页可见。
+- **P1-E2 水面正确性（2026-12-19，worker 实现）**：
+  - **水体掩码**：`WaterParamsBlock` 尾区 96B → 256B（仍填满 256B 对齐间隙，后续区基址不动）：
+    `maskShapes[7]`（世界 XZ 胶囊 (ax,az,bx,bz)，a == b = 圆盘）+ `maskRadii`/`maskRadii2`
+    （半径）+ `maskParams`（扫描数、软边）。shader 只在并集内合成水，掩码外**逐位透传**；
+    空掩码 = 旧行为（出厂 `water` 默认关，`qa/configs/water_proc` 无掩码 ⟹ 图形态不变）。
+    配置键 `water.mask_feather` / `water.mask_shapes`（数组），单一真相源在资产侧
+    （village_fantasy 的 scene_layout.py 水域定义；同目录 emit_water_mask.py 生成形状并对着
+    water_mask 自检覆盖率 1.0000）。
+  - **折射**：偏移按法线与水下深度缩放（`saturate(waterDepth/depth_scale)`）并钳 16px；
+    取色改**手写双线性**（本 pass 无 sampler 绑定，binding 面不变）；对折射后的深度做
+    有效性检查（视深口径，前景物体不许折进水里）。`refraction = 0` 仍是显式旁路分支。
+  - **吸收/岸线**：分通道 Beer–Lambert + `smoothstep` 浅→深；泡沫改 smoothstep 软过渡；
+    掩码软边按权重与场景色混合。
+  - **相机水下**：正式定义——低于水位且在掩码内 = 全屏水下过滤（逐像素路径长度
+    `|P−eye|` 的吸收 + 深水色内散射，不再拿吸收距离当常数距离）；低于水位但在掩码外 =
+    **恒等透传**（实测与 `water.enabled=false` 逐位相同）。从水下看水面的表面不做。
+  - 读数（`build/rgl/screenshots/p1e2/final/`，AMD 8060S / RADV）：掩码开/关同配置差分
+    **11877 px = 1.29%**（11120 变亮 = 岛缘亮蓝圈被去掉，18 个连通域全部贴岛缘）；水面
+    开/关差分 overview **21524 px = 2.34%**（主体在溪流/池塘区域）· bridge_river
+    **70915 px = 7.70%**；折射 0 vs 默认 **40776 px = 4.42%**（max |Δ| 0.448）；水下过滤
+    p50=31.2/p95=32.4；同帧同配置两跑 PNG **逐位相同**（sha256 一致）。`just test` 2050 例
+    全绿，`just checks --strict` 0 警告，`just gates` 六步全绿；全链水档 `just smoke --sync`
+    errors=0 / hazard 0，无掩码的 `qa/configs/water_proc` 仍 errors=0（空掩码 = 旧行为）。
+  - 残留（E3）：反射仍是常量色近似（无 SSR 场景反射/Fresnel 大改/GGX 太阳高光）；波纹时间
+    仍常量 0（未接帧号）；水面不受 TAA；掩码容量 7 个形状 + 软边，多水体/河流流向留给 E4。

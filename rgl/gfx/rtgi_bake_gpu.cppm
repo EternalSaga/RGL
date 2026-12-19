@@ -6,6 +6,7 @@ export module rtgi_bake:gpu;
 import rtgi_bake;  // 分区 impl——clang 不给隐式 import 主接口
 // SkyTableData 的声明现在主接口（跨模块复用 + 断环 → 声明处注释），本分区经上一行拿到它。
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridInstance / RtgiProbeGridMask
+import lights_types_generated;           // LightArrayBlock / kMaxLights（命中面灯数组契约）
 import rlstd;
 import rlvk;
 import vkerror;
@@ -118,6 +119,12 @@ export struct BakeBufferSizes {
     vk::DeviceSize maskBytes = 0;      ///< M1b：逐实例 MASK 判定输入（16B × 实例数）
     vk::DeviceSize maskStatBytes = 0;  ///< M1b 对拍：逐实例判定/拒绝记账（8B × 实例数）
     vk::DeviceSize uvBytes = 0;        ///< M1a：逐射线 UV 通路记录（16B × 射线数）
+    /**
+     * 命中面着色的灯数组（`LightArrayBlock` 整块 = 528B，与 scene data 灯数组区同一契约）。
+     * 以 **UBO** 载体绑到 binding 24（`ConstantBuffer<LightArrayBlock>` 要求
+     * VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT；内容来自 `RtgiBakeInput::lights` 的值快照）。
+     */
+    vk::DeviceSize lightBytes = 0;
 };
 
 /** 一档烘焙的全部 buffer（顺序 = 声明序；`prepare` 逐个接管进 Impl）。 */
@@ -125,6 +132,7 @@ export struct BakeBuffers {
     VmaBuffer rays, colors, skyBase, skyUnocc, skyCells, cells, planes, surface;
     VmaBuffer instances, masks, uv;
     VmaBuffer maskStat;  ///< M1b 对拍记账（GPU 写、CPU 读）
+    VmaBuffer lights;    ///< 命中面着色的灯数组（host 写、shader 读；LightArrayBlock 整块）
     VmaBuffer stagingA, stagingB, stagingSurface, counter, hit, stagingHits, stagingUV;
     /**
      * B-only 天空细面表（动态 GI 开**且**确有集中亮源时才分配；其余情况 = 默认构造的空
@@ -169,6 +177,13 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
         if (auto r = alloc(*spec.dst, spec.bytes, storage, BakeBufferMemory::HostWriteToGpu,
                 spec.name); !r)
             return std::unexpected(std::move(r).error());
+    // 灯数组：UBO 载体（binding 24 的 `ConstantBuffer<LightArrayBlock>` 要求
+    // VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT，VUID-VkResourceDescriptorInfoEXT-type-...），
+    // 其余（host 写 + BDA）与上面那张 host 表同档。
+    if (auto r = alloc(out.lights, s.lightBytes, vk::BufferUsageFlagBits::eUniformBuffer
+                | vk::BufferUsageFlagBits::eShaderDeviceAddress,
+            BakeBufferMemory::HostWriteToGpu, "rtgi.bake/lights"); !r)
+        return std::unexpected(std::move(r).error());
     const Spec gpuSpecs[] = {
         {&out.cells, s.cellBytes, "rtgi.bake/cells"},
         {&out.planes, s.planeBytes, "rtgi.bake/planes"},
@@ -296,8 +311,9 @@ std::expected<uint32_t, Error> allocSkyNeeSlot(Resources& resources,
  * `skyCellsNoSun` 无值 = 门关 / 判据说无集中亮源 ⟹ 一次 `allocSlot` 都不发，堆槽布局与出厂态逐字相同。
  */
 export struct BakeSlots {
-	// 15 枚既有 + 2 枚 C2b 的 previous TLAS（slotSpecs 下标 15/16；ring 未建时兜底指当前 TLAS）。
-	std::array<uint32_t, 17> ids;
+	// 15 枚既有 + 2 枚 C2b 的 previous TLAS + 1 枚命中面灯数组（slotSpecs 下标 17；ring 未建时
+	// 两枚 previous 兜底指当前 TLAS）。
+	std::array<uint32_t, 18> ids;
 	std::optional<uint32_t> skyCellsNoSun;  ///< 门控的 B-only 天空表（**独立** allocSlot，不在 ids 里）
 };
 
@@ -334,7 +350,7 @@ export std::expected<BakeSlots, Error> registerBakeSlots(Resources& resources,
 		uint64_t addr;
 		vk::DeviceSize size;
 	};
-	const std::array<SlotDesc, 17> slotSpecs{{
+	const std::array<SlotDesc, 18> slotSpecs{{
 		{"rtgi.bake.tlas", vk::DescriptorType::eAccelerationStructureKHR, input.tlasAddress,
 			input.tlasSize},
 		{"rtgi.bake.rays", vk::DescriptorType::eStorageBuffer, buffers.rays.getDeviceAddress(),
@@ -374,6 +390,10 @@ export std::expected<BakeSlots, Error> registerBakeSlots(Resources& resources,
 		{"rtgi.bake.prevtlas1", vk::DescriptorType::eAccelerationStructureKHR,
 			input.prevTlasAddress1 != 0 ? input.prevTlasAddress1 : input.tlasAddress,
 			input.tlasSize},
+		// 命中面着色的灯数组：UBO 载体（`ConstantBuffer<LightArrayBlock>`，与 scene data
+		// 灯数组区同一契约），内容是启动期从 registry/SceneEnv 收集的值快照。
+		{"rtgi.bake.lights", vk::DescriptorType::eUniformBuffer,
+			buffers.lights.getDeviceAddress(), sizes.lightBytes},
 	}};
 	BakeSlots out;
 	for (size_t i = 0; i < slotSpecs.size(); ++i) {
@@ -458,6 +478,16 @@ export void uploadBakeInputs(BakeBuffers& buffers, const std::vector<RtgiProbeRa
 	write(buffers.colors, colors.data(), sizes.colorBytes);
 	writeInstanceTables(buffers.instances, buffers.masks, input, sizes.instanceBytes,
 		sizes.maskBytes);
+	// 灯数组快照（命中面着色）：整块 `LightArrayBlock`（count + pad + 8×GpuLight），与 scene
+	// data 灯数组区同一布局。未用的槽写零灯（不是未初始化内存——shader 只看 count 内的项，
+	// 但落盘的字节要可预测，同 colors 的 pad 纪律）。
+	{
+		LightArrayBlock block{};
+		block.count = std::min(input.lightCount, kMaxLights);
+		for (uint32_t i = 0; i < block.count; ++i)
+			block.lights[i] = input.lights[i];
+		write(buffers.lights, &block, sizes.lightBytes);
+	}
 	uploadSkyTable(buffers.skyBase, buffers.skyCells, buffers.skyUnocc, sizes.skyBaseBytes,
 		sizes.skyCellBytes, sizes.skyUnoccBytes, skyData);
 	// 🔴 B-only 表只在判据说「有集中亮源」时才传：那块 buffer 在门关/无集中亮源时**没分配**

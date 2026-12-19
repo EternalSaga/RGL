@@ -7,22 +7,22 @@ import render_graph;                   // RgPassDesc / RgAttachmentDesc / RgUsag
 import render_graph_features;          // RgRefusalCode
 import pass_vocabulary;                // kWaterState / kTonemapState
 
-// 水面 v0 的 plan 分区（2026-12-09 拍板）。
+// 水面 v0 的 plan 分区（2026-12-09 拍板；P1-E1 起接后处理链尾）。
 //
 // ## 为什么是一条独立缝（判据 = 失效形态，不是文件余量）
 //
 // 这条 plan 与链上简单特性的 op 形状相似（appendAttachment + insertPassBefore + redirectInput），
-// 但它有一个**v0 专属的形状前提**：tonemap 的色输入必须还是 `scene_hdr`（水面读 scene_hdr，
-// 不读 TAA/SSR/ao_apply 的中间图）。这个前提错了不是"画得不好"，是"水面读了一张不属于它的
-// 图、tonemap 又被 redirect 到 water_out" = 静默旁路一条后处理链。把它和 picking/SSR 那几条
-// 混在 `:plans` 里，会让一条只属于水面试点的拒绝逻辑长在通用链上；独立分区让 §7 T4 的
-// 后续（水面插到后处理链头部、支持 TAA/SSR）只改这一处。
+// 但它有一个**只属于水面**的形状前提：水面读的是 tonemap 的**当前色输入**（后处理链的链头
+// 产物：scene_hdr / ssr_applied / taa_out / ao_applied），而不是某张固定附件。这个前提错了
+// 不是"画得不好"，是"水面读了一张不属于它的图、tonemap 又被 redirect 到 water_out"
+// = 静默旁路一条后处理链。把它和 picking/SSR 那几条混在 `:plans` 里，会让这条链头解析长在
+// 通用链上；独立分区让 §7 T4 的后续（边界/折射/反射）只改这一处。
 //
 // ## v0 的边界（精确）
 //
-//  · 只接受 tonemap 色输入 = `scene_hdr`；TAA/SSR/ao_apply 任一在图上都拒绝（`invalidEdit`），
-//    提示先关掉它们。这不是永久设计，是 W4 之前的临时形状契约。
-//  · 只读 `scene_hdr` + `depth`，只写 `water_out`；不读 G-buffer、不读历史、不写深度。
+//  · 次序不在本函数判：目录 `water.after = {aa.taa, aa.fsr, ssr, ao_apply}` +
+//    `checkAdoptionOrder` 保证水面落在它们之后、tonemap 之前；本函数只按当前工作图解析链头。
+//  · 只读「tonemap 当前色输入」+ `depth`，只写 `water_out`；不读 G-buffer、不读历史、不写深度。
 //  · 参数（水位/波速/颜色/吸收）不进 plan：它们在 scene data 里，由 WaterTuning 每帧填。
 
 namespace RGL {
@@ -68,29 +68,17 @@ std::optional<std::string> tonemapColorInput(const RgGraphDesc& desc, std::strin
  * 水面 v0（声明/契约见主接口）：三条 ops。
  *
  * 1. append `water_out`（offscreen、rgba16_sfloat、storageImage=true）；
- * 2. insert compute pass `water` before tonemap（读 scene_hdr + depth，写 water_out）；
+ * 2. insert compute pass `water` before tonemap（读 tonemap 当前色输入 + depth，写 water_out）；
  * 3. redirect tonemap 的色输入 → water_out。
  *
  * 拒绝码：没有 tonemap = `missingAnchor`；tonemap 没有色输入 / 没有 depth 附件 =
- * `missingRole`；色输入不是 scene_hdr = `invalidEdit`（v0 边界）。
+ * `missingRole`。
  */
-RgFeaturePlan planWater(const RgGraphDesc& desc, const RgPlanInput& input) {
+RgFeaturePlan planWater(const RgGraphDesc& desc, const RgPlanInput&) {
 	RgFeaturePlan plan;
 	// 幂等：已经落过 water_out = 空 ops（与 picking/SSR 的"已接过"同形）。
 	if (hasAttachment(desc, kWaterOutName))
 		return plan;
-	// v0 形状前提（先于锚点判）：水面读 scene_hdr，不能与后处理链同时生效。目录的
-	// `before` 只决定落图次序，不提供"互斥"语义；这里用 activeFeatures 显式拒绝，避免
-	// water → TAA/SSR/ao → tonemap 的链被 v0 的 scene_hdr 读取路径静默旁路。
-	for (const auto& feature : input.activeFeatures) {
-		if (feature == "aa.taa" || feature == "aa.fsr" || feature == "ssr"
-			|| feature == "ao_apply") {
-			plan.refusal = featureRefusal(RgRefusalCode::invalidEdit, "water", feature,
-				"water v0 与 TAA/FSR/SSR/ao_apply 互斥（水面只读 scene_hdr，尚未接后处理链）；"
-				"先关掉该特性再开水，或等 W4 支持后处理链头部插入");
-			return plan;
-		}
-	}
 	const auto* tonemap = [&]() -> const RgPassDesc* {
 		for (const auto& pass : desc.passes)
 			if (pass.name == kTonemapState)
@@ -99,7 +87,7 @@ RgFeaturePlan planWater(const RgGraphDesc& desc, const RgPlanInput& input) {
 	}();
 	if (tonemap == nullptr) {
 		plan.refusal = featureRefusal(RgRefusalCode::missingAnchor, "water",
-			std::string{kTonemapState}, "图里没有 tonemap pass（water v0 要插在它之前、"
+			std::string{kTonemapState}, "图里没有 tonemap pass（water 要插在它之前、"
 			"并 redirect 它的色输入）");
 		return plan;
 	}
@@ -112,14 +100,6 @@ RgFeaturePlan planWater(const RgGraphDesc& desc, const RgPlanInput& input) {
 	if (!colorInput) {
 		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "water", "tonemap color input",
 			"tonemap 没有 sampleRead 的色输入（水面不知道该替谁）");
-		return plan;
-	}
-	// v0 形状前提：水面读 scene_hdr；若 tonemap 已被 TAA/SSR/ao_apply 改读别的图，
-	// water 读 scene_hdr 再 redirect = 静默旁路那条后处理链。拒绝并点名。
-	if (*colorInput != kSceneHdrName) {
-		plan.refusal = featureRefusal(RgRefusalCode::invalidEdit, "water", "scene_hdr",
-			"water v0 要求 tonemap 的色输入仍是 scene_hdr（当前 = '" + *colorInput +
-			"'）；先关掉 TAA/SSR/ao_apply 再开水，或等 W4 支持后处理链头部插入");
 		return plan;
 	}
 	// 水面要读 depth：前驱 depth 写者若 storeOp=dontCare，读到的就是未定义内容。与
@@ -149,7 +129,7 @@ RgFeaturePlan planWater(const RgGraphDesc& desc, const RgPlanInput& input) {
 				.usage = RgUsage::storageImageWrite, .loadOp = RgLoadOp::clear,
 				.storeOp = RgStoreOp::store}},
 			.inputs = {
-				RgPassAttachment{.attachment = std::string{kSceneHdrName},
+				RgPassAttachment{.attachment = *colorInput,
 					.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
 					.storeOp = RgStoreOp::store},
 				RgPassAttachment{.attachment = std::string{kDepthName},

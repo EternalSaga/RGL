@@ -288,14 +288,16 @@ static std::expected<void, Error> writeSceneBulkRegions(std::byte* stage, const 
 	// （std::array<glm::vec4, 9> 与生成字段同型同布局）。
 	std::memcpy(stage + kSceneDataIrradianceOffset, sd.irradianceSH.data(),
 		sizeof(IrradianceBlock));
-	// 水面 v0：参数区（6×vec4，binding 53）。与其余尾区同一条纪律：无条件写、按契约
-	// `WaterParamsBlock` 整块 memcpy，字段位置只在反射生成物一处。
+	// 水面 v0：参数区（P1-E2 起 16×vec4，binding 53）。与其余尾区同一条纪律：无条件写、
+	// 按契约 `WaterParamsBlock` 整块 memcpy，字段位置只在反射生成物一处。
 	static_assert(sizeof(WaterParamsBlock) == kSceneDataWaterBytes,
 		"WaterParamsBlock 字节形态与水面区容量不同源（子范围描述符 range 会失同步）");
 	const WaterParamsBlock waterBlock {
 		.view = sd.waterView, .optics = sd.waterOptics, .shallow = sd.waterShallow,
 		.deep = sd.waterDeep, .absorption = sd.waterAbsorption,
 		.reflection = sd.waterReflection,
+		.maskShapes = sd.waterMaskShapes, .maskRadii = sd.waterMaskRadii,
+		.maskRadii2 = sd.waterMaskRadii2, .maskParams = sd.waterMaskParams,
 	};
 	std::memcpy(stage + kSceneDataWaterOffset, &waterBlock, sizeof(waterBlock));
 	writeTransmissionParamsRegion(stage, sd);

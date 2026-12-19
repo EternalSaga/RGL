@@ -29,7 +29,7 @@ return {
     --       384 KiB 历史 buffer + 每帧 393344 B vkCmdCopyBuffer + 一次 prepass 的成本）。
     --   显式写 object_motion = true / false 时**以配置为准**（A/B 臂必须能在 fsr 下关掉对照）。
     -- 开 = 上一帧调色板/对象矩阵独立 buffer + velocity_skinned prepass（写同一张 velocity 附件，
-    -- depth EQUAL / 不写深度）；关 = 零分配零命令，出厂锚 649ede97e5f6d2f7 逐位不变。
+    -- depth EQUAL / 不写深度）；关 = 零分配零命令，出厂锚 35a0a30d2c01cddd 逐位不变。
     -- 生效现场看启动日志 "velocity.object_motion 生效值 = …（来源 = 配置/aa 蕴含）"。
     -- ⚠ 这里刻意保留一行 `nil` 而不是删掉键：tools/smoke.py 的 --set 走 patch_lua，它要求键
     --   行恰好命中一次；nil 在 Lua 里等于缺键（引擎侧判为未显式配置），两全其美。
@@ -105,6 +105,16 @@ return {
     fsr = {
         temporal = true,
         jitter = true,
+    },
+
+    -- ── P1-F1：tonemap 曲线档 ──
+    --   "aces"   = 出厂默认：Narkowicz ACES 近似（红线锚那份 SPV，逐位不变）
+    --   "filmic" = 可选：自有 filmic（AgX-like：pivot 0.18 保持 + 抬趾 + 指数肩；数学与命名
+    --              理由 → rgl/shaders/tonemap.frag.slang「可选曲线档」段）。**不是标准 AgX**。
+    -- 选的是 tonemap pass 的 **SPV 变体**（门 = 选 SPV，不是运行期分支）；未知值 = 启动
+    -- fail-fast。曝光仍归 scene.lua 顶层 exposure（每帧经 scene data 上传），两者正交。
+    tonemap = {
+        curve = "aces",
     },
 
     -- ── 批 15.1：SSR（屏幕空间反射）总开关——与上面 aa 三态键**正交** ──
@@ -187,7 +197,7 @@ return {
     -- 没有 water pass、不领 water_out RT，结构性逐位不变）；其余是每帧参数。
     -- 默认值唯一真相源 = C++ 的 WaterTuning 成员初始化器（rgl/runtime_config.cppm）；
     -- 本文件不写 fallback 常量，缺块/缺键 = 直接用那份默认值。
-    -- 消费者 = water.comp.slang（binding 33 的 WaterParamsBlock；scene data 尾区子范围）。
+    -- 消费者 = water.comp.slang（binding 53 的 WaterParamsBlock；scene data 尾区子范围）。
     water = {
         enabled = false,            -- 创建期门；水档/程序化场景显式开
         level = 0.35,               -- 世界空间水位 Y（渲染原点相对量由 fillWaterParams 处理）
@@ -204,6 +214,10 @@ return {
         depth_scale = 3.0,          -- 浅→深水色混合距离（米）
         foam_depth = 0.15,          -- 岸线泡沫深度阈值（0 = 关）
         foam_strength = 0.35,       -- 岸线泡沫强度（0 = 关）
+        mask_feather = 0.4,         -- 水体掩码软边宽度（米）；mask_shapes 为空时无意义
+        -- mask_shapes = { { ax = .., az = .., bx = .., bz = .., radius = .. }, ... }
+        --   水体掩码（世界 XZ 胶囊/圆盘的并集；a == b 即圆盘）：只在其内合成水。
+        --   空/缺键 = 旧行为（无限水平面）。由资产按水域定义生成，不手抄（E2）。
     },
 
     -- ── ★0-b1 簇化渲染路径（meshlet 产物）资源门，🔴 **★18-C 起默认开** ──

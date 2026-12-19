@@ -61,6 +61,8 @@
 //
 #include <array>
 #include <cstdint>
+#include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -79,6 +81,18 @@ struct RtgiDollyPose {
 
 /// 相机前向单位向量 = `normalize(target − position)`（`position == target` = 抛：无从定朝向）。
 [[nodiscard]] std::array<double, 3> rtgiDollyForward(const BistroCam& base);
+
+/**
+ * 命令行机位规格 → 位姿：`"px,py,pz;tx,ty,tz;fov"`（三段用 `;` 分隔，允许空格）。
+ *
+ * 为什么需要它：`--camera` 的机位表是 bistro 的仓库资产（`kBistroCams`），而本量具现在也要
+ * 跑别的场景（village_fantasy 的机位住在资产目录自己的 scene_layout.py，不许在 imgqa 里抄
+ * 第二份）。规格串由调用方从那份单一真相源生成后原样传入。
+ *
+ * 形状不认识（段数/个数不对、非数、非有限、fov ≤ 0、position == target）一律 `nullopt`：
+ * 调用侧点名原文与期望格式并失败，**绝不**静默回落到默认机位（那是在另一个机位上下判据）。
+ */
+[[nodiscard]] std::optional<RtgiDollyPose> rtgiDollyPoseFromSpec(std::string_view spec);
 
 /**
  * 世界 up（与 `rgl/base/camera.cppm::CameraState::up` 的初值同一枚约定 = +Y）。

@@ -29,7 +29,7 @@ SMOKE_LOG = BUILD_RGL / "smoke_run.log"
 SHOT_PATH = BUILD_RGL / "screenshots" / "rtgi_gate_on.png"
 ANCHOR_TSV = BUILD_RGL / ".regress" / "rtgi_gate_on_anchor.tsv"
 GT_CELLS = BUILD_RGL / "rt_gt_cells.bin"
-EXPECTED_ANCHOR = "649ede97e5f6d2f7"
+EXPECTED_ANCHOR = "35a0a30d2c01cddd"
 
 BISTRO_CHECKS = (
     (r"Device rtgi gate: .* -> enabled=true",

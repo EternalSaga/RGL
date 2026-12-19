@@ -74,6 +74,9 @@ constexpr std::string_view kRuntimeKeys[]{
 	"win_size",
 	"render_scale",
 	"aa",
+	// tonemap 曲线档（P1-F1，两态："aces" 出厂 | "filmic" 可选）。选的是 tonemap 的 SPV
+	// 变体，未知值 = 启动 fail-fast。全文 → `TonemapCurve` / `RuntimeConfig::tonemapCurve`。
+	"tonemap.curve",
 	"fsr.temporal",
 	"fsr.jitter",
 	"ssr.enabled",
@@ -89,7 +92,8 @@ constexpr std::string_view kRuntimeKeys[]{
 	"wet.rough_hi",
 	"wet.ripple_amp",
 	"wet.puddle_freq_radii",
-	// 水面 v0（2026-12-09 拍板）：一枚创建期门 + 14 枚每帧参数。块表名 `water` 由子键前缀覆盖。
+	// 水面 v0（2026-12-09 拍板）：一枚创建期门 + 16 枚每帧参数（P1-E2 加掩码软边/形状数组）。
+	// 块表名 `water` 由子键前缀覆盖。`water.mask_shapes` 是数组形字段（无键名，只记表名）。
 	"water.enabled",
 	"water.level",
 	"water.wave_scale",
@@ -105,6 +109,8 @@ constexpr std::string_view kRuntimeKeys[]{
 	"water.depth_scale",
 	"water.foam_depth",
 	"water.foam_strength",
+	"water.mask_feather",
+	"water.mask_shapes",
 	"meshlet.assets",
 	"meshlet.mode",
 	"meshlet.instrument",

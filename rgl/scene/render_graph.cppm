@@ -525,9 +525,9 @@ export [[nodiscard]] std::optional<size_t> swapchainColorConsumerIndex(const RgG
 export bool graphDrawsTransparentSegment(std::span<const RgPassPlan> passes);
 
 /**
- * FSR 色输入优先级链 `ao_applied > taa_out > ssr_applied > scene_hdr` 的**唯一来源**（L2）。
+ * FSR 色输入优先级链 `water_out > ao_applied > taa_out > ssr_applied > scene_hdr` 的**唯一来源**（L2）。
  *
- * 为什么这是「一个事实」而不是三枚布尔：AO 必须乘在时域滤波**之前**（批 13.6 实测：乘在之后
+ * 为什么这是「一个事实」而不是几枚布尔：AO 必须乘在时域滤波**之前**（批 13.6 实测：乘在之后
  * = 噪声零平均，占残余 shimmer 62%，而 FSR 就是时域滤波器 ⟹ 不接 `ao_applied` 就等于把 13.6
  * 的收益整条丢掉），而 `taa_out` 自批 13.5 起已在**基空间**（TAA 自己 un-jitter 过）、
  * `ao_applied` / `ssr_applied` / `scene_hdr` 带抖动 ⟹ 「接哪张」与「`jitterOffset` 怎么申报」
@@ -548,13 +548,15 @@ export bool graphDrawsTransparentSegment(std::span<const RgPassPlan> passes);
  *    保留这一档」逐条记在 `render_graph_facts.cppm` 的实现处，本处不重述。
  *    ⟹ 本档现在是**门控性质**造成的不可达，不是链本身错了：门控一变它就可能重新可达，而两条链
  *    的结构同序是硬要求（删档 = 重新打开上面那个洞）。
- * ⟹ 单测以「四枚附件在/不在的 **16 种组合**」钉住两链同解（期望值按装配层那条链的**顺序覆盖**
- * 写法独立算出，不抄本函数）。🔴 **加第五档时必须同步两处**：`assembleHdrAoChain` 要按档**条件
- * 领建 RT 堆槽**（门关 = 堆槽零变化，那是逐位性质），所以它吃不了本函数，16 组合表是当前形态下
+ *  - P1-E1 起水面是链尾第五档（`water_out`）：水面逐像素重混但不重投影，输出保留输入的抖动
+ *    相位；它的 `baseSpace` 由「下一档是不是 `taa_out`」决定（理由 → 实现处）。
+ * ⟹ 单测以「五枚附件在/不在的 **32 种组合**」钉住两链同解（期望值按装配层那条链的**顺序覆盖**
+ * 写法独立算出，不抄本函数）。🔴 **再加档时必须同步两处**：`assembleHdrAoChain` 要按档**条件
+ * 领建 RT 堆槽**（门关 = 堆槽零变化，那是逐位性质），所以它吃不了本函数，32 组合表是当前形态下
  * 能做到的最强判据——把两处真正合一（链只问一次、槽按答案领）是 S1b 的候选收口对象。
  *
  * @param attachments 编译图附件表
- * @return 色输入；nullopt = 四档都不在图里（= FSR 没有色输入可接）
+ * @return 色输入；nullopt = 五档都不在图里（= FSR 没有色输入可接）
  */
 export std::optional<RgFsrColorInput> graphFsrColorInput(
 	std::span<const RgCompiledAttachment> attachments);

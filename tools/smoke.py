@@ -343,7 +343,8 @@ def _split_value_comment(rest: str) -> tuple[str, bool, str]:
 
 
 def _lua_block_span(text: str, block: str,
-                    scope: tuple[int, int] | None = None) -> tuple[int, int]:
+                    scope: tuple[int, int] | None = None, *,
+                    missing_ok: bool = False) -> tuple[int, int] | None:
     """返回 `block = { … }` 块的 (内容起点, 块尾 `}` 位置)。命中 0 或多处 = 报错。
 
     只数花括号配对，不解析 lua（配置里 `{` 只出现在表构造里；真出现字符串内花括号会算错，
@@ -353,12 +354,16 @@ def _lua_block_span(text: str, block: str,
         不给 = 全文（= 单层键的既有行为，逐字不变）。区间化之后"命中恰好 1 次"这条护栏
         查的是**父块之内**的唯一性，比全文唯一性强：两个不同的父块里各有一个 `denoise`
         不再互相顶掉（那是运气，不是护栏——patch_lua 文档里 `--set enable=true` 的同课）。
+    @param missing_ok 块整个缺席时返回 None 而不是报错（读回用：配置档允许最小快照，
+        「缺块 = 引擎回落默认」是合法事实）；命中多处、块没配对仍报错（有块但读不懂 ≠ 没这个块）。
     """
     lo, hi = scope if scope is not None else (0, len(text))
     rx = re.compile(rf"^[ \t]*{re.escape(block)}[ \t]*=[ \t]*\{{", re.M)
     hits = list(rx.finditer(text, lo, hi))
     where = "" if scope is None else f"（在区间 {lo}..{hi} 之内，即**上一层块里**）"
     if len(hits) != 1:
+        if missing_ok and not hits:
+            return None
         fail(f"配置里块 `{block} = {{` 命中 {len(hits)} 次（须恰好 1 次）{where}"
              f"——配置格式变了？同步改 tools/smoke.py，别让它静默不生效")
     start = hits[0].end()
@@ -372,6 +377,51 @@ def _lua_block_span(text: str, block: str,
                 return start, i
     fail(f"配置里块 `{block} = {{` 没找到配对的 `}}`{where}")
     raise SystemExit  # 不可达，fail 已 exit
+
+
+def _lua_key_rx(child: str, inline: bool) -> re.Pattern:
+    """键的匹配式（patch_lua 与读回 lua_config_value 共用，别让两处各长一条式子）。
+
+    inline = 父块是**单行子表**（`ssr = { enabled = true }`）：作用域从 `{` 之后到 `}` 之前，
+    行锚定式子的 `^` 会匹配作用域 0 号位 ⟹ 只改首键、把兄弟键连 `}` 一起吃掉的旧 bug。
+    普通多行块走行锚定式子。
+    """
+    if inline:
+        # 前缀 `[{},]?` 与后缀 `[,}]?` 都是**可选**的：块作用域从 `{` 之后开始、到 `}` 之前
+        # 结束 ⟹ 第一个键前面什么都没有、最后一个键后面也没有分隔符。
+        # 值式子只吃标量——单行块里再嵌一层表（`{ a = { 1, 2 } }`）本工具不支持，那种键要改
+        # 请先把配置改成多行形态（切在逗号处会写出坏 lua，引擎解析期就炸，不会静默）。
+        return re.compile(
+            rf"([{{,}}]?[ \t]*){re.escape(child)}[ \t]*=[ \t]*([^,}}\n]*)([ \t]*)([,}}]?)")
+    return re.compile(rf"^([ \t]*){re.escape(child)}[ \t]*=[ \t]*+(.*)$", re.M)
+
+
+def _locate_lua_key(path: Path, text: str, key: str, *,
+                    missing_ok: bool = False) -> tuple[re.Match, bool, int] | None:
+    """按 patch_lua 的路径规则定位键，返回 (匹配, 是否单行子表, 作用域起点)。
+
+    读（lua_config_value）与写（patch_lua）共用本函数：两处各写一条定位式子，迟早对同一份
+    配置给出不同的「那个键」。missing_ok = 键或父块整个缺席时返回 None；其余畸形照旧 fail。
+    """
+    parts = key.split(".")
+    child = parts[-1]
+    lo, hi = 0, len(text)
+    for name in parts[:-1]:      # 段段下钻；每层各自要求块名在该区间内唯一命中
+        span = _lua_block_span(text, name, (lo, hi), missing_ok=missing_ok)
+        if span is None:
+            return None
+        lo, hi = span
+    scope = text[lo:hi]
+    inline = bool(parts[:-1]) and "\n" not in scope
+    hits = list(_lua_key_rx(child, inline).finditer(scope))
+    if len(hits) != 1:
+        if missing_ok and not hits:
+            return None
+        blockPath = ".".join(parts[:-1])
+        where = f"块 `{blockPath}` 内的键 `{child}`" if blockPath else f"键 `{key}`"
+        fail(f"{rel(path)} 里{where}命中 {len(hits)} 次（须恰好 1 次）"
+             f"——配置格式变了？同步改 tools/smoke.py，别让它静默不生效")
+    return hits[0], inline, lo
 
 
 def patch_lua(path: Path, key: str, value: str) -> None:
@@ -398,38 +448,9 @@ def patch_lua(path: Path, key: str, value: str) -> None:
        （`kRuntimeKeys`），拼错的子键会被未知键 lint 喊出来（`declaresNestedKeys` 2026-11-17
        修过两层的前缀判据，那边修的是引擎、这里修的是工具，同一件事的两半）。
     """
-    parts = key.split(".")
-    child = parts[-1]
-    chain = parts[:-1]
     text = path.read_text(encoding="utf-8")
-    lo, hi = 0, len(text)
-    for name in chain:      # 段段下钻；每层各自要求块名在该区间内唯一命中
-        lo, hi = _lua_block_span(text, name, (lo, hi))
-    scope = text[lo:hi]
-    offset = lo
-    # 🔴 **单行子表**（`izb = { on = false, grid = 512, dump_frame = 0 }`）必须走另一条式子。
-    # 行锚定式子在块作用域里靠 `^` 找行首，而 `re.M` 的 `^` **也匹配 scope 的 0 号位**——
-    # 单行块的 scope 起点在行中间 ⟹ 第一个键命中，`.*$` 一路吃到行尾，替换时把
-    # **后面的兄弟键连同 `}` 一起吃掉**（实测：`--set shadow:izb.on=true` 把
-    # `grid`/`dump_frame` 静默删成 lua 默认值，护栏全绿、量的是默认档）。其余子键则
-    # 反过来命中 0 次（`--set shadow:izb.dump_frame=1` 直接红）。
-    inline = bool(chain) and "\n" not in scope
-    if inline:
-        # 前缀 `[{},]?` 与后缀 `[,}]?` 都是**可选**的：块作用域从 `{` 之后开始、到 `}` 之前
-        # 结束 ⟹ 第一个键前面什么都没有、最后一个键后面也没有分隔符。
-        # 值式子只吃标量——单行块里再嵌一层表（`{ a = { 1, 2 } }`）本工具不支持，那种键要改
-        # 请先把配置改成多行形态（切在逗号处会写出坏 lua，引擎解析期就炸，不会静默）。
-        rx = re.compile(
-            rf"([{{,}}]?[ \t]*){re.escape(child)}[ \t]*=[ \t]*([^,}}\n]*)([ \t]*)([,}}]?)")
-    else:
-        rx = re.compile(rf"^([ \t]*){re.escape(child)}[ \t]*=[ \t]*+(.*)$", re.M)
-    hits = list(rx.finditer(scope))
-    if len(hits) != 1:
-        blockPath = ".".join(chain)
-        where = f"块 `{blockPath}` 内的键 `{child}`" if chain else f"键 `{key}`"
-        fail(f"{rel(path)} 里{where}命中 {len(hits)} 次（须恰好 1 次）"
-             f"——配置格式变了？同步改 tools/smoke.py，别让它静默不生效")
-    m = hits[0]
+    m, inline, offset = _locate_lua_key(path, text, key)
+    child = key.split(".")[-1]
     # 🔴 少写引号的值 = **静默空操作**，比键名拼错更坏。`--set shadow:mode=pcss` 写进 lua 是
     # `mode = pcss`，pcss 是个未定义全局 = nil，解析器按「缺键回落默认」处理 ⟹ 引擎照跑默认档、
     # patch_lua 的「键命中 ≠ 1」护栏全绿、smoke 报 PASS errors=0，而**量的是默认档**。判据 =
@@ -539,6 +560,46 @@ def set_switch_on(overrides: list[str] | None, target: str, key: str) -> bool:
     而那正是本工具的立项目标里点名要消灭的双源。
     """
     return (set_value(overrides, target, key) or "").lower() in {"true", "1"}
+
+
+# ── staging 后配置事实的读回（期望判据的唯一来源）────────────────────────────────
+# 为什么要读 staging 而不是重推 argv：`--config-base` 里自带的值（对齐档的
+# `ssr.enabled = true` / `aa = "taa"`）不在 argv 里。判据从 argv 重推就会把**正确行为**
+# 报成「门关不拢」（实测：对齐档不加 --ssr 时 ssr 反向判据 FAIL，而图里两个 ssr 附件都在）。
+# staging 是引擎真正读的那份副本（config-base + 具名旗标 + --set 已按 stage_configs 的顺序
+# 合并完），读它就是读事实，且合并顺序只有一处实现。
+
+def lua_config_value(path: Path, key: str) -> str | None:
+    """读 lua 配置里 `key` 的**最终**标量原值（字符串带引号原样返回；点号 = 段段下钻）。
+
+    None = 文件/父块/键整个缺席 = 引擎回落默认（配置档允许最小快照，缺键不是错）。
+    定位与 patch_lua 共用 `_locate_lua_key` ⟹「写进去的那个键」与「读回来的那个键」
+    不可能分家。命中多次 / 块没配对等畸形照旧 fail（有键但读不懂 ≠ 没这个键）。
+    """
+    text = path.read_text(encoding="utf-8")
+    hit = _locate_lua_key(path, text, key, missing_ok=True)
+    if hit is None:
+        return None
+    m, inline, _ = hit
+    return m.group(2).strip() if inline else _split_value_comment(m.group(2))[0].strip()
+
+
+def lua_string(path: Path, key: str) -> str | None:
+    """配置字符串键的裸值（剥引号；缺键 = None = 引擎默认）。"""
+    raw = lua_config_value(path, key)
+    if raw is None:
+        return None
+    return raw.strip().strip('"').strip("'")
+
+
+def lua_switch(path: Path, key: str) -> bool:
+    """配置布尔开关的生效值（缺键 = False = 引擎默认关）。
+
+    与 `lua_bool` 的分工：`lua_bool` 是逐行扫描、只适合顶层且文件里唯一的键（历史调用点
+    `denoise_shape`，对齐档里该键重复出现两次同值，逐行版取首个）；本函数走 patch_lua 的
+    定位器（支持嵌套、重复键当场红），给「staging 后的生效事实」用。
+    """
+    return (lua_config_value(path, key) or "").strip().lower() in {"true", "1"}
 
 
 def png_size(path: Path) -> tuple[int, int] | None:
@@ -1051,12 +1112,12 @@ class VerdictCfg:
     dims: tuple[int, int] | None = None       # PNG 头里的真实宽高（读不到 = None）
     size: tuple[int, int] | None = None       # --size 请求值
     render_scale: float | None = None         # --render-scale 请求值
-    ssr: bool = False                         # --ssr
+    ssr: bool = False                         # 生效的 ssr.enabled（config-base + 旗标 + --set 合并后）
     fsr_temporal: bool = False                # --fsr-temporal
     fsr_jitter: bool = False                  # --fsr-jitter
     clip: int | None = None                   # --clip（只进 TAA 读数行）
     sync: bool = False                        # --sync
-    aa_eff: str | None = None                 # 含 `--set aa=…` 之后的**实际** aa
+    aa_eff: str | None = None                 # 生效的 aa（config-base + 旗标 + --set 合并后）
     overrides: list[str] | None = None        # --set 原样：反向判据要认这条等价来路
     gbuf: int | None = None                   # --gbuf N（None = 普通档，出图名 = --name 那个）
     log_rel: str = str(LOG_PATH.relative_to(ROOT))  # 报错里指的日志路径（常量，非输入）
@@ -1196,18 +1257,17 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     # 出现 velocity RT 行——出现了就说明门关不拢（图里多了一个 pass，而逐位不变红线单看截图
     # 未必抓得住）。
     # ── 「这扇门到底开没开」的统一口径 ──────────────────────────────────────────
-    # 🔴 三条来路必须并成一条，否则下面的**反向**判据（门关不拢）会拿「门关」的假设去判
-    # 一门其实开着的图，把正确行为报成缺陷：
-    #   ① 具名旗标：--ssr / --aa taa|fsr
-    #   ② `--set [runtime:]KEY=VALUE` 这条**等价**来路（低频/一次性臂的唯一入口）
-    #   ③ 引擎解析期的**隐含依赖**：aa=fsr 隐含打开速度场（`deriveVelocityField`），
-    #      `rtgi.denoise_shape` 是**第二条**独立来源（去噪 temporal 要真 MV 重投影历史）
+    # 🔴 期望值只从**一份事实**来：main 在 staging 之后读出的生效配置（config-base 自带值 +
+    # 具名旗标 + `--set` 按序合并），经 cfg.ssr / cfg.aa_eff 传进来。判据函数自己不许再从
+    # argv 重推一遍：那会漏掉 config-base 里的 ssr.enabled=true / aa="taa"，把正确行为报成
+    # 「门关不拢」（实测：对齐档不加 --ssr 时 ssr 反向判据 FAIL，而两个 ssr 附件都在）。
+    # ③ 引擎解析期的**隐含依赖**仍在这里复刻：aa=fsr 隐含打开速度场（`deriveVelocityField`），
+    # `rtgi.denoise_shape` 是**第二条**独立来源（去噪 temporal 要真 MV 重投影历史）。
     # 🔴 债-129 S2.5-C：velocity_field 键已撤并 ⟹ 本判据不读任何独立速度场键，只复刻引擎
     # 那两条来源（留一个能独立置真的字段 = 在工具层复刻刚删掉的不正交形态）。
-    # aa_eff 在 main 开头算（guard_flags 也要它），这里只派生其余三态。
     taaRequested = cfg.aa_eff == "taa"
     fsrRequested = cfg.aa_eff == "fsr"
-    ssrRequested = cfg.ssr or set_switch_on(cfg.overrides, "runtime", "ssr.enabled")
+    ssrRequested = cfg.ssr
     # 第二条来源要连 rtgi.enabled 一起看：引擎的 `deriveVelocityField` 是
     # `aa=fsr || (rtgi.enabled && denoise_shape)`，只读 denoise_shape 会在「显式关掉 rtgi」的 profile 上
     # 把引擎正确的不建 RT 读成「请求了却没落图」。出厂 configs/runtime.lua 里 enabled=true，
@@ -1679,12 +1739,6 @@ def main() -> int:
     if "/" in args.name or ".." in args.name:
         fail(f"--name 只准文件名（不要带路径），收到 {args.name!r}")
 
-    # aa 的**实际**值：`--set aa=…` 作用在具名旗标之后 = 后写者赢（与 patch_lua 顺序同口径）。
-    # 守卫与下面所有 aa 相关判据都用它，否则 `--set aa=fsr --fsr-temporal` 会被拒、
-    # `--set aa=taa` 会被自己的反向判据判成"门关不拢"（详见 set_switch_on 的注释）。
-    aaEff = set_value(args.overrides, "runtime", "aa") or args.aa
-    guard_flags(args.clip, args.aa, args.fsr_temporal, args.fsr_jitter, aa_eff=aaEff)
-
     exe = check_prereq()
     single_instance_or_die()
 
@@ -1722,6 +1776,14 @@ def main() -> int:
                   args.clip, args.fsr_temporal, args.fsr_jitter,
                   ssr=args.ssr, config_base=args.config_base,
                   overrides=args.overrides, rpc_port=rpcPort)
+    # ── 生效事实的唯一来源 = staging 之后的配置（config-base + 具名旗标 + --set 已按序合并）──
+    # 期望判据与旗标守卫都读它，不再从 argv 重推：重推会漏掉 config-base 自带的值（对齐档
+    # runtime.lua 就有 `ssr.enabled = true` 与 `aa = "taa"`），把正确行为报成「门关不拢」。
+    # 合并顺序只有 stage_configs 一处实现，这里只读结果（读回与 patch_lua 共用定位器）。
+    staged = STAGING / "runtime.lua"
+    aaEff = lua_string(staged, "aa") or "off"
+    ssrEff = lua_switch(staged, "ssr.enabled")
+    guard_flags(args.clip, args.aa, args.fsr_temporal, args.fsr_jitter, aa_eff=aaEff)
     base_desc = (str(args.config_base) if args.config_base is not None
                  else ('build 副本' if args.from_build else '仓库 configs/'))
     print(f"配置   : 基准={base_desc}"
@@ -1729,8 +1791,7 @@ def main() -> int:
              if args.start_frame is not None else f"  frames={args.frames}")
            + f"  size={f'{size[0]}x{size[1]}' if size else '(随配置)'}"
           f"  render_scale={args.render_scale if args.render_scale is not None else '(随配置)'}"
-          f"  ssr={'on' if args.ssr else '(随配置)'}"
-          f"  aa={args.aa or '(随配置)'}"
+          f"  ssr={'on' if ssrEff else 'off'}  aa={aaEff}"
           + (f"  fsr(temporal={'on' if args.fsr_temporal else 'off'}"
              f",jitter={'on' if args.fsr_jitter else 'off'})" if args.aa == "fsr" else "")
           + (f"  set[{', '.join(args.overrides)}]" if args.overrides else "")
@@ -1758,7 +1819,7 @@ def main() -> int:
         expect_file=expect_file, shot_exists=exists, shot_reply=shot_reply,
         dims=png_size(shot_path) if exists else None, size=size,
         render_scale=args.render_scale,
-        ssr=args.ssr, fsr_temporal=args.fsr_temporal, fsr_jitter=args.fsr_jitter,
+        ssr=ssrEff, fsr_temporal=args.fsr_temporal, fsr_jitter=args.fsr_jitter,
         clip=args.clip, sync=args.sync, aa_eff=aaEff, overrides=args.overrides,
         gbuf=gbuf, state=state))
     # ── 出图后的像素自检（债-141 工作包 2）：钳位（一切档）+ 曝光带（出厂交付档）──────
@@ -1951,6 +2012,29 @@ def selftest(quiet: bool = False) -> list[str]:
         except SystemExit:
             dup_red = True
         ok(dup_red, "键在场但命中 2 次必须红（宽容只给「整个没这个键」，不给「有键读不懂」）")
+
+    # ④‴ lua_config_value（staging 后配置事实的读回）：它与 patch_lua 共用同一个定位器，
+    #     所以「写进去的键」必须原样读回来；单行子表 / 多行块两条式子各钉一次。
+    #     为什么它必须有自检：main 的 ssr/aa 期望判据全部改吃这里的读回值，读错一格 =
+    #     整批判据在错的期望上下结论（门开读成门关 = 正确行为被报成缺陷，或反过来）。
+    with tempfile.TemporaryDirectory() as d:
+        cf = Path(d) / "runtime.lua"
+        cf.write_text('return {\n    aa = "off",\n    ssr = { enabled = false },\n}\n',
+                      encoding="utf-8")
+        ok(lua_config_value(cf, "aa") == '"off"', "读回：字符串原值（带引号）")
+        ok(lua_string(cf, "aa") == "off", "读回：字符串裸值")
+        ok(lua_switch(cf, "ssr.enabled") is False, "读回：单行子表的布尔键")
+        patch_lua(cf, "ssr.enabled", "true")
+        ok(lua_switch(cf, "ssr.enabled") is True, "读回：patch 之后必须读到新值（同一格）")
+        # 「config-base true 但 --set false（后写者赢）」的最小现场：文件级证据。
+        patch_lua(cf, "ssr.enabled", "false")
+        ok(lua_switch(cf, "ssr.enabled") is False, "读回：后写的 false 必须赢")
+        ok(lua_config_value(cf, "rtgi.denoise_shape") is None,
+           "读回：父块整个缺席 = None（缺键回落默认是合法事实，不是报错）")
+        # 多行块形态（仓库 configs/runtime.lua 的 ssr 就是多行）也要能读。
+        cf.write_text('return {\n    ssr = {\n        enabled = true,\n    },\n}\n',
+                      encoding="utf-8")
+        ok(lua_switch(cf, "ssr.enabled") is True, "读回：多行块里的布尔键")
 
     # ── 判据段（verdicts）的合成现场 —— 债-130① + 能力观测批 2 ────────────────
     # 为什么这一组必须存在：上面那些用例只保证"配置里写了"，判据段才回答"引擎到底有没有
@@ -2282,9 +2366,24 @@ def selftest(quiet: bool = False) -> list[str]:
     must_pass("ssr 两附件齐且尺寸对就不红", 0, vlog(),
               vcfg(ssr=True, state=vstate(atts=vbuiltin() + [
                   vatt("ssr_applied"), vatt("ssr_trace", w=640, h=360)])))
-    must_pass("--set 开 ssr.enabled 也算门开", 0, vlog(),
-              vcfg(overrides=["ssr.enabled=true"], state=vstate(atts=vbuiltin() + [
+    #    对齐档场景（P0-A2）：config-base 的 runtime.lua 自带 `ssr = { enabled = true }`，
+    #    命令行**没有** --ssr。main 从 staging 读出生效事实后传 ssr=True ⟹ 期望开：
+    #    两个附件齐 = 不红；缺附件仍必须红。旧代码只从 argv 推，会把这一档的正确行为报成
+    #    「默认档却见 ssr 附件」（门开读成门关）。
+    must_pass("config-base 自带 ssr=true（无 --ssr）⟹ 期望开，附件齐不红", 0, vlog(),
+              vcfg(ssr=True, state=vstate(atts=vbuiltin() + [
                   vatt("ssr_applied"), vatt("ssr_trace", w=640, h=360)])))
+    must_fail("config-base 自带 ssr=true 但附件没落图必须红（正向臂不退）", "请求 ssr（",
+              0, vlog(), vcfg(ssr=True))
+    #    config-base ssr=true 被 `--set ssr.enabled=false` 压回关（后写者赢，文件级证据见
+    #    ④‴）：生效事实 = 关 ⟹ 图里还出现 ssr 附件就是门关不拢，必须红。
+    must_fail("config-base ssr=true 但 --set ssr.enabled=false ⟹ 期望关，见附件仍红",
+              "却见 ssr 附件", 0, vlog(),
+              vcfg(ssr=False, overrides=["ssr.enabled=false"],
+                   state=vstate(atts=vbuiltin() + [
+                       vatt("ssr_applied"), vatt("ssr_trace", w=640, h=360)])))
+    must_pass("config-base ssr=true 但 --set ssr.enabled=false 且图里没有附件 = 不红",
+              0, vlog(), vcfg(ssr=False, overrides=["ssr.enabled=false"]))
     #    ×0.5 的口径是 **floor**（= C++ scaleRtExtent）：偶数网格上 floor 与 ceil 相同，
     #    只有奇数网格能区分二者 ⟹ 1279×719 的渲染网格上 trace 必须恰为 639×359。
     must_pass("ssr_trace 的 ×0.5 是 floor 不是 ceil（奇数网格上才分得出）", 0, vlog(),
@@ -2331,6 +2430,14 @@ def selftest(quiet: bool = False) -> list[str]:
     must_pass("aa=taa + clip 建了就不红", 0, vlog(),
               vcfg(aa_eff="taa", clip=13, state=vstate(atts=vbuiltin() + [
                   vatt("taa_out"), vatt("taa_hist")])))
+    #    对齐档场景（P0-A2）：config-base 的 runtime.lua 自带 `aa = "taa"`，命令行**没有** --aa。
+    #    main 从 staging 读出生效 aa 后传 aa_eff="taa" ⟹ 期望 taa 开；taa 附件在 = 不红。
+    #    旧代码只从 argv 推（aa=None）⟹ 反向判据把这一档的正确行为报成「却建了 taa 附件」。
+    must_pass('config-base aa="taa"（无 --aa）⟹ 期望 taa 开', 0, vlog(),
+              vcfg(aa_eff="taa", state=vstate(atts=vbuiltin() + [
+                  vatt("taa_out"), vatt("taa_hist")])))
+    must_fail('config-base aa="taa" 但 taa 附件没落图必须红（正向臂不退）', "TAA pass 静默没进图",
+              0, vlog(), vcfg(aa_eff="taa"))
     must_pass('--set aa="taa" 也算门开', 0, vlog(),
               vcfg(aa_eff="taa", overrides=['aa="taa"'], state=vstate(atts=vbuiltin() + [
                   vatt("taa_out"), vatt("taa_hist")])))

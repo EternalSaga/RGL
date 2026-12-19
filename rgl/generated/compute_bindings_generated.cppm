@@ -118,8 +118,8 @@ namespace RGL {
 		{"linearSampler", 2, false, false},
 	}};
 
-	// restir_init.comp.slang（25 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 25> kComputeBindings_restir_init_comp_slang{{
+	// restir_init.comp.slang（26 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 26> kComputeBindings_restir_init_comp_slang{{
 		{"g_tlas", 0, false, true},
 		{"g_colors", 1, false, true},
 		{"g_skyCells", 2, false, true},
@@ -137,6 +137,7 @@ namespace RGL {
 		{"g_metalrough", 14, false, true},
 		{"g_outSurfaceMat", 15, true, true},
 		{"sceneHeader", 22, false, false},
+		{"lightArray", 24, false, false},
 		{"sceneIrradiance", 27, false, false},
 		{"sceneShadowViewProj", 28, false, false},
 		{"sceneShadowParams", 29, false, false},
@@ -419,8 +420,8 @@ namespace RGL {
 		{"g_hits", 2, true, true},
 	}};
 
-	// rtgi_probe_grid.comp.slang（16 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 16> kComputeBindings_rtgi_probe_grid_comp_slang{{
+	// rtgi_probe_grid.comp.slang（26 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 26> kComputeBindings_rtgi_probe_grid_comp_slang{{
 		{"g_tlas", 0, false, true},
 		{"g_rays", 1, false, true},
 		{"g_colors", 2, false, true},
@@ -437,6 +438,16 @@ namespace RGL {
 		{"g_masks", 13, false, true},
 		{"g_textures", 14, false, true},
 		{"g_maskStats", 15, true, true},
+		{"sceneHeader", 22, false, false},
+		{"lightArray", 24, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+		{"sceneTransmission", 56, false, false},
 	}};
 
 	// rtgi_surface_probe.comp.slang（4 个 descriptor-table-slot 参数）

@@ -199,7 +199,7 @@ set(RGL_TEST_SOURCES
     test_param_pages.cppm       # 参数页可见性（rlframe，纯 CPU）：水面仅在 WaterTuning.enabled=true 出现且控件写回真实参数 / 无灯光无材质无选中不留空页 / “选中”页只在有选中实体时出现，选中变化只触发一次 selectOnPick、取消选中后重置可再弹；P-M1–P-M3 变异红线
     test_render_graph_concurrency.cppm  # S5b-3：整份状态 + 单所有者跨线程读（T1 版本自洽 / T2 跨类型 FIFO / T3 owner 守卫 / T4 并发压力 / T5 停机终态 / submitState 校验 / overrides 随操作走）；失效形态 = 读回复混版与 ticket 悬挂，独立成文件
     test_render_graph_feature_compiler.cppm  # S1 特性契约：plan/ops 与旧装饰器逐字段等价（velocity / velocity_skinned / contact_shadow / point_shadows）+ adoptFeature/adoptIntentSlot 拒绝面 + 每种 edit op 的校验
-    test_render_graph_order.cppm  # 长程计划 §4 P2-c / §7 T7b2a：目录次序（`RgImplementationDesc::after`）的**行为矩阵**——链上七对前驱/后继按两种顺序落图（装配序成且位置稳定 / 错序 `orderConflict` 且不动图）+ 组 1 的申报面独立见证 + 组 3 的自敏感变异（删一条 after 边 ⟹ 错序放行、坏图 compile 照样过）。旧护栏 `decoration_order_predicate_checks` 退役后，**次序**这一半由本文件承担（入口那一半 = checks 的 `production_decorator_checks`，docs/风格检查规则.md §15）
+    test_render_graph_order.cppm  # 长程计划 §4 P2-c / §7 T7b2a：目录次序（`RgImplementationDesc::after`）的**行为矩阵**——链上各对前驱/后继（含 P1-E1 的水面链尾）按两种顺序落图（装配序成且位置稳定 / 错序 `orderConflict` 且不动图）+ 组 1 的申报面独立见证 + 组 3 的自敏感变异（删一条 after/before 边 ⟹ 错序放行、坏图 compile 照样过）。旧护栏 `decoration_order_predicate_checks` 退役后，**次序**这一半由本文件承担（入口那一半 = checks 的 `production_decorator_checks`，docs/风格检查规则.md §15）
     test_render_graph_feature_rtgi_plan.cppm  # RTGI plan-only 形状 golden（op 计数/图事实，三门代表组合 + 重放）+ adoptFeature/compileFeatures skip/A→B→A + planRtgiDi 形状 golden（T2 起桥已删）
     test_meshlet_cull_graph.cppm       # S4b-3b：图首 bodyOwned cull plan 合成图编译/幂等 + 两段图图像 slot 兼容核对 + 正交特性/关档映射（纯 CPU）
     test_attachment_kind.cppm   # RgAttachmentKind 分派点穷尽性：kindName 拼写 + 四 validator 消息逐字节
@@ -285,6 +285,7 @@ set(RGL_TEST_SOURCES
     test_mdi_shadow_emit.cppm    # ★M-1b（§19.2 D4 / §19.5）生效档采集判据：constexpr 桥（schema↔mdi_rows）+ 每级联一条 MDI + 同源 pair 闭式字面 + 混合形态/孔洞流/五档回落 + 行序=候选序
     test_mdi_direct_emu.cppm     # 债-140 §27 直派模拟（gfx1151 workaround，Mesa#16670）：三态裁决全表 + 保守上界网格 + 容量边界 + 组号→行号同源对账 + 空组早退 + 配置键
     test_ao_mode.cppm            # 2026-11-06 AO 双通道重构：ao.mode 两态键（缺块保默认 / 两值命中 / 未知值 fail-fast 点名 / "off" 也是未知值）+ aoModeSceneValue 线上编码（1/2、非 0、两值可分）+ 出厂默认 = ssao（四枚截图锚的地基）
+    test_tonemap_curve.cppm      # P1-F1 tonemap 曲线档：tonemap.curve 两态键（缺块保默认 / 两值命中 / 未知值 fail-fast 点名 / "agx" 也是未知值=不冒充 AgX）+ 出厂默认 = aces（红线锚的地基）+ 只有两档
     test_restir_di_stage2.cppm   # ReSTIR DI Stage 2：`rtgi.di` 默认/解析（显式 true / false / 缺块 / 空块，且不蕴含 restir/denoise）+ 容量契约 kDiLightMaxLights=16 / GpuLight stride=64 / 前向 kMaxLights=8 不动。**本刀无 shader 消费者** ⟹ 没有任何图像判据测得到它，这条是唯一机器判据
                                  # + ★M-1a（§19.5）尺寸/偏移算术：🔴 argsOffset 与 rowBase 同源 + 07089/07090 合一闭式边界 + 容量少 1 字节必红
     test_shader_mapping.cppm     # ★M-3T-a（§19.16）批 M mapping 过滤契约：🔴 无 task stage 不得判成解析失败（实踩：479 条误退全烘而终图逐位不变）+ task 声明进并集 + 三侧坏码流各触发 nullopt + 消费者侧条数与 running index 序
@@ -294,7 +295,7 @@ set(RGL_TEST_SOURCES
     test_ssr_viewproj.cppm       # 批 15.1 SSR 尾区 @723712：字节布局互逆 + 抖动口径闭式差量（fillSsrViewProj 接缝）
     test_ssr_params.cppm         # 批 15.1/15.3 SSR 尾区两 vec4 @723776/@723792：两源布局 + fillSsrParams 填值（radius 直传/四系数落槽/空场景透传）+ 出厂默认值 = 批 15.1 常量
     test_wet_params.cppm         # 批 15.2A 湿面尾区两 vec4 @723968/@723984：两源布局 + fillWetParams 填值（六系数落槽/两槽不互换/消融档透传）+ 出厂默认值六枚（strength=1.0 = 「默认开」拍板的钉）
-    test_water_params.cppm       # 水面 v0：fillWaterParams 六个 vec4 逐字段 + 水位减渲染原点；planWater 落图（water_out + compute pass + tonemap redirect）+ compile；与 TAA/SSR/ao_apply 互斥负例；默认关图里没有 water pass
+    test_water_params.cppm       # 水面 v0：fillWaterParams 六个 vec4 逐字段 + 水位减渲染原点；planWater 落图（water_out + compute pass + tonemap redirect）+ compile；与 TAA/FSR/SSR/ao_apply 同链（读链头、插在其后/tonemap 前）+ 全链次序；缺 tonemap/depth/色输入的形状拒绝；默认关图里没有 water pass
     test_rtgi_params.cppm        # 2026-11-01 RTGI 网格参数尾区 @790016（4×vec4）：契约布局/区宽 + fillRtgiParams 填值（相对 origin = aabbMin − 渲染原点，double 域做差 / consume 与 aoInLighting 落槽 / 门关 +0）
     test_evssm_math.cppm         # EVSSM 消费端公式数学契约（快路/零矩/far 矩恒等/单调/LBR，11.6d bug 回归）
     test_layout_drift.cppm       # 图外布局对账护栏的判定 + 值可读化（批 14.4b 步 2：IZB/FSR 两处护栏收成单点）

@@ -16,7 +16,9 @@
 // 附件 RGBA8 四通道 = 前向灯槽 0..3：**通道 0 = 太阳恒 1.0**（本 pass 不处理定向光），
 // 点光只占 slot 1..3。最多 4 个前向灯槽；`i >= readLightCount()` / 非点光 /
 // 强度 0 / early-out 一律写 1.0（失效方向 = **不压暗**，与 contact shadow 一致）。
-// **硬影，无软影/PCF**：不透明命中 = 0；透射命中（P2b）按 transmission × 体积透射率衰减后继续。
+// **软点光阴影（P2-H1）**：灯半径 > 0（`GpuLight.params.z` = 场景档 `lights[].radius`）时，
+// 在灯球张开的锥内取 `kSoftPointRays` 条射线平均（半影）；半径 = 0 = 理想点光 = 单条射线，
+// 与旧路径逐位相同。不透明命中 = 0；透射命中（P2b）按 transmission × 体积透射率衰减后继续。
 // **透明段（P2b 起）接收点光可见度**：transparent.frag 的 transmission 分支把本附件交给
 // `shadeLights` 的点光分支（非透射 BLEND 仍传 float4(1.0) = 旧行为逐位不变）。
 //
@@ -35,8 +37,9 @@
 //
 // ## 确定性（判据前提）
 //
-// 对每个灯：**一条射线**，方向 = 像素自身的 G-buffer 量 + 固定灯位，命中判据二值，
-// 无帧号、无随机、无时域、无去噪 ⟹ 同输入逐位同图、逐帧同图（硬判据，不是统计判据）。
+// 对每个灯：一条（点光）或固定 N 条（有半径）射线，方向 = 像素自身的 G-buffer 量 + 固定灯位，
+// 样本图案是确定的（黄金角圆盘、无帧号、无随机、无时域、无去噪）⟹ 同输入逐位同图、逐帧同图
+// （硬判据，不是统计判据；软档的半影是 N 个二值样本的平均，不引入跨帧噪声）。
 //
 // ## 绑定面（避让 scene.slang 的 22 起整号段）
 //
@@ -116,6 +119,72 @@ static const float kSkySqEps = 1e-12;
 // 点光判据：GpuLight.params.y > 0.5 = 点光（0 = 定向光，见 lights.slang）。
 static const float kPointLightTypeThreshold = 0.5;
 
+// 软点光阴影：灯半径 > 0（`GpuLight.params.z`，场景档 `lights[].radius`）时，在灯球张开的
+// 锥内按均匀圆盘取这么多条可见度射线并平均。8 = 半影里 9 个电平（0..1 每 ⅛），成本 = 8×。
+// 4 条只有 5 级、宽半影上肉眼可见阶梯（P2-H1 目检反馈），故 8；再往上成本线性涨而
+// 电平数只 +1/档，性价比低。理想点光（radius = 0）恒 1 条 ⟹ 旧读数逐位不变（日景锚的构造性保证）。
+static const uint kSoftPointRays = 8u;
+
+// 黄金角（rad）：圆盘样本的方位角按它递进，N 点互不共线。
+static const float kGoldenAngle = 2.39996323;
+
+/// 一条「表面点 → 灯」的可见度射线（P2b 候选循环 + 透射穿透；口径见文件头）。
+/// @param origin 已抬升的射线起点（RT 原点空间）
+/// @param dir    单位方向（指向灯）
+/// @param tMax   远界（表面点到灯的距离减退让）
+/// @return 可见度 [0,1]（透射命中按 transmission × 体积透射率衰减后的标量）
+float tracePointVisibility(float3 origin, float3 dir, float tMax)
+{
+    RayDesc rd;
+    rd.Origin = origin;
+    rd.Direction = dir;
+    rd.TMin = kPointTMinMeters;
+    rd.TMax = tMax;
+    // P2b：逐候选查询 + 透射穿透（口径见文件头与 kPointRayFlagsNonOpaque）。
+    RayQuery<kPointRayFlagsNonOpaque> q;
+    q.TraceRayInline(g_tlas, kPointRayFlagsNonOpaque, 0xFFu, rd);
+    float trans = 1.0;
+    uint passed[kPointMaxPassedInstances];
+    uint passedCount = 0;
+    uint candidateHits = 0;
+    // 不 commit 任何候选 = 忽略它并继续（Slang/DXR 语义：Proceed 推进到下一个候选）。
+    while (q.Proceed())
+    {
+        if (++candidateHits > kPointMaxCandidateHits)
+            break;  // 保险丝：保留已累积的 trans，不崩
+        if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
+            continue;
+        const uint instance = q.CandidateInstanceIndex();  // = objectSlot（决定 A）
+        const ObjectMaterialExt ext = readObjectMaterialExt(instance);
+        const float t = saturate(ext.transmission);
+        if (t <= 0.0)
+        {
+            const ObjectDraw od = readObjectDraw(instance);
+            const float emisLuma = dot(od.emissive.rgb, float3(0.2126, 0.7152, 0.0722));
+            if (emisLuma > kPointSelfEmissionLumaThreshold)
+                continue;  // 强自发光体（灯泡）不遮挡自己的点光源
+            trans = 0.0;  // 不透明命中 = 硬遮挡
+            break;
+        }
+        bool seen = false;
+        for (uint k = 0; k < passedCount; ++k)
+            seen = seen || passed[k] == instance;
+        if (!seen)
+        {
+            // 体积染色按亮度折成一枚标量：可见度是单通道（RGBA8 的通道 i），三通道各
+            // 衰减一次会让同一层玻璃在 RGB 上分家，而输出只有一个数。
+            const float3 volume = volumeTransmittance(ext);
+            const float volumeLuma = dot(volume, float3(0.2126, 0.7152, 0.0722));
+            trans *= t * volumeLuma;
+            if (passedCount < kPointMaxPassedInstances)
+                passed[passedCount++] = instance;
+        }
+        if (trans <= kPointMinTransmittance)
+            break;
+    }
+    return trans;
+}
+
 struct PointShadowInput
 {
     float4 position : SV_Position;  // 像素中心（framebuffer 坐标，xy 可直接当像素号）
@@ -158,55 +227,36 @@ float4 main(PointShadowInput input) : SV_Target0
             continue;  // 退化距离：终点在抬升之后，TMax <= TMin，按 1.0
 
         const float3 L = toLight / max(dist, 1e-4);
-        RayDesc rd;
-        rd.Origin = P_rt + N * kPointLiftMeters;
-        rd.Direction = L;
-        rd.TMin = kPointTMinMeters;
-        rd.TMax = dist - kPointTEndMarginMeters;
-
-        // P2b：逐候选查询 + 透射穿透（口径见文件头与 kPointRayFlagsNonOpaque）。
-        RayQuery<kPointRayFlagsNonOpaque> q;
-        q.TraceRayInline(g_tlas, kPointRayFlagsNonOpaque, 0xFFu, rd);
-        float trans = 1.0;
-        uint passed[kPointMaxPassedInstances];
-        uint passedCount = 0;
-        uint candidateHits = 0;
-        // 不 commit 任何候选 = 忽略它并继续（Slang/DXR 语义：Proceed 推进到下一个候选）。
-        while (q.Proceed())
+        const float3 origin = P_rt + N * kPointLiftMeters;
+        const float tMax = dist - kPointTEndMarginMeters;
+        // 灯半径（GpuLight.params.z）> 0 = 有面积的灯 ⟹ 在它张开的锥内多采样（软半影）；
+        // 0 = 理想点光 ⟹ 单条射线，与旧路径逐位同。
+        const float radius = gl.params.z;
+        if (radius > 0.0)
         {
-            if (++candidateHits > kPointMaxCandidateHits)
-                break;  // 保险丝：保留已累积的 trans，不崩
-            if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
-                continue;
-            const uint instance = q.CandidateInstanceIndex();  // = objectSlot（决定 A）
-            const ObjectMaterialExt ext = readObjectMaterialExt(instance);
-            const float t = saturate(ext.transmission);
-            if (t <= 0.0)
+            // 灯球对表面点的角半径：sinθ = r / d（d ≤ r 钳到接近半球）。
+            const float sinTheta = min(radius / max(dist, 1e-4), 0.999);
+            const float tanTheta = sinTheta / sqrt(max(1.0 - sinTheta * sinTheta, 1e-6));
+            // 与 L 正交的基（helper 不平行于 L）。
+            const float3 helper = abs(L.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+            const float3 t1 = normalize(cross(L, helper));
+            const float3 t2 = cross(L, t1);
+            float sum = 0.0;
+            for (uint s = 0u; s < kSoftPointRays; ++s)
             {
-                const ObjectDraw od = readObjectDraw(instance);
-                const float emisLuma = dot(od.emissive.rgb, float3(0.2126, 0.7152, 0.0722));
-                if (emisLuma > kPointSelfEmissionLumaThreshold)
-                    continue;  // 强自发光体（灯泡）不遮挡自己的点光源
-                trans = 0.0;  // 不透明命中 = 硬遮挡
-                break;
+                // 均匀圆盘：径向 sqrt((s+½)/N) + 黄金角方位 ⟹ N 点铺满单位圆盘。
+                const float u = sqrt((float(s) + 0.5) / float(kSoftPointRays));
+                const float phi = float(s) * kGoldenAngle;
+                const float3 d = normalize(L
+                    + (t1 * (u * cos(phi)) + t2 * (u * sin(phi))) * tanTheta);
+                sum += tracePointVisibility(origin, d, tMax);
             }
-            bool seen = false;
-            for (uint k = 0; k < passedCount; ++k)
-                seen = seen || passed[k] == instance;
-            if (!seen)
-            {
-                // 体积染色按亮度折成一枚标量：可见度是单通道（RGBA8 的通道 i），三通道各
-                // 衰减一次会让同一层玻璃在 RGB 上分家，而输出只有一个数。
-                const float3 volume = volumeTransmittance(ext);
-                const float volumeLuma = dot(volume, float3(0.2126, 0.7152, 0.0722));
-                trans *= t * volumeLuma;
-                if (passedCount < kPointMaxPassedInstances)
-                    passed[passedCount++] = instance;
-            }
-            if (trans <= kPointMinTransmittance)
-                break;
+            visibility[i] = sum / float(kSoftPointRays);
         }
-        visibility[i] = trans;
+        else
+        {
+            visibility[i] = tracePointVisibility(origin, L, tMax);
+        }
     }
     return visibility;
 }

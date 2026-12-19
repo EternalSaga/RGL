@@ -1,6 +1,6 @@
 #pragma once
 //
-// selftest.h —— `imgqa selftest` 的**跨 TU 共享层**（Checker + 两个共享断言辅助 + 128 条
+// selftest.h —— `imgqa selftest` 的**跨 TU 共享层**（Checker + 两个共享断言辅助 + 129 条
 // testXxx 声明）。
 //
 //   为什么拆：`selftest.cpp` 到 1927 代码行（工具侧上限 500）被文件护栏逼出刀。缝按**被测
@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1774
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1804
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   2026-11-18 读回通路批：1650 → 1705（+55）。**每族**都上过变异（不是逐条：拼名 / 空表
 //   那类平凡断言靠同族的夹具一起被覆盖，没单独买变异），可红的实测出处 =
@@ -119,6 +119,16 @@
 //   为什么涨：前面把 signMismatch / nonFiniteMismatch 当"只计数不判决"的旁证，复核发现它们能被
 //   格数地板放过，而债-199 的 raw 面带符号、也会出 NaN。可红性实跑：删掉 jittery 两项特殊档
 //   比较 → ①当场红；cp 回滚核对 sha256 → 全绿。
+//   2026-12-18 P0-C1：1775 → 1785（+2 在 `testKeyValidation`：交付 runtime.lua 的注释里出现
+//   `headless = false` 时，覆写必须落在真键上而不是注释里。动因 = village_fantasy 对齐档实测：
+//   旧 `replaceValue` 裸 find 命中头注释 ⟹ 引擎以窗口模式 2800×1575 跑而工具以为 headless
+//   1280×720。可红性：把 engine_profile.cpp 的 `subLuaLine` 换回 `replaceValue` 两条都红。
+//   +8 在 `checkDollyPoseSpec` / 挂号：`--camera-pose` 规格串的解析与拒绝形态，以及默认空串）。
+//   2026-12-19 P1-F1：1785 → 1804（+19 全在新 TU `selftest_luma.cpp`：`luma-stats` 口径层的
+//   最近秩分位 6（ramp 锚点 + 空集哨兵）、亮度系数 2（红/绿单通道钉顺序）、四像素全字段 7、
+//   系数和与全白 2、254/1 反向 1、空图守卫 1。为什么涨：亮度的两个分位定义与逐像素钳位边界
+//   是全部对比读数的地基，口径漂了没有任何图片判据能发现（每个数都"看起来像亮度"）。可红性：
+//   见 `selftest_luma.cpp` 头注释的 M1–M5，逐条对应一个变异）。
 //   🔴 改这个数字的仪式：只在**逐条可红**的断言进出时改。曾删掉 `topLevelValueOf` 的两条断言
 //   ——npos 分支经 findKeyHits 不可达 ⟹ 改前改后都绿，**买了信心不买覆盖**，那种断言不配进这个数。
 //   （数字怎么从 362 一路涨到今天的流水账不在这里维护，见 git log -p 与各 testXxx 的注释。）
@@ -239,7 +249,7 @@ std::string captureStdout(F fn)
 #endif
 }
 
-// ── 128 条测试的声明（定义按仪器族分散在 `selftest*.cpp` 多个 TU——TU 条数不抄进注释，
+// ── 129 条测试的声明（定义按仪器族分散在 `selftest*.cpp` 多个 TU——TU 条数不抄进注释，
 //    glob 到谁是真相源；调用顺序只写在 `cmdSelftest`）──
 void testAttachmentStats(Checker& c);  // D 批：速度附件掩膜内中位/分位（selftest_velocity.cpp）
 void testMaterialMask(Checker& c);     // `material-check`：材质/隐藏组掩膜 + G-buffer 通道读数（selftest_material_mask.cpp）
@@ -371,6 +381,9 @@ void testSsimWindowAndIdentity(Checker& c);
 void testSsimMonotonicAnchors(Checker& c);
 void testSsimMaskAndGuards(Checker& c);
 void testSsimAlignSurface(Checker& c);
+
+// luma-stats 口径层（P1-F1）：最近秩分位与逐像素亮度统计（不读图、不启引擎）。
+void testLumaStats(Checker& c);
 void testCliRegistryShape(Checker& c);
 void testCliArgsBehavior(Checker& c);
 void testEngineLogTail(Checker& c);

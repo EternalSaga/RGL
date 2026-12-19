@@ -249,6 +249,13 @@ std::vector<FlagSpec> rtgiDollyFlags()
                 "起点机位（仓库资产 kBistroCams：doorframe / wetground / doorpanel /"
                 " brickfence / report1 / report2）。门洞机位 = 用户报障机位",
                 FlagKind::String},
+            FlagSpec{"--camera-pose", "",
+                "直接给起点机位：`\"px,py,pz;tx,ty,tz;fov\"`（三段 `;` 分隔、允许空格）。"
+                "非空时忽略 `--camera`。给它的理由：机位表是 bistro 的仓库资产，别的场景"
+                "（village_fantasy 等）的机位住在资产自己的 scene_layout.py，本工具不许抄第二份"
+                "⟹ 调用方从那份真相源生成规格串原样传入。形状不认识 = rc 2 并点名原文，"
+                "**不**回落到默认机位",
+                FlagKind::String},
             FlagSpec{"--step", "0.002",
                 "**每跳位移**（世界单位）。任务单原写作「世界单位/帧」，但每行一次 RPC 往返的"
                 "下界是附件 PNG 编码（实测 ≈150ms ≈ 10 个渲染帧），「一帧一步」在 RPC 驱动的"

@@ -42,3 +42,23 @@ float4 readWaterReflection()
 {
     return sceneWater.reflection;
 }
+
+// ── 水体掩码（P1-E2）──
+// 形状 = 世界 XZ 胶囊 (ax, az, bx, bz)（a == b = 圆盘）；半径前四个在 maskRadii、后三个在
+// maskRadii2；maskParams = (扫描形状数, 软边宽度, 保留, 保留)。语义 → scene.slang 水面区注释。
+
+float4 readWaterMaskShape(int i)
+{
+    return sceneWater.maskShapes[i];
+}
+
+float4 readWaterMaskParams()
+{
+    return sceneWater.maskParams;
+}
+
+/// 形状 i 的半径（容量 7 由契约 `WaterParamsBlock` 定）。
+float readWaterMaskRadius(int i)
+{
+    return i < 4 ? sceneWater.maskRadii[i] : sceneWater.maskRadii2[i - 4];
+}

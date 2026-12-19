@@ -298,7 +298,7 @@ export struct SceneFrameData {
 	///   生产者同 fillWetParams（一次填两槽，两槽永远同源同帧）。
 	glm::vec4 wetSpatial{0.0f};
 	// ── 水面 v0 参数区，scene data 尾区 kSceneDataWaterOffset（binding 53 的
-	//    `WaterParamsBlock` 六个 vec4）──
+	//    `WaterParamsBlock`；P1-E2 起 16 个 vec4，含水体掩码）──
 	/// · waterView = (水位, 波尺度, 波速, 法线强度)
 	glm::vec4 waterView{0.0f};
 	/// · waterOptics = (折射, 吸收距离尺度, 泡沫深度, 泡沫强度)
@@ -311,6 +311,17 @@ export struct SceneFrameData {
 	glm::vec4 waterAbsorption{0.0f};
 	/// · waterReflection = (反射近似色 rgb, 保留)
 	glm::vec4 waterReflection{0.0f};
+	/// · waterMaskShapes —— 水体掩码形状（E2），每项 = 世界 XZ 的 (ax, az, bx, bz) 胶囊轴
+	///   （a == b = 圆盘；渲染原点相对，fillWaterParams 减 origin.xz）。数量 7 =
+	///   `kWaterMaskShapeCapacity`（runtime_config；本模块不 import 配置层，尺寸同步由
+	///   vkrenderer_scene_staging 的 `WaterParamsBlock` 整块契约与聚合初始化兜底）。
+	std::array<glm::vec4, 7> waterMaskShapes{};
+	/// · waterMaskRadii = 形状 0..3 的半径（<= 0 = 空槽）
+	glm::vec4 waterMaskRadii{0.0f};
+	/// · waterMaskRadii2 = 形状 4..6 的半径（w 保留）
+	glm::vec4 waterMaskRadii2{0.0f};
+	/// · waterMaskParams = (有效形状数, 软边宽度[米], 保留, 保留)
+	glm::vec4 waterMaskParams{0.0f};
 	// ── 标准透射参数区（P2b），scene data 尾区 kSceneDataTransmissionOffset（binding 56 的
 	//    `TransmissionParamsBlock`）──
 	/// · transmissionViewport = (渲染宽, 渲染高, 1/宽, 1/高)：透明段把 SV_Position.xy 折成

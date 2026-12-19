@@ -256,6 +256,8 @@ static void readWaterBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyT
 	trace.read.emplace_back("water.depth_scale");
 	trace.read.emplace_back("water.foam_depth");
 	trace.read.emplace_back("water.foam_strength");
+	trace.read.emplace_back("water.mask_feather");
+	trace.read.emplace_back("water.mask_shapes");
 	const LuaTable water = root.getTable("water");
 	if (!water.valid())
 		return;
@@ -274,6 +276,26 @@ static void readWaterBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyT
 	readFloatKey(water, "depth_scale", cfg.water.depthScale);
 	readFloatKey(water, "foam_depth", cfg.water.foamDepth);
 	readFloatKey(water, "foam_strength", cfg.water.foamStrength);
+	readFloatKey(water, "mask_feather", cfg.water.maskFeather);
+	// 水体掩码形状数组（E2）：逐项 { ax, az, bx, bz, radius } 可选字段；超过容量 = warn
+	// （多出来的形状会被静默丢掉 = 水面边界错，必须出声）。
+	const LuaTable shapes = water.getTable("mask_shapes");
+	if (shapes.valid() && shapes.size() > cfg.water.maskShapes.size()) {
+		if (auto* logger = RLLogger::getInstance())
+			logger->warn("runtime: water.mask_shapes 有 {} 项，超过容量 {}；多出的被忽略",
+				shapes.size(), cfg.water.maskShapes.size());
+	}
+	for (size_t i = 0; i < cfg.water.maskShapes.size() && i < shapes.size(); ++i) {
+		const LuaTable shape = shapes.getTable(static_cast<int>(i));
+		if (!shape.valid())
+			continue;
+		WaterMaskShape& dst = cfg.water.maskShapes[i];
+		readFloatKey(shape, "ax", dst.ax);
+		readFloatKey(shape, "az", dst.az);
+		readFloatKey(shape, "bx", dst.bx);
+		readFloatKey(shape, "bz", dst.bz);
+		readFloatKey(shape, "radius", dst.radius);
+	}
 }
 
 /**
@@ -546,7 +568,7 @@ static void deriveVelocityField(RuntimeConfig& cfg) {
  * 为什么默认跟 aa 走：`aa="fsr"` 是唯一「缺物体速度就会拖尾」的模式，它已经隐含打开速度场；
  * 而 `aa="off"` 时速度场只给去噪尾，物体速度对去噪尾的收益远小于 384 KB 历史 buffer + 每帧
  * 393344 B `vkCmdCopyBuffer` + 一次 prepass 的成本。默认值跟着 aa 走 ⟹ 出厂 off 档零分配
- * 零命令（锚 649ede97e5f6d2f7 逐位不变），fsr 档一开就拿到正确速度，不需要手配第二枚键。
+ * 零命令（锚 35a0a30d2c01cddd 逐位不变），fsr 档一开就拿到正确速度，不需要手配第二枚键。
  * 显式写 true/false 仍然赢（A/B 臂要能在 fsr 下关掉它对照）——来源由启动日志那行出声。
  *
  * 🔴 必须在 `applyFailFastKeys`（解析 aa）之后调用；本函数只写 `velocityObjectMotion` 一个字段。

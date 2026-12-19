@@ -18,6 +18,7 @@ import rlvk;  // vk::DeviceSize（灯 buffer 字节数注册）
 import render_graph;
 import render_graph_features;
 import render_graph_assembly;
+import render_graph_feature_compiler;  // RgPlanProvider / planWater（水面 plan 的 C++ oracle）
 import runtime_config;
 import shadow_config;
 import offgraph_contract;     // kWorkTlasRefit / kSceneTlasResourceName
@@ -35,6 +36,16 @@ RgCapability allCapabilities() {
 	return capability;
 }
 
+/** 测试用 plan provider：把 C++ `planWater` oracle 挂到 water（生产 owner 是 Lua provider）。 */
+class WaterOracleProvider final : public RgPlanProvider {
+public:
+	RgFeaturePlanFn resolve(std::string_view featureId) const override {
+		if (featureId == "water")
+			return planWater;
+		return {};
+	}
+};
+
 /**
  * 默认 RuntimeConfig 的 restir/denoise 门是开的，而默认 rtgi.enabled=false —— 那是一组非法
  * 组合（正交项要 gi.realtime）。造合法无 RTGI 图要显式关掉它们（同 feature-compiler 夹具）。
@@ -48,10 +59,12 @@ RuntimeConfig baseRuntime() {
 }
 
 RgGraphAssemblyContext makeContext(const RuntimeConfig& runtime, const ShadowConfig& shadow,
-	bool diagnosticsPicking = false) {
+	bool diagnosticsPicking = false,
+	std::shared_ptr<const RgPlanProvider> planProvider = {}) {
 	return RgGraphAssemblyContext{.baseDesc = deferredRenderGraphDesc(),
 		.catalog = builtinFeatureCatalog(), .capability = allCapabilities(),
-		.runtime = runtime, .shadow = shadow, .diagnosticsPicking = diagnosticsPicking};
+		.runtime = runtime, .shadow = shadow, .diagnosticsPicking = diagnosticsPicking,
+		.planProvider = std::move(planProvider)};
 }
 
 RgGraphState makeState(const RgGraphAssemblyContext& context) {
@@ -66,6 +79,13 @@ bool hasPass(const RgGraphDesc& desc, std::string_view name) {
 bool hasAttachment(const RgGraphDesc& desc, std::string_view name) {
 	return std::ranges::any_of(desc.attachments,
 		[&](const RgAttachmentDesc& a) { return a.name == name; });
+}
+
+/** 某 pass 有没有读某附件的 sampleRead 边（测试侧自建，不吃被测查找函数）。 */
+bool hasSampleRead(const RgPassDesc& pass, std::string_view attachment) {
+	return std::ranges::any_of(pass.inputs, [&](const RgPassAttachment& in) {
+		return in.attachment == attachment && in.usage == RgUsage::sampleRead;
+	});
 }
 
 bool appliedContains(const std::vector<std::string>& applied, std::string_view id) {
@@ -312,6 +332,81 @@ TEST_CASE("S5a assembly：aa=fsr 走外部实现 + ao_apply") {
 	REQUIRE(tonemap != a.desc.passes.end());
 	CHECK(tonemap->state == "tonemap");
 	CHECK(tonemap->entryState.empty());
+}
+
+TEST_CASE("P1-E1 assembly：水面接在 TAA/SSR 之后、tonemap 之前并读链头色输入") {
+	// 图事实判据（不是配置意图）：最终 desc 的 pass 序 + water 的输入边 + tonemap 的变体。
+	RuntimeConfig runtime = baseRuntime();
+	runtime.aa = AaMode::taa;
+	runtime.ssrEnabled = true;
+	runtime.water.enabled = true;
+	auto provider = std::make_shared<WaterOracleProvider>();
+	const auto context = makeContext(runtime, ShadowConfig{}, false, std::move(provider));
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE(assembled.has_value());
+	const auto& a = *assembled;
+	CHECK(a.waterDecorated);
+	CHECK(a.ssrDecorated);
+	CHECK(a.taaDecorated);
+
+	const size_t traceAt = indexOf(a.desc, "ssr_trace");
+	const size_t ssrAt = indexOf(a.desc, "ssr");
+	const size_t taaAt = indexOf(a.desc, "taa");
+	const size_t waterAt = indexOf(a.desc, "water");
+	const size_t tonemapAt = indexOf(a.desc, "tonemap");
+	REQUIRE(traceAt != std::string_view::npos);
+	REQUIRE(ssrAt != std::string_view::npos);
+	REQUIRE(taaAt != std::string_view::npos);
+	REQUIRE(waterAt != std::string_view::npos);
+	REQUIRE(tonemapAt != std::string_view::npos);
+	CHECK(traceAt < ssrAt);
+	CHECK(ssrAt < taaAt);
+	CHECK(taaAt < waterAt);
+	CHECK(waterAt < tonemapAt);
+
+	CHECK(hasSampleRead(a.desc.passes[waterAt], std::string{kTaaOutName}));
+	CHECK_FALSE(hasSampleRead(a.desc.passes[waterAt], std::string{kSceneHdrName}));
+	CHECK(hasSampleRead(a.desc.passes[tonemapAt], std::string{kWaterOutName}));
+	// 色链变体进 entryState：tonemap 读水面输出、taa 读 SSR 输出。
+	CHECK(a.desc.passes[tonemapAt].entryState == "tonemap_water");
+	CHECK(a.desc.passes[taaAt].entryState == "taa_ssr");
+}
+
+TEST_CASE("P1-E1 assembly：aa=fsr + 水面 = FSR 读 water_out（图外消费者锚点）") {
+	RuntimeConfig runtime = baseRuntime();
+	runtime.aa = AaMode::fsr;
+	runtime.velocityField = true;
+	runtime.water.enabled = true;
+	auto provider = std::make_shared<WaterOracleProvider>();
+	const auto context = makeContext(runtime, ShadowConfig{}, false, std::move(provider));
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE(assembled.has_value());
+	const auto& a = *assembled;
+	CHECK(a.waterDecorated);
+	CHECK(a.aoApplyDecorated);
+
+	const size_t aoApplyAt = indexOf(a.desc, "ao_apply");
+	const size_t waterAt = indexOf(a.desc, "water");
+	const size_t tonemapAt = indexOf(a.desc, "tonemap");
+	REQUIRE(aoApplyAt != std::string_view::npos);
+	REQUIRE(waterAt != std::string_view::npos);
+	REQUIRE(tonemapAt != std::string_view::npos);
+	CHECK(aoApplyAt < waterAt);
+	CHECK(waterAt < tonemapAt);
+	CHECK(hasSampleRead(a.desc.passes[waterAt], std::string{kAoAppliedName}));
+	CHECK(hasSampleRead(a.desc.passes[tonemapAt], std::string{kWaterOutName}));
+	// FSR 截色链：tonemap 仍走基础条目（条目槽 = FSR 零拷贝输出）。
+	CHECK(a.desc.passes[tonemapAt].entryState.empty());
+
+	// 图外消费者解析：FSR 的色输入必须就是 water_out（不是它下面那一档）。
+	const RgFsrInputs inputs = graphFsrInputs(a.graph.attachments);
+	REQUIRE(inputs.color.has_value());
+	CHECK(a.graph.attachments[static_cast<size_t>(inputs.color->slot)].name
+		== std::string{kWaterOutName});
+	CHECK_FALSE(inputs.color->baseSpace);
+	REQUIRE(inputs.depth.has_value());
+	REQUIRE(inputs.velocity.has_value());
+	CHECK(inputs.complete());
 }
 
 TEST_CASE("S5a assembly：早图/终图的 meshlet_cull 差异") {

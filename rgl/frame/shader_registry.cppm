@@ -164,23 +164,35 @@ export class ShaderRegistry {
 	 *   findSpec 回落默认路径）
 	 * @param hdrScRgb true = swapchain 为 scRGB（tonemap 换 `TonemapScRgb` 泛型特化，
 	 *   ACES 后乘 203/80；SDR 路径仍用 `TonemapSdr` 原版 SPV）
+	 * @param tonemapCurve tonemap 曲线档（configs/runtime.lua `tonemap.curve`，P1-F1）：
+	 *   aces（默认）= 上面那两份原版 SPV；filmic = 自有 filmic 特化（SDR / scRGB 各一份）。
 	 */
 	ShaderRegistry(RGL::DeviceContext& device, RGL::Resources& res,
 		RGL::SceneDataService& sceneData, RGL::Environment& env, RGL::AssetTable& assets,
-		std::span<const RGL::PipelineSpec> specs, bool hdrScRgb = false)
+		std::span<const RGL::PipelineSpec> specs, bool hdrScRgb = false,
+		TonemapCurve tonemapCurve = TonemapCurve::aces)
 		: device(device),
 		  res(res),
 		  sceneData(sceneData),
 		  env(env),
 		  assets(assets),
 		  hdrScRgb(hdrScRgb),
+		  tonemapCurve(tonemapCurve),
 		  tonemapHdrSpec{"tonemap", "generated_shaders/light.mesh.spv",
-		      "generated_shaders/tonemap.frag_HDR_SCRGB.spv"} {
+		      "generated_shaders/tonemap.frag_HDR_SCRGB.spv"},
+		  tonemapFilmicSpec{"tonemap_filmic", "generated_shaders/light.mesh.spv",
+		      "generated_shaders/tonemap.frag_FILMIC.spv"},
+		  tonemapFilmicHdrSpec{"tonemap_filmic", "generated_shaders/light.mesh.spv",
+		      "generated_shaders/tonemap.frag_FILMIC_HDR_SCRGB.spv"} {
 		for (const auto& spec : specs)
 			styles[spec.name] = spec;
 		if (hdrScRgb) {
 			if (auto* logger = RLLogger::getInstance())
 				logger->info("tonemap: HDR scRGB variant (ACES * 203/80) selected");
+		}
+		if (tonemapCurve == TonemapCurve::filmic) {
+			if (auto* logger = RLLogger::getInstance())
+				logger->info("tonemap: curve = filmic（自有 filmic，AgX-like；非标准 AgX）");
 		}
 	}
 
@@ -673,7 +685,9 @@ export class ShaderRegistry {
 	 *   量全走 `Load`，判据根据见 ssr_trace.frag.slang 绑定面那条 ⚠）、
 	 * 11/12 → env cubemap 采样槽 + sky sampler（批 15.2 子步 C：命中处减 IBL specular 的镜像
 	 *   重算源；env 不是图附件，走 extra = light pass 9/10 同法，图零改动；env 未上传 = 占位
-	 *   0/0，shader 端 mipRange=0 恒不采样）。
+	 *   0/0，shader 端 mipRange=0 恒不采样）、
+	 * 13 → G-buffer emissive 采样槽（.a = MaterialClass tag：IBL 相减按 light.frag 的分类口径
+	 *   走，植被镜面归零/光源强制电介质/clearcoat-sheen 扩展都由它决定；P1-D1 补）。
 	 * 前提 = ssr_trace RT 已 ensure + 领槽、G-buffer 5 槽已领、深度采样槽已领。幂等。
 	 * @param colorSlot scene_hdr 的 SAMPLED_IMAGE heap 槽（binding 4）
 	 * @param normalSlot G-buffer normal RT 槽（binding 5）
@@ -682,11 +696,12 @@ export class ShaderRegistry {
 	 * @param depthSlot 深度图 SAMPLED_IMAGE heap 槽（binding 8，同 ao 条目复用同槽）
 	 * @param albedoSlot G-buffer albedo RT 槽（binding 9）
 	 * @param samplerSlot 共享 sampler 的 sampler heap 槽（binding 10）
+	 * @param emissiveSlot G-buffer emissive RT 槽（binding 13，MaterialClass tag）
 	 * @return 条目下标；规格缺失抛 runtime_error
 	 */
 	[[nodiscard]] uint32_t addSsrTraceEntry(uint32_t colorSlot, uint32_t normalSlot,
 		uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t depthSlot,
-		uint32_t albedoSlot, uint32_t samplerSlot);
+		uint32_t albedoSlot, uint32_t samplerSlot, uint32_t emissiveSlot);
 
 	/**
 	 * 批 15.3-B：SSR **模糊+合成** pass 管线条目（全分辨率，写 ssr_applied）。
@@ -942,8 +957,15 @@ export class ShaderRegistry {
 	const RGL::PipelineSpec* findSpecBase(const char* name) const {
 		// HDR/scRGB：tonemap 换 `TonemapScRgb` 泛型特化（203/80 输出刻度）。放在 styles 之前：
 		// 这是输出变换的正确性项，不允许自定义图把 tonemap 覆盖回 SDR 刻度（静默发灰）。
-		if (hdrScRgb && std::string_view(name) == "tonemap")
-			return &tonemapHdrSpec;
+		// P1-F1：曲线档同样是**正确性/外观项**，与 scRGB 刻度同一优先级——filmic 档时连
+		// styles 也不许把它覆盖回 ACES（配置写了 filmic、画出来是 ACES = 无声的假绿）。
+		if (std::string_view(name) == "tonemap") {
+			const bool filmic = tonemapCurve == TonemapCurve::filmic;
+			if (hdrScRgb)
+				return filmic ? &tonemapFilmicHdrSpec : &tonemapHdrSpec;
+			if (filmic)
+				return &tonemapFilmicSpec;
+		}
 		auto it = styles.find(name);
 		if (it != styles.end())
 			return &it->second;
@@ -1070,7 +1092,12 @@ export class ShaderRegistry {
 	// HDR/scRGB 输出：tonemap 换成 `TonemapScRgb` 泛型特化（ACES 后乘 203/80）。SDR 路径
 	// 仍走原版 `tonemap.frag.spv` ⟹ 出厂逐位锚不受影响。
 	bool hdrScRgb;
+	// P1-F1 tonemap 曲线档（configs/runtime.lua `tonemap.curve`）：aces = 原版 SPV；
+	// filmic = 自有 filmic 特化。默认 aces ⟹ findSpecBase 选回原条目，出厂逐位不变。
+	TonemapCurve tonemapCurve;
 	RGL::PipelineSpec tonemapHdrSpec;
+	RGL::PipelineSpec tonemapFilmicSpec;     // SDR 刻度 × filmic 曲线
+	RGL::PipelineSpec tonemapFilmicHdrSpec;  // scRGB 刻度 × filmic 曲线
 	std::map<std::string, RGL::PipelineSpec> styles;          // 规格名 → SPV 规格（scene.lua pipelines 表；成员名沿用历史）
 	std::map<std::string, uint32_t> indexByName;              // 条目名 → 下标（启动期 name 解析）
 	std::map<std::tuple<std::string, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>, uint32_t> modelEntryBySlot;  // 模型条目去重表：(规格名, 顶点 slot, base 纹理 slot, normal slot, orm slot, emissive slot, sampler slot) → 下标。sampler 进键 = 同纹理集但 wrap 不同的条目不能复用（binding 2 烘的是 sampler 偏移）

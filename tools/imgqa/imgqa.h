@@ -1262,10 +1262,13 @@ int cmdRtgiMotion(const std::string& configDir, const std::string& configBDir, i
  * 8-bit 图，首跑实测发现 GI 链尾在门洞机位上整幅削顶，那张图不能代表交付形态）；
  * `--attachment rtgi_diffuse_full` 留作「只看 GI 链尾、不掺材质/tonemap」的可选视角。
  */
+/// @param cameraPose 非空 = 直接用该机位（`"px,py,pz;tx,ty,tz;fov"`，由调用方从场景的单一
+///        真相源生成），忽略 `cameraName`；空 = 查仓库机位表 `kBistroCams`。形状不认识 = rc 2，
+///        绝不回落到默认机位（那是在另一个机位上下判据）。
 int cmdRtgiDolly(const std::string& configDir, const std::string& configBDir,
-    const std::string& cameraName, double step, int stride, int frames, int warm, int dwell,
-    int refWarm, double probe, double edgePct, const std::string& attachment,
-    bool noRoundtrip, const std::string& outDir);
+    const std::string& cameraName, const std::string& cameraPose, double step, int stride,
+    int frames, int warm, int dwell, int refWarm, double probe, double edgePct,
+    const std::string& attachment, bool noRoundtrip, const std::string& outDir);
 
 /// 时域阳性锚点（批 12.6 T4，git:docs/archive/taa_plan.md §6）：细线靶（`aa_target`）+ **静止机位**，
 /// 量「相邻帧逐像素差」在「只抖不滤（feedback=1）」与「滤波（feedback=0.12）」两态下的
@@ -1903,6 +1906,15 @@ int cmdDiffBlock(const std::string& aPath, const std::string& bPath, int radius,
  */
 int cmdMeanDiff(const std::string& aPath, const std::string& bPath, double core, double gain,
     const std::string& outPath);
+
+/**
+ * `imgqa luma-stats`（P1-F1）：单图亮度分布读数（Rec.709、sRGB 字节域、最近秩分位）
+ * + 纯白/纯黑/clip/dark 占比。report-only：只出数，不设判据线。
+ * @param imagePath 被测 PNG；空 = 抛
+ * @param jsonPath  JSON 输出路径；空 = 只打印
+ * @return 0 = 量到了（读图失败/空图会抛，main 映射成 3）
+ */
+int cmdLumaStats(const std::string& imagePath, const std::string& jsonPath);
 
 /**
  * `imgqa attachment-stats`（D 批 / 债-35 ②）：读一张速度附件 raw 容器（rgba16_sfloat 的

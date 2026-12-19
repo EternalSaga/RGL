@@ -10,7 +10,7 @@
 //
 // 判据语义（算子本体与全部口径对账 → diff_struct_metric.h）：
 //   · 报告值：画面尺寸、差分像素数与占比、Δ<0/Δ>0 计数、变暗 Δ 最小值、
-//     |Δ| p10/p50/p90 与 p90/p10（结构对比度）
+//     |Δ| p10/p50/p90 与 p90/p10（结构对比度）、全图 |Δ| 的 mean/max
 //   · 硬判据一（--gbuf 在场）：变暗 ∧ roughness ≥ gate 计数 **非零即 FAIL**
 //   · 硬判据二（--expect-dark）：Δ<0 数 > 0（SSR 开/关对用；参数臂对不带它 = 纯报告）
 // 比较域 = 线性亮度（sRGB 解码后 Rec.709，`prepareLinear` 单点）——文件头硬约束第 2 条。
@@ -90,6 +90,8 @@ void printDiffStructReport(const DiffStructStat& st, const std::string& aPath,
     } else {
         std::printf("|Δ| 分位：差分集合为空，p10/p50/p90 与比值无定义（不是 0）\n");
     }
+    std::printf("⑤ 全图 |Δ|（线性亮度，含 ε 之下）: mean=%s max=%s\n",
+        dsNum(st.meanAbs).c_str(), dsNum(st.maxAbs).c_str());
     if (!st.hasRough) {
         // 命中率没有 roughness 通道就没有分母——**报「需 --gbuf」而不是 0**（0 会被读成
         // 「一个都没命中」，缺输入与读数是两回事，同 ratio 的 NaN 纪律）。

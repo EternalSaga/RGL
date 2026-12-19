@@ -15,18 +15,22 @@ namespace {
 
 /// 第一遍：**差分集合**（|Δ| > minDelta）与三个计数。集合的构造口径（严格 >、方向按符号）
 /// 全部集中在这里，域交叉那一遍按同一判据取「变暗」子集，两处不许各写一套比较。
+/// `absSum` 顺带累加**全图** |Δ|（不受 ε 影响），给整幅的 mean/max 读数。
 void collectDiff(const cv::Mat& lumaA, const cv::Mat& lumaB, double minDelta,
-    DiffStructStat& st, std::vector<double>& absDeltas)
+    DiffStructStat& st, std::vector<double>& absDeltas, double& absSum)
 {
     for (int y = 0; y < lumaA.rows; ++y) {
         const double* ra = lumaA.ptr<double>(y);
         const double* rb = lumaB.ptr<double>(y);
         for (int x = 0; x < lumaA.cols; ++x) {
             const double d = ra[x] - rb[x];
-            if (std::abs(d) <= minDelta)
+            const double ad = std::abs(d);
+            absSum += ad;
+            st.maxAbs = std::max(st.maxAbs, ad);
+            if (ad <= minDelta)
                 continue;
             ++st.diff;
-            absDeltas.push_back(std::abs(d));
+            absDeltas.push_back(ad);
             if (d < 0.0) {
                 ++st.darker;
                 st.minDarkDelta = std::min(st.minDarkDelta, d);
@@ -103,7 +107,9 @@ DiffStructStat diffStructStat(const cv::Mat& lumaA, const cv::Mat& lumaB,
     st.hasRough = !rough.empty();
 
     std::vector<double> absDeltas;  // 差分集合上的 |Δ|（分位数输入）
-    collectDiff(lumaA, lumaB, minDelta, st, absDeltas);
+    double absSum = 0.0;            // 全图 |Δ| 的和（meanAbs 输入）
+    collectDiff(lumaA, lumaB, minDelta, st, absDeltas, absSum);
+    st.meanAbs = absSum / static_cast<double>(st.total);
     if (!absDeltas.empty()) {
         std::sort(absDeltas.begin(), absDeltas.end());
         // nearest-rank 分位数 = `sorted[percentileRankIndex(n, q)]`（下标算式单点在 `image.cpp`，

@@ -105,13 +105,21 @@ namespace RGL {
         glm::vec4 deep;
         glm::vec4 absorption;
         glm::vec4 reflection;
+        std::array<glm::vec4, 7> maskShapes;
+        glm::vec4 maskRadii;
+        glm::vec4 maskRadii2;
+        glm::vec4 maskParams;
     };
-    static_assert(sizeof(WaterParamsBlock) == 96, "Size of C++ struct WaterParamsBlock does not match shader reflection!");
+    static_assert(sizeof(WaterParamsBlock) == 256, "Size of C++ struct WaterParamsBlock does not match shader reflection!");
     static_assert(offsetof(WaterParamsBlock, optics) == 16, "Field WaterParamsBlock.optics offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(WaterParamsBlock, shallow) == 32, "Field WaterParamsBlock.shallow offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(WaterParamsBlock, deep) == 48, "Field WaterParamsBlock.deep offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(WaterParamsBlock, absorption) == 64, "Field WaterParamsBlock.absorption offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(WaterParamsBlock, reflection) == 80, "Field WaterParamsBlock.reflection offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(WaterParamsBlock, maskShapes) == 96, "Field WaterParamsBlock.maskShapes offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(WaterParamsBlock, maskRadii) == 208, "Field WaterParamsBlock.maskRadii offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(WaterParamsBlock, maskRadii2) == 224, "Field WaterParamsBlock.maskRadii2 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(WaterParamsBlock, maskParams) == 240, "Field WaterParamsBlock.maskParams offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiParamsBlock {
         glm::vec4 grid;

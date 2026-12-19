@@ -194,7 +194,7 @@ TEST_CASE("RTGI 参数区：Contract 布局 / 区宽 / 尾区相邻关系（变�
 	// B1a 起 RTGI 区之后追加两张表：ObjectSkin @806656（65552B）+ 调色板 @872448（131136B）。
 	CHECK(kSceneDataObjectSkinOffset == 806656u);
 	CHECK(kSceneDataJointPaletteOffset == 872448u);
-	// P2a：水面区（96B）之后追加材质扩展表（4097×64B）⟹ buffer 尾随之后移。
+	// P2a：水面区（P1-E2 起 256B，基址不变）之后追加材质扩展表（4097×64B）⟹ buffer 尾随之后移。
 	CHECK(kSceneDataWaterOffset == 1003776u);
 	CHECK(kSceneDataObjectMaterialExtOffset == 1004032u);
 	CHECK(kSceneDataBytes == 1266448u);

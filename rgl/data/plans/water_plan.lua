@@ -12,8 +12,10 @@
 -- （k*Name 常量 / pass 词表 / 格式词表）生成的常量表；枚举走 `rg.kind/pass/usage/...`。
 -- 裸字符串字面量会被 `just lua-graph-api-check` 的数据档 lint 拒绝。
 --
--- v0 形状边界：只读 scene_hdr + depth，插在 tonemap 前；与 TAA/FSR/SSR/ao_apply 互斥
--- （水面尚未接后处理链）。违反 = 结构化 invalidEdit，启动期拒图。
+-- 链尾接线（P1-E1）：水面读 tonemap 的**当前**色输入（scene_hdr / ssr_applied / taa_out /
+-- ao_applied，按后处理链解析），插在 tonemap 之前并把它 redirect 到 water_out。次序不在本
+-- 文件判：目录 `water.after = {aa.taa, aa.fsr, ssr, ao_apply}` + `checkAdoptionOrder` 保证
+-- 水面落在它们之后。真正改不了的边界仍是「相机在水下 / 折射 / 反射」等 E2/E3 算法项。
 --
 -- 顶层契约：只定义函数 + return { plan = plan }（装载期零副作用）。
 
@@ -44,14 +46,21 @@ local function plan()
         return
     end
 
-    -- v0 互斥门：这些后处理在图上时，水面读 scene_hdr 再 redirect tonemap = 静默旁路
-    -- 那条后处理链。拒绝并点名，等 W4 支持后处理链头部插入。
-    -- 特性 id 来自特性目录（C++ 侧固定词表，生成成 rg.feature 常量）。
-    if g:active_feature(rg.feature.aa_taa) or g:active_feature(rg.feature.aa_fsr)
-        or g:active_feature(rg.feature.ssr) or g:active_feature(rg.feature.ao_apply) then
-        g:refuse(rg.refusal.invalidEdit,
-            "water v0 与 TAA/FSR/SSR/ao_apply 互斥（水面只读 scene_hdr，尚未接后处理链）；"
-            .. "先关掉该特性再开水，或等 W4 支持后处理链头部插入")
+    -- 形状锚点：缺 tonemap / depth / 色输入 = 结构化拒绝（与 C++ oracle 同三档）。
+    if not g:has_pass(rg.name.tonemap) then
+        g:refuse(rg.refusal.missingAnchor,
+            "图里没有 tonemap pass（水面要插在它之前、并 redirect 它的色输入）")
+        return
+    end
+    if not g:has_attachment(rg.name.depth) then
+        g:refuse(rg.refusal.missingRole, "图里没有 depth 附件（水面要从 depth 还原世界坐标）")
+        return
+    end
+    -- 色输入 = tonemap 当前色输入（链头产物）。读它而不是固定 scene_hdr：
+    -- 固定读 + redirect 会在 TAA/SSR/ao_apply 生效时静默旁路那条链。
+    local old = g:color_input(rg.name.tonemap)
+    if old == nil then
+        g:refuse(rg.refusal.missingRole, "tonemap 没有 sampleRead 的色输入（水面不知道该替谁）")
         return
     end
 
@@ -65,22 +74,11 @@ local function plan()
 
     local pass = g:new_pass(rg.name.water, rg.pass.compute)
     pass:state(rg.state.water):workgroup(8, 8, 1):size_from(rg.name.water_out)
-    pass:input(rg.name.scene_hdr, rg.usage.sampleRead)
+    pass:input(old, rg.usage.sampleRead)
     pass:input(rg.name.depth, rg.usage.sampleRead)
     pass:output(rg.name.water_out, rg.usage.storageImageWrite, rg.load.clear, rg.store.store)
     g:insert_before(pass, rg.name.tonemap)
 
-    local old = g:color_input(rg.name.tonemap)
-    if old == nil then
-        g:refuse(rg.refusal.missingRole, "tonemap 没有 sampleRead 的色输入（水面不知道该替谁）")
-        return
-    end
-    if old ~= rg.name.scene_hdr then
-        g:refuse(rg.refusal.invalidEdit,
-            "water v0 要求 tonemap 的色输入仍是 scene_hdr（当前 = '" .. old
-            .. "'）；先关掉 TAA/SSR/ao_apply 再开水")
-        return
-    end
     g:redirect_input(rg.name.tonemap, old, rg.name.water_out, rg.usage.sampleRead)
 end
 

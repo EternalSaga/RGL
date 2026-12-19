@@ -85,7 +85,7 @@
   （未知键/冲突检查/日志口径沿用既有规则）。
 - 出生机位：调用方解析的 `SceneSpawnPoint` 经 `applyCameraPose`/`applyCameraAim` 落到
   Camera（position/target/可选 mode，重算 yaw/pitch/up）；未填字段沿用场景档/全局相机配置。
-- CellMap 文档仍由现有 `wireCellMapDrain` 在场景装配中从 `configDir/data/cell_map.lua` 装载；
+- CellMap 文档仍由现有 `wireCellMapStartup` 在场景装配中从 `configDir/data/cell_map.lua` 装载；
   加载前校验其可解析性；切换场景等价于按磁盘上的 doc 重建编辑器会话。
 
 ---

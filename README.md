@@ -1,6 +1,6 @@
 # RGL
 
-现代 Vulkan 渲染与游戏引擎探索项目。目标是**最小核心运行时 + 插拔子系统**（渲染内核、物理、脚本、音频等子系统由核心运行时按需装配；专属游戏编辑器经进程内类型化协议驱动无状态内核；RPC 只作 QA/调试面）。核心代码在 `rgl/`。
+现代 Vulkan 渲染与游戏引擎探索项目。目标是**最小核心运行时 + 插拔子系统**（渲染内核、物理、脚本、音频等子系统由核心运行时按需装配；专属游戏编辑器经进程内类型化协议提交意图与文档，由核心运行时在唯一引擎线程做单向投影；RPC 只作 QA/调试面）。核心代码在 `rgl/`。
 
 ## 愿景
 
@@ -18,9 +18,9 @@
 - MDI（multi-draw indirect）、DGC（device generated commands，三路：NVIDIA execute / RADV 静态 execute / CPU 读回重放）、GPU 剔除（meshlet cull）、级联阴影（含 PCSS / EVSSM / IZB）
 - 实时光照与动画：硬件光追 ReSTIR 全局光照（ReSTIR GI 生产段）与 ReSTIR 直接光（DI，时域/空域复用），自研时域/à-trous 降噪尾；骨骼动画（CPU 采样 → GPU 蒙皮）、previous TLAS 与逐物体/蒙皮运动矢量；离线参考路径追踪器作画质对照；vendor FSR 3.1.4
 - **渲染图**：特性层全量 plan/ops 化（旧装饰器清零），buffer / AS / DI 灯 buffer 入图 + 资源期望账本；Lua 对象 builder 前端 + apigen 生成绑定/词表/契约 stub，水面生产 plan 已用 Lua 编写；运行期图编辑服务（S5）与参数面可用
-- **C++20 modules** 全代码库：内核四层（rlbase / rlgfx / rlscene / rlframe）+ 游戏领域层（rlgame）+ 编辑器层（rleditor）+ 入口装配（app）；依赖方向、越层 import 与内核不链 wx/ImGui 可机器验证
+- **C++20 modules** 全代码库：内核四层（rlbase / rlgfx / rlscene / rlframe）+ 游戏领域层（rlgame）+ 编辑器层（rleditor）+ 核心运行时组合根（app）；依赖方向、越层 import 与内核不链 wx/ImGui 可机器验证
 - **Slang** 着色器语言 + 构建期反射管线：C++ ↔ shader 布局事实由生成物单一来源承载；Lua FFI / 图 plan 绑定与 stub 由工具生成并逐字节对账
-- **编辑器与控制**：wx CellMap 编辑器（格子地图/地形与建筑摆放/拖动/三向箭头/资产组/撤销重做/保存），自包含 Lua doc（地形归 doc、规范化字节、原子写、FNV-1a 哈希判脏）单向投影进无状态内核；SDL3 唯一设备输入入口 + Lua 动作映射（键鼠/手柄、跟随相机）→ 类型化控制裁决器 / 模式栈 / 试玩门控；编辑器层 rleditor 与游戏领域层 rlgame 分离
+- **编辑器与控制**：wx CellMap 编辑器（格子地图/地形与建筑摆放/拖动/三向箭头/资产组/撤销重做/保存），自包含 Lua doc（地形归 doc、规范化字节、原子写、FNV-1a 哈希判脏）由唯一引擎线程单向投影进核心运行时；SDL3 唯一设备输入入口 + Lua 动作映射（键鼠/手柄、跟随相机）→ 类型化控制裁决器 / 模式栈 / 试玩门控；编辑器层 rleditor 依赖游戏领域层 rlgame，渲染器内核不 import 编辑器层或游戏领域层
 - **脚本与时间**：Lua 类型化 FFI 承载玩法控制器（村庄试玩、格子推箱规则）与物理演示，配置档统一走 lua_cpp；确定性时间层（`configs/sim.lua` 固定步/暂停/单步/倍速、`stepIndex`、`simHash`、每帧调度环）
 - 测试与工具链：doctest 单测（无 GPU 无窗口毫秒级）、headless 冒烟/截图回归（逐位 raw 对拍、SSIM、区域归因）、imgqa 量具与闭式解像素探针、样式/Doxygen/分层/依赖机器检查
 - Linux / Windows 双平台，`just` 驱动

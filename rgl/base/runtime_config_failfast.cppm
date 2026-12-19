@@ -83,6 +83,39 @@ namespace RGL {
 }
 
 /**
+ * `tonemap.curve` 两态字符串键解析（P1-F1；形态先例 = `applyAoModeKey`）。
+ *
+ * 缺键 / 缺块 = 保持默认 `aces`（= 出厂态 = 红线锚那份 SPV）。**未知值 = 返回错误消息由
+ * 调用方 fail-fast 并点名全部合法值**，不静默回落：本键选的是 tonemap 的 SPV 变体，
+ * 静默回落 = 你以为在看新曲线的图、实际跑的是 ACES 档，而两个曲线都"像一张正常的图"，
+ * 没有错误信号（`aa` / `ao.mode` 同一批假绿的同一个形状）。
+ * @param root runtime.lua 顶层表
+ * @param cfg  写入目标（仅在键存在且合法时被写）
+ * @param path 仅用于错误消息（与 aa 同口径带配置文件路径）
+ * @param trace 键轨迹（缺键也记 = 解析器读过它，覆盖率护栏的输入）
+ * @return nullopt = 合法（含缺键）；有值 = 错误消息
+ */
+[[nodiscard]] static std::optional<std::string> applyTonemapCurveKey(const LuaTable& root,
+	RuntimeConfig& cfg, std::string_view path, RuntimeKeyTrace& trace) {
+	trace.read.emplace_back("tonemap.curve");
+	const LuaTable tonemap = root.getTable("tonemap");
+	if (!tonemap.valid())
+		return std::nullopt;  // 缺块 = 默认 aces（出厂态）
+	std::optional<std::string> raw = tonemap["curve"].asString();
+	if (!raw)
+		return std::nullopt;
+	if (*raw == "aces")
+		cfg.tonemapCurve = TonemapCurve::aces;
+	else if (*raw == "filmic")
+		cfg.tonemapCurve = TonemapCurve::filmic;
+	else
+		return fmt::format(
+			"runtime config ({}): tonemap.curve must be \"aces\" or \"filmic\", got \"{}\"",
+			path, *raw);
+	return std::nullopt;
+}
+
+/**
  * `ao.mode` 两态字符串键解析（2026-11-06 AO 双通道重构；形态先例 = `applyAaKey`）。
  *
  * 缺键 / 缺块 = 保持默认 `ssao`（= 出厂态 = 四枚截图锚的构造性前提）。**未知值 = 返回错误消息
@@ -647,6 +680,9 @@ namespace RGL {
 export [[nodiscard]] std::optional<std::string> applyFailFastKeys(const LuaTable& root,
 	RuntimeConfig& cfg, std::string_view path, RuntimeKeyTrace& trace) {
 	if (auto err = applyAaKey(root, cfg, path, trace))
+		return err;
+	// tonemap 曲线档（P1-F1，两态选路位；与 aa 同一条 fail-fast 契约）
+	if (auto err = applyTonemapCurveKey(root, cfg, path, trace))
 		return err;
 	// AO 通道选路（ao.mode 两态，2026-11-06 双通道重构；与 aa 同为「选路位」，同一条 fail-fast 契约）
 	if (auto err = applyAoModeKey(root, cfg, path, trace))

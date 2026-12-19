@@ -75,10 +75,13 @@
 import rtgi_probe_grid;  // RtgiProbeGridColor / RtgiSkyBaseFace / RtgiSkyCell / RtgiProbeGridInstance / skyCellOf / kSkyLocateMiss
 import rtgi_hemi;        // cosineHemiDir / hashU / u01（与 rtgi_trace **同一份**方向序列）
 import rtgi_hit;         // rtgiHitNormal（命中几何法向，共享实现）
+import rtgi_hit_lighting; // rtgiHitRadiance（命中面出射辐亮度 = GI 的能量来源，与网格烘焙同一份）
+import lights;           // GpuLight 契约（binding 24 的载体；本 pass 的命中面着色读灯数组）
 import restir_gi;        // RestirGiStream（Push / PushNormalized / Close）+ 存储契约 + BRDF/target
 import rtgi_units;       // cosToSolidAnglePdf（π 的唯一出处；本文件不许出现 π 字面量）
 import scene;            // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法向解码单一来源）
                          // + sceneToRtSpace（射线起点/样本位置进 RT 空间，binding 35）
+                         // + irradianceSH（binding 27：命中面环境辐照度，与出厂 IBL 同一求值式）
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
@@ -261,6 +264,15 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 判据与 target 一起错。B′ 起这里**不再有第三格 q̂**：q 不跨帧存（理由 → restir_gi.slang
     // 的元数据字段契约那条），resolve 用当前像素的 P/N 现算。
     float selectedSkyFlag = 0.0;
+    // 命中面着色的场景光照输入：头区单灯（灯数组为空时的回落）+ 本像素环境强度。
+    // 🔴 只读一次、循环内复用（每候选重读 = 同一帧两种来源的入口）。灯数组本身经
+    // `lights.slang` 的 binding 24 读（与出厂前向同一份契约）。
+    const SceneLight sharedLight = readSceneLight();
+    const float envIntensity = readEnvIntensity();
+    // ambient 的施加条件逐字同 `pbr.shadeAmbient`：环境在场（mipRange>0）时它整项不用，
+    // 只有无环境回落分支才加。传 0 = IEEE 精确旁路。
+    const float3 ambientTerm
+        = readEnvMipRange() > 0.0 ? float3(0.0, 0.0, 0.0) : sharedLight.ambient;
 
     for (uint k = 0u; k < push.candidates; ++k)
     {
@@ -300,11 +312,19 @@ void main(uint3 tid : SV_DispatchThreadID)
             hitNrm = rtgiHitNormal(g_instances, push.instanceCount,
                 q.CommittedInstanceIndex(), q.CommittedPrimitiveIndex(), rd.Direction,
                 q.CommittedObjectToWorld3x4());
-            // 决定 C（与烘焙/trace 同源）：命中 = 被命中实例的 baseColor（常数发射面近似）。
+            // 命中面的出射辐亮度 = 材质 albedo × 命中处的实际入射光（债-195 根因①的修法：
+            // 不再把 baseColorFactor 当常数发射面）。算式与网格烘焙共用
+            // `rtgi_hit_lighting.slang::rtgiHitRadiance`（一处修两处生效）。
             // 🔴 不越界的构造性论证逐字同 trace 那段（实例下标定域 = 颜色表长度 = 建 TLAS 的
             // 实例数）；`rtgiHitNormal` 里那枚 `instanceCount` 护栏是它自己的第二道，不是替代。
             const uint idx = q.CommittedInstanceIndex();
-            L = float3(g_colors[idx].r, g_colors[idx].g, g_colors[idx].b);
+            const float3 albedo = float3(g_colors[idx].r, g_colors[idx].g, g_colors[idx].b);
+            // 命中点回**渲染相对空间**：灯位置住那里（writeGpuLight 的 toRelative），而
+            // hitPos 住 RT 空间（rd.Origin = P_rt）。法向是方向量，平移不变，不用换。
+            const float3 hitRender = rtSpaceToScene(hitPos);
+            L = rtgiHitRadiance(albedo, hitNrm, hitRender,
+                sharedLight.direction, sharedLight.color, ambientTerm,
+                irradianceSH(hitNrm) * envIntensity);
         }
         else
         {

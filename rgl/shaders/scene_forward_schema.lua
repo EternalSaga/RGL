@@ -105,12 +105,13 @@ return {
                 { name = "spatial", type = "vec4", offset = 16 },
             },
         },
-        -- 水面 v0 参数区（binding 53，scene data 尾区 96B = 6×vec4）：scene.slang 的
+        -- 水面 v0 参数区（binding 53，scene data 尾区 256B = 16×vec4）：scene.slang 的
         -- WaterParamsBlock 经子范围描述符指向 kSceneDataWaterOffset。字段语义 → scene.slang
         -- 水面区注释；CPU 默认值唯一真相源 = WaterTuning（rlbase）。
+        -- P1-E2 起 256B（9 个掩码 vec4 追加）：恰好填满 256B 对齐间隙 ⟹ 后续区基址不动。
         {
             name = "WaterParamsBlock",
-            stride = 96,
+            stride = 256,
             attributes = {
                 { name = "view",       type = "vec4", offset = 0 },
                 { name = "optics",     type = "vec4", offset = 16 },
@@ -118,6 +119,11 @@ return {
                 { name = "deep",       type = "vec4", offset = 48 },
                 { name = "absorption", type = "vec4", offset = 64 },
                 { name = "reflection", type = "vec4", offset = 80 },
+                -- 水体掩码（E2）：7 个胶囊/圆盘 + 半径 + (数量, 软边)。
+                { name = "maskShapes", type = "vec4[7]", offset = 96 },
+                { name = "maskRadii",  type = "vec4", offset = 208 },
+                { name = "maskRadii2", type = "vec4", offset = 224 },
+                { name = "maskParams", type = "vec4", offset = 240 },
             },
         },
         -- RTGI 探针网格参数（binding 35，scene data 尾区 128B = 8×vec4）：

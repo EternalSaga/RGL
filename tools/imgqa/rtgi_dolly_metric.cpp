@@ -11,6 +11,8 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace RGL::imgqa {
 namespace {
@@ -22,7 +24,76 @@ double dot3(const std::array<double, 3>& a, const std::array<double, 3>& b)
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
+/// `s` 按 `sep` 切段（不丢空段：空段就是形状错，必须让调用侧看见而不是被静默吞掉）。
+std::vector<std::string> splitOn(const std::string& s, char sep)
+{
+    std::vector<std::string> out;
+    std::string cur;
+    for (const char c : s) {
+        if (c == sep) {
+            out.push_back(cur);
+            cur.clear();
+        }
+        else {
+            cur += c;
+        }
+    }
+    out.push_back(cur);
+    return out;
+}
+
+/// 一枚十进制数：整段必须被吃干净（`std::stod` 默认带尾垃圾也返回），且必须是有限数。
+std::optional<double> parseNumber(const std::string& tok)
+{
+    const size_t b = tok.find_first_not_of(" \t");
+    const size_t e = tok.find_last_not_of(" \t");
+    if (b == std::string::npos)
+        return std::nullopt;
+    const std::string t = tok.substr(b, e - b + 1);
+    try {
+        size_t used = 0;
+        const double v = std::stod(t, &used);
+        if (used != t.size() || !std::isfinite(v))
+            return std::nullopt;
+        return v;
+    }
+    catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+std::optional<std::array<double, 3>> parseVec3(const std::string& field)
+{
+    const std::vector<std::string> parts = splitOn(field, ',');
+    if (parts.size() != 3)
+        return std::nullopt;
+    std::array<double, 3> out{};
+    for (size_t i = 0; i < 3; ++i) {
+        const std::optional<double> v = parseNumber(parts[i]);
+        if (!v)
+            return std::nullopt;
+        out[i] = *v;
+    }
+    return out;
+}
+
 }  // namespace
+
+std::optional<RtgiDollyPose> rtgiDollyPoseFromSpec(std::string_view spec)
+{
+    const std::vector<std::string> fields = splitOn(std::string(spec), ';');
+    if (fields.size() != 3)
+        return std::nullopt;
+    const std::optional<std::array<double, 3>> pos = parseVec3(fields[0]);
+    const std::optional<std::array<double, 3>> tgt = parseVec3(fields[1]);
+    const std::optional<double> fov = parseNumber(fields[2]);
+    if (!pos || !tgt || !fov || !(*fov > 0.0))
+        return std::nullopt;
+    // position == target 在这里就拒：rtgiDollyForward 会抛，但错误消息要能点名是**规格串**的问题。
+    if (*pos == *tgt)
+        return std::nullopt;
+    return RtgiDollyPose{ *pos, *tgt, *fov };
+}
 
 std::array<double, 3> rtgiDollyForward(const BistroCam& base)
 {

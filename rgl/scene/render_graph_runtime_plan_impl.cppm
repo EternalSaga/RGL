@@ -246,8 +246,8 @@ RgVariantSelections selectVariantStates(std::span<const std::string> activeFeatu
 	if (hasFeature(activeFeatures, "aa.fsr"))
 		return out;
 	RgColorChainEnd color = RgColorChainEnd::sceneHdr;
-	// 水面 v0：planWater 与 TAA/SSR/ao_apply 互斥（它在 activeFeatures 里看到任一即拒绝），
-	// 所以 water 生效时色链终点恒为 water_out；这个优先级不会再与下面三档同时成立。
+	// 水面 v0（P1-E1 起）：水面是后处理链尾，tonemap 读的永远是 water_out ⟹ 它优先级最高。
+	// 它下面那几档仍按原序判断（taa/ao_apply 条目变体各自选自己的上游）。
 	if (hasFeature(activeFeatures, "water"))
 		color = RgColorChainEnd::waterOut;
 	else if (hasFeature(activeFeatures, "ao_apply") && residency.has(RgResidencyKey::aoApply))

@@ -93,6 +93,12 @@ float4 main(SsrApplyInput input) : SV_Target
     // 半径在那边只是被丢弃的采样开销，不构成第二处门控语义）。
     const float reflect = 1.0 - smoothstep(gate.x, gate.y, roughness);
     const float radiusPx = roughness * gate.z;
+    // trace 的代表点口径（→ ssr_trace.frag 文件头「半分辨率对齐」）：半分辨率纹素 i 的值算在
+    // 全分辨率纹素 2i 的中心 2i+0.5 上，而纹素 i 的几何中心是 2i+1.0 ⟹ 双线性重建假设「值在
+    // 纹素中心」时读出的是整体偏移 +0.5 全分辨率 px 的场。按 x+0.5 采样把它对回来（两轴同向：
+    // uv 原点左上、随纹素下标增大）。相位差本身小于模糊半径与边界豁免带，这一行是口径对齐，
+    // 不是画质旋钮。
+    const float2 uvTrace = input.uv + 0.5 / px;
 
     // 黄金角螺旋 5 taps，sqrt 分布 = 等面积圆盘（第 i 枚半径 = R·sqrt((i+0.5)/N)，
     // 最外 tap ≈ 0.95R）。premultiplied 均值：直接对 rgba 求和取平均，加/减两项同源平均。
@@ -102,7 +108,7 @@ float4 main(SsrApplyInput input) : SV_Target
         const float r = radiusPx * sqrt((float(i) + 0.5) / float(kBlurTaps));
         const float a = float(i) * kGoldenAngle;
         const float2 offset = float2(cos(a), sin(a)) * (r / px);
-        sum += ssrTraceTex.Sample(blurSampler, input.uv + offset);
+        sum += ssrTraceTex.Sample(blurSampler, uvTrace + offset);
     }
     sum /= float(kBlurTaps);
     // 接收侧门控乘在**均值之后**（线性算子，先后等价）：rgba 一起乘 = premultiplied

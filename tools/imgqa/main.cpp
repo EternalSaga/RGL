@@ -268,6 +268,10 @@ int dispatch(const std::string& cmd, const Args& P)
              return cmdMeanDiff(a.get("--a"), a.get("--b"), a.number("--core"), a.number("--gain"),
                  a.get("--out"));
          } },
+        // 单图亮度分布读数（P1-F1）：一个必填图 + 可选 JSON 落盘，只出数不判决。
+        { "luma-stats", +[](const Args& a) {
+             return cmdLumaStats(a.get("--a"), a.get("--json"));
+         } },
         { "attachment-stats", +[](const Args& a) {
              return cmdAttachmentStats(a.get("--vel"), a.get("--mask"), a.number("--threshold"),
                  a.integer("--mask-id"), a.get("--json"));
@@ -328,6 +332,7 @@ int dispatch(const std::string& cmd, const Args& P)
              const std::string b = a.get("--config-b");
              return cmdRtgiDolly(configDirOrRoot(a.get("--config")),
                  b.empty() ? std::string{} : configDirOrRoot(b), a.get("--camera"),
+                 a.get("--camera-pose"),
                  a.number("--step"), a.integer("--stride"), a.integer("--frames"),
                  a.integer("--warm"), a.integer("--dwell"), a.integer("--ref-warm"),
                  a.number("--probe"), a.number("--edge-pct"), a.get("--attachment"),

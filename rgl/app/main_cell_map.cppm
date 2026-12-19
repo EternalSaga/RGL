@@ -10,11 +10,16 @@ module;
  * 分组、同组内按 objectSlot 升序取槽，地形只决定 y。失效形态是"asset 池认不出 /
  * 摆放写不进 primitive / view 选中映射不到 objectSlot"，与窗口外壳（main:wx）、
  * 面板控件（editor_cell_panel，game/editor）、交互驱动（main:cell_map_ui）、无头脚本（main:cell_map_probe）
- * 各自独立。接线独占本分区：建通道 → 装载首版 doc → 建池 → 建会话 → 追加帧首 drain。
+ * 各自独立。接线独占本分区，分两段（同一个会话的两个消费者）：
+ *   · `wireCellMapStartup`（场景实体注册之后、RT 装配之前）：建通道 → 装载首版 doc → 建池 →
+ *     建会话 → 发布首版 → **就地应用首版**（TLAS / RTGI 烘焙 / RTAO / RT 阴影必须看到摆放后的
+ *     Transform 与基础风格环境，画质提升计划 A1）；
+ *   · `wireCellMapDrain`（帧边界装配段）：试玩接线 → 追加帧首 drain（之后的交互更新）。
  *
  * ## 模式边界
- * 由 `wireHotReload` 末尾经本分区的 `wireCellMapDrain` 接线；入口先用唯一的
- * `cellMapDocPresent()` 判据检查 `configDir()/data/cell_map.lua`：
+ * 两段由不同调用点接：第一段 `wireCellMapStartup` 由 main:scene_world 在实体注册之后、
+ * RT 装配之前调用；第二段 `wireCellMapDrain` 由 `wireHotReload` 末尾调用（帧边界装配段）。
+ * 第一段入口先用唯一的 `cellMapDocPresent()` 判据检查 `configDir()/data/cell_map.lua`：
  * 存在 ⟹ 编辑器场景，按下面三形态之一驱动；不存在 ⟹ 纯 scene.lua 场景，不接线
  * （通道也不进 ctx）。wx 面板只认 ctx 里的 `EditorChannel`，不关心是哪形态。
  *
@@ -371,24 +376,42 @@ void applyViewSelection(entt::registry& registry, const ViewSnapshot& view,
 }
 
 /**
+ * 跨阶段（启动期首版应用 → 帧首 drain）共享的 CellMap 会话状态。
+ *
+ * 为什么需要它：首版 doc 必须在 RT 装配**之前**应用（TLAS / RTGI 烘焙 / RTAO / RT 阴影都在
+ * 启动期一次性消费 Transform 与基础风格环境），而交互式更新仍住在帧首 drain（晚于整个后端
+ * 装配）。两段是同一个会话的两个消费者，「已应用到第几版」、绑定表、待落地 view 这些事实
+ * 必须跨阶段可见。存 shared_ptr 于 registry.ctx：registry 每场景一个（换场即重建），
+ * ctx 与 drain 闭包各持一份 ⟹ 不随 ctx 的 dense_map 搬家。
+ */
+struct CellMapDrainState {
+	std::shared_ptr<EditorChannel> channel;
+	std::shared_ptr<CellMapSession> session;
+	std::shared_ptr<CellMapRuntime> runtime;
+	std::shared_ptr<Camera> camera;
+	std::shared_ptr<const PlacementAssetCatalog> catalog;
+	std::shared_ptr<ModeHost> modeHost;  ///< 只有编辑器外壳（协议在场）才非空
+	CellProbeKind probeKind = CellProbeKind::None;
+	uint64_t frame = 0;              ///< 帧首 drain 的帧号（从 1 起）
+	uint64_t lastAppliedDocGen = 0;  ///< 成功应用过的最大 doc 发布序号
+	std::optional<ViewSnapshot> pendingView;  ///< 等对应 doc 应用完再落地的 view
+	std::vector<PlacementBinding> bindings;   ///< 最近一次成功 apply 的 id→entity→slot 映射
+};
+
+/**
  * 帧首 drain 闭包：driver/probe → takeDoc → parse → apply → publishApplyReport；
  * 再按 docGeneration 裁决 takeView 的适用性（晚到的 view 留到下一帧）。
- * 静态模式无 driver/probe：唯一一次 doc 来自装配期 session 的首版快照，view 取走丢弃。
+ * 首版 doc 已由 `wireCellMapStartup` 就地应用（本闭包第一帧不会重复应用：lastAppliedDocGen
+ * 已推进）；这里只接**之后的**交互更新。静态模式无 driver/probe：view 取走丢弃。
+ * 🔴 捕获顺序 = 析构逆序：probeCtx / driver 都持 state 内对象的引用，必须排在 state **之后**
+ * 捕获（逆序析构 = 先毁引用者、再毁被引用者）。
  */
 std::function<void()> makeCellMapDrain(entt::registry& registry,
-	std::shared_ptr<EditorChannel> channel, std::shared_ptr<CellMapSession> session,
-	std::shared_ptr<CellMapRuntime> runtime, std::shared_ptr<Camera> camera,
-	CellProbeKind probeKind, EditorUiLink* ui, EditorProtocol* protocol,
-	std::shared_ptr<ModeHost> modeHost,
-	std::shared_ptr<const PlacementAssetCatalog> catalog) {
+	std::shared_ptr<CellMapDrainState> state, EditorUiLink* ui, EditorProtocol* protocol) {
 	// 交互驱动要同时有内部状态面（gizmo/叠加层）、wx 协议与模式宿主；缺一即走探针/静态路径。
-	const bool interactive = ui != nullptr && protocol != nullptr && modeHost != nullptr;
-	const bool probing = !interactive && probeKind != CellProbeKind::None
-		&& probeKind != CellProbeKind::Unknown;
-	auto frame = std::make_shared<uint64_t>(0);
-	auto lastAppliedDocGen = std::make_shared<uint64_t>(0);
-	auto pendingView = std::make_shared<std::optional<ViewSnapshot>>();
-	auto bindings = std::make_shared<std::vector<PlacementBinding>>();
+	const bool interactive = ui != nullptr && protocol != nullptr && state->modeHost != nullptr;
+	const bool probing = !interactive && state->probeKind != CellProbeKind::None
+		&& state->probeKind != CellProbeKind::Unknown;
 	// 探针上下文必须跨帧存活：选中 id / view 序号是脚本自己的状态（每帧新建 = 后续步骤
 	// 找不到刚放下的建筑，cell-edit 会静默只跑第一步）。prototype = 目录首条目；留 nullptr =
 	// 探针文件自己的 kProbePrototype 回落（两处都只许有一个"回落"的样子，见该分区注释）。
@@ -399,35 +422,32 @@ std::function<void()> makeCellMapDrain(entt::registry& registry,
 		slot != nullptr)
 		playInput = *slot;
 	auto probeCtx = std::make_shared<CellProbeContext>(CellProbeContext{
-		.session = *session, .channel = *channel, .camera = *camera,
-		.prototype = &catalog->entries[0], .play = std::move(playInput)});
+		.session = *state->session, .channel = *state->channel, .camera = *state->camera,
+		.prototype = &state->catalog->entries[0], .play = std::move(playInput)});
 	// 交互驱动的资产表 = 整张目录（拾取按每条摆放自己的 asset 查尺寸）；Place 工具用的
 	// 原型取首条目，由驱动内部定。
 	auto driver = interactive ? std::make_shared<CellMapUiDriver>(
-		registry, *channel, *ui, *protocol, *modeHost, *session, catalog,
-		cellMapConfigPath()) : nullptr;
-	return [&registry, channel = std::move(channel), session = std::move(session),
-		runtime = std::move(runtime), camera = std::move(camera), probeKind, frame,
-		lastAppliedDocGen, pendingView, bindings, probeCtx, driver, ui, protocol, modeHost,
-		probing, catalog] {
-		++*frame;
+		registry, *state->channel, *ui, *protocol, *state->modeHost, *state->session,
+		state->catalog, cellMapConfigPath()) : nullptr;
+	return [&registry, state, driver, probeCtx, ui, protocol, probing] {
+		++state->frame;
 		// 外壳模式命令先于本帧编辑命令：切到试玩后，同帧稍后的编辑命令会被模式门拒绝。
-		if (modeHost && protocol)
-			modeHost->tick(registry, *protocol);
+		if (state->modeHost && protocol)
+			state->modeHost->tick(registry, *protocol);
 		if (driver) {
-			driver->tick(*frame);
+			driver->tick(state->frame);
 		} else if (probing) {
-			probeCtx->frame = *frame;
-			driveCellProbe(*probeCtx, probeKind, *frame);
+			probeCtx->frame = state->frame;
+			driveCellProbe(*probeCtx, state->probeKind, state->frame);
 		}
-		if (const std::optional<DocSnapshot> snapshot = channel->takeDoc())
-			applyCellMapSnapshot(registry, *snapshot, *runtime, catalog, *channel,
-				*lastAppliedDocGen, ui, protocol, *bindings);
-		if (auto view = channel->takeView())
-			*pendingView = std::move(*view);
-		if (*pendingView && (*pendingView)->docGeneration <= *lastAppliedDocGen) {
-			applyViewSelection(registry, **pendingView, *bindings);
-			pendingView->reset();
+		if (const std::optional<DocSnapshot> snapshot = state->channel->takeDoc())
+			applyCellMapSnapshot(registry, *snapshot, *state->runtime, state->catalog,
+				*state->channel, state->lastAppliedDocGen, ui, protocol, state->bindings);
+		if (auto view = state->channel->takeView())
+			state->pendingView = std::move(*view);
+		if (state->pendingView && state->pendingView->docGeneration <= state->lastAppliedDocGen) {
+			applyViewSelection(registry, *state->pendingView, state->bindings);
+			state->pendingView.reset();
 		}
 	};
 }
@@ -443,7 +463,7 @@ std::optional<std::string> precheckCellMapDoc() {
 	return std::string("cell_map 文档解析失败（详见上方日志）");
 }
 
-/** 装配期 warn（失败串自带归因；抽函数是为了让 wireCellMapDrain 远离认知上限）。 */
+/** 装配期 warn（失败串自带归因；抽函数是为了让 wireCellMapStartup 远离认知上限）。 */
 void warnCellMap(std::string_view message) {
 	if (auto* logger = RLLogger::getInstance())
 		logger->warn("cell_map: {}", message);
@@ -502,11 +522,12 @@ void logCellMapMode(bool interactive, CellProbeKind probeKind) {
 }
 
 /**
- * wireCellMapDrain 定义（契约见 main.cppm 同名声明）。
- * 建通道 → 装载 doc → 建池 → 建会话 → 发布首版 → 追加帧首挂点。
- * 任何一步失败都 warn + return：画面保持 scene.lua 注册态，通道仍留在 ctx 供面板接手。
+ * wireCellMapStartup 定义（契约见 main.cppm 同名声明）。
+ * 建通道 → 装载 doc → 建池 → 建会话 → 发布首版 → **就地应用首版** → 状态入 ctx。
+ * 任何一步失败都 warn + return：画面保持 scene.lua 注册态，通道仍留在 ctx 供面板接手
+ * （失败形态与拆前逐字相同，只是发生得更早）。
  */
-export void wireCellMapDrain(entt::registry& registry) {
+export void wireCellMapStartup(entt::registry& registry) {
 	// 共享判据：只有 main:impl 那一处 ifstream 决定是不是 CellMap 模式。
 	if (!cellMapDocPresent()) {
 		warnCellMap("cellMapDocPresent()=false，不接线（纯 scene.lua 场景）");
@@ -542,34 +563,57 @@ export void wireCellMapDrain(entt::registry& registry) {
 	channel->publishDoc(std::move(*firstSnapshot));  // 首版仍只发一次
 	EditorUiLink* ui = findUiLink(registry);
 	EditorProtocol* protocol = findEditorProtocol(registry);
+	auto state = std::make_shared<CellMapDrainState>();
+	state->channel = channel;
+	state->session = std::move(session);
+	state->runtime = std::make_shared<CellMapRuntime>(std::move(*runtime));
+	state->camera = std::make_shared<Camera>(registry.ctx().get<Camera>());  // 探针视角回显
+	state->catalog = catalog;
+	state->probeKind = cellProbeFromEnv();
 	// 模式宿主：只有编辑器外壳（有协议）才存在。无外壳路径不建它，行为与之前逐位相同。
 	// 放进 ctx 供 CellMap 驱动与 main:play 的帧槽查询；shared_ptr = 跨帧持有不随 ctx 桶搬家。
-	std::shared_ptr<ModeHost> modeHost;
 	if (protocol != nullptr) {
-		modeHost = std::make_shared<ModeHost>();
-		registry.ctx().emplace<std::shared_ptr<ModeHost>>(modeHost);
-		protocol->publishMode(modeHost->mode());  // 初始模式也经整快照观测发布一版
+		state->modeHost = std::make_shared<ModeHost>();
+		registry.ctx().emplace<std::shared_ptr<ModeHost>>(state->modeHost);
+		protocol->publishMode(state->modeHost->mode());  // 初始模式也经整快照观测发布一版
 	}
-	const CellProbeKind probeKind = cellProbeFromEnv();
-	auto camera = std::make_shared<Camera>(registry.ctx().get<Camera>());  // 探针视角回显
-	auto cellRuntime = std::make_shared<CellMapRuntime>(std::move(*runtime));
 	if (protocol != nullptr)  // 面板/驱动要的资产表：建好 runtime 才有池容量，只发布一次
-		publishAssetList(*protocol, catalog->entries, cellRuntime->pools);
+		publishAssetList(*protocol, catalog->entries, state->runtime->pools);
 	// asset= 那一段是 asset id 列表（回落态恒 "1"，与旧日志逐字相同；目录态是 "1,7,9" 这种），
 	// 括号里是 MeshRef 实测分布 —— 两侧对上才说明"目录里的每个 asset 都真建了池"。
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("cell_map: 绑定 asset={}（{}），摆放 {} 条已发布（gen {}）",
-			assetIdList(catalog->entries), cellRuntime->distribution, placementCount,
-			session->lastGeneration());
-	logCellMapMode(ui != nullptr && protocol != nullptr, probeKind);
+			assetIdList(catalog->entries), state->runtime->distribution, placementCount,
+			state->session->lastGeneration());
+	logCellMapMode(ui != nullptr && protocol != nullptr, state->probeKind);
+	// 🔴 首版 doc **就地应用**（不是等帧首 drain）：RT 装配在启动期一次性消费 Transform 与
+	// 基础风格环境，晚一步它们看到的就是摆放前的场景（画质提升计划 A1 的根因）。
+	// 同一份快照只消费一次：takeDoc 取走之后帧首 drain 不会重复应用（lastAppliedDocGen 已推进）。
+	if (auto snapshot = channel->takeDoc())
+		applyCellMapSnapshot(registry, *snapshot, *state->runtime, state->catalog, *channel,
+			state->lastAppliedDocGen, ui, protocol, state->bindings);
+	registry.ctx().emplace<std::shared_ptr<CellMapDrainState>>(std::move(state));
+}
+
+/**
+ * wireCellMapDrain 定义（契约见 main.cppm 同名声明）。
+ * 启动期状态（`wireCellMapStartup` 已建好并应用过首版）→ 试玩接线 → 追加帧首 drain。
+ * 没有状态 = 没有 doc 或启动期接线失败：一行不接（与拆前的早退同一形态）。
+ */
+export void wireCellMapDrain(entt::registry& registry) {
+	auto* slot = registry.ctx().find<std::shared_ptr<CellMapDrainState>>();
+	if (slot == nullptr || *slot == nullptr)
+		return;
+	const std::shared_ptr<CellMapDrainState> state = *slot;
+	EditorUiLink* ui = findUiLink(registry);
+	EditorProtocol* protocol = findEditorProtocol(registry);
 	// P3-play 试玩层接线，位置在 `makeCellMapDrain` 被调用**之前**（它是 appendConfigReloadHook
 	// 的实参，所以本行必须排在下面那条之前）：drain 闭包构造时要把 ctx 里的 `PlayProbeInput`
 	// 交给探针上下文，晚一步接上就会让 cell-play-* 两段脚本空跑。
 	// 门关 = ctx 里没有 `PlayRequest`（即 scene.lua 没有 play 块，判据在 main:assets 那一步）
 	// ⟹ wirePlay 第一行就返回，老配置一个 ctx 键、一枚组件、一个帧槽、一台 Lua VM 都不加。
-	wirePlay(registry, session->doc(), *cellRuntime, catalog);
-	appendConfigReloadHook(registry, makeCellMapDrain(registry, channel, std::move(session),
-		std::move(cellRuntime), std::move(camera), probeKind, ui, protocol, modeHost, catalog));
+	wirePlay(registry, state->session->doc(), *state->runtime, state->catalog);
+	appendConfigReloadHook(registry, makeCellMapDrain(registry, state, ui, protocol));
 }
 
 }  // namespace RGL

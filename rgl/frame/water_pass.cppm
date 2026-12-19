@@ -3,7 +3,7 @@
  *
  * ## 它做什么
  *
- * 绑定 `water.comp.spv` 的 shader object + 五条描述符（scene color / depth / water_out storage /
+ * 绑定 `water.comp.spv` 的 shader object + 五条描述符（色输入 / depth / water_out storage /
  * sceneHeader / sceneWater），每帧填 `WaterPush`（尺寸 + 确定性波纹时间）并发 dispatch。
  * 图侧负责 pass 位置、附件、布局转换与 dispatch 组数；本模块只录自己的 dispatch。
  *
@@ -17,8 +17,13 @@
  *
  *  · pass state = `kWaterState`（`ComputeRegistry` 条目名）；
  *  · 输出 `water_out` 的 `storageImageWrite`（图侧附件与 `ensureWaterOutSlot` 同一份规格）；
- *  · 输入 `scene_hdr` / `depth` 的 `sampleRead`；
+ *  · 输入 = tonemap 的**当前色输入**（后处理链链头产物：scene_hdr / ssr_applied / taa_out /
+ *    ao_applied，由装配层按同一个图事实解析后把堆槽传进来）+ `depth` 的 `sampleRead`；
  *  · dispatch = imageExtent，`sizeFrom = water_out`，workgroup = 8×8×1（shader 同值）。
+ *
+ * ⚠ 色输入槽是**创建期烘死**的（binding → 固定 heap 槽）。运行期在图编辑器里改后处理链
+ * 不会重建本节点体 ⟹ 槽号可能与图上新的输入名脱钩（与 `ao_apply` 基础条目同一类边界；
+ * P1-E1 不扩 compute 条目变体）。启动期配置矩阵是这条契约的验证面。
  *
  * ## 时间
  *
@@ -33,8 +38,8 @@ import rlvk;
 import vk_device;             // DeviceContext
 import vk_resources;          // Resources（descriptor heap 尺寸 + compute access log + 深度采样槽）
 import scene_data;            // SceneDataService（headerSlot / waterSlot）
-import render_target_cache;   // RenderTargetCache（scene_hdr 采样槽 + water_out 双槽）
-import render_graph;          // kSceneHdrName / kWaterOutName / ensureWaterOutSlot / RgPassPlan
+import render_target_cache;   // RenderTargetCache（water_out 双槽）
+import render_graph;          // kWaterOutName / ensureWaterOutSlot / RgPassPlan
 import compute_registry;      // ComputePassBody
 import shader;                // makeMappedCompute / HeapSlot
 import compute_push_types_generated;  // WaterPush
@@ -44,7 +49,7 @@ namespace RGL {
 /**
  * 水面 v0 的 compute 节点体。
  *
- * 资源全部借自既有缓存/服务：`scene_hdr` 采样槽（assembleHdrAoChain 已领）、depth 采样槽
+ * 资源全部借自既有缓存/服务：色输入采样槽（调用方解析，= tonemap 当前色输入）、depth 采样槽
  * （Resources）、`water_out` 的 sampled+storage 双槽（本类构造期 ensure）、scene data 的
  * header/water 子范围槽。析构只毁自己的 shader object。
  */
@@ -53,15 +58,18 @@ public:
 	/**
 	 * @param device       设备层（raii device）
 	 * @param resources    资源层（descriptor heap 尺寸 / access log / 深度采样槽）
-	 * @param rtCache      RT 缓存（scene_hdr 采样槽 + water_out 双槽）
+	 * @param rtCache      RT 缓存（water_out 双槽）
 	 * @param sceneData    scene data 服务（binding 22 头区 + binding 53 水面参数区）
+	 * @param colorSlot    色输入的 SAMPLED_IMAGE 堆槽 = 图里 water pass 读的那张附件
+	 *                     （tonemap 的当前色输入；由装配层按与 tonemap 条目同一个图事实解析）
 	 * @param renderExtent 全分辨率渲染网格（water_out 与 push 的尺寸来源）
 	 * @param enabled      门位（= WaterTuning.enabled 的创建期值）。false = 首行早退，零设备调用
-	 * @throw std::runtime_error 门开时：scene_hdr 采样槽缺失 / depth 槽失败 / water_out ensure 失败 /
+	 * @throw std::runtime_error 门开时：depth 槽失败 / water_out ensure 失败 /
 	 *                           makeMappedCompute 的构造期抛
 	 */
 	WaterPass(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
-		SceneDataService& sceneData, vk::Extent2D renderExtent, bool enabled);
+		SceneDataService& sceneData, uint32_t colorSlot, vk::Extent2D renderExtent,
+		bool enabled);
 
 	/**
 	 * 录一次 dispatch。线程/相位 = 图 pass 循环内、图属附件 barrier 之后、任何 render pass 之外。
@@ -92,17 +100,13 @@ namespace {
 }  // namespace
 
 WaterPass::WaterPass(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
-	SceneDataService& sceneData, vk::Extent2D renderExtent, bool enabled) {
+	SceneDataService& sceneData, uint32_t colorSlot, vk::Extent2D renderExtent, bool enabled) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零设备调用）。出厂图逐位不变由这条
 	// 构造性保证：图里也没有 water pass（planWater 只在 water 特性生效时插）。
 	if (!enabled)
 		return;
 	extent = renderExtent;
 
-	// scene_hdr 采样槽：assembleHdrAoChain 已 ensure；缺失 = 装配时序错。
-	auto colorSlot = rtCache.heapSlot(std::string{kSceneHdrName});
-	if (!colorSlot)
-		refuseWater("scene_hdr 没有 SAMPLED_IMAGE 堆槽（assembleHdrAoChain 必须先于 WaterPass 构造）");
 	// depth 采样槽：与 ao/velocity/taa/ssr 同一份 ensureDepthSampleSlot（幂等）。
 	auto depthSlot = resources.ensureDepthSampleSlot();
 	if (!depthSlot)
@@ -116,7 +120,7 @@ WaterPass::WaterPass(DeviceContext& device, Resources& resources, RenderTargetCa
 	// binding 变量名 → 堆槽：号查 compute_bindings_generated，不手抄。
 	// `import scene` 会声明 scene 的全部绑定；本 pass 只映射真读的 sceneHeader(22) / sceneWater(53)。
 	const std::vector<std::pair<std::string_view, HeapSlot>> bindings{
-		{"g_sceneColor", HeapSlot{*colorSlot}},
+		{"g_sceneColor", HeapSlot{colorSlot}},
 		{"g_depth", HeapSlot{*depthSlot}},
 		{"g_waterOut", HeapSlot{*waterStorage}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},

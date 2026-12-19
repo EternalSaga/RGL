@@ -136,6 +136,14 @@ rgl_shader_defined(shadow_meshlet.task SHADOW_MESHLET_TASK_DIRECT_SPV MDI_DIRECT
 rgl_shader_specialize(tonemap.frag TONEMAP_FRAG_SPV TonemapSdr tonemap.frag scene material_class)
 rgl_shader_specialize(tonemap.frag TONEMAP_HDR_SCRGB_FRAG_SPV TonemapScRgb tonemap.frag_HDR_SCRGB
     scene material_class)
+# P1-F1 可选曲线档（runtime.lua `tonemap.curve = "filmic"`，默认 "aces"）：同一份源的自有
+# filmic 特化，SDR 与 scRGB 各一份（刻度乘数在 encode 里，曲线在两档间逐字相同）。
+# 🔴 与上面两条是**并列的完整变体**而不是 -D 宏：选哪份由启动期配置决定（门 = 选 SPV 变体），
+#    默认档选的仍是上面那两份 ⟹ 出厂逐位不变的构造性保证。
+rgl_shader_specialize(tonemap.frag TONEMAP_FILMIC_FRAG_SPV TonemapFilmicSdr tonemap.frag_FILMIC
+    scene material_class)
+rgl_shader_specialize(tonemap.frag TONEMAP_FILMIC_HDR_SCRGB_FRAG_SPV TonemapFilmicScRgb
+    tonemap.frag_FILMIC_HDR_SCRGB scene material_class)
 # Phase 11 批 11.4：SSAO frag（mesh 复用 light.mesh.spv 全屏大三角；import scene 读
 # @12 eyePos + @64 invViewProj 做深度↔世界坐标重建；binding 4 深度图 / 5 point sampler）
 rgl_shader(ao.frag AO_FRAG_SPV scene material_class)
@@ -180,8 +188,11 @@ rgl_shader(velocity_skinned.frag VELOCITY_SKINNED_FRAG_SPV scene material_class)
 # 与「谁做时域」解耦；mesh 复用 light.mesh.spv，binding 4 色 / 5 共享 sampler / 6 ao 可见度）
 rgl_shader(ao_apply.frag AO_APPLY_FRAG_SPV scene material_class)
 # 批 15.3 子步 B：SSR 拆两 pass（march 本体半分辨率写 premultiplied ssr_trace + 全分辨率
-# apply 做粗糙度感知螺旋模糊后加法；15.1 的单 pass ssr.frag 自此退役，见两文件头注释）
-rgl_shader(ssr_trace.frag SSR_TRACE_FRAG_SPV scene material_class)
+# apply 做粗糙度感知螺旋模糊后加法；15.1 的单 pass ssr.frag 自此退役，见两文件头注释）。
+# P1-D1：trace 的 IBL 相减改走 pbr.slang 的共享算式（ambientSpecularOnly = shadeAmbient
+# diffuseWeight=0），并按 MaterialClass/材质扩展分类 ⟹ DEP 补 pbr（自身又 import lights）、
+# scene_tables（readObjectMaterialExt，binding 54）。
+rgl_shader(ssr_trace.frag SSR_TRACE_FRAG_SPV scene material_class pbr scene_tables lights)
 rgl_shader(ssr_apply.frag SSR_APPLY_FRAG_SPV scene material_class)
 rgl_shader(taa.frag TAA_FRAG_SPV scene material_class)
 # Phase 7b（批次 5）：GPU culling compute。契约 = cull_tables.slang（三张表的元素类型，
@@ -224,7 +235,9 @@ rgl_shader(rtgi_probe.comp RTGI_PROBE_SPV rtgi_probe)
 # RTGI 批 2 刀 5：启动期一次性 SH9 探针网格烘焙（形式 1 的缓存本体，零消费者）。契约 =
 # rtgi_probe_grid.slang（cell/color 两张 buffer 的元素类型）；DEP 另列 rtgi_probe（射线元素契约
 # **复用**刀 4 那份，不造第二个 RtgiProbeRay）与 sh9（SH 基函数唯一声明点，决定 A）。
-rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid sh9)
+# 命中面着色（2026-12-19 P2-H1）：rtgi_hit（命中法向）+ rtgi_hit_lighting（出射辐亮度，
+# 与 ReSTIR init 同一份）+ lights（灯数组契约）+ scene（sh9Irradiance 卷积唯一求值式）。
+rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid rtgi_hit rtgi_hit_lighting lights scene sh9 material_class)
 # ── ReSTIR GI 第 1 段（门 `rtgi.restir`）两条 pass ──────────────────────────────────────────
 # 两份新叶子模块不在这里立 target（`.slang` 契约只作为 DEP 名出现在入口单元上，同
 # `rtgi_units` / `rtgi_probe_grid` 的待遇）：
@@ -239,7 +252,9 @@ rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid s
 # rtgi_units（π 的唯一出处：本 pass 的采样密度 `p = cosθ/π` 必须经 `cosToSolidAnglePdf`，
 # 与 `restirGiTargetPdf` / resolve 的 p̂ 同一个测度）、scene（worldFromDepth 的 binding 22 头区
 # + octDecode 法向解码单一来源）。
-rgl_shader(restir_init.comp RTGI_RESTIR_INIT_SPV rtgi_probe_grid rtgi_hemi rtgi_hit restir_gi rtgi_units scene rtgi_signal_grid material_class)
+# P2-H1 起再 + rtgi_hit_lighting（命中面出射辐亮度）+ lights（灯数组）+ sh9（它经 leaf 传递
+# import 的 π）：命中面的 L 不再是被命中实例的常数 baseColor，而是 albedo × 命中处入射光。
+rgl_shader(restir_init.comp RTGI_RESTIR_INIT_SPV rtgi_probe_grid rtgi_hemi rtgi_hit rtgi_hit_lighting lights sh9 restir_gi rtgi_units scene rtgi_signal_grid material_class)
 # restir_resolve：final shading（radiance·weightSum）→ 既有的 rtgi_fixed / rtgi_fixed2。
 # 第 5 刀起 DEP 从一份变三份：scene（`worldFromDepth` 的 binding 22 头区 + octDecode 法向解码
 # 单一来源）与 rtgi_units（E→L 的唯一换算点 = π 的唯一出处）。理由 = 本 pass 现在还要做天空

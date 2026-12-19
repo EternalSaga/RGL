@@ -825,7 +825,8 @@ static_assert(kSceneDataTransmissionOffset
  *  的分配尺寸与 drawFrame 每帧 staging 拷贝区尺寸均为本值（vkrenderer.cppm ⑥.5）。
  *  ⚠ 2026-11-22 B1a 从 806544 长到 1003584（+197040）：RTGI 区之后追加 ObjectSkin 表
  *  (4097×16=65552B，基址 806656) 与关节调色板区 (2049×64=131136B，基址 872448)。
- *  ⚠ 2026-12-09 水面 v0 追加 96B（基址 1003776，关节调色板尾 1003584 按 256 对齐）。
+ *  ⚠ 2026-12-09 水面 v0 追加 96B（基址 1003776，关节调色板尾 1003584 按 256 对齐）；
+ *    P1-E2 扩到 256B（水体掩码），仍落在同一个 256B 对齐间隙里 ⟹ 后续基址不变。
  *  ⚠ 2026-12-17 P2a 追加材质扩展表 262208B（基址 1004032，水面尾 1003872 按 256 对齐）。
  *  ⚠ 2026-12-17 P2b 追加透射参数区 16B（基址 1266432，材质扩展表尾 1266240 按 256 对齐）。
  *  分配与每帧 staging 拷贝都**取自本常量**，仓库里没有第二处硬编码（这正是它当初改成
@@ -1209,7 +1210,7 @@ if (auto* logger = RLLogger::getInstance())
 constexpr uint32_t kLargestUboRegionBytes = std::max({kSceneDataHeaderBytes,
 	kSceneDataLightArrayBytes, kSceneDataIrradianceBytes, kSceneDataShadowMatrixBytes,
 	kSceneDataShadowParamsBytes, kSceneDataTaaBytes, kSceneDataSsrBytes, kSceneDataWetBytes});
-// water 区 96B 不是最大 UBO 档，不进上面这张 max 表；它的容量断言住 scene_data_water.cppm。
+// water 区（P1-E2 起 256B）不是最大 UBO 档，不进上面这张 max 表；容量断言住 scene_data_water.cppm。
 if (minUboAlign == 0 || kSceneRegionAlign % minUboAlign != 0)
 	throw std::runtime_error(fmt::format(
 		"scene data 对齐闸门：minUniformBufferOffsetAlignment={} 不整除 kSceneRegionAlign={} —— "

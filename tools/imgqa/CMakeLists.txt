@@ -74,6 +74,7 @@ add_executable(imgqa
     # 缝按仪器切）。
     cli_table_regions.cpp
     cli_table_ssim.cpp  # 2026-11-17 门关逐位锚 → 相似度：`ssim` 段的 spec 正文（主表贴着 500 代码
+    cli_table_luma.cpp  # P1-F1：`luma-stats` 段的 spec 正文（同上，缝按仪器切）
                         # 行护栏，缝按仪器切；同 `cli_table_regions.cpp` 等各段的拆法）
     # `rtgi-grid` 的 spec 段（RTGI 批 2 刀 5，同各段的拆法：主表贴着 500 行，缝按仪器切）。
     cli_table_rtgi_grid.cpp
@@ -445,6 +446,8 @@ add_executable(imgqa
     # 盒式模糊 r=1>r=2 单调降、加噪单调降、非有限与薄窗的剔除各一条、参数守卫各一条抛。全部喂
     # 合成 cv::Mat，一个文件都不碰（`ssim_metric.cpp` 是纯算子，读图/判决在 `ssim.cpp`，本 TU 不测）。
     selftest_ssim.cpp
+    # luma-stats 口径层（P1-F1）：最近秩分位 / 亮度系数 / 钳位边界，纯函数合成数据。
+    selftest_luma.cpp
     # `temporal` / `taa-swim`（护栏逼的两刀：temporal.cpp 926 代码行 > 500，里面住着**两台
     # 仪器**），缝按仪器切、缝说明全文见 `temporal_swim.h` 头注释。`temporal.cpp` = **锚点线**
     # （静止机位 + jitter 的抑制比：yawCam / runSequence / temporalDiffStat / cmdTemporal）；
@@ -877,6 +880,8 @@ add_executable(imgqa
     # 一条门禁（`just regress ab` 的比对算子），一次性脚本 = 门禁只在有人记得跑时才存在。
     ssim_metric.cpp
     ssim.cpp
+    # 单图亮度分布读数（P1-F1）：读 PNG → 口径层 → 打印 / 可选 JSON。只出数不判决。
+    luma_stats.cpp
     # main.cpp 拆 TU（护栏逼的：main.cpp 726 代码行 > 500，cmdSwim 认知 38 > 30 ERROR）。
     # 缝按**仪器**切、不按行数切：一个判据命令族一个 TU（既有先例 aa_coverage.cpp /
     # shadow_softness.cpp）；main.cpp 只留路由（main + 三条分派链 + fmt6）。

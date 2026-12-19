@@ -210,12 +210,15 @@ TEST_CASE("W2b LuaPlanProvider：生产 water_plan.lua 与 C++ planWater 落图�
 	CHECK(luaSecond.ops.empty());
 	CHECK(cppSecond.ops.empty());
 
-	// v0 互斥门：生产脚本也必须拒绝 TAA/SSR/ao_apply，而不是静默旁路。
-	std::vector<std::string> blocked{"water", "aa.taa"};
-	const RgPlanInput blockedInput{.activeFeatures = blocked};
-	const RgFeaturePlan blockedPlan = planFn(base, blockedInput);
-	CHECK(blockedPlan.refusal.refused());
-	CHECK(blockedPlan.refusal.code == RgRefusalCode::invalidEdit);
+	// P1-E1：不再互斥。生产脚本对 TAA/SSR/ao_apply/FSR 同链必须接受（次序由目录
+	// `water.after` + checkAdoptionOrder 承担，不在 plan 里判）。
+	for (const char* chained : {"aa.taa", "aa.fsr", "ssr", "ao_apply"}) {
+		std::vector<std::string> together{"water", chained};
+		const RgPlanInput chainedInput{.activeFeatures = together};
+		const RgFeaturePlan chainedPlan = planFn(base, chainedInput);
+		CHECK_MESSAGE(!chainedPlan.refusal.refused(),
+			chained << "：" << chainedPlan.refusal.message);
+	}
 
 	// W3：参数面接通后，shader 会静默吞掉的组合在图解析期拒绝；正常值不改变落图。
 	std::vector<RgParamValue> badFoam{
@@ -236,6 +239,50 @@ TEST_CASE("W2b LuaPlanProvider：生产 water_plan.lua 与 C++ planWater 落图�
 		{.name = "absorptionDistance", .number = 1.0}};
 	CHECK_FALSE(planFn(base, RgPlanInput{.params = goodParams, .activeFeatures = features})
 			.refusal.refused());
+}
+
+TEST_CASE("P1-E1 water_plan.lua：TAA 之后的图读 taa_out（与 C++ oracle 逐位等价）") {
+	// 后处理链上的图：先落 aa.taa（它把 tonemap 的色输入改道到 taa_out），再跑水面 plan。
+	// 判据 = 水面 pass 读 taa_out（不是硬写 scene_hdr）+ 两版 plan 落图逐位相同。
+	// 变异红线：水面写死 scene_hdr → 输入断言红；两版 op 形状漂了 → 哈希/diff 红。
+	const RgGraphDesc base = deferredRenderGraphDesc();
+	const RgFeaturePlanFn taaFn = featurePlanFunction("aa.taa");
+	REQUIRE(static_cast<bool>(taaFn));
+	RgGraphDesc chained = base;
+	const RgRefusal taaApplied = applyFeaturePlan(chained, taaFn(chained, RgPlanInput{}));
+	REQUIRE_MESSAGE(!taaApplied.refused(), taaApplied.message);
+
+	LuaPlanProvider provider;
+	std::string error;
+	REQUIRE(provider.load("water", waterPlanPath(), error));
+	const auto planFn = provider.resolve("water");
+	REQUIRE(planFn);
+	const RgPlanInput input{};
+	const RgFeaturePlan luaPlan = planFn(chained, input);
+	const RgFeaturePlan cppPlan = planWater(chained, input);
+	CHECK_MESSAGE(!luaPlan.refusal.refused(), luaPlan.refusal.message);
+	CHECK_MESSAGE(!cppPlan.refusal.refused(), cppPlan.refusal.message);
+
+	RgGraphDesc luaGraph = chained;
+	RgGraphDesc cppGraph = chained;
+	CHECK_FALSE(applyFeaturePlan(luaGraph, luaPlan).refused());
+	CHECK_FALSE(applyFeaturePlan(cppGraph, cppPlan).refused());
+	CHECK(rgActiveGraphHash(luaGraph) == rgActiveGraphHash(cppGraph));
+	CHECK(rgAttachmentTableHash(luaGraph) == rgAttachmentTableHash(cppGraph));
+	checkNoDiff(rgDiffGraphs(luaGraph, cppGraph, "lua", "cpp"));
+
+	const auto water = std::ranges::find_if(luaGraph.passes,
+		[](const RgPassDesc& p) { return p.name == "water"; });
+	REQUIRE(water != luaGraph.passes.end());
+	const bool readsTaa = std::ranges::any_of(water->inputs, [](const RgPassAttachment& in) {
+		return in.attachment == std::string{kTaaOutName} && in.usage == RgUsage::sampleRead;
+	});
+	const bool readsHdr = std::ranges::any_of(water->inputs, [](const RgPassAttachment& in) {
+		return in.attachment == std::string{kSceneHdrName} && in.usage == RgUsage::sampleRead;
+	});
+	CHECK(readsTaa);
+	CHECK_FALSE(readsHdr);
+	CHECK(compileRenderGraph(luaGraph).has_value());
 }
 
 TEST_CASE("S3 Lua graph plan：从空图复现内建 deferred 图") {

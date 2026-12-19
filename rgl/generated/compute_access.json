@@ -129,6 +129,7 @@
         {"binding": 14, "param": "g_metalrough", "access": "read"},
         {"binding": 15, "param": "g_outSurfaceMat", "access": "readWrite"},
         {"binding": 22, "param": "sceneHeader", "access": "none"},
+        {"binding": 24, "param": "lightArray", "access": "none"},
         {"binding": 27, "param": "sceneIrradiance", "access": "none"},
         {"binding": 28, "param": "sceneShadowViewProj", "access": "none"},
         {"binding": 29, "param": "sceneShadowParams", "access": "none"},
@@ -467,7 +468,17 @@
         {"binding": 12, "param": "g_uvDebug", "access": "readWrite"},
         {"binding": 13, "param": "g_masks", "access": "read"},
         {"binding": 14, "param": "g_textures", "access": "read"},
-        {"binding": 15, "param": "g_maskStats", "access": "readWrite"}
+        {"binding": 15, "param": "g_maskStats", "access": "readWrite"},
+        {"binding": 22, "param": "sceneHeader", "access": "none"},
+        {"binding": 24, "param": "lightArray", "access": "none"},
+        {"binding": 27, "param": "sceneIrradiance", "access": "none"},
+        {"binding": 28, "param": "sceneShadowViewProj", "access": "none"},
+        {"binding": 29, "param": "sceneShadowParams", "access": "none"},
+        {"binding": 30, "param": "sceneTaa", "access": "none"},
+        {"binding": 31, "param": "sceneSsr", "access": "none"},
+        {"binding": 32, "param": "sceneWet", "access": "none"},
+        {"binding": 35, "param": "rtgiParams", "access": "none"},
+        {"binding": 56, "param": "sceneTransmission", "access": "none"}
       ]
     },
     {

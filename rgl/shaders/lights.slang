@@ -25,7 +25,8 @@ struct GpuLight
     float4 direction;  // dir 光：世界方向（归一化，照射向）；point 光未用
     float4 position;   // point 光：世界位置；dir 光未用
     float4 color;      // 光色 × intensity（CPU 预乘，同 LightDataGpu.color 语义）
-    float4 params;     // .x = point 衰减半径（dir 光 = 0 表示无衰减），.y = 类型（0=dir, 1=point）
+    float4 params;     // .x = point 衰减半径（dir 光 = 0 表示无衰减），.y = 类型（0=dir, 1=point），
+                       // .z = 发光体半径（米；0 = 理想点光），.w 留白
 };
 
 // 灯数组块（528B = count@0 + pad 补齐到 16 + 8×GpuLight@16；.pad = 旧布局 16B 头的

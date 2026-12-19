@@ -44,8 +44,8 @@ namespace {
 constexpr std::string_view kProfileKeys[]{"entities", "lights", "spin", "camera", "cutaway"};
 constexpr std::string_view kEntityItemKeys[]{"type", "file", "position", "rotation", "scale", "physics", "motion",
 	"visibility_group"};
-constexpr std::string_view kLightItemKeys[]{"type", "position", "color", "intensity", "range", "orbit",
-	"step"};
+constexpr std::string_view kLightItemKeys[]{"type", "position", "color", "intensity", "range", "radius",
+	"orbit", "step"};
 constexpr std::string_view kOrbitKeys[]{"center", "radius", "degrees_per_frame", "wobble"};
 constexpr std::string_view kStepKeys[]{"frame", "position"};
 constexpr std::string_view kCameraKeys[]{"mode", "position", "target"};
@@ -99,7 +99,7 @@ std::optional<Error> checkLightKeys(const LuaTable& item, int i) {
 		const std::optional<std::string> key = kv.first.asString();
 		if (!key || !isKnown(*key, kLightItemKeys))
 			return Error{ErrorCode::ConfigLoadFailed,
-				fmt::format("scene profile: lights[{}] 未知键 '{}'（type/position/color/intensity/range/orbit；"
+				fmt::format("scene profile: lights[{}] 未知键 '{}'（type/position/color/intensity/range/radius/orbit；"
 					"点光不用 direction）", i, key ? *key : std::string("<非字符串键>"))};
 	}
 	return {};
@@ -337,6 +337,7 @@ std::expected<Light, Error> parseProfileLightItem(const LuaTable& item, int idx)
 	light.color = glm::vec3(readVec3(item, "color", glm::dvec3(light.color)));  // 落库前收窄
 	readFloat(item, "intensity", light.intensity);
 	readFloat(item, "range", light.range);
+	readFloat(item, "radius", light.radius);  // 灯球半径（米；0 = 理想点光 = 旧行为）
 	auto orbit = parseOrbitTable(item, idx, light.position);
 	if (!orbit)
 		return std::unexpected(std::move(orbit).error());
@@ -361,7 +362,7 @@ std::expected<std::vector<Light>, Error> parseProfileLights(const LuaTable& root
 			// 把后面的灯也一起吞掉，且报「没有点光」而不是「第 N 条不是表」。
 			if (i < lights.size())
 				return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
-					fmt::format("scene profile: lights[{}] 应为 table（type/position/color/intensity/range/orbit/step）",
+					fmt::format("scene profile: lights[{}] 应为 table（type/position/color/intensity/range/radius/orbit/step）",
 						i + 1)});
 			break;
 		}

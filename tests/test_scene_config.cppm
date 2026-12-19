@@ -1519,7 +1519,7 @@ TEST_CASE("runtime_config：velocity.object_motion 未配置 = 由 aa 蕴含（D
 	// 用户开 fsr 仍拖影）；② 把「显式配置赢」删掉（无条件用 aaWantsFsr()）→ 第 4 条红（A/B 臂
 	// 再也关不掉，成本对照失效）；③ 把蕴含来源写成 velocityField（含 denoise_shape）→ 第 6 条红
 	// （aa=off + denoise_shape 时误开 384 KiB buffer，出厂锚与成本账全错）。
-	{  // 出厂画像：缺键 + aa=off ⟹ 门关，零分配零命令（锚 649ede97e5f6d2f7 的结构性前提）
+	{  // 出厂画像：缺键 + aa=off ⟹ 门关，零分配零命令（锚 35a0a30d2c01cddd 的结构性前提）
 		TempLua f("rt_om_default", "return {}\n");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
@@ -2243,7 +2243,7 @@ TEST_CASE("runtime_config：wet 块（批 15.2A 湿面参数）——缺块回�
 
 TEST_CASE("runtime_config：water 块（水面 v0）——缺块回落默认、逐键命中、消融档可写出、无扁平键双读") {
 	// 判据来源 = 实读 runtime_config_impl::readWaterBlock / readFloatKey / readDouble3Key。
-	// 本用例是水面参数链的**上游一半**；下游一半（tuning → scene data 六个 vec4）=
+	// 本用例是水面参数链的**上游一半**；下游一半（tuning + 掩码 → scene data 十六个 vec4）=
 	// test_water_params。两半合起来才是「lua 文本 → 字节」整链。
 	//
 	// 变异红线声明：
@@ -2270,8 +2270,10 @@ TEST_CASE("runtime_config：water 块（水面 v0）——缺块回落默认、�
 		CHECK(r->water.depthScale == 3.0f);
 		CHECK(r->water.foamDepth == 0.15f);
 		CHECK(r->water.foamStrength == 0.35f);
+		CHECK(r->water.maskFeather == 0.4f);
+		CHECK(r->water.maskShapes[0].radius == 0.0f);  // 空槽 = 掩码关闭
 	}
-	{  // 15 枚键逐个命中（探针值互不相同、且都不等于默认值）
+	{  // 17 枚键逐个命中（探针值互不相同、且都不等于默认值）
 		TempLua f("rt_water_full", R"lua(return { water = {
 			enabled = true, level = 0.7, wave_scale = 2.2, wave_speed = 1.8,
 			normal_strength = 0.3, refraction = 0.01, absorption_distance = 2.0,
@@ -2280,6 +2282,11 @@ TEST_CASE("runtime_config：water 块（水面 v0）——缺块回落默认、�
 			deep_color = { 0.02, 0.05, 0.1 },
 			reflection_color = { 0.5, 0.6, 0.8 },
 			f0 = 0.04, depth_scale = 4.0, foam_depth = 0.2, foam_strength = 0.5,
+			mask_feather = 0.3,
+			mask_shapes = {
+				{ ax = 1.0, az = 2.0, bx = 3.0, bz = 4.0, radius = 2.0 },
+				{ ax = -1.0, radius = 1.5 },
+			},
 		} })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
@@ -2298,6 +2305,16 @@ TEST_CASE("runtime_config：water 块（水面 v0）——缺块回落默认、�
 		CHECK(r->water.depthScale == 4.0f);
 		CHECK(r->water.foamDepth == 0.2f);
 		CHECK(r->water.foamStrength == 0.5f);
+		CHECK(r->water.maskFeather == 0.3f);
+		CHECK(r->water.maskShapes[0].ax == 1.0f);
+		CHECK(r->water.maskShapes[0].az == 2.0f);
+		CHECK(r->water.maskShapes[0].bx == 3.0f);
+		CHECK(r->water.maskShapes[0].bz == 4.0f);
+		CHECK(r->water.maskShapes[0].radius == 2.0f);
+		CHECK(r->water.maskShapes[1].ax == -1.0f);
+		CHECK(r->water.maskShapes[1].radius == 1.5f);
+		CHECK(r->water.maskShapes[1].az == 0.0f);  // 缺省字段保持 0
+		CHECK(r->water.maskShapes[2].radius == 0.0f);  // 没写的槽 = 空
 	}
 	{  // 只写两枚 = 其余保默认（块内逐键可选）
 		TempLua f("rt_water_half", R"lua(return { water = { enabled = true, level = 0.5 } })lua");

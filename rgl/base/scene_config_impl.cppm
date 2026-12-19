@@ -189,6 +189,7 @@ constexpr std::string_view kSceneKeys[]{
 	"lights.color",
 	"lights.intensity",
 	"lights.range",
+	"lights.radius",
 	"lights.type",
 	"environment.dir",
 	"environment.faces",
@@ -378,6 +379,7 @@ void parseLights(const LuaTable& root, SceneConfig& cfg, SceneKeyTrace& trace) {
 	trace.read.emplace_back("lights.color");
 	trace.read.emplace_back("lights.intensity");
 	trace.read.emplace_back("lights.range");
+	trace.read.emplace_back("lights.radius");
 	trace.read.emplace_back("lights.type");
 	const LuaTable light = root.getTable("light");
 	if (light.valid()) {
@@ -408,6 +410,7 @@ void parseLights(const LuaTable& root, SceneConfig& cfg, SceneKeyTrace& trace) {
 			L.color = glm::vec3(readVec3(lt, "color", glm::dvec3(L.color)));
 			readFloat(lt, "intensity", L.intensity);
 			readFloat(lt, "range", L.range);
+			readFloat(lt, "radius", L.radius);  // 灯球半径（米；0 = 理想点光）
 			float type = static_cast<float>(L.type);
 			readFloat(lt, "type", type);
 			L.type = static_cast<uint32_t>(type);

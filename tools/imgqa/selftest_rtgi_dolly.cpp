@@ -380,6 +380,31 @@ void checkDollyHistoryState(Checker& c)
             && *rtgiHistoryStateName(RtgiHistoryState::Indeterminate) != '\0');
 }
 
+/// ⑪ 机位规格串（`--camera-pose`）：别的场景（village 等）的机位不在 kBistroCams 里，
+/// 由调用方从场景自己的单一真相源生成规格串传入。形状不认识必须 nullopt（调用侧拒绝），
+/// **绝不**静默回落到默认机位。
+void checkDollyPoseSpec(Checker& c)
+{
+    const auto p = rtgiDollyPoseFromSpec("7.8,4.4,12.8;0,1.8,0;52");
+    c.chk("机位规格：三段七数原样解析（位置/目标/fov 逐位）",
+        p && p->position == std::array<double, 3>{ 7.8, 4.4, 12.8 }
+            && p->target == std::array<double, 3>{ 0.0, 1.8, 0.0 } && p->fov == 52.0);
+    const auto sp = rtgiDollyPoseFromSpec(" -1, 2 , -3 ; 4,5,6 ; 45.5 ");
+    c.chk("机位规格：允许空格与负数（fps 相机位置本就带负坐标）",
+        sp && sp->position == std::array<double, 3>{ -1.0, 2.0, -3.0 } && sp->fov == 45.5);
+    const auto rejects = [](const char* spec) { return !rtgiDollyPoseFromSpec(spec).has_value(); };
+    c.chk("机位规格（反向）：段数不是 3 → 拒",
+        rejects("1,2,3;4,5,6") && rejects("1,2,3;4,5,6;45;7"));
+    c.chk("机位规格（反向）：向量不是 3 个数 → 拒", rejects("1,2;4,5,6;45") && rejects("1,2,3,4;5,6,7;45"));
+    c.chk("机位规格（反向）：非数 / 尾垃圾 / 空段 → 拒（std::stod 默认吃尾垃圾，必须整段吃干净）",
+        rejects("1,2,x;4,5,6;45") && rejects("1,2,3x;4,5,6;45") && rejects("1,2,;4,5,6;45"));
+    c.chk("机位规格（反向）：fov ≤ 0 / 非有限 → 拒",
+        rejects("1,2,3;4,5,6;0") && rejects("1,2,3;4,5,6;-1") && rejects("1,2,3;4,5,6;nan")
+            && rejects("1e999,2,3;4,5,6;45"));
+    c.chk("机位规格（反向）：position == target → 拒（前向退化，留着会让 rtgiDollyForward 晚一步抛）",
+        rejects("1,2,3;1,2,3;45"));
+}
+
 /// ⑩ 挂号（CLI 面，与上面「字节进、数字出」的断言不是一类东西）。
 /// （原 ⑨「第 15 枚配置门」三条随 vendor 去噪尾删除而退场。）
 void checkDollyConfigGateAndRegistration(Checker& c)
@@ -413,6 +438,8 @@ void checkDollyConfigGateAndRegistration(Checker& c)
             defaultsFit);
         c.chk("挂号：--config-b 默认空 = A/A 自检模式（缺省必须是「B 不存在」而不是某个目录）",
             empty.get("--config-b").empty(), empty.get("--config-b"));
+        c.chk("挂号：--camera-pose 默认空 = 走 --camera 机位表（空串绝不能解析成某个默认位姿）",
+            empty.get("--camera-pose").empty(), empty.get("--camera-pose"));
     }
 }
 
@@ -421,6 +448,7 @@ void checkRtgiDollyAll(Checker& c)
     checkDollyZeroScaleAndSummary(c);
     checkDollyRampAndLag(c);
     checkDollyLadder(c);
+    checkDollyPoseSpec(c);
     checkTruckAxis(c);
     checkDollySchedule(c);
     checkDollyHopPixels(c);

@@ -1,0 +1,80 @@
+// rtgi_hit_lighting.slang —— 次级命中面的**漫反射出射辐亮度**（GI 的能量来源，单一真相源）。
+//
+// 【治的是什么：债-195 根因①的算术本体】
+// 实时链与网格烘焙命中几何后，原先把「被命中实例的 baseColorFactor」**直接当辐亮度 L** 喂进
+// 估计量（`restir_init.comp.slang` 的 `L = g_colors[idx]`、`rtgi_probe_grid.comp.slang` 同式）。
+// 那是一个**常数发射面**近似：它与太阳/环境/灯的强度毫无关系，于是把场景光全部清 0，GI 项
+// 仍按白墙全反射给出白天亮度（实测 p50=96.7/99.2、纯黑 0.15%）。本文件把「命中面朝接收点
+// 发多少光」换成它物理上该是的东西：
+//
+//     L_out = albedo/π · E_hit + albedo · ambient
+//     E_hit = E_env(N) + Σ_lights color · atten · max(N·L, 0)
+//
+// 其中 `albedo` 仍是那张逐实例颜色表（baseColorFactor 本来就是 albedo，不是辐亮度），
+// `E_env(N)` 由调用方按它手上的天空表示算好传入（实时链 = scene data 的 irradiance SH ×
+// env intensity；烘焙 = 同一批未遮挡天空 SH9 经 `scene.slang::sh9Irradiance` 卷积）。
+//
+// 【为什么必须是共享函数而不是两处各写一遍】
+// 两个消费者（ReSTIR init 的逐候选、探针网格烘焙的逐射线）在**同一个估计量**上工作，只要有一
+// 处仍按常数发射，另一处修好了也读不出来（一个探针场亮、一个 reservoir 暗 = 两个「看起来对」）。
+// 同理 1/π 只住这里（吃 `sh9.slang::kSh9Pi`），不在任何调用点再乘一次。
+//
+// 【这一版刻意不做的】
+//  · 次级顶点的**可见性射线**：灯/太阳在命中处不加阴影。误差方向 = 漏进被墙挡住的间接光；
+//    能量耦合判据（清 0 ⟹ GI 趋 0、随强度单调）不受它影响。补它要给本函数传 TLAS 与
+//    射线参数，留作后续正确性刀。
+//  · 命中面自身的**自发光**：灯罩/彩窗的发光仍只走显示（emissive G-buffer），不进 GI；
+//    夜景灯要照亮周围靠的是显式点光（场景 `lights` 数组），不是「任意发光面自动变光源」。
+//  · 镜面项：只做 Lambert 漫反射（与旧 baseColor 口径的材质信息量相称）。
+//
+// 绑定面：本文件只 import 灯数组契约（binding 24 的载体由消费者负责映射，门关/无灯时
+// 调用方传 count = 0 的块或依赖 `readLightCount()` 的 0）。不声明任何自己的 binding。
+
+import lights;  // GpuLight / readLightCount / readGpuLight（灯数组契约的唯一声明点）
+import sh9;     // kSh9Pi（π 的唯一声明点，不写裸字面量）
+
+/// 命中面的漫反射出射辐亮度（沿「命中点 → 接收点」方向；Lambert 与出射方向无关）。
+///
+/// @param albedo        命中面基色（线性域 = 逐实例颜色表 baseColorFactor）
+/// @param hitN          命中点几何法向（单位，已翻向射线来向 = 表面朝射线这一侧）
+/// @param hitP          命中点世界位置（**与灯位置同一空间**——调用方负责把渲染相对空间 /
+///                      RT 原点空间对齐，灯位置由 `writeGpuLight` 写在渲染相对空间）
+/// @param fallbackDir   灯数组为空时回落的单灯照射方向（scene 头区 `SceneLight.direction`）
+/// @param fallbackColor 回落单灯颜色 × 强度（scene 头区 `SceneLight.color`）
+/// @param ambient       场景头区 ambient（无环境贴图时的常值环境项，与 `pbr.shadeAmbient`
+///                      的回落同口径：直接加在出射上，不除 π）
+/// @param envIrradiance 命中法向处的环境辐照度 E_env(N)（**已含** intensity；调用方按自己的
+///                      天空表示算好）
+/// @return 出射辐亮度（非负的物理量；albedo = 0 或全黑场景 = 0）
+float3 rtgiHitRadiance(float3 albedo, float3 hitN, float3 hitP,
+    float3 fallbackDir, float3 fallbackColor, float3 ambient, float3 envIrradiance)
+{
+    float3 E = envIrradiance;
+    const uint n = readLightCount();
+    if (n == 0u)
+    {
+        // 与 `pbr.slang::shadeLights` 的 count=0 回落同一语义：头区单灯（照射方向取反 = 入射）。
+        E += fallbackColor * max(0.0, dot(hitN, -fallbackDir));
+    }
+    else
+    {
+        for (uint i = 0u; i < n; ++i)
+        {
+            const GpuLight gl = readGpuLight(i);
+            if (gl.params.y < 0.5)
+            {
+                // 定向光：无衰减（方向已是归一化照射方向，取反 = 入射方向）。
+                E += gl.color.rgb * max(0.0, dot(hitN, -gl.direction.xyz));
+                continue;
+            }
+            // 点光：与 `pbr.slang::shadeLights` 逐字同一衰减（线性 1 − dist/range）与余弦。
+            const float3 toLight = gl.position.xyz - hitP;
+            const float dist = length(toLight);
+            const float atten = gl.params.x > 0.0 ? saturate(1.0 - dist / gl.params.x) : 0.0;
+            if (atten <= 0.0)
+                continue;
+            E += gl.color.rgb * atten * max(0.0, dot(hitN, toLight / max(dist, 1e-4)));
+        }
+    }
+    return albedo * (E / kSh9Pi + ambient);
+}

@@ -22,6 +22,7 @@ module main:rtgi_boot;
 import main;  // 分区 impl 单元显式 import 主接口（clang 不给隐式）
 import :rtgi;  // collectRtgiInstanceColors / Geometries / Masks（数据整形分区）
 import :skinned_boot;  // 骨骼动画 C1：动态 BLAS 启动装配 + 准入合同（独立生命周期阶段，见该分区文件头）
+import :cell_style;  // cellStyleEnvSource（天空表与可见环境同源的唯一来源判据）
 import rlstd;
 import scene_context;  // MeshRef / MaterialRef / Transform / Camera / NextObjectSlot / RtgiTlasSnapshot
 import asset_table;    // MeshAsset::vertexBuffer / MaterialAsset::baseColor
@@ -38,6 +39,8 @@ import rt_gt_sky_types_generated;  // RtGtSkySample / RtGtDirection（表元素�
 import rtgi_bake;      // RtgiBake / RtgiBakeInput / RtgiGridParams / gridGoldenRay / kGridRayMultiplier
 import camera;
 import coordinate_rebase;  // toRelative：全仓唯一那条「绝对 → 相对」减法
+import render_list;        // fillLightData（Light → GpuLight 的唯一换算点，逐帧前向同一份）
+import frame_draw_list;    // FrameDrawList（fillLightData 的出参载体；只取灯数组那几格）
 import rtgi_tlas_instances;  // collectTlasInstances（启动与逐帧 refit 共用的那份遍历）
 import vk_device;            // DeviceContext（读 rtgiEnabled 的**生效**值，不是配置请求值）
 import vk_renderer;          // Renderer（setTlasRefitService 的挂载目标）
@@ -275,12 +278,15 @@ RtgiGridParams gridParamsFrom(const RuntimeConfig& runtime, const glm::dvec3& or
  *
  * 🔴 天空项的 R 取**烘焙高档同值**（`raysPerProbe × kGridRayMultiplier`）：两侧的"每探针射线数"
  * 因此可比，而 GT 用的是重要性采样、烘焙用的是均匀 golden 序列——同一个预算下的两条独立求积。
+ *
+ * @param skyHdr 天空项读取的 HDR 路径 = **生效**环境来源（调用方统一解析，见 runRtgiStartupPasses）；
+ *               与网格烘焙、表面烘焙同一份，三处各读一次配置就是三个可能漂的来源
  */
 void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky,
 	std::optional<RtGtBounce>& bounce, std::optional<RtGtPixel>& pixel,
 	RGL::DeviceContext& device, RGL::Resources& resources, const RtAssembly& rtAssembly,
 	entt::registry& rg, const AssetTable& assets, const RuntimeConfig& runtime,
-	const SceneConfig& scene) {
+	const SceneConfig& scene, std::string_view skyHdr) {
 	// 门关：直接返回，两个 optional 都保持空 ⟹ 本条路上零构造零分配零命令（三枚出厂截图锚逐位
 	// 不变的构造性保证，不是"执行了但没效果"）。
 	if (!device.rtPipelineEnabled())
@@ -305,14 +311,14 @@ void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky,
 	if (auto ran = gt->run(input, rtAssembly); !ran)
 		throw std::runtime_error(fmt::format("rtgt: GT 运行失败：{}", ran.error().describe()));
 	// ── 刀 6-B：探针天空项（同一道门、同一个 TLAS；env 缺失 = 显式开门却积不出天空，直接拒）──
-	if (!scene.environment.enabled || scene.environment.hdr.empty())
+	if (!scene.environment.enabled || skyHdr.empty())
 		throw std::runtime_error("rtgt sky: 环境未启用或 environment.hdr 为空——"
 			"天空项只吃等距柱状 .hdr（本门是显式打开的，不许静默降级成「没算」）");
 	if (!sky)
 		sky.emplace(device, resources);
 	const RtGtSkyInput skyInput{
 		.params = gridParamsFrom(runtime, rtOrigin),
-		.hdrPath = scene.environment.hdr,
+		.hdrPath = std::string{skyHdr},
 		// 天空项 R = 烘焙高档同值（1024）。实测把它加到 4096 并不能压低 L1 噪声底
 		// （辐照度域 15.51% → 15.11%，见 docs §6f）——残差不是方差，是当前"像素中心 + 固定
 		// 分层相位"的求积偏差。改 R 不是修法，别在这里加钱；面项也必须与烘焙同档（同批方向）。
@@ -406,6 +412,18 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 	std::vector<RtgiInstanceMask> masks = collectRtgiInstanceMasks(rtAssembly, rg, assets);
 	// M1b 自检输入（alpha 平面搬出资产表；自检 = 拿第二份数据复采每条被接受的命中）
 	std::vector<RtgiMaskAlphaMap> alphaMaps = collectRtgiMaskAlphaMaps(assets, masks);
+	// 命中面着色的光照快照：与逐帧前向**同一份**收集逻辑（`fillLightData` 是 Light → GpuLight
+	// 的唯一换算点），在启动期取一次。为什么不能绑 scene data：它的逐帧内容由 renderListSystem
+	// 在渲染循环里写，此刻还没发生过（绑 = 读全 0 = 静默把 GI 关掉）。取 `sceneData.light`
+	// 而不是自己归一化主光 = 与运行期消费头区的那个值逐字段同源。
+	// pointLightsViaDi = false：烘焙要**全部**灯（不按 DI 图事实分家，那是屏幕直出的路由）。
+	FrameDrawList lightingScratch;
+	fillLightData(rg, rg.ctx().get<Camera>().position, rtAssembly.rtOrigin(), lightingScratch,
+		false);
+	const float envIntensity = rg.ctx().get<SceneEnv>().intensity;  // 天空 SH 未含强度
+	// ambient 的施加条件逐字同 `pbr.shadeAmbient`：环境在场（mipRange>0）时整项不用，
+	// 只有无环境回落分支才加（传 0 = 精确旁路）。
+	const float envMipRange = rg.ctx().get<SceneEnv>().mipRange;
 	// 🔴 指定初始化（债-118，同 runRtgiProbe 那条理由）
 	const RtgiBakeInput input{
 		.tlasAddress = rtAssembly.tlasDeviceAddress(),
@@ -435,6 +453,13 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 		// ⚠ 这里只有一个判定点：两个消费者读的仍是下面那**一个** `RtgiTraceSlots::skyNee`。
 		//   两个起点才是双计/漏计，一个起点放宽条件不是。
 		.skyNee = runtime.rtgiRealtime,
+		// 命中面着色的光照快照（见上）。位置相对 RT 原点 ⟹ 与命中点同一空间。
+		.lights = lightingScratch.sceneData.lightArray,
+		.lightCount = lightingScratch.sceneData.lightCount,
+		.sunDirection = lightingScratch.sceneData.light.direction,
+		.sunColor = lightingScratch.sceneData.light.color,
+		.ambient = envMipRange > 0.0f ? glm::vec3(0.0f) : lightingScratch.sceneData.light.ambient,
+		.envIntensity = envIntensity,
 	};
 	if (auto ran = bake.run(input); !ran)
 		throw std::runtime_error(fmt::format("rtgi: 网格烘焙运行失败：{}", ran.error().describe()));
@@ -555,7 +580,7 @@ void runRtgiSurfaceProbe(std::optional<RtgiSurfaceProbe>& probe, RGL::DeviceCont
 void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake, std::optional<RtgiSurfaceProbe>& probe,
 	RGL::DeviceContext& device, RGL::Resources& resources, const RtAssembly& rtAssembly,
 	entt::registry& rg, const AssetTable& assets, const RuntimeConfig& runtime,
-	const SceneConfig& scene) {
+	std::string_view skyHdr) {
 	if (!device.rtgiEnabled() || !runtime.rtgiSurfaceProbes)
 		return;
 	// 门开但阶段 1 没跑（optional 空）= 接线坏了；探针表为空 = 播种一个表面没采到。两者都抛——
@@ -578,7 +603,7 @@ void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake, std::optional<Rtgi
 		.probes = std::vector<SurfaceProbe>(seeds.begin(), seeds.end()),  // 内存表拷贝（RT 原点空间）
 		.raysPerProbe = runtime.rtgiGridRaysPerProbe * kGridRayMultiplier,  // 体烘焙高档同值
 		.tMax = rg.ctx().get<Camera>().farPlane,  // 与刀 4 探针同源
-		.skyHdrPath = scene.environment.hdr,      // 债-172：天空回落表与体烘焙同张 env
+		.skyHdrPath = std::string{skyHdr},  // 债-172：天空回落表与体烘焙同张 env（生效来源）
 	};
 	if (!bake)
 		bake.emplace(device, resources);
@@ -793,6 +818,12 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 		std::optional<RtGtBounce>& rtGtBounce, std::optional<RtGtPixel>& rtGtPixel,
 		std::optional<RtgiSurfaceProbe>& rtgiSurfaceProbe,
 		std::optional<RtgiSurfaceBake>& rtgiSurfaceBake) {
+	// 🔴 天空表 HDR 来源 = **生效**环境来源，不是 scene.lua 的静态值：CellMap 首版 doc 已在
+	// 本函数之前应用（main:scene_world 的启动序），style 若换过 HDR，env cubemap 已是新的；
+	// 三处天空表消费者（网格烘焙 / GT 天空 / 表面烘焙）再各读一次 scene.lua 就会让 GI 与
+	// 可见环境各指一份 HDR（静默分叉）。空 = 适配层未装配/没换过 ⟹ 回落场景配置。
+	const std::string styleHdr = cellStyleEnvSource(registry);
+	const std::string& skyHdr = styleHdr.empty() ? configs.scene.environment.hdr : styleHdr;
 	// 骨骼动画 C1：动态 BLAS 必须在实体注册之后、TLAS 之前建好（内含准入合同与启动日志）。
 	// 门关 = 首行早退零调用（animation.enabled=false 或 rtgi 门关，出厂锚逐位不变）。
 	buildSkinnedDynamicBlas(rtAssembly, registry, assetTable, configs.runtime, vkDevice);
@@ -810,7 +841,7 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 	// （Camera::farPlane，绝对层相机）。
 	if (vkDevice.rtgiEnabled()) {
 		runRtgiGridBake(rtgiBake, rtAssembly, registry, assetTable, configs.runtime,
-			configs.scene.environment.hdr, registry.ctx().get<Camera>().farPlane);
+			skyHdr, registry.ctx().get<Camera>().farPlane);
 		// 烘焙成功且格式可线性过滤 ⟹ 渲染器消费 GI（否则 grid.x 留 0，light.frag 早退）。
 		registry.ctx().get<RtgiGridTuning>().consume = rtgiBake.consumable();
 		// 天空亮格与场景 authored 方向光的对账（只出声，不改任何一侧）。
@@ -819,7 +850,7 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 	// RTGI GT 刀 6-A：RT pipeline 门（`rtgi.reference`）开才跑（门关整条不进 = 零分配零 pipeline
 	// 零命令，判门在 runRtGt 内，本行因此**不带 if**——这条线本来就该由这条路的入口自己守）。
 	runRtGt(rtGt, rtGtSky, rtGtBounce, rtGtPixel, vkDevice, vkResources, rtAssembly, registry,
-		assetTable, configs.runtime, configs.scene);
+		assetTable, configs.runtime, configs.scene, skyHdr);
 	// RTGI 表面探针（阶段 1）：门（`rtgi.surface_probes`，默认关）开才跑启动期播种 pass
 	// （门关整条不进 = 零构造零分配零 dispatch，判门在 runRtgiSurfaceProbe 内，runRtGt 先例）。
 	runRtgiSurfaceProbe(rtgiSurfaceProbe, vkDevice, vkResources, rtAssembly, registry,
@@ -827,7 +858,7 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 	// RTGI 表面探针（阶段 2）：同一道门开才给阶段 1 的内存探针表烘 SH9，落
 	// rtgi_surface_probe_cells.bin（判门在 runRtgiSurfaceBake 内）。时序契约见上面第 3 条。
 	runRtgiSurfaceBake(rtgiSurfaceBake, rtgiSurfaceProbe, vkDevice, vkResources, rtAssembly,
-		registry, assetTable, configs.runtime, configs.scene);
+		registry, assetTable, configs.runtime, skyHdr);
 	// RTGI 表面探针（阶段 3，消费端）：门 `rtgi.surface_probes_consume` 开才建查找结构并点亮
 	// scene data surfaceParams（consume 无 surface_probes = 启动期硬失败点名两枚门，不静默
 	// 回落）。时序契约见上面第 4 条。

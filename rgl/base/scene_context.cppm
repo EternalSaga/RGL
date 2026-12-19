@@ -336,6 +336,16 @@ export struct Light {
 	glm::dvec3 position{0.0, 0.0, 0.0};
 	float range = 0.0f;
 	uint32_t type = 0;                          // 0=定向，1=点光
+	/**
+	 * 点光的**发光体半径**（米；0 = 理想点光 = 既有行为逐位不变）。进 `GpuLight.params.z`。
+	 *
+	 * 为什么需要它（2026-12-19 P2-H1 用户点名「DI 太硬、光追阴影太硬」）：理想点光没有面积，
+	 * 半影宽度恒 0 ⟹ 可见度射线是二值的，影边是像素级硬边；同样的 delta 光在 GGX 高光里是
+	 * 一枚针尖。半径 > 0 让阴影 pass 在灯球张开的锥内多采样（软半影），也是后续面积化高光的
+	 * 唯一输入。默认 0 ⟹ 单条射线、旧读数逐位不变（日景锚不动的构造性保证）。
+	 * 场景档键 = `lights[].radius`（scene_config_profile 白名单），不进 glTF。
+	 */
+	float radius = 0.0f;
 	// 配置/ECS 侧的可选绕圈参数：不进 GpuLight 契约、不参与任何 GPU 布局。
 	// 只有场景档写了 orbit 的灯才带值；每帧由 animationSystem 据此改写上面的 position。
 	std::optional<LightOrbit> orbit;

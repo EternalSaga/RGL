@@ -1,5 +1,6 @@
 // Phase 8 批次 ①：HDR tonemap pass —— scene_hdr（RGBA16F，线性 HDR）→ 曝光 ×
-// Narkowicz ACES 近似 → swapchain（B8G8R8A8_SRGB，store 硬件 linear→sRGB 编码，
+// 曲线（出厂 = Narkowicz ACES 近似；P1-F1 起可选自有 filmic 档，见下方「可选曲线档」段）
+// → swapchain（B8G8R8A8_SRGB，store 硬件 linear→sRGB 编码，
 // 故本 frag **不做** pow(1/2.2)——手动 gamma + 硬件编码 = 双重编码发白）。
 // mesh 复用 light.mesh.spv（全屏大三角，uv = framebuffer 对齐 1:1），固定全屏单
 // group draw（drawLight kind，state="tonemap"，执行器经 state 名解析管线条目）。
@@ -76,9 +77,55 @@ static const float3x3 kACESOutput = {
     { -0.07367, -0.00605,  1.07602 },
 };
 
+float3 acesTonemap(float3 x)
+{
+    float3 v = mul(x, kACESInput);
+    float3 a = v * (v + 0.0245786) - 0.000090537;
+    float3 b = v * (0.983729 * v + 0.432951) + 0.238081;
+    return saturate(mul(a / b, kACESOutput));
+}
+
+// ── P1-F1：可选曲线档 = 自有 filmic（AgX-like，**非标准 AgX**）────────────────────
+// 为什么需要它（读数 → docs/画质提升_plan.md §4.F1）：Narkowicz ACES 把 0.18 中灰压到
+// ≈0.105（暗一档半），且在中灰处斜率 < 1（继续压）；参考（Cycles 的 AgX Medium High
+// Contrast）把中灰留在 ≈0.18 附近，并给出「暗部有趾、肩部长」的 S 形。
+//
+// 本曲线 = **pivot 保持的 S 形**，数学是我们自己的（不是任何 AgX 实现的代码）：
+//   · 趾部 c < pivot：y = pivot·(c/pivot)^kToeGamma。kToeGamma = 1 是恒等；**> 1 压暗部**
+//     （sigmoid 的下半支），c = 0 → y = 0（黑仍是黑，不抬成灰雾）。
+//   · 肩部 c ≥ pivot：u = (c−pivot)/(1−pivot)，y = pivot + (1−pivot)·u/(u + 1/kShoulderSlope)。
+//     在 u = 0 处斜率 = kShoulderSlope，u → ∞ 渐近 1（有理肩：起点斜率可调、尾部比单指数更长
+//     ——单指数肩要么中调压不够、要么顶端冲过 1，实测两难，读数 → p1f/）。
+//   · 两支在 pivot 处**值都恰为 pivot**，但斜率不同（趾部 kToeGamma、肩部 kShoulderSlope），
+//     所以按 log2(c/pivot) 在 ±kFilmicBlendEv 曝光内 smoothstep 混合，避免 0.18 处出现
+//     可见的斜率折点（天空渐变最容易显形）。混合权重在 c = pivot 处 = 0.5，两支同值 ⟹
+//     结果仍是 pivot。
+// 逐通道施加（与 ACES 同域）：各通道独立进肩部 ⟹ 高光自然去饱和（AgX 的同一条性质）。
+// 命名只描述影调特征（pivot 保持 / S 形 / 长肩），配置值 `filmic` 不叫 agx：它不是 AgX。
+// 参数标定（曲线 × 曝光 × 机位读数）→ build/rgl/screenshots/p1f/。
+static const float kFilmicPivot = 0.18;         // 中灰 = 影调支点（AgX/ACES 共用的 0.18）
+static const float kFilmicToeGamma = 1.4;       // >1 = 暗部加对比（sigmoid 下半支）
+static const float kFilmicShoulderSlope = 1.3;  // 肩部起点斜率（>1 = 中调继续加对比）
+static const float kFilmicBlendEv = 0.75;       // 两支混合半径（EV，以 pivot 为中心）
+
+float3 filmicTonemap(float3 x)
+{
+    const float3 c = max(x, 0.0);
+    // 两支都算再混合：GPU 是 SIMD，分支不短路；两支在 c ≥ 0 全域都有限（肩部分母
+    // u + 1/kSlope ≥ 1/kSlope − pivot/(1−pivot) > 0，不会除零）。
+    const float3 toe = kFilmicPivot * pow(c / kFilmicPivot, kFilmicToeGamma);
+    const float3 u = (c - kFilmicPivot) / (1.0 - kFilmicPivot);
+    const float3 shoulder = kFilmicPivot
+        + (1.0 - kFilmicPivot) * u / (u + 1.0 / kFilmicShoulderSlope);
+    // c = 0 时 log2 → −inf，smoothstep 钳到 0 ⟹ 纯趾部 ⟹ y = 0（max 防 −inf 进 log2，值不变）。
+    const float3 w = smoothstep(-kFilmicBlendEv, kFilmicBlendEv,
+        log2(max(c, 1e-8) / kFilmicPivot));
+    return lerp(toe, shoulder, w);
+}
+
 // ── 输出刻度变体（泛型特化）────────────────────────────────────────────────────
 // scRGB（VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT）的数值语义 = 线性光，**1.0 = 80 nits**
-// （IEC 61966-2-2 / Windows scRGB）。本 shader 的 ACES 输出是 SDR 相对刻度（1.0 = SDR 白），
+// （IEC 61966-2-2 / Windows scRGB）。本 shader 的曲线输出是 SDR 相对刻度（1.0 = SDR 白），
 // 参考白按 HDR 标准取 **203 nits** ⟹ 写进 scRGB 表面必须乘 203/80。
 // 不做这一步的后果（KWin 实测）：SDR 白只落在 80 nits，整体发灰发暗；同时缺 HDR metadata
 // 时 KWin 把 80 nits 当内容上限，高光被压平（本机三卡验收 → 债-201）。
@@ -87,27 +134,44 @@ static const float3x3 kACESOutput = {
 //    shader 不能 import C++ 模块，改一处必须同步改另一处。
 interface ITonemapOutput
 {
+    /// 曲线：线性 HDR（曝光已乘）→ 显示线性。
+    float3 map(float3 hdr);
+    /// 输出刻度：显示线性 → 表面编码值。
     float3 encode(float3 mapped);
 }
 
-/// 交付态（SDR sRGB surface）：ACES 输出已是 SDR 相对刻度，恒等。
+/// scRGB 刻度（两档曲线共用一份乘数，别各写一遍）。
+float3 encodeScRgb(float3 mapped)
+{
+    return mapped * (203.0 / 80.0);
+}
+
+/// 交付态（SDR sRGB surface，出厂 default）：ACES 曲线 + 恒等。
 struct TonemapSdr : ITonemapOutput
 {
+    float3 map(float3 hdr) { return acesTonemap(hdr); }
     float3 encode(float3 mapped) { return mapped; }
 }
 
-/// scRGB 档：SDR 白 → 203 nits（scRGB 1.0 = 80 nits）。
+/// scRGB 档：ACES 曲线 + SDR 白 → 203 nits。
 struct TonemapScRgb : ITonemapOutput
 {
-    float3 encode(float3 mapped) { return mapped * (203.0 / 80.0); }
+    float3 map(float3 hdr) { return acesTonemap(hdr); }
+    float3 encode(float3 mapped) { return encodeScRgb(mapped); }
 }
 
-float3 acesTonemap(float3 x)
+/// P1-F1 可选曲线档（自有 filmic）：SDR 刻度。
+struct TonemapFilmicSdr : ITonemapOutput
 {
-    float3 v = mul(x, kACESInput);
-    float3 a = v * (v + 0.0245786) - 0.000090537;
-    float3 b = v * (0.983729 * v + 0.432951) + 0.238081;
-    return saturate(mul(a / b, kACESOutput));
+    float3 map(float3 hdr) { return filmicTonemap(hdr); }
+    float3 encode(float3 mapped) { return mapped; }
+}
+
+/// P1-F1 可选曲线档：scRGB 刻度（同一乘数 → encodeScRgb）。
+struct TonemapFilmicScRgb : ITonemapOutput
+{
+    float3 map(float3 hdr) { return filmicTonemap(hdr); }
+    float3 encode(float3 mapped) { return encodeScRgb(mapped); }
 }
 
 struct TonemapInput
@@ -145,6 +209,8 @@ float4 main<V : ITonemapOutput>(TonemapInput input) : SV_Target
     // 删它要连 scene data 那一位一起删（另一刀的事，理由同 taa.frag 那条注释）。
     const float aoApplied = max(readAoAppliedPreTemporal(), readAoMode() >= 1.0 ? 1.0 : 0.0);
     hdr *= lerp(lerp(1.0, ao, readAoStrength()), 1.0, aoApplied);
-    float3 mapped = acesTonemap(hdr * readExposure());
+    // 曲线档由泛型特化选（P1-F1）：ACES 档 = 原来的 acesTonemap 调用逐字不动；filmic 档
+    // = 自有 AgX-like 曲线。曝光与 AO 施加点两档完全一致。
+    float3 mapped = variant.map(hdr * readExposure());
     return float4(variant.encode(mapped), 1.0);
 }

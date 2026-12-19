@@ -1,10 +1,10 @@
 // rtgi_probe_grid.comp.slang —— RTGI 批 2 刀 5：世界空间 SH9 辐照度探针网格的启动期一次性烘焙。
 //
 // 一线程一探针：沿 CPU 侧生成并 dump 的射线（决定 B——闭式侧**重放同一批射线**，两条独立实现
-// 不许在采样格子上各错一半再对拍抵消）逐条 ray query 追刀 3 的 TLAS，命中亮度 = 被命中实例的
-// baseColor（决定 C：每枚预设是常数发射面；本刀判的是"追交 + 加权 + 归约 + 存储"这套机器，
-// **不是**"物理对不对"），按 `sh9.slang` 的基（决定 A：与 scene.slang::irradianceSH 同一约定）
-// 累加 radiance 投影系数 `c_l ≈ (4π/R)·Σ L(ω_i)·Y_l(ω_i)`，写回一条 cell。
+// 不许在采样格子上各错一半再对拍抵消）逐条 ray query 追刀 3 的 TLAS，命中亮度 = 命中面的
+// **出射辐亮度**（材质 albedo × 命中处实际入射光：环境 SH + 太阳 + 灯数组；`rtgiHitRadiance`
+// 与 ReSTIR init 共用同一份实现），按 `sh9.slang` 的基（决定 A：与 scene.slang::irradianceSH
+// 同一约定）累加 radiance 投影系数 `c_l ≈ (4π/R)·Σ L(ω_i)·Y_l(ω_i)`，写回一条 cell。
 //
 // 🔴 **确定性是判据的前提**（不是风格）：一线程一探针、线程内按射线序串行累加 ⟹ 同一输入
 // 逐位同结果（`writeIfChanged` 的"内容没变不重写"才成立；原子/分块归约会破坏它）。
@@ -20,6 +20,10 @@
 
 import rtgi_probe;       // RtgiProbeRay（与刀 4 探针同一份射线元素契约——不另造）
 import rtgi_probe_grid;  // RtgiProbeGridCell / RtgiProbeGridColor（落盘布局的声明处）
+import rtgi_hit;         // rtgiHitNormal（命中几何法向，与 ReSTIR/表面探针同一份实现）
+import rtgi_hit_lighting; // rtgiHitRadiance（命中面出射辐亮度 = GI 的能量来源，与 ReSTIR 同一份）
+import lights;          // GpuLight 契约（binding 24 的载体；命中面着色读灯数组）
+import scene;           // sh9Irradiance（辐照度卷积的唯一求值式，与 irradianceSH 同一份）
 import sh9;              // sh9Basis（SH 基函数引擎侧唯一声明点）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
@@ -40,6 +44,15 @@ struct RtgiProbeGridPush
     uint  skyCellsPerBase;   // 4^level（64）
     uint  skyMissIndex;      // 天空定位哨兵计数落在 g_hitCounter 的下标（CPU 传 2）
     uint  maskRejectIndex;   // M1b：MASK alpha-test 拒绝计数落在 g_hitCounter 的下标（CPU 传 3）
+    // 命中面着色的场景光照输入（债-195 根因①的修法在 `rtgi_hit_lighting.slang`）。
+    // 🔴 为什么走 push 而不是 scene data（binding 22/24/27）：本 pass 是**启动期**离线烘焙，
+    //    scene data 的逐帧内容此时还没被 renderListSystem 写过（首帧在渲染循环里），绑它只会
+    //    读到全 0 = 静默把 GI 关掉。来源 = 调用点在启动期从 registry / SceneEnv 收集的那份
+    //    （与逐帧写入同源：Light 实体 + 头区单灯 + env 强度），不是第二份配置。
+    float3 sunDirection;     // 主光照射方向（= 头区 SceneLight.direction，已归一化）
+    float3 sunColor;         // 主光颜色 × 强度（= 头区 SceneLight.color）
+    float3 ambient;          // 头区 ambient（无环境常值项）
+    float  envIntensity;     // 环境强度（= SceneEnv.intensity，天空 SH 未含它）
 };
 
 // 🔴 尺度裁决 = **米**（0.001 = 1 mm，本意如此；归一前实际是 10 cm）。判定全文与「为什么不改成 sceneRadius 比例」
@@ -128,13 +141,15 @@ void main(uint3 tid : SV_DispatchThreadID)
     float3 accSurface[9];   // **只含命中面**（判据的紧臂；total − 它 = 天空项）
     float3 accSkyBlocked[9];  // 被遮挡的天空部分（只在命中射线上估，见下）
     float3 acc[9];          // 总传输 = 命中面 + (未遮挡天空 − 被遮挡部分)
+    float3 skySH[9];        // 未遮挡天空的 SH9 原值（命中面环境辐照度也吃它：同一张表）
     for (int l = 0; l < 9; ++l)
     {
         accSurface[l] = float3(0.0, 0.0, 0.0);
         accSkyBlocked[l] = float3(0.0, 0.0, 0.0);
         // 未遮挡天空先按「除以 scale 之前」的形状进累加器（末尾统一乘 scale 写盘）。
         const RtgiProbeGridPlaneTexel u = g_skyUnocc[l];
-        acc[l] = float3(u.r, u.g, u.b) / scale;  // 写盘时统一乘 scale ⟹ 这里先除回去
+        skySH[l] = float3(u.r, u.g, u.b);
+        acc[l] = skySH[l] / scale;  // 写盘时统一乘 scale ⟹ 这里先除回去
     }
 
     const uint base = probe * push.rayStride;
@@ -151,7 +166,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         q.TraceRayInline(g_tlas, push.rayFlags, 0xFFu, rd);
         q.Proceed();
 
-        // 决定 C：命中 = 被命中实例的 baseColor（常数发射面）；越界 index = 全黑。
+        // 命中面着色（下面接受分支里）：albedo × 命中处入射光；越界 index = 不贡献（按 0 计）。
         //
         // 债-172 的天空项**不在 miss 分支里**（这是一次口径修正，理由写在下面）：把天空写进
         // miss 射线 = 「(4π/R)Σ_miss L̄_cell(d_i)Y_l(d_i)」，而这张 env 的太阳是 0.5°、能量
@@ -183,6 +198,8 @@ void main(uint3 tid : SV_DispatchThreadID)
             if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
                 break;
             const uint idx = q.CommittedInstanceIndex();
+            // 命中点（RT 原点空间，与灯位置同一空间：装配层把灯数组也相对 RT 原点上传）。
+            const float3 P = rd.Origin + rd.Direction * q.CommittedRayT();
             float2 uv = float2(0.0, 0.0);
             float resid = 0.0;
             if (idx < push.instanceCount)
@@ -208,7 +225,6 @@ void main(uint3 tid : SV_DispatchThreadID)
                 const float3 p0 = *(float3*)(uint64_t(vb));
                 const float3 p1 = *(float3*)(uint64_t(vb + uint64_t(stride)));
                 const float3 p2 = *(float3*)(uint64_t(vb + 2u * uint64_t(stride)));
-                const float3 P = rd.Origin + rd.Direction * q.CommittedRayT();
                 const float3 Pl = mul(q.CommittedWorldToObject3x4(), float4(P, 1.0));
                 const float3 Pb = b0 * p0 + bc.x * p1 + bc.y * p2;
                 resid = length(Pb - Pl);
@@ -252,8 +268,17 @@ void main(uint3 tid : SV_DispatchThreadID)
             baryResidual = resid;
             if (idx < push.instanceCount)
             {
+                // 命中面的出射辐亮度 = 材质 albedo × 命中处的实际入射光（债-195 根因①：
+                // 不再把 baseColorFactor 当常数发射面）。与 ReSTIR init 同一个函数。
                 const RtgiProbeGridColor c = g_colors[idx];
-                Lsurface = float3(c.r, c.g, c.b);
+                const float3 hitN = rtgiHitNormal(g_instances, push.instanceCount, idx,
+                    q.CommittedPrimitiveIndex(), rd.Direction, q.CommittedObjectToWorld3x4());
+                // 环境项 = 同一张未遮挡天空 SH9 在命中法向上的辐照度 × 环境强度
+                //（天空表存的是辐亮度原值，intensity 由消费端乘——与出厂 IBL 同口径）。
+                const float3 envE = sh9Irradiance(skySH[0], skySH[1], skySH[2], skySH[3],
+                    skySH[4], skySH[5], skySH[6], skySH[7], skySH[8], hitN) * push.envIntensity;
+                Lsurface = rtgiHitRadiance(float3(c.r, c.g, c.b), hitN, P,
+                    push.sunDirection, push.sunColor, push.ambient, envE);
                 InterlockedAdd(g_hitCounter[push.counterIndex].hits, 1u);
             }
             // 被遮挡部分：该方向"若没有这块几何时的天空辐亮度"（查表）。定位哨兵**必须记账**

@@ -27,10 +27,17 @@
 //
 // ── 半分辨率对齐口径（确定性约定，别改成过滤）──
 // 本 pass 的 viewport = 渲染网格 × 0.5（`RgAttachmentDesc::extentScale`，装配侧
-// render_graph.cppm kSsrTraceScale）。读全分辨率的 G-buffer / depth / scene_hdr 时取
-// **左上纹素**：`int2(pos.xy) * 2`。半分辨率像素 (i+0.5) 覆盖全分辨率 [2i, 2i+1)，取 2i
-// 是约定不是采样理论——它确定（同输入同输出逐位）、无过滤（不引入第二张采样网格），且
-// 奇数窗口下 2·floor(W/2) ≤ W 恒不越界。
+// render_graph.cppm kSsrTraceScale）。三条约定合起来才是「同一个点」：
+//   · 半分辨率像素 i 的**代表点** = 全分辨率纹素 2i 的中心 (2i+0.5)/W（**左上纹素**）。
+//     G-buffer / depth / 逐像素参数全部 `Load(gpix = 2i)` ⟹ 代表点上恰好一个纹素，无过滤。
+//   · 半分辨率像素 i 覆盖全分辨率 [2i, 2i+2)，其几何中心 2i+1.0 **不是**任何纹素的中心
+//     （恰在两纹素中心之间）。取块中心只能双线性混合前景/背景——债-171 记的 462 px 边缘
+//     偏差正是「LINEAR 读 G-buffer」的形态；取 2i 是确定的最近纹素，接受半像素相位差。
+//   · 任何**由代表点导出的 uv** 一律 `(gpix + 0.5) / 全分辨率尺寸`，与 Load 的纹素同一世界点
+//     （sampleAlong 的深度纹素是这条的第二个消费者）。本 pass 的 `SsrInput.uv` 是半分辨率
+//     像素中心（= 全分辨率 2i+1.0），**不用于任何重建**——march 起点来自 G-buffer 位置；
+//     别把它和代表点混起来（那是两个不同的点）。
+//   奇数窗口下 traceW = floor(W/2) ⟹ 2·traceW ≤ W，gpix 恒不越界。
 //
 // ── 算法 ──
 // McGuire & Mara, Efficient GPU Screen-Space Ray Tracing (JCGT 2014) 的 2.5D DDA：把反射
@@ -65,19 +72,21 @@
 // 命中且 weight>0 的路径写 premultiplied 的 `weight * (F * reflected - iblSpec)`。
 // `scene_hdr` 里已含 light.frag 加的 IBL specular，SSR 命中 ⟹ 那一项该被反射内容**顶替**
 // 而不是叠加（旧形态双计偏亮，且「反射到暗物」永远无法让像素变暗 = SSR 开/关差分恒 ≥0）。
-// `iblSpec` = light.frag 那一项的**逐式镜像重算**（本 pass 是 post-lighting，拿不到 light
-// pass 的中间量；重算比加一张 RT 便宜且无新附件），相消条件逐条对齐 → 最终 return 处注释。
+// `iblSpec` = light.frag 那一项的**同函数重算**：`pbr.slang::ambientSpecularOnly` 直接调用
+// `shadeAmbient`（漫反射权重 0），本 pass 不再维护第二份镜像算式。相消条件的推导住
+// pbr.slang 那个函数的注释，本文件只负责喂与 light.frag 同口径的输入（mc / ext / 钳制后的
+// metallic、roughness，见 main）。
 // 减法**留在 trace** 的裁决：premultiplied 均值对「加性两项」一视同仁（同一 weight 一起
 // 平均），减法放 apply 反而要 apply 重读 env cubemap + 重算 envBrdf（绑定面翻倍、且相消
 // 条件跨 pass 对齐比同 pass 脆弱得多）。
 //
-// ⚠ **已知边界（跨场景，植被/光源过减）**：主光照对植被类（emissive.a∈(0.5,1.5)）把 envSpec
-// 置 0（`pbr.slang::shadeAmbient` 的 `isVeg` 三元），且对植被与光源两类都强制电介质
-//（`light.frag::main` 里 `if (isVeg || isLamp) metallic = 0.0`——原注只提了光源类，口径窄了）。
-// 原注的 `light.frag:226` / `172-173` 行号已随 2026-10-18 刀0 抽函数悬空，2026-10-29 改指符号。
-// 本 pass 不认识 materialClass ⟹ 若这两类过粗糙度门控会**过减**（减掉 light 根本没加的
-// 能量）。本场景安全：植被 roughness 1.0 ≫ gate.y=0.40 ⟹ weight=0，到不了减法行。跨场景
-// 若引入光滑植被，减法要随 materialClass 走（届时再还，别提前加绑定、别在此早退）。
+// ── 反射源只含不透明场景（本批）──
+// trace 的色输入是 `scene_hdr`，图 plan 把它插在 **transparent 之前**（light 之后），所以
+// 读到的成片只有不透明光照；透明（玻璃/灯罩）自身的反射不在本批（→ 画质计划 §4.D2）。
+// apply 仍在 transparent 之后，透明混合得到的最终色不被改写、只是在它之上加反射和。
+// 边界：被透明面盖住的像素仍按**其下方不透明面**的 G-buffer 门控/相减（透明不写深度、
+// 不写 G-buffer）——下方若恰是光滑面，减法少算了透明混合对 IBL 项的衰减；出厂村庄
+// 玻璃下方是粗石，过不了 roughness 门控，实测不产生可见错位（→ 本批交付单残留）。
 //
 // ── 绑定面（与 CPU 侧 addSsrTraceEntry 成对；G-buffer 通道号镜像 light.frag）──
 //   3 = 空位（批 N+1 起 sceneData 退役；ssrViewProj/ssrParams/ssrGate 走 binding 31；
@@ -95,10 +104,17 @@
 //       `Load` 整数纹素。旧单 pass 里「直通 Load 保证未作用像素逐位 = hdr」的判据纪律随
 //       直通路径一起搬去 ssr_apply；本 pass 没有直通——输出是新图，早退 = 写零）
 //  11 = envMapL(TextureCube) / 12 = envSamplerL(sky sampler)（15.2 子步 C：命中处减 IBL
-//       specular 的镜像重算源；light.frag 的 9/10 在本 pass 号接 4-10 之后。env 未上传 =
+//       specular 的重算源；light.frag 的 9/10 在本 pass 号接 4-10 之后。env 未上传 =
 //       占位 0/0，shader 端 mipRange=0 不采样的契约，light.frag 同款）
+//  13 = gbuffer_emissive（RGBA16F；.a = MaterialClass tag，减法要按 light.frag 的分类口径走
+//       ——植被镜面归零、光源类强制电介质都在 pbr/light 侧，本 pass 只负责把类别喂进去）
+//  另：binding 54 = objectMaterialExtTable 来自 `import scene_tables;`（逐对象 clearcoat/
+//       sheen 扩展；槽由 CPU 侧 fillSceneRegionSlots 烘，本 pass 不另加参数）。
 
-import scene;  // readSsrViewProj + readSsrParams + readSsrGate + octDecode + worldFromDepth + uvFromClip + readSceneLight
+import scene;        // readSsrViewProj + readSsrParams + readSsrGate + octDecode + worldFromDepth + uvFromClip + readSceneLight
+import material_class; // MaterialClass（emissive.a tag → 具名谓词；减法按 light.frag 的分类口径走）
+import pbr;          // shadeAmbient 的唯一算式（减法 = ambientSpecularOnly，禁止第二份镜像）
+import scene_tables; // readObjectMaterialExt（binding 54）
 
 [[vk::binding(4, 0)]] Texture2D<float4> sceneHdrTex;    // 本帧成片（RGBA16F 线性 HDR，全分辨率）
 [[vk::binding(5, 0)]] Texture2D<float2> normalTex;      // G-buffer oct 法线（rg16_snorm）
@@ -109,28 +125,12 @@ import scene;  // readSsrViewProj + readSsrParams + readSsrGate + octDecode + wo
 [[vk::binding(10, 0)]] SamplerState hitSampler;         // 共享 LINEAR/ClampToEdge
 [[vk::binding(11, 0)]] TextureCube<float4> envMapL;     // 环境立方图（GGX 预滤波 mip 链，减法项）
 [[vk::binding(12, 0)]] SamplerState envSamplerL;        // sky sampler（maxLod = mipLevels-1）
-
-// env 参数（头区契约字段 SceneHeaderBlock::envParams.xy，light.frag EnvParamsL 同款本地
-// 成对取值；偏移与读取面在 scene.slang readEnvIntensity / readEnvMipRange 一处）。
-// **为什么不 import env.slang**：其 envMap/envSampler 声明在 binding 4/5，与本 pass 的
-// sceneHdr(4) 冲突（light.frag:25 同款理由）——env 绑定本地声明在 11/12，参数走头区 UBO。
-struct EnvParamsS
-{
-    float intensity;
-    float mipRange;
-};
-EnvParamsS readEnvParamsS()
-{
-    EnvParamsS e;
-    e.intensity = readEnvIntensity();
-    e.mipRange  = readEnvMipRange();
-    return e;
-}
+[[vk::binding(13, 0)]] Texture2D<float4> emissiveTex;   // G-buffer emissive（.a = MaterialClass tag）
 
 struct SsrInput
 {
     float4 position : SV_Position;  // **半分辨率** framebuffer 坐标（×2 = 全分辨率左上纹素）
-    float2 uv       : TEXCOORD0;    // light.mesh 产出 = framebuffer 对齐 uv（归一后与全分辨率同网格）
+    float2 uv       : TEXCOORD0;    // light.mesh 产出 = 半分辨率像素中心；本 pass 不用于重建（见文件头）
 };
 
 // ── 参数（**全部来自 scene data 尾区**，配置面 = configs/runtime.lua `ssr` 块）──
@@ -231,7 +231,13 @@ MarchSample sampleAlong(float4 c0, float4 cd, float t, float3 P, float3 R, float
         s.usable = true;
         return s;
     }
-    s.along = dot(worldFromDepth(uv, d) - P, R) - t;
+    // 🔴 重建用的 uv 必须是**采到的那个纹素的中心**，不是连续的射线 uv：深度是按最近邻
+    //   `Load(floor(uv·px))` 取的，而 `worldFromDepth` 把 uv 当「深度属于该连续点」。在深度
+    //   不连续处两者差半个纹素就能把前景深度配到背景 uv 上（或反之）⟹ along 整体错一个
+    //   视差量，命中/穿过判据在轮廓带上翻面（债-171 记的边缘偏差同源）。
+    //   半分辨率只改「谁执行这段 march」，不改这里：march 恒走全分辨率纹素中心。
+    const float2 uvTexel = (float2(tp) + 0.5) / px;
+    s.along = dot(worldFromDepth(uvTexel, d) - P, R) - t;
     s.usable = true;
     return s;
 }
@@ -306,7 +312,15 @@ float4 main(SsrInput input) : SV_Target
     if (roughGate <= 0.0)
         return float4(0.0, 0.0, 0.0, 0.0);
 
-    const float3 P = positionTex.Load(int3(gpix, 0)).xyz;
+    // 材质类别（G-buffer emissive.a 的 tag，与 light.frag 同一个读取面）。
+    // unlit 显式排除：light.frag 对 unlit 直接出 albedo、**一点 ambient 都不加** ⟹ 没有可被
+    // 反射顶替的镜面项，减法是负数（会把亮的 unlit 面压暗），反射也不该作用在它上面。
+    const MaterialClass mc = MaterialClass(uint(emissiveTex.Load(int3(gpix, 0)).a + 0.5));
+    if (mc.isUnlit())
+        return float4(0.0, 0.0, 0.0, 0.0);
+
+    const float4 posSample = positionTex.Load(int3(gpix, 0));
+    const float3 P = posSample.xyz;
     const float3 N = octDecode(normalTex.Load(int3(gpix, 0)).xy);
     const float3 eyePos = readSceneLight().eyePos;
     const float3 V = normalize(eyePos - P);      // 表面 → 相机（与 light.frag 同向口径）
@@ -472,47 +486,35 @@ float4 main(SsrInput input) : SV_Target
     if (weight <= 0.0)
         return float4(0.0, 0.0, 0.0, 0.0);
 
-    // Schlick fresnel（**加法**那项的镜面权重）。F0 = lerp(0.04, albedo, metal) 与 light.frag:215
-    // 同式；NoV 口径 `saturate(abs(dot(N,V)))` 只服务这一项（背面像素的 fresnel 不该塌成 1）。
+    // ── 命中处减 IBL specular（15.2 子步 C；15.3B 裁决：减法留在 trace，见文件头）──
+    // iblSpec = light.frag 加进 scene_hdr 的镜面项，**由同一个函数重算**：
+    // `pbr.slang::ambientSpecularOnly` = `shadeAmbient(..., diffuseWeight = 0)`。相消的推导、
+    // 为什么不能只截「基础镜面」、mipRange=0 与 env 未上传的回落全部住那个函数的注释。
+    // 这里只保证**输入与 light.frag 同口径**（任何一条不同 = 减的不是同一项）：
+    //   · N / V / albedo / P 都来自同一 G-buffer 纹素（gpix）；
+    //   · metallic = clamp(mr.r, 0, 1) 再被 `forcesDielectric()` 归零（light.frag 的两次赋值）；
+    //   · roughness = clamp(mr.g, 0.04, 1.0)（light.frag 的钳制；**门控**用的是未钳制那份，
+    //     两口径别混）；
+    //   · ext = 逐对象材质扩展（binding 54），clearcoat/sheen 的 env 项靠它才相消；
+    //   · mc 已在上面读出，植被的镜面归零由 shadeAmbient 自己判。
+    // ⚠ 加法那一项的 Schlick F 用 `saturate(abs(dot(N,V)))` 与未归零的 mr.r（见上），与减法
+    //   口径**刻意不同**：abs 只服务加法（背面像素的 fresnel 不该塌成 1），减法必须镜像 light。
     const float3 albedo = albedoTex.Load(int3(gpix, 0)).xyz;
     const float3 F0 = lerp(float3(0.04), albedo, mr.r);
     const float NoV = saturate(abs(dot(N, V)));
     const float3 F = F0 + (1.0 - F0) * pow(1.0 - NoV, 5.0);
 
-    // ── 命中处减 IBL specular（15.2 子步 C；15.3B 裁决：减法留在 trace，见文件头）──
-    // iblSpec = 主光照加进 scene_hdr 的那一项的**逐式镜像重算**。
-    // 🔴 原清单写的是 `light.frag:216/220/222/226` 一组行号——**2026-10-29 复核时全部悬空**：
-    //    算式本体早在「2026-10-18 刀0 抽进 pbr.shadeAmbient」（见 light.frag 调用处自述）之后就
-    //    搬走了，本清单没跟着改；连"light.frag:164 同款钳制"也指错位置（钳制在 `light.frag::main`
-    //    开头，不在 164）。**实质结论当时是对的**（两边确实同口径，已逐条重核），错的是指针
-    //    ——所以这里一律改成**符号名，不写行号**：行号必漂，符号不漂。
-    //    相消条件逐条对齐（对岸 = `pbr.slang::shadeAmbient` 的 `env.mipRange > 0` 分支）：
-    //   · R = reflect(-V, N)           —— 对岸同名局部量 `R`，且与本文件射线用的 R 同一个
-    //   · LOD = roughness·mipRange     —— 对岸 `envSpec` 的 SampleLevel 第三参；mipRange=0 时
-    //     light 走常 ambient 回落、根本没加 envSpec ⟹ 外层 if 让整项置 0（env 未上传的占位
-    //     绑定因此恒不采样）
-    //   · roughness = clamp(mr.g, 0.04, 1.0) —— 对岸收到的是 `light.frag::main` 开头钳制后的那个
-    //     `roughness`（main 内无二次赋值，已核），故两边同口径。本文件**门控**用的是未钳制那份，
-    //     两口径别混；出厂资产双峰 0.122/≥0.74 均 > 0.04，本场景两口径逐位等价，
-    //     跨场景 mr.g < 0.04 时才分家——届时不钳 = 减法与 light 不相消
-    //   · envBrdfFactor(NdotV, roughness, F0)，NdotV = max(dot(N,V), 1e-4) —— 对岸同名调用
-    //     （函数本体在 `scene.slang`）。⚠ **不是**上面给 Schlick F 用的 saturate(abs(...))：
-    //     abs 只留给加法那项的 fresnel，减法必须镜像 light 的口径，否则背面像素不相消
-    //   · × env.intensity              —— 对岸 return 表达式的最外层乘子
-    //   · 对岸的 `(isVeg ? 0.0 : 1.0)` 归零**不在本清单**，因为它是**已知边界**而非相消条件：
-    //     详见文件头「已知边界（跨场景，植被/光源过减）」，那里连"本场景为何安全"都给了读数。
-    // 已知边界（植被/光源过减）→ 文件头。
-    const EnvParamsS env = readEnvParamsS();
+    const EnvParams env = readEnvParams();
+    const ObjectMaterialExt ext = readObjectMaterialExt(uint(posSample.w + 0.5));
+    const float metallicLight = mc.forcesDielectric() ? 0.0 : clamp(mr.r, 0.0, 1.0);
     const float roughClamped = clamp(roughness, 0.04, 1.0);
-    float3 iblSpec = float3(0.0);
-    if (env.mipRange > 0.0)
-    {
-        const float3 envSpec =
-            envMapL.SampleLevel(envSamplerL, R, roughClamped * env.mipRange).rgb;
-        iblSpec = envSpec * envBrdfFactor(max(dot(N, V), 1e-4), roughClamped, F0) * env.intensity;
-    }
+    const float3 iblSpec = ambientSpecularOnly(envMapL, envSamplerL, N, V, albedo,
+        metallicLight, roughClamped, mc, env, ext);
 
     // premultiplied 输出（契约 → 文件头）：rgb 已乘 weight、a = weight。加法在 ssr_apply。
-    const float3 reflected = sceneHdrTex.Sample(hitSampler, hitUv).rgb;
+    // 命中取色用**显式 LOD 0**：scene_hdr 是单 mip 的 HDR 附件，隐式 `Sample` 的 mip 由 2×2 quad
+    // 偏导决定，而本 pass 控制流按射线长度发散（同 quad 邻 lane 可能已早退）⟹ 偏导未定义、选级
+    // 不可依赖。显式 0 把「半分辨率格保持确定性」写进代码而不是写在采样器的 mip 数上。
+    const float3 reflected = sceneHdrTex.SampleLevel(hitSampler, hitUv, 0.0).rgb;
     return float4(weight * (F * reflected - iblSpec), weight);
 }

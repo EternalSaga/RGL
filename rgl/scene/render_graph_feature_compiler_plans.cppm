@@ -8,7 +8,7 @@ import :plans_rtgi;     // S3a：RTGI 桥（planRtgiTrace）按职责另住一�
 import :plans_picking;  // S1b：诊断 picking（与链上简单特性失效形态不同轴，§7 T8 起同批由 compileFeatures 落图）
 import :plans_highlight;  // T9a/T9b：诊断 highlight（带申报原值的 storeOp 补丁；§7 T9b 起由 compileFeatures 落图）
 import :plans_meshlet;  // S4b-3b：图首 buffer-only compute pass（与图形 pass 的布局链职责不同轴）
-import :plans_water;    // 水面 v0：tonemap 前插 screen-space compute pass（v0 与后处理链互斥）
+import :plans_water;    // 水面 v0：后处理链尾、tonemap 前插 screen-space compute pass
 import :plans_transmission;  // 标准透射：透明段前插背景色副本 + 透明段采样它
 import rlstd;
 import render_graph;
@@ -240,7 +240,11 @@ RgFeaturePlan planPointShadowRt(const RgGraphDesc& desc, const RgPlanInput&) {
 	return plan;
 }
 
-/** SSR：trace + apply 两条 pass + 两张附件 + 改 tonemap 的色输入。 */
+/** SSR：trace + apply 两条 pass + 两张附件 + 改 tonemap 的色输入。
+ *  🔴 次序（P1-D1）：trace 插在**透明段之前**（没有透明段时仍在消费者之前），apply 留在消费者
+ *  之前。理由 = 反射源与 IBL 相减只能看不透明场景：透明段把玻璃/灯罩混合进 scene_hdr，而
+ *  G-buffer/深度只有不透明面 ⟹ trace 若排在透明之后，反射源会含进玻璃内容、相减也对不上
+ *  被混合过的像素。apply 必须留在透明之后（它把反射和加到最终成片，不能丢透明结果）。 */
 RgFeaturePlan planSsr(const RgGraphDesc& desc, const RgPlanInput&) {
 	RgFeaturePlan plan;
 	// S3c：次序由目录 after/before + checkAdoptionOrder 守，这里不再硬编码 taa/ao_apply 早退。
@@ -256,8 +260,22 @@ RgFeaturePlan planSsr(const RgGraphDesc& desc, const RgPlanInput&) {
 		return plan;
 	}
 	const std::string colorAtt = sampledColorName(desc, desc.passes[*consumerIdx]).value();
+	// trace 的落点：透明段之前（见函数头）。透明段按 drawSource 认（与 planPointShadowRt 同法），
+	// 不看 state 名——自定义图可以给这条 pass 起别的名字。
+	size_t traceInsertIdx = *consumerIdx;
+	for (size_t i = 0; i < desc.passes.size(); ++i)
+		if (desc.passes[i].drawSource == "transparent") {
+			traceInsertIdx = i;
+			break;
+		}
+	// 反射源 = 不透明成片。scene_hdr 是 light pass 的输出契约名；自定义图里没有它时退回
+	// 消费者的色输入（与旧行为一致，至少不是死输入）。
+	const std::string traceColorAtt
+		= std::ranges::any_of(desc.attachments,
+			[](const RgAttachmentDesc& a) { return a.name == kSceneHdrName; })
+		? std::string{kSceneHdrName} : colorAtt;
 	std::string depthName{std::string{kDepthName}};
-	if (const auto prior = priorDepthWriter(desc, *consumerIdx)) {
+	if (const auto prior = priorDepthWriter(desc, traceInsertIdx)) {
 		depthName = prior->second.attachment;
 		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
 			.targetPass = desc.passes[prior->first].name,
@@ -279,7 +297,7 @@ RgFeaturePlan planSsr(const RgGraphDesc& desc, const RgPlanInput&) {
 			.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::clear,
 			.storeOp = RgStoreOp::store,
 			.clear = RgClearValue{{0.0f, 0.0f, 0.0f, 0.0f}, 1.0f}}},
-		.inputs = {RgPassAttachment{.attachment = colorAtt,
+		.inputs = {RgPassAttachment{.attachment = traceColorAtt,
 			.usage = RgUsage::sampleRead}}};
 	for (const auto& gb : kGBufferAttachments)
 		if (gb.name != kGBufferEmissiveName)
@@ -289,7 +307,7 @@ RgFeaturePlan planSsr(const RgGraphDesc& desc, const RgPlanInput&) {
 		.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
 		.storeOp = RgStoreOp::store});
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore,
-		.pass = std::move(trace), .anchor = desc.passes[*consumerIdx].name});
+		.pass = std::move(trace), .anchor = desc.passes[traceInsertIdx].name});
 
 	RgPassDesc apply{.name = std::string{kSsrPassName},
 		.kind = RgPassKind::drawLight, .state = std::string{kSsrPassName},

@@ -72,7 +72,7 @@ export struct PlayProbeInput {
  * 装配期事实一起进 ctx，是为了不去改 `wireHotReload`/`wireFrameBoundaryServices` 的参数表
  * （`main_impl.cppm` 实测 498/500 代码行，多一个参数就没地方放了；按职责拆它是另一刀的事，
  * 不该由本刀顺手做）。时序契约与 `PlacementAssetCatalog` 逐字相同：必须在
- * `wireHotReload`（→ `wireCellMapDrain`）**之前**进 ctx。
+ * `wireCellMapStartup`（建池）与 `wireHotReload`（→ `wireCellMapDrain` → `wirePlay`）**之前**进 ctx。
  */
 export struct PlayRequest {
 	std::string script;       ///< 控制器 Lua 路径（CWD 相对，同 physics.script）

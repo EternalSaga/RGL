@@ -152,7 +152,7 @@ export class GraphPlan {
 	 * pass）；返回 false = 没找到。
 	 */
 	bool patch_depth_store(std::string_view anchor);
-	/** activeFeatures 里有没有该 id（v0 互斥门在 Lua 侧判）。 */
+	/** activeFeatures 里有没有该 id（plan 读分支门的通道，例：rtgi_di 的 dynamic_tlas）。 */
 	[[nodiscard]] bool active_feature(std::string_view feature) const;
 	/** 数值参数（`RgPlanInput::params` 按名字取）；没有 = `(nil, notFound)`。 */
 	[[nodiscard]] lua::ffi::Result<double, PlanLookupError> param_number(

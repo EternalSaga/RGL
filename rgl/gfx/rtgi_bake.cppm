@@ -7,6 +7,8 @@ import rlstd;
 import vk_device;
 import vk_resources;
 import vkerror;
+// 命中面着色的灯契约 = 前向同一份生成物（GpuLight / LightArrayBlock / kMaxLights）
+import lights_types_generated;
 // 射线元素契约**复用刀 4 那一份**（RtgiProbeRay）：烘焙射线与探针射线是同一个字节形态，
 // 造第二个"射线 struct" = 第二个真相源（AGENTS 哲学第 1 条）。export import 同 rtgi_probe：
 // 消费者不必单独 import 生成物模块。
@@ -526,6 +528,24 @@ export struct RtgiBakeInput {
 	 * ——那种错不报错，只在画面上表现为整体偏亮/偏暗（AGENTS 哲学第 1 条）。
 	 */
 	bool skyNee = false;
+	/**
+	 * 命中面着色的场景光照**值快照**（与逐帧 scene data 同源同契约）：
+	 * `lights`/`lightCount` = 前向灯数组（`render_list::fillLightData` 的唯一换算点产出），
+	 * `sunDirection`/`sunColor`/`ambient` = 头区单灯（灯数组为空时的回落），
+	 * `envIntensity` = `SceneEnv.intensity`（天空 SH 存的是辐亮度原值，强度由消费端乘）。
+	 *
+	 * 🔴 为什么是值快照而不是绑 scene data 的 binding 22/24/27：本烘焙是**启动期** pass，
+	 * scene data 的逐帧内容由 `renderListSystem` 在渲染循环里写，此刻还没发生过——绑它会
+	 * 读到全 0，命中面一律全黑 = 静默把 GI 关掉（而且不报错）。值来自与逐帧写入**同一批
+	 * 来源**（registry 的 Light 实体 / SceneEnv），不是第二份配置。
+	 * 灯位置已相对 **RT 原点**（与射线同一空间；调用点用 `rtOrigin` 调 `fillLightData`）。
+	 */
+	std::array<GpuLight, kMaxLights> lights{};
+	uint32_t lightCount = 0;
+	glm::vec3 sunDirection{0.0f, -1.0f, 0.0f};
+	glm::vec3 sunColor{0.0f};
+	glm::vec3 ambient{0.0f};
+	float envIntensity = 0.0f;
 };
 
 /**

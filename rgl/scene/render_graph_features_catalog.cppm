@@ -242,12 +242,15 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"velocity"},
 		.after = {"velocity"}, .providesPasses = {"velocity_skinned"},
 		.requiresResidency = {RgResidencyKey::velocity}});
-	// 水面 v0（2026-12-09 拍板）：正交特性，屏幕空间 compute 水。`before` = 水面插在
-	// TAA/FSR/SSR/ao_apply 之前（链上顺序 water → 后处理 → tonemap）；v0 plan 自身仍要求
-	// tonemap 的色输入是 scene_hdr（TAA/SSR/ao_apply 在图上时由 plan 拒绝并点名）。
+	// 水面 v0（2026-12-09 拍板；P1-E1 起接后处理链尾）：正交特性，屏幕空间 compute 水。
+	// `after` = 水面插在 TAA/FSR/SSR/ao_apply 之后、tonemap 之前（链上顺序 后处理 → water →
+	// tonemap）：水面读 tonemap 的**当前**色输入（链头产物），不读固定 scene_hdr；自身不做
+	// 时域抗锯齿（没有运动矢量，进 TAA 只会拖影），所以必须排在 TAA/FSR 之后。
+	// `aa.fsr` 没有图内 pass，这条边对它是语义申报（FSR 在图外读 tonemap 的色输入 = 水面
+	// 输出）；其余三枚由 `checkAdoptionOrder` 当硬次序判。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "water",
 		.switchCost = RgSwitchCost::graph,
-		.before = {"aa.taa", "aa.fsr", "ssr", "ao_apply"},
+		.after = {"aa.taa", "aa.fsr", "ssr", "ao_apply"},
 		.providesPasses = {"water"}, .providesAttachments = {"water_out"}});
 	// 标准透射（P2b）：正交特性，场景有 transmission>0 的 primitive 时自动激活
 	// （builtinIntent 的 sceneHasTransmission），不设强制关门。plan 在 transparent 之前
@@ -340,8 +343,8 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 		.requiresResidency = {RgResidencyKey::pickingService}});
 	// 两条边与「highlight 改由 compileFeatures 落图」是**同一批**（§7 T9b）：
 	//   after  = picking ⟹ picking 先落（highlight 的 depth 来源要看得到它）；
-	//   before = 链上五枚 ⟹ highlight 写的场景色必须在它们的 apply pass 之前叠好
-	//            （taa/ssr 会把成片消费者的色输入改走自己的输出，晚落 = 高亮静默白画）。
+	//   before = 链上六枚 ⟹ highlight 写的场景色必须在它们的 apply pass 之前叠好
+	//            （taa/ssr/water 会把成片消费者的色输入改走自己的输出，晚落 = 高亮静默白画）。
 	// 🔴 别把两条边拆开加：T8 实测（只加 after、highlight 仍由装配层先落图）⟹
 	//   `--set diagnostics:picking=true` 每次启动都拒：
 	//   `拒绝码 = order-conflict，特性 = diagnostics.picking，锚点 = diagnostics.highlight`
@@ -353,7 +356,7 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 	catalog.implementations.push_back(RgImplementationDesc{.id = "diagnostics.highlight",
 		.switchCost = RgSwitchCost::graph, .runtimeEditable = false,
 		.after = {"diagnostics.picking"},
-		.before = {"ssr", "velocity", "velocity_skinned", "aa.taa", "ao_apply"},
+		.before = {"ssr", "velocity", "velocity_skinned", "aa.taa", "ao_apply", "water"},
 		.providesPasses = {"highlight"}});
 }
 

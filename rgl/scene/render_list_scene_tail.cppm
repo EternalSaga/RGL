@@ -196,7 +196,7 @@ void fillWetParams(FrameDrawList& out, const WetTuning& tuning, const glm::dvec3
 		static_cast<float>(offset.x), static_cast<float>(offset.y)};
 }
 
-/** 水面 v0：填 scene data 尾区的 `WaterParamsBlock` 六个 vec4（binding 53）。
+/** 水面 v0：填 scene data 尾区的 `WaterParamsBlock`（P1-E2 起十六个 vec4，binding 53）。
  *
  *  水位在**渲染原点空间**：`tuning.level - origin.y`（与 `worldFromDepth` 的世界点同空间；
  *  减法在 double 域做，最后一步才收窄，同 toRelative / wetAnchorOffset 纪律）。
@@ -221,6 +221,27 @@ void fillWaterParams(FrameDrawList& out, const WaterTuning& tuning, const glm::d
 	out.sceneData.waterReflection = {static_cast<float>(tuning.reflectionColor[0]),
 		static_cast<float>(tuning.reflectionColor[1]),
 		static_cast<float>(tuning.reflectionColor[2]), 0.0f};
+	// E2 水体掩码：形状的世界 XZ 减渲染原点（与水位减 origin.y 同一空间纪律：先 double 做差，
+	// 最后一步才收窄）。半径不变；`radius <= 0` = 空槽。扫描数 = 最后一个有效槽 + 1
+	// （0 = 全空 = 掩码关闭 = 旧的无限水平面行为）；中间的空槽半径 0，shader 侧贡献恒 0。
+	uint32_t scanCount = 0;
+	for (size_t i = 0; i < tuning.maskShapes.size(); ++i) {
+		const WaterMaskShape& shape = tuning.maskShapes[i];
+		out.sceneData.waterMaskShapes[i] = {static_cast<float>(static_cast<double>(shape.ax) - origin.x),
+			static_cast<float>(static_cast<double>(shape.az) - origin.z),
+			static_cast<float>(static_cast<double>(shape.bx) - origin.x),
+			static_cast<float>(static_cast<double>(shape.bz) - origin.z)};
+		if (shape.radius > 0.0f)
+			scanCount = static_cast<uint32_t>(i) + 1;
+	}
+	for (size_t i = 0; i < tuning.maskShapes.size(); ++i) {
+		const float radius = tuning.maskShapes[i].radius;
+		if (i < 4)
+			out.sceneData.waterMaskRadii[i] = radius;
+		else
+			out.sceneData.waterMaskRadii2[i - 4] = radius;
+	}
+	out.sceneData.waterMaskParams = {static_cast<float>(scanCount), tuning.maskFeather, 0.0f, 0.0f};
 }
 
 /** 定义（接口声明与 @param 契约见 render_list.cppm；搬移前本函数在 :impl 里就没有本地注释块，

@@ -487,7 +487,8 @@ void applySceneDefaultsFromSidecars(SceneConfig& scene, const UploadedAssets& as
  * 空脚本 = 不 emplace ⟹ `main:play` 一行都不接，qa/configs/village 与 mesh_cell 旧锚逐字节不变）。
  *
  * 时序契约与 `buildPlacementCatalogFromSidecars` 逐字相同（所以就在它后面一行）：必须在
- * `wireHotReload`（→ `wireCellMapDrain` → `wirePlay`）**之前**进 ctx——试玩接线要认的池在那里建。
+ * `wireCellMapStartup`（建池）与 `wireHotReload`（→ `wireCellMapDrain` → `wirePlay`）
+ * **之前**进 ctx。
  * 为什么要经 ctx 走这一趟、而不是给 `wireFrameBoundaryServices` 加一个 `const SceneConfig&`
  * 参数：`main_impl.cppm` 实测 498/500 代码行，多一个参数就没地方放（按职责拆 main_impl 是
  * 另一刀的事，不该由本刀顺手做）；理由全文 → `play_script.cppm` 的 `PlayRequest` 注释。

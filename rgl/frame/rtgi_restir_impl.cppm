@@ -229,7 +229,8 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 		kRestirSurfaceImageNames);
 
 	// ── shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
-	// 只映射 SPV 真引用的 18 条（g_tlas..g_outSurfaceMat + sceneHeader + rtgiParams）。债-210：
+	// 只映射 SPV 真引用的 20 条（g_tlas..g_outSurfaceMat + sceneHeader + rtgiParams +
+	// sceneIrradiance + lightArray）。债-210：
 	// 候选射线起点过 `sceneToRtSpace`、天空假点也在 RT 空间，35 真被引用。`import scene` 还声明
 	// 的 27/28/29/30/31/32 未被引用即被死代码消除 ⟹ 不给它们烘 mapping
 	// （逐字同 `RtgiRealtime` 那段，理由与实测口径在那边）。
@@ -265,6 +266,11 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 		{"g_metalrough", HeapSlot{metalroughSlot}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
 		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
+		// 命中面着色（`rtgi_hit_lighting.slang`）：环境辐照度与灯数组。
+		// 🔴 辐照度绑的是 scene data 的辐照度区（与出厂 IBL 漫反射同一个值），不是另算一份 SH；
+		// 灯数组与出厂前向是**同一份** LightArrayBlock 契约（点光位置已相对渲染原点）。
+		{"sceneIrradiance", HeapSlot{sceneData.irradianceSlot()}},
+		{"lightArray", HeapSlot{sceneData.lightSlot()}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		"generated_shaders/restir_init.comp.spv", bindings,

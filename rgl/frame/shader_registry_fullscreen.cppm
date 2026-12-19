@@ -384,11 +384,13 @@ uint32_t ShaderRegistry::addTaaEntry(uint32_t colorSlot, uint32_t historySlot,
 	}
 
 	/** addSsrTraceEntry 实现（契约见接口注释；批 15.1 后半补齐 binding 9/10：albedo + 命中取色 sampler；
-	 *  批 15.2 子步 C 补齐 11/12：env cubemap + sky sampler，命中处减 IBL specular 的镜像重算源；
-	 *  批 15.3-B 自 addSsrEntry 改名——march 体不变，模糊+合成拆给 addSsrApplyEntry）。 */
+	 *  批 15.2 子步 C 补齐 11/12：env cubemap + sky sampler，命中处减 IBL specular 的重算源；
+	 *  批 15.3-B 自 addSsrEntry 改名——march 体不变，模糊+合成拆给 addSsrApplyEntry；
+	 *  P1-D1 补 binding 13：G-buffer emissive（.a = MaterialClass tag），减法改走
+	 *  pbr.slang::ambientSpecularOnly 后它决定植被归零/光源电介质/ext 路径与 light 同口径）。 */
 	uint32_t ShaderRegistry::addSsrTraceEntry(uint32_t colorSlot, uint32_t normalSlot,
 			uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t depthSlot,
-			uint32_t albedoSlot, uint32_t samplerSlot) {
+			uint32_t albedoSlot, uint32_t samplerSlot, uint32_t emissiveSlot) {
 		if (auto idx = pipelineIndex("ssr_trace"))
 			return *idx;
 		const RGL::PipelineSpec* spec = findSpec("ssr_trace");
@@ -421,6 +423,8 @@ uint32_t ShaderRegistry::addTaaEntry(uint32_t colorSlot, uint32_t historySlot,
 			{.binding = 8, .sampler = false, .heapSlot = depthSlot},
 			{.binding = 9, .sampler = false, .heapSlot = albedoSlot},
 			{.binding = 10, .sampler = true, .samplerHeapOffset = samplerHeapOffset},
+			// P1-D1：MaterialClass tag（emissive.a）——减法按 light.frag 的分类口径走。
+			{.binding = 13, .sampler = false, .heapSlot = emissiveSlot},
 		};
 		// 批 15.2 子步 C：env cubemap（11）+ sky sampler（12）——env **不是图附件**，走
 		// PipelineBindings.extra（light pass 9/10 同法），渲染图零改动。绑定形态照

@@ -707,13 +707,21 @@ float4 readWetSpatial()
 // 相机与场景表面之间时才着色；不建水面网格。参数由 `WaterTuning`（rlbase）每帧填充，
 // shader 侧**不留 fallback 常量**（默认值唯一真相源 = WaterTuning 成员初始化器）。
 //
-// 字段 = 六个 vec4（96B，scalar layout 无 padding）：
+// 字段 = 十六个 vec4（256B，scalar layout 无 padding；P1-E2 起尾区从 96B 扩到 256B，
+// 恰好填满 kSceneRegionAlign 的 256B 对齐间隙 ⟹ 后续各区基址不动）：
 //   view       = (水位[渲染原点相对 Y], 波尺度, 波速, 法线强度)
 //   optics     = (折射 UV 强度, 吸收距离尺度, 泡沫深度, 泡沫强度)
 //   shallow    = (浅水色 rgb, F0)
 //   deep       = (深水色 rgb, 深水色混合距离)
 //   absorption = (吸收系数 rgb, 保留)
 //   reflection = (反射近似色 rgb, 保留)
+//   maskShapes[7] = 每形 (ax, az, bx, bz)：世界 XZ 的胶囊轴（渲染原点相对；a == b = 圆盘）。
+//                   水体掩码 = 这些形状的并集——只在其内合成水，修掉「无限水平面把地形
+//                   侧壁/地图边缘也当水」的亮蓝圈（E2）。来源 = 资产配置（单一真相源在
+//                   资产侧 scene_layout 的水域定义），引擎不硬编码场景常量。
+//   maskRadii  = (r0, r1, r2, r3) 前四个形状的半径
+//   maskRadii2 = (r4, r5, r6, _) 后三个形状的半径（r <= 0 = 空槽）
+//   maskParams = (有效形状数, 软边宽度[米], 保留, 保留)
 struct WaterParamsBlock
 {
     float4 view;
@@ -722,6 +730,10 @@ struct WaterParamsBlock
     float4 deep;
     float4 absorption;
     float4 reflection;
+    float4 maskShapes[7];
+    float4 maskRadii;
+    float4 maskRadii2;
+    float4 maskParams;
 };
 
 // 载体与 `readWater*` 访问器住 **water_params.slang**（只被 water.comp import）：binding 53
@@ -931,6 +943,16 @@ RtgiParamsBlock readRtgiParams()
 float3 sceneToRtSpace(float3 p)
 {
     return p + readRtgiParams().rtgiGridShift.xyz;
+}
+
+/// **RT 原点空间 → 渲染相对空间**（`sceneToRtSpace` 的逆：同一个平移、同一个出处）。
+///
+/// 用途 = 把 RT 射线求出的命中点交回渲染相对空间的消费者（灯位置、G-buffer 同空间的距离判据
+/// …）。🔴 两处必须成对写、成对改：只改一边 = 某个量偏一个 `rtgiGridShift`，而它在静止机位
+/// 下恰好接近 0（渲染原点 ≈ RT 原点时才看得出是"相机一动就整片滑"）。
+float3 rtSpaceToScene(float3 p)
+{
+    return p - readRtgiParams().rtgiGridShift.xyz;
 }
 
 /// 走的是哪条 AO 通道：**1 = SSAO**（AO 乘 IBL 漫反射）、**2 = RTAO**（AO 乘 GI 间接漫反射）。

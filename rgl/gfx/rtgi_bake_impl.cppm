@@ -23,6 +23,7 @@ import vk_device;
 import vk_resources;
 import shader;                             // makeMappedCompute + HeapSlot（descriptor heap 映射入口）
 import compute_push_types_generated;       // RtgiProbeGridPush（反射生成物，布局有出处）
+import lights_types_generated;             // LightArrayBlock（命中面灯数组的整块契约）
 import env_sh;                             // 债-172：buildIcoSkyTable / icoSkyTableFilled（rlbase 纯数学）
 import image_codec;                        // decodeHdr（天空表的输入；同 rt_gt_sky 的解码口径）
 import rtgi_probe_grid_types_generated;    // RtgiProbeGridCell / RtgiProbeGridColor / RtgiSky*（落盘布局两侧同源）
@@ -230,20 +231,22 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 			* static_cast<vk::DeviceSize>(input.instanceCount),
 		.maskStatBytes = sizeof(RtgiProbeGridMaskStat)
 			* static_cast<vk::DeviceSize>(input.instanceCount),
-		.uvBytes = uvBytes};
+		.uvBytes = uvBytes,
+		.lightBytes = sizeof(LightArrayBlock)};
 	auto buffers = allocateBakeBuffers(dev, resources, sizes);
 	if (!buffers)
 		return std::unexpected(std::move(buffers).error());
 	// 计数器 / M1b 记账**创建期归零**（InterlockedAdd 是加不是写；脏初值直接进读数）。
 	zeroMapped(buffers->counter, 4u * sizeof(uint32_t));
 	zeroMapped(buffers->maskStat, sizes.maskStatBytes);
-	// ② 17 枚 Runtime 段堆槽 + 描述符（15 枚既有 + 2 枚 C2b previous TLAS；+ 独立的门控 B-only 天空表）。登记这件事住 `:gpu`
+	// ② 18 枚 Runtime 段堆槽 + 描述符（15 枚既有 + 2 枚 C2b previous TLAS + 1 枚命中面灯数组；
+	//   + 独立的门控 B-only 天空表）。登记这件事住 `:gpu`
 	// （`registerBakeSlots` 的头注释写了为什么这是一条缝：分配 / 登记 / 上传三件事的失效形态互不相交，
 	// 而编排层不该同时持有「槽位布局」这个事实）。
 	const auto slots = registerBakeSlots(resources, dev, *buffers, sizes, input);
 	if (!slots)
 		return std::unexpected(std::move(slots).error());
-	const std::array<uint32_t, 17>& slotIds = slots->ids;
+	const std::array<uint32_t, 18>& slotIds = slots->ids;
 	// ③ shader object（binding **变量名** 键，号查构建期接口表；两档共用同一枚——差异全在
 	//   push，cells 复用由两档各自的 waitIdle 串行，见 Impl::shader 注释）。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
@@ -262,6 +265,9 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		// M1b：纹理段**连续分配** ⟹ shader 的 `g_textures[textureId]` 就是槽 begin+id，
 		// 不需要第二张映射表（段隔离见 SlotSegment::Texture 的注释）。
 		{"g_textures", HeapSlot{resources.segmentBegin(SlotSegment::Texture)}},
+		// 命中面着色的灯数组（UBO 快照，启动期由 registry/SceneEnv 收集；理由 →
+		// RtgiBakeInput::lights 段）。
+		{"lightArray", HeapSlot{slotIds[17]}},
 	};
 	shader.emplace(makeMappedCompute(dev,
 		"generated_shaders/rtgi_probe_grid.comp.spv", bindings,
@@ -388,6 +394,12 @@ std::expected<BakeCells, Error> RtgiBake::Impl::bakeOnce(const RtgiBakeInput& in
 		.skyCellsPerBase = kSkyTableCellsPerBase,
 		.skyMissIndex = 2u,
 		.maskRejectIndex = 3u,  // M1b：alpha-test 拒绝计数
+		// 命中面着色（`rtgi_hit_lighting.slang`）：灯数组经 binding 24 读，这里只传头区单灯
+		// 回落与 env 强度（天空 SH 未含 intensity）。
+		.sunDirection = input.sunDirection,
+		.sunColor = input.sunColor,
+		.ambient = input.ambient,
+		.envIntensity = input.envIntensity,
 	};
 	cmd.pushDataEXT(vk::PushDataInfoEXT(0, vk::HostAddressRangeConstEXT(&push, sizeof(push))));
 	cmd.dispatch((probeCount + 63u) / 64u, 1, 1);

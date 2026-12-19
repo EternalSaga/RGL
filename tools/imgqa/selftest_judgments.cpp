@@ -234,6 +234,38 @@ void testKeyValidation(Checker& c)
         c.chk("--denoise N1 profile 保留 rtgi.denoise_split_tail=true（交付默认）",
             t1.find("denoise_split_tail = true") != std::string::npos);
     }
+    // ── headless 覆写必须跳过注释（2026-12-18 village_fantasy 对齐档实测踩到）────────────────
+    // 交付 runtime.lua 的头部注释里可以出现 "`headless = false` 是这条配置的理由" 这种句子；
+    // 裸 find（旧 replaceValue）会把覆写打进**注释**、真键留在 false ⟹ 引擎以窗口模式跑，
+    // 而工具以为它是 headless（实测跑成 2800×1575，边宽列整列不适用）。
+    // 本用例走 makeProfile 的真实交付路径：最小交付配置里注释与真键同名，断言真键被改、注释原样。
+    // 变异红线：engine_profile.cpp 把 subLuaLine 换回 replaceValue → 第二条断言红（真键仍是 false）。
+    {
+        const std::string src = "/tmp/imgqa_selftest_headless_src";
+        const std::string dst = "/tmp/imgqa_selftest_headless_dst";
+        std::error_code ec;
+        std::filesystem::remove_all(src, ec);
+        std::filesystem::remove_all(dst, ec);
+        std::filesystem::create_directories(src);
+        {
+            std::ofstream rt(src + "/runtime.lua");
+            rt << "-- 说明：`headless = false` 是这条配置存在的理由（注释里的同名文本）\n"
+                  "return {\n    headless = false,\n    headless_size = { 1280, 720 },\n}\n";
+            std::ofstream dg(src + "/diagnostics.lua");
+            dg << "return {\n    rpc = false,\n    rpc_port = 8788,\n}\n";
+            std::ofstream sc(src + "/scene.lua");
+            sc << "return {\n    entities = {},\n}\n";
+        }
+        ProfileOpts ho;
+        ho.deliveryConfigDir = src;
+        makeProfile(dst, ho);
+        std::ifstream in(dst + "/runtime.lua");
+        const std::string t{std::istreambuf_iterator<char>{in}, {}};
+        c.chk("headless 覆写：注释里的同名文本原样保留（`headless = false` 仍在注释行）",
+            t.find("-- 说明：`headless = false`") != std::string::npos, t);
+        c.chk("headless 覆写：真键被改成 true（不是把覆写打进了注释）",
+            t.find("\n    headless = true,") != std::string::npos, t);
+    }
 }
 
 void testAnalytic(Checker& c)

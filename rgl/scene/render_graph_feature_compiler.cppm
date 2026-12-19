@@ -187,9 +187,9 @@ export [[nodiscard]] RgFeaturePlan planMeshletCull(const RgGraphDesc& desc,
 
 /**
  * 水面 v0 的计划函数（2026-12-09）：append `water_out` + 在 tonemap 前插 compute pass
- * + redirect tonemap 的色输入。v0 形状前提 = tonemap 色输入仍是 `scene_hdr`（先关 TAA/SSR/
- * ao_apply）；不满足 = `invalidEdit` 并点名。缺 tonemap = `missingAnchor`；缺 depth /
- * 色输入 = `missingRole`。
+ * + redirect tonemap 的色输入。水面读 tonemap 的**当前**色输入（后处理链链头产物），
+ * 次序由目录 `water.after = {aa.taa, aa.fsr, ssr, ao_apply}` 承担。缺 tonemap =
+ * `missingAnchor`；缺 depth / 色输入 = `missingRole`。
  * @param desc 当前工作图（只读）
  * @param input 计划输入（本计划忽略；水面参数在 scene data，不在 plan 里）
  * @return 编辑 ops；已接过 = 空 ops

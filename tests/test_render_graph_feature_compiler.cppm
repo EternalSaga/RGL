@@ -835,7 +835,7 @@ TEST_CASE("material.transmission plan 的形状契约（golden）：透明段前
 	}
 }
 
-TEST_CASE("ssr plan 的形状契约（golden）：两附件挂表末 + trace→apply 紧贴 tonemap 之前 + tonemap 只被换掉那一条色输入 + 纯增量") {
+TEST_CASE("ssr plan 的形状契约（golden）：两附件挂表末 + trace 紧贴透明段之前、apply 紧贴 tonemap 之前 + tonemap 只被换掉那一条色输入 + 纯增量") {
 	// 旧 `decorateSsrPass` 连同主接口声明已删（T7a）⟹ 这条「与旧装饰器逐字段相同」没有对照物了，
 	// 换成 golden（口径同上面对 velocity / contact 那几条的说明：golden 只抓「plan 与测试记的形状
 	// 不同」，比等价少一种漂法，代价写在那里）。形状源 = 15.3B 的双 pass 契约，**不是**从 plan 反推。
@@ -869,17 +869,19 @@ TEST_CASE("ssr plan 的形状契约（golden）：两附件挂表末 + trace→a
 	CHECK_FALSE(appliedAtt.history);
 	CHECK_FALSE(appliedAtt.storageImage);
 
-	// ② pass：多两条，顺序 = **trace 紧邻 apply 之前、apply 紧贴 tonemap 之前**（执行序 = 图序；
-	//    apply 采 trace 本帧刚写的 ssr_trace，插反 = 「读先于写」编译期拒）。
+	// ② pass：多两条。P1-D1 起的次序契约：**trace 插在透明段之前**（反射源/相减只含不透明
+	//    场景），**apply 紧贴 tonemap 之前**（它把反射和加到含透明的最终成片）。执行序 = 图序；
+	//    apply 采 trace 本帧刚写的 ssr_trace，插反 = 「读先于写」编译期拒。
 	REQUIRE(d.passes.size() == base.passes.size() + 2);
 	const size_t traceIdx = indexOfPass(d, kSsrTracePassName);
 	const size_t applyIdx = indexOfPass(d, kSsrPassName);
 	const size_t toneIdx = indexOfPass(d, "tonemap");
+	const size_t transIdx = indexOfPass(d, "transparent");
 	REQUIRE(traceIdx != std::string_view::npos);
 	REQUIRE(applyIdx != std::string_view::npos);
-	CHECK(traceIdx == toneBefore);            // 插在消费者原位（消费者被顶后两格）
-	CHECK(traceIdx + 1 == applyIdx);
-	CHECK(applyIdx + 1 == toneIdx);
+	REQUIRE(transIdx != std::string_view::npos);
+	CHECK(traceIdx + 1 == transIdx);          // trace 紧贴透明段之前
+	CHECK(applyIdx + 1 == toneIdx);           // apply 紧贴消费者之前
 	CHECK(toneIdx == toneBefore + 2);
 	const auto& trace = d.passes[traceIdx];
 	const auto& apply = d.passes[applyIdx];
@@ -947,11 +949,14 @@ TEST_CASE("ssr plan 的形状契约（golden）：两附件挂表末 + trace→a
 	CHECK_FALSE(std::ranges::any_of(tone.inputs, [&](const RgPassAttachment& in) {
 		return in.attachment == std::string{kSceneHdrName}; }));  // 不再直接读旧成片
 
-	// ④ 纯增量：除「表末两张附件 + tonemap 前两条 pass + tonemap 那一条输入」之外全图不动。
-	//     旧等价用例比的正是这个，删掉就是净减覆盖。
+	// ④ 纯增量：除「表末两张附件 + 两条新 pass + tonemap 那一条输入」之外全图不动。
+	//     旧等价用例比的正是这个，删掉就是净减覆盖。两条新 pass 的位置不连续（trace 在透明段
+	//     前、apply 在 tonemap 前），所以逐条跳过而不是一次性 +2。
 	for (size_t i = 0, j = 0; i < base.passes.size(); ++i) {
 		if (j == traceIdx)
-			j += 2;  // 新插的两条（trace、apply）都不在 base 里
+			++j;  // 跳过 trace
+		if (j == applyIdx)
+			++j;  // 跳过 apply
 		if (i == toneBefore) {
 			// tonemap 只在 ③ 判过（那里比的是"只动一条输入"，这里不能按原样判等）
 			++j;
@@ -964,6 +969,28 @@ TEST_CASE("ssr plan 的形状契约（golden）：两附件挂表末 + trace→a
 		checkSameAttachment(base.attachments[i], d.attachments[i], i);
 
 	// ⑤ 阳性锚点：整图可编译（①–④ 那些格可能钉的是一张本来就编译不过的废图）。
+	const auto compiled = compileRenderGraph(d);
+	CHECK_MESSAGE(compiled.has_value(), errOf(compiled));
+}
+
+TEST_CASE("ssr plan：无透明段时 trace 回落消费者锚点（P1-D1 次序的反向用例）") {
+	// 正向（有透明段 ⟹ trace 紧贴它之前）由上面 golden 钉住。这条钉另一半：透明段不存在时
+	// trace 必须退回到消费者之前，而不是去找一个不存在的锚点（missingAnchor）或落到图首。
+	// 变异红线（实测）：① 去掉 planSsr 的透明段落点 → 上一条 golden 红
+	// （traceIdx+1 == transIdx，9 vs 7），本条绿；② 把无透明段的回落改成图首 → 本条红
+	// （traceIdx+1 == applyIdx，1 vs 8），且 compileRenderGraph 以「ssr_trace 读 scene_hdr
+	// 先于任何写」拒绝。
+	RgGraphDesc d = baseGraph();
+	for (auto it = d.passes.begin(); it != d.passes.end();)
+		it = it->name == "transparent" ? d.passes.erase(it) : it + 1;
+	REQUIRE_FALSE(applyPlanned(d, "ssr").refused());
+	const size_t toneIdx = indexOfPass(d, "tonemap");
+	const size_t traceIdx = indexOfPass(d, kSsrTracePassName);
+	const size_t applyIdx = indexOfPass(d, kSsrPassName);
+	REQUIRE(traceIdx != std::string_view::npos);
+	REQUIRE(applyIdx != std::string_view::npos);
+	CHECK(traceIdx + 1 == applyIdx);
+	CHECK(applyIdx + 1 == toneIdx);
 	const auto compiled = compileRenderGraph(d);
 	CHECK_MESSAGE(compiled.has_value(), errOf(compiled));
 }

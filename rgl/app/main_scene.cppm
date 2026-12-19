@@ -391,8 +391,11 @@ void addAoChannelEntry(ShaderRegistry& pipelines, uint32_t depthSlot, uint32_t s
  *                        🔴 判据取**图事实**而不是配置意图（同 `taaDecorated` 那条纪律）：图上那条
  *                        AO pass 的 state 没被改成 "rtao" 时本处若照样建 rtao 条目 = 建了一条
  *                        没有 pass 执行的条目，而真正的 pass 查不到条目 = 构造期 throw。
+ * @return 水面 pass 的色输入采样槽（P1-E1）= tonemap 在 water 之前那一档的色链终点
+ *         （scene_hdr / ssr_applied / taa_out / ao_applied）。调用方只在 `waterDecorated`
+ *         时把它交给 `WaterPass`（binding 0 必须与图上 water pass 的输入名同源）。
  */
-void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
+uint32_t assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	SamplerLibrary& samplers, RenderTargetCache& rtCache, ShaderRegistry& pipelines,
 	bool taaDecorated, [[maybe_unused]] bool velocityDecorated, bool fsrUsable = false,
 	bool aoApplyDecorated = false, bool ssrDecorated = false, bool waterDecorated = false,
@@ -436,17 +439,20 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	//（`planAoApply` 的 `redirectInput` 干的；旧 `decorateAoApplyPass` 已随长程计划 §7 T7b2b2 退场），
 	// 所以烘进条目的堆槽必须跟着换——否则「图说采 A、描述符
 	// 指向 B」= 采到没转布局的图（VVL 报布局不符）。
-	// 批 15.1 前半：优先级 **ao_applied > taa_out > ssr_applied > scene_hdr**——ssr_applied
-	//   档插在 scene_hdr 之上：SSR 与 taa / ao_apply 是**串联**（SSR 先合成、它们后处理），
-	//   装饰器插入序保证 tonemap 在链尾看到的永远是链头产物。FSR 开时整条被 FSR 的
-	//   **零拷贝输出槽**顶掉（批 14.5 第二批那条路），两者写同一个 binding、互斥。
+	// 批 15.1 前半：优先级 **water_out > ao_applied > taa_out > ssr_applied > scene_hdr**
+	//   （P1-E1 把水面加到链头）——ssr_applied 档插在 scene_hdr 之上：SSR 与 taa / ao_apply /
+	//   water 是**串联**（SSR 先合成、它们后处理），plan 落图序保证 tonemap 在链尾看到的永远
+	//   是链头产物。FSR 开时整条被 FSR 的**零拷贝输出槽**顶掉（批 14.5 第二批那条路），
+	//   FSR 自己读链头（`graphFsrColorInput`，与这里同序）。
 	// 写法 = 顺序覆盖（低优先级先赋、高优先级后覆盖），与嵌套三目逐位等价；用三目会把
 	// 本函数认知复杂度推过 15 的检查红线（每层嵌套 +2）。
 	// S4.5：ao_applied 槽也常驻（变体条目要绑它）；基础图仍按实际装饰档选色链终点。
 	const uint32_t aoAppliedSlot = orThrow(ensureAoAppliedSlot(rtCache, swapchain),
 		"ao_applied RT 创建失败");
-	// 水面 v0：water_out 的 sampled 槽（与 WaterPass 构造期 ensure 同一份 RT）。v0 plan 与
-	// TAA/SSR/ao_apply 互斥，所以它一旦在图上就是色链终点；仍按顺序覆盖写法保持与上面同形。
+	// 水面 v0（P1-E1 起接后处理链尾）：water_out 的 sampled 槽（与 WaterPass 构造期 ensure
+	// 同一份 RT）。水面读的是 tonemap **当前**色输入 = 下面 graphColorSlot 在 water 覆盖前的值
+	// （scene_hdr / ssr_applied / taa_out / ao_applied）——WaterPass 的 binding 0 必须绑它，
+	// 图上的输入名与烘焙槽号由同一个图事实选择。仍按顺序覆盖写法保持与上面同形。
 	std::optional<uint32_t> waterColorSlot;
 	if (waterDecorated)
 		waterColorSlot = orThrow(ensureWaterOutSlot(rtCache, swapchain.getRenderExtent()),
@@ -458,6 +464,7 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 		graphColorSlot = taaSlots[0];
 	if (aoApplyDecorated)
 		graphColorSlot = aoAppliedSlot;
+	const uint32_t waterInputSlot = graphColorSlot;  // 水面 pass 读的那张（water 覆盖前）
 	if (waterColorSlot)
 		graphColorSlot = *waterColorSlot;
 	const uint32_t colorSlot = fsrUsable
@@ -482,10 +489,12 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	// 深度复用 ao 那一份采样槽（不另领，先例同 velocity）。
 	if (ssrSlot) {
 		// trace：G-buffer 通道号镜像 light.frag：[0]=albedo（binding 9，fresnel F0）/[1]=normal/
-		// [2]=position/[3]=metalrough；emissive（[4]）SSR 不消费。sampler = 共享 LINEAR，
-		// 只服务命中点那一次 Sample（逐像素自身量全 Load）。env 减法源（11/12）在条目内烘。
+		// [2]=position/[3]=metalrough/[4]=emissive（binding 13，MaterialClass tag：IBL 相减必须
+		// 与 light.frag 同分类口径）。sampler = 共享 LINEAR，只服务命中点那一次取色
+		// （逐像素自身量全 Load）。env 减法源（11/12）在条目内烘。
 		[[maybe_unused]] auto ssrTraceIdx = pipelines.addSsrTraceEntry(hdrSlot, (*gbSlots)[1],
-			(*gbSlots)[2], (*gbSlots)[3], depthSlot, (*gbSlots)[0], samplers.ensureShared());
+			(*gbSlots)[2], (*gbSlots)[3], depthSlot, (*gbSlots)[0], samplers.ensureShared(),
+			(*gbSlots)[4]);
 		// apply：读 scene_hdr（直通基准 Load）+ ssr_trace（模糊 taps Sample）+ metalrough
 		// （半径自变量）。env **不再需要**——减法留在 trace（裁决 → ssr_trace.frag 文件头）。
 		[[maybe_unused]] auto ssrIdx = pipelines.addSsrApplyEntry(
@@ -516,6 +525,7 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	// 深度采样槽复用 ao 那一份（上面已 ensureDepthSampleSlot）。
 	orThrow(ensureVelocitySlot(rtCache, swapchain), "velocity RT 创建失败");
 	[[maybe_unused]] auto velIdx = pipelines.addVelocityEntry(depthSlot);
+	return waterInputSlot;
 }
 
 /** 批 14.5 第二批：FSR 生效判据（装配层一次算完，**不懒**）。四条全真才接：门 + velocity
@@ -540,15 +550,14 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
  *  函数体推到 101 行，双双超 style 红线。
  */
 bool computeFsrUsable(DeviceContext& device, const CompiledRenderGraph& graph,
-	bool fsrEnabled, bool velocityDecorated, bool taaDecorated) {
+	bool fsrEnabled, bool velocityDecorated) {
 	const bool inputsReady = graphFsrInputs(graph.attachments).complete();
 	const bool usable = fsrEnabled && velocityDecorated && device.shader16Supported() && inputsReady;
 	if (fsrEnabled && !usable) {
 		if (auto* lg = RLLogger::getInstance())
 			lg->warn("aa=\"fsr\" 开门但接不起来（velocityDecorated={} shader16={} 输入齐备={})"
-				" ⟹ 不接 FSR，tonemap 色输入保持 {}",
-				velocityDecorated, device.shader16Supported(), inputsReady,
-				taaDecorated ? "taa_out" : "scene_hdr");
+				" ⟹ 不接 FSR，tonemap 色输入保持图内色链终点（水面在场时 = water_out）",
+				velocityDecorated, device.shader16Supported(), inputsReady);
 	}
 	return usable;
 }
@@ -833,16 +842,16 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 		orThrow(resources.ensureVelocityHistorySlots(), "velocity 历史 buffer 槽分配失败");
 	// 批 14.5 第二批：FSR 生效判据在装配层一次算完（判据本体见 computeFsrUsable）。
 	const bool fsrUsable = computeFsrUsable(device, graphResult.graph, fsrEnabled,
-		velocityDecorated, taaDecorated);
+		velocityDecorated);
 	// 能力观测批 2：FSR **申报侧**两枚进 SceneEnv（`/state` fsr 段的 gateOpen /
 	// temporalConfig 唯一来源；生效侧由 Renderer 访问器现取，不记第二份）。
 	registry.ctx().get<SceneEnv>().fsrGateOpen = fsrEnabled;
 	registry.ctx().get<SceneEnv>().fsrTemporalConfig = fsrTemporal;
 	// 批 14.5 第四批：抖动解耦（判据与"为什么在装配层算相位数"见 wireFsrJitter）
 	wireFsrJitter(registry, swapchain, fsrUsable, fsrJitter);
-	assembleHdrAoChain(swapchain, resources, samplers, rtCache, pipelines, taaDecorated,
-		velocityDecorated, fsrUsable, aoApplyDecorated, ssrDecorated, graphResult.waterDecorated,
-		gbSlots, rtaoTlasSlot);
+	const uint32_t waterInputSlot = assembleHdrAoChain(swapchain, resources, samplers, rtCache,
+		pipelines, taaDecorated, velocityDecorated, fsrUsable, aoApplyDecorated, ssrDecorated,
+		graphResult.waterDecorated, gbSlots, rtaoTlasSlot);
 
 	// Phase 7b：DGC 命令生成（NVIDIA 路 / RADV 静态路 / CPU 读回重放）的选路与构造，
 	// 含那条启动期选路日志。拆出去的判据 = 失效形态不同轴（选错路 vs 装配时序错），
@@ -919,11 +928,11 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 		swapchain, diBake, gbSlots, graphResult.rtgiDiDecorated, diMode.pairwise, diMode.raytraced);
 	// 水面 v0（2026-12-09）：门 = WaterTuning.enabled（创建期）。门关 = 不注册 body、不领
 	// water_out RT、不建 shader object ⟹ 图里也没有 water pass（planWater 只在特性生效时落图）。
-	// 门开时 body 构造期自己 ensure water_out 双槽并烘 compute mapping；scene_hdr 槽由
-	// assembleHdrAoChain 先领（缺失 = 构造期点名）。
+	// 门开时 body 构造期自己 ensure water_out 双槽并烘 compute mapping；色输入槽 =
+	// assembleHdrAoChain 返回的 waterInputSlot（图上 water pass 读的那张，同一图事实解析）。
 	if (graphResult.waterDecorated)
 		computeRegistryRaw->add(std::make_unique<WaterPass>(device, resources, rtCache, sceneData,
-			swapchain.getRenderExtent(), true), std::string{kWaterState});
+			waterInputSlot, swapchain.getRenderExtent(), true), std::string{kWaterState});
 	// 标准透射（P2b）：图事实 transmissionDecorated = 图里有 transmission_copy pass。
 	// 没透射的场景**完全不构造**（不插 pass、不领 RT、不建 shader object）⟹ 默认场景逐位不变。
 	// 构造期取 transmission_color 的 storage 槽（sampled 槽已在 C1 前由 wirePreBakeConsumerSlots 领）。

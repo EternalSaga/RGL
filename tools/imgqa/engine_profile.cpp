@@ -436,7 +436,12 @@ namespace {
 void applyDeliveryRuntimeLua(const std::string& outDir, const ProfileOpts& o)
 {
     std::string rt = readTextFile(outDir + "/runtime.lua");
-    replaceValue(rt, "runtime.lua", "headless", "true");
+    // 🔴 用 subLuaLine（第一条**未注释**的键行）而不是 replaceValue（裸 find）：
+    //    交付 runtime.lua 的头部注释里就写着 "`headless = false` 是这条配置存在的理由" 这样的句子，
+    //    裸 find 会把覆写打进**注释**、真键留在 false —— 实测（village_fantasy 对齐档，2026-12-18）
+    //    引擎因此以窗口模式跑在 2800×1575 上，而工具以为它是 headless 1280×720（边宽列当场不适用）。
+    //    这与 camera.lua 的 frame_yaw 注释陷阱（债-140）是同一条教训：键的「第一处命中」不是「生效处」。
+    subLuaLine(rt, "headless", "true", "runtime.lua");
     // 尺寸覆写是**可选**的（默认关：现有判据全部钉 1280×720，隐式改尺寸 = 换口径）。
     // 表值必须走 replaceTableValue，理由见其注释（replaceValue 会截在花括号里的逗号；
     // 而参数**不含花括号**——含了就写出嵌套表，缺陷 B 的根因，函数内有形状自检）。
@@ -572,6 +577,10 @@ void writeSyntheticRuntimeLua(const std::string& outDir, const ProfileOpts& o)
             + std::to_string(o.size[1]) + " },\n"
           "  win_size = { 800, 600 }, show_after = -1, present_mode = \"immediate\",\n"
           "  ui_font = \"\", ui_font_size = 18.0,\n"
+          // 合成 profile 没有 rtgi 块 ⟹ 没有实时链；而 denoise_shape/denoise_split_tail 的
+          // 代码默认是 true 且蕴含 gi.realtime ⟹ 不钉死就启动即失败（特性计划拒绝落图）。
+          // 这与 qa/configs/analytic/runtime.lua 自己的选择同值同理由（2026-11-22 默认翻转后）。
+          "  rtgi = { denoise_shape = false, denoise_split_tail = false },\n"
           + fsrLua
           + "}\n");
 }
@@ -769,11 +778,17 @@ std::string makeProfile(const std::string& outDir, const ProfileOpts& o)
         requireLuaSyntax(outDir);
         return outDir;
     }
-    // 合成路径：render_graph 整拷 → 两份 json → runtime / diagnostics / shadow / scene 逐份写。
+    // 合成路径：render_graph 整拷 → 三份 json/lua → runtime / diagnostics / shadow / scene 逐份写。
     writeSyntheticRenderGraphLua(outDir);
     for (const char* j : {"log_level.json", "shaderRefLogLevel.json"})
         fs::copy_file(profileTemplate() + "/" + j, outDir + "/" + j,
             fs::copy_options::overwrite_existing);
+    // sim.lua：时间三键（fixed_hz / max_sub_steps / frame_delta_clamp_seconds）是**必填**，
+    // 缺文件 = 引擎启动失败（2026-12-18 `imgqa swim --evssm` 实测：
+    // `[ConfigLoadFailed] sim config … cannot open file`）。模板里有这份，整拷即可；
+    // 本行之前合成 profile 一直缺它，凡是走合成路径且不带很短的运行窗口的命令都会撞。
+    fs::copy_file(profileTemplate() + "/sim.lua", outDir + "/sim.lua",
+        fs::copy_options::overwrite_existing);
     writeSyntheticRuntimeLua(outDir, o);
     writeSyntheticDiagnosticsLua(outDir, o);
     writeSyntheticShadowLua(outDir, o);  // 阴影门（整段实现见该函数注释）

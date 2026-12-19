@@ -130,6 +130,28 @@ export struct WetTuning {
 };
 
 /**
+ * 水体掩码形状的上限 = `WaterParamsBlock::maskShapes` 的元素数（P1-E2）。
+ * 改它要同步 shader 契约 + `scene_forward_schema.lua` + 生成物（`just reflect`）。
+ */
+export inline constexpr uint32_t kWaterMaskShapeCapacity = 7;
+
+/**
+ * 水体掩码的一个形状（P1-E2）：世界 XZ 平面上的「胶囊」= 线段 a→b 膨胀 radius。
+ * a == b 即圆盘（半径 radius）。掩码 = 全部有效形状的并集（软边由 `WaterTuning::maskFeather`
+ * 给）。半径 <= 0 的槽不参与（空槽）。
+ *
+ * 坐标是**世界空间**；`fillWaterParams` 写 scene data 时减渲染原点的 xz（与水位减 origin.y
+ * 同一条纪律：shader 的世界点都在渲染原点空间）。
+ */
+export struct WaterMaskShape {
+	float ax = 0.0f;  ///< 线段起点 x（世界）
+	float az = 0.0f;  ///< 线段起点 z（世界）
+	float bx = 0.0f;  ///< 线段终点 x（世界；= ax 即圆盘）
+	float bz = 0.0f;  ///< 线段终点 z（世界；= az 即圆盘）
+	float radius = 0.0f;  ///< 半径（米）；<= 0 = 空槽
+};
+
+/**
  * 水面 v0 的参数（configs/runtime.lua `water` 块；用户 2026-12-09 拍板）。
  *
  * ## v0 是什么 / 不是什么
@@ -140,7 +162,7 @@ export struct WetTuning {
  *
  * ## 默认值唯一真相源
  *
- * 本结构体成员初始化值 = `WaterParamsBlock` 六个 vec4 的默认值；shader 侧**不留 fallback
+ * 本结构体成员初始化值 = `WaterParamsBlock` 各 vec4 的默认值（P1-E2 起 16 个，含掩码）；shader 侧**不留 fallback
  * 常量**（同 `SsrTuning` / `WetTuning` 纪律）。生产者 = `fillWaterParams`（可测接缝），
  * 字节布局 = `scene_forward_schema.lua` 的 `WaterParamsBlock` + `just reflect` 生成物。
  *
@@ -176,6 +198,10 @@ export struct WaterTuning {
 	float depthScale = 3.0f;          ///< 浅→深水色混合距离（米）
 	float foamDepth = 0.15f;          ///< 岸线泡沫深度阈值（0 = 关）
 	float foamStrength = 0.35f;       ///< 岸线泡沫强度
+	/// 水体掩码形状（E2）：只在并集内合成水；空数组 = 掩码关闭（旧行为 = 无限水平面）。
+	/// 单一真相源在资产侧（水域定义），配置逐形给出；引擎不硬编码任何场景常量。
+	std::array<WaterMaskShape, kWaterMaskShapeCapacity> maskShapes{};
+	float maskFeather = 0.4f;         ///< 掩码软边宽度（米；岸线过渡）
 };
 
 /**
@@ -400,6 +426,22 @@ export enum class AaMode {
 	off,  // 默认 = 出厂态：无 TAA 无 FSR（红线 A 那张图 `fdece9d0…`）
 	fsr,  // FSR3-upscaler 做抗锯齿（隐含打开速度场，见 RuntimeConfig::velocityField）
 	taa,  // 自研 TAA 做抗锯齿（图形态开关 = 本键推导，scene.lua `taa` 块只剩调参）
+};
+
+/**
+ * **tonemap 曲线档**（configs/runtime.lua `tonemap.curve`，P1-F1）：两态互斥，选的是
+ * **哪份 SPV**（`rgl_shader_specialize` 的泛型特化），不是运行期分支。
+ *
+ * - `aces`（默认）= Narkowicz ACES 近似，出厂红线锚用的那份 SPV，逐位不变；
+ * - `filmic` = 自有 filmic（AgX-like：pivot 0.18 保持 + 抬趾 + 指数肩，数学与命名理由
+ *   在 `shaders/tonemap.frag.slang` 的「可选曲线档」段）。**不是标准 AgX**。
+ *
+ * 为什么是 enum 而不是布尔/字符串到处比：同 `AaMode`——一个槽位只有一个值，拼错值在解析期
+ * fail-fast（`runtime_config_failfast.cppm::applyTonemapCurveKey`），消费侧只比枚举。
+ */
+export enum class TonemapCurve {
+	aces,    // 出厂默认
+	filmic,  // 可选档（对齐档标定用；不改出厂默认）
 };
 
 /**
@@ -706,6 +748,13 @@ export struct RuntimeConfig {
 	 * taa 态 = 原 `scene.lua taa.enabled` 的语义（`aa.taa` 落不落图的图形态开关）。
 	 */
 	AaMode aa = AaMode::off;
+	/**
+	 * tonemap 曲线档（configs/runtime.lua `tonemap.curve`，P1-F1）：决定 tonemap pass 选哪份
+	 * SPV（`TonemapSdr`/`TonemapScRgb` 或 `TonemapFilmicSdr`/`TonemapFilmicScRgb` 泛型特化，
+	 * 选处在 `ShaderRegistry::findSpecBase`）。缺键/缺块 = `aces` = 出厂红线锚那份，逐位不变；
+	 * 未知值 = 解析期 fail-fast（`applyTonemapCurveKey`）。语义与命名理由 → `TonemapCurve`。
+	 */
+	TonemapCurve tonemapCurve = TonemapCurve::aces;
 	/// fsr 态的两枚**调参**（configs/runtime.lua 嵌套块 `fsr = { temporal, jitter }`），
 	/// 只在 aa == fsr 时被消费；其余态下它们是无人读的默认值。
 	/// 默认 true/true = FSR 的**设计点**（vendor 累积历史 + 亚像素抖动）——纯空间是
@@ -1232,7 +1281,7 @@ export struct RuntimeConfig {
 	 * `rtgiSurfaceProbesConsume` 那条同族裁决）。
 	 *
 	 * ⚠ **门开态验收**：`just shot --start-frame 64` 钉住绝对帧号后逐位可复现（当代锚
-	 * `649ede97e5f6d2f7`）；判定 = SSIM ≥ 标定档 + 逐位哈希旁证（债-196），另加零 VVL error
+	 * `35a0a30d2c01cddd`）；判定 = SSIM ≥ 标定档 + 逐位哈希旁证（债-196），另加零 VVL error
 	 * 与逐 pass GPU 毫秒读数。`just gates` 第五步 `rtgi-gate-on` 已在门禁中，吃的是出厂实时档。
 	 * 锚与配方 → `configs/runtime.lua` 本键注释 + `docs/还债总账.md` 红线块。
 	 */

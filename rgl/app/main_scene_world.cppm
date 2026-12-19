@@ -450,7 +450,7 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	//（规范化快照/动作/跟随槽见 wireInputContexts）
 	wireWindowContexts(registry, pre);
 	// wx 外壳命令/状态面（main:cell_map_ui 的交互驱动与 main:wx 共用同一枚）；
-	// 必须在 wireHotReload（→ wireCellMapDrain）之前进 ctx。
+	// 必须在 wireCellMapStartup（发布模式/资产表读它）与 wireHotReload（→ wireCellMapDrain）之前进 ctx。
 	if (editorUi)
 		registry.ctx().emplace<std::shared_ptr<EditorUiLink>>(editorUi);
 	if (editorProtocol)
@@ -791,7 +791,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	// 条目全按需建（画不画 = entity 有无，数据驱动）——模型 / proc_* 预设条目 C1 期
 	// addModelEntry、天空盒/光源条目各自前提满足时建。
 	// 先于 Renderer 构造（Renderer 持引用）
-	ShaderRegistry shaderRegistry(vkDevice, vkResources, sceneData, env, assetTable, configs.scene.pipelines, vkSwapchain.isScRgb());
+	ShaderRegistry shaderRegistry(vkDevice, vkResources, sceneData, env, assetTable, configs.scene.pipelines, vkSwapchain.isScRgb(), configs.runtime.tonemapCurve);
 	// Phase 6 批次 3：渲染意图图 = configs/render_graph.lua（选路见下）；
 	// compileRenderGraph 校验 + barrier 布局链推导，任何图错误启动期
 	// 报错退出（Renderer 构造校验器兜底执行器可解析性）。
@@ -833,7 +833,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	//    （wireSceneEnvContexts 早于此处）——漏了就等于出厂 AO 强度回到引擎默认 0。
 	//    门关（无 sidecar scene 段）= 一条都不改。
 	// ② CellMap 编辑器的可摆放资产目录（sidecar `asset.size` → registry.ctx()）：还多一条
-	//    时序契约 = 必须在 wireHotReload → wireCellMapDrain 之前（那条才从 ctx 取目录建池）。
+	//    时序契约 = 必须在 wireCellMapStartup 之前（它才从 ctx 取目录建池）。
 	//    没有任何 size 登记 = 不建目录 = 编辑器回落它的硬编码原型表（出厂 mesh_cell 场景
 	//    因此逐位不变）。
 	applySidecarDerivedFacts(configs.scene, assets, registry);
@@ -876,7 +876,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	// C2/C2b：场景实体注册（模型/预设/灯）+ 实例矩阵槽容量契约
 	registerSceneEntities(registry, assets, configs.scene, vkResources, assetTable);
 	// P5：基础风格适配层基线（SceneEnv/主光/环境来源/可隐藏建筑组房间中心）。必须在实体
-	// 注册之后（Light/CullSphere 才齐）、wireCellMapDrain 的首个 doc 应用之前捕获。
+	// 注册之后（Light/CullSphere 才齐）、wireCellMapStartup 的首个 doc 应用之前捕获。
 	captureCellStyleBaseline(registry, configs.scene, assetTable, &vkDevice, &vkResources, &env);
 	// 骨骼动画 B1b/B2：容量 + clip 存在性启动预检（本体在 main:animation 分区，门关零开销）
 	precheckAnimation(registry, assetTable, configs.runtime, configs.scene);
@@ -900,6 +900,13 @@ int runSceneWorld(SceneWorldIo& io) {
 	finalizeMeshletCullGraph(configs.runtime, graphCapability, registry,
 		meshletAssembly.cullService.get(), graphResult);
 
+	// 画质提升计划 A1：CellMap 首版 doc 必须在下面这串 RT 启动 pass **之前**应用。
+	// 为什么是这里（而不是更早/更晚）：更早会波及与 RT 无关的启动消费者（物理刚体、阴影
+	// proxy 钉段表、meshlet 表都读 Transform），更晚则 TLAS 实例矩阵、RTGI 探针/网格烘焙、
+	// RTAO 与 RT 阴影射线已经按摆放前的场景定型。放在这一段 = 只改 RT 启动 pass 看到的
+	// Transform 与基础风格环境。前提已在上方成立：captureCellStyleBaseline（风格基线必须先于
+	// doc 投影）与 registerSceneEntities（建池要读 MeshRef 分布）。没有 doc 时本行一行不接。
+	wireCellMapStartup(registry);
 	// 启动期**光追离线 pass 的依赖序**（TLAS 装配 → 探针 → 网格烘焙 → GT → 表面探针
 	// 阶段 1/2/3 → GT 表面档）。自本函数搬出：`main()` 实测 120/120 代码行贴线，而这一串
 	// 是一个完整的生命周期阶段，五条时序契约现在集中在 `runRtgiStartupPasses` 的文件头

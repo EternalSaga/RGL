@@ -237,6 +237,32 @@ float3 shadeAmbient(TextureCube<float4> envMap, SamplerState envSampler,
     return ambientConstant * albedo * (1.0 - metallic) * aoVisibility * diffuseWeight;
 }
 
+/// 环境镜面项（IBL specular）**单独**取出，供 SSR 命中处相减。
+///
+/// 为什么是「调同一个 shadeAmbient」而不是另写一份镜面算式：SSR 在 post-lighting 阶段拿不到
+/// light pass 的中间量，只能重算「light 加进 scene_hdr 的那一项」再减掉。重算的任何一个口径
+/// 漂了（植被归零、clearcoat 的能量守恒缩放与追加项、sheen 追加项、metallic 的强制电介质、
+/// roughness 钳制）都会让减法与加法不相消：轻则双计偏亮，重则反射到暗物时整块过暗。
+/// 本项目已经因为「两份实现 + 严格同源注释」踩过坑（见文件头），所以相减方必须**调用**
+/// 同一函数，而不是维护第二份镜像。
+///
+/// 数学上它精确等于 light 的镜面部分：`shadeAmbient` 的漫反射项带 `diffuseWeight` 因子，
+/// 传 0 时该项是 IEEE 精确的 `+0`（`x * 0.0 == ±0`，且 `0 + spec == spec`），剩下的正是
+///   `spec·(1 − cc·Fcc) + cc·envSpec_cc + sheen·envSpec_sheen`，再乘 `env.intensity`。
+/// clearcoat 的能量守恒会缩放**整个** ambient（含漫反射）——所以不能只截取「基础镜面」那
+/// 一项，必须让同一个函数体执行完再取结果；`aoVisibility` 只乘漫反射，传 1.0。
+/// `env.mipRange == 0`（env 未上传）时 shadeAmbient 走常 ambient 回落分支，返回
+/// `ambientConstant·…`，传 `ambientConstant = 0` ⟹ 恰为 0 = light 也没加任何镜面项。
+/// @param roughness 调用方须传 **light.frag 口径的钳制后**粗糙度（clamp 到 [0.04, 1]）。
+/// @param metallic  调用方须传 light.frag 口径的金属度（clamp 后、`forcesDielectric()` 归零后）。
+float3 ambientSpecularOnly(TextureCube<float4> envMap, SamplerState envSampler,
+                           float3 N, float3 V, float3 albedo, float metallic, float roughness,
+                           MaterialClass mc, EnvParams env, ObjectMaterialExt ext)
+{
+    return shadeAmbient(envMap, envSampler, N, V, albedo, metallic, roughness, mc, env,
+                        float3(0.0), 1.0, 0.0, ext);
+}
+
 // 直接光多灯循环（Phase 8 ③）：灯数组 = scene data 尾区 GpuLight[]；point（type=1）线性衰减
 // 1-dist/range、dir（type=0）无衰减。count=0 回落 @0 头单灯（无显式 Light entity 的旧默认场景
 // 行为，保直接光不丢）。

@@ -460,6 +460,12 @@ void testDiffStructMetric(Checker& c)
             std::to_string(st.p10) + "/" + std::to_string(st.p50) + "/" + std::to_string(st.p90));
         c.chk("diffstruct：p90/p10 = 9.0（结构对比度 = 本判据的主读数）",
             st.ratioFinite && std::abs(st.ratio - 9.0) < 1e-9, std::to_string(st.ratio));
+        // ⑤ 全图 |Δ|：100 px 上 Δ = 0.01…1.00 ⟹ mean = 0.01·5050/100 = 0.505、max = 1.00。
+        //    变异红线：把累加挪进 ε 的 continue 之后（mean 变 0.505、max 仍 1.00 但同图自比时
+        //    两读数全 0 而分母错）或 max 初值取负，本条立刻红。
+        c.chk("diffstruct：全图 |Δ| mean=0.505 max=1.00（含 ε 之下的能量/尾部读数）",
+            std::abs(st.meanAbs - 0.505) < 1e-12 && std::abs(st.maxAbs - 1.00) < 1e-12,
+            std::to_string(st.meanAbs) + "/" + std::to_string(st.maxAbs));
         c.chk("diffstruct：无变暗像素时 minDarkDelta = 0（不是 -inf、不是未初始化）",
             st.minDarkDelta == 0.0);
     }

@@ -533,6 +533,9 @@ std::vector<SubcommandSpec> allSpecs()
     // 既有条目之间。它排在最后也是有意的：这台仪器**不是**画质判据（`imgqa refuse ssim` 写着它的
     // 边界），放在表尾而不是放在 diffblock 旁边，免得 -h 的邻接关系被读成「两个判据可以互换」。
     append(ssimSpecs());
+    // `luma-stats` 追加在表尾（正文住 `cli_table_luma.cpp`）：P1-F1 的亮度分布读数，
+    // 与 ssim 同族（场景无关、吃磁盘 PNG、只出数），但没有任何判据线。
+    append(lumaStatsSpecs());
     // `rawdiff` 追加在表尾（正文住 `cli_table_rawdiff.cpp`）：同各段的理由——-h 顺序只是打印序，
     // 不插进既有条目之间。它紧挨 ssim 是刻意的：ssim 比的是 8-bit PNG 相似度，本条比的是 raw
     // 容器逐位差 + 自校准地板（债-199 实测那 1 ULP 前者看不见、后者看得见）。

@@ -17,7 +17,7 @@ module;
  *
  * 它**不**是第二份业务状态 owner：模式集合住 `ModeStack`，裁决住 `ControlDispatcher`，
  * play 运行态住 Lua；本类只按帧序把它们串起来。没有 `EditorProtocol` 的路径根本不创建它
- * （`wireCellMapDrain` 里判），普通运行/探针行为不变。
+ * （`wireCellMapStartup` 里判），普通运行/探针行为不变。
  */
 export module main:mode;
 

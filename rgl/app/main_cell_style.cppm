@@ -342,6 +342,19 @@ export void setCellStyleRtgiSkyFrozen(entt::registry& registry, bool frozen) {
 }
 
 /**
+ * 当前**生效**的环境来源 HDR 路径（`CellStyleState` 的只读投影；空 = 适配层未装配）。
+ *
+ * 消费者 = RTGI 启动期天空表的来源判据（main:rtgi_boot）。天空表与 env cubemap 必须同源：
+ * 首版 doc 在 RT 装配之前应用（main:scene_world 的启动序），style 若换了 HDR，env 已是新的，
+ * 天空表再读 scene.lua 的静态值就会让 GI 与可见环境各指一份（静默分叉）。
+ * 只在装配期/帧边界读（单线程），不跨帧缓存。
+ */
+export std::string cellStyleEnvSource(entt::registry& registry) {
+	const auto* state = registry.ctx().find<CellStyleState>();
+	return state != nullptr ? state->currentEnvHdr : std::string{};
+}
+
+/**
  * 安装剖视隐藏槽位投影（postCamera 尾部追加；不覆盖已有物理/玩法/音频钩子）。
  * 必须在实体注册与 `captureCellStyleBaseline` 之后、帧循环之前调用一次。
  * 投影时机 = cameraSystem 之后、renderlist 之前：编辑器改风格或相机移动同帧生效。

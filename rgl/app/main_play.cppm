@@ -124,7 +124,8 @@ void registerPlayHook(entt::registry& rg) {
 }  // namespace
 
 /**
- * 装配期接线（由 `main:cell_map` 的 `wireCellMapDrain` 在会话与池都建好之后调用）。
+ * 装配期接线（由 `main:cell_map` 的 `wireCellMapDrain` 在 `wireCellMapStartup` 建好会话与池
+ * 之后调用）。
  * 门关（ctx 里没有 `PlayRequest`）= 一行都不做；缺任何一件事实 = warn 点名 + 不接线。
  * @param registry 场景 registry（读 PlayRequest；写 PlayScript / PlayProbeInput ctx、
  *                 挂 AnimationState、占 postCamera 帧槽）

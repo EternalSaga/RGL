@@ -558,7 +558,7 @@ void writeGpuLight(const Light& L, const glm::dvec3& origin, GpuLight& G) {
 	// ⟹ 灯这一侧的两个出口结构上同空间）；绝对层不出 GPU。
 	G.position = glm::vec4(toRelative(L.position, origin), 0.0f);
 	G.color = glm::vec4(L.color * L.intensity, 0.0f);
-	G.params = glm::vec4(L.range, static_cast<float>(L.type), 0.0f, 0.0f);
+	G.params = glm::vec4(L.range, static_cast<float>(L.type), L.radius, 0.0f);
 }
 
 }  // namespace

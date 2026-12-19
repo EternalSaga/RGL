@@ -171,20 +171,29 @@ bool graphDrawsTransparentSegment(std::span<const RgPassPlan> passes) {
 }
 
 /** FSR 色输入优先级链（实现；链的语义与它的历史事故 → render_graph.cppm 接口注释）。
- *  🔴 四档序 = `assembleHdrAoChain` 的 tonemap 色输入链**逐档同序**，两处必须一致；
- *  单测以「四枚附件在/不在的 16 种组合」钉住两者同解（见 tests/test_render_graph 组 10）。 */
+ *  🔴 五档序 = `assembleHdrAoChain` 的 tonemap 色输入链**逐档同序**，两处必须一致；
+ *  单测以「五枚附件在/不在的 32 种组合」钉住两者同解（见 tests/test_render_graph 组 10）。 */
 std::optional<RgFsrColorInput> graphFsrColorInput(
 	std::span<const RgCompiledAttachment> attachments) {
 	// 优先级链本体（收口前在 `Renderer::initFsr` 里是三次按名现查 + 两次比较）。
 	// 逐位不变式：ao_applied 在 → 取它且 baseSpace=false；否则 taa_out 在 → 取它且
 	// baseSpace=true（taa_out 自批 13.5 起已在基空间）；否则 ssr_applied → baseSpace=false
 	// （它由 scene_hdr 合成而来，抖动还在）；否则 scene_hdr → baseSpace=false。
+	// P1-E1：水面是链尾 —— 它逐像素重混但**不重投影** ⟹ 输出保留输入那一档的抖动相位；
+	// 输入 = 它下面优先级最高的存在档，而链上只有 taa_out 是基空间。所以 water_out 的
+	// baseSpace = 「ao_applied 不在 且 taa_out 在」。FSR 真生效时 aa 槽必为 aa.fsr ⟹ TAA
+	// 不在图里、ao_apply 在 ⟹ 实际恒非基空间；这里按纯函数契约把任意组合也答对。
+	if (const auto water = graphAttachmentSlot(attachments, kWaterOutName)) {
+		const bool inputBaseSpace = !graphAttachmentSlot(attachments, kAoAppliedName)
+			&& graphAttachmentSlot(attachments, kTaaOutName).has_value();
+		return RgFsrColorInput{.slot = *water, .baseSpace = inputBaseSpace};
+	}
 	if (const auto ao = graphAttachmentSlot(attachments, kAoAppliedName))
 		return RgFsrColorInput{.slot = *ao, .baseSpace = false};
 	if (const auto taa = graphAttachmentSlot(attachments, kTaaOutName))
 		return RgFsrColorInput{.slot = *taa, .baseSpace = true};
 	// 🔴 这一档是 2026-10-16 补的**漏档修复**：`initFsr` 的原始三档链没有 `ssr_applied`，
-	// 而装配层的四档链有 ⟹ 图里有 `ssr_applied` 而链头落不到它时，tonemap 读 `ssr_applied`
+	// 而装配层的链有 ⟹ 图里有 `ssr_applied` 而链头落不到它时，tonemap 读 `ssr_applied`
 	// 而 FSR 读 `scene_hdr` = **SSR 整条静默丢掉**（不报错、VVL 不抓、症状只是"SSR 没生效"）。
 	//
 	// 🔴 **债-129 S3-A 之后本档已不可达**（补漏的那次改动与 S3-A 同一天，S3-A 把它的触发
@@ -198,9 +207,9 @@ std::optional<RgFsrColorInput> graphFsrColorInput(
 	//  图里有 `ao` 附件 → `ao_applied` 在链头，本档轮不到；图里没有 → compile 硬拒、**进程起
 	//  不来**。（运行期 `declarePass` 只能**增**附件、摘不掉 `ao_applied`，也造不出本形态。）
 	//
-	// ⚠ **仍然保留这一档，别顺手删**：① 装配层 `assembleHdrAoChain` 的 tonemap 链是四档，两条
+	// ⚠ **仍然保留这一档，别顺手删**：① 装配层 `assembleHdrAoChain` 的 tonemap 链与它同序，两条
 	//  链必须**结构同序**，删了就重新打开上面那个漏档洞；② 「不可达」是**装饰门控**的性质而不是
-	//  链的性质，门控会变（S3-A 本身就是同一条链上门控变过一次的反例）；③ 16 组合表把本档当
+	//  链的性质，门控会变（S3-A 本身就是同一条链上门控变过一次的反例）；③ 32 组合表把本档当
 	//  纯函数契约在测，链的正确性不依赖可达性。
 	if (const auto ssr = graphAttachmentSlot(attachments, kSsrAppliedName))
 		return RgFsrColorInput{.slot = *ssr, .baseSpace = false};

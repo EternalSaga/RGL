@@ -208,8 +208,8 @@ export struct CompiledGraphResult {
 	/// 是**串联**关系（SSR 先合成、TAA 后滤波），不互斥。判据全文 → `shaders/ssr_trace.frag.slang`。
 	bool ssrDecorated = false;
 	/// 水面 v0 compute pass 是否落图（门 `water.enabled` 且 `planWater` 未拒绝）。装配层据此
-	/// 决定 water_out RT / `tonemap_water` 变体条目 / WaterPass 节点体是否领建；v0 与
-	/// TAA/SSR/ao_apply 互斥（plan 在 activeFeatures 里看到它们就拒绝）。
+	/// 决定 water_out RT / `tonemap_water` 变体条目 / WaterPass 节点体是否领建；水面是后处理
+	/// 链尾（TAA/FSR/SSR/ao_apply 之后、tonemap 之前），读 tonemap 的当前色输入。
 	bool waterDecorated = false;
 	/// 标准透射（P2b）是否落图：场景有 transmission>0 的 primitive（builtinIntent 自动激活）
 	/// 且 `planMaterialTransmission` 未拒绝。装配层据此决定 transmission_color RT 的
@@ -881,7 +881,7 @@ export void applySceneDefaultsFromSidecars(SceneConfig& scene, const UploadedAss
  * 视觉 = 原生 = 那三枚数}`；一条都没有 ⟹ **不 emplace**（ctx 里根本没有这个类型）
  * ⟹ `main:cell_map` 回落它的硬编码原型表。
  * 🔴 调用时序契约 = `uploadModelAssets` **之后**（profile 与 assetIds 都是它的产物）、
- * `wireHotReload`（→ `wireCellMapDrain`）**之前**（那条才从 ctx 取目录建摆放池）。
+ * `wireCellMapStartup` **之前**（它才从 ctx 取目录建摆放池）。
  * @note 多 primitive 资产**必须**登记 sidecar `asset.groupId`，否则 **抛**（拒启动并点名文件）：
  *       没有显式组标志就会按图元裂成多池、每条摆放只吃到第一个 asset id，症状是"一半资产停在
  *       装配期位姿"——登记错了要炸在登记处，不静默降级。目录内 groupId 重复同样抛（点名两者）。
@@ -1712,16 +1712,31 @@ export void wireHotReload(entt::registry& registry);
 export void wireParamPanel(entt::registry& registry, AssetTable& assets);
 
 /**
- * CellMap 编辑器**唯一**的引擎侧接线（定义在 main:cell_map，由 wireHotReload **末尾**调用，
- * 排在文件热重载之后）；旧 4×4 编辑器已随 P2b-2c 删除。
- * `cellMapDocPresent()` 为真时装配期装载 `configDir()/data/cell_map.lua` → 按 `MeshRef.asset`
- * 建摆放池 → `CellMapSession` 发布首版 → 帧首 driver/probe → takeDoc → parseCellMap →
- * applyCellMap → publishApplyReport，再按 view.docGeneration ≤ 已应用 doc 序号把选中
- * （摆放 id → bindings → objectSlot）写进 SelectedObject。没有 doc = 纯 scene.lua 场景，不接线。
+ * CellMap 装配期接线第一段（定义在 main:cell_map，由 main:scene_world 在
+ * `captureCellStyleBaseline` 之后、RT 装配之前调用一次）；旧 4×4 编辑器已随 P2b-2c 删除。
+ * `cellMapDocPresent()` 为真时装载 `configDir()/data/cell_map.lua` → 按 `MeshRef.asset`
+ * 建摆放池 → `CellMapSession` 发布首版 → **就地应用首版**（摆放写进 ECS Transform、
+ * 基础风格投影到 SceneEnv / 主光 / 环境来源）→ 会话状态入 ctx。
+ * 🔴 **为什么必须在 RT 装配之前**：TLAS 实例矩阵、RTGI 探针/网格/SH9/天空表、RTAO、
+ * contact_shadow rt、point_shadows rt 全是启动期一次性 pass，它们在 `runRtgiStartupPasses`
+ * 里建好；晚一步应用，它们消费的就是 scene.lua 的初始实体（池子全停在原点），而不是摆放后的
+ * 村庄（画质提升计划 A1 的根因，读数 = `rtgiTlasReconcile` 的残差 1.575e+01）。
+ * 没有 doc = 纯 scene.lua 场景，不接线（通道也不进 ctx）。
+ * @param registry 场景 registry（写 EditorChannel / 会话状态 ctx）
+ */
+export void wireCellMapStartup(entt::registry& registry);
+
+/**
+ * CellMap 编辑器**唯一**的引擎侧接线第二段（定义在 main:cell_map，由 wireHotReload **末尾**调用，
+ * 排在文件热重载之后）：从 ctx 取第一段建好的会话状态 → 试玩接线 → 追加帧首 drain。
+ * 帧首 driver/probe → takeDoc → parseCellMap → applyCellMap → publishApplyReport，再按
+ * view.docGeneration ≤ 已应用 doc 序号把选中（摆放 id → bindings → objectSlot）写进
+ * SelectedObject。首版已由 `wireCellMapStartup` 应用（lastAppliedDocGen 已推进，不重复）。
+ * 没有会话状态 = 没有 doc 或启动期接线失败，一行不接。
  * 🔴 与文件热重载门无关：`config_reload` 默认关，但编辑器画面必须由 doc 驱动，所以无论门
  * 开关都接；装配时追加到 ConfigReloadHook 链尾（无钩子则自己 emplace），且排在文件热重载
  * 之后——doc 投影压过配置驱动的写入。
- * @param registry 场景 registry（写 EditorChannel ctx + ConfigReloadHook 挂点）
+ * @param registry 场景 registry（读第一段的会话状态；写 ConfigReloadHook 挂点）
  */
 export void wireCellMapDrain(entt::registry& registry);
 

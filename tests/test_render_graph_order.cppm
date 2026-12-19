@@ -87,23 +87,25 @@ RuntimeConfig legalBaseRuntime() {
 	return runtime;
 }
 
-/** aa=taa 档 + 链上四枚全开（ssr / velocity / velocity_skinned / aa.taa 同时生效）。 */
+/** aa=taa 档 + 链上特性全开（ssr / velocity / velocity_skinned / aa.taa / water 同时生效）。 */
 RuntimeConfig taaChainRuntime() {
 	auto runtime = legalBaseRuntime();
 	runtime.aa = AaMode::taa;
 	runtime.ssrEnabled = true;
 	runtime.velocityField = true;
 	runtime.velocityObjectMotion = true;
+	runtime.water.enabled = true;
 	return runtime;
 }
 
-/** aa=fsr 档 + 链上四枚全开（ssr / velocity / velocity_skinned / ao_apply 同时生效）。 */
+/** aa=fsr 档 + 链上特性全开（ssr / velocity / velocity_skinned / ao_apply / water 同时生效）。 */
 RuntimeConfig fsrChainRuntime() {
 	auto runtime = legalBaseRuntime();
 	runtime.aa = AaMode::fsr;
 	runtime.ssrEnabled = true;
 	runtime.velocityField = true;
 	runtime.velocityObjectMotion = true;
+	runtime.water.enabled = true;
 	return runtime;
 }
 
@@ -137,9 +139,25 @@ const OrderEnv& orderEnv(ChainEnv which) {
 	return which == ChainEnv::taa ? kTaa : which == ChainEnv::fsr ? kFsr : kDiag;
 }
 
+/** 测试用 plan provider：把 C++ `planWater` oracle 挂到 water（生产 owner 是 Lua，本文件测目录次序）。 */
+class WaterOracleProvider final : public RgPlanProvider {
+public:
+	RgFeaturePlanFn resolve(std::string_view featureId) const override {
+		if (featureId == "water")
+			return planWater;
+		return {};
+	}
+};
+
+/** 进程内唯一实例（adopt 只借用，不持有）。 */
+const RgPlanProvider* waterOracle() {
+	static const WaterOracleProvider kProvider;
+	return &kProvider;
+}
+
 /** 走目录入口落图（次序拒绝 = `orderConflict` 只从这里出）。 */
 RgRefusal adoptWith(const OrderEnv& env, RgGraphDesc& desc, std::string_view feature) {
-	return adoptFeature(desc, env.catalog, env.state, env.report, feature);
+	return adoptFeature(desc, env.catalog, env.state, env.report, feature, {}, waterOracle());
 }
 
 // ─────────────────────────── 夹具：图观察与比较 ───────────────────────────
@@ -227,8 +245,8 @@ struct OrderRow {
 /**
  * 矩阵行（覆盖目录里可配成"错误序"的链边：`velocity.after∋ssr`、
  * `aa.taa.after∋{ssr,velocity,velocity_skinned}`、`ao_apply.after∋{ssr,velocity,
- * velocity_skinned}`，以及 §7 T9b 的诊断边 `highlight.after∋picking`、
- * `highlight.before∋{ssr, aa.taa}`）。
+ * velocity_skinned}`、`water.after∋{ssr,aa.taa,ao_apply}`（P1-E1 链尾），以及 §7 T9b 的
+ * 诊断边 `highlight.after∋picking`、`highlight.before∋{ssr, aa.taa, water}`）。
  * ⚠ 几条**不凑**的边，各写清为什么不归本矩阵：
  *  - `velocity_skinned.after∋velocity`：矩阵要求"先手 B 单独落得成"，而
  *    `planVelocitySkinned` 的 prepass 写的就是 velocity 那张附件、velocity pass 不在图里时
@@ -237,7 +255,7 @@ struct OrderRow {
  *  - `aa.taa` ↔ `ao_apply`：同一个 aa 槽的替代项，互斥，不可能同时在图里。
  *  - `velocity.after∋gi.realtime`：要 RTGI 实时链在场 → `test_render_graph_feature_rtgi_plan.cppm`。
  *  - `highlight.before` 的其余三枚（velocity / velocity_skinned / ao_apply）：同一机制，
- *    由组 1 的集合断言覆盖，不逐条复制 SUBCASE。
+ *    由组 1 的集合断言覆盖，不逐条复制 SUBCASE（water 另有自己的一行）。
  */
 const std::vector<OrderRow>& orderRows() {
 	static const std::vector<OrderRow> kRows = {
@@ -249,11 +267,18 @@ const std::vector<OrderRow>& orderRows() {
 		{"velocity_skinned", "aa.taa", "velocity_skinned", "taa", ChainEnv::taa, {"velocity"}},
 		{"velocity_skinned", "ao_apply", "velocity_skinned", "ao_apply", ChainEnv::fsr,
 			{"velocity"}},
+		// P1-E1：水面在后处理链尾。三档分别代表 aa.taa / ssr / ao_apply（aa.fsr 无图内
+		// pass，它的次序是语义申报，落不到图上的见证）。
+		{"ssr", "water", "ssr", "water", ChainEnv::taa, {}},
+		{"aa.taa", "water", "taa", "water", ChainEnv::taa, {}},
+		{"ao_apply", "water", "ao_apply", "water", ChainEnv::fsr, {}},
 		// §7 T9b：诊断两条（picking 无边，只作为 highlight 的 after 前置）。
 		{"diagnostics.picking", "diagnostics.highlight", "picking", "highlight",
 			ChainEnv::taaDiagnostics, {}},
 		{"diagnostics.highlight", "aa.taa", "highlight", "taa", ChainEnv::taaDiagnostics, {}},
 		{"diagnostics.highlight", "ssr", "highlight", "ssr", ChainEnv::taaDiagnostics, {}},
+		// highlight 也必须先于水面（before 边；晚落 = 高亮写进一张没人读的图）。
+		{"diagnostics.highlight", "water", "highlight", "water", ChainEnv::taaDiagnostics, {}},
 	};
 	return kRows;
 }
@@ -376,11 +401,12 @@ WrongOrderOutcome adoptWrongOrder(const OrderEnv& env, const OrderRow& row,
 
 TEST_CASE("目录次序矩阵 1：链上 after / before / requires / provides 的逐条独立见证") {
 	const RgFeatureCatalog catalog = builtinFeatureCatalog();
-	// 期望的 `after` 全集（= 组 2 那七行的申报来源）。逐条读法：
+	// 期望的 `after` 全集（= 组 2 那些行的申报来源）。逐条读法：
 	//   velocity.after            ⟹ ssr 在 velocity 之前
 	//   velocity_skinned.after    ⟹ velocity_skinned 在 velocity 之后
 	//   aa.taa.after              ⟹ ssr / velocity / velocity_skinned 都在 aa.taa 之前
 	//   ao_apply.after            ⟹ 同前三枚都在 ao_apply 之前
+	//   water.after（P1-E1）       ⟹ TAA/FSR/SSR/ao_apply 都在水面之前（水面 = 后处理链尾）
 	struct Expect {
 		const char* id;
 		std::vector<std::string> after;
@@ -391,6 +417,7 @@ TEST_CASE("目录次序矩阵 1：链上 after / before / requires / provides �
 		{"velocity_skinned", {"velocity"}},
 		{"aa.taa", {"ssr", "velocity", "velocity_skinned"}},
 		{"ao_apply", {"ssr", "velocity", "velocity_skinned"}},
+		{"water", {"aa.taa", "aa.fsr", "ssr", "ao_apply"}},
 	};
 	for (const auto& want : kExpect) {
 		INFO("实现 " << want.id);
@@ -430,14 +457,14 @@ TEST_CASE("目录次序矩阵 1：链上 after / before / requires / provides �
 	// ── 诊断两枚（§7 T9b：两条边与「highlight 改由 compileFeatures 落图」同批落地）──
 	// picking 无边；highlight 两条：
 	//   after  = picking 先落（highlight 的 depth 来源要看得到它）；
-	//   before = 链上五枚等 highlight 先叠好场景色（taa/ssr 会把 tonemap 的色输入改走自己的输出）。
+	//   before = 链上六枚等 highlight 先叠好场景色（taa/ssr/water 会把 tonemap 的色输入改走自己的输出）。
 	// ⚠ 独立见证：期望值写在这里，不读被测码；删边/挪边当场红。
 	CHECK(implOf(catalog, "diagnostics.picking").after.empty());
 	CHECK(implOf(catalog, "diagnostics.picking").before.empty());
 	CHECK(sameAsSet(implOf(catalog, "diagnostics.highlight").after,
 		{"diagnostics.picking"}));
 	CHECK(sameAsSet(implOf(catalog, "diagnostics.highlight").before,
-		{"ssr", "velocity", "velocity_skinned", "aa.taa", "ao_apply"}));
+		{"ssr", "velocity", "velocity_skinned", "aa.taa", "ao_apply", "water"}));
 	// providesPasses 是 `checkAdoptionOrder` 认人的唯一依据（改名 = 边静默失效）。
 	CHECK(sameAsSet(implOf(catalog, "diagnostics.picking").providesPasses, {"picking"}));
 	CHECK(sameAsSet(implOf(catalog, "diagnostics.highlight").providesPasses, {"highlight"}));
@@ -546,6 +573,22 @@ TEST_CASE("目录次序矩阵 3：自敏感变异——删一条目录边错误�
 	CHECK_MESSAGE(lostBefore.firstAt > lostBefore.secondAt,
 		"删边后 highlight 落到了时域滤波之后（坏形态）");
 	CHECK(lostBefore.compiles);
+
+	// ⑧ P1-E1：`water.after` 的 aa.taa 边。删掉它 ⟹ 先 water 后 taa 不再被拒，
+	//    且 taa 真的落到水面之后（水面读不到 TAA 输出 = 链尾位置失效）。
+	const OrderRow waterRow{"aa.taa", "water", "taa", "water", ChainEnv::taa, {}};
+	CHECK(adoptWrongOrder(orderEnv(ChainEnv::taa), waterRow, orderEnv(ChainEnv::taa).catalog)
+		.refusal.code == RgRefusalCode::orderConflict);
+	RgFeatureCatalog lostWaterAfter = builtinFeatureCatalog();
+	eraseAfterEdge(lostWaterAfter, "water", "aa.taa");
+	const WrongOrderOutcome lostWater = adoptWrongOrder(orderEnv(ChainEnv::taa), waterRow,
+		lostWaterAfter);
+	CHECK_FALSE(lostWater.refusal.refused());
+	REQUIRE(lostWater.firstAt != std::string_view::npos);
+	REQUIRE(lostWater.secondAt != std::string_view::npos);
+	CHECK_MESSAGE(lostWater.firstAt > lostWater.secondAt,
+		"删边后 taa 落到了水面之后（坏形态）");
+	CHECK(lostWater.compiles);
 }
 
 }  // namespace RGL

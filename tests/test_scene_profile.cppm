@@ -117,7 +117,7 @@ TEST_CASE("scene_profile：合法档经 loadSceneConfig 合并（entities/太阳
 return {
   entities = { { type = "model", file = "models/m.glb" } },
   lights = {
-    { type = 1, position = { 13.18, 4.6, 3.24 }, color = { 1.0, 0.82, 0.6 }, intensity = 120, range = 18 },
+    { type = 1, position = { 13.18, 4.6, 3.24 }, color = { 1.0, 0.82, 0.6 }, intensity = 120, range = 18, radius = 0.5 },
     { type = 1, position = { 5.84, 4.2, -1.42 }, intensity = 60, range = 9 },
   },
   spin = false,
@@ -140,10 +140,13 @@ return {
 	CHECK(cfg->lights[1].color == glm::vec3(1.0f, 0.82f, 0.6f));
 	CHECK(cfg->lights[1].intensity == doctest::Approx(120.0f));
 	CHECK(cfg->lights[1].range == doctest::Approx(18.0f));
+	// 发光体半径（P2-H1 软点光阴影的输入）：写了就原值、没写 = 0 = 理想点光。
+	CHECK(cfg->lights[1].radius == doctest::Approx(0.5f));
 	CHECK(cfg->lights[2].type == 1u);
 	expectVec3(cfg->lights[2].position, glm::vec3{5.84f, 4.2f, -1.42f});
 	CHECK(cfg->lights[2].intensity == doctest::Approx(60.0f));
 	CHECK(cfg->lights[2].range == doctest::Approx(9.0f));
+	CHECK(cfg->lights[2].radius == 0.0f);
 	CHECK(cfg->lights[2].color == glm::vec3(1.0f, 0.98f, 0.95f));  // 缺省保留 Light 默认
 	CHECK_FALSE(cfg->lightsOverridden);  // 🔴 场景档绝不置这枚（sidecar 太阳合并的前提）
 	// spin / modelPath 镜像 / camera
