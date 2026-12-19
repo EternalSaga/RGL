@@ -377,3 +377,16 @@ float3 rtgiDiffuse(float3 P, float3 N, float3 albedo, float metallic, float2 pix
 {
     return lambertOutgoing(rtgiIrradiance(P, N, pixel), albedo, metallic);
 }
+
+/// 自发光烘焙探针消费门（scene data `reservedGi0.x`；CPU 真值 = `rtgi.emissive_bake` 且
+/// 烘焙/纹理装槽成功）。门关 = 调用方不采样那 9 张占位图（逐位不变）。
+bool rtgiEmissiveBakeReady()
+{
+    return readRtgiParams().reservedGi0.x > 0.5;
+}
+
+/// 自发光烘焙的漫反射出射 radiance（只含 emissive 发射面贡献，独立于主 GI 场/ReSTIR 出射）。
+float3 rtgiEmissiveDiffuse(float3 P, float3 N, float3 albedo, float metallic)
+{
+    return lambertOutgoing(rtgiEmissiveFieldIrradiance(P, N), albedo, metallic);
+}

@@ -911,6 +911,13 @@ export class ShaderRegistry {
 	void appendRtgiSurfaceSlots(RGL::PipelineBindings& b, const char* who);
 
 	/**
+	 * 把自发光烘焙探针场（binding 64..72）的 9 枚 3D 纹理槽追加进 PipelineBindings。
+	 * 与 appendRtgiSurfaceSlots 同一条「light / model 两条目成对追加」纪律；门关也绑 1×1×1
+	 * 占位（shader 按 `reservedGi0.x = 0` 不采样）。
+	 */
+	void appendRtgiEmissiveSlots(RGL::PipelineBindings& b, const char* who);
+
+	/**
 	 * 把一条 pipeline 规格对应的 mesh/fragment SPV 载入 ShaderEffect（SPV 路径来自 SceneConfig）。
 	 * @param spec 管线规格（meshSpv / fragSpv 相对路径）
 	 * @return 填好两阶段 SPV 的 ShaderEffect；任一路径加载失败抛 runtime_error（Error::describe）

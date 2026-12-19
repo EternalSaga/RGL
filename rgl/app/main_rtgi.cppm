@@ -10,7 +10,10 @@ import scene_context;  // MeshRef / MaterialRef / Transform
 import asset_table;    // MaterialAsset::baseColor / MeshAsset::vertexBuffer
 import rt_assembly;    // RtAssembly::tlasWorldMatrices
 import rtgi_bake;      // RtgiInstanceGeometry
+import rtgi_emissive_bake;  // buildEmissiveSamples / RtgiEmissiveSample / 采样预算
+import gltf_loader;    // GltfPrimitive::vertices（CPU 顶点源）
 import VmaRaii;        // VmaBuffer::getDeviceAddress（顶点池 BDA）
+import rllogger;       // 自发光样本采集读数
 
 namespace RGL {
 
@@ -142,6 +145,107 @@ std::vector<RtgiInstanceMask> collectRtgiInstanceMasks(const RtAssembly& rtAssem
 				"rtgi: TLAS 实例 {} 的 slot {} 没有实体领 MASK 判定——实例数组与 registry 视图不同序",
 				instanceCount, slot));
 	return masks;
+}
+
+namespace {
+
+/** 自发光采集用的逐实例描述（按 objectSlot 升序后消费）。 */
+struct RtgiEmissiveItem {
+	uint32_t slot;
+	uint32_t asset;
+	uint32_t material;
+	const Transform* tf;
+};
+
+/** assetId → CPU 图元指针（自发光采样入口；缺失在实例侧显式抛）。 */
+std::unordered_map<uint32_t, const GltfPrimitive*> emissivePrimitiveMap(
+	const UploadedAssets& uploaded) {
+	std::unordered_map<uint32_t, const GltfPrimitive*> map;
+	for (const auto& um : uploaded.models) {
+		if (!um.model)
+			continue;
+		const size_t n = std::min(um.assetIds.size(), um.model->primitives.size());
+		for (size_t i = 0; i < n; ++i)
+			map.emplace(um.assetIds[i], &um.model->primitives[i]);
+	}
+	return map;
+}
+
+/** 收集 registry 中的全实例，按 objectSlot 升序（确定性）。 */
+std::vector<RtgiEmissiveItem> collectEmissiveItems(entt::registry& rg) {
+	std::vector<RtgiEmissiveItem> items;
+	rg.view<MeshRef, MaterialRef, Transform>().each(
+		[&](const MeshRef& meshRef, const MaterialRef& matRef, const Transform& tf) {
+			items.push_back(RtgiEmissiveItem{meshRef.objectSlot, meshRef.asset,
+				matRef.material, &tf});
+		});
+	std::sort(items.begin(), items.end(),
+		[](const RtgiEmissiveItem& a, const RtgiEmissiveItem& b) {
+			return a.slot < b.slot;
+		});
+	return items;
+}
+
+/** 总表超预算时均匀抽样子集并放大面积（保总发射通量；确定性）。 */
+void compactEmissiveSamples(std::vector<RtgiEmissiveSample>& out) {
+	if (out.size() <= kRtgiEmissiveMaxSamples)
+		return;
+	const size_t n = out.size();
+	const size_t m = kRtgiEmissiveMaxSamples;
+	std::vector<RtgiEmissiveSample> compact;
+	compact.reserve(m);
+	const float gain = static_cast<float>(n) / static_cast<float>(m);
+	for (size_t k = 0; k < m; ++k) {
+		const size_t idx = static_cast<size_t>((static_cast<unsigned long long>(k) * n) / m);
+		RtgiEmissiveSample s = out[idx];
+		s.area *= gain;
+		compact.push_back(s);
+	}
+	out = std::move(compact);
+}
+
+}  // namespace
+
+/**
+ * 收集场景中材质 `emissive` 非零的图元实例，按面积分层采样成自发光发射面样本表
+ * （`RtgiEmissiveSample`，位置/法向已在 RT 原点空间；`rtOrigin` 在 double 域先减再收窄）。
+ * 每实例预算 `kRtgiEmissiveSamplesPerPrimitive`；总表超过 `kRtgiEmissiveMaxSamples` 时按
+ * 均匀抽样压缩并同比放大每样本面积（保总通量）。按 `objectSlot` 排序后产出 ⟹ 逐位确定。
+ * @param rtAssembly 已建 TLAS（取 rtOrigin）
+ * @param rg 场景 registry（MeshRef/MaterialRef/Transform）
+ * @param assets 资产表（MaterialAsset::emissive）
+ * @param uploaded CPU 模型列表（assetId → GltfPrimitive 的顶点）
+ */
+std::vector<RtgiEmissiveSample> collectRtgiEmissiveSamples(const RtAssembly& rtAssembly,
+	entt::registry& rg, const AssetTable& assets, const UploadedAssets& uploaded) {
+	const auto primOfAsset = emissivePrimitiveMap(uploaded);
+	const auto items = collectEmissiveItems(rg);
+	const glm::dvec3 rtOrigin = rtAssembly.rtOrigin();
+	std::vector<RtgiEmissiveSample> out;
+	uint32_t emissiveInstances = 0;
+	for (const auto& it : items) {
+		const MaterialAsset& mat = assets.getMaterial(it.material);
+		if (!(mat.emissive.r > 0.0f || mat.emissive.g > 0.0f || mat.emissive.b > 0.0f))
+			continue;
+		const auto pit = primOfAsset.find(it.asset);
+		if (pit == primOfAsset.end())
+			throw std::runtime_error(fmt::format(
+				"rtgi: 自发光烘焙找不到资产 {} 的 CPU 图元（assetId 未登记进 UploadedAssets）",
+				it.asset));
+		auto part = buildEmissiveSamples(pit->second->vertices, it.tf->absolute, rtOrigin,
+			mat.emissive, kRtgiEmissiveSamplesPerPrimitive);
+		if (part.empty())
+			continue;
+		++emissiveInstances;
+		out.insert(out.end(), std::make_move_iterator(part.begin()),
+			std::make_move_iterator(part.end()));
+	}
+	compactEmissiveSamples(out);
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("rtgi: 自发光样本采集 {} 盏发光实例 → {} 个发射面样本（每实例 {} / 总上限 {}）",
+			emissiveInstances, out.size(), kRtgiEmissiveSamplesPerPrimitive,
+			kRtgiEmissiveMaxSamples);
+	return out;
 }
 
 /**

@@ -63,6 +63,25 @@ struct RtgiProbeGridColor
     float pad;   // @12 恒 0
 };               // 16B
 
+// 【RtgiEmissiveSample】自发光烘焙的**发射面采样**（`rtgi_emissive_probe.comp.slang` 的输入）。
+// 装配层把场景材质 `emissiveFactor × KHR_materials_emissive_strength` 非零的网格按面积
+// 分层采样成固定数量（每实例 ≤ 64）的样本：pos/normal 在 **RT 原点空间**（与探针/射线同空间）、
+// area 是世界面积除以样本数的每样本代表面积、rgb 是线性域自发光辐亮度（已含强度）。
+// 逐样本面积近似保留总通量；双面发射由着色器的 `abs(dot(n, -dir))` 处理（与 glTF emissive 的双面语义一致）。
+struct RtgiEmissiveSample
+{
+    float posX;     // @0
+    float posY;     // @4
+    float posZ;     // @8
+    float normalX;  // @12
+    float normalY;  // @16
+    float normalZ;  // @20
+    float colorR;   // @24
+    float colorG;   // @28
+    float colorB;   // @32
+    float area;     // @36  每样本代表的发射面面积（m²）
+};                  // 40B
+
 // 【三条"标量记录也要进 schema"的契约（R4 stride-check 的口径，2026-10-28 实测撞线后写明）】
 // `StructuredBuffer<uint>` / `<float4>` 这类标量/向量元素：R3 放行（无 C++ 对偶可漂），但
 // R4（check_spirv_stride.py）**逐处使用**要求元素类型在契约集合内，且 R7 禁新

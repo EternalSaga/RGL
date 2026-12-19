@@ -239,6 +239,8 @@ rgl_shader(rtgi_probe.comp RTGI_PROBE_SPV rtgi_probe)
 # 命中面着色（2026-12-19 P2-H1）：rtgi_hit（命中法向）+ rtgi_hit_lighting（出射辐亮度，
 # 与 ReSTIR init 同一份）+ lights（灯数组契约）+ scene（sh9Irradiance 卷积唯一求值式）。
 rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid rtgi_hit rtgi_hit_lighting lights scene sh9 material_class)
+# P2 自发光烘焙：材质 emissive 非零的发射面样本 → 独立 SH9 探针场（默认门关，不与主网格共享输出）。
+rgl_shader(rtgi_emissive_probe.comp RTGI_EMISSIVE_PROBE_SPV rtgi_probe_grid sh9)
 # ── ReSTIR GI 第 1 段（门 `rtgi.restir`）两条 pass ──────────────────────────────────────────
 # 两份新叶子模块不在这里立 target（`.slang` 契约只作为 DEP 名出现在入口单元上，同
 # `rtgi_units` / `rtgi_probe_grid` 的待遇）：
@@ -651,6 +653,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_direct_gt.cppm"  # vk_resources 的 direct-GT 屏幕纹理分区 :direct_gt（🔴 debug-only 门 rtgi.direct_gt：RGBA32F 纹理创建/布局/逐像素 out buffer 拷贝三成员函数定义）——缝 = 职责边界（「这张调试纹理的布局与内容」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；纹理随 Resources 只因生命周期红线），先例 rtgi_bake:dump；拆的直接触发条件 = 加完本通路后 :impl 499 代码行贴 500 红线
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_rtgi_surface.cppm"  # vk_resources 的 RTGI 表面探针消费端分区 :rtgi_surface（阶段 3：binding 48..51 两段式发号/装表 + 回退计数 buffer + 退出汇总 reporter）——缝 = 职责边界（「这套查找 buffer 的槽号/描述符/计数账」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；buffer 随 Resources 只因生命周期红线，light/transparent 条目每帧绑这些描述符），先例 vk_resources:direct_gt 同形同法
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_rtgi_emissive.cppm"  # vk_resources 的自发光烘焙探针场纹理槽分区 :rtgi_emissive（binding 64..72 两段式发号/占位/装图；图像本体随 Resources 保活）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_velocity_history.cppm"  # vk_resources 的上一帧动画历史 buffer 分区 :velocity_history（D 批：prev palette + prev 对象矩阵，容量 393344B；缝 = 职责边界「历史表 buffer 的槽/分配/每帧拷贝」vs「Resources 本体」，失效形态不重叠；先例 :di_lights 同型。门 velocity.object_motion 关 = 本分区零分配零命令）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_lights.cppm"  # vk_resources 的 P2-I I1 运行期灯存储分区 :lights（前向灯 storage buffer + 点光可见度 SSBO；缝 = 职责边界，容量运行期、不含固定槽数）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_di_lights.cppm"  # vk_resources 的 ReSTIR DI 独立灯 buffer 分区 :di_lights（P2-I I1 起容量由 ensureDiLightSlot(capacity) 按场景灯数运行期分配，host-visible StructuredBuffer<GpuLight> + Runtime 槽 + 每帧 update）。缝 = 职责边界（「DI 灯表 buffer 的槽/分配/每帧写」vs「Resources 本体：allocator/heap/显存账」，失效形态不重叠）；buffer 随 Resources 只因 DI 管线条目会烘这枚槽 = AGENTS 生命周期红线。门 rtgi.di 关 = 本分区零分配，先例 vk_resources:rtgi_surface 同形
@@ -680,6 +683,8 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_input.cppm"    # rtgi_bake 的**烘焙输入分区** :input（接口分区，仅 :impl import；主接口不 re-export ⟹ 公开面零增长，先例 render_graph:usage / rtgi_bake:dump）。缝 = 职责边界：本分区答「这次烘焙**能不能跑**、跑的话**发射色是什么**」（纯函数，失效形态 = 放过坏输入 / 发错颜色，无设备可测），:impl 答「GPU 上怎么装配怎么烘」（失效形态 = 分配/barrier/提交）。直接触发条件 = 实时链第三刀要往 :impl 加 trace 槽存储（≈+8 行）而它实测 **498/500** 代码行贴线——按职责拆，不压行数不找空位。搬移**纯无损**（三个函数体逐字不动，非注释行多重集差 0）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_sky.cppm"  # 债-172：天空表建表分区（解码/分箱；**定义**——`SkyTableData`/`buildSkyTableData` 的声明现在主接口供跨模块复用，先例 readFileBytes）          # RTGI 刀 5：启动期一次性 SH9 探针网格烘焙（形式 1 缓存本体，零消费者；要 VkDevice → rlgfx）。格点阵/golden 射线/落盘布局全是纯函数（判据在 tests/test_rtgi_bake.cppm），设备侧全在实现分区——与 rtgi_probe 同一条缝，理由见模块头
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_dump.cppm"     # 同上：落盘与可观测性分区 :dump（五件 bin 的 writeIfChanged + 汇总行/坏形态 WARN + 决定 E 的能力读数落日志）——缝 = 职责边界（"产物怎么变成判据载体" vs "GPU 上怎么烘"，失效形态与排查路径不同），先例 rt_assembly:core；拆前 impl 542 代码行撞 500 红线是症状不是病因
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_emissive_bake.cppm"  # P2 自发光发射面烘焙进独立 SH9 探针场（接口纯函数 = 面积分层采样；门 rtgi.emissive_bake）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_emissive_bake_impl.cppm"  # 同上：实现分区（GPU 纹理/缓冲/dispatch/安装槽，待机零构造）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_impl.cppm"     # 同上：buffer/纹理/描述符/双档 dispatch/读回在实现分区（pImpl 的缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_probe.cppm"    # RTGI 表面探针（阶段 1）：启动期一次性播种 pass（密格点 LCG 射线 → 命中点 + 顶点几何法向 → CPU 去重落盘）。与 rtgi_probe 同一条缝（接口纯函数 + 实现分区设备侧），要 VkDevice/TLAS → rlgfx（同 rtgi_probe/rtgi_bake 归层）。判据 = tests/test_rtgi_surface_probe.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_probe_impl.cppm"  # 同上：buffer/描述符/shader object/dispatch/读回/去重/落盘全在实现分区（pImpl 的缝）
@@ -926,6 +931,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_shadow_resolve.cppm"  # S3d 启动期 shadow 解析→装配事实（:shadow_resolve）：吃能力快照/runtime，写解析 mode；缝 = 生命周期阶段「ShaderRegistry 构造之前」+ 输入输出类型，与 main:graph / main:impl 帧循环骨架不重叠；触发点 = main() 142/120 代码行、认知 22/15
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi.cppm"  # RTGI 装配数据准备分区（实例颜色/几何表），自 main:impl 拆出（该文件顶到 500 行代码上限；判据 = 只吃 registry/AssetTable 吐烘焙输入，不碰启动流）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi_boot.cppm"  # RTGI **启动期驱动**分区（buildSceneBlas/Tlas + 探针/烘焙/GT 的门开驱动），自 main:impl 拆出（债-164 加 RT 原点后 main:impl 508 > 500；判据 = 生命周期阶段「门开时按固定时序驱动四个 RTGI 模块」+ fail-fast，与 main:rtgi 的"数据整形"、main:impl 的"主启动流"失效形态互不重叠 → 文件头）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi_emissive.cppm"  # P2 自发光探针场启动期驱动分区（门 rtgi.emissive_bake；从 main:rtgi_boot 拆出守 500 行与认知复杂度）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_skinned_boot.cppm"  # 骨骼动画 C1 动态 BLAS 启动装配分区（逐蒙皮实例建 BLAS + animation/rtgi/dynamic_tlas 准入合同），自 main:rtgi_boot 拆出（加本函数后 499/500 贴线；判据 = 生命周期阶段「实体注册后、TLAS 前，只产动态 BLAS」+ 输入输出「registry+AssetTable+RtAssembly → 抛或 BLAS」，与 rtgi_boot 的「驱动 TLAS/探针/烘焙/GT 那串」失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_startup.cppm"  # 启动前置分区（四份 lua 加载 + 尺寸契约 + 建窗 → StartupConfigs / PreWindow），自 main:impl 拆出（拆掉 main:graph 后 main:impl 仍 408/500 且 main() 顶在 120 行上限，按阶段抽的 helper 需要落点；判据 = main.cppm 早已把这五个函数成组 export、PreWindow 注释即"启动前置产物"，本刀接口面零新增）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_graph.cppm"  # 渲染意图图分区（render_graph.lua 加载 + 六个装饰失败出口 + compileRenderGraph），自 main:impl 拆出（该文件已顶到 500 行代码上限，实测 499/500，且 main() 单函数顶到 120 行上限；判据 = 吃 RgGraphDesc / 吐 CompiledGraphResult 的一族，与"进程怎么活起来"无交集）

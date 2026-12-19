@@ -38,6 +38,19 @@ import scene;  // RtgiParamsBlock / readRtgiParams / sh9Irradiance（SH 基函�
 [[vk::binding(44, 0)]] Texture3D<float4> rtgiGrid8;
 [[vk::binding(45, 0)]] SamplerState rtgiGridSampler;
 
+// 自发光烘焙的独立 SH9 探针场（与主 GI 网格同 AABB/分辨率/空间；binding 64..72 避开
+// 既有 0..63 的灯/可见度/透射槽位）。门 `rtgi.emissive_bake` 关 = 9 枚 1×1×1 零占位且
+// scene data `reservedGi0.x = 0`，消费点在 rtgi.slang 的 `rtgiEmissiveBakeReady` 早退。
+[[vk::binding(64, 0)]] Texture3D<float4> rtgiEmissiveGrid0;
+[[vk::binding(65, 0)]] Texture3D<float4> rtgiEmissiveGrid1;
+[[vk::binding(66, 0)]] Texture3D<float4> rtgiEmissiveGrid2;
+[[vk::binding(67, 0)]] Texture3D<float4> rtgiEmissiveGrid3;
+[[vk::binding(68, 0)]] Texture3D<float4> rtgiEmissiveGrid4;
+[[vk::binding(69, 0)]] Texture3D<float4> rtgiEmissiveGrid5;
+[[vk::binding(70, 0)]] Texture3D<float4> rtgiEmissiveGrid6;
+[[vk::binding(71, 0)]] Texture3D<float4> rtgiEmissiveGrid7;
+[[vk::binding(72, 0)]] Texture3D<float4> rtgiEmissiveGrid8;
+
 /// 场就绪（= 门 `grid.x`）。调用方在每次采样前判一次；未就绪 = 返回 0 的上游语义由调用方给。
 export bool rtgiVolumeFieldReady()
 {
@@ -71,5 +84,22 @@ export float3 rtgiVolumeFieldIrradiance(float3 P, float3 N)
     const float3 c6 = rtgiGrid6.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
     const float3 c7 = rtgiGrid7.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
     const float3 c8 = rtgiGrid8.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    return sh9Irradiance(c0, c1, c2, c3, c4, c5, c6, c7, c8, N);
+}
+
+/// 自发光烘焙探针场的辐照度 E（只含自发光面的直接/一次反射贡献；与主 GI 场独立）。
+/// 调用方负责先判 `rtgiEmissiveBakeReady()`；门关时 9 张占位图恒 0，仍不参与任何像素。
+export float3 rtgiEmissiveFieldIrradiance(float3 P, float3 N)
+{
+    const float3 uvw = rtgiVolumeFieldUvw(P);
+    const float3 c0 = rtgiEmissiveGrid0.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c1 = rtgiEmissiveGrid1.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c2 = rtgiEmissiveGrid2.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c3 = rtgiEmissiveGrid3.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c4 = rtgiEmissiveGrid4.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c5 = rtgiEmissiveGrid5.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c6 = rtgiEmissiveGrid6.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c7 = rtgiEmissiveGrid7.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c8 = rtgiEmissiveGrid8.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
     return sh9Irradiance(c0, c1, c2, c3, c4, c5, c6, c7, c8, N);
 }

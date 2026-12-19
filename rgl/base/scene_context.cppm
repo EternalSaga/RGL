@@ -1196,6 +1196,9 @@ export struct RtgiGridTuning {
 	glm::dvec3 aabbMax{4.0, 4.5, 4.0};    ///< AABB 上角（绝对层）
 	glm::uvec3 res{8u, 4u, 8u};           ///< 三维格点数（含两端点，同 gridProbePosition）
 	bool consume = false;                 ///< 网格缓存可用于渲染（= 烘焙成功且格式可线性过滤）
+	/// 自发光烘焙探针场可消费（= 门 `rtgi.emissive_bake` + 烘焙成功 + RGBA32F 线性过滤支持）。
+	/// 每帧经 `fillRtgiParams` 写 scene data `reservedGi0.x`，shader 读取面 = `rtgiEmissiveBakeReady`。
+	bool emissiveBakeConsume = false;
 	// ── 表面探针消费（阶段 3，门 rtgi.surface_probes_consume，默认全关 = 逐位不变）──
 	/// 🔴 表面探针查找可用（= 门开 **且** 查找表已装进 binding 48..51 **且** consume 为真——
 	/// 回退目标是体网格，两者必须同开，装配守卫见 runRtgiSurfaceConsume）。生产者 =

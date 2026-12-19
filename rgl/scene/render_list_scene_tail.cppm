@@ -277,8 +277,9 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm:
 	out.sceneData.rtgiSurfaceParams = {tuning.surfaceConsume ? 1.0f : 0.0f,
 		static_cast<float>(surfaceShift.x), static_cast<float>(surfaceShift.y),
 		static_cast<float>(surfaceShift.z)};
-	// ── 布局占位（两个 vec4，恒 0；保留以免改动 RtgiParamsBlock 的 144B 布局）──
-	out.sceneData.reservedGi0 = glm::vec4{0.0f};
+	// ── reservedGi0.x = 自发光烘焙探针场消费门（`rtgi.emissive_bake` + 烘焙/过滤成功）──
+	// 其余分量保留。门关写 +0（构造性逐位不变）；消费点 = rtgi.slang `rtgiEmissiveBakeReady`。
+	out.sceneData.reservedGi0 = {tuning.emissiveBakeConsume ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
 	out.sceneData.reservedGi1 = glm::vec4{0.0f};
 	// xyz = 渲染原点 − RT 原点。与 surfaceParams.yzw 是**同一个差**，但 surfaceParams 的门是
 	// surfaceConsume（门关写 0 是它有单测钉的既有契约），故本向量自带一份，两扇门不共享字节。

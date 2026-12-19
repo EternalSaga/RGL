@@ -925,7 +925,7 @@ export class RenderPipeline {
 		// 批 T1 再 +4 张逐对象表（23/25/26/33）。上限判据 = 最多 extra 的条目，别贴边。
 		// 批 M 过滤只让**实际烘焙数**减不让它增；越界保护在 bakeBindingMappings 内 throw
 		// 点名条目，防的是未来 extra 列表继续加长时静默越界写栈。
-		VkDescriptorSetAndBindingMappingEXT mappings[48]{};
+		VkDescriptorSetAndBindingMappingEXT mappings[80]{};
 		const uint32_t mappingCount = shaderDetail::bakeBindingMappings(effect, bindings, debugName, mappings);
 
 		// 🔴 债-140 第四击 ①：把交给驱动的那份 mapping **顺手抄一份**，让"条目 34 号 binding

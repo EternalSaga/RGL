@@ -76,6 +76,29 @@ namespace RGL {
     static_assert(offsetof(RtgiProbeGridColor, b) == 8, "Field RtgiProbeGridColor.b offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbeGridColor, pad) == 12, "Field RtgiProbeGridColor.pad offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtgiEmissiveSample {
+        float posX;
+        float posY;
+        float posZ;
+        float normalX;
+        float normalY;
+        float normalZ;
+        float colorR;
+        float colorG;
+        float colorB;
+        float area;
+    };
+    static_assert(sizeof(RtgiEmissiveSample) == 40, "Size of C++ struct RtgiEmissiveSample does not match shader reflection!");
+    static_assert(offsetof(RtgiEmissiveSample, posY) == 4, "Field RtgiEmissiveSample.posY offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveSample, posZ) == 8, "Field RtgiEmissiveSample.posZ offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveSample, normalX) == 12, "Field RtgiEmissiveSample.normalX offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveSample, normalY) == 16, "Field RtgiEmissiveSample.normalY offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveSample, normalZ) == 20, "Field RtgiEmissiveSample.normalZ offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveSample, colorR) == 24, "Field RtgiEmissiveSample.colorR offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveSample, colorG) == 28, "Field RtgiEmissiveSample.colorG offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveSample, colorB) == 32, "Field RtgiEmissiveSample.colorB offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveSample, area) == 36, "Field RtgiEmissiveSample.area offset does not match shader reflection (scalar layout drift!)");
+
     export struct RtgiProbeGridHitRec {
         uint32_t instPlusOne;
     };

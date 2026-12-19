@@ -266,6 +266,9 @@ struct TransparentLit : ITransparentShading{
             color += rtgiRealtimeRadiance(svPosition.xy) * aoOnGi;
         else
             color += rtgiDiffuse(P, N, albedo, metallic, svPosition.xy) * aoOnGi;
+        // 自发光烘焙探针场（与 light.frag 同一份；门关 = 不采样、逐位不变）。
+        if (rtgiEmissiveBakeReady())
+            color += rtgiEmissiveDiffuse(P, N, albedo, metallic) * aoOnGi;
         // 阴影只乘直接光（环境光 IBL 无方向 → 不乘；自发光不乘），与 light.frag 同口径。
         const float shadowFactor = sampleShadow1Tap(P, N);
         // 前向点光硬阴影**第一版不接透明段**：usePointVisibility=false = 点光因子恒 1.0 的

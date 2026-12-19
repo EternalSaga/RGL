@@ -60,6 +60,16 @@ namespace RGL {
 				.heapSlot = (*surfaceSlots)[i]});
 	}
 
+	void ShaderRegistry::appendRtgiEmissiveSlots(RGL::PipelineBindings& b, const char* who) {
+		auto slots = res.ensureRtgiEmissiveGridSlots();
+		if (!slots)
+			throw std::runtime_error(std::string(who) + ": rtgi emissive grid slots: "
+				+ slots.error().describe());
+		for (size_t i = 0; i < slots->size(); ++i)
+			b.extra.push_back({.binding = 64u + static_cast<uint32_t>(i), .sampler = false,
+				.heapSlot = (*slots)[i]});
+	}
+
 	uint32_t ShaderRegistry::addModelEntry(const std::string& specName, uint32_t vertexSlot,
 			uint32_t textureSlot, uint32_t normalSlot, uint32_t ormSlot, uint32_t emissiveSlot,
 			uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
@@ -141,6 +151,8 @@ namespace RGL {
 			b.extra.push_back({.binding = 36u + i, .sampler = false,
 				.heapSlot = (*gridSlots)[i]});
 		b.extra.push_back({.binding = 45, .sampler = true, .samplerHeapOffset = samplerHeapOffset});
+		// 自发光烘焙探针场（binding 64..72；与 light 条目成对追加）。
+		appendRtgiEmissiveSlots(b, "model entry");
 		// AO 可见度（binding 46）：`transparent.frag` 按 `ao.mode` 选定的施加点采它（rtao 档乘在
 		// GI 项上；ssao 档乘 1.0 = 逐位不变）。**无条件追加**，与 36..45 / 48..52 同一条纪律：
 		// 不看通道、不看门（被强制的是 mapping 存在，实测删掉 = 启动期 VUID-11292），SPV 未声明
@@ -496,6 +508,8 @@ namespace RGL {
 			b.extra.push_back({.binding = 36u + i, .sampler = false,
 				.heapSlot = (*gridSlots)[i]});
 		b.extra.push_back({.binding = 45, .sampler = true, .samplerHeapOffset = samplerHeapOffset});
+		// 自发光烘焙探针场（binding 64..72；与 model 条目成对追加）。
+		appendRtgiEmissiveSlots(b, "light entry");
 		// AO 可见度（binding 46）：light.frag 按 `ao.mode` 选定的施加点采它（ssao 档乘 IBL
 		// 漫反射；rtao 档那一项乘 1.0，AO 改乘 GI）。恒绑（图形态启动期定死，与 addModelEntry
 		// 的 transparent 条目同一枚槽号）；不采的那条路径像素逐位不变。

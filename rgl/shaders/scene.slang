@@ -915,8 +915,8 @@ struct RtgiParamsBlock
     //    新开区域 = 给同一族配置造第二个载体（先例裁决 → scene_data.cppm RTGI 区注释）。
     float4 surfaceParams;
     // ── 布局占位（探针 GI 删除后保留的两个 vec4，offset 80/96）──
-    // 这两格已无消费者：留着是为了不改动 RtgiParamsBlock 的 144B 布局与其后各 scene data
-    // 区的基址（出厂逐位不变的构造性前提）。CPU 侧恒写 0，shader 侧不读。
+    // reservedGi0.x = 自发光烘焙探针场消费门（>0.5 才采 binding 64..72）；其余分量保留。
+    // reservedGi1 保留。两者 CPU 侧每帧写（门关 = 精确 +0），保留 144B 布局与其后基址。
     float4 reservedGi0;
     float4 reservedGi1;
     // xyz = **渲染原点 − RT 原点**（小偏移，double 域做差后收窄）：探针位置与 TLAS 住 RT 原点

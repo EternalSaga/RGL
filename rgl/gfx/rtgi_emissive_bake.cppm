@@ -1,0 +1,79 @@
+module;
+#include <glm/glm.hpp>   // glm::vec3 / mat4 / dvec3（纯采样算术）
+export module rtgi_emissive_bake;
+
+import rlstd;
+import vk_device;
+import vk_resources;
+import vkerror;
+import rtgi_bake;                       // RtgiGridParams / gridProbeCount
+export import model_types_generated;     // ModelVertex（装配层 CPU 顶点；公开签名类型）
+export import rtgi_probe_grid_types_generated;  // RtgiEmissiveSample（两侧同源契约）
+
+namespace RGL {
+
+/** 每枚自发光图元的确定性面积分层样本数（CPU 采样预算；着色器按样本总表逐探针积分）。 */
+export inline constexpr uint32_t kRtgiEmissiveSamplesPerPrimitive = 64u;
+/** 整个场景发射样本总上限（超过时均匀抽样并放大每样本面积以保通量；避免探针循环爆炸）。 */
+export inline constexpr uint32_t kRtgiEmissiveMaxSamples = 2048u;
+
+/**
+ * 自发光烘焙输入（启动期一次性）。`emitters` 是装配层从材质 emissive 非零的图元采出的
+ * 世界（RT 原点）空间发射面样本；`params` 与主探针网格共用同一 AABB/分辨率/空间。
+ * `scale`/`range` 对应 `rtgi.emissive_scale`/`rtgi.emissive_range`。
+ */
+export struct RtgiEmissiveBakeInput {
+	uint64_t tlasAddress = 0;
+	uint64_t tlasSize = 0;
+	std::vector<RtgiEmissiveSample> emitters;
+	RtgiGridParams params;
+	float scale = 1.0f;
+	float range = 0.0f;
+};
+
+/**
+ * 把一枚图元（三角形展开顶点 + 世界矩阵）按**面积分层**采成至多 `maxSamples` 个发射面样本。
+ * 纯 CPU、确定性：每样本权重 = 世界总面积 / S；位置/法向在 RT 原点空间（world 先变换再减
+ * `rtOrigin`，double 域做差后才收窄）；法向由世界三角形叉积得，绕序错误由着色器 `abs` 吸收。
+ * 退化三角形/空顶点/非三角数/无面积/零或负均匀缩放 = 空（不产坏样本）。
+ * @param vertices 去索引展开的 ModelVertex 序列（每 3 个一三角）
+ * @param world    实体绝对层世界矩阵（double）
+ * @param rtOrigin RT 原点（绝对层 double；减后才收窄）
+ * @param emissive 线性域自发光色 × 强度（已含 KHR_materials_emissive_strength）
+ * @param maxSamples 每图元样本数（须 >0；0 = 空）
+ */
+export [[nodiscard]] std::vector<RtgiEmissiveSample> buildEmissiveSamples(
+	std::span<const ModelVertex> vertices, const glm::dmat4& world,
+	const glm::dvec3& rtOrigin, const glm::vec3& emissive, uint32_t maxSamples);
+
+/**
+ * 自发光烘焙：把 `RtgiEmissiveBakeInput::emitters` 投影成 9 系数 SH9 3D 纹理并装进
+ * `Resources` 的自发光网格槽（binding 64..72）。门控对象由调用方按 `rtgi.emissive_bake`
+ * 决定是否构造；门关 = 该类一行不构造，零分配零命令。
+ */
+export class RtgiEmissiveBake {
+   public:
+	/** 只存设备/资源引用；门位取 DeviceContext::rtgiEnabled()（不在此碰 GPU）。 */
+	RtgiEmissiveBake(DeviceContext& device, Resources& resources);
+	/** 销毁烘焙临时 buffer/shader object（已安装的 9 张图归 Resources）。 */
+	~RtgiEmissiveBake();
+	/** 禁拷贝：持有独占 GPU 资源与 shader object。 */
+	RtgiEmissiveBake(const RtgiEmissiveBake&) = delete;
+	/** 禁拷贝赋值：同上。 */
+	RtgiEmissiveBake& operator=(const RtgiEmissiveBake&) = delete;
+	/**
+	 * 跑一次烘焙并安装纹理槽。成功后 `consumable()` 才可真（还要求 RGBA32F 线性过滤）。
+	 * @param input 发射面样本 + 网格参数 + TLAS + 强度/范围
+	 * @return 成功 = 已 dispatch/读回/9 纹理安装；Error = 门关/输入非法/资源或提交失败
+	 */
+	[[nodiscard]] std::expected<void, Error> run(const RtgiEmissiveBakeInput& input);
+	/** @return 烘焙成功且设备支持 RGBA32F 线性过滤（消费端门位真值）。 */
+	[[nodiscard]] bool consumable() const;
+   private:
+	/** 实现体（Vulkan 类型/资源都在 :impl 分区）。 */
+	struct Impl;
+	/** 实现容器（不完整类型 + 出线构造/析构）。 */
+	std::unique_ptr<Impl> impl;
+};
+
+}  // namespace RGL

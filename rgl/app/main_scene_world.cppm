@@ -934,8 +934,8 @@ int runSceneWorld(SceneWorldIo& io) {
 	// 阶段 1/2/3 → GT 表面档）。自本函数搬出：`main()` 实测 120/120 代码行贴线，而这一串
 	// 是一个完整的生命周期阶段，五条时序契约现在集中在 `runRtgiStartupPasses` 的文件头
 	// （纯搬移零行为变化；门判据除两条 rtgiEnabled 外各自住在 run* 内）。
-	runRtgiStartupPasses(vkDevice, vkResources, rtAssembly, registry, assetTable, configs,
-		rtgiProbe, rtgiBake, rtGt, rtGtSky, rtGtBounce, rtGtPixel, rtgiSurfaceProbe,
+	runRtgiStartupPasses(vkDevice, vkResources, rtAssembly, registry, assetTable, assets,
+		configs, rtgiProbe, rtgiBake, rtGt, rtGtSky, rtGtBounce, rtGtPixel, rtgiSurfaceProbe,
 		rtgiSurfaceBake);
 	// P6：RTGI 烘焙完成即冻结其天空表（运行期换 HDR 不能表面换图而 GI 仍用旧天空；
 	// cell_style 对来源切换给明确拒绝归因并保留旧环境）。

@@ -467,6 +467,13 @@ return {
         -- 时序的责任，shader 刻意不静默回落 SH9（回落 = 2AFC 两臂混源）。语义全文 →
         -- runtime_config.cppm `rtgiDirectGt` 声明处。
         direct_gt = false,
+        -- P2 自发光照明（默认关）：把材质 emissive 非零的发射面按面积采样烘成独立 SH9
+        -- 探针场，light/transparent 在 GI 之外叠加它（不生成运行期显式灯；材质 emissive
+        -- 控颜色/强度，scale 是全局倍率，range>0 为平滑距离截断、0 = 平方反比不截断）。
+        -- 蕴含 rtgi.enabled；门关 = 零新烘焙命令/零纹理覆写，默认交付锚不变。
+        emissive_bake = false,
+        emissive_scale = 1.0,
+        emissive_range = 0.0,
         -- RTGI **表面探针播种**门（表面探针阶段 1，默认 false = 门关）：开 = 启动期在 TLAS 建好后
         -- 多跑一条一次性 compute 播种 pass——网格 AABB 内密格点（固定种子 LCG 抖动）各发一条
         -- ray query，命中表面点从顶点解几何法向、CPU 哈希格去重后落 `rtgi_surface_probes.bin`。

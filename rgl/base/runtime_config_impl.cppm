@@ -472,6 +472,9 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	trace.read.emplace_back("rtgi.grid.res");
 	trace.read.emplace_back("rtgi.grid.rays_per_probe");
 	trace.read.emplace_back("rtgi.debug_emit_rgb_cycle");  // 验证通道（刀 5b），键表必须有它
+	trace.read.emplace_back("rtgi.emissive_bake");  // 自发光发射面烘焙探针场门，键表必须有它
+	trace.read.emplace_back("rtgi.emissive_scale");  // 自发光全局倍率
+	trace.read.emplace_back("rtgi.emissive_range");  // 自发光烘焙可选范围（米，0 = 不截断）
 	trace.read.emplace_back("rtgi.surface_probes");  // 表面探针播种门（阶段 1，只播种不消费），键表必须有它
 	trace.read.emplace_back("rtgi.surface_probes_consume");  // 表面探针消费门（阶段 3），键表必须有它
 	trace.read.emplace_back("rtgi.realtime");  // 实时链 trace 门（compute pass 档第三刀），键表必须有它
@@ -502,6 +505,10 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	// 🔴 验证通道（刀 5b）：开 = 发射色无视资产、按 instanceIndex%3 循环成红/绿/蓝。
 	// 用途与"为什么默认关"的全文 → runtime_config.cppm `rtgiGridDebugEmitRgbCycle` 声明处。
 	readBoolKey(rtgi, "debug_emit_rgb_cycle", cfg.rtgiGridDebugEmitRgbCycle);
+	// P2 自发光发射面烘焙进独立 SH9 探针场（默认 false）：语义/蕴含 → RuntimeConfig::rtgiEmissiveBake。
+	readBoolKey(rtgi, "emissive_bake", cfg.rtgiEmissiveBake);
+	readFloatKey(rtgi, "emissive_scale", cfg.rtgiEmissiveScale);
+	readFloatKey(rtgi, "emissive_range", cfg.rtgiEmissiveRange);
 	// 表面探针播种门（阶段 1）：开 = 启动期多跑一条播种 pass 落 rtgi_surface_probes.bin。
 	// 语义与"为什么独立成门 / 门关连对象都不构造"→ runtime_config.cppm `rtgiSurfaceProbes` 声明处。
 	readBoolKey(rtgi, "surface_probes", cfg.rtgiSurfaceProbes);

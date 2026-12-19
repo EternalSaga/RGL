@@ -285,6 +285,9 @@ float4 main(LightInput input) : SV_Target0
         // 实时分支）。门关路径不读这个参数 ⟹ 算式逐位不变。
         color += rtgiDiffuse(P, N, albedo, metallic, input.position.xy) * aoOnGi;
     }
+    // 自发光烘焙探针场（独立于主 GI/ReSTIR；门关 = 不采样、逐位不变）。
+    if (rtgiEmissiveBakeReady())
+        color += rtgiEmissiveDiffuse(P, N, albedo, metallic) * aoOnGi;
 
     // Phase 11 批 11.2：阴影因子。当年**与 forward 三个光照风格同体**（同一份 shadow.slang，
     // forward 已随刀②.2 删除）——11.0c 的教训：两路只要有一路没接就是“只有一路有”的破口。

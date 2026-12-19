@@ -804,8 +804,8 @@ export void runRtGtProbeSurface(std::optional<RtGtSky>& sky,
  */
 export void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResources,
 	RtAssembly& rtAssembly, entt::registry& registry, AssetTable& assetTable,
-	const StartupConfigs& configs, RtgiProbe& rtgiProbe, RtgiBake& rtgiBake,
-	std::optional<RtGt>& rtGt, std::optional<RtGtSky>& rtGtSky,
+	const UploadedAssets& uploaded, const StartupConfigs& configs, RtgiProbe& rtgiProbe,
+	RtgiBake& rtgiBake, std::optional<RtGt>& rtGt, std::optional<RtGtSky>& rtGtSky,
 	std::optional<RtGtBounce>& rtGtBounce, std::optional<RtGtPixel>& rtGtPixel,
 	std::optional<RtgiSurfaceProbe>& rtgiSurfaceProbe,
 	std::optional<RtgiSurfaceBake>& rtgiSurfaceBake);

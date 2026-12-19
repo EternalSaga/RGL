@@ -199,6 +199,11 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 用途 = 把"资产没颜色"与"发射色通路坏了"这两个**读数同形**的假设分开；默认关。
 	// 全文 → `RuntimeConfig::rtgiGridDebugEmitRgbCycle` 声明处。
 	"rtgi.debug_emit_rgb_cycle",
+	// 自发光发射面烘焙进独立 SH9 探针场（默认 false；蕴含 rtgi.enabled）。
+	// 语义 → `RuntimeConfig::rtgiEmissiveBake` / `rtgiEmissiveScale` / `rtgiEmissiveRange` 声明处。
+	"rtgi.emissive_bake",
+	"rtgi.emissive_scale",
+	"rtgi.emissive_range",
 	// 表面探针播种门（RTGI 表面探针阶段 1）：开 = 启动期多跑一条播种 pass 落
 	// rtgi_surface_probes.bin（只播种、零消费者）。默认关 = 出厂逐位不变。
 	// 全文 → `RuntimeConfig::rtgiSurfaceProbes` 声明处。

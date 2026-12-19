@@ -207,6 +207,7 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/mip_gen.comp.slang
     shaders/rtgi_probe.comp.slang
     shaders/rtgi_probe_grid.comp.slang
+    shaders/rtgi_emissive_probe.comp.slang
     shaders/rtgi_surface_probe.comp.slang
     shaders/rtgi_atrous.comp.slang
     shaders/rtgi_upsample.comp.slang
@@ -290,6 +291,7 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/rt_gt_probe_direct.trace.slang
     shaders/rtgi_probe.comp.slang
     shaders/rtgi_probe_grid.comp.slang
+    shaders/rtgi_emissive_probe.comp.slang
     shaders/rtgi_surface_probe.comp.slang
     shaders/rtgi_atrous.comp.slang
     shaders/rtgi_upsample.comp.slang

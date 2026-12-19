@@ -396,6 +396,29 @@ namespace RGL {
     static_assert(offsetof(RtgiDiTemporalPush, prevTlasSlot) == 24, "Field RtgiDiTemporalPush.prevTlasSlot offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiDiTemporalPush, historyWeight) == 28, "Field RtgiDiTemporalPush.historyWeight offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtgiEmissiveProbePush {
+        uint32_t probeCount;
+        uint32_t resX;
+        uint32_t resY;
+        uint32_t resZ;
+        uint32_t emitterCount;
+        uint32_t rayFlags;
+        float scale;
+        float range;
+        glm::vec3 aabbMin;
+        glm::vec3 aabbExt;
+    };
+    static_assert(sizeof(RtgiEmissiveProbePush) == 56, "Size of C++ struct RtgiEmissiveProbePush does not match shader reflection!");
+    static_assert(offsetof(RtgiEmissiveProbePush, resX) == 4, "Field RtgiEmissiveProbePush.resX offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveProbePush, resY) == 8, "Field RtgiEmissiveProbePush.resY offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveProbePush, resZ) == 12, "Field RtgiEmissiveProbePush.resZ offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveProbePush, emitterCount) == 16, "Field RtgiEmissiveProbePush.emitterCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveProbePush, rayFlags) == 20, "Field RtgiEmissiveProbePush.rayFlags offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveProbePush, scale) == 24, "Field RtgiEmissiveProbePush.scale offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveProbePush, range) == 28, "Field RtgiEmissiveProbePush.range offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveProbePush, aabbMin) == 32, "Field RtgiEmissiveProbePush.aabbMin offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiEmissiveProbePush, aabbExt) == 44, "Field RtgiEmissiveProbePush.aabbExt offset does not match shader reflection (scalar layout drift!)");
+
     export struct RtgiProbeGridPush {
         uint32_t probeCount;
         uint32_t raysPerProbe;

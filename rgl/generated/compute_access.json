@@ -476,6 +476,17 @@
       ]
     },
     {
+      "shader": "rtgi_emissive_probe.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_tlas", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_emitters", "access": "read"},
+        {"binding": 2, "param": "g_grid", "access": "readWrite"},
+        {"binding": 3, "param": "g_planes", "access": "readWrite"}
+      ]
+    },
+    {
       "shader": "rtgi_probe.comp.slang",
       "entry": "main",
       "params": [

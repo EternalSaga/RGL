@@ -393,6 +393,21 @@ export class Resources {
 		std::span<const vk::Image> images, vk::Extent3D extent);
 
 	/**
+	 * RTGI 自发光烘焙的 9 枚 3D 纹理采样槽（light/transparent binding 64..72；门
+	 * `rtgi.emissive_bake`）。两段式同 ensureRtgiGridSlots：先发号 + 1×1×1 零占位；
+	 * 门关 / 烘焙失败永远停在占位，shader 侧 `reservedGi0.x = 0` 不采样。
+	 */
+	[[nodiscard]] std::expected<std::array<uint32_t, kRtgiGridImageCount>, Error>
+	ensureRtgiEmissiveGridSlots();
+
+	/**
+	 * 把自发光烘焙产出的 9 枚 3D 图（已布局为 ShaderReadOnlyOptimal）装入自发光网格槽；
+	 * 图像所有权移入 Resources（描述符 view 必须活得比烘焙临时对象长）。
+	 */
+	[[nodiscard]] std::expected<void, Error> installRtgiEmissiveGridImages(
+		std::vector<VmaImage>&& images, vk::Extent3D extent);
+
+	/**
 	 * RTGI **表面探针消费端**（阶段 3）的四枚 storage-buffer 槽（binding 48..51：探针记录 /
 	 * 哈希格扁平表 / 格参数 / 回退计数）。两段式照 `ensureRtgiGridSlots`（槽号必须先于管线
 	 * 条目烘焙存在，真 buffer 启动期后段才有）：本函数只发号 + 写 fallback 描述符（16B 零
@@ -972,6 +987,17 @@ export class Resources {
 	}();
 	/** 占位 3D 图（1×1×1 RGBA32F；门关 / 烘焙前）。 */
 	VmaImage rtgiGridDummy;
+	/** 自发光烘焙网格槽（binding 64..72；与主网格同规格，未领取 = 全 kNoRtgiGridSlot）。 */
+	std::array<uint32_t, kRtgiGridImageCount> rtgiEmissiveGridSlots = [] {
+		std::array<uint32_t, kRtgiGridImageCount> a{};
+		a.fill(kNoRtgiGridSlot);
+		return a;
+	}();
+	std::array<vk::ImageViewCreateInfo, kRtgiGridImageCount> rtgiEmissiveGridViewCreates{};
+	std::array<vk::ImageDescriptorInfoEXT, kRtgiGridImageCount> rtgiEmissiveGridImageDescs{};
+	std::array<vk::ResourceDescriptorInfoEXT, kRtgiGridImageCount> rtgiEmissiveGridResDescs{};
+	/** 自发光网格图像本体（装槽后由 Resources 持有，生命周期覆盖所有使用它的条目的映射）。 */
+	std::vector<VmaImage> rtgiEmissiveGridImages;
 	// ── RTGI 表面探针消费端（阶段 3，binding 48..51；成员生命周期契约 = 随 Resources，
 	//    light/transparent 描述符引用这些 buffer，AGENTS 生命周期红线；定义全在分区
 	//    vk_resources:rtgi_surface）──

@@ -441,6 +441,14 @@ namespace RGL {
 		{"sceneTransmission", 56, false, false},
 	}};
 
+	// rtgi_emissive_probe.comp.slang（4 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 4> kComputeBindings_rtgi_emissive_probe_comp_slang{{
+		{"g_tlas", 0, false, true},
+		{"g_emitters", 1, false, true},
+		{"g_grid", 2, true, true},
+		{"g_planes", 3, true, true},
+	}};
+
 	// rtgi_probe.comp.slang（3 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_rtgi_probe_comp_slang{{
 		{"g_tlas", 0, false, true},
@@ -542,7 +550,7 @@ namespace RGL {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 30> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 31> kComputeBindingTables{{
 		{"bloom_apply.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_apply_comp_slang)},
 		{"bloom_blur.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_blur_comp_slang)},
 		{"bloom_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_prefilter_comp_slang)},
@@ -566,6 +574,7 @@ namespace RGL {
 		{"rtgi_di_initial.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_initial_comp_slang)},
 		{"rtgi_di_spatial.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_spatial_comp_slang)},
 		{"rtgi_di_temporal.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_temporal_comp_slang)},
+		{"rtgi_emissive_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_emissive_probe_comp_slang)},
 		{"rtgi_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_probe_comp_slang)},
 		{"rtgi_probe_grid.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_probe_grid_comp_slang)},
 		{"rtgi_surface_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_surface_probe_comp_slang)},

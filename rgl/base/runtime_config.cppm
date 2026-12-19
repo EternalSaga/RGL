@@ -1222,6 +1222,31 @@ export struct RuntimeConfig {
 	uint32_t rtgiGridRaysPerProbe = 256;                       ///< 低档射线数 R（高档恒 = 4R，误差单调性判据）
 
 	/**
+	 * 自发光发射面**烘焙进独立 SH9 探针场**（configs/runtime.lua `rtgi.emissive_bake`，
+	 * 默认 false = 门关）。开 = 启动期从 `UploadedAssets`/registry 收集材质 `emissive`
+	 * 非零的图元，按面积采样成 `RtgiEmissiveSample` 表跑 `rtgi_emissive_probe.comp.slang`，
+	 * 输出与主探针同几何的 9 纹理 SH9 场；`light.frag` / `transparent.frag` 在 GI 之外叠加
+	 * `rtgiEmissiveDiffuse`（独立于主 GI 与 ReSTIR，不会和 ReSTIR 出射双计自发光）。
+	 * 不放进主 `rtgi.grid`：主网格闭式对拍与烘焙产物保持原有口径，自发光贡献单独一片数据。
+	 * 🔴 蕴含 `rtgi.enabled`（要 TLAS/ray query 能力）；门关 = 零采样/零新烘焙命令/零纹理覆写。
+	 */
+	bool rtgiEmissiveBake = false;
+
+	/**
+	 * 自发光烘焙的线性辐亮度倍率（configs/runtime.lua `rtgi.emissive_scale`，默认 1.0）。
+	 * 乘在烘焙 shader 的每样本 `emissiveFactor×strength` 上；<0 在消费点 `max(0, scale)` 钳成 0。
+	 * 材质自发光仍是颜色/强度的第一来源，本键是全局艺术缩放。
+	 */
+	float rtgiEmissiveScale = 1.0f;
+
+	/**
+	 * 自发光烘焙的可选最大作用范围（米，configs/runtime.lua `rtgi.emissive_range`，默认 0）。
+	 * 0 = 不截断、按平方反比物理衰减；>0 = 距离超过该值不贡献，并在 [0, range] 内乘
+	 * `(1-(d/range)²)²` 平滑降为 0。它不是物理量，是给夜景灯池范围的直接美术控制。
+	 */
+	float rtgiEmissiveRange = 0.0f;
+
+	/**
 	 * 🔴 **验证通道，不是渲染特性**（RTGI 批 2 刀 5b，owner 定向）：开 = 烘焙的**命中发射色**
 	 * 无视资产、按 `instanceIndex % 3` 循环成纯红/绿/蓝。
 	 *

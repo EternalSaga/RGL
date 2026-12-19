@@ -21,6 +21,7 @@ module main:rtgi_boot;
 
 import main;  // 分区 impl 单元显式 import 主接口（clang 不给隐式）
 import :rtgi;  // collectRtgiInstanceColors / Geometries / Masks（数据整形分区）
+import :rtgi_emissive;  // runRtgiEmissiveBake（自发光探针场启动期驱动）
 import :skinned_boot;  // 骨骼动画 C1：动态 BLAS 启动装配 + 准入合同（独立生命周期阶段，见该分区文件头）
 import :cell_style;  // cellStyleEnvSource（天空表与可见环境同源的唯一来源判据）
 import rlstd;
@@ -37,7 +38,7 @@ import rt_gt_sky_math; // packGtDirections / packGtBounceColors（逐像素 dire
                        // packGtSkyProbes（表面档把内存探针表装成 GPU 探针记录）
 import rt_gt_sky_types_generated;  // RtGtSkySample / RtGtDirection（表元素契约）
 import rtgi_bake;      // RtgiBake / RtgiBakeInput / RtgiGridParams / gridGoldenRay / kGridRayMultiplier
-import camera;
+import camera;  // 机位 / farPlane（探针与网格烘焙同源）
 import coordinate_rebase;  // toRelative：全仓唯一那条「绝对 → 相对」减法
 import render_list;        // fillLightData（Light → GpuLight 的唯一换算点，逐帧前向同一份）
 import frame_draw_list;    // FrameDrawList（fillLightData 的出参载体；只取灯数组那几格）
@@ -812,11 +813,15 @@ void runRtGtProbeSurface(std::optional<RtGtSky>& sky, std::optional<RtgiSurfaceP
  */
 void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResources,
 		RtAssembly& rtAssembly, entt::registry& registry, AssetTable& assetTable,
-		const StartupConfigs& configs, RtgiProbe& rtgiProbe, RtgiBake& rtgiBake,
-		std::optional<RtGt>& rtGt, std::optional<RtGtSky>& rtGtSky,
+		const UploadedAssets& uploaded, const StartupConfigs& configs, RtgiProbe& rtgiProbe,
+		RtgiBake& rtgiBake, std::optional<RtGt>& rtGt, std::optional<RtGtSky>& rtGtSky,
 		std::optional<RtGtBounce>& rtGtBounce, std::optional<RtGtPixel>& rtGtPixel,
 		std::optional<RtgiSurfaceProbe>& rtgiSurfaceProbe,
 		std::optional<RtgiSurfaceBake>& rtgiSurfaceBake) {
+	if (configs.runtime.rtgiEmissiveBake && !vkDevice.rtgiEnabled())
+		throw std::runtime_error(
+			"rtgi: rtgi.emissive_bake=true 蕴含 rtgi.enabled 且设备 RTGI 门生效"
+			"（当前 DeviceContext::rtgiEnabled()=false；缺 RT 扩展/特性或 rtgi.enabled 关）");
 	// 🔴 天空表 HDR 来源 = **生效**环境来源，不是 scene.lua 的静态值：CellMap 首版 doc 已在
 	// 本函数之前应用（main:scene_world 的启动序），style 若换过 HDR，env cubemap 已是新的；
 	// 三处天空表消费者（网格烘焙 / GT 天空 / 表面烘焙）再各读一次 scene.lua 就会让 GI 与
@@ -845,6 +850,9 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 		registry.ctx().get<RtgiGridTuning>().consume = rtgiBake.consumable();
 		// 天空亮格与场景 authored 方向光的对账（只出声，不改任何一侧）。
 		warnIfSkyNeeSunMismatch(rtgiBake, configs.scene);
+		if (configs.runtime.rtgiEmissiveBake)
+			runRtgiEmissiveBake(vkDevice, vkResources, rtAssembly, registry, assetTable,
+				uploaded, configs.runtime, gridParamsFrom(configs.runtime, rtAssembly.rtOrigin()));
 	}
 	// RTGI GT 刀 6-A：RT pipeline 门（`rtgi.reference`）开才跑（门关整条不进 = 零分配零 pipeline
 	// 零命令，判门在 runRtGt 内，本行因此**不带 if**——这条线本来就该由这条路的入口自己守）。

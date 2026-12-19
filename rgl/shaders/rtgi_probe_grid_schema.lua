@@ -61,6 +61,23 @@ return {
                 { name = "pad", type = "float", offset = 12 },
             },
         },
+        -- 自发光发射面采样（`rtgi_emissive_probe.comp.slang` 的输入；10 个标量 float = 40B 零 padding）。
+        {
+            name = "RtgiEmissiveSample",
+            stride = 40,
+            attributes = {
+                { name = "posX",    type = "float", offset = 0 },
+                { name = "posY",    type = "float", offset = 4 },
+                { name = "posZ",    type = "float", offset = 8 },
+                { name = "normalX", type = "float", offset = 12 },
+                { name = "normalY", type = "float", offset = 16 },
+                { name = "normalZ", type = "float", offset = 20 },
+                { name = "colorR",  type = "float", offset = 24 },
+                { name = "colorG",  type = "float", offset = 28 },
+                { name = "colorB",  type = "float", offset = 32 },
+                { name = "area",    type = "float", offset = 36 },
+            },
+        },
         -- 逐射线命中事实（0 = miss，k+1 = instanceIndex k）。落盘记录本体（两侧共同契约）。
         {
             name = "RtgiProbeGridHitRec",

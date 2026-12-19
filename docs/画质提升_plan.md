@@ -1,6 +1,6 @@
 # 画质提升计划（village_fantasy 起手，不追求逐像素对齐 Cycles）
 
-> 状态（2026-12-19）：**§1 对齐与首轮实拍完成；P0-A1/A2/B1/C1、P1-D1/E1/E2/F1、P2-H1（夜景基线 + RTGI 能量解耦 + 可选软点光阴影）、P2-H3/H4（可选 HDR bloom、夜景色调/曝光/水面夜空反射、夜景多机位与动态验收）与 P2-I I1（灯数据/可见度运行期容量解耦、8/16/32 灯验收）已落地（§7）；继续按 §3 推进 P1-E3、P2-G 与 P2-I I2（点光阴影模型路线待低成本标定后选型）等。**
+> 状态（2026-12-19）：**§1 对齐与首轮实拍完成；P0-A1/A2/B1/C1、P1-D1/E1/E2/F1、P2-H1（夜景基线 + RTGI 能量解耦 + 可选软点光阴影）、P2-H3/H4（可选 HDR bloom、夜景色调/曝光/水面夜空反射、夜景多机位与动态验收）、P2-I I1（灯数据/可见度运行期容量解耦、8/16/32 灯验收）与 P2-J（自发光发射面烘焙进独立 SH9 探针场，默认关、realtime/baked 两路径可叠）已落地（§4/§7）；继续按 §3 推进 P1-E3、P2-G 与 P2-I I2（点光阴影模型路线待低成本标定后选型）等。**
 > 目标不是复刻 Blender 离线渲染，而是把当前 RGL 光栅 + 光线查询骨架的观感拉到接近离线参考：
 > 先修能看出错的（RTGI 烘焙时序、EVSSM 转正、ReSTIR 动态降噪、SSR 正确性/可用域、水面与后处理链），
 > 再补增益项（色调、bloom、透射、天空资产）。每批给出可验的读数与回归，不靠“看着好”。
@@ -475,6 +475,43 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
     吸收，预留非光追光照模型后续接入）；接口上不假设阴影实现只有光追一种。
   - 依赖：I1 的灯数据/可见度容量（否则软阴影仍受 3 灯通道限制）、现有 `point_shadows` 门控与透明段/自发光
     约定、TAA/时域降噪基础设施；H3 的夜景色调/补光同步收口。
+
+---
+
+### J. 自发光发射面烘焙探针场（P2，2026-12-19 用户拍板走「烘焙进探针/光照数据」路线）
+
+- **选型**：不在运行期把任意自发光网格当面积光、也不生成显式灯；启动期把材质 `emissive` 非零的图元
+  按面积分层采成 `RtgiEmissiveSample`（每实例 ≤64、全场景 ≤2048；位置/法线在 RT 原点空间，色 =
+  emissiveFactor × `KHR_materials_emissive_strength`），独立 compute
+  `rgl/shaders/rtgi_emissive_probe.comp.slang` 对每探针求面积-辐亮度贡献 `L·Ω·Y_l(dir)` + TLAS 可见性，
+  烘成与主网格同几何的独立 SH9 3D 纹理（`Resources::ensureRtgiEmissiveGridSlots` /
+  `installRtgiEmissiveGridImages`，图像本体归 Resources 保活；light/transparent binding 64..72，避开
+  0..63 既有槽）。主探针网格/`imgqa rtgi-grid` 闭式口径与旧 `rtgi_grid_*` 产物不动。
+- **消费**：`light.frag` / `transparent.frag` 在 GI 之外叠加 `rtgiEmissiveDiffuse`（Lambert，
+  rtao 档乘 `aoOnGi`），realtime ReSTIR 与 baked GI 两条路径都能吃到；独立于 ReSTIR 出射与主网格，
+  不与显式点光结构互斥（美术可并用；需避免同一灯既给 emissive 又给点光导致双计）。
+- **入口/控制**：`rtgi.emissive_bake`（默认 false，蕴含 `rtgi.enabled`；true 而设备 RTGI 门未生效 =
+  启动硬失败并点名）、`rtgi.emissive_scale`（默认 1.0，线性倍率，<0 在 shader 钳 0）、
+  `rtgi.emissive_range`（默认 0 = 平方反比不截断；>0 丢弃超范围样本并在 [0,range] 乘
+  `(1-(d/range)²)²` 平滑衰减）。材质 emissive 仍控制颜色与逐材质强度；门关 = 不采样 9 张占位图、
+  零新烘焙命令/零纹理覆写，默认日景锚 `35a0a30d2c01cddd` 仍命中。
+- **实测（夜景派生配置副本，1280×720，`--start-frame 64`，0 errors）**：
+  - `cfg_off` vs `emissive_bake=true, scale=60`：日志 `rtgi: 自发光样本采集 14 盏发光实例 → 896 个发射面
+    样本`、`rtgi: 自发光烘焙完成 emitters=896 / probes 1452/2048 非零 / 9×3D 16x8x16 纹理
+    （binding 64..72，filterLinear=yes）`；差分 95580 px = 10.37%（off vs on 99.36% 变暗方向 → on
+    更亮），线性亮度 mean=0.001412 / max=0.581954；`imgqa luma-stats` mean 14.50→15.37、
+    p50 10.23→10.95、p95 45.68→50.78、纯黑 0.461%→0.425%、纯白 0%。
+  - 倍率标定：`scale=20` 差分 72674 px=7.89%、p95 48.28；`scale=1` 只 21505 px=2.33%、mean +0.02
+    → 物理单位下灯罩面积小（M_LampGlow 无 emissive 贴图），艺术上要可见需调 scale 或材质强度。
+  - 两路径一致：baked 臂（`rtgi.realtime=false`，关 denoise 子键）off vs on 差分 95716 px=10.39%，
+    方向/幅度与 realtime 一致；`range=6.0`（scale=60）非零探针降到 142/2048、相对 off 差分
+    21382 px=2.32%、相对无 range 的 scale=60 有 92771 px=10.07% 变化（范围截断生效）。
+  - 截图：`build/rgl/screenshots/p2em_{off,on,on_s20,on_s60,baked_off,baked_on,range_on}.png`；配置
+    副本 `/tmp/opencode/emissive_accept/`（不入库；默认交付配置/默认场景/原夜景派生配置未改）。
+- **边界/未做**：只用材质 `emissiveFactor×strength`（当前村庄 4 个 emissive 材质均无 emissiveTexture，
+  纹理采样 v1 未实现）；每材质独立 scale/range、运行期热改/重烘未做；粗 16×8×16 网格会把发光玻璃/
+  灯罩抹成低频大块（目检 scale=60 时 chapel 蓝晕偏广、暖灯池较弥散，依赖美术按材质强度/scale/range
+  收敛）；不覆盖「任意自发光运行期实时进 ReSTIR」——以主烘焙探针场之外的独立探针数据落地。
 
 ---
 
