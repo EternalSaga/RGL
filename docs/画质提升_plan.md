@@ -284,6 +284,50 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
     用 `imgqa` 或脚本核算命中像素位置；开关对比有可见倒影/高光/菲涅尔梯度；多机位（尤其
     `bridge_river`/`plaza`）对比 Cycles 参考；水面帧驱动确定性哈希在固定 `--start-frame` 下一致；
     与 Cycles water 参考对比不要求像素一致，要求透射/反射/岸线性质一致。
+  - **2026-12-19 夜景目检归因（先把原因记清，代码尚未改）**：复现 = 夜景派生配置副本
+    （`preview_config_aligned_night` + 可选 `rtgi.emissive_bake/scale`）、1920×1080、
+    `--start-frame 64`；截图 `build/rgl/screenshots/wd_*.png`，副本在 `/tmp/opencode/water_diag/`
+    （均不入库）。目检红框里的“水面痤疮”不是单一来源，拆成三项：
+    - ① **亮白颗粒斑 = 河床材质在月光下的镜面高光/法线贴图混叠，不是水着色器**：
+      `water.enabled=false` 同画面河床上已有同一片白色颗粒斑（`wd_user_off`）；把月光关掉后
+      斑块消失（须同时改 `scene.lua` 的 `lights[0]` 与 `data/cell_map.lua` 的
+      `style.light.intensity`；只改前者整图仅 max 1 LSB 差分 = doc.style 覆盖未生效）。
+      非实时 GI 噪声：`rtgi.realtime=false`（关 denoise）烘焙臂与实时臂该区域平均差仅
+      0.30/0.15/0.05；非 SSR/TAA/AO：`ssr.enabled=false` 整图 0 差、`aa=off` 与
+      `ao.strength=0`/`ssao` 斑块仍在。河床材质 `M_RiverMud` 的 ORM 实测
+      roughness≈0.42（G≈106/255）、metallic=0、normal map scale=0.7，直射月光 GGX 在
+      法线贴图上产生 sparkle；水体透明时它被水色叠加/染蓝，看起来像水面长痘。
+    - ② **水面上的蓝/暗椭圆大斑 = 水面自身反射项**：`water.comp.slang` 只用两条正弦波
+      （夜档 `wave_scale=2.8`/`normal_strength=0.12`）算法线，反射取
+      `irradianceSH(R) * envIntensity / π`（SH9 低频天空）并随 Schlick Fresnel 与水体色混合；
+      法线起伏让高 Fresnel 区偏蓝天空反射、低 Fresnel 区露出水体色/河床，形成规则椭圆斑。
+      证据：`data/cell_map.lua` 的 `style.environment.intensity=0` + `scene.lua` 环境强度改 0
+      后椭圆变成纯黑（证明它来自天空反射项）；`normal_strength=0` 椭圆消失（这正是“调某个
+      水面参数能缓解”的那枚）但①的亮斑仍在；`absorption_distance=80` 水体不透明后只剩椭圆
+      （证明椭圆不是河床纹理）；`refraction=0` 与开档在该区域平均差仅 0.13/0.15/0.21、max 15，
+      折射不是主因。
+    - ③ **桥洞/近岸细碎麻点 = 高透明水体把河床纹理（含 12 处 waterweed）透上来**：
+      夜档 `absorption_color={0.55,0.22,0.10}`、`absorption_distance=3.0`，shader 里
+      `trans = exp(-absorption.rgb * waterDepth * absorption_distance)` 对绿/蓝吸收弱，
+      浅水/掠射处 `trans` 仍高，`behind * trans` 直接把 `M_RiverMud` 粗纹理和水草细节带出，
+      再叠 `refraction=0.008`（≤16px 偏移）晃动成“水面麻点”；调大 `absorption_distance` /
+      调潜水色能遮掉但会同时抹掉真实水体感。不透明水区逐行像素是 1 LSB 平滑梯度，说明水
+      shader 自身没有 dither/随机噪声。
+    - **桥反射缺失 = 结构上未实现，不是参数问题**：`water.comp.slang` 的反射分支只读
+      `irradianceSH(R)`（环境缺失时回落 `reflection_color` 常量），没有任何“沿反射方向在场景
+      色/深度上求交”的路径，也没有环境 cubemap 采样，因此桥/房屋/灯不可能出现在水里。现有
+      SSR（`ssr_trace.frag` + `ssr_apply.frag`）是 deferred-only：只对 G-buffer roughness
+      `< rough_cutoff=0.40` 的光滑面 march（村庄地表 roughness 0.72–0.95 全不通过），且水
+      不写 G-buffer/深度、water pass 在 TAA/SSR 之后读场景色，所以 `ssr.enabled` 开关在夜档
+      整图 0 差（max 1 LSB），与 §7 记录的 15 px / 0.002% 同因。
+    - **E3 落地要点（由归因更新）**：把 `ssr_trace` 的 DDA/深度求交抽成共享 Slang 模块供水
+      pass 复用（禁止复制第二份实现）；水面从交点 S 按反射方向 trace 全分辨率 depth/场景色
+      （与 `worldFromDepth` 同用抖动后 `sceneSsr.viewProj`，hit 取真实桥/建筑/灯颜色），未命中
+      回落预滤波环境 cubemap（按 roughness 选 mip，而非 SH9 辐照度）；`WaterPass` 需补
+      `sceneSsr`（binding 31）与 env cubemap/sky sampler 映射（当前只映射 22/27/53；compute
+      映射当前只走 resource heap，需补 sampler heap 槽或等价路径）；Fresnel 已有 F0≈0.02
+      Schlick 可复用，另补主方向光 GGX 高光与多频/帧号确定性波纹。河床 sparkle 的根治还要
+      单独处理法线贴图镜面抗锯齿或水体散射/吸收标定——单靠水参数只能缓解、不能根除。
 - **E4 水体对象/编辑语义（P2，可延后）**
   - 债-228：当前 `water` 是全局单块水平面；要做多水体/河流流向/编辑器点选时再把水体变成 doc
     实体（边界/水位/流向/参数），渲染侧按水体生成 mask/平面；本轮不做。
