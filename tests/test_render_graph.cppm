@@ -4207,27 +4207,35 @@ TEST_CASE("graphHasPassState：kind 与 state 两半边各钉一条（对称判�
 	CHECK_FALSE(graphHasDeferredLight(fakeKind));
 }
 
-TEST_CASE("graphFsrColorInput：water_out > ao_applied > taa_out > ssr_applied > scene_hdr 逐档例 + 基空间判定") {
-	// 态 0（P1-E1）：水面在链尾 → 五档全在取 water_out；它下面最高档是 ao_applied
-	// ⟹ 非基空间。
-	const auto allFour = attTable({{"swapchain", RgAttachmentKind::swapchain},
+TEST_CASE("graphFsrColorInput：bloom_out > water_out > ao_applied > taa_out > ssr_applied > scene_hdr 逐档例 + 基空间判定") {
+	// 态 0（P1-E1/G1）：bloom 与水面都在链尾 → 六档全在取 bloom_out（它读 water_out，
+	// 而 water_out 读它下面的 ao_applied）⟹ 非基空间。
+	const auto allFive = attTable({{"swapchain", RgAttachmentKind::swapchain},
 		{"scene_hdr", RgAttachmentKind::offscreen}, {"taa_out", RgAttachmentKind::offscreen},
 		{"ao_applied", RgAttachmentKind::offscreen},
-		{"water_out", RgAttachmentKind::offscreen}});
-	const auto c0 = graphFsrColorInput(allFour);
+		{"water_out", RgAttachmentKind::offscreen},
+		{"bloom_out", RgAttachmentKind::offscreen}});
+	const auto c0 = graphFsrColorInput(allFive);
 	REQUIRE(c0.has_value());
-	CHECK(c0->slot == 4u);
+	CHECK(c0->slot == 5u);
 	CHECK_FALSE(c0->baseSpace);
-	// 态 0b：水面 + taa_out（无 ao_applied）→ 取水面，且它读的是基空间输入 ⟹ 申报基空间
-	// （水面不重投影，只重混；理由 → render_graph_facts.cppm）。
+	// 态 0a：只有水面（无 bloom）+ taa_out（无 ao_applied）→ 取水面，且它读的是基空间输入
+	// ⟹ 申报基空间（水面不重投影，只重混；理由 → render_graph_facts.cppm）。
 	const auto waterTaa = attTable({{"scene_hdr", RgAttachmentKind::offscreen},
 		{"taa_out", RgAttachmentKind::offscreen}, {"water_out", RgAttachmentKind::offscreen}});
-	const auto c0b = graphFsrColorInput(waterTaa);
+	const auto c0a = graphFsrColorInput(waterTaa);
+	REQUIRE(c0a.has_value());
+	CHECK(c0a->slot == 2u);
+	CHECK(c0a->baseSpace);
+	// 态 0b：bloom + taa_out（无 ao_applied / water）→ 取 bloom，规则与水面逐字相同 ⟹ 基空间。
+	const auto bloomTaa = attTable({{"scene_hdr", RgAttachmentKind::offscreen},
+		{"taa_out", RgAttachmentKind::offscreen}, {"bloom_out", RgAttachmentKind::offscreen}});
+	const auto c0b = graphFsrColorInput(bloomTaa);
 	REQUIRE(c0b.has_value());
 	CHECK(c0b->slot == 2u);
 	CHECK(c0b->baseSpace);
 
-	// 态 1：无水面、三档全在 → 取 ao_applied，且**不是**基空间（AO 施加点带抖动）。
+	// 态 1：无 bloom/水面、三档全在 → 取 ao_applied，且**不是**基空间（AO 施加点带抖动）。
 	// 🔴 这一格就是收口前 computeFsrUsable 漏掉的那一档（它只判 taa_out || scene_hdr）。
 	const auto allThree = attTable({{"swapchain", RgAttachmentKind::swapchain},
 		{"scene_hdr", RgAttachmentKind::offscreen}, {"taa_out", RgAttachmentKind::offscreen},
@@ -4276,7 +4284,7 @@ TEST_CASE("graphFsrColorInput：water_out > ao_applied > taa_out > ssr_applied >
 	CHECK_FALSE(graphFsrColorInput(none).has_value());
 }
 
-TEST_CASE("色输入链 32 组合对账：graphFsrColorInput 必须与装配层 tonemap 链同解") {
+TEST_CASE("色输入链 64 组合对账：graphFsrColorInput 必须与装配层 tonemap 链同解") {
 	/*
 	 * 期望值出处 = 装配层 `assembleHdrAoChain`（main_scene.cppm）那条链的**顺序覆盖**写法
 	 * （低优先级先赋、高优先级后覆盖）——那是被测码之外的第二判据，不是抄本函数。
@@ -4285,31 +4293,36 @@ TEST_CASE("色输入链 32 组合对账：graphFsrColorInput 必须与装配层 
 	 * 堆槽零变化，是逐位性质），改成「先问链头再领对应槽」会动到领建序。所以本表是当前形态下
 	 * 能做到的最强判据；真正合一 = S1b 候选收口对象（论证 → render_graph.cppm 接口注释）。
 	 *
-	 * 变异红线：① 删掉 ssr_applied 档 → mask 含 ssr 而不含 ao/taa/water 的那些格红；
-	 * ② 删掉 water_out 档 → 所有含 water 的格红（P1-E1 的链尾）；
-	 * ③ 实现退化成「取表里第一个存在的附件」→ **全部含更高优先级档的格红**（附件表故意按
-	 *    优先级**从低到高**铺，见下）；④ baseSpace 恒真/恒假 → 对应格红。
+	 * 变异红线：① 删掉 ssr_applied 档 → mask 含 ssr 而不含 ao/taa/water/bloom 的那些格红；
+	 * ② 删掉 water_out 档 → 所有含 water 而不含 bloom 的格红（P1-E1 的链尾）；
+	 * ③ 删掉 bloom_out 档 → 所有含 bloom 的格红（G1 的新链尾）；
+	 * ④ 实现退化成「取表里第一个存在的附件」→ **全部含更高优先级档的格红**（附件表故意按
+	 *    优先级**从低到高**铺，见下）；⑤ baseSpace 恒真/恒假 → 对应格红。
 	 */
-	const std::string_view tiers[5] = {std::string_view{kWaterOutName},
-		std::string_view{kAoAppliedName}, std::string_view{kTaaOutName},
-		std::string_view{kSsrAppliedName}, std::string_view{kSceneHdrName}};  // 序 = 优先级高 → 低
-	for (int mask = 0; mask < (1 << 5); ++mask) {
+	const std::string_view tiers[6] = {std::string_view{kBloomOutName},
+		std::string_view{kWaterOutName}, std::string_view{kAoAppliedName},
+		std::string_view{kTaaOutName}, std::string_view{kSsrAppliedName},
+		std::string_view{kSceneHdrName}};  // 序 = 优先级高 → 低
+	for (int mask = 0; mask < (1 << 6); ++mask) {
 		std::vector<RgCompiledAttachment> atts{ca("swapchain", RgAttachmentKind::swapchain)};
-		for (size_t t = 5; t-- > 0;)  // 按优先级**从低到高**铺 ⟹ 表序与优先级相反
+		for (size_t t = 6; t-- > 0;)  // 按优先级**从低到高**铺 ⟹ 表序与优先级相反
 			if (mask & (1 << t))
 				atts.push_back(ca(std::string{tiers[t]}, RgAttachmentKind::offscreen));
 		// 期望 = 优先级最高的存在档（= 装配层顺序覆盖的终值）。
 		int expected = -1;
-		for (size_t t = 0; t < 5; ++t)
+		for (size_t t = 0; t < 6; ++t)
 			if (mask & (1 << t)) { expected = static_cast<int>(t); break; }
-		// 基空间判定：taa_out 本身基空间；water_out 继承它输入那一档（= 水面下面最高的存在档）。
+		// 基空间判定：taa_out 本身基空间；bloom_out / water_out 继承它输入那一档
+		// （两者都不重投影、只重混；实现规则 = 「ao_applied 不在 且 taa_out 在」，
+		// 与中间还隔着几档无关——water 在场时 bloom 继承的仍是同一条规则）。
 		bool expectedBase = false;
 		if (expected >= 0 && tiers[static_cast<size_t>(expected)] == kTaaOutName)
 			expectedBase = true;
-		else if (expected >= 0 && tiers[static_cast<size_t>(expected)] == kWaterOutName)
-			for (size_t t = static_cast<size_t>(expected) + 1; t < 5; ++t)
-				if (mask & (1 << t)) { expectedBase = tiers[t] == kTaaOutName; break; }
-		INFO("mask = " << mask << "（bit0=water bit1=ao bit2=taa bit3=ssr bit4=hdr）");
+		else if (expected >= 0 && (tiers[static_cast<size_t>(expected)] == kBloomOutName
+				|| tiers[static_cast<size_t>(expected)] == kWaterOutName))
+			expectedBase = (mask & (1 << 3)) && !(mask & (1 << 2));  // taa 在且 ao 不在
+		INFO("mask = " << mask
+			<< "（bit0=bloom bit1=water bit2=ao bit3=taa bit4=ssr bit5=hdr）");
 		const auto got = graphFsrColorInput(atts);
 		if (expected < 0) {
 			CHECK_FALSE(got.has_value());

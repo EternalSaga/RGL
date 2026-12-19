@@ -554,6 +554,40 @@ std::expected<RtgiStorageTarget, Error> ensureWaterOutSlot(
 }
 
 /**
+ * ensureBloomSlots 定义（G1）：四张 bloom 图 = 同一份 storage 规格，只差名字与 extent。
+ * 1/4 档口径 = `resolvedRtExtent`（与执行器逐帧装配共用同一个函数；手写 floor = 每帧重建）。
+ */
+std::expected<BloomSlots, Error> ensureBloomSlots(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
+	const vk::Format format = resolveRgFormat(std::string{kBloomFormat}, vk::Format::eUndefined);
+	const vk::Extent2D quarter = resolvedRtExtent({0u, 0u}, kBloomScale, renderExtent);
+	const auto ensureOne = [&](std::string_view name,
+			vk::Extent2D extent) -> std::expected<RtgiStorageTarget, Error> {
+		return ensureRtgiStorageTarget(rtCache, std::string{name}, extent, format);
+	};
+	auto prefiltered = ensureOne(kBloomPrefilteredName, quarter);
+	if (!prefiltered)
+		return std::unexpected(std::move(prefiltered).error());
+	auto blurH = ensureOne(kBloomBlurHName, quarter);
+	if (!blurH)
+		return std::unexpected(std::move(blurH).error());
+	auto blurV = ensureOne(kBloomBlurVName, quarter);
+	if (!blurV)
+		return std::unexpected(std::move(blurV).error());
+	auto out = ensureOne(kBloomOutName, renderExtent);
+	if (!out)
+		return std::unexpected(std::move(out).error());
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("bloom chain ({}): 1/4 = {}x{} / full = {}x{}; sample slots {}/{}/{}/{} "
+			"storage slots {}/{}/{}/{}",
+			kBloomFormat, quarter.width, quarter.height, renderExtent.width, renderExtent.height,
+			prefiltered->sampled, blurH->sampled, blurV->sampled, out->sampled,
+			prefiltered->storage, blurH->storage, blurV->storage, out->storage);
+	return BloomSlots{.prefiltered = *prefiltered, .blurH = *blurH, .blurV = *blurV,
+		.out = *out};
+}
+
+/**
  * ensureTransmissionColorSlot 定义（接口注释见 render_graph.cppm，P2b）：全分辨率 RGBA16F、
  * storageImage=true 的 sampled+storage 双槽，规格与 ensureWaterOutSlot 逐项同（同一个
  * `ensureRtgiStorageTarget` 骨架），只是名字/格式取透射契约常量、日志点名透射。

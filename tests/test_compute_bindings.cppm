@@ -36,7 +36,7 @@ module;
 //      「八个调用点」用例**必须红**（`primed` 期望 3 实得 7）。同一条覆盖"改名"：改名后
 //      表里查不到那个名字，`REQUIRE(got.has_value())` 红。
 //   ③ **把某枚 shader 从管线名单里摘掉**（cmake/RglReflection.cmake 的
-//      rgl_reflect_compute_access 参数表少一行）→ 「覆盖锚点」用例**必须红**（10 → 9）。
+//      rgl_reflect_compute_access 参数表少一行）→ 「覆盖锚点」用例**必须红**（28 → 27）。
 //      产品侧同时红：构造那枚 shader object 时抛"shader 不在接口表里"（表是承重的，不是装饰）。
 //   ④ **把判别子写错**（比如不再按 descriptor-table-slot 过滤，push 也收进来）→
 //      「覆盖锚点」里的**逐枚条数**断言红（每枚都多一条 push）。同一条也覆盖"过滤过宽把
@@ -495,13 +495,14 @@ TEST_CASE("rtgi_denoise_pack / rtgi_denoise_temporal 的绑定面：22 键 / 15 
 	CHECK(historyCount == 4);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 25 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 28 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
-	// 覆盖锚点：25 = 当前 compute-access 管线名单长度（cmake/RglReflection.cmake 的
+	// 覆盖锚点：28 = 当前 compute-access 管线名单长度（cmake/RglReflection.cmake 的
 	// rgl_reflect_compute_access 参数；2026-12-08 legacy RTGI 生产段退役后从 29 减少 4 枚：
-	// rtgi_trace / rtgi_temporal / rtgi_skynee / rtgi_history_fix）。
+	// rtgi_trace / rtgi_temporal / rtgi_skynee / rtgi_history_fix；G1 加 bloom 三枚：
+	// bloom_prefilter / bloom_blur / bloom_apply）。
 	// 各调用点涉及的 shader 都必须在表里：摘掉一枚 → 这里红（变异 ③）；产品侧同时抛
 	// "shader 不在接口表里"。节点体 `makeMappedCompute` 是按**文件名**查接口表的，
 	// 登记与门无关（门关时"登记了但没人调"）。

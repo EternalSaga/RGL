@@ -9,6 +9,7 @@ import :plans_picking;  // S1b：诊断 picking（与链上简单特性失效形
 import :plans_highlight;  // T9a/T9b：诊断 highlight（带申报原值的 storeOp 补丁；§7 T9b 起由 compileFeatures 落图）
 import :plans_meshlet;  // S4b-3b：图首 buffer-only compute pass（与图形 pass 的布局链职责不同轴）
 import :plans_water;    // 水面 v0：后处理链尾、tonemap 前插 screen-space compute pass
+import :plans_bloom;    // HDR bloom：tonemap 前插四段 compute 链（prefilter → blur → apply）
 import :plans_transmission;  // 标准透射：透明段前插背景色副本 + 透明段采样它
 import rlstd;
 import render_graph;
@@ -445,6 +446,27 @@ RgFeaturePlan planRtao(const RgGraphDesc& desc, const RgPlanInput&) {
 	return plan;
 }
 
+/**
+ * compute 链那几族（GI trace / DI / 逐簇剔除 / 透射 / bloom）的查表。
+ * 与图形族的区别 = 它们的 plan 都产出 compute pass（attach/buffer/后处理链），
+ * 分开是为了让两支的 if 链各自短到能一眼核对（认知复杂度护栏）。
+ * 水面 v0 的 plan 由 **LuaPlanProvider** 接管（W2b，2026-12-10）；C++ `planWater`
+ * 保留为测试 oracle，不在生产静态表里（一个特性只能有一个 plan owner）。
+ */
+RgFeaturePlanFn computeChainPlanFunction(std::string_view featureId) {
+	if (featureId == "gi.realtime")
+		return planRtgiTrace;
+	if (featureId == "rtgi.di")
+		return planRtgiDi;  // S3b：显式 ops；蕴含由 computeFeatureActivation 判
+	if (featureId == "meshlet_cull")
+		return planMeshletCull;  // S4b-3b：图首 bodyOwned compute pass
+	if (featureId == "material.transmission")
+		return planMaterialTransmission;  // P2b：背景色副本 + 透明段采样
+	if (featureId == "bloom")
+		return planBloom;  // G1：HDR bloom 四段链（tonemap 前、后处理链尾之后）
+	return nullptr;
+}
+
 /** 静态 C++ plan 表（外部 provider 没接管时的回落）。 */
 RgFeaturePlanFn staticFeaturePlanFunction(std::string_view featureId) {
 	if (featureId == "velocity")
@@ -465,20 +487,12 @@ RgFeaturePlanFn staticFeaturePlanFunction(std::string_view featureId) {
 		return planContactShadowRt;
 	if (featureId == "point_shadows.rt")
 		return planPointShadowRt;
-	if (featureId == "gi.realtime")
-		return planRtgiTrace;
-	if (featureId == "rtgi.di")
-		return planRtgiDi;  // S3b：显式 ops；蕴含由 computeFeatureActivation 判
 	if (featureId == "diagnostics.picking")
 		return planDiagnosticsPicking;  // S1b：显式 ops（§7 T8 起与链上特性同批由 compileFeatures 落图）
 	if (featureId == "diagnostics.highlight")
 		return planDiagnosticsHighlight;  // T9b：同门，次序由目录 after/before 承担
-	if (featureId == "meshlet_cull")
-		return planMeshletCull;  // S4b-3b：图首 bodyOwned compute pass
-	if (featureId == "material.transmission")
-		return planMaterialTransmission;  // P2b：背景色副本 + 透明段采样
-	// 水面 v0 的 plan 由 **LuaPlanProvider** 接管（W2b，2026-12-10）；C++ `planWater`
-	// 保留为测试 oracle，不在生产静态表里（一个特性只能有一个 plan owner）。
+	if (auto fn = computeChainPlanFunction(featureId))
+		return fn;
 	// shadow.* 永远没有 plan（行为性档）。
 	return nullptr;
 }

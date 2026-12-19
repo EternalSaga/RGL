@@ -171,8 +171,8 @@ bool graphDrawsTransparentSegment(std::span<const RgPassPlan> passes) {
 }
 
 /** FSR 色输入优先级链（实现；链的语义与它的历史事故 → render_graph.cppm 接口注释）。
- *  🔴 五档序 = `assembleHdrAoChain` 的 tonemap 色输入链**逐档同序**，两处必须一致；
- *  单测以「五枚附件在/不在的 32 种组合」钉住两者同解（见 tests/test_render_graph 组 10）。 */
+ *  🔴 六档序 = `assembleHdrAoChain` 的 tonemap 色输入链**逐档同序**，两处必须一致；
+ *  单测以「六枚附件在/不在的 64 种组合」钉住两者同解（见 tests/test_render_graph 组 10）。 */
 std::optional<RgFsrColorInput> graphFsrColorInput(
 	std::span<const RgCompiledAttachment> attachments) {
 	// 优先级链本体（收口前在 `Renderer::initFsr` 里是三次按名现查 + 两次比较）。
@@ -183,6 +183,13 @@ std::optional<RgFsrColorInput> graphFsrColorInput(
 	// 输入 = 它下面优先级最高的存在档，而链上只有 taa_out 是基空间。所以 water_out 的
 	// baseSpace = 「ao_applied 不在 且 taa_out 在」。FSR 真生效时 aa 槽必为 aa.fsr ⟹ TAA
 	// 不在图里、ao_apply 在 ⟹ 实际恒非基空间；这里按纯函数契约把任意组合也答对。
+	// G1：bloom_out 是新的链尾（water 之后），规则与 water 逐字相同（它同样不重投影，只
+	// 重混 + 加辉光）。
+	if (const auto bloom = graphAttachmentSlot(attachments, kBloomOutName)) {
+		const bool inputBaseSpace = !graphAttachmentSlot(attachments, kAoAppliedName)
+			&& graphAttachmentSlot(attachments, kTaaOutName).has_value();
+		return RgFsrColorInput{.slot = *bloom, .baseSpace = inputBaseSpace};
+	}
 	if (const auto water = graphAttachmentSlot(attachments, kWaterOutName)) {
 		const bool inputBaseSpace = !graphAttachmentSlot(attachments, kAoAppliedName)
 			&& graphAttachmentSlot(attachments, kTaaOutName).has_value();

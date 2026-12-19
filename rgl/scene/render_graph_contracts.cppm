@@ -69,6 +69,28 @@ export inline constexpr std::string_view kWaterOutName = "water_out";
 export inline constexpr std::string_view kWaterOutFormat = kSceneHdrFormat;
 
 /**
+ * HDR bloom 后处理链的附件契约（单一真相源，P2-H3/G1）——四张 rgba16_sfloat offscreen、
+ * 全部 storageImage 输出（compute 写）：
+ *  - `bloom_prefiltered` / `bloom_blur_h` / `bloom_blur_v`：**1/4 渲染网格**（`kBloomScale`，
+ *    口径 = `scaleRtExtent`，与执行器逐帧装配共用同一个函数）；
+ *  - `bloom_out`：**全分辨率**（extentScale = 0 = 跟随），tonemap 的色输入 redirect 到它。
+ *
+ * 消费方 = `planBloom`（图声明）+ `ensureBloomSlots`（启动期建 RT + sampled/storage 双槽）+
+ * `BloomPass`（四个 compute 节点体各绑自己那几枚）+ `assembleHdrAoChain`（`tonemap_bloom`
+ * 变体条目烘 `bloom_out` 的 sampled 槽）+ `graphFsrColorInput`（FSR 的色输入链头）。
+ *
+ * 格式复用 `kSceneHdrFormat`：与 scene_hdr/water_out 同域（tonemap 前的线性 HDR），
+ * 新开格式要在词表/截图落盘/通道转换三处同时挂号（理由 → `kWaterOutName` 那段）。
+ */
+export inline constexpr std::string_view kBloomPrefilteredName = "bloom_prefiltered";
+export inline constexpr std::string_view kBloomBlurHName = "bloom_blur_h";
+export inline constexpr std::string_view kBloomBlurVName = "bloom_blur_v";
+export inline constexpr std::string_view kBloomOutName = "bloom_out";
+export inline constexpr std::string_view kBloomFormat = kSceneHdrFormat;
+/// 1/4 分辨率档（prefilter / blur_h / blur_v 三张；`bloom_out` 是全分辨率 = 0 跟随）。
+export inline constexpr float kBloomScale = 0.25f;
+
+/**
  * 标准透射（P2b，`material.transmission` 特性）的附件 + pass 契约（单一真相源）。
  *
  * `transmission_color` = 透明段着色前那份**已着色背景副本**（rgba16_sfloat、全分辨率、

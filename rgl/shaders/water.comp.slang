@@ -252,9 +252,14 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float3 body = lerp(shallow.rgb, deep.rgb, depthMix);
     float3 color = behind * trans + body * (1.0 - trans);
 
-    // 反射近似：常量色 × 反射方向竖直梯度；不做平面反射/SSR、无太阳高光（E3）。
+    // 反射近似：有环境时走当前环境 SH 低频天空（P2-H3：随 HDR 切换，夜档不再沿用日天空/
+    // 固定常量；`irradianceSH` 是辐照度卷积唯一求值式，/π 折回低频辐亮度，×env.intensity
+    // 与 pbr.slang::shadeAmbient 同一口径）；环境缺失（mipRange=0）回落配置常量 × 竖直梯度。
+    // SSR 场景反射 / GGX 太阳高光 / 帧号波纹仍待 E3。
     const float3 R = reflect(-V, N);
-    const float3 refl = reflection.rgb * (0.5 + 0.5 * saturate(R.y));
+    const float3 refl = readEnvMipRange() > 0.0
+        ? irradianceSH(R) * (readEnvIntensity() / 3.14159265)
+        : reflection.rgb * (0.5 + 0.5 * saturate(R.y));
     color = lerp(color, refl, F);
 
     // 风格化岸线泡沫：水下距离小于 foamDepth 时按 foamStrength 混白（smoothstep 软过渡，

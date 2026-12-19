@@ -296,6 +296,7 @@ set(RGL_TEST_SOURCES
     test_ssr_params.cppm         # 批 15.1/15.3 SSR 尾区两 vec4 @723776/@723792：两源布局 + fillSsrParams 填值（radius 直传/四系数落槽/空场景透传）+ 出厂默认值 = 批 15.1 常量
     test_wet_params.cppm         # 批 15.2A 湿面尾区两 vec4 @723968/@723984：两源布局 + fillWetParams 填值（六系数落槽/两槽不互换/消融档透传）+ 出厂默认值六枚（strength=1.0 = 「默认开」拍板的钉）
     test_water_params.cppm       # 水面 v0：fillWaterParams 六个 vec4 逐字段 + 水位减渲染原点；planWater 落图（water_out + compute pass + tonemap redirect）+ compile；与 TAA/FSR/SSR/ao_apply 同链（读链头、插在其后/tonemap 前）+ 全链次序；缺 tonemap/depth/色输入的形状拒绝；默认关图里没有 water pass
+    test_bloom_params.cppm       # HDR bloom（G1）：BloomTuning 默认值 + runtime.lua bloom 块解析（缺省/逐键/消融档/无扁平双读/键轨迹）；planBloom 落图（四附件 extentScale/四段 compute 链序/sizeFrom/storageImage/段间读写边/tonemap redirect）+ 幂等 + 静态表可解析 + 缺 tonemap/色输入拒绝；bloom+water 与 bloom+TAA/SSR 的链事实
     test_rtgi_params.cppm        # 2026-11-01 RTGI 网格参数尾区 @790016（4×vec4）：契约布局/区宽 + fillRtgiParams 填值（相对 origin = aabbMin − 渲染原点，double 域做差 / consume 与 aoInLighting 落槽 / 门关 +0）
     test_evssm_math.cppm         # EVSSM 消费端公式数学契约（快路/零矩/far 矩恒等/单调/LBR，11.6d bug 回归）
     test_layout_drift.cppm       # 图外布局对账护栏的判定 + 值可读化（批 14.4b 步 2：IZB/FSR 两处护栏收成单点）

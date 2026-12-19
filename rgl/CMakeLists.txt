@@ -341,6 +341,11 @@ rgl_shader(rtgi_denoise_pack.comp RTGI_DENOISE_PACK_SPV scene rtgi_denoise_shape
 # 水面 v0（2026-12-09 拍板）：屏幕空间 compute 水，只 import scene（worldFromDepth / 参数区）。
 # DEP = scene：改 scene.slang 的契约/头区必须触发本 SPV 重编译（R1 闭包对账）。
 rgl_shader(water.comp WATER_SPV scene water_params material_class)
+# HDR bloom 后处理链（G1）：prefilter 读曝光（import scene）；blur / apply 不读场景参数、
+# 零共享模块（apply/blur 的核与插值算式都在各自文件里，没有可漏登的契约文件）。
+rgl_shader(bloom_prefilter.comp BLOOM_PREFILTER_SPV scene material_class)
+rgl_shader(bloom_blur.comp BLOOM_BLUR_SPV)
+rgl_shader(bloom_apply.comp BLOOM_APPLY_SPV)
 # 标准透射（P2b）：透明段之前的 scene_hdr → transmission_color 背景副本（8×8 全屏 compute）。
 rgl_shader(transmission_copy.comp TRANSMISSION_COPY_COMP_SPV)
 # temporal 的 DEP（B 刀 2026-11-14 起有一条）：`rtgi_denoise_shape` = 邻域包围盒算式与 YCoCg 正反
@@ -384,8 +389,9 @@ rgl_shader(rt_gt_probe_direct.trace RT_GT_PROBE_DIRECT_TRACE_SPV rt_gt_sky rtgi_
 # 分配至 32GB 后回归目标级 -O2（启动路径代码质量优先，编译峰值内存已非瓶颈）。
 #
 # main.cppm（主接口：启动流 helper 声明 + 轻量 struct）+ main_scene.cppm（module
-# main:scene; 场景实体注册 + 后端装配）+ main_assets.cppm（module main:assets; 资产上传与
-# 管线条目烘焙）+ main_gi.cppm（module main:gi; GI 两条臂的节点体登记与装配）
+# main:scene; 渲染后端装配）+ main_scene_entities.cppm（module main:scene_entities; 场景实体注册）
+# + main_assets.cppm（module main:assets; 资产上传与管线条目烘焙）+ main_gi.cppm（module
+# main:gi; GI 两条臂的节点体登记与装配）
 # + main_physics.cppm（module main:physics; 刚体世界 + 脚本 system 的启动期装配）
 # + main_wiring.cppm（module main:wiring; 诊断/热重载挂点装配）
 # + main_impl.cppm（module main:impl; 轻函数 + main()）
@@ -741,6 +747,7 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_highlight.cppm"  # T9a 诊断 highlight（:plans_highlight）：显式 insertPassBefore + 带申报原值的 patchStoreOp（T9c 起是唯一 plan，旧可逆配方已删）。缝 = 职责边界 + 失效形态：与 :plans_picking 同属诊断，但 picking 缺 depth 锚点，highlight 缺成片消费者/前驱 depth 写者、且是通用 ops 里唯一要保留原值（撤回还原）的 plan；塞进同一分区会让「诊断」那一档混住两条数据流
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_meshlet.cppm"  # S4b-3b（:plans_meshlet）：图首 buffer-only bodyOwned compute pass 的两张 buffer 附件 + 前插 op。缝 = 生命周期阶段 + 失效形态：图形 pass 错 = 合成顺序/布局错，本计划错 = 剔除 dispatch 不在一切消费者之前 / buffer 名与注册表分家；且 items 是启动期 off-graph 产物，producer-only 标记与 IZB 同形，理由写在文件头
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_water.cppm"  # 水面 v0（:plans_water）：append water_out + tonemap 前插 compute pass + redirect。缝 = 职责边界：v0 的 scene_hdr/互斥前提只属于水面试点，不混进通用链；失效形态 = 读错图/静默旁路后处理链
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_bloom.cppm"  # HDR bloom（:plans_bloom）：append 四张附件 + tonemap 前按序插四段 compute（prefilter→blur_h→blur_v→apply）+ redirect。缝 = 职责边界：四段互相引用的次序正确性只属于 bloom 链，不混进通用 plan；失效形态 = 辉光错位/读未来图
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_transmission.cppm"  # P2b 标准透射（:plans_transmission）：append transmission_color + 透明段前插 transmission_copy compute pass + 透明段追加 sampleRead。缝 = 职责边界：透射的锚点前提（透明段唯一、scene_hdr、deferred light）只属于透射特性；失效形态 = 读没人写过的图（黑玻璃）/读到正在写的图（反馈回路）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_impl.cppm"     # 唯一写者 + 生效判定 + 申报对账（:impl）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_slot_compat.cppm"  # S4b-3b：两段图编译的图像附件名→slot 跨图对账（纯函数，零设备依赖）；缝 = 「编译一张图」vs「核对两张图的 slot 不变」，须被无设备单测直接吃
@@ -832,6 +839,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shader_registry_shadow.cppm"  # ★18-B1 / ★M-1b：阴影簇条目 + 真 MDI 变体条目（partition :shadow）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/compute_registry.cppm"  # compute pass 档第一刀：compute 条注册表（名字→节点体）。**不并进 shader_registry** 的判据 = 条目类型不同轴（那边是图形 RenderPipeline 全套 dynamic-rendering 语义），文件头有完整裁决记录；本模块零设备调用，判据 = tests/test_compute_pass.cppm 的 fake body
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/water_pass.cppm"  # 水面 v0 的 compute 节点体（门 water.enabled）：绑 water.comp.spv + scene_hdr/depth/water_out/sceneHeader/sceneWater 五条描述符，填 WaterPush 发 dispatch。资源全借自 RT 缓存/Resources/SceneDataService，零自有 GPU 资源；门关 = 构造首行早退
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/bloom_pass.cppm"  # HDR bloom 链的四段 compute 节点体（门 bloom.enabled）：按 BloomStage 绑各自 shader 与描述符（prefilter 另绑 sceneHeader 读曝光），填生成的 Bloom*Push 发 dispatch。四张 RT 双槽由装配层一次 ensure，本类只借；门关 = 构造首行早退
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/transmission_pass.cppm"  # P2b 标准透射的背景色副本 compute 节点体（只在 material.transmission 装饰落图时构造）：绑 transmission_copy.comp.spv + scene_hdr 采样槽 + transmission_color storage 槽，填 TransmissionCopyPush{width,height} 发 dispatch。资源全借自 RT 缓存/SceneDataService；没透射场景完全不构造 ⟹ 不插 pass/不领 RT/不建 shader object
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/meshlet_cull_body.cppm"  # S4b-3b：`meshlet_cull` 的 bodyOwned 节点体（图首 compute pass 的 dispatch/组数/buffer barrier 归它）。缝 = dispatch 所有权那一半：图只管位置/附件/图像 barrier，服务管 buffer barrier；非拥有引用 + 当帧 FrameDrawList 指针，生命周期契约写在文件头
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_realtime.cppm"        # 实时链共享去噪尾（à-trous ×3 + upsample）的节点体接口：`RtgiAtrous` / `RtgiUpsample`，另带 ReSTIR 生产段共用的射线远界常量 `kRtgiTraceTMaxPlaceholder`。2026-12-08 legacy 生产段（trace / skynee / temporal / history_fix，连同实现分区）退役后只剩这两类。缝 = compute_registry 头注释那条分工的 image 侧实例：图管位置/附件/布局/校验，本模块管绑 shader object + 填 push + 发 dispatch。资源全是**借来的槽号**（A/B/diffuse 归 RT 缓存、depth/normal/metalrough 采样槽归装配层）⟹ 零自有 GPU 资源
@@ -921,6 +929,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_graph.cppm"  # 渲染意图图分区（render_graph.lua 加载 + 六个装饰失败出口 + compileRenderGraph），自 main:impl 拆出（该文件已顶到 500 行代码上限，实测 499/500，且 main() 单函数顶到 120 行上限；判据 = 吃 RgGraphDesc / 吐 CompiledGraphResult 的一族，与"进程怎么活起来"无交集）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_graph.cppm"  # S4b-3b 两段图编译的终图阶段（早图 C1 / 终图 Renderer + 图像 slot 兼容核对），自 main:impl 拆出。缝 = 生命周期阶段 + 输入输出（只吃配置/能力/registry/服务/早图，吐终图或抛，不碰设备/窗口）；触发点 = main() 实测 120/120 代码行红线，按阶段拆不压行数
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_entities.cppm"  # scene.lua → 实体那一族（module main:scene_entities）：物理形状推断/刚体挂载/模型与预设 entity 注册/灯 entity 注册/脚本模板捕获，自 main:scene 拆出（G1 bloom 接线后实测 514 > 500 代码行）。缝 = 本单元回答"实体怎么进 registry"，main:scene 回答"渲染后端怎么拼起来"；入口 registerSceneEntities 的声明仍在主接口，纯搬移（非注释行多重集差 0）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_physics.cppm"  # 物理启动期装配分区（刚体世界 + 脚本 system 的 on_start），自 main:impl 拆出（合并 restir-standard 后 main:impl 508 > 500；判据 = 生命周期阶段「实体注册之后、后端装配之前把 ECS 事实交给 Jolt」，与 main:impl 的主启动流、main:scene 的实体注册/后端装配失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_assets.cppm"  # 资产上传 + 逐资产/逐光源管线条目烘焙分区（A0/A1/A2 + env + C1 + 克隆 + light 条目），自 main:scene 拆出（该文件已顶到 500 行代码上限，实测 500/500；缝在"资产驱动 vs 图形态驱动"的数据流上，判据 → main_assets.cppm 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_placement_catalog.cppm"  # sidecar 资产元数据（size/groupId）→ CellMap 摆放目录的分区（`main:placement_catalog`），自 main:assets 拆出（加资产组后实测 468/500 代码行，先拆再改）。缝 = 产物只有编辑器消费（ctx 目录 + 读数），与上传/烘焙的失效形态不同轴。🔴 asset id 是**逻辑 id = 模型首现序**（cell_map 的历史口径），成员表 primAssets 映射物理图元；单图元场景两者相等 ⟹ 旧日志逐位不变

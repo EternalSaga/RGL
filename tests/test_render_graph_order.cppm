@@ -457,14 +457,14 @@ TEST_CASE("目录次序矩阵 1：链上 after / before / requires / provides �
 	// ── 诊断两枚（§7 T9b：两条边与「highlight 改由 compileFeatures 落图」同批落地）──
 	// picking 无边；highlight 两条：
 	//   after  = picking 先落（highlight 的 depth 来源要看得到它）；
-	//   before = 链上六枚等 highlight 先叠好场景色（taa/ssr/water 会把 tonemap 的色输入改走自己的输出）。
+	//   before = 链上七枚等 highlight 先叠好场景色（taa/ssr/water/bloom 会把 tonemap 的色输入改走自己的输出）。
 	// ⚠ 独立见证：期望值写在这里，不读被测码；删边/挪边当场红。
 	CHECK(implOf(catalog, "diagnostics.picking").after.empty());
 	CHECK(implOf(catalog, "diagnostics.picking").before.empty());
 	CHECK(sameAsSet(implOf(catalog, "diagnostics.highlight").after,
 		{"diagnostics.picking"}));
 	CHECK(sameAsSet(implOf(catalog, "diagnostics.highlight").before,
-		{"ssr", "velocity", "velocity_skinned", "aa.taa", "ao_apply", "water"}));
+		{"ssr", "velocity", "velocity_skinned", "aa.taa", "ao_apply", "water", "bloom"}));
 	// providesPasses 是 `checkAdoptionOrder` 认人的唯一依据（改名 = 边静默失效）。
 	CHECK(sameAsSet(implOf(catalog, "diagnostics.picking").providesPasses, {"picking"}));
 	CHECK(sameAsSet(implOf(catalog, "diagnostics.highlight").providesPasses, {"highlight"}));

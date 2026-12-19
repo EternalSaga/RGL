@@ -39,6 +39,44 @@ export bool hasAttachment(const RgGraphDesc& desc, std::string_view name) {
 		[&](const RgAttachmentDesc& a) { return a.name == name; });
 }
 
+/** 按名找附件声明（找不到 = nullptr；plan 里只用它读 kind/format）。 */
+export const RgAttachmentDesc* findAttachmentDesc(const RgGraphDesc& desc,
+	std::string_view name) {
+	for (const auto& attachment : desc.attachments)
+		if (attachment.name == name)
+			return &attachment;
+	return nullptr;
+}
+
+/**
+ * 某 pass 的**色输入**：第一条 `sampleRead` 且附件 kind 不是 depth/depthOffscreen 的输入。
+ * 找不到 = nullopt（调用方给 `missingRole`）。
+ *
+ * 两个 plan 分区（water / bloom）共用这一条「链头是谁」的解析——各写一份时最轻的漂移
+ * （一个认 depth、一个不认）会表现为其中一条特性读到深度图，而那不会报错。
+ * @param desc 基图
+ * @param passName 目标 pass 名（内建图 = kTonemapState）
+ */
+export std::optional<std::string> sampledColorInput(const RgGraphDesc& desc,
+	std::string_view passName) {
+	for (const auto& pass : desc.passes) {
+		if (pass.name != passName)
+			continue;
+		for (const auto& input : pass.inputs) {
+			if (input.usage != RgUsage::sampleRead)
+				continue;
+			const auto* attachment = findAttachmentDesc(desc, input.attachment);
+			if (attachment == nullptr)
+				continue;
+			if (attachment->kind == RgAttachmentKind::depth
+				|| attachment->kind == RgAttachmentKind::depthOffscreen)
+				continue;
+			return input.attachment;
+		}
+	}
+	return std::nullopt;
+}
+
 /** pass 名是否已存在。 */
 export bool hasPass(const RgGraphDesc& desc, std::string_view name) {
 	return std::ranges::any_of(desc.passes,

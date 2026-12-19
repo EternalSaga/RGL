@@ -525,7 +525,8 @@ export [[nodiscard]] std::optional<size_t> swapchainColorConsumerIndex(const RgG
 export bool graphDrawsTransparentSegment(std::span<const RgPassPlan> passes);
 
 /**
- * FSR 色输入优先级链 `water_out > ao_applied > taa_out > ssr_applied > scene_hdr` 的**唯一来源**（L2）。
+ * FSR 色输入优先级链 `bloom_out > water_out > ao_applied > taa_out > ssr_applied > scene_hdr`
+ * 的**唯一来源**（L2）。
  *
  * 为什么这是「一个事实」而不是几枚布尔：AO 必须乘在时域滤波**之前**（批 13.6 实测：乘在之后
  * = 噪声零平均，占残余 shimmer 62%，而 FSR 就是时域滤波器 ⟹ 不接 `ao_applied` 就等于把 13.6
@@ -550,13 +551,15 @@ export bool graphDrawsTransparentSegment(std::span<const RgPassPlan> passes);
  *    的结构同序是硬要求（删档 = 重新打开上面那个洞）。
  *  - P1-E1 起水面是链尾第五档（`water_out`）：水面逐像素重混但不重投影，输出保留输入的抖动
  *    相位；它的 `baseSpace` 由「下一档是不是 `taa_out`」决定（理由 → 实现处）。
- * ⟹ 单测以「五枚附件在/不在的 **32 种组合**」钉住两链同解（期望值按装配层那条链的**顺序覆盖**
+ *  - G1 起 bloom 是链尾第六档（`bloom_out`）：规则与水面逐字相同（不重投影、只重混 + 加辉光），
+ *    且它与 `water_out` 的 baseSpace 判定各自独立（两者都只看 `ao_applied` / `taa_out`）。
+ * ⟹ 单测以「六枚附件在/不在的 **64 种组合**」钉住两链同解（期望值按装配层那条链的**顺序覆盖**
  * 写法独立算出，不抄本函数）。🔴 **再加档时必须同步两处**：`assembleHdrAoChain` 要按档**条件
- * 领建 RT 堆槽**（门关 = 堆槽零变化，那是逐位性质），所以它吃不了本函数，32 组合表是当前形态下
+ * 领建 RT 堆槽**（门关 = 堆槽零变化，那是逐位性质），所以它吃不了本函数，64 组合表是当前形态下
  * 能做到的最强判据——把两处真正合一（链只问一次、槽按答案领）是 S1b 的候选收口对象。
  *
  * @param attachments 编译图附件表
- * @return 色输入；nullopt = 五档都不在图里（= FSR 没有色输入可接）
+ * @return 色输入；nullopt = 六档都不在图里（= FSR 没有色输入可接）
  */
 export std::optional<RgFsrColorInput> graphFsrColorInput(
 	std::span<const RgCompiledAttachment> attachments);
@@ -873,6 +876,36 @@ export std::expected<uint32_t, Error> ensureSceneHdrSlot(
  * @return sampled/storage 槽 + generation；Error = RT 创建 / 槽缺失
  */
 export std::expected<RtgiStorageTarget, Error> ensureWaterOutSlot(
+	RenderTargetCache& rts, vk::Extent2D renderExtent);
+
+/**
+ * HDR bloom 链的四张 RT 的槽集合（G1；`ensureBloomSlots` 的返回）。
+ *
+ * 四张全部 sampled + storage 双槽（compute 写、后续段 / tonemap 读）。三个 1/4 分辨率档的
+ * extent 口径 = `resolvedRtExtent({0,0}, kBloomScale, renderExtent)`（与执行器逐帧装配同一
+ * 个函数，不手写 floor）；`out` 是全分辨率。
+ */
+export struct BloomSlots {
+	RtgiStorageTarget prefiltered;  ///< `bloom_prefiltered`（1/4）
+	RtgiStorageTarget blurH;        ///< `bloom_blur_h`（1/4）
+	RtgiStorageTarget blurV;        ///< `bloom_blur_v`（1/4）
+	RtgiStorageTarget out;          ///< `bloom_out`（全分辨率；tonemap 的色输入）
+};
+
+/**
+ * HDR bloom（G1）：确保四张 RT（名字/格式 = `kBloom*Name` / `kBloomFormat` 单一真相源，
+ * rgba16_sfloat offscreen、storageImage=true）并返回 **sampled + storage 双槽** 四枚。
+ *
+ * 消费者 = BloomPass 四个节点体（storage 槽烘进 compute mapping）+ `tonemap_bloom` 变体条目
+ * （`out` 的 sampled 槽）+ planBloom（图声明）。调用时序 = `assembleHdrAoChain` 内、
+ * `addTonemapEntry("tonemap_bloom")` 之前；门关（bloom.enabled=false）时**不调用**。
+ * 🔴 规格必须与执行器逐帧 `ensureOffscreenAttachments` 对 storageImage 附件的那份逐项一致
+ * （sampled 在前、storage 由 ensure 归一化追加），否则 `checkSpec` 当场报漂移。
+ * @param rts RT 缓存
+ * @param renderExtent 本帧渲染网格（全分辨率；1/4 档由本函数按 `kBloomScale` 算）
+ * @return 四张图的 sampled/storage 槽 + generation；Error = RT 创建 / 槽缺失
+ */
+export std::expected<BloomSlots, Error> ensureBloomSlots(
 	RenderTargetCache& rts, vk::Extent2D renderExtent);
 
 /**

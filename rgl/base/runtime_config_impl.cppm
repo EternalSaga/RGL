@@ -299,6 +299,37 @@ static void readWaterBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyT
 }
 
 /**
+ * `bloom` 嵌套块解析（HDR bloom 后处理链，P2-H3/G1）：一枚**创建期**门 `enabled` + 四枚
+ * 每帧参数（阈值/过渡半宽/强度/半径）。缺块 / 缺键 = 保持 `BloomTuning` 成员默认
+ * （默认值唯一真相源 = 结构体成员初始化器，shader 侧无 fallback）。
+ *
+ * 形态先例 = readWaterBlock（嵌套块 + readBoolKey/readFloatKey，无扁平键双读兼容）。
+ * 键轨迹在块入口**无条件**记全五枚，块内拼错的键由 lintUnknownRuntimeKeys 出 warn。
+ *
+ * 值域**不在配置层校验**：`knee = 0`（硬阈值）/ `intensity = 0`（精确旁路）/ `threshold <= 0`
+ * （全过）都是合法档，与 readSsrBlock / readWaterBlock 同一条纪律（配置层拦不住 RPC/直调，
+ * 权威判点在消费点）。`radiusPx` 的 sigma clamp 在 shader/节点体口径里（`BloomTuning` 注释）。
+ * @param root runtime.lua 顶层表
+ * @param cfg 写入目标（缺块/缺键时原样保留默认）
+ * @param trace 键轨迹
+ */
+static void readBloomBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
+	trace.read.emplace_back("bloom.enabled");
+	trace.read.emplace_back("bloom.threshold");
+	trace.read.emplace_back("bloom.knee");
+	trace.read.emplace_back("bloom.intensity");
+	trace.read.emplace_back("bloom.radius_px");
+	const LuaTable bloom = root.getTable("bloom");
+	if (!bloom.valid())
+		return;
+	readBoolKey(bloom, "enabled", cfg.bloom.enabled);
+	readFloatKey(bloom, "threshold", cfg.bloom.threshold);
+	readFloatKey(bloom, "knee", cfg.bloom.knee);
+	readFloatKey(bloom, "intensity", cfg.bloom.intensity);
+	readFloatKey(bloom, "radius_px", cfg.bloom.radiusPx);
+}
+
+/**
  * `coordinate` 嵌套块解析（相对坐标计划批 3：原点 rebase 门）。只有一枚布尔
  * `rebase`，缺块 / 缺键 = 保持结构体默认（**`coordinateRebase = true` = 门开**，2026-10-26
  * 随批 5 的两条图像判据转绿而翻；门关 = 显式写 `rebase = false`）。形态先例 = readFsrBlock
@@ -643,6 +674,7 @@ static void deriveVelocityObjectMotion(RuntimeConfig& cfg, bool explicitValue) {
 		readSsrBlock(root, cfg, *trace);  // 批 15.1：SSR 总开关（嵌套块，缺块/缺键 = false = 图里没有 ssr pass）
 		readWetBlock(root, cfg, *trace);  // 批 15.2：湿面参数（嵌套块，缺块/缺键 = WetTuning 默认；消费者 = deferred_geometry 湿面调制）
 		readWaterBlock(root, cfg, *trace);  // 水面 v0（嵌套块，缺块/缺键 = WaterTuning 默认；enabled = 创建期门）
+		readBloomBlock(root, cfg, *trace);  // HDR bloom 后处理链（嵌套块，缺块/缺键 = BloomTuning 默认；enabled = 创建期门）
 		// 相对坐标批 3：coordinate.rebase 门（嵌套块，缺块/缺键 = **true = 门开**，2026-10-26 翻；
 		// 门关 = 显式 false = projectionSystem 把原点钉零；门开 = projectionSystem 每帧算动态原点，
 		// 配置层不拦——理由 → readCoordinateBlock 注释）

@@ -124,6 +124,8 @@ WaterPass::WaterPass(DeviceContext& device, Resources& resources, RenderTargetCa
 		{"g_depth", HeapSlot{*depthSlot}},
 		{"g_waterOut", HeapSlot{*waterStorage}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
+		// P2-H3：反射改读当前环境 SH 低频天空（irradianceSH → binding 27）与 env 参数（header）。
+		{"sceneIrradiance", HeapSlot{sceneData.irradianceSlot()}},
 		{"sceneWater", HeapSlot{sceneData.waterSlot()}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(), "generated_shaders/water.comp.spv",

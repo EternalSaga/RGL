@@ -211,6 +211,10 @@ export struct CompiledGraphResult {
 	/// 决定 water_out RT / `tonemap_water` 变体条目 / WaterPass 节点体是否领建；水面是后处理
 	/// 链尾（TAA/FSR/SSR/ao_apply 之后、tonemap 之前），读 tonemap 的当前色输入。
 	bool waterDecorated = false;
+	/// HDR bloom 后处理链是否落图（门 `bloom.enabled` 且 `planBloom` 未拒绝）。装配层据此
+	/// 领四张 bloom RT、建 `tonemap_bloom` 变体条目、注册四条 BloomPass 节点体；bloom 是
+	/// water 之后、tonemap 之前的最后一段（读 tonemap 当前色输入并 redirect 到 bloom_out）。
+	bool bloomDecorated = false;
 	/// 标准透射（P2b）是否落图：场景有 transmission>0 的 primitive（builtinIntent 自动激活）
 	/// 且 `planMaterialTransmission` 未拒绝。装配层据此决定 transmission_color RT 的
 	/// sampled 槽是否在 C1 前领、TransmissionCopyPass 节点体是否构造并登记进 ComputeRegistry；
@@ -1640,6 +1644,10 @@ export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& devi
  *                 两处可以各自判得不一样）。语义与档位来历 → `RtgiDenoiseTuning` 声明处。
  *                 ⚠ 本参数**没有**"省略 = 出厂档"这回事：签名末尾的 `= {}` 只是语法要求
  *                 （它排在一片默认值之后），唯一调用点必须显式传配置值。
+ * @param bloomTuning HDR bloom 的调参与创建期门（`configs.runtime.bloom` 原样透传）。`enabled`
+ *                 只是配置意图；图里到底有没有那四条 pass 由 `graphResult.bloomDecorated`
+ *                 带出（取实际图形态的纪律），节点体只在这条为真时构造并持有本值。
+ *                 语义 / 单位 / 默认值 → `BloomTuning` 声明处。
  */
 
 export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resources& resources,
@@ -1673,7 +1681,12 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 								 // S4b-3b：`meshlet_cull` 节点体的服务来源（来自 meshletAssembly）。
 								 // 🔴 排在默认值尾巴之后，唯一调用点必须显式传；所有权仍在装配层，
 								 // 这里只用它注册 bodyOwned 节点体，Renderer 不持该指针。
-								 MeshletCullService* meshletCullService = nullptr);
+								 MeshletCullService* meshletCullService = nullptr,
+								 // G1：HDR bloom 的调参与创建期门（configs.runtime.bloom）。
+								 // `enabled` 只是配置意图；图里到底有没有那四条 pass 由
+								 // graphResult.bloomDecorated 带出（取实际图形态的纪律）。
+								 // 节点体构造持有这份值，不设全局单例。
+								 BloomTuning bloomTuning = {});
 
 /**
  * 配置热重载装配（Phase 10 批 10.3；git:docs/archive/phase10_plan.md §5）。门 =

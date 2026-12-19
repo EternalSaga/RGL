@@ -17,9 +17,10 @@ module;
 //            A0 内建几何上传已随该子系统删除）
 //          + **逐资产与逐光源**的管线条目烘焙（C1 模型条目 + 阴影/IZB 条目、picking/highlight
 //            克隆条目、deferred light 条目）+ 装配期对账（BLEND 图元 vs 图与环境前提）；
-//   main:scene = 场景实体注册（C2/C2b）+ **按图形态**装配后处理链条目（assembleHdrAoChain 的
-//            ao / tonemap / taa / ssr_trace / ssr_apply / velocity / ao_apply）+ 候选表 /
-//            GpuCull / DGC / Renderer（C3）。
+//   main:scene_entities = 场景实体注册（C2/C2b；G1 起自 main:scene 拆出）;
+//   main:scene = **按图形态**装配后处理链条目（assembleHdrAoChain 的
+//            ao / tonemap / taa / ssr_trace / ssr_apply / velocity / ao_apply / water / bloom）
+//            + 候选表 / GpuCull / DGC / Renderer（C3）。
 //   ⟹ 判据 = 烘出来的条目是"**画东西 / 打光**"的（本单元）还是"**后处理**"的（main:scene）。
 //
 // 摆放目录（sidecar `asset.size`/`groupId` → CellMap 编辑器的 PlacementAssetCatalog）已拆到

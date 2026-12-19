@@ -197,6 +197,22 @@ export [[nodiscard]] RgFeaturePlan planMeshletCull(const RgGraphDesc& desc,
 export [[nodiscard]] RgFeaturePlan planWater(const RgGraphDesc& desc, const RgPlanInput& input);
 
 /**
+ * HDR bloom 后处理链的计划函数（P2-H3/G1）：append 四张附件（`bloom_prefiltered` /
+ * `bloom_blur_h` / `bloom_blur_v` 1/4 分辨率 + 全分辨率 `bloom_out`，全部 rgba16_sfloat、
+ * storageImage）+ 在 tonemap 之前按序插四条 compute pass（prefilter → blur_h → blur_v →
+ * apply）+ 把 tonemap 的色输入 redirect 到 `bloom_out`。
+ *
+ * 链序：bloom 读 tonemap 的**当前**色输入（可能是 scene_hdr / ssr_applied / taa_out /
+ * ao_applied / water_out），次序由目录 `bloom.after = {aa.taa, aa.fsr, ssr, ao_apply,
+ * water}` 承担（TAA/FSR 之后、tonemap 之前）。缺 tonemap = `missingAnchor`；tonemap 没有
+ * sampleRead 色输入 = `missingRole`。
+ * @param desc 当前工作图（只读）
+ * @param input 计划输入（本计划忽略；参数在 BloomTuning，由节点体持有）
+ * @return 编辑 ops；已接过 = 空 ops
+ */
+export [[nodiscard]] RgFeaturePlan planBloom(const RgGraphDesc& desc, const RgPlanInput& input);
+
+/**
  * 标准透射的计划函数（P2b）：append `transmission_color` + 在透明段前插 compute pass
  * `transmission_copy`（读 scene_hdr 写副本）+ 给透明段追加 `transmission_color` 的 sampleRead
  * 输入。缺透明段 = `missingAnchor`；多个透明段 = `ambiguousAnchor`；缺 scene_hdr / deferred

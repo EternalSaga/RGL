@@ -36,6 +36,34 @@ namespace RGL {
 		bool readable;
 	};
 
+	// bloom_apply.comp.slang（3 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_bloom_apply_comp_slang{{
+		{"g_sceneColor", 0, false, true},
+		{"g_bloomBlurred", 1, false, true},
+		{"g_bloomOut", 2, true, true},
+	}};
+
+	// bloom_blur.comp.slang（2 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 2> kComputeBindings_bloom_blur_comp_slang{{
+		{"g_input", 0, false, true},
+		{"g_bloomBlurred", 1, true, true},
+	}};
+
+	// bloom_prefilter.comp.slang（11 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 11> kComputeBindings_bloom_prefilter_comp_slang{{
+		{"g_sceneColor", 0, false, true},
+		{"g_bloomPrefiltered", 1, true, true},
+		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+		{"sceneTransmission", 56, false, false},
+	}};
+
 	// cull.comp.slang（17 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 17> kComputeBindings_cull_comp_slang{{
 		{"cullTable", 0, false, true},
@@ -514,7 +542,10 @@ namespace RGL {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 27> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 30> kComputeBindingTables{{
+		{"bloom_apply.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_apply_comp_slang)},
+		{"bloom_blur.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_blur_comp_slang)},
+		{"bloom_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_prefilter_comp_slang)},
 		{"cull.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_cull_comp_slang)},
 		{"env_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_env_prefilter_comp_slang)},
 		{"evssm_downsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_evssm_downsample_comp_slang)},

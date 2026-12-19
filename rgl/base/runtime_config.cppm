@@ -205,6 +205,40 @@ export struct WaterTuning {
 };
 
 /**
+ * HDR bloom 后处理链的调参（configs/runtime.lua `bloom` 块，P2-H3/G1）。
+ *
+ * ## 机制（一次说清）
+ *
+ * tonemap 前插一条四段 compute 链：prefilter（对当前色输入做 4×4 box 平均 → 软阈值 →
+ * 1/4 分辨率）→ 横向 Gaussian → 纵向 Gaussian → apply（手写双线性上采样，把辉光加回当前色
+ * 输入并写 `bloom_out`），tonemap 的色输入 redirect 到 `bloom_out`。亮度阈值在**曝光后**的
+ * 线性 HDR 域判（shader 读 `readExposure()`），但辉光本身加回**预曝光**域（tonemap 之后统一
+ * 乘曝光）——所以 `intensity` 与 `threshold` 的单位不同：前者是预曝光辐亮度比例，后者是
+ * 曝光后亮度。
+ *
+ * ## enabled 是创建期门
+ *
+ * `enabled = false`（出厂）= bloom 特性不进生效集 ⟹ 图里没有四条 bloom pass / 四张附件、
+ * 不领 RT、不建 compute 条目 ⟹ **结构性**逐位不变（不是"有但 intensity=0"）。改它要重启；
+ * 其余参数是每帧量（机制上由节点体构造持有值；runtime.lua 目前没有热载回调 ⟹ 改值也要重启，
+ * 但那是"热载未接"而不是"图形态变了"）。
+ *
+ * ## 默认值唯一真相源
+ *
+ * 本结构体成员初始化值 = 全项目默认值的唯一出处；shader 侧不留 fallback 常量。
+ * `knee = 0` 是合法消融档（硬阈值）；`threshold <= 0` = 全过（w=1）；`intensity = 0` =
+ * 精确旁路（除一次加 0 外，图仍多四条 pass——要结构性旁路请关门）。
+ */
+export struct BloomTuning {
+	bool enabled = false;      ///< 创建期门：false = 图里没有 bloom pass
+	float threshold = 1.0f;     ///< 曝光后线性 HDR 亮度阈值（max(r,g,b)）
+	float knee = 0.5f;         ///< 阈值平滑过渡半宽（smoothstep 两端 = threshold ∓ knee；0 = 硬阈值）
+	float intensity = 0.25f;    ///< 辉光加回强度（预曝光 HDR 域，apply 的乘数）
+	float radiusPx = 12.0f;     ///< Gaussian sigma（**全分辨率像素**；实现映射到 1/4 分辨率 texel：
+	                           ///< sigmaQuarter = clamp(radiusPx / 4, 0.5, 8.0)，17 tap 固定核）
+};
+
+/**
  * denoise 形状去噪尾的 **8 枚可热载调参**（configs/runtime.lua `rtgi.denoise` 块，2026-11-17 四枚 →
  * P1.5 五枚 → P3 七枚 → P4c 八枚 → P4d 九枚；同块下另有三枚**结构键**不在这份结构里，见下）。
  *
@@ -805,6 +839,13 @@ export struct RuntimeConfig {
 	 * 语义 / 单位 / 默认值唯一真相源 → `WaterTuning` 注释。
 	 */
 	WaterTuning water;
+	/**
+	 * HDR bloom 后处理链（configs/runtime.lua `bloom` 块，P2-H3/G1）：一枚创建期门
+	 * `enabled` + 四枚每帧参数。消费链 = `assembleBackEnd` 把整个结构传给
+	 * `assembleHdrAoChain` / `BloomPass`（节点体构造持有值，不设全局单例）。
+	 * 语义 / 单位 / 默认值唯一真相源 → `BloomTuning` 注释。
+	 */
+	BloomTuning bloom;
 	/**
 	 * 簇化渲染路径（meshlet 产物）**资源门**（configs/runtime.lua `meshlet` 块 `assets` 键，★0-b1）。
 	 *

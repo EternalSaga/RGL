@@ -27,43 +27,6 @@ import pass_vocabulary;                // kWaterState / kTonemapState
 
 namespace RGL {
 
-namespace {
-
-/** 按名找附件声明（找不到 = nullptr；plan 里只用它读 kind/format）。 */
-const RgAttachmentDesc* findAttachment(const RgGraphDesc& desc, std::string_view name) {
-	for (const auto& attachment : desc.attachments)
-		if (attachment.name == name)
-			return &attachment;
-	return nullptr;
-}
-
-/**
- * tonemap 的**色输入**：第一条 `sampleRead` 且附件 kind 不是 depth/depthOffscreen 的输入。
- * 找不到 = 返回 nullopt（调用方给 `missingRole`）。
- * @param desc 基图
- * @param passName tonemap pass 名（内建图 = kTonemapState）
- */
-std::optional<std::string> tonemapColorInput(const RgGraphDesc& desc, std::string_view passName) {
-	for (const auto& pass : desc.passes) {
-		if (pass.name != passName)
-			continue;
-		for (const auto& input : pass.inputs) {
-			if (input.usage != RgUsage::sampleRead)
-				continue;
-			const auto* attachment = findAttachment(desc, input.attachment);
-			if (attachment == nullptr)
-				continue;
-			if (attachment->kind == RgAttachmentKind::depth
-				|| attachment->kind == RgAttachmentKind::depthOffscreen)
-				continue;
-			return input.attachment;
-		}
-	}
-	return std::nullopt;
-}
-
-}  // namespace
-
 /**
  * 水面 v0（声明/契约见主接口）：三条 ops。
  *
@@ -91,12 +54,12 @@ RgFeaturePlan planWater(const RgGraphDesc& desc, const RgPlanInput&) {
 			"并 redirect 它的色输入）");
 		return plan;
 	}
-	if (findAttachment(desc, kDepthName) == nullptr) {
+	if (findAttachmentDesc(desc, kDepthName) == nullptr) {
 		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "water", std::string{kDepthName},
 			"图里没有 depth 附件（水面要从 depth 还原世界坐标）");
 		return plan;
 	}
-	const auto colorInput = tonemapColorInput(desc, tonemap->name);
+	const auto colorInput = sampledColorInput(desc, tonemap->name);
 	if (!colorInput) {
 		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "water", "tonemap color input",
 			"tonemap 没有 sampleRead 的色输入（水面不知道该替谁）");

@@ -1,6 +1,6 @@
 # 画质提升计划（village_fantasy 起手，不追求逐像素对齐 Cycles）
 
-> 状态（2026-12-19）：**§1 对齐与首轮实拍完成；P0-A1/A2/B1/C1、P1-D1/E1/E2/F1、P2-H1（夜景基线 + RTGI 能量解耦 + 可选软点光阴影）已落地（§7），继续按 §3 推进 H3/H4 与 P1-E3 等。**
+> 状态（2026-12-19）：**§1 对齐与首轮实拍完成；P0-A1/A2/B1/C1、P1-D1/E1/E2/F1、P2-H1（夜景基线 + RTGI 能量解耦 + 可选软点光阴影）与 P2-H3/H4（可选 HDR bloom、夜景色调/曝光/水面夜空反射、夜景多机位与动态验收）已落地（§7），继续按 §3 推进 P1-E3、P2-G 与 P2-I 等。**
 > 目标不是复刻 Blender 离线渲染，而是把当前 RGL 光栅 + 光线查询骨架的观感拉到接近离线参考：
 > 先修能看出错的（RTGI 烘焙时序、EVSSM 转正、ReSTIR 动态降噪、SSR 正确性/可用域、水面与后处理链），
 > 再补增益项（色调、bloom、透射、天空资产）。每批给出可验的读数与回归，不靠“看着好”。
@@ -272,7 +272,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
   - **软岸线**：用水下距离/深度差做平滑过渡（已有 foam 参数可复用/扩展），岸线不硬切。
   - **吸收/散射**：Beer–Lambert 分通道吸收 + 浅/深水色按深度插值；确认浅水河床可见、深水才偏暗。
   - **相机低于水面**：正式定义行为（全屏水下滤镜或禁止），不留“简单分支不保证”。
-- **E3 反射与高光（把“水像水”补上）**
+- **E3 反射与高光（把“水像水”补上）**（2026-12-19 P2-H3 已落最小部分：水面反射改读当前环境 SH 低频天空，见 §7；SSR 场景反射/GGX 高光/帧号波纹仍待）
   - **场景反射**：复用 SSR 的 DDA trace（建议把 `ssr_trace` 的射线-深度求交抽成共享 Slang 模块，
     禁止复制第二份实现），从水面点按法线反射方向在深度图/场景色副本上求交；未命中回落
     预滤波环境 cubemap（按水面 roughness），命中给真实建筑/树/天空倒影；
@@ -303,7 +303,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
 ### G. 观感增益（P2，主链稳定后）
 
 - **G1 bloom / 自发光**：给灯罩（`M_LampGlow`）、彩窗、炉火加辉光；先修 `light.frag` 里光源类自发光
-  被压 1/4 的已知问题（债-131，透明同族同步），再定 bloom 与 TAA/FSR 的先后（债-79）。
+  被压 1/4 的已知问题（债-131，透明同族同步），再定 bloom 与 TAA/FSR 的先后（债-79）。（2026-12-19 P2-H3 已落地可选 `bloom` 后处理链：默认关、夜景派生档显式开启；TAA/FSR 先后见 §7/§8；债-131 默认电平未翻，见 §8 边界）
   自发光参与照明与夜景光源体系见 §4.H（夜景照明体系，P2-H 必做）。
 - **G2 透射 v1 → v2**：玻璃窗现在是已打光成片副本 × Beer–Lambert，无折射位移/模糊；后续做屏幕
   空间折射偏移、粗糙玻璃模糊、薄壳厚度；与 E2 的折射实现共享思路。
@@ -364,7 +364,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
     点光阴影模型与灯数量固定上限的专项工作包见 §4.I（先列计划，路线待定）。
   - **电平纪律**：债-131 的 ×0.25 仍是日景交付锚，不在本包顺手在全场景翻默认；若夜间需要
     更亮灯/更亮自发光，放到夜景档 sidecar/配置并给出独立读数，避免污染日景逐位基线。
-- **H3 夜景观感：曝光/色调/bloom/水面/材质**
+- **H3 夜景观感：曝光/色调/bloom/水面/材质**（2026-12-19 已落地，读数与边界见 §7/§8）
   - 与 §4.F1 协同选夜景色调/曝光：夜档独立曝光标定，看纯黑率、p50/p90、饱和像素比例与暗部
     层次（暗部可辨材质而不抬成白天）；ACES/AgX 选择用同一多机位对比，不靠“调亮”掩盖。
   - G1 bloom：灯罩/彩窗/火光/月光有克制辉光（先测 halo 半径与灯芯不过曝），与 TAA/FSR 的
@@ -373,7 +373,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
     无 SSR 时至少 IBL 夜天空反射正确（不沿用日天空环境）。
   - 材质：暗色石头/木头/树叶在低照度下仍有层次；避免自发光/点光把局部炸白；透明玻璃/
     灯罩与水体透射在夜景下不变成黑块。
-- **H4 夜景验收（机检 + 目检，成对）**
+- **H4 夜景验收（机检 + 目检，成对）**（2026-12-19 已执行，读数与未覆盖项见 §7/§8）
   - **回归**：日景对齐档 6 机位读数不退化（§4.A3 基准）；`just smoke --sync` errors=0；
     改默认（若未来把夜景档/曲线翻默认）单独重立红线锚并写台账，不在本包夹带。
   - **机检**（`imgqa` 现有量具优先，缺算子补进 `tools/imgqa`；`--start-frame` 钉帧）：
@@ -667,6 +667,21 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
     `1−d/range` 线性截断（无面积代表点/窗函数）；⑥ `imgqa rtgi-grid` 深臂（常数发光闭式重放 + l=0/l=1 精确矩层）
     被新 L 公式结构性作废待重设计；GT/`rt_gt_*` 仍按常数发光约定（验机器，不是物理光照）；⑦ 夜景动态稳定性
     （`rtgi-dolly`/`rtgi-motion` 夜景臂）、夜景水面反射、H3 bloom/夜景色调尚未做；tree_closeup 暗部层次最弱。
+- **2026-12-19 P2-H3/H4 夜景曝光/色调/bloom/水面夜空反射与验收完成（worker 实现 bloom + 主 agent 标定/复核）**：
+  - **G1 HDR bloom 链（默认关）**：新增正交图特性 `bloom`（`rgl/shaders/bloom_prefilter.comp.slang` / `bloom_blur.comp.slang` / `bloom_apply.comp.slang`、`rgl/frame/bloom_pass.cppm`、`rgl/scene/render_graph_feature_compiler_plans_bloom.cppm`）：1/4 分辨率 4×4 box 平均 + 曝光后亮度软阈值（`threshold=1.0` 默认，`knee=0.5`；`threshold<=0` 全过）→ 可分离 17-tap Gaussian 横/纵两段（sigma = clamp(radius_px/4, 0.5, 8) 个 1/4 texel，`radius_px` 为全分辨率像素）→ 手写双线性上采样 `bloom_out = color + bloom·intensity`（预曝光 HDR 域，alpha 透传）。图序在 TAA/FSR（FSR 为图外锚点读 tonemap 当前色输入）/SSR/ao_apply/water 之后、tonemap 之前；色链优先级 `bloom_out > water_out > ao_applied > taa_out > ssr_applied > scene_hdr`；tonemap 变体 `tonemap_bloom`、highlight before 七枚、`graphFsrColorInput` 首档均同步。`BloomTuning` 默认 `enabled=false` / `threshold=1.0` / `knee=0.5` / `intensity=0.25` / `radius_px=12`；门关 = 图里无四条 pass/四张附件、不领 RT、不建节点体（结构性逐位不变）；`intensity=0` 为精确旁路；出厂日景校验值仍 `35a0a30d2c01cddd`。配置键 `bloom.*` 入 runtime_config 键表与 `configs/runtime.lua`；测试新增 `tests/test_bloom_params.cppm` 并更新图/装配/词表/绑定/push 用例。
+  - **夜景 bloom 标定与 A/B**：夜档显式 `bloom = { enabled=true, threshold=0.35, knee=0.30, intensity=0.18, radius_px=12.0 }`。同夜档开/关（plaza/chapel/bridge_river/tree_closeup）差分（`imgqa diffstruct`/`meandiff`）：无变暗像素（Δ<0 = 0），差分像素占比 40.09% / 19.88% / 33.55% / 6.79%，全图线性均值 +9.34% / +13.16% / +9.40% / +7.29%，亮区 5% +6.23% / +6.30% / +6.55% / +5.56%；`imgqa luma-stats` 纯白 0%，纯黑 final / off = 0.123/0.395% · 0.157/0.357% · 0.178/0.568% · 3.941/4.094%，clip(≥250) 0.054/0.053% · 0.060/0.059% · 0.056/0.054% · 0.014/0.013%，p50 final / off = 19.62/17.46 · 10.95/10.23 · 22.26/21.57 · 7.15/6.78。目检：灯罩有柔和克制辉光、灯芯纯白 0%、不发灰；窗格/彩窗只有轻微辉光（应急不刺眼）；`radius_px=12` 对应 sigma 12 px，未建独立 halo 半径量具（按 sigma 参数 + 局部放大目检）。
+  - **夜景色调/曝光/补光**：夜档派生配置 `preview_config_aligned_night` 更新（doc style 与 scene.lua 同值）：environment intensity 1.2→1.35、light.ambient {0.004,0.006,0.012}→{0.007,0.010,0.018}、slot0 月光 intensity 0.10→0.22、exposure 3.0→3.25、tonemap 保持 `filmic`。同光照/曝光/ bloom 下 ACES vs filmic（chapel/plaza/tree_closeup）：ACES p50 = 2.86/5.93/0.79、纯黑 5.544/4.708/36.843%、dark≤10 78.00/55.12/91.59%；filmic p50 = 9.09/14.86/3.93、纯黑 0.223/0.226/7.660%、dark≤10 53.74/41.02/78.47% → 选 filmic（ACES 暗部压死）。最终 6 机位 `build/rgl/screenshots/p2h3/night_final/`（全 PASS errors=0，纯白 0%，luma-stats mean/p50/p95/纯黑/clip/dark）：overview 14.50/10.23/45.68/0.461%/0.001%/47.24% · plaza 39.53/19.62/120.79/0.123%/0.054%/28.95% · chapel 24.27/10.95/99.12/0.157%/0.060%/45.18% · windmill 13.57/10.16/44.75/0.313%/0.016%/48.07% · bridge_river 42.41/22.26/144.00/0.178%/0.056%/19.46% · tree_closeup 12.12/7.15/48.50/3.941%/0.014%/69.09%。较 P2-H1 夜档：p50 7.4→10.2 / 12.2→19.6 / 8.3→10.9 / 7.4→10.2 / 16.5→22.3 / 3.7→7.2，tree_closeup 纯黑 8.99→3.94%、暗部≤10 78.6→69.1%，仍为夜景（天空深蓝、无白天化）。
+  - **水面夜空反射（H3 最小面）**：`rgl/shaders/water.comp.slang` 反射在环境在场时改读 `irradianceSH(R) * readEnvIntensity() / π`（当前环境 SH 低频辐亮度，夜档不沿用日天空/固定常量；`WaterPass` 补 `sceneIrradiance` binding 27 映射）；环境缺失仍回落 `reflection_color × 竖直梯度`。夜档 runtime 开 `water.enabled=true`（掩码形状沿用资产侧 emit_water_mask.py 产出的 7 形状），`foam_strength=0`（避免白色岸线泡沫在曝光+bloom 下成硬亮圈）、`normal_strength=0.30→0.12`、浅/深/回落色压暗（浅 `{0.02,0.06,0.075}`、深 `{0.003,0.009,0.022}`）。`bridge_river` 水面开/关 A/B：差分像素 7.72%（Δ>0 65980 / Δ<0 5153 = 0.559% 画面），线性均值 +1.67%、亮区 5% 不变；p50 22.26 vs 19.11、p95 144 不变。目检：夜间河面出现蓝灰夜空反射与波纹带、无白色硬泡沫线；E3 的 SSR 场景倒影/GGX 太阳高光/帧号波纹仍待。
+  - **H4 灯光/阴影 A/B（同夜档 4 机位，diffstruct/meandiff/luma-stats）**：
+    - 点光阴影 off vs on：plaza p50 28.55 vs 19.62、p95 144.89 vs 120.79；chapel 12.09 vs 10.95、129.12 vs 99.12；bridge 30.68 vs 22.26、158.79 vs 144.00；tree 7.44 vs 7.15、57.26 vs 48.50；差分像素 56.94/36.09/66.14/22.49%，线性均值（off 相对 on）+47.82/+39.86/+31.50/+40.64% → 点光阴影压住大面积穿遮挡泛光。
+    - 3 盏点光 off（只留月光+自发光）vs on：plaza mean 12.06 / p50 8.79 / p95 32.90 / 纯黑 2.414%；chapel 11.77/8.23/29.87/2.169%；bridge 12.30/10.16/34.15/3.708%；tree 8.01/6.15/24.51/7.744%；差分像素 69.76/40.02/70.17/39.74%，线性均值 A−B +586/+243/+810/+148% → 灯池仍是夜景主照明；windmill/tree 偏暗是因为 11 盏灯柱只有 3 盏能发光（RGBA8 通道 0 恒给太阳、仅槽 1..3），与 P2-I 数量解耦直接相关。
+    - 灯罩自发光 off（点光保留）vs on：plaza p50 18.69 vs 19.62、差分 8.13%、线性均值 +4.41%；chapel 10.95/10.95、2.26%、+5.54%；bridge 21.97/22.26、7.12%、+3.12%；tree 7.00/7.15、3.11%、+7.70%；clip(≥250) 从 0.014–0.060% 降到 0.000% → 自发光只贡献局部屏幕亮芯/bloom，换环境照明几乎不变（仍不进 GI，债-195 根因②）。
+  - **H4 能量耦合复测（`qa/configs/rtgi_night` 第 64 帧）**：同构建 RTGI 关正常夜光 mean 4.13 / p50 2.86 / p95 11.03 / 纯黑 9.616%；RTGI 开 4.26 / 2.86 / 11.03 / 9.415%；清 0 时 RTGI 开 mean 0 / p50 0 / p95 0 / 纯黑 99.752%，关 100.000%（H2 的 sun×env 0/0.25/0.5/1.0 扫描 0→5.08→6.51→9.30 仍成立；默认首页 bloom 关、水体关，不受 H3 影响）。
+  - **H4 动态夜景 ReSTIR（`build/rgl/screenshots/p2h3/night_motion/`，4 机位串行 12 条全 rc=0）**：`rtgi-motion` 推拉/静止 A/A changed 全 0 px（meanD ≤0.000139 LSB），边缘尖峰 ≥1.8× 本底 0/15、整帧尖峰 plaza/bridge 各 1/15（其余 0/15）；`rtgi-dolly` lag/signal mean（plaza/tree/bridge/chapel）= 0.0089/0.0268/0.0088/0.0076，Δ(a) absMean 0.0035/0.0016/0.0023/0.0021，Δ(b) max 0.0086/0.0039/0.0067/0.0088 LSB，守卫全绿；tree 滞后比 0.0268 较日景 P0-C1 的 0.0193 略高，但绝对量仍在 0.03 内、静止 A/A 0。`temporal-tail --motion step --denoise` 夜景臂未跑（工具硬编码交付 configs/，当前无 --config 注入）；灯光动态变化臂未做。
+  - **性能（夜档 plaza 1280×720，`diagnostics.profiler=120`、`--start-frame 160`，profiles 存档 `/tmp/opencode/p2h3/prof_*.json`）**：bloom 开 `gpu.frame` mean/p50/p95 = 15.764/15.328/17.632 ms，bloom 关 15.802/15.555/17.734 ms（差在噪声内；compute 节点体无逐 pass GPU 时间戳，bloom 无独立 gpu zone）；点光阴影关 7.971/7.954/8.788 ms；开时 `point_shadow` pass = mean 8.748 / p50 8.532 / p95 10.120 ms（占整帧 55%），其余 `rtao` 1.663、`restir_init` 1.094、`light` 0.742、`geometry` 0.452、`contact_shadow` 0.354、`restir_resolve` 0.335、`restir_temporal` 0.286 ms；自发光不在 GI，无额外 pass 成本。软点光 8 射线半影是当前夜景最大 GPU 项，P2-I 选型/调优优先。
+  - **Bistro 夜档**：`qa/configs/bistro_night/runtime.lua` 增同档 bloom 块（enabled=true / threshold=0.35 / knee=0.30 / intensity=0.18 / radius_px=12）并出图 `build/rgl/screenshots/p2h3_bistro_night_bloom_on.png`（需 `--set rtgi.enabled=true` 供点光阴影 TLAS；PASS errors=0，luma mean 45.06 / p50 18.38 / p95 172.47 / 纯黑 18.591% / clip 0.001%）。
+  - **验证**：`just reflect` rc=0、`just build` rc=0、`just test`（2060 cases / 378014 assertions 全绿）、`just checks --strict` 0 警告、`just smoke --sync` errors=0 / hazard 0、`just rtgi-gate-on` 出厂日景锚 `35a0a30d2c01cddd` 命中/GT 全链路、`just gates` 六步全绿；夜档 6 机位与 A/B 臂全部 PASS errors=0。
+  - **残留**：① Bloom 固定 17-tap 1/4 分辨率模糊 + 固定 sigma 映射，无多 mip/bloom 链；FSR 档 bloom 在 FSR 升频/时域之前（FSR 读 bloom_out），未做输出分辨率 bloom 与 FSR+bloom 运动/稳定性专项；bloom 参数改值需重启（无热载回调）；② 夜档水面反射是 SH 低频近似，无 SSR 场景倒影、Fresnel/GGX 太阳高光、帧号波纹（E3 待做），白岸线泡沫只能靠配置置 0；③ 点光阴影仍只有槽 1..3（RGBA8 通道0给太阳）、3 盏灯点亮 11 盏灯柱，windmill/tree 仍暗（P2-I 数量解耦）；软点光 8 射线 `point_shadow` 8.75 ms/720p 是主要性能债；④ 自发光仍不进 GI（screen-only，债-195 根因②），自发光材质未加逐配置强度档；⑤ H4 未跑 `temporal-tail --motion step --denoise` 夜景臂与灯光动态变化臂；tree_closeup 夜间动态 lag 0.0268 为已知弱项；⑥ 夜景未做 Cycles 夜景参考图并排（资产无夜景参考），目检以原图/局部裁切 + 夜档基线对比为准。
 - 待补：EVSSM 相机推拉时间序列稳定性（逐帧闪烁/爬边）；ReSTIR 高速运动/横移与 GI 链尾滞后机制项。
 
 ---
@@ -742,6 +757,12 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
     暗部层次优先补冷色环境/月光而不是重加无阴影点光。扩点光阴影容量（多 pass/图集/层数组）留后续性能/资源刀。
   - **债-195 收口范围**：根因①（GI 能量与场景光/环境解耦）已修，显式点光照明可用；根因②（任意自发光面
     自动进 GI）未做，仅显式灯与 emissive 上屏；次级命中可见性未追（间接漏墙靠后续每命中每灯射线刀）。
+- **P2-H3/H4 取舍（2026-12-19）**：
+  - **Bloom 形态与默认**：四段 1/4 分辨率 compute 链（4×4 box+曝光后软阈值→17-tap 可分离 Gaussian→手写双线性加回）；默认 `enabled=false` 结构性旁路，不改日景锚；夜档/夜室内档显式开启并标定 `threshold=0.35`/`knee=0.30`/`intensity=0.18`/`radius_px=12`（sigma=12 px）。保留 `bloom_out > water_out` 链序与 FSR 读 `bloom_out` 的口径（bloom 在 FSR 升频/时域之前），未做输出分辨率 bloom。阈值在曝光后判、输出回预曝光域，改曝光不改变辉光相对比例；`intensity=0` 为精确旁路；compute 节点无逐 pass GPU zone，bloom 成本以 gpu.frame A/B 校核在噪声内。
+  - **夜景色调/曝光**：保留 `filmic`（同条件 ACES 把夜景暗部压死：纯黑 5.5–36.8% vs 0.2–7.7%）；夜档曝光 3.25、env 1.35、ambient 0.007/0.010/0.018、月光 0.22（doc style 与 scene.lua 同改；只改派生夜档，日景/出厂默认不动）。`tree_closeup` 仍是最暗机位（仍受 3 灯上限影响）。
+  - **水面**：只落最小 `irradianceSH` 夜空反射（不写第二份反射算式，复用 scene.slang 共享求值）；夜档泡沫置 0 + 法线强度降 0.12 + 深/浅色压暗。E3 全量（SSR 倒影、GGX 高光、帧号波纹、粗糙度）留后续，不把未做的项伪装为已收口。
+  - **性能取舍**：实测 `point_shadow` 8.748 ms 占夜档 15.76 ms 帧的 55%（3 灯×8 射线全屏），远超 bloom（噪声内）与再入 GI 的 0 成本；本批不改软影模型/不改默认，作为 P2-I 选型与性能预算的首要输入（候选：面向/距离 early-out、减少射线或改 PCSS/阴影贴图；不能在 H3 内偷降半影质量）。自发光隔离 A/B 证明其仅贡献屏幕亮芯与 bloom、不参与 GI（债-195 根因②仍在）；同时 11 盏灯柱只有 3 盏可点亮，暴露 P2-I 灯数量固定槽位的观感代价（用户点出「限制死光源数量的恶果」）。
+  - **验收边界**：夜档 6 机位全部 PASS errors=0；A/B 与动态读数落 `build/rgl/screenshots/p2h3/`；未跑夜景 `temporal-tail --motion step --denoise`（工具限定交付 configs/）与灯光动态臂；资产侧无夜景 Cycles 参考图，未做并排；夜档资产配置与 asset 脚本（`run_rgl_motion.py --batch`、水面掩码脚本）不在 git 仓库，README/stats 旧表仍待重算。
 - **P2-I 计划立项（用户 2026-12-19 追加）**：用户点出当前渲染管线的点光数量上限（前向 8 / DI 16 / 点光
   阴影仅 3）是固定容器槽位而非理论必然，要求列入画质提升计划；上限只应由资源/性能预算决定。点光阴影模型
   路线（光追随机采样 + 降噪/PCSS vs 点光阴影贴图 + PCF/PCSS）**暂不拍板**，先做标定实验和灯数量解耦，

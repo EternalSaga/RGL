@@ -134,9 +134,9 @@ TEST_CASE("S4.5 资源表：附件名字唯一、owner 真的 provides 它") {
 
 TEST_CASE("S4.5 变体表：state 名唯一，默认键等于现有 state") {
 	const RgRuntimeResourcePlan plan = builtinRuntimeResourcePlan();
-	// tonemap 5 + taa 2 + ao_apply 2 + light 24（3 软影档 × IZB × contact × point）
+	// tonemap 6 + taa 2 + ao_apply 2 + light 24（3 软影档 × IZB × contact × point）
 	// + contact 2 + point 1
-	REQUIRE(plan.entryVariants.size() == 37);
+	REQUIRE(plan.entryVariants.size() == 38);
 	CHECK(variantNamesUnique(plan.entryVariants));
 	const auto* tonemap = findVariant(plan, RgPassRole::tonemap);
 	REQUIRE(tonemap != nullptr);
@@ -174,6 +174,11 @@ TEST_CASE("S4.5 选择：色链终点与 light 组合") {
 	CHECK(selectVariantStates(taa, colorResidency()).tonemap == "tonemap_taa");
 	const auto aoApply = std::vector<std::string>{"ssr", "aa.taa", "ao_apply"};
 	CHECK(selectVariantStates(aoApply, colorResidency()).tonemap == "tonemap_ao");
+	// G1：bloom 是 water 之后的新链尾 ⟹ 优先级最高；它压过水面/ao/taa/ssr。
+	const auto bloom = std::vector<std::string>{"ssr", "aa.taa", "ao_apply", "water", "bloom"};
+	CHECK(selectVariantStates(bloom, colorResidency()).tonemap == "tonemap_bloom");
+	const auto waterOnly = std::vector<std::string>{"water"};
+	CHECK(selectVariantStates(waterOnly, colorResidency()).tonemap == "tonemap_water");
 	const auto fsr = std::vector<std::string>{"ssr", "aa.taa", "ao_apply", "aa.fsr"};
 	CHECK(selectVariantStates(fsr, colorResidency()).tonemap == "tonemap");  // FSR 走基础路径
 	const auto light = std::vector<std::string>{"shadow.izb", "contact_shadow.rt",

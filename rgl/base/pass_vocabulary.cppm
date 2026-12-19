@@ -138,6 +138,15 @@ export inline constexpr std::string_view kWaterState = "water";
 /// planMaterialTransmission / TransmissionCopyPass 注册点。
 export inline constexpr std::string_view kTransmissionCopyState = "transmission_copy";
 
+/// HDR bloom 后处理链的四条 compute state 名（P2-H3/G1，= ComputeRegistry 条目名 =
+/// 图里 pass.state = planBloom 插入的 pass 名）。四枚各自登记（不并成一条 state 四条
+/// pass）：与 kWaterState 同一条判据——「图里有 pass 而表里无条目」这条核对按名查，
+/// 并名就绕过了它。消费者 = planBloom / BloomPass 注册点（bloom_pass.cppm）。
+export inline constexpr std::string_view kBloomPrefilterState = "bloom_prefilter";
+export inline constexpr std::string_view kBloomBlurHState = "bloom_blur_h";
+export inline constexpr std::string_view kBloomBlurVState = "bloom_blur_v";
+export inline constexpr std::string_view kBloomApplyState = "bloom_apply";
+
 /**
  * AO pass 的 state 名（SSAO 通道）。与 `kDeferredLightState` / `kTonemapState` 同因升为具名常量：
  * 比较侧（`planRtao` 认「哪条 pass 是 AO」的锚点、selfCheck）要用它，而构造侧
@@ -320,12 +329,18 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // ── 标准透射（P2b，特性 `material.transmission`，场景有 transmission>0 自动激活）一条 ──
 // `transmission_copy` = 透明段之前的背景色副本（读 scene_hdr，写 transmission_color storage
 // image）。登记理由同上；没有透射材质的场景里特性不生效 = 图里没有这条 pass。
-export inline constexpr std::array<std::string_view, 18> kComputePassStates{{
+// ── HDR bloom 后处理链（门 `bloom.enabled`，P2-H3/G1）四条 ──
+// `bloom_prefilter` / `bloom_blur_h` / `bloom_blur_v` / `bloom_apply` = tonemap 前的 HDR 辉光链
+// （prefilter 读 tonemap 当前色输入写 1/4 分辨率图 → 横/纵 Gaussian → apply 上采样加回并写全分辨率
+// bloom_out）。登记理由与上面逐字相同：图里有 pass 而表里无条目 = 执行器构造期 throw 点名 state；
+// 门关时这四个名字不被任何人查（bloom 特性不进生效集 = 图里没有这些 pass）。
+export inline constexpr std::array<std::string_view, 22> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
 	"rtgi_di_initial", "rtgi_di_temporal",
-	"rtgi_di_spatial", "rtgi_di_final", "meshlet_cull", "water", "transmission_copy"}};
+	"rtgi_di_spatial", "rtgi_di_final", "meshlet_cull", "water", "transmission_copy",
+	"bloom_prefilter", "bloom_blur_h", "bloom_blur_v", "bloom_apply"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，
@@ -363,6 +378,9 @@ static_assert(isComputePassState(kMeshletCullState),
 	"kMeshletCullState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
 static_assert(isComputePassState(kTransmissionCopyState),
 	"kTransmissionCopyState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
+static_assert(isComputePassState(kBloomPrefilterState) && isComputePassState(kBloomBlurHState)
+		&& isComputePassState(kBloomBlurVState) && isComputePassState(kBloomApplyState),
+	"四条 bloom state 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
 static_assert(isKnownStateName(kPointShadowState) && isFullscreenPassState(kPointShadowState),
 	"kPointShadowState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
 

@@ -111,6 +111,12 @@ constexpr std::string_view kRuntimeKeys[]{
 	"water.foam_strength",
 	"water.mask_feather",
 	"water.mask_shapes",
+	// HDR bloom 后处理链（P2-H3/G1）：创建期门 + 四枚每帧参数。块表名 `bloom` 由子键前缀覆盖。
+	"bloom.enabled",
+	"bloom.threshold",
+	"bloom.knee",
+	"bloom.intensity",
+	"bloom.radius_px",
 	"meshlet.assets",
 	"meshlet.mode",
 	"meshlet.instrument",

@@ -995,7 +995,10 @@ int runSceneWorld(SceneWorldIo& io) {
 		configs.runtime.rtgiDenoiseSplitTail,
 		// S4b-3b：meshlet_cull 节点体的服务来源；所有权仍在 meshletAssembly（声明序先于
 		// backEnd），这里只借裸指针在 ComputeRegistry 注册 bodyOwned 节点体。
-		meshletAssembly.cullService.get());
+		meshletAssembly.cullService.get(),
+		// G1：HDR bloom 的调参与创建期门（configs.runtime.bloom）。图里到底有没有那四条
+		// pass 由 graphResult.bloomDecorated 带出，本参数只给节点体持有值。
+		configs.runtime.bloom);
 
 	// 簇化轴 ★0.5-b2 / ★1-a2-i / ★M-1b：「Renderer 装配后挂」三连（coplanar 双臂 INFO +
 	// 逐簇剔除生效档 + MDI 行表载体指针；顺序契约与各自早退口径 → main:meshlets 定义处）。

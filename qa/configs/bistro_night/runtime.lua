@@ -540,6 +540,15 @@ return {
         mode = "ssao",
     },
 
+    -- P2-H3/G1：夜间室内 bloom（与村庄夜景同一档标定：灯罩/吊灯有克制辉光；默认出厂仍关）。
+    bloom = {
+        enabled = true,
+        threshold = 0.35,
+        knee = 0.30,
+        intensity = 0.18,
+        radius_px = 12.0,
+    },
+
     -- DIAG：隐藏窗启动、第 N 帧后显示（可见窗 fault 排查；-1 = 立即显示）
     show_after = -1,
 

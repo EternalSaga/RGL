@@ -8,6 +8,37 @@ import rlstd;
 
 namespace RGL {
 
+    export struct BloomApplyPush {
+        uint32_t width;
+        uint32_t height;
+        float intensity;
+    };
+    static_assert(sizeof(BloomApplyPush) == 12, "Size of C++ struct BloomApplyPush does not match shader reflection!");
+    static_assert(offsetof(BloomApplyPush, height) == 4, "Field BloomApplyPush.height offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(BloomApplyPush, intensity) == 8, "Field BloomApplyPush.intensity offset does not match shader reflection (scalar layout drift!)");
+
+    export struct BloomBlurPush {
+        uint32_t width;
+        uint32_t height;
+        float sigma;
+        uint32_t axis;
+    };
+    static_assert(sizeof(BloomBlurPush) == 16, "Size of C++ struct BloomBlurPush does not match shader reflection!");
+    static_assert(offsetof(BloomBlurPush, height) == 4, "Field BloomBlurPush.height offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(BloomBlurPush, sigma) == 8, "Field BloomBlurPush.sigma offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(BloomBlurPush, axis) == 12, "Field BloomBlurPush.axis offset does not match shader reflection (scalar layout drift!)");
+
+    export struct BloomPrefilterPush {
+        uint32_t outWidth;
+        uint32_t outHeight;
+        float threshold;
+        float knee;
+    };
+    static_assert(sizeof(BloomPrefilterPush) == 16, "Size of C++ struct BloomPrefilterPush does not match shader reflection!");
+    static_assert(offsetof(BloomPrefilterPush, outHeight) == 4, "Field BloomPrefilterPush.outHeight offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(BloomPrefilterPush, threshold) == 8, "Field BloomPrefilterPush.threshold offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(BloomPrefilterPush, knee) == 12, "Field BloomPrefilterPush.knee offset does not match shader reflection (scalar layout drift!)");
+
     export struct CullPush {
         std::array<glm::vec4, 6> planes;
         uint32_t sequenceCount;

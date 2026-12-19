@@ -252,6 +252,17 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 		.switchCost = RgSwitchCost::graph,
 		.after = {"aa.taa", "aa.fsr", "ssr", "ao_apply"},
 		.providesPasses = {"water"}, .providesAttachments = {"water_out"}});
+	// HDR bloom（P2-H3/G1）：正交特性，四段 compute 后处理链。
+	// `after` = TAA/FSR（语义顺序）/SSR/ao_apply/water 之后、tonemap 之前：bloom 读 tonemap 的
+	// **当前**色输入（water 在场时 = water_out），并把 tonemap 色输入 redirect 到 bloom_out；
+	// FSR 的色输入链同样读到 bloom_out（graphFsrColorInput）。`aa.fsr` 没有图内 pass，这条
+	// 边对它是语义申报（FR 在图外读 tonemap 锚点色输入 = bloom_out）。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "bloom",
+		.switchCost = RgSwitchCost::graph,
+		.after = {"aa.taa", "aa.fsr", "ssr", "ao_apply", "water"},
+		.providesPasses = {"bloom_prefilter", "bloom_blur_h", "bloom_blur_v", "bloom_apply"},
+		.providesAttachments = {"bloom_prefiltered", "bloom_blur_h", "bloom_blur_v",
+			"bloom_out"}});
 	// 标准透射（P2b）：正交特性，场景有 transmission>0 的 primitive 时自动激活
 	// （builtinIntent 的 sceneHasTransmission），不设强制关门。plan 在 transparent 之前
 	// 插 transmission_copy 并让透明段采样 transmission_color。`runtimeEditable=false`：
@@ -343,8 +354,8 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 		.requiresResidency = {RgResidencyKey::pickingService}});
 	// 两条边与「highlight 改由 compileFeatures 落图」是**同一批**（§7 T9b）：
 	//   after  = picking ⟹ picking 先落（highlight 的 depth 来源要看得到它）；
-	//   before = 链上六枚 ⟹ highlight 写的场景色必须在它们的 apply pass 之前叠好
-	//            （taa/ssr/water 会把成片消费者的色输入改走自己的输出，晚落 = 高亮静默白画）。
+	//   before = 链上七枚 ⟹ highlight 写的场景色必须在它们的 apply pass 之前叠好
+	//            （taa/ssr/water/bloom 会把成片消费者的色输入改走自己的输出，晚落 = 高亮静默白画）。
 	// 🔴 别把两条边拆开加：T8 实测（只加 after、highlight 仍由装配层先落图）⟹
 	//   `--set diagnostics:picking=true` 每次启动都拒：
 	//   `拒绝码 = order-conflict，特性 = diagnostics.picking，锚点 = diagnostics.highlight`
@@ -356,7 +367,8 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 	catalog.implementations.push_back(RgImplementationDesc{.id = "diagnostics.highlight",
 		.switchCost = RgSwitchCost::graph, .runtimeEditable = false,
 		.after = {"diagnostics.picking"},
-		.before = {"ssr", "velocity", "velocity_skinned", "aa.taa", "ao_apply", "water"},
+		.before = {"ssr", "velocity", "velocity_skinned", "aa.taa", "ao_apply", "water",
+			"bloom"},
 		.providesPasses = {"highlight"}});
 }
 
@@ -543,6 +555,7 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 
 	feature("ssr", runtime.ssrEnabled);
 	feature("water", runtime.water.enabled);
+	feature("bloom", runtime.bloom.enabled);
 	// P2b：标准透射由**场景资产事实**自动激活（任意 primitive transmission > 0），没有强制关
 	// 特性门（用户 2026-12-17 拍板：不做特性关/开 A/B 配对臂）。false = 图里不插 transmission_copy、
 	// 不领 transmission_color、透明段条目绑白纹理槽 ⟹ 默认场景逐位不变。

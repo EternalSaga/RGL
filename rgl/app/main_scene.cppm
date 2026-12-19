@@ -3,11 +3,11 @@ module;
 #include <glm/glm.hpp>
 #include <fmt/format.h>
 
-// 入口模块 main 的分区实现单元（module main:scene;）——**场景实体注册 + 渲染后端装配**：
-// C2/C2b 实体注册、按图形态装后处理链条目（assembleHdrAoChain）、候选表 + GpuCull +
-// deferred + DGC + Renderer（assembleBackEnd）。接口瘦身惯例不变：main.cppm 只有声明 +
-// 轻量 struct，函数体在本叶子单元；main() 在姊妹分区 main:impl（main_impl.cppm），经主接口
-// 声明可见本单元定义（同模块，无需互 import）。
+// 入口模块 main 的分区实现单元（module main:scene;）——**渲染后端装配**：
+// 按图形态装后处理链条目（assembleHdrAoChain）、候选表 + GpuCull + DGC + Renderer
+// （assembleBackEnd）。实体注册（C2/C2b）已拆到 main:scene_entities。接口瘦身惯例不变：
+// main.cppm 只有声明 + 轻量 struct，函数体在本叶子单元；main() 在姊妹分区 main:impl
+// （main_impl.cppm），经主接口声明可见本单元定义（同模块，无需互 import）。
 //
 // 【2026-10-26 拆分区】本文件原顶在「单文件代码行 ≤ 500」上限（实测 500/500），**资产上传与
 // 管线条目烘焙**那一族（uploadModelAssets / uploadEnvironment / validateBlendSupport /
@@ -52,6 +52,7 @@ import rtgi_restir;    // ReSTIR GI 生产段（门 `rtgi.realtime`）：RtgiRes
 import compute_registry;  // 同上：ComputeRegistry（节点体的登记处）
 import meshlet_cull_body;  // S4b-3b：图首 meshlet_cull 的 bodyOwned 节点体
 import water_pass;         // 水面 v0：屏幕空间 compute 节点体（门 water.enabled）
+import bloom_pass;         // HDR bloom：四段 compute 节点体（门 bloom.enabled）
 import transmission_pass;  // P2b：透射背景色副本 compute 节点体（图事实 transmissionDecorated）
 import meshlet_cull_service;  // S4b-3b：节点体借用的剔除服务（所有权在装配层）
 import pass_vocabulary;   // S4b-3b：kMeshletCullState（compute 档 state = 注册表条目名）
@@ -95,208 +96,7 @@ void wireFsrJitter(entt::registry& registry, Swapchain& swapchain, bool fsrUsabl
 			swapchain.getExtent().width);
 }
 
-/** 按实体类型推断碰撞形状（proc_* 预设数据档；其他类型 = nullopt）。 */
-std::optional<PhysicsShape> inferPhysicsShape(const SceneEntityDesc& ent) {
-	return physicsShapeOfPreset(ent.type, ent.scale);
-}
-
-/** 解析盒形状：显式 half_extents 优先，否则继承推断值；都没有 = 抛。 */
-PhysicsShape boxPhysicsShape(const SceneEntityDesc& ent, const PhysicsEntityDesc& phys,
-	const std::optional<PhysicsShape>& inferred) {
-	PhysicsShape shape;
-	shape.kind = PhysicsShapeKind::box;
-	if (phys.halfExtents.x > 0.0f) {
-		shape.halfExtents = phys.halfExtents;
-	} else if (inferred && inferred->kind == PhysicsShapeKind::box) {
-		shape.halfExtents = inferred->halfExtents;
-	} else {
-		throw std::runtime_error(fmt::format(
-			"scene: entity type '{}' physics box needs half_extents (no preset box geometry)",
-			ent.type));
-	}
-	return shape;
-}
-
-/** 解析球形状：显式 radius 优先，否则继承推断值；都没有 = 抛。 */
-PhysicsShape spherePhysicsShape(const SceneEntityDesc& ent, const PhysicsEntityDesc& phys,
-	const std::optional<PhysicsShape>& inferred) {
-	PhysicsShape shape;
-	shape.kind = PhysicsShapeKind::sphere;
-	if (phys.radius > 0.0f) {
-		shape.radius = phys.radius;
-	} else if (inferred && inferred->kind == PhysicsShapeKind::sphere) {
-		shape.radius = inferred->radius;
-	} else {
-		throw std::runtime_error(fmt::format(
-			"scene: entity type '{}' physics sphere needs radius (no preset sphere geometry)",
-			ent.type));
-	}
-	return shape;
-}
-
-/**
- * 把一条 `entities[].physics` 解析成碰撞形状（注册期一次；渲染几何与碰撞体同源）。
- *
- * 优先级：显式 `shape` → 显式几何（half_extents / radius）→ 类型推断（proc_* 数据档，
- * 如 proc_box 的盒）。任何"既没有显式几何、也推断不出"的组合都**抛**（启动期点名实体类型），
- * 不猜一个和渲染几何对不上的碰撞体——那会让画面有箱子、物理里是个更小/更大的箱子，
- * 而两者都不报错（本项目最忌的形态）。
- * @param ent 场景 entity 声明（`physics` 必非空；调用方保证）
- * @return 局部空间碰撞形状（scale 已折入半轴/半径）
- * @throw std::runtime_error 类型不支持 auto 且未给显式几何
- */
-PhysicsShape resolvePhysicsShape(const SceneEntityDesc& ent) {
-	const PhysicsEntityDesc& phys = *ent.physics;
-	const std::optional<PhysicsShape> inferred = inferPhysicsShape(ent);
-	if (phys.shape && *phys.shape == PhysicsShapeKind::box)
-		return boxPhysicsShape(ent, phys, inferred);
-	if (phys.shape && *phys.shape == PhysicsShapeKind::sphere)
-		return spherePhysicsShape(ent, phys, inferred);
-	if (phys.halfExtents.x > 0.0f)
-		return boxPhysicsShape(ent, phys, inferred);
-	if (phys.radius > 0.0f)
-		return spherePhysicsShape(ent, phys, inferred);
-	if (inferred)
-		return *inferred;
-	throw std::runtime_error(fmt::format(
-		"scene: entity type '{}' has physics but no inferable shape; set physics.shape "
-		"and half_extents/radius", ent.type));
-}
-
-/**
- * 给一枚 primitive entity 挂刚体（注册期；`body` 句柄留 0 由 `registerPhysicsBodies` 填）。
- * @param rg 场景 registry
- * @param target 承载 Transform + MeshRef + CullSphere 的 primitive entity
- * @param ent 场景 entity 声明（`physics` 必非空）
- */
-void attachRigidBody(entt::registry& rg, entt::entity target, const SceneEntityDesc& ent) {
-	if (!ent.physics)
-		return;
-	auto& rb = rg.emplace<RigidBody>(target);
-	rb.shape = resolvePhysicsShape(ent);
-	rb.motion = ent.physics->motion;
-	rb.mass = ent.physics->mass;
-	rb.friction = ent.physics->friction;
-	rb.restitution = ent.physics->restitution;
-	rb.initialAbsolute = rg.get<Transform>(target).absolute;
-}
-
-/**
- * 模型/preset entity → 它唯一的 primitive child（第一版物理/脚本模板只支持单 primitive）。
- *
- * 为什么先找 child 而不是挂在场景根：现行 ECS 无层级求值，根 Transform 不会传给子节点
- * （见 scene_context::RigidBody 说明）。多 primitive 模型要物理时另开一刀，**不在这里
- * 静默只动第一个 child**——那会让另外几个 primitive 留在原地，看起来像"模型裂开"。
- * @param rg 场景 registry
- * @param root `registerScene` 返回的场景根
- * @param ent 场景 entity 声明（错误消息用）
- * @return 唯一 primitive entity
- * @throw std::runtime_error primitive 数 != 1
- */
-entt::entity findSinglePrimitive(entt::registry& rg, entt::entity root,
-	const SceneEntityDesc& ent) {
-	entt::entity only = entt::null;
-	uint32_t count = 0;
-	rg.view<Relationship, Transform, MeshRef, CullSphere>().each(
-		[&](entt::entity e, const Relationship& rel, const Transform&, const MeshRef&,
-			const CullSphere&) {
-			if (rel.parent != root)
-				return;
-			only = e;
-			++count;
-		});
-	if (count != 1)
-		throw std::runtime_error(fmt::format(
-			"scene: entity type '{}' has {} primitives ({}); physics / script templates "
-			"need single-primitive models", ent.type, count, ent.file));
-	return only;
-}
-
-/** 记录 proc_box / proc_sphere 的渲染资产模板（供 physics_script 用 FFI spawn 实体）。 */
-void capturePhysicsTemplate(entt::registry& rg, entt::entity primitive, std::string_view type) {
-	PhysicsMeshTemplates* templates = rg.ctx().find<PhysicsMeshTemplates>();
-	if (!templates)
-		templates = &rg.ctx().emplace<PhysicsMeshTemplates>();
-	PhysicsMeshTemplate tmpl;
-	tmpl.meshAsset = rg.get<MeshRef>(primitive).asset;
-	tmpl.materialAsset = rg.get<MaterialRef>(primitive).material;
-	const auto& cull = rg.get<CullSphere>(primitive);
-	tmpl.cullCenter = cull.center;
-	tmpl.cullRadius = cull.radius;
-	tmpl.valid = true;
-	if (type == "proc_box")
-		templates->box = tmpl;
-	else if (type == "proc_sphere")
-		templates->sphere = tmpl;
-}
-
-/** 模型 / 合成 preset entity 注册（含 physics 挂载与脚本模板捕获；非 model/preset = 跳过）。 */
-void registerModelEntities(entt::registry& registry, const UploadedAssets& assets,
-	const SceneConfig& scene, Resources& resources, AssetTable& table) {
-	for (const auto& ent : scene.entities) {
-		const std::optional<std::string> synthKey = modelDedupKeyOf(ent);
-		if (ent.type != "model" && !synthKey)
-			continue;
-		auto& um = assets.models[assets.modelOf.at(synthKey ? *synthKey : ent.file)];
-		// unitScale = 该模型 sidecar 的资产单位修正（债-161 批 B；无 sidecar = 1.0f = 逐位不变，
-		// 恒等由 applyUnitScale 的早退保证，见 scene_config::rootTransformOf 头注释）
-		const entt::entity root = registerScene(registry, *um.model,
-			std::span<const uint32_t>(um.assetIds),
-			std::span<const uint32_t>(um.textureIds.base), resources, table,
-			rootTransformOf(ent, um.unitScale()),
-			ent.motion.value_or(glm::dvec3{0.0}), ent.visibilityGroup);
-		const bool templateType = ent.type == "proc_box" || ent.type == "proc_sphere";
-		if (!ent.physics && !templateType)
-			continue; // 旧场景（bistro 等）连 child 都不找，逐位不变
-		const entt::entity only = findSinglePrimitive(registry, root, ent);
-		attachRigidBody(registry, only, ent); // 缺省 physics = 首行早退
-		if (templateType)
-			capturePhysicsTemplate(registry, only, ent.type);
-	}
-}
-
 }  // namespace
-
-/** C2/C2b：模型/预设/灯 entity 注册 + 实例矩阵槽容量契约。 */
-void registerSceneEntities(entt::registry& registry, const UploadedAssets& assets,
-						   const SceneConfig& scene, Resources& resources, AssetTable& table) {
-	// 湿面图案的**世界锚**（债-152）：装配期算一次并 emplace，运行期只读——锚必须逐帧恒量
-	// （锚随帧变 = 图案换一种方式滑），做成每帧量就是把「按构造不会变」降级成「目前没变」。
-	// 放本函数而不是 main：这里已经在遍历 `scene.entities`（根平移 = 锚的唯一样本），且
-	// main_impl 的 `main()` 与文件代码行都贴着上限。缺它则 renderListSystem 的
-	// get<WetAnchor>() 当场抛，不静默按零锚跑（零锚 = 远工作点上图案又跟着原点走）。
-	registry.ctx().emplace<WetAnchor>(WetAnchor { .position = wetSceneAnchorOf(scene) });
-
-	// C2：场景实体注册（per **entity**——同文件各实例独立 rootTransform/矩阵槽；
-	// 材质经 addMaterial find-or-add 去重，重复注册返回既有 id）
-	// 批 12.6 T4：aa_target 与 model 同路（差别只在去重键 = 合成模型的固定键）
-	// RTGI 批 2：全部 proc_* 预设同理（清单 = procedural_presets.cppm）。键**必须**与 main:assets
-	// 的上传循环算出同一个值，故两边都调 modelDedupKeyOf（各写一份 type == 链 = 两份真相，
-	// 漏改一处即 modelOf.at() 抛）
-	registerModelEntities(registry, assets, scene, resources, table);
-	// scene data 容量契约（Phase 5 批次 2，Phase 6 instancing 改**实例矩阵槽**计数
-	//——资产共享后 meshSize < 槽数才是常态）：对象矩阵表按实例槽索引，超容量 =
-	// 矩阵表越界写（staging 上传处有防御报错，此处启动期先拦截）
-	if (const uint32_t slotCount = registry.ctx().get<NextObjectSlot>().next;
-		slotCount > kSceneMatrixCapacity)
-		throw std::runtime_error(fmt::format(
-			"scene instances ({}) exceed object matrix capacity ({})",
-			slotCount, kSceneMatrixCapacity));
-	if (auto logger = RLLogger::getInstance())
-		logger->info("instancing: {} unique models / {} primitive instances (matrix slots)",
-			assets.models.size(), registry.ctx().get<NextObjectSlot>().next);
-
-	// C2b：灯 entity 注册（Phase 7 灯 entity 化，ECS 规范 3：画不画 = 实体有无）。
-	// 数据源 = scene.lights（scene_config 保证非空：lights 段缺 → 回落 [light]）。
-	// 每灯一个 entity + Light 组件；index = lights 列表位（正序契约：index 0 = 主光
-	// 进 scene data @0 头单灯，全数组按 index 落灯数组区）。灯无资产/上传/矩阵槽，逻辑内联最简。
-	for (uint32_t i = 0; i < scene.lights.size(); ++i) {
-		auto e = registry.create();
-		auto& L = registry.emplace<Light>(e);
-		L = scene.lights[i];
-		L.index = i;
-	}
-}
 
 /**
  * rtao 通道的 gbuffer_normal 堆槽（`assembleHdrAoChain` 的 rtao 分支，抽函数降认知复杂度；
@@ -345,6 +145,34 @@ void addAoChannelEntry(ShaderRegistry& pipelines, uint32_t depthSlot, uint32_t s
 	[[maybe_unused]] auto aoIdx = pipelines.addAoEntry(depthSlot, samplerSlot);
 }
 
+/** `assembleHdrAoChain` 的产物：两个后处理链尾节点体要烘的槽（各只在对应门开时有值）。 */
+struct HdrChainSlots {
+	uint32_t waterInput = 0;               ///< 水面 pass 的色输入（water 覆盖前的链头）
+	std::optional<BloomPassInputs> bloom;  ///< bloom 落图时四段节点体的输入
+};
+
+/**
+ * bloom 链的槽与条目（G1）：ensure 四张 RT → 烘 `tonemap_bloom` 变体条目 → 把链头推到
+ * bloom_out。抽函数降 `assembleHdrAoChain` 的认知复杂度（判据同 `addAoChannelEntry`：
+ * 这一段是「一条链尾接进来」，与主干「领基础 HDR/AO/阴影槽」不同轴）。
+ * @param graphColorSlot 进 = bloom 的色输入（water 之后的链头）；出 = bloom_out 的 sampled 槽
+ * @param renderExtent   全分辨率渲染网格（1/4 档在 ensureBloomSlots 内按 kBloomScale 算）
+ * @param bloomDecorated 图事实：bloom 是否落图（false = 不 ensure、不改链、返回 nullopt）
+ * @return bloom 四段节点体的输入；门关 = nullopt
+ */
+std::optional<BloomPassInputs> wireBloomChain(RenderTargetCache& rtCache,
+	ShaderRegistry& pipelines, SamplerLibrary& samplers, uint32_t& graphColorSlot,
+	uint32_t aoSlot, vk::Extent2D renderExtent, bool bloomDecorated) {
+	if (!bloomDecorated)
+		return std::nullopt;
+	BloomSlots slots = orThrow(ensureBloomSlots(rtCache, renderExtent), "bloom RT 创建失败");
+	[[maybe_unused]] auto tonemapBloomIdx = pipelines.addTonemapEntry(slots.out.sampled, aoSlot,
+		samplers.ensureShared(), "tonemap_bloom");
+	BloomPassInputs inputs{.colorSlot = graphColorSlot, .slots = std::move(slots)};
+	graphColorSlot = inputs.slots.out.sampled;
+	return inputs;
+}
+
 /**
  * HDR 累加链 + SSAO 装配（Phase 8 批次 ① / Phase 11 批 11.4；assembleBackEnd 私有调用）。
  *
@@ -381,6 +209,9 @@ void addAoChannelEntry(ShaderRegistry& pipelines, uint32_t depthSlot, uint32_t s
  *                        两个 pass）。true = **基础图**的色链终点按 SSR 参与；S4.5 起
  *                        ssr_trace/ssr_applied 与 ssr 条目无条件常驻，tonemap/taa 另有
  *                        `tonemap_ssr` / `taa_ssr` 变体条目，由 pass.entryState 选择
+ * @param waterDecorated   水面 v0 已落图：领 water_out 双槽、建 `tonemap_water` 变体
+ * @param bloomDecorated   HDR bloom 已落图（G1）：领四张 bloom RT 双槽、建 `tonemap_bloom`
+ *                        变体，并把链头再推到 bloom_out
  * @param gbSlots         SSR 条目要烘的 G-buffer 5 槽（ensureDeferredGBufferSlots 产物；
  *                        nullopt = 自定义图无 G-buffer，SSR 条目不建）
  * @param rtaoTlasSlot    `ao.mode = "rtao"` **且图事实 rtaoDecorated** 时有值 = 烘焙持有的那枚
@@ -392,13 +223,16 @@ void addAoChannelEntry(ShaderRegistry& pipelines, uint32_t depthSlot, uint32_t s
  *                        AO pass 的 state 没被改成 "rtao" 时本处若照样建 rtao 条目 = 建了一条
  *                        没有 pass 执行的条目，而真正的 pass 查不到条目 = 构造期 throw。
  * @return 水面 pass 的色输入采样槽（P1-E1）= tonemap 在 water 之前那一档的色链终点
- *         （scene_hdr / ssr_applied / taa_out / ao_applied）。调用方只在 `waterDecorated`
- *         时把它交给 `WaterPass`（binding 0 必须与图上 water pass 的输入名同源）。
+ *         （scene_hdr / ssr_applied / taa_out / ao_applied），以及 bloom 落图时四段 bloom
+ *         节点体的槽集合（色输入 = water 之后的链头 + 四张 RT 双槽）。调用方只在对应
+ *         `*Decorated` 时把它们交给 WaterPass / BloomPass（binding 0 必须与图上那条 pass
+ *         的输入名同源）。
  */
-uint32_t assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
+HdrChainSlots assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	SamplerLibrary& samplers, RenderTargetCache& rtCache, ShaderRegistry& pipelines,
 	bool taaDecorated, [[maybe_unused]] bool velocityDecorated, bool fsrUsable = false,
 	bool aoApplyDecorated = false, bool ssrDecorated = false, bool waterDecorated = false,
+	bool bloomDecorated = false,
 	const std::optional<std::array<uint32_t, 5>>& gbSlots = {},
 	std::optional<uint32_t> rtaoTlasSlot = {}) {
 	const auto hdrSlot = orThrow(ensureSceneHdrSlot(rtCache, swapchain), "scene_hdr RT 创建失败");
@@ -467,6 +301,11 @@ uint32_t assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	const uint32_t waterInputSlot = graphColorSlot;  // 水面 pass 读的那张（water 覆盖前）
 	if (waterColorSlot)
 		graphColorSlot = *waterColorSlot;
+	// HDR bloom（G1）：读 water 之后的链头（= tonemap 当前色输入），四张 RT 在 wireBloomChain
+	// 里一次 ensure（`tonemap_bloom` 条目要先把 bloom_out 的 sampled 槽烘进去）；bloom_out
+	// 随后覆盖成新的链头。
+	const std::optional<BloomPassInputs> bloomInputs = wireBloomChain(rtCache, pipelines,
+		samplers, graphColorSlot, aoSlot, swapchain.getRenderExtent(), bloomDecorated);
 	const uint32_t colorSlot = fsrUsable
 		? orThrow(resources.ensureFsrSampleSlot(), "FSR 输出采样槽领取失败") : graphColorSlot;
 	// 基础 tonemap = 旧路径（FSR 或实际末级色链）；变体条目各自绑固定色链终点。
@@ -482,6 +321,7 @@ uint32_t assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	if (waterColorSlot)
 		[[maybe_unused]] auto tonemapWaterIdx = pipelines.addTonemapEntry(*waterColorSlot, aoSlot,
 			samplers.ensureShared(), "tonemap_water");
+	// `tonemap_bloom` 条目已在 wireBloomChain 内烘好（它也要先 ensure bloom_out 的 sampled 槽）。
 	// 批 15.1 前半：SSR 专用 pass 的条目。批 15.3B 拆成 **trace + apply 两条目**（图上
 	// 也是两个 pass）。色输入**恒为 scene_hdr**——ssr plan 排在 velocity/taa/
 	// ao_apply 之前（目录 `after` 申报 + `checkAdoptionOrder` 拦住错序），两 pass 读的本帧成片
@@ -525,7 +365,7 @@ uint32_t assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	// 深度采样槽复用 ao 那一份（上面已 ensureDepthSampleSlot）。
 	orThrow(ensureVelocitySlot(rtCache, swapchain), "velocity RT 创建失败");
 	[[maybe_unused]] auto velIdx = pipelines.addVelocityEntry(depthSlot);
-	return waterInputSlot;
+	return HdrChainSlots{.waterInput = waterInputSlot, .bloom = std::move(bloomInputs)};
 }
 
 /** 批 14.5 第二批：FSR 生效判据（装配层一次算完，**不懒**）。四条全真才接：门 + velocity
@@ -556,10 +396,30 @@ bool computeFsrUsable(DeviceContext& device, const CompiledRenderGraph& graph,
 	if (fsrEnabled && !usable) {
 		if (auto* lg = RLLogger::getInstance())
 			lg->warn("aa=\"fsr\" 开门但接不起来（velocityDecorated={} shader16={} 输入齐备={})"
-				" ⟹ 不接 FSR，tonemap 色输入保持图内色链终点（水面在场时 = water_out）",
+				" ⟹ 不接 FSR，tonemap 色输入保持图内色链终点（后处理链尾在场时 = 它的输出，"
+				"water_out / bloom_out）",
 				velocityDecorated, device.shader16Supported(), inputsReady);
 	}
 	return usable;
+}
+
+/**
+ * FSR 的装配侧接线（判据 + 申报 + 抖动）：算 `fsrUsable`、把申报侧两枚写进 SceneEnv、
+ * 按需开抖动。抽函数的判据 = 这一段是「FSR 这一路」的完整装配，与 `assembleBackEnd` 的
+ * 主干「按依赖序造对象」不同轴（同 `wireFsrJitter` 的拆法）。
+ * @return fsrUsable（后续 HDR 链 / tonemap 条目都吃它）
+ */
+bool wireFsrAssembly(DeviceContext& device, Swapchain& swapchain, entt::registry& registry,
+	const CompiledRenderGraph& graph, bool fsrEnabled, bool fsrTemporal, bool fsrJitter,
+	bool velocityDecorated) {
+	const bool fsrUsable = computeFsrUsable(device, graph, fsrEnabled, velocityDecorated);
+	// 能力观测批 2：FSR **申报侧**两枚进 SceneEnv（`/state` fsr 段的 gateOpen /
+	// temporalConfig 唯一来源；生效侧由 Renderer 访问器现取，不记第二份）。
+	registry.ctx().get<SceneEnv>().fsrGateOpen = fsrEnabled;
+	registry.ctx().get<SceneEnv>().fsrTemporalConfig = fsrTemporal;
+	// 批 14.5 第四批：抖动解耦（判据与"为什么在装配层算相位数"见 wireFsrJitter）
+	wireFsrJitter(registry, swapchain, fsrUsable, fsrJitter);
+	return fsrUsable;
 }
 
 /**
@@ -742,6 +602,29 @@ DgcPaths assembleDgcPaths(DeviceContext& device, ShaderRegistry& pipelines, GpuC
 	return paths;
 }
 
+/**
+ * bloom 四段节点体的登记（G1）：每段一个 BloomPass 实例，state 名 = pass 名 = 注册表条目名。
+ * 抽函数的判据 = 这是「一条后处理链的节点体」，与 `assembleBackEnd` 主干「装配设备对象」
+ * 不同轴（同 `assembleDgcPaths` 的拆法）；顺带把它的函数体长度压回红线内。
+ * @param bloomInputs assembleHdrAoChain 的产物（nullopt = bloom 没落图 = 整段跳过）
+ * @param tuning      BloomTuning（节点体构造期持有）
+ * @param renderExtent 全分辨率渲染网格
+ */
+void registerBloomChain(ComputeRegistry& registry, DeviceContext& device, Resources& resources,
+	SceneDataService& sceneData, const std::optional<BloomPassInputs>& bloomInputs,
+	const BloomTuning& tuning, vk::Extent2D renderExtent) {
+	if (!bloomInputs)
+		return;
+	const auto add = [&](BloomStage stage, std::string_view state) {
+		registry.add(std::make_unique<BloomPass>(device, resources, sceneData, stage, tuning,
+			*bloomInputs, renderExtent, true), std::string{state});
+	};
+	add(BloomStage::prefilter, kBloomPrefilterState);
+	add(BloomStage::blurH, kBloomBlurHState);
+	add(BloomStage::blurV, kBloomBlurVState);
+	add(BloomStage::apply, kBloomApplyState);
+}
+
 /** C3 候选表 + GpuCull + deferred + HDR + DGC + Renderer（装配时序见接口注释）。 */
 RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resources& resources,
 	SceneDataService& sceneData, SamplerLibrary& samplers, Environment& env,
@@ -760,7 +643,8 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  std::optional<uint32_t> rtaoTlasSlot,
 							  const PostBakeTlasSlots& postBakeSlots,
 							  RtgiDenoiseTuning rtgiDenoise, bool rtgiDenoiseSplitTail,
-							  MeshletCullService* meshletCullService) {
+							  MeshletCullService* meshletCullService,
+							  BloomTuning bloomTuning) {
 	const bool deferredMode = graphResult.deferredMode;
 	const bool taaDecorated = graphResult.taaDecorated;
 	const bool velocityDecorated = graphResult.velocityDecorated;
@@ -840,18 +724,13 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	const bool velocityObjectMotion = registry.ctx().get<SceneAnimation>().velocityObjectMotion;
 	if (velocityObjectMotion)
 		orThrow(resources.ensureVelocityHistorySlots(), "velocity 历史 buffer 槽分配失败");
-	// 批 14.5 第二批：FSR 生效判据在装配层一次算完（判据本体见 computeFsrUsable）。
-	const bool fsrUsable = computeFsrUsable(device, graphResult.graph, fsrEnabled,
-		velocityDecorated);
-	// 能力观测批 2：FSR **申报侧**两枚进 SceneEnv（`/state` fsr 段的 gateOpen /
-	// temporalConfig 唯一来源；生效侧由 Renderer 访问器现取，不记第二份）。
-	registry.ctx().get<SceneEnv>().fsrGateOpen = fsrEnabled;
-	registry.ctx().get<SceneEnv>().fsrTemporalConfig = fsrTemporal;
-	// 批 14.5 第四批：抖动解耦（判据与"为什么在装配层算相位数"见 wireFsrJitter）
-	wireFsrJitter(registry, swapchain, fsrUsable, fsrJitter);
-	const uint32_t waterInputSlot = assembleHdrAoChain(swapchain, resources, samplers, rtCache,
+	// 批 14.5 第二批：FSR 生效判据在装配层一次算完（判据本体见 computeFsrUsable），
+	// 申报侧两枚 + 抖动同一处接线（wireFsrAssembly）。
+	const bool fsrUsable = wireFsrAssembly(device, swapchain, registry, graphResult.graph,
+		fsrEnabled, fsrTemporal, fsrJitter, velocityDecorated);
+	HdrChainSlots hdrSlots = assembleHdrAoChain(swapchain, resources, samplers, rtCache,
 		pipelines, taaDecorated, velocityDecorated, fsrUsable, aoApplyDecorated, ssrDecorated,
-		graphResult.waterDecorated, gbSlots, rtaoTlasSlot);
+		graphResult.waterDecorated, graphResult.bloomDecorated, gbSlots, rtaoTlasSlot);
 
 	// Phase 7b：DGC 命令生成（NVIDIA 路 / RADV 静态路 / CPU 读回重放）的选路与构造，
 	// 含那条启动期选路日志。拆出去的判据 = 失效形态不同轴（选错路 vs 装配时序错），
@@ -929,10 +808,14 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 水面 v0（2026-12-09）：门 = WaterTuning.enabled（创建期）。门关 = 不注册 body、不领
 	// water_out RT、不建 shader object ⟹ 图里也没有 water pass（planWater 只在特性生效时落图）。
 	// 门开时 body 构造期自己 ensure water_out 双槽并烘 compute mapping；色输入槽 =
-	// assembleHdrAoChain 返回的 waterInputSlot（图上 water pass 读的那张，同一图事实解析）。
+	// assembleHdrAoChain 返回的 hdrSlots.waterInput（图上 water pass 读的那张，同一图事实解析）。
 	if (graphResult.waterDecorated)
 		computeRegistryRaw->add(std::make_unique<WaterPass>(device, resources, rtCache, sceneData,
-			waterInputSlot, swapchain.getRenderExtent(), true), std::string{kWaterState});
+			hdrSlots.waterInput, swapchain.getRenderExtent(), true), std::string{kWaterState});
+	// HDR bloom（G1）：四张 RT 已由 assembleHdrAoChain 一次 ensure，这里给四段登记节点体
+	// （state 名 = pass 名 = 注册表条目名）。门关 = hdrSlots.bloom 为空 = 整段不进。
+	registerBloomChain(*computeRegistryRaw, device, resources, sceneData, hdrSlots.bloom,
+		bloomTuning, swapchain.getRenderExtent());
 	// 标准透射（P2b）：图事实 transmissionDecorated = 图里有 transmission_copy pass。
 	// 没透射的场景**完全不构造**（不插 pass、不领 RT、不建 shader object）⟹ 默认场景逐位不变。
 	// 构造期取 transmission_color 的 storage 槽（sampled 槽已在 C1 前由 wirePreBakeConsumerSlots 领）。

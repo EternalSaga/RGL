@@ -409,6 +409,54 @@ TEST_CASE("P1-E1 assembly：aa=fsr + 水面 = FSR 读 water_out（图外消费�
 	CHECK(inputs.complete());
 }
 
+TEST_CASE("G1 assembly：水面上再叠 bloom，tonemap 读 bloom_out、FSR 也读 bloom_out") {
+	// 图事实判据（不是配置意图）：链序 water → bloom 四段 → tonemap；FSR 的色输入解析
+	// （graphFsrColorInput）与 tonemap 的变体必须同指 bloom_out。
+	RuntimeConfig runtime = baseRuntime();
+	runtime.aa = AaMode::fsr;
+	runtime.velocityField = true;
+	runtime.water.enabled = true;
+	runtime.bloom.enabled = true;
+	auto provider = std::make_shared<WaterOracleProvider>();
+	const auto context = makeContext(runtime, ShadowConfig{}, false, std::move(provider));
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE(assembled.has_value());
+	const auto& a = *assembled;
+	CHECK(a.waterDecorated);
+	CHECK(a.bloomDecorated);
+
+	const size_t waterAt = indexOf(a.desc, "water");
+	const size_t prefilterAt = indexOf(a.desc, std::string{kBloomPrefilterState});
+	const size_t blurVAt = indexOf(a.desc, std::string{kBloomBlurVState});
+	const size_t applyAt = indexOf(a.desc, std::string{kBloomApplyState});
+	const size_t tonemapAt = indexOf(a.desc, "tonemap");
+	REQUIRE(waterAt != std::string_view::npos);
+	REQUIRE(prefilterAt != std::string_view::npos);
+	REQUIRE(blurVAt != std::string_view::npos);
+	REQUIRE(applyAt != std::string_view::npos);
+	REQUIRE(tonemapAt != std::string_view::npos);
+	CHECK(waterAt < prefilterAt);
+	CHECK(prefilterAt < blurVAt);
+	CHECK(blurVAt < applyAt);
+	CHECK(applyAt < tonemapAt);
+
+	// bloom 的色输入 = water 之后的链头（water 在场 ⟹ 不是 scene_hdr/ao_applied）。
+	CHECK(hasSampleRead(a.desc.passes[applyAt], std::string{kWaterOutName}));
+	CHECK_FALSE(hasSampleRead(a.desc.passes[applyAt], std::string{kSceneHdrName}));
+	CHECK(hasSampleRead(a.desc.passes[tonemapAt], std::string{kBloomOutName}));
+	// FSR 截色链：tonemap 仍走基础条目（条目槽 = FSR 零拷贝输出）；bloom 的 redirect 仍是
+	// 图事实（上面那条），FSR 读 bloom_out 由图外消费者解析（下面）负责。
+	CHECK(a.desc.passes[tonemapAt].entryState.empty());
+
+	// 图外消费者解析：FSR 的色输入必须就是 bloom_out（不是 water_out）。
+	const RgFsrInputs inputs = graphFsrInputs(a.graph.attachments);
+	REQUIRE(inputs.color.has_value());
+	CHECK(a.graph.attachments[static_cast<size_t>(inputs.color->slot)].name
+		== std::string{kBloomOutName});
+	CHECK_FALSE(inputs.color->baseSpace);
+	CHECK(inputs.complete());
+}
+
 TEST_CASE("S5a assembly：早图/终图的 meshlet_cull 差异") {
 	// 启动路径在 C1 里注册过这两张 buffer；纯测试没有 C1，先补注册表（只给字节数来源）。
 	registerBufferAttachment(kMeshletCullItemsAttachment, [] { return 128ull; });

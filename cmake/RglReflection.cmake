@@ -234,6 +234,11 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/restir_spatial.comp.slang
     # 水面 v0（compute；用户 2026-12-09 拍板）：全屏屏幕空间水，输出 water_out storage image。
     shaders/water.comp.slang
+    # HDR bloom 后处理链（G1）：prefilter（读成片 + 曝光 → 1/4 软阈值）/ blur（可分离
+    # Gaussian，横纵共用一份 SPV）/ apply（上采样加回 → bloom_out）。
+    shaders/bloom_prefilter.comp.slang
+    shaders/bloom_blur.comp.slang
+    shaders/bloom_apply.comp.slang
     # 标准透射（P2b）：透明段之前的 scene_hdr → transmission_color 背景副本。
     shaders/transmission_copy.comp.slang
     shaders/stream_fanout.comp.slang)
@@ -312,6 +317,11 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/restir_spatial.comp.slang
     # 水面 v0（compute；用户 2026-12-09 拍板）：全屏屏幕空间水，输出 water_out storage image。
     shaders/water.comp.slang
+    # HDR bloom 后处理链（G1）：prefilter（读成片 + 曝光 → 1/4 软阈值）/ blur（可分离
+    # Gaussian，横纵共用一份 SPV）/ apply（上采样加回 → bloom_out）。
+    shaders/bloom_prefilter.comp.slang
+    shaders/bloom_blur.comp.slang
+    shaders/bloom_apply.comp.slang
     # 标准透射（P2b）：透明段之前的 scene_hdr → transmission_color 背景副本。
     shaders/transmission_copy.comp.slang
     shaders/stream_fanout.comp.slang)
