@@ -12,6 +12,22 @@
 
 探索项目：API 会变，不承诺稳定。`docs/` 下的设计与取证文档是项目的一部分。
 
+## 渲染展示
+
+以下均为引擎实时渲染画面（2560×1440）：
+
+![奇幻村庄 · 日间](docs/images/village_day.png)
+
+**日间村庄**：TAA、EVSSM 软阴影、SSR、实时 ReSTIR GI 与 RTAO。
+
+![奇幻村庄 · 夜间](docs/images/village_night.png)
+
+**夜间村庄**：11 盏带阴影路灯点光源全部由 ReSTIR DI 独立灯表驱动（不受前向点光槽位数量限制），配合 ReSTIR GI、光线追踪偏置校正、水面与 Bloom。
+
+![室内场景](docs/images/interior.png)
+
+**室内场景**：窗玻璃透射、TAA、EVSSM / 接触阴影 / 点光阴影、实时 GI 与 RTAO。
+
 ## 技术要点
 
 - **Mesh shader 管线**（task/mesh）为主路径，全程 **ShaderObject + DescriptorHeap + DynamicState**（不使用旧的描述符集/管线布局模型）
