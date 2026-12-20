@@ -322,6 +322,11 @@ RgFeaturePlan planSsr(const RgGraphDesc& desc, const RgPlanInput&) {
 			RgPassAttachment{.attachment = std::string{kSsrTraceName},
 				.usage = RgUsage::sampleRead},
 			RgPassAttachment{.attachment = std::string{kGBufferMetalRoughName},
+				.usage = RgUsage::sampleRead},
+			// 材质启发式火点钳制（F6）：GGX 过渡域 × 金属 × facing 需要法线朝向 n·v。
+			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
+				.usage = RgUsage::sampleRead},
+			RgPassAttachment{.attachment = std::string{kGBufferPositionName},
 				.usage = RgUsage::sampleRead}}};
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore,
 		.pass = std::move(apply), .anchor = desc.passes[*consumerIdx].name});

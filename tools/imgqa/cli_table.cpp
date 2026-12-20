@@ -536,6 +536,9 @@ std::vector<SubcommandSpec> allSpecs()
     // `luma-stats` 追加在表尾（正文住 `cli_table_luma.cpp`）：P1-F1 的亮度分布读数，
     // 与 ssim 同族（场景无关、吃磁盘 PNG、只出数），但没有任何判据线。
     append(lumaStatsSpecs());
+    // `firefly` 追加在表尾（正文住 `cli_table_firefly.cpp`）：同各段的理由——-h 顺序只是打印序，
+    // 不插进既有条目之间。它是 luma-stats 的同族（吃落盘图/帧目录、只出数不判决）。
+    append(fireflySpecs());
     // `rawdiff` 追加在表尾（正文住 `cli_table_rawdiff.cpp`）：同各段的理由——-h 顺序只是打印序，
     // 不插进既有条目之间。它紧挨 ssim 是刻意的：ssim 比的是 8-bit PNG 相似度，本条比的是 raw
     // 容器逐位差 + 自校准地板（债-199 实测那 1 ULP 前者看不见、后者看得见）。

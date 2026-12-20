@@ -456,9 +456,11 @@ uint32_t ShaderRegistry::addTaaEntry(uint32_t colorSlot, uint32_t historySlot,
 	}
 
 	/** addSsrApplyEntry 实现（批 15.3-B，契约见接口注释：模糊+合成，输入 = scene_hdr +
-	 *  ssr_trace + metalrough，无 env——减法留在 trace 里做完，apply 只认预乘契约）。 */
+	 *  ssr_trace + metalrough + normal + position，无 env——减法留在 trace 里做完，apply
+	 *  只认预乘契约；normal/position 只服务材质启发式火点钳制，未命中启发式逐位旁路）。 */
 	uint32_t ShaderRegistry::addSsrApplyEntry(uint32_t colorSlot, uint32_t traceSlot,
-			uint32_t metalRoughSlot, uint32_t samplerSlot) {
+			uint32_t metalRoughSlot, uint32_t normalSlot, uint32_t positionSlot,
+			uint32_t samplerSlot) {
 		if (auto idx = pipelineIndex("ssr"))
 			return *idx;
 		const RGL::PipelineSpec* spec = findSpec("ssr");
@@ -481,6 +483,8 @@ uint32_t ShaderRegistry::addTaaEntry(uint32_t colorSlot, uint32_t historySlot,
 			{.binding = 5, .sampler = false, .heapSlot = traceSlot},
 			{.binding = 6, .sampler = false, .heapSlot = metalRoughSlot},
 			{.binding = 7, .sampler = true, .samplerHeapOffset = samplerHeapOffset},
+			{.binding = 8, .sampler = false, .heapSlot = normalSlot},
+			{.binding = 9, .sampler = false, .heapSlot = positionSlot},
 		};
 		auto entry = PipelineEntry{.name = "ssr",
 			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,

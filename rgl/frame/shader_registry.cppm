@@ -707,16 +707,21 @@ export class ShaderRegistry {
 	 * + extra：4 → 本帧场景色（恒 scene_hdr，与 trace 同槽）、5 → ssr_trace RT 采样槽
 	 * （预乘契约：rgb = weight·(F·reflected − iblSpec)，a = weight）、6 → G-buffer metalrough
 	 * 采样槽（模糊核宽度 = roughness 的函数）、7 → 共享 LINEAR/ClampToEdge sampler（金角
-	 * 螺旋 5 taps 采样半分辨率 trace RT 用；sampler 条目烘字节偏移，红线同 trace）。
+	 * 螺旋 5 taps 采样半分辨率 trace RT 用；sampler 条目烘字节偏移，红线同 trace）、
+	 * 8 → G-buffer normal、9 → G-buffer position（2026-12-20 材质启发式火点钳制的 n·v 与
+	 * 视线重建；同 addSsrTraceEntry 的 G-buffer 槽）。
 	 * 前提 = ssr_applied/ssr_trace RT 均已 ensure + 领槽。幂等。
 	 * @param colorSlot scene_hdr 的 SAMPLED_IMAGE heap 槽（binding 4）
 	 * @param traceSlot ssr_trace RT 的 SAMPLED_IMAGE heap 槽（binding 5）
 	 * @param metalRoughSlot G-buffer metalrough RT 槽（binding 6）
+	 * @param normalSlot G-buffer normal RT 槽（binding 8）
+	 * @param positionSlot G-buffer position RT 槽（binding 9）
 	 * @param samplerSlot 共享 sampler 的 sampler heap 槽（binding 7）
 	 * @return 条目下标；规格缺失抛 runtime_error
 	 */
 	[[nodiscard]] uint32_t addSsrApplyEntry(uint32_t colorSlot, uint32_t traceSlot,
-		uint32_t metalRoughSlot, uint32_t samplerSlot);
+		uint32_t metalRoughSlot, uint32_t normalSlot, uint32_t positionSlot,
+		uint32_t samplerSlot);
 
 	/**
 	 * Phase 11 批 11.2：阴影 depth-only 管线条目。spec = "shadow"（shadow.mesh.spv + 空壳

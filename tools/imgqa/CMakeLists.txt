@@ -75,6 +75,9 @@ add_executable(imgqa
     cli_table_regions.cpp
     cli_table_ssim.cpp  # 2026-11-17 门关逐位锚 → 相似度：`ssim` 段的 spec 正文（主表贴着 500 代码
     cli_table_luma.cpp  # P1-F1：`luma-stats` 段的 spec 正文（同上，缝按仪器切）
+    cli_table_firefly.cpp  # 火点指标 `firefly` 段的 spec 正文（同上，缝按仪器切）
+    firefly_metric.cpp  # 火点指标口径层（G-buffer 材质分格 + 局部孤立对比，纯函数）
+    firefly_cmd.cpp     # `firefly` 仪器层（readback 目录 / PNG → 读数 + JSON）
                         # 行护栏，缝按仪器切；同 `cli_table_regions.cpp` 等各段的拆法）
     # `rtgi-grid` 的 spec 段（RTGI 批 2 刀 5，同各段的拆法：主表贴着 500 行，缝按仪器切）。
     cli_table_rtgi_grid.cpp
@@ -448,6 +451,8 @@ add_executable(imgqa
     selftest_ssim.cpp
     # luma-stats 口径层（P1-F1）：最近秩分位 / 亮度系数 / 钳位边界，纯函数合成数据。
     selftest_luma.cpp
+    # 火点指标口径层（G-buffer 材质启发式分格 + 局部孤立对比），纯函数合成数据。
+    selftest_firefly.cpp
     # `temporal` / `taa-swim`（护栏逼的两刀：temporal.cpp 926 代码行 > 500，里面住着**两台
     # 仪器**），缝按仪器切、缝说明全文见 `temporal_swim.h` 头注释。`temporal.cpp` = **锚点线**
     # （静止机位 + jitter 的抑制比：yawCam / runSequence / temporalDiffStat / cmdTemporal）；

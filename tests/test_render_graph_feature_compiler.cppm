@@ -916,11 +916,14 @@ TEST_CASE("ssr plan 的形状契约（golden）：两附件挂表末 + trace 紧
 		CHECK(in.usage == RgUsage::sampleRead);
 	CHECK_FALSE(std::ranges::any_of(trace.inputs, [](const RgPassAttachment& in) {
 		return in.attachment == std::string{"gbuffer_emissive"}; }));  // 不消费就不声明读边
-	// apply 的三条输入定序：成片 → ssr_trace → gbuffer_metalrough（模糊半径自变量）。
-	REQUIRE(apply.inputs.size() == 3);
+	// apply 的五条输入定序：成片 → ssr_trace → gbuffer_metalrough → gbuffer_normal →
+	// gbuffer_position（末两枚服务材质启发式火点钳制的 n·v）。
+	REQUIRE(apply.inputs.size() == 5);
 	CHECK(apply.inputs[0].attachment == std::string{kSceneHdrName});
 	CHECK(apply.inputs[1].attachment == std::string{kSsrTraceName});
 	CHECK(apply.inputs[2].attachment == std::string{"gbuffer_metalrough"});
+	CHECK(apply.inputs[3].attachment == std::string{"gbuffer_normal"});
+	CHECK(apply.inputs[4].attachment == std::string{"gbuffer_position"});
 	for (const auto& in : apply.inputs)
 		CHECK(in.usage == RgUsage::sampleRead);
 

@@ -40,20 +40,37 @@
 //   · 模糊会**跨边界渗**（凸包外的判据 B 泄漏带 = 模糊半径 + 半分辨率纹素），靶判据的
 //     `--edge-px` 豁免带按实测重定（→ docs/phase15_plan.md §3.3 子步 B）。
 //
+// ── 材质启发式火点抑制（2026-12-20：夜景标牌金徽章反光火点）──
+// 现象：SSR 反射源 `scene_hdr` 上一个小的发光灯芯被粗糙金属（metallic=1、roughness≈0.27）
+// 的点采样反射，premultiplied trace 只有十来个半分辨率亮 texel；apply 的 5-tap 模糊与 TAA
+// 把它摊成颗「火点」。全局调 exposure/bloom/blurScale 会伤掉整条链 ⟹ 这里只用 **G-buffer
+// 材质启发式**做局部离群钳制：
+//   · GGX 粗糙度过渡域：`roughFull < roughness ≤ roughCutoff`（mirror-like 的细镜面不碰，
+//     闭式 SSR 靶 rough=0.12 逐位不变）；
+//   · 金属档：`metallic ≥ 0.5`（镜面权重来自金属 F0；介质/植被不受影响）；
+//   · 法线朝向：`n·v ≥ 0.5`（facing；掠射面的 Fresnel 拉长/拉伸不是同一形态）；
+//   · 局部孤立：取 trace 上半径 8 全分辨率 px 的 8 向环中位 `bg`，`sumLuma > 6·bg` 才钳到
+//     `6·bg`（6× 沿用债-138「孤立比 >6」口径；半径 8 与 `imgqa firefly` 的邻域窗同口径）。
+// 不调全局参数：命中启发式的像素里也只有离群像素被改，其余像素逐位不变。
+//
 // ── 绑定面（与 CPU 侧 addSsrApplyEntry 成对）──
 //   3 = 空位（批 N+1 起 sceneData 退役；ssrGate.z = blurScale 走 readSsrGate，binding 31）
 //   4 = scene_hdr（RGBA16F 线性 HDR 成片，**Load** 直通基准）
 //   5 = ssr_trace（RGBA16F premultiplied 反射贡献，**半分辨率**，模糊 taps 用 Sample）
-//   6 = gbuffer_metalrough（RGBA8_UNORM .g=rough，模糊半径的自变量）
+//   6 = gbuffer_metalrough（RGBA8_UNORM .r=metal .g=rough，模糊半径与火点启发式）
 //   7 = sampler（共享 LINEAR/ClampToEdge；ClampToEdge 让边缘 tap 不绕回对侧 = 不产生
 //       对侧内容的假泄漏）
+//   8 = gbuffer_normal（RG16_SNORM oct 法线；火点启发式的 n·v）
+//   9 = gbuffer_position（RGBA32F 渲染相对世界位置；与 scene header eyePos 算视线）
 
-import scene;  // readSsrGate（SSR 区 UBO binding 31）
+import scene;  // readSsrGate / octDecode / readSceneLight（binding 22/31）
 
 [[vk::binding(4, 0)]] Texture2D<float4> sceneHdrTex;    // 本帧成片（RGBA16F，全分辨率）
 [[vk::binding(5, 0)]] Texture2D<float4> ssrTraceTex;    // premultiplied 反射贡献（半分辨率）
 [[vk::binding(6, 0)]] Texture2D<float4> metalRoughTex;  // G-buffer .r=metal .g=rough
 [[vk::binding(7, 0)]] SamplerState blurSampler;         // 共享 LINEAR/ClampToEdge
+[[vk::binding(8, 0)]] Texture2D<float2> normalTex;      // G-buffer oct 法线（rg16_snorm）
+[[vk::binding(9, 0)]] Texture2D<float4> positionTex;    // G-buffer 世界位置（rgba32_sfloat）
 
 struct SsrApplyInput
 {
@@ -66,6 +83,43 @@ struct SsrApplyInput
 // 出现可见扇向、改大 = 纯成本，没有要扫它们的人（同 ssr_trace 留常量的四个的判据）。
 static const int kBlurTaps = 5;
 static const float kGoldenAngle = 2.39996323;
+// 火点抑制的局部环（同 `imgqa firefly`：半径 8 全分辨率 px、6× 孤立比）。
+static const float kFireflyRadiusPx = 8.0;
+static const float kFireflyRatio = 6.0;
+
+float3 lumaPositive(float3 c)
+{
+    return max(c, float3(0.0, 0.0, 0.0));
+}
+
+float luma709(float3 c)
+{
+    return dot(c, float3(0.2126, 0.7152, 0.0722));
+}
+
+/// 环上 8 枚 trace 样本的 luma 中位（排序网络；8 小样本插入排序足够）。
+float ringMedianLuma(float2 uvTrace, float2 px)
+{
+    float v[8];
+    for (int i = 0; i < 8; ++i)
+    {
+        const float a = float(i) * 0.78539816;
+        const float2 off = float2(cos(a), sin(a)) * (kFireflyRadiusPx / px);
+        v[i] = luma709(lumaPositive(ssrTraceTex.Sample(blurSampler, uvTrace + off).rgb));
+    }
+    for (int i = 1; i < 8; ++i)
+    {
+        const float key = v[i];
+        int j = i - 1;
+        while (j >= 0 && v[j] > key)
+        {
+            v[j + 1] = v[j];
+            --j;
+        }
+        v[j + 1] = key;
+    }
+    return 0.5 * (v[3] + v[4]);
+}
 
 [shader("fragment")]
 float4 main(SsrApplyInput input) : SV_Target
@@ -122,5 +176,24 @@ float4 main(SsrApplyInput input) : SV_Target
     // （premultiplied 不变式：a == 0 ⟹ rgb 恒 ±0）⟹ return Load 原值，逐位 = 门关。
     if (all(sum == float4(0.0, 0.0, 0.0, 0.0)))
         return hdr;
+
+    // 材质启发式火点钳制（文件头段）：只命中 GGX 过渡域 × 金属 × facing 的像素做局部
+    // 离群判式；未命中 / 非离群 = sum 一字不动（逐位旁路）。
+    const float4 mr = metalRoughTex.Load(int3(pix, 0));
+    if (mr.r >= 0.5 && roughness > gate.x && roughness <= gate.y)
+    {
+        const float3 N = octDecode(normalTex.Load(int3(pix, 0)).xy);
+        const float3 P = positionTex.Load(int3(pix, 0)).xyz;
+        const float3 V = normalize(readSceneLight().eyePos - P);
+        const float NoV = saturate(dot(N, V));
+        if (NoV >= 0.5)
+        {
+            const float cur = luma709(lumaPositive(sum.rgb));
+            const float bg = ringMedianLuma(uvTrace, px);
+            const float cap = kFireflyRatio * bg;
+            if (cur > cap)
+                sum.rgb *= cap / max(cur, 1e-6);
+        }
+    }
     return float4(hdr.rgb + sum.rgb, hdr.a);
 }

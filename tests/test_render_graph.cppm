@@ -2583,18 +2583,21 @@ TEST_CASE("ssr plan 产物形状（15.3B 双 pass）：trace+apply 附件与 pas
     CHECK_FALSE(std::ranges::any_of(trace.inputs, [](const RgPassAttachment& a) {
         return a.attachment == std::string{"gbuffer_emissive"}; }));
 
-    // apply pass 的边：输出 = ssr_applied；输入 = **三项定序** [scene_hdr, ssr_trace,
-    // gbuffer_metalrough]——成片排首位（直通早退要 Load 它 + 下游装饰器认色），ssr_trace
-    // 第二（本帧 trace 刚写 → CAO→ShaderReadOnly barrier 由这条声明生成），metalrough
-    // 第三（模糊半径自变量）。变异红线：ssr_trace 排到 scene_hdr 前 → 下游认错场景色。
+    // apply pass 的边：输出 = ssr_applied；输入 = **定序** [scene_hdr, ssr_trace,
+    // gbuffer_metalrough, gbuffer_normal, gbuffer_position]——成片排首位（直通早退要 Load 它
+    // + 下游装饰器认色），ssr_trace 第二（本帧 trace 刚写 → CAO→ShaderReadOnly barrier 由这条
+    // 声明生成），metalrough 第三（模糊半径 + 火点启发式），normal/position 末两位（火点
+    // 启发式的 n·v）。变异红线：ssr_trace 排到 scene_hdr 前 → 下游认错场景色。
     const auto& ssr = d.passes[ssrIdx];
     REQUIRE(ssr.outputs.size() == 1);
     CHECK(ssr.outputs[0].attachment == std::string{kSsrAppliedName});
     CHECK(ssr.outputs[0].usage == RgUsage::colorWrite);
-    REQUIRE(ssr.inputs.size() == 3);
+    REQUIRE(ssr.inputs.size() == 5);
     CHECK(ssr.inputs[0].attachment == std::string{"scene_hdr"});
     CHECK(ssr.inputs[1].attachment == std::string{kSsrTraceName});
     CHECK(ssr.inputs[2].attachment == std::string{"gbuffer_metalrough"});
+    CHECK(ssr.inputs[3].attachment == std::string{"gbuffer_normal"});
+    CHECK(ssr.inputs[4].attachment == std::string{"gbuffer_position"});
     for (const auto& in : ssr.inputs)
         CHECK(in.usage == RgUsage::sampleRead);
 

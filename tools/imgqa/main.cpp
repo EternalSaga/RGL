@@ -272,6 +272,10 @@ int dispatch(const std::string& cmd, const Args& P)
         { "luma-stats", +[](const Args& a) {
              return cmdLumaStats(a.get("--a"), a.get("--json"));
          } },
+        // 火点指标：G-buffer 材质启发式分格 + 局部孤立对比读数（report-only）。
+        { "firefly", +[](const Args& a) {
+             return cmdFirefly(a.get("--dir"), a.get("--image"), a.get("--json"));
+         } },
         { "attachment-stats", +[](const Args& a) {
              return cmdAttachmentStats(a.get("--vel"), a.get("--mask"), a.number("--threshold"),
                  a.integer("--mask-id"), a.get("--json"));

@@ -1917,6 +1917,16 @@ int cmdMeanDiff(const std::string& aPath, const std::string& bPath, double core,
 int cmdLumaStats(const std::string& imagePath, const std::string& jsonPath);
 
 /**
+ * `imgqa firefly`：G-buffer 材质启发式分格的火点指标（report-only）。
+ * @param dir readback 帧目录（需 G-buffer 五件套）
+ * @param imagePath 可选同帧交付 PNG（空 = 用目录内 scene_hdr）
+ * @param jsonPath 可选 JSON 输出路径；空 = 只打屏
+ * @return 0 = 出了读数（读盘/缺层/格式/尺寸不符会抛，main 映射成 3）
+ */
+int cmdFirefly(const std::string& dir, const std::string& imagePath,
+    const std::string& jsonPath);
+
+/**
  * `imgqa attachment-stats`（D 批 / 债-35 ②）：读一张速度附件 raw 容器（rgba16_sfloat 的
  * `.bin`）+ 一张掩膜 PNG（或直接用速度的 .w 覆盖标记），输出掩膜内的速度中位/分位。
  * report-only（退出码 0 = 量到了）；口径与掩膜契约见 `attachment_stats.h` 头注。

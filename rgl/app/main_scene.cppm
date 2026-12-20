@@ -336,9 +336,10 @@ HdrChainSlots assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 			(*gbSlots)[2], (*gbSlots)[3], depthSlot, (*gbSlots)[0], samplers.ensureShared(),
 			(*gbSlots)[4]);
 		// apply：读 scene_hdr（直通基准 Load）+ ssr_trace（模糊 taps Sample）+ metalrough
-		// （半径自变量）。env **不再需要**——减法留在 trace（裁决 → ssr_trace.frag 文件头）。
-		[[maybe_unused]] auto ssrIdx = pipelines.addSsrApplyEntry(
-			hdrSlot, *ssrTraceSlot, (*gbSlots)[3], samplers.ensureShared());
+		// （半径 / 材质启发式）+ normal/position（n·v 朝向门）；env **不再需要**——减法留在
+		// trace（裁决 → ssr_trace.frag 文件头）。
+		[[maybe_unused]] auto ssrIdx = pipelines.addSsrApplyEntry(hdrSlot, *ssrTraceSlot,
+			(*gbSlots)[3], (*gbSlots)[1], (*gbSlots)[2], samplers.ensureShared());
 	}
 	// 批 14.5 第三批：AO 施加专用 pass 的条目。色输入 = SSR 在图时 ssr_applied、否则
 	// scene_hdr——本 pass 的跳过条件保证「taa 在图里就不插」，所以它读的是装饰器插入序

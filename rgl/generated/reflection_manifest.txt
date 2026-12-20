@@ -122,7 +122,7 @@ a8ba64181c6d1b8e324090cc37ddb147fa177497  rgl/shaders/shadow_meshlet.mesh.slang
 ca2b409ad4e54968752e2fa704a97d8ab0186656  rgl/shaders/shadow_meshlet.task.slang
 eee5d375bf58fcfe9d3f3be8f173ee276145918e  rgl/shaders/skinning.slang
 6c87c17409622362185b8e526d6f3180556c3422  rgl/shaders/sky.slang
-e33a8a4bd607619b0fec5e9f6f4425a811bc9560  rgl/shaders/ssr_apply.frag.slang
+bc79cf216fcedd9f8b1a6f9b427ac822df64cbce  rgl/shaders/ssr_apply.frag.slang
 e6dcbdca9d71c08972aa1f5ae4f9380ea8b1d724  rgl/shaders/ssr_trace.frag.slang
 4c0771d6e23132484cee8b88674dba073ac02e3f  rgl/shaders/ssr_trace.slang
 87005f484fb07ab82602ed0b7b7f288fd1b42654  rgl/shaders/taa.frag.slang
@@ -223,7 +223,7 @@ a8ba64181c6d1b8e324090cc37ddb147fa177497  rgl/shaders/shadow_meshlet.mesh.slang
 ca2b409ad4e54968752e2fa704a97d8ab0186656  rgl/shaders/shadow_meshlet.task.slang
 eee5d375bf58fcfe9d3f3be8f173ee276145918e  rgl/shaders/skinning.slang
 6c87c17409622362185b8e526d6f3180556c3422  rgl/shaders/sky.slang
-e33a8a4bd607619b0fec5e9f6f4425a811bc9560  rgl/shaders/ssr_apply.frag.slang
+bc79cf216fcedd9f8b1a6f9b427ac822df64cbce  rgl/shaders/ssr_apply.frag.slang
 e6dcbdca9d71c08972aa1f5ae4f9380ea8b1d724  rgl/shaders/ssr_trace.frag.slang
 4c0771d6e23132484cee8b88674dba073ac02e3f  rgl/shaders/ssr_trace.slang
 87005f484fb07ab82602ed0b7b7f288fd1b42654  rgl/shaders/taa.frag.slang
@@ -321,7 +321,7 @@ a8ba64181c6d1b8e324090cc37ddb147fa177497  rgl/shaders/shadow_meshlet.mesh.slang
 ca2b409ad4e54968752e2fa704a97d8ab0186656  rgl/shaders/shadow_meshlet.task.slang
 eee5d375bf58fcfe9d3f3be8f173ee276145918e  rgl/shaders/skinning.slang
 6c87c17409622362185b8e526d6f3180556c3422  rgl/shaders/sky.slang
-e33a8a4bd607619b0fec5e9f6f4425a811bc9560  rgl/shaders/ssr_apply.frag.slang
+bc79cf216fcedd9f8b1a6f9b427ac822df64cbce  rgl/shaders/ssr_apply.frag.slang
 e6dcbdca9d71c08972aa1f5ae4f9380ea8b1d724  rgl/shaders/ssr_trace.frag.slang
 4c0771d6e23132484cee8b88674dba073ac02e3f  rgl/shaders/ssr_trace.slang
 e6d97f4113c2520a0fe0b5eb08d511e3a4012ab9  rgl/shaders/stream_fanout.comp.slang
@@ -422,7 +422,7 @@ a8ba64181c6d1b8e324090cc37ddb147fa177497  rgl/shaders/shadow_meshlet.mesh.slang
 ca2b409ad4e54968752e2fa704a97d8ab0186656  rgl/shaders/shadow_meshlet.task.slang
 eee5d375bf58fcfe9d3f3be8f173ee276145918e  rgl/shaders/skinning.slang
 6c87c17409622362185b8e526d6f3180556c3422  rgl/shaders/sky.slang
-e33a8a4bd607619b0fec5e9f6f4425a811bc9560  rgl/shaders/ssr_apply.frag.slang
+bc79cf216fcedd9f8b1a6f9b427ac822df64cbce  rgl/shaders/ssr_apply.frag.slang
 e6dcbdca9d71c08972aa1f5ae4f9380ea8b1d724  rgl/shaders/ssr_trace.frag.slang
 4c0771d6e23132484cee8b88674dba073ac02e3f  rgl/shaders/ssr_trace.slang
 e6d97f4113c2520a0fe0b5eb08d511e3a4012ab9  rgl/shaders/stream_fanout.comp.slang
@@ -526,7 +526,7 @@ a8ba64181c6d1b8e324090cc37ddb147fa177497  rgl/shaders/shadow_meshlet.mesh.slang
 ca2b409ad4e54968752e2fa704a97d8ab0186656  rgl/shaders/shadow_meshlet.task.slang
 eee5d375bf58fcfe9d3f3be8f173ee276145918e  rgl/shaders/skinning.slang
 6c87c17409622362185b8e526d6f3180556c3422  rgl/shaders/sky.slang
-e33a8a4bd607619b0fec5e9f6f4425a811bc9560  rgl/shaders/ssr_apply.frag.slang
+bc79cf216fcedd9f8b1a6f9b427ac822df64cbce  rgl/shaders/ssr_apply.frag.slang
 e6dcbdca9d71c08972aa1f5ae4f9380ea8b1d724  rgl/shaders/ssr_trace.frag.slang
 4c0771d6e23132484cee8b88674dba073ac02e3f  rgl/shaders/ssr_trace.slang
 87005f484fb07ab82602ed0b7b7f288fd1b42654  rgl/shaders/taa.frag.slang
