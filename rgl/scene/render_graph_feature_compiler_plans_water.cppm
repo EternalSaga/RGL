@@ -81,6 +81,10 @@ RgFeaturePlan planWater(const RgGraphDesc& desc, const RgPlanInput&) {
 		.attachment = RgAttachmentDesc{.name = std::string{kWaterOutName},
 			.kind = RgAttachmentKind::offscreen, .format = std::string{kWaterOutFormat},
 			.storageImage = true}});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
+		.attachment = RgAttachmentDesc{.name = std::string{kWaterHistName},
+			.kind = RgAttachmentKind::offscreen, .format = std::string{kWaterOutFormat},
+			.history = true}});
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore,
 		.pass = RgPassDesc{.name = "water",
 			.kind = RgPassKind::compute,
@@ -97,11 +101,21 @@ RgFeaturePlan planWater(const RgGraphDesc& desc, const RgPlanInput&) {
 					.storeOp = RgStoreOp::store},
 				RgPassAttachment{.attachment = std::string{kDepthName},
 					.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
+					.storeOp = RgStoreOp::store},
+				RgPassAttachment{.attachment = std::string{kWaterHistName},
+					.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
 					.storeOp = RgStoreOp::store}}},
 		.anchor = tonemap->name});
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::redirectInput,
 		.targetPass = tonemap->name, .fromAttachment = *colorInput,
 		.toAttachment = std::string{kWaterOutName}, .usage = RgUsage::sampleRead});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendPass,
+		.pass = RgPassDesc{.name = std::string{kWaterCommitPassName},
+			.kind = RgPassKind::blit,
+			.outputs = {RgPassAttachment{.attachment = std::string{kWaterHistName},
+				.usage = RgUsage::transferWrite}},
+			.inputs = {RgPassAttachment{.attachment = std::string{kWaterOutName},
+				.usage = RgUsage::transferRead}}}});
 	return plan;
 }
 

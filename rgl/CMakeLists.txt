@@ -732,6 +732,7 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_config_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features.cppm"  # S0 特性层地基：艺术意图/能力绑定/实现解析 + provenance（纯值 + 纯函数，零设备）；不改渲染行为
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_catalog.cppm"  # 目录与配置映射（数据面）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_catalog_names.cppm"  # 目录枚举→可读串名称映射（从 catalog 拆出，纯输出映射）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_impl.cppm"    # resolver / 编辑 / 归属（判定面）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_active.cppm"  # S3a 生效 id 的唯一口径（:active 实现分区，与 resolver/plan 两侧解耦；缝 = 只读两个值吐 id 串，失效形态不同轴）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_params.cppm"  # S1b 节点参数（:params 实现分区：schema 查找/默认值/setNodeParam 校验落值；缝 = 只改 RgGraphState.params，失效形态与解析/归属不同轴，触发点 = :impl 459/500 贴线）

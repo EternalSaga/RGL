@@ -509,11 +509,19 @@ namespace RGL {
         uint32_t height;
         float time;
         float pad;
+        uint32_t flags;
+        float historyWeight;
+        float pad1;
+        float pad2;
     };
-    static_assert(sizeof(WaterPush) == 16, "Size of C++ struct WaterPush does not match shader reflection!");
+    static_assert(sizeof(WaterPush) == 32, "Size of C++ struct WaterPush does not match shader reflection!");
     static_assert(offsetof(WaterPush, height) == 4, "Field WaterPush.height offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(WaterPush, time) == 8, "Field WaterPush.time offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(WaterPush, pad) == 12, "Field WaterPush.pad offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(WaterPush, flags) == 16, "Field WaterPush.flags offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(WaterPush, historyWeight) == 20, "Field WaterPush.historyWeight offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(WaterPush, pad1) == 24, "Field WaterPush.pad1 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(WaterPush, pad2) == 28, "Field WaterPush.pad2 offset does not match shader reflection (scalar layout drift!)");
 
 
 

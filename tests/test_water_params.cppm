@@ -184,6 +184,12 @@ TEST_CASE("水面 v0：planWater 落图（water_out + compute pass + tonemap red
 	CHECK(waterOut->kind == RgAttachmentKind::offscreen);
 	CHECK(waterOut->format == std::string{kWaterOutFormat});
 	CHECK(waterOut->storageImage);
+	const auto* waterHist = findAttachment(desc, kWaterHistName);
+	REQUIRE(waterHist != nullptr);
+	CHECK(waterHist->kind == RgAttachmentKind::offscreen);
+	CHECK(waterHist->format == std::string{kWaterOutFormat});
+	CHECK(waterHist->history);
+	CHECK_FALSE(waterHist->storageImage);
 
 	const auto* waterPass = findPass(desc, "water");
 	REQUIRE(waterPass != nullptr);
@@ -193,6 +199,21 @@ TEST_CASE("水面 v0：planWater 落图（water_out + compute pass + tonemap red
 	CHECK(waterPass->compute.sizeFrom == std::string{kWaterOutName});
 	CHECK(hasSampleRead(*waterPass, kSceneHdrName));  // 无后处理时链头 = scene_hdr
 	CHECK(hasSampleRead(*waterPass, kDepthName));
+	CHECK(hasSampleRead(*waterPass, kWaterHistName));
+	// 帧末 commit blit：water_out → water_hist（历史只读在下一帧，本帧写者在 pass 尾部）。
+	const auto* waterCommit = findPass(desc, kWaterCommitPassName);
+	REQUIRE(waterCommit != nullptr);
+	CHECK(waterCommit->kind == RgPassKind::blit);
+	bool commitReadsOut = false;
+	for (const RgPassAttachment& in : waterCommit->inputs)
+		commitReadsOut |= in.attachment == std::string{kWaterOutName}
+			&& in.usage == RgUsage::transferRead;
+	bool commitWritesHist = false;
+	for (const RgPassAttachment& out : waterCommit->outputs)
+		commitWritesHist |= out.attachment == std::string{kWaterHistName}
+			&& out.usage == RgUsage::transferWrite;
+	CHECK(commitReadsOut);
+	CHECK(commitWritesHist);
 
 	const auto* tonemap = findPass(desc, "tonemap");
 	REQUIRE(tonemap != nullptr);
@@ -333,7 +354,9 @@ TEST_CASE("水面 v0：没有透明段的图仍能落图（depth 前驱退回几
 TEST_CASE("水面 v0：默认关时图里没有 water pass/附件") {
 	const RgGraphDesc base = deferredRenderGraphDesc();
 	CHECK(findAttachment(base, kWaterOutName) == nullptr);
+	CHECK(findAttachment(base, kWaterHistName) == nullptr);
 	CHECK(findPass(base, "water") == nullptr);
+	CHECK(findPass(base, kWaterCommitPassName) == nullptr);
 	CHECK(findPass(base, "tonemap") != nullptr);
 }
 

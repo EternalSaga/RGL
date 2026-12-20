@@ -822,6 +822,18 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
     - 确定性：同配置 `--start-frame 64` 两次独立进程 `e3_final_a/b` 水面区域 (0,480)-(760,1080) 哈希同为 `6b136144cae12832`（0 px 差；整图仅 4 px / max 2 LSB 差异落在水面外露台/灯区，已存 RTGI/时域既有）；`--start-frame 65` 水面区域哈希 `b3a5490337c9963e`、差分 56,654 px（>8 4,723 / max 115 / mean 1.73）→ 波随帧号（确定性时钟）演进且可复现。
     - 验证：`just reflect`、`just build`（0 warning；doc-check 0 warning）、`just test`（2064 cases / 379622 assertions 全绿，含新增 compute sampler 映射解析用例与 roughness/reflection_gain 参数用例）、夜档 `smoke --sync` PASS errors=0 / hazard 0、`just smoke --sync` 默认档 PASS errors=0 / hazard 0；基础夜档 `preview_config_aligned_night` 第 64 帧 PASS errors=0 warnings=8；`just gates` 六步全绿（含 `rtgi-gate-on` 出厂日景锚 `35a0a30d2c01cddd` 与 `velocity-check`）。
   - **残留/边界**：水面仍后处理（TAA/SSR/ao_apply 之后），不写 G-buffer/无运动矢量，不参与 TAA；屏幕空间反射命中仅覆盖屏幕内可见几何，出屏/屏幕外回落预滤波环境；波纹振幅标定 0.10 与 `reflectionGain=20` 均按夜景可读性调参（偏风格化），可调配置键；河床法线贴图 sparkle 仅在水覆盖区用 `trans²` + 折射微扩散压制，`water.enabled=false` 时河床原始 sparkle 仍在（根治需法线贴图镜面 AA 或材质 roughness 调整，另账）；`water` 仍单块全局水平面（E4/债-228 未做）；采样器映射扩展仅加在 compute 路径、图形 RenderPipeline 原逻辑未动；未做 `bridge_river` Cycles 夜景参考并排（资产无夜景参考）；性能未单独量（夜间水 pass 多 SSR trace，后续如成热点再量 `water` GPU zone）。
+
+- **2026-12-20 P1-E3 水面反射时域稳定性修复（主 agent 实现与验收）**：
+  - **根因**：水面 pass 位于 TAA 之后且自身无时域滤波；E3 落地的水面直接读抖动深度并用**动画波纹法线**驱动共享 SSR 求交，TAA 抖动相位与波纹让反射命中边界在「命中场景 / 回落天空环境」间翻转、桥影轮廓随时间持续扩散（默认动画档静止相机 64→1864 含河区域差分 177,700 px / >8 LSB 22,883 px）；静水档下 SSR 求交、深度重建与岸线轮廓边界同样随 TAA 相位翻边。
+  - **修复**：
+    - `water.comp.slang`：SSR 求交改用**静水面镜面法线** `Nmirror=(0,1,0)`（命中区域与桥拱轮廓固定可辨认），环境天空反射仍用扰动法线 `R`，涟漪只对命中后的采样 UV 做 `N.xz * 24px` 轻微扰动；基空间对齐：`waterBaseDepth` 把抖动深度双线性采到基空间、`waterBaseUvOffset` 用 `c_t` 把重建/折射 tap 校验对齐基空间射线，SSR 命中色减 `c_t` 落回基网格后再采；`refractionTapValid` 保持逐 tap 视深有效性。
+    - **静水静态累积**：新增 `water_hist` 跨帧历史附件与帧末 `water_commit` blit（`rgl/data/plans/water_plan.lua` + C++ oracle `planWater` + 目录申报 `providesPasses/Attachments` + `ensureWaterHistorySlot` + Lua 词表重新生成）；`WaterPass` 映射 `g_waterHist`(binding 3) 与 `sceneTaa`(30)，`WaterPush` 扩为 32B（`flags`/`historyWeight`，push 反射生成物同步）；`fillTaaData` 填 `cameraStatic`/`temporalHistoryValid`，`taaSystem` 用未抖 `view/projUnjittered` 判相机静止。仅在 **TAA 基空间 + 相机静止 + 历史有效 + 静水档（`wave_speed==0` 或 `normal_strength==0`）** 时与上一帧同像素历史按 0.98 权重混合（首次进入累积档只写本帧；水体掩码投影外的普通场景像素不混，避免在 TAA 上再叠滞后）；动相机/动画波纹保持逐帧输出不拖影。`registerWaterPass` 抽为 `main_scene` 私有装配 helper（主干函数体回到 100 行内）；目录名称映射拆到 `render_graph_features_catalog_names.cppm`（`:catalog` 不越 500 行）。
+  - **验收读数**（1920×1080；`cfg_official_close` 派生自 `preview_config_aligned_night` 仅移动机位到 15,11.5,17.5；静水档 = 仅改 `wave_speed=0` 或 `normal_strength=0`；产物 `build/rgl/screenshots/e3_fin_*` 不入库）：
+    - 静水相邻帧 `64→65`：`wave_speed=0` max 28 LSB / >8 LSB 25 px（平均 7 px）；`normal_strength=0` max 28 / 24 px → 与同配置水面关闭的 TAA 本底同量级，水面不再引入逐帧可察抖动。
+    - 静水 `64→604`：水面配置 max 50 / >8 LSB 3410 px；同机位水面关闭本底 max 50 / 2992 px（净增 418 px，属 TAA 自身长窗启动收敛，非水面逐帧闪动）。
+    - 默认动画档 64/604/1864（约 30 秒）：静水面法线求交使桥拱/命中区域前后一致，目检倒影轮廓不随时间扩散、可辨认，仅波纹轻微起伏；64→604 / 604→1864 差分（>8 LSB 16,430 / 19,674 px）来自确定性波纹动画本身。
+    - 验证：`just reflect`、`just build`（0 警告）、`just test`（2064 cases / 386,014 assertions 全绿）、官方近景档 `smoke --sync` PASS errors=0 / hazard 0、`just gates` 六步全绿（含出厂日景锚 `35a0a30d2c01cddd`）；日景默认档未改。
+  - **残留/边界**：动画波纹档不做时域累积（避免波纹拖影；SSR 求交仍在抖动投影空间逐帧采样，但静水面镜面法线固定命中方向/区域）；静水历史只覆盖静止相机，动相机走逐帧输出；`water_hist` 混合覆盖水体投影内的岸线/桥拱边界带与水面像素，水体掩码投影外的场景不混；水面仍后处理不参与 TAA，屏幕空间命中仅覆盖屏内几何；`waterBaseDepth` 每个折射 tap 需 4 次 depth Load，性能未单独量；水仍全局单块水平面（E4/债-228）。
 - 待补：EVSSM 相机推拉时间序列稳定性（逐帧闪烁/爬边）；ReSTIR 高速运动/横移与 GI 链尾滞后机制项。
 
 ---

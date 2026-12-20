@@ -24,10 +24,11 @@
 //     `refraction = 0` = 逐位旁路。
 //  8. 吸收 = exp(−absorptionColor × 水下距离 × 吸收距离尺度)（Beer–Lambert 分通道）；
 //     河床场景色按 trans² 计入（月光下行+上行两次穿水），水体色 = 浅水色 → 深水色按深度混合。
-//  9. 反射 = 预滤波环境 cubemap（按 roughness 选 mip；无环境回落配置常量）与从 S 沿反射
-//     方向的屏幕空间 DDA 求交结果（共享 ssr_trace 内核算桥/建筑倒影）按命中置信度混合，
-//     再按 Schlick Fresnel（F0 = shallow.a，权重 × reflection_gain 标定可读性）与
-//     折射/水体色插值；主方向光 GGX 高光复用 pbr::shadeLight，法线驱动波光。
+//  9. 反射 = 预滤波环境 cubemap（按 roughness 选 mip；无环境回落配置常量）与从 S 沿**静水面
+//     镜面法线**方向的屏幕空间 DDA 求交结果（共享 ssr_trace 内核算桥/建筑倒影；命中区域固定，
+//     涟漪只轻微偏移命中后的采样 UV）按命中置信度混合，再按 Schlick Fresnel（F0 = shallow.a，
+//     权重 × reflection_gain 标定可读性）与折射/水体色插值；主方向光 GGX 高光复用
+//     pbr::shadeLight，法线驱动波光。
 // 10. 岸线泡沫 = 水下距离的 smoothstep 软过渡（foamDepth/foamStrength）。
 // 11. 掩码软边：最终颜色按掩码权重与原始场景色混合（岸线不硬切）。
 //
@@ -40,6 +41,9 @@
 //
 //  · 水面不写深度、不参与透明排序；P1-E1 起它插在后处理链尾（TAA/FSR/SSR/ao_apply 之后、
 //    tonemap 之前），读的是 tonemap 的**当前**色输入；自身不进 TAA（没有运动矢量）。
+//  · 静止相机 + 静水档（wave_speed=0 或 normal_strength=0）+ TAA 基空间时，节点体用
+//    `water_hist` 历史以 0.98 权重平滑同像素输出（压 TAA 抖动相位残差）；动相机/动画波纹
+//    不混历史、避免拖影。
 //  · 反射是屏幕空间 DDA + 预滤波环境 cubemap，不是平面反射；射线在屏幕外/超距/被边缘
 //    淡出时回落到环境。命中置信度由共享求交的 edge/distance/singularity 三条 fade 相乘。
 //  · 折射读全分辨率链头色（不含水自身 ⟹ 无反馈），不做半分辨率副本；双线性是手写的，
@@ -54,15 +58,17 @@
 //   0 = scene color（SAMPLED，全分辨率，rgba16_sfloat；= tonemap 当前色输入）
 //   1 = depth（SAMPLED，全分辨率，eD32Sfloat；`Load` 直取，不占 sampler）
 //   2 = 输出 water_out（STORAGE，全分辨率，rgba16_sfloat）
+//   3 = 输入 water_hist（SAMPLED，全分辨率，rgba16_sfloat；静水档跨帧历史）
 //   4 = envMapL（TextureCube，预滤波环境 cubemap）
 //   5 = envSamplerL（SamplerState，sky sampler，sampler heap）
 //  22 = scene.slang 的 sceneHeader（worldFromDepth / readSceneEyePos / env 参数）
 //  24 = lights.slang 的 lightArray（pbr import 带出；本 shader 只读主灯头，但恒映射）
+//  30 = scene.slang 的 sceneTaa（readTaaParams 的本帧内容位移 c_t；基空间对齐用）
 //  31 = scene.slang 的 sceneSsr（readSsrViewProj / readSsrParams；共享 SSR 求交用）
 //  53 = water_params.slang 的 sceneWater（WaterParamsBlock；参数唯一来源）
 //
 // `import scene` 会把 scene 的全部绑定写进 compute binding 接口表；本 pass 只映射它真读的
-// 4/5/22/24/31/53 段（未用段被 SPIR-V 死代码消除，不映射不报错）。
+// 3/4/5/22/24/30/31/53 段（未用段被 SPIR-V 死代码消除，不映射不报错）。
 
 import scene;         // worldFromDepth / readSceneEyePos / SceneHeaderBlock（binding 22）
 import water_params;  // WaterParamsBlock 载体 + readWater*（binding 53；只在本 pass）
@@ -72,6 +78,7 @@ import pbr;           // shadeLight：主方向光 GGX 高光（与 deferred/tra
 [[vk::binding(0, 0)]] Texture2D<float4> g_sceneColor;
 [[vk::binding(1, 0)]] Texture2D<float> g_depth;
 [[vk::binding(2, 0)]] RWTexture2D<float4> g_waterOut;
+[[vk::binding(3, 0)]] Texture2D<float4> g_waterHist;
 [[vk::binding(4, 0)]] TextureCube<float4> envMapL;
 [[vk::binding(5, 0)]] SamplerState envSamplerL;
 
@@ -83,6 +90,10 @@ struct WaterPush
     uint height;
     float time;
     float pad;
+    uint flags;          // bit0 = 与 g_waterHist 混合（静止相机 + 静水档）
+    float historyWeight; // 历史权重（0..1；1 = 全历史）
+    float pad1;
+    float pad2;
 };
 
 [[vk::push_constant]] WaterPush push;
@@ -131,6 +142,48 @@ float3 sampleColorBilinear(float2 uv)
     return lerp(lerp(c00, c10, w.x), lerp(c01, c11, w.x), w.y);
 }
 
+/// 写最终水面输出；静止相机 + 静水档时与上一帧 water_hist 同像素混合（push.flags bit0），
+/// 把 TAA 抖动相位在水面反射/岸线边界造出的逐帧残差压成收敛的稳定图像。
+void writeWaterOut(int2 px, float3 current, float alpha, bool useHistory)
+{
+    float3 outColor = current;
+    if (useHistory && (push.flags & 1u) != 0u)
+    {
+        const float3 hist = g_waterHist.Load(int3(px, 0)).rgb;
+        outColor = lerp(current, hist, push.historyWeight);
+    }
+    g_waterOut[px] = float4(outColor, alpha);
+}
+
+/// 水面基空间连续深度：把抖动深度图按双线性权重采到基空间屏幕 uv。
+/// 世界点再由调用方沿「基空间 uv 对应的抖动射线」（uv + c_t）反投影 → 交点 S 的屏幕射线
+/// 固定不动、水深随连续深度平滑变化。`taaBaseSpace == false`（TAA 关 / jitter=0）退化为
+/// 纹素中心单点深度，逐位不变。
+float waterBaseDepth(float2 baseUv)
+{
+    if (push.pad <= 0.5)
+    {
+        const int2 rp = texelOf(baseUv);
+        return g_depth.Load(int3(rp, 0));
+    }
+    // 基空间 uv 对应的抖动网格坐标 = baseUv * 分辨率 + c_t（像素单位内容位移）。
+    const float2 shift = readTaaParams().zw;
+    const float2 q = baseUv * float2(push.width, push.height) + shift - 0.5;
+    const float2 base = floor(q);
+    const float2 w = q - base;
+    const int2 lo = int2(base);
+    const int2 hi = int2(push.width - 1, push.height - 1);
+    const int2 p00 = clamp(lo, int2(0, 0), hi);
+    const int2 p10 = clamp(lo + int2(1, 0), int2(0, 0), hi);
+    const int2 p01 = clamp(lo + int2(0, 1), int2(0, 0), hi);
+    const int2 p11 = clamp(lo + int2(1, 1), int2(0, 0), hi);
+    const float d00 = g_depth.Load(int3(p00, 0));
+    const float d10 = g_depth.Load(int3(p10, 0));
+    const float d01 = g_depth.Load(int3(p01, 0));
+    const float d11 = g_depth.Load(int3(p11, 0));
+    return lerp(lerp(d00, d10, w.x), lerp(d01, d11, w.x), w.y);
+}
+
 /// 多频确定性波纹的解析梯度（对世界 xz 求导；不采样法线贴图）。
 /// 四个固定方向/倍频：主涌浪 + 斜交波 + 高频碎波 + 细纹，权重递减（1.0/0.5/0.25/0.12）。
 /// 相位 = dot(p, dir) * waveScale * freq ± time * waveSpeed * speedMul；time 由节点体从
@@ -162,15 +215,21 @@ float2 waterGradient(float2 p, float scale, float speed, float time)
     return grad * 0.10;
 }
 
+/// 基空间像素/uv → 抖动投影网格的内容位移（像素换算成 uv）。TAA 关 / jitter=0 时为 0。
+float2 waterBaseUvOffset()
+{
+    return push.pad > 0.5
+        ? readTaaParams().zw / float2(push.width, push.height) : float2(0.0, 0.0);
+}
+
 /// 折射采样点有效性：天空/远平面（在场景之后）或重建后视深 ≥ 水面视深（不把前景折进水里）。
 /// @param viewDepthS 水面交点 S 的线性视深（循环外只算一次）
 bool refractionTapValid(float2 uv, float3 S, float viewDepthS)
 {
-    const int2 rp = texelOf(uv);
-    const float d = g_depth.Load(int3(rp, 0));
+    const float d = waterBaseDepth(uv);
     if (d >= kWaterFarDepth)
         return true;
-    const float3 Pr = worldFromDepth(uv, d);
+    const float3 Pr = worldFromDepth(uv + waterBaseUvOffset(), d);
     return sceneViewDepth(Pr) >= viewDepthS;
 }
 
@@ -210,6 +269,11 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float depth = g_depth.Load(int3(px, 0));
 
     const float2 uv = (float2(px) + 0.5) / float2(push.width, push.height);
+    // TAA 基空间对齐（2026-12-20）：taa_out 已把本帧 un-jitter 回基网格（内容位移 c_t =
+    // readTaaParams().zw 像素），读它作深度重建/反射命中采样时必须同口径补偿 —— 否则
+    // 水面几何与反射纹理每帧被抖动相位平移 ≤0.5px，静态水面也会持续抖。
+    const float2 invSize = 1.0 / float2(push.width, push.height);
+    const float2 baseUvOffset = waterBaseUvOffset();
     const float3 eye = readSceneEyePos();
     const float4 view = readWaterView();
     const float4 optics = readWaterOptics();
@@ -229,35 +293,41 @@ void main(uint3 tid : SV_DispatchThreadID)
     {
         if (waterMaskAt(eye.xz) <= 0.0)
         {
-            g_waterOut[px] = sceneSample;
+            writeWaterOut(px, sceneSample.rgb, sceneSample.a, false);
             return;
         }
-        const float3 Pw = worldFromDepth(uv, min(depth, kWaterFarDepth));
+        const float3 Pw = worldFromDepth(uv + baseUvOffset,
+            min(waterBaseDepth(uv), kWaterFarDepth));
         const float pathLen = length(Pw - eye);
         const float3 trans = exp(-absorption.rgb * pathLen * max(optics.y, 1e-4));
-        g_waterOut[px] = float4(sceneSample.rgb * trans + deep.rgb * (1.0 - trans), 1.0);
+        writeWaterOut(px, sceneSample.rgb * trans + deep.rgb * (1.0 - trans), 1.0, true);
         return;
     }
 
-    if (depth >= kWaterFarDepth)
+    const float baseDepth = waterBaseDepth(uv);
+    if (baseDepth >= kWaterFarDepth)
     {
-        g_waterOut[px] = sceneSample;
+        writeWaterOut(px, sceneSample.rgb, sceneSample.a, false);
         return;
     }
-
-    const float3 P = worldFromDepth(uv, depth);
+    const float3 P = worldFromDepth(uv + baseUvOffset, baseDepth);
 
     // 视线与水面求交：t ∈ (0,1) 才表示水面在相机与场景表面之间。
     const float denom = P.y - eye.y;
     if (abs(denom) < 1e-6)
     {
-        g_waterOut[px] = sceneSample;
+        writeWaterOut(px, sceneSample.rgb, sceneSample.a, false);
         return;
     }
     const float t = (level - eye.y) / denom;
     if (t <= 0.0 || t >= 1.0)
     {
-        g_waterOut[px] = sceneSample;
+        // 前景表面在水面之前（t >= 1）：若该射线继续延伸会落到水体掩码内，说明像素处在
+        // 水体投影内（岸线/桥拱轮廓带）——让它同样参与静水档历史混合，把轮廓边界随 TAA
+        // 抖动相位的来回翻转平滑掉；水体外的普通场景像素不混（避免在 TAA 之上再叠一层滞后）。
+        const float3 Sskip = eye + t * (P - eye);
+        const bool nearWater = t >= 1.0 && waterMaskAt(Sskip.xz) > 0.0;
+        writeWaterOut(px, sceneSample.rgb, sceneSample.a, nearWater);
         return;
     }
 
@@ -266,7 +336,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float mask = waterMaskAt(S.xz);
     if (mask <= 0.0)
     {
-        g_waterOut[px] = sceneSample;
+        writeWaterOut(px, sceneSample.rgb, sceneSample.a, false);
         return;
     }
     const float3 V = normalize(eye - S);
@@ -304,7 +374,6 @@ void main(uint3 tid : SV_DispatchThreadID)
             const float blurPx = min(roughness * 24.0 * depthFade, kMaxRefractionBlurPx);
             if (blurPx > 0.05)
             {
-                const float2 invSize = 1.0 / float2(push.width, push.height);
                 const float2 dx = float2(blurPx, 0.0) * invSize;
                 const float2 dy = float2(0.0, blurPx) * invSize;
                 const float3 c0 = refractionTapValid(refrUv + dx, S, viewDepthS)
@@ -333,9 +402,10 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float3 body = lerp(shallow.rgb, deep.rgb, depthMix);
     float3 color = behind * transBed + body * (1.0 - transBed);
 
-    // 反射：先取预滤波环境 cubemap（按 roughness 选 mip；未上传环境回落配置常量 × 竖直梯度），
-    // 再从水面交点 S 沿反射方向在共享 SSR DDA 内核上追场景色/深度；命中按三条 fade 与
-    // 环境反射混合（真实桥/建筑/灯倒影）。不再用低频 SH 辐照度当反射（会出大块椭圆斑）。
+    // 反射分两半，避免涟漪把倒影撕成随时间扩散的斑块：
+    //  · 环境天空仍用扰动法线 R（波光/云影随波起伏）；
+    //  · 屏幕空间场景求交用**静水面法线**（水平镜面）跑共享 SSR DDA —— 命中区域/桥影轮廓
+    //    稳定可辨认，不随法线起伏在命中与天空回落间翻转；涟漪只作为命中后的 UV 轻微扰动。
     const float3 R = reflect(-V, N);
     const float envMipRange = readEnvMipRange();
     float3 refl = reflection.rgb * (0.5 + 0.5 * saturate(R.y));
@@ -344,19 +414,27 @@ void main(uint3 tid : SV_DispatchThreadID)
         refl = envMapL.SampleLevel(envSamplerL, R, roughness * envMipRange).rgb
             * readEnvIntensity();
     }
+    const float3 Nmirror = float3(0.0, 1.0, 0.0);
+    const float3 Rmirror = reflect(-V, Nmirror);
     SsrTraceShape traceShape;
     traceShape.cellPx = kWaterSsrCellPx;
     traceShape.maxSteps = kWaterSsrMaxSteps;
     traceShape.refineIters = kWaterSsrRefineIters;
     traceShape.edgeFadePx = kWaterSsrEdgeFadePx;
     traceShape.farDepth = kWaterFarDepth;
-    const SsrTraceResult tr = traceSsrRay(g_depth, readSsrViewProj(), readSsrParams(), S, R,
-        float2(push.width, push.height), traceShape);
+    const SsrTraceResult tr = traceSsrRay(g_depth, readSsrViewProj(), readSsrParams(), S,
+        Rmirror, float2(push.width, push.height), traceShape);
     if (tr.hit)
     {
         const float hitConfidence = tr.edgeFade * tr.distanceFade * tr.singularityFade;
         if (hitConfidence > 0.0)
-            refl = lerp(refl, sampleColorBilinear(tr.hitUv), hitConfidence);
+        {
+            // tr.hitUv 在抖动投影网格；色输入是基空间 → 减 c_t 落回基网格再取色。
+            // 涟漪扰动只偏移命中后的采样 UV（像素域，随 N 起伏），不改命中区域。
+            const float2 hitUvBase = tr.hitUv - baseUvOffset
+                + N.xz * (24.0 * invSize.x);
+            refl = lerp(refl, sampleColorBilinear(hitUvBase), hitConfidence);
+        }
     }
     // Fresnel 权重按 WaterTuning::reflectionGain（absorption.w，默认 20）标定可读性：
     // F0=0.02 的物理 Fresnel 在俯视 55–65° 只有 0.03–0.08，桥/建筑倒影会被透射与水体色盖掉。
@@ -380,5 +458,5 @@ void main(uint3 tid : SV_DispatchThreadID)
     }
 
     // 掩码软边：边缘处与水外场景色混合（feather 宽度的过渡带）。
-    g_waterOut[px] = float4(lerp(sceneSample.rgb, color, mask), 1.0);
+    writeWaterOut(px, lerp(sceneSample.rgb, color, mask), 1.0, true);
 }

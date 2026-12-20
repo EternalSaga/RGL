@@ -625,6 +625,22 @@ void registerBloomChain(ComputeRegistry& registry, DeviceContext& device, Resour
 	add(BloomStage::apply, kBloomApplyState);
 }
 
+/**
+ * 水面 v0 节点体的登记（装配层图事实 `graphResult.waterDecorated` 为真时调用）。
+ * 抽函数的判据与 `registerBloomChain` 同：这是一条后处理链的节点体登记，与 `assembleBackEnd`
+ * 主干「按依赖序装配设备对象」不同轴，并让主干函数体留在 100 行红线内（不压行数）。
+ * @param registry       compute 条注册表（条目名 = kWaterState）
+ * @param hdrSlots       assembleHdrAoChain 的产物（色输入 = water 覆盖前的链头槽）
+ * @param taaDecorated   图事实：色输入是否 TAA 基空间（传入 WaterPass 做 c_t 对齐/静水历史）
+ * @param renderExtent   全分辨率渲染网格
+ */
+void registerWaterPass(ComputeRegistry& registry, DeviceContext& device, Resources& resources,
+	Environment& env, RenderTargetCache& rtCache, SceneDataService& sceneData,
+	const HdrChainSlots& hdrSlots, bool taaDecorated, vk::Extent2D renderExtent) {
+	registry.add(std::make_unique<WaterPass>(device, resources, env, rtCache, sceneData,
+		hdrSlots.waterInput, taaDecorated, renderExtent, true), std::string{kWaterState});
+}
+
 /** C3 候选表 + GpuCull + deferred + HDR + DGC + Renderer（装配时序见接口注释）。 */
 RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resources& resources,
 	SceneDataService& sceneData, SamplerLibrary& samplers, Environment& env,
@@ -807,12 +823,12 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	registerDiChain(*computeRegistryRaw, device, resources, rtCache, sceneData,
 		swapchain, diBake, gbSlots, graphResult.rtgiDiDecorated, diMode.pairwise, diMode.raytraced);
 	// 水面 v0（2026-12-09）：门 = WaterTuning.enabled（创建期）。门关 = 不注册 body、不领
-	// water_out RT、不建 shader object ⟹ 图里也没有 water pass（planWater 只在特性生效时落图）。
-	// 门开时 body 构造期自己 ensure water_out 双槽并烘 compute mapping；色输入槽 =
+	// water_out/water_hist RT、不建 shader object ⟹ 图里也没有 water pass（planWater 只在特性
+	// 生效时落图）。门开时 body 构造期自己 ensure 双槽并烘 compute mapping；色输入槽 =
 	// assembleHdrAoChain 返回的 hdrSlots.waterInput（图上 water pass 读的那张，同一图事实解析）。
 	if (graphResult.waterDecorated)
-		computeRegistryRaw->add(std::make_unique<WaterPass>(device, resources, env, rtCache, sceneData,
-			hdrSlots.waterInput, swapchain.getRenderExtent(), true), std::string{kWaterState});
+		registerWaterPass(*computeRegistryRaw, device, resources, env, rtCache, sceneData,
+			hdrSlots, taaDecorated, swapchain.getRenderExtent());
 	// HDR bloom（G1）：四张 RT 已由 assembleHdrAoChain 一次 ensure，这里给四段登记节点体
 	// （state 名 = pass 名 = 注册表条目名）。门关 = hdrSlots.bloom 为空 = 整段不进。
 	registerBloomChain(*computeRegistryRaw, device, resources, sceneData, hdrSlots.bloom,

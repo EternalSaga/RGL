@@ -71,15 +71,24 @@ local function plan()
     local att = g:new_attachment(rg.name.water_out, rg.kind.offscreen, rg.format.rgba16_sfloat)
     att:storage_image(true)
     g:append(att)
+    local hist = g:new_attachment(rg.name.water_hist, rg.kind.offscreen, rg.format.rgba16_sfloat)
+    hist:history(true)
+    g:append(hist)
 
     local pass = g:new_pass(rg.name.water, rg.pass.compute)
     pass:state(rg.state.water):workgroup(8, 8, 1):size_from(rg.name.water_out)
     pass:input(old, rg.usage.sampleRead)
     pass:input(rg.name.depth, rg.usage.sampleRead)
+    pass:input(rg.name.water_hist, rg.usage.sampleRead)
     pass:output(rg.name.water_out, rg.usage.storageImageWrite, rg.load.clear, rg.store.store)
     g:insert_before(pass, rg.name.tonemap)
 
     g:redirect_input(rg.name.tonemap, old, rg.name.water_out, rg.usage.sampleRead)
+
+    local commit = g:new_pass(rg.name.water_commit, rg.pass.blit)
+    commit:input_ops(rg.name.water_out, rg.usage.transferRead, rg.load.clear, rg.store.store)
+    commit:output(rg.name.water_hist, rg.usage.transferWrite, rg.load.clear, rg.store.store)
+    g:append_pass(commit)
 end
 
 return { plan = plan }

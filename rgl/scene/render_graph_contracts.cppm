@@ -67,6 +67,14 @@ export inline constexpr std::string_view kSceneHdrFormat = "rgba16_sfloat";
  */
 export inline constexpr std::string_view kWaterOutName = "water_out";
 export inline constexpr std::string_view kWaterOutFormat = kSceneHdrFormat;
+/**
+ * 水面跨帧历史附件（2026-12-20）：`water_hist`（rgba16_sfloat、全分辨率、history=true、
+ * 无 storage view）。写者 = 帧末 `water_commit` blit（把 `water_out` 整幅拷回），读者 =
+ * 下一帧 `water` compute 的 `g_waterHist`（只在相机静止 + 静水档启用，压掉 TAA 抖动
+ * 相位导致的水面反射/岸线残差）。格式复用 `kWaterOutFormat`。
+ */
+export inline constexpr std::string_view kWaterHistName = "water_hist";
+export inline constexpr std::string_view kWaterCommitPassName = "water_commit";
 
 /**
  * HDR bloom 后处理链的附件契约（单一真相源，P2-H3/G1）——四张 rgba16_sfloat offscreen、

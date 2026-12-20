@@ -57,7 +57,7 @@ bbbab8a8df782bfb768f738adfca7247b6b658fb  rgl/shaders/restir_init.comp.slang
 ce83af34b3ca0cb4295ed58fe354e2255a463207  rgl/shaders/restir_resolve.comp.slang
 ecbe3363184397746ef6155cbb7e6d657eac90ef  rgl/shaders/restir_temporal.comp.slang
 d74dfd6dcdc6509a022fdab9b19c1389ba033fe3  rgl/shaders/restir_spatial.comp.slang
-e325ddcd8cfea4bc9a637879f01b1457f9e25322  rgl/shaders/water.comp.slang
+e15e66407aee0adbd5df9233c9bb80acdb151d21  rgl/shaders/water.comp.slang
 283bd80acbae6ed6551dc5bdae984d5bbdfc4327  rgl/shaders/bloom_prefilter.comp.slang
 014e6b4341d089a0883295aa1f452dbebc22d39a  rgl/shaders/bloom_blur.comp.slang
 3d8f160c883d35d7ca221ec3f73e7ebfc974b952  rgl/shaders/bloom_apply.comp.slang
@@ -158,7 +158,7 @@ bbbab8a8df782bfb768f738adfca7247b6b658fb  rgl/shaders/restir_init.comp.slang
 ce83af34b3ca0cb4295ed58fe354e2255a463207  rgl/shaders/restir_resolve.comp.slang
 ecbe3363184397746ef6155cbb7e6d657eac90ef  rgl/shaders/restir_temporal.comp.slang
 d74dfd6dcdc6509a022fdab9b19c1389ba033fe3  rgl/shaders/restir_spatial.comp.slang
-e325ddcd8cfea4bc9a637879f01b1457f9e25322  rgl/shaders/water.comp.slang
+e15e66407aee0adbd5df9233c9bb80acdb151d21  rgl/shaders/water.comp.slang
 283bd80acbae6ed6551dc5bdae984d5bbdfc4327  rgl/shaders/bloom_prefilter.comp.slang
 014e6b4341d089a0883295aa1f452dbebc22d39a  rgl/shaders/bloom_blur.comp.slang
 3d8f160c883d35d7ca221ec3f73e7ebfc974b952  rgl/shaders/bloom_apply.comp.slang
@@ -333,7 +333,7 @@ fd25a370db7b0e3f1e0f1607e3242086d624c10c  rgl/shaders/transmission_copy.comp.sla
 67561f98da4775b54dd15641da37beea6e2d5828  rgl/shaders/velocity.frag.slang
 c47007dede4b283648e95bf2a7172ecf358353d7  rgl/shaders/velocity_skinned.frag.slang
 206bf8abf7990ba182f39603765e962e25375473  rgl/shaders/velocity_skinned.mesh.slang
-e325ddcd8cfea4bc9a637879f01b1457f9e25322  rgl/shaders/water.comp.slang
+e15e66407aee0adbd5df9233c9bb80acdb151d21  rgl/shaders/water.comp.slang
 38017a143410bc21a0823cb5951d71c80a471fe4  rgl/shaders/water_params.slang
 2fe8a12e40fd06dd060c056f46fea061c5df7d82  rgl/shaders/rt_gt.trace.slang
 6e4608885228d2c7aecd52f5df47b2abed247e07  rgl/shaders/rt_gt_sky.trace.slang
@@ -434,7 +434,7 @@ fd25a370db7b0e3f1e0f1607e3242086d624c10c  rgl/shaders/transmission_copy.comp.sla
 67561f98da4775b54dd15641da37beea6e2d5828  rgl/shaders/velocity.frag.slang
 c47007dede4b283648e95bf2a7172ecf358353d7  rgl/shaders/velocity_skinned.frag.slang
 206bf8abf7990ba182f39603765e962e25375473  rgl/shaders/velocity_skinned.mesh.slang
-e325ddcd8cfea4bc9a637879f01b1457f9e25322  rgl/shaders/water.comp.slang
+e15e66407aee0adbd5df9233c9bb80acdb151d21  rgl/shaders/water.comp.slang
 38017a143410bc21a0823cb5951d71c80a471fe4  rgl/shaders/water_params.slang
 15620c254dc343b711ef5e2ab287c2fc66216624  rgl/shaders/cull.comp.slang
 8216ea99e8ba46f5083deb81ef776b8c8a26497a  rgl/shaders/env_prefilter.comp.slang
@@ -465,7 +465,7 @@ bbbab8a8df782bfb768f738adfca7247b6b658fb  rgl/shaders/restir_init.comp.slang
 ce83af34b3ca0cb4295ed58fe354e2255a463207  rgl/shaders/restir_resolve.comp.slang
 ecbe3363184397746ef6155cbb7e6d657eac90ef  rgl/shaders/restir_temporal.comp.slang
 d74dfd6dcdc6509a022fdab9b19c1389ba033fe3  rgl/shaders/restir_spatial.comp.slang
-e325ddcd8cfea4bc9a637879f01b1457f9e25322  rgl/shaders/water.comp.slang
+e15e66407aee0adbd5df9233c9bb80acdb151d21  rgl/shaders/water.comp.slang
 283bd80acbae6ed6551dc5bdae984d5bbdfc4327  rgl/shaders/bloom_prefilter.comp.slang
 014e6b4341d089a0883295aa1f452dbebc22d39a  rgl/shaders/bloom_blur.comp.slang
 3d8f160c883d35d7ca221ec3f73e7ebfc974b952  rgl/shaders/bloom_apply.comp.slang

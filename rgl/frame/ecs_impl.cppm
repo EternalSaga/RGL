@@ -308,6 +308,15 @@ void projectionSystem(entt::registry& rg) {
 	viewProj.view = cameraView(camera, origin.position);
 }
 
+/** 4×4 矩阵逐元素相等（un-jittered camera 静止判据；NaN 也按不等处理）。 */
+bool sameMat4(const glm::mat4& a, const glm::mat4& b) {
+	for (int c = 0; c < 4; ++c)
+		for (int r = 0; r < 4; ++r)
+			if (!(a[c][r] == b[c][r]))
+				return false;
+	return true;
+}
+
 /**
  * TAA 帧间 system（批 12.6；顺序 = projection 之后、renderlist 之前）。
  *
@@ -387,6 +396,9 @@ void taaSystem(entt::registry& rg, const RGL::FrameTime& ft) {
 	// **帧序契约**：本段必须在推进簿记之前算（用的还是上一帧的值）。
 	taa.historyValid = taaHistoryUsable(env.taaEnabled, taa.frameIndex, taa.prevExtent, now,
 		taa.prevCamPos, camPos, taa.prevForward, forward, bounds.radius);
+	// 水面静水档时域累积的静止判据：本帧未抖相机矩阵与上一帧逐位相同（含渲染原点平移）。
+	taa.payloadCameraStatic = sameMat4(viewProj.view, taa.prevView)
+		&& sameMat4(viewProj.projUnjittered, taa.prevProjUnjittered);
 	// 厂商去噪器的历史判据：**同一个函数、同一个帧序位置**，但把 `enabled` 写死 true —— 去噪尾
 	// 在 aa=off 下也跑，不能继承 TAA 的开关。首帧 / resize / 相机跳切三种形态与 TAA 逐位同源
 	// （`prev*` 簿记在下面 ④ 一起推进，所以两枚门永远看同一对帧）。

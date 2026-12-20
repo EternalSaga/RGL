@@ -106,6 +106,8 @@ void fillTaaData(FrameDrawList& out, const ViewProjection& viewProj, const Scene
 	// ⟹ **调小 = 更信历史**，别搞反。
 	out.sceneData.taaParams = {env.taaFeedback, taa.historyValid ? 1.0f : 0.0f,
 		contentShift.x, contentShift.y};
+	out.cameraStatic = taa.payloadCameraStatic;
+	out.temporalHistoryValid = taa.denoiseHistoryValid;
 	// ── 批 13.5 基空间累积（门 `taa.base_space`，**语义已改义**）──
 	// 旧义（批 13.2）：在 tonemap 加 `+c_t` 采样偏移把**输出**搬回基空间（只修显示那一半）。
 	// 新义（批 13.5）：在 **taa pass 的输入侧**做 un-jitter + 历史 c_{t−1} 修正 ⟹ **累积**

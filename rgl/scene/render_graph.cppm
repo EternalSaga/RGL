@@ -879,6 +879,17 @@ export std::expected<RtgiStorageTarget, Error> ensureWaterOutSlot(
 	RenderTargetCache& rts, vk::Extent2D renderExtent);
 
 /**
+ * 水面跨帧历史附件 `water_hist`（见 kWaterHistName）：全分辨率 rgba16_sfloat、默认 sampled
+ * 规格（history=true、无 storage；写者是帧末 `water_commit` blit）。返回 SAMPLED_IMAGE 堆槽。
+ * 消费者 = WaterPass 构造期烘 `g_waterHist` binding；调用时序与 ensureWaterOutSlot 同段。
+ * @param rts RT 缓存
+ * @param renderExtent 本帧渲染网格（全分辨率）
+ * @return SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽缺失
+ */
+export std::expected<uint32_t, Error> ensureWaterHistorySlot(
+	RenderTargetCache& rts, vk::Extent2D renderExtent);
+
+/**
  * HDR bloom 链的四张 RT 的槽集合（G1；`ensureBloomSlots` 的返回）。
  *
  * 四张全部 sampled + storage 双槽（compute 写、后续段 / tonemap 读）。三个 1/4 分辨率档的

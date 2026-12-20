@@ -244,14 +244,16 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 		.requiresResidency = {RgResidencyKey::velocity}});
 	// 水面 v0（2026-12-09 拍板；P1-E1 起接后处理链尾）：正交特性，屏幕空间 compute 水。
 	// `after` = 水面插在 TAA/FSR/SSR/ao_apply 之后、tonemap 之前（链上顺序 后处理 → water →
-	// tonemap）：水面读 tonemap 的**当前**色输入（链头产物），不读固定 scene_hdr；自身不做
-	// 时域抗锯齿（没有运动矢量，进 TAA 只会拖影），所以必须排在 TAA/FSR 之后。
+	// tonemap）：水面读 tonemap 的**当前**色输入（链头产物），不读固定 scene_hdr；自身不进
+	// TAA（没有运动矢量，进 TAA 只会拖影），静止相机 + 静水档走 water_hist 静态累积，所以
+	// 必须排在 TAA/FSR 之后。
 	// `aa.fsr` 没有图内 pass，这条边对它是语义申报（FSR 在图外读 tonemap 的色输入 = 水面
 	// 输出）；其余三枚由 `checkAdoptionOrder` 当硬次序判。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "water",
 		.switchCost = RgSwitchCost::graph,
 		.after = {"aa.taa", "aa.fsr", "ssr", "ao_apply"},
-		.providesPasses = {"water"}, .providesAttachments = {"water_out"}});
+		.providesPasses = {"water", "water_commit"},
+		.providesAttachments = {"water_out", "water_hist"}});
 	// HDR bloom（P2-H3/G1）：正交特性，四段 compute 后处理链。
 	// `after` = TAA/FSR（语义顺序）/SSR/ao_apply/water 之后、tonemap 之前：bloom 读 tonemap 的
 	// **当前**色输入（water 在场时 = water_out），并把 tonemap 色输入 redirect 到 bloom_out；
@@ -588,57 +590,6 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 				.number = static_cast<double>(runtime.water.*field.member)});
 	}
 	return state;
-}
-
-/** 切换代价档名字（声明与契约见主接口）。 */
-std::string_view switchCostName(RgSwitchCost cost) {
-	switch (cost) {
-		case RgSwitchCost::hot: return "hot";
-		case RgSwitchCost::graph: return "graph";
-		case RgSwitchCost::device: return "device";
-		case RgSwitchCost::reload: return "reload";
-	}
-	return "?";
-}
-
-/** 拒绝码名字（声明与契约见主接口）。 */
-std::string_view refusalCodeName(RgRefusalCode code) {
-	switch (code) {
-		case RgRefusalCode::none: return "none";
-		case RgRefusalCode::unknownSlot: return "unknown-slot";
-		case RgRefusalCode::unknownChoice: return "unknown-choice";
-		case RgRefusalCode::unknownFeature: return "unknown-feature";
-		case RgRefusalCode::capabilityMissing: return "capability-missing";
-		case RgRefusalCode::missingFeature: return "missing-feature";
-		case RgRefusalCode::invalidEdit: return "invalid-edit";
-		case RgRefusalCode::overrideRejected: return "override-rejected";
-		case RgRefusalCode::notRuntimeEditable: return "not-runtime-editable";
-		case RgRefusalCode::missingAnchor: return "missing-anchor";
-		case RgRefusalCode::ambiguousAnchor: return "ambiguous-anchor";
-		case RgRefusalCode::missingRole: return "missing-role";
-		case RgRefusalCode::nameCollision: return "name-collision";
-		case RgRefusalCode::orderConflict: return "order-conflict";
-		case RgRefusalCode::providesMismatch: return "provides-mismatch";
-		case RgRefusalCode::featureNotActive: return "feature-not-active";
-		case RgRefusalCode::legacyNotPlanned: return "legacy-not-planned";
-		case RgRefusalCode::unknownParam: return "unknown-param";
-		case RgRefusalCode::compileFailed: return "compile-failed";
-		case RgRefusalCode::notCommittable: return "not-committable";
-		case RgRefusalCode::revisionConflict: return "revision-conflict";
-		case RgRefusalCode::count: return "count";
-	}
-	return "?";
-}
-
-/** 特性状态名字（声明与契约见主接口）。 */
-std::string_view featureStatusName(RgFeatureStatus status) {
-	switch (status) {
-		case RgFeatureStatus::active: return "active";
-		case RgFeatureStatus::inactive: return "inactive";
-		case RgFeatureStatus::unavailable: return "unavailable";
-		case RgFeatureStatus::unknown: return "unknown";
-	}
-	return "?";
 }
 
 }  // namespace RGL

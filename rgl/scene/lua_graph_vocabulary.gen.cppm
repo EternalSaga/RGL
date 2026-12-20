@@ -19,6 +19,8 @@ export inline constexpr std::string_view kRgNameVocabulary[] = {
 	kDepthName,
 	kSceneHdrName,
 	kWaterOutName,
+	kWaterHistName,
+	kWaterCommitPassName,
 	kBloomPrefilteredName,
 	kBloomBlurHName,
 	kBloomBlurVName,

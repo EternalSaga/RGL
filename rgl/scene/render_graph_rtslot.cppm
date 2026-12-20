@@ -554,6 +554,28 @@ std::expected<RtgiStorageTarget, Error> ensureWaterOutSlot(
 }
 
 /**
+ * ensureWaterHistorySlot 定义（水面跨帧历史，接口注释见 render_graph.cppm）：默认 sampled
+ * 规格（无 storage；写者 = 帧末 water_commit blit），规格与执行器 ensureOffscreenAttachments
+ * 的默认 offscreen 档一致。
+ */
+std::expected<uint32_t, Error> ensureWaterHistorySlot(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
+	const vk::Format format = resolveRgFormat(std::string{kWaterOutFormat}, vk::Format::eUndefined);
+	const std::string name{kWaterHistName};
+	auto rt = rtCache.ensure(name, renderExtent, format);
+	if (!rt)
+		return std::unexpected(std::move(rt).error());
+	auto slot = rtCache.heapSlot(name);
+	if (!slot)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("{} RT has no sample descriptor slot", name)});
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("{} ({}, 全分辨率水面历史): {}x{} sample slot {}",
+			kWaterHistName, kWaterOutFormat, renderExtent.width, renderExtent.height, *slot);
+	return *slot;
+}
+
+/**
  * ensureBloomSlots 定义（G1）：四张 bloom 图 = 同一份 storage 规格，只差名字与 extent。
  * 1/4 档口径 = `resolvedRtExtent`（与执行器逐帧装配共用同一个函数；手写 floor = 每帧重建）。
  */

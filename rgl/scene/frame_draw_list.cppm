@@ -541,6 +541,11 @@ export struct FrameDrawList {
 	 * 另一半见 `fsr_upscaler_impl.cppm` 的 cancellation 标志。
 	 */
 	glm::vec2 fsrJitterPx{0.0f, 0.0f};
+	/// 本帧相机位姿（未抖 proj/view）与上一帧**逐位相同**（taaSystem 判、fillTaaData 填）：
+	/// 水面在静止相机 + 静水档用同一基像素上的跨帧历史压掉 TAA 抖动相位残差。
+	bool cameraStatic = false;
+	/// 跨帧历史可复用的通用判据（首帧 / resize / 相机跳切 = false；与去噪尾同源）。
+	bool temporalHistoryValid = false;
 	SceneFrameData sceneData;
 	// Phase 7b：GPU culling 每帧输入（render_list 与 CPU 剔除同源填充；GpuCull 未激活
 	// 时 Renderer 忽略——始终填充，零条件分支）

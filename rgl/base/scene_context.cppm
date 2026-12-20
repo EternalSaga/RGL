@@ -1052,6 +1052,9 @@ export struct TaaState {
 	glm::mat4 payloadMotion{1.0f};  ///< 自旋比 `prevSpin·inverse(curSpin)` **复合两帧原点差**
 	                                ///< （门关 = 逐位退化成那条纯旋转式子）
 	bool historyValid = false;      ///< 本帧历史可否复用（false = shader 输出本帧）
+	/// 本帧未抖 camera 矩阵（view / projUnjittered）与上一帧逐位相同：水面静水档
+	/// 时域累积的静止判据（静帧 + 静止相机才启用，动相机不拖影）。
+	bool payloadCameraStatic = false;
 	/// 去噪尾的历史可用性：判据与 `historyValid` 同源（首帧 / resize / 相机跳切），但**不看
 	/// `aa` 开关**——去噪尾在 `aa=off` 下也跑，不能把 TAA 的门当成去噪尾的门。`taaSystem` 每帧写。
 	bool denoiseHistoryValid = false;

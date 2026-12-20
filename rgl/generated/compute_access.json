@@ -588,6 +588,7 @@
         {"binding": 0, "param": "push", "access": "none"},
         {"binding": 1, "param": "g_depth", "access": "read"},
         {"binding": 2, "param": "g_waterOut", "access": "readWrite"},
+        {"binding": 3, "param": "g_waterHist", "access": "read"},
         {"binding": 4, "param": "envMapL", "access": "read"},
         {"binding": 5, "param": "envSamplerL", "access": "none"},
         {"binding": 22, "param": "sceneHeader", "access": "none"},
