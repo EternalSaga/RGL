@@ -924,6 +924,7 @@ set(RGL_GAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/entity_script.cppm"  # 每实体**事件驱动** Lua 脚本宿主接口（rlgame）：EntityScriptHost（按脚本文件去重共享 State，pimpl 挡 Lua 类型）+ EntityScriptBinding（placementId/scriptPath/可选实体）+ EntityScriptTargets（整图快照/主角/尺度/可选 SceneActivationMailbox）+ EntityScriptError。钩子只有 on_start/on_interact（v1 无 on_frame）。住 rlgame 的理由同 play_script：测试要能链到真宿主，内核层不许反向 import 编辑器层。判据 = tests/test_entity_script.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/entity_script_impl.cppm"  # entity_script 的实现分区（`:impl`）：FFI 词汇表（EntityVec3/EntityError + 18 条 extern：17 条带 context = 格子/输入/主角查询 + self_* 读写 + 中性事件/request_portal，外加无 context 的 log）+ 宿主上下文（Extern 携带，无文件静态指针）+ 每文件一台 State 的装载/入口表/逐绑定 on_start。契约清单 = EntityScriptHost::ffiContractJson()，对账 = just lua-stub-check + tests/test_entity_script.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/project_model.cppm"  # 通用项目模型（rlgame，纯 CPU、零设备）：project.lua 严格解析（format/id/name/entry_scene/scenes，未知键/重复 id/坏 entry 点名）+ 隐式项目推断（scene_profile / scenes 扫描 / 单场景）+ 入口优先级（显式请求 > manifest > scene_profile > 默认）。项目层归游戏/编辑器层，核心运行时仍只认 configDir（docs/编辑器通用设计.md §8.2）；判据 = tests/test_project_model.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/project_create.cppm"  # 从地形导出物创建最小项目骨架（rlgame，纯 CPU）：校验 terrain sidecar + mesh SHA1 → 自包含 data/cell_map.lua（terrain_mesh/hash provenance）+ 单场景 main（地形实体）+ project.lua/最小全局档；不覆盖非空目录、不引用演示资产。判据 = tests/test_project_create.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/project_model_health.cppm"  # 项目 CPU 健康检查（rlgame，纯 CPU）：结构化 issue（severity/scope/file/field/message/sceneId）——入口存在、场景档可解析（复用 loadSceneConfigProfile 的合并链）、cell_map/terrain 可解析、脚本存在、portal 目标在清单、实体池容量覆盖 asset id；模型存在性只在显式 assetRoot 下查（运行期 CWD 口径，默认不误报）。判据 = tests/test_project_model.cppm
 )
 
@@ -993,6 +994,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland_iface.cppm"  # 原生 Wayland 视口桥接口分区（WaylandViewport / WaylandHost 声明，零 GTK 头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland_impl.cppm"  # 原生 Wayland 视口桥实现分区（GTK Wayland 头只在本 GMF）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_input.cppm"  # wx 键码 → SDL 键码 + 事件投递（wx 外壳专用）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_project_create.cppm"  # 项目大厅目录/地形选择对话框 + 从地形新建项目动作（wx 外壳；main_wx 守 500 行拆出）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_ui_shot.cppm"  # wx UI 自动截图（RGL_WX_UI_SHOT → 顶层控件 gtk_widget_draw → PNG + 视口矩形 sidecar；自 wx_input 按职责拆出守 500 行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlets.cppm"   # ★1-a1i：簇区间表装配（★1-a1 挂号 ①：装配接线不再塞 main_scene）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_mdi.cppm"   # ★M-1a/b：阴影段真 MDI 行表的接线分区（行表 GPU buffer 分配 + 条目烘焙与回填），自 main:meshlets 拆出（拆前 main:meshlets 460/500；判据 = 源码里 ★M-1a 那条分隔线本就把这块自成一段，四个函数不引用该分区任何文件内符号，与「簇 buffer 环 + 逐簇条目」的事实面不重叠）

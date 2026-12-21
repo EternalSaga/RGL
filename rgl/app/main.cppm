@@ -494,6 +494,40 @@ export void rememberRecentProject(std::vector<std::string>& projects, const std:
 export void runEngineThread(EngineLaunchOptions options);
 
 /**
+ * wx 编辑器命令行解析结果（`--project DIR` / `--config-dir DIR` / 位置项目目录三者等价；
+ * 其余参数保留给 wxEntry）。编辑器没有默认项目：project 空 = 进项目大厅。
+ */
+export struct WxLaunchArgs {
+	std::vector<std::string> storage;  ///< 过滤后的参数本体（保持指针稳定）
+	std::vector<char*> argv;           ///< 给 wxEntry 的 argv（末尾 nullptr）
+	std::string project;               ///< 启动项目目录；空 = 项目大厅
+	std::string error;                 ///< 解析错误（例如 --project 缺值）
+};
+
+/**
+ * 解析 wx 编辑器命令行（定义在 main:shell_state；非 wx，可被外壳单独复核）。
+ * @param argc/argv 进程参数
+ * @return 保留参数 + 启动项目目录（project 空且 error 空 = 无默认项目，进大厅）
+ */
+export WxLaunchArgs parseWxLaunchArgs(int argc, char** argv);
+
+/**
+ * 启动项目目录裁决（定义在 main:shell_state）：命令行显式目录优先，其次
+ * `RGL_CONFIG_DIR`（自动化/`just wx-editor DIR`）；都空 = 无默认项目（进大厅）。
+ * @param explicitDir 命令行传入的项目目录（空 = 未传）
+ * @return 绝对化项目目录；空 = 进项目大厅
+ */
+export std::string resolveLaunchProject(const std::string& explicitDir);
+
+/**
+ * 项目大厅详情框的预览文本（定义在 main:shell_state）：检查目录并格式化简报；
+ * 目录打不开 = 显示可归因错误。
+ * @param dir 待预览项目目录
+ * @return UTF-8 文本
+ */
+export std::string formatProjectPreview(const std::string& dir);
+
+/**
  * 项目/场景/资产目录 → 协议观测（定义在 main:shell_state；与 scriptsDir 同一个发布处、
  * 同一个单写者）。sceneDir = configDir/scenes（不存在 = 项目根），assetDir = CWD/models
  * 的绝对路径；面板的「打开目录」按钮只读这三个字段。

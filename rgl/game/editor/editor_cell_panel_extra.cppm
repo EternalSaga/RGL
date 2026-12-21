@@ -373,7 +373,7 @@ void CellPanelExtra::Impl::buildPortalLinkSection(wxWindow* parent, wxSizer* roo
 	portalZ = text(parent, root, kExtraPortalZ, "z");
 	portalLevel = text(parent, root, kExtraPortalLevel, "level");
 	portalRadius = text(parent, root, kExtraPortalRadius, "1.5");
-	portalTarget = text(parent, root, kExtraPortalTarget, "village_exterior");
+	portalTarget = text(parent, root, kExtraPortalTarget, "");
 	button(parent, root, "按格新增 Portal", [this] {
 		auto p = makePortal();
 		if (!p)

@@ -232,4 +232,78 @@ void runEngineThread(EngineLaunchOptions options) {
 	}
 }
 
+/** 命令行解析实现（声明见 main.cppm）：拆出消费分支守住认知复杂度。 */
+namespace {
+
+/** 参数是否是带值的项目目录选项（--project / --config-dir）。 */
+bool isProjectFlag(std::string_view arg) {
+	return arg == "--project" || arg == "--config-dir";
+}
+
+/** 尝试把当前参数消费为项目目录（支持选项与 --opt=DIR；缺值写 error）。 */
+bool consumeProjectArg(int argc, char** argv, int& index, std::string_view arg,
+	std::string& project, std::string& error) {
+	if (isProjectFlag(arg)) {
+		if (index + 1 >= argc) {
+			error = fmt::format("{} 缺少项目目录参数", arg);
+			return true;
+		}
+		project = argv[++index];
+		return true;
+	}
+	if (arg.starts_with("--project=")) {
+		project = std::string{arg.substr(10)};
+		return true;
+	}
+	if (arg.starts_with("--config-dir=")) {
+		project = std::string{arg.substr(13)};
+		return true;
+	}
+	return false;
+}
+
+}  // namespace
+
+/** 解析 wx 编辑器命令行（声明见 main.cppm）。 */
+WxLaunchArgs parseWxLaunchArgs(int argc, char** argv) {
+	WxLaunchArgs out;
+	out.storage.emplace_back(argc > 0 ? argv[0] : "rgl");
+	for (int i = 1; i < argc; ++i) {
+		const std::string_view arg{argv[i]};
+		if (consumeProjectArg(argc, argv, i, arg, out.project, out.error)) {
+			if (!out.error.empty())
+				break;
+			continue;
+		}
+		if (!arg.starts_with("-")) {
+			if (out.project.empty())
+				out.project = std::string{arg};
+			continue;
+		}
+		out.storage.emplace_back(argv[i]);
+	}
+	for (std::string& part : out.storage)
+		out.argv.push_back(part.data());
+	out.argv.push_back(nullptr);
+	return out;
+}
+
+/** 启动项目目录裁决（声明见 main.cppm）。 */
+std::string resolveLaunchProject(const std::string& explicitDir) {
+	if (!explicitDir.empty())
+		return absoluteEditorProjectDir(explicitDir);
+	const char* dir = std::getenv("RGL_CONFIG_DIR");
+	if (dir == nullptr || *dir == '\0')
+		return {};
+	return absoluteEditorProjectDir(dir);
+}
+
+/** 项目大厅预览文本（声明见 main.cppm）。 */
+std::string formatProjectPreview(const std::string& dir) {
+	auto inspected = inspectEditorProject(absoluteEditorProjectDir(dir));
+	if (inspected)
+		return formatProjectSummary(*inspected);
+	return std::string{"项目打不开：\n"} + inspected.error();
+}
+
 }  // namespace RGL

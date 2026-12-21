@@ -407,7 +407,8 @@ def imgui_namespace_readout() -> str:
 # 内核四库（rlbase/rlgfx/rlscene/rlframe）与游戏领域层 rlgame 不许直接链接 imgui / wx。 ──
 _WX_INCLUDE_RE = re.compile(r"^\s*#\s*include\s*[<\"](wx/[^>\"]+)[>\"]", re.M)
 _WX_SHELL_FILES = frozenset(
-    {"rgl/app/main_wx.cppm", "rgl/app/wx_input.cppm", "rgl/app/wx_ui_shot.cppm"})
+    {"rgl/app/main_wx.cppm", "rgl/app/wx_input.cppm", "rgl/app/wx_ui_shot.cppm",
+     "rgl/app/wx_project_create.cppm"})
 _KERNEL_LIBS = ("rlbase", "rlgfx", "rlscene", "rlframe", "rlgame")
 _EDITOR_UI_HOME_ANCHORS: tuple[tuple[str, dict[str, str], bool], ...] = (
     ("违规样本：内核模块 #include <wx/button.h> 必须报",

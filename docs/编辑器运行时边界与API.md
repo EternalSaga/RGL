@@ -319,8 +319,10 @@ python3 tools/smoke.py shot --config-base qa/configs/sceneflow --name sceneflow 
 - **空场景等待态**：不泵 SDL 事件（窗口模式关闭按钮不响应；wx 外壳经 `stopRequested` 正常退出）；
   RPC 端点随场景世界销毁（RPC 属于场景世界）。
 - **文档会话**：CellMap 文档按场景档 `cell_map` 指定的磁盘路径重建会话；运行时不会保存/回滚未保存编辑。
-  项目清单/项目大厅/项目健康检查住游戏/编辑器层（`rlgame` 的 `project_model` + `project_model_health`、
-  app 的 `main:shell_state` + `main:wx`），核心运行时仍只认 `configDir`（见 `docs/编辑器通用设计.md` §8）。
+  项目清单/项目大厅/项目健康检查/从地形新建项目住游戏/编辑器层（`rlgame` 的 `project_model` +
+  `project_model_health` + `project_create`、app 的 `main:shell_state` + `main:wx` +
+  `wx_project_create`），核心运行时仍只认 `configDir`；编辑器没有默认项目，启动项目由命令行
+  显式传入，否则进项目大厅（见 `docs/编辑器通用设计.md` §2.1/§2.4）。
 - **持久槽**：IZB/EVSSM/FSR 等持久槽由每个场景的 owner 重写描述符；默认探针配置全关时该路径未实跑覆盖。
 - **RTGI 环境天空表**：沿用既有边界，运行期换 HDR 在 RTGI 烘焙在场时明确拒绝（非本次改动面）。
 - **CPU 预检范围**：只覆盖解析/存在性/机位/文档可解析；不预跑 GPU 构建与 sidecar 对账。

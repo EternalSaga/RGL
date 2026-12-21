@@ -8,7 +8,6 @@ module;
 #ifdef RGL_WX_EDITOR
 #include <wx/wx.h>
 #include <wx/button.h>    // 大厅按钮
-#include <wx/dirdlg.h>    // wxDirDialog（“打开项目目录…”）
 #include <wx/listbox.h>   // 最近项目列表
 #include <wx/msgdlg.h>    // wxMessageBox / wxMessageDialog（健康检查与保存确认）
 #include <wx/panel.h>     // 右侧面板容器（控件本体住 game/editor）
@@ -21,10 +20,13 @@ module;
  * 入口模块 main 的 wx 外壳分区（module main:wx;）。
  *
  * ## 两种模式：项目大厅 ↔ 编辑器会话（同一 frame，可重入）
- * - 启动时没有 `RGL_CONFIG_DIR`（无参数 `just wx-editor`）→ 项目大厅：最近项目、选目录、
- *   项目简报。**不启动引擎线程**。
- * - 有项目目录（`just wx-editor DIR` / `--config-dir` 已在环境里）→ 先做清单加载与 CPU
- *   健康检查，再进入编辑器会话（Error 需显式确认，见设计 §2.4）。
+ * 编辑器**没有默认项目**：启动命令行给项目目录（`rgl --wx DIR` / `--project DIR` /
+ * `just wx-editor DIR`）就直接打开该项目；不给则进项目大厅（最近项目、打开已有项目、
+ * 从地形新建项目）。新建项目不是空白场景：编辑器不做 DCC，新项目必须先接入一份已导出的
+ * 地形 glb + sidecar（校验后生成骨架，见 rlgame/project_create）。
+ * - 有项目目录（命令行 / `RGL_CONFIG_DIR`）→ 先做清单加载与 CPU 健康检查，再进入编辑器
+ *   会话（Error 需显式确认，见设计 §2.4）。**不启动引擎线程**直到会话建立。
+ * - 无项目目录 → 项目大厅：最近项目、打开项目目录、从地形新建、项目简报。
  * - 「返回项目大厅 / 切换项目」= 停止当前引擎会话（stopRequested → join → 销毁视口/面板），
  *   回到大厅重选目录；不做无重启的原地项目切换（设计 §2.4）。doc 有未保存更改时先问
  *   保存后继续 / 不保存继续 / 取消，保存走协议 Save 命令并等观测 dirty 清掉，不假保存。
@@ -68,6 +70,7 @@ import external_viewport;  // ExternalViewport（ViewportSurface 的共享尺寸
 import wx_input;    // wx 外壳底层桥：键位翻译 + 视口嵌入/输入转发
 import wx_ui_shot;  // UI 自截（RGL_WX_UI_SHOT；调试/自动化）
 import editor_protocol; // EditorProtocol（面板 ↔ 内核协议；wx 面板只认识它）
+import wx_project_create;  // 项目大厅的目录/地形选择对话框与新建动作
 
 #ifdef RGL_WX_EDITOR
 namespace RGL {
@@ -88,7 +91,9 @@ constexpr int kSaveWaitTicks = 40;
 /** wx 应用：所有 wx 控件只在主线程创建/更新；引擎只碰 EditorUiLink 的原子量。 */
 class WxEditorApp final : public wxApp {
 public:
-	/** 建 frame/菜单/定时器，然后按 RGL_CONFIG_DIR 决定进大厅还是直接开项目。 */
+	/** 命令行传入的启动项目目录（空 = 进项目大厅；不设默认项目）。 */
+	void setLaunchProject(std::string dir) { launchProject = std::move(dir); }
+	/** 建 frame/菜单/定时器，然后按启动项目目录决定进大厅还是直接开项目。 */
 	bool OnInit() override;
 	/** 收尾：任何退出路都先让引擎线程停下再返回。 */
 	int OnExit() override {
@@ -113,6 +118,8 @@ private:
 	void openLobbyProject();
 	/** 「打开项目目录…」（wxDirDialog）。 */
 	void chooseProjectDir();
+	/** 「从地形新建项目…」：选 sidecar + 空目录 → project_create → 打开。 */
+	void createTerrainProject();
 
 	// ── 项目/会话 ────────────────────────────────────────────────────────
 	/** 检查并打开项目；失败/取消时留在当前模式。 */
@@ -121,8 +128,6 @@ private:
 	bool confirmOpenWithErrors(const EditorProjectInfo& info);
 	/** 打开成功后写最近项目（失败只提示）。 */
 	void rememberRecent(const std::string& projectDir);
-	/** 启动参数里的项目目录（RGL_CONFIG_DIR；空 = 进大厅）。 */
-	std::string launchProjectDir() const;
 	/** 以项目目录为 configDir 启动编辑器会话（建控件 + 定时器；引擎线程随后启动）。 */
 	bool startSession(const std::string& projectDir, const EditorProjectInfo& info);
 	/** 安全收口：停定时器 → stopRequested → join → 销毁面板/视口/Wayland 资源。 */
@@ -181,6 +186,7 @@ private:
 	int pendingLeaveTicks = 0;               ///< 保存等待已过的状态定时器拍数
 	std::string activeProjectDir;            ///< 当前会话项目（最近项目在引擎真正跑起来后记）
 	bool recentRecorded = false;             ///< 本会话是否已写进最近项目
+	std::string launchProject;               ///< 命令行启动项目（空 = 无默认项目，进大厅）
 };
 
 bool WxEditorApp::OnInit() {
@@ -196,18 +202,11 @@ bool WxEditorApp::OnInit() {
 			TryStartEngine();
 	}, kIdEngineTimer);
 	frame->Show(true);
-	const std::string launch = launchProjectDir();
+	const std::string launch = resolveLaunchProject(launchProject);
 	if (launch.empty() || !tryOpenProject(launch, true))
 		showLobby();
 	scheduleUiShot(uiShotTimer, frame, viewportHost.window());  // RGL_WX_UI_SHOT 未设置 = 空操作
 	return true;
-}
-
-std::string WxEditorApp::launchProjectDir() const {
-	const char* dir = std::getenv("RGL_CONFIG_DIR");
-	if (dir == nullptr || *dir == '\0')
-		return {};
-	return absoluteEditorProjectDir(dir);
 }
 
 void WxEditorApp::installMenuBar(bool editorMode, wxMenu* windowMenu) {
@@ -273,19 +272,25 @@ void WxEditorApp::showLobby() {
 	lobbyRecent = new wxListBox(lobbyPanel, wxID_ANY);
 	root->Add(lobbyRecent, 0, wxEXPAND | wxALL, 8);
 	auto* row = new wxBoxSizer(wxHORIZONTAL);
+	auto* create = new wxButton(lobbyPanel, wxID_ANY, wxString::FromUTF8("从地形新建项目…"));
 	auto* choose = new wxButton(lobbyPanel, wxID_ANY, wxString::FromUTF8("打开项目目录…"));
 	auto* open = new wxButton(lobbyPanel, wxID_ANY, wxString::FromUTF8("打开项目"));
+	row->Add(create, 0, wxRIGHT, 6);
 	row->Add(choose, 0, wxRIGHT, 6);
 	row->Add(open, 0);
 	root->Add(row, 0, wxLEFT | wxRIGHT, 8);
 	lobbyDetails = new wxTextCtrl(lobbyPanel, wxID_ANY,
-		wxString::FromUTF8("选择一个项目目录：项目 = 目录 + project.lua；旧的配置目录也兼容。"),
+		wxString::FromUTF8("没有默认项目：打开已有项目，或从一份已导出的地形（glb + .rgl.lua）"
+			"新建项目。项目 = 目录 + project.lua；旧的配置目录也兼容。"),
 		wxDefaultPosition, wxDefaultSize, wxTE_MULTILINE | wxTE_READONLY);
 	root->Add(lobbyDetails, 1, wxEXPAND | wxALL, 8);
 	lobbyPanel->SetSizer(root);
 	auto* frameSizer = new wxBoxSizer(wxVERTICAL);
 	frameSizer->Add(lobbyPanel, 1, wxEXPAND);
 	frame->SetSizer(frameSizer);
+	create->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+		CallAfter([this] { createTerrainProject(); });
+	});
 	choose->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { chooseProjectDir(); });
 	// 打开会销毁大厅自己：排到当前事件之后，不在它的回调栈里析构它。
 	open->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { CallAfter([this] { openLobbyProject(); }); });
@@ -308,12 +313,18 @@ void WxEditorApp::onLobbySelected() {
 }
 
 void WxEditorApp::chooseProjectDir() {
-	wxDirDialog dialog(frame, wxString::FromUTF8("选择项目目录"),
-		wxEmptyString, wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
-	if (dialog.ShowModal() != wxID_OK)
-		return;
-	lobbySelected = dialog.GetPath().utf8_string();
-	previewProject(lobbySelected);
+	if (auto selected = chooseProjectDirectory(frame)) {
+		lobbySelected = *selected;
+		previewProject(lobbySelected);
+	}
+}
+
+void WxEditorApp::createTerrainProject() {
+	if (auto created = chooseAndCreateTerrainProject(frame)) {
+		lobbySelected = *created;
+		previewProject(lobbySelected);
+		openLobbyProject();
+	}
 }
 
 void WxEditorApp::openLobbyProject() {
@@ -325,15 +336,8 @@ void WxEditorApp::openLobbyProject() {
 }
 
 void WxEditorApp::previewProject(const std::string& dir) {
-	const std::string projectDir = absoluteEditorProjectDir(dir);
-	auto inspected = inspectEditorProject(projectDir);
-	std::string text;
-	if (inspected)
-		text = formatProjectSummary(*inspected);
-	else
-		text = std::string{"项目打不开：\n"} + inspected.error();
 	if (lobbyDetails)
-		lobbyDetails->SetValue(wxString::FromUTF8(text));
+		lobbyDetails->SetValue(wxString::FromUTF8(formatProjectPreview(dir)));
 }
 
 bool WxEditorApp::confirmOpenWithErrors(const EditorProjectInfo& info) {
@@ -584,12 +588,21 @@ void WxEditorApp::TryStartEngine() {
 /**
  * wx 外壳入口（声明见 main.cppm）。**不强制 GDK_BACKEND**：Wayland 会话走原生 Wayland
  * （自建 wl_subsurface + 外部 VkSurfaceKHR），X11 会话走 SDL 包装视口 X window 的兜底路径。
- * 两条路由 `WxViewportHost::create`（wx_input）的 GdkDisplay 类型判定；带不带项目目录由
- * RGL_CONFIG_DIR 决定。
+ * 两条路由 `WxViewportHost::create`（wx_input）的 GdkDisplay 类型判定；项目目录来自命令行
+ * （`--project DIR` / `--config-dir DIR` / 位置目录）或环境 `RGL_CONFIG_DIR`，都没有 = 大厅。
  */
 int runWxEditor(int argc, char** argv) {
-	wxApp::SetInstance(new WxEditorApp());
-	return wxEntry(argc, argv);
+	WxLaunchArgs cli = parseWxLaunchArgs(argc, argv);
+	if (!cli.error.empty()) {
+		if (auto* logger = RLLogger::getInstance())
+			logger->error("wx editor: {}", cli.error);
+		return 2;
+	}
+	auto* app = new WxEditorApp();
+	app->setLaunchProject(std::move(cli.project));
+	wxApp::SetInstance(app);
+	int wxArgc = static_cast<int>(cli.argv.size() - 1);
+	return wxEntry(wxArgc, cli.argv.data());
 }
 
 }  // namespace RGL
