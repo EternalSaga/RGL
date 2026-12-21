@@ -528,7 +528,7 @@ export class RtGtProbe {
  * 由 `runRtGt` 在 `rtGtPixel` emplace 之后写入 registry ctx（`available = true`）。指针指向
  * `main` 作用域的 `std::optional<RtGtPixel>`；RPC 只在渲染循环内（帧边界 tick）解引用它。
  * 声明序：`registry` 先于 `rtGtPixel` 声明 ⟹ 退出时 registry 后销毁，服务里的指针在
- * **渲染循环结束后**才变成悬空；那时 `DebugRpcServer` 已先于 `rtGtPixel` 析构，不再有 tick，
+ * **渲染循环结束后**才变成悬空；那时场景 RPC provider 已注销并析构，不再有 tick，
  * 且本服务析构是平凡的（不 dereference）⟹ 不构成 UAF。门关态服务根本不被 emplace。
  */
 export struct GtDirectService {

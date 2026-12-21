@@ -4,7 +4,8 @@ module;
 // wl_subsurface / X11 包装已有 window）与 wx→SDL 输入转发。
 // 为什么单独一个模块：main:wx 的类/file 预算贴线，而这些都是「控件/窗口机制」，
 // 与 main:wx 的「大厅 ↔ 会话编排」失效形态不同轴；wx 头按仓库硬规则只许住
-// main_wx.cppm 或本文件，所以机制面落在这里，编排面留在 main_wx。
+// wx 外壳 TU（main_wx.cppm / 本文件 / wx_ui_shot.cppm），所以机制面落在这里，
+// 编排面留在 main_wx。
 #include <wx/wx.h>
 #include <wx/dcclient.h>  // wxPaintDC（视口重绘）
 #include <wx/spinctrl.h>  // focusIsTextInput 的 wxSpinCtrl/wxSpinButton 判定

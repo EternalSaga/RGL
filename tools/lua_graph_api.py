@@ -37,6 +37,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -227,7 +228,18 @@ def ensure_sig_dump():
 
 def dump_sig(header=API_HEADER):
     ensure_sig_dump()
-    r = subprocess.run([str(BUILD / "sig_dump"), str(ROOT / header)],
+    # libclang 不会像 clang 驱动那样自动找 compiler resource dir（Gentoo LLVM 的 clang 资源头
+    # 在 /usr/lib/clang/<ver>/include）⟹ 缺 stddef.h 时 std::string_view 会被错误恢复成 int。
+    # 这里显式补 -I <resource>/include（查不到也不拦，交给 sig_dump 的原始报错）。
+    resource_include: list[str] = []
+    clang = shutil.which("clang++") or shutil.which("clang")
+    if clang:
+        probe = subprocess.run([clang, "-print-resource-dir"], capture_output=True, text=True)
+        if probe.returncode == 0:
+            inc = Path(probe.stdout.strip()) / "include"
+            if (inc / "stddef.h").is_file():
+                resource_include = ["-I", str(inc)]
+    r = subprocess.run([str(BUILD / "sig_dump"), *resource_include, str(ROOT / header)],
                        capture_output=True, text=True)
     if r.returncode != 0:
         raise ApiError(f"sig_dump {header} 失败：\n{r.stdout}{r.stderr}")
@@ -236,6 +248,14 @@ def dump_sig(header=API_HEADER):
 
 def run_apigen(mode, extra):
     env = dict(os.environ, LUACPP_BUILD=str(BUILD))
+    clang = shutil.which("clang++") or shutil.which("clang")
+    if clang:
+        probe = subprocess.run([clang, "-print-resource-dir"], capture_output=True, text=True)
+        if probe.returncode == 0:
+            inc = Path(probe.stdout.strip()) / "include"
+            if (inc / "stddef.h").is_file():
+                prior = env.get("CPLUS_INCLUDE_PATH", "")
+                env["CPLUS_INCLUDE_PATH"] = str(inc) + (os.pathsep + prior if prior else "")
     cmd = [sys.executable, str(ROOT / APIGEN), mode,
            "--header", str(ROOT / API_HEADER), *extra]
     r = subprocess.run(cmd, cwd=str(ROOT), env=env)

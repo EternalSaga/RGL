@@ -33,6 +33,8 @@ just smoke --set 'diagnostics:picking=true'   # 任意键注入；字符串值�
 - `--sync`（= `VK_LAYER_VALIDATE_SYNC=1`）开 VVL 同步验证；hazard 以 `[error]` 落日志 ⟹
   直接计入 errors。坑与阳性锚点 → `docs/检查机制.md` 的「运行期冒烟闸门」。
 - **出图只有 RPC `POST /shot` 一条路**；`/shot` 的回读录在 imgui 之前 ⟹ **截 UI 必须外部截图**。
+- wx 编辑器 UI 截图例外：用 `RGL_WX_UI_SHOT` / `just wx-ui-shot`（无头 KWin virtual，自截 wx 顶层控件）；
+  引擎画面仍走 `/shot`，二者可按 `ui_frame.json` 的视口矩形合成。
 - 工具表达不了的配置（机位、场景构成）：改**仓库** `configs/` 后 `just build` 再跑。
 
 ## 截图回归

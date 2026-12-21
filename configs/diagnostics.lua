@@ -62,8 +62,9 @@ return {
     -- 不同——那是字符串键，这是 bool 族的既有共同行为，本刀不修族）。
     dgc_static = false,
 
-    rpc = false,      -- Phase 10b HTTP POST RPC 调试通道（true=帧边界命令队列，仅绑 127.0.0.1；GET /state 发现参数，POST /camera /param /shot；独立于 imgui 门，headless 可用，见 git:docs/archive/phase10b_plan.md）
+    rpc = false,      -- RPC 调试/自动化通道（true=帧边界命令队列；独立于 imgui 门，headless 可用）。HTTP 服务器在动态插件 rglrpc 里：打包版可不装（CMake RGL_RPC_PLUGIN=OFF / 缺文件 = 一条错误日志后关闭）。路径可被 RGL_RPC_PLUGIN_PATH 覆盖
     rpc_port = 8788,  -- RPC 监听端口（bind 失败只降级关，不崩）
+    rpc_host = "127.0.0.1",  -- RPC 绑定地址（IPv4/主机名；默认 loopback）。改成 0.0.0.0 或局域网地址 = 多机调试，但本通道无鉴权，只应在可信网络使用（启动会打 warning）
 
     -- GPU fault masked 轮询（rgl/device_fault.cppm；查偶发 GPU hang 用，默认关）：
     -- true = 每帧 vkGetDeviceFaultReportsKHR(timeout=0) 轮一次，把驱动**自己内部恢复掉、

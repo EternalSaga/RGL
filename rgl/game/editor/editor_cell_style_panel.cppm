@@ -29,6 +29,7 @@ import rllogger;
 
 #ifndef RGL_WX_EDITOR
 class wxWindow;
+class wxFrame;
 #endif
 
 namespace RGL {
@@ -45,9 +46,17 @@ public:
 	/** 不可赋值（同拷贝）。 */
 	CellStylePanel& operator=(const CellStylePanel&) = delete;
 
-	/** 建控件并绑定 Apply/Clear 按钮（只提交协议命令）。 */
-	void build(wxWindow* parent, EditorProtocol& protocol);
-	/** 观测 style 变化时回显控件（不覆盖正在输入的同一版值），并刷新状态文字。 */
+	/**
+	 * 建独立的“基础风格”弹窗（不自动显示；默认隐藏，由 toggle 开关）。
+	 * @param owner 主 wxFrame（父窗口）
+	 * @param protocol 编辑器协议
+	 */
+	void buildPopup(wxFrame* owner, EditorProtocol& protocol);
+	/** 显示/隐藏弹窗（首次显示前刷新一次；关窗事件改为隐藏，不销毁）。 */
+	void toggle(EditorProtocol& protocol);
+	/** 销毁弹窗（会话收尾；幂等）。 */
+	void shutdown();
+	/** 观测 style 变化时回显控件（弹窗隐藏时跳过；不覆盖正在输入的同一版值）。 */
 	void refresh(EditorProtocol& protocol);
 
 private:
@@ -174,6 +183,8 @@ struct CellStylePanel::Impl {
 	wxButton* apply = nullptr;
 	wxButton* clear = nullptr;
 	wxStaticText* status = nullptr;
+	wxFrame* popup = nullptr;  ///< 独立弹窗（隐藏 → toggle 显示；随会话销毁）
+	bool closing = false;      ///< shutdown 中：允许真正关闭弹窗
 	std::vector<wxWindow*> editable;
 	std::optional<CellMapStyle> syncedStyle;
 	std::string localStatus;
@@ -360,7 +371,7 @@ struct CellStylePanel::Impl {
 		scroll->SetSizer(root);
 		outer->Add(scroll, 1, wxEXPAND);
 		parent->SetSizer(outer);
-		parent->SetMinSize(wxSize(260, -1));
+		parent->SetMinSize(wxSize(320, 420));
 
 		auto* title = makeWx<wxStaticText>(scroll, wxID_ANY, wxString::FromUTF8("基础风格"));
 		wxFont font = title->GetFont();
@@ -439,18 +450,58 @@ struct CellStylePanel::Impl {
 	}
 };
 
-CellStylePanel::~CellStylePanel() = default;
+CellStylePanel::~CellStylePanel() { shutdown(); }
 
-void CellStylePanel::build(wxWindow* parent, EditorProtocol& protocol) {
+void CellStylePanel::buildPopup(wxFrame* owner, EditorProtocol& protocol) {
+	if (impl != nullptr || owner == nullptr)
+		return;
 	impl = std::make_unique<Impl>();
-	impl->buildUi(parent, protocol);
+	impl->popup = makeWx<wxFrame>(owner, wxID_ANY, wxString::FromUTF8("基础风格"),
+		wxDefaultPosition, wxSize(380, 700),
+		wxDEFAULT_FRAME_STYLE | wxFRAME_FLOAT_ON_PARENT);
+	Impl* state = impl.get();
+	impl->popup->Bind(wxEVT_CLOSE_WINDOW, [state](wxCloseEvent& event) {
+		if (state->closing) {
+			event.Skip();
+			return;
+		}
+		event.Veto();
+		if (state->popup != nullptr)
+			state->popup->Hide();
+	});
+	impl->buildUi(impl->popup, protocol);
 	impl->loadFromStyle(protocol.observation().style);
+	impl->popup->Layout();
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("wx editor: 基础风格面板已接上（经协议 SetStyle FIFO）");
+		logger->info("wx editor: 基础风格弹窗已接上（窗口菜单开关；经协议 SetStyle FIFO）");
+}
+
+void CellStylePanel::toggle(EditorProtocol& protocol) {
+	if (impl == nullptr || impl->popup == nullptr)
+		return;
+	if (impl->popup->IsShown()) {
+		impl->popup->Hide();
+		return;
+	}
+	refresh(protocol);
+	impl->popup->Show();
+	impl->popup->Raise();
+}
+
+void CellStylePanel::shutdown() {
+	if (impl == nullptr)
+		return;
+	impl->closing = true;
+	if (impl->popup != nullptr) {
+		impl->popup->Destroy();
+		impl->popup = nullptr;
+	}
+	impl.reset();
 }
 
 void CellStylePanel::refresh(EditorProtocol& protocol) {
-	if (impl == nullptr || impl->status == nullptr)
+	if (impl == nullptr || impl->status == nullptr || impl->popup == nullptr
+		|| !impl->popup->IsShown())
 		return;
 	const EditorObservation observation = protocol.observation();
 	if (!(observation.style == impl->syncedStyle))
@@ -483,10 +534,12 @@ void CellStylePanel::refresh(EditorProtocol& protocol) {
 /** pimpl 的 wx 侧实现：控件指针 + 解析/回显 + 协议提交。 */
 struct CellStylePanel::Impl {};
 CellStylePanel::~CellStylePanel() = default;
-void CellStylePanel::build(wxWindow*, EditorProtocol&) {
+void CellStylePanel::buildPopup(wxFrame*, EditorProtocol&) {
 	if (auto* logger = RLLogger::getInstance())
-		logger->error("基础风格面板需要 wxWidgets + GTK3（本次构建未找到）");
+		logger->error("基础风格弹窗需要 wxWidgets + GTK3（本次构建未找到）");
 }
+void CellStylePanel::toggle(EditorProtocol&) {}
+void CellStylePanel::shutdown() {}
 void CellStylePanel::refresh(EditorProtocol&) {}
 
 #endif

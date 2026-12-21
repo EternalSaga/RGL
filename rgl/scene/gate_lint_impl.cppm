@@ -355,6 +355,12 @@ const GateRule kGateRules[]{
 	{"rpc_port", GateSeverity::warn,
 		"rpc_port 偏离默认但 rpc=off：没有监听者，端口是死值",
 		[](const Ctx& c) { return deviated(c, &DiagnosticsConfig::rpcPort) && !c.cfg.rpc; }},
+	{"rpc_host", GateSeverity::warn,
+		"rpc_host 偏离默认但 rpc=off：没有监听者，绑定地址是死值",
+		[](const Ctx& c) { return deviated(c, &DiagnosticsConfig::rpcHost) && !c.cfg.rpc; }},
+	{"rpc_host", GateSeverity::warn,
+		"rpc_host 非 loopback：调试面无鉴权，会暴露到网络；只应在可信调试网络使用",
+		[](const Ctx& c) { return c.cfg.rpc && c.cfg.rpcHost != "127.0.0.1"; }},
 
 	// ———— inertNote：设计上合法的惰性（debug 级，不喊冤）————
 	{"izb.grid", GateSeverity::inertNote,

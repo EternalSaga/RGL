@@ -564,7 +564,7 @@ RPC_RESPONSE_KINDS = ("boolean", "uint32", "number", "string", "vec3",
 # 消费文件必须真的 import 生成模块：找不到这一行 = 分发/注册不再查表 = 这条面已经瞎了，
 # 而"零警告"会被读成"单源还在"（失效必须出声）。改名/搬文件同理。
 # 批 2 起含 debug_rpc_shape（形状校验 = 生成表的新消费点）。
-RPC_SCHEMA_CONSUMER_FILES = ("rgl/base/debug_rpc_impl.cppm", "rgl/frame/debug_rpc_exec_impl.cppm",
+RPC_SCHEMA_CONSUMER_FILES = ("rgl/frame/debug_rpc_exec_impl.cppm",
                              "rgl/base/debug_rpc_payload.cppm", "rgl/base/debug_rpc_shape.cppm",
                              "rgl/base/debug_rpc_burst.cppm")
 # 判据 = **语句形态**（行首 import），不是"文件里出现过这串字"：实测把 import 注释掉

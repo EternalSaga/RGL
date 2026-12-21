@@ -56,7 +56,9 @@
 - 诊断账注册（`registerDiagnosticReporters` 仅一次）；`exitDiagnostics` 仅最终退出一次；
 - **`Resources` 持久缓存槽**：`ensureDepthSampleSlot` / `ensureIzbSlots` / `ensureEvssmSampleSlot` /
   `ensureFsrSampleSlot` / `ensureRtgiGridSlots` / `ensureRtgiSurfaceSlots` / `ensureDiLightSlot` /
-  `ensureVelocityHistorySlots` / `ensureDirectGtSlot`（走持久分配口，不入场景账）。
+  `ensureVelocityHistorySlots` / `ensureDirectGtSlot`（走持久分配口，不入场景账）；
+- **`AppRpc`**（`main:rpc`）：可选动态插件 RPC 宿主 + 场景 provider 单槽 + `/quit` 分流，跨场景世界存活
+  （门 = `diagnostics.rpc`；门关/缺插件零监听，`RpcHost` 宿主支持库 + 独立 `rglrpc` 插件）。
 
 ### 2.2 场景世界（`runSceneWorld`，每次加载新建、卸载整份销毁）
 
@@ -64,8 +66,8 @@
 `RenderTargetCache`、`AssetTable`、`MeshletAssetStore` / `MeshletGeometryStore`、`RtAssembly`、
 `RtgiProbe` / `RtgiBake` / `RtGt*` / `RtgiSurface*`、`ShaderRegistry`、`UploadedAssets`、
 `MeshletAssembly` 与场景网格/阴影/剔除表、`RenderBackEnd`（Renderer/ComputeRegistry/DGC/Cull/Sync）、
-`CompiledGraphResult`、`DebugRpcServer`、`PickingService`、`RgGraphEditorService`、
-ImGui Layer、音频挂载、CellMap 会话/通道/驱动、场景级帧钩子与风格/可见性基线。
+`CompiledGraphResult`、场景作用域 RPC provider（`RpcProviderLease`，注销时结算在途 503）、`PickingService`、
+`RgGraphEditorService`、ImGui Layer、音频挂载、CellMap 会话/通道/驱动、场景级帧钩子与风格/可见性基线。
 
 - 声明序即析构逆序：与原先一次性启动装配保持同一契约（`Renderer` 引用 `ShaderRegistry` /
   `AssetTable` / `SceneDataService` / `Environment` / RT 缓存等，不能提前析构）。

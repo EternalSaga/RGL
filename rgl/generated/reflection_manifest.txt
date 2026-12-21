@@ -562,8 +562,8 @@ c47007dede4b283648e95bf2a7172ecf358353d7  rgl/shaders/velocity_skinned.frag.slan
 ecd4db5a16c9259705510c842bdb29f21cf1f99b  rgl/param_semantics.json
 bea192a811bf3d98992a548e32b9a5c3a23df225  tools/templates/param_semantics_cppm.inja
 417e2f5c4fd9d4f564c4a811e17809d16c99b02a  rgl/rpc_schema.lua
-e4cd2333346742a49468ca3648c1e8fad6a24b0d  tools/templates/rpc_schema_cppm.inja
+5b16bc11c357439674c2a1cbfd9cf9c060b8c51e  tools/templates/rpc_schema_cppm.inja
 417e2f5c4fd9d4f564c4a811e17809d16c99b02a  rgl/rpc_schema.lua
-e4cd2333346742a49468ca3648c1e8fad6a24b0d  tools/templates/rpc_schema_cppm.inja
+5b16bc11c357439674c2a1cbfd9cf9c060b8c51e  tools/templates/rpc_schema_cppm.inja
 417e2f5c4fd9d4f564c4a811e17809d16c99b02a  rgl/rpc_schema.lua
 051eb57fedda8852895a5de98fccac3ce86df346  tools/templates/rpc_schema_md.inja

@@ -130,6 +130,10 @@ add_subdirectory(third_party/fsr)
 add_subdirectory(rgl)
 # 按需挂载的音频插件（独立动态库 + 宿主支持库；放在 rgl/ 之外，不受七层模块清单闸门管辖）
 add_subdirectory(plugins/audio)
+# RPC 调试/自动化子系统：宿主支持库总建（rgl 运行时降级路径要用），HTTP 插件按选项构建。
+# 打包版可 -DRGL_RPC_PLUGIN=OFF 排除插件（少一份攻击面；运行时缺插件只打一条错误日志）。
+option(RGL_RPC_PLUGIN "Build the dynamically-loaded RPC debug plugin (disable/exclude for packaged builds)" ON)
+add_subdirectory(plugins/rpc)
 # 单元测试层（Phase 12 批 12.1）：纯函数/契约测试，无 GPU 无窗口。EXCLUDE_FROM_ALL
 # ——不进默认构建序列（测试不是引擎产物，AGENTS.md「rgl 不认识测试」），`just test` 显式构建。
 add_subdirectory(tests EXCLUDE_FROM_ALL)

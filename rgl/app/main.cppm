@@ -65,6 +65,7 @@ import offgraph_sync;           // OffGraphSync（图外同步发射账：装配
 import picking;              // PickingService（wirePicking 签名，Phase 10 批 10.5）
 import shutdown_ledger;      // ShutdownLedger（registerDiagnosticReporters 签名，债-140 第四击 ③）
 import vk_renderer;         // Renderer
+import debug_rpc;           // RpcProvider（场景作用域 RPC provider 的值类型，SceneWorldIo 成员）
 
 namespace RGL {
 
@@ -380,6 +381,11 @@ export struct SceneWorldIo {
 	/// 玩法/脚本侧场景激活车道（持久层；空 = 旧路径不接线）。世界装配期放进 registry ctx，
 	/// `play_script` 的 `request_portal` 写它，场景宿主在帧边界 drain。
 	std::shared_ptr<SceneActivationMailbox> sceneMailbox;
+	/// RPC 场景作用域 provider 的注册口（app 持久层提供；空 = RPC 未启用/打包排除）。
+	/// 场景装配时 set(provider)，卸载析构前 set(nullptr)：无场景世界时宿主回 503。
+	std::function<void(std::shared_ptr<RpcProvider>)> rpcSetProvider;
+	/// 帧边界 poll（app 持久 RPC 宿主；空 = 不 poll）。钩子内先 settle 再 poll。
+	std::function<void()> rpcPoll;
 	std::function<bool()> frameBoundaryLeave;  ///< 帧边界退出判据（场景宿主；空 = 不询问）
 	std::function<void()> onSceneReady;        ///< 世界装配完成、帧循环前回调（可空）
 };
@@ -1899,7 +1905,7 @@ export void wireShaderHotReload(entt::registry& registry, ShaderRegistry& pipeli
  * 把 `shared_ptr<RgGraphEditorService>` emplace 进 `registry.ctx()`（同一类型键 = S5a-4 RPC
  * 适配器要找的句柄），并打一条 INFO 报基线图规模。服务含 mutex 不可移动，故走 make_shared。
  * 🔴 调用序：必须在 `wireHotReload` / `wireShaderHotReload` 之后（ConfigReloadHook 链上它排
- * 在配置/shader 之后）、`wireDebugRpc` 之前（RPC 帧边界 poll 要能找到它）。
+ * 在配置/shader 之后）、RPC 帧边界 tick 之前（RPC 的 /graph 路由要能找到它）。
  * @param registry 场景 registry（写 `ConfigReloadHook` ctx + 服务句柄 ctx）
  * @param seed 启动那一次组装的种子；按值进、move 进服务
  * @param sink commit 写出点（lambda 只借 Renderer；服务持有，渲染线程 drain 里调用）
@@ -1919,8 +1925,8 @@ export RgNodeParamSink wireHotParamSink(entt::registry& registry);
 
 /**
  * S5a 第三刀：把 `service->drain()` **追加**到现有 `ConfigReloadHook` 组合链（定义在 main:wiring；
- * 无 hook 则 emplace）。排在 `wireDebugRpc` 之后挂载 ⟹ 帧边界执行序 = 配置重载 → shader →
- * RPC poll（本帧 `/graph` REST 写请求入队）→ 图 drain（同帧试算），兑现图编辑服务的帧边界
+ * 无 hook 则 emplace）。排在 RPC tick 之后挂载 ⟹ 帧边界执行序 = 配置重载 → shader →
+ * RPC settle+poll（本帧 `/graph` REST 写请求入队）→ 图 drain（同帧试算），兑现图编辑服务的帧边界
  * drain 契约（实现 → `rgl/scene/render_graph_editor_service*.cppm`）。nullptr（门关）早退零日志；
  * 闭包捕获 shared_ptr，服务与 hook 同寿命。
  * `drain` 仅渲染线程调用（线程契约 §7.2），ConfigReloadHook 正是渲染线程帧首挂点。

@@ -31,7 +31,7 @@ export struct RpcOutcome {
 	nlohmann::json body;
 };
 
-/** 错误体（统一形状 `{"ok":false,"error":...}`；运输层错误体另见 debug_rpc_impl）。 */
+/** 错误体（统一形状 `{"ok":false,"error":...}`；运输层错误体另见 rpc_host）。 */
 export nlohmann::json rpcErrorJson(std::string message) {
 	return nlohmann::json{{"ok", false}, {"error", std::move(message)}};
 }
@@ -86,6 +86,18 @@ export nlohmann::json rpcRoutesJson(uint32_t frame) {
 	for (const auto& route : kRpcRoutes)
 		routes.push_back(fmt::format("{} {}", route.methodText, route.path));
 	return nlohmann::json{{"ok", true}, {"frame", frame}, {"routes", std::move(routes)}};
+}
+
+/**
+ * app 级 `/quit` 的成功回包（没有场景世界时由场景宿主直接兑现）。
+ *
+ * 字段 = schema 里 quit 的 response 声明（ok + frame）；有场景世界时仍走既有
+ * `rpcHandleQuit`（它回显场景帧号并置 AppExit），本函数只补"世界不在"的那一半。
+ * @param frame 收单时刻的 app 级帧计数
+ * @return 单行 JSON 文本
+ */
+export std::string rpcQuitReplyJson(uint32_t frame) {
+	return nlohmann::json{{"ok", true}, {"frame", frame}}.dump();
 }
 
 /** 直接兑现失败（不经 RpcOutcome 的早退路径：/shot 的 409 拒绝等）。 */

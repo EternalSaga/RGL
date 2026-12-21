@@ -1566,7 +1566,7 @@ EVSSM `865fd1aa`、IZB `2316b566`，全部 A×B 逐位相同）；重编译读�
 - **「两种写法等价」要用能否构造区分输入来判**（等价变异 M14b，见下面变异段）。
 - **`std::vector<bool>` 是位压缩特化**：既拿不到 `.data()` 也构不成 `span<const bool>` ⟹ 帧末门位
   数组一律 `std::array<bool, N>`（生产侧与单元侧各撞一次，症状都是编译错，不是运行期错）。
-- **RPC 路由是两处事实**：`debug_rpc_impl` 注册路由、`debug_rpc_exec_impl` 的 dispatch 分支解析。
+- **RPC 路由是两处事实**：`rpc_host_impl` / `rpc_plugin` 注册路由、`debug_rpc_exec_impl` 的 dispatch 分支解析。
   只写后者 = 编译过、单元测过、真调用 404。
 
 #### 验收读数（本机 AMD 8060S / RADV STRIX_HALO）

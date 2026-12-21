@@ -73,8 +73,9 @@ import profiler;         // Phase 9：帧循环 zone 收口 dump（git:docs/arch
 import gpu_profiler;     // Phase 9.2：GPU 时间戳会话（main 栈持有 = device 生命周期内）
 import editor_imgui;  // 编辑器 ImGui 宿主（game/editor 包装：editor::imgui::Layer）
 import picking;  // PickingService（Phase 10 批 10.5 装配）
-import debug_rpc;       // DebugRpcServer（Phase 10b 批 11b.2 传输层：帧循环后显式 stop）
-import debug_rpc_exec;  // wireDebugRpc（11b.2 执行层 + 装配，门 = diagnostics.rpc 默认关）
+import debug_rpc;       // RpcProvider（场景作用域 provider 值类型）
+import rpc_host;        // RpcProviderLease（注销 RAII：先结算在途再清槽）
+import debug_rpc_exec;  // makeSceneRpcProvider（11b.2 执行层 + 场景装配；门由 app 持久层控）
 import param_registry;  // DebugPanelState ctx（面板跨帧 UI 态，10.2c）
 import ecs;
 import rllogger;
@@ -435,7 +436,7 @@ void logStartupBaseline(const Resources& res, const ShaderRegistry& registry,
  * 🔴 反面上限：`main()` 里剩下的每一段几乎都是在声明 RAII 对象（AppContext / DeviceContext /
  * Swapchain / Resources / SceneDataService / SamplerLibrary / Environment / RenderTargetCache /
  * AssetTable / 两个簇容器 / ShaderRegistry / CompiledGraphResult / UploadedAssets /
- * MeshletAssembly / RenderBackEnd / GpuProfiler / ImGuiLayer / PickingService / DebugRpcServer），
+ * MeshletAssembly / RenderBackEnd / GpuProfiler / ImGuiLayer / PickingService / RPC provider），
  * 它们的**声明序就是析构序就是生命周期契约**（AGENTS 生命周期红线：挪进函数 = 函数返回即析构
  * = 帧循环读到已释放的 VA；RenderBackEnd 内部序见其注释）。所以本刀只搬这三段纯装配，
  * 骨架里的 RAII 声明一行都不动 —— 这就是"搬哪个阶段、留哪个在 main()"的依据。
@@ -563,14 +564,14 @@ static void wireVelocityHistory(ShaderRegistry& shaderRegistry, Resources& vkRes
 }
 
 /**
- * 帧边界服务装配产物。三个所有权持有者集中在一个栈对象里，析构序 = 声明逆序
- * （debugRpc 先于 picking，与拆出前两个独立局部量的顺序一致；graphEditor 最后析构，
- * 而 ConfigReloadHook 闭包本身也持 shared_ptr，服务实际活到 registry 析构）。
+ * 帧边界服务装配产物。所有权持有者集中在一个栈对象里，析构序 = 声明逆序
+ * （rpcLease 先于 picking/graphEditor：先结算并注销 RPC，再拆其它服务；
+ * 而 ConfigReloadHook 闭包本身也持 provider shared_ptr，钩子实际活到 registry 析构）。
  */
 struct FrameBoundaryServices {
 	std::shared_ptr<RgGraphEditorService> graphEditor;
 	std::unique_ptr<PickingService> picking;
-	std::unique_ptr<DebugRpcServer> debugRpc;
+	RpcProviderLease rpcLease;
 };
 
 /**
@@ -595,7 +596,7 @@ RgGraphServiceSeed completeGraphSeedResidency(RgGraphServiceSeed seed, const Rtg
  * `rgl/scene/render_graph_editor_service*.cppm`）。
  * 本函数只做接线，不碰 GPU 资源、不改 registry 结构。
  */
-FrameBoundaryServices wireFrameBoundaryServices(entt::registry& registry,
+FrameBoundaryServices wireFrameBoundaryServices(SceneWorldIo& io, entt::registry& registry,
 	ShaderRegistry& shaderRegistry, RenderBackEnd& backEnd, AssetTable& assetTable,
 	const RuntimeConfig& runtime, const std::optional<AudioConfig>& audio,
 	Resources& resources, RenderTargetCache& rts, RgGraphServiceSeed seed) {
@@ -618,7 +619,20 @@ FrameBoundaryServices wireFrameBoundaryServices(entt::registry& registry,
 		}, wireHotParamSink(registry));
 	// hot 镜像 sink 的装配在 main:wiring（本文件贴 500 行红线，按职责拆出去）。
 	out.picking = wirePicking(registry, resources, rts, backEnd.renderer);
-	out.debugRpc = wireDebugRpc(registry, assetTable, backEnd.renderer, runtime);
+	// RPC 的传输宿主是 app 持久层（SceneHost），场景只登记/注销 provider。门关或无宿主 =
+	// 一行都不做（零 dlopen、零线程、零帧钩子）；门开时钩子顺序 = 结算跨帧端点 → poll 收单。
+	if (io.rpcSetProvider) {
+		auto provider = std::make_shared<RpcProvider>(
+			makeSceneRpcProvider(registry, assetTable, backEnd.renderer, runtime));
+		io.rpcSetProvider(provider);
+		appendConfigReloadHook(registry, [provider, poll = io.rpcPoll] {
+			if (provider->settle)
+				provider->settle();
+			if (poll)
+				poll();
+		});
+		out.rpcLease = RpcProviderLease(provider, io.rpcSetProvider);
+	}
 	wireGraphEditorDrain(registry, out.graphEditor);
 	return out;
 }
@@ -1072,7 +1086,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	// 没有新项（两个 wire 均早退），与今天逐位相同。
 	// S5b 第一刀：seed 的常驻快照在此补上应用事实（assembleBackEnd 已完成 ⟹ FSR 可信）。
 	// 用 helper 的返回值直接当实参，main() 代码行不增（仍 ≤120）。
-	auto frameServices = wireFrameBoundaryServices(registry, shaderRegistry, backEnd, assetTable,
+	auto frameServices = wireFrameBoundaryServices(io, registry, shaderRegistry, backEnd, assetTable,
 		configs.runtime, configs.audio, vkResources, rtCache, completeGraphSeedResidency(std::move(graphSeed), rtgiBake, backEnd.renderer));
 
 	return runFrameLoop(registry, backEnd, assetTable, shaderRegistry, vkResources,

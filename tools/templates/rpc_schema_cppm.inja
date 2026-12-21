@@ -5,7 +5,7 @@
 // 同一次生成还产 `rgl/generated/rpc_schema.json`（给非 C++ 客户端读的那一份）。
 //
 // 消费点（少一个消费点 = 这张表在装饰）：
-//   · 传输层注册与每端点超时 → rgl/debug_rpc_impl.cppm
+//   · 传输层路由注册 → plugins/rpc/plugin/rpc_plugin.cppm；每端点超时 → plugins/rpc/host/rpc_host_impl.cppm
 //   · 执行层分发（按路径查表 → 穷尽 switch）与 `GET /` 路由回包 → rgl/debug_rpc_exec_impl.cppm
 //   · 请求形状校验（含未知字段拒绝）→ rgl/debug_rpc_shape.cppm
 //   · 处理函数读字段名 → 本文件的 `rpc_field::<端点>::<字段>` 常量（改 schema 里的字段名 =

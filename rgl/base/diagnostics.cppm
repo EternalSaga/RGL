@@ -74,6 +74,7 @@ export struct DiagnosticsConfig {
 	uint32_t cameraProbeHold = 0;       // 按键保持帧数（<1 解析期回落 8）
 	bool rpc = false;                   // Phase 10b HTTP POST RPC 通道（只绑 127.0.0.1；独立于 imgui 门，headless 可用，git:docs/archive/phase10b_plan.md）
 	uint32_t rpcPort = 8788;            // RPC 监听端口（bind 失败 = 日志降级关，不崩）
+	std::string rpcHost = "127.0.0.1";  // RPC 绑定地址（IPv4/主机名；非 loopback = 多机调试，无鉴权，解析期告警）
 	/**
 	 * GPU fault **masked 轮询**（device_fault 模块；默认关）。
 	 *

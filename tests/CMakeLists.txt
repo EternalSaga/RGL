@@ -235,6 +235,7 @@ set(RGL_TEST_SOURCES
                                  # imgqa rtgi-motion 推拉档的 G1/G3 反推进就建立在这四条性质上）
     test_burst_protocol.cppm     # /shotburst 协议判据：形状六反向 + 绝对帧号锚点三态（债-89，跨进程逐帧复现的地基）
     test_rpc_contract.cppm       # RPC 路由单源生成物内部契约：唯一性 + 查表可逆 + 回包逐条同序（批 1）
+    test_rpc_host.cppm           # RPC 宿主支持库（rlrpc_host，不属于引擎七层）+ 假插件真 dlopen：插件缺失/ABI 握手五种失败、请求入队→poll 兑现、超时 504、停机 503 结算、RpcRouter 的 /quit 无场景可用与 provider 注销后 503；R1–R6 变异红线
     test_rpc_capabilities.cppm   # 能力观测批 1：/state.capabilities 拼装——内容只吃编译图（脏窗口判据 ①）
                                  # + rtBuilt 两半边（恒 true 判据 ②）+ 门关无 ssr_*（判据 ③）+ kind 矩阵 + 空图退化
     test_debug_rpc_decorate.cppm # 能力观测批 4：/decorate 探针分类（决策顺序 + 词表覆盖双向 = 变异④的常驻判据）+ 快照差异四半边 + 回包条件性
@@ -497,7 +498,7 @@ target_sources(rgl_tests PRIVATE ${IZB_SPIKE_MESH_SPV} ${IZB_SPIKE_FRAG_SPV}
 # 判别 = doctest 测试套件（本构建 TEST_CASE 宏只接受一个参数，tag 形态不存在），
 # 不是 tag，也不是链接面。
 target_link_libraries(rgl_tests
-    PUBLIC rgl_test_support rlbase rlgfx rlscene rlframe rlgame rleditor rlaudio_host
+    PUBLIC rgl_test_support rlbase rlgfx rlscene rlframe rlgame rleditor rlaudio_host rlrpc_host
     PRIVATE Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator SDL3::SDL3 imgui::imgui
             nlohmann_json::nlohmann_json)  # test_burst_protocol 的入参类型（rlbase 里是 PRIVATE，不传递）
 # 图像编解码/tinygltf 随 rlbase 传递（静态库 PRIVATE 链接经 $<LINK_ONLY:…> 保序），
@@ -573,11 +574,12 @@ target_compile_definitions(rgl_tests PRIVATE
 add_dependencies(rgl_tests rgl)
 # 音频宿主测试用假插件（不碰声卡；动态库目标 EXCLUDE_FROM_ALL，靠依赖随 rgl_tests 构建）。
 # 真插件也必须先建好：真 miniaudio 插件测试用 Null 后端加载 WAV/MP3，不依赖声卡。
-add_dependencies(rgl_tests rgl_audio_fake_plugin rgliaudio)
+add_dependencies(rgl_tests rgl_audio_fake_plugin rgliaudio rgl_rpc_fake_plugin)
 target_compile_definitions(rgl_tests PRIVATE
     RGL_FAKE_AUDIO_PLUGIN_PATH="$<TARGET_FILE:rgl_audio_fake_plugin>"
     RGL_REAL_AUDIO_PLUGIN_PATH="$<TARGET_FILE:rgliaudio>"
-    RGL_AUDIO_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/audio/village_play")
+    RGL_AUDIO_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/audio/village_play"
+    RGL_FAKE_RPC_PLUGIN_PATH="$<TARGET_FILE:rgl_rpc_fake_plugin>")
 
 # 测试代码不纳入 source_checks（tools/checks 扫的是 rgl/）：doctest 宏会触发大量
 # 误报（GMF 白名单、行数阈值、函数长度对 TEST_CASE 全是噪声）。测试代码的质量由

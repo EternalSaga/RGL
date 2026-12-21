@@ -5,11 +5,10 @@ module;
 module debug_rpc_exec:impl;
 
 import debug_rpc_exec;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
-import debug_rpc;   // DebugRpcServer / RpcRequest / RpcResponder（传输层）
+import debug_rpc;   // RpcProvider / RpcRequest / RpcResponder（纯值类型）
 import rlstd;
 import rllogger;
 import ecs;          // ConfigReloadHook（帧边界挂点，同 10.3/10.4 组合追加）
-import diagnostics;  // 门 diagnostics.rpc + rpcPort
 import param_pages;  // buildDebugParamPages（/state、/param 复用面板参数页）
 import param_registry;   // ParamPage / DebugPanelState（页结构 + 材质选择器）
 import camera;       // Camera ctx（/camera 写、/state 读）
@@ -44,8 +43,8 @@ namespace RGL {
 namespace {
 
 /**
- * RPC 装配态（wireDebugRpc 内部；applier 闭包与帧边界闭包经 `shared_ptr` 共享，
- * 跨帧持有 = /shot 的响应句柄）。生命周期 = ctx 挂点（registry 活多久它活多久）。
+ * RPC 装配态（makeSceneRpcProvider 内部；apply/settle/shutdown 闭包经 `shared_ptr` 共享，
+ * 跨帧持有 = /shot 的响应句柄）。生命周期 = provider（场景世界）活多久它活多久。
  */
 struct RpcWiring {
 	/** @param rg 场景 registry（相机/面板态 + ConfigReloadHook 所在 ctx）
@@ -598,49 +597,48 @@ void rpcDispatch(RpcWiring& w, const RpcRequest& request, RpcResponder responder
 }  // namespace
 
 /**
- * wireDebugRpc 定义（契约见 debug_rpc_exec.cppm 接口注释）。要点：
- * ① 门关 / bind 失败都返回 nullptr 且**不留半装配**（server 析构自兜底，未 start 早退）；
- * ② 先 setApplier 再 start（HTTP 线程一旦起跑就可能立即消费）；
- * ③ 帧边界闭包顺序固定 = 计数 → 结算上帧各端点（/shot / readback / gt-direct / decorate /
- *    graph REST 写面）→ 收单本帧新请求（结算先于收单，否则已就绪的结果会被新请求判冲突）。
- *    REST 写请求的图 drain 由 main_wiring 组合追加在本 tick 之后 ⟹ 本帧入队的写请求
- *    在下个 tick 才结算（≤1 帧，见 dispatchGraphRoute 的注释）。
+ * makeSceneRpcProvider 定义（契约见 debug_rpc_exec.cppm 接口注释）。要点：
+ * ① 本函数不做门控 / 不起服务器：app 持久层按 `diagnostics.rpc` 决定要不要注册 provider；
+ * ② 帧边界闭包顺序固定 = 计数 → 结算上帧各端点（/shot / readback / gt-direct / decorate /
+ *    graph REST 写面）→ 由 app 追加的 poll 收单本帧新请求（结算先于收单，否则已就绪的结果
+ *    会被新请求判冲突）；
+ * ③ shutdown 只结算本层的在途句柄（/shot、/shotburst）；其余会话的 responder 由析构兜底
+ *    （broken promise → 宿主统一 503），app 在 provider 注销后不会再调进来。
  */
-std::unique_ptr<DebugRpcServer> wireDebugRpc(entt::registry& registry, AssetTable& assets,
+RpcProvider makeSceneRpcProvider(entt::registry& registry, AssetTable& assets,
 	Renderer& renderer, const RuntimeConfig& runtime) {
-	if (!diagnostics().rpc)
-		return nullptr;  // 总开关默认关 = 零行为变化（红线），独立于 imgui 门
-
-	auto server = std::make_unique<DebugRpcServer>();
 	auto wiring = std::make_shared<RpcWiring>(registry, assets, renderer, runtime);
-	server->setApplier([wiring](const RpcRequest& request, RpcResponder responder) {
+	RpcProvider provider;
+	provider.apply = [wiring](const RpcRequest& request, RpcResponder responder) {
 		rpcDispatch(*wiring, request, std::move(responder));
-	});
-	if (!server->start("127.0.0.1", static_cast<int>(diagnostics().rpcPort)))
-		return nullptr;  // bind 失败（端口占用）已在 start 内日志 → 降级关，不崩
-
-	auto* raw = server.get();
-	std::function<void()> tick = [wiring, raw] {
+	};
+	provider.settle = [wiring] {
 		++wiring->frame;
 		rpcSettleShot(*wiring);
 		rpcSettleReadback(wiring->readback, wiring->registry, wiring->renderer, wiring->frame);
-		// /gt-direct：在**渲染线程**帧边界执行（同步跑一次 RT）。排在本 tick 的 poll 之前 ⟹
+		// /gt-direct：在**渲染线程**帧边界执行（同步跑一次 RT）。排在 app 的 poll 之前 ⟹
 		// 本 tick 收的单下个 tick 执行，且执行时 readback 缓存已由上面的结算更新。
 		rpcSettleGtDirect(wiring->gtDirect, wiring->readback,
 			wiring->registry.ctx().find<GtDirectService>(),
 			wiring->registry.ctx().get<Camera>().farPlane, wiring->frame);
 		rpcSettleDecorate(wiring->renderer, wiring->decorate);  // 批 4：读上一帧安全点的事务结果定案
-		// S5b-4：REST 写请求跨帧结算。⚠ **不是同帧**：本 tick 的 raw->poll() 才收进新请求，
+		// S5b-4：REST 写请求跨帧结算。⚠ **不是同帧**：本 tick 的 poll 才收进新请求，
 		// 图 drain 挂在 RPC tick 之后（main_wiring 组合追加），所以本帧入队的 PUT/DELETE 要到
 		// **下个 tick** 的这里才 poll 得到（≤1 帧）。结算先于收单，已就绪的结果不会被新请求挤掉。
 		if (auto* service = graphService(*wiring))
 			settleGraphRestEdits(*service, wiring->pendingGraphEdits);
-		raw->poll();
 	};
-	// 复用 ConfigReloadHook 帧边界（同 10.3/10.4 组合追加）：system 链之前 →
-	// /camera、/param 本帧即生效；挂点闭包持 shared_ptr 装配态，与服务同寿命
-	appendConfigReloadHook(registry, std::move(tick));
-	return server;
+	provider.shutdown = [wiring] {
+		if (wiring->pendingShot) {
+			rpcReject(*wiring->pendingShot, 503, "scene world unavailable");
+			wiring->pendingShot.reset();
+		}
+		if (wiring->pendingBurst) {
+			rpcReject(*wiring->pendingBurst, 503, "scene world unavailable");
+			wiring->pendingBurst.reset();
+		}
+	};
+	return provider;
 }
 
 }  // namespace RGL

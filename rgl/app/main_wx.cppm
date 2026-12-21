@@ -1,6 +1,6 @@
 module;
-// wx 外壳的唯一 TU：wxWidgets / GTK / SDL 三个第三方头只在本 GMF 里出现（输入翻译的
-// wx 面在 wx_input 模块，它也是允许的 wx TU）。
+// wx 外壳的入口 TU：wxWidgets / GTK / SDL 三个第三方头只在本 GMF 里出现（输入翻译的
+// wx 面在 wx_input 模块、UI 自截在 wx_ui_shot 模块，它们也是允许的 wx TU）。
 // GTK 只为一件事而被 include：从 wx 的 wxWindow 拿 X11 Window id（gdk_x11_window_get_xid），
 // 交给 SDLWindow::wrapX11 —— 视口 surface 仍走引擎既有的窗口路径，不另造外部 surface。
 // RGL_WX_EDITOR 由 CMake 在找到 wxWidgets+GTK 时定义；未定义时本分区退化成
@@ -66,6 +66,7 @@ import rllogger;
 import editor_ui_link;  // EditorUiLink / EditorEngineState
 import external_viewport;  // ExternalViewport（ViewportSurface 的共享尺寸描述）
 import wx_input;    // wx 外壳底层桥：键位翻译 + 视口嵌入/输入转发
+import wx_ui_shot;  // UI 自截（RGL_WX_UI_SHOT；调试/自动化）
 import editor_protocol; // EditorProtocol（面板 ↔ 内核协议；wx 面板只认识它）
 
 #ifdef RGL_WX_EDITOR
@@ -76,7 +77,9 @@ namespace {
 enum : int {
 	kIdStatusTimer = wxID_HIGHEST + 1,
 	kIdEngineTimer,
+	kIdUiShotTimer,
 	kIdBackToLobby,
+	kIdStyleWindow,
 };
 
 /** 等保存完成的轮询上限（150ms × 40 = 6 秒；超时只提示，不替用户决定）。 */
@@ -157,10 +160,10 @@ private:
 	std::unique_ptr<CellStylePanel> stylePanel;  ///< 基础风格编辑页（P5 挂入外壳）
 	std::unique_ptr<ParamPanel> paramPanel;   ///< 渲染参数弹窗（“窗口”菜单）
 	wxFrame* frame = nullptr;
-	wxPanel* cellPanelHost = nullptr;         ///< 右侧面板容器
-	wxPanel* stylePanelHost = nullptr;        ///< 风格页容器
+	wxPanel* cellPanelHost = nullptr;         ///< 右侧唯一侧栏容器（不再并排第二栏）
 	wxTimer* statusTimer = nullptr;
 	wxTimer engineTimer{this, kIdEngineTimer};
+	wxTimer uiShotTimer{this, kIdUiShotTimer};  ///< UI 自截（RGL_WX_UI_SHOT；wx_ui_shot 调度）
 	wxMenuItem* backToLobbyItem = nullptr;    ///< 菜单项：会话外禁用
 	WxViewportHost viewportHost;             ///< 视口控件 + surface 嵌入 + 输入转发（wx_input）
 	// 大厅控件（会话外才存在；进会话前销毁）。
@@ -194,9 +197,9 @@ bool WxEditorApp::OnInit() {
 	}, kIdEngineTimer);
 	frame->Show(true);
 	const std::string launch = launchProjectDir();
-	if (!launch.empty() && tryOpenProject(launch, true))
-		return true;
-	showLobby();
+	if (launch.empty() || !tryOpenProject(launch, true))
+		showLobby();
+	scheduleUiShot(uiShotTimer, frame, viewportHost.window());  // RGL_WX_UI_SHOT 未设置 = 空操作
 	return true;
 }
 
@@ -216,6 +219,12 @@ void WxEditorApp::installMenuBar(bool editorMode, wxMenu* windowMenu) {
 	projectMenu->AppendSeparator();
 	projectMenu->Append(wxID_EXIT, wxString::FromUTF8("退出"));
 	menuBar->Append(projectMenu, wxString::FromUTF8("项目"));
+	if (editorMode) {
+		if (windowMenu == nullptr)
+			windowMenu = new wxMenu();
+		windowMenu->Prepend(kIdStyleWindow, wxString::FromUTF8("基础风格…"));
+		windowMenu->PrependSeparator();
+	}
 	if (windowMenu != nullptr)
 		menuBar->Append(windowMenu, wxString::FromUTF8("窗口"));
 	frame->SetMenuBar(menuBar);  // 旧菜单栏（含旧 handler 的菜单项）由 frame 删除
@@ -227,6 +236,10 @@ void WxEditorApp::bindFrameEvents() {
 	// 菜单 id 跨会话稳定：绑定一次，菜单栏随会话重建。
 	frame->Bind(wxEVT_MENU, [this](wxCommandEvent&) { requestLeaveSession(false); },
 		kIdBackToLobby);
+	frame->Bind(wxEVT_MENU, [this](wxCommandEvent&) {
+		if (stylePanel && protocol)
+			stylePanel->toggle(*protocol);
+	}, kIdStyleWindow);
 	frame->Bind(wxEVT_MENU, [this](wxCommandEvent&) { frame->Close(); }, wxID_EXIT);
 }
 
@@ -384,11 +397,11 @@ bool WxEditorApp::startSession(const std::string& projectDir, const EditorProjec
 	cellPanelHost = new wxPanel(frame, wxID_ANY);
 	cellPanel = std::make_unique<CellMapPanel>();
 	cellPanel->build(cellPanelHost, *protocol);
-	stylePanelHost = new wxPanel(frame, wxID_ANY);
-	stylePanel = std::make_unique<CellStylePanel>();
-	stylePanel->build(stylePanelHost, *protocol);
 	paramPanel = std::make_unique<ParamPanel>();
 	paramPanel->build(frame, *paramBridge);
+	// 基础风格是独立弹窗（窗口菜单开关），不再并排挤在右栏成为第二列。
+	stylePanel = std::make_unique<CellStylePanel>();
+	stylePanel->buildPopup(frame, *protocol);
 	// ParamPanel::build 把 frame 的菜单栏换成了只有“窗口”的那份：摘下来交给我们的新栏。
 	wxMenu* windowMenu = nullptr;
 	if (wxMenuBar* bar = frame->GetMenuBar(); bar != nullptr) {
@@ -400,7 +413,6 @@ bool WxEditorApp::startSession(const std::string& projectDir, const EditorProjec
 	auto* sizer = new wxBoxSizer(wxHORIZONTAL);
 	sizer->Add(viewportHost.window(), 1, wxEXPAND);
 	sizer->Add(cellPanelHost, 0, wxEXPAND);
-	sizer->Add(stylePanelHost, 0, wxEXPAND);
 	frame->SetSizer(sizer);
 	engineStarted = false;
 	probeAttempts = 0;
@@ -437,15 +449,15 @@ void WxEditorApp::stopSession() {
 	engineStarted = false;
 	if (paramPanel)
 		paramPanel->shutdown();
-	installMenuBar(false);  // 丢掉“窗口”菜单（它的 handler 指向已 shutdown 的 ParamPanel）
+	if (stylePanel) {
+		stylePanel->shutdown();
+		stylePanel.reset();
+	}
+	installMenuBar(false);  // 丢掉“窗口”菜单（它的 handler 指向已 shutdown 的 ParamPanel/stylePopup）
 	viewportHost.destroy();
 	if (cellPanelHost) {
 		cellPanelHost->Destroy();
 		cellPanelHost = nullptr;
-	}
-	if (stylePanelHost) {
-		stylePanelHost->Destroy();
-		stylePanelHost = nullptr;
 	}
 	if (frame->GetSizer() != nullptr)
 		frame->SetSizer(nullptr, true);
@@ -527,7 +539,7 @@ void WxEditorApp::RefreshStatus() {
 	}
 	cellPanel->refresh(*protocol);  // 观测快照（doc 版本/栈深/选中/状态行/拒绝原因）
 	if (stylePanel)
-		stylePanel->refresh(*protocol);  // 基础风格回显（撤销/重做/载入后跟随观测）
+		stylePanel->refresh(*protocol);  // 弹窗隐藏时 refresh 早退
 	if (paramPanel && paramBridge)
 		paramPanel->refresh(*paramBridge);  // 参数页快照（不存在的页不出现）
 }

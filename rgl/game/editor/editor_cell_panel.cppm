@@ -4,7 +4,7 @@ module;
 #include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
-#include <wx/collpane.h>
+#include <wx/notebook.h>
 #include <wx/panel.h>
 #include <wx/radiobox.h>
 #include <wx/scrolwin.h>
@@ -31,6 +31,7 @@ import rlstd;
 import editor_protocol;  // 意图 / 命令 / 观测（面板唯一的跨线程面）
 import runtime_scene;    // SceneHostPhase
 import editor_cell_panel_extra;  // 扩展区（场景/脚本/Portal/Link/摄像机/场景实体转换）
+import editor_glyph_button;      // 自绘图标按钮（模式按钮 + 命令栏；hover/tooltip）
 import control_dispatch; // ControlMode（观测里的当前模式，按钮启用/禁用按它）
 import mode_stack;       // ShellModeCommand（外壳模式命令）
 import rllogger;
@@ -70,10 +71,9 @@ namespace {
 /** 控件 id：与外壳的视口/定时器 id 错开，同一 frame 里控件事件互不抢。 */
 enum : int {
 	kCellTool = wxID_HIGHEST + 1000,
-	kCellAsset, kCellRotate, kCellScaleUp, kCellScaleDown, kCellFit,
+	kCellPages, kCellAsset, kCellRotate, kCellScaleUp, kCellScaleDown, kCellFit,
 	kCellLevelUp, kCellLevelDown, kCellDelete, kCellUndo, kCellRedo, kCellSave,
 	kCellFollow, kCellStartPlaytest, kCellStopPlaytest, kCellReturnEditor,
-
 };
 
 /** 观测里的场景相位 → 可读名。 */
@@ -104,28 +104,6 @@ T* makeWx(Args&&... args) {
 	return std::make_unique<T>(std::forward<Args>(args)...).release();
 }
 
-/**
- * 建一个可折叠分区：标题栏常驻、内容默认展开或折叠，避免低频控件常驻挤压视口。
- * @return 内容容器 sizer（调用方把控件加进去）
- */
-wxBoxSizer* section(wxWindow* parent, wxSizer* root, const char* title, bool expanded) {
-	auto* pane = makeWx<wxCollapsiblePane>(parent, wxID_ANY, wxString::FromUTF8(title),
-		wxDefaultPosition, wxDefaultSize, wxCP_DEFAULT_STYLE | wxCP_NO_TLW_RESIZE);
-	auto* content = makeWx<wxBoxSizer>(wxVERTICAL);
-	pane->GetPane()->SetSizer(content);
-	pane->Collapse(!expanded);
-	pane->Bind(wxEVT_COLLAPSIBLEPANE_CHANGED, [pane](wxCollapsiblePaneEvent&) {
-		wxWindow* window = pane->GetParent();
-		if (window == nullptr)
-			return;
-		window->Layout();
-		if (auto* scrolled = wxDynamicCast(window, wxScrolledWindow))
-			scrolled->FitInside();
-	});
-	root->Add(pane, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 4);
-	return content;
-}
-
 }  // namespace
 
 /** pimpl 的 wx 侧实现：控件指针 + 事件绑定，接口面看不到 wx 类型。 */
@@ -134,11 +112,11 @@ struct CellMapPanel::Impl {
 	wxChoice* assetChoice = nullptr;
 	wxCheckBox* follow = nullptr;
 	wxStaticText* status = nullptr;
-	wxButton* startPlaytest = nullptr;
-	wxButton* stopPlaytest = nullptr;
-	wxButton* returnEditor = nullptr;
+	wxWindow* startPlaytest = nullptr;
+	wxWindow* stopPlaytest = nullptr;
+	wxWindow* returnEditor = nullptr;
 	CellPanelExtra extra;
-	std::vector<wxButton*> commandButtons;  ///< 编辑命令按钮（含保存；试玩下整组禁用）
+	std::vector<wxWindow*> commandButtons;  ///< 自绘命令图标按钮（含保存；试玩下整组禁用）
 	std::vector<EditorAssetEntry> cachedAssets;
 	// 命令队列满等“提交当场被拒”的原因：观测里还没有它，先显示在面板自己的状态区。
 	std::string localStatus;
@@ -256,28 +234,30 @@ struct CellMapPanel::Impl {
 				.detail = result.reason, .sequence = 0});
 	}
 
-	/** 命令按钮组：旋转/缩放/适配/层/删除/撤销/重做/保存（两列；试玩下由 refresh 整组禁用）。 */
+	/** 命令图标栏：2×5 个自绘图标按钮（hover 高亮 + tooltip；试玩下整组禁用）。 */
 	void buildCommandButtons(wxWindow* parent, wxSizer* content, EditorProtocol& protocol) {
-		struct ButtonSpec { int id; const char* label; EditorCommandKind kind; };
-		const ButtonSpec specs[] = {
-			{kCellRotate, "旋转 90°", EditorCommandKind::Rotate},
-			{kCellScaleUp, "缩放 +5%", EditorCommandKind::ScaleUp},
-			{kCellScaleDown, "缩放 −5%", EditorCommandKind::ScaleDown},
-			{kCellFit, "适配占格", EditorCommandKind::Fit},
-			{kCellLevelUp, "层 +1", EditorCommandKind::LevelUp},
-			{kCellLevelDown, "层 −1", EditorCommandKind::LevelDown},
-			{kCellDelete, "删除", EditorCommandKind::DeleteSelected},
-			{kCellUndo, "撤销", EditorCommandKind::Undo},
-			{kCellRedo, "重做", EditorCommandKind::Redo},
-			{kCellSave, "保存", EditorCommandKind::Save},
+		struct ButtonSpec {
+			int id; EditorGlyph glyph; EditorCommandKind kind; const char* tooltip;
 		};
-		auto* grid = makeWx<wxGridSizer>(2, 4, 4);
+		const ButtonSpec specs[] = {
+			{kCellRotate, EditorGlyph::Rotate, EditorCommandKind::Rotate, "旋转 90°"},
+			{kCellScaleUp, EditorGlyph::ScaleUp, EditorCommandKind::ScaleUp, "缩放 +5%"},
+			{kCellScaleDown, EditorGlyph::ScaleDown, EditorCommandKind::ScaleDown, "缩放 −5%"},
+			{kCellFit, EditorGlyph::Fit, EditorCommandKind::Fit, "适配占格"},
+			{kCellLevelUp, EditorGlyph::LevelUp, EditorCommandKind::LevelUp, "层 +1"},
+			{kCellLevelDown, EditorGlyph::LevelDown, EditorCommandKind::LevelDown, "层 −1"},
+			{kCellDelete, EditorGlyph::Delete, EditorCommandKind::DeleteSelected, "删除选中摆放"},
+			{kCellUndo, EditorGlyph::Undo, EditorCommandKind::Undo, "撤销（Ctrl+Z）"},
+			{kCellRedo, EditorGlyph::Redo, EditorCommandKind::Redo, "重做（Ctrl+Y）"},
+			{kCellSave, EditorGlyph::Save, EditorCommandKind::Save, "保存文档（Ctrl+S）"},
+		};
+		auto* grid = makeWx<wxGridSizer>(2, 5, 3, 3);
 		for (const auto& spec : specs) {
-			auto* button = makeWx<wxButton>(parent, spec.id, wxString::FromUTF8(spec.label));
-			button->Bind(wxEVT_BUTTON, [this, &protocol, kind = spec.kind](wxCommandEvent&) {
-				submit(protocol, kind);
-			}, spec.id);
-			grid->Add(button, 1, wxEXPAND);
+			auto* button = createEditorGlyphButton(parent, spec.id, spec.glyph, spec.tooltip,
+				[this, &protocol, kind = spec.kind] { submit(protocol, kind); });
+			if (button == nullptr)
+				continue;
+			grid->Add(button, 0, wxALIGN_CENTER);
 			commandButtons.push_back(button);
 		}
 		content->Add(grid, 0, wxEXPAND | wxBOTTOM, 4);
@@ -289,7 +269,10 @@ struct CellMapPanel::Impl {
 		for (const char* name : kCellToolNames)
 			names.Add(wxString::FromUTF8(name));
 		tools = makeWx<wxRadioBox>(parent, kCellTool, wxString::FromUTF8("工具"),
-			wxDefaultPosition, wxDefaultSize, names, 1, wxRA_SPECIFY_COLS);
+			wxDefaultPosition, wxDefaultSize, names, 2, wxRA_SPECIFY_COLS);
+		tools->SetToolTip(wxString::FromUTF8(
+			"选择：左键拾取摆放，按住拖动 = 移动（松手落位）\n"
+			"放置建筑：左键按当前资产与足迹放到地面格"));
 		tools->SetSelection(toolIndex(protocol.intents().tool));
 		content->Add(tools, 0, wxEXPAND | wxBOTTOM, 4);
 		tools->Bind(wxEVT_RADIOBOX, [&protocol](wxCommandEvent& event) {
@@ -303,9 +286,10 @@ struct CellMapPanel::Impl {
 
 		// 资产下拉：条目由引擎装配期发布（refresh 里按变更重填），这里只先建空控件。
 		auto* row = makeWx<wxBoxSizer>(wxHORIZONTAL);
-		row->Add(makeWx<wxStaticText>(parent, wxID_ANY, wxString::FromUTF8("放置资产")),
+		row->Add(makeWx<wxStaticText>(parent, wxID_ANY, wxString::FromUTF8("资产")),
 			0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
 		assetChoice = makeWx<wxChoice>(parent, kCellAsset);
+		assetChoice->SetToolTip(wxString::FromUTF8("放置工具使用的资产（稳定 asset id；来自场景实体池）"));
 		row->Add(assetChoice, 1, wxEXPAND);
 		content->Add(row, 0, wxEXPAND | wxBOTTOM, 4);
 		assetChoice->Bind(wxEVT_CHOICE, [this, &protocol](wxCommandEvent& event) {
@@ -318,21 +302,28 @@ struct CellMapPanel::Impl {
 		}, kCellAsset);
 	}
 
-	/** 外壳模式按钮一行（进入试玩 / 停止试玩 / 返回编辑器）。 */
+	/** 模式按钮行：进入试玩 / 停止试玩 / 返回编辑器（自绘图标 + hover + tooltip）。 */
 	void buildModeRow(wxWindow* parent, wxSizer* content, EditorProtocol& protocol) {
-		struct ShellSpec { int id; const char* label; ShellModeCommand command; };
+		struct ShellSpec {
+			int id; EditorGlyph glyph; ShellModeCommand command; const char* tooltip;
+		};
 		const ShellSpec shellSpecs[] = {
-			{kCellStartPlaytest, "进入试玩", ShellModeCommand::StartPlaytest},
-			{kCellStopPlaytest, "停止试玩", ShellModeCommand::StopPlaytest},
-			{kCellReturnEditor, "返回编辑器", ShellModeCommand::ReturnToEditor},
+			{kCellStartPlaytest, EditorGlyph::Play, ShellModeCommand::StartPlaytest,
+				"进入试玩（玩法接管输入）"},
+			{kCellStopPlaytest, EditorGlyph::Stop, ShellModeCommand::StopPlaytest,
+				"停止试玩"},
+			{kCellReturnEditor, EditorGlyph::Return, ShellModeCommand::ReturnToEditor,
+				"返回编辑器模式"},
 		};
 		auto* row = makeWx<wxBoxSizer>(wxHORIZONTAL);
+		row->Add(makeWx<wxStaticText>(parent, wxID_ANY, wxString::FromUTF8("模式")),
+			0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
 		for (const ShellSpec& spec : shellSpecs) {
-			auto* button = makeWx<wxButton>(parent, spec.id, wxString::FromUTF8(spec.label));
-			button->Bind(wxEVT_BUTTON, [this, &protocol, command = spec.command](wxCommandEvent&) {
-				submitShell(protocol, command);
-			}, spec.id);
-			row->Add(button, 1, wxEXPAND | wxRIGHT, 4);
+			auto* button = createEditorGlyphButton(parent, spec.id, spec.glyph, spec.tooltip,
+				[this, &protocol, command = spec.command] { submitShell(protocol, command); });
+			if (button == nullptr)
+				continue;
+			row->Add(button, 0, wxRIGHT, 4);
 			switch (spec.command) {
 				case ShellModeCommand::StartPlaytest: startPlaytest = button; break;
 				case ShellModeCommand::StopPlaytest: stopPlaytest = button; break;
@@ -342,29 +333,32 @@ struct CellMapPanel::Impl {
 		content->Add(row, 0, wxEXPAND | wxBOTTOM, 4);
 	}
 
-	/** 建右侧紧凑分区：状态条常驻，低频内容收进折叠分区，不逐控件加四边距。 */
+	/**
+	 * 建右侧单一侧栏：顶部两级页签（编辑 / 场景·连接）+ 底部状态条。
+	 * 低频的场景/Portal/Link/相机全收进第二页的可折叠分区；基础风格是独立弹窗，
+	 * 不在侧栏并排第二列（避免两栏互相挤压/驼在一起）。
+	 */
 	void buildUi(wxWindow* parent, EditorProtocol& protocol) {
 		auto* root = makeWx<wxBoxSizer>(wxVERTICAL);
 		auto* title = makeWx<wxStaticText>(parent, wxID_ANY, wxString::FromUTF8("CellMap 编辑器"));
 		wxFont font = title->GetFont();
-		font.SetPointSize(font.GetPointSize() + 3);
+		font.SetPointSize(font.GetPointSize() + 2);
 		font.SetWeight(wxFONTWEIGHT_BOLD);
 		title->SetFont(font);
 		root->Add(title, 0, wxLEFT | wxRIGHT | wxTOP, 6);
 
-		auto* scroll = makeWx<wxScrolledWindow>(parent, wxID_ANY, wxDefaultPosition,
+		auto* pages = makeWx<wxNotebook>(parent, kCellPages);
+		auto* editPage = makeWx<wxScrolledWindow>(pages, wxID_ANY, wxDefaultPosition,
 			wxDefaultSize, wxVSCROLL);
-		scroll->SetScrollRate(0, 8);
-		auto* sections = makeWx<wxBoxSizer>(wxVERTICAL);
-		scroll->SetSizer(sections);
-		root->Add(scroll, 1, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 4);
-
-		wxBoxSizer* edit = section(scroll, sections, "编辑（工具 / 资产 / 命令 / 模式）", true);
-		buildModeRow(scroll, edit, protocol);
-		buildToolAndAsset(scroll, edit, protocol);
-		buildCommandButtons(scroll, edit, protocol);
-		follow = makeWx<wxCheckBox>(scroll, kCellFollow,
+		editPage->SetScrollRate(0, 8);
+		auto* edit = makeWx<wxBoxSizer>(wxVERTICAL);
+		editPage->SetSizer(edit);
+		buildModeRow(editPage, edit, protocol);
+		buildToolAndAsset(editPage, edit, protocol);
+		buildCommandButtons(editPage, edit, protocol);
+		follow = makeWx<wxCheckBox>(editPage, kCellFollow,
 			wxString::FromUTF8("相机跟随选中摆放"));
+		follow->SetToolTip(wxString::FromUTF8("视口相机平滑跟随当前选中的摆放"));
 		follow->SetValue(protocol.intents().followSelected);
 		edit->Add(follow, 0, wxEXPAND | wxBOTTOM, 4);
 		follow->Bind(wxEVT_CHECKBOX, [&protocol](wxCommandEvent& event) {
@@ -372,18 +366,30 @@ struct CellMapPanel::Impl {
 			intents.followSelected = event.IsChecked();
 			protocol.setIntent(intents);
 		}, kCellFollow);
-		auto* hint = makeWx<wxStaticText>(scroll, wxID_ANY, wxString::FromUTF8(
-			"左键 = 当前工具，右键拖 = 轨道，滚轮 = 缩放，WASD/方向键 = 移动。\n"
-			"选择工具按住左键拖动建筑 = 移动摆放，松手落位；放置工具按足迹落点。\n"
-			"Ctrl+Z 撤销 / Ctrl+Y 重做 / Ctrl+S 保存。"));
-		hint->SetForegroundColour(wxColour(90, 90, 90));
-		hint->Wrap(260);
+		auto* hint = makeWx<wxStaticText>(editPage, wxID_ANY, wxString::FromUTF8(
+			"左键=工具 · 右键拖=轨道 · 滚轮=缩放 · WASD=移动\n"
+			"Ctrl+Z/Y 撤销/重做 · Ctrl+S 保存"));
+		hint->SetForegroundColour(wxColour(95, 95, 95));
+		hint->SetToolTip(wxString::FromUTF8(
+			"选择工具：左键拾取/按住拖动建筑移动，松手落位\n"
+			"放置工具：左键按资产与足迹放到地面格"));
+		hint->Wrap(270);
 		edit->Add(hint, 0, wxEXPAND | wxTOP, 4);
+		editPage->FitInside();
+		pages->AddPage(editPage, wxString::FromUTF8("编辑"), true);
 
-		extra.build(scroll, sections, protocol);
-		scroll->FitInside();
+		auto* extraPage = makeWx<wxScrolledWindow>(pages, wxID_ANY, wxDefaultPosition,
+			wxDefaultSize, wxVSCROLL);
+		extraPage->SetScrollRate(0, 8);
+		auto* extraRoot = makeWx<wxBoxSizer>(wxVERTICAL);
+		extraPage->SetSizer(extraRoot);
+		extra.build(extraPage, extraRoot, protocol);
+		extraPage->FitInside();
+		pages->AddPage(extraPage, wxString::FromUTF8("场景 / 连接"), false);
+		root->Add(pages, 1, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 4);
 
 		status = makeWx<wxStaticText>(parent, wxID_ANY, wxString::FromUTF8("引擎启动中…"));
+		status->SetForegroundColour(wxColour(60, 60, 60));
 		root->Add(status, 0, wxEXPAND | wxALL, 6);
 		parent->SetSizer(root);
 		parent->SetMinSize(wxSize(300, -1));
@@ -415,7 +421,7 @@ void CellMapPanel::refresh(EditorProtocol& protocol) {
 	impl->tools->Enable(editing);
 	impl->assetChoice->Enable(editing);
 	impl->follow->Enable(editing);
-	for (wxButton* button : impl->commandButtons)
+	for (wxWindow* button : impl->commandButtons)
 		button->Enable(editing);
 	impl->startPlaytest->Enable(editing);
 	impl->stopPlaytest->Enable(!editing);

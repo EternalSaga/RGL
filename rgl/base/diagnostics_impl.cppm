@@ -164,6 +164,80 @@ static uint32_t readRpcPort(const LuaTable& root, DiagnosticsKeyTrace& trace) {
 }
 
 /**
+ * 绑定地址是否是合法 IPv4 点分四段（每段 1..3 位、≤255）。
+ * @param host 候选文本
+ * @return true = 可交给 httplib bind
+ */
+static bool isValidIpv4(std::string_view host) {
+	int parts = 0;
+	size_t i = 0;
+	while (i < host.size()) {
+		int value = 0;
+		int digits = 0;
+		while (i < host.size() && host[i] >= '0' && host[i] <= '9') {
+			value = value * 10 + (host[i] - '0');
+			++i;
+			++digits;
+		}
+		if (digits == 0 || digits > 3 || value > 255)
+			return false;
+		++parts;
+		if (i == host.size())
+			break;
+		if (host[i] != '.')
+			return false;
+		++i;
+	}
+	return parts == 4;
+}
+
+/**
+ * 主机名白名单判据（ASCII 字母/数字/`.`/`-`，首尾不是分隔符，长度 ≤253）。
+ * 故意不放 `:`：IPv6 字面量不在本配置键的支持面（写了 = 明确回落 loopback 并告警）。
+ */
+static bool isValidHostname(std::string_view host) {
+	if (host.empty() || host.size() > 253)
+		return false;
+	for (const char c : host) {
+		const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+			|| (c >= '0' && c <= '9') || c == '.' || c == '-';
+		if (!ok)
+			return false;
+	}
+	return host.front() != '.' && host.front() != '-' && host.back() != '.'
+		&& host.back() != '-';
+}
+
+/**
+ * rpc_host 解析：缺省 = 127.0.0.1（旧行为）；非法值 = 明确告警 + 回落 loopback。
+ *
+ * 为什么非法不 fail-fast：调试面的配置笔误不应让引擎起不来（与 rpc_port 同口径）；
+ * 但**必须告警并回显实际值**，否则"以为绑了 0.0.0.0、其实还在 loopback"是典型假绿。
+ * @param root 配置根表
+ * @param trace 键轨迹
+ * @return 合法绑定地址
+ */
+static std::string readRpcHost(const LuaTable& root, DiagnosticsKeyTrace& trace) {
+	trace.read.emplace_back("rpc_host");
+	std::optional<std::string> value = root["rpc_host"].asString();
+	if (!value || value->empty())
+		return "127.0.0.1";
+	// 纯数字+点 = 只按 IPv4 判（否则 "999.1.1.1" 会从主机名白名单蒙混过关）。
+	bool numericDotted = value->find('.') != std::string::npos;
+	for (const char c : *value) {
+		if ((c < '0' || c > '9') && c != '.') {
+			numericDotted = false;
+			break;
+		}
+	}
+	if (isValidIpv4(*value) || (!numericDotted && isValidHostname(*value)))
+		return *value;
+	if (auto* logger = RLLogger::getInstance())
+		logger->error("diagnostics: rpc_host='{}' 不是合法 IPv4/主机名，回落 127.0.0.1", *value);
+	return "127.0.0.1";
+}
+
+/**
  * 探针表数值字段读取（缺省回落默认；同 picking_probe 解析惯例）。
  * @param t 探针子表
  * @param k 字段名
@@ -259,6 +333,7 @@ static void applyScalarGates(const LuaTable& root, DiagnosticsConfig& cfg,
 	// checkMigratedShadowKeys 启动失败。
 	cfg.rpc = readBool("rpc", cfg.rpc);
 	cfg.rpcPort = readRpcPort(root, trace);
+	cfg.rpcHost = readRpcHost(root, trace);
 	cfg.faultPoll = readBool("fault_poll", cfg.faultPoll);
 	cfg.gpuavCompat = readBool("gpuav_compat", cfg.gpuavCompat);
 	cfg.heapSlotAudit = readBool("heap_slot_audit", cfg.heapSlotAudit);
@@ -425,7 +500,7 @@ struct GateEcho {
  * tests/test_scene_config.cppm 的覆盖率护栏拦下（解析器读了而表里没有 → 红）。
  * 哨兵值出可读文本：texel_canary MAX = "off"、camera_probe.key 0 = "none"。
  */
-const std::array<GateEcho, 38> kGateEcho{{
+const std::array<GateEcho, 39> kGateEcho{{
 	{"no_vvl", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.noVvl); }},
 	{"no_hdr", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.noHdr); }},
 	{"no_present", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.noPresent); }},
@@ -451,6 +526,7 @@ const std::array<GateEcho, 38> kGateEcho{{
 	// loader 自己那行（shadow_config_impl 打印 mode / izb.on / 各档数值）。
 	{"rpc", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.rpc); }},
 	{"rpc_port", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.rpcPort); }},
+	{"rpc_host", [](const DiagnosticsConfig& c) { return c.rpcHost; }},
 	{"fault_poll", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.faultPoll); }},
 	{"gpuav_compat", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.gpuavCompat); }},
 	{"heap_slot_audit", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.heapSlotAudit); }},

@@ -44,6 +44,7 @@ import vk_device;         // DeviceContext
 import vk_swapchain;      // Swapchain
 import vk_resources;      // Resources（场景槽作用域）
 import vulkan_window;     // PreWindow（SceneWorldIo 成员）
+import :rpc;              // AppRpc（app 持久的 RPC 运行时：插件宿主 + provider 单槽 + /quit）
 import rllogger;
 
 namespace RGL {
@@ -237,6 +238,7 @@ struct SceneIntentSource {
 	std::shared_ptr<EditorProtocol> protocol;
 	std::shared_ptr<EditorUiLink> ui;
 	std::shared_ptr<SceneActivationMailbox> mailbox;  ///< 玩法/脚本侧车道（可空）
+	std::atomic<bool>* appQuit = nullptr;  ///< app 级 RPC /quit 旗标（可空；与外壳/探针同一条退出路）
 	SceneProbe probe;
 
 	/** 推进一拍（只有探针有拍）。 */
@@ -266,9 +268,10 @@ struct SceneIntentSource {
 		}
 		return intent;
 	}
-	/** @return 外壳停止 / 探针 quit */
+	/** @return 外壳停止 / 探针 quit / app 级 RPC /quit */
 	[[nodiscard]] bool quitRequested() const {
-		return (ui && ui->stopRequested.load()) || probe.quitRequested();
+		return (ui && ui->stopRequested.load()) || probe.quitRequested()
+			|| (appQuit != nullptr && appQuit->load());
 	}
 };
 
@@ -370,10 +373,25 @@ class SceneHost {
 		const EngineLaunchOptions& options)
 	: instance(instance), device(device), swapchain(swapchain), resources(resources),
 	  globals(globals), pre(pre), options(options),
-	  source{options.editorProtocol, options.editorUi, mailbox, SceneProbe(probeSpec())} {}
+	  source{options.editorProtocol, options.editorUi, mailbox, &rpc.quitFlag(),
+		  SceneProbe(probeSpec())} {}
 
-	/** 宿主主循环：初始场景 → 换场/卸载/退出直到 AppExit / 外壳停止 / 探针 quit / 错误。 */
+	/**
+	 * 宿主入口：先起 app 持久的 RPC 子系统，再跑场景循环，最后停机。
+	 * RPC 是可选调试面：门关 / 插件缺失 / bind 失败都只降级，不影响场景循环。
+	 */
 	int run() {
+		rpc.start();
+		const int rc = runLoop();
+		// 声明序：rpc 先于持久设备层构造、后于它析构；这里显式 stop 让插件线程
+		// 在 Resources/设备回收之前收口（stop 幂等）。
+		rpc.stop();
+		return rc;
+	}
+
+  private:
+	/** 宿主主循环：初始场景 → 换场/卸载/退出直到 AppExit / 外壳停止 / 探针 quit / 错误。 */
+	int runLoop() {
 		prepareInitialScene();
 		for (;;) {
 			if (!prepared && !waitForSceneCommand())
@@ -389,7 +407,6 @@ class SceneHost {
 		}
 	}
 
-  private:
 	/** 初始场景 = 启动期已解析配置；经状态机记成第一代（不额外打日志 = 默认路径日志不变）。 */
 	void prepareInitialScene() {
 		prepared = PreparedScene{.configs = globals, .label = globals.scene.sceneProfileName};
@@ -409,6 +426,8 @@ class SceneHost {
 			.swapchain = swapchain,
 			.resources = resources,
 			.sceneMailbox = mailbox,
+			.rpcSetProvider = rpc.providerSetter(),
+			.rpcPoll = rpc.poller(),
 			.frameBoundaryLeave = [this] { return frameBoundary(); },
 			.onSceneReady = [this, announce] { sceneReady(announce); },
 		};
@@ -451,6 +470,7 @@ class SceneHost {
 	 * @return true = 有一条已接受意图，帧循环应正常收尾退出
 	 */
 	bool frameBoundary() {
+		rpc.noteFrame();  // app 级帧计数（/quit 在无场景世界时的回包读数）
 		source.tick();
 		if (auto intent = source.take(state.snapshot()))
 			static_cast<void>(state.submit(std::move(*intent)));
@@ -527,6 +547,7 @@ class SceneHost {
 	 */
 	bool waitForSceneCommand() {
 		for (;;) {
+			rpc.poll();  // 空场景也保持 app 层 RPC 可用（/quit 等），不依赖已销毁的 registry
 			source.tick();
 			if (source.quitRequested())
 				return false;
@@ -569,6 +590,8 @@ class SceneHost {
 	const PreWindow& pre;
 	const EngineLaunchOptions& options;
 	std::shared_ptr<SceneActivationMailbox> mailbox = std::make_shared<SceneActivationMailbox>();
+	// app 持久的 RPC 子系统：跨场景世界存活；场景只登记/注销 provider。
+	AppRpc rpc;
 	SceneIntentSource source;
 	RuntimeSceneState state;
 	std::optional<PreparedScene> prepared;

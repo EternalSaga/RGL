@@ -1,7 +1,14 @@
+/**
+ * debug_rpc —— RPC 的**纯值类型**（rlbase，零设备、零 HTTP）。
+ *
+ * 传输实现已迁出引擎库：HTTP 服务器住在 `plugins/rpc/plugin`（独立动态库 `rglrpc`），
+ * 宿主侧队列 / 超时 / 停机结算住在 `plugins/rpc/host`（支持库 `rlrpc_host`）。本模块只留
+ * 请求 / 应答 / 响应句柄与场景 provider 三件跨层共享的值类型，因此
+ * **httplib 不再出现在 rlbase / rlframe 的任何 TU 里**。
+ */
 export module debug_rpc;
 
 import rlstd;
-import rpc_schema_generated;  // RpcRouteId（注册期绑进 handler 闭包，等待侧据此取该端点超时）
 
 namespace RGL {
 
@@ -23,7 +30,7 @@ export struct RpcReply {
  *
  * 幂等性由 promise 语义保证：重复 resolve 抛 `promise_already_satisfied` 就地吞掉；
  * 持有方析构而未兑现 = 等待方拿 `broken_promise` 兜底（HTTP 侧转 503）；
- * `DebugRpcServer::stop()` 会主动把所有未兑现请求结算成 503，正常停机不等超时。
+ * `RpcHost::stop()`（plugins/rpc/host）会主动把所有未兑现请求结算成 503，正常停机不等超时。
  */
 export class RpcResponder {
   public:
@@ -60,73 +67,22 @@ export class RpcResponder {
 };
 
 /**
- * loopback HTTP 调试通道（Phase 10b 批 11b.2；git:docs/archive/phase10b_plan.md §4 批 11b.2）。
+ * 场景作用域 RPC provider（由 `debug_rpc_exec` 的场景装配产出，app 持久的宿主调用它）。
  *
- * **纯传输层**：只负责收请求 / 入队 / 超时与停机结算，不认识 registry、Vulkan、
- * 也不解析 JSON（协议执行 + 装配在 `debug_rpc_exec` 模块的 applier 里，同
- * ConfigReloadHook / PickingHook 函数注入模式——本模块**不 import ecs**）。
+ * `apply` = 协议分发；`settle` = 每帧帧首结算跨帧端点（/shot /readback /gt-direct /
+ * decorate / graph REST）；`shutdown` = 场景卸载前把在途应答结算成 503（随后 app 注销
+ * provider，保证回调不再持有悬空的 registry/renderer）。
  *
- * 线程模型：httplib 连接线程收包 → [mutex] 队列 + `future.wait_for(超时)` →
- * 渲染线程 `poll()`（挂在 ConfigReloadHook 帧边界）drain 队列喂 applier →
- * applier 兑现 responder → HTTP 线程拿到应答。**registry 只在渲染线程被碰**。
- *
- * 生命周期：`start()` 前必须先 `setApplier()`；`stop()` 幂等（析构兜底）。
- * 门控在调用方（`diagnostics.rpc`，默认关 = 不构造，零行为变化）。
+ * 为什么是纯值结构而不是接口类：它跨 rlframe（产出方）与 app（注册方）两个模块边界，
+ * 成员只有标准库回调，不需要虚表或 ABI 约定；空 = 未注册。
  */
-export class DebugRpcServer {
-  public:
-	/** 帧边界执行器（渲染线程调用）：解析请求 → 套用 → 兑现 responder（可留到下帧）。 */
-	using Applier = std::function<void(const RpcRequest&, RpcResponder)>;
+export struct RpcProvider {
+	std::function<void(const RpcRequest&, RpcResponder)> apply;  ///< 分发一次请求
+	std::function<void()> settle;    ///< 帧首结算（可空）
+	std::function<void()> shutdown;  ///< 注销前结算在途请求（可空）
 
-	/** 默认构造 = 空壳（`impl` 已建、未 `start()`：无监听、请求不进队）。 */
-	DebugRpcServer();
-	/** 析构兜底 = stop()（异常路径不泄漏监听线程）。 */
-	~DebugRpcServer();
-
-	/** 禁拷贝（持有监听线程与队列，进程内唯一端点）。 */
-	DebugRpcServer(const DebugRpcServer&) = delete;
-	/** @see 禁拷贝 */
-	DebugRpcServer& operator=(const DebugRpcServer&) = delete;
-
-	/**
-	 * 绑定端口 + 起监听线程（bind 同步做，故返回值可信）。
-	 * @param host 绑定地址（调试面恒 loopback 127.0.0.1）
-	 * @param port 端口（configs diagnostics.lua rpc_port）
-	 * @return false = bind 失败（端口占用/无权限）→ 调用方日志降级关，不崩
-	 */
-	bool start(std::string host, int port);
-
-	/** 停机（幂等）：未兑现请求全 503 → 关监听 → join 线程。正常路径帧循环后显式调用。 */
-	void stop();
-
-	/**
-	 * 帧边界挂点（ConfigReloadHook 组合链，渲染线程）：drain 队列 → applier 逐条喂。
-	 * 空队列 = 零开销。**applier 未装配时请求直接 503**（不入队悬挂）。
-	 */
-	void poll();
-
-	/**
-	 * 执行器装配（`start()` 之前；缺省空 = 全部请求 503）。
-	 * @param applier 帧边界回调（捕获 registry/资产表/渲染器由调用方负责存活）
-	 */
-	void setApplier(Applier applier);
-
-	/** @return 监听线程是否在跑（stop 后 = false）。 */
-	[[nodiscard]] bool running() const;
-
-  private:
-	/** 传输层实现体（httplib 服务 + 队列 + 未兑现登记；只在 impl 单元可见）。 */
-	struct Impl;
-	std::unique_ptr<Impl> impl;  // pimpl：httplib 头只活在 impl 单元 GMF
-
-	/**
-	 * HTTP 线程侧等待（`start()` 注册的 handler 唯一实体）：入队 → 等 applier 兑现。
-	 * 超时 = 该端点在能力清单里登记的那一档（到点撤单 + 504）；停机/无执行器 → 503。
-	 * @param request 原始请求（方法 / 路径 / 体）
-	 * @param route 命中的路由身份（注册期从生成表绑进闭包）
-	 * @return 应答载荷（状态码 + JSON 体；HTTP 线程据此写响应）
-	 */
-	RpcReply awaitReply(const RpcRequest& request, RpcRouteId route);
+	/** @return true = 至少能分发请求 */
+	[[nodiscard]] explicit operator bool() const { return static_cast<bool>(apply); }
 };
 
 }  // namespace RGL

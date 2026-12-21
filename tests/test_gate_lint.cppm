@@ -172,7 +172,7 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	for (const auto& k : runtimeConfigKnownKeys())
 		if (k.starts_with("meshlet."))
 			meshletKeys.push_back(k);
-	CHECK(rules.size() == 56u);       // 截图通路收敛：G-buffer 直读门那条 error 规则随配置面一起删
+	CHECK(rules.size() == 58u);       // 截图通路收敛：G-buffer 直读门那条 error 规则随配置面一起删
 	                                  // +1 = 债-140 §27 meshlet.mdi_shadow_direct 跨键宿主残留行
 	                                  // +1 = 债-178 contact_shadow **rt 档**蕴含 rtgi.enabled 的 warn 行
 	                                  // +1 = ★18-B2 meshlet.shadow_lod_near 跨键宿主残留行（宿主第二脚
@@ -190,7 +190,7 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	                                  // point_shadow_policy 11 枚 = I2 Phase 1a 的 10 字段 + overrides；
 	                                  // meshlet 块 9 枚 = N10 P2 shadow_proxy + 债-140 §27 mdi_shadow_direct
 	                                  // + ★18-B2 shadow_lod_near）
-	CHECK(echo.size() == 38u);
+	CHECK(echo.size() == 39u);
 	CHECK(shadowEcho.size() == 27u);  // 14 → 15 债-178 contact_shadow → 16 point_shadows（顶层两档枚举）
 	                                  // → 27 I2 Phase 1a（point_shadow_policy 11 枚；point_shadows 本身仍是同一枚键）
 	CHECK(meshletKeys.size() == 11u); // 整块 11 枚（债-106 红线：接管整块 = 一枚都不能少；
@@ -210,7 +210,8 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	// 去重门数钉在「独立行 ∪ 块条目」的并集上（= 三方来源键数之和）。
 	std::vector<std::string> unionGates = rules;
 	unionGates.insert(unionGates.end(), blockKeys.begin(), blockKeys.end());
-	CHECK(distinctGateCount(unionGates) == 76u);  // +1 = meshlet.mdi_shadow_direct（债-140 §27）；+1 = contact_shadow（债-178）
+	CHECK(distinctGateCount(unionGates) == 77u);  // +1 = meshlet.mdi_shadow_direct（债-140 §27）；+1 = contact_shadow（债-178）
+	                                              // +1 = rpc_host（诊断门回显新增；两条规则同键去重后 +1）
 	                                              // +1 = gpu_frame_overlap（在飞帧 I 批新增的独立门）
 	                                              // +1 = meshlet.shadow_lod_near（★18-B2；块条目与残留行同名，去重后只 +1）
 	                                              // +1 = point_shadows（顶层键新增独立 warn 行）
@@ -378,7 +379,7 @@ TEST_CASE("gate_lint warn 组：cull_replay 非 gpu_sync × dgc_static（DGC exe
 	}
 }
 
-TEST_CASE("gate_lint warn 组：dgc_static 能力不符 / imgui×headless / rpc_port 孤儿") {
+TEST_CASE("gate_lint warn 组：dgc_static 能力不符 / imgui×headless / rpc_port·rpc_host 孤儿与暴露") {
 	const auto noLight = passesOfNoLightGraph();
 	{  // dgc_static：设备无 static 能力 = warn；能力齐 = 不喊（判据只看能力，不看厂商）
 		DiagnosticsConfig c;
@@ -409,6 +410,22 @@ TEST_CASE("gate_lint warn 组：dgc_static 能力不符 / imgui×headless / rpc_
 			== nullptr);
 		DiagnosticsConfig c3;
 		c3.rpc = true;  // 默认端口 + rpc 开 = 完全合法
+		CHECK(lint(c3, noLight, kHappyEnv, kShadowNoLight).empty());
+	}
+	{  // rpc_host：rpc=off 且偏离 loopback = 孤儿 warn；rpc 开且非 loopback = 暴露 warn；默认合法
+		DiagnosticsConfig c;
+		c.rpcHost = "0.0.0.0";
+		const auto off = lint(c, noLight, kHappyEnv, kShadowNoLight);
+		REQUIRE(find(off, "rpc_host") != nullptr);
+		CHECK(find(off, "rpc_host")->message.find("rpc=off") != std::string::npos);
+		DiagnosticsConfig c2;
+		c2.rpc = true;
+		c2.rpcHost = "192.168.1.20";
+		const auto on = lint(c2, noLight, kHappyEnv, kShadowNoLight);
+		REQUIRE(find(on, "rpc_host") != nullptr);
+		CHECK(find(on, "rpc_host")->message.find("loopback") != std::string::npos);
+		DiagnosticsConfig c3;
+		c3.rpc = true;  // 默认 loopback
 		CHECK(lint(c3, noLight, kHappyEnv, kShadowNoLight).empty());
 	}
 }

@@ -620,7 +620,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/input_probe.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/param_registry.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/debug_rpc.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/debug_rpc_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/rpc_api.cppm"  # RPC 宿主↔动态插件窄 ABI 契约（纯 POD；httplib 只活在 plugins/rpc/plugin）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/debug_rpc_burst.cppm"  # /shotburst 协议判据（形状解析 + 绝对帧号锚点裁决，零设备）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/debug_rpc_shape.cppm"  # RPC 请求形状校验（消费 rpc_schema.lua 生成表；零设备）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/debug_rpc_payload.cppm"  # RPC 应答形状闸 + 参数页↔JSON 编解码（零设备）
@@ -942,6 +942,7 @@ set(RGL_EDITOR_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/mesh_cell_overlay.cppm"  # 画面内三向箭头/辅助线的**中性绘制原语构建**（mesh_cell_overlay）——只读 EditorUiLink 发布量产出 OverlayFrame，不 include ImGui/不建窗口；game/editor 的 editor::imgui::makeOverlayDraw 负责画，app 只注册（rgl/app 零 ImGui.h）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_imgui.cppm"  # 编辑器 ImGui 包装模块（rleditor: game/editor，命名空间 RGL::editor::imgui）：ImGui 宿主 Layer + 中性 OverlayFrame → ImDrawList 的 makeOverlayDraw。所有编辑器 ImGui 依赖收在这一个包装命名空间里（未来 HUD 另立 hud::imgui）；裸用 ImGui 由 imgui_namespace_checks 拦截。
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_imgui_impl.cppm"  # editor_imgui 实现分区：imgui.h / SDL3 / Vulkan 后端的唯一 GMF include 面；内核四库与 rlgame 都不链接 imgui。
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_glyph_button.cppm"  # 编辑器侧栏自绘图标按钮（rleditor: game/editor；模式按钮 + 命令栏的 22×22 线性图标，hover/tooltip，无外部贴图；无 wx 构建空实现）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_cell_panel.cppm"  # CellMap 编辑器 wx 面板（rleditor: game/editor；原 app/main_cell_panel）：pimpl 藏 wx 类型，只经 EditorProtocol 说话；app 的 main_wx 只负责窗口/视口/输入/引擎线程。
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_cell_panel_extra.cppm"  # CellMap 面板扩展区（场景/脚本/Portal/Link/摄像机覆盖/场景实体转换；自 editor_cell_panel 拆出守 500 代码行；pimpl 藏 wx）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_cell_style_panel.cppm"  # P4 CellMap 基础风格编辑页（rleditor：wx pimpl + EditorProtocol submitStyle FIFO；无 wx 编译为空实现）。判据 = tests/test_editor_protocol.cppm / mesh_cell_* 系列
@@ -984,6 +985,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_probe.cppm"  # P2b-2b：CellMap 无头验收脚本（main:cell_map_probe）——RGL_EDITOR_PROBE 四段 cell-* 脚本 + 每步 doc/view 发布与验收日志；与旧网格探针互不依赖（不 import Probe/ProbeStep/driveProbe），P2b-2c 删旧时零牵动
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_play.cppm"  # P3-play：村庄试玩的**引擎接线**分区（main:play）——play.lua 存在性开关 + 严格解析、池槽→实体、挂 AnimationState、每帧写主角 Transform、E 交互换宝箱 clip、postCamera 帧槽（既有槽则串接不覆盖）。拆的判据 = 生命周期阶段 + 职责：规则住 rlgame 的 mesh_play（纯值，可离线钉），本分区只做「配置→ECS 事实→帧槽」；失效形态是「接线时序/池认不出/组件没挂上/帧槽被占」，与「判错一格」不同轴。无 play.lua = 一行都不做（village / mesh_cell 旧锚逐字节不变就是这条的判据）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_audio.cppm"  # 音频生命周期挂载点分区（main:audio）：audio.lua 门关零副作用；经 audio_host 挂载动态库插件、把 GameEventQueue/AudioHost 放进 ctx 并把更新串到 postCamera 尾部（必须在 wirePlay 之后，同帧玩法事件→音频）。失效形态 = 动态库/设备/文件失败时回滚不挂载，不阻断游戏与渲染
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rpc.cppm"  # RPC 生命周期分区（main:rpc）：app 持久的插件宿主 + 场景 provider 单槽 + /quit 分流；diagnostics.rpc 门关零 dlopen/零线程。从 main:scene_host 拆出 = 它已顶 500 行护栏，且这是独立职责（跨场景调试面 vs 场景记账/裁决）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_mode.cppm"  # 模式宿主（main:mode）：持 ModeStack + ControlDispatcher，帧边界 drain 协议的外壳模式命令（进入/停止试玩、返回编辑器）→ dispatcher 准入 → Start 前查已装载 PlayScript → 应用栈 → 发布模式观测 → 清本帧 InputActions → 退出试玩时 PlayScript::reset 丢弃运行态。拆的判据 = 职责（模式事实的接线 vs 编辑器交互驱动 main:cell_map_ui vs wx 控件 game/editor/editor_cell_panel）；无 EditorProtocol 的路径不创建它，行为不变
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_imgui_wiring.cppm"  # P2b-2d：编辑器 ImGui 宿主装配分区（main:imgui_wiring）——InputFilter.consume / Renderer 帧末钩子 / 编辑器叠加层绘制回调；宿主实现与三向箭头绘制在 game/editor 的 editor_imgui（editor::imgui），app 只接线、零 ImGui 类型
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wx.cppm"  # wxWidgets 外壳分区（wxFrame + 视口 + 操作面板 + 引擎线程）；无 wx 构建时退化成拒绝入口
@@ -991,6 +993,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland_iface.cppm"  # 原生 Wayland 视口桥接口分区（WaylandViewport / WaylandHost 声明，零 GTK 头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_wayland_impl.cppm"  # 原生 Wayland 视口桥实现分区（GTK Wayland 头只在本 GMF）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_input.cppm"  # wx 键码 → SDL 键码 + 事件投递（wx 外壳专用）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/wx_ui_shot.cppm"  # wx UI 自动截图（RGL_WX_UI_SHOT → 顶层控件 gtk_widget_draw → PNG + 视口矩形 sidecar；自 wx_input 按职责拆出守 500 行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlets.cppm"   # ★1-a1i：簇区间表装配（★1-a1 挂号 ①：装配接线不再塞 main_scene）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_mdi.cppm"   # ★M-1a/b：阴影段真 MDI 行表的接线分区（行表 GPU buffer 分配 + 条目烘焙与回填），自 main:meshlets 拆出（拆前 main:meshlets 460/500；判据 = 源码里 ★M-1a 那条分隔线本就把这块自成一段，四个函数不引用该分区任何文件内符号，与「簇 buffer 环 + 逐簇条目」的事实面不重叠）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_tables.cppm"  # ★18-B2：簇轴「建表半区」分区（区间表 + 阴影 LOD 表），自 main_meshlets 拆出（500 行红线）
@@ -1337,7 +1340,7 @@ target_sources(rgl PUBLIC
     FILE_SET CXX_MODULES
     FILES ${RGL_APP_MODULE_SOURCES}
 )
-target_link_libraries(rgl PRIVATE rlframe rlgame rleditor rlaudio_host)
+target_link_libraries(rgl PRIVATE rlframe rlgame rleditor rlaudio_host rlrpc_host)
 target_compile_features(rgl PRIVATE cxx_std_23)
 if(RGL_WX_EDITOR_AVAILABLE)
     # wx::core / wx::base（vcpkg 的 wxWidgetsConfig.cmake）+ GTK3（只取 GDK X11 的 XID）

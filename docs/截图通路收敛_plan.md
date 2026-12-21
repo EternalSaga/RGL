@@ -46,7 +46,7 @@ RPC 产物顶得住逐位判据。⚠ 这条结论**只覆盖静态档**：带�
 | 指定输出文件名 | ✅ `/shot {"file"}`、burst `dir`+`prefix` | `:308-310`、`:396-398` |
 | G-buffer 通道回读 | ✅ `/shot {"gbuf":N}`，**且不写死出图名**（llm 档写死 `gbuffer_{N}.png` 并忽略 `llm_shot.file`） | `:311-313` vs llm_debug_impl.cppm:256-257 |
 | 具名附件回读（`object_id`/`taa_out`） | ✅ **RPC 独有**，llm 路根本没有 attachment 入口 | `:316-331`；llm_debug_impl.cppm:260-263 自陈 |
-| headless 可用 | ✅ 且比文档更强：`wireDebugRpc` 只门 `diagnostics.rpc`，帧边界挂点在 hook 缺失时自己 emplace | `:690`、`:710-718` |
+| headless 可用 | ✅ 且比文档更强：`makeSceneRpcProvider` + `AppRpc` 只门 `diagnostics.rpc`，帧边界挂点在 hook 缺失时自己 emplace | `:690`、`:710-718` |
 | 干净退出 | ✅ `/quit` 走与用户关窗**完全同一条**路径 | `:504-508` |
 | **无客户端即可跑** | ❌ **补不了**，这是 RPC 的结构性属性 | 见 §4 |
 
@@ -109,7 +109,7 @@ RPC 产物顶得住逐位判据。⚠ 这条结论**只覆盖静态档**：带�
 ## 4. 🔴 已知代价（明确接受，不许假装能补齐）
 
 1. **"无客户端即可跑"永久失去。** `just smoke` 从"零依赖一把梭"变成多一个端口、
-   多一类"RPC 没起来"失败模式、多一条端口探测红线（`debug_rpc_impl.cppm:117-137`：
+   多一类"RPC 没起来"失败模式、多一条端口探测红线（`plugins/rpc/plugin/rpc_plugin.cppm`（端口探测）：
    `SO_REUSEPORT` 会让多实例**静默共存**，所以 bind 前必须探测）。
 2. **窗口模式下"隐藏窗 + 任意尺寸"无 RPC 等价端点**（`/resize` 明确 headless-only）。
    可用已有键复现（`win_size` + `show_after ≥ 0`，二者与 llm 共享同一 `hidden` 开关），

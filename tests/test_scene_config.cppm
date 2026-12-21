@@ -3048,6 +3048,27 @@ TEST_CASE("diagnostics：数值门负数=关哨兵（texel_canary=−1→MAX、f
 	}
 }
 
+TEST_CASE("diagnostics：rpc_host 合法 IPv4/主机名原样，非法值明确回落 loopback") {
+	{
+		TempLua f("dg_rpc_host_any", "return { rpc_host = \"0.0.0.0\" }\n");
+		CHECK(loadDiagnosticsConfig(f.pathStr())->rpcHost == "0.0.0.0");
+		TempLua g("dg_rpc_host_name", "return { rpc_host = \"localhost\" }\n");
+		CHECK(loadDiagnosticsConfig(g.pathStr())->rpcHost == "localhost");
+		TempLua h("dg_rpc_host_lan", "return { rpc_host = \"192.168.1.20\" }\n");
+		CHECK(loadDiagnosticsConfig(h.pathStr())->rpcHost == "192.168.1.20");
+	}
+	{  // 非法（越界段 / 空白 / 空串 / IPv6 字面量）一律回落 loopback，但不 fail-fast。
+		TempLua f("dg_rpc_host_bad", "return { rpc_host = \"999.1.1.1\" }\n");
+		CHECK(loadDiagnosticsConfig(f.pathStr())->rpcHost == "127.0.0.1");
+		TempLua g("dg_rpc_host_space", "return { rpc_host = \" 127.0.0.1\" }\n");
+		CHECK(loadDiagnosticsConfig(g.pathStr())->rpcHost == "127.0.0.1");
+		TempLua h("dg_rpc_host_empty", "return { rpc_host = \"\" }\n");
+		CHECK(loadDiagnosticsConfig(h.pathStr())->rpcHost == "127.0.0.1");
+		TempLua i("dg_rpc_host_v6", "return { rpc_host = \"::1\" }\n");
+		CHECK(loadDiagnosticsConfig(i.pathStr())->rpcHost == "127.0.0.1");
+	}
+}
+
 TEST_CASE("diagnostics：rpc_port 越界回落 8788（0/70000），合法值原样；bool 门双向可写（解析是活的）") {
 	{
 		TempLua f("dg_port0", "return { rpc_port = 0 }\n");
@@ -3217,8 +3238,8 @@ return {
 	auto r = loadDiagnosticsConfig(f.pathStr(), &trace);
 	REQUIRE(r.has_value());
 	const auto echo = diagnosticsEchoKeys();
-	CHECK(echo.size() == 38u);            // 钉死门数：加门不更新回显表 → 这里先红
-	CHECK(trace.read.size() == 38u);      // 解析器恰好读一遍（重复读 = 记录点放错层）
+	CHECK(echo.size() == 39u);            // 钉死门数：加门不更新回显表 → 这里先红
+	CHECK(trace.read.size() == 39u);      // 解析器恰好读一遍（重复读 = 记录点放错层）
 	for (const auto& k : echo)
 		CHECK(containsKey(trace.read, k));    // 回显有而解析器不读 = 陈旧键
 	for (const auto& k : trace.read)
@@ -3307,8 +3328,8 @@ TEST_CASE("diagnostics 回显 describe：全默认 = 空串；改动只列改动
 	CHECK(s.find("no_vvl") == std::string::npos);       // 未动的门不出现
 	CHECK(s.find("texel_canary") == std::string::npos); // 未动的哨兵门不出现
 	const std::string all = describeAllDiagnosticsGates(d);
-	// 全量表 = 38 段 `k=v`（空格分隔），抽查首、中、尾与两个特殊格式条目
-	CHECK(std::ranges::count(all, '=') == 38);
+	// 全量表 = 39 段 `k=v`（空格分隔），抽查首、中、尾与两个特殊格式条目
+	CHECK(std::ranges::count(all, '=') == 39);
 	CHECK(all.find("no_vvl=false") != std::string::npos);
 	CHECK(all.find("cull_replay=cpu") != std::string::npos);
 	CHECK(all.find("fault_poll=false") != std::string::npos);  // device fault masked 轮询门
