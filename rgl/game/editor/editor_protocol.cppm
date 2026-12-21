@@ -208,6 +208,10 @@ export struct EditorObservation {
 	std::vector<CellLink> links;     ///< 当前 doc 的 links（canonical 序）
 	std::vector<std::string> availableScripts;  ///< 配置目录 data/scripts/*.lua 列表（相对路径）
 	std::string scriptsDir;          ///< 实体脚本目录（配置目录/data/scripts；面板新建/打开用）
+	// ── 项目/场景/资产目录（启动观测；面板「打开目录」按钮用，只读）──
+	std::string projectDir;          ///< 项目根（= 运行期 configDir 的绝对路径）
+	std::string sceneDir;            ///< 当前场景档目录（configDir/scenes；无 scenes 目录 = 项目根）
+	std::string assetDir;            ///< 运行期模型根（CWD/models 的绝对路径）
 	std::vector<EditorSceneEntityEntry> sceneEntities;  ///< 可转换场景实体目录（装配期原始位姿）
 	std::vector<uint32_t> convertedAssets;  ///< 已有 placement 的 asset id（升序；列表标记已转换）
 	// ── 运行期场景（编辑器"打开场景档 / 卸载场景"车道；引擎侧 SceneHost 发布）──
@@ -352,6 +356,11 @@ export class EditorProtocol {
 	void publishAssets(std::vector<EditorAssetEntry> assets);
 	/** 发布可用实体脚本列表（相对配置目录的 data/scripts/ 下的 .lua；装配/面板刷新用）。 */
 	void publishScripts(std::vector<std::string> scripts, std::string scriptsDir);
+	/**
+	 * 发布项目/场景/资产目录（启动观测；与 scriptsDir 同一发布处、同一单写者）。
+	 * 只覆盖这三个只读路径字段并递增 revision；空串 = 未就绪（面板点名拒绝，不静默）。
+	 */
+	void publishPaths(std::string projectDir, std::string sceneDir, std::string assetDir);
 	/** 发布可转换场景实体目录（装配期池槽原始位姿；一次）。 */
 	void publishSceneEntities(std::vector<EditorSceneEntityEntry> entries);
 	/** @return 最新观测的完整副本（wx 线程读；字段来自同一版） */

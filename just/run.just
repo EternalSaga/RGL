@@ -10,10 +10,10 @@ run:
 run-procedural:
     @python "{{ WORKSPACE }}/tools/run_engine.py" --config-dir qa/configs/proc_scene
 
-# wx CellMap 编辑器：默认 qa/configs/mesh_cell；可传配置目录，例如
-#   just wx-editor /home/robin/program/goldensun_assets/village_fantasy/preview_config
-wx-editor config="qa/configs/mesh_cell":
-    @python "{{ WORKSPACE }}/tools/run_engine.py" --config-dir {{ config }} --wx
+# wx 编辑器 / 项目大厅：无参数 = 项目大厅（不设 RGL_CONFIG_DIR）；可传项目目录直接打开，例如
+#   just wx-editor qa/configs/village_exterior
+wx-editor config="":
+    @python "{{ WORKSPACE }}/tools/run_engine.py" {{ if config != "" { "--config-dir " + config } else { "" } }} --wx
 
 # 物理演示窗口（qa/configs/proc_physics）；改 rgl/data/scripts/physics_demo.lua 下一帧生效
 run-physics:

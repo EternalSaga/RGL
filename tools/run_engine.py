@@ -11,6 +11,7 @@
 用法：
   python tools/run_engine.py                       # 出厂配置
   python tools/run_engine.py --config-dir qa/configs/proc_scene
+  python tools/run_engine.py --wx                  # wx 编辑器：无项目目录 = 项目大厅
   python tools/run_engine.py --config-dir qa/configs/mesh_cell --wx
   python tools/run_engine.py --driver radeon       # igpu
   python tools/run_engine.py --driver nvidia       # dGPU（prime offload）

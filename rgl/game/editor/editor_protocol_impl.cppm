@@ -353,6 +353,15 @@ void EditorProtocol::publishScripts(std::vector<std::string> scripts, std::strin
 	bumpRevision();
 }
 
+void EditorProtocol::publishPaths(std::string projectDir, std::string sceneDir,
+	std::string assetDir) {
+	std::lock_guard<std::mutex> lock(mutex);
+	latest.projectDir = std::move(projectDir);
+	latest.sceneDir = std::move(sceneDir);
+	latest.assetDir = std::move(assetDir);
+	bumpRevision();
+}
+
 void EditorProtocol::publishSceneEntities(std::vector<EditorSceneEntityEntry> entries) {
 	std::lock_guard<std::mutex> lock(mutex);
 	latest.sceneEntities = std::move(entries);

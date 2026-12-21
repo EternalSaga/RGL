@@ -132,7 +132,7 @@ e6dcbdca9d71c08972aa1f5ae4f9380ea8b1d724  rgl/shaders/ssr_trace.frag.slang
 87005f484fb07ab82602ed0b7b7f288fd1b42654  rgl/shaders/taa.frag.slang
 3d621a8a77f8ab8eb8a1704aeb485762c4559296  rgl/shaders/tonemap.frag.slang
 ddf15a668c0ccb0d5e37f64bdcf575b40b294653  rgl/shaders/transmission.slang
-17a0a4deae9fea68a84c8b213f8869f3b461ffd7  rgl/shaders/transparent.frag.slang
+73710f2d3231ff8830d3a8f2db4fca1badc218eb  rgl/shaders/transparent.frag.slang
 67561f98da4775b54dd15641da37beea6e2d5828  rgl/shaders/velocity.frag.slang
 c47007dede4b283648e95bf2a7172ecf358353d7  rgl/shaders/velocity_skinned.frag.slang
 206bf8abf7990ba182f39603765e962e25375473  rgl/shaders/velocity_skinned.mesh.slang
@@ -237,7 +237,7 @@ e6dcbdca9d71c08972aa1f5ae4f9380ea8b1d724  rgl/shaders/ssr_trace.frag.slang
 87005f484fb07ab82602ed0b7b7f288fd1b42654  rgl/shaders/taa.frag.slang
 3d621a8a77f8ab8eb8a1704aeb485762c4559296  rgl/shaders/tonemap.frag.slang
 ddf15a668c0ccb0d5e37f64bdcf575b40b294653  rgl/shaders/transmission.slang
-17a0a4deae9fea68a84c8b213f8869f3b461ffd7  rgl/shaders/transparent.frag.slang
+73710f2d3231ff8830d3a8f2db4fca1badc218eb  rgl/shaders/transparent.frag.slang
 67561f98da4775b54dd15641da37beea6e2d5828  rgl/shaders/velocity.frag.slang
 c47007dede4b283648e95bf2a7172ecf358353d7  rgl/shaders/velocity_skinned.frag.slang
 206bf8abf7990ba182f39603765e962e25375473  rgl/shaders/velocity_skinned.mesh.slang
@@ -341,7 +341,7 @@ e6d97f4113c2520a0fe0b5eb08d511e3a4012ab9  rgl/shaders/stream_fanout.comp.slang
 3d621a8a77f8ab8eb8a1704aeb485762c4559296  rgl/shaders/tonemap.frag.slang
 ddf15a668c0ccb0d5e37f64bdcf575b40b294653  rgl/shaders/transmission.slang
 fd25a370db7b0e3f1e0f1607e3242086d624c10c  rgl/shaders/transmission_copy.comp.slang
-17a0a4deae9fea68a84c8b213f8869f3b461ffd7  rgl/shaders/transparent.frag.slang
+73710f2d3231ff8830d3a8f2db4fca1badc218eb  rgl/shaders/transparent.frag.slang
 67561f98da4775b54dd15641da37beea6e2d5828  rgl/shaders/velocity.frag.slang
 c47007dede4b283648e95bf2a7172ecf358353d7  rgl/shaders/velocity_skinned.frag.slang
 206bf8abf7990ba182f39603765e962e25375473  rgl/shaders/velocity_skinned.mesh.slang
@@ -446,7 +446,7 @@ e6d97f4113c2520a0fe0b5eb08d511e3a4012ab9  rgl/shaders/stream_fanout.comp.slang
 3d621a8a77f8ab8eb8a1704aeb485762c4559296  rgl/shaders/tonemap.frag.slang
 ddf15a668c0ccb0d5e37f64bdcf575b40b294653  rgl/shaders/transmission.slang
 fd25a370db7b0e3f1e0f1607e3242086d624c10c  rgl/shaders/transmission_copy.comp.slang
-17a0a4deae9fea68a84c8b213f8869f3b461ffd7  rgl/shaders/transparent.frag.slang
+73710f2d3231ff8830d3a8f2db4fca1badc218eb  rgl/shaders/transparent.frag.slang
 67561f98da4775b54dd15641da37beea6e2d5828  rgl/shaders/velocity.frag.slang
 c47007dede4b283648e95bf2a7172ecf358353d7  rgl/shaders/velocity_skinned.frag.slang
 206bf8abf7990ba182f39603765e962e25375473  rgl/shaders/velocity_skinned.mesh.slang
@@ -552,7 +552,7 @@ e6dcbdca9d71c08972aa1f5ae4f9380ea8b1d724  rgl/shaders/ssr_trace.frag.slang
 87005f484fb07ab82602ed0b7b7f288fd1b42654  rgl/shaders/taa.frag.slang
 3d621a8a77f8ab8eb8a1704aeb485762c4559296  rgl/shaders/tonemap.frag.slang
 ddf15a668c0ccb0d5e37f64bdcf575b40b294653  rgl/shaders/transmission.slang
-17a0a4deae9fea68a84c8b213f8869f3b461ffd7  rgl/shaders/transparent.frag.slang
+73710f2d3231ff8830d3a8f2db4fca1badc218eb  rgl/shaders/transparent.frag.slang
 67561f98da4775b54dd15641da37beea6e2d5828  rgl/shaders/velocity.frag.slang
 c47007dede4b283648e95bf2a7172ecf358353d7  rgl/shaders/velocity_skinned.frag.slang
 206bf8abf7990ba182f39603765e962e25375473  rgl/shaders/velocity_skinned.mesh.slang

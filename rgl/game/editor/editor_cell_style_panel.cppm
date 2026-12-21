@@ -3,7 +3,9 @@ module;
 #include <wx/wx.h>
 #include <wx/button.h>
 #include <wx/choice.h>
+#include <wx/collpane.h>
 #include <wx/panel.h>
+#include <wx/scrolwin.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
 #endif
@@ -60,6 +62,28 @@ namespace {
 template <typename T, typename... Args>
 T* makeWx(Args&&... args) {
 	return std::make_unique<T>(std::forward<Args>(args)...).release();
+}
+
+/**
+ * 建一个可折叠分区：标题栏常驻、内容默认展开或折叠，低频参数组不常驻挤压视口。
+ * @return 内容容器 sizer（调用方把控件加进去）
+ */
+wxBoxSizer* section(wxWindow* parent, wxSizer* root, const char* title, bool expanded) {
+	auto* pane = makeWx<wxCollapsiblePane>(parent, wxID_ANY, wxString::FromUTF8(title),
+		wxDefaultPosition, wxDefaultSize, wxCP_DEFAULT_STYLE | wxCP_NO_TLW_RESIZE);
+	auto* content = makeWx<wxBoxSizer>(wxVERTICAL);
+	pane->GetPane()->SetSizer(content);
+	pane->Collapse(!expanded);
+	pane->Bind(wxEVT_COLLAPSIBLEPANE_CHANGED, [pane](wxCollapsiblePaneEvent&) {
+		wxWindow* window = pane->GetParent();
+		if (window == nullptr)
+			return;
+		window->Layout();
+		if (auto* scrolled = wxDynamicCast(window, wxScrolledWindow))
+			scrolled->FitInside();
+	});
+	root->Add(pane, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 4);
+	return content;
 }
 
 enum : int {
@@ -153,6 +177,7 @@ struct CellStylePanel::Impl {
 	std::vector<wxWindow*> editable;
 	std::optional<CellMapStyle> syncedStyle;
 	std::string localStatus;
+	std::string lastStatus;  ///< 上次写进状态控件的文本（只在变化时重排）
 
 	static wxTextCtrl* addText(wxWindow* parent, wxBoxSizer* root, int id, const char* label,
 		std::vector<wxWindow*>& editable) {
@@ -160,7 +185,7 @@ struct CellStylePanel::Impl {
 		row->Add(makeWx<wxStaticText>(parent, wxID_ANY, wxString::FromUTF8(label)), 0, wxALIGN_CENTER_VERTICAL);
 		auto* ctrl = makeWx<wxTextCtrl>(parent, id);
 		row->Add(ctrl, 1, wxEXPAND | wxLEFT, 6);
-		root->Add(row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
+		root->Add(row, 0, wxEXPAND | wxBOTTOM, 3);
 		editable.push_back(ctrl);
 		return ctrl;
 	}
@@ -177,7 +202,7 @@ struct CellStylePanel::Impl {
 			row->Add(c, 1, wxEXPAND | wxLEFT, 4);
 			editable.push_back(c);
 		}
-		root->Add(row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
+		root->Add(row, 0, wxEXPAND | wxBOTTOM, 3);
 		return x;
 	}
 
@@ -190,7 +215,7 @@ struct CellStylePanel::Impl {
 			choice->Append(wxString::FromUTF8(name));
 		choice->SetSelection(0);
 		row->Add(choice, 1, wxEXPAND | wxLEFT, 6);
-		root->Add(row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
+		root->Add(row, 0, wxEXPAND | wxBOTTOM, 3);
 		editable.push_back(choice);
 		return choice;
 	}
@@ -327,42 +352,61 @@ struct CellStylePanel::Impl {
 	}
 
 	void buildUi(wxWindow* parent, EditorProtocol& protocol) {
-		auto* root = std::make_unique<wxBoxSizer>(wxVERTICAL).release();
-		auto* title = makeWx<wxStaticText>(parent, wxID_ANY, wxString::FromUTF8("基础风格"));
+		auto* outer = makeWx<wxBoxSizer>(wxVERTICAL);
+		auto* scroll = makeWx<wxScrolledWindow>(parent, wxID_ANY, wxDefaultPosition,
+			wxDefaultSize, wxVSCROLL);
+		scroll->SetScrollRate(0, 8);
+		auto* root = makeWx<wxBoxSizer>(wxVERTICAL);
+		scroll->SetSizer(root);
+		outer->Add(scroll, 1, wxEXPAND);
+		parent->SetSizer(outer);
+		parent->SetMinSize(wxSize(260, -1));
+
+		auto* title = makeWx<wxStaticText>(scroll, wxID_ANY, wxString::FromUTF8("基础风格"));
 		wxFont font = title->GetFont();
 		font.SetPointSize(font.GetPointSize() + 2);
 		font.SetWeight(wxFONTWEIGHT_BOLD);
 		title->SetFont(font);
-		root->Add(title, 0, wxLEFT | wxRIGHT | wxTOP, 8);
-		auto* note = makeWx<wxStaticText>(parent, wxID_ANY, wxString::FromUTF8(
-			"空输入框 = 不覆盖（沿用场景档/资产默认）"));
-		root->Add(note, 0, wxLEFT | wxRIGHT | wxTOP, 8);
-		envHdr = addText(parent, root, kStyleEnvHdr, "environment.hdr", editable);
-		envHdrSize = addText(parent, root, kStyleEnvHdrSize, "environment.hdr_size", editable);
-		envIntensity = addText(parent, root, kStyleEnvIntensity, "environment.intensity", editable);
-		dirX = addVec3(parent, root, "light.direction x/y/z", kStyleDirX, kStyleDirY,
+		root->Add(title, 0, wxLEFT | wxRIGHT | wxTOP, 6);
+		root->Add(makeWx<wxStaticText>(scroll, wxID_ANY, wxString::FromUTF8(
+			"空输入框 = 不覆盖（沿用场景档/资产默认）")), 0, wxLEFT | wxRIGHT | wxTOP, 4);
+
+		wxBoxSizer* environment = section(scroll, root, "环境", true);
+		envHdr = addText(scroll, environment, kStyleEnvHdr, "environment.hdr", editable);
+		envHdrSize = addText(scroll, environment, kStyleEnvHdrSize,
+			"environment.hdr_size", editable);
+		envIntensity = addText(scroll, environment, kStyleEnvIntensity,
+			"environment.intensity", editable);
+
+		wxBoxSizer* light = section(scroll, root, "光照", true);
+		dirX = addVec3(scroll, light, "light.direction x/y/z", kStyleDirX, kStyleDirY,
 			kStyleDirZ, editable, dirY, dirZ);
-		colorX = addVec3(parent, root, "light.color x/y/z", kStyleColorX, kStyleColorY,
+		colorX = addVec3(scroll, light, "light.color x/y/z", kStyleColorX, kStyleColorY,
 			kStyleColorZ, editable, colorY, colorZ);
-		lightIntensity = addText(parent, root, kStyleLightIntensity, "light.intensity", editable);
-		ambX = addVec3(parent, root, "light.ambient x/y/z", kStyleAmbX, kStyleAmbY,
+		lightIntensity = addText(scroll, light, kStyleLightIntensity, "light.intensity", editable);
+		ambX = addVec3(scroll, light, "light.ambient x/y/z", kStyleAmbX, kStyleAmbY,
 			kStyleAmbZ, editable, ambY, ambZ);
-		exposure = addText(parent, root, kStyleExposure, "exposure", editable);
-		aoStrength = addText(parent, root, kStyleAoStrength, "ao.strength", editable);
-		cutawayEnabled = addChoice(parent, root, "cutaway.enabled", kStyleCutawayEnabled, editable);
-		cutawayAuto = addChoice(parent, root, "cutaway.auto", kStyleCutawayAuto, editable);
-		hiddenGroups = addText(parent, root, kStyleHiddenGroups,
+
+		wxBoxSizer* scalars = section(scroll, root, "曝光 / AO", false);
+		exposure = addText(scroll, scalars, kStyleExposure, "exposure", editable);
+		aoStrength = addText(scroll, scalars, kStyleAoStrength, "ao.strength", editable);
+
+		wxBoxSizer* cutaway = section(scroll, root, "剖视", false);
+		cutawayEnabled = addChoice(scroll, cutaway, "cutaway.enabled",
+			kStyleCutawayEnabled, editable);
+		cutawayAuto = addChoice(scroll, cutaway, "cutaway.auto", kStyleCutawayAuto, editable);
+		hiddenGroups = addText(scroll, cutaway, kStyleHiddenGroups,
 			"cutaway.hidden_groups（逗号分隔）", editable);
-		auto* buttons = std::make_unique<wxBoxSizer>(wxHORIZONTAL).release();
-		apply = makeWx<wxButton>(parent, kStyleApply, wxString::FromUTF8("应用风格"));
-		clear = makeWx<wxButton>(parent, kStyleClear, wxString::FromUTF8("清除覆盖"));
+
+		auto* buttons = makeWx<wxBoxSizer>(wxHORIZONTAL);
+		apply = makeWx<wxButton>(scroll, kStyleApply, wxString::FromUTF8("应用风格"));
+		clear = makeWx<wxButton>(scroll, kStyleClear, wxString::FromUTF8("清除覆盖"));
 		buttons->Add(apply, 1, wxEXPAND | wxRIGHT, 6);
 		buttons->Add(clear, 1, wxEXPAND);
-		root->Add(buttons, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
-		status = makeWx<wxStaticText>(parent, wxID_ANY, wxString::FromUTF8("风格：未覆盖"));
-		status->Wrap(240);
-		root->Add(status, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
-		parent->SetSizer(root);
+		root->Add(buttons, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
+		status = makeWx<wxStaticText>(scroll, wxID_ANY, wxString::FromUTF8("风格：未覆盖"));
+		root->Add(status, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
+		scroll->FitInside();
 
 		apply->Bind(wxEVT_BUTTON, [this, &protocol](wxCommandEvent&) {
 			std::string error;
@@ -423,10 +467,15 @@ void CellStylePanel::refresh(EditorProtocol& protocol) {
 		text += "\n" + impl->localStatus;
 	if (observation.lastRejection)
 		text += fmt::format("\n最近拒绝：{}", observation.lastRejection->detail);
-	impl->status->SetLabel(wxString::FromUTF8(text));
-	impl->status->Wrap(240);
-	if (auto* parent = impl->status->GetParent())
-		parent->Layout();
+	if (text != impl->lastStatus) {
+		impl->lastStatus = text;
+		impl->status->SetLabel(wxString::FromUTF8(text));
+		const int width = impl->status->GetParent() == nullptr ? 240
+			: std::max(120, impl->status->GetParent()->GetClientSize().x - 16);
+		impl->status->Wrap(width);
+		if (auto* parent = impl->status->GetParent())
+			parent->Layout();
+	}
 }
 
 #else  // !RGL_WX_EDITOR

@@ -53,7 +53,7 @@ module;
  */
 export module main:cell_map;
 
-import main;              // configDir / cellMapDocPresent / wireCellMapDrain 声明
+import main;              // configDir / cellMapDocPresent / wireCellMapDrain / publishSessionPaths 声明
 import :cell_map_ui;      // CellMapUiDriver（wx 面板/鼠标 → 会话命令）
 import :cell_map_probe;   // cellProbeFromEnv / driveCellProbe / CellProbeContext（无头验收）
 import :play;             // P3-play：wirePlay（试玩层接线，装配期四件事，无玩法）
@@ -613,6 +613,11 @@ void logCellMapMode(bool interactive, CellProbeKind probeKind) {
  * （失败形态与拆前逐字相同，只是发生得更早）。
  */
 export void wireCellMapStartup(entt::registry& registry) {
+	EditorProtocol* protocol = findEditorProtocol(registry);
+	// 项目/场景/资产目录：外壳的「打开目录」按钮用。没有 CellMap doc 的纯 scene.lua
+	// 项目也要发布（否则按钮只能空着），因此放在下面的早退之前。
+	if (protocol != nullptr)
+		publishSessionPaths(*protocol);
 	const std::string docRelativePath = activeCellMapRelativePath(registry);
 	// 共享判据：只有 main:impl 那一处 ifstream 决定是不是 CellMap 模式。
 	if (!cellMapDocPresent(docRelativePath)) {
@@ -649,7 +654,6 @@ export void wireCellMapStartup(entt::registry& registry) {
 	}
 	channel->publishDoc(std::move(*firstSnapshot));  // 首版仍只发一次
 	EditorUiLink* ui = findUiLink(registry);
-	EditorProtocol* protocol = findEditorProtocol(registry);
 	auto state = std::make_shared<CellMapDrainState>();
 	state->channel = channel;
 	state->session = std::move(session);

@@ -1,27 +1,38 @@
 module;
-// wx 外壳的唯一 TU：wxWidgets / GTK / SDL 三个第三方头只在本 GMF 里出现。
+// wx 外壳的唯一 TU：wxWidgets / GTK / SDL 三个第三方头只在本 GMF 里出现（输入翻译的
+// wx 面在 wx_input 模块，它也是允许的 wx TU）。
 // GTK 只为一件事而被 include：从 wx 的 wxWindow 拿 X11 Window id（gdk_x11_window_get_xid），
 // 交给 SDLWindow::wrapX11 —— 视口 surface 仍走引擎既有的窗口路径，不另造外部 surface。
 // RGL_WX_EDITOR 由 CMake 在找到 wxWidgets+GTK 时定义；未定义时本分区退化成
 // “入口存在但举手拒绝”（Windows/无 wx 构建仍满足“每个 .cppm 必须登记”的门）。
 #ifdef RGL_WX_EDITOR
 #include <wx/wx.h>
-#include <wx/dcclient.h>   // wxPaintDC（视口重绘）
-#include <wx/msgdlg.h>     // wxMessageBox（后端未识别）
-#include <wx/panel.h>      // 右侧面板容器（控件本体住 game/editor）
-#include <wx/spinctrl.h>   // focusIsTextInput 的 wxSpinCtrl/wxSpinButton 判定
-#include <gtk/gtk.h>
-#include <gdk/gdkx.h>
-#include <SDL3/SDL.h>
+#include <wx/button.h>    // 大厅按钮
+#include <wx/dirdlg.h>    // wxDirDialog（“打开项目目录…”）
+#include <wx/listbox.h>   // 最近项目列表
+#include <wx/msgdlg.h>    // wxMessageBox / wxMessageDialog（健康检查与保存确认）
+#include <wx/panel.h>     // 右侧面板容器（控件本体住 game/editor）
+#include <wx/stattext.h>  // 大厅标题/说明
+#include <wx/textctrl.h>  // 大厅项目简报
+#include <wx/utils.h>     // wxSetEnv（RGL_CONFIG_DIR 的进程级单一真相源）
 #endif
 
 /**
  * 入口模块 main 的 wx 外壳分区（module main:wx;）。
  *
+ * ## 两种模式：项目大厅 ↔ 编辑器会话（同一 frame，可重入）
+ * - 启动时没有 `RGL_CONFIG_DIR`（无参数 `just wx-editor`）→ 项目大厅：最近项目、选目录、
+ *   项目简报。**不启动引擎线程**。
+ * - 有项目目录（`just wx-editor DIR` / `--config-dir` 已在环境里）→ 先做清单加载与 CPU
+ *   健康检查，再进入编辑器会话（Error 需显式确认，见设计 §2.4）。
+ * - 「返回项目大厅 / 切换项目」= 停止当前引擎会话（stopRequested → join → 销毁视口/面板），
+ *   回到大厅重选目录；不做无重启的原地项目切换（设计 §2.4）。doc 有未保存更改时先问
+ *   保存后继续 / 不保存继续 / 取消，保存走协议 Save 命令并等观测 dirty 清掉，不假保存。
+ *
  * ## 线程模型（spike 定案，2026-11-22）
  * GUI（wx 主循环）住主线程；引擎（Vulkan + 帧循环）住独立线程。两侧只通过
  * `EditorUiLink`（原子计数/水平量）和状态行通信；没有每帧请求-应答，没有锁等待。
- * 关窗 = 置 `stopRequested` → 引擎下一帧退出 → join → Destroy frame。
+ * 关窗/切项目 = 置 `stopRequested` → 引擎下一帧退出 → join → Destroy 控件。
  *
  * ## 视口 surface（两条后端，按 GdkDisplay 类型自动选）
  * · 原生 Wayland：wx 子控件没有独立 `wl_surface`（与顶层共用，spike §4.1），所以自建
@@ -34,16 +45,18 @@ module;
  * ## 输入
  * 鼠标/滚轮/ConfigureNotify 由 SDL 自己在包装窗口上 select（resize 才能更新 SDL 缓存的
  * 窗口尺寸）；键盘因为 X 焦点在顶层窗口，由本文件把 wx 键码翻成 SDL 键码后
- * `SDL_PushEvent` 投进引擎唯一的轮询点。动作层（input_map）与相机零改动。
+ * `SDL_PushEvent` 投进引擎唯一的轮询点。动作层（input_map）与相机零改动。键位翻译与
+ * 鼠标转发壳住 `wx_input`（与 main:wx 同属允许 wx 的外壳 TU）。
  *
  * ## 本文件不做什么
  * 不持 doc、不做拾取、不直接改 session、不建编辑器 UI 内容：面板住 `game/editor` 的
- * `editor_cell_panel` / `editor_param_panel` 模块，编辑器语义住 `rlgame`。这里只管
- * 窗口/视口/输入转发/引擎线程——doc 的唯一写者仍是引擎侧的 CellMapSession。
+ * `editor_cell_panel` / `editor_param_panel` 模块，编辑器语义住 `rlgame`。项目检查、
+ * 最近项目与引擎线程入口住 `main:shell_state`（非 wx）。这里只管窗口/视口/输入转发/会话。
  */
 module main:wx;
 
 import main;
+import :shell_state;  // 项目检查/最近项目/引擎线程入口（非 wx）
 import editor_cell_panel;  // CellMap 编辑器 wx 面板（rlgame: game/editor）
 import editor_cell_style_panel;  // 基础风格编辑页（P4/P5，经 EditorProtocol submitStyle FIFO）
 import editor_param_panel; // 渲染参数 wx 弹窗（rlgame: game/editor）
@@ -51,392 +64,91 @@ import param_bridge;       // 参数值通道（引擎侧发布快照，wx 侧�
 import rlstd;
 import rllogger;
 import editor_ui_link;  // EditorUiLink / EditorEngineState
-import external_viewport;  // ExternalViewport（原生 Wayland 外部 surface 的共享尺寸描述）
-import wx_wayland;  // WaylandViewport + wl_surface/wl_subsurface 桥（GTK 头隔离在该模块）
-import wx_input;    // wx 键码 → SDL 键码 + 事件投递
-import input_types; // KeyModifiers（修饰键随 SDL 事件携带，wx 不再特判快捷键）
+import external_viewport;  // ExternalViewport（ViewportSurface 的共享尺寸描述）
+import wx_input;    // wx 外壳底层桥：键位翻译 + 视口嵌入/输入转发
 import editor_protocol; // EditorProtocol（面板 ↔ 内核协议；wx 面板只认识它）
 
 #ifdef RGL_WX_EDITOR
 namespace RGL {
 namespace {
 
-/** 本文件仍需的控件 id：视口 + 两个定时器；面板控件 id 全在 game/editor 的 editor_cell_panel / editor_param_panel。 */
+/** wx 控件 id：两个定时器 + 菜单项。 */
 enum : int {
-	kIdViewport = wxID_HIGHEST + 1,
-	kIdStatusTimer,
+	kIdStatusTimer = wxID_HIGHEST + 1,
 	kIdEngineTimer,
+	kIdBackToLobby,
 };
 
-/** 当前焦点是不是文本输入控件（在 spin/text 里打字不能当成游戏键）。
- *  用 wx 自己的 RTTI（wxDynamicCast），不引 C++ RTTI。 */
-bool focusIsTextInput(wxWindow* focus) {
-	return wxDynamicCast(focus, wxTextCtrl) != nullptr
-		|| wxDynamicCast(focus, wxSpinCtrl) != nullptr
-		|| wxDynamicCast(focus, wxSpinButton) != nullptr;
-}
-
-/** 引擎线程入口（捕获异常并落到状态行，避免 std::terminate 把整个编辑器带走）。 */
-void runEngineThread(EngineLaunchOptions options) {
-	try {
-		const int rc = runEngine(options);
-		if (options.editorProtocol)
-			options.editorProtocol->setEngineState(
-				rc == 0 ? EditorEngineState::Stopped : EditorEngineState::Failed);
-	} catch (const std::exception& error) {
-		if (auto* logger = RLLogger::getInstance())
-			logger->error("wx editor: engine thread 异常: {}", error.what());
-		if (options.editorProtocol) {
-			options.editorProtocol->setEngineState(EditorEngineState::Failed);
-			options.editorProtocol->noteStatus(std::string("引擎启动失败: ") + error.what());
-		}
-	}
-}
+/** 等保存完成的轮询上限（150ms × 40 = 6 秒；超时只提示，不替用户决定）。 */
+constexpr int kSaveWaitTicks = 40;
 
 /** wx 应用：所有 wx 控件只在主线程创建/更新；引擎只碰 EditorUiLink 的原子量。 */
 class WxEditorApp final : public wxApp {
 public:
-	/** 建 frame/视口/面板 + 定时器；引擎线程在视口 surface 就绪后才启动。 */
-	bool OnInit() override {
-		// 两条后端：原生 Wayland = 自建 wl_surface + wl_subsurface + 外部 VkSurfaceKHR；
-		// X11/XWayland = SDL 包装视口已有的 X window（兜底）。类型名判定不需要额外的
-		// gdkwayland.h（该头在 main:wx 与 gdkx.h 并排时宏容易互相咬，已隔离到 wx_wayland 模块）。
-		GdkDisplay* display = gdk_display_get_default();
-		const char* displayType = display != nullptr ? G_OBJECT_TYPE_NAME(display) : "";
-		wayland = std::string_view(displayType) == "GdkWaylandDisplay";
-		const bool x11 = std::string_view(displayType) == "GdkX11Display";
-		if (!wayland && !x11) {
-			wxMessageBox(wxString::FromUTF8(
-				"未识别到 Wayland/X11 后端（GdkDisplay 类型未知）。wx 编辑器需要其中之一。"),
-				wxString::FromUTF8("RGL 编辑器"), wxOK | wxICON_ERROR);
-			return false;
-		}
-		link = std::make_shared<EditorUiLink>();
-		protocol = std::make_shared<EditorProtocol>();
-		paramBridge = std::make_shared<ParamBridge>();
-		frame = new wxFrame(nullptr, wxID_ANY, wxString::FromUTF8("RGL 网格编辑器（wx + Vulkan）"),
-			wxDefaultPosition, wxSize(1600, 900));
-		frame->SetClientSize(1600, 900);
-
-		viewport = new wxWindow(frame, kIdViewport, wxDefaultPosition, wxDefaultSize,
-			wxFULL_REPAINT_ON_RESIZE | wxWANTS_CHARS);
-		viewport->SetBackgroundStyle(wxBG_STYLE_PAINT);
-		auto* panel = new wxPanel(frame, wxID_ANY);
-
-		// 右侧 CellMap 操作面板 + 独立的参数弹窗（“窗口”菜单挂在 frame 上）。
-		cellPanel = std::make_unique<CellMapPanel>();
-		cellPanel->build(panel, *protocol);
-		// P5：基础风格页挂在 CellMap 面板右侧（独立 wxPanel；内容仍住 game/editor，只认协议）。
-		auto* stylePanelWindow = new wxPanel(frame, wxID_ANY);
-		stylePanel = std::make_unique<CellStylePanel>();
-		stylePanel->build(stylePanelWindow, *protocol);
-		paramPanel = std::make_unique<ParamPanel>();
-		paramPanel->build(frame, *paramBridge);
-		auto* sizer = new wxBoxSizer(wxHORIZONTAL);
-		sizer->Add(viewport, 1, wxEXPAND);
-		sizer->Add(panel, 0, wxEXPAND);
-		sizer->Add(stylePanelWindow, 0, wxEXPAND);
-		frame->SetSizer(sizer);
-
-		// GTK 不要重绘视口（Vulkan 的 present 才是内容来源；spike §4.2 的实测修复）。
-		auto* widget = static_cast<GtkWidget*>(viewport->GetHandle());
-		if (widget != nullptr)
-			gtk_widget_set_app_paintable(widget, TRUE);
-		BindInput();
-		if (wayland)
-			BindWaylandMouse();
-
-		statusTimer = new wxTimer(this, kIdStatusTimer);
-		Bind(wxEVT_TIMER, [this](wxTimerEvent&) { RefreshStatus(); }, kIdStatusTimer);
-		Bind(wxEVT_TIMER, [this](wxTimerEvent&) { TryStartEngine(); }, kIdEngineTimer);
-
-		frame->Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& event) { OnClose(event); });
-		SetTopWindow(frame);
-		frame->Show(true);
-		frame->Raise();
-		statusTimer->Start(150);
-		engineTimer.Start(50);
-		return true;
-	}
-
-	/** 进程退出码（引擎失败已在状态行/日志里点名；这里只返回 0）。 */
+	/** 建 frame/菜单/定时器，然后按 RGL_CONFIG_DIR 决定进大厅还是直接开项目。 */
+	bool OnInit() override;
+	/** 收尾：任何退出路都先让引擎线程停下再返回。 */
 	int OnExit() override {
+		if (link)
+			link->stopRequested = true;
+		if (engineThread.joinable())
+			engineThread.join();
 		return 0;
 	}
 
 private:
-	/** 键盘转发 + 视口焦点。鼠标/滚轮不转发（SDL 自己在包装窗口上收）。 */
-	void BindInput() {
-		// 只投递一次：视口 handler **不 Skip**（否则同一事件会冒泡到 frame 的 handler
-		// 再投一遍）。frame 上的 handler 只接“焦点不在视口”的那些键（如点在面板按钮上）。
-		auto keyHandler = [](wxKeyEvent& event, bool down) {
-			wxWindow* focus = wxWindow::FindFocus();
-			if (focusIsTextInput(focus))
-				return;
-			// 修饰键随事件走：Ctrl+Z/Y 现在由 input.lua 的 editor.undo/redo 动作消费，
-			// wx 不再特判快捷键。
-			const KeyModifiers modifiers{event.ControlDown(), event.ShiftDown(),
-				event.AltDown(), event.MetaDown()};
-			if (!pushKey(event.GetKeyCode(), static_cast<uint32_t>(event.GetUnicodeKey()), down,
-					event.IsAutoRepeat(), modifiers)) {
-				if (auto* logger = RLLogger::getInstance())
-					logger->warn("wx editor: SDL_PushEvent(key {}) 失败（事件队列满或未初始化）",
-						event.GetKeyCode());
-			}
-		};
-		viewport->Bind(wxEVT_KEY_DOWN, [keyHandler](wxKeyEvent& e) { keyHandler(e, true); });
-		viewport->Bind(wxEVT_KEY_UP, [keyHandler](wxKeyEvent& e) { keyHandler(e, false); });
-		frame->Bind(wxEVT_KEY_DOWN, [keyHandler](wxKeyEvent& e) {
-			keyHandler(e, true);
-			e.Skip();
-		});
-		frame->Bind(wxEVT_KEY_UP, [keyHandler](wxKeyEvent& e) {
-			keyHandler(e, false);
-			e.Skip();
-		});
-		viewport->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& e) {
-			viewport->SetFocus();
-			e.Skip();
-		});
-		viewport->Bind(wxEVT_RIGHT_DOWN, [this](wxMouseEvent& e) {
-			viewport->SetFocus();
-			e.Skip();
-		});
-		viewport->Bind(wxEVT_MIDDLE_DOWN, [this](wxMouseEvent& e) {
-			viewport->SetFocus();
-			e.Skip();
-		});
-		viewport->Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-			// GTK 只在显式重绘时进来；涂黑比留脏缓冲安全。正常画面由 Vulkan present 覆盖。
-			wxPaintDC dc(viewport);
-			dc.SetBackground(*wxBLACK_BRUSH);
-			dc.Clear();
-		});
-	}
+	// ── 项目大厅（会话外）────────────────────────────────────────────────
+	/** 显示项目大厅（先停会话、销毁编辑器控件）。 */
+	void showLobby();
+	/** 销毁大厅控件（进入会话或重建大厅前）。 */
+	void destroyLobby();
+	/** 检查一个目录并把简报填进大厅详情框。 */
+	void previewProject(const std::string& dir);
+	/** 最近项目列表选中 → 记下路径 + 简报。 */
+	void onLobbySelected();
+	/** 打开大厅当前选中的项目。 */
+	void openLobbyProject();
+	/** 「打开项目目录…」（wxDirDialog）。 */
+	void chooseProjectDir();
 
+	// ── 项目/会话 ────────────────────────────────────────────────────────
+	/** 检查并打开项目；失败/取消时留在当前模式。 */
+	bool tryOpenProject(const std::string& dir, bool fromLaunch);
+	/** 健康检查有 Error 时的显式确认（默认否）。 */
+	bool confirmOpenWithErrors(const EditorProjectInfo& info);
+	/** 打开成功后写最近项目（失败只提示）。 */
+	void rememberRecent(const std::string& projectDir);
+	/** 启动参数里的项目目录（RGL_CONFIG_DIR；空 = 进大厅）。 */
+	std::string launchProjectDir() const;
+	/** 以项目目录为 configDir 启动编辑器会话（建控件 + 定时器；引擎线程随后启动）。 */
+	bool startSession(const std::string& projectDir, const EditorProjectInfo& info);
+	/** 安全收口：停定时器 → stopRequested → join → 销毁面板/视口/Wayland 资源。 */
+	void stopSession();
+	/** 「返回大厅 / 退出」统一入口：dirty 时先问（保存后继续 / 不保存继续 / 取消）。 */
+	void requestLeaveSession(bool quit);
+	/** 真的离开：停会话，然后回大厅或销毁窗口。 */
+	void finishLeaveSession(bool quit);
+
+	// ── 引擎 ───────────────────────────────────────────────────────────
 	/** 第一次拿到视口 surface 后启动引擎线程（只一次）。 */
-	void TryStartEngine() {
-		if (engineStarted)
-			return;
-		auto* widget = static_cast<GtkWidget*>(viewport->GetHandle());
-		if (widget == nullptr)
-			return;
-		if (++probeAttempts > 200) {
-			engineTimer.Stop();
-			protocol->noteStatus("视口 surface 2 秒内没就绪（看日志里的 GDK/Wayland 错误）");
-			return;
-		}
-		EngineLaunchOptions options;
-		options.editorUi = link;
-		options.editorProtocol = protocol;
-		options.paramBridge = paramBridge;
-		options.editorInput = true;
-		if (wayland) {
-			if (!waylandReady)
-				if (!prepareWaylandSurface(widget))
-					return;
-			options.externalViewport = external;
-		} else {
-			if (!prepareX11Window(widget, options))
-				return;
-		}
-		engineTimer.Stop();
-		engineStarted = true;
-		engineThread = std::jthread(runEngineThread, std::move(options));
-	}
+	void TryStartEngine();
 
-	/**
-	 * 原生 Wayland：自建 wl_surface + wl_subsurface（父 = 顶层），外部 VkSurfaceKHR。
-	 * 视口没有自己的 GdkWindow，这是 Wayland 官方的同窗嵌入机制（spike §4.1.2）。
-	 */
-	bool prepareWaylandSurface(GtkWidget* widget) {
-		std::string note;
-		if (!waylandHost.init(widget, note)) {
-			if (probeAttempts % 40 == 1)
-				protocol->noteStatus("Wayland 初始化未就绪：" + note);
-			return false;
-		}
-		std::string error;
-		if (!waylandHost.create(widget, wl, error)) {
-			if (probeAttempts % 40 == 1)
-				protocol->noteStatus("自建 wl_subsurface 未就绪：" + error);
-			return false;
-		}
-		waylandReady = true;
-		external = std::make_shared<ExternalViewport>();
-		external->platform = ViewportPlatform::Wayland;
-		external->display = wl.display;
-		external->surface = wl.surface;
-		external->scale = wl.scale;
-		external->width = wl.logicalWidth * wl.scale;
-		external->height = wl.logicalHeight * wl.scale;
-		if (auto* logger = RLLogger::getInstance())
-			logger->info("wx editor: 原生 Wayland 视口 wl_surface={} 逻辑 {}x{} scale={} 缓冲 {}x{}",
-				wl.surface, wl.logicalWidth, wl.logicalHeight, wl.scale,
-				external->width.load(), external->height.load());
-		return true;
-	}
-
-	/** XWayland 兜底：视口有独立 X window，交给 SDL 包装（surface/swapchain 走 SDL）。 */
-	bool prepareX11Window(GtkWidget* widget, EngineLaunchOptions& options) {
-		GdkWindow* window = gtk_widget_get_window(widget);
-		if (window == nullptr) {
-			gtk_widget_realize(widget);
-			window = gtk_widget_get_window(widget);
-		}
-		if (window == nullptr || !GDK_IS_X11_WINDOW(window))
-			return false;
-		auto* frameWidget = static_cast<GtkWidget*>(frame->GetHandle());
-		if (frameWidget != nullptr && window == gtk_widget_get_window(frameWidget)) {
-			engineTimer.Stop();
-			protocol->noteStatus("视口与顶层共用 X window；X11 兜底路径需要独立子窗口");
-			return false;
-		}
-		const uintptr_t xid = static_cast<uintptr_t>(gdk_x11_window_get_xid(window));
-		const int scale = gdk_window_get_scale_factor(window);
-		const int width = gdk_window_get_width(window) * scale;
-		const int height = gdk_window_get_height(window) * scale;
-		if (xid == 0 || width <= 0 || height <= 0)
-			return false;
-		options.x11Window = xid;
-		options.windowWidth = width;
-		options.windowHeight = height;
-		if (auto* logger = RLLogger::getInstance())
-			logger->info("wx editor: XWayland 兜底视口 window=0x{:x} {}x{}", xid, width, height);
-		return true;
-	}
-
-	/**
-	 * 原生 Wayland 的鼠标/滚轮转发：SDL 没有窗口可 select，全部由 wx 事件翻成 SDL 事件，
-	 * 投到引擎唯一的轮询点。键盘复用 BindInput 的转发。
-	 */
-	void BindWaylandMouse() {
-		viewport->Bind(wxEVT_ENTER_WINDOW, [this](wxMouseEvent& e) {
-			lastMouse = e.GetPosition();
-			haveMouse = true;
-			e.Skip();
-		});
-		viewport->Bind(wxEVT_MOTION, [this](wxMouseEvent& e) {
-			const wxPoint p = e.GetPosition();
-			if (!haveMouse) {
-				lastMouse = p;
-				haveMouse = true;
-			}
-			SDL_Event motion{};
-			motion.type = SDL_EVENT_MOUSE_MOTION;
-			motion.motion.x = static_cast<float>(p.x);
-			motion.motion.y = static_cast<float>(p.y);
-			// 增量只给**前端逻辑点**增量，与 SDL 原生路径的 xrel 同口径（SDL 鼠标坐标恒为
-			// 逻辑点）。这里再乘 wl.scale 会让 wx Wayland 与原生 SDL/X11 差一个显示缩放，
-			// 同一个手势在两条入口上转出不同角度。像素换算统一在 eventSystem 的 Pointer 处做。
-			motion.motion.xrel = static_cast<float>(p.x - lastMouse.x);
-			motion.motion.yrel = static_cast<float>(p.y - lastMouse.y);
-			pushEvent(motion, "mouse motion");
-			lastMouse = p;
-			e.Skip();
-		});
-		auto button = [this](wxMouseEvent& e, uint8_t sdlButton, bool down) {
-			viewport->SetFocus();
-			SDL_Event event{};
-			event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-			event.button.button = sdlButton;
-			event.button.down = down;
-			event.button.x = static_cast<float>(e.GetX());
-			event.button.y = static_cast<float>(e.GetY());
-			pushEvent(event, "mouse button");
-			// 只有 Wayland 转发路径需要 wx 抓鼠标：拖出视口后仍收得到 motion/up。
-			// X11 下鼠标由 SDL 自己 select，wx 抓指针会把 SDL 的事件截走。
-			if (wayland) {
-				if (down && !viewport->HasCapture())
-					viewport->CaptureMouse();
-				else if (!down && viewport->HasCapture())
-					viewport->ReleaseMouse();
-			}
-			e.Skip();
-		};
-		viewport->Bind(wxEVT_LEFT_DOWN, [button](wxMouseEvent& e) {
-			button(e, SDL_BUTTON_LEFT, true);
-		});
-		viewport->Bind(wxEVT_LEFT_UP, [button](wxMouseEvent& e) {
-			button(e, SDL_BUTTON_LEFT, false);
-		});
-		viewport->Bind(wxEVT_RIGHT_DOWN, [button](wxMouseEvent& e) {
-			button(e, SDL_BUTTON_RIGHT, true);
-		});
-		viewport->Bind(wxEVT_RIGHT_UP, [button](wxMouseEvent& e) {
-			button(e, SDL_BUTTON_RIGHT, false);
-		});
-		viewport->Bind(wxEVT_MIDDLE_DOWN, [button](wxMouseEvent& e) {
-			button(e, SDL_BUTTON_MIDDLE, true);
-		});
-		viewport->Bind(wxEVT_MIDDLE_UP, [button](wxMouseEvent& e) {
-			button(e, SDL_BUTTON_MIDDLE, false);
-		});
-		viewport->Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent& e) {
-			SDL_Event wheel{};
-			wheel.type = SDL_EVENT_MOUSE_WHEEL;
-			const int delta = e.GetWheelDelta() != 0 ? e.GetWheelDelta() : 120;
-			wheel.wheel.y = static_cast<float>(e.GetWheelRotation())
-				/ static_cast<float>(delta);
-			wheel.wheel.x = 0.0f;
-			wheel.wheel.mouse_x = static_cast<float>(e.GetX());
-			wheel.wheel.mouse_y = static_cast<float>(e.GetY());
-			pushEvent(wheel, "mouse wheel");
-			e.Skip();
-		});
-		// resize：Wayland 没有 X ConfigureNotify；wx SIZE 是唯一来源。先同步 subsurface
-		// 位置/scale，再把新的缓冲尺寸写进 ExternalViewport + 推一条 SDL resize 事件
-		// （eventSystem 的 WindowPixelQuery 读的就是 ExternalViewport，不信任事件携带值）。
-		viewport->Bind(wxEVT_SIZE, [this](wxSizeEvent& e) {
-			e.Skip();
-			if (!waylandReady || !external)
-				return;
-			auto* widget = static_cast<GtkWidget*>(viewport->GetHandle());
-			if (widget == nullptr || !waylandHost.updateGeometry(widget, wl))
-				return;
-			external->scale = wl.scale;
-			external->width = wl.logicalWidth * wl.scale;
-			external->height = wl.logicalHeight * wl.scale;
-			SDL_Event resize{};
-			resize.type = SDL_EVENT_WINDOW_RESIZED;
-			resize.window.data1 = external->width.load();
-			resize.window.data2 = external->height.load();
-			pushEvent(resize, "window resized");
-		});
-	}
-
-	/** 投递一条 SDL 事件并归因失败（队列满/未初始化不得静默丢事件）。 */
-	void pushEvent(SDL_Event event, const char* what) {
-		if (SDL_PushEvent(&event))
-			return;
-		if (auto* logger = RLLogger::getInstance())
-			logger->warn("wx editor: SDL_PushEvent({}) 失败（事件队列满或未初始化）", what);
-	}
-
+	// ── 定时器/事件 ─────────────────────────────────────────────────────
+	/** 状态定时器：先结算待保存的离开请求，再刷新面板快照。 */
+	void OnStatusTimer();
 	/** 把引擎侧状态刷进面板与参数弹窗（150ms 一次，足够看；不做每帧同步）。 */
-	void RefreshStatus() {
-		cellPanel->refresh(*protocol);  // 观测快照（doc 版本/栈深/选中/状态行/拒绝原因）
-		if (stylePanel)
-			stylePanel->refresh(*protocol);  // 基础风格回显（撤销/重做/载入后跟随观测）
-		paramPanel->refresh(*paramBridge);  // 参数页快照（不存在的页不出现）
-	}
-
-	/** 关窗：先让引擎退出并 join，再销毁窗口（SDL 包的是视口窗口，不能反过来）。 */
-	void OnClose(wxCloseEvent& event) {
-		event.Veto();
-		engineTimer.Stop();
-		if (statusTimer)
-			statusTimer->Stop();
-		link->stopRequested = true;
-		if (engineThread.joinable())
-			engineThread.join();
-		paramPanel->shutdown();
-		if (waylandReady) {
-			waylandHost.destroy(wl);
-			waylandReady = false;
-		}
-		frame->Destroy();
-	}
+	void RefreshStatus();
+	/** 关窗：先问未保存更改，再停引擎并销毁窗口。 */
+	void OnClose(wxCloseEvent& event);
+	/**
+	 * 重建菜单栏：项目菜单（返回项目大厅 / 退出）+ 可选的“窗口”菜单。
+	 * ParamPanel::build 会用自己的菜单栏覆盖 frame 的，所以每次会话都重建一次。
+	 * @param editorMode true = 会话在跑（“返回项目大厅”可点）
+	 * @param windowMenu 参数面板的“窗口”菜单（从它刚建的菜单栏里摘下来，交给新菜单栏）
+	 */
+	void installMenuBar(bool editorMode, wxMenu* windowMenu = nullptr);
+	/** 顶层窗口事件（关闭 + 键盘转发）；整个进程只绑一次。 */
+	void bindFrameEvents();
 
 	std::shared_ptr<EditorUiLink> link;      ///< 引擎内部状态面（gizmo/叠加层/停止旗标）
 	std::shared_ptr<EditorProtocol> protocol; ///< wx 面板 ↔ 内核协议
@@ -445,27 +157,423 @@ private:
 	std::unique_ptr<CellStylePanel> stylePanel;  ///< 基础风格编辑页（P5 挂入外壳）
 	std::unique_ptr<ParamPanel> paramPanel;   ///< 渲染参数弹窗（“窗口”菜单）
 	wxFrame* frame = nullptr;
-	wxWindow* viewport = nullptr;
+	wxPanel* cellPanelHost = nullptr;         ///< 右侧面板容器
+	wxPanel* stylePanelHost = nullptr;        ///< 风格页容器
 	wxTimer* statusTimer = nullptr;
 	wxTimer engineTimer{this, kIdEngineTimer};
+	wxMenuItem* backToLobbyItem = nullptr;    ///< 菜单项：会话外禁用
+	WxViewportHost viewportHost;             ///< 视口控件 + surface 嵌入 + 输入转发（wx_input）
+	// 大厅控件（会话外才存在；进会话前销毁）。
+	wxPanel* lobbyPanel = nullptr;
+	wxListBox* lobbyRecent = nullptr;
+	wxTextCtrl* lobbyDetails = nullptr;
+	std::string lobbySelected;               ///< 大厅当前选中/选完的目录
+	// 会话/保存等待。
 	std::jthread engineThread;
-	bool engineStarted = false;
-	int probeAttempts = 0;
-	bool wayland = false;        ///< GDK 后端 = 原生 Wayland（自建 wl_subsurface 路径）
-	bool waylandReady = false;
-	std::shared_ptr<ExternalViewport> external;  ///< 引擎线程读的 surface/尺寸描述
-	WaylandHost waylandHost;          ///< wl_compositor/subcompositor 绑定（实例成员，非全局）
-	WaylandViewport wl;               ///< 自建 wl_surface/wl_subsurface 句柄
-	wxPoint lastMouse{0, 0};
-	bool haveMouse = false;
+	bool sessionActive = false;              ///< 编辑器会话在跑（引擎线程可能存在）
+	bool engineStarted = false;              ///< 引擎线程已启动
+	int probeAttempts = 0;                   ///< 视口 surface 就绪探测计数
+	bool pendingLeave = false;               ///< 已请求保存，等观测 dirty 清掉
+	bool pendingLeaveQuit = false;           ///< 上一条是退出（true）还是回大厅
+	int pendingLeaveTicks = 0;               ///< 保存等待已过的状态定时器拍数
+	std::string activeProjectDir;            ///< 当前会话项目（最近项目在引擎真正跑起来后记）
+	bool recentRecorded = false;             ///< 本会话是否已写进最近项目
 };
+
+bool WxEditorApp::OnInit() {
+	frame = new wxFrame(nullptr, wxID_ANY, wxString::FromUTF8("RGL 项目大厅"),
+		wxDefaultPosition, wxSize(1600, 900));
+	frame->SetClientSize(1600, 900);
+	installMenuBar(false);
+	bindFrameEvents();
+	statusTimer = new wxTimer(this, kIdStatusTimer);
+	Bind(wxEVT_TIMER, [this](wxTimerEvent&) { OnStatusTimer(); }, kIdStatusTimer);
+	Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+		if (sessionActive)
+			TryStartEngine();
+	}, kIdEngineTimer);
+	frame->Show(true);
+	const std::string launch = launchProjectDir();
+	if (!launch.empty() && tryOpenProject(launch, true))
+		return true;
+	showLobby();
+	return true;
+}
+
+std::string WxEditorApp::launchProjectDir() const {
+	const char* dir = std::getenv("RGL_CONFIG_DIR");
+	if (dir == nullptr || *dir == '\0')
+		return {};
+	return absoluteEditorProjectDir(dir);
+}
+
+void WxEditorApp::installMenuBar(bool editorMode, wxMenu* windowMenu) {
+	auto* menuBar = new wxMenuBar();
+	auto* projectMenu = new wxMenu();
+	backToLobbyItem = projectMenu->Append(kIdBackToLobby,
+		wxString::FromUTF8("返回项目大厅 / 切换项目"));
+	backToLobbyItem->Enable(editorMode);
+	projectMenu->AppendSeparator();
+	projectMenu->Append(wxID_EXIT, wxString::FromUTF8("退出"));
+	menuBar->Append(projectMenu, wxString::FromUTF8("项目"));
+	if (windowMenu != nullptr)
+		menuBar->Append(windowMenu, wxString::FromUTF8("窗口"));
+	frame->SetMenuBar(menuBar);  // 旧菜单栏（含旧 handler 的菜单项）由 frame 删除
+}
+
+void WxEditorApp::bindFrameEvents() {
+	frame->Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& event) { OnClose(event); });
+	bindFrameKeys(frame);
+	// 菜单 id 跨会话稳定：绑定一次，菜单栏随会话重建。
+	frame->Bind(wxEVT_MENU, [this](wxCommandEvent&) { requestLeaveSession(false); },
+		kIdBackToLobby);
+	frame->Bind(wxEVT_MENU, [this](wxCommandEvent&) { frame->Close(); }, wxID_EXIT);
+}
+
+void WxEditorApp::destroyLobby() {
+	if (lobbyPanel) {
+		lobbyPanel->Destroy();
+		lobbyPanel = nullptr;
+	}
+	lobbyRecent = nullptr;
+	lobbyDetails = nullptr;
+	lobbySelected.clear();
+	if (frame->GetSizer() != nullptr)
+		frame->SetSizer(nullptr, true);
+}
+
+void WxEditorApp::showLobby() {
+	if (sessionActive)
+		stopSession();
+	destroyLobby();
+	frame->SetTitle(wxString::FromUTF8("RGL 项目大厅"));
+	lobbyPanel = new wxPanel(frame, wxID_ANY);
+	auto* root = new wxBoxSizer(wxVERTICAL);
+	auto* title = new wxStaticText(lobbyPanel, wxID_ANY, wxString::FromUTF8("RGL 项目大厅"));
+	wxFont font = title->GetFont();
+	font.SetPointSize(font.GetPointSize() + 4);
+	font.SetWeight(wxFONTWEIGHT_BOLD);
+	title->SetFont(font);
+	root->Add(title, 0, wxALL, 8);
+	root->Add(new wxStaticText(lobbyPanel, wxID_ANY,
+		wxString::FromUTF8("最近项目（选中看简报，双击打开）：")), 0, wxLEFT | wxRIGHT | wxTOP, 8);
+	lobbyRecent = new wxListBox(lobbyPanel, wxID_ANY);
+	root->Add(lobbyRecent, 0, wxEXPAND | wxALL, 8);
+	auto* row = new wxBoxSizer(wxHORIZONTAL);
+	auto* choose = new wxButton(lobbyPanel, wxID_ANY, wxString::FromUTF8("打开项目目录…"));
+	auto* open = new wxButton(lobbyPanel, wxID_ANY, wxString::FromUTF8("打开项目"));
+	row->Add(choose, 0, wxRIGHT, 6);
+	row->Add(open, 0);
+	root->Add(row, 0, wxLEFT | wxRIGHT, 8);
+	lobbyDetails = new wxTextCtrl(lobbyPanel, wxID_ANY,
+		wxString::FromUTF8("选择一个项目目录：项目 = 目录 + project.lua；旧的配置目录也兼容。"),
+		wxDefaultPosition, wxDefaultSize, wxTE_MULTILINE | wxTE_READONLY);
+	root->Add(lobbyDetails, 1, wxEXPAND | wxALL, 8);
+	lobbyPanel->SetSizer(root);
+	auto* frameSizer = new wxBoxSizer(wxVERTICAL);
+	frameSizer->Add(lobbyPanel, 1, wxEXPAND);
+	frame->SetSizer(frameSizer);
+	choose->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { chooseProjectDir(); });
+	// 打开会销毁大厅自己：排到当前事件之后，不在它的回调栈里析构它。
+	open->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { CallAfter([this] { openLobbyProject(); }); });
+	lobbyRecent->Bind(wxEVT_LISTBOX, [this](wxCommandEvent&) { onLobbySelected(); });
+	lobbyRecent->Bind(wxEVT_LISTBOX_DCLICK, [this](wxCommandEvent&) {
+		onLobbySelected();
+		CallAfter([this] { openLobbyProject(); });
+	});
+	for (const std::string& project : loadRecentProjects())
+		lobbyRecent->Append(wxString::FromUTF8(project));
+	frame->Layout();
+}
+
+void WxEditorApp::onLobbySelected() {
+	const int selection = lobbyRecent ? lobbyRecent->GetSelection() : -1;
+	if (selection < 0)
+		return;
+	lobbySelected = lobbyRecent->GetString(static_cast<unsigned int>(selection)).utf8_string();
+	previewProject(lobbySelected);
+}
+
+void WxEditorApp::chooseProjectDir() {
+	wxDirDialog dialog(frame, wxString::FromUTF8("选择项目目录"),
+		wxEmptyString, wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+	if (dialog.ShowModal() != wxID_OK)
+		return;
+	lobbySelected = dialog.GetPath().utf8_string();
+	previewProject(lobbySelected);
+}
+
+void WxEditorApp::openLobbyProject() {
+	if (lobbySelected.empty())
+		return;
+	// 打开失败（例如视口后端不认识）时把大厅恢复出来，不留一个空 frame。
+	if (!tryOpenProject(lobbySelected, false) && lobbyPanel == nullptr)
+		showLobby();
+}
+
+void WxEditorApp::previewProject(const std::string& dir) {
+	const std::string projectDir = absoluteEditorProjectDir(dir);
+	auto inspected = inspectEditorProject(projectDir);
+	std::string text;
+	if (inspected)
+		text = formatProjectSummary(*inspected);
+	else
+		text = std::string{"项目打不开：\n"} + inspected.error();
+	if (lobbyDetails)
+		lobbyDetails->SetValue(wxString::FromUTF8(text));
+}
+
+bool WxEditorApp::confirmOpenWithErrors(const EditorProjectInfo& info) {
+	wxMessageDialog dialog(frame,
+		wxString::FromUTF8(formatProjectSummary(info) + "\n健康检查有 Error：仍然打开（不推荐）？"),
+		wxString::FromUTF8("项目健康检查"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
+	return dialog.ShowModal() == wxID_YES;
+}
+
+bool WxEditorApp::tryOpenProject(const std::string& dir, bool fromLaunch) {
+	const std::string projectDir = absoluteEditorProjectDir(dir);
+	auto inspected = inspectEditorProject(projectDir);
+	if (!inspected) {
+		wxMessageBox(wxString::FromUTF8(std::string{"项目打不开：\n"} + inspected.error()),
+			wxString::FromUTF8("RGL 编辑器"), wxOK | wxICON_ERROR, frame);
+		return false;
+	}
+	if (!inspected->ok() && !confirmOpenWithErrors(*inspected))
+		return false;
+	if (!startSession(projectDir, *inspected))
+		return false;
+	if (fromLaunch && !inspected->ok())
+		protocol->noteStatus("项目有健康检查 Error：已按用户确认打开（见日志）");
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("project: 打开 {}（{} Error / {} Warning）", projectDir, inspected->errors,
+			inspected->warnings);
+	return true;
+}
+
+void WxEditorApp::rememberRecent(const std::string& projectDir) {
+	std::vector<std::string> projects = loadRecentProjects();
+	rememberRecentProject(projects, projectDir);
+	if (saveRecentProjects(projects))
+		return;
+	if (auto* logger = RLLogger::getInstance())
+		logger->warn("最近项目写入失败（不影响打开）: {}", editorRecentProjectsPath());
+}
+
+bool WxEditorApp::startSession(const std::string& projectDir, const EditorProjectInfo& info) {
+	if (sessionActive)
+		return false;
+	// 上一会话的面板对象拖到这时才析构：它的 wx 控件早已在 idle 里删完（事件 handler 指向它）。
+	paramPanel.reset();
+	cellPanel.reset();
+	stylePanel.reset();
+	if (!wxSetEnv("RGL_CONFIG_DIR", wxString::FromUTF8(projectDir))) {
+		wxMessageBox(wxString::FromUTF8("无法设置 RGL_CONFIG_DIR，编辑器没有启动。"),
+			wxString::FromUTF8("RGL 编辑器"), wxOK | wxICON_ERROR, frame);
+		return false;
+	}
+	destroyLobby();
+	link = std::make_shared<EditorUiLink>();
+	protocol = std::make_shared<EditorProtocol>();
+	paramBridge = std::make_shared<ParamBridge>();
+	if (!viewportHost.create(frame)) {
+		protocol.reset();
+		link.reset();
+		paramBridge.reset();
+		return false;
+	}
+	cellPanelHost = new wxPanel(frame, wxID_ANY);
+	cellPanel = std::make_unique<CellMapPanel>();
+	cellPanel->build(cellPanelHost, *protocol);
+	stylePanelHost = new wxPanel(frame, wxID_ANY);
+	stylePanel = std::make_unique<CellStylePanel>();
+	stylePanel->build(stylePanelHost, *protocol);
+	paramPanel = std::make_unique<ParamPanel>();
+	paramPanel->build(frame, *paramBridge);
+	// ParamPanel::build 把 frame 的菜单栏换成了只有“窗口”的那份：摘下来交给我们的新栏。
+	wxMenu* windowMenu = nullptr;
+	if (wxMenuBar* bar = frame->GetMenuBar(); bar != nullptr) {
+		const int index = bar->FindMenu(wxString::FromUTF8("窗口"));
+		if (index != wxNOT_FOUND)
+			windowMenu = bar->Remove(static_cast<size_t>(index));
+	}
+	installMenuBar(true, windowMenu);
+	auto* sizer = new wxBoxSizer(wxHORIZONTAL);
+	sizer->Add(viewportHost.window(), 1, wxEXPAND);
+	sizer->Add(cellPanelHost, 0, wxEXPAND);
+	sizer->Add(stylePanelHost, 0, wxEXPAND);
+	frame->SetSizer(sizer);
+	engineStarted = false;
+	probeAttempts = 0;
+	pendingLeave = false;
+	activeProjectDir = projectDir;
+	recentRecorded = false;
+	sessionActive = true;
+	frame->SetTitle(wxString::FromUTF8("RGL 网格编辑器 - " + info.name));
+	frame->Layout();
+	statusTimer->Start(150);
+	engineTimer.Start(50);
+	if (!info.ok())
+		protocol->noteStatus("项目有健康检查 Error：已按用户确认打开");
+	else if (info.warnings > 0)
+		protocol->noteStatus("项目健康检查有 " + std::to_string(info.warnings)
+			+ " 个 Warning（不阻止打开）");
+	return true;
+}
+
+void WxEditorApp::stopSession() {
+	if (!sessionActive)
+		return;
+	sessionActive = false;
+	pendingLeave = false;
+	activeProjectDir.clear();
+	recentRecorded = false;
+	engineTimer.Stop();
+	if (statusTimer)
+		statusTimer->Stop();
+	if (link)
+		link->stopRequested = true;
+	if (engineThread.joinable())
+		engineThread.join();
+	engineStarted = false;
+	if (paramPanel)
+		paramPanel->shutdown();
+	installMenuBar(false);  // 丢掉“窗口”菜单（它的 handler 指向已 shutdown 的 ParamPanel）
+	viewportHost.destroy();
+	if (cellPanelHost) {
+		cellPanelHost->Destroy();
+		cellPanelHost = nullptr;
+	}
+	if (stylePanelHost) {
+		stylePanelHost->Destroy();
+		stylePanelHost = nullptr;
+	}
+	if (frame->GetSizer() != nullptr)
+		frame->SetSizer(nullptr, true);
+	protocol.reset();
+	link.reset();
+	paramBridge.reset();
+}
+
+void WxEditorApp::requestLeaveSession(bool quit) {
+	if (!sessionActive) {
+		frame->Destroy();
+		return;
+	}
+	if (protocol && protocol->observation().dirty) {
+		wxMessageDialog dialog(frame, wxString::FromUTF8("当前文档有未保存更改。"),
+			wxString::FromUTF8(quit ? "退出编辑器" : "切换项目"),
+			wxYES_NO | wxCANCEL | wxICON_QUESTION);
+		dialog.SetYesNoLabels(wxString::FromUTF8("保存后继续"),
+			wxString::FromUTF8("不保存继续"));
+		const int choice = dialog.ShowModal();
+		if (choice == wxCANCEL)
+			return;
+		if (choice == wxYES) {
+			const SubmitResult submitted = protocol->submitCommand(EditorCommandKind::Save);
+			if (!submitted.accepted) {
+				wxMessageBox(wxString::FromUTF8("保存命令没有入队：" + submitted.reason),
+					wxString::FromUTF8("RGL 编辑器"), wxOK | wxICON_ERROR, frame);
+				return;
+			}
+			pendingLeave = true;
+			pendingLeaveQuit = quit;
+			pendingLeaveTicks = 0;
+			protocol->noteStatus("正在保存：保存完成后继续（最多等 6 秒）…");
+			return;
+		}
+	}
+	// 菜单事件里不直接销毁菜单栏/控件：回大厅排到本事件之后（退出仍走既有的 close 路径）。
+	if (quit)
+		finishLeaveSession(true);
+	else
+		CallAfter([this] { finishLeaveSession(false); });
+}
+
+void WxEditorApp::finishLeaveSession(bool quit) {
+	stopSession();
+	if (quit)
+		frame->Destroy();
+	else
+		showLobby();
+}
+
+void WxEditorApp::OnStatusTimer() {
+	if (!sessionActive || !protocol)
+		return;
+	if (pendingLeave) {
+		if (!protocol->observation().dirty) {
+			const bool quit = pendingLeaveQuit;
+			pendingLeave = false;
+			finishLeaveSession(quit);
+			return;
+		}
+		if (++pendingLeaveTicks > kSaveWaitTicks) {
+			pendingLeave = false;
+			wxMessageBox(wxString::FromUTF8(
+				"保存没有在 6 秒内完成（可能被拒绝或引擎已停止）。请查看状态行后重试。"),
+				wxString::FromUTF8("RGL 编辑器"), wxOK | wxICON_WARNING, frame);
+		}
+	}
+	RefreshStatus();
+}
+
+void WxEditorApp::RefreshStatus() {
+	if (!cellPanel || !protocol)
+		return;
+	// 最近项目只在引擎真正跑起来后记（打开失败/半启动的项目不该冒充“最近打开”）。
+	if (!recentRecorded && protocol->observation().engineState == EditorEngineState::Running) {
+		recentRecorded = true;
+		rememberRecent(activeProjectDir);
+	}
+	cellPanel->refresh(*protocol);  // 观测快照（doc 版本/栈深/选中/状态行/拒绝原因）
+	if (stylePanel)
+		stylePanel->refresh(*protocol);  // 基础风格回显（撤销/重做/载入后跟随观测）
+	if (paramPanel && paramBridge)
+		paramPanel->refresh(*paramBridge);  // 参数页快照（不存在的页不出现）
+}
+
+void WxEditorApp::OnClose(wxCloseEvent& event) {
+	event.Veto();
+	requestLeaveSession(true);
+}
+
+void WxEditorApp::TryStartEngine() {
+	if (!sessionActive || engineStarted || viewportHost.window() == nullptr)
+		return;
+	if (++probeAttempts > 200) {
+		engineTimer.Stop();
+		protocol->noteStatus("视口 surface 2 秒内没就绪（看日志里的 GDK/Wayland 错误）");
+		return;
+	}
+	const ViewportSurface surface = viewportHost.prepare(*protocol, probeAttempts);
+	if (surface.status == ViewportStatus::Retry)
+		return;
+	if (surface.status == ViewportStatus::Fatal) {
+		engineTimer.Stop();
+		protocol->noteStatus("视口 surface 无法准备（X11 兜底需要独立子窗口；见日志）");
+		return;
+	}
+	EngineLaunchOptions options;
+	options.editorUi = link;
+	options.editorProtocol = protocol;
+	options.paramBridge = paramBridge;
+	options.editorInput = true;
+	options.externalViewport = surface.external;
+	options.x11Window = surface.x11Window;
+	options.windowWidth = surface.windowWidth;
+	options.windowHeight = surface.windowHeight;
+	engineTimer.Stop();
+	engineStarted = true;
+	engineThread = std::jthread(runEngineThread, std::move(options));
+}
 
 }  // namespace
 
 /**
  * wx 外壳入口（声明见 main.cppm）。**不强制 GDK_BACKEND**：Wayland 会话走原生 Wayland
  * （自建 wl_subsurface + 外部 VkSurfaceKHR），X11 会话走 SDL 包装视口 X window 的兜底路径。
- * 两条路由 `WxEditorApp::OnInit` 的 GdkDisplay 类型判定。
+ * 两条路由 `WxViewportHost::create`（wx_input）的 GdkDisplay 类型判定；带不带项目目录由
+ * RGL_CONFIG_DIR 决定。
  */
 int runWxEditor(int argc, char** argv) {
 	wxApp::SetInstance(new WxEditorApp());
