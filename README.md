@@ -8,9 +8,7 @@
 
 核心运行时随游戏成品一起交付给用户，掌控进程/设备、控制权、帧号与时间、场景生命周期，并加载或跳过渲染、资产、物理、音频、玩法脚本、渲染图扩展等子系统；渲染内核只是其中一个子系统。编辑器只服务特定游戏类别甚至单个游戏，不做通用 DCC；样板 demo 游戏与专属样板编辑器用来验证内核接口。编辑器产出的 doc、配置、玩法/物理 Lua 脚本、渲染图扩展、资产 sidecar 也会和核心运行时一起打包送到用户手里。
 
-**开工第一件事**：看 [`docs/架构.md`](docs/架构.md) 的架构图与目录职责，确认任务在哪一圈、该进哪个目录。文档路由见 [`docs/技术概念.md`](docs/技术概念.md)。
-
-探索项目：API 会变，不承诺稳定。`docs/` 下的设计与取证文档是项目的一部分。
+项目处于持续探索阶段，API 会随迭代调整，不承诺稳定；架构、设计与实现取证文档见 [`docs/`](docs/)。
 
 ## 渲染展示
 
@@ -22,7 +20,7 @@
 
 ![奇幻村庄 · 夜间](docs/images/village_night.png)
 
-**夜间村庄**：11 盏带阴影路灯点光源全部由 ReSTIR DI 独立灯表驱动（不受前向点光槽位数量限制），配合 ReSTIR GI、光线追踪偏置校正、水面与 Bloom。
+**夜间村庄**：11 盏带阴影路灯点光源全部由 ReSTIR DI 独立灯表驱动（不受前向点光槽位数量限制）；点光阴影支持多 SSP 光追与点光 EVSSM 双后端，可按策略分层混合，配合 ReSTIR GI、时域累积、水面与 Bloom。
 
 ![室内场景](docs/images/interior.png)
 
@@ -32,13 +30,13 @@
 
 - **Mesh shader 管线**（task/mesh）为主路径，全程 **ShaderObject + DescriptorHeap + DynamicState**（不使用旧的描述符集/管线布局模型）
 - MDI（multi-draw indirect）、DGC（device generated commands，三路：NVIDIA execute / RADV 静态 execute / CPU 读回重放）、GPU 剔除（meshlet cull）、级联阴影（含 PCSS / EVSSM / IZB）
-- 实时光照与动画：硬件光追 ReSTIR 全局光照（ReSTIR GI 生产段）与 ReSTIR 直接光（DI，时域/空域复用），自研时域/à-trous 降噪尾；骨骼动画（CPU 采样 → GPU 蒙皮）、previous TLAS 与逐物体/蒙皮运动矢量；离线参考路径追踪器作画质对照；vendor FSR 3.1.4
+- 实时光照与动画：硬件光追 ReSTIR 全局光照（ReSTIR GI 生产段）与 ReSTIR 直接光（DI，时域/空域复用、同表面重投影时域累积），自研时域/à-trous 降噪尾；点光阴影双后端——多 SSP 光追软影与点光立方体面 EVSSM（深度图集 → 透视线性距离矩 mip 链 → 共享采样器），支持 `off` / `rt` / `rt_ssp` / `evssm` / `hybrid` 五档与编辑器可覆盖的阈值、SSP、灯预算和逐灯策略；骨骼动画（CPU 采样 → GPU 蒙皮）、previous TLAS 与逐物体/蒙皮运动矢量；离线参考路径追踪器作画质对照；vendor FSR 3.1.4
 - **渲染图**：特性层全量 plan/ops 化（旧装饰器清零），buffer / AS / DI 灯 buffer 入图 + 资源期望账本；Lua 对象 builder 前端 + apigen 生成绑定/词表/契约 stub，水面生产 plan 已用 Lua 编写；运行期图编辑服务（S5）与参数面可用
 - **C++20 modules** 全代码库：内核四层（rlbase / rlgfx / rlscene / rlframe）+ 游戏领域层（rlgame）+ 编辑器层（rleditor）+ 核心运行时组合根（app）；依赖方向、越层 import 与内核不链 wx/ImGui 可机器验证
 - **Slang** 着色器语言 + 构建期反射管线：C++ ↔ shader 布局事实由生成物单一来源承载；Lua FFI / 图 plan 绑定与 stub 由工具生成并逐字节对账
-- **编辑器与控制**：wx CellMap 编辑器（格子地图/地形与建筑摆放/拖动/三向箭头/资产组/撤销重做/保存），自包含 Lua doc（地形归 doc、规范化字节、原子写、FNV-1a 哈希判脏）由唯一引擎线程单向投影进核心运行时；SDL3 唯一设备输入入口 + Lua 动作映射（键鼠/手柄、跟随相机）→ 类型化控制裁决器 / 模式栈 / 试玩门控；编辑器层 rleditor 依赖游戏领域层 rlgame，渲染器内核不 import 编辑器层或游戏领域层
+- **编辑器与控制**：wx CellMap 编辑器（格子地图/地形与建筑摆放/拖动/三向箭头/资产组/撤销重做/保存），自包含 Lua doc（地形归 doc、规范化字节、原子写、FNV-1a 哈希判脏）由唯一引擎线程单向投影进核心运行时；支持多场景切换、每实体 Lua 脚本、实体转 Placement 与跟随相机；内置 `village_exterior` / `interior_ground` / `interior_upper` / `interior_walk` 演示配置。SDL3 唯一设备输入入口 + Lua 动作映射（键鼠/手柄）→ 类型化控制裁决器 / 模式栈 / 试玩门控；编辑器层 rleditor 依赖游戏领域层 rlgame，渲染器内核不 import 编辑器层或游戏领域层
 - **脚本与时间**：Lua 类型化 FFI 承载玩法控制器（村庄试玩、格子推箱规则）与物理演示，配置档统一走 lua_cpp；确定性时间层（`configs/sim.lua` 固定步/暂停/单步/倍速、`stepIndex`、`simHash`、每帧调度环）
-- 测试与工具链：doctest 单测（无 GPU 无窗口毫秒级）、headless 冒烟/截图回归（逐位 raw 对拍、SSIM、区域归因）、imgqa 量具与闭式解像素探针、样式/Doxygen/分层/依赖机器检查
+- 测试与工具链：doctest 单测（无 GPU 无窗口毫秒级）、headless 冒烟/截图回归（逐位 raw 对拍、区域归因）、imgqa 量具（含动态 `motion-noise` 噪点与火点指标）与闭式解像素探针、样式/Doxygen/分层/依赖机器检查
 - Linux / Windows 双平台，`just` 驱动
 
 ## 快速开始
@@ -53,7 +51,7 @@ just test        # 单测（不需要 GPU/窗口）
 just gates       # 六步门禁：build → test → tools-check → checks --strict → rtgi-gate-on → velocity-check（后两步需真设备）
 ```
 
-前置：支持 modules 的 clang、CMake + Ninja、Vulkan loader、vcpkg（依赖）、Slang 工具链；wx 编辑器另需 wxWidgets、GTK3 与 Wayland 客户端（当前仅 Linux）。细节见 `docs/构建.md` 与 `.opencode/skills/rgl-build/SKILL.md`。
+前置：支持 modules 的 clang、CMake + Ninja、Vulkan loader、vcpkg（依赖）、Slang 工具链；wx 编辑器另需 wxWidgets、GTK3 与 Wayland 客户端（当前仅 Linux）。细节见 [`docs/构建.md`](docs/构建.md)。
 
 ## 已知平台问题 / Known Platform Issues
 
