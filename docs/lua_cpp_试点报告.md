@@ -28,7 +28,7 @@
   「逐实体热循环不进 Lua」这条边界不变。
 - 证据：`tests/test_play_script.cppm` 8 例 / 740 断言；五张无头截图；`just gates` 六步全绿；
   旧村庄/mesh_cell 截图锚逐字节不变；`just lua-stub-check` 现在同时校验 physics/play 两份
-  FFI 契约。详细读数 → `docs/网格编辑器_语义与进度.md` P3-play。
+  FFI 契约。玩法/实体脚本宿主设计 → `docs/编辑器通用设计.md` §3.4。
 - 两轮试点都**没有发现需要改 lua_cpp 的 bug**；新发现的坑都在宿主/脚本语义（见 §4.1）：
   `string.format` 是 fmtlib 实现、`math.atan(y,x)` 是 atan2、`Result` 失败在 Lua 侧是
   `(nil, code)`、`Lib::External` 没有 io/os/debug/package。

@@ -1,8 +1,11 @@
 # 编辑器 / 运行时边界与场景 API
 
-> **状态（2026-12-18）**：v1 已落地并接入核心运行时。本文是**编辑器与核心运行时边界、场景装载/卸载 API 的统一入口**；
+> **状态（2026-12-21）**：v1 已落地并接入核心运行时。本文是**编辑器与核心运行时边界、场景装载/卸载 API 的统一入口**；
 > 架构全景（愿景、核心运行时/子系统/编辑器总图、目录职责、打包边界）→ `docs/架构.md`；
-> 实施阶段与验收记录见 `docs/运行时场景装载卸载_plan.md`，模块内部实现以各 `.cppm` 文件头为准。
+> 编辑器通用设计（项目/文档模型、操作原语、交互原则、分层审查）→ `docs/编辑器通用设计.md`；
+> 控制入口/控制器/编辑器协议 → `docs/控制入口与编辑器协议_设计.md`；
+> 输入与相机原语 → `docs/输入与相机控制_设计.md`；
+> 模块内部实现以各 `.cppm` 文件头为准。
 > 以后编辑器/玩法侧新增跨边界能力，先在这里登记职责、生命周期和 API，再改代码。
 
 ---
@@ -193,6 +196,10 @@ class EditorProtocol {
   `availableScripts` / `scriptsDir` / `sceneEntities` / `selectedWidth|Depth|Yaw`。
 - **脏 doc 换场**：面板与 `main:scene_host` 都拒绝 dirty doc 的换场请求（`scene.dirty_doc`），
   由作者先保存（或撤销）再切换；SceneHost 不替编辑器保存/回滚。
+- **分层现状与待修项**：`editor_protocol` 属 rleditor（可用 rlbase 的控制裁决/模式/输入原语与 rlgame 的纯值类型），
+  不是 rlbase 模块；当前它同时携带 CellMap 专属载荷（`CellMapStyle`/`Portal`/`CellLink` 等），第二个编辑器不能直接复用。
+  通用协议与专属载荷的拆分目标见 `docs/编辑器通用设计.md` §7 与 `docs/控制入口与编辑器协议_设计.md` §4.5；
+  拆分前不要复制本模块作为通用协议。
 
 ### 3.3 app 运行时入口（`main`）
 
@@ -309,7 +316,8 @@ python3 tools/smoke.py shot --config-base qa/configs/sceneflow --name sceneflow 
   跨场景身份由 `requestId`/`generation` 承担。
 - **空场景等待态**：不泵 SDL 事件（窗口模式关闭按钮不响应；wx 外壳经 `stopRequested` 正常退出）；
   RPC 端点随场景世界销毁（RPC 属于场景世界）。
-- **文档会话**：CellMap 文档按磁盘上的 `data/cell_map.lua` 重建会话；运行时不会保存/回滚未保存编辑。
+- **文档会话**：CellMap 文档按场景档 `cell_map` 指定的磁盘路径重建会话；运行时不会保存/回滚未保存编辑。
+  项目清单/项目大厅/项目健康检查属于正在设计中的项目层，尚未接入运行时 API（见 `docs/编辑器通用设计.md` §8）。
 - **持久槽**：IZB/EVSSM/FSR 等持久槽由每个场景的 owner 重写描述符；默认探针配置全关时该路径未实跑覆盖。
 - **RTGI 环境天空表**：沿用既有边界，运行期换 HDR 在 RTGI 烘焙在场时明确拒绝（非本次改动面）。
 - **CPU 预检范围**：只覆盖解析/存在性/机位/文档可解析；不预跑 GPU 构建与 sidecar 对账。

@@ -6,8 +6,7 @@ import control_dispatch;  // ControlMode / ControlRequest / ControlSource / Cont
 /**
  * mode_stack —— 模式栈的**纯逻辑骨架**（rlbase：零 SDL / 零 wx / 零 ECS / 零 Vulkan）。
  *
- * 设计稿 = docs/控制入口与wx协议_设计.md §3.3（模式栈与所有权）、§1.1（模式门）、
- * §5 第 3 段（控制器注册表 + 域宿主）。
+ * 设计稿 = docs/控制入口与编辑器协议_设计.md §3.3（模式栈与所有权）、§1.1（模式门）。
  *
  * ## 这条缝是什么
  *

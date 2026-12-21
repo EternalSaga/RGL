@@ -6,7 +6,7 @@ export module test_editor_protocol;
 /**
  * wx ↔ 内核协议契约（被测 = rgl/game/editor/editor_protocol.cppm + _impl.cppm，纯 CPU）。
  *
- * 设计稿 = docs/控制入口与wx协议_设计.md §4.2（四条车道）/ §4.4（帧边界）/ §4.5（失败与校验）：
+ * 设计稿 = docs/控制入口与编辑器协议_设计.md §4.2（四条车道）/ §4.3（帧边界）/ §4.4（失败与校验）：
  * 意图 LWW、命令有序 FIFO 且满即拒、观测整快照且 revision 单调、稳定 asset id、拒绝可归因。
  *
  * 变异红线（改哪一行会红，逐条自证）：

@@ -550,7 +550,7 @@ export void applyCameraFollow(Camera& camera, const CameraFollowTarget& follow, 
 }
 
 /**
- * 跟随相机 rig（固定高度跟随策略的参数；设计稿 docs/编辑器场景切换与实体脚本_plan.md §2.6）。
+ * 跟随相机 rig（固定高度跟随策略的参数；设计稿 docs/编辑器通用设计.md §3.5）。
  *
  * 这是**姿态更新策略**，不是第二个相机权威，也不是新的 `CameraMode`：模式仍是
  * fps / trackball 两档（`Camera::mode` 本模块不改），rig 只决定 position/target/朝向怎么写。

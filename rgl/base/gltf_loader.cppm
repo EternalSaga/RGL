@@ -79,7 +79,7 @@ export struct GltfPrimitive {
 	std::vector<glm::u16vec4> joints;
 	std::vector<glm::u16vec4> weights;  // 整数归一化：四项和恰 65535（loader 端归一，shader 端除）
 	int skinIndex = -1;                 // 所属 glTF skin 下标（-1 = 无蒙皮；越界 = 整体失败）
-	// ─── P1：标准 glTF 元数据（docs/室内场景渲染能力与编辑器接入_plan.md §3 R0）─────────
+	// ─── P1：标准 glTF 元数据（docs/编辑器通用设计.md §6）─────────
 	// 全部带默认值 ⟹ 既有构造点零改动（本仓无位置式 GltfPrimitive 聚合初始化）。
 	/** 材质 KHR 扩展参数（transmission/ior/volume/clearcoat/sheen；默认 = 零扩展）。
 	 *  与 MaterialAsset::materialExtensions 同型：进资产表时逐字段一致对账。 */

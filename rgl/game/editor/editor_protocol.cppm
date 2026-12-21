@@ -8,7 +8,7 @@ import runtime_scene;    // SceneActivationIntent / SceneLoadRequest / SceneSpaw
 
 /**
  * editor_protocol —— wx 控件 ↔ 内核的**类型化协议**（rleditor：零 wx / 零 SDL / 零 ECS /
- * 零 Vulkan）。设计稿 = docs/控制入口与wx协议_设计.md §4.1–§4.6、§5 第 2 段。
+ * 零 Vulkan）。设计稿 = docs/控制入口与编辑器协议_设计.md §4.1–§4.5。
  *
  * ## 这条缝是什么
  *

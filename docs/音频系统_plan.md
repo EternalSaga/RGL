@@ -438,4 +438,4 @@ return {
     -37 dBFS、脚步峰值约 0.45（-6.9 dBFS）/步中 RMS 约 -22 dBFS、开箱峰值约 0.34
     （-9.4 dBFS），脚步已明显高于 BGM 底噪。
   - 文档更新：本文件、`docs/架构.md`（模块表 + main 启动流）、
-    `docs/网格编辑器_语义与进度.md`（FFI 17 → 19）。（AGENTS 不新增条目。）
+    `docs/编辑器通用设计.md` §3.4 与 `docs/脚本长期规划.md`。（AGENTS 不新增条目。）

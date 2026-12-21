@@ -4,7 +4,7 @@
 > 阴影/GI」这些主观观感，变成 `imgqa material-check` 在每个材质掩膜上给出的可重复数字。
 > 不靠整图 SSIM 猜，也不靠肉眼在两张图里找窗口。
 
-> **配套计划**：`docs/室内场景渲染能力与编辑器接入_plan.md`（P1–P6）。
+> **相关设计**：`docs/编辑器通用设计.md` §6（渲染能力与可见性边界）。
 > 工具口径：`tools/imgqa/material_mask.h`（掩膜与 G-buffer 通道定义）、
 > `tools/imgqa/material_check_cmd.cpp`（命令生命周期与参数）。
 >

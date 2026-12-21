@@ -29,7 +29,7 @@ description: RGL 的 Lua 用法手册——判断一份数据/逻辑该不该用
 - 契约：`just lua-stub` / `just lua-stub-check` 同时校验 physics/play 两份 FFI
   （各自 `tools/*_api.hpp` + producer + `tools/lua/*_api.lua`）。
 - 还没做：play 热重载（跨帧状态归属未定）、每帧指令预算、C++ so 的 unload/reload。
-- 完整读数 → `docs/lua_cpp_试点报告.md`；玩法落地面 → `docs/网格编辑器_语义与进度.md` P3-play；
+- 完整读数 → `docs/lua_cpp_试点报告.md`；玩法落地面 → `docs/编辑器通用设计.md` §3.4；
   长期分层 → `docs/脚本长期规划.md`。
 
 ## 1. 先判：用 Lua 还是 C++

@@ -19,7 +19,7 @@ module;
  * `rgl/data/scripts/play_demo.lua`（用户裁决 2026-12-06：游戏逻辑用 Lua，不是 C++）。
  * 判据分工：本宿主 + 规则查询 = `tests/test_play_script.cppm` /
  * `tests/test_mesh_play_rules.cppm`；控制器行为 = 同一份 `play_demo.lua` 跑在真宿主上的
- * 用例 + 端到端截图（`docs/网格编辑器_语义与进度.md` P3-play）。
+ * 用例 + 端到端截图（`docs/编辑器通用设计.md` §3.4）。
  * 想在本文件里加 `if forward then cell++` 之前先停：那是把状态机搬回 C++，
  * 本次裁决要消除的正是这个形态。
  *
@@ -84,7 +84,7 @@ export struct PlayRequest {
 /**
  * 试玩的两枚实体与它们的装配期事实（宿主按值持有一份，因此没有跨帧悬空读）。
  * `map` 是装配期整图快照：试玩不发 doc、不进撤销栈，运行期的 doc 变更不回灌（同一条
- * 契约的完整版见 `docs/网格编辑器_语义与进度.md` P3-play）。
+ * 契约的完整版见 `docs/编辑器通用设计.md` §3.4）。
  */
 export struct PlayTargets {
 	std::shared_ptr<const CellMap> map;  ///< 装配期整图快照（只读）

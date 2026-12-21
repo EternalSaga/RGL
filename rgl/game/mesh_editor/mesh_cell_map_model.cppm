@@ -174,7 +174,7 @@ export struct CellMapCameraOverride {
  * 资产 sidecar 的默认；整段 `CellMap.style` 缺省 = 不覆盖任何字段。字段来源单一真相源
  * 仍是资产侧 glb 标准扩展 / scene 配置，文档只存作者选择的路由与场景参数。
  *
- * 字段分组（与 scene.lua 同形但只收 v1 白名单；详见 docs/室内场景渲染能力与编辑器接入_plan.md）：
+ * 字段分组（与 scene.lua 同形但只收 v1 白名单；详见 docs/编辑器通用设计.md）：
  *  - environment：hdr / hdr_size（2 的幂）/ intensity（>=0）；
  *  - light：direction（非零有限向量）/ color / intensity / ambient；
  *  - exposure（>0）；ao.strength（[0,1]）；

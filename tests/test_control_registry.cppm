@@ -9,7 +9,7 @@ import controller_registry;
 /**
  * 控制器清单与校验契约（被测 = rgl/base/controller_registry.cppm + _impl.cppm，纯 CPU 零设备）。
  *
- * 设计稿 = docs/控制入口与wx协议_设计.md §3.1/§3.2：清单是**声明**，不是调度器；
+ * 设计稿 = docs/控制入口与编辑器协议_设计.md §3.1/§3.2：清单是**声明**，不是调度器；
  * Legacy 是统一兜底桶（无正式模式、必须写 legacyReason、不参与正式域承诺）。
  *
  * 变异红线（改哪一行会红，逐条自证）：

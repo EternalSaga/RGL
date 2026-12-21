@@ -143,7 +143,7 @@ void buildPlacementCatalogFromSidecars(const UploadedAssets& assets, entt::regis
 	// 🔴 读数**从 ctx 里那份 catalog 打**，不从 `entries` 打：本函数原先是先
 	// `std::move(entries)` 进 ctx、再 `logPlacementCatalog(entries)`，读的是**已搬空的**vector
 	// ⟹ 村庄那轮端到端实测这一行恒打「资产目录 0 条（）」，而同一进程的池绑定行明明列着
-	// asset=1..9（`git:docs/网格编辑器_语义与进度.md` P3-village）。目录建没建成功只有这一行
+	// asset=1..9（历史 P3-village 读数见 git 提交记录）。目录建没建成功只有这一行
 	// 能证明，读数说谎比没有读数更坏（会被读成"sidecar 一行都没生效"）。先建 shared_ptr、
 	// 后出声 = 日志与 ctx 是同一份对象，结构上不可能再不一致。
 	auto catalog = std::make_shared<const PlacementAssetCatalog>(

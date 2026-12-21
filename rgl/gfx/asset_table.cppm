@@ -158,7 +158,7 @@ export struct MeshAsset {
 	std::shared_ptr<const std::vector<glm::vec3>> bindPositions;
 	std::shared_ptr<const std::vector<glm::u16vec4>> skinJoints;
 	std::shared_ptr<const std::vector<glm::u16vec4>> skinWeights;
-	// ── P3 主相机剖视/可见性（docs/室内场景渲染能力与编辑器接入_plan.md §3 R4）──
+	// ── P3 主相机剖视/可见性（docs/编辑器通用设计.md §6）──
 	// 来自 glb 节点 extras 的中性元数据（hide_group/hide_kind/hideable/cutaway_default_hidden/
 	// inward_normal/light_persists）。挂在 per-primitive 的 MeshAsset 而不是按 materialIndex
 	// 去重的 MaterialAsset 上：同一材质可能出现在不同隐藏组的节点里。render_list 只按

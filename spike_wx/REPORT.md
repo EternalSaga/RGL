@@ -2,7 +2,7 @@
 
 > **状态**：一次性 spike（2026-11-22），代码在本目录，**不进引擎构建**。
 > **目的**：验证「进程内 wxWidgets + Vulkan 视口」在本机（KDE Wayland 会话）是否可行，
-> 为编辑器 UI 选型提供读数。计划背景见 `docs/网格回合编辑器_plan.md` §6。
+> 为编辑器 UI 选型提供读数。交互设计背景见 `docs/编辑器通用设计.md` §4。
 > **结论（先说）**：**可行；但 Wayland 会话下编辑器须走 XWayland（`GDK_BACKEND=x11`）**。
 > 原生 Wayland 下 wx 子控件与顶层共用同一个 `wl_surface` ⟹ 「同窗 wx 面板 + Vulkan 视口」不成立。
 > 线程模型（GUI = wx 主循环；引擎线程 = 渲染 + present；`wxQueueEvent` + 命令队列）实测健康。

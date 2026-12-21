@@ -86,7 +86,7 @@ namespace RGL {
 /**
  * 法线贴图约定（sidecar `asset.normal_convention`，缺省 OpenGl = 标准 glTF `+Y`）。
  * `DirectX` = 旧资产的历史 flip-G 兼容标记：**显式登记**才走，不按资产名/材质名/目录猜
- *（用户拍板，docs/室内场景渲染能力与编辑器接入_plan.md §已拍板）。
+ *（用户拍板，docs/资产元数据_plan.md）。
  * 本枚举是中性数据；真正消费它的 flip-G 开关在 shader 端（P2 的 per-object 扩展表），
  * P1 只负责把它写进 GltfPrimitive/MaterialAsset。
  */

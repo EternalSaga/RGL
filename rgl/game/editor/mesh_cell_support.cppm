@@ -75,7 +75,7 @@ export const PlacementAssetInfo* findAssetInfo(const PlacementAssetCatalog& cata
  *     （`selectedPlacement` 扫 `session.doc().placements`），不是来自 apply 的结果。
  *     doc 里完全可能有目录没登记的 asset：那种摆放引擎侧会被 apply **整批拒绝**并点名
  *     （`ApplyReport` 的"缺 PlacementAssetInfo"，实测读数见
- *     docs/网格编辑器_语义与进度.md 的 P2c-1 节），但编辑器这边照旧可看可改，所以这里
+ *     docs/编辑器通用设计.md §3.2），但编辑器这边照旧可看可改，所以这里
  *     必须还能算出一个尺寸 —— 按已定口径回落首条目（= 原型尺寸）。两处不同处理不是随手：
  *     拾取拿错尺寸会**选中错的建筑**（错的对象比错的数字难查），而这里最差是"尺寸不对"，
  *     面板撤销一次就退回来；apply 那边也已经点名过这条摆放没登记，不再重复喊。

@@ -8,7 +8,7 @@ module;
 #include <string>
 #include <string_view>
 
-// glTF 节点 extras 可见性元数据回归（P1，docs/室内场景渲染能力与编辑器接入_plan.md §3 R0-5）：
+// glTF 节点 extras 可见性元数据回归（P1，docs/编辑器通用设计.md §6）：
 // 被测对象 = rgl/base/gltf_material_parse.cppm 的 parseNodeVisibility + loader 的
 // mesh→node 归属。元数据是资产事实（中性），坏类型只回落 + warn，绝不整体失败。
 //

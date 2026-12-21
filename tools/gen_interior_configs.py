@@ -15,7 +15,7 @@
     qa/configs/interior_upper/data/cell_map_interior_upper.lua
     qa/configs/interior_upper/scenes/interior_upper.lua
 
-网格约定（与 docs/编辑器场景切换与实体脚本_plan.md §2.3 一致）：
+网格约定（与 docs/编辑器通用设计.md §2.3 一致）：
     建筑外框 8 m × 6 m（scene_layout.OUTER），unit_meters = 0.25 ⟹ 32 × 24 格；
     网格 (0,0) 角 = 世界 (-4, -3)，行主序 index = z*width + x；
     一楼完成面 y=0.15（GROUND_FLOOR_WORLD_Y），二楼 y=3.35（UPPER_FLOOR_WORLD_Y），

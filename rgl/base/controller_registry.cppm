@@ -7,7 +7,7 @@ import control_dispatch;  // ControlMode（模式集合的唯一词表，不在�
  * controller_registry —— 控制器清单与元数据层（rlbase：零 SDL / 零 wx / 零 ECS / 零 entt /
  * 零 Vulkan；只 import rlstd 与 control_dispatch 的 `ControlMode`）。
  *
- * 设计稿 = docs/控制入口与wx协议_设计.md §3.2（ControllerDesc）、§3.1（现有逻辑归类）。
+ * 设计稿 = docs/控制入口与编辑器协议_设计.md §3.1、§3.2（控制器清单与生命周期）。
  *
  * ## 这是什么，不是什么
  *

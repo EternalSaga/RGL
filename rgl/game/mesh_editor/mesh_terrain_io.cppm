@@ -27,7 +27,7 @@ module;
  * `mesh_cell_map_io` 的切片读取器）；`origin = {x, z}` 嵌套表 → 平铺 `origin_x/origin_z`；
  * links 端点 `{x, z, level}` 嵌套 → **格下标** `from/to` + `from_level/to_level`；
  * `terrain = { version = ... }` 顶层包一层 → 根表即 sidecar，版本键 `terrain_version`。
- * 差异逐条的理由与读数 → docs/网格编辑器_语义与进度.md §P3-minimal。
+ * 差异逐条的理由与读数 → docs/编辑器通用设计.md §2.3。
  *
  * ## 刻意**不做**（P3-minimal 的边界，不是漏掉）
  * 洪泛可达性报告（研究文档 §5.2 第二条）、links 的编辑与热重载、`mesh` 路径按配置目录解析

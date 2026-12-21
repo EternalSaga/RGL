@@ -11,7 +11,7 @@ module;
 #include <string>
 #include <string_view>
 
-// glTF 标准属性/材质元数据回归（P1，docs/室内场景渲染能力与编辑器接入_plan.md §3 R0）：
+// glTF 标准属性/材质元数据回归（P1，docs/编辑器通用设计.md §6）：
 // 被测对象 = rgl/base/gltf_loader_impl.cppm 的 TANGENT 读取 + fillTangents（手性），
 // rgl/base/gltf_material_parse.cppm 的 textures[]→images[] 间接层 / samplers[] / KHR 扩展。
 //

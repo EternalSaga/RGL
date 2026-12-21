@@ -126,7 +126,7 @@ float4 main<V : ITransparentShading>(ModelVertexOutput input, bool frontFace : S
 ///   · 透射背景 = `transmission_color`（已打光成片）× 体积透射率（Beer–Lambert）× `(1 − F)`；
 ///   · alpha 恒 1：本输出已含背景，透明段再做 SRC_ALPHA/ONE_MINUS_SRC_ALPHA 会把背景混两次。
 ///
-/// 近似边界（v1 刻意不做，账挂 docs/室内场景渲染能力与编辑器接入_plan.md §7）：没有屏幕空间
+/// 近似边界（v1 刻意不做，账挂 docs/编辑器通用设计.md §6）：没有屏幕空间
 /// 折射位移（窗玻璃近平面时位移 ≈ 0）；不追层间多次反弹；背景是 1:1 副本，无模糊/色散；
 /// 多层玻璃的排序仍由透明段的远→近统一负责。
 ///

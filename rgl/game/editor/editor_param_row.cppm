@@ -18,7 +18,7 @@ module;
  * - `editor_param_page` 负责一页的滚动窗口、结构签名重建与行生命周期；
  * - `editor_param_panel` 负责窗口菜单、性能小窗与页面存在性/显隐。
  *
- * 控件映射（docs/网格回合编辑器_plan.md §15.1-B）：
+ * 控件映射（条目/页面模型见 `editor_param_page.cppm` / `param_bridge.cppm` 文件头）：
  * - SliderEntry → wxSlider（1000 格）+ 数值框；数值框提交才写，拖动即时写；
  * - SliderIntEntry → wxSpinCtrl；BoolEntry → wxCheckBox；
  * - Color3Entry → wxColourPickerCtrl（8 位 sRGB 近似）+ 三个线性 HDR 数值框
