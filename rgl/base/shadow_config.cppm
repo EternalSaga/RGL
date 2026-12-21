@@ -2,8 +2,18 @@ export module shadow_config;
 
 import rlstd;
 import vkerror;
+// 点光 EVSSM 图集灯预算硬上限 `kPointShadowEvssmMaxLights`（= 8）的**唯一声明点** =
+// scene_forward_schema.lua（契约容量，由反射工具生成 scene_forward_types_generated）。
+// 为什么这里 re-export 而不是再定义一份：两个模块在同一个 namespace RGL 各导出一个同名
+// inline constexpr 变量时，同时 import 两者的 TU（frame_draw_list / shadow_config:policy …）
+// 直接编不过（实测 clang: declaration attached to named module 'x' cannot be attached to
+// other modules）⟹ 配置层与测试经本模块消费同一枚实体，值仍只有一处。
+export import scene_forward_types_generated;
 
 namespace RGL {
+
+// 点光 EVSSM 图集灯预算硬上限 = 8（kPointShadowEvssmMaxLights，见上面的 re-export 说明）。
+// `point_shadow_policy.evssm_max_lights` 必须 ≤ 它（解析器 fail-fast，不 clamp）。
 
 // 批 N6a（docs/shadow_routes_plan.md §2 定案）：阴影路线配置（configs/shadow.lua）。
 // 一个枚举（软影滤波轴）+ 每档自己的调参块 + 一个正交的 IZB 修饰（硬影 mask）。
@@ -84,7 +94,7 @@ export [[nodiscard]] std::expected<ContactShadowMode, Error> parseContactShadowM
 	std::string_view name);
 
 /**
- * **前向点光硬阴影**档位（configs/shadow.lua 顶层 `point_shadows`，两值互斥；本刀新增）。
+ * **前向点光阴影**档位（configs/shadow.lua 顶层 `point_shadows`，五值互斥）。
  *
  * 与 `ContactShadowMode` 同一条纪律（互斥档用枚举、未知值 fail-fast）：`"off"` = 图里
  * 根本没有 `point_shadow` pass、scene header `pointShadowWords = 0`（`shadeLights` 不读
@@ -93,6 +103,19 @@ export [[nodiscard]] std::expected<ContactShadowMode, Error> parseContactShadowM
  * `PointShadowWord` storage buffer（binding 63；每像素 words 个 uint，每 uint 打包 4 盏灯
  * 8-bit），`shadeLights` 点光分支按灯下标读取。旧 RGBA8 颜色附件保留作图形态/调试观察，
  * 不再是采样消费源。
+ *
+ * ## 五档（P2-I I2；`docs/I2_混合阴影_plan.md` §3.1）
+ *  · `"off"`     —— 不接（代码默认；逐位旁路）。
+ *  · `"rt"`      —— **旧 RT 档**：固定 8 条黄金角圆盘射线，逐位兼容锚；🔴 **不受**
+ *                   `point_shadow_policy` 影响（`near_ssp` 等只服务新档）。
+ *  · `"rt_ssp"`  —— RT 多 SSP 后端**独立启用**：所有点光走分层多采样光追，采样数/预算由策略给。
+ *  · `"evssm"`   —— EVSSM 点光后端**独立启用**（对照 / 低预算档）。
+ *  · `"hybrid"`  —— 按 `PointShadowPolicy` 混合两后端（内置默认 preset = 近 `rt_ssp` / 远 `evssm`，
+ *                   阈值/度量/后端/预算都是数据，引擎不写死）。
+ *
+ * ⚠ Phase 1a 只落**配置面**（解析/校验/回显）：`rt_ssp`/`evssm`/`hybrid` 的图与运行期实现
+ * 在后续 Phase 接线。`"off"`/`"rt"` 构造性逐位不变的另一半是：运行期**完全不读**
+ * `point_shadow_policy`（解析器仍解析/校验/回显它，供编辑器与未知键护栏使用）。
  *
  * ## 边界（P2-I I1 起）
  *  · **灯数**：容量随场景灯数运行期分配（旧 RGBA8 四通道 / 槽 1..3 上限已删）；非点光 /
@@ -103,8 +126,11 @@ export [[nodiscard]] std::expected<ContactShadowMode, Error> parseContactShadowM
  *    rt 档 / RTAO / RTGI 同一枚，不另建）。蕴含不满足的判点在装配层，不在这里。
  */
 export enum class PointShadowMode {
-	off,  ///< 默认（代码默认；出厂 shadow.lua 翻到 "rt"）：图里没有这条 pass
-	rt,   ///< 每个点光一条 TLAS 可见性射线（硬影），蕴含 rtgi.enabled
+	off,     ///< 默认（代码默认；出厂 shadow.lua 翻到 "rt"）：图里没有这条 pass
+	rt,      ///< 旧 RT 档：每盏点光 8 条黄金角圆盘射线（radius=0 单条），逐位兼容锚
+	rtSsp,   ///< `"rt_ssp"`：RT 多 SSP 后端独立启用（采样数由策略 near_ssp 给）
+	evssm,   ///< `"evssm"`：EVSSM 点光后端独立启用（点光矩图集；Phase 3 接图）
+	hybrid,  ///< `"hybrid"`：按 PointShadowPolicy 在近/远层之间选择后端
 };
 
 /**
@@ -117,10 +143,122 @@ export const char* pointShadowModeName(PointShadowMode mode);
 /**
  * `point_shadows` 字符串 → 枚举（**未知值返回 error 并列出全部合法值，不静默回落**）。
  * @param name 配置里的字符串值
- * @return 枚举值；非法串返回 ConfigLoadFailed（message 列出 "off"/"rt"）
+ * @return 枚举值；非法串返回 ConfigLoadFailed（message 列出五档）
  */
 export [[nodiscard]] std::expected<PointShadowMode, Error> parsePointShadowMode(
 	std::string_view name);
+
+/**
+ * **点光阴影后端**（`point_shadow_policy.backend_near` / `.backend_far` 与 per-light override）。
+ *
+ * 与档位枚举分开是策略层的要求：`point_shadows` 选"这一档跑什么形态"，
+ * 后端枚举只描述"A / B / 不跑"，同一份策略数据可被编辑器任意组合（全 RT、全 EVSSM、混合），
+ * 引擎代码不为近/远写第二条隐藏规则（`docs/I2_混合阴影_plan.md` §3.4）。
+ */
+export enum class PointShadowBackend {
+	off,    ///< `"off"`：该层不跑点光阴影
+	rtSsp,  ///< `"rt_ssp"`：多 SSP 光追后端
+	evssm,  ///< `"evssm"`：EVSSM 点光后端
+};
+
+/**
+ * 反查 `PointShadowBackend` 的配置名（回显/日志/报错共用；与 parse 同集合）。
+ * @param backend 后端
+ * @return 配置名字符串
+ */
+export const char* pointShadowBackendName(PointShadowBackend backend);
+
+/**
+ * 字符串 → `PointShadowBackend`（未知值 fail-fast，列出全部合法值）。
+ * @param name 配置里的字符串值
+ * @return 枚举值；非法串返回 ConfigLoadFailed
+ */
+export [[nodiscard]] std::expected<PointShadowBackend, Error> parsePointShadowBackend(
+	std::string_view name);
+
+/**
+ * **近/远分层度量**（`point_shadow_policy.layer_metric`）。
+ *
+ * 初版只有 `view_depth`（接收面相机线性视深，米）。枚举而不是布尔/字符串直传：
+ * 接口要给编辑器后续加 `screen_metric` / `light_budget` 留位，未知值必须 fail-fast
+ * （静默回落 = "你以为按视深分层，其实按别的度量"）。
+ */
+export enum class PointShadowLayerMetric {
+	viewDepth,  ///< `"view_depth"`：按接收面到相机的线性视深（米）分层
+};
+
+/**
+ * 反查 `PointShadowLayerMetric` 的配置名（回显/日志/报错共用；与 parse 同集合）。
+ * @param metric 度量
+ * @return 配置名字符串
+ */
+export const char* pointShadowLayerMetricName(PointShadowLayerMetric metric);
+
+/**
+ * 字符串 → `PointShadowLayerMetric`（未知值 fail-fast，列出全部合法值）。
+ * @param name 配置里的字符串值
+ * @return 枚举值；非法串返回 ConfigLoadFailed
+ */
+export [[nodiscard]] std::expected<PointShadowLayerMetric, Error> parsePointShadowLayerMetric(
+	std::string_view name);
+
+/**
+ * **单灯策略覆盖**（`point_shadow_policy.overrides` 的元素；编辑器可填）。
+ *
+ * 空表 = 全用全局策略。字段语义：
+ *  · `lightIndex`：场景点光下标（`light`，**必填**；非负整数）。
+ *  · `backend`：该灯用哪个后端（缺省 `rtSsp`）。
+ *  · `ssp`：该灯的 RT 采样数；**0 = 用全局 `near_ssp`**。
+ *  · `nearDistance`：该灯的分层阈值；**< 0 = 用全局 `near_distance`**（度量仍由全局
+ *    `layer_metric` 决定）。
+ */
+export struct PointShadowLightOverride {
+	uint32_t lightIndex = 0;                              ///< 灯下标（overrides[i].light）
+	PointShadowBackend backend = PointShadowBackend::rtSsp;  ///< 该灯后端
+	uint32_t ssp = 0;                                    ///< 0 = 用全局 near_ssp
+	double nearDistance = -1.0;                           ///< <0 = 用全局 near_distance
+};
+
+/**
+ * **点光阴影策略块**（configs/shadow.lua 的 `point_shadow_policy`；`docs/I2_混合阴影_plan.md`
+ * §3.1 / §3.4）。
+ *
+ * 策略归编辑器/配置所有：引擎只提供两个后端原语 + 这份契约 + 默认 preset，不把
+ * "近景必须 RT、远景必须 EVSSM"写死。本结构是 Phase 1b 下发 scene data 的 C++ 侧来源。
+ *
+ * ## 字段与校验（解析器一律 fail-fast，不 clamp 不静默回落）
+ *  · `nearBackend` / `farBackend`：`backend_near` / `backend_far`，`off`/`rt_ssp`/`evssm`
+ *    任意组合（允许两端同后端 = 一键全 RT / 全 EVSSM）。
+ *  · `layerMetric`：`layer_metric`，初版只 `view_depth`。
+ *  · `nearDistance`：`near_distance`（米；`view_depth` 的分界，**>= 0 且有限**；0 = 全远景）。
+ *  · `nearSsp`：`near_ssp`（RT 后端每样本可见度射线数，**必须在 [1, 64]**；候选 8/16/24/32，
+ *    默认 16；旧 `"rt"` 档不受它影响）。
+ *  · `evssmMaxLights`：`evssm_max_lights`（点光 EVSSM 图集灯预算，**>= 1**；超预算按影响
+ *    权重选灯并一次性日志，未入图集灯回退 `rt_ssp` 单射线，不静默丢灯）。
+ *  · `evssmFaceResolution`：`evssm_face_resolution`（立方体单面边长，**2 的幂且在
+ *    [64, 1024]**；候选 128/256，默认 256）。
+ *  · `evssmExponent`：`evssm_exponent`（EVSM 指数，**必须在 (0, 8]**；5.5 是典型值，
+ *    fp16 上界约 5.5，更大的值需先证明不溢出再调）。
+ *  · `evssmSearchRadius` / `evssmMaxPenumbra`：搜索半径 / 半影上限（**有限且 > 0**）。
+ *  · `overrides`：per-light 覆盖表；缺省 = 空表；出现时必须是**数组状的表**，元素必须是
+ *    表，`light` 必填，`ssp`（0 或 [1,64]）与 `near_distance`（有限）会被校验。
+ *
+ * ⚠ `point_shadows = "off"/"rt"` 时运行期**不读**本块，但解析器仍解析/校验/回显它
+ * （编辑器与未知键护栏需要）——类型错/越界在启动期照样拒。
+ */
+export struct PointShadowPolicy {
+	PointShadowBackend nearBackend = PointShadowBackend::rtSsp;   ///< backend_near
+	PointShadowBackend farBackend = PointShadowBackend::evssm;    ///< backend_far
+	PointShadowLayerMetric layerMetric = PointShadowLayerMetric::viewDepth;  ///< layer_metric
+	double nearDistance = 18.0;        ///< near_distance（米；>= 0 且有限）
+	uint32_t nearSsp = 16;              ///< near_ssp（[1, 64]）
+	uint32_t evssmMaxLights = 4;        ///< evssm_max_lights（>= 1）
+	uint32_t evssmFaceResolution = 256; ///< evssm_face_resolution（2 的幂，[64, 1024]）
+	double evssmExponent = 5.5;         ///< evssm_exponent（(0, 8]）
+	double evssmSearchRadius = 16.0;    ///< evssm_search_radius（有限且 > 0）
+	double evssmMaxPenumbra = 32.0;     ///< evssm_max_penumbra（有限且 > 0）
+	std::vector<PointShadowLightOverride> overrides;  ///< per-light 覆盖（默认空 = 全用全局）
+};
 
 /**
  * 软影调参块（pcss / evssm 两档各持一份，**按档分立**——消掉旧门「两套门共用一套
@@ -307,6 +445,12 @@ export struct ShadowConfig {
 	 * 门关 = 图里没有这条 pass、header `pointShadowWords = 0` ⟹ 不读 buffer = 逐位旁路。
 	 */
 	PointShadowMode pointShadows = PointShadowMode::off;
+	/**
+	 * **点光阴影策略块**（顶层 `point_shadow_policy`；五档里只有 `rt_ssp`/`evssm`/`hybrid`
+	 * 在后续 Phase 运行期消费它）。`"off"`/`"rt"` 不读 = 构造性逐位不变；但解析器总是
+	 * 解析/校验/回显（编辑器与未知键护栏需要，见 `PointShadowPolicy`）。
+	 */
+	PointShadowPolicy pointShadowPolicy{};
 	ShadowCsmTuning csm{};               ///< CSM 档调参（阴影深度 pass 的光栅阶段消费，与软影滤波档无关）
 	ShadowTuning pcss{};                 ///< PCSS 档调参（mode=pcss 时消费）
 	ShadowTuning evssm{};                ///< EVSSM 档调参（mode=evssm 时消费）
@@ -344,9 +488,9 @@ export struct ShadowFormPlan {
 	 * 形态在装配层可读，而不是只能靠肉眼看图。
 	 */
 	ContactShadowMode contactShadow = ContactShadowMode::off;
-	/** 接哪档**前向点光硬阴影**（顶层 `point_shadows`；两档 off/rt）。与 contactShadow 同形：
-	 * 直通 cfg.pointShadows，不掺 mode/drawAtlas（它是独立的光照遮挡源，mode=none 时照样可为
-	 * 点光补影）。带档位而不是布尔的理由逐字同上面那条。 */
+	/** 接哪档**前向点光阴影**（顶层 `point_shadows`；五档 off/rt/rt_ssp/evssm/hybrid）。与
+	 * contactShadow 同形：直通 cfg.pointShadows，不掺 mode/drawAtlas（它是独立的光照遮挡源，
+	 * mode=none 时照样可为点光补影）。带档位而不是布尔的理由逐字同上面那条。 */
 	PointShadowMode pointShadows = PointShadowMode::off;
 	// **刻意没有 `tuning` 字段**（N6b 主 agent 裁决）：调参按档分立靠**消费点各读各的块**
 	// （render_list 的 pcss 区读 `shadowConfig().pcss`、evssm 区读 `.evssm`），而不是靠

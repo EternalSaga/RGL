@@ -18,6 +18,7 @@ import render_target_cache;
 import render_graph;  // kRtgiDi*Name / ensureRtgiDiStorageSlot / ensureRtgiDiHistorySlot
 import scene_data;
 import shader;
+import shadow_config;  // I2 Phase 2：RtgiDiFinal 按 activeShadowFormPlan().pointShadows 选 SPV 变体
 import compute_registry;
 import compute_push_types_generated;  // RtgiDiInitial/Temporal/Spatial/Final Push
 import rtgi_restir_offsets;          // createRestirNeighborOffsetTable（spatial 的自有 buffer）
@@ -351,18 +352,32 @@ void RtgiDiSpatial::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pas
 RtgiDiFinal::RtgiDiFinal(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t tlasSlot,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-	uint32_t diLightSlot, vk::Extent2D renderExtent, bool enabled) {
+	uint32_t diLightSlot, uint32_t pointEvssmSampleSlot, uint32_t pointEvssmSamplerSlot,
+	vk::Extent2D renderExtent, bool enabled)
+	: resources(resources), rtCache(rtCache) {
 	if (!enabled)
 		return;
 	fullExtent = renderExtent;
-	// 输出 = 直出图 + **写回**的两张 shade reservoir（storage）；输入 = spatial 的 sampled 槽 +
-	// TLAS（final visibility 的那一根射线；每帧无条件追，无复用）。
+	// 输出 = 累积后的直出图 + **写回**的两张 shade reservoir（storage）；输入 = spatial sampled +
+	// TLAS + 直出历史 + 上一帧表面历史 + TAA 区（重投影 EMA）。
 	const auto outTarget = ensureRtgiDiOutSlot(rtCache, renderExtent);
 	const auto spatial = ensureDiStorages<2>(rtCache, renderExtent, kDiSpatialResNames,
 		kRtgiDiReservoirFormat);
 	const auto shade = ensureDiStorages<2>(rtCache, renderExtent, kDiShadeResNames,
 		kRtgiDiReservoirFormat);
-	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
+	constexpr std::array<std::string_view, 1> outHistNames{kRtgiDiOutHistName};
+	const auto [outHist, outHistGenerations] = ensureDiHistories<1>(rtCache, renderExtent,
+		outHistNames, kRtgiSignalFormat);
+	outHistGeneration = outHistGenerations[0];
+	const auto [surfHist, surfHistGenerations] = ensureDiHistories<2>(rtCache, renderExtent,
+		kDiSurfHistNames, kRtgiSignalFormat);
+	(void)surfHistGenerations;
+	// I2 Phase 2：点光策略变体只在 rt_ssp/evssm/hybrid 三档启用；旧 "off"/"rt" 仍吃原版 SPV
+	// （构造性逐位不变）。形态决策表是唯一真相源，不在本类里再写一条 if。
+	const PointShadowMode pointMode = activeShadowFormPlan().pointShadows;
+	const bool policyVariant = pointMode == PointShadowMode::rtSsp
+		|| pointMode == PointShadowMode::evssm || pointMode == PointShadowMode::hybrid;
+	std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
 		{"g_res0", HeapSlot{spatial[0].sampled}},
 		{"g_res1", HeapSlot{spatial[1].sampled}},
 		{"g_depth", HeapSlot{depthSlot}},
@@ -374,35 +389,71 @@ RtgiDiFinal::RtgiDiFinal(DeviceContext& device, Resources& resources,
 		{"g_tlas", HeapSlot{tlasSlot}},
 		{"g_shadeRes0", HeapSlot{shade[0].storage}},
 		{"g_shadeRes1", HeapSlot{shade[1].storage}},
+		{"g_histOut", HeapSlot{outHist[0]}},
+		{"g_histSurf0", HeapSlot{surfHist[0]}},
+		{"g_histSurf1", HeapSlot{surfHist[1]}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
 		// 见 initial 那一处的理由：射线起点搬进 TLAS 空间要读 binding 35。
 		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
+		{"sceneTaa", HeapSlot{sceneData.taaSlot()}},
 	};
-	shader.emplace(makeMappedCompute(device.getDevice(),
-		"generated_shaders/rtgi_di_final.comp.spv", bindings,
-		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
+	// 策略变体的 sampler 映射（原版路径为空表，不传 sampler 堆）。
+	std::vector<std::pair<std::string_view, RGL::HeapSamplerSlot>> samplerBindings;
+	if (policyVariant)
+	{
+		// 策略变体读 binding 73（PointShadowPolicyBlock）与 I2 Phase 3c 的 EVSSM 采样面
+		// （15 = 矩图堆槽 / 16 = 线性 clamp sampler）；原版 SPV 不声明它们，不加这些 mapping
+		// （批 M 按 SPV 真声明裁 mapping，加了也不会错，但原版路径保持一字不动）。
+		bindings.emplace_back("pointShadowPolicy", HeapSlot{sceneData.pointShadowPolicySlot()});
+		bindings.emplace_back("pointShadowFaces", HeapSlot{sceneData.pointShadowFaceSlot()});
+		bindings.emplace_back("pointEvssmMoments", HeapSlot{pointEvssmSampleSlot});
+		samplerBindings.emplace_back("pointEvssmSampler", HeapSamplerSlot{pointEvssmSamplerSlot});
+	}
+	const std::string spvPath = policyVariant
+		? "generated_shaders/rtgi_di_final.comp_POINT_SHADOW_POLICY.spv"
+		: "generated_shaders/rtgi_di_final.comp.spv";
+	if (policyVariant)
+		shader.emplace(makeMappedCompute(device.getDevice(), spvPath, bindings,
+			samplerBindings, resources.getDescriptorHeap().getDescriptorSize(),
+			resources.getSamplerHeap().getDescriptorSize(), &resources.computeAccessLog()));
+	else
+		shader.emplace(makeMappedCompute(device.getDevice(), spvPath, bindings,
+			resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: di final full-res {}x{} / workgroup 8x8（spatial sampled {} {} / "
-			"DI lights slot {} / TLAS slot {} / out storage {} / **shade 写回 {} {}**；"
-			"final-vis = **每帧无条件追 1 根**（论文口径，无复用窗口 / 无 visibility-shortcut）；"
-			"无 ray-traced/MIS）",
+			"DI lights slot {} / TLAS slot {} / out storage {} / **shade 写回 {} {}** / "
+			"时域累积：histOut sampled {} + surfHist {} {}；final-vis = 每帧无条件追 1 根；"
+			"点光 spec = {}）",
 			fullExtent.width, fullExtent.height, spatial[0].sampled, spatial[1].sampled,
-			diLightSlot, tlasSlot, outTarget->storage, shade[0].storage, shade[1].storage);
+			diLightSlot, tlasSlot, outTarget->storage, shade[0].storage, shade[1].storage,
+			outHist[0], surfHist[0], surfHist[1],
+			policyVariant ? "point_shadow_policy（rt_ssp/evssm/hybrid）" : "原版 rt");
 }
-
 void RtgiDiFinal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
 	const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
 	vk::Extent2D renderExtent) {
 	fullExtent = sizeExtent;
+	bool histSameImage = frameIndex > 0u;
+	const auto* histRt = rtCache.find(std::string{kRtgiDiOutHistName});
+	const uint64_t generation = histRt == nullptr ? 0u : histRt->generation;
+	histSameImage = histSameImage && generation == outHistGeneration;
+	outHistGeneration = generation;
+	const uint32_t diLightHash = resources.diLightContentHash();
+	const uint32_t previousLightHash = lastDiLightHash;
+	const bool lightsChanged = previousLightHash != 0u && diLightHash != previousLightHash;
+	lastDiLightHash = diLightHash;
 	const RtgiDiFinalPush push{
 		.fullW = renderExtent.width,
 		.fullH = renderExtent.height,
+		.historyValid = (histSameImage && !lightsChanged) ? 1u : 0u,
+		.historyWeight = resources.diLightHistoryWeight(),
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};
 	cmd.bindShadersEXT(stages, handles);
 	cmd.pushDataEXT(vk::PushDataInfoEXT(0, vk::HostAddressRangeConstEXT(&push, sizeof(push))));
 	cmd.dispatch(groups[0], groups[1], groups[2]);
+	++frameIndex;
 }
 
 }  // namespace RGL

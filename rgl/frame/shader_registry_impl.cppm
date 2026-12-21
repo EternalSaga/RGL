@@ -30,6 +30,8 @@ namespace RGL {
 		b.slotSceneSsr = sceneData.ssrSlot();  // binding 31（迁移批 S-3 SSR）
 		b.slotSceneTaa = sceneData.taaSlot();  // binding 30（迁移批 S-4 TAA）
 		b.slotSceneTransmissionParams = sceneData.transmissionParamsSlot();  // binding 56（P2b 透射）
+		b.slotScenePointShadowPolicy = sceneData.pointShadowPolicySlot();  // binding 73（I2 1b 点光策略）
+		b.slotScenePointShadowFace = sceneData.pointShadowFaceSlot();  // binding 74（I2 3a 点光 face 数据）
 		b.slotSceneRtgi = sceneData.rtgiSlot();  // binding 35（RTGI 网格参数，light.frag 的 GI 项）
 		// 类型化迁移 批 T1：逐对象四张表 SSBO 子范围载体（binding 23/25/26/33）
 		b.slotObjectMatrices = sceneData.objectMatrixSlot();

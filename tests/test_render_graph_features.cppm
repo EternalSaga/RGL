@@ -260,6 +260,89 @@ TEST_CASE("builtinIntent：配置枚举映射成语义档，且不出现实现�
 				"艺术意图的 choice 竟然是实现 id " << impl.id);
 }
 
+TEST_CASE("point_shadows 五档：意图档名 → 实现 id → 能力/常驻声明") {
+	// I2 Phase 1c：off 之外四档共用同一条 point_shadow pass，但各有自己的意图名与实现 id。
+	// 变异红线：任一档的 choice 退回旧 "ray"（或在 builtinIntent 里漏一档）→ choice 断言红；
+	// 新实现漏 requiresCapabilities / tlas → 能力与常驻断言红；evssm 提前摘掉 RT 声明 →
+	// 缺能力分支红（本阶段它共用含 RayQuery 的 SPV，见 catalog 里的 Phase 3 TODO）。
+	struct Row {
+		PointShadowMode mode;
+		const char* choice;
+		const char* id;
+	};
+	constexpr Row kRows[] = {
+		{PointShadowMode::off, "off", "point_shadows.off"},
+		{PointShadowMode::rt, "ray", "point_shadows.rt"},
+		{PointShadowMode::rtSsp, "rt_ssp", "point_shadows.rt_ssp"},
+		{PointShadowMode::evssm, "evssm", "point_shadows.evssm"},
+		{PointShadowMode::hybrid, "hybrid", "point_shadows.hybrid"},
+	};
+	const auto catalog = builtinFeatureCatalog();
+	const auto capability = allCapabilities();
+	for (const Row& row : kRows) {
+		ShadowConfig shadow;
+		shadow.pointShadows = row.mode;
+		const auto state = builtinIntent(baseRuntime(), shadow);
+		const auto choice = std::ranges::find_if(state.intent,
+			[](const RgIntentSlotState& s) { return s.slot == "point_shadows"; });
+		REQUIRE(choice != state.intent.end());
+		CHECK_MESSAGE(choice->choice == row.choice, pointShadowModeName(row.mode));
+
+		const auto report = resolve(state, catalog, capability);
+		const auto* resolution = report.find("point_shadows");
+		REQUIRE(resolution != nullptr);
+		CHECK(resolution->status == RgResolutionStatus::resolved);
+		CHECK_MESSAGE(resolution->implementation == row.id, pointShadowModeName(row.mode));
+
+		const auto* impl = catalog.implementation(row.id);
+		REQUIRE(impl != nullptr);
+		if (row.mode == PointShadowMode::off) {
+			CHECK(impl->requiresCapabilities.empty());
+			CHECK(impl->requiresResidency.empty());
+			CHECK(impl->providesPasses.empty());
+			continue;
+		}
+		constexpr std::array kCapabilityKeys{RgCapabilityKey::rayTracing,
+			RgCapabilityKey::accelerationStructure};
+		for (const auto key : kCapabilityKeys)
+			CHECK(std::ranges::find(impl->requiresCapabilities, key)
+				!= impl->requiresCapabilities.end());
+		constexpr std::array kResidencyKeys{RgResidencyKey::pointShadow, RgResidencyKey::tlas};
+		for (const auto key : kResidencyKeys)
+			CHECK(std::ranges::find(impl->requiresResidency, key)
+				!= impl->requiresResidency.end());
+		CHECK(std::ranges::find(impl->providesPasses, std::string{"point_shadow"})
+			!= impl->providesPasses.end());
+		CHECK(std::ranges::find(impl->providesAttachments, std::string{"point_shadow"})
+			!= impl->providesAttachments.end());
+		// 常驻判定：第一缺项 = pointShadow（声明序），两枚齐备 = 可用。
+		const auto missing = missingResidency(*impl, RgResidency{});
+		REQUIRE(missing.has_value());
+		CHECK(*missing == RgResidencyKey::pointShadow);
+		RgResidency resident;
+		resident.set(RgResidencyKey::pointShadow);
+		resident.set(RgResidencyKey::tlas);
+		CHECK_FALSE(missingResidency(*impl, resident).has_value());
+	}
+
+	// 缺 RT 能力：四档非 off 全部 unavailable（evssm 本阶段同判），且不悄悄换档。
+	auto noRt = capability;
+	noRt.set(RgCapabilityKey::rayTracing, false);
+	for (const Row& row : kRows) {
+		if (row.mode == PointShadowMode::off)
+			continue;
+		ShadowConfig shadow;
+		shadow.pointShadows = row.mode;
+		const auto report = resolve(builtinIntent(baseRuntime(), shadow), catalog, noRt);
+		const auto* resolution = report.find("point_shadows");
+		REQUIRE(resolution != nullptr);
+		CHECK(resolution->status == RgResolutionStatus::unavailable);
+		CHECK(resolution->implementation.empty());
+		CHECK(resolution->refusal.code == RgRefusalCode::capabilityMissing);
+		CHECK_MESSAGE(resolution->refusal.feature == row.id, pointShadowModeName(row.mode));
+	}
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // 组 3：resolve 纯函数 / 确定性 / 不降级
 // ═══════════════════════════════════════════════════════════════════════════

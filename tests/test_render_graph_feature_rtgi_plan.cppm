@@ -184,7 +184,7 @@ void checkDiGraphFacts(const RgGraphDesc& graph, bool previousTlas) {
 	         kRtgiDiTmpRes1Name, kRtgiDiSpatialRes0Name, kRtgiDiSpatialRes1Name,
 	         kRtgiDiShadeRes0Name, kRtgiDiShadeRes1Name, kRtgiDiSurf0Name, kRtgiDiSurf1Name,
 	         kRtgiDiHistRes0Name, kRtgiDiHistRes1Name, kRtgiDiSurfHist0Name,
-	         kRtgiDiSurfHist1Name, kRtgiDiOutName})
+	         kRtgiDiSurfHist1Name, kRtgiDiOutName, kRtgiDiOutHistName})
 		CHECK_MESSAGE(attachmentCount(name) == 1, "DI 附件份数：" << name);
 	CHECK(attachmentCount(kDiLightBufferResourceName) == 1);
 	CHECK(attachmentCount(kSceneTlasResourceName) == 1);  // 幂等：trace 先落也只有 1 份
@@ -219,7 +219,7 @@ void checkDiGraphFacts(const RgGraphDesc& graph, bool previousTlas) {
 	CHECK(inputCount(graph, kRtgiDiTemporalPassName, kSceneTlasPrevResourceName,
 			  RgUsage::asRead) == (previousTlas ? 1 : 0));
 
-	// commit 表：四条 blit 在 final 之后，源/目标 = kRtgiDiCommits（顺序 = 表序）。
+	// commit 表：五条 blit 在 final 之后，源/目标 = kRtgiDiCommits（顺序 = 表序）。
 	for (const auto& commit : kRtgiDiCommits) {
 		const size_t idx = passIndex(graph, commit.passName);
 		REQUIRE_MESSAGE(idx < graph.passes.size(), "commit 没落图：" << commit.passName);
@@ -263,11 +263,11 @@ void checkDiPlanShape(bool previousTlas, bool afterTrace) {
 			[&](const RgEditOp& op) { return op.kind == kind; });
 	};
 	CHECK(count(RgEditOpKind::insertPassBefore) == 4);
-	CHECK(count(RgEditOpKind::appendPass) == 4);    // 四条帧末 commit
+	CHECK(count(RgEditOpKind::appendPass) == 5);    // 五条帧末 commit
 	CHECK(count(RgEditOpKind::appendInput) == 1);   // light 的 rtgi_di_out 消费者边
 	CHECK(count(RgEditOpKind::patchStoreOp) == 1);  // depth 借用补 store
-	// 15 张 DI 附件恒发；scene_tlas 只有 base 起点发；prev ring 只随门；灯 buffer 恒发。
-	const long expectedAttachments = 15 + (afterTrace ? 0 : 1) + (previousTlas ? 1 : 0) + 1;
+	// 16 张 DI 附件恒发；scene_tlas 只有 base 起点发；prev ring 只随门；灯 buffer 恒发。
+	const long expectedAttachments = 16 + (afterTrace ? 0 : 1) + (previousTlas ? 1 : 0) + 1;
 	CHECK(count(RgEditOpKind::appendAttachment) == expectedAttachments);
 
 	RgGraphDesc planned = start;
@@ -698,7 +698,7 @@ TEST_CASE("P3a2c2：planRtgiDi 按 rtgi.dynamic_tlas 申报 prev ring 读边（�
 	}) == 1);
 
 	// 幂等：把门开档应用后再算一次，prev 附件与读边都不再产 op（形状源自己防重复）。
-	// ⚠ 整条 DI 形状本身不可重入（15 张 image 会重名，既有语义）；这里只钉 prev 这一枚：
+	// ⚠ 整条 DI 形状本身不可重入（16 张 image 会重名，既有语义）；这里只钉 prev 这一枚：
 	// 附件已在 desc 里 ⟹ 无 appendAttachment；读边只能靠单次运行的「恰一条」断言（上面）。
 	RgGraphDesc applied = base;
 	CHECK_FALSE(applyFeaturePlan(applied, onPlan).refused());

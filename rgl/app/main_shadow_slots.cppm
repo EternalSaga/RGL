@@ -66,25 +66,38 @@ std::optional<uint32_t> contactTlasSlotOrThrow(ContactShadowMode mode,
 }
 
 /**
- * 前向点光硬阴影的**蕴含关系判点**（`"rt"` 档蕴含 `rtgi.enabled`）：TLAS 只有一条来路 =
- * `RtgiBake::traceSlots()->tlas`（与 rtao / contact shadow / 点光阴影同一枚，不另建）。门关/off
- * = nullopt、零设备调用。与 contact shadow 那条同形，但**消息点名的是 `shadow.point_shadows`**，
- * 不复用那条（指错门 = 排查方向被带走，这正是拆出两个 helper 的理由）。
+ * 前向点光阴影的**蕴含关系判点**（I2 Phase 1c：`off` 之外四档本阶段都蕴含 `rtgi.enabled`）：
+ * TLAS 只有一条来路 = `RtgiBake::traceSlots()->tlas`（与 rtao / contact shadow / 点光阴影同一枚，
+ * 不另建）。门关/off = nullopt、零设备调用。与 contact shadow 那条同形，但**消息点名的是
+ * `shadow.point_shadows`**，不复用那条（指错门 = 排查方向被带走，这正是拆出两个 helper 的理由）。
+ *
+ * ## 为什么 evssm 本阶段也要 TLAS
+ * EVSSM 后端本身不追射线，但 Phase 1c 里它与 RT 两档共用同一份 `point_shadow` SPV，而那份 SPV
+ * 目前含 RayQuery。TODO(I2 Phase 3)：EVSSM 的 SPV 拆出来之后，这里只对 rt / rt_ssp / hybrid 要求
+ * TLAS（目录里 `point_shadows.evssm` 的能力/常驻声明同批放开）。
  */
 std::optional<uint32_t> pointShadowTlasSlotOrThrow(PointShadowMode mode,
 	const RtgiBake* rtgiBake) {
-	if (mode != PointShadowMode::rt)
+	if (mode == PointShadowMode::off)
 		return {};
 	const auto slots = rtgiBake ? rtgiBake->traceSlots() : std::optional<RtgiTraceSlots>{};
-	if (!slots)
-		throw std::runtime_error(
-			"shadow.point_shadows = \"rt\" 但拿不到 TLAS 堆槽——**rt 档**蕴含 rtgi.enabled"
-			"（每个点光的可见性射线追的是启动期烘焙那枚 TLAS，与 rtgi_trace / RTAO / contact_shadow_rt "
-			"同一枚，不另建）。四种来源之一：① rtgi.enabled=false（烘焙根本没跑，本门在 shadow.lua、"
-			"那扇门在 runtime.lua，两处不同文件最容易只开一边）；② RtgiBake::run 返回 Error"
-			"（看启动日志 rtgi 那几行）；③ buildSceneTlas 没跑（TLAS 地址为 0）；④ 上面三条的组合。"
-			"静默回落成「没有点光阴影」会让同一份配置在不同机器上出两种画面而日志上看不出来，"
-			"所以这里硬失败并点名。不需要 RT 的门写 point_shadows = \"off\"");
+	if (!slots) {
+		const std::string modeName{pointShadowModeName(mode)};
+		const std::string why = mode == PointShadowMode::evssm
+			? "evssm 本阶段仍共用含 RayQuery 的 point_shadow SPV（Phase 3 拆出独立 EVSSM SPV "
+			  "后才会去掉这条 RT 依赖）"
+			: "rt / rt_ssp / hybrid 的可见度由光追后端采样（hybrid 的远景 EVSSM 层也共用这"
+			  "同一份 SPV）";
+		throw std::runtime_error("shadow.point_shadows = \"" + modeName
+			+ "\" 但拿不到 TLAS 堆槽——**非 off 档本阶段都蕴含 rtgi.enabled**（" + why
+			+ "；射线追的是启动期烘焙那枚 TLAS，与 rtgi_trace / RTAO / contact_shadow_rt "
+			  "同一枚，不另建）。四种来源之一：① rtgi.enabled=false（烘焙根本没跑，本门在 "
+			  "shadow.lua、那扇门在 runtime.lua，两处不同文件最容易只开一边）；② RtgiBake::run "
+			  "返回 Error（看启动日志 rtgi 那几行）；③ buildSceneTlas 没跑（TLAS 地址为 0）；"
+			  "④ 上面三条的组合。静默回落成「没有点光阴影」会让同一份配置在不同机器上出两种"
+			  "画面而日志上看不出来，所以这里硬失败并点名。不需要 RT 的门写 point_shadows = "
+			  "\"off\"");
+	}
 	return slots->tlas;
 }
 

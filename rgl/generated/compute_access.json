@@ -35,7 +35,9 @@
         {"binding": 31, "param": "sceneSsr", "access": "none"},
         {"binding": 32, "param": "sceneWet", "access": "none"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -59,7 +61,9 @@
         {"binding": 33, "param": "objectClusterRangeTable", "access": "read"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
         {"binding": 54, "param": "objectMaterialExtTable", "access": "read"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -131,7 +135,9 @@
         {"binding": 33, "param": "objectClusterRangeTable", "access": "read"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
         {"binding": 54, "param": "objectMaterialExtTable", "access": "read"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -142,6 +148,26 @@
         {"binding": 0, "param": "srcTex", "access": "read"},
         {"binding": 1, "param": "dstTex", "access": "readWrite"},
         {"binding": 2, "param": "linearSampler", "access": "none"}
+      ]
+    },
+    {
+      "shader": "point_evssm_moments.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "pointEvssmDepth", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "pointEvssmMomentsMip0", "access": "readWrite"},
+        {"binding": 22, "param": "sceneHeader", "access": "none"},
+        {"binding": 27, "param": "sceneIrradiance", "access": "none"},
+        {"binding": 28, "param": "sceneShadowViewProj", "access": "none"},
+        {"binding": 29, "param": "sceneShadowParams", "access": "none"},
+        {"binding": 30, "param": "sceneTaa", "access": "none"},
+        {"binding": 31, "param": "sceneSsr", "access": "none"},
+        {"binding": 32, "param": "sceneWet", "access": "none"},
+        {"binding": 35, "param": "rtgiParams", "access": "none"},
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -174,7 +200,9 @@
         {"binding": 31, "param": "sceneSsr", "access": "none"},
         {"binding": 32, "param": "sceneWet", "access": "none"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -207,7 +235,9 @@
         {"binding": 31, "param": "sceneSsr", "access": "none"},
         {"binding": 32, "param": "sceneWet", "access": "none"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -237,7 +267,9 @@
         {"binding": 31, "param": "sceneSsr", "access": "none"},
         {"binding": 32, "param": "sceneWet", "access": "none"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -272,7 +304,9 @@
         {"binding": 31, "param": "sceneSsr", "access": "none"},
         {"binding": 32, "param": "sceneWet", "access": "none"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -296,7 +330,9 @@
         {"binding": 31, "param": "sceneSsr", "access": "none"},
         {"binding": 32, "param": "sceneWet", "access": "none"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -324,7 +360,9 @@
         {"binding": 31, "param": "sceneSsr", "access": "none"},
         {"binding": 32, "param": "sceneWet", "access": "none"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -376,6 +414,11 @@
         {"binding": 8, "param": "g_tlas", "access": "read"},
         {"binding": 9, "param": "g_shadeRes0", "access": "readWrite"},
         {"binding": 10, "param": "g_shadeRes1", "access": "readWrite"},
+        {"binding": 11, "param": "g_histOut", "access": "read"},
+        {"binding": 12, "param": "g_histSurf0", "access": "read"},
+        {"binding": 13, "param": "g_histSurf1", "access": "read"},
+        {"binding": 15, "param": "pointEvssmMoments", "access": "read"},
+        {"binding": 16, "param": "pointEvssmSampler", "access": "none"},
         {"binding": 22, "param": "sceneHeader", "access": "none"},
         {"binding": 24, "param": "lightArray", "access": "read"},
         {"binding": 27, "param": "sceneIrradiance", "access": "none"},
@@ -385,7 +428,9 @@
         {"binding": 31, "param": "sceneSsr", "access": "none"},
         {"binding": 32, "param": "sceneWet", "access": "none"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -412,7 +457,9 @@
         {"binding": 31, "param": "sceneSsr", "access": "none"},
         {"binding": 32, "param": "sceneWet", "access": "none"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -440,7 +487,9 @@
         {"binding": 31, "param": "sceneSsr", "access": "none"},
         {"binding": 32, "param": "sceneWet", "access": "none"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -472,7 +521,9 @@
         {"binding": 31, "param": "sceneSsr", "access": "none"},
         {"binding": 32, "param": "sceneWet", "access": "none"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -526,7 +577,9 @@
         {"binding": 31, "param": "sceneSsr", "access": "none"},
         {"binding": 32, "param": "sceneWet", "access": "none"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -558,7 +611,9 @@
         {"binding": 31, "param": "sceneSsr", "access": "none"},
         {"binding": 32, "param": "sceneWet", "access": "none"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     },
     {
@@ -601,7 +656,9 @@
         {"binding": 32, "param": "sceneWet", "access": "none"},
         {"binding": 35, "param": "rtgiParams", "access": "none"},
         {"binding": 53, "param": "sceneWater", "access": "none"},
-        {"binding": 56, "param": "sceneTransmission", "access": "none"}
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
     }
   ]

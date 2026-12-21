@@ -49,6 +49,9 @@ import runtime_config;       // RtgiDenoiseLive（`rtgi.denoise` 九枚调参的
                              // 热载改不到 ⟹ `RtgiDenoiseTuning` / `RtgiDenoiseLive` 声明处）
 import restir_window;        // 债-215：RestirHistoryLive（运动自适应窗活值载体，原样递给节点体）
 import rllogger;
+import sampler_library;      // SamplerLibrary（I2 Phase 3c：EVSSM 采样用的线性 clamp sampler）
+import shadow_config;       // activeShadowFormPlan（点光策略档 → EVSSM 采样槽领不领）
+import frame_draw_list;      // pointShadowPolicyRuntimeActive（与选灯/条目共用的档位谓词）
 
 namespace RGL {
 
@@ -223,7 +226,8 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 	RGL::RtgiBake& rtgiBake, uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot,
-	uint32_t metalroughSlot, uint32_t diLightSlot, vk::Extent2D renderExtent, bool pairwise,
+	uint32_t metalroughSlot, uint32_t diLightSlot, uint32_t pointEvssmSampleSlot,
+	uint32_t pointEvssmSamplerSlot, vk::Extent2D renderExtent, bool pairwise,
 	bool raytraced, bool enabled) {
 	// 门关 / 图里没有这条 pass = 调用方传 false ⟹ 不注册（结构性零改动）。
 	if (!enabled)
@@ -268,7 +272,7 @@ void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
 	// 没有复用窗口 / shortcut）。
 	computeRegistry.add(std::make_unique<RtgiDiFinal>(device, resources, rtCache, sceneData,
 		slots->tlas, depthSlot, normalSlot, albedoSlot, metalroughSlot, diLightSlot,
-		renderExtent, /*enabled=*/true),
+		pointEvssmSampleSlot, pointEvssmSamplerSlot, renderExtent, /*enabled=*/true),
 		std::string{kRtgiDiFinalPassName});
 }
 
@@ -454,7 +458,7 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
  */
 void registerDiChain(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
-	Swapchain& swapchain, RtgiBake* diBake,
+	Swapchain& swapchain, SamplerLibrary& samplers, RtgiBake* diBake,
 	const std::optional<std::array<uint32_t, 5>>& gbSlots, bool diDecorated,
 	bool rtgiDiPairwise, bool rtgiDiRaytraced) {
 	if (diDecorated) {
@@ -468,8 +472,19 @@ void registerDiChain(ComputeRegistry& computeRegistry, DeviceContext& device,
 		if (diLights == 0xFFFFFFFFu)  // = Resources::kNoDiLightSlot（未分配 = 装配漏了 ensureDiLightSlot）
 			throw std::runtime_error(
 				"rtgi.di=true 但 DI 灯 buffer 槽未领取——assembleBackEnd 的 ensureDiLightSlot 被绕过");
+		// I2 Phase 3c：策略变体（rt_ssp/evssm/hybrid）的 SPV 声明 EVSSM 采样面 ⟹ 这里也要有合法槽
+		//（off/rt 传 0：原版 SPV 不声明它们，构造也不读）。与 gBufferSlotsAndLightEntry 的领槽
+		// 幂等（同一档位谓词）；rt_ssp 不采样 EVSSM，但吃同一份策略 SPV。
+		uint32_t pointEvssmSampleSlot = 0;
+		uint32_t pointEvssmSamplerSlot = 0;
+		if (pointShadowPolicyRuntimeActive(activeShadowFormPlan().pointShadows)) {
+			pointEvssmSampleSlot = orThrow(resources.ensurePointEvssmSampleSlot(),
+				"rtgi.di: 点光 EVSSM 矩图槽发号失败");
+			pointEvssmSamplerSlot = samplers.ensureMaterialClamp();
+		}
 		assembleRtgiDi(computeRegistry, device, resources, rtCache, sceneData, *diBake,
 			diDepthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], diLights,
+			pointEvssmSampleSlot, pointEvssmSamplerSlot,
 			swapchain.getRenderExtent(), rtgiDiPairwise, rtgiDiRaytraced, /*enabled=*/true);
 	}
 }

@@ -519,6 +519,14 @@ export struct PipelineBindings {
 	uint32_t slotSceneTransmissionParams = 0;  // binding 56（P2b，hasSceneData 恒带上）：
 	                             // 透射参数区 UBO 子范围槽（SceneDataService::transmissionParamsSlot；
 	                             // 未声明 binding 56 的条目由批 M 的 SPV 声明过滤自动裁掉）
+	uint32_t slotScenePointShadowPolicy = 0;  // binding 73（I2 Phase 1b，hasSceneData 恒带上）：
+	                             // 点光阴影策略区 UBO 子范围槽
+	                             // （SceneDataService::pointShadowPolicySlot；未声明 binding 73
+	                             // 的条目由批 M 的 SPV 声明过滤自动裁掉）
+	uint32_t slotScenePointShadowFace = 0;  // binding 74（I2 Phase 3a，hasSceneData 恒带上）：
+	                             // 点光 EVSSM face 数据区 UBO 子范围槽
+	                             // （SceneDataService::pointShadowFaceSlot；未声明 binding 74
+	                             // 的条目由批 M 的 SPV 声明过滤自动裁掉）
 	// 类型化迁移 批 T1：逐对象四张表的 SSBO 子范围槽（SceneDataService::objectMatrixSlot 等）。
 	// 与上面三条同纪律 = hasSceneData 一律带上、C++ 侧不登记谁用，未声明的 binding 由批 M 的
 	// SPV 声明过滤自动裁掉。元素步长由 shader 侧 StructuredBuffer<T> 的类型给（R4 逐次构建
@@ -771,6 +779,8 @@ namespace shaderDetail {
 				{31, bindings.slotSceneSsr}, {30, bindings.slotSceneTaa},
 				{35, bindings.slotSceneRtgi},
 				{56, bindings.slotSceneTransmissionParams},
+				{73, bindings.slotScenePointShadowPolicy},
+				{74, bindings.slotScenePointShadowFace},
 				{23, bindings.slotObjectMatrices}, {25, bindings.slotObjectMVPs},
 				{26, bindings.slotObjectDraws}, {33, bindings.slotObjectClusterRanges},
 				{54, bindings.slotObjectMaterialExts},

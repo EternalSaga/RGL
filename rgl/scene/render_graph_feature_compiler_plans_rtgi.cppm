@@ -136,7 +136,8 @@ RgPassDesc diSpatialPass(const std::string& depthName) {
 	return pass;
 }
 
-/** final：写直出 + 写回 shade 两张；读 spatial 两张、G-buffer、灯 buffer、scene_tlas。 */
+/** final：写直出（时域累积后）+ 写回 shade 两张；读 spatial 两张、G-buffer、直出历史 +
+ *  上一帧表面历史、灯 buffer、scene_tlas。 */
 RgPassDesc diFinalPass(const std::string& depthName) {
 	RgPassDesc pass = diComputePass(kRtgiDiFinalPassName, kRtgiDiOutName);
 	pass.outputs = {diStorageWrite(kRtgiDiOutName), diStorageWrite(kRtgiDiShadeRes0Name),
@@ -144,6 +145,8 @@ RgPassDesc diFinalPass(const std::string& depthName) {
 	for (const auto name : {kRtgiDiSpatialRes0Name, kRtgiDiSpatialRes1Name})
 		pass.inputs.push_back(diSampleRead(name));
 	appendDiGBufferInputs(pass, depthName);
+	for (const auto name : {kRtgiDiOutHistName, kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name})
+		pass.inputs.push_back(diSampleRead(name));
 	appendDiLightBufferRead(pass);
 	appendDiTlasRead(pass, kSceneTlasResourceName);
 	return pass;
@@ -192,6 +195,8 @@ void appendDiAttachmentOps(const RgGraphDesc& desc, bool previousTlas, RgFeature
 			/*storage=*/false));
 	appendAttachmentOp(plan,
 		diAttachment(kRtgiDiOutName, kRtgiSignalFormat, /*history=*/false, /*storage=*/true));
+	appendAttachmentOp(plan,
+		diAttachment(kRtgiDiOutHistName, kRtgiSignalFormat, /*history=*/true, /*storage=*/false));
 	if (!hasAttachment(desc, kDiLightBufferResourceName))
 		appendAttachmentOp(plan, RgAttachmentDesc{.name = std::string{kDiLightBufferResourceName},
 			.kind = RgAttachmentKind::buffer, .resident = true});

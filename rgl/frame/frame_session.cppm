@@ -54,8 +54,10 @@ export class FrameSession {
 		RGL::Resources& vkResources, bool noPresent, bool gpuFrameOverlap);
 
 	/**
-	 * ①②③：等上一帧同 slot 完全结束（双 fence，noPresent 只等 inFlight）→ reset →
-	 * acquire 后缓冲（100ms 超时）→ 命令缓冲 reset+begin。
+	 * ①②③：等上一帧同 slot 完全结束（双 fence，noPresent 只等 inFlight）→
+	 * acquire 后缓冲（100ms 超时）→ **acquire 成功后才 reset fence** → 命令缓冲 reset+begin。
+	 * 🔴 reset 放在 acquire 之后：skipped/recreated 直接返回（不提交 ⟹ 没人 signal），
+	 * 先 reset 会让下一帧等一个永不信号的 fence（Intel ANV Wayland 上首轮 acquire 超时即死锁）。
 	 * @return began/skipped/recreated；fence wait 失败或 acquire 硬错误 → Error(DeviceLost/
 	 *   SwapchainAcquireFailed)；out-of-date 重建深度失败 → Error
 	 */

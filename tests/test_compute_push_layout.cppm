@@ -118,6 +118,22 @@ TEST_CASE("compute push struct 名单：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(EvssmMomentsPush, cols) == 4);
 	CHECK(offsetof(EvssmMomentsPush, exponent) == 8);
 
+	// ── point_evssm_moments.comp.slang `struct PointEvssmMomentsPush { uint faceRes; uint cols;
+	//      uint atlasSize; uint tileCount; float exponent; uint pad0; uint pad1; uint pad2; }`
+	//      （I2 Phase 3b）──
+	// 期望值 = 声明序 + scalar layout（八格 4B 紧排 0..28，总 32）手算，不抄生成物。
+	// 🔴 与 EvssmMomentsPush（12B、exponent 在 @8）**同族不同形**：谁把方向光那枚的构造体
+	// 照抄过来，tileCount/exponent 的偏移当场红；pad0..2 是 shader 侧真字段（32B 对齐）。
+	CHECK(sizeof(PointEvssmMomentsPush) == 32);
+	CHECK(offsetof(PointEvssmMomentsPush, faceRes) == 0);
+	CHECK(offsetof(PointEvssmMomentsPush, cols) == 4);
+	CHECK(offsetof(PointEvssmMomentsPush, atlasSize) == 8);
+	CHECK(offsetof(PointEvssmMomentsPush, tileCount) == 12);
+	CHECK(offsetof(PointEvssmMomentsPush, exponent) == 16);
+	CHECK(offsetof(PointEvssmMomentsPush, pad0) == 20);
+	CHECK(offsetof(PointEvssmMomentsPush, pad1) == 24);
+	CHECK(offsetof(PointEvssmMomentsPush, pad2) == 28);
+
 	// ── stream_fanout.comp.slang `struct FanoutPush { uint sequenceCount; }` ──
 	CHECK(sizeof(FanoutPush) == 4);
 	CHECK(offsetof(FanoutPush, sequenceCount) == 0);
@@ -235,13 +251,13 @@ TEST_CASE("compute push struct 名单：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtGtProbeDirectPush, tMax) == 20);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 32 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 36 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
 	INFO("path = " << RGL_COMPUTE_PUSH_CPPM);
 	REQUIRE(!text.empty());
-	// 29 = rgl/generated/compute_push_types_generated.cppm 里的 struct 数（名单真相源 =
+	// 36 = rgl/generated/compute_push_types_generated.cppm 里的 struct 数（名单真相源 =
 	// cmake/RglReflection.cmake 的 rgl_reflect_compute_push 参数表）。下面只列到能说明"哪些族
 	// 的 push 在这里对账"的程度，枚数本身由 REQUIRE(count == 29) 钉住：
 	//  · 管线族：Cull / EnvPrefilter / EvssmDown / EvssmMoments / Fanout / IzbCreate /
@@ -279,16 +295,18 @@ TEST_CASE("数量锚点：生成物里恰好 32 个 struct（漏登记一枚 sha
 	// mode 恒 Basic；24B）。⚠ 2026-11-13 删掉 disocclusion boost / discountNaiveSamples 三条
 	// 字段后**布局真的变了**：biasCorrectionMode 从 @32 前移到 @20，尺寸 36B → 24B（生成物的
 	// static_assert 跟着 `just reflect` 走；这里只记"为什么"）。第 33 枚 =
-	// rtgi_di_final.comp.slang 的 RtgiDiFinalPush（fullW/fullH 两格；8B）。⚠ 2026-11-13
-	// 删掉 `enableVisibilityShortcut` 一格后 12B → 8B（生成物的 static_assert 跟着
-	// `just reflect` 走；这里只记"为什么"）。
+	// rtgi_di_final.comp.slang 的 RtgiDiFinalPush（fullW/fullH/historyValid/float historyWeight
+	// 四格；16B）。⚠ 2026-11-13 删掉 `enableVisibilityShortcut` 一格后 12B → 8B；直出时域累积
+	// 加回两格（首帧/换代判据 + 灯位置信权重）→ 16B（生成物的 static_assert 跟着 `just reflect`
+	// 走；这里只记"为什么"）。
 	// "少登记/漏编译"会让节点体按名查不到 push 布局。
 	// 变异红线 ②：那条名单少一行 → 这里少一 → 红。
 	// P2 自发光烘焙新增第 35 枚 `RtgiEmissiveProbePush`（rtgi_emissive_probe.comp.slang）。
-	CHECK(countOccurrences(text, "export struct ") == 35);
+	// I2 Phase 3b 新增第 36 枚 `PointEvssmMomentsPush`（point_evssm_moments.comp.slang）。
+	CHECK(countOccurrences(text, "export struct ") == 36);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 35);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 36);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

@@ -1048,10 +1048,12 @@ export PostBakeTlasSlots wirePostBakeTlasSlots(const CompiledGraphResult& graph,
  * ReSTIR DI 链的节点体登记（定义住分区 main:gi，与那条链的其它登记同族）。
  * 抽的判据 = "被测对象是 GI 的时域语义"（与 assembleBackEnd 的后端装配顺序不同轴）；
  * 同时把 assembleBackEnd 的函数体压回接口瘦身阈值内。
+ * I2 Phase 3c：点光策略档（rt_ssp/evssm/hybrid）时由本函数发号 EVSSM 采样面（矩图堆槽 +
+ * 线性 clamp sampler 槽）；off/rt 传 0（原版 SPV 不声明，逐位不变）。
  */
 export void registerDiChain(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
-	Swapchain& swapchain, RtgiBake* diBake,
+	Swapchain& swapchain, SamplerLibrary& samplers, RtgiBake* diBake,
 	const std::optional<std::array<uint32_t, 5>>& gbSlots, bool diDecorated,
 	bool rtgiDiPairwise, bool rtgiDiRaytraced);
 
@@ -1547,12 +1549,15 @@ export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& d
  * 灯 buffer 槽由 Stage 2 的 `Resources::diLightSlot()` 给；temporal 吃 scene data 的 TAA 区
  * （`prevViewProj`）；spatial 自持邻居偏移表。`rtgi_di_out` 由 deferred `light` pass
  * （binding 57）消费。
+ * I2 Phase 3c：策略变体（rt_ssp/evssm/hybrid）另吃点光 EVSSM 采样面（矩图堆槽 + 线性 clamp
+ * sampler 槽，由 registerDiChain 按档发号；off/rt 传 0，原版 SPV 不声明它们）。
  * @throw std::runtime_error 门开但没有烘焙产物 / makeMappedCompute 失败
  */
 export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 	RGL::RtgiBake& rtgiBake, uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot,
-	uint32_t metalroughSlot, uint32_t diLightSlot, vk::Extent2D renderExtent,
+	uint32_t metalroughSlot, uint32_t diLightSlot, uint32_t pointEvssmSampleSlot,
+	uint32_t pointEvssmSamplerSlot, vk::Extent2D renderExtent,
 	bool pairwise, bool raytraced, bool enabled);
 
 

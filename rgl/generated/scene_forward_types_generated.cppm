@@ -69,6 +69,19 @@ namespace RGL {
     };
     static_assert(sizeof(TransmissionParamsBlock) == 16, "Size of C++ struct TransmissionParamsBlock does not match shader reflection!");
 
+    export struct PointShadowPolicyBlock {
+        glm::vec4 selection;
+        glm::vec4 rt;
+        glm::vec4 evssm;
+        glm::vec4 flags;
+        std::array<glm::vec4, 8> overrides;
+    };
+    static_assert(sizeof(PointShadowPolicyBlock) == 192, "Size of C++ struct PointShadowPolicyBlock does not match shader reflection!");
+    static_assert(offsetof(PointShadowPolicyBlock, rt) == 16, "Field PointShadowPolicyBlock.rt offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(PointShadowPolicyBlock, evssm) == 32, "Field PointShadowPolicyBlock.evssm offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(PointShadowPolicyBlock, flags) == 48, "Field PointShadowPolicyBlock.flags offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(PointShadowPolicyBlock, overrides) == 64, "Field PointShadowPolicyBlock.overrides offset does not match shader reflection (scalar layout drift!)");
+
     export struct ObjectSkin {
         uint32_t skinVertexAddressLo;
         uint32_t skinVertexAddressHi;
@@ -153,6 +166,21 @@ namespace RGL {
     static_assert(offsetof(ObjectMatrix, c2) == 32, "Field ObjectMatrix.c2 offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(ObjectMatrix, c3) == 48, "Field ObjectMatrix.c3 offset does not match shader reflection (scalar layout drift!)");
 
+    export struct PointShadowFaceBlock {
+        std::array<ObjectMatrix, 48> viewProj;
+        std::array<glm::vec4, 48> nearRange;
+        std::array<glm::vec4, 8> lightPositionRange;
+        std::array<glm::vec4, 8> lightParams;
+        std::array<glm::vec4, 8> lightAtlas;
+        std::array<glm::vec4, 8> lightTileBase;
+    };
+    static_assert(sizeof(PointShadowFaceBlock) == 4352, "Size of C++ struct PointShadowFaceBlock does not match shader reflection!");
+    static_assert(offsetof(PointShadowFaceBlock, nearRange) == 3072, "Field PointShadowFaceBlock.nearRange offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(PointShadowFaceBlock, lightPositionRange) == 3840, "Field PointShadowFaceBlock.lightPositionRange offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(PointShadowFaceBlock, lightParams) == 3968, "Field PointShadowFaceBlock.lightParams offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(PointShadowFaceBlock, lightAtlas) == 4096, "Field PointShadowFaceBlock.lightAtlas offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(PointShadowFaceBlock, lightTileBase) == 4224, "Field PointShadowFaceBlock.lightTileBase offset does not match shader reflection (scalar layout drift!)");
+
     export struct IrradianceBlock {
         std::array<glm::vec4, 9> sh;
     };
@@ -233,5 +261,31 @@ namespace RGL {
     export inline constexpr uint32_t kMaterialClassLight = 2;
     // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
     export inline constexpr uint32_t kMaterialClassUnlit = 3;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kPointShadowBackendOff = 0;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kPointShadowBackendRtSsp = 1;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kPointShadowBackendEvssm = 2;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kPointShadowLayerMetricViewDepth = 0;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kPointShadowPolicyModeLegacy = 0;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kPointShadowPolicyModeRtSsp = 1;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kPointShadowPolicyModeEvssm = 2;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kPointShadowPolicyModeHybrid = 3;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kPointShadowOverrideCapacity = 8;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kPointShadowEvssmMaxLights = 8;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kPointShadowEvssmFaceCapacity = 48;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kPointShadowEvssmLightIndexCapacity = 32;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kPointShadowEvssmFaceCount = 6;
 
 }  // namespace RGL

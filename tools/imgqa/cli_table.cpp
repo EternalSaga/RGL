@@ -539,6 +539,8 @@ std::vector<SubcommandSpec> allSpecs()
     // `firefly` 追加在表尾（正文住 `cli_table_firefly.cpp`）：同各段的理由——-h 顺序只是打印序，
     // 不插进既有条目之间。它是 luma-stats 的同族（吃落盘图/帧目录、只出数不判决）。
     append(fireflySpecs());
+    // `motion-noise` 紧跟 firefly：同一套 G-buffer 材质启发式分格从单帧火点推广到运动态时域残差。
+    append(motionNoiseSpecs());
     // `rawdiff` 追加在表尾（正文住 `cli_table_rawdiff.cpp`）：同各段的理由——-h 顺序只是打印序，
     // 不插进既有条目之间。它紧挨 ssim 是刻意的：ssim 比的是 8-bit PNG 相似度，本条比的是 raw
     // 容器逐位差 + 自校准地板（债-199 实测那 1 ULP 前者看不见、后者看得见）。

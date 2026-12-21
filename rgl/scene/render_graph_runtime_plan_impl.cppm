@@ -173,6 +173,18 @@ bool hasFeature(std::span<const std::string> active, std::string_view id) {
 }
 
 /**
+ * 点光阴影是否非 off（I2 Phase 1c）：四档实现共用同一条 `point_shadow` 条目与 light 变体。
+ * 判据住这里而不是在各调用点各抄一份 id 清单——新档漏一处 = 变体静默回落基础名（绑错 SPV）。
+ */
+bool pointShadowsActive(std::span<const std::string> active) {
+	for (const std::string_view id : {"point_shadows.rt", "point_shadows.rt_ssp",
+		"point_shadows.evssm", "point_shadows.hybrid"})
+		if (hasFeature(active, id))
+			return true;
+	return false;
+}
+
+/**
  * light 的软影档选择：evssm 要矩图 + 变体都常驻，pcss 只要变体常驻；
  * none/csm 回落 base（无后缀）。两道门分开是为了不选出「SPV 有、矩图没建」的档。
  * @return 空 = 基础档（none/csm）
@@ -199,7 +211,7 @@ void selectShadowBindingStates(std::span<const std::string> active,
 		.contactShadow = (hasFeature(active, "contact_shadow.ss")
 			|| hasFeature(active, "contact_shadow.rt"))
 			&& residency.has(RgResidencyKey::contactShadow),
-		.pointShadow = hasFeature(active, "point_shadows.rt")
+		.pointShadow = pointShadowsActive(active)
 			&& residency.has(RgResidencyKey::pointShadow),
 		.shadow = selectedShadowMode(active, residency)});
 	out.contactShadow = variantStateName(RgEntryVariantKey{.role = RgPassRole::contactShadow,
@@ -207,7 +219,7 @@ void selectShadowBindingStates(std::span<const std::string> active,
 			&& residency.has(RgResidencyKey::contactShadow)
 			? std::optional<ContactShadowMode>{ContactShadowMode::rayTraced} : std::nullopt});
 	out.pointShadow = variantStateName(RgEntryVariantKey{.role = RgPassRole::pointShadow,
-		.pointShadow = hasFeature(active, "point_shadows.rt")
+		.pointShadow = pointShadowsActive(active)
 			&& residency.has(RgResidencyKey::pointShadow)});
 }
 

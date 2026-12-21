@@ -519,11 +519,13 @@ export inline auto restirCommits(bool spatial) -> const std::array<RgHistoryComm
 ///     不变量，不是因为内容不同。
 /// 与规格 §6.1 的「下一帧 temporal 读上一帧最终输出」同一条裁决，也是 GI 链
 /// `kRestirCommitsSpatial` 的同一条（源 = 本帧最终）。
-export inline constexpr std::array<RgHistoryCommit, 4> kRtgiDiCommits{{
+export inline constexpr std::array<RgHistoryCommit, 5> kRtgiDiCommits{{
     {"rtgi_di_commit_res0", kRtgiDiShadeRes0Name, kRtgiDiHistRes0Name},
     {"rtgi_di_commit_res1", kRtgiDiShadeRes1Name, kRtgiDiHistRes1Name},
     {"rtgi_di_commit_surf0", kRtgiDiSurf0Name, kRtgiDiSurfHist0Name},
     {"rtgi_di_commit_surf1", kRtgiDiSurf1Name, kRtgiDiSurfHist1Name},
+    // 直出 radiance 的时域累积历史：final 的输出是已累积结果，提交给下一帧 final 读。
+    {"rtgi_di_commit_out", kRtgiDiOutName, kRtgiDiOutHistName},
 }};
 
 /**

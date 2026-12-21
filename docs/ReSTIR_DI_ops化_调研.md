@@ -265,7 +265,7 @@ denoiseShape{0,1} × denoiseSplitTail{0,1} × 起点{base, base+DI}。现有
 
 ## 8. 编译成本（2026-12-09 实测）
 
-测量报告 → `qa/log/build_io_2026-12-09/report.md`。口径 = `just build`（build 段）+
+测量报告（原始物证未留存）。口径 = `just build`（build 段）+
 `cmake --build build --target rgl_tests`（tests 构建段），NVMe 实际写入（`sync` 前后
 `/proc/diskstats`），机器空闲、无并发重 IO。
 

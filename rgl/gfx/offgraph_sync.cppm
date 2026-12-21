@@ -150,6 +150,7 @@ export enum class RgSyncGate : uint8_t {
 	meshlet,        ///< 逐簇剔除本档要录（服务在场 **且** 有剔除项；两个半边都是门/输入，见下方注释）
 	tlasRefit,      ///< TLAS 逐帧 refit 在场（`Renderer::tlasRefit` 非空 = 门 `rtgi.dynamic_tlas` 开且已装配）
 	skinnedBlas,    ///< 骨骼动画 C1：动态 BLAS 服务在场（`Renderer::skinnedBlas` 非空 = 动画门开 && RTGI 门开 && dynamic_tlas）
+	pointEvssm,     ///< 点光 EVSSM 矩链要跑（`point_shadows` 为 evssm/hybrid 且点光 face 段真录：对象在场 + 图里有 point_shadow pass + 本帧有灯入选，三个半边见 Renderer 的帧末门位表）
 };
 
 /**
@@ -167,7 +168,7 @@ export enum class RgSyncGate : uint8_t {
  * 正确形态 = 四条边全挂父门 + else 侧无条件 `error` 日志点名根因：帧末读数此时是**症状**、
  * 那条日志是**根因**，两个都要出声，而不是让前者替后者消音。
  */
-export constexpr uint32_t kSyncGateCount = 9;
+export constexpr uint32_t kSyncGateCount = 10;
 
 /** 已登记的同步边（顺序 = 内部计数数组下标）。 */
 export enum class RgSyncEdgeId : uint8_t {
@@ -230,6 +231,10 @@ export enum class RgSyncEdgeId : uint8_t {
 	skinnedPosHostToBuild,     ///< ① host 直写蒙皮 positions → AS 构建读它（与 tlasInstancesHostToBuild 同型）
 	skinnedBlasScratchPrior,   ///< ② 跨帧 scratch / dst AS 复用（上一帧 UPDATE → 本帧 UPDATE）
 	skinnedBlasBuildToCompute, ///< ③ 本帧 UPDATE 写 BLAS → ray query / 后续 TLAS 构建读它
+	// —— 点光 EVSSM 矩链（I2 Phase 3b）。与方向光 `evssmMomentsChain` 刻意**分开**：两条链
+	// 各自独立构造（点光档与 shadow.mode 正交），共用一条边时「只有一条链在场」与「两条都在」
+	// 的应发次数无法用同一个 expected 表达；且门位也不同（evssm vs pointEvssm）。
+	pointEvssmMomentsChain,   ///< 点光矩链级间 compute→compute（每帧 mipLevels−1 次，构造期申报）
 	count,
 };
 

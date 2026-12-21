@@ -177,7 +177,7 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	                                  // +1 = 债-178 contact_shadow **rt 档**蕴含 rtgi.enabled 的 warn 行
 	                                  // +1 = ★18-B2 meshlet.shadow_lod_near 跨键宿主残留行（宿主第二脚
 	                                  //        = shadow_lod ≥ 0，与 shadow_proxy / mdi_shadow 同形态）
-	                                  // +1 = 本刀 point_shadows "rt" 蕴含 rtgi.enabled 的 warn 行
+	                                  // +1 = 本刀 point_shadows 非 off 档蕴含 rtgi.enabled 的 warn 行
 	                                  // +1 = gpu_frame_overlap 无前置挂号线（docs/在飞帧_plan.md §2）
 	                                  // （三档化后规则数不变：一条规则换了谓词，不是加一条）
 	                                  // （19 行 nullptr 挂号 + 25 行谓词；债-129 S2：
@@ -185,12 +185,14 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	                                  // meshlet.switch 两条 → meshlet.mode 一条（互斥行整删）；
 	                                  // csm.slope_bias 批：预留空块的 `{"csm",…,nullptr}` 挂号行
 	                                  // 随该块填入第一枚键删除，改由 kGateBlocks 的 csm 块覆盖）
-	CHECK(blocks.size() == 7u);       // csm / pcss / evssm / 三探针 / meshlet
-	CHECK(blockKeys.size() == 24u);   // 2 + 3 + 4 + 2 + 2 + 2 + 9（csm 两块键：slope_bias + force_cascade；
+	CHECK(blocks.size() == 8u);       // csm / pcss / evssm / point_shadow_policy / 三探针 / meshlet
+	CHECK(blockKeys.size() == 35u);   // 2 + 3 + 4 + 11 + 2 + 2 + 2 + 9（csm 两块键：slope_bias + force_cascade；
+	                                  // point_shadow_policy 11 枚 = I2 Phase 1a 的 10 字段 + overrides；
 	                                  // meshlet 块 9 枚 = N10 P2 shadow_proxy + 债-140 §27 mdi_shadow_direct
 	                                  // + ★18-B2 shadow_lod_near）
 	CHECK(echo.size() == 38u);
-	CHECK(shadowEcho.size() == 16u);  // 14 → 15 债-178 contact_shadow → 16 本刀 point_shadows（顶层两档枚举）
+	CHECK(shadowEcho.size() == 27u);  // 14 → 15 债-178 contact_shadow → 16 point_shadows（顶层两档枚举）
+	                                  // → 27 I2 Phase 1a（point_shadow_policy 11 枚；point_shadows 本身仍是同一枚键）
 	CHECK(meshletKeys.size() == 11u); // 整块 11 枚（债-106 红线：接管整块 = 一枚都不能少；
 	                                  // 债-129 S2 起 debug+tint 合并为 instrument、
 	                                  // overlay+switch 合并为 mode；N10 P2 加 shadow_proxy；
@@ -208,10 +210,11 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	// 去重门数钉在「独立行 ∪ 块条目」的并集上（= 三方来源键数之和）。
 	std::vector<std::string> unionGates = rules;
 	unionGates.insert(unionGates.end(), blockKeys.begin(), blockKeys.end());
-	CHECK(distinctGateCount(unionGates) == 65u);  // +1 = meshlet.mdi_shadow_direct（债-140 §27）；+1 = contact_shadow（债-178）
+	CHECK(distinctGateCount(unionGates) == 76u);  // +1 = meshlet.mdi_shadow_direct（债-140 §27）；+1 = contact_shadow（债-178）
 	                                              // +1 = gpu_frame_overlap（在飞帧 I 批新增的独立门）
 	                                              // +1 = meshlet.shadow_lod_near（★18-B2；块条目与残留行同名，去重后只 +1）
-	                                              // +1 = point_shadows（本刀；顶层键新增独立 warn 行）
+	                                              // +1 = point_shadows（顶层键新增独立 warn 行）
+	                                              // +11 = point_shadow_policy.*（I2 Phase 1a 块条目）
 	// 反向：独立行与块条目吃的都必须是已知来源键（陈旧/拼错门名）。
 	auto known = [&](std::string_view k) {
 		return hasGate(echo, k) || hasGate(shadowEcho, k) || hasGate(meshletKeys, k);
@@ -462,6 +465,33 @@ TEST_CASE("gate_lint warn 组（shadow）：contact_shadow **只有 rt 档**蕴�
 	}
 }
 
+TEST_CASE("gate_lint warn 组（shadow）：point_shadows 非 off 档本阶段都蕴含 rtgi.enabled") {
+	// I2 Phase 1c：rt / rt_ssp / hybrid 是光追后端；evssm 本阶段临时共用含 RayQuery 的
+	// point_shadow SPV（Phase 3 拆分后可能放开，TODO 在 catalog 的 point_shadows.evssm 条目）。
+	// 变异红线：谓词退回 `== rt` → 三个新档的正例红；谓词写成恒真 → off 的反例红；
+	// 丢掉 !rtgiEnabled → rtgi 开着的反例红。
+	const auto def = passesOf(deferredRenderGraphDesc());
+	CHECK(find(lint(DiagnosticsConfig{}, def, kHappyEnv), "point_shadows")
+		== nullptr);  // 出厂 off 不喊
+	for (const PointShadowMode m :
+		{PointShadowMode::rt, PointShadowMode::rtSsp, PointShadowMode::evssm,
+			PointShadowMode::hybrid}) {
+		const auto fs = lint(DiagnosticsConfig{}, def, kHappyEnv,
+			ShadowConfig{.pointShadows = m});
+		REQUIRE_MESSAGE(find(fs, "point_shadows") != nullptr, pointShadowModeName(m));
+		CHECK(find(fs, "point_shadows")->severity == GateSeverity::warn);
+		CHECK(find(fs, "point_shadows")->message.find("rtgi.enabled") != std::string::npos);
+		// 消息要把「哪些档、为什么、Phase 3 可能放开」都写出来（只喊"你错了"的 warn 等于让人
+		// 把门关掉，而关掉不是这里的解）。
+		CHECK(find(fs, "point_shadows")->message.find("rt_ssp") != std::string::npos);
+		CHECK(find(fs, "point_shadows")->message.find("Phase 3") != std::string::npos);
+		RuntimeConfig r;
+		r.rtgiEnabled = true;
+		CHECK(find(lint(DiagnosticsConfig{}, def, kHappyEnv,
+			ShadowConfig{.pointShadows = m}, r), "point_shadows") == nullptr);
+	}
+}
+
 TEST_CASE("gate_lint warn 组（shadow）：izb.dump_frame × izb 关") {
 	const auto def = passesOf(deferredRenderGraphDesc());
 	{  // 正例：izb 关但写了 dump_frame = warn（有人真打算 dump）
@@ -569,6 +599,23 @@ TEST_CASE("gate_lint inertNote 组（shadow）：izb.grid 与三块调参键按 
 		}
 		// 反向：mode=none 但没配本键（出厂 -1 = 未偏离）⟹ 不喊
 		CHECK(find(lintS(ShadowConfig{.mode = ShadowMode::none}), "csm.force_cascade") == nullptr);
+	}
+	{  // point_shadow_policy.*：point_shadows 为旧档 off/rt 时是死值（运行期不读），
+	   // 新三档 rt_ssp/evssm/hybrid 宿主成立 = 不喊（I2 Phase 1a）。变异红线：
+	   // ① ownerActive 恒真 → 旧档两臂的 REQUIRE 红；② 恒假 → 新档三臂红。
+		ShadowConfig s;
+		s.pointShadowPolicy.nearSsp = 24;  // 偏离默认（判据 = 偏离 + 宿主不成立）
+		for (const PointShadowMode m : {PointShadowMode::off, PointShadowMode::rt}) {
+			s.pointShadows = m;
+			const auto fs = lintS(s);
+			REQUIRE(find(fs, "point_shadow_policy.near_ssp") != nullptr);
+			CHECK(find(fs, "point_shadow_policy.near_ssp")->severity == GateSeverity::inertNote);
+		}
+		for (const PointShadowMode m :
+			{PointShadowMode::rtSsp, PointShadowMode::evssm, PointShadowMode::hybrid}) {
+			s.pointShadows = m;
+			CHECK(find(lintS(s), "point_shadow_policy.near_ssp") == nullptr);
+		}
 	}
 }
 

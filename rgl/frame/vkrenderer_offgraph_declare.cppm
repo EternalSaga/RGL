@@ -37,6 +37,7 @@ import render_graph;      // RgPassKind（申报锚点）
 import pass_vocabulary;   // kDeferredLightState / kTonemapState（锚点的状态名，不用字面量）
 import offgraph_contract; // RgOffGraphWorkDecl / RgOffGraphAnchor（申报表的条目与锚点类型）
 import offgraph_sync;     // RgSyncGate / kSyncGateCount / 发射账对账 / 图外写账本
+import point_evssm_shadow;  // pointEvssm 门位要问对象的 hasSelectedLights（完整类型）
 import render_graph_assembly;  // offGraphWriteCoverages / findOffGraphWriteCoverage（写账本）
 
 namespace RGL {
@@ -215,6 +216,13 @@ void Renderer::offGraphEndFrame(const FrameDrawList& list) {
 		// 真的建出动态 BLAS 才非空）。与 tlasRefit 分开判，避免"refit 开着但无蒙皮实例"时
 		// 帧末假阳性；CPU 半边失败时同帧 barrier 0 次 ⟹ 日志是根因、这条对账是症状。
 		skinnedBlas != nullptr,
+		// 点光 EVSSM 矩链的门 = 对象在场 **且挂点还在图里** **且本帧真有灯进图集**。
+		// 三个半边都是"门与输入"，不是「刚才录过没有」：只判对象在场时，没有点光的场景或
+		// 安全点重编译撤掉 point_shadow pass 之后，这条对账会每帧假阳性（门开 expected N、
+		// 实发 0）——假阳性的护栏三个月后只会被关掉。挂点判据与构造判据同源
+		//（graphHasPointShadowPass），选灯判据与 recordFrame 早退同源（hasSelectedLights）。
+		pointEvssmShadow != nullptr && graphHasPointShadowPass(renderGraph.passes)
+			&& pointEvssmShadow->hasSelectedLights(list),
 	};
 	if (auto r = offGraphSync.checkEmission(std::span<const bool>{syncActive}); !r)
 		reportOffGraphViolation(r.error());

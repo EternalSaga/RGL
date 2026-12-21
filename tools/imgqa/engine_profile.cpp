@@ -339,7 +339,8 @@ void injectFrameDriveKey(std::string& cam, const char* key, double value)
  */
 void applyCameraLua(const std::string& outDir, const ProfileOpts& o)
 {
-    if (!o.hasCamera && o.cameraFrameYaw == 0.0 && o.cameraFrameDolly == 0.0)
+    if (!o.hasCamera && o.cameraFrameYaw == 0.0 && o.cameraFrameDolly == 0.0
+        && o.cameraFrameDollyAmplitude == 0.0)
         return;  // 三处都没要求 ⟹ 不产出 camera.lua（保持既有合成判据的逐位行为）
     const std::string path = outDir + "/camera.lua";
     std::string cam = readTextFile(fs::exists(path) ? path : profileTemplate() + "/camera.lua");
@@ -367,7 +368,12 @@ void applyCameraLua(const std::string& outDir, const ProfileOpts& o)
     // = 逐位今天；只有被要求的那一枚进副本。
     if (o.cameraFrameYaw != 0.0)
         injectFrameDriveKey(cam, "frame_yaw", o.cameraFrameYaw);
-    if (o.cameraFrameDolly != 0.0)
+    if (o.cameraFrameDollyAmplitude != 0.0) {
+        // 往返门与线性门互斥（引擎 config 校验会拒启动）：先把线性门钉 0，再写往返两枚。
+        injectFrameDriveKey(cam, "frame_dolly", 0.0);
+        injectFrameDriveKey(cam, "frame_dolly_amplitude", o.cameraFrameDollyAmplitude);
+        injectFrameDriveKey(cam, "frame_dolly_period", o.cameraFrameDollyPeriod);
+    } else if (o.cameraFrameDolly != 0.0)
         injectFrameDriveKey(cam, "frame_dolly", o.cameraFrameDolly);
     writeTextFile(path, cam);
 }
@@ -520,7 +526,8 @@ void applyDeliverySceneLua(const std::string& outDir, const ProfileOpts& o)
         v << std::setprecision(17) << o.aoStrength;
         forceValueInTable(sc, "scene.lua", "ao", "strength", v.str());  // 同上（ao 表整张缺席）
     }
-    rewriteTaaBlock(sc, o);
+    if (!o.preserveSceneTaa)
+        rewriteTaaBlock(sc, o);
     // 帧驱动 spin（诊断激励门）。**只在门开时写**：不写 = 交付配置原样 = 逐位今天。
     // 键名拼错在这里是**静默**的（scene.lua 的未知键引擎不打警告），所以消费方
     // temporal-motion 另有在场性守卫：运动组的连拍若逐位相同 = 键没生效 = 立刻停下。

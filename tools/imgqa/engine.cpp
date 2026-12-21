@@ -250,9 +250,11 @@ std::string Engine::shot(const std::string& tag, const char* attachment, int gbu
 }
 
 ReadbackBundle Engine::readback(const std::string& dir, const std::string& prefix,
-    const std::vector<std::string>& attachments)
+    const std::vector<std::string>& attachments, uint32_t startFrame)
 {
     json body{{"dir", dir}};
+    if (startFrame != 0u)
+        body["start_frame"] = startFrame;
     if (!prefix.empty())
         body["prefix"] = prefix;
     // 只在点名了 debug 附件时才写 `attachments` 字段：不发 = 引擎按默认三项（+ 条件追加）走,

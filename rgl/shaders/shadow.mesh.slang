@@ -95,7 +95,13 @@ void main(
         skinVertex(readObjectSkin(shadowDrawArgs.objectIndex), vertexIndex, pos,
                    ignoredNrm, ignoredTan);
         const float3 world = worldPos(readObjectMatrix(shadowDrawArgs.objectIndex), pos);
+#ifdef SHADOW_POINT_FACE
+        // 点光 EVSSM（I2 Phase 3a）：本变体的 cascadeIndex 复用为 **faceSlot**
+        // （slot×6+face，0..47），面 view-proj 来自 binding 74 的 PointShadowFaceBlock。
+        verts[ti].position = clipPos(readPointShadowFaceViewProj(shadowDrawArgs.cascadeIndex), world);
+#else
         verts[ti].position = clipPos(readShadowViewProj(shadowDrawArgs.cascadeIndex), world);
+#endif
 #ifdef SHADOW_ALPHA_TEST
         // 只为 frag 的 cutout 服务（不着色）：uv @24 + 材质 cutout 的两枚标量。
         verts[ti].uv = asfloat(modelVertexBuffer.Load2(byteOffset + kUvOffset));

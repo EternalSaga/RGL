@@ -758,8 +758,11 @@ export inline constexpr std::array<std::string_view, 3> kRestirSurfaceHistImageN
     kRestirSurfaceHist0Name, kRestirSurfaceHist1Name, kRestirSurfaceHist2Name};
 
 /// 第 2 段新增的 compute pass / state 名。
-/** ReSTIR DI Stage 4b：final shading 直出图（full-res RGBA16F；本刀无消费者）。 */
+/** ReSTIR DI Stage 4b：final shading 直出图（full-res RGBA16F；deferred light binding 57 消费）。 */
 export inline constexpr std::string_view kRtgiDiOutName = "rtgi_di_out";
+/** ReSTIR DI 的直出**时域累积历史**（full-res RGBA16F，history=true，写者 = 帧末
+ *  `rtgi_di_commit_out` blit；`rtgi_di_final` 读它做同表面重投影 EMA）。 */
+export inline constexpr std::string_view kRtgiDiOutHistName = "rtgi_di_out_hist";
 /**
  * ReSTIR DI 的 reservoir 附件格式 = **`rgba32_uint`**（不是 `kRtgiMomentFormat` 的 rgba32f）。
  *

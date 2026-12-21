@@ -658,7 +658,7 @@ return { plan = plan }
 }
 
 TEST_CASE("S5 Lua graph plan：rtgi.di 链与 C++ planRtgiDi 落图逐位等价") {
-	// 最大的一条真实链：4 条 DI pass + 15 张图属附件 + AS/灯 buffer + 消费者边 + 4 条提交。
+	// 最大的一条真实链：4 条 DI pass + 16 张图属附件 + AS/灯 buffer + 消费者边 + 5 条提交。
 	// 判据 = 落图摘要/diff 逐位相同（op 顺序不是判据：builder 的 finish 有固定分组）。
 	// 变异红线：附件规格/输入序/门读错 ⟹ 摘要或 diff 必红。
 	TempLuaFile script{"rtgi_di", R"lua(
@@ -716,8 +716,9 @@ local function plan()
   att(rg.name.rtgi_di_hist_res1, rg.format.rgba32_uint, true, false)
   att(rg.name.rtgi_di_surf_hist0, rg.format.rgba16_sfloat, true, false)
   att(rg.name.rtgi_di_surf_hist1, rg.format.rgba16_sfloat, true, false)
-  -- 直出 + 灯 buffer（buffer resident）
+  -- 直出（时域累积后）+ 直出历史 + 灯 buffer（buffer resident）
   att(rg.name.rtgi_di_out, rg.format.rgba16_sfloat, false, true)
+  att(rg.name.rtgi_di_out_hist, rg.format.rgba16_sfloat, true, false)
   if not g:has_attachment(rg.name.di_light_buffer) then
     residentAtt(rg.name.di_light_buffer, rg.kind.buffer)
   end
@@ -784,6 +785,9 @@ local function plan()
   p:input_ops(rg.name.rtgi_di_spatial_res0, rg.usage.sampleRead, rg.load.clear, rg.store.store)
   p:input_ops(rg.name.rtgi_di_spatial_res1, rg.usage.sampleRead, rg.load.clear, rg.store.store)
   gbufferInputs(p)
+  p:input_ops(rg.name.rtgi_di_out_hist, rg.usage.sampleRead, rg.load.clear, rg.store.store)
+  p:input_ops(rg.name.rtgi_di_surf_hist0, rg.usage.sampleRead, rg.load.clear, rg.store.store)
+  p:input_ops(rg.name.rtgi_di_surf_hist1, rg.usage.sampleRead, rg.load.clear, rg.store.store)
   lightBuffer(p)
   tlas(p, rg.name.scene_tlas)
   g:insert_before(p, light)
@@ -802,6 +806,7 @@ local function plan()
   commit("rtgi_di_commit_res1", rg.name.rtgi_di_shade_res1, rg.name.rtgi_di_hist_res1)
   commit("rtgi_di_commit_surf0", rg.name.rtgi_di_surf0, rg.name.rtgi_di_surf_hist0)
   commit("rtgi_di_commit_surf1", rg.name.rtgi_di_surf1, rg.name.rtgi_di_surf_hist1)
+  commit("rtgi_di_commit_out", rg.name.rtgi_di_out, rg.name.rtgi_di_out_hist)
 end
 return { plan = plan }
 )lua"};

@@ -3,6 +3,7 @@ module;
 module shadow_config:impl;
 
 import shadow_config;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import :policy;        // point_shadow_policy 的解析/校验分区（拆的判据见该文件头）
 import rlstd;
 import rllogger;
 import vkerror;
@@ -178,13 +179,16 @@ std::expected<ContactShadowMode, Error> parseContactShadowMode(std::string_view 
 }
 
 /**
- * pointShadowModeName 定义：两态 ↔ `point_shadows` 配置名的唯一映射（回显/报错共用）。
+ * pointShadowModeName 定义：五态 ↔ `point_shadows` 配置名的唯一映射（回显/报错共用）。
  * 与 parsePointShadowMode 同集合——tests/test_scene_config.cppm 的往返断言钉住这一层。
  */
 const char* pointShadowModeName(PointShadowMode mode) {
 	switch (mode) {
 		case PointShadowMode::off: return "off";
 		case PointShadowMode::rt: return "rt";
+		case PointShadowMode::rtSsp: return "rt_ssp";
+		case PointShadowMode::evssm: return "evssm";
+		case PointShadowMode::hybrid: return "hybrid";
 	}
 	return "?";  // 不可达（枚举穷尽）
 }
@@ -199,9 +203,19 @@ std::expected<PointShadowMode, Error> parsePointShadowMode(std::string_view name
 		return PointShadowMode::off;
 	if (name == "rt")
 		return PointShadowMode::rt;
+	if (name == "rt_ssp")
+		return PointShadowMode::rtSsp;
+	if (name == "evssm")
+		return PointShadowMode::evssm;
+	if (name == "hybrid")
+		return PointShadowMode::hybrid;
 	return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
-		fmt::format("point_shadows must be \"off\" or \"rt\", got \"{}\"", name)});
+		fmt::format("point_shadows must be \"off\", \"rt\", \"rt_ssp\", \"evssm\" or \"hybrid\", got \"{}\"",
+			name)});
 }
+
+/** pointShadowBackendName / parsePointShadowBackend / pointShadowLayerMetricName /
+ * parsePointShadowLayerMetric 定义在 :policy 分区（策略契约面与策略解析同单元）。 */
 
 namespace {
 
@@ -351,10 +365,10 @@ std::optional<std::string> applyContactShadowKey(const LuaTable& root, ShadowCon
 }
 
 /**
- * 顶层 `point_shadows` 读取（前向点光硬阴影，两档 off/rt）：**只收字符串**，布尔/数字/表
- * 都报错并点名合法值（与 applyContactShadowKey 同一族类型闸门）。为什么不用 `asString()`
- * 宽松直读：`point_shadows = true` 会被当成缺键静默回落成 off，而代码默认已是 off——一个
- * 写了门却什么都没接的配置目录看起来一切正常，正是本仓最怕的失效形态。键轨迹恒记
+ * 顶层 `point_shadows` 读取（前向点光阴影，五档 off/rt/rt_ssp/evssm/hybrid）：**只收字符串**，
+ * 布尔/数字/表都报错并点名合法值（与 applyContactShadowKey 同一族类型闸门）。为什么不用
+ * `asString()` 宽松直读：`point_shadows = true` 会被当成缺键静默回落成 off，而代码默认已是
+ * off——一个写了门却什么都没接的配置目录看起来一切正常，正是本仓最怕的失效形态。键轨迹恒记
  * `point_shadows`（回显覆盖率护栏的输入）。
  */
 std::optional<std::string> applyPointShadowKey(const LuaTable& root, ShadowConfig& cfg,
@@ -365,10 +379,11 @@ std::optional<std::string> applyPointShadowKey(const LuaTable& root, ShadowConfi
 		return std::nullopt;
 	if (o.get_type() == LuaType::Boolean)
 		return std::string(
-			"point_shadows 是档位字符串 \"off\" / \"rt\"（不是布尔）；"
-			"旧的 true 请写 \"rt\"，旧的 false 请写 \"off\" 或整行删掉");
+			"point_shadows 是档位字符串 \"off\" / \"rt\" / \"rt_ssp\" / \"evssm\" / \"hybrid\""
+			"（不是布尔）；旧的 true 请写 \"rt\"，旧的 false 请写 \"off\" 或整行删掉");
 	if (o.get_type() != LuaType::String)
-		return fmt::format("point_shadows must be a string \"off\" or \"rt\", got {}",
+		return fmt::format(
+			"point_shadows must be a string \"off\", \"rt\", \"rt_ssp\", \"evssm\" or \"hybrid\", got {}",
 			luaTypeName(o.get_type()));
 	const std::optional<std::string> text = o.asString();
 	auto mode = parsePointShadowMode(text.value_or(std::string{}));
@@ -420,6 +435,19 @@ const ShadowGateEcho kShadowEcho[]{
 	{"evssm.max_penumbra", [](const ShadowConfig& c) { return fmt::format("{}", c.evssm.maxPenumbra); }},
 	{"evssm.min_footprint_texels",
 		[](const ShadowConfig& c) { return fmt::format("{}", c.evssm.minFootprintTexels); }},
+	// 点光策略块（Phase 1a）：11 枚键一行一枚——回显差集、未知键识别、覆盖率护栏自动跟上。
+	{"point_shadow_policy.backend_near", [](const ShadowConfig& c) { return std::string(pointShadowBackendName(c.pointShadowPolicy.nearBackend)); }},
+	{"point_shadow_policy.backend_far", [](const ShadowConfig& c) { return std::string(pointShadowBackendName(c.pointShadowPolicy.farBackend)); }},
+	{"point_shadow_policy.layer_metric", [](const ShadowConfig& c) { return std::string(pointShadowLayerMetricName(c.pointShadowPolicy.layerMetric)); }},
+	{"point_shadow_policy.near_distance", [](const ShadowConfig& c) { return fmt::format("{}", c.pointShadowPolicy.nearDistance); }},
+	{"point_shadow_policy.near_ssp", [](const ShadowConfig& c) { return fmt::format("{}", c.pointShadowPolicy.nearSsp); }},
+	{"point_shadow_policy.evssm_max_lights", [](const ShadowConfig& c) { return fmt::format("{}", c.pointShadowPolicy.evssmMaxLights); }},
+	{"point_shadow_policy.evssm_face_resolution", [](const ShadowConfig& c) { return fmt::format("{}", c.pointShadowPolicy.evssmFaceResolution); }},
+	{"point_shadow_policy.evssm_exponent", [](const ShadowConfig& c) { return fmt::format("{}", c.pointShadowPolicy.evssmExponent); }},
+	{"point_shadow_policy.evssm_search_radius", [](const ShadowConfig& c) { return fmt::format("{}", c.pointShadowPolicy.evssmSearchRadius); }},
+	{"point_shadow_policy.evssm_max_penumbra", [](const ShadowConfig& c) { return fmt::format("{}", c.pointShadowPolicy.evssmMaxPenumbra); }},
+	// overrides 是开放数组：回显只报条数（元素内部不在键空间里；未知键 lint 只下钻一层）。
+	{"point_shadow_policy.overrides", [](const ShadowConfig& c) { return fmt::format("{}", c.pointShadowPolicy.overrides.size()); }},
 };
 
 /**
@@ -599,8 +627,13 @@ std::string describeAllShadowGates(const ShadowConfig& cfg) {
 		if (auto err = applyContactShadowKey(root, cfg, *trace); err)
 			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 				fmt::format("shadow config ({}): {}", path, *err)});
-		// 前向点光硬阴影（顶层两档枚举，类型闸门见 applyPointShadowKey）。
+		// 前向点光阴影（顶层五档枚举，类型闸门见 applyPointShadowKey）。
 		if (auto err = applyPointShadowKey(root, cfg, *trace); err)
+			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("shadow config ({}): {}", path, *err)});
+		// 点光策略块（point_shadow_policy）：无论 point_shadows 是哪档都解析/校验/回显；
+		// "off"/"rt" 的运行期不消费由后续 Phase 的消费者保证（此处只写 cfg 供编辑器/回显）。
+		if (auto err = applyPointShadowPolicyBlock(root, cfg.pointShadowPolicy, *trace); err)
 			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 				fmt::format("shadow config ({}): {}", path, *err)});
 		// csm/pcss/evssm：存在必须是表（类型错 = 报错不静默）。三块的读集 = 各自的**字段键**

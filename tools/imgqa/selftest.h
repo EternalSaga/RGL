@@ -1,6 +1,6 @@
 #pragma once
 //
-// selftest.h —— `imgqa selftest` 的**跨 TU 共享层**（Checker + 两个共享断言辅助 + 130 条
+// selftest.h —— `imgqa selftest` 的**跨 TU 共享层**（Checker + 两个共享断言辅助 + 131 条
 // testXxx 声明）。
 //
 //   为什么拆：`selftest.cpp` 到 1927 代码行（工具侧上限 500）被文件护栏逼出刀。缝按**被测
@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1823
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1837
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   2026-11-18 读回通路批：1650 → 1705（+55）。**每族**都上过变异（不是逐条：拼名 / 空表
 //   那类平凡断言靠同族的夹具一起被覆盖，没单独买变异），可红的实测出处 =
@@ -138,6 +138,8 @@
 //   2026-12-20 火点指标：1804 → 1823（+19 全在新 TU `selftest_firefly.cpp`：`firefly_metric`
 //   口径层的阳性锚点/严格边界/中位 vs 均值/自发光与非 PBR 排除/法线守卫/细线簇/朝向与材质
 //   分格/三条守卫；变异红线见该 TU 头注）。
+//   2026-12-20 动态噪点：1823 → 1837（+14 全在新 TU `selftest_motion_noise.cpp`：摆幅/分格/
+//   朝向/focus/NaN 跳过与四条守卫；变异红线见该 TU 头注）。
 //   声明·定义·cmdSelftest 调用三方集合——定义了没被路由 = 整条测试静默不跑，只有那条护栏抓。
 //   判据与盲区 → docs/风格检查规则.md §13。
 //
@@ -252,7 +254,7 @@ std::string captureStdout(F fn)
 #endif
 }
 
-// ── 130 条测试的声明（定义按仪器族分散在 `selftest*.cpp` 多个 TU——TU 条数不抄进注释，
+// ── 131 条测试的声明（定义按仪器族分散在 `selftest*.cpp` 多个 TU——TU 条数不抄进注释，
 //    glob 到谁是真相源；调用顺序只写在 `cmdSelftest`）──
 void testAttachmentStats(Checker& c);  // D 批：速度附件掩膜内中位/分位（selftest_velocity.cpp）
 void testMaterialMask(Checker& c);     // `material-check`：材质/隐藏组掩膜 + G-buffer 通道读数（selftest_material_mask.cpp）
@@ -390,6 +392,9 @@ void testLumaStats(Checker& c);
 
 // 火点指标口径层：G-buffer 材质分格 + 局部孤立对比（不读图、不启引擎）。
 void testFireflyMetric(Checker& c);
+
+// 动态噪点口径层：同相位回访摆幅 × G-buffer 材质分格（纯函数、合成数据）。
+void testMotionNoiseMetric(Checker& c);
 void testCliRegistryShape(Checker& c);
 void testCliArgsBehavior(Checker& c);
 void testEngineLogTail(Checker& c);

@@ -218,6 +218,13 @@ struct ProfileOpts {
     std::string shotFile;   ///< 出图名（相对引擎 CWD build/rgl；门开时必填，交给 `ShotOnce` 用）
     int shotFrame = 8;      ///< 采集帧号（消费方写死，别用默认值——帧号是量具的一部分，理由见上）
     std::string deliveryConfigDir;
+    /// 帧驱动**往返**推拉激励（`--motion-noise`）：非零 = 注入 camera.lua 的
+    /// `frame_dolly_amplitude` / `frame_dolly_period`（并钉 `frame_dolly = 0` 防线性门冲突）。
+    double cameraFrameDollyAmplitude = 0.0;
+    double cameraFrameDollyPeriod = 16.0;
+    /// true = 交付配置 scene.lua 的 taa 段**原样保留**（不整块重写）：测「配置交付态」而不是
+    /// 工具默认 feedback/clipMode（`motion-noise` 用；默认 false = 既有行为逐位不变）。
+    bool preserveSceneTaa = false;
     /// **第 6 个例外**（`shadow-cascade-seam`，债-110）：true = 覆写交付配置 `runtime.lua`
     /// 的 `meshlet.shadow_lod`（★18 远级簇 LOD 的 uniform 选级 D）成 `shadowLodValue`。
     ///
@@ -683,7 +690,8 @@ public:
      */
     [[nodiscard]] ReadbackBundle readback(const std::string& dir,
         const std::string& prefix = "raw_",
-        const std::vector<std::string>& attachments = {});
+        const std::vector<std::string>& attachments = {},
+        uint32_t startFrame = 0);
 
     /**
      * `POST /gt-direct`：用最近一次 `/readback` 的缓存，在帧边界跑 GPU 逐像素直接辐照度 GT，
@@ -1925,6 +1933,20 @@ int cmdLumaStats(const std::string& imagePath, const std::string& jsonPath);
  */
 int cmdFirefly(const std::string& dir, const std::string& imagePath,
     const std::string& jsonPath);
+
+/**
+ * `imgqa motion-noise`：动态噪点指标（G-buffer 材质启发式分格 × 同相位跨 cycle 线性 luma 摆幅）。
+ * 工具自己起 headless 引擎、按帧号往返推拉并采交付帧 + 4 相位 G-buffer；report-only。
+ * @param configDir 配置基底（相对路径按工程根展开）
+ * @param amplitude 往返振幅（米；0 = 静止对照）
+ * @param period    往返周期（帧；16 的倍数）
+ * @param cycles    同相位周期数 [2,8]
+ * @param focusBox 可选世界空间盒 `minx,miny,minz,maxx,maxy,maxz`；空 = 不聚合
+ * @param jsonPath 可选 JSON 输出路径；空 = 只打屏
+ * @return 0 = 出了读数，2 = 用法错，3 = 采集/读盘失败
+ */
+int cmdMotionNoise(const std::string& configDir, double amplitude, int period, int cycles,
+    const std::string& focusBox, const std::string& jsonPath);
 
 /**
  * `imgqa attachment-stats`（D 批 / 债-35 ②）：读一张速度附件 raw 容器（rgba16_sfloat 的

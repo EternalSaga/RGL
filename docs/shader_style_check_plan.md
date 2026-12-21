@@ -140,13 +140,24 @@ if (v.debugOffset())      // → 产物里是 OpBranchConditional %false + 一�
 
 ### 2.5 条数账（两批累计）
 
-| 项 | 开工前 | 批次 1 后 | 现在（批次 2 后） |
+| 项 | 开工前 | 批次 1 后 | 批次 2 后（2026-11-22） |
 |---|---|---|---|
 | 条件指令 | 108 条 / 11 个文件 | 93 条 / 9 个文件 | **71 条 / 6 个文件** |
 | `-D` 变体产物 | 15 个 | 13 个 | **11 个** |
 | `#define` + `#include` wrapper | 1 个 | 0 个 | 0 个 |
 
-## 3. 剩余 `#if` 的豁免表（6 个文件 / 71 条）
+I2 Phase 2（2026-12-21，点光策略变体）在此之后另加两个 `-D` 产物：条件指令 71 → **91** 条
+（`point_shadow.frag` 13 / `rtgi_di_final.comp` 7），`-D` 变体 11 → **13** 个；接口差为
+binding 73 的声明与使用（原版不声明，`strings` 实测两臂 SPV 一个有 `pointShadowPolicy`、一个没有），
+理由见 §3 末两行。
+
+I2 Phase 3a（2026-12-21，点光 EVSSM face 深度变体）再加两个 `-D` 产物：条件指令 91 → **94**
+条（`shadow.mesh.slang` +3：#ifdef/#else/#endif），`-D` 变体 13 → **15** 个；接口差只有
+「面 view-proj 从 binding 74 读」（原版读 binding 28 的级联 VP，两者都恒声明），但**旧 `"rt"` 档
+的 shadow.mesh SPV 必须逐位不变**，运行时分支会把它并进旧 SPV 编译单元，故仍走变体。
+两份变体（普通 / 双定义 alpha test）共用同一份 `SHADOW_POINT_FACE` 分支。
+
+## 3. 剩余 `#if` 的豁免表（8 个文件 / 94 条）
 
 每行的「接口差」不是形容词，是它为什么进不了泛型（§1 事实 1）。**归零前提**一列 = 要消灭它
 必须先动什么；写不出前提的行 = 只能留 `#if`，或者付运行时代价（列在最后）。
@@ -156,12 +167,14 @@ if (v.debugOffset())      // → 产物里是 OpBranchConditional %false + 一�
 | `light.frag.slang`（5） | `IZB_CONSUME` | 新增 `[[vk::binding(14)]] ByteAddressBuffer izbMask` | binding 14 恒声明 + 恒绑 fallback（`izbMaskFallback` 已在） |
 | `shadow.slang`（12） | `PCSS_SOFT` | 代码 + `import glsl` 取 `gl_FragCoord`（builtin） | PCSS 档本身可泛型化；`gl_FragCoord` 未被引用时不进接口（待实测） |
 | `shadow.slang`（同上） | `EVSSM_SOFT` | 新增 binding 15 / 16（矩图集 + sampler） | 恒声明 + 恒绑 `evssm_fallback`（已在） |
-| `shadow.mesh.slang`（4） | `SHADOW_ALPHA_TEST` | 顶点输出**多 3 个 varying** | **无解**（varying 集合就是接口）。运行时化的代价见 §3.1 |
+| `shadow.mesh.slang`（7） | `SHADOW_ALPHA_TEST` / `SHADOW_POINT_FACE` | alpha test：顶点输出**多 3 个 varying**；point face：换读 binding 74 的面 VP（接口不变、代码路径不同） | **无解**（varying 集合就是接口；面 VP 那条见 §2.5 的 Phase 3a 说明）。运行时化的代价见 §3.1 |
 | `shadow.frag.slang`（3） | `SHADOW_ALPHA_TEST` | frag 入口签名 + 新增 binding 1 / 2（baseColor 纹理 + sampler） | 同上 |
 | `shadow_meshlet.mesh.slang`（34） | `MDI_SHADOW` | 入口多 `payload MdiShadowPayload` 形参 + struct | **无解**（入口签名）；非 MDI 管线没有 task 阶段，payload 不可能恒声明 |
 | `shadow_meshlet.mesh.slang`（同上） | `SHADOW_SELFCHECK` | 代码（latch-once 副本） | 可泛型化，但它嵌在 MDI 分支里 ⟹ 先解决 MDI |
 | `shadow_meshlet.task.slang`（13） | `SHADOW_SELFCHECK` | push 块 4B → 12B + `printf` 诊断 | push 恒 3 word（要连 CPU 侧 argsSize 一起改） |
 | `shadow_meshlet.task.slang`（同上） | `MDI_DIRECT` | 入口形参 `SV_DrawIndex` ↔ `SV_GroupID` | **无解**（入口签名） |
+| `point_shadow.frag.slang`（13） | `POINT_SHADOW_POLICY` | 策略变体读 binding 73（`PointShadowPolicyBlock`）并换成多 SSP 采样腿；原版不声明它 | **无解**：旧 `"rt"` 档 SPV 必须逐位不变（I2 任务红线），运行时分支会把策略代码留在旧 SPV 编译单元里 |
+| `rtgi_di_final.comp.slang`（7） | 同上 | 同上（DI final 同读 binding 73，可见度项换多 SSP；reservoir/target/PDF 不动） | 同上 |
 
 ### 3.1 三类"无解"如果硬要消灭，代价是什么
 

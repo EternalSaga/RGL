@@ -1,6 +1,6 @@
 # 画质提升计划（village_fantasy 起手，不追求逐像素对齐 Cycles）
 
-> 状态（2026-12-19）：**§1 对齐与首轮实拍完成；P0-A1/A2/B1/C1、P1-D1/E1/E2/E3/F1（E3 = 水面共享 SSR 场景反射 + 预滤波环境 cubemap + 主方向光 GGX + 多频帧号确定性波纹，夜景水面痤疮与桥反射修复）、P2-H1（夜景基线 + RTGI 能量解耦 + 可选软点光阴影）、P2-H3/H4（可选 HDR bloom、夜景色调/曝光/水面夜空反射、夜景多机位与动态验收）、P2-I I1（灯数据/可见度运行期容量解耦、8/16/32 灯验收）与 P2-J（自发光发射面烘焙进独立 SH9 探针场，默认关、realtime/baked 两路径可叠）已落地（§4/§7）；继续按 §3 推进 P2-G 与 P2-I I2（点光阴影模型路线待低成本标定后选型）等。**
+> 状态（2026-12-19）：**§1 对齐与首轮实拍完成；P0-A1/A2/B1/C1、P1-D1/E1/E2/E3/F1（E3 = 水面共享 SSR 场景反射 + 预滤波环境 cubemap + 主方向光 GGX + 多频帧号确定性波纹，夜景水面痤疮与桥反射修复）、P2-H1（夜景基线 + RTGI 能量解耦 + 可选软点光阴影）、P2-H3/H4（可选 HDR bloom、夜景色调/曝光/水面夜空反射、夜景多机位与动态验收）、P2-I I1（灯数据/可见度运行期容量解耦、8/16/32 灯验收）、P2-I I2（点光双后端：多 SSP RT + 点光 EVSSM 直接光/DI 阴影，策略留给编辑器，2026-12-21 落地）与 P2-J（自发光发射面烘焙进独立 SH9 探针场，默认关、realtime/baked 两路径可叠）已落地（§4/§7）；继续按 §3 推进 P2-G 等。**
 > 目标不是复刻 Blender 离线渲染，而是把当前 RGL 光栅 + 光线查询骨架的观感拉到接近离线参考：
 > 先修能看出错的（RTGI 烘焙时序、EVSSM 转正、ReSTIR 动态降噪、SSR 正确性/可用域、水面与后处理链），
 > 再补增益项（色调、bloom、透射、天空资产）。每批给出可验的读数与回归，不靠“看着好”。
@@ -109,7 +109,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
 | **P1-F** | 色调/天空/曝光收口（AgX 试验、HDR 归档、环境重载刷新 RTGI） | 整体观感 | 小-中 | A |
 | **P2-G** | bloom + 自发光、透射 v2、植物透光、ORM AO | 细节与夜间辉光 | 中-大 | 主链稳定后 |
 | **P2-H** | **夜景照明体系（必做）**：RTGI 能量解耦、点光/自发光照明、夜曝光/色调/bloom、夜景动态稳定性（债-195 收口） | 夜景可用、夜间观感 | 中-大 | A1、G1、C（动态噪声） |
-| **P2-I** | **点光源阴影模型与灯数量解耦**：移除前向 8 / DI 16 / 点光阴影 3 盏的固定槽位上限，灯数据与可见度按运行期数量分配；点光软阴影模型（光追随机采样+降噪/PCSS vs 点光阴影贴图+PCF/PCSS）先标定后选型。**I1 已落地（2026-12-19）：前向/DI/RTGI/参数页改运行期容量，点光可见度改按灯数伸缩的 packaging storage buffer；I2 阴影模型升级待标定** | 多灯可扩展、夜间光影自然 | 中-大 | P2-H1、现有 RTGI/TLAS |
+| **P2-I** | **点光源阴影模型与灯数量解耦**：移除前向 8 / DI 16 / 点光阴影 3 盏的固定槽位上限，灯数据与可见度按运行期数量分配；点光软阴影模型升级。**I1 已落地（2026-12-19）**：前向/DI/RTGI/参数页改运行期容量，点光可见度改按灯数伸缩的 packaging storage buffer；**I2 已落地（2026-12-21）**：五档 `off/rt/rt_ssp/evssm/hybrid` + 双独立后端（多 SSP RT + 点光 EVSSM）+ 编辑器可覆盖 `PointShadowPolicy` 数据策略，旧 `off/rt` 逐位不变（§4.I、`docs/I2_混合阴影_plan.md` §8）** | 多灯可扩展、夜间光影自然 | 中-大 | P2-H1、现有 RTGI/TLAS |
 
 ---
 
@@ -443,7 +443,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
 
 ---
 
-### I. 点光源阴影模型与灯数量解耦（P2，用户 2026-12-19 追加；I1 已落地、I2 路线待定）
+### I. 点光源阴影模型与灯数量解耦（P2，用户 2026-12-19 追加；I1 已落地、I2 已落地 2026-12-21）
 
 **立项时现状（P2-I I1 前，代码契约实测，已由 2026-12-19 I1 解除）**：当时渲染管线对点光数量的上限来自几处固定容器，不是物理或架构上的必然：
 - 前向灯数组 `GpuLight[kMaxLights]` 固定 **8** 盏（`rgl/shaders/lights.slang` / `LightArrayBlock` 嵌在
@@ -507,7 +507,15 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
       `kSceneDataWaterOffset=1003008`、`kSceneDataObjectMaterialExtOffset=1003264`、
       `kSceneDataTransmissionOffset=1265664`、`kSceneDataBytes=1265680`（旧值各 +768，旧
       `kSceneDataBytes=1266448`）；相关 `static_assert` 与单测同步，默认日景锚仍 `35a0a30d2c01cddd`（§7）。
-- **I2 点光阴影模型升级（路线待定，先标定后选型）**
+- **I2 点光阴影模型升级（已落地 2026-12-21：两个后端都做——多 SSP RT + 点光 EVSSM 直接光/DI 阴影；近远/质量/预算策略交给编辑器数据策略，不写死；计划与实测 → `docs/I2_混合阴影_plan.md`）**
+  - **I2 已落地**：`point_shadows` 五档 `off/rt/rt_ssp/evssm/hybrid`；`point_shadow_policy` 配置块 +
+    `PointShadowPolicyBlock`(binding 73) / `PointShadowFaceBlock`(binding 74) scene data 契约，编辑器/配置可改
+    后端、视深阈值、SSP、EVSSM 灯预算/面分辨率、per-light 覆盖；`rt_ssp` 与 `evssm` 两后端独立可用，
+    `hybrid` 默认 preset 为近 `rt_ssp`(16 SSP)/远 `evssm`(4 灯×256 面、18m 分界)。前向/透明与 ReSTIR DI final
+    共用统一可见度出口；`off`/`rt` 原版 SPV 与行为逐位不变。B50 夜景五档冒烟全 PASS `errors=0`；策略覆盖
+    只改配置即切全 RT/全 EVSSM/阈值/8 灯预算；`imgqa motion-noise` 水井 FOCUS `swingMean/p95`：基线 `rt`
+    0.00438/0.01589 → `rt_ssp` 0.00299/0.01130、`hybrid` 0.00299/0.01132、`evssm` 0.00430/0.01567。
+    细节/像素差/边界读数 → `docs/I2_混合阴影_plan.md` §8。
   - 目标：消除当前 8 条固定射线（9 个亮度级）与小有效半径带来的硬半影/台阶感，让阴影过渡在夜景多机位
     和室内可辨、运动下稳定（无闪烁/拖影）；同时评估高光/衰减的自然度（delta 光 GGX、线性 `1−d/range`
     截断）。
@@ -837,6 +845,20 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
 - 待补：EVSSM 相机推拉时间序列稳定性（逐帧闪烁/爬边）；ReSTIR 高速运动/横移与 GI 链尾滞后机制项。
 
 ---
+
+- **2026-12-21 P2-I I2 点光双后端落地（worker 实现 + 主 agent 复核 + B50 验收）**：
+  - 五档 `point_shadows` + `PointShadowPolicy` 数据策略（binding 73）与 `PointShadowFaceBlock`（binding 74）；
+    RT 多 SSP（`point_shadow.frag`/`rtgi_di_final` 编译期 `POINT_SHADOW_POLICY` 变体，确定性像素旋转锥采样；
+    原版 `off`/`rt` SPV sha256 不变）+ 点光 EVSSM（6 面 D32 立方体深度图集 → 透视线性距离 EVSSM 矩 mip 链 →
+    共享采样 helper，预算外回退 RT 单射线）。
+  - B50 夜景 1280×720 `--start-frame 64` 五档冒烟全 PASS `errors=0`；`bistro_interior` 前向路径三新档也 PASS；
+    策略覆盖验证（全 RT/全 EVSSM/`near_distance=0`/`1e6`/`evssm_max_lights=8`）只改配置即按预期切换；
+    `imgqa motion-noise`（0.5m/16f/4cyc，FOCUS 水井）`swingMean/p95`：`rt` 0.00438/0.01589，`rt_ssp`
+    0.00299/0.01130，`evssm` 0.00430/0.01567，`hybrid` 0.00299/0.01132；ALL 0.00884/0.04170 →
+    `rt_ssp` 0.00712/0.03395、`evssm` 0.00876/0.04109、`hybrid` 0.00730/0.03463。
+  - 边界：`evssm` 档临时仍要求 RT/TLAS（共享策略 SPV 内含 RayQuery，后续可拆非 RT SPV）；transmission/体积透射在
+    远景按 EVSSM 深度近似；灯半径/阈值/SSP/面分辨率的正式标定与 GPU ms 曲线留后续。读数全文 →
+    `docs/I2_混合阴影_plan.md` §8。
 
 ## 8. 代拍板与边界记录（2026-12-18 夜间授权：主 agent 可先拍板推进，事后补记录）
 

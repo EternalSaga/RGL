@@ -83,12 +83,13 @@ struct Gates {
 	bool meshlet = false;
 	bool tlasRefit = false;
 	bool skinnedBlas = false;
+	bool pointEvssm = false;
 };
 
 /** 门位数组（顺序 = `RgSyncGate` 声明序；帧末真实现场用**具名赋值**，见 §7.5）。 */
 constexpr std::array<bool, kSyncGateCount> gates(const Gates& g) {
 	return {g.evssm, g.izb, g.izbDump, g.izbMask, g.cull, g.cullFanout, g.meshlet, g.tlasRefit,
-		g.skinnedBlas};
+		g.skinnedBlas, g.pointEvssm};
 }
 
 /** 失败消息（绿 = 空串）；口径同 `test_offgraph_contract`。 */
@@ -447,6 +448,11 @@ TEST_CASE("offgraph_sync: 边表逐条钉死 = 旧代码 24 处 barrier 调用�
 			executionOrder, skinnedBlas, Stage::eAccelerationStructureBuildKHR,
 			Acc::eAccelerationStructureWriteKHR, Stage::eComputeShader,
 			Acc::eAccelerationStructureReadKHR},
+		// 点光矩链级间（I2 Phase 3b）：与 evssm_moments_chain **掩码逐位相同**，但门不同
+		//（pointEvssm vs evssm）——两条链各自独立构造，共用一个数组元素就分不开应发次数。
+		{RgSyncEdgeId::pointEvssmMomentsChain, "point_evssm_moments_chain", executionOrder,
+			pointEvssm, Stage::eComputeShader, Acc::eShaderWrite, Stage::eComputeShader,
+			Acc::eShaderRead | Acc::eShaderWrite},
 	};
 	// 边数也要钉：加边不写用例 = 新边没人验（这条红比"某条边写错"更常见）。
 	REQUIRE(std::size(expects) == OffGraphSync::kEdgeCount);
@@ -871,6 +877,39 @@ TEST_CASE("offgraph_sync: 构造期申报的次数跨帧生效，本帧计数每
 	emitTimes(sync, RgSyncEdgeId::evssmMomentsChain);
 	emitTimes(sync, RgSyncEdgeId::evssmMomentsToLight);
 	CHECK_FALSE(sync.checkEmission(std::span<const bool>{on}).has_value());
+}
+
+TEST_CASE("offgraph_sync: 点光矩链与方向光矩链各自申报、互不覆写") {
+	// 两条链可以同帧共存（shadow.mode = evssm 且 point_shadows = evssm/hybrid），各有各的
+	// 门位与 expected 数组元素。共用同一条边（或同一个 expected）时，两链都在场会算出
+	// 2×(mipLevels−1) 实发 vs (mipLevels−1) 应发 = 假阳性红。
+	const auto on = gates({.pointEvssm = true});
+	OffGraphSync sync;
+	sync.expectCount(RgSyncEdgeId::pointEvssmMomentsChain, 7);  // 构造期申报（8 级链）
+
+	sync.beginFrame();
+	emitTimes(sync, RgSyncEdgeId::pointEvssmMomentsChain, 7);
+	CHECK(messageOf(sync.checkEmission(std::span<const bool>{on})).empty());
+
+	// 两条链共存：各自 7 次都绿（点光的申报不覆盖方向光的）。
+	sync.expectCount(RgSyncEdgeId::evssmMomentsChain, 7);
+	const auto both = gates({.evssm = true, .pointEvssm = true});
+	sync.beginFrame();
+	emitTimes(sync, RgSyncEdgeId::evssmDepthToCompute);
+	emitTimes(sync, RgSyncEdgeId::evssmMomentsChain, 7);
+	emitTimes(sync, RgSyncEdgeId::evssmMomentsToLight);
+	emitTimes(sync, RgSyncEdgeId::pointEvssmMomentsChain, 7);
+	CHECK(messageOf(sync.checkEmission(std::span<const bool>{both})).empty());
+
+	// 变异：点光链少跑一圈（mip 数被改动）→ 红且点名点光那条边，而不是方向光的。
+	sync.beginFrame();
+	emitTimes(sync, RgSyncEdgeId::evssmDepthToCompute);
+	emitTimes(sync, RgSyncEdgeId::evssmMomentsChain, 7);
+	emitTimes(sync, RgSyncEdgeId::evssmMomentsToLight);
+	emitTimes(sync, RgSyncEdgeId::pointEvssmMomentsChain, 6);
+	const auto bad = messageOf(sync.checkEmission(std::span<const bool>{both}));
+	REQUIRE_FALSE(bad.empty());
+	CHECK(bad.find("point_evssm_moments_chain") != std::string::npos);
 }
 
 TEST_CASE("offgraph_sync: 门位表长度不符即错（新增门而帧末没跟上 = 静默漏对账）") {

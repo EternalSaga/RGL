@@ -170,6 +170,12 @@ int dispatchRig(const std::string& cmd, const Args& P)
     return notWired(cmd);
 }
 
+int cmdMotionNoiseFromArgs(const Args& a)
+{
+    return cmdMotionNoise(a.get("--config"), a.number("--amplitude"), a.integer("--period"),
+        a.integer("--cycles"), a.get("--focus-box"), a.get("--json"));
+}
+
 /// 子命令分发。**这里不许出现默认值字面量**——值一律来自注册表（cli_table.cpp），
 /// 于是 -h 文本、`imgqa args` 回显与本函数不可能再各说各话。
 ///
@@ -276,6 +282,8 @@ int dispatch(const std::string& cmd, const Args& P)
         { "firefly", +[](const Args& a) {
              return cmdFirefly(a.get("--dir"), a.get("--image"), a.get("--json"));
          } },
+        // 动态噪点：G-buffer 分格 × 同相位回访摆幅（report-only，自己驱动引擎）。
+        { "motion-noise", cmdMotionNoiseFromArgs },
         { "attachment-stats", +[](const Args& a) {
              return cmdAttachmentStats(a.get("--vel"), a.get("--mask"), a.number("--threshold"),
                  a.integer("--mask-id"), a.get("--json"));

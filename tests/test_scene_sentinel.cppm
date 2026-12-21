@@ -261,14 +261,20 @@ TEST_CASE("哨兵不踩邻居区：六张表的哨兵尾 ≤ 下一区基址；b
 		<= kSceneDataJointPaletteOffset);
 	CHECK(kSceneDataWaterOffset
 		== alignUp(kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes, kSceneRegionAlign));
-	// P2a：水面区之后接材质扩展表；P2b：材质扩展表之后接透射参数区（无哨兵），buffer 尾 =
-	// 透射参数区尾。
+	// P2a：水面区之后接材质扩展表；P2b：材质扩展表之后接透射参数区（无哨兵）；
+	// I2 Phase 1b：透射参数区之后接点光阴影策略区（无哨兵）⟹ buffer 尾 = 策略区尾。
 	CHECK(kSceneDataObjectMaterialExtOffset
 		== alignUp(kSceneDataWaterOffset + kSceneDataWaterBytes, kSceneRegionAlign));
 	CHECK(kSceneDataTransmissionOffset
 		== alignUp(kSceneDataObjectMaterialExtOffset + kSceneDataObjectMaterialExtBytes,
 			kSceneRegionAlign));
-	CHECK(kSceneDataTransmissionOffset + kSceneDataTransmissionBytes
+	CHECK(kSceneDataPointShadowPolicyOffset
+		== alignUp(kSceneDataTransmissionOffset + kSceneDataTransmissionBytes,
+			kSceneRegionAlign));
+	CHECK(kSceneDataPointShadowFaceOffset
+		== alignUp(kSceneDataPointShadowPolicyOffset + kSceneDataPointShadowPolicyBytes,
+			kSceneRegionAlign));
+	CHECK(kSceneDataPointShadowFaceOffset + kSceneDataPointShadowFaceBytes
 		== static_cast<uint64_t>(kSceneDataBytes));
 	// 反向：哨兵**不能**跑到下一区里去（上面三条只钉 ≤，这里钉"哨兵首字节仍在本区内"）
 	CHECK(kSceneDataObjectMatrixSentinelOffset < kSceneDataMvpTableOffset);

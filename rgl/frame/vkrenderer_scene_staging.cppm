@@ -151,7 +151,7 @@ void Renderer::createSceneStaging(RGL::Resources& vkResources) {
 		return {};
 	if (auto updated = resources->updateDiLightBuffer(
 			list.sceneData.diLightArray, list.sceneData.diLightCount,
-			diLightStaging[frameSlot]); !updated)
+			diLightStaging[frameSlot], list.renderOrigin); !updated)
 		return updated;
 	if (!diLightsLogged) {
 		diLightsLogged = true;
@@ -234,6 +234,31 @@ void writeTransmissionParamsRegion(std::byte* stage, const SceneFrameData& sd) {
 		sizeof(transmissionBlock));
 }
 
+/**
+ * I2 Phase 1b：点光阴影策略区（192B，binding 73）的 typed block 写端（同
+ * `writeTransmissionParamsRegion` 的拆法/纪律）。整块拷 `SceneFrameData::pointShadowPolicy`
+ * ——该字段已由 `fillPointShadowPolicy` 每帧编码（off/rt = 全零），本函数不再解释字段。
+ */
+void writePointShadowPolicyRegion(std::byte* stage, const SceneFrameData& sd) {
+	static_assert(sizeof(PointShadowPolicyBlock) == kSceneDataPointShadowPolicyBytes,
+		"PointShadowPolicyBlock 字节形态与点光阴影策略区容量不同源（子范围描述符 range 会失同步）");
+	std::memcpy(stage + kSceneDataPointShadowPolicyOffset, &sd.pointShadowPolicy,
+		sizeof(PointShadowPolicyBlock));
+}
+
+/**
+ * I2 Phase 3a：点光 EVSSM face 数据区（4352B，binding 74）的 typed block 写端（同
+ * `writePointShadowPolicyRegion` 的拆法/纪律）。整块拷 `SceneFrameData::pointShadowFaces`
+ * ——该字段已由 `render_list_point_shadow::selectPointEvssmLights` 每帧填好
+ * （off/rt/rt_ssp = 全零灯数据 + lightTileBase 全 −1），本函数不再解释字段。
+ */
+void writePointShadowFaceRegion(std::byte* stage, const SceneFrameData& sd) {
+	static_assert(sizeof(PointShadowFaceBlock) == kSceneDataPointShadowFaceBytes,
+		"PointShadowFaceBlock 字节形态与点光 face 数据区容量不同源（子范围描述符 range 会失同步）");
+	std::memcpy(stage + kSceneDataPointShadowFaceOffset, &sd.pointShadowFaces,
+		sizeof(PointShadowFaceBlock));
+}
+
 
 /**
  * scene data 的**表/数组类区**写端接缝（从 writeSceneStaging 按职责拆出）：对象矩阵 / MVP /
@@ -299,6 +324,8 @@ static std::expected<void, Error> writeSceneBulkRegions(std::byte* stage, const 
 	};
 	std::memcpy(stage + kSceneDataWaterOffset, &waterBlock, sizeof(waterBlock));
 	writeTransmissionParamsRegion(stage, sd);
+	writePointShadowPolicyRegion(stage, sd);
+	writePointShadowFaceRegion(stage, sd);
 	return {};
 }
 

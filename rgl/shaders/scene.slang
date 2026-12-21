@@ -787,6 +787,108 @@ float4 readTransmissionViewport()
     return sceneTransmission.viewport;
 }
 
+// ── 点光阴影策略区（I2 Phase 1b，binding 73，scene data 尾区 kSceneDataPointShadowPolicyOffset）──
+//
+// 策略归编辑器/配置所有（docs/I2_混合阴影_plan.md §3.1/§3.4）：引擎只提供两个后端原语 +
+// 这份契约 + 一个默认 preset，不把「近景必须 RT、远景必须 EVSSM」写死。本块 = `PointShadowPolicy`
+//（shadow_config）每帧下发到 GPU 的字节形态；决策函数住 point_shadow_policy.slang
+//（pointShadowBackendForLight / pointShadowSspForLight），消费方（point_shadow.frag /
+// rtgi_di_final.comp）在后续 Phase 只调用那几个函数。
+//
+// 🔴 旧档 `point_shadows = "off"/"rt"` 构造性逐位不变：CPU 侧对这两档写**全零块**
+//（flags.x = policyActive = 0），shader 决策函数先看 flags.x 早退；`"rt"` 档不读 near_ssp。
+//
+// 编码（C++ 常量 = scene_forward_types_generated 的 schema constants；shader 侧同名
+// `static const uint` 锚点住 point_shadow_policy.slang，反射对账面 3 对账）：
+//   后端：0 off / 1 rt_ssp / 2 evssm；度量：0 view_depth；
+//   档位 policyMode：0 legacy（off/rt）/ 1 rt_ssp / 2 evssm / 3 hybrid；
+//   覆盖容量 = 8（overrides 数组长度 = 常量 kPointShadowOverrideCapacity）。
+struct PointShadowPolicyBlock
+{
+    // x = backendNear code, y = backendFar code, z = layerMetric code, w = nearDistance（米）
+    float4 selection;
+    // x = nearSsp, y = evssmMaxLights, z = evssmFaceResolution, w = evssmExponent
+    float4 rt;
+    // x = evssmSearchRadius, y = evssmMaxPenumbra, z = policyMode code, w = 保留 0
+    float4 evssm;
+    // x = policyActive（只在 rt_ssp/evssm/hybrid 为 1）, y = overrideCount, z/w 保留 0
+    float4 flags;
+    // 每项：x = lightIndex, y = backend code, z = ssp（0 = 用全局）, w = nearDistance（<0 = 用全局）
+    float4 overrides[8];
+};
+
+[[vk::binding(73, 0)]]
+ConstantBuffer<PointShadowPolicyBlock> pointShadowPolicy;
+
+PointShadowPolicyBlock readPointShadowPolicy()
+{
+    return pointShadowPolicy;
+}
+
+// ── 点光 EVSSM face 数据区（I2 Phase 3a，binding 74，scene data 尾区
+//    kSceneDataPointShadowFaceOffset）──
+//
+// 固定容量的 CPU→GPU 契约：点光深度图集的每面 view-proj、每面 near/range、以及入选灯的
+// 位置/参数/图集布局/tile 映射。容量由 schema 常量钉死（scene_forward_schema.lua 与 C++
+// 侧 shadow_config::kPointShadowEvssmMaxLights 同值）：
+//   kPointShadowEvssmMaxLights        = 8   （灯数组每段 8 项）
+//   kPointShadowEvssmFaceCapacity    = 48  （8 灯 × 6 面）
+//   kPointShadowEvssmLightIndexCapacity = 32（lightTileBase 映射的场景灯下标范围）
+// faceSlot = slot × 6 + face（face 序：0 +X, 1 −X, 2 +Y, 3 −Y, 4 +Z, 5 −Z）。
+// 未入选灯的槽 = 全零（lightParams.w = selected = 0）；lightTileBase 默认全 −1（不在图集）。
+// 生产端 = render_list_point_shadow（CPU 选灯 + 面矩阵），布局数学 = point_evssm_layout。
+struct PointShadowFaceBlock
+{
+    // 每面 view-proj（透视 90°，列主序 4 列；faceSlot = slot×6+face）
+    ObjectMatrix viewProj[48];
+    // 每面 (x = near, y = range, z/w = 0)
+    float4 nearRange[48];
+    // 每灯 (xyz = 渲染相对空间的灯位置, w = range)
+    float4 lightPositionRange[8];
+    // 每灯 (x = 灯半径, y = near, z = tileBase, w = 入选标志 1/0)
+    float4 lightParams[8];
+    // 每灯 (x = faceRes, y = cols, z = atlasSize, w = maxMipLevel)；未用槽全 0
+    float4 lightAtlas[8];
+    // 场景灯下标 0..31 → tileBase（≥0）或 −1（不在图集 = 回退 RT）；每 vec4 装 4 项
+    float4 lightTileBase[8];
+};
+
+[[vk::binding(74, 0)]]
+ConstantBuffer<PointShadowFaceBlock> pointShadowFaces;
+
+ObjectMatrix readPointShadowFaceViewProj(uint faceSlot)
+{
+    return pointShadowFaces.viewProj[faceSlot];
+}
+
+float4 readPointShadowFaceNearRange(uint faceSlot)
+{
+    return pointShadowFaces.nearRange[faceSlot];
+}
+
+float4 readPointShadowLightPositionRange(uint slot)
+{
+    return pointShadowFaces.lightPositionRange[slot];
+}
+
+float4 readPointShadowLightParams(uint slot)
+{
+    return pointShadowFaces.lightParams[slot];
+}
+
+float4 readPointShadowLightAtlas(uint slot)
+{
+    return pointShadowFaces.lightAtlas[slot];
+}
+
+// lightTileBase 是 32 项扁平表（8×vec4，每 vec4 四项）：index 越界返回 −1（不在图集）。
+float readPointShadowLightTileBase(uint lightIndex)
+{
+    if (lightIndex >= 32)
+        return -1.0;
+    return pointShadowFaces.lightTileBase[lightIndex >> 2][lightIndex & 3];
+}
+
 // AO 施加强度：契约字段 SceneHeaderBlock::envParams.w，ao.strength 键（出厂值来自 sidecar），0 = 逐位旁路。
 // ⚠ 自批 13.6 起有**两个**消费者（taa.frag 施加 / tonemap 按标志施加），故从 tonemap 的
 //   局部函数**抬进本模块**——同一个标量写两处必然漂移（本项目反复踩过）。

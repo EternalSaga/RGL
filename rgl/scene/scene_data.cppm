@@ -11,6 +11,7 @@ import scene_forward_types_generated;  // 前向头 SceneLight（C API 反射生
 export import scene_data_water;  // 水面 v0 参数区布局常量（本文件只保留与关节调色板尾的连接断言；export = 消费者照旧只 import scene_data）
 export import scene_data_material;  // per-object 材质扩展表（ObjectMaterialExt）布局常量（P2a；同 water 的拆法：主文件只保留派生关系与总字节数）
 export import scene_data_transmission;  // 透射参数区（TransmissionParamsBlock）布局常量（P2b；同 water/material 的拆法）
+export import scene_data_point_shadow;  // 点光阴影策略区（PointShadowPolicyBlock）布局常量（I2 Phase 1b；同 transmission 的拆法）
 import VmaRaii;
 import vk_device;
 import vk_resources;  // 架构债务续账（2026-09-19）：服务向内核领 buffer/slot——单向依赖，内核不认识本模块
@@ -790,15 +791,29 @@ static_assert(kSceneDataObjectMaterialExtOffset
 		== alignUp(kSceneDataWaterOffset + kSceneDataWaterBytes, kSceneRegionAlign),
 	"material-ext region base must stay the water-params tail aligned to 256");
 
-// P2b：透射参数区（材质扩展表之后，最后一个尾区）：布局常量住 `scene_data_transmission.cppm`
+// P2b：透射参数区（材质扩展表之后）：布局常量住 `scene_data_transmission.cppm`
 // （同 water/material 的拆法）。派生关系留在这里：基址必须是材质扩展表尾按 kSceneRegionAlign 取整。
 static_assert(kSceneDataTransmissionOffset
 		== alignUp(kSceneDataObjectMaterialExtOffset + kSceneDataObjectMaterialExtBytes,
 			kSceneRegionAlign),
 	"transmission region base must stay the material-ext tail aligned to 256");
 
-/** scene data buffer 总字节数 = **尾区（透射参数区）末端**
- *  （= 1266432 + 16 = 1266448B，编译期派生）。批 L 起各区基址按 256 取整、区间存在
+// I2 Phase 1b：点光阴影策略区（透射参数区之后，最后一个尾区）：布局常量住
+// `scene_data_point_shadow.cppm`（同 transmission 的拆法）。派生关系留在这里：基址必须是
+// 透射参数区尾按 kSceneRegionAlign 取整。
+static_assert(kSceneDataPointShadowPolicyOffset
+		== alignUp(kSceneDataTransmissionOffset + kSceneDataTransmissionBytes, kSceneRegionAlign),
+	"point shadow policy region base must stay the transmission tail aligned to 256");
+
+// I2 Phase 3a：点光 EVSSM face 数据区（策略区之后，新的最后一个尾区）：布局常量同上住
+// `scene_data_point_shadow.cppm`。派生关系：基址必须是策略区尾按 kSceneRegionAlign 取整。
+static_assert(kSceneDataPointShadowFaceOffset
+		== alignUp(kSceneDataPointShadowPolicyOffset + kSceneDataPointShadowPolicyBytes,
+			kSceneRegionAlign),
+	"point shadow face region base must stay the policy tail aligned to 256");
+
+/** scene data buffer 总字节数 = **尾区（点光 EVSSM face 数据区）末端**
+ *  （= 1266176 + 4352 = 1270528B，编译期派生）。批 L 起各区基址按 256 取整、区间存在
  *  对齐间隙 ⟹ 旧的「各区字节数求和」公式失真（求和会漏掉间隙），改为直接取尾区末端——
  *  它同时就是「最后一个区无重叠无空洞且贴 buffer 尾」的构造性定义。SceneDataService::ensure
  *  的分配尺寸与 drawFrame 每帧 staging 拷贝区尺寸均为本值（vkrenderer.cppm ⑥.5）。
@@ -807,12 +822,16 @@ static_assert(kSceneDataTransmissionOffset
  *  ⚠ 2026-12-09 水面 v0 追加 96B（基址 1003776，关节调色板尾 1003584 按 256 对齐）；
  *    P1-E2 扩到 256B（水体掩码），仍落在同一个 256B 对齐间隙里 ⟹ 后续基址不变。
  *  ⚠ 2026-12-17 P2a 追加材质扩展表 262208B（基址 1004032，水面尾 1003872 按 256 对齐）。
- *  ⚠ 2026-12-17 P2b 追加透射参数区 16B（基址 1266432，材质扩展表尾 1266240 按 256 对齐）。
+ *  ⚠ 2026-12-17 P2b 追加透射参数区 16B（基址 1265664，材质扩展表尾 1265472 按 256 对齐）。
+ *  ⚠ 2026-12-21 I2 Phase 1b 追加点光阴影策略区 192B（基址 1265920，透射参数区尾 1265680
+ *    按 256 对齐）。
+ *  ⚠ 2026-12-21 I2 Phase 3a 追加点光 EVSSM face 数据区 4352B（基址 1266176，策略区尾
+ *    1266112 按 256 对齐）。
  *  分配与每帧 staging 拷贝都**取自本常量**，仓库里没有第二处硬编码（这正是它当初改成
  *  派生式的理由）。 */
 export inline constexpr vk::DeviceSize kSceneDataBytes =
-	kSceneDataTransmissionOffset + kSceneDataTransmissionBytes;
-static_assert(kSceneDataBytes == 1265680, "kSceneDataBytes drifted from the documented 1265680");
+	kSceneDataPointShadowFaceOffset + kSceneDataPointShadowFaceBytes;
+static_assert(kSceneDataBytes == 1270528, "kSceneDataBytes drifted from the documented 1270528");
 
 /** 批 L 布局红线（§9.7）：**所有区基址 256B 对齐**——子范围描述符（§9.2）的唯一前置。
  *  新增区时把基址加进本组（漏加 = 本 assert 红，而不是运行期 VUID 炸）。 */
@@ -831,7 +850,9 @@ static_assert(kSceneDataObjectMatrixOffset % kSceneRegionAlign == 0
 	&& kSceneDataObjectSkinOffset % kSceneRegionAlign == 0
 	&& kSceneDataJointPaletteOffset % kSceneRegionAlign == 0
 	&& kSceneDataObjectMaterialExtOffset % kSceneRegionAlign == 0
-	&& kSceneDataTransmissionOffset % kSceneRegionAlign == 0,
+	&& kSceneDataTransmissionOffset % kSceneRegionAlign == 0
+	&& kSceneDataPointShadowPolicyOffset % kSceneRegionAlign == 0
+	&& kSceneDataPointShadowFaceOffset % kSceneRegionAlign == 0,
 	"every scene data region base must be kSceneRegionAlign (256B) aligned (VUID-12350/12351)");
 
 /** 批 T0 哨兵红线（§9.9）：四张 per-object 表的**区大小 = 可用容量 + 1 个元素**，且哨兵恒在
@@ -1046,6 +1067,22 @@ export class SceneDataService {
 	[[nodiscard]] uint32_t transmissionParamsSlot() { ensure(); return sceneTransmissionSlot; }
 
 	/**
+	 * 点光阴影策略区 UBO 子范围槽号（I2 Phase 1b，shader 端 binding 73；用法与 wetSlot
+	 * 同型，PipelineBindings::slotScenePointShadowPolicy）。描述符内容 = {buffer 基址 +
+	 * kSceneDataPointShadowPolicyOffset, sizeof(PointShadowPolicyBlock)} 的 eUniformBuffer。
+	 * 消费者 = point_shadow_policy.slang 的决策函数（后续 Phase 接线）。
+	 */
+	[[nodiscard]] uint32_t pointShadowPolicySlot() { ensure(); return scenePointShadowPolicySlot; }
+
+	/**
+	 * 点光 EVSSM face 数据区 UBO 子范围槽号（I2 Phase 3a，shader 端 binding 74；用法与
+	 * wetSlot 同型，PipelineBindings::slotScenePointShadowFace）。描述符内容 = {buffer 基址 +
+	 * kSceneDataPointShadowFaceOffset, sizeof(PointShadowFaceBlock)} 的 eUniformBuffer。
+	 * 消费者 = shadow.mesh 的 SHADOW_POINT_FACE 变体（面 view-proj）与后续点光 EVSSM 采样。
+	 */
+	[[nodiscard]] uint32_t pointShadowFaceSlot() { ensure(); return scenePointShadowFaceSlot; }
+
+	/**
 	 * 逐对象世界矩阵表 SSBO 子范围槽号（类型化迁移 批 T1，shader 端 binding 23；
 	 * PipelineBindings::slotObjectMatrices）。描述符内容 = {buffer 基址 +
 	 * kSceneDataObjectMatrixOffset, kSceneDataObjectMatrixBytes} 的 eStorageBuffer——
@@ -1113,7 +1150,7 @@ export class SceneDataService {
 	/** 区槽总数（含全区 scene.data 本身）= ensure 领槽数 = writeRegionDescriptors 行数。
 	 *  🔴 每迁一区 +1 时**只改这一处**：四张 std::array 都以它取尺寸，漏写描述符行会
 	 *  编译失败（初始化列表元素多于 N），而不是留到运行期读脏槽。 */
-	static constexpr size_t kRegionSlotCount = 17;  // P2a：+MaterialExt(54)；P2b：+Transmission(56)；P2-I 删灯数组区(-1)
+	static constexpr size_t kRegionSlotCount = 19;  // P2a：+MaterialExt(54)；P2b：+Transmission(56)；P2-I 删灯数组区(-1)；I2 1b：+PointShadowPolicy(73)；I2 3a：+PointShadowFace(74)
 
 	/**
 	 * 全部区槽描述符一次写（ensure 领槽后调用；实现见文件下方）。
@@ -1128,7 +1165,7 @@ export class SceneDataService {
 	RGL::VmaBuffer sceneDataBuffer;  // 设备端 scene data buffer（BDA + eTransferDst；未创建 = 空句柄）
 	DenoiseCameraSnapshot denoiseCameraSnapshot;  // 去噪尾的 CPU 侧相机快照（不进 buffer）
 	// 批 N+1：原 `sceneDataSlot`（全区 binding 3 的 heap 槽）已删——全区读取面归零后
-	// 没有任何 mapping 指向它。buffer 本体保留（下面 12 个子范围描述符全部指进它的各区）。
+	// 没有任何 mapping 指向它。buffer 本体保留（下面 19 个子范围描述符全部指进它的各区）。
 	uint32_t sceneHeaderSlot = 0;  // 头区 UBO 子范围槽号（迁移批 S-5，binding 22）
 	uint32_t sceneWetSlot = 0;   // 湿面区 UBO 子范围槽号（迁移批 1，binding 32）
 	uint32_t sceneIrradianceSlot = 0;  // 辐照度区 UBO 子范围槽号（迁移批 2，binding 27）
@@ -1146,6 +1183,8 @@ export class SceneDataService {
 	uint32_t sceneJointPaletteSlot = 0;  // 关节调色板 SSBO 子范围槽号（binding 59，骨骼动画 B1b）
 	uint32_t sceneWaterSlot = 0;  // 水面参数区 UBO 子范围槽号（binding 53，水面 v0）
 	uint32_t sceneTransmissionSlot = 0;  // 透射参数区 UBO 子范围槽号（binding 56，P2b）
+	uint32_t scenePointShadowPolicySlot = 0;  // 点光阴影策略区 UBO 子范围槽号（binding 73，I2 1b）
+	uint32_t scenePointShadowFaceSlot = 0;  // 点光 EVSSM face 数据区 UBO 子范围槽号（binding 74，I2 3a）
 	bool sceneDataReady = false;  // 就绪标记（ensure 幂等守卫）
 };
 
@@ -1176,7 +1215,8 @@ if (auto* logger = RLLogger::getInstance())
 		minUboAlign, minSboAlign, maxUboRange, kSceneRegionAlign);
 constexpr uint32_t kLargestUboRegionBytes = std::max({kSceneDataHeaderBytes,
 	kSceneDataIrradianceBytes, kSceneDataShadowMatrixBytes,
-	kSceneDataShadowParamsBytes, kSceneDataTaaBytes, kSceneDataSsrBytes, kSceneDataWetBytes});
+	kSceneDataShadowParamsBytes, kSceneDataTaaBytes, kSceneDataSsrBytes, kSceneDataWetBytes,
+	kSceneDataPointShadowFaceBytes});
 // water 区（P1-E2 起 256B）不是最大 UBO 档，不进上面这张 max 表；容量断言住 scene_data_water.cppm。
 if (minUboAlign == 0 || kSceneRegionAlign % minUboAlign != 0)
 	throw std::runtime_error(fmt::format(
@@ -1268,6 +1308,8 @@ inline void SceneDataService::ensure() {
 	sceneJointPaletteSlot = allocRuntimeSlot("scene.joint_palettes");  // binding 59
 	sceneWaterSlot = allocRuntimeSlot("scene.water");  // binding 53：水面 v0 参数区
 	sceneTransmissionSlot = allocRuntimeSlot("scene.transmission");  // binding 56：透射参数区（P2b）
+	scenePointShadowPolicySlot = allocRuntimeSlot("scene.point_shadow_policy");  // binding 73（I2 1b）
+	scenePointShadowFaceSlot = allocRuntimeSlot("scene.point_shadow_faces");  // binding 74（I2 3a）
 
 	writeRegionDescriptors();
 	sceneDataReady = true;
@@ -1279,7 +1321,7 @@ inline void SceneDataService::ensure() {
  * 辐照度 / 灯数组 / 阴影 VP / 阴影参数 / SSR / TAA = `eUniformBuffer`（shader 端
  * ConstantBuffer，迁移批 1/2/3/S-1/S-2/S-3/S-4/S-5）。🔴 批 N+1 起**没有「全区」那一行**：
  * 旧首行 `{base, kSceneDataBytes}` 的 eStorageBuffer（= shader 端 `ByteAddressBuffer
- * sceneData` 的 binding 3）随读取面归零一起删除，buffer 本体保留、只被下面 12 条子范围
+ * sceneData` 的 binding 3）随读取面归零一起删除，buffer 本体保留、只被下面 19 条子范围
  * 描述符指入。子范围 address 对齐 = 基址 256（minAlignment）+
  * 区基址 256 台阶（本文件顶部布局红线）⟹ 恒过 VUID-12350（UBO）/ VUID-12351（SSBO）；
  * 闸门读数见 checkAlignmentGate。
@@ -1308,7 +1350,9 @@ inline void SceneDataService::writeRegionDescriptors() {
 		{base + kSceneDataRtgiOffset, sizeof(RtgiParamsBlock)},  // — binding 35
 		{base + kSceneDataObjectSkinOffset, kSceneDataObjectSkinBytes},  // — binding 58
 		{base + kSceneDataJointPaletteOffset, kSceneDataJointPaletteBytes}, {base + kSceneDataWaterOffset, sizeof(WaterParamsBlock)},
-		{base + kSceneDataTransmissionOffset, sizeof(TransmissionParamsBlock)}}};  // binding 59 / 53 / 56
+		{base + kSceneDataTransmissionOffset, sizeof(TransmissionParamsBlock)},
+		{base + kSceneDataPointShadowPolicyOffset, sizeof(PointShadowPolicyBlock)},
+		{base + kSceneDataPointShadowFaceOffset, sizeof(PointShadowFaceBlock)}}};  // binding 59 / 53 / 56 / 73 / 74
 	std::array<vk::DescriptorType, kRegionSlotCount> types{{
 		vk::DescriptorType::eUniformBuffer,  // 头区
 		vk::DescriptorType::eUniformBuffer,  // 湿面
@@ -1325,14 +1369,17 @@ inline void SceneDataService::writeRegionDescriptors() {
 		vk::DescriptorType::eUniformBuffer,  // RTGI 网格参数
 		vk::DescriptorType::eStorageBuffer,  // 蒙皮表（B1b）
 		vk::DescriptorType::eStorageBuffer, vk::DescriptorType::eUniformBuffer,
-		vk::DescriptorType::eUniformBuffer}};  // 关节调色板（B1b）+ 水面参数（53）+ 透射参数（56）
+		vk::DescriptorType::eUniformBuffer,
+		vk::DescriptorType::eUniformBuffer,
+		vk::DescriptorType::eUniformBuffer}};  // 关节调色板（B1b）+ 水面参数（53）+ 透射参数（56）+ 点光阴影策略（73）+ 点光 face 数据（74）
 	std::array<uint32_t, kRegionSlotCount> slots{{sceneHeaderSlot, sceneWetSlot,
 		sceneIrradianceSlot, sceneShadowViewProjSlot, sceneShadowParamsSlot,
 		sceneSsrSlot, sceneTaaSlot, sceneObjectMatrixSlot,
 		sceneObjectMvpSlot, sceneObjectDrawSlot, sceneObjectClusterRangeSlot,
 		sceneObjectMaterialExtSlot,
 		sceneRtgiSlot, sceneObjectSkinSlot, sceneJointPaletteSlot, sceneWaterSlot,
-		sceneTransmissionSlot}};  // 54 + 59 + 53 + 56
+		sceneTransmissionSlot, scenePointShadowPolicySlot, scenePointShadowFaceSlot}};
+		// 54 + 59 + 53 + 56 + 73 + 74
 	std::array<vk::ResourceDescriptorInfoEXT, kRegionSlotCount> descs{};
 	std::array<vk::HostAddressRangeEXT, kRegionSlotCount> dsts{};
 	const vk::DeviceSize heapStride = kernel.getDescriptorHeap().getDescriptorSize();

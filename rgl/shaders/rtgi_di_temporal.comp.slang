@@ -419,7 +419,12 @@ DiReservoir temporalResample(int2 p)
     // 🔴 mode != 2 时只是原值的逐位拷贝；Basic/Pairwise 一条射线都不追。
     float temporalP = temporalPBase;
     if (push.biasCorrectionMode == 2u)
-        temporalP = temporalPBase * diPrevFaceClear(prevP, histSamplePrev, histType);
+    {
+        const float histClear = diPrevFaceClear(prevP, histSamplePrev, histType);
+        if (histClear <= 0.0)
+            return cur;
+        temporalP = temporalPBase * histClear;
+    }
 
     // ── ⑤ 合并 + basic bias correction（规格 §4.2）──
     // 第一条（本帧这一条）吃 `kFirstCandidateRandom`：累加器还是空的，这一格只要求"必选中"，

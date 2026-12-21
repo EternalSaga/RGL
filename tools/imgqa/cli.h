@@ -184,6 +184,10 @@ const SubcommandSpec* findSubcommand(const std::string& name);
 /// `firefly` 段的正文在 `cli_table_firefly.cpp`（火点指标：G-buffer 材质启发式分格）。
 [[nodiscard]] std::vector<SubcommandSpec> fireflySpecs();
 
+/// `motion-noise` 段的正文在 `cli_table_motion_noise.cpp`（动态 G-buffer 分格噪点指标；
+/// 缝同 firefly 段按仪器切）。-h 位置 = 表尾。
+[[nodiscard]] std::vector<SubcommandSpec> motionNoiseSpecs();
+
 /// 绑定到某个 spec 的解析结果。**默认值只能来自 spec**——旧的三参数
 /// `get(args, key, def)` 已删除：留着它，字面量默认值就还有地方活。
 /// 读未声明的 flag 直接抛（不抛 = 校验是摆设）。

@@ -36,7 +36,7 @@ module;
 //      「八个调用点」用例**必须红**（`primed` 期望 3 实得 7）。同一条覆盖"改名"：改名后
 //      表里查不到那个名字，`REQUIRE(got.has_value())` 红。
 //   ③ **把某枚 shader 从管线名单里摘掉**（cmake/RglReflection.cmake 的
-//      rgl_reflect_compute_access 参数表少一行）→ 「覆盖锚点」用例**必须红**（28 → 27）。
+//      rgl_reflect_compute_access 参数表少一行）→ 「覆盖锚点」用例**必须红**（29 → 28）。
 //      产品侧同时红：构造那枚 shader object 时抛"shader 不在接口表里"（表是承重的，不是装饰）。
 //   ④ **把判别子写错**（比如不再按 descriptor-table-slot 过滤，push 也收进来）→
 //      「覆盖锚点」里的**逐枚条数**断言红（每枚都多一条 push）。同一条也覆盖"过滤过宽把
@@ -149,6 +149,15 @@ TEST_CASE("阳性锚点：八个调用点用到的每个名字都解析到 shade
 		// evssm_downsample.comp.slang:20-21（evssm_shadow_impl.cppm 的 downShaders）
 		{"evssm_downsample.comp.slang", "mipSrc", 0, true, true},     // RWTexture2D（读侧也 RW）
 		{"evssm_downsample.comp.slang", "mipDst", 1, true, true},     // RWTexture2D
+		// point_evssm_moments.comp.slang（I2 Phase 3b，point_evssm_shadow_impl.cppm 的 momentsShader）
+		{"point_evssm_moments.comp.slang", "pointEvssmDepth", 0, false, true},  // Texture2D<float>
+		{"point_evssm_moments.comp.slang", "pointEvssmMomentsMip0", 1, true, true},  // RWTexture2D<float4>
+		{"point_evssm_moments.comp.slang", "pointShadowFaces", 74, false, false},  // ConstantBuffer（none）
+		// rtgi_di_final.comp.slang（I2 Phase 3c）：point_shadow_evssm 的 EVSSM 采样面。
+		// 无条件 import（反射表按无 -DPOINT_SHADOW_POLICY 的编译生成）⟹ 名字必须在表里，
+		// 否则策略变体按名字烘 mapping 时启动即抛。
+		{"rtgi_di_final.comp.slang", "pointEvssmMoments", 15, false, true},  // Texture2D<float4>
+		{"rtgi_di_final.comp.slang", "pointEvssmSampler", 16, false, false},  // SamplerState（none）
 		// cull.comp.slang:43-48（gpu_cull_impl.cppm 的 cullShader）
 		{"cull.comp.slang", "cullTable", 0, false, true},        // readonly ByteAddressBuffer
 		{"cull.comp.slang", "sequences", 2, true, true},         // RWByteAddressBuffer
@@ -208,7 +217,7 @@ TEST_CASE("none 编码锚点：CB 型参数两个方向 bool 都 false（判据�
 	// 若编码把 none 误编成 readable，每个 UBO 槽都会与别人的写槽撞出一条假 hazard。
 	static constexpr std::string_view kNoneParams[] = {
 		"sceneHeader", "sceneIrradiance", "sceneShadowViewProj", "sceneShadowParams",
-		"sceneTaa", "sceneSsr", "sceneWet",
+		"sceneTaa", "sceneSsr", "sceneWet", "pointShadowFaces",
 	};
 	for (std::string_view shader : {"cull.comp.slang", "meshlet_cull.comp.slang"}) {
 		for (std::string_view name : kNoneParams) {
@@ -306,7 +315,7 @@ TEST_CASE("rtgi_upsample 的 binding 名→号：RtgiUpsample 烘映射吃的就
 	CHECK(resolveComputeBinding("rtgi_upsample.comp.slang", "g_prev").has_value() == false);
 }
 
-TEST_CASE("rtgi_denoise_pack / rtgi_denoise_temporal 的绑定面：22 键 / 15 键，四张输出与四张输入**同序**") {
+TEST_CASE("rtgi_denoise_pack / rtgi_denoise_temporal 的绑定面：23 键 / 15 键，四张输出与四张输入**同序**") {
 	// 判据本体 = `rtgi_denoise_impl.cppm` 里 `RtgiDenoisePack` / `RtgiDenoiseTemporal` 的那两张 bindings 列表。
 	// 🔴 为什么本刀要新加这一条（而不是只把上面的枚数从 28 改成 29）：pack 的映射键从第一刀的
 	//   2 个涨到 16 个（第四刀 g_velocity、P1 g_hitdist、P2a 两枚、**P3 两枚 + sceneTaa**），
@@ -321,13 +330,13 @@ TEST_CASE("rtgi_denoise_pack / rtgi_denoise_temporal 的绑定面：22 键 / 15 
 	const auto pack = computeBindings("rtgi_denoise_pack.comp.slang");
 	// 23 条 = 15 条真资源（第四刀加了 g_velocity、P1 加了 g_hitdist、P2a 第 2 步加了
 	// g_specular / g_outRadianceSpec、**P3 加了 g_outViewZ / g_history**、**P4a 加了
-	// g_outWetWeight**）+ `import scene` 带出的 8 段 ConstantBuffer
-	// （22/27/28/29/30/31/32/35）。
+	// g_outWetWeight**）+ `import scene` 带出的 ConstantBuffer
+	// （22/27/28/29/30/31/32/35/56/73/74）。
 	// ⚠ 本 pass 真吃 sceneHeader(22) 与 **sceneTaa(30)**（P3 起 `readTaaPrevViewProj` 有读者），
 	//   其余是**声明面**而非存活面（逐字同 restir_spatial 那条的理由：死代码消除后 SPV 里没有，
 	//   表里照列，所以不能在这里断言"没有 sceneTaa"）。"sceneTaa 真的被映射了"那条判据在
 	//   `tests/test_restir_gi.cppm` 的「P3 真 mvZ 与历史置信度源树契约」③（本表看不得出映射）。
-	REQUIRE(pack.size() == 21);
+	REQUIRE(pack.size() == 23);
 	const std::array<std::pair<std::string_view, uint32_t>, 13> wantPack{{
 		{"g_fixed", 0}, {"g_depth", 1}, {"g_normal", 2}, {"g_metalrough", 3},
 		{"g_velocity", 4},
@@ -495,7 +504,7 @@ TEST_CASE("rtgi_denoise_pack / rtgi_denoise_temporal 的绑定面：22 键 / 15 
 	CHECK(historyCount == 4);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 28 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 29 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
@@ -536,7 +545,8 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 28 枚 shader，逐枚�
 	}
 	// 表里必须认得这些（= 各调用点涉及的 shader）。少一枚 = 调用点启动即抛。
 	for (std::string_view need : {"izb_create.comp.slang", "izb_prime.comp.slang",
-	         "evssm_moments.comp.slang", "evssm_downsample.comp.slang", "cull.comp.slang",
+	         "evssm_moments.comp.slang", "evssm_downsample.comp.slang",
+	         "point_evssm_moments.comp.slang", "cull.comp.slang",
 	         "stream_fanout.comp.slang", "meshlet_cull.comp.slang", "rtgi_probe.comp.slang",
 	         "rtgi_surface_probe.comp.slang", "rtgi_di_initial.comp.slang",
 	         "rtgi_di_temporal.comp.slang", "rtgi_di_spatial.comp.slang",
@@ -548,7 +558,7 @@ TEST_CASE("restir_spatial 的绑定面：15 条、号升序（12 空号已让给
 	// 存在理由（不是洁癖）：本段的设计主张是"**同帧**邻居 ⟹ 不重投影 ⟹ 不吃上一帧矩阵"。
 	// 少一条输出 = 那条通道指到别的图的 storage 槽（画面照动、compile 照过、VVL 照静默）。
 	//
-	// 🔴 **这张表是"声明面"而不是"SPV 存活面"**：`import scene` 声明的 24/27/28/29/30/31/32/35
+	// 🔴 **这张表是"声明面"而不是"SPV 存活面"**：`import scene` 声明的 24/27/28/29/30/31/32/35/74
 	//   等 ConstantBuffer 即使被死代码消除（`spirv-dis` 里只剩 sceneHeader=22），表里照列
 	//   —— 所以**不能**在这里断言"没有 sceneTaa"（那是拿 SPV 的语义要求这张表，会红一条
 	//   没有含义的错；先例 = temporal 节点体那条"未被引用即被死代码消除 ⟹ 不给它们烘 mapping"）。
@@ -557,7 +567,7 @@ TEST_CASE("restir_spatial 的绑定面：15 条、号升序（12 空号已让给
 	// 号写死而**不查生成物**：查它就是恒真断言（本项目「单一来源不承重、访问路径必须消费
 	// 那个来源」那条反的形态）——这里判的是"shader 侧的号与我声明的一致"。
 	const auto b = computeBindings("restir_spatial.comp.slang");
-	REQUIRE(b.size() == 23);   // 14 条真资源 + sceneHeader + 8 条 scene 声明的 ConstantBuffer
+	REQUIRE(b.size() == 25);   // 14 条真资源 + sceneHeader + 10 条 scene 声明的 ConstantBuffer
 	const std::array<std::pair<std::string_view, uint32_t>, 15> want{{
 		{"g_depth", 0}, {"g_normal", 1},
 		{"g_src0", 2}, {"g_src1", 3}, {"g_src2", 4}, {"g_srcMeta", 5},
@@ -607,13 +617,13 @@ TEST_CASE("restir_resolve 的绑定面：17 条真资源 + scene 声明的 Const
 	// `[[vk::binding]]` 与节点体的映射表**两条独立的路**决定，这里钉的是 shader 那一侧的号。
 	// 🔴 号写死而**不查生成物**：查它就是恒真断言（本项目「单一来源不承重、访问路径必须消费
 	// 那个来源」那条反的形态）——这里判的是"shader 侧的号与我声明的一致"。
-	// ⚠ **这张表是声明面而不是 SPV 存活面**：`import scene` 声明的 27/28/29/30/31/32/35 即使
+	// ⚠ **这张表是声明面而不是 SPV 存活面**：`import scene` 声明的 27/28/29/30/31/32/35/74 即使
 	//   被死代码消除（`spirv-dis` 里只剩 sceneHeader=22），表里照列 ⟹ **不许**在这里断言
 	//   "没有 sceneTaa"（那是拿 SPV 的语义要求这张表，会红一条没有含义的错）。
 	//   "resolve 不吃跨帧矩阵"这条主张的机器落点在 `tests/test_restir_gi.cppm` 的源树契约。
 	const auto b = computeBindings("restir_resolve.comp.slang");
-	REQUIRE(b.size() == 26);   // 18 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist
-	                           // + P2a/P2b 的两张方差）+ 8 条 scene* ConstantBuffer + rtgiParams
+	REQUIRE(b.size() == 28);   // 18 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist
+	                           // + P2a/P2b 的两张方差）+ 10 条 scene* ConstantBuffer + rtgiParams
 	const std::array<std::pair<std::string_view, uint32_t>, 18> want{{
 		{"g_depth", 0},
 		{"g_reservoir0", 1}, {"g_reservoir1", 2}, {"g_reservoir2", 3},

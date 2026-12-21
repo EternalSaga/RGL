@@ -234,12 +234,19 @@ namespace RGL {
 	 * 构造期 throw 点名 state。无 mode 参数：只有 "rt" 一档落图，"off" 时调用方根本不建条目。
 	 */
 	uint32_t ShaderRegistry::addPointShadowEntry(uint32_t positionSlot, uint32_t normalSlot,
-		uint32_t tlasSlot, std::string_view stateName) {
+		uint32_t tlasSlot, uint32_t pointEvssmSampleSlot, uint32_t pointEvssmSamplerSlot,
+		std::string_view stateName) {
 		if (auto idx = pipelineIndex(stateName))
 			return *idx;
-		const RGL::PipelineSpec* spec = findSpec("point_shadow");
+		// 形态决策表是唯一真相源：旧 "rt"（以及 off 之类的安全默认）选原版 SPV；
+		// rt_ssp/evssm/hybrid 三档选策略变体（I2 Phase 2）。off 档调用方根本不建条目。
+		const PointShadowMode pointMode = activeShadowFormPlan().pointShadows;
+		const bool policyVariant = pointMode == PointShadowMode::rtSsp
+			|| pointMode == PointShadowMode::evssm || pointMode == PointShadowMode::hybrid;
+		const char* specName = policyVariant ? "point_shadow_policy" : "point_shadow";
+		const RGL::PipelineSpec* spec = findSpec(specName);
 		if (!spec)
-			throw std::runtime_error("pipeline spec not found: point_shadow");
+			throw std::runtime_error(fmt::format("pipeline spec not found: {}", specName));
 		const uint32_t descriptorSize = res.getDescriptorHeap().getDescriptorSize();
 		RGL::PipelineBindings b{};
 		b.descriptorSize = descriptorSize;
@@ -259,6 +266,16 @@ namespace RGL {
 			// P2-I I1：点光可见度输出（RWStructuredBuffer<PointShadowWord>，binding 63；按灯数伸缩）。
 			{.binding = 63, .sampler = false, .heapSlot = res.pointVisibilitySlot()},
 		};
+		if (policyVariant) {
+			// I2 Phase 3c：策略变体的 SPV 声明点光 EVSSM 采样面（point_shadow_evssm.slang）。
+			// 15 = 矩图全 mip 采样堆槽；16 = 线性 clamp sampler（偏移 = 槽号 × sampler 堆槽大小）。
+			// 只加在策略变体上：旧 "point_shadow" 规格的行数与堆账逐位不变。
+			b.extra.push_back(
+				{.binding = 15, .sampler = false, .heapSlot = pointEvssmSampleSlot});
+			b.extra.push_back({.binding = 16, .sampler = true,
+				.samplerHeapOffset = pointEvssmSamplerSlot
+					* res.getSamplerHeap().getDescriptorSize()});
+		}
 		auto entry = PipelineEntry{.name = std::string{stateName},
 			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
 				stateName),
@@ -268,9 +285,10 @@ namespace RGL {
 		entries.push_back(std::move(entry));
 		fullscreenStates.push_back(std::string{stateName});
 		if (auto* logger = RLLogger::getInstance())
-			logger->info("pipeline entry: {}（前向点光硬阴影；position slot {} / "
-				"normal slot {} / TLAS slot {}）→ 下标 {}", stateName, positionSlot, normalSlot,
-				tlasSlot, index);
+			logger->info("pipeline entry: {}（前向点光阴影；spec {} = {}；position slot {} / "
+				"normal slot {} / TLAS slot {}）→ 下标 {}", stateName, specName,
+				policyVariant ? "策略变体 rt_ssp/evssm/hybrid" : "原版 rt",
+				positionSlot, normalSlot, tlasSlot, index);
 		return index;
 	}
 

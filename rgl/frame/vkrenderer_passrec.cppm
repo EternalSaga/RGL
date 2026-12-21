@@ -583,7 +583,7 @@ void Renderer::recordPassLoop(vk::raii::CommandBuffer& cmd,
 		// 门关 = izbShadow 恒空，本调用零命令，判据全在方法体内）
 		izbLightPassPre(cmd, pass, list);
 		evssmLightPassPre(cmd, pass);
-		pointShadowPassPre(cmd, pass);
+		pointShadowPassPre(cmd, pass, list);
 		fsrTonemapPassPre(cmd, pass, list);  // 批 14.5 FSR（图外 compute，录在 tonemap
 		                                     // 之前；门关 = fsr 恒空，本调用零命令）
 		// blit pass（批次 4，offscreen 图变体的 composite）：transferRead 源 → transferWrite
@@ -721,6 +721,7 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 	// 批 9.5：两个图外帧首段各自成 zone（drawFrame.izbPre / drawFrame.evssmPre）
 	izbPreFrame();
 	evssmPreFrame();
+	pointEvssmPreFrame();  // I2 Phase 3b：点光 EVSSM 矩链（门关 = 一次谓词判断）
 	fsrPreFrame();  // 批 14.5 FSR（同在此之后、统计之前：懒构造的要进 first_frame 账）
 	logFirstFrameMemory();
 

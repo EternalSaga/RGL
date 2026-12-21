@@ -155,12 +155,12 @@ export inline constexpr std::array<std::string_view, 3> kRawReadbackCandidates{
 //     材质掩膜 A/B 配对差用它，而不是交付 PNG 的 8-bit 量化值）。
 // 两枚都按 `kFloatRadianceLog` 档落盘 PNG（数值判据吃 `.bin`）。存在性仍由运行期图决定
 // （`scene_hdr` 在自定义图可能没有；点名而图里没有 = 404）。
-export inline constexpr std::array<std::string_view, 16> kRawReadbackOptionalAttachments{
+export inline constexpr std::array<std::string_view, 17> kRawReadbackOptionalAttachments{
 	"rtgi_fixed", "rtgi_fixed2", "rtgi_denoise_radiance", "rtgi_denoise_accum",
 	"rtgi_diffuse", "rtgi_diffuse_full", "rtgi_hitdist",
 	"gbuffer_metalrough", "gbuffer_albedo", "rtgi_denoise_guides0",
 	"rtgi_denoise_len", "rtgi_denoise_accum2", "rtgi_fixed_variance", "velocity",
-	"gbuffer_emissive", "scene_hdr"};
+	"gbuffer_emissive", "scene_hdr", "rtgi_di_out"};
 
 /** 名字在 debug 白名单里吗（顺序契约与 PNG 映射档都由它决定，见上一条）。 */
 export constexpr bool isRawReadbackOptionalAttachment(std::string_view name) {

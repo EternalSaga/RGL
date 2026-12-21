@@ -242,16 +242,20 @@ const GateRule kGateRules[]{
 			return c.shadow.contactShadow == ContactShadowMode::rayTraced
 				&& !c.runtime.rtgiEnabled;
 		}},
-	// 前向点光硬阴影的蕴含关系（装配侧那一半在 main:shadow_slots::pointShadowTlasSlotOrThrow）。
+	// 前向点光阴影的蕴含关系（装配侧那一半在 main:shadow_slots::pointShadowTlasSlotOrThrow）。
 	// 与 contact_shadow 那条同形：门在 shadow.lua、rtgi.enabled 在 runtime.lua，两处不同文件，
-	// 只开一边是最常见笔误；装配层会拒启动，这条 warn 把归因提前到门回显。只有 "rt" 档蕴含 RT。
+	// 只开一边是最常见笔误；装配层会拒启动，这条 warn 把归因提前到门回显。
+	// I2 Phase 1c：非 off 四档本阶段都判（rt / rt_ssp / hybrid = RT 后端；evssm 临时共用含
+	// RayQuery 的 point_shadow SPV）。TODO(I2 Phase 3)：EVSSM 的 SPV 拆出后 evssm 可退出本判据。
 	{"point_shadows", GateSeverity::warn,
-		"point_shadows = \"rt\" 的每个点光可见性射线追的是**启动期烘焙那枚 TLAS**（与 rtgi_trace / "
-		"RTAO / contact_shadow_rt 同一枚，不另建）⟹ 本档蕴含 runtime.lua 的 rtgi.enabled。"
+		"point_shadows = \"<档>\"（rt / rt_ssp / evssm / hybrid）的每个点光可见性射线追的是"
+		"**启动期烘焙那枚 TLAS**（与 rtgi_trace / RTAO / contact_shadow_rt 同一枚，不另建）"
+		"⟹ 本档蕴含 runtime.lua 的 rtgi.enabled。rt / rt_ssp / hybrid 是光追后端；evssm 本阶段"
+		"仍共用含 RayQuery 的 point_shadow SPV（Phase 3 拆出独立 EVSSM SPV 后才可能放开）。"
 		"那只门关上时装配层拒启动（消息点名四种来源），本行把归因提前到门回显——两枚键在不同"
 		"文件里，只开一边是最常见的笔误。不需要 RT 的写法是 point_shadows = \"off\"",
 		[](const Ctx& c) {
-			return c.shadow.pointShadows == PointShadowMode::rt && !c.runtime.rtgiEnabled;
+			return c.shadow.pointShadows != PointShadowMode::off && !c.runtime.rtgiEnabled;
 		}},
 	{"picking_probe.frame", GateSeverity::error,
 		"picking_probe 需 picking=on（object_id pass 由 picking 装饰进图，探针无的放矢）",
@@ -482,6 +486,28 @@ const BlockKey kEvssmKeys[]{
 	{"evssm.min_footprint_texels", [](const Ctx& c) { return deviated(c, &ShadowConfig::evssm, &ShadowTuning::minFootprintTexels); }},
 };
 
+/**
+ * point_shadow_policy 块（I2 Phase 1a）。宿主 = `point_shadows` 的新三档
+ * （rt_ssp / evssm / hybrid）；"off"/"rt" 两档运行期不读本块 = 构造性逐位不变，
+ * 但解析器仍解析/校验/回显（编辑器与未知键护栏需要）⟹ 宿主不成立时偏离默认值只是
+ * inertNote（写了不生效），不是配置错误。
+ * 逐键谓词与回显同源：`deviated` 吃成员指针，`overrides` 是开放数组（没有 operator==）
+ * 故用「非空」判据，与回显的条数口径一致（空表 = 默认）。
+ */
+const BlockKey kPointShadowPolicyKeys[]{
+	{"point_shadow_policy.backend_near", [](const Ctx& c) { return deviated(c, &ShadowConfig::pointShadowPolicy, &PointShadowPolicy::nearBackend); }},
+	{"point_shadow_policy.backend_far", [](const Ctx& c) { return deviated(c, &ShadowConfig::pointShadowPolicy, &PointShadowPolicy::farBackend); }},
+	{"point_shadow_policy.layer_metric", [](const Ctx& c) { return deviated(c, &ShadowConfig::pointShadowPolicy, &PointShadowPolicy::layerMetric); }},
+	{"point_shadow_policy.near_distance", [](const Ctx& c) { return deviated(c, &ShadowConfig::pointShadowPolicy, &PointShadowPolicy::nearDistance); }},
+	{"point_shadow_policy.near_ssp", [](const Ctx& c) { return deviated(c, &ShadowConfig::pointShadowPolicy, &PointShadowPolicy::nearSsp); }},
+	{"point_shadow_policy.evssm_max_lights", [](const Ctx& c) { return deviated(c, &ShadowConfig::pointShadowPolicy, &PointShadowPolicy::evssmMaxLights); }},
+	{"point_shadow_policy.evssm_face_resolution", [](const Ctx& c) { return deviated(c, &ShadowConfig::pointShadowPolicy, &PointShadowPolicy::evssmFaceResolution); }},
+	{"point_shadow_policy.evssm_exponent", [](const Ctx& c) { return deviated(c, &ShadowConfig::pointShadowPolicy, &PointShadowPolicy::evssmExponent); }},
+	{"point_shadow_policy.evssm_search_radius", [](const Ctx& c) { return deviated(c, &ShadowConfig::pointShadowPolicy, &PointShadowPolicy::evssmSearchRadius); }},
+	{"point_shadow_policy.evssm_max_penumbra", [](const Ctx& c) { return deviated(c, &ShadowConfig::pointShadowPolicy, &PointShadowPolicy::evssmMaxPenumbra); }},
+	{"point_shadow_policy.overrides", [](const Ctx& c) { return !c.shadow.pointShadowPolicy.overrides.empty(); }},
+};
+
 const BlockKey kPickingProbeKeys[]{
 	{"picking_probe.x", [](const Ctx& c) { return deviated(c, &DiagnosticsConfig::pickingProbeX); }},
 	{"picking_probe.y", [](const Ctx& c) { return deviated(c, &DiagnosticsConfig::pickingProbeY); }},
@@ -578,6 +604,15 @@ const GateBlock kGateBlocks[]{
 		GateSeverity::inertNote,
 		"mode != \"evssm\"：evssm.* 调参块没人读（按档分立，pcss 档读的是 pcss.*）",
 		std::span{kEvssmKeys}},
+	{"point_shadow_policy.", "point_shadows",
+		[](const Ctx& c) {
+			return c.shadow.pointShadows != PointShadowMode::off
+				&& c.shadow.pointShadows != PointShadowMode::rt;
+		},
+		GateSeverity::inertNote,
+		"point_shadows 是 \"off\"/\"rt\"：point_shadow_policy 运行期不读（旧档逐位不变）；"
+		"只有 rt_ssp / evssm / hybrid 消费本块",
+		std::span{kPointShadowPolicyKeys}},
 	{"picking_probe.", "picking_probe.frame",
 		[](const Ctx& c) { return c.cfg.pickingProbeFrame != 0; },
 		GateSeverity::inertNote, "picking_probe.frame=0（探针关）：坐标是死值",

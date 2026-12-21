@@ -593,7 +593,9 @@ export class ShaderRegistry {
 	 * 与 contact shadow 同形：执行器按 state 查固定全屏条目，缺条目 = Renderer 构造期 throw）。
 	 *
 	 * 门关 = 装饰器没落图 = 调用方**不建**这条条目（图里根本没有这条 pass）。
-	 * mesh 复用 light.mesh.spv 全屏大三角，frag = point_shadow.frag.spv。
+	 * mesh 复用 light.mesh.spv 全屏大三角；frag = point_shadow.frag.spv（旧 "rt" 档）或
+	 * point_shadow.frag_POINT_SHADOW_POLICY.spv（I2 Phase 2 的 rt_ssp/evssm/hybrid 三档；
+	 * 选哪份由形态决策表的 pointShadows 决定，见 `shader_registry_fullscreen.cppm` 实现）。
 	 *
 	 * ## binding（号 = point_shadow.frag.slang「绑定面」段的手抄号）
 	 *  6 = gbuffer_position（SAMPLED_IMAGE 堆槽，`Load` 直取）
@@ -601,18 +603,26 @@ export class ShaderRegistry {
 	 *  8 = TLAS（ACCELERATION_STRUCTURE 堆槽，唯一来源 = RtgiBake::traceSlots()->tlas）
 	 *  63 = 点光可见度输出 `RWStructuredBuffer<PointShadowWord>`（P2-I I1；按灯数伸缩）
 	 *  no sampler / no depth（本 pass 只 Load G-buffer，不像 ss 档 contact shadow 采深度）。
-	 * 22/24/31/35 = scene data 子范围载体（fillSceneRegionSlots，含 binding 24 灯数组）。
+	 * 22/24/31/35 = scene data 子范围载体（fillSceneRegionSlots，含 binding 24 灯数组；
+	 * 策略变体还读 73 = PointShadowPolicyBlock / 74 = PointShadowFaceBlock）。
+	 * 🔴 **策略变体额外**（I2 Phase 3c，point_shadow_evssm.slang）：
+	 *  15 = 点光矩图全 mip SAMPLED_IMAGE 堆槽（Resources::ensurePointEvssmSampleSlot）
+	 *  16 = 线性 clamp sampler 的 sampler heap 偏移（SamplerLibrary::ensureMaterialClamp）
+	 *  旧 "point_shadow" 规格不声明 15/16 ⟹ 旧档的行数/堆账不变。
 	 * 🔴 position/normal 两个参数都是 uint32_t：写反不报错，症状是射线原点读到 oct 法线
 	 * （RG16_SNORM）、法向读到 RGBA32F 位置 = 一片脏影而日志全绿（先例 → main:assets 注释）。
 	 * @param positionSlot gbuffer_position SAMPLED_IMAGE 堆槽（binding 6）
 	 * @param normalSlot gbuffer_normal SAMPLED_IMAGE 堆槽（binding 7）
 	 * @param tlasSlot TLAS 堆槽（binding 8；蕴含 rtgi.enabled，判点在装配层）
+	 * @param pointEvssmSampleSlot 点光矩图 SAMPLED_IMAGE 堆槽（binding 15，仅策略变体）
+	 * @param pointEvssmSamplerSlot 线性 clamp sampler 的 sampler heap 槽（binding 16，仅策略变体）
 	 * @param stateName S4.5 条目名（= 图上 `pass.entryState`）。只有 "point_shadow" 一档，
 	 *        默认即基础名；显式传入仅为让装配层统一吃 `RgRuntimeResourcePlan`。
 	 * @return 条目下标；规格缺失抛 runtime_error
 	 */
 	[[nodiscard]] uint32_t addPointShadowEntry(uint32_t positionSlot, uint32_t normalSlot,
-		uint32_t tlasSlot, std::string_view stateName = "point_shadow");
+		uint32_t tlasSlot, uint32_t pointEvssmSampleSlot, uint32_t pointEvssmSamplerSlot,
+		std::string_view stateName = "point_shadow");
 
 	/**
 	 * Phase 14 批 14.4：逐像素速度场 pass 管线条目（单条目，仿 addAoEntry）。S4.5 起
@@ -782,6 +792,19 @@ export class ShaderRegistry {
 	 */
 	[[nodiscard]] std::optional<uint32_t> izbMaskEntryFor(uint32_t vertexSlot) const;
 
+	/**
+	 * I2 Phase 3a：阴影条目 → **点光 face 克隆**条目（evssm/hybrid 档才有）。
+	 *
+	 * `addShadowEntry` / `addShadowMaskEntry` 在 `activeShadowFormPlan().pointShadows` 为
+	 * `evssm`/`hybrid` 时，为每条新建的阴影条目惰性追加一条同 bindings、同 argsSize 的克隆，
+	 * 只把 mesh SPV 换成 `SHADOW_POINT_FACE` 变体（`shadow_point` / `shadow_point_mask`）。
+	 * 映射在创建时记下；本方法是**只读查询**（从不创建条目）：
+	 * 录制期按原条目下标查，`off`/`rt`/`rt_ssp` 或未建克隆 = nullopt，调用方回退原条目。
+	 * @param shadowEntry 原阴影条目下标（addShadowEntry / addShadowMaskEntry 的返回值）
+	 * @return 点光 face 克隆条目下标；nullopt = 无克隆
+	 */
+	[[nodiscard]] std::optional<uint32_t> pointFaceEntryFor(uint32_t shadowEntry) const;
+
 	/** 给模型资产回填阴影管线条目（启动期一次，与 bindToAsset 同节奏）。
 	 * @param assetId 资产记录 id
 	 * @param entryIdx addShadowEntry 返回的条目下标
@@ -923,6 +946,21 @@ export class ShaderRegistry {
 	void appendRtgiEmissiveSlots(RGL::PipelineBindings& b, const char* who);
 
 	/**
+	 * I2 Phase 3a：evssm/hybrid 档下给一条阴影条目惰性建**点光 face 克隆**（同 bindings /
+	 * argsSize，只换 mesh SPV）。已有映射直接返回；`off`/`rt`/`rt_ssp` 不建（零额外条目）。
+	 * 判据 = `activeShadowFormPlan().pointShadows`，与图/装配同源（本函数不重述配置）。
+	 * @param shadowEntry 原条目下标
+	 * @param pointSpecName 点光 face 规格名（shadow_point / shadow_point_mask）
+	 * @param baseName 原条目名（克隆名 = baseName + ".point"）
+	 * @param bindings 原条目的烘焙参数（逐字段复制）
+	 * @param argsSize 原条目的 push 元数据（与原始条目同值）
+	 * @return 克隆条目下标；不建 = nullopt
+	 */
+	std::optional<uint32_t> addPointFaceShadowClone(uint32_t shadowEntry,
+		const char* pointSpecName, std::string_view baseName,
+		const RGL::PipelineBindings& bindings, uint32_t argsSize);
+
+	/**
 	 * 把一条 pipeline 规格对应的 mesh/fragment SPV 载入 ShaderEffect（SPV 路径来自 SceneConfig）。
 	 * @param spec 管线规格（meshSpv / fragSpv 相对路径）
 	 * @return 填好两阶段 SPV 的 ShaderEffect；任一路径加载失败抛 runtime_error（Error::describe）
@@ -999,7 +1037,14 @@ export class ShaderRegistry {
 		// point_shadow（前向点光硬阴影，2026-11-21）：表长 17 → **18**（同上，纯追加，不改既有行）。
 		// D 批（债-35 ②）velocity_skinned（表长 18 → **19**，纯追加不动既有行 ⟹ 门关选的还是
 		// 今天那份 SPV / 那条条目，出厂锚逐位不变）：独立 mesh + frag，不是 model.mesh 的变体。
-		static const std::array<RGL::PipelineSpec, 19> kTailSpecs{{
+		// I2 Phase 2 point_shadow_policy（表长 19 → **20**，纯追加不动既有行）：点光策略变体
+		// （`point_shadows = "rt_ssp"/"evssm"/"hybrid"` 由 addPointShadowEntry 按形态决策表选它；
+		// 旧 "off"/"rt" 仍选上面那条原版 SPV ⟹ 逐位锚不变）。
+		// I2 Phase 3a（表长 20 → **22**，纯追加不动既有行）：点光 EVSSM 的 face 深度变体。
+		// 与 "shadow"/"shadow_mask" 共用同一 pass 与条目族，只换 mesh SPV（SHADOW_POINT_FACE）；
+		// 由 addShadowEntry / addShadowMaskEntry 在 evssm/hybrid 档下惰性克隆（同 bindings），
+		// 旧档不建 ⟹ 零额外条目 / 零额外管线。
+		static const std::array<RGL::PipelineSpec, 22> kTailSpecs{{
 			{"tonemap", "generated_shaders/light.mesh.spv",
 				"generated_shaders/tonemap.frag.spv"},  // mesh 复用全屏大三角（Phase 8 ①）
 			{"shadow", "generated_shaders/shadow.mesh.spv", "generated_shaders/shadow.frag.spv"},
@@ -1086,6 +1131,18 @@ export class ShaderRegistry {
 				"generated_shaders/ssr_apply.frag.spv"},  // 批 15.3-B：SSR 模糊+合成（同复用大三角）
 			{"velocity_skinned", "generated_shaders/velocity_skinned.mesh.spv",
 				"generated_shaders/velocity_skinned.frag.spv"},  // D 批：蒙皮速度 prepass（独立入口）
+			// I2 Phase 2：点光策略变体（rt_ssp/evssm/hybrid）。与上面 "point_shadow" 共用
+			// light.mesh 全屏大三角与条目名（state 恒 "point_shadow"），只换 frag。
+			{"point_shadow_policy", "generated_shaders/light.mesh.spv",
+				"generated_shaders/point_shadow.frag_POINT_SHADOW_POLICY.spv"},
+			// I2 Phase 3a：点光 EVSSM 的 face 深度变体（mesh 换 SHADOW_POINT_FACE，frag 同原版）。
+			// 条目由 addShadowEntry 惰性克隆，不单独占用阴影条目名。
+			{"shadow_point", "generated_shaders/shadow.mesh_SHADOW_POINT_FACE.spv",
+				"generated_shaders/shadow.frag.spv"},
+			// MASK cutout 的点光 face 变体：mesh 双定义（面矩阵 + alpha test），frag 同 MASK。
+			{"shadow_point_mask",
+				"generated_shaders/shadow.mesh_SHADOW_POINT_FACE_SHADOW_ALPHA_TEST.spv",
+				"generated_shaders/shadow.frag_SHADOW_ALPHA_TEST.spv"},
 		}};
 		for (const auto& s : kTailSpecs)
 			if (std::strcmp(s.name.c_str(), name) == 0)
@@ -1122,6 +1179,10 @@ export class ShaderRegistry {
 	std::map<std::pair<uint32_t, uint32_t>, uint32_t> shadowMaskEntryByKey;
 	// 批 11.3-1d：IZB mask 条目表（vertexSlot → 条目下标；izbMaskEntryFor 消费）
 	std::map<uint32_t, uint32_t> izbMaskEntryBySlot;
+	// I2 Phase 3a：阴影条目 → 点光 face 克隆条目（evssm/hybrid 档，addPointFaceShadowClone
+	// 惰性填；pointFaceEntryFor 只读）。off/rt/rt_ssp = 空表（零克隆零额外管线）。
+	std::map<uint32_t, uint32_t> pointFaceEntryByShadowEntry;
+	bool pointFaceCloneLogged = false;  // 克隆生效的 debug 日志只打一次
 	std::vector<PipelineEntry> entries;                       // 管线表（下标 = 绘制契约）
 	std::vector<std::string> fullscreenStates;                // S4.5：本表建过的 fullscreen state 名（含变体）
 	// 克隆反查表（批 10.5 picking / 10.7 highlight，addCloneEntries 填）：第一维 =

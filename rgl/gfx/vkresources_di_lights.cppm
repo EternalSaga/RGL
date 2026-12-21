@@ -1,5 +1,6 @@
 module;
 #include <vk_mem_alloc.h>  // VmaAllocationCreateInfo / vmaFlushAllocation
+#include <glm/glm.hpp>     // glm::dvec3（renderOrigin 入参 / lastDiLightOrigin）
 #include <fmt/format.h>     // 失败消息
 module vk_resources:di_lights;
 
@@ -103,6 +104,7 @@ std::expected<uint32_t, Error> Resources::ensureDiLightSlot(uint32_t capacity) {
 	diLightContentHashValue = 0;
 	diLightsMovedValue = false;
 	diLightMaxMoveValue = 0.0f;
+	lastDiLightOrigin = glm::dvec3{0.0};
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: di lights buffer {} slots × {}B = {}B / slot {}（门 rtgi.di，"
 			"容量随场景灯数；消费者 = DI passes）",
@@ -111,7 +113,8 @@ std::expected<uint32_t, Error> Resources::ensureDiLightSlot(uint32_t capacity) {
 }
 
 std::expected<void, Error> Resources::updateDiLightBuffer(
-	std::span<const GpuLight> lights, uint32_t count, RGL::VmaBuffer& staging) {
+	std::span<const GpuLight> lights, uint32_t count, RGL::VmaBuffer& staging,
+	const glm::dvec3& renderOrigin) {
 	if (diLightSlotValue == kNoDiLightSlot || !diLightBuffer)
 		return std::unexpected(Error{ErrorCode::Unknown,
 			"rtgi.di: updateDiLightBuffer 在 buffer 未创建时被调用（门关路径泄漏？）"});
@@ -128,16 +131,23 @@ std::expected<void, Error> Resources::updateDiLightBuffer(
 		std::memcpy(dst, lights.data(), static_cast<size_t>(count) * sizeof(GpuLight));
 	vmaFlushAllocation(staging.allocatorBlock->handle, staging.allocation, 0, diLightBytes());
 	constexpr float kDiLightMoveEpsilon = 1.0e-3f;
+	// 灯位置在 GpuLight 里是相对渲染原点的 float；跨帧比较必须换回绝对层（相对值 + 原点，
+	// double 域作差），否则渲染原点 snap（相机位移触发）会被当成全部灯一起移动。
+	const glm::dvec3 originDelta = renderOrigin - lastDiLightOrigin;
 	float maxMove = 0.0f;
 	if (lastDiLightPositionCount > 0) {
 		const uint32_t m = std::min(count, lastDiLightPositionCount);
 		for (uint32_t i = 0; i < m; ++i) {
-			const auto dx = lights[i].position.x - lastDiLights[i].position.x;
-			const auto dy = lights[i].position.y - lastDiLights[i].position.y;
-			const auto dz = lights[i].position.z - lastDiLights[i].position.z;
-			maxMove = std::max(maxMove, std::sqrt(dx * dx + dy * dy + dz * dz));
+			const double dx = static_cast<double>(lights[i].position.x)
+				- static_cast<double>(lastDiLights[i].position.x) + originDelta.x;
+			const double dy = static_cast<double>(lights[i].position.y)
+				- static_cast<double>(lastDiLights[i].position.y) + originDelta.y;
+			const double dz = static_cast<double>(lights[i].position.z)
+				- static_cast<double>(lastDiLights[i].position.z) + originDelta.z;
+			maxMove = std::max(maxMove, static_cast<float>(std::sqrt(dx * dx + dy * dy + dz * dz)));
 		}
 	}
+	lastDiLightOrigin = renderOrigin;
 	if (lastDiLights.size() < count)
 		lastDiLights.resize(count, GpuLight{});
 	for (uint32_t i = 0; i < count; ++i)

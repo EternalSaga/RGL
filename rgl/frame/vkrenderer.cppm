@@ -27,6 +27,7 @@ import vk_indirect_commands;  // Phase 7b：DGC 命令生成（NVIDIA 路；main
 import picking;  // Phase 10 批 10.5：GPU id 点选服务（main 门控构造，Renderer 只挂指针）
 import izb_shadow;  // 批 11.3-1d：FTIZB 硬阴影 IZB 数据层（门控构造；门关 = 指针恒空）
 import evssm_shadow;  // 批 11.6d-2：EVSSM 矩图数据层（同门控模式；门关 = 指针恒空）
+import point_evssm_shadow;  // I2 Phase 3b：点光 EVSSM 矩链（同门控模式；门关 = 指针恒空）
 import vkerror;
 import diagnostics;  // no_present 诊断单例（configs/diagnostics.lua）
 import fsr_upscaler;   // 批 14.5：FSR 3.1.4 upscaler（图外 compute，门控构造）
@@ -792,10 +793,25 @@ export class Renderer {
 	/** 批 11.6d-2：pass 循环头部 EVSSM sandwich（与 izbLightPassPre 同位）——仅
 	 *  deferred light pass 录矩派生 + 7 级 mip 链（图外 compute，其余 pass 零命令）。 */
 	void evssmLightPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass);
-	/** P2-I I1：点光可见度 storage buffer 的 pass 级 buffer 同步。
-	 *  `point_shadow` pass 前发「旧读者 → 本帧写」WAR；`light` pass 前发「写 → 读者」RAW
-	 *  （light 与随后的 transparent 同读）。门关/未激活 = 首行早退零命令。 */
-	void pointShadowPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass);
+	/**
+	 * I2 Phase 3b：点光 EVSSM 帧首段（与 evssmPreFrame 同位、紧跟其后）——`point_shadows`
+	 * 为 evssm/hybrid、且编译图里有 `point_shadow` pass 时，领点光矩图采样槽并懒构造
+	 * `PointEvssmShadow`（RT 图集/矩图 + compute shader object）。其余档 = 一次谓词判断
+	 * 零分配（`pointEvssmShadow` 恒空 = 逐位红线，同 evssmShadow）。
+	 */
+	void pointEvssmPreFrame();
+	/**
+	 * P2-I I1 / I2 Phase 3b：`point_shadow` pass 前的图外工作 + 点光可见度 buffer 同步。
+	 *  - 点光 EVSSM 在场且 `pass.state == "point_shadow"`：先录 `PointEvssmShadow::recordFrame`
+	 *    （面深度图集 → 矩链，见其接口注释）；
+	 *  - 随后（原行为）发点光可见度 SSBO 的「旧读者 → 本帧写」WAR；`light` pass 前发
+	 *    「写 → 读者」RAW（light 与随后的 transparent 同读）。门关/未激活 = 零命令。
+	 * @param cmd 本帧命令缓冲
+	 * @param pass 当前 pass 计划
+	 * @param list 本帧绘制列表（点光 face 段与 face 数据块）
+	 */
+	void pointShadowPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
+		const FrameDrawList& list);
 	/** 批 14.5 FSR 帧首段（与 evssmPreFrame 同位、同在其**之后**，让首帧懒构造的显存
 	 *  被 `logFirstFrameMemory` 计入）。门开且图里两个输入附件齐备时构造 FsrUpscaler；
 	 *  渲染网格变化 ⟹ 重建（vendor 内部共享图按 maxRenderSize 定尺寸，**时域历史全丢**）。
@@ -1167,6 +1183,10 @@ export class Renderer {
 	// 批 11.6d-2：EVSSM 矩图数据层（门 = shadowFormPlan().buildEvssmMoments 且 deferred；
 	// **门关 = 恒 nullptr，零分配零命令逐位不变**，同 izbShadow）。
 	std::unique_ptr<RGL::EvssmShadow> evssmShadow;
+	// I2 Phase 3b：点光 EVSSM 矩链（门 = point_shadows 的 evssm/hybrid 且图里有 point_shadow
+	// pass；**门关 = 恒 nullptr，零分配零命令逐位不变**，同 evssmShadow）。与方向光那条**分开**
+	// 持有：两条链的构造门正交、资源也各一套（点光图集/矩图在自己名下）。
+	std::unique_ptr<RGL::PointEvssmShadow> pointEvssmShadow;
 	// 批 14.5：FSR 3.1.4 upscaler（门 = runtime.fsr_upscaler 且 velocity 真的进了图；
 	// **门关 = 恒 nullptr，零构造零命令逐位不变**，同 izbShadow / evssmShadow）。
 	std::unique_ptr<RGL::FsrUpscaler> fsr;

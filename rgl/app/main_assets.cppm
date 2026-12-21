@@ -71,6 +71,7 @@ import render_graph;
 import render_graph_runtime_plan;  // S4.5：变体矩阵的唯一声明（builtinRuntimeResourcePlan / RgPassRole）
 import diagnostics;
 import shadow_config;  // shadowConfig() + activeShadowFormPlan()（IZB mask 条目门，批 N6b）
+import frame_draw_list;  // pointShadowPolicyRuntimeActive（点光策略档 = EVSSM 采样槽的领槽判据）
 import rllogger;
 
 namespace RGL {
@@ -238,7 +239,8 @@ void logSkinStreams(const std::string& key, const GltfModel& model, const AssetT
  */
 void buildShadowPassVariants(ShaderRegistry& pipelines,
 	const std::array<uint32_t, 5>& gbSlots, const RgRuntimeResourcePlan& plan,
-	uint32_t depthSlot, uint32_t pointSampler, uint32_t tlasSlot) {
+	uint32_t depthSlot, uint32_t pointSampler, uint32_t tlasSlot,
+	uint32_t pointEvssmSampleSlot, uint32_t pointEvssmSamplerSlot) {
 	for (const auto& variant : plan.entryVariants) {
 		if (variant.key.role == RgPassRole::contactShadow) {
 			if (variant.key.contactMode == ContactShadowMode::rayTraced && tlasSlot == 0u)
@@ -250,7 +252,8 @@ void buildShadowPassVariants(ShaderRegistry& pipelines,
 			if (tlasSlot == 0u)
 				continue;
 			[[maybe_unused]] const auto idx = pipelines.addPointShadowEntry(
-				gbSlots[2], gbSlots[1], tlasSlot, variant.stateName);
+				gbSlots[2], gbSlots[1], tlasSlot, pointEvssmSampleSlot, pointEvssmSamplerSlot,
+				variant.stateName);
 		}
 	}
 }
@@ -279,7 +282,7 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	Swapchain& swapchain, ShaderRegistry& pipelines, AssetTable& assets, bool deferredMode,
 	bool ssrDecorated, uint32_t rtgiAccumSlot, uint32_t rtgiDiOutSlot,
 	[[maybe_unused]] ContactShadowMode contactShadow, std::optional<uint32_t> contactTlasSlot,
-	[[maybe_unused]] PointShadowMode pointShadows, std::optional<uint32_t> pointTlasSlot) {
+	PointShadowMode pointShadows, std::optional<uint32_t> pointTlasSlot) {
 	std::optional<std::array<uint32_t, 5>> gbSlots;
 	if (deferredMode || ssrDecorated)
 		gbSlots = orThrow(ensureDeferredGBufferSlots(rtCache, swapchain),
@@ -297,7 +300,18 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	const uint32_t pointSampler = samplers.ensurePointSampler();
 	const uint32_t shadowSlot = deferredShadowSlotOf(rtCache);
 	const RgRuntimeResourcePlan plan = builtinRuntimeResourcePlan();
-	buildShadowPassVariants(pipelines, *gbSlots, plan, depthSlot, pointSampler, tlasSlot);
+	// I2 Phase 3c：策略变体（rt_ssp/evssm/hybrid）的 SPV 声明点光 EVSSM 采样 binding 15/16
+	// ⟹ 装配期就发号。rt_ssp 不采样 EVSSM，但吃同一份策略 SPV（静态 binding 必须给合法槽）；
+	// off/rt 不领 = 旧档的 sampler/heap 账逐位不变（构造性，不是"领了没人用"）。
+	uint32_t pointEvssmSampleSlot = 0;
+	uint32_t pointEvssmSamplerSlot = 0;
+	if (pointShadowPolicyRuntimeActive(pointShadows)) {
+		pointEvssmSampleSlot = orThrow(resources.ensurePointEvssmSampleSlot(),
+			"点光 EVSSM 矩图槽发号失败");
+		pointEvssmSamplerSlot = samplers.ensureMaterialClamp();
+	}
+	buildShadowPassVariants(pipelines, *gbSlots, plan, depthSlot, pointSampler, tlasSlot,
+		pointEvssmSampleSlot, pointEvssmSamplerSlot);
 	// 批 11.6d-2 / AO / direct-GT 三枚槽恒领（条目 SPV 恒声明，mapping 烘后不能换槽）。
 	const uint32_t evssmSlot = evssmMomentsSlotOf(resources);
 	const uint32_t aoSlot = orThrow(ensureAoSlot(rtCache, swapchain), "ao RT 创建失败");

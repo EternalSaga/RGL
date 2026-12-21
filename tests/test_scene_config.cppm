@@ -401,6 +401,33 @@ TEST_CASE("camera_config：frame_dolly 帧驱动推拉门（默认 0 = 门关；
 		expectNear(r->camera.frameDolly, -0.002, 1e-6, 0.0);  // 同上：float32 档位的容差
 		expectNear(r->camera.frameYaw, 0.00349066, 1e-6, 0.0);
 	}
+	// 往返推拉门（frame_dolly_amplitude + frame_dolly_period）：缺省 0 = 关；显式读取；
+	// 互斥/周期非法 = ConfigLoadFailed（不静默回落）。
+	{
+		TempLua f("cc_dollyosc_absent", "return {}\n");
+		auto r = loadCameraConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		expectNear(r->camera.frameDollyAmplitude, 0.0, 0.0, 1e-9);
+		expectNear(r->camera.frameDollyPeriod, 0.0, 0.0, 1e-9);
+	}
+	{
+		TempLua f("cc_dollyosc_on",
+			"return { mode = \"fps\", position = { 0, 0, 5 }, target = { 0, 0, 0 }, "
+			"frame_dolly_amplitude = 0.35, frame_dolly_period = 16 }\n");
+		auto r = loadCameraConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		expectNear(r->camera.frameDollyAmplitude, 0.35, 1e-6, 0.0);
+		expectNear(r->camera.frameDollyPeriod, 16.0, 0.0, 0.0);
+	}
+	{
+		TempLua f("cc_dollyosc_conflict",
+			"return { frame_dolly = 0.01, frame_dolly_amplitude = 0.35, "
+			"frame_dolly_period = 16 }\n");
+		CHECK(!loadCameraConfig(f.pathStr()).has_value());
+		TempLua g("cc_dollyosc_badperiod",
+			"return { frame_dolly_amplitude = 0.35, frame_dolly_period = 1 }\n");
+		CHECK(!loadCameraConfig(g.pathStr()).has_value());
+	}
 }
 
 TEST_CASE("scene_config：entities 列表解析（type/file/position/rotation/scale，rotation 度原样透传）") {
@@ -3664,15 +3691,21 @@ TEST_CASE("shadow_config：contact_shadow（债-178 接触阴影）——出厂 
 	}
 }
 
-TEST_CASE("shadow_config：point_shadows（前向点光硬阴影）——代码默认 off、off/rt 各自生效、非字符串 fail-fast、回显=配置名") {
+TEST_CASE("shadow_config：point_shadows 五档 + point_shadow_policy（默认/解析/校验/回显）") {
 	// 变异红线（逐条对应下面哪一臂）：
 	// ① ShadowConfig::pointShadows 默认改成 rt → 「代码默认 off」红（QA 靶目录不写本键就会
 	//    凭空多一条 pass，逐位锚全破）；
 	// ② 类型闸门删掉、改用 asString() 宽松直读 → 「布尔/数字必须拒」那组红（静默回落 off）；
-	// ③ 键轨迹漏记 / 回显表漏行 → 覆盖率护栏红（键数钉 16）；
+	// ③ 键轨迹漏记 / 回显表漏行 → 覆盖率护栏红（键数钉 27）；
 	// ④ 解析器读了但没写进 cfg → 「显式档生效」红；
-	// ⑤ pointShadowModeName 与 parsePointShadowMode 集合漂移 → 往返断言红。
+	// ⑤ pointShadowModeName / Backend / LayerMetric 与各自 parse 集合漂移 → 往返断言红；
+	// ⑥ PointShadowPolicy 默认值被改 → 「策略默认」那组红（hybrid preset 的交付默认）；
+	// ⑦ 策略类型闸门/取值域校验删掉 → 「非法策略 fail-fast」逐条红（配置写错不许静默跑别的档）；
+	// ⑧ overrides 的 light 必填判据删掉 → 「缺 light」红（否则静默覆盖 0 号灯）；
+	// ⑨ 旧档被做成「不解析新块」→ 「off/rt 带策略块仍加载且策略已解析」红。
 	using PSM = PointShadowMode;
+	using PSB = PointShadowBackend;
+	using PSL = PointShadowLayerMetric;
 	const auto load = [](std::string_view body) {
 		TempLua f("sh_point_shadows", body);
 		return loadShadowConfig(f.pathStr());
@@ -3684,25 +3717,98 @@ TEST_CASE("shadow_config：point_shadows（前向点光硬阴影）——代码�
 		CHECK(r->pointShadows == PSM::off);
 		CHECK(load("return { point_shadows = \"off\" }\n")->pointShadows == PSM::off);
 	}
-	{  // 两档各自生效 + 与其它键互不串
+	{  // 五档各自生效 + 与其它键互不串
 		CHECK(load("return { point_shadows = \"rt\" }\n")->pointShadows == PSM::rt);
+		CHECK(load("return { point_shadows = \"rt_ssp\" }\n")->pointShadows == PSM::rtSsp);
+		CHECK(load("return { point_shadows = \"evssm\" }\n")->pointShadows == PSM::evssm);
+		CHECK(load("return { point_shadows = \"hybrid\" }\n")->pointShadows == PSM::hybrid);
 		TempLua g("sh_point_mix",
-			"return { mode = \"pcss\", contact_shadow = \"ss\", point_shadows = \"rt\" }\n");
+			"return { mode = \"pcss\", contact_shadow = \"ss\", point_shadows = \"hybrid\" }\n");
 		auto m = loadShadowConfig(g.pathStr());
 		REQUIRE(m.has_value());
 		CHECK(m->mode == ShadowMode::pcss);
 		CHECK(m->contactShadow == ContactShadowMode::screenSpace);
-		CHECK(m->pointShadows == PSM::rt);
+		CHECK(m->pointShadows == PSM::hybrid);
 	}
 	{  // 回显 = 配置名往返（钉住 name 与 parse 同集合）
-		for (PSM mode : {PSM::off, PSM::rt}) {
+		for (PSM mode : {PSM::off, PSM::rt, PSM::rtSsp, PSM::evssm, PSM::hybrid}) {
 			const std::string name = pointShadowModeName(mode);
 			auto back = parsePointShadowMode(name);
 			REQUIRE(back.has_value());
 			CHECK(*back == mode);
 		}
+		for (PSB backend : {PSB::off, PSB::rtSsp, PSB::evssm}) {
+			const std::string name = pointShadowBackendName(backend);
+			auto back = parsePointShadowBackend(name);
+			REQUIRE(back.has_value());
+			CHECK(*back == backend);
+		}
+		for (PSL metric : {PSL::viewDepth}) {
+			const std::string name = pointShadowLayerMetricName(metric);
+			auto back = parsePointShadowLayerMetric(name);
+			REQUIRE(back.has_value());
+			CHECK(*back == metric);
+		}
 	}
-	{  // 非法值 = 报错不静默（未知串、布尔、数字、表）
+	{  // 策略默认值（hybrid preset 的交付默认；逐字段钉，不靠符号）
+		const PointShadowPolicy d;
+		CHECK(d.nearBackend == PSB::rtSsp);
+		CHECK(d.farBackend == PSB::evssm);
+		CHECK(d.layerMetric == PSL::viewDepth);
+		CHECK(d.nearDistance == doctest::Approx(18.0));
+		CHECK(d.nearSsp == 16u);
+		CHECK(d.evssmMaxLights == 4u);
+		CHECK(d.evssmFaceResolution == 256u);
+		CHECK(d.evssmExponent == doctest::Approx(5.5));
+		CHECK(d.evssmSearchRadius == doctest::Approx(16.0));
+		CHECK(d.evssmMaxPenumbra == doctest::Approx(32.0));
+		CHECK(d.overrides.empty());
+		CHECK(ShadowConfig{}.pointShadowPolicy.nearBackend == PSB::rtSsp);  // 字段真挂在 ShadowConfig 上
+	}
+	{  // 完整策略块逐字段解析 + overrides（首项全填；次项只填 light = 其余用默认/全局）
+		TempLua f("sh_point_policy",
+			"return { point_shadows = \"hybrid\", point_shadow_policy = {\n"
+			"  backend_near = \"evssm\", backend_far = \"rt_ssp\", layer_metric = \"view_depth\",\n"
+			"  near_distance = 6.5, near_ssp = 24, evssm_max_lights = 8,\n"
+			"  evssm_face_resolution = 128, evssm_exponent = 4.5,\n"
+			"  evssm_search_radius = 12.0, evssm_max_penumbra = 20.0,\n"
+			"  overrides = { { light = 1, backend = \"evssm\", ssp = 32, near_distance = 3.0 },\n"
+			"                { light = 2 } },\n"
+			"} }\n");
+		auto r = loadShadowConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		const PointShadowPolicy& p = r->pointShadowPolicy;
+		CHECK(p.nearBackend == PSB::evssm);
+		CHECK(p.farBackend == PSB::rtSsp);
+		CHECK(p.layerMetric == PSL::viewDepth);
+		CHECK(p.nearDistance == doctest::Approx(6.5));
+		CHECK(p.nearSsp == 24u);
+		CHECK(p.evssmMaxLights == 8u);
+		CHECK(p.evssmFaceResolution == 128u);
+		CHECK(p.evssmExponent == doctest::Approx(4.5));
+		CHECK(p.evssmSearchRadius == doctest::Approx(12.0));
+		CHECK(p.evssmMaxPenumbra == doctest::Approx(20.0));
+		REQUIRE(p.overrides.size() == 2u);
+		CHECK(p.overrides[0].lightIndex == 1u);
+		CHECK(p.overrides[0].backend == PSB::evssm);
+		CHECK(p.overrides[0].ssp == 32u);
+		CHECK(p.overrides[0].nearDistance == doctest::Approx(3.0));
+		CHECK(p.overrides[1].lightIndex == 2u);
+		CHECK(p.overrides[1].backend == PSB::rtSsp);  // 缺省
+		CHECK(p.overrides[1].ssp == 0u);              // 0 = 用全局
+		CHECK(p.overrides[1].nearDistance == doctest::Approx(-1.0));  // <0 = 用全局
+	}
+	{  // 旧档 off/rt 带策略块：仍然加载，且策略被解析（运行期忽略是后续 Phase 的事）。
+	   // 变异 ⑨：若有人把"旧档不读新块"实现成"旧档不解析新块"，这里 nearSsp 会停在默认 16。
+		for (const char* mode : {"off", "rt"}) {
+			const std::string body = std::string("return { point_shadows = \"") + mode
+				+ "\", point_shadow_policy = { near_ssp = 32 } }\n";
+			auto r = load(body);
+			REQUIRE(r.has_value());
+			CHECK(r->pointShadowPolicy.nearSsp == 32u);
+		}
+	}
+	{  // 非法档位值 = 报错不静默（未知串、布尔、数字、表）
 		for (const char* body : {
 				 "return { point_shadows = \"RT\" }\n",
 				 "return { point_shadows = \"raytraced\" }\n",
@@ -3720,19 +3826,101 @@ TEST_CASE("shadow_config：point_shadows（前向点光硬阴影）——代码�
 			CHECK(r.error().message.find("不是布尔") != std::string::npos);
 		}
 	}
-	{  // 键轨迹：读 + present 都记裸键名，顶层标量不下钻
-		TempLua f("sh_point_trace", "return { point_shadows = \"rt\" }\n");
+	{  // 非法策略：类型错 / 未知枚举 / 越界数值 / 坏覆盖项，逐条 fail-fast（不 clamp 不回落）
+		struct BadPolicy {
+			const char* lua;
+			const char* needle;
+		};
+		static constexpr BadPolicy kBad[] = {
+			{"return { point_shadow_policy = 3 }\n", "point_shadow_policy must be a table"},
+			{"return { point_shadow_policy = { backend_near = 3 } }\n", "backend_near must be a string"},
+			{"return { point_shadow_policy = { backend_far = \"bogus\" } }\n", "backend must be"},
+			{"return { point_shadow_policy = { layer_metric = 3 } }\n", "layer_metric must be a string"},
+			{"return { point_shadow_policy = { layer_metric = \"screen\" } }\n", "layer_metric must be \"view_depth\""},
+			{"return { point_shadow_policy = { near_distance = -1 } }\n", "near_distance must be finite and >= 0"},
+			{"return { point_shadow_policy = { near_distance = \"x\" } }\n", "near_distance must be a number"},
+			{"return { point_shadow_policy = { near_ssp = 0 } }\n", "near_ssp must be in [1, 64]"},
+			{"return { point_shadow_policy = { near_ssp = 65 } }\n", "near_ssp must be in [1, 64]"},
+			{"return { point_shadow_policy = { near_ssp = 16.5 } }\n", "near_ssp must be a non-negative integer"},
+			{"return { point_shadow_policy = { evssm_max_lights = 0 } }\n", "evssm_max_lights must be >= 1"},
+			{"return { point_shadow_policy = { evssm_max_lights = 9 } }\n", "evssm_max_lights must be <= 8"},
+			{"return { point_shadow_policy = { evssm_face_resolution = 32 } }\n", "power of two in [64, 1024]"},
+			{"return { point_shadow_policy = { evssm_face_resolution = 200 } }\n", "power of two in [64, 1024]"},
+			{"return { point_shadow_policy = { evssm_face_resolution = 2048 } }\n", "power of two in [64, 1024]"},
+			{"return { point_shadow_policy = { evssm_exponent = 0 } }\n", "evssm_exponent must be in (0, 8]"},
+			{"return { point_shadow_policy = { evssm_exponent = 9 } }\n", "evssm_exponent must be in (0, 8]"},
+			{"return { point_shadow_policy = { evssm_search_radius = 0 } }\n", "evssm_search_radius must be finite and > 0"},
+			{"return { point_shadow_policy = { evssm_max_penumbra = -1 } }\n", "evssm_max_penumbra must be finite and > 0"},
+			{"return { point_shadow_policy = { overrides = 3 } }\n", "overrides must be an array of tables"},
+			{"return { point_shadow_policy = { overrides = { light = 1 } } }\n", "overrides must be an array of tables"},
+			{"return { point_shadow_policy = { overrides = { 3 } } }\n", "overrides[0] must be a table"},
+			{"return { point_shadow_policy = { overrides = { {} } } }\n", "overrides[0].light is required"},
+			{"return { point_shadow_policy = { overrides = { { light = -1 } } } }\n", "light must be a non-negative integer"},
+			{"return { point_shadow_policy = { overrides = { { light = 1.5 } } } }\n", "light must be a non-negative integer"},
+			{"return { point_shadow_policy = { overrides = { { light = 0, backend = \"x\" } } } }\n", "backend must be"},
+			{"return { point_shadow_policy = { overrides = { { light = 0, ssp = 65 } } } }\n", "ssp must be 0 or in [1, 64]"},
+		};
+		for (const BadPolicy& b : kBad) {
+			auto r = load(b.lua);
+			REQUIRE_FALSE(r.has_value());
+			CHECK(r.error().message.find(b.needle) != std::string::npos);
+		}
+	}
+	{  // 覆盖表容量 = 策略块 `overrides[8]`（scene data 契约数组长度，schema 常量
+	   // kPointShadowOverrideCapacity）：8 条合法、9 条 fail-fast（不静默截断）。
+	   // 变异：容量校验删掉 → 9 条那臂变成 has_value。
+		auto eight = load("return { point_shadow_policy = { overrides = {"
+			"{ light = 0 },{ light = 1 },{ light = 2 },{ light = 3 },"
+			"{ light = 4 },{ light = 5 },{ light = 6 },{ light = 7 } } } }\n");
+		REQUIRE(eight.has_value());
+		CHECK(eight->pointShadowPolicy.overrides.size() == 8u);
+		auto nine = load("return { point_shadow_policy = { overrides = {"
+			"{ light = 0 },{ light = 1 },{ light = 2 },{ light = 3 },"
+			"{ light = 4 },{ light = 5 },{ light = 6 },{ light = 7 },{ light = 8 } } } }\n");
+		REQUIRE_FALSE(nine.has_value());
+		CHECK(nine.error().message.find("at most 8 entries") != std::string::npos);
+	}
+	{  // 键轨迹：读 + present 都记裸键名，顶层标量不下钻；策略块下钻一层，
+	   //   拼错的子键进 present 不进 read（未知键 lint 的输入成立）。
+		TempLua f("sh_point_trace",
+			"return { point_shadows = \"rt\", point_shadow_policy = { near_ssp = 24, near_sspp = 1,"
+			" overrides = { { light = 0 } } } }\n");
 		ShadowKeyTrace trace;
 		auto r = loadShadowConfig(f.pathStr(), &trace);
 		REQUIRE(r.has_value());
 		CHECK(containsKey(trace.read, "point_shadows"));
 		CHECK(containsKey(trace.present, "point_shadows"));
 		CHECK_FALSE(containsKey(trace.present, "point_shadows.on"));
+		CHECK(containsKey(trace.read, "point_shadow_policy.near_ssp"));
+		CHECK(containsKey(trace.present, "point_shadow_policy.near_ssp"));
+		CHECK(containsKey(trace.present, "point_shadow_policy.overrides"));
+		CHECK(containsKey(trace.read, "point_shadow_policy.overrides"));
+		CHECK(containsKey(trace.present, "point_shadow_policy.near_sspp"));
+		CHECK_FALSE(containsKey(trace.read, "point_shadow_policy.near_sspp"));
 	}
-	{  // 回显差集：偏离代码默认才喊，拼写 = 档位名
+	{  // 回显差集：偏离代码默认才喊，拼写 = 档位/策略名
 		CHECK(describeShadowGates(ShadowConfig{.pointShadows = PSM::rt}, ShadowConfig{})
 			.find("point_shadows=rt") != std::string::npos);
+		ShadowConfig changed;
+		changed.pointShadowPolicy.nearSsp = 24;
+		changed.pointShadowPolicy.farBackend = PSB::rtSsp;
+		const std::string diff = describeShadowGates(changed, ShadowConfig{});
+		CHECK(diff.find("point_shadow_policy.near_ssp=24") != std::string::npos);
+		CHECK(diff.find("point_shadow_policy.backend_far=rt_ssp") != std::string::npos);
+		CHECK(diff.find("point_shadow_policy.backend_near") == std::string::npos);  // 未动的不喊
 		CHECK(describeShadowGates(ShadowConfig{}, ShadowConfig{}).empty());
+		const std::string all = describeAllShadowGates(ShadowConfig{});
+		CHECK(all.find("point_shadow_policy.backend_near=rt_ssp") != std::string::npos);
+		CHECK(all.find("point_shadow_policy.backend_far=evssm") != std::string::npos);
+		CHECK(all.find("point_shadow_policy.layer_metric=view_depth") != std::string::npos);
+		CHECK(all.find("point_shadow_policy.near_distance=18") != std::string::npos);
+		CHECK(all.find("point_shadow_policy.near_ssp=16") != std::string::npos);
+		CHECK(all.find("point_shadow_policy.evssm_max_lights=4") != std::string::npos);
+		CHECK(all.find("point_shadow_policy.evssm_face_resolution=256") != std::string::npos);
+		CHECK(all.find("point_shadow_policy.evssm_exponent=5.5") != std::string::npos);
+		CHECK(all.find("point_shadow_policy.evssm_search_radius=16") != std::string::npos);
+		CHECK(all.find("point_shadow_policy.evssm_max_penumbra=32") != std::string::npos);
+		CHECK(all.find("point_shadow_policy.overrides=0") != std::string::npos);
 	}
 }
 
@@ -3745,10 +3933,12 @@ TEST_CASE("shadow_config 回显覆盖率护栏：解析器读过的键集合 == 
 	REQUIRE(r.has_value());
 	const auto echo = shadowConfigEchoKeys();
 	// 14 → **15**（债-178 加顶层 `contact_shadow` 一枚门；2026-11-07 由布尔换成三档枚举，
-	// 键数**不变**——档位是那一枚键的取值域，不是新键）→ **16**（本刀加顶层 `point_shadows`
-	// 两档枚举）。钉死键数：加键不更新回显表 → 这里先红。
-	CHECK(echo.size() == 16u);
-	CHECK(trace.read.size() == 16u);   // 解析器恰好读一遍（重复读 = 记录点放错层）
+	// 键数**不变**——档位是那一枚键的取值域，不是新键）→ **16**（加顶层 `point_shadows`
+	// 两档枚举）→ **27**（I2 Phase 1a：`point_shadows` 五档仍是同一枚键；新增
+	// `point_shadow_policy` 的 11 枚：10 个字段 + overrides 计数行）。钉死键数：加键不更新
+	// 回显表 → 这里先红。
+	CHECK(echo.size() == 27u);
+	CHECK(trace.read.size() == 27u);   // 解析器恰好读一遍（重复读 = 记录点放错层）
 	for (const auto& k : echo)
 		CHECK(containsKey(trace.read, k));  // 回显有而解析器不读 = 陈旧键
 	for (const auto& k : trace.read)
@@ -3776,7 +3966,7 @@ TEST_CASE("shadow_config 回显覆盖率护栏：解析器读过的键集合 == 
 	}
 }
 
-TEST_CASE("shadow_config 回显 describe：全默认 = 空串；改动只列改动键（info 差集语义）；debug 全量 16 段") {
+TEST_CASE("shadow_config 回显 describe：全默认 = 空串；改动只列改动键（info 差集语义）；debug 全量 27 段") {
 	const ShadowConfig d;
 	CHECK(describeShadowGates(d, d).empty());  // 反向用例：全默认一个都不喊
 	ShadowConfig c;
@@ -3789,7 +3979,7 @@ TEST_CASE("shadow_config 回显 describe：全默认 = 空串；改动只列改�
 	CHECK(s.find("evssm.search_radius=48") != std::string::npos);
 	CHECK(s.find("pcss.sun_degrees") == std::string::npos);  // 未动的键不出现
 	const std::string all = describeAllShadowGates(d);
-	CHECK(std::ranges::count(all, '=') == 16);  // 全量 = 16 段 k=v（14 → 15 contact_shadow → 16 point_shadows）
+	CHECK(std::ranges::count(all, '=') == 27);  // 全量 = 27 段 k=v（14 → 15 contact_shadow → 16 point_shadows → 27 I2 策略块 11 枚）
 	CHECK(all.find("mode=csm") != std::string::npos);
 	CHECK(all.find("izb.on=false") != std::string::npos);
 	// 债-178 接触阴影出厂关（差集语义下不喊，但全量必须列 = "这台机器的阴影门到底是什么状态"）。

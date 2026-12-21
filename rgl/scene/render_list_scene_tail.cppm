@@ -54,6 +54,7 @@ import taa_jitter;       // contentShiftPx（内容位移口径唯一出处；�
 import coordinate_rebase;  // wetAnchorOffset（债-152：湿面图案的世界锚定偏移，减法在 double 域做）
 import render_graph;     // kRtgiSignalScale（rtgiAoParams.w 的半→全缩放常数）
 import scene_data_transmission;  // transmissionViewportOf（透射 viewport 公式唯一出处，P2b）
+import shadow_config;  // PointShadowMode / PointShadowPolicy（点光阴影策略填充的入参类型，I2 1b）
 
 namespace RGL {
 
@@ -329,6 +330,23 @@ void fillTuningTail(FrameDrawList& out, const SceneBounds& bounds, const SsrTuni
 	// 无条件写（同尾区纪律：特性关 = 这枚 UBO 没人读，写它不改像素）；0 尺寸有守卫。
 	out.sceneData.transmissionViewport
 		= transmissionViewportOf(renderExtent.x, renderExtent.y);
+}
+
+/**
+ * I2 Phase 1b：点光阴影策略块（scene data 尾区 kSceneDataPointShadowPolicyOffset，
+ * binding 73 的 `PointShadowPolicyBlock`）。
+ *
+ * 本函数只是「每帧写一次」这条调用边；编码的唯一产地 =
+ * `frame_draw_list::pointShadowPolicyBlockOf`（配置 → 线上字节）。旧档 `off`/`rt` 得到
+ * **全零块**（policyActive = 0）= shader 不读 = 构造性逐位不变；其余三档带码。
+ * 无条件写（同尾区纪律：旧档没人读这枚 UBO，写它不改像素）。
+ * @param out    出参：本帧 draw list（写 sceneData.pointShadowPolicy）
+ * @param mode   点光阴影档位（`ShadowConfig::pointShadows`）
+ * @param policy 策略块（`ShadowConfig::pointShadowPolicy`，解析器已校验取值域）
+ */
+void fillPointShadowPolicy(FrameDrawList& out, PointShadowMode mode,
+	const PointShadowPolicy& policy) {
+	out.sceneData.pointShadowPolicy = pointShadowPolicyBlockOf(mode, policy);
 }
 
 }  // namespace RGL

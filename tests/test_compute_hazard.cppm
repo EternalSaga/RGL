@@ -29,7 +29,7 @@ module;
  *      **必须红**（人工半边说它是写侧，反射说它不是）。这就是"人工声明被机器消费"的那一格。
  *   2. **shader 改名 / 删 binding**（`izb_prime.comp.slang` 的 `head` 改名 `headBuf`）→ reflect
  *      → 「双源对账」里「两侧都存在于生成物」那条**必须红**（表里还写着旧名）。
- *   3. **偷偷加一条带 reason 的豁免**（hazard 表加第 9 行）→ 「数量锚」红（8 → 9）。
+ *   3. **偷偷加一条带 reason 的豁免**（hazard 表加一行）→ 「数量锚」红（6 → 7）。
  *      本表刻意**没有** reason / 「不需要边」的字段，加豁免只能显式改条数，改条数就红。
  *   4. **判据少一条**：删 `isComputeHazard` 的 ④（至少一方写）→ 「同槽两读者不报」红；
  *      删 ③（跳过 none）→ 「一侧是 none 不报」红；删 ①（跨实例）→ 「同实例两 param 同槽不报」红。
@@ -265,11 +265,13 @@ TEST_CASE("🔴 双源对账：hazard 表每条声明的两个 (shader,param) �
 	}
 }
 
-TEST_CASE("数量锚：hazard 表恰好 5 条（钉「有人偷偷加一条带 reason 的豁免」）") {
-	// 5 = 产品调用点与反射方向相交出的共享槽访问对全集（moments→mipSrc / mipDst→mipSrc /
-	// izb head / izb nodes / cull sequences）。多一条 = 有人加了申报（要么真 hazard 要么豁免），
+TEST_CASE("数量锚：hazard 表恰好 6 条（钉「有人偷偷加一条带 reason 的豁免」）") {
+	// 6 = 产品调用点与反射方向相交出的共享槽访问对全集（moments→mipSrc / mipDst→mipSrc /
+	// point moments→mipSrc / izb head / izb nodes / cull sequences）。点光矩链的级间
+	// (mipDst→mipSrc) 与方向光同类，按类去重后不另占一条（类身份 = (shader,param) 对）。
+	// 多一条 = 有人加了申报（要么真 hazard 要么豁免），
 	// 少一条 = 有人删了申报（真 hazard 裸奔）。两种都必须在这里出声，而不是留给运行期。
-	CHECK(computeHazardEdges().size() == 5);
+	CHECK(computeHazardEdges().size() == 6);
 	// 表里没有"不需要边"的豁免位：每条都必须指向一条真实存在的边、且两侧名字非空。
 	for (const auto& e : computeHazardEdges()) {
 		INFO(side(e.writerShader, e.writerParam) << " ↔ " << side(e.readerShader, e.readerParam));
@@ -300,6 +302,14 @@ TEST_CASE("全产品面复算：调用点派生出的 hazard 类集合 == hazard
 	for (uint32_t level = 1; level < 8; ++level)
 		add("evssm_downsample.comp.slang", {
 			{"mipSrc", 100 + level - 1, true, true}, {"mipDst", 100 + level, true, true}});
+	// 点光 EVSSM（I2 Phase 3b，独立图集）：mip 槽 110..117，深度采样槽 210，face 数据槽 220。
+	// 槽号与方向光那组**互不相同**：同槽会在两套链之间派生出产品上不存在的 hazard 类。
+	add("point_evssm_moments.comp.slang",
+		{{"pointEvssmDepth", 210, false, true}, {"pointEvssmMomentsMip0", 110, true, true},
+			{"pointShadowFaces", 220, false, false}});
+	for (uint32_t level = 1; level < 8; ++level)
+		add("evssm_downsample.comp.slang", {
+			{"mipSrc", 110 + level - 1, true, true}, {"mipDst", 110 + level, true, true}});
 	// IZB：head 300 / nodes 301 / primed 302 / depth 303
 	add("izb_create.comp.slang", {
 		{"head", 300, true, true}, {"nodes", 301, true, true}, {"depthTex", 303, false, true}});

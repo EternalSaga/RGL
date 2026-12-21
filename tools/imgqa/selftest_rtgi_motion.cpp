@@ -125,8 +125,12 @@ std::vector<std::string> uncommentedKeyLines(const std::string& text, const std:
         const auto first = line.find_first_not_of(" \t");
         if (first == std::string::npos || line.compare(first, 2, "--") == 0)
             continue;
-        if (line.compare(first, key.size(), key) == 0)
-            out.push_back(line.substr(first));
+        // 键边界：`frame_dolly` 不得吃掉 `frame_dolly_amplitude` 等长名前缀。
+        if (line.compare(first, key.size(), key) == 0) {
+            const auto after = line.find_first_not_of(" \t", first + key.size());
+            if (after != std::string::npos && line[after] == '=')
+                out.push_back(line.substr(first));
+        }
     }
     return out;
 }

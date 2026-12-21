@@ -369,10 +369,13 @@ TEST_CASE("图哈希字节锚：字段清单少一格 / 换顺序 / 改拼写都
 	// `resident` 一格（**模型扩展导致，不是画面变化**：每个附件都多进一个默认值字段）；
 	// ② graph[2] 的 activeGraphHash 变——DI 四条 pass 各多一条灯 buffer 的 storageRead 输入边。
 	// graph[1]/graph[3] 的 activeGraphHash 逐位不变（它们不含 DI）。
+	// 2026-12-20 再录 graph[2] 两枚：DI 直出时域累积新增 `rtgi_di_out_hist` 附件、final 的
+	// 三条历史读边与 `rtgi_di_commit_out` 帧末 blit ⟹ 只有含 DI plan 的那张图变了。
+	// 其余三枚 activeGraphHash / 三枚 attachmentTableHash 逐位不变（重录范围只到变动那张）。
 	static constexpr std::array<std::string_view, 4> kActiveAnchors{
-		{"cbd2ed688eb195b8", "1d7b953f4ba87de3", "5fa0ec19980bab60", "1d7b953f4ba87de3"}};
+		{"cbd2ed688eb195b8", "1d7b953f4ba87de3", "32563dbb3116a2d1", "1d7b953f4ba87de3"}};
 	static constexpr std::array<std::string_view, 4> kAttachmentAnchors{
-		{"1241c08df58003fe", "10ed96a48241ecc3", "ecb4d3ec5a07d832", "19e77cb42c515394"}};
+		{"1241c08df58003fe", "10ed96a48241ecc3", "bf3055b7771120cb", "19e77cb42c515394"}};
 	const auto graphs = hashAnchorGraphs();
 	REQUIRE(graphs.size() == kActiveAnchors.size());  // 夹具漂了先在这里红，别拿错锚
 	for (size_t i = 0; i < graphs.size(); ++i) {

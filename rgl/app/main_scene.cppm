@@ -96,6 +96,35 @@ void wireFsrJitter(entt::registry& registry, Swapchain& swapchain, bool fsrUsabl
 			swapchain.getExtent().width);
 }
 
+/**
+ * 降噪尾与运动自适应窗的**活值载体**：唯一实例在这里创建、emplace 进 ctx，再把同一个
+ * shared_ptr 交给两条尾的节点体（热载回调只拿得到 registry，所以载体必须住 ctx）。
+ *
+ * 抽成 helper 的判据 = 生命周期阶段：这两枚是「每次后端装配一份、随场景存亡、运行期可被
+ * 热载改写」的状态，与 assembleBackEnd 的装配顺序不同轴（改它不碰任何 pass/槽的接线）。
+ * 默认值来源不因此多一处：本 helper 只转发调用点给的配置值，并派生运动档上限。
+ * ⚠ 门关（`rtgi.realtime=false`）时两枚载体照样在场：à-trous 不在实时链的门内，
+ *   帧循环也无条件写运动窗；门关判据是「载体在不在 ctx / 节点体在不在注册表」，不是本 helper。
+ * @param registry 场景注册表（ctx = 载体的唯一存放处）
+ * @param rtgiDenoise 降噪调参（配置活值的初值）
+ * @param rtgiRestirHistory 静止档历史窗长（运动档 = min(它, kRestirWindowMotion)）
+ * @return {denoiseLive, restirWindowLive}（交给节点体的同一批 shared_ptr）
+ */
+std::pair<std::shared_ptr<RtgiDenoiseLive>, std::shared_ptr<RestirHistoryLive>>
+makeLiveTuningCarriers(entt::registry& registry, RtgiDenoiseTuning rtgiDenoise,
+	uint32_t rtgiRestirHistory) {
+	auto denoiseLive = std::make_shared<RtgiDenoiseLive>(RtgiDenoiseLive{.value = rtgiDenoise});
+	registry.ctx().emplace<std::shared_ptr<RtgiDenoiseLive>>(denoiseLive);
+	RestirWindowTuning restirWindowTuning;
+	restirWindowTuning.staticWindow = rtgiRestirHistory;
+	restirWindowTuning.motionWindow = rtgiRestirHistory < kRestirWindowMotion
+		? rtgiRestirHistory : kRestirWindowMotion;
+	auto restirWindowLive = std::make_shared<RestirHistoryLive>(
+		RestirHistoryLive{.tuning = restirWindowTuning});
+	registry.ctx().emplace<std::shared_ptr<RestirHistoryLive>>(restirWindowLive);
+	return {std::move(denoiseLive), std::move(restirWindowLive)};
+}
+
 }  // namespace
 
 /**
@@ -774,29 +803,10 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 指针捕获，聚合元素按声明序求值：computeRegistry 先 move、Renderer 后构造）。
 	auto computeRegistry = std::make_unique<ComputeRegistry>();
 	auto* computeRegistryRaw = computeRegistry.get();
-	// ── 降噪尾四枚的**活值**载体：唯一实例在**这一处**创建 ──────────────────────────────
-	// 为什么住在装配层而不是节点体（判据 = 谁能在运行期写它）：节点体构造期拷一份 ⟹ 之后
-	// runtime.lua 改档改不到那份（要重启 ~6 s），而热载回调只拿得到 registry。所以这里建一份、
-	// emplace 进 ctx（存的是 **shared_ptr 本身**，不是值的副本 ⟹ 全进程只那一个对象），
-	// 再把同一个 shared_ptr 交给两条尾的节点体。四枚的默认值来源**没有**因此多一处：
-	// 装进去的就是调用点从配置取的那份，本行不填任何数 → `RtgiDenoiseLive` 声明处。
-	// ⚠ 门关（`rtgi.realtime=false`）时本载体照样在场：à-trous 不在实时链的门内
-	//   （`appendRtgiAtrousOnly` 那条尾），`sigma_luma` 出厂图也吃它。
-	auto denoiseLive = std::make_shared<RtgiDenoiseLive>(RtgiDenoiseLive{.value = rtgiDenoise});
-	registry.ctx().emplace<std::shared_ptr<RtgiDenoiseLive>>(denoiseLive);
-	// ── 债-215：运动自适应窗的**单一真相源载体**（唯一实例、与 denoiseLive 同型）──
-	// 位移由帧循环每帧写（restir_window_tick），窗长由 RtgiRestirTemporal::record 每帧读。
-	// 静止档 = 配置 `rtgi.restir_history`（默认 8；0 = k4n 对照臂，不被自适应偷偷复活）；
-	// 运动档 = min(静止档, 2) 的派生值，判据本体在 restir_window 的纯函数里，这里只填上限。
-	// ⚠ 动态 GI 门关时也照样 emplace：帧循环无条件写它、零消费者即可，
-	//    门关路径的判断仍由"载体在不在 ctx / 节点体在不在注册表"那条既有纪律承担。
-	RestirWindowTuning restirWindowTuning;
-	restirWindowTuning.staticWindow = rtgiRestirHistory;
-	restirWindowTuning.motionWindow = rtgiRestirHistory < kRestirWindowMotion
-		? rtgiRestirHistory : kRestirWindowMotion;
-	auto restirWindowLive = std::make_shared<RestirHistoryLive>(
-		RestirHistoryLive{.tuning = restirWindowTuning});
-	registry.ctx().emplace<std::shared_ptr<RestirHistoryLive>>(restirWindowLive);
+	// ── 降噪尾与运动自适应窗的**活值载体**：唯一实例在 makeLiveTuningCarriers 里创建并进
+	// ctx（判据与默认值来源见该 helper）──
+	auto [denoiseLive, restirWindowLive] = makeLiveTuningCarriers(registry, rtgiDenoise,
+		rtgiRestirHistory);
 	// 实时链 compute pass 档第三刀：门开（= 调用方给了非空 rtgiBake）就构造 `rtgi_trace` 的节点体
 	// 并登记。抽成 helper 而不是内联：本函数的认知复杂度已压线（`resolveFsrTemporal` 的头注释
 	// 记的就是"内联版加两行即超 15 被点名"），而这段有三条独立失败判据。
@@ -822,7 +832,8 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// ReSTIR DI Stage 4b 的节点体登记已抽进 main:gi 的 `registerDiChain`（判据 = 被测对象是不是
 	// GI 的时域语义，与本函数的后端装配顺序不同轴；门关 = 注册表里那条链缺席，图里也没有对应 pass）。
 	registerDiChain(*computeRegistryRaw, device, resources, rtCache, sceneData,
-		swapchain, diBake, gbSlots, graphResult.rtgiDiDecorated, diMode.pairwise, diMode.raytraced);
+		swapchain, samplers, diBake, gbSlots, graphResult.rtgiDiDecorated, diMode.pairwise,
+		diMode.raytraced);
 	// 水面 v0（2026-12-09）：门 = WaterTuning.enabled（创建期）。门关 = 不注册 body、不领
 	// water_out/water_hist RT、不建 shader object ⟹ 图里也没有 water pass（planWater 只在特性
 	// 生效时落图）。门开时 body 构造期自己 ensure 双槽并烘 compute mapping；色输入槽 =

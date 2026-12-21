@@ -205,6 +205,7 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/izb_prime.comp.slang
     shaders/meshlet_cull.comp.slang
     shaders/mip_gen.comp.slang
+    shaders/point_evssm_moments.comp.slang
     shaders/rtgi_probe.comp.slang
     shaders/rtgi_probe_grid.comp.slang
     shaders/rtgi_emissive_probe.comp.slang
@@ -284,6 +285,7 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/izb_create.comp.slang
     shaders/izb_prime.comp.slang
     shaders/mip_gen.comp.slang
+    shaders/point_evssm_moments.comp.slang
     shaders/rt_gt.trace.slang
     shaders/rt_gt_sky.trace.slang
     shaders/rt_gt_bounce.trace.slang

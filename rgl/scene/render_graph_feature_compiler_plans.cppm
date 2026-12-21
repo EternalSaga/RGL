@@ -196,14 +196,18 @@ RgFeaturePlan planContactShadowRt(const RgGraphDesc& desc, const RgPlanInput&) {
 	return plan;
 }
 
-/** point_shadows = rt：一附件 + 一全屏 pass + light 输入 +（透明段在场时）transparent 输入。 */
-RgFeaturePlan planPointShadowRt(const RgGraphDesc& desc, const RgPlanInput&) {
+/**
+ * point_shadow 的**共用计划体**（I2 Phase 1c：off 之外四档同形）：一附件 + 一全屏 pass +
+ * light 输入 +（透明段在场时）transparent 输入。`featureId` 只进两条拒绝的文案，图形态一字节不差
+ * ——所以 `.rt` 的拒绝消息（既有的图哈希锚）与它逐字相同，新档各自点名自己的实现 id。
+ */
+RgFeaturePlan planPointShadow(const RgGraphDesc& desc, std::string_view featureId) {
 	RgFeaturePlan plan;
 	if (hasPass(desc, kPointShadowPassName))
 		return plan;  // 幂等：已接好 = 成功，无 op
 	// 锚点 + G-buffer 契约 = `deferredLightAnchor`（内联重写那一份已收口；两条 refusal 的
-	// code / anchor / message 逐字不变，feature id 传 "point_shadows.rt"）。
-	const auto lightIdx = deferredLightAnchor(desc, plan, "point_shadows.rt");
+	// code / anchor / message 逐字不变，feature id 由调用方给）。
+	const auto lightIdx = deferredLightAnchor(desc, plan, featureId);
 	if (!lightIdx)
 		return plan;
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
@@ -241,6 +245,26 @@ RgFeaturePlan planPointShadowRt(const RgGraphDesc& desc, const RgPlanInput&) {
 					.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
 					.storeOp = RgStoreOp::store}});
 	return plan;
+}
+
+/** point_shadows = rt：旧 RT 档（图哈希锚；拒绝文案逐字不变）。 */
+RgFeaturePlan planPointShadowRt(const RgGraphDesc& desc, const RgPlanInput&) {
+	return planPointShadow(desc, "point_shadows.rt");
+}
+
+/** point_shadows = rt_ssp：RT 多 SSP 档（Phase 2 接采样；图面同 rt）。 */
+RgFeaturePlan planPointShadowRtSsp(const RgGraphDesc& desc, const RgPlanInput&) {
+	return planPointShadow(desc, "point_shadows.rt_ssp");
+}
+
+/** point_shadows = evssm：EVSSM 点光档（Phase 3 接图；本阶段共用 point_shadow pass）。 */
+RgFeaturePlan planPointShadowEvssm(const RgGraphDesc& desc, const RgPlanInput&) {
+	return planPointShadow(desc, "point_shadows.evssm");
+}
+
+/** point_shadows = hybrid：近 RT 多 SSP / 远 EVSSM（图面同 rt）。 */
+RgFeaturePlan planPointShadowHybrid(const RgGraphDesc& desc, const RgPlanInput&) {
+	return planPointShadow(desc, "point_shadows.hybrid");
 }
 
 /** SSR：trace + apply 两条 pass + 两张附件 + 改 tonemap 的色输入。
@@ -494,6 +518,13 @@ RgFeaturePlanFn staticFeaturePlanFunction(std::string_view featureId) {
 		return planContactShadowRt;
 	if (featureId == "point_shadows.rt")
 		return planPointShadowRt;
+	// I2 Phase 1c：新三档与 rt 共用同一条 point_shadow 图形态，只有拒绝文案里的 feature id 不同。
+	if (featureId == "point_shadows.rt_ssp")
+		return planPointShadowRtSsp;
+	if (featureId == "point_shadows.evssm")
+		return planPointShadowEvssm;
+	if (featureId == "point_shadows.hybrid")
+		return planPointShadowHybrid;
 	if (featureId == "diagnostics.picking")
 		return planDiagnosticsPicking;  // S1b：显式 ops（§7 T8 起与链上特性同批由 compileFeatures 落图）
 	if (featureId == "diagnostics.highlight")

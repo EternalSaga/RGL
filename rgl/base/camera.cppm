@@ -103,6 +103,11 @@ export struct Camera {
 	//   外部写入天然就是新基准——语义与 yaw 那条**相同**（写入值 + 每帧量·(帧 − 落帧帧号)），
 	//   而再存一份「基准位移」是恒零的死状态（AGENTS 哲学 §1：像状态字段的双零不是状态字段）。
 	double frameDolly = 0.0;     ///< 米/帧；≠0 = 门开（带符号：>0 = 沿视线推进，<0 = 拉远）
+	/// 帧驱动**往返**推拉（`frame_dolly_amplitude`，米；0 = 门关）：沿视线做正弦往返
+	/// `amplitude·sin(2π·帧号/period)`。与线性 `frameDolly` 互斥，供动态噪点等运动量具用。
+	double frameDollyAmplitude = 0.0;
+	/// 往返推拉周期（`frame_dolly_period`，帧；amplitude ≠ 0 时须 ≥ 2）。
+	double frameDollyPeriod = 0.0;
 	double dollyApplied = 0.0;   ///< 已打进 position/target 的**累计**位移（米）——记账用，见 applyFrameDrivenDolly
 };
 
@@ -137,6 +142,25 @@ export float frameDrivenCameraYaw(float yawBase, float yawPerFrame, uint32_t fra
  */
 export double frameDrivenCameraDolly(double dollyPerFrame, uint32_t frameIndex) {
 	return dollyPerFrame * static_cast<double>(frameIndex);
+}
+
+/**
+ * 帧驱动**往返**推拉的累计位移（门 `frame_dolly_amplitude` + `frame_dolly_period`）。
+ *
+ * 位移 = amplitude·sin(2π·frameIndex / periodFrames)——周期纯函数、帧 0 位移 0、
+ * 同一帧号在任何运行给出同一条机位序列（往返运动下跨进程对齐的唯一前提）。
+ * periodFrames ≤ 0 或 amplitude == 0 = 门关 → 0；配置层已拒绝非法组合。
+ * @param amplitude 振幅（米，可负 = 相位反转）
+ * @param periodFrames 周期（帧；须 > 0）
+ * @param frameIndex 帧号（0 起）
+ * @return 该帧应当累计的位移（米）
+ */
+export double frameDrivenCameraDollyOsc(double amplitude, double periodFrames,
+	uint32_t frameIndex) {
+	if (amplitude == 0.0 || !(periodFrames > 0.0))
+		return 0.0;
+	constexpr double kTwoPi = 6.283185307179586476925286766559;
+	return amplitude * std::sin(kTwoPi * static_cast<double>(frameIndex) / periodFrames);
 }
 
 /**
@@ -599,9 +623,12 @@ glm::dvec3 dollyDirection(const Camera& camera) {
  * @param camera 读写 frameDolly/dollyApplied/position/target（朝向字段只读）
  */
 void applyFrameDrivenDolly(Camera& camera) {
-	if (camera.frameDolly == 0.0)
+	if (camera.frameDolly == 0.0 && camera.frameDollyAmplitude == 0.0)
 		return;  // 门关：不进任何算术、不碰 position（门红线 = 交付截图逐位不变）
-	const double want = frameDrivenCameraDolly(camera.frameDolly, camera.yawFrameIndex);
+	const double want = camera.frameDollyAmplitude != 0.0
+		? frameDrivenCameraDollyOsc(camera.frameDollyAmplitude, camera.frameDollyPeriod,
+			  camera.yawFrameIndex)
+		: frameDrivenCameraDolly(camera.frameDolly, camera.yawFrameIndex);
 	const double delta = want - camera.dollyApplied;
 	// 记账**先落**，再判要不要推：视线退化（trackball 下 target 与 position 重合）时本帧不推，
 	// 但位移预算不追溯累计——否则修好机位的那一帧会一次跳出若干帧的量，把「激励速率」读成尖峰。
@@ -624,8 +651,8 @@ void applyFrameDrivenDolly(Camera& camera) {
  * @param camera 读写 yawFrameIndex 及两门各自的状态字段
  */
 void applyFrameDrivenMotion(Camera& camera) {
-	if (camera.frameYaw == 0.0f && camera.frameDolly == 0.0)
-		return;  // 两门都关：不进任何算术（门红线）
+	if (camera.frameYaw == 0.0f && camera.frameDolly == 0.0 && camera.frameDollyAmplitude == 0.0)
+		return;  // 三扇门都关：不进任何算术（门红线）
 	const uint32_t indexBefore = camera.yawFrameIndex;
 	camera.yawFrameIndex += 1u;  // 先加后用（约定见 applyFrameDrivenYaw 的 indexBefore）
 	applyFrameDrivenYaw(camera, indexBefore);

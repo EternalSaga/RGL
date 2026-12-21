@@ -49,8 +49,8 @@ namespace RGL {
 		{"g_bloomBlurred", 1, true, true},
 	}};
 
-	// bloom_prefilter.comp.slang（11 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 11> kComputeBindings_bloom_prefilter_comp_slang{{
+	// bloom_prefilter.comp.slang（13 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 13> kComputeBindings_bloom_prefilter_comp_slang{{
 		{"g_sceneColor", 0, false, true},
 		{"g_bloomPrefiltered", 1, true, true},
 		{"sceneHeader", 22, false, false},
@@ -62,10 +62,12 @@ namespace RGL {
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// cull.comp.slang（17 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 17> kComputeBindings_cull_comp_slang{{
+	// cull.comp.slang（19 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 19> kComputeBindings_cull_comp_slang{{
 		{"cullTable", 0, false, true},
 		{"sequences", 2, true, true},
 		{"countBuf", 4, true, true},
@@ -83,6 +85,8 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 		{"objectMaterialExtTable", 54, false, true},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
 	// env_prefilter.comp.slang（3 个 descriptor-table-slot 参数）
@@ -118,8 +122,8 @@ namespace RGL {
 		{"primed", 3, true, true},
 	}};
 
-	// meshlet_cull.comp.slang（17 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 17> kComputeBindings_meshlet_cull_comp_slang{{
+	// meshlet_cull.comp.slang（19 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 19> kComputeBindings_meshlet_cull_comp_slang{{
 		{"cullItems", 0, false, true},
 		{"clusters", 1, false, true},
 		{"clusterVisible", 4, true, true},
@@ -137,6 +141,8 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 		{"objectMaterialExtTable", 54, false, true},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
 	// mip_gen.comp.slang（3 个 descriptor-table-slot 参数）
@@ -146,8 +152,25 @@ namespace RGL {
 		{"linearSampler", 2, false, false},
 	}};
 
-	// restir_init.comp.slang（26 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 26> kComputeBindings_restir_init_comp_slang{{
+	// point_evssm_moments.comp.slang（13 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 13> kComputeBindings_point_evssm_moments_comp_slang{{
+		{"pointEvssmDepth", 0, false, true},
+		{"pointEvssmMomentsMip0", 1, true, true},
+		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
+	}};
+
+	// restir_init.comp.slang（28 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 28> kComputeBindings_restir_init_comp_slang{{
 		{"g_tlas", 0, false, true},
 		{"g_colors", 1, false, true},
 		{"g_skyCells", 2, false, true},
@@ -174,10 +197,12 @@ namespace RGL {
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// restir_resolve.comp.slang（26 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 26> kComputeBindings_restir_resolve_comp_slang{{
+	// restir_resolve.comp.slang（28 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 28> kComputeBindings_restir_resolve_comp_slang{{
 		{"g_depth", 0, false, true},
 		{"g_reservoir0", 1, false, true},
 		{"g_reservoir1", 2, false, true},
@@ -204,10 +229,12 @@ namespace RGL {
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// restir_spatial.comp.slang（23 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 23> kComputeBindings_restir_spatial_comp_slang{{
+	// restir_spatial.comp.slang（25 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 25> kComputeBindings_restir_spatial_comp_slang{{
 		{"g_depth", 0, false, true},
 		{"g_normal", 1, false, true},
 		{"g_src0", 2, false, true},
@@ -231,10 +258,12 @@ namespace RGL {
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// restir_temporal.comp.slang（28 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 28> kComputeBindings_restir_temporal_comp_slang{{
+	// restir_temporal.comp.slang（30 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 30> kComputeBindings_restir_temporal_comp_slang{{
 		{"g_depth", 0, false, true},
 		{"g_normal", 1, false, true},
 		{"g_cur0", 2, false, true},
@@ -263,10 +292,12 @@ namespace RGL {
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// rtgi_atrous.comp.slang（17 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 17> kComputeBindings_rtgi_atrous_comp_slang{{
+	// rtgi_atrous.comp.slang（19 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 19> kComputeBindings_rtgi_atrous_comp_slang{{
 		{"g_m1", 0, false, true},
 		{"g_m2", 1, false, true},
 		{"g_depth", 2, false, true},
@@ -284,10 +315,12 @@ namespace RGL {
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// rtgi_denoise_pack.comp.slang（21 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 21> kComputeBindings_rtgi_denoise_pack_comp_slang{{
+	// rtgi_denoise_pack.comp.slang（23 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 23> kComputeBindings_rtgi_denoise_pack_comp_slang{{
 		{"g_fixed", 0, false, true},
 		{"g_depth", 1, false, true},
 		{"g_normal", 2, false, true},
@@ -309,6 +342,8 @@ namespace RGL {
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
 	// rtgi_denoise_temporal.comp.slang（15 个 descriptor-table-slot 参数）
@@ -338,8 +373,8 @@ namespace RGL {
 		{"g_metalrough", 4, false, true},
 	}};
 
-	// rtgi_di_final.comp.slang（21 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 21> kComputeBindings_rtgi_di_final_comp_slang{{
+	// rtgi_di_final.comp.slang（28 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 28> kComputeBindings_rtgi_di_final_comp_slang{{
 		{"g_res0", 0, false, true},
 		{"g_res1", 1, false, true},
 		{"g_depth", 2, false, true},
@@ -351,6 +386,11 @@ namespace RGL {
 		{"g_tlas", 8, false, true},
 		{"g_shadeRes0", 9, true, true},
 		{"g_shadeRes1", 10, true, true},
+		{"g_histOut", 11, false, true},
+		{"g_histSurf0", 12, false, true},
+		{"g_histSurf1", 13, false, true},
+		{"pointEvssmMoments", 15, false, true},
+		{"pointEvssmSampler", 16, false, false},
 		{"sceneHeader", 22, false, false},
 		{"lightArray", 24, false, true},
 		{"sceneIrradiance", 27, false, false},
@@ -361,10 +401,12 @@ namespace RGL {
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// rtgi_di_initial.comp.slang（20 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 20> kComputeBindings_rtgi_di_initial_comp_slang{{
+	// rtgi_di_initial.comp.slang（22 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 22> kComputeBindings_rtgi_di_initial_comp_slang{{
 		{"g_depth", 0, false, true},
 		{"g_normal", 1, false, true},
 		{"g_albedo", 2, false, true},
@@ -385,10 +427,12 @@ namespace RGL {
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// rtgi_di_spatial.comp.slang（21 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 21> kComputeBindings_rtgi_di_spatial_comp_slang{{
+	// rtgi_di_spatial.comp.slang（23 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 23> kComputeBindings_rtgi_di_spatial_comp_slang{{
 		{"g_src0", 0, false, true},
 		{"g_src1", 1, false, true},
 		{"g_depth", 2, false, true},
@@ -410,10 +454,12 @@ namespace RGL {
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// rtgi_di_temporal.comp.slang（25 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 25> kComputeBindings_rtgi_di_temporal_comp_slang{{
+	// rtgi_di_temporal.comp.slang（27 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 27> kComputeBindings_rtgi_di_temporal_comp_slang{{
 		{"g_curRes0", 0, false, true},
 		{"g_curRes1", 1, false, true},
 		{"g_histRes0", 2, false, true},
@@ -439,6 +485,8 @@ namespace RGL {
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
 	// rtgi_emissive_probe.comp.slang（4 个 descriptor-table-slot 参数）
@@ -456,8 +504,8 @@ namespace RGL {
 		{"g_hits", 2, true, true},
 	}};
 
-	// rtgi_probe_grid.comp.slang（26 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 26> kComputeBindings_rtgi_probe_grid_comp_slang{{
+	// rtgi_probe_grid.comp.slang（28 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 28> kComputeBindings_rtgi_probe_grid_comp_slang{{
 		{"g_tlas", 0, false, true},
 		{"g_rays", 1, false, true},
 		{"g_colors", 2, false, true},
@@ -484,6 +532,8 @@ namespace RGL {
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
 	// rtgi_surface_probe.comp.slang（4 个 descriptor-table-slot 参数）
@@ -494,8 +544,8 @@ namespace RGL {
 		{"g_hits", 3, true, true},
 	}};
 
-	// rtgi_upsample.comp.slang（14 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 14> kComputeBindings_rtgi_upsample_comp_slang{{
+	// rtgi_upsample.comp.slang（16 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 16> kComputeBindings_rtgi_upsample_comp_slang{{
 		{"g_diffuse", 0, false, true},
 		{"g_depth", 1, false, true},
 		{"g_normal", 2, false, true},
@@ -510,6 +560,8 @@ namespace RGL {
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
 	// stream_fanout.comp.slang（3 个 descriptor-table-slot 参数）
@@ -525,8 +577,8 @@ namespace RGL {
 		{"g_transmissionColor", 1, true, true},
 	}};
 
-	// water.comp.slang（17 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 17> kComputeBindings_water_comp_slang{{
+	// water.comp.slang（19 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 19> kComputeBindings_water_comp_slang{{
 		{"g_sceneColor", 0, false, true},
 		{"g_depth", 1, false, true},
 		{"g_waterOut", 2, true, true},
@@ -544,6 +596,8 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 		{"sceneWater", 53, false, false},
 		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
 	}};
 
 	// 一张表 = shader 文件名（basename，与 SPV 同名只差后缀）+ 它的 binding 表。
@@ -554,7 +608,7 @@ namespace RGL {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 31> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 32> kComputeBindingTables{{
 		{"bloom_apply.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_apply_comp_slang)},
 		{"bloom_blur.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_blur_comp_slang)},
 		{"bloom_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_prefilter_comp_slang)},
@@ -566,6 +620,7 @@ namespace RGL {
 		{"izb_prime.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_izb_prime_comp_slang)},
 		{"meshlet_cull.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_meshlet_cull_comp_slang)},
 		{"mip_gen.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_mip_gen_comp_slang)},
+		{"point_evssm_moments.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_point_evssm_moments_comp_slang)},
 		{"restir_init.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_restir_init_comp_slang)},
 		{"restir_resolve.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_restir_resolve_comp_slang)},
 		{"restir_spatial.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_restir_spatial_comp_slang)},

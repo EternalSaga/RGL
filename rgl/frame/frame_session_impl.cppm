@@ -110,6 +110,10 @@ std::expected<FrameSession::FrameStart, Error> FrameSession::beginFrame() {
 	// fence 永不信号 → 返回 eErrorDeviceLost/Reset（非无限自旋，报错退出帧循环）
 	// DIAG（diagnostics.lua no_present）：不 present → presentFence 永不 signal，只等 inFlight
 	// （surface-less 也走这条：构造期已把 noPresent 置真，理由 = 没有 present 消费它）
+	// 🔴 **这里只 wait、不 reset**：reset 挪到 acquire 成功之后。acquire 100ms 超时返回
+	// skipped（或 out-of-date 返回 recreated）时本帧不提交，没有任何人 signal 这个 fence；
+	// 若在 acquire 前就 reset，下一帧 beginFrame 会永远等它（Intel ANV Wayland 首轮
+	// swapchain 图像全占满时实测：acquire 超时 → 下一帧卡死）。
 	{
 		auto z = zone("fenceWait");
 		const vk::Result waitResult = noPresent
@@ -124,11 +128,6 @@ std::expected<FrameSession::FrameStart, Error> FrameSession::beginFrame() {
 				frame, vk::to_string(waitResult));
 			return std::unexpected(Error{ErrorCode::DeviceLost,
 				fmt::format("frame fence wait failed: {}", vk::to_string(waitResult))});
-		}
-		if (noPresent) {
-			dev.resetFences({*inFlightFences[currentFrame]});
-		} else {
-			dev.resetFences({*inFlightFences[currentFrame], *presentFences[currentFrame]});
 		}
 	}
 
@@ -147,7 +146,13 @@ std::expected<FrameSession::FrameStart, Error> FrameSession::beginFrame() {
 			return *start;
 
 		// ③ 开始录制：reset() 清除上一次录制状态（command buffer 每帧重用，
-		// 重新录制前必须 reset）
+		// 重新录制前必须 reset）。fence 也必须在此（acquire 成功 = 本帧一定会 submit
+		// 并重新 signal 它）才 reset，见 ① 的头注。
+		if (noPresent) {
+			dev.resetFences({*inFlightFences[currentFrame]});
+		} else {
+			dev.resetFences({*inFlightFences[currentFrame], *presentFences[currentFrame]});
+		}
 		commandBuffers[currentFrame].reset();
 		// 默认 begin flags（非 one-time、非 secondary）：可多次提交
 		commandBuffers[currentFrame].begin(

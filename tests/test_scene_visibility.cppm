@@ -203,6 +203,96 @@ TEST_CASE("point_shadow shader：FORCE_NO_OPAQUE 用 ray flag 0x2（错写成几
 	CHECK(src.find("emisLuma > kPointSelfEmissionLumaThreshold") != std::string::npos);
 }
 
+TEST_CASE("point_shadow 策略变体：RT 多 SSP 走共享几何，旧 8 射线分支原样保留") {
+	std::ifstream in(std::string{RGL_SHADER_SRC_DIR} + "/point_shadow.frag.slang");
+	REQUIRE(in.is_open());
+	const std::string src{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+	std::ifstream rtIn(std::string{RGL_SHADER_SRC_DIR} + "/point_shadow_rt.slang");
+	REQUIRE(rtIn.is_open());
+	const std::string rt{std::istreambuf_iterator<char>(rtIn), std::istreambuf_iterator<char>()};
+
+	// 旧档路径原样保留（原版 SPV 的构造性锚）：固定 8 条 + 黄金角 + 原调用点。
+	CHECK(src.find("static const uint kSoftPointRays = 8u;") != std::string::npos);
+	CHECK(src.find("static const float kGoldenAngle = 2.39996323;") != std::string::npos);
+	CHECK(src.find("const float vis = pointLightVisibility(readGpuLight(i), P, N, P_rt);")
+		!= std::string::npos);
+
+	// 策略变体：编译期门 + 共享决策/几何/EVSSM 采样（每灯传下标、视深与像素坐标）。
+	CHECK(src.find("#ifdef POINT_SHADOW_POLICY") != std::string::npos);
+	CHECK(src.find("import point_shadow_policy;") != std::string::npos);
+	CHECK(src.find("import point_shadow_rt;") != std::string::npos);
+	CHECK(src.find("import point_shadow_evssm;") != std::string::npos);
+	CHECK(src.find("const float viewDepth = sceneViewDepth(P);") != std::string::npos);
+	CHECK(src.find("pointShadowBackendForLight(lightIndex, viewDepth)") != std::string::npos);
+	CHECK(src.find("pointShadowSspForLight(lightIndex)") != std::string::npos);
+	CHECK(src.find("pointShadowRtConeDirection(L, tanTheta, s, ssp, rotation)")
+		!= std::string::npos);
+	// I2 Phase 3c：EVSSM 腿 = 可用性查询 + 共享采样器；未入图集回退单射线（不静默丢灯）。
+	CHECK(src.find("kPointShadowBackendEvssm") != std::string::npos);
+	CHECK(src.find("pointShadowEvssmLightAvailable(lightIndex)") != std::string::npos);
+	CHECK(src.find("samplePointEvssm(lightIndex, P, N, pixel)") != std::string::npos);
+	CHECK(src.find("TODO(Phase 3)") == std::string::npos);
+	// 像素坐标是两种旋转的唯一来源（不再另传种子）。
+	CHECK(src.find("pointShadowRtRotation(pointShadowRtPixelSeed(pixel))") != std::string::npos);
+
+	// 共享几何 = 纯函数（无 binding/push/帧号 ⟹ 同输入同输出）。
+	CHECK(rt.find("[[vk::binding") == std::string::npos);
+	CHECK(rt.find("frameIndex") == std::string::npos);
+	CHECK(rt.find("kPointShadowRtGoldenAngle = 2.39996323") != std::string::npos);
+	CHECK(rt.find("sinTheta = min(radius / max(dist, 1e-4), 0.999)") != std::string::npos);
+	CHECK(rt.find("sqrt((float(s) + 0.5) / float(max(ssp, 1u)))") != std::string::npos);
+	CHECK(rt.find("rotation + float(s) * kPointShadowRtGoldenAngle") != std::string::npos);
+}
+
+TEST_CASE("point_shadow_evssm 采样器：绑定面 / 可用性 / 面序 / 线性化 / 镜像常数出处") {
+	std::ifstream in(std::string{RGL_SHADER_SRC_DIR} + "/point_shadow_evssm.slang");
+	REQUIRE(in.is_open());
+	const std::string src{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+	// 绑定面：15 = 全 mip 矩图（Texture2D，可过滤），16 = 线性 clamp sampler。号 = 两个消费者
+	// （point_shadow.frag / rtgi_di_final.comp）的绑定面注释同一个。
+	CHECK(src.find("[[vk::binding(15, 0)]] Texture2D<float4> pointEvssmMoments;")
+		!= std::string::npos);
+	CHECK(src.find("[[vk::binding(16, 0)]] SamplerState pointEvssmSampler;")
+		!= std::string::npos);
+	// 依赖只经 import：几何/种子来自 point_shadow_rt，face 块与策略块来自 scene（不抄第二份）。
+	CHECK(src.find("import scene;") != std::string::npos);
+	CHECK(src.find("import point_shadow_rt;") != std::string::npos);
+	// 可用性 = 下标容量 + tileBase >= 0 + 该槽 selected；三条件缺一都会静默采到未初始化 tile。
+	CHECK(src.find("lightIndex >= kPointEvssmLightIndexCapacity") != std::string::npos);
+	CHECK(src.find("readPointShadowLightTileBase(lightIndex)") != std::string::npos);
+	CHECK(src.find("readPointShadowLightParams(slot).w > 0.5") != std::string::npos);
+	// 读取面全部走 scene 访问器（不手写 binding 74 的字段下标）。
+	for (std::string_view accessor : {"readPointShadowLightPositionRange(slot)",
+	         "readPointShadowLightAtlas(slot)", "readPointShadowFaceNearRange(faceSlot)",
+	         "readPointShadowFaceViewProj(faceSlot)"})
+		CHECK(src.find(accessor) != std::string::npos);
+	// 面序与 pointEvssmFaceViewProj 的约定逐支一致（0 +X / 1 −X / 2 +Y / 3 −Y / 4 +Z / 5 −Z），
+	// 并列按 x → y → z 固定顺序（确定性）。
+	CHECK(src.find("return v.x >= 0.0 ? 0u : 1u;") != std::string::npos);
+	CHECK(src.find("return v.y >= 0.0 ? 2u : 3u;") != std::string::npos);
+	CHECK(src.find("return v.z >= 0.0 ? 4u : 5u;") != std::string::npos);
+	CHECK(src.find("a.x >= a.y && a.x >= a.z") != std::string::npos);
+	// 透视深度线性化与 point_evssm_moments.comp 同式（RH-ZO）。
+	CHECK(src.find("n * f / max(f - d * (f - n), 1e-6)") != std::string::npos);
+	// 镜像常数与出处：法线外推 = kShadowNormalOffsetScale，深度偏置 = kShadowDepthBiasWorld。
+	CHECK(src.find("kPointEvssmNormalOffsetScale = 1.5") != std::string::npos);
+	CHECK(src.find("kPointEvssmDepthBiasMeters = 0.0058543543") != std::string::npos);
+	CHECK(src.find("kShadowNormalOffsetScale") != std::string::npos);
+	CHECK(src.find("kShadowDepthBiasWorld") != std::string::npos);
+	// 评估常数与 shadow.slang 同值（LBR / 方差地板），并注明同源。
+	CHECK(src.find("kEvssmLbr = 0.1") != std::string::npos);
+	CHECK(src.find("kEvssmEpsilon = 0.002") != std::string::npos);
+	// 半影 soft clamp、5 抽头 quincunx、逐抽头评估后平均（同 shadow.slang 的结构）。
+	CHECK(src.find("maxPenumbra + 1.0 - exp(-(penumbraTexels - maxPenumbra))")
+		!= std::string::npos);
+	CHECK(src.find("pointEvssmEvaluate(c4") != std::string::npos);
+	CHECK(src.find("litSum / 5.0") != std::string::npos);
+	// 策略值只从块里读（不写死搜索半径/半影上限/指数）。
+	CHECK(src.find("policy.evssm.x") != std::string::npos);
+	CHECK(src.find("policy.evssm.y") != std::string::npos);
+	CHECK(src.find("policy.rt.w") != std::string::npos);
+}
+
 TEST_CASE("MeshAsset::visibility 载体往返 + 隐藏组资产仍进入阴影 caster 收集（通道分离）") {
 	AssetTable table;
 	const auto meta = ceilingMeta();

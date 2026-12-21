@@ -13,7 +13,7 @@
  * registry 的 `RenderExtent`**（与投影/抖动同一个渲染网格口径），由 `renderListSystem` 每帧
  * 填进 `SceneFrameData`；shader 里没有第二份分辨率常量。
  *
- * 基址 = 材质扩展表末端 1266240 按 `kSceneRegionAlign`（256）取整 → **1266432**。
+ * 基址 = 材质扩展表末端 1265472 按 `kSceneRegionAlign`（256）取整 → **1265664**。
  * `scene_data.cppm` 里有一条 `static_assert` 把它与
  * `alignUp(kSceneDataObjectMaterialExtOffset + kSceneDataObjectMaterialExtBytes, kSceneRegionAlign)`
  * 相连，前区任一容量改动都会同时红。

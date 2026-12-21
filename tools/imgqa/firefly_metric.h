@@ -92,6 +92,7 @@ enum class FireflyMaterialClass : int {
 /// 一个材质格的名字（打印/JSON 用）。
 [[nodiscard]] const char* fireflyMaterialClassName(FireflyMaterialClass c);
 
+
 /// 量具定义参数（默认值 = 交付口径；单测可改窗口/支持数等合成尺度）。
 struct FireflyParams {
     int windowRadius = 8;          ///< 局部邻域半径（像素；窗 = (2r+1)²）
@@ -103,6 +104,12 @@ struct FireflyParams {
     double ssrRoughCutoff = 0.40;  ///< 光滑域/粗糙域分界（同 SsrTuning::roughCutoff 默认）
     double facingNoV = 0.5;        ///< 法线朝向分列：n·v ≥ 本值 = facing
 };
+
+
+/// G-buffer 材质格分类（材质类 tag × GGX 光滑/粗糙域 × 金属档）；firefly 与
+/// `motion-noise` 共用这一份，避免两条访问路径各抄一遍阈值。
+[[nodiscard]] FireflyMaterialClass fireflyClassOf(uint8_t materialClass, double metal,
+    double rough, const FireflyParams& params = {});
 
 /// 一帧的 G-buffer / 线性 luma 视图（全部同尺寸 CV_32FC1/3/1 或 8U，由命令层解码好）。
 struct FireflyViews {

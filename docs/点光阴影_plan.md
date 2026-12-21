@@ -1,5 +1,11 @@
 # 前向点光阴影（每点光可见性射线）
 
+> **2026-12-21 I2 已落地（用户裁决双后端）**：`point_shadows` 扩为
+> `"off"/"rt"/"rt_ssp"/"evssm"/"hybrid"`；`rt_ssp`（多 SSP 光追）与 `evssm`（点光立方体面 EVSSM）
+> 两个后端独立可启用，`hybrid` 默认 preset 按 `PointShadowPolicy` 视深分层（近 `rt_ssp` / 远
+> `evssm`），近远/阈值/SSP/图集预算/per-light 覆盖均是可配置数据、编辑器可覆盖而非引擎写死。
+> 旧 `"off"/"rt"` 原版 SPV 与行为逐位不变；计划与实测读数 → `docs/I2_混合阴影_plan.md` §8。
+>
 > **2026-12-19 P2-I I1 更新（运行期容量）**：本 pass 的可见度已从单张 RGBA8（4 通道 / 旧槽 1..3）
 > 改为按灯数伸缩的 `PointShadowWord` storage buffer（binding 63）：每像素 `words = ceil(lightCount/4)`
 > 个 uint，每 uint 打包 4 盏灯（8-bit/灯）。`light.frag` / `transparent.frag` 的 `shadeLights`
@@ -139,3 +145,23 @@ P2b 起以 `VK_RAY_FLAG_FORCE_NO_OPAQUE = 0x2` 走 non-opaque candidate 循环�
 - **残留**：软点光阴影模型仍为 `radius > 0` 固定 8 条圆盘射线 / `radius = 0` 单条硬影（I2 待选型）；
   旧 RGBA8 附件与采样槽 descriptor 映射保留兼容；极值灯数/窗口 resize 未做手工验收；性能未作硬门槛
   （用户 2026-12-19：可部分 DI 烘焙/部分实时，需为非光追光照模型留扩展位）。
+
+## 8. I2 双后端落地与读数（2026-12-21）
+
+- 配置/策略：`point_shadows` 五档；`point_shadow_policy` 含 `backend_near/backend_far`（`off`/`rt_ssp`/
+  `evssm`）、`layer_metric="view_depth"`、`near_distance`、`near_ssp`、`evssm_max_lights`（≤8）、
+  `evssm_face_resolution`、`evssm_exponent/search_radius/max_penumbra`、`overrides[]`（per-light）；
+  GPU 侧 `PointShadowPolicyBlock`（binding 73）与 `PointShadowFaceBlock`（binding 74）走 scene data
+  类型化尾区，共享决策函数 `point_shadow_policy.slang`。
+- RT 多 SSP：前向/透明 `point_shadow.frag_POINT_SHADOW_POLICY.spv` 与 DI
+  `rtgi_di_final.comp_POINT_SHADOW_POLICY.spv` 在灯锥内平均 `near_ssp` 条确定性低差异射线（`radius=0`
+  单射线）；DI 可见度仍乘进 `currentO` 后走既有 `rtgi_di_out` EMA，不改 reservoir/target/PDF。
+- 点光 EVSSM：每选中灯 6 面 D32 深度图集（`PointEvssmShadow`，图内 pass 前录）→
+  `point_evssm_moments.comp` 透视线性距离矩 + 复用 `evssm_downsample.comp` mip 链 → 共享
+  `point_shadow_evssm.slang` 做面选择、mip blocker 搜索、policy 半影 soft clamp 与 5 抽头 ELVSM；
+  未入图集灯（预算外/场景下标≥32）回退 RT 单射线，不静默丢灯。transmission/体积透射在远景按
+  EVSSM 深度图近似；`evssm` 档当前临时仍需 RT/TLAS（策略 SPV 共享，后续可拆独立非 RT SPV）。
+- 验收读数：B50 1280×720 夜景五档冒烟全 PASS `errors=0`；策略覆盖（全 RT/全 EVSSM/阈值 0/阈值大/
+  8 灯预算）只改配置即按预期切换；`imgqa motion-noise` 水井 FOCUS `swingMean/p95`：`rt` 0.00438/
+  0.01589，`rt_ssp` 0.00299/0.01130，`evssm` 0.00430/0.01567，`hybrid` 0.00299/0.01132（均不劣于
+  基线）；旧 `off`/`rt` 原版 SPV sha256 不变。完整矩阵/像素差读数 → `docs/I2_混合阴影_plan.md` §8.2。

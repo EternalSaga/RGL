@@ -83,6 +83,13 @@ void addIntentSlots(RgFeatureCatalog& catalog) {
 			.choices = {
 				RgIntentChoice{.choice = "off", .implementations = {"point_shadows.off"}},
 				RgIntentChoice{.choice = "ray", .implementations = {"point_shadows.rt"}},
+				// I2 Phase 1c：旧两档名字逐位不变（ray = 旧 RT 兼容锚）；新三档各自点名实现。
+				// evssm/hybrid 的 EVSSM 附件/pass 在 Phase 3 才接，本阶段三者共用 point_shadow pass。
+				RgIntentChoice{.choice = "rt_ssp",
+					.implementations = {"point_shadows.rt_ssp"}},
+				RgIntentChoice{.choice = "evssm", .implementations = {"point_shadows.evssm"}},
+				RgIntentChoice{.choice = "hybrid",
+					.implementations = {"point_shadows.hybrid"}},
 			},
 			.defaultChoice = "off",
 		},
@@ -105,7 +112,8 @@ void addImplementationSlots(RgFeatureCatalog& catalog) {
 			.alternatives = {"contact_shadow.off", "contact_shadow.ss", "contact_shadow.rt"},
 			.defaultAlternative = "contact_shadow.off"},
 		RgImplementationSlot{.id = "point_shadows",
-			.alternatives = {"point_shadows.off", "point_shadows.rt"},
+			.alternatives = {"point_shadows.off", "point_shadows.rt",
+				"point_shadows.rt_ssp", "point_shadows.evssm", "point_shadows.hybrid"},
 			.defaultAlternative = "point_shadows.off"},
 	};
 }
@@ -218,6 +226,32 @@ void addShadowVisibilityImplementations(RgFeatureCatalog& catalog) {
 	catalog.implementations.push_back(RgImplementationDesc{.id = "point_shadows.off",
 		.implementationSlot = "point_shadows", .switchCost = RgSwitchCost::hot});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "point_shadows.rt",
+		.implementationSlot = "point_shadows", .switchCost = RgSwitchCost::graph,
+		.requiresCapabilities = {RgCapabilityKey::rayTracing,
+			RgCapabilityKey::accelerationStructure},
+		.providesPasses = {"point_shadow"}, .providesAttachments = {"point_shadow"},
+		.requiresResidency = {RgResidencyKey::pointShadow, RgResidencyKey::tlas}});
+	// I2 Phase 1c：RT 多 SSP 后端（采样在 Phase 2 接）。图面与 rt 完全相同（同一条
+	// point_shadow pass / 附件 / 常驻），差别只在 SPV 采样数与策略块。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "point_shadows.rt_ssp",
+		.implementationSlot = "point_shadows", .switchCost = RgSwitchCost::graph,
+		.requiresCapabilities = {RgCapabilityKey::rayTracing,
+			RgCapabilityKey::accelerationStructure},
+		.providesPasses = {"point_shadow"}, .providesAttachments = {"point_shadow"},
+		.requiresResidency = {RgResidencyKey::pointShadow, RgResidencyKey::tlas}});
+	// I2 Phase 1c：EVSSM 点光后端（图/采样在 Phase 3 接）。本阶段仍要求 RT 能力 + TLAS：
+	// 共用的 point_shadow SPV 目前含 RayQuery，没有 TLAS 就跑不起来。TODO(I2 Phase 3)：
+	// EVSSM 的 SPV 从 point_shadow.frag 拆出、不再含 RayQuery 之后，删掉这里的
+	// rayTracing / accelerationStructure 能力门与 tlas 常驻要求（EVSSM 不需要 TLAS）。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "point_shadows.evssm",
+		.implementationSlot = "point_shadows", .switchCost = RgSwitchCost::graph,
+		.requiresCapabilities = {RgCapabilityKey::rayTracing,
+			RgCapabilityKey::accelerationStructure},
+		.providesPasses = {"point_shadow"}, .providesAttachments = {"point_shadow"},
+		.requiresResidency = {RgResidencyKey::pointShadow, RgResidencyKey::tlas}});
+	// I2 Phase 1c：hybrid preset（近 RT 多 SSP / 远 EVSSM）。近层要 RT ⟹ 能力/常驻同 rt；
+	// 远景 EVSSM 层在 Phase 3 接。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "point_shadows.hybrid",
 		.implementationSlot = "point_shadows", .switchCost = RgSwitchCost::graph,
 		.requiresCapabilities = {RgCapabilityKey::rayTracing,
 			RgCapabilityKey::accelerationStructure},
@@ -553,6 +587,11 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	switch (shadow.pointShadows) {
 		case PointShadowMode::off: intent("point_shadows", "off"); break;
 		case PointShadowMode::rt: intent("point_shadows", "ray"); break;
+		// I2 Phase 1c：新三档各有自己的意图名；evssm/hybrid 的 EVSSM 附件/pass 在 Phase 3 接，
+		// 在那之前它们的 plan 仍落共用的 point_shadow pass（有影胜过静默无影）。
+		case PointShadowMode::rtSsp: intent("point_shadows", "rt_ssp"); break;
+		case PointShadowMode::evssm: intent("point_shadows", "evssm"); break;
+		case PointShadowMode::hybrid: intent("point_shadows", "hybrid"); break;
 	}
 
 	feature("ssr", runtime.ssrEnabled);

@@ -376,7 +376,11 @@ GraphFlags flagsFromApplied(const std::vector<std::string>& applied) {
 	};
 	return GraphFlags{.rtgiTrace = has("gi.realtime"), .rtgiDi = has("rtgi.di"),
 		.rtao = has("ao.rtao"), .contact = has("contact_shadow.ss") || has("contact_shadow.rt"),
-		.point = has("point_shadows.rt"), .ssr = has("ssr"), .velocity = has("velocity"),
+		// I2 Phase 1c：四档非 off 的点光阴影实现共用同一条 point_shadow pass / 资源；
+		// 只认旧 id 会让新档「pass 落了图、应用侧却没建 RT/绑定」。
+		.point = has("point_shadows.rt") || has("point_shadows.rt_ssp")
+			|| has("point_shadows.evssm") || has("point_shadows.hybrid"),
+		.ssr = has("ssr"), .velocity = has("velocity"),
 		.taa = has("aa.taa"), .aoApply = has("ao_apply"), .water = has("water"),
 		.transmission = has("material.transmission"), .bloom = has("bloom")};
 }

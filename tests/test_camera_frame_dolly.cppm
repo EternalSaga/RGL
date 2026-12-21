@@ -307,4 +307,48 @@ TEST_CASE("camera_frame_dolly：trackball 沿 normalize(target−position) 推�
 	CHECK(deg.camera.position.y == 2.0);
 }
 
+TEST_CASE("camera_frame_dolly：往返推拉门（正弦闭式、零点/周期、与 dt 无关、朝向不变）") {
+	// 闭式：amp·sin(2π·i/P)；帧 0 返回 0；周期 P 处同相位；amp=0/period≤0 为门关。
+	constexpr double kAmp = 0.5;
+	constexpr double kPeriod = 16.0;
+	CHECK(frameDrivenCameraDollyOsc(kAmp, kPeriod, 0u) == 0.0);
+	testing::expectNear(frameDrivenCameraDollyOsc(kAmp, kPeriod, 8u), 0.0, 1e-12, 1e-12);
+	CHECK(frameDrivenCameraDollyOsc(kAmp, kPeriod, 4u) > 0.0);
+	CHECK(frameDrivenCameraDollyOsc(kAmp, kPeriod, 12u) < 0.0);
+	CHECK(frameDrivenCameraDollyOsc(0.0, kPeriod, 4u) == 0.0);
+	CHECK(frameDrivenCameraDollyOsc(kAmp, 0.0, 4u) == 0.0);
+	testing::expectNear(frameDrivenCameraDollyOsc(kAmp, kPeriod, 1u),
+		kAmp * std::sin(2.0 * 3.14159265358979323846 / kPeriod), 1e-12);
+	testing::expectNear(frameDrivenCameraDollyOsc(kAmp, kPeriod, 1u),
+		frameDrivenCameraDollyOsc(kAmp, kPeriod, 17u), 1e-12);
+	// system 推进：position/target 同步平移、朝向逐位不变、与 dt 无关、周期后回原位。
+	DollyRig a;
+	DollyRig b;
+	for (auto* rig : { &a, &b }) {
+		setupFpsOnOrigin(rig->camera, 0.0);
+		rig->camera.frameDollyAmplitude = kAmp;
+		rig->camera.frameDollyPeriod = kPeriod;
+	}
+	const glm::dvec3 pos0 = a.camera.position;
+	const glm::dvec3 aim0 = a.camera.target - a.camera.position;
+	a.frame(0.016f);
+	b.frame(0.5f);
+	CHECK(a.camera.position == b.camera.position);
+	CHECK(a.camera.target == b.camera.target);
+	CHECK(a.camera.target - a.camera.position == aim0);
+	CHECK(a.camera.position != pos0);  // 阳性锚点：首帧真的动了
+	CHECK(a.camera.frameDollyAmplitude == kAmp);
+	for (uint32_t i = 1; i < 16u; ++i)
+		a.frame(0.016f);
+	testing::expectNear(a.camera.position.z, pos0.z, 1e-12);  // 一周期回到基准（z 分量）
+	// 门关：amp=0 且线性 dolly=0 ⇒ 位置/计数器都不动。
+	DollyRig off;
+	setupFpsOnOrigin(off.camera, 0.0);
+	const glm::dvec3 offPos = off.camera.position;
+	for (uint32_t i = 0; i < 4u; ++i)
+		off.frame(0.016f);
+	CHECK(off.camera.position == offPos);
+	CHECK(off.camera.yawFrameIndex == 0u);
+}
+
 }  // namespace RGL

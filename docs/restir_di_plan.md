@@ -634,7 +634,35 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   ⟹ 透明物体丢点光，接透明段前别在 BLEND 场景开门）；面光/环境光/BRDF MIS 仍未接；
   前向点光本来就没有逐点可见性，DI 臂因此更暗、更物理；与 GI 初始样本的合一仍是下一步。
 
-### Stage 5b（下一步）：secondary surface shading 接 GI 初始样本
+### Stage 5b（已落地 2026-12-20）：DI 直出时域累积（动态噪点根治）
+
+- **症状**：夜景 + 11 灯 + DI 开、相机往返推拉，交付图（尤其中央水井井壁）有强烈动态噪点；
+  `di=false` 时 `imgqa motion-noise` 井壁 `swingMean` 仅 0.00063。
+- **根因三件**：① 单帧 `rtgi_di_out` 是单样本可见度（0/1 根射线），逐帧沸点；TAA 的 box5 硬
+  裁剪把大方差历史夹回当前帧，时域累积被短路。② 重投影用 `round(prevUv*extent)`（偏半像素 +
+  nearest）⟹ jitter 下历史在相邻纹素间硬跳，是把空间噪声重新注入时域平均。③ `updateDiLightBuffer`
+  比较的是相对渲染原点的 `GpuLight.position`：相机移动触发 RenderOrigin snap 时被误判成全部
+  灯整体平移，`diLightHistoryWeight()` 掉 0 ⟹ DI 历史每隔几帧清零。
+- **修法**：
+  · `rtgi_di_final` 新增直出 EMA（α=0.05，≈20 帧窗）：世界点经 `prevViewProj * motion`
+    重投影，历史 `rtgi_di_out_hist` 用 4 点双线性按有效纹素归一化取样；上一帧表面历史
+    `surf_hist0/1` 做表面匹配（法向点积 ≥ 0.9 + 视深相对差 ≤ 2%），不匹配/出画/首帧/RT
+    换代/灯身份 hash 变回退当前帧；无效样本当作 `currentO=0` 进 EMA（平均可见概率）；
+  · 图侧新增附件 `rtgi_di_out_hist`（history、无 storage）与帧末提交 `rtgi_di_commit_out`
+    （`rtgi_di_out` → `rtgi_di_out_hist`）；
+  · `updateDiLightBuffer` 增加 `renderOrigin` 入参，在 double 域比较「相对位置 + 原点」的世界
+    位移（`FrameDrawList::renderOrigin` 提供本帧原点）⟹ 原点 snap 不再误触发灯位移动；
+  · 顺带修 `rtgi_di_temporal` mode 2：上一帧面被挡（`diPrevFaceClear <= 0`）时**合并前
+    `return cur`**，不再把 `temporalP` 乘 0 导致选中被挡历史时整条 `weightSum` 为 0。
+- **实测（B50 / xe+ANV，`imgqa motion-noise`，1280×720 headless，0.5 m / 16 帧 / 4 cycles，
+  FOCUS 水井）**：基线 `swingMean 0.01699` / `p95 0.04790` / `relP95 0.7156` →
+  **0.00438 / 0.01589 / 0.2082**（mean −74%）；ALL `0.01536 / p95 0.05408` →
+  `0.00884 / 0.04169`。静态对照井壁 `swingMean 0.00209`（cycles=2）。α=0.03 对比：
+  井壁 mean 0.00372、p95 0.01558（尾部无改善、拖影风险更大，故保留 0.05）。
+- **验收**：`just reflect`、`just build`、`just test`（2065/2065）、图拓扑/哈希锚/Lua plan
+  等价测试同步更新。
+
+### Stage 5c（下一步）：secondary surface shading 接 GI 初始样本
 
 - 用 DI 对次级面的着色替换/补充 GI 的 K=4 余弦候选。
 - 验收：GI no-spatial 读数与初始样本质量对照；`docs/restir_standard_adoption.md` §6 的

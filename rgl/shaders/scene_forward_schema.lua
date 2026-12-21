@@ -65,6 +65,22 @@ return {
                 { name = "viewport", type = "vec4", offset = 0 },
             },
         },
+        -- I2 Phase 1b：点光阴影策略区（scene.slang PointShadowPolicyBlock，binding 73，
+        -- 区基址 = scene_data kSceneDataPointShadowPolicyOffset）。12×vec4 = 192B：
+        -- selection/rt/evssm/flags 各一 + overrides[8]（数组字段形态同 IrradianceBlock 的
+        -- vec4[9]）。字段语义与编码 → scene.slang 该 struct 注释；决策函数 →
+        -- point_shadow_policy.slang。
+        {
+            name = "PointShadowPolicyBlock",
+            stride = 192,
+            attributes = {
+                { name = "selection", type = "vec4",    offset = 0 },
+                { name = "rt",        type = "vec4",    offset = 16 },
+                { name = "evssm",     type = "vec4",    offset = 32 },
+                { name = "flags",     type = "vec4",    offset = 48 },
+                { name = "overrides", type = "vec4[8]", offset = 64 },
+            },
+        },
         -- 骨骼动画 B1a：per-object 蒙皮表条目（scene.slang ObjectSkin，表基址由
         -- scene_data.cppm kSceneDataObjectSkinOffset 承载，stride 16 = 4×uint），
         -- 容量 4096 + 1 毒化哨兵。本批零消费者（jointCount 恒 0），B1b 才接读取面。
@@ -165,6 +181,23 @@ return {
                 { name = "c1", type = "vec4", offset = 16 },
                 { name = "c2", type = "vec4", offset = 32 },
                 { name = "c3", type = "vec4", offset = 48 },
+            },
+        },
+        -- I2 Phase 3a：点光 EVSSM face 数据区（scene.slang PointShadowFaceBlock，binding 74，
+        -- 区基址 = scene_data_point_shadow kSceneDataPointShadowFaceOffset）。4352B =
+        -- 48×ObjectMatrix（3072）+ 48×vec4 nearRange（768）+ 4×8×vec4（灯位置/参数/图集/tile 映射）。
+        -- 固定容量：灯 8（kPointShadowEvssmMaxLights）/ 面 48 / 场景灯下标映射 32。
+        -- 依赖方向：排在 ObjectMatrix 之后（数组元素是契约 struct，发射顺序 = 本表书写顺序）。
+        {
+            name = "PointShadowFaceBlock",
+            stride = 4352,
+            attributes = {
+                { name = "viewProj",           type = "ObjectMatrix[48]", offset = 0 },
+                { name = "nearRange",          type = "vec4[48]",         offset = 3072 },
+                { name = "lightPositionRange", type = "vec4[8]",          offset = 3840 },
+                { name = "lightParams",        type = "vec4[8]",          offset = 3968 },
+                { name = "lightAtlas",         type = "vec4[8]",          offset = 4096 },
+                { name = "lightTileBase",      type = "vec4[8]",          offset = 4224 },
             },
         },
         -- 迁移批 2（§9.5 binding 27）：辐照度区类型化载体（scene.slang IrradianceBlock，
@@ -275,6 +308,24 @@ return {
         { name = "kMaterialClassVegetation", value = 1 },
         { name = "kMaterialClassLight",      value = 2 },
         { name = "kMaterialClassUnlit",      value = 3 },
+        -- I2 Phase 1b：点光阴影策略块的线上编码（scene.slang PointShadowPolicyBlock）。
+        -- shader 侧同名 `static const uint` 锚点住 point_shadow_policy.slang（对账面 3）；
+        -- C++ 侧由本段生成 scene_forward_types_generated 的 constexpr（映射函数与测试吃它）。
+        { name = "kPointShadowBackendOff",         value = 0 },
+        { name = "kPointShadowBackendRtSsp",       value = 1 },
+        { name = "kPointShadowBackendEvssm",       value = 2 },
+        { name = "kPointShadowLayerMetricViewDepth", value = 0 },
+        { name = "kPointShadowPolicyModeLegacy",   value = 0 },
+        { name = "kPointShadowPolicyModeRtSsp",    value = 1 },
+        { name = "kPointShadowPolicyModeEvssm",    value = 2 },
+        { name = "kPointShadowPolicyModeHybrid",   value = 3 },
+        { name = "kPointShadowOverrideCapacity",   value = 8 },
+        -- I2 Phase 3a：点光 EVSSM face 数据契约的固定容量（scene.slang PointShadowFaceBlock）。
+        -- C++ 侧 shadow_config::kPointShadowEvssmMaxLights 与之同值（配置上限校验读那份）。
+        { name = "kPointShadowEvssmMaxLights",         value = 8 },
+        { name = "kPointShadowEvssmFaceCapacity",      value = 48 },
+        { name = "kPointShadowEvssmLightIndexCapacity", value = 32 },
+        { name = "kPointShadowEvssmFaceCount",         value = 6 },
     },
     enums = {
         { name = "MaterialClass", cases = {

@@ -80,6 +80,10 @@ return {
     --    同样的 px/帧。旧档 0.002 对应现在的 0.2（**不是"改错了要重调"**，是同一档换了尺子）。
     frame_dolly = 0.0,
     -- frame_dolly = 0.2,  -- 20 cm/帧 = 肉眼最明显的档（示例，别放开：见上面锚点那条约束）
+    -- 帧驱动**往返**推拉（诊断激励门，默认 0 = 关）：amplitude·sin(2π·帧号/period)，与
+    -- frame_dolly 互斥。用于动态噪点量具（快速前后推拉、周期回同一机位）。
+    frame_dolly_amplitude = 0.0,
+    frame_dolly_period = 16.0,
 
     trackball = {
         -- 判定 = **角度量（rad/px），无量纲于世界尺度 ⟹ 不动**

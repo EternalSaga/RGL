@@ -309,8 +309,8 @@ static_assert(alignUp(kSceneDataRtgiOffset + kSceneDataRtgiBytes, kSceneRegionAl
 static_assert(kSceneDataWaterOffset
 		== alignUp(kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes, kSceneRegionAlign),
 	"关节调色板之后必须按 256 台阶接水面参数区");
-// P2a：水面区之后又追加了 per-object 材质扩展表；P2b：材质扩展表之后追加透射参数区
-// ⟹ buffer 尾 = 透射参数区尾。
+// P2a：水面区之后又追加了 per-object 材质扩展表；P2b：材质扩展表之后追加透射参数区；
+// I2 Phase 1b：透射参数区之后追加点光阴影策略区 ⟹ buffer 尾 = 点光阴影策略区尾。
 static_assert(kSceneDataObjectMaterialExtOffset
 		== alignUp(kSceneDataWaterOffset + kSceneDataWaterBytes, kSceneRegionAlign),
 	"水面参数区之后必须按 256 台阶接材质扩展表");
@@ -318,8 +318,17 @@ static_assert(kSceneDataTransmissionOffset
 		== alignUp(kSceneDataObjectMaterialExtOffset + kSceneDataObjectMaterialExtBytes,
 			kSceneRegionAlign),
 	"材质扩展表之后必须按 256 台阶接透射参数区");
-static_assert(kSceneDataTransmissionOffset + kSceneDataTransmissionBytes == kSceneDataBytes,
-	"透射参数区必须贴 buffer 尾（P2b）");
+static_assert(kSceneDataPointShadowPolicyOffset
+		== alignUp(kSceneDataTransmissionOffset + kSceneDataTransmissionBytes,
+			kSceneRegionAlign),
+	"透射参数区之后必须按 256 台阶接点光阴影策略区");
+static_assert(kSceneDataPointShadowFaceOffset
+		== alignUp(kSceneDataPointShadowPolicyOffset + kSceneDataPointShadowPolicyBytes,
+			kSceneRegionAlign),
+	"点光阴影策略区之后必须按 256 台阶接点光 face 数据区");
+static_assert(kSceneDataPointShadowFaceOffset + kSceneDataPointShadowFaceBytes
+		== kSceneDataBytes,
+	"点光 face 数据区必须贴 buffer 尾（I2 Phase 3a）");
 
 /** staging 副本：整块填 0x5a + 尾部 64B 哨兵（本区是尾区，越界即写出 buffer 尾）。 */
 std::vector<std::byte> makeStaging() {

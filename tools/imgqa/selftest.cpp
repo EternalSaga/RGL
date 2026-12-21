@@ -593,6 +593,8 @@ void runCoreChecks(Checker& c)
     testLumaStats(c);
     // `firefly`：G-buffer 材质分格 + 局部孤立对比的口径层（纯函数、合成数据）。
     testFireflyMetric(c);
+    // `motion-noise`：同相位回访摆幅 × G-buffer 材质分格的口径层（纯函数、合成数据）。
+    testMotionNoiseMetric(c);
 }  // （runCoreChecks 前半到此）
 
 /// 自检路由的**后半**：从 CLI 注册表开始的一切 —— 工具的**对外接口与数据表**：CLI 注册表与

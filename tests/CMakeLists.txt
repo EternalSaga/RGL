@@ -298,6 +298,9 @@ set(RGL_TEST_SOURCES
     test_water_params.cppm       # 水面 v0：fillWaterParams 六个 vec4 逐字段 + 水位减渲染原点；planWater 落图（water_out + compute pass + tonemap redirect）+ compile；与 TAA/FSR/SSR/ao_apply 同链（读链头、插在其后/tonemap 前）+ 全链次序；缺 tonemap/depth/色输入的形状拒绝；默认关图里没有 water pass
     test_bloom_params.cppm       # HDR bloom（G1）：BloomTuning 默认值 + runtime.lua bloom 块解析（缺省/逐键/消融档/无扁平双读/键轨迹）；planBloom 落图（四附件 extentScale/四段 compute 链序/sizeFrom/storageImage/段间读写边/tonemap redirect）+ 幂等 + 静态表可解析 + 缺 tonemap/色输入拒绝；bloom+water 与 bloom+TAA/SSR 的链事实
     test_rtgi_params.cppm        # 2026-11-01 RTGI 网格参数尾区 @790016（4×vec4）：契约布局/区宽 + fillRtgiParams 填值（相对 origin = aabbMin − 渲染原点，double 域做差 / consume 与 aoInLighting 落槽 / 门关 +0）
+    test_point_shadow_policy.cppm  # I2 Phase 1b：点光阴影策略区（PointShadowPolicyBlock，192B @1265920）布局/尾区派生 + pointShadowPolicyBlockOf 编码（off/rt 全零、三档码、覆盖容量夹取）
+    test_point_shadow_evssm_data.cppm  # I2 Phase 3a：点光 EVSSM CPU 数据（图集布局数学/近平面/面矩阵约定/选灯排序/槽位映射/块填充/旧档零块/49 边界与逐 face draw 段）
+    test_point_evssm_math.cppm   # I2 Phase 3b：point_evssm_moments 源树契约（透视逆变换/push 指数/far 矩/无 5.5）+ 线性化镜像（端点/单调/往返/退化）+ 矩编码（far 身份/fp16 上界）+ mip 链段数与构造门
     test_evssm_math.cppm         # EVSSM 消费端公式数学契约（快路/零矩/far 矩恒等/单调/LBR，11.6d bug 回归）
     test_layout_drift.cppm       # 图外布局对账护栏的判定 + 值可读化（批 14.4b 步 2：IZB/FSR 两处护栏收成单点）
     test_gpu_profiler_time.cppm  # 债-87 GPU 时间戳换算口径：tick 差求时长 / 纪元自检平移量与阈值边界（实机 golden）

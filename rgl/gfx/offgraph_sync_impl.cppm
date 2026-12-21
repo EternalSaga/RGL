@@ -156,7 +156,7 @@ namespace {
 /**
  * hazard 表（人工半边；数据面在此，契约与「为什么是对称匹配」见 `offgraph_sync.cppm`）。
  *
- * 内容 = 「7 处产品调用点的 (shader, binding 名 → heap 槽) 与反射方向相交后，共享同一 heap 槽
+ * 内容 = 「8 处产品调用点的 (shader, binding 名 → heap 槽) 与反射方向相交后，共享同一 heap 槽
  * 且至少一方写的跨 dispatch 访问对」的**全集**，一条不多一条不少。不成为 hazard 的（写侧有但
  * compute 读者无 / 两侧都只读 / 写者是图形阶段或拷贝因而反射看不见）刻意**不**登记——登记了
  * 就是给未来的真 hazard 占掉一个"看起来已申报"的位置。
@@ -164,7 +164,7 @@ namespace {
  * 顺序无意义（查表是线性扫 + 无序对比较），但每条都写**为什么这条边覆盖它**：红了要能就地判断
  * 是「漏申报」还是「这条 hazard 本就不该存在」，而不是再去读一遍两个模块的录制代码。
  */
-constexpr std::array<RgComputeHazardEdge, 5> kComputeHazardEdges = {
+constexpr std::array<RgComputeHazardEdge, 6> kComputeHazardEdges = {
 	// EVSSM 矩链第一跳：moments dispatch 把矩写进 mip0（mipSlots[0]，storage image），
 	// 第一级 downsample 的 mipSrc 读同一个槽。覆盖边 = evssm_moments_chain：recordFrame 的
 	// ③ 循环在**每次** downsample dispatch 之前发它一次，第一条正好夹在 moments 写之后；
@@ -185,6 +185,21 @@ constexpr std::array<RgComputeHazardEdge, 5> kComputeHazardEdges = {
 		.readerShader = "evssm_downsample.comp.slang",
 		.readerParam = "mipSrc",
 		.edge = RgSyncEdgeId::evssmMomentsChain,
+	},
+	// 点光 EVSSM 矩链第一跳（I2 Phase 3b）：`point_evssm_moments` 把矩写进点光图集 mip0
+	//（storage image），第一级 downsample 的 mipSrc 读同一个槽。覆盖边 =
+	// point_evssm_moments_chain：`PointEvssmShadow::recordFrame` 在**每次** downsample
+	// dispatch 之前发它一次，第一条正好夹在 moments 写之后；应发次数 mipLevels−1 由
+	// PointEvssmShadow 构造期 expectCount 钉死（少发一条当场红）。
+	// 级间 (mipDst → mipSrc) **不另立一行**：类身份 = (shader, param) 无序对、与槽号无关，
+	// 上面那条 evssm_downsample 的申报已覆盖同一类（点光链只是它的另一组实例；再写一行
+	// 重复声明会让「表 ⊆ 派生集合」的对账永远对不上）。
+	RgComputeHazardEdge{
+		.writerShader = "point_evssm_moments.comp.slang",
+		.writerParam = "pointEvssmMomentsMip0",
+		.readerShader = "evssm_downsample.comp.slang",
+		.readerParam = "mipSrc",
+		.edge = RgSyncEdgeId::pointEvssmMomentsChain,
 	},
 	// IZB head：create dispatch 用 InterlockedExchange 压链（写 headSlot），prime dispatch 走链
 	// 要先 Load head（读同一个槽）。izb_head_create_to_prime 是 buffer 档、句柄就是 headBuffer，

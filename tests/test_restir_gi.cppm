@@ -6895,7 +6895,13 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	REQUIRE(modeAt != std::string::npos);
 	CHECK(modeAt < rtAt);
 	// 基本档的 temporalP 是原值逐位拷贝；可见性因子只乘在 mode 2 那一支。
-	CHECK(tmp.find("temporalP = temporalPBase * diPrevFaceClear(") != std::string::npos);
+	// 🔴 mode 2 被挡（histClear <= 0）必须在合并前 `return cur`：若照旧只把 temporalP 乘 0，
+	// 选中被挡历史时 `pi` / `piSum` 同时归零，CloseBiasCorrected 会把整条 weightSum 写成 0。
+	CHECK(tmp.find("const float histClear = diPrevFaceClear(prevP, histSamplePrev, histType);")
+		!= std::string::npos);
+	CHECK(tmp.find("if (histClear <= 0.0)") != std::string::npos);
+	CHECK(tmp.find("temporalP = temporalPBase * histClear;") != std::string::npos);
+	CHECK(tmp.find("temporalP = temporalPBase * diPrevFaceClear(") == std::string::npos);
 	// ⚠ 不能拿 "spatial" 当判据：temporal 里合法地出现 `di_spatial` 以外的字样（如 `spatial` 变量名）。
 	CHECK(tmp.find("di_spatial") == std::string::npos);
 	CHECK(tmp.find("MIS") == std::string::npos);
@@ -7178,10 +7184,32 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(fin.find("restirGiBrdfTimesNoL(N, V, L, material)") != std::string::npos);
 	// 🔴 2026-11-13：可见性复用整套删除（判决 = scope cut，规格 §9 第 31 行）。
 	// 正向锚点 = "每帧无条件追一根"；反向锚点 = 复用分支/store/阈值常量/push 字段一个不留。
+	// I2 Phase 2 起本文件有两条腿（编译期 #ifdef 门）：legacy 单射线 + 策略多 SSP。两条腿
+	// 各恰好一条 TraceRayInline/RayQuery ⟹ 全局 2；下面按预处理段分别再钉一次，防"只删一条腿"。
 	const auto traceAt = fin.find("TraceRayInline(");
 	REQUIRE(traceAt != std::string::npos);
-	CHECK(countOf(fin, "TraceRayInline(") == 1);
-	CHECK(countOf(fin, "RayQuery<") == 1);
+	CHECK(countOf(fin, "TraceRayInline(") == 2);
+	CHECK(countOf(fin, "RayQuery<") == 2);
+	{
+		const auto policyAt = fin.rfind("#ifdef POINT_SHADOW_POLICY");
+		const auto elseAt = fin.rfind("#else");
+		const auto endifAt = fin.find("#endif", elseAt);
+		REQUIRE(policyAt != std::string::npos);
+		REQUIRE(elseAt != std::string::npos);
+		REQUIRE(endifAt != std::string::npos);
+		REQUIRE(policyAt < elseAt);
+		const std::string policyLast = fin.substr(policyAt, elseAt - policyAt);
+		const std::string legacyLast = fin.substr(elseAt, endifAt - elseAt);
+		// legacy 腿 = 原单射线契约原样（每帧一根、RayQuery<RAY_FLAG_NONE>、committed 判据）。
+		CHECK(countOf(legacyLast, "TraceRayInline(") == 1);
+		CHECK(countOf(legacyLast, "RayQuery<") == 1);
+		CHECK(legacyLast.find("q.Proceed();") != std::string::npos);
+		CHECK(legacyLast.find("COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0") != std::string::npos);
+		// 策略腿 = 点光分支调策略入口、方向光仍是同一根单射线；几何/决策细节在下面 policyFn 段。
+		CHECK(policyLast.find("diPointVisibilityPolicy(") != std::string::npos);
+		// 像素坐标（旋转种子）由策略函数内部取：调用点传 tid.xy，不再预先 hash。
+		CHECK(policyLast.find("tid.xy") != std::string::npos);
+	}
 	CHECK(fin.find("diReservoirReuseVisibility") == std::string::npos);
 	CHECK(fin.find("diReservoirStoreVisibility") == std::string::npos);
 	CHECK(fin.find("kFinalVisibilityMaxAge") == std::string::npos);
@@ -7205,9 +7233,72 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(fin.find("const float norm") == std::string::npos);
 	CHECK(fin.find("/ max(") == std::string::npos);
 	CHECK(fin.find("g_out[p] =") != std::string::npos);
+	// I2 Phase 3c：EVSSM 分支不再是 TODO 回退——先查可用性，入图集走共享采样器，
+	// 未入图集才回退单射线（不静默丢灯）。
+	CHECK(readShader("rtgi_di_final.comp.slang").find("TODO(Phase 3)") == std::string::npos);
+	CHECK(fin.find("import point_shadow_evssm;") != std::string::npos);
+	CHECK(fin.find("kPointShadowBackendEvssm") != std::string::npos);
+	{
+		const auto fnAt = fin.find("float diPointVisibilityPolicy(");
+		REQUIRE(fnAt != std::string::npos);
+		const auto fnEnd = fin.find("#endif", fnAt);
+		REQUIRE(fnEnd != std::string::npos);
+		const std::string policyFn = fin.substr(fnAt, fnEnd - fnAt);
+		// 决策入口 + 共享锥几何都经 point_shadow_policy / point_shadow_rt（不在这里重写一份）。
+		CHECK(policyFn.find("pointShadowBackendForLight(") != std::string::npos);
+		CHECK(policyFn.find("pointShadowSspForLight(") != std::string::npos);
+		CHECK(policyFn.find("pointShadowRtConeDirection(") != std::string::npos);
+		// EVSSM 腿 = 可用性查询 + 共享采样器；没有自己的循环（只有 SSP 平均那一个循环）。
+		CHECK(policyFn.find("pointShadowEvssmLightAvailable(lightIndex)") != std::string::npos);
+		CHECK(policyFn.find("samplePointEvssm(lightIndex, P, N, pixel)") != std::string::npos);
+		CHECK(policyFn.find("pointShadowRtPixelSeed(pixel)") != std::string::npos);
+		CHECK(countOf(policyFn, "for (") == 1);
+		const auto evssmAt = policyFn.find("kPointShadowBackendEvssm");
+		// 分支区 = 到 RT SSP 腿的第一个语句（`const float radius`）为止，不靠分号切片
+		//（EVSSM 分支里现在有两条 return，第一个分号落在采样器那条上）。
+		const auto evssmEnd = policyFn.find("const float radius", evssmAt);
+		REQUIRE(evssmAt != std::string::npos);
+		REQUIRE(evssmEnd != std::string::npos);
+		const std::string evssmArm = policyFn.substr(evssmAt, evssmEnd - evssmAt);
+		// 未入图集的面仍然恰好一根回退射线（不丢灯、不空实现）；入图集恰好一次采样。
+		CHECK(countOf(evssmArm, "diPointVisibilityRay(") == 1);
+		CHECK(countOf(evssmArm, "samplePointEvssm(") == 1);
+		CHECK(countOf(evssmArm, "pointShadowEvssmLightAvailable(") == 1);
+	}
+	// 不改 reservoir target/PDF，也不加可见性复用缓存（可见度仍只乘进 O）。
+	CHECK(fin.find("targetPdf") == std::string::npos);
+	CHECK(fin.find("visibilityCache") == std::string::npos);
 	// 不碰 GI reservoir / 附件。
 	CHECK(fin.find("restirGiReservoir") == std::string::npos);
 	CHECK(fin.find("rtgi_fixed") == std::string::npos);
+}
+
+// ── I2 Phase 2：点光策略变体的 SPV 选择（旧 rt 原版 / 新三档策略变体，两条通路同一决策源）──
+TEST_CASE("点光策略 SPV 选择：registry 与 DI final 都按 activeShadowFormPlan 选变体") {
+	const std::string registry = stripComments(readRepoFile("rgl/frame/shader_registry.cppm"));
+	const std::string fullscreen
+		= stripComments(readRepoFile("rgl/frame/shader_registry_fullscreen.cppm"));
+	const std::string diImpl = stripComments(readRepoFile("rgl/frame/rtgi_di_impl.cppm"));
+	CHECK_MESSAGE(!registry.empty(), "读不到 shader_registry.cppm");
+	CHECK_MESSAGE(!fullscreen.empty(), "读不到 shader_registry_fullscreen.cppm");
+	CHECK_MESSAGE(!diImpl.empty(), "读不到 rtgi_di_impl.cppm");
+
+	// spec 表：原版行仍在，策略变体是纯追加的第二行（同一 mesh、只换 frag）。
+	CHECK(registry.find("\"generated_shaders/point_shadow.frag.spv\"") != std::string::npos);
+	CHECK(registry.find("\"generated_shaders/point_shadow.frag_POINT_SHADOW_POLICY.spv\"")
+		!= std::string::npos);
+
+	// 前向条目：off/rt（安全默认）→ 原版；rt_ssp/evssm/hybrid → 策略变体。
+	CHECK(fullscreen.find("activeShadowFormPlan().pointShadows") != std::string::npos);
+	CHECK(fullscreen.find("policyVariant ? \"point_shadow_policy\" : \"point_shadow\"")
+		!= std::string::npos);
+
+	// DI final：同一决策源；策略变体才加 binding 73。
+	CHECK(diImpl.find("activeShadowFormPlan().pointShadows") != std::string::npos);
+	CHECK(diImpl.find("\"generated_shaders/rtgi_di_final.comp_POINT_SHADOW_POLICY.spv\"")
+		!= std::string::npos);
+	CHECK(diImpl.find("\"generated_shaders/rtgi_di_final.comp.spv\"") != std::string::npos);
+	CHECK(diImpl.find("pointShadowPolicySlot()") != std::string::npos);
 }
 
 // ── P1（2026-11-17 真 hitDist）源树契约：写者是 resolve 而**不是** trace / 三处写点全在门内 /

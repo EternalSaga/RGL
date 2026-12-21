@@ -26,6 +26,16 @@
 // **透明段（P2b 起）接收点光可见度**：transparent.frag 的 transmission 分支读 binding 63
 // 交给 `shadeLights` 的点光分支（非透射 BLEND 仍传 `usePointVisibility=false` = 旧行为逐位不变）。
 //
+// ## I2 Phase 2：策略变体（编译期 `POINT_SHADOW_POLICY`）
+//
+// `point_shadows = "rt_ssp"/"evssm"/"hybrid"` 时装配层选 `-DPOINT_SHADOW_POLICY` 编出的变体
+// （原版 SPV 仍是旧 `"rt"` 档的唯一产物 ⟹ 逐位不变；两臂 SPV 的差异只在变体里）。变体内每灯经
+// `pointShadowBackendForLight(lightIndex, viewDepth)` 选后端：`off` = 1.0；
+// `rtSsp` = `pointShadowSspForLight` 条锥内低差异射线均值（`radius <= 0` 单射线 = 硬影语义）；
+// `evssm` = 点光 EVSSM 软可见度（I2 Phase 3c：`point_shadow_evssm.slang` 的共享采样器；
+// 灯不在图集时回退单条 RT 可见度射线，不静默丢灯）。采样几何住 `point_shadow_rt.slang`
+// （纯函数，与 `rtgi_di_final` 共用），策略决策住 `point_shadow_policy.slang`。
+//
 // ## 门关 = 逐位不变（本文件存在的红线）
 //
 // 门关（`point_shadows = "off"`）时图里**没有这条 pass**，scene header 的 `pointShadowWords`
@@ -49,6 +59,8 @@
 //   6 = `gbuffer_position`（RGBA32F，**渲染相对空间**，`Load` 直取不占 sampler）
 //   7 = `gbuffer_normal`（RG16_SNORM oct 法线，`Load` 直取）
 //   8 = TLAS（RtgiBake 烘焙持有的那枚，与 RTAO / contact_shadow_rt 同一枚，不另建）
+//  15 = 点光矩图全 mip 采样（I2 Phase 3c，仅策略变体声明；point_shadow_evssm.slang）
+//  16 = 线性 clamp sampler（同上；SamplerLibrary::ensureMaterialClamp）
 //  22 = `scene.slang` 的 `sceneHeader`（本文件不读灯头，import scene 带出）
 //  24 = `lights.slang` 的 `StructuredBuffer<GpuLight>`（`readLightCount` / `readGpuLight`，本 pass 的灯位）
 //  31 = `scene.slang` 的 `sceneSsr`（本文件不读，import scene 带出）
@@ -65,6 +77,13 @@ import scene;   // octDecode（G-buffer 法线解码单一来源）+ readRtgiPar
 import lights;  // GpuLight / readLightCount / readGpuLight（binding 24，本 pass 的灯位）
 import scene_tables;  // P2b：readObjectMaterialExt（binding 54）按实例查透射率/体积参数
 import transmission;  // P2b：volumeTransmittance（与 transparent.frag 同一份 Beer–Lambert）
+// I2 Phase 2：策略变体（POINT_SHADOW_POLICY）才 import。旧 off/rt 档的原版 SPV 不经过这里
+// ⟹ token 流与编译产物逐位不变；策略决策与采样几何各只有一份（前向与 DI 共用）。
+#ifdef POINT_SHADOW_POLICY
+import point_shadow_policy;  // 后端/SSP 决策（pointShadowBackendForLight / pointShadowSspForLight）
+import point_shadow_rt;      // 锥内低差异采样几何（纯数学，无 binding）
+import point_shadow_evssm;   // I2 Phase 3c：点光 EVSSM 采样（binding 15/16；与 DI final 共用）
+#endif
 
 [[vk::binding(6, 0)]] Texture2D<float4> positionTex;
 [[vk::binding(7, 0)]] Texture2D<float2> normalTex;
@@ -128,6 +147,9 @@ static const float kSkySqEps = 1e-12;
 // 点光判据：GpuLight.params.y > 0.5 = 点光（0 = 定向光，见 lights.slang）。
 static const float kPointLightTypeThreshold = 0.5;
 
+#ifdef POINT_SHADOW_POLICY
+// 策略变体：射线数与采样图案由 point_shadow_rt 的共享几何给（旧 8 条固定图案不再编译进本臂）。
+#else
 // 软点光阴影：灯半径 > 0（`GpuLight.params.z`，场景档 `lights[].radius`）时，在灯球张开的
 // 锥内按均匀圆盘取这么多条可见度射线并平均。8 = 半影里 9 个电平（0..1 每 ⅛），成本 = 8×。
 // 4 条只有 5 级、宽半影上肉眼可见阶梯（P2-H1 目检反馈），故 8；再往上成本线性涨而
@@ -136,6 +158,7 @@ static const uint kSoftPointRays = 8u;
 
 // 黄金角（rad）：圆盘样本的方位角按它递进，N 点互不共线。
 static const float kGoldenAngle = 2.39996323;
+#endif
 
 /// 一条「表面点 → 灯」的可见度射线（P2b 候选循环 + 透射穿透；口径见文件头）。
 /// @param origin 已抬升的射线起点（RT 原点空间）
@@ -194,6 +217,50 @@ float tracePointVisibility(float3 origin, float3 dir, float tMax)
     return trans;
 }
 
+#ifdef POINT_SHADOW_POLICY
+/// 策略变体的单灯可见度（I2 Phase 2/3c）：后端与 SSP 由 point_shadow_policy 决定。
+/// off = 1.0（不压暗）；rtSsp = 锥内 ssp 条射线均值（radius <= 0 单射线 = 硬影语义）；
+/// evssm = 点光 EVSSM 软可见度（灯不在图集时回退单条 RT 可见度射线）。
+/// @param pixel 像素坐标：RT 圆盘旋转种子与 EVSSM 5 抽头旋转的唯一来源（确定性）
+float pointLightVisibility(const GpuLight gl, float3 P, float3 N, float3 P_rt,
+    uint lightIndex, float viewDepth, uint2 pixel)
+{
+    if (gl.params.y <= kPointLightTypeThreshold)
+        return 1.0;  // 定向光：不归本 pass 管
+    // 强度 0（color 全零）= 不发光 ⟹ 可见度无意义，按 1.0 早退省一条射线。
+    if (dot(gl.color.rgb, gl.color.rgb) <= 0.0)
+        return 1.0;
+    const float3 toLight = gl.position.xyz - P;
+    const float dist = length(toLight);
+    if (dist <= kPointLiftMeters + kPointTMinMeters + kPointTEndMarginMeters)
+        return 1.0;  // 退化距离：终点在抬升之后，TMax <= TMin，按 1.0
+    const float3 L = toLight / max(dist, 1e-4);
+    const float3 origin = P_rt + N * kPointLiftMeters;
+    const float tMax = dist - kPointTEndMarginMeters;
+    const uint backend = pointShadowBackendForLight(lightIndex, viewDepth);
+    if (backend == kPointShadowBackendOff)
+        return 1.0;  // 该灯该层不跑点光阴影（失效方向 = 不压暗）
+    if (backend == kPointShadowBackendEvssm)
+    {
+        // I2 Phase 3c：入了 EVSSM 图集的灯走软可见度；未入图集（预算外/映射缺失）
+        // 回退单条 RT 可见度射线——不静默丢灯，语义与硬影一致。
+        if (pointShadowEvssmLightAvailable(lightIndex))
+            return samplePointEvssm(lightIndex, P, N, pixel);
+        return tracePointVisibility(origin, L, tMax);
+    }
+    const float radius = gl.params.z;
+    const uint ssp = pointShadowSspForLight(lightIndex);
+    if (radius <= 0.0)
+        return tracePointVisibility(origin, L, tMax);  // 理想点光 = 单射线硬影
+    const float tanTheta = pointShadowRtConeTanTheta(radius, dist);
+    const float rotation = pointShadowRtRotation(pointShadowRtPixelSeed(pixel));
+    float sum = 0.0;
+    for (uint s = 0u; s < ssp; ++s)
+        sum += tracePointVisibility(origin,
+            pointShadowRtConeDirection(L, tanTheta, s, ssp, rotation), tMax);
+    return sum / float(ssp);
+}
+#else
 /// 单盏灯对像素表面点的可见度（P2-I I1：不再按 slot 1..3 截断，调用方按灯下标遍寻全部灯）。
 /// 非点光 / 强度 0 / 退化距离 = 1.0（失效方向不压暗）；半径 > 0 走固定 N 射线软半影。
 float pointLightVisibility(const GpuLight gl, float3 P, float3 N, float3 P_rt)
@@ -233,6 +300,7 @@ float pointLightVisibility(const GpuLight gl, float3 P, float3 N, float3 P_rt)
     }
     return sum / float(kSoftPointRays);
 }
+#endif
 
 struct PointShadowInput
 {
@@ -273,6 +341,11 @@ float4 main(PointShadowInput input) : SV_Target0
     const float3 P_rt = P + readRtgiParams().rtgiGridShift.xyz;
     const float3 N = octDecode(normalTex.Load(int3(px, 0)).xy);
     const uint lightCount = readSceneLightCount();
+#ifdef POINT_SHADOW_POLICY
+    // 策略变体：视深 = 接收面到相机的线性深度（米，layer_metric 的口径）；像素坐标是
+    // RT 圆盘旋转与 EVSSM 抽头旋转的种子（不吃帧号 ⟹ 同帧重跑逐位确定）。
+    const float viewDepth = sceneViewDepth(P);
+#endif
     // 每个像素写 words 个 uint；每 uint 打包 4 盏灯（8-bit/灯，0 = 遮挡、255 = 亮）。
     for (uint w = 0u; w < words; ++w)
     {
@@ -282,7 +355,12 @@ float4 main(PointShadowInput input) : SV_Target0
             const uint i = w * 4u + c;
             if (i >= lightCount)
                 break;  // 尾字节保持 0xFF（失效方向 = 不压暗）
+#ifdef POINT_SHADOW_POLICY
+            const float vis = pointLightVisibility(readGpuLight(i), P, N, P_rt, i, viewDepth,
+                pU);
+#else
             const float vis = pointLightVisibility(readGpuLight(i), P, N, P_rt);
+#endif
             const uint byte = uint(saturate(vis) * 255.0 + 0.5);
             packed = (packed & ~(0xFFu << (c * 8u))) | (byte << (c * 8u));
             if (i < 4u)

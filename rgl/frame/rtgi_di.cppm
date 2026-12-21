@@ -102,12 +102,17 @@ private:
 };
 
 /**
- * `rtgi_di_final` 的节点体（Stage 4b）：spatial reservoir → final shading + 一根 final
- * visibility，写 `rtgi_di_out`。
+ * `rtgi_di_final` 的节点体（Stage 4b + 时域累积）：spatial reservoir → final shading +
+ * 一根 final visibility，再与上一帧 `rtgi_di_out_hist` 做同表面重投影 EMA，写 `rtgi_di_out`。
  *
- * 与其余三条同一扇门、同一组 G-buffer/DI 灯槽；额外吃 TLAS（final visibility 那一根射线）。
- * 输入 = `rtgi_di_spatial_res0/1` sampled + depth/normal/albedo/metalrough + DI 灯 buffer +
- * TLAS；输出 = `rtgi_di_out` storage。门关 = 构造首行早退。
+ * 与其余三条同一扇门、同一组 G-buffer/DI 灯槽；额外吃 TLAS（final visibility 那一根射线）、
+ * 直出历史 + 上一帧表面历史 + TAA 区（重投影）。输出 = `rtgi_di_out` storage（已累积）。
+ * 门关 = 构造首行早退。
+ *
+ * I2 Phase 2：`point_shadows = "rt_ssp"/"evssm"/"hybrid"` 时装配层选
+ * `rtgi_di_final.comp_POINT_SHADOW_POLICY.spv` 并多烘 binding 73（PointShadowPolicyBlock）
+ * 与 I2 Phase 3c 的点光 EVSSM 采样面（binding 15 矩图 / 16 sampler；见 point_shadow_evssm.slang）；
+ * 旧 `"off"/"rt"` 仍选原版 SPV（构造性逐位不变）。
  */
 export class RtgiDiFinal final : public ComputePassBody {
 public:
@@ -115,13 +120,15 @@ public:
 	 * @param device      设备层
 	 * @param resources   资源层（descriptor heap 尺寸 + compute 访问日志）
 	 * @param rtCache     RT 缓存（`rtgi_di_out` 的 ensure + 两张 spatial reservoir 的 sampled 槽）
-	 * @param sceneData   scene data 服务（binding 22 头区）
+	 * @param sceneData   scene data 服务（binding 22 头区；策略变体另读 73/74）
 	 * @param tlasSlot    TLAS 的堆槽（final visibility 那一根射线；由 `rtgi.enabled` 的烘焙给）
 	 * @param depthSlot   主深度图采样槽
 	 * @param normalSlot   gbuffer_normal 采样槽
 	 * @param albedoSlot   gbuffer_albedo 采样槽
 	 * @param metalroughSlot gbuffer_metalrough 采样槽
 	 * @param diLightSlot Stage 2 的 DI 灯 buffer storage 槽（只读）
+	 * @param pointEvssmSampleSlot 点光矩图 SAMPLED_IMAGE 堆槽（策略变体 binding 15；off/rt = 0 不读）
+	 * @param pointEvssmSamplerSlot 线性 clamp sampler 的 sampler heap 槽（策略变体 binding 16；off/rt = 0）
 	 * @param renderExtent 渲染网格（全分辨率）
 	 * @param enabled     门位（= 配置 `rtgi.di` **且**图事实 `rtgiDiDecorated`）
 	 * @throw std::runtime_error 门开时：RT ensure 失败 / 槽缺失 / makeMappedCompute 构造期抛
@@ -129,7 +136,8 @@ public:
 	RtgiDiFinal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, uint32_t tlasSlot, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-		uint32_t diLightSlot, vk::Extent2D renderExtent, bool enabled);
+		uint32_t diLightSlot, uint32_t pointEvssmSampleSlot, uint32_t pointEvssmSamplerSlot,
+		vk::Extent2D renderExtent, bool enabled);
 
 	/** 录一次 `rtgi_di_final` dispatch。 */
 	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
@@ -137,9 +145,19 @@ public:
 		vk::Extent2D renderExtent) override;
 
 private:
+	/** 资源层（逐帧读 DI 灯内容 hash 与位移置信权重）。 */
+	Resources& resources;
+	/** RT 缓存（逐帧读 `rtgi_di_out_hist` generation 判历史换代）。 */
+	RenderTargetCache& rtCache;
 	vk::Extent2D fullExtent{};
 	/** `rtgi_di_final.comp` 的 shader object（门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
+	/** 自持帧号（首帧历史无效；与 temporal 同一套 generation 判据）。 */
+	uint32_t frameIndex = 0;
+	/** `rtgi_di_out_hist` 上一帧的 RT generation（换代 ⟹ 历史无效）。 */
+	uint64_t outHistGeneration = 0;
+	/** 上一帧灯内容 hash（灯集合变 ⟹ 历史无效）。 */
+	uint32_t lastDiLightHash = 0;
 };
 
 /**

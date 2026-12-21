@@ -77,7 +77,11 @@ add_executable(imgqa
     cli_table_luma.cpp  # P1-F1：`luma-stats` 段的 spec 正文（同上，缝按仪器切）
     cli_table_firefly.cpp  # 火点指标 `firefly` 段的 spec 正文（同上，缝按仪器切）
     firefly_metric.cpp  # 火点指标口径层（G-buffer 材质分格 + 局部孤立对比，纯函数）
+    firefly_views.cpp   # readback 帧目录 → FireflyViews 的唯一装载层（firefly 与 motion-noise 共用）
     firefly_cmd.cpp     # `firefly` 仪器层（readback 目录 / PNG → 读数 + JSON）
+    cli_table_motion_noise.cpp  # 动态噪点 `motion-noise` 段的 spec 正文（同上，缝按仪器切）
+    motion_noise_metric.cpp  # 动态噪点口径层（同相位回访摆幅 × G-buffer 材质分格，纯函数）
+    motion_noise_cmd.cpp     # `motion-noise` 仪器层（起引擎 / 往返采集 / 汇总）
                         # 行护栏，缝按仪器切；同 `cli_table_regions.cpp` 等各段的拆法）
     # `rtgi-grid` 的 spec 段（RTGI 批 2 刀 5，同各段的拆法：主表贴着 500 行，缝按仪器切）。
     cli_table_rtgi_grid.cpp
@@ -453,6 +457,8 @@ add_executable(imgqa
     selftest_luma.cpp
     # 火点指标口径层（G-buffer 材质启发式分格 + 局部孤立对比），纯函数合成数据。
     selftest_firefly.cpp
+    # 动态噪点口径层（同相位跨 cycle 摆幅 × 同款 G-buffer 材质分格），纯函数合成数据。
+    selftest_motion_noise.cpp
     # `temporal` / `taa-swim`（护栏逼的两刀：temporal.cpp 926 代码行 > 500，里面住着**两台
     # 仪器**），缝按仪器切、缝说明全文见 `temporal_swim.h` 头注释。`temporal.cpp` = **锚点线**
     # （静止机位 + jitter 的抑制比：yawCam / runSequence / temporalDiffStat / cmdTemporal）；

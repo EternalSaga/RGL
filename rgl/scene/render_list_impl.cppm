@@ -35,6 +35,7 @@ import shadow_proxy_types;  // ShadowProxyTable / pinActive（N10 P3 钉段：ct
 import coordinate_rebase;  // toRelative（全仓唯一「绝对 → 相对」换算入口，批 3 契约：减法只此一处）
 import meshlet_cull_types_generated;  // kSlotsPerCluster（★1-a2-i 规格常量，反射生成）
 import rtgi_tlas_instances;  // collectTlasInstances（RTGI 逐帧 refit 的实例描述；视图与光栅那条刻意不同）
+import render_list_point_shadow;  // I2 Phase 3a：点光 EVSSM 选灯 + 逐 face draw 发射（纯函数）
 
 namespace RGL {
 
@@ -747,6 +748,51 @@ void appendShadowCalls(FrameDrawList& fresh,
 	}
 }
 
+/**
+ * I2 Phase 3a：点光 EVSSM 的每帧数据（binding 74 的 `PointShadowFaceBlock`）+ 逐 face draw 段。
+ *
+ * 自 renderListSystem 拆出的判据 = 本函数自带完整的一条数据流（ECS 灯视图 → 选灯纯函数 →
+ * 块与 draw 段），而 renderListSystem 已贴 120 行函数红线。选灯/发射的判据本体住
+ * render_list_point_shadow（无设备可单测），这里只做「从 registry 取输入、把结果写回 fresh」。
+ * off/rt/rt_ssp：selectPointEvssmLights 返回零块与 slotCount=0 ⟹ emit 清空三向量 ⟹ 零 draw。
+ * @param rg registry（只读 Light 视图）
+ * @param camera 相机（选灯权重用其绝对位置）
+ * @param origin 本帧渲染原点（灯位置换成渲染相对空间）
+ * @param candidates 本帧阴影投影体候选（候选序 = 实体迭代序）
+ * @param fresh 输出：sceneData.pointShadowFaces + pointShadow{Calls,Boundaries,Args}
+ */
+void fillPointEvssmFrameData(entt::registry& rg, const Camera& camera,
+	const RenderOrigin& origin, std::span<const ShadowCandidate> candidates,
+	FrameDrawList& fresh) {
+	std::vector<Light> lights;
+	lights.reserve(32);  // 典型灯数；不依赖 view 迭代序（选择函数按权重/下标全序排序）
+	rg.view<Light>().each([&](const Light& L) { lights.push_back(L); });
+	const PointEvssmFrameSelection selection = selectPointEvssmLights(lights,
+		camera.position, origin.position, shadowConfig().pointShadows,
+		shadowConfig().pointShadowPolicy);
+	emitPointFaceShadowCalls(selection, candidates, fresh);
+	fresh.sceneData.pointShadowFaces = selection.block;
+}
+
+/**
+ * 批 10.7 / 网格编辑器批：把 SelectedObject ctx 的选中实体（含子树）展开成高亮槽集合，
+ * 执行器据此过滤 draw。entity == null（未选中 / 已取消）→ hasSelection = false、集合空。
+ * 自 renderListSystem 拆出 = 120 行函数红线（本块自带完整一条「选中实体 → 槽集合」的数据流，
+ * 与 draw 采集/阴影几何失效形态不同轴；拆后 renderListSystem 留有余量）。
+ * @param rg registry（读 SelectedObject）
+ * @param state 帧状态（highlightSlots 被清空后重填）
+ * @param fresh 输出：highlightSlots span + hasSelection
+ */
+static void fillHighlightSelection(entt::registry& rg, RenderListState& state,
+	FrameDrawList& fresh) {
+	if (const auto* sel = rg.ctx().find<SelectedObject>();
+		sel && sel->entity != static_cast<entt::entity>(entt::null)) {
+		collectHighlightSlots(rg, sel->entity, state.highlightSlots);
+		fresh.hasSelection = !state.highlightSlots.empty();
+	}
+	fresh.highlightSlots = std::span<const uint32_t>{state.highlightSlots};
+}
+
 void renderListSystem(entt::registry& rg, RGL::Resources&,
 	RGL::Environment& envService, const RGL::AssetTable& assets, RenderListState& state,
 	uint32_t frameSlot, glm::uvec2 renderExtent) {
@@ -919,6 +965,7 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	// 相对坐标批 4 第二刀：这里传**绝对层原值 + 本帧原点**，eyePos 的「减原点再收窄」收进
 	// fillLightData（与灯位置吃同一个 origin 入参 ⟹ 灯侧两出口结构上同空间；
 	// 旧的 `glm::vec3(camera.position)` 是**先收窄**——门关值相同但形态违反本刀契约，已废）。
+	fresh.renderOrigin = origin.position;
 	const Light primary = fillLightData(rg, camera.position, origin.position, fresh,
 		rg.ctx().get<RtgiGridTuning>().diConsume);
 	// ★M-1b：MDI 采集上下文（门关 = nullopt = emit 逐条形态；判据与预检见 helper/buildMdiShadowPlans）
@@ -927,14 +974,10 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 		primary, cascadeSpheres, shadowCandidates, objectSlotCount, state.shadowArgs,
 		state.shadowMeshletArgs, state.shadowMeshletPinnedArgs, shadowCasters,
 		origin.position, mdiCtx ? &*mdiCtx : nullptr);
-	// 批 10.7 / 网格编辑器批：把 SelectedObject ctx 的选中实体（含子树）展开成高亮槽集合，
-	// 执行器据此过滤 draw。entity==null（未选中/已取消）→ hasSelection=false，pass 零 draw。
-	if (const auto* sel = rg.ctx().find<SelectedObject>();
-		sel && sel->entity != static_cast<entt::entity>(entt::null)) {
-		collectHighlightSlots(rg, sel->entity, state.highlightSlots);
-		fresh.hasSelection = !state.highlightSlots.empty();
-	}
-	fresh.highlightSlots = std::span<const uint32_t>{state.highlightSlots};
+	// I2 Phase 3a：点光 EVSSM face 数据 + 逐 face draw 段（候选已齐、灯已填；off/rt/rt_ssp 零块零 draw）
+	fillPointEvssmFrameData(rg, camera, origin, shadowCandidates, fresh);
+	// 批 10.7 / 网格编辑器批：选中实体（含子树）→ 高亮槽集合（helper 内判 entity==null）。
+	fillHighlightSelection(rg, state, fresh);
 	for (const auto& p : opaque)
 		fresh.calls.push_back(p.call);
 	// Phase 5.5 批次 4 天空盒段（opaque 之后、透明之前的单 draw）已随 forward 绘制机制
@@ -1000,6 +1043,9 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	fillShadowData(fresh, shadowNear, shadowFar, shadowVolumes,
 		activeShadowFormPlan().drawAtlas,
 		shadowConfig().csm.forceCascade);  // 诊断键（csm.force_cascade）；-1 = 关 = splits 逐位不变
+	// I2 Phase 1b：点光阴影策略块（binding 73）。off/rt = 全零块（旧档不读 = 逐位不变）；
+	// rt_ssp/evssm/hybrid = 编码后的策略（编码唯一产地 = frame_draw_list::pointShadowPolicyBlockOf）。
+	fillPointShadowPolicy(fresh, shadowConfig().pointShadows, shadowConfig().pointShadowPolicy);
 	// 各 per-objectSlot 表（矩阵/MVP/ObjectDraw/材质扩展/蒙皮/调色板/簇区间）一次镜像，
 	// 见 mirrorObjectTables。多数住在 state（本 system 每帧填），簇区间表住在 ctx（装配层启动期填）。
 	mirrorObjectTables(fresh, rg, state);

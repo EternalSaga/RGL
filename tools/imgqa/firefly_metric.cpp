@@ -366,6 +366,22 @@ void accumulateFireflyBins(const FireflyViews& v, const cv::Mat& binMap,
 
 }  // namespace
 
+FireflyMaterialClass fireflyClassOf(uint8_t materialClass, double metal, double rough,
+    const FireflyParams& p)
+{
+    if (materialClass == 1u)
+        return FireflyMaterialClass::Vegetation;
+    if (materialClass == 2u)
+        return FireflyMaterialClass::Light;
+    if (materialClass == 3u)
+        return FireflyMaterialClass::Unlit;
+    const bool glossy = rough <= p.ssrRoughCutoff;
+    const bool isMetal = metal >= 0.5;
+    if (glossy)
+        return isMetal ? FireflyMaterialClass::GgxMetal : FireflyMaterialClass::GgxDielectric;
+    return isMetal ? FireflyMaterialClass::MatteMetal : FireflyMaterialClass::MatteDielectric;
+}
+
 const char* fireflyMaterialClassName(FireflyMaterialClass c)
 {
     switch (c) {

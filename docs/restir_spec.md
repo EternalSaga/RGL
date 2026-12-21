@@ -1051,6 +1051,12 @@ O = max( BRDF·cos · sample.value · visibility.x · weightSum , 0 )
 写直出 = (O, 1)；写回 = reservoir 原样（下一帧历史）
 ```
 
+> 本仓扩展（2026-12-20）：`final` 在写直出前做**同表面重投影 EMA**（历史 `rtgi_di_out_hist`，
+> α=0.05；表面匹配 = 世界法向点积下限 0.9 + 视深相对差常量 0.01，即
+> `|Δ| ≤ 0.01·(prev+cur)`；不匹配/出画/首帧回退当前帧；天空仍写 (0,0)）⟹ `rtgi_di_out`
+> 是累积后的出射 radiance，不再是单帧 `O`。直出 EMA 是渲染工程项，不改变 reservoir 的
+> 论文口径。见 `docs/restir_di_plan.md` Stage 5b。
+
 - `O` 里 `weightSum` 已经是 finalized 逆密度，**不再除** `targetPdf·M`（那一刀在 initial）。
 - 只取 `visibility.x`：delta 灯的三个通道恒等（本仓）；面光/带 shaped 的灯要按三通道分别乘。
 - **没有复用窗口**：reservoir 不存可见性、不存屏幕距离、不存"可见性几帧前生成"的年龄，

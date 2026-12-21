@@ -168,7 +168,7 @@ Vulkan NDC 的 Y 轴向上，窗口/屏幕坐标向下。翻转后视图与预�
 - `inFlightFences` — 附加于 `queueSubmit`，追踪 command buffer 完成
 - `presentFences` — 通过 `SwapchainPresentFenceInfoEXT` 附加于 `presentInfo.pNext`，追踪 present 完成
 
-`drawFrame()` 开始时同时等待并重置两个 fence，确保 semaphore 和 command buffer 在 submit 和 present 均完成后才安全重用。
+`beginFrame` 开始时同时等待两个 fence；但 **reset 必须放在 acquire 成功后**（本帧确认会提交并重新 signal 才 reset）。若先 reset 再 acquire，acquire 超时返回 `skipped` 时本帧不提交、无人 signal fence，下一帧会永久等待（Intel ANV Wayland 实测；详见 `docs/Intel_B50_Wayland卡死排查.md`）。
 
 ### PresentFenceInfoKHR
 

@@ -155,9 +155,13 @@ static_assert(kSceneDataTransmissionOffset
 		== alignUp(kSceneDataObjectMaterialExtOffset + kSceneDataObjectMaterialExtBytes,
 			kSceneRegionAlign),
 	"transmission params region must follow the material-ext table at the next 256 step");
+static_assert(kSceneDataPointShadowPolicyOffset
+		== alignUp(kSceneDataTransmissionOffset + kSceneDataTransmissionBytes,
+			kSceneRegionAlign),
+	"point shadow policy region must follow the transmission params region at the next 256 step");
 static_assert(kSceneDataBytes
-		== kSceneDataTransmissionOffset + kSceneDataTransmissionBytes,
-	"scene data buffer tail must be the transmission params region (P2b)");
+		== kSceneDataPointShadowFaceOffset + kSceneDataPointShadowFaceBytes,
+	"scene data buffer tail must be the point shadow face region (I2 Phase 3a)");
 
 /// 非退化 tuning（各分量互不相等、都不是 0/1 的巧合值 ⟹ 串位必改变可观察字节）。
 RtgiGridTuning probeTuning(bool consume) {
@@ -197,7 +201,9 @@ TEST_CASE("RTGI 参数区：Contract 布局 / 区宽 / 尾区相邻关系（变�
 	// P2a：水面区（P1-E2 起 256B，基址不变）之后追加材质扩展表（4097×64B）⟹ buffer 尾随之后移。
 	CHECK(kSceneDataWaterOffset == 1003008u);
 	CHECK(kSceneDataObjectMaterialExtOffset == 1003264u);
-	CHECK(kSceneDataBytes == 1265680u);
+	CHECK(kSceneDataPointShadowPolicyOffset == 1265920u);
+	CHECK(kSceneDataPointShadowFaceOffset == 1266176u);
+	CHECK(kSceneDataBytes == 1270528u);
 }
 
 TEST_CASE("fillRtgiParams：绝对 AABB − 渲染原点 → 相对 origin（double 域做差）") {

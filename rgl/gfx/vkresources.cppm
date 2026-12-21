@@ -344,6 +344,16 @@ export class Resources {
 	}
 
 	/**
+	 * 点光 EVSSM 矩图采样槽号（I2 Phase 3b）。与 `ensureEvssmSampleSlot` 同契约（幂等、
+	 * 只发号不写描述符、槽号终身稳定），但**是另一枚槽**：点光矩链与方向光矩链各自独立
+	 * 构造（`point_shadows` 与 `shadow.mode` 正交），共用一槽时一方的矩图会覆写另一方的
+	 * 描述符。内容 = `PointEvssmShadow` 的矩图，构造时以真 view 覆写；门关 = fallback
+	 * 1×1 far 最大矩图。定义在分区 `vk_resources:point_evssm`。
+	 * @return 槽号；Error = 槽段耗尽 / 描述符地址解析失败
+	 */
+	[[nodiscard]] std::expected<uint32_t, Error> ensurePointEvssmSampleSlot();
+
+	/**
 	 * FSR 输出图的采样堆槽号（Phase 14 批 14.5 第二批）。
 	 *
 	 * 与 `ensureEvssmSampleSlot` 同族：**只发号不写描述符**——内容 = `FsrUpscaler` 的私有
@@ -465,7 +475,8 @@ export class Resources {
 	 * @return void；Error = 槽/buffer 尚未创建（= 门关却调用，装配错）或超容量
 	 */
 	[[nodiscard]] std::expected<void, Error> updateDiLightBuffer(
-		std::span<const GpuLight> lights, uint32_t count, RGL::VmaBuffer& staging);
+		std::span<const GpuLight> lights, uint32_t count, RGL::VmaBuffer& staging,
+		const glm::dvec3& renderOrigin);
 
 	/**
 	 * 帧内把 staging 拷进 DI 灯 device buffer（前 barrier + `vkCmdCopyBuffer`）。
@@ -960,10 +971,20 @@ export class Resources {
 	 * 传入，批 M 按声明过滤烘焙；真描述符由 EvssmShadow 构造时覆写，门关 = variant
 	 * 不声明 = 不烘）。 */
 	uint32_t evssmSampleSlot = kNoEvssmSampleSlot;
+	/** 点光 EVSSM 矩图采样槽（I2 Phase 3b，ensurePointEvssmSampleSlot 发号；与方向光的
+	 *  evssmSampleSlot 刻意分开：两条矩链各自构造，共用一槽 = 一方的图覆写另一方）。
+	 *  定义在分区 vk_resources:point_evssm。 */
+	uint32_t pointEvssmSampleSlot = kNoEvssmSampleSlot;
 	uint32_t fsrSampleSlot = kNoFsrSampleSlot;  ///< 批 14.5：FSR 输出采样槽（ensureFsrSampleSlot 发号）
 	/** EVSSM 矩图槽 fallback 1×1 RGBA16F 零图（批 11.6d-2，发号时创建，同
 	 * izbMaskFallback 思路：variant 静态活性 vs EvssmShadow 条件构造的缺口兜底）。 */
 	std::optional<RGL::VmaImage> evssmFallback;
+	/** 点光矩图槽 fallback 1×1 RGBA16F far 最大矩图（I2 Phase 3b，定义在分区
+	 *  vk_resources:point_evssm；与 evssmFallback 是两张图两个槽）。 */
+	std::optional<RGL::VmaImage> pointEvssmFallback;
+	/** 点光 fallback 描述符指针链的稳定存储（spec 允许延迟解释 ⟹ 地址必须活到运行期；
+	 *  类型单点 = vulkan_utils 的 ImageDescChain）。 */
+	ImageDescChain pointEvssmFallbackChain{};
 	/** mask 槽 fallback 零 buffer（批 11.3-1e，ensureIzbSlots 发号时创建；
 	 *  light.frag binding 14 无条件绑定的兜底，IzbShadow 构造后覆写同槽描述符）。 */
 	std::optional<RGL::VmaBuffer> izbMaskFallback;
@@ -1027,8 +1048,13 @@ export class Resources {
 	uint32_t diLightContentHashValue = 0;
 	/** 本帧是否有灯的位置位移超过 `kDiLightMoveEpsilon`（门关恒 false）。 */
 	bool diLightsMovedValue = false;
-	/** 本帧最大灯位位移（米；首次写入 = 0）。历史置信权重由它算。 */
+	/** 本帧最大灯位位移（米；首次写入 = 0）。历史置信权重由它算。
+	 *  ⚠ 测的是**绝对层世界位移**（相对位置 + 两帧渲染原点作差）：只比 `GpuLight.position`
+	 *  会把渲染原点 snap 当成灯整体平移（相机一动就误判灯位移动 ⟹ `diLightHistoryWeight()`
+	 *  掉 0 ⟹ DI 时域历史每隔几帧被清零）。 */
 	float diLightMaxMoveValue = 0.0f;
+	/** 上一帧 DI 灯表换算相对位置时用的渲染原点（与 `lastDiLights` 配套）。 */
+	glm::dvec3 lastDiLightOrigin{0.0};
 	/** DI 灯 buffer 运行期容量（槽数；门关 = 0）。 */
 	uint32_t diLightCapacityValue = 0;
 	/** 上一帧整份灯表（只读 position 做位移比较；容量随 diLightCapacityValue）。 */

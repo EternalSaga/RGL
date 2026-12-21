@@ -723,6 +723,36 @@ TEST_CASE("point_shadows plan 的形状契约（golden）：与 contact_shadow �
 	CHECK_MESSAGE(bothCompiled.has_value(), errOf(bothCompiled));
 }
 
+TEST_CASE("point_shadows 新三档 plan：与 .rt 图逐字段相同、幂等、拒绝点名各自 feature id") {
+	// I2 Phase 1c：四档共用 planPointShadow；差别只在拒绝文案的 feature id。
+	// 变异红线：某档错接到别的 wrapper（或 wrapper 写死 "point_shadows.rt"）→ 拒绝断言红；
+	// 某档图形态分叉（少一条输入 / 附件规格不同）→ checkSameGraph 红。
+	const RgGraphDesc base = baseGraph();
+	RgGraphDesc rt = baseGraph();
+	REQUIRE_FALSE(applyPlanned(rt, "point_shadows.rt").refused());
+	for (const char* id : {"point_shadows.rt_ssp", "point_shadows.evssm", "point_shadows.hybrid"}) {
+		RgGraphDesc d = baseGraph();
+		REQUIRE_FALSE(applyPlanned(d, id).refused());
+		checkSameGraph(rt, d);  // 图形态 = 旧 rt 档，逐字段
+		// 幂等：第二次落图 = 成功且无 op（图不变）。
+		REQUIRE_FALSE(applyPlanned(d, id).refused());
+		checkSameGraph(rt, d);
+	}
+
+	// 缺 deferred light 锚点：拒绝的 feature id 必须是各自实现 id（旧 rt 的文案锚不动）。
+	RgGraphDesc noLight = baseGraph();
+	const size_t lightIdx = indexOfPass(noLight, "light");
+	REQUIRE(lightIdx != std::string_view::npos);
+	noLight.passes.erase(noLight.passes.begin() + static_cast<std::ptrdiff_t>(lightIdx));
+	for (const char* id : {"point_shadows.rt", "point_shadows.rt_ssp",
+			"point_shadows.evssm", "point_shadows.hybrid"}) {
+		const auto refusal = applyPlanned(noLight, id);
+		CHECK(refusal.code == RgRefusalCode::missingAnchor);
+		CHECK_MESSAGE(refusal.feature == id, id);
+		CHECK(refusal.anchor == "light");
+	}
+}
+
 TEST_CASE("material.transmission plan 的形状契约（golden）：透明段前插背景副本 + 透明段采样"
 	" + 幂等 + 四条拒绝") {
 	const RgGraphDesc base = baseGraph();

@@ -8,6 +8,7 @@ import lights_types_generated;
 import material_types_generated;  // DrawArgs（Phase 7b cullArgs：GPU culling 候选 args）
 import scene_forward_types_generated;  // 前向头 SceneLight（C API 反射生成，替换原 LightDataGpu）
 import scene_data;  // kSceneShadowCascadeCount（阴影 VP 区容量；单向依赖：scene_data 不认识本模块）
+import shadow_config;  // PointShadowMode / PointShadowPolicy（点光阴影策略块的 CPU 来源，I2 Phase 1b）
 import mdi_rows;    // MdiShadowRow（★M-1b：真 MDI 行表的行类型；FrameDrawList::mdiSegments 的行）
 import compute_push_types_generated;  // CullPush（cull.comp.slang push constant 的反射生成物 = CullFrameInput 的布局单源）
 import rtgi_tlas_desc;  // TlasInstanceDesc（RTGI 逐帧 refit 的实例描述；rlbase 纯值模块，**不是** rt_assembly——见那个模块的头注释）
@@ -112,6 +113,154 @@ export struct MdiShadowSegment {
 	RGL::MdiShadowRowLocation loc;  // argsOffset + rowBase（同源 pair，唯一产地见上）
 	std::span<const RGL::MdiShadowRow> rows;  // 本段行（帧局部存储，规则同 pushData）
 };
+
+/**
+ * 零值点光阴影策略块 = `point_shadows = "off"/"rt"` 的线上形态，也是每帧填充的起点。
+ *
+ * 🔴 显式逐字段清零，不用 `PointShadowPolicyBlock{}`：glm::vec4 的默认构造在本项目的 GLM
+ * 宏配置下**不清零**（同 CullFrameInput 头注释那条），空聚合初始化留给数组元素的是未初始化字节
+ * ——而本块每帧被无条件整块拷进 scene data，脏字节会让旧档的"构造性逐位不变"变成巧合。
+ * @return 全零块（flags.x = policyActive = 0）
+ */
+export inline PointShadowPolicyBlock emptyPointShadowPolicyBlock() {
+	PointShadowPolicyBlock block;
+	block.selection = glm::vec4{0.0f};
+	block.rt = glm::vec4{0.0f};
+	block.evssm = glm::vec4{0.0f};
+	block.flags = glm::vec4{0.0f};
+	block.overrides.fill(glm::vec4{0.0f});
+	return block;
+}
+
+/**
+ * 零值点光 EVSSM face 数据块（I2 Phase 3a）= `off`/`rt`/`rt_ssp` 档的线上形态，也是每帧填充的
+ * 起点。
+ *
+ * 🔴 显式逐字段清零，理由同 emptyPointShadowPolicyBlock：glm::vec4 默认构造在本项目 GLM 宏
+ * 配置下不清零，而本块每帧被整块拷进 scene data。`lightTileBase` 是唯一非零默认：全 −1 =
+ * 「场景灯不在图集」→ 采样端回退 RT/旧路径；只有入选灯的下标才被改成 tileBase。
+ * @return 全零块（lightTileBase = −1，lightParams.w = selected = 0）
+ */
+export inline PointShadowFaceBlock emptyPointShadowFaceBlock() {
+	PointShadowFaceBlock block;
+	const ObjectMatrix zeroMatrix{
+		.c0 = glm::vec4{0.0f}, .c1 = glm::vec4{0.0f},
+		.c2 = glm::vec4{0.0f}, .c3 = glm::vec4{0.0f}};
+	block.viewProj.fill(zeroMatrix);
+	block.nearRange.fill(glm::vec4{0.0f});
+	block.lightPositionRange.fill(glm::vec4{0.0f});
+	block.lightParams.fill(glm::vec4{0.0f});
+	block.lightAtlas.fill(glm::vec4{0.0f});
+	block.lightTileBase.fill(glm::vec4{-1.0f});
+	return block;
+}
+
+/**
+ * 后端枚举 → 线上码（schema 常量 = 唯一声明点，见 scene_forward_schema.lua；
+ * shader 侧同名锚点在 point_shadow_policy.slang）。
+ * @param backend 后端
+ * @return kPointShadowBackend{Off,RtSsp,Evssm}
+ */
+export inline uint32_t pointShadowBackendCode(PointShadowBackend backend) {
+	switch (backend) {
+		case PointShadowBackend::off: return kPointShadowBackendOff;
+		case PointShadowBackend::rtSsp: return kPointShadowBackendRtSsp;
+		case PointShadowBackend::evssm: return kPointShadowBackendEvssm;
+	}
+	return kPointShadowBackendOff;  // 不可达（枚举穷尽）
+}
+
+/**
+ * 分层度量枚举 → 线上码（初版只有 view_depth；枚举扩展时这里必须同步，switch 穷尽无 default）。
+ * @param metric 度量
+ * @return kPointShadowLayerMetricViewDepth
+ */
+export inline uint32_t pointShadowLayerMetricCode(PointShadowLayerMetric metric) {
+	switch (metric) {
+		case PointShadowLayerMetric::viewDepth: return kPointShadowLayerMetricViewDepth;
+	}
+	return kPointShadowLayerMetricViewDepth;  // 不可达（枚举穷尽）
+}
+
+/**
+ * 档位 → policyMode 码：off/rt = legacy（0，旧档不用策略），其余三档各自一码。
+ * @param mode 点光阴影档位
+ * @return kPointShadowPolicyMode{Legacy,RtSsp,Evssm,Hybrid}
+ */
+export inline uint32_t pointShadowPolicyModeCode(PointShadowMode mode) {
+	switch (mode) {
+		case PointShadowMode::off:
+		case PointShadowMode::rt: return kPointShadowPolicyModeLegacy;
+		case PointShadowMode::rtSsp: return kPointShadowPolicyModeRtSsp;
+		case PointShadowMode::evssm: return kPointShadowPolicyModeEvssm;
+		case PointShadowMode::hybrid: return kPointShadowPolicyModeHybrid;
+	}
+	return kPointShadowPolicyModeLegacy;  // 不可达（枚举穷尽）
+}
+
+/** 该档位是否在运行期消费策略块（off/rt = 不读 = 构造性逐位不变）。 */
+export inline bool pointShadowPolicyRuntimeActive(PointShadowMode mode) {
+	return mode == PointShadowMode::rtSsp || mode == PointShadowMode::evssm
+		|| mode == PointShadowMode::hybrid;
+}
+
+/**
+ * 该档位是否需要**点光 EVSSM face 数据/管线**（只有 evssm/hybrid；`rt_ssp` 是 RT 后端，
+ * 不建 face 图集也不选灯）。
+ *
+ * 单一判据：`render_list_point_shadow::selectPointEvssmLights`（要不要选灯）与
+ * `ShaderRegistry::addPointFaceShadowClone`（要不要建 face 管线克隆）同吃这一条——
+ * 两处各写一遍 `mode == evssm || mode == hybrid` 迟早一处漏改，症状是「数据选了灯、没有管线画」
+ * 或反之（都静默）。
+ * @param mode 点光阴影档位
+ * @return true = evssm/hybrid
+ */
+export inline bool pointShadowEvssmDataActive(PointShadowMode mode) {
+	return mode == PointShadowMode::evssm || mode == PointShadowMode::hybrid;
+}
+
+/**
+ * `PointShadowPolicy` 配置 → `PointShadowPolicyBlock` 线上字节（**唯一编码点**，纯函数）。
+ *
+ * 契约（scene.slang 那个 struct 有逐字段语义）：
+ *  · off/rt → **全零块**（flags.x = 0；旧档不读 = 构造性逐位不变，不是"读了恰好等于默认"）；
+ *  · rt_ssp/evssm/hybrid → 各码 + nearDistance/SSP/EVSSM 预算 + flags.x = 1；
+ *  · overrides 逐条写（容量 = 生成物的数组长度；解析器已拒超容量，这里再夹一次是防越界写）。
+ *
+ * 为什么不 clamp 数值：取值域是解析器的职责（fail-fast，见 PointShadowPolicy 注释）；
+ * 这里只做**有损类型收窄**（double → float，场景参数的量级下无意义损失）。
+ * @param mode   点光阴影档位（决定 policyMode 与 active）
+ * @param policy 已解析/校验的策略块
+ * @return 线上块（off/rt = 全零）
+ */
+export inline PointShadowPolicyBlock pointShadowPolicyBlockOf(
+	PointShadowMode mode, const PointShadowPolicy& policy) {
+	PointShadowPolicyBlock block = emptyPointShadowPolicyBlock();
+	if (!pointShadowPolicyRuntimeActive(mode))
+		return block;
+	block.selection = glm::vec4{
+		static_cast<float>(pointShadowBackendCode(policy.nearBackend)),
+		static_cast<float>(pointShadowBackendCode(policy.farBackend)),
+		static_cast<float>(pointShadowLayerMetricCode(policy.layerMetric)),
+		static_cast<float>(policy.nearDistance)};
+	block.rt = glm::vec4{static_cast<float>(policy.nearSsp),
+		static_cast<float>(policy.evssmMaxLights),
+		static_cast<float>(policy.evssmFaceResolution),
+		static_cast<float>(policy.evssmExponent)};
+	block.evssm = glm::vec4{static_cast<float>(policy.evssmSearchRadius),
+		static_cast<float>(policy.evssmMaxPenumbra),
+		static_cast<float>(pointShadowPolicyModeCode(mode)), 0.0f};
+	const size_t count
+		= std::min(policy.overrides.size(), size_t{kPointShadowOverrideCapacity});
+	block.flags = glm::vec4{1.0f, static_cast<float>(count), 0.0f, 0.0f};
+	for (size_t i = 0; i < count; ++i) {
+		const PointShadowLightOverride& o = policy.overrides[i];
+		block.overrides[i] = glm::vec4{static_cast<float>(o.lightIndex),
+			static_cast<float>(pointShadowBackendCode(o.backend)), static_cast<float>(o.ssp),
+			static_cast<float>(o.nearDistance)};
+	}
+	return block;
+}
 
 /**
  * 场景级每帧动态数据（Phase 5 批次 2，bindless）：渲染 system 产出、drawFrame 消费——
@@ -386,6 +535,22 @@ export struct SceneFrameData {
 	///   （都是**图事实**，不是配置意图，理由逐字同 realtimeConsume 那条）。
 	///   默认 0 = 出厂逐位不变（门关走旧的 rtgiDiffuse 分支 / DI 分支不进）。
 	glm::vec4 rtgiFinalParams{0.0f};
+	// ── I2 Phase 1b：点光阴影策略区（scene data 尾区 kSceneDataPointShadowPolicyOffset，
+	//    binding 73 的 `PointShadowPolicyBlock`；docs/I2_混合阴影_plan.md §3.1/§3.4）──
+	/// · pointShadowPolicy = 策略块的完整线上形态，由 fillPointShadowPolicy
+	///   （render_list:scene_tail）从 ShadowConfig 每帧填一次；编码唯一产地 =
+	///   pointShadowPolicyBlockOf（本模块，下面）。
+	///   🔴 off/rt 两档写**全零块**（policyActive = 0）= 旧档不读 = 构造性逐位不变；
+	///   rt_ssp/evssm/hybrid 才带码。默认 = 全零（构造路径未填时也不留脏字节）。
+	PointShadowPolicyBlock pointShadowPolicy = emptyPointShadowPolicyBlock();
+	// ── I2 Phase 3a：点光 EVSSM face 数据区（scene data 尾区 kSceneDataPointShadowFaceOffset，
+	//    binding 74 的 `PointShadowFaceBlock`）──
+	/// · pointShadowFaces = 48 面 view-proj/nearRange + 8 灯的（渲染相对位置, range）/半径/near/
+	///   tileBase/入选标志 + 图集布局 + 32 项场景灯下标 → tileBase 映射。由
+	///   render_list_point_shadow::selectPointEvssmLights 每帧填（唯一编码点）。
+	///   🔴 off/rt/rt_ssp 写 `emptyPointShadowFaceBlock()`（selected = 0、映射全 −1）= 无消费者
+	///   = 构造性逐位不变；只有 evssm/hybrid 两档才选灯。
+	PointShadowFaceBlock pointShadowFaces = emptyPointShadowFaceBlock();
 };
 
 /**
@@ -496,6 +661,27 @@ export struct FrameDrawList {
 	// 门关（meshlet.mdi_shadow=false / 无载体 / 容量不足）= 本向量恒空 + shadowCalls 无
 	// drawCount>1 条目 = 零 upload 零 barrier 零新命令（逐位不变的构造性保证）。
 	std::vector<MdiShadowSegment> mdiSegments;
+	// ── I2 Phase 3a：点光 EVSSM face 阴影段（evssm/hybrid 档；独立向量，理由同 shadowCalls）──
+	// 顺序 = faceSlot 主序（faceSlot = slot×6+face，slot 按灯下标升序），face 内 = 候选序。
+	// off/rt/rt_ssp 档恒空（不选灯 = 不发射）；GPU 深度 pass 在后续 worker 接。
+	std::vector<DrawCall> pointShadowCalls;
+	// pointShadowCalls 的 face 边界（kPointShadowEvssmFaceCapacity + 1 = 49 项）：
+	// [boundaries[f], boundaries[f+1]) = faceSlot f 的 draw 段；未选中的 face 段为空（两界相等）。
+	std::vector<uint32_t> pointShadowBoundaries;
+	// pointShadowCalls 的 push 字节持有存储：DrawCall::pushData 是 span，必须活到录制结束
+	// （同 pushData 生命周期规则）。emit 先 reserve 精确总数再逐条 push ⟹ span 指向的元素
+	// 不会被 realloc 搬走；每个元素 = 一条 draw 的 ShadowDrawArgs{objectSlot, faceSlot}。
+	std::vector<ShadowDrawArgs> pointShadowArgs;
+
+	/** 点光第 f 个 face 槽的 draw 序列（f 越界或未选中 = 空 span）。
+	 *  @param f faceSlot（0..kPointShadowEvssmFaceCapacity−1）
+	 *  @return 该 face 的 draw 序列 */
+	[[nodiscard]] std::span<const DrawCall> pointShadowSegment(uint32_t f) const {
+		if (f + 1u >= pointShadowBoundaries.size() || pointShadowBoundaries[f] >= pointShadowBoundaries[f + 1])
+			return {};
+		return {pointShadowCalls.data() + pointShadowBoundaries[f],
+			pointShadowBoundaries[f + 1] - pointShadowBoundaries[f]};
+	}
 
 	/** 阴影第 c 级的 draw 序列（c 超出已启用级数时返回空 span）。
 	 *  @param c 分块号（受控于 boundaries 长度 = 区容量）
@@ -544,6 +730,10 @@ export struct FrameDrawList {
 	/// 本帧相机位姿（未抖 proj/view）与上一帧**逐位相同**（taaSystem 判、fillTaaData 填）：
 	/// 水面在静止相机 + 静水档用同一基像素上的跨帧历史压掉 TAA 抖动相位残差。
 	bool cameraStatic = false;
+	/// 本帧渲染原点（绝对层，`RenderOrigin::position`；相对坐标门关 = 0）。DI 灯表的
+	/// `GpuLight.position` 是相对它的 float 值 ⟹ 判断「灯位有没有真的动」必须换回绝对层再比，
+	/// 否则原点 snap 一步就被误读成所有灯整体平移（见 `Resources::updateDiLightBuffer`）。
+	glm::dvec3 renderOrigin{0.0};
 	/// 跨帧历史可复用的通用判据（首帧 / resize / 相机跳切 = false；与去噪尾同源）。
 	bool temporalHistoryValid = false;
 	SceneFrameData sceneData;

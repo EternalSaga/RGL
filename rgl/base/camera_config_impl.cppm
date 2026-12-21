@@ -34,6 +34,8 @@ constexpr std::string_view kCameraKeys[]{
 	"far",
 	"frame_yaw",
 	"frame_dolly",
+	"frame_dolly_amplitude",
+	"frame_dolly_period",
 	"trackball.sensitivity",
 	"trackball.zoom",
 	"fps.speed",
@@ -228,6 +230,8 @@ void readCameraScalars(const LuaTable& root, Camera& camera, CameraKeyTrace& tra
 	trace.read.emplace_back("far");
 	trace.read.emplace_back("frame_yaw");
 	trace.read.emplace_back("frame_dolly");
+	trace.read.emplace_back("frame_dolly_amplitude");
+	trace.read.emplace_back("frame_dolly_period");
 	std::optional<float> fov = root["fovDegrees"].asFloat();
 	if (fov)
 		camera.fov = *fov * glm::pi<float>() / 180.0f;
@@ -255,6 +259,13 @@ void readCameraScalars(const LuaTable& root, Camera& camera, CameraKeyTrace& tra
 	std::optional<float> frameDolly = root["frame_dolly"].asFloat();
 	if (frameDolly)
 		camera.frameDolly = static_cast<double>(*frameDolly);
+	// 帧驱动**往返**推拉（诊断激励门，默认 0 = 关）：正弦往返 amplitude·sin(2π·帧号/period)
+	std::optional<float> frameDollyAmp = root["frame_dolly_amplitude"].asFloat();
+	if (frameDollyAmp)
+		camera.frameDollyAmplitude = static_cast<double>(*frameDollyAmp);
+	std::optional<float> frameDollyPeriod = root["frame_dolly_period"].asFloat();
+	if (frameDollyPeriod)
+		camera.frameDollyPeriod = static_cast<double>(*frameDollyPeriod);
 }
 
 /**
@@ -328,6 +339,13 @@ void readCameraModeParams(const LuaTable& root, Camera& camera, CameraKeyTrace& 
 
 	readCameraPlacement(root, camera, *trace);
 	readCameraScalars(root, camera, *trace);
+	if (camera.frameDollyAmplitude != 0.0 && camera.frameDolly != 0.0)
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			"camera config: frame_dolly 与 frame_dolly_amplitude 互斥（线性推拉 vs 往返推拉，"
+			"同时给会让机位不是帧号的单一纯函数）"});
+	if (camera.frameDollyAmplitude != 0.0 && !(camera.frameDollyPeriod >= 2.0))
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			"camera config: frame_dolly_amplitude ≠ 0 时 frame_dolly_period 必须 ≥ 2 帧"});
 	readCameraModeParams(root, camera, *trace);
 
 	// 键位绑定已迁至 configs/input.lua（input_map）；camera.lua 的 keys 段不再被读取。

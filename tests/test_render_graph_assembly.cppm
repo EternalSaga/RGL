@@ -279,6 +279,29 @@ TEST_CASE("S5a assembly：默认配置图事实、reserved 附件与 provenance"
 	CHECK_FALSE(a.pointShadowDecorated);
 }
 
+TEST_CASE("S5a assembly：point_shadows 非 off 四档都落 point_shadow 且图事实为真") {
+	// I2 Phase 1c：flagsFromApplied 只认旧 rt 会让新档「pass 落了图、应用侧却没建 RT/绑定」。
+	// 变异红线：把 flagsFromApplied 的判据退回 has("point_shadows.rt") → 三个新档红。
+	struct Row {
+		PointShadowMode mode;
+		std::string_view id;
+	};
+	constexpr std::array<Row, 4> kRows{Row{PointShadowMode::rt, "point_shadows.rt"},
+		Row{PointShadowMode::rtSsp, "point_shadows.rt_ssp"},
+		Row{PointShadowMode::evssm, "point_shadows.evssm"},
+		Row{PointShadowMode::hybrid, "point_shadows.hybrid"}};
+	for (const Row& row : kRows) {
+		const auto context = makeContext(baseRuntime(), ShadowConfig{.pointShadows = row.mode});
+		auto assembled = assembleGraph(context, makeState(context), false, {});
+		REQUIRE(assembled.has_value());
+		const auto& a = *assembled;
+		CHECK_MESSAGE(a.pointShadowDecorated, row.id);
+		CHECK_MESSAGE(hasPass(a.desc, std::string{kPointShadowName}), row.id);
+		CHECK_MESSAGE(implementationFor(a.resolution, "point_shadows") == row.id, row.id);
+		CHECK_MESSAGE(appliedContains(a.applied, row.id), row.id);
+	}
+}
+
 TEST_CASE("S5a assembly：aa=taa 的槽解析、pass 与附件") {
 	RuntimeConfig runtime = baseRuntime();
 	runtime.aa = AaMode::taa;

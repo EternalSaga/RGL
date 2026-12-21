@@ -117,6 +117,25 @@ namespace RGL {
     static_assert(offsetof(MipGenPush, dstWidth) == 4, "Field MipGenPush.dstWidth offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(MipGenPush, dstHeight) == 8, "Field MipGenPush.dstHeight offset does not match shader reflection (scalar layout drift!)");
 
+    export struct PointEvssmMomentsPush {
+        uint32_t faceRes;
+        uint32_t cols;
+        uint32_t atlasSize;
+        uint32_t tileCount;
+        float exponent;
+        uint32_t pad0;
+        uint32_t pad1;
+        uint32_t pad2;
+    };
+    static_assert(sizeof(PointEvssmMomentsPush) == 32, "Size of C++ struct PointEvssmMomentsPush does not match shader reflection!");
+    static_assert(offsetof(PointEvssmMomentsPush, cols) == 4, "Field PointEvssmMomentsPush.cols offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(PointEvssmMomentsPush, atlasSize) == 8, "Field PointEvssmMomentsPush.atlasSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(PointEvssmMomentsPush, tileCount) == 12, "Field PointEvssmMomentsPush.tileCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(PointEvssmMomentsPush, exponent) == 16, "Field PointEvssmMomentsPush.exponent offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(PointEvssmMomentsPush, pad0) == 20, "Field PointEvssmMomentsPush.pad0 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(PointEvssmMomentsPush, pad1) == 24, "Field PointEvssmMomentsPush.pad1 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(PointEvssmMomentsPush, pad2) == 28, "Field PointEvssmMomentsPush.pad2 offset does not match shader reflection (scalar layout drift!)");
+
     export struct RestirInitPush {
         uint32_t frameIndex;
         uint32_t halfW;
@@ -347,9 +366,13 @@ namespace RGL {
     export struct RtgiDiFinalPush {
         uint32_t fullW;
         uint32_t fullH;
+        uint32_t historyValid;
+        float historyWeight;
     };
-    static_assert(sizeof(RtgiDiFinalPush) == 8, "Size of C++ struct RtgiDiFinalPush does not match shader reflection!");
+    static_assert(sizeof(RtgiDiFinalPush) == 16, "Size of C++ struct RtgiDiFinalPush does not match shader reflection!");
     static_assert(offsetof(RtgiDiFinalPush, fullH) == 4, "Field RtgiDiFinalPush.fullH offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiDiFinalPush, historyValid) == 8, "Field RtgiDiFinalPush.historyValid offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiDiFinalPush, historyWeight) == 12, "Field RtgiDiFinalPush.historyWeight offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiDiInitialPush {
         uint32_t fullW;

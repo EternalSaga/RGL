@@ -141,11 +141,21 @@ consteval bool debugWhitelistNamesBound() {
 		// 第十五枚（D 批）：速度场附件（与图侧 kVelocityName 同出一源）。
 		kVelocityName,
 		// 第十六~十七枚（室内场景验收批）：G-buffer emissive + tonemap 前线性场景色。
-		kGBufferEmissiveName, kSceneHdrName};
+		kGBufferEmissiveName, kSceneHdrName,
+		// 第十八枚（动态噪点排查）：ReSTIR DI 直出（rgba16_sfloat，全分辨率）。
+		kRtgiDiOutName};
 	for (size_t i = 0; i < graphNames.size(); ++i)
 		if (kRawReadbackOptionalAttachments[i] != graphNames[i] || graphNames[i].empty())
 			return false;
 	return true;
+}
+
+/** 第十七枚 `rtgi_di_out`：名字绑定 + signal 档格式被容器认成 8B/px。
+ *  单独成函数是为了把 `debugWhitelistFormatsBound` 的认知复杂度留在 15 护栏内。 */
+consteval bool diOutFormatBound() {
+	return kRawReadbackOptionalAttachments[16] == kRtgiDiOutName
+		&& kRtgiSignalFormat == "rgba16_sfloat"
+		&& rawImageFormatBytes(kRtgiSignalFormat) == 8u;
 }
 
 /**
@@ -193,7 +203,7 @@ consteval bool debugWhitelistFormatsBound() {
 	if (kRawReadbackOptionalAttachments[15] != kSceneHdrName
 		|| kSceneHdrFormat != "rgba16_sfloat" || rawImageFormatBytes("rgba16_sfloat") != 8u)
 		return false;
-	return true;
+	return diOutFormatBound();
 }
 
 /** raw 回读名单与引擎常量/契约表的编译期绑定（改名 = 编译不过，不留静默死判据）。 */

@@ -100,6 +100,11 @@ rgl_shader(shadow.frag SHADOW_FRAG_SPV)
 # 只改一侧会撞"mesh 输出与 frag 入口签名不匹配"的管线创建失败。
 rgl_shader_defined(shadow.mesh SHADOW_MESH_ALPHA_SPV SHADOW_ALPHA_TEST model scene scene_tables skinning)
 rgl_shader_defined(shadow.frag SHADOW_FRAG_ALPHA_SPV SHADOW_ALPHA_TEST)
+# I2 Phase 3a：点光 EVSSM 的 face 深度变体（SHADOW_POINT_FACE → 读 binding 74 的面 view-proj）。
+# 与上面两行同一条「门控变体」纪律：原版一字不动，只有 evssm/hybrid 档的克隆条目选它。
+# MASK 面 = 双定义（面矩阵 + alpha test），frag 复用 SHADOW_ALPHA_TEST 那份。
+rgl_shader_defined(shadow.mesh SHADOW_MESH_POINT_FACE_SPV SHADOW_POINT_FACE model scene scene_tables material_class skinning)
+rgl_shader_defined2(shadow.mesh SHADOW_MESH_POINT_FACE_ALPHA_SPV SHADOW_POINT_FACE SHADOW_ALPHA_TEST model scene scene_tables material_class skinning)
 # 簇化轴 ★18-B1：阴影段**簇路径** depth-only mesh（§18.5 前置清单 / §18.6 第一刀）。
 # 🔴 DEP 只有 scene：本文件不 import model（簇路径不读 modelVertexBuffer，读簇顶点池 @17）、
 # 不 import material（自带 12B push 块，理由照 shadow.mesh.slang 头注释）。frag **复用**
@@ -176,7 +181,11 @@ rgl_shader(contact_shadow_rt.frag CONTACT_SHADOW_RT_FRAG_SPV scene material_clas
 # `shadeLights` 点光分支（与 contact shadow 那条定向光轴互不覆盖）。门关 = 图里
 # 没有这条 pass = 出厂形态**结构性**不变（同 contact shadow 的纪律）。DEP = scene（octDecode /
 # readRtgiParams）+ lights（readLightCount / readGpuLight，binding 24 灯位）。
-rgl_shader(point_shadow.frag POINT_SHADOW_FRAG_SPV scene lights material_class scene_tables transmission)
+rgl_shader(point_shadow.frag POINT_SHADOW_FRAG_SPV scene lights material_class scene_tables transmission point_shadow_policy point_shadow_rt point_shadow_evssm)
+# I2 Phase 2：点光策略变体（`point_shadows = "rt_ssp"/"evssm"/"hybrid"` 三档选它；旧 "off"/"rt"
+# 仍选上面那条原版 SPV ⟹ 旧档 token 流与编译产物逐位不变）。接口差 = 变体读 binding 73 的
+# PointShadowPolicyBlock（scene data 尾区），泛型特化表达不了全局 binding 的**使用**，故留 -D。
+rgl_shader_defined(point_shadow.frag POINT_SHADOW_POLICY_FRAG_SPV POINT_SHADOW_POLICY scene lights material_class scene_tables transmission point_shadow_policy point_shadow_rt point_shadow_evssm)
 rgl_shader(velocity.frag VELOCITY_FRAG_SPV scene material_class)   # 批 14.4：逐像素速度场（全屏 pass，消费 scene data 既有槽位）
 # D 批（债-35 ②）：蒙皮对象速度 prepass（独立入口，不动 skinning.slang）。mesh 用上一帧调色板/
 # 对象矩阵算 prevClip（binding 60/61 来自独立历史 buffer）；frag 按 velocity.frag 同式算基空间速度
@@ -215,6 +224,8 @@ rgl_shader(izb_mask.frag IZB_MASK_FRAG_SPV)
 # 批 11.6d-1：EVSSM 矩派生链（图外 compute，C 方案；docs/evssm_plan.md §4.1）
 rgl_shader(evssm_moments.comp EVSSM_MOMENTS_SPV)
 rgl_shader(evssm_downsample.comp EVSSM_DOWN_SPV)
+# I2 Phase 3b：点光 EVSSM 矩派生（透视深度 → 线性距离 → 指数矩；downsample 复用上面那枚）
+rgl_shader(point_evssm_moments.comp POINT_EVSSM_MOMENTS_SPV scene material_class)
 # Phase 10 批次 10.5：GPU id 点选 frag（mesh 复用 model.mesh.spv；写 objectIndex+1 进 r32ui）
 rgl_shader(picking.frag PICKING_FRAG_SPV model material)
 # Phase 10 批次 10.7：点选高亮 frag（mesh 复用 model.mesh.spv；菲涅尔边缘发光 alpha 混合
@@ -339,7 +350,10 @@ rgl_shader(rtgi_di_temporal.comp RTGI_DI_TEMPORAL_SPV scene lights rtgi_di_light
 # DEP 两臂逐条相同（R1：漏登 = 改契约不触发重编译）。
 rgl_shader_specialize(rtgi_di_spatial.comp RTGI_DI_SPATIAL_SPV DiNeighborGuardBasic rtgi_di_spatial.comp scene lights rtgi_di_light rtgi_di_reservoir restir_gi restir_gi_offsets rtgi_units rtgi_hemi material_class)
 rgl_shader_specialize(rtgi_di_spatial.comp RTGI_DI_SPATIAL_RAYTRACED_SPV DiNeighborGuardRaytraced rtgi_di_spatial.comp_RGL_DI_RAYTRACED scene lights rtgi_di_light rtgi_di_reservoir restir_gi restir_gi_offsets rtgi_units rtgi_hemi material_class)
-rgl_shader(rtgi_di_final.comp RTGI_DI_FINAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units material_class)
+rgl_shader(rtgi_di_final.comp RTGI_DI_FINAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units material_class point_shadow_policy point_shadow_rt point_shadow_evssm)
+# I2 Phase 2：DI final 的点光策略变体（rt_ssp/evssm/hybrid 三档选它；旧 "off"/"rt" 仍选上面
+# 原版）。与 point_shadow 同一组共享模块（point_shadow_policy / point_shadow_rt）。
+rgl_shader_defined(rtgi_di_final.comp RTGI_DI_FINAL_POLICY_SPV POINT_SHADOW_POLICY scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units material_class point_shadow_policy point_shadow_rt point_shadow_evssm)
 rgl_shader(rtgi_denoise_pack.comp RTGI_DENOISE_PACK_SPV scene rtgi_denoise_shape rtgi_signal_grid material_class)
 # 水面 v0（2026-12-09 拍板）：屏幕空间 compute 水，只 import scene（worldFromDepth / 参数区）。
 # DEP = scene：改 scene.slang 的契约/头区必须触发本 SPV 重编译（R1 闭包对账）。
@@ -557,6 +571,8 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/diagnostics_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/shadow_config.cppm"      # 批 N6a：configs/shadow.lua loader（阴影路线枚举）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/shadow_config_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/shadow_config_policy.cppm"  # 同上（实现分区单元 `:policy`）：point_shadow_policy 策略块（后端/度量枚举名、取值域校验、per-light 覆盖表）。拆的判据 = 职责边界而不是行数余量：本分区只吃「Lua 表里的一棵策略子树」吐 PointShadowPolicy（值）+ 可读错误串，不碰 mode/izb/contact_shadow/CSM 调参，也不认识图或设备；失效形态 = 策略数据非法（类型错/预算越界/覆盖项缺 light）。触发 = shadow_config_impl 实测 566/500 代码行（I2 Phase 1a 加策略块之后，现算），先例 = scene_config_entity / procedural_preset_parse。判据 = tests/test_scene_config.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/point_evssm_layout.cppm"  # I2 Phase 3a：点光 EVSSM 面图集的纯布局数学（图集列数/边长/mip 级数、近平面、单面 view-proj）。零设备零 ECS ⟹ rlbase；CPU 选灯填充与后续 GPU 渲染器/单测共用同一份算术（判据 = tests/test_point_shadow_evssm_data.cppm）。拆的判据 = 职责边界：scene_data* 那族是「字节布局与写端」，本模块是「投影/图集怎么算」
     "${CMAKE_CURRENT_SOURCE_DIR}/base/gltf_skin.cppm"  # 骨骼动画 A 批：蒙皮/动画的**纯值层**（Skeleton/AnimationClip/GltfNodeGraph + decodeSkinVertex/synthesizeVertexNormals）。缝 = 输入输出类型与生命周期：进出全是 POD/值，零 tinygltf 零设备 ⟹ 纯函数能在 just test 里直测畸形权重/越界关节/glb 无关的补法线；拆的硬触发 = gltf_loader_impl 413/500 代码行，新增解析不能压进去
     "${CMAKE_CURRENT_SOURCE_DIR}/base/gltf_tangent.cppm"  # 切线数学的纯值层（frisvadTangent 退化回落 + resolveVertexTangents 的 UV 累加生成）。缝 = 输入输出类型：进出全是 vec/索引数组，零 tinygltf 零设备零 GltfPrimitive；gltf_loader `export import` 回主接口。拆的硬触发 = gltf_loader_impl 501/500 代码行（本次实测），纯函数不该随 tinygltf 重编译
     "${CMAKE_CURRENT_SOURCE_DIR}/base/gltf_animation.cppm"  # 骨骼动画 A 批：tinygltf 的 skin/animation/JOINTS_0/WEIGHTS_0 解码（字节流 → gltf_skin 的值）。缝 = 数据流方向：它吃 accessor 字节、吐 Skeleton/AnimationClip/平行 joints+weights，不产 ModelVertex 不碰渲染；accessor 流定位与 node TRS 也从 gltf_loader_impl 搬到这里与 skin 解码共用，避免两份 TRS 公式漂移
@@ -652,6 +668,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk_hdr_metadata.cppm"  # HDR 输出刻度 + VK_EXT_hdr_metadata（债-201；常量也被 /shot 回读复用；从 vkswapchain 拆出守 500 行护栏）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_point_evssm.cppm"  # vk_resources 的点光 EVSSM 采样槽分区 :point_evssm（I2 Phase 3b：独立于方向光 evssm 槽 + far 最大矩 fallback）。缝 = 职责边界（「点光矩图采样槽的内容」vs「Resources 本体」，与 :di_lights/:lights 同型）；拆的直接触发 = vkresources.cppm 460/500 代码行，按硬规矩拆而不是压行
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_direct_gt.cppm"  # vk_resources 的 direct-GT 屏幕纹理分区 :direct_gt（🔴 debug-only 门 rtgi.direct_gt：RGBA32F 纹理创建/布局/逐像素 out buffer 拷贝三成员函数定义）——缝 = 职责边界（「这张调试纹理的布局与内容」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；纹理随 Resources 只因生命周期红线），先例 rtgi_bake:dump；拆的直接触发条件 = 加完本通路后 :impl 499 代码行贴 500 红线
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_rtgi_surface.cppm"  # vk_resources 的 RTGI 表面探针消费端分区 :rtgi_surface（阶段 3：binding 48..51 两段式发号/装表 + 回退计数 buffer + 退出汇总 reporter）——缝 = 职责边界（「这套查找 buffer 的槽号/描述符/计数账」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；buffer 随 Resources 只因生命周期红线，light/transparent 条目每帧绑这些描述符），先例 vk_resources:direct_gt 同形同法
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_rtgi_emissive.cppm"  # vk_resources 的自发光烘焙探针场纹理槽分区 :rtgi_emissive（binding 64..72 两段式发号/占位/装图；图像本体随 Resources 保活）
@@ -711,6 +728,7 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_water.cppm"  # 水面 v0 参数区布局常量（基址/字节数/契约 sizeof）。为什么独立：scene_data.cppm 加水面区后顶破 500 代码行护栏；这三条事实自包含、不碰 SceneDataService 私有成员，拆出去后主文件只留「基址 = 关节调色板尾按 256 对齐」的连接断言
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_material.cppm"  # P2a：per-object 材质扩展表（ObjectMaterialExt）布局常量（基址 1004032 / 容量 4096+1 哨兵 / stride 64 / 区字节数 / 哨兵偏移）。为什么独立：与 water 同一条先例与同一种拆法——scene_data.cppm 实测恰 500 代码行护栏，本区事实自包含；主文件只留「基址 = 水面区尾按 256 对齐」的派生断言与总字节数
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_transmission.cppm"  # P2b：透射参数区（TransmissionParamsBlock::viewport，stride 16）布局常量（基址 = 材质扩展表尾按 256 对齐 / 字节数 / 契约 sizeof）。与 water/material 同一种拆法：本区事实自包含，主文件只留派生断言与总字节数
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_point_shadow.cppm"  # I2 Phase 1b：点光阴影策略区（PointShadowPolicyBlock，binding 73）布局常量（基址 = 透射参数区尾按 256 对齐 / 字节数 / 契约 sizeof）。与 transmission 同一种拆法：本区事实自包含、不碰 SceneDataService 私有成员；主文件只留派生断言与总字节数（scene_data.cppm 实测 469/500 代码行，加本区常量会贴线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_writes.cppm"  # P2a：scene data staging 的写端接缝（writeSceneSentinels / 簇区间表 / 通用表写端 / 蒙皮表 / 关节调色板 / 材质扩展表）。拆的判据 = 职责边界：主模块答「布局是什么 + 载体怎么建」，本模块答「每帧怎么把字节写进 staging」；失效形态不同轴（写端错 = 越界踩哨兵 / 门关残值 / 静默截断，无 VVL，正是 tests/test_scene_sentinel、test_meshlet_ranges 直接打的那批函数）。触发点 = P2a 要给主文件加材质扩展表而它恰 500 行；纯搬移（函数体与断言逐字未改）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_contracts.cppm"  # 2026-11-10 纯结构拆分：把 render_graph 主接口的**契约常量**（TAA/commit/rtgi/restir/denoise/ssr/shadow 各族的 inline constexpr 名字·格式·缩放·pass/state 名 + 自带 static_assert）抽成**接口分区** :contracts。缝 = 职责边界：本分区只装「单一真相源」的纯名字/格式数据（失效形态 = 名字漂一处 = 「图说写 A、描述符指 B」那类静默错），与主接口吃 RgGraphDesc / 吐编译产物的图编译器逻辑（失效形态 = 布局链推错 / barrier 计划错）不同轴；先例 = :usage / :compute / :decorate 那几次按职责拆。触发点 = 主接口实测 485/500 代码行贴线、连续三刀都要往这里加契约常量——按职责拆，不压行数不找空位。与 :usage/:compute 的**唯一形态差别**：这里的名字本就是 render_graph 的公开 API（装饰器 / 节点体 / 执行器 / 测试全经 `import render_graph` 拿它们）⟹ 主接口 `export import :contracts;` 重新导出，消费方零改动（先例 = rtgi_bake:mask，分区**不** import 主接口以断环）。与类型强耦合的常量（RgHistoryCommit / RtgiAtrousStage 及其 kRestirCommits* / kRtgiAtrousStages / restirCommits / restirResolveImageNames）**刻意留主接口**——搬进本分区会逼它反过来 import 主接口而成环。**纯搬移**（非注释行多重集差 0，逐字不动）
@@ -787,6 +805,7 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_plan_provider.cppm"   # W2b：LuaGraphPlanHost → 编译器 RgPlanProvider 的适配层（只这层同时 import 两边；main 用 shared_ptr 放进装配 context，随 seed 保活）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_script_source.cppm"   # 读整份 Lua 脚本源（IO 从 lua_graph_plan_impl 拆出：那边顶 500 行护栏；本模块只做 IO，错误点名路径）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list_point_shadow.cppm"  # I2 Phase 3a：点光 EVSSM 的 CPU 帧数据 + draw 发射（选灯/面矩阵/逐 face draw 段）。拆的判据 = 职责边界：只做纯选择与纯发射（无 ECS 遍历、无设备），与 :impl 的实体遍历/级联几何失效形态不同轴；判据 = tests/test_point_shadow_evssm_data.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/velocity_oracle.cppm"  # D 批：诊断用闭式 oracle 读数采集（从 renderListSystem 拆出；纯值/span，零设备，缝 = "draw list 装配" vs "阳性锚闭式参照"）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list_mdi.cppm"    # ★M-1b（§19.2 D4）：真 MDI 阴影段采集机械室（partition render_list:mdi）
@@ -825,7 +844,10 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/vkrenderer_draws.cppm"  # compute pass 档第一刀：图内 draw 执行原语分区（:draws，纯搬移自 :passrec；拆的判据 = 「帧/pass 循环编舞」vs「一条 pass 的 draw 怎么变成 vk 命令」的失效形态分家，触发点 = :passrec 497/500 贴线；先例 = render_list:mdi）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shadow_blackbox.cppm"     # 债-140 A1 黑匣子的引擎侧接线（填帧记录；独立成模块是为了不把宿主顶过 500 行/复杂度红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shadow_blackbox_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/point_evssm_shadow.cppm"  # I2 Phase 3b：点光 EVSSM 矩链的 GPU 侧（深度图集 → 透视线性距离矩 mip 链）。住 rlframe 而不是 rlgfx（与 EvssmShadow 不同）的判据 = 依赖方向：它要 ShaderRegistry / StateKit / FrameDrawList 才能录制 face draw 与矩 dispatch，而 rlgfx 不许 import rlframe；失效形态 = 矩图错（半影偏亮/偏暗、面接缝），与方向光 EVSSM 的资源层不同轴
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/point_evssm_shadow_impl.cppm"  # 同上：规格申报 / 一次性布局转移 / 每帧命令流
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/vkrenderer_offgraph.cppm"  # 批 14.3：图外 compute 编舞（IZB/EVSSM；14.5 FSR 的家）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/vkrenderer_point_evssm.cppm"  # vk_renderer 的点光阴影分区 :point_evssm（I2 Phase 3b 自 :offgraph 拆出）。缝 = 职责边界：:offgraph 是 IZB/方向光 EVSSM/FSR 的图外编舞，本分区是点光那一类（矩链懒构造 + point_shadow 前录制 + 可见度 SSBO 同步），共享同一条档位门与同一套 PointEvssmShadow 资源；失效形态「点光影子错」与其余三类不同轴。拆的直接触发 = :offgraph 519/500 代码行
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/vkrenderer_offgraph_declare.cppm"  # 同上模块的**接口分区** :offgraph_declare（TLAS 逐帧 refit 那一刀拆出）。拆的判据 = 职责边界而不是文件余量：:offgraph = 各**图外客户**的录制编舞（失效 = 画面错），本分区 = 申报面 + 门位规则 + 帧末两条对账这套**护栏机制**在 Renderer 侧的胶水（失效 = 判据静默不响而画面全对）——两类东西对账方式与修复位置都不同，"加一个图外客户"要同时改两件事时最容易漏掉后者。机制侧本仓早已是独立模块（offgraph_contract / offgraph_sync），本分区是同一条缝在 Renderer 内的延伸；先例 = rt_assembly:core（接口分区供兄弟分区 import 自由函数，匿名 namespace 改挂 module 链接那一步同理）。触发点 = :offgraph 493/500 贴线 + 本刀要往两处表各加一项
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_exec.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_exec_impl.cppm"

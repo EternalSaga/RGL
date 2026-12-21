@@ -236,6 +236,24 @@ TEST_CASE("S4.5 选择：阴影常驻齐备时选 light/contact 变体，缺常�
 	CHECK(selectVariantStates(izb, izbResidency).light == "light_izb_point");
 }
 
+TEST_CASE("S4.5 选择：point_shadows 非 off 四档实现都选到同一 pointShadow 变体") {
+	// I2 Phase 1c：rt_ssp / evssm / hybrid 与旧 rt 共用 point_shadow 条目与 light 变体。
+	// 变异红线：helper 只认 point_shadows.rt → 三个新档的 light / pointShadow 断言红。
+	constexpr std::string_view kIds[] = {"point_shadows.rt", "point_shadows.rt_ssp",
+		"point_shadows.evssm", "point_shadows.hybrid"};
+	for (const std::string_view id : kIds) {
+		const std::vector<std::string> active{std::string{id}};
+		CHECK_MESSAGE(selectVariantStates(active, shadowResidency()).light == "light_point", id);
+		CHECK_MESSAGE(selectVariantStates(active, shadowResidency()).pointShadow
+			== "point_shadow", id);
+		// RT 未常驻：active 有档也不选变体（与既有 rt 断言同一条判据）。
+		CHECK(selectVariantStates(active, colorResidency()).light == "light");
+	}
+	// 反向：off 档不选任何 point 变体。
+	const std::vector<std::string> off{"point_shadows.off"};
+	CHECK(selectVariantStates(off, shadowResidency()).light == "light");
+}
+
 TEST_CASE("S4.5 选择：软影档 pcss/evssm 要变体 + 矩图，缺项回落 base") {
 	const auto pcss = std::vector<std::string>{"shadow.pcss", "point_shadows.rt"};
 	CHECK(selectVariantStates(pcss, shadowResidency()).light == "light_point_shadow_pcss");

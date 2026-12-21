@@ -17,8 +17,21 @@ import shader;
 import asset_table;
 import mdi_rows;  // kMdiShadowRowBinding（烘的号 = 对账的号，一处定义）
 import diagnostics;  // shader_selfcheck 门（决定 task SPV 选原版还是自证变体）
+import shadow_config;  // activeShadowFormPlan().pointShadows（I2 Phase 3a 点光 face 克隆判据）
+import frame_draw_list;  // pointShadowEvssmDataActive（与选灯共用的同一条档位谓词）
 
 namespace RGL {
+
+	namespace {
+
+	/** I2 Phase 3a：点光 face 克隆是否生效（evssm/hybrid 才建；off/rt/rt_ssp = 零额外条目）。
+	 *  判据 = 形态决策表的档位直通（与图/装配同源），本函数不另读配置。
+	 *  与选灯共用 frame_draw_list 的同一条谓词（不在这里写第二份 mode 比较）。 */
+	bool pointFaceClonesActive() {
+		return pointShadowEvssmDataActive(activeShadowFormPlan().pointShadows);
+	}
+
+	}  // namespace
 
 	// 簇化轴 ★18-B1：阴影段簇路径条目（契约见接口注释）。全场景 1 条目 = 簇 buffer 是全局
 	// 单例（§10.2）⟹ addShadowEntry 的 vertexSlot 去重键在这里没有对应物；幂等靠条目名
@@ -203,7 +216,10 @@ namespace RGL {
 		const uint32_t index = static_cast<uint32_t>(entries.size());
 		indexByName[entry.name] = index;
 		shadowEntryBySlot[vertexSlot] = index;
+		const uint32_t argsSize = entry.argsSize;
 		entries.push_back(std::move(entry));
+		// I2 Phase 3a：evssm/hybrid 档 → 同 bindings/argsSize 的 point-face 克隆（惰性、一次）
+		addPointFaceShadowClone(index, "shadow_point", entryName, b, argsSize);
 		if (auto* logger = RLLogger::getInstance())
 			logger->debug("pipeline entry: shadow.v{} (vertex slot {}) → 下标 {}", vertexSlot,
 				vertexSlot, index);
@@ -212,6 +228,41 @@ namespace RGL {
 
 	void ShaderRegistry::bindShadowToAsset(uint32_t assetId, uint32_t entryIdx) {
 		assets.bindShadowPipeline(assetId, entryIdx);
+	}
+
+	std::optional<uint32_t> ShaderRegistry::addPointFaceShadowClone(uint32_t shadowEntry,
+		const char* pointSpecName, std::string_view baseName,
+		const RGL::PipelineBindings& bindings, uint32_t argsSize) {
+		if (!pointFaceClonesActive())
+			return std::nullopt;
+		if (const auto it = pointFaceEntryByShadowEntry.find(shadowEntry);
+			it != pointFaceEntryByShadowEntry.end())
+			return it->second;
+		const RGL::PipelineSpec* spec = findSpec(pointSpecName);
+		if (!spec)
+			throw std::runtime_error(fmt::format("pipeline spec not found: {}", pointSpecName));
+		const std::string entryName = fmt::format("{}.point", baseName);
+		auto entry = PipelineEntry{.name = entryName,
+			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), bindings,
+				entryName),
+			.argsSize = argsSize, .spec = *spec, .bindings = bindings};
+		const uint32_t index = static_cast<uint32_t>(entries.size());
+		indexByName[entryName] = index;
+		entries.push_back(std::move(entry));
+		pointFaceEntryByShadowEntry[shadowEntry] = index;
+		if (!pointFaceCloneLogged) {
+			pointFaceCloneLogged = true;  // 只打一次（每灯/每条目都打 = 刷屏）
+			if (auto* logger = RLLogger::getInstance())
+				logger->debug("pipeline entry: 点光 face 克隆生效（point_shadows=evssm/hybrid）："
+					"原条目 {} → {}（spec {}，同 bindings/argsSize）",
+					shadowEntry, index, pointSpecName);
+		}
+		return index;
+	}
+
+	std::optional<uint32_t> ShaderRegistry::pointFaceEntryFor(uint32_t shadowEntry) const {
+		const auto it = pointFaceEntryByShadowEntry.find(shadowEntry);
+		return it != pointFaceEntryByShadowEntry.end() ? std::optional{it->second} : std::nullopt;
 	}
 
 	/**
@@ -245,7 +296,10 @@ namespace RGL {
 		const uint32_t index = static_cast<uint32_t>(entries.size());
 		indexByName[entry.name] = index;
 		shadowMaskEntryByKey[key] = index;
+		const uint32_t argsSize = entry.argsSize;
 		entries.push_back(std::move(entry));
+		// I2 Phase 3a：evssm/hybrid 档 → 同 bindings/argsSize 的 point-face MASK 克隆
+		addPointFaceShadowClone(index, "shadow_point_mask", entryName, b, argsSize);
 		if (auto* logger = RLLogger::getInstance())
 			logger->debug("pipeline entry: {} (vertex slot {}, baseColor slot {}) → 下标 {}",
 				entryName, vertexSlot, textureSlot, index);

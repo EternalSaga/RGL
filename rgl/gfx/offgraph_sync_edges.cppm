@@ -336,6 +336,18 @@ constexpr std::array<RgSyncEdgeDesc, static_cast<size_t>(RgSyncEdgeId::count)> k
 		.dst = RgSyncUsage::computeReadAs,
 		.gate = RgSyncGate::skinnedBlas,
 	},
+	// ===== 点光 EVSSM 矩链（I2 Phase 3b；门 `pointEvssm` = point_shadows 的 evssm/hybrid 档）=====
+	// 级间依赖：第 L 级 downsample 写 mipDst[L]，第 L+1 级把同一个槽当 mipSrc 读（也写 mipDst[L+1]）。
+	// dst 给 computeReadWrite（既读又写）而不是只给读：本级对 mipSrc 读、对 mipDst 写，
+	// 窄一档就漏掉写侧的 WAW（口径与 evssm_moments_chain 逐字相同）。
+	// 应发次数 = mipLevels−1，由 PointEvssmShadow 构造期 expectCount 覆写（不是录制期申报）。
+	RgSyncEdgeDesc{
+		.name = "point_evssm_moments_chain",
+		.scope = RgSyncScope::executionOrder,
+		.src = RgSyncUsage::computeWrite,
+		.dst = RgSyncUsage::computeReadWrite,
+		.gate = RgSyncGate::pointEvssm,
+	},
 };  // kEdgeTable
 
 }  // namespace

@@ -2317,6 +2317,25 @@ TEST_CASE("point_shadows.rt plan 落图的形状（golden）：RGBA8 附件 + po
 	CHECK(graphShape(d) == shapeBefore);
 }
 
+TEST_CASE("point_shadows 新三档 plan 与 rt 同形（golden）：形状逐位相同 + 可编译 + 幂等") {
+	// I2 Phase 1c：rt_ssp / evssm / hybrid 复用同一条 point_shadow pass（EVSSM 附件在 Phase 3）。
+	// 判据 = 与旧 rt 落出来的整图形状指纹逐位相同，而不是各写一份期望形状。
+	// 变异红线：某档 plan 漏一条输入 / 附件规格不同 → graphShape 不等；错档不幂等 → 第二次红。
+	RgGraphDesc rt = deferredRenderGraphDesc();
+	REQUIRE_FALSE(applyPlanned(rt, "point_shadows.rt").refused());
+	for (const char* id : {"point_shadows.rt_ssp", "point_shadows.evssm", "point_shadows.hybrid"}) {
+		auto d = deferredRenderGraphDesc();
+		REQUIRE_FALSE(applyPlanned(d, id).refused());
+		CHECK_MESSAGE(graphShape(d) == graphShape(rt), id);
+		const auto g = compileRenderGraph(d);
+		INFO(errOf(g));
+		REQUIRE(g.has_value());
+		const auto shapeBefore = graphShape(d);
+		CHECK_FALSE(applyPlanned(d, id).refused());
+		CHECK(graphShape(d) == shapeBefore);
+	}
+}
+
 TEST_CASE("两条阴影 plan 可复合：contact 先落、point 后落，两条 pass 都紧贴 light 之前、两条读边各自追加互不覆盖") {
 	// 钉的是「两条装饰各自现搜锚点、各自插在 light 之前」这条既有性质的现代表达：op 用的是
 	// `insertPassBefore(anchor="light")` + `appendInput(targetPass="light")`，两者都按**名字**
@@ -2397,8 +2416,9 @@ TEST_CASE("contact_shadow 的前驱 depth 补丁按档分流（golden）：ss �
 TEST_CASE("两条阴影 plan 的拒绝：没有 deferred light pass → missingAnchor / G-buffer 契约表不齐 → missingRole，且都不动图") {
 	// 旧函数这里只有 `return false`；新轨必须说清**是哪条判据**没过（§2 不变量 5：图不支持 =
 	// 结构化拒绝，没有 warn + 继续跑这一档），且拒绝是原子的：图一个字节都不许变。
-	const std::array<std::string_view, 3> kAllShadowFeatures{
-		{"contact_shadow.ss", "contact_shadow.rt", "point_shadows.rt"}};
+	const std::array<std::string_view, 6> kAllShadowFeatures{
+		{"contact_shadow.ss", "contact_shadow.rt", "point_shadows.rt",
+			"point_shadows.rt_ssp", "point_shadows.evssm", "point_shadows.hybrid"}};
 	// 反向用例 1：非 deferred 图（无 kind=drawLight 且 state=light 的 pass）→ 锚点未命中
 	{
 		RgGraphDesc d;
@@ -4720,18 +4740,18 @@ TEST_CASE("rtgi.denoise_split_tail 的门控：门开多两张附件（方差 + 
 	expectCompileOk(legacy);
 }
 
-TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final（15 image 附件 + 灯 buffer）+ 四条历史提交") {
+TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final（16 image 附件 + 灯 buffer）+ 五条历史提交") {
 	const auto attachOf = [](const RgGraphDesc& d, std::string_view name) {
 		return std::ranges::find(d.attachments, std::string{name}, &RgAttachmentDesc::name);
 	};
-	constexpr std::array<std::string_view, 15> kAllDiAttachments{kRtgiDiRes0Name,
+	constexpr std::array<std::string_view, 16> kAllDiAttachments{kRtgiDiRes0Name,
 		kRtgiDiRes1Name, kRtgiDiTmpRes0Name, kRtgiDiTmpRes1Name, kRtgiDiSpatialRes0Name,
 		kRtgiDiSpatialRes1Name, kRtgiDiShadeRes0Name, kRtgiDiShadeRes1Name, kRtgiDiSurf0Name,
 		kRtgiDiSurf1Name, kRtgiDiHistRes0Name, kRtgiDiHistRes1Name, kRtgiDiSurfHist0Name,
-		kRtgiDiSurfHist1Name, kRtgiDiOutName};
+		kRtgiDiSurfHist1Name, kRtgiDiOutName, kRtgiDiOutHistName};
 
-	// 门关 = plan 根本不 adopt（main_graph 的 adoptRtgiDiOrThrow 判门）⟹ 15 张附件 / 四条 pass /
-	// 四条 commit **全都不在**（结构性逐位不变）。
+	// 门关 = plan 根本不 adopt（main_graph 的 adoptRtgiDiOrThrow 判门）⟹ 16 张附件 / 四条 pass /
+	// 五条 commit **全都不在**（结构性逐位不变）。
 	auto off = deferredRenderGraphDesc();
 	for (const auto name : {kRtgiDiInitialPassName, kRtgiDiTemporalPassName,
 	         kRtgiDiSpatialPassName, kRtgiDiFinalPassName})
@@ -4745,7 +4765,7 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	for (const auto& c : kRtgiDiCommits)
 		CHECK(passIndexOf(off, c.passName) == off.passes.size());
 
-	// 门开：15 张附件 + 四条 pass（initial → temporal → spatial → final → light）+ 四条 commit 在图末。
+	// 门开：16 张附件 + 四条 pass（initial → temporal → spatial → final → light）+ 五条 commit 在图末。
 	auto on = deferredRenderGraphDesc();
 	const size_t lightIdx = passIndexOf(on, "light");
 	REQUIRE(lightIdx != on.passes.size());
@@ -4800,7 +4820,7 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 			att->format.c_str());
 	}
 	for (const auto name : {kRtgiDiSurf0Name, kRtgiDiSurf1Name, kRtgiDiSurfHist0Name,
-	         kRtgiDiSurfHist1Name, kRtgiDiOutName}) {
+	         kRtgiDiSurfHist1Name, kRtgiDiOutName, kRtgiDiOutHistName}) {
 		const auto att = attachOf(on, name);
 		REQUIRE(att != on.attachments.end());
 		CHECK(att->format == std::string{kRtgiSignalFormat});
@@ -4815,7 +4835,7 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 		CHECK(att->history == false);
 	}
 	for (const auto name : {kRtgiDiHistRes0Name, kRtgiDiHistRes1Name, kRtgiDiSurfHist0Name,
-	         kRtgiDiSurfHist1Name}) {
+	         kRtgiDiSurfHist1Name, kRtgiDiOutHistName}) {
 		const auto att = attachOf(on, name);
 		CHECK(att->storageImage == false);
 		CHECK(att->history == true);
@@ -4893,7 +4913,8 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	for (const auto name : {kRtgiDiOutName, kRtgiDiHistRes0Name, kRtgiDiSurfHist0Name,
 	         kRtgiDiShadeRes0Name})
 		CHECK(inputIndexOf(spat, std::string{name}) == static_cast<size_t>(-1));
-	// final：读 **spatial** ×2 + 4 条 G-buffer；输出 out + **写回的 shade 两张**；不读 tmp。
+	// final：读 **spatial** ×2 + 4 条 G-buffer + 直出历史 + 上一帧表面历史 ×2；
+	// 输出 out（时域累积后）+ **写回的 shade 两张**；不读 tmp。
 	const auto& fin = on.passes[finalIdx];
 	CHECK(fin.kind == RgPassKind::compute);
 	CHECK(fin.state == std::string{kRtgiDiFinalPassName});
@@ -4904,7 +4925,7 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(fin.outputs[2].attachment == std::string{kRtgiDiShadeRes1Name});
 	for (const auto& o : fin.outputs)
 		CHECK(o.usage == RgUsage::storageImageWrite);
-	REQUIRE(fin.inputs.size() == 8);
+	REQUIRE(fin.inputs.size() == 11);
 	for (size_t i = 0; i + 2 < fin.inputs.size(); ++i)
 		CHECK(fin.inputs[i].usage == RgUsage::sampleRead);
 	CHECK(fin.inputs[fin.inputs.size() - 2].attachment
@@ -4914,11 +4935,14 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(fin.inputs.back().usage == RgUsage::asRead);
 	CHECK(inputIndexOf(fin, std::string{kRtgiDiSpatialRes0Name}) != static_cast<size_t>(-1));
 	CHECK(inputIndexOf(fin, std::string{kRtgiDiSpatialRes1Name}) != static_cast<size_t>(-1));
+	// 直出时域累积：final 读上一帧累积色 + 上一帧表面历史（重投影/表面匹配）。
+	for (const auto name : {kRtgiDiOutHistName, kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name})
+		CHECK(inputIndexOf(fin, std::string{name}) != static_cast<size_t>(-1));
 	for (const auto name : {kRtgiDiRes0Name, kRtgiDiRes1Name, kRtgiDiTmpRes0Name,
 	         kRtgiDiTmpRes1Name})
 		CHECK(inputIndexOf(fin, std::string{name}) == static_cast<size_t>(-1));
-	// 四条历史提交：reservoir 源 = **final 写回的 shade**（本帧最终，含 final visibility 更新）、
-	// 表面源 = 本帧表面。
+	// 五条历史提交：reservoir 源 = **final 写回的 shade**（本帧最终，含 final visibility 更新）、
+	// 表面源 = 本帧表面、直出源 = final 写出的累积色。
 	// 🔴 提交 spatial 会让 final 的 `StoreVisibility`（age/spatialDistance 归零）永远丢不掉
 	//    ⟹ visibility reuse 恒不触发；提交 tmp/initial 则丢 spatial 或时域的贡献。三者都不报错。
 	for (const auto& c : kRtgiDiCommits) {
