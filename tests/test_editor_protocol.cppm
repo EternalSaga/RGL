@@ -554,4 +554,115 @@ TEST_CASE("editor_protocol：P4 SetStyle 与普通命令同一 FIFO；空 style 
 	CHECK_FALSE(protocol.observation().style.has_value());
 }
 
+TEST_CASE("editor_protocol：新载荷命令（脚本/Portal/Link/摄像机/场景实体转换）入队与观测") {
+	EditorProtocol protocol;
+	// 裸 submitCommand 对带载荷命令一律拒绝（不静默丢载荷）。
+	for (const EditorCommandKind kind : {EditorCommandKind::SetPlacementScript,
+			EditorCommandKind::AddPortal, EditorCommandKind::UpdatePortal,
+			EditorCommandKind::RemovePortal, EditorCommandKind::AddLink,
+			EditorCommandKind::RemoveLink, EditorCommandKind::SetCamera,
+			EditorCommandKind::ConvertSceneAsset}) {
+		const SubmitResult bare = protocol.submitCommand(kind);
+		CHECK_FALSE(bare.accepted);
+	}
+	CHECK(protocol.submitPlacementScript(31, std::string{"data/scripts/chest.lua"}).accepted);
+	CHECK_FALSE(protocol.submitPlacementScript(0, std::nullopt).accepted);
+	Portal portal;
+	portal.id = 0;
+	portal.cellX = 3;
+	portal.cellZ = 4;
+	portal.radiusM = 1.5;
+	portal.targetScene = "interior_ground";
+	CHECK(protocol.submitAddPortal(portal).accepted);
+	portal.id = 2;
+	CHECK(protocol.submitUpdatePortal(portal).accepted);
+	CHECK_FALSE(protocol.submitUpdatePortal(Portal{}).accepted);
+	CHECK(protocol.submitRemovePortal(2).accepted);
+	CellLink link;
+	link.fromCell = 1;
+	link.toCell = 33;
+	link.fromLevel = 0;
+	link.toLevel = 1;
+	link.kind = LinkKind::Stairs;
+	CHECK(protocol.submitAddLink(link).accepted);
+	CHECK(protocol.submitRemoveLink(link).accepted);
+	CHECK(protocol.submitCamera(CellMapCameraOverride{}).accepted == false);
+	CellMapCameraOverride camera;
+	camera.mode = std::string{"fps"};
+	CHECK(protocol.submitCamera(camera).accepted);
+	CHECK(protocol.submitCamera(std::nullopt).accepted);
+	CHECK(protocol.submitConvertSceneAsset(4, false).accepted);
+	CHECK_FALSE(protocol.submitConvertSceneAsset(0, false).accepted);
+
+	const auto scriptCmd = protocol.takeCommand();
+	REQUIRE(scriptCmd.has_value());
+	CHECK(scriptCmd->kind == EditorCommandKind::SetPlacementScript);
+	CHECK(scriptCmd->placementId == 31u);
+	REQUIRE(scriptCmd->placementScript.has_value());
+	CHECK(*scriptCmd->placementScript == "data/scripts/chest.lua");
+	const auto addPortal = protocol.takeCommand();
+	REQUIRE(addPortal.has_value());
+	CHECK(addPortal->kind == EditorCommandKind::AddPortal);
+	REQUIRE(addPortal->portal.has_value());
+	CHECK(addPortal->portal->cellX == 3u);
+	CHECK(addPortal->portal->targetScene == "interior_ground");
+	const auto updatePortal = protocol.takeCommand();
+	REQUIRE(updatePortal.has_value());
+	CHECK(updatePortal->portal->id == 2u);
+	const auto removePortal = protocol.takeCommand();
+	REQUIRE(removePortal.has_value());
+	REQUIRE(removePortal->portalId.has_value());
+	CHECK(*removePortal->portalId == 2u);
+	const auto addLink = protocol.takeCommand();
+	REQUIRE(addLink.has_value());
+	CHECK(addLink->kind == EditorCommandKind::AddLink);
+	REQUIRE(addLink->link.has_value());
+	CHECK(addLink->link->kind == LinkKind::Stairs);
+	CHECK(protocol.takeCommand()->kind == EditorCommandKind::RemoveLink);
+	const auto setCamera = protocol.takeCommand();
+	REQUIRE(setCamera.has_value());
+	CHECK(setCamera->kind == EditorCommandKind::SetCamera);
+	REQUIRE(setCamera->camera.has_value());
+	CHECK(setCamera->camera->mode == "fps");
+	const auto clearCamera = protocol.takeCommand();
+	REQUIRE(clearCamera.has_value());
+	CHECK(clearCamera->kind == EditorCommandKind::SetCamera);
+	CHECK_FALSE(clearCamera->camera.has_value());
+	const auto convert = protocol.takeCommand();
+	REQUIRE(convert.has_value());
+	CHECK(convert->kind == EditorCommandKind::ConvertSceneAsset);
+	CHECK(convert->convertAsset == 4u);
+	CHECK_FALSE(convert->convertConfirmed);
+	CHECK_FALSE(protocol.takeCommand().has_value());
+
+	// 观测：新字段随 publish 整份投影，sceneEntities/scripts 由各自发布口维护。
+	EditorPublish update;
+	update.selectedWidth = 7;
+	update.selectedDepth = 4;
+	update.selectedYaw = 90;
+	update.selectedScript = "data/scripts/chest.lua";
+	update.portals = {portal};
+	update.links = {link};
+	update.convertedAssets = {2, 5};
+	protocol.publish(update);
+	const auto obs = protocol.observation();
+	CHECK(obs.selectedWidth == 7u);
+	CHECK(obs.selectedDepth == 4u);
+	CHECK(obs.selectedYaw == 90u);
+	CHECK(obs.selectedScript == "data/scripts/chest.lua");
+	REQUIRE(obs.portals.size() == 1u);
+	CHECK(obs.portals[0].id == 2u);
+	REQUIRE(obs.links.size() == 1u);
+	CHECK(obs.links[0].toCell == 33u);
+	CHECK((obs.convertedAssets == std::vector<uint32_t>{2, 5}));
+	protocol.publishScripts({"data/scripts/a.lua"}, "/cfg/data/scripts");
+	protocol.publishSceneEntities({EditorSceneEntityEntry{.asset = 2, .slot = 0,
+		.label = "table #0", .position = {1.0, 2.0, 3.0}, .yawDeg = 90.0,
+		.scale = {1.0, 1.0, 1.0}}});
+	CHECK(protocol.observation().scriptsDir == "/cfg/data/scripts");
+	REQUIRE(protocol.observation().sceneEntities.size() == 1u);
+	CHECK(protocol.observation().sceneEntities[0].asset == 2u);
+	CHECK(protocol.observation().sceneEntities[0].yawDeg == 90.0);
+}
+
 }  // namespace RGL

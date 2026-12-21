@@ -190,6 +190,8 @@ void fillGroupPool(const entt::registry& rg, CellMapRuntime::Pool& pool,
 		pool.slots.push_back(inst.root);
 		pool.baseScales.push_back(rootHasTf ? scaleOf(rg.get<Transform>(inst.root))
 			: glm::dvec3{0.0});
+		pool.baseTransforms.push_back(rootHasTf ? rg.get<Transform>(inst.root).absolute
+			: glm::dmat4{1.0});
 		std::vector<CellMapRuntime::GroupMember> members;
 		members.reserve(inst.members.size());
 		for (const entt::entity e : inst.members) {
@@ -271,17 +273,28 @@ std::optional<CellMapApplyResult> validateGroupInstance(const entt::registry& rg
  * （单图元 = validateSlot，组实例 = validateGroupInstance）。
  * 拆出逐槽函数是为了让本函数远离认知复杂度上限，也让"缺哪一类组件"可区分。
  */
+/** 池的平行数组长度是否与槽数一致（baseScales/members/baseTransforms）。 */
+std::optional<CellMapApplyResult> validatePoolShapes(const CellMapRuntime::Pool& pool) {
+	auto mismatch = [&](std::string_view field, size_t actual) {
+		return rejection(fmt::format("asset={}", pool.asset),
+			fmt::format("池 asset={} 的 {} 长度 {} != 槽数 {}", pool.asset, field, actual,
+				pool.slots.size()));
+	};
+	if (pool.baseScales.size() != pool.slots.size())
+		return mismatch("baseScales", pool.baseScales.size());
+	if (pool.members.size() != pool.slots.size())
+		return mismatch("members", pool.members.size());
+	if (!pool.baseTransforms.empty() && pool.baseTransforms.size() != pool.slots.size())
+		return mismatch("baseTransforms", pool.baseTransforms.size());
+	return std::nullopt;
+}
+
+/** 池子自身的健全性：形状对账 + 每槽过自己的健全性判据。 */
 std::optional<CellMapApplyResult> validatePools(const entt::registry& rg,
 	const CellMapRuntime& runtime) {
 	for (const CellMapRuntime::Pool& pool : runtime.pools) {
-		if (pool.baseScales.size() != pool.slots.size())
-			return rejection(fmt::format("asset={}", pool.asset),
-				fmt::format("池 asset={} 的 baseScales 长度 {} != 槽数 {}", pool.asset,
-					pool.baseScales.size(), pool.slots.size()));
-		if (pool.members.size() != pool.slots.size())
-			return rejection(fmt::format("asset={}", pool.asset),
-				fmt::format("池 asset={} 的 members 长度 {} != 槽数 {}", pool.asset,
-					pool.members.size(), pool.slots.size()));
+		if (const auto shape = validatePoolShapes(pool))
+			return shape;
 		for (size_t i = 0; i < pool.slots.size(); ++i) {
 			const auto failure = pool.members[i].empty()
 				? validateSlot(rg, pool.asset, i, pool.slots[i])
@@ -465,10 +478,13 @@ std::expected<void, std::string> fillSinglePool(const entt::registry& rg,
 		return rg.get<MeshRef>(a).objectSlot < rg.get<MeshRef>(b).objectSlot;
 	});
 	pool.baseScales.reserve(pool.slots.size());
+	pool.baseTransforms.reserve(pool.slots.size());
 	for (const entt::entity e : pool.slots) {
-		const glm::dvec3 scale = rg.all_of<Transform>(e) ? scaleOf(rg.get<Transform>(e))
+		const bool hasTf = rg.all_of<Transform>(e);
+		const glm::dvec3 scale = hasTf ? scaleOf(rg.get<Transform>(e))
 			: glm::dvec3{0.0};  // 缺 Transform 由 validatePools 点名，不在构建期半拦
 		pool.baseScales.push_back(scale);
+		pool.baseTransforms.push_back(hasTf ? rg.get<Transform>(e).absolute : glm::dmat4{1.0});
 	}
 	pool.members.resize(pool.slots.size());  // 空成员 = 单图元旧路
 	return {};
@@ -559,7 +575,20 @@ CellMapApplyResult applyCellMap(entt::registry& rg, const CellMap& map,
 	std::vector<PlacementBinding>* bindings) {
 	if (const auto failure = validateApplyInputs(rg, map, runtime, assets))
 		return *failure;
+	// 只对「doc 里至少有一条 placement 的 asset」做 park→bind；没有任何 placement 的 asset
+	// 恢复到装配期原始位姿（未转换的场景实体照常可见；撤销转换后回到原姿）。旧手工夹具没有
+	// baseTransforms = 保持现状不碰（兼容旧单测）。
+	std::set<uint32_t> referenced;
+	for (const Placement& p : map.placements)
+		referenced.insert(p.asset);
 	for (const CellMapRuntime::Pool& pool : runtime.pools) {
+		if (!referenced.contains(pool.asset)) {
+			if (pool.baseTransforms.empty())
+				continue;
+			for (size_t i = 0; i < pool.slots.size(); ++i)
+				writeSlot(rg, pool, i, pool.baseTransforms[i]);
+			continue;
+		}
 		for (size_t i = 0; i < pool.slots.size(); ++i)
 			writeSlot(rg, pool, i, parkedTransform(map, pool.baseScales[i]));
 	}

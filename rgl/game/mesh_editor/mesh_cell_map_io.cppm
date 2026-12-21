@@ -13,18 +13,22 @@
  * double 用最短往返表示，逐条钉死。
  *
  * ## 格式版本
- * `cell_map_version` = 整份 doc 的格式/语义版本，当前只认 `kCellMapVersion = 2`。
- * v2 = v1 的地形列/links + 可选 provenance + 可选 `style` 基础风格段（P4，逐字段可选覆盖
- * environment/light/exposure/ao/cutaway；缺省 = 不覆盖场景档/资产默认）。**v1 直接拒绝、
- * 不迁移**（旧地图重做；读取器点名当前版本与要求版本，不静默补默认 style）。未知键
- * （含未来版本的新键）始终响亮拒绝，不静默忽略。旧式 `terrain_source` 只作导入/迁移输入
- * （`mesh_terrain_io` 合并后写回为自包含 doc），不是 canonical v2 运行时形态。
+ * `cell_map_version` = 整份 doc 的格式/语义版本，当前 `kCellMapVersion = 3`。
+ * v3 = v2 的 `Placement.script`（每实体脚本）+ 顶层 `portals`（门/楼梯口触发器）+
+ * `style.camera` 相机覆盖；v2 = v1 的地形列/links + 可选 provenance + 可选 `style` 基础风格段；
+ * v1 = 地形列/links 的最初形态。**读取接受 v2/v3，v1 直接拒绝、不迁移**（读取器点名当前版本
+ * 与要求版本，不静默补默认 style）；v2 的旧 placement `interior = 0` 可读，非零 `interior` 或
+ * `door` 明确报错并指向 `portals`；v2 不允许 `portals` 键。写出永远是 v3。
+ * 未知键（含未来版本的新键）始终响亮拒绝，不静默忽略。旧式 `terrain_source` 只作导入/迁移输入
+ * （`mesh_terrain_io` 合并后写回为自包含 doc），不是 canonical 运行时形态。
  *
  * ## 规范化字节契约
  * - 固定键序：`cell_map_version` → 可选 `style` → 可选 `terrain_mesh`/`terrain_mesh_hash`
- *   → 表头 → 三列 RLE → `placements` → `links`；4 空格缩进、LF 换行、无尾随空白、无时间戳/随机数；
+ *   → 表头 → 三列 RLE → `placements` → `links` → `portals`；4 空格缩进、LF 换行、
+ *   无尾随空白、无时间戳/随机数；
  * - RLE 相邻同值必合并，空列不可能出现（合法地图宽高 > 0）；
- * - placements 按 id 升序、links 按 (from, from_level, to, to_level, kind) 升序；
+ * - placements 按 id 升序、links 按 (from, from_level, to, to_level, kind) 升序、
+ *   portals 按 id 升序；
  * - 可选 provenance 必须成对（mesh 非空、hash 40 位小写十六进制）；
  * - double 用 `std::to_chars` 最短往返十进制；整数形态（含 -0）补 ".0" 使 Lua 解析为
  *   浮点并保留负零；NaN/Inf 拒绝写出；
@@ -36,13 +40,14 @@
  * 指令预算、VM 内存、格数、单列 run 数、摆放/link 条数的显式上限（`CellMapParseLimits`），
  * 超限点名拒绝，不一次性分配不可控内存。
  *
- * ## 导出的四枚「切片」是给 terrain 导入器共用的（不是随手开放的口子）
- * `readCellMapGeometry` / `readCellMapColumns` / `readCellMapPlacements` / `readCellMapVersion`
- * 是同一份匿名 namespace 方言的四层薄壳（每层只有一句转发）。判据 = **同一条语法只许有一份
- * 实现**：terrain sidecar（`mesh_terrain_io`）的表头/三列 RLE/links 与 cell_map doc 逐字同构，
- * 各写一遍就会漂成"doc 收 level_height 缺省、sidecar 不收"那种两处 y 不一致的错。
- * 消费方对照：`readCellMapColumns` = sidecar 与 doc 共用；`readCellMapGeometry` +
- * `readCellMapPlacements` = 只有 `mergeTerrainDoc` 用（doc 只有表头 + 摆放，没有列）。
+ * ## 导出的「切片」是给 terrain 导入器共用的（不是随手开放的口子）
+ * `readCellMapGeometry` / `readCellMapColumns` / `readCellMapPlacements` / `readCellMapPortals` /
+ * `readCellMapVersion` 是同一份匿名 namespace 方言的薄壳（每层只有一句转发）。判据 =
+ * **同一条语法只许有一份实现**：terrain sidecar（`mesh_terrain_io`）的表头/三列 RLE/links 与
+ * cell_map doc 逐字同构，各写一遍就会漂成"doc 收 level_height 缺省、sidecar 不收"那种两处 y
+ * 不一致的错。消费方对照：`readCellMapColumns` = sidecar 与 doc 共用；
+ * `readCellMapGeometry` + `readCellMapPlacements` + `readCellMapPortals` = 只有 `mergeTerrainDoc`
+ * 用（doc 只有表头 + 摆放 + portal，没有列）。
  *
  * ## lua_cpp 聚合语义（D2）
  * 当前 doc 文本仍作为 Lua 值表由 `lua_config` 读取；本模块不把未登记 table 当 C++ 结构体。
@@ -62,8 +67,11 @@ import mesh_cell_map;
 
 namespace RGL {
 
-/** 当前唯一支持的 cell_map doc 格式版本。 */
-export inline constexpr uint32_t kCellMapVersion = 2;
+/** 当前 cell_map doc 格式版本（写出永远用这个；读取另接受 v2 兼容）。 */
+export inline constexpr uint32_t kCellMapVersion = 3;
+
+/** 读取仍接受的最旧版本（v2 = 有 interior/door 旧字段的最后一代；v1 直接拒绝）。 */
+export inline constexpr uint32_t kOldestReadableCellMapVersion = 2;
 
 /** 键名单一来源（顶层 / placement 嵌套 / link 嵌套；writer 与 lint 共用）。 */
 namespace wire_keys {
@@ -103,6 +111,7 @@ constexpr std::string_view FlagsRuns = "flags_runs";
 constexpr std::string_view TerrainRuns = "terrain_runs";
 constexpr std::string_view Placements = "placements";
 constexpr std::string_view Links = "links";
+constexpr std::string_view Portals = "portals";
 constexpr std::string_view Id = "id";
 constexpr std::string_view Asset = "asset";
 constexpr std::string_view X = "x";
@@ -112,13 +121,30 @@ constexpr std::string_view D = "d";
 constexpr std::string_view Level = "level";
 constexpr std::string_view Yaw = "yaw";
 constexpr std::string_view Scale = "scale";
-constexpr std::string_view Interior = "interior";
-constexpr std::string_view Door = "door";
+constexpr std::string_view Script = "script";
 constexpr std::string_view From = "from";
 constexpr std::string_view FromLevel = "from_level";
 constexpr std::string_view To = "to";
 constexpr std::string_view ToLevel = "to_level";
 constexpr std::string_view Kind = "kind";
+constexpr std::string_view Cell = "cell";
+constexpr std::string_view Trigger = "trigger";
+constexpr std::string_view RadiusM = "radius_m";
+constexpr std::string_view TargetScene = "target_scene";
+constexpr std::string_view Spawn = "spawn";
+constexpr std::string_view Position = "position";
+constexpr std::string_view Target = "target";
+constexpr std::string_view CameraMode = "camera_mode";
+constexpr std::string_view Camera = "camera";
+constexpr std::string_view Mode = "mode";
+constexpr std::string_view Follow = "follow";
+constexpr std::string_view Distance = "distance";
+constexpr std::string_view Pitch = "pitch";
+constexpr std::string_view Rotate = "rotate";
+
+/** v2 旧 placement 字段：只读不再写；v3 出现即明确报错并指向 portals。 */
+constexpr std::string_view LegacyInterior = "interior";
+constexpr std::string_view LegacyDoor = "door";
 
 }  // namespace wire_keys
 
@@ -134,12 +160,12 @@ export constexpr std::string_view kCellMapKeys[]{
 	wire_keys::TerrainSource, wire_keys::UnitMeters, wire_keys::LevelHeight,
 	wire_keys::OriginX, wire_keys::OriginZ, wire_keys::BaseY, wire_keys::Width,
 	wire_keys::Height, wire_keys::LevelRuns, wire_keys::FlagsRuns, wire_keys::TerrainRuns,
-	wire_keys::Placements, wire_keys::Links};
+	wire_keys::Placements, wire_keys::Links, wire_keys::Portals};
 
 /** 基础风格嵌套表白名单（P4；各自未知键同样响亮拒绝）。 */
 export constexpr std::string_view kStyleKeys[]{
 	wire_keys::Environment, wire_keys::Light, wire_keys::Exposure, wire_keys::Ao,
-	wire_keys::Cutaway};
+	wire_keys::Cutaway, wire_keys::Camera};
 export constexpr std::string_view kStyleEnvironmentKeys[]{
 	wire_keys::Hdr, wire_keys::HdrSize, wire_keys::Intensity};
 export constexpr std::string_view kStyleLightKeys[]{
@@ -147,6 +173,10 @@ export constexpr std::string_view kStyleLightKeys[]{
 export constexpr std::string_view kStyleAoKeys[]{wire_keys::Strength};
 export constexpr std::string_view kStyleCutawayKeys[]{
 	wire_keys::Enabled, wire_keys::Auto, wire_keys::HiddenGroups};
+export constexpr std::string_view kStyleCameraKeys[]{wire_keys::Mode, wire_keys::Follow};
+export constexpr std::string_view kStyleFollowKeys[]{
+	wire_keys::Enabled, wire_keys::Height, wire_keys::Distance, wire_keys::Yaw,
+	wire_keys::Pitch, wire_keys::Rotate};
 export constexpr std::string_view kStyleVec3Keys[]{
 	wire_keys::VecX, wire_keys::VecY, wire_keys::VecZ};
 
@@ -156,11 +186,25 @@ export constexpr std::string_view kTerrainSourceKey = wire_keys::TerrainSource;
 /** placement 嵌套表白名单（同样不许出现派生列字段）。 */
 export constexpr std::string_view kPlacementKeys[]{
 	wire_keys::Id, wire_keys::Asset, wire_keys::X, wire_keys::Z, wire_keys::W, wire_keys::D,
-	wire_keys::Level, wire_keys::Yaw, wire_keys::Scale, wire_keys::Interior, wire_keys::Door};
+	wire_keys::Level, wire_keys::Yaw, wire_keys::Scale, wire_keys::Script};
+
+/** v2 读取兼容的 placement 白名单 = v3 表 + 两个已退役旧键（只读，不写）。 */
+export constexpr std::string_view kPlacementV2Keys[]{
+	wire_keys::Id, wire_keys::Asset, wire_keys::X, wire_keys::Z, wire_keys::W, wire_keys::D,
+	wire_keys::Level, wire_keys::Yaw, wire_keys::Scale, wire_keys::Script,
+	wire_keys::LegacyInterior, wire_keys::LegacyDoor};
 
 /** link 嵌套表白名单。 */
 export constexpr std::string_view kLinkKeys[]{
 	wire_keys::From, wire_keys::FromLevel, wire_keys::To, wire_keys::ToLevel, wire_keys::Kind};
+
+/** portal 嵌套表白名单（cell / spawn / vec3 各有自己的白名单）。 */
+export constexpr std::string_view kPortalKeys[]{
+	wire_keys::Id, wire_keys::Cell, wire_keys::Level, wire_keys::Trigger, wire_keys::RadiusM,
+	wire_keys::TargetScene, wire_keys::Spawn};
+export constexpr std::string_view kPortalCellKeys[]{wire_keys::X, wire_keys::Z};
+export constexpr std::string_view kPortalSpawnKeys[]{
+	wire_keys::Position, wire_keys::Target, wire_keys::CameraMode};
 
 /**
  * 解析上限：默认值按 1500² 目标（2.25M 格、平滑地形远少于 1M run）留余量，同时把
@@ -171,6 +215,7 @@ export struct CellMapParseLimits {
 	size_t maxRunsPerColumn = 1'000'000;            ///< 单列 RLE run 数上限
 	size_t maxPlacements = 65534;                   ///< 摆放条数上限（id 空间 1..65534）
 	size_t maxLinks = 1'000'000;                    ///< links 条数上限
+	size_t maxPortals = 65534;                      ///< portal 条数上限（id 空间 1..65534）
 	size_t maxSourceBytes = 32u * 1024u * 1024u;    ///< Lua 源码字节上限（32 MiB）
 	int64_t maxInstructions = 50'000'000;           ///< VM 指令预算（防脚本炸弹）
 	size_t maxMemoryBytes = 256u * 1024u * 1024u;   ///< VM 堆上限（256 MiB）
@@ -194,15 +239,24 @@ export std::expected<CellMap, Error> readCellMapGeometry(const LuaTable& root);
 
 /**
  * 摆放表切片（可缺省 = 空表）：给 `mergeTerrainDoc` 叠加 doc 摆放用（同源不分叉）。
+ * v2 doc 的旧 `interior = 0` 照读；非零 `interior` / `door` 明确拒绝并指向 `portals`。
  * @param root 根表
- * @param cells 地图格数（door 越界判据）
+ * @param cells 地图格数（脚本/旧字段的上下文）
  * @return 按 id 升序的摆放表；违例 = Error
  */
 export std::expected<std::vector<Placement>, Error> readCellMapPlacements(
 	const LuaTable& root, uint64_t cells);
 
 /**
- * 版本切片（`cell_map_version` 必须是当前版本）：给 `mergeTerrainDoc` 校验 doc 用。
+ * portal 表切片（v3；v2 出现 `portals` 键 = Error）：给 `mergeTerrainDoc` 保留 doc 的
+ * 门/楼梯口触发器用（与 `parseCellMap` 同一份读取实现）。缺键 = 空表。
+ * @param root 根表
+ * @return 按 id 升序的 portal 表；违例 = Error
+ */
+export std::expected<std::vector<Portal>, Error> readCellMapPortals(const LuaTable& root);
+
+/**
+ * 版本切片（`cell_map_version` 必须是可读版本 v2/v3）：给 `mergeTerrainDoc` 校验 doc 用。
  * 错误串的措辞只有一处。
  * @param root 根表
  * @return ok 或 Error
@@ -244,7 +298,7 @@ export std::expected<CellMap, Error> parseCellMapWithLimits(const LuaTable& root
 /**
  * 从 Lua 根表解析 CellMap（默认解析上限）。
  * 带 `terrain_source` 的 doc 在这里**直接拒**并点名走导入路径；分流归上层导入入口。
- * 校验顺序 = 表头/三列 RLE/links（共享读取器）→ 摆放 → 派生列重建 → 全量校验。
+ * 校验顺序 = 版本 → 表头/三列 RLE/links（共享读取器）→ 摆放 → portals → 派生列重建 → 全量校验。
  * @param root 由 parseLuaConfig 得到的根表
  * @return 合法 CellMap；违例 = Error，message 点名具体字段/下标
  */
@@ -274,7 +328,7 @@ export std::expected<CellMap, Error> parseCellMapLua(std::string_view source,
 
 /**
  * CellMap → Lua 源码文本（与 parseCellMap 成对的唯一出口）。
- * 规范格式：固定缩进/键序、placement/link 按序、RLE 合并相邻同值、double 用最短往返表示。
+ * 规范格式：固定缩进/键序、placement/link/portal 按序、RLE 合并相邻同值、double 用最短往返表示。
  * 契约 = parseCellMap(parseLuaConfig(toLuaSource(map))) 逐字段等于 map，且两次调用逐字节相同；
  * 非法地图/非有限浮点/非法 link 枚举 = Error（不写出半份坏 doc）。
  * @param map 要写出的地图

@@ -38,6 +38,8 @@ constexpr std::string_view kCameraKeys[]{
 	"trackball.zoom",
 	"fps.speed",
 	"fps.sensitivity",
+	"follow.rotate",
+	"follow.sensitivity",
 };
 
 /**
@@ -289,6 +291,55 @@ void readCameraModeParams(const LuaTable& root, Camera& camera, CameraKeyTrace& 
 	}
 }
 
+/**
+ * 跟随相机 rig 的控制参数读取（仅 loadCameraConfig 内部使用）：`follow.rotate` /
+ * `follow.sensitivity`。缺省 = 保持 CameraConfig 默认（与"没有这个键"逐位同）。
+ * 键轨迹无条件记两枚键（解析器全量问一遍 = 覆盖率护栏的输入）。
+ *
+ * 严格口径（新键从第一天就有，不复制老键的沉默）：`follow` 在场但不是表、
+ * rotate 不是 boolean、sensitivity 不是数/非有限/为负，一律 ConfigLoadFailed 并点名字段。
+ * @param root 配置根表
+ * @param config 写入目标（followRotate / followSensitivity）
+ * @param trace 键轨迹
+ * @return 成功 = void；类型/范围错 = ConfigLoadFailed
+ */
+[[nodiscard]] std::expected<void, Error> readCameraFollowParams(const LuaTable& root,
+	CameraConfig& config, CameraKeyTrace& trace) {
+	trace.read.emplace_back("follow.rotate");
+	trace.read.emplace_back("follow.sensitivity");
+	const LuaValue followValue = root["follow"];
+	if (!followValue.valid())
+		return {};  // 缺整段 = 全部默认
+	const LuaTable follow = asTable(followValue);
+	if (!follow.valid())
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("camera config: follow must be a table (got {})",
+				luaTypeName(followValue.get_type()))});
+	const LuaValue rotateValue = follow["rotate"];
+	if (rotateValue.valid()) {
+		const std::optional<bool> rotate = rotateValue.asBool();
+		if (!rotate)
+			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("camera config: follow.rotate must be a boolean (got {})",
+					luaTypeName(rotateValue.get_type()))});
+		config.followRotate = *rotate;
+	}
+	const LuaValue sensitivityValue = follow["sensitivity"];
+	if (sensitivityValue.valid()) {
+		const std::optional<float> sensitivity = sensitivityValue.asFloat();
+		if (!sensitivity)
+			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("camera config: follow.sensitivity must be a number (got {})",
+					luaTypeName(sensitivityValue.get_type()))});
+		if (!std::isfinite(*sensitivity) || *sensitivity < 0.0f)
+			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("camera config: follow.sensitivity must be finite and >= 0 (got {})",
+					*sensitivity)});
+		config.followSensitivity = *sensitivity;
+	}
+	return {};
+}
+
 /** loadCameraConfig 定义（接口注释见 camera_config.cppm）。要点：初始朝向由 position→target 反推（yaw/pitch + trackball up 对齐 world-up）；键位在 input.lua。键轨迹 + 未知键 lint 同 diagnostics（债-11）。 */
 [[nodiscard]] std::expected<CameraConfig, Error> loadCameraConfig(
 	std::string_view path, CameraKeyTrace* trace) {
@@ -329,13 +380,16 @@ void readCameraModeParams(const LuaTable& root, Camera& camera, CameraKeyTrace& 
 	readCameraPlacement(root, camera, *trace);
 	readCameraScalars(root, camera, *trace);
 	readCameraModeParams(root, camera, *trace);
+	CameraConfig config{camera, poseOverridden};
+	if (auto follow = readCameraFollowParams(root, config, *trace); !follow)
+		return std::unexpected(std::move(follow).error());
 
 	// 键位绑定已迁至 configs/input.lua（input_map）；camera.lua 的 keys 段不再被读取。
 
 	// 未知键 lint（债-11：camera.lua 里拼错的键此前完全静默）
 	lintUnknownCameraKeys(*trace);
 
-	return CameraConfig{camera, poseOverridden};
+	return config;
 }
 
 }  // namespace RGL

@@ -150,6 +150,10 @@ class RuntimeSceneState {  // 单线程（引擎线程独占）
 - **失败保留旧场景**：CPU 校验失败走 `rejectPending`——有旧场景时 `phase` 仍 `Loaded`、
   `activeScene`/`generation` 不变，只更新 `lastError`/`requestId`；无场景时才落 `Failed`。
 - **commit 一次性**：重复/种类不匹配的 commit 返回 `false` 且不改状态。
+- **玩法激活车道** `SceneActivationMailbox`（同一模块，单线程/引擎线程独占）：单槽 latest-wins，
+  `submit`/`submitLoad` 自动分配 requestId（或保留非零号），`take` 取走即清。`play_script` 的
+  `request_portal(id)` 写它，`main:scene_host` 在帧边界 drain 并按执行时快照填
+  `expectedSourceScene/Generation`；编辑器协议与探针之外不再缺提交入口。
 
 ### 3.2 `editor_protocol`（跨线程 API）
 
@@ -181,6 +185,14 @@ class EditorProtocol {
   两条车道不靠混排保证顺序。v1 运行时不会替编辑器自动保存/回滚未保存 doc。
 - **观测互不抹写**：`publishSceneState` 只写五个场景字段并递增 `revision`；普通 `publish(...)`
   不覆盖场景字段，反向亦然。
+- **新增命令载荷**（`EditorCommandKind`，全部走同一有序 FIFO / dispatcher 准入 / 拒绝归因）：
+  `SetPlacementScript`（`placementId` + `optional<script>`）、`AddPortal`/`UpdatePortal`/`RemovePortal`
+  （`Portal` / `portalId`）、`AddLink`/`RemoveLink`（`CellLink`）、`SetCamera`
+  （`optional<CellMapCameraOverride>`）、`ConvertSceneAsset`（`asset` + `confirmed`；显著网格吸附
+  需二次确认）。观测新增 `selectedScript` / `portals` / `links` / `convertedAssets` /
+  `availableScripts` / `scriptsDir` / `sceneEntities` / `selectedWidth|Depth|Yaw`。
+- **脏 doc 换场**：面板与 `main:scene_host` 都拒绝 dirty doc 的换场请求（`scene.dirty_doc`），
+  由作者先保存（或撤销）再切换；SceneHost 不替编辑器保存/回滚。
 
 ### 3.3 app 运行时入口（`main`）
 
@@ -193,6 +205,7 @@ struct SceneWorldIo {
     DeviceContext& device;
     Swapchain& swapchain;
     Resources& resources;
+    std::shared_ptr<SceneActivationMailbox> sceneMailbox;  // 持久玩法激活车道（进 registry ctx）
     std::function<bool()> frameBoundaryLeave;  // 帧边界退出判据
     std::function<void()> onSceneReady;        // 世界装配完成、帧循环前回调
 };
@@ -212,7 +225,23 @@ int runSceneHost(AppContext&, DeviceContext&, Swapchain&, Resources&,
   `sceneOwnedSlotCount()`：场景作用域内 `allocSlot` 记入场景账，`freeSlot` 即时出账；
   `endSceneScope(true)` 批量归还到各段 free-list（最小号优先）；`recycle=false` 仅进程最终退出用。
   调用前必须已 `waitIdle` 且场景世界已析构。
-- `main::precheckCellMapDoc()`：装载前复用 CellMap 解析链，不发布、不建池。
+- `main::precheckCellMapDoc(relativePath = "data/cell_map.lua")`：装载前复用 CellMap 解析链，
+  不发布、不建池；`cellMapDocPresent(relativePath)` 同参。文档路径来自场景档 `cell_map` 键
+  （`SceneConfig::cellMapPath`），装配期经 registry ctx 的 `CellMapDocPath` 传给 `main:cell_map`
+  的装载/保存/预检；缺省仍 `data/cell_map.lua`。
+- **CellMap doc v3**：`portals`（`id/cell/level/trigger/radius_m/target_scene/spawn`，v1 只
+  `trigger="interact"`）、`Placement.script`（相对配置目录 `data/scripts/*.lua`）、`style.camera`
+  （`mode` + `follow` rig 覆盖）；v2 兼容（`interior=0`、无 `door`），v1 拒绝；旧
+  `interior/door` 退役。
+- **场景档**新增 `cell_map`（相对配置目录的 doc 路径）、`camera.follow`（固定高度跟随 rig 基线）、
+  `play`（每场景 `script/hero_asset/chest_asset`，与全局 `scene.lua` 的 `play` 互斥）。
+- **每实体脚本**：`entity_script`（rlgame）按脚本文件去重共享 Lua State，钩子 `on_start(id)` /
+  `on_interact(id)`（无 `on_frame`）；`play_script` FFI 新增 `portal_near(x,z,level)`、
+  `request_portal(id)`、`nearest_scripted_placement(x,z,range)`、`entity_event(event,id)`。
+- **跟随相机**：`camera::applyCameraFollowRig` + `followCameraRequest`（不新增 CameraMode）；
+  `play` 写主角位姿后更新 `CameraFollowTarget`，postCamera 尾部的跟随钩子经 `ControlDispatcher`
+  写 Camera；`FollowCameraState`（`FollowCameraState.enabled/rig`）由场景档基线 + doc
+  `style.camera` 覆盖投影。
 
 ### 3.4 无头探针 `RGL_SCENE_PROBE`
 

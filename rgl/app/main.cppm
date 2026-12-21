@@ -12,6 +12,7 @@ export module main;
 
 import rlstd;
 import camera_config;       // CameraConfig
+import camera;              // CameraFollowRig（跟随相机 rig 基线/状态）
 import audio_config;        // AudioConfig（可选 audio.lua；缺失/关闭 = 不挂载）
 import input_map;           // InputMap（configs/input.lua；动作映射的唯一真相源）
 import editor_ui_link;      // EditorUiLink（引擎内部 gizmo/叠加层/状态面）
@@ -19,6 +20,7 @@ import editor_protocol;     // EditorProtocol（wx 面板 ↔ 内核的类型化
 import param_bridge;        // ParamBridge（wx 参数弹窗 ↔ 引擎的线程安全值通道）
 import external_viewport;   // ExternalViewport（wx 原生 Wayland 的 wl_subsurface → 外部 VkSurfaceKHR）
 import scene_config;        // SceneConfig
+import runtime_scene;       // SceneActivationMailbox（持久层玩法激活车道）
 import sim_config;          // SimTuning（T1a 时间参数包）
 import runtime_config;      // RuntimeConfig
 import restir_window;       // RestirHistoryLive（债-215 运动自适应窗的单一真相源载体；assembleRtgiTrace 入参）
@@ -143,22 +145,45 @@ export std::string configDir();
 export std::string configPath(const char* fileName);
 
 /**
- * 是否处于 CellMap 编辑器模式 = 配置目录里有 `data/cell_map.lua`（定义在 main:impl）。
+ * 当前场景的 CellMap 文档路径（相对配置目录；由 scene profile 的 `cell_map` 键决定，
+ * 缺省 `data/cell_map.lua`）。装配期放进 registry ctx，`main:cell_map` 从 ctx 读取，
+ * 不再写死单一文档路径。
+ */
+export struct CellMapDocPath {
+	std::string path = "data/cell_map.lua";  ///< 相对配置目录的安全相对路径
+};
+
+/**
+ * 跟随相机 rig 的当前生效状态（registry ctx；场景档基线 → CellMap style.camera 覆盖 →
+ * 编辑器实时调整的唯一运行时值）。`enabled=false` = 不启用跟随（旧场景逐位不变）。
+ * 实际姿态更新由 postCamera 尾部的跟随控制器执行，写 Camera 前经 ControlDispatcher 裁决。
+ */
+export struct FollowCameraState {
+	bool enabled = false;            ///< 是否启用固定高度跟随 rig
+	CameraFollowRig rig;             ///< 高度/距离/方位/俯仰/可旋转（rotate 缺省来自 camera.lua）
+	std::string lastDecisionReason;  ///< 最近一次 dispatcher 裁决原因（拒绝/Drop 归因）
+};
+
+/**
+ * 是否处于 CellMap 编辑器模式 = 配置目录里有该场景的 CellMap doc（定义在 main:impl）。
  *
  * 🔴 **唯一一份文件存在性检查**：`main:cell_map` 的接线调用本函数，不再各自写 `ifstream`。
  * 旧 4×4 编辑器已随 P2b-2c 删除，没有第二条路径；这份检查现在的意义只是区分
  * 「编辑器场景」与「纯 scene.lua 场景」，改路径只需改这里一处。
+ * @param relativePath 相对配置目录的 doc 路径（缺省旧单场景 `data/cell_map.lua`）
  * @return true = 启用 CellMap 编辑器；false = 纯场景（不接线）
  */
-export bool cellMapDocPresent();
+export bool cellMapDocPresent(std::string_view relativePath = "data/cell_map.lua");
 
 /**
  * CellMap 文档的装载前预检（运行期换场校验用；定义在 main:cell_map）：
  * 复用首版 doc 的同一条解析链（Lua 解析 + doc / terrain 导入），**不发布、不建池**。
- * 没有 `data/cell_map.lua` = 纯 scene.lua 场景，直接通过。
+ * 没有该 doc = 纯 scene.lua 场景，直接通过。
+ * @param relativePath 相对配置目录的 doc 路径（场景档 `cell_map`；缺省旧路径）
  * @return nullopt = 没有文档或它能解析；有值 = 错误原因（调用方拒绝换场并保留旧场景）
  */
-export std::optional<std::string> precheckCellMapDoc();
+export std::optional<std::string> precheckCellMapDoc(
+	std::string_view relativePath = "data/cell_map.lua");
 
 /**
  * 加载七份启动配置（camera/input/scene/runtime/diagnostics/shadow/sim）并应用诊断单例（setDiagnostics
@@ -352,6 +377,9 @@ export struct SceneWorldIo {
 	DeviceContext& device;    ///< 设备（持久）
 	Swapchain& swapchain;     ///< 交换链（持久）
 	Resources& resources;     ///< 资源层（持久；场景槽作用域由宿主开关）
+	/// 玩法/脚本侧场景激活车道（持久层；空 = 旧路径不接线）。世界装配期放进 registry ctx，
+	/// `play_script` 的 `request_portal` 写它，场景宿主在帧边界 drain。
+	std::shared_ptr<SceneActivationMailbox> sceneMailbox;
 	std::function<bool()> frameBoundaryLeave;  ///< 帧边界退出判据（场景宿主；空 = 不询问）
 	std::function<void()> onSceneReady;        ///< 世界装配完成、帧循环前回调（可空）
 };

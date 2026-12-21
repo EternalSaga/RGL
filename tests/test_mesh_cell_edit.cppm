@@ -22,6 +22,8 @@ module;
  *  M7 `markDirty` 只用 before（漏 after）→ 「Modify 跨块足迹脏集合」红。
  *  M8 `revertOneCell` 把 new* 检查写成 old* → 「revert 过期失败」红。
  *  M9 `empty()` 返回 false → 「空命令不标脏」红。
+ *  M10 `applyOnePortal` 跳过 checkPortal / 不按 id 插入 → 「portal 越界拒绝」「升序插入」红。
+ *  M11 `revertCommand` 不反序撤 portals → 「混合命令整体还原」红。
  *
  * ## 期望值出处
  * 块号 = (z/64)*24 + x/64；边界格 (63,63)=0、(64,0)=1、(1499,1499)=575；
@@ -326,6 +328,162 @@ TEST_CASE("mesh_cell_edit：style 命令不碰派生列/格子列（混合命令
 	CHECK(map.placement == before.placement);
 	REQUIRE(revertCommand(map, cmd).has_value());
 	CHECK(map == before);
+}
+
+TEST_CASE("mesh_cell_edit：portal Add/Remove/Modify apply→revert（三种编辑齐）") {
+	CellMap map = baseMap();
+	const CellMap before = map;
+	Portal p;
+	p.id = 1;
+	p.cellX = 0;
+	p.cellZ = 0;
+	p.level = 0;
+	p.radiusM = 1.0;
+	p.targetScene = "village";
+	const CellMapCommand add{.portals = {PortalEdit{
+		.kind = PlacementChangeKind::Add, .after = p}}};
+	REQUIRE(applyCommand(map, add).has_value());
+	REQUIRE(map.portals.size() == 1u);
+	CHECK(map.portals[0] == p);
+	REQUIRE(revertCommand(map, add).has_value());
+	CHECK(map == before);
+
+	REQUIRE(applyCommand(map, add).has_value());
+	const CellMapCommand remove{.portals = {PortalEdit{
+		.kind = PlacementChangeKind::Remove, .before = p}}};
+	REQUIRE(applyCommand(map, remove).has_value());
+	CHECK(map.portals.empty());
+	REQUIRE(revertCommand(map, remove).has_value());
+	REQUIRE(map.portals.size() == 1u);
+	CHECK(map.portals[0] == p);
+
+	Portal changed = p;
+	changed.radiusM = 2.5;
+	changed.spawn.cameraMode = "fps";
+	const CellMapCommand modify{.portals = {PortalEdit{
+		.kind = PlacementChangeKind::Modify, .before = p, .after = changed}}};
+	REQUIRE(applyCommand(map, modify).has_value());
+	CHECK(map.portals[0] == changed);
+	REQUIRE(revertCommand(map, modify).has_value());
+	CHECK(map.portals[0] == p);
+}
+
+TEST_CASE("mesh_cell_edit：portal 非法/过期/id 改动失败且 map 不变") {
+	CellMap map = baseMap();
+	Portal p;
+	p.id = 1;
+	p.cellX = 0;
+	p.cellZ = 0;
+	p.targetScene = "village";
+	const CellMapCommand add{.portals = {PortalEdit{
+		.kind = PlacementChangeKind::Add, .after = p}}};
+	REQUIRE(applyCommand(map, add).has_value());
+	const CellMap with = map;
+	const CellMapCommand duplicate{.portals = {PortalEdit{
+		.kind = PlacementChangeKind::Add, .after = p}}};
+	expectFailUnchanged(map, duplicate, "已存在");
+	Portal outside = p;
+	outside.id = 2;
+	outside.cellX = 99;
+	const CellMapCommand oob{.portals = {PortalEdit{
+		.kind = PlacementChangeKind::Add, .after = outside}}};
+	expectFailUnchanged(map, oob, "越界");
+	Portal changedId = p;
+	changedId.id = 5;
+	const CellMapCommand modifyId{.portals = {PortalEdit{
+		.kind = PlacementChangeKind::Modify, .before = p, .after = changedId}}};
+	expectFailUnchanged(map, modifyId, "before.id=1 != after.id=5");
+	Portal stale = p;
+	stale.radiusM = 9.0;
+	const CellMapCommand modifyStale{.portals = {PortalEdit{
+		.kind = PlacementChangeKind::Modify, .before = stale, .after = stale}}};
+	expectFailUnchanged(map, modifyStale, "before 不一致");
+	CHECK(map == with);
+}
+
+TEST_CASE("mesh_cell_edit：portal 按 id 升序插入、反序撤销（一笔两条）") {
+	CellMap map = baseMap();
+	Portal high;
+	high.id = 3;
+	high.targetScene = "s3";
+	Portal low;
+	low.id = 1;
+	low.targetScene = "s1";
+	const CellMapCommand cmd{.portals = {
+		PortalEdit{.kind = PlacementChangeKind::Add, .after = high},
+		PortalEdit{.kind = PlacementChangeKind::Add, .after = low}}};
+	const CellMap before = map;
+	REQUIRE(applyCommand(map, cmd).has_value());
+	REQUIRE(map.portals.size() == 2u);
+	CHECK(map.portals[0].id == 1u);
+	CHECK(map.portals[1].id == 3u);
+	REQUIRE(revertCommand(map, cmd).has_value());
+	CHECK(map == before);
+}
+
+TEST_CASE("mesh_cell_edit：link Add/Remove/Modify apply→revert 与 canonical 插入") {
+	CellMap map = baseMap();
+	const CellMap before = map;
+	CellLink link;
+	link.fromCell = 5;
+	link.toCell = 0;
+	link.fromLevel = 1;
+	link.toLevel = 0;
+	link.kind = LinkKind::Stairs;
+	const CellMapCommand add{.links = {LinkEdit{
+		.kind = PlacementChangeKind::Add, .after = link}}};
+	REQUIRE(applyCommand(map, add).has_value());
+	REQUIRE(map.links.size() == 1u);
+	CHECK(map.links[0] == link);
+	REQUIRE(revertCommand(map, add).has_value());
+	CHECK(map == before);
+
+	REQUIRE(applyCommand(map, add).has_value());
+	const CellMapCommand remove{.links = {LinkEdit{
+		.kind = PlacementChangeKind::Remove, .before = link}}};
+	REQUIRE(applyCommand(map, remove).has_value());
+	CHECK(map.links.empty());
+	REQUIRE(revertCommand(map, remove).has_value());
+	CHECK(map.links.size() == 1u);
+
+	CellLink changed = link;
+	changed.kind = LinkKind::Ramp;
+	const CellMapCommand modify{.links = {LinkEdit{
+		.kind = PlacementChangeKind::Modify, .before = link, .after = changed}}};
+	REQUIRE(applyCommand(map, modify).has_value());
+	CHECK(map.links[0] == changed);
+	REQUIRE(revertCommand(map, modify).has_value());
+	CHECK(map.links[0] == link);
+}
+
+TEST_CASE("mesh_cell_edit：link 非法（重复/越界/自环/坏 kind/过期）失败且 map 不变") {
+	CellMap map = baseMap();
+	CellLink link;
+	link.fromCell = 0;
+	link.toCell = 1;
+	link.kind = LinkKind::Stairs;
+	REQUIRE(applyCommand(map, CellMapCommand{.links = {LinkEdit{
+		.kind = PlacementChangeKind::Add, .after = link}}}).has_value());
+	expectFailUnchanged(map, CellMapCommand{.links = {LinkEdit{
+		.kind = PlacementChangeKind::Add, .after = link}}}, "已存在");
+	CellLink outside = link;
+	outside.toCell = 99;
+	expectFailUnchanged(map, CellMapCommand{.links = {LinkEdit{
+		.kind = PlacementChangeKind::Add, .after = outside}}}, "端点越界");
+	CellLink loop = link;
+	loop.toCell = loop.fromCell;
+	expectFailUnchanged(map, CellMapCommand{.links = {LinkEdit{
+		.kind = PlacementChangeKind::Add, .after = loop}}}, "自环");
+	CellLink badKind = link;
+	badKind.fromCell = 2;
+	badKind.toCell = 3;
+	badKind.kind = static_cast<LinkKind>(99);
+	expectFailUnchanged(map, CellMapCommand{.links = {LinkEdit{
+		.kind = PlacementChangeKind::Add, .after = badKind}}}, "kind=99");
+	CellLink stale = link;
+	stale.kind = LinkKind::Ramp;
+	expectFailUnchanged(map, CellMapCommand{.links = {LinkEdit{
+		.kind = PlacementChangeKind::Modify, .before = stale, .after = stale}}}, "不存在");
 }
 
 }  // namespace RGL

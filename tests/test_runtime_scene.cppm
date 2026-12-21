@@ -268,4 +268,40 @@ TEST_CASE("runtime_scene：GPU 构建失败 phase=Failed，且 generation 不跳
 	checkSnapshot(state, 9u, 0u, SceneHostPhase::Failed, "", "vk 创建管线失败");
 }
 
+TEST_CASE("runtime_scene：玩法激活车道 mailbox 单槽 latest-wins、自动发号、取走即清") {
+	SceneActivationMailbox mailbox;
+	// 阳性锚点：空车道没有待处理意图、take 不伪造意图。
+	REQUIRE_FALSE(mailbox.hasPending());
+	CHECK_FALSE(mailbox.take().has_value());
+
+	// 显式 requestId 保留，计数器不倒退；后续未编号请求接着递增。
+	const uint64_t first = mailbox.submitLoad(SceneLoadRequest{
+		.requestId = 7, .sceneProfile = "interior_ground"});
+	CHECK(first == 7u);
+	REQUIRE(mailbox.hasPending());
+	const uint64_t second = mailbox.submitLoad(SceneLoadRequest{
+		.sceneProfile = "interior_upper"});
+	CHECK(second == 8u);
+	// 后到覆盖先到：只取到第二条，且载荷逐字段保留。
+	const auto taken = mailbox.take();
+	REQUIRE(taken.has_value());
+	REQUIRE(taken->isLoad());
+	CHECK(taken->requestId() == 8u);
+	CHECK(taken->load.sceneProfile == "interior_upper");
+	CHECK_FALSE(mailbox.hasPending());
+	CHECK_FALSE(mailbox.take().has_value());
+
+	// 卸载意图同样走单槽；clear 丢弃未取走意图。
+	static_cast<void>(mailbox.submitLoad(SceneLoadRequest{.sceneProfile = "x"}));
+	mailbox.clear();
+	CHECK_FALSE(mailbox.hasPending());
+	const uint64_t unloadId = mailbox.submit(SceneActivationIntent{
+		.kind = SceneActivationKind::Unload, .load = {}, .unload = SceneUnloadRequest{}});
+	CHECK(unloadId == 10u);  // 9 被上面 "x" 消耗，Unload 分配 10
+	const auto unloaded = mailbox.take();
+	REQUIRE(unloaded.has_value());
+	CHECK_FALSE(unloaded->isLoad());
+	CHECK(unloaded->requestId() == 10u);
+}
+
 }  // namespace RGL

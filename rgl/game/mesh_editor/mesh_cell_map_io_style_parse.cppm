@@ -4,7 +4,7 @@ module;
  * mesh_cell_map_io:style_parse —— P4 CellMap v2 `style` 基础风格段的**读取分区**。
  *
  * 从 `:parse` 拆出的判据 = 主解析文件代码行护栏（加 style 后 620 > 500）；本分区只读
- * 可选 `style` 表（environment/light/exposure/ao/cutaway），字段类型/空组/未知键/值域
+ * 可选 `style` 表（environment/light/exposure/ao/cutaway/camera），字段类型/空组/未知键/值域
  * 校验全部走 `validateCellMapStyle` 单一真相源。对外入口 `readCellMapStyle(root, map)`
  * 由 `:parse` 在表头之后调用。
  */
@@ -192,23 +192,83 @@ std::optional<Error> readCutaway(const LuaValue& value, CellMapStyle& style) {
 	return std::nullopt;
 }
 
-/** 读 style 表内各可选字段（缺键 = 不覆盖）。 */
+/** 读 style.camera.follow 子表（enabled/height/distance/yaw/pitch/rotate）。 */
+std::optional<Error> readFollow(const LuaValue& value, CellMapCameraOverride& camera) {
+	const LuaTable follow = LuaTable::fromValue(value);
+	if (!follow.valid())
+		return styleError("style.camera.follow 必须是表");
+	if (auto e = lintStyleKeys(follow, kStyleFollowKeys, "style.camera.follow"); e)
+		return e;
+	CellMapFollowCamera out;
+	if (auto e = readScalar(follow, wire_keys::Enabled, "style.camera.follow", out.enabled,
+			[](const LuaValue& v) -> std::optional<bool> { return v.asBool(); },
+			"布尔值"); e)
+		return e;
+	if (auto e = readScalar(follow, wire_keys::Height, "style.camera.follow", out.height,
+			finiteDoubleOf, "有限数字"); e)
+		return e;
+	if (auto e = readScalar(follow, wire_keys::Distance, "style.camera.follow", out.distance,
+			finiteDoubleOf, "有限数字"); e)
+		return e;
+	if (auto e = readScalar(follow, wire_keys::Yaw, "style.camera.follow", out.yaw,
+			finiteDoubleOf, "有限数字"); e)
+		return e;
+	if (auto e = readScalar(follow, wire_keys::Pitch, "style.camera.follow", out.pitch,
+			finiteDoubleOf, "有限数字"); e)
+		return e;
+	if (auto e = readScalar(follow, wire_keys::Rotate, "style.camera.follow", out.rotate,
+			[](const LuaValue& v) -> std::optional<bool> { return v.asBool(); },
+			"布尔值"); e)
+		return e;
+	if (!out.hasAny())
+		return styleError("style.camera.follow 不能为空表");
+	camera.follow = std::move(out);
+	return std::nullopt;
+}
+
+/** 读 style.camera 子表（mode + 可选 follow）。 */
+std::optional<Error> readCamera(const LuaValue& value, CellMapStyle& style) {
+	const LuaTable camera = LuaTable::fromValue(value);
+	if (!camera.valid())
+		return styleError("style.camera 必须是表");
+	if (auto e = lintStyleKeys(camera, kStyleCameraKeys, "style.camera"); e)
+		return e;
+	CellMapCameraOverride out;
+	if (auto e = readScalar(camera, wire_keys::Mode, "style.camera", out.mode,
+			[](const LuaValue& v) -> std::optional<std::string> { return v.asString(); },
+			"字符串"); e)
+		return e;
+	if (const LuaValue follow = camera[wire_keys::Follow]; follow.valid())
+		if (auto e = readFollow(follow, out); e)
+			return e;
+	if (!out.hasAny())
+		return styleError("style.camera 不能为空表");
+	style.camera = std::move(out);
+	return std::nullopt;
+}
+
+/** 读 style 表内各可选字段（缺键 = 不覆盖；表类字段统一走 readTable 降低分支嵌套）。 */
 std::optional<Error> readStyleFields(const LuaTable& table, CellMapStyle& style) {
-	if (const LuaValue v = table[wire_keys::Environment]; v.valid())
-		if (auto e = readEnvironment(v, style); e)
-			return e;
-	if (const LuaValue v = table[wire_keys::Light]; v.valid())
-		if (auto e = readLight(v, style); e)
-			return e;
+	const auto readTable = [&table, &style](std::string_view key,
+		auto read) -> std::optional<Error> {
+		const LuaValue value = table[key];
+		if (!value.valid())
+			return std::nullopt;
+		return read(value, style);
+	};
+	if (auto e = readTable(wire_keys::Environment, readEnvironment); e)
+		return e;
+	if (auto e = readTable(wire_keys::Light, readLight); e)
+		return e;
 	if (auto e = readScalar(table, wire_keys::Exposure, "style", style.exposure,
 			finiteDoubleOf, "有限数字"); e)
 		return e;
-	if (const LuaValue v = table[wire_keys::Ao]; v.valid())
-		if (auto e = readAo(v, style); e)
-			return e;
-	if (const LuaValue v = table[wire_keys::Cutaway]; v.valid())
-		if (auto e = readCutaway(v, style); e)
-			return e;
+	if (auto e = readTable(wire_keys::Ao, readAo); e)
+		return e;
+	if (auto e = readTable(wire_keys::Cutaway, readCutaway); e)
+		return e;
+	if (auto e = readTable(wire_keys::Camera, readCamera); e)
+		return e;
 	return std::nullopt;
 }
 

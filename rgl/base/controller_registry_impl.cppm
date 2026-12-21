@@ -43,9 +43,15 @@ constexpr std::array<std::string_view, 3> kPhysicsInputs{{
 	"physics.throw", "physics.push", "physics.reset",
 }};
 
+// 跟随相机 rig 消费的动作：rotate=true 时只吃 look_x（look_y 不参与——固定高度，输入
+// 不许改高度/俯仰）；rotate=false 时控制器不声明消费，输入归当前模式其他 owner。
+constexpr std::array<std::string_view, 1> kFollowCameraInputs{{
+	"look_x",
+}};
+
 // ─── 清单本体（按 order 升序；order 是显式序，不靠容器序）────────────────────────
 
-constexpr std::array<ControllerDesc, 5> kControllers{{
+constexpr std::array<ControllerDesc, 6> kControllers{{
 	{
 		.id = "native.editor_tool",
 		.domain = ControllerDomain::Native,
@@ -114,6 +120,21 @@ constexpr std::array<ControllerDesc, 5> kControllers{{
 		.inputs = kFieldPlayInputs,
 		.consumer = "play_script host (rgl/game/mesh_editor/play_script.cppm) + "
 			"rgl/data/scripts/play_demo.lua；脚本当前读 camera_* 动作（迁移目标 field.*）",
+	},
+	{
+		.id = "native.follow_camera",
+		.domain = ControllerDomain::Native,
+		.backend = ControllerBackend::NativeCpp,
+		.tick = ControllerTick::Frame,
+		// 在 field.play 写主角位姿**之后**更新跟随（顺序 = 显式 order 60，不靠容器序）：
+		// 早一帧读旧位姿就会慢一拍（设计稿 §2.6 的时序条）。
+		.phase = ControllerPhase::PostCamera,
+		.order = 60,
+		.modes = kPlaytestModeOnly,
+		.inputs = kFollowCameraInputs,
+		.consumer = "applyCameraFollowRig (rgl/base/camera.cppm)：固定高度跟随机位（height/"
+			"distance 不变）；rotate=false（camera.lua follow.rotate）时不声明/不消费 look_*"
+			"（不抢键），rotate=true 时只消费 look_x 绕目标转 yaw",
 	},
 }};
 

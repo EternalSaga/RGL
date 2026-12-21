@@ -26,6 +26,7 @@ import scene_context;    // Transform / MeshRef / SceneAnimation / AnimationStat
 import mesh_cell_map;    // CellMap / kNoPlacement
 import mesh_play_rules;  // 全部格子查询（canStep / cellWalkable / cellCenterWorld …）
 import mesh_cell_apply;  // writeTransform（写 primitive 三量的唯一拼写处）
+import entity_script;    // EntityScriptHost（entity_event 分发落点）
 import input_types;      // InputActions（脚本只认动作名）
 import frame_time;       // FrameTime
 import game_events;      // 中性语义事件队列（仅追加；不 import 任何音频模块）
@@ -58,6 +59,7 @@ enum class PlayError : int32_t {
 	badEntity = 3,      ///< hero/chest 实体不存在或缺 Transform
 	noAnimation = 4,    ///< 实体缺 AnimationState（装配方没挂组件）
 	badArg = 5,         ///< 参数不可用（例如非有限数）
+	scriptError = 6,    ///< 实体脚本分发失败（脚本运行期错误/未装载）
 };
 
 using VoidResult = lua::ffi::Result<void, PlayError>;
@@ -223,9 +225,107 @@ double ffiHeroHeight(PlayScriptContext& ctx) {
 	return ctx.targets.heroHeight;
 }
 
-/** FFI：`chest_placement_id() -> number`（宝箱摆放 id；脚本日志点名用）。 */
+/** FFI：`chest_placement_id() -> number`（宝箱摆放 id；无宝箱 = 0）。 */
 double ffiChestPlacementId(PlayScriptContext& ctx) {
 	return ctx.targets.chestId;
+}
+
+/**
+ * FFI：`portal_near(x, z, level) -> number`（同层、射程内最近的 portal id；无 = 0）。
+ * 距离 = 玩家水平位置到 portal 目标格格心的 2D 距离；射程 = portal.radiusM。
+ * 判定与取最近都在这里（引擎查询），脚本不重抄 doc。
+ */
+double ffiPortalNear(PlayScriptContext& ctx, double x, double z, int64_t level) {
+	if (!ready(ctx) || !std::isfinite(x) || !std::isfinite(z))
+		return 0.0;
+	if (level < 0 || level > 255)
+		return 0.0;
+	const CellMap& map = *ctx.targets.map;
+	double bestDistance = std::numeric_limits<double>::infinity();
+	uint32_t bestId = 0;
+	for (const Portal& portal : map.portals) {
+		if (static_cast<int64_t>(portal.level) != level)
+			continue;
+		if (!map.contains(portal.cellX, portal.cellZ))
+			continue;
+		double cx = 0.0, cz = 0.0;
+		cellCenterWorld(map, static_cast<int>(portal.cellX), static_cast<int>(portal.cellZ),
+			cx, cz);
+		const double dx = x - cx;
+		const double dz = z - cz;
+		const double distance = std::sqrt(dx * dx + dz * dz);
+		if (distance > portal.radiusM)
+			continue;
+		if (distance < bestDistance) {
+			bestDistance = distance;
+			bestId = portal.id;
+		}
+	}
+	return static_cast<double>(bestId);
+}
+
+/**
+ * FFI：`request_portal(id) -> true | nil, Err`。
+ * 查 doc 里的 portal（唯一真相），把 target_scene/spawn 填进玩法激活车道；
+ * 是否/何时触发由控制器 Lua 决定，C++ 只查询与提交。
+ */
+VoidResult ffiRequestPortal(PlayScriptContext& ctx, double id) {
+	if (!ready(ctx))
+		return voidFail(PlayError::notReady);
+	if (!std::isfinite(id) || id < 1.0 || id > static_cast<double>(std::numeric_limits<uint32_t>::max()))
+		return voidFail(PlayError::badArg);
+	const uint32_t portalId = static_cast<uint32_t>(id);
+	const Portal* found = nullptr;
+	for (const Portal& portal : ctx.targets.map->portals)
+		if (portal.id == portalId) {
+			found = &portal;
+			break;
+		}
+	if (found == nullptr)
+		return voidFail(PlayError::badArg);
+	if (!ctx.targets.mailbox)
+		return voidFail(PlayError::notReady);
+	SceneLoadRequest request;
+	request.sceneProfile = found->targetScene;
+	if (found->spawn.position)
+		request.spawn.position = glm::dvec3{(*found->spawn.position)[0],
+			(*found->spawn.position)[1], (*found->spawn.position)[2]};
+	if (found->spawn.target)
+		request.spawn.target = glm::dvec3{(*found->spawn.target)[0],
+			(*found->spawn.target)[1], (*found->spawn.target)[2]};
+	if (found->spawn.cameraMode)
+		request.spawn.cameraMode = *found->spawn.cameraMode;
+	ctx.targets.mailbox->submitLoad(std::move(request));
+	return voidOk();
+}
+
+/**
+ * FFI：`nearest_scripted_placement(x, z, range) -> number`（射程内最近带脚本摆放 id；无 = 0）。
+ * 通用控制器按 E 时用它选交互目标，再 `entity_event("interact", id)` 分发。
+ */
+double ffiNearestScriptedPlacement(PlayScriptContext& ctx, double x, double z, double range) {
+	if (!ready(ctx) || !std::isfinite(x) || !std::isfinite(z) || !std::isfinite(range)
+		|| range <= 0.0)
+		return 0.0;
+	const CellMap& map = *ctx.targets.map;
+	double bestDistance = std::numeric_limits<double>::infinity();
+	uint32_t bestId = 0;
+	for (const Placement& placement : map.placements) {
+		if (!placement.script || placement.script->empty())
+			continue;
+		double cx = 0.0, cz = 0.0;
+		placementCenterWorld(map, placement, cx, cz);
+		const double dx = x - cx;
+		const double dz = z - cz;
+		const double distance = std::sqrt(dx * dx + dz * dz);
+		if (distance > range)
+			continue;
+		if (distance < bestDistance) {
+			bestDistance = distance;
+			bestId = placement.id;
+		}
+	}
+	return static_cast<double>(bestId);
 }
 
 /**
@@ -299,7 +399,32 @@ void ffiEmitEventAt(PlayScriptContext& ctx, std::string_view name, double x, dou
 		queue->pushAt(name, x, y, z);
 }
 
-/** FFI：把脚本日志接进引擎日志（脚本层不碰 stdio；前缀 `play script:` 便于日志分拣）。 */
+/**
+ * FFI：`entity_event(event, placement_id) -> true | nil, Err`。
+ * 把事件分发给该 placement 绑定的实体脚本（on_<event>）；脚本运行期错误记 error 日志并失败。
+ */
+VoidResult ffiEntityEvent(PlayScriptContext& ctx, std::string_view event, double placementId) {
+	if (!ready(ctx))
+		return voidFail(PlayError::notReady);
+	if (!std::isfinite(placementId) || placementId < 0.0
+		|| placementId > static_cast<double>(std::numeric_limits<uint32_t>::max()))
+		return voidFail(PlayError::badArg);
+	const auto* slot = ctx.rg->ctx().find<std::shared_ptr<EntityScriptHost>>();
+	if (slot == nullptr || *slot == nullptr)
+		return voidFail(PlayError::notReady);
+	std::string error;
+	const bool ok = (*slot)->dispatch(*ctx.rg, event,
+		static_cast<uint32_t>(placementId), error);
+	if (!ok) {
+		if (auto* logger = RLLogger::getInstance())
+			logger->error("play script: entity_event('{}', id={}) 失败: {}", event,
+				static_cast<uint32_t>(placementId), error);
+		return voidFail(PlayError::scriptError);
+	}
+	return voidOk();
+}
+
+/** FFI：`log` 把脚本日志接进引擎日志（脚本层不碰 stdio；前缀 `play script:` 便于日志分拣）。 */
 void ffiLog(std::string_view msg) {
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("play script: {}", msg);
@@ -331,6 +456,10 @@ void registerFfi(lua::embed::State& state, PlayScriptContext& context) {
 	state.Extern("hero_height", context, &ffiHeroHeight);
 	state.Extern("chest_position", context, &ffiChestPosition);
 	state.Extern("chest_placement_id", context, &ffiChestPlacementId);
+	state.Extern("portal_near", context, &ffiPortalNear);
+	state.Extern("request_portal", context, &ffiRequestPortal);
+	state.Extern("nearest_scripted_placement", context, &ffiNearestScriptedPlacement);
+	state.Extern("entity_event", context, &ffiEntityEvent);
 	state.Extern("set_hero_pose", context, &ffiSetHeroPose);
 	state.Extern("set_hero_animation", context, &ffiSetHeroAnimation);
 	state.Extern("set_chest_animation", context, &ffiSetChestAnimation);
@@ -526,6 +655,10 @@ bool PlayScript::loaded() const {
 
 std::string_view PlayScript::path() const {
 	return impl ? std::string_view{impl->scriptPath} : std::string_view{};
+}
+
+entt::entity PlayScript::heroEntity() const {
+	return impl ? impl->context.targets.hero : entt::null;
 }
 
 std::string PlayScript::ffiContractJson() {

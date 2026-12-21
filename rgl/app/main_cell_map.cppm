@@ -1,6 +1,9 @@
 module;
 #include <entt/entt.hpp>  // entt 非模块化（main 各分区同款 GMF include）
 #include <fmt/format.h>
+#include <filesystem>     // data/scripts 下 .lua 列表（面板下拉）
+#include <glm/glm.hpp>    // 场景实体原始矩阵分解（面板列表）
+#include <glm/gtc/constants.hpp>  // glm::pi（朝向反算）
 /**
  * 入口模块 main 的分区接口单元（export module main:cell_map;）——**CellMap 编辑器的
  * 唯一引擎侧接线**；旧 4×4 编辑器已随 P2b-2c 删除。
@@ -76,7 +79,7 @@ namespace RGL {
 
 namespace {
 
-/** 配置目录下的 CellMap 文档（编辑器唯一的 doc 来源，不共用任何旧发布者）。 */
+/** 配置目录下的 CellMap 文档缺省路径（单场景旧行为；场景档 `cell_map` 可覆盖）。 */
 constexpr std::string_view kCellMapPath = "data/cell_map.lua";
 
 /**
@@ -120,20 +123,29 @@ std::string assetIdList(std::span<const PlacementAssetInfo> assets) {
 	return ids;
 }
 
-/** 配置目录（与引擎同一口径，见 main.cppm::configDir）。 */
-std::string cellMapConfigPath() {
-	return configDir() + "/" + std::string{kCellMapPath};
+/** 当前场景的 doc 相对路径（ctx 的 CellMapDocPath；缺省 = 旧单场景路径）。 */
+std::string activeCellMapRelativePath(entt::registry& registry) {
+	if (const auto* slot = registry.ctx().find<CellMapDocPath>();
+		slot != nullptr && !slot->path.empty())
+		return slot->path;
+	return std::string{kCellMapPath};
+}
+
+/** 当前场景的 doc 完整路径 = 配置目录 + 场景档给的相对路径。 */
+std::string cellMapConfigPath(entt::registry& registry) {
+	return configDir() + "/" + activeCellMapRelativePath(registry);
 }
 
 /**
- * terrain sidecar 的路径 = `<配置目录>/data/<doc 的 terrain_source 原值>`（sidecar 跟着 doc 走）。
- * 🔴 与 `mesh` 键的口径**不同**：sidecar 按配置目录解析，mesh 按 CWD（= `build/rgl/`）解析，
- * 与 scene.lua 的模型路径同口径。两条都是契约，改一条要连导出器一起改（→ mesh_terrain_io 头）。
+ * terrain sidecar 的路径 = `<配置目录>/<doc 所在目录>/<doc 的 terrain_source 原值>`
+ *（sidecar 跟着 doc 走）。🔴 与 `mesh` 键的口径**不同**：sidecar 按配置目录解析，
+ * mesh 按 CWD（= `build/rgl/`）解析，与 scene.lua 的模型路径同口径。
  */
-std::string terrainSidecarPath(std::string_view fileName) {
-	const std::string_view directory =
-		kCellMapPath.substr(0, kCellMapPath.find_last_of('/') + 1);  // "data/"
-	return configDir() + "/" + std::string{directory} + std::string{fileName};
+std::string terrainSidecarPath(std::string_view docRelativePath, std::string_view fileName) {
+	const size_t slash = docRelativePath.find_last_of('/');
+	const std::string directory = slash == std::string_view::npos
+		? std::string{} : std::string{docRelativePath.substr(0, slash + 1)};
+	return configDir() + "/" + directory + std::string{fileName};
 }
 
 /** 装配期 warn（terrain 导入路径专用；`warnCellMap` 在本分区里定义在后面，这里看不到）。 */
@@ -162,8 +174,9 @@ std::optional<std::string> readCellMapSource(const std::string& path) {
  * 全零整图（doc 里没有列），画面上是「地形没了但编辑器照常开」，比响亮失败难查一个量级。
  * 成功打一行读数（来源文件 / 格数 / links 条数 / 哈希核对）——排查"导入到哪一步"只看这一行。
  */
-std::optional<CellMap> importTerrainDoc(const LuaTable& docRoot, std::string_view fileName) {
-	const std::string sidecarPath = terrainSidecarPath(fileName);
+std::optional<CellMap> importTerrainDoc(const LuaTable& docRoot, std::string_view fileName,
+	std::string_view docRelativePath) {
+	const std::string sidecarPath = terrainSidecarPath(docRelativePath, fileName);
 	const auto source = readCellMapSource(sidecarPath);
 	if (!source)
 		return std::nullopt;
@@ -203,9 +216,10 @@ std::optional<CellMap> importTerrainDoc(const LuaTable& docRoot, std::string_vie
  * （与 `parseCellMap` 的拒同一份实现）。键在场但值脏（非串/空串）⟹ 条件不成立、交回普通路径，
  * 由 `parseCellMap` 去点那条错：错误串的措辞只许有一处。
  */
-std::optional<CellMap> parseCellMapDoc(const LuaTable& root, const std::string& path) {
+std::optional<CellMap> parseCellMapDoc(const LuaTable& root, const std::string& path,
+	std::string_view docRelativePath) {
 	if (auto fileName = readTerrainSource(root); fileName && fileName->has_value())
-		return importTerrainDoc(root, **fileName);
+		return importTerrainDoc(root, **fileName, docRelativePath);
 	auto map = parseCellMap(root);
 	if (!map) {
 		if (auto* logger = RLLogger::getInstance())
@@ -216,23 +230,29 @@ std::optional<CellMap> parseCellMapDoc(const LuaTable& root, const std::string& 
 }
 
 /** Lua 源码 → CellMap；解析两步任一步失败 = warn + nullopt（不发布半份 doc）。 */
-std::optional<CellMap> parseCellMapSource(const std::string& source, const std::string& path) {
+std::optional<CellMap> parseCellMapSource(const std::string& source, const std::string& path,
+	std::string_view docRelativePath) {
 	auto root = parseCellMapLuaRoot(source, path);
 	if (!root) {
 		if (auto* logger = RLLogger::getInstance())
 			logger->warn("cell_map: {} 解析失败（不发布）: {}", path, root.error().message);
 		return std::nullopt;
 	}
-	return parseCellMapDoc(*root, path);
+	return parseCellMapDoc(*root, path, docRelativePath);
 }
 
-/** 装配期装载首版 doc：读源码 + 两步解析；失败 warn 并返回（调用方停止接线）。 */
-std::optional<CellMap> loadInitialCellMap() {
-	const std::string path = cellMapConfigPath();
+/** 按相对路径装载首版 doc：读源码 + 两步解析；失败 warn 并返回（调用方停止接线）。 */
+std::optional<CellMap> loadInitialCellMapAt(std::string_view relativePath) {
+	const std::string path = configDir() + "/" + std::string{relativePath};
 	auto source = readCellMapSource(path);
 	if (!source)
 		return std::nullopt;
-	return parseCellMapSource(*source, path);
+	return parseCellMapSource(*source, path, relativePath);
+}
+
+/** 当前场景（ctx 的 CellMapDocPath）首版 doc。 */
+std::optional<CellMap> loadInitialCellMap(entt::registry& registry) {
+	return loadInitialCellMapAt(activeCellMapRelativePath(registry));
 }
 
 
@@ -428,7 +448,7 @@ std::function<void()> makeCellMapDrain(entt::registry& registry,
 	// 原型取首条目，由驱动内部定。
 	auto driver = interactive ? std::make_shared<CellMapUiDriver>(
 		registry, *state->channel, *ui, *protocol, *state->modeHost, *state->session,
-		state->catalog, cellMapConfigPath()) : nullptr;
+		state->catalog, state->runtime, cellMapConfigPath(registry)) : nullptr;
 	return [&registry, state, driver, probeCtx, ui, protocol, probing] {
 		++state->frame;
 		// 外壳模式命令先于本帧编辑命令：切到试玩后，同帧稍后的编辑命令会被模式门拒绝。
@@ -455,12 +475,12 @@ std::function<void()> makeCellMapDrain(entt::registry& registry,
 }  // namespace
 
 /** 装载前预检（契约见 main.cppm）：复用首版 doc 的同一条解析链，不发布、不建池。 */
-std::optional<std::string> precheckCellMapDoc() {
-	if (!cellMapDocPresent())
+std::optional<std::string> precheckCellMapDoc(std::string_view relativePath) {
+	if (!cellMapDocPresent(relativePath))
 		return std::nullopt;
-	if (loadInitialCellMap())
+	if (loadInitialCellMapAt(relativePath))
 		return std::nullopt;
-	return std::string("cell_map 文档解析失败（详见上方日志）");
+	return fmt::format("cell_map 文档 '{}' 解析失败（详见上方日志）", relativePath);
 }
 
 /** 装配期 warn（失败串自带归因；抽函数是为了让 wireCellMapStartup 远离认知上限）。 */
@@ -491,6 +511,71 @@ void publishAssetList(EditorProtocol& protocol, std::span<const PlacementAssetIn
 			.poolCapacity = capacity});
 	}
 	protocol.publishAssets(std::move(entries));
+}
+
+/**
+ * 扫描配置目录 `data/scripts/` 下的 .lua → 协议观测（面板脚本下拉/新建用）。
+ * 相对路径形如 `data/scripts/chest.lua`（与 Placement.script 的路径规则一致）。
+ */
+void publishAvailableScripts(EditorProtocol& protocol) {
+	namespace fs = std::filesystem;
+	const std::string scriptsDir = configDir() + "/data/scripts";
+	std::vector<std::string> names;
+	std::error_code ec;
+	if (fs::is_directory(scriptsDir, ec)) {
+		for (const auto& entry : fs::directory_iterator(scriptsDir, ec)) {
+			if (!entry.is_regular_file(ec))
+				continue;
+			if (entry.path().extension() != ".lua")
+				continue;
+			names.push_back("data/scripts/" + entry.path().filename().string());
+		}
+	}
+	std::ranges::sort(names);
+	protocol.publishScripts(std::move(names), scriptsDir);
+}
+
+/** 把池槽的装配期原始矩阵分解成面板列表条目。 */
+EditorSceneEntityEntry sceneEntityEntryOf(uint32_t asset, size_t slot, std::string name,
+	const glm::dmat4& m) {
+	const glm::dvec3 col0{m[0]};
+	const glm::dvec3 col1{m[1]};
+	const glm::dvec3 col2{m[2]};
+	EditorSceneEntityEntry entry;
+	entry.asset = asset;
+	entry.slot = static_cast<uint32_t>(slot);
+	entry.label = fmt::format("{} #{}", std::move(name), slot);
+	entry.position = {m[3][0], m[3][1], m[3][2]};
+	entry.yawDeg = std::atan2(-col0.z, col0.x) * 180.0 / glm::pi<double>();
+	if (entry.yawDeg < 0.0)
+		entry.yawDeg += 360.0;
+	entry.scale = {glm::length(col0), glm::length(col1), glm::length(col2)};
+	return entry;
+}
+
+/** 按池 asset 查目录展示名（缺 = "asset N"）。 */
+std::string catalogLabel(const PlacementAssetCatalog& catalog, uint32_t asset) {
+	for (const PlacementAssetInfo& candidate : catalog.entries)
+		if (candidate.asset == asset)
+			return candidate.name.empty() ? fmt::format("asset {}", asset) : candidate.name;
+	return fmt::format("asset {}", asset);
+}
+
+/**
+ * 发布可转换场景实体目录（装配期池槽原始位姿）：面板列表/「转为 Placement」用。
+ * 只列有 baseTransforms 的池槽（旧手工夹具/无原始位姿的池跳过）。
+ */
+void publishSceneEntityCatalog(EditorProtocol& protocol, const CellMapRuntime& runtime,
+	const PlacementAssetCatalog& catalog) {
+	std::vector<EditorSceneEntityEntry> entries;
+	for (const CellMapRuntime::Pool& pool : runtime.pools) {
+		if (pool.baseTransforms.size() != pool.slots.size())
+			continue;
+		const std::string name = catalogLabel(catalog, pool.asset);
+		for (size_t i = 0; i < pool.slots.size(); ++i)
+			entries.push_back(sceneEntityEntryOf(pool.asset, i, name, pool.baseTransforms[i]));
+	}
+	protocol.publishSceneEntities(std::move(entries));
 }
 
 /** 从 registry ctx 取 EditorProtocol（无外壳 = nullptr；面板/驱动都不创建）。 */
@@ -528,15 +613,17 @@ void logCellMapMode(bool interactive, CellProbeKind probeKind) {
  * （失败形态与拆前逐字相同，只是发生得更早）。
  */
 export void wireCellMapStartup(entt::registry& registry) {
+	const std::string docRelativePath = activeCellMapRelativePath(registry);
 	// 共享判据：只有 main:impl 那一处 ifstream 决定是不是 CellMap 模式。
-	if (!cellMapDocPresent()) {
-		warnCellMap("cellMapDocPresent()=false，不接线（纯 scene.lua 场景）");
+	if (!cellMapDocPresent(docRelativePath)) {
+		warnCellMap(fmt::format("cellMapDocPresent('{}')=false，不接线（纯 scene.lua 场景）",
+			docRelativePath));
 		return;
 	}
 	// 通道先入 ctx：doc/池/会话失败时外壳仍可接手并看到空通道。
 	auto channel = std::make_shared<EditorChannel>();
 	registry.ctx().emplace<std::shared_ptr<EditorChannel>>(channel);
-	auto doc = loadInitialCellMap();
+	auto doc = loadInitialCellMap(registry);
 	if (!doc)
 		return;
 	// 一次解析、四处共用（建池 / 帧首 apply / 驱动 / 探针）：同一个 drain 里出现两种资产表
@@ -577,8 +664,11 @@ export void wireCellMapStartup(entt::registry& registry) {
 		registry.ctx().emplace<std::shared_ptr<ModeHost>>(state->modeHost);
 		protocol->publishMode(state->modeHost->mode());  // 初始模式也经整快照观测发布一版
 	}
-	if (protocol != nullptr)  // 面板/驱动要的资产表：建好 runtime 才有池容量，只发布一次
+	if (protocol != nullptr) {  // 面板/驱动要的资产表：建好 runtime 才有池容量，只发布一次
 		publishAssetList(*protocol, catalog->entries, state->runtime->pools);
+		publishAvailableScripts(*protocol);
+		publishSceneEntityCatalog(*protocol, *state->runtime, *catalog);
+	}
 	// asset= 那一段是 asset id 列表（回落态恒 "1"，与旧日志逐字相同；目录态是 "1,7,9" 这种），
 	// 括号里是 MeshRef 实测分布 —— 两侧对上才说明"目录里的每个 asset 都真建了池"。
 	if (auto* logger = RLLogger::getInstance())
@@ -612,6 +702,8 @@ export void wireCellMapDrain(entt::registry& registry) {
 	// 交给探针上下文，晚一步接上就会让 cell-play-* 两段脚本空跑。
 	// 门关 = ctx 里没有 `PlayRequest`（即 scene.lua 没有 play 块，判据在 main:assets 那一步）
 	// ⟹ wirePlay 第一行就返回，老配置一个 ctx 键、一枚组件、一个帧槽、一台 Lua VM 都不加。
+	wireEntityScripts(registry, state->session->doc(), state->bindings, *state->runtime,
+		state->catalog);
 	wirePlay(registry, state->session->doc(), *state->runtime, state->catalog);
 	appendConfigReloadHook(registry, makeCellMapDrain(registry, state, ui, protocol));
 }

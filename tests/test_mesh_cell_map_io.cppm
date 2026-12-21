@@ -107,8 +107,6 @@ CellMap smallMap() {
 	p.level = 2;
 	p.yaw = 90;
 	p.scale = 1.0;
-	p.interiorMap = 0;
-	p.doorCell = 4;
 	map.placements.push_back(p);
 	CellLink link;
 	link.fromCell = 4;
@@ -132,7 +130,7 @@ return {
     flags_runs = { {1, 6} },
     terrain_runs = { {7, 6} },
     placements = {
-        { id = 1, asset = 7, x = 1, z = 0, w = 2, d = 2, level = 2, yaw = 90, scale = 1, interior = 0, door = 4 },
+        { id = 1, asset = 7, x = 1, z = 0, w = 2, d = 2, level = 2, yaw = 90, scale = 1, interior = 0 },
     },
     links = {
         { from = 4, from_level = 2, to = 5, to_level = 3, kind = "stairs" },
@@ -140,12 +138,20 @@ return {
 }
 )";
 
+/** v3 基底（kBaseLua 换版本号并去掉 v2 旧字段），把 portals 段插在 links 之前。 */
+std::string v3WithPortals(std::string_view portalsBody) {
+	std::string v3 = replaced(kBaseLua, "cell_map_version = 2", "cell_map_version = 3");
+	v3 = replaced(v3, ", interior = 0", "");
+	return replaced(v3, "    links = {",
+		fmt::format("    portals = {{\n{}\n    }},\n    links = {{", portalsBody));
+}
+
 }  // namespace
 
 TEST_CASE("mesh_cell_map_io：小地图往返恒等（含 placement/link）+ 两次序列化逐字节相同") {
 	const CellMap original = smallMap();
 	const std::string text = luaSourceOrFail(original);
-	CHECK(text.find("cell_map_version = 2") != std::string::npos);
+	CHECK(text.find("cell_map_version = 3") != std::string::npos);
 	CHECK(text.find("level_runs = { {0, 4}, {2, 2} }") != std::string::npos);
 	CHECK(text.find("flags_runs = { {1, 6} }") != std::string::npos);
 	CHECK(text.find("kind = \"stairs\"") != std::string::npos);
@@ -156,9 +162,9 @@ TEST_CASE("mesh_cell_map_io：小地图往返恒等（含 placement/link）+ 两
 	CHECK(std::ranges::find(kCellMapKeys, "cell_map_version") != std::end(kCellMapKeys));
 	CHECK(std::ranges::find(kCellMapKeys, "placements") != std::end(kCellMapKeys));
 	CHECK(std::ranges::find(kCellMapKeys, "placement") == std::end(kCellMapKeys));
-	CHECK(std::size(kPlacementKeys) == 11u);
+	CHECK(std::size(kPlacementKeys) == 10u);
 	CHECK(std::size(kLinkKeys) == 5u);
-	CHECK(std::size(kCellMapKeys) == 17u);
+	CHECK(std::size(kCellMapKeys) == 18u);
 	CHECK(std::ranges::find(kCellMapKeys, "terrain_mesh") != std::end(kCellMapKeys));
 	CHECK(std::ranges::find(kCellMapKeys, "terrain_mesh_hash") != std::end(kCellMapKeys));
 }
@@ -297,8 +303,8 @@ TEST_CASE("mesh_cell_map_io：反向 — placement 重复 id / 坏 yaw / scale=0
 	expectParseError(replaced(kBaseLua, "scale = 1,", "scale = 0,"), "scale 必须 > 0");
 	expectParseError(replaced(kBaseLua, "yaw = 90", "yaw = 45"), "yaw=45");
 	const std::string duplicate = replaced(kBaseLua,
-		"{ id = 1, asset = 7, x = 1, z = 0, w = 2, d = 2, level = 2, yaw = 90, scale = 1, interior = 0, door = 4 },",
-		"{ id = 1, asset = 7, x = 1, z = 0, w = 2, d = 2, level = 2, yaw = 90, scale = 1, interior = 0, door = 4 },\n"
+		"{ id = 1, asset = 7, x = 1, z = 0, w = 2, d = 2, level = 2, yaw = 90, scale = 1, interior = 0 },",
+		"{ id = 1, asset = 7, x = 1, z = 0, w = 2, d = 2, level = 2, yaw = 90, scale = 1, interior = 0 },\n"
 		"        { id = 1, asset = 7, x = 0, z = 0, w = 1, d = 1, level = 0, yaw = 0, scale = 1, interior = 0 },");
 	expectParseError(duplicate, "重复 id=1");
 	expectParseError(replaced(kBaseLua, "kind = \"stairs\"", "kind = \"portal\""),
@@ -310,7 +316,7 @@ TEST_CASE("mesh_cell_map_io：规范化字节契约（固定键序/缩进/浮点
 	const std::string text = luaSourceOrFail(smallMap());
 	constexpr const char* kExpected = R"(-- 网格编辑器 CellMap（mesh_cell_map_io::toLuaSource 生成；字段白名单见 parseCellMap）
 return {
-    cell_map_version = 2,
+    cell_map_version = 3,
     unit_meters = 0.33,
     level_height = 0.33,
     origin_x = 0.0,
@@ -322,10 +328,12 @@ return {
     flags_runs = { {1, 6} },
     terrain_runs = { {7, 6} },
     placements = {
-        { id = 1, asset = 7, x = 1, z = 0, w = 2, d = 2, level = 2, yaw = 90, scale = 1.0, interior = 0, door = 4 },
+        { id = 1, asset = 7, x = 1, z = 0, w = 2, d = 2, level = 2, yaw = 90, scale = 1.0 },
     },
     links = {
         { from = 4, from_level = 2, to = 5, to_level = 3, kind = "stairs" },
+    },
+    portals = {
     },
 }
 )";
@@ -385,12 +393,18 @@ TEST_CASE("mesh_cell_map_io：toLuaSource 拒绝非法地图（NaN/Inf/非法 li
 	CHECK(driftText.error().message.find("派生列") != std::string::npos);
 }
 
-TEST_CASE("mesh_cell_map_io：版本契约（v1 直接拒绝不迁移；旧/未来版本都点名）") {
-	CHECK(kCellMapVersion == 2u);
+TEST_CASE("mesh_cell_map_io：版本契约（读 v2/v3；v1 与未来版本都点名；写永远是 v3）") {
+	CHECK(kCellMapVersion == 3u);
+	CHECK(kOldestReadableCellMapVersion == 2u);
+	const CellMap v2 = parsedOrFail(kBaseLua);  // kBaseLua 是 v2
+	CHECK(v2.cellCount() == 6u);
+	CHECK(luaSourceOrFail(v2).find("cell_map_version = 3") != std::string::npos);
 	expectParseError(replaced(kBaseLua, "cell_map_version = 2", "cell_map_version = 0"),
 		"旧版本");
 	expectParseError(replaced(kBaseLua, "cell_map_version = 2", "cell_map_version = 1"),
 		"不支持的 cell_map_version=1");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2", "cell_map_version = 4"),
+		"未来版本");
 	expectParseError(replaced(kBaseLua, "cell_map_version = 2", "cell_map_version = 99"),
 		"未来版本");
 }
@@ -424,6 +438,15 @@ TEST_CASE("mesh_cell_map_io：解析上限（格数/run 数/摆放条数/link �
 		auto parsed = parseCellMapWithLimits(root, limits);
 		REQUIRE(!parsed.has_value());
 		CHECK(parsed.error().message.find("links 条数 1 超过上限 0") != std::string::npos);
+	}
+	{
+		CellMapParseLimits limits;
+		limits.maxPortals = 0;
+		auto parsed = parseCellMapWithLimits(rootOf(v3WithPortals(
+			"        { id = 1, cell = { x = 0, z = 0 }, level = 0, trigger = \"interact\", radius_m = 1, target_scene = \"village\" },")),
+			limits);
+		REQUIRE(!parsed.has_value());
+		CHECK(parsed.error().message.find("portals 条数 1 超过上限 0") != std::string::npos);
 	}
 }
 
@@ -548,7 +571,7 @@ TEST_CASE("mesh_cell_map_io：style 可选段全字段往返 + 规范化键序�
 	CHECK(parsed == map);
 	REQUIRE(parsed.style.has_value());
 	CHECK(luaSourceOrFail(parsed) == text);
-	CHECK(text.find("cell_map_version = 2") != std::string::npos);
+	CHECK(text.find("cell_map_version = 3") != std::string::npos);
 }
 
 TEST_CASE("mesh_cell_map_io：style 缺省 = 不覆盖；空格/未知键/非法值分别点名") {
@@ -587,6 +610,137 @@ TEST_CASE("mesh_cell_map_io：style 缺省 = 不覆盖；空格/未知键/非法
 	auto rejected = toLuaSource(bad);
 	REQUIRE(!rejected.has_value());
 	CHECK(rejected.error().message.find("style.light.color") != std::string::npos);
+}
+
+TEST_CASE("mesh_cell_map_io：v2 旧 placement 字段（interior=0/缺省收；非零与 door 拒并指向 portals；v3 退役）") {
+	// kBaseLua = v2 + interior = 0：旧 qa doc 形态继续可读。
+	REQUIRE(parsedOrFail(kBaseLua).placements.size() == 1u);
+	REQUIRE(parsedOrFail(replaced(kBaseLua, ", interior = 0", "")).placements.size() == 1u);
+	expectParseError(replaced(kBaseLua, "interior = 0", "interior = 3"), "portals");
+	expectParseError(replaced(kBaseLua, "interior = 0", "interior = 0, door = 4"), "portals");
+	const std::string v3 = replaced(kBaseLua, "cell_map_version = 2", "cell_map_version = 3");
+	expectParseError(v3, "v2 旧字段");
+	expectParseError(replaced(v3, "interior = 0", "door = 4"), "v2 旧字段");
+	// v2 不允许 portals 键（该段从 v3 才有）。
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, portals = {}"), "从 v3 才有");
+}
+
+TEST_CASE("mesh_cell_map_io：script 反向（非字符串/绝对路径/非 .lua/.. 各点名 placement 下标）") {
+	expectParseError(replaced(kBaseLua, ", interior = 0", ", script = 3"),
+		"placements[0].script 必须是字符串");
+	expectParseError(replaced(kBaseLua, ", interior = 0", ", script = \"/abs/x.lua\""),
+		"placements[0].script 非法");
+	expectParseError(replaced(kBaseLua, ", interior = 0", ", script = \"data/scripts/x.txt\""),
+		".lua");
+	expectParseError(replaced(kBaseLua, ", interior = 0",
+		", script = \"data/scripts/../x.lua\""), "'..'");
+}
+
+TEST_CASE("mesh_cell_map_io：portal 反向（重复 id/越界/层号/trigger/半径/场景/spawn/camera_mode/未知键）") {
+	expectParseError(v3WithPortals(
+		"        { id = 1, cell = { x = 0, z = 0 }, level = 0, trigger = \"interact\", radius_m = 1, target_scene = \"village\" },\n"
+		"        { id = 1, cell = { x = 1, z = 0 }, level = 0, trigger = \"interact\", radius_m = 1, target_scene = \"village\" },"),
+		"portals 重复 id=1");
+	expectParseError(v3WithPortals(
+		"        { id = 1, cell = { x = 9, z = 0 }, level = 0, trigger = \"interact\", radius_m = 1, target_scene = \"village\" },"),
+		"越界");
+	expectParseError(v3WithPortals(
+		"        { id = 1, cell = { x = 0, z = 0 }, level = 3, trigger = \"interact\", radius_m = 1, target_scene = \"village\" },"),
+		"层号");
+	expectParseError(v3WithPortals(
+		"        { id = 1, cell = { x = 0, z = 0 }, level = 0, trigger = \"enter\", radius_m = 1, target_scene = \"village\" },"),
+		"trigger");
+	expectParseError(v3WithPortals(
+		"        { id = 1, cell = { x = 0, z = 0 }, level = 0, trigger = \"interact\", radius_m = 0, target_scene = \"village\" },"),
+		"radius_m");
+	expectParseError(v3WithPortals(
+		"        { id = 1, cell = { x = 0, z = 0 }, level = 0, trigger = \"interact\", radius_m = 0/0, target_scene = \"village\" },"),
+		"radius_m");
+	expectParseError(v3WithPortals(
+		"        { id = 1, cell = { x = 0, z = 0 }, level = 0, trigger = \"interact\", radius_m = 1, target_scene = \"\" },"),
+		"target_scene");
+	expectParseError(v3WithPortals(
+		"        { id = 1, cell = { x = 0, z = 0 }, level = 0, trigger = \"interact\", radius_m = 1, target_scene = \"a/b\" },"),
+		"路径分隔符");
+	expectParseError(v3WithPortals(
+		"        { id = 1, cell = { x = 0, z = 0 }, level = 0, trigger = \"interact\", radius_m = 1, target_scene = \"village\", spawn = { position = { x = 0/0, y = 0, z = 0 } } },"),
+		"有限");
+	expectParseError(v3WithPortals(
+		"        { id = 1, cell = { x = 0, z = 0 }, level = 0, trigger = \"interact\", radius_m = 1, target_scene = \"village\", spawn = { camera_mode = \"orbit\" } },"),
+		"camera_mode");
+	expectParseError(v3WithPortals(
+		"        { id = 1, cell = { x = 0, z = 0 }, level = 0, trigger = \"interact\", radius_m = 1, target_scene = \"village\", spawn = {} },"),
+		"不能为空表");
+	expectParseError(v3WithPortals(
+		"        { id = 1, bogus = 2, cell = { x = 0, z = 0 }, level = 0, trigger = \"interact\", radius_m = 1, target_scene = \"village\" },"),
+		"portals[0] 未知键 'bogus'");
+	expectParseError(v3WithPortals(
+		"        { id = 1, cell = { x = 0, z = 0, y = 1 }, level = 0, trigger = \"interact\", radius_m = 1, target_scene = \"village\" },"),
+		"portals[0].cell 未知键 'y'");
+	expectParseError(v3WithPortals(
+		"        { id = 1, cell = { x = 0, z = 0 }, level = 0, trigger = \"interact\", radius_m = 1, target_scene = \"village\", spawn = { bogus = 1 } },"),
+		"portals[0].spawn 未知键 'bogus'");
+	expectParseError(v3WithPortals(
+		"        { id = 1, cell = { x = 0, z = 0 }, level = 0, trigger = \"interact\", radius_m = 1, target_scene = \"village\", spawn = { position = { x = 0, y = 0, w = 1 } } },"),
+		"portals[0].spawn.position 未知键 'w'");
+}
+
+TEST_CASE("mesh_cell_map_io：style.camera 反向（空段/坏 mode/空 follow/负距离/NaN/未知键）") {
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, style = { camera = {} }"), "style.camera 不能为空表");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, style = { camera = { mode = \"orbit\" } }"), "style.camera.mode");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, style = { camera = { follow = {} } }"),
+		"style.camera.follow 不能为空表");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, style = { camera = { follow = { distance = -1 } } }"),
+		"distance");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, style = { camera = { follow = { height = 0/0 } } }"),
+		"有限");
+	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
+		"cell_map_version = 2, style = { camera = { bogus = 1 } }"),
+		"style.camera 未知键 'bogus'");
+}
+
+TEST_CASE("mesh_cell_map_io：v3 canonical 往返（portals + placement.script + style.camera）") {
+	CellMap map = smallMap();
+	map.placements[0].script = "data/scripts/chest.lua";
+	CellMapStyle style;
+	style.camera = CellMapCameraOverride{
+		.mode = "fps",
+		.follow = CellMapFollowCamera{.enabled = true, .height = 2.0, .distance = 4.0,
+			.yaw = 0.5, .pitch = -0.25, .rotate = false}};
+	map.style = style;
+	Portal portal;
+	portal.id = 1;
+	portal.cellX = 2;
+	portal.cellZ = 1;
+	portal.level = 2;  // smallMap 在 (2,1) 的 level = 2
+	portal.radiusM = 1.5;
+	portal.targetScene = "village_exterior";
+	portal.spawn.position = std::array<double, 3>{-0.65, 1.7, 2.5};
+	portal.spawn.target = std::array<double, 3>{-0.65, 1.5, 0.0};
+	portal.spawn.cameraMode = "fps";
+	map.portals.push_back(portal);
+	const std::string text = luaSourceOrFail(map);
+	CHECK(text.find("script = \"data/scripts/chest.lua\"") != std::string::npos);
+	CHECK(text.find(
+		"        { id = 1, cell = { x = 2, z = 1 }, level = 2, trigger = \"interact\", radius_m = 1.5, "
+		"target_scene = \"village_exterior\", spawn = { position = { x = -0.65, y = 1.7, z = 2.5 }, "
+		"target = { x = -0.65, y = 1.5, z = 0.0 }, camera_mode = \"fps\" } },")
+		!= std::string::npos);
+	CHECK(text.find(
+		"        camera = {\n            mode = \"fps\",\n            follow = {\n"
+		"                enabled = true,\n                height = 2.0,\n"
+		"                distance = 4.0,\n                yaw = 0.5,\n"
+		"                pitch = -0.25,\n                rotate = false,\n"
+		"            },\n        },") != std::string::npos);
+	const CellMap parsed = parsedOrFail(text);
+	CHECK(parsed == map);
+	CHECK(luaSourceOrFail(parsed) == text);  // 两次序列化逐字节相同
 }
 
 }  // namespace RGL

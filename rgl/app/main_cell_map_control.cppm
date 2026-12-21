@@ -25,6 +25,9 @@ import :cell_map_ui;  // CellMapUiDriver（声明在交互分区，成员定义�
 import rlstd;
 import editor_protocol;  // EditorIntents / EditorCommand / EditorPublish / CommandOutcome
 import mesh_cell_map;   // CellMapStyle（P4 SetStyle 载荷）
+import mesh_cell_apply;  // CellMapRuntime（场景实体原始位姿）
+import mesh_cell_convert;  // planAssetConversion
+import mesh_placement_tool;  // nextPlacementId
 import control_dispatch; // ControlDispatcher / ControlDecision / ControlRequest
 import input_types;      // InputActions（动作层快捷键边沿）
 import rllogger;
@@ -150,8 +153,186 @@ CommandOutcome CellMapUiDriver::runCommand(const EditorCommand& command) {
 			return rejected("command.style_rejected",
 				"基础风格被拒绝或无变化（非法值/未改值；doc 不变）");
 		}
+		case EditorCommandKind::SetPlacementScript:
+			return commandSetPlacementScript(command);
+		case EditorCommandKind::AddPortal:
+		case EditorCommandKind::UpdatePortal:
+		case EditorCommandKind::RemovePortal:
+			return commandPortal(command);
+		case EditorCommandKind::AddLink:
+		case EditorCommandKind::RemoveLink:
+			return commandLink(command);
+		case EditorCommandKind::SetCamera:
+			return commandSetCamera(command);
+		case EditorCommandKind::ConvertSceneAsset:
+			return commandConvertSceneAsset(command);
 	}
 	return rejected("command.unknown", "未知命令");
+}
+
+
+CommandOutcome CellMapUiDriver::commandSetPlacementScript(const EditorCommand& command) {
+	if (std::optional<DocSnapshot> snapshot = session.setPlacementScript(
+			command.placementId, command.placementScript)) {
+		publishDoc(*snapshot, fmt::format("摆放 id={} 脚本绑定 → '{}'（doc 版本 {}）",
+			command.placementId,
+			command.placementScript ? *command.placementScript : std::string{"<清除>"},
+			snapshot->generation));
+		return applied();
+	}
+	return rejected("command.script_rejected",
+		fmt::format("设置脚本绑定被拒绝或无变化（摆放 id={}；路径须为 data/scripts/ 下的 .lua）",
+			command.placementId));
+}
+
+CommandOutcome CellMapUiDriver::commandPortal(const EditorCommand& command) {
+	if (command.kind == EditorCommandKind::RemovePortal) {
+		if (!command.portalId)
+			return rejected("command.invalid_payload", "RemovePortal 缺少 portalId 载荷");
+		if (std::optional<DocSnapshot> snapshot = session.removePortal(*command.portalId)) {
+			publishDoc(*snapshot, fmt::format("删除 portal id={}（doc 版本 {}）",
+				*command.portalId, snapshot->generation));
+			return applied();
+		}
+		return rejected("command.portal_rejected",
+			fmt::format("删除 portal id={} 失败（不存在）", *command.portalId));
+	}
+	if (!command.portal)
+		return rejected("command.invalid_payload", "portal 命令缺少 portal 载荷");
+	const bool adding = command.kind == EditorCommandKind::AddPortal;
+	std::optional<DocSnapshot> snapshot = adding
+		? session.addPortal(*command.portal) : session.updatePortal(*command.portal);
+	if (!snapshot)
+		return rejected("command.portal_rejected", adding
+			? "新增 portal 被拒绝（非法格/层/交互距离/目标场景）"
+			: fmt::format("更新 portal id={} 被拒绝或无变化", command.portal->id));
+	publishDoc(*snapshot, adding
+		? fmt::format("新增 portal（doc 版本 {}）", snapshot->generation)
+		: fmt::format("更新 portal id={}（doc 版本 {}）", command.portal->id,
+			snapshot->generation));
+	return applied();
+}
+
+CommandOutcome CellMapUiDriver::commandLink(const EditorCommand& command) {
+	if (!command.link)
+		return rejected("command.invalid_payload", "link 命令缺少 link 载荷");
+	const bool adding = command.kind == EditorCommandKind::AddLink;
+	std::optional<DocSnapshot> snapshot = adding
+		? session.addLink(*command.link) : session.removeLink(*command.link);
+	if (!snapshot)
+		return rejected("command.link_rejected", adding
+			? "新增 link 被拒绝（端点越界/自环/重复/非法 kind）" : "删除 link 失败（不存在）");
+	publishDoc(*snapshot, adding
+		? fmt::format("新增 link（doc 版本 {}）", snapshot->generation)
+		: fmt::format("删除 link（doc 版本 {}）", snapshot->generation));
+	return applied();
+}
+
+CommandOutcome CellMapUiDriver::commandSetCamera(const EditorCommand& command) {
+	CellMapStyle next = session.doc().style.value_or(CellMapStyle{});
+	next.camera = command.camera;
+	const std::optional<CellMapStyle> finalStyle = next.hasAny()
+		? std::optional<CellMapStyle>{std::move(next)} : std::nullopt;
+	if (std::optional<DocSnapshot> snapshot = session.setStyle(finalStyle)) {
+		publishDoc(*snapshot, fmt::format("摄像机覆盖已{}（doc 版本 {}）",
+			command.camera ? "更新" : "清除", snapshot->generation));
+		return applied();
+	}
+	return rejected("command.camera_rejected", "摄像机覆盖被拒绝或无变化");
+}
+
+CommandOutcome CellMapUiDriver::commandConvertSceneAsset(const EditorCommand& command) {
+	if (!runtime)
+		return rejected("command.no_runtime", "转换场景实体：装配期池快照不在场");
+	const uint32_t asset = command.convertAsset;
+	const PlacementAssetInfo* info = nullptr;
+	for (const PlacementAssetInfo& entry : catalog->entries)
+		if (entry.asset == asset) {
+			info = &entry;
+			break;
+		}
+	if (info == nullptr)
+		return rejected("convert.no_asset",
+			fmt::format("转换场景实体：资产目录里没有 asset={}", asset));
+	const CellMapRuntime::Pool* pool = nullptr;
+	for (const CellMapRuntime::Pool& candidate : runtime->pools)
+		if (candidate.asset == asset) {
+			pool = &candidate;
+			break;
+		}
+	if (pool == nullptr || pool->baseTransforms.size() != pool->slots.size()
+		|| pool->baseTransforms.empty())
+		return rejected("convert.no_pool",
+			fmt::format("转换场景实体：asset={} 没有可用池/装配期原始位姿", asset));
+	return commitConvertedAsset(command, *info, *pool);
+}
+
+namespace {
+
+/** 收集转换预览的吸附提示（非空 = 需二次确认）。 */
+std::string conversionWarnings(const std::vector<PlacementConversionPreview>& plan) {
+	std::string warnings;
+	for (const PlacementConversionPreview& preview : plan)
+		for (const std::string& warning : preview.warnings) {
+			if (!warnings.empty())
+				warnings += "；";
+			warnings += warning;
+		}
+	return warnings;
+}
+
+/** 把转换计划落成 Add 批量命令；id 空间耗尽返回 nullopt。 */
+std::optional<CellMapCommand> conversionBatch(const CellMap& map,
+	const std::vector<PlacementConversionPreview>& plan, uint32_t& firstId) {
+	const auto next = nextPlacementId(map);
+	if (!next)
+		return std::nullopt;
+	uint32_t nextId = *next;
+	CellMapCommand batch;
+	firstId = 0;
+	for (const PlacementConversionPreview& preview : plan) {
+		if (nextId == 0 || nextId >= kNoPlacement)
+			return std::nullopt;
+		Placement p = preview.placement;
+		p.id = nextId++;
+		if (firstId == 0)
+			firstId = p.id;
+		batch.placements.push_back(PlacementEdit{
+			.kind = PlacementChangeKind::Add, .after = std::move(p)});
+	}
+	return batch;
+}
+
+}  // namespace
+
+CommandOutcome CellMapUiDriver::commitConvertedAsset(const EditorCommand& command,
+	const PlacementAssetInfo& info, const CellMapRuntime::Pool& pool) {
+	for (const Placement& existing : session.doc().placements)
+		if (existing.asset == info.asset)
+			return rejected("convert.already_converted",
+				fmt::format("转换场景实体：asset={} 已有 placement（不重复转换；可先删除/撤销）",
+					info.asset));
+	auto plan = planAssetConversion(session.doc(), info, pool.baseTransforms);
+	if (!plan)
+		return rejected("convert.rejected", plan.error());
+	const std::string warnings = conversionWarnings(*plan);
+	if (!warnings.empty() && !command.convertConfirmed)
+		return rejected("convert.needs_confirm",
+			fmt::format("转换场景实体需确认（{}）：{}", info.name, warnings));
+	uint32_t firstId = 0;
+	auto batch = conversionBatch(session.doc(), *plan, firstId);
+	if (!batch)
+		return rejected("convert.id_exhausted", "转换场景实体：placement id 空间耗尽");
+	std::optional<DocSnapshot> snapshot = session.apply(std::move(*batch));
+	if (!snapshot)
+		return rejected("convert.rejected", "转换场景实体被会话拒绝（doc 不变）");
+	selected = static_cast<int64_t>(firstId);
+	std::string note = fmt::format("场景实体转 Placement：asset={} 共 {} 条（doc 版本 {}）",
+		info.asset, plan->size(), snapshot->generation);
+	if (!warnings.empty())
+		note += "；吸附提示：" + warnings;
+	publishDoc(*snapshot, std::move(note));
+	return applied();
 }
 
 void CellMapUiDriver::noteRefusal(const ControlDecision& decision, std::string_view label,
@@ -298,9 +479,25 @@ void CellMapUiDriver::publishObservation() {
 		.selectedCellX = at != nullptr ? static_cast<int32_t>(at->cellX) : -1,
 		.selectedCellZ = at != nullptr ? static_cast<int32_t>(at->cellZ) : -1,
 		.selectedLevel = at != nullptr ? static_cast<int32_t>(at->level) : 0,
+		.selectedWidth = at != nullptr ? at->width : uint16_t{0},
+		.selectedDepth = at != nullptr ? at->depth : uint16_t{0},
+		.selectedYaw = at != nullptr ? at->yaw : uint16_t{0},
 		.statusLine = ui.statusLine(),
 		.style = session.doc().style,
+		.selectedScript = at != nullptr && at->script ? *at->script : std::string{},
+		.portals = session.doc().portals,
+		.links = session.doc().links,
+		.convertedAssets = convertedAssets(),
 	});
+}
+
+std::vector<uint32_t> CellMapUiDriver::convertedAssets() const {
+	std::vector<uint32_t> out;
+	for (const Placement& p : session.doc().placements)
+		out.push_back(p.asset);
+	std::ranges::sort(out);
+	out.erase(std::unique(out.begin(), out.end()), out.end());
+	return out;
 }
 
 }  // namespace RGL

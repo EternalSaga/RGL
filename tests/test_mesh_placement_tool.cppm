@@ -21,7 +21,7 @@ module;
  *  M6 `fitScale` min→max → 「2.2×3.2 放 2×3@0.33 = 0.30」红。
  *  M7 `fitScale`/`scaledScale` 漏 clamp → 「上下界钳住」红。
  *  M8 `scaledScale` 非法 factor 静默返回原值 → 「非法 factor 报 Error」红。
- *  M9 `checkPlacement` 漏 yaw/scale/door/重叠/ignoreId → 「全字段反向」红。
+ *  M9 `checkPlacement` 漏 yaw/scale/script/重叠/ignoreId → 「全字段反向」红。
  *  M10 `cellUnderRay` 的 t 符号写反 / 漏 `snapCorner`（直接拿世界米当格号）→
  *      「斜射线手算交点」「格边界吸附」「抬高平面后交点平移」三条红。
  *  M11 `pickPlacement` 漏掉 `rotate(-yaw)` 逆变换（把世界当局部直接 slab）→
@@ -535,8 +535,8 @@ TEST_CASE("mesh_placement_tool：checkPlacement 覆盖 P1 全字段并支持 ign
 	bad.width = 0;
 	expectCheckError(map, bad, "足迹宽高为 0");
 	bad = samplePlacement(2);
-	bad.doorCell = 99;
-	expectCheckError(map, bad, "door=99 越界");
+	bad.script = "data/scripts/../x.lua";
+	expectCheckError(map, bad, "script");
 	bad = samplePlacement(2);  // 与 id=1 的 (1,1)+2×2 重叠
 	expectCheckError(map, bad, "在格 (1, 1) 重叠");
 

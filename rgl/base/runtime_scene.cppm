@@ -138,6 +138,59 @@ export struct SceneActivationIntent {
 	}
 };
 
+/**
+ * 玩法/脚本侧的场景激活车道（持久层单槽 latest-wins；引擎线程独占）。
+ *
+ * 编辑器协议与无头探针之外的第三条意图来源：`play_script` 的 `request_portal` 把目标
+ * scene/spawn 写进这里，`main:scene_host` 在帧边界 drain 后按执行时快照填
+ * `expectedSourceScene/Generation`（与探针同款），再进 `RuntimeSceneState` 单槽。
+ * 语义与 RuntimeSceneState::submit 一致：后到覆盖先到，任何时刻最多一个待处理意图。
+ */
+export class SceneActivationMailbox {
+  public:
+	/**
+	 * 提交一条意图（覆盖未取走的旧意图）；requestId==0 时由本车道单调分配。
+	 * @param intent 激活意图
+	 * @return 本条意图的 requestId
+	 */
+	uint64_t submit(SceneActivationIntent intent) {
+		uint64_t id = intent.requestId();
+		if (id == 0)
+			id = ++nextRequestId;
+		else if (id > nextRequestId)
+			nextRequestId = id;
+		if (intent.isLoad())
+			intent.load.requestId = id;
+		else
+			intent.unload.requestId = id;
+		pending = std::move(intent);
+		return id;
+	}
+
+	/** submit 的 Load 便捷形。 */
+	uint64_t submitLoad(SceneLoadRequest request) {
+		return submit(SceneActivationIntent{.kind = SceneActivationKind::Load,
+			.load = std::move(request), .unload = {}});
+	}
+
+	/** 取走待处理意图（取走即清）；没有 = nullopt。 */
+	std::optional<SceneActivationIntent> take() {
+		std::optional<SceneActivationIntent> out = std::move(pending);
+		pending.reset();
+		return out;
+	}
+
+	/** @return 是否有待处理意图（窥视不消费） */
+	[[nodiscard]] bool hasPending() const { return pending.has_value(); }
+
+	/** 丢弃待处理意图。 */
+	void clear() { pending.reset(); }
+
+  private:
+	std::optional<SceneActivationIntent> pending;
+	uint64_t nextRequestId = 0;
+};
+
 /** 宿主状态快照（值拷贝；编辑器观测与探针日志共用这一份）。 */
 export struct SceneHostSnapshot {
 	/** 最近一次**完成处理**（commit 或 reject）的请求号；0 = 尚无。 */

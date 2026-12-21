@@ -44,6 +44,10 @@
 --   set_hero_pose(x,y,z,yaw) -> true | nil,Err
 --   set_hero_animation(clip, loop) / set_chest_animation(clip, loop) -> true | nil,Err
 --   emit_event(name) / emit_event_at(name,x,y,z)  中性语义事件（无音频队列时 no-op）
+--   portal_near(x,z,level) -> number   同层射程内最近 portal id（0 = 无）
+--   request_portal(id) -> true | nil,Err   把 portal 目标场景/出生点写进玩法激活车道
+--   nearest_scripted_placement(x,z,range) -> number   射程内最近带脚本摆放 id
+--   entity_event(event,placement_id) -> true | nil,Err   分发到实体脚本（on_interact）
 --   log(s)
 --
 -- ## 宝箱的三个 clip（资产事实，别和玩法混起来）

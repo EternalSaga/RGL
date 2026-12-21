@@ -225,6 +225,11 @@ export struct CellMapRuntime {
 		uint32_t asset = 0;              ///< 逻辑资产 id（= Placement.asset）
 		std::vector<entt::entity> slots; ///< 该池全部槽（按槽号序）
 		std::vector<glm::dvec3> baseScales; ///< 装配期尺度（闲置槽停靠用；组 = root 的）
+		/**
+		 * 装配期原始世界矩阵（与 slots 平行；编辑器「场景实体 → Placement」转换与撤销回原
+		 * 位姿的唯一真相）。旧手工夹具可留空 = 不做恢复/转换（保持旧行为）。
+		 */
+		std::vector<glm::dmat4> baseTransforms;
 		std::vector<std::vector<GroupMember>> members; ///< 与 slots 平行；单图元槽 = 空
 	};
 

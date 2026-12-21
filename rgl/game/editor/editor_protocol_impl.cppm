@@ -1,3 +1,5 @@
+module;
+#include <fmt/format.h>
 module editor_protocol:impl;
 
 import editor_protocol;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
@@ -11,6 +13,16 @@ namespace {
 
 /** 命令/意图请求共同的 owner：wx 面板实例，属 Editor 模式。 */
 constexpr ControlOwner kWxPanelOwner{ControlMode::Editor, "wx.panel"};
+
+/** 命令队列满时的统一拒绝（点名命令）。 */
+SubmitResult queueFull(EditorCommandKind kind) {
+	std::string reason = "command queue full (";
+	reason += std::to_string(kEditorCommandCapacity);
+	reason += "): '";
+	reason += editorCommandName(kind);
+	reason += "' not queued";
+	return SubmitResult{false, std::move(reason)};
+}
 
 }  // namespace
 
@@ -27,14 +39,15 @@ SubmitResult EditorProtocol::submitCommand(EditorCommandKind kind) {
 	std::lock_guard<std::mutex> lock(mutex);
 	if (kind == EditorCommandKind::SetStyle)
 		return SubmitResult{false, "SetStyle 需要 style 载荷，请走 submitStyle()"};
-	if (commands.size() >= kEditorCommandCapacity) {
-		std::string reason = "command queue full (";
-		reason += std::to_string(kEditorCommandCapacity);
-		reason += "): '";
-		reason += editorCommandName(kind);
-		reason += "' not queued";
-		return SubmitResult{false, std::move(reason)};
-	}
+	if (kind == EditorCommandKind::SetPlacementScript || kind == EditorCommandKind::AddPortal
+		|| kind == EditorCommandKind::UpdatePortal || kind == EditorCommandKind::RemovePortal
+		|| kind == EditorCommandKind::AddLink || kind == EditorCommandKind::RemoveLink
+		|| kind == EditorCommandKind::SetCamera
+		|| kind == EditorCommandKind::ConvertSceneAsset)
+		return SubmitResult{false, fmt::format("'{}' 需要载荷，请走对应的 submit 方法",
+			editorCommandName(kind))};
+	if (commands.size() >= kEditorCommandCapacity)
+		return queueFull(kind);
 	const uint64_t sequence = ++nextCommandSequence;
 	commands.push_back(EditorCommand{.kind = kind, .sequence = sequence});
 	std::string note = "queued '";
@@ -48,14 +61,8 @@ SubmitResult EditorProtocol::submitStyle(std::optional<CellMapStyle> style) {
 	std::lock_guard<std::mutex> lock(mutex);
 	if (style && !style->hasAny())
 		return SubmitResult{false, "style 为空：不覆盖任何字段时请用 std::nullopt 清除覆盖"};
-	if (commands.size() >= kEditorCommandCapacity) {
-		std::string reason = "command queue full (";
-		reason += std::to_string(kEditorCommandCapacity);
-		reason += "): '";
-		reason += editorCommandName(EditorCommandKind::SetStyle);
-		reason += "' not queued";
-		return SubmitResult{false, std::move(reason)};
-	}
+	if (commands.size() >= kEditorCommandCapacity)
+		return queueFull(EditorCommandKind::SetStyle);
 	const uint64_t sequence = ++nextCommandSequence;
 	commands.push_back(EditorCommand{.kind = EditorCommandKind::SetStyle, .sequence = sequence,
 		.style = std::move(style)});
@@ -64,6 +71,110 @@ SubmitResult EditorProtocol::submitStyle(std::optional<CellMapStyle> style) {
 	note += "' sequence ";
 	note += std::to_string(sequence);
 	return SubmitResult{true, std::move(note)};
+}
+
+namespace {
+
+/** 把带载荷命令入队并给一句确认（调用方持锁）。 */
+SubmitResult enqueueCommand(std::deque<EditorCommand>& queue, uint64_t& nextSequence,
+	EditorCommand command, std::string_view name) {
+	if (queue.size() >= kEditorCommandCapacity)
+		return queueFull(command.kind);
+	command.sequence = ++nextSequence;
+	const uint64_t sequence = command.sequence;
+	queue.push_back(std::move(command));
+	std::string note = "queued '";
+	note += name;
+	note += "' sequence ";
+	note += std::to_string(sequence);
+	return SubmitResult{true, std::move(note)};
+}
+
+}  // namespace
+
+SubmitResult EditorProtocol::submitPlacementScript(uint32_t placementId,
+	std::optional<std::string> script) {
+	std::lock_guard<std::mutex> lock(mutex);
+	if (placementId == 0)
+		return SubmitResult{false, "placement script: placementId 不能为 0"};
+	EditorCommand command;
+	command.kind = EditorCommandKind::SetPlacementScript;
+	command.placementId = placementId;
+	command.placementScript = std::move(script);
+	return enqueueCommand(commands, nextCommandSequence, std::move(command),
+		editorCommandName(EditorCommandKind::SetPlacementScript));
+}
+
+SubmitResult EditorProtocol::submitAddPortal(Portal portal) {
+	std::lock_guard<std::mutex> lock(mutex);
+	EditorCommand command;
+	command.kind = EditorCommandKind::AddPortal;
+	command.portal = std::move(portal);
+	return enqueueCommand(commands, nextCommandSequence, std::move(command),
+		editorCommandName(EditorCommandKind::AddPortal));
+}
+
+SubmitResult EditorProtocol::submitUpdatePortal(Portal portal) {
+	std::lock_guard<std::mutex> lock(mutex);
+	if (portal.id == 0)
+		return SubmitResult{false, "portal update: id 不能为 0"};
+	EditorCommand command;
+	command.kind = EditorCommandKind::UpdatePortal;
+	command.portal = std::move(portal);
+	return enqueueCommand(commands, nextCommandSequence, std::move(command),
+		editorCommandName(EditorCommandKind::UpdatePortal));
+}
+
+SubmitResult EditorProtocol::submitRemovePortal(uint32_t portalId) {
+	std::lock_guard<std::mutex> lock(mutex);
+	if (portalId == 0)
+		return SubmitResult{false, "portal remove: id 不能为 0"};
+	EditorCommand command;
+	command.kind = EditorCommandKind::RemovePortal;
+	command.portalId = portalId;
+	return enqueueCommand(commands, nextCommandSequence, std::move(command),
+		editorCommandName(EditorCommandKind::RemovePortal));
+}
+
+SubmitResult EditorProtocol::submitAddLink(CellLink link) {
+	std::lock_guard<std::mutex> lock(mutex);
+	EditorCommand command;
+	command.kind = EditorCommandKind::AddLink;
+	command.link = link;
+	return enqueueCommand(commands, nextCommandSequence, std::move(command),
+		editorCommandName(EditorCommandKind::AddLink));
+}
+
+SubmitResult EditorProtocol::submitRemoveLink(CellLink link) {
+	std::lock_guard<std::mutex> lock(mutex);
+	EditorCommand command;
+	command.kind = EditorCommandKind::RemoveLink;
+	command.link = link;
+	return enqueueCommand(commands, nextCommandSequence, std::move(command),
+		editorCommandName(EditorCommandKind::RemoveLink));
+}
+
+SubmitResult EditorProtocol::submitCamera(std::optional<CellMapCameraOverride> camera) {
+	std::lock_guard<std::mutex> lock(mutex);
+	if (camera && !camera->hasAny())
+		return SubmitResult{false, "camera 覆盖为空：不覆盖任何字段时请用 std::nullopt 清除"};
+	EditorCommand command;
+	command.kind = EditorCommandKind::SetCamera;
+	command.camera = std::move(camera);
+	return enqueueCommand(commands, nextCommandSequence, std::move(command),
+		editorCommandName(EditorCommandKind::SetCamera));
+}
+
+SubmitResult EditorProtocol::submitConvertSceneAsset(uint32_t asset, bool confirmed) {
+	std::lock_guard<std::mutex> lock(mutex);
+	if (asset == 0)
+		return SubmitResult{false, "convert scene asset: asset 不能为 0"};
+	EditorCommand command;
+	command.kind = EditorCommandKind::ConvertSceneAsset;
+	command.convertAsset = asset;
+	command.convertConfirmed = confirmed;
+	return enqueueCommand(commands, nextCommandSequence, std::move(command),
+		editorCommandName(EditorCommandKind::ConvertSceneAsset));
 }
 
 SubmitResult EditorProtocol::submitShellCommand(ShellModeCommand command) {
@@ -217,14 +328,34 @@ void EditorProtocol::publish(EditorPublish update) {
 	latest.selectedCellX = update.selectedCellX;
 	latest.selectedCellZ = update.selectedCellZ;
 	latest.selectedLevel = update.selectedLevel;
+	latest.selectedWidth = update.selectedWidth;
+	latest.selectedDepth = update.selectedDepth;
+	latest.selectedYaw = update.selectedYaw;
 	latest.statusLine = std::move(update.statusLine);
 	latest.style = std::move(update.style);
+	latest.selectedScript = std::move(update.selectedScript);
+	latest.portals = std::move(update.portals);
+	latest.links = std::move(update.links);
+	latest.convertedAssets = std::move(update.convertedAssets);
 	bumpRevision();
 }
 
 void EditorProtocol::publishAssets(std::vector<EditorAssetEntry> assets) {
 	std::lock_guard<std::mutex> lock(mutex);
 	latest.assets = std::move(assets);
+	bumpRevision();
+}
+
+void EditorProtocol::publishScripts(std::vector<std::string> scripts, std::string scriptsDir) {
+	std::lock_guard<std::mutex> lock(mutex);
+	latest.availableScripts = std::move(scripts);
+	latest.scriptsDir = std::move(scriptsDir);
+	bumpRevision();
+}
+
+void EditorProtocol::publishSceneEntities(std::vector<EditorSceneEntityEntry> entries) {
+	std::lock_guard<std::mutex> lock(mutex);
+	latest.sceneEntities = std::move(entries);
 	bumpRevision();
 }
 
@@ -251,6 +382,14 @@ std::string_view editorCommandName(EditorCommandKind kind) {
 		case EditorCommandKind::Redo: return "editor.redo";
 		case EditorCommandKind::Save: return "editor.save";
 		case EditorCommandKind::SetStyle: return "editor.set_style";
+		case EditorCommandKind::SetPlacementScript: return "editor.set_placement_script";
+		case EditorCommandKind::AddPortal: return "editor.add_portal";
+		case EditorCommandKind::UpdatePortal: return "editor.update_portal";
+		case EditorCommandKind::RemovePortal: return "editor.remove_portal";
+		case EditorCommandKind::AddLink: return "editor.add_link";
+		case EditorCommandKind::RemoveLink: return "editor.remove_link";
+		case EditorCommandKind::SetCamera: return "editor.set_camera";
+		case EditorCommandKind::ConvertSceneAsset: return "editor.convert_scene_asset";
 	}
 	return "editor.unknown";
 }

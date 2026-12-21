@@ -62,8 +62,8 @@ namespace RGL {
  * 用 configDir() 而非 CWD 相对路径：qa/configs/mesh_cell 由 RGL_CONFIG_DIR 注入；
  * 没有 data/cell_map.lua 的配置目录 = 纯 scene.lua 场景。
  */
-bool cellMapDocPresent() {
-	std::ifstream marker(configDir() + "/data/cell_map.lua");
+bool cellMapDocPresent(std::string_view relativePath) {
+	std::ifstream marker(configDir() + "/" + std::string{relativePath});
 	return static_cast<bool>(marker);
 }
 

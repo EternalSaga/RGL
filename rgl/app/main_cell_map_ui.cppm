@@ -45,6 +45,7 @@ import mesh_cell_map;       // CellMap / Placement / CellCorner / footprintOf
 import mesh_cell_apply;     // PlacementAssetInfo / PlacementBounds 的视觉尺寸口径
 import mesh_cell_edit;      // CellMapCommand / PlacementEdit（拖拽落位的一条 Modify）
 import mesh_cell_session;   // CellMapSession（doc 权威副本 + 命令栈）
+import mesh_cell_convert;   // planAssetConversion / PlacementConversionPreview
 import mesh_placement_tool; // cellUnderRay / drag* / draggedPlacement / planPlacement / placementCount
 import rllogger;
 
@@ -88,7 +89,8 @@ public:
 	 */
 	CellMapUiDriver(entt::registry& registry, EditorChannel& channel, EditorUiLink& ui,
 		EditorProtocol& protocol, ModeHost& modeHost, CellMapSession& session,
-		std::shared_ptr<const PlacementAssetCatalog> catalog, std::string savePath = {},
+		std::shared_ptr<const PlacementAssetCatalog> catalog,
+		std::shared_ptr<const CellMapRuntime> runtime, std::string savePath = {},
 		int64_t initialSelection = -1);
 
 	/** 本帧交互（帧首、eventSystem 之后调用；相机与鼠标快照都是本帧最新值）。 */
@@ -207,6 +209,8 @@ private:
 	 * @return 执行结果
 	 */
 	CommandOutcome saveDocument();
+	/** 当前 doc 已有 placement 的 asset id（升序去重；场景实体列表标记已转换）。 */
+	[[nodiscard]] std::vector<uint32_t> convertedAssets() const;
 	/** 旋转选中摆放 90°。
 	 * @return 执行结果（无选中/被拒 = applied false + 原因）
 	 */
@@ -231,6 +235,19 @@ private:
 	 * @return 执行结果
 	 */
 	CommandOutcome levelSelected(int delta, const char* label);
+	/** 设置/清除摆放脚本绑定（SetPlacementScript 命令体）。 */
+	CommandOutcome commandSetPlacementScript(const EditorCommand& command);
+	/** 新增/修改/删除 portal（AddPortal/UpdatePortal/RemovePortal 命令体）。 */
+	CommandOutcome commandPortal(const EditorCommand& command);
+	/** 新增/删除层间连接（AddLink/RemoveLink 命令体）。 */
+	CommandOutcome commandLink(const EditorCommand& command);
+	/** 设置/清除 doc 摄像机覆盖（SetCamera 命令体）。 */
+	CommandOutcome commandSetCamera(const EditorCommand& command);
+	/** 场景实体 → Placement 转换（ConvertSceneAsset 命令体）。 */
+	CommandOutcome commandConvertSceneAsset(const EditorCommand& command);
+	/** 转换计划落成批量命令并提交（commandConvertSceneAsset 的后半段）。 */
+	CommandOutcome commitConvertedAsset(const EditorCommand& command,
+		const PlacementAssetInfo& info, const CellMapRuntime::Pool& pool);
 
 	entt::registry& registry;
 	EditorChannel& channel;
@@ -239,6 +256,7 @@ private:
 	ModeHost& modeHost;          ///< 模式事实（栈顶 + dispatcher 的当前模式）
 	CellMapSession& session;
 	std::shared_ptr<const PlacementAssetCatalog> catalog;  ///< 目录或回落表（首条目 = Place 原型）
+	std::shared_ptr<const CellMapRuntime> runtime;  ///< 装配期池快照（场景实体原始位姿/转换用）
 	std::string savePath;                                  ///< 配置目录 data/cell_map.lua
 	std::vector<AssetBounds> pickTable;                    ///< 拾取视图（构造期算一次）
 	ControlDispatcher& control;  ///< = modeHost.dispatcher()（同一枚裁决器，不复制模式状态）
@@ -259,10 +277,12 @@ private:
 
 inline CellMapUiDriver::CellMapUiDriver(entt::registry& registry, EditorChannel& channel,
 	EditorUiLink& ui, EditorProtocol& protocol, ModeHost& modeHost, CellMapSession& session,
-	std::shared_ptr<const PlacementAssetCatalog> catalog, std::string savePath,
+	std::shared_ptr<const PlacementAssetCatalog> catalog,
+	std::shared_ptr<const CellMapRuntime> runtime, std::string savePath,
 	int64_t initialSelection)
 	: registry(registry), channel(channel), ui(ui), protocol(protocol), modeHost(modeHost),
-	  session(session), catalog(std::move(catalog)), savePath(std::move(savePath)),
+	  session(session), catalog(std::move(catalog)), runtime(std::move(runtime)),
+	  savePath(std::move(savePath)),
 	  pickTable(pickTableOf(this->catalog->entries)), control(modeHost.dispatcher()),
 	  selected(initialSelection) {
 	const EditorIntents intents = protocol.intents();

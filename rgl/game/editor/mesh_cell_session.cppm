@@ -59,6 +59,25 @@ const Placement* placementById(const CellMap& map, uint32_t id) {
 	return nullptr;
 }
 
+/** 按 id 查 portal（同 placementById 的口径）。 */
+const Portal* portalById(const CellMap& map, uint32_t id) {
+	for (const Portal& portal : map.portals) {
+		if (portal.id == id)
+			return &portal;
+	}
+	return nullptr;
+}
+
+/** 下一个可用 portal id（当前最大 + 1；空表从 1 起；id 空间耗尽 = nullopt）。 */
+std::optional<uint32_t> nextPortalId(const CellMap& map) {
+	uint32_t maxId = 0;
+	for (const Portal& portal : map.portals)
+		maxId = std::max(maxId, portal.id);
+	if (maxId >= static_cast<uint32_t>(kNoPlacement) - 1)
+		return std::nullopt;
+	return maxId + 1;
+}
+
 /** 一条摆放改动写成 Modify 命令（before 是完整旧值，撤销不需要外部快照）。 */
 CellMapCommand modifyCommand(const Placement& before, const Placement& after) {
 	return CellMapCommand{.placements = {PlacementEdit{
@@ -122,6 +141,37 @@ public:
 
 	/** 适配占格：用当前足迹宽深与 doc.unitMeters 算等比缩放，只写 scale。 */
 	std::optional<DocSnapshot> fitPlacement(uint32_t id, PlacementBounds bounds);
+
+	/**
+	 * 设置/清除每实体脚本绑定：script = std::nullopt 清除；同值 = nullopt。
+	 * 路径合法性由命令层 checkPlacement 拒绝（失败不入栈、不发布）。
+	 * @param id 摆放 id
+	 * @param script 新路径（data/scripts/ 下的 .lua）或 nullopt
+	 * @return 新快照；拒绝/无变化 = nullopt
+	 */
+	std::optional<DocSnapshot> setPlacementScript(uint32_t id,
+		std::optional<std::string> script);
+
+	/**
+	 * 新增 portal。`portal.id == 0` 时自动分配"当前最大 id + 1"；显式 id 冲突 = 被拒绝。
+	 * @return 新快照；拒绝/无变化 = nullopt（不入栈、不发布）
+	 */
+	std::optional<DocSnapshot> addPortal(Portal portal);
+
+	/** 删除 portal；不存在 = nullopt。 */
+	std::optional<DocSnapshot> removePortal(uint32_t id);
+
+	/** 按 id 更新 portal（before = 当前值）；不存在/非法/同值 = nullopt。 */
+	std::optional<DocSnapshot> updatePortal(const Portal& after);
+
+	/**
+	 * 新增 link：已存在同一条（端点 + 种类逐字段相同）= 拒绝；端点/自环/kind 由命令层校验。
+	 * @return 新快照；拒绝 = nullopt（不入栈、不发布）
+	 */
+	std::optional<DocSnapshot> addLink(CellLink link);
+
+	/** 删除与 `link` 逐字段相同的 link；不存在 = nullopt。 */
+	std::optional<DocSnapshot> removeLink(const CellLink& link);
 
 	/**
 	 * 替换整份基础风格覆盖（P4）：style = std::nullopt 清除覆盖等于回到场景档/资产默认；
@@ -303,6 +353,66 @@ inline std::optional<DocSnapshot> CellMapSession::fitPlacement(uint32_t id,
 	return commit(modifyCommand(*at, after));
 }
 
+inline std::optional<DocSnapshot> CellMapSession::setPlacementScript(uint32_t id,
+	std::optional<std::string> script) {
+	const Placement* at = placementById(document, id);
+	if (!at || at->script == script)
+		return std::nullopt;
+	Placement after = *at;
+	after.script = std::move(script);
+	return commit(modifyCommand(*at, after));
+}
+
+inline std::optional<DocSnapshot> CellMapSession::addPortal(Portal portal) {
+	if (portal.id == 0) {
+		const auto id = nextPortalId(document);
+		if (!id)
+			return std::nullopt;  // id 空间耗尽：不发布、不入栈
+		portal.id = *id;
+	}
+	const CellMapCommand cmd{.portals = {PortalEdit{
+		.kind = PlacementChangeKind::Add, .after = std::move(portal)}}};
+	return commit(cmd);
+}
+
+inline std::optional<DocSnapshot> CellMapSession::removePortal(uint32_t id) {
+	const Portal* at = portalById(document, id);
+	if (!at)
+		return std::nullopt;
+	const CellMapCommand cmd{.portals = {PortalEdit{
+		.kind = PlacementChangeKind::Remove, .before = *at}}};
+	return commit(cmd);
+}
+
+inline std::optional<DocSnapshot> CellMapSession::updatePortal(const Portal& after) {
+	const Portal* at = portalById(document, after.id);
+	if (!at || *at == after)
+		return std::nullopt;
+	const CellMapCommand cmd{.portals = {PortalEdit{
+		.kind = PlacementChangeKind::Modify, .before = *at, .after = after}}};
+	return commit(cmd);
+}
+
+inline std::optional<DocSnapshot> CellMapSession::addLink(CellLink link) {
+	for (const CellLink& existing : document.links) {
+		if (existing == link)
+			return std::nullopt;  // 重复：不发布、不入栈
+	}
+	const CellMapCommand cmd{.links = {LinkEdit{
+		.kind = PlacementChangeKind::Add, .after = std::move(link)}}};
+	return commit(std::move(cmd));
+}
+
+inline std::optional<DocSnapshot> CellMapSession::removeLink(const CellLink& link) {
+	const bool exists = std::ranges::any_of(document.links,
+		[&link](const CellLink& existing) { return existing == link; });
+	if (!exists)
+		return std::nullopt;
+	const CellMapCommand cmd{.links = {LinkEdit{
+		.kind = PlacementChangeKind::Remove, .before = link}}};
+	return commit(std::move(cmd));
+}
+
 inline std::optional<DocSnapshot> CellMapSession::setStyle(std::optional<CellMapStyle> style) {
 	CellMapCommand cmd{.style = StyleEdit{.before = document.style, .after = std::move(style)}};
 	return commit(std::move(cmd));
@@ -328,6 +438,7 @@ inline std::optional<DocSnapshot> CellMapSession::patchStyle(const CellMapStyle&
 	over(merged.cutawayEnabled, patch.cutawayEnabled);
 	over(merged.cutawayAuto, patch.cutawayAuto);
 	over(merged.cutawayHiddenGroups, patch.cutawayHiddenGroups);
+	over(merged.camera, patch.camera);  // camera 整段替换（不是逐子字段合并）
 	return setStyle(std::move(merged));
 }
 
