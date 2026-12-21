@@ -88,6 +88,12 @@ target_link_libraries(ffi_contract_dump PRIVATE rlscene rlstd)
 add_executable(play_ffi_contract_dump play_ffi_contract_dump.cpp)
 target_link_libraries(play_ffi_contract_dump PRIVATE rlgame rlstd)
 
+# entity_ffi_contract_dump：P3 每实体脚本宿主的 FFI 契约清单导出器（第三个 producer）。
+# 只被 `just lua-stub` / `just lua-stub-check` 调用；需要 rlgame 的 `entity_script` 模块。
+# 为什么又一个 target：同上的 apigen 命令行约束，三份契约要三份 stub。
+add_executable(entity_ffi_contract_dump entity_ffi_contract_dump.cpp)
+target_link_libraries(entity_ffi_contract_dump PRIVATE rlgame rlstd)
+
 # cell_map_bench：CellMap doc 序列化/解析/校验/apply 的离线读数工具（P3 测量）。
 # EXCLUDE_FROM_ALL 继承本目录（不进 just build/gates）；`just cell-map-bench` 显式构建。
 # 链路 = rlgame（doc 模型/io/terrain/apply）+ rlstd；不碰编辑器层与设备。

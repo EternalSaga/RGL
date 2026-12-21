@@ -487,7 +487,7 @@ TEST_CASE("mesh_cell_apply：空图 + 已声明资产也建池，首栋摆放无
 	REQUIRE(built.has_value());
 	REQUIRE(built->pools.size() == 1u);  // M11：只收地图引用的 asset 会得到空池
 	REQUIRE(applyCellMap(rg, empty, *built, infos, nullptr).ok);
-	requireParked(empty, rg, slot0);     // 空图也 park，不留在哨兵位置
+	requireSentinel(rg, slot0);  // 空图没有该 asset 的 placement ⟹ 保持装配期原姿（不 park）
 
 	CellMap doc = empty;
 	doc.placements.push_back(placement(1u, kAsset, 0u, 0u, 1u, 1u, 0u, 0u, 1.0));
@@ -735,9 +735,10 @@ TEST_CASE("mesh_cell_apply：资产组应用 root 吃组矩阵、成员吃 root�
 	// 空图再 apply：整组停到 y=-50，成员偏移保留（park 走同一份组矩阵）。
 	const CellMap empty = map;
 	REQUIRE(applyCellMap(rg, empty, *built, infos, nullptr).ok);
-	requireTranslation(rg.get<Transform>(root).absolute, 0.0, -50.0, 0.0);
-	requireTranslation(rg.get<Transform>(children[0]).absolute, 1.0, -50.0, 0.0);
-	requireTranslation(rg.get<Transform>(children[1]).absolute, 0.0, -50.0, 2.0);
+	// 无 placement 的 asset 恢复装配期原始位姿（不再 park；未转换的场景实体保持可见）。
+	requireTranslation(rg.get<Transform>(root).absolute, 0.0, -3.0, 0.0);
+	requireTranslation(rg.get<Transform>(children[0]).absolute, 1.0, -3.0, 0.0);
+	requireTranslation(rg.get<Transform>(children[1]).absolute, 0.0, -3.0, 2.0);
 
 	// 成员没挂进 root（Relationship 缺失）：构建期点名拒绝，不静默只动一部分。
 	entt::registry broken;

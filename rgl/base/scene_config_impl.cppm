@@ -578,6 +578,7 @@ void applyProfileOverride(SceneConfig& cfg, std::string_view profileOverride) {
 		trace->read.emplace_back("play.hero_asset");
 		trace->read.emplace_back("play.chest_asset");
 		if (const LuaTable play = root.getTable("play"); play.valid()) {
+			cfg.playOverridden = true;
 			readStr(play, "script", cfg.playScript);
 			readUint(play, "hero_asset", cfg.playHeroAsset);
 			readUint(play, "chest_asset", cfg.playChestAsset);

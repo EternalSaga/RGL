@@ -26,6 +26,8 @@ import controller_registry;
  *  V11 validate 删 DuplicateMode 检查                      → 对应坏表用例红
  *  V12 validate 删 EmptyId 检查                            → 对应坏表用例红
  *  V13 默认表的 legacyReason 清空                          → 默认表零问题用例红
+ *  V14 native.follow_camera 的 order 改到 field.play 之前  → 时序用例红（跟随必须读新位姿）
+ *  V15 native.follow_camera 的 inputs 加 look_y/orbit      → 固定高度/不抢键用例红
  */
 
 namespace RGL {
@@ -92,13 +94,13 @@ void expectSingleIssue(const std::vector<ControllerIssue>& issues, ControllerIss
 
 TEST_CASE("controller_registry：清单完整且顺序稳定（当前全部控制器条目存在）") {
 	const std::span<const ControllerDesc> controllers = defaultControllers();
-	CHECK(controllers.size() == 5);
+	CHECK(controllers.size() == 6);
 	// 显式 order 严格升序（顺序来自字段，不来自容器）
 	for (size_t i = 1; i < controllers.size(); ++i)
 		CHECK(controllers[i - 1].order < controllers[i].order);
 	// 每个 id 恰好一次，且 findController 查得到
-	const std::array<std::string_view, 5> expectedIds{"native.camera", "native.editor_tool",
-		"field.play", "legacy.physics.demo", "legacy.physics.input"};
+	const std::array<std::string_view, 6> expectedIds{"native.camera", "native.editor_tool",
+		"field.play", "native.follow_camera", "legacy.physics.demo", "legacy.physics.input"};
 	for (const std::string_view id : expectedIds) {
 		const ControllerDesc* desc = findController(id);
 		REQUIRE(desc != nullptr);
@@ -150,6 +152,21 @@ TEST_CASE("controller_registry：域分类（physics 演示进 Legacy，play 进
 	CHECK(play->phase == ControllerPhase::PostCamera);
 	CHECK(declares(*play, "interact"));  // play_demo.lua 的真实读取
 
+	// 跟随相机 rig：Native/C++、试玩模式、在 field.play 之后（PostCamera 相位 + order 更大）。
+	const ControllerDesc* follow = findController("native.follow_camera");
+	REQUIRE(follow != nullptr);
+	CHECK(follow->domain == ControllerDomain::Native);
+	CHECK(follow->backend == ControllerBackend::NativeCpp);
+	CHECK(follow->script.empty());
+	CHECK(follow->modes.size() == 1);
+	CHECK(follow->modes[0] == ControlMode::Playtest);
+	CHECK(follow->phase == ControllerPhase::PostCamera);
+	CHECK(follow->order > play->order);       // 时序：play 写位姿之后才跟随
+	CHECK_FALSE(follow->consumer.empty());
+	CHECK(declares(*follow, "look_x"));       // rotate=true 时的动作面
+	CHECK_FALSE(declares(*follow, "look_y")); // 固定高度：不许由输入改高度/俯仰
+	CHECK_FALSE(declares(*follow, "orbit"));  // 不抢 orbit 键
+
 	const ControllerDesc* physicsDemo = findController("legacy.physics.demo");
 	REQUIRE(physicsDemo != nullptr);
 	CHECK(physicsDemo->domain == ControllerDomain::Legacy);
@@ -176,8 +193,9 @@ TEST_CASE("controller_registry：域分类（physics 演示进 Legacy，play 进
 
 TEST_CASE("controller_registry：Legacy 不进正式模式查询") {
 	const std::vector<const ControllerDesc*> playtest = controllersForMode(ControlMode::Playtest);
-	REQUIRE(playtest.size() == 1);
+	REQUIRE(playtest.size() == 2);
 	CHECK(playtest[0]->id == "field.play");
+	CHECK(playtest[1]->id == "native.follow_camera");  // 清单序 = order 升序
 
 	const std::vector<const ControllerDesc*> editor = controllersForMode(ControlMode::Editor);
 	REQUIRE(editor.size() == 2);

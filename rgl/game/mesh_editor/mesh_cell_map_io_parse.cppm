@@ -2,10 +2,11 @@ module;
 #include <fmt/format.h>
 /**
  * mesh_cell_map_io 的解析实现分区（`module mesh_cell_map_io:parse;`）：
- * 白名单 lint + 版本 + 表头/三列 RLE/links/摆放 + 解析上限 + 源码入口。
+ * 版本 + 表头/三列 RLE/links/provenance + 解析上限 + 源码入口。
  *
- * 接口侧只留键表/类型/声明与规范化字节契约；本分区答"Lua 表 → CellMap"，
- * `:write` 答"CellMap → Lua 文本"。两半共用主接口的 `wire_keys` 与 `kCellMapKeys`，
+ * 接口侧只留键表/类型/声明与规范化字节契约；本分区答"整份 doc 的骨架"，
+ * `:entity_parse` 答实体表（placements/portals）与共享字段适配器，`:write` 答
+ * "CellMap → Lua 文本"。各半共用主接口的 `wire_keys` 与 `kCellMapKeys`，
  * 所以字段名不会在读写两侧各自漂移。判据 = tests/test_mesh_cell_map_io.cppm。
  */
 module mesh_cell_map_io:parse;
@@ -15,64 +16,35 @@ import rlstd;
 import vkerror;
 import lua_config;
 import mesh_cell_map;
-import :style_parse;  // P4 style 段解析（拆出：主文件代码行护栏）
+import :style_parse;   // P4 style 段解析（拆出：主文件代码行护栏）
+import :entity_parse;  // placements/portals + 共享字段适配器（同上）
 
 namespace RGL {
 namespace {
 
-/** 统一的 Error 构造：cell_map 前缀与旧 4×4 文档分开，日志里一眼可辨。 */
-Error cellMapError(std::string_view message) {
-	return Error{ErrorCode::ConfigLoadFailed, fmt::format("cell_map: {}", message)};
-}
-
-/** 白名单 lint（未知/非字符串键直接拒，错误串点名表名与键）；带前缀的那一份是唯一实现。 */
-std::optional<Error> lintKeysWithPrefix(const LuaTable& table,
-	std::span<const std::string_view> keys, std::string_view where, std::string_view prefix) {
-	for (auto&& kv : table.entries()) {
-		const std::optional<std::string> key = kv.first.asString();
-		if (!key || std::ranges::find(keys, std::string_view{*key}) == std::end(keys))
-			return Error{ErrorCode::ConfigLoadFailed, fmt::format("{}: {} 未知键 '{}'", prefix,
-				where, key ? std::string_view{*key} : std::string_view{"<非字符串键>"})};
-	}
-	return std::nullopt;
-}
-
-/** 白名单 lint（cell_map 自己的错误前缀）。 */
-std::optional<Error> lintKeys(const LuaTable& table,
-	std::span<const std::string_view> keys, std::string_view where) {
-	return lintKeysWithPrefix(table, keys, where, "cell_map");
-}
-
-/** 必填无符号整数字段（缺失/非整数/负数 = Error，不静默补 0）。 */
-std::expected<uint32_t, Error> requiredUint(const LuaTable& table, std::string_view key) {
-	const std::optional<uint32_t> value = table[key].asUint32();
-	if (!value)
-		return std::unexpected(cellMapError(
-			fmt::format("字段 '{}' 缺失或不是非负整数", key)));
-	return *value;
-}
-
-/** 必填有限 double 字段（缺失/非数/非有限 = Error）。 */
-std::expected<double, Error> requiredDouble(const LuaTable& table, std::string_view key) {
-	const std::optional<double> value = table[key].asDouble();
-	if (!value || !std::isfinite(*value))
-		return std::unexpected(cellMapError(
-			fmt::format("字段 '{}' 缺失或不是有限数", key)));
-	return *value;
-}
-
-/** 版本必须是 kCellMapVersion；旧/新版本都不猜兼容，直接点名。 */
-std::expected<void, Error> readVersion(const LuaTable& root) {
+/** 版本必须是可读的 v2/v3（写出永远 v3）；旧/新版本都不猜兼容，直接点名。 */
+std::expected<uint32_t, Error> readVersion(const LuaTable& root) {
 	auto version = requiredUint(root, wire_keys::Version);
 	if (!version)
 		return std::unexpected(std::move(version).error());
-	if (*version != kCellMapVersion) {
-		const std::string_view why = *version < kCellMapVersion ? "旧版本" : "未来版本";
+	if (*version < kOldestReadableCellMapVersion || *version > kCellMapVersion) {
+		const std::string_view why =
+			*version < kOldestReadableCellMapVersion ? "旧版本" : "未来版本";
 		return std::unexpected(cellMapError(fmt::format(
-			"不支持的 {}={}（{}；当前只认 {}，不自动迁移）",
-			wire_keys::Version, *version, why, kCellMapVersion)));
+			"不支持的 {}={}（{}；当前写出 {}，读取接受 {}/{}，不自动迁移）",
+			wire_keys::Version, *version, why, kCellMapVersion,
+			kOldestReadableCellMapVersion, kCellMapVersion)));
 	}
-	return {};
+	return *version;
+}
+
+/** v2 doc 不允许 `portals` 键（该段从 v3 才有）；v3 缺省 = 空表。 */
+std::optional<Error> rejectPortalsBeforeV3(const LuaTable& root, uint32_t version) {
+	if (version < 3 && root[wire_keys::Portals].valid())
+		return cellMapError(fmt::format(
+			"字段 'portals' 从 v3 才有（当前 doc 是 v{}）；旧 doc 先按 v3 保存再加 portal",
+			version));
+	return std::nullopt;
 }
 
 /** kind 字符串 → 枚举；未知串返回 nullopt（错误串由调用方拼下标）。 */
@@ -141,130 +113,6 @@ std::expected<void, Error> readRuns(const LuaTable& root, std::string_view key,
 	return {};
 }
 
-/** 读带窄化上界的整数字段（w/d/level/yaw），越界点名字段与下标。 */
-std::expected<uint32_t, Error> requiredBounded(const LuaTable& item, std::string_view key,
-	size_t index, uint32_t max) {
-	auto value = requiredUint(item, key);
-	if (!value)
-		return std::unexpected(cellMapError(fmt::format(
-			"placements[{}].{} 缺失或不是非负整数", index, key)));
-	if (*value > max)
-		return std::unexpected(cellMapError(fmt::format(
-			"placements[{}].{} 越界（<= {}）", index, key, max)));
-	return *value;
-}
-
-/** 摆放标识/坐标字段（五个 uint32）。 */
-std::expected<void, Error> readPlacementIdent(const LuaTable& item, size_t index,
-	Placement& p) {
-	const auto need = [&](std::string_view key) -> std::expected<uint32_t, Error> {
-		auto value = requiredUint(item, key);
-		if (!value)
-			return std::unexpected(cellMapError(fmt::format(
-				"placements[{}].{} 缺失或不是非负整数", index, key)));
-		return value;
-	};
-	auto id = need(wire_keys::Id);
-	if (!id) return std::unexpected(std::move(id).error());
-	p.id = *id;
-	auto asset = need(wire_keys::Asset);
-	if (!asset) return std::unexpected(std::move(asset).error());
-	p.asset = *asset;
-	auto cellX = need(wire_keys::X);
-	if (!cellX) return std::unexpected(std::move(cellX).error());
-	p.cellX = *cellX;
-	auto cellZ = need(wire_keys::Z);
-	if (!cellZ) return std::unexpected(std::move(cellZ).error());
-	p.cellZ = *cellZ;
-	auto interior = need(wire_keys::Interior);
-	if (!interior) return std::unexpected(std::move(interior).error());
-	p.interiorMap = *interior;
-	return {};
-}
-
-/** 足迹/朝向/缩放：窄化字段查上界，scale 必须正且有限。 */
-std::expected<void, Error> readPlacementShape(const LuaTable& item, size_t index,
-	Placement& p) {
-	auto w = requiredBounded(item, wire_keys::W, index, 65535);
-	if (!w) return std::unexpected(std::move(w).error());
-	p.width = static_cast<uint16_t>(*w);
-	auto d = requiredBounded(item, wire_keys::D, index, 65535);
-	if (!d) return std::unexpected(std::move(d).error());
-	p.depth = static_cast<uint16_t>(*d);
-	auto level = requiredBounded(item, wire_keys::Level, index, 255);
-	if (!level) return std::unexpected(std::move(level).error());
-	p.level = static_cast<uint8_t>(*level);
-	auto yaw = requiredBounded(item, wire_keys::Yaw, index, 65535);
-	if (!yaw) return std::unexpected(std::move(yaw).error());
-	p.yaw = static_cast<uint16_t>(*yaw);
-	auto scale = requiredDouble(item, wire_keys::Scale);
-	if (!scale || *scale <= 0.0)
-		return std::unexpected(cellMapError(fmt::format(
-			"placements[{}].scale 必须 > 0 且有限", index)));
-	p.scale = *scale;
-	return {};
-}
-
-/** 可选 door：存在即必须是界内格号。 */
-std::expected<void, Error> readPlacementDoor(const LuaTable& item, size_t index,
-	uint64_t cells, Placement& p) {
-	const LuaValue door = item[wire_keys::Door];
-	if (!door.valid())
-		return {};
-	const auto cell = door.asUint32();
-	if (!cell || *cell >= cells)
-		return std::unexpected(cellMapError(fmt::format(
-			"placements[{}].door 越界（格数 {}）", index, cells)));
-	p.doorCell = *cell;
-	return {};
-}
-
-/** 读一条 placement（含嵌套白名单、必填字段、door 越界），错误串点名下标。 */
-std::expected<Placement, Error> readOnePlacement(const LuaTable& item, size_t index,
-	uint64_t cells) {
-	if (auto e = lintKeys(item, kPlacementKeys, fmt::format("placements[{}]", index)); e)
-		return std::unexpected(std::move(*e));
-	Placement p;
-	if (auto e = readPlacementIdent(item, index, p); !e)
-		return std::unexpected(std::move(e).error());
-	if (auto e = readPlacementShape(item, index, p); !e)
-		return std::unexpected(std::move(e).error());
-	if (auto e = readPlacementDoor(item, index, cells, p); !e)
-		return std::unexpected(std::move(e).error());
-	return p;
-}
-
-/** 读 placements 数组（可缺省）：逐条解析 + 按 id 升序 + 重复 id = Error。 */
-std::expected<std::vector<Placement>, Error> readPlacements(const LuaTable& root,
-	uint64_t cells, size_t maxPlacements) {
-	const LuaValue value = root[wire_keys::Placements];
-	if (!value.valid())
-		return std::vector<Placement>{};
-	const LuaTable array = LuaTable::fromValue(value);
-	if (!array.valid())
-		return std::unexpected(cellMapError("字段 'placements' 必须是数组"));
-	if (array.size() > maxPlacements)
-		return std::unexpected(cellMapError(fmt::format(
-			"placements 条数 {} 超过上限 {}", array.size(), maxPlacements)));
-	std::vector<Placement> out;
-	out.reserve(array.size());
-	for (size_t i = 0; i < array.size(); ++i) {
-		const LuaTable item = array.getTable(static_cast<int>(i));
-		if (!item.valid())
-			return std::unexpected(cellMapError(fmt::format("placements[{}] 不是表", i)));
-		auto placement = readOnePlacement(item, i, cells);
-		if (!placement)
-			return std::unexpected(std::move(placement).error());
-		out.push_back(std::move(*placement));
-	}
-	std::ranges::sort(out, [](const Placement& a, const Placement& b) { return a.id < b.id; });
-	for (size_t i = 1; i < out.size(); ++i) {
-		if (out[i - 1].id == out[i].id)
-			return std::unexpected(cellMapError(fmt::format(
-				"placements 重复 id={}", out[i].id)));
-	}
-	return out;
-}
 
 /** 读一条 link（含嵌套白名单、kind 闭集合、端点越界），错误串点名下标。 */
 std::expected<CellLink, Error> readOneLink(const LuaTable& item, size_t index,
@@ -327,6 +175,8 @@ std::expected<std::vector<CellLink>, Error> readLinks(const LuaTable& root, uint
 	});
 	return out;
 }
+
+
 
 /** 读可选地形来源 provenance：terrain_mesh / terrain_mesh_hash 必须成对；hash 归一成小写。 */
 std::expected<void, Error> readTerrainProvenance(const LuaTable& root, CellMap& map) {
@@ -445,15 +295,31 @@ std::expected<CellMap, Error> readCellMapGeometry(const LuaTable& root) {
 	return readGeometry(root);
 }
 
-/** 摆放切片入口（供旧地形导入器叠加摆放）。 */
+/** 摆放切片入口（供旧地形导入器叠加摆放；v2 旧字段照读）。 */
 std::expected<std::vector<Placement>, Error> readCellMapPlacements(
-	const LuaTable& root, uint64_t cells) {
-	return readPlacements(root, cells, CellMapParseLimits{}.maxPlacements);
+	const LuaTable& root, uint64_t) {
+	auto version = readVersion(root);
+	if (!version)
+		return std::unexpected(std::move(version).error());
+	return readPlacements(root, CellMapParseLimits{}.maxPlacements, *version);
+}
+
+/** portal 切片入口（供地形导入器保留 doc 的 portal）。 */
+std::expected<std::vector<Portal>, Error> readCellMapPortals(const LuaTable& root) {
+	auto version = readVersion(root);
+	if (!version)
+		return std::unexpected(std::move(version).error());
+	if (auto e = rejectPortalsBeforeV3(root, *version); e)
+		return std::unexpected(std::move(*e));
+	return readPortals(root, CellMapParseLimits{}.maxPortals);
 }
 
 /** 版本切片入口（错误串措辞唯一来源）。 */
 std::expected<void, Error> readCellMapVersion(const LuaTable& root) {
-	return readVersion(root);
+	auto version = readVersion(root);
+	if (!version)
+		return std::unexpected(std::move(version).error());
+	return {};
 }
 
 /** 通用白名单 lint 入口（未知键即拒的唯一实现）。 */
@@ -494,14 +360,19 @@ std::expected<CellMap, Error> parseCellMapWithLimits(const LuaTable& root,
 	auto version = readVersion(root);
 	if (!version)
 		return std::unexpected(std::move(version).error());
+	if (auto e = rejectPortalsBeforeV3(root, *version); e)
+		return std::unexpected(std::move(*e));
 	CellMap map;
 	if (auto e = readColumnsWithLimits(root, map, limits); !e)
 		return std::unexpected(std::move(e).error());
-	const uint64_t cells = map.cellCount();
-	auto placements = readPlacements(root, cells, limits.maxPlacements);
+	auto placements = readPlacements(root, limits.maxPlacements, *version);
 	if (!placements)
 		return std::unexpected(std::move(placements).error());
 	map.placements = std::move(*placements);
+	auto portals = readPortals(root, limits.maxPortals);
+	if (!portals)
+		return std::unexpected(std::move(portals).error());
+	map.portals = std::move(*portals);
 	if (auto rebuilt = rebuildPlacementColumn(map); !rebuilt)
 		return std::unexpected(cellMapError(fmt::format(
 			"派生列重建失败：{}", std::move(rebuilt).error())));

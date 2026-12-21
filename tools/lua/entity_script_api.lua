@@ -1,0 +1,89 @@
+-- 由 tools/ffi/apigen.py 生成；**不要手改**。
+-- 语义来自运行时契约清单（tools/entity_ffi_contract_dump --dump-contract），
+-- 参数名来自 C++ AST（../../tools/entity_script_api.hpp）。重新生成：
+--   python3 tools/ffi/apigen.py stub
+-- 闸里的 `apigen check` 重新生成后逐字节比对，漂移即红。
+
+---@meta
+
+---@class Err
+
+---@class Vec3
+---@field x number
+---@field y number
+---@field z number
+local Vec3 = {}
+
+---@param name string
+---@return boolean
+function input_held(name) end
+
+---@param name string
+---@return boolean
+function input_pressed(name) end
+
+---@param x number
+---@param z number
+---@return boolean
+function cell_walkable(x, z) end
+
+---@param x number
+---@param z number
+---@return number
+function cell_level(x, z) end
+
+---@param x number
+---@param z number
+---@return number
+function cell_placement(x, z) end
+
+---@param x number
+---@param z number
+---@return Vec3|nil value, Err|nil err
+function cell_center(x, z) end
+
+---@return number
+function unit_meters() end
+
+---@return number
+function level_height() end
+
+---@param from_x number
+---@param from_z number
+---@param to_x number
+---@param to_z number
+---@return boolean
+function can_step(from_x, from_z, to_x, to_z) end
+
+---@return Vec3|nil value, Err|nil err
+function hero_position() end
+
+---@return number
+function hero_height() end
+
+---@return number
+function self_id() end
+
+---@return Vec3|nil value, Err|nil err
+function self_position() end
+
+---@param clip string
+---@param loop boolean
+---@return true|nil ok, Err|nil err
+function self_animation(clip, loop) end
+
+---@param name string
+function emit_event(name) end
+
+---@param name string
+---@param x number
+---@param y number
+---@param z number
+function emit_event_at(name, x, y, z) end
+
+---@param portal_id number
+---@return true|nil ok, Err|nil err
+function request_portal(portal_id) end
+
+---@param msg string
+function log(msg) end

@@ -29,6 +29,10 @@ module;
  *  M12 `create` 的 savedHash 直接由原始文本/不规范化算或不同初始化为当前摘要 →
  *      「加载非规范文本仍干净 / create 即干净」红。
  *  M13 `undo` 回保存点后 dirty 仍 true（哈希不复原）→ 「撤销回保存点干净」红。
+ *  M14 `addPortal` 不自动分配 id / 拒绝路径也发布 → 「portal add 自动 id」「冲突拒绝不发布」红。
+ *  M15 `patchStyle` 漏 camera 合并 → 「camera 整段替换」红。
+ *  M16 `setPlacementScript` 同值也发布 → 「script 同值不领序号」红。
+ *  M17 `addLink` 不查重复 / `removeLink` 不查存在 → 「link 重复拒绝」「remove 不存在」红。
  *
  * ## 期望值出处
  * 序号从 1 起、每笔成功编辑/撤销/重做 +1（对齐旧会话 的发布语义）；
@@ -548,6 +552,127 @@ TEST_CASE("mesh_cell_session：混合命令（格子+style）一步撤销，hash
 	REQUIRE(session.undo().has_value());
 	CHECK(session.doc() == baseMap());
 	CHECK(session.currentHash() == hash0);
+}
+
+TEST_CASE("mesh_cell_session：setPlacementScript 设置/清除/同值/非法 与 undo/redo/dirty") {
+	CellMapSession session = sessionWith({placed(1, 0, 0)});
+	(void)session.initialSnapshot();
+	const uint64_t hash0 = session.currentHash();
+	const auto set = session.setPlacementScript(1, std::string{"data/scripts/chest.lua"});
+	REQUIRE(set.has_value());
+	REQUIRE(session.doc().placements[0].script.has_value());
+	CHECK(*session.doc().placements[0].script == "data/scripts/chest.lua");
+	CHECK(session.dirty());
+	CHECK(session.currentHash() != hash0);
+	checkRoundTrip(*set, session.doc());
+	const uint64_t gen = session.lastGeneration();
+	CHECK(!session.setPlacementScript(1, std::string{"data/scripts/chest.lua"}).has_value());
+	CHECK(!session.setPlacementScript(1, std::string{"/abs/x.lua"}).has_value());
+	CHECK(!session.setPlacementScript(99, std::string{"data/scripts/x.lua"}).has_value());
+	CHECK(session.lastGeneration() == gen);  // M16：同值/非法都不领序号
+	REQUIRE(session.doc().placements[0].script.has_value());
+	REQUIRE(session.undo().has_value());
+	CHECK_FALSE(session.doc().placements[0].script.has_value());
+	CHECK_FALSE(session.dirty());  // 撤销回保存点
+	REQUIRE(session.redo().has_value());
+	REQUIRE(session.doc().placements[0].script.has_value());
+	const auto cleared = session.setPlacementScript(1, std::nullopt);
+	REQUIRE(cleared.has_value());
+	CHECK_FALSE(session.doc().placements[0].script.has_value());
+}
+
+TEST_CASE("mesh_cell_session：portal add 自动 id / update / remove 的 undo/redo/dirty 与拒绝不发布") {
+	CellMapSession session = makeSession();
+	(void)session.initialSnapshot();
+	Portal p;
+	p.cellX = 0;
+	p.cellZ = 0;
+	p.level = 1;  // baseMap 在 (0,0) 的层号
+	p.targetScene = "village";
+	const auto added = session.addPortal(p);  // id 0 → 自动 1
+	REQUIRE(added.has_value());
+	REQUIRE(session.doc().portals.size() == 1u);
+	CHECK(session.doc().portals[0].id == 1u);
+	CHECK(session.dirty());
+	checkRoundTrip(*added, session.doc());
+	const uint64_t gen = session.lastGeneration();
+	Portal duplicate = p;
+	duplicate.id = 1;
+	CHECK(!session.addPortal(duplicate).has_value());
+	CHECK(session.lastGeneration() == gen);  // M14：拒绝不发布
+	CHECK(session.undoDepth() == 1u);
+
+	Portal after = session.doc().portals[0];
+	after.radiusM = 3.0;
+	const auto updated = session.updatePortal(after);
+	REQUIRE(updated.has_value());
+	CHECK(session.doc().portals[0].radiusM == 3.0);
+	REQUIRE(session.undo().has_value());
+	CHECK(session.doc().portals[0].radiusM == 1.0);
+	REQUIRE(session.redo().has_value());
+	CHECK(session.doc().portals[0].radiusM == 3.0);
+
+	const auto removed = session.removePortal(1);
+	REQUIRE(removed.has_value());
+	CHECK(session.doc().portals.empty());
+	REQUIRE(session.undo().has_value());
+	REQUIRE(session.doc().portals.size() == 1u);
+	CHECK(!session.removePortal(99).has_value());
+	const uint64_t gen2 = session.lastGeneration();
+	Portal outside = session.doc().portals[0];
+	outside.cellX = 99;
+	CHECK(!session.updatePortal(outside).has_value());
+	CHECK(session.lastGeneration() == gen2);
+}
+
+TEST_CASE("mesh_cell_session：patchStyle 的 camera 整段替换（不是逐字段合并）") {
+	CellMapSession session = makeSession();
+	(void)session.initialSnapshot();
+	CellMapStyle patch;
+	patch.camera = CellMapCameraOverride{.mode = "fps",
+		.follow = CellMapFollowCamera{.height = 2.0, .distance = 3.0}};
+	REQUIRE(session.patchStyle(patch).has_value());
+	REQUIRE(session.doc().style.has_value());
+	REQUIRE(session.doc().style->camera.has_value());
+	CHECK(session.doc().style->camera->mode == std::optional<std::string>{"fps"});
+	CellMapStyle replace;
+	replace.camera = CellMapCameraOverride{.mode = "trackball"};
+	REQUIRE(session.patchStyle(replace).has_value());
+	CHECK(session.doc().style->camera->mode == std::optional<std::string>{"trackball"});
+	CHECK_FALSE(session.doc().style->camera->follow.has_value());  // M15：整段替换
+	REQUIRE(session.undo().has_value());
+	CHECK(session.doc().style->camera->follow.has_value());
+}
+
+TEST_CASE("mesh_cell_session：addLink/removeLink 的 undo/redo/dirty 与重复拒绝") {
+	CellMapSession session = makeSession();
+	(void)session.initialSnapshot();
+	const uint64_t hash0 = session.currentHash();
+	CellLink link;
+	link.fromCell = 0;
+	link.toCell = 1;
+	link.kind = LinkKind::Stairs;
+	const auto added = session.addLink(link);
+	REQUIRE(added.has_value());
+	REQUIRE(session.doc().links.size() == 1u);
+	CHECK(session.doc().links[0] == link);
+	CHECK(session.dirty());
+	CHECK(session.currentHash() != hash0);
+	checkRoundTrip(*added, session.doc());
+	const uint64_t gen = session.lastGeneration();
+	CHECK(!session.addLink(link).has_value());  // M17：重复
+	CHECK(session.lastGeneration() == gen);
+	REQUIRE(session.undo().has_value());
+	CHECK(session.doc().links.empty());
+	CHECK_FALSE(session.dirty());
+	REQUIRE(session.redo().has_value());
+	CHECK(session.doc().links.size() == 1u);
+	const auto removed = session.removeLink(link);
+	REQUIRE(removed.has_value());
+	CHECK(session.doc().links.empty());
+	CHECK(!session.removeLink(link).has_value());
+	REQUIRE(session.undo().has_value());
+	CHECK(session.doc().links.size() == 1u);
 }
 
 }  // namespace RGL

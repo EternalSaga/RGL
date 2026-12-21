@@ -202,9 +202,11 @@ export std::expected<TerrainSidecar, Error> parseTerrainSidecar(const LuaTable& 
 /**
  * doc（带 `terrain_source`）+ sidecar 整图 → 解析后的整图 CellMap（保留旧半边；不写 provenance，
  * 需要自包含迁移走 TerrainSidecar 重载）。
- * 判据顺序：根表合法 → `cell_map_version` → `terrain_source` 必须在场（本函数只服务地形 doc）
- * → doc 不许出现四列/links（两份真相）→ 表头逐字段与 sidecar 对账 → 取 sidecar 的四列 + links
- * 与 doc 的 placements → 派生列重建 + `validateCellMap`。
+ * 判据顺序：根表合法 → `cell_map_version`（接受 v2/v3）→ `terrain_source` 必须在场（本函数只服务
+ * 地形 doc）→ doc 不许出现四列/links（两份真相）→ 表头逐字段与 sidecar 对账 → 取 sidecar 的四列
+ * + links 与 doc 的 placements/portals → 派生列重建 + `validateCellMap`。
+ * v2 doc 的旧 placement `interior = 0` 照读（非零 `interior`/`door` 由共享读取器拒并指向 portals），
+ * 产物是 v3（写出路径统一升级）。
  *
  * 表头对账取的是 doc 侧的**同一套切片读取器**，所以 `level_height` 缺省成 `unit_meters`
  * 这类规则两边逐字相同；否则同一份地图会在两处算出不同 y。
@@ -236,6 +238,10 @@ export std::expected<CellMap, Error> mergeTerrainDoc(const LuaTable& docRoot,
 	if (!placements)
 		return std::unexpected(std::move(placements).error());
 	map.placements = std::move(*placements);
+	auto portals = readCellMapPortals(docRoot);
+	if (!portals)
+		return std::unexpected(std::move(portals).error());
+	map.portals = std::move(*portals);
 	if (auto rebuilt = rebuildPlacementColumn(map); !rebuilt)
 		return std::unexpected(terrainError(fmt::format(
 			"派生列重建失败：{}", std::move(rebuilt).error())));

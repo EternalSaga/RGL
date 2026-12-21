@@ -147,10 +147,39 @@ export struct SceneEntityDesc {
  * `target` 的有无由场景档解析器逐键判定（`position` 与 `target` 必须成对），消费侧在
  * `main_startup` 里拆成三个 optional 交给 `camera_config::applyCameraPose`。
  */
+/**
+ * 场景档 `play` 块：每场景自己的试玩控制器脚本与资产 id（可覆盖全局 scene.lua 的 play；
+ * 两份来源互斥，不同时写）。
+ */
+export struct ScenePlayConfig {
+	std::optional<std::string> script;   ///< 控制器 Lua 路径（CWD 相对）
+	std::optional<uint32_t> heroAsset;   ///< 主角池 asset id
+	std::optional<uint32_t> chestAsset;  ///< 宝箱池 asset id（可选）
+};
+
+/**
+ * 场景档 `camera.follow` 基线（固定高度跟随 rig 的初始姿态参数；控制参数 rotate/sensitivity
+ * 仍由 camera.lua 的 follow 段决定，编辑器覆盖走 CellMap doc 的 style.camera）。
+ */
+export struct SceneCameraFollow {
+	bool enabled = true;    ///< 是否启用跟随 rig（默认表在场 = 启用）
+	double height = 2.0;    ///< 固定高度偏移（米）
+	double distance = 4.0;  ///< 水平距离（米，>= 0）
+	double yaw = 0.0;       ///< 初始方位角（弧度）
+	double pitch = 0.0;     ///< 额外俯仰偏移（弧度）
+	bool rotate = false;    ///< 是否允许 look_x 绕目标旋转（缺省 false）
+};
+
+/**
+ * 场景档 camera 覆盖（mode fps/trackball + 成对 position/target + 可选 follow rig 基线）。
+ * 缺段 = nullopt；未知键/类型/值域不对 = 明确报错。
+ */
 export struct CameraPoseOverride {
 	std::optional<std::string> mode;      ///< "fps" | "trackball"
 	std::optional<glm::dvec3> position;   ///< 绝对层世界位置（与 target 成对）
 	std::optional<glm::dvec3> target;     ///< 绝对层注视点（与 position 成对）
+	/// 跟随相机 rig 基线参数（场景档 camera.follow；nullopt = 不启用跟随 rig）
+	std::optional<SceneCameraFollow> follow;
 };
 
 /**
@@ -163,6 +192,12 @@ export struct SceneConfig {
 	// sceneProfileName 空 = 未选择场景档 = 今天的行为（qa/configs/* 全部保持无此键）。
 	// 非空时 loadSceneConfig 在解析末尾读 configDir/scenes/<name>.lua 并合并（唯一合并链）。
 	std::string sceneProfileName;
+	/**
+	 * 场景自己的 CellMap 文档路径（相对配置目录；缺省 `data/cell_map.lua`）。
+	 * 场景档可写 `cell_map = "data/cell_map_interior_ground.lua"` 给每层/每场景独立 doc；
+	 * 缺省值逐位沿用旧单场景行为。`terrain_source` 仍相对 doc 所在目录解析。
+	 */
+	std::string cellMapPath = "data/cell_map.lua";
 	std::optional<CameraPoseOverride> sceneCamera;  ///< 场景档机位（nullopt = 场景档没写 camera）
 	// 🔴 两枚「显式覆盖标志」= 场景档与全局 scene.lua 抢同一把交椅时的唯一判据：
 	// entitiesOverridden **只在全局 scene.lua 出现 entities 表时置位**（表在场即算，空数组
@@ -198,6 +233,8 @@ export struct SceneConfig {
 	std::string playScript;
 	uint32_t playHeroAsset = 0;   ///< 主角池的 asset id（scene.lua 的首次出现序）
 	uint32_t playChestAsset = 0;  ///< 宝箱池的 asset id（同上；doc 里的摆放也用它查）
+	/// 全局 scene.lua 是否写了 play 块（场景档 play 与它冲突，两份来源不合并）。
+	bool playOverridden = false;
 	std::vector<PipelineSpec> pipelines;   // pipeline 规格列表
 	// 原 styleMap（Phase 4 批次 3：风格名→forward 管线规格名）已随刀②.2 删除——
 	// forward 规格与 styles 配置键同刀消失（git:docs/archive/图变体收敛_plan.md §5）。

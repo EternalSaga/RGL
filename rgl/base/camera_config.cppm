@@ -22,6 +22,11 @@ export struct CameraConfig {
 	// 场景档的 camera 与它**不能同时写**：main_startup 读这枚标志做冲突检查（点名两个来源）。
 	// 置位发生在 loadCameraConfig 读文件的那一刻，不靠比对值（默认机位 = 现值，比不出写没写）。
 	bool poseOverridden = false;
+	// ── 跟随相机 rig 的控制参数（camera.lua `follow` 段；设计稿 §2.6）──
+	// 姿态参数（height/distance/yaw/pitch）属场景档/编辑器的 rig 基线，不在这里；
+	// 这里只放"输入怎么用"：rotate=false（默认）不消费 look_*，true 才 orbit。
+	bool followRotate = false;          ///< `follow.rotate`：是否消费 look_x 绕目标转
+	float followSensitivity = 0.004f;   ///< `follow.sensitivity`：rad / look_x 单位
 };
 
 /**

@@ -227,8 +227,132 @@ TEST_CASE("scene_profile：applySceneProfile 直接调用（跳过后不泄漏 p
 	CHECK(*cfg.sceneCamera->mode == "trackball");
 	// applySceneProfile 是纯合并：没有 sceneProfileName 也不该凭空造一个
 	CHECK(cfg.sceneProfileName.empty());
-	// 键表 = 五个顶层键（与解析白名单同源）
-	CHECK(sceneProfileKnownKeys().size() == 5);
+	// 键表 = 七个顶层键（与解析白名单同源）
+	CHECK(sceneProfileKnownKeys().size() == 7);
+}
+
+TEST_CASE("scene_profile：cell_map 路径键（缺省 data/cell_map.lua；合法相对路径覆盖；危险路径拒绝）") {
+	TempProfileRoot absent("cellmap_absent");
+	absent.writeScene("return { scene_profile = \"p\" }\n");
+	absent.writeProfile("p", R"lua(return { entities = { { type = "model", file = "models/m.glb" } } })lua");
+	auto plain = loadSceneConfig(absent.scenePath());
+	REQUIRE(plain.has_value());
+	CHECK(plain->cellMapPath == "data/cell_map.lua");  // 旧场景逐位不变
+
+	TempProfileRoot set("cellmap_set");
+	set.writeScene("return { scene_profile = \"p\" }\n");
+	set.writeProfile("p", R"lua(return {
+  entities = { { type = "model", file = "models/m.glb" } },
+  cell_map = "data/cell_map_interior_ground.lua",
+})lua");
+	auto cfg = loadSceneConfig(set.scenePath());
+	REQUIRE(cfg.has_value());
+	CHECK(cfg->cellMapPath == "data/cell_map_interior_ground.lua");
+
+	for (const auto& [tag, value] : {
+		std::tuple{"cm_abs", "\"/data/cell_map.lua\""},
+		std::tuple{"cm_dotdot", "\"data/../cell_map.lua\""},
+		std::tuple{"cm_backslash", "\"data\\\\cell_map.lua\""},
+		std::tuple{"cm_empty", "\"\""},
+		std::tuple{"cm_type", "42"},
+	}) {
+		INFO("tag=" << tag);
+		TempProfileRoot bad{std::string(tag)};
+		bad.writeScene("return { scene_profile = \"p\" }\n");
+		bad.writeProfile("p", "return { entities = { { type = \"model\", file = \"models/m.glb\" } }, cell_map = "
+			+ std::string(value) + " }\n");
+		auto r = loadSceneConfig(bad.scenePath());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().message.find("cell_map") != std::string::npos);
+	}
+}
+
+TEST_CASE("scene_profile：camera.follow 基线解析（缺省不启用；合法值；非法值点名拒绝）") {
+	TempProfileRoot ok("cam_follow_ok");
+	ok.writeScene("return { scene_profile = \"p\" }\n");
+	ok.writeProfile("p", R"lua(return {
+  entities = { { type = "model", file = "models/m.glb" } },
+  camera = { mode = "fps", position = { 0, 2, 4 }, target = { 0, 1, 0 },
+             follow = { enabled = true, height = 2.5, distance = 5.0, yaw = 0.5, pitch = -0.2, rotate = true } },
+})lua");
+	auto cfg = loadSceneConfig(ok.scenePath());
+	REQUIRE(cfg.has_value());
+	REQUIRE(cfg->sceneCamera.has_value());
+	REQUIRE(cfg->sceneCamera->follow.has_value());
+	CHECK(cfg->sceneCamera->follow->enabled == true);
+	CHECK(cfg->sceneCamera->follow->height == doctest::Approx(2.5));
+	CHECK(cfg->sceneCamera->follow->distance == doctest::Approx(5.0));
+	CHECK(cfg->sceneCamera->follow->yaw == doctest::Approx(0.5));
+	CHECK(cfg->sceneCamera->follow->pitch == doctest::Approx(-0.2));
+	CHECK(cfg->sceneCamera->follow->rotate == true);
+
+	// 缺 follow 段 = nullopt（旧场景不启用跟随）
+	TempProfileRoot absent("cam_follow_absent");
+	absent.writeScene("return { scene_profile = \"p\" }\n");
+	absent.writeProfile("p", R"lua(return {
+  entities = { { type = "model", file = "models/m.glb" } },
+  camera = { mode = "fps", position = { 0, 2, 4 }, target = { 0, 1, 0 } },
+})lua");
+	auto plain = loadSceneConfig(absent.scenePath());
+	REQUIRE(plain.has_value());
+	REQUIRE(plain->sceneCamera.has_value());
+	CHECK_FALSE(plain->sceneCamera->follow.has_value());
+
+	for (const auto& [tag, body, needle] : {
+		std::tuple{"cf_not_table", R"lua(return { entities = { { type = "model", file = "m.glb" } }, camera = { follow = 5 } })lua", "必须是表"},
+		std::tuple{"cf_bad_key", R"lua(return { entities = { { type = "model", file = "m.glb" } }, camera = { follow = { bogus = 1 } } })lua", "未知键"},
+		std::tuple{"cf_neg_dist", R"lua(return { entities = { { type = "model", file = "m.glb" } }, camera = { follow = { distance = -1 } } })lua", "distance"},
+		std::tuple{"cf_nan", R"lua(return { entities = { { type = "model", file = "m.glb" } }, camera = { follow = { height = 0/0 } } })lua", "有限数"},
+		std::tuple{"cf_bad_bool", R"lua(return { entities = { { type = "model", file = "m.glb" } }, camera = { follow = { rotate = 1 } } })lua", "bool"},
+	}) {
+		INFO("tag=" << tag);
+		TempProfileRoot bad{std::string(tag)};
+		bad.writeScene("return { scene_profile = \"p\" }\n");
+		bad.writeProfile("p", std::string(body) + "\n");
+		auto r = loadSceneConfig(bad.scenePath());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().message.find(needle) != std::string::npos);
+	}
+}
+
+TEST_CASE("scene_profile：play 块（每场景控制器/资产 id）解析与全局 play 冲突点名") {
+	TempProfileRoot ok("profile_play");
+	ok.writeScene("return { scene_profile = \"p\" }\n");
+	ok.writeProfile("p", R"lua(return {
+  entities = { { type = "model", file = "models/m.glb" } },
+  play = { script = "data/scripts/play_interior_ground.lua", hero_asset = 8 },
+})lua");
+	auto cfg = loadSceneConfig(ok.scenePath());
+	REQUIRE(cfg.has_value());
+	CHECK(cfg->playScript == "data/scripts/play_interior_ground.lua");
+	CHECK(cfg->playHeroAsset == 8u);
+	CHECK(cfg->playChestAsset == 0u);
+
+	// 全局 scene.lua 与场景档同时写 play = 冲突（点名两份来源）。
+	TempProfileRoot conflict("profile_play_conflict");
+	conflict.writeScene("return { scene_profile = \"p\", play = { script = \"data/scripts/a.lua\", hero_asset = 1 } }\n");
+	conflict.writeProfile("p", R"lua(return {
+  entities = { { type = "model", file = "models/m.glb" } },
+  play = { script = "data/scripts/b.lua", hero_asset = 2 },
+})lua");
+	auto bad = loadSceneConfig(conflict.scenePath());
+	REQUIRE_FALSE(bad.has_value());
+	CHECK(bad.error().message.find("play") != std::string::npos);
+
+	for (const auto& [tag, body, needle] : {
+		std::tuple{"play_empty", R"lua(return { entities = { { type = "model", file = "m.glb" } }, play = {} })lua", "空表"},
+		std::tuple{"play_bad_key", R"lua(return { entities = { { type = "model", file = "m.glb" } }, play = { bogus = 1 } })lua", "未知键"},
+		std::tuple{"play_bad_hero", R"lua(return { entities = { { type = "model", file = "m.glb" } }, play = { hero_asset = -1 } })lua", "hero_asset"},
+		std::tuple{"play_bad_script", R"lua(return { entities = { { type = "model", file = "m.glb" } }, play = { script = "" } })lua", "script"},
+	}) {
+		INFO("tag=" << tag);
+		TempProfileRoot badRoot{std::string(tag)};
+		badRoot.writeScene("return { scene_profile = \"p\" }\n");
+		badRoot.writeProfile("p", std::string(body) + "\n");
+		auto r = loadSceneConfig(badRoot.scenePath());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().message.find(needle) != std::string::npos);
+	}
 }
 
 TEST_CASE("scene_profile：cutaway 块解析（enabled/auto/hidden_groups 规范化）、缺省关闭与非法值拒绝") {

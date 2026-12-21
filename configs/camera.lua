@@ -110,6 +110,14 @@ return {
         sensitivity = 0.003,  -- rad/px
     },
 
+    -- 跟随相机 rig 的控制参数（试玩模式固定高度跟随；设计稿
+    -- docs/编辑器场景切换与实体脚本_plan.md §2.6）。姿态参数（height/distance/yaw/pitch）
+    -- 属场景档/编辑器的 rig 基线，不在这份文件里；这里只放"输入怎么用"：
+    -- rotate=false（默认）= 该控制器**不声明消费** look_*/orbit，输入归当前模式的其他 owner（不抢键）；
+    -- rotate=true = 才 orbit 绕目标转 yaw（高度与水平距离保持不变）。
+    -- sensitivity 单位 = rad / look_x 单位（与 fps/trackball 的 rad/px 同量纲）。
+    -- follow = { rotate = false, sensitivity = 0.004 },
+
     -- 键位绑定已迁到 configs/input.lua（动作映射）；这里不再有 keys 段。
 
     -- 本文件是纯相机控制（截图属运行模式，与相机语义无关，不在这里）。

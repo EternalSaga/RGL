@@ -28,6 +28,7 @@ export module scene_config_profile;
 
 import scene_config;              // SceneEntityDesc / SceneConfig / CameraPoseOverride
 import scene_config_entity;       // parseEntityItem（entities 单条目解析，复用而非复制）
+import scene_config_profile_parse;  // camera/cell_map/play 三段严格解析（拆出守 500 行）
 import scene_context;             // Light（点光的落点类型）
 import lua_config;                // LuaTable / loadLuaConfigFile
 import lua_read;                  // readVec3（绝对层 dvec3 的唯一读取实现）
@@ -40,14 +41,14 @@ namespace RGL {
 namespace {
 
 /** 顶层键严格白名单（未知键 = 错误，不静默；plan §3.2 归属表）。 */
-constexpr std::string_view kProfileKeys[]{"entities", "lights", "spin", "camera", "cutaway"};
+constexpr std::string_view kProfileKeys[]{"entities", "lights", "spin", "camera", "cutaway",
+	"cell_map", "play"};
 constexpr std::string_view kEntityItemKeys[]{"type", "file", "position", "rotation", "scale", "physics", "motion",
 	"visibility_group"};
 constexpr std::string_view kLightItemKeys[]{"type", "position", "color", "intensity", "range", "radius",
 	"orbit", "step"};
 constexpr std::string_view kOrbitKeys[]{"center", "radius", "degrees_per_frame", "wobble"};
 constexpr std::string_view kStepKeys[]{"frame", "position"};
-constexpr std::string_view kCameraKeys[]{"mode", "position", "target"};
 
 /** 顶层表取 float 字段（缺失 = no-op 回落现值；与 :impl 同款本地 helper）。 */
 void readFloat(const LuaTable& table, const char* key, float& into) {
@@ -68,10 +69,10 @@ std::optional<Error> checkTopKeys(const LuaTable& root) {
 		const std::optional<std::string> key = kv.first.asString();
 		if (!key)
 			return Error{ErrorCode::ConfigLoadFailed,
-				fmt::format("scene profile: 非字符串顶层键（只认 entities/lights/spin/camera/cutaway）")};
+				fmt::format("scene profile: 非字符串顶层键（只认 entities/lights/spin/camera/cutaway/cell_map）")};
 		if (!isKnown(*key, kProfileKeys))
 			return Error{ErrorCode::ConfigLoadFailed,
-				fmt::format("scene profile: 未知顶层键 '{}'（只认 entities/lights/spin/camera/cutaway；拼错不放行）", *key)};
+				fmt::format("scene profile: 未知顶层键 '{}'（只认 entities/lights/spin/camera/cutaway/cell_map；拼错不放行）", *key)};
 	}
 	return {};
 }
@@ -100,18 +101,6 @@ std::optional<Error> checkLightKeys(const LuaTable& item, int i) {
 			return Error{ErrorCode::ConfigLoadFailed,
 				fmt::format("scene profile: lights[{}] 未知键 '{}'（type/position/color/intensity/range/radius/orbit；"
 					"点光不用 direction）", i, key ? *key : std::string("<非字符串键>"))};
-	}
-	return {};
-}
-
-/** camera 表键白名单（mode/position/target）。 */
-std::optional<Error> checkCameraKeys(const LuaTable& cam) {
-	for (auto&& kv : cam.entries()) {
-		const std::optional<std::string> key = kv.first.asString();
-		if (!key || !isKnown(*key, kCameraKeys))
-			return Error{ErrorCode::ConfigLoadFailed,
-				fmt::format("scene profile: camera 未知键 '{}'（mode/position/target）",
-					key ? *key : std::string("<非字符串键>"))};
 	}
 	return {};
 }
@@ -373,32 +362,6 @@ std::expected<std::vector<Light>, Error> parseProfileLights(const LuaTable& root
 	return out;
 }
 
-/** camera 段解析：mode ∈ {fps,trackball}；position/target 成对出现；缺段 = 不覆盖。 */
-std::expected<std::optional<CameraPoseOverride>, Error> parseProfileCamera(const LuaTable& root) {
-	const LuaTable cam = root.getTable("camera");
-	if (!cam.valid())
-		return std::optional<CameraPoseOverride>{};
-	if (const auto error = checkCameraKeys(cam))
-		return std::unexpected(std::move(*error));
-	CameraPoseOverride pose;
-	if (const std::optional<std::string> mode = cam["mode"].asString()) {
-		if (*mode != "fps" && *mode != "trackball")
-			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
-				fmt::format("scene profile: camera.mode '{}'（want fps|trackball）", *mode)});
-		pose.mode = *mode;
-	}
-	const bool hasPosition = cam.getTable("position").valid();
-	const bool hasTarget = cam.getTable("target").valid();
-	if (hasPosition != hasTarget)
-		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
-			fmt::format("scene profile: camera 的 position 与 target 要么都给、要么都不给")});
-	if (hasPosition) {
-		pose.position = readVec3(cam, "position", glm::dvec3{0.0});
-		pose.target = readVec3(cam, "target", glm::dvec3{0.0});
-	}
-	return std::optional<CameraPoseOverride>{std::move(pose)};
-}
-
 }  // namespace
 
 /**
@@ -412,6 +375,8 @@ export struct SceneProfile {
 	std::optional<bool> spin;
 	std::optional<CameraPoseOverride> camera;
 	std::optional<SceneCutawayConfig> cutaway;
+	std::optional<std::string> cellMap;
+	std::optional<ScenePlayConfig> play;
 };
 
 /** 读场景档 entities 段（非空数组；逐条键白名单 + parseEntityItem）。 */
@@ -472,7 +437,7 @@ export [[nodiscard]] std::expected<SceneProfile, Error> loadSceneProfile(std::st
 				fmt::format("scene profile ({}): spin 须为 bool", path)});
 		profile.spin = *value;
 	}
-	auto camera = parseProfileCamera(root);
+	auto camera = parseProfileCameraSection(root);
 	if (!camera)
 		return std::unexpected(std::move(camera).error());
 	profile.camera = std::move(*camera);
@@ -480,6 +445,16 @@ export [[nodiscard]] std::expected<SceneProfile, Error> loadSceneProfile(std::st
 	if (!cutaway)
 		return std::unexpected(std::move(cutaway).error());
 	profile.cutaway = std::move(*cutaway);
+	auto cellMap = parseProfileCellMapSection(root);
+	if (!cellMap)
+		return std::unexpected(std::move(cellMap).error());
+	profile.cellMap = std::move(*cellMap);
+	if (root["play"].valid()) {
+		auto play = parseProfilePlaySection(root);
+		if (!play)
+			return std::unexpected(std::move(play).error());
+		profile.play = *play;
+	}
 	return profile;
 }
 
@@ -503,7 +478,19 @@ std::optional<Error> checkProfileConflicts(const SceneConfig& cfg, const ScenePr
 		return conflict("spin");
 	if (cfg.lightsOverridden && !profile.pointLights.empty())
 		return conflict("lights");
+	if (cfg.playOverridden && profile.play.has_value())
+		return conflict("play");
 	return {};
+}
+
+/** play 段覆盖：只写在场的键（缺省保持全局/默认）。 */
+void applyProfilePlay(SceneConfig& cfg, const ScenePlayConfig& play) {
+	if (play.script)
+		cfg.playScript = *play.script;
+	if (play.heroAsset)
+		cfg.playHeroAsset = *play.heroAsset;
+	if (play.chestAsset)
+		cfg.playChestAsset = *play.chestAsset;
 }
 
 /** 生效日志（启动期一次，不每帧）：名字取 sceneProfileName，直接调用时回落到档名。 */
@@ -555,6 +542,10 @@ export [[nodiscard]] std::expected<void, Error> applySceneProfile(SceneConfig& c
 		cfg.sceneCamera = std::move(profile.camera);
 	if (profile.cutaway.has_value())
 		cfg.cutaway = std::move(*profile.cutaway);
+	if (profile.cellMap.has_value())
+		cfg.cellMapPath = *profile.cellMap;
+	if (profile.play.has_value())
+		applyProfilePlay(cfg, *profile.play);
 
 	logProfileApplied(cfg, entityCount, pointCount, profileFile);
 	return {};

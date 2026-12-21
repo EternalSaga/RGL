@@ -303,7 +303,7 @@ TEST_CASE("mesh_terrain_io：反向 — mesh / mesh_hash / terrain_version / 未
 	CHECK(std::size(kTerrainSidecarKeys) == 14u);
 	CHECK(std::ranges::find(kTerrainSidecarKeys, "mesh") != std::end(kTerrainSidecarKeys));
 	CHECK(std::ranges::find(kTerrainSidecarKeys, "placements") == std::end(kTerrainSidecarKeys));
-	CHECK(std::size(kCellMapKeys) == 17u);
+	CHECK(std::size(kCellMapKeys) == 18u);
 	CHECK(std::ranges::find(kCellMapKeys, "terrain_source") != std::end(kCellMapKeys));
 	CHECK(std::ranges::find(kCellMapKeys, "terrain_mesh") != std::end(kCellMapKeys));
 	CHECK(std::ranges::find(kCellMapKeys, "terrain_mesh_hash") != std::end(kCellMapKeys));
@@ -375,9 +375,9 @@ TEST_CASE("mesh_terrain_io：mergeTerrainDoc 反向 — doc 带列/links 任一�
 	// doc 的未知键仍拒（复用 cell_map 白名单，不是另一套 lint）
 	expectMergeError(replaced(kDoc, "    width = 3, height = 2,", "    width = 3, height = 2,\n    bogus = 1,"),
 		terrain, "未知键 'bogus'");
-	// doc 版本不对也点名（版本键仍归各自格式，只是这条走 cell_map 的判据）
-	expectMergeError(replaced(kDoc, "cell_map_version = 2", "cell_map_version = 3"),
-		terrain, "不支持的 cell_map_version=3");
+	// doc 版本不对也点名（版本键仍归各自格式，只是这条走 cell_map 的判据；v2/v3 都可读）
+	expectMergeError(replaced(kDoc, "cell_map_version = 2", "cell_map_version = 4"),
+		terrain, "不支持的 cell_map_version=4");
 }
 
 TEST_CASE("mesh_terrain_io：mergeTerrainDoc 摆放叠加 + 派生列 + 列/links 只来自 sidecar") {
@@ -404,6 +404,27 @@ TEST_CASE("mesh_terrain_io：mergeTerrainDoc 摆放叠加 + 派生列 + 列/link
 	auto back = parseCellMap(rootOf(text));
 	REQUIRE(back.has_value());
 	CHECK(*back == merged);
+}
+
+TEST_CASE("mesh_terrain_io：mergeTerrainDoc 接受 v3 doc 并保留 portals（写出仍 v3）") {
+	const CellMap terrain = sidecarOrFail(kSidecar).map;
+	std::string doc = replaced(kDoc, "cell_map_version = 2", "cell_map_version = 3");
+	doc = replaced(doc, ", interior = 0", "");  // 两条摆放各一次
+	doc = replaced(doc, ", interior = 0", "");
+	doc = replaced(doc, "    placements = {",
+		"    portals = {\n"
+		"        { id = 1, cell = { x = 0, z = 0 }, level = 0, trigger = \"interact\", radius_m = 1.0, target_scene = \"village_exterior\" },\n"
+		"    },\n    placements = {");
+	auto merged = mergeTerrainDoc(rootOf(doc), terrain);
+	REQUIRE(merged.has_value());
+	REQUIRE(merged->portals.size() == 1u);
+	CHECK(merged->portals[0].id == 1u);
+	CHECK(merged->portals[0].targetScene == "village_exterior");
+	const std::string text = luaSourceOrFail(*merged);
+	CHECK(text.find("portals = {") != std::string::npos);
+	auto back = parseCellMap(rootOf(text));
+	REQUIRE(back.has_value());
+	CHECK(*back == *merged);
 }
 
 TEST_CASE("mesh_terrain_io：TerrainSidecar 重载产出自包含 doc（provenance 写回 + parseCellMap 往返）") {

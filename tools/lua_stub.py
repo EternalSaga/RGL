@@ -2,7 +2,8 @@
 """Lua FFI stub 的生成 / 逐字节对账（stdlib-only）。
 
 从 Justfile 的 `lua-stub` / `lua-stub-check` 两个配方搬出来（2026-12-07 Justfile 治理）。
-两份 FFI 面写成一张表：加第三份面只改 `ENTRIES`，不再在两个配方里各抄四行。
+每份 FFI 面写成 `ENTRIES` 的一行：加一份新面只改那张表（+ 对应的 producer target），
+不在配方里各抄一遍生成/对账步骤。
 
 两个来源、职责不重叠（lua_cpp 的 apigen 设计）：
   * 语义（脚本名/arity/返回值/可失败/所有权/has_context）= 运行时契约清单
@@ -33,8 +34,10 @@ ENTRIES = (
      "tools/ffi_contract_dump", "physics_demo_api.gen.lua"),
     ("tools/play_script_api.hpp", "tools/lua/play_demo_api.lua",
      "tools/play_ffi_contract_dump", "play_demo_api.gen.lua"),
+    ("tools/entity_script_api.hpp", "tools/lua/entity_script_api.lua",
+     "tools/entity_ffi_contract_dump", "entity_script_api.gen.lua"),
 )
-TARGETS = ("ffi_contract_dump", "play_ffi_contract_dump", "sig_dump")
+TARGETS = ("ffi_contract_dump", "play_ffi_contract_dump", "entity_ffi_contract_dump", "sig_dump")
 APIGEN = "third_party/lua_cpp/tools/ffi/apigen.py"
 
 
@@ -99,11 +102,13 @@ def main(argv: list[str]) -> int:
             if run_apigen(header, stub, producer, f"build/{generated}") != 0:
                 return 1
             if not check_one(header, stub, producer, generated):
-                label = "physics" if "physics" in generated else "play"
+                # 文件名的前缀就是面名（physics_demo / play_demo / entity_script）
+                label = generated.split("_api.gen.lua")[0]
                 print(f"🔴 {label} Lua stub 与运行时契约/AST 不一致"
                       "（跑 just lua-stub 重新生成）", file=sys.stderr)
                 return 1
-        print("[lua-stub] 两份生成物（physics_demo / play_demo）与运行时契约清单 + C++ AST 一致")
+        print("[lua-stub] 三份生成物（physics_demo / play_demo / entity_script）"
+              "与运行时契约清单 + C++ AST 一致")
         return 0
 
     for header, stub, producer, _generated in ENTRIES:

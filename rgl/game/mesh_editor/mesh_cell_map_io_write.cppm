@@ -120,7 +120,7 @@ void appendRuns(std::string& out, std::string_view key,
 	out += " },\n";
 }
 
-/** 追加一条 placement（固定字段序；可选 door 只在存在时写）。 */
+/** 追加一条 placement（固定字段序；可选 script 只在存在时写）。 */
 std::expected<void, Error> appendPlacement(std::string& out, const Placement& p) {
 	out += "        { id = ";
 	out += std::to_string(p.id);
@@ -143,11 +143,9 @@ std::expected<void, Error> appendPlacement(std::string& out, const Placement& p)
 	if (!scale)
 		return std::unexpected(std::move(scale).error());
 	out += *scale;
-	out += ", interior = ";
-	out += std::to_string(p.interiorMap);
-	if (p.doorCell) {
-		out += ", door = ";
-		out += std::to_string(*p.doorCell);
+	if (p.script) {
+		out += ", script = ";
+		appendLuaString(out, *p.script);
 	}
 	out += " },\n";
 	return {};
@@ -169,6 +167,59 @@ std::expected<void, Error> appendLink(std::string& out, const CellLink& link) {
 	out += std::to_string(link.toLevel);
 	out += ", kind = ";
 	appendLuaString(out, *kind);
+	out += " },\n";
+	return {};
+}
+
+/** 单行 vec3 `key = { x, y, z }`（定义在 style 段；portal spawn 也用）。 */
+std::expected<void, Error> appendVec3(std::string& out, std::string_view key,
+	std::string_view field, const std::array<double, 3>& v);
+
+/** 追加一条 portal（固定字段序；spawn 只在有字段时写，内部同序）。 */
+std::expected<void, Error> appendPortal(std::string& out, const Portal& portal) {
+	out += "        { id = ";
+	out += std::to_string(portal.id);
+	out += ", cell = { x = ";
+	out += std::to_string(portal.cellX);
+	out += ", z = ";
+	out += std::to_string(portal.cellZ);
+	out += " }, level = ";
+	out += std::to_string(portal.level);
+	out += ", trigger = ";
+	appendLuaString(out, portal.trigger);
+	out += ", radius_m = ";
+	auto radius = formatCanonicalDouble(portal.radiusM, "portals.radius_m");
+	if (!radius)
+		return std::unexpected(std::move(radius).error());
+	out += *radius;
+	out += ", target_scene = ";
+	appendLuaString(out, portal.targetScene);
+	if (portal.spawn.position || portal.spawn.target || portal.spawn.cameraMode) {
+		out += ", spawn = {";
+		bool first = true;
+		const auto sep = [&out, &first]() {
+			out += first ? " " : ", ";
+			first = false;
+		};
+		if (portal.spawn.position) {
+			sep();
+			if (auto e = appendVec3(out, wire_keys::Position, "portals.spawn.position",
+					*portal.spawn.position); !e)
+				return std::unexpected(std::move(e).error());
+		}
+		if (portal.spawn.target) {
+			sep();
+			if (auto e = appendVec3(out, wire_keys::Target, "portals.spawn.target",
+					*portal.spawn.target); !e)
+				return std::unexpected(std::move(e).error());
+		}
+		if (portal.spawn.cameraMode) {
+			sep();
+			out += "camera_mode = ";
+			appendLuaString(out, *portal.spawn.cameraMode);
+		}
+		out += " }";
+	}
 	out += " },\n";
 	return {};
 }
@@ -311,6 +362,58 @@ void appendStyleCutaway(std::string& out, const CellMapStyle& style) {
 	out += "        },\n";
 }
 
+/** style.camera.follow 子块（固定序 enabled,height,distance,yaw,pitch,rotate）。 */
+std::expected<void, Error> appendStyleFollow(std::string& out,
+	const CellMapFollowCamera& follow) {
+	out += "            follow = {\n";
+	const auto doubleLine = [&out](std::string_view key, std::string_view field,
+		std::optional<double> value) -> std::optional<Error> {
+		if (!value)
+			return std::nullopt;
+		auto written = appendStyleDoubleLine(out, 16, key, field, *value);
+		if (!written)
+			return std::move(written).error();
+		return std::nullopt;
+	};
+	if (follow.enabled) {
+		out += "                ";
+		appendBool(out, wire_keys::Enabled, *follow.enabled);
+		out += ",\n";
+	}
+	if (auto e = doubleLine(wire_keys::Height, "style.camera.follow.height", follow.height); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = doubleLine(wire_keys::Distance, "style.camera.follow.distance",
+			follow.distance); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = doubleLine(wire_keys::Yaw, "style.camera.follow.yaw", follow.yaw); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = doubleLine(wire_keys::Pitch, "style.camera.follow.pitch", follow.pitch); e)
+		return std::unexpected(std::move(*e));
+	if (follow.rotate) {
+		out += "                ";
+		appendBool(out, wire_keys::Rotate, *follow.rotate);
+		out += ",\n";
+	}
+	out += "            },\n";
+	return {};
+}
+
+/** style.camera 子块（mode 在前、follow 在后；只写在场字段）。 */
+std::expected<void, Error> appendStyleCamera(std::string& out,
+	const CellMapCameraOverride& camera) {
+	out += "        camera = {\n";
+	if (camera.mode) {
+		out += "            mode = ";
+		appendLuaString(out, *camera.mode);
+		out += ",\n";
+	}
+	if (camera.follow)
+		if (auto e = appendStyleFollow(out, *camera.follow); !e)
+			return std::unexpected(std::move(e).error());
+	out += "        },\n";
+	return {};
+}
+
 /** 追加完整 `style = { ... },` 段；只写实际在场的字段（canonical 键序）。 */
 std::expected<void, Error> appendStyle(std::string& out, const CellMapStyle& style) {
 	out += "    style = {\n";
@@ -324,6 +427,9 @@ std::expected<void, Error> appendStyle(std::string& out, const CellMapStyle& sty
 		return std::unexpected(std::move(e).error());
 	if (style.cutawayEnabled || style.cutawayAuto || style.cutawayHiddenGroups)
 		appendStyleCutaway(out, style);
+	if (style.camera)
+		if (auto e = appendStyleCamera(out, *style.camera); !e)
+			return std::unexpected(std::move(e).error());
 	out += "    },\n";
 	return {};
 }
@@ -403,6 +509,16 @@ std::expected<std::string, Error> toLuaSource(const CellMap& map) {
 	});
 	for (const CellLink& link : links) {
 		if (auto e = appendLink(out, link); !e)
+			return std::unexpected(std::move(e).error());
+	}
+	out += "    },\n";
+	out += "    ";
+	out += wire_keys::Portals;
+	out += " = {\n";
+	std::vector<Portal> portals = map.portals;
+	std::ranges::sort(portals, [](const Portal& a, const Portal& b) { return a.id < b.id; });
+	for (const Portal& portal : portals) {
+		if (auto e = appendPortal(out, portal); !e)
 			return std::unexpected(std::move(e).error());
 	}
 	out += "    },\n}\n";

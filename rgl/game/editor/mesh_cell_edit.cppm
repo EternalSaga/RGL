@@ -4,8 +4,9 @@ module;
  * mesh_cell_edit —— CellMap 的撤销命令与 apply/revert（rleditor，纯 CPU、零设备）。
  *
  * ## 这条缝的判据（职责，不是文件余量）
- * 一笔编辑 = 一组格子通道改值 + 一组摆放增删改。命令携带 before/after，所以 revert
- * 不需要外部快照；apply/revert 进出只有 CellMap，P2 的会话/UI 只负责生成与入栈。
+ * 一笔编辑 = 一组格子通道改值 + 一组摆放/portal/link 增删改（+ 可选风格覆盖）。命令携带
+ * before/after，所以 revert 不需要外部快照；apply/revert 进出只有 CellMap，P2 的会话/UI
+ * 只负责生成与入栈。
  *
  * ## 失效形态
  * 半份修改：先写了几格发现命令过期就返回，map 停在一个作者从未提交的状态。这里在
@@ -64,6 +65,32 @@ export struct PlacementEdit {
 	bool operator==(const PlacementEdit&) const = default;
 };
 
+/**
+ * 一条 portal 增删改（复用 PlacementChangeKind）：Remove/Modify 校验 before，Add/Modify 写 after。
+ * Modify 不允许改 id（before.id == after.id），改 id = 先 Remove 再 Add。
+ */
+export struct PortalEdit {
+	PlacementChangeKind kind = PlacementChangeKind::Add;  ///< 变更种类
+	Portal before;  ///< Remove/Modify 的当前值（过期检查用）
+	Portal after;   ///< Add/Modify 的目标值
+
+	/** 逐字段相等。 */
+	bool operator==(const PortalEdit&) const = default;
+};
+
+/**
+ * 一条 link 增删改（复用 PlacementChangeKind）：Remove/Modify 校验 before，Add/Modify 写 after。
+ * link 无 id，before/after 按 canonical 键（端点 + 种类）整值匹配。
+ */
+export struct LinkEdit {
+	PlacementChangeKind kind = PlacementChangeKind::Add;  ///< 变更种类
+	CellLink before;  ///< Remove/Modify 的当前值（过期检查用）
+	CellLink after;   ///< Add/Modify 的目标值
+
+	/** 逐字段相等。 */
+	bool operator==(const LinkEdit&) const = default;
+};
+
 /** 基础风格编辑（P4）：整段可选 style 的 before/after；nullopt = 无该段（不覆盖）。 */
 export struct StyleEdit {
 	std::optional<CellMapStyle> before;  ///< apply 前期望值（过期检查）
@@ -73,14 +100,19 @@ export struct StyleEdit {
 	bool operator==(const StyleEdit&) const = default;
 };
 
-/** 一笔撤销命令：cells 同一格不得出现两次，placements 顺序即 apply 顺序。 */
+/** 一笔撤销命令：cells 同一格不得出现两次，placements/portals 顺序即 apply 顺序。 */
 export struct CellMapCommand {
 	std::vector<CellEdit> cells;            ///< 格子改值（同格至多一条）
 	std::vector<PlacementEdit> placements;  ///< 摆放增删改（顺序承重）
+	std::vector<PortalEdit> portals;        ///< portal 增删改（顺序承重）
+	std::vector<LinkEdit> links;            ///< link 增删改（顺序承重）
 	std::optional<StyleEdit> style;         ///< 基础风格覆盖（可选；整段替换/清空）
 
-	/** 空命令（三列都空）；apply/revert 是成功的空操作且不标脏。 */
-	[[nodiscard]] bool empty() const { return cells.empty() && placements.empty() && !style; }
+	/** 空命令（各列都空）；apply/revert 是成功的空操作且不标脏。 */
+	[[nodiscard]] bool empty() const {
+		return cells.empty() && placements.empty() && portals.empty() && links.empty()
+			&& !style;
+	}
 
 	/** 逐字段相等。 */
 	bool operator==(const CellMapCommand&) const = default;
@@ -224,6 +256,157 @@ std::optional<std::string> revertOnePlacement(CellMap& map, const PlacementEdit&
 	return std::nullopt;
 }
 
+/** 按 id 查 portal 下标（表按 id 升序，线性查对几百条足够）。 */
+std::optional<size_t> findPortal(const CellMap& map, uint32_t id) {
+	for (size_t i = 0; i < map.portals.size(); ++i) {
+		if (map.portals[i].id == id)
+			return i;
+	}
+	return std::nullopt;
+}
+
+/** 升序插入（表始终按 id 排，canonical 输出依赖它）。 */
+void insertPortalSorted(CellMap& map, const Portal& portal) {
+	size_t pos = map.portals.size();
+	for (size_t i = 0; i < map.portals.size(); ++i) {
+		if (map.portals[i].id > portal.id) {
+			pos = i;
+			break;
+		}
+	}
+	map.portals.insert(map.portals.begin() + pos, portal);
+}
+
+/** 应用一条 portal 编辑（Add/Remove/Modify 各自的前置条件与错串）。 */
+std::optional<std::string> applyOnePortal(CellMap& map, const PortalEdit& edit) {
+	if (edit.kind == PlacementChangeKind::Add) {
+		if (findPortal(map, edit.after.id))
+			return fmt::format("Add 失败：portal id={} 已存在", edit.after.id);
+		if (auto e = checkPortal(map, edit.after); !e)
+			return std::string{e.error()};
+		insertPortalSorted(map, edit.after);
+		return std::nullopt;
+	}
+	const std::optional<size_t> at = findPortal(map, edit.before.id);
+	if (!at)
+		return fmt::format("{} 失败：portal id={} 不存在",
+			edit.kind == PlacementChangeKind::Remove ? "Remove" : "Modify", edit.before.id);
+	if (!(map.portals[*at] == edit.before))
+		return fmt::format("{} 失败：portal id={} 当前值与 before 不一致",
+			edit.kind == PlacementChangeKind::Remove ? "Remove" : "Modify", edit.before.id);
+	if (edit.kind == PlacementChangeKind::Remove) {
+		map.portals.erase(map.portals.begin() + *at);
+		return std::nullopt;
+	}
+	if (edit.before.id != edit.after.id)
+		return fmt::format("Modify 失败：before.id={} != after.id={}",
+			edit.before.id, edit.after.id);
+	if (auto e = checkPortal(map, edit.after, edit.before.id); !e)
+		return std::string{e.error()};
+	map.portals[*at] = edit.after;
+	return std::nullopt;
+}
+
+/** 反序撤一条 portal 编辑（Add 撤销为删、Remove 撤销为加、Modify 还原 before）。 */
+std::optional<std::string> revertOnePortal(CellMap& map, const PortalEdit& edit) {
+	if (edit.kind == PlacementChangeKind::Add) {
+		const std::optional<size_t> at = findPortal(map, edit.after.id);
+		if (!at || !(map.portals[*at] == edit.after))
+			return fmt::format("revert Add 失败：portal id={} 不存在或内容与 after 不一致",
+				edit.after.id);
+		map.portals.erase(map.portals.begin() + *at);
+		return std::nullopt;
+	}
+	if (edit.kind == PlacementChangeKind::Remove) {
+		if (findPortal(map, edit.before.id))
+			return fmt::format("revert Remove 失败：portal id={} 已存在（应为空）",
+				edit.before.id);
+		if (auto e = checkPortal(map, edit.before); !e)
+			return std::string{e.error()};
+		insertPortalSorted(map, edit.before);
+		return std::nullopt;
+	}
+	const std::optional<size_t> at = findPortal(map, edit.after.id);
+	if (!at || !(map.portals[*at] == edit.after))
+		return fmt::format("revert Modify 失败：portal id={} 当前值与 after 不一致",
+			edit.after.id);
+	map.portals[*at] = edit.before;
+	return std::nullopt;
+}
+
+/** 按 canonical 键（端点 + 种类）查 link 下标。 */
+std::optional<size_t> findLink(const CellMap& map, const CellLink& link) {
+	for (size_t i = 0; i < map.links.size(); ++i) {
+		if (map.links[i] == link)
+			return i;
+	}
+	return std::nullopt;
+}
+
+/** 按 canonical 升序插入 link（表始终有序，写出与校验依赖它）。 */
+void insertLinkSorted(CellMap& map, const CellLink& link) {
+	size_t pos = map.links.size();
+	for (size_t i = 0; i < map.links.size(); ++i) {
+		if (canonicalLinkLess(link, map.links[i])) {
+			pos = i;
+			break;
+		}
+	}
+	map.links.insert(map.links.begin() + pos, link);
+}
+
+/** 应用一条 link 编辑（Add/Remove/Modify 各自的前置条件与错串）。 */
+std::optional<std::string> applyOneLink(CellMap& map, const LinkEdit& edit) {
+	if (edit.kind == PlacementChangeKind::Add) {
+		if (findLink(map, edit.after))
+			return std::string{"Add 失败：link 已存在"};
+		if (auto e = checkLink(map, edit.after); !e)
+			return std::string{e.error()};
+		insertLinkSorted(map, edit.after);
+		return std::nullopt;
+	}
+	const std::optional<size_t> at = findLink(map, edit.before);
+	if (!at)
+		return fmt::format("{} 失败：link 不存在",
+			edit.kind == PlacementChangeKind::Remove ? "Remove" : "Modify");
+	if (edit.kind == PlacementChangeKind::Remove) {
+		map.links.erase(map.links.begin() + *at);
+		return std::nullopt;
+	}
+	if (auto e = checkLink(map, edit.after, edit.before); !e)
+		return std::string{e.error()};
+	map.links.erase(map.links.begin() + *at);
+	insertLinkSorted(map, edit.after);
+	return std::nullopt;
+}
+
+/** 反序撤一条 link 编辑（Add 撤销为删、Remove 撤销为加、Modify 还原 before）。 */
+std::optional<std::string> revertOneLink(CellMap& map, const LinkEdit& edit) {
+	if (edit.kind == PlacementChangeKind::Add) {
+		const std::optional<size_t> at = findLink(map, edit.after);
+		if (!at)
+			return std::string{"revert Add 失败：link 不存在"};
+		map.links.erase(map.links.begin() + *at);
+		return std::nullopt;
+	}
+	if (edit.kind == PlacementChangeKind::Remove) {
+		if (findLink(map, edit.before))
+			return std::string{"revert Remove 失败：link 已存在（应为空）"};
+		if (auto e = checkLink(map, edit.before); !e)
+			return std::string{e.error()};
+		insertLinkSorted(map, edit.before);
+		return std::nullopt;
+	}
+	const std::optional<size_t> at = findLink(map, edit.after);
+	if (!at)
+		return std::string{"revert Modify 失败：当前 link 与 after 不一致"};
+	map.links.erase(map.links.begin() + *at);
+	if (auto e = checkLink(map, edit.before); !e)
+		return std::string{e.error()};
+	insertLinkSorted(map, edit.before);
+	return std::nullopt;
+}
+
 /** 按反序写回 cell 的 old*（写前校验当前值 == new*）。 */
 std::optional<std::string> revertOneCell(CellMap& map, const CellEdit& edit) {
 	if (edit.cell >= map.cellCount())
@@ -252,7 +435,7 @@ std::optional<std::string> revertOneCell(CellMap& map, const CellEdit& edit) {
 	return std::nullopt;
 }
 
-/** 标脏：cell 格 + 摆放 before/after 足迹；id=0 的默认 Placement 不代表真实足迹。 */
+/** 标脏：cell 格 + 摆放 before/after 足迹；portal/link 不是几何、不标块。 */
 void markDirty(ChunkDirtySet* dirty, const CellMapCommand& cmd, uint32_t width) {
 	if (!dirty)
 		return;
@@ -290,6 +473,27 @@ std::optional<std::string> revertOneStyle(CellMap& map, const StyleEdit& edit) {
 	return std::nullopt;
 }
 
+/** 顺序应用一组编辑；第一条失败即返回其错误（只在工作副本上跑）。 */
+template <typename Edit, typename Apply>
+std::optional<std::string> applyAll(CellMap& map, const std::vector<Edit>& edits, Apply apply) {
+	for (const Edit& edit : edits) {
+		if (auto e = apply(map, edit); e)
+			return e;
+	}
+	return std::nullopt;
+}
+
+/** 反序撤销一组编辑；第一条失败即返回其错误。 */
+template <typename Edit, typename Revert>
+std::optional<std::string> revertAll(CellMap& map, const std::vector<Edit>& edits,
+	Revert revert) {
+	for (auto it = edits.rbegin(); it != edits.rend(); ++it) {
+		if (auto e = revert(map, *it); e)
+			return e;
+	}
+	return std::nullopt;
+}
+
 /** 在工作副本上跑完步骤、重建派生列，成功后一次性提交（失败不留半份修改）。 */
 std::optional<std::string> commit(CellMap& map, CellMap& working) {
 	auto rebuilt = rebuildPlacementColumn(working);
@@ -301,7 +505,7 @@ std::optional<std::string> commit(CellMap& map, CellMap& working) {
 
 }  // namespace
 
-/** 应用一笔命令：先写 cells、再按序应用 placement 编辑；失败时 map 逐字段不变。 */
+/** 应用一笔命令：先写 cells、再按序应用 placement/portal 编辑；失败时 map 逐字段不变。 */
 export std::expected<void, std::string> applyCommand(CellMap& map,
 	const CellMapCommand& cmd, ChunkDirtySet* dirty = nullptr) {
 	if (cmd.empty())
@@ -309,14 +513,14 @@ export std::expected<void, std::string> applyCommand(CellMap& map,
 	if (auto e = checkDuplicateCells(cmd); e)
 		return std::unexpected(std::move(*e));
 	CellMap working = map;
-	for (const CellEdit& edit : cmd.cells) {
-		if (auto e = applyOneCell(working, edit); e)
-			return std::unexpected(std::move(*e));
-	}
-	for (const PlacementEdit& edit : cmd.placements) {
-		if (auto e = applyOnePlacement(working, edit); e)
-			return std::unexpected(std::move(*e));
-	}
+	if (auto e = applyAll(working, cmd.cells, applyOneCell); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = applyAll(working, cmd.placements, applyOnePlacement); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = applyAll(working, cmd.portals, applyOnePortal); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = applyAll(working, cmd.links, applyOneLink); e)
+		return std::unexpected(std::move(*e));
 	if (cmd.style)
 		if (auto e = applyOneStyle(working, *cmd.style); e)
 			return std::unexpected(std::move(*e));
@@ -326,7 +530,7 @@ export std::expected<void, std::string> applyCommand(CellMap& map,
 	return {};
 }
 
-/** 撤销一笔命令：反序撤 placements、再反序写回 cells；失败时 map 逐字段不变。 */
+/** 撤销一笔命令：反序撤 link/portal/placements、再反序写回 cells；失败时 map 逐字段不变。 */
 export std::expected<void, std::string> revertCommand(CellMap& map,
 	const CellMapCommand& cmd, ChunkDirtySet* dirty = nullptr) {
 	if (cmd.empty())
@@ -334,14 +538,14 @@ export std::expected<void, std::string> revertCommand(CellMap& map,
 	if (auto e = checkDuplicateCells(cmd); e)
 		return std::unexpected(std::move(*e));
 	CellMap working = map;
-	for (auto it = cmd.placements.rbegin(); it != cmd.placements.rend(); ++it) {
-		if (auto e = revertOnePlacement(working, *it); e)
-			return std::unexpected(std::move(*e));
-	}
-	for (auto it = cmd.cells.rbegin(); it != cmd.cells.rend(); ++it) {
-		if (auto e = revertOneCell(working, *it); e)
-			return std::unexpected(std::move(*e));
-	}
+	if (auto e = revertAll(working, cmd.links, revertOneLink); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = revertAll(working, cmd.portals, revertOnePortal); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = revertAll(working, cmd.placements, revertOnePlacement); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = revertAll(working, cmd.cells, revertOneCell); e)
+		return std::unexpected(std::move(*e));
 	if (cmd.style)
 		if (auto e = revertOneStyle(working, *cmd.style); e)
 			return std::unexpected(std::move(*e));

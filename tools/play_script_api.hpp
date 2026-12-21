@@ -87,9 +87,26 @@ void hero_height(PlayScriptContext& ctx);
 /// @return Vec3 | nil, Err
 void chest_position(PlayScriptContext& ctx);
 
-/// 宝箱摆放 id（脚本日志点名用）。
+/// 宝箱摆放 id（脚本日志点名用；无宝箱 = 0）。
 /// @return number
 void chest_placement_id(PlayScriptContext& ctx);
+
+/// 同层、射程内最近的 portal id（无 = 0；射程 = portal.radius_m）。
+/// @return number
+void portal_near(PlayScriptContext& ctx, double x, double z, std::int64_t level);
+
+/// 请求切到 portal 的目标场景/出生机位（写玩法激活车道；由帧边界 scene_host 执行）。
+/// @return true | nil, Err
+void request_portal(PlayScriptContext& ctx, double id);
+
+/// 射程内最近带脚本摆放 id（无 = 0；E 交互选目标用）。
+/// @return number
+void nearest_scripted_placement(PlayScriptContext& ctx, double x, double z, double range);
+
+/// 把事件分发给 placement 绑定的实体脚本（on_<event>；失败返回 scriptError）。
+/// @ffi string:external-id 事件名（v1: interact）
+/// @return true | nil, Err
+void entity_event(PlayScriptContext& ctx, std::string_view event, double placement_id);
 
 /// 写主角位姿 = translate(x,y,z) * rotateY(yaw) * scale(装配期尺度)。尺度不在参数里：
 /// 它是 scene.lua/池子的装配期事实。

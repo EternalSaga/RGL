@@ -106,6 +106,24 @@ export enum class EditorCommandKind : uint8_t {
 	Redo,          ///< 重做
 	Save,          ///< 规范化 doc 原子保存到项目文件（不算 doc 编辑；刷新脏位）
 	SetStyle,      ///< P4：设置/清除 doc 的基础风格覆盖（必须经 submitStyle 带载荷入队）
+	SetPlacementScript, ///< 设置/清除选中摆放的每实体脚本绑定（payload.placementId/placementScript）
+	AddPortal,     ///< 新增门/楼梯口 portal（payload.portal）
+	UpdatePortal,  ///< 修改已有 portal（payload.portal）
+	RemovePortal,  ///< 删除 portal（payload.portalId）
+	AddLink,       ///< 新增层间连接（payload.link）
+	RemoveLink,    ///< 删除层间连接（payload.link 全字段匹配）
+	SetCamera,     ///< 设置/清除 doc 的摄像机覆盖（payload.camera；nullopt = 清除）
+	ConvertSceneAsset, ///< 场景实体 → Placement（payload.convertAsset + convertConfirmed）
+};
+
+/** 一条可转换的场景实体（装配期池槽的原始位姿；面板列表/转换用）。 */
+export struct EditorSceneEntityEntry {
+	uint32_t asset = 0;            ///< 逻辑资产 id
+	uint32_t slot = 0;             ///< 该 asset 池槽下标（0 起）
+	std::string label;             ///< 展示名（asset 名 + 槽号）
+	std::array<double, 3> position{0.0, 0.0, 0.0};  ///< 装配期世界中心
+	double yawDeg = 0.0;           ///< 装配期绕 Y 朝向（度）
+	std::array<double, 3> scale{1.0, 1.0, 1.0};     ///< 装配期尺度
 };
 
 /** 一条已入队的命令：`sequence` 由协议在提交时分配（拒绝原因归因用，单调递增）。 */
@@ -114,6 +132,19 @@ export struct EditorCommand {
 	uint64_t sequence = 0;                              ///< 提交序号（协议分配）
 	/// SetStyle 载荷：有值 = 写入该风格覆盖；nullopt = 清除覆盖（回到场景档/资产默认）。
 	std::optional<CellMapStyle> style;
+	/// SetPlacementScript 载荷：目标摆放 id + 脚本路径（nullopt = 清除绑定）。
+	uint32_t placementId = 0;
+	std::optional<std::string> placementScript;
+	/// AddPortal/UpdatePortal 载荷（RemovePortal 用 portalId）。
+	std::optional<Portal> portal;
+	std::optional<uint32_t> portalId;
+	/// AddLink/RemoveLink 载荷。
+	std::optional<CellLink> link;
+	/// SetCamera 载荷：有值 = 写入覆盖；nullopt = 清除覆盖。
+	std::optional<CellMapCameraOverride> camera;
+	/// ConvertSceneAsset 载荷：资产 id + 是否已确认显著吸附偏差。
+	uint32_t convertAsset = 0;
+	bool convertConfirmed = false;
 };
 
 /** 一次拒绝/失败的结构化归因（code 机器可判，detail 给人看）。 */
@@ -134,9 +165,19 @@ export struct EditorPublish {
 	int32_t selectedCellX = -1;   ///< 选中足迹最小角 x；无选中 = -1
 	int32_t selectedCellZ = -1;   ///< 选中足迹最小角 z；无选中 = -1
 	int32_t selectedLevel = 0;    ///< 选中摆放层；无选中 = 0
+	uint16_t selectedWidth = 0;   ///< 选中摆放 w（局部轴）
+	uint16_t selectedDepth = 0;   ///< 选中摆放 d（局部轴）
+	uint16_t selectedYaw = 0;     ///< 选中摆放 yaw（0/90/180/270）
 	std::string statusLine;      ///< 状态行（引擎内部状态的投影）
 	/// P4：当前 doc 的基础风格覆盖（nullopt = 不覆盖）；面板据此回显控件。
 	std::optional<CellMapStyle> style;
+	/// 选中摆放的脚本路径（空 = 未绑定）。
+	std::string selectedScript;
+	/// 当前 doc 的 portals/links 摘要（面板/工具回显；按 canonical 序）。
+	std::vector<Portal> portals;
+	std::vector<CellLink> links;
+	/// 已在 doc 里有 placement 的 asset id（升序；场景实体列表据此标记已转换）。
+	std::vector<uint32_t> convertedAssets;
 };
 
 /**
@@ -158,7 +199,17 @@ export struct EditorObservation {
 	int32_t selectedCellX = -1;      ///< 选中足迹最小角 x
 	int32_t selectedCellZ = -1;      ///< 选中足迹最小角 z
 	int32_t selectedLevel = 0;       ///< 选中层
+	uint16_t selectedWidth = 0;      ///< 选中摆放 w
+	uint16_t selectedDepth = 0;      ///< 选中摆放 d
+	uint16_t selectedYaw = 0;        ///< 选中摆放 yaw
 	std::optional<CellMapStyle> style;  ///< P4 当前 doc 的基础风格覆盖（nullopt = 不覆盖）
+	std::string selectedScript;      ///< 选中摆放的脚本路径（空 = 未绑定）
+	std::vector<Portal> portals;     ///< 当前 doc 的 portals（canonical 序）
+	std::vector<CellLink> links;     ///< 当前 doc 的 links（canonical 序）
+	std::vector<std::string> availableScripts;  ///< 配置目录 data/scripts/*.lua 列表（相对路径）
+	std::string scriptsDir;          ///< 实体脚本目录（配置目录/data/scripts；面板新建/打开用）
+	std::vector<EditorSceneEntityEntry> sceneEntities;  ///< 可转换场景实体目录（装配期原始位姿）
+	std::vector<uint32_t> convertedAssets;  ///< 已有 placement 的 asset id（升序；列表标记已转换）
 	// ── 运行期场景（编辑器"打开场景档 / 卸载场景"车道；引擎侧 SceneHost 发布）──
 	uint64_t sceneRequestId = 0;     ///< 最近一次完成处理的场景请求号（0 = 尚无）
 	SceneHostPhase scenePhase = SceneHostPhase::Unloaded;  ///< 场景宿主相位
@@ -223,6 +274,22 @@ export class EditorProtocol {
 	 * @return accepted=false 时 reason 点名空 style/队列已满
 	 */
 	SubmitResult submitStyle(std::optional<CellMapStyle> style);
+	/** 提交设置/清除摆放脚本绑定（payload 走有序 FIFO）。 */
+	SubmitResult submitPlacementScript(uint32_t placementId, std::optional<std::string> script);
+	/** 提交新增 portal（id=0 由会话自动分配）。 */
+	SubmitResult submitAddPortal(Portal portal);
+	/** 提交修改已有 portal（按 id 定位，before 由会话取当前值）。 */
+	SubmitResult submitUpdatePortal(Portal portal);
+	/** 提交删除 portal（按 id）。 */
+	SubmitResult submitRemovePortal(uint32_t portalId);
+	/** 提交新增层间连接。 */
+	SubmitResult submitAddLink(CellLink link);
+	/** 提交删除层间连接（全字段匹配）。 */
+	SubmitResult submitRemoveLink(CellLink link);
+	/** 提交设置/清除 doc 摄像机覆盖（nullopt = 清除）。 */
+	SubmitResult submitCamera(std::optional<CellMapCameraOverride> camera);
+	/** 提交场景实体 → Placement 转换（asset 整组；confirmed=false 时显著吸附偏差要求二次确认）。 */
+	SubmitResult submitConvertSceneAsset(uint32_t asset, bool confirmed);
 	/**
 	 * 提交一条外壳模式命令（进入试玩 / 停止试玩 / 返回编辑器；有序 FIFO，容量 8）。
 	 * wx 线程调用；引擎线程由 `main:mode` 的模式宿主在帧边界取走。
@@ -283,6 +350,10 @@ export class EditorProtocol {
 	void publish(EditorPublish update);
 	/** 发布资产表（装配/池建好后一次；revision 自增）。 */
 	void publishAssets(std::vector<EditorAssetEntry> assets);
+	/** 发布可用实体脚本列表（相对配置目录的 data/scripts/ 下的 .lua；装配/面板刷新用）。 */
+	void publishScripts(std::vector<std::string> scripts, std::string scriptsDir);
+	/** 发布可转换场景实体目录（装配期池槽原始位姿；一次）。 */
+	void publishSceneEntities(std::vector<EditorSceneEntityEntry> entries);
 	/** @return 最新观测的完整副本（wx 线程读；字段来自同一版） */
 	[[nodiscard]] EditorObservation observation() const;
 	/** @return 资产表副本（驱动放置预检查用） */

@@ -42,6 +42,8 @@ import camera;              // Camera（投影隐藏槽位时取本帧主相机�
 import frame_hooks;         // postCamera 帧槽（相机后、renderlist 前投影隐藏槽位）
 import frame_time;          // FrameTime（PostCameraHook 回调签名）
 import mesh_cell_map;       // CellMap / CellMapStyle
+import control_dispatch;    // ControlDispatcher / ControlRequest（相机覆盖经控制收敛）
+import :mode;               // ModeHost（有外壳时的 dispatcher）
 import environment;         // Environment（P6 环境重载上下文）
 import env_cube_reload;     // reloadEnvCubeMapHdr（P6）
 import vk_device;           // DeviceContext（waitIdle / 上传）
@@ -81,6 +83,8 @@ struct CellStyleBaseline {
 	uint32_t envHdrSize = 2048;
 	glm::dvec3 roomCenter{0.0, 0.0, 0.0};
 	SceneVisibilityPolicy cutawayPolicy;  ///< 场景档/默认基线剖视策略（style 缺省字段回这里）
+	FollowCameraState followBaseline;     ///< 场景档基线跟随 rig（style.camera 缺省回这里）
+	CameraMode cameraModeBaseline = CameraMode::Fps;  ///< 场景档/相机基线模式
 };
 
 /** registry ctx 里的适配层状态（分区私有；只有本分区读写）。 */
@@ -244,6 +248,86 @@ SceneVisibilityPolicy visibilityPolicyForStyle(const CellMapStyle& style,
 	return baseline;
 }
 
+/** 覆盖 mode 字符串 → CameraMode（未知值返回 nullopt）。 */
+std::optional<CameraMode> parseCameraMode(const std::optional<std::string>& mode) {
+	if (!mode)
+		return std::nullopt;
+	if (*mode == "fps")
+		return CameraMode::Fps;
+	if (*mode == "trackball")
+		return CameraMode::Trackball;
+	return std::nullopt;
+}
+
+/** 基线跟随状态 + style.camera.follow 覆盖 → 目标 FollowCameraState。 */
+FollowCameraState followStateWithOverride(const FollowCameraState& base,
+	const CellMapFollowCamera* follow) {
+	FollowCameraState out = base;
+	if (follow == nullptr)
+		return out;
+	if (follow->enabled)
+		out.enabled = *follow->enabled;
+	if (follow->height)
+		out.rig.height = *follow->height;
+	if (follow->distance)
+		out.rig.distance = *follow->distance;
+	if (follow->yaw)
+		out.rig.yaw = static_cast<float>(*follow->yaw);
+	if (follow->pitch)
+		out.rig.pitch = static_cast<float>(*follow->pitch);
+	if (follow->rotate)
+		out.rig.rotate = *follow->rotate;
+	return out;
+}
+
+/** 写 Camera.mode 前过 dispatcher（有 ModeHost 时）；被拒返回可读原因。 */
+std::optional<std::string> dispatchCameraMode(entt::registry& registry, CameraMode desired) {
+	const auto* host = registry.ctx().find<std::shared_ptr<ModeHost>>();
+	if (host == nullptr || *host == nullptr)
+		return std::nullopt;
+	ControlRequest request;
+	request.source = ControlSource::EditorControl;
+	request.target = ControlTarget::CameraView;
+	request.owner = ControlOwner{ControlMode::Editor, "editor.camera_override"};
+	request.continuity = ControlContinuity::Snapshot;
+	request.droppable = true;
+	request.channel = "camera.mode";
+	request.importance = 100;
+	const auto routed = (*host)->dispatcher().dispatch(request, desired);
+	if (routed)
+		return std::nullopt;
+	if (auto* logger = RLLogger::getInstance())
+		logger->warn("cell_style: camera.mode 覆盖被拒绝：{}", routed.error().reason);
+	return fmt::format("camera.mode 覆盖被拒绝：{}", routed.error().reason);
+}
+
+/**
+ * 把 CellMap style.camera 的覆盖投影到运行期（基线 → 覆盖）：更新 FollowCameraState ctx；
+ * 模式写 Camera.mode 前过 ControlDispatcher（有 ModeHost 时），被拒/被 Drop 不写并记原因。
+ * @return 可读归因（空 = 没有 camera 覆盖）
+ */
+std::string applyCameraOverride(entt::registry& registry, const CellStyleBaseline& baseline,
+	const CellMapCameraOverride* override) {
+	const CellMapFollowCamera* follow = override != nullptr && override->follow
+		? &*override->follow : nullptr;
+	FollowCameraState desired = followStateWithOverride(baseline.followBaseline, follow);
+	assignCtx<FollowCameraState>(registry, desired);
+	Camera* camera = registry.ctx().find<Camera>();
+	if (camera == nullptr)
+		return {};
+	const CameraMode desiredMode = (override != nullptr
+		&& parseCameraMode(override->mode).has_value())
+		? *parseCameraMode(override->mode) : baseline.cameraModeBaseline;
+	if (camera->mode != desiredMode) {
+		if (const auto refusal = dispatchCameraMode(registry, desiredMode))
+			return *refusal;
+		camera->mode = desiredMode;
+	}
+	if (desired.enabled && desired.rig.rotate)
+		camera->yaw = desired.rig.yaw;
+	return override != nullptr ? std::string{"camera"} : std::string{};
+}
+
 /** 构造一行风格应用归因（hot 字段 / 环境来源同步结果 / 主光缺失警告）。 */
 std::string styleDetail(const CellMapStyle& style, const std::string& envNote,
 	bool pressedLight) {
@@ -260,6 +344,7 @@ std::string styleDetail(const CellMapStyle& style, const std::string& envNote,
 	if (style.aoStrength) add("ao.strength");
 	if (style.cutawayEnabled || style.cutawayAuto || style.cutawayHiddenGroups)
 		add("cutaway");
+	if (style.camera) add("camera");
 	std::string detail = applied.empty()
 		? std::string{"仅声明环境来源（hot 字段无覆盖）"}
 		: fmt::format("已应用 hot 字段 {}", applied);
@@ -291,6 +376,10 @@ export void captureCellStyleBaseline(entt::registry& registry, const SceneConfig
 	state.baseline.roomCenter = computeRoomCenter(registry, assets);
 	state.baseline.cutawayPolicy = cutawayPolicyFrom(scene.cutaway.enabled,
 		scene.cutaway.autoRule, scene.cutaway.hiddenGroups, state.baseline.roomCenter);
+	if (const auto* follow = registry.ctx().find<FollowCameraState>())
+		state.baseline.followBaseline = *follow;
+	if (const auto* camera = registry.ctx().find<Camera>())
+		state.baseline.cameraModeBaseline = camera->mode;
 	state.currentEnvHdr = state.baseline.envHdr;
 	state.currentEnvHdrSize = state.baseline.envHdrSize;
 	state.hadStyle = false;
@@ -376,12 +465,64 @@ export void installCellStyleVisibilityProjection(entt::registry& registry) {
 		}};
 }
 
+namespace {
+
+/** 清除 style 覆盖：所有受控字段回基线（剖视/相机/环境源同步）。 */
+void clearStyleOverrides(entt::registry& registry, CellStyleState& state,
+	CellStyleApplyResult& result) {
+	auto& env = registry.ctx().get<SceneEnv>();
+	env.exposure = state.baseline.exposure;
+	env.aoStrength = state.baseline.aoStrength;
+	env.intensity = state.baseline.envIntensity;
+	restoreLightBaseline(registry, state.baseline);
+	const std::string envNote = syncEnvSource(state, registry, state.baseline.envHdr,
+		state.baseline.envHdrSize, result.needsReload);
+	assignCtx<SceneVisibilityPolicy>(registry, state.baseline.cutawayPolicy);
+	const std::string cameraNote = applyCameraOverride(registry, state.baseline, nullptr);
+	state.hadStyle = false;
+	result.detail = "基础风格已清除（恢复场景档/资产默认）";
+	if (!envNote.empty())
+		result.detail += "；" + envNote;
+	if (!cameraNote.empty())
+		result.detail += "；相机覆盖已恢复基线";
+}
+
+/** 基线 → 在场字段覆盖（hot 字段/环境源/剖视/相机）。 */
+void applyStyleOverrides(entt::registry& registry, CellStyleState& state,
+	const CellMapStyle& style, CellStyleApplyResult& result) {
+	auto& env = registry.ctx().get<SceneEnv>();
+	env.exposure = state.baseline.exposure;
+	env.aoStrength = state.baseline.aoStrength;
+	env.intensity = state.baseline.envIntensity;
+	restoreLightBaseline(registry, state.baseline);
+	if (style.exposure)
+		env.exposure = static_cast<float>(*style.exposure);
+	if (style.aoStrength)
+		env.aoStrength = static_cast<float>(*style.aoStrength);
+	if (style.environmentIntensity)
+		env.intensity = static_cast<float>(*style.environmentIntensity);
+	bool pressedLight = false;
+	if (Light* light = primaryLight(registry)) {
+		applyLightFields(*light, style);
+		pressedLight = true;
+	}
+	const std::string envNote = syncEnvSource(state, registry,
+		style.environmentHdr.value_or(state.baseline.envHdr),
+		style.environmentHdrSize.value_or(state.baseline.envHdrSize), result.needsReload);
+	assignCtx<SceneVisibilityPolicy>(registry,
+		visibilityPolicyForStyle(style, state.baseline.cutawayPolicy, state.baseline.roomCenter));
+	result.detail = styleDetail(style, envNote, pressedLight);
+	const std::string cameraNote = applyCameraOverride(registry, state.baseline,
+		style.camera ? &*style.camera : nullptr);
+	if (!cameraNote.empty())
+		result.detail += "；" + cameraNote;
+}
+
+}  // namespace
+
 /**
  * 应用一份 CellMap 的基础风格（幂等；doc.style 缺省/清除 = 回到基线）。
- *
- * 每次应用按“基线 → 覆盖在场字段”重建，避免 `patchStyle` 删字段后旧值残留。hot 字段
- * 立即写进 SceneEnv / 主 Light 实体 / SceneVisibilityPolicy；环境来源切换在 P6 走
- * `syncEnvSource`（成功原子替换；失败保留旧环境 + needsReload 归因）。
+ * 每次应用按“基线 → 覆盖在场字段”重建，避免 `patchStyle` 删字段后旧值残留。
  * @param registry 场景 registry
  * @param map 刚解析的 CellMap（读 map.style）
  * @return 应用结果（ok / needsReload / detail）
@@ -396,51 +537,13 @@ export CellStyleApplyResult applyCellMapStyle(entt::registry& registry, const Ce
 		assignCtx<CellStyleState>(registry, std::move(fallback));
 		state = registry.ctx().find<CellStyleState>();
 	}
-	auto& env = registry.ctx().get<SceneEnv>();
-	SceneVisibilityPolicy policy = state->baseline.cutawayPolicy;
 	if (!map.style) {
-		if (state->hadStyle) {
-			// 清除覆盖：所有受控字段回基线（剖视回场景档 cutaway 基线），环境源回基线来源（必要时重载）。
-			env.exposure = state->baseline.exposure;
-			env.aoStrength = state->baseline.aoStrength;
-			env.intensity = state->baseline.envIntensity;
-			restoreLightBaseline(registry, state->baseline);
-			const std::string envNote = syncEnvSource(*state, registry,
-				state->baseline.envHdr, state->baseline.envHdrSize, result.needsReload);
-			assignCtx<SceneVisibilityPolicy>(registry, std::move(policy));
-			state->hadStyle = false;
-			result.detail = "基础风格已清除（恢复场景档/资产默认）";
-			if (!envNote.empty())
-				result.detail += "；" + envNote;
-		}
+		if (state->hadStyle)
+			clearStyleOverrides(registry, *state, result);
 		return result;
 	}
-	const CellMapStyle& style = *map.style;
 	state->hadStyle = true;
-	// 基线 → 覆盖（缺省字段不覆盖 = 保持基线；避免上次 style 的旧值残留）。
-	env.exposure = state->baseline.exposure;
-	env.aoStrength = state->baseline.aoStrength;
-	env.intensity = state->baseline.envIntensity;
-	restoreLightBaseline(registry, state->baseline);
-	if (style.exposure)
-		env.exposure = static_cast<float>(*style.exposure);
-	if (style.aoStrength)
-		env.aoStrength = static_cast<float>(*style.aoStrength);
-	if (style.environmentIntensity)
-		env.intensity = static_cast<float>(*style.environmentIntensity);
-	bool pressedLight = false;
-	if (Light* light = primaryLight(registry)) {
-		applyLightFields(*light, style);
-		pressedLight = true;
-	}
-	const std::string desiredHdr = style.environmentHdr.value_or(state->baseline.envHdr);
-	const uint32_t desiredSize = style.environmentHdrSize.value_or(state->baseline.envHdrSize);
-	const std::string envNote = syncEnvSource(*state, registry, desiredHdr, desiredSize,
-		result.needsReload);
-	policy = visibilityPolicyForStyle(style, state->baseline.cutawayPolicy,
-		state->baseline.roomCenter);
-	assignCtx<SceneVisibilityPolicy>(registry, std::move(policy));
-	result.detail = styleDetail(style, envNote, pressedLight);
+	applyStyleOverrides(registry, *state, *map.style, result);
 	if (auto* logger = RLLogger::getInstance()) {
 		if (result.needsReload)
 			logger->warn("cell_style: {}", result.detail);

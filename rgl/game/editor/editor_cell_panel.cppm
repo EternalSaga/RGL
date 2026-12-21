@@ -27,6 +27,8 @@ export module editor_cell_panel;
 
 import rlstd;
 import editor_protocol;  // 意图 / 命令 / 观测（面板唯一的跨线程面）
+import runtime_scene;    // SceneHostPhase
+import editor_cell_panel_extra;  // 扩展区（场景/脚本/Portal/Link/摄像机/场景实体转换）
 import control_dispatch; // ControlMode（观测里的当前模式，按钮启用/禁用按它）
 import mode_stack;       // ShellModeCommand（外壳模式命令）
 import rllogger;
@@ -69,7 +71,18 @@ enum : int {
 	kCellAsset, kCellRotate, kCellScaleUp, kCellScaleDown, kCellFit,
 	kCellLevelUp, kCellLevelDown, kCellDelete, kCellUndo, kCellRedo, kCellSave,
 	kCellFollow, kCellStartPlaytest, kCellStopPlaytest, kCellReturnEditor,
+
 };
+
+/** 观测里的场景相位 → 可读名。 */
+const char* phaseName(SceneHostPhase phase) {
+	switch (phase) {
+		case SceneHostPhase::Unloaded: return "未加载";
+		case SceneHostPhase::Loaded: return "已加载";
+		case SceneHostPhase::Failed: return "失败";
+	}
+	return "?";
+}
 
 /** 工具单选顺序 = 面板只暴露的两个工具；其余 EditorTool 一律不出现在这里。 */
 constexpr EditorTool kCellTools[] = {EditorTool::Select, EditorTool::Place};
@@ -95,6 +108,7 @@ struct CellMapPanel::Impl {
 	wxButton* startPlaytest = nullptr;
 	wxButton* stopPlaytest = nullptr;
 	wxButton* returnEditor = nullptr;
+	CellPanelExtra extra;
 	std::vector<wxButton*> commandButtons;  ///< 编辑命令按钮（含保存；试玩下整组禁用）
 	// 下拉内容的本地缓存：size + 首条 label 判变，避免每 150ms 重建（选择会丢）。
 	size_t assetCount = 0;
@@ -264,6 +278,8 @@ struct CellMapPanel::Impl {
 
 		buildCommandButtons(parent, root, protocol);
 
+		extra.build(parent, root, protocol);
+
 		follow = std::make_unique<wxCheckBox>(parent, kCellFollow,
 			wxString::FromUTF8("相机跟随选中摆放")).release();
 		follow->SetValue(protocol.intents().followSelected);
@@ -307,6 +323,7 @@ void CellMapPanel::refresh(EditorProtocol& protocol) {
 	const EditorObservation observation = protocol.observation();
 	const EditorIntents intents = protocol.intents();
 	impl->syncAssets(observation.assets, intents.placeAsset);
+	impl->extra.refresh(observation, observation.mode == ControlMode::Editor);
 	// 当前模式（异步刷新最多落后 150ms；真正提交仍由模式宿主裁决，按钮只是先手提示）。
 	const bool editing = observation.mode == ControlMode::Editor;
 	std::string text = Impl::engineLine(observation.engineState);
@@ -315,6 +332,12 @@ void CellMapPanel::refresh(EditorProtocol& protocol) {
 		observation.docGeneration, observation.dirty ? "有未保存更改" : "已保存",
 		observation.undoDepth, observation.redoDepth);
 	text += Impl::selectionLine(observation);
+	if (!observation.selectedScript.empty())
+		text += fmt::format("选中脚本：{}\n", observation.selectedScript);
+	text += fmt::format("场景：{}（{}，gen {}）{}\n",
+		observation.activeScene.empty() ? "<无>" : observation.activeScene,
+		phaseName(observation.scenePhase), observation.sceneGeneration,
+		observation.sceneError.empty() ? std::string{} : " 错误：" + observation.sceneError);
 	if (!observation.statusLine.empty())
 		text += "\n" + observation.statusLine;
 	if (!impl->localStatus.empty())

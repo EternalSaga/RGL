@@ -42,6 +42,7 @@ module;
 export module play_script;
 
 import rlstd;
+import runtime_scene;  // SceneActivationMailbox / SceneLoadRequest（request_portal 落点）
 import scene_context;   // AnimationState（写状态原语的落点）
 import mesh_cell_map;   // CellMap（查询原语的只读数据源；本模块持它的 shared_ptr）
 import frame_time;      // FrameTime（on_frame 的类型化实参）
@@ -76,8 +77,8 @@ export struct PlayProbeInput {
  */
 export struct PlayRequest {
 	std::string script;       ///< 控制器 Lua 路径（CWD 相对，同 physics.script）
-	uint32_t heroAsset = 0;   ///< 主角池的 asset id
-	uint32_t chestAsset = 0;  ///< 宝箱池的 asset id（doc 里的摆放也用它查）
+	uint32_t heroAsset = 0;   ///< 主角池的 asset id（必填）
+	uint32_t chestAsset = 0;  ///< 宝箱池的 asset id（可选；0 = 本场景没有宝箱）
 };
 
 /**
@@ -88,10 +89,11 @@ export struct PlayRequest {
 export struct PlayTargets {
 	std::shared_ptr<const CellMap> map;  ///< 装配期整图快照（只读）
 	entt::entity hero = entt::null;      ///< 主角 primitive（主角池的首槽）
-	entt::entity chest = entt::null;     ///< 宝箱 primitive（宝箱池的首槽）
+	entt::entity chest = entt::null;     ///< 宝箱 primitive（宝箱池的首槽；可空 = 本场景无宝箱）
 	double heroHeight = 0.0;             ///< 主角视觉全高（米；半高由脚本自己除，规则在脚本侧）
-	double chestId = 0.0;                ///< 宝箱摆放 id（脚本日志点名用）
+	double chestId = 0.0;                ///< 宝箱摆放 id（脚本日志点名用；0 = 无宝箱）
 	glm::dvec3 heroScale{1.0};           ///< 装配期尺度（scene.lua 的 scale；脚本只给位置与朝向）
+	std::shared_ptr<SceneActivationMailbox> mailbox;  ///< 玩法侧场景激活车道（空 = request_portal 失败）
 };
 
 /**
@@ -166,6 +168,9 @@ export class PlayScript {
 
 	/** @return 最近一次成功装载的脚本路径（空 = 从未装载）。 */
 	[[nodiscard]] std::string_view path() const;
+
+	/** @return 主角 primitive（未装载 / 无主角 = entt::null；跟随相机目标源用）。 */
+	[[nodiscard]] entt::entity heroEntity() const;
 
 	/**
 	 * 脚本可见 FFI 契约清单（JSON；`State::dump_contract` 的现量输出）。

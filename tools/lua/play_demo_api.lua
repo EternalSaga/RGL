@@ -68,6 +68,27 @@ function chest_position() end
 function chest_placement_id() end
 
 ---@param x number
+---@param z number
+---@param level number
+---@return number
+function portal_near(x, z, level) end
+
+---@param id number
+---@return true|nil ok, Err|nil err
+function request_portal(id) end
+
+---@param x number
+---@param z number
+---@param range number
+---@return number
+function nearest_scripted_placement(x, z, range) end
+
+---@param event string
+---@param placement_id number
+---@return true|nil ok, Err|nil err
+function entity_event(event, placement_id) end
+
+---@param x number
 ---@param y number
 ---@param z number
 ---@param yaw number

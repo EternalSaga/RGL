@@ -236,6 +236,7 @@ class SceneProbe {
 struct SceneIntentSource {
 	std::shared_ptr<EditorProtocol> protocol;
 	std::shared_ptr<EditorUiLink> ui;
+	std::shared_ptr<SceneActivationMailbox> mailbox;  ///< 玩法/脚本侧车道（可空）
 	SceneProbe probe;
 
 	/** 推进一拍（只有探针有拍）。 */
@@ -246,8 +247,13 @@ struct SceneIntentSource {
 			if (auto intent = protocol->takeSceneActivation())
 				return intent;
 		auto intent = probe.take();
+		const bool fromProbe = intent.has_value();
+		if (!intent && mailbox)
+			intent = mailbox->take();
 		if (intent) {
-			const bool stale = probe.tookStaleSource();
+			// 探针/玩法车道的 expectedSource 按**执行时快照**填（staleSource 步故意填错，
+			// 激励 scene.stale_source 拒绝路径）。
+			const bool stale = fromProbe && probe.tookStaleSource();
 			const std::string scene = stale ? std::string("stale.source") : now.activeScene;
 			const uint64_t generation = stale ? now.generation + 100 : now.generation;
 			if (intent->isLoad()) {
@@ -336,7 +342,7 @@ std::expected<PreparedScene, std::string> prepareSceneLoad(const SceneLoadReques
 		return std::unexpected(*error);
 	if (auto error = validateSceneFiles(*scene))
 		return std::unexpected(*error);
-	if (auto error = precheckCellMapDoc())
+	if (auto error = precheckCellMapDoc(scene->cellMapPath))
 		return std::unexpected(*error);
 	StartupConfigs configs = globals;
 	configs.scene = std::move(*scene);
@@ -364,7 +370,7 @@ class SceneHost {
 		const EngineLaunchOptions& options)
 	: instance(instance), device(device), swapchain(swapchain), resources(resources),
 	  globals(globals), pre(pre), options(options),
-	  source{options.editorProtocol, options.editorUi, SceneProbe(probeSpec())} {}
+	  source{options.editorProtocol, options.editorUi, mailbox, SceneProbe(probeSpec())} {}
 
 	/** 宿主主循环：初始场景 → 换场/卸载/退出直到 AppExit / 外壳停止 / 探针 quit / 错误。 */
 	int run() {
@@ -402,6 +408,7 @@ class SceneHost {
 			.device = device,
 			.swapchain = swapchain,
 			.resources = resources,
+			.sceneMailbox = mailbox,
 			.frameBoundaryLeave = [this] { return frameBoundary(); },
 			.onSceneReady = [this, announce] { sceneReady(announce); },
 		};
@@ -455,6 +462,10 @@ class SceneHost {
 			rejectScene(stale->code + ": " + stale->detail);
 			return false;
 		}
+		if (auto dirty = dirtyDocRefusal()) {
+			rejectScene(std::move(*dirty));
+			return false;
+		}
 		if (state.pending()->isLoad()) {
 			auto next = prepareSceneLoad(state.pending()->load, globals);
 			if (!next) {
@@ -481,6 +492,15 @@ class SceneHost {
 		if (auto* logger = RLLogger::getInstance())
 			logger->info("scene: 加载 '{}' 完成（request={} generation={}）",
 				label.empty() ? "<default>" : label, requestId, state.snapshot().generation);
+	}
+
+	/** 编辑器协议在场且当前 doc 有未保存更改：拒绝换场（SceneHost 不替编辑器保存/回滚）。 */
+	std::optional<std::string> dirtyDocRefusal() const {
+		if (!options.editorProtocol)
+			return std::nullopt;
+		if (options.editorProtocol->observation().dirty)
+			return std::string{"scene.dirty_doc: 当前 CellMap doc 有未保存更改，请先保存再切换场景"};
+		return std::nullopt;
 	}
 
 	/** 校验失败：清待处理意图、旧场景继续、记录并发布原因。 */
@@ -520,6 +540,10 @@ class SceneHost {
 				rejectScene(stale->code + ": " + stale->detail);
 				continue;
 			}
+			if (auto dirty = dirtyDocRefusal()) {
+				rejectScene(std::move(*dirty));
+				continue;
+			}
 			if (!state.pending()->isLoad()) {  // 空场景上的卸载 = 幂等兑现
 				static_cast<void>(state.acceptPending());
 				static_cast<void>(state.commitUnloaded());
@@ -544,6 +568,7 @@ class SceneHost {
 	const StartupConfigs& globals;
 	const PreWindow& pre;
 	const EngineLaunchOptions& options;
+	std::shared_ptr<SceneActivationMailbox> mailbox = std::make_shared<SceneActivationMailbox>();
 	SceneIntentSource source;
 	RuntimeSceneState state;
 	std::optional<PreparedScene> prepared;

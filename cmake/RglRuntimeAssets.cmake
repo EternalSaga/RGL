@@ -158,7 +158,10 @@ add_custom_target(copy_physics_script ALL DEPENDS ${PHYSICS_SCRIPT_OUTPUTS})
 # 🔴 缺文件 = 配置点名要跑控制器却打不开 ⟹ `main:play` warn + 不接线（画面退回静态 doc 态），
 # 与 physics 那条同一口径：不做"静默画成没有试玩"的降级。
 set(PLAY_SCRIPT_SOURCES
-    "${PROJECT_SOURCE_DIR}/rgl/data/scripts/play_demo.lua")
+    "${PROJECT_SOURCE_DIR}/rgl/data/scripts/play_demo.lua"
+    "${PROJECT_SOURCE_DIR}/rgl/data/scripts/play_interior_ground.lua"
+    "${PROJECT_SOURCE_DIR}/rgl/data/scripts/play_interior_upper.lua"
+    "${PROJECT_SOURCE_DIR}/rgl/data/scripts/play_village_exterior.lua")
 rgl_copy_files(PLAY_SCRIPT_OUTPUTS data/scripts ${PLAY_SCRIPT_SOURCES})
 add_custom_target(copy_play_script ALL DEPENDS ${PLAY_SCRIPT_OUTPUTS})
 

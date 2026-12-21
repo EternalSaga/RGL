@@ -9,6 +9,7 @@ import rlstd;
 import rllogger;
 import input_types;  // InputActions / ActionValue（相机只认动作，不再认识任何 SDL 键码）
 import coordinate_rebase;  // 批 4 第二刀：toRelative 的点版重载（view 的 eye/target 减渲染原点）
+import control_dispatch;  // 跟随相机的 ControlRequest/ControlOwner（控制收敛，不再是第二套相机权威）
 
 namespace RGL {
 
@@ -549,6 +550,171 @@ export void applyCameraFollow(Camera& camera, const CameraFollowTarget& follow, 
 }
 
 /**
+ * 跟随相机 rig（固定高度跟随策略的参数；设计稿 docs/编辑器场景切换与实体脚本_plan.md §2.6）。
+ *
+ * 这是**姿态更新策略**，不是第二个相机权威，也不是新的 `CameraMode`：模式仍是
+ * fps / trackball 两档（`Camera::mode` 本模块不改），rig 只决定 position/target/朝向怎么写。
+ * 与 `applyCameraFollow`（刚体平移）的分工：那条是"相机与目标同步平移、朝向不动"的通用
+ * 跟随；这条是"相机相对目标保持固定高度/水平半径"的机位重算（楼梯换层时 y 随目标走）。
+ *
+ * 约定（判据 = tests/test_camera_follow.cppm 的 rig 组）：
+ * - `height`：相机在跟随点**正上方**的固定垂直偏移（米）。每帧
+ *   `position.y = point.y + height`（一次加法、不累积）⟹ 目标水平移动或上下楼时高度差不变。
+ * - `distance`：水平半径（米，≥ 0）。`yaw = 0` 时相机在目标的 +z 侧、看向 −z
+ *   （与 `Camera` 的 yaw=0 约定一致：position = point + (sin yaw·d, h, cos yaw·d)）。
+ * - `yaw`：绕目标的基准方位角（弧度）。`rotate = false` 时相机 yaw 每帧**钉死**在它；
+ *   `rotate = true` 时它是入档基准，**当前**方位角存在 `Camera::yaw` 里（进入跟随前由控制器
+ *   写入 rig.yaw），look_x 的增量逐帧累加进去（见 applyCameraFollowRig）。
+ * - `pitch`：额外仰角偏移（弧度），叠加在几何俯角 `−atan2(height, distance)` 上。
+ *   0 = 视线精确落在跟随点上；非 0 = target 沿视线放在同一距离处（"forward 指向 target"
+ *   仍是构造性不变量，只是它不再是跟随点本身）。
+ * - `rotate`：是否消费 `look_x`。false = **完全不读** actions（不抢键，输入归别的 owner）；
+ *   true = 只吃 look_x 转 yaw，look_y 不参与（固定高度 ⟹ 输入不许改高度/俯仰）。
+ * - `rotateSensitivity`：look_x 每单位转多少弧度（与 fps/trackball 的 rad/px 同量纲）。
+ */
+export struct CameraFollowRig {
+	double height = 2.0;              ///< 固定垂直偏移（米，相机在跟随点上方）
+	double distance = 4.0;            ///< 水平半径（米，≥ 0）
+	float yaw = 0.0f;                 ///< 绕目标的基准方位角（rad；yaw=0 在 +z 侧看 −z）
+	float pitch = 0.0f;               ///< 额外仰角偏移（rad，0 = 精确看向跟随点）
+	bool rotate = false;             ///< 是否消费 look_x（false = 不抢键）
+	float rotateSensitivity = 0.004f; ///< look_x 每单位转多少弧度（rad / look_x 单位）
+};
+
+/** 跟随 rig 一次应用的结果（`applied=false` 时相机逐位未动）。 */
+export enum class FollowRigStatus : uint8_t {
+	Updated,       ///< 机位已按 rig 重算
+	NoTarget,      ///< `CameraFollowTarget::valid = false`（无目标：保持当前机位）
+	InvalidTarget, ///< 目标有效但点是 NaN/Inf（不拿坏点写相机）
+	InvalidRig,    ///< rig 字段非有限 / distance < 0 / sensitivity < 0
+	Dropped,       ///< 合法请求但本帧被策略丢弃（目前 = dt 非法）；原因必非空
+};
+
+/**
+ * 一次 rig 应用的结果：状态 + 是否写了相机 + 可读原因。
+ * 非 `Updated` 的 reason 必非空（Drop 绝不静默）；`Updated` 的 reason 是短说明。
+ */
+export struct FollowRigResult {
+	FollowRigStatus status = FollowRigStatus::NoTarget;
+	bool applied = false;
+	std::string reason;
+};
+
+/**
+ * 本 rig 是否声明消费 look 动作（= `rotate`）。控制器据此决定要不要向 dispatcher
+ * claim look 通道：false 时**不声明**，输入归当前模式的其他 owner（不抢键）。
+ * @param rig 跟随 rig
+ * @return true = 消费 look_x
+ */
+export [[nodiscard]] bool followRigConsumesLook(const CameraFollowRig& rig) {
+	return rig.rotate;
+}
+
+/**
+ * 固定高度跟随的姿态更新（纯函数；设计稿 §2.6）。
+ *
+ * 几何（全部在 double 域，`point` 是绝对层）：
+ * - `position = point + (sin(yaw)·distance, height, cos(yaw)·distance)`；
+ * - `yaw`：`rotate = false` → 恰为 `rig.yaw`；`rotate = true` → 在 `Camera::yaw`（当前方位）
+ *   上累加 `−look_x·rotateSensitivity` 并归一化（与 fps 拖拽同号：右看 = yaw 减）；
+ * - `pitch = clamp(−atan2(height, distance) + rig.pitch, ±kPitchLimit)`；
+ * - `target = point`（pitch 偏移为 0 时；否则沿视线取同一距离处的点）；
+ * - `up = 世界 up`，`mode` 不动。
+ *
+ * `height` 是每帧一次加法（不累积、不吃 smoothing）⟹ 高度差是 rig 的常数，不是收敛值。
+ * `CameraFollowTarget::smoothing` 在这里**刻意不参与**：平滑会让高度差在过渡期偏离；
+ * 需要平滑的刚体跟随走 `applyCameraFollow`。
+ *
+ * 失败一律**不写相机**（逐位不动，绝不跳到原点）：
+ * `valid=false` → `NoTarget`；点非有限 → `InvalidTarget`；rig 非法 → `InvalidRig`；
+ * `dt` 为负/非有限 → `Dropped`（合法请求被丢弃，原因可读）。
+ * @param camera 读写 position/target/yaw/pitch/up（mode 不动）
+ * @param target 跟随目标（世界点 + valid；smoothing 不参与）
+ * @param rig 跟随 rig 参数
+ * @param actions 本帧动作（rotate=false 时完全不读；nullptr = 无输入）
+ * @param dt 帧间隔（秒；只做合法性检查，姿态是目标的纯函数）
+ * @return 状态 + 是否写入 + 原因
+ */
+export FollowRigResult applyCameraFollowRig(Camera& camera, const CameraFollowTarget& target,
+	const CameraFollowRig& rig, const InputActions* actions, float dt) {
+	if (!target.valid)
+		return {FollowRigStatus::NoTarget, false,
+			"no follow target (CameraFollowTarget.valid = false): camera left untouched"};
+	if (!std::isfinite(target.point.x) || !std::isfinite(target.point.y)
+		|| !std::isfinite(target.point.z))
+		return {FollowRigStatus::InvalidTarget, false,
+			"follow target point is not finite (NaN/Inf): camera left untouched"};
+	if (!std::isfinite(rig.height) || !std::isfinite(rig.distance) || rig.distance < 0.0
+		|| !std::isfinite(rig.yaw) || !std::isfinite(rig.pitch)
+		|| !std::isfinite(rig.rotateSensitivity) || rig.rotateSensitivity < 0.0f)
+		return {FollowRigStatus::InvalidRig, false,
+			"follow rig invalid (non-finite field, distance < 0 or sensitivity < 0): "
+			"camera left untouched"};
+	if (!(dt >= 0.0f) || !std::isfinite(dt))
+		return {FollowRigStatus::Dropped, false,
+			"frame interval dt is negative or non-finite: follow pose update dropped"};
+
+	// rotate=false：连 actions 都不读（不抢键）；rotate=true：只有 look_x 进 yaw。
+	float lookX = 0.0f;
+	if (followRigConsumesLook(rig) && actions != nullptr) {
+		lookX = actions->get("look_x").value;
+		if (!std::isfinite(lookX))
+			lookX = 0.0f;  // 坏输入不产生 NaN 机位
+	}
+	// 方位角：false 支**逐位**钉在基准（不经过归一化）；true 支在当前位置上累加并归一化
+	//（atan2(sin, cos) 值域 (−π, π]，避免长期旋转让 float 有效位耗尽）。
+	camera.yaw = rig.rotate
+		? std::atan2(std::sin(camera.yaw - lookX * rig.rotateSensitivity),
+			std::cos(camera.yaw - lookX * rig.rotateSensitivity))
+		: rig.yaw;
+	// 几何俯角：height 正 = 向下看；pitch 字段是额外仰角偏移，钳到与交互路径同一上限。
+	camera.pitch = std::clamp(-static_cast<float>(std::atan2(rig.height, rig.distance)) + rig.pitch,
+		-kPitchLimit, kPitchLimit);
+	camera.up = glm::vec3{0.0f, 1.0f, 0.0f};
+	const double yaw = static_cast<double>(camera.yaw);
+	camera.position = target.point + glm::dvec3(std::sin(yaw) * rig.distance, rig.height,
+		std::cos(yaw) * rig.distance);
+	// target：pitch 偏移为 0 时**就是**跟随点（绝对层直接赋值 ⟹ 高度差可精确断言）；
+	// 非 0 时沿视线取同一距离处的点，保证「cameraForward 指向 target」仍然成立。
+	camera.target = target.point;
+	if (rig.pitch != 0.0f)
+		camera.target = camera.position
+			+ glm::dvec3(cameraForward(camera)) * glm::length(target.point - camera.position);
+	return {FollowRigStatus::Updated, true, "updated: fixed-height follow pose written"};
+}
+
+/** 跟随相机在 dispatcher 里的 owner（试玩模式；id 与 controller_registry 的条目语义对应）。 */
+export constexpr ControlOwner kFollowCameraOwner{ControlMode::Playtest, "field.follow_camera"};
+/** 跟随相机的域内重要度：低于游戏设计相机（剧情/规则），高于调试观察。 */
+export constexpr int kFollowCameraImportance = 10;
+/** 跟随相机写的目标域通道（与游戏设计相机同通道 ⟹ 才会互相裁决）。 */
+export constexpr std::string_view kFollowCameraChannel = "camera.view";
+
+/**
+ * 跟随相机的 dispatcher 请求（纯函数；设计稿 §2.6 的控制收敛入口）。
+ *
+ * 来源 = `GameDesign`（试玩玩法），目标 = `CameraView`，owner = 跟随控制器，
+ * 连续性 = `Level`（每帧姿态更新）、`droppable = true`（连续量允许被高优先级遮挡）。
+ * 重要度低于游戏设计相机 ⟹ 剧情/规则相机在场时跟随更新被 `Drop` 并记原因（不是静默）。
+ * @param rotate true = 本帧随 orbit 采样（带合并键：同帧多次采样只留最新 revision）；
+ *        false = 纯姿态更新（不带合并键）
+ * @return 待 dispatcher 裁决的请求
+ */
+export ControlRequest followCameraRequest(bool rotate) {
+	ControlRequest request;
+	request.source = ControlSource::GameDesign;
+	request.target = ControlTarget::CameraView;
+	request.owner = kFollowCameraOwner;
+	request.continuity = ControlContinuity::Level;
+	request.droppable = true;
+	request.importance = kFollowCameraImportance;
+	request.channel = kFollowCameraChannel;
+	if (rotate)
+		request.coalesceKey = "camera.follow.orbit";
+	return request;
+}
+
+/**
  * 相机动作消费（纯函数；可脱离 registry 单测）：轨道/缩放/fps 平移/调试打印全走动作名。
  * `orbit` 按住才吃 look_x/look_y（冲量类：鼠标增量只在拖拽时消费，设计稿 §3）；
  * `debug_log_pose` 用 pressed 边沿；数值语义与原按键路径逐字相同。
@@ -662,6 +828,16 @@ void applyFrameDrivenMotion(Camera& camera) {
 }
 
 /**
+ * 跟随 rig 的输入动作门（registry ctx；模式宿主按当前模式写）：
+ * 试玩且启用跟随 rig 时 cameraSystem 不再消费 camera/orbit/look 动作（避免与跟随控制器抢键，
+ * 也避免 rotate=false 时 orbit 仍被 native.camera 消费）。编辑器模式下 active=false，视口相机照常。
+ */
+export struct FollowRigActionGate {
+	bool active = false;       ///< true = cameraSystem 跳过 applyCameraActions
+	bool consumeLook = false;  ///< true = 跟随 rig 自己消费 look_x（rotate=true）
+};
+
+/**
  * 相机 system（每帧一次，system 链首位：camera→origin→animation→bounds→projection→renderlist）：
  * 1) 读本帧 InputActions（只读；事件流由 eventSystem 每帧开头清一次，相机不再触碰）；
  * 2) 动作消费：orbit + look、zoom、fps 平移、debug_log_pose（applyCameraActions）；
@@ -676,7 +852,8 @@ export void cameraSystem(entt::registry& rg, float dt) {
 	const auto* actions = rg.ctx().find<InputActions>();
 	auto* logger = RLLogger::getInstance();
 
-	if (actions)
+	const auto* gate = rg.ctx().find<FollowRigActionGate>();
+	if (actions && (gate == nullptr || !gate->active))
 		applyCameraActions(camera, *actions, dt, logger);
 	if (const auto* follow = rg.ctx().find<CameraFollowTarget>())
 		applyCameraFollow(camera, *follow, dt);

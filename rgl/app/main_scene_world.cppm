@@ -59,6 +59,7 @@ import scene_context;
 import gpu_cull;  // Phase 7b：GPU culling 子系统（C3 候选表构建 + 构造，先于 Renderer）
 import vk_indirect_commands;  // Phase 7b：DGC 命令生成（NVIDIA 路，管线表定后条件构造）
 import material_types_generated;  // DrawArgs（push constant 尺寸契约检查）
+import runtime_scene;  // SceneActivationMailbox（持久层玩法激活车道）
 import camera;
 import camera_config;
 import editor_ui_link;  // EditorUiLink（引擎内部状态面；普通路径为空、零行为变化）
@@ -446,7 +447,10 @@ void logStartupBaseline(const Resources& res, const ShaderRegistry& registry,
 void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	const PreWindow& pre, const std::shared_ptr<EditorUiLink>& editorUi,
 	const std::shared_ptr<EditorProtocol>& editorProtocol,
-	const std::shared_ptr<ParamBridge>& paramBridge) {
+	const std::shared_ptr<ParamBridge>& paramBridge,
+	const std::shared_ptr<SceneActivationMailbox>& sceneMailbox) {
+	if (sceneMailbox)
+		registry.ctx().emplace<std::shared_ptr<SceneActivationMailbox>>(sceneMailbox);
 	// 窗口/应用状态（eventSystem 写）+ 每帧 system 的单例数据（context）：
 	// WindowExtent/AppExit（ecs.cppm）、SceneSpin/SceneBounds/ViewProjection（scene.cppm）、
 	// FrameDrawList（vkrenderer.cppm，渲染 system 产出、drawFrame 消费）
@@ -462,6 +466,28 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 		registry.ctx().emplace<std::shared_ptr<ParamBridge>>(paramBridge);
 	registry.ctx().emplace<AppExit>();
 	registry.ctx().emplace<Camera>(std::move(configs.camera.camera));
+	// 场景自己的 CellMap doc 路径（scene profile `cell_map` 键；缺省 data/cell_map.lua）：
+	// wireCellMapStartup / 保存 / 预检都从这一处读，不再写死单一路径。
+	registry.ctx().emplace<CellMapDocPath>(CellMapDocPath{configs.scene.cellMapPath});
+	// 跟随相机 rig 基线（场景档 camera.follow 给姿态参数；camera.lua 给 rotate/sensitivity）。
+	FollowCameraState followState;
+	followState.rig.rotate = configs.camera.followRotate;
+	followState.rig.rotateSensitivity = configs.camera.followSensitivity;
+	if (configs.scene.sceneCamera && configs.scene.sceneCamera->follow) {
+		const SceneCameraFollow& follow = *configs.scene.sceneCamera->follow;
+		followState.enabled = follow.enabled;
+		followState.rig.height = follow.height;
+		followState.rig.distance = follow.distance;
+		followState.rig.yaw = static_cast<float>(follow.yaw);
+		followState.rig.pitch = static_cast<float>(follow.pitch);
+	}
+	registry.ctx().emplace<FollowCameraState>(std::move(followState));
+	registry.ctx().emplace<FollowRigActionGate>();
+	if (auto* camera = registry.ctx().find<Camera>()) {
+		if (const auto* follow = registry.ctx().find<FollowCameraState>();
+			follow != nullptr && follow->enabled && follow->rig.rotate)
+			camera->yaw = follow->rig.yaw;
+	}
 	registry.ctx().emplace<InputFilter>();  // Phase 10 调试层输入先手过滤器（imgui 装配；缺省空 = 不过滤）
 	registry.ctx().emplace<DebugPanelState>();  // 面板跨帧 UI 态（材质选择器等，10.2c）
 	// 输入层（InputMap/InputSnapshot/InputActions/CameraFollowTarget/SdlInputDevice）
@@ -735,7 +761,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	// SsrTuning/WetTuning/RenderOrigin + 一批空 ctx）。为什么这段能搬、RAII 声明段不能搬
 	// → wireStartupContexts 注释。
 	wireStartupContexts(registry, configs, pre, options.editorUi, options.editorProtocol,
-		options.paramBridge);
+		options.paramBridge, io.sceneMailbox);
 
 	wireRenderExtentContext(registry, vkSwapchain);  // 渲染尺寸进 registry + 口径日志
 	// SceneData 服务（架构债务续账步骤 1：buffer/槽自 Resources 拆出，构造紧随内核）

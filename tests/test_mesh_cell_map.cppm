@@ -14,12 +14,14 @@ module;
  *  M1 `CellMap::index` 改成 `x*height+z`（转置）→ 「非方形索引」与「1500² 角点」红。
  *  M2 `fillPlacementColumn` 删掉重叠检测 → 「重叠点名两个 id 与格子」红。
  *  M3 `validatePlacementIds` 把重复 id 当升序通过 → 「重复 id」红。
- *  M4 `validateOnePlacement` 删掉 yaw/scale/door 任一检查 → 对应反向用例红。
+ *  M4 `validateOnePlacement` 删掉 yaw/scale/script 任一检查 → 对应反向用例红。
  *  M5 `validateLinks` 删掉 kind/自环/升序检查 → 对应反向用例红。
  *  M6 `validateDerived` 改成永远返回 nullopt → 「两份真相漂移」红。
  *  M7 `ChunkDirtySet::markRect` 用 `x/width` 而非 `(x+width-1)/width` → 「跨块足迹」红。
  *  M8 `makeCellMap` 把 placement 列填 0 而不是 kNoPlacement → 「派生列全空锚点」红。
  *  M9 `footprintOf` 不再交换 90/270 的 w/d → 「四 yaw 足迹」红。
+ *  M10 `checkPortal` 删掉 id/格/层/trigger/半径/场景/spawn/camera_mode 任一规则 → 对应反向用例红。
+ *  M11 `validateCellMap` 不查 portals 严格升序 → 「portals 未严格升序」红。
  *
  * ## 期望值出处
  * 索引 = z*width+x（设计文档 §2.1）；1500² 四列 = 3×2.25M×1 + 2.25M×2 = 11,250,000
@@ -48,6 +50,18 @@ CellMap validMap() {
 	const auto rebuilt = rebuildPlacementColumn(map);
 	REQUIRE(rebuilt.has_value());
 	return map;
+}
+
+/** 4×4 地图上一条字段全合法的 portal（格 (0,0) 层 0）。 */
+Portal validPortal() {
+	Portal p;
+	p.id = 1;
+	p.cellX = 0;
+	p.cellZ = 0;
+	p.level = 0;
+	p.radiusM = 1.5;
+	p.targetScene = "village_exterior";
+	return p;
 }
 
 /** 错误串必须含子串，且非空（防止空串误判为"有错误"）。 */
@@ -226,8 +240,8 @@ TEST_CASE("mesh_cell_map：validateCellMap 摆放反向（id/足迹/yaw/scale/do
 	bad.placements[0].scale = nanValue();
 	expectError(validateCellMap(bad), "scale");
 	bad = good;
-	bad.placements[0].doorCell = 99;
-	expectError(validateCellMap(bad), "door=99 越界");
+	bad.placements[0].script = "/abs/chest.lua";
+	expectError(validateCellMap(bad), "script");
 	bad = good;
 	Placement overlap = bad.placements[0];
 	overlap.id = 2;
@@ -262,6 +276,15 @@ TEST_CASE("mesh_cell_map：validateCellMap links 反向（越界/自环/坏 kind
 	earlier.toCell = 1;
 	bad.links.push_back(earlier);  // 0 < 1 却排在后面
 	expectError(validateCellMap(bad), "未按");
+	bad = good;
+	bad.links.push_back(bad.links[0]);  // 逐字段相同的重复
+	expectError(validateCellMap(bad), "重复");
+	// checkLink 单条规则（编辑层共用）：重复拒绝，ignore 自己后通过。
+	CellMap dup = good;
+	auto repeated = checkLink(dup, dup.links[0]);
+	REQUIRE(!repeated.has_value());
+	CHECK(repeated.error().find("重复") != std::string::npos);
+	CHECK(checkLink(dup, dup.links[0], dup.links[0]).has_value());
 }
 
 TEST_CASE("mesh_cell_map：ChunkDirtySet 1500² = 576 块与边界格号") {
@@ -373,6 +396,168 @@ TEST_CASE("mesh_cell_map：v2 CellMapStyle 校验（空段/范围/hdr_size/向�
 	CellMap mapBad = validMap();
 	mapBad.style = bad;
 	CHECK_FALSE(validateCellMap(mapBad).has_value());
+}
+
+TEST_CASE("mesh_cell_map：placement script 路径判据（合法根/子目录；非法各条点名）") {
+	CHECK_FALSE(checkPlacementScriptPath("data/scripts/chest.lua").has_value());
+	CHECK_FALSE(checkPlacementScriptPath("data/scripts/sub/chest.lua").has_value());
+	const auto bad = [](std::string_view path, std::string_view needle) {
+		const auto e = checkPlacementScriptPath(path);
+		REQUIRE(e.has_value());
+		CHECK(e->find(needle) != std::string::npos);
+	};
+	bad("", "不能为空");
+	bad("/data/scripts/chest.lua", "相对路径");
+	bad("data/scripts/../chest.lua", "'..'");
+	bad("scripts/chest.lua", "data/scripts/");
+	bad("data/scripts/chest.txt", ".lua");
+	bad("data/scripts\\chest.lua", "反斜杠");
+	bad("data/scripts//chest.lua", "空路径段");
+	bad("data/scripts/.lua", "文件名非空");
+	// checkPlacement 与 validateCellMap 都复用同一份判据（错误串带 placement id）。
+	const CellMap good = validMap();
+	Placement p = good.placements[0];
+	p.script = "not/root.lua";
+	auto checked = checkPlacement(good, p, p.id);
+	REQUIRE(!checked.has_value());
+	CHECK(checked.error().find("script") != std::string::npos);
+	CHECK(checked.error().find("id=1") != std::string::npos);
+	CellMap map = good;
+	map.placements[0].script = "data/scripts/chest.lua";
+	CHECK(validateCellMap(map).has_value());
+}
+
+TEST_CASE("mesh_cell_map：checkPortal 全字段反向（id/格/层/trigger/半径/场景/spawn/camera_mode）") {
+	const CellMap map = validMap();
+	const Portal good = validPortal();
+	REQUIRE(checkPortal(map, good).has_value());
+	const auto expectBad = [&map](const Portal& p, std::string_view needle) {
+		const auto checked = checkPortal(map, p);
+		REQUIRE(!checked.has_value());
+		CHECK(checked.error().find(needle) != std::string::npos);
+	};
+	Portal bad = good;
+	bad.id = 0;
+	expectBad(bad, "保留值");
+	bad = good;
+	bad.id = kNoPlacement;
+	expectBad(bad, "保留值");
+	bad = good;
+	bad.cellX = 9;
+	expectBad(bad, "越界");
+	bad = good;
+	bad.cellZ = 4;
+	expectBad(bad, "越界");
+	bad = good;
+	bad.level = 3;  // 该格 level[] = 0
+	expectBad(bad, "层号");
+	bad = good;
+	bad.trigger = "enter";
+	expectBad(bad, "trigger");
+	bad = good;
+	bad.radiusM = 0.0;
+	expectBad(bad, "radius_m");
+	bad = good;
+	bad.radiusM = nanValue();
+	expectBad(bad, "radius_m");
+	bad = good;
+	bad.targetScene.clear();
+	expectBad(bad, "target_scene");
+	bad = good;
+	bad.targetScene = "village/exterior";
+	expectBad(bad, "路径分隔符");
+	bad = good;
+	bad.targetScene = "..";
+	expectBad(bad, "'..'");
+	bad = good;
+	bad.targetScene = "two words";
+	expectBad(bad, "空白");
+	bad = good;
+	bad.spawn.position = std::array<double, 3>{0.0, nanValue(), 0.0};
+	expectBad(bad, "spawn");
+	bad = good;
+	bad.spawn.target = std::array<double, 3>{0.0, 1.0, std::numeric_limits<double>::infinity()};
+	expectBad(bad, "spawn");
+	bad = good;
+	bad.spawn.cameraMode = "orbit";
+	expectBad(bad, "camera_mode");
+	// ignoreId = Modify 时跳过自己；别的同 id 条目仍算重复。
+	CellMap with = map;
+	with.portals.push_back(good);
+	REQUIRE(!checkPortal(with, good).has_value());
+	CHECK(checkPortal(with, good, good.id).has_value());
+}
+
+TEST_CASE("mesh_cell_map：validateCellMap portals 严格升序（重复/乱序）与单条规则") {
+	CellMap map = validMap();
+	const Portal portal = validPortal();
+	map.portals.push_back(portal);
+	REQUIRE(validateCellMap(map).has_value());
+	map.portals.push_back(portal);  // 重复 id
+	expectError(validateCellMap(map), "未严格升序");
+	Portal lower = portal;
+	lower.id = 2;
+	map.portals = {lower, portal};  // 2 在前、1 在后
+	expectError(validateCellMap(map), "未严格升序");
+	map.portals = {portal};
+	map.portals[0].level = 5;
+	expectError(validateCellMap(map), "层号");
+}
+
+TEST_CASE("mesh_cell_map：style.camera 校验（空段/mode/空 follow/NaN/负距离/合法全字段）") {
+	CellMapStyle style;
+	style.camera = CellMapCameraOverride{};
+	CHECK(validateCellMapStyle(style)->find("camera") != std::string::npos);
+	CellMapCameraOverride camera;
+	camera.mode = "orbit";
+	style.camera = camera;
+	CHECK(validateCellMapStyle(style)->find("mode") != std::string::npos);
+	camera.mode = "fps";
+	camera.follow = CellMapFollowCamera{};
+	style.camera = camera;
+	CHECK(validateCellMapStyle(style)->find("follow") != std::string::npos);
+	CellMapFollowCamera follow;
+	follow.distance = -1.0;
+	camera.follow = follow;
+	style.camera = camera;
+	CHECK(validateCellMapStyle(style)->find("distance") != std::string::npos);
+	follow.distance = nanValue();
+	camera.follow = follow;
+	style.camera = camera;
+	CHECK(validateCellMapStyle(style)->find("有限") != std::string::npos);
+	follow = {};
+	follow.height = std::numeric_limits<double>::infinity();
+	camera.follow = follow;
+	style.camera = camera;
+	CHECK(validateCellMapStyle(style)->find("height") != std::string::npos);
+	follow = {};
+	follow.yaw = nanValue();
+	camera.follow = follow;
+	style.camera = camera;
+	CHECK(validateCellMapStyle(style)->find("yaw") != std::string::npos);
+	follow = {};
+	follow.pitch = nanValue();
+	camera.follow = follow;
+	style.camera = camera;
+	CHECK(validateCellMapStyle(style)->find("pitch") != std::string::npos);
+	// 合法全字段 + hasAny/相等（逐字段默认比较包含 camera）。
+	follow = {};
+	follow.enabled = true;
+	follow.height = 2.0;
+	follow.distance = 4.0;
+	follow.yaw = 0.5;
+	follow.pitch = -0.25;
+	follow.rotate = false;
+	camera.mode = "trackball";
+	camera.follow = follow;
+	style = {};
+	style.camera = camera;
+	CHECK(style.hasAny());
+	CHECK_FALSE(validateCellMapStyle(style).has_value());
+	CHECK(style == style);
+	CellMapStyle other = style;
+	other.camera->follow->height = 3.0;
+	CHECK_FALSE(style == other);
 }
 
 }  // namespace RGL

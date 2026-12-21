@@ -23,6 +23,7 @@ export module main:mode;
 
 import main;
 import rlstd;
+import camera;            // FollowRigActionGate / FollowCameraRig 状态（按模式写动作门）
 import control_dispatch;  // ControlMode / ControlDispatcher / ControlRequest
 import mode_stack;        // ModeStack / ShellModeCommand / applyShellMode / 模式谓词
 import editor_protocol;   // 外壳命令队列 + 整快照观测（模式字段）
@@ -64,9 +65,24 @@ export class ModeHost {
 		control.beginFrame();
 		while (std::optional<ShellModeCommand> command = protocol.takeShellCommand())
 			applyCommand(registry, protocol, *command);
+		syncFollowRigGate(registry);
 	}
 
   private:
+	/** 按当前模式与 FollowCameraState 写 cameraSystem 的动作门（试玩+跟随 rig 时 native.camera 让位）。 */
+	void syncFollowRigGate(entt::registry& registry) {
+		const auto* state = registry.ctx().find<FollowCameraState>();
+		FollowRigActionGate gate;
+		if (state != nullptr) {
+			gate.active = state->enabled && playControllerActive(mode());
+			gate.consumeLook = gate.active && state->rig.rotate;
+		}
+		if (auto* slot = registry.ctx().find<FollowRigActionGate>())
+			*slot = gate;
+		else
+			registry.ctx().emplace<FollowRigActionGate>(gate);
+	}
+
 	/**
 	 * 应用一条外壳命令：准入 → 可用性/栈变更 → 模式事实 → 清输入 → 丢弃运行态。
 	 * @param registry 场景 registry

@@ -52,6 +52,7 @@ export module test_play_script;
 
 import rlstd;
 import play_script;        // 被测宿主（PlayScript / PlayTargets / PlayRequest / PlayProbeInput）
+import runtime_scene;      // SceneActivationMailbox（request_portal 落点）
 import mesh_cell_map;      // CellMap / Placement
 import mesh_cell_map_io;   // readTerrainSource
 import mesh_terrain_io;    // parseTerrainSidecar / mergeTerrainDoc（用引擎自己的解析器读真 doc）
@@ -403,7 +404,7 @@ TEST_CASE("play_script：键盘与探针喂同一段 Lua（两条输入源汇成
 	CHECK(h2.chestClip() == "close");     // 第二次按下 = 翻回关（close 是"从开到关"）
 }
 
-TEST_CASE("play_script：契约清单是注册表现量（19 条 extern 的名字 / arity / context）") {
+TEST_CASE("play_script：契约清单是注册表现量（23 条 extern 的名字 / arity / context）") {
 	const nlohmann::json contract = nlohmann::json::parse(PlayScript::ffiContractJson());
 	REQUIRE(contract.contains("functions"));
 	struct Expected {
@@ -420,7 +421,9 @@ TEST_CASE("play_script：契约清单是注册表现量（19 条 extern 的名�
 		{"unit_meters", 0, true},          {"level_height", 0, true},
 		{"can_step", 4, true},             {"hero_position", 0, true},
 		{"hero_height", 0, true},          {"chest_position", 0, true},
-		{"chest_placement_id", 0, true},   {"set_hero_pose", 4, true},
+		{"chest_placement_id", 0, true},   {"portal_near", 3, true},
+		{"request_portal", 1, true},       {"nearest_scripted_placement", 3, true},
+		{"entity_event", 2, true},         {"set_hero_pose", 4, true},
 		{"set_hero_animation", 2, true},   {"set_chest_animation", 2, true},
 		{"emit_event", 1, true},           {"emit_event_at", 4, true},
 		{"log", 1, false},
@@ -452,6 +455,84 @@ TEST_CASE("play_script：契约清单是注册表现量（19 条 extern 的名�
 	}
 	CHECK(hasVec3);
 	CHECK(hasErr);
+}
+
+TEST_CASE("play_script：portal_near 按同层射程选最近 portal，request_portal 写玩法激活车道") {
+	Harness h;
+	CellMap withPortal = *h.map;
+	Portal portal;
+	portal.id = 7;
+	portal.cellX = static_cast<uint32_t>(kSpawnX);
+	portal.cellZ = static_cast<uint32_t>(kSpawnZ);
+	portal.level = 0;
+	portal.radiusM = 1.5;
+	portal.targetScene = "interior_ground";
+	portal.spawn.position = std::array<double, 3>{1.0, 2.0, 3.0};
+	portal.spawn.target = std::array<double, 3>{0.0, 1.0, -1.0};
+	portal.spawn.cameraMode = std::string{"fps"};
+	// 另一个不同层的 portal 更近也不该被 level=0 选中；距离外 portal 不选中。
+	Portal otherLevel = portal;
+	otherLevel.id = 8;
+	otherLevel.level = 1;
+	withPortal.portals.push_back(portal);
+	withPortal.portals.push_back(otherLevel);
+	auto mapPtr = std::make_shared<const CellMap>(std::move(withPortal));
+	h.targets.map = mapPtr;
+	auto mailbox = std::make_shared<SceneActivationMailbox>();
+	h.targets.mailbox = mailbox;
+
+	const std::string path =
+		(std::filesystem::temp_directory_path() / "rgl_play_portal_ffi.lua").string();
+	{
+		std::ofstream out(path);
+		out << R"lua(
+local function on_start()
+  local c = cell_center(16, 24)
+  set_hero_pose(c.x, c.y + hero_height() * 0.5, c.z, 0)
+end
+local function on_frame(frame, dt, step_index, frame_seconds, frame_driven)
+  local hero = hero_position()
+  if not hero then return end
+  local id0 = portal_near(hero.x, hero.z, 0)
+  local idWrongLevel = portal_near(hero.x, hero.z, 2)
+  if input_pressed("interact") and id0 ~= 0 and idWrongLevel == 0 then
+    local ok, err = request_portal(id0)
+    if not ok then log("request failed " .. tostring(err)) end
+  end
+end
+return { on_start = on_start, on_frame = on_frame }
+)lua";
+	}
+	std::string error;
+	REQUIRE_MESSAGE(h.script.load(path, h.rg, h.targets, error), error);
+	// 按下 E 前车道必须为空（阳性锚点）。
+	REQUIRE_FALSE(mailbox->hasPending());
+	h.press("interact");
+	h.frame(1);
+	h.release("interact");
+	const auto intent = mailbox->take();
+	REQUIRE(intent.has_value());
+	REQUIRE(intent->isLoad());
+	CHECK(intent->load.sceneProfile == "interior_ground");
+	REQUIRE(intent->load.spawn.position.has_value());
+	CHECK((*intent->load.spawn.position).x == doctest::Approx(1.0));
+	CHECK((*intent->load.spawn.position).y == doctest::Approx(2.0));
+	CHECK((*intent->load.spawn.position).z == doctest::Approx(3.0));
+	REQUIRE(intent->load.spawn.target.has_value());
+	CHECK((*intent->load.spawn.target).x == doctest::Approx(0.0));
+	CHECK((*intent->load.spawn.target).z == doctest::Approx(-1.0));
+	REQUIRE(intent->load.spawn.cameraMode.has_value());
+	CHECK(*intent->load.spawn.cameraMode == "fps");
+
+	// 反向：没有 mailbox 时 request_portal 失败且不崩溃（脚本只记日志，车道不产生请求）。
+	Harness noMailbox;
+	noMailbox.targets.map = mapPtr;
+	REQUIRE_MESSAGE(noMailbox.script.load(path, noMailbox.rg, noMailbox.targets, error), error);
+	noMailbox.press("interact");
+	noMailbox.frame(1);
+	noMailbox.release("interact");
+	CHECK_FALSE(mailbox->hasPending());
+	std::filesystem::remove(path);
 }
 
 TEST_CASE("play_script：装载失败的四条路径各自点名（不静默降级）") {
