@@ -3,14 +3,18 @@ module;
 #include <wx/wx.h>
 #include <wx/control.h>
 #include <wx/dcbuffer.h>
+#include <wx/dcgraph.h>   // wxGCDC：抗锯齿背景 + 高 DPI 位图绘制
+#include <wx/bmpbndl.h>   // wxBitmapBundle::FromSVG（nanosvg 光栅化，按 DPI 重采）
 #endif
+#include <fmt/format.h>
 /**
  * editor_glyph_button —— 编辑器侧栏的自绘小图标按钮（rleditor / game/editor，wx 实现）。
  *
  * ## 为什么自绘
  * 侧栏不应被一排带文字的大按钮挤满：模式切换（试玩/停止/返回）与高频编辑命令用
- * 22×22 线性图标 + hover 高亮 + tooltip 说明即可。不引外部图片资源，图标用 wxDC
- * 现画（圆/线/箭头/方块），无 wx 构建时退化为空实现（满足每模块可编译的登记门）。
+ * 24×24 线性图标 + hover 高亮 + tooltip 说明即可。不引外部图片资源，图标以 SVG 字符串
+ * 内嵌在源码里，经 `wxBitmapBundle::FromSVG` 按窗口 DPI 着色/光栅化（矢量源，高 DPI 不糊）；
+ * 背景用 `wxGCDC` 抗锯齿绘制。无 wx 构建时退化为空实现（满足每模块可编译的登记门）。
  *
  * 控件归 wx 父窗口所有（由父 sizer 管理生命周期）；接口只暴露 `wxWindow*` 与
  * `EditorGlyph`，调用方不依赖具体控件类。
@@ -60,8 +64,83 @@ export wxWindow* createEditorGlyphButton(wxWindow* parent, int id, EditorGlyph g
 namespace RGL {
 namespace {
 
-constexpr int kGlyphButtonW = 34;
-constexpr int kGlyphButtonH = 30;
+constexpr int kGlyphButtonW = 36;
+constexpr int kGlyphButtonH = 32;
+constexpr int kIconSize = 24;
+
+/**
+ * 图标 SVG 源（viewBox 24×24 线性图标；`{}` 占位符 = 墨色，启用/禁用各渲一份 bundle）。
+ * 每个图标独立可辨：旋转=环形箭头，缩放=框+外扩/内收箭头，层=地面+上/下箭头，
+ * 删除=垃圾桶，撤销/重做=左右弯箭头，保存=软盘。不依赖外部资源，也不使用
+ * text/CSS/filter/mask 等 nanosvg 不支持的 SVG 特性。
+ */
+std::string glyphSvg(EditorGlyph glyph, const char* ink) {
+	const char* body = "";
+	switch (glyph) {
+		case EditorGlyph::Play:
+			body = "<path d=\"M8 5.2 18.6 12 8 18.8Z\" fill=\"{}\" stroke=\"{}\" "
+				"stroke-width=\"1.4\" stroke-linejoin=\"round\"/>";
+			break;
+		case EditorGlyph::Stop:
+			body = "<rect x=\"6.2\" y=\"6.2\" width=\"11.6\" height=\"11.6\" rx=\"1.8\" "
+				"fill=\"{}\" stroke=\"none\"/>";
+			break;
+		case EditorGlyph::Return:
+			body = "<path d=\"M14 4h5v16h-5\"/><path d=\"M13 12H4\"/>"
+				"<path d=\"M8 8l-4 4 4 4\"/>";
+			break;
+		case EditorGlyph::Rotate:
+			body = "<path d=\"M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8\"/>"
+				"<path d=\"M21 3v5h-5\"/>";
+			break;
+		case EditorGlyph::ScaleUp:
+			body = "<rect x=\"3.5\" y=\"10.5\" width=\"10\" height=\"10\" rx=\"1.5\"/>"
+				"<path d=\"M11 13l9-9\"/><path d=\"M14.5 4H20v5.5\"/>";
+			break;
+		case EditorGlyph::ScaleDown:
+			body = "<rect x=\"3.5\" y=\"10.5\" width=\"10\" height=\"10\" rx=\"1.5\"/>"
+				"<path d=\"M20 4l-9 9\"/><path d=\"M16 13h-5V8\"/>";
+			break;
+		case EditorGlyph::Fit:
+			body = "<path d=\"M8 3H5a2 2 0 0 0-2 2v3\"/>"
+				"<path d=\"M21 8V5a2 2 0 0 0-2-2h-3\"/>"
+				"<path d=\"M3 16v3a2 2 0 0 0 2 2h3\"/>"
+				"<path d=\"M16 21h3a2 2 0 0 0 2-2v-3\"/>"
+				"<rect x=\"8\" y=\"8\" width=\"8\" height=\"8\" rx=\"1.2\"/>";
+			break;
+		case EditorGlyph::LevelUp:
+			body = "<path d=\"M4 20h16\"/><path d=\"M12 16V4\"/>"
+				"<path d=\"M7 9l5-5 5 5\"/>";
+			break;
+		case EditorGlyph::LevelDown:
+			body = "<path d=\"M4 20h16\"/><path d=\"M12 4v12\"/>"
+				"<path d=\"M7 11l5 5 5-5\"/>";
+			break;
+		case EditorGlyph::Delete:
+			body = "<path d=\"M3 6h18\"/>"
+				"<path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/>"
+				"<path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/>"
+				"<path d=\"M10 11v6\"/><path d=\"M14 11v6\"/>";
+			break;
+		case EditorGlyph::Undo:
+			body = "<path d=\"M9 14 4 9l5-5\"/>"
+				"<path d=\"M4 9h10.5a5.5 5.5 0 0 1 0 11H11\"/>";
+			break;
+		case EditorGlyph::Redo:
+			body = "<path d=\"m15 14 5-5-5-5\"/>"
+				"<path d=\"M20 9H9.5a5.5 5.5 0 0 0 0 11H13\"/>";
+			break;
+		case EditorGlyph::Save:
+			body = "<path d=\"M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z\"/>"
+				"<path d=\"M17 21v-8H7v8\"/><path d=\"M7 3v5h8\"/>";
+			break;
+	}
+	return fmt::format(
+		"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" "
+		"viewBox=\"0 0 24 24\"><g fill=\"none\" stroke=\"{}\" stroke-width=\"1.8\" "
+		"stroke-linecap=\"round\" stroke-linejoin=\"round\">{}</g></svg>",
+		ink, fmt::vformat(body, fmt::make_format_args(ink, ink)));
+}
 
 /** 自绘图标按钮：轻量 wxControl，不依赖原生按钮样式与位图资源。 */
 class GlyphButton final : public wxControl {
@@ -69,9 +148,15 @@ class GlyphButton final : public wxControl {
 	/** 构造自绘图标按钮并绑定鼠标悬停/点击事件。 */
 	GlyphButton(wxWindow* parent, int id, EditorGlyph glyph, std::function<void()> onClick)
 		: wxControl(parent, id, wxDefaultPosition, wxSize(kGlyphButtonW, kGlyphButtonH),
-			wxBORDER_NONE), glyphKind(glyph), action(std::move(onClick)) {
+			wxBORDER_NONE), action(std::move(onClick)) {
 		SetBackgroundStyle(wxBG_STYLE_PAINT);
 		SetMinSize(wxSize(kGlyphButtonW, kGlyphButtonH));
+		const std::string normalSvg = glyphSvg(glyph, "#202020");
+		const std::string disabledSvg = glyphSvg(glyph, "#AAAAAA");
+		normalIcon = wxBitmapBundle::FromSVG(normalSvg.c_str(),
+			wxSize(kIconSize, kIconSize));
+		disabledIcon = wxBitmapBundle::FromSVG(disabledSvg.c_str(),
+			wxSize(kIconSize, kIconSize));
 		Bind(wxEVT_PAINT, &GlyphButton::OnPaint, this);
 		Bind(wxEVT_ENTER_WINDOW, [this](wxMouseEvent&) { hover = true; Refresh(); });
 		Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent&) { hover = false; Refresh(); });
@@ -108,85 +193,10 @@ class GlyphButton final : public wxControl {
 	}
 
   private:
-	/** 画一个 22×22 的线性图标（origin 为按钮内居中偏移）。 */
-	static void drawGlyph(wxDC& dc, int ox, int oy, EditorGlyph glyph, const wxColour& ink) {
-		dc.SetPen(wxPen(ink, 2));
-		dc.SetBrush(*wxTRANSPARENT_BRUSH);
-		auto line = [&](int x1, int y1, int x2, int y2) {
-			dc.DrawLine(ox + x1, oy + y1, ox + x2, oy + y2);
-		};
-		auto fill = [&](wxBrush brush) { dc.SetBrush(brush); };
-		switch (glyph) {
-			case EditorGlyph::Play: {
-				const wxPoint pts[] = {{ox + 7, oy + 4}, {ox + 18, oy + 11},
-					{ox + 7, oy + 18}};
-				dc.SetPen(wxPen(ink, 1));
-				fill(wxBrush(ink));
-				dc.DrawPolygon(3, pts);
-				break;
-			}
-			case EditorGlyph::Stop:
-				dc.SetPen(wxPen(ink, 1));
-				fill(wxBrush(ink));
-				dc.DrawRectangle(ox + 6, oy + 6, 10, 10);
-				break;
-			case EditorGlyph::Return:
-				line(18, 6, 18, 16); line(18, 16, 7, 16);
-				line(7, 16, 11, 12); line(7, 16, 11, 20);
-				break;
-			case EditorGlyph::Rotate:
-				dc.DrawArc(ox + 5, oy + 15, ox + 17, oy + 6, ox + 11, oy + 11);
-				line(17, 6, 13, 7); line(17, 6, 17, 10);
-				break;
-			case EditorGlyph::ScaleUp:
-				dc.DrawRectangle(ox + 4, oy + 7, 9, 10);
-				line(16, 6, 16, 14); line(12, 10, 20, 10);
-				break;
-			case EditorGlyph::ScaleDown:
-				dc.DrawRectangle(ox + 4, oy + 7, 9, 10);
-				line(12, 10, 20, 10);
-				break;
-			case EditorGlyph::Fit:
-				line(4, 8, 4, 4); line(4, 4, 8, 4);
-				line(14, 4, 18, 4); line(18, 4, 18, 8);
-				line(18, 14, 18, 18); line(18, 18, 14, 18);
-				line(8, 18, 4, 18); line(4, 18, 4, 14);
-				line(8, 11, 14, 11);
-				break;
-			case EditorGlyph::LevelUp:
-				line(4, 15, 11, 12); line(11, 12, 18, 15);
-				line(4, 18, 11, 15); line(11, 15, 18, 18);
-				line(11, 10, 11, 3); line(8, 6, 11, 3); line(11, 3, 14, 6);
-				break;
-			case EditorGlyph::LevelDown:
-				line(4, 4, 11, 7); line(11, 7, 18, 4);
-				line(4, 7, 11, 10); line(11, 10, 18, 7);
-				line(11, 10, 11, 18); line(8, 15, 11, 18); line(11, 18, 14, 15);
-				break;
-			case EditorGlyph::Delete:
-				line(4, 6, 18, 6); line(9, 6, 9, 4); line(9, 4, 13, 4); line(13, 4, 13, 6);
-				line(6, 6, 7, 18); line(7, 18, 15, 18); line(15, 18, 16, 6);
-				line(9, 9, 10, 15); line(13, 9, 12, 15);
-				break;
-			case EditorGlyph::Undo:
-				dc.DrawArc(ox + 16, oy + 13, ox + 8, oy + 8, ox + 11, oy + 12);
-				line(8, 8, 8, 13); line(8, 8, 13, 8);
-				break;
-			case EditorGlyph::Redo:
-				dc.DrawArc(ox + 6, oy + 13, ox + 14, oy + 8, ox + 11, oy + 12);
-				line(14, 8, 14, 13); line(14, 8, 9, 8);
-				break;
-			case EditorGlyph::Save:
-				dc.DrawRectangle(ox + 4, oy + 4, 14, 14);
-				dc.DrawRectangle(ox + 7, oy + 4, 10, 5);
-				dc.DrawRectangle(ox + 7, oy + 12, 9, 6);
-				break;
-		}
-	}
-
-	/** 绘制背景、悬停/按下态与手绘图标。 */
+	/** 绘制背景、悬停/按下态与 SVG 图标（抗锯齿；按 DPI 重采）。 */
 	void OnPaint(wxPaintEvent&) {
 		wxAutoBufferedPaintDC dc(this);
+		wxGCDC gdc(dc);
 		const wxSize size = GetClientSize();
 		wxColour bg(248, 248, 248);
 		if (!IsEnabled())
@@ -195,26 +205,32 @@ class GlyphButton final : public wxControl {
 			bg = wxColour(214, 224, 238);
 		else if (hover)
 			bg = wxColour(230, 238, 248);
-		dc.SetPen(*wxTRANSPARENT_PEN);
-		dc.SetBrush(wxBrush(bg));
-		dc.DrawRectangle(0, 0, size.x, size.y);
-		dc.SetPen(wxPen(hover && IsEnabled() ? wxColour(150, 170, 200)
+		gdc.SetPen(*wxTRANSPARENT_PEN);
+		gdc.SetBrush(wxBrush(bg));
+		gdc.DrawRectangle(0, 0, size.x, size.y);
+		gdc.SetPen(wxPen(hover && IsEnabled() ? wxColour(150, 170, 200)
 			: wxColour(225, 225, 225), 1));
-		dc.SetBrush(*wxTRANSPARENT_BRUSH);
-		dc.DrawRoundedRectangle(0, 0, size.x, size.y, 3);
-		const wxColour ink = IsEnabled() ? wxColour(32, 32, 32) : wxColour(170, 170, 170);
-		drawGlyph(dc, (size.x - 22) / 2, (size.y - 22) / 2, glyphKind, ink);
+		gdc.SetBrush(*wxTRANSPARENT_BRUSH);
+		gdc.DrawRoundedRectangle(0, 0, size.x, size.y, 3);
+		const wxBitmapBundle& icon = IsEnabled() ? normalIcon : disabledIcon;
+		if (!icon.IsOk())
+			return;
+		const wxBitmap bitmap = icon.GetBitmapFor(this);
+		if (!bitmap.IsOk())
+			return;
+		gdc.DrawBitmap(bitmap, (size.x - kIconSize) / 2, (size.y - kIconSize) / 2, true);
 	}
 
-	EditorGlyph glyphKind;
 	std::function<void()> action;
+	wxBitmapBundle normalIcon;
+	wxBitmapBundle disabledIcon;
 	bool hover = false;
 	bool down = false;
 };
 
 }  // namespace
 
-/** 建一个自绘图标按钮（实现见本文件；声明契约见接口注释）。 */
+/** 建自绘图标按钮（实现见本文件；声明契约见接口注释）。 */
 wxWindow* createEditorGlyphButton(wxWindow* parent, int id, EditorGlyph glyph,
 	std::string_view tooltip, std::function<void()> onClick) {
 	if (parent == nullptr)

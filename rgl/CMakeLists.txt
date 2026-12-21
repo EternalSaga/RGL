@@ -943,7 +943,7 @@ set(RGL_EDITOR_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/mesh_cell_overlay.cppm"  # 画面内三向箭头/辅助线的**中性绘制原语构建**（mesh_cell_overlay）——只读 EditorUiLink 发布量产出 OverlayFrame，不 include ImGui/不建窗口；game/editor 的 editor::imgui::makeOverlayDraw 负责画，app 只注册（rgl/app 零 ImGui.h）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_imgui.cppm"  # 编辑器 ImGui 包装模块（rleditor: game/editor，命名空间 RGL::editor::imgui）：ImGui 宿主 Layer + 中性 OverlayFrame → ImDrawList 的 makeOverlayDraw。所有编辑器 ImGui 依赖收在这一个包装命名空间里（未来 HUD 另立 hud::imgui）；裸用 ImGui 由 imgui_namespace_checks 拦截。
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_imgui_impl.cppm"  # editor_imgui 实现分区：imgui.h / SDL3 / Vulkan 后端的唯一 GMF include 面；内核四库与 rlgame 都不链接 imgui。
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_glyph_button.cppm"  # 编辑器侧栏自绘图标按钮（rleditor: game/editor；模式按钮 + 命令栏的 22×22 线性图标，hover/tooltip，无外部贴图；无 wx 构建空实现）
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_glyph_button.cppm"  # 编辑器侧栏自绘图标按钮（rleditor: game/editor；模式按钮 + 命令栏的 24×24 SVG 线性图标，按 DPI 光栅化，hover/tooltip，无外部贴图；无 wx 构建空实现）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_cell_panel.cppm"  # CellMap 编辑器 wx 面板（rleditor: game/editor；原 app/main_cell_panel）：pimpl 藏 wx 类型，只经 EditorProtocol 说话；app 的 main_wx 只负责窗口/视口/输入/引擎线程。
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_cell_panel_extra.cppm"  # CellMap 面板扩展区（场景/脚本/Portal/Link/摄像机覆盖/场景实体转换；自 editor_cell_panel 拆出守 500 代码行；pimpl 藏 wx）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/editor/editor_cell_style_panel.cppm"  # P4 CellMap 基础风格编辑页（rleditor：wx pimpl + EditorProtocol submitStyle FIFO；无 wx 编译为空实现）。判据 = tests/test_editor_protocol.cppm / mesh_cell_* 系列
