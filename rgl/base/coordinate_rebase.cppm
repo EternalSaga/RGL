@@ -4,6 +4,7 @@ export module coordinate_rebase;
 
 import rlstd;
 import scene_context;  // quantizeShadowDistance（取 2 的幂的算子，本模块复用、不重写那个算式）
+import coordinate_space;  // Origin<Tag> / Space*（债-219 刀B：本模块是原点 tag 的主要接缝）
 
 /**
  * coordinate_rebase —— 坐标层的家（rlbase）：债-85 两条约束的机器判据（相对坐标计划批 1）
@@ -182,6 +183,22 @@ export inline glm::mat4 toRelative(const glm::dmat4& absolute, const glm::dvec3&
 	return glm::mat4(rel);                            // ② 再一次性收窄落库
 }
 
+export {
+
+/**
+ * 矩阵版 `toRelative` 的**带原点身份**重载（债-219 刀B）：`Origin<Tag>` 只是把
+ * 「这个原点是谁」搬进类型，算式仍委托上面那一个（减法依旧只有一处）。
+ * @param absolute 绝对层世界矩阵
+ * @param origin 带身份的原点（`.value` 进算式）
+ * @return 相对该原点的 float 矩阵
+ */
+template <typename Tag>
+glm::mat4 toRelative(const glm::dmat4& absolute, const Origin<Tag>& origin) {
+	return toRelative(absolute, origin.value);
+}
+
+}
+
 /**
  * 唯一换算入口的**点**形态重载（批 4 第二刀：view 的 eye/target、`SceneLight::eyePos`、
  * `GpuLight::position` 三个出口都是点，不是矩阵）。
@@ -214,6 +231,45 @@ export inline glm::vec3 toRelative(const glm::dvec3& absolute, const glm::dvec3&
 	return glm::vec3{rel[3]};  // 收窄已由矩阵版做过（一次），这里只是拆列取回
 }
 
+export {
+
+/**
+ * 点版 `toRelative` 的**带原点身份**重载（债-219 刀B）：tag 只约束「传进来的是哪个原点」，
+ * 换算仍委托上面那一个。方向量不许传（见点版注释：平移不变，减原点就是改坏它）。
+ * @param absolute 绝对层点
+ * @param origin 带身份的原点（`.value` 进算式）
+ * @return 相对该原点的 float 点
+ */
+template <typename Tag>
+glm::vec3 toRelative(const glm::dvec3& absolute, const Origin<Tag>& origin) {
+	return toRelative(absolute, origin.value);
+}
+
+/**
+ * 带原点身份的 **double 精度**点换算入口（债-219 刀C）：`absolute − origin.value`，
+ * 返回保留 double、**不做收窄**。
+ *
+ * ## 与 toRelative 同一契约，只差返回精度
+ *  - **减法只在 double 域做**（大数从不进 float32，理由见矩阵版 toRelative 的「两行顺序承重」）；
+ *  - **只收点、不收方向量**：方向量平移不变，减原点就是改坏它（见点版 toRelative 注释）；
+ *  - 「绝对 − 原点」这个减法仍然**只在本模块发生**：本函数是它的一条访问路径，不是第二个
+ *    真相源（AGENTS 哲学第 1 条）。别处要换算就走这里，不许自己拆 `.value` 再减。
+ *
+ * 供**仍需双精度**的调用方：算完这一刀之后才统一收窄（例如 `fillRtgiParams` 的 `lo`
+ * 之后一次性收窄进 scene data 的 float 字段）。点版 toRelative 的注释早就写明「将来若要
+ * double 精度的相对坐标另开入口」——这就是那个入口；🔴 别去改 toRelative 的返回类型。
+ *
+ * @param absolute 绝对层点
+ * @param origin 带身份的原点（`.value` 进算式）
+ * @return 相对该原点的 double 点（未收窄）
+ */
+template <typename Tag>
+glm::dvec3 toRelativeDouble(const glm::dvec3& absolute, const Origin<Tag>& origin) {
+	return absolute - origin.value;
+}
+
+}
+
 /**
  * 实例世界矩阵的**唯一生产式**（资产局部 → 本帧渲染世界）= 先绝对域复合 spin，再减原点。
  *
@@ -238,6 +294,46 @@ export inline glm::vec3 toRelative(const glm::dvec3& absolute, const glm::dvec3&
 export inline glm::mat4 toRelativeModel(const glm::mat4& spin, const glm::dmat4& absolute,
                                         const glm::dvec3& origin) {
 	return toRelative(glm::dmat4(spin) * absolute, origin);
+}
+
+export {
+
+/**
+ * `toRelativeModel` 的**带原点身份**重载（债-219 刀B）：生产式仍是上面那一个，
+ * 这里只把「这个原点是渲染原点」写进类型。
+ * @param spin 全场景自旋（纯旋转）
+ * @param absolute 图元绝对矩阵
+ * @param origin 带身份的原点（`.value` 进算式）
+ * @return 相对该原点的实例世界矩阵（float）
+ */
+template <typename Tag>
+glm::mat4 toRelativeModel(const glm::mat4& spin, const glm::dmat4& absolute,
+	const Origin<Tag>& origin) {
+	return toRelativeModel(spin, absolute, origin.value);
+}
+
+/**
+ * 两个**原点**之差（债-219 刀B）：`from − to`，返回裸 `glm::dvec3`。
+ *
+ * ## 它**不是**点换算
+ * 点从 A 空间搬到 B 空间走 `toRelative(point, originB)`（那里有全仓唯一那次减法）；
+ * 本函数只回答「两个原点彼此差多少」这个纯平移量——`RenderOrigin − rtOrigin` 要补进 TLAS
+ * 对账、`rtgiGridShift` 要送进 shader，都是这个量。把点塞进来是误用：点的换空间要收窄、
+ * 要按 toRelative 的 double 域顺序，这里都没有。
+ *
+ * ## 跨身份差只在这里显式发生
+ * 两个参数刻意允许**不同 tag**：这正是「跨空间」这件事唯一被写出来的地方。反过来，
+ * 同 tag 也合法（差为零的常见形态）。返回值不带 tag：它是「差向量」，方向量/平移量的
+ * 身份由使用它的接缝决定。
+ * @param from 被减的原点
+ * @param to 减去的原点
+ * @return `from.value − to.value`（double 域）
+ */
+template <typename From, typename To>
+glm::dvec3 originDelta(const Origin<From>& from, const Origin<To>& to) {
+	return from.value - to.value;
+}
+
 }
 
 /**
@@ -286,15 +382,18 @@ export inline glm::mat4 toRelativeModel(const glm::mat4& spin, const glm::dmat4&
  * 原点**没动**的那些帧也走同一条早退，同样精确（且同样不引入新舍入）。
  *
  * @param spinRatio      自旋比 `prevSpin · inverse(curSpin)`（关补偿 / 历史不可用 = 单位阵）
- * @param previousOrigin 上一帧的渲染原点 `O_{t−1}`（TaaState::prevOrigin）
- * @param currentOrigin  本帧的渲染原点 `O_t`（RenderOrigin::position）
+ * @param previousOrigin 上一帧的渲染原点 `O_{t−1}`（TaaState::prevOrigin，带 `SpacePrev` 身份）
+ * @param currentOrigin  本帧的渲染原点 `O_t`（RenderOrigin::position，带 `SpaceRender` 身份）
+ * 债-219 刀B：两枚原点身份不同 ⟹ `(currentOrigin, previousOrigin)` 传反是编译错误
+ * （签名直接吃 tag，内部才 `.value`）。
  */
-export glm::mat4 motionWithOriginShift(const glm::mat4& spinRatio, const glm::dvec3& previousOrigin,
-                                       const glm::dvec3& currentOrigin) {
+export glm::mat4 motionWithOriginShift(const glm::mat4& spinRatio,
+                                       const Origin<SpacePrev>& previousOrigin,
+                                       const Origin<SpaceRender>& currentOrigin) {
 	const glm::dmat4 r{spinRatio};
 	// R·O_t：w 分量喂 0 ⟹ 只吃 R 的线性部分（自旋是纯旋转，平移列本应为 0，这里不依赖它）
-	const glm::dvec4 rotatedCurrent = r * glm::dvec4(currentOrigin, 0.0);
-	const glm::dvec3 translation = glm::dvec3(rotatedCurrent) - previousOrigin;
+	const glm::dvec4 rotatedCurrent = r * glm::dvec4(currentOrigin.value, 0.0);
+	const glm::dvec3 translation = glm::dvec3(rotatedCurrent) - previousOrigin.value;
 	if (translation.x == 0.0 && translation.y == 0.0 && translation.z == 0.0)
 		return spinRatio;  // 门关 / 原点未动：逐位返回，不引入任何新舍入
 	glm::dmat4 absolute{r};
@@ -361,11 +460,13 @@ export glm::dvec3 wetSceneAnchor(std::span<const glm::dvec3> entityRootPositions
  * `P.xz + 0.0` 与改前逐位相同（三枚截图锚的逐位不变性由 `just regress` 与 `imgqa
  * material-swim` 的 J3 共同守）。
  *
- * @param origin 本帧渲染原点（`RenderOrigin::position`，绝对层）
- * @param anchor 场景锚（`wetSceneAnchor` 的产物，绝对层）
+ * @param origin 本帧渲染原点（`RenderOrigin::position`，绝对层，带 `SpaceRender` 身份）
+ * @param anchor 场景锚（`wetSceneAnchor` 的产物，绝对层，带 `SpaceWet` 身份）
+ * 债-219 刀B：两枚原点身份不同 ⟹ `(anchor, origin)` 传反是编译错误；内部 `.value` 后才做差。
  */
-export glm::dvec2 wetAnchorOffset(const glm::dvec3& origin, const glm::dvec3& anchor) {
-	const glm::dvec3 delta = origin - anchor;  // double 域做差
+export glm::dvec2 wetAnchorOffset(const Origin<SpaceRender>& origin,
+                                  const Origin<SpaceWet>& anchor) {
+	const glm::dvec3 delta = origin.value - anchor.value;  // double 域做差
 	return glm::dvec2 { static_cast<float>(delta.x), static_cast<float>(delta.z) };
 }
 
@@ -478,6 +579,28 @@ export inline TlasReconcileReport reconcileTlasTransforms(std::span<const glm::m
 		}
 	}
 	return report;
+}
+
+/**
+ * `reconcileTlasTransforms` 的**带原点身份**重载（债-219 刀B）：直接吃两份空间各自的
+ * 原点，内部用 `originDelta` 求差后委托上面那个 dvec3 版（对账算式仍只有一份）。
+ *
+ * 参数身份就是两侧矩阵的身份：
+ *  - `rasterOrigin` = 光栅那份的原点（`RenderOrigin::position`，`SpaceRender`）；
+ *  - `tlasOrigin` = TLAS 那份的原点（`RtgiTlasSnapshot::origin`，`SpaceRt`）。
+ * 🔴 传反 / 传错 tag 是**编译错误**：这正是本重载存在的理由（dvec3 版对两者一视同仁，
+ * 上一版只能靠注释和 INFO 读数辨认）。
+ *
+ * @param raster 光栅那份（光栅空间）
+ * @param tlas TLAS 那份（RT 原点空间）
+ * @param rasterOrigin 光栅空间原点（带身份）
+ * @param tlasOrigin RT 原点空间原点（带身份）
+ * @return 读数（与 dvec3 版逐位相同）
+ */
+export inline TlasReconcileReport reconcileTlasTransforms(std::span<const glm::mat4> raster,
+	std::span<const glm::mat4> tlas, const Origin<SpaceRender>& rasterOrigin,
+	const Origin<SpaceRt>& tlasOrigin) {
+	return reconcileTlasTransforms(raster, tlas, originDelta(rasterOrigin, tlasOrigin));
 }
 
 /**

@@ -528,6 +528,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/taa_jitter.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/velocity_field.cppm"   # 批 14.4：逐像素速度场纯函数层（rlbase，FSR 硬前置）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/coordinate_rebase.cppm"  # 债-85 批 1 护栏：原点 rebase 距离余量 / snap 粒度纯函数（零运行期消费者是故意的，判据 → docs/相对坐标地基_plan.md §3）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/coordinate_space.cppm"  # 债-219 刀B：原点身份的 phantom tag（Origin<Tag> + Space* tag）。纯类型零设备 ⟹ rlbase；与 coordinate_rebase 同一坐标层（先例紧邻）但刻意分开：tag 是契约类型、rebase 是换算算式，改 tag 不该重编 rebase 的全部消费者
     "${CMAKE_CURRENT_SOURCE_DIR}/base/restir_window.cppm"  # 债-215：ReSTIR 时域窗的**运动自适应裁决**纯函数层（未抖矩阵 + taaMotion 补偿后的代表点重投影位移 → 8/2 两档阶跃）+ 单一真相源载体 RestirHistoryLive。为什么从 rtgi_restir_impl 拆出（拆的判据 = 数据流方向 + 生命周期阶段，不是文件余量）：① 输入是两帧矩阵 + 一个代表点，输出只有一个 uint32，零设备零 entt ⟹ `just test` 可闭式测；② 写活值的 tick 住 rlframe、消费的节点体住 rtgi_restir_impl，判据只在这里有一份；③ 阈值 1.0 px 的推导与 0.5/1.0 敏感度都绑本模块文件头，不放进节点体那 800 行注释里。判据 = tests/test_restir_window.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/rt_gt_pixel_math.cppm"   # GT 逐像素 direct：readback 字节 → RT 空间像素输入（oct 法线解码 + double 域减 RT 原点）+ 落盘头/统计。纯算术零设备 ⟹ rlbase（判据 = tests/test_rt_gt_pixel.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/rt_gt_probe_math.cppm"   # GT 同探针 direct 的落盘头（RGLGTP1，32B）+ payload 编码 + 健康读数。纯算术零设备 ⟹ rlbase（判据 = tests/test_rt_gt_probe.cppm；工具侧读入守卫 = tools/imgqa/gi_gt_probe_direct.cpp）

@@ -350,7 +350,7 @@ TEST_CASE("🔴 projectionSystem 接线：view 吃**本帧刚生产的** RenderO
 	// 门开：本 system 生产原点（非零 = 接上了），view 的平移列跟着塌到相对量级
 	origin.enabled = true;
 	projectionSystem(rg);
-	const double originNorm = glm::length(origin.position);
+	const double originNorm = glm::length(origin.position.value);
 	const double cameraNorm = glm::length(camera.position);
 	MESSAGE("【读数】门开接线：|origin| = " << originNorm << "，|camera| = " << cameraNorm
 	          << "，view 平移列 = " << translationCol(viewProj.view)[0] << ","
@@ -373,7 +373,7 @@ TEST_CASE("🔴 projectionSystem 接线：view 吃**本帧刚生产的** RenderO
 	origin.enabled = false;
 	projectionSystem(rg);
 	checkBitwise(viewProj.view, viewGateOff);
-	CHECK(isBitwiseZero(origin.position));
+	CHECK(isBitwiseZero(origin.position.value));
 }
 
 }  // namespace RGL

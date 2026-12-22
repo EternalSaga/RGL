@@ -40,7 +40,7 @@ module;
  *
  * ## 真相源与槽位
  * 真正进 render_list 矩阵表的是 primitive 的 `Transform::absolute`（经 toRelativeModel），
- * 所以写 `absolute = m`、`world = mat4(absolute)`、`local = world`；CullSphere 不改（它按
+ * 所以写 `absolute = m`、`local = mat4(m)`；CullSphere 不改（它按
  * modelMatrix 变换球心并按 worldScale 缩放，再写一份就是两份真相）。一次 apply 先把每个池的
  * **全部槽**停到 y=-50 的地下停靠点（保留装配期尺度），再按 placement id 升序依次取槽 0、1…
  * ——换图/删摆放后槽位可重排，画面仍一致。所有失败都在写任何 Transform 之前判定。
@@ -238,11 +238,13 @@ export struct CellMapRuntime {
 };
 
 /**
- * 把世界矩阵写进 primitive 的三份 Transform：`absolute` 是真相源，`world`/`local` 是派生。
+ * 把世界矩阵写进 primitive 的 Transform：`absolute` 是**唯一真相源**，`local` 是它的
+ * float 收窄（本 spike 无层级求值）。
  *
  * 🔴 这是"写一个 primitive 的世界矩阵"的**唯一**拼写处（导出而非文件内静态）：摆放投影
- * （本模块 apply 路径）与试玩层（`main:play` 每帧挪主角）必须写同一份三份量，否则其中一条
- * 只更新 `absolute` 就会让渲染读到旧 `world`（`render_list` 读的是 world，绝对层归原点用）。
+ * （本模块 apply 路径）与试玩层（`main:play` 每帧挪主角）必须写同一份量，否则其中一条
+ * 只更新 `absolute` 就会让还读派生字段的消费者读到旧值。债-219 刀A 第二步起历史 float
+ * 派生字段 `world` 已删除；新代码一律读 `absolute`。
  * @param rg         场景 registry（取该实体的 Transform 组件；缺组件 = UB，调用方先验）
  * @param primitive  目标实体（单图元槽 = primitive 本身；资产组槽 = 实例 root）
  * @param m          本帧世界矩阵（绝对层 double）
@@ -250,8 +252,7 @@ export struct CellMapRuntime {
 export void writeTransform(entt::registry& rg, entt::entity primitive, const glm::dmat4& m) {
 	auto& tf = rg.get<Transform>(primitive);
 	tf.absolute = m;             // 真相源（绝对层 double）
-	tf.world = glm::mat4(m);     // 派生：world = mat4(absolute)
-	tf.local = tf.world;         // 本 spike 无层级求值，primitive 的 local 无消费者
+	tf.local = glm::mat4(m);     // 本 spike 无层级求值，primitive 的 local 无消费者；直接收窄 m
 }
 /**
  * 从 registry 建一次 CellMap→池子的绑定。按逻辑 `asset` 分组，`Placement.asset` 指向哪组就用哪组。

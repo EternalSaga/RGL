@@ -452,7 +452,7 @@ static std::vector<uint32_t> checkMaterialConsistency(RGL::AssetTable& assets,
 // + 每 primitive 一个 entity（Transform/MeshRef{asset}/MaterialRef{material}，Relationship parent 挂根）。
 // assetIds / primitiveTextureIds 均与 model.primitives 下标对齐（uploadModelMeshes /
 // uploadModelTextures 返回，上传顺序 = primitive 顺序）。
-// Phase 2 无层级嵌套：node 变换在 gltf_loader 里已扁平化为 translation，world = local。
+// Phase 2 无层级嵌套：node 变换在 gltf_loader 里已扁平化为 translation，绝对层 = local 复合根位姿。
 // 包围球经 Bounds 组件进 registry，由 boundsSystem 聚合进 SceneBounds（自适应 near/far，
 // 见 ecs.cppm）。
 // 批次 2：材质资产注册（按 glTF materialIndex 去重，-1 = 无材质 → 默认材质）+ MaterialRef
@@ -472,19 +472,18 @@ entt::entity registerScene(entt::registry& rg, const RGL::GltfModel& model,
 	// 收窄成 float 的根矩阵 ⟹ 类型是 double、精度还是 float（1e6 处 ULP = 0.0625 m）。
 	// 判据 = tests/test_root_transform_absolute.cppm（保真度 + 顺序同构 + 生产点落库三组）。
 	rootTf.absolute = rootTransform;
-	rootTf.world = glm::mat4(rootTf.absolute);  // world 由 absolute 派生（真相源 → scene_context 的 Transform 注释）
 	// D 批刚性激励（零位移不挂组件 = 旧场景逐位不变）。base 存注册时的绝对矩阵，
 	// animationSystem 每帧按帧号从 base 重算，不在上一帧结果上累加。
 	if (motionPerFrame != glm::dvec3(0.0))
 		rg.emplace<RigidMotion>(sceneRoot, RigidMotion{.deltaPerFrame = motionPerFrame,
 			.baseAbsolute = rootTf.absolute});
-	const float rootScale = glm::length(glm::vec3(glm::dvec3(rootTransform[0])));
-	// Bounds::center 字段已升 double（2026-11-24，债-219）；但本行仍先收窄到 float 再落库，
-	// 保持出厂逐位不变（float→double 是无损上转）。数值 double 化会动 near/far 与阴影视图，
-	// 须重立截图锚，另开一刀。
-	const glm::dvec3 boundsCenter = glm::dvec3(glm::vec3(
-		rootTransform * glm::dvec4(glm::dvec3(model.bounds.center), 1.0)));
-	rg.emplace<Bounds>(sceneRoot, boundsCenter, model.bounds.radius * rootScale);
+	// 债-219 刀D：包围球中心/尺度全程 double（不再收窄 float）；大世界根平移下球心不再被
+	// float32 的 ULP 量化（1e6 处 0.0625 m / 1 AU 处 ~16 km）。半径仍是 float 契约。
+	const double rootScale = glm::length(glm::dvec3(rootTransform[0]));
+	const glm::dvec3 boundsCenter = glm::dvec3(
+		rootTransform * glm::dvec4(glm::dvec3(model.bounds.center), 1.0));
+	rg.emplace<Bounds>(sceneRoot, boundsCenter,
+		static_cast<float>(static_cast<double>(model.bounds.radius) * rootScale));
 
 	const size_t n = model.primitives.size();
 
@@ -513,9 +512,8 @@ entt::entity registerScene(entt::registry& rg, const RGL::GltfModel& model,
 		// 根位姿复合（批次 5；identity = 旧行为）：**在 double 域乘**（批 3 第二刀）——旧形态
 		// `glm::dmat4(rootTransform * local)` 是 float 域乘完再无损提升，1e6 工作点上 node 的
 		// 小平移会被圆掉（实测：root = T(1e6)、local.tx = 0.03125 ⟹ float 域复合读回**恰 0**）。
-		// local 的无损提升不引入任何舍入（float→double 精确），复合只发生一次收窄（在 world）。
+		// local 的无损提升不引入任何舍入（float→double 精确），复合只发生一次收窄（在渲染消费处）。
 		tf.absolute = rootTransform * glm::dmat4(local);
-		tf.world = glm::mat4(tf.absolute);  // world 由 absolute 派生
 		if (motionPerFrame != glm::dvec3(0.0))
 			rg.emplace<RigidMotion>(e, RigidMotion{.deltaPerFrame = motionPerFrame,
 				.baseAbsolute = tf.absolute});

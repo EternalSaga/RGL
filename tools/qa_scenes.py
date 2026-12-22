@@ -593,7 +593,8 @@ class Piece:
     alpha: float = 1.0               # baseColorFactor[3]；< 1 才写 alphaMode="BLEND"
     unlit: bool = False              # True → 写 KHR_materials_unlit（引擎按扩展**存在性**路由）
     # node 平移。🔴 透明排序判据**必须**用它：renderListSystem 的排序代理是 entity 世界
-    # 矩阵的平移列（tf.world[3]），而 loader 把 node.translation 合成进 prim.nodeWorld
+    # 矩阵的平移列（旧 float 派生字段 `world` 的 [3]，字段已删除），而 loader 把
+    # node.translation 合成进 prim.nodeWorld
     # （gltf_loader_impl 的 nodeLocalTRS）⟹ 所有 node 都 identity 时**全部图元 distanceSq
     # 相等**，stable_sort 视为已序、比较子 > 与 < 给出同一个序列 = 排序判据结构性失效。
     # 几何仍按"绕自身原点"作者，落位只靠这个平移（aabb 因此是局部量，见 manifest 注）。

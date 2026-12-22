@@ -115,15 +115,13 @@ glm::dvec3 computeRoomCenter(const entt::registry& rg, const AssetTable& assets)
 				return;
 			if (vis.hideKind != "wall" && vis.hideKind != "ceiling")
 				return;
-			const glm::dvec3 centerAbs = glm::dvec3(tf.absolute * glm::dvec4(cull.center, 1.0));
-			const double sx = glm::length(glm::dvec3(tf.absolute[0]));
-			const double sy = glm::length(glm::dvec3(tf.absolute[1]));
-			const double sz = glm::length(glm::dvec3(tf.absolute[2]));
-			const double r = static_cast<double>(cull.radius) * std::max({sx, sy, sz});
-			minX = std::min(minX, centerAbs.x - r);
-			maxX = std::max(maxX, centerAbs.x + r);
-			minZ = std::min(minZ, centerAbs.z - r);
-			maxZ = std::max(maxZ, centerAbs.z + r);
+			// 球心/尺度换算收在 scene_context::absoluteCullSphereOf（与启动期播种盒同一算式、
+			// 同 double 域；此前这里手写了一份三列长度 max 的副本）。
+			const AbsoluteSphere sphere = absoluteCullSphereOf(tf, cull);
+			minX = std::min(minX, sphere.center.x - sphere.radius);
+			maxX = std::max(maxX, sphere.center.x + sphere.radius);
+			minZ = std::min(minZ, sphere.center.z - sphere.radius);
+			maxZ = std::max(maxZ, sphere.center.z + sphere.radius);
 			any = true;
 		});
 	if (!any)

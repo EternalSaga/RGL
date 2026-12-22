@@ -1,7 +1,7 @@
 module;
 #include <entt/entt.hpp>
 #include <fmt/format.h>
-#include <glm/glm.hpp>                  // glm::mat4（entityWorldScale 的入参类型）
+#include <glm/glm.hpp>                  // glm::mat4 / glm::dmat4（Transform 字段；worldScaleOf 两个重载）
 #include <glm/gtc/matrix_transform.hpp>  // glm::perspective（texel 读数表的规范投影，同 projectionSystem）
 
 // 入口模块 main 的分区实现单元（module main:shadow_proxy;）——N10 P2 阴影代理**钉段表**的装配半区。
@@ -44,14 +44,16 @@ constexpr std::array<float, 8> kShadowFarBands { 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 1
  * （N10 P3 收口：运行期算候选世界包围半径那三行原本与本函数各写一遍）。
  *
  * 为什么取三列最大值而不是 X 列、以及它的保守方向 → 那份注释。
- * 🔴 只在启动期读（texel 读数表的输入）；运行期真值由 `renderListSystem` 从当帧
- * `spin.matrix * tf.world` 取（spin 是纯旋转，不改基向量长度 ⟹ 同一个数）。
+ * 🔴 债-219 刀A 起读 `Transform::absolute`（double 版重载），返回值收窄成 float **只为启动期
+ * 日志读数表**（texel 门计数），不参与钉段表构建。运行期的真值由 `renderListSystem` 从当帧
+ * `toRelativeModel(spin, tf.absolute, origin)` 的 float 矩阵取（spin 是纯旋转，不改基向量长度
+ * ⟹ 同一个数）。
  */
 float entityWorldScale(const entt::registry& registry, entt::entity entity) {
 	const auto* transform = registry.try_get<Transform>(entity);
 	if (!transform)
 		return 0.0f;  // 拿不到变换 = 不算门（pinActive 在 worldScale=0 下恒 false，偏保守）
-	return worldScaleOf(transform->world);
+	return static_cast<float>(worldScaleOf(transform->absolute));
 }
 
 /**

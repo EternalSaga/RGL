@@ -25,7 +25,6 @@ export inline void updateRigidMotions(entt::registry& rg, uint64_t stepIndex) {
 	rg.view<Transform, RigidMotion>().each([stepIndex](Transform& tf, const RigidMotion& m) {
 		tf.absolute = glm::translate(glm::dmat4(1.0),
 			m.deltaPerFrame * static_cast<double>(stepIndex)) * m.baseAbsolute;
-		tf.world = glm::mat4(tf.absolute);
 	});
 }
 

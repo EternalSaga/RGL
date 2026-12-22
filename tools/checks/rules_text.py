@@ -16,6 +16,9 @@ from typing import NamedTuple
 from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     AGENTS_INDEX_STATUS_WORDS, APP_IMGUI_MSG, APP_IMGUI_SCAN_DIR,
                     C_ABI_BRIDGE_HEADERS,
+                    COORDINATE_ORIGIN_BASE_NAMES, COORDINATE_ORIGIN_FIELD_SUFFIXES,
+                    COORDINATE_SUBTRACTION_ALLOWED_FILES,
+                    COORDINATE_SUBTRACTION_DOC_ANCHOR, COORDINATE_SUBTRACTION_MSG,
                     DOC_POINTER_BARE_EXTS, DOC_POINTER_BASELINE_COMMENT,
                     DOC_POINTER_BASELINE_FILE, DOC_POINTER_EXAMPLE_FILES,
                     DOC_POINTER_IMGQA_CLI_TABLE, DOC_POINTER_JUSTFILE,
@@ -3573,4 +3576,154 @@ def wallclock_scope_checks() -> list[Warning]:
         if not want and bad:
             out.append(Warning(WALLCLOCK_DOC_ANCHOR, 0,
                 f"墙钟读取面锚点失效：「{name}」误报——名单或剥注释被改坏", "error"))
+    return out
+
+
+# ─── 纯文本：坐标原点减法只在唯一换算模块（债-219 刀C；docs/风格检查规则.md §22）─────
+
+# 以 `.value` 结尾的成员链（`.value` 后面紧跟 `(` 的是 optional / expected 的方法调用，不算）。
+_VALUE_CHAIN_RX = re.compile(
+    r"\b[A-Za-z_]\w*(?:\s*(?:\.|->)\s*[A-Za-z_]\w*)*\s*(?:\.|->)\s*value\b(?!\s*\()")
+# 减号运算符（二元 `-` 与复合赋值 `-=`）：不认箭头 `->`、自减 `--`。
+_MINUS_AFTER_RX = re.compile(r"^\s*(?:-=|-(?![>=-]))")
+_MINUS_BEFORE_RX = re.compile(r"(?:-=|(?<!-)-(?![>=-]))\s*$")
+
+# 最近一次扫描的覆盖面读数（空读数 = 扫描面没跑起来）
+COORDINATE_SCAN_NOTES: dict[str, int] = {}
+
+
+def _origin_receiver_kind(chain: str) -> str | None:
+    """成员链（以 `.value` 结尾）→ 命中的原点词；不是「原点身份访问」返回 None。"""
+    members = [m for m in re.split(r"\s*(?:\.|->)\s*", chain.strip()) if m]
+    if len(members) < 2 or members[-1] != "value":
+        return None
+    recv = members[:-1]
+    if recv[-1] in COORDINATE_ORIGIN_FIELD_SUFFIXES:
+        return recv[-1]
+    if recv[0] in COORDINATE_ORIGIN_BASE_NAMES:
+        return recv[0]
+    return None
+
+
+def _scan_coordinate_subtraction(files: dict[str, str]) -> dict[str, list[tuple[int, str]]]:
+    """规则本体：吃 {仓库相对路径: 源码} → {文件: [(行号, 链)]}，判「原点身份访问 ± 减号」。
+
+    🔴 不碰磁盘，所以射程锚点（`coordinate_subtraction_scope_checks`）能直接喂合成输入
+    进来——锚与规则共用同一份实现。整份 clean 文本 + offset 算行号：跨行减法
+    （`p\\n - origin.value`）与单行同判；注释先由 `strip_comments` 剥掉（行号不漂）。
+
+    允许名单**不在这里**消费（由调用方 / 锚点过滤）：本体只回答「哪里出现了这个形态」，
+    这样「名单里的文件也有命中」才能被数出来（= 规则没瞎的有效性读数）。
+    """
+    hits: dict[str, list[tuple[int, str]]] = {}
+    for rel, src in files.items():
+        code = strip_comments(src)
+        found: list[tuple[int, str]] = []
+        for m in _VALUE_CHAIN_RX.finditer(code):
+            if _origin_receiver_kind(m.group(0)) is None:
+                continue
+            if (_MINUS_BEFORE_RX.search(code[:m.start()]) is None
+                    and _MINUS_AFTER_RX.match(code[m.end():]) is None):
+                continue
+            found.append((code[:m.start()].count("\n") + 1, m.group(0).strip()))
+        if found:
+            # 同一行同一链只报一次（`origin.value - origin.value` 两侧各命中一次）
+            hits[rel] = list(dict.fromkeys(found))
+    return hits
+
+
+def coordinate_subtraction_checks() -> list[Warning]:
+    """§22（债-219 刀C）：名单外文件里 `Origin<Tag>.value` 参与减法 = error（--strict 红）。
+
+    失效必须出声：扫描面为空 / 允许名单为空 / 名单里的文件一个命中都没有 ⟹ error。
+    最后一条是关键：coordinate_rebase 是唯一换算模块，它里面必然有减法；数到 0 =
+    正则被改坏或文件搬走了，此时「名单外 0 条」是假的干净。
+    """
+    paths = rgl_cppm_files()
+    files = {rel: src for rel in paths if (src := read_text(Path(ROOT) / rel)) is not None}
+    hits = _scan_coordinate_subtraction(files)
+    allowed_hits = sum(len(v) for rel, v in hits.items()
+                       if rel in COORDINATE_SUBTRACTION_ALLOWED_FILES)
+    outside = {rel: v for rel, v in hits.items()
+               if rel not in COORDINATE_SUBTRACTION_ALLOWED_FILES}
+    COORDINATE_SCAN_NOTES.clear()
+    COORDINATE_SCAN_NOTES.update({
+        "文件": len(files),
+        "允许": len(COORDINATE_SUBTRACTION_ALLOWED_FILES),
+        "命中": sum(len(v) for v in hits.values()),
+        "允许命中": allowed_hits,
+        "名单外": sum(len(v) for v in outside.values()),
+    })
+    warnings: list[Warning] = []
+    if not files:
+        warnings.append(Warning("tools/checks/config.py", 0,
+            "坐标减法守卫**未执行**：扫描面为空——这不是「名单外 0 条」", "error"))
+    if not COORDINATE_SUBTRACTION_ALLOWED_FILES:
+        warnings.append(Warning("tools/checks/config.py", 0,
+            "坐标减法守卫**未执行**：允许名单为空——这不是「没有换算模块」", "error"))
+    if files and not allowed_hits:
+        warnings.append(Warning("tools/checks/config.py", 0,
+            "坐标减法守卫**未执行**：允许名单里的文件一个原点减法都没数到"
+            "（正则坏了 / 换算模块搬走了？）——别把「名单外 0 条」读成干净", "error"))
+    for rel, found in sorted(outside.items()):
+        for lineno, chain in found:
+            warnings.append(Warning(rel, lineno,
+                f"{chain} 参与减法——{COORDINATE_SUBTRACTION_MSG}"
+                f"（判据与识别范围见 {COORDINATE_SUBTRACTION_DOC_ANCHOR}）", "error"))
+    return warnings
+
+
+def coordinate_subtraction_readout() -> str:
+    """覆盖面读数；空串 = 扫描面没跑起来（main 据此印「本次未执行」）。"""
+    n = COORDINATE_SCAN_NOTES.get("文件", 0)
+    if not n:
+        return ""
+    return (f"允许 {COORDINATE_SCAN_NOTES['允许']} 个文件 / "
+            f"命中 {COORDINATE_SCAN_NOTES['命中']} 条 / "
+            f"名单外 {COORDINATE_SCAN_NOTES['名单外']} 条")
+
+
+# 锚点形如 (名字, {路径: 源码}, 名单外是否必须报, 原始命中下限)。
+# 第一条 = 规则自身的阳性对照（没它，后面几条「没报」无法与「规则根本没跑」区分）；
+# raw_min 让「允许文件放行」必须建立在**规则确实认出了它**之上，而不是规则失明。
+_COORDINATE_ANCHORS: tuple[tuple[str, dict[str, str], bool, int], ...] = (
+    ("名单外 origin.value 作被减数必须报（阳性对照）",
+     {"rgl/scene/probe.cppm": "void f() { auto d = origin.value - p; }\n"}, True, 0),
+    ("名单外 origin.value 作减数必须报（另一侧）",
+     {"rgl/scene/probe.cppm": "void f() { auto d = p - origin.value; }\n"}, True, 0),
+    ("跨行减法必须报（整份 clean 文本判定）",
+     {"rgl/scene/probe.cppm": "void f() {\n\tauto d = p\n\t\t- origin.value;\n}\n"}, True, 0),
+    ("字段后缀形态必须报（snapshot->origin.value）",
+     {"rgl/scene/probe.cppm": "void f() { auto d = snapshot->origin.value - p; }\n"}, True, 0),
+    ("唯一换算模块内放行（原始命中 ≥1：是名单放行，不是没认出来）",
+     {"rgl/base/coordinate_rebase.cppm":
+      "glm::dvec3 h(const Origin<SpaceRender>& origin, const Origin<SpaceWet>& anchor) {\n"
+      "\treturn origin.value - anchor.value;\n}\n"}, False, 1),
+    ("注释里的减法不报（剥注释生效）",
+     {"rgl/scene/probe.cppm": "// origin.value - p\nvoid f() {}\n"}, False, 0),
+    ("普通非原点 .value 不报（ActionValue / optional 方法）",
+     {"rgl/scene/probe.cppm":
+      "void f() { auto d = action.value - 1.0f; auto e = opt.value() - 1; }\n"}, False, 0),
+)
+
+
+def coordinate_subtraction_scope_checks() -> list[Warning]:
+    """§22 护栏的护栏：允许名单没被放宽、名字表/剥注释没被改坏（合成输入喂规则本体）。"""
+    out: list[Warning] = []
+    for name, files, want, raw_min in _COORDINATE_ANCHORS:
+        hits = _scan_coordinate_subtraction(files)
+        raw = sum(len(v) for v in hits.values())
+        bad = sorted(rel for rel in hits
+                     if rel not in COORDINATE_SUBTRACTION_ALLOWED_FILES)
+        if want and not bad:
+            out.append(Warning(COORDINATE_SUBTRACTION_DOC_ANCHOR, 0,
+                f"坐标减法守卫锚点失效：「{name}」没报——识别被改坏或规则静默失效", "error"))
+        if not want and bad:
+            out.append(Warning(COORDINATE_SUBTRACTION_DOC_ANCHOR, 0,
+                f"坐标减法守卫锚点失效：「{name}」误报 {bad[0]}"
+                "——识别范围被放宽，会把正确写法判成违规", "error"))
+        if raw < raw_min:
+            out.append(Warning(COORDINATE_SUBTRACTION_DOC_ANCHOR, 0,
+                f"坐标减法守卫锚点失效：「{name}」原始命中 {raw} < {raw_min}"
+                "——规则根本没认出这个形态，阴性用例是假绿", "error"))
     return out

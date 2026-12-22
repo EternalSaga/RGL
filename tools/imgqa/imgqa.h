@@ -1745,7 +1745,8 @@ int cmdShadowEdgeRebase();
 //
 // 缺陷本体不是某一处写错的代码，而是**透明没有深度排序**这件事本身：正确性全靠
 // `rgl/render_list_impl.cppm` 的 `stable_sort(a.distanceSq > b.distanceSq)`（远先画），
-// 而排序代理是 entity 世界矩阵的平移列（`tf.world[3]`）不是几何中心。判据本体与全部口径
+// 而排序代理是 entity 世界矩阵的平移列（旧 float 派生字段 `world` 的 [3] 已随债-219 删除），
+// 不是几何中心。判据本体与全部口径
 // 理由 = `tools/imgqa/blend_sort.cpp` 头注释；闭式算子（投影 / 合成 / 判别力）住在
 // `blend_sort_metric.{h,cpp}`，被 `just imgqa selftest` 用合成输入直接测（不启引擎）。
 

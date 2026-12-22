@@ -20,7 +20,7 @@ module;
  *
  * ## 与渲染侧的边界
  *
- * 物理只写 `Transform::absolute` / `Transform::world`（以及重置时的 `local`），不碰
+ * 物理只写 `Transform::absolute`（以及重置时的 `local`），不碰
  * `MeshRef` / `MaterialRef` / 管线 / scene data。渲染侧因此**零改动**：`renderListSystem`
  * 本来每帧就从 `Transform::absolute` 取世界矩阵，物理只是换了一个写者。
  *

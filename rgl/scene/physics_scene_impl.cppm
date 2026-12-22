@@ -38,15 +38,14 @@ constexpr float kPushImpulsePerKg = 2.0f;
 /**
  * 把物理位姿写回 ECS（动态刚体；静态刚体不写）。
  *
- * 只写 `absolute` / `world`：`local` 是资产局部空间（节点局部矩阵），物理刚体接管后
- * 它不再参与渲染，保持注册时的值（`absolute` 是渲染唯一真相源）。
+ * 只写 `absolute`：`local` 是资产局部空间（节点局部矩阵），物理刚体接管后它不再参与渲染，
+ * 保持注册时的值（`absolute` 是渲染唯一真相源）。
  */
 void syncDynamicTransforms(entt::registry& rg, PhysicsWorld& world) {
 	rg.view<Transform, RigidBody>().each([&](Transform& tf, const RigidBody& rb) {
 		if (rb.body == 0 || rb.motion != PhysicsMotion::dynamicBody)
 			return;
 		tf.absolute = matrixOfPose(world.pose(rb.body));
-		tf.world = glm::mat4(tf.absolute);
 	});
 }
 
@@ -119,7 +118,6 @@ void resetBodies(entt::registry& rg, PhysicsWorld& world) {
 		world.clearVelocities(rb.body);
 		world.setActive(rb.body, !rb.poolBall);
 		tf.absolute = rb.initialAbsolute;
-		tf.world = glm::mat4(tf.absolute);
 	});
 	if (auto* pool = rg.ctx().find<PhysicsBallPool>())
 		pool->next = 0;
@@ -179,7 +177,6 @@ PhysicsBallPool createBallPool(entt::registry& rg, PhysicsWorld& world,
 		auto& tf = rg.emplace<Transform>(e);
 		tf.local = glm::mat4(hidden);
 		tf.absolute = hidden;
-		tf.world = glm::mat4(hidden);
 		auto& mesh = rg.emplace<MeshRef>(e);
 		mesh.asset = tmpl.meshAsset;
 		mesh.objectSlot = slots.next++;

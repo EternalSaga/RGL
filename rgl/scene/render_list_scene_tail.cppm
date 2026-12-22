@@ -51,7 +51,8 @@ import frame_draw_list;  // FrameDrawList（sceneData 与 fsrNear/fsrFar/fsrFovV
 import scene_context;    // ViewProjection / SceneEnv / TaaState / SceneBounds / RtgiGridTuning
 import runtime_config;   // SsrTuning / WetTuning（configs/runtime.lua 的 ssr/wet 块，fill*Params 入参）
 import taa_jitter;       // contentShiftPx（内容位移口径唯一出处；批 13.5 起 fillTaaData 要用）
-import coordinate_rebase;  // wetAnchorOffset（债-152：湿面图案的世界锚定偏移，减法在 double 域做）
+import coordinate_rebase;  // wetAnchorOffset / originDelta（债-152 湿面锚定偏移；债-219 刀B 原点差）
+import coordinate_space;   // Origin<Tag> / Space*（债-219 刀B：原点身份的接缝类型）
 import render_graph;     // kRtgiSignalScale（rtgiAoParams.w 的半→全缩放常数）
 import scene_data_transmission;  // transmissionViewportOf（透射 viewport 公式唯一出处，P2b）
 import shadow_config;  // PointShadowMode / PointShadowPolicy（点光阴影策略填充的入参类型，I2 1b）
@@ -191,8 +192,8 @@ void fillSsrParams(FrameDrawList& out, const SceneBounds& bounds, const SsrTunin
  *  无条件写（同尾区纪律：不按门分支、无消费者不改像素）；CPU 侧**不 clamp 不校验**
  *  （`strength = 0` 是合法消融档、`roughLo < roughHi` 是 shader 侧不变式），理由 →
  *  readWetBlock。可测接缝声明 → render_list.cppm。 */
-void fillWetParams(FrameDrawList& out, const WetTuning& tuning, const glm::dvec3& origin,
-	const glm::dvec3& anchor) {
+void fillWetParams(FrameDrawList& out, const WetTuning& tuning,
+	const Origin<SpaceRender>& origin, const Origin<SpaceWet>& anchor) {
 	out.sceneData.wetParams = {tuning.strength, tuning.dark, tuning.roughLo, tuning.roughHi};
 	const glm::dvec2 offset = wetAnchorOffset(origin, anchor);
 	out.sceneData.wetSpatial = {tuning.rippleAmp, tuning.puddleFreqRadii,
@@ -250,9 +251,12 @@ void fillWaterParams(FrameDrawList& out, const WaterTuning& tuning, const glm::d
 /** 定义（接口声明与 @param 契约见 render_list.cppm；搬移前本函数在 :impl 里就没有本地注释块，
  *  口径的单一真相源在主接口，此处不复述——doc-check 的「impl 定义处豁免」按文件名匹配
  *  `*_impl.cppm`，本分区不在它的豁免面上，故补这一句指针而不是补一份注释副本）。 */
-void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm::dvec3& origin,
-	float aoMode, bool directGt) {
-	const glm::dvec3 lo = tuning.aabbMin - origin;  // 绝对 → 渲染相对（同 toRelative 那一条减法）
+void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning,
+	const Origin<SpaceRender>& origin, float aoMode, bool directGt) {
+	// 绝对点减原点：aabbMin 是绝对层的点、origin 是渲染原点，两者相减得到的才是渲染相对坐标。
+	// 债-219 刀C：减法走 toRelativeDouble 这一个入口（本文件不再手写 `aabbMin - origin.value`），
+	// 结果仍是 double（同一条 double 减法、逐位同值），下面再统一收窄进 scene data。
+	const glm::dvec3 lo = toRelativeDouble(tuning.aabbMin, origin);
 	const glm::dvec3 ext = tuning.aabbMax - tuning.aabbMin;
 	out.sceneData.rtgiGrid = {tuning.consume ? 1.0f : 0.0f, static_cast<float>(tuning.res.x),
 		static_cast<float>(tuning.res.y), static_cast<float>(tuning.res.z)};
@@ -273,10 +277,12 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm:
 	// yzw = **渲染原点 − RT 原点**（探针表住 RT 原点空间 ⟹ shader 查询点 P_rt = P + yzw）。
 	// 🔴 减法在 double 域做、最后一步才收窄（同上面 lo 那条；两个大数先在 float 里做差 =
 	// 远工作点下小偏移被吃光，GI 整体平移而读数"看着像对的"）。门关写 0（不读）——
-	// 不是"值无所谓"：门关 = 表根本不存在，rtOrigin 是零值哨兵，算出来的差没有物理含义，
-	// 写 0 让「门关路径的 scene data 字节」本身可预测（尾区纪律，同 extent 那条）。
+	// 原点与原点之差只在 originDelta 里显式发生（两个参数各有身份，传反编译期红）：
+	// 门关写 0（不读）——不是"值无所谓"：门关 = 表根本不存在，rtOrigin 是零值哨兵，
+	// 算出来的差没有物理含义，写 0 让「门关路径的 scene data 字节」本身可预测（尾区纪律，
+	// 同 extent 那条）。
 	const glm::dvec3 surfaceShift
-		= tuning.surfaceConsume ? origin - tuning.rtOrigin : glm::dvec3{0.0, 0.0, 0.0};
+		= tuning.surfaceConsume ? originDelta(origin, tuning.rtOrigin) : glm::dvec3{0.0, 0.0, 0.0};
 	out.sceneData.rtgiSurfaceParams = {tuning.surfaceConsume ? 1.0f : 0.0f,
 		static_cast<float>(surfaceShift.x), static_cast<float>(surfaceShift.y),
 		static_cast<float>(surfaceShift.z)};
@@ -294,7 +300,7 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm:
 	// ⟹ 接触阴影 rt 档的射线原点偏一整枚 rtOrigin）。门关（没有 TLAS）时 rtOrigin 恒零、
 	// 本行退化成 `origin`，但那条路上**没有任何消费者**（接触 rt 档进不了图）；
 	// 门开而 rtOrigin 为零 = bug 形态，不是合法尾区。判据 = `tests/test_rtgi_params.cppm`。
-	const glm::dvec3 rtgiGridShift = origin - tuning.rtOrigin;
+	const glm::dvec3 rtgiGridShift = originDelta(origin, tuning.rtOrigin);
 	out.sceneData.rtgiGridShift = {static_cast<float>(rtgiGridShift.x), static_cast<float>(rtgiGridShift.y),
 		static_cast<float>(rtgiGridShift.z), 0.0f};
 	// finalParams（2026-11-11 标准 BRDF final）：x = tuning.restirFinalBrdf（**图事实**
@@ -318,11 +324,11 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm:
  *  🔴 债-152 起多带两个坐标参数（origin / anchor）走同一条「参数传进来，接缝不自己读别人」
  *  的纪律；两者都**不**在本函数做减法之外的任何加工。 */
 void fillTuningTail(FrameDrawList& out, const SceneBounds& bounds, const SsrTuning& ssr,
-	const WetTuning& wet, const WaterTuning& water, const glm::dvec3& origin,
-	const glm::dvec3& anchor, glm::uvec2 renderExtent) {
+	const WetTuning& wet, const WaterTuning& water, const Origin<SpaceRender>& origin,
+	const Origin<SpaceWet>& anchor, glm::uvec2 renderExtent) {
 	fillSsrParams(out, bounds, ssr);
 	fillWetParams(out, wet, origin, anchor);
-	fillWaterParams(out, water, origin);
+	fillWaterParams(out, water, origin.value);  // 水面签名未打 tag（本刀不作迁移）：接缝处拆
 	// P2b：透射参数区的 viewport（binding 56）= (宽, 高, 1/宽, 1/高)。
 	// 🔴 单一真相源 = 调用方传进来的 RenderExtent（渲染网格，与投影 / TAA 抖动同口径）；
 	// shader 用它把 SV_Position.xy 折成屏幕 uv，因此这里**不许**再出现第二个分辨率来源。

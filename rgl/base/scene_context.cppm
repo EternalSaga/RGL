@@ -9,6 +9,10 @@ module;
 export module scene_context;
 
 import rlstd;
+import coordinate_space;  // Origin<Tag> / Space*（原点身份 phantom tag，债-219 刀B：本模块的
+                          // 原点字段（RenderOrigin / TaaState::prevOrigin / WetAnchor /
+                          // RtgiTlasSnapshot::origin / RtgiGridTuning::rtOrigin）带身份，
+                          // 传错原点编译期红。纯类型零设备，同属 rlbase，无反向依赖。
 import env_sh;  // ShBandGain（债-175 验收线量具）：SceneEnv 要带它，因为三带增益是**可热重载**
                 // 的 env 值，与 intensity/exposure/aoStrength 同路同归属地。同层（都在 rlbase）
                 // ⟹ 不是新层边；env_sh 不 import 本模块，无反向依赖。
@@ -26,14 +30,16 @@ namespace RGL {
 // 依赖面收敛：只 import rlstd（+ entt/glm 头），任何执行层模块都不得被本模块引用。
 
 /**
- * 实体变换（local/world 矩阵，列主序）。
- * Phase 2 无层级嵌套：world = local（注册时写入）；父子关系见 Relationship。
+ * 实体变换（local / absolute 两份矩阵，列主序）。
+ * Phase 2 无层级嵌套（父子关系见 Relationship）：local 只表达节点局部，
+ * 世界矩阵一律读 absolute。
  *
- * ## absolute 是**绝对层**（double）= 世界矩阵唯一真相源；world 由它派生
+ * ## absolute 是**绝对层**（double）= 世界矩阵唯一真相源
  * `absolute` = 本实体世界矩阵在绝对坐标系下的值（相对坐标计划批 3 第一刀，
  * docs/相对坐标地基_plan.md §2.1/§3）：origin rebasing 要吃的就是它，float32 存世界
- * 矩阵既存不下也减不掉原点。生产点写 `world = glm::mat4(absolute)`（派生就是这一行，
- * 消费点仍只读 world）——派生点不唯一，「绝对层」就只是又一份副本（AGENTS 哲学第 1 条）。
+ * 矩阵既存不下也减不掉原点。历史上它旁边还并过一个 float 派生字段
+ * `world = glm::mat4(absolute)`（派生点不唯一 ⟹「绝对层」只是又一份副本，AGENTS 哲学第 1 条）；
+ * 该字段已在债-219 刀A 第二步彻底删除，只剩本字段。
  * 当前值 = **真绝对层**（批 3 第二刀起：根平移在 double 域合成、逐图元复合也在 double 域乘，
  * 全程不再经 float 影子；生成端 = scene_config 的 rootTransformOf，判据 =
  * tests/test_root_transform_absolute.cppm）。⚠ 本字段是 double **且**是 double 精度——
@@ -45,15 +51,15 @@ namespace RGL {
  */
 export struct Transform {
 	glm::mat4 local{1.0f};       ///< 节点局部矩阵（资产局部空间，float 够用，理由见结构注释）
-	glm::mat4 world{1.0f};       ///< 世界矩阵（float 落库）= glm::mat4(absolute) 的派生值；Phase 2 无层级嵌套：world = local（注册时写入）
-	glm::dmat4 absolute{1.0f};   ///< 绝对层世界矩阵（double）= 真相源；批 3 起 world 由它派生，生产点必须填它
+	glm::dmat4 absolute{1.0f};   ///< 绝对层世界矩阵（double）= 唯一真相源；生产点必须填它
 };
 
 /**
  * 刚性逐帧平移（D 批阳性锚的激励，照 Light::orbit 的先例：配置声明 + 每帧按帧号纯函数推进）。
  * 挂在该场景实体的**每个** primitive entity 上（registerScene 注册时一并挂），animationSystem
- * 每帧用 `baseAbsolute` 与帧号重算 absolute/world——**不**在上一帧结果上累加，故跨进程同帧号
- * 逐位一致。delta = 0 的实体不会挂本组件 ⟹ 旧场景零额外组件、零命令、逐位不变。
+ * 每帧用 `baseAbsolute` 与帧号重算 absolute（只这一份；历史 float 派生字段已删除）——**不**在
+ * 上一帧结果上累加，故跨进程同帧号逐位一致。delta = 0 的实体不会挂本组件 ⟹ 旧场景零额外组件、
+ * 零命令、逐位不变。
  */
 export struct RigidMotion {
 	glm::dvec3 deltaPerFrame{0.0};  ///< 绝对层每帧平移（世界米，帧号驱动）
@@ -70,13 +76,23 @@ export struct RigidMotion {
  * 收成一条式子的理由（N10 P3）：同一个量原本写了两遍（`renderListSystem` 算候选世界包围半径
  * 那三行，与 `main:shadow_proxy` 启动期读数表那三行）。两处各写一遍 = 「启动期读数表算出的
  * 活跃条目数」与「运行期真正钉不钉」可以静默分家。
- * ⚠ 两处喂的矩阵**本来就不同**（运行期 = `spin.matrix * tf.world`，启动期 = `tf.world`）：
- * spin 是纯旋转、不改基向量长度，所以同一个函数喂两个矩阵给出同一个数——这是"共用式子"
- * 而不是"共用输入"，别说反了。
+ *
+ * ## 两个重载 = 同一个几何量的两个数值域（债-219 刀A）
+ * - `glm::mat4` 版（返回 float）：留给**本来就吃 float 矩阵**的消费者。运行期 `renderListSystem`
+ *   喂的是 `toRelativeModel(spin, tf.absolute, origin)` 的产物（渲染相对系的 float 矩阵）；spin
+ *   是纯旋转、不改基向量长度，所以它与绝对层尺度同值——这是"共用式子"而不是"共用输入"，别说反了。
+ * - `glm::dmat4` 版（返回 double）：**绝对层**消费者（启动期播种盒/读数表、`absoluteCullSphereOf`）。
+ *   大世界坐标下 float 矩阵的列长先被量化（1e6 处 ULP = 0.0625），double 入口没有这一步。
  */
 export inline float worldScaleOf(const glm::mat4& m) {
 	return std::max({glm::length(glm::vec3(m[0])), glm::length(glm::vec3(m[1])),
 	    glm::length(glm::vec3(m[2]))});
+}
+
+/** `worldScaleOf` 的 double 版（绝对层/启动期用；为什么需要两版 → float 版的注释）。 */
+export inline double worldScaleOf(const glm::dmat4& m) {
+	return std::max({glm::length(glm::dvec3(m[0])), glm::length(glm::dvec3(m[1])),
+	    glm::length(glm::dvec3(m[2]))});
 }
 
 /**
@@ -176,8 +192,9 @@ export struct Bounds {
 	 * 🔴 空间由**生产点**决定，字段本身不带身份：`registerScene` 写绝对层；
 	 * `frustumBoundingSphere` 写**渲染相对层**（view 减过 RenderOrigin，`buildShadowVolume`
 	 * 再用 origin 把它抬回绝对层）——这正是债-219 要类型化的那类混用。
-	 * ⚠ 生产路径仍先收窄成 float 再落库、`buildShadowVolume` 也先回读成 float，是为了保住
-	 * 出厂逐位不变；数值上的 double 化是另一笔账，别把"字段是 double"读成"精度已经拿到"。
+	 * 债-219 刀D：绝对层生产路径（`registerScene` / `unionBoundsSphere`）已全程 double；
+	 * `buildShadowVolume` 吃的是渲染相对切片（量级小）且阴影矩阵是 float 契约，仍按旧 float
+	 * 算式算（保留门关历史读数），不要把“字段是 double”读成“所有消费端都已 double”。
 	 */
 	glm::dvec3 center{0.0};
 	float radius{0.0f};
@@ -195,12 +212,40 @@ export struct Bounds {
  * 场景内容聚合包围球（registry context，boundsSystem 每帧由全部 Bounds 组件 union 推导；
  * radius=0 = 空场景）。projectionSystem 据此自适应推导投影 near/far（ecs.cppm）。
  *
- * center 已升 double（2026-11-24，债-219）；union 仍按旧 float 路径算以保出厂逐位。
+ * center 为绝对层 double（2026-11-24 债-219 类型半；2026-12-22 刀D 起 union 生产路径也
+ * 在 double 域算，不再先收窄 float）。radius 仍 float（场景尺度量）。
  */
 export struct SceneBounds {
 	glm::dvec3 center{0.0};
 	float radius{0.0f};
 };
+
+/**
+ * union 两个包围球（标准公式；radius = 0 视为空球）：a 包含 b → a；b 包含 a → b；
+ * 否则 r = (ra+rb+d)/2，中心从 a 向 b 滑动 t = ra/(d+r)。
+ *
+ * 债-219 刀D：中心、距离与滑移全程在 **double 域**算，最后只把半径收窄一次 float；
+ * 大世界工作点（1e6 / 1 AU）不再因 `vec3` 回读丢掉中心尾数（旧路径在 1e6 处 ULP=0.0625 m）。
+ * 放在 scene_context 而非 ecs_impl 匿名 namespace：它是纯几何值函数，供 boundsSystem 与
+ * 无设备单测共享同一份实现。
+ * @param a 包围球 A（空球 = radius 0，直接返回 b）
+ * @param b 包围球 B（空球 = radius 0，直接返回 a）
+ * @return 同时包含两者的包围球
+ */
+export inline SceneBounds unionBoundsSphere(const SceneBounds& a, const SceneBounds& b) {
+	if (a.radius == 0.0f) return b;
+	if (b.radius == 0.0f) return a;
+	const glm::dvec3 ac = a.center;
+	const glm::dvec3 bc = b.center;
+	const double ra = static_cast<double>(a.radius);
+	const double rb = static_cast<double>(b.radius);
+	const double d = glm::length(bc - ac);
+	if (ra >= d + rb) return a;
+	if (rb >= d + ra) return b;
+	const double r = 0.5 * (ra + rb + d);
+	const double t = (d + r) > 0.0 ? ra / (d + r) : 0.0;
+	return SceneBounds{ac + (bc - ac) * t, static_cast<float>(r)};
+}
 
 /**
  * Phase 7 批次 4：逐图元节点局部包围球（component，registerScene 每 primitive entity 挂一个）。
@@ -211,6 +256,34 @@ export struct CullSphere {
 	glm::vec3 center{0.0f};   // node-local（不含 nodeWorld，render_list modelMatrix 再乘）
 	float radius = 0.0f;
 };
+
+/**
+ * 绝对层的逐图元包围球（`absoluteCullSphereOf` 的返回类型）。
+ * 球心与半径都是 double，空间 = **绝对层**（与 `Transform::absolute` 同一层）。
+ */
+export struct AbsoluteSphere {
+	glm::dvec3 center{0.0};
+	double radius{0.0};
+};
+
+/**
+ * `CullSphere`（node-local，float）经 `Transform::absolute` 换到绝对层的包围球。
+ *
+ * 🔴 为什么要有它（债-219 刀A）：旧的启动期路径是 `tf.world * vec4(cs.center,1)` +
+ * `worldScaleOf(tf.world)`——`world` 是已删除的 float32 派生字段（此处只作旧路径说明），
+ * 世界坐标到 1e6 量级时一个 ULP = 0.0625 m，球心当场被量化掉。这里球心在 **double 域**乘
+ * `absolute`，半径 = float CullSphere 半径 × `absolute` 三列长度 max（`worldScaleOf(dmat4)`），
+ * **不再经 float 派生矩阵**。
+ *
+ * 空间仍是绝对层：要进光追（RT 原点空间）由调用方再经 `coordinate_rebase::toRelative`
+ * 减 rtOrigin（全仓唯一那条绝对 → 相对的减法）；本函数不做任何原点减法。
+ */
+export inline AbsoluteSphere absoluteCullSphereOf(const Transform& tf, const CullSphere& cull) {
+	return AbsoluteSphere{
+		glm::dvec3(tf.absolute * glm::dvec4(glm::dvec3(cull.center), 1.0)),
+		static_cast<double>(cull.radius) * worldScaleOf(tf.absolute),
+	};
+}
 
 // 🔴 **物理契约不住这里**（2026-11-20 物理模块化第 1 段）：刚体组件 `RigidBody` 住
 // `physics_types`，带 entt 的那几枚（PhysicsActions / 球池 / 网格模板）住
@@ -467,7 +540,9 @@ export inline Bounds frustumBoundingSphere(const glm::mat4& view, const glm::mat
 	// near/far 已是真值，这个余量不必再承担"盖反解相消误差"的职责。
 	const float radius = static_cast<float>(std::sqrt((f - zc) * (f - zc) + rf * rf) * 1.001);
 	const glm::vec4 center = glm::inverse(view) * glm::vec4(0.0f, 0.0f, static_cast<float>(-zc), 1.0f);
-	// 🔴 先按旧 float 式算、再无损升 double：字段升 double 不改出厂逐位（债-219 的类型半）。
+	// 切片球住在渲染相对空间（view 的平移列已减过渲染原点，量级小），且 view/proj 本身是
+	// float 契约：这里仍按旧 float 式算、再无损失升 double（不改阴影视图的历史数值）；
+	// 绝对层大坐标包围球的 double 化在 registerScene / unionBoundsSphere（债-219 刀D）。
 	return Bounds{glm::dvec3(glm::vec3{center} / center.w), radius};
 }
 
@@ -694,9 +769,10 @@ export inline ShadowVolume buildShadowVolume(const Light& light, const Bounds& s
 	const float r = slice.radius;
 	if (r <= 0.0f)
 		return ShadowVolume{glm::mat4{1.0f}, glm::mat4{1.0f}, 0.0f, 0.0f, 0.0f, 0.0f};
-	// Bounds::center 已升 double（债-219），但本函数的吸附与光空间盒仍按旧 float 路径算：
-	// centerF 是"升 double 前那份 vec3 球心"的精确回读（float→double→float 无损），
-	// 下面两分支的表达式因此与改前逐位相同。数值 double 化另开，别在这里顺手改算式。
+	// 债-219 刀D：绝对层 Bounds 生产（registerScene / unionBoundsSphere）已 double；但本函数
+	// 吃的是 frustumBoundingSphere 产出的**渲染相对**切片球（量级小、阴影矩阵是 float 契约），
+	// 且门关逐位判据钉在下面原式上，故仍按旧 float 路径算（centerF = 该 float 球心的精确回读）。
+	// 若以后要把切片也 double，另开小刀并目检阴影视图。
 	const glm::vec3 centerF = glm::vec3(slice.center);
 	const glm::vec3 d = glm::normalize(light.direction);
 	const glm::vec3 up = (d.y > 0.99f || d.y < -0.99f) ? glm::vec3{0.0f, 0.0f, 1.0f}
@@ -1040,7 +1116,9 @@ export struct TaaState {
 	glm::vec2 prevJitter{};        ///< 上一帧相机抖动（像素，外部参考实现的 cameraJitterPrev）
 	glm::vec2 prevContentShift{};  ///< 上一帧**内容位移** c_{t−1}（像素；= 历史图自己那帧的位移）
 	glm::mat4 prevSpin{1.0f};      ///< 上一帧 SceneSpin::matrix
-	glm::dvec3 prevOrigin{};       ///< 上一帧的**渲染原点**（绝对层）；门关恒 (0,0,0) ⇒ ΔO 恒 0
+	Origin<SpacePrev> prevOrigin{};  ///< 上一帧的**渲染原点**（绝对层）；门关恒 (0,0,0) ⇒ ΔO 恒 0
+	                               ///< 债-219 刀B：带 `SpacePrev` 身份 tag（与 `RenderOrigin::position`
+	                               ///< 的 `SpaceRender` 不同 ⟹ 跨帧赋值必须显式构造，见 taaSystem）
 	glm::vec3 prevCamPos{};
 	glm::vec3 prevForward{0.0f, 0.0f, -1.0f};
 	glm::ivec2 prevExtent{0, 0};   ///< resize 检测（RT 重建 ⇒ 历史作废）
@@ -1086,7 +1164,13 @@ export struct TaaState {
  * 纹素尺度这条约束（债-85 ②）的判据在 render_list_impl 的接缝与它的单测里。
  */
 export struct RenderOrigin {
-	glm::dvec3 position{};  ///< 当前渲染原点（绝对层坐标）。门关 ⟹ 恒 (0,0,0)
+	/**
+	 * 当前渲染原点（绝对层坐标）。门关 ⟹ 恒 (0,0,0)。
+	 * 带 `SpaceRender` 原点身份 tag（债-219 刀B）：它是「渲染这套消费者」的原点，与
+	 * `RtgiTlasSnapshot::origin`（`SpaceRt`）是**两个不同的写者**——跨身份赋值/传参编不过，
+	 * 要差就显式走 `originDelta`，要差进 shader 就显式 `.value`。
+	 */
+	Origin<SpaceRender> position{};
 	bool enabled = false;   ///< 门 = configs/runtime.lua `coordinate.rebase`（**默认 true = 门开**）；
 	                        ///< 本结构的 `false` 是「还没被配置接线」的画像，不是出厂态
 };
@@ -1114,7 +1198,10 @@ export struct RenderOrigin {
  * （零锚 = 远工作点上图案又跟着原点走 = 债-152 复发，而 `imgqa material-swim` 的 J4 会红）。
  */
 export struct WetAnchor {
-	glm::dvec3 position{};  ///< 场景锚（绝对层）。出厂场景（entity 不写 position）⟹ 恰 (0,0,0)
+	/// 场景锚（绝对层）。出厂场景（entity 不写 position）⟹ 恰 (0,0,0)。
+	/// 债-219 刀B：带 `SpaceWet` 身份 tag（湿面图案空间）——与渲染原点 `SpaceRender`
+	/// 不同身份，二者之差只在 `wetAnchorOffset` 里显式发生。
+	Origin<SpaceWet> position{};
 };
 
 /**
@@ -1146,8 +1233,10 @@ export struct RtgiTlasSnapshot {
 	/**
 	 * 上面那份矩阵所在的**空间原点**（= `RtAssembly::rtOrigin()`，构建时刻的相机位置，绝对层）。
 	 * 对账拿它与 `RenderOrigin::position` 求差（double 域）得到两份空间之间的那一个纯平移。
+	 * 债-219 刀B：带 `SpaceRt` 身份 tag（RT 原点空间）——与 `RenderOrigin::position` 的
+	 * `SpaceRender` 不同身份，typed 对账入口因此把「传反两个原点」变成编译错误。
 	 */
-	glm::dvec3 origin{};
+	Origin<SpaceRt> origin{};
 	/**
 	 * 本帧起 TLAS **逐帧 refit** 生效（门 `rtgi.dynamic_tlas`；默认 false = 出厂态 = 本刀之前的事实）。
 	 *
@@ -1214,7 +1303,9 @@ export struct RtgiGridTuning {
 	/// 渲染原点本身 ⟹ 射线原点偏一整枚 rtOrigin（实测 2.4–4.5 m，见 债-187）。
 	/// `fillRtgiParams` 每帧算 `渲染原点 − rtOrigin`：写进 `surfaceParams.yzw` 的那份**仍由
 	/// `surfaceConsume` 门控**（门关写 0 是它有单测钉的既有契约），写进 `rtgiGridShift` 的那份**不门控**。
-	glm::dvec3 rtOrigin{0.0, 0.0, 0.0};
+	/// 债-219 刀B：带 `SpaceRt` 身份 tag（RT 原点空间）——与 `RenderOrigin::position` 的
+	/// `SpaceRender` 不同身份，两者之差只在 `originDelta` 里显式发生。
+	Origin<SpaceRt> rtOrigin{};
 	// ── 实时单帧消费（门 rtgi.realtime，默认关 = 逐位不变）──
 	/// 🔴 实时 GI 可消费（= **图事实** `CompiledGraphResult::rtgiTraceDecorated`：`rtgi_trace`
 	/// 那条 compute pass 真的落图了）。每帧经 `fillRtgiParams` 写 scene data `aoParams.z`，

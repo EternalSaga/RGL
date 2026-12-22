@@ -12,6 +12,7 @@ import vk_resources;
 import environment;  // Environment（irradianceSH，架构债务续账步骤 3）
 import asset_table;
 import scene_context;
+import coordinate_space;  // Origin<Tag> / Space*（债-219 刀B：原点身份进接缝签名）
 import scene_data;    // kActiveShadowCascades（阴影段清单的级数；阴影 draw 构造接缝入参）
 import meshlet_lod;   // MeshletShadowLodTable（★18-B2 阴影远级联 LOD 选级表，collectShadowCasters 入参）
 import meshlet_ranges;  // ClusterRangeTable（债-105 起 collectMeshletOverlay 抬为接缝，接口侧要这个入参类型）
@@ -489,16 +490,16 @@ export uint32_t meshletTaskCount(uint32_t clusterCount);
  * `modelMatrix` 变换得到的 `wc`）；`cameraAbsolute` / `originAbsolute` 是**绝对层**。唯一允许的
  * 换空间动作 = `coordinate_rebase::toRelative(cameraAbsolute, originAbsolute)`，让球心与相机
  * 同在相对系再相减。不许把绝对相机直接减相对球心（混空间），也不许用节点原点平移列
- * `tf.world[3]` 代替球心（节点原点偏离几何中心的资产会排错层；同 entity 多个 primitive
+ * （旧 float 派生字段 `world` 的 [3]，字段已删除）代替球心（节点原点偏离几何中心的资产会排错层；同 entity 多个 primitive
  * 的键会完全相等 ⟹ `stable_sort` 视为已序 ⟹ 层序退化成 glb 文件序）。
  * 门关（origin = 0）下 `toRelative` 恒等，键退化为 `sphereCenterRelative − float(cameraAbsolute)`。
  * @param sphereCenterRelative 世界包围球心（**相对渲染原点**，float 契约）
  * @param cameraAbsolute 相机位置（**绝对层**，double）
- * @param originAbsolute 本帧渲染原点（**绝对层**，double）
+ * @param originAbsolute 本帧渲染原点（**绝对层**，double，带 `SpaceRender` 身份；债-219 刀B）
  * @return 球心到相机的距离²（float，免 sqrt，排序单调等价）
  */
 export float transparentSortDistanceSq(const glm::vec3& sphereCenterRelative,
-	const glm::dvec3& cameraAbsolute, const glm::dvec3& originAbsolute);
+	const glm::dvec3& cameraAbsolute, const Origin<SpaceRender>& originAbsolute);
 
 /**
  * 簇化轴 ★1-a1ii-α：簇路径**影子叠加** draw 采集（实体遍历内调用，视锥剔除之后——叠加与本体
@@ -599,13 +600,14 @@ export void fillSsrParams(FrameDrawList& out, const SceneBounds& bounds,
  * @param out    出参：本帧 draw list（写 sceneData.wetParams / sceneData.wetSpatial）
  * @param tuning 本帧湿面参数（registry ctx，启动期由 RuntimeConfig 拷入；CPU 侧**不**
  *               clamp、不校验不变式——`strength = 0` 是合法消融档，理由 → readWetBlock 注释）
- * @param origin 本帧渲染原点（`RenderOrigin::position`，绝对层）。🔴 是**参数不是全局**
- *               （与 toRelative 同一条纪律：调用点传进来，接缝不自己去读别人的 ctx）
- * @param anchor 场景锚（`WetAnchor::position`，绝对层，装配期写死）。wetSpatial.zw =
- *               `wetAnchorOffset(origin, anchor)` = 图案的世界锚定偏移（债-152）
+ * @param origin 本帧渲染原点（`RenderOrigin::position`，绝对层，带 `SpaceRender` 身份）。
+ *               🔴 是**参数不是全局**（与 toRelative 同一条纪律：调用点传进来，接缝不自己去读别人的 ctx）
+ * @param anchor 场景锚（`WetAnchor::position`，绝对层，带 `SpaceWet` 身份，装配期写死）。
+ *               wetSpatial.zw = `wetAnchorOffset(origin, anchor)` = 图案的世界锚定偏移（债-152）
+ * 债-219 刀B：两枚原点身份不同，传反是编译错误。
  */
 export void fillWetParams(FrameDrawList& out, const WetTuning& tuning,
-	const glm::dvec3& origin, const glm::dvec3& anchor);
+	const Origin<SpaceRender>& origin, const Origin<SpaceWet>& anchor);
 
 /**
  * 每帧填水面 v0 参数区（scene data 尾区 `kSceneDataWaterOffset`，binding 53 的
@@ -630,7 +632,9 @@ export void fillWaterParams(FrameDrawList& out, const WaterTuning& tuning,
  * shader 按 grid.x 早退，不读 origin/extent 的物理含义。
  * @param out    出参：本帧 draw list（写 sceneData.rtgiGrid / rtgiOrigin / rtgiExtent）
  * @param tuning 本帧网格参数（registry ctx，启动期由 RuntimeConfig 拷入）
- * @param origin 本帧渲染原点（`RenderOrigin::position`，绝对层；是参数不是全局，纪律同 fillWetParams）
+ * @param origin 本帧渲染原点（`RenderOrigin::position`，绝对层，带 `SpaceRender` 身份；
+ *               是参数不是全局，纪律同 fillWetParams）。`rtOrigin` 的差只在
+ *               `originDelta` 里显式发生（债-219 刀B）
  * @param aoMode AO 通道的**线上编码**（`SceneEnv::aoMode` = `aoModeSceneValue(AoMode)`；
  *        写 aoParams.x）：1 = SSAO（乘 IBL 漫反射）、2 = RTAO（乘 GI 间接漫反射）。
  *        编码唯一产地 = `aoModeSceneValue`，调用点不抄 1.0f/2.0f
@@ -644,7 +648,7 @@ export void fillWaterParams(FrameDrawList& out, const WaterTuning& tuning,
  * 门关 z 恰为 0、w 恒为那个常量 ⟹ **门关路径的尾区字节仍可预测**（w 不是脏值，是从常量导出的）。
  */
 export void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning,
-	const glm::dvec3& origin, float aoMode, bool directGt);
+	const Origin<SpaceRender>& origin, float aoMode, bool directGt);
 
 /**
  * 选中实体子树 → 高亮 objectSlot 集合（升序）。

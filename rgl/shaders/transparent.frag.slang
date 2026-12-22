@@ -277,10 +277,9 @@ struct TransparentLit : ITransparentShading{
         color = shadeLights(pointVisibilityBuffer, uint2(svPosition.xy), false, color, N, V, P,
             albedo, metallic, roughness, mc, shadowFactor, shared, ext);
 
-        // 自发光相加（emissiveFactor × emissiveTexture，HDR 域，tonemap 链收）。光源类 ×1/4 = 还原
-        // strength 预乘，**与 light.frag 的 isLamp 分支同值**——透明玻璃与不透明玻璃的自发光电平
-        // 必须一致，否则"换个 alphaMode 就变亮"。⚠ 这个"同值"是**照抄现役行为**，不是独立判断：
-        // 该 0.25 当年补偿的 pack 强度已归位成 1.0 ⟹ 净 4 倍压暗，口径待裁 → 债-131（两处一起改）。
+        // 自发光相加（emissiveFactor × emissiveTexture，HDR 域，tonemap 链收）。电平统一走
+        // material_class::emissiveScale()（与 light.frag 同一份常量：光源类 ×0.25 是 2026-10-18
+        // 拍板保留的观感净电平，不是补偿已归位的 strength 预乘；透明/不透明必须同值）。
         color += od.emissive.rgb * emissiveTexture.Sample(baseColorSampler, input.uv).rgb
             * mc.emissiveScale();
         return float4(color, surface.alpha);

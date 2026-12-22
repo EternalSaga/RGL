@@ -46,7 +46,7 @@ bool isLowerHex16(const std::string& s) {
 	return true;
 }
 
-/** 变换指纹：absolute 三个不同位置的元素随槽号变，local/world 故意也非默认（不应进摘要）。 */
+/** 变换指纹：absolute 三个不同位置的元素随槽号变，local 故意也非默认（不应进摘要）。 */
 Transform makeTransform(uint32_t slot) {
 	Transform tf;
 	tf.absolute = glm::dmat4(1.0);
@@ -54,7 +54,6 @@ Transform makeTransform(uint32_t slot) {
 	tf.absolute[1][3] = 2.5 + static_cast<double>(slot);
 	tf.absolute[3][2] = -3.0 - static_cast<double>(slot);
 	tf.local = glm::mat4(2.0f);
-	tf.world = glm::mat4(3.0f);
 	return tf;
 }
 

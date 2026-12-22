@@ -54,8 +54,8 @@ enum class BlendOrder { BackToFront, FrontToBack };
 enum class BlendModel { NonPremultiplied, Premultiplied };
 
 /// 一个面片 = manifest `pieces[]` 里的一条。`translation` 是**排序代理**（引擎侧
-/// = entity 世界矩阵的平移列 `tf.world[3]`），不是几何中心——两者在「几何烘世界坐标 +
-/// node identity」的写法下会退化成所有图元 distanceSq 相等。
+/// = entity 世界矩阵的平移列；旧 float 派生字段 `world` 的 [3] 已随债-219 删除），不是几何中心
+/// ——两者在「几何烘世界坐标 + node identity」的写法下会退化成所有图元 distanceSq 相等。
 struct BlendPiece {
     std::string name;
     std::array<double, 3> color{};       ///< 线性 baseColor（glTF baseColorFactor）

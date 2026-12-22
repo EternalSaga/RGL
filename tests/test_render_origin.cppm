@@ -191,7 +191,7 @@ TEST_CASE("RenderOrigin 默认构造 = 门关画像：position 逐位 (0,0,0) �
 	// 变异红线：enabled 默认翻 true / position 默认初值漂 → 本条红。
 	const RenderOrigin o{};
 	CHECK(o.enabled == false);
-	CHECK(isBitwiseZero(o.position));
+	CHECK(isBitwiseZero(o.position.value));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -215,7 +215,7 @@ TEST_CASE("🔴 门关 projectionSystem 反向用例：铺非零垃圾 → 跑�
 	projectionSystem(rig.rg);
 
 	// 「恰为」不是「接近」：门关语义 = 恒等减法的前提是原点**逐位**为零。
-	CHECK(isBitwiseZero(rig.origin.position));
+	CHECK(isBitwiseZero(rig.origin.position.value));
 	CHECK(rig.origin.enabled == false);  // system 不碰配置门
 	// view 逐位 = **改动前**的原式（门关恒等锚；出处 = 批 4 第二刀之前的生产表达式本身）
 	const glm::vec3 eyeF{rig.camera.position};
@@ -250,29 +250,29 @@ TEST_CASE("🔴 门开原点：非零 + 每分量落在 G 的格上 + == snapOri
 
 		projectionSystem(rig.rg);
 
-		const double G = granularityViaSceneData(rig, rig.origin.position);
+		const double G = granularityViaSceneData(rig, rig.origin.position.value);
 		INFO("farField=" << farField << " G = " << G << " |camera| = " << glm::length(desired)
-		                 << " origin = " << rig.origin.position.x << "," << rig.origin.position.y
-		                 << "," << rig.origin.position.z);
+		                 << " origin = " << rig.origin.position.value.x << "," << rig.origin.position.value.y
+		                 << "," << rig.origin.position.value.z);
 		REQUIRE(std::isfinite(G));
 		REQUIRE(G > 0.0);
 		// ③-a 非零（门关 = 恒 0，门开必须不是它）
-		CHECK(!isBitwiseZero(rig.origin.position));
+		CHECK(!isBitwiseZero(rig.origin.position.value));
 		// ③-b 每分量落在 G 的格上（闭式：snap 的定义 = 分量是格距的整数倍）
-		for (const double v : {rig.origin.position.x, rig.origin.position.y, rig.origin.position.z}) {
+		for (const double v : {rig.origin.position.value.x, rig.origin.position.value.y, rig.origin.position.value.z}) {
 			const double steps = v / G;
 			CHECK(std::abs(steps - std::round(steps)) <= 1e-6);  // 容差 = 格点量化自身的 double 残量
 		}
 		// ③-c 与闭式逐位相同（期望值 = snapOriginToGranularity(desired, G)，出处 = 债-85 ② 定义）
-		CHECK(bitwiseEqual(rig.origin.position, snapOriginToGranularity(desired, G)));
+		CHECK(bitwiseEqual(rig.origin.position.value, snapOriginToGranularity(desired, G)));
 		// ⑤ 两条粒度路径一致：若 projectionSystem 内部用的不是这个 G，上面 ③-c 就分家。
 		// 🔴 区分力守卫（skill「对空集合的断言要加前提守卫」同族：抓不到的判据不叫判据）——
 		// 同一个 desired 在 G/2 与 G·2 下 snap 出的原点必须**都不同**，否则「== G」这条对
 		// 粒度被换成相邻档这件事结构性失明。
 		const glm::dvec3 halfG = snapOriginToGranularity(desired, G * 0.5);
 		const glm::dvec3 doubleG = snapOriginToGranularity(desired, G * 2.0);
-		CHECK_FALSE(bitwiseEqual(rig.origin.position, halfG));
-		CHECK_FALSE(bitwiseEqual(rig.origin.position, doubleG));
+		CHECK_FALSE(bitwiseEqual(rig.origin.position.value, halfG));
+		CHECK_FALSE(bitwiseEqual(rig.origin.position.value, doubleG));
 		MESSAGE("【读数】门开原点 farField=" << farField << "：G = " << G
 		          << "，与 G/2、G·2 两档的 snap 结果均不同（区分力守卫通过）");
 	}
@@ -290,10 +290,10 @@ TEST_CASE("🔴 门开的精度收益（不是「非零」就算数）：|camera
 
 	projectionSystem(rig.rg);
 
-	const double G = granularityViaSceneData(rig, rig.origin.position);
+	const double G = granularityViaSceneData(rig, rig.origin.position.value);
 	REQUIRE(G > 0.0);
 	// ④-a 相机离原点的距离 ≤ 半格 × √3（snap 的定义：每轴误差 ≤ G/2，三轴合成 ≤ G·√3/2）
-	const glm::dvec3 rel = rig.origin.position - absolute;
+	const glm::dvec3 rel = rig.origin.position.value - absolute;
 	const double relNorm = glm::length(rel);
 	INFO("G = " << G << " |camera| = " << glm::length(absolute) << " |camera − origin| = " << relNorm);
 	CHECK(relNorm <= G * 0.87 + 1e-9);  // √3/2 ≈ 0.866
@@ -351,7 +351,7 @@ TEST_CASE("🔴 门开 + 粒度 NaN 必须响亮失败：抛 std::runtime_error 
 	// 消息必须能归因：点名配置键（用户照着能直接改对）
 	CHECK(message.find("coordinate.rebase") != std::string::npos);
 	// 抛出前未写 position：门开路径**没有半执行**（不是「先写个 NaN 再抛」）
-	CHECK(isBitwiseZero(rig.origin.position));
+	CHECK(isBitwiseZero(rig.origin.position.value));
 }
 
 TEST_CASE("门开但粒度正常时**不许**抛（反向半边：把 throw 写成无条件 ⟹ 本条红") {
@@ -361,7 +361,7 @@ TEST_CASE("门开但粒度正常时**不许**抛（反向半边：把 throw 写�
 	setFactoryPose(rig);
 	rig.origin.enabled = true;
 	CHECK_NOTHROW(projectionSystem(rig.rg));
-	CHECK(!isBitwiseZero(rig.origin.position));
+	CHECK(!isBitwiseZero(rig.origin.position.value));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -378,12 +378,12 @@ TEST_CASE("幂等：同一输入连跑两次，门关与门开的 position / vie
 		rig.origin.enabled = enabled;
 		rig.origin.position = enabled ? glm::dvec3{0.0} : glm::dvec3{123.5, -0.25, 625.125};
 		projectionSystem(rig.rg);
-		const glm::dvec3 first = rig.origin.position;
+		const glm::dvec3 first = rig.origin.position.value;
 		const glm::mat4 firstView = rig.viewProj.view;
 		const glm::mat4 firstProj = rig.viewProj.proj;
 		projectionSystem(rig.rg);
 		INFO("enabled = " << enabled);
-		CHECK(bitwiseEqual(rig.origin.position, first));
+		CHECK(bitwiseEqual(rig.origin.position.value, first));
 		CHECK(bitwiseEqual(rig.viewProj.view, firstView));
 		CHECK(bitwiseEqual(rig.viewProj.proj, firstProj));
 		if (!enabled)

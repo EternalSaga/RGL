@@ -40,6 +40,7 @@ import rt_gt_sky_types_generated;  // RtGtSkySample / RtGtDirection（表元素�
 import rtgi_bake;      // RtgiBake / RtgiBakeInput / RtgiGridParams / gridGoldenRay / kGridRayMultiplier
 import camera;  // 机位 / farPlane（探针与网格烘焙同源）
 import coordinate_rebase;  // toRelative：全仓唯一那条「绝对 → 相对」减法
+import coordinate_space;   // Origin<SpaceRt>（债-219 刀B：RT 原点身份显式写进 ctx 两处）
 import render_list;        // fillLightData（Light → GpuLight 的唯一换算点，逐帧前向同一份）
 import frame_draw_list;    // FrameDrawList（fillLightData 的出参载体；只取灯数组那几格）
 import rtgi_tlas_instances;  // collectTlasInstances（启动与逐帧 refit 共用的那份遍历）
@@ -146,7 +147,7 @@ void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg, bool enablePrevi
 	// 搬进同一空间（只传零原点 = 假设两个原点相同，而它们差一个 snap 偏移）。
 	rg.ctx().emplace<RtgiTlasSnapshot>(RtgiTlasSnapshot{
 		.worldBySlot = rtAssembly.tlasWorldMatrices(),
-		.origin = rtAssembly.rtOrigin(),
+		.origin = Origin<SpaceRt>{rtAssembly.rtOrigin()},
 	});
 	// 🔴 **债-187**：TLAS 一建成，就把那枚 RT 原点**无条件**交给每帧的 scene data 生产者。
 	// `fillRtgiParams` 每帧算 `rtgiGridShift = 渲染原点 − tuning.rtOrigin`，而 `rtgiGridShift` 是
@@ -158,7 +159,7 @@ void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg, bool enablePrevi
 	// 🔴 **零值只在"根本没有 TLAS"时合法**（门关态 `fillRtgiParams` 拿不到别的原点，写 0 让
 	// 门关路径的 scene data 字节可预测）。所以本行必须排在 `buildTlas` 成功之后、且与上面
 	// `RtgiTlasSnapshot` 吃**同一枚** `rtAssembly.rtOrigin()`——两处各取一次 = 两个真相源。
-	rg.ctx().get<RtgiGridTuning>().rtOrigin = rtAssembly.rtOrigin();
+	rg.ctx().get<RtgiGridTuning>().rtOrigin = Origin<SpaceRt>{rtAssembly.rtOrigin()};
 }
 
 /**
@@ -515,10 +516,13 @@ void warnIfSkyNeeSunMismatch(const RtgiBake& bake, const SceneConfig& scene) {
  * 条件任一不满足都**直接返回、optional 保持空**——连 `RtgiSurfaceProbe` 都不构造 ⟹ 零分配
  * 零 shader object 零 dispatch（出厂锚逐位不变的构造性保证）。
  *
- * 🔴 债-164：播种盒先取**绝对层**并集 AABB（`view<MeshRef, Transform, CullSphere>`：球心经
- * `Transform::world` 平移、半径乘 `worldScaleOf`——与运行期候选球同一条换算，启动期 spin 恒
- * 单位阵），再逐 corner 经 `toRelative` 减 `rtAssembly.rtOrigin()` 换成 **RT 原点空间**——
- * 与 TLAS 实例矩阵、与射线同一个空间（`gridParamsFrom` 同一条路，减法只在 double 域发生一次）。
+ * 🔴 债-164 / 债-219 刀A：播种盒先取**绝对层**并集 AABB（`view<MeshRef, Transform, CullSphere>`：
+ * `absoluteCullSphereOf` 的球心在 double 域经 `Transform::absolute` 变换、半径 = float
+ * CullSphere 半径 × absolute 尺度——不再经 float `world`；运行期候选球走
+ * `toRelativeModel(spin, tf.absolute, origin)`，尺度是同一条 `worldScaleOf` 式子，启动期
+ * spin 恒单位阵），再逐 corner 经 `toRelative` 减 `rtAssembly.rtOrigin()` 换成 **RT 原点空间**
+ * ——与 TLAS 实例矩阵、与射线同一个空间（`gridParamsFrom` 同一条路：乘法与并集都在 double 域，
+ * 减法只在 double 域发生一次，最后由 `toRelative` 一次性收窄）。
  * 实例几何表与烘焙 M1 **同一份**（`collectRtgiInstanceGeometries`——地址口径的教训在那边）。
  */
 void runRtgiSurfaceProbe(std::optional<RtgiSurfaceProbe>& probe, RGL::DeviceContext& device,
@@ -533,12 +537,11 @@ void runRtgiSurfaceProbe(std::optional<RtgiSurfaceProbe>& probe, RGL::DeviceCont
 	uint32_t entityCount = 0;
 	rg.view<MeshRef, Transform, CullSphere>().each(
 		[&](const MeshRef&, const Transform& tf, const CullSphere& cs) {
-			const glm::vec4 wc = tf.world * glm::vec4(cs.center, 1.0f);
-			const double r = static_cast<double>(cs.radius) * worldScaleOf(tf.world);
-			const glm::dvec3 c{static_cast<double>(wc.x), static_cast<double>(wc.y),
-				static_cast<double>(wc.z)};
-			lo = glm::min(lo, c - glm::dvec3(r));
-			hi = glm::max(hi, c + glm::dvec3(r));
+			// 球心/尺度在 double 域从 absolute 取（债-219 刀A：不再经 float world）；
+			// lo/hi 并集也留在 double 域，进 RT 原点空间时才由 toRelative 一次性收窄。
+			const AbsoluteSphere sphere = absoluteCullSphereOf(tf, cs);
+			lo = glm::min(lo, sphere.center - glm::dvec3(sphere.radius));
+			hi = glm::max(hi, sphere.center + glm::dvec3(sphere.radius));
 			++entityCount;
 		});
 	if (entityCount == 0u)

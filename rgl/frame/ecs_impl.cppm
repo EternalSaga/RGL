@@ -37,6 +37,7 @@ import animation_instance;  // P3-play：**逐实例**动画求值接缝（clip 
                             // 分支前本文件实测 493/500 代码行，按 rigid_motion / velocity_motion 先例拆
 import taa_jitter;  // 批 12.6 TAA：halton 抖动 / jitter→投影 / 跳切判据（纯函数层）
 import coordinate_rebase;  // 批 4 第一刀：motionWithOriginShift（跨帧原点差复合）
+import coordinate_space;   // 债-219 刀B：Origin<Tag> / Space*（prevOrigin 与渲染原点是两个身份）
 import restir_window_tick;  // 债-215：帧循环唯一的重投影位移生产点（systems 链后写活值载体）
 import camera;
 import frame_time;  // 唯一帧时间入口（T0：帧号 + 限幅 dt，墙钟只在本文件采样一次）
@@ -184,30 +185,7 @@ void animationSystem(entt::registry& rg, const RGL::FrameTime& ft,
 }
 
 /**
- * union 包围球（标准公式；radius = 0 视为空球）：a 包含 b → a；b 包含 a → b；
- * 否则 r = (ra+rb+d)/2，中心从 a 向 b 滑动 t = ra/(d+r)。
- * @param a 包围球 A（空球 = radius 0，直接返回 b）
- * @param b 包围球 B（空球 = radius 0，直接返回 a）
- * @return 同时包含两者的包围球
- */
-SceneBounds unionSphere(const SceneBounds& a, const SceneBounds& b) {
-	if (a.radius == 0.0f) return b;
-	if (b.radius == 0.0f) return a;
-	// center 字段已升 double（债-219），但本函数仍按旧 float 路径算：先回读成 vec3，
-	// 公式与舍入和改前逐位相同；SceneBounds 里存的 dvec3 是那个 float 结果的无损上转。
-	// 数值上的 double 化是另一笔账（会动 near/far 的 float ULP，须重立截图锚）。
-	const glm::vec3 ac = glm::vec3(a.center);
-	const glm::vec3 bc = glm::vec3(b.center);
-	const float d = glm::length(bc - ac);
-	if (a.radius >= d + b.radius) return a;
-	if (b.radius >= d + a.radius) return b;
-	const float r = 0.5f * (a.radius + b.radius + d);
-	const float t = (d + r) > 0.0f ? a.radius / (d + r) : 0.0f;
-	return SceneBounds{glm::dvec3(ac + (bc - ac) * t), r};
-}
-
-/**
- * 聚合全部 Bounds 组件 → SceneBounds context（unionSphere 逐个合并，空场景 =
+ * 聚合全部 Bounds 组件 → SceneBounds context（unionBoundsSphere 逐个合并，空场景 =
  * radius 0）。现状场景静态（Bounds 仅导入期写入），每帧重聚合为未来动态场景
  * 变更留接缝。
  * @param rg registry（遍历 Bounds view，写 SceneBounds）
@@ -216,7 +194,7 @@ void boundsSystem(entt::registry& rg) {
 	auto& sceneBounds = rg.ctx().get<SceneBounds>();
 	SceneBounds acc{};
 	rg.view<Bounds>().each([&](const Bounds& b) {
-		acc = unionSphere(acc, SceneBounds{b.center, b.radius});
+		acc = unionBoundsSphere(acc, SceneBounds{b.center, b.radius});
 	});
 	sceneBounds = acc;
 }
@@ -245,10 +223,9 @@ void projectionSystem(entt::registry& rg) {
 	//（债-151 同族，2026-10-26）：`camera.position` 是绝对层 double，旧写法先把它收窄成
 	// float32 再减 `sceneBounds.center` ⟹ 一个几米长的距离被掺进 0.0625 m 的量化误差
 	//（|p| = 1e6 处 float32 的 ULP），而 near/far 正是要**贴着**场景包围球收的。
-	// ⚠ `SceneBounds::center` 字段已于 2026-11-24 升 double（债-219），但它的生产路径
-	//   （`registerScene` → `unionSphere`）仍先收窄 float 再落库 ⟹ 这里减的是"精确上转的
-	//   float 值"，不是真 double 世界坐标。数值 double 化会动 near/far 的 float ULP、
-	//   须重立截图锚，另开一刀；本条只保证距离运算本身不再额外收窄。
+	// 债-219 刀D 起 `SceneBounds::center` 的生产路径（`registerScene` → `unionBoundsSphere`）
+	// 也全程 double（不再收窄 float）⟹ 这里减的是真 double 世界坐标；本条同时保证距离
+	// 运算本身不再额外收窄。
 	// 🔴 两项都是**绝对量**、rebase 根本不碰它们 ⟹ 开/关两态 near/far 逐位相同
 	// （裁决与凭据 → docs/相对坐标地基_plan.md §3 批 4「裁决一」；不许顺手减原点，
 	//  反向半边由 tests/test_view_light_rebase.cppm 的 near/far 不变性断言守着）。
@@ -488,7 +465,9 @@ void taaSystem(entt::registry& rg, const RGL::FrameTime& ft) {
 	taa.prevSpin = spin.matrix;
 	// 渲染原点（批 4 第一刀）：与 prevSpin 同位推进 —— 下一帧的 motion 要用「上一帧在哪个
 	// 空间里渲染」这一件事。门关 origin.position 恒 (0,0,0) ⇒ 本行写的是逐位零 ⇒ ΔO 恒 0。
-	taa.prevOrigin = origin.position;
+	// 债-219 刀B：两枚原点身份不同（SpaceRender vs SpacePrev），跨身份赋值必须显式构造
+	// ——这一行就是把「这是上一帧的空间」写出来的地方。
+	taa.prevOrigin = Origin<SpacePrev>{origin.position.value};
 	taa.prevCamPos = camPos;
 	taa.prevForward = forward;
 	taa.prevExtent = now;
@@ -609,9 +588,10 @@ void rtgiTlasReconcile(uint32_t& framesLeft, uint32_t frame, entt::registry& rg,
 	const auto& origin = rg.ctx().get<RenderOrigin>();
 	// 🔴 两份空间的原点之差（double 域相减）：光栅原点 − TLAS 空间原点。这不是"减两次原点"，
 	// 是对账把两份搬进同一空间的那一次已知平移；减法本体在 reconcileTlasTransforms 的 toRelative。
-	const glm::dvec3 originDelta = origin.position - snapshot->origin;
+	// 债-219 刀B：改走带身份的 typed 重载（SpaceRender, SpaceRt）——传反 / 传错 tag 编译期红，
+	// 不再靠这一行注释和 INFO 读数辨认。
 	const auto report = reconcileTlasTransforms(
-		list->sceneData.objectMatrices, worldBySlot, originDelta);
+		list->sceneData.objectMatrices, worldBySlot, origin.position, snapshot->origin);
 	if (!logger)
 		return;
 	// INFO 行**无论是否超阈值都打**，且**残差与原始偏差两个数都在**：只剩残差的话，将来有人看到
@@ -620,8 +600,9 @@ void rtgiTlasReconcile(uint32_t& framesLeft, uint32_t frame, entt::registry& rg,
 		"（槽 {}）/ 原始偏差={:.3e} / rebase={} 渲染原点=({:.3f}, {:.3f}, {:.3f})"
 		" / RT 原点=({:.3f}, {:.3f}, {:.3f}) / refit={}",
 		frame, report.compared, report.rasterUnwritten, report.beyondRaster, report.maxResidual,
-		report.worstSlot, report.maxDeviation, origin.enabled, origin.position.x, origin.position.y,
-		origin.position.z, snapshot->origin.x, snapshot->origin.y, snapshot->origin.z, refitting);
+		report.worstSlot, report.maxDeviation, origin.enabled, origin.position.value.x,
+		origin.position.value.y, origin.position.value.z, snapshot->origin.value.x,
+		snapshot->origin.value.y, snapshot->origin.value.z, refitting);
 	if (report.maxResidual > kTlasReconcileWarn || report.beyondRaster > 0u)
 		logger->warn("rtgi: TLAS 与主画面**真分叉**（补上两份原点之差后的残差 {:.6e} 在槽 {}，阈值 "
 			"{:.1e}，越表 {} 槽）——残差不该有超过 float32 收窄噪声底的值。三个来源按顺序排：① "

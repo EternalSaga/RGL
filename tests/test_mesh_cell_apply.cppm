@@ -16,7 +16,7 @@ module;
  *  M5  中心 y 漏掉 visual.height/2 → 「中心 y=1.95」红。
  *  M6  容量在写入之后才查 → 「失败且哨兵逐位不变」红。
  *  M7  只写用到的槽、不 park 全池 → 「闲置槽 y=-50」红。
- *  M8  local 不与 world 同步 → 「local==world」红。
+ *  M8  local 不与 absolute 同步 → 「local == mat4(absolute)」红。
  *  M9  槽位按 registry 创建序而非 objectSlot 升序 → 「绑定 objectSlot」红。
  *  M10 bindCellMapPlacements 返回下标而非 MeshRef.objectSlot → 「两种绑定一致」红。
  *  M11 buildCellMapRuntime 只收摆放引用的 asset（漏掉声明的可摆放资产）→
@@ -103,8 +103,7 @@ entt::entity addSlot(entt::registry& rg, uint32_t asset, uint32_t slot,
 			glm::translate(glm::dmat4{1.0}, glm::dvec3{7.0, kSentinelY, 11.0}),
 			glm::dvec3{baseScale, baseScale, baseScale});
 		tf.absolute = m;
-		tf.world = glm::mat4(m);
-		tf.local = tf.world;
+		tf.local = glm::mat4(m);
 		REQUIRE(rg.get<Transform>(e).absolute[3].y == doctest::Approx(kSentinelY));
 		REQUIRE(glm::length(glm::dvec3(rg.get<Transform>(e).absolute[1]))
 			== doctest::Approx(baseScale));
@@ -174,15 +173,13 @@ entt::entity addGroupInstance(entt::registry& rg, const std::vector<uint32_t>& p
 	const entt::entity root = rg.create();
 	auto& rootTf = rg.emplace<Transform>(root);
 	rootTf.absolute = rootMatrix;
-	rootTf.world = glm::mat4(rootTf.absolute);
-	rootTf.local = rootTf.world;
+	rootTf.local = glm::mat4(rootTf.absolute);
 	rg.emplace<Relationship>(root);  // parent = null
 	for (size_t i = 0; i < primAssets.size(); ++i) {
 		const entt::entity e = rg.create();
 		auto& tf = rg.emplace<Transform>(e);
 		tf.absolute = rootMatrix * childLocals[i];
-		tf.world = glm::mat4(tf.absolute);
-		tf.local = tf.world;
+		tf.local = glm::mat4(tf.absolute);
 		rg.emplace<MeshRef>(e, MeshRef{.asset = primAssets[i], .objectSlot = slots[i]});
 		rg.emplace<Relationship>(e, Relationship{.parent = root});
 		if (outChildren != nullptr)
@@ -272,8 +269,8 @@ TEST_CASE("mesh_cell_apply：闭式变换（足迹 yaw 交换 + 中心 + 视觉�
 	CHECK(tf.absolute[2].x == doctest::Approx(0.96));
 	CHECK(tf.absolute[2].y == doctest::Approx(0.0));
 	CHECK(tf.absolute[2].z == doctest::Approx(0.0));
-	CHECK(tf.world == glm::mat4(tf.absolute));   // 派生契约
-	CHECK(tf.local == tf.world);                // 无层级求值
+	// 现行契约：无层级求值，local 只是 absolute 的 float 收窄（历史 float 派生字段 world 已删除）
+	CHECK(tf.local == glm::mat4(tf.absolute));
 	requireParked(map, rg, used);               // 闲置槽：同一张图的原点、y=-50
 	CHECK(sphere.center == glm::vec3{1.0f, 2.0f, 3.0f}); // CullSphere 不被写第二份
 	CHECK(sphere.radius == doctest::Approx(4.0f));

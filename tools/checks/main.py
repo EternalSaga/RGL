@@ -78,6 +78,8 @@ from rules_reflection import reflection_contract_checks, scan_readout
 from rules_rpc import rpc_schema_checks, rpc_schema_readout
 from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         app_no_imgui_checks, app_no_imgui_readout,
+                        coordinate_subtraction_checks, coordinate_subtraction_readout,
+                        coordinate_subtraction_scope_checks,
                         editor_ui_home_checks, editor_ui_home_readout,
                         imgui_namespace_checks, imgui_namespace_readout,
                         doc_moved_counts, doc_pointer_checks,
@@ -369,6 +371,9 @@ def main() -> None:
         # 确定性 T0：墙钟读取面 = 允许名单（名单外新增一处就红），锚点吃规则本体防静默失效
         warnings.extend(wallclock_checks())
         warnings.extend(wallclock_scope_checks())
+        # 坐标原点减法只在唯一换算模块（债-219 刀C）：名单外一处即红；锚点同上防静默失效
+        warnings.extend(coordinate_subtraction_checks())
+        warnings.extend(coordinate_subtraction_scope_checks())
         warnings.extend(agents_doc_index_checks())
         warnings.extend(agents_index_status_checks())
         # 对话黑话棘轮收账（§16）：先扫一遍拿计数 → 重写基线 → 下面正式跑时与**新**基线比对。
@@ -607,6 +612,9 @@ def main() -> None:
         wc_readout = wallclock_readout()
         print("[style-check] 墙钟读取面: "
               + (wc_readout if wc_readout else "**本次未执行**（规则没跑到）"))
+        cs_readout = coordinate_subtraction_readout()
+        print("[style-check] 坐标减法守卫: "
+              + (cs_readout if cs_readout else "**本次未执行**（规则没跑到）"))
         gen_readout = generated_init_readout()
         print("[style-check] 生成物聚合初始化: "
               + (gen_readout if gen_readout else "**本次未执行**（规则没跑到）"))

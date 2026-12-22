@@ -149,7 +149,6 @@ namespace {
 	auto& tf = ctx.rg->emplace<Transform>(e);
 	tf.local = glm::mat4(matrix);
 	tf.absolute = matrix;
-	tf.world = glm::mat4(matrix);
 	auto& mesh = ctx.rg->emplace<MeshRef>(e);
 	mesh.asset = tmpl.meshAsset;
 	mesh.objectSlot = slots.next++;

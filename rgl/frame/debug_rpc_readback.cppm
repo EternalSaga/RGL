@@ -279,7 +279,7 @@ export void rpcSettleReadback(ReadbackSession& session, entt::registry& registry
 	RawCaptureMeta meta;
 	meta.dir = session.dir;
 	meta.prefix = session.prefix;
-	meta.renderOrigin = {origin.position.x, origin.position.y, origin.position.z};
+	meta.renderOrigin = {origin.position.value.x, origin.position.value.y, origin.position.value.z};
 	meta.cameraPosition = {cam.position.x, cam.position.y, cam.position.z};
 	meta.cameraTarget = {cam.target.x, cam.target.y, cam.target.z};
 	meta.cameraFovDegrees = glm::degrees(static_cast<double>(cam.fov));

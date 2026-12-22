@@ -825,3 +825,30 @@ PROCEDURAL_COLOR_MAX = 0.98
 # 亮度权重 dot(baseColor, float3(0.299, 0.587, 0.114)) 是当前唯一形态；排除按**外层调用名**
 # 而不是按行或逐条名单 ⟹ 同一行里另一个真正的绝对色照样报，也不存在"豁免名单"这条路。
 PROCEDURAL_COLOR_WEIGHT_CALLS = ("dot",)
+
+# ─── 坐标原点减法守卫（债-219 刀C；规则 = rules_text.coordinate_subtraction_checks，§22）───
+# 「绝对 − 原点」的减法只允许发生在唯一换算模块 coordinate_rebase.cppm；其余文件必须经
+# toRelative / toRelativeDouble / originDelta 这些入口，不许自己拆 `Origin<Tag>.value` 再减。
+# 🔴 这是**允许名单，不是基线额度**：名单外新增一处就红；名单只有一格 = 唯一换算模块。
+COORDINATE_SUBTRACTION_ALLOWED_FILES = frozenset({"rgl/base/coordinate_rebase.cppm"})
+COORDINATE_SUBTRACTION_DOC_ANCHOR = "docs/风格检查规则.md §22"
+COORDINATE_SUBTRACTION_MSG = (
+    "原点减法只允许在 coordinate_rebase.cppm 里发生（债-219 刀C）——这里拆了 "
+    "`Origin<Tag>.value` 又做减法；改用 toRelative / toRelativeDouble / originDelta")
+# 识别范围（文本规则没有类型信息，只能按命名约定认「这是不是一枚原点」）：
+# ① 成员链最内层名字 ∈ 下表（`origin.value` / `anchor.value` / `from.value - to.value`）；
+# ② 成员链最外层字段 ∈ 下表（`snapshot->origin.value` / `origin.position.value` /
+#    `tuning.rtOrigin.value` / `taa.prevOrigin.value`）。
+# 盲区：不在两张表里的原点名（如把原点叫 `o`）、先取分量再减（`origin.value.x - p`）、
+# 括号包一层（`abs(origin.value) - p`）不报。加新接缝字段 / 改名时同步这两张表。
+COORDINATE_ORIGIN_BASE_NAMES = (
+    "origin", "anchor", "prevOrigin", "previousOrigin", "currentOrigin",
+    "rasterOrigin", "tlasOrigin", "rtOrigin", "renderOrigin", "wetOrigin",
+    # originDelta 的形参名：helper 被复制到别处时照样抓得住（普通同名变量会误报，改名即可）
+    "from", "to",
+)
+COORDINATE_ORIGIN_FIELD_SUFFIXES = (
+    "position", "origin", "rtOrigin", "prevOrigin", "previousOrigin",
+    "currentOrigin", "rasterOrigin", "tlasOrigin", "renderOrigin", "wetOrigin",
+    "anchor",
+)

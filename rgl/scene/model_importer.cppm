@@ -45,7 +45,7 @@ export [[nodiscard]] std::expected<std::vector<uint32_t>, Error> uploadModelMesh
  * 同 materialIndex 的材质字段一致性做导入期金丝雀（违例 = loader bug，启动期直接 throw，
  * 不静默带病渲染）。
  * rootTransform（Phase 6 批次 5，多模型场景位姿）：场景根 local = 该矩阵，per-primitive
- * world = rootTransform · local（local = loader 合成的 node 世界矩阵，Phase 7）；Bounds
+ * absolute = rootTransform · local（local = loader 合成的 node 世界矩阵，Phase 7）；Bounds
  * 球心随根变换、半径乘均匀缩放分量（scale 约束同 Phase 5 已知近似②：world 法线 mat3
  * 直乘假定均匀缩放）。默认 identity = 批次 5 前行为。
  * @param rg ECS registry

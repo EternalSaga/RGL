@@ -246,7 +246,6 @@ void runScenario(Scenario&& sc) {
 			rg.emplace<RGL::MeshRef>(e, RGL::MeshRef{.asset = asset, .objectSlot = slot});
 			auto& tf = rg.emplace<RGL::Transform>(e);
 			tf.absolute = glm::dmat4{1.0};
-			tf.world = glm::mat4{1.0f};
 			tf.local = glm::mat4{1.0f};
 		}
 	}

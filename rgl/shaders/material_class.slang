@@ -38,7 +38,7 @@ extension MaterialClass
     bool isUnlit()      { return this == MaterialClass.Unlit; }
     /// 植被与光源两类在着色核里强制电介质（metal=0）——旧式 `isVeg || isLamp`。
     bool forcesDielectric() { return this.isVegetation() || this.isLight(); }
-    /// 光源类自发光 ×1/4（债-131 净电平；旧式 `isLamp ? 0.25 : 1.0`）。
+    /// 光源类自发光 ×1/4（2026-10-18 观感裁决净电平；旧式 `isLamp ? 0.25 : 1.0`）。
     float emissiveScale() { return this.isLight() ? 0.25 : 1.0; }
     /// 反射输入：从 ObjectDraw 里的 enum-typed 字段读出的值即是本类型（无需 fromTag 转换）。
     static MaterialClass fromDraw(MaterialClass mc) { return mc; }

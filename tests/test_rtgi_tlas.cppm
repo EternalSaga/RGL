@@ -107,6 +107,7 @@ import rlvk;            // vk::AccelerationStructureInstanceKHR（位域读回�
 import vkerror;         // Error / ErrorCode（错误出口的可归因判据）
 import rt_assembly;     // 被测：instanceTransformRowMajor / placeTlasInstances / 四枚常量
 import coordinate_rebase;  // 被测：reconcileTlasTransforms / kTlasReconcileWarn（对账算式必须用全仓唯一那条减法，所以住这儿）
+import coordinate_space;   // 债-219 刀B：Origin<Tag> / Space*（typed 对账重载的入参身份）
 
 namespace RGL {
 namespace {
@@ -494,6 +495,13 @@ TEST_CASE("rtgi TLAS：对账跨空间——TLAS 住 rtOrigin、光栅住 Render
 	CHECK(aligned.compared == 2u);
 	CHECK(aligned.maxResidual == 0.0);       // 对齐后两份逐位相同
 	CHECK(aligned.maxDeviation == 0.25);     // 但两份数值本身差 0.25（INFO 行要能看到它）
+	// 债-219 刀B：带原点身份的 typed 重载 = dvec3 版逐位同读数（tag 只约束传参身份，不改算式）。
+	const auto alignedTyped = reconcileTlasTransforms(raster, tlas,
+		Origin<SpaceRender>{renderOrigin}, Origin<SpaceRt>{rtOrigin});
+	CHECK(alignedTyped.compared == aligned.compared);
+	CHECK(alignedTyped.maxResidual == aligned.maxResidual);
+	CHECK(alignedTyped.maxDeviation == aligned.maxDeviation);
+	CHECK(alignedTyped.worstSlot == aligned.worstSlot);
 	// 反向半边：传零 = 假设两个原点重合 ⟹ 把 snap 偏移读成"真分叉"（每次启动必响的形态）。
 	// 两槽残差都是 0.25 ⟹ strict-greater 保留**先出现**的 slot 0（确定性由上面那条用例的 ⑥ 钉）。
 	const auto zero = reconcileTlasTransforms(raster, tlas, glm::dvec3{});

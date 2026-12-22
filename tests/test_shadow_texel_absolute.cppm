@@ -2,9 +2,10 @@ module;
 /**
  * test_shadow_texel_absolute —— 相对坐标批 5 第 0.5 刀：**只测量，零生产改动**
  *
- * ⚠ 2026-11-24：`Bounds::center` 字段已升 `glm::dvec3`（债-219）。本文件以下所有
- *    「center 是 float」都指**生产路径仍先收窄 float**（`registerScene` 那一行），
- *    不是字段类型；判据与读数不变。
+ * ⚠ 2026-11-24：`Bounds::center` 字段已升 `glm::dvec3`（债-219）；2026-12-22 刀D 起绝对层
+ *    Bounds 生产路径（`registerScene` / `unionBoundsSphere`）也已 double。本文件是批 5 的
+ *    历史测量记录，下面「center 是 float」指**渲染相对切片球/本测试 snapCenter 的 float 臂**，
+ *    不是当前绝对层 Bounds producer；判据与历史读数不变。
  *
  * ## 本文件要回答的唯一问题
  * 把 `buildShadowVolume` 的 texel 吸附输入从**相对**切片球心换成**绝对**切片球心（下称 H3），
@@ -1092,8 +1093,8 @@ TEST_CASE("🔴 测 1 的吸附项单独测：固定绝对球心、只换原点�
 	Lcg rng{kSeedH3};
 	int checked = 0, bitwiseStable = 0;
 	for (int i = 0; i < 24; ++i) {
-		// 🔴 固定的量是**绝对**球心；每个原点对应的相对球心由它减出来（并落 float，
-		//    因为生产路径仍把 `Bounds::center` 收窄成 float —— 这一道收窄正是残余的唯一可能来源）
+		// 🔴 固定的量是**绝对**球心；每个原点对应的相对球心由它减出来（并落 float：
+		//    本臂模拟渲染相对切片球的 float 落库；绝对层 Bounds 生产已在债-219 刀D 改 double）
 		const glm::dvec3 cAbs{rng.uniform(-1.5, 1.5), rng.uniform(-0.5, 0.5), rng.uniform(-1.5, 1.5)};
 		const float texel = base.texels[static_cast<size_t>(i) % kActiveShadowCascades];
 		std::vector<glm::dvec3> qPerOrigin;

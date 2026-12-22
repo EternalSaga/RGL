@@ -33,6 +33,7 @@ import meshlet_ranges;  // ClusterRangeTable（★1-a1i 簇区间表的 registry
 import meshlet_lod;     // MeshletShadowLodTable（★18-B2 阴影远级联 LOD 选级表，同为 registry ctx）
 import shadow_proxy_types;  // ShadowProxyTable / pinActive（N10 P3 钉段：ctx 读表 + texel 门判据）
 import coordinate_rebase;  // toRelative（全仓唯一「绝对 → 相对」换算入口，批 3 契约：减法只此一处）
+import coordinate_space;   // Origin<Tag> / Space*（债-219 刀B：原点身份的接缝类型）
 import meshlet_cull_types_generated;  // kSlotsPerCluster（★1-a2-i 规格常量，反射生成）
 import rtgi_tlas_instances;  // collectTlasInstances（RTGI 逐帧 refit 的实例描述；视图与光栅那条刻意不同）
 import render_list_point_shadow;  // I2 Phase 3a：点光 EVSSM 选灯 + 逐 face draw 发射（纯函数）
@@ -272,7 +273,7 @@ uint32_t meshletTaskCount(uint32_t clusterCount) {
  * 再相减。门关（origin = 0）下 `toRelative` 恒等，与旧式 `float(camera)` 逐位相同。
  */
 float transparentSortDistanceSq(const glm::vec3& sphereCenterRelative,
-	const glm::dvec3& cameraAbsolute, const glm::dvec3& originAbsolute) {
+	const glm::dvec3& cameraAbsolute, const Origin<SpaceRender>& originAbsolute) {
 	const glm::vec3 d = sphereCenterRelative - toRelative(cameraAbsolute, originAbsolute);
 	return glm::dot(d, d);
 }
@@ -768,7 +769,7 @@ void fillPointEvssmFrameData(entt::registry& rg, const Camera& camera,
 	lights.reserve(32);  // 典型灯数；不依赖 view 迭代序（选择函数按权重/下标全序排序）
 	rg.view<Light>().each([&](const Light& L) { lights.push_back(L); });
 	const PointEvssmFrameSelection selection = selectPointEvssmLights(lights,
-		camera.position, origin.position, shadowConfig().pointShadows,
+		camera.position, origin.position.value, shadowConfig().pointShadows,
 		shadowConfig().pointShadowPolicy);
 	emitPointFaceShadowCalls(selection, candidates, fresh);
 	fresh.sceneData.pointShadowFaces = selection.block;
@@ -895,8 +896,8 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 			// motionWithOriginShift 同模块、以及门关为什么逐位不变）。
 			// 相对世界矩阵经 toRelative 取（批 3 契约：全仓只有那一处做「绝对 − 原点」减法，
 			// 🔴 不许在这里自己减 origin.position）。门关 origin = (0,0,0) ⟹ toRelative 恒等
-			// （tests/test_coordinate_rebase.cppm 钉逐位）且 tf.world == glm::mat4(tf.absolute)
-			// （生产点派生契约）⟹ 本行与旧 `spin.matrix * tf.world` 逐位相同。
+			// （tests/test_coordinate_rebase.cppm 钉逐位）⟹ 本行与旧 `spin.matrix * tf.world`
+			// 逐位相同（world = 已删除的 float 派生字段；门关时 toRelativeModel 的收窄就是它）。
 			const glm::mat4 modelMatrix =
 				toRelativeModel(spin.matrix, tf.absolute, origin.position);
 			// 矩阵表先写全量再剔除（Phase 7b）：GPU culling 读同一表（scene data @128），
@@ -939,7 +940,8 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 			auto& bucket = mat.isTransparent() ? transparent : opaque;  // MASK 走 opaque（shader 内 discard，Phase 8 C1）
 			// 债-135：排序键 = **世界包围球心 wc**（cull.center 经 modelMatrix 变换，已在相对
 			// 渲染原点系）到相机的距离²；相机经 toRelative 进同一相对系（唯一换空间入口）。
-			// 不再用节点原点平移列 tf.world[3]：原点偏离几何中心的资产（整栋楼、开着的门）
+			// 不再用节点原点平移列（旧 float 派生字段 `world` 的 [3]，字段已删除）：
+			// 原点偏离几何中心的资产（整栋楼、开着的门）
 			// 会排错层，且同 entity 的多个 BLEND primitive 共用平移列 ⟹ 键相等 ⟹ stable_sort
 			// 视为已序 ⟹ 层序退化成 glb 文件序。opaque 段的 distanceSq 不参与排序（结构同式）。
 			// 簇化轴 ★1-a1ii-β-1：opaque 段单条 draw 的构造（switch 生效时簇路径**原位**顶掉旧
@@ -965,15 +967,15 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	// 相对坐标批 4 第二刀：这里传**绝对层原值 + 本帧原点**，eyePos 的「减原点再收窄」收进
 	// fillLightData（与灯位置吃同一个 origin 入参 ⟹ 灯侧两出口结构上同空间；
 	// 旧的 `glm::vec3(camera.position)` 是**先收窄**——门关值相同但形态违反本刀契约，已废）。
-	fresh.renderOrigin = origin.position;
-	const Light primary = fillLightData(rg, camera.position, origin.position, fresh,
+	fresh.renderOrigin = origin.position.value;  // 执行器契约是裸 dvec3：接缝处显式拆 tag
+	const Light primary = fillLightData(rg, camera.position, origin.position.value, fresh,
 		rg.ctx().get<RtgiGridTuning>().diConsume);
 	// ★M-1b：MDI 采集上下文（门关 = nullopt = emit 逐条形态；判据与预检见 helper/buildMdiShadowPlans）
 	const auto mdiCtx = makeMdiShadowContext(rg, state, frameSlot);
 	const std::array<ShadowVolume, kActiveShadowCascades> shadowVolumes = buildShadowVolumes(
 		primary, cascadeSpheres, shadowCandidates, objectSlotCount, state.shadowArgs,
 		state.shadowMeshletArgs, state.shadowMeshletPinnedArgs, shadowCasters,
-		origin.position, mdiCtx ? &*mdiCtx : nullptr);
+		origin.position.value, mdiCtx ? &*mdiCtx : nullptr);  // 签名未打 tag：接缝处拆
 	// I2 Phase 3a：点光 EVSSM face 数据 + 逐 face draw 段（候选已齐、灯已填；off/rt/rt_ssp 零块零 draw）
 	fillPointEvssmFrameData(rg, camera, origin, shadowCandidates, fresh);
 	// 批 10.7 / 网格编辑器批：选中实体（含子树）→ 高亮槽集合（helper 内判 entity==null）。

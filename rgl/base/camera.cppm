@@ -9,6 +9,7 @@ import rlstd;
 import rllogger;
 import input_types;  // InputActions / ActionValue（相机只认动作，不再认识任何 SDL 键码）
 import coordinate_rebase;  // 批 4 第二刀：toRelative 的点版重载（view 的 eye/target 减渲染原点）
+import coordinate_space;   // Origin<SpaceRender>（债-219 刀B：渲染原点身份）
 import control_dispatch;  // 跟随相机的 ControlRequest/ControlOwner（控制收敛，不再是第二套相机权威）
 
 namespace RGL {
@@ -285,13 +286,13 @@ export void cameraAimAt(Camera& camera, const glm::dvec3& target) {
  * 门关（origin = dvec3(0)，出厂默认）⟹ toRelative 恒等 ⟹ 与改前逐位相同（交付锚不变；
  * 单元级对应 = tests/test_view_light_rebase.cppm 的门关恒等锚）。
  * @param camera 相机姿态与模式
- * @param origin **本消费者（渲染管线）自己携带的渲染原点**（绝对层）。它是**参数不是全局
- *        单例**（docs/相对坐标地基_plan.md §2.1）：调用点 projectionSystem 传本帧
- *        RenderOrigin::position；物理 / 体积光将来各自传自己的原点，不改本签名。
- *        传 dvec3(0) = 不 rebase = 旧行为。
+ * @param origin **本消费者（渲染管线）自己携带的渲染原点**（绝对层，带 `SpaceRender` 身份）。
+ *        它是**参数不是全局单例**（docs/相对坐标地基_plan.md §2.1）：调用点 projectionSystem
+ *        传本帧 RenderOrigin::position；物理 / 体积光将来各自传自己的原点，不改本签名。
+ *        传 dvec3(0) = 不 rebase = 旧行为（隐式构造为零原点，迁移期形态）。
  * @return view 矩阵（float；它把「相对本原点的世界坐标」映到视空间）
  */
-export glm::mat4 cameraView(const Camera& camera, const glm::dvec3& origin) {
+export glm::mat4 cameraView(const Camera& camera, const Origin<SpaceRender>& origin) {
 	// trackball：视角恒指向 target，up 用携带状态（basis 携带，极点无奇异）；
 	// fps：自由飞行，forward/up 由 yaw/pitch 推导，target 不参与
 	// 🔴 落库形态 = float mat4（glm::lookAt 的 float 版）：position/target 是绝对层

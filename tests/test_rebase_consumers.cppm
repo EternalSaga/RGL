@@ -37,7 +37,7 @@ module;
  *
  * ## 判据 4 的实测修正（本批对任务书那张表的一条）
  * 任务书写的是「断言场景与相机一起平移 Δ 前后排序顺序逐位相同」。**这条不是无条件成立的**：
- * 键在 float 域算（`float(tf.world[3]) − float(camera.position)` 再点积），两个绝对量一起变大时
+ * 键在 float 域算（球心与相机各自先收窄成 float 再相减、再点积），两个绝对量一起变大时
  * 这个差的舍入误差按 ULP(|绝对量|) 一起长大，一旦超过「最近一对透明体的键差」，顺序就会翻。
  * 实测（写死种子、200 个透明体、最小键差 7.568e-3）：|Δ|≈1.4e2 时误差界 2.93e-3 < 键差 ⟹ 翻 0 对；
  * |Δ|≈1.1e5 时界 1.50 ⟹ 翻 1 对；|Δ|≈3.7e6 时界 48.0 ⟹ 翻 25 对，且**被翻的对全部**落在界内。
@@ -75,9 +75,14 @@ module;
  *  - `toRelativeModel` 忽略原点（「接了但没接上」）
  *      → 本文件红 2 条用例 / 8 条断言（meshlet 平移不变 6 条 + 错位锚点 2 条）
  *  - 判据 4 的键改为**直接调 `render_list::transparentSortDistanceSq`**（债-135）：改函数实现
- *      （换回节点原点 / 相机不换空间）本文件必红；但**生产点传错实参**（传 `tf.world[3]` 而不是
+ *      （换回节点原点 / 相机不换空间）本文件必红；但**生产点传错实参**（传节点原点平移列而不是
  *      `wc`）单测看不见——守它的仍是 `imgqa blend-sort` 与出厂截图锚（本场景几何以节点原点为
  *      中心，两者恰好等价；这是保留的覆盖边界，如实记）。
+ *  - `absoluteCullSphereOf` 的球心改回 float 派生矩阵路径（`glm::dvec3(glm::mat4(tf.absolute) *
+ *      glm::vec4(...))` = 刀A 前的旧实现）→ 「绝对层播种球」红 2 条断言（精确 1000000.03125 +
+ *      与旧路径分家的锚点；同用例 8 条断言里 6 条仍绿，实测 rc=1）。
+ *  - `unionBoundsSphere` 回退到 `vec3`/float 公式（刀D 前的旧实现）→ 「刀D unionBoundsSphere
+ *      1e6 / 1 AU」红（球心被 float ULP 量化，精确中心断言与旧路径分家锚点一起红）。
  */
 #include <doctest/doctest.h>
 #include <glm/glm.hpp>
@@ -85,12 +90,13 @@ module;
 #include <cmath>                         // std::sqrt / std::tan / std::isfinite
 #include <cstring>                       // memcmp（「逐位」按字面判）
 #include <initializer_list>              // modules 坑：花括号列表不从 import 带进来
+#include <type_traits>                   // std::is_same_v（worldScaleOf 两个重载的返回类型契约）
 
 export module test_rebase_consumers;
 
 import rlstd;
 import test_support;      // testing::Lcg / expectNear
-import scene_context;     // frustumBoundingSphere / buildShadowVolume / extractFrustum / sphereInFrustum / Light / ViewProjection
+import scene_context;     // frustumBoundingSphere / buildShadowVolume / extractFrustum / sphereInFrustum / Light / ViewProjection / Transform / CullSphere / AbsoluteSphere / absoluteCullSphereOf / worldScaleOf
 import scene_data;        // kActiveShadowCascades
 import render_graph;      // shadowAtlasColumns / shadowTileSize
 import render_list;       // computeCascadeSpheres / fillShadowData / shadowTexelSize
@@ -724,7 +730,7 @@ namespace {
  * 键的测试侧取法（债-135）：`world[3]` 的平移列当作**世界包围球心**（相对渲染原点，
  * 本组基线用例一律 origin = 0），直接调 `render_list::transparentSortDistanceSq` 真函数。
  * 不再有测试侧转录 —— 改函数实现（节点原点代替球心 / 相机不换空间）会让本组判据真红。
- * ⚠ 覆盖边界：生产点**实参**是否传 `wc`（而不是旧的 `tf.world[3]`）本文件看不见，由
+ * ⚠ 覆盖边界：生产点**实参**是否传 `wc`（而不是节点原点平移列）本文件看不见，由
  * `imgqa blend-sort` + 出厂截图锚守（本场景几何以节点原点为中心，两者等价）。
  */
 float keyFor(const glm::mat4& world, const glm::dvec3& camera, const glm::dvec3& origin) {
@@ -800,7 +806,7 @@ std::vector<glm::mat4> makeTransparentWorlds() {
 	return worlds;
 }
 
-/** 场景跟着平移 Δ（float 落库形态，与生产 `tf.world` 一致）。 */
+/** 场景跟着平移 Δ（float 矩阵形态：本组判据量的是排序键的 float32 舍入，不涉及 Transform 字段）。 */
 std::vector<glm::mat4> translateWorlds(const std::vector<glm::mat4>& worlds, const glm::dvec3& d) {
 	std::vector<glm::mat4> out;
 	out.reserve(worlds.size());
@@ -815,7 +821,7 @@ std::vector<glm::mat4> translateWorlds(const std::vector<glm::mat4>& worlds, con
 }  // namespace
 
 TEST_CASE("🔴 透明排序键顺序平移不变（射程内）：键差 ≫ float32 舍入界时，一起平移 Δ 顺序逐位相同") {
-	// 「透明排序键不用改」的依据是它吃**两个绝对量**（`tf.world[3]` 与 `camera.position`），
+	// 「透明排序键不用改」的依据是它吃**两个绝对量**（实体世界矩阵平移列与 `camera.position`），
 	// 差在实数域平移不变。断言取**顺序**而不是键值：键值会因 float 舍入微变，顺序才是契约。
 	// 🔴 **实测修正（本批对任务书那张表的一条）**：这条**不是无条件成立**的。键在 float 域算，
 	// 两个绝对量都变大时 `float(w) − float(c)` 的舍入误差按 ULP(|绝对量|) 一起长大，一旦超过
@@ -1021,6 +1027,91 @@ TEST_CASE("判据 4 新增③：同 entity 的多个 BLEND primitive 球心不�
 	const float oldKeyA = glm::dot(dNode, dNode);
 	const float oldKeyB = oldKeyA;
 	CHECK(oldKeyA == oldKeyB);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 判据 5（债-219 刀A）：绝对层播种球的球心/尺度在 double 域算，旧 float world 路径分家
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("🔴 absoluteCullSphereOf：球心/尺度走 double 绝对层；旧 float world 路径在 1e6 处丢 0.03125") {
+	// 期望值出处 = IEEE float32 的 ULP 定义：1e6 附近 ULP = 0.0625，1e6 + 0.03125 恰为两个相邻
+	// float 的中点（ties-to-even 舍到 1000000.0）⟹ 旧路径读回 1000000.0 是**可推导**的，不是从
+	// 被测实现抄的。样本全部取二进制精确值，不用 Approx 掩盖精度。
+	// 类型契约：float 矩阵给 float、double 矩阵给 double（不先收窄成 float 再升宽）。
+	static_assert(std::is_same_v<decltype(worldScaleOf(glm::mat4{1.0f})), float>);
+	static_assert(std::is_same_v<decltype(worldScaleOf(glm::dmat4{1.0})), double>);
+
+	// 尺度：diag(2^24 + 1, 1, 1)。2^24 + 1 是 double 表示得出、float 表示不出的最小整数
+	// （float 尾数 24 位）⟹ double 入口读回 16777217，同一矩阵落到 float 只能给 16777216。
+	glm::dmat4 wide{1.0};
+	wide[0][0] = 16777217.0;
+	CHECK(worldScaleOf(wide) == 16777217.0);
+	CHECK(worldScaleOf(glm::mat4(wide)) == 16777216.0f);
+
+	// 普通非均匀尺度 diag(3,4,0)：三列长度 max = 4（0 长度列不参与最大）。
+	glm::dmat4 uneven{1.0};
+	uneven[0][0] = 3.0;
+	uneven[1][1] = 4.0;
+	uneven[2][2] = 0.0;
+	CHECK(worldScaleOf(uneven) == 4.0);
+
+	// 球心：平移 1e6 + 0.03125（double 精确），CullSphere 中心 0、半径 3。
+	Transform tf;
+	tf.absolute = glm::translate(glm::dmat4{1.0}, glm::dvec3{1000000.03125, 0.0, 0.0});
+	CullSphere cull;
+	cull.center = glm::vec3{0.0f};
+	cull.radius = 3.0f;
+
+	const AbsoluteSphere abs = absoluteCullSphereOf(tf, cull);
+	CHECK(abs.center.x == 1000000.03125);  // 精确相等：double 域乘 absolute，没有 float 中转
+	CHECK(abs.center.y == 0.0);
+	CHECK(abs.radius == 3.0);              // 单位尺度：半径 = 3 × 1
+
+	// 阳性反向锚点：旧式 float 派生世界矩阵（Transform::world 已删除，这里局部独立转录：
+	// float 收窄 absolute 再乘）在同一输入上必须给出 1000000.0。
+	// 缺了它，上面的精确值断言可能只是「两条路径恰好相同」。
+	const glm::mat4 oldWorld = glm::mat4(tf.absolute);
+	const glm::vec4 wc = oldWorld * glm::vec4(cull.center, 1.0f);
+	CHECK(static_cast<double>(wc.x) == 1000000.0);
+	CHECK(abs.center.x != static_cast<double>(wc.x));  // 二者确实分家
+}
+
+TEST_CASE("🔴 债-219 刀D：unionBoundsSphere 在 1e6 / 1 AU 保持 double 球心（旧 float 路径丢精度分家）") {
+	// 闭式期望：两个半径 1、球心相距 d=2 的球并集半径 = (1+1+2)/2 = 2，中心滑移 t = ra/(d+r)
+	// = 1/(2+2) = 1/4（都是二进制精确值）。球心放在 1e6+0.03125 / 1e6+2.03125：
+	// float32 在 1e6 处 ULP = 0.0625，旧路径把两球心都读成 1000000.0 / 1000002.0，并把合并
+	// 中心量化成 1000000.5；double 路径必须精确给出 1000000.53125。
+	constexpr double kFar = 1e6;
+	constexpr double kAu = 1.5e11;
+	const auto makePair = [](double base) {
+		return std::array<SceneBounds, 2>{
+			SceneBounds{glm::dvec3{base + 0.03125, 0.0, 0.0}, 1.0f},
+			SceneBounds{glm::dvec3{base + 2.03125, 0.0, 0.0}, 1.0f}};
+	};
+	const auto far = makePair(kFar);
+	const SceneBounds gotFar = unionBoundsSphere(far[0], far[1]);
+	CHECK(gotFar.center.x == kFar + 0.53125);  // exact double
+	CHECK(gotFar.center.y == 0.0);
+	CHECK(gotFar.center.z == 0.0);
+	CHECK(gotFar.radius == 2.0f);
+
+	// 阳性反向锚点：旧 float 路径在同一输入上必然分家（不是两条路径恰好相等）。
+	const glm::vec3 oldA = glm::vec3(far[0].center);
+	const glm::vec3 oldB = glm::vec3(far[1].center);
+	const float oldD = glm::length(oldB - oldA);
+	const float oldR = 0.5f * (far[0].radius + far[1].radius + oldD);
+	const float oldT = (oldD + oldR) > 0.0f ? far[0].radius / (oldD + oldR) : 0.0f;
+	const glm::vec3 oldCenter = oldA + (oldB - oldA) * oldT;
+	CHECK(static_cast<double>(oldCenter.x) == 1000000.5);
+	CHECK(gotFar.center.x != static_cast<double>(oldCenter.x));
+
+	// 1 AU 量级（1.5e11）：float ULP 已是公里级，double 仍须保留 0.53125 的闭式中心。
+	const auto au = makePair(kAu);
+	const SceneBounds gotAu = unionBoundsSphere(au[0], au[1]);
+	CHECK(gotAu.center.x == kAu + 0.53125);
+	CHECK(gotAu.radius == 2.0f);
+	CHECK(static_cast<double>(glm::length(glm::vec3(au[1].center) - glm::vec3(au[0].center)))
+		!= 2.0);
 }
 
 }  // namespace RGL

@@ -49,18 +49,29 @@ module;
  *  - 生产点（model_importer_impl 的 absolute 填法；原内建几何那处已随 cube 删除）**无单测覆盖**
  *    （设备层，just test 不跑）——守它的是出厂默认态截图锚 efa70587dc869e66…：
  *    实测「逐图元忘复合根位姿」（absolute = dmat4(local)）→ 截图变 a8d51f31…（红）。
+ *  - Origin 加跨 tag 的转换构造/赋值（如 Origin<SpaceRt> 可从 Origin<SpaceRender> 构造）
+ *    → 本文件「Origin<Tag> 跨空间不可转换」那条 static_assert **编译红**（本刀是类型变化，
+ *    变异形态就是编译失败本身；static_assert 在编译期生效，不需要运行期用例）。
  */
 export module test_coordinate_rebase;
 
 import rlstd;
 import test_support;
 import coordinate_rebase;
+import coordinate_space;  // 债-219 刀B：Origin<Tag> / Space*（跨空间不可转换的 static_assert 判据）
 
 using RGL::coordinateHeadroom;
 using RGL::distanceFromOrigin;
 using RGL::kVisibleCrawlCameraDistance;
 using RGL::motionWithOriginShift;
+using RGL::Origin;
+using RGL::originDelta;
 using RGL::rebaseSnapGranularity;
+using RGL::SpaceAbs;
+using RGL::SpacePrev;
+using RGL::SpaceRender;
+using RGL::SpaceRt;
+using RGL::SpaceWet;
 using RGL::toRelativeModel;
 using RGL::snapOriginToGranularity;
 using RGL::testing::expectNear;
@@ -492,8 +503,8 @@ TEST_CASE("toRelative 只动平移列：c0/c1/c2 与 c3.w 逐位不变（四列�
 TEST_CASE("绝对层提升无损：glm::mat4(glm::dmat4(m)) 逐位等于 m（生产点填法的根据）") {
 	// 期望值出处 = IEEE 闭式事实：float→double 是精确的单射，double→float 就近舍入回原值
 	// ⟹ 往返逐位不变。这就是批 3 第一刀生产点（model_importer_impl；原内建几何那处已随
-	// cube 删除）「absolute = dmat4(现有 float 值)、world = mat4(absolute)」
-	// 能逐位不变的全部理由。随机 float 矩阵（写死种子），量级拉到 1e6 档。
+	// cube 删除）「absolute = dmat4(现有 float 值)、world = mat4(absolute)（历史派生字段，
+	// 已删除）」能逐位不变的全部理由。随机 float 矩阵（写死种子），量级拉到 1e6 档。
 	Lcg rng(0x1055E000u);  // 写死种子
 	for (int i = 0; i < 300; ++i) {
 		glm::mat4 m{1.0f};
@@ -881,6 +892,40 @@ TEST_CASE("wetAnchorOffset：出厂恰 +0 / 远工作点是米量级小数 / 减
 	// 🔴 反面对照（任务书明令禁止的修法）：把原点直接加回去会把 ~1e7 喂进 float32 噪声。
 	// 这里钉的是「偏移量级 ≪ 原点量级」这个事实本身——它是修法成立的全部理由。
 	CHECK(std::abs(off.x) * 1e7f < static_cast<float>(std::abs(origin.x)));
+}
+
+TEST_CASE("Origin<Tag>：同身份可构造/比较，跨原点身份**不可转换**（债-219 刀B 的类型判据）") {
+	// 🔴 静态断言就是本刀的判据本体：变异「给 Origin 加跨 tag 的转换构造/赋值」
+	// ⟹ 本用例**编译失败**（文件头变异红线已登记）。它没有运行期失败形态，这是类型的性质。
+	// 同一身份：默认构造 + 从裸 dvec3 构造（迁移期接缝，现有调用点靠它继续可编）。
+	static_assert(std::is_default_constructible_v<Origin<SpaceRender>>);
+	static_assert(std::is_convertible_v<glm::dvec3, Origin<SpaceRender>>);
+	static_assert(std::is_convertible_v<glm::dvec3, Origin<SpaceRt>>);
+	static_assert(std::is_convertible_v<glm::dvec3, Origin<SpacePrev>>);
+	static_assert(std::is_convertible_v<glm::dvec3, Origin<SpaceWet>>);
+	static_assert(std::is_assignable_v<Origin<SpaceRt>&, glm::dvec3>);
+	// 跨身份：没有转换构造、没有转换赋值、也没有到裸 dvec3 的转换（三面全封）。
+	static_assert(!std::is_convertible_v<Origin<SpaceRender>, Origin<SpaceRt>>);
+	static_assert(!std::is_convertible_v<Origin<SpaceRt>, Origin<SpaceRender>>);
+	static_assert(!std::is_convertible_v<Origin<SpaceRender>, Origin<SpacePrev>>);
+	static_assert(!std::is_convertible_v<Origin<SpacePrev>, Origin<SpaceRender>>);
+	static_assert(!std::is_convertible_v<Origin<SpaceRender>, Origin<SpaceWet>>);
+	static_assert(!std::is_convertible_v<Origin<SpaceWet>, Origin<SpaceRender>>);
+	static_assert(!std::is_convertible_v<Origin<SpaceRt>, Origin<SpacePrev>>);
+	static_assert(!std::is_convertible_v<Origin<SpaceAbs>, Origin<SpaceRender>>);
+	static_assert(!std::is_convertible_v<Origin<SpaceRender>, glm::dvec3>);
+	static_assert(!std::is_assignable_v<Origin<SpaceRt>&, Origin<SpaceRender>>);
+	static_assert(!std::is_assignable_v<Origin<SpacePrev>&, Origin<SpaceRender>>);
+
+	// 同 tag 的等值语义（operator==：同 tag + 与 dvec3 双向），断言可读性的唯一出口：
+	const Origin<SpaceRender> o{glm::dvec3{1.5, -2.0, 3.25}};
+	CHECK(o == glm::dvec3{1.5, -2.0, 3.25});
+	CHECK(glm::dvec3{1.5, -2.0, 3.25} == o);
+	CHECK(o == Origin<SpaceRender>{glm::dvec3{1.5, -2.0, 3.25}});
+	CHECK_FALSE(o == glm::dvec3{0.0});
+	// originDelta = 原点与原点之差（跨身份唯一显式出口），返回裸 dvec3：
+	CHECK(originDelta(Origin<SpaceRender>{glm::dvec3{3.0, 0.0, 0.0}},
+	                  Origin<SpaceRt>{glm::dvec3{1.0, 0.0, 0.0}}) == glm::dvec3{2.0, 0.0, 0.0});
 }
 
 }  // TEST_SUITE coordinate_rebase

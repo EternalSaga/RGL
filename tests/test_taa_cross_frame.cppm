@@ -312,7 +312,7 @@ TEST_CASE("反向用例：payloadMotion 不是「只把 spinRatio 抄一遍」�
 	// 且差值恰为 ΔO（不是「差不多」）：平移列之差逐位等于 (256, 64, −32)
 	for (int row = 0; row < 3; ++row)
 		CHECK(taa.payloadMotion[3][row] - pureSpinRatio[3][row] ==
-		      static_cast<float>(origin.position[row]));
+		      static_cast<float>(origin.position.value[row]));
 }
 
 TEST_CASE("denoiseHistoryValid：首帧 / resize / 相机跳切换历史，静态第二帧可用（与 aa 开关无关）") {

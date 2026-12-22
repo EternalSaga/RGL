@@ -41,10 +41,9 @@ module;
  *     钉死；本文件只喂它精确的原点，故意不重复钉——重复一遍 = 多一个会漂的副本）
  *
  * ## 射程（不覆盖什么，如实报）
- *  - `Transform::world` 仍是 float；`Bounds::center` 字段已于 2026-11-24 升 `glm::dvec3`
- *    （债-219），但生产路径仍先收窄 float。本文件只钉「world 是 absolute 的收窄派生」这条
- *    既有契约，并把它们**各自还吞掉的精度**读成断言
- *    （两枚 1000000.3125f，改前改后都绿）。
+ *  - `Transform::world`（历史 float 派生字段）已随债-219 刀A 第二步删除；`Bounds::center`
+ *    字段与刀D 生产路径已是 double（`registerScene` / `unionBoundsSphere`）；本文件把
+ *    「第二刀前 float 路径还吞掉的精度」读成断言（两枚 1000000.3125f，改前改后都绿）。
  *  - 逐图元复合（`rootTransform · local`）住在 `registerScene`，它要 `Resources&` 才能调用
  *    （设备级），不在 `just test` 的无设备子集里；那条链由截图锚 + imgqa 仪器守
  *    （批 3 已登记同一覆盖边界：「生产点的变异单测不红，只有出厂截图锚能抓」）。
