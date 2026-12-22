@@ -10,12 +10,15 @@ import render_graph_features;  // RgFeatureCatalog / RgGraphState / RgResolution
 //
 // **哪些实现有 plan 的名单不在这里抄** = `featurePlanFunction`（:plans）的查表体。今天落在表外的
 // 实现有一个共同点：**自己不声明图编辑**——图外消费者（`aa.fsr`）、图外帧首/启动期工作
-// （`shadow.izb` / `rtgi.dynamic_tlas` / `rtgi.bake`）、关档与行为档（`aa.off` / `ao.ssao` /
+// （`rtgi.dynamic_tlas` / `rtgi.bake`）、关档与行为档（`aa.off` / `ao.ssao` /
 // `gi.baked` / `contact_shadow.off` / `point_shadows.off`）、RTGI trace 的五枚分支门（只进
-// `RgPlanInput::activeFeatures`，改图的是 `planRtgiTrace`）、基础图构造（`shadow.*` 四档，
-// 见 docs/渲染图重构_长程计划.md §3「无条件 base 图」）。有人 adopt 它们时
+// `RgPlanInput::activeFeatures`，改图的是 `planRtgiTrace`）、基础图构造（`shadow.none/csm/pcss`
+// 三档，见 docs/渲染图重构_长程计划.md §3「无条件 base 图」）。有人 adopt 它们时
 // `adoptFeature` 返回 `legacyNotPlanned` 出声，不静默跳过。⚠ 码名里的 "legacy" 是历史口径：
 // 今天"表外"不等于"还没迁"（改码名要连 RPC 与测试一起，本任务不动）。
+// ⚠ shadow.evssm 自下一批收口第 1 刀起、shadow.izb 自第 2 刀起**有 plan**
+//（`planShadowEvssm`：矩链 compute pass + 外部图像附件；`planShadowIzb`：create compute +
+// mask graphics + 三枚 buffer 附件 + light 读边），两者都是 shadow 四档里声明图编辑的档。
 // ⚠ T1（2026-12-09）起 RTGI trace 的 plan（`planRtgiTrace`）也直接产出显式 `RgEditOp`：
 // 形状住 `:plans_rtgi_attach` / `:plans_rtgi_passes` / `:plans_rtgi_denoise`。
 // 历史指针：通用桥 `diffPlans` 与旧 `decorateRtgiTracePass` 已随 T2（2026-12-09）删除。
@@ -222,6 +225,41 @@ export [[nodiscard]] RgFeaturePlan planBloom(const RgGraphDesc& desc, const RgPl
  * @return 编辑 ops
  */
 export [[nodiscard]] RgFeaturePlan planMaterialTransmission(const RgGraphDesc& desc,
+	const RgPlanInput& input);
+
+/**
+ * 方向光 EVSSM 矩链的计划函数（下一批渲染图收口第 1 刀）：append `evssm_moments`
+ * 附件（`RgAttachmentKind::externalImage`，模块自有持久图）+ 在 deferred light pass 之前
+ * 插一条 bodyOwned compute pass `evssm_moments`（输入 `shadow_map` sampleRead，保证排在阴影
+ * 生产者之后；输出 `evssm_moments` storageImageWrite）+ 给 light pass 补一条
+ * `evssm_moments` sampleRead 输入（让图看见消费者；EVSSM 变体的 light 确实采样它）。
+ *
+ * 图不分配矩图、不转它的布局、不发它的 barrier（`graphPlansImageLayout` == false）：
+ * 节点体 `EvssmMomentsBody` 调 `EvssmShadow::recordFrame`，同步走 `offgraph_sync` 的边。
+ * 缺 deferred light = `missingAnchor`；缺 `shadow_map` 附件 = `missingRole`。
+ * @param desc 当前工作图（只读）
+ * @param input 计划输入（本计划忽略；档位已由特性生效集决定）
+ * @return 编辑 ops；已接过 = 空 ops
+ */
+export [[nodiscard]] RgFeaturePlan planShadowEvssm(const RgGraphDesc& desc,
+	const RgPlanInput& input);
+
+/**
+ * IZB 的计划函数（下一批渲染图收口第 2 刀）：append 三枚 buffer 附件（`izb_head` /
+ * `izb_nodes` / `izb_mask`，资源归 `IzbService`）+ 在 deferred light pass 之前依次插
+ *  - `izb_create` bodyOwned compute pass（读 `depth` sampleRead、写 head/nodes storageWrite；
+ *    create/prime/dump/mask 清零都在它的节点体里），
+ *  - `izb_mask` graphics pass（读 head/nodes storageRead、写 mask storageWrite；零附件
+ *    渲染 + shadow0 段重放由节点体自己录），
+ * 并给 light pass 补一条 `izb_mask` storageRead 输入（light.frag 无条件绑定并 Load 它）。
+ *
+ * 图只对 buffer 边做排序/校验，不物化 barrier（模块经 `offgraph_sync` 发）。缺 deferred
+ * light = `missingAnchor`；缺 `depth` 附件 = `missingRole`。
+ * @param desc 当前工作图（只读）
+ * @param input 计划输入（本计划忽略；档位已由特性生效集决定）
+ * @return 编辑 ops；已接过 = 空 ops
+ */
+export [[nodiscard]] RgFeaturePlan planShadowIzb(const RgGraphDesc& desc,
 	const RgPlanInput& input);
 
 /**

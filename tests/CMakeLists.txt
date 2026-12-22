@@ -104,6 +104,7 @@ set(RGL_TEST_SOURCES
     test_cull_tables_layout.cppm # GPU cull 三张表元素契约（cull_tables 管线产物）：60/120/8 逐字段锚 + 旧三条 assert 的不变式接棒 + 总数与反向锚
     test_compute_push_layout.cppm # compute push 契约（compute-push 管线产物）：八枚逐字段布局 + 总数锚 + 反向锚
     test_compute_bindings.cppm    # B2-1″ compute binding 名→号 接口表：调用点七枚逐条阳性锚 + 反向 + 覆盖锚（9 枚）+ 三类报错可归因
+    test_fragment_bindings.cppm   # 债-185 fragment binding 名→号 接口表：rtao 四条自有 + 三条 scene 段阳性锚（期望值 = shader 源码）+ 反向 + 覆盖锚 15 条 + compute/fragment 同 TU 不二义 + addRtaoEntry 源树对账（无手抄号）
     test_shader_variants.cppm     # shader 变体产物面：unlit 臂必须仍是 stub（体差，不是注释声称）+ 交付态特化不许留 `if(编译期布尔)` 的恒假分支（Slang 不折叠它）
     test_compute_hazard.cppm      # B2-2 compute hazard 机器派生 + 双源对账：判据四条各配反向 + 按类去重 + 🔴 人工半边↔反射互锁 + 数量锚 5 + 全产品面复算
     test_scene_config.cppm      # 四份配置解析契约
@@ -172,7 +173,8 @@ set(RGL_TEST_SOURCES
     test_procedural_model.cppm  # RTGI 批 1：ProceduralMesh → GltfModel 转换器。核心不是"数量对不对"，是
                                      # **把上游 test_procedural_geometry 的绕序/UV 手性两条判据在转换产物上重跑**
                                      # —— 转换器若排序/去重/合并顶点，不报错、不改像素，只把光追要的性质抹掉。
-                                     # 另含手性 ±1 锚点（手写镜像 UV）、公式对拍（Lcg 写死种子）、
+                                     # 另含手性 ±1 锚点（手写镜像 UV）、接线对拍（Lcg 写死种子，公式只留
+                                     # test_uv_handedness 一份）、
                                      # 包围球两条半边（装得下 / 不比闭式 sqrt(hx²+hy²+hz²) 大）、畸形输入出口
     test_procedural_presets.cppm  # RTGI 批 2：程序化场景**预设清单**。判的是"创作"那一半：
                                      # 类型名→键→模型 成对 + 🔴 键互不相同（撞键 = 三枚球其实是三种东西，§8.2 差分判据
@@ -211,6 +213,17 @@ set(RGL_TEST_SOURCES
                                  # + 组 8（B2-4③′）：注册字节 >0 拒绝面 + 同名替换正常路径
     test_attachment_as.cppm      # §P3a1：AS 档按名注册拒绝面 + asRead/asBuildWrite 规则
                                  # + plan-only（AS 不进 barrier/渲染条目）+ resident 读前置豁免 + Lua 词表
+    test_attachment_external_image.cppm  # 下一批收口第 1 刀：externalImage 档字段拒绝面 + 引用档
+                                  # + plan-only（不进 barrier/渲染条目）+ resident 读前置 + Lua 词表
+    test_render_graph_shadow_evssm.cppm  # 下一批收口第 1 刀：shadow.evssm 落图（矩 pass 位置/边/
+                                  # plan-only/幂等）+ csm/pcss/none 不落 + catalog + plan 拒绝面
+    test_render_graph_shadow_izb.cppm  # 下一批收口第 2 刀：shadow.izb 落图（create compute + mask
+                                  # graphics 位置/边/plan-only/幂等）+ 关档不落 + catalog + plan 拒绝面
+    test_render_graph_point_evssm.cppm  # 下一批收口第 3 刀：点光 EVSSM 两段入图（face graphics +
+                                  # moments compute 位置/边/plan-only/幂等）+ rt/rt_ssp/off 不落
+                                  # + catalog + plan 拒绝面 + 帧末门位（图事实 ∧ 输入事实）
+    test_graphics_pass.cppm     # 下一批收口第 2 刀：graphics pass 档（白名单拒绝面 + 编译产物形状）
+                                 # + GraphicsRegistry（fake body / 重名与空 body 拒绝 / 上下文注入）
     test_compute_pass.cppm    # 渲染图 compute pass 档第一刀（纯 CPU）：compute 图编译（eGeneral/Compute barrier、
                                  # 不产 colors/depth/blitTarget、workgroup/sizeSource 透传）+ computeDispatchGroups 闭式
                                  # + 预检/三方匹配拒绝面逐条点名 + history×compute commit 形态 + ComputeRegistry fake body
@@ -295,7 +308,8 @@ set(RGL_TEST_SOURCES
                                  # + ★M-1a（§19.5）尺寸/偏移算术：🔴 argsOffset 与 rowBase 同源 + 07089/07090 合一闭式边界 + 容量少 1 字节必红
     test_shader_mapping.cppm     # ★M-3T-a（§19.16）批 M mapping 过滤契约：🔴 无 task stage 不得判成解析失败（实踩：479 条误退全烘而终图逐位不变）+ task 声明进并集 + 三侧坏码流各触发 nullopt + 消费者侧条数与 running index 序
     test_shader_output_sig.cppm  # VUID-11148 判据面（2026-10-21 DGC execution set 修复）：fragment 输出签名只收 Output+Location + 声明序无关 + depth-only 空签名 + 坏码流哨兵 + 单/五输出必不同（合成 SPV，不读构建产物）
-    test_meshlet_hand.cppm       # ★0.5-c UV 手性 CPU 参考 + 簇→三角寻址：闭式五形态锚点 + 跨簇偏移混淆四变异 + 8bit 断言 + Lcg 公式对拍
+    test_meshlet_hand.cppm       # ★0.5-c UV 手性 CPU 参考 + 簇→三角寻址：闭式五形态锚点 + 跨簇偏移混淆四变异 + 8bit 断言 + 接线对拍
+    test_uv_handedness.cppm      # 债-163：UV 手性公式的唯一实现（uv_handedness）的闭式判据——全仓唯一一份「对拍公式」（五形态锚点 + Lcg 随机三元组 vs 独立 double 手算）
     test_shadow_forward.cppm     # shadow.slang 选级 forward 提取式数学恒等（invVP 列叉积，5a-8c 回归，12.3d-C）
     test_ssr_viewproj.cppm       # 批 15.1 SSR 尾区 @723712：字节布局互逆 + 抖动口径闭式差量（fillSsrViewProj 接缝）
     test_ssr_params.cppm         # 批 15.1/15.3 SSR 尾区两 vec4 @723776/@723792：两源布局 + fillSsrParams 填值（radius 直传/四系数落槽/空场景透传）+ 出厂默认值 = 批 15.1 常量

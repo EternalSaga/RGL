@@ -7,7 +7,7 @@ module;
  *  1. `izbHeadBytes` = G²×4B、`izbNodesBytes` = W·H×16B —— 期望值出处 = `izb_shadow.cppm`
  *     接口注释的布局定义（head = G² uint；nodes = W·H × 16B 四元组），**不抄实现返回值**。
  *  2. 写上界对账（判据 5）：注册 = 公式值时对账必须过（阳性锚点）；注册**偏小**时对账必须红，
- *     且消息点名两侧字节数与差值（真程序里这条在 `syncIzbGraphAttachments` throw，
+ *     且消息点名两侧字节数与差值（真程序里这条在 `IzbService::syncGraphAttachments` throw，
  *     本文件测的是它的判据本体 `checkBufferWriteBound` + 公式配对）。
  *  3. extent 漂移 = 同名替换（B2-4③′ 契约④）：重注册后 `bufferAttachmentBytes` 必须
  *     答**新**字节数——重编译"吃到新尺寸"的机器可观测面。
@@ -81,7 +81,7 @@ TEST_CASE("extent 漂移 = 同名替换：重注册后注册字节必须答新�
 	const auto before = bufferAttachmentBytes("izb_drift_nodes");
 	REQUIRE(before.has_value());
 	CHECK(*before == 64u * 64u * 16u);
-	// resize 后模块重注册（Renderer::syncIzbGraphAttachments 的语义）：字节数必须跟着走。
+	// resize 后模块重注册（IzbService::syncGraphAttachments 的语义）：字节数必须跟着走。
 	registerBufferAttachment("izb_drift_nodes",
 		[] { return izbNodesBytes(vk::Extent2D{32u, 32u}); });
 	const auto after = bufferAttachmentBytes("izb_drift_nodes");

@@ -1129,6 +1129,10 @@ export struct TaaState {
 	glm::vec2 payloadPrevContentShift{};  ///< 本帧载荷 = 上一帧内容位移（历史基空间修正用）
 	glm::mat4 payloadMotion{1.0f};  ///< 自旋比 `prevSpin·inverse(curSpin)` **复合两帧原点差**
 	                                ///< （门关 = 逐位退化成那条纯旋转式子）
+	/// 本帧载荷 = **上一帧渲染原点**（`taaSystem` 在推进簿记之前存的副本；债-211）。
+	/// renderListSystem 排在 taaSystem 之后，彼时 `prevOrigin` 已被推进成当前帧原点 ⟹
+	/// `fillRtgiParams` 要读上一帧原点必须吃这一份，不能读 `prevOrigin`（会退化成 0 差）。
+	Origin<SpacePrev> payloadPrevOrigin{};
 	bool historyValid = false;      ///< 本帧历史可否复用（false = shader 输出本帧）
 	/// 本帧未抖 camera 矩阵（view / projUnjittered）与上一帧逐位相同：水面静水档
 	/// 时域累积的静止判据（静帧 + 静止相机才启用，动相机不拖影）。

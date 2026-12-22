@@ -217,11 +217,13 @@ static_assert(sizeof(IrradianceBlock) == kSceneDataIrradianceBytes,
  * 不随贴图尺寸增长。
  */
 /**
- * 阴影偏置默认值（Phase 11 批 11.2 立；**债-150 于 2026-10-26 把深度偏置从 NDC 域搬到世界域**）。
+ * 阴影偏置默认值（Phase 11 批 11.2 立；**债-150 于 2026-10-26 把深度偏置从 NDC 域搬到世界域**，
+ * **债-157 于 2026-12-22 把单值改成逐级**）。
  *
  * - `kShadowDepthBiasWorld`：**世界光深域**的常数偏置（米）。唯一合法消费点 =
- *   `render_list.cppm` 的 `shadowDepthBiasNdc(本帧跨度)`，它除以本帧级 0 光空间盒的深度跨度
- *   换算成 NDC 后写进 `shadowParams.x`；shader 侧 `ref = ndc.z - params.x` **一个字没改**。
+ *   `render_list.cppm` 的 `shadowDepthBiasNdc(本帧各级跨度)`：它**逐级**除以该级光空间盒的
+ *   深度跨度、换算成 NDC 后写进 `ShadowParamsBlock::depthBias`（vec4，索引 = cascade）；
+ *   shader 三个采样分支都按当前 `cascade` 取本级值。
  *   🔴 **不许再直接下发一枚 NDC 常数**（那就是债-150 本体）：NDC 偏置的世界当量 = `bias × 跨度`，
  *   而跨度 = `buildShadowVolume` 的 `tMax − tMin`，随投影体 AABB 与级联球走 ⟹ 偏置的物理含义被
  *   场景摆位与 `shadowFar` 绑走。债-149 那次「世界偏移 300 m 后阴影整块消失」就是它被跨度撑爆
@@ -232,11 +234,12 @@ static_assert(sizeof(IrradianceBlock) == kSceneDataIrradianceBytes,
  *   ⚠ **台账债-150 行写的 24.3 mm 是合成场景 `shadow_edge_rig` 的数**（那里跨度 15.89…15.95 m），
  *   不是出厂交付场景的；交付场景出厂逐级跨度实测 3.903 / 3.928 / 4.544 / 7.449 m ⟹ 逐级当量
  *   5.85 / 5.89 / 6.82 / 11.17 mm。两条数都保留在 `tests/test_shadow_caster_aabb.cppm` ②-A。
- * - ⚠ **`shadowParams.x` 是四级共用的一枚标量**（`FrameDrawList::shadowParams` 是 `glm::vec4`，
- *   不是逐级数组），所以本修法把**级 0** 的世界当量钉成常数，其余级按 `D_c / D_0` 缩放（出厂
- *   恰好 = 改前各级的当量）。逐级各钉各的动的是 scene data 布局 + shader，是另一笔改动。
- *   参照取级 0 而不是最粗级：级 0 跨度是四级里最小的 ⟹ 其余级的当量只会 **≥** 标定值，
- *   不会把任何一级压到比标定值更细（更痤疮）。
+ * - 🔴 **逐级各钉各的（债-157，2026-12-22）**：`depthBias` 是 vec4、索引 = cascade，每级
+ *   `depthBias[c] × D_c = kShadowDepthBiasWorld`（除 float 舍入）。债-150 只把级 0 钉成常数，
+ *   其余级 = `W × D_c / D_0`（出厂 5.85 / 5.89 / 6.82 / 11.17 mm），且 `shadowFar` 换档会改
+ *   远级当量（级 3 实测 25.787 → 14.465 mm）——那正是债-157 消掉的东西。
+ *   `params` 的分量序随之调整为 `(normalOffsetScale, enabled, shadowFar, 保留)`：原 x 的
+ *   单值偏置槽已由 `depthBias` 逐级取代，不再保留镜像副本。
  * - `kShadowNormalOffsetScale`：法线外推的 texel 数。acne 的**主手段**（bias 只是补丁）。1.5 是常见甜点：
  *   小于 1 接近不足一个纹素 → 自遮挡仍发生（黑斑）；大于 2.5 接触阴影明显回撤。
  *   剩余常数的含义见 shadow.slang 采样函数注释。
@@ -245,9 +248,9 @@ export inline constexpr float kShadowDepthBiasRefSpan = 3.90290284f;   // 米，
 /**
  * 🔴 **尺度裁决 = 米（真 5.854 mm），值不动**（2026-11-17 世界单位归一到米，
  *    `docs/world_units_plan.md` §3/§6）。这一枚**不需要跟着世界 ×100**，理由在它自己的消费点：
- *    `render_list.cppm::shadowDepthBiasNdc(volumes)` 拿它**除以本帧级 0 光空间盒的实际跨度**
+ *    `render_list.cppm::shadowDepthBiasNdc(volumes)` 拿它**逐级除以该级光空间盒的实际跨度**
  *    （不是下面那枚 RefSpan，RefSpan 只服务下面那条 `static_assert` 的历史标定）⟹
- *    NDC 偏置 = `5.854 mm / 本帧跨度`，跨度 ×100 时分子分母同尺度自动跟上。这正是债-150
+ *    NDC 偏置 = `5.854 mm / 该级跨度`，跨度 ×100 时分子分母同尺度自动跟上。这正是债-150
  *    把它从 NDC 域搬到世界域的**目的**（旧形态「钉 NDC 常数」才会被跨度撑爆，见上）。
  * ⚠ 但**画面会变**，而且变的方向就是这批要归因的那一条：在世界还是 1:100 微缩时，
  *    `0.005854` 个单位 = **58.5 cm** 的世界光深偏置（注释写着"米"但根本不是米）；归一之后
@@ -323,10 +326,12 @@ static_assert(kSceneShadowCascadeCount
 		== sizeof(ShadowViewProjBlock::viewProj) / sizeof(ObjectMatrix),
 	"级联槽数与 scene.slang ShadowViewProjBlock.viewProj 数组长度失同步");
 
-/** 阴影采样参数区（迁移批 S-2，§9.5 binding 29）：`ShadowParamsBlock`（128B = 8×vec4）的
- *  类型化 UBO 载体。合并前 = 7 个各 16B 的小小区（splits/texel/params/atlas 连排成 64B 的
- *  "aux" + IZB / PCSS / EVSSM(2×vec4) 各占一个 256 台阶，共吃 1024B）；合并后 128B ⟹
- *  其后各区往下搬 3 个 256 台阶 = **768B**（§9.7 原地重排，判据仍是两档锚点逐位不变）。
+/** 阴影采样参数区（迁移批 S-2，§9.5 binding 29；债-157 尾追加逐级偏置）：`ShadowParamsBlock`
+ *  （144B = 9×vec4）的类型化 UBO 载体。合并前 = 7 个各 16B 的小小区（splits/texel/params/atlas
+ *  连排成 64B 的 "aux" + IZB / PCSS / EVSSM(2×vec4) 各占一个 256 台阶，共吃 1024B）；S-2 合并后
+ *  128B ⟹ 其后各区往下搬 3 个 256 台阶 = **768B**（§9.7 原地重排，判据仍是两档锚点逐位不变）。
+ *  债-157 的 `depthBias` 再 +16B = 144B：区基址 256 对齐 ⟹ 128 与 144 取整到**同一个** 256
+ *  台阶，其后各区（TAA 基址 739072 起）**一个字节都不动**。
  *
  *  字段语义与顺序 = scene.slang `ShadowParamsBlock`（反射契约，生成物带逐字段 offsetof
  *  assert；字段序 = 合并前的物理序，前四段本就同区连排、逐字节同）。本文件只留**区基址与
@@ -343,8 +348,8 @@ export inline constexpr uint32_t kSceneDataShadowParamsOffset =
 	alignUp(kSceneDataShadowMatrixOffset + kSceneDataShadowMatrixBytes, kSceneRegionAlign);
 export inline constexpr uint32_t kSceneDataShadowParamsBytes =
 	static_cast<uint32_t>(sizeof(ShadowParamsBlock));
-static_assert(kSceneDataShadowParamsBytes == 128,
-	"scene.slang ShadowParamsBlock (reflection-generated) 尺寸变了——区容量取它，其后各区基址跟着搬");
+static_assert(kSceneDataShadowParamsBytes == 144,
+	"scene.slang ShadowParamsBlock (reflection-generated) 尺寸变了——区容量取它；144B 仍取整到同一 256 台阶，其后各区基址不动");
 
 /** 批 12.6 TAA 区（阴影参数区之后 **192B**，六段连排；第四段 16B 自批 13.5 改义）：
  *
@@ -712,15 +717,16 @@ static_assert(kSceneDataClusterRangeCapacity == kSceneMatrixCapacity,
 
 /** RTGI 探针网格参数区（簇区间表之后，尾区追加；既有偏移逐字节不动）。
  *
- *  144B = 9×vec4：`grid` = (enabled, resX, resY, resZ)、`origin` = AABB 下角（**绝对世界
+ *  160B = 10×vec4：`grid` = (enabled, resX, resY, resZ)、`origin` = AABB 下角（**绝对世界
  *  空间**）、`extent` = AABB 边长、`aoParams.x` = SSAO 是否在 light pass 施加、
  *  `surfaceParams` = 表面探针消费（x = 门，yzw = 渲染原点 − RT 原点；阶段 3 追加的第五个
  *  vec4——与 grid/aoParams 同帧同生产者，新开区域 = 给同一族配置造第二个载体）、
- *  `reservedGi0`/`reservedGi1` = 探针 GI 删除后留下的布局占位（恒 0、无消费者，保持 144B）；
+ *  `reservedGi0`/`reservedGi1` = 探针 GI 删除后留下的布局占位（恒 0、无消费者）；
  *  `rtgiGridShift` = 共享坐标平移（渲染原点 − RT 原点，接触阴影 rt / RTAO / 点光阴影 / RTGI 消费）、
  *  `finalParams` = ReSTIR final 口径门（2026-11-11 追加的第九条：x = 出射 radiance 门，
- *  由**图形态**决定、与 AO 档正交，故不复用 aoParams 的保留位）。字段语义与
- *  采样坐标换算 → `scene.slang` 的 `RtgiParamsBlock` 注释（单一真相源）。
+ *  由**图形态**决定、与 AO 档正交，故不复用 aoParams 的保留位）、
+ *  `prevRtgiGridShift` = 上一帧渲染原点 − RT 原点（债-211 追加的第十条；历史表面点回本帧空间用）。
+ *  字段语义与采样坐标换算 → `scene.slang` 的 `RtgiParamsBlock` 注释（单一真相源）。
  *
  *  生产者 = `Renderer::setRtgiGridParams`（启动期一次性，值来自 `RuntimeConfig::rtgiGrid*`
  *  与 `gridParamsFrom`；门关 = enabled 0 + 全零，9 枚 3D 纹理读出来也是零占位）。
@@ -730,9 +736,9 @@ static_assert(kSceneDataClusterRangeCapacity == kSceneMatrixCapacity,
 export inline constexpr uint32_t kSceneDataRtgiOffset =
 	alignUp(kSceneDataClusterRangeOffset + kSceneDataClusterRangeBytes, kSceneRegionAlign);
 export inline constexpr uint32_t kSceneDataRtgiBytes = sizeof(RtgiParamsBlock);
-static_assert(kSceneDataRtgiBytes == 144,
-	"RtgiParamsBlock 应为 9×vec4 = 144B（grid/origin/extent/aoParams/surfaceParams + 两个布局占位"
-	" + rtgiGridShift + finalParams）");
+static_assert(kSceneDataRtgiBytes == 160,
+	"RtgiParamsBlock 应为 10×vec4 = 160B（grid/origin/extent/aoParams/surfaceParams + 两个布局占位"
+	" + rtgiGridShift + finalParams + prevRtgiGridShift）");
 static_assert(kSceneDataRtgiOffset == 805632,
 	"RTGI 区基址漂了（= 簇区间表末端 806144 按 256 取整后的下一格）");
 

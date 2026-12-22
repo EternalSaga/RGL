@@ -6,6 +6,7 @@ module;
 module vk_renderer:scene_staging;
 
 import vk_renderer;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import izb_service;  // IzbService::shadow/extent（IZB scene data 段的在场与网格）
 import rlstd;
 import rlvk;
 import rllogger;
@@ -348,14 +349,16 @@ static std::expected<void, Error> writeSceneBulkRegions(std::byte* stage, const 
 		"SceneFrameData::shadowViewProj 字节数与阴影 VP 区容量失同步");
 	std::memcpy(stage + kSceneDataShadowMatrixOffset, list.sceneData.shadowViewProj.data(),
 		kSceneDataShadowMatrixBytes);
-	// 迁移批 S-2：阴影采样参数（splits/texel/params/atlas/pcss/evssm/evssmConst）+ IZB 消费段
+	// 迁移批 S-2：阴影采样参数（splits/texel/params/atlas/pcss/evssm/evssmConst + 债-157 的
+	// 逐级 depthBias）+ IZB 消费段
 	// 合并成一个 `ShadowParamsBlock`（binding 29 载体），**按生成 struct 整块写**（同批 3 灯
 	// 数组的做法）：字段偏移只存在于反射生成物一处，写端不再手抄 8 个基址常量（旧
 	// kSceneDataShadow{Splits,Texel,Params,Atlas}Offset / Izb / Pcss / Evssm / EvssmConst 已删）。
-	// IZB 段 (flag, W, H, 保留)：flag = izbShadow 已构造（门关恒空 = 全 0 → ×1.0 逐位旁路），
+	// IZB 段 (flag, W, H, 保留)：flag = IzbShadow 已构造（门关恒空 = 全 0 → ×1.0 逐位旁路），
 	// W/H = mask 位图行距——原本就是**无条件写**（写全 0 也写），合并后仍无条件，逐位同。
-	const auto izbExtent = izbShadow ? izbShadow->getExtent() : vk::Extent2D {};
-	const glm::vec4 izbParams = izbShadow
+	// 对象归 IzbService：本处只问「在不在 / 网格多大」，不持有它（resize 重建对它透明）。
+	const auto izbExtent = izbService.shadow() ? izbService.extent() : vk::Extent2D {};
+	const glm::vec4 izbParams = izbService.shadow()
 		? glm::vec4 {1.0f, static_cast<float>(izbExtent.width), static_cast<float>(izbExtent.height), 0.0f}
 		: glm::vec4 {};
 	const ShadowParamsBlock shadowBlock {
@@ -367,6 +370,7 @@ static std::expected<void, Error> writeSceneBulkRegions(std::byte* stage, const 
 		.pcss = list.sceneData.shadowPcss,
 		.evssm = list.sceneData.shadowEvssm,
 		.evssmConst = list.sceneData.shadowEvssmConst,  // x = c（kEvssmExponent 同源）
+		.depthBias = list.sceneData.shadowDepthBias,  // 逐级 NDC 偏置（债-157）
 	};
 	static_assert(sizeof(shadowBlock) == kSceneDataShadowParamsBytes,
 		"ShadowParamsBlock 尺寸与区容量失同步（scene_data.cppm）");

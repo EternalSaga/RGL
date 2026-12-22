@@ -61,6 +61,8 @@ import meshlet_cull_service;  // MeshletCullService（★1-a2-i 逐簇剔除的 
 import meshlet_shadow_args;   // MeshletShadowArgsService（★M-1a 真 MDI 行表的 GPU 载体，装配层持有）
 import vk_indirect_commands;  // DgcCommands / DgcStaticCommands
 import compute_registry;       // ComputeRegistry（compute pass 档第一刀：RenderBackEnd 持有，先于 Renderer 构造）
+import graphics_registry;      // GraphicsRegistry（下一批收口第 2 刀：同上，graphics 节点体）
+import izb_service;            // IzbService（同上：IZB 数据层生命周期，Renderer 与节点体共享）
 import offgraph_sync;           // OffGraphSync（图外同步发射账：装配层持有，Renderer 持引用）
 import picking;              // PickingService（wirePicking 签名，Phase 10 批 10.5）
 import shutdown_ledger;      // ShutdownLedger（registerDiagnosticReporters 签名，债-140 第四击 ③）
@@ -1081,11 +1083,13 @@ export bool sceneNeedsTransmission(const UploadedAssets& uploaded);
  * @param capability 设备/装配能力快照
  * @param device 设备上下文（门组合自检的事实来源）
  * @param assets 已上传资产（P2b：透射自动激活判据来自它）
+ * @param renderExtent 渲染网格（IZB 的 buffer 附件字节数在首个图编译之前就要登记，而它们的
+ *        尺寸随窗口；启动期这一份只作初值，resize 后由 IzbService 重注册）
  * @return 早图产物；任何图错误 = 抛 std::runtime_error（语义同 compileGraphOrThrow）
  */
 export CompiledGraphResult compileEarlyGraph(const RuntimeConfig& runtime,
 	const RgCapability& capability, DeviceContext& device, const UploadedAssets& assets,
-	uint32_t lightCapacity);
+	uint32_t lightCapacity, vk::Extent2D renderExtent);
 
 /**
  * BLEND 图元的**装配期对账**（透明混合管线刀2）：有 BLEND 图元而 ① 图里没人画透明段
@@ -1645,6 +1649,9 @@ export struct RenderBackEnd {
 	std::unique_ptr<GpuCull> cull;
 	std::unique_ptr<DgcCommands> dgc;
 	std::unique_ptr<DgcStaticCommands> dgcStatic;
+	// 图外同步发射账的所有权在装配层（Renderer 与 compute 节点体都持引用）。声明在
+	// computeRegistry/renderer **之前** ⟹ 逆序析构时 sync 晚于两者毁，引用不会悬空。
+	std::unique_ptr<OffGraphSync> sync;
 	// compute pass 档第一刀：compute 条注册表（Renderer 持引用；堆分配同 cull 的理由——
 	// 聚合返回时局部对象析构会悬空，堆地址跨 move 稳定）。动态 GI 门开时它装着 ReSTIR
 	// 生产段与共享去噪尾的节点体。
@@ -1656,12 +1663,15 @@ export struct RenderBackEnd {
 	//     注册表是本 struct 的成员，随本 struct 析构。
 	//  ② 装配层（main）把 `RtgiBake` 声明在 `backEnd` **之前** ⟹ 逆序析构 = 先毁 backEnd
 	//     （含注册表含节点体）、后毁烘焙。同 `assetTable` / `meshletGeometry` 那条红线同一手法。
-	// 成员逆序毁：renderer → computeRegistry → dgcStatic → dgc → cull（renderer 先于它引用的
-	// 注册表毁，这条本来就有）。
+	// 成员逆序毁：renderer → computeRegistry → sync → dgcStatic → dgc → cull（renderer 先于它
+	// 引用的注册表毁；节点体也先于它们引用的 sync 毁，这条本来就有）。
 	std::unique_ptr<ComputeRegistry> computeRegistry;
-	// 图外同步发射账的所有权在装配层（Renderer 持引用），声明在 renderer 之前 ⟹ 逆序析构时
-	// sync 晚于 renderer 毁，引用不会悬空。
-	std::unique_ptr<OffGraphSync> sync;
+	// graphics 节点注册表（下一批收口第 2 刀）：与 computeRegistry 同一条堆分配/跨 move
+	// 地址稳定/先于 Renderer 析构的理由。
+	std::unique_ptr<GraphicsRegistry> graphicsRegistry;
+	// IZB 数据层生命周期（下一批收口第 2 刀）：Renderer 与两个图内节点体各持引用；
+	// 声明在 renderer 之前 ⟹ 逆序析构时它晚于 Renderer 毁，引用不悬空。
+	std::unique_ptr<IzbService> izbService;
 	Renderer renderer;
 };
 

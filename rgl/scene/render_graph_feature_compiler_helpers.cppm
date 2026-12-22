@@ -1,8 +1,10 @@
 export module render_graph_feature_compiler:helpers;
 
 import rlstd;
+import render_graph_feature_compiler;  // RgFeaturePlan（deferredLightAnchor 的拒绝载体）
 import render_graph;            // RgGraphDesc / RgAttachmentDesc / RgPassDesc
 import render_graph_features;  // RgRefusal / RgFeatureState / RgResolutionReport
+import pass_vocabulary;       // kDeferredLightState（deferred 锚点判据）
 
 // S1 plan/ops 的共享原语（接口分区：只被本模块的 :impl / :plans 消费，主接口不 re-export
 // ⟹ 公开面零增长。先例 = render_graph:decorate_helpers（已删））。
@@ -146,6 +148,35 @@ export const RgResolution* findResolution(const RgResolutionReport& report,
 		if (resolution.implementationSlot == implementationSlot)
 			return &resolution;
 	return nullptr;
+}
+
+/**
+ * deferred light 锚点 + G-buffer 契约，两条判据各配一条结构化拒绝（审计 D12）。
+ *
+ * 🔴 原名 `contactShadowAnchor` 把它的职责写窄了：锚点与契约是「这张图是不是 deferred 图」
+ * 的判据，不属于 contact_shadow —— `planPointShadowRt` 内联重写过的正是同一段（两份的 code /
+ * anchor / message 逐字相同，只差 feature id），现收成本份。feature 由调用方给定，拒绝文案
+ * 照旧点名特性。
+ * @param desc 当前工作图（只读）
+ * @param plan 拒绝要写回的那个 plan（命中判据时本函数只填 refusal，不碰 ops）
+ * @param feature 报拒绝时用的特性 id（`contact_shadow.ss` / `contact_shadow.rt` / `point_shadows.rt`）
+ * @return 锚点下标；nullopt = 已写 refusal（无 deferred light = `missingAnchor`；契约不齐 = `missingRole`）
+ */
+export std::optional<size_t> deferredLightAnchor(const RgGraphDesc& desc, RgFeaturePlan& plan,
+	std::string_view feature) {
+	const auto lightIdx = rgDeferredLightIndex(desc);
+	if (!lightIdx) {
+		plan.refusal = featureRefusal(RgRefusalCode::missingAnchor, std::string{feature},
+			std::string{kDeferredLightState},
+			"图里没有 deferred 光照 pass（kind=drawLight 且 state=light）");
+		return std::nullopt;
+	}
+	if (!rgGBufferContractHeld(desc)) {
+		plan.refusal = featureRefusal(RgRefusalCode::missingRole, std::string{feature},
+			"gbuffer", "G-buffer 契约表不齐（这张图不是 deferred 图）");
+		return std::nullopt;
+	}
+	return lightIdx;
 }
 
 }  // namespace RGL

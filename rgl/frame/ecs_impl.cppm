@@ -429,6 +429,9 @@ void taaSystem(entt::registry& rg, const RGL::FrameTime& ft) {
 			? taa.prevSpin * glm::inverse(spin.matrix)
 			: glm::mat4{1.0f};
 	taa.payloadMotion = motionWithOriginShift(spinRatio, taa.prevOrigin, origin.position);
+	// 债-211：renderListSystem 排在本 system 之后，届时 prevOrigin 已被 ④ 推进成当前帧原点；
+	// 先把上一帧原点存进载荷，供 `fillRtgiParams` 算 `prevRtgiGridShift`。
+	taa.payloadPrevOrigin = taa.prevOrigin;
 	// 重投影消融门（`taa.reprojection`，默认 true = 本分支不进 = 逐位今天）。
 	// 关 = 三份载荷联合改成本帧恒等形态：prevViewProj := **本帧抖动后** viewProj（此刻
 	// viewProj.proj 已含本帧 jitter，与 @64 的 invViewProj 配套）+ 位移清零 + motion 单位阵

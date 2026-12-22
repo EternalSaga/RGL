@@ -723,20 +723,42 @@ TEST_CASE("point_shadows plan 的形状契约（golden）：与 contact_shadow �
 	CHECK_MESSAGE(bothCompiled.has_value(), errOf(bothCompiled));
 }
 
-TEST_CASE("point_shadows 新三档 plan：与 .rt 图逐字段相同、幂等、拒绝点名各自 feature id") {
-	// I2 Phase 1c：四档共用 planPointShadow；差别只在拒绝文案的 feature id。
+TEST_CASE("point_shadows 新三档 plan：rt_ssp 与 .rt 图逐字段相同；evssm/hybrid 多两枚节点；幂等；拒绝点名各自 feature id") {
+	// I2 Phase 1c：四档共用 planPointShadow 的前半；差别只在拒绝文案的 feature id。
+	// 下一批收口第 3 刀：evssm/hybrid 另落 face（graphics）+ 矩链（compute）两枚节点。
 	// 变异红线：某档错接到别的 wrapper（或 wrapper 写死 "point_shadows.rt"）→ 拒绝断言红；
-	// 某档图形态分叉（少一条输入 / 附件规格不同）→ checkSameGraph 红。
+	// rt_ssp 图形态分叉（少一条输入 / 附件规格不同）→ checkSameGraph 红。
 	const RgGraphDesc base = baseGraph();
 	RgGraphDesc rt = baseGraph();
 	REQUIRE_FALSE(applyPlanned(rt, "point_shadows.rt").refused());
-	for (const char* id : {"point_shadows.rt_ssp", "point_shadows.evssm", "point_shadows.hybrid"}) {
+	{
 		RgGraphDesc d = baseGraph();
-		REQUIRE_FALSE(applyPlanned(d, id).refused());
+		REQUIRE_FALSE(applyPlanned(d, "point_shadows.rt_ssp").refused());
 		checkSameGraph(rt, d);  // 图形态 = 旧 rt 档，逐字段
 		// 幂等：第二次落图 = 成功且无 op（图不变）。
-		REQUIRE_FALSE(applyPlanned(d, id).refused());
+		REQUIRE_FALSE(applyPlanned(d, "point_shadows.rt_ssp").refused());
 		checkSameGraph(rt, d);
+	}
+	for (const char* id : {"point_shadows.evssm", "point_shadows.hybrid"}) {
+		RgGraphDesc d = baseGraph();
+		const size_t passesBefore = d.passes.size();
+		const size_t attachmentsBefore = d.attachments.size();
+		REQUIRE_FALSE(applyPlanned(d, id).refused());
+		// 两枚图节点（face 在矩链之前、都在 point_shadow 之前）+ 两枚 externalImage。
+		const size_t face = indexOfPass(d, kPointEvssmFaceState);
+		const size_t moments = indexOfPass(d, kPointEvssmMomentsState);
+		const size_t point = indexOfPass(d, kPointShadowPassName);
+		REQUIRE(face != std::string_view::npos);
+		REQUIRE(moments != std::string_view::npos);
+		REQUIRE(point != std::string_view::npos);
+		CHECK(face < moments);
+		CHECK(moments < point);
+		CHECK(d.passes.size() == passesBefore + 3);  // 两枚节点 + point_shadow
+		CHECK(d.attachments.size() == attachmentsBefore + 3);  // 两枚外部图 + point_shadow
+		// 幂等：第二次落图 = 成功且图不变。
+		const size_t passesAfter = d.passes.size();
+		REQUIRE_FALSE(applyPlanned(d, id).refused());
+		CHECK(d.passes.size() == passesAfter);
 	}
 
 	// 缺 deferred light 锚点：拒绝的 feature id 必须是各自实现 id（旧 rt 的文案锚不动）。
@@ -1895,9 +1917,11 @@ TEST_CASE("S1b picking：无 opaque+depth 锚点 / 锚点 depth 附件名缺失�
 	CHECK(missingRole.refusal.anchor == "depth");
 }
 
-TEST_CASE("S1b shadow 四档恒无 plan：查表 null，adopt 返回 legacyNotPlanned") {
-	for (const auto* id : {"shadow.none", "shadow.csm", "shadow.pcss", "shadow.evssm"})
+TEST_CASE("S1b shadow 行为性三档恒无 plan；evssm 有矩链 plan（下一批收口第 1 刀）") {
+	for (const auto* id : {"shadow.none", "shadow.csm", "shadow.pcss"})
 		CHECK(featurePlanFunction(id) == nullptr);
+	// evssm 是四档里唯一声明图编辑的一档（矩链 compute pass + externalImage 附件）。
+	CHECK(featurePlanFunction("shadow.evssm") != nullptr);
 
 	const auto fixture = makeFixture(baseRuntime(), ShadowConfig{});  // 默认 hard = shadow.csm
 	RgGraphDesc desc = baseGraph();

@@ -17,6 +17,7 @@ module gltf_loader:impl;
 import gltf_loader;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import gltf_animation;  // accessor 流定位 / node TRS / skin+animation 解码（同 rlbase 叶子）
 import gltf_material_parse;  // 材质扩展 / 纹理间接层+sampler / 节点 extras（P1，rlbase 叶子）
+import uv_handedness;  // UV Jacobian 手性符号的唯一实现（债-163：本文件曾有一份 static 副本）
 import rlstd;
 import rllogger;
 import vkerror;
@@ -280,25 +281,6 @@ static std::string resolvePrimitiveIndices(const tinygltf::Model& gltf, int mesh
 	return {};
 }
 
-/**
- * 三角形 UV Jacobian 手性 w（expandPrimitive 切线填充抽出）：s1×s2 的 det 符号
- *（glTF core TANGENT 不含 w，spec 约定从几何推断；bistro **逐三角 82.00% 为负**
- * ——2,322,319 / 2,832,120，2026-10-12 实测；若按"prim 内多数三角为负"口径则是
- * 93.5%（1487/1591），旧注释写的"92%"是后一口径的约数但没写口径——**口径必须写，
- * 否则换个人量出 82% 会以为这里错了**。DirectX Y-down 传统）。
- * @param indices primitive 索引（三角形 t = [3t..3t+2]）
- * @param uv 顶点 UV（交错 2 分量）
- * @param t 三角形下标
- * @return det < 0 → -1，否则 +1
- */
-static float uvTriangleHandedness(const std::vector<uint32_t>& indices,
-	const std::vector<float>& uv, size_t t) {
-	const uint32_t i0 = indices[t * 3], i1 = indices[t * 3 + 1], i2 = indices[t * 3 + 2];
-	const float s1x = uv[i1 * 2] - uv[i0 * 2], s1y = uv[i1 * 2 + 1] - uv[i0 * 2 + 1];
-	const float s2x = uv[i2 * 2] - uv[i0 * 2], s2y = uv[i2 * 2 + 1] - uv[i0 * 2 + 1];
-	return (s1x * s2y - s2x * s1y) < 0.0f ? -1.0f : 1.0f;
-}
-
 /** 交错 float 属性 → vec3（切线只取 xyz；空输入 = 空输出）。 */
 static std::vector<glm::vec3> toVec3(const std::vector<float>& f) {
 	std::vector<glm::vec3> out(f.size() / 3);
@@ -319,7 +301,11 @@ static std::vector<glm::vec2> toVec2(const std::vector<float>& f) {
  * 逐三角形切线落位（expandPrimitive 抽出）：xyz = resolveVertexTangents 的逐源顶点结果。
  * 手性 w：标准 glTF VEC4 TANGENT 的 w（±1，逐顶点保留，同一三角形不同顶点可不同）优先；
  * 无 w（历史 VEC3 形态 / w 为 0 或非有限）才按 uv Jacobian det 符号逐三角形推、整三角形同值
- *（有 UV 才有意义；无 UV 恒 +1）。
+ *（有 UV 才有意义；无 UV 恒 +1）。UV 段的 det 符号由 `uv_handedness` 的唯一实现算
+ *（glTF core TANGENT 不含 w，spec 约定从几何推断；bistro **逐三角 82.00% 为负** =
+ * 2,322,319 / 2,832,120，2026-10-12 实测；「prim 内多数三角为负」是另一口径 = 93.5%
+ * (1487/1591)，旧注释的"92%"是后者的约数而没写口径——**口径必须写**，否则换个人量出
+ * 82% 会以为这里错了。DirectX Y-down 传统）。
  * @param out 输出 primitive（vertices 已按去索引展开，indices 与之对应）
  * @param indices primitive 索引
  * @param uv 顶点 UV
@@ -333,7 +319,13 @@ static void fillTangents(GltfPrimitive& out, const std::vector<uint32_t>& indice
 	const std::vector<float>& bakedW, bool hasBakedW, bool hasUv) {
 	const size_t triCount = indices.size() / 3;
 	for (size_t t = 0; t < triCount; ++t) {
-		const float uvW = hasUv ? uvTriangleHandedness(indices, uv, t) : 1.0f;
+		float uvW = 1.0f;
+		if (hasUv) {
+			// 只做「按索引取三顶点 UV」这一步寻址，符号判定不在这里重写。
+			const uint32_t i0 = indices[t * 3], i1 = indices[t * 3 + 1], i2 = indices[t * 3 + 2];
+			uvW = static_cast<float>(uvTriangleHandedness(uv[i0 * 2], uv[i0 * 2 + 1],
+				uv[i1 * 2], uv[i1 * 2 + 1], uv[i2 * 2], uv[i2 * 2 + 1]));
+		}
 		for (int k = 0; k < 3; ++k) {
 			const size_t vi = t * 3 + k;
 			const uint32_t src = indices[vi];

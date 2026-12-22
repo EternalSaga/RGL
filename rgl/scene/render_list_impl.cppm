@@ -7,6 +7,7 @@ module render_list:impl;
 
 import render_list;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :scene_tail;  // scene data 尾区填充七枚的定义（兄弟分区，本单元只调用；2026-11-07 拆出）
+import :shadow_data;  // 阴影参数区填充四枚（fillShadowData / shadowDepthBiasNdc / shadowTexelSize / logShadowGeometry；2026-12-22 债-157 拆出）
 import :object_tables;  // per-object 表条目族（fillObjectDraw / 蒙皮 / 材质扩展 / 镜像）的定义（P2a 拆出）
 import rlstd;
 import rllogger;
@@ -192,10 +193,12 @@ std::array<ShadowVolume, kActiveShadowCascades> buildShadowVolumes(const Light& 
 	// 🔴 **初值 = 第一个候选，不是 0**（债-149）。写成 `{0.0f}` 等于让「本帧坐标系的零点」
 	// 恒被算进投影体 AABB：场景整个偏到零点一侧时，AABB 多出一条从 0 拉到场景的长尾巴，
 	// 而这条尾巴按 `|d·轴|` 折进 `buildShadowVolume` 的 `tMax − tMin`（光空间正交盒深度跨度），
-	// 采样端那个 **NDC 域**常数深度偏置（当时的 `kShadowDepthBias`，现已搬到世界光深域
-	// ⟶ 见 `kShadowDepthBiasWorld` 与 `shadowDepthBiasNdc`）的世界当量 = `bias × 跨度` 随之线性
-	// 膨胀——实测出厂 24 mm → 场景偏 300 m 处 246 mm，超过合成靶上任何一块板能给出的最大遮挡
-	// 深度差（228 mm）⟹ **每个片元都判成受光，阴影贡献恰为 0 像素**（整块消失，不是变淡）。
+	// 采样端那个深度偏置**当时是 NDC 域常数**（`kShadowDepthBias`）⟹ 世界当量
+	// = `bias × 跨度` 随跨度线性膨胀（债-150 已搬到世界光深域、债-157 再改成逐级换算
+	// ⟶ 见 `kShadowDepthBiasWorld` 与 `shadowDepthBiasNdc`；跨度撑大不再改当量，
+	// 但 AABB 本身仍必须是「候选的盒」）——实测出厂 24 mm → 场景偏 300 m 处 246 mm，
+	// 超过合成靶上任何一块板能给出的最大遮挡深度差（228 mm）⟹ **每个片元都判成受光，
+	// 阴影贡献恰为 0 像素**（整块消失，不是变淡）。
 	// 死亡界闭式 = `(h/|d.y| − 1.5·texel·|d.y|)/bias`，实测三条独立自变量（偏移 / bias / 换场景）
 	// 全部命中，误差 < 3 %。⚠ 门关态零点 = 世界原点、门开态 = 渲染原点，**两者都不是场景所在的
 	// 地方**；出厂场景恰好跨过原点 ⟹ 改动对它是空操作（交付锚逐位不变），所以这条一直没被看见。
@@ -390,160 +393,6 @@ void collectShadowCasters(const RGL::MeshAsset& asset, const RGL::MaterialAsset&
 // 只留 system 管道：makeMdiShadowContext 组 ctx、buildShadowVolumes 经接口声明调用导出接缝
 // emitShadowCasters）。拆出为纯结构搬运，无行为改动。
 
-/**
- * 定义（接口声明与「为什么收成一条接缝」→ render_list.cppm）。
- *
- * 表达式**逐字**保持 `fillShadowData` 原来那一份（`r * 2.0f / tile`，不是 `2.0f * r / tile`）：
- * 两者对同一组操作数按 IEEE754 恒等，但"逐字同"让「收口没改数值」可以一眼核对，
- * 而不需要读者去论证乘法可交换。
- */
-float shadowTexelSize(float xyRadius) {
-	return xyRadius * 2.0f / static_cast<float>(
-		shadowTileSize(shadowAtlasColumns(kActiveShadowCascades)));
-}
-
-/**
- * 定义（接口声明与「为什么在 CPU 侧除 / 为什么除数是级 0 / 为什么退化跨度返回 0」的完整
- * 理由 → render_list.cppm；债-150 的修法本体，2026-10-26）。
- *
- * 数值域：跨度与除法都在 **double** 里做、只在最后收窄回 float。出厂工作点上
- * `kShadowDepthBiasWorld / 级 0 跨度` 按 IEEE754 逐位等于旧的 `0.0015f`（标定就是按这个要求
- * 做的，见 scene_data.cppm 那两枚常数的注释），所以债-150 本体在出厂交付图上是**零像素**改动。
- */
-float shadowDepthBiasNdc(std::span<const ShadowVolume> volumes) {
-	if (volumes.empty())
-		return 0.0f;
-	const double span = static_cast<double>(volumes[0].tMax) - static_cast<double>(volumes[0].tMin);
-	// 「非正」与「非有限」两条都要判：`!(span > 0)` 已经把 NaN 与 0/负数一起挡掉（NaN 比较恒假），
-	// 而 +inf 跨度能通过它、除出 0 偏置（= 不偏置 = 痤疮回来），所以单独再判一次有限。
-	if (!(span > 0.0) || !std::isfinite(span))
-		return 0.0f;
-	return static_cast<float>(static_cast<double>(kShadowDepthBiasWorld) / span);
-}
-
-/**
- * 级联几何的只读回显（INFO；**值变了才打**，所以静止机位只有一行、运动时按需刷）。
- *
- * 为什么要有它：诊断「阴影随相机变」的每一次调查都先要这三个数——**每级的光空间半径 r**、
- * **该级正交深度跨度**、以及由跨度换算出的**世界域深度偏置**。它们在别处都没有回显，
- * 只能靠读代码重算一遍，而重算一次就是一次口径分叉（本项目最贵的形态）。
- * 🔴 `biasWorld_c = biasNdc × 该级跨度`：biasNdc 是**按级 0 标定**的单个值，所以除级 0 之外
- * 每一级的物理偏置都与名义值（`kShadowDepthBiasWorld`）不等——这一行就是让那个偏差可见。
- * @param volumes 本帧各级光空间体 @param splits 写进 scene data 的选级分界
- * @param biasNdc 写进 scene data 的 NDC 域偏置 @param near/far 量化后的阴影视锥近远界
- */
-static void logShadowGeometry(std::span<const ShadowVolume> volumes, const glm::vec4& splits,
-    float biasNdc, float near, float far) {
-    auto* logger = RLLogger::getInstance();
-    if (!logger || volumes.empty())
-        return;
-    static std::array<float, 16> last{};
-    static bool logged = false;
-    std::array<float, 16> cur{};
-    cur[0] = near;
-    cur[1] = far;
-    cur[2] = biasNdc;
-    for (size_t c = 0; c < volumes.size() && c < 4; ++c) {
-        cur[3 + c] = volumes[c].xyRadius;
-        cur[7 + c] = volumes[c].tMax - volumes[c].tMin;
-        cur[11 + c] = splits[static_cast<glm::length_t>(c)];
-    }
-    if (logged && cur == last)
-        return;
-    last = cur;
-    logged = true;
-    logger->info("shadow: 级联几何 near={:.4f} far={:.4f} biasNdc={:.6f}（世界域 {:+.3f} mm @级0）",
-        near, far, biasNdc, static_cast<double>(biasNdc) * static_cast<double>(cur[7]) * 1000.0);
-    for (size_t c = 0; c < volumes.size() && c < 4; ++c) {
-        const double span = static_cast<double>(volumes[c].tMax) - volumes[c].tMin;
-        logger->info("shadow:   c{} r={:.4f} m 跨度={:.4f} m 偏置世界域 {:+.3f} mm split={:.4f}",
-            c, volumes[c].xyRadius, span, static_cast<double>(biasNdc) * span * 1000.0,
-            cur[11 + c]);
-    }
-}
-
-/**
- * 定义（接口声明与 @param 契约见 render_list.cppm；12.3d 接缝 = shadowPassEnabled
- * 显式入参取代内部单例读取，调用点传形态决策表的 `drawAtlas`；forceCascade 同走入参，
- * 判据 = 写进 scene data 的 splits 字节，见下方填写处）。
- */
-void fillShadowData(FrameDrawList& out, float shadowNear, float shadowFar,
-    std::span<const ShadowVolume> volumes, bool shadowPassEnabled, int forceCascade) {
-    // 抽出函数体的原因同 collectShadowCasters / fillLightData：函数代码行阈值按函数
-    // extent 计算（内嵌 lambda 也计入），不拆就过阈。
-    for (uint32_t c = 0; c < kActiveShadowCascades; ++c)
-        out.sceneData.shadowViewProj[c] = volumes[c].viewProj;
-    // splits = 每级远截止（采样端拿它选级；末级写 1e9 = “没有更远的级”，下级比较不会被越过）
-    // **必须用与 CPU 切片同源的量化 n/f**（renderListSystem 传入）——阈值与内容错位 =
-    // 片元选到不覆盖自己的级 → 边界处阴影随相机闪跳。
-    // texelSizes = 2·r/块边长，每级各自从自己的球推。
-    // params = (depthBias, normalOffsetScale, enabled, shadowFar)；enabled 由形态决策表
-    // 驱动（12.3d 起经 shadowPassEnabled 显式传入），shadowFar 供采样端做末级淡出
-    // （5a-9，见下方填写处）。
-    // atlas = (图集边长, 单块边长, 分块列数, 保留)，采样端把分块 uv 叠图集用。
-    const float kNoFar = 1e9f;
-    const uint32_t cols = shadowAtlasColumns(kActiveShadowCascades);
-    // **未生效的槽也必须写 kNoFar，不能留 0**：采样端选级是三段无条件比较
-    // （distSq > splits[i]² 则进第 i+1 级），而 distSq 对任何真实片元都 > 0 —— 留 0 会被
-    // 判成"已越过这一级的分界"，把片元一路推到最后一个槽。生效 1 级时若 splits =
-    // {1e9, 0, 0, 0}，全场景都会落到 3 号槽，而它的光空间 VP 从未被写过（零矩阵）
-    // → clip.w = 0 → 0/0 = NaN → 阴影因子恒 0（实测：整个广场全黑，与机位无关）。
-    // 这里让"没生效的级"分界恒为无穷远 = 永远选不中，shader 侧无需知道生效级数。
-    glm::vec4 splits{kNoFar, kNoFar, kNoFar, kNoFar};
-    glm::vec4 texels{0.0f};
-    for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
-        splits[c] = c + 1u < kActiveShadowCascades
-            ? cascadeSplitDistance(shadowNear, shadowFar, c, kActiveShadowCascades)
-            : kNoFar;
-        texels[c] = shadowTexelSize(volumes[c].xyRadius);
-    }
-    // 🔴 诊断键（csm.force_cascade）只覆写**写进 scene data 的那一份** splits：上面整个循环
-    // 与 volumes / shadowNear / shadowFar 照常执行 ⟹ 级联几何仍是真实几何，钉级换的只是
-    // "片元被允许落在哪一级"（否则测的就不是"同一套级联几何下换采样源"，差分失去意义）。
-    // 门关（forceCascade < 0）时该函数**原样返回** ⟹ 本行写出的字节逐位不变（本仓红线，
-    // 锚 = just shot 出厂图 sha256；判据本体 → scene_context.cppm forceShadowCascadeSplits）。
-    out.sceneData.shadowSplits =
-        forceShadowCascadeSplits(splits, kActiveShadowCascades, forceCascade);
-    out.sceneData.shadowTexelSizes = texels;
-    // params = (depthBias, normalOffsetScale, enabled, shadowFar)。**w 从"预留 0"改为
-    // shadowFar**（5a-9）：采样端用它做末级距离淡出（shadow.slang ⑦，Filament 同款），
-    // 消掉"超出级联覆盖 → 出块旁路全亮"的硬边。传的是**量化后**的远界，与 splits/切片同源。
-    // 🔴 **x 从「NDC 域常数」改为「世界光深常数 ÷ 本帧级 0 跨度」**（债-150，2026-10-26）：
-    // 旧写法让偏置的物理当量被光空间盒跨度绑走（出厂 5.85 mm，跨度漂到 164 m 就变 246 mm
-    // ⟹ 债-149 那次「阴影整块消失」的放大器）。换算收在 shadowDepthBiasNdc 一处，shader 不动。
-    out.sceneData.shadowParams = {shadowDepthBiasNdc(volumes), kShadowNormalOffsetScale,
-        shadowPassEnabled ? 1.0f : 0.0f, shadowFar};
-    // 列数与图装饰的 extent 同源（shadowAtlasColumns）——两处不同步 = 采样端把块叠到错位置
-    out.sceneData.shadowAtlas = {static_cast<float>(kShadowMapSize),
-        static_cast<float>(shadowTileSize(cols)), static_cast<float>(cols), 0.0f};
-    // ── 软影两区的调参（批 N6b 起**按档分立**，消债-16⑤）────────────────────────
-    // 两个区都**照旧无条件写**（与改造前同形）：PCSS 变体只读 pcss 区、EVSSM 变体只读
-    // evssm 区，各自看不到对方的值 ⟹ 改一档不串到另一档。改造前两个区共用一套
-    // `pcss_*`，"EVSSM 的半影上限"只能借 PCSS 的键名写（docs/shadow_routes_plan.md §2 红线 3）。
-    // 出厂 configs/shadow.lua 两块同值（0.53/16/32）⟹ 交付形态下写出的字节与改造前逐位相同。
-    // 半影全宽系数取 2·tan(θ/2)（θ = 太阳视直径；小角下 ≈ tanθ，物理定义用半角式）。
-    const auto degToHalfRad = [](double degrees) {
-        return static_cast<float>(degrees) * 0.01745329252f * 0.5f;
-    };
-    const ShadowTuning& pcss = shadowConfig().pcss;
-    out.sceneData.shadowPcss = {2.0f * std::tan(degToHalfRad(pcss.sunDegrees)),
-        static_cast<float>(pcss.searchRadius), static_cast<float>(pcss.maxPenumbra), 0.0f};
-    // 批 11.6 EVSSM 参数（只有 -DEVSSM_SOFT 变体读）：x = 半坡 tan(θ/2)（与 pcss 同形状但
-    // 各读各的块，EVSSM 消费半坡而非全宽系数）；y/z = 搜索半径/半影上限（图集纹素 mip0 域）；
-    // w = 矩链最大 mip（EvssmShadow 8 级链固定 7，docs/evssm_plan.md §3.1）。
-    const ShadowTuning& evssm = shadowConfig().evssm;
-    const float evssmHalfAngle = degToHalfRad(evssm.sunDegrees);
-    out.sceneData.shadowEvssm = {std::tan(evssmHalfAngle),
-        static_cast<float>(evssm.searchRadius), static_cast<float>(evssm.maxPenumbra),
-        static_cast<float>(RGL::kEvssmMipLevels - 1u)};
-    // 核宽下限（批 N6d）走常量区 .z（原留白）：它是**滤波形态参数**而不是逐帧几何，与指数 c
-    // 同区同源。0 = 不设下限（= 单纹素比较形态）。⚠ .y（722068）曾为一致性闸门容差，实测
-    // 净负作用已删，槽位恒 0 不动布局 —— 理由见 shadow.slang STEP 2.5 权衡表。
-    out.sceneData.shadowEvssmConst
-        = {kEvssmExponent, 0.0f, static_cast<float>(evssm.minFootprintTexels), 0.0f};
-    logShadowGeometry(volumes, out.sceneData.shadowSplits,
-        out.sceneData.shadowParams.x, shadowNear, shadowFar);
-}
 
 namespace {
 
@@ -1037,7 +886,7 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	// aoMode = AO 通道（施加点的唯一来源，默认 1 = ssao = 出厂逐位不变）；
 	// directGt = debug-only 门 rtgi.direct_gt（SceneEnv，默认 false = 出厂逐位不变）。
 	fillRtgiParams(fresh, rg.ctx().get<RtgiGridTuning>(), origin.position,
-		rg.ctx().get<SceneEnv>().aoMode, rg.ctx().get<SceneEnv>().directGt);
+		taa.payloadPrevOrigin, rg.ctx().get<SceneEnv>().aoMode, rg.ctx().get<SceneEnv>().directGt);
 	fillFsrCameraInput(fresh, viewProj);  // 批 14.5：FSR 相机输入
 	// 批 12.6 TAA 载荷（三矩阵/参数，细节见 fillTaaData）
 	fillTaaData(fresh, viewProj, env, taa);

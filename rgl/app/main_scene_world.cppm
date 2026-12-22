@@ -873,7 +873,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	const uint32_t lightCapacity = ensureForwardLightStorage(vkResources, configs.scene);
 	// 早图（含资源名注册 / water plan / 门组合自检，定义在 main:graph）。
 	auto graphResult = compileEarlyGraph(configs.runtime, graphCapability, vkDevice, assets,
-		lightCapacity);
+		lightCapacity, vkSwapchain.getRenderExtent());
 	// 点光可见度 storage buffer（binding 63）按渲染网格 × 灯容量分配；未落图 = 16B 占位。
 	ensurePointVisibilityStorage(vkResources, vkSwapchain, lightCapacity,
 		graphResult.pointShadowDecorated);

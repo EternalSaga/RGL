@@ -4,6 +4,7 @@
   "files": {
     ".opencode/plans/shader_reflection.md": 4,
     ".opencode/plans/tools-checks-modernize.md": 11,
+    "docs/ReSTIR_DI_ops化_调研.md": 1,
     "docs/mdi_plan.md": 3,
     "docs/nvidia_compatibility_report.md": 1,
     "docs/phase14_plan.md": 9,
@@ -11,6 +12,7 @@
     "docs/shadow_routes_plan.md": 1,
     "docs/taa_standard_adoption.md": 3,
     "docs/vulkan概念.md": 1,
+    "docs/渲染图重构_长程计划.md": 21,
     "docs/还债实测数据.md": 5,
     "rgl/base/runtime_config.cppm": 1,
     "rgl/base/runtime_config_impl.cppm": 1,
@@ -21,9 +23,7 @@
     "tools/imgqa/data/judgments.lua": 1,
     "tools/imgqa/imgqa.h": 2,
     "tools/imgqa/temporal_step.cpp": 1,
-    "tools/ssr_diag_count.py": 1,
-    "docs/ReSTIR_DI_ops化_调研.md": 1,
-    "docs/渲染图重构_长程计划.md": 21
+    "tools/ssr_diag_count.py": 1
   },
   "moved": {
     "cmake/RglReflection.cmake": 1,
@@ -34,7 +34,6 @@
     "rgl/base/procedural_model.cppm": 1,
     "rgl/base/shadow_config.cppm": 1,
     "rgl/data/presets/procedural_presets.lua": 2,
-    "rgl/frame/vkrenderer.cppm": 1,
     "rgl/shaders/rt_gt_sky.trace.slang": 1,
     "rgl/shaders/scene.slang": 1,
     "rgl/shaders/shadow_meshlet.mesh.slang": 1,

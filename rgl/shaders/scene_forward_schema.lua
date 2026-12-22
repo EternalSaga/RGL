@@ -142,11 +142,11 @@ return {
                 { name = "maskParams", type = "vec4", offset = 240 },
             },
         },
-        -- RTGI 探针网格参数（binding 35，scene data 尾区 128B = 8×vec4）：
+        -- RTGI 探针网格参数（binding 35，scene data 尾区 160B = 10×vec4）：
         -- light.frag 的 GI 项消费；字段语义 → scene.slang RtgiParamsBlock 注释。
         {
             name = "RtgiParamsBlock",
-            stride = 144,
+            stride = 160,
             attributes = {
                 { name = "grid",     type = "vec4", offset = 0 },
                 { name = "origin",   type = "vec4", offset = 16 },
@@ -155,7 +155,7 @@ return {
                 -- 阶段 3（表面探针消费）：x = 消费门、yzw = 渲染原点 − RT 原点（每帧收窄）。
                 -- 字段语义 → scene.slang RtgiParamsBlock::surfaceParams 注释。
                 { name = "surfaceParams", type = "vec4", offset = 64 },
-                -- 布局占位：探针 GI 删除后保留的两格（恒 0、无消费者），不动 144B 布局。
+                -- 布局占位：探针 GI 删除后保留的两格（恒 0、无消费者），不动原布局。
                 { name = "reservedGi0", type = "vec4", offset = 80 },
                 { name = "reservedGi1", type = "vec4", offset = 96 },
                 -- 共享坐标数学：渲染原点 − RT 原点；消费者 = 接触阴影 rt / RTAO / 点光阴影 / RTGI。
@@ -164,6 +164,9 @@ return {
                 -- 加这一格把本区从 128B 撑到 144B ⟹ kSceneDataRtgiBytes / kSceneDataBytes
                 -- 与 tests/test_rtgi_params 的偏移镜像同步跟改。字段语义 → scene.slang 注释。
                 { name = "finalParams", type = "vec4", offset = 128 },
+                -- 上一帧的坐标平移（债-211）：上一帧渲染原点 − RT 原点。把 144B 撑到 160B。
+                -- 字段语义 → scene.slang 注释；读取面 = prevSceneToScene。
+                { name = "prevRtgiGridShift", type = "vec4", offset = 144 },
             },
         },
         -- 批 R（§9.4 推论）：ObjectMatrix 惯用法登记为**契约类型**（scene.slang struct，
@@ -228,13 +231,15 @@ return {
         },
         -- 迁移批 S-2（§9.5 binding 29）：阴影采样参数区类型化载体（scene.slang
         -- ShadowParamsBlock，ConstantBuffer<ShadowParamsBlock> 经子范围描述符指向 scene
-        -- data 阴影参数区 kSceneDataShadowParamsOffset，128B = 8×vec4）。
+        -- data 阴影参数区 kSceneDataShadowParamsOffset，144B = 9×vec4）。
         -- **合并原 7 个各 16B 的独立小区**（splits/texel/params/atlas 连排 + IZB/PCSS/
         -- EVSSM/EVSSM 常量各占一个 256 台阶 = 1024B → 128B），字段序 = 合并前的物理序
         --（前四段本就同区连排，逐字节同；后三段搬家，写端按本 struct 整块 memcpy）。
+        -- 债-157 尾追加 depthBias（逐级 NDC 深度偏置，索引 = cascade）：144B，参数区
+        -- 256 对齐 ⟹ 其后 TAA 区基址不动（scene_data.cppm 的区注释）。
         {
             name = "ShadowParamsBlock",
-            stride = 128,
+            stride = 144,
             attributes = {
                 { name = "splits",      type = "vec4", offset = 0 },
                 { name = "texelSizes",  type = "vec4", offset = 16 },
@@ -244,6 +249,7 @@ return {
                 { name = "pcss",        type = "vec4", offset = 80 },
                 { name = "evssm",       type = "vec4", offset = 96 },
                 { name = "evssmConst",  type = "vec4", offset = 112 },
+                { name = "depthBias",   type = "vec4", offset = 128 },
             },
         },
         -- 迁移批 S-3（§9.5 binding 31）：SSR 区类型化载体（scene.slang SsrParamsBlock，

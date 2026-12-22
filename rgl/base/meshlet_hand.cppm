@@ -12,7 +12,7 @@ import meshlet_asset;
  * 消费 `worldT.w` ⟹ 不重算 = 八成面的法线翻错，见 `docs/mdi_plan.md` §10.3 硬前置 1）。
  * 两件事在 shader 里错了都**不报错、只是图像静默错**。本模块把它们各写一份 CPU 版：GPU 版必须
  * 与它**逐三角一致**（`MeshletHandResult::perTriangle` 就是为这条对账留的出口），而它自己的
- * 判据 = 闭式解 + loader 同式公式。形状照 `meshlet_cull`（同为簇产物的纯 CPU 对账伙伴）。
+ * 判据 = 闭式解 + 接线对拍（公式单一来源 = `uv_handedness`）。形状照 `meshlet_cull`（同为簇产物的纯 CPU 对账伙伴）。
  *
  * ## 寻址口径（= `tools/meshlet_pack/format.h`「段内寻址」的读侧重述，最容易写错的一条）
  * 簇 c 的第 k 个三角形：
@@ -25,15 +25,13 @@ import meshlet_asset;
  *              的 `offsetof(ModelVertex, uv) == 24` 与 `meshlet_asset` 的 `kMeshletVertexStride
  *              == 48` 把这两个数钉在编译期，本模块常量与它们同数由 impl 的 static_assert 对账）
  *
- * ## 公式权威 = loader `gltf_loader_impl.cppm::uvTriangleHandedness`（逐字符照抄语义）
- * `s1 = uv[i1] − uv[i0]`、`s2 = uv[i2] − uv[i0]`（逐分量 float 减法）；
- * `det = s1x·s2y − s2x·s1y`；**`det < 0 → −1`，否则 `+1`**——含 `det == 0` 与 NaN 走 `+1`
- * 的现行语义（NaN 的比较恒假 ⟹ 落 `+1` 分支；写成 `!(det >= 0)` 形态就把它翻成 `−1` 了，
- * `tests/test_meshlet_hand.cppm` 有 NaN 用例专门钉住）。
- * 🔴 **口径红线**（照抄 loader 注释，别混）：**82.00%（2,322,319 / 2,832,120）是逐三角口径**；
+ * ## 公式 = `uv_handedness` 叶模块的唯一实现（债-163 后本模块不再自己算 det）
+ * 本模块只做两件事：簇寻址读出三顶点 UV、把手性符号装进 int8 载体（`kMeshletHand*`）。
+ * 语义：`s1 = uv1 − uv0`、`s2 = uv2 − uv0`（逐分量 float 减法）；`det = s1x·s2y − s2x·s1y`；
+ * **`det < 0 → −1`，否则 `+1`**（含 `det == 0` 与 NaN；算符形状锚点 →
+ * `tests/test_uv_handedness.cppm`，本模块的单测只对拍「接线到那个唯一来源」）。
+ * 🔴 **口径红线**（别混）：**82.00%（2,322,319 / 2,832,120）是逐三角口径**；
  * 「prim 内多数三角为负」是另一口径 = 93.5%（1487/1591）。本模块与 packer `--stats` 都是逐三角。
- * 🔴 **不 import loader 那个 static 函数**：它住在 `gltf_loader:impl`、也不该被 import；
- * 一致性由「同式 + 单测在随机 UV 三元组上对拍**公式**（独立手算）」担保，对拍的不是那个符号。
  *
  * ## 逐三角输出 = 将来 GPU 对账的接口（别只给计数把这条路堵死）
  * `perTriangle` 按**遍历序**（簇下标升序、簇内三角升序、被过滤的簇不产条目）逐三角给 ±1。
@@ -74,7 +72,7 @@ export inline constexpr uint32_t kMeshletHandUvByteOffset = 24;
 /** 簇顶点数上限（8bit 局部索引契约 `vertCount ≤ 128`；「局部索引 ≥ 128 不可能」的推导上界）。 */
 export inline constexpr uint32_t kMeshletHandMaxClusterVertices = 128;
 
-/** 逐三角手性输出：正手（`det >= 0`，含 `det == 0` 与 NaN——loader 现行语义，勿「修正」）。 */
+/** 逐三角手性输出：正手（`det >= 0`，含 `det == 0` 与 NaN——uv_handedness 现行语义，勿「修正」）。 */
 export inline constexpr int8_t kMeshletHandPositive = 1;
 
 /** 逐三角手性输出：反手（`det < 0`）。 */
@@ -94,7 +92,7 @@ export enum class MeshletHandFilter : uint32_t {
 export struct MeshletHandResult {
 	/** 遍历到的三角形总数（被过滤的簇不计；`triCount == 0` 的簇天然不贡献）。 */
 	uint64_t total = 0;
-	/** `det < 0` 的三角数（`det == 0` 与 NaN 计入正手，与 loader 一致）。 */
+	/** `det < 0` 的三角数（`det == 0` 与 NaN 计入正手，与 uv_handedness 一致）。 */
 	uint64_t negative = 0;
 	/**
 	 * 逐三角手性（+1/−1），**遍历序** = 簇下标升序、簇内三角升序。

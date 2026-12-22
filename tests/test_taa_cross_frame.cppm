@@ -142,6 +142,7 @@ TEST_CASE("🔴 ΔO 接线方向：本帧原点减上一帧原点（传反 = 变
 	taaSystem(rg, frames.nextFrame());
 	CHECK(taa.payloadMotion == glm::mat4{1.0f});
 	CHECK(taa.prevOrigin == glm::dvec3{0.0});
+	CHECK(taa.payloadPrevOrigin == glm::dvec3{0.0});
 
 	// 帧 2：原点跳到 (1024, -256, 8) ⟹ ΔO = 那个向量本身
 	origin.position = glm::dvec3{1024.0, -256.0, 8.0};
@@ -155,11 +156,16 @@ TEST_CASE("🔴 ΔO 接线方向：本帧原点减上一帧原点（传反 = 变
 	CHECK(taa.payloadMotion[3][2] > 0.0f);
 	// 簿记推进自证：本帧原点已经变成 prevOrigin
 	CHECK(taa.prevOrigin == glm::dvec3{1024.0, -256.0, 8.0});
+	// 债-211：renderListSystem 排在本 system 之后，届时 prevOrigin 已是本帧原点 ⟹
+	// payloadPrevOrigin 必须留住**上一帧**原点（本帧 0）。变异红线：把赋值挪到帧尾推进之后
+	// （或挪进 ④ 段末尾）→ 本帧读到 payloadPrevOrigin == 1024…（与 prevOrigin 相等）红。
+	CHECK(taa.payloadPrevOrigin == glm::dvec3{0.0});
 
 	// 帧 3：原点**没动** ⟹ ΔO = 0 ⟹ motion 逐位回到单位阵。
 	// 🔴 这条是「帧尾忘推进 prevOrigin」的唯一判据：忘了就会把帧 2 的 ΔO 再算一遍。
 	taaSystem(rg, frames.nextFrame());
 	checkBitwise(taa.payloadMotion, glm::mat4{1.0f});
+	CHECK(taa.payloadPrevOrigin == glm::dvec3{1024.0, -256.0, 8.0});
 
 	// 帧 4：原点往回跳 ⟹ ΔO 变号（钉「不是只认第一次那个方向」）
 	origin.position = glm::dvec3{0.0};
@@ -167,6 +173,7 @@ TEST_CASE("🔴 ΔO 接线方向：本帧原点减上一帧原点（传反 = 变
 	glm::mat4 expectBack{1.0f};
 	expectBack[3] = glm::vec4{-1024.0f, 256.0f, -8.0f, 1.0f};
 	checkBitwise(taa.payloadMotion, expectBack);
+	CHECK(taa.payloadPrevOrigin == glm::dvec3{1024.0, -256.0, 8.0});
 }
 
 TEST_CASE("🔴 原点差不许被 historyValid / taaMotionCompensation 一起门掉（velocity 链不吃门）") {

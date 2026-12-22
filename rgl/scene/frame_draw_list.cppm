@@ -340,14 +340,18 @@ export struct SceneFrameData {
 	// [0]（单级、拟合场景包围球、相机无关 = 无爬行），[1..3] 留单位阵（尚无消费者）。
 	std::array<glm::mat4, kSceneShadowCascadeCount> shadowViewProj{};
 	// 阴影采样参数（迁移批 S-2 起 = scene data 阴影参数区 `ShadowParamsBlock`（binding 29）
-	// 的八个字段，字段序即下面声明序；写入端 writeSceneStaging 按生成 struct 整块 memcpy，
+	// 的九个字段，字段序即下面声明序；写入端 writeSceneStaging 按生成 struct 整块 memcpy，
 	// 本文件不再有「逐字段基址常量」——旧 kSceneDataShadowSplitsOffset 等 9 个已删）：
-	//  · shadowSplits —— 每级远截止平方距离（选级用；当前未切分 = 全小值、全落级 0）
+	//  · shadowSplits —— 每级远截止（线性视深，选级用；当前未切分 = 全小值、全落级 0）
 	//  · shadowTexelSizes —— 每级阴影图 texel 的世界尺寸（2·r/mapSize，normal offset 用）
-	//  · shadowParams —— (x=depthBias, y=normalOffsetScale, z=总开关, w=保留)
+	//  · shadowParams —— (x=normalOffsetScale, y=总开关, z=shadowFar, w=保留)
+	//  · shadowDepthBias —— 🔴 逐级 NDC 深度偏置（索引 = cascade，债-157）：
+	//    = kShadowDepthBiasWorld / 该级光空间盒深度跨度（CPU 换算，见 render_list_impl
+	//    的 shadowDepthBiasNdc）⟹ 每级「NDC 值 × 该级跨度」都等于同一个世界常数。
 	glm::vec4 shadowSplits{1e9f, 1e9f, 1e9f, 1e9f};
 	glm::vec4 shadowTexelSizes{};
 	glm::vec4 shadowParams{};
+	glm::vec4 shadowDepthBias{};
 	// · shadowAtlas —— (图集边长, 单块边长, 分块列数, 保留)；shadow.slang 用它把级联块的
 	// 光空间 uv 叠到图集上（与图装饰的分块子矩形同源）。
 	glm::vec4 shadowAtlas{2048.0f, 1024.0f, 2.0f, 0.0f};
@@ -535,6 +539,10 @@ export struct SceneFrameData {
 	///   （都是**图事实**，不是配置意图，理由逐字同 realtimeConsume 那条）。
 	///   默认 0 = 出厂逐位不变（门关走旧的 rtgiDiffuse 分支 / DI 分支不进）。
 	glm::vec4 rtgiFinalParams{0.0f};
+	/// · prevRtgiGridShift —— xyz = **上一帧渲染原点 − RT 原点**（债-211；w 恒 0）。
+	///   历史表面点住上一帧渲染相对空间，shader 用 `prevSceneToScene` 按两帧 shift 之差搬回
+	///   本帧相对空间。double 域做差后收窄；生产者 = fillRtgiParams（入参 = taa.payloadPrevOrigin）。
+	glm::vec4 rtgiPrevGridShift{0.0f};
 	// ── I2 Phase 1b：点光阴影策略区（scene data 尾区 kSceneDataPointShadowPolicyOffset，
 	//    binding 73 的 `PointShadowPolicyBlock`；docs/I2_混合阴影_plan.md §3.1/§3.4）──
 	/// · pointShadowPolicy = 策略块的完整线上形态，由 fillPointShadowPolicy
@@ -554,7 +562,7 @@ export struct SceneFrameData {
 };
 
 /**
- * 把 `SceneFrameData` 的 RTGI 参数区（上面九条 vec4）**整块**序列化进 scene data staging 的尾区。
+ * 把 `SceneFrameData` 的 RTGI 参数区（上面十条 vec4）**整块**序列化进 scene data staging 的尾区。
  *
  * 🔴 **为什么是一条 memcpy 而不是「逐字段拼一个 `RtgiParamsBlock` 再拷」**：拼块用的是聚合
  * 初始化，**没列出来的字段被静默零初始化**——历史上给契约加了三条字段，`fillRtgiParams` 也照写
@@ -564,18 +572,18 @@ export struct SceneFrameData {
  * 不对"每个字段都有人写"）。整块拷贝把这一类从根上删掉：
  * **新增字段自动跟着走**，漏了就是下面那条 static_assert 红（编译期）。
  *
- * 前提 = 「`SceneFrameData` 这九条**连续**、顺序 = 契约字段序、总宽 == 契约宽」，由下面两条
+ * 前提 = 「`SceneFrameData` 这十条**连续**、顺序 = 契约字段序、总宽 == 契约宽」，由下面两条
  * 编译期断言钉住（不是靠注释）。字段**序**对不对（CPU 声明序 vs shader 字段序）memcpy 管不了，
- * 由 `tests/test_rtgi_params` 的「九条各填不同哨兵 ⟹ 逐 16B 落点」用例钉（那条同时抓换序）。
+ * 由 `tests/test_rtgi_params` 的「十条各填不同哨兵 ⟹ 逐 16B 落点」用例钉（那条同时抓换序）。
  *
  * 与 `scene_data::writeClusterRangeRegion` 同一条先例：写侧做成**无设备**的自由函数，
  * 判据就能留在 `just test` 的毫秒级层（`Renderer::writeSceneStaging` 要 VkDevice，测不到）。
  * @param staging 整块 scene data staging（长度须 ≥ `kSceneDataRtgiOffset + kSceneDataRtgiBytes`）
  */
 export inline void writeRtgiRegion(std::span<std::byte> staging, const SceneFrameData& scene) {
-	static_assert(offsetof(SceneFrameData, rtgiFinalParams) - offsetof(SceneFrameData, rtgiGrid)
+	static_assert(offsetof(SceneFrameData, rtgiPrevGridShift) - offsetof(SceneFrameData, rtgiGrid)
 			== kSceneDataRtgiBytes - sizeof(glm::vec4),
-		"SceneFrameData 的 RTGI 九条 vec4 不再连续/总宽不等于契约宽（新增字段没接上整块拷贝）");
+		"SceneFrameData 的 RTGI 十条 vec4 不再连续/总宽不等于契约宽（新增字段没接上整块拷贝）");
 	static_assert(offsetof(SceneFrameData, rtgiGrid) % alignof(RtgiParamsBlock) == 0,
 		"rtgiGrid 未对齐到契约对齐（整块 memcpy 的源必须本身就是那个布局）");
 	std::memcpy(staging.data() + kSceneDataRtgiOffset, &scene.rtgiGrid, kSceneDataRtgiBytes);

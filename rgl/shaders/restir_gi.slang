@@ -28,12 +28,17 @@
 //    `restirGiSampleRay` / `restirGiFinal*`）约定 **samplePos 与 receiverPos 同空间**；调用点
 //    传进来的接收面是渲染空间的，所以调用前必须过 `sceneToRtSpace(receiverPos)` 把接收面搬到
 //    RT，再与 reservoir 里的 RT 样本相减。方向/距离是纯平移不变量，两侧同搬一次结果不变。
+//  · 🔴 **历史接收面（surface 历史里的 pos）住上一帧渲染空间**（债-211）：它写于上一帧，原点
+//    可能在这一帧之间换过格点 ⟹ 进本帧任何渲染空间 / RT 空间算式前必须先过
+//    `scene.slang::prevSceneToScene(pos)` 搬回本帧渲染空间，再照常 `sceneToRtSpace`。直接用
+//    `sceneToRtSpace(histPos)` 会差一个 ΔO（跳点帧 = 一个吸附步长，本场景 6.25 cm）。
 //
 // 存/取站点逐点清单（每个存点一个取点，禁止跨空间直连）：
 //  ① init `rd.Origin` = `sceneToRtSpace(P)`；② init 天空假点 = `rd.Origin + dir·tMax`（RT）、
 //     命中点 `rd.Origin + dir·T`（RT）；③ init `stream.Push(hitPos, …)` 存 RT 样本；
 //  ④ init 写 `g_outSurfacePos` = **渲染空间** P（surface 历史，不搬）；
 //  ⑤ temporal `historySurfaceAt` / `currentSurfaceAt` 读渲染空间 surface（重投影照旧）；
+//    历史点在**上一帧**渲染空间 ⟹ 用时先 `prevSceneToScene` 搬回本帧（Jacobian/target/视线）；
 //  ⑥ temporal/spatial 的 Jacobian / target 取样本时把 receiver 过 `sceneToRtSpace`；
 //  ⑦ resolve 的 visibility 射线 / final 方向取样本时同样把 P 过 `sceneToRtSpace`；
 //  ⑧ spatial 不追射线，只做上面的 ⑥（Basic 档）。本文件保持纯数学、不 import scene，

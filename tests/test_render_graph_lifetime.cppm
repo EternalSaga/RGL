@@ -158,6 +158,8 @@ struct AttachmentTrace {
 		return firstPass == kNoPass ? 0 : lastPass - firstPass + 1;
 	}
 	[[nodiscard]] bool imageBacked() const {
+		// externalImage 刻意不在这里：图不为它解析 VkImage/View（模块持有），
+		// 生命周期/别名分析对它没有可用的图事实。
 		return kind == RgAttachmentKind::swapchain || kind == RgAttachmentKind::depth
 			|| kind == RgAttachmentKind::offscreen || kind == RgAttachmentKind::depthOffscreen;
 	}
@@ -193,6 +195,8 @@ std::string structuralExclusion(const AttachmentTrace& trace) {
 		case RgAttachmentKind::depth: return "depth-main";
 		case RgAttachmentKind::buffer: return "buffer";
 		case RgAttachmentKind::accelerationStructure: return "as-resident";
+		// 模块自有持久图：资源不在图手里，不进别名候选（它的显存由 RT 缓存的账报）。
+		case RgAttachmentKind::externalImage: return "external-image";
 		case RgAttachmentKind::offscreen:
 		case RgAttachmentKind::depthOffscreen: break;
 	}
@@ -218,7 +222,8 @@ vk::Extent2D resolvedExtent(const RgAttachmentDesc& desc, const RgCompiledAttach
 		case RgAttachmentKind::depthOffscreen:
 			return resolvedRtExtent(compiled.extent, compiled.extentScale, kMeasureExtent);
 		case RgAttachmentKind::buffer:
-		case RgAttachmentKind::accelerationStructure: return {0u, 0u};
+		case RgAttachmentKind::accelerationStructure:
+		case RgAttachmentKind::externalImage: return {0u, 0u};
 	}
 	return {};
 }
@@ -232,7 +237,8 @@ uint64_t estimateBytes(const AttachmentTrace& trace) {
 		case RgAttachmentKind::offscreen:
 		case RgAttachmentKind::depthOffscreen: return pixels * bytesPerPixel(trace.format);
 		case RgAttachmentKind::buffer:
-		case RgAttachmentKind::accelerationStructure: return 0u;
+		case RgAttachmentKind::accelerationStructure:
+		case RgAttachmentKind::externalImage: return 0u;
 	}
 	return 0u;
 }

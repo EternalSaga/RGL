@@ -6,7 +6,9 @@ module point_evssm_shadow:impl;
 /**
  * point_evssm_shadow 的实现分区：资源规格 / 一次性布局转移 / 每帧命令流。
  *
- * 命令流顺序是契约（E3 的采样端与帧末同步对账都依赖它）：
+ * 命令流顺序是契约（E3 的采样端与帧末同步对账都依赖它）。下一批收口第 3 刀起两半各是
+ * 一枚图内 pass 的节点体（图只拥有位置与附件依赖）：face（graphics，①-④）与矩链
+ * （compute，⑤-⑦）：
  *  ① 深度图 layout → DEPTH_ATTACHMENT（首帧 UNDEFINED，之后 SRO）
  *  ② 整幅 clear（loadOp clear，无 draw）
  *  ③ 每个选中灯 × 6 面：beginRendering(tileRect, clear) + shadow 动态态 + face draws + end
@@ -34,16 +36,12 @@ import state_kit;
 import frame_draw_list;
 import point_evssm_layout;
 import shadow_config;   // kPointShadowEvssmMaxLights / kPointShadowEvssmFaceCount（契约常量）
+import pass_vocabulary;  // kPointEvssm* 名字常量（图附件名 = RT 缓存 key，单一来源）
 import profiler;       // profilerAddCommands / profilerAddDraws（vkcmd.count 口径）
 
 namespace RGL {
 
 namespace {
-
-/** 深度图集在 RT 缓存里的 attachment 名（缓存 key；不进编译图，只借缓存托管）。 */
-constexpr std::string_view kPointEvssmDepthName = "point_evssm_depth";
-/** 矩图在 RT 缓存里的 attachment 名（缓存 key；全程 GENERAL）。 */
-constexpr std::string_view kPointEvssmMomentsName = "point_evssm_moments";
 
 /**
  * 一次性 layout 转移 CB（与 EvssmShadow 的同名 helper 同机制：局部 raii cmd/fence，
@@ -107,7 +105,8 @@ RtAttachmentSpec momentsSpec(uint32_t mipLevels, uint32_t momentsSampleSlot) {
 		.range = {vk::ImageAspectFlagBits::eColor, 0, mipLevels, 0, 1},
 		.type = vk::DescriptorType::eSampledImage,
 		.layout = vk::ImageLayout::eGeneral,
-		// 预发号：调用点（pointEvssmPreFrame）在构造前发号。未来采样条目若在装配期就烘
+		// 预发号：调用点（装配期 `registerPointEvssmPasses`，槽由 main:assets 更早 ensure）在
+		// 构造前发号。未来采样条目若在装配期就烘
 		// 这个槽号，发号必须提前到启动期（先例 evssmMomentsSlotOf），否则烘的是未领号。
 		.heapSlot = momentsSampleSlot,
 	});
@@ -151,7 +150,7 @@ PointEvssmShadow::PointEvssmShadow(RGL::DeviceContext& vkDevice, RGL::Resources&
 			"PointEvssmShadow: 退化布局（maxLights={} faceRes={} → atlas={} mips={}）"
 			"——配置层应已拒绝，走到这里说明调用点没读策略",
 			maxLights, faceRes, atlasSize, mipLevels));
-	// 级间 barrier 每帧恰发 `mipLevels − 1` 次（recordFrame ⑥ 的循环圈数）。**构造期**申报
+	// 级间 barrier 每帧恰发 `mipLevels − 1` 次（recordMomentsChain ⑥ 的循环圈数）。**构造期**申报
 	// 这个事实，帧末对账才独立（录制期申报 = 自己出题自己答）。
 	sync.expectCount(RgSyncEdgeId::pointEvssmMomentsChain, mipLevels - 1u);
 
@@ -160,7 +159,7 @@ PointEvssmShadow::PointEvssmShadow(RGL::DeviceContext& vkDevice, RGL::Resources&
 		= static_cast<uint32_t>(vkResources.getDescriptorHeap().getDescriptorSize());
 
 	// ── 深度图集：D32 单 mip ──
-	auto depth = rtCache.ensure(std::string{kPointEvssmDepthName},
+	auto depth = rtCache.ensure(std::string{kPointEvssmDepthAttachment},
 		vk::Extent2D{atlasSize, atlasSize}, vk::Format::eD32Sfloat, depthSpec());
 	if (!depth)
 		throw std::runtime_error(
@@ -173,7 +172,7 @@ PointEvssmShadow::PointEvssmShadow(RGL::DeviceContext& vkDevice, RGL::Resources&
 	depthSampleSlot = depthRt->descriptors[0].heapSlot;
 
 	// ── 矩图：RGBA16F 多 mip（每 mip storage + 全 mip 预发号采样）──
-	auto moments = rtCache.ensure(std::string{kPointEvssmMomentsName},
+	auto moments = rtCache.ensure(std::string{kPointEvssmMomentsAttachment},
 		vk::Extent2D{atlasSize, atlasSize}, vk::Format::eR16G16B16A16Sfloat,
 		momentsSpec(mipLevels, momentsSampleSlot));
 	if (!moments)
@@ -231,7 +230,7 @@ PointEvssmShadow::PointEvssmShadow(RGL::DeviceContext& vkDevice, RGL::Resources&
 			atlasSize, atlasSize, atlasSize, atlasSize, mipLevels, maxLights, exponent);
 }
 
-bool PointEvssmShadow::hasSelectedLights(const FrameDrawList& list) const {
+bool pointShadowHasSelectedLights(const FrameDrawList& list, uint32_t maxLights) {
 	const PointShadowFaceBlock& block = list.sceneData.pointShadowFaces;
 	for (uint32_t slot = 0; slot < maxLights; ++slot)
 		if (block.lightParams[slot].w > 0.5f)
@@ -239,17 +238,20 @@ bool PointEvssmShadow::hasSelectedLights(const FrameDrawList& list) const {
 	return false;
 }
 
-void PointEvssmShadow::recordFrame(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
-	ShaderRegistry& registry, StateKit& stateKit) {
-	if (!hasSelectedLights(list))
-		return;  // 无灯入图集 = 零命令；采样端（E3）见 selected=0 回退 RT
-	// 职责两半各自成函数（文件/函数长度红线）：深度图集是图形段，矩链是 compute 段。
-	recordDepthAtlas(cmd, list, registry, stateKit);
-	recordMomentsChain(cmd);
+bool PointEvssmShadow::hasSelectedLights(const FrameDrawList& list) const {
+	return pointShadowHasSelectedLights(list, maxLights);
 }
 
-void PointEvssmShadow::recordDepthAtlas(vk::raii::CommandBuffer& cmd,
-	const FrameDrawList& list, ShaderRegistry& registry, StateKit& stateKit) {
+bool pointEvssmSyncActive(std::span<const RgPassPlan> passes, const FrameDrawList& list,
+	uint32_t maxLights) {
+	return graphHasPassState(passes, RgPassKind::compute, kPointEvssmMomentsState)
+		&& pointShadowHasSelectedLights(list, maxLights);
+}
+
+void PointEvssmShadow::recordFaceDepth(vk::raii::CommandBuffer& cmd,
+	const FrameDrawList& list, ShaderRegistry& registry, const StateKit& stateKit) {
+	if (!hasSelectedLights(list))
+		return;  // 无灯入图集 = 零命令；采样端（E3）见 selected=0 回退 RT
 	// ① 深度图 layout → DEPTH_ATTACHMENT。首帧 UNDEFINED；之后恒 SRO（④ 的收尾）。
 	//    旧读者 = 上一帧的矩派生 compute（E3 之后还会有 frag 采样）⟹ 源侧取宽档
 	//    （AllGraphics|ComputeShader / ShaderRead），与"上一帧最后访问点取决于后续门"的
@@ -342,7 +344,7 @@ void PointEvssmShadow::recordDepthAtlas(vk::raii::CommandBuffer& cmd,
 }
 
 void PointEvssmShadow::recordFaceTiles(vk::raii::CommandBuffer& cmd,
-	const FrameDrawList& list, ShaderRegistry& registry, StateKit& stateKit) {
+	const FrameDrawList& list, ShaderRegistry& registry, const StateKit& stateKit) {
 	const PointShadowFaceBlock& block = list.sceneData.pointShadowFaces;
 	// ③ 逐灯逐面：tile 网格与选灯端同一份算术（tile = slot×6+face）。
 	uint32_t faceDraws = 0;
@@ -364,7 +366,7 @@ void PointEvssmShadow::recordFaceTiles(vk::raii::CommandBuffer& cmd,
 			// 深度-only ⟹ colorAttachmentCount = 0（applyDynamicState 的色态整段跳过）。
 			// 状态名 "shadow" 与图内阴影 pass 同源（同一份 RenderState：depth-only、双面、
 			// 斜率偏置），viewport/scissor 就是本 tile。
-			RGL::applyDynamicState(cmd, tileRect, stateKit.stateFor("shadow"),
+			RGL::applyDynamicState(cmd, tileRect, stateKit.stateFor(kPointEvssmFaceState),
 				stateKit.depthClipDynamicEnabled(), 0);
 			for (const DrawCall& call : list.pointShadowSegment(faceSlot)) {
 				const auto faceEntry = registry.pointFaceEntryFor(call.pipeline);
@@ -391,7 +393,10 @@ void PointEvssmShadow::recordFaceTiles(vk::raii::CommandBuffer& cmd,
 	profilerAddDraws(faceDraws);
 }
 
-void PointEvssmShadow::recordMomentsChain(vk::raii::CommandBuffer& cmd) {
+void PointEvssmShadow::recordMomentsChain(vk::raii::CommandBuffer& cmd,
+	const FrameDrawList& list) {
+	if (!hasSelectedLights(list))
+		return;  // 无灯入图集 = 矩链不跑（与 face 半边同一条输入事实）
 	// ⓪ scene data 的拷贝写 → 本 compute 读（binding 74 的 UBO 子范围）。
 	//    为什么不是重复同步：recordFixedDataPath 拷贝后的那条 barrier 的 dst 只有
 	//    AllGraphics（图形读者）；scene data 是单份跨帧 buffer，compute 读者不在它的

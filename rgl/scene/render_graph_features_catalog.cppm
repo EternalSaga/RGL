@@ -84,7 +84,8 @@ void addIntentSlots(RgFeatureCatalog& catalog) {
 				RgIntentChoice{.choice = "off", .implementations = {"point_shadows.off"}},
 				RgIntentChoice{.choice = "ray", .implementations = {"point_shadows.rt"}},
 				// I2 Phase 1c：旧两档名字逐位不变（ray = 旧 RT 兼容锚）；新三档各自点名实现。
-				// evssm/hybrid 的 EVSSM 附件/pass 在 Phase 3 才接，本阶段三者共用 point_shadow pass。
+				// 下一批收口第 3 刀起 evssm/hybrid 在 point_shadow 之前多两枚图节点
+				//（face graphics + 矩链 compute），rt_ssp 仍是纯 point_shadow 形态。
 				RgIntentChoice{.choice = "rt_ssp",
 					.implementations = {"point_shadows.rt_ssp"}},
 				RgIntentChoice{.choice = "evssm", .implementations = {"point_shadows.evssm"}},
@@ -118,7 +119,8 @@ void addImplementationSlots(RgFeatureCatalog& catalog) {
 	};
 }
 
-// ── shadow.soft：行为性档，shadow pass 由 base 无条件持有；四档只改 SPV / 零 draw ──
+// ── shadow.soft：shadow pass 由 base 无条件持有；none/csm/pcss 三档只改 SPV / 零 draw，
+//    evssm 另有 plan（矩链 compute pass + externalImage 附件）──
 /** shadow.soft 的四档实现。 */
 void addShadowImplementations(RgFeatureCatalog& catalog) {
 	// S3d：四档都带 `shadowMode`（装配变体，plan/ops 不消费）。EVSSM 是 shader 变体，
@@ -135,15 +137,15 @@ void addShadowImplementations(RgFeatureCatalog& catalog) {
 		.implementationSlot = "shadow.soft", .switchCost = RgSwitchCost::graph,
 		.structural = false, .shadowMode = ShadowMode::pcss,
 		.requiresResidency = {RgResidencyKey::shadowVariants}});
-	// S4a：EVSSM 矩图是图外工作（drawLight "light" 之前，可缺席）；锚点照抄 Renderer 旧表。
+	// 下一批收口第 1 刀：EVSSM 矩链从图外 sandwich 收进图内 compute pass（plan = planShadowEvssm）。
+	// 矩图是模块自有持久图像（externalImage）：图表达逻辑依赖/位置，资源与 barrier 仍归
+	// EvssmShadow。它不再是图外工作项，所以没有 offGraphWork。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "shadow.evssm",
-		.implementationSlot = "shadow.soft", .executionMode = RgExecutionMode::offGraphWork,
-		.switchCost = RgSwitchCost::device, .structural = false,
+		.implementationSlot = "shadow.soft",
+		.switchCost = RgSwitchCost::device, .structural = true,
+		.providesPasses = {std::string{kEvssmMomentsState}},
+		.providesAttachments = {std::string{kEvssmMomentsAttachment}},
 		.shadowMode = ShadowMode::evssm,
-		.offGraphWork = {RgOffGraphWorkDecl{.name = std::string{kWorkEvssmMoments},
-			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::beforePass,
-				.passKind = RgPassKind::drawLight,
-				.passState = std::string{kDeferredLightState}, .mayBeAbsent = true}}},
 		.requiresResidency = {RgResidencyKey::shadowVariants, RgResidencyKey::evssmModule}});
 }
 
@@ -239,24 +241,35 @@ void addShadowVisibilityImplementations(RgFeatureCatalog& catalog) {
 			RgCapabilityKey::accelerationStructure},
 		.providesPasses = {"point_shadow"}, .providesAttachments = {"point_shadow"},
 		.requiresResidency = {RgResidencyKey::pointShadow, RgResidencyKey::tlas}});
-	// I2 Phase 1c：EVSSM 点光后端（图/采样在 Phase 3 接）。本阶段仍要求 RT 能力 + TLAS：
-	// 共用的 point_shadow SPV 目前含 RayQuery，没有 TLAS 就跑不起来。TODO(I2 Phase 3)：
+	// I2 Phase 1c：EVSSM 点光后端。下一批收口第 3 刀起它在 point_shadow 之前落两枚图节点
+	// （face 深度图集 graphics + 矩链 compute，资源归 PointEvssmShadow）。仍要求 RT 能力 +
+	// TLAS：point_shadow 的策略 SPV 含 RayQuery（TLAS 缺席跑不起来）。TODO(I2 Phase 3)：
 	// EVSSM 的 SPV 从 point_shadow.frag 拆出、不再含 RayQuery 之后，删掉这里的
 	// rayTracing / accelerationStructure 能力门与 tlas 常驻要求（EVSSM 不需要 TLAS）。
+	// `pointEvssmModule` = 节点体在启动装配期已构造（门 = 启动图里真有那两条 pass）；
+	// 缺它时运行期切到本档会被拒，而不是重编译后才在缺条目处失败。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "point_shadows.evssm",
 		.implementationSlot = "point_shadows", .switchCost = RgSwitchCost::graph,
 		.requiresCapabilities = {RgCapabilityKey::rayTracing,
 			RgCapabilityKey::accelerationStructure},
-		.providesPasses = {"point_shadow"}, .providesAttachments = {"point_shadow"},
-		.requiresResidency = {RgResidencyKey::pointShadow, RgResidencyKey::tlas}});
+		.providesPasses = {"point_shadow", std::string{kPointEvssmFaceState},
+			std::string{kPointEvssmMomentsState}},
+		.providesAttachments = {"point_shadow", std::string{kPointEvssmDepthAttachment},
+			std::string{kPointEvssmMomentsAttachment}},
+		.requiresResidency = {RgResidencyKey::pointShadow, RgResidencyKey::tlas,
+			RgResidencyKey::pointEvssmModule}});
 	// I2 Phase 1c：hybrid preset（近 RT 多 SSP / 远 EVSSM）。近层要 RT ⟹ 能力/常驻同 rt；
-	// 远景 EVSSM 层在 Phase 3 接。
+	// 远景 EVSSM 层的图节点与 evssm 档逐位相同（同一个 plan 扩展）。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "point_shadows.hybrid",
 		.implementationSlot = "point_shadows", .switchCost = RgSwitchCost::graph,
 		.requiresCapabilities = {RgCapabilityKey::rayTracing,
 			RgCapabilityKey::accelerationStructure},
-		.providesPasses = {"point_shadow"}, .providesAttachments = {"point_shadow"},
-		.requiresResidency = {RgResidencyKey::pointShadow, RgResidencyKey::tlas}});
+		.providesPasses = {"point_shadow", std::string{kPointEvssmFaceState},
+			std::string{kPointEvssmMomentsState}},
+		.providesAttachments = {"point_shadow", std::string{kPointEvssmDepthAttachment},
+			std::string{kPointEvssmMomentsAttachment}},
+		.requiresResidency = {RgResidencyKey::pointShadow, RgResidencyKey::tlas,
+			RgResidencyKey::pointEvssmModule}});
 }
 
 /** 正交特性（不进组，独立开关）。 */
@@ -314,15 +327,15 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 		.providesPasses = {"ao_apply"},
 		.providesAttachments = {"ao_applied"},
 		.requiresResidency = {RgResidencyKey::aoApply}});
-	// IZB 是光空间硬影 mask 的 SPV 变体 + 图外 compute（不改图形态，只换 light 条目）。
-	// S4a：IZB mask 的图外 compute 申报（锚点照抄 Renderer 旧表，mayBeAbsent 保留债-128 理由）。
+	// IZB 是光空间硬影 mask 的 SPV 变体 + 两条图内 pass（下一批收口第 2 刀：create compute
+	// 与 mask graphics 都收进图，plan = planShadowIzb）。它不再是图外工作项。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "shadow.izb",
-		.executionMode = RgExecutionMode::offGraphWork,
-		.switchCost = RgSwitchCost::device, .structural = false,
-		.offGraphWork = {RgOffGraphWorkDecl{.name = std::string{kWorkIzbMask},
-			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::beforePass,
-				.passKind = RgPassKind::drawLight,
-				.passState = std::string{kDeferredLightState}, .mayBeAbsent = true}}},
+		.executionMode = RgExecutionMode::graphPass,
+		// structural 留默认 true：关档 = plan 不插两条 pass（图形态真的变），与 EVSSM 同档。
+		.switchCost = RgSwitchCost::device,
+		.providesPasses = {std::string{kIzbCreateState}, std::string{kIzbMaskState}},
+		.providesAttachments = {std::string{kIzbHeadAttachment},
+			std::string{kIzbNodesAttachment}, std::string{kIzbMaskAttachment}},
 		.requiresResidency = {RgResidencyKey::izb}});
 	// GI 烘焙是 `gi` 两个替代项的**共享 provider**：启动期一次性，不是替代项。
 	// 这里登记它是为了让面板能显示“bake 在不在场”；它不参与组切换（reload 档、不可编辑）。

@@ -141,8 +141,8 @@ export enum class RgSyncScope : uint8_t {
 
 /** 一条边归属的**门**（帧末覆盖对账按它取启用位；口径同 B1a 的工作项门）。 */
 export enum class RgSyncGate : uint8_t {
-	evssm,          ///< `EvssmShadow` 在场（Renderer 的 `evssmShadow` 非空）
-	izb,            ///< `IzbShadow` 在场（门关 = 对象根本不被构造 = 零分配零命令）
+	evssm,          ///< 图里有 `evssm_moments` compute pass（方向光 EVSSM 矩链节点体在场）
+	izb,            ///< 图里有 `izb_create` pass（IZB 自下一批收口第 2 刀起在图内；门 = 图事实）
 	izbDump,        ///< 本帧是 izb 的 dump 帧（`shadow.lua` 的 `izb.dump_frame`）
 	izbMaskSegment, ///< 本帧 shadow0 段非空 ⟹ mask pass 真的录了（段空 = 整段跳过，债-32）
 	cull,           ///< GPU cull 数据通路本档要录 + 提交 cull CB（`CullDriver::gpuPassRuns()`）
@@ -150,7 +150,7 @@ export enum class RgSyncGate : uint8_t {
 	meshlet,        ///< 逐簇剔除本档要录（服务在场 **且** 有剔除项；两个半边都是门/输入，见下方注释）
 	tlasRefit,      ///< TLAS 逐帧 refit 在场（`Renderer::tlasRefit` 非空 = 门 `rtgi.dynamic_tlas` 开且已装配）
 	skinnedBlas,    ///< 骨骼动画 C1：动态 BLAS 服务在场（`Renderer::skinnedBlas` 非空 = 动画门开 && RTGI 门开 && dynamic_tlas）
-	pointEvssm,     ///< 点光 EVSSM 矩链要跑（`point_shadows` 为 evssm/hybrid 且点光 face 段真录：对象在场 + 图里有 point_shadow pass + 本帧有灯入选，三个半边见 Renderer 的帧末门位表）
+	pointEvssm,     ///< 点光 EVSSM 矩链要跑（图里有 `point_evssm_moments` compute pass **且**本帧有点光灯入选：两个半边都是门/输入，见 Renderer 的帧末门位表）
 };
 
 /**

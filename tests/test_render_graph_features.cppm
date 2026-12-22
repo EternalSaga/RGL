@@ -311,6 +311,15 @@ TEST_CASE("point_shadows 五档：意图档名 → 实现 id → 能力/常驻�
 		for (const auto key : kResidencyKeys)
 			CHECK(std::ranges::find(impl->requiresResidency, key)
 				!= impl->requiresResidency.end());
+		// 下一批收口第 3 刀：evssm/hybrid 的两枚图节点体在启动装配期构造，
+		// 运行期切换靠这枚常驻键干净拒绝；rt/rt_ssp 的图里没有它们，不该要求。
+		const bool wantsPointEvssmModule = row.id == std::string_view{"point_shadows.evssm"}
+			|| row.id == std::string_view{"point_shadows.hybrid"};
+		CHECK_MESSAGE((std::ranges::find(impl->requiresResidency,
+						  RgResidencyKey::pointEvssmModule)
+			              != impl->requiresResidency.end())
+				== wantsPointEvssmModule,
+			pointShadowModeName(row.mode));
 		CHECK(std::ranges::find(impl->providesPasses, std::string{"point_shadow"})
 			!= impl->providesPasses.end());
 		CHECK(std::ranges::find(impl->providesAttachments, std::string{"point_shadow"})
@@ -322,6 +331,7 @@ TEST_CASE("point_shadows 五档：意图档名 → 实现 id → 能力/常驻�
 		RgResidency resident;
 		resident.set(RgResidencyKey::pointShadow);
 		resident.set(RgResidencyKey::tlas);
+		resident.set(RgResidencyKey::pointEvssmModule);  // 只有 evssm/hybrid 要求；多设无副作用
 		CHECK_FALSE(missingResidency(*impl, resident).has_value());
 	}
 
@@ -1197,48 +1207,49 @@ TEST_CASE("S3d EVSSM 不再被幽灵能力 evssmShadow 挡住（空能力集也 
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 组 12：S4a / S4b-1 —— 图外工作申报归位（特性-owned 四项，锚点逐字段等于 Renderer 旧表）
+// 组 12：S4a / S4b-1 / 下一批收口第 2 刀 —— 图外工作申报归位（特性-owned 两项）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("S4b-1 offGraphWorkDecls：恰好四项、名字唯一、与目录实现一一对应") {
+TEST_CASE("S4b-1 offGraphWorkDecls：恰好两项、名字唯一、与目录实现一一对应") {
 	const auto catalog = builtinFeatureCatalog();
 	const auto works = offGraphWorkDecls(catalog);
-	REQUIRE(works.size() == 4);
-	// 目录序（不是旧 Renderer 表序）：shadow.evssm → aa.fsr → shadow.izb → rtgi.dynamic_tlas。
+	REQUIRE(works.size() == 2);
+	// 目录序（不是旧 Renderer 表序）：aa.fsr → rtgi.dynamic_tlas。
 	// 门位按名字求值，顺序只决定门位数组位序，覆盖对账两半边同源 ⇒ 行为逐条不变。
 	const auto has = [&](std::string_view name) {
 		return std::ranges::find_if(works, [&](const RgOffGraphWorkDecl& work) {
 			return work.name == name;
 		}) != works.end();
 	};
-	CHECK(has(kWorkIzbMask));
-	CHECK(has(kWorkEvssmMoments));
+	CHECK_FALSE(has(kWorkIzbMask));  // 下一批收口第 2 刀：IZB 纳图，不再是图外工作项
 	CHECK(has(kWorkFsrUpscale));
 	CHECK(has(kWorkTlasRefit));  // S4b-1：从 Renderer 硬编码搬进目录
 	for (size_t i = 0; i < works.size(); ++i)
 		for (size_t j = 0; j < i; ++j)
 			CHECK(works[i].name != works[j].name);
 	for (const auto& impl : catalog.implementations) {
-		if (impl.id == "shadow.izb" || impl.id == "shadow.evssm" || impl.id == "aa.fsr"
-			|| impl.id == "rtgi.dynamic_tlas")
+		if (impl.id == "aa.fsr" || impl.id == "rtgi.dynamic_tlas")
 			CHECK(impl.offGraphWork.size() == 1);
 		else
-			CHECK(impl.offGraphWork.empty());
+			CHECK(impl.offGraphWork.empty());  // 含 shadow.izb：已改 graphPass
 	}
-	// S4b-3b 起 meshlet_cull 已纳图（图首 compute pass），引擎-owned 归零——既不进
-	// 图外申报目录，也不在 Renderer 的合并表里（kOffGraphWorkCount 4）。
+	// S4b-3b 起 meshlet_cull 已纳图（图首 compute pass），下一批收口第 1/2 刀又把 evssm 矩链
+	// 与 IZB 收进图——引擎-owned 归零，三项都不进图外申报目录，也不在 Renderer 的合并表里
+	// （kOffGraphWorkCount 2）。
 	const auto noneOf = [&](std::string_view name) {
 		return std::ranges::find_if(works, [&](const RgOffGraphWorkDecl& work) {
 			return work.name == name;
 		}) == works.end();
 	};
 	CHECK(noneOf(kWorkMeshletCull));
+	CHECK(noneOf(kWorkEvssmMoments));
+	CHECK(noneOf(kWorkIzbMask));
 }
 
-TEST_CASE("S4a 三项锚点逐字段等于旧表：drawLight + light / tonemap，全部 mayBeAbsent") {
+TEST_CASE("S4a 锚点逐字段等于旧表：drawLight + tonemap，mayBeAbsent") {
 	const auto catalog = builtinFeatureCatalog();
 	const auto works = offGraphWorkDecls(catalog);
-	REQUIRE(works.size() == 4);
+	REQUIRE(works.size() == 2);
 	for (const auto& work : works) {
 		if (work.name == kWorkTlasRefit)
 			continue;  // S4b-1：帧首段锚点，另有用例（不依赖 beforePass 字段）
@@ -1262,7 +1273,7 @@ TEST_CASE("S4b-1 dynamic_tlas：一条帧首段申报，不依赖 beforePass 字
 	// framePrologue 恒可解析：不标 mayBeAbsent，也不消费 passKind / passState（不是 beforePass）。
 	CHECK_FALSE(impl->offGraphWork[0].anchor.mayBeAbsent);
 	const auto works = offGraphWorkDecls(catalog);
-	REQUIRE(works.size() == 4);
+	REQUIRE(works.size() == 2);
 	const auto it = std::ranges::find_if(works, [&](const RgOffGraphWorkDecl& work) {
 		return work.name == kWorkTlasRefit;
 	});

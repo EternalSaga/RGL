@@ -32,7 +32,7 @@ static const float kShadowFarFadeK = 4.0;
 // 代码里可见（当前 4 抽头等权，改 9 抽头只动一个数）。本项目已有先例：
 // ao.frag 同样用普通 pointSampler 采深度后手动比较。
 
-import scene;  // readSceneLight / readSkyInvViewProj（头区 UBO binding 22）+ readShadowViewProj / readCascadeSplits / readShadowParams
+import scene;  // readSceneLight / readSkyInvViewProj（头区 UBO binding 22）+ readShadowViewProj / readCascadeSplits / readShadowParams / readShadowDepthBias
 
 #if defined(PCSS_SOFT) || defined(EVSSM_SOFT)
 // 批 11.5：本 slangc 不自动提供 gl_FragCoord（实测 E30015；__system_value 亦移除），
@@ -287,7 +287,7 @@ float evssmCoverage(float2 uv, float refZ, float texelWorld,
 float sampleShadow1Tap(float3 worldPos, float3 N)
 {
     const float4 params = readShadowParams();
-    if (params.z < 0.5)
+    if (params.y < 0.5)
         return 1.0;  // 总开关关：全亮（与 tonemap 的 ao.strength=0 旁路同款）
 
     // ① 选级联：按片元的**视深**（沿相机 forward 的深度），与 CPU 切分口径**完全一致**——
@@ -321,13 +321,16 @@ float sampleShadow1Tap(float3 worldPos, float3 N)
     if (depth > splits.x) cascade = 1u;
     if (depth > splits.y) cascade = 2u;
     if (depth > splits.z) cascade = 3u;
+    // 🔴 本级 NDC 深度偏置（债-157）：CPU 对每一级用它自己的光深跨度换算，级间值不同。
+    // 三处比较分支（EVSSM / PCSS / 4 抽头 PCF）都只许吃这一枚，别再读单值 params.x。
+    const float bias = readShadowDepthBias()[cascade];
 
     // ② normal offset：沿法线把采样点外推 k 个 texel。这是抗 acne 的**主力**手段——
     // 比 depthBias 稳（不改深度比较值 = 不引入 peter-panning 与深度非线性敏感度），
     // 代价是接触阴影略收缩（k 越大越明显），k=1.5 是常见甜点。
     const float4 texelSizes = readCascadeTexelSizes();
     const float texel = texelSizes[cascade];
-    const float3 offsetPos = worldPos + N * (texel * params.y);
+    const float3 offsetPos = worldPos + N * (texel * params.x);
 
     // ③ 投影到光空间 → **块内** uv + 参考深度
     const float4 clip = clipPos(readShadowViewProj(cascade), offsetPos);
@@ -357,22 +360,22 @@ float sampleShadow1Tap(float3 worldPos, float3 N)
     //   OpConstantComposite 少一份 → 全文件 id 重排实测）。门关预处理后 token 流 =
     //   原版一字不差，才成立红线构造性保证。
 #ifdef EVSSM_SOFT
-    const float ref = ndc.z - params.x;
+    const float ref = ndc.z - bias;
     const float litEvssm = evssmCoverage(uv, ref, texel, atlas,
         readShadowViewProj(cascade), tile);
     // ⑦ 淡出（与原版逐式同；EVSSM 分支复制件，见上注）
-    const float shadowFarEvssm = params.w;
+    const float shadowFarEvssm = params.z;
     if (shadowFarEvssm <= 0.0)
         return litEvssm;
     const float tEvssm = depth / shadowFarEvssm;
     const float attenEvssm = saturate(kShadowFarFadeK * (1.0 - tEvssm * tEvssm));
     return lerp(1.0, litEvssm, attenEvssm);
 #elif defined(PCSS_SOFT)
-    const float ref = ndc.z - params.x;
-    const float litCoverage = pcssCoverage(uv, ref, texel, params.x, atlas,
+    const float ref = ndc.z - bias;
+    const float litCoverage = pcssCoverage(uv, ref, texel, bias, atlas,
         readShadowViewProj(cascade), tile);
     // ⑦ 淡出（与原版逐式同；PCSS 分支复制件，见上注）
-    const float shadowFarPcss = params.w;
+    const float shadowFarPcss = params.z;
     if (shadowFarPcss <= 0.0)
         return litCoverage;
     const float tPcss = depth / shadowFarPcss;
@@ -395,7 +398,7 @@ float sampleShadow1Tap(float3 worldPos, float3 N)
     //   CSM 必须有 umbra、CSM 半影宽度必须对 h 平、PCSS@5° 必须**不**平（阳性锚点）。
     const float halfTexelUv = 0.5 / atlas.x;
     const float2 o = float2(halfTexelUv, halfTexelUv);
-    const float ref = ndc.z - params.x;
+    const float ref = ndc.z - bias;
     const float d0 = shadowMap.Sample(shadowSampler, uv + float2(-o.x, -o.y));
     const float d1 = shadowMap.Sample(shadowSampler, uv + float2(o.x, -o.y));
     const float d2 = shadowMap.Sample(shadowSampler, uv + float2(-o.x, o.y));
@@ -410,9 +413,8 @@ float sampleShadow1Tap(float3 worldPos, float3 N)
     //   在归一化视深上做二次淡出：atten = saturate(k·(1 − t²))，t = depth / shadowFar。
     //   k=4 → t < 0.866 全影（近中景零变化），最后 13% 距离平滑收到全亮；t ≥ 1 时
     //   atten = 0，与旁路返回值 1.0 **连续**（不留硬边）。
-    //   params.w = shadowFar（世界单位，fillShadowData 填）；≤0 = 不淡出（防御）。
-    //   为何放 params.w 而非新开 vec4：params 原就留了 w 槽（历史遗留），复用零 schema 改动。
-    const float shadowFar = params.w;
+    //   params.z = shadowFar（世界单位，fillShadowData 填）；≤0 = 不淡出（防御）。
+    const float shadowFar = params.z;
     if (shadowFar <= 0.0)
         return dot(lit, 0.25);
     const float t = depth / shadowFar;

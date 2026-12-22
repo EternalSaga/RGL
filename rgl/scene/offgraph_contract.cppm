@@ -12,8 +12,13 @@ namespace RGL {
 // S4b-3b：meshlet_cull 已纳图，本常量不再是活跃工作项申报名——保留只因 OffGraphSchedule 的
 // 机制用例拿它当「帧首段工作项」样例；Renderer 申报/门位/覆盖表已不再含它。
 export constexpr std::string_view kWorkMeshletCull = "meshlet_cull";       ///< 逐簇剔除（已退役的图外名）
-export constexpr std::string_view kWorkIzbMask = "izb_mask";              ///< IZB 硬影 mask（shadow.izb）
-export constexpr std::string_view kWorkEvssmMoments = "evssm_moments";   ///< EVSSM 矩图（shadow.evssm）
+// 下一批收口第 2 刀：IZB 的 create/prime 与 mask 已收进图内 pass（shadow.izb 有 plan），
+// 不再是图外工作项。常量保留同 kWorkMeshletCull 的理由（历史归因），**不要**再挂回申报表。
+export constexpr std::string_view kWorkIzbMask = "izb_mask";              ///< IZB 硬影 mask（已退役的图外名）
+// 下一批收口第 1 刀：方向光 EVSSM 矩链已收进图内 compute pass（shadow.evssm 有 plan），
+// 不再是图外工作项。常量保留同 kWorkMeshletCull 的理由（机制用例的「可缺席 beforePass」
+// 样例名 + 历史归因），**不要**再把它挂回申报表。
+export constexpr std::string_view kWorkEvssmMoments = "evssm_moments";   ///< EVSSM 矩图（已退役的图外名）
 export constexpr std::string_view kWorkFsrUpscale = "fsr_upscale";       ///< FSR 上采样（aa.fsr）
 export constexpr std::string_view kWorkTlasRefit = "rtgi_tlas_refit";    ///< TLAS 逐帧 refit（rtgi.dynamic_tlas，S4b-1 起归特性目录）
 
@@ -31,6 +36,8 @@ export constexpr std::string_view kWorkTlasRefit = "rtgi_tlas_refit";    ///< TL
  * 表都已注册成图附件）。owner 2026-10-28 裁：「compute 不进渲染图」是**伪结论**；仍然成立的
  * 结构性理由只有「图的节点是 pass，表达不了 pass 内部」，**而它只对 IZB/EVSSM 成立**
  * （全文 + 实测执行序 → `docs/compute_调研.md` §2）。
+ * 下一批收口第 2 刀之后：meshlet_cull / EVSSM / IZB 都已收进图内节点体，图外客户只剩
+ * FSR 上采样与 TLAS refit；本层机制（相位/覆盖对账）原样服务它们。
  *
  * 本层把**挂点**从注释变成**数据**，并做两件机器可查的事：
  * ① **位置契约**——工作项必须在它申报的相位被录制，挪位置就出声；

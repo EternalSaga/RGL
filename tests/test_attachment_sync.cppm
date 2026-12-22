@@ -14,12 +14,13 @@ module;
  *  3. 附件↔边表（人工半边）：数量锚 + **名字钉死**——表行写的是字面量（offgraph_sync 在
  *     rlgfx，逆向 import 不了 rlscene 的模块常量），本文件是两侧唯一的相遇点。
  *
- * ## 为什么带 EVSSM 探针（实测锚点）
+ * ## 为什么带 EVSSM / externalImage 探针（实测锚点）
  *
- * 「EVSSM 矩图不迁入图」的裁决挂在一个实测事实：`sampleRead` **进**布局链（产 barrier
- * 条目），`storage*` 不进（plan-only）。本文件把这对不对称钉在**同一张图**里——左半边是
- * 「EVSSM 迁入会让图发布局转换、破 GENERAL 契约与逐位锚」的实证，右半边是
- * 「meshlet 声明命令流中性」的实证。
+ * `sampleRead` **进**图属 image 的布局链（产 barrier 条目），`storage*`（buffer）与
+ * `RgAttachmentKind::externalImage`（模块自有图的任何 usage）都不进（plan-only）。本文件把
+ * 这对不对称钉在**同一张图**里：左半边是「图属 image 的 sampleRead 必须发 barrier」的实证；
+ * 右半边是「buffer 声明命令流中性」与「externalImage 的 sampleRead 也不发 barrier」的实证
+ * （后者正是 EVSSM 矩图能收进图而不破 GENERAL 契约、不动逐位锚的机制）。
  *
  * ## 🔴 变异红线声明（哪个变异让我红；答不出 = 摆设）
  *
@@ -59,6 +60,7 @@ import render_graph;
 import dynamic_render_graph;
 import offgraph_sync;
 import meshlet_cull_service;  // kMeshletVisibleFlagsAttachment（名字钉死的另一侧）
+import pass_vocabulary;       // kIzb*Attachment（下一批收口第 2 刀的表行另一侧）
 
 namespace RGL {
 namespace {
@@ -105,17 +107,29 @@ bool contains(const std::string& haystack, std::string_view needle) {
 // 表本体：数量锚 + 名字钉死（变异 1/10 的靶子）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("附件↔边表：数量锚 1 + 名字钉死 kMeshletVisibleFlagsAttachment + 边指向 meshlet 门") {
+TEST_CASE("附件↔边表：数量锚 4 + 名字钉死 + 边指向对应门") {
 	// 表 = 「图内写×图内读共享」的全集。多一条 = 有人加了申报，少一条 = 真共享裸奔，
 	// 两种都必须在这里出声（数量锚口径同 hazard 表）。
 	const auto edges = attachmentSyncEdges();
-	REQUIRE(edges.size() == 1);
-	// 🔴 两侧唯一相遇点：表行是字面量（rlgfx 逆向 import 不了 rlscene 的常量），
-	// 模块常量改名 / 表行手滑，都在这一条红（变异 10）。
+	REQUIRE(edges.size() == 4);
+	// 🔴 两侧唯一相遇点：表行是字面量（rlgfx 侧不 import 归属模块），模块常量改名 /
+	// 表行手滑，都在这一条红（变异 10）。
 	CHECK(edges[0].attachment == kMeshletVisibleFlagsAttachment);
 	CHECK(edges[0].edge == RgSyncEdgeId::meshletVisibleWriteToMesh);
 	CHECK(syncEdgeDesc(edges[0].edge).name == "meshlet_visible_write_to_mesh");
 	CHECK(syncEdgeDesc(edges[0].edge).gate == RgSyncGate::meshlet);
+	// 下一批收口第 2 刀：IZB 三枚 buffer 的图内共享（create→mask、mask→light）。
+	const std::array<std::pair<std::string_view, RgSyncEdgeId>, 3> izbRows{{
+		{kIzbHeadAttachment, RgSyncEdgeId::izbHeadToMaskPass},
+		{kIzbNodesAttachment, RgSyncEdgeId::izbNodesToMaskPass},
+		{kIzbMaskAttachment, RgSyncEdgeId::izbMaskToLight},
+	}};
+	for (size_t i = 0; i < izbRows.size(); ++i) {
+		INFO("row = " << izbRows[i].first);
+		CHECK(edges[i + 1].attachment == izbRows[i].first);
+		CHECK(edges[i + 1].edge == izbRows[i].second);
+		CHECK(syncEdgeDesc(edges[i + 1].edge).gate == RgSyncGate::izbMaskSegment);
+	}
 
 	// 查表正反两半：真名命中同一条边；假名红且点名附件 + 指路表名。
 	const auto hit = checkAttachmentSyncEdge("meshletVisibleFlags");
@@ -316,14 +330,15 @@ TEST_CASE("declareBufferConsumptions：生产者先行指路 / pass 名错 / 幂
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// EVSSM 裁决实测锚点：sampleRead 进布局链、storage 档不进（同一张图钉两侧）
+// EVSSM 裁决实测锚点：图属 image 的 sampleRead 进布局链；buffer / externalImage 不进
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("EVSSM 裁决实测锚点：sampleRead 产 barrier 条目，storage 档零条目（同图不对称）") {
-	// 「EVSSM 矩图不迁入图」不是偏好，是这条实测不对称的后果：矩图是 always-GENERAL 的
-	// RT 缓存图，而 sampleRead 会让**图**替它产布局转换条目（破 GENERAL 契约 = VVL
-	// mismatch，且逐位锚必动）。左半边钉住这个事实；右半边钉住 meshlet 消费者声明的
-	// 命令流中性。同图执行 ⟹ 左边的"有"让右边的"没有"不可能是空真。
+TEST_CASE("EVSSM 裁决实测锚点：图属 image 的 sampleRead 产 barrier；buffer 与 externalImage 零条目") {
+	// 不对称是本刀能成立的原因：EVSSM 矩图是 always-GENERAL 的 RT 缓存图，收进图后它必须
+	// 是 externalImage（图不替它产布局转换条目，破 GENERAL 契约 = VVL mismatch、逐位锚必动）。
+	// 左半边钉住「图属 image 的 sampleRead 照常产 barrier」；右半边钉住 buffer 消费者声明与
+	// externalImage 的 sampleRead 都是命令流中性。同图执行 ⟹ 左边的"有"让右边的"没有"
+	// 不可能是空真。
 	registerBuf("attSyncEvssm", 128);
 	RgGraphDesc d{
 		.attachments = {
@@ -332,6 +347,9 @@ TEST_CASE("EVSSM 裁决实测锚点：sampleRead 产 barrier 条目，storage �
 			RgAttachmentDesc{.name = "mips_like", .kind = RgAttachmentKind::offscreen,
 				.format = std::string{kSceneHdrFormat}},
 			RgAttachmentDesc{.name = "attSyncEvssm", .kind = RgAttachmentKind::buffer},
+			// 模块自有持久图：resident = 图外生产 ⟹ 本帧只读合法。
+			RgAttachmentDesc{.name = "attSyncExtImage", .kind = RgAttachmentKind::externalImage,
+				.resident = true},
 		},
 		.passes = {
 			RgPassDesc{.name = "writer", .kind = RgPassKind::drawMesh, .state = "opaque",
@@ -348,7 +366,9 @@ TEST_CASE("EVSSM 裁决实测锚点：sampleRead 产 barrier 条目，storage �
 				.inputs = {
 					RgPassAttachment{.attachment = "mips_like", .usage = RgUsage::sampleRead},
 					RgPassAttachment{.attachment = "attSyncEvssm",
-						.usage = RgUsage::storageRead}}},
+						.usage = RgUsage::storageRead},
+					RgPassAttachment{.attachment = "attSyncExtImage",
+						.usage = RgUsage::sampleRead}}},
 		},
 	};
 	const auto compiled = compileRenderGraph(d);
@@ -356,19 +376,39 @@ TEST_CASE("EVSSM 裁决实测锚点：sampleRead 产 barrier 条目，storage �
 		(compiled ? "" : compiled.error().message).c_str());
 	const RgAttachmentSlot imageSlot = 2;  // mips_like（offscreen）
 	const RgAttachmentSlot bufferSlot = 3;
-	// 左半边（EVSSM 的处境）：sampleRead 的 image 附件**必须**出现在 barrier 计划里。
+	const RgAttachmentSlot extSlot = 4;  // attSyncExtImage（externalImage）
+	// 左半边（图属 image 的处境）：sampleRead 的 image 附件**必须**出现在 barrier 计划里。
 	bool imageInBarriers = false;
-	for (const auto& p : compiled->passes)
-		for (const auto& b : p.barriers)
+	bool extInBarriers = false;
+	bool extInRenderEntries = false;
+	for (const auto& p : compiled->passes) {
+		for (const auto& b : p.barriers) {
 			if (b.attachment == imageSlot)
 				imageInBarriers = true;
+			if (b.attachment == extSlot)
+				extInBarriers = true;
+		}
+		for (const auto& c : p.colors)
+			if (c.slot == extSlot)
+				extInRenderEntries = true;
+		if (p.depth && p.depth->slot == extSlot)
+			extInRenderEntries = true;
+		if (p.blitTarget && *p.blitTarget == extSlot)
+			extInRenderEntries = true;
+	}
 	CHECK_MESSAGE(imageInBarriers,
-		"sampleRead 的 image 附件没进 barrier 计划——EVSSM 裁决的实测依据失效，重读 usageInfo");
-	// 右半边（meshlet 的处境）：storage 档的 buffer 附件**必须不**出现在任何 barrier 计划。
+		"sampleRead 的图属 image 附件没进 barrier 计划——本用例的左半边失效，重读 usageInfo");
+	// 右半边 ①（buffer）：storage 档的 buffer 附件**必须不**出现在任何 barrier 计划。
 	for (const auto& p : compiled->passes)
 		for (const auto& b : p.barriers)
 			CHECK_MESSAGE(b.attachment != bufferSlot,
 				("buffer 附件出现在 barrier 计划里（pass=" + p.name + "）——plan-only 结构性护栏被拆").c_str());
+	// 右半边 ②（externalImage）：连 sampleRead 都不产 barrier、不进 beginRendering 条目
+	// （布局归模块，图从未追踪过它的 oldLayout）。
+	CHECK_MESSAGE(!extInBarriers,
+		"externalImage 出现在 barrier 计划里——图拿编出来的 oldLayout 去转模块的图");
+	CHECK_MESSAGE(!extInRenderEntries,
+		"externalImage 出现在 beginRendering 条目里——图没有它的 VkImageView");
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -137,6 +137,7 @@ std::string_view residencyKeyName(RgResidencyKey key) {
 		case RgResidencyKey::rtao: return "rtao";
 		case RgResidencyKey::fsrModule: return "fsrModule";
 		case RgResidencyKey::evssmModule: return "evssmModule";
+		case RgResidencyKey::pointEvssmModule: return "pointEvssmModule";
 		case RgResidencyKey::rtgiRealtimeModule: return "rtgiRealtimeModule";
 		case RgResidencyKey::count: return "count";
 	}

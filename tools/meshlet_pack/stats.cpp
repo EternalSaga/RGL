@@ -1,6 +1,6 @@
 // stats.cpp —— 统计表打印。MB = 1e6 字节（§7.2 的口径，不是 MiB）。
-// UV 手性读数（本 TU 只读，不碰打包数值路径）：与引擎 loader **同法**——
-// rgl/gltf_loader_impl.cppm 的 uvTriangleHandedness：UV 空间边行列式
+// UV 手性读数（本 TU 只读，不碰打包数值路径）：与引擎 C++ 侧**同法**——
+// rgl/base/uv_handedness.cppm 的 uvTriangleHandedness：UV 空间边行列式
 // det = s1x·s2y − s2x·s1y（s1 = uv[i1]−uv[i0]，s2 = uv[i2]−uv[i0]），det < 0 = 负手性；
 // 逐三角形。loader 只在 hasTangent && hasUv 时逐三角推 w、否则恒 +1 ⟹ 分母只数
 // 双属性齐备的 primitive 的三角（缺失形态的 prim 恒正，计进去会稀释读数）。

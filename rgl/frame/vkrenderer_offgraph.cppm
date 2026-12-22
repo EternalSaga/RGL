@@ -10,9 +10,11 @@ module vk_renderer:offgraph;
  * 职责边界（这就是它不留在 :passrec 的理由，不是"文件太长挪点过去"）：
  * - `:passrec` = **渲染图内**的 pass 录制：执行器盲消费编译图（barrier / load-store /
  *   布局全部来自图，手写布局转换清零）。
- * - 本分区 = **渲染图外**的编舞：IZB 与 EVSSM 两个阴影图在图外自己录 compute、自己发
+ * - 本分区 = **渲染图外**的编舞：IZB 与 FSR 两个阴影/后处理图在图外自己录 compute、自己发
  *   barrier、自己管布局回正。它们的命令不出现在编译图里，图内执行器**看不见也不负责**
  *   它们的布局正确性（这条不对称正是批 14.4b 勘察出的根因）。
+ *   （方向光 EVSSM 矩链自下一批收口第 1 刀起已收进图内 compute pass，不再是本分区的客户；
+ *   点光 EVSSM 另住 :point_evssm。）
  *
  * 为什么现在拆：批 14.5 的 FSR-upscaler 是**第三个**图外 compute，接线代码天然长在本
  * 分区。留在 :passrec 会让它一边涨过文件长度红线、一边把两类布局责任混进一个文件——
@@ -30,16 +32,11 @@ import rllogger;
 import vk_swapchain;     // izbPreFrame 按渲染 extent 重建 mask（批 14.3）
 import vk_resources;
 import frame_session;    // B2-4③′ 债-124：kFramesInFlight（RT 退役 due 帧计算）
-import shadow_config;    // shadowConfig() / activeShadowFormPlan()（IZB 与 EVSSM 两扇图外门，批 N6b）
-import profiler;         // zone（IZB / EVSSM 帧首段观测）
-import frame_draw_list;  // segmentSpan（mask 重放段名 → draw 序列）
-import scene_context;    // shadowDrawSource（段名单一来源，批 11.3-1d）
-import render_graph;     // RgAttachmentKind（重放后布局回正）+ B2-4③′：registerBufferAttachment / checkBufferWriteBound
-import pass_vocabulary;  // S4b-3b：kMeshletCullState（终图里图首 cull pass 的判据名）
-import dynamic_render_graph;  // B2-4③′：graph 成员类型（syncIzbGraphAttachments 调 declareBufferProductions）
+import profiler;         // zone（IZB / FSR 帧首段与重建段观测）
+import render_graph;     // RgPassKind + graphHasPassState（IZB 帧首门 = 图里有 izb_create pass）
+import pass_vocabulary;  // kMeshletCullState（终图里图首 cull pass 的判据名）/ kIzbCreateState
+import dynamic_render_graph;  // B2-4③′：graph 成员类型（meshlet 生产者/消费者声明改 desc）
 import vulkan_utils;     // layoutDrift（图外布局对账的判定 + 值可读化，批 14.4b 步 2）
-import izb_shadow;
-import evssm_shadow;
 import fsr_upscaler;
 import meshlet_cull_service;  // ★1-a2-i：逐簇视锥剔除（帧首图外 compute）
 import rt_assembly;            // RTGI 逐帧 refit：updateTlasInstances / recordTlasBuild
@@ -72,65 +69,13 @@ void requestRetireOnDrift(RenderTargetCache& cache, const std::string& name,
 
 }  // namespace
 
-// 11.3-1d IZB 帧首段（声明注释见 vkrenderer.cppm）。deferred 图判据 = 存在
-// drawLight "light" pass；重建前 waitIdle（旧 buffer 可能被上一帧命令引用，RT 缓存
-// 同款规则）。门关 = 本函数不被进入（izbShadow 恒空 + 单布尔判断）。
+// IZB 帧首段（下一批收口第 2 刀：定义迁 IzbService，本函数只剩驱动它）。
+// 判据 = 图事实「终图里有 izb_create compute pass」，与 mask/create 节点体的登记判据同一个
+// 表达式；extent 漂移重建前 waitIdle（旧 buffer 可能被上一帧命令引用，RT 缓存同款规则）。
 void Renderer::izbPreFrame() {
 	auto z = zone("drawFrame.izbPre");  // 批 9.5 观测：IZB 帧首段（dump 收割 + 门控重建）
-	if (izbShadow)
-		izbShadow->drainReadback();
-	++izbFrameNo;
-	// ⚠ 构造判据**只有** `consumeIzbMask`（= configs/shadow.lua 的 `izb`），刻意不掺
-	// drawAtlas：mask 每帧无条件清零是债-32 的收口，掺第二个判据就把它拆了。
-	if (!activeShadowFormPlan().consumeIzbMask)
-		return;
-	const bool deferred = graphHasDeferredLight(renderGraph.passes);
-	// 深度按 **kind** 查（IZB 要的是「那张深度附件」，与它叫什么无关）——与 FSR 的按名查
-	// 是两条不同轴，理由见 `kDepthName` 头注释。债-129 S1a：现查收进图事实查询面。
-	const auto depthAtt = graphAttachmentSlotByKind(renderGraph.attachments, RgAttachmentKind::depth);
-	// 非 deferred 在此静默早退是**合法运行期形态**（图判定不该在录制路径打日志）；
-	// 「izb 配了却必然无效」由 gate_lint 启动期 error 喊（规则按门名 `izb` 登记，2026-10-02）。
-	if (!deferred || !depthAtt)
-		return;
-	depthAttSlot = static_cast<int32_t>(*depthAtt);
-	const auto extent = swapchain->getRenderExtent();  // 批 14.3：IZB mask 与颜色附件同网格
-	if (!izbShadow || izbShadow->getExtent() != extent) {
-		vkDevice.getDevice().waitIdle();
-		izbShadow = std::make_unique<RGL::IzbShadow>(
-			vkDevice, *resources, extent, shadowConfig().izbGrid, offGraphSync);
-		// B2-4③′ 迁入：首建/漂移重建后把 head/nodes 声明进图（注册 + 写上界对账 +
-		// declareBufferProductions，幂等）；标脏后**下个安全点**重编译吃到（延迟 ≤1 帧，
-		// D5 第 5 条明确允许）。门关 = 本函数不被进入 = 图里永远没有 izb 附件。
-		syncIzbGraphAttachments();
-	}
-}
-
-// B2-4③′ IZB 附件的图侧同步（声明注释见 vkrenderer.cppm）。注册动作住 rlframe 而不是
-// izb_shadow（rlgfx）的理由：注册表在 render_graph（rlscene），逆向 import 立刻链接失败；
-// 尺寸/写上界公式仍住 izb_shadow 接口（唯一真相源，两侧同吃）。
-void Renderer::syncIzbGraphAttachments() {
-	const auto extent = izbShadow->getExtent();
-	const auto grid = izbShadow->getGridDim();
-	const vk::DeviceSize headBytes = izbHeadBytes(grid);
-	const vk::DeviceSize nodesBytes = izbNodesBytes(extent);
-	// 同名替换 = extent 漂移的正常路径（B2-4③′ 契约④）；**按值捕获字节**，不捕获
-	// izbShadow——注册表是进程级单例，比模块活得久。
-	registerBufferAttachment(kIzbHeadAttachment, [headBytes] { return headBytes; });
-	registerBufferAttachment(kIzbNodesAttachment, [nodesBytes] { return nodesBytes; });
-	// 🔴 写上界对账（判据 5）：注册字节 ≥ dispatch 写上界，失败 = throw 在**变异现场**
-	//（消息点名两侧字节数与差值；meshlet B2-4② 的先例口径）。
-	if (auto bound = checkBufferWriteBound(kIzbHeadAttachment, izbHeadWriteBound(grid)); !bound)
-		throw std::runtime_error(fmt::format("Renderer: IZB head 附件对账失败：{}",
-			bound.error().describe()));
-	if (auto bound = checkBufferWriteBound(kIzbNodesAttachment, izbNodesWriteBound(extent)); !bound)
-		throw std::runtime_error(fmt::format("Renderer: IZB nodes 附件对账失败：{}",
-			bound.error().describe()));
-	// 生产者声明（幂等 + 试编译 fail-fast；pass 名 = builtin 的 drawLight "light"）。
-	// 失败只出声不落脏位：试编译拒了说明注册/声明本身错，落脏位只会让每帧安全点重复失败刷日志。
-	if (auto declared = graph.declareBufferProductions("light",
-			{ std::string{kIzbHeadAttachment}, std::string{kIzbNodesAttachment} });
-		!declared)
-		reportOffGraphViolation(declared.error());
+	izbService.preFrame(swapchain->getRenderExtent(),
+		graphHasPassState(renderGraph.passes, RgPassKind::compute, kIzbCreateState));
 }
 
 // B2-4④′ meshlet 标志表的图侧同步（声明注释见 vkrenderer.cppm）。与 IZB 的差别不是细节：
@@ -172,94 +117,11 @@ void Renderer::syncMeshletGraphAttachments() {
 			r.error().describe()));
 }
 
-// 11.3-1d IZB sandwich（声明注释见 vkrenderer.cppm；门关 = izbShadow 恒空早退）。
-void Renderer::izbLightPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
-	const FrameDrawList& list) {
-	if (!izbShadow || pass.kind != RgPassKind::drawLight || pass.state != "light")
-		return;
-	// 批次 B1：位置契约申报（挂点 = 编译图里 drawLight "light" 之前，见 offGraphWorkDecls）。
-	// 上面那半条 kind/state 判据在 B1 之后是**冗余**的（锚点唯一性由构造期保证，图里出现
-	// 第二个 drawLight "light" 会直接启动失败），留着是因为它零成本且读起来更直给。
-	offGraphEnter(kWorkIzbMask);
-	// 批 14.4b A 档护栏：图外 sandwich 的「进出同值」从**约定**变**断言**。
-	// 为什么必须有：追踪表 `attachmentLayouts` 的唯一写者就是执行器自己，图外模块发的
-	// barrier 它一概不知 ⟹ 漂移后执行器下一跳会拿**错的 oldLayout** 去转布局（债-72）。
-	// VVL **能**报这类漂移（批 14.4b 阳性锚点实测推翻旧结论「VVL 不报」，详见
-	// docs/phase14_plan.md §1.11），护栏仍有三条独立价值：**归因**（VVL 报在下一次
-	// barrier 那个无辜调用点，本护栏直接点名肇事模块）、**不依赖调试层**（交付配置里
-	// VVL 不在场）、**早一帧**。
-	// 14.5 的 FSR 是第二个这样的 sandwich，先在这里把模式立起来。
-	const auto depthSlotIdx = static_cast<size_t>(depthAttSlot);
-	const auto trackedLayout = attachmentLayouts[depthSlotIdx];
-	const auto leftLayout = izbShadow->recordFrame(cmd,
-		IzbFrameInput{list.sceneData.skyInvViewProj, list.sceneData.shadowViewProj[0]},
-		trackedLayout,
-		// N 帧起每 30 帧转一次（ppm 覆盖写 + 直方图日志行）——一次性判等会被 RPC
-		// 截图时序甩开（imgqa izb 判据要求 mask 与截图同相机状态，机位是 RPC 后设的）
-		// 门在 shadow.lua 的 izb.dump_frame（N6b：原 diagnostics.izb_dump_frame）
-		izbDumpDue());
-	// 判定与值可读化走 `vulkan_utils::layoutDrift`（批 14.4b 步 2 收成单点纯函数），
-	// **后果说明留在本处**——它与下面 FSR 那段的诊断语义不同（一个是"执行器下一跳拿错
-	// oldLayout"，一个是"vendor 跳过转换"），不该并成一份。
-	// 诊断缺陷修正（步 2 顺手修）：原来这条打的是「进入 = X，离开 = Y，追踪表 = X」，
-	// 而**进入与追踪表是同一个变量**（`trackedLayout` 既当进入值又当追踪表值，恒等）
-	// ⟹ 三个占位符里有一个是冗余的，读者会以为拿到了两个独立事实（恒等式日志 = 有一个
-	// 分支从未生效）。现在只报两个真正独立的量：期望（追踪表）/ 实际（recordFrame 返回）。
-	if (auto* logger = RLLogger::getInstance()) {
-		if (const auto drift = layoutDrift("izb: 深度附件", trackedLayout, leftLayout))
-			logger->error("{}。渲染图不知道这次转换，下一跳会拿错的 oldLayout 转布局"
-				"（VVL 要等下一次 barrier 才响，且报在那个无辜调用点、只在调试层在场时存在）；"
-				"recordFrame 的返回值必须由实际发出的 barrier 推进",
-				*drift);
-	}
-	replayIzbMaskSegment(cmd, list);
-}
 
-// 批 11.6d-2 EVSSM 帧首段（声明注释见 vkrenderer.cppm；门关 = 一次布尔判断早退）。
-// 两条 warn-once 走文件级 helper（assembleBackEnd 复杂度红线先例：分支不入函数体）。
-namespace {
-/** warn-once 日志（批 11.6d-2，EvssmShadow 两条依赖告警共用；flag = 调用方 static）。
- *  @param flag 已告警标志（首次调用后置位）
- *  @param msg 告警文本 */
-void evssmWarnOnce(bool& flag, const char* msg) {
-	if (flag)
-		return;
-	flag = true;
-	if (auto* logger = RLLogger::getInstance())
-		logger->warn("{}", msg);
-}
-}  // namespace
 
-void Renderer::evssmPreFrame() {
-	auto z = zone("drawFrame.evssmPre");  // 批 9.5 观测：EVSSM 帧首段（门 = shadow.lua mode=="evssm"）
-	// N6b：判据收成形态决策表一项（= 旧 `shadow_evssm && shadow_pass`，等价性见
-	// shadowFormPlan 的注释）。**注意不要把 buildEvssmMoments 换成 drawAtlas**：
-	// mode==pcss 时图集照画但不建矩图。
-	if (evssmShadow || !activeShadowFormPlan().buildEvssmMoments)
-		return;
-	// 非 deferred 组合由 gate_lint 启动期 error（规则按门名 `mode` 的 evssm 档登记，
-	// 2026-10-02 从这里的 warn-once 迁走——不走到这一帧就永远不喊的病灶收口）；
-	// 运行期早退保留（消费点在 deferred light pass，判据不变）。
-	if (!graphHasDeferredLight(renderGraph.passes))
-		return;
-	// 阴影图槽 = RT 缓存按名查（启动期 ensureShadowMapSlot 无条件建，deferred 判据
-	// 在其后）；矩图 sampled 槽 = Resources 预发号（binding 15 已 bake 同号）。
-	const auto shadowSlot = rtCache->heapSlot(std::string{kShadowMapName}.c_str());
-	const auto momentsSlot = resources->ensureEvssmSampleSlot();
-	if (!shadowSlot || !momentsSlot) {
-		static bool warnedNoSlots = false;
-		evssmWarnOnce(warnedNoSlots,
-			"EvssmShadow 依赖缺失（shadow map slot / moments slot），EVSSM 关闭");
-		return;
-	}
-	vkDevice.getDevice().waitIdle();  // 矩图链构造不得与在飞帧重叠（preFrame 首构造可能跑在
-	// GPU 执行上一帧期间），同 IzbShadow 重建规则。旧注释称「热开门（RPC 拨开关）」
-	// 已不成立：setDiagnostics 全仓仅启动期一处调用，门进程内不可变（2026-10-02 核对）。
-	evssmShadow = std::make_unique<RGL::EvssmShadow>(
-		vkDevice, *resources, *rtCache, kShadowMapSize,
-		shadowAtlasColumns(kActiveShadowCascades), kEvssmMipLevels, 5.5f,
-		*shadowSlot, *momentsSlot, offGraphSync);
-}
+// 批 11.6d-2：方向光 EVSSM 帧首段与 light-pass sandwich 已删除（下一批收口第 1 刀）——
+// 矩链现在是图内 `evssm_moments` compute pass 的节点体（evssm_moments_body.cppm），
+// 位置由图的附件/输入依赖表达，不再由 Renderer 在 pass 循环头部插入。
 
 // ── 批 14.5 FSR ────────────────────────────────────────────────────────────────
 // 批 14.5：FSR 的构造（Renderer ctor 调用；抽成方法是为了不把 ctor 的认知复杂度推过红线）。
@@ -293,7 +155,7 @@ void Renderer::initFsr() {
 }
 
 // 只做**渲染网格变化后的重建**。构造不在这里（见 initFsr 的理由）；门关 = 一次指针判空。
-// 位臵仍在 evssmPreFrame 之后、logFirstFrameMemory 之前：重建是懒的，重建出来的资源要进
+// 位置仍在帧首段、logFirstFrameMemory 之前：重建是懒的，重建出来的资源要进
 // first_frame 那笔账才不漏（批 9.5 同一病灶）。
 void Renderer::fsrPreFrame() {
 	auto z = zone("drawFrame.fsrPre");
@@ -459,10 +321,10 @@ void Renderer::fsrTonemapPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan&
 }
 
 // 批 9.5 补：显存账的**懒构造盲区**修补。logStartupBaseline 在帧循环之前打统计，而
-// IzbShadow / EvssmShadow 都是首帧 drawFrame 内懒构造（izbPreFrame / evssmPreFrame）
-// ⟹ startup 那次统计系统性漏掉这两个模块的全部资源（实测：开/关 shadow_evssm 的
-// vma[startup] 逐字节相同）。此处在两个 preFrame 之后补打一次，让显存账真的含它们。
-// 一次性；抽成方法而非内联 if 是为了不把 drawFrame 的认知复杂度推过 15 红线。
+// IzbShadow 自下一批收口第 2 刀起归 IzbService：仍首帧 drawFrame 内懒构造（izbPreFrame）
+// ⟹ startup 那次统计系统性漏掉这个模块的全部资源。此处在 preFrame 之后补打一次，让
+// 显存账真的含它们。一次性；抽成方法而非内联 if 是为了不把 drawFrame 的认知复杂度推过
+// 15 红线。（EVSSM 矩链自下一批收口第 1 刀起在装配期随节点体构造，已进 startup 账。）
 void Renderer::logFirstFrameMemory() {
 	if (memStatsLogged)
 		return;
@@ -555,114 +417,9 @@ void Renderer::recordTlasUpdate(vk::raii::CommandBuffer& cmd, const FrameDrawLis
 	profilerAddCommands(7);
 }
 
-// 批 11.6d-2：EVSSM sandwich（与 izbLightPassPre 同位；门空早退 = 零命令）。
-void Renderer::evssmLightPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass) {
-	if (!evssmShadow || pass.kind != RgPassKind::drawLight || pass.state != "light")
-		return;
-	offGraphEnter(kWorkEvssmMoments);  // 批次 B1：位置契约申报（同 izbLightPassPre 挂点）
-	evssmShadow->recordFrame(cmd);
-}
+// 批 11.6d-2：方向光 EVSSM light-pass sandwich 已删除（下一批收口第 1 刀）——矩链是图内
+// `evssm_moments` compute pass 的节点体（evssm_moments_body.cppm），不再挂在 light pass 头部。
 
-// IZB mask pass（批 11.3-1d 后半）：beginRendering(G×G 零附件) + izb_mask 动态态
-// （OVERESTIMATE/双面/无深度）+ shadow0 段逐 draw 重放——管线条目按 vertexSlot
-// 换 izb_mask 形态，push = ShadowDrawArgs 8B 原样 + gridDim 4B（render_list 零改动）。
-// izb dump 帧判据（声明处写了"为什么只准有一处"：它同时是**行为**的开关与**护栏**的门位）。
-bool Renderer::izbDumpDue() const {
-	const uint32_t from = shadowConfig().izbDumpFrame;
-	return from != 0 && izbFrameNo >= from && (izbFrameNo - from) % 30 == 0;
-}
-
-/**
- * 定义见 vkrenderer.cppm 的声明（`replayIzbMaskSegment` 的循环体，拆出 = 认知复杂度红线）。
- *
- * 口径（旧形态唯一正确解）：push 前 8B 原样 = `ShadowDrawArgs`(objectIndex, cascadeIndex)，
- * 追加 4B gridDim；管线按源条目的 `slotVertex` 换成 izb_mask 形态；task 数沿用源 draw 的
- * `groupCount`（旧 mesh 管线的 groupCount = ceil(tri / kTrianglesPerGroup)，与 mask 管线同契约）。
- * ⚠ **MASK cutout 的 draw 在这里会退化成实心**（2026-11-01）：mask 条目只按 vertexSlot 反查，
- * 拿不到 baseColor 贴图，也就不做 alpha-test ⟹ IZB 的硬影 mask 对树叶卡片仍是整片。不是本刀
- * 引入（mask pass 从来就没有 alpha-test），出厂 `izb.on=false`；真要用 IZB 时这条与它的另两条
- * 结构性缺陷一起处置（docs/shadow_routes_plan.md §7）。
- * @return true = 画了一条；false = 不是旧形态（12B 簇 draw）或 mask 条目未建（门关）
- */
-/**
- * 定义见 vkrenderer.cppm 的声明。
- *
- * 2026-11-01：c0 改用簇路径后，shadow0 段里出现 **12B push 的簇 draw**。本重放只认旧形态
- * （8B push + 按 vertexSlot 换 mask 条目 + groupCount = ceil(tri/kTrianglesPerGroup) 的口径）
- * ⟹ 12B 那条喂进去 = 用错的 group 数重放错的几何，而画面可能只表现为"IZB 遮得少了"（静默）。
- * 故跳过并**出声一次**：IZB 出厂 off，且这条路径本来就不覆盖簇段（两条结构性缺陷 →
- * docs/shadow_routes_plan.md §7）。
- */
-void Renderer::warnIzbClusterSegmentOnce(const DrawCall& call) {
-	if (izbClusterSegWarned || call.pushData.empty() || call.pushData.size() == sizeof(ShadowDrawArgs))
-		return;
-	izbClusterSegWarned = true;
-	if (auto* lg = RLLogger::getInstance())
-		lg->warn("izb: shadow0 段含簇 draw（12B push）——IZB mask 重放只覆盖旧形态，"
-			"这些投影体不进 mask（非静默：本条只打一次）");
-}
-
-bool Renderer::replayOneIzbMaskDraw(vk::raii::CommandBuffer& cmd, const DrawCall& call,
-	uint32_t gridDim) {
-	if (call.pushData.size() < sizeof(ShadowDrawArgs))
-		return false;  // 契约破裂防御（同 replayClonedPass 的越界跳策略）
-	if (call.pushData.size() != sizeof(ShadowDrawArgs))
-		return false;  // 12B 簇 draw：调用方出声（见 replayIzbMaskSegment 的注释）
-	const auto maskIdx = registry.izbMaskEntryFor(registry.entry(call.pipeline).bindings.slotVertex);
-	if (!maskIdx)
-		return false;  // 门关（条目未建）
-	const auto& entry = registry.entry(*maskIdx);
-	std::array<std::byte, 12> push{};
-	std::ranges::copy_n(call.pushData.begin(), 8, push.begin());
-	*reinterpret_cast<uint32_t*>(push.data() + 8) = gridDim;
-	cmd.pushDataEXT(vk::PushDataInfoEXT(entry.pushDataSet,
-		vk::HostAddressRangeConstEXT(push.data(), push.size())));
-	entry.pipeline.bindShaders(cmd);
-	cmd.drawMeshTasksEXT(call.groupCount, 1, 1);
-	return true;
-}
-
-void Renderer::replayIzbMaskSegment(vk::raii::CommandBuffer& cmd, const FrameDrawList& list) {
-	const auto seg = segmentSpan(shadowDrawSource(0), list);
-	if (seg.empty()) {
-		// 债-32：段空**不再需要**走 mask pass——mask 的每帧清零已搬到 `IzbShadow::recordFrame`
-		// 第 ⑧ 步（`izbLightPassPre` 每帧无条件先调它，再调本函数），所以这里早退不会让
-		// light.frag 读到未初始化显存：mask 此刻恒为全 0 = 「无遮挡」，与 shadow.lua 的
-		// `mode = "none"` 本应给出的画面一致（清零留在 beginMaskPass 之内时，这条早退 = 整帧不写
-		// mask = 真 UB，本机此前逐位相同纯属新页读零的侥幸）。组合本身无意义由 gate_lint 启动期
-		// error 喊（判据 = `izb.on × mode == "none"`，N6b 起两键同在 shadow.lua）。
-		if (!izbMaskSegmentWarned) {
-			izbMaskSegmentWarned = true;
-			if (auto* lg = RLLogger::getInstance())
-				lg->warn("izb: shadow0 段为空（shadow.mode = \"none\" 或无投影体）→ 本帧 mask 无内容 = 无遮挡");
-		}
-		return;
-	}
-	const uint32_t gridDim = izbShadow->getGridDim();
-	izbShadow->beginMaskPass(cmd);
-	const vk::Rect2D gridRect{{0, 0}, {gridDim, gridDim}};
-	RGL::applyDynamicState(cmd, gridRect, stateKit.stateFor("izb_mask"),
-		stateKit.depthClipDynamicEnabled(), 0);
-	// 保守光栅（EDS3 动态位）：**只在 mask pass 内 set、出 pass 立即复原 DISABLED**
-	// ——不在 applyDynamicState 里给所有 pass 写（RADV 显式 DISABLED ≠ 从不 set，
-	// 会污染 shadow 光栅红线，2026-10-02 复盘）；能力缺失 = 永不 set = 逐位不变
-	const bool conservative = stateKit.conservativeDynamicEnabled()
-		&& stateKit.stateFor("izb_mask").conservative;
-	if (conservative)
-		cmd.setConservativeRasterizationModeEXT(vk::ConservativeRasterizationModeEXT::eOverestimate);
-	uint32_t maskDraws = 0;  // 批 9.5：本段 draw 数（循环外一次性入账，热循环只多一次自增）
-	for (const auto& call : seg)
-		if (replayOneIzbMaskDraw(cmd, call, gridDim))
-			++maskDraws;
-		else
-			warnIzbClusterSegmentOnce(call);
-	profilerAddDraws(maskDraws);  // 批 9.5：IZB mask 重放段（= shadow0 全量重放的 draw 数）
-	// OVERESTIMATE 复原必须在 mask pass 内（动态态命令不可出 renderpass；light/tonemap
-	// 继承 DISABLED = 与默认等值，实测该路径无红线扰动）
-	if (conservative)
-		cmd.setConservativeRasterizationModeEXT(vk::ConservativeRasterizationModeEXT::eDisabled);
-	izbShadow->endMaskPass(cmd);
-}
 
 // offscreen attachment RT 幂等 ensure（批次 4；extent 随 resize 重建含 waitIdle，录制期调用安全；format 经词表解析，"inherit"=swapchain 格式、具名=显式 RT）。出参 offscreenRt 按 slot 填（非 offscreen 槽留 null）。
 // B2-4③′ 债-124：extent 漂移改走**退役窗口**（retire → due 帧销毁 + 还槽），不再依赖
@@ -711,6 +468,11 @@ std::expected<void, Error> Renderer::ensureOffscreenAttachments(vk::Extent2D ext
 			// AS 同理不占 RT 缓存（RtAssembly 持有），且它只会以 asRead 被引用 ⟹ 同样结构性
 			// 不进任何 image barrier 计划。
 			case RgAttachmentKind::accelerationStructure:
+			// externalImage 的资源归模块（EVSSM 矩图由 EvssmShadow 在 RT 缓存里 ensure），
+			// 布局也归模块且恒定 ⟹ 执行器既不 ensure 也不追踪它的布局。它不进
+			// `attachmentLayouts` 的任何计划（graphPlansImageLayout == false），这里 continue
+			// 的安全性同样来自那条不变式而不是"记得写 continue"。
+			case RgAttachmentKind::externalImage:
 				continue;
 		}
 		const auto fmt = RGL::resolveRgFormat(att.format, swapchain->getFormat().format);

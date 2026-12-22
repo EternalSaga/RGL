@@ -79,9 +79,9 @@
 //
 // 本文件是 GPU 侧代码，`just test` 那层（零设备）**跑不到** ⟹ 它没有单元测试。
 // 替代判据三条，逐条都是实机跑的：
-//  ① 门开/门关**截图差分**：亮圈必须变暗。亮圈的**位置不是猜的**——把 `shadowParams.x/.y`
-//     （= `kShadowDepthBiasWorld` 换算值与 `kShadowNormalOffsetScale`）同时归零跑一张，与出厂图
-//     差分，**变暗处就是那条缝**（偏置把比较点推开多远，缝就有多宽）。量具
+//  ① 门开/门关**截图差分**：亮圈必须变暗。亮圈的**位置不是猜的**——把 `depthBias`
+//     （= `kShadowDepthBiasWorld` 逐级换算值）与 `shadowParams.x`（= `kShadowNormalOffsetScale`）
+//     同时归零跑一张，与出厂图差分，**变暗处就是那条缝**（偏置把比较点推开多远，缝就有多宽）。量具
 //     `build/rgl/contact_ring_probe.py`，读数 → docs/contact_shadow_plan.md §验收。
 //     ⚠ 裁片坐标必须是**量出来的**：坐标一猜，「没效果」与「没压到位置」在差分里长得一模一样
 //     （本刀第一版就栽在这里，两枚裁片 0 差异像素被读成了「pass 没生效」）。

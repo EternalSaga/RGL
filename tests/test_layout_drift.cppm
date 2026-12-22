@@ -7,9 +7,10 @@ module;
  * test_layout_drift —— 图外布局对账护栏的**判定 + 值可读化**（rgl/utils.cppm，rlgfx）
  *
  * 被测 = `RGL::layoutDrift(what, expected, actual)`：布局一致 → `nullopt`；不一致 →
- * 含对象名与两个布局数值的可读消息。它是两处护栏（`izbLightPassPre` 的深度附件、
- * `fsrTonemapPassPre` 的色输入/深度）共用的**唯一有对错的部分**；日志发射与后果说明
- * 刻意留在调用方（两处诊断语义不同）。
+ * 含对象名与两个布局数值的可读消息。它曾是两处护栏（IZB 的深度 sandwich、
+ * `fsrTonemapPassPre` 的色输入/深度）共用的**唯一有对错的部分**；IZB 自下一批收口第 2 刀起
+ * 收进图（深度布局归图），生产调用点只剩 FSR。日志发射与后果说明刻意留在调用方。
+ * 用例里的 "izb: 深度附件" 保留为**任意对象名样例**（被测函数不认调用者）。
  *
  * ## 为什么值得一条毫秒级单测
  *
@@ -36,12 +37,13 @@ module;
  * ## 覆盖面边界（**本测试管什么、不管什么**——项目纪律：一条会被误读成"护栏已验证"的
  * 测试比没有更贵，所以宁可写明）
  *  - **管**：给定三个入参，判定的对错 + 消息里对象名与两个布局数值的在场性。
- *  - **不管**：① **调用点还在不在**——有人把 `izbLightPassPre` / `fsrTonemapPassPre` 里
+ *  - **不管**：① **调用点还在不在**——有人把 `fsrTonemapPassPre` 里
  *    对 `layoutDrift` 的调用删掉，本测试**照样全绿**；② 传进去的 `expected` / `actual`
  *    是不是**真值**（调用点读错追踪表槽、或 `fsrInputLayout()` 与向 vendor 申报的 state
  *    成对漂移），本测试看不见；③ 日志是否真的落盘、级别对不对；④ 布局漂移本身会不会
- *    造成画面错误。①② 的验证手段 = **进程级护栏变异**（故意把 IZB 还原 barrier 的 `to`
- *    改坏 → `just smoke` 必须 FAIL 且消息语义不变，批 14.4b 步 2 实测过），不在本文件。
+ *    造成画面错误。①② 的验证手段 = **进程级护栏变异**（故意把还原 barrier 的 `to`
+ *    改坏 → `just smoke` 必须 FAIL 且消息语义不变，批 14.4b 步 2 在 IZB 上实测过），
+ *    不在本文件。
  */
 export module test_layout_drift;
 

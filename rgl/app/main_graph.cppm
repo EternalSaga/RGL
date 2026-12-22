@@ -35,6 +35,7 @@ import shadow_config;             // shadowConfig()（装配期唯一读全局�
 import diagnostics;               // diagnostics().picking（进程级注入）
 import gate_lint;  // 门组合自检（runGateLint，早图阶段的一部分）
 import vk_device;  // DeviceContext（门组合自检的能力事实）
+import izb_service;  // registerIzbGraphAttachments（IZB buffer 附件的唯一登记口径）
 import rllogger;
 
 namespace RGL {
@@ -71,13 +72,19 @@ std::runtime_error featureRefused(std::string_view requested, const RgRefusal& r
  *    previous ring 只在 `rtgi.dynamic_tlas` 时分配，但**名字注册与 ring 是否已建无关**。
  *  - DI 灯 buffer：owner = `Resources`，字节数取 `diLightBufferBytes()`（与门无关；门关时
  *    这个注册无人引用，无害）。
+ *  - IZB 的 head/nodes/mask：owner = `IzbService`，字节数公式在 `izb_shadow` 接口。首编译
+ *    之前必须已注册（`shadow.izb` 的 plan 会把它们声明成图附件）；resize 后由服务同名
+ *    替换。门关时无人引用，无害。
  * 注册表进程级、幂等 ⟹ 运行期编辑器重编译吃同一份。
+ * @param lightCapacity 前向灯容量（DI 灯 buffer 字节数）
+ * @param renderExtent  渲染网格（IZB nodes/mask 字节数；extent 漂移由 IzbService 重注册）
  */
-void registerGraphResourceNames(uint32_t lightCapacity) {
+void registerGraphResourceNames(uint32_t lightCapacity, vk::Extent2D renderExtent) {
 	registerAccelerationStructure(kSceneTlasResourceName);
 	registerAccelerationStructure(kSceneTlasPrevResourceName);
 	registerBufferAttachment(kDiLightBufferResourceName,
 		[lightCapacity] { return diLightBufferBytesFor(lightCapacity); });
+	registerIzbGraphAttachments(renderExtent, shadowConfig().izbGrid);
 }
 
 /**
@@ -120,12 +127,13 @@ void runGateLint(const RuntimeConfig& runtime, const DeviceContext& device,
  * @param capability 设备/装配能力快照
  * @param device 设备上下文（门组合自检的事实来源）
  * @param assets 已上传资产（P2b：透射自动激活判据来自它）
+ * @param renderExtent 渲染网格（IZB buffer 附件启动期登记；resize 后由 IzbService 重注册）
  * @return 早图产物；任何图错误 = 抛 std::runtime_error（语义同 compileGraphOrThrow）
  */
 CompiledGraphResult compileEarlyGraph(const RuntimeConfig& runtime,
 	const RgCapability& capability, DeviceContext& device, const UploadedAssets& assets,
-	uint32_t lightCapacity) {
-	registerGraphResourceNames(lightCapacity);
+	uint32_t lightCapacity, vk::Extent2D renderExtent) {
+	registerGraphResourceNames(lightCapacity, renderExtent);
 	// W2b：水面 plan 走 Lua。门关 = provider 为空（不读脚本）；门开但脚本装载失败 =
 	// 拒启动，不回落 C++（一个特性只能有一个 plan owner）。
 	auto planProvider = loadWaterPlanProviderOrThrow(runtime);

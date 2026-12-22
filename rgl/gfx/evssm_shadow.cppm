@@ -8,6 +8,7 @@ import vk_device;
 import vk_resources;
 import render_target_cache;  // 矩图托管：RT 缓存规格入口（多 mip + 多描述符 + 预发号）
 import offgraph_sync;  // 批次 B1b：图外同步发射账（barrier 由边表物化，本模块不写 mask）
+import pass_vocabulary;  // kEvssmMomentsAttachment（图附件名 = RT 缓存 key，单一来源）
 
 namespace RGL {
 
@@ -15,26 +16,27 @@ namespace RGL {
  *  scene data shadowEvssm.w 由 render_list 从本常量导出——禁双源写死 7）。 */
 export inline constexpr uint32_t kEvssmMipLevels = 8;
 
-/** 矩图在 RT 缓存里的 attachment 名（缓存 key）。不与编译图附件名相撞——矩图**不进图**
- *  （全程 GENERAL、从不参与 dynamic rendering），只借缓存托管图与描述符。 */
-export inline constexpr std::string_view kEvssmMomentsName = "evssm_moments";
+/** 矩图在 RT 缓存里的 attachment 名（缓存 key）。与图附件名**同一枚常量**
+ *  （`pass_vocabulary::kEvssmMomentsAttachment`）：矩图是 `RgAttachmentKind::externalImage`
+ *  ——图只表达逻辑依赖，资源与布局归本模块 ⟹ 两个名字一旦分家，图边指 A 而缓存里是 B，
+ *  没有任何机器判据会红（图根本不解析这个资源）。 */
+export inline constexpr std::string_view kEvssmMomentsName = kEvssmMomentsAttachment;
 
 /**
  * EVSSM 软阴影的矩图数据层（批 11.6d；docs/evssm_plan.md §4.1 C 方案）。
  *
- * 图外 compute（IzbShadow 同族编舞，render_graph 无 compute kind）：
+ * 矩链（IzbShadow 同族编舞，但自下一批收口第 1 刀起**录在渲染图内**的 compute pass 里）：
  * 阴影图集 D32（PCF 同槽只读）→ RGBA16F 矩图 mip0（Filament 矩组
  * z=exp(c·(2d−1))）→ 7 级 per-tile box 降采样链（免 sampler2DArray 的对齐论证
- * = 11.6b）。shadow pass / graph **零改动**。
+ * = 11.6b）。图只做位置/逻辑依赖（`evssm_moments` 外部图像附件 + compute 节点体），
+ * 布局与 barrier 仍归本模块（全程 GENERAL、零 layout 转移）。
  *
  * 矩图资源形态（RT 缓存托管，本模块**不持有任何 GPU 资源**）：图 / 视图 / 描述符 /
  * heap 槽全在 RenderTargetCache 侧，本模块只在构造期把形态申报成一份 RtAttachmentSpec
  * （多 mip + 自定义 usage + 每 mip 一个 storage 描述符 + 一个全 mip 采样描述符）。
- * 模块侧原先的私有 `VmaImage` + 自领 8 个 Runtime 段 storage 槽 + 自持 view create
- * info 已删——那是"每个图外 pass 各持一套私有资源"的形态。
  *
- * 生命周期 = Renderer 在 shadow.lua 的 mode="evssm" 时构造；
- * **门关 = 本对象根本不被构造**（逐位旁路红线，同 izb_shadow）⟹ 矩图（2048²×8 mip
+ * 生命周期 = 矩链 compute 节点体（`EvssmMomentsBody`）在装配期持有并构造本对象；
+ * **门关 = 节点体根本不登记**（逐位旁路红线，同 izb_shadow）⟹ 矩图（2048²×8 mip
  * RGBA16F）也只在门开时存在。
  *
  * 布局策略：矩图全程 GENERAL（探针 /tmp/opencode/evssm_probe 已证 RADV 可行），
@@ -69,13 +71,14 @@ export class EvssmShadow {
 		float exponent, uint32_t shadowMapSlot, uint32_t momentsSampleSlot, OffGraphSync& sync);
 
 	/**
-	 * 图外 sandwich（录在 light pass 迭代顶部、izb sandwich 同款位置）：
-	 * 边 `evssm_depth_to_compute`（graphics→compute，覆盖阴影图 depth-write→本 pass read）
+	 * 矩链录制（由 `EvssmMomentsBody` 在渲染图的 `evssm_moments` compute pass 内调用）：
+	 * 边 `evssm_depth_to_compute`（graphics→compute；阴影图的布局转换已由图按 shadow_map
+	 * 的 sampleRead 输入发出，本边保留为模块侧的保守执行序）
 	 * → moments dispatch → 逐级 downsample（级间边 `evssm_moments_chain`，compute→compute）
 	 * → 收尾边 `evssm_moments_to_light`（compute→fragment，light pass 采样前）。
 	 * 🔴 三条边的 stage/access **不在本模块写**——由 `offgraph_sync` 的 usage 词表物化，
 	 * 本模块只负责"在哪发"（批次 B1b → `docs/compute_调研.md` §7.2）。
-	 * @param cmd pass 循环所在命令缓冲（heap 已绑定）
+	 * @param cmd 节点体的命令缓冲（heap 已绑定）
 	 */
 	void recordFrame(vk::raii::CommandBuffer& cmd);
 

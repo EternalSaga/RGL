@@ -160,6 +160,7 @@ export struct RgBarrierLedgerSummary {
 	uint32_t bufferEdgeCovered = 0;    ///< 其中由附件↔边 表覆盖的数（双声明判据见对账函数）
 	uint32_t asAttachments = 0;        ///< kind=accelerationStructure 的附件数
 	uint32_t asReaders = 0;            ///< asRead 输入边总数
+	uint32_t externalImageAttachments = 0;  ///< kind=externalImage 的附件数（模块自有持久图；图对它零 barrier 产物）
 	uint32_t offGraphWrites = 0;       ///< 图外工作项申报的写资源总数
 	uint32_t offGraphWriteCovered = 0; ///< 其中有账本行的数
 };

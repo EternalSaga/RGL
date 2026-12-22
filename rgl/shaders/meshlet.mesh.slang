@@ -101,7 +101,7 @@ float2 uvOfLocal(uint localIdx, uint remapOffset)
     return asfloat(meshletVertexPool.Load2(vb + 24u));
 }
 
-// 逐三角 UV Jacobian 手性（loader gltf_loader_impl.cppm::uvTriangleHandedness 同式：
+// 逐三角 UV Jacobian 手性（C++ 侧 uv_handedness.cppm::uvTriangleHandedness 同式：
 // det = s1x·s2y − s2x·s1y，det < 0 → −1，否则 +1——含 det==0 与 NaN，比较恒假落 +1）。
 // meshlet_hand 的 CPU 参考实现与本式逐字符对照；真产物锚 = 2,322,319 负 / 82.00%。
 float uvTriangleHandedness(float2 u0, float2 u1, float2 u2)

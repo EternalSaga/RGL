@@ -801,6 +801,73 @@ TEST_CASE("D1b DI 形状 golden：planRtgiDi 落图（dynamic_tlas × 起点 bas
 			checkDiPlanShape(previousTlas, afterTrace);
 }
 
+TEST_CASE("planRtgiDi：点光矩链在 light 之前时给 rtgi_di_final 补 sampleRead 边（无矩图/次序不对不补）") {
+	// 下一批收口第 3 刀：POINT_SHADOW_POLICY 变体的 rtgi_di_final 也采 binding 15。
+	// 期望值出处 = 那条真实访问本身；本用例只钉「图里声明了它」与「前置不成立时不声明」。
+	const auto hasMomentsRead = [](const RgPassDesc& pass) {
+		return std::ranges::any_of(pass.inputs, [](const RgPassAttachment& in) {
+			return in.attachment == kPointEvssmMomentsAttachment
+				&& in.usage == RgUsage::sampleRead;
+		});
+	};
+	const auto lightIt = [](RgGraphDesc& d) {
+		return std::ranges::find_if(d.passes,
+			[](const RgPassDesc& p) { return p.name == "light"; });
+	};
+	// 正例：矩链 pass 在 light 之前。
+	{
+		RgGraphDesc d = baseGraph();
+		auto it = lightIt(d);
+		REQUIRE(it != d.passes.end());
+		d.attachments.push_back(RgAttachmentDesc{
+			.name = std::string{kPointEvssmMomentsAttachment},
+			.kind = RgAttachmentKind::externalImage});
+		d.passes.insert(it, RgPassDesc{.name = std::string{kPointEvssmMomentsState},
+			.kind = RgPassKind::compute, .state = std::string{kPointEvssmMomentsState}});
+		const auto plan = planRtgiDi(d, RgPlanInput{});
+		REQUIRE_FALSE(plan.refusal.refused());
+		RgGraphDesc applied = d;
+		REQUIRE_FALSE(applyFeaturePlan(applied, plan).refused());
+		const auto finalIt = std::ranges::find_if(applied.passes, [](const RgPassDesc& p) {
+			return p.name == kRtgiDiFinalPassName;
+		});
+		REQUIRE(finalIt != applied.passes.end());
+		CHECK(hasMomentsRead(*finalIt));
+	}
+	// 反例 1：没有矩图附件（rt/rt_ssp 档的图）。
+	{
+		const auto plan = planRtgiDi(baseGraph(), RgPlanInput{});
+		REQUIRE_FALSE(plan.refusal.refused());
+		RgGraphDesc applied = baseGraph();
+		REQUIRE_FALSE(applyFeaturePlan(applied, plan).refused());
+		const auto finalIt = std::ranges::find_if(applied.passes, [](const RgPassDesc& p) {
+			return p.name == kRtgiDiFinalPassName;
+		});
+		REQUIRE(finalIt != applied.passes.end());
+		CHECK_FALSE(hasMomentsRead(*finalIt));
+	}
+	// 反例 2：矩链 pass 在 light 之后（自定义图错序）⟹ 不把一条非法读声明成合法。
+	{
+		RgGraphDesc d = baseGraph();
+		auto it = lightIt(d);
+		REQUIRE(it != d.passes.end());
+		d.attachments.push_back(RgAttachmentDesc{
+			.name = std::string{kPointEvssmMomentsAttachment},
+			.kind = RgAttachmentKind::externalImage});
+		d.passes.insert(it + 1, RgPassDesc{.name = std::string{kPointEvssmMomentsState},
+			.kind = RgPassKind::compute, .state = std::string{kPointEvssmMomentsState}});
+		const auto plan = planRtgiDi(d, RgPlanInput{});
+		REQUIRE_FALSE(plan.refusal.refused());
+		RgGraphDesc applied = d;
+		REQUIRE_FALSE(applyFeaturePlan(applied, plan).refused());
+		const auto finalIt = std::ranges::find_if(applied.passes, [](const RgPassDesc& p) {
+			return p.name == kRtgiDiFinalPassName;
+		});
+		REQUIRE(finalIt != applied.passes.end());
+		CHECK_FALSE(hasMomentsRead(*finalIt));
+	}
+}
+
 TEST_CASE("D1b DI 重放：已落图的 AS / 灯 buffer / 消费者边不再产 op") {
 	const auto base = baseGraph();
 	std::vector<std::string> gates{"rtgi.dynamic_tlas"};

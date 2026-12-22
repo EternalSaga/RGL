@@ -234,7 +234,10 @@ std::expected<std::vector<RgAttachmentDesc>, Error> readAttachments(const LuaTab
 					// buffer 档：不持资源的名字申报（资源归模块申请），见 render_graph.cppm 契约注释
 					{"buffer", RgAttachmentKind::buffer},
 					// AS 档（§P3a1）：名字由 AS 注册表校验，资源归 RtAssembly。
-					{"accelerationStructure", RgAttachmentKind::accelerationStructure}},
+					{"accelerationStructure", RgAttachmentKind::accelerationStructure},
+					// 模块自有持久图像（下一批渲染图收口第 1 刀）：图只做逻辑依赖/位置排序，
+					// 资源与布局归模块。名字不是"跳过校验"的通行证。
+					{"externalImage", RgAttachmentKind::externalImage}},
 				"attachment kind", path);
 			if (!kindResult)
 				return std::unexpected(std::move(kindResult).error());
@@ -281,7 +284,7 @@ std::expected<void, Error> readComputeBlock(const LuaTable& item, RgPassDesc& pa
 }
 
 /**
- * 解析单条 pass 条目（name 必填；kind 词表 draw/blit/drawLight/compute；state/draws 直取
+ * 解析单条 pass 条目（name 必填；kind 词表 draw/blit/drawLight/compute/graphics；state/draws 直取
  * 字符串；compute 档另有 workgroup/size_from（readComputeBlock）；outputs/inputs 经
  * readRoleList；错误消息逐字保持拆分前内联文案）。
  * @param item 条目表
@@ -304,7 +307,9 @@ std::expected<RgPassDesc, Error> readPass(const LuaTable& item, std::string_view
 				{"draw", RgPassKind::drawMesh}, {"blit", RgPassKind::blit},
 				{"drawLight", RgPassKind::drawLight},
 				// compute 档（第一刀）：图定节点位置、节点体 = ComputeRegistry 按 state 名取
-				{"compute", RgPassKind::compute}},
+				{"compute", RgPassKind::compute},
+				// graphics 档（下一批收口第 2 刀）：节点体 = GraphicsRegistry 的完整渲染录制
+				{"graphics", RgPassKind::graphics}},
 			"pass kind", path);
 		if (!kindResult)
 			return std::unexpected(std::move(kindResult).error());
@@ -330,7 +335,7 @@ std::expected<RgPassDesc, Error> readPass(const LuaTable& item, std::string_view
 }
 
 /**
- * 解析顶层 passes 数组（name 必填；kind 词表 draw/blit/drawLight/compute；state/draws 直取
+ * 解析顶层 passes 数组（name 必填；kind 词表 draw/blit/drawLight/compute/graphics；state/draws 直取
  * 字符串；outputs/inputs 经 readRoleList；逐条目调 readPass）。
  * @param root 配置根表（passes 缺失/非表 = 空列表，透传给 compile 报"no passes"）
  * @param path 配置路径（错误信息用）

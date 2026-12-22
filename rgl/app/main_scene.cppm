@@ -50,7 +50,14 @@ import rtgi_realtime;  // 共享去噪尾节点体：RtgiAtrous / RtgiUpsample
 import rtgi_restir;    // ReSTIR GI 生产段（门 `rtgi.realtime`）：RtgiRestirInit / Temporal /
                        // Spatial / Resolve
 import compute_registry;  // 同上：ComputeRegistry（节点体的登记处）
+import graphics_registry;  // 下一批收口第 2 刀：GraphicsRegistry（graphics 节点体的登记处）
+import izb_service;        // 同上：IZB 数据层生命周期（节点体与 Renderer 共享）
+import izb_pass_bodies;    // 同上：IZB 的 create（compute）/ mask（graphics）两个节点体
+import point_evssm_shadow;  // 下一批收口第 3 刀：点光 EVSSM 数据层（两个节点体共享）
+import point_evssm_bodies;  // 同上：point EVSSM 的 face（graphics）/ 矩链（compute）节点体
 import meshlet_cull_body;  // S4b-3b：图首 meshlet_cull 的 bodyOwned 节点体
+import evssm_moments_body;  // 下一批收口第 1 刀：方向光 EVSSM 矩链的 bodyOwned 节点体
+import evssm_shadow;       // 同上：kEvssmMipLevels（矩链级数）与 kEvssmMomentsName
 import water_pass;         // 水面 v0：屏幕空间 compute 节点体（门 water.enabled）
 import bloom_pass;         // HDR bloom：四段 compute 节点体（门 bloom.enabled）
 import transmission_pass;  // P2b：透射背景色副本 compute 节点体（图事实 transmissionDecorated）
@@ -671,6 +678,138 @@ void registerWaterPass(ComputeRegistry& registry, DeviceContext& device, Resourc
 		hdrSlots.waterInput, taaDecorated, renderExtent, true), std::string{kWaterState});
 }
 
+/**
+ * EVSSM 矩链节点体的登记（下一批渲染图收口第 1 刀）。
+ *
+ * 判据 = **图事实**「终图里有 `evssm_moments` compute pass」（与 Renderer 帧末同步门同一个
+ * 表达式），不是配置意图：plan 只在 `shadow.evssm` 生效时插它，两者今天等价，但吃图形态把
+ * 「暂时等价」变成结构上不可能不等价（同 `waterDecorated` 那条纪律）。
+ * 门关 = 不构造节点体 ⟹ 不构造 EvssmShadow ⟹ 零分配零命令，逐位红线不变。
+ * @param registry      compute 条注册表（条目名 = kEvssmMomentsState）
+ * @param graph         终图编译产物（pass 是判据）
+ */
+void registerEvssmMoments(ComputeRegistry& registry, DeviceContext& device, Resources& resources,
+	RenderTargetCache& rtCache, OffGraphSync& sync, const CompiledRenderGraph& graph) {
+	if (!graphHasPassState(graph.passes, RgPassKind::compute, kEvssmMomentsState))
+		return;
+	// 两枚槽都是启动期资源：阴影图槽由 C1 无条件 ensure（这里幂等重取），矩图采样槽由
+	// Resources 预发号（binding 15 已烘同号）。取不到 = 装配错，当场抛。
+	const uint32_t shadowSlot = orThrow(
+		ensureShadowMapSlot(rtCache, kShadowMapSize), "EVSSM 阴影图槽领取失败");
+	const uint32_t momentsSlot = orThrow(
+		resources.ensureEvssmSampleSlot(), "EVSSM 矩图采样槽发号失败");
+	registry.add(std::make_unique<EvssmMomentsBody>(device, resources, rtCache, sync,
+		kShadowMapSize, shadowAtlasColumns(kActiveShadowCascades), kEvssmMipLevels,
+		kEvssmExponent, shadowSlot, momentsSlot), std::string{kEvssmMomentsState});
+}
+
+/**
+ * IZB 两个图内节点体的登记（下一批收口第 2 刀）。
+ *
+ * 判据 = **图事实**（终图里有 `izb_create` / `izb_mask` pass），与 Renderer 帧首门同一个
+ * 表达式：plan 只在 `shadow.izb` 生效时插它们，但吃图形态把「暂时等价」变成结构上不可能
+ * 不等价。门关 = 不登记节点体 ⟹ 不构造任何东西（IzbShadow 仍由帧首懒构造）。
+ * @param computeRegistry  compute 条注册表（条目名 = kIzbCreateState）
+ * @param graphicsRegistry graphics 条注册表（条目名 = kIzbMaskState）
+ * @param izbService       IZB 数据层生命周期（两个节点体共享）
+ * @param pipelines        管线表（mask 重放按 vertex slot 反查条目）
+ * @param graph            终图编译产物（pass 是判据）
+ */
+void registerIzbPasses(ComputeRegistry& computeRegistry, GraphicsRegistry& graphicsRegistry,
+	IzbService& izbService, ShaderRegistry& pipelines, const CompiledRenderGraph& graph) {
+	if (graphHasPassState(graph.passes, RgPassKind::compute, kIzbCreateState))
+		computeRegistry.add(std::make_unique<IzbCreateBody>(izbService),
+			std::string{kIzbCreateState});
+	if (graphHasPassState(graph.passes, RgPassKind::graphics, kIzbMaskState))
+		graphicsRegistry.add(std::make_unique<IzbMaskBody>(izbService, pipelines),
+			std::string{kIzbMaskState});
+}
+
+/**
+ * 点光 EVSSM 两枚节点体的登记（下一批收口第 3 刀）。
+ *
+ * 判据 = **图事实**（终图里同时有 `point_evssm_face` graphics pass 与
+ * `point_evssm_moments` compute pass），与帧末同步门同一个表达式。两个节点体共享同一个
+ * `PointEvssmShadow`（shared_ptr：随最后一个节点体析构，注册表先于设备/资源/RT 缓存/同步账
+ * 销毁）。门关/rt/rt_ssp 档 = 图里没有这两条 pass = 不构造 = 零分配零命令（逐位红线）。
+ * @param computeRegistry  compute 条注册表（条目名 = kPointEvssmMomentsState）
+ * @param graphicsRegistry graphics 条注册表（条目名 = kPointEvssmFaceState）
+ * @param sceneData        scene data 服务（binding 74 的子范围槽）
+ * @param pipelines        管线表（face 重放映射）
+ * @param graph            终图编译产物（pass 是判据）
+ */
+void registerPointEvssmPasses(ComputeRegistry& computeRegistry,
+	GraphicsRegistry& graphicsRegistry, DeviceContext& device, Resources& resources,
+	RenderTargetCache& rtCache, SceneDataService& sceneData, OffGraphSync& sync,
+	ShaderRegistry& pipelines, const CompiledRenderGraph& graph) {
+	const bool faceInGraph
+		= graphHasPassState(graph.passes, RgPassKind::graphics, kPointEvssmFaceState);
+	const bool momentsInGraph
+		= graphHasPassState(graph.passes, RgPassKind::compute, kPointEvssmMomentsState);
+	if (!faceInGraph && !momentsInGraph)
+		return;
+	// plan 原子落两枚节点：半截图 = 装配错（不猜缺的那一半，也不静默只建一个）。
+	if (faceInGraph != momentsInGraph)
+		throw std::runtime_error(
+			"point EVSSM: 终图只有 face/moments 之一（plan 应当原子落两枚）——装配错");
+	const uint32_t momentsSlot = orThrow(resources.ensurePointEvssmSampleSlot(),
+		"点光 EVSSM 矩图槽发号失败");
+	const PointShadowPolicy& policy = shadowConfig().pointShadowPolicy;
+	// 两枚节点体共享同一数据层：深度图集 + 矩图 + shader objects 只建一次，
+	// `expectCount` 也只申报一次（构造期，不是录制期）。
+	auto shadow = std::make_shared<PointEvssmShadow>(device, resources, rtCache, sceneData,
+		policy.evssmMaxLights, policy.evssmFaceResolution,
+		static_cast<float>(policy.evssmExponent), momentsSlot, sync);
+	graphicsRegistry.add(std::make_unique<PointEvssmFaceBody>(shadow, pipelines),
+		std::string{kPointEvssmFaceState});
+	computeRegistry.add(std::make_unique<PointEvssmMomentsBody>(std::move(shadow)),
+		std::string{kPointEvssmMomentsState});
+}
+
+/**
+ * 图内节点体的共享件（下一批收口第 2 刀）：graphics 注册表 + IZB 生命周期。
+ * 堆分配 + 裸指针捕获与 computeRegistry 同一条理由（聚合返回时跨 move 地址稳定）；
+ * 声明在 RenderBackEnd 里、先于 Renderer ⟹ 逆序析构时节点体与 Renderer 的引用不悬空。
+ */
+struct NodeBodies {
+	std::unique_ptr<GraphicsRegistry> graphicsRegistry;
+	std::unique_ptr<IzbService> izbService;
+	GraphicsRegistry* graphicsRegistryRaw = nullptr;
+	IzbService* izbServiceRaw = nullptr;
+};
+
+/**
+ * 造图内节点体的共享件（构造零 GPU 资源：IzbShadow 仍由帧首懒构造）。
+ * @param device 设备层 @param resources 资源层 @param renderExtent 渲染网格
+ * @param sync 图外同步发射账（IZB 的 buffer 边由它发）
+ * @return 两个堆对象 + 稳定裸指针
+ */
+NodeBodies makeNodeBodies(DeviceContext& device, Resources& resources,
+	vk::Extent2D renderExtent, OffGraphSync& sync) {
+	NodeBodies bodies;
+	bodies.graphicsRegistry = std::make_unique<GraphicsRegistry>();
+	bodies.graphicsRegistryRaw = bodies.graphicsRegistry.get();
+	bodies.izbService = std::make_unique<IzbService>(device, resources, renderExtent, sync);
+	bodies.izbServiceRaw = bodies.izbService.get();
+	return bodies;
+}
+
+/**
+ * shadow 族的图内节点体一次登记（EVSSM 矩链 + IZB create/mask）。
+ *
+ * 两族都是「图事实成立才构造」：判据在各自 register 函数里（pass 在终图里）。
+ * 抽成一步 = 同一处装配时序与同一份注册表引用，避免调用点各传一长串同型参数。
+ */
+void registerShadowGraphBodies(ComputeRegistry& computeRegistry,
+	GraphicsRegistry& graphicsRegistry, IzbService& izbService, DeviceContext& device,
+	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
+	OffGraphSync& sync, ShaderRegistry& pipelines, const CompiledRenderGraph& graph) {
+	registerEvssmMoments(computeRegistry, device, resources, rtCache, sync, graph);
+	registerIzbPasses(computeRegistry, graphicsRegistry, izbService, pipelines, graph);
+	registerPointEvssmPasses(computeRegistry, graphicsRegistry, device, resources, rtCache,
+		sceneData, sync, pipelines, graph);
+}
+
 /** C3 候选表 + GpuCull + deferred + HDR + DGC + Renderer（装配时序见接口注释）。 */
 RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resources& resources,
 	SceneDataService& sceneData, SamplerLibrary& samplers, Environment& env,
@@ -793,16 +932,23 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 引用，隐式 move 的成员拷贝保留旧绑定（= 本函数栈上旧对象），assembleBackEnd
 	// 返回即悬空，G-buffer 直读路径 record()→slotOfName 解引用悬垂 vector → SIGSEGV
 	// （2026-09-15 勘误）。raw 指针在 unique_ptr 移走前捕获（聚合元素按声明序求值：
-	// cull/dgc/dgcStatic/computeRegistry 先 move、Renderer 后构造，对象本体不换地址）。
-	// struct 内析构逆序 renderer→computeRegistry→dgcStatic→dgc→cull 不变，与拆分前 main 局部变量序一致。
+	// cull/dgc/dgcStatic/sync/computeRegistry 先 move、Renderer 后构造，对象本体不换地址）。
+	// struct 内析构逆序 renderer→computeRegistry→sync→dgcStatic→dgc→cull 不变，与拆分前 main 局部变量序一致。
 	auto* cullRaw = cull.get();
 	auto* dgcRaw = dgc.get();
 	auto* dgcStaticRaw = dgcStatic.get();
 	// compute pass 档第一刀：compute 条注册表（本刀恒空 = 出厂图无 compute pass，核对循环
 	// 恒空转 ⟹ 逐位不变；构造序按成员声明纪律 = Renderer 之前、与 cull 同款堆分配 + 裸
 	// 指针捕获，聚合元素按声明序求值：computeRegistry 先 move、Renderer 后构造）。
+	// 图外同步发射账：所有权在本函数（不在 Renderer），堆分配 + 裸指针捕获与 computeRegistry
+	// 同一条理由（跨 move 地址稳定）。它先于注册表构造：节点体（如 EVSSM 矩链）在构造期就要
+	// 拿它申报应发次数。
+	auto sync = std::make_unique<OffGraphSync>();
+	auto* syncRaw = sync.get();
 	auto computeRegistry = std::make_unique<ComputeRegistry>();
 	auto* computeRegistryRaw = computeRegistry.get();
+	// 图内节点体的共享件（下一批收口第 2 刀）：graphics 注册表 + IZB 生命周期。
+	auto nodeBodies = makeNodeBodies(device, resources, swapchain.getRenderExtent(), *syncRaw);
 	// ── 降噪尾与运动自适应窗的**活值载体**：唯一实例在 makeLiveTuningCarriers 里创建并进
 	// ctx（判据与默认值来源见该 helper）──
 	auto [denoiseLive, restirWindowLive] = makeLiveTuningCarriers(registry, rtgiDenoise,
@@ -818,10 +964,6 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 		rtgiRestirSpatial, rtgiRestirSpatialSamples, rtgiRestirSpatialRadius,
 		rtgiRestirHistory, rtgiDenoiseShape, rtgiDenoiseSplitTail,
 		denoiseLive, restirWindowLive);
-	// 图外同步发射账：所有权在本函数（不在 Renderer），堆分配 + 裸指针捕获与 computeRegistry
-	// 同一条理由（跨 move 地址稳定）。
-	auto sync = std::make_unique<OffGraphSync>();
-	auto* syncRaw = sync.get();
 	// S4b-3b：meshlet_cull 节点体登记（bodyOwned）。服务非空 = 终图里有图首 cull pass（终图
 	// 判据在 main:meshlet_graph 已核对），缺条目 = Renderer 构造期 throw 点名 state。
 	// 服务/发射账的所有权都在本函数之外的装配层（meshletAssembly / 本函数的 unique_ptr），
@@ -851,14 +993,21 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	if (graphResult.transmissionDecorated)
 		computeRegistryRaw->add(std::make_unique<TransmissionCopyPass>(device, resources, rtCache,
 			swapchain.getRenderExtent(), true), std::string{kTransmissionCopyState});
+	// 方向光 EVSSM 矩链（下一批收口第 1 刀）与 IZB（第 2 刀）：图事实判据，门关 = 不登记
+	// 节点体 = 零分配零命令（逐位红线）。
+	registerShadowGraphBodies(*computeRegistryRaw, *nodeBodies.graphicsRegistryRaw,
+		*nodeBodies.izbServiceRaw, device, resources, rtCache, sceneData, *syncRaw, pipelines,
+		graphResult.graph);
 	// §P3a1/P3a2a：AS 资源名注册已上移到 main:impl 的 compileGraphOrThrow 之前（图编译先于本函数，
 	// 而注册是它的拒绝面前提；注册表进程级、幂等）。本函数只消费已注册的名字。
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
 	return RenderBackEnd{std::move(cull), std::move(dgc), std::move(dgcStatic),
-		std::move(computeRegistry), std::move(sync),
+		std::move(sync), std::move(computeRegistry),
+		std::move(nodeBodies.graphicsRegistry), std::move(nodeBodies.izbService),
 		Renderer(device, swapchain, resources, sceneData, env, rtCache, pipelines,
-			*computeRegistryRaw, *syncRaw,
+			*computeRegistryRaw, *nodeBodies.graphicsRegistryRaw,
+			*nodeBodies.izbServiceRaw, *syncRaw,
 			std::move(graphResult.graph), std::move(graphResult.desc), cullRaw, dgcRaw, dgcStaticRaw,
 			// 批 14.5：FSR 生效判据 = 配置键 **且** velocity 真的进了图（FSR 的 motionVectors
 			// 输入就是那张图；装饰失败时本键自动失效。取实际图形态的先例 = AO 施加点）。

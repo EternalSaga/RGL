@@ -686,11 +686,13 @@ bool acceptHistory(inout HistoryCandidate hc, const TemporalSurface cur, uint hi
     uint ageLimit)
 {
     // ① Jacobian（两条失配轴：距离比 / 朝向比，各自的界见 `restir_gi.slang` 那四枚常量）。
-    // 样本 `hc.r.hit.point` 住 RT 空间（TLAS 命中点跨帧冻结）；两个接收面来自 surface 历史
-    // （渲染空间）⟹ 进 Jacobian 前都过 sceneToRtSpace，纯平移不变量两侧同搬一次（债-210）。
+    // 样本 `hc.r.hit.point` 住 RT 空间（TLAS 命中点跨帧冻结）；当前接收面住本帧渲染空间（直接
+    // 过 sceneToRtSpace），历史接收面住**上一帧**渲染空间 ⟹ 先用 prevSceneToScene 搬回本帧
+    // 再进 sceneToRtSpace（债-210 管当前帧平移；债-211 管历史点的原点跨帧差）。
     // ⚠ 重投影（reprojectToHalf）仍吃渲染空间 cur0.pos，两件事互不混。
+    const float3 prevReceiverPos = prevSceneToScene(hc.surface.pos);
     RestirGiJacobian j = restirGiJacobian(sceneToRtSpace(cur.pos),
-        sceneToRtSpace(hc.surface.pos), hc.r.hit.point, hc.r.hit.facing);
+        sceneToRtSpace(prevReceiverPos), hc.r.hit.point, hc.r.hit.facing);
     if (!restirGiKeepJacobian(j))
         return false;
     // ② M 截断 + 变老。窗长 0 ⟹ M 归零 ⟹ `risWeight = t̂·weight·0 = 0` ⟹ 历史**权重**为 0
@@ -847,9 +849,12 @@ TemporalResult temporalResample(uint3 tid)
         //   相机 `normalize(eyePos - hist.pos)`。2026-11-12 之前历史 G-buffer 只有 position/normal，
         //   这一处被迫吃当前材质与当前 viewDir —— 那是"没有上一帧材质"的已知偏离，**已补**。
         //   静态机位下历史面 == 当前面，这一处与旧写法逐位等价（判据 1 覆盖的就是这一档）。
-        const float3 histViewDir = normalize(readSceneEyePos() - hist.pos);
+        // 历史接收面住上一帧渲染空间（债-211）：先搬回本帧渲染空间，视线方向与进 target 前
+        // 的 sceneToRtSpace 才共用同一套空间口径。
+        const float3 histScenePos = prevSceneToScene(hist.pos);
+        const float3 histViewDir = normalize(readSceneEyePos() - histScenePos);
         const float temporalP = restirGiTargetPdf(stream.acc.hit.point, stream.acc.est.incidence,
-            stream.acc.hit.facing, selectedSky, sceneToRtSpace(hist.pos), hist.nrm, histViewDir,
+            stream.acc.hit.facing, selectedSky, sceneToRtSpace(histScenePos), hist.nrm, histViewDir,
             hist.material);
         pi = selectedPrevious ? temporalP : pi;
         piSum += temporalP * float(histM);

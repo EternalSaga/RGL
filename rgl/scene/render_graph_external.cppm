@@ -50,7 +50,7 @@ std::optional<std::string> anchorColorInput(const RgPassDesc& anchor,
 			continue;
 		const auto kind = graph.attachments[it->second].kind;
 		if (kind == RgAttachmentKind::buffer || kind == RgAttachmentKind::accelerationStructure
-			|| isDepthKind(kind))
+			|| kind == RgAttachmentKind::externalImage || isDepthKind(kind))
 			continue;
 		return a.attachment;
 	}
@@ -77,7 +77,8 @@ export struct RgExternalReadRequest {
 
 /**
  * 把消费者的读声明解析成对图内 slot 的注入请求：显式附件名必须存在；空名 /
- * `readAnchorColorInput` 解析锚点 pass 的首个 sampleRead 色输入（depth / buffer 不算）；
+ * `readAnchorColorInput` 解析锚点 pass 的首个 sampleRead 色输入（depth / buffer / AS /
+ * externalImage 不算）；
  * 读前置与本帧写入对账（跨帧历史按 `RgAttachmentDesc::history` 的既有规则豁免）。
  * 🔴 **只读**：不推进游标、不写图——同一 slot 被两条声明读到时两条请求各自成立，
  * 幂等由 `:impl` 依 `needsBarrier` 落盘时保证。
@@ -108,14 +109,16 @@ export std::expected<std::vector<RgExternalReadRequest>, Error> planExternalRead
 				consumer.name, name)));
 		const auto slot = it->second;
 		const auto& compiled = graph.attachments[slot];
-		// 🔴 plan-only 红线：图外消费者只能声明**图像**读。buffer / AS 的 barrier 由归属模块经
-		// `offgraph_sync` 发，图一行都不代发；不在这里挡住的话，sampleRead 的固定 layout
-		// (SRO) 会让一张非 image 也混进 image barrier 计划，正是 §7.10 点名的静默错。
+		// 🔴 plan-only 红线：图外消费者只能声明**图属图像**读。buffer / AS 的 barrier 由归属模块经
+		// `offgraph_sync` 发，图一行都不代发；externalImage 同理（它的布局与 barrier 也归模块，
+		// 图连 oldLayout 都没追踪过）——不在这里挡住的话，sampleRead 的固定 layout (SRO) 会让一张
+		// 非图属图混进 image barrier 计划，正是 §7.10 点名的静默错。
 		if (compiled.kind == RgAttachmentKind::buffer
-			|| compiled.kind == RgAttachmentKind::accelerationStructure)
+			|| compiled.kind == RgAttachmentKind::accelerationStructure
+			|| compiled.kind == RgAttachmentKind::externalImage)
 			return std::unexpected(rgExternalError(fmt::format(
 				"render_graph: external consumer '{}' cannot read {} attachment '{}' "
-				"(image layout only; buffer/AS barriers belong to the owning module)",
+				"(image layout only; buffer/AS/externalImage barriers belong to the owning module)",
 				consumer.name, kindName(compiled.kind), name)));
 		const bool alreadySro = lastUse(slot) == RgUsage::sampleRead;
 		if (!alreadySro && !everWritten(slot) && !compiled.history)

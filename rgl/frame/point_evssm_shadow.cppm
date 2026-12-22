@@ -7,20 +7,24 @@ export module point_evssm_shadow;
  *（I2 Phase 3b；docs/I2_混合阴影_plan.md §3.3 第 2/3 条）。
  *
  * ## 为什么是一个独立模块（拆的判据 = 职责边界）
- * 本模块只拥有「点光矩图这条图外 compute 链」：深度图集的渲染、布局转移、矩派生、逐级
- * 降采样。它不选灯（render_list_point_shadow 的事）、不决定策略（PointShadowPolicy 的事）、
- * 不采样阴影（E3 的采样 helper 的事）。失效形态 = 矩图错（半影系统性偏亮/偏暗、面接缝），
- * 与选灯错（灯影整个错位）不同轴。
+ * 本模块只拥有「点光矩图这条链」：深度图集的渲染、布局转移、矩派生、逐级降采样。它不选灯
+ * （render_list_point_shadow 的事）、不决定策略（PointShadowPolicy 的事）、不采样阴影
+ * （E3 的采样 helper 的事）。失效形态 = 矩图错（半影系统性偏亮/偏暗、面接缝），与选灯错
+ * （灯影整个错位）不同轴。
  *
  * ## 资源形态（RT 缓存托管，本模块不私有图）
  * · `point_evssm_depth`：D32 单 mip 图集，depth attachment + sampled（矩派生读）；
  * · `point_evssm_moments`：RGBA16F 多 mip，每 mip 一枚 storage 描述符 + 全 mip 采样的
  *   预发号槽（`momentsSampleSlot`，调用点在构造前发号；未来采样条目若在装配期烘它，
  *   发号必须提前到启动期）。矩图全程 GENERAL，帧内零布局转移。
+ * 两枚 RT 缓存 key = `pass_vocabulary` 的图附件名常量（同一枚字符串，不各写一份）。
  *
- * ## 门
- * Renderer 只在 `point_shadows` 为 evssm/hybrid、且编译图里有 `point_shadow` pass 时构造本
- * 对象（`pointEvssmPreFrame`）。off/rt/rt_ssp = 恒 nullptr ⟹ 零命令零分配（逐位红线）。
+ * ## 门与生命周期（下一批渲染图收口第 3 刀起）
+ * 本对象不再是 Renderer 的成员：两个图内节点体（face graphics / 矩 compute）以
+ * `std::shared_ptr` 共享它，构造发生在装配期 `registerPointEvssmPasses`，判据 = **终图里
+ * 真有两条 point EVSSM pass**。off/rt/rt_ssp 档 = 节点不存在 = 不构造 = 零分配零命令
+ * （逐位红线）。对象析构随最后一个节点体（注册表），晚于 Renderer、早于它引用的设备/资源/
+ * RT 缓存/同步账。
  */
 import rlstd;
 import rlvk;
@@ -28,33 +32,52 @@ import vk_device;
 import vk_resources;      // kEvssmExponent 默认值 / 描述符堆
 import render_target_cache;  // RtAttachment（深度图集句柄与逐 mip 描述符）
 import scene_data;        // SceneDataService::pointShadowFaceSlot（binding 74）
-import shader_registry;   // recordFrame 的管线映射（pointFaceEntryFor）
+import shader_registry;   // recordFaceDepth 的管线映射（pointFaceEntryFor）
 import state_kit;         // 阴影 pass 的动态状态
 import frame_draw_list;   // FrameDrawList（face 段 + PointShadowFaceBlock）
 import offgraph_sync;     // 矩链级间边的发射账
 import point_evssm_layout;  // pointEvssmAtlasLayout
-import render_graph;      // RgPassPlan（graphHasPointShadowPass 的入参）
-import pass_vocabulary;   // kPointShadowState（挂点状态名，不写字面量）
+import pass_vocabulary;   // kPointEvssm* 名字常量（图附件名 = RT 缓存 key，单一来源）
+import render_graph;      // RgPassPlan + graphHasPassState（帧末同步门位）
 
 namespace RGL {
 
 /**
- * 编译图里有没有 `point_shadow` pass（点光 EVSSM 的唯一挂点）。
+ * 本帧是否有灯进了点光 EVSSM 图集（= 矩链该不该跑）。
  *
- * 两个消费者**必须**同吃这一条：`Renderer::pointEvssmPreFrame`（构造判据）与帧末
- * `pointEvssm` 同步门位（对象在场但 pass 被动态撤掉时不能要求发射）。各写一份
- * `any_of(state == "point_shadow")` 时，图重编译撤掉 pass 会让门位每帧假阳性。
- * @param passes 编译图的 pass 计划
- * @return true = 至少一个 pass 的 state 是 point_shadow
+ * 判据 = `PointShadowFaceBlock::lightParams[slot].w > 0.5`（选灯端写下的 selected 标志，
+ * 是**输入事实**而不是"刚才录过没有"）。face / 矩两个节点体与帧末同步对账的 `pointEvssm`
+ * 门位**同吃这一条**：各写一份时"门开着却 0 次发射"与"真的没灯"分不开，护栏会假阳性。
+ *
+ * 为什么是自由函数而不是成员：帧末门位由 Renderer 求值，它不再持有本对象；灯预算来自
+ * 策略（`PointShadowPolicy::evssmMaxLights`，解析期已校验 ≤ 契约上限）。
+ * @param list 本帧绘制列表
+ * @param maxLights 图集灯预算
+ * @return true = 至少一盏灯的 6 个面要渲
  */
-export [[nodiscard]] inline bool graphHasPointShadowPass(std::span<const RgPassPlan> passes) {
-	return std::ranges::any_of(passes,
-		[](const RgPassPlan& pass) { return pass.state == kPointShadowState; });
-}
+export [[nodiscard]] bool pointShadowHasSelectedLights(const FrameDrawList& list,
+	uint32_t maxLights);
 
 /**
- * 点光 EVSSM 矩链（图外 compute；构造于 `Renderer::pointEvssmPreFrame`，录制于
- * `Renderer::pointShadowPassPre` 的 point_shadow 挂点）。
+ * 帧末 `RgSyncGate::pointEvssm` 门位：**图事实 ∧ 输入事实**。
+ *
+ * 图事实 = 终图里有 `point_evssm_moments` compute pass（两枚节点体只在它成立时登记）；
+ * 输入事实 = 本帧有点光灯入选图集（`pointShadowHasSelectedLights`，与两枚节点体的早退
+ * 同一条表达式）。刻意**不**判「对象在不在场」或「刚才录过没有」：前者在运行期撤 pass 后
+ * 仍为真（假阳性），后者让对账自证。
+ * @param passes 终图 pass 计划
+ * @param list 本帧绘制列表
+ * @param maxLights 图集灯预算（策略值）
+ * @return true = 矩链边本帧应有发射
+ */
+export [[nodiscard]] bool pointEvssmSyncActive(std::span<const RgPassPlan> passes,
+	const FrameDrawList& list, uint32_t maxLights);
+
+/**
+ * 点光 EVSSM 的数据层（深度图集 + 矩图 + compute shader objects）。
+ *
+ * 由 `PointEvssmFaceBody`（graphics）与 `PointEvssmMomentsBody`（compute）共享；
+ * 两段录制各是本类的一枚公开成员函数，图只拥有两条 pass 的位置与附件依赖。
  */
 export class PointEvssmShadow {
    public:
@@ -78,26 +101,32 @@ export class PointEvssmShadow {
 		OffGraphSync& sync);
 
 	/**
-	 * 本帧录制（point_shadow pass 之前、pass 外）：选中灯非空时
-	 * 深度图集布局转移 → 整幅 clear → 逐灯逐面 beginRendering + shadow 状态 + face draw
-	 * → 深度转 SRO → 矩派生 dispatch → 逐级降采样 → 全局 compute→图读者屏障。
-	 * 无选中灯 = 一条命令都不发（采样端回退 RT）。
+	 * **face 深度图集半边**（`point_evssm_face` graphics 节点体调；pass 外、图 barrier 之后）：
+	 * 布局转移（首帧 UNDEFINED，之后 SRO → DEPTH_ATTACHMENT）→ 整幅 clear → 逐选中灯×6 面
+	 * `beginRendering(tileRect)` + face 动态态（`point_evssm_face`，值 = shadow 状态拷贝）
+	 * + face 管线重放 → end → 深度 → SRO
+	 *（矩派生读）。无选中灯 = 一条命令都不发（采样端回退 RT）。
 	 * @param cmd 本帧命令缓冲（heap 已绑定）
 	 * @param list 本帧绘制列表（`pointShadowFaces` / `pointShadowSegment`）
 	 * @param registry 管线条目表（face 克隆映射）
-	 * @param stateKit pass 动态状态（shadow 状态 + edS3 能力门）
+	 * @param stateKit pass 动态状态（face 状态 + edS3 能力门）
 	 */
-	void recordFrame(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
-		ShaderRegistry& registry, StateKit& stateKit);
+	void recordFaceDepth(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
+		ShaderRegistry& registry, const StateKit& stateKit);
 
 	/**
-	 * 本帧是否有灯进了图集（= 矩链该不该跑）。
-	 *
-	 * 判据 = `PointShadowFaceBlock::lightParams[slot].w > 0.5`（选灯端写下的 selected 标志，
-	 * 是**输入事实**而不是"刚才录过没有"）。`recordFrame` 与帧末同步对账的 `pointEvssm`
-	 * 门位**同吃这一条**：各写一份时"门开着却 0 次发射"与"真的没灯"分不开，护栏会假阳性。
+	 * **矩链半边**（`point_evssm_moments` compute 节点体调）：scene data copy→本 compute
+	 * 读 barrier + mip0 矩派生 dispatch + 逐级降采样（级间边 `point_evssm_moments_chain`）
+	 * + 全局 compute→图读者内存屏障。无选中灯 = 零命令。
+	 * @param cmd 本帧命令缓冲
+	 * @param list 本帧绘制列表（早退判据与 face 半边同源）
+	 */
+	void recordMomentsChain(vk::raii::CommandBuffer& cmd, const FrameDrawList& list);
+
+	/**
+	 * 本帧是否有灯进了图集（= 上面的自由函数，灯预算取本对象夹过的值）。
 	 * @param list 本帧绘制列表
-	 * @return true = 至少一盏灯的 6 个面要渲
+	 * @return true = 至少一盏灯入选
 	 */
 	[[nodiscard]] bool hasSelectedLights(const FrameDrawList& list) const;
 
@@ -108,33 +137,17 @@ export class PointEvssmShadow {
 
    private:
 	/**
-	 * 深度图集半边：布局转移（首帧 UNDEFINED，之后 SRO → DEPTH_ATTACHMENT）→ 整幅 clear
-	 * → 逐选中灯逐面 beginRendering + shadow 动态态 + face draw → 深度转 SRO（矩派生读）。
-	 * @param cmd 本帧命令缓冲
-	 * @param list 本帧绘制列表（face 段）
-	 * @param registry 管线条目表（face 克隆映射）
-	 * @param stateKit 动态状态（shadow 状态 + edS3 能力门）
-	 */
-	void recordDepthAtlas(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
-		ShaderRegistry& registry, StateKit& stateKit);
-	/**
 	 * 逐选中灯 × 6 面录 face tile（beginRendering(tileRect, clear) + shadow 动态态 +
 	 * 逐 draw 的 point-face 管线重放 + endRendering）。
 	 * @param cmd 本帧命令缓冲
 	 * @param list 本帧绘制列表（face 段）
 	 * @param registry 管线条目表（face 克隆映射）
-	 * @param stateKit 动态状态（shadow 状态 + edS3 能力门）
+	 * @param stateKit 动态状态（face 状态 + edS3 能力门）
 	 */
 	void recordFaceTiles(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
-		ShaderRegistry& registry, StateKit& stateKit);
-	/**
-	 * 矩链半边：mip0 矩派生 dispatch → 逐级降采样（级间边 `point_evssm_moments_chain`）
-	 * → 全局 compute 写 → 图读者（graphics + compute）读屏障。
-	 * @param cmd 本帧命令缓冲
-	 */
-	void recordMomentsChain(vk::raii::CommandBuffer& cmd);
+		ShaderRegistry& registry, const StateKit& stateKit);
 
-	/// 图外同步发射账（Renderer 持有，生命周期覆盖本模块）
+	/// 图外同步发射账（装配层持有，生命周期覆盖本模块）
 	OffGraphSync& sync;
 	DeviceContext* deviceCtx = nullptr;
 	Resources* resources = nullptr;

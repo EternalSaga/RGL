@@ -600,7 +600,7 @@ TEST_CASE("gate_lint inertNote 组（shadow）：izb.grid 与三块调参键按 
 	{  // csm.force_cascade（强制选级诊断键）：宿主与 slope_bias **同一条** = `mode != "none"`，
 	   // **不是** `mode == "csm"`。选级那三段比较是 csm / pcss / evssm 三档共用的公共路径
 	   // ⟹ 三档钉级都有消费者、必须沉默；mode = "none" 时 drawAtlas = false 且
-	   // shadowParams.z(enabled) = 0，采样整段旁路给全亮 ⟹ 钉到哪一级都没人读。
+	   // shadowParams.y(enabled) = 0，采样整段旁路给全亮 ⟹ 钉到哪一级都没人读。
 	   // 变异红线：① kCsmKeys 删掉本条目 → 覆盖率护栏的 blockKeys.size() 钉先红；② 谓词写成
 	   // 恒真 → 最后那条"出厂态不喊"红；③ 谓词恒假（或把 owner 写成 mode == csm）→ 下面的
 	   // REQUIRE / pcss 与 evssm 两臂红（③ 的两种坏法各只红一处，所以两臂都得在）。

@@ -2,7 +2,7 @@
 """meshlet_w_mixed.py —— 量「tangent.w 逐顶点近似」的误差面（簇化轴 ★1-a1ii 的判据工具）。
 
 **为什么需要这个工具**（结论 → docs/mdi_plan.md §12）：UV 手性是**逐三角形**量
-（`gltf_loader_impl.cppm::uvTriangleHandedness`，det<0 → -1），而 mesh shader 的**顶点**输出接口
+（`uv_handedness.cppm::uvTriangleHandedness`，det<0 → -1），而 mesh shader 的**顶点**输出接口
 装不下逐三角量——一个簇内的共享顶点被手性相反的两个三角形引用时，逐顶点只能存一个 w。
 本工具精确数出这种顶点有多少，从而「要不要为它上 per-primitive 输出」是**量出来的**而不是猜的。
 

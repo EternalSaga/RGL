@@ -138,10 +138,11 @@ std::string makeEnumPrelude() {
 		+ kind(RgAttachmentKind::depth) + ", offscreen=" + kind(RgAttachmentKind::offscreen)
 		+ ", depthOffscreen=" + kind(RgAttachmentKind::depthOffscreen) + ", buffer="
 		+ kind(RgAttachmentKind::buffer) + ", accelerationStructure="
-		+ kind(RgAttachmentKind::accelerationStructure) + " },\n";
+		+ kind(RgAttachmentKind::accelerationStructure) + ", externalImage="
+		+ kind(RgAttachmentKind::externalImage) + " },\n";
 	s += "  pass = { drawMesh=" + pass(RgPassKind::drawMesh) + ", blit="
 		+ pass(RgPassKind::blit) + ", drawLight=" + pass(RgPassKind::drawLight) + ", compute="
-		+ pass(RgPassKind::compute) + " },\n";
+		+ pass(RgPassKind::compute) + ", graphics=" + pass(RgPassKind::graphics) + " },\n";
 	s += "  usage = { colorWrite=" + usage(RgUsage::colorWrite) + ", depthWrite="
 		+ usage(RgUsage::depthWrite) + ", sampleRead=" + usage(RgUsage::sampleRead)
 		+ ", transferRead=" + usage(RgUsage::transferRead) + ", transferWrite="

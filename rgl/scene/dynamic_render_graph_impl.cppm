@@ -73,7 +73,8 @@ std::string joinNames(const std::vector<std::string>& names) {
  */
 std::expected<void, Error> checkSharedAttachmentsHaveEdge(const RgGraphDesc& desc) {
 	// 这条抓「共享肉眼可见地成立、同步却没人记账」——buffer 档对图 plan-only（零 barrier
-	// 产物），图编译绿不代表同步存在。
+	// 产物），图编译绿不代表同步存在。（externalImage 的同类共享由模块的同步边直接记账，
+	// 它的声明面在 plan 里而不是这套 buffer 专属 API 上。）
 	for (const auto& att : desc.attachments) {
 		if (att.kind != RgAttachmentKind::buffer)
 			continue;

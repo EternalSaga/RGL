@@ -347,7 +347,7 @@ void emitPinnedShadowDraw(const ShadowCandidate& cd, uint32_t c, float texel,
  * 一条阴影 draw。**级号不参与判据**（2026-11-01 起）：候选可切 → 簇管线 + meshletTaskCount
  * (簇数) + 12B push；不可切 → 旧 mesh 管线 + 8B push。c0 也照此规则——级号参与判据会让同一块
  * 表面在两级得到不同答案（有影 / 没影），那就是随相机前后平移的级间硬缝（用户报障的根因）。
- * 🔴 外部约束：IZB mask 重放（replayIzbMaskSegment）只认 8B 旧形态，12B 的簇 draw 由它**跳过并
+ * 🔴 外部约束：IZB mask 重放（IzbMaskBody::record）只认 8B 旧形态，12B 的簇 draw 由它**跳过并
  * 出声**（IZB 出厂 off；细节见那边的注释）。
  * ⚠ N10 P3 起「**条数逐条不变**」这句只对**无钉段**的候选成立：含钉段且过 texel 门的候选
  * 在**每一级**都多一条 draw（上限 = 被钉 prim 数 × 级数，bistro = 13×4 = 52 条）。

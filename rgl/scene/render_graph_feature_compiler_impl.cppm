@@ -386,7 +386,7 @@ std::vector<std::string> plannedActiveOrder(const RgFeatureCatalog& catalog,
  * @param catalog 特性目录（schema 与实现组的唯一来源）
  * @param state 艺术意图（参数存值所在）
  * @param featureId 要落图的实现 id
- * @return 参数容器；nullptr = 该 id 没有 schema（如 `shadow.*` 无 plan，不走这条路）
+ * @return 参数容器；nullptr = 该 id 没有 schema（如行为性阴影档无 plan，不走这条路）
  */
 const std::vector<RgParamValue>* storedParamsForFeature(const RgFeatureCatalog& catalog,
 	const RgGraphState& state, std::string_view featureId) {
@@ -425,7 +425,7 @@ RgRefusal adoptFeatureInternal(RgGraphDesc& desc, const RgFeatureCatalog& catalo
 	if (!planFn)
 		return featureRefusal(RgRefusalCode::legacyNotPlanned, std::string{featureId}, "",
 			fmt::format("'{}' 没有计划函数（不在 featurePlanFunction 的表里：未迁移，"
-				            "或按裁决永远不走 plan，如 shadow.*）", featureId));
+				            "或按裁决永远不走 plan，如行为性阴影档）", featureId));
 
 	const auto beforePasses = passNames(desc);
 	const auto beforeAttachments = attachmentNames(desc);

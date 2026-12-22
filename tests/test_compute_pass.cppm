@@ -441,8 +441,10 @@ TEST_CASE("三方匹配拒绝面：draw pass 用 storageImageWrite / buffer 附�
 		d.passes[0].outputs.push_back(RgPassAttachment{.attachment = "rt",
 			.usage = RgUsage::storageImageWrite});
 		const auto msg = errOfBuild(d);
+		// 下一批收口第 2 刀：graphics 档也允许 storageImage*（节点体自己绑描述符），
+		// 消息随之改；drawMesh/drawLight 仍是拒绝面。
 		CHECK(msg.find("pass 'geometry' uses storage image usage on attachment 'rt' but only "
-		               "compute passes may declare it") != std::string::npos);
+		               "compute or graphics passes may declare it") != std::string::npos);
 	}
 
 	// ②（变异 M5 的靶子）buffer 附件用 storageImageWrite：消息必须是"buffer 用错"那条，

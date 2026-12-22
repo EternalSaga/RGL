@@ -30,8 +30,7 @@ import profiler;  // 批 9.5：drawFrame 内 CPU 子 zone + 帧命令计数（ph
 import diagnostics;
 import vulkan_utils;  // createImageBarrier（物化用）
 import VmaRaii;
-import frame_draw_list;  // segmentSpan（段名 → draw 序列）
-import scene_context;  // shadowDrawSource（IZB mask 重放段名单一来源，批 11.3-1d）
+import frame_draw_list;  // FrameDrawList（pass 循环与节点体的逐帧上下文）
 import features;
 import render_graph;
 import compute_registry;  // compute pass 档第一刀：pass 循环的 compute 分支按 state 名取节点体
@@ -82,6 +81,8 @@ struct SlotResolver {
 			case RgAttachmentKind::offscreen: return offscreenRt[slot]->image.image;
 			case RgAttachmentKind::buffer: return VK_NULL_HANDLE;  // 见函数注释：不可达
 			case RgAttachmentKind::accelerationStructure: return VK_NULL_HANDLE;  // 非 image
+			// externalImage：图没有它的 image 句柄（模块持有）⟹ 不可达，同 buffer 的理由。
+			case RgAttachmentKind::externalImage: return VK_NULL_HANDLE;
 		}
 		return VK_NULL_HANDLE;  // 不可达（穷尽），消 warning
 	}
@@ -94,6 +95,7 @@ struct SlotResolver {
 			case RgAttachmentKind::offscreen: return **offscreenRt[slot]->view;  /* optional 解引用 + raii handle */
 			case RgAttachmentKind::buffer: return VK_NULL_HANDLE;  // buffer 档无 view，见 imageForSlot 注释
 			case RgAttachmentKind::accelerationStructure: return VK_NULL_HANDLE;  // 同上：非 image
+			case RgAttachmentKind::externalImage: return VK_NULL_HANDLE;  // 同上：句柄归模块
 		}
 		return VK_NULL_HANDLE;
 	}
@@ -108,6 +110,7 @@ struct SlotResolver {
 			case RgAttachmentKind::offscreen: return offscreenRt[slot]->extent;
 			case RgAttachmentKind::buffer: return {};  // buffer 档无 extent（blit 两端只允许 image kind）
 			case RgAttachmentKind::accelerationStructure: return {};  // AS 同 buffer：非 image
+			case RgAttachmentKind::externalImage: return {};  // 图不持有它的尺寸（模块规格）
 		}
 		return {};  // 不可达（穷尽）
 	}
@@ -453,7 +456,9 @@ void Renderer::bindDescriptorHeaps(vk::raii::CommandBuffer& cmd) const {
 		resources->getSamplerReservedRangeSize()));
 }
 
-// 图外 compute 编舞（IZB / EVSSM 帧首与光照 pass 前段）已拆至 vkrenderer_offgraph.cppm（批 14.3 文件长度红线；职责边界 = 图内 pass 录制 vs 图外编舞）
+// 图外 compute 编舞（FSR / 点光 EVSSM / TLAS refit 与各帧首段）住 vkrenderer_offgraph.cppm
+// （批 14.3 文件长度红线；职责边界 = 图内 pass 录制 vs 图外编舞）。IZB 与方向光 EVSSM 自
+// 下一批收口第 1/2 刀起是图内节点体，不在此列。
 
 // 图内 draw 执行原语（executePassDraws / drawOne / prepareMdiShadowRows / replayClonedPass /
 // executeMeshletOverlay / recordMeshTasksIndirectEXT）已拆至 vk_renderer:draws 分区
@@ -549,6 +554,22 @@ void Renderer::recordComputePass(vk::raii::CommandBuffer& cmd, const RgPassPlan&
 	body->record(cmd, pass, groups, sizeExtent, renderExtent);
 }
 
+// graphics pass（下一批收口第 2 刀）：图内自定义图形节点的录制（契约见
+// vkrenderer.cppm::recordGraphicsPass）。图只把「位置 + 附件 + 依赖边 + 校验」管到这里；
+// beginRendering / 动态状态 / draw / endRendering / 自己的同步全在模块的
+// GraphicsPassBody::record 里。StateKit 是执行器的同一份表（节点体不持第二份）。
+void Renderer::recordGraphicsPass(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
+	const FrameDrawList& list, vk::Extent2D renderExtent) const {
+	auto* body = graphicsRegistry.find(pass.state);
+	if (body == nullptr)
+		throw std::runtime_error(fmt::format(
+			"Renderer: graphics pass '{}' (state '{}') has no GraphicsPassBody at record time "
+			"(ctor / recompile entry checks should have rejected this graph — if you see this, "
+			"an entry was withdrawn behind the graph's back)", pass.name, pass.state));
+	body->setFrameContext(list);  // 引用仅本次 record 有效
+	body->record(cmd, pass, renderExtent, stateKit);
+}
+
 // ⑤ pass 循环（手术 7：块体自 drawFrame 摘出为私有方法，命令录制顺序、每条 vk 调用参数、
 // 错误路径**逐字不变**；拆的判据与红线读数 → vkrenderer.cppm::recordPassLoop 声明注释）。
 // attachment barrier（布局链推导物化）→ 非渲染分支（blit 整幅拷贝 / compute 节点体，
@@ -579,11 +600,7 @@ void Renderer::recordPassLoop(vk::raii::CommandBuffer& cmd,
 		// P3b-BUF：图计划的 buffer 屏障（当前客户 = DI 灯 buffer 的 copy→首个 storageRead
 		// 读者）。固定排在 image / memory barrier 之后、pass 工作之前；句柄按名解析。
 		slots.emitBufferBarriers(pass.bufferBarriers);
-		// 11.3-1d IZB 创建 sandwich（图外 compute，录在 deferred light pass 头部；
-		// 门关 = izbShadow 恒空，本调用零命令，判据全在方法体内）
-		izbLightPassPre(cmd, pass, list);
-		evssmLightPassPre(cmd, pass);
-		pointShadowPassPre(cmd, pass, list);
+		pointVisibilityPassPre(cmd, pass);
 		fsrTonemapPassPre(cmd, pass, list);  // 批 14.5 FSR（图外 compute，录在 tonemap
 		                                     // 之前；门关 = fsr 恒空，本调用零命令）
 		// blit pass（批次 4，offscreen 图变体的 composite）：transferRead 源 → transferWrite
@@ -604,6 +621,13 @@ void Renderer::recordPassLoop(vk::raii::CommandBuffer& cmd,
 			                        ? slots.renderExtent : slots.extentForSlot(pass.computeSizeSource);
 			recordComputePass(cmd, pass, list, sizeExtent, slots.renderExtent);
 			gpuProfilerEnd(cmd);  // compute 无渲染段，pass 时间戳就地收口
+			continue;
+		}
+		// graphics pass（下一批收口第 2 刀）：与 compute 同形——节点体自己开合 render pass，
+		// 执行器只发图 barrier 并注入上下文，录完 continue。
+		if (pass.kind == RgPassKind::graphics) {
+			recordGraphicsPass(cmd, pass, list, slots.renderExtent);
+			gpuProfilerEnd(cmd);
 			continue;
 		}
 		// 本 pass 的渲染区域：普通 pass = 窗口尺寸（逐位不变），写 depthOffscreen（阴影图）
@@ -703,7 +727,7 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 	// 私有方法，命令流逐条不变）
 	// 批 9.5：zone "drawFrame.dataPath" 在 recordFixedDataPath 首行
 	recordFixedDataPath(cmd, list, frameSlot);
-	// 批次 B1：进入「帧首段」相位——帧首图外工作（TLAS refit / IZB / EVSSM / FSR）的申报挂点
+	// 批次 B1：进入「帧首段」相位——帧首图外工作（TLAS refit / FSR；IZB/EVSSM 已在图内）的申报挂点
 	// 就在这里（heap 已绑定、scene data 已拷完，且任何 render pass 之外）。
 	// S4b-3b：逐簇剔除已纳图（图首 bodyOwned compute pass，节点体在 pass 循环内录 dispatch），
 	// 帧首不再有 recordMeshletCullDispatch 调用、也不再 offGraphEnter(kWorkMeshletCull)。
@@ -718,10 +742,8 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 	recordTlasUpdate(cmd, list, frameSlot);
 
 	// 11.3-1d IZB 帧首段（dump 收割 + 门控构造/重建；门关 = 一次布尔判断）
-	// 批 9.5：两个图外帧首段各自成 zone（drawFrame.izbPre / drawFrame.evssmPre）
+	// 批 9.5：图外帧首段各自成 zone（drawFrame.izbPre）
 	izbPreFrame();
-	evssmPreFrame();
-	pointEvssmPreFrame();  // I2 Phase 3b：点光 EVSSM 矩链（门关 = 一次谓词判断）
 	fsrPreFrame();  // 批 14.5 FSR（同在此之后、统计之前：懒构造的要进 first_frame 账）
 	logFirstFrameMemory();
 

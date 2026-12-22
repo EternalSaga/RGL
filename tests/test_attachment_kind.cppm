@@ -4,8 +4,8 @@ module;
  *
  * ## 被测契约（不是被测函数）
  *
- * `RgAttachmentKind` 现在有六档（第五档 = buffer，批次 B2-3；第六档 = accelerationStructure，
- * §P3a1）。本文件钉的契约只有一条：
+ * `RgAttachmentKind` 现在有七档（第五档 = buffer，批次 B2-3；第六档 = accelerationStructure，
+ * §P3a1；第七档 = externalImage，下一批渲染图收口第 1 刀）。本文件钉的契约只有一条：
  * **再加一个值时，代码里每一个按 kind 分派的位置都必须变成编译错误**，而不是静默
  * 继承某一档的语义。最坏的一种静默是 `aspectOf` 的三元式回落（未知 kind → eColor
  * = 往错的方向走到底，docs/compute_调研.md §7.10 点名条目），本刀把它和同类的
@@ -122,6 +122,11 @@ const std::vector<KindCase>& kindCases() {
 		// 不进布局链、静态 resident）。
 		{RgAttachmentKind::accelerationStructure, "accelerationStructure", "inherit",
 			vk::ImageAspectFlags{}, false, false, false},
+		// externalImage（下一批收口第 1 刀）：它是 image，但资源/布局/子资源都归模块 ⟹
+		// 与 buffer/AS 同侧（非图属 RT、无图属面、无图追踪布局），aspect 空 mask =
+		// "图没有它的 image/view 句柄"。出处 = 枚举注释。
+		{RgAttachmentKind::externalImage, "externalImage", "inherit",
+			vk::ImageAspectFlags{}, false, false, false},
 	};
 	return kCases;
 }
@@ -130,7 +135,7 @@ const std::vector<KindCase>& kindCases() {
  * 把 buffer / AS 档要用到的附件名登记进按名注册表（批次 B2-3 的拒绝面；AS 档 = §P3a1）。
  *
  * 🔴 **必须在编译图之前跑**，且**每个用到的名字都要**：`kind=buffer` 的名字没登记就直接拒，
- * `kind=accelerationStructure` 同理（各自的注册表），于是本文件里那些"遍历六档"的用例会红在
+ * `kind=accelerationStructure` 同理（各自的注册表），于是本文件里那些"遍历七档"的用例会红在
  * 注册而不是红在它们真正要测的那一列。注册表是进程级单例，所以这里用 `static` 幂等一次即可；
  * 名字 "att"/"x" 是其它用例复用的通用名，登记它们**不影响**那些用例（非 buffer/AS 档根本不查表）。
  */
@@ -173,16 +178,16 @@ std::string errOfSingle(RgAttachmentDesc att) {
 // 组 0：空集合守卫（对空集合遍历 = 恒真假绿，先钉名单非空且恰好六档）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("kind 名单非空且恰好六档（再加一档时本条先红，提醒补全整张表）") {
+TEST_CASE("kind 名单非空且恰好七档（再加一档时本条先红，提醒补全整张表）") {
 	registerResourceAttachmentsForCases();
 	const auto& cases = kindCases();
 	REQUIRE_FALSE(cases.empty());
-	// 数量锚：本文件所有遍历都建立在"六档全在"之上。加第七个值而没补这张表时，
-	// 后面每一组都会"遍历到六档全绿"= 假绿；这条先红，把假绿堵在门口。
-	// （第五档 buffer、第六档 accelerationStructure 都是被这条逼出来的：加它时本文件
-	// 从 4→5→6，一处没漏就过不了。）
-	CHECK(cases.size() == 6);
-	// 名单自身不得重复（重复 = 某一档其实没被覆盖，而 size 仍是 6）
+	// 数量锚：本文件所有遍历都建立在"七档全在"之上。加第八个值而没补这张表时，
+	// 后面每一组都会"遍历到七档全绿"= 假绿；这条先红，把假绿堵在门口。
+	// （第五档 buffer、第六档 accelerationStructure、第七档 externalImage 都是被这条逼出来的：
+	// 加它时本文件从 4→5→6→7，一处没漏就过不了。）
+	CHECK(cases.size() == 7);
+	// 名单自身不得重复（重复 = 某一档其实没被覆盖，而 size 仍是 7）
 	for (size_t i = 0; i < cases.size(); ++i)
 		for (size_t j = i + 1; j < cases.size(); ++j)
 			CHECK(cases[i].kind != cases[j].kind);
@@ -192,7 +197,7 @@ TEST_CASE("kind 名单非空且恰好六档（再加一档时本条先红，提�
 // 组 1：kindName 阳性锚点（接口导出，直接断言拼写）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("kindName：六档拼写逐个钉死（构造期现场只剩日志，归因错 = 查不到）") {
+TEST_CASE("kindName：七档拼写逐个钉死（构造期现场只剩日志，归因错 = 查不到）") {
 	registerResourceAttachmentsForCases();
 	const auto& cases = kindCases();
 	REQUIRE_FALSE(cases.empty());
@@ -211,9 +216,9 @@ TEST_CASE("kindName：六档拼写逐个钉死（构造期现场只剩日志，�
 // 组 2：aspectOf（经公开面 RgCompiledAttachment::aspect）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("aspectOf：深度两档 eDepth / 颜色两档 eColor / buffer 空 mask（§7.10 静默回落的本体）") {
+TEST_CASE("aspectOf：深度两档 eDepth / 颜色两档 eColor / 非图属三档空 mask（§7.10 静默回落的本体）") {
 	registerResourceAttachmentsForCases();
-	// 图形态：六档各一个附件 + 一个写 swapchain 的 pass（否则帧末 present 规则先报错）。
+	// 图形态：七档各一个附件 + 一个写 swapchain 的 pass（否则帧末 present 规则先报错）。
 	// 附件顺序 = kindCases 顺序，slot 即下标。
 	RgGraphDesc d;
 	for (const auto& c : kindCases())
@@ -228,7 +233,7 @@ TEST_CASE("aspectOf：深度两档 eDepth / 颜色两档 eColor / buffer 空 mas
 
 	const auto g = compileRenderGraph(d);
 	REQUIRE_MESSAGE(g.has_value(), errOf(g).c_str());
-	REQUIRE(g->attachments.size() == 6);
+	REQUIRE(g->attachments.size() == 7);
 	for (size_t i = 0; i < kindCases().size(); ++i) {
 		const auto& c = kindCases()[i];
 		INFO("kind=" << c.name);
@@ -272,13 +277,17 @@ TEST_CASE("frameStartDiscard：只有 offscreen 与 buffer 是持久档（变异
 
 TEST_CASE("validateAttachmentFormat：swapchain/depth 非 inherit 的拒绝消息逐字节（kind 名归因）") {
 	// 走的是"两表分立"之后的兜底分支：kind ∉ {offscreen, depthOffscreen} 才进这里，
-	// 所以本分支可达的 kind 只有 swapchain / depth —— 两条各钉一次。
+	// 所以本分支可达的 kind = swapchain / depth / externalImage（buffer / AS 的 format 另有
+	// 注册面先判）——三条各钉一次。
 	CHECK(errOfSingle(RgAttachmentDesc{.name = "att", .kind = RgAttachmentKind::swapchain,
 		        .format = "rgba8_unorm"})
 		== "render graph: swapchain attachment 'att' must use format 'inherit' (got 'rgba8_unorm')");
 	CHECK(errOfSingle(RgAttachmentDesc{.name = "att", .kind = RgAttachmentKind::depth,
 		        .format = "rgba8_unorm"})
 		== "render graph: depth attachment 'att' must use format 'inherit' (got 'rgba8_unorm')");
+	CHECK(errOfSingle(RgAttachmentDesc{.name = "att", .kind = RgAttachmentKind::externalImage,
+		        .format = "rgba8_unorm"})
+		== "render graph: externalImage attachment 'att' must use format 'inherit' (got 'rgba8_unorm')");
 
 	// 另两档各有自己的分支，一并钉住（它们不经 kindName，改 kindName 不该动到这两条）
 	CHECK(errOfSingle(RgAttachmentDesc{.name = "att", .kind = RgAttachmentKind::offscreen,
@@ -378,10 +387,10 @@ TEST_CASE("isRtBackedKind：图属两档可声明独立 extent，非图属三档
 			++rejected;
 		}
 	}
-	// swapchain + depth + buffer + AS 四档都要被拒。buffer/AS 这两档的意义在"它们不是因为没注册
-	// 才被拒"——注册已在上面做过，所以红的原因必须是 extent guard（同文件对应专测里逐字节钉着
-	// 那条消息）。
-	CHECK(rejected == 4);
+	// swapchain + depth + buffer + AS + externalImage 五档都要被拒。buffer/AS/externalImage
+	// 这三档的意义在"它们不是因为没注册才被拒"——注册已在上面做过（externalImage 不需要注册），
+	// 所以红的原因必须是 extent guard（同文件对应专测里逐字节钉着那条消息）。
+	CHECK(rejected == 5);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -459,9 +468,16 @@ TEST_CASE("isDepthKind 反向：非深度档被 depthWrite 时拒绝消息逐字
 		const auto g = compileRenderGraph(d);
 		INFO("kind=" << c.name << " err=" << errOf(g));
 		REQUIRE_FALSE(g.has_value());
-		CHECK(errOf(g) == "render_graph: pass 'p' depthWrites non-depth attachment 'x'");
+		// 下一批收口第 3 刀：externalImage 的 depthWrite 只准由 graphics 节点体声明 ⟹ 这里
+		// （drawMesh）报的是那条更可归因的档位错，而不是泛泛的"非深度附件"。
+		if (c.kind == RgAttachmentKind::externalImage)
+			CHECK(errOf(g) == "render_graph: pass 'p' declares depthWrite on module-owned "
+				"external image 'x' (only a graphics pass may declare it: its node body owns "
+				"the render pass)");
+		else
+			CHECK(errOf(g) == "render_graph: pass 'p' depthWrites non-depth attachment 'x'");
 	}
-	CHECK(covered == 4);  // swapchain + offscreen + buffer + AS 四档都覆盖到了
+	CHECK(covered == 5);  // swapchain + offscreen + buffer + AS + externalImage 五档都覆盖到了
 }
 
 }  // namespace RGL

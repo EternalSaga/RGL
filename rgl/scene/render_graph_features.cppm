@@ -106,6 +106,7 @@ export enum class RgResidencyKey : uint8_t {
 	rtao,                ///< rtao 条目 + G-buffer 绑定
 	fsrModule,           ///< FsrUpscaler 已构造
 	evssmModule,         ///< EVSSM 矩图资源/模块已构造
+	pointEvssmModule,    ///< 点光 EVSSM 两枚图节点体已构造（下一批收口第 3 刀）
 	rtgiRealtimeModule,  ///< 实时 GI / DI / ReSTIR 节点体与 buffer 已构造
 	count,               ///< 哨兵（数组长度；不是常驻资源）
 };
@@ -487,9 +488,9 @@ export RgFeatureCatalog builtinFeatureCatalog();
 /**
  * S4a：按目录序收集所有实现的图外工作申报（`RgImplementationDesc::offGraphWork`）。
  * 🔴 不按 active 过滤：申报集要稳定，启用与否由 Renderer 现有门位数组表达（OffGraphWorkTable
- * 的既有语义）。Renderer 自己的两项（meshlet_cull / rtgi_tlas_refit）不在这里。
+ * 的既有语义）。下一批收口第 1 刀起 EVSSM 矩链已纳图，不再有引擎-owned 申报。
  * @param catalog 特性目录
- * @return 特性拥有的三项申报（izb_mask / evssm_moments / fsr_upscale）
+ * @return 特性拥有的三项申报（izb_mask / fsr_upscale / rtgi_tlas_refit）
  */
 export [[nodiscard]] std::vector<RgOffGraphWorkDecl> offGraphWorkDecls(
 	const RgFeatureCatalog& catalog);

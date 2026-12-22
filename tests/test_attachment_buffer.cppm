@@ -616,16 +616,16 @@ TEST_CASE("resident buffer：无图内写者也能读；非 resident 同图被�
 	CHECK(msg.find("reads '" + name + "' before any write in the frame") != std::string::npos);
 }
 
-TEST_CASE("resident 只准 buffer/AS：image 上设置 = 编译期拒（图片用 history/reserved）") {
+TEST_CASE("resident 只准 buffer/AS/externalImage：图属 image 上设置 = 编译期拒（用 history/reserved）") {
 	const auto msg = errOf(compileRenderGraph(RgGraphDesc{
 		.attachments = {RgAttachmentDesc{.name = "rtmpResidentImage",
 			.kind = RgAttachmentKind::offscreen, .format = "rgba8_unorm",
 			.resident = true}}}));
 	REQUIRE(msg.find("<编译竟然通过了>") == std::string::npos);
 	CHECK(msg
-		== "render_graph: resident=true requires kind=buffer or accelerationStructure, but "
-		   "attachment 'rtmpResidentImage' is offscreen (images express cross-frame content "
-		   "with history/reserved)");
+		== "render_graph: resident=true requires kind=buffer, accelerationStructure or "
+		   "externalImage, but attachment 'rtmpResidentImage' is offscreen (graph-owned images "
+		   "express cross-frame content with history/reserved)");
 }
 
 TEST_CASE("resident buffer 仍必须按名注册：注册表是唯一尺寸来源，resident 不是通行证") {

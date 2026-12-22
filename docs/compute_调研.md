@@ -1,5 +1,12 @@
 # compute 现状调研：图外 compute、渲染图边界、队列归属
 
+> **2026-12-22 收口更新**：本篇 §0/§1/§2 的图外清单是历史快照；方向光 EVSSM 矩链、
+> IZB（create compute + mask graphics）、点光 EVSSM（face graphics + moments compute）已全部
+> 收进渲染图（新增 `RgAttachmentKind::externalImage` 与 `RgPassKind::graphics`/`GraphicsRegistry`），
+> 图外 compute 只剩 FSR vendor 黑盒（`aa.fsr`，设计边界）与 TLAS 逐帧 refit/copy（AS build/copy，
+> 走 `RgOffGraphWorkDecl` 图外写申报 + 图产 barrier）。现行清单读 `rgl/scene/render_graph_features_catalog.cppm`
+> 与 `rgl/scene/render_graph_feature_compiler_plans*.cppm`，别把下文旧表当现状。
+
 > 本篇 = 图外 compute 的事实基线 + 扩渲染图形态的定案载体。**读之前先读 §7.22**（现行切刀表与
 > 「还剩什么」）；形态定案 = §2.1 / §6（扩资源词表 + plan-only），§5.2 那条历史否决仍然有效。
 > 队列/设备数字绑本机，跨机先复测。

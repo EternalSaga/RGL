@@ -11,10 +11,12 @@ import :plans_meshlet;  // S4b-3b：图首 buffer-only compute pass（与图形 
 import :plans_water;    // 水面 v0：后处理链尾、tonemap 前插 screen-space compute pass
 import :plans_bloom;    // HDR bloom：tonemap 前插四段 compute 链（prefilter → blur → apply）
 import :plans_transmission;  // 标准透射：透明段前插背景色副本 + 透明段采样它
+import :plans_izb;     // next 批收口第 2 刀：IZB 的 create（compute）+ mask（graphics）落图
+import :plans_point_shadows;  // next 批收口第 3 刀：点光阴影四档（evssm/hybrid 含 face+矩链节点）
 import rlstd;
 import render_graph;
 import render_graph_features;
-import pass_vocabulary;  // kContactShadowState / kPointShadowState
+import pass_vocabulary;  // kContactShadowState / kEvssmMomentsState
 
 // S1 简单特性的 plan 函数：只读当前工作图，返回 `RgEditOp` 列表。不碰任何设备/全局单例。
 // S1b 起含 diagnostics.picking：它曾长期是**唯一**留在装配层原位 adopt 的特性（highlight 的
@@ -94,34 +96,6 @@ RgFeaturePlan planVelocitySkinned(const RgGraphDesc& desc, const RgPlanInput&) {
 	return plan;
 }
 
-/**
- * deferred light 锚点 + G-buffer 契约，两条判据各配一条结构化拒绝（审计 D12）。
- *
- * 🔴 原名 `contactShadowAnchor` 把它的职责写窄了：锚点与契约是「这张图是不是 deferred 图」
- * 的判据，不属于 contact_shadow —— `planPointShadowRt` 内联重写过的正是同一段（两份的 code /
- * anchor / message 逐字相同，只差 feature id），现收成本份。feature 由调用方给定，拒绝文案
- * 照旧点名特性。
- * @param desc 当前工作图（只读）
- * @param plan 拒绝要写回的那个 plan（命中判据时本函数只填 refusal，不碰 ops）
- * @param feature 报拒绝时用的特性 id（`contact_shadow.ss` / `contact_shadow.rt` / `point_shadows.rt`）
- * @return 锚点下标；nullopt = 已写 refusal（无 deferred light = `missingAnchor`；契约不齐 = `missingRole`）
- */
-std::optional<size_t> deferredLightAnchor(const RgGraphDesc& desc, RgFeaturePlan& plan,
-	std::string_view feature) {
-	const auto lightIdx = rgDeferredLightIndex(desc);
-	if (!lightIdx) {
-		plan.refusal = featureRefusal(RgRefusalCode::missingAnchor, std::string{feature},
-			std::string{kDeferredLightState},
-			"图里没有 deferred 光照 pass（kind=drawLight 且 state=light）");
-		return std::nullopt;
-	}
-	if (!rgGBufferContractHeld(desc)) {
-		plan.refusal = featureRefusal(RgRefusalCode::missingRole, std::string{feature},
-			"gbuffer", "G-buffer 契约表不齐（这张图不是 deferred 图）");
-		return std::nullopt;
-	}
-	return lightIdx;
-}
 
 /** contact_shadow 的共用尾巴：附件 + pass + light 输入。 */
 void appendContactShadowOps(RgFeaturePlan& plan, size_t lightIdx, const RgGraphDesc& desc,
@@ -194,77 +168,6 @@ RgFeaturePlan planContactShadowRt(const RgGraphDesc& desc, const RgPlanInput&) {
 		return plan;
 	appendContactShadowOps(plan, *lightIdx, desc, std::nullopt);
 	return plan;
-}
-
-/**
- * point_shadow 的**共用计划体**（I2 Phase 1c：off 之外四档同形）：一附件 + 一全屏 pass +
- * light 输入 +（透明段在场时）transparent 输入。`featureId` 只进两条拒绝的文案，图形态一字节不差
- * ——所以 `.rt` 的拒绝消息（既有的图哈希锚）与它逐字相同，新档各自点名自己的实现 id。
- */
-RgFeaturePlan planPointShadow(const RgGraphDesc& desc, std::string_view featureId) {
-	RgFeaturePlan plan;
-	if (hasPass(desc, kPointShadowPassName))
-		return plan;  // 幂等：已接好 = 成功，无 op
-	// 锚点 + G-buffer 契约 = `deferredLightAnchor`（内联重写那一份已收口；两条 refusal 的
-	// code / anchor / message 逐字不变，feature id 由调用方给）。
-	const auto lightIdx = deferredLightAnchor(desc, plan, featureId);
-	if (!lightIdx)
-		return plan;
-	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
-		.attachment = RgAttachmentDesc{.name = std::string{kPointShadowName},
-			.kind = RgAttachmentKind::offscreen,
-			.format = std::string{kPointShadowFormat}}});
-	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore,
-		.pass = RgPassDesc{.name = std::string{kPointShadowPassName},
-			.kind = RgPassKind::drawLight, .state = std::string{kPointShadowState},
-			.outputs = {RgPassAttachment{.attachment = std::string{kPointShadowName},
-				.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::clear,
-				.storeOp = RgStoreOp::store,
-				.clear = RgClearValue{{1.0f, 1.0f, 1.0f, 1.0f}, 1.0f}}},
-			.inputs = {
-				RgPassAttachment{.attachment = std::string{kGBufferPositionName},
-					.usage = RgUsage::sampleRead},
-				RgPassAttachment{.attachment = std::string{kGBufferNormalName},
-					.usage = RgUsage::sampleRead}}},
-		.anchor = desc.passes[*lightIdx].name});
-	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendInput,
-		.targetPass = desc.passes[*lightIdx].name,
-		.input = RgPassAttachment{.attachment = std::string{kPointShadowName},
-			.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
-			.storeOp = RgStoreOp::store}});
-	// P2b：透明段也要采它（transparent.frag 的 transmission 分支把 pointVisibility 交给
-	// shadeLights 的点光分支）——保留这条 legacy 图边以维持既有图形态/布局查询；P2-I I1 起
-	// 真实可见度经 storage buffer binding 63 读取，由 `Renderer::pointShadowPassPre` 发
-	// RAW/WAR buffer 屏障（图边不再代表数据依赖）。
-	// 只在透明段存在时追加：没有透明段就没有消费者（点光 pass 本身不要求透明段）。
-	for (const auto& pass : desc.passes)
-		if (pass.drawSource == "transparent")
-			plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendInput,
-				.targetPass = pass.name,
-				.input = RgPassAttachment{.attachment = std::string{kPointShadowName},
-					.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
-					.storeOp = RgStoreOp::store}});
-	return plan;
-}
-
-/** point_shadows = rt：旧 RT 档（图哈希锚；拒绝文案逐字不变）。 */
-RgFeaturePlan planPointShadowRt(const RgGraphDesc& desc, const RgPlanInput&) {
-	return planPointShadow(desc, "point_shadows.rt");
-}
-
-/** point_shadows = rt_ssp：RT 多 SSP 档（Phase 2 接采样；图面同 rt）。 */
-RgFeaturePlan planPointShadowRtSsp(const RgGraphDesc& desc, const RgPlanInput&) {
-	return planPointShadow(desc, "point_shadows.rt_ssp");
-}
-
-/** point_shadows = evssm：EVSSM 点光档（Phase 3 接图；本阶段共用 point_shadow pass）。 */
-RgFeaturePlan planPointShadowEvssm(const RgGraphDesc& desc, const RgPlanInput&) {
-	return planPointShadow(desc, "point_shadows.evssm");
-}
-
-/** point_shadows = hybrid：近 RT 多 SSP / 远 EVSSM（图面同 rt）。 */
-RgFeaturePlan planPointShadowHybrid(const RgGraphDesc& desc, const RgPlanInput&) {
-	return planPointShadow(desc, "point_shadows.hybrid");
 }
 
 /** SSR：trace + apply 两条 pass + 两张附件 + 改 tonemap 的色输入。
@@ -478,9 +381,10 @@ RgFeaturePlan planRtao(const RgGraphDesc& desc, const RgPlanInput&) {
 }
 
 /**
- * compute 链那几族（GI trace / DI / 逐簇剔除 / 透射 / bloom）的查表。
+ * 产出 compute pass 的 plan 查表（GI trace / DI / 逐簇剔除 / 透射 / bloom / EVSSM 矩链）。
  * 与图形族的区别 = 它们的 plan 都产出 compute pass（attach/buffer/后处理链），
  * 分开是为了让两支的 if 链各自短到能一眼核对（认知复杂度护栏）。
+ * EVSSM 矩链按「产出什么」归在这里（不是按 id 前缀）：它是 shadow 族里唯一产 compute pass 的 plan。
  * 水面 v0 的 plan 由 **LuaPlanProvider** 接管（W2b，2026-12-10）；C++ `planWater`
  * 保留为测试 oracle，不在生产静态表里（一个特性只能有一个 plan owner）。
  */
@@ -495,6 +399,10 @@ RgFeaturePlanFn computeChainPlanFunction(std::string_view featureId) {
 		return planMaterialTransmission;  // P2b：背景色副本 + 透明段采样
 	if (featureId == "bloom")
 		return planBloom;  // G1：HDR bloom 四段链（tonemap 前、后处理链尾之后）
+	if (featureId == "shadow.evssm")
+		return planShadowEvssm;  // 下一批收口：矩链 compute pass + externalImage 附件
+	if (featureId == "shadow.izb")
+		return planShadowIzb;  // 下一批收口第 2 刀：create compute + mask graphics
 	return nullptr;
 }
 
@@ -531,11 +439,62 @@ RgFeaturePlanFn staticFeaturePlanFunction(std::string_view featureId) {
 		return planDiagnosticsHighlight;  // T9b：同门，次序由目录 after/before 承担
 	if (auto fn = computeChainPlanFunction(featureId))
 		return fn;
-	// shadow.* 永远没有 plan（行为性档）。
 	return nullptr;
 }
 
 }  // namespace
+
+/**
+ * shadow.evssm：矩链 compute pass 落图（下一批收口第 1 刀；声明/契约 → 主接口）。
+ *
+ * 形状：`evssm_moments` externalImage 附件 → light 之前插 bodyOwned compute
+ * （shadow_map sampleRead 入 / evssm_moments storageImageWrite 出）→ light 补 evssm_moments
+ * sampleRead 输入。附件先于两条引用 op 追加（appendInput 当场校验附件在场）。
+ *
+ * 定义在匿名 namespace **之外**：主接口声明了它（export），内部链接的定义不满足那条声明
+ * （链接期 undefined reference，本刀实测踩中）。它用的 helper 仍在上面的匿名 namespace 里
+ * ——同一 TU 的未限定查找照样找得到，不需要把它们也抬出来。
+ */
+RgFeaturePlan planShadowEvssm(const RgGraphDesc& desc, const RgPlanInput&) {
+	RgFeaturePlan plan;
+	// 幂等：名字是判据（不按下标）——同一份 desc 可能被重编译/trial 跑两次。
+	if (hasPass(desc, kEvssmMomentsState))
+		return plan;
+	const auto lightIdx = deferredLightAnchor(desc, plan, "shadow.evssm");
+	if (!lightIdx)
+		return plan;
+	if (!hasAttachment(desc, kShadowMapName)) {
+		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "shadow.evssm",
+			std::string{kShadowMapName},
+			"矩链从阴影图派生，但图里没有 shadow_map 附件（EVSSM 读的就是它）");
+		return plan;
+	}
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
+		// 模块自有持久图：图只按名表达依赖，不分配、不转布局。`resident` 刻意留 false：
+		// 本 pass 写它、light 读它，读前置仍要证明「写在前」；图外内容归模块这件事由 kind 表达。
+		.attachment = RgAttachmentDesc{.name = std::string{kEvssmMomentsAttachment},
+			.kind = RgAttachmentKind::externalImage}});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore,
+		.pass = RgPassDesc{.name = std::string{kEvssmMomentsState},
+			.kind = RgPassKind::compute, .state = std::string{kEvssmMomentsState},
+			.compute = RgComputeDesc{
+				// schema 占位：bodyOwned 档不消费 workgroup，dispatch 由矩链自己决定。
+				.workgroup = {1u, 1u, 1u},
+				.dispatch = RgComputeDispatch::bodyOwned},
+			.outputs = {RgPassAttachment{.attachment = std::string{kEvssmMomentsAttachment},
+				.usage = RgUsage::storageImageWrite}},
+			.inputs = {RgPassAttachment{.attachment = std::string{kShadowMapName},
+				.usage = RgUsage::sampleRead}}},
+		.anchor = desc.passes[*lightIdx].name});
+	// 消费者边：EVSSM 变体的 light 采样矩图（binding 15）。图看见它才会把 write→read 记成
+	// 共享；也正因这条边，矩图附件不是"零使用"。
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendInput,
+		.targetPass = desc.passes[*lightIdx].name,
+		.input = RgPassAttachment{.attachment = std::string{kEvssmMomentsAttachment},
+			.usage = RgUsage::sampleRead}});
+	return plan;
+}
+
 
 /** 计划函数查表（声明与契约见主接口）：外部 provider 优先，再查静态 C++ 表。 */
 RgFeaturePlanFn featurePlanFunction(std::string_view featureId, const RgPlanProvider* provider) {

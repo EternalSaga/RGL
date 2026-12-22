@@ -263,6 +263,17 @@ rgl_reflect_compute_access(rt_gt_access.json rt_gt_bindings_generated
     shaders/rt_gt_pixel.trace.slang
     shaders/rt_gt_probe_direct.trace.slang)
 
+# fragment binding 表（债-185）：fragment 入口的 binding 名 → 号。与上面两条**同一条**
+# compute-access 管线，只是 `STAGE=fragment`。消费者 = `shader_registry_fullscreen.cppm` 的
+# addRtaoEntry（RTAO 的 4/5/6/7 原先是手抄号，与 `rtao.frag.slang` 的 `[[vk::binding(N)]]`
+# 无机器对账：改成错号 `just build` 照过，启动期才 `VUID-VkShaderCreateInfoEXT-flags-11292`）。
+# 产物的 C++ 名字带 Fragment 前缀（`RgFragmentBinding` / `fragmentBindings()`），与 compute 那份
+# 可以在同一个 TU 里共存而不二义（理由 → tools/reflection_tool.cpp 的 BindingsFamily 注释）。
+# 名单加一枚 fragment shader = 加一行；JSON 方向表与 cppm 同源同次生成。
+rgl_reflect_compute_access(fragment_access.json fragment_bindings_generated
+    STAGE=fragment
+    shaders/rtao.frag.slang)
+
 # 🔴 上面列出的全部 rgl_reflect_slang 管线的护栏输入**至今只列直接文件、不含 import 闭包**——同一个
 # 洞（改了被 import 的 `*.slang` 不触发 SHA1 守卫 = 静默使用过期生成码），只是它落在布局
 # 契约上、比方向表更贵。本条管线用 glob 把这个洞堵上了，那些管线**本批不修**：改它们的输入

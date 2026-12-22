@@ -521,10 +521,10 @@ export class ShaderRegistry {
 	 * 而 `ao.rtao` plan 把那条 AO pass 的 state 改成了 `"rtao"` ⟹ 本条目不在 = Renderer
 	 * 构造期 throw 点名 state（既有核对机制，不是本刀新加的分支）。
 	 *
-	 * ## binding（号 = `shaders/rtao.frag.slang`「绑定面」段的手抄号）
-	 *  4 = 深度图（eDepth aspect）  5 = AO 专用 point sampler（深度图不可过滤）
-	 *  6 = `gbuffer_normal` 的 SAMPLED_IMAGE 堆槽（oct 法线，`Load` 直取不占 sampler）
-	 *  7 = TLAS 的 ACCELERATION_STRUCTURE 堆槽
+	 * ## binding（号 = `fragment_bindings_generated` 按 binding 变量名查，债-185；不手抄）
+	 *  4 = `depthTex`（深度图，eDepth aspect）  5 = `pointSampler`（AO 专用 point sampler，深度图不可过滤）
+	 *  6 = `normalTex`（`gbuffer_normal` 的 SAMPLED_IMAGE 堆槽，oct 法线，`Load` 直取不占 sampler）
+	 *  7 = `g_tlas`（TLAS 的 ACCELERATION_STRUCTURE 堆槽）
 	 * 🔴 6 号槽的**图侧前提**：`ao.rtao` plan 给那条 pass 追加了 `gbuffer_normal` 的
 	 * sampleRead，否则采一张从未被转到 SHADER_READ_ONLY 的图 = VVL 报布局不符（装配层负责
 	 * 两件事同门，缺一即抛，见 main:scene 的调用点）。

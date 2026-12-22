@@ -43,6 +43,78 @@ import dynamic_render_graph;  // B2-4③′：DynamicRenderGraph / carryOverPerS
 
 namespace RGL {
 
+namespace {
+
+/** 名字表 → "a / b / c"（错误消息用）。 */
+template <class Names>
+std::string joinNames(const Names& names) {
+	std::string out;
+	for (const auto n : names) {
+		if (!out.empty())
+			out += " / ";
+		out += n;
+	}
+	return out;
+}
+
+/** 段名词表 → "opaque / transparent / shadow*"（前缀档带 *）。 */
+std::string drawSourceList() {
+	std::string out;
+	for (const auto& p : kAllDrawSources) {
+		if (!out.empty())
+			out += " / ";
+		out += p.name;
+		if (p.match == RgDrawSourceMatch::prefix)
+			out += '*';  // 前缀档：标出 "shadow" 承 shadow0 / shadow1 / ...
+	}
+	return out;
+}
+
+/** drawLight 分支：state 必在 fullscreenPass 档（同时是 registry 固定条目名）。 */
+void validateFullscreenPassState(const RgPassPlan& pass, const ShaderRegistry& registry) {
+	// S4.5：`state` 是基础 RenderState；`entryState`（可空）是条目变体名。
+	const std::string_view entry =
+		pass.entryState.empty() ? std::string_view{pass.state} : std::string_view{pass.entryState};
+	if (isFullscreenPassState(pass.state) && registry.pipelineIndex(entry).has_value())
+		return;
+	throw std::runtime_error(fmt::format(
+		"Renderer: render graph fullscreen pass '{}' has state '{}' / entry '{}' (expected state "
+		"one of: {}, and a registered fullscreen entry)", pass.name, pass.state, entry,
+		joinNames(kFullscreenPassStates)));
+}
+
+/** compute 分支：state 词表 = kComputePassStates（条目在场由 ctor 另核，不同轴）。 */
+void validateComputePassState(const RgPassPlan& pass) {
+	if (isComputePassState(pass.state))
+		return;
+	throw std::runtime_error(fmt::format(
+		"Renderer: render graph compute pass '{}' has state '{}' (expected one of: {})",
+		pass.name, pass.state, joinNames(kComputePassStates)));
+}
+
+/** graphics 分支：state 词表 = graphicsPass 档（= GraphicsRegistry 条目名 = StateKit 状态名）。 */
+void validateGraphicsPassState(const RgPassPlan& pass) {
+	if (isGraphicsPassState(pass.state))
+		return;
+	throw std::runtime_error(fmt::format(
+		"Renderer: render graph graphics pass '{}' has state '{}' (expected one of: {})",
+		pass.name, pass.state, joinNames(kGraphicsPassStates)));
+}
+
+/** drawMesh 分支：state 在 meshPass 档、drawSource 在段名词表。 */
+void validateDrawMeshPass(const RgPassPlan& pass) {
+	if (!isMeshPassState(pass.state))
+		throw std::runtime_error(fmt::format(
+			"Renderer: render graph pass '{}' has unknown state '{}' (expected one of: {})",
+			pass.name, pass.state, joinNames(kMeshPassStates)));
+	if (!isKnownDrawSource(pass.drawSource))
+		throw std::runtime_error(fmt::format(
+			"Renderer: render graph pass '{}' has unknown drawSource '{}' (expected one of: {})",
+			pass.name, pass.drawSource, drawSourceList()));
+}
+
+}  // namespace
+
 /**
  * 执行器可解析性校验（Phase 6，构造期 fail-fast——录制期零图错误）：
  * 图必须恰好引用 swapchain/depth 各一次；draw pass 的 state/drawSource 名字可解析；
@@ -71,75 +143,29 @@ void validateRenderGraphForExecutor(const RGL::CompiledRenderGraph& graph,
 	// 词表 = 叶子模块 **pass_vocabulary**（单一真相源；本文件此前手抄过一份与
 	// isKnownDrawSource 同义的本地 lambda，也自持一份 kKnownStates 字面量——两份真相
 	// 并列，改一处漏一处）。state 名按 pass.kind **分档**判：drawMesh → meshPass 档、
-	// drawLight → fullscreenPass 档。分档不可并成一张扁平表：并集会让 kind 与 state
-	// 串味的 pass（如 drawLight 配 "opaque"）通过校验，而 drawLight 分支随后按 state 名
-	// 去 registry 取预建全屏条目 → 放行 = 更深处崩溃或静默不画。
-	// izb_mask 属 internal 档（图外硬编码录制路径直接 stateFor），两档都不认它。
+	// drawLight → fullscreenPass 档、graphics → graphicsPass 档。分档不可并成一张扁平表：
+	// 并集会让 kind 与 state 串味的 pass（如 drawLight 配 "opaque"）通过校验，而 drawLight
+	// 分支随后按 state 名去 registry 取预建全屏条目 → 放行 = 更深处崩溃或静默不画。
 	// 段名判 isKnownDrawSource；未知段名若不拦，segmentSpan 兜底分支返回 transparent 段
 	// = 静默多画一遍透明体。
-	auto listNames = [](const auto& names) {
-		std::string out;
-		for (const auto n : names) {
-			if (!out.empty())
-				out += " / ";
-			out += n;
-		}
-		return out;
-	};
-	auto listSources = [] {
-		std::string out;
-		for (const auto& p : kAllDrawSources) {
-			if (!out.empty())
-				out += " / ";
-			out += p.name;
-			if (p.match == RgDrawSourceMatch::prefix)
-				out += '*';  // 前缀档：标出 "shadow" 承 shadow0 / shadow1 / ...
-		}
-		return out;
-	};
-	// 单 pass 可解析性校验（三形态：blit 两端齐 / drawLight state 在词表 / draw state+
-	// drawSource 名字表）。手术 6：提为 lambda 降宿主认知复杂度——fail 经捕获共用；
-	// continue → return（lambda 内提前结束本 pass 校验语义等价）。
+	// 单 pass 可解析性校验（五形态：blit 两端齐 / drawLight / compute / graphics / drawMesh）。
+	// 每档的判据本体在文件内的自由函数里（见上方 anonymous namespace），lambda 只做分派：
+	// 分支一多认知复杂度就顶线，而 assist 的阈值不是"压行数"能解决的。
 	auto validatePass = [&](const RgPassPlan& pass) {
-		if (pass.kind == RgPassKind::blit) {
+		switch (pass.kind) {
+		case RgPassKind::blit:
 			if (!pass.blitSource || !pass.blitTarget)
 				fail(fmt::format("blit pass '{}' missing source/target resolution", pass.name));
 			return;
+		case RgPassKind::drawLight:
+			return validateFullscreenPassState(pass, registry);
+		case RgPassKind::compute:
+			return validateComputePassState(pass);
+		case RgPassKind::graphics:
+			return validateGraphicsPassState(pass);
+		case RgPassKind::drawMesh:
+			return validateDrawMeshPass(pass);
 		}
-		// Phase 7 D1 / Phase 8 ①泛化：drawLight = 固定全屏 draw（无 drawSource/段），
-		// state 必在 fullscreenPass 档（同时是 registry 固定条目名）
-		if (pass.kind == RgPassKind::drawLight) {
-			// S4.5：`state` 是基础 RenderState；`entryState`（可空）是条目变体名。
-			const std::string_view entry = pass.entryState.empty()
-				? std::string_view{pass.state} : std::string_view{pass.entryState};
-			if (!isFullscreenPassState(pass.state)
-				|| !registry.pipelineIndex(entry).has_value())
-				fail(fmt::format(
-					"render graph fullscreen pass '{}' has state '{}' / entry '{}' (expected state "
-					"one of: {}, and a registered fullscreen entry)", pass.name, pass.state,
-					entry, listNames(kFullscreenPassStates)));
-			return;
-		}
-		// compute pass 档第一刀：state 词表 = kComputePassStates（**独立于 StateKit 那张表**，
-		// 分表理由见 pass_vocabulary 注释块）。条目在场与否由 ctor / recompileGraphIfNeeded
-		// 对着 ComputeRegistry 核对（本函数只认词表——两问不同轴：词表答「这一档将来认什么
-		// 名」，注册表答「现在有没有人把节点体装上」）。
-		if (pass.kind == RgPassKind::compute) {
-			if (!isComputePassState(pass.state))
-				fail(fmt::format(
-					"render graph compute pass '{}' has state '{}' (expected one of: {})",
-					pass.name, pass.state, listNames(kComputePassStates)));
-			return;
-		}
-		// Phase 10 批 10.5/10.7：picking（id pass）/ highlight（高亮 pass）——两者都是
-		// 克隆条目重放，StateKit 各有对应动态状态段；成员清单见 kMeshPassStates
-		if (!isMeshPassState(pass.state))
-			fail(fmt::format("render graph pass '{}' has unknown state '{}' (expected one of: {})",
-				pass.name, pass.state, listNames(kMeshPassStates)));
-		if (!isKnownDrawSource(pass.drawSource))
-			fail(fmt::format(
-				"render graph pass '{}' has unknown drawSource '{}' (expected one of: {})",
-				pass.name, pass.drawSource, listSources()));
 	};
 	for (const auto& pass : graph.passes)
 		validatePass(pass);
@@ -191,6 +217,15 @@ std::string Renderer::entryGapMessage(const GraphEntryGap& gap, bool recompile) 
 				"Renderer: compute pass (state '{}') is bodyOwned but its registered "
 				"ComputePassBody does not override ownsDispatch()==true (graph/body contract "
 				"mismatch — the body must own its dispatch and buffer/AS barriers)", gap.state);
+	case GraphEntryGapKind::graphicsEntry:
+		return recompile
+			? fmt::format("dynamic graph: 新图含 graphics pass (state '{}') 但 graphics 注册表无对应条目",
+				gap.state)
+			: fmt::format(
+				"Renderer: render graph has graphics pass (state '{}') but no matching entry "
+				"in the graphics registry (the owning module must register a GraphicsPassBody "
+				"under that state name before Renderer construction — see rgl/"
+				"graphics_registry.cppm)", gap.state);
 	}
 	return {};  // 不可达（穷尽），消 -Wreturn-type
 }
@@ -216,6 +251,10 @@ std::optional<Renderer::GraphEntryGap> Renderer::missingEntryForPass(
 		if (!bodyOwnsDispatchFor(p, *body))
 			return GraphEntryGap{.kind = GraphEntryGapKind::bodyOwnedDispatch, .state = p.state};
 	}
+	if (p.kind == RgPassKind::graphics) {
+		if (graphicsRegistry.find(p.state) == nullptr)
+			return GraphEntryGap{.kind = GraphEntryGapKind::graphicsEntry, .state = p.state};
+	}
 	return std::nullopt;
 }
 
@@ -237,6 +276,7 @@ std::optional<Renderer::GraphEntryGap> Renderer::findMissingGraphEntry(
 Renderer::Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RGL::Resources& vkResources,
 		RGL::SceneDataService& sceneData, RGL::Environment& env, RGL::RenderTargetCache& rtCache,
 		RGL::ShaderRegistry& shaderRegistry, RGL::ComputeRegistry& computeRegistry,
+		RGL::GraphicsRegistry& graphicsRegistry, RGL::IzbService& izbService,
 		RGL::OffGraphSync& offGraphSync,
 		RGL::CompiledRenderGraph renderGraph,
 		RGL::RgGraphDesc graphDesc,
@@ -260,6 +300,8 @@ Renderer::Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RG
 	  rtCache(&rtCache),
 	  registry(shaderRegistry),
 	  computeRegistry(computeRegistry),
+	  graphicsRegistry(graphicsRegistry),
+	  izbService(izbService),
 	  renderGraph(std::move(renderGraph)),
 	  // B2-4③′：desc move 进派生件（首编译已在 main 完成并校验，这里不重复编译）
 	  graph(std::move(graphDesc)),

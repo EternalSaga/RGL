@@ -538,6 +538,10 @@ halo_pair2.py 与 halo_crop_pair2.py（ports 8822/8823，只按自己 Popen 的 
 `sceneToRtSpace(prevP)`）用的是**当前** `rtgiGridShift`，在原点跳变帧差一个跳变步长（本场景
 6.25 cm）。它只影响那几帧的历史样本几何判据，肉眼不可见；正解要在 GPU 侧带一枚「上一帧
 渲染原点」。细节 → 台账 债-211。
+**补记（2026-12-22）**：债-211 已修并结案（从台账删除）——`RtgiParamsBlock` 增
+`prevRtgiGridShift`（160B）、`scene.slang::prevSceneToScene` 把历史点按 ΔO 搬回本帧渲染空间，
+`taa.payloadPrevOrigin` 携带上一帧原点（`taa.prevOrigin` 在 renderListSystem 之前已被推进）；
+静止机位 ΔO = 0 时与改前逐位等价，出厂门开锚 `a90c7457c952edad` 逐位不变。
 
 ### 3.3.7 下一步
 

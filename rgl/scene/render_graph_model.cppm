@@ -98,6 +98,22 @@ export enum class RgAttachmentKind : uint8_t {
 	//      并在首个 asRead 读者 pass 前发——锚点只有图知道）。build→copy / copy→compute
 	//      仍归模块：它们夹在 build / copy 命令之间，图插不进去。
 	accelerationStructure,
+	// **模块自有持久图像**（下一批渲染图收口第 1 刀；首个客户 = EVSSM 矩图 `evssm_moments`）。
+	// 与 buffer/AS 同族（plan-only），但它是 **image**，所以必须把「图对 image 的那套产物」
+	// 逐项关掉，而不是靠"它不是 image"：
+	//   ① **资源不由图申请也不由图解析句柄**：image/view/描述符/每 mip 子资源全归模块
+	//      （EVSSM = RenderTargetCache 托管 + `EvssmShadow` 的 shader object）。执行器不 ensure、
+	//      不绑、不转布局；`attachmentLayouts` 里它的槽永不变化。
+	//   ② **不进 image barrier 计划 / beginRendering 条目**：`graphPlansImageLayout` 对这一
+	//      档答 false ⟹ `planBarrier` / `planBeginRenderingEntry` 结构性早退（判据 =
+	//      tests/test_attachment_external_image.cppm）。模块自己的 barrier 经 `offgraph_sync`
+	//      的边名发（plan-only 红线，同 buffer 的 ③）。
+	//   ③ 引用档 = `sampleRead`（图内读者，如 light 采样矩图）/ `storageImageRead` /
+	//      `storageImageWrite`（compute 节点体写它，如矩链）；colorWrite/depthWrite/transfer*
+	//      与 storage(buffer)/AS 各档一律拒（`validateUsageKindMatch`）。
+	//   ④ `resident` 与 buffer/AS 同义（图外生产、图内只读 ⟹ 读前置豁免）；与它们一样
+	//      名字不是"跳过校验"的通行证：谁产谁消、读前置（非 resident 时）照常。
+	externalImage,
 };
 
 /**
@@ -105,7 +121,7 @@ export enum class RgAttachmentKind : uint8_t {
  *
  * 为什么住在接口而不是 impl 分区：kind 是导出类型，「它叫什么」是它自己的属性；住在
  * 接口才能让任何按 kind 报错的位置共用同一份拼写。此前四个 `validateAttachment*` 各写
- * 一条三元式兜底（`kind == swapchain ? "swapchain" : "depth"`），加第五个 kind 后未知档
+ * 一条三元式兜底（`kind == swapchain ? "swapchain" : "depth"`），加新 kind 后未知档
  * 会被叫成 `"depth"` / `"depthOffscreen"` = **归因错**，而附件注册发生在 main 启动流
  * 构造期，现场只剩这一行日志，归因错 = 查不到。
  *
@@ -114,7 +130,7 @@ export enum class RgAttachmentKind : uint8_t {
  * 「这一档叫什么」，两者各自演化，不要合并。
  *
  * 🔴 穷尽 switch、**不许写 `default:`**：`-Wswitch` 只对「switch 缺 case」出声，写了
- * default 就永远不缺 —— 给本枚举加第五个值时这里必须编译不过（`-Wall` + `-Werror`），
+ * default 就永远不缺 —— 给本枚举加一个新值时这里必须编译不过（`-Wall` + `-Werror`），
  * 逼着改的人逐处回答每个按 kind 分派的位置。
  * @param kind 附件种类
  * @return 与枚举值一一对应的可读名
@@ -127,6 +143,7 @@ export inline constexpr std::string_view kindName(RgAttachmentKind kind) {
 		case RgAttachmentKind::depthOffscreen: return "depthOffscreen";
 		case RgAttachmentKind::buffer: return "buffer";
 		case RgAttachmentKind::accelerationStructure: return "accelerationStructure";
+		case RgAttachmentKind::externalImage: return "externalImage";
 	}
 	return "?";  // 不可达（穷尽），消 -Wreturn-type
 }
@@ -163,6 +180,7 @@ export enum class RgUsage : uint8_t {
 	// 图像 storage 两档（compute pass 档第一刀）：**仅非 buffer 附件 + 仅 compute pass**，
 	// 布局 = eGeneral（storage 读写 image 的唯一合法布局），barrier 由图正常发（image 侧
 	// 图一直在发 barrier，plan-only 红线只管 buffer/图外侧 → docs/rtgi_plan.md §3.5）。
+	// ⚠ externalImage 档也用这两档，但它的布局归模块 ⟹ 图不产 barrier（见该 kind 的注释）。
 	storageImageRead,   // compute shader 读 storage image（eGeneral）
 	storageImageWrite,  // compute shader 写 storage image（eGeneral）
 	// AS 两档（长程计划 §P3a1）：只作用在 `RgAttachmentKind::accelerationStructure` 上。
@@ -249,7 +267,7 @@ export struct RgClearValue {
 /**
  * 附件声明（RgGraphDesc.attachments 元素）：name 全局唯一（编译产物中的 slot 下标）；
  * kind 决定资源来源；format 仅 offscreen/depthOffscreen 可取词表具名格式（各查各表），
- * 其余档（swapchain/depth/buffer/accelerationStructure）必须 "inherit"（编译校验）。
+ * 其余档（swapchain/depth/buffer/accelerationStructure/externalImage）必须 "inherit"（编译校验）。
  */
 export struct RgAttachmentDesc {
 	std::string name;
@@ -389,6 +407,13 @@ export struct RgPassAttachment {
  *   usage×kind×pass.kind 三方匹配）+ dispatch 尺寸来源（`RgComputeDesc::sizeFrom`）。
  *   state 词表 = pass_vocabulary 的 kComputePassStates（**独立于 StateKit 那张表**，
  *   compute 没有图形动态状态）。
+ * - graphics（下一批渲染图收口第 2 刀；首个客户 = IZB mask 重放）：**图内自定义图形
+ *   pass**——位置/附件/依赖边归图，pass 体内的一切（beginRendering、动态状态、draw、
+ *   endRendering、模块自己的同步）归模块注册的 GraphicsPassBody（graphics_registry 模块）。
+ *   与 compute 的区别只在"节点体干什么"：compute 节点体是一段 dispatch，graphics 节点体
+ *   是一段完整渲染录制。与 drawMesh/drawLight 的区别在**所有权**：后两者的绘制内容由图
+ *   字段（drawSource/state 条目）决定，本档由节点体决定。state 词表 = pass_vocabulary 的
+ *   graphicsPass 档（这些 state 同时是 StateKit 状态名与 GraphicsRegistry 条目名）。
  */
 export enum class RgPassKind : uint8_t {
 	drawMesh,  // 执行 FrameDrawList 段（drawSource → 段边界映射由执行器完成）
@@ -397,6 +422,8 @@ export enum class RgPassKind : uint8_t {
 	drawLight,
 	// 图内 compute 节点：位置归图、节点体归模块 ComputeEntry（第一刀只做机制，不接生产 pass）
 	compute,
+	// 图内自定义图形节点：位置/附件/边归图，录制体归模块 GraphicsPassBody（graphics_registry）
+	graphics,
 };
 
 /**
@@ -418,6 +445,7 @@ export inline constexpr std::string_view kindName(RgPassKind kind) {
 		case RgPassKind::blit: return "blit";
 		case RgPassKind::drawLight: return "drawLight";
 		case RgPassKind::compute: return "compute";
+		case RgPassKind::graphics: return "graphics";
 	}
 	return "?";  // 不可达（穷尽），消 -Wreturn-type
 }

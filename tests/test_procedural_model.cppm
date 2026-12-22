@@ -28,18 +28,23 @@ module;
  *     ⟹ 球心 (0,0,0)、半径 `sqrt(hx²+hy²+hz²)`。两条半边各一条断言（装得下 / 不许比闭式大）——
  *     只钉"装得下"的话，把半径改成 1e9 也全绿（skill rgl-test-discipline「对称判据的每一半边」）。
  *   - 手性 ±1 = 手写的 UV 三角形，det 逐分量手算（正手 det=+1、反手 det=−1，全是二进制精确值）。
- *   - 公式对拍 = 测试里**独立写出**的 `det < 0 → −1 否则 +1`（double 域），与被测的 float 实现比
- *     符号；UV 取 0.25 格点 ⟹ float det 与 double det 逐位同号（口径同 `test_meshlet_hand`）。
+ *   - 接线对拍 = 与 `uv_handedness` 的**单一实现**逐条比（债-163：公式判据只留
+ *     `tests/test_uv_handedness.cppm` 一份；本文件只证「转换器把这组 UV 送进了那个来源」）。
  *
- * ## 🔴 变异红线声明（哪个变异让我红；**全部实跑**，工装 = /tmp/opencode/mutate_pm.py，
- * ## 每条还原后重跑基线断言全绿：6/6 通过；基线 = 11 用例 / 7117 断言全绿）
+ * ## 🔴 变异红线声明（哪个变异让我红）
  *
- *   M1 展开改成按源顶点下标排序    → 红 1885：②（position/normal/uv 逐位）+ ③（绕序）+ ④
- *   M2 第 0 个面顶点顺序翻转       → 红  314：② + ③（绕序）+ ④（同号 + w 与 uvArea 分家）
- *   M3 搬 uv 时把 u 取反（全局镜像）→ 红  962：② + ④ 的**绝对符号**那条
- *   M4 包围球半径乘 0.5            → 红   37：⑤ 的"装得下"半边（另半边"不比闭式大"同红）
- *   M5 手性判据恒返回 +1           → 红  221：⑦ 锚点（镜像 UV 得 +1）+ ⑧ 对拍
- *   M6 手性判据写成 det <= 0       → 红   76：⑦ 的 det==0 那条 + ⑧ 的零 det 样本
+ * 债-163 把 UV 手性公式收口到 `uv_handedness` 之后，⑧ 的期望值改为消费同一来源，旧版（公式
+ * 副本时代）的六条变异读数不再对应当前判据拓扑，已删除（需要历史读数看 git）。当前口径：
+ *
+ *   M1 展开改成按源顶点下标排序    → 红：②（position/normal/uv 逐位）+ ③（绕序）+ ④
+ *   M2 第 0 个面顶点顺序翻转       → 红：② + ③（绕序）+ ④（同号 + w 与 uvArea 分家）
+ *   M3 搬 uv 时把 u 取反（全局镜像）→ 红：② + ④ 的**绝对符号**那条
+ *   M4 包围球半径乘 0.5            → 红：⑤ 的"装得下"半边（另半边"不比闭式大"同红）
+ *   M5 手性单一来源恒返回 +1       → 红：⑦ 锚点（镜像 UV 得 +1）+ ⑧（接线对拍）
+ *   M6 手性单一来源写成 det <= 0   → 红：⑦ 的 det==0 那条 + ⑧（接线对拍）
+ *   W1 ⑧ 接线变异（调用点把 b/c 两顶点 UV 互换）→ ⑧ 红（实测 2026-12-22，还原后基线绿）
+ *
+ * 红点计数以主 agent 变异复核的实测为准，本文不推数。
  *
  * 🔴 **M3 是本轮唯一"判据被变异证伪过"的一条，教训记在这里**：判据 ④ 的第一版**只钉"全网格
  * 同号"**（照抄上游 `procedural_geometry` 判据 ③ 的口径），实测 M3 下它**全绿**——把所有三角形的
@@ -74,6 +79,7 @@ import rlstd;
 import test_support;          // Lcg（确定性采样器，种子写死）
 import procedural_geometry;   // 被测的输入形态 + 闭式拓扑的出处
 import procedural_model;      // 被测
+import uv_handedness;         // 手性公式的单一来源（⑧ 只对拍接线，不再独立写公式）
 import gltf_loader;           // GltfModel / GltfPrimitive / BoundingSphere
 import model_types_generated; // ModelVertex
 
@@ -166,13 +172,6 @@ ProceduralMesh handTriangle(glm::vec2 uv0, glm::vec2 uv1, glm::vec2 uv2) {
 	m.uvs = {uv0.x, uv0.y, uv1.x, uv1.y, uv2.x, uv2.y};
 	m.indices = {0u, 1u, 2u};
 	return m;
-}
-
-/** 独立实现的 UV 手性（double 域；判据 ⑦⑧ 的期望值出处，与被测的 float 实现无共同出处）。 */
-int uvHandExpected(glm::vec2 a, glm::vec2 b, glm::vec2 c) {
-	const double s1x = static_cast<double>(b.x) - a.x, s1y = static_cast<double>(b.y) - a.y;
-	const double s2x = static_cast<double>(c.x) - a.x, s2y = static_cast<double>(c.y) - a.y;
-	return (s1x * s2y - s2x * s1y) < 0.0 ? -1 : 1;
 }
 
 }  // namespace
@@ -360,48 +359,50 @@ TEST_CASE("pm ⑦：手写镜像 UV 三角形必须得 w = −1，正手必须�
 		CHECK(pos.vertices[k].tangent.w == 1.0f);
 		CHECK(neg.vertices[k].tangent.w == -1.0f);
 	}
-	// det == 0 走 +1（loader 现行语义：三点重合）。写成 `det <= 0` 的形态在这里红。
+	// det == 0 走 +1（uv_handedness 现行语义：三点重合）。写成 `det <= 0` 的形态在这里红。
 	const GltfModel md =
 		makeProceduralModel(handTriangle({0.5f, 0.25f}, {0.5f, 0.25f}, {0.5f, 0.25f}));
 	const GltfPrimitive& deg = onlyPrim(md);
 	CHECK_MESSAGE(deg.vertices[0].tangent.w == 1.0f,
-		"det == 0 被判成 -1 ⟹ 与 loader uvTriangleHandedness 的现行语义分家（算符形状被改过）");
+		"det == 0 被判成 -1 ⟹ 与 uv_handedness 的现行语义分家（算符形状被改过）");
 }
 
-// ── 判据 ⑧：公式对拍（随机 UV 三元组 vs 独立手算，Lcg 写死种子）─────────────
-TEST_CASE("pm ⑧：随机 UV 三元组上 tangent.w 与独立手算的 det 符号逐条一致（Lcg 种子 20261027）") {
-	// UV 取 0.25 格点（|值| ≤ 12）⟹ s1/s2 分量是 0.25 的倍数、乘积是 0.0625 的倍数且 |积| ≤ 576
-	// ⟹ 全部落在 float32 的**精确**区间（576 / 0.0625 = 9216 ≪ 2²⁴）⟹ float det 与 double det
-	// 逐位同号，对拍没有容差问题（口径同 test_meshlet_hand）。
+// ── 判据 ⑧：接线对拍（转换器把每个三角形的 UV 送进手性单一来源，Lcg 写死种子）─────
+TEST_CASE("pm ⑧：随机 UV 三元组上 tangent.w 与 uv_handedness 单一来源逐条一致（Lcg 种子 20261027）") {
+	// 债-163 收口后本判据**不再独立写公式**（公式判据只在 tests/test_uv_handedness.cppm 一份）：
+	// 这里对拍的是「转换器按索引取出的三顶点 UV → 同一个 uv_handedness → tangent.w」这条接线。
+	// 转换器若把 UV 顺序接错、读错顶点、或自己另算一份，这条红；公式本身写错不归它管。
 	testing::Lcg rng(20261027u);  // = RGL::testing::Lcg（本文件整体在 namespace RGL 内）
 	const auto grid = [&rng]() {
 		return static_cast<float>(rng.uniformInt(-48, 48)) * 0.25f;
 	};
-	int negatives = 0, positives = 0, zeros = 0;
+	int negatives = 0, positives = 0, forcedCollinear = 0;
 	for (int i = 0; i < 512; ++i) {
 		const glm::vec2 a(grid(), grid()), b(grid(), grid());
 		glm::vec2 c(grid(), grid());
-		if (i % 7 == 0)  // 每第 7 条强制共线（c = 2b − a ⟹ det 恰 0），保证零行列式形态非空
+		if (i % 7 == 0) {  // 每第 7 条强制共线（c = 2b − a ⟹ det 恰 0），零行列式形态非空
 			c = glm::vec2(2.0f * b.x - a.x, 2.0f * b.y - a.y);
+			++forcedCollinear;
+		}
 		const GltfModel m = makeProceduralModel(handTriangle(a, b, c));
 		const GltfPrimitive& prim = onlyPrim(m);
 		const float w = prim.vertices[0].tangent.w;
-		const int want = uvHandExpected(a, b, c);
+		const int want = uvTriangleHandedness(a.x, a.y, b.x, b.y, c.x, c.y);
 		INFO("i=" << i << " uv=(" << a.x << "," << a.y << ")(" << b.x << "," << b.y << ")("
 				 << c.x << "," << c.y << ") w=" << w << " want=" << want);
 		CHECK(w == static_cast<float>(want));
-		if (uvArea(prim, 0) == 0.0)
-			++zeros;
-		else if (want < 0)
+		if (want < 0)
 			++negatives;
 		else
 			++positives;
 	}
-	// 三档形态都必须非空——否则"全对"可能只是样本全落在同一档（判据无分辨力）。
+	// 形态都必须非空——否则"全对"可能只是样本全落在同一档（判据无分辨力）。零 det 档由
+	// 强制共线的构造保证（不再用第二份公式去数它）。
 	CHECK(negatives > 0);
 	CHECK(positives > 0);
-	CHECK(zeros > 0);
-	MESSAGE("随机对拍形态：正 " << positives << " / 负 " << negatives << " / 零 " << zeros);
+	CHECK(forcedCollinear > 0);
+	MESSAGE("随机对拍形态：正（含零 det）" << positives << " / 负 " << negatives << " / 强制共线 "
+									   << forcedCollinear);
 }
 
 // ── 判据 ⑨：切线本身（Frisvad 前提 + 与法向正交）───────────────────────────

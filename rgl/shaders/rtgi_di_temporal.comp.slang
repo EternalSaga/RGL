@@ -215,9 +215,8 @@ float diPrevFaceClear(float3 prevP, DiLightSample sample, uint lightType) {
         return 1.0;  // 退化（灯与接收面重合）：不挡，与原 initial 的 `rayTMax > 0` 同口径
     RayDesc rd;
     // 起点搬进 TLAS 空间（见 scene.slang::sceneToRtSpace 头注释）；方向平移不变。
-    // ⚠ `prevP` 是**上一帧**渲染相对空间的点：渲染原点若在这一帧之间换过格点，本式用的是
-    // 当前 `rtgiGridShift`，会残留一个「原点跳变步长」（≈ 级联纹素粒度，亚米级、单帧）；
-    // 与"完全不加"相比那是小量，真正的修法要在 push 里带上一帧原点（DEBT）。
+    // 债-211：`prevP` 已被调用方 `prevSceneToScene` 搬回本帧渲染空间，故这里用当前 shift 与
+    // 「上一帧坐标 + 上一帧 shift」等价（静止/门关两枚 shift 相等 ⟹ 逐位同改前）。
     rd.Origin = sceneToRtSpace(prevP);
     rd.Direction = dir;
     rd.TMin = kDiRayTMin;
@@ -406,7 +405,9 @@ DiReservoir temporalResample(int2 p)
         ? diSampleDirectionalLight(light, P)
         : diSamplePointLight(light, P);
     const float tHist = diLightTargetPdf(histSampleCur, P, N, V, material);
-    const float3 prevP = histSurface.pos;
+    // 历史表面点住上一帧渲染空间（债-211）：先搬回本帧渲染空间，后面与本帧灯位 / 眼睛 /
+    // 当前 shift 的求值才同空间口径（静止/门关 shiftDelta = 0 ⟹ 逐位恒等）。
+    const float3 prevP = prevSceneToScene(histSurface.pos);
     const float3 prevN = histSurface.nrm;
     const float3 prevV = normalize(readSceneEyePos() - prevP);
     const DiLightSample histSamplePrev = (histType == kDiLightTypeDirectional)

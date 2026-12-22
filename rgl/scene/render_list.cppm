@@ -184,22 +184,22 @@ export void renderListSystem(entt::registry& rg, RGL::Resources& resources,
 	uint32_t frameSlot, glm::uvec2 renderExtent);
 
 /**
- * 每帧填阴影 scene data（尾区阴影 VP 区 + 4 个 vec4 采样参数子区）。定义在
- * render_list_impl（partition impl unit，实现侧不写 export）。导出为**可测接缝**
+ * 每帧填阴影 scene data（尾区阴影 VP 区 + 阴影采样参数区，后者含逐级深度偏置）。定义在
+ * partition render_list:shadow_data（实现分区，不写 export）。导出为**可测接缝**
  * （批 12.3d）：阴影总开关经 shadowPassEnabled 显式入参，测试无需单例即可打 enabled
  * 两态；调用点（renderListSystem）传形态决策表 `ShadowFormPlan::drawAtlas`。
- * 契约红线（未生效槽 splits 不得为 0 / texel 分母 = 单块边长 / params.w = shadowFar）
+ * 契约红线（未生效槽 splits 不得为 0 / texel 分母 = 单块边长 / params.z = shadowFar）
  * 随实现体注释，回归断言 = tests/test_render_list_shadow。
  * ⚠ 软影两区（shadowPcss / shadowEvssm）的调参**在实现内读 shadowConfig() 的两块**
  * （按档分立，批 N6b / 债-16⑤），不走本接缝的入参——入参承载"draw 开关"与"强制选级诊断键"
  * 两件事：这两枚的判据都是**写进 scene data 的字节**，无单例直打比 setShadowConfig 再读回
  * 更省一轮，也免掉测试改全局态（软影调参是"实现内读单例"的历史形态，别顺手把本键也并进去）。
- * @param out 出参：本帧 draw list（写 sceneData.shadowViewProj / Splits / TexelSizes / Params / Atlas）
+ * @param out 出参：本帧 draw list（写 sceneData.shadowViewProj / Splits / TexelSizes / Params / DepthBias / Atlas）
  * @param shadowNear/shadowFar **量化后**的切分深度界（与 renderListSystem 建切片同源——
  *   splits 阈值与级联内容错位 = 边界处阴影闪跳）
  * @param volumes 各级光空间体（VP + XY 半宽；与剔除用同一批，先建体再同时用于剔除与矩阵）
  * @param shadowPassEnabled 阴影总开关（调用点 = 形态决策表 drawAtlas；false 只影响
- *   shadowParams.z，其余字段照常填写）
+ *   shadowParams.y，其余字段照常填写）
  * @param forceCascade **诊断键**（`csm.force_cascade`）：>= 0 把全场景钉到该级采样，只覆写
  *   写进 scene data 的 splits（→ forceShadowCascadeSplits）。🔴 **级联几何一律不受影响**——
  *   入参 shadowNear/shadowFar 与 volumes 是真实几何，本键改的只是"片元被允许落在哪一级"，
@@ -328,8 +328,8 @@ export void collectShadowCasters(const RGL::MeshAsset& asset, const RGL::Materia
 	std::vector<ShadowCandidate>& out);
 
 /**
- * 一枚级联的纹素尺寸（世界米）= `2·光空间体 XY 半宽 / 图集单块边长`。定义在 render_list_impl
- * （partition impl unit，实现侧不写 export）。
+ * 一枚级联的纹素尺寸（世界米）= `2·光空间体 XY 半宽 / 图集单块边长`。定义在 partition
+ * render_list:shadow_data（实现分区，不写 export）。
  *
  * 导出为**接缝**（N10 P3 收口 P2 遗留）：这条式子原本写了两遍（`fillShadowData` 写进 scene data
  * 的 `shadowTexelSizes` 与 P2 启动期读数表），P3 的 emit 门是第三个消费者——三处各写一遍 =
@@ -340,31 +340,29 @@ export void collectShadowCasters(const RGL::MeshAsset& asset, const RGL::Materia
 export float shadowTexelSize(float xyRadius);
 
 /**
- * 本帧下发给采样端的**阴影深度偏置**（NDC 域）= `kShadowDepthBiasWorld / 级 0 光空间盒深度跨度`。
- * 定义在 render_list_impl（partition impl unit，实现侧不写 export）。债-150 的换算点。
+ * 本帧下发给采样端的**逐级阴影深度偏置**（NDC 域，索引 = cascade）
+ * = `kShadowDepthBiasWorld / 该级光空间盒深度跨度`。定义在 partition render_list:shadow_data
+ * （实现分区，不写 export）。债-150 的换算点；债-157 把单值改成逐级。
  *
  * ## 为什么换算必须在 CPU 侧做
- * 采样端 `shadow.slang` 的 `ref = ndc.z - params.x` 吃的是 **NDC 域**的值，而光空间正交投影把
- * `[tMin, tMax]` **线性**映到 `[0, 1]` ⟹ 一枚 NDC 单位恰等于「本帧跨度」那么多米。把偏置钉在
- * **世界光深域**（一个有物理含义的常数）、每次下发前除以本帧跨度，**shader 一个字不用改**——
- * 改 shader 要连带动 `.slang` + `rgl/generated/` + 跑 `just reflect`，代价与风险都大一个量级。
+ * 采样端 `shadow.slang` 的 `ref = ndc.z - bias` 吃的是 **NDC 域**的值，而光空间正交投影把
+ * 每一级的 `[tMin, tMax]` **线性**映到 `[0, 1]` ⟹ 在级 c 上一枚 NDC 单位恰等于「该级跨度」
+ * 那么多米。把偏置钉在**世界光深域**（一个有物理含义的常数）、每次下发前除以该级跨度，
+ * 采样端只按 cascade 取本级值。
  *
- * ## 🔴 除数是**级 0** 的跨度，这是「单值共享」下的取舍，不是漏改
- * `shadowParams.x` 是四级共用的一枚标量（`FrameDrawList::shadowParams` 是 `glm::vec4`，
- * 不是逐级数组）。所以本函数消掉的是「跨度**整体**随场景摆位 / 渲染原点漂移」这一项
- * （= 债-149 那条失效链的放大器），而**没有**消掉「四级之间不同量」那一项——出厂四级当量
- * 仍是 5.85 / 5.89 / 6.82 / 11.17 mm，比值 = 各级跨度比。把它做成逐级要动 scene data 布局
- * 与 shader，是另一笔改动、另一份归因（本批明令不顺手做）。
- * 取级 0 当参照的理由：级 0 跨度是四级里**最小**的 ⟹ 其余各级的当量只会 ≥ 标定值，
- * 不会把任何一级压到比标定值更细（更痤疮）。
+ * ## 🔴 为什么逐级（债-157）
+ * 单值共享时只有一枚标量，除的只能是某一级的跨度（债-150 取级 0）⟹ 级 1..3 的物理当量
+ * = `W × D_c/D_0` 仍随级联距离漂，`shadowFar` 换性能档会改远级当量（实测级 3 从
+ * 25.787 → 14.465 mm）。逐级换算后每级 `bias_c × D_c = W` 都成立，`shadowFar` 只改几何、
+ * 不改任何一级的物理当量。级 0 的标定关系不动：出厂跨度下它的商逐位 = 旧的 `0.0015f`。
  *
  * ## 退化跨度返回 0（不返回 inf / NaN）
- * 级联球半径 ≤ 0（near/far 退化）时跨度非正，除下去会得到 inf/NaN；而 NaN 进 `params.x`
- * 会让 `ref` 恒为 NaN、深度比较恒假 ⟹ **全图判成受光 = 阴影静默消失**，比「偏置不对」坏得多
- * （形态同债-149 的「阴影贡献恰为 0 像素」）。出厂路径恒不走到这条（级 0 半径恒 > 0），
- * 它只兜住上游故障，且由单测钉住（反向用例）。
+ * 某级级联球半径 ≤ 0（near/far 退化）时该级跨度非正，除下去会得到 inf/NaN；而 NaN 进
+ * `bias` 会让 `ref` 恒为 NaN、深度比较恒假 ⟹ **全图判成受光 = 阴影静默消失**，比「偏置不对」
+ * 坏得多（形态同债-149 的「阴影贡献恰为 0 像素」）。出厂路径恒不走到这条（各级半径恒 > 0），
+ * 它只兜住上游故障，且由单测钉住（反向用例）。未给到的级同样留 0。
  */
-export float shadowDepthBiasNdc(std::span<const ShadowVolume> volumes);
+export glm::vec4 shadowDepthBiasNdc(std::span<const ShadowVolume> volumes);
 
 /**
  * ★M-1b 真 MDI 采集上下文（docs/mdi_plan.md §19.2 D4 / §19.5）。非空 = 生效档事实
@@ -635,6 +633,9 @@ export void fillWaterParams(FrameDrawList& out, const WaterTuning& tuning,
  * @param origin 本帧渲染原点（`RenderOrigin::position`，绝对层，带 `SpaceRender` 身份；
  *               是参数不是全局，纪律同 fillWetParams）。`rtOrigin` 的差只在
  *               `originDelta` 里显式发生（债-219 刀B）
+ * @param prevOrigin 上一帧渲染原点（`TaaState::payloadPrevOrigin`，带 `SpacePrev` 身份；
+ *               债-211 写进 `prevRtgiGridShift = prevOrigin − rtOrigin`）。⚠ 不能传
+ *               `taa.prevOrigin`：`taaSystem` 在 renderListSystem 之前已把它推进成本帧原点
  * @param aoMode AO 通道的**线上编码**（`SceneEnv::aoMode` = `aoModeSceneValue(AoMode)`；
  *        写 aoParams.x）：1 = SSAO（乘 IBL 漫反射）、2 = RTAO（乘 GI 间接漫反射）。
  *        编码唯一产地 = `aoModeSceneValue`，调用点不抄 1.0f/2.0f
@@ -648,7 +649,8 @@ export void fillWaterParams(FrameDrawList& out, const WaterTuning& tuning,
  * 门关 z 恰为 0、w 恒为那个常量 ⟹ **门关路径的尾区字节仍可预测**（w 不是脏值，是从常量导出的）。
  */
 export void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning,
-	const Origin<SpaceRender>& origin, float aoMode, bool directGt);
+	const Origin<SpaceRender>& origin, const Origin<SpacePrev>& prevOrigin, float aoMode,
+	bool directGt);
 
 /**
  * 选中实体子树 → 高亮 objectSlot 集合（升序）。

@@ -252,7 +252,8 @@ void fillWaterParams(FrameDrawList& out, const WaterTuning& tuning, const glm::d
  *  口径的单一真相源在主接口，此处不复述——doc-check 的「impl 定义处豁免」按文件名匹配
  *  `*_impl.cppm`，本分区不在它的豁免面上，故补这一句指针而不是补一份注释副本）。 */
 void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning,
-	const Origin<SpaceRender>& origin, float aoMode, bool directGt) {
+	const Origin<SpaceRender>& origin, const Origin<SpacePrev>& prevOrigin, float aoMode,
+	bool directGt) {
 	// 绝对点减原点：aabbMin 是绝对层的点、origin 是渲染原点，两者相减得到的才是渲染相对坐标。
 	// 债-219 刀C：减法走 toRelativeDouble 这一个入口（本文件不再手写 `aabbMin - origin.value`），
 	// 结果仍是 double（同一条 double 减法、逐位同值），下面再统一收窄进 scene data。
@@ -303,6 +304,12 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning,
 	const glm::dvec3 rtgiGridShift = originDelta(origin, tuning.rtOrigin);
 	out.sceneData.rtgiGridShift = {static_cast<float>(rtgiGridShift.x), static_cast<float>(rtgiGridShift.y),
 		static_cast<float>(rtgiGridShift.z), 0.0f};
+	// xyz = **上一帧渲染原点 − RT 原点**（债-211）：历史表面点住上一帧渲染相对空间，
+	// shader 用 `prevSceneToScene` 按（当前 shift − 上一帧 shift）= ΔO 把它搬回本帧空间。
+	// 同样无条件写、double 域做差后收窄；门关 / 静止机位两枚 shift 相等 ⟹ 搬运算逐位恒等。
+	const glm::dvec3 prevRtgiGridShift = originDelta(prevOrigin, tuning.rtOrigin);
+	out.sceneData.rtgiPrevGridShift = {static_cast<float>(prevRtgiGridShift.x),
+		static_cast<float>(prevRtgiGridShift.y), static_cast<float>(prevRtgiGridShift.z), 0.0f};
 	// finalParams（2026-11-11 标准 BRDF final）：x = tuning.restirFinalBrdf（**图事实**
 	// `rtgiTraceDecorated`（ReSTIR 是唯一生产段），装配层收敛成一枚位，见 RtgiGridTuning 那条）；
 	// y = tuning.diConsume（DI 点光源直出门）；zw 保留。

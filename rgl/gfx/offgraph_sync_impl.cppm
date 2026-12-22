@@ -188,7 +188,7 @@ constexpr std::array<RgComputeHazardEdge, 6> kComputeHazardEdges = {
 	},
 	// 点光 EVSSM 矩链第一跳（I2 Phase 3b）：`point_evssm_moments` 把矩写进点光图集 mip0
 	//（storage image），第一级 downsample 的 mipSrc 读同一个槽。覆盖边 =
-	// point_evssm_moments_chain：`PointEvssmShadow::recordFrame` 在**每次** downsample
+	// point_evssm_moments_chain：`PointEvssmShadow::recordMomentsChain` 在**每次** downsample
 	// dispatch 之前发它一次，第一条正好夹在 moments 写之后；应发次数 mipLevels−1 由
 	// PointEvssmShadow 构造期 expectCount 钉死（少发一条当场红）。
 	// 级间 (mipDst → mipSrc) **不另立一行**：类身份 = (shader, param) 无序对、与槽号无关，
@@ -272,11 +272,15 @@ namespace {
  *
  * 条目 = 「图里 storageWrite×storageRead 双声明的 buffer 附件」的**全集**（对账判据的
  * 正向半边逐附件查这张表；反向半边逐表行查图）。名字写**字面量**而不是 import 归属模块的
- * 常量：本模块在 rlgfx，`meshlet_cull_service` 在 rlscene，逆向 import 立刻被
- * `rules_layers.py` 点名——名字的一致性由单测钉死（`tests/test_attachment_sync.cppm`
- * 断言表行 == `kMeshletVisibleFlagsAttachment`，两侧任何一侧改名都红）。
+ * 常量：本模块在 rlgfx，归属模块在 rlscene，逆向 import 立刻被 `rules_layers.py` 点名
+ * ——名字的一致性由单测钉死（`tests/test_attachment_sync.cppm` 断言表行 ==
+ * `kMeshletVisibleFlagsAttachment`，两侧任何一侧改名都红）。
+ *
+ * ⚠ externalImage（EVSSM 矩图）**不在这张表里**：它的写→读共享由模块的
+ * `evssm_moments_to_light` 边同步，但那套申报 API（declareBufferProductions/Consumptions）
+ * 是 buffer 专属的；externalImage 的生产/消费声明直接写在图 plan 里，图已经看得见。
  */
-constexpr std::array<RgAttachmentSyncEdge, 1> kAttachmentSyncEdges = {
+constexpr std::array<RgAttachmentSyncEdge, 4> kAttachmentSyncEdges = {
 	// meshlet 可见标志表：compute 写（帧首 prologue，图侧以 pass 0 为生产者锚点）→
 	// mesh shader 读（binding 21 早退，图侧以首个 drawSource=opaque 的 drawMesh pass 为
 	// 消费者锚点）。覆盖边 = meshlet_visible_write_to_mesh；跨帧写前依赖是另一条边
@@ -284,6 +288,22 @@ constexpr std::array<RgAttachmentSyncEdge, 1> kAttachmentSyncEdges = {
 	RgAttachmentSyncEdge{
 		.attachment = "meshletVisibleFlags",
 		.edge = RgSyncEdgeId::meshletVisibleWriteToMesh,
+	},
+	// 下一批收口第 2 刀：IZB 纳图后它的三枚 buffer 在图内有写×读共享
+	// （create 写 head/nodes → mask 读；mask 写 mask → light 读），真实同步仍由
+	// IzbShadow 在 mask pass 的开合处发（beginMaskPass/endMaskPass 的 OffGraphSync 边）。
+	// 图对 buffer 只做逻辑排序与校验，不发 barrier（plan-only 红线）。
+	RgAttachmentSyncEdge{
+		.attachment = "izb_head",
+		.edge = RgSyncEdgeId::izbHeadToMaskPass,
+	},
+	RgAttachmentSyncEdge{
+		.attachment = "izb_nodes",
+		.edge = RgSyncEdgeId::izbNodesToMaskPass,
+	},
+	RgAttachmentSyncEdge{
+		.attachment = "izb_mask",
+		.edge = RgSyncEdgeId::izbMaskToLight,
 	},
 };
 

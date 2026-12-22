@@ -485,7 +485,7 @@ def nm_tangent_xy(px: int, py: int, amp_deg: float, block: int, pattern: str,
     摆进入射面才有 Δ仰角 = 2θ 的一阶响应。
 
     图案对「切线基符号 / 手性 w」不变：blocks/noise 的 tilt 正负各半、checker/stripes 同理
-    ⟹ T 反向或 w 取反只把图案镜像，统计形态不变（loader 的 uvTriangleHandedness 是从
+    ⟹ T 反向或 w 取反只把图案镜像，统计形态不变（uv_handedness 的 uvTriangleHandedness 是从
     uv Jacobian 推 w 的，不把结论押在那条推断的方向上）。
     """
     if pattern == "flat" or amp_deg == 0.0:

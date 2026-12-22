@@ -21,16 +21,16 @@ module;
  *   viewProj 用例 ：拷贝循环删掉/写错槽 → 逐元素 != 比对红（默认零矩阵 vs 特征矩阵）
  *   texel 用例    ：分母 kShadowMapSize 代 shadowTileSize(cols) → 差 2 倍红；
  *                  分子丢 ×2 → 差 2 倍红
- *   params 用例   ：params.w 改 0（或漏 shadowFar）→ 两态 w==shadowFar 红；
- *                  enabled 三元写反 → 两态 z 红；删 enabled 依赖（恒 1）→ 关态 z==0 红。
- *                  🔴 **x 一栏 2026-10-26 随债-150 换形态**（原来是「x == 常数 0.0015f」，
- *                  现在 x 是「世界常数 ÷ 级 0 跨度」的商）：把实现改回下发常数 → 新的
- *                  「跨度加倍 ⟹ NDC 值减半」那条红（原断言在常数下**照样绿**，这就是
- *                  「记录性断言会随修法退化成同义反复」的现场，所以换了断言对象）；
- *                  除数错吃级 1/2/3 → 「级 0 = 标定跨度 ⟹ 逐位 0.0015f」那条红（差 2/4/8.33 倍）；
- *                  删掉退化跨度的守卫 → 「退化跨度出 0」用例红（拿到 inf/NaN）。
+ *   params 用例   ：params.z 改 0（或漏 shadowFar）→ 两态 z==shadowFar 红；
+ *                  enabled 三元写反 → 两态 y 红；删 enabled 依赖（恒 1）→ 关态 y==0 红。
+ *                  🔴 **depthBias 一栏 2026-12-22 随债-157 换形态**（原来是「x = 世界常数 ÷
+ *                  级 0 跨度」）：把逐级换算改回单值（全级吃级 0 跨度）或改回下发常数 →
+ *                  「逐级 × 各自跨度 = 世界常数」与「级间 NDC 不等」两条红；删掉退化跨度的
+ *                  守卫 → 「退化跨度出 0」用例红（拿到 inf/NaN）。
  *                  ⚠ 阳性对照已补在退化用例末尾：四条「应当为 0」+ 一条「正常跨度必须
  *                  非零且 == 0.0015f」，恒返回 0 的坏实现不能全绿。
+ *   shader 契约   ：shadow.slang 三处比较改回单值 `params.x` / PCSS 传参另读一枚 →
+ *                  「按 cascade 取本级」用例红（源树文本契约，GPU 侧的 CPU 替身）。
  *   atlas 用例    ：cols 与 tileSize 错位 → 红。**已知弱锚**：FrameDrawList 默认值
  *                  (2048,1024,2,0) 恰等于契约值，"整行删除写入"本用例不红——
  *                  该字段真正的失效形态是 cols/tileSize 不同步（改级联时），此断言有效；
@@ -43,7 +43,10 @@ module;
 #include <doctest/doctest.h>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import 带进来
 #include <cmath>
+#include <fstream>           // shadow.slang 源树契约用例
+#include <iterator>          // std::istreambuf_iterator（同上）
 #include <limits>            // std::numeric_limits（退化跨度用例的 inf/NaN；modules 下同上）
+#include <string>            // 源树契约用例的文本缓冲
 #include <glm/glm.hpp>
 
 export module test_render_list_shadow;
@@ -82,8 +85,8 @@ constexpr std::array<float, kSceneShadowCascadeCount> kRadii{1.5f, 2.25f, 3.75f,
  * 逐级互不相同的光空间盒深度跨度（米）= `tMax − tMin`。
  *
  * 债-150 之前 `makeVolumes` 把 tMin/tMax 留 0（本文件不碰深度界）；改成给**真跨度**，
- * 因为 `shadowParams.x` 现在吃它了（= `kShadowDepthBiasWorld / 级 0 跨度`）。级 0 取
- * **3.75 = 3 × kRadii[0]**（二进制精确），级 1..3 各不同 ⟹ 「除数取哪一级」不是瞎的。
+ * 因为逐级 depthBias 现在吃它了（= `kShadowDepthBiasWorld / 该级跨度`）。级 0 取
+ * **3.75 = 3 × kRadii[0]**（二进制精确），级 1..3 各不同 ⟹ 「每级用哪一级的跨度」不是瞎的。
  */
 constexpr std::array<float, kSceneShadowCascadeCount> kSpans{3.75f, 7.5f, 15.0f, 31.25f};
 
@@ -159,71 +162,84 @@ TEST_CASE("fillShadowData：texelSizes = 2·xyRadius / shadowTileSize(cols)（�
 		expectNear(list.sceneData.shadowTexelSizes[c], 2.0 * kRadii[c] / tile);
 }
 
-TEST_CASE("fillShadowData：params = (bias, normalOffsetScale, enabled, shadowFar) 两态") {
+TEST_CASE("fillShadowData：params = (normalOffsetScale, enabled, shadowFar) 两态 + depthBias 逐级") {
 	const auto vols = makeVolumes();
 
 	FrameDrawList on;
 	fillShadowData(on, kNear, kFar, {vols.data(), vols.size()}, true, kForceOff);
-	// 🔴 params.x **不再是常数**（债-150，2026-10-26）：它是「世界光深常数 ÷ 本帧级 0 跨度」。
-	// 期望值的出处是**契约定义本身**（下发的 NDC 值 × 级 0 跨度 = 世界常数），不是抄实现里
-	// 那行除法；容差只吃 float 落库的一次舍入（相对 1 ULP）。
-	CHECK(on.sceneData.shadowParams.y == kShadowNormalOffsetScale);
-	CHECK(on.sceneData.shadowParams.z == 1.0f);
-	CHECK(on.sceneData.shadowParams.w == kFar);
-	CHECK(on.sceneData.shadowParams.x > 0.0f);
-	CHECK(on.sceneData.shadowParams.x < 1.0f);
-	const double back = static_cast<double>(on.sceneData.shadowParams.x) * kSpans[0];
-	expectNear(back, static_cast<double>(kShadowDepthBiasWorld), 1.0e-6, 0.0);
+	// 🔴 params 的分量序自债-157 起是 (normalOffsetScale, enabled, shadowFar, 保留)：
+	// 原来的 x 是单值 depthBias，已被逐级 depthBias 区取代（不保留镜像副本）。
+	CHECK(on.sceneData.shadowParams.x == kShadowNormalOffsetScale);
+	CHECK(on.sceneData.shadowParams.y == 1.0f);
+	CHECK(on.sceneData.shadowParams.z == kFar);
+	CHECK(on.sceneData.shadowParams.w == 0.0f);
+	// depthBias 逐级：期望值的出处是**契约定义本身**（NDC 值 × 该级跨度 = 世界常数），不是抄
+	// 实现里那行除法；容差只吃 float 落库的一次舍入（相对 1 ULP）。
+	for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
+		CHECK(on.sceneData.shadowDepthBias[c] > 0.0f);
+		CHECK(on.sceneData.shadowDepthBias[c] < 1.0f);
+		const double back = static_cast<double>(on.sceneData.shadowDepthBias[c]) * kSpans[c];
+		expectNear(back, static_cast<double>(kShadowDepthBiasWorld), 1.0e-6, 0.0);
+	}
 
-	// 反向用例：关阴影只改 z=0，其余三项**照常填**（w 仍 = shadowFar——末级淡出的
-	// 采样端契约不因开关退化；z 误写死 1 或 w 改 0 都在本断言红）。
+	// 反向用例：关阴影只改 y=0，其余字段**照常填**（z 仍 = shadowFar——末级淡出的
+	// 采样端契约不因开关退化；y 误写死 1 或 z 改 0 都在本断言红）。
 	FrameDrawList off;
 	fillShadowData(off, kNear, kFar, {vols.data(), vols.size()}, false, kForceOff);
-	CHECK(off.sceneData.shadowParams.y == kShadowNormalOffsetScale);
-	CHECK(off.sceneData.shadowParams.z == 0.0f);
-	CHECK(off.sceneData.shadowParams.w == kFar);
-	// 偏置与开关**无关**（关掉采样段时 x 照常填，与改造前同形；x 跟着 z 一起归零会红）
-	CHECK(off.sceneData.shadowParams.x == on.sceneData.shadowParams.x);
+	CHECK(off.sceneData.shadowParams.x == kShadowNormalOffsetScale);
+	CHECK(off.sceneData.shadowParams.y == 0.0f);
+	CHECK(off.sceneData.shadowParams.z == kFar);
+	// 偏置与开关**无关**（关掉采样段时逐级值照常填；跟着开关一起归零会红）
+	CHECK(off.sceneData.shadowDepthBias == on.sceneData.shadowDepthBias);
 }
 
-TEST_CASE("fillShadowData：params.x 的除数是**级 0** 跨度，且级 0 = 标定跨度时逐位 = 0.0015f（债-150）") {
-	// 为什么单独一条：`shadowParams.x` 是四级共用的一枚标量，所以「除以哪一级的跨度」是
-	// 一个**有后果的选择**（出厂四级跨度 3.90/3.93/4.54/7.45 m，取错一级就差 1.006…1.91 倍）。
-	// 本文件 `makeVolumes()` 把四级跨度做成 3.75 / 7.5 / 15 / 31.25（互差 2/4/8.33 倍）⟹
-	// 实现若错吃级 1/2/3，下面两条各红一次（分别差 2 / 4 / 8.33 倍，不是容差能吞掉的量）。
-	//
-	// 🔴 期望值 0.0015f 的出处 = **历史事实**：它是改动前 `fillShadowData` 直接下发的那枚
-	// NDC 常数（`kShadowDepthBias`，见 docs/还债总账.md 债-150 行与 git 上的旧值）。标定就是
-	// 按「级 0 跨度取出厂实测值时除回来逐位等于它」做的 ⟹ 这条把标定钉进了消费点，而不只是
-	// 钉在 scene_data.cppm 那枚 static_assert 上（AGENTS 哲学第 1 条：单一来源不承重，
-	// **访问路径必须消费那个来源**）。
-	std::array<ShadowVolume, kActiveShadowCascades> vols = makeVolumes();
-	for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
-		vols[c].tMin = -0.5f * kShadowDepthBiasRefSpan;
-		vols[c].tMax = +0.5f * kShadowDepthBiasRefSpan;
-	}
+TEST_CASE("fillShadowData：depthBias 逐级 = 世界常数 / 该级跨度（级间不同、按各自跨度，债-157）") {
+	// 为什么单独一条：`depthBias` 是逐级数组，级间跨度在本文件是 3.75 / 7.5 / 15 / 31.25
+	// （互差 2/4/8.33 倍）⟹ 「一枚标量共享」「全级吃级 0 跨度」「下发常数」三种坏形态都藏不住：
+	// 它们会让某一级的 `NDC[c] × D_c` 偏离世界常数 2/4/8.33 倍。
+	const auto vols = makeVolumes();
 	FrameDrawList list;
 	fillShadowData(list, kNear, kFar, {vols.data(), vols.size()}, true, kForceOff);
-	CHECK(list.sceneData.shadowParams.x == 0.0015f);
+	for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
+		const double back = static_cast<double>(list.sceneData.shadowDepthBias[c]) * kSpans[c];
+		expectNear(back, static_cast<double>(kShadowDepthBiasWorld), 1.0e-6, 0.0);
+		if (c > 0)
+			CHECK(list.sceneData.shadowDepthBias[c] != list.sceneData.shadowDepthBias[0]);
+	}
 
-	// 反向半边：跨度加倍 ⟹ NDC 值减半（正交投影下 NDC 与光深是线性关系，这是**闭式**，
-	// 不吃实现）。同时它钉住「x 真的跟着跨度走」——把实现改回常数 0.0015f 时本条红。
-	std::array<ShadowVolume, kActiveShadowCascades> wide = vols;
+	// 标定锚：所有级跨度取 RefSpan 时逐级都逐位等于历史 NDC 常数 0.0015f。
+	// 期望值 0.0015f 的出处 = **历史事实**（债-150 前 fillShadowData 直接下发的那枚常数），
+	// 标定就是按「级 0 跨度取出厂实测值时除回来逐位等于它」做的。
+	std::array<ShadowVolume, kActiveShadowCascades> ref = makeVolumes();
+	for (auto& v : ref) {
+		v.tMin = -0.5f * kShadowDepthBiasRefSpan;
+		v.tMax = +0.5f * kShadowDepthBiasRefSpan;
+	}
+	FrameDrawList cal;
+	fillShadowData(cal, kNear, kFar, {ref.data(), ref.size()}, true, kForceOff);
+	for (uint32_t c = 0; c < kActiveShadowCascades; ++c)
+		CHECK(cal.sceneData.shadowDepthBias[c] == 0.0015f);
+
+	// 反向半边：跨度加倍 ⟹ 每一级的 NDC 值都减半（正交投影下 NDC 与光深线性，这是闭式，
+	// 不吃实现）。把实现改回单值常数 / 只除级 0 跨度时，非 0 级红。
+	std::array<ShadowVolume, kActiveShadowCascades> wide = ref;
 	for (auto& v : wide) {
 		v.tMin *= 2.0f;
 		v.tMax *= 2.0f;
 	}
 	FrameDrawList list2;
 	fillShadowData(list2, kNear, kFar, {wide.data(), wide.size()}, true, kForceOff);
-	expectNear(static_cast<double>(list2.sceneData.shadowParams.x),
-	           0.5 * static_cast<double>(list.sceneData.shadowParams.x), 1.0e-6, 0.0);
-	CHECK(list2.sceneData.shadowParams.x != list.sceneData.shadowParams.x);
+	for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
+		expectNear(static_cast<double>(list2.sceneData.shadowDepthBias[c]),
+		           0.5 * static_cast<double>(cal.sceneData.shadowDepthBias[c]), 1.0e-6, 0.0);
+		CHECK(list2.sceneData.shadowDepthBias[c] != cal.sceneData.shadowDepthBias[c]);
+	}
 }
 
 TEST_CASE("shadowDepthBiasNdc：退化跨度出 0（不许 inf/NaN），空输入出 0（债-150 的反向半边）") {
-	// 为什么值得测：NaN 进 `params.x` ⟹ shader 里 `ref = ndc.z - NaN` 恒为 NaN ⟹ 深度比较
+	// 为什么值得测：NaN 进逐级偏置 ⟹ shader 里 `ref = ndc.z - NaN` 恒为 NaN ⟹ 深度比较
 	// 恒假 ⟹ **全图判成受光 = 阴影静默消失**，与债-149 那次「阴影贡献恰为 0 像素」同形。
-	// 出厂路径恒不走到这条（级 0 半径恒 > 0），所以它**没有图像侧的覆盖**——只有这条单测。
+	// 出厂路径恒不走到这条（各级半径恒 > 0），所以它**没有图像侧的覆盖**——只有这条单测。
 	// 变异红线：删掉 `!(span > 0)` 那条守卫 → 前两条红（得到 inf/NaN）；把守卫写成
 	// `span >= 0` → 跨度恰 0 那条红（得到 inf）。
 	auto make = [](float tMin, float tMax) {
@@ -232,25 +248,33 @@ TEST_CASE("shadowDepthBiasNdc：退化跨度出 0（不许 inf/NaN），空输�
 		v[0].tMax = tMax;
 		return v;
 	};
+	const auto expectAllZero = [](const glm::vec4& v) {
+		for (int i = 0; i < 4; ++i)
+			CHECK(v[i] == 0.0f);
+	};
 	// 跨度 = 0（`buildShadowVolume` 在 r ≤ 0 时返回的全零体）
 	auto zero = make(0.0f, 0.0f);
-	CHECK(shadowDepthBiasNdc({zero.data(), zero.size()}) == 0.0f);
+	expectAllZero(shadowDepthBiasNdc({zero.data(), zero.size()}));
 	// 跨度为负（上游写反 tMin/tMax）
 	auto neg = make(1.0f, -1.0f);
-	CHECK(shadowDepthBiasNdc({neg.data(), neg.size()}) == 0.0f);
+	expectAllZero(shadowDepthBiasNdc({neg.data(), neg.size()}));
 	// 跨度非有限（inf − (−inf) = inf 那类）
 	auto infSpan = make(-std::numeric_limits<float>::infinity(), 1.0f);
-	CHECK(shadowDepthBiasNdc({infSpan.data(), infSpan.size()}) == 0.0f);
+	expectAllZero(shadowDepthBiasNdc({infSpan.data(), infSpan.size()}));
 	// NaN 跨度
 	auto nanSpan = make(std::numeric_limits<float>::quiet_NaN(), 1.0f);
-	CHECK(std::isfinite(shadowDepthBiasNdc({nanSpan.data(), nanSpan.size()})));
+	const glm::vec4 nanBias = shadowDepthBiasNdc({nanSpan.data(), nanSpan.size()});
+	for (int i = 0; i < 4; ++i)
+		CHECK(std::isfinite(nanBias[i]));
 	// 空输入（volumes 没填）
-	CHECK(shadowDepthBiasNdc({}) == 0.0f);
+	expectAllZero(shadowDepthBiasNdc({}));
 	// 阳性对照（🔴 上面四条全是「应当为 0」，一条恒返回 0 的坏实现会全绿）：
-	// 正常跨度必须给出**非零**且等于世界常数/跨度的值。
+	// 正常跨度必须给出**非零**且等于世界常数/跨度的值；只给一级 ⟹ 其余级留 0。
 	auto ok = make(-0.5f * kShadowDepthBiasRefSpan, 0.5f * kShadowDepthBiasRefSpan);
-	const float bias = shadowDepthBiasNdc({ok.data(), ok.size()});
-	CHECK(bias == 0.0015f);
+	const glm::vec4 bias = shadowDepthBiasNdc({ok.data(), ok.size()});
+	CHECK(bias[0] == 0.0015f);
+	for (int i = 1; i < 4; ++i)
+		CHECK(bias[i] == 0.0f);
 }
 
 TEST_CASE("fillShadowData：atlas = (图集边长, 单块边长, 列数, 0)（与图装饰 extent 同源）") {
@@ -324,6 +348,7 @@ TEST_CASE("fillShadowData：csm.force_cascade 只覆写 scene data 的 splits，
 		CHECK(forced2.sceneData.shadowViewProj[c] == off.sceneData.shadowViewProj[c]);
 	CHECK(forced2.sceneData.shadowTexelSizes == off.sceneData.shadowTexelSizes);
 	CHECK(forced2.sceneData.shadowParams == off.sceneData.shadowParams);
+	CHECK(forced2.sceneData.shadowDepthBias == off.sceneData.shadowDepthBias);
 	CHECK(forced2.sceneData.shadowAtlas == off.sceneData.shadowAtlas);
 
 	// ③ 门关 = 逐位不变：splits 仍是逐级 cascadeSplitDistance + 末级哨兵，且**没有 0 槽**
@@ -334,6 +359,34 @@ TEST_CASE("fillShadowData：csm.force_cascade 只覆写 scene data 的 splits，
 		CHECK(off.sceneData.shadowSplits[c] > 0.0f);
 	}
 	CHECK(off.sceneData.shadowSplits[kActiveShadowCascades - 1] == kExpectNoFar);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// shader 侧契约（债-157）：三个采样分支必须按当前 cascade 取本级偏置
+// ═══════════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("shadow.slang：EVSSM / PCSS / PCF 三个分支都按 cascade 取本级深度偏置（债-157）") {
+	// GPU 侧代码在 `just test`（零设备）跑不到 ⟹ 这里钉**源树文本契约**（与
+	// test_scene_visibility 的 shader 源树判据同款）。它证明的是接线，不是画面：
+	// 画面侧的判据 = just shot / regress，读数进交付报告。
+	std::ifstream in(std::string{RGL_SHADER_SRC_DIR} + "/shadow.slang");
+	REQUIRE(in.is_open());
+	const std::string src{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+	// 本级偏置只经这一个访问器取，下标 = 选级结果 cascade（不是常量、不是级 0）。
+	CHECK(src.find("const float bias = readShadowDepthBias()[cascade];") != std::string::npos);
+	// 三处深度比较（EVSSM / PCSS / 4 抽头 PCF）都用本级 bias；旧的单值槽不许回来。
+	std::size_t uses = 0;
+	for (std::size_t p = src.find("ndc.z - bias"); p != std::string::npos;
+	     p = src.find("ndc.z - bias", p + 1))
+		++uses;
+	CHECK(uses == 3);
+	CHECK(src.find("ndc.z - params.x") == std::string::npos);
+	// PCSS 的加权窗基准吃同一枚本级 bias（另读一枚参数 = 窗宽与比较深度不同级）。
+	CHECK(src.find("pcssCoverage(uv, ref, texel, bias,") != std::string::npos);
+	// 分量序：normal offset = params.x、总开关 = params.y、shadowFar = params.z。
+	CHECK(src.find("texel * params.x") != std::string::npos);
+	CHECK(src.find("params.y < 0.5") != std::string::npos);
+	CHECK(src.find("const float shadowFar = params.z;") != std::string::npos);
 }
 
 }  // namespace RGL

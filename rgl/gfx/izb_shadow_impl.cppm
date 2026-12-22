@@ -63,36 +63,6 @@ std::pair<size_t, bool> walkChainAt(const uint32_t* nodeData, uint32_t head, siz
 // ⚠ 别再在这里加回一个本地 barrier helper —— 那等于把"谁都能写 mask 字面量"这件事重新发明，
 // 而对账会立刻看不见它（它不在边表里）。形态与理由 → `docs/compute_调研.md` §7.2 / §7.4。
 
-/**
- * 深度图（eDepth aspect 单 level/layer）布局转换 barrier（sandwich 进/出两条共用）。
- *
- * **返回 `to`**（批 14.4b A 档护栏的机关所在）：调用方把它接进一条 `layout = barrier(...)`
- * 链，`recordFrame` 末尾返回的就是"最后一条深度 barrier 实际写成的布局"。
- * 若返回 void、调用方另写一个局部量记布局，那个量与 barrier 的 `to` 参数**是两个独立事实**
- * ——删掉还原 barrier 而忘了改局部量，护栏就永远为真（这正是"把约定变断言"最容易做成的
- * 假护栏）。让**发命令的那一处**顺带产出断言的输入，两者不可能各说各话。
- */
-vk::ImageLayout depthLayoutBarrier(vk::raii::CommandBuffer& cmd, vk::Image image,
-	vk::ImageLayout from, vk::ImageLayout to,
-	vk::PipelineStageFlags2 srcStage, vk::AccessFlags2 srcAccess,
-	vk::PipelineStageFlags2 dstStage, vk::AccessFlags2 dstAccess) {
-	vk::ImageMemoryBarrier2 b{};
-	b.srcStageMask = srcStage;
-	b.srcAccessMask = srcAccess;
-	b.dstStageMask = dstStage;
-	b.dstAccessMask = dstAccess;
-	b.oldLayout = from;
-	b.newLayout = to;
-	b.image = image;
-	b.subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1};
-	b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	vk::DependencyInfo dep{};
-	dep.setImageMemoryBarriers(b);
-	cmd.pipelineBarrier2(dep);
-	return to;
-}
-
 }  // namespace
 
 IzbShadow::IzbShadow(RGL::DeviceContext& vkDevice, RGL::Resources& vkResources,
@@ -100,7 +70,6 @@ IzbShadow::IzbShadow(RGL::DeviceContext& vkDevice, RGL::Resources& vkResources,
 	: deviceCtx(&vkDevice), resources(&vkResources), sync(sync_), extent(extent_),
 	  gridDim(gridDim_) {
 	auto& dev = vkDevice.getDevice();
-	const uint32_t pixels = extent.width * extent.height;
 	// B2-4③′：尺寸公式走接口自由函数（图侧注册/对账与这里分 buffer **同一个真相源**）
 	const auto headBytes = izbHeadBytes(gridDim);
 	const auto nodeBytes = izbNodesBytes(extent);
@@ -129,8 +98,8 @@ IzbShadow::IzbShadow(RGL::DeviceContext& vkDevice, RGL::Resources& vkResources,
 		vk::BufferUsageFlagBits::eTransferSrc | vk::BufferUsageFlagBits::eTransferDst, "izb.head");
 	nodesBuffer = makeDevBuf(nodeBytes, vk::BufferUsageFlagBits::eTransferSrc, "izb.nodes");
 	primedBuffer = makeDevBuf(headBytes, {}, "izb.primed");
-	// mask 位图：⌈pixels/32⌉ word（FillBuffer 要求 4B 对齐天然满足）
-	const auto maskBytes = (static_cast<vk::DeviceSize>(pixels) + 31) / 32 * 4;
+	// mask 位图：⌈pixels/32⌉ word（公式唯一真相源 = 接口的 izbMaskBytes）
+	const auto maskBytes = izbMaskBytes(extent);
 	maskBuffer = makeDevBuf(maskBytes,
 		vk::BufferUsageFlagBits::eTransferSrc | vk::BufferUsageFlagBits::eTransferDst,
 		"izb.mask");
@@ -210,25 +179,12 @@ IzbShadow::IzbShadow(RGL::DeviceContext& vkDevice, RGL::Resources& vkResources,
 			gridDim, extent.width, extent.height, headBytes, nodeBytes);
 }
 
-vk::ImageLayout IzbShadow::recordFrame(vk::raii::CommandBuffer& cmd,
-	const IzbFrameInput& input, vk::ImageLayout depthCurrentLayout, bool dumpHead) {
-	const auto depthImage = *resources->getDepthImage();
-	// 布局链（批 14.4b）：`depth` 恒等于"深度图此刻真实所处的布局"，每一步都由**实际发出的
-	// barrier** 的返回值推进。调用方拿返回值与追踪表比对 ⟹ 漂移立刻出声。
-	// ⚠ 本护栏与 VVL **不是互斥而是分工**（14.4b 实测修正，别照抄旧理由）：删掉还原 barrier
-	//   的变异里两者**都**响——VVL 报在"执行器下一次 barrier"那个**无辜调用点**（要人反推
-	//   是谁没还原），本护栏报在**肇事模块**并直接给出进入/离开布局；且 VVL 只在调试层在场
-	//   时存在。详见 docs/phase14_plan.md §1.11。
-	vk::ImageLayout depth = depthCurrentLayout;
+void IzbShadow::recordCreateSegment(vk::raii::CommandBuffer& cmd,
+	const IzbFrameInput& input, bool dumpHead) {
+	// 深度图的布局转换不在这里：`izb_create` pass 在图里声明 depth sampleRead 输入，
+	// 图的布局链负责 SRO 进入/还原（批 14.4b 的 sandwich 护栏随 ownership 一起退役）。
 
-	// ① 深度 layout → SHADER_READ_ONLY（生产者 = 此前全部图形深度写/shader 读）
-	depth = depthLayoutBarrier(cmd, depthImage, depth,
-		vk::ImageLayout::eShaderReadOnlyOptimal,
-		vk::PipelineStageFlagBits2::eAllGraphics,
-		vk::AccessFlagBits2::eDepthStencilAttachmentWrite | vk::AccessFlagBits2::eShaderRead,
-		vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderRead);
-
-	// ② 清 head（NONE 哨兵 = 「地址即像素 ID」布局的帧初始化；节点数组无需清：
+	// ① 清 head（NONE 哨兵 = 「地址即像素 ID」布局的帧初始化；节点数组无需清：
 	// 旧节点从新 head 不可达）。FillBuffer 要 eTransferDst（VVL 实录）
 	// ⚠ 清零**前面**这条边（`izb_head_prior_to_clear`）是跨帧依赖（债-30 方案 C 暴露，2026-10-09）：
 	//   head 是**单份**跨 frames-in-flight 共享的 buffer，本帧的 FillBuffer 写与上一帧对它的
@@ -238,38 +194,31 @@ vk::ImageLayout IzbShadow::recordFrame(vk::raii::CommandBuffer& cmd,
 	//   两档各 8 条，gpu_sync 档 0 条 = 旧串行还在时看不见）。src 三档全给（宽档
 	//   `priorAccessWideCs` 的成因）：head 上一帧的最后访问点取决于 dump 门开没开（Transfer 读
 	//   只在 dumpHead 时发生），拿不准的一律纳入源作用域，代价 = 每帧一条 barrier，
-	//   换 VVL 沉默 + 不靠"上一帧恰好排空了"。同一条依赖在 mask 清零处本来就有（下面 ⑧），
+	//   换 VVL 沉默 + 不靠"上一帧恰好排空了"。同一条依赖在 mask 清零处本来就有（下面 ③），
 	//   head 是漏的那个。
 	sync.emit(cmd, RgSyncEdgeId::izbHeadPriorToClear, *headBuffer);
 	::vkCmdFillBuffer(*cmd, *headBuffer, 0, VK_WHOLE_SIZE, static_cast<uint32_t>(kNone));
 	sync.emit(cmd, RgSyncEdgeId::izbHeadClearToCreate, *headBuffer);
 
-	// ③④⑤ create →（链 barrier）→ prime
+	// ② create →（链 barrier）→ prime
 	recordCreateDispatch(cmd, input);
 	sync.emit(cmd, RgSyncEdgeId::izbHeadCreateToPrime, *headBuffer);
 	sync.emit(cmd, RgSyncEdgeId::izbNodesCreateToPrime, *nodesBuffer);
 	recordPrimeDispatch(cmd);
 
-	// ⑥ 深度 layout 还原（进出同值 = 渲染图布局追踪表零漂移；返回值即护栏的断言输入）
-	depth = depthLayoutBarrier(cmd, depthImage, vk::ImageLayout::eShaderReadOnlyOptimal,
-		depthCurrentLayout,
-		vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderRead,
-		vk::PipelineStageFlagBits2::eAllGraphics,
-		vk::AccessFlagBits2::eDepthStencilAttachmentWrite | vk::AccessFlagBits2::eShaderRead);
-
-	// ⑦ dump（可选）+ ⑧ mask 清零 + 帧奇偶推进
+	// ③ dump（可选）+ ④ mask 清零 + 帧奇偶推进
 	if (dumpHead)
 		recordDumpCopy(cmd);
-	// ⑧ mask **每帧无条件**清零（债-32）。清零属于每帧编舞，**不属于 mask pass**：mask pass
+	// ④ mask **每帧无条件**清零（债-32）。清零属于每帧编舞，**不属于 mask pass**：mask pass
 	//   是可以被整段跳过的（shadow0 段为空 = shadow_pass 关或无投影体，见
-	//   `Renderer::replayIzbMaskSegment` 的早退），而 light.frag 的 `izbShadowFactor` 只看
+	//   `IzbMaskBody::record` 的早退），而 light.frag 的 `izbShadowFactor` 只看
 	//   izb flag（= 本对象已构造，**不判 shadow_pass**）照常被消费。清零原先写在
 	//   `beginMaskPass` 之内 ⟹ 段空的帧 mask 一帧都不被写 = 着色器读未初始化显存（真 UB；
 	//   本机画面与 shadow-off 逐位相同纯属"新页读零 + bit=0 语义恰为无遮挡"的侥幸，换驱动
 	//   或分配器复用脏页即翻车）。搬到本处后「flag=1 ⟹ mask 本帧被写过」由**结构**成立：
-	//   本函数是 izbShadow 非空时每帧的唯一入口（`izbLightPassPre` 逐 pass 无条件调用），
-	//   调用点再怎么早退都跳不掉它——不靠"记得走 mask pass"这种约定。
-	//   ⚠ 位置红线：必须在 ⑦ 之后。dump 拷的是**上一帧**的 mask（`imgqa izb` 判据读它），
+	//   本段是图里 create pass 的节点体（在 mask pass 之前，图保证），调用点再怎么早退都
+	//   跳不掉它——不靠"记得走 mask pass"这种约定。
+	//   ⚠ 位置红线：必须在 dump 之后。dump 拷的是**上一帧**的 mask（`imgqa izb` 判据读它），
 	//   清在前面会让 shadowed 恒 0。
 	//   barrier：src 含 Transfer 读 = dump 帧的 WAR（上一行刚把 mask 拷进 staging）；
 	//   dst 同时给 ShaderWrite|ShaderRead = 段空时**没有** endMaskPass 那条写→读 barrier，
@@ -278,7 +227,6 @@ vk::ImageLayout IzbShadow::recordFrame(vk::raii::CommandBuffer& cmd,
 	::vkCmdFillBuffer(*cmd, *maskBuffer, 0, VK_WHOLE_SIZE, 0u);
 	sync.emit(cmd, RgSyncEdgeId::izbMaskClearToPass, *maskBuffer);
 	parity ^= 1u;
-	return depth;
 }
 
 void IzbShadow::recordCreateDispatch(vk::raii::CommandBuffer& cmd, const IzbFrameInput& input) {
@@ -327,7 +275,7 @@ void IzbShadow::recordDumpCopy(vk::raii::CommandBuffer& cmd) {
 	sync.emit(cmd, RgSyncEdgeId::izbDumpMask, *maskBuffer);
 	// head → staging[0..headB)，nodes → staging[headB..)，mask → 尾段
 	// （VkBufferCopy 的 size 必须显式——VK_WHOLE_SIZE 此字段非法，VVL 实录）
-	const auto maskB = (static_cast<vk::DeviceSize>(extent.width) * extent.height + 31) / 32 * 4;
+	const auto maskB = izbMaskBytes(extent);
 	VkBufferCopy c0{0, 0, headB};
 	::vkCmdCopyBuffer(*cmd, *headBuffer, *staging[slot], 1, &c0);
 	VkBufferCopy c1{0, headB, nodeB};

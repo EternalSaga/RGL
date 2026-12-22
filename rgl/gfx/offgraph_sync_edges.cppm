@@ -336,7 +336,7 @@ constexpr std::array<RgSyncEdgeDesc, static_cast<size_t>(RgSyncEdgeId::count)> k
 		.dst = RgSyncUsage::computeReadAs,
 		.gate = RgSyncGate::skinnedBlas,
 	},
-	// ===== 点光 EVSSM 矩链（I2 Phase 3b；门 `pointEvssm` = point_shadows 的 evssm/hybrid 档）=====
+	// ===== 点光 EVSSM 矩链（I2 Phase 3b；门 `pointEvssm` = 图里有矩链 pass 且本帧有灯入选）=====
 	// 级间依赖：第 L 级 downsample 写 mipDst[L]，第 L+1 级把同一个槽当 mipSrc 读（也写 mipDst[L+1]）。
 	// dst 给 computeReadWrite（既读又写）而不是只给读：本级对 mipSrc 读、对 mipDst 写，
 	// 窄一档就漏掉写侧的 WAW（口径与 evssm_moments_chain 逐字相同）。

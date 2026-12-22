@@ -693,7 +693,8 @@ TEST_CASE("兜底 fail-fast：忘了摘申报 → 重推相位表当场 Error �
 TEST_CASE("锚点可缺席（逐条显式）：命中 0 → 建表成功 + 该项不可调度；不可缺席同形态仍红；帧首段组合被拒") {
 	const auto passes = noLightPasses();  // 没有 drawLight "light"
 
-	// ① 生产申报集（四条，非 deferred 图形态）：build 成功、**申报集不缩小**，
+	// ① 机制样例集（四条；`evssm_moments` 已是退役的图外名，只作「可缺席 beforePass」样例，
+	//    与 kWorkMeshletCull 同一条裁决）：build 成功、**申报集不缩小**，
 	//    锚 light 的两条不可调度，锚帧首段 / tonemap 的两条正常可调度。
 	{
 		const std::vector<RgOffGraphWorkDecl> decls = {
@@ -852,19 +853,19 @@ TEST_CASE("offscreen 形态（无 tonemap）：fsr_upscale 不可调度而 meshl
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// S4a / S4b-1 / S4b-3b：目录四项的合并表（meshlet_cull 纳图后引擎-owned 归零）
+// S4a / S4b-1 / S4b-3b / 下一批收口：目录两项的合并表（meshlet_cull、evssm、izb 纳图后归零）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("S4b-3b 目录四项：meshlet_cull 退役后表 = 四项，仍能被 OffGraphSchedule 建表") {
+TEST_CASE("目录两项：meshlet_cull / evssm / izb 退役后表 = 两项，仍能被 OffGraphSchedule 建表") {
 	const auto featureWorks = offGraphWorkDecls(builtinFeatureCatalog());
 	// P3a1：目录里 rtgi.dynamic_tlas 的 writes 声明了 scene_tlas ⟹ 建表前必须注册它
 	// （生产由装配层在 Renderer 装配前登记；单测自己登记）。
 	registerAccelerationStructure(kSceneTlasResourceName);
 	registerAccelerationStructure(kSceneTlasPrevResourceName);
-	// 与 Renderer::offGraphWorkDecls 同一条链：S4b-3b 起它原样返回目录四项
-	// （原引擎-owned 的 meshlet_cull 已迁进图，kOffGraphWorkCount 同步 5→4）。
+	// 与 Renderer::offGraphWorkDecls 同一条链：它原样返回目录两项
+	// （meshlet_cull / evssm 矩链 / izb 都已迁进图，kOffGraphWorkCount 同步 4→3→2）。
 	std::vector<RgOffGraphWorkDecl> merged = featureWorks;
-	REQUIRE(merged.size() == 4);
+	REQUIRE(merged.size() == 2);
 	for (size_t i = 0; i < merged.size(); ++i)
 		for (size_t j = 0; j < i; ++j)
 			CHECK(merged[i].name != merged[j].name);
@@ -872,15 +873,12 @@ TEST_CASE("S4b-3b 目录四项：meshlet_cull 退役后表 = 四项，仍能被 
 	OffGraphWorkTable table(merged);  // 与 Renderer 同一条「表 → 在场列表 → 建表」链
 	auto built = OffGraphSchedule::build(table.activeDecls(), builtinLikePasses());
 	REQUIRE(built.has_value());
-	CHECK(built->workCount() == 4);
+	CHECK(built->workCount() == 2);
 	const auto all = table.all();
-	REQUIRE(all.size() == 4);
-	// 目录序（evssm → fsr → izb → tlas_refit）；门位按名字求值，行为与旧表逐条一致。
-	CHECK(all[0].name == kWorkEvssmMoments);
-	CHECK(all[1].name == kWorkFsrUpscale);
-	CHECK(all[2].name == kWorkIzbMask);
-	CHECK(all[3].name == kWorkTlasRefit);
-	CHECK(built->isSchedulable(kWorkIzbMask));
+	REQUIRE(all.size() == 2);
+	// 目录序（fsr → tlas_refit）；门位按名字求值，行为与旧表逐条一致。
+	CHECK(all[0].name == kWorkFsrUpscale);
+	CHECK(all[1].name == kWorkTlasRefit);
 	CHECK(built->isSchedulable(kWorkFsrUpscale));
 	CHECK(built->isSchedulable(kWorkTlasRefit));
 }

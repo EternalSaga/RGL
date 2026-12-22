@@ -3,6 +3,7 @@ module;
 module meshlet_hand:impl;
 
 import meshlet_hand;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import uv_handedness;  // UV Jacobian 手性符号的唯一实现（债-163：本文件曾有一份 int8 副本）
 import rlstd;
 import meshlet_asset;
 
@@ -19,18 +20,6 @@ static_assert(kMeshletHandMaxClusterVertices == 128,
     "8bit 局部索引契约的推导上界（读取侧 vertCount ≤ 128）");
 
 namespace {
-
-/**
- * 逐三角 UV Jacobian 手性（loader `gltf_loader_impl.cppm::uvTriangleHandedness` 同式，
- * 语义逐字符照抄）：`det = s1x·s2y − s2x·s1y`，`det < 0 → −1`，**否则 +1**——含 `det == 0`
- * 与 NaN（NaN 的比较恒假 ⟹ 落 +1，现行语义）。参数 = 三顶点的 uv 逐分量（float，与 loader
- * 同精度：期望值对拍靠「输入取二进制精确格点 ⟹ float det 与 double det 同号」，见单测）。
- */
-int8_t uvTriangleHandedness(float u0, float v0, float u1, float v1, float u2, float v2) {
-	const float s1x = u1 - u0, s1y = v1 - v0;
-	const float s2x = u2 - u0, s2y = v2 - v0;
-	return (s1x * s2y - s2x * s1y) < 0.0f ? kMeshletHandNegative : kMeshletHandPositive;
-}
 
 /**
  * 读全局顶点的 uv（顶点池字节视图的两个 f32）。
@@ -68,7 +57,7 @@ std::optional<std::string> accumulateCluster(const MeshletAsset& asset,
 		float u[3], v[3];
 		for (int j = 0; j < 3; ++j)
 			readUv(asset, asset.remap[c.remapOffset + local[j]], u[j], v[j]);
-		const int8_t w = uvTriangleHandedness(u[0], v[0], u[1], v[1], u[2], v[2]);
+		const int8_t w = static_cast<int8_t>(uvTriangleHandedness(u[0], v[0], u[1], v[1], u[2], v[2]));
 		++out.total;
 		out.negative += (w == kMeshletHandNegative) ? 1 : 0;
 		if (wantPerTriangle)

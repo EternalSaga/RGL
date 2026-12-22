@@ -9,7 +9,7 @@ module;
  *
  * ## 这批为什么值得单独一层测试（而不是等 ★1-a1ii 的 shader 一起验）
  * mesh shader 沿簇寻址 + 逐三角重算手性，错了**不报错、只是图像静默错**。本模块是它的对账
- * 伙伴，伙伴自己必须先是对的——判据只有闭式解与 loader 同式公式（模块文件头）。
+ * 伙伴，伙伴自己必须先是对的——判据只有闭式解与接线对拍（模块文件头）。
  *
  * ## 输入 = 合成产物字节流经 `parseMeshletAsset`（不手搭 span）
  * 与 `test_meshlet_ranges` 同法：合成缓冲按 format.h 段序铺字节、走**真实读取路径**。理由在
@@ -26,15 +26,13 @@ module;
  *   反手 N = ((0,0),(0,1),(1,0))：s1=(0,1) s2=(1,0)，det = 0·0−1·1 = **−1** ⟹ −1
  *   共线 C = ((0,0),(1,2),(2,4))：s1=(1,2) s2=(2,4)，det = 1·4−2·2 = **0** ⟹ +1（det==0 计正）
  *   重合 D = ((0.5,0.25)×3)：    s1=s2=(0,0)，        det = **0**            ⟹ +1（同上）
- *   NaN  X = ((NaN,0),(1,0),(0,1))：det = NaN，NaN<0 恒假 ⟹ **+1**（loader 现行语义；
+ *   NaN  X = ((NaN,0),(1,0),(0,1))：det = NaN，NaN<0 恒假 ⟹ **+1**（uv_handedness 现行语义；
  *          写成 `!(det >= 0)` 形态会翻成 −1 —— 这条用例钉的就是算符形状本身）
  *
- * ## 公式对拍（判据 3）：随机 UV 三元组 vs **独立手算**，Lcg 写死种子
- * UV 取 0.25 格点（|值| ≤ 12）⟹ s1/s2 分量是 0.25 的倍数、乘积是 0.0625 的倍数且 |积| ≤ 576
- * ——全部落在 float32 的**精确**区间（576/0.0625 = 9216 ≪ 2²⁴）⟹ float det 与 double det
- * **逐位同号**，对拍没有容差问题。每第 7 条强制共线（uv2 = 2·uv1 − uv0 ⟹ det 恰 0）保证
- * 零行列式形态在样本里非空。🔴 对拍的是**公式**（测试里独立写出的 `det < 0 → −1 否则 +1`），
- * 不 import loader 那个 static 函数（它在 impl 里、也不该被 import）。
+ * ## 接线对拍（判据 3）：遍历输出 vs `uv_handedness` 单一来源，Lcg 写死种子
+ * 债-163 收口后本文件**不再独立写公式**（公式判据只在 `tests/test_uv_handedness.cppm` 一份）：
+ * 期望值 = 对同一组 UV 调 `uvTriangleHandedness`，对拍的是「簇寻址读到的三顶点 UV 正确送进了
+ * 那个来源、int8 载体映射一致」。每第 7 条强制共线（uv2 = 2·uv1 − uv0）让零行列式形态非空。
  *
  * ## 跨簇不串（经典 off-by-one 的专门哨兵）
  * 「把 A 簇的第三点错接到 B 簇」在本批的形态 = triOffset/remapOffset 的**字节 vs 元素**口径混
@@ -45,38 +43,43 @@ module;
  *   · 忘加 remapOffset（恒从段首查表）    → B 用 A 的顶点反序 → 反手的反手 = +1
  *   · remapOffset 当字节偏移（×4）        → B 读到 C 的 remap（预置成反读恰为正手）→ +1
  *
- * ## 变异红线（哪个变异让我红；**全部实测** 2026-10-12，基线 = 348 用例 / 69309 断言全绿；
- * harness = /tmp/opencode/mutation_hand.py：`cp` 备份还原（不保 mtime）、构建返回码显式核对、
- * **每条变异还原后重跑基线全绿**（13/13 条实测通过这道闸门））
- * M1  公式符号翻转（`< 0.0f` → `> 0.0f`）      → 红 **7**：正手 + 反手 + triCount0 + 跨簇 + L0 + 对拍 + 形态一致
- * M2  det 两乘项互换（`s2x·s1y − s1x·s2y`）     → 红 **7**：同 M1（不同代码形态、同一失效面）
- * M3  `det <= 0`（det==0 划给负手）             → 红 **3**：共线 + 重合 + 对拍（每第 7 条强制零 det）
- * M4  NaN 形态翻转（`!(det >= 0)` 改写）        → 红 **1**：仅 NaN 锚点（其余用例无 NaN，归因精确到算符形状）
- * M5  忘加 triOffset（恒从段首读）              → 红 **3**：跨簇 + L0 + 形态一致
- * M6  triOffset 当元素偏移（再 ×3）             → 红 **3**：跨簇 + 对拍 + L0
- * M7  忘加 remapOffset（恒从段首查表）          → 红 **2**：跨簇 + 对拍（其余夹具 remapOffset 恒 0，不红 = 归因正确）
- * M8  remapOffset 当字节偏移（×4）              → 红 **3**（跨簇 + 对拍 + L0）+ **崩溃**（rc=−11：对拍夹具
- *       里 ×4 越出 Remap 段 → SIGSEGV，其后用例静默不跑 = ★1-a0 记过的形态；判定仍红，红名单不完整）
- * M9  三角基址 off-by-one（`3k` → `3k+1`）      → 红 **4**：跨簇（两簇同时翻号）+ 对拍 + L0 + 形态一致
- * M10 L0 判据取反（`refined == -1` 才跳过）     → 红 **1**：L0 筛选（kL0Only 撞上垃圾簇报错）
- * M11 断言形态短路（`&& false`）                → 红 **2**（断言形态 + L0）+ **崩溃**（255 索引不再被拦 →
+ * ## 变异红线（哪个变异让我红）
+ *
+ * 债-163 把公式收口到 `uv_handedness` 后，公式类变异（M1-M4）的判据由
+ * `tests/test_uv_handedness.cppm` 承接，本文件的五种闭式锚点仍对算符形状负责；寻址类变异
+ * M5-M15 的归因不变。旧版（公式副本时代）的实测红名单与基线读数已随收口删除（git 有）。
+ * 红点计数以主 agent 变异复核的实测为准，本文不推数。
+ *
+ * M1  公式符号翻转（`< 0.0f` → `> 0.0f`）      → 红：正手 + 反手锚（公式侧见 test_uv_handedness）
+ * M2  det 两乘项互换（`s2x·s1y − s1x·s2y`）     → 红：同 M1（不同代码形态、同一失效面）
+ * M3  `det <= 0`（det==0 划给负手）             → 红：共线 + 重合锚
+ * M4  NaN 形态翻转（`!(det >= 0)` 改写）        → 红：仅 NaN 锚点（其余用例无 NaN，归因精确到算符形状）
+ * M5  忘加 triOffset（恒从段首读）              → 红：跨簇 + L0 + 形态一致
+ * M6  triOffset 当元素偏移（再 ×3）             → 红：跨簇 + 对拍 + L0
+ * M7  忘加 remapOffset（恒从段首查表）          → 红：跨簇 + 对拍（其余夹具 remapOffset 恒 0，不红 = 归因正确）
+ * M8  remapOffset 当字节偏移（×4）              → 红：跨簇 + 对拍 + L0，且可能越界崩（对拍夹具里 ×4
+ *       越出 Remap 段 → SIGSEGV，其后用例静默不跑 = ★1-a0 记过的形态；判定仍红，红名单不完整）
+ * M9  三角基址 off-by-one（`3k` → `3k+1`）      → 红：跨簇（两簇同时翻号）+ 对拍 + L0 + 形态一致
+ * M10 L0 判据取反（`refined == -1` 才跳过）     → 红：L0 筛选（kL0Only 撞上垃圾簇报错）
+ * M11 断言形态短路（`&& false`）                → 红：断言形态 + L0，且可能越界崩（255 索引不再被拦 →
  *       remap 越界读 SIGSEGV；「期望 error」变成崩溃仍是红，同 M8 注）
- * M12 uv 字节偏移 24 → 0（把 pos 当 uv）        → 红 **5**：反手 + 跨簇 + L0 + 对拍 + 形态一致（pos 恒零 → det 恒 0）
- * M13 区间前置短路（越界不再报错）              → 红 **2**：区间越界 + 断言形态（后者借越界区间构造）
- * —— 以下两条 = **主 agent 的对账契约面变异**（子 agent 的 M1-M13 全绿时它们也全绿 ⟹ 真缺口）——
- * M14 逐三角载体改前插（全局逆序；统计锚不变）  → 红 **3**：L0 筛选 + 公式对拍 + 形态一致
+ * M12 uv 字节偏移 24 → 0（把 pos 当 uv）        → 红：反手 + 跨簇 + L0 + 对拍 + 形态一致（pos 恒零 → det 恒 0）
+ * M13 区间前置短路（越界不再报错）              → 红：区间越界 + 断言形态（后者借越界区间构造）
+ * M14 逐三角载体改前插（全局逆序；统计锚不变）  → 红：L0 筛选 + 接线对拍 + 形态一致
  *     （**GPU 对账吃的是序不是计数**，序错 = 逐元素静默错位，统计锚照样命中）
  * M15 删掉 `if (wantPerTriangle)`（false 也填）  → 🔴 **首跑存活**；补「统计形态不填载体」断言后红。
  *     原 `perTriangle.empty()` 那条断言长在 **count=0** 的空区间上 = 恒真，钉不住这条契约。
  *     教训与 ★1-a1i 的 ⑫ 同源：**断言要长在"这条契约能被违反"的输入形态上**。
  * 覆盖缺口明写：M8/M11 的崩溃形态下红名单不完整（进程先死）；「remapOffset 当字节偏移」在
  * **全部**夹具上都干净红做不到——跨簇夹具已为它专门垫了界内字节，其余夹具触发的是越界读。
+ * W2  接线变异（调用点把 uv1/uv2 互换）→ 接线对拍红（实测 2026-12-22，还原后基线绿）。
  */
 export module test_meshlet_hand;
 
 import rlstd;
 import meshlet_asset;    // MeshletAsset / parseMeshletAsset / kMeshletVertexStride
 import meshlet_hand;     // traverseClusterHandedness / MeshletHandFilter / 常量
+import uv_handedness;    // 手性公式的单一来源（判据 3 只对拍接线）
 import model_types_generated;  // ModelVertex（只做一件事：把 uv 偏移常量钉到反射产物上）
 import test_support;     // Lcg（确定性采样器，种子写死）
 
@@ -297,7 +300,7 @@ TEST_CASE("正向锚点 · UV 反手：s1=(0,1) s2=(1,0)，det = 0·0−1·1 = �
 	CHECK(p->perTriangle == std::vector<int8_t> { kMeshletHandNegative });
 }
 
-TEST_CASE("正向锚点 · 退化（三 UV 重合）：s1 = s2 = (0,0)，det 恰 0 → +1（det==0 计正，loader 现行语义）") {
+TEST_CASE("正向锚点 · 退化（三 UV 重合）：s1 = s2 = (0,0)，det 恰 0 → +1（det==0 计正，uv_handedness 现行语义）") {
 	const MeshletAsset asset = parseProduct(triProduct3(kDup));
 	const auto r = traverseStats(asset, 0, 1);
 	REQUIRE(r.has_value());
@@ -316,7 +319,7 @@ TEST_CASE("正向锚点 · 三点共线 UV（互异点）：s1=(1,2) s2=(2,4)，
 }
 
 TEST_CASE("正向锚点 · NaN UV：det = NaN，NaN < 0 恒假 → +1（钉算符形状 `det < 0 ? −1 : +1`）") {
-	// loader 现行语义：`(s1x*s2y − s2x*s1y) < 0.0f ? −1 : +1`——NaN 走 +1 是**比较恒假**的
+	// uv_handedness 现行语义：`(s1x*s2y − s2x*s1y) < 0.0f ? −1 : +1`——NaN 走 +1 是**比较恒假**的
 	// 直接推论。把它「等价改写」成 `!(det >= 0) ? −1 : +1` 会把 NaN 翻成 −1（NaN >= 0 也恒假）
 	// ——本条是那个改写唯一的红点（其余用例无 NaN），归因精确到算符形状。
 	const MeshletAsset asset = parseProduct(triProduct3(kNanUv));
@@ -487,12 +490,12 @@ TEST_CASE("断言形态 · 局部索引 ≥ 128 必须不可能：parse 放行�
 	CHECK(oob.error().find("out of bounds") != std::string::npos);
 }
 
-// ─── 公式对拍（判据 3）与输出形态一致性 ─────────────────────────────────────────────
+// ─── 接线对拍（判据 3）与输出形态一致性 ─────────────────────────────────────────────
 
-TEST_CASE("公式对拍：384 个随机 UV 三角（Lcg 种子 20261012，0.25 格点）vs 独立手算逐条一致") {
-	// 期望值 = 测试里**独立写出**的 loader 语义：det = s1x·s2y − s2x·s1y（double 算），
-	// det < 0 → −1 否则 +1。格点论证（文件头）：float det 与 double det 逐位同号，零容差。
-	// 每第 7 条强制共线（uv2 = 2·uv1 − uv0 ⟹ det 恰 0），保证 det==0 形态在样本里非空。
+TEST_CASE("接线对拍：384 个随机 UV 三角（Lcg 种子 20261012）vs uv_handedness 单一来源逐条一致") {
+	// 期望值 = 对同一组 UV 调 uvTriangleHandedness（公式判据只在 tests/test_uv_handedness.cppm
+	// 一份）。本用例证明的是接线：簇寻址读出的三顶点 UV 顺序正确、int8 载体映射一致。
+	// 每第 7 条强制共线（uv2 = 2·uv1 − uv0），让零行列式形态在样本里非空。
 	constexpr uint32_t kTriCount = 384;
 	constexpr uint32_t kTrisPerCluster = 42;  // 126 顶点/簇 ≤ 128（8bit 契约内）
 	testing::Lcg rng(20261012u);
@@ -501,7 +504,7 @@ TEST_CASE("公式对拍：384 个随机 UV 三角（Lcg 种子 20261012，0.25 �
 	ProductSpec spec;
 	std::vector<int8_t> expected;
 	expected.reserve(kTriCount);
-	uint32_t nPos = 0, nNeg = 0, nZero = 0;
+	uint32_t nPos = 0, nNeg = 0, nForcedZero = 0;
 
 	ClusterDesc cur;
 	for (uint32_t t = 0; t < kTriCount; ++t) {
@@ -510,6 +513,7 @@ TEST_CASE("公式对拍：384 个随机 UV 三角（Lcg 种子 20261012，0.25 �
 		if (t % 7 == 0) {
 			u2 = 2.0f * u1 - u0;  // 强制共线：det 恰 0
 			v2 = 2.0f * v1 - v0;
+			++nForcedZero;
 		} else {
 			u2 = grid();
 			v2 = grid();
@@ -525,15 +529,12 @@ TEST_CASE("公式对拍：384 个随机 UV 三角（Lcg 种子 20261012，0.25 �
 		cur.remap.push_back(static_cast<uint32_t>(spec.vertices.size()));
 		spec.vertices.push_back({ u2, v2 });
 
-		// —— 独立手算（double；格点论证 ⟹ 与 float 判号一致）——
-		const double s1x = double(u1) - double(u0), s1y = double(v1) - double(v0);
-		const double s2x = double(u2) - double(u0), s2y = double(v2) - double(v0);
-		const double det = s1x * s2y - s2x * s1y;
-		expected.push_back(det < 0.0 ? kMeshletHandNegative : kMeshletHandPositive);
-		if (det < 0.0)
+		// —— 期望值 = 单一来源（不是独立公式）——
+		const int8_t want =
+			static_cast<int8_t>(uvTriangleHandedness(u0, v0, u1, v1, u2, v2));
+		expected.push_back(want);
+		if (want < 0)
 			++nNeg;
-		else if (det == 0.0)
-			++nZero;
 		else
 			++nPos;
 
@@ -542,10 +543,10 @@ TEST_CASE("公式对拍：384 个随机 UV 三角（Lcg 种子 20261012，0.25 �
 			cur = ClusterDesc {};
 		}
 	}
-	// 前提守卫：生成器没退化（三种符号都出现过；样本里 det==0 由每第 7 条强制保证）。
+	// 前提守卫：生成器没退化（两档符号都出现过；零 det 由每第 7 条强制保证）。
 	CHECK(nPos > 0);
 	CHECK(nNeg > 0);
-	CHECK(nZero > 0);
+	CHECK(nForcedZero > 0);
 	spec.groups = { GroupDesc { 0, 0, static_cast<uint32_t>(spec.clusters.size()) } };
 
 	const MeshletAsset asset = parseProduct(spec);

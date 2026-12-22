@@ -127,6 +127,45 @@ std::expected<void, Error> precheckFullscreenPass(const RgPassDesc& pass) {
 	return precheckReadUsages(pass, "light");
 }
 
+/**
+ * graphics pass 预检（下一批收口第 2 刀：图内自定义图形节点）。
+ *
+ * 与 drawMesh/drawLight 的分工：后两者的绘制内容由图字段决定（drawSource / 全屏条目），
+ * 所以图要替它们校验段名、色/深度附件与 state 条目；本档的录制体整个在节点体里
+ * （beginRendering / 动态状态 / draw / endRendering），图只拥有位置与依赖边，因此：
+ *  - `state` 必填（= GraphicsRegistry 条目名，同时是 StateKit 状态名）；
+ *  - `drawSource` 必须为空（画什么归节点体，不由图字段表达）；
+ *  - 输入只准 sampleRead / storageRead / storageImageRead（buffer 或模块自有图像）；
+ *  - 输出只准 storageWrite / storageImageWrite（渲染附件由节点体自持，不走图字段）。
+ * @param pass 待预检的 pass 声明
+ * @return 失败带定位 Error（消息点名 pass 与违例字段）
+ */
+std::expected<void, Error> precheckGraphicsPass(const RgPassDesc& pass) {
+	if (pass.state.empty())
+		return std::unexpected(rgError(fmt::format(
+			"render_graph: graphics pass '{}' requires non-empty state (the GraphicsEntry name "
+			"registered in the C++ graphics registry)", pass.name)));
+	if (!pass.drawSource.empty())
+		return std::unexpected(rgError(fmt::format(
+			"render_graph: graphics pass '{}' must not declare draws (the node body owns what it "
+			"renders; draws is for drawMesh passes)", pass.name)));
+	for (const auto& a : pass.inputs)
+		if (a.usage != RgUsage::sampleRead && a.usage != RgUsage::storageRead
+		    && a.usage != RgUsage::storageImageRead)
+			return std::unexpected(rgError(fmt::format(
+				"render_graph: graphics pass '{}' input '{}' must be sampleRead, storageRead or "
+				"storageImageRead", pass.name, a.attachment)));
+	for (const auto& a : pass.outputs)
+		if (a.usage != RgUsage::storageWrite && a.usage != RgUsage::storageImageWrite
+		    && a.usage != RgUsage::depthWrite)
+			return std::unexpected(rgError(fmt::format(
+				"render_graph: graphics pass '{}' output '{}' must be storageWrite, "
+				"storageImageWrite or depthWrite (render targets belong to the node body; "
+				"depthWrite is declarative only for module-owned external images)",
+				pass.name, a.attachment)));
+	return {};
+}
+
 }  // namespace
 
 /**
@@ -144,6 +183,7 @@ export std::expected<void, Error> precheckPass(const RgPassDesc& pass, uint32_t 
 		case RgPassKind::drawLight: return precheckFullscreenPass(pass);
 		// compute 预检本体住兄弟分区 :compute（拆分区理由与三条规则逐条见该文件头）
 		case RgPassKind::compute: return precheckComputePass(pass);
+		case RgPassKind::graphics: return precheckGraphicsPass(pass);
 		case RgPassKind::blit:
 			if (pass.outputs.size() != 1 || pass.inputs.size() != 1
 			    || pass.outputs[0].usage != RgUsage::transferWrite

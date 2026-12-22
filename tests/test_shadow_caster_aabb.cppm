@@ -11,28 +11,21 @@ module;
  * 修复（初值取第一个候选）2026-10-26 入账。台账行当时写着「还没有一条会红的单测」——那句
  * 已过期（本文件就是那条守卫），主 agent 就地订正。
  *
- * ## 🔴 2026-10-26 随债-150 换形：② 段三条**全部重立**（不是补注释）
- * 债-150 把偏置从 NDC 域搬到**世界光深域**（`kShadowDepthBiasWorld / 级 0 跨度`，见
- * `scene_data.cppm` 与 `render_list.cppm::shadowDepthBiasNdc`）。原来那三条 ② 记的是
- * 「**NDC 域**偏置的世界当量 = bias × 跨度」这个语义，修法把被记的量本身换掉了：
- *  - **②-A** 原断「当量 = 24 mm 量级」——`kShadowDepthBias` 已不存在，而「当量 = bias × 跨度」
- *    对任何 bias 都恒真 ⟹ 换成断「**实际下发**的商乘回级 0 跨度 = 标定值 5.854 mm」，
- *    并把「跨级当量仍按跨度比漂」这条**没修掉的遗留**写成可见断言。
- *  - **②-B** 原断「当量对摆位与原点不变」——修完之后偏置本来就是世界常数 ⟹ 那条退化成
- *    「常数乘不变量」的**同义反复**。换成任务书点名的形态：**世界当量恒为标定常数、而 NDC
- *    等效值随跨度反比变**（自变量换成候选 AABB 形状，因为 ①-B/①-C 那两条阶梯**故意不动**
- *    跨度，在它们上面「反比」根本量不出来）。另加一条反事实自证钉住它有牙。
- *  - **②-C** 原记「调 short shadowFar 会让当量动 0.03…49 %」，并自己写着「按债-150 改到世界域
- *    下发时本条会红——那是正确的」。现在真的红了 ⟹ 按它自己的话重立：级 0 当量对 far **不变**
- *    （界 ±0.5 %），跨级那一项仍在（只记录 + 要求至少一档真的动，作区分力自证）。
+ * ## 🔴 2026-12-22 随债-157 换形：② 段三条再次重立
+ * 债-150 先把偏置从 NDC 域搬到**世界光深域**，但只钉住级 0（单值共享）；债-157 改成逐级
+ * 换算（`ShadowParamsBlock::depthBias` 是 vec4，每级 = 世界常数 / 该级跨度）。三条 ② 的
+ * 断言对象随之从「级 0 的商」换成「每级的乘积」：
+ *  - **②-A** 每级 `NDC[c] × D_c = 5.854 mm`；级间跨度不同 ⟹ NDC 必须不同（防恒值/错级）。
+ *  - **②-B** 每级世界当量恒为标定常数、NDC 随**该级**跨度反比变；摆位/原点不动乘积。
+ *  - **②-C** `shadowFar` 换档时**所有**级的当量不变（旧版只有级 0 不变，远级仍在漂）。
  *
  * ## 🔴 变异红线声明（哪个变异让我红；本批**全部真跑**，读数见交付报告）
  *  - **M1（任务书点名的那条）** 把累加初值改回改动前那一份：`casterMin/Max` 保持 `{0.0f}`
  *    且循环吃 `cands` 而不是 `cands.subspan(1)`（= 让零点参与 min/max）
  *    → 红：①-A 闭式对账（每个 Δ × 每一级都超上界）、🔴 ①-B 整组候选平移不变、
  *      🔴 ①-C 换坐标系零点不变、①-D 属性测试、🔴 ②-B（世界当量恒为标定常数）。
- *      ⚠ 换形前这条还红 ②-A；债-150 把偏置钉到世界域之后跨度撑大**不再改变当量**，
- *      ②-A 对 M1 失效形态不再可见（实跑记录里有这条对比）。
+ *      ⚠ 换形前这条还红 ②-A；债-150 把偏置钉到世界域、债-157 再逐级之后，跨度撑大
+ *      **不再改变任何一级的当量**，②-A 对 M1 失效形态不再可见（② 段按构造对它不敏感）。
  *  - **M2（弱化：只吃第一个候选，忘累加其余）** 删掉 `for (const auto& cd : cands.subspan(1))`
  *    的循环体 → 红：①-A 的**下界**半边（AABB 变小 ⟹ 跨度掉到闭式凸包之下）+ ①-D 的下界。
  *    ⚠ 上界半边**不红**（AABB 只会更小）——这就是「对称判据的每一半边各要一条用例」的形态，
@@ -59,14 +52,16 @@ module;
  *      盖住 ⟹ 该变异在主配置上是**空操作**，只有随机集里 `n = 1` 的样本抓得到。原样记在这。
  *  - **M4（激励有区分力的自证，反向半边）** 把判据候选集整体搬回**跨过零点**（= 出厂形态）
  *    → 「守卫的自证」那条红（`L_old − L` 掉到 0），而其余用例**全绿**。
- *  - 🔴 **M-150a（任务书点名的那条：世界偏置常数被写成随跨度漂 = 把 `shadowDepthBiasNdc`
- *    改回 `return 0.0015f`）→ 红 5 条用例 / 26 断言**：②-A、②-B、②-C、
- *    `fillShadowData：params = (bias, …) 两态`、`fillShadowData：params.x 的除数是级 0 跨度…`。
- *    ⟺ 换形后的 ② 段真的在守「下发的是商而不是常数」。
- *  - **M-150b（除数错吃级 3 的跨度）→ 红 5 条用例 / 15 断言**：②-A、②-B、②-C、
- *    `params 两态`、`shadowDepthBiasNdc 退化跨度` 那条。⟹ 「除以哪一级」不是瞎的选择。
- *  - **M-150c（删掉退化跨度的守卫）→ 只红 1 条**：`shadowDepthBiasNdc：退化跨度出 0`。
- *    ⚠ 如实报：这是**唯一**守它的用例——退化跨度在出厂路径上恒不出现，所以图像侧零覆盖。
+ *  - 🔴 **M-150a/b/c 是债-150 形态的旧记录**（单值共享时代的「改回 `return 0.0015f`」/
+ *    「错吃级 3」/「删退化守卫」）：债-157 换形后断言对象已变，旧计数不再适用，不抄在这里。
+ *    当前形态的变异声明：
+ *  - **M-157a** `shadowDepthBiasNdc` 全级吃级 0 跨度（单值共享的形态）→ ②-A、②-B、②-C 与
+ *    `test_render_list_shadow` 的两条 depthBias 用例红（乘积按 D_c/D_0 偏离）。
+ *  - **M-157b** `shadowDepthBiasNdc` 改回恒值 `vec4(0.0015f)` → 同上一组红，另加标定锚那条
+ *    （级 0 跨度 ≠ RefSpan 时期望 0.0015f 不再成立）。
+ *  - **M-157c** shadow.slang 任一分支改回 `params.x`（或 PCSS 另传一枚）→
+ *    `test_render_list_shadow` 的源树契约用例红。⚠ 换形后只在 shader 源树上实跑过一次，
+ *    ② 的 C++ 变异未实跑（声明，留给主 agent 变异验红）。
  *
  * ## 期望值出处（🔴 不抄被测码的算式）
  *  - **闭式（盒的 support function 定义）**：轴对齐盒 `B = ∏[lo_k, hi_k]` 在单位向量 d 上的
@@ -279,8 +274,8 @@ struct Reading {
 	std::array<double, kActiveShadowCascades> texel{};
 	/** 候选区间是否**含住**切片区间（含住 ⟹ H = L 且与吸附相位无关 ⟹ 可用紧式）。 */
 	std::array<bool, kActiveShadowCascades> contains{};
-	/** 这一次调用里 `fillShadowData` **实际下发**的 NDC 偏置（② 段用；-1 = 未填）。 */
-	float biasNdc = -1.0f;
+	/** 这一次调用里 `fillShadowData` **实际下发**的逐级 NDC 偏置（② 段用；-1 = 未填）。 */
+	glm::vec4 biasNdc{-1.0f};
 };
 
 /** 两种跨度主导形态（②-C 的自变量）。`loBound/hiBound` 留给需要给界的两条判据。 */
@@ -713,16 +708,16 @@ TEST_CASE("①-E 反向用例：出厂形态（候选集跨过零点）跨度仍
 namespace {
 
 /**
- * 跑完一帧后**实际下发**的 NDC 偏置（走 `fillShadowData` 这条真实访问路径）。
+ * 跑完一帧后**实际下发**的逐级 NDC 偏置（走 `fillShadowData` 这条真实访问路径）。
  *
  * 🔴 为什么从这里取而不是自己调 `shadowDepthBiasNdc`：AGENTS 哲学第 1 条——「单一来源不承重，
  * 访问路径必须消费那个来源」。自己调 helper 会绿于「换算写对了但 `fillShadowData` 没接上」。
- * `shadowNear/shadowFar` 只影响 splits，不影响 x（末级淡出用 w），传出厂那对即可。
+ * `shadowNear/shadowFar` 只影响 splits，不影响偏置（末级淡出用 params.z），传出厂那对即可。
  */
-float deliveredBiasNdc(const Reading& r) {
+glm::vec4 deliveredBiasNdc(const Reading& r) {
 	FrameDrawList list;
 	fillShadowData(list, kNearRaw, kFarRaw, {r.volumes.data(), r.volumes.size()}, true, -1);
-	return list.sceneData.shadowParams.x;
+	return list.sceneData.shadowDepthBias;
 }
 
 /** 一枚 **NDC 域**偏置作用在跨度 `spanM` 上的世界当量，单位毫米（正交投影 ⟹ 线性，闭式）。 */
@@ -779,158 +774,161 @@ Reading runFrameAtFar(const Scene& s, float farRaw) {
 	FrameDrawList list;
 	fillShadowData(list, quantizeShadowDistance(kNearRaw), quantizeShadowDistance(farRaw),
 	               {out.volumes.data(), out.volumes.size()}, true, -1);
-	out.biasNdc = list.sceneData.shadowParams.x;
+	out.biasNdc = list.sceneData.shadowDepthBias;
 	return out;
 }
 
 }  // namespace
 
 /**
- * 🔴 ②-A（**2026-10-26 随债-150 换断言对象**）：实际下发的偏置，乘回**级 0** 跨度必须落在
- * 标定值 5.854 mm 上；同时把「四级之间仍不同量」这条**遗留**钉成可见的数。
+ * 🔴 ②-A（**2026-12-22 随债-157 换断言对象**）：实际下发的**逐级**偏置，每一级乘回该级跨度
+ * 都必须落在标定值 5.854 mm 上。
  *
- * ## 原来那条为什么不能留
- * 原 ②-A 断「`kShadowDepthBias × 跨度` 的世界当量 = 24 mm 量级」。修法把偏置搬到了世界域，
- * `kShadowDepthBias` 这枚 NDC 常数**已经不存在**，而「当量 = bias × 跨度」这个乘法对任何
- * bias 都成立 ⟹ 原断言要么恒真、要么去断一个已经不存在的量。
+ * ## 债-150 → 债-157 的差别
+ * 债-150 只把级 0 钉成世界常数（单值共享），级 1..3 的当量 = W × D_c/D_0；本文件当时把
+ * 「跨级仍按跨度比漂」写成可见断言。债-157 逐级换算后那条遗留被消掉，断言换成
+ * 「**每一级**都回到 W」+「级间跨度不同 ⟹ NDC 值必须不同」。
  *
  * ## 现在这条在守什么（三条各自独立）
- *  ① **级 0 当量 = 5.854 mm ±25 %**。期望值的出处 = **本批实机探针读数**（在 `fillShadowData`
- *    里打点读出厂交付场景 bistro 门开态第 8 帧的 `volumes[0].tMax − tMin` = 3.90290284 m，
- *    乘改前那枚 NDC 常数 0.0015 ⟹ 5.854 mm）。它**不是**从被测码里抄的算式。
- *    ⚠ 台账债-150 行写的 24.3 mm 是**合成场景** `shadow_edge_rig` 的数（那里跨度 15.89…15.95 m），
- *    不是出厂交付场景的；本批实测把这两条分开，原样记在 scene_data.cppm 的常数注释里。
- *  ② **NDC 值不是常数**：本文件的跨度 ≈ 15.9 m，若实现被改回下发常数 0.0015f，级 0 当量会
- *    读到 0.0015 × 15.89 m = **23.8 mm**，与 5.854 mm 差 4 倍 ⟹ 本条红。这就是它不是恒真的证明。
- *  ③ **跨级比值 ≠ 1 且等于跨度比**：`shadowParams.x` 是四级共用的一枚标量（不是逐级数组），
- *    所以修法只钉住级 0，级 1..3 的当量 = W × D_c/D_0 仍随级漂。这条把「单值共享」这个**没修
- *    掉的部分**写成可见断言，而不是留在注释里——有人以为债-150 已把跨级不同量也治了，本条红。
+ *  ① **每级当量 = 5.854 mm**（相对界 1e−6 = float 落库一次舍入）。期望值出处 = 出厂交付
+ *    场景实机读数（bistro 门开第 8 帧级 0 跨度 3.90290284 m × 旧 NDC 常数 0.0015），不是
+ *    从被测码抄的算式。
+ *  ② **NDC 不是恒值**：级间跨度实测 15.8917 / 15.9025 / 15.9163 / 15.9521 m，若实现把一枚
+ *    标量复制给四级（单值共享），乘回各级跨度会按跨度比偏离 ① 的界。
+ *  ③ **不是错级**：若全级吃级 0 跨度，级 1..3 的乘积分别偏 1.00068 / 1.00155 / 1.0038 倍，
+ *    远超 1e−6 的相对界。
  */
-TEST_CASE("②-A 实际下发的偏置：级 0 世界当量 = 标定值 5.854 mm；跨级当量仍按跨度比漂（遗留）") {
+TEST_CASE("②-A 实际下发的偏置：每一级「NDC × 该级跨度」都回到标定值 5.854 mm（债-157）") {
 	const Reading r = runFrame(sceneAtBase(kOneSidedBase), glm::dvec3{0.0});
 	REQUIRE(r.candCount == 8u);
-	const float x = deliveredBiasNdc(r);
-	REQUIRE(x > 0.0f);
-	REQUIRE(std::isfinite(x));
+	const glm::vec4 x = deliveredBiasNdc(r);
+	const double calibMm = static_cast<double>(kShadowDepthBiasWorld) * 1000.0;
+	// 区分力自证：本场景的级间跨度确实不同，否则下面 ② 是空断言。
+	double ratioMax = 1.0;
+	for (uint32_t c = 0; c < kActiveShadowCascades; ++c)
+		ratioMax = std::max(ratioMax, spanOf(r.volumes[c]) / spanOf(r.volumes[0]));
+	CHECK(ratioMax > 1.001);
 
-	// ① 级 0 当量 = 5.854 mm ±25 %（期望值出处 = 出厂交付场景实机读数，见用例头）
-	const double mm0 = biasWorldMm(x, spanOf(r.volumes[0]));
-	MESSAGE("【读数 ②-A】级 0：跨度 D = " << spanOf(r.volumes[0]) << " m，下发 NDC 偏置 x = "
-	        << x << " ⟹ 世界当量 = " << mm0 << " mm（标定 5.854 mm；改前下发常数 0.0015 时"
-	        << "本场景会读到 " << biasWorldMm(0.0015, spanOf(r.volumes[0])) << " mm）");
-	CHECK(mm0 >= 5.854 * 0.75);
-	CHECK(mm0 <= 5.854 * 1.25);
-	// ② NDC 值必须**不是** 0.0015f（本文件跨度 ≈ 15.9 m，反推出 x ≈ 3.7e−4，差 4 倍）
-	CHECK(x < 0.0015f * 0.5f);
-
-	// ③ 跨级比值 = 跨度比（同一条 x 乘不同跨度），且必须真的不等于 1
-	int pinned = 1;
-	for (uint32_t c = 1; c < kActiveShadowCascades; ++c) {
-		const double ratio = spanOf(r.volumes[c]) / spanOf(r.volumes[0]);
-		const double mmc = biasWorldMm(x, spanOf(r.volumes[c]));
+	int pinned = 0;
+	for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
+		const double xc = static_cast<double>(x[c]);
+		const double D = spanOf(r.volumes[c]);
 		INFO("级 " << c);
-		// 闭式：当量之比 = 跨度之比（同一个 x，线性）
-		testing::expectNear(mmc / mm0, ratio, 1.0e-9, 1.0e-9);
-		// 遗留事实：四级跨度不同 ⟹ 当量不同量；本文件里差得小（候选主导），但**不为零**
-		CHECK(ratio > 1.0);
-		MESSAGE("【读数 ②-A】级 " << c << "：跨度 " << spanOf(r.volumes[c]) << " m ⟹ 当量 "
-		        << mmc << " mm = 级 0 的 " << ratio
-		        << " 倍（shadowParams.x 单值共享 ⟹ 这一项**没有**被债-150 消掉）");
+		REQUIRE(xc > 0.0);
+		REQUIRE(std::isfinite(xc));
+		REQUIRE(D > 0.0);
+		const double mm = biasWorldMm(xc, D);
+		// ① 每级都回到标定常数（相对界 1e−6 = float 落库的一次舍入）
+		testing::expectNear(mm, calibMm, 1.0e-6, 0.0);
+		// ② 级间 NDC 不同（同一枚标量复制给四级时这里红；跨度已在上方自证不同）
+		if (c > 0)
+			CHECK(x[c] != x[0]);
+		MESSAGE("【读数 ②-A】级 " << c << "：跨度 D = " << D << " m，下发 NDC 偏置 = " << xc
+		        << " ⟹ 世界当量 = " << mm << " mm（标定 " << calibMm << " mm）");
 		++pinned;
 	}
-	CHECK(pinned == static_cast<int>(kActiveShadowCascades));  // 空转守卫
+	CHECK(pinned == static_cast<int>(kActiveShadowCascades));
 }
 
 /**
- * 🔴 ②-B（**2026-10-26 换断言对象**，任务书点名的那条）：
- * **世界当量恒为标定常数、而 NDC 等效值随跨度反比变**；外加一条「摆位/原点不动跨度 ⟹ x 逐位不变」。
+ * 🔴 ②-B（**2026-12-22 随债-157 再换形**）：
+ * **每一级的世界当量恒为标定常数、而 NDC 等效值随该级跨度反比变**；外加「摆位/原点不动乘积」。
  *
- * ## 原来那条为什么退化成同义反复
- * 原 ②-B 断「NDC 偏置的世界当量对场景摆位与渲染原点都不变」。修完之后当量 = `W × D_c/D_0`
- * 里的 W 本来就是编译期常数，而 ①-B/①-C 已经单独钉死「跨度对摆位/原点不变」⟹ 原断言变成
- * 「常数乘不变量还是不变量」，**恒真**，不再守任何东西。
+ * 债-150 版本只盯级 0（单值共享）；现在逐级，同一组断言对四级各跑一遍。
  *
- * ## 现在这两条半边各自有牙
- *  · **半边 A（跨度扫开）**：候选形状缩放 0.25…4 倍 ⟹ 跨度约 4…60 m。断
- *    ① 世界当量恒 = W（界 = float 落库的相对 1e−6）；② **x 本身必须跟着动**，且与跨度成
- *    **反比**（比值对数域 ≤ 2 %）。② 是灵魂：把实现改回下发常数 0.0015f，① 会红（当量随
- *    跨度线性漂），② 也会红（x 根本不动）。
- *    🔴 反向自证：跨度阶梯必须真的扫开（max/min ≥ 4 倍），否则「反比」是拿一个不动的自变量
- *    在断言（同「注入量无区分力」那一族失效）。
- *  · **半边 B（摆位 / 原点扫开）**：①-B/①-C 只保证跨度对摆位/原点不变到 **1 枚纹素**以内，
- *    而 x 是从跨度除出来的 ⟹ x 必然跟着动那么一点（相对 ~3e−5）。所以**不能**断「x 逐位不变」
- *    （我第一版断了，实测红 5 次——那是量具错，不是代码错）。有牙的断言是：
- *    🔴 **x 的变化完全由跨度的变化解释**，即世界当量 `x × D0` 恒等于标定常数 W（相对界 1e−6，
- *    只吃 float 落库），而 x 本身**确实在动**（区分力自证，否则「乘积不变」是拿一个不动的
- *    x 在自证）。有人把换算写成 `W / (D0 + |casterBox.lo|)` 这类「看起来更保守」的形式，
- *    跨度不变而 x 会动 4 倍 ⟹ 乘积当场红，半边 A 却可能还绿（两条不冗余）。
+ * ## 两条半边各自有牙
+ *  · **半边 A（跨度扫开）**：候选形状缩放 0.25…4 倍 ⟹ 级 0 跨度扫开 4 倍以上。断
+ *    ① **每级**世界当量恒 = W（相对界 1e−6，只吃 float 落库）；② 每级 x 与**该级**跨度成
+ *    反比（比值对数域 ≤ 2 %）。某一级错吃别的级跨度 ⟹ ① 与 ② 同红（乘积 ≠ W）。
+ *    🔴 反向自证：级 0 跨度阶梯必须真的扫开（max/min ≥ 4 倍），且每个真正动了跨度的相邻档
+ *    都必须让 x 真的动——否则「反比」是拿一个不动的自变量在断言。
+ *  · **半边 B（摆位 / 原点扫开）**：跨度对摆位/原点只不变到 1 枚纹素，x 会跟着动，所以
+ *    **不能**断「x 逐位不变」；有牙的断言是**乘积**（世界当量）恒 = W，而 x 确实在动。
+ *    有人把换算写成 `W / (D0 + |casterBox.lo|)` 这类形式，跨度不变而 x 会动 ⟹ 乘积当场红。
  */
-TEST_CASE("🔴 ②-B 世界当量恒为标定常数、NDC 等效值随跨度反比变；摆位/原点不动它") {
+TEST_CASE("🔴 ②-B 每级世界当量恒为标定常数、NDC 随该级跨度反比变；摆位/原点不动它") {
 	// 单位纪律：biasWorldMm 返回**毫米**，kShadowDepthBiasWorld 是**米** ⟹ 比之前先 ×1000。
 	const double calibMm = static_cast<double>(kShadowDepthBiasWorld) * 1000.0;
 
-	// ── 半边 A：跨度扫开 ────────────────────────────────────────────────────────
-	std::vector<double> spans, xs;
+	// ── 半边 A：跨度扫开（逐级各记各的）────────────────────────────────────────
+	std::array<std::vector<double>, kActiveShadowCascades> spans, xs;
 	for (const double shape : kShapeLadder) {
 		const Reading r = runFrame(sceneAt(kOneSidedBase, shape), glm::dvec3{0.0});
 		REQUIRE(r.candCount == 8u);
-		const float x = deliveredBiasNdc(r);
-		const double D = spanOf(r.volumes[0]);
-		REQUIRE(x > 0.0f);
-		REQUIRE(D > 0.0);
-		spans.push_back(D);
-		xs.push_back(static_cast<double>(x));
-		// ① 世界当量恒 = 标定常数（相对界 1e−6：只吃 float 落库的一次舍入）
-		testing::expectNear(biasWorldMm(x, D), calibMm, 1.0e-6, 0.0);
-		MESSAGE("【读数 ②-B·A】形状 ×" << shape << "：跨度 D = " << D << " m ⟹ x = " << x
-		        << " ⟹ 当量 " << biasWorldMm(x, D) << " mm（标定 " << calibMm << " mm）");
+		const glm::vec4 x = deliveredBiasNdc(r);
+		for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
+			const double D = spanOf(r.volumes[c]);
+			REQUIRE(x[c] > 0.0f);
+			REQUIRE(D > 0.0);
+			spans[c].push_back(D);
+			xs[c].push_back(static_cast<double>(x[c]));
+			// ① 每级世界当量恒 = 标定常数（相对界 1e−6：只吃 float 落库的一次舍入）
+			testing::expectNear(biasWorldMm(x[c], D), calibMm, 1.0e-6, 0.0);
+			MESSAGE("【读数 ②-B·A】形状 ×" << shape << " 级 " << c << "：跨度 D = " << D
+			        << " m ⟹ x = " << x[c] << " ⟹ 当量 " << biasWorldMm(x[c], D)
+			        << " mm（标定 " << calibMm << " mm）");
+		}
 	}
-	REQUIRE(spans.size() == std::size(kShapeLadder));
-	// 反向自证：自变量真的动了
-	const double spanMax = std::ranges::max(spans);
-	const double spanMin = std::ranges::min(spans);
+	REQUIRE(spans[0].size() == std::size(kShapeLadder));
+	// 反向自证：级 0 的自变量真的动了
+	const double spanMax = std::ranges::max(spans[0]);
+	const double spanMin = std::ranges::min(spans[0]);
 	CHECK(spanMax / spanMin >= 4.0);
-	// ② x 与跨度成反比：任取相邻两档，x_i/x_j 必须 ≈ D_j/D_i（对数域 2 %）
+	// ② 每级 x 与本级跨度成反比：相邻两档 x_i/x_j ≈ D_j/D_i（对数域 2 %）
 	int pairs = 0;
-	for (std::size_t i = 0; i + 1 < spans.size(); ++i) {
-		const double rx = xs[i + 1] / xs[i];
-		const double rD = spans[i] / spans[i + 1];
-		INFO("档 " << i << " → " << i + 1 << "（跨度 " << spans[i] << " → " << spans[i + 1] << "）");
-		CHECK(std::abs(std::log(rx / rD)) <= 0.02);
-		// x 必须**确实变了**（不是「反比」碰巧由一个不动的 x 满足）
-		CHECK(std::abs(rx - 1.0) > 0.05);
-		++pairs;
+	int moving = 0;
+	for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
+		for (std::size_t i = 0; i + 1 < spans[c].size(); ++i) {
+			const double rx = xs[c][i + 1] / xs[c][i];
+			const double rD = spans[c][i] / spans[c][i + 1];
+			INFO("级 " << c << " 档 " << i << " → " << i + 1 << "（跨度 " << spans[c][i]
+			           << " → " << spans[c][i + 1] << "）");
+			CHECK(std::abs(std::log(rx / rD)) <= 0.02);
+			// 跨度确实动的档：x 必须**确实变了**（不是「反比」碰巧由一个不动的 x 满足）
+			if (std::abs(rD - 1.0) > 0.01) {
+				CHECK(std::abs(rx - 1.0) > 0.005);
+				++moving;
+			}
+			++pairs;
+		}
 	}
-	CHECK(pairs == static_cast<int>(std::size(kShapeLadder)) - 1);  // 空转守卫
+	CHECK(pairs == static_cast<int>(kActiveShadowCascades)
+	              * (static_cast<int>(std::size(kShapeLadder)) - 1));  // 空转守卫
+	CHECK(moving >= static_cast<int>(std::size(kShapeLadder)) - 1);  // 至少级 0 每档都在动
 
 	// ── 半边 B：摆位 / 原点扫开（x 会随纹素级漂，但乘积必须钉在 W 上）───────────
 	const Reading base = runFrame(sceneAtBase(kOneSidedBase), glm::dvec3{0.0});
 	REQUIRE(base.candCount == 8u);
-	const float xBase = deliveredBiasNdc(base);
+	const glm::vec4 xBase = deliveredBiasNdc(base);
 	int compared = 0;
 	for (const double delta : kDeltaLadder) {
 		if (delta == 0.0)
 			continue;
 		const auto check = [&](const Scene& s, const glm::dvec3& origin, const std::string& what) {
 			const Reading r = runFrame(s, origin);
-			const float x = deliveredBiasNdc(r);
-			const double D = spanOf(r.volumes[0]);
-			INFO(what << " Δ = " << delta);
-			const double rel = std::abs(static_cast<double>(x) / xBase - 1.0);
-			// 🔴 断的是**乘积**（世界当量）恒等于标定常数，不是 x 本身。x 允许随纹素级吸附
-			// 漂（①-B 的界就是 1 纹素），但只要换算只吃 D0，乘积就钉死在 W 上。
-			testing::expectNear(biasWorldMm(x, D), calibMm, 1.0e-6, 0.0);
-			// 但漂动必须是**纹素级**的（相对 ≤ 1e−3），否则说明换算掺进了别的自变量
-			CHECK(rel <= 1.0e-3);
-			MESSAGE("【读数 ②-B·B】" << what << " Δ = " << delta << " m：x = " << x
-			        << "（基准 " << xBase << "，相对漂 " << rel << "）⟹ 当量 "
-			        << biasWorldMm(x, D) << " mm（标定 " << calibMm << " mm）");
-			++compared;
+			const glm::vec4 x = deliveredBiasNdc(r);
+			for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
+				const double D = spanOf(r.volumes[c]);
+				INFO(what << " Δ = " << delta << " 级 " << c);
+				// 🔴 断的是**乘积**（世界当量）恒等于标定常数，不是 x 本身。x 允许随纹素级
+				// 吸附漂（①-B 的界就是 1 纹素），但只要换算只吃该级跨度，乘积就钉死在 W 上。
+				testing::expectNear(biasWorldMm(x[c], D), calibMm, 1.0e-6, 0.0);
+				// 但漂动必须是**纹素级**的（相对 ≤ 1e−3），否则说明换算掺进了别的自变量
+				const double rel
+					= std::abs(static_cast<double>(x[c]) / static_cast<double>(xBase[c]) - 1.0);
+				CHECK(rel <= 1.0e-3);
+				MESSAGE("【读数 ②-B·B】" << what << " Δ = " << delta << " m 级 " << c
+				        << "：x = " << x[c] << "（基准 " << xBase[c] << "，相对漂 " << rel
+				        << "）⟹ 当量 " << biasWorldMm(x[c], D) << " mm（标定 " << calibMm
+				        << " mm）");
+				++compared;
+			}
 		};
 		check(sceneAtBase(kOneSidedBase + delta), glm::dvec3{0.0}, "沿光轴平移整组候选");
 		check(sceneAtBase(kOneSidedBase), glm::dvec3{delta, 0.0, 0.0}, "换渲染原点");
 	}
-	CHECK(compared == 2 * (static_cast<int>(std::size(kDeltaLadder)) - 1));  // 空转守卫
+	CHECK(compared == 2 * (static_cast<int>(std::size(kDeltaLadder)) - 1)
+	                       * static_cast<int>(kActiveShadowCascades));  // 空转守卫
 	// 🔴 **区分力自证（反事实）**：上面「乘积钉在 W 上」这条到底有没有牙？在本文件的输入上现场
 	// 算一枚**看起来更保守的错公式** `W / (D0 + 候选盒离零点的最小距离)`——它的跨度 D0 与真公式
 	// 完全相同（所以半边 A 照样绿），但分母掺进了摆位量。断它的乘积在阶梯上**至少漂一半**
@@ -956,25 +954,22 @@ TEST_CASE("🔴 ②-B 世界当量恒为标定常数、NDC 等效值随跨度反
 }
 
 /**
- * ②-C（**2026-10-26 随债-150 换断言对象**）：`shadowFar` 这个**性能旋钮**现在还能不能改到
- * 偏置的物理当量——分级联量。
+ * ②-C（**2026-12-22 随债-157 再换形**）：`shadowFar` 这个**性能旋钮**对**每一级**的偏置物理
+ * 当量都不再生效。
  *
- * ## 原来那条记的是什么、为什么必须换
- * 原 ②-C 记「调短 shadowFar 会让当量动 0.03…0.2 %（候选主导）或 10…49 %（级联球主导）」，
- * 它是债-150 那枚耦合在单测里**唯一的可见面**，并且自己写着「将来按债-150 把偏置改到世界光深域
- * 下发时本条会红——那是正确的」。现在真的红了，所以按它自己的话重立。
+ * ## 债-150 版本留下的那一半
+ * 债-150 之后级 0 的当量已不随 far 动，但级 1..3 的当量 = `W × D_c/D_0` 仍随 far 动
+ *（单值共享的遗留，旧版本条只记录 + 要求「至少一档动了」）。债-157 逐级换算后那条遗留被
+ * 消掉，旧断言必须换成「**所有**级都不变」，否则它会继续把一个已修好的行为记成遗留。
  *
  * ## 现在断什么
- *  · **级 0（换算的参照级）**：世界当量对 far **必须不变**（界 ±0.5 %）。这正是修法的直接
- *    后果，也是台账那句「任何把 shadowFar 调短换性能的改动都会改变偏置的物理当量」被**消掉**
- *    的机器判据。有人把偏置改回 NDC 常数，本条立刻红。
- *  · **级 1..3（非参照级）**：当量 = W × D_c/D_0，仍会随 far 动（单值共享的遗留）。本条
- *    **只记录、不判对错**，但要求「至少一档真的动了」（区分力自证：若全都不动，说明本文件的
- *    far 阶梯根本没动跨度，那级 0 那条「不变」也是假绿）。
- *  · **NDC 等效值必须跟着 far 动**：`x` 与级 0 跨度成反比，而跨度随 far 动 ⟹ x 必须动。
- *    这条与级 0 的「当量不变」是一对：一个动一个不动，才说明除的是跨度本身。
+ *  · **每一级**：世界当量对 far **必须不变**（界 ±0.5 %）。有人把偏置改回单值/NDC 常数，
+ *    跨度变了的级立刻红。
+ *  · **NDC 等效值必须跟着本级跨度动**：`x_c` 与本级跨度成反比，跨度随 far 动 ⟹ x 必须动。
+ *    这与上面的「当量不变」是一对：一个动一个不动，才说明除的是**本级跨度**本身。
+ *  · **区分力自证**：级 0 与至少一个远级的跨度确实随 far 动过；否则「不变」对远级是空断言。
  */
-TEST_CASE("②-C shadowFar 换性能不再改级 0 的偏置当量；跨级那一项仍在（记录 + 区分力自证）") {
+TEST_CASE("②-C shadowFar 换档不改任何一级的偏置当量（债-157 起不再只有级 0）") {
 	// 形态 A：候选 AABB 主导（本文件主用例那坨 8 球壳）
 	const Scene casterDominated = sceneAtBase(kOneSidedBase);
 	// 形态 B：一小团投影体挂在视锥中段 ⟹ 越粗的级越由级联球主导（与形态 A 同一摆位，
@@ -990,50 +985,44 @@ TEST_CASE("②-C shadowFar 换性能不再改级 0 的偏置当量；跨级那�
 	    Regime{.scene = sliceDominated, .what = "B 级联球主导", .loBound = 0.0, .hiBound = 1.0},
 	};
 	int compared = 0;
-	bool c0SpanMoved = false;   // 区分力自证：级 0 跨度确实随 far 动过（否则「当量不变」是假绿）
-	bool crossMoved = false;    // 遗留记录：至少一个非参照级的当量真的动了
+	std::array<bool, kActiveShadowCascades> spanMoved{};  // 区分力自证：该级跨度确实随 far 动过
 	for (const Regime& g : regimes) {
 		const Reading full = runFrameAtFar(g.scene, kFarRaw);
 		const Reading half = runFrameAtFar(g.scene, 0.5f * kFarRaw);
 		REQUIRE(full.candCount == 8u);
 		REQUIRE(half.candCount == 8u);
-		REQUIRE(full.biasNdc > 0.0f);
-		REQUIRE(half.biasNdc > 0.0f);
-
-		const double d0f = spanOf(full.volumes[0]), d0h = spanOf(half.volumes[0]);
-		const double mm0f = biasWorldMm(full.biasNdc, d0f), mm0h = biasWorldMm(half.biasNdc, d0h);
-		INFO(g.what << " 级 0");
-		// 🔴 级 0 当量对 far 不变（界 ±0.5 %）——债-150 修法的直接判据
-		CHECK(std::abs(mm0h / mm0f - 1.0) <= 0.005);
-		// x 必须跟着动（与级 0 跨度反比）；跨度没动就自证失败
-		if (std::abs(d0h / d0f - 1.0) > 0.005) {
-			c0SpanMoved = true;
-			CHECK(std::abs(half.biasNdc / full.biasNdc - d0f / d0h) <= 0.01);
-		}
-		MESSAGE("【读数 ②-C】" << g.what << "：shadowFar " << kFarRaw << " → "
-		        << 0.5f * kFarRaw << " m ⟹ 级 0 跨度 " << d0f << " → " << d0h
-		        << " m，x " << full.biasNdc << " → " << half.biasNdc
-		        << " ⟹ 当量 " << mm0f << " → " << mm0h << " mm（比值 " << mm0h / mm0f
-		        << "，界 ±0.5 %）");
-		++compared;
-
-		for (uint32_t c = 1; c < kActiveShadowCascades; ++c) {
+		for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
+			REQUIRE(full.biasNdc[c] > 0.0f);
+			REQUIRE(half.biasNdc[c] > 0.0f);
+			const double Df = spanOf(full.volumes[c]), Dh = spanOf(half.volumes[c]);
+			const double mmf = biasWorldMm(full.biasNdc[c], Df);
+			const double mmh = biasWorldMm(half.biasNdc[c], Dh);
 			INFO(g.what << " 级 " << c);
-			const double a = biasWorldMm(full.biasNdc, spanOf(full.volumes[c]));
-			const double b = biasWorldMm(half.biasNdc, spanOf(half.volumes[c]));
-			CHECK(b > 0.0);
-			crossMoved = crossMoved || std::abs(b / a - 1.0) > 0.005;
-			MESSAGE("【读数 ②-C·遗留】" << g.what << " 级 " << c << "：当量 " << a << " → " << b
-			        << " mm（比值 " << b / a << "；单值共享 ⟹ 这一项**没有**被债-150 消掉）");
+			// 🔴 每级当量对 far 不变（界 ±0.5 %）——债-157 的直接判据
+			CHECK(std::abs(mmh / mmf - 1.0) <= 0.005);
+			// x 必须跟着**本级**跨度动；跨度没动就记下来，最后要求至少一个远级动过
+			if (std::abs(Dh / Df - 1.0) > 0.005) {
+				spanMoved[c] = true;
+				CHECK(std::abs(static_cast<double>(half.biasNdc[c])
+					               / static_cast<double>(full.biasNdc[c])
+				               - Df / Dh)
+				      <= 0.01);
+			}
+			MESSAGE("【读数 ②-C】" << g.what << " 级 " << c << "：shadowFar " << kFarRaw << " → "
+			        << 0.5f * kFarRaw << " m ⟹ 跨度 " << Df << " → " << Dh << " m，x "
+			        << full.biasNdc[c] << " → " << half.biasNdc[c] << " ⟹ 当量 " << mmf << " → "
+			        << mmh << " mm（比值 " << mmh / mmf << "，界 ±0.5 %）");
 			++compared;
 		}
 	}
 	CHECK(compared == 2 * static_cast<int>(kActiveShadowCascades));
-	// 🔴 两条区分力自证（缺一条就是假绿）
-	CHECK(c0SpanMoved);
-	CHECK(crossMoved);
-	MESSAGE("【读数 ②-C】结论：级 0 的当量已与世界光深常数钉死、不再跟 shadowFar 走；"
-	        "跨级那一项因 shadowParams.x 单值共享而仍在（本批明令不顺手改成逐级）");
+	// 🔴 区分力自证（缺一条就是假绿）
+	CHECK(spanMoved[0]);
+	int farMoved = 0;
+	for (uint32_t c = 1; c < kActiveShadowCascades; ++c)
+		farMoved += spanMoved[c] ? 1 : 0;
+	CHECK(farMoved >= 1);
+	MESSAGE("【读数 ②-C】结论：所有级的当量都与世界光深常数钉死、不再跟 shadowFar 走（债-157）");
 }
 
 }  // namespace RGL

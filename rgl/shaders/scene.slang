@@ -359,26 +359,30 @@ ObjectMatrix readShadowViewProj(uint cascadeIndex)
     return sceneShadowViewProj.viewProj[cascadeIndex];
 }
 
-// ── 阴影采样小参数（迁移批 S-2，§9.5 binding 29）──
+// ── 阴影采样小参数（迁移批 S-2，§9.5 binding 29；债-157 起逐级偏置）──
 //
 // 原形态 = 7 个各 16B 的独立小区（splits/texel/params/atlas 连排 + IZB/PCSS/EVSSM/EVSSM
 // 常量各占一个 256 台阶，共吃 1024B）。类型化后合并成**一个** `ShadowParamsBlock`
-// （128B = 8×vec4，字段序 = 原物理序），载体 = scene data 阴影参数区子范围 UBO 描述符
-// （C++ 侧 kSceneDataShadowParamsOffset）。字段偏移由反射契约钉死（scene_forward_schema
-// 登记 → 生成物 ShadowParamsBlock，sizeof/offsetof assert），本文件零字节数；写端
-// （writeSceneStaging）按同一个生成 struct 整块 memcpy ⟹ 两侧不可能各写一份偏移。
+// （144B = 9×vec4，字段序 = 原物理序 + 债-157 的 depthBias 尾追加），载体 = scene data
+// 阴影参数区子范围 UBO 描述符（C++ 侧 kSceneDataShadowParamsOffset）。字段偏移由反射契约
+// 钉死（scene_forward_schema 登记 → 生成物 ShadowParamsBlock，sizeof/offsetof assert），
+// 本文件零字节数；写端（writeSceneStaging）按同一个生成 struct 整块 memcpy
+// ⟹ 两侧不可能各写一份偏移。
 //
 // 合并顺带把其后各区往下搬 768B（3 个 256 台阶的对齐间隙），搬家口径见 §9.7。
+// 债-157 的尾追加 16B 不搬任何区：参数区基址 256 对齐，128B 与 144B 取整到同一台阶
+// （其后 TAA 区基址 739072 不变，见 scene_data.cppm 的区注释）。
 struct ShadowParamsBlock
 {
-    float4 splits;      // 级联分界远距（对 eyePos 的平方距离，选级用）
+    float4 splits;      // 级联分界远距（对 eyePos 的线性视深，选级用）
     float4 texelSizes;  // 各级阴影图 texel 世界尺寸（2·r/mapSize，normal offset 用）
-    float4 params;      // (depthBias, normalOffsetScale, enabled, 保留)
+    float4 params;      // (normalOffsetScale, enabled, shadowFar, 保留)
     float4 atlas;       // (图集边长, 单块边长, 分块列数, 保留)
     float4 izb;         // IZB 消费区 (开关 1/0, 像素 W, 像素 H, 保留)——light.frag 消费
     float4 pcss;        // PCSS (半影全宽系数 2·tan(θ/2), blocker 搜索半径, 半影半径上限, 保留)
     float4 evssm;       // EVSSM (半坡 tan(θ/2), 搜索半径, 半影上限, 矩链最大 mip)
     float4 evssmConst;  // (x = EVSM 指数 c, y 留白, z = 核宽下限[图集纹素], w 留白)
+    float4 depthBias;   // 🔴 逐级 NDC 深度偏置，索引 = cascade（债-157；= 世界常数 / 该级跨度）
 };
 
 [[vk::binding(29, 0)]]
@@ -394,12 +398,20 @@ float4 readCascadeTexelSizes()
     return sceneShadowParams.texelSizes;
 }
 
-// (x = NDC 深度偏置、y = normal offset 系数（以 texel 为单位）、z = 总开关、w 保留。
-// 关闭时仍读一下（uniform 读代价极低）但不取抽样 —— 图仍在图里、布局链完整
+// (x = normal offset 系数（以 texel 为单位）、y = 总开关、z = shadowFar（世界单位，末级淡出）、
+//  w 保留。关闭时仍读一下（uniform 读代价极低）但不取抽样 —— 图仍在图里、布局链完整
 // （否则会报"采样未转换布局的图"）。
 float4 readShadowParams()
 {
     return sceneShadowParams.params;
+}
+
+// 逐级 NDC 深度偏置（索引 = cascade）。CPU 侧对每一级用**该级自己的光深跨度**把世界常数
+// kShadowDepthBiasWorld 换算成 NDC（render_list.cppm::shadowDepthBiasNdc）⟹ 每级的
+// 「NDC bias × 该级跨度」都等于同一个世界常数，级联距离与 shadowFar 不再改偏置的物理当量。
+float4 readShadowDepthBias()
+{
+    return sceneShadowParams.depthBias;
 }
 
 // (图集边长, 单块边长, 分块列数, 保留)——采样端把级联块的光空间 uv 叠到图集上
@@ -1049,6 +1061,16 @@ struct RtgiParamsBlock
     //    `kSceneDataRtgiBytes` / `kSceneDataBytes` 两处 static_assert 与 `tests/test_rtgi_params`
     //    的偏移镜像同步跟改（那是这条布局面的守卫）。
     float4 finalParams;
+    // ── 上一帧的坐标平移（债-211，第 10 个 vec4）──
+    // xyz = **上一帧渲染原点 − RT 原点**（`originDelta(taa.payloadPrevOrigin, rtOrigin)`，double 域
+    //   做差后收窄；w = 0）。历史表面点住**上一帧**渲染相对空间，进 RT 空间要用上一帧的平移，
+    //   不能用当前的 `rtgiGridShift`（跳点帧差一个吸附步长，本场景 6.25 cm）。
+    //   用途 = `scene.slang::prevSceneToScene` 把历史点搬回本帧渲染空间；不改当前帧消费者的
+    //   `rtgiGridShift`。门关 / 静止机位两枚 shift 相等 ⟹ `prevSceneToScene` 是逐位恒等。
+    // 🔴 加这一格 = `RtgiParamsBlock` 从 144B（9×vec4）长到 **160B**（10×vec4）⟹
+    //    `kSceneDataRtgiBytes` / `kSceneDataBytes` 两处 static_assert 与 `tests/test_rtgi_params`
+    //    的偏移镜像同步跟改（那是这条布局面的守卫）。
+    float4 prevRtgiGridShift;
 };
 
 [[vk::binding(35, 0)]]
@@ -1067,9 +1089,24 @@ RtgiParamsBlock readRtgiParams()
 /// 启动机位」，静止机位下只差几厘米（看不出），相机一走，阴影/遮挡就整片跟着相机滑。
 ///
 /// 🔴 只作用在**起点**上：方向量（`toLight` / 采样方向）平移不变，别顺手也加一遍。
+/// ⚠ 本函数只认**本帧**渲染相对点；上一帧历史点（surface 历史）先过 `prevSceneToScene`
+/// 搬回本帧，再走本函数（债-211）。
 float3 sceneToRtSpace(float3 p)
 {
     return p + readRtgiParams().rtgiGridShift.xyz;
+}
+
+/// 上一帧渲染相对点 → **本帧渲染相对空间**（只修正渲染原点跨帧跳变，债-211）。
+///
+/// 历史表面点（G-buffer/surface 历史里的 `pos`）写于上一帧渲染空间；本帧用它时（重投影后的
+/// Jacobian / target / 视线方向 / 上一帧 TLAS 射线）必须先减掉两帧原点差 ΔO：
+/// `rtgiGridShift − prevRtgiGridShift = origin_t − origin_{t−1}`。
+/// 门关 / 静止机位（两枚 shift 相等）⟹ 减 0 逐位恒等（不改出厂静止帧）。
+float3 prevSceneToScene(float3 p)
+{
+    const float3 shiftDelta = readRtgiParams().rtgiGridShift.xyz
+        - readRtgiParams().prevRtgiGridShift.xyz;
+    return p - shiftDelta;
 }
 
 /// **RT 原点空间 → 渲染相对空间**（`sceneToRtSpace` 的逆：同一个平移、同一个出处）。

@@ -144,8 +144,9 @@ namespace RGL {
         glm::vec4 reservedGi1;
         glm::vec4 rtgiGridShift;
         glm::vec4 finalParams;
+        glm::vec4 prevRtgiGridShift;
     };
-    static_assert(sizeof(RtgiParamsBlock) == 144, "Size of C++ struct RtgiParamsBlock does not match shader reflection!");
+    static_assert(sizeof(RtgiParamsBlock) == 160, "Size of C++ struct RtgiParamsBlock does not match shader reflection!");
     static_assert(offsetof(RtgiParamsBlock, origin) == 16, "Field RtgiParamsBlock.origin offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiParamsBlock, extent) == 32, "Field RtgiParamsBlock.extent offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiParamsBlock, aoParams) == 48, "Field RtgiParamsBlock.aoParams offset does not match shader reflection (scalar layout drift!)");
@@ -154,6 +155,7 @@ namespace RGL {
     static_assert(offsetof(RtgiParamsBlock, reservedGi1) == 96, "Field RtgiParamsBlock.reservedGi1 offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiParamsBlock, rtgiGridShift) == 112, "Field RtgiParamsBlock.rtgiGridShift offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiParamsBlock, finalParams) == 128, "Field RtgiParamsBlock.finalParams offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiParamsBlock, prevRtgiGridShift) == 144, "Field RtgiParamsBlock.prevRtgiGridShift offset does not match shader reflection (scalar layout drift!)");
 
     export struct ObjectMatrix {
         glm::vec4 c0;
@@ -200,8 +202,9 @@ namespace RGL {
         glm::vec4 pcss;
         glm::vec4 evssm;
         glm::vec4 evssmConst;
+        glm::vec4 depthBias;
     };
-    static_assert(sizeof(ShadowParamsBlock) == 128, "Size of C++ struct ShadowParamsBlock does not match shader reflection!");
+    static_assert(sizeof(ShadowParamsBlock) == 144, "Size of C++ struct ShadowParamsBlock does not match shader reflection!");
     static_assert(offsetof(ShadowParamsBlock, texelSizes) == 16, "Field ShadowParamsBlock.texelSizes offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(ShadowParamsBlock, params) == 32, "Field ShadowParamsBlock.params offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(ShadowParamsBlock, atlas) == 48, "Field ShadowParamsBlock.atlas offset does not match shader reflection (scalar layout drift!)");
@@ -209,6 +212,7 @@ namespace RGL {
     static_assert(offsetof(ShadowParamsBlock, pcss) == 80, "Field ShadowParamsBlock.pcss offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(ShadowParamsBlock, evssm) == 96, "Field ShadowParamsBlock.evssm offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(ShadowParamsBlock, evssmConst) == 112, "Field ShadowParamsBlock.evssmConst offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ShadowParamsBlock, depthBias) == 128, "Field ShadowParamsBlock.depthBias offset does not match shader reflection (scalar layout drift!)");
 
     export struct SsrParamsBlock {
         ObjectMatrix viewProj;

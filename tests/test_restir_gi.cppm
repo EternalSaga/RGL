@@ -4156,17 +4156,27 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(temporal.find("restirGiSameSurfaceKey(curKey, histKey)")
 		!= std::string::npos);
 	// ⑦ basic bias correction 的 `temporalP` 吃**历史接收面**的材质与视向（2026-11-12 补上
-	//    “没有上一帧材质 G-buffer”这条已知偏离）。视线必须从 `hist.pos` 算，不能复用当前面的
+	//    “没有上一帧材质 G-buffer”这条已知偏离）。视线必须从历史点算，不能复用当前面的
 	//    `viewDir`；材质必须传 `hist.material`，不能传当前那份。
 	//    这两个判据写的是**源码文本**（不是注释），反向半边同时钉住旧写法不再出现。
-	CHECK(temporal.find(
-		"const float3 histViewDir = normalize(readSceneEyePos() - hist.pos);")
+	// 债-211：历史点住上一帧渲染空间 ⟹ 先过 prevSceneToScene 搬回本帧再算视线 / 进 RT；
+	// 旧形态直接拿上一帧点当本帧点（`readSceneEyePos() - hist.pos` / `sceneToRtSpace(hist.pos)`）
+	// 在跳点帧差一个 ΔO，反向锚钉它不许回来。
+	CHECK(temporal.find("const float3 histScenePos = prevSceneToScene(hist.pos);") != std::string::npos);
+	CHECK(temporal.find("const float3 histViewDir = normalize(readSceneEyePos() - histScenePos);")
 		!= std::string::npos);
-	// 债-210：历史接收面来自 surface 图（渲染空间），进 target 前过 sceneToRtSpace；
-	// 视线方向仍从渲染空间 hist.pos 算（两件事不混）。
-	CHECK(temporal.find("sceneToRtSpace(hist.pos), hist.nrm, histViewDir,") != std::string::npos);
+	CHECK(temporal.find("sceneToRtSpace(histScenePos), hist.nrm, histViewDir,") != std::string::npos);
+	CHECK(temporal.find("normalize(readSceneEyePos() - hist.pos)") == std::string::npos);
+	CHECK(temporal.find("sceneToRtSpace(hist.pos)") == std::string::npos);
 	CHECK(temporal.find("hist.nrm, histViewDir, hist.material)") == std::string::npos);
 	CHECK(temporal.find("hist.nrm, viewDir, material)") == std::string::npos);
+	// 债-211 Jacobian 侧同一件：历史接收面先 prevSceneToScene 再 sceneToRtSpace；
+	// 旧形态 `sceneToRtSpace(hc.surface.pos)`（上一帧点吃当前 shift）不许回来。
+	CHECK(temporal.find("const float3 prevReceiverPos = prevSceneToScene(hc.surface.pos);")
+		!= std::string::npos);
+	CHECK(temporal.find("sceneToRtSpace(prevReceiverPos), hc.r.hit.point, hc.r.hit.facing);")
+		!= std::string::npos);
+	CHECK(temporal.find("sceneToRtSpace(hc.surface.pos)") == std::string::npos);
 
 	// ── 第 3 段：**同帧空间重采样**的算式必须逐字在那份文件里 ──────────────────────────────
 	// 与第 2 段同一条理由：数值判据在"静态 + 邻居半径 1"下对"少做一步"不敏感（邻居与本像素
@@ -6882,6 +6892,12 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 		!= std::string::npos);
 	CHECK(tmp.find("diLightTargetPdf(histSampleCur, P, N, V, material)") != std::string::npos);
 	CHECK(tmp.find("normalize(readSceneEyePos() - prevP)") != std::string::npos);
+	// 债-211：上一帧表面点先 prevSceneToScene 搬回本帧渲染空间（灯位/眼睛/当前 shift 都同口径）；
+	// 旧形态直接拿上一帧点当本帧点（含 DEBT 注释那次）不许回来。
+	CHECK(tmp.find("const float3 prevP = prevSceneToScene(histSurface.pos);")
+		!= std::string::npos);
+	CHECK(tmp.find("const float3 prevP = histSurface.pos;") == std::string::npos);
+	CHECK(tmp.find("sceneToRtSpace(histSurface.pos)") == std::string::npos);
 	// C2b：temporal 的 mode 2 追射线（previous TLAS），Basic/Pairwise 档 0 射线。
 	// 两枚 previous AS 各一个分支 ⟹ 两枚 RayQuery / 两次 TraceRayInline；两处都必须包在
 	// `push.biasCorrectionMode == 2u` 之下（见下面的相对次序断言）。
@@ -7686,6 +7702,39 @@ TEST_CASE("2026-11-20 灰蒙刀源树契约：unpack 交付支只交 diffuse（�
 	CHECK_MESSAGE(countAll(unpack, "[[vk::binding(4, 0)]] Texture2D<float4> g_metalrough;") == 1,
 		"metalrough 的 binding 4 号位变了");
 
+}
+
+// ── 债-211 源树契约：上一帧历史点的空间换算（prevRtgiGridShift / prevSceneToScene / 接线帧序）──
+//
+// 变异红线：
+//  - scene.slang 删 `prevRtgiGridShift` 或把 prevSceneToScene 写成 p + shiftDelta（符号反）→ 锚点红；
+//  - restir_temporal / rtgi_di_temporal 把历史点改回 sceneToRtSpace(hist.pos) → 上面的反向锚红；
+//  - ecs_impl 把 `taa.payloadPrevOrigin = taa.prevOrigin;` 挪到帧尾推进之后（或删掉）→ 下方
+//    次序锚红（taaSystem 之后 prevOrigin 已是本帧原点，fill 会又算出 0 差）；
+//  - render_list_impl 传 `taa.prevOrigin` 而不是 `taa.payloadPrevOrigin` → 下方调用锚红。
+TEST_CASE("债-211 源树契约：prevRtgiGridShift 字段 / prevSceneToScene 方向 / payload 帧序 / fill 接线") {
+	const std::string sceneSrc = stripComments(readShader("scene.slang"));
+	const std::string ecsImpl = stripComments(readRepoFile("rgl/frame/ecs_impl.cppm"));
+	const std::string listImpl = stripComments(readRepoFile("rgl/scene/render_list_impl.cppm"));
+	CHECK_MESSAGE(!sceneSrc.empty(), "读不到 scene.slang");
+	CHECK_MESSAGE(!ecsImpl.empty(), "读不到 ecs_impl.cppm");
+	CHECK_MESSAGE(!listImpl.empty(), "读不到 render_list_impl.cppm");
+	// 契约字段 + 搬运 helper：符号名与方向（p − (curShift − prevShift)，不是 +）。
+	CHECK(sceneSrc.find("float4 prevRtgiGridShift;") != std::string::npos);
+	CHECK(sceneSrc.find("float3 prevSceneToScene(float3 p)") != std::string::npos);
+	CHECK(sceneSrc.find("return p - shiftDelta;") != std::string::npos);
+	CHECK(sceneSrc.find("return p + shiftDelta;") == std::string::npos);
+	CHECK(sceneSrc.find("- readRtgiParams().prevRtgiGridShift.xyz;") != std::string::npos);
+	// 帧序：payload 捕获必须在 prevOrigin 推进**之前**（taaSystem 在 renderListSystem 之前跑）。
+	const auto captureAt = ecsImpl.find("taa.payloadPrevOrigin = taa.prevOrigin;");
+	const auto advanceAt = ecsImpl.find("taa.prevOrigin = Origin<SpacePrev>{origin.position.value};");
+	REQUIRE_MESSAGE(captureAt != std::string::npos, "taaSystem 没把上一帧原点存进 payloadPrevOrigin");
+	REQUIRE_MESSAGE(advanceAt != std::string::npos, "taaSystem 的 prevOrigin 推进不见了");
+	CHECK_MESSAGE(captureAt < advanceAt,
+		"payloadPrevOrigin 在 prevOrigin 推进之后才赋值（会存成当前帧原点 = 债-211 退化成 0 差）");
+	// fill 接线：renderListSystem 必须传 payloadPrevOrigin（不是已被推进的 taa.prevOrigin）。
+	CHECK(listImpl.find("taa.payloadPrevOrigin, rg.ctx().get<SceneEnv>().aoMode") != std::string::npos);
+	CHECK(listImpl.find("origin.position,\n\t\ttaa.prevOrigin") == std::string::npos);
 }
 
 }  // namespace RGL

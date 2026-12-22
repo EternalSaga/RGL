@@ -160,6 +160,10 @@ export class StateKit {
 		izbMaskState.depthWrite = false;
 		izbMaskState.cullMode = vk::CullModeFlagBits::eNone;
 		izbMaskState.conservative = true;
+		// 下一批收口第 3 刀：点光 EVSSM face 深度图集 pass。它与方向光阴影深度 pass 是
+		// 同一件事（depth-only、双面写、斜率偏置），值直接拷 shadowState——写成第二份
+		// 字面量就会在 slope_bias 调整时漂一半（face 图集与主阴影图偏置不一致 = 面接缝）。
+		pointEvssmFaceState = shadowState;
 	}
 
 	/**
@@ -210,6 +214,7 @@ export class StateKit {
 	RenderState highlightState{};   // Phase 10 批 10.7：高亮 pass 叠加成片（混合 + 剔背面，见 ctor 注）
 	RenderState shadowState{};      // Phase 11 批 11.2：阴影 depth-only pass（写 depthOffscreen，见 ctor 注）
 	RenderState izbMaskState{};     // 批 11.3-1d：IZB mask 光空间重放（零附件 + 保守覆盖，见 ctor 注）
+	RenderState pointEvssmFaceState{};  // 下一批收口第 3 刀：点光 EVSSM face 图集（= shadowState 拷贝，见 ctor 注）
 	bool depthClipDynamic = false;
 	bool conservativeDynamic = false;  ///< 批 11.3-1d：EDS3 保守光栅动态位能力门
 
@@ -243,6 +248,7 @@ export class StateKit {
 		{"ssr", &StateKit::ssrState},
 		{"tonemap", &StateKit::tonemapState},
 		{"izb_mask", &StateKit::izbMaskState},
+		{"point_evssm_face", &StateKit::pointEvssmFaceState},
 	}};
 	static_assert(stateNamesCoverAll(kStateSlots),
 		"StateKit::kStateSlots 与 pass_vocabulary::kAllPassStates 必须同名同数"

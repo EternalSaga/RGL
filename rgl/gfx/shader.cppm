@@ -73,12 +73,30 @@ export [[nodiscard]] std::optional<uint32_t>
 resolveComputeBinding(std::string_view shader, std::string_view bindingName);
 
 /**
+ * fragment binding **变量名** → shader 里 `[[vk::binding(N)]]` 号（构建期接口表查表）。
+ *
+ * 与 resolveComputeBinding 同形、同纪律（纯函数、不碰设备、未命中不抛），查的是 fragment 侧
+ * 产物 `rgl/generated/fragment_bindings_generated.cppm`（compute-access 管线 + `STAGE=fragment`，
+ * 与 fragment_access.json 同源同次生成）。存在的理由 = 债-185：RTAO 的 binding 号曾是
+ * `shader_registry_fullscreen.cppm` 里的手抄字面量，与 `rtao.frag.slang` 无机器对账。
+ *
+ * @param shader      shader 文件名（basename，如 "rtao.frag.slang"，见 computeShaderKey）
+ * @param bindingName shader 里的 binding 变量名（如 "normalTex" / "g_tlas"）
+ * @return 命中 = binding 号；未命中 = nullopt（**不抛**，理由同 resolveComputeBinding）
+ */
+export [[nodiscard]] std::optional<uint32_t>
+resolveFragmentBinding(std::string_view shader, std::string_view bindingName);
+
+/**
  * spvPath → 接口表的 shader 键：取 basename、`.spv` 换成 `.slang`，并切掉 `rgl_shader_defined`
  * 那类**变体后缀**（见下面第二条）。
  *
  * `generated_shaders/izb_create.comp.spv` → `izb_create.comp.slang`。路径不以 `.spv` 结尾时
  * **不猜**：派生出的键查不到 ⟹ 调用方抛"shader 不在表里"并原样点名这个键（比静默兜底成
  * 别的名字可归因）。
+ *
+ * 🔴 名字里的 "compute" 来自第一个消费者（compute 接口表），规则本身与 stage 无关：fragment
+ * 接口表（resolveFragmentBinding）用的是同一条 basename + 变体后缀规则，不另写一份。
  *
  * ## 变体后缀（2026-11-20 B′）
  *
@@ -407,7 +425,7 @@ export void applyDynamicState(vk::raii::CommandBuffer& cmd, const vk::Rect2D& ar
 	// pass** 显式写 conservative 模式——RADV 上「显式 set DISABLED」并非与「从不 set」
 	// 逐位等价（污染 shadow 光栅 → CSM 影轮廓漂移），且「门开=门关」红线对这种共享
 	// 代码污染天然瞎。正确形态 = IZB mask pass 内部一次性 set + 出 pass 复原（见
-	// vkrenderer_passrec replayIzbMaskSegment）。
+	// izb_pass_bodies.cppm 的 IzbMaskBody::record）。
 	cmd.setRasterizerDiscardEnable(state.rasterizerDiscard);
 	cmd.setDepthBiasEnable(state.depthBiasEnable);
 	// 🔴 **形参顺序陷阱**（2026-10-18 实测）：`vkCmdSetDepthBias` 的签名是

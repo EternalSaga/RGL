@@ -146,25 +146,28 @@ std::expected<void, Error> validateAttachmentHistory(const RgAttachmentDesc& att
 }
 
 /**
- * ① `resident` 按 kind 校验（P3a2c1）：只有 buffer / accelerationStructure 能声明"图外生产、
- * 图内只读"——它们是项目里仅有的两类**资源不由图申请**的附件（buffer 归归属模块、AS 归
- * RtAssembly），图内本来就没有合法写者。image 档的"上一帧内容"另有 history/reserved 两档
- * 表达（各自有布局/分配语义），拿 resident 去豁免 image 的读前置 = 把"图外生产"这句话
- * 说给一张图属 RT 听，而它其实由执行器按名 ensure。
+ * ① `resident` 按 kind 校验（P3a2c1）：只有 buffer / accelerationStructure / externalImage
+ * 能声明"图外生产、图内只读"——它们是项目里仅有的几类**资源不由图申请**的附件（buffer 归归属
+ * 模块、AS 归 RtAssembly、externalImage 归模块且布局也归它），图内本来就没有合法写者能推进
+ * everWritten。其余 image 档的"上一帧内容"另有 history/reserved 两档表达（各自有布局/分配
+ * 语义），拿 resident 去豁免它们的读前置 = 把"图外生产"这句话说给一张图属 RT 听，而它其实由
+ * 执行器按名 ensure。
  *
  * 名字注册（buffer / AS 各自的注册表）不在这里查：那是 `validateAttachmentBufferName` /
  * `validateAttachmentAccelerationStructureName` 的职责，对 resident 与普通附件一视同仁——
  * resident 不是"跳过注册"的通行证。
- * @return 失败带定位 Error（消息点名合法两档与 image 该用的字段）
+ * @return 失败带定位 Error（消息点名合法三档与 image 该用的字段）
  */
 std::expected<void, Error> validateAttachmentResident(const RgAttachmentDesc& att) {
 	if (!att.resident)
 		return {};
 	if (att.kind != RgAttachmentKind::buffer
-		&& att.kind != RgAttachmentKind::accelerationStructure)
+		&& att.kind != RgAttachmentKind::accelerationStructure
+		&& att.kind != RgAttachmentKind::externalImage)
 		return std::unexpected(rgError(fmt::format(
-			"render_graph: resident=true requires kind=buffer or accelerationStructure, but "
-			"attachment '{}' is {} (images express cross-frame content with history/reserved)",
+			"render_graph: resident=true requires kind=buffer, accelerationStructure or "
+			"externalImage, but attachment '{}' is {} (graph-owned images express cross-frame "
+			"content with history/reserved)",
 			att.name, kindName(att.kind))));
 	return {};
 }
@@ -320,8 +323,12 @@ std::expected<RgAttachmentSlot, Error> validatePassRef(const RgPassDesc& pass,
 	// usage 与 kind 匹配：**写**角色上 depth 附件（主深度图或图属深度 RT）只能 depthWrite、
 	// 非深度附件不能 depthWrite；**读**角色（sampleRead）不受此约束——depth 作被采样源是
 	// 合法形态（Phase 11 批 11.4：ao pass 采深度；批 11.2：阴影图亦由光照 pass 采）。
+	// externalImage 是唯一例外：模块自有持久图可以被 graphics 节点体以 depthWrite **声明**
+	// 产出（下一批收口第 3 刀，点光 EVSSM face 图集）；图对它仍零产物（布局归模块），
+	// 引用档的细判在 validateStorageUsageMatch。
 	// 非 depth 附件读 sampleRead 仍由 precheckFullscreenPass / precheckBlitPass 各自限定。
-	if (a.usage == RgUsage::depthWrite && !isDepthKind(compiled.kind))
+	if (a.usage == RgUsage::depthWrite && !isDepthKind(compiled.kind)
+	    && compiled.kind != RgAttachmentKind::externalImage)
 		return std::unexpected(rgError(fmt::format(
 			"render_graph: pass '{}' depthWrites non-depth attachment '{}'", pass.name,
 			a.attachment)));
@@ -368,7 +375,10 @@ void planBarrier(const RgPassAttachment& a, RgAttachmentSlot slot,
 	// 本早退就得去改 `usageInfo` 的类型，那会撞遍全仓。判据 =
 	// tests/test_attachment_buffer.cppm「buffer 档不进 barrier 计划」那条（阳性锚点：同图里
 	// 必须同时有一个 image 附件产生 barrier，否则"零 barrier"会因为图本身非法而恒真）。
-	if (!target.layout)
+	// externalImage 是第二条早退：它的 usage 有布局（storageImage* = eGeneral），但那张图的
+	// 真实布局归模块且恒定，图的追踪表从未见过它 ⟹ 发 barrier = 拿编出来的 oldLayout 转一张
+	// 不是自己的图。判据 = tests/test_attachment_external_image.cppm（同款阳性锚点）。
+	if (!target.layout || !graphPlansImageLayout(compiled.kind))
 		return;
 	const bool sameLayoutRead = state.lastUse && isReadUsage(*state.lastUse)
 		&& isReadUsage(a.usage) && usageInfo(*state.lastUse).layout == target.layout;
@@ -412,7 +422,10 @@ void planBeginRenderingEntry(const RgPassDesc& pass, const RgPassAttachment& a,
 	// plan-only 护栏的另一半）。注意**游标照常推进**——调用方 planPassUses 之后统一 advanceCursors,
 	// storageWrite 计为写、storageRead 计为读，所以"读前置"与"store 完整性"两条校验对 buffer
 	// 依然生效。图对 buffer 的全部产物就是这两条校验，一行命令都不产。
-	if (!target.layout)
+	// externalImage 同理：图不为它产任何渲染条目。它的 depthWrite 只是 graphics 节点体的
+	// **声明性产出边**（下一批收口第 3 刀，点光 EVSSM face；引用档由 validateUsageKindMatch
+	// 逐条判），条目照样不产。
+	if (!target.layout || !graphPlansImageLayout(compiled.kind))
 		return;
 	if (isWriteUsage(a.usage)) {
 		RgAttachmentPlan ap{};

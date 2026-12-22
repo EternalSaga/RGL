@@ -4,6 +4,7 @@ module procedural_model:impl;
 
 import procedural_model;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import rlstd;
+import uv_handedness;        // UV Jacobian 手性符号的唯一实现（债-163：本文件曾有一份 float 副本）
 import procedural_geometry;   // ProceduralMesh（输入形态）
 import gltf_loader;           // GltfModel / GltfPrimitive / BoundingSphere / frisvadTangent
 import model_types_generated; // ModelVertex
@@ -64,39 +65,6 @@ bool isConvertible(const ProceduralMesh& mesh) {
 }
 
 /**
- * 逐三角形 UV Jacobian 手性 w（`tangent.w`）。
- *
- * 🔴 **公式权威 = `gltf_loader_impl.cppm::uvTriangleHandedness`（逐字符照抄语义）**：
- * `s1 = uv[i1] − uv[i0]`、`s2 = uv[i2] − uv[i0]`（逐分量 float 减）；
- * `det = s1x·s2y − s2x·s1y`；**`det < 0 → −1`，否则 `+1`**——含 `det == 0` 与 NaN 走 `+1`
- * 的现行语义（NaN 的比较恒假 ⟹ 落 `+1` 分支；写成 `!(det >= 0)` 形态就把它翻成 `−1` 了）。
- * 整三角形三个顶点同值（loader `fillTangents` 同口径）。
- *
- * ⚠ **本仓现在有三份同式副本**（loader 的 static 版、`meshlet_hand_impl.cppm` 的 int8 版、
- * 本文件）。`meshlet_hand` 的文件头已把"不 import loader 那个 static 函数"的理由写清（它住在
- * `gltf_loader:impl`、也不该被 import），并靠"同式 + 单测在随机 UV 三元组上对拍**公式**"担保
- * 一致；本模块照它的形态做。**更好的做法是把公式抽到一处三方共用**（新建一个只放这一条式的
- * 叶子模块，三份调用点都改成 import 它）——本刀没做，因为那要同时改 loader 与 meshlet_hand
- * 两条已交付线，风险与本刀收益不成比例。三份副本的漂移由各自的单测拦：本文件的判据 =
- * tests/test_procedural_model.cppm 的「手性判据自己的锚点」+「随机 UV 三元组对拍」两条。
- *
- * @param mesh 源网格（前置：已过 `isConvertible`）
- * @param t 三角形下标（三角形 = 索引数组的 `[3t, 3t+3)`）
- * @return det < 0 → -1.0f，否则 +1.0f
- */
-float uvTriangleHandedness(const ProceduralMesh& mesh, size_t t) {
-	const uint32_t i0 = mesh.indices[t * kIndicesPerTriangle];
-	const uint32_t i1 = mesh.indices[t * kIndicesPerTriangle + 1u];
-	const uint32_t i2 = mesh.indices[t * kIndicesPerTriangle + 2u];
-	const size_t b0 = static_cast<size_t>(i0) * kVec2Floats;
-	const size_t b1 = static_cast<size_t>(i1) * kVec2Floats;
-	const size_t b2 = static_cast<size_t>(i2) * kVec2Floats;
-	const float s1x = mesh.uvs[b1] - mesh.uvs[b0], s1y = mesh.uvs[b1 + 1u] - mesh.uvs[b0 + 1u];
-	const float s2x = mesh.uvs[b2] - mesh.uvs[b0], s2y = mesh.uvs[b2 + 1u] - mesh.uvs[b0 + 1u];
-	return (s1x * s2y - s2x * s1y) < 0.0f ? -1.0f : 1.0f;
-}
-
-/**
  * 保守包围球：球心 = 顶点盒中心，半径 = 到最远顶点的距离（**宁可大不可小**）。
  *
  * 与 `gltf_loader_impl.cppm::enclosingSphere` 同为保守界，但**球心不同**：那边取点集质心，
@@ -139,7 +107,16 @@ GltfModel makeProceduralModel(const ProceduralMesh& mesh) {
 	// 不报错——判据 ③④（tests/test_procedural_model.cppm）就是专门为此而写的。
 	prim.vertices.resize(triCount * kIndicesPerTriangle);
 	for (size_t t = 0; t < triCount; ++t) {
-		const float w = uvTriangleHandedness(mesh, t);  // 整三角形同值（loader fillTangents 同口径）
+		// 整三角形同值（loader fillTangents 同口径）；只做「按索引取三顶点 UV」这一步寻址，
+		// 符号判定消费 uv_handedness 的唯一实现，本文件不重写公式。
+		const uint32_t i0 = mesh.indices[t * kIndicesPerTriangle];
+		const uint32_t i1 = mesh.indices[t * kIndicesPerTriangle + 1u];
+		const uint32_t i2 = mesh.indices[t * kIndicesPerTriangle + 2u];
+		const size_t b0 = static_cast<size_t>(i0) * kVec2Floats;
+		const size_t b1 = static_cast<size_t>(i1) * kVec2Floats;
+		const size_t b2 = static_cast<size_t>(i2) * kVec2Floats;
+		const float w = static_cast<float>(uvTriangleHandedness(mesh.uvs[b0], mesh.uvs[b0 + 1u],
+			mesh.uvs[b1], mesh.uvs[b1 + 1u], mesh.uvs[b2], mesh.uvs[b2 + 1u]));
 		for (size_t k = 0; k < kIndicesPerTriangle; ++k) {
 			const uint32_t src = mesh.indices[t * kIndicesPerTriangle + k];
 			const size_t out = t * kIndicesPerTriangle + k;

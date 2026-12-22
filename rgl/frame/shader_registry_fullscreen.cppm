@@ -123,20 +123,32 @@ namespace RGL {
 		b.hasSceneData = true;
 		const uint32_t samplerHeapOffset =
 			samplerSlot * res.getSamplerHeap().getDescriptorSize();
-		b.extra = {
-			// 深度图（eDepth aspect，与 SSAO 同一枚采样槽）
-			{.binding = 4, .sampler = false, .heapSlot = depthSlot},
-			{.binding = 5, .sampler = true, .samplerHeapOffset = samplerHeapOffset},
+		// 号 = `fragment_bindings_generated` 按**binding 变量名**查（债-185）。
+		// 🔴 手抄号为什么必须消失：shader 改 `[[vk::binding(N)]]` 而 C++ 不动时，没有编译错、
+		// 没有反射校验，只有启动期 `VUID-VkShaderCreateInfoEXT-flags-11292` 才炸（响亮但晚）。
+		// 现在号从构建期反射产物来：shader 改号 = 表跟着变（SHA1 守卫逼 just reflect）；
+		// 名字打错/删了 = 本函数构造期抛并点名 shader + 错名（不是启动期 VUID）。
+		const std::string shaderKey = computeShaderKey(spec->fragSpv);
+		const auto fragmentBinding = [&](std::string_view name) -> uint32_t {
+			if (const auto binding = resolveFragmentBinding(shaderKey, name))
+				return *binding;
+			throw std::runtime_error(fmt::format(
+				"addRtaoEntry: shader '{}' 的接口表里没有 binding 名 '{}'"
+				"（fragment_bindings_generated 由 just reflect 生成，名单见 cmake/RglReflection.cmake）",
+				shaderKey, name));
 		};
-		// 🔴 号 = `shaders/rtao.frag.slang` 的「绑定面」段（6 = gbuffer_normal / 7 = TLAS）。
-		// 两侧号不一致的后果**不是静默读错堆槽**（那是 compute 侧才有的形态，所以那边上了
-		// 构建期接口表）：本路径的 mapping 由 `bakeBindingMappings` 按 **SPV 真声明的集合**
-		// 过滤（批 M），C++ 写 6 而 shader 声明 7 ⟹ 6 被裁掉、7 声明了却没有 mapping
-		// ⟹ 启动期 `VUID-VkShaderCreateInfoEXT-flags-11292` 当场炸（响亮）。
 		// 描述符类型也不在 C++ 侧表态：堆槽里躺着什么就是什么（TLAS 那枚由烘焙用
 		// `eAccelerationStructureKHR` + pAddressRange 写入，见 rtgi_bake_gpu::writeBakeDesc）。
-		b.extra.push_back({.binding = 6, .sampler = false, .heapSlot = normalSlot});
-		b.extra.push_back({.binding = 7, .sampler = false, .heapSlot = tlasSlot});
+		b.extra = {
+			// 深度图（eDepth aspect，与 SSAO 同一枚采样槽）
+			{.binding = fragmentBinding("depthTex"), .sampler = false, .heapSlot = depthSlot},
+			{.binding = fragmentBinding("pointSampler"), .sampler = true,
+				.samplerHeapOffset = samplerHeapOffset},
+		};
+		b.extra.push_back(
+			{.binding = fragmentBinding("normalTex"), .sampler = false, .heapSlot = normalSlot});
+		b.extra.push_back(
+			{.binding = fragmentBinding("g_tlas"), .sampler = false, .heapSlot = tlasSlot});
 		auto entry = PipelineEntry{.name = "rtao",
 			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
 				"rtao"),
@@ -197,7 +209,8 @@ namespace RGL {
 		// 两份 binding 会漂，而漂移不报错（并集 + 裁剪 = 只有一份代码）。
 		// 两侧号不一致的后果**不是静默读错堆槽**：C++ 写 4 而 shader 声明 5 ⟹ 4 被裁掉、
 		// 5 声明了却没有 mapping ⟹ 启动期 `VUID-VkShaderCreateInfoEXT-flags-11292` 当场炸（响亮）。
-		// 逐字同 addRtaoEntry 那段（先例出处）。
+		// 本条目仍是手抄号（rtao 那条已改吃构建期接口表，债-185；本函数要两份 SPV 的并集，
+		// 纳入同一产物是另一刀）。
 		b.extra = {
 			{.binding = 4, .sampler = false, .heapSlot = depthSlot},
 			{.binding = 5, .sampler = true, .samplerHeapOffset = samplerHeapOffset},

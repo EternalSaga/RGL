@@ -5,6 +5,7 @@ module shader:impl;
 import shader;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import rlstd;
 import compute_bindings_generated;  // B2-1″：compute binding 名 → 号 接口表（构建期反射产物，rlbase）
+import fragment_bindings_generated;  // 债-185：fragment binding 名 → 号 接口表（同一管线的 STAGE=fragment 产物）
 import compute_access_log;  // B2-2：RgComputeBindingDecl / ComputeAccessLog（rlbase，纯值）
 import offgraph_sync;      // B2-2：checkComputeHazard / syncEdgeDesc（同层 rlgfx；工厂是唯一
                              // 同时知道 (shader, param → 槽) 全事实的地方，所以挂点在这）
@@ -369,15 +370,31 @@ std::string legalComputeBindingNames(std::string_view shader) {
 	return joinNames(names);
 }
 
+/**
+ * 名字 → 号 的查表本体（compute / fragment 两张接口表共用；表项结构由同一份生成模板保证同形）。
+ * 抽出来而不是各抄一遍循环：两张表的失效形态相同（名字打错 = 静默 0 命中），复制一份 =
+ * 将来只改一侧。
+ */
+template <typename Binding>
+std::optional<uint32_t> bindingNumberByName(std::span<const Binding> table, std::string_view name) {
+	for (const auto& b : table)
+		if (b.name == name)
+			return b.binding;
+	return std::nullopt;
+}
+
 }  // namespace
 
 /** resolveComputeBinding 定义（契约见接口注释）。查的是构建期接口表，无设备、无反射。 */
 std::optional<uint32_t>
 resolveComputeBinding(std::string_view shader, std::string_view bindingName) {
-	for (const auto& b : computeBindings(shader))
-		if (b.name == bindingName)
-			return b.binding;
-	return std::nullopt;
+	return bindingNumberByName(computeBindings(shader), bindingName);
+}
+
+/** resolveFragmentBinding 定义（契约见接口注释）。同一份生成模板的 fragment 族，同一查表本体。 */
+std::optional<uint32_t>
+resolveFragmentBinding(std::string_view shader, std::string_view bindingName) {
+	return bindingNumberByName(fragmentBindings(shader), bindingName);
 }
 
 /** computeShaderKey 定义（契约与变体后缀规则见接口注释）。不引 <filesystem>：只要 basename，两个斜杠字符够了。 */

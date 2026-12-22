@@ -806,7 +806,10 @@ constexpr std::array<std::string_view, 11> kExpectFullscreen{"light", "ao", "rta
     // 2026-11-06 加 rtao（AO 双通道重构：与 "ao" **互斥**的另一条完整通道，同一时刻只有一条在图上）；
     // 2026-11-07 加 contact_shadow（债-178 接触阴影：与两条 AO 通道**不互斥**，施加点 = 直接光）；
     // 2026-11-21 加 point_shadow（前向点光硬阴影：只乘点光分支，与接触阴影/两条 AO 各管一项）
-constexpr std::array<std::string_view, 1> kExpectInternal{"izb_mask"};
+// 下一批收口第 2 刀：izb_mask 从 internal 档迁到 graphicsPass 档（它进图了）⟹ internal
+// 当前零条目。名单仍显式写出来：它是"这一档现在是什么"的独立见证，不是从实现反推的空表。
+constexpr std::array<std::string_view, 0> kExpectInternal{};
+constexpr std::array<std::string_view, 2> kExpectGraphics{"izb_mask", "point_evssm_face"};
 
 /** name 数组 → 集合（比较用；kAllPassStates 走 scope 过滤后也汇成它）。 */
 std::set<std::string_view> toSet(std::span<const std::string_view> names) {
@@ -822,7 +825,16 @@ std::set<std::string_view> namesInInternal() {
     return out;
 }
 
-TEST_CASE("kAllPassStates = 十八名、无重复、每名恰属一档") {
+/** graphicsPass 档名字集合（与 namesInInternal 同一条"第二条路径"口径）。 */
+std::set<std::string_view> namesInGraphics() {
+    std::set<std::string_view> out;
+    for (const auto& e : kAllPassStates)
+        if (e.scope == RgStateScope::graphicsPass)
+            out.insert(e.name);
+    return out;
+}
+
+TEST_CASE("kAllPassStates = 十九名、无重复、每名恰属一档") {
     // 计数写死 = 「加一个状态」必须是显式决定（本项目的口径漂移正是从多一个名字
     // 而四处口径没人改开始的：izb_mask 落地时单测/Lua 头注释/AGENTS 三处都没跟）。
     // "skybox" 一条已随 forward 绘制机制删除（2026-10-18 刀②.2），15 → 14；
@@ -830,7 +842,8 @@ TEST_CASE("kAllPassStates = 十八名、无重复、每名恰属一档") {
     // 2026-11-07 债-178 加 "contact_shadow"（施加点 = 直接光，与两条 AO 通道不互斥），15 → 16；
     // 2026-11-21 加 "point_shadow"（前向点光硬阴影，只乘点光分支），16 → 17。
     // 2026-11-23 D 批加 "velocity_skinned"（蒙皮速度 prepass，drawMesh 档），17 → 18。
-    REQUIRE(kAllPassStates.size() == 18);
+    // 下一批收口第 3 刀加 "point_evssm_face"（点光 EVSSM face 图集 graphics 档），18 → 19。
+    REQUIRE(kAllPassStates.size() == 19);
     // 无重复 + 每名都能被自己那一档承认（档判据与表自洽）。
     for (const auto& e : kAllPassStates) {
         INFO("state = " << e.name);
@@ -840,7 +853,7 @@ TEST_CASE("kAllPassStates = 十八名、无重复、每名恰属一档") {
                 ++hits;
         CHECK(hits == 1);
         const bool inSomeScope = isMeshPassState(e.name) || isFullscreenPassState(e.name)
-            || e.scope == RgStateScope::internal;
+            || isGraphicsPassState(e.name) || e.scope == RgStateScope::internal;
         CHECK(inSomeScope);
     }
 }
@@ -858,32 +871,47 @@ TEST_CASE("kMeshPassStates 恰含六个（两主段 + picking / highlight / shad
     CHECK(toSet(kMeshPassStates) == toSet(kExpectMesh));
 }
 
-TEST_CASE("两档 state 词表互斥、并起来 = 全表减 internal（**防扁平化红线**）") {
+TEST_CASE("kGraphicsPassStates 恰含 izb_mask / point_evssm_face 两个（派生自 graphicsPass 档）") {
+    REQUIRE(kGraphicsPassStates.size() == 2);
+    CHECK(toSet(kGraphicsPassStates) == toSet(kExpectGraphics));
+}
+
+TEST_CASE("三档 state 词表互斥、并起来 = 全表减 internal（**防扁平化红线**）") {
     // 为什么单独一条：执行器按 pass.kind 分档校验 state。若有人为了"少写代码"把两档
     // 并成一张 kAllPassStates 直接判，`kind=drawLight, state="opaque"` 就会通过校验，
     // 而 drawLight 分支随后按 state 名去 registry 取预建全屏条目 → 深处崩溃或静默不画。
     // 本条把"两档必须是真分区"钉成断言：交集空 + 并集恰好是全表减 internal。
     const auto mesh = toSet(kMeshPassStates);
     const auto full = toSet(kFullscreenPassStates);
+    const auto gfx = toSet(kGraphicsPassStates);
     for (const auto& n : mesh) {
         INFO("同时出现在两档的名字 = " << n);
         CHECK(full.count(n) == 0);  // 非空 = 档已塌成一张
+        CHECK(gfx.count(n) == 0);
     }
-    std::set<std::string_view> unionMeshFull(mesh.begin(), mesh.end());
-    unionMeshFull.insert(full.begin(), full.end());
+    for (const auto& n : full) {
+        INFO("同时出现在两档的名字 = " << n);
+        CHECK(gfx.count(n) == 0);
+    }
+    std::set<std::string_view> unionAll(mesh.begin(), mesh.end());
+    unionAll.insert(full.begin(), full.end());
+    unionAll.insert(gfx.begin(), gfx.end());
     std::set<std::string_view> expectUnion(kExpectMesh.begin(), kExpectMesh.end());
     expectUnion.insert(kExpectFullscreen.begin(), kExpectFullscreen.end());
-    CHECK(unionMeshFull == expectUnion);  // 两档并集必须正好是"能上图的全部名"（= 全表减 internal）
-    CHECK(unionMeshFull.size() + kExpectInternal.size() == kAllPassStates.size());
+    expectUnion.insert(kExpectGraphics.begin(), kExpectGraphics.end());
+    CHECK(unionAll == expectUnion);  // 并集必须正好是"能上图的全部名"（= 全表减 internal）
+    CHECK(unionAll.size() + kExpectInternal.size() == kAllPassStates.size());
 }
 
-TEST_CASE("izb_mask 属 internal 档：两档图校验都不认（反向用例）") {
-    // 反向用例（不触发的分支也要有"不该触发"的用据）：izb_mask 由执行器硬编码录制
-    // 路径直接 stateFor，不是一张图上的 pass。若有人把它塞进 meshPass 档，这里红；
-    // 后果是"图里可以写 state=izb_mask"——而没有任何执行器路径会去录它（静默少一块）。
+TEST_CASE("izb_mask 属 graphicsPass 档：mesh/fullscreen 两档不认它（反向用例）") {
+    // 下一批收口第 2 刀：izb_mask 现在是图内 graphics pass 的 state。它仍不是
+    // drawMesh/drawLight 的 state（若有人把它塞进那两档，这里红：那会让按全屏条目查表
+    // 的分支拿到一张没有预建条目的图 = 深处崩溃或静默不画）。
     CHECK(isKnownStateName("izb_mask"));  // StateKit 侧承认（stateFor 能解析）
+    CHECK(isGraphicsPassState("izb_mask"));
     CHECK_FALSE(isMeshPassState("izb_mask"));
     CHECK_FALSE(isFullscreenPassState("izb_mask"));
+    CHECK(namesInGraphics() == toSet(kExpectGraphics));
     CHECK(namesInInternal() == toSet(kExpectInternal));
 }
 
@@ -2317,19 +2345,51 @@ TEST_CASE("point_shadows.rt plan 落图的形状（golden）：RGBA8 附件 + po
 	CHECK(graphShape(d) == shapeBefore);
 }
 
-TEST_CASE("point_shadows 新三档 plan 与 rt 同形（golden）：形状逐位相同 + 可编译 + 幂等") {
-	// I2 Phase 1c：rt_ssp / evssm / hybrid 复用同一条 point_shadow pass（EVSSM 附件在 Phase 3）。
-	// 判据 = 与旧 rt 落出来的整图形状指纹逐位相同，而不是各写一份期望形状。
-	// 变异红线：某档 plan 漏一条输入 / 附件规格不同 → graphShape 不等；错档不幂等 → 第二次红。
+TEST_CASE("point_shadows 新三档 plan：rt_ssp 与 rt 同形；evssm/hybrid 多两枚图节点 + 可编译 + 幂等") {
+	// I2 Phase 1c：rt_ssp 复用同一条 point_shadow pass（图形态 = rt）。
+	// 下一批收口第 3 刀：evssm/hybrid 在 point_shadow 之前另落 face（graphics）与矩链（compute）
+	// 两枚模块自有图节点 + point_shadow 补矩图读边。判据 = 形状（名字/顺序/边），不是"跑过了"。
 	RgGraphDesc rt = deferredRenderGraphDesc();
 	REQUIRE_FALSE(applyPlanned(rt, "point_shadows.rt").refused());
-	for (const char* id : {"point_shadows.rt_ssp", "point_shadows.evssm", "point_shadows.hybrid"}) {
+	{
 		auto d = deferredRenderGraphDesc();
-		REQUIRE_FALSE(applyPlanned(d, id).refused());
-		CHECK_MESSAGE(graphShape(d) == graphShape(rt), id);
+		REQUIRE_FALSE(applyPlanned(d, "point_shadows.rt_ssp").refused());
+		CHECK_MESSAGE(graphShape(d) == graphShape(rt), "rt_ssp 图形态应与 rt 逐位相同");
 		const auto g = compileRenderGraph(d);
 		INFO(errOf(g));
 		REQUIRE(g.has_value());
+	}
+	for (const char* id : {"point_shadows.evssm", "point_shadows.hybrid"}) {
+		auto d = deferredRenderGraphDesc();
+		const size_t basePasses = d.passes.size();
+		const size_t baseAttachments = d.attachments.size();
+		REQUIRE_FALSE(applyPlanned(d, id).refused());
+		// 附件：point_shadow 自身先落，两枚 externalImage 随后（都是表末追加）。
+		REQUIRE(d.attachments.size() == baseAttachments + 3);
+		CHECK(d.attachments[baseAttachments].name == "point_shadow");
+		CHECK(d.attachments[baseAttachments + 1].kind == RgAttachmentKind::externalImage);
+		CHECK(d.attachments[baseAttachments + 2].kind == RgAttachmentKind::externalImage);
+		// pass：两枚新节点，顺序 face → moments → point_shadow（都在 light 之前）。
+		REQUIRE(d.passes.size() == basePasses + 2 + 1);  // + point_shadow 本身
+		const size_t pointIdx = passIndexOf(d, "point_shadow");
+		REQUIRE(pointIdx != d.passes.size());
+		REQUIRE(pointIdx >= 2);
+		CHECK(d.passes[pointIdx - 2].name == "point_evssm_face");
+		CHECK(d.passes[pointIdx - 2].kind == RgPassKind::graphics);
+		CHECK(d.passes[pointIdx - 1].name == "point_evssm_moments");
+		CHECK(d.passes[pointIdx - 1].kind == RgPassKind::compute);
+		// 边：矩链读深度图集，point_shadow 读矩图。
+		const auto hasIn = [](const RgPassDesc& p, std::string_view name) {
+			return std::ranges::any_of(p.inputs, [&](const RgPassAttachment& in) {
+				return in.attachment == name;
+			});
+		};
+		CHECK(hasIn(d.passes[pointIdx - 1], "point_evssm_depth"));
+		CHECK(hasIn(d.passes[pointIdx], "point_evssm_moments"));
+		const auto g = compileRenderGraph(d);
+		INFO(errOf(g));
+		REQUIRE(g.has_value());
+		// 幂等：第二次落图 = 成功且图不变。
 		const auto shapeBefore = graphShape(d);
 		CHECK_FALSE(applyPlanned(d, id).refused());
 		CHECK(graphShape(d) == shapeBefore);

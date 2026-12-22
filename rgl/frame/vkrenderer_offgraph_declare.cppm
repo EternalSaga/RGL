@@ -6,12 +6,13 @@ export module vk_renderer:offgraph_declare;
  * vk_renderer:offgraph_declare —— **图外工作的申报面与帧末对账**（批次 B1 的 Renderer 侧胶水）
  *
  * ## 这条缝按什么切（不是"offgraph 满了找一块搬"）
- * `vk_renderer:offgraph` = 各**图外客户**（IZB / EVSSM / FSR / 逐簇剔除 / TLAS 逐帧 refit）的
+ * `vk_renderer:offgraph` = 各**图外客户**（FSR / 点光 EVSSM / TLAS 逐帧 refit 等）的
  * 录制编舞：它的失效形态是**画面错**（少一条 dispatch、barrier 挡错 mask）。本分区 = 那套
- * **护栏机制**在 Renderer 侧的胶水：门位规则（S4b-3b 起引擎-owned 申报项归零，目录四项）、
- * 帧末两条对账（覆盖 = 工作项有没有在挂点录 / 发射 = barrier 有没有发够）。特性-owned 四项
- * （izb_mask / evssm_moments / fsr_upscale 于 S4a，rtgi_tlas_refit 于 S4b-1）的申报已归位到
- * `render_graph_features` 目录；五个申报名常量统一住 `offgraph_contract`。
+ * **护栏机制**在 Renderer 侧的胶水：门位规则（S4b-3b 起引擎-owned 申报项归零，目录三项）、
+ * 帧末两条对账（覆盖 = 工作项有没有在挂点录 / 发射 = barrier 有没有发够）。特性-owned 三项
+ * （izb_mask / fsr_upscale 于 S4a，rtgi_tlas_refit 于 S4b-1）的申报已归位到
+ * `render_graph_features` 目录；五个申报名常量统一住 `offgraph_contract`（其中
+ * meshlet_cull / evssm_moments 已退役为历史名）。
  * 它的失效形态是**判据静默失效而画面全对**
  * ——「在册却没有门位规则」那一行 error 就是为这一格准备的。两类东西对账方式不同、修复位置
  * 不同，混在一个文件里时"加一个图外客户"要同时改两件事，最容易漏的恰好是后者。
@@ -33,11 +34,12 @@ import rllogger;
 import vkerror;           // Error::describe（违规出声的载体）
 import frame_draw_list;   // segmentSpan（izb mask 段是否真的录了 = 门位重算的输入）
 import scene_context;     // shadowDrawSource（段名单一来源）
-import render_graph;      // RgPassKind（申报锚点）
-import pass_vocabulary;   // kDeferredLightState / kTonemapState（锚点的状态名，不用字面量）
+import render_graph;      // RgPassKind（申报锚点）+ graphHasPassState（帧末 EVSSM 同步门）
+import pass_vocabulary;   // kEvssmMomentsState（帧末同步门的图事实判据）
 import offgraph_contract; // RgOffGraphWorkDecl / RgOffGraphAnchor（申报表的条目与锚点类型）
 import offgraph_sync;     // RgSyncGate / kSyncGateCount / 发射账对账 / 图外写账本
-import point_evssm_shadow;  // pointEvssm 门位要问对象的 hasSelectedLights（完整类型）
+import point_evssm_shadow;  // pointEvssm 门位的选灯判据（pointShadowHasSelectedLights）
+import shadow_config;    // pointEvssm 门位的灯预算（PointShadowPolicy::evssmMaxLights）
 import render_graph_assembly;  // offGraphWriteCoverages / findOffGraphWriteCoverage（写账本）
 
 namespace RGL {
@@ -56,11 +58,12 @@ export void reportOffGraphViolation(const Error& err) {
 std::vector<RgOffGraphWorkDecl> Renderer::offGraphWorkDecls(
 	const std::vector<RgOffGraphWorkDecl>& featureWork) {
 	// 顺序 = 帧末门位数组的顺序（offGraphEndFrame），项数 = kOffGraphWorkCount（构造期核对）。
-	// S4b-3b：meshlet_cull 已纳图（图首 bodyOwned compute pass），引擎-owned 申报归零——
-	// 本表从此**原样**返回目录四项（izb_mask / evssm_moments / fsr_upscale / rtgi_tlas_refit）。
+	// S4b-3b：meshlet_cull 已纳图（图首 bodyOwned compute pass），引擎-owned 申报归零；
+	// 下一批收口第 1 刀把 EVSSM 矩链收进图；第 2 刀又把 IZB 收进图 ⟹ 本表从此**原样**返回
+	// 目录两项（fsr_upscale / rtgi_tlas_refit）。
 	// 锚点仍用 pass_vocabulary 的状态名常量，不用字面量：状态名一旦改名，这里跟着走，
 	// 而原先写在 C++ 里的字符串比较会静默失配（判据 = 启动期 throw，不是画面悄悄不对）。
-	// 相位/门位/覆盖机制完全不动（仍按名字求值）；kOffGraphWorkCount 5→4 与之同步。
+	// 相位/门位/覆盖机制完全不动（仍按名字求值）；kOffGraphWorkCount 4→3→2 与之同步。
 	return featureWork;
 }
 
@@ -79,10 +82,8 @@ std::optional<bool> Renderer::offGraphGateActive(
 		// S4b-1：申报归目录，门位规则仍在这里（名字同源，不写字面量）；tlasRefit 指针由
 		// 装配期 wireRtgiDynamicTlas 挂上，目录/resolver 只挡前置不满足的配置。
 		return tlasRefit != nullptr;
-	if (name == kWorkIzbMask)
-		return izbShadow != nullptr;
-	if (name == kWorkEvssmMoments)
-		return evssmShadow != nullptr;
+	// next批收口第 2 刀：kWorkIzbMask 随 IZB 纳图退役（IZB 的两个节点体在 pass 循环内，
+	// 不再有图外挂点）。它的 buffer 同步边仍由 OffGraphSync 对账，见 syncActive 的门。
 	if (name == kWorkFsrUpscale)
 		return fsr != nullptr && fsrInputs().has_value();
 	// 在册却没有规则 = 申报表加了项而门位没跟上。返回 nullopt 让调用方出声：
@@ -161,8 +162,8 @@ void checkGatedOffGraphWrites(std::span<const RgOffGraphWorkDecl> activeDecls,
 
 void Renderer::offGraphEndFrame(const FrameDrawList& list) {
 	offGraph.advanceTo(offGraph.frameEndPhase());
-	// 门位在**帧末**求值：IZB / EVSSM 是首帧 drawFrame 内懒构造（izbPreFrame / evssmPreFrame
-	// 在 pass 循环之前），帧首求值会把它们误判成「不该发生」。
+	// 门位在**帧末**求值：IZB 是首帧 drawFrame 内懒构造（izbPreFrame 在 pass 循环之前），
+	// 帧首求值会把它误判成「不该发生」。
 	// 位序 = 在册表的**在场投影**（与 OffGraphSchedule::build 的输入同一个表达式，
 	// 两处各写一份就会漂 ⟹ checkCoverage 的「同序同长」要求靠同源而不是靠自觉）。
 	std::array<bool, kOffGraphWorkCount> gate{};
@@ -185,14 +186,21 @@ void Renderer::offGraphEndFrame(const FrameDrawList& list) {
 			reportOffGraphViolation(r.error());
 	// 批次 B1b：图外**同步边**的帧末对账（实发次数 vs 应发次数）。与上面那条独立出声——
 	// 一个查「工作项有没有在挂点录」，一个查「barrier 有没有发够」，两件事的修复位置不同。
-	const bool izbOn = izbShadow != nullptr;
+	// IZB 自下一批收口第 2 刀起在图内：门 = 图里有 `izb_create` pass（节点体只在图事实成立
+	// 时登记，record 必发 buffer 边）。判据取图事实而不是「对象在不在」：运行期关掉 IZB 后
+	// 对象可能仍驻留，拿对象在场会让这条对账假阳性。
+	const bool izbOn = graphHasPassState(renderGraph.passes, RgPassKind::compute, kIzbCreateState);
 	const bool cullOn = cullDriver.gpuPassRuns();
 	const std::array<bool, kSyncGateCount> syncActive{
-		evssmShadow != nullptr,
+		// 方向光 EVSSM 矩链现在是图内 compute pass（下一批收口第 1 刀）：门 = 图里有那条
+		// pass（节点体只在那条图事实成立时登记，record 必发三条边）。判据取图事实而不是
+		// 「刚才 enter 过没有」/「对象在不在」，后者会让这条对账自证。
+		graphHasPassState(renderGraph.passes, RgPassKind::compute, kEvssmMomentsState),
 		izbOn,
 		// 门之间不独立（dump ⊂ izb、mask 段 ⊂ izb）：不带上 `izbOn`，运行中途关掉 IZB 会让
 		// 这两道门按**配置/场景**算成开、而 barrier 一条没发 ⟹ 假阳性（§7.5 第 1 条）。
-		izbOn && izbDumpDue(),
+		// dump 判据与 create 节点体同源（IzbService::dumpDue，唯一表达式）。
+		izbOn && izbService.dumpDue(),
 		// mask pass 的门 = shadow0 段非空。**重算段跨度**而不是记「刚才调过 beginMaskPass 没有」：
 		// 后者让这条断言自证（段真被跳过时它也"没调过"，两边一起消失 = 什么都测不到）。
 		izbOn && !segmentSpan(shadowDrawSource(0), list).empty(),
@@ -216,13 +224,12 @@ void Renderer::offGraphEndFrame(const FrameDrawList& list) {
 		// 真的建出动态 BLAS 才非空）。与 tlasRefit 分开判，避免"refit 开着但无蒙皮实例"时
 		// 帧末假阳性；CPU 半边失败时同帧 barrier 0 次 ⟹ 日志是根因、这条对账是症状。
 		skinnedBlas != nullptr,
-		// 点光 EVSSM 矩链的门 = 对象在场 **且挂点还在图里** **且本帧真有灯进图集**。
-		// 三个半边都是"门与输入"，不是「刚才录过没有」：只判对象在场时，没有点光的场景或
-		// 安全点重编译撤掉 point_shadow pass 之后，这条对账会每帧假阳性（门开 expected N、
-		// 实发 0）——假阳性的护栏三个月后只会被关掉。挂点判据与构造判据同源
-		//（graphHasPointShadowPass），选灯判据与 recordFrame 早退同源（hasSelectedLights）。
-		pointEvssmShadow != nullptr && graphHasPointShadowPass(renderGraph.passes)
-			&& pointEvssmShadow->hasSelectedLights(list),
+		// 点光 EVSSM 矩链的门 = **图事实**（矩链 pass 在终图里）**且本帧真有灯进图集**。
+		// 两个半边都是"门与输入"，不是「刚才录过没有」：两枚节点体只在图事实成立时登记，
+		// 选灯判据与它们的早退同源（pointShadowHasSelectedLights）。判对象在场是错的——
+		// 运行期关档/重编译撤掉矩链 pass 后对象可能仍驻留，那会让这条对账假阳性。
+		pointEvssmSyncActive(renderGraph.passes, list,
+			shadowConfig().pointShadowPolicy.evssmMaxLights),
 	};
 	if (auto r = offGraphSync.checkEmission(std::span<const bool>{syncActive}); !r)
 		reportOffGraphViolation(r.error());

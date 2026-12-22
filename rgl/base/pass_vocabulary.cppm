@@ -23,13 +23,15 @@ import rlstd;
 //
 // ## 三条红线（改动本表前先读）
 //
-// 1. **两档校验不可并成一张扁平表**：执行器按 `pass.kind` 分区校验 state——
-//    drawMesh 认 scope=meshPass、drawLight 认 scope=fullscreenPass。并集校验会让
-//    `kind=drawLight, state="opaque"` 通过图校验，而 drawLight 分支随后按 state 名
-//    去 registry 取预建全屏条目 → 放行 = 晚得多的崩溃或静默不画。
-// 2. **`internal` 档不走图**：`izb_mask` 由执行器硬编码录制路径直接
-//    `stateFor("izb_mask")`（vkrenderer_passrec），不是一张图上的 pass，故两档
-//    图校验都不认它——这是**有意排除**，不是漏登记，别顺手加进 meshPass 档。
+// 1. **各档校验不可并成一张扁平表**：执行器按 `pass.kind` 分区校验 state——
+//    drawMesh 认 scope=meshPass、drawLight 认 scope=fullscreenPass、graphics 认
+//    scope=graphicsPass。并集校验会让 `kind=drawLight, state="opaque"` 通过图校验，
+//    而 drawLight 分支随后按 state 名去 registry 取预建全屏条目 → 放行 = 晚得多的
+//    崩溃或静默不画。
+// 2. **`internal` 档 = 不走图的模块私有状态**：下一批收口第 2 刀起 `izb_mask` 已进图
+//    （kind=graphics，scope 改为 graphicsPass），本档当前**零条目**。它作为机制保留：
+//    「这个状态名被模块直接 stateFor、不是图上 pass」的结论仍需要一处数据表达，
+//    不是靠词表少一条来隐含。加回条目时两档图校验都不认它。
 // 3. **本表与实现侧必须同名同数**：StateKit 用 `stateNamesCoverAll` 做
 //    static_assert（加名字忘了实现 = 编译不过）。段名侧的"表 ↔ segmentSpan 的
 //    if 链"无法编译期绑，由 tests/test_render_graph.cppm 钉住。
@@ -44,7 +46,8 @@ namespace RGL {
 export enum class RgStateScope : uint8_t {
 	meshPass = 0,    ///< drawMesh pass 的合法 state（执行 FrameDrawList 段）
 	fullscreenPass,  ///< drawLight pass 的合法 state（固定全屏条目，state 名 = 条目名）
-	internal,        ///< 不走图：执行器硬编码录制路径直接 stateFor（红线 2）
+	internal,        ///< 不走图：模块直接 stateFor（红线 2；当前零条目）
+	graphicsPass,    ///< graphics pass 的合法 state（= GraphicsRegistry 条目名，动态状态仍走 StateKit）
 };
 
 /** pass.state 词表条目：状态名 + 归属类别。 */
@@ -54,14 +57,14 @@ export struct RgStateName {
 };
 
 /**
- * pass.state 全量状态名词表（**单一真相源**，17 条）——键集合 = StateKit::stateFor
+ * pass.state 全量状态名词表（**单一真相源**，19 条）——键集合 = StateKit::stateFor
  * 能解析的名字集合（static_assert 绑定）；按 scope 派生出图校验用的两个子集。
  *
  * 加一个状态 = 本表加一行 + StateKit 加成员与实现（漏实现编译不过）；
  * Lua 配置侧与文档不再各自抄名单（写错的启动报错会列出合法值）。
  * （"skybox" 条目已随 forward 绘制机制删除，2026-10-18 图变体收敛刀②.2。）
  */
-export inline constexpr std::array<RgStateName, 18> kAllPassStates{{
+export inline constexpr std::array<RgStateName, 19> kAllPassStates{{
 	{"opaque", RgStateScope::meshPass},
 	{"transparent", RgStateScope::meshPass},
 	{"picking", RgStateScope::meshPass},       // 批 10.5：id pass 重放 opaque 段
@@ -84,7 +87,13 @@ export inline constexpr std::array<RgStateName, 18> kAllPassStates{{
 	{"ssr_trace", RgStateScope::fullscreenPass},  // 批 15.3B：SSR march 本体（半分辨率，与 ao/taa 同形）
 	{"ssr", RgStateScope::fullscreenPass},  // 批 15.1：屏幕空间反射 pass（与 ao/taa 同形；deferred-only。15.3B 起 = apply）
 	{"tonemap", RgStateScope::fullscreenPass},
-	{"izb_mask", RgStateScope::internal},      // 批 11.3-1d：图外硬编码录制（红线 2）
+	// 下一批收口第 2 刀：IZB mask 从图外硬编码录制收进图内 graphics pass（红线 2 的
+	// `internal` 结论随之作废，别照抄旧说法）。动态状态仍由 StateKit 提供（保守光栅等）。
+	{"izb_mask", RgStateScope::graphicsPass},
+	// 下一批收口第 3 刀：点光 EVSSM 的 face 深度图集 pass（graphics 档，节点体自己开合
+	// render pass 并逐面 tile 录制）。状态值与 "shadow" 同源（depth-only、双面、斜率偏置），
+	// 由 StateKit 构造期拷贝；名字进本表是为了让执行器按 kind 校验 graphics pass 的 state。
+	{"point_evssm_face", RgStateScope::graphicsPass},
 }};
 
 // 派生工具（非导出实现细节）。两点注意：
@@ -146,6 +155,71 @@ export inline constexpr std::string_view kBloomPrefilterState = "bloom_prefilter
 export inline constexpr std::string_view kBloomBlurHState = "bloom_blur_h";
 export inline constexpr std::string_view kBloomBlurVState = "bloom_blur_v";
 export inline constexpr std::string_view kBloomApplyState = "bloom_apply";
+
+/**
+ * EVSSM 矩链的 compute state 名（下一批渲染图收口第 1 刀，= ComputeRegistry 条目名 =
+ * 图里 pass.state = planShadowEvssm 插入的 pass 名）。
+ *
+ * 同一字符串也是**图附件名**（`kEvssmMomentsAttachment`）：矩图是模块自有持久图像
+ * （`RgAttachmentKind::externalImage`），图只按名表达「compute 写它、light 采样读它」，
+ * 资源本体（RT 缓存 key）也用这同一个常量（`evssm_shadow` 的 `kEvssmMomentsName` 是它的别名）。
+ * 两处共享一枚常量而不是各写一份字面量：图不认识它的资源，拼错没有任何机器判据会红。
+ */
+export inline constexpr std::string_view kEvssmMomentsState = "evssm_moments";
+/// EVSSM 矩图在图里的附件名（= `kEvssmMomentsState`；见上条注释）。
+export inline constexpr std::string_view kEvssmMomentsAttachment = "evssm_moments";
+
+/**
+ * 点光 EVSSM 的两枚图附件名（下一批渲染图收口第 3 刀；`RgAttachmentKind::externalImage`）。
+ *
+ * 同一枚常量同时是 **RT 缓存 key**（`point_evssm_shadow` 的 `ensure` 用它）与图附件名：
+ * 图不认识这两个资源（布局、描述符、barrier 全归模块），名字一旦分家，图边指 A 而缓存里是
+ * B，没有任何机器判据会红。与 `kEvssmMomentsAttachment` 同一条纪律，不写字面量。
+ *
+ * `point_evssm_depth` = D32 立方体面深度图集（face graphics pass 写、矩链 compute 读）；
+ * `point_evssm_moments` = RGBA16F 8-mip 矩图（矩链写、point_shadow/rtgi_di_final 采）。
+ */
+export inline constexpr std::string_view kPointEvssmDepthAttachment = "point_evssm_depth";
+/** @see kPointEvssmDepthAttachment（点光矩图） */
+export inline constexpr std::string_view kPointEvssmMomentsAttachment = "point_evssm_moments";
+
+/**
+ * 点光 EVSSM 两条图内 pass 的 state 名（下一批收口第 3 刀）。
+ *
+ * `kPointEvssmFaceState` = face 深度图集的 graphics pass（`GraphicsRegistry` 条目名，
+ * 同时是 StateKit 状态名）；`kPointEvssmMomentsState` = 矩链的 compute pass
+ * （`ComputeRegistry` 条目名，与附件名同字符串，同 `kEvssmMomentsState` 的先例）。
+ */
+export inline constexpr std::string_view kPointEvssmFaceState = "point_evssm_face";
+/** @see kPointEvssmFaceState（矩链 compute pass） */
+export inline constexpr std::string_view kPointEvssmMomentsState = "point_evssm_moments";
+
+/**
+ * IZB create/prime 计算段的 state 名（下一批渲染图收口第 2 刀，= `ComputeRegistry` 条目名 =
+ * 图里 pass.state = planShadowIzb 插入的 compute pass 名）。与 `kEvssmMomentsState` 同族：
+ * 图拥有 pass 位置与 head/nodes 附件，节点体拥有 shader/push/dispatch 与模块自己的同步。
+ */
+export inline constexpr std::string_view kIzbCreateState = "izb_create";
+
+/**
+ * IZB mask graphics pass 的 state 名（下一批渲染图收口第 2 刀，= `GraphicsRegistry` 条目名 =
+ * 图里 pass.state）。它同时是 StateKit 状态名（保守光栅/无深度等动态状态），所以它住在
+ * `kAllPassStates` 的 graphicsPass 档而不是 compute 那种独立表里。
+ */
+export inline constexpr std::string_view kIzbMaskState = "izb_mask";
+
+/**
+ * IZB 三枚 buffer 附件名（下一批收口第 2 刀；与 `kMeshletCullItemsAttachment` 同一条理由：
+ * 特性目录（rlscene）、plan（rlscene）与模块注册（rlframe/rlgfx）三方都要吃这些名字，
+ * 而目录不能 import rlgfx ⟹ 名字住本叶子模块。`izb_shadow` 原样再导出给尺寸公式的消费者。
+ * `kIzbMaskAttachment` 与 `kIzbMaskState` 刻意同字符串：一个是图附件名、一个是 pass.state
+ * （注册表条目名），职责不同但拼写必须同源。
+ */
+export inline constexpr std::string_view kIzbHeadAttachment = "izb_head";
+/** @see kIzbHeadAttachment（nodes 链节点 buffer） */
+export inline constexpr std::string_view kIzbNodesAttachment = "izb_nodes";
+/** @see kIzbHeadAttachment（mask 位图 buffer） */
+export inline constexpr std::string_view kIzbMaskAttachment = "izb_mask";
 
 /**
  * AO pass 的 state 名（SSAO 通道）。与 `kDeferredLightState` / `kTonemapState` 同因升为具名常量：
@@ -231,6 +305,13 @@ export inline constexpr auto kFullscreenPassStates =
 	detail::namesInScope<RgStateScope::fullscreenPass>();
 
 /**
+ * graphics pass（自定义图形节点）的合法 state 子集（派生自 kAllPassStates，scope =
+ * graphicsPass）——执行器 validateRenderGraphForExecutor 校验 graphics pass 的 state 用本表；
+ * 同一批名字也是 `GraphicsRegistry` 的条目名（图里有 pass ⟺ 注册表里必须有节点体）。
+ */
+export inline constexpr auto kGraphicsPassStates = detail::namesInScope<RgStateScope::graphicsPass>();
+
+/**
  * 状态名是否被 StateKit 承认（全量集合，含 `internal` 档）——
  * = StateKit::stateFor 的键集合，**不是**图校验用的判据（图校验按档判）。
  * @param name pass.state 字符串
@@ -262,6 +343,18 @@ export constexpr bool isMeshPassState(std::string_view name) {
  */
 export constexpr bool isFullscreenPassState(std::string_view name) {
 	for (const auto n : kFullscreenPassStates)
+		if (n == name)
+			return true;
+	return false;
+}
+
+/**
+ * graphics pass 的 state 合法性判据（scope = graphicsPass 档成员）。
+ * @param name pass.state 字符串
+ * @return true = 可作为 graphics pass 的状态名（同时是 GraphicsRegistry 条目名）
+ */
+export constexpr bool isGraphicsPassState(std::string_view name) {
+	for (const auto n : kGraphicsPassStates)
 		if (n == name)
 			return true;
 	return false;
@@ -334,13 +427,19 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // （prefilter 读 tonemap 当前色输入写 1/4 分辨率图 → 横/纵 Gaussian → apply 上采样加回并写全分辨率
 // bloom_out）。登记理由与上面逐字相同：图里有 pass 而表里无条目 = 执行器构造期 throw 点名 state；
 // 门关时这四个名字不被任何人查（bloom 特性不进生效集 = 图里没有这些 pass）。
-export inline constexpr std::array<std::string_view, 22> kComputePassStates{{
+// `evssm_moments` = 方向光 EVSSM 矩链的图内 compute pass（下一批收口第 1 刀），登记理由同上；
+// 它只在 shadow.evssm 生效时在图里。
+// `izb_create` = IZB 的 create/prime 段（下一批收口第 2 刀；mask 是 graphics 档，不在本表）。
+// `point_evssm_moments` = 点光 EVSSM 矩链（下一批收口第 3 刀），只在 point_shadows 为
+// evssm/hybrid 时在图里；face pass 是 graphics 档（`kPointEvssmFaceState`），不在本表。
+export inline constexpr std::array<std::string_view, 25> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
 	"rtgi_di_initial", "rtgi_di_temporal",
 	"rtgi_di_spatial", "rtgi_di_final", "meshlet_cull", "water", "transmission_copy",
-	"bloom_prefilter", "bloom_blur_h", "bloom_blur_v", "bloom_apply"}};
+	"bloom_prefilter", "bloom_blur_h", "bloom_blur_v", "bloom_apply", "evssm_moments",
+	"izb_create", "point_evssm_moments"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，
@@ -381,6 +480,16 @@ static_assert(isComputePassState(kTransmissionCopyState),
 static_assert(isComputePassState(kBloomPrefilterState) && isComputePassState(kBloomBlurHState)
 		&& isComputePassState(kBloomBlurVState) && isComputePassState(kBloomApplyState),
 	"四条 bloom state 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
+static_assert(isComputePassState(kEvssmMomentsState),
+	"kEvssmMomentsState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
+static_assert(isComputePassState(kIzbCreateState),
+	"kIzbCreateState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
+static_assert(isKnownStateName(kIzbMaskState) && isGraphicsPassState(kIzbMaskState),
+	"kIzbMaskState 必须是 kAllPassStates 里的 graphicsPass 档状态名（动态状态仍走 StateKit）");
+static_assert(isComputePassState(kPointEvssmMomentsState),
+	"kPointEvssmMomentsState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
+static_assert(isKnownStateName(kPointEvssmFaceState) && isGraphicsPassState(kPointEvssmFaceState),
+	"kPointEvssmFaceState 必须是 kAllPassStates 里的 graphicsPass 档状态名（动态状态仍走 StateKit）");
 static_assert(isKnownStateName(kPointShadowState) && isFullscreenPassState(kPointShadowState),
 	"kPointShadowState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
 
