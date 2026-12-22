@@ -1,9 +1,8 @@
 // imgqa_lua_data.cpp —— 数据档读取的实现（接口与边界 → imgqa_lua_data.h）。
 //
-// 解析器 = `lua_config`（背后是 luacpp 的 `lua.embed`，配置层唯一 VM 入口）。本文件只做一件事：
-// 把 `LuaTable` 的**命名字段 + 位置项**复制成 imgqa 的 `LuaValue` 树。为什么还要这层复制：
-//   · `LuaTable` 是宿主句柄，活过一次 `State` 才安全；`LuaValue` 树是纯值，生命周期简单；
-//   · 消费方的 `find()` / `items` 顺序契约保持不变，改动面只在解析器。
+// 解析器 = `lua_config`（VM 求值 `lua.embed` + `lua.data_embed::from_embed` 落到 `lua.data`
+// 值树）。本文件只做一件事：把 `LuaTable` 的**命名字段 + 位置项**复制成 imgqa 的 `LuaValue`
+// 树——消费方的 `find()` / `items` 顺序契约保持不变，改动面只在解析器。
 //
 // 🔴 不因为 parser 变强而放宽数据面：函数 / userdata / 线程 / nil 根 / 数组洞仍然抛。
 // 「读不懂就回落缺省」是这类数据档最贵的失效，边界要留在消费方与这里两处。
@@ -83,10 +82,6 @@ LuaValue convertValue(const RGL::LuaValue& v, const std::string& file, int depth
         return out;
     case RGL::LuaType::Table:
         return convertTable(RGL::asTable(v), file, depth);
-    case RGL::LuaType::Function:
-        badData(file, "函数（数据档只允许数字 / 字符串 / 布尔 / 表）");
-    case RGL::LuaType::Other:
-        badData(file, "userdata / 线程 / 其他非数据类型");
     }
     badData(file, "未知值类型");
 }

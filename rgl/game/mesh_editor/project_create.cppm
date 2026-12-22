@@ -19,6 +19,7 @@ module;
  * - `data/cell_map.lua`：规范化自包含整图（`toLuaSource`；摆放/portal 为空）；
  * - 最小运行档（camera/runtime/diagnostics/shadow/sim/render_graph/input_editor）：
  *   只给启动与编辑器必需的最小合法内容，**不引用任何演示资产或演示脚本**。
+ * - 所有骨架档都由 `lua.data` 值树构建后经 `emit_data_source` 写出（无手拼 Lua 表文本）。
  *
  * ## 边界
  * - 不复制/移动 glb 与 sidecar：运行期模型路径是 CWD 相对（如 `models/foo.glb`），sidecar 的
@@ -34,6 +35,7 @@ export module project_create;
 
 import rlstd;
 import vkerror;
+import lua.data;
 import lua_config;
 import mesh_cell_map;
 import mesh_cell_map_io;
@@ -82,21 +84,33 @@ std::string projectBaseName(const std::string& dir) {
 	return base.empty() ? std::string{"project"} : base;
 }
 
-/** Lua 字符串字面量（转义反斜杠/引号/换行/回车/制表；路径不必再手写转义）。 */
-std::string luaQuote(std::string_view text) {
-	std::string out{"\""};
-	for (const char c : text) {
-		switch (c) {
-			case '\\': out += "\\\\"; break;
-			case '"': out += "\\\""; break;
-			case '\n': out += "\\n"; break;
-			case '\r': out += "\\r"; break;
-			case '\t': out += "\\t"; break;
-			default: out += c; break;
-		}
-	}
-	out += '"';
-	return out;
+using DataTable = lua::data::Table;
+using DataValue = lua::data::Value;
+
+/** 值树 → 规范化 Lua 数据档文本（project_create 的统一写出出口）。 */
+std::expected<std::string, Error> emitDoc(DataValue value, std::string_view fileName) {
+	auto emitted = lua::data::emit_data_source(value);
+	if (!emitted)
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("project create: 写出 {} 失败: {}", fileName, emitted.error().message)});
+	return *emitted;
+}
+
+/** 字符串数组（project_create 的最小输入动作映射等）。 */
+DataValue stringArray(std::initializer_list<std::string_view> items) {
+	DataTable table;
+	for (const std::string_view item : items)
+		table.append(DataValue::string(item));
+	return DataValue::table(std::move(table));
+}
+
+/** 位置数组 `{ x, y, z }`（camera position/target 的 0-based 三元素形态）。 */
+DataValue positionArray(double x, double y, double z) {
+	DataTable table;
+	table.append(DataValue::number(x));
+	table.append(DataValue::number(y));
+	table.append(DataValue::number(z));
+	return DataValue::table(std::move(table));
 }
 
 /** SHA1 小写化（sidecar 接受大写输入，doc provenance 只认小写）。 */
@@ -189,136 +203,141 @@ TerrainCamera cameraForTerrain(const CellMap& map) {
 }
 
 /** 生成 project.lua（单场景 main；严格键表）。 */
-std::string renderManifest(const std::string& id, const std::string& name) {
-	return fmt::format(R"lua(-- project.lua —— 由 project_create 从地形导出物生成（rgl.project.v1）
-return {{
-    format = "rgl.project.v1",
-    id = {},
-    name = {},
-    entry_scene = "main",
-    scenes = {{
-        {{ id = "main", label = "主场景", kind = "exterior" }},
-    }},
-}}
-)lua", luaQuote(id), luaQuote(name));
+std::expected<std::string, Error> renderManifest(const std::string& id, const std::string& name) {
+	DataTable scene;
+	scene.set("id", DataValue::string("main"));
+	scene.set("label", DataValue::string("主场景"));
+	scene.set("kind", DataValue::string("exterior"));
+	DataTable scenes;
+	scenes.append(DataValue::table(std::move(scene)));
+	DataTable root;
+	root.set("format", DataValue::string("rgl.project.v1"));
+	root.set("id", DataValue::string(id));
+	root.set("name", DataValue::string(name));
+	root.set("entry_scene", DataValue::string("main"));
+	root.set("scenes", DataValue::table(std::move(scenes)));
+	return emitDoc(DataValue::table(std::move(root)), "project.lua");
 }
 
 /** 生成 scenes/main.lua（只含地形 model 实体 + cell_map + 默认机位）。 */
-std::string renderSceneProfile(const TerrainSidecar& sidecar) {
+std::expected<std::string, Error> renderSceneProfile(const TerrainSidecar& sidecar) {
 	const TerrainCamera cam = cameraForTerrain(sidecar.map);
-	return fmt::format(R"lua(-- scenes/main.lua —— 项目起点：地形（编辑器不做 DCC；地形由外部导出 glb + sidecar）
-return {{
-    entities = {{
-        {{ type = "model", file = {}, position = {{ 0.0, 0.0, 0.0 }}, scale = 1.0 }},
-    }},
-    cell_map = "data/cell_map.lua",
-    spin = false,
-    camera = {{
-        mode = "trackball",
-        position = {{ {:.4f}, {:.4f}, {:.4f} }},
-        target = {{ {:.4f}, {:.4f}, {:.4f} }},
-    }},
-}}
-)lua", luaQuote(sidecar.mesh), cam.px, cam.py, cam.pz, cam.tx, cam.ty, cam.tz);
+	DataTable entity;
+	entity.set("type", DataValue::string("model"));
+	entity.set("file", DataValue::string(sidecar.mesh));
+	entity.set("position", positionArray(0.0, 0.0, 0.0));
+	entity.set("scale", DataValue::number(1.0));
+	DataTable entities;
+	entities.append(DataValue::table(std::move(entity)));
+	DataTable camera;
+	camera.set("mode", DataValue::string("trackball"));
+	camera.set("position", positionArray(cam.px, cam.py, cam.pz));
+	camera.set("target", positionArray(cam.tx, cam.ty, cam.tz));
+	DataTable root;
+	root.set("entities", DataValue::table(std::move(entities)));
+	root.set("cell_map", DataValue::string("data/cell_map.lua"));
+	root.set("spin", DataValue::boolean(false));
+	root.set("camera", DataValue::table(std::move(camera)));
+	return emitDoc(DataValue::table(std::move(root)), "scenes/main.lua");
 }
 
 /** 根 scene.lua：只提供全局基线并选中唯一场景档。 */
-std::string renderRootSceneLua() {
-	return R"lua(-- scene.lua —— 新项目全局基线（地形逻辑在 data/cell_map.lua；场景构成在 scenes/main.lua）
-return {
-    scene_profile = "main",
-    exposure = 1.0,
-    ao = { strength = 0.0 },
-}
-)lua";
+std::expected<std::string, Error> renderRootSceneLua() {
+	DataTable ao;
+	ao.set("strength", DataValue::number(0.0));
+	DataTable root;
+	root.set("scene_profile", DataValue::string("main"));
+	root.set("exposure", DataValue::number(1.0));
+	root.set("ao", DataValue::table(std::move(ao)));
+	return emitDoc(DataValue::table(std::move(root)), "scene.lua");
 }
 
 /** 最小系统档（不引用演示资产/脚本；解析器要求的键齐全）。 */
-std::string renderRuntimeLua() {
-	return R"lua(-- runtime.lua —— 新项目运行档（其余键走代码默认；后续按项目调整）
-return {
-    headless = false,
-    headless_size = { 1280, 720 },
-    win_size = { 1600, 900 },
-    -- 新项目默认跑非 RT 路径：RTGI 全关（enabled 与两条降噪尾门必须一致，否则特性计划拒启动）
-    rtgi = {
-        enabled = false,
-        denoise_shape = false,
-        denoise_split_tail = false,
-    },
-}
-)lua";
-}
-
-/** 生成最小配置档（启动/编辑器必需；不引用演示资产或脚本）。 */
-std::string renderDiagnosticsLua() {
-	return R"lua(-- diagnostics.lua —— 新项目诊断门：编辑器选中高亮需要 picking；RPC 默认关
-return {
-    picking = true,
-    rpc = false,
-    rpc_port = 8788,
-    rpc_host = "127.0.0.1",
-}
-)lua";
+std::expected<std::string, Error> renderRuntimeLua() {
+	DataTable headlessSize;
+	headlessSize.append(DataValue::integer(1280));
+	headlessSize.append(DataValue::integer(720));
+	DataTable winSize;
+	winSize.append(DataValue::integer(1600));
+	winSize.append(DataValue::integer(900));
+	DataTable rtgi;
+	rtgi.set("enabled", DataValue::boolean(false));
+	rtgi.set("denoise_shape", DataValue::boolean(false));
+	rtgi.set("denoise_split_tail", DataValue::boolean(false));
+	DataTable root;
+	root.set("headless", DataValue::boolean(false));
+	root.set("headless_size", DataValue::table(std::move(headlessSize)));
+	root.set("win_size", DataValue::table(std::move(winSize)));
+	root.set("rtgi", DataValue::table(std::move(rtgi)));
+	return emitDoc(DataValue::table(std::move(root)), "runtime.lua");
 }
 
 /** 生成最小配置档（启动/编辑器必需；不引用演示资产或脚本）。 */
-std::string renderShadowLua() {
-	return R"lua(-- shadow.lua —— 新项目阴影路线（交付默认：CSM）
-return { mode = "csm", izb = { on = false } }
-)lua";
+std::expected<std::string, Error> renderDiagnosticsLua() {
+	DataTable root;
+	root.set("picking", DataValue::boolean(true));
+	root.set("rpc", DataValue::boolean(false));
+	root.set("rpc_port", DataValue::integer(8788));
+	root.set("rpc_host", DataValue::string("127.0.0.1"));
+	return emitDoc(DataValue::table(std::move(root)), "diagnostics.lua");
 }
 
 /** 生成最小配置档（启动/编辑器必需；不引用演示资产或脚本）。 */
-std::string renderSimLua() {
-	return R"lua(-- sim.lua —— 新项目时间策略（四键必填）
-return {
-    mode = "realtime",
-    fixed_hz = 60,
-    max_sub_steps = 4,
-    frame_delta_clamp_seconds = 0.1,
-}
-)lua";
+std::expected<std::string, Error> renderShadowLua() {
+	DataTable izb;
+	izb.set("on", DataValue::boolean(false));
+	DataTable root;
+	root.set("mode", DataValue::string("csm"));
+	root.set("izb", DataValue::table(std::move(izb)));
+	return emitDoc(DataValue::table(std::move(root)), "shadow.lua");
 }
 
 /** 生成最小配置档（启动/编辑器必需；不引用演示资产或脚本）。 */
-std::string renderCameraLua() {
-	return R"lua(-- camera.lua —— 新项目只用场景档机位（本文件不写 mode/position/target，避免两份来源冲突）
-return {}
-)lua";
+std::expected<std::string, Error> renderSimLua() {
+	DataTable root;
+	root.set("mode", DataValue::string("realtime"));
+	root.set("fixed_hz", DataValue::integer(60));
+	root.set("max_sub_steps", DataValue::integer(4));
+	root.set("frame_delta_clamp_seconds", DataValue::number(0.1));
+	return emitDoc(DataValue::table(std::move(root)), "sim.lua");
 }
 
 /** 生成最小配置档（启动/编辑器必需；不引用演示资产或脚本）。 */
-std::string renderRenderGraphLua() {
-	return R"lua(-- render_graph.lua —— 空表 = 内建 deferred 图
-return {}
-)lua";
+std::expected<std::string, Error> renderCameraLua() {
+	return emitDoc(DataValue::table(), "camera.lua");
 }
 
 /** 生成最小配置档（启动/编辑器必需；不引用演示资产或脚本）。 */
-std::string renderInputEditorLua() {
-	return R"lua(-- input_editor.lua —— 编辑器动作映射：左键留给编辑工具，右键轨道
-return {
-    deadzone = 0.15,
-    actions = {
-        camera_forward = { "key:W", "key:Up", "pad:left_y-" },
-        camera_back    = { "key:S", "key:Down", "pad:left_y+" },
-        camera_left    = { "key:A", "key:Left", "pad:left_x-" },
-        camera_right   = { "key:D", "key:Right", "pad:left_x+" },
-        look_x         = { "mouse:motion_x", "pad:right_x" },
-        look_y         = { "mouse:motion_y", "pad:right_y" },
-        orbit          = { "mouse:right", "pad:right_shoulder" },
-        zoom           = { "wheel:y", "pad:left_trigger+" },
-        debug_log_pose = { "key:F1" },
-        interact       = { "key:E", "pad:south" },
-        confirm        = { "key:Enter", "pad:south" },
-        cancel         = { "key:Escape", "pad:east" },
-        ["editor.undo"] = { "key:ctrl+z" },
-        ["editor.redo"] = { "key:ctrl+y", "key:ctrl+shift+z" },
-        ["editor.save"] = { "key:ctrl+s" },
-    },
+std::expected<std::string, Error> renderRenderGraphLua() {
+	return emitDoc(DataValue::table(), "render_graph.lua");
 }
-)lua";
+
+/** 生成最小配置档（启动/编辑器必需；不引用演示资产或脚本）。 */
+std::expected<std::string, Error> renderInputEditorLua() {
+	DataTable actions;
+	const auto addAction = [&actions](std::string_view name,
+		std::initializer_list<std::string_view> binds) {
+		actions.set(name, stringArray(binds));
+	};
+	addAction("camera_forward", {"key:W", "key:Up", "pad:left_y-"});
+	addAction("camera_back", {"key:S", "key:Down", "pad:left_y+"});
+	addAction("camera_left", {"key:A", "key:Left", "pad:left_x-"});
+	addAction("camera_right", {"key:D", "key:Right", "pad:left_x+"});
+	addAction("look_x", {"mouse:motion_x", "pad:right_x"});
+	addAction("look_y", {"mouse:motion_y", "pad:right_y"});
+	addAction("orbit", {"mouse:right", "pad:right_shoulder"});
+	addAction("zoom", {"wheel:y", "pad:left_trigger+"});
+	addAction("debug_log_pose", {"key:F1"});
+	addAction("interact", {"key:E", "pad:south"});
+	addAction("confirm", {"key:Enter", "pad:south"});
+	addAction("cancel", {"key:Escape", "pad:east"});
+	addAction("editor.undo", {"key:ctrl+z"});
+	addAction("editor.redo", {"key:ctrl+y", "key:ctrl+shift+z"});
+	addAction("editor.save", {"key:ctrl+s"});
+	DataTable root;
+	root.set("deadzone", DataValue::number(0.15));
+	root.set("actions", DataValue::table(std::move(actions)));
+	return emitDoc(DataValue::table(std::move(root)), "input_editor.lua");
 }
 
 /** 写一份文本文件（父目录自动建；失败点完整路径）。 */
@@ -338,6 +357,42 @@ std::optional<Error> writeTextFile(const std::filesystem::path& path, std::strin
 		return Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("project create: 写入失败 {}", path.string())};
 	return std::nullopt;
+}
+
+/** 组装全部骨架文件（值树 emit 失败在写盘前返回；不产生半份项目）。 */
+std::expected<std::vector<std::pair<std::string, std::string>>, Error> buildSkeletonFiles(
+	const TerrainSidecar& sidecar, const std::string& id, const std::string& name,
+	const std::string& cellDoc) {
+	std::vector<std::pair<std::string, std::string>> files;
+	const auto addFile = [&files](std::string path,
+		std::expected<std::string, Error> body) -> std::optional<Error> {
+		if (!body)
+			return std::move(body).error();
+		files.emplace_back(std::move(path), std::move(*body));
+		return std::nullopt;
+	};
+	if (auto e = addFile("project.lua", renderManifest(id, name)); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = addFile("scene.lua", renderRootSceneLua()); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = addFile("scenes/main.lua", renderSceneProfile(sidecar)); e)
+		return std::unexpected(std::move(*e));
+	files.emplace_back("data/cell_map.lua", cellDoc);
+	if (auto e = addFile("camera.lua", renderCameraLua()); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = addFile("runtime.lua", renderRuntimeLua()); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = addFile("diagnostics.lua", renderDiagnosticsLua()); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = addFile("shadow.lua", renderShadowLua()); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = addFile("sim.lua", renderSimLua()); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = addFile("render_graph.lua", renderRenderGraphLua()); e)
+		return std::unexpected(std::move(*e));
+	if (auto e = addFile("input_editor.lua", renderInputEditorLua()); e)
+		return std::unexpected(std::move(*e));
+	return files;
 }
 
 }  // namespace
@@ -371,24 +426,13 @@ export [[nodiscard]] std::expected<CreatedTerrainProject, Error> createProjectFr
 		id = "project";
 	if (name.empty())
 		name = id;
-	const std::string manifest = renderManifest(id, name);
-	const std::string profile = renderSceneProfile(*sidecar);
+
+	auto files = buildSkeletonFiles(*sidecar, id, name, *cellDoc);
+	if (!files)
+		return std::unexpected(std::move(files).error());
 
 	const std::filesystem::path base{*root};
-	const std::pair<std::string, std::string> files[] = {
-		{"project.lua", manifest},
-		{"scene.lua", renderRootSceneLua()},
-		{"scenes/main.lua", profile},
-		{"data/cell_map.lua", *cellDoc},
-		{"camera.lua", renderCameraLua()},
-		{"runtime.lua", renderRuntimeLua()},
-		{"diagnostics.lua", renderDiagnosticsLua()},
-		{"shadow.lua", renderShadowLua()},
-		{"sim.lua", renderSimLua()},
-		{"render_graph.lua", renderRenderGraphLua()},
-		{"input_editor.lua", renderInputEditorLua()},
-	};
-	for (const auto& [relative, body] : files)
+	for (const auto& [relative, body] : *files)
 		if (auto error = writeTextFile(base / relative, body))
 			return std::unexpected(std::move(*error));
 

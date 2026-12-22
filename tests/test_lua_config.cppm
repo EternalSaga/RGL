@@ -267,6 +267,25 @@ TEST_CASE("LuaTable：大数组下标读取与顺序保真（拷贝期建立 O(1
 	CHECK(*sparse[1000000000].asUint32() == 7u);
 }
 
+TEST_CASE("parseLuaConfig：值树来自 lua.data_embed，函数等不可表示值被明确拒绝") {
+	// 配置层是纯数据面：VM 可以先求值出函数，但 `from_embed` 必须拒绝而不是把
+	// `LuaType::Function` 泄漏给配置读取方（新壳不再有 Function/Other 类型）。
+	auto rejected = parseLuaConfig("return { ok = 1, f = function() end }", "chunk_fn");
+	REQUIRE(!rejected.has_value());
+	CHECK(rejected.error().find("chunk_fn") != std::string::npos);
+	CHECK(rejected.error().find("function") != std::string::npos);
+
+	// 正常数据仍能读回；数组/映射/整数与浮点都保原样。
+	auto ok = parseLuaConfig("return { n = 7, f = 1.5, list = { 10, 20 } }", "chunk_data");
+	REQUIRE(ok.has_value());
+	CHECK(*ok->operator[]("n").asInt() == 7);
+	CHECK(*ok->operator[]("f").asDouble() == 1.5);
+	const LuaTable list = ok->getTable("list");
+	REQUIRE(list.valid());
+	CHECK(list.size() == 2u);
+	CHECK(*list[1].asInt() == 20);
+}
+
 TEST_CASE("parseLuaConfigWithLimits：源码字节 / 指令预算 / 内存上限各自点名，宽松档仍可读") {
 	// 阳性锚点：同一份源码在宽松档必须成功，否则下面的拒绝可能是别的原因。
 	auto ok = parseLuaConfigWithLimits("return { a = 1 + 2 + 3 }", "chunk_ok",

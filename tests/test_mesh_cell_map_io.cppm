@@ -15,8 +15,8 @@ module;
  * ## 变异红线声明（改哪一行会让我红）
  *  M1 `lintKeys` 不查未知键 → 「顶层/嵌套未知键 = Error」红（含顶层 placement 派生列）。
  *  M2 `readRuns` 不核总格数 → 「run 总格数不符」红。
- *  M3 `appendRuns` 不合并相邻同值 → 「1500² payload < 32KiB」与「拆开 run 归一化」红。
- *  M4 `toLuaSource` 把 `{}` 改成 `{:.6f}` → 「高精度 origin/scale 往返」红
+ *  M3 `runsValue` 不合并相邻同值 → 「1500² payload < 32KiB」与「拆开 run 归一化」红。
+ *  M4 `toLuaSource` 改用 `{:.6f}` 格式化 double → 「高精度 origin/scale 往返」红
  *     （0.123456789 被写成 0.123457，读回另一个 double；0.33/0.5/1.0 抓不住这条）。
  *  M5 `readVersion` 不查版本 → 「不支持的版本」红。
  *  M6 `readPlacements`/`readLinks` 不去重/不排序 → 「重复 id」「乱序 placements/links
@@ -24,8 +24,8 @@ module;
  *  M7 `kindFromString` 把未知串当 ramp → 「kind 闭集合」红。
  *  M8 `readHeader` 不把 level_height 缺省成 unit_meters → 「缺省层高」红。
  *  M9 `parseCellMap` 不跑 rebuild/validate → 「坏 yaw/坏 scale 也解析成功」红。
- *  M10 `formatCanonicalDouble` 不补 ".0" / 不用最短往返 → 「规范化字节 golden」或
- *      「double 向量逐位往返（-0/次正规/极值）」红。
+ *  M10 `lua.data` 浮点输出不补 ".0" / 不用最短往返 → 「规范化字节 golden」或
+ *      「double 向量逐位往返（-0/次正规/极值）」红（标量规则由 lua.data 单测钉住）。
  *  M11 版本检查只认"在场"不认号 → 「旧版本/未来版本点名」红（M5 的另一半）。
  *  M12 `CellMapParseLimits` 任一上限检查删掉（格数/run 数/摆放/link）→ 对应超限用例红。
  *  M13 `parseCellMapLua` 不把上限传给 VM 解析 → 「源码长度/指令预算」红。
@@ -152,8 +152,8 @@ TEST_CASE("mesh_cell_map_io：小地图往返恒等（含 placement/link）+ 两
 	const CellMap original = smallMap();
 	const std::string text = luaSourceOrFail(original);
 	CHECK(text.find("cell_map_version = 3") != std::string::npos);
-	CHECK(text.find("level_runs = { {0, 4}, {2, 2} }") != std::string::npos);
-	CHECK(text.find("flags_runs = { {1, 6} }") != std::string::npos);
+	CHECK(text.find("level_runs = {\n") != std::string::npos);
+	CHECK(text.find("flags_runs = {\n") != std::string::npos);
 	CHECK(text.find("kind = \"stairs\"") != std::string::npos);
 	const CellMap parsed = parsedOrFail(text);
 	CHECK(parsed == original);
@@ -314,8 +314,7 @@ TEST_CASE("mesh_cell_map_io：反向 — placement 重复 id / 坏 yaw / scale=0
 
 TEST_CASE("mesh_cell_map_io：规范化字节契约（固定键序/缩进/浮点 .0/RLE 合并）") {
 	const std::string text = luaSourceOrFail(smallMap());
-	constexpr const char* kExpected = R"(-- 网格编辑器 CellMap（mesh_cell_map_io::toLuaSource 生成；字段白名单见 parseCellMap）
-return {
+	constexpr const char* kExpected = R"(return {
     cell_map_version = 3,
     unit_meters = 0.33,
     level_height = 0.33,
@@ -324,17 +323,51 @@ return {
     base_y = 0.0,
     width = 3,
     height = 2,
-    level_runs = { {0, 4}, {2, 2} },
-    flags_runs = { {1, 6} },
-    terrain_runs = { {7, 6} },
+    level_runs = {
+        {
+            0,
+            4,
+        },
+        {
+            2,
+            2,
+        },
+    },
+    flags_runs = {
+        {
+            1,
+            6,
+        },
+    },
+    terrain_runs = {
+        {
+            7,
+            6,
+        },
+    },
     placements = {
-        { id = 1, asset = 7, x = 1, z = 0, w = 2, d = 2, level = 2, yaw = 90, scale = 1.0 },
+        {
+            id = 1,
+            asset = 7,
+            x = 1,
+            z = 0,
+            w = 2,
+            d = 2,
+            level = 2,
+            yaw = 90,
+            scale = 1.0,
+        },
     },
     links = {
-        { from = 4, from_level = 2, to = 5, to_level = 3, kind = "stairs" },
+        {
+            from = 4,
+            from_level = 2,
+            to = 5,
+            to_level = 3,
+            kind = "stairs",
+        },
     },
-    portals = {
-    },
+    portals = {},
 }
 )";
 	CHECK(text == kExpected);
@@ -475,7 +508,7 @@ TEST_CASE("mesh_cell_map_io：parseCellMapLua 源码字节/指令预算/语法�
 
 TEST_CASE("mesh_cell_map_io：地形 provenance 可选字段 + Lua 字符串转义往返") {
 	CellMap map = smallMap();
-	// 含引号/反斜杠/换行/回车/制表/控制字符/UTF-8：每类都由 appendLuaString 固定转义。
+	// 含引号/反斜杠/换行/回车/制表/控制字符/UTF-8：每类都由 lua.data 固定转义。
 	const std::string weird = std::string{"models/terrain \"q\"\\l\n\r\t\x01中文.glb"};
 	map.terrainMesh = weird;
 	map.terrainMeshHash = "0123456789abcdef0123456789abcdef01234567";
@@ -565,8 +598,11 @@ TEST_CASE("mesh_cell_map_io：style 可选段全字段往返 + 规范化键序�
 	CHECK(text.find("    style = {\n") != std::string::npos);
 	CHECK(text.find("hdr = \"env/noon.hdr\"") != std::string::npos);
 	CHECK(text.find("hdr_size = 1024,") != std::string::npos);
-	CHECK(text.find("direction = { x = 0.3, y = -1.0, z = 0.25 },") != std::string::npos);
-	CHECK(text.find("hidden_groups = { \"ceiling\", \"wall_n\" },") != std::string::npos);
+	CHECK(text.find("direction = {") != std::string::npos);
+	CHECK(text.find("x = 0.3,") != std::string::npos);
+	CHECK(text.find("y = -1.0,") != std::string::npos);
+	CHECK(text.find("z = 0.25,") != std::string::npos);
+	CHECK(text.find("\"ceiling\",\n                \"wall_n\",") != std::string::npos);
 	const CellMap parsed = parsedOrFail(text);
 	CHECK(parsed == map);
 	REQUIRE(parsed.style.has_value());
@@ -598,7 +634,7 @@ TEST_CASE("mesh_cell_map_io：style 缺省 = 不覆盖；空格/未知键/非法
 	REQUIRE(sortedMap.style.has_value());
 	REQUIRE(sortedMap.style->cutawayHiddenGroups.has_value());
 	CHECK((*sortedMap.style->cutawayHiddenGroups)[0] == "ceiling");
-	CHECK(luaSourceOrFail(sortedMap).find("hidden_groups = { \"ceiling\", \"wall_n\" }")
+	CHECK(luaSourceOrFail(sortedMap).find("\"ceiling\",\n                \"wall_n\",")
 		!= std::string::npos);
 	expectParseError(replaced(kBaseLua, "cell_map_version = 2",
 		"cell_map_version = 2, style = { cutaway = { hidden_groups = { \"ceiling\", \"ceiling\" } } }"),
@@ -727,11 +763,10 @@ TEST_CASE("mesh_cell_map_io：v3 canonical 往返（portals + placement.script +
 	map.portals.push_back(portal);
 	const std::string text = luaSourceOrFail(map);
 	CHECK(text.find("script = \"data/scripts/chest.lua\"") != std::string::npos);
-	CHECK(text.find(
-		"        { id = 1, cell = { x = 2, z = 1 }, level = 2, trigger = \"interact\", radius_m = 1.5, "
-		"target_scene = \"village_exterior\", spawn = { position = { x = -0.65, y = 1.7, z = 2.5 }, "
-		"target = { x = -0.65, y = 1.5, z = 0.0 }, camera_mode = \"fps\" } },")
-		!= std::string::npos);
+	CHECK(text.find("trigger = \"interact\",") != std::string::npos);
+	CHECK(text.find("radius_m = 1.5,") != std::string::npos);
+	CHECK(text.find("target_scene = \"village_exterior\",") != std::string::npos);
+	CHECK(text.find("camera_mode = \"fps\",") != std::string::npos);
 	CHECK(text.find(
 		"        camera = {\n            mode = \"fps\",\n            follow = {\n"
 		"                enabled = true,\n                height = 2.0,\n"

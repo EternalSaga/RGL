@@ -1,6 +1,6 @@
 ---
 name: rgl-lua-pilot
-description: RGL 的 Lua 用法手册——判断一份数据/逻辑该不该用 Lua、什么时候用（逻辑级控制器、场景编排、配置、数据表）什么时候不要用（逐实体热循环、引擎规则、设备/资源生命周期），以及怎么加一个 Lua 脚本宿主（physics_script / play_script 模板）：typed FFI、extern context、严格全局、LuaFunction、契约 stub、无头探针、测试与验收。触发词：Lua 控制器、游戏逻辑用 Lua、play_script、physics_script、FFI 宿主、extern context、严格全局、LuaFunction、State::call、apigen、Lua stub、lua-stub-check、数据档外置、判据表搬 Lua、脚本 system、Lua 化、评估脚本化、热重载、指令预算。只在「要不要用 Lua / 加 Lua 宿主 / 搬数据或逻辑 / 评估边界」时读；只改配置值、读配置、写 shader、建普通模块、写单测时不要读。
+description: RGL 的 Lua 用法手册——判断一份数据/逻辑该不该用 Lua、什么时候用（逻辑级控制器、场景编排、配置、数据表）什么时候不要用（逐实体热循环、引擎规则、设备/资源生命周期），以及怎么加一个 Lua 脚本宿主（physics_script / play_script 模板）、怎么做纯数据 table 的序列化/反序列化/修改（lua.data / lua.data_embed）：typed FFI、extern context、严格全局、LuaFunction、契约 stub、无头探针、测试与验收。触发词：Lua 控制器、游戏逻辑用 Lua、play_script、physics_script、FFI 宿主、extern context、严格全局、LuaFunction、State::call、apigen、Lua stub、lua-stub-check、数据档外置、判据表搬 Lua、脚本 system、Lua 化、评估脚本化、热重载、指令预算、table 序列化、table 反序列化、lua.data、lua.data_embed、parse_data_source、emit_data_source、from_embed、手拼 Lua 表、编辑器 doc 序列化。只在「要不要用 Lua / 加 Lua 宿主 / 搬数据或逻辑 / 读写或序列化数据表 / 评估边界」时读；只改配置值、读配置、写 shader、建普通模块、写单测时不要读。
 ---
 
 # RGL Lua 手册（从数据试点到玩法控制器）
@@ -19,9 +19,14 @@ description: RGL 的 Lua 用法手册——判断一份数据/逻辑该不该用
    名单从 VM 推导）与宿主注册的 extern。`_G.x = 1` 这类表索引写不受影响。
    辅助函数一律 `local function`，脚本顶层只写 `local` + `return { ... }`。
 
-## 0. 现状（2026-12-07）
+## 0. 现状（2026-12-22）
 
-- 配置层：`lua_config`（`rgl/base/lua_config.cppm`）已全量跑 lua_cpp。
+- 配置层：`lua_config`（`rgl/base/lua_config.cppm`）已全量跑 lua_cpp；VM 求值后经
+  `lua.data_embed::from_embed` 深拷贝到 `lua.data` 纯数据值树，配置句柄不再自造一份值树拷贝。
+- 纯数据 table 读写：`lua.data`（值模型 / 反序列化 / 修改 / 规范化序列化）+ `lua.data_embed`
+  （VM 值 ↔ 数据值树的显式深拷贝桥）。已接消费方：`project_create`（新项目骨架全部由值树
+  `emit_data_source` 写出）、`mesh_cell_map_io::toLuaSource`（CellMap doc 由值树规范化写出）。
+  手写 Lua 表字符串/转义/浮点格式化一律不再新长。
 - typed FFI 两个真实消费者：
   - `physics_script`（rlscene）：物理演示，`on_start` 建世界、`on_frame` 编排投/推/重置。
   - `play_script`（rlgame）：村庄试玩控制器，每帧读输入/格子、写 `Transform`/`AnimationState`；
@@ -47,6 +52,46 @@ description: RGL 的 Lua 用法手册——判断一份数据/逻辑该不该用
 
 **判据一句话**：如果这条逻辑错了只影响手感/关卡，且每帧跨界次数是个位数 → Lua；
 如果它错了会影响引擎状态/性能/资源寿命，或每个 entity 都要跨界 → C++。
+
+## 1.5 数据表读写：`lua.data` / `lua.data_embed`
+
+**先选入口，别混用：**
+
+| 情形 | 入口 | 为什么 |
+|---|---|---|
+| 读/改/写**纯数据** Lua 源码（配置档、项目清单、编辑器 doc、工具数据档） | `import lua.data`：`parse_data_source` / `emit_data_source` + `Value`/`Table` | 不建 VM、不执行、有显式上限；拒绝函数/表达式/语句，错误带 0-based `chunk:line:col` 或 `$.path` |
+| 已经用 VM 求值出的任意 Lua table（允许表达式/算术，或要指令/内存上限） | `import lua.data_embed`：`from_embed(const embed::LuaValue&)` / `to_embed(State&, const Value&)` | 显式深拷贝桥；函数/userdata/线程/表键等不可表示值带路径报错，不静默丢字段 |
+| RGL 现有配置装载入口（`scene.lua`/`runtime.lua` 等，允许 `1+2` 表达式） | `lua_config`（`rgl/base/lua_config.cppm`） | 内部仍是 `lua.embed` VM 求值 + `from_embed` 落到 `lua.data` 值树；`LuaValue/LuaTable` 是值树视图（0-based） |
+| `.lua` 逻辑脚本（函数/闭包/控制器） | 文本 + `lua.embed`（脚本宿主 / 外部编辑器） | 脚本不是数据表，绝不走 `lua.data` 序列化再写出 |
+
+**数据模型与确定性（实现 = `third_party/lua_cpp/src/data/`）：**
+
+- `Value` = `Nil/Bool/Integer/Number/String/Table`；`Table` 把位置数组与显式映射分开保存
+  （数组保序、映射保插入序）；重复键**后写覆盖**。
+- `emit_data_source` 默认：`return ` 开头、固定 4 空格缩进、LF、无尾随空白、末尾换行；
+  空表写 `{}`；浮点用最短往返并补 `.0`（保住 `1.0`/`-0.0`）；NaN/Inf 默认拒绝；
+  字符串固定转义、UTF-8 原样；**注释与原作者排版不保留**。
+- 修改 API：`Table::get/set/find/erase/append/add/insert/erase_array/entries/array` +
+  `find_path/set_path/erase_path/get_bool/get_integer/get_number/get_string/get_table`；
+  失败返回 `expected` 且不留下半修改状态。读已有子表用 `find`（`get` 返回拷贝）。
+- 解析上限 `ParseLimits`：`max_source_bytes` / `max_depth` / `max_entries` /
+  `max_string_bytes`（0 = 该上限关闭）；超限点名。
+- 可选 `EmitOptions`：`sort_keys`、`trailing_newline`、`include_return`、
+  `allow_non_finite`、`max_depth`。
+
+**RGL 侧纪律：**
+
+- **不要手拼 Lua 表字符串**（`fmt::format(R"(return { ... })")`、`out += "key = "`、自写
+  `luaQuote`/double 格式化）：引号/控制字符/最短往返/`-0.0`/缩进会各处分叉。构造
+  `lua::data::Value`/`Table` 后调用 `emit_data_source`；需要自定义布局的 schema writer
+  也至少复用 `lua.data` 的标量规则（当前 CellMap/project_create 均直接走标准 emit）。
+- `emit_data_source` 不写注释：schema 说明住在 C++ 类型/解析器注释与 `docs/`，不靠生成文件的
+  文件头注释承载契约。
+- 纯数据工具/编辑器优先 `parse_data_source`，不要为了读一张表建 `embed::State`；需要保留
+  Lua 表达式求值或 VM 指令/内存预算才走 `lua_config`/`lua.embed`。
+- 判据在 `third_party/lua_cpp/tests/unit/data_test.cpp`（值树/往返/拒绝/上限）与
+  `data_bridge_test.cpp`（桥正反用例）；RGL 消费面由 `test_project_create` /
+  `test_mesh_cell_map_io` / `test_lua_config` 钉住。
 
 ## 2. 五问（任一为否就停，把原因写下来）
 
@@ -169,6 +214,10 @@ return { on_start = on_start, on_frame = on_frame }
 ## 6. 已知坑（含 play controller 实测补充）
 
 - 同名键折叠 · 命名字段顺序不承重（位置项才承重）· 全 0-based。
+- 数据表写回不保留注释/排版；要注释的契约写 C++/docs。`Table::get` 返回拷贝，
+  `as_table()` 裸指针只在那个 `Value` 活着期间有效（读已有子表用 `Table::find`）。
+- `lua_config` 的 `parseLuaConfig` 会完整求值 Lua 表达式（`1+2+3` 可读）并拒绝函数等
+  不可表示值；纯数据源码要拒绝表达式/不建 VM 时用 `lua.data::parse_data_source`。
 - 数据档路径按 `projectRoot()`；工具脱离仓库分发要一起带走。
 - 装载期成本对一次性工具可忽略、对每帧配置不适用（配置层只读一次）。
 - 宿主只有 `embed::State`（拿不到 `VM`）；宿主帧不要 `noexcept`；Lua `error()` 是 C++ 异常。

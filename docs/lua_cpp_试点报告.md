@@ -61,7 +61,7 @@
 - **新增** `tools/imgqa/data/judgments.lua`：外层是数组（顺序 = `imgqa check` 打印序），
   每条 `{ name, family, why, guards }`；多行文本用 Lua 长字符串，便于 diff/编辑。
 - **重写** `tools/imgqa/judgments_table.cpp`：只做装载 + schema 校验，不再放数据。
-  - 解析器 = `lua_config`（它背后是 lua_cpp 的 `lua.embed`）；
+  - 解析器 = `lua_config`（VM 入口 `lua.embed`；树由 `lua.data_embed::from_embed` 落到 `lua.data`）；
   - 校验：根必须是非空数组、必填键、`family` 四值、未知键 = 抛、空 `name`/`why` = 抛、
     判据名重复 = 抛；
   - 错误消息带「第 N 条 + 键名」，坏档在启动期就点名，不会静默落默认值。

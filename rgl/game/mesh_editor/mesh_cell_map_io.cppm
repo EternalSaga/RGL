@@ -23,20 +23,20 @@
  * （`mesh_terrain_io` 合并后写回为自包含 doc），不是 canonical 运行时形态。
  *
  * ## 规范化字节契约
+ * - 整份 doc 是 `lua.data` 值树经 `emit_data_source` 写出的标准数据档（固定 4 空格缩进、
+ *   LF 换行、无尾随空白、无时间戳/随机数；空表写 `{}`；不写文件头注释）；
  * - 固定键序：`cell_map_version` → 可选 `style` → 可选 `terrain_mesh`/`terrain_mesh_hash`
- *   → 表头 → 三列 RLE → `placements` → `links` → `portals`；4 空格缩进、LF 换行、
- *   无尾随空白、无时间戳/随机数；
+ *   → 表头 → 三列 RLE → `placements` → `links` → `portals`；
  * - RLE 相邻同值必合并，空列不可能出现（合法地图宽高 > 0）；
  * - placements 按 id 升序、links 按 (from, from_level, to, to_level, kind) 升序、
  *   portals 按 id 升序；
  * - 可选 provenance 必须成对（mesh 非空、hash 40 位小写十六进制）；
- * - double 用 `std::to_chars` 最短往返十进制；整数形态（含 -0）补 ".0" 使 Lua 解析为
- *   浮点并保留负零；NaN/Inf 拒绝写出；
- * - 字符串用固定转义（\\ \" \n \r \t，其余控制字符 \ddd）。
+ * - double/字符串的格式与转义完全复用 `lua.data`（最短往返、浮点补 ".0" 含 -0.0、
+ *   NaN/Inf 拒绝、固定转义）；本模块不再维护第二套标量格式。
  * 同一份合法 CellMap 两次 serialize 逐字节相同，读回逐字段相等。
  *
  * ## 解析健壮性与上限
- * `LuaTable` 的数组下标查询在 `lua_config` 里建了索引（O(1)）；本模块再给出源码字节、
+ * `LuaTable` 背后是 `lua.data` 值树，数组/映射下标查找 O(1)；本模块再给出源码字节、
  * 指令预算、VM 内存、格数、单列 run 数、摆放/link 条数的显式上限（`CellMapParseLimits`），
  * 超限点名拒绝，不一次性分配不可控内存。
  *
@@ -50,9 +50,11 @@
  * 用（doc 只有表头 + 摆放 + portal，没有列）。
  *
  * ## lua_cpp 聚合语义（D2）
- * 当前 doc 文本仍作为 Lua 值表由 `lua_config` 读取；本模块不把未登记 table 当 C++ 结构体。
- * 后续若把 doc 对象挂到 lua_cpp 类型化接口，聚合/生命周期按 Embedding 的语义档位建模
- * （`Aggregate` / `Borrowed<T>` / `Shared<T>` / `Owned<T>`+`Close<T>`），不另造通道。
+ * 当前 doc 文本由 `lua_config`（VM 求值 + `lua.data_embed::from_embed` 深拷贝到
+ * `lua.data` 值树）读取，写出经 `lua.data` 值树 + `emit_data_source`；本模块不把未登记
+ * table 当 C++ 结构体。后续若把 doc 对象挂到 lua_cpp 类型化接口，聚合/生命周期按
+ * Embedding 的语义档位建模（`Aggregate` / `Borrowed<T>` / `Shared<T>` / `Owned<T>`+`Close<T>`），
+ * 不另造通道。
  *
  * 实现分区：`mesh_cell_map_io:parse`（表头/RLE/links/摆放/上限）与 `mesh_cell_map_io:write`
  * （规范化字节输出）。判据 = tests/test_mesh_cell_map_io.cppm（本格式自身）+
@@ -328,7 +330,8 @@ export std::expected<CellMap, Error> parseCellMapLua(std::string_view source,
 
 /**
  * CellMap → Lua 源码文本（与 parseCellMap 成对的唯一出口）。
- * 规范格式：固定缩进/键序、placement/link/portal 按序、RLE 合并相邻同值、double 用最短往返表示。
+ * 规范格式：`lua.data::emit_data_source` 标准缩进/标量格式 + 固定键序、placement/link/portal
+ * 按序、RLE 合并相邻同值。
  * 契约 = parseCellMap(parseLuaConfig(toLuaSource(map))) 逐字段等于 map，且两次调用逐字节相同；
  * 非法地图/非有限浮点/非法 link 枚举 = Error（不写出半份坏 doc）。
  * @param map 要写出的地图
