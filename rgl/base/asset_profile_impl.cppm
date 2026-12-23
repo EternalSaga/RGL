@@ -17,6 +17,17 @@ module;
  * 新键本体约 30 行 ⟹ 必撞红线。缝本身是本文件头注释早就画好的那一条（「类型+判据在接口，装载在
  * 下方 loadAssetProfile」），**不是**为了给新键腾位而临时挪东西。
  *
+ * ## W-A2 再次按职责拆出两个分区（不压行数）
+ * 加 `materials[].surface_model` / `wet_film` 前本单元实测 476/500 代码行（现算），新语法约 70 行 ⟹
+ * 必撞红线。按职责拆：
+ *  - `:lua_read`（asset_profile_lua_read.cppm）= 通用 Lua 值读取层（缺失判据 / 类型白话名 /
+ *    错误构造器 / number·计数·段表·必填串·可选串五枚读取器）——所有段解析器共用，不认识任何段；
+ *  - `:material`（asset_profile_material.cppm）= materials 条目的字段语法与值域
+ *    （白名单 / name·style / 外观覆写 / surface_model / wet_film / parseMaterialEntry）;
+ *  - 本单元留下：键表 / 键轨迹 / 未知键 lint / asset·pack·scene 段 / materials 数组循环与重名检查
+ *    （键表与读键点必须同单元，覆盖率护栏判的就是两者同源）/ 合并两半 / loadAssetProfile。
+ * 依赖单向：本单元 → :lua_read、:material；两个分区都不 import :impl。
+ *
  * ## 键表为什么只能住这里（不能留在接口）
  * kAssetProfileKeys 与各 parse* 段里的 `trace.read.emplace_back` 是同一件事的两半，分两处必漂；
  * 而覆盖率护栏（tests「读过的键集合 == 键表键集合」双向断言）判的就是它们同源。消费者只经
@@ -29,6 +40,8 @@ module;
 module asset_profile:impl;
 
 import asset_profile;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import :lua_read;      // 通用 Lua 值读取 + 错误构造器（拆的判据 → 该文件头）
+import :material;      // materials 条目字段语法（parseMaterialEntry；拆的判据 → 该文件头）
 import rlstd;
 import vkerror;
 import rllogger;
@@ -68,6 +81,11 @@ constexpr std::string_view kAssetProfileKeys[]{
 	"materials.alpha",
 	"materials.roughness",
 	"materials.metallic",
+	// W-A2 显式语义字段（逐材质可选；值域/未知子键判据在 :material 的 parseSurfaceModel /
+	// parseWetFilm）。注意它们与条目里其它键一样是**数组元素**的子键：采集器不往数组元素里
+	// 钻 ⟹ present 里永远没有它们，未知子键由严格解析兜底（同一处已知盲区，同 asset.bounds）。
+	"materials.surface_model",
+	"materials.wet_film",
 	"pack.mustL0Diag",
 	// scene 段（两层子键 ⟹ 采集器要多钻一层，判据 = declaresDeeper；解析本体在
 	// asset_profile_scene.cppm，值域口径逐条对齐 configs/scene.lua 的全局解析）
@@ -162,102 +180,6 @@ void lintUnknownAssetKeys(const AssetProfileKeyTrace& trace) {
 	for (const auto& key : trace.present)
 		if (!isKnownAssetKey(key))
 			logger->warn("asset profile: 未知键 '{}'（解析器不读它，拼错？已忽略）", key);
-}
-
-/** 键缺失判据：缺键 = Nil（LuaValue 默认构造）。 */
-bool isMissingKind(LuaType t) { return t == LuaType::Nil; }
-
-/** LuaType 的白话名（错误消息用；不 switch 全枚举——-Wcovered-switch-default 红线）。 */
-std::string_view luaKindName(LuaType t) {
-	if (isMissingKind(t))
-		return "nil（键缺失）";
-	if (t == LuaType::Boolean)
-		return "boolean";
-	if (t == LuaType::Number)
-		return "number";
-	if (t == LuaType::String)
-		return "string";
-	if (t == LuaType::Table)
-		return "table";
-	return "other";
-}
-
-/** 类型错误（启动错误口径：点名键、期望类型、实得类型；不静默回落）。 */
-Error typeError(std::string_view key, std::string_view want, LuaType got) {
-	return Error{ErrorCode::ConfigLoadFailed,
-		fmt::format("asset profile: 键 '{}' 应为 {}，实得 {}", key, want, luaKindName(got))};
-}
-
-/** 必填违例（段/条目/分量形态错 = 启动错误，键名带路径便于归因）。 */
-Error shapeError(std::string_view what, std::string_view detail) {
-	return Error{ErrorCode::ConfigLoadFailed,
-		fmt::format("asset profile: {} {}", what, detail)};
-}
-
-/** 可选数字键：键不在 = 缺失（nullopt）；非 number = 类型错（只认 number；数字串/表/布尔在此拦下并点名）。keyPath = 错误消息里的**全路径**（段内键要点名到
- *  `段.键`，只报裸键名在 asset/pack 两段里不可归因），缺省 = 裸键名（顶层键）。 */
-std::expected<std::optional<double>, Error> readNumOpt(const LuaTable& t, const char* key,
-	std::string_view keyPath = {}) {
-	const LuaType ty = t[key].get_type();
-	if (isMissingKind(ty))
-		return {std::nullopt};
-	if (ty != LuaType::Number)
-		return std::unexpected(typeError(keyPath.empty() ? std::string_view(key) : keyPath, "number", ty));
-	return {t[key].asDouble()};
-}
-
-/** 可选计数键（对账键专用值域）：[0, 2^32) 内的整数。1591.5 / -1 / NaN 都是登记错误，
- *  不是"差不多"——截断入库 = 对账键自己先漂（弱点②的天花板管不到形态错）。 */
-std::expected<std::optional<uint32_t>, Error> readCountOpt(const LuaTable& t, const char* key,
-	std::string_view keyPath = {}) {
-	auto num = readNumOpt(t, key, keyPath);
-	if (!num)
-		return std::unexpected(num.error());
-	if (!*num)
-		return {std::nullopt};
-	const double d = **num;
-	if (!(d >= 0.0 && d <= 4294967295.0) || d != static_cast<double>(static_cast<uint64_t>(d)))
-		return std::unexpected(shapeError(keyPath.empty() ? std::string(key) : std::string(keyPath),
-			fmt::format("计数键须为 [0, 2^32) 整数，实得 {}", d)));
-	return {static_cast<uint32_t>(d)};
-}
-
-/** 段表读取：键不在 = 缺段（nullopt）；非表 = 类型错点名。 */
-std::expected<std::optional<LuaTable>, Error> readSection(const LuaTable& root, const char* key,
-	std::string_view keyPath = {}) {
-	const LuaType ty = root[key].get_type();
-	if (isMissingKind(ty))
-		return {std::nullopt};
-	if (ty != LuaType::Table)
-		return std::unexpected(typeError(keyPath.empty() ? std::string_view(key) : keyPath, "table", ty));
-	return {asTable(root[key])};
-}
-
-/** 必填字符串键：缺失/非串/空串都点名（materials 条目的 name/style 无缺省语义可言）。 */
-std::expected<std::string, Error> readStrReq(const LuaTable& t, std::string_view keyPath, const char* key) {
-	const LuaType ty = t[key].get_type();
-	if (ty != LuaType::String)
-		return std::unexpected(typeError(keyPath, "string", ty));
-	std::string v = t[key].asString().value_or(std::string{});
-	if (v.empty())
-		return std::unexpected(shapeError(keyPath, "不得为空串"));
-	return v;
-}
-
-/** 可选非空字符串键：缺 = nullopt；非 string = 类型错；空串 = 形态错。
- *  与 readStrReq 的唯一差别是"缺失合法"，其余判据逐字相同（空串同样拒绝：组标志没有
- *  「空组」语义，写成 "" 等于登记了一个所有模型都能撞上的组名）。 */
-std::expected<std::optional<std::string>, Error> readStrOpt(const LuaTable& t, const char* key,
-	std::string_view keyPath) {
-	const LuaType ty = t[key].get_type();
-	if (isMissingKind(ty))
-		return {std::nullopt};
-	if (ty != LuaType::String)
-		return std::unexpected(typeError(keyPath, "string", ty));
-	std::string v = t[key].asString().value_or(std::string{});
-	if (v.empty())
-		return std::unexpected(shapeError(keyPath, "不得为空串"));
-	return {std::move(v)};
 }
 
 /**
@@ -416,88 +338,12 @@ std::expected<void, Error> parseAssetSection(const LuaTable& root, AssetProfile&
 }
 
 /**
- * materials 条目的**键白名单**（新，覆盖 name/style 的旧缺口）：过去只认 name/style 两串，
- * 任何拼错的多余键都被顶层 lint 漏掉（materials 是数组段，条目子键是数字，采集器不往里钻），
- * 于是 `alhpa` 这类拼写错误被静默忽略 = 透明材质又变回不透明。这里把白名单做成**启动错误**，
- * 与项目「登记错了要炸在登记处」的纪律一致（不能靠 warn：warn 一多就没人看）。
- */
-constexpr std::string_view kMaterialEntryKeys[]{
-	"name", "style", "alpha", "roughness", "metallic"};
-
-/**
- * 单枚键是否属于 materials 条目白名单（kMaterialEntryKeys 的精确成员判据）。
- * @param key 条目里的字符串键名
- * @return 白名单成员 = true；否则 false（= 启动错误的未知键）
- */
-bool isKnownMaterialEntryKey(std::string_view key) {
-	for (const auto& k : kMaterialEntryKeys)
-		if (k == key)
-			return true;
-	return false;
-}
-
-/**
- * materials 单条目解析（name/style 两串必填 + 三枚外观覆写可选；重名检查在调用方——它要全表）。
- * 未知键 / 覆写越界 / 覆写非数 = 启动错误，消息点名到 `materials[N].<key>`。
- * @param item  条目表
- * @param i     条目序号（1 起，错误路径点名用）
- */
-std::expected<AssetProfile::Material, Error> parseMaterialEntry(const LuaTable& item, int i) {
-	AssetProfile::Material entry;
-	// 未知键先拦（含拼写错的外观键）。数字键（数组部分）不是外观键的拼写面，跳过。
-	for (auto&& kv : item.entries()) {
-		const auto key = kv.first.asString();
-		if (!key)
-			continue;
-		if (!isKnownMaterialEntryKey(*key))
-			return std::unexpected(shapeError(fmt::format("materials[{}].{}", i, *key),
-				"未知键（条目只认 name/style/alpha/roughness/metallic，拼错不放行）"));
-	}
-	// keyPath 实参 = fmt::format 临时量 → string_view 仅在同步调用内被消费
-	//（Error.message 落库是拷贝），不悬空；不许把 keyPath 存进任何跨语句对象
-	if (auto n = readStrReq(item, fmt::format("materials[{}].name", i), "name"); !n)
-		return std::unexpected(n.error());
-	else
-		entry.name = *n;
-	if (auto s = readStrReq(item, fmt::format("materials[{}].style", i), "style"); !s)
-		return std::unexpected(s.error());
-	else
-		entry.style = *s;
-
-	// 三枚外观覆写：[0,1] 的数；缺 = nullopt；非数 / 越界（含 NaN，被 >= 拦下）= 启动错误。
-	auto readFactor = [&](const char* key, std::string_view path)
-		-> std::expected<std::optional<float>, Error> {
-		auto v = readNumOpt(item, key, path);
-		if (!v)
-			return std::unexpected(v.error());
-		if (!*v)
-			return std::nullopt;
-		const double d = **v;
-		if (!(d >= 0.0 && d <= 1.0))
-			return std::unexpected(shapeError(path, fmt::format("须在 [0,1]，实得 {}", d)));
-		return {static_cast<float>(d)};
-	};
-	if (auto a = readFactor("alpha", fmt::format("materials[{}].alpha", i)); !a)
-		return std::unexpected(a.error());
-	else
-		entry.alpha = *a;
-	if (auto r = readFactor("roughness", fmt::format("materials[{}].roughness", i)); !r)
-		return std::unexpected(r.error());
-	else
-		entry.roughness = *r;
-	if (auto m = readFactor("metallic", fmt::format("materials[{}].metallic", i)); !m)
-		return std::unexpected(m.error());
-	else
-		entry.metallic = *m;
-	return entry;
-}
-
-/**
  * `materials` 段解析（数组形态 = material_styles 同族：{ name=..., style=... } 逐条。
  * 🔴 为什么不是 plan §3 草案的 map 形态（材质名直接当键）：Lua 表**重复键静默覆盖**，
  * 重名检测在 map 形态下结构性写不出来，而 §6 弱点①的处置要求"多命中即启动错误点名"；
  * 数组形态让重名可检，代价 = 键名从表键变成 name 字段（精确匹配判据在 materialForName）。
- * 键轨迹在段入口无条件记 name/style/alpha/roughness/metallic 五键（覆盖率护栏输入与文件内容无关）。
+ * 键轨迹在段入口无条件记 name/style/alpha/roughness/metallic/surface_model/wet_film 七键
+ *（覆盖率护栏输入与文件内容无关）。
  * @return 结构/类型/重名违例 = Error
  */
 std::expected<void, Error> parseMaterials(const LuaTable& root, AssetProfile& profile,
@@ -507,6 +353,8 @@ std::expected<void, Error> parseMaterials(const LuaTable& root, AssetProfile& pr
 	trace.read.emplace_back("materials.alpha");
 	trace.read.emplace_back("materials.roughness");
 	trace.read.emplace_back("materials.metallic");
+	trace.read.emplace_back("materials.surface_model");
+	trace.read.emplace_back("materials.wet_film");
 	auto sec = readSection(root, "materials");
 	if (!sec)
 		return std::unexpected(sec.error());
@@ -592,7 +440,27 @@ std::expected<void, Error> parseSceneSection(const LuaTable& root, AssetProfile&
 }
 
 /**
- * 合并的**生效半边**：逐图元按精确名查表写 `prim.style` + 三枚外观覆写。与「存在半边」
+ * 外观覆写 + 显式语义字段的写入（projectProfileStyles 的第二个动作，抽出 = 认知复杂度红线）：
+ * 六枚可选字段逐个"在才写"。写进 prim 字段 ⟹ buildMaterialAssets 取首图元样本、
+ * checkMaterialConsistency 逐图元比对，两侧看到同一个值（任务书约束，勿改金丝雀）。
+ * 含 unlit：alpha 对 unlit 同样参与 BLEND；surface_model 的显式声明在 resolveSurfaceModel
+ * 的优先序里高于 unlit；wet_film 是 G-buffer 调制数据，unlit 不读 PBR 参数但保留声明无害。
+ */
+void applyMaterialOverrides(GltfPrimitive& prim, const AssetProfile::Material& m) {
+	if (m.alpha)
+		prim.baseColor.a = *m.alpha;
+	if (m.roughness)
+		prim.roughness = *m.roughness;
+	if (m.metallic)
+		prim.metallic = *m.metallic;
+	if (m.surfaceModel)
+		prim.surfaceModel = m.surfaceModel;
+	if (m.wetFilm)
+		prim.wetFilm = m.wetFilm;
+}
+
+/**
+ * 合并的**生效半边**：逐图元按精确名查表写 `prim.style` + 外观覆写/显式语义字段。与「存在半边」
  * （findUnregisteredNames）分成两个函数不是控复杂度：两条判据问的是不同的问题——「登记
  * 有没有落到图元上」与「登记的名字在不在资产里」，unlit 图元恰好是两者唯一不同答案的那一格。
  *
@@ -615,14 +483,7 @@ void projectProfileStyles(GltfModel& model, const AssetProfile& profile) {
 		} else {
 			prim.style = m->style;
 		}
-		// 外观覆写（含 unlit）：写进 prim 字段 ⟹ buildMaterialAssets 取首图元样本、
-		// checkMaterialConsistency 逐图元比对，两侧看到同一个值（任务书约束，勿改金丝雀）。
-		if (m->alpha)
-			prim.baseColor.a = *m->alpha;
-		if (m->roughness)
-			prim.roughness = *m->roughness;
-		if (m->metallic)
-			prim.metallic = *m->metallic;
+		applyMaterialOverrides(prim, *m);
 	}
 }
 

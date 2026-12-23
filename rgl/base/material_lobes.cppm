@@ -50,6 +50,59 @@ export enum class SurfaceModel : uint32_t {
 };
 
 /**
+ * 五个 `SurfaceModel` 的完整清单（枚举值 → 名称的遍历面）。
+ * 用途：字符串映射的往返测试与错误消息里的「可取值」列表都由它生成，
+ * 不手抄第二份名单（漏一枚 ⟹ `surfaceModelName` 的穷尽 switch 先红）。
+ */
+export inline constexpr std::array<SurfaceModel, 5> kSurfaceModels{
+	SurfaceModel::OpaquePbr, SurfaceModel::TransmissivePbr, SurfaceModel::Vegetation,
+	SurfaceModel::UnlitEmissive, SurfaceModel::WaterBody};
+
+/**
+ * `SurfaceModel` → 资产 sidecar 的 canonical 拼写（snake_case）。
+ *
+ * 🔴 **唯一字符串映射**：`asset_profile:material` 的解析器、错误消息与 tests 都消费本函数，
+ * 不许在别处再写一张「枚举 ↔ 字符串」表（表一多，改一处漏一处，资产侧拼写与枚举就各说各话）。
+ * shader 不认识这些字符串（它只有枚举值）⟹ 本映射只在 C++ 资产侧存在，不是 shader 镜像的一部分。
+ */
+export [[nodiscard]] inline std::string_view surfaceModelName(SurfaceModel model) {
+	switch (model) {
+	case SurfaceModel::OpaquePbr: return "opaque_pbr";
+	case SurfaceModel::TransmissivePbr: return "transmissive_pbr";
+	case SurfaceModel::Vegetation: return "vegetation";
+	case SurfaceModel::UnlitEmissive: return "unlit_emissive";
+	case SurfaceModel::WaterBody: return "water_body";
+	}
+	return {};
+}
+
+/**
+ * canonical 拼写 → `SurfaceModel`（**大小写敏感的精确匹配**：不是 find、不小写化、不猜）。
+ * 未知名 / 空串 = nullopt；错误口径由调用方决定（sidecar 解析器 = 启动错误，
+ * 运行期回落才允许 nullopt）。
+ */
+export [[nodiscard]] inline std::optional<SurfaceModel> surfaceModelFromName(std::string_view name) {
+	for (const SurfaceModel m : kSurfaceModels)
+		if (surfaceModelName(m) == name)
+			return m;
+	return std::nullopt;
+}
+
+/**
+ * 五个 canonical 名的可读列表（`/` 分隔；错误消息用）。
+ * 由 kSurfaceModels + surfaceModelName 生成 ⟹ 与解析判据同源，不手抄名单。
+ */
+export [[nodiscard]] inline std::string surfaceModelList() {
+	std::string out;
+	for (const SurfaceModel m : kSurfaceModels) {
+		if (!out.empty())
+			out += '/';
+		out += surfaceModelName(m);
+	}
+	return out;
+}
+
+/**
  * authored canonical 材质参数（作者值，未 clamp；镜像 shader 同名 struct）。
  *
  * 刻意不含纹理 / normal map / alpha：那是几何与透明的事实，不是材质光瓣参数。
@@ -81,6 +134,11 @@ export struct WetFilmParams {
 	glm::vec3 absorption{0.0f};  ///< 每单位厚度吸收系数（Beer–Lambert）
 	float ior = 0.0f;            ///< 膜的目标 IOR（max(ior, 1)）
 	float roughness = 0.0f;      ///< 膜的目标粗糙度（clamp 0.04..1）
+
+	/**
+	 * 值语义（C++ 侧独有，shader 镜像没有）：资产去重与装载期金丝雀要逐字段比较。
+	 */
+	bool operator==(const WetFilmParams&) const = default;
 };
 
 /**

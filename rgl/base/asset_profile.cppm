@@ -9,6 +9,9 @@ import vkerror;
 import rllogger;
 import lua_config;
 import gltf_loader;  // GltfModel / GltfPrimitive（合并点与对账实得分的输入形态，见模块头）
+export import material_lobes;  // SurfaceModel / WetFilmParams：`AssetProfile::Material` 的公开成员类型
+                               // （sidecar `materials[].surface_model` / `wet_film` 的内存形态）⟹
+                               // 消费者 import asset_profile 即见，同 asset_profile_scene 的理由
 export import asset_profile_scene;  // sidecar `scene` 段的 plain 类型 + 严格解析（拆的判据 → 该文件头）。
                                     // 🔴 **export** import：`AssetProfile::scene` 的公开成员就是这个
                                     // 类型，消费者（main:assets / scene_sidecar_defaults / tests）一句
@@ -170,6 +173,22 @@ export struct AssetProfile {
 		std::optional<float> alpha = std::nullopt;
 		std::optional<float> roughness = std::nullopt;
 		std::optional<float> metallic = std::nullopt;
+		/**
+		 * 显式表面模型（sidecar `materials[].surface_model`；nullopt = 未声明）。
+		 * 值是 `material_lobes` 的五个 canonical 名之一（`surfaceModelFromName` 是唯一映射）；
+		 * 非空串、大小写敏感、不按材质名猜。它**不**改变 `MaterialClass` 路由，也不进任何
+		 * 运行期枚举真相源：A1 的 `resolveSurfaceModel` 是唯一的兼容回落点
+		 * （显式 > unlit > transmission > vegetation > opaque）。
+		 */
+		std::optional<SurfaceModel> surfaceModel = std::nullopt;
+		/**
+		 * 可选水膜 overlay（sidecar `materials[].wet_film`；nullopt = 未声明）。
+		 * 声明即严格：五个字段（amount/thickness/absorption/ior/roughness）**全必填**，
+		 * 无隐式默认（任何缺省字段都会变成静默 no-op：roughness 缺省 0 会被 clamp 成 0.04、
+		 * ior 缺省 0 会被 max 成 1、thickness 缺省 0 = 不吸收）。`amount = 0` 是**显式**关闭
+		 * （作者写了整张表），不是省略字段。值域与错误口径 → `asset_profile:material`。
+		 */
+		std::optional<WetFilmParams> wetFilm = std::nullopt;
 	};
 	/** `pack` 段：Phase 2 起由 meshlet_pack 消费，**Phase 1 只存不读**（A4）。 */
 	struct Pack {

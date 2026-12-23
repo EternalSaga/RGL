@@ -7,6 +7,7 @@ import rlvk;
 import VmaRaii;
 import gltf_skin;  // B1a：Skeleton / AnimationClip / GltfNodeGraph（rlbase 纯值层；只向下 import）
 export import gltf_material;  // P1：GltfMaterialExtensions（loader 材质扩展参数的同型载体）；P3：GltfVisibilityMeta 随 MeshAsset 一并导出
+export import material_lobes;  // W-A2：MaterialAsset 的 SurfaceModel / WetFilmParams 公开成员类型
 import model_types_generated;
 import scene_forward_types_generated;  // MaterialClass（反射生成 enum，材质类别字段类型）
 
@@ -275,6 +276,11 @@ export struct MaterialAsset {
 	GltfMaterialExtensions materialExtensions;
 	// P1：法线贴图约定（true = 旧 DirectX flip-G；由 sidecar 显式兼容标记写入，不按名字猜）
 	bool normalConventionDx = false;
+	// W-A2：显式材质语义（sidecar `materials[].surface_model` / `wet_film` 经 GltfPrimitive
+	// 投影而来）。nullopt = 未声明；兼容回落（resolveSurfaceModel）不落库，仍在消费点。
+	// 与 MaterialClass 双轨：后者是管线/光照类别路由，前者是非 BRDF 语义声明，一行都不改路由。
+	std::optional<SurfaceModel> surfaceModel;
+	std::optional<WetFilmParams> wetFilm;
 
 	/**
 	 * 透明段材质判据（P2b）：BLEND 或 transmission > 0。判据本体 =
@@ -472,7 +478,11 @@ export class AssetTable {
 				materials[i].doubleSided == material.doubleSided &&
 				materials[i].materialClass == material.materialClass &&
 				materials[i].materialExtensions == material.materialExtensions &&
-				materials[i].normalConventionDx == material.normalConventionDx)
+				materials[i].normalConventionDx == material.normalConventionDx &&
+				// W-A2：显式材质语义也参与值去重（否则两份只差 surface_model/wet_film
+				// 的材质会被静默合并，后登记的那份声明丢失）
+				materials[i].surfaceModel == material.surfaceModel &&
+				materials[i].wetFilm == material.wetFilm)
 				return i;
 		materials.push_back(material);
 		return static_cast<uint32_t>(materials.size() - 1);

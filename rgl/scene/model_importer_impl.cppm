@@ -416,6 +416,10 @@ static std::map<int, uint32_t> buildMaterialAssets(RGL::AssetTable& assets,
 			.materialClass = classFromStyle(prim.unlit, prim.style, prim.materialName),
 			.materialExtensions = prim.materialExtensions,
 			.normalConventionDx = prim.normalConventionDx,
+			// W-A2：显式材质语义逐字段搬运（nullopt 照搬 = 未声明；不在这里做兼容回落，
+			// resolveSurfaceModel 仍是 A3 消费点的唯一回落）
+			.surfaceModel = prim.surfaceModel,
+			.wetFilm = prim.wetFilm,
 		});
 	}
 	return materialOfIndex;
@@ -441,7 +445,10 @@ static std::vector<uint32_t> checkMaterialConsistency(RGL::AssetTable& assets,
 			// P1：扩展参数与法线约定也必须在两侧一致（同 materialIndex = 同材质字段是
 			// glTF 格式保证；漂了 = loader 或投影的 bug，启动期直接报错）
 			mat.materialExtensions != prim.materialExtensions ||
-			mat.normalConventionDx != prim.normalConventionDx) {
+			mat.normalConventionDx != prim.normalConventionDx ||
+			// W-A2：显式语义同样必须两侧一致（同 materialIndex = 同材质字段是 glTF 格式保证；
+			// 漂了 = 投影或搬运的 bug，启动期直接报错，不静默带病渲染）
+			mat.surfaceModel != prim.surfaceModel || mat.wetFilm != prim.wetFilm) {
 			throw std::runtime_error(fmt::format(
 				"glTF material inconsistency: primitive {} (materialIndex {})", i, prim.materialIndex));
 		}

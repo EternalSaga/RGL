@@ -71,4 +71,35 @@ TEST_CASE("AssetTable::expectedGeometrySlot：期望槽号 = reserved + 几何�
 	CHECK(table.textureSize() == 0u);
 }
 
+TEST_CASE("AssetTable::addMaterial：surfaceModel / wetFilm 参与值去重（相同合并、不同不合并）") {
+	// 变异红线：addMaterial 的比较链删掉 surfaceModel/wetFilm 任一条件 → 对应的
+	// `!= id` 断言红（两份只差这两个字段的材质会被静默合并，后登记的声明丢失）。
+	AssetTable table;
+	const MaterialAsset plain;
+	const uint32_t plainId = table.addMaterial(plain);
+	CHECK(table.addMaterial(plain) == plainId);  // 全等 = 同一资产（既有语义不变）
+
+	MaterialAsset veg;
+	veg.surfaceModel = SurfaceModel::Vegetation;
+	const uint32_t vegId = table.addMaterial(veg);
+	CHECK(vegId != plainId);  // nullopt vs Vegetation 不可合并
+	CHECK(table.addMaterial(veg) == vegId);
+
+	MaterialAsset water = veg;
+	water.surfaceModel = SurfaceModel::WaterBody;
+	const uint32_t waterId = table.addMaterial(water);
+	CHECK(waterId != vegId);  // 不同枚举值不可合并
+
+	MaterialAsset wet;
+	wet.wetFilm = WetFilmParams{};
+	wet.wetFilm->amount = 0.5f;
+	const uint32_t wetId = table.addMaterial(wet);
+	CHECK(wetId != plainId);  // nullopt vs 有膜不可合并
+	CHECK(table.addMaterial(wet) == wetId);
+	MaterialAsset wet2 = wet;
+	wet2.wetFilm->roughness = 0.3f;
+	CHECK(table.addMaterial(wet2) != wetId);  // 膜内字段差 = 不同资产
+	CHECK(table.materialSize() == 5u);
+}
+
 }  // namespace RGL

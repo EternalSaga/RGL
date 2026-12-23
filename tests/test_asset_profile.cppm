@@ -116,6 +116,23 @@ module;
 // 30. `applyProfileNormalConvention` 改成复用 `applyProfileStyles`（空 materials 早退）
 //     或只写首个图元 → 「空 materials 也生效」那条红。
 //
+// W-A2 显式材质语义批（`materials[].surface_model` / `wet_film`；解析在 :material 分区）：
+//
+// 31. surface_model 名映射改大小写不敏感 / 改 find（pattern 连连看复活）→ 「surface_model 反向」
+//     的 sm_case 红；解析结果不落库（entry.surfaceModel 不写）→ 「surface_model 正解析」红；
+//     缺键写成默认 OpaquePbr（而不是 nullopt）→ 同用例 M_NONE 的 CHECK_FALSE 红
+//     （「没声明」与「声明了默认值」必须是两个可区分的事实）。
+// 32. wet_film 的「五字段全必填」放松成缺省 0 → wf_empty / wf_partial / wf_missing_r 红
+//     （任何缺省字段都是静默 no-op：roughness 0 被 clamp 成 0.04、ior 0 被 max 成 1）；
+//     未知子键白名单删掉 → wf_typo 红；absorption 的多余键/分量数判据删掉 → wf_abs_extra /
+//     wf_abs_short 红；非有限判据删掉 → wf_amount_nan / wf_amount_inf / wf_abs_nan 红
+//     （`NaN < 0` 为假 ⟹ 只写下界判据看不见非有限，这是对称判据每半边各要一条用例的那半边）。
+// 33. 键表删 materials.surface_model / wet_film 或 parseMaterials 少记一条 trace.read →
+//     「键覆盖率护栏」双向红；条目里合法写这两个键 → 「语义字段键轨迹」的零未知键断言红。
+// 34. projectProfileStyles 不把两字段投影到 prim（只解析不写）→ 「surface_model 正解析」的
+//     投影段与「wet_film 正解析」的投影段红；只写首个图元 → 同名第二图元那条红；
+//     unlit 分支把语义字段一起 `continue` 掉 → wet_film 用例的 unlit 段红（style 仍不写）。
+//
 // ## 临时文件与日志策略
 //
 // loader 只吃文件路径（dofile），形态照 test_scene_config::TempLua（那份住在测试文件里
@@ -128,6 +145,7 @@ export module test_asset_profile;
 import rlstd;
 import asset_profile;
 import gltf_loader;  // GltfModel / GltfPrimitive（批 B 合并点与对账实得分的输入形态）
+import material_lobes;  // SurfaceModel / WetFilmParams / surfaceModelName（W-A2 语义字段的判据面）
 import vkerror;
 import rllogger;
 
@@ -470,6 +488,229 @@ TEST_CASE("materials 外观覆写反向：越界 / 非数 / 未知键 = unexpect
 		INFO("msg=" << r.error().message);
 		CHECK(msgHas(r.error(), c.needle));
 	}
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// W-A2 显式材质语义：materials[].surface_model / wet_film
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("surface_model：五个 canonical 名逐值进枚举；缺键 = nullopt；投影到全部同名图元") {
+	// 变异红线 31/34。值 = material_lobes 的唯一映射（surfaceModelFromName），不在这里另写表。
+	TempLua f("sm_ok", R"lua(
+return { materials = {
+  { name = "M_OP", style = "pbr", surface_model = "opaque_pbr" },
+  { name = "M_TR", style = "glass", surface_model = "transmissive_pbr" },
+  { name = "M_VG", style = "vegetation", surface_model = "vegetation" },
+  { name = "M_UL", style = "light", surface_model = "unlit_emissive" },
+  { name = "M_WA", style = "water", surface_model = "water_body" },
+  { name = "M_NONE", style = "pbr" },
+} }
+)lua");
+	auto r = loadAssetProfile(f.pathStr());
+	REQUIRE(r.has_value());
+	REQUIRE(r->has_value());
+	struct { const char* name; SurfaceModel want; } cases[] = {
+		{"M_OP", SurfaceModel::OpaquePbr},
+		{"M_TR", SurfaceModel::TransmissivePbr},
+		{"M_VG", SurfaceModel::Vegetation},
+		{"M_UL", SurfaceModel::UnlitEmissive},
+		{"M_WA", SurfaceModel::WaterBody},
+	};
+	for (const auto& c : cases) {
+		INFO("name=" << std::string(c.name));
+		const AssetProfile::Material* m = materialForName(**r, c.name);
+		REQUIRE(m != nullptr);
+		REQUIRE(m->surfaceModel.has_value());
+		CHECK(*m->surfaceModel == c.want);
+	}
+	const AssetProfile::Material* none = materialForName(**r, "M_NONE");
+	REQUIRE(none != nullptr);
+	CHECK_FALSE(none->surfaceModel.has_value());  // 缺键 = nullopt，不是 OpaquePbr
+	// 投影：同名多图元都写（不是只写首个），未登记 / 未声明留 nullopt。
+	// 模型必须含全部登记名（applyProfileStyles 的 0 命中是启动错误）。
+	auto model = makeModel({{"M_VG", 0}, {"M_VG", 0}, {"M_OP", 1}, {"M_NONE", 2}, {"M_TR", 3},
+		{"M_UL", 4}, {"M_WA", 5}, {"Unreg", 6}});
+	REQUIRE(applyProfileStyles(model, **r).has_value());
+	REQUIRE(model.primitives[0].surfaceModel.has_value());
+	CHECK(*model.primitives[0].surfaceModel == SurfaceModel::Vegetation);
+	REQUIRE(model.primitives[1].surfaceModel.has_value());
+	CHECK(*model.primitives[1].surfaceModel == SurfaceModel::Vegetation);
+	REQUIRE(model.primitives[2].surfaceModel.has_value());
+	CHECK(*model.primitives[2].surfaceModel == SurfaceModel::OpaquePbr);
+	CHECK_FALSE(model.primitives[3].surfaceModel.has_value());
+	CHECK_FALSE(model.primitives[7].surfaceModel.has_value());
+}
+
+TEST_CASE("surface_model 反向：未知 / 大小写 / 空串 / 非串 = 启动错误，点名路径与实得值") {
+	// 变异红线 31（映射不严格）。每条都要求消息里出现完整路径前缀（可归因）。
+	struct { const char* tag; const char* body; const char* needle; } cases[] = {
+		{"sm_unknown", "surface_model = \"metal\"", "metal"},
+		{"sm_case", "surface_model = \"Opaque_Pbr\"", "Opaque_Pbr"},
+		{"sm_upper", "surface_model = \"WATER_BODY\"", "WATER_BODY"},
+		{"sm_empty", "surface_model = \"\"", "不得为空串"},
+		{"sm_num", "surface_model = 1", "number"},
+		{"sm_bool", "surface_model = true", "boolean"},
+		{"sm_table", "surface_model = {}", "table"},
+	};
+	for (const auto& c : cases) {
+		INFO("tag=" << std::string(c.tag));
+		TempLua f(c.tag,
+			std::string("return { materials = { { name = \"A\", style = \"pbr\", ") + c.body + " } } }\n");
+		const auto r = loadAssetProfile(f.pathStr());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+		INFO("msg=" << r.error().message);
+		CHECK(msgHas(r.error(), "materials[1].surface_model"));
+		CHECK(msgHas(r.error(), c.needle));
+	}
+}
+
+TEST_CASE("wet_film：五字段全量解析；amount=0 是显式关闭（仍须写全）；缺键 = nullopt；投影含 unlit") {
+	// 变异红线 32（字段丢一半 / 默认值冒充「未声明」）/ 34（不投影）。
+	TempLua f("wf_ok", R"lua(
+return { materials = {
+  { name = "Wet", style = "pbr", wet_film = {
+      amount = 0.5, thickness = 0.25, absorption = { 0.1, 0.2, 0.3 }, ior = 1.5, roughness = 0.2 } },
+  { name = "Off", style = "pbr", wet_film = {
+      amount = 0.0, thickness = 0.0, absorption = { 0.0, 0.0, 0.0 }, ior = 1.0, roughness = 0.0 } },
+  { name = "Dry", style = "pbr" },
+} }
+)lua");
+	auto r = loadAssetProfile(f.pathStr());
+	REQUIRE(r.has_value());
+	REQUIRE(r->has_value());
+	const AssetProfile::Material* wet = materialForName(**r, "Wet");
+	REQUIRE(wet != nullptr);
+	REQUIRE(wet->wetFilm.has_value());
+	CHECK(wet->wetFilm->amount == doctest::Approx(0.5f));
+	CHECK(wet->wetFilm->thickness == doctest::Approx(0.25f));
+	CHECK(wet->wetFilm->absorption == glm::vec3(0.1f, 0.2f, 0.3f));
+	CHECK(wet->wetFilm->ior == doctest::Approx(1.5f));
+	CHECK(wet->wetFilm->roughness == doctest::Approx(0.2f));
+	const AssetProfile::Material* off = materialForName(**r, "Off");
+	REQUIRE(off != nullptr);
+	REQUIRE(off->wetFilm.has_value());  // 显式写全的 amount=0 仍是「声明」（不是省略）
+	CHECK(off->wetFilm->amount == 0.0f);
+	const AssetProfile::Material* dry = materialForName(**r, "Dry");
+	REQUIRE(dry != nullptr);
+	CHECK_FALSE(dry->wetFilm.has_value());
+	// 投影：与外观覆写同口径（unlit 也写；style 的 unlit 口径不变）
+	auto model = makeModel({{"Wet", 0}, {"Wet", 0}, {"Off", 1}, {"Dry", 2}}, {"Wet"});
+	REQUIRE(applyProfileStyles(model, **r).has_value());
+	for (size_t i = 0; i < 2; ++i) {
+		REQUIRE(model.primitives[i].wetFilm.has_value());
+		CHECK(model.primitives[i].wetFilm->amount == doctest::Approx(0.5f));
+		CHECK(model.primitives[i].wetFilm->absorption == glm::vec3(0.1f, 0.2f, 0.3f));
+		CHECK_FALSE(model.primitives[i].style.has_value());  // unlit：style 不写（既有口径）
+	}
+	REQUIRE(model.primitives[2].wetFilm.has_value());  // Off：显式 amount=0 仍投影
+	CHECK(model.primitives[2].wetFilm->amount == 0.0f);
+	CHECK_FALSE(model.primitives[3].wetFilm.has_value());  // Dry：未声明
+	CHECK_FALSE(model.primitives[3].wetFilm.has_value());
+}
+
+TEST_CASE("wet_film 反向：空表 / 缺字段 / 未知子键 / 数组键 / 类型错 / 越界 / 非有限 = 启动错误") {
+	// 变异红线 32。每条断言路径前缀 materials[1].wet_film + 具体字段。
+	struct { const char* tag; const char* body; const char* needle; } cases[] = {
+		// 空表不静默接受：五字段全必填，缺的第一枚（amount）点名
+		{"wf_empty", "wet_film = {}", "materials[1].wet_film.amount"},
+		// 部分字段：声明了却缺目标值 = 错误（不是"缺省中性"）
+		{"wf_partial", "wet_film = { amount = 0.5 }", "materials[1].wet_film.thickness"},
+		{"wf_missing_r", "wet_film = { amount=0.5, thickness=0.1, absorption={0,0,0}, ior=1.5 }",
+			"materials[1].wet_film.roughness"},
+		// 未知子键（拼错）与数组键（不是具名字段）
+		{"wf_typo", "wet_film = { amount=0.5, thicknes=0.1 }", "materials[1].wet_film.thicknes"},
+		{"wf_numkey", "wet_film = { 1.0 }", "materials[1].wet_film["},
+		// wet_film 本身不是表
+		{"wf_scalar", "wet_film = 0.5", "materials[1].wet_film"},
+		// 值域：amount / thickness / ior / roughness 的各半边
+		{"wf_amount_hi",
+			"wet_film = { amount=1.5, thickness=0.1, absorption={0,0,0}, ior=1.5, roughness=0.2 }",
+			"materials[1].wet_film.amount"},
+		{"wf_amount_lo",
+			"wet_film = { amount=-0.1, thickness=0.1, absorption={0,0,0}, ior=1.5, roughness=0.2 }",
+			"materials[1].wet_film.amount"},
+		{"wf_amount_nan",
+			"wet_film = { amount=0.0/0.0, thickness=0.1, absorption={0,0,0}, ior=1.5, roughness=0.2 }",
+			"有限数"},
+		{"wf_amount_inf",
+			"wet_film = { amount=1.0/0.0, thickness=0.1, absorption={0,0,0}, ior=1.5, roughness=0.2 }",
+			"有限数"},
+		{"wf_thick_neg",
+			"wet_film = { amount=0.5, thickness=-0.1, absorption={0,0,0}, ior=1.5, roughness=0.2 }",
+			"materials[1].wet_film.thickness"},
+		{"wf_ior_lo",
+			"wet_film = { amount=0.5, thickness=0.1, absorption={0,0,0}, ior=0.5, roughness=0.2 }",
+			"materials[1].wet_film.ior"},
+		{"wf_rough_hi",
+			"wet_film = { amount=0.5, thickness=0.1, absorption={0,0,0}, ior=1.5, roughness=1.5 }",
+			"materials[1].wet_film.roughness"},
+		// absorption：短 / 长 / 具名 / 多余键 / 负 / 非有限 / 非数 / 整段非表
+		{"wf_abs_short",
+			"wet_film = { amount=0.5, thickness=0.1, absorption={0.1,0.2}, ior=1.5, roughness=0.2 }",
+			"absorption"},
+		{"wf_abs_long",
+			"wet_film = { amount=0.5, thickness=0.1, absorption={0.1,0.2,0.3,0.4}, ior=1.5, roughness=0.2 }",
+			"absorption"},
+		{"wf_abs_named",
+			"wet_film = { amount=0.5, thickness=0.1, absorption={r=0.1,g=0.2,b=0.3}, ior=1.5, roughness=0.2 }",
+			"absorption"},
+		{"wf_abs_extra",
+			"wet_film = { amount=0.5, thickness=0.1, absorption={0.1,0.2,0.3,extra=1}, ior=1.5, roughness=0.2 }",
+			"absorption"},
+		{"wf_abs_neg",
+			"wet_film = { amount=0.5, thickness=0.1, absorption={0.1,-0.2,0.3}, ior=1.5, roughness=0.2 }",
+			"absorption[2]"},
+		{"wf_abs_nan",
+			"wet_film = { amount=0.5, thickness=0.1, absorption={0.1,0.0/0.0,0.3}, ior=1.5, roughness=0.2 }",
+			"absorption[2]"},
+		{"wf_abs_str",
+			"wet_film = { amount=0.5, thickness=0.1, absorption={0.1,\"x\",0.3}, ior=1.5, roughness=0.2 }",
+			"absorption[2]"},
+		{"wf_abs_notable",
+			"wet_film = { amount=0.5, thickness=0.1, absorption=1.0, ior=1.5, roughness=0.2 }",
+			"materials[1].wet_film.absorption"},
+	};
+	for (const auto& c : cases) {
+		INFO("tag=" << std::string(c.tag));
+		TempLua f(c.tag,
+			std::string("return { materials = { { name = \"A\", style = \"pbr\", ") + c.body + " } } }\n");
+		const auto r = loadAssetProfile(f.pathStr());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+		INFO("msg=" << r.error().message);
+		CHECK(msgHas(r.error(), "materials[1].wet_film"));
+		CHECK(msgHas(r.error(), c.needle));
+	}
+}
+
+TEST_CASE("语义字段键轨迹：各记一遍；present 看不到条目子键（已知盲区）；合法 sidecar 零未知键") {
+	// 变异红线 33。materials 是数组段：条目子键是数字，采集器不往里钻 ⟹ 未知子键由严格解析
+	// 兜底（与 asset.bounds 二级子键同一处已知盲区）——这里把「盲区」本身钉成事实，
+	// 免得哪天误以为 lint 覆盖了它。
+	LogTailer log;
+	TempLua f("wf_cov", R"lua(
+return { materials = { { name = "A", style = "pbr", surface_model = "vegetation",
+  wet_film = { amount = 0.5, thickness = 0.1, absorption = { 0, 0, 0 }, ior = 1.5, roughness = 0.2 } } } }
+)lua");
+	AssetProfileKeyTrace trace;
+	auto r = loadAssetProfile(f.pathStr(), &trace);
+	REQUIRE(r.has_value());
+	CHECK(std::ranges::count(trace.read, "materials.surface_model") == 1);
+	CHECK(std::ranges::count(trace.read, "materials.wet_film") == 1);
+	CHECK_FALSE(containsKey(trace.present, "materials.surface_model"));
+	CHECK_FALSE(containsKey(trace.present, "materials.wet_film"));
+	const std::string delta = log.delta();
+	CHECK_FALSE(hasUnknownKeyWarn(delta, "materials.surface_model"));
+	CHECK_FALSE(hasUnknownKeyWarn(delta, "materials.wet_film"));
+}
+
+TEST_CASE("applyProfileStyles 空 materials 早退：新字段一个都不写（空 sidecar ≠ 缺 sidecar）") {
+	// 变异红线 34 的反向半边：早退语义必须原样（不能因为新字段改成"总是遍历"）。
+	auto model = makeModel({{"A", 0}});
+	REQUIRE(applyProfileStyles(model, AssetProfile{}).has_value());
+	CHECK_FALSE(model.primitives[0].surfaceModel.has_value());
+	CHECK_FALSE(model.primitives[0].wetFilm.has_value());
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1 已完成（MaterialLobes 契约/派生 + C++ 镜像 + GPU 探针）；下一步 W-A2（原为「计划，未实施」，同日从 `docs/ssgi_gtao_plan.md` 的 SSGI 前置中单拎）。
+> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2 已完成（MaterialLobes 契约/派生 + 资产 sidecar 显式声明）；下一步 W-A3（材质正确性优先；原为「计划，未实施」，同日从 `docs/ssgi_gtao_plan.md` 的 SSGI 前置中单拎）。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -102,16 +102,20 @@
 - **A2 `surface model` + `wet_film` 显式声明与资产读入口**：资产 sidecar/glTF 导入把显式 surface model 与
   wet_film overlay 进 canonical 参数（现有 style/材质类映射保留兼容层，只做显式声明优先；不做按名猜的新逻辑）；
   导入/编辑器只给诊断提示不写运行时真相源。
-- **A3 消费者接线（阶段 A 逐位保锚）**：`pbr.slang` / `light.frag.slang` / `transparent.frag.slang` /
-  `rtgi_hit_lighting.slang` 等改用 `MaterialLobes` 的 `diffuseBase`/`specBase` 派生值；先保证现有出厂场景
-  截图锚/逐位用例零漂移（不改公式/运算次序）；再按 V10–V14 补分区判据（镜子/金属/电介质/玻璃/水面/湿膜/镜面 AO）。
+- **A3 消费者接线（材质正确性优先；2026-12-24 用户覆盖原「阶段 A 零漂移」口径）**：`pbr.slang` / `light.frag.slang` /
+  `transparent.frag.slang` / `rtgi_units.slang` / `ssr_trace.frag.slang` / `rtgi_hit_lighting.slang` 等改用
+  `MaterialLobes` 的 `diffuseBase`/`specBase`/`specRoughness` 等派生值；补齐 GPU 数据面（`SurfaceModel`/`WetFilmParams`
+  进 per-object ext 或独立表、CPU `resolveSurfaceModel` 落 tag、`wet_film` 唯一施加点）并按 V10–V14 补判据。
+  **不再以旧画面逐位零漂移为前提**（用户 2026-12-24：当前 bistro 材质并不正确，改材质导致画面漂移正常；不漂才奇怪）。
+  修复旧材质语义不一致优先，哪怕改 `lerp`/结合序/特例；仍按消费者/数据面分刀做 A/B，记录旧/新截图哈希与差异归因并重锚。
 - **A4 回归与文档**：旧 `material_class` 保留为管线/着色类别（不与其冲突）；更新 `docs/材质接线收敛_plan.md`
   或新章节记录派生点与边界；`just test` 新增纯函数/契约用例 + 变异红线。
 
 ### 3.3 A 验收
 
 V10 同一参数各估计器读到的 `diffuseBase`/`specBase` 逐位相同；V11 金属/镜子上 SSGI/GTAO 漫反射贡献≈0；
-V12 电介质/玻璃；V13 水面/湿膜；V14 镜面 AO 不混入 `ao` 附件。阶段 A 现有锚不漂移；任何行为变化独立 A/B 记录。
+V12 电介质/玻璃；V13 水面/湿膜；V14 镜面 AO 不混入 `ao` 附件。A1/A2 阶段零行为变化已保锚；A3 材质接线按正确性优先，
+允许并预期画面漂移——每刀单独 A/B 记录旧/新锚与差异归因并重锚，不把「逐位不变」当 A3 验收前提。
 
 ## 4. 轨道 B：`TemporalReprojection` 重投影收敛（SSGI §4.6.2/§4.6.4，判据 V15/V16/V17/V23/V24）
 
@@ -243,8 +247,8 @@ V22 冷/热载入与换场景缓存命中、键变化/损坏可观测；V9 天�
 ## 7. 施工顺序与 worker 任务卡（共用构建锁，串行落盘）
 
 1. **W-B1**：`TemporalReprojection` 纯数学 helper + 四消费者迁移（阶段 A 零漂移）；共享测试向量 + 现有锚零漂移证据。**已完成（2026-12-23）**：`temporal_reprojection.slang` + TAA/ReSTIR GI/DI temporal & final/降噪尾/velocity 迁移；CPU 源树契约 + GPU 探针 870/870；基线/截图 sha256 逐位不变；16 条已知红不扩。
-2. **W-A1/A2**：`MaterialLobes` 契约/派生/资产显式声明；纯函数与资产解析单测；不接线或先只接一个消费者保锚。**W-A1 已完成（2026-12-24）**：`material_lobes.slang` 五模型 + `CanonicalMaterial`/`WetFilmParams`/`MaterialLobes` + 单点派生 + IOR→F0 单源；`rgl/base/material_lobes.cppm` 纯镜像；CPU 11 例 + GPU 逐位探针 1046/1046，变异 3 条红；基线截图 sha256 不变；16 条已知红不扩。下一步 W-A2。
-3. **W-A3**：消费者接线（light/transparent/pbr/rtgi_hit_lighting 等）+ V10–V14 分区判据；阶段 A 锚零漂移。
+2. **W-A1/A2**：`MaterialLobes` 契约/派生/资产显式声明；纯函数与资产解析单测；不接线或先只接一个消费者保锚。**W-A1 已完成（2026-12-24）**：`material_lobes.slang` 五模型 + `CanonicalMaterial`/`WetFilmParams`/`MaterialLobes` + 单点派生 + IOR→F0 单源；`rgl/base/material_lobes.cppm` 纯镜像；CPU 11 例 + GPU 逐位探针 1046/1046，变异 3 条红；基线截图 sha256 不变；16 条已知红不扩。**W-A2 已完成（2026-12-24）**：sidecar `materials[].surface_model`（五 canonical 名精确串）与 `wet_film`（五字段全必填嵌套表）严格解析 + 值轨迹；`AssetProfile::Material`/`GltfPrimitive`/`MaterialAsset` 尾追加字段并投影/去重/金丝雀；CPU +8 例、2 条变异红；无 GPU 布局/消费变化，16 条已知红不扩。
+3. **W-A3**：消费者接线（light/transparent/pbr/rtgi_units/SSR/rtgi_hit_lighting 等）+ GPU 数据面 + V10–V14 分区判据。**材质正确性优先（用户 2026-12-24 覆盖原阶段 A 零漂移口径）**：允许并预期画面漂移，按消费者/数据面分刀 A/B 记录旧/新锚与归因并重锚；不为了让旧画面不动而保留 `lerp`/旧结合序/特例。拆分建议 → §9.2。
 4. **W-C1/C2**：`SceneRadianceField` 契约 + 探针烘焙升级（去未遮挡天空）+ 镜面 probes；室内外机位与预算读数。
 5. **W-C4/C3**：持久缓存（键/原子写/命中/失效/计数）+ 统一消费者接线（IBL/SSR/水面/次级命中/未来 SSGI fallback）。
 6. **W-B2**：reset/generation 单源 + `deriveVelocityField` 多消费者（单独重锚；可放 C 之后或与 D 并行）。
@@ -300,8 +304,32 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   后续动该 helper 的影响面更大，依赖清单必须随 `just reflect`/R1 维持。
 - **W-A1 水膜 Beer–Lambert 的 GPU 判据边界**：GPU 探针只用零吸收（`exp(-0)=1` 精确逐位），非零吸收由 CPU 数学闭式覆盖；
   GPU `exp` 与 CPU `expf` 不保证逐位相同。**风险**：未来若把非零吸收纳入逐位契约，需要专用数值判据而非硬加容差。
+- **W-A2 sidecar 策略与影响面**：`surface_model` 五名精确串（大小写敏感、不按名猜）；`wet_film` 在场即五字段全必填
+  （`amount`/`thickness`/`absorption`/`ior`/`roughness`，`amount=0` 是显式关闭；无隐式默认避免 silent no-op），
+  嵌套子键不在 `present` 采集面、靠严格子解析白名单兜底（已知盲区，已在测试钉住）。只落 sidecar（不做 glTF extras 解析——
+  无标准扩展，别的 DCC 写 extras 暂不识别），字段尾追加到 `AssetProfile::Material`/`GltfPrimitive`/`MaterialAsset`，
+  `MaterialClass`/管线路由/GPU `ObjectMaterialExt` 一行未动；A2 不把 wet 烘进 canonical，留给 A3 单点施加。
+  为守住 500 行预算按职责拆了 `asset_profile:lua_read` 与 `asset_profile:material`（纯搬移 + 新条目语法），
+  风险 = 分区间 module 链接可见性范围扩大，但都非 export、checks/tests 已过。
+- **用户 2026-12-24 口径覆盖（材质正确性优先）**：原计划要求 A3「阶段 A 现有锚零漂移」作废。当前 bistro 材质并不正确，
+  改材质导致渲染漂移正常（不漂才奇怪）；A3 以所有消费者读同一份 `MaterialLobes` 派生、修正现有材质语义为目标，
+  允许改 `lerp`/结合序/特例与 `lerp→lobeLerp` 误差；仅要求分刀 A/B、记录旧/新截图哈希与归因并重锚。该覆盖只针对材质轨道，
+  重投影/场/缓存仍按原纪律。A3 调研发现的硬冲突需在实施时逐条 A/B 裁决：`shadeAmbient` 既有硬约束、`forcesDielectric` 后传
+  metallic、`Vegetation` 环境镜面归零与 `specBase=0.04` 分离、`f0Override` 哨兵 vs `specBase==0`、`wet_film` 唯一施加点
+  （`deferred_geometry`）与全局 `WetTuning` 并存、ReSTIR/命中面缺少材质数据需补 GPU binding、`water`/`point_shadow` 语义不同
+  不接线。
 
 ### 9.2 待实施轨道的已识别冲突 / 高风险管理
+- **W-A3 拆分建议（材质正确性优先，按数据面/消费者分刀便于归因）**：
+  - A3a 数据面：显式 `SurfaceModel` / `WetFilmParams` 进 GPU（推荐尾追加 `ObjectMaterialExt` 64→96B 或独立表；CPU
+    `fillObjectMaterialExt` 跑一次 `resolveSurfaceModel` 落 tag，shader 只读 tag）；布局常量/生成物/sentinel 单测同步，
+    不与公式改动混刀。
+  - A3b 核心光瓣消费者：`pbr.slang`（shadeLight/shadeAmbient/Veg/Ext）+ `transparent.frag` + `rtgi_units` 用 `MaterialLobes`；
+    保留 `forcesDielectric` 后传 metallic、Vegetation 环境镜面归零由消费者显式模型判断；允许画面漂移并单独记录旧/新锚。
+  - A3c `wet_film` 唯一施加点（`deferred_geometry`）与 `WetTuning` 并存顺序；shader 侧加 finite 守卫（NaN/越界 tag 回退），
+    避免 `saturate(NaN)`/双施。
+  - A3d ReSTIR / `rtgi_hit_lighting` 数据缺口补齐与接线（涉及 binding/数据结构）；`water`/`point_shadow` 语义不同不硬接。
+  - A3e V10–V14 判据（CPU 源树契约 + GPU 探针 + 图像/附件分桶）；逐刀 `just shot`/`just regress` A/B 记录旧/新哈希与归因重锚。
 - **SH9 能量问题（用户 2026-12-24 提示）**：当前烘焙主路径未“减去太阳”；真实施加的是 ReSTIR 的 B-only 天空表
   （`makeSkyCellsNoSun` + resolve 加回，实测净偏亮 +0.081 LSB，属无偏估计量不是能量损失）。实际隐患 = 命中面用**未遮挡**全局
   天空 SH（室内漏天光）且又加直接太阳（潜在双计）、`envIntensity` 在天空/命中面两处标定不一致、单次弹射、镜面仍走 env cubemap。

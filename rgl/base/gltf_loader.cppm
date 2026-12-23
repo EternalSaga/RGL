@@ -16,6 +16,9 @@ export import gltf_skin;
 // 切线数学的纯值层（Frisvad 退化回落 + UV 累加生成，gltf_tangent.cppm）：re-export ⟹
 // 既有 `import gltf_loader;` 的消费者（procedural_model / 测试）不改一行就看得见。
 export import gltf_tangent;
+// W-A2：GltfPrimitive 携带显式材质语义（SurfaceModel / WetFilmParams），公开成员类型必须
+// 对 `import gltf_loader;` 的消费者可见 ⟹ re-export（同 gltf_material 先例）。
+export import material_lobes;
 
 namespace RGL {
 
@@ -97,6 +100,16 @@ export struct GltfPrimitive {
 	 *  inward_normal/light_persists）。默认空 = 该节点没登记；同 mesh 多 node 实例化时只取
 	 *  首个引用该 mesh 的 node（见 gltf_loader_impl 的 buildMeshToNode 已知限制）。 */
 	GltfVisibilityMeta visibility;
+	// ─── W-A2：显式材质语义（sidecar `materials[].surface_model` / `wet_film` 的投影落点）───
+	// 追加在末尾且带默认值 ⟹ 既有聚合初始化点零改动（同 style 那条纪律）。
+	/**
+	 * 显式表面模型（nullopt = 未声明）。唯一写入者 = `asset_profile::applyProfileStyles`
+	 * （与 style 同一合并点）；显式声明在 `resolveSurfaceModel` 的优先序里高于 unlit，
+	 * 但**不**改变 `MaterialClass` 的任何路由。运行期兼容回落仍在消费点，不落库。
+	 */
+	std::optional<SurfaceModel> surfaceModel;
+	/** 可选水膜 overlay（nullopt = 未声明；声明即五字段全有值，见 asset_profile:material）。 */
+	std::optional<WetFilmParams> wetFilm;
 
 	/**
 	 * 透明段材质判据（P2b）：BLEND 或 transmission > 0。判据本体 =

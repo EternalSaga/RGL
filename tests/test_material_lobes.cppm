@@ -445,6 +445,32 @@ TEST_CASE("resolveSurfaceModel：显式声明优先，其余按既有事实回�
     CHECK(resolveSurfaceModel(std::nullopt, MC::Pbr, 1.0f) != SurfaceModel::WaterBody);
 }
 
+TEST_CASE("surfaceModelName/FromName：五个 canonical 名往返；未知/大小写/空串拒绝")
+{
+    // W-A2 字符串映射（唯一映射表 material_lobes.cppm::surfaceModelName）。
+    // 期望值独立于实现：五串逐字写死（sidecar 书写面是契约，改拼写 = 全部资产拒启动）。
+    CHECK(surfaceModelName(SurfaceModel::OpaquePbr) == std::string_view("opaque_pbr"));
+    CHECK(surfaceModelName(SurfaceModel::TransmissivePbr) == std::string_view("transmissive_pbr"));
+    CHECK(surfaceModelName(SurfaceModel::Vegetation) == std::string_view("vegetation"));
+    CHECK(surfaceModelName(SurfaceModel::UnlitEmissive) == std::string_view("unlit_emissive"));
+    CHECK(surfaceModelName(SurfaceModel::WaterBody) == std::string_view("water_body"));
+    // 全表往返（kSurfaceModels 是遍历面：加枚举值漏进清单 = 这里少一条，先由穷尽 switch 兜）
+    for (const SurfaceModel m : kSurfaceModels)
+    {
+        const auto back = surfaceModelFromName(surfaceModelName(m));
+        REQUIRE_MESSAGE(back.has_value(),
+            "canonical 名反向解析失败: " << std::string(surfaceModelName(m)));
+        CHECK(*back == m);
+    }
+    // 拒绝面：不是五个精确拼写一律 nullopt（不 find、不小写化、不 trim、不猜）
+    for (const char* bad : {"", "opaque", "Opaque_Pbr", "OPAQUE_PBR", "water", "vegetation ",
+             "transmissive-pbr", "opaque_pbr ", "water_bodyx"})
+        CHECK_MESSAGE(!surfaceModelFromName(bad).has_value(), "不该接受 `" << bad << "`");
+    // 列表与映射同源（错误消息的「可取值」不是手抄名单）
+    CHECK(surfaceModelList()
+        == std::string("opaque_pbr/transmissive_pbr/vegetation/unlit_emissive/water_body"));
+}
+
 // ── ② 设备端探针：协议（与 tests/shaders/material_lobes.comp.slang 同步）────────────
 constexpr uint32_t kInFloats = 24;
 constexpr uint32_t kOutFloats = 20;
