@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；下一步 W-D2（EVSSM/hybrid 图内化 + 删除 externalImage，SSGI 前必须完成）；C3/C4/C2c 与材质 A3c 余项按余力推进。
+> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a 已完成（方向光 EVSSM + 点光 EVSSM/hybrid 图属 RT + 删模块自管布局/跨 pass 边，剩 9 条旧 externalImage 测试红）；下一步 W-D2b（整删 externalImage kind 并重写测试至 0 失败，SSGI 前必须完成）；C3/C4/C2c 与材质 A3c 余项按余力推进。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -10,7 +10,7 @@
 
 | 轨道 | 内容 | 对应 SSGI 前置 | 判据 |
 |---|---|---|---|
-| **已知红基线** | 16 条 `just test` 失败（externalImage 特判半删）**暂不修、不放行特例**；除这 16 条外不得新增红 | — | 失败集合 ⊆ 已知 16 条；D 完成后归零 |
+| **已知红基线** | 16 条 `just test` 失败（externalImage 特判半删）**暂不修、不放行特例**；D2a 后余 9 条（全是旧 externalImage 家族）；除这 9 条外不得新增 | — | 失败集合 ⊆ 已知 9 条；D2b 完成后归零 |
 | **A 材质分账** | `MaterialLobes` 单点派生：canonical 参数 + 显式 surface model + `wet_film` overlay → `diffuseBase/specBase/clearcoat/sheen/transmission/wetFilm` | §5 / 0 阶段 | V10–V14 |
 | **B 重投影收敛** | `TemporalReprojection` 共享纯数学 helper（阶段 A 零漂移）→ reset/generation 单源 + `deriveVelocityField` 多消费者（阶段 B）→ 阶段 C 逐项 A/B | §4.6 / 0.5 阶段 | V15/V16/V17/V23/V24 |
 | **C 场景辐亮度场 + 缓存** | 载入期 RT 烘统一场景辐亮度场（漫反射 SH9 + 镜面 radiance probes）+ 持久磁盘缓存；统一 IBL/SSR/水面/次级命中/未来 SSGI fallback | §2.3 / 1.5 阶段 | V19/V20/V22 |
@@ -259,7 +259,13 @@ V22 冷/热载入与换场景缓存命中、键变化/损坏可观测；V9 天�
    校验（仅图属 RT、mip 段合法、至多一 sampled、storage 不上 depth、显式描述符需显式 format、usage 完整覆盖、
    storageImage 与显式 storage 互斥）；新 `graph_rt_spec::rtSpecFor` 单一转换器 + `needsPreCreatedRtEntry`/`checkPreCreatedRtEntry`
    预建条目护栏；执行器 `ensureOffscreenAttachments` 全部图属 RT 走转换器。新增 8 例 + 2 条变异红；16 已知红不变、
-   两张基线 sha256 仍逐位不变、smoke sync hazard0。下一步 W-D2。
+   两张基线 sha256 仍逐位不变、smoke sync hazard0。**W-D2a 已完成（2026-12-24）**：EVSSM 矩图/点光深度图集/点光矩图
+   均迁为图属 RT（见 §9.2）；方向光/点光模块删本地规格、一次性布局转移与跨 pass 边（`evssmDepthToCompute`/
+   `evssmMomentsToLight` 及 `anyWriteGlobal`/`fragmentRead` 原子），只留 mip 级间链；点光 face 用 `GraphicsPassTargets::depth`
+   单整幅 dynamic rendering 实例 + 逐 tile 动态态；`kEvssmMipLevels` 归 `pass_vocabulary`；`just build`/`checks`/`tools-check` 绿，
+   `just test` 2320 例 2311 过 9 红（全是旧 externalImage 家族，属已知 16 子集），默认/方向 EVSSM/点光 EVSSM/hybrid `--sync`
+   smoke 全过（errors=0/hazard0），两张基线 sha256 仍 `6ff57d6e…`/`19ac7bb4…`，1 条变异（sampled 描述符布局）红并 `cp` 还原。
+   下一步 W-D2b（删 `externalImage` kind 与重写旧测试至 0 失败）。
 8. 收尾：`just build` / `just test`（必须 0 失败）/ `just checks --strict` / `just tools-check` / 相关 `just regress`
    锚更新；文档更新（本计划状态、`docs/ssgi_gtao_plan.md` 引用、`docs/技术概念.md` 若新增机制）。
 
@@ -402,6 +408,28 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   D2 交接风险：矩图 sampled 描述符 layout 必须与图 light pass SRO 计划一致、启动期一次性 Undefined→General 转移必须删、
   多 mip 主 view 不能直接作 color/depth 渲染目标、预发槽需扩为按项槽表/或首建由缓存领槽、`dedicatedMemory/allocationName`
   不是图事实。D1 未迁 EVSSM/未删 externalImage，16 红原样。
+- **W-D2a EVSSM/hybrid 图内化落地（2026-12-24，commit `91e1758a`）**：`planShadowEvssm` 与点光 evssm/hybrid plan 改为
+  图属 RT 共享工厂（`render_graph.cppm`/`:facts` 的 `evssmMomentsAttachmentDesc`/`pointEvssmDepthAttachmentDesc`/
+  `pointEvssmMomentsAttachmentDesc`/`compiledAttachmentFromDesc`，plan 与节点体启动期 ensure 同吃一份）。方向光矩图 =
+  `evssm_moments` offscreen RGBA16F 2048²×8 mip、usage STORAGE|SAMPLED、8 枚 per-mip STORAGE General + 1 枚全 mip SAMPLED SRO；
+  点光深度图集 = `point_evssm_depth` depthOffscreen D32 atlas²（默认 sampled SRO）；点光矩图 = `point_evssm_moments` offscreen
+  RGBA16F atlas²×mips、同描述符链。策略参数经 `RgPointEvssmPlanPolicy`（`ShadowConfig::pointShadowPolicy.evssmMaxLights/
+  evssmFaceResolution`，默认常量归 `shadow_config.cppm`）由 `assembleGraph` → `compileFeatures` → `RgPlanInput` 透传，
+  atlas/mip 由 `pointEvssmAtlasLayout` 算术驱动。节点体（`EvssmMomentsBody`/`PointEvssmShadow` 构造）用共享工厂 →
+  `compiledAttachmentFromDesc` → `rtSpecFor`（矩图带预发 sampled 槽）在启动期 ensure 拿槽；删除本地 `momentsSpec`/`depthSpec`、
+  `runOnce` 一次性 Undefined→General、`depthLayout` 追踪、深度手动 barrier 链与 `evssmDepthToCompute`/`evssmMomentsToLight`
+  两条跨 pass 边（同步原子 26→24），图产布局链/barrier；level 间 `evssmMomentsChain`/`pointEvssmMomentsChain` 与门保留。
+  `PointEvssmFaceBody` 从 `GraphicsPassTargets::depth` 取图解析深度目标（校验非空/view/layout=DSAO），整幅一个 dynamic
+  rendering 实例 + 逐 tile `applyDynamicState`。验证：`just build`/`checks --strict`/`tools-check` 绿；`just test` 2320 例
+  2311 过 9 红（全属旧 externalImage 家族，无新增；此前 16 红中的 render_graph/assembly/point evssm/shadow evssm 已转绿）；
+  smoke 默认/方向 EVSSM/点光 EVSSM/hybrid `--sync` 全 PASS（errors=0/hazard0）；基线 sha256 仍 `6ff57d6e…`/`19ac7bb4…`；
+  变异 sampled 描述符布局 General→红并 `cp` 还原。裁决/风险：① sampled 描述符布局从旧模块的 General 改为 SRO，与图把
+  light 前矩图转到 SRO 的计划一致（旧 General 与图计划错配是必然）；② `rtSpecFor` 不携 `dedicatedMemory/allocationName`，
+  旧模块分配名/专用内存标记随迁移丢弃（D1 已知非图事实）；③ 点光 face 整幅单实例子 tile 动态 viewport/scissor 依赖图先发
+  depth 写前 barrier（已由图 plan 产出）；④ 点光 downsample 级间 hazard 归因日志仍打印 `evssm_moments_chain`（对称首匹配
+  既有行为，图边本身正确）；⑤ 共享工厂在 `render_graph_facts.cppm` 实现但声明在 `render_graph.cppm`，`render_graph_assembly`
+  透传策略参数，`compileFeatures` 尾参数带默认值以兼容旧调用。D2b 待删 `RgAttachmentKind::externalImage` 全部分支/Lua 词表/
+  旧测试并收口 graphics `storageImage*` 规则到 0 失败。
 - **W-C4/C3 调研结论（未实施，待后续）**：
   - C4 键可用来源：`collectTlasInstances` 绝对空间实例表 + `MeshAsset` 拓扑字段 + instanceColors/instanceGeometries（只哈希
     stride/slot，禁设备地址）+ masks/maskAlphaMaps + `instanceColors` + 静态灯/太阳/ambient + sky HDR 内容键 +
