@@ -135,10 +135,10 @@ makeLiveTuningCarriers(entt::registry& registry, RtgiDenoiseTuning rtgiDenoise,
 }  // namespace
 
 /**
- * rtao 通道的 gbuffer_normal 堆槽（`assembleHdrAoChain` 的 rtao 分支，抽函数降认知复杂度；
+ * rtao 通道的 gbuffer_normal 堆槽（`assembleHdrAoChain` 的 RTAO 分支，抽函数降认知复杂度；
  * 抽的判据 = 这段是**一条蕴含关系的对账**，与「领 HDR/AO/阴影槽」那条主干不同轴）。
  *
- * nullopt（ssao 档）= 不建 rtao 条目，逐位不变。有值 = 建 `rtao` 条目要烘的那枚法向槽。
+ * nullopt（图里没有 AO pass）= 不建 rtao 条目。有值 = 建 `rtao` 条目要烘的那枚法向槽。
  *
  * 🔴 法向槽取 `gbSlots[1]`（= `kGBufferAttachments` 的 normal 条目，与 addSsrTraceEntry /
  * RtgiRealtime 同一个来源），而 gbSlots 只在 `deferredMode || ssrDecorated` 才领——rtao 通道的
@@ -152,33 +152,32 @@ std::optional<uint32_t> rtaoNormalSlotOrThrow(std::optional<uint32_t> rtaoTlasSl
 		return {};
 	if (!gbSlots)
 		throw std::runtime_error(
-			"ao.mode = \"rtao\" 但 G-buffer 槽表不在场（gbSlots 无值）——RTAO 采 gbuffer_normal，"
+			"RTAO 落图但 G-buffer 槽表不在场（gbSlots 无值）——RTAO 采 gbuffer_normal，"
 			"而它只在 deferred 装配里领槽。装饰器的 gbuffer_normal 判据与这条对不上 = 装配接线"
 			"被改过，查 gBufferSlotsAndLightEntry 的 deferredMode 分支");
 	return (*gbSlots)[1];
 }
 
 /**
- * AO 通道条目装配（2026-11-06 双通道重构）：**两条互斥通道选一条建**。
+ * AO 通道条目装配：「砍旧退化链」之后 AO 只有 RTAO 一条通道（旧 SSAO 条目已删）。
  *
  * 抽函数的判据 = 「建哪条管线条目」与「图上那条 AO pass 的 state 叫什么」必须**同门**，
  * 而这件事与 `assembleHdrAoChain` 的主干（领 HDR / AO / 深度 / 阴影槽 + 色输入优先级链）不同轴。
  * 顺手把 `assembleHdrAoChain` 的认知复杂度压回红线内（分支只有一处，早返回）。
  *
- * 判据取**图事实**（`rtaoTlasSlot` 有值 ⟺ `ao.rtao` plan 落图）而不是配置意图：选了 rtao 档
- * 而装饰没落图时若照样建 rtao 条目 = 建了一条没有 pass 执行的条目，而真正的 AO pass 查不到
- * 条目 = Renderer 构造期 throw 点名 state（今天 `ao.rtao` plan 的结构化拒绝会先拒启动，两者
- * **暂时**等价；吃图形态 = 把"暂时等价"变成"结构上不可能不等价"）。
+ * 判据取**图事实**（`rtaoTlasSlot` 有值 ⟺ `ao.rtao` plan 落图）而不是配置意图：装饰没落图时
+ * 若照样建 rtao 条目 = 建了一条没有 pass 执行的条目，而真正的 AO pass 查不到条目 = Renderer
+ * 构造期 throw 点名 state（`ao.rtao` plan 的结构化拒绝会先拒启动；吃图形态 = 把"暂时等价"
+ * 变成"结构上不可能不等价"）。自定义图里根本没有 AO pass 时 `rtaoTlasSlot` 为空 ⟹ 不建条目。
  */
 void addAoChannelEntry(ShaderRegistry& pipelines, uint32_t depthSlot, uint32_t samplerSlot,
 	std::optional<uint32_t> rtaoTlasSlot,
 	const std::optional<std::array<uint32_t, 5>>& gbSlots) {
-	if (const auto normalSlot = rtaoNormalSlotOrThrow(rtaoTlasSlot, gbSlots); normalSlot) {
-		[[maybe_unused]] auto rtaoIdx = pipelines.addRtaoEntry(depthSlot, *normalSlot,
-			*rtaoTlasSlot, samplerSlot);
-		return;
-	}
-	[[maybe_unused]] auto aoIdx = pipelines.addAoEntry(depthSlot, samplerSlot);
+	const auto normalSlot = rtaoNormalSlotOrThrow(rtaoTlasSlot, gbSlots);
+	if (!normalSlot)
+		return;  // 图里没有 AO pass（自定义图）⟹ 没有条目要建
+	[[maybe_unused]] auto rtaoIdx = pipelines.addRtaoEntry(depthSlot, *normalSlot,
+		*rtaoTlasSlot, samplerSlot);
 }
 
 /** `assembleHdrAoChain` 的产物：两个后处理链尾节点体要烘的槽（各只在对应门开时有值）。 */
@@ -250,11 +249,11 @@ std::optional<BloomPassInputs> wireBloomChain(RenderTargetCache& rtCache,
  *                        变体，并把链头再推到 bloom_out
  * @param gbSlots         SSR 条目要烘的 G-buffer 5 槽（ensureDeferredGBufferSlots 产物；
  *                        nullopt = 自定义图无 G-buffer，SSR 条目不建）
- * @param rtaoTlasSlot    `ao.mode = "rtao"` **且图事实 rtaoDecorated** 时有值 = 烘焙持有的那枚
- *                        TLAS 堆槽（`RtgiBake::traceSlots()->tlas`，来源唯一化见
- *                        `assembleBackEnd` 里的 `rtaoTlasSlotOrThrow`）。有值 ⟹ 建 **rtao 通道**
- *                        的条目（`addRtaoEntry`，条目名 = state = "rtao"，多绑 gbuffer_normal =
- *                        `gbSlots[1]` + TLAS = 本参数）；nullopt ⟹ 建 SSAO 条目，**逐位不变**。
+ * @param rtaoTlasSlot    图事实 rtaoDecorated 时有值 = 烘焙持有的那枚 TLAS 堆槽
+ *                        （`RtgiBake::traceSlots()->tlas`，来源唯一化见 `assembleBackEnd` 里的
+ *                        `rtaoTlasSlotOrThrow`）。有值 ⟹ 建 **rtao 条目**（`addRtaoEntry`，
+ *                        条目名 = state = "rtao"，多绑 gbuffer_normal = `gbSlots[1]` + TLAS =
+ *                        本参数）；nullopt（图里没有 AO pass）⟹ 不建 AO 条目。
  *                        🔴 判据取**图事实**而不是配置意图（同 `taaDecorated` 那条纪律）：图上那条
  *                        AO pass 的 state 没被改成 "rtao" 时本处若照样建 rtao 条目 = 建了一条
  *                        没有 pass 执行的条目，而真正的 pass 查不到条目 = 构造期 throw。
@@ -857,9 +856,9 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 批 13.6）或 `aoApplyDecorated`（AO 乘在专用 ao_apply pass 里，与"谁做时域"解耦）。
 	// 两者**互斥**：`planAoApply` 的第一条判点就是「taa 在图里」= `orderConflict`（旧
 	// `decorateAoApplyPass` 的同一跳过条件，该装饰器已随长程计划 §7 T7b2b2 退场）。
-	// 🔴 2026-11-06：原来还有第三个来源 `|| SceneEnv::aoInLighting`，随那枚键一起删。今天 AO
-	// **恒**在 light/transparent 施加（两条通道都是，只是施加点不同），tonemap 那一侧的判据
-	// 直接吃 `readAoMode()`（scene.slang），不再需要本标志替它记「light 有没有乘过」。
+	// 🔴 AO 只剩 RTAO 一条通道，恒在 light/transparent 施加（乘 GI 间接漫反射），所以
+	// tonemap/taa/ao_apply 的整图后乘臂恒跳过。本标志仍记「时域之前有没有施加点」，
+	// 吃它的地方不再需要替 light 记「有没有乘过」。
 	registry.ctx().get<SceneEnv>().aoAppliedPreTemporal = taaDecorated || aoApplyDecorated;
 	// C3：GPU culling 候选表（本体见 `buildCullCandidates`——拆出去的判据是职责：那一段是
 	// 「从 registry 抽数据」，本函数是「按依赖序装配对象」，两者失效形态不同轴）。

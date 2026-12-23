@@ -39,9 +39,7 @@ bool checkAo(const RtgiSceneFacts& f, const GiGtConfigExpect& want, std::string&
 
 bool checkGates(const RtgiSceneFacts& f, const GiGtConfigExpect& want, std::string& why)
 {
-    return checkBoolGate("runtime.lua 的 `rtgi.enabled`", f.rtgiEnabled, want.rtgiEnabled,
-               "GT 嵌在主门内；拼错键也表现为这里读到 false", why)
-        && checkBoolGate("runtime.lua 的 `rtgi.reference`", f.rtgiReference, want.rtgiReference,
+    return checkBoolGate("runtime.lua 的 `rtgi.reference`", f.rtgiReference, want.rtgiReference,
             "GT 总传输 / /gt-direct 的门", why)
         && checkBoolGate("runtime.lua 的 `rtgi.surface_probes`", f.rtgiSurfaceProbes,
             want.rtgiSurfaceProbes,

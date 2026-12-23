@@ -126,7 +126,7 @@ SceneLight readSceneLight()
 //     ⚠ 已知遗留副本：ssr_trace.frag 的 `EnvParamsS` / `readEnvParamsS()`（改名避撞）——
 //     合并它要重跑 ssr 档逐位探针，账挂 docs/透明混合管线_plan.md §4。
 //   · readExposure()：tonemap.frag.slang 唯一消费者（原形 = `envData.Load(56)`）。
-//   · readSceneEyePos()：ao.frag.slang 把 SSAO 半分辨率深度线性化用（原形 =
+//   · readSceneEyePos()：全屏 pass 取主光 eyePos 用（原形 =
 //     `asfloat(sceneData.Load3(12))` = 主光 eyePos，装配层每帧写）。
 //   · readSkyInvViewProj()：sky.slang 反投影与 shadow.slang 级联选级**两处共用**
 //     （列主序 4 列；消费方按列取，勿 float4x4(c0,c1,c2,c3)——见 clipToWorld）。
@@ -513,9 +513,9 @@ float3 envBrdfFactor(float NoV, float roughness, float3 F0)
     return F0 * A + B;
 }
 
-// ── 屏幕 ↔ 世界重建（Phase 14 批 14.4 自 ao.frag / taa.frag 抬升为单一来源）──
+// ── 屏幕 ↔ 世界重建（Phase 14 批 14.4 自旧 ao.frag / taa.frag 抬升为单一来源）──
 //
-// 为什么抬上来：`clipToWorld` / `worldFromDepth` 此前在 ao.frag 与 taa.frag 里**逐字相同
+// 为什么抬上来：`clipToWorld` / `worldFromDepth` 此前在旧 ao.frag 与 taa.frag 里**逐字相同
 // 各存一份**（本批实测 diff 过），速度场是第三家。而速度场与 TAA 重投影的正确性判据恰恰是
 // 「两者必须互逆一致」——三份拷贝意味着"改了两处忘第三处"不报错、画面照样动，正是本项目
 // 反复踩的漂移形态（同 `readAoStrength` 从 tonemap 局部函数抬进本模块的理由）。
@@ -976,7 +976,7 @@ float4 readTaaClipControl()
  * 80B = 5×vec4）。消费端 = light.frag 的 GI 项（`rtgiIrradiance`，经 `rtgi.slang`）。
  *
  * 三个字段的口径（**全部由 CPU 从 `RtgiGridParams` 算一次**，shader 不重推）：
- *  · `grid.x` = 1/0：网格缓存里有没有真数据（= 引擎 `rtgi.enabled` 且烘焙跑过）。
+ *  · `grid.x` = 1/0：网格缓存里有没有真数据（= 烘焙跑过）。
  *    = 0 时 9 枚 3D 纹理内容是 Resources 的 1×1×1 零占位图，读出来也是 0——本标志
  *    让"没有 RTGI"与"有 RTGI 但探针全黑"在像素上可分，也让门关路径不付采样代价。
  *  · `grid.yzw` = (resX, resY, resZ)：三维格点数（**含两端点**，见 `gridProbePosition`）。
@@ -993,14 +993,9 @@ struct RtgiParamsBlock
     float4 grid;     // (enabled, resX, resY, resZ)
     float4 origin;   // (minX, minY, minZ, 0)
     float4 extent;   // (sizeX, sizeY, sizeZ, 0)
-    // (**x = AO 通道**, **y = directGt**, **z = 实时消费门**, **w = 半→全 uv 换算常数**)：
-    // x = 走哪条 AO 通道（configs/runtime.lua `ao.mode`，读取面 `readAoMode`）。编码 1/2 而**不是
-    // 0/1**：让「本字段没写过」（0）与「ssao 档」在像素上可分。
-    //  · **1 = SSAO** ⟹ AO 只乘 **IBL 漫反射**（light.frag 的 shadeAmbient），GI 项乘 1.0；
-    //  · **2 = RTAO** ⟹ AO 只乘 **GI 间接漫反射**（light 与透明段同口径），IBL 漫反射乘 1.0。
-    // 两档都**只**在 light/transparent 施加一次 ⟹ taa / ao_apply / tonemap 的整图后乘臂恒跳过
-    //（那条臂连同它曾经的开关 `ao.in_lighting` 一起退役；为什么必须退役 = 债-184：出厂
-    // `rtgi.enabled=true` 时 IBL 漫反射被 GI 整项置 0，"只乘 IBL"的 AO 对成片零贡献）。
+    // (**x = 保留位（恒 0）**, **y = directGt**, **z = 实时消费门**, **w = 半→全 uv 换算常数**)：
+    // x 曾是 AO 通道编码（1 = SSAO / 2 = RTAO，读取面 `readAoMode`）——AO 只剩 RTAO 一条通道后
+    // 已删除，x 恒写 0；保留这个 vec4 布局以免改 struct/schema（reflect 不需要动）。
     // y = 🔴 **debug-only** 门 `rtgi.direct_gt`（configs/runtime.lua）：1 = light.frag 的 GI 项
     // **不采 SH9 探针网格**，改采 binding 47 的屏幕空间逐像素直接辐照度（`/gt-direct` 产出，
     // `readRtgiDirectGt` 消费）；0 = 出厂 bake（逐位不变）。2AFC「真 GT 渲染」的前置。
@@ -1117,12 +1112,4 @@ float3 prevSceneToScene(float3 p)
 float3 rtSpaceToScene(float3 p)
 {
     return p - readRtgiParams().rtgiGridShift.xyz;
-}
-
-/// 走的是哪条 AO 通道：**1 = SSAO**（AO 乘 IBL 漫反射）、**2 = RTAO**（AO 乘 GI 间接漫反射）。
-/// 消费端 = light / transparent（施加点选路）+ taa / ao_apply / tonemap（整图后乘臂已退役）。
-/// 编码唯一产地 = C++ 侧 `aoModeSceneValue`（本文件不抄第二份 1/2 的来历）。
-float readAoMode()
-{
-    return rtgiParams.aoParams.x;
 }

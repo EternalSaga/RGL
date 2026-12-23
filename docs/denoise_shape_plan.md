@@ -851,7 +851,7 @@ A/B/A 三台对照（同一台机器、同一会话、串行；日志见 §6.1.0
 1. ~~`render_graph.cppm` 契约常量拆分~~ **已完成**：新分区 `render_graph:contracts`，
    主接口 485→350 代码行；导出名与门关行为不变，门开截图与拆分前逐位相同；`just gates` 五绿。
 2. ~~真 MV（把假 0 换掉）~~ **已完成（第四刀）**：`deriveVelocityField` =
-   `aa=fsr || (rtgi.enabled && denoise_shape)`；pack 读 `velocity`，temporal 把 `.w` 也当否决票。
+   `aa=fsr || denoise_shape`（RT 恒前置）；pack 读 `velocity`，temporal 把 `.w` 也当否决票。
    静态读数不变；移动机位 A/B 见 §6.1.0.1（通道生效，但该量具无 GT，不判优劣）。
    **剩余**：mvZ 接 `denoise_hist.a − viewZ`；逐物体运动（债-35 另一半）未接。
 3. ~~history length~~ **已接（第六刀）**：`alpha = max(alphaBase, 1/n)`、`n ≤ 10`、逐像素 ping-pong
@@ -998,7 +998,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag denoise_on --start-fram
 **派生件**，不是独立配置键：
 
 - `deriveVelocityField`（`rgl/base/runtime_config_impl.cppm`，所有键解析完后调一次）今天有**两条**
-  来源：`aa = "fsr"` **或**（`rtgi.enabled && rtgi.denoise_shape`）。旧的 `velocity_field` lua 键已撤并。
+  来源：`aa = "fsr"` **或** `rtgi.denoise_shape`（RT 恒前置）。旧的 `velocity_field` lua 键已撤并。
 - 图侧只在 `runtime.velocityField` 为真时落 `velocity` pass（门在目录：`velocityField` 不置位 =
   该特性不生效 = `compileFeatures` 不落它）；
   装配层 `assembleHdrAoChain` 也只在 `velocityDecorated` 时创建 velocity RT/条目。
@@ -1351,7 +1351,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag denoise_on --start-fram
 ### 6.1.0.1 第五刀（2026-11-10，真 MV）
 
 - **改了什么**：`velocityField` 的派生从 `applyAaKey` 内一行改成 `deriveVelocityField`
-  （`aa=fsr || (rtgi.enabled && denoise_shape)`，所有键解析完后调一次）；pack 的 binding 4 恢复为
+  （`aa=fsr || denoise_shape`，所有键解析完后调一次）；pack 的 binding 4 恢复为
   `velocity`（输出顺延到 5..8）；temporal 把 `g_motion.w` 也作为混历史的否决票。
 - **门控实测**：默认档 `just shot` PASS、无 velocity pass；`denoise_shape+aa=off` PASS，日志有
   velocity pass 且 pack 映射到 velocity 槽；`aa=taa+denoise_shape` PASS（taa 与 velocity 同时在图里）；

@@ -19,7 +19,7 @@
 // 它是 light pass 专属形态，且 R7 护栏对「新增 ByteAddressBuffer 声明」是 ERROR 级。
 // 本文件收的是**已经算好的 shadowFactor 标量**，各调用方自己决定怎么得到它。
 
-import scene;    // irradianceSH / envBrdfFactor / readSceneLight（SceneLight）/ readEnvIntensity / readEnvMipRange
+import scene;    // envBrdfFactor / readSceneLight（SceneLight）/ readEnvIntensity / readEnvMipRange
 import lights;   // 多灯：readLightCount / readGpuLight（lights 自带 binding 24 载体）
 import material_class;  // MaterialClass 具名谓词（材质类别收敛刀 A′：isVeg bool → 具名 enum）
 
@@ -183,28 +183,20 @@ float3 shadeLightExt(float3 N, float3 V, float3 L, float3 radiance, float atten,
     return specular;
 }
 
-// 环境光项（Phase 8 批次 ④a 完整版 IBL）：漫反射 = SH9 辐照度 irradianceSH(N)（scene.slang），
-// 镜面 = prefiltered env × BRDF split-sum（envBrdfFactor）。env.mipRange=0（无环境）回落常
-// ambient（旧行为 BIT 兼容）。植被 env 镜面 = 0（掠射天空镜像 = 油亮湿感，探针定案）。
-// Lambert 1/π：irradianceSH 输出真辐照度 E，出射 = E·albedo/π（与直接光 shadeLight 的 albedo/π
-// 一致；Filament 把该 1/π 烘进 CPU SH 系数，我们在求值端）。
-/// @param aoVisibility 环境漫反射的 AO 可见度（1 = 不遮蔽）。🔴 **只乘漫反射**——直接光、
-///   镜面、GI 都不该在这里被压（物理上 SSAO 近似的是「天空/环境光被近场遮挡」，
-///   docs/rtgi_gt_参考路径追踪.md §3.2）。调用方按 `readAoMode()` 传值（2026-11-06 AO 双通道
-///   重构）：**ssao 档**传 `lerp(1, ao, strength)`，**rtao 档**恒传 1.0（那一档的 AO 乘在 GI 项上，
-///   两处只乘一处，否则双施）；`× 1.0` 是 IEEE 精确 ⟹ 逐位不变。
-/// @param diffuseWeight 漫反射 IBL 的**外部**权重（1 = 保留，0 = 整项移除）。
-///   🔴 0 只有一种来源：RTGI 网格**已含天空**（miss 回落到天空表）时，天空已在 GI 里，
-///   再留全局 IBL 漫反射 = 双计；docs/rtgi_gt_参考路径追踪.md §3.1 第二行。
-///   GI 关闭（`grid.x = 0`）时恒 1.0 ⟹ `× 1.0` 逐位不变。
+// 环境光项（Phase 8 批次 ④a 完整版 IBL，砍旧退化链后**只剩镜面**）：镜面 = prefiltered env
+// × BRDF split-sum（envBrdfFactor）。env.mipRange=0（无环境）= 无项可加，返回 0。
+// 植被 env 镜面 = 0（掠射天空镜像 = 油亮湿感，探针定案）。
+// 🔴 屏幕光照不再消费全局 IBL 漫反射：GI 烘焙的 miss 已回落天空（天空在 GI 里），
+// 再留全局 IBL 漫反射 = 双计（docs/rtgi_gt_参考路径追踪.md §3.1 第二行）。`irradianceSH`
+// 本身保留，现存消费者 = `restir_init.comp.slang` 的命中面环境光（以及 SSGI 计划里的
+// 天空回落参考）；SH9 探针烘焙 / 天空表走的是 `sh9Irradiance`，不经本函数。
 /// @param mc 材质类别（具名 enum，见 material_class.slang）——植被镜面归零等判据走
 ///   `mc.isVegetation()` 具名谓词，不再有 `isVeg` 裸 bool / 开区间魔数（材质类别收敛刀 A′）。
 /// @param ext 逐对象材质扩展（clearcoat/sheen；零扩展时新增数学整段不执行，见上方「材质扩展层」段）。
 /// @param f0Override P2b 透射分支的 F0 覆盖（x < 0 = 不覆盖；非透射调用点不传 ⟹ 逐位不变）。
 float3 shadeAmbient(TextureCube<float4> envMap, SamplerState envSampler,
                     float3 N, float3 V, float3 albedo, float metallic, float roughness,
-                    MaterialClass mc, EnvParams env, float3 ambientConstant, float aoVisibility,
-                    float diffuseWeight, ObjectMaterialExt ext,
+                    MaterialClass mc, EnvParams env, ObjectMaterialExt ext,
                     float3 f0Override = float3(-1.0))
 {
     float3 F0 = f0Override.x >= 0.0 ? f0Override : lerp(float3(0.04), albedo, metallic);
@@ -212,10 +204,8 @@ float3 shadeAmbient(TextureCube<float4> envMap, SamplerState envSampler,
     if (env.mipRange > 0.0)
     {
         float3 R = reflect(-V, N);
-        float3 irradiance = irradianceSH(N);
         float3 envSpec    = envMap.SampleLevel(envSampler, R, roughness * env.mipRange).rgb;
-        float3 ambient = irradiance / 3.14159265 * albedo * (1.0 - metallic) * aoVisibility * diffuseWeight
-            + envSpec * envBrdfFactor(NdotV, roughness, F0) * (mc.isVegetation() ? 0.0 : 1.0);
+        float3 ambient = envSpec * envBrdfFactor(NdotV, roughness, F0) * (mc.isVegetation() ? 0.0 : 1.0);
         // 扩展层（零扩展不进）：清漆先按 Fresnel 扣基础层能量再叠自己的环境镜面；sheen 叠加。
         if (ext.hasShadingExt())
         {
@@ -234,33 +224,7 @@ float3 shadeAmbient(TextureCube<float4> envMap, SamplerState envSampler,
         }
         return ambient * env.intensity;
     }
-    return ambientConstant * albedo * (1.0 - metallic) * aoVisibility * diffuseWeight;
-}
-
-/// 环境镜面项（IBL specular）**单独**取出，供 SSR 命中处相减。
-///
-/// 为什么是「调同一个 shadeAmbient」而不是另写一份镜面算式：SSR 在 post-lighting 阶段拿不到
-/// light pass 的中间量，只能重算「light 加进 scene_hdr 的那一项」再减掉。重算的任何一个口径
-/// 漂了（植被归零、clearcoat 的能量守恒缩放与追加项、sheen 追加项、metallic 的强制电介质、
-/// roughness 钳制）都会让减法与加法不相消：轻则双计偏亮，重则反射到暗物时整块过暗。
-/// 本项目已经因为「两份实现 + 严格同源注释」踩过坑（见文件头），所以相减方必须**调用**
-/// 同一函数，而不是维护第二份镜像。
-///
-/// 数学上它精确等于 light 的镜面部分：`shadeAmbient` 的漫反射项带 `diffuseWeight` 因子，
-/// 传 0 时该项是 IEEE 精确的 `+0`（`x * 0.0 == ±0`，且 `0 + spec == spec`），剩下的正是
-///   `spec·(1 − cc·Fcc) + cc·envSpec_cc + sheen·envSpec_sheen`，再乘 `env.intensity`。
-/// clearcoat 的能量守恒会缩放**整个** ambient（含漫反射）——所以不能只截取「基础镜面」那
-/// 一项，必须让同一个函数体执行完再取结果；`aoVisibility` 只乘漫反射，传 1.0。
-/// `env.mipRange == 0`（env 未上传）时 shadeAmbient 走常 ambient 回落分支，返回
-/// `ambientConstant·…`，传 `ambientConstant = 0` ⟹ 恰为 0 = light 也没加任何镜面项。
-/// @param roughness 调用方须传 **light.frag 口径的钳制后**粗糙度（clamp 到 [0.04, 1]）。
-/// @param metallic  调用方须传 light.frag 口径的金属度（clamp 后、`forcesDielectric()` 归零后）。
-float3 ambientSpecularOnly(TextureCube<float4> envMap, SamplerState envSampler,
-                           float3 N, float3 V, float3 albedo, float metallic, float roughness,
-                           MaterialClass mc, EnvParams env, ObjectMaterialExt ext)
-{
-    return shadeAmbient(envMap, envSampler, N, V, albedo, metallic, roughness, mc, env,
-                        float3(0.0), 1.0, 0.0, ext);
+    return float3(0.0);
 }
 
 /// 点光可见度读取（P2-I I1：可见度存储 = 按灯数伸缩的 SSBO，每像素 words 个 uint，

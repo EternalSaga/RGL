@@ -155,7 +155,7 @@ std::string frameAttachment(const std::string& dir, const FrameManifest& manifes
             got += (got.empty() ? "" : " ") + n;
         throw std::runtime_error("帧目录 " + dir + " 的 manifest 里没有附件 `" + name
             + "`（实到 " + std::to_string(manifest.names.size()) + " 件：" + got
-            + "）——`rtgi_*` 三枚的前提是 `rtgi.enabled` + `rtgi.realtime` 两枚门（`--capture`"
+            + "）——`rtgi_*` 三枚的前提是 `rtgi.realtime` 门（RT 恒前置）（`--capture`"
               " 默认开），固定三项的前提是 deferred 装配");
     }
     const fs::path p = fs::path(dir) / manifest.files[static_cast<size_t>(at)];

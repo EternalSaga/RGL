@@ -30,7 +30,7 @@ static const float kShadowFarFadeK = 4.0;
 // 采样器等价（都是取单个纹素），换成比较采样器不换来任何好处，反而多一层
 // SPIR-V 语义（SampledImage+Dref vs SampledImage）与无意义混合。手动比较也让 PCF 的加权形式在同一行
 // 代码里可见（当前 4 抽头等权，改 9 抽头只动一个数）。本项目已有先例：
-// ao.frag 同样用普通 pointSampler 采深度后手动比较。
+// rtao.frag 同样用普通 pointSampler 采深度后手动比较。
 
 import scene;  // readSceneLight / readSkyInvViewProj（头区 UBO binding 22）+ readShadowViewProj / readCascadeSplits / readShadowParams / readShadowDepthBias
 
@@ -282,7 +282,7 @@ float evssmCoverage(float2 uv, float refZ, float texelWorld,
 // 各向同性单次比较采样（4 抽头 PCF 在此展开，见下）。返回 1 = 全亮，0 = 全遮。
 //
 // **uv 的 y 翻转**：光空间 NDC 的 y 向上（+1 顶），framebuffer 采样 uv 的 y 向下（0 顶），
-// 故 uv.y = 0.5 - ndc.y*0.5。与 ao.frag / light.frag 的 ndc↔uv 约定同款。
+// 故 uv.y = 0.5 - ndc.y*0.5。与 rtao.frag / light.frag 的 ndc↔uv 约定同款。
 // **深度比较**：读回的 depth 是 Vulkan 零到一 [0,1]，与 shadow mesh 写入的值同域，直接比。
 float sampleShadow1Tap(float3 worldPos, float3 N)
 {
@@ -385,7 +385,7 @@ float sampleShadow1Tap(float3 worldPos, float3 N)
     // ⑥ 4 抽头 PCF（2×2，偏移半个纹素）：单抽头的阶梯状阴影边在 1024² 块上肉眼可见，
     // 4 抽头是"看不出锯齿"与"不多花 4 倍采样"的平衡点。偏移量用 texel 常量而非屏幕导数：
     // texelSizes 是 scene data 里的 uniform（每帧一样）而不是按像素变化的；用 ddx/ddy 会在
-    // 分支内未定义（同 ao.frag 批 11.4 的教训）。
+    // 分支内未定义（同 rtao.frag 的教训）。
     // ⚠ **单位**：这里的偏移是 **uv**，而上面那个 `texel` 是**世界米/纹素**（= 2·r/块边长，
     //   ② 拿它乘法线做世界系偏移是对的）。半个纹素换算到 uv 只跟图集边长有关、与 r 无关：
     //   块是图集里像素对齐的一块 ⟹ 1 块纹素 = 1 图集纹素 = 1/atlas.x uv。

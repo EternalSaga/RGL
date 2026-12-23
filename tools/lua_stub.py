@@ -54,7 +54,7 @@ def build_targets() -> int:
     if not src.is_file():
         print(f"Error: {src} not found after building {TARGETS}", file=sys.stderr)
         return 1
-    shutil.copyfile(src, dst)
+    shutil.copy(src, dst)  # copy（不是 copyfile）：保留可执行位，dst 新建时不带它
     return 0
 
 

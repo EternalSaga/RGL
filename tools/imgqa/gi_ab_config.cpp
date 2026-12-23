@@ -76,9 +76,6 @@ bool checkGiAbConfigSemantics(const RtgiSceneFacts& f, GiAbArm arm, std::string&
     return checkBoolGate("diagnostics.lua 的 `rpc`", f.rpc, true,
                "钉机位与出图全靠 RPC，关 = 一台仪器都跑不动", why)
         && checkBoolGate("runtime.lua 的 `headless`", f.headless, true, "RPC 驱动的前提", why)
-        && checkBoolGate("runtime.lua 的 `rtgi.enabled`", f.rtgiEnabled, true,
-               "bake 臂 = 出厂交付态，而交付态的 GI 就是探针网格 bake（关了就变成「无 GI vs 真 GT」，"
-               "量的不是交付画面）", why)
         && checkBoolGate("runtime.lua 的 `rtgi.reference`", f.rtgiReference, true,
                "`/gt-direct` 的前置；两臂都开它，bake 臂不读那张纹理", why)
         && checkFov(f, why) && checkDirectGt(f, arm, why);

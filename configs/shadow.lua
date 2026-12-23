@@ -50,7 +50,7 @@ return {
     -- 两枚同时归零影子就贴到桩底，代价是地面长出痤疮（台账读数在 docs/还债总账.md 债-178）。
     -- ⟹ 深度比较必须偏置，这条缝在阴影图那一侧补不回来，只能**另给一路遮挡**。
     --
-    -- **AO 补不了它**：出厂 `ao.in_lighting = true` 之后 SSAO/RTAO 只乘 IBL 漫反射或 GI 间接漫反射，
+    -- **AO 补不了它**：AO 恒为 RTAO，只乘 GI 间接漫反射，
     -- **直接光那一项不过 AO**（施加点 → scene_context / scene_config 注释）。而这条亮缝正是直接光
     -- 的缺陷 ⟹ 裁决在 docs/rtgi_plan.md §4.3「按光照项分工」表里那一格：
     -- 「直接光 | 阴影贴图（接触阴影缺）| 该 —— 补接触」。本键就是那一格的开关。
@@ -72,10 +72,8 @@ return {
     -- shader_registry_fullscreen.cppm::addContactShadowEntry）。两档都是 1 条射线量级 /
     -- 无帧号 / 无随机 / 无时域 ⟹ 同输入逐位同图（门开档的确定性判据因此是**硬**判据）。
     --
-    -- 🔴 **蕴含关系是档相关的**：只有 "rt" 蕴含 `rtgi.enabled`（射线要有 TLAS
-    -- 可追）——只开它不开那扇门 = **拒启动**并点名四种来源（判点
-    -- rgl/main_impl.cppm::contactTlasSlotOrThrow；本键在 shadow.lua、那扇门在 runtime.lua，
-    -- 两处不同文件，是最容易只开一边的组合）。"ss" 读本帧深度缓冲，**rtgi 关着也照样出活**，
+    -- 🔴 **档相关的 TLAS 依赖**：只有 "rt" 要追那枚 TLAS（RT 恒前置，TLAS 恒在，不再有
+    -- `rtgi.enabled` 门需要同时打开）。"ss" 读本帧深度缓冲、不碰 RT，
     -- 这是它相对 rt 档的全部存在理由。
     --
     -- 两档的画质边界与帧时间取舍表 → docs/contact_shadow_plan.md（ss 看不见屏幕外的遮挡体；
@@ -107,9 +105,8 @@ return {
     -- **旧 rt 档第一版边界**（不藏；新档的边界见 docs/I2_混合阴影_plan.md）：
     --   · **硬影**：没有软影/PCF（二值可见度，不做半影；软半影是 8 条圆盘射线的平均）；
     --   · **透明段**：transmission 分支已接点光可见度（binding 63）；非透射 BLEND 保持旧旁路；
-    --   · **蕴含 `rtgi.enabled`**：TLAS 只有一条来路（与 rtgi_trace / RTAO / contact_shadow_rt
-    --     同一枚），只开本键不开那扇门 = 装配期拒启动并点名（本键在 shadow.lua、那扇门在
-    --     runtime.lua，两处不同文件，最容易只开一边）。
+    --   · **RT 恒前置**：TLAS 只有一条来路（与 rtgi_trace / RTAO / contact_shadow_rt 同一枚），
+    --     不再有需要同时打开的 `rtgi.enabled` 门。
     -- 出厂翻到 "rt"（用户拍板）：外景没有点光 ⟹ 所有通道恒 1.0 ⟹ 外景截图锚不受影响；
     -- 室内 bistro_interior_wine 有前向点光 ⟹ 吧台/地板/家具下出现点光硬影。
     -- 开门 A/B：`python3 tools/smoke.py shot --name x --start-frame 64 --set 'shadow:point_shadows="off"'`

@@ -1,28 +1,26 @@
 #ifndef RGL_IMGQA_AO_GT_H
 #define RGL_IMGQA_AO_GT_H
-// ao_gt.h —— `imgqa ao-gt`（逐像素 SSAO AO vs GT 天空可见度，report-only）的跨 TU 面。
+// ao_gt.h —— `imgqa ao-gt`（逐像素 AO vs GT 天空可见度，report-only）的跨 TU 面。
 //
 // ## 这台仪器判什么
 //
 // `POST /readback` 同帧取 `ao`（r8_unorm）/ `gbuffer_position`（rgba32_sfloat，**渲染相对
-// 空间**）/ `gbuffer_normal`（rg16_snorm oct）；同一进程启动期 GT（`rtgi.reference = true`
-// 且 `rtgi.enabled = true`）把 `rt_gt_sky_cells.bin` / `rt_gt_sky_cells_unocc.bin` /
+// 空间**）/ `gbuffer_normal`（rg16_snorm oct）；同一进程启动期 GT（`rtgi.reference = true`；
+// RT 恒前置）把 `rt_gt_sky_cells.bin` / `rt_gt_sky_cells_unocc.bin` /
 // `rt_gt_sky_probes.bin` 落到引擎 CWD。对每个像素：位置加回 `manifest.renderOrigin` 得绝对
 // 坐标 → 在探针网格上三线性取 8 枚探针；每枚探针按**该像素法线**算
 // `E_occ(N) / E_unocc(N)`（逐 RGB 通道比值后取均值、clamp [0,1]）→ 插值成像素 GT AO。
-// 比较对象 = `ao` 附件字节 / 255 的 SSAO AO。
+// 比较对象 = `ao` 附件字节 / 255（AO 只有 RTAO 一条通道）。
 //
 // ## 为什么是 report-only（本文件最重要的那句）
 //
-// SSAO 的 0.5 m 近场与 GT 的**全天空可见度**量的不是同一个物理量。冻结配置**故意**沿用
+// AO（RTAO 的近场短射线）与 GT 的**全天空可见度**量的不是同一个物理量。冻结配置**故意**沿用
 // proc_scene 的 GI 网格（探针在场景上方），于是"差异大"首先是**定义差**，不是 bug。本仪器
 // 先只报分布（分位数 / 相关 / 分桶 / 全局增益残差），**不设画质阈值**——分布本身就是交付。
 //
-// 🔴 **本读数量的是 SSAO 的 AO 场本身，不是它在交付图里的贡献**：冻结配置必须
-// `rtgi.enabled=true`（GT 天空/命中面被主门嵌套），而该路径下 `light.frag` 把 IBL 漫反射
-// 整项移除（`diffuseWeight = 0`）、GI 项按设计不乘 SSAO ⟹ SSAO **不生效**（GT 文档 §3.2/
-// §3.3；A/B 实测 `ao.strength` 0 vs 0.5 出厂图逐位相同）。要量交付路径的环境光，用
-// `imgqa gi-gt`（GI vs GT），不是本仪器。
+// 🔴 **本读数量的是 AO 场本身，不是它在交付图里的贡献**：冻结配置必须
+// `rtgi.reference=true`（GT 天空/命中面），而本仪器只比 `ao` 附件与 GT 天空可见度两个场，
+// 不经过成片合成。要量交付路径的环境光，用 `imgqa gi-gt`（GI vs GT），不是本仪器。
 //
 // ## 分层的缝（照 readback 的拆法）
 //
@@ -37,7 +35,7 @@
 //   J1 `ao-gt-inputs`      —— GT 三件在场且尺寸互推；探针格点与配置 AABB/res 一致（1e-5）；
 //                             readback 三容器自洽（复用 readback 的 `checkReadbackContainer`）；
 //                             manifest 的 renderOrigin 与 `/state` 相机/尺寸无矛盾。
-//   J2 `ao-gt-both-alive`  —— 阳性锚点：SSAO AO **既有开也有遮挡**（max ≥ 192、min ≤ 64），
+//   J2 `ao-gt-both-alive`  —— 阳性锚点：AO **既有开也有遮挡**（max ≥ 192、min ≤ 64），
 //                             GT AO 有变化（p95 − p5 ≥ 0.1），可比像素 ≥ 90%。
 //                             **J2 红时下面的分布不许被读成"SSAO 精度"**。
 //

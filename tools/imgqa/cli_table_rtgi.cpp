@@ -23,7 +23,7 @@ std::vector<SubcommandSpec> rtgiHitsSpecs()
                     FlagKind::String},
             },
             {
-                "判什么：引擎开着 rtgi.enabled 起跑 → 读探针落盘的 rtgi_probe_rays.bin + "
+                "判什么：引擎起跑（RT 恒前置） → 读探针落盘的 rtgi_probe_rays.bin + "
                 "rtgi_probe_hits.bin → 闭式侧（场景事实只来自 rgl/data/presets/procedural_presets.lua "
                 "+ <config>/scene.lua，一个数值不手抄）算出每条射线该打中什么 → 逐像素比 "
                 "(hitKind, instanceIndex, distanceT)。决定 A：射线吃引擎 dump 的，闭式侧不算"
@@ -50,7 +50,7 @@ std::vector<FlagSpec> rtgiMotionFlags()
     return {
                 FlagSpec{"--config", "configs",
                     "A 臂配置基底（相对路径按工程根展开）。副本**强制** runtime.lua headless=true "
-                    "+ rtgi.enabled=true + rtgi.realtime=true、diagnostics.lua rpc=true，并写入选中"
+                    "+ rtgi.realtime=true、diagnostics.lua rpc=true，并写入选中"
                     "那一档的激励键（camera.lua `frame_yaw`=--yaw 或 `frame_dolly`=--dolly，另一档"
                     "不写 = 引擎默认 0 = 门关）；其余键原样",
                     FlagKind::String},
@@ -237,7 +237,7 @@ std::vector<FlagSpec> rtgiDollyFlags()
     return {
             FlagSpec{"--config", "configs",
                 "A 臂配置基底（相对路径按工程根展开）。副本**强制** runtime.lua headless=true"
-                " + rtgi.enabled=true + rtgi.realtime=true、diagnostics.lua rpc=true，并把"
+                " + rtgi.realtime=true、diagnostics.lua rpc=true，并把"
                 "--camera 的机位写进 camera.lua（从第 1 帧生效，避开「RPC 落帧前那几帧已经"
                 "进了历史」的实测污染）；frame_yaw 恒 0（不注入旋转）。其余键原样",
                 FlagKind::String},

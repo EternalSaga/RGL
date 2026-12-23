@@ -86,7 +86,7 @@ constexpr const char* kProfileDir = "build/rgl/imgqa_transparent_gi_profile";
 constexpr const char* kShotFile = "screenshots/imgqa_transparent_gi.png";
 
 /// 冻结 runtime.lua 的采集形态必须被钉死（帧号/尺寸/RTGI 门是量具的组成部分，
-/// 改 = 换靶）。`rtgi.enabled = true` 尤其承重：本靶测的就是 GI 可消费时的行为。
+/// 改 = 换靶）。RT 恒前置：本靶测的就是 GI 可消费时的行为。
 void requireRuntimePinned()
 {
     const fs::path p = fs::path(projectRoot()) / kConfigDir / "runtime.lua";

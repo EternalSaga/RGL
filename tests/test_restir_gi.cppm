@@ -7733,7 +7733,7 @@ TEST_CASE("债-211 源树契约：prevRtgiGridShift 字段 / prevSceneToScene �
 	CHECK_MESSAGE(captureAt < advanceAt,
 		"payloadPrevOrigin 在 prevOrigin 推进之后才赋值（会存成当前帧原点 = 债-211 退化成 0 差）");
 	// fill 接线：renderListSystem 必须传 payloadPrevOrigin（不是已被推进的 taa.prevOrigin）。
-	CHECK(listImpl.find("taa.payloadPrevOrigin, rg.ctx().get<SceneEnv>().aoMode") != std::string::npos);
+	CHECK(listImpl.find("taa.payloadPrevOrigin, rg.ctx().get<SceneEnv>().directGt") != std::string::npos);
 	CHECK(listImpl.find("origin.position,\n\t\ttaa.prevOrigin") == std::string::npos);
 }
 

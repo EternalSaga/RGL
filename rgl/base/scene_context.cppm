@@ -871,24 +871,14 @@ export struct SceneEnv {
 	// Phase 8 收尾：tonemap 曝光（scene.lua 顶层 exposure；搭本 ctx 同路上传
 	// scene data @56，tonemap.frag 消费——与 env 开关无关，任何变体的图都有 tonemap pass）
 	float exposure = 1.0f;
-	// Phase 11 批 11.4：SSAO 施加强度（scene.lua ao.strength；搭本 ctx 同路上传
-	// scene data @60，tonemap.frag 的 lerp(1, ao, strength) 消费；0 = 逐位旁路）
+	// Phase 11 批 11.4：AO 施加强度（scene.lua ao.strength；搭本 ctx 同路上传
+	// scene data @60，light/transparent 的 lerp(1, ao, strength) 消费；0 = 逐位旁路）。
+	// AO 只有 RTAO 一条通道（乘 GI 间接漫反射），旧 `ao.mode` 双通道选路已删。
 	float aoStrength = 0.0f;
-	// AO 通道（runtime.lua `ao.mode` → `AoMode` → `aoModeSceneValue`）：1 = SSAO、2 = RTAO。
-	// 它决定**施加点**（scene.slang `readAoMode` = 同一枚量的 scene data 侧）：
-	// 1 ⟹ AO 只乘 IBL 漫反射（light.frag 的 shadeAmbient）；2 ⟹ 只乘 GI 间接漫反射
-	//（light 与透明段同口径）。两档都**只**在 light/transparent 施加 ⟹ taa / ao_apply /
-	// tonemap 的整图后乘臂恒跳过（那条臂已随 `ao.in_lighting` 退役）。
-	// 🔴 为什么是 float 而不是枚举：本 ctx 的全部成员都是「直接进 scene data 的每帧量」，
-	// 而 runtime_config 是**配置层**类型（scene_context 不 import 它，依赖方向红线）。
-	// 编码唯一产地 = `aoModeSceneValue`（写端 main_impl 调它，本文件不抄 1.0f/2.0f）。
-	// 默认 1.0f = ssao = 出厂态（与 SceneEnv 直接构造的测试拿到的值一致，不留谎言行）。
-	float aoMode = 1.0f;
 	// 🔴 **debug-only**（configs/runtime.lua `rtgi.direct_gt`，**默认 false** = 出厂 bake 逐位不变）：
 	// true ⟹ light.frag 的 GI 项改采 `/gt-direct` 的屏幕空间逐像素直接辐照度（binding 47），
-	// 不再采 SH9 探针网格。scene data 侧 = `rtgiAoParams.y`（`readRtgiDirectGt`），与
-	// aoMode 同区同帧写入（同一张「GI 怎么组合」的配置面）。语义与"为什么不静默回落"
-	// → runtime_config.cppm `rtgiDirectGt` 声明处。
+	// 不再采 SH9 探针网格。scene data 侧 = `rtgiAoParams.y`（`readRtgiDirectGt`），同区同帧写入。
+	// 语义与"为什么不静默回落" → runtime_config.cppm `rtgiDirectGt` 声明处。
 	bool directGt = false;
 	// 债-175 量具：环境 radiance SH9 的三带增益（scene.lua `environment.sh_band_gain`）。
 	// 🔴 **住 ctx 而不是住 Environment 服务**，是为了让它**可热重载**：装载期作用 = 扫一档

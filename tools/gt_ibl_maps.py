@@ -168,7 +168,7 @@ def main():
     for name in need:
         if not os.path.exists(os.path.join(args.bin_dir, name)):
             sys.exit(f"缺少输入 {name}：先跑 `just smoke --config-base qa/configs/proc_scene "
-                     f"--set rtgi.enabled=true --set rtgi.reference=true`")
+                     f"--set rtgi.reference=true`")
     sky = read_cells(os.path.join(args.bin_dir, "rt_gt_sky_cells.bin"))
     unocc = read_cells(os.path.join(args.bin_dir, "rt_gt_sky_cells_unocc.bin"))
     total = read_cells(os.path.join(args.bin_dir, "rt_gt_cells.bin"))

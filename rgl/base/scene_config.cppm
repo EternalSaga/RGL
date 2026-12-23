@@ -267,14 +267,13 @@ export struct SceneConfig {
 	EnvironmentConfig environment;         // Phase 5.5：环境贴图（scene.lua environment 段，可选缺省）
 	SceneCutawayConfig cutaway;            // 场景档预览的剖视配置（scene profile cutaway 块；缺省关）
 	float exposure = 1.0f;                 // Phase 8 收尾：tonemap 曝光（scene.lua 顶层 exposure，ACES 前线性倍率，1.0 = 直通）
-	// Phase 11 批 11.4：SSAO 施加强度（scene.lua ao 段 ao.strength，进 scene data @60；
-	// 0 = 逐位旁路。半径/采样数等形状参数在 ao.frag.slang 内为常量，不走配置）
+	// Phase 11 批 11.4：AO 施加强度（scene.lua ao 段 ao.strength，进 scene data @60；
+	// 0 = 逐位旁路。半径/采样数等形状参数在 rtao.frag.slang 内为常量，不走配置）
 	float aoStrength = kSceneAoStrength;
-	// 🔴 2026-11-06：**施加点键 `ao.in_lighting` 已删**（AO 双通道重构）。施加点由「走哪条 AO
-	// 通道」决定 = **图形态**，归 runtime.lua `ao.mode`（`AoMode`）。留在 scene 侧的只有强度。
-	// 为什么必须删（债-184 的病灶本体）：`in_lighting=true` 的 AO 只乘 IBL 漫反射，而出厂
-	// `rtgi.enabled=true` 把那一整项置 0 ⟹ 出厂路径上 AO 对成片零贡献（strength 0↔1 两张截图
-	// 逐位相同），而配置里两个键都写着"开"。
+	// 🔴 施加点键 `ao.in_lighting` / 通道键 `ao.mode` 都已删（「砍旧退化链」）：AO 只剩 RTAO
+	// 一条通道，乘在 GI 间接漫反射上；留在 scene 侧的只有强度。
+	// 当年删 `in_lighting` 的病灶（债-184）：它只乘 IBL 漫反射，而出厂 GI 把那一整项置 0 ⟹
+	// AO 对成片零贡献，而配置里两个键都写着"开"。
 	// ── 🔴 **显式覆盖标志**（`docs/场景配置下沉_plan.md` 的优先级规则的唯一判据面）──────────
 	// 上面几枚（环境 / 主光 / 曝光 / AO 强度）现在有了**第二个来源** = 资产 sidecar 的 `scene`
 	// 段。规则 = 「全局写了就用全局，全局没写才用 sidecar」，而"写没写"**不能靠比对值**（比对

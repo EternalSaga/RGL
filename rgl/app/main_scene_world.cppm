@@ -152,17 +152,12 @@ void wireRenderExtentContext(entt::registry& rg, const Swapchain& swapchain) {
  * @param taaEnabled 调用点传 `configs.runtime.aaWantsTaa()`（批 14.6 三态推导）
  * @param directGt 调用点传 `configs.runtime.rtgiDirectGt`（🔴 debug-only 门 `rtgi.direct_gt`，
  *                 默认 false = 出厂 bake 逐位不变；语义 → RuntimeConfig/SceneEnv 字段注释）
- * @param aoMode 调用点传 `configs.runtime.aoMode`（AO 双通道选路，默认 ssao = 出厂逐位不变；
- *               它决定**施加点**，语义 → `AoMode` / `SceneEnv::aoMode` 字段注释）
  */
 void wireSceneEnvContexts(entt::registry& rg, const SceneConfig& scene, bool taaEnabled,
-	bool directGt, AoMode aoMode) {
+	bool directGt) {
 	auto& env = rg.ctx().emplace<SceneEnv>();
 	env.exposure = scene.exposure;
 	env.aoStrength = scene.aoStrength;
-	// AO 通道（施加点的唯一来源）：编码只在 `aoModeSceneValue` 一处（SceneEnv 侧是 float，
-	// scene_context 不 import 配置层的枚举类型）。
-	env.aoMode = aoModeSceneValue(aoMode);
 	env.directGt = directGt;  // debug-only（rtgi.direct_gt）：GI 项改采屏幕空间逐像素直接辐照度
 	env.taaEnabled = taaEnabled;
 	env.taaFeedback = scene.taaFeedback;
@@ -378,15 +373,16 @@ PreBakeConsumerSlots wirePreBakeConsumerSlots(RenderTargetCache& rtCache,
 /**
  * 图编译的**能力快照**（装配事实 → 值类型；resolver 不读设备）。
  * S1 只填今天有消费者的四项：RT 门、加速结构、GI 烘焙在场位、FSR 请求。
- * @param device 设备上下文（rtgiEnabled = 配置门 × 设备能力）
- * @param runtime runtime.lua 产物（rtgi.enabled / aa 三态）
+ * @param device 设备上下文（rtgiEnabled = 设备 RT 能力；RT 是硬前置，能力不齐启动就失败）
+ * @param runtime runtime.lua 产物（aa 三态）
  * @return 只读能力快照
  */
 RgCapability graphCapabilityOf(const DeviceContext& device, const RuntimeConfig& runtime) {
 	RgCapability capability;
 	capability.set(RgCapabilityKey::rayTracing, device.rtgiEnabled());
 	capability.set(RgCapabilityKey::accelerationStructure, device.rtgiEnabled());
-	capability.set(RgCapabilityKey::rtgiBake, runtime.rtgiEnabled);
+	// RTGI 是硬前置：设备建成 ⟹ 烘焙能力在位（旧 rtgi.enabled 配置门已删）。
+	capability.set(RgCapabilityKey::rtgiBake, device.rtgiEnabled());
 	capability.set(RgCapabilityKey::fsrUpscaler, runtime.aaWantsFsr());
 	return capability;
 }
@@ -508,10 +504,9 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	registry.ctx().emplace<FrameDrawList>();
 	registry.ctx().emplace<NextObjectSlot>();  // Phase 6 instancing：实例矩阵槽分配器
 	// SceneEnv（曝光/AO/TAA）+ TaaState；TAA 开关 = aa 三态推导（批 14.6）；
-	// directGt = debug-only 门 rtgi.direct_gt（默认 false = 出厂逐位不变，语义 → SceneEnv 字段注释）；
-	// aoMode = AO 双通道选路（默认 "ssao" = 出厂逐位不变，施加点随通道走，语义 → AoMode）
+	// directGt = debug-only 门 rtgi.direct_gt（默认 false = 出厂逐位不变，语义 → SceneEnv 字段注释）
 	wireSceneEnvContexts(registry, configs.scene, configs.runtime.aaWantsTaa(),
-		configs.runtime.rtgiDirectGt, configs.runtime.aoMode);
+		configs.runtime.rtgiDirectGt);
 	// SSR 系数 + 湿面参数（批 15.1 参数面 + 批 15.2 子步 A）：configs/runtime.lua 的 ssr/wet 块 → ctx →
 	// 每帧 fill*Params 写 scene data 尾区（湿面本步**零消费者**，写它不改像素，红线 A = regress ab）。
 	// 创建期/每帧量的分工与"缺块 = 结构体默认值" → wireTuningContexts 注释。
@@ -1007,10 +1002,9 @@ int runSceneWorld(SceneWorldIo& io) {
 		// 批 14.6：FSR 开关 = aa 三态推导（原 fsr_upscaler 键已删）；两枚调参留在 fsr 块
 		configs.runtime.aaWantsFsr(), configs.runtime.fsrTemporal, configs.runtime.fsrJitter,
 		preBake.rtgiTraceDecorated ? &rtgiBake : nullptr,
-		// ReSTIR DI Stage 4b 的 TLAS 来源：门是 **rtgi.enabled**（不是 rtgiTraceDecorated）。
-		// DI 与实时 GI 两条子系统独立；`rtgi.di=true` 而 `rtgi.enabled=false` 已在
-		// `compileFeatures` 拒启动，这里再传 nullptr = 装配缺陷（assembleRtgiDi 会抛）。
-		configs.runtime.rtgiEnabled ? &rtgiBake : nullptr,
+		// ReSTIR DI Stage 4b 的 TLAS 来源：RTGI 是硬前置，烘焙恒在场（旧 rtgi.enabled 门已删）。
+		// DI 与实时 GI 两条子系统独立；`rtgi.di` 的 RT 能力要求已由 `compileFeatures` 裁决。
+		&rtgiBake,
 		// 实时 RTGI 的 binding 52 采样槽（与 bakePipelineEntries 同一个槽号——light 与
 		// transparent 条目吃同一组堆槽，36..45 / 48..51 同先例）
 		preBake.rtgiDiffuseSlot,
@@ -1035,7 +1029,7 @@ int runSceneWorld(SceneWorldIo& io) {
 		configs.runtime.rtgiDenoiseShape,
 		// DI 档位三元组：门 + 两个非默认 mode 的读取收敛在 diModeFromConfig 一处。
 		RGL::diModeFromConfig(configs.runtime),
-		// `ao.mode = "rtao"` 的 TLAS 堆槽（ssao 档 = nullopt = 建 `ao` 条目，SSAO 那份 SPV）。
+		// RTAO 的 TLAS 堆槽（AO 只剩 RTAO 一条通道；图里没有 AO pass 时 = nullopt = 不建条目）。
 		// 🔴 上面那个 `std::move(graphResult)` 之后**不许**再读 graphResult 的成员（实参求值
 		// 序未指定），所以本参数用上面落好的局部量算出的 `postBakeSlots.rtao`，不在这里现取图事实。
 		postBakeSlots.rtao,
@@ -1072,7 +1066,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	// RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`，默认关）：同「装配后挂」惯例，必须在
 	// `assembleBackEnd` 之后。门关 = 首行早退零日志（`Renderer::tlasRefit` 恒 nullptr ⟹ 帧首
 	// 零命令零分配，四枚截图锚的前提）；门开而蕴含不满足 = 抛并点名（不静默回落）。
-	wireRtgiDynamicTlas(registry, backEnd.renderer, configs.runtime, vkDevice, rtAssembly);
+	wireRtgiDynamicTlas(registry, backEnd.renderer, configs.runtime, rtAssembly);
 
 	// 编辑器 ImGui 宿主（game/editor 的 editor::imgui 包装；只有 --wx 编辑器路径装配）。
 	// 声明序在 backEnd 之后 = 析构序其先（后端 shutdown 需 device/swapchain 存活）。

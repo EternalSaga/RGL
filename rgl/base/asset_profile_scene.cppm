@@ -70,9 +70,9 @@ export struct SceneLightDefaults {
 	std::optional<glm::vec3> ambient;
 };
 
-/** sidecar `scene.ao` 段（本批只有强度；形状参数住 ao.frag.slang 常量，同全局口径）。 */
+/** sidecar `scene.ao` 段（本批只有强度；形状参数住 rtao.frag.slang 常量，同全局口径）。 */
 export struct SceneAoDefaults {
-	std::optional<float> strength;  ///< 0 = 逐位旁路（施加点由 runtime.lua 的 ao.mode 决定）
+	std::optional<float> strength;  ///< 0 = 逐位旁路（AO 只剩 RTAO，乘 GI 间接漫反射）
 };
 
 /**

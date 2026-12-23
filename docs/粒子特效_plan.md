@@ -45,9 +45,9 @@
 | `rlframe` | compute 模拟与粒子绘制的录制、与图执行/ShaderRegistry/StateKit 接线 |
 | `rlgame` | `play_script` 侧的 VFX 播放/查询绑定（经通用 FFI 宿主与外接上下文，不 import 渲染器） |
 | `rleditor` / `app` | 编辑器协议里的预览命令；`app` 组合根接线配置装载、玩法触发、场景锚点、渲染器 |
-| Blender 侧（NAS `goldensun_assets/vfx/`） | `.blend` 时间轴、作者 `.rgl.lua`、`export_vfx.py` 合并导出、`validate_vfx.py` 结构校验 |
+| Blender 侧（NAS `goldensun_assets/vfx/`） | `.blend` 时间轴、作者 `.rgl.lua`、export_vfx.py 合并导出、validate_vfx.py 结构校验 |
 
-命名占位（落地时按行数/职责再拆，不以此为准）：`rgl/base/vfx_descriptor.cppm`、`rgl/scene/vfx_runtime*.cppm`、`rgl/frame/vfx_particles*.cppm`、`rgl/gfx/vkresources_vfx.cppm`、`rgl/shaders/vfx_*.slang`、`tests/test_vfx_descriptor.cppm`。
+命名占位（落地时按行数/职责再拆，不以此为准）：rgl/base/vfx_descriptor.cppm、`rgl/scene/vfx_runtime*.cppm`、`rgl/frame/vfx_particles*.cppm`、rgl/gfx/vkresources_vfx.cppm、`rgl/shaders/vfx_*.slang`、tests/test_vfx_descriptor.cppm。
 
 ## 3. 数据契约
 
@@ -143,7 +143,7 @@ hit = { kind = "light_flash", space = "target",   -- caster | target | between�
         color = { 1.0, 0.55, 0.25 }, intensity = 8.0, range = 6.0, duration = 0.18 }
 ```
 
-导出产物（`vfx/export/<id>.rgl.lua`，由 `export_vfx.py` 生成）另含：
+导出产物（`vfx/export/<id>.rgl.lua`，由 export_vfx.py 生成）另含：
 
 - `duration`：秒（来自 Blender 帧范围）；
 - `markers`：`{ release = <秒>, hit = <秒>, end = <秒>, ...每个 Blender marker }`；
@@ -156,7 +156,7 @@ hit = { kind = "light_flash", space = "target",   -- caster | target | between�
 运行时在连续秒 `t` 上对值求值，不把帧数当自变量：位置/尺度/颜色/标量分段线性（或导出 cubic），
 旋转 slerp，VFX 曲线 LUT 与 CPU 求值同一规则。
 
-校验规则（`validate_vfx.py` 与引擎装载器同口径，失败即启动/导出报错，不静默回落）：
+校验规则（validate_vfx.py 与引擎装载器同口径，失败即启动/导出报错，不静默回落）：
 未知键/非法枚举/重复 emitter id；emitter 与 `E_<id>` 不一一对应；缺 `release`/`hit`；
 marker 越界或非单调；曲线时间不升序或越界；`budget.maxParticles` 小于 burst 之和；
 `shape`/`mesh`/`material` 交叉字段不完整；未知 `events.kind`。
@@ -172,7 +172,7 @@ marker 越界或非单调；曲线时间不升序或越界；`budget.maxParticle
 | 命中 | 0.60 s | `hit` @ f18 (0.60) | `E_impact_burst`（target）：全向爆发火星；`E_impact_core`（target）：瞬时火核闪光；`hit` 事件挂 `light_flash` |
 | 余韵 | 0.60–1.20 s | — | `E_impact_smoke`（target）：余烬/烟缓慢消散至 1.20 结束 |
 
-Emitter 建议参数（写进 `fireball.rgl.lua`，数值允许调，形状/材质按表）：
+Emitter 建议参数（写进 fireball.rgl.lua，数值允许调，形状/材质按表）：
 - `cast_spark`：`shape="billboard"`, `material="spark"`, `space="caster"`, `rate` 0→~180 到 0.2 后归零，`bursts` `{ at="release", count=30 }`，`lifetime=0.22`, `speed=1.4`, `spread={angle=40,radius=0.05}`, `gravity={0,-0.5,0}`, `drag=0.5`, `overLife.size` 0.08→0.01、`color` 橙黄→红透明。
 - `projectile`：`space="between"`, `shape="billboard"`, `material="fire_core"`, `rate` 只在 0.20–0.60 为 ~160（两端归零），`lifetime=0.25`, `speed=0.4`, `spread={angle=12,radius=0.06}`, `drag=1.5`, `overLife.size` 0.25→0.05、颜色亮橙→暗红；`track` 在 f6→f18 从 u=0 到 u=1（LINEAR）。
 - `impact_burst`：`space="target"`, `material="ember"`, `bursts={{at="hit",count=140}}`, `lifetime=0.45`, `speed=3.5`, `spread={angle=180,radius=0.06}`, `gravity={0,-2.0,0}`, `drag=1.0`，尺寸 0.12→0.01。
@@ -204,12 +204,12 @@ Emitter 建议参数：
 作者交付：
 1. `goldensun_assets/vfx/<id>.blend`（按 §3.2 约定；至少先交 `fireball`、`ice_spike`）；
 2. `goldensun_assets/vfx/<id>.rgl.lua`（按 §3.3 作者配置，emitter id/material/参数/事件；不含 `track`）；
-3. 运行 `export_vfx.py` 与 `validate_vfx.py`，产物落 `vfx/export/<id>.rgl.lua`（如工具尚未就绪，先交前两项，由引擎侧补跑）。
+3. 运行 export_vfx.py 与 validate_vfx.py，产物落 `vfx/export/<id>.rgl.lua`（如工具尚未就绪，先交前两项，由引擎侧补跑）。
 
 引擎侧检查（接入时）：
-- `validate_vfx.py` 结构校验 + 引擎 `vfx_descriptor` 装载单测同口径；
+- validate_vfx.py 结构校验 + 引擎 `vfx_descriptor` 装载单测同口径；
 - Blender 时间轴/时长/marker 与 sidecar 对账（`release/hit` 与发射 windows 是否一致）；
-- 用固定机位 headless 预览（`qa/configs/vfx_demo` 或 app 的预览命令）出关键帧截图，检查阶段时间、粒子数量级、无黑屏/暴亮/穿帮；
+- 用固定机位 headless 预览（qa/configs/vfx_demo 或 app 的预览命令）出关键帧截图，检查阶段时间、粒子数量级、无黑屏/暴亮/穿帮；
 - 双机（B50 / 8060S）跑通并用 GpuProfiler 记录 `vfx_sim`/`vfx_draw` 读数。
 
 ## 4. 时间插值契约与 GPU 粒子后端
@@ -290,7 +290,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 
 | 阶段 | 内容 | 验收判据 |
 |---|---|---|
-| **P0 数据层 + 工具** | `vfx_descriptor`（解析/校验/曲线求值/四元数 slerp/生成指令枚举）+ 单测；NAS `export_vfx.py` / `validate_vfx.py`；缓存 fireball/ice_spike 样例（作者交付后合并导出） | `just test` 新用例绿：合法样例通过；未知键/乱序曲线/缺 marker/emitter 不匹配/超预算逐条必红；标量/向量曲线+旋转最短弧 slerp+clamp/loop+时间缩放单测；`validate_vfx.py` 对两样板产物通过 |
+| **P0 数据层 + 工具** | `vfx_descriptor`（解析/校验/曲线求值/四元数 slerp/生成指令枚举）+ 单测；NAS export_vfx.py / validate_vfx.py；缓存 fireball/ice_spike 样例（作者交付后合并导出） | `just test` 新用例绿：合法样例通过；未知键/乱序曲线/缺 marker/emitter 不匹配/超预算逐条必红；标量/向量曲线+旋转最短弧 slerp+clamp/loop+时间缩放单测；validate_vfx.py 对两样板产物通过 |
 | **P1 GPU 粒子后端** | 粒子池/资源、compute spawn+sim、billboard + `proc:shard` 网格、程序化材质白名单、indirect draw；QA 场景固定机位出图 | 无 CPU 回读、无逐帧分配；headless 帧序列非黑屏且粒子随帧演进；B50/8060S 均出图并落盘 GpuProfiler 读数 |
 | **P2 渲染图 + TAA** | catalog 特性 `vfx` + plan/ops（`vfx.sim`/`vfx.draw` 写 `scene_hdr`）；TAA 顺序/无残影实测；自定义图兼容 | 内建图与自定义图测试绿；火球/冰锥高速运动帧无可见残影；`just regress` 锚更新/通过 |
 | **P3 时间轴运行时 + 玩法/编辑器** | 效果实例/锚点/事件/暂停倍速跳过取消、展示时间连续采样（含 alpha 口径）、`play_script` 绑定、格子编辑器预览命令、`light_flash` 点光事件 | 无设备单测时间轴/marker/时间缩放/跨帧率求值一致（同一秒出同一采样值）；真机演示：格子编辑器选施法者与目标格，触发火球 1.2s / 冰锥 1.0s，暂停/×2/跳过/取消行为符合；`hit` 时刻同步结算 |

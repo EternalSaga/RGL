@@ -761,7 +761,10 @@ TEST_CASE("compileFeatures：factory 门 + skip 的图事实；gi=baked 不加 R
 	const auto baked = compileFeatures(base, bakedFixture.catalog, bakedFixture.state,
 		bakedFixture.capability);
 	REQUIRE_FALSE(baked.refusal.refused());
-	checkSameGraph(base, baked.desc);  // A：默认 = 出厂图逐位不变
+	// AO 只剩 RTAO 一条通道 ⟹ 默认状态也会把 ao pass 换成 rtao（gi=baked 本身不加 RTGI pass）。
+	CHECK(base.passes.size() == baked.desc.passes.size());
+	CHECK(std::ranges::find(baked.desc.passes, std::string{kRtaoState}, &RgPassDesc::state)
+		!= baked.desc.passes.end());
 
 	const auto fixture = makeFixture(factoryRuntime(), ShadowConfig{});
 	// ⚠ 这段**不再**是 main:graph 的形状（生产路径今天没有一处用 skip：装配层只剩
@@ -790,7 +793,6 @@ TEST_CASE("compileFeatures：factory 门 + skip 的图事实；gi=baked 不加 R
 /** DI 生效档：复用 factory 门的 trace 配置，再打开烘焙与 DI。 */
 RuntimeConfig diRuntime() {
 	RuntimeConfig runtime = factoryRuntime();
-	runtime.rtgiEnabled = true;
 	runtime.rtgiDi = true;
 	return runtime;
 }
@@ -942,7 +944,9 @@ TEST_CASE("compileFeatures：skip 两项不重复落 DI；不 skip 时 rtgi.di �
 	const auto skipped = compileFeatures(base, fixture.catalog, fixture.state,
 		fixture.capability, {}, {"gi.realtime", "rtgi.di"});
 	REQUIRE_FALSE(skipped.refusal.refused());
-	checkSameGraph(base, skipped.desc);  // 原位已落的两枚都被跳过 = 图未变
+	// 原位已落的两枚都被跳过；AO 通道照常落图（它没有原位条目可跳）。
+	CHECK(std::ranges::find(skipped.desc.passes, std::string{kRtaoState}, &RgPassDesc::state)
+		!= skipped.desc.passes.end());
 	CHECK(std::ranges::find(skipped.applied, "rtgi.di") == skipped.applied.end());
 
 	const auto full = compileFeatures(base, fixture.catalog, fixture.state,
@@ -985,7 +989,6 @@ TEST_CASE("S3c compileFeatures：trace + DI 一次落图（生效集 / 应用序
 
 TEST_CASE("S3c compileFeatures：baked GI + DI（di_point 形态）只落 DI（生效集 + 图事实）") {
 	auto runtime = baseRuntime();
-	runtime.rtgiEnabled = true;
 	runtime.rtgiDi = true;
 	const auto fixture = makeFixture(runtime, ShadowConfig{});
 	const auto base = baseGraph();

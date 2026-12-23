@@ -165,8 +165,7 @@ RtgiMotionArm collectArm(const std::string& configDir, const std::string& profil
 {
     ProfileOpts o;
     o.deliveryConfigDir = configDir;  // 红线：判据不跑在合成绿上（ProfileOpts::deliveryConfigDir 注释）
-    o.overrideRtgiEnabled = true;     // 第 11 枚例外门：这次跑的就是实时 GI
-    o.overrideRtgiRealtime = true;    // 第 12 枚：采的是实时链尾，不是探针 bake
+    o.overrideRtgiRealtime = true;    // 例外门：采的是实时链尾，不是探针 bake
     // 激励键（两档互斥，所以只写被选中的那一枚；另一枚不写 = 引擎默认 0 = 门关）
     o.cameraFrameYaw = stim.kind == RtgiMotionStimulus::Yaw ? stim.yawRadPerFrame : 0.0;
     o.cameraFrameDolly = stim.kind == RtgiMotionStimulus::Dolly ? stim.dollyMeterPerFrame : 0.0;

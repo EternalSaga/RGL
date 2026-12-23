@@ -136,15 +136,13 @@ std::vector<std::string> uncommentedKeyLines(const std::string& text, const std:
 }
 
 /// 生成一份交付 profile 并回读 runtime.lua（⑧；tmp 目录固定名，重复跑覆盖）。
-std::string genRuntime(const std::string& tmp, bool gateOpen, bool enabledValue)
+std::string genRuntime(const std::string& tmp, bool gateOpen)
 {
     std::error_code ec;
     fs::remove_all(tmp, ec);
     ProfileOpts o;
     o.deliveryConfigDir = projectRoot() + "/configs";
     if (gateOpen) {
-        o.overrideRtgiEnabled = true;
-        o.rtgiEnabledValue = enabledValue;
         o.overrideRtgiRealtime = true;
         o.rtgiRealtimeValue = true;
     }
@@ -285,46 +283,27 @@ void checkRtgiMotionBandsAndGuards(Checker& c)
 
 }
 
-//! ⑧ 第 11/12 枚例外门：单独成函数 —— 它要**写文件**（拷交付配置 + 生成 profile），与上面
+//! ⑧ 例外门：单独成函数 —— 它要**写文件**（拷交付配置 + 生成 profile），与上面
 //! 那些「字节进、数字出」的断言不是一类东西；混在一起时本文件连撞两次 500 行上限。
 void checkRtgiMotionConfigGate(Checker& c)
 {
-    // ── ⑧ 第 11/12 枚例外门（rtgi.enabled / rtgi.realtime）───────────────────────
+    // ── ⑧ 例外门（rtgi.realtime；RT 恒前置，`rtgi.enabled` 键已删）────────────────
     {
         const std::string tmp = "/tmp/imgqa_selftest_rtgi_motion";
         ProfileOpts o;
-        o.overrideRtgiEnabled = true;  // 无 deliveryConfigDir：合成路径没有 rtgi 块可改
+        o.overrideRtgiRealtime = true;  // 无 deliveryConfigDir：合成路径没有 rtgi 块可改
         c.chk("rtgi 门：没有 deliveryConfigDir 时开门被拒（合成 profile 无实现 = 静默不生效，"
               "开着门量「实时链」= 在门关态上下结论）",
             throwsStd([&] { makeProfile(tmp + "_synth", o); }));
 
-        // 真交付配置：enabledValue=false 让覆写**必须动真键**（出厂是 true），而 rtgi 块里真键
-        // 之前的注释行「上一版（滚回关闭）= `enabled = false`」正是裸 find 的陷阱（它会把注释
-        // 改掉、真键不动）——两条断言一边钉「落上了」，一边钉「注释没被吃」，缺一条都能被
-        // 「改错位置但字符串在」骗过。
-        const std::string on = genRuntime(tmp + "_on", true, false);
-        const std::string rtgiOn = blockText(on, "rtgi");
-        // 判「真键翻转」用**旧值消失**而不是新值出现：块内注释本来就写着 `enabled = false`，
-        // find("enabled = false") 会被注释喂饱 = 空断言。出厂真键是 enabled = true / realtime =
-        // false，翻转后块内应当**再也找不到**这两个旧值。
-        c.chk("rtgi 门：开门后 rtgi 块内真键翻转（旧值 enabled = true / realtime = false 都消失，"
-              "新值 realtime = true 在场）",
-            rtgiOn.find("realtime = true") != std::string::npos
-                && rtgiOn.find("enabled = true") == std::string::npos
-                && rtgiOn.find("realtime = false") == std::string::npos);
-        c.chk("rtgi 门：rtgi 块内注释行没被覆写吃掉（「两枚旧锚随之改叫」仍在——裸 find 会把它"
-              "当成覆写目标，真键反而静默不动）",
-            on.find("两枚旧锚随之改叫") != std::string::npos);
+        const std::string on = genRuntime(tmp + "_on", true);
         const std::string ssrOn = blockText(on, "ssr");
         c.chk("rtgi 门：ssr 块的同名 enabled 键不被牵连（按表定位，不是全文 find）",
             ssrOn.find("enabled = false") != std::string::npos);
 
-        const std::string off = genRuntime(tmp + "_off", false, true);
+        const std::string off = genRuntime(tmp + "_off", false);
         const std::string rtgiOff = blockText(off, "rtgi");
-        // 🔴 判「门关 = 没动过」用**与出厂文件逐字节相同**，不写死任何一枚键的值
-        //（2026-11-06 修正：原文断言 `realtime = false` + `enabled = true`，把「出厂默认
-        // realtime 关」这条**策略**焊进了自检——出厂一翻真值它就假红，而它想量的其实是
-        // 「门关路径不碰这个块」。改后无论出厂翻哪边都只问同一件事。）
+        // 🔴 判「门关 = 没动过」用**与出厂文件逐字节相同**，不写死任何一枚键的值。
         const std::string factory = readAll(fs::path(projectRoot()) / "configs" / "runtime.lua");
         c.chk("rtgi 门：门关 = rtgi 块与出厂文件逐字节相同（不写死任何键值；其他命令逐位不变的机器形态）",
             rtgiOff == blockText(factory, "rtgi"));

@@ -1,9 +1,9 @@
 -- imgqa `ao-gt` 仪器的冻结配置 = qa/configs/readback 的副本（差异清单 → diagnostics.lua
 -- 头注）。本文件与 readback 副本相比**一个键都不改**：`ao.strength = 0.5` 原样保留。
 --
--- 为什么 `ao.strength` 必须留 0.5：`ao.strength = 0` 时 `ao.frag.slang` 的早退会写全 1
--- （全 255），仪器就量不到 SSAO——J2 的「SSAO AO 有开也有遮挡」当场红。施加点不在本文件
--- （2026-11-06 起归 runtime.lua `ao.mode`，出厂 ssao = 只乘 IBL 漫反射，不改直射链）。TAA / FSR 保持关：逐像素配对
+-- 为什么 `ao.strength` 必须留 0.5：`ao.strength = 0` 时 RTAO shader 的早退会写全 1
+-- （全 255），仪器就量不到 AO——J2 的「AO 有开也有遮挡」当场红。施加点不在本文件
+-- （AO 恒为 RTAO，施加点 = GI 间接漫反射，不改直射链）。TAA / FSR 保持关：逐像素配对
 -- 要求同一帧、无时域状态；RTGI 的两枚门在 runtime.lua 里打开（本仪器要 GT 天空项）。
 --
 -- 程序化场景（RTGI 批 2）：**两面正交的墙** + 地面 + 三个盒子 + **同一枚球摆三个位置**。
@@ -152,7 +152,7 @@ return {
     exposure = 1.0,
     -- 差异 ②（相对 proc_scene）：strength = 0.5，让 J2 有遮蔽量可量。proc_scene 用 0.0
     -- 是为了「球投在地面的暗斑」不被 SSAO 接触环污染（差分判据 ②）；本仪器的被测对象恰好是
-    -- AO 附件本身，两个用途相反。施加点随通道定（出厂 ssao 档 = 只乘 IBL 漫反射，不改直射链
-    -- ——docs/rtgi_gt_参考路径追踪.md §3.2），键在 runtime.lua `ao.mode`，本文件 2026-11-06 起没有它。
+    -- AO 附件本身，两个用途相反。AO 恒为 RTAO，施加点 = GI 间接漫反射（不改直射链
+    -- ——docs/rtgi_gt_参考路径追踪.md §3.2），没有 `ao.mode` 选路（SSAO 已退役）。
     ao = { strength = 0.5 },
 }

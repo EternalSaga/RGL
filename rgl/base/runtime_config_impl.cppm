@@ -358,11 +358,6 @@ static void readCoordinateBlock(const LuaTable& root, RuntimeConfig& cfg, Runtim
 }
 
 /**
- * `rtgi` 嵌套块解析：一枚**设备创建期**布尔门 `enabled`（缺块 / 缺键 = 保持结构体默认
- * `rtgiEnabled = false` = 门关）+ 刀 5 的 `grid` 子表（SH9 探针网格参数，缺子表 = 保持
- * 成员默认）。形态先例 = readCoordinateBlock（嵌套块 + readBoolKey，无扁平键双读兼容——
- * 两个真相源是本项目反复登记的反模式）。
- *
  * 读一个可选的三分量数字表键（`{ a, b, c }` 形态，同 headless_size/win_size 的表读法）；
  * 缺键/缺分量 = 保持默认（不回落别的数——默认值真相源在成员初始化）。
  * @param block 嵌套块表（调用方保证为表）
@@ -448,18 +443,14 @@ static bool readVelocityBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeK
 }
 
 /**
- * `rtgi` 嵌套块解析：一枚**设备创建期**布尔门 `enabled`（缺块 / 缺键 = 保持结构体默认
- * `rtgiEnabled = false` = 门关）+ 刀 5 的 `grid` 子表（SH9 探针网格参数，缺子表 = 保持
- * 成员默认）。形态先例 = readCoordinateBlock（嵌套块 + readBoolKey，无扁平键双读兼容——
- * 两个真相源是本项目反复登记的反模式）。
+ * `rtgi` 嵌套块解析：刀 5 的 `grid` 子表（SH9 探针网格参数，缺子表 = 保持成员默认）
+ * 与各功能门。RTGI 设备能力自「砍旧退化链」起是**硬前置**（无配置门、无退化档）：
+ * 设备构造无条件请求三条 RT 扩展，能力不齐由 `features.cppm` 的 `rtgiSupported` 在
+ * `DeviceContext` 构造期硬失败（配置层也判不了——那时物理设备还没选）。
  *
- * 与 coordinate 块同族（创建期门、不搬每帧系数），与 ssr/wet 的每帧调参块不同。本函数
- * **只看配置**，不看设备能力：能力齐不齐由 `features.cppm` 的 `rtgiSupported` 在
- * `DeviceContext` 构造期判（配置层也判不了——那时物理设备还没选）。写了 true 而设备不齐
- * = 整体不启用 + 启动日志 `Device rtgi gate:` 那行出声，配置层刻意不拦也不 warn
- * （拦了 = 「写了 true 什么都不知道」的静默形态；出声的活由唯一能看见能力的那一处干）。
+ * 与 coordinate 块同族（创建期门、不搬每帧系数），与 ssr/wet 的每帧调参块不同。
  * 键轨迹在块入口**无条件**记全部键（枚数不在这里抄：本函数开头那份 `trace.read` 名单就是真相源，
- * 抄一次漂一次——这句此前写"七枚"而实际早已二十枚。覆盖率护栏输入，同 shadow applyTuningBlock 口径；
+ * 抄一次漂一次）。覆盖率护栏输入，同 shadow applyTuningBlock 口径；
  * `rtgi.grid` 表名一条 = present 采集会记它，键表必须有它——**表形态块的键口径由本键确立**：
  * 表名一条 + `表.子键` 各一条）。
  * @param root runtime.lua 顶层表
@@ -467,7 +458,6 @@ static bool readVelocityBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeK
  * @param trace 键轨迹
  */
 static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
-	trace.read.emplace_back("rtgi.enabled");
 	trace.read.emplace_back("rtgi.reference");  // GT 门（刀 6-A），键表必须有它（否则未知键 lint 反向误报）
 	trace.read.emplace_back("rtgi.direct_gt");  // debug-only 门（2AFC 真 GT 渲染），键表必须有它
 	trace.read.emplace_back("rtgi.grid");  // 表名一条：present 采集会记它，键表必须有它
@@ -499,9 +489,8 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	const LuaTable rtgi = root.getTable("rtgi");
 	if (!rtgi.valid())
 		return;
-	readBoolKey(rtgi, "enabled", cfg.rtgiEnabled);
-	// GT 参考路径追踪的门（刀 6-A）：嵌在 enabled 之内（RT pipeline 依赖 acceleration_structure），
-	// 单独一枚门的理由 → runtime_config.cppm `rtgiReference` 声明处。
+	// GT 参考路径追踪的门（刀 6-A）：嵌在 RTGI 硬前置之内（RT pipeline 依赖
+	// acceleration_structure），单独一枚门的理由 → runtime_config.cppm `rtgiReference` 声明处。
 	readBoolKey(rtgi, "reference", cfg.rtgiReference);
 	// 🔴 debug-only 门（2AFC 真 GT 渲染）：开 = light.frag 的 GI 项采屏幕空间逐像素直接辐照度
 	// （`/gt-direct` 产出）。语义与"为什么不做静默回落"→ runtime_config.cppm `rtgiDirectGt` 声明处。
@@ -519,8 +508,8 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	// 表面探针消费门（阶段 3）：开 = GI 项改从表面探针查找求值。语义与"为什么 consume 无
 	// surface_probes = 启动期硬失败（不静默回落）"→ runtime_config.cppm `rtgiSurfaceProbesConsume` 声明处。
 	readBoolKey(rtgi, "surface_probes_consume", cfg.rtgiSurfaceProbesConsume);
-	// 动态 GI 门：开 = ReSTIR 生产段 + 共享去噪尾落图。语义与"为什么蕴含 rtgi.enabled
-	// 且失败即抛、不静默回落"→ runtime_config.cppm `rtgiRealtime` 声明处。
+	// 动态 GI 门：开 = ReSTIR 生产段 + 共享去噪尾落图。语义与"为什么失败即抛、
+	// 不静默回落"→ runtime_config.cppm `rtgiRealtime` 声明处。
 	readBoolKey(rtgi, "realtime", cfg.rtgiRealtime);
 	// 逐帧 refit TLAS 门（拍板 ⑥ 的一小步）：默认 false。语义与"为什么蕴含 enabled && realtime
 	// 且失败即抛、不静默回落"→ runtime_config.cppm `rtgiDynamicTlas` 声明处。
@@ -600,7 +589,7 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
  * @param cfg 解析完成的配置（只写 `velocityField` 一个字段）
  */
 static void deriveVelocityField(RuntimeConfig& cfg) {
-	cfg.velocityField = cfg.aaWantsFsr() || (cfg.rtgiEnabled && cfg.rtgiDenoiseShape);
+	cfg.velocityField = cfg.aaWantsFsr() || cfg.rtgiDenoiseShape;
 }
 
 /**
@@ -702,8 +691,8 @@ static void deriveVelocityObjectMotion(RuntimeConfig& cfg, bool explicitValue) {
 			logger->info("velocity.object_motion 生效值 = {}（来源 = {}）",
 				cfg.velocityObjectMotion ? "true" : "false",
 				objectMotionExplicit ? "配置" : "aa 蕴含");
-		// RTGI 设备创建期门（rtgi.enabled，缺块/缺键 = false = 一个 RT 扩展都不启用；门开还要
-		// 设备能力齐备，判定见 features.cppm 的 rtgiSupported；理由 → readRtgiBlock 注释）
+		// RTGI 参数/功能门（rtgi.reference、rtgi.grid、restir 各门…）。设备能力是硬前置：
+		// 无配置门，判定见 features.cppm 的 rtgiSupported（理由 → readRtgiBlock 注释）
 		readRtgiBlock(root, cfg, *trace);
 		// 🔴 速度场派生必须在**所有**键解析完之后、且只有这一处：`aa`（applyFailFastKeys 段）
 		// 与 `rtgi.denoise_shape`（上面这段）分属两个解析段，任一提前置点都会让另一来源静默失效。

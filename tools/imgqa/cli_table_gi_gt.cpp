@@ -22,9 +22,9 @@ std::vector<SubcommandSpec> giGtSpecs()
             {
             },
             {
-                "为什么需要：债-175 的 L1 常驻化。`rtgi.enabled` 出厂开时 light.frag 把 IBL 漫反射"
-                "整项移除（diffuseWeight=0），环境光 = GI 探针网格（自债-172 起含带遮挡的天空），"
-                "SSAO 在该路径上按设计不生效 ⟹ 交付环境光的验收对象是 **GI vs GT**，不是 SSAO vs GT"
+                "为什么需要：债-175 的 L1 常驻化。屏幕侧 IBL 漫反射已退场（shadeAmbient 只算镜面），"
+                "环境光 = GI 探针网格（自债-172 起含带遮挡的天空）⟹ 交付环境光的验收对象是 "
+                "**GI vs GT**，不是 AO vs GT"
                 "（`ao-gt` 量的是 GI 关路径的 SSAO，别混）。本命令把「同一帧的像素 + 同一网格的"
                 " GT」变成一条可重跑的逐像素读数。",
                 "两条判决线（容差理由与 guard 出处见 `imgqa check`）：J1 `gi-gt-inputs`（无容差"
@@ -54,7 +54,7 @@ std::vector<SubcommandSpec> giGtSpecs()
                 "闭式侧无 glb 模型 ⟹ 直接侧由引擎 `RtGtProbe` 启动期在 GPU 上追好落 "
                 "`rt_gt_probe_direct.bin`（同位置、同采样表、同 TLAS），出 `per-probe-total` / "
                 "`per-probe-sky` 两路——与逐像素 representation 的差即垂直放置份额。",
-                "运行形态：RPC 驱动（`diagnostics.rpc = true` + `rtgi.enabled/reference = true`），"
+                "运行形态：RPC 驱动（`diagnostics.rpc = true` + `rtgi.reference = true`），"
                 "输出固定 `build/rgl/gi_gt/readback`，**每次起跑前删除**四份 cells（高档 total / "
                 "高档 surface / GT total / GT bounce）、GT 天空两件、探针与 golden 方向表、GT 天空"
                 "采样表/探针坐标、输出根（陈旧文件能长得和新鲜产物一模一样）。proc 冻结配置 = "

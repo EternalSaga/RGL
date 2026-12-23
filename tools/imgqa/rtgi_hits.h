@@ -87,7 +87,6 @@ struct RtgiSceneFacts {
     std::string envHdr;
     /// 配置里几枚**门位**的语义读数（`imgqa gi-gt` 的冻结配置自检消费；别的仪器不看）。
     /// 默认 false = 键缺省/拼错——与「显式关」同值但语义不同，故另设 `aoStrengthPresent`。
-    bool rtgiEnabled = false;    ///< runtime.lua `rtgi.enabled`
     bool rtgiReference = false;  ///< runtime.lua `rtgi.reference`
     /// runtime.lua `rtgi.surface_probes`（表面探针两档 pass 的门，嵌在 enabled 之内）。
     /// `gi-gt` bistro 段拿它做冻结配置语义自检：表面档 direct 与表面 cells 只在它开时落盘，

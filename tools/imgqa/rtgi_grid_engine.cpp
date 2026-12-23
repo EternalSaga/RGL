@@ -214,7 +214,7 @@ GridLogSummary parseGridSummary(const std::string& logPath, bool required)
     return s;
 }
 
-std::string stageGridProfile(const std::string& configDir, bool rtgiOn, bool rtgiReference)
+std::string stageGridProfile(const std::string& configDir, bool rtgiReference)
 {
     // 展开口径 = `pathUnderProjectRoot`（唯一实现住 `engine.cpp`，契约 → `imgqa.h`）；这里原先
     // 自己写 `is_absolute()`，与调用方 `main.cpp` 那套（额外认前导 '/'）不是同一条判据。
@@ -236,7 +236,7 @@ std::string stageGridProfile(const std::string& configDir, bool rtgiOn, bool rtg
         out << text;
     };
     // ① RPC 打开（Engine 驱动要它；顺带补齐缺席的 rpc_port）② **headless 开**
-    // （本目录是离屏判据用的）③ rtgi 门按臂开/关。
+    // （本目录是离屏判据用的）③ rtgi.reference 按臂开（RT 恒前置，`rtgi.enabled` 键已删）。
     // 渲染门（shadow/env/ao/wet…）一个不碰——本仪器判的是网格事实，不是像素。
     ensureRpcProfileForm(dst.string());
     // 🔴 `headless = true` 必须在**这里**改，别指望源配置或 Engine 类：源 `qa/configs/proc_scene`
@@ -246,8 +246,7 @@ std::string stageGridProfile(const std::string& configDir, bool rtgiOn, bool rtg
     // 路改 headless），漏改 = 每次跑判据都弹一个没用的窗抢焦点（2026-10-28 用户叫停实测踩到）。
     edit(dst / "runtime.lua",
         [](std::string& t, const std::string&) { subLuaLine(t, "headless", "true", "runtime.lua"); });
-    edit(dst / "runtime.lua", [rtgiOn, rtgiReference](std::string& t, const std::string& f) {
-        replaceValueInBlock(t, f, "rtgi", "enabled", rtgiOn ? "true" : "false");
+    edit(dst / "runtime.lua", [rtgiReference](std::string& t, const std::string& f) {
         if (rtgiReference)
             replaceValueInBlock(t, f, "rtgi", "reference", "true");
     });

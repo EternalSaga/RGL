@@ -149,16 +149,10 @@ rgl_shader_specialize(tonemap.frag TONEMAP_FILMIC_FRAG_SPV TonemapFilmicSdr tone
     scene material_class)
 rgl_shader_specialize(tonemap.frag TONEMAP_FILMIC_HDR_SCRGB_FRAG_SPV TonemapFilmicScRgb
     tonemap.frag_FILMIC_HDR_SCRGB scene material_class)
-# Phase 11 批 11.4：SSAO frag（mesh 复用 light.mesh.spv 全屏大三角；import scene 读
-# @12 eyePos + @64 invViewProj 做深度↔世界坐标重建；binding 4 深度图 / 5 point sampler）
-rgl_shader(ao.frag AO_FRAG_SPV scene material_class)
-# 2026-11-06 AO 双通道重构：RTAO 是**另一条完整通道**（pass state / 管线条目 / SPV / 施加点
-# 四者同生同死），不是上面 `ao.frag` 的"同 pass 变体"（上一刀那个形态实测出债-184，理由全文 →
-# rgl/pass_vocabulary.cppm::kRtaoState）。它写**同一张** R8 可见度附件（附件名恒 `ao`），但施加点
-# 不同：ssao 乘 IBL 漫反射、rtao 乘 GI 间接漫反射。选路键 = runtime.lua `ao.mode`（默认 "ssao"）
-# ⟹ 出厂连本文件的 SPV 都不进管线（`assembleHdrAoChain` 按图事实选 `addAoEntry` 还是
-# `addRtaoEntry`；选 SPV 在装配期而不是运行期 flag，理由 → RglSlang.cmake 的门控变体注释与
-# light.frag 的 IZB_CONSUME 教训）。DEP 只列 scene（worldFromDepth / octDecode / readAoStrength
+# RTAO = AO 的唯一通道（pass state / 管线条目 / SPV / 施加点四者同生同死；旧的 SSAO
+# `ao.frag` 已随「砍旧退化链」删除，理由全文 → rgl/pass_vocabulary.cppm::kRtaoState）。
+# 它写 R8 可见度附件（附件名恒 `ao`），施加点 = GI 间接漫反射（light 与透明段同口径）。
+# DEP 只列 scene（worldFromDepth / octDecode / readAoStrength
 # 三处都住 scene.slang，binding 22 头区随 import 带出）。
 rgl_shader(rtao.frag RTAO_FRAG_SPV scene material_class)
 # 债-178 接触阴影（门 configs/shadow.lua 顶层 `contact_shadow`，**三档枚举** off/ss/rt，默认 off）：
@@ -169,7 +163,7 @@ rgl_shader(rtao.frag RTAO_FRAG_SPV scene material_class)
 # 每加一版就要重立全部锚；本形态门关 = 图里根本没有这条 pass = 出厂形态**结构性**不变。
 # 🔴 **两份 frag = 同一个门的两个档**（`_ss` 屏幕空间深度步进 / `_rt` TLAS 短射线），共用同一条
 # pass、同一张附件、同一个施加点，只在装配期选一份 SPV（`addContactShadowEntry` 按档查 spec）。
-# 为什么留两档而不是选一个：ss 档不依赖 `rtgi.enabled`、rt 档能遮屏幕外的遮挡体，取舍是**帧预算**
+# 为什么留两档而不是选一个：ss 档不依赖 TLAS、rt 档能遮屏幕外的遮挡体，取舍是**帧预算**
 # 问题，用户拍板「两条都保留，做成同一个门的三档，以后看帧数预算再裁」→ docs/contact_shadow_plan.md。
 # DEP 只列 scene（readSceneLight / readSsrParams / readSsrViewProj / readRtgiParams / octDecode /
 # worldFromDepth / uvFromClip 的读取面都住 scene.slang，binding 22/31/35 随 import 带出）。
@@ -199,8 +193,8 @@ rgl_shader(velocity_skinned.frag VELOCITY_SKINNED_FRAG_SPV scene material_class)
 rgl_shader(ao_apply.frag AO_APPLY_FRAG_SPV scene material_class)
 # 批 15.3 子步 B：SSR 拆两 pass（march 本体半分辨率写 premultiplied ssr_trace + 全分辨率
 # apply 做粗糙度感知螺旋模糊后加法；15.1 的单 pass ssr.frag 自此退役，见两文件头注释）。
-# P1-D1：trace 的 IBL 相减改走 pbr.slang 的共享算式（ambientSpecularOnly = shadeAmbient
-# diffuseWeight=0），并按 MaterialClass/材质扩展分类 ⟹ DEP 补 pbr（自身又 import lights）、
+# P1-D1：trace 的 IBL 相减改走 pbr.slang 的共享算式（shadeAmbient，只算环境镜面），
+# 并按 MaterialClass/材质扩展分类 ⟹ DEP 补 pbr（自身又 import lights）、
 # scene_tables（readObjectMaterialExt，binding 54）。
 rgl_shader(ssr_trace.frag SSR_TRACE_FRAG_SPV scene ssr_trace material_class pbr scene_tables lights)
 rgl_shader(ssr_apply.frag SSR_APPLY_FRAG_SPV scene material_class)

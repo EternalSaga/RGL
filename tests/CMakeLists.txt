@@ -303,7 +303,6 @@ set(RGL_TEST_SOURCES
                                  # + ★M-1a（§19.5）尺寸/偏移算术：🔴 argsOffset 与 rowBase 同源 + 07089/07090 合一闭式边界 + 容量少 1 字节必红
     test_mdi_shadow_emit.cppm    # ★M-1b（§19.2 D4 / §19.5）生效档采集判据：constexpr 桥（schema↔mdi_rows）+ 每级联一条 MDI + 同源 pair 闭式字面 + 混合形态/孔洞流/五档回落 + 行序=候选序
     test_mdi_direct_emu.cppm     # 债-140 §27 直派模拟（gfx1151 workaround，Mesa#16670）：三态裁决全表 + 保守上界网格 + 容量边界 + 组号→行号同源对账 + 空组早退 + 配置键
-    test_ao_mode.cppm            # 2026-11-06 AO 双通道重构：ao.mode 两态键（缺块保默认 / 两值命中 / 未知值 fail-fast 点名 / "off" 也是未知值）+ aoModeSceneValue 线上编码（1/2、非 0、两值可分）+ 出厂默认 = ssao（四枚截图锚的地基）
     test_tonemap_curve.cppm      # P1-F1 tonemap 曲线档：tonemap.curve 两态键（缺块保默认 / 两值命中 / 未知值 fail-fast 点名 / "agx" 也是未知值=不冒充 AgX）+ 出厂默认 = aces（红线锚的地基）+ 只有两档
     test_restir_di_stage2.cppm   # ReSTIR DI Stage 2：`rtgi.di` 默认/解析（显式 true / false / 缺块 / 空块，且不蕴含 restir/denoise）+ 运行期容量契约 diLightBufferBytesFor(capacity) / GpuLight stride=64 / 灯身份 hash（P2-I I1 去固定 16 槽）。**本刀无 shader 消费者** ⟹ 没有任何图像判据测得到它，这条是唯一机器判据
                                  # + ★M-1a（§19.5）尺寸/偏移算术：🔴 argsOffset 与 rowBase 同源 + 07089/07090 合一闭式边界 + 容量少 1 字节必红

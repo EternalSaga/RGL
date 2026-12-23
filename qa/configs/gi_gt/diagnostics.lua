@@ -6,7 +6,7 @@
 -- 故这里把采集形态钉死，工具只读不写。
 --
 -- 与 ao-gt 副本的差异只有 `scene.lua` 的 `ao.strength` 0.5 → 0.0（本仪器不消费 SSAO；
--- 理由 → scene.lua 头注）。`rtgi.enabled = true` + `rtgi.reference = true` 两枚门与网格
+-- 理由 → scene.lua 头注）。`rtgi.reference = true` 门（RT 恒前置）与网格
 -- 参数原样保留——GT 总传输要两枚同时开（"GT 嵌套在主门内"）。本文件保持 `rpc = true`
 -- （/readback 端点只在 RPC 门开时存在）。
 --

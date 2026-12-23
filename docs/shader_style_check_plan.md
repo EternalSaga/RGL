@@ -191,8 +191,8 @@ I2 Phase 3a（2026-12-21，点光 EVSSM face 深度变体）再加两个 `-D` �
 
 | 判据 | 位置 | 阳性锚 / 失效出声 |
 |---|---|---|
-| **R8** 条件指令棘轮 | `tools/check_shader_deps.py`（每次 `just build` 跑） | 基线按**文件**记（全局总数会让"A 删 3 条、B 加 3 条"互相抵消）；上升 ERROR、下降 WARN + 收账命令；基线缺失/坏 JSON ⟹ ERROR「本次未做任何对账」；漂移自检 = 扫描面有 `#` 行却解析不出指令即 ERROR。变异实测：给 `ao.frag.slang` 加 `#if 1/#endif` → 该文件 0→2 条，ERROR 点名行号 |
-| **R9** `-D` 变体产物棘轮 | 同上 | 键 = `<主源>::<宏1[+宏2]>`（= SPV 基名的抽象），新增键 ERROR。变异实测：给 CMake 加一条 `rgl_shader_defined(ao.frag ...)` → ERROR 点名调用行；`rgl_shader_specialize` 不计数（目标形态不设上限） |
+| **R8** 条件指令棘轮 | `tools/check_shader_deps.py`（每次 `just build` 跑） | 基线按**文件**记（全局总数会让"A 删 3 条、B 加 3 条"互相抵消）；上升 ERROR、下降 WARN + 收账命令；基线缺失/坏 JSON ⟹ ERROR「本次未做任何对账」；漂移自检 = 扫描面有 `#` 行却解析不出指令即 ERROR。变异实测：给 `rtao.frag.slang` 加 `#if 1/#endif` → 该文件 0→2 条，ERROR 点名行号 |
+| **R9** `-D` 变体产物棘轮 | 同上 | 键 = `<主源>::<宏1[+宏2]>`（= SPV 基名的抽象），新增键 ERROR。变异实测：给 CMake 加一条 `rgl_shader_defined(rtao.frag ...)` → ERROR 点名调用行；`rgl_shader_specialize` 不计数（目标形态不设上限） |
 | **产物体差** | `tests/test_shader_variants.cppm` | unlit 臂 < 800 words 且 < 交付臂的 1/5（实测 483 vs 13507）⟹ "光照段没进去"是量出来的。变异实测：unlit 目标改特化 `TransparentLit` → 正好红 1 条 |
 | **不折叠的 `if`** | 同上 | 交付态产物不许出现 `OpConstantFalse`（`meshlet.mesh` 两臂实测 = 0）。变异：交付态实现体里加 `if (编译期常量)` → 红 |
 

@@ -170,7 +170,6 @@ export inline constexpr std::string_view kRgFeatureVocabulary[] = {
 	"aa.off",
 	"aa.taa",
 	"aa.fsr",
-	"ao.ssao",
 	"ao.rtao",
 	"gi.baked",
 	"gi.realtime",

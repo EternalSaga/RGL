@@ -131,17 +131,16 @@ return {
                      -- env 从 0.2 抬到 1.0 后画面整体亮度本就上来，曝光回到中性 1.0，
                      -- 避免双重提亮把全图推到过曝区（饱和像素 0.78%→0.26%）。
 
-    -- Phase 11 批 11.4：SSAO（ambient occlusion）施加强度。ao pass（state="ao"）读深度
-    -- 重建世界坐标算**可见度**（1 = 通透）写 r8_unorm RT，tonemap 以 lerp(1, ao, strength)
-    -- 在曝光前相乘。strength = 0 → 逐位旁路（实测三个 shader 版本间 strength=0 截图 sha256
-    -- 相同 = BIT-IDENTICAL 基线成立）；0..1 之间连续可调。
+    -- Phase 11 批 11.4：AO（ambient occlusion）施加强度。AO 恒为 RTAO：从 G-buffer 重建 P/N
+    -- 追短射线算**可见度**（1 = 通透）写 r8_unorm RT，乘到 GI 间接漫反射上。
+    -- strength = 0 → 逐位旁路（唯一关法，BIT-IDENTICAL 基线成立）；0..1 之间连续可调。
     -- 0.5 = 2026-09-29 Bistro 外景 look-dev 值：灌木体块/雨篷接触/踏板车接地的分离感出来
     -- 而不过火（1.0 时深色立面与灌木被压得太死）。
-    -- 半径/采样数/增益等**形状**参数是 ao.frag.slang 内的常量（look-dev 值），不走配置。
+    -- 半径/采样数/增益等**形状**参数是 rtao.frag.slang 内的常量（look-dev 值），不走配置。
     ao = {
         strength = 0.5,
         -- 🔴 2026-11-06：施加点键 `ao.in_lighting` 已删（AO 双通道重构）。施加点随通道走，
-        -- 键在 runtime.lua `ao.mode`（出厂 "ssao" = 只乘 IBL 漫反射，AO pass 排在 light 之前）。
+        -- AO 恒为 RTAO（施加点 = GI 间接漫反射，AO pass 排在 light 之前）。
     },
 
     -- 批 12.6 TAA 时域抗锯齿的**调参**块。批 14.6：**开关不在本文件**——「TAA 在不在图里」

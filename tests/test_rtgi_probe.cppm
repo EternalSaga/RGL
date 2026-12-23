@@ -14,7 +14,7 @@ module;
  * `analyzeProbeHits` / `probeInstanceColor` / `probeDistanceGray` + 探针网格常数。
  * **不是** `TEST_SUITE("gpu")`：这几段一个 VkDevice 都不碰（分流判据 = 「这段逻辑需不需要一个
  * VkDevice 才能跑」）。设备侧那半（真追 TLAS）的判据 = 门开态引擎冒烟（`just smoke --config-base
- * qa/configs/proc_scene --set rtgi.enabled=true` 的 `rtgi: probe` 汇总行 + VVL errors=0 + 两张
+ * qa/configs/proc_scene` 的 `rtgi: probe` 汇总行 + VVL errors=0 + 两张
  * PPM 目检），不在这里做。
  *
  * ## 为什么这几条值得单独钉（截图与冒烟都看不见的那一类）

@@ -169,20 +169,16 @@ void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg, bool enablePrevi
  * setter + ctx 落生效事实 → INFO 打生效档。口径逐字照 `wireMeshletCull`（同族"装配后挂"）。
  */
 void wireRtgiDynamicTlas(entt::registry& rg, RGL::Renderer& renderer,
-	const RuntimeConfig& runtime, const RGL::DeviceContext& device, RtAssembly& rtAssembly) {
+	const RuntimeConfig& runtime, RtAssembly& rtAssembly) {
 	if (!runtime.rtgiDynamicTlas)
 		return;  // 门关 = 零调用零日志（Renderer 成员恒 nullptr ⟹ 帧首一条命令都不多、一块显存都不建）
 	// 🔴 蕴含关系**硬失败**，不静默回落（理由 → `RuntimeConfig::rtgiDynamicTlas` 声明处）。
-	// 两枚门分别点名，因为"缺哪一枚"对应完全不同的修法；而 `rtgi.enabled` 读的是**设备实际生效值**
-	// （`rtgiEnabled()`）而不是配置请求值——设备不支持时配置写了 true 也是关，那种"门开着而
-	// 后面全是空指针"的形态必须在这里就响，而不是留到帧循环。
-	if (!device.rtgiEnabled() || !runtime.rtgiRealtime)
-		throw std::runtime_error(fmt::format(
-			"rtgi: rtgi.dynamic_tlas=true 蕴含 rtgi.enabled && rtgi.realtime，实测 "
-			"rtgi.enabled={}（设备**实际生效**值）rtgi.realtime={} —— 前者关 = 根本没有那枚 TLAS "
-			"可 refit；后者关 = 没有任何逐帧射线消费者，refit 纯属白做。要么两枚都开，要么把 "
-			"dynamic_tlas 关掉：静默回落会让「动态到底生效没有」无从判断",
-			device.rtgiEnabled(), runtime.rtgiRealtime));
+	// RTGI 是设备硬前置（旧 rtgi.enabled 门已删），所以剩下唯一可能不满足的是 rtgi.realtime。
+	if (!runtime.rtgiRealtime)
+		throw std::runtime_error(
+			"rtgi: rtgi.dynamic_tlas=true 蕴含 rtgi.realtime —— 后者关 = 没有任何逐帧射线消费者，"
+			"refit 纯属白做。要么打开 rtgi.realtime，要么把 dynamic_tlas 关掉：静默回落会让"
+			"「动态到底生效没有」无从判断");
 	auto* snapshot = rg.ctx().find<RtgiTlasSnapshot>();
 	if (snapshot == nullptr)
 		throw std::runtime_error(
@@ -627,7 +623,7 @@ void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake, std::optional<Rtgi
  *
  * 🔴 **响亮失败三连**（consume 门的语义 = 显式授权，任一前提不满足都抛，不静默回落体探针——
  * 回落 = 图看起来正常但 GI 来源不明，本仓反复踩的假绿形态）：
- *  ① `rtgi.surface_probes` 或 `rtgi.enabled` 关（点名两枚门）；② 上游 optional 为空 /
+ *  ① `rtgi.surface_probes` 关（点名那枚门）；② 上游 optional 为空 /
  *     内存表为空（装配接线坏 / 播种一个表面没采到）；③ 体网格不可消费（回退目标不在场：
  *     表面 cells 含天空项，体网格关而表面开 = IBL 漫反射与 GI 双计天空）。
  * 建表本身失败（格数超上限等）也抛——显式开的门不许静默降级成"没消费"。
@@ -642,17 +638,16 @@ void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake, std::optional<Rtgi
  * 出厂关态下 `rtOrigin` 留零值哨兵 ⟹ `rtgiGridShift` 退化成渲染原点 ⟹ 射线原点偏一整枚 rtOrigin。
  * 参数 `rtAssembly` 因此一并删除（留着就是一条"这里还该读它"的假线索）。
  */
-void runRtgiSurfaceConsume(RGL::DeviceContext& device, RGL::Resources& resources,
+void runRtgiSurfaceConsume(RGL::Resources& resources,
 	entt::registry& rg, const RuntimeConfig& runtime,
 	const std::optional<RtgiSurfaceProbe>& probe, const std::optional<RtgiSurfaceBake>& bake) {
 	if (!runtime.rtgiSurfaceProbesConsume)
 		return;
-	// 🔴 ①：consume 蕴含 surface_probes（播种 + 烘焙）与 rtgi.enabled（TLAS 能力）。报错文本
-	// 点名两枚门（任务红线：不静默回落）。
-	if (!device.rtgiEnabled() || !runtime.rtgiSurfaceProbes)
+	// 🔴 ①：consume 蕴含 surface_probes（播种 + 烘焙）。报错文本点名那枚门（任务红线：不静默回落）。
+	if (!runtime.rtgiSurfaceProbes)
 		throw std::runtime_error(
 			"rtgi: rtgi.surface_probes_consume = true 但 rtgi.surface_probes = false"
-			"（或 rtgi.enabled = false）——消费门蕴含播种/烘焙门：表面探针表只能由 "
+			"——消费门蕴含播种/烘焙门：表面探针表只能由 "
 			"rtgi.surface_probes 的启动期播种 + SH9 烘焙产出，静默回落体探针 = GI 来源不明"
 			"的假绿。两枚门必须同开（或关掉 rtgi.surface_probes_consume）");
 	// 🔴 ②：双门开但上游为空 = 接线坏（runRtgiSurfaceBake 的 optional 空同一条红线）。
@@ -672,7 +667,7 @@ void runRtgiSurfaceConsume(RGL::DeviceContext& device, RGL::Resources& resources
 	// 🔴 ③：回退目标必须在场（体网格可消费）。
 	if (!rg.ctx().get<RtgiGridTuning>().consume)
 		throw std::runtime_error("rtgi: surface consume 门开但体探针网格不可消费"
-			"（rtgi.enabled 开且烘焙成功且 RGBA32F 可线性过滤才谈得上回退目标）——"
+			"（烘焙成功且 RGBA32F 可线性过滤才谈得上回退目标）——"
 			"表面 cells 含天空项，体网格关而表面开 = 天空被 IBL 与 GI 双计");
 	const uint64_t startNs = steadyNowNs();
 	auto lookup = buildSurfaceConsumeLookup(seeds, cells);
@@ -821,10 +816,6 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 		std::optional<RtGtBounce>& rtGtBounce, std::optional<RtGtPixel>& rtGtPixel,
 		std::optional<RtgiSurfaceProbe>& rtgiSurfaceProbe,
 		std::optional<RtgiSurfaceBake>& rtgiSurfaceBake) {
-	if (configs.runtime.rtgiEmissiveBake && !vkDevice.rtgiEnabled())
-		throw std::runtime_error(
-			"rtgi: rtgi.emissive_bake=true 蕴含 rtgi.enabled 且设备 RTGI 门生效"
-			"（当前 DeviceContext::rtgiEnabled()=false；缺 RT 扩展/特性或 rtgi.enabled 关）");
 	// 🔴 天空表 HDR 来源 = **生效**环境来源，不是 scene.lua 的静态值：CellMap 首版 doc 已在
 	// 本函数之前应用（main:scene_world 的启动序），style 若换过 HDR，env cubemap 已是新的；
 	// 三处天空表消费者（网格烘焙 / GT 天空 / 表面烘焙）再各读一次 scene.lua 就会让 GI 与
@@ -872,7 +863,7 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 	// RTGI 表面探针（阶段 3，消费端）：门 `rtgi.surface_probes_consume` 开才建查找结构并点亮
 	// scene data surfaceParams（consume 无 surface_probes = 启动期硬失败点名两枚门，不静默
 	// 回落）。时序契约见上面第 4 条。
-	runRtgiSurfaceConsume(vkDevice, vkResources, registry, configs.runtime,
+	runRtgiSurfaceConsume(vkResources, registry, configs.runtime,
 		rtgiSurfaceProbe, rtgiSurfaceBake);
 	// GT 同探针 direct 的**表面档**（阶段 3 判据输入，落 rt_gt_probe_direct_surface.bin，
 	// **不覆盖**体探针那份）：双门都开才跑，判门在函数内。时序契约见上面第 5 条。

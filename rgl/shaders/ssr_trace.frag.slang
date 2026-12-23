@@ -72,8 +72,8 @@
 // 命中且 weight>0 的路径写 premultiplied 的 `weight * (F * reflected - iblSpec)`。
 // `scene_hdr` 里已含 light.frag 加的 IBL specular，SSR 命中 ⟹ 那一项该被反射内容**顶替**
 // 而不是叠加（旧形态双计偏亮，且「反射到暗物」永远无法让像素变暗 = SSR 开/关差分恒 ≥0）。
-// `iblSpec` = light.frag 那一项的**同函数重算**：`pbr.slang::ambientSpecularOnly` 直接调用
-// `shadeAmbient`（漫反射权重 0），本 pass 不再维护第二份镜像算式。相消条件的推导住
+// `iblSpec` = light.frag 那一项的**同函数重算**：直接调用 `pbr.slang::shadeAmbient`
+//（它只算环境镜面），本 pass 不再维护第二份镜像算式。相消条件的推导住
 // pbr.slang 那个函数的注释，本文件只负责喂与 light.frag 同口径的输入（mc / ext / 钳制后的
 // metallic、roughness，见 main）。
 // 减法**留在 trace** 的裁决：premultiplied 均值对「加性两项」一视同仁（同一 weight 一起
@@ -114,7 +114,7 @@
 import scene;        // readSsrViewProj + readSsrParams + readSsrGate + octDecode + worldFromDepth + uvFromClip + readSceneLight
 import ssr_trace;   // 共享 DDA 求交（与水面反射同一份实现）
 import material_class; // MaterialClass（emissive.a tag → 具名谓词；减法按 light.frag 的分类口径走）
-import pbr;          // shadeAmbient 的唯一算式（减法 = ambientSpecularOnly，禁止第二份镜像）
+import pbr;          // shadeAmbient 的唯一算式（减法 = 同一个函数，禁止第二份镜像）
 import scene_tables; // readObjectMaterialExt（binding 54）
 
 [[vk::binding(4, 0)]] Texture2D<float4> sceneHdrTex;    // 本帧成片（RGBA16F 线性 HDR，全分辨率）
@@ -183,7 +183,7 @@ static const int kRefineIters = 4;
 // 拆 pass 前一致）。边界外的内容根本没画，越靠边反射越不可信。
 static const float kEdgeFadePx = 24.0;
 // 天空判据：深度 = 远平面清值（天穹像素无几何，深度停在 clear 值；原 forward skybox 机制
-// 已随刀②.2 删除）。阈值与 ao.frag 同值同因——两处必须一起改，否则 AO 当天空而 SSR 当几何（或反之）。
+// 已随刀②.2 删除）。阈值与 rtao.frag 同值同因——两处必须一起改，否则 AO 当天空而 SSR 当几何（或反之）。
 static const float kFarDepth = 0.9999;
 
 [shader("fragment")]
@@ -253,8 +253,8 @@ float4 main(SsrInput input) : SV_Target
 
     // ── 命中处减 IBL specular（15.2 子步 C；15.3B 裁决：减法留在 trace，见文件头）──
     // iblSpec = light.frag 加进 scene_hdr 的镜面项，**由同一个函数重算**：
-    // `pbr.slang::ambientSpecularOnly` = `shadeAmbient(..., diffuseWeight = 0)`。相消的推导、
-    // 为什么不能只截「基础镜面」、mipRange=0 与 env 未上传的回落全部住那个函数的注释。
+    // `pbr.slang::shadeAmbient`（砍旧退化链后它只算环境镜面，没有漫反射项可减）。相消的推导、
+    // 为什么不能只截「基础镜面」、mipRange=0 的回落全部住那个函数的注释。
     // 这里只保证**输入与 light.frag 同口径**（任何一条不同 = 减的不是同一项）：
     //   · N / V / albedo / P 都来自同一 G-buffer 纹素（gpix）；
     //   · metallic = clamp(mr.r, 0, 1) 再被 `forcesDielectric()` 归零（light.frag 的两次赋值）；
@@ -273,7 +273,7 @@ float4 main(SsrInput input) : SV_Target
     const ObjectMaterialExt ext = readObjectMaterialExt(uint(posSample.w + 0.5));
     const float metallicLight = mc.forcesDielectric() ? 0.0 : clamp(mr.r, 0.0, 1.0);
     const float roughClamped = clamp(roughness, 0.04, 1.0);
-    const float3 iblSpec = ambientSpecularOnly(envMapL, envSamplerL, N, V, albedo,
+    const float3 iblSpec = shadeAmbient(envMapL, envSamplerL, N, V, albedo,
         metallicLight, roughClamped, mc, env, ext);
 
     // premultiplied 输出（契约 → 文件头）：rgb 已乘 weight、a = weight。加法在 ssr_apply。

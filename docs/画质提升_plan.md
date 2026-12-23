@@ -33,7 +33,7 @@
 | 抗锯齿 `aa` | 缺键 → 默认 `"off"` | 96spp 路径追踪 | `"taa"` |
 | 阴影 | `mode="csm"`（4 抽头 PCF） | 路径追踪软影（太阳角 1.6°） | **`mode="evssm"`**（试水，EVSSM 语义对齐见 §4.B） |
 | 接触 / 点光阴影 | 缺键 → 默认 off | 有 | `contact_shadow="rt"`、`point_shadows="rt"` |
-| RTGI | `enabled=false`，`gi -> unavailable`，`ao` 退回 `ssao` | 路径追踪多弹射 | `enabled/realtime/denoise_shape/denoise_split_tail=true`，`ao.mode="rtao"`，网格按村庄 AABB `[-16,0,-16]..[16,12,16]`、res `16×8×16` |
+| RTGI | `realtime=false`（只剩探针 bake） | 路径追踪多弹射 | `realtime/denoise_shape/denoise_split_tail=true`，网格按村庄 AABB `[-16,0,-16]..[16,12,16]`、res `16×8×16` |
 | SSR | 缺键 → 默认关 | 路径追踪反射/折射 | `ssr.enabled=true` |
 | 水面 | 开（`water.enabled=true`） | Principled 透射 BSDF | 全后处理档先关；另一份保留水面的档另拍（见 1.2） |
 | 湿面 | `wet.strength=0` | — | 保持 0 |
@@ -391,7 +391,8 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
 - **H1 夜景基线档与多机位取景**
   - 建夜景对齐档（资产侧配置，不覆盖日景对齐档）：`preview_config_aligned_night/`（村庄：
     沿用对齐档后处理链，环境换夜天空 HDR，太阳降到夜景档位/可关，灯/点光与曝光按夜景单独标定；
-    AA/SSR/水面按 §4.A2 与 §4.E 的链状态配置），并保留一臂 `rtgi.enabled=false` 作夜景基线。
+    AA/SSR/水面按 §4.A2 与 §4.E 的链状态配置）。（原 `rtgi.enabled=false` 夜景基线臂已不可构造：
+    RT 恒前置，`rtgi.enabled` 键已删。）
   - Bistro 室内夜景档复用现有 `configs/scenes/bistro_interior.lua` + `qa/configs/rtgi_night` 的
     夜天空/点光方法，补一张 `aligned_night` 对照图。
   - 多机位：村庄夜景至少拍 `plaza` / `chapel` / `windmill` / `bridge_river` / `tree_closeup`
@@ -550,8 +551,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
 - **消费**：`light.frag` / `transparent.frag` 在 GI 之外叠加 `rtgiEmissiveDiffuse`（Lambert，
   rtao 档乘 `aoOnGi`），realtime ReSTIR 与 baked GI 两条路径都能吃到；独立于 ReSTIR 出射与主网格，
   不与显式点光结构互斥（美术可并用；需避免同一灯既给 emissive 又给点光导致双计）。
-- **入口/控制**：`rtgi.emissive_bake`（默认 false，蕴含 `rtgi.enabled`；true 而设备 RTGI 门未生效 =
-  启动硬失败并点名）、`rtgi.emissive_scale`（默认 1.0，线性倍率，<0 在 shader 钳 0）、
+- **入口/控制**：`rtgi.emissive_bake`（默认 false；设备无 RT 能力 = 启动硬失败并点名）、`rtgi.emissive_scale`（默认 1.0，线性倍率，<0 在 shader 钳 0）、
   `rtgi.emissive_range`（默认 0 = 平方反比不截断；>0 丢弃超范围样本并在 [0,range] 乘
   `(1-(d/range)²)²` 平滑衰减）。材质 emissive 仍控制颜色与逐材质强度；门关 = 不采样 9 张占位图、
   零新烘焙命令/零纹理覆写，默认日景锚 `35a0a30d2c01cddd` 仍命中。
@@ -648,7 +648,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
   bridge_river 107.3/242.3 · tree_closeup 95.2/237.7（P0-B1 后对齐档 pin EVSSM foot=2 重拍）；
   同帧两次运行像素级稳定（个别 LSB 差）。
   已用 plaza 同机位并排目检 RGL vs Cycles 参考图，构图/朝向一致。残留：`previews/stats.json`
-  与 README 的旧亮度表未重算；smoke 的 FSR 参数/`rtgi.enabled` 期望仍只从旗标/--set 推。
+  与 README 的旧亮度表未重算；smoke 的 FSR 参数期望仍只从旗标/--set 推。
 - **2026-12-18 P0-B1 EVSSM 多机位评估完成（只读评估，57 次引擎运行全部 rc=0）**：
   - foot=16（旧出厂）vs CSM：村庄 5 机位变化像素 28.7–49.8%，tree_closeup 的细枝/灌木影、
     plaza 灯柱/摊棚杆影、windmill 树冠影几乎被 mip 稀释掉，本影变浅；bistro 影边变浅、变糊。
@@ -807,7 +807,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
   - **H4 能量耦合复测（`qa/configs/rtgi_night` 第 64 帧）**：同构建 RTGI 关正常夜光 mean 4.13 / p50 2.86 / p95 11.03 / 纯黑 9.616%；RTGI 开 4.26 / 2.86 / 11.03 / 9.415%；清 0 时 RTGI 开 mean 0 / p50 0 / p95 0 / 纯黑 99.752%，关 100.000%（H2 的 sun×env 0/0.25/0.5/1.0 扫描 0→5.08→6.51→9.30 仍成立；默认首页 bloom 关、水体关，不受 H3 影响）。
   - **H4 动态夜景 ReSTIR（`build/rgl/screenshots/p2h3/night_motion/`，4 机位串行 12 条全 rc=0）**：`rtgi-motion` 推拉/静止 A/A changed 全 0 px（meanD ≤0.000139 LSB），边缘尖峰 ≥1.8× 本底 0/15、整帧尖峰 plaza/bridge 各 1/15（其余 0/15）；`rtgi-dolly` lag/signal mean（plaza/tree/bridge/chapel）= 0.0089/0.0268/0.0088/0.0076，Δ(a) absMean 0.0035/0.0016/0.0023/0.0021，Δ(b) max 0.0086/0.0039/0.0067/0.0088 LSB，守卫全绿；tree 滞后比 0.0268 较日景 P0-C1 的 0.0193 略高，但绝对量仍在 0.03 内、静止 A/A 0。`temporal-tail --motion step --denoise` 夜景臂未跑（工具硬编码交付 configs/，当前无 --config 注入）；灯光动态变化臂未做。
   - **性能（夜档 plaza 1280×720，`diagnostics.profiler=120`、`--start-frame 160`，profiles 存档 `/tmp/opencode/p2h3/prof_*.json`）**：bloom 开 `gpu.frame` mean/p50/p95 = 15.764/15.328/17.632 ms，bloom 关 15.802/15.555/17.734 ms（差在噪声内；compute 节点体无逐 pass GPU 时间戳，bloom 无独立 gpu zone）；点光阴影关 7.971/7.954/8.788 ms；开时 `point_shadow` pass = mean 8.748 / p50 8.532 / p95 10.120 ms（占整帧 55%），其余 `rtao` 1.663、`restir_init` 1.094、`light` 0.742、`geometry` 0.452、`contact_shadow` 0.354、`restir_resolve` 0.335、`restir_temporal` 0.286 ms；自发光不在 GI，无额外 pass 成本。软点光 8 射线半影是当前夜景最大 GPU 项，P2-I 选型/调优优先。
-  - **Bistro 夜档**：`qa/configs/bistro_night/runtime.lua` 增同档 bloom 块（enabled=true / threshold=0.35 / knee=0.30 / intensity=0.18 / radius_px=12）并出图 `build/rgl/screenshots/p2h3_bistro_night_bloom_on.png`（需 `--set rtgi.enabled=true` 供点光阴影 TLAS；PASS errors=0，luma mean 45.06 / p50 18.38 / p95 172.47 / 纯黑 18.591% / clip 0.001%）。
+  - **Bistro 夜档**：`qa/configs/bistro_night/runtime.lua` 增同档 bloom 块（enabled=true / threshold=0.35 / knee=0.30 / intensity=0.18 / radius_px=12）并出图 `build/rgl/screenshots/p2h3_bistro_night_bloom_on.png`（点光阴影 TLAS 恒在；PASS errors=0，luma mean 45.06 / p50 18.38 / p95 172.47 / 纯黑 18.591% / clip 0.001%）。
   - **验证**：`just reflect` rc=0、`just build` rc=0、`just test`（2060 cases / 378014 assertions 全绿）、`just checks --strict` 0 警告、`just smoke --sync` errors=0 / hazard 0、`just rtgi-gate-on` 出厂日景锚 `35a0a30d2c01cddd` 命中/GT 全链路、`just gates` 六步全绿；夜档 6 机位与 A/B 臂全部 PASS errors=0。
   - **残留**：① Bloom 固定 17-tap 1/4 分辨率模糊 + 固定 sigma 映射，无多 mip/bloom 链；FSR 档 bloom 在 FSR 升频/时域之前（FSR 读 bloom_out），未做输出分辨率 bloom 与 FSR+bloom 运动/稳定性专项；bloom 参数改值需重启（无热载回调）；② 夜档水面反射是 SH 低频近似，无 SSR 场景倒影、Fresnel/GGX 太阳高光、帧号波纹（E3 待做），白岸线泡沫只能靠配置置 0；③ 点光阴影仍只有槽 1..3（RGBA8 通道0给太阳）、3 盏灯点亮 11 盏灯柱，windmill/tree 仍暗（P2-I 数量解耦）；软点光 8 射线 `point_shadow` 8.75 ms/720p 是主要性能债；④ 自发光仍不进 GI（screen-only，债-195 根因②），自发光材质未加逐配置强度档；⑤ H4 未跑 `temporal-tail --motion step --denoise` 夜景臂与灯光动态变化臂；tree_closeup 夜间动态 lag 0.0268 为已知弱项；⑥ 夜景未做 Cycles 夜景参考图并排（资产无夜景参考），目检以原图/局部裁切 + 夜档基线对比为准。
 - **2026-12-19 P2-I I1 灯数据/可见度运行期容量解耦完成（worker 实现 + 主 agent 复核 + 多灯验收）**：
@@ -867,7 +867,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
     与 RT 无关的启动消费者仍在 doc 应用前捕获 Transform（刻意最小改动面，未改）。
 - **P0-A2 取舍**：机位公式放资产 scene_layout.py，Blender 与 RGL 共用；smoke 能力期望改为读
   staging 后配置事实。
-  - 边界：smoke 的 FSR `temporal/jitter` 与 `rtgi.enabled` 期望仍只从旗标/`--set` 推（config-base
+  - 边界：smoke 的 FSR `temporal/jitter` 期望仍只从旗标/`--set` 推（config-base
     自带这些值时同类问题仍在，对齐档 aa=taa 不触发）；`previews/stats.json` 与 README 旧亮度表
     未重算；run_rgl_cameras.py 通过条件写死 1280×720；同帧两次运行存在个别 LSB 级非逐位稳定。
 - **P0-B EVSSM 裁决（2026-12-18 夜间代拍板）**：

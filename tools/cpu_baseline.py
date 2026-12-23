@@ -149,23 +149,12 @@ ARMS: dict[str, tuple[str, list[tuple[str, str, str]]]] = {
         [("diagnostics.lua", "no_vvl", "true"), ("runtime.lua", "ssr.enabled", "true"),
          ("runtime.lua", "thickness_px", "6.0")],
     ),
-    "rtao-on": (
-        "ao.mode=\"rtao\"（**另一条 AO 通道**：pass state 与条目都叫 rtao，写同一张 R8 `ao` 附件，"
-        "施加点 = GI 间接漫反射）× no-vvl：与 no-vvl 臂的差集 = pass 行 `ao` 换成 pass 行 `rtao`"
-        "（2026-11-06 双通道重构后它不再叫 `ao` 了），所以**两臂各读自己那一行的 gpu= 列**才是 "
-        "SSAO→RTAO 的直接读数（不必像 ssr-on 那样只能拿 frame p50 之差做代理）。CPU 录制侧一条 "
-        "draw 都不增减（drawLight 恒 1 draw）。⚠ 本臂蕴含 rtgi.enabled（出厂已开）：射线追的是"
-        "烘焙那枚 TLAS，缺它 = 启动期硬失败。🔴 键是**嵌套形态** `ao.mode` 且值**必须带引号**"
-        "（写进 lua 是字符串；裸 `rtao` = 未定义全局 = nil = 静默回落 ssao 档，smoke.patch_lua "
-        "的漏引号护栏会当场拒）",
-        [("diagnostics.lua", "no_vvl", "true"), ("runtime.lua", "ao.mode", '"rtao"')],
-    ),
     "contact-ss": (
         "shadow.contact_shadow=\"ss\"（债-178 接触阴影的**屏幕空间档**：又一条全屏 drawLight pass，"
         "写自己的 R8 附件，施加点 = light 的直接光阴影因子）× no-vvl：**读本臂 pass 行 "
         "`contact_shadow` 的 gpu= 列** = 这条 pass 自身的 GPU 时间（与 rtao-on 同一口径，不是拿 "
         "frame p50 之差做代理）。CPU 录制侧 +1 draw（drawLight 恒 1 draw 的那条纪律下它是纯追加）。"
-        "本档不蕴含 rtgi.enabled（遮挡来自本帧深度缓冲）。🔴 值**必须带引号**（裸 ss = 未定义全局 "
+        "本档不碰 RT（遮挡来自本帧深度缓冲）。🔴 值**必须带引号**（裸 ss = 未定义全局 "
         "= nil = 静默回落 off，patch_lua 的漏引号护栏会当场拒）",
         [("diagnostics.lua", "no_vvl", "true"), ("shadow.lua", "contact_shadow", '"ss"')],
     ),
@@ -175,8 +164,7 @@ ARMS: dict[str, tuple[str, list[tuple[str, str, str]]]] = {
         "contact-ss 臂之差 = **两种遮挡来源的帧时间差**（两臂各读自己那行的 gpu= 列）。"
         "2026-11-07 它一度被改名 \"rt-experimental\"（理由「向阳侧方向错误，根因挂 TLAS 几何」），"
         "归因已推翻并恢复原名：真根因 = `RtgiGridTuning::rtOrigin` 零值哨兵让 rtgiGridShift 退化，"
-        "射线原点偏一整枚 RT 原点（债-187）。⚠ 本臂蕴含 rtgi.enabled（出厂已开；缺它 = "
-        "启动期硬失败并点名四种来源）",
+        "射线原点偏一整枚 RT 原点（债-187）。⚠ RT 恒前置（不再有 `rtgi.enabled` 门）",
         [("diagnostics.lua", "no_vvl", "true"),
          ("shadow.lua", "contact_shadow", '"rt"')],
     ),
@@ -224,7 +212,7 @@ _D_VELOCITY_BASE = [
     ("runtime.lua", "headless_size", "{ 1400, 1050 }"),
     ("runtime.lua", "animation.enabled", "true"),
     ("runtime.lua", "animation.frame_driven", "true"),
-    # 启动期硬门（main_impl.cppm:1080）：animation.enabled × rtgi.enabled 必须配 dynamic_tlas，
+    # 启动期硬门（main_impl.cppm:1080）：animation.enabled 必须配 dynamic_tlas，
     # 否则光追侧停在绑定姿态而光栅侧照常动。两臂同写，不混入被测变量。
     ("runtime.lua", "rtgi.dynamic_tlas", "true"),
     ("diagnostics.lua", "no_vvl", "true"),

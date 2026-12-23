@@ -31,7 +31,7 @@ std::vector<SubcommandSpec> rtgiGridSpecs()
                     FlagKind::Bool},
             },
             {
-                "判什么：引擎开着 rtgi.enabled 起跑 → 读烘焙落盘的五件（probes/rays/hits/"
+                "判什么：引擎起跑（RT 恒前置） → 读烘焙落盘的五件（probes/rays/hits/"
                 "cells_r{R}/cells_r{4R}）→ 独立第二实现算出每探针每系数该是多少并对拍。🔴 判的是"
                 "「追交 + 加权 + 归约 + 存储」这套机器，**不是**「物理对不对」（决定 C：命中辐照度"
                 "= 预设 baseColor 的契约原文——把它读丢，「闭式对拍过了」就会被读成「GI 物理对了」）。",

@@ -172,24 +172,10 @@ std::string stageRtgiProfile(const std::string& configDir)
     for (const auto& e : fs::directory_iterator(src))
         fs::copy_file(e.path(), dst / e.path().filename(), fs::copy_options::overwrite_existing);
 
-    auto edit = [&](const fs::path& file, auto&& fn) {
-        std::ifstream f(file);
-        std::stringstream buf;
-        buf << f.rdbuf();
-        std::string text = buf.str();
-        fn(text, file.filename().string());
-        std::ofstream out(file, std::ios::binary | std::ios::trunc);
-        out << text;
-    };
-    // ① RPC 打开（Engine 驱动要它；`ensureRpcProfileForm` 顺带补齐缺席的 rpc_port，
-    //    冻结目录是最小快照，没写这枚键就靠引擎默认值）② rtgi 门开。
-    // 渲染门（shadow/env/ao/wet…）一个不碰——本仪器判的是命中事实，不是像素。
-    // 定位失败一律抛（engine_lua_edit 的契约）：「配置看起来写了、实际跑在出厂值上」
-    // 在这台仪器上的形态 = rtgi 门没开 → 守卫② 红，但归因会绕远路，不如在写侧就炸。
+    // RPC 打开（Engine 驱动要它；`ensureRpcProfileForm` 顺带补齐缺席的 rpc_port，
+    // 冻结目录是最小快照，没写这枚键就靠引擎默认值）。渲染门（shadow/env/ao/wet…）一个不碰
+    // ——本仪器判的是命中事实，不是像素。RT 恒前置（`rtgi.enabled` 键已删），不再写 rtgi 门。
     ensureRpcProfileForm(dst.string());
-    edit(dst / "runtime.lua", [](std::string& t, const std::string& f) {
-        replaceValueInBlock(t, f, "rtgi", "enabled", "true");
-    });
     return dst.string();
 }
 

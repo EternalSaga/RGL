@@ -23,7 +23,6 @@ namespace RGL::imgqa {
 /// 一次冻结配置的期望（网格 + 门位）。`label` 只用于报错文案。
 struct GiGtConfigExpect {
     const char* label = "";
-    bool rtgiEnabled = true;
     bool rtgiReference = true;
     /// runtime.lua `rtgi.surface_probes` 的期望值。bistro 段 = true（表面档 direct 与表面
     /// cells 的落盘门，`per-surface-probe-total` 的输入）；proc 段 = false（键缺省即 false）。
@@ -41,7 +40,7 @@ struct GiGtConfigExpect {
 /// `rtgiSurfaceProbes`，位置式聚合初始化会让它静默吃掉后面那枚 `true` = 换主）。
 /// proc 段门关表面探针（表面档 direct 只在 bistro 段读）。
 inline constexpr GiGtConfigExpect kGiGtProcConfigExpect{.label = "qa/configs/gi_gt",
-    .rtgiEnabled = true, .rtgiReference = true, .rtgiSurfaceProbes = false, .headless = true,
+    .rtgiReference = true, .rtgiSurfaceProbes = false, .headless = true,
     .rpc = true, .aoZero = true, .res = {8, 4, 8}, .raysPerProbe = 256,
     .aabbMin = {-3.5, 3.5, -4.5}, .aabbMax = {2.5, 5.5, 1.5}};
 
@@ -51,7 +50,7 @@ inline constexpr GiGtConfigExpect kGiGtProcConfigExpect{.label = "qa/configs/gi_
 /// 是「表面位置上的纯 SH9 截断」那条读数的输入，门必须显式开（键缺省 = false = 语义自检红，
 /// 而不是读数静默少一条）。
 inline constexpr GiGtConfigExpect kGiGtBistroConfigExpect{.label = "qa/configs/gi_gt_bistro",
-    .rtgiEnabled = true, .rtgiReference = true, .rtgiSurfaceProbes = true, .headless = true,
+    .rtgiReference = true, .rtgiSurfaceProbes = true, .headless = true,
     .rpc = true, .aoZero = true, .res = {16, 8, 16}, .raysPerProbe = 256,
     .aabbMin = {-116.26, -10.0, -116.26}, .aabbMax = {116.26, 116.26, 116.26}};
 

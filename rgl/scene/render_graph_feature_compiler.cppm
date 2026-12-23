@@ -10,7 +10,7 @@ import render_graph_features;  // RgFeatureCatalog / RgGraphState / RgResolution
 //
 // **哪些实现有 plan 的名单不在这里抄** = `featurePlanFunction`（:plans）的查表体。今天落在表外的
 // 实现有一个共同点：**自己不声明图编辑**——图外消费者（`aa.fsr`）、图外帧首/启动期工作
-// （`rtgi.dynamic_tlas` / `rtgi.bake`）、关档与行为档（`aa.off` / `ao.ssao` /
+// （`rtgi.dynamic_tlas` / `rtgi.bake`）、关档与行为档（`aa.off` /
 // `gi.baked` / `contact_shadow.off` / `point_shadows.off`）、RTGI trace 的五枚分支门（只进
 // `RgPlanInput::activeFeatures`，改图的是 `planRtgiTrace`）、基础图构造（`shadow.none/csm/pcss`
 // 三档，见 docs/渲染图重构_长程计划.md §3「无条件 base 图」）。有人 adopt 它们时

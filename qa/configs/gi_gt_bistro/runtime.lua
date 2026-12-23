@@ -326,12 +326,11 @@ return {
         -- 无色**（红遮阳篷不会把地面染红）。直接光仍然有色（纹理正常采样）。选择「接受 + 显式
         -- 声明」而不是「命中处采纹理」：后者要 BLAS 加 UV/tangent + 命中采样 + 新的闭式判据。
         -- 启动日志 `rtgi: 发射色来源 …` 会打印本场景有多少实例是纯白。
-        enabled = true,
         -- GT 离线参考路径追踪的门（RTGI GT 刀 6-A）：开 = 额外启用 VK_KHR_ray_tracing_pipeline
         -- + rayTracingPipeline 特性（允许建 ray tracing pipeline）。🔴 独立一枚门而不并进
         -- enabled：多启一个扩展会改变驱动内部布局选择，而 GT 是永不进交付路径的离线通路，
         -- 不该让实时侧付设备形态变化的代价（全文 → docs/rtgi_gt_参考路径追踪.md §5 前置 2）。
-        -- 嵌在 enabled 之内：enabled=false 时本键为 true 也不启用任何东西。
+        -- RT 恒前置，本键只决定是否额外启用 ray tracing pipeline。
         -- 差异 ②：reference = true（仓库 configs/ 是 false）——`/gt-direct` 需要它。
         reference = true,
         -- 差异 ②b：surface_probes = true（仓库 configs/ 是 false）——`gi-gt` bistro 段的
@@ -342,7 +341,7 @@ return {
         -- 48270 对——全在启动期，渲染循环零变化（两档 pass 零消费者，出厂锚逐位不变的构造性保证）。
         surface_probes = true,
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F）：**没有自己的门**——烘焙与探针同档
-        -- （enabled 开才跑），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员
+        -- （RT 恒前置），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员
         -- 初始化（rgl/runtime_config.cppm），本文件不写 fallback；缺子表 = 全用那份默认。
         -- 🔴 网格 AABB 属**场景配置**（哪个场景烘哪块空间），要显式写在场景那份 runtime.lua 里
         -- ——闭式侧（imgqa rtgi-grid）解析同一份，任何一侧"自动算包围盒"都是第二个来源。

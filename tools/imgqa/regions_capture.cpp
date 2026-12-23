@@ -15,8 +15,8 @@
 //
 // ## 三条承重口径
 //
-//   1. **配置 = 交付配置副本 + 第 11/12 枚例外门**（`rtgi.enabled` / `rtgi.realtime`）。
-//      这两枚是「被测对象在场」的前提（门关 ⟹ 图里根本没有 `rtgi_*` 附件，`/readback` 当场 404
+//   1. **配置 = 交付配置副本 + 例外门**（`rtgi.realtime`；RT 恒前置，`rtgi.enabled` 键已删）。
+//      它是「被测对象在场」的前提（实时链关 ⟹ 图里根本没有 `rtgi_*` 附件，`/readback` 当场 404
 //      点名），不是调参：其余一切**不动**（夜景档 / 合成绿 / 升频 / 其余例外门全不开）。
 //      🔴 门开而无交付配置目录 = `makeProfile` 直接抛（既有纪律）。
 //   2. **帧号 = 引擎进程的绝对帧号；目录名 `frame<N>` 读作「N 帧时域历史的采样点」，真实落帧
@@ -214,7 +214,7 @@ void printCaptureHeader(const std::string& tag, const RegionPose& pose,
     std::printf("  pos(%.6f,%.6f,%.6f) target(%.6f,%.6f,%.6f) fov %.4f°\n", pose.position[0],
         pose.position[1], pose.position[2], pose.target[0], pose.target[1], pose.target[2],
         pose.fovDegrees);
-    std::printf("  配置 %s（交付副本 + `rtgi.enabled` / `rtgi.realtime` 两枚门，其余一律不动）\n",
+    std::printf("  配置 %s（交付副本 + `rtgi.realtime` 门，其余一律不动）\n",
         configDir.c_str());
     std::printf("  帧号 %zu 个：", frames.size());
     for (size_t i = 0; i < frames.size(); ++i)
@@ -257,7 +257,7 @@ std::string captureLedgerHeader(const std::string& tag, const RegionPose& pose,
                ? std::string()
                : "（跳过：图里没有 " + joinNames(plan.skippedDefault, ',') + "）");
     return "imgqa regions --capture\n  tag = " + tag + "\n  pose = " + pose.source
-        + "\n  config = " + configDir + " (+rtgi.enabled,+rtgi.realtime)"
+        + "\n  config = " + configDir + " (+rtgi.realtime)"
         + "\n  attachments = " + attached
         + "\n  taa.clip_mode = "
         + std::string(clipMode == 0.0 ? "（不写键 = 引擎默认 0 = 门关硬盒）" : std::to_string(clipMode))
@@ -321,8 +321,7 @@ int runRegionsCapture(const Args& args, const RegionPose& pose, const std::strin
 
     ProfileOpts o;
     o.deliveryConfigDir = configDir;  // 红线：产物长在交付配置上，不是合成绿
-    o.overrideRtgiEnabled = true;     // 第 11 枚例外门：这次采的就是实时 GI 链
-    o.overrideRtgiRealtime = true;    // 第 12 枚：附件来自实时链，不是探针 bake
+    o.overrideRtgiRealtime = true;    // 例外门：附件来自实时链，不是探针 bake
     o.taaClipMode = args.number("--clip");      // 0 = 不写键 ⟹ makeProfile 出声（见 --clip 的说明）
     o.taaClipSoft = args.number("--clip-soft");
     o.hasCamera = true;               // 机位从第 1 帧就对上（RPC 之前那几帧会进历史）

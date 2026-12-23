@@ -11,7 +11,7 @@ module;
  * 本键选的是 tonemap 的 **SPV 变体**（aces = 红线锚那份 / filmic = 自有曲线）。失效形态
  * 全都不崩：
  *  · 笔误值被静默回落成 aces ⟹「以为在看新曲线的图、实际跑的是 ACES」，而两张图都长得
- *    像正常画面（`aa` / `ao.mode` 当年立 fail-fast 纪律的同一批假绿）；
+ *    像正常画面（`aa` 当年立 fail-fast 纪律的同一批假绿）；
  *  · 缺块回落路径被删 ⟹ 出厂默认变成 filmic ⟹ 红线锚当场全红（锚能兜，但兜到的是「红了
  *    不知道为什么」，本用例直接点名键）；
  *  · 枚举被顺手塞进第三档（例如有人真去接 AgX）⟹ 下面「只有两档」的断言红，逼他先过来
@@ -103,7 +103,7 @@ TEST_CASE("tonemap.curve 键：缺块/缺键保默认、两值各自命中、非
 			+ "\" } }\n", curve));
 		CHECK(curve == c.want);
 	}
-	{  // 非字符串 = 缺键保默认（`LuaValue::asString()` 的覆盖面边界，同 ao.mode）
+	{  // 非字符串 = 缺键保默认（`LuaValue::asString()` 的覆盖面边界，同 aa）
 		curve = C::filmic;
 		CHECK_FALSE(loadCurve("return { tonemap = { curve = true } }\n", curve));
 		CHECK(curve == C::aces);

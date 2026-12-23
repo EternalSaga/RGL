@@ -37,8 +37,8 @@
   键。`tools/rtgi_band_threshold.py` 与 `--set 'scene:environment.sh_band_gain={...}'` 依赖它
   在文件里**存在且唯一**（`patch_lua` 的判据是命中次数 ≠ 1 就 FAIL）——所以出厂文件里必须留着
   这一行，不能只留注释。
-- **AO 的施加点**：归 `configs/runtime.lua` 的 `ao.mode`（图形态，2026-11-06 从
-  `ao.in_lighting` 改过来的，原因见债-184）。它不是"强度"，不进 sidecar。
+- **AO 的施加点**：AO 恒为 RTAO、乘 GI 间接漫反射（施加点 = 图形态，不归 scene 配置）；
+  `ao.mode` 选路已退役（2026-12）。它不是"强度"，不进 sidecar。
 - **引擎全局调参**：`taa.*`、`spin*`、`pipelines`、`deferred_styles` /
   `transparent_styles`、`entities`、点光数组 `lights`、相机（`configs/camera.lua`）。
   （`cube` 键已随内建 cube 子系统删除；地面/盒子用场景档里的 proc_* 预设。）

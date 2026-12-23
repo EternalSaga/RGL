@@ -1,5 +1,5 @@
 -- imgqa `ao-gt` 仪器的冻结配置 = qa/configs/readback 的副本（差异清单 → diagnostics.lua
--- 头注）。本文件在 readback 副本上只改两处：`rtgi.enabled = true` + `rtgi.reference = true`。
+-- 头注）。本文件在 readback 副本上只改一处：`rtgi.reference = true`（RT 恒前置）。
 --
 -- 本目录是 `ao-gt` 的载体：GI 网格烘焙与 GT 天空项都会跑，但仪器**只消费 GT 的
 -- `rt_gt_sky_cells*`**（SSAO AO 对 GT 天空可见度）。两类产物在同一个 CWD（build/rgl）
@@ -33,15 +33,14 @@ return {
         strength = 0.0,
     },
 
-    -- RTGI 总门**开**（与 readback / proc_scene 副本不同）：`ao-gt` 要 GT 天空项落盘，
-    -- 而引擎明确拒绝 reference 单独开——"GT 嵌套在主门内"，所以两枚一起开。
+    -- RTGI（RT 恒前置，原 `rtgi.enabled` 总门已删；与 readback / proc_scene 副本不同）：
+    -- `ao-gt` 要 GT 天空项落盘 ⟹ 开 `rtgi.reference`。
     -- ⚠ 这会让启动期跑 GI 网格烘焙；仪器**只消费** `rt_gt_sky_cells*`，GI 产物不参与判据。
     rtgi = {
         denoise_shape = false,
         denoise_split_tail = false,
-        enabled = true,
         -- GT 离线参考路径追踪的门（RTGI GT 刀 6-A/6-B）：开 = 额外启用 VK_KHR_ray_tracing_pipeline
-        -- + rayTracingPipeline 特性。独立一枚门而不并进 enabled（理由 → configs/runtime.lua 同键
+        -- + rayTracingPipeline 特性。独立一枚门（RT 恒前置；理由 → configs/runtime.lua 同键
         -- 注释与 docs/rtgi_gt_参考路径追踪.md §5 前置 2）。本目录**必须**开它才能拿到 GT 天空项。
         reference = true,
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F；门开后生效）。

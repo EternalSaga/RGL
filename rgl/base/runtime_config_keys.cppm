@@ -131,8 +131,9 @@ constexpr std::string_view kRuntimeKeys[]{
 	"meshlet.shadow_proxy",
 	"meshlet.coplanar",
 	"coordinate.rebase",
-	"rtgi.enabled",
-	// 实时烘焙（RTGI 刀 1）的门：嵌在 rtgi.enabled 之内。不登记进这张表 = 每次设这个键都被
+	// RTGI 设备能力是硬前置（无配置门）：三条 RT 扩展无条件请求，能力不齐 = 启动期硬失败。
+	// 旧键 `rtgi.enabled` 已删除（「砍旧退化链」）；写在配置里的旧键会被未知键 lint 报出来。
+	// 实时烘焙（RTGI 刀 1）的门：不登记进这张表 = 每次设这个键都被
 	// lintUnknownRuntimeKeys 报「未知键…拼错？已忽略」（键表就是解析器的真相源）。
 	// 全文 → `RuntimeConfig::rtgiRealtime` 声明处。
 	"rtgi.realtime",
@@ -191,8 +192,8 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 逐帧 refit TLAS 门（拍板 ⑥ 的一小步，默认 false）。蕴含 enabled && realtime，不满足 =
 	// 启动期硬失败。全文 → `RuntimeConfig::rtgiDynamicTlas` 声明处。
 	"rtgi.dynamic_tlas",
-	// GT 离线参考路径追踪的门（GT 刀 6-A）：嵌在 rtgi.enabled 之内，开 = 额外启用
-	// VK_KHR_ray_tracing_pipeline。独立成门的理由 → `RuntimeConfig::rtgiReference` 声明处。
+	// GT 离线参考路径追踪的门（GT 刀 6-A）：开 = 额外启用 VK_KHR_ray_tracing_pipeline。
+	// 独立成门的理由 → `RuntimeConfig::rtgiReference` 声明处。
 	"rtgi.reference",
 	// 🔴 debug-only 门：开 = light.frag 的 GI 项采 `/gt-direct` 的屏幕空间逐像素直接辐照度
 	// （2AFC「真 GT 渲染」前置）。默认关 = 出厂 bake 逐位不变。全文 → `RuntimeConfig::rtgiDirectGt`。
@@ -201,7 +202,7 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 用途 = 把"资产没颜色"与"发射色通路坏了"这两个**读数同形**的假设分开；默认关。
 	// 全文 → `RuntimeConfig::rtgiGridDebugEmitRgbCycle` 声明处。
 	"rtgi.debug_emit_rgb_cycle",
-	// 自发光发射面烘焙进独立 SH9 探针场（默认 false；蕴含 rtgi.enabled）。
+	// 自发光发射面烘焙进独立 SH9 探针场（默认 false；要求 RT 设备能力）。
 	// 语义 → `RuntimeConfig::rtgiEmissiveBake` / `rtgiEmissiveScale` / `rtgiEmissiveRange` 声明处。
 	"rtgi.emissive_bake",
 	"rtgi.emissive_scale",
@@ -214,11 +215,8 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 最近 K 查找」求值（体探针路径保留为回退）。🔴 无 rtgi.surface_probes = 启动期硬失败
 	// （不静默回落）。默认关 = 出厂逐位不变。全文 → `RuntimeConfig::rtgiSurfaceProbesConsume`。
 	"rtgi.surface_probes_consume",
-	// AO 通道选路（2026-11-06 双通道重构，取代上一刀的 `rtao.enabled` 布尔）：两档各是一条**完整
-	// 通道**（pass 身份 + 管线条目 + SPV + 施加点），不是一个 pass 的两个 SPV 变体。默认 "ssao"
-	// = 四枚截图锚逐位不变；未知值 = 解析期硬失败；"rtao" **蕴含** rtgi.enabled（判点在装配层）。
-	// 全文 → `AoMode` / `RuntimeConfig::aoMode`。
-	"ao.mode",
+	// AO 通道选路键 `ao.mode` 已删除（「砍旧退化链」）：AO 只剩 RTAO 一条通道。写在配置里的
+	// 旧键会被未知键 lint 报出来。AO 强度仍在 scene.lua 的 `ao.strength`。
 	// rtgi.grid = 刀 5 的网格参数子表。**表名本身入表**（表形态块的键 = 表名一条 +
 	// `表.子键` 各一条）；子键入表 ⟹ 下钻两层的 present 采集能抓 `rtgi.grid` 内
 	// 拼错的键（collectPresentKeys 头注释）。

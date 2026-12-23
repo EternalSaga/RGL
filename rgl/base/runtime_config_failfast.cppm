@@ -83,12 +83,12 @@ namespace RGL {
 }
 
 /**
- * `tonemap.curve` 两态字符串键解析（P1-F1；形态先例 = `applyAoModeKey`）。
+ * `tonemap.curve` 两态字符串键解析（P1-F1；形态先例 = `applyMeshletCoplanarKey`）。
  *
  * 缺键 / 缺块 = 保持默认 `aces`（= 出厂态 = 红线锚那份 SPV）。**未知值 = 返回错误消息由
  * 调用方 fail-fast 并点名全部合法值**，不静默回落：本键选的是 tonemap 的 SPV 变体，
  * 静默回落 = 你以为在看新曲线的图、实际跑的是 ACES 档，而两个曲线都"像一张正常的图"，
- * 没有错误信号（`aa` / `ao.mode` 同一批假绿的同一个形状）。
+ * 没有错误信号（`aa` / `meshlet.coplanar` 同一批假绿的同一个形状）。
  * @param root runtime.lua 顶层表
  * @param cfg  写入目标（仅在键存在且合法时被写）
  * @param path 仅用于错误消息（与 aa 同口径带配置文件路径）
@@ -111,43 +111,6 @@ namespace RGL {
 	else
 		return fmt::format(
 			"runtime config ({}): tonemap.curve must be \"aces\" or \"filmic\", got \"{}\"",
-			path, *raw);
-	return std::nullopt;
-}
-
-/**
- * `ao.mode` 两态字符串键解析（2026-11-06 AO 双通道重构；形态先例 = `applyAaKey`）。
- *
- * 缺键 / 缺块 = 保持默认 `ssao`（= 出厂态 = 四枚截图锚的构造性前提）。**未知值 = 返回错误消息
- * 由调用方 fail-fast 并点名全部合法值**，不静默回落（`aa` / `meshlet.coplanar` 的既有纪律：
- * 选路位被静默回落 = rtao 臂根本没跑而截图判据全绿 = 整批假绿）。
- * 🔴 **没有** `"off"` 档，写了就是未知值：`ao.strength = 0` 是唯一的关法（逐位旁路，理由
- * → `AoMode` 声明处「为什么没有 off 档」）。这里**不**判「rtao 而 rtgi.enabled=false」——
- * 那是**蕴含关系**，判点在装配层（`main:shadow_slots::rtaoTlasSlotOrThrow`，那里才看得见烘焙在场）；
- * 配置层看不见设备，两处各判一份 = 两个真相源（分工逐字同 `readRtaoBlock` 当年的那条）。
- * @param root runtime.lua 顶层表
- * @param cfg  写入目标（仅在键存在且合法时被写）
- * @param path 仅用于错误消息（与 aa 同口径带配置文件路径）
- * @param trace 键轨迹（缺键也记 = 解析器读过它，覆盖率护栏的输入）
- * @return nullopt = 合法（含缺键）；有值 = 错误消息
- */
-[[nodiscard]] static std::optional<std::string> applyAoModeKey(const LuaTable& root,
-	RuntimeConfig& cfg, std::string_view path, RuntimeKeyTrace& trace) {
-	trace.read.emplace_back("ao.mode");
-	const LuaTable ao = root.getTable("ao");
-	if (!ao.valid())
-		return std::nullopt;  // 缺块 = 默认档（ssao），四枚锚逐位不变
-	std::optional<std::string> raw = ao["mode"].asString();
-	if (!raw)
-		return std::nullopt;
-	if (*raw == "ssao")
-		cfg.aoMode = AoMode::ssao;
-	else if (*raw == "rtao")
-		cfg.aoMode = AoMode::rtao;
-	else
-		return fmt::format(
-			"runtime config ({}): ao.mode must be \"ssao\" or \"rtao\"（关 AO 用 ao.strength = 0，"
-			"本键没有 \"off\" 档）, got \"{}\"",
 			path, *raw);
 	return std::nullopt;
 }
@@ -683,9 +646,6 @@ export [[nodiscard]] std::optional<std::string> applyFailFastKeys(const LuaTable
 		return err;
 	// tonemap 曲线档（P1-F1，两态选路位；与 aa 同一条 fail-fast 契约）
 	if (auto err = applyTonemapCurveKey(root, cfg, path, trace))
-		return err;
-	// AO 通道选路（ao.mode 两态，2026-11-06 双通道重构；与 aa 同为「选路位」，同一条 fail-fast 契约）
-	if (auto err = applyAoModeKey(root, cfg, path, trace))
 		return err;
 	// 降噪尾那一族调参（`rtgi.denoise` 块，2026-11-17 起）。它与其它 rtgi 选路位同属 rtgi
 	// 块、同一条"笔误不静默回落"契约，所以也住本分区；`readRtgiBlock`（`:impl`）读的是同块里

@@ -141,5 +141,5 @@ return {
     },
     spin = false,     -- 静止：差分判据要的是"两次渲染只差那一枚球"，场景自己在转就全废了
     exposure = 1.0,
-    ao = { strength = 0.0 },   -- ← 与 analytic 的差异 ③；施加点随通道定（出厂 ssao 档 = SSAO 只乘 IBL 漫反射，docs/rtgi_gt_参考路径追踪.md §3.2），键在 runtime.lua `ao.mode`
+    ao = { strength = 0.0 },   -- ← 与 analytic 的差异 ③；AO 恒为 RTAO，施加点 = GI 间接漫反射（docs/rtgi_gt_参考路径追踪.md §3.2）
 }

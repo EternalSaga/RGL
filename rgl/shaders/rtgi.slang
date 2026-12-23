@@ -336,9 +336,10 @@ float3 rtgiIrradiance(float3 P, float3 N, float2 pixel)
     return rtgiVolumeFieldIrradiance(P, N);
 }
 
-/// GI 网格是否可消费：`grid.x > 0.5`（= `rtgi.enabled` 且烘焙成功且设备支持 RGBA32F 线性过滤）。
-/// 调用点用它同时决定两件事（必须成对，否则双计或漏计）：① 移除漫反射 IBL（`diffuseWeight=0`）；
-/// ② 加 `rtgiDiffuse` 项。transparent.frag 与 light.frag 同一判据、同一行序。
+/// GI 网格是否可消费：`grid.x > 0.5`（烘焙成功且设备支持 RGBA32F 线性过滤；RT 设备能力是
+/// **硬前置**，不再是配置门）。调用点只判「GI 网格可消费 / 调试 direct-gt 路径走不走」——
+/// 屏幕侧 IBL 漫反射消费已删（`shadeAmbient` 只算环境镜面），没有 `diffuseWeight` 可切；
+/// 不透明段与透明段同一判据。
 bool rtgiGridReady()
 {
     return rtgiVolumeFieldReady();
@@ -360,7 +361,7 @@ float readRtgiDirectGt()
 
 /**
  * GI 的 Lambert 漫反射出射 = E_GI / π · albedo · (1 − metallic)。
- * 与 `pbr.shadeAmbient` 的漫反射项同一 1/π 口径（E 是真辐照度，出射 = E·albedo/π）；
+ * 与直接光 `shadeLight` 的 albedo/π 同一 Lambert 口径（E 是真辐照度，出射 = E·albedo/π）；
  * 本函数就是 light.frag 2026-11-02 之前那一行 `giIrradiance / 3.14159265 * albedo *
  * (1.0 - metallic)` 的原式搬移——`/π` 已收进 `rtgi_units.slang::lambertOutgoing`。门关时
  * `rtgiIrradiance` 返回精确 0 ⟹ 本项恰为 +0。
@@ -371,7 +372,7 @@ float readRtgiDirectGt()
  * @param albedo 材质基色
  * @param metallic 金属度（0..1）
  * @param pixel 屏幕像素坐标（SV_Position.xy），透给 `rtgiIrradiance` 的实时分支
- * @return 间接漫反射 radiance（不含 SSAO——SSAO 只作用在未被 GI 记账的天空/环境光上）
+ * @return 间接漫反射 radiance（不含 AO——AO 由调用方乘在本项上）
  */
 float3 rtgiDiffuse(float3 P, float3 N, float3 albedo, float metallic, float2 pixel)
 {

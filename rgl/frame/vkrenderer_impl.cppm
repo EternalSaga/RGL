@@ -198,7 +198,7 @@ std::string Renderer::entryGapMessage(const GraphEntryGap& gap, bool recompile) 
 				gap.state)
 			: fmt::format(
 				"Renderer: render graph has drawLight pass (state '{}') but no matching "
-				"pipeline entry (main must build it: addLightEntry / addAoEntry / "
+				"pipeline entry (main must build it: addLightEntry / addRtaoEntry / "
 				"addTonemapEntry, per state)", gap.state);
 	case GraphEntryGapKind::computeEntry:
 		return recompile

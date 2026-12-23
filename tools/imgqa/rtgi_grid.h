@@ -402,9 +402,9 @@ void guardClearance(const std::vector<uint8_t>& probesBytes, uint32_t probeCount
 /// 基线臂读不到 = 抛（rtgi 门没开 / RT 能力不齐 / 烘焙崩在落盘之前，三种都要点名）。
 GridLogSummary parseGridSummary(const std::string& logPath, bool required);
 
-/// 复制冻结配置目录成本仪器专用副本，并按臂改三枚键（rpc=true / rpc_port=8788 /
-/// rtgi.enabled=按臂）。渲染门一个不碰。返回副本目录（Engine 的 profileDir）。
-[[nodiscard]] std::string stageGridProfile(const std::string& configDir, bool rtgiOn,
+/// 复制冻结配置目录成本仪器专用副本，并改 rpc=true / rpc_port=8788（+ 可选 rtgi.reference）。
+/// RT 恒前置，`rtgi.enabled` 键已删。渲染门一个不碰。返回副本目录（Engine 的 profileDir）。
+[[nodiscard]] std::string stageGridProfile(const std::string& configDir,
     bool rtgiReference = false);
 
 /// 删除五件产物（起跑前删 = "门关零产物"的唯一可靠证据；同 rtgi-hits 守卫 ①）。
@@ -449,10 +449,6 @@ struct GridSensitivityInput {
 /// 预测差 Δc_l = (4π/R)·Δρ·Σ_{命中 ground} Y_l(d_i)（吃两次烘焙共同的 hits 事实 ⟹ 预测是
 /// **精确**的，不含 MC 噪声），与实测差对拍；g/b 通道必须逐位不动。跑完逐字节还原数据档。
 [[nodiscard]] Verdict runGridSensitivityArm(const GridSensitivityInput& in);
-
-/// 门关臂：rtgi.enabled=false 起跑 → 五件产物不得出现 + 日志不得有烘焙行（零命令的机器形态）。
-[[nodiscard]] Verdict runGridGateOffArm(const std::string& configDir, const std::string& runDir,
-    uint32_t raysLow, uint32_t raysHigh);
 
 // 子命令本体 cmdRtgiGrid 的声明住 imgqa.h（声明集中惯例，同 rtgi_hits.h）。
 

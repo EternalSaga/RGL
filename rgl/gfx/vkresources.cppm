@@ -183,9 +183,9 @@ export class Resources {
 	}
 
 	/**
-	 * 深度图采样描述符槽（Phase 11 批 11.4 SSAO）：把 depthImageView 以
-	 * SAMPLED_IMAGE（eDepth aspect）写进 resource heap 的 Runtime 段槽，供 ao.frag
-	 * 读深度重建世界坐标。**幂等**（二次调用返回同槽号），槽号终身有效——resize 换图
+	 * 深度图采样描述符槽：把 depthImageView 以
+	 * SAMPLED_IMAGE（eDepth aspect）写进 resource heap 的 Runtime 段槽，供 RTAO /
+	 * 接触阴影 / 速度场等读深度重建世界坐标。**幂等**（二次调用返回同槽号），槽号终身有效——resize 换图
 	 * 时由 recreateDepthImage 重写描述符，已 bake 进管线条目的 binding 不失效。
 	 * @return 槽号；Error = 槽段耗尽 / 描述符地址解析失败
 	 */
@@ -383,7 +383,7 @@ export class Resources {
 	 * 槽号必须**先于管线条目烘焙**存在（light 条目在 assembleBackEnd 建，晚于烘焙），
 	 * 而真图由 `RtgiBake::run` 烘完才产出 ⟹ 两段式：本函数只发号 + 写 1×1×1 零占位图，
 	 * `installRtgiGridImages` 烘完后以真图覆写**同一批槽**（槽号终身稳定，已烘 mapping 不失效）。
-	 * 门关（`rtgi.enabled = false`）= 永远停在占位图；shader 侧 `RtgiParamsBlock::grid.x = 0`
+	 * 烘焙没跑/失败 = 永远停在占位图；shader 侧 `RtgiParamsBlock::grid.x = 0`
 	 * 直接跳过采样，所以占位图内容不参与任何像素（布局仍须合法 = 本函数给的一次性转换）。
 	 * 幂等：二次调用返回既有槽号。
 	 * @return 9 枚槽号（顺序 = SH 系数序）；Error = 槽段耗尽 / 分配或描述符写入失败

@@ -175,11 +175,10 @@ TEST_CASE("project_create：从地形 sidecar + glb 生成项目骨架并通过�
 		? std::string{"<无 issue>"} : report.issues.front().message));
 	CHECK(report.issues.empty());
 
-	// 生成的 runtime.lua 必须能被运行期解析：新项目默认关 RTGI，且两条降噪尾门与
-	// enabled 一致（否则特性计划会拒启动，health check 看不到全局档）。
+	// 生成的 runtime.lua 必须能被运行期解析：RTGI 设备能力是硬前置（旧 rtgi.enabled 键已删），
+	// 且两条降噪尾门一致（否则特性计划会拒启动，health check 看不到全局档）。
 	auto runtime = loadRuntimeConfig(projectDir + "/runtime.lua");
 	REQUIRE(runtime.has_value());
-	CHECK(!runtime->rtgiEnabled);
 	CHECK(!runtime->rtgiDenoiseShape);
 	CHECK(!runtime->rtgiDenoiseSplitTail);
 }

@@ -1585,8 +1585,11 @@ TEST_CASE("compileFeatures：拓扑序应用 plan/ops，A→B→A 回到同一�
 	const auto planA1 = compileFeatures(base, fixtureA.catalog, fixtureA.state,
 		fixtureA.capability);
 	REQUIRE_FALSE(planA1.refusal.refused());
-	CHECK(planA1.applied.empty());
-	checkSameGraph(base, planA1.desc);
+	// AO 只剩 RTAO 一条通道 ⟹ 默认状态也会把 base 的 ao pass 换成 rtao（唯一的默认编辑）。
+	CHECK(planA1.applied == std::vector<std::string>{"ao.rtao"});
+	RgGraphDesc expectedA = base;
+	REQUIRE_FALSE(applyPlanned(expectedA, "ao.rtao").refused());
+	checkSameGraph(expectedA, planA1.desc);
 
 	RuntimeConfig runtimeB = baseRuntime();
 	ShadowConfig shadowB;
@@ -1594,7 +1597,6 @@ TEST_CASE("compileFeatures：拓扑序应用 plan/ops，A→B→A 回到同一�
 	runtimeB.aa = AaMode::taa;
 	runtimeB.velocityField = true;
 	runtimeB.velocityObjectMotion = true;
-	runtimeB.aoMode = AoMode::rtao;
 	shadowB.contactShadow = ContactShadowMode::screenSpace;
 	shadowB.pointShadows = PointShadowMode::rt;
 	const auto fixtureB = makeFixture(runtimeB, shadowB);
@@ -1628,7 +1630,6 @@ TEST_CASE("compileFeatures：与手工迁移序逐字段相同（拓扑序 = 旧
 	runtime.aa = AaMode::taa;
 	runtime.velocityField = true;
 	runtime.velocityObjectMotion = true;
-	runtime.aoMode = AoMode::rtao;
 	shadow.contactShadow = ContactShadowMode::screenSpace;
 	shadow.pointShadows = PointShadowMode::rt;
 	const auto fixture = makeFixture(runtime, shadow);
@@ -1680,7 +1681,8 @@ TEST_CASE("compileFeatures：已迁移特性不可用 = 拒绝，不静默跳过
 	const auto result = compileFeatures(base, fixture.catalog, fixture.state,
 		fixture.capability);
 	CHECK(result.refusal.code == RgRefusalCode::capabilityMissing);
-	CHECK(result.refusal.feature == "point_shadows.rt");
+	// AO 只剩 RTAO 一条通道 ⟹ 它是第一个 RT 能力消费者（排在 point_shadows 之前）。
+	CHECK(result.refusal.feature == "ao.rtao");
 	checkSameGraph(base, result.desc);
 }
 
@@ -1807,7 +1809,6 @@ TEST_CASE("S3c checkAdoptionOrder：taa 已落图时再 adoptFeature(ssr) = orde
 TEST_CASE("S3c checkAdoptionOrder：DI 已落图时再落 trace = orderConflict（after 反向）") {
 	auto runtime = baseRuntime();
 	runtime.rtgiRealtime = true;
-	runtime.rtgiEnabled = true;
 	runtime.rtgiDi = true;
 	const auto fixture = makeFixture(runtime, ShadowConfig{});
 	RgGraphDesc desc = baseGraph();
@@ -2193,7 +2194,10 @@ TEST_CASE("compileFeatures 派生的 highlight 配方 golden：内建图逐字�
 					.storeOp = RgStoreOp::dontCare}}});
 		const RgFeatureCatalog catalog = builtinFeatureCatalog();
 		const RgGraphState state = builtinIntent(baseRuntime(), ShadowConfig{}, true);
-		const auto compiled = compileFeatures(desc, catalog, state, allCapabilities());
+		// 骨架没有 AO pass（`ao.rtao` plan 的锚点）；本用例只测 highlight 配方 ⟹ 跳过 AO。
+		// AO 通道的形状由 test_render_graph 的 `ao.rtao plan 落图` 用例单独覆盖。
+		const auto compiled = compileFeatures(desc, catalog, state, allCapabilities(), {},
+			{"ao.rtao"});
 		REQUIRE_FALSE(compiled.refusal.refused());
 		const RgHighlightPlan& actual = compiled.highlightPlan;
 		REQUIRE(actual.applicable);

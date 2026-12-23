@@ -96,11 +96,11 @@ TEST_CASE("emissive samples：空/非三角/无自发光/零样本/退化 = 空�
 TEST_CASE("rtgi.emissive_bake：scene data reservedGi0.x = 消费门，默认 +0") {
 	FrameDrawList off;
 	RtgiGridTuning t{};
-	fillRtgiParams(off, t, glm::dvec3(0.0), glm::dvec3(0.0), 1.0f, false);
+	fillRtgiParams(off, t, glm::dvec3(0.0), glm::dvec3(0.0), false);
 	CHECK(off.sceneData.reservedGi0 == glm::vec4{0.0f});
 	CHECK_FALSE(std::signbit(off.sceneData.reservedGi0.x));
 	FrameDrawList on;
 	t.emissiveBakeConsume = true;
-	fillRtgiParams(on, t, glm::dvec3(0.0), glm::dvec3(0.0), 1.0f, false);
+	fillRtgiParams(on, t, glm::dvec3(0.0), glm::dvec3(0.0), false);
 	CHECK(on.sceneData.reservedGi0 == glm::vec4{1.0f, 0.0f, 0.0f, 0.0f});
 }

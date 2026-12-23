@@ -27,7 +27,6 @@ return {
     rtgi = {
         denoise_shape = false,
         denoise_split_tail = false,
-        enabled = true,
         reference = false,
         -- SH9 探针网格 AABB：覆盖**被测表面（z=1 的板/ref/neutral 条）及其 +Z 前半球**
         -- （z 1.0..4.5、x ±6、y −0.5..4.5）。两条为什么不在盒内的东西：

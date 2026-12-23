@@ -37,7 +37,7 @@ std::vector<SubcommandSpec> aoGtSpecs()
                 "分位数、按 SSAO AO 阈值（0.99/0.95/0.90/0.50）分桶的 GT/SSAO 均值、全局遮挡"
                 "增益拟合 g 与残差。SSAO 的 0.5 m 近场与 GT 的全天空可见度量的不是同一个物理量"
                 "——冻结配置故意沿用场景上方的 GI 网格，**这是被测量的定义差，不是 bug**。",
-                "运行形态：RPC 驱动（`diagnostics.rpc = true` + `rtgi.enabled/reference = true`），"
+                "运行形态：RPC 驱动（`diagnostics.rpc = true` + `rtgi.reference = true`），"
                 "输出固定 `build/rgl/ao_gt/readback`，**每次起跑前删除** GT 三件与输出根（陈旧"
                 "文件能长得和新鲜产物一模一样）。冻结配置 = `qa/configs/ao_gt/`（readback 副本，"
                 "差异 = runtime.lua 的 RTGI 两枚门）。",

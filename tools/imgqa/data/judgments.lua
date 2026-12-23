@@ -749,7 +749,7 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
     name = "ao-noise",
     family = "attachment",
     why = [[
-**主判据的容差来自恒等式，不是相似度**：AGENTS.md 登记的契约「开阔地面 AO 恒 1.000」在 AO 附件（r8_unorm 可见度）上就是字节 255；`ao.frag.slang:118` 的 strength≤0 早退是**位级恒等**，实测 strength=0 时附件全图逐位 255（σ=0.000）——这就是噪声读数的**恰为零的锚点**，不需要基线图像。主判据取**高频项**（medianBlur(5) 残差 RMS）≤ 1.0 LSB：1.0 = 8bit 量化步长，低于它噪声被量化吞掉、交付面上不可见；而高频项对合法的光滑遮蔽梯度不敏感，这是它在区域定义不干净时仍然成立的唯一理由。
+**主判据的容差来自恒等式，不是相似度**：AGENTS.md 登记的契约「开阔地面 AO 恒 1.000」在 AO 附件（r8_unorm 可见度）上就是字节 255；`rtao.frag.slang` 的 strength≤0 早退是**位级恒等**，实测 strength=0 时附件全图逐位 255（σ=0.000）——这就是噪声读数的**恰为零的锚点**，不需要基线图像。主判据取**高频项**（medianBlur(5) 残差 RMS）≤ 1.0 LSB：1.0 = 8bit 量化步长，低于它噪声被量化吞掉、交付面上不可见；而高频项对合法的光滑遮蔽梯度不敏感，这是它在区域定义不干净时仍然成立的唯一理由。
 **为什么「偏离 255 的幅度」不作判据（实测推翻的初版口径）**：「离轮廓 > 40 px」**不是**世界空间的契约区——AO 半径 0.5 是世界量，靠近相机的表面在轮廓内 40 px 处世界距离可远小于 0.5 m（实测 box_short 正面上离轮廓 >40 px 处 AO 低到 37，是合法遮蔽）。故偏离契约值只作观察量。取而代之的硬判据是**因果泄漏恒等式**：AO 附件 = 255 的像素（876083 个）上，AO 开/关两张交付图必须**逐位相同**（实测 max = 0 LSB），且交付 Δ 随 AO 偏离单调上升（AO≥245→max 3、≥235→5、≥225→8、≥215→10、≥195→16）——附件是交付差的唯一来源，零容差、零自由参数。
 **四条子判据互为阴阳**（缺一条就是假绿）：① 反向 = strength=0 时附件逐位 255；② 阳性 = 凹角接触环**存在**深遮蔽（min AO < 128）且凸边对照干净（球轮廓带 <255 占 <2%）——⚠ 首跑拿「接触环均值/变暗占比」当锚点是错的口径（环宽 24 px，绝大多数像素按闭式就该是 1），会把锚点太宽误读成「AO 没跑」；③ 因果泄漏 = 上述恒等式；④ 交付面 = 契约区 A/B 字节差的颗粒项 ≤ 1.0 LSB（实测 0.203）、接触环 ≤ 2.0 LSB（此处含接触台阶残差，medianBlur 减不掉阶跃，故放宽 2×，只作下限）。
 **A/B 必须同进程**（`Engine::setParam`）：跨进程两张图之间隔着整个渲染环境，把它们之差归因给 AO 是错的（实测跨进程在契约区出现 41 LSB，而同进程为 0）。
@@ -758,7 +758,7 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
     guards = {
       "git:docs/archive/phase11_plan.md §8.4：开阔地面 AO 恒 1.000 = depth-only 的代价（契约，非 bug）",
       "git:docs/archive/phase11_plan.md:351（拿无闭式的量当主判据的反例）",
-      "rgl/shaders/ao.frag.slang:118（strength≤0 位级早退）/ :134（hash12 只吃 SV_Position ⟹ 噪声屏幕锚定）",
+      "rgl/shaders/rtao.frag.slang（strength≤0 位级早退）",
     },
   },
   {
@@ -1249,7 +1249,7 @@ tools/imgqa/shadow_grain.cpp 头注「三条判决线为什么这样分」第 3 
 · 为什么必须有它：J1 只比两个均值。若红块根本没在 GI 网格里/没被命中，
   pane 与 ref 都是中性灰，比值 ≈ 1 会**假绿**；本条把「信号存在」单独钉住。
 · 它红的形态：红块落位/网格 AABB 漂了、ref 与 neutral 的 manifest 角点摆反、
-  RTGI 门没开（`rtgi.enabled` 写错/设备能力不齐 ⟹ 网格全零）。
+  网格没烘（RT 能力不齐时启动本该硬失败；网格全零）。
 · **本条红时 J1 的绿一律不作数**（与 shadow-cutout 的阳性锚点同一条纪律）。]],
     guards = {
       "tools/qa_scenes.py 场景 12 的 `measure.closedForm.whyContrast`（红块 1.0 vs 中性基线 0.65 的色相分离）",
@@ -1276,7 +1276,7 @@ tools/imgqa/shadow_grain.cpp 头注「三条判决线为什么这样分」第 3 
       [[
 blend_lit 的双臂同源纪律（`scene_blend_lit(blend=)`）的另一种用法：不是两次
 启动对拍，而是**同一张图**里的 OPAQUE 孪生]],
-      "变异红线：`rtgi.enabled=false`（或把网格 AABB 移出红块）→ 本条红，J2 同红；透明段变异 → 本条保持绿",
+      "变异红线：把网格 AABB 移出红块 → 本条红，J2 同红；透明段变异 → 本条保持绿",
     },
   },
   {
@@ -1336,7 +1336,7 @@ payload 投影成 8-bit，与**同帧** PNG 比较：
   这里用更宽的 64）；`distinct ≥ 16` 钉「不是常数场」——SSAO 的 12 样本螺旋在遮蔽
   梯度上会产生离散台阶，一个真跑起来的 AO 场不可能只有一两个取值。
 · **为什么必须有它**：J1 与 J2 在**全 255 的 AO** 上也全绿——容器合法、投影逐像素相等，
-  什么都抓不到。而 `ao.strength = 0` 恰好就是那个形态（`ao.frag.slang` 早退写全 1，
+  什么都抓不到。而 `ao.strength = 0` 恰好就是那个形态（`rtao.frag.slang` 早退写全 1，
   交付场景 proc_scene 的冻结配置正用 0.0）。所以本条把「仪器真的量到了遮蔽量」单独
   钉住；它红时 J1/J2 的绿不许被读成「AO 路径没问题」。
 · **为什么是三条而不是一条**：只看 `max ≥ 192` 会被「全 255」骗过；只看 `min ≤ 64`
@@ -1345,7 +1345,7 @@ payload 投影成 8-bit，与**同帧** PNG 比较：
 · **它红的形态**：`ao.strength = 0`（全 255）、AO pass 没跑/被旁路（全 255 或全 0）、
   读错附件（读到 position 的字节，distinct 可能很高但 min/max 形态不符时同样要查）。]],
     guards = {
-      "rgl/shaders/ao.frag.slang strength≤0 的位级早退（全 1）——proc_scene 的 ao.strength=0 即此形态",
+      "rgl/shaders/rtao.frag.slang strength≤0 的位级早退（全 1）——proc_scene 的 ao.strength=0 即此形态",
       "git:docs/archive/phase11_plan.md §8.4：开阔地面 AO 恒 1.000 是 depth-only 的契约",
       "自检两侧：全 255 → 红；含 {0,64,192,255} 且补足 16 个不同值的混合场 → 绿",
     },
@@ -1413,7 +1413,7 @@ payload 投影成 8-bit，与**同帧** PNG 比较：
 · 🔴 **J2 红时下面的分布不许被读成「SSAO 精度」**；J2 绿也只说明仪器量到了东西，
   **不**构成画质结论（定义差写在 `ao_gt.h` 与冻结配置头注）。]],
     guards = {
-      "rgl/shaders/ao.frag.slang strength≤0 的位级早退（全 1）——readback J3 同源锚点",
+      "rgl/shaders/rtao.frag.slang strength≤0 的位级早退（全 1）——readback J3 同源锚点",
       "docs/rtgi_gt_参考路径追踪.md §5 第 1 步（逐像素 AO 对拍先 report-only）",
       "实机变异：起跑前把 rt_gt_sky_cells.bin 与 _unocc.bin 对调 → GT AO 恒 1、p95−p5=0，J2 红而 J1 绿；恢复后双绿",
       "自检变异：纯函数层喂 cells=2×unocc → 比值 >1 被 clamp，GT AO 无变化 → J2 红",
@@ -2880,17 +2880,6 @@ GT 天空项（刀 6-C）的**独立可见性**：吃 GT 落盘的采样表（�
     guards = {
       "git:docs/rtgi批2_场景TLAS.md §1.11.3（输入敏感性判据原文：改预设色 ⟹ 按预测方向与幅度变）",
       "变异实跑 M3（命中辐照度恒取第一枚预设）：本条红——读数见 git:docs/rtgi批2_场景TLAS.md §1.11",
-    },
-  },
-  {
-    name = "rtgi-grid-gate-off-zero",
-    family = "foundation",
-    why = [[
-门关零命令（红线，同 rtgi_probe）：rtgi.enabled=false 起跑 ⟹ 五件产物**不得出现** + 日志**不得有**烘焙行。产物在起跑前删除 ⟹ 在场就是本次跑出来的，不是上一次的残留（「文件还在」这种证据法在刀 4 就被否过一次，口径同 rtgi-hits 守卫 ①）。
-· 本条与三张截图锚逐位不变是同一件事的两个面：锚证明像素没变，本条证明**根本没发命令**。]],
-    guards = {
-      "git:docs/rtgi批2_场景TLAS.md §1.11.1（零消费者 + 门关零 Vulkan 调用）+ §1.11.4 验收",
-      "tools/imgqa/rtgi_grid_arms.cpp::runGridGateOffArm（起跑前 deleteGridArtifacts 是本条唯一可靠证据的构造处）",
     },
   },
   {

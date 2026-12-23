@@ -22,9 +22,9 @@ module;
  *
  * ## 已知边界（v1）
  * - 风格只覆盖 v1 白名单字段；材质物理参数仍只来自 glb 标准扩展。
- * - 环境来源切换（P6）：RTGI 烘焙内嵌启动期天空表（`rtgi.enabled` 且烘焙在场）时**明确
- *   拒绝**并提示代价（已保留旧环境；需关闭 `rtgi.enabled` 重启或保持当前 HDR）——运行期
- *   天空表重烘焙未接入；hot 字段仍应用。同值重复写入不触发重载。
+ * - 环境来源切换（P6）：RTGI 烘焙内嵌启动期天空表且烘焙在场时**明确拒绝**并提示代价
+ *   （已保留旧环境；只能保持当前 HDR）——运行期天空表重烘焙未接入；hot 字段仍应用。
+ *   同值重复写入不触发重载。
  * - 主光 = 场景里 `Light::index == 0` 的实体（`registerSceneEntities` 的 index 0 契约）；
  *   点光不在基础风格范围内。
  * - 剖视 `cutaway.enabled` 未显式写、但写了 auto/hidden_groups 时按 enabled=true 解释
@@ -201,8 +201,8 @@ std::string syncEnvSource(CellStyleState& state, entt::registry& registry,
 	if (desiredHdr.empty())
 		return "环境来源切换失败：目标 hdr 为空（已保留旧环境）";
 	if (state.rtgiSkyFrozen)
-		return "环境来源切换被拒绝：RTGI 烘焙内嵌启动期天空表（rtgi.enabled），运行期未接入"
-			"重烘焙；需关闭 rtgi.enabled 后重启或保持当前 HDR（已保留旧环境）";
+		return "环境来源切换被拒绝：RTGI 烘焙内嵌启动期天空表，运行期未接入重烘焙；"
+			"保持当前 HDR（已保留旧环境）";
 	if (state.device == nullptr || state.resources == nullptr || state.environment == nullptr)
 		return "环境来源切换失败：重载服务未装配（已保留旧环境）";
 	auto reloaded = reloadEnvCubeMapHdr(*state.resources, *state.environment, *state.device,

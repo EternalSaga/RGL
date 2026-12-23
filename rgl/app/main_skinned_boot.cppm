@@ -36,8 +36,8 @@ void buildSkinnedDynamicBlas(RtAssembly& rtAssembly, entt::registry& rg,
  		return;  // 门关 = 零调用零分配零日志（出厂锚逐位不变）
  	if (!runtime.rtgiDynamicTlas)
  		throw std::runtime_error(fmt::format(
- 			"animation.enabled=true 且 rtgi.enabled=true 时必须 rtgi.dynamic_tlas=true，实测 "
- 			"animation.enabled={} rtgi.enabled={} rtgi.dynamic_tlas={} —— 否则光追侧会停在绑定姿态"
+ 			"animation.enabled=true 且 RTGI 生效时必须 rtgi.dynamic_tlas=true，实测 "
+ 			"animation.enabled={} RTGI={} rtgi.dynamic_tlas={} —— 否则光追侧会停在绑定姿态"
  			"而光栅侧照常动（画面看起来正常，但 TLAS 引用的是静态资产 BLAS）。"
  			"要么把 rtgi.dynamic_tlas 打开，要么把 animation.enabled 关掉",
  			runtime.animationEnabled, device.rtgiEnabled(), runtime.rtgiDynamicTlas));

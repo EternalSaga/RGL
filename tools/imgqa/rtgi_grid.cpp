@@ -200,7 +200,7 @@ namespace {
 ///     产物不是垃圾」，🔴 读数不许被读成「bistro 的 GI 验过了」——全文 → `imgqa check`）。
 int runWeakArm(const std::string& configDir, const RtgiSceneFacts& facts, const std::string& run)
 {
-    const std::string profile = stageGridProfile(configDir, true);
+    const std::string profile = stageGridProfile(configDir);
     deleteAllGridArtifacts(run);  // 起跑前删 = "在场即本次跑的"（强臂守卫 ① 同法）
     const std::string logPath = runGridEngine(profile, run);
     Baseline b;
@@ -294,7 +294,7 @@ int cmdRtgiGrid(const std::string& configDir, bool weak)
     c.maxRadiance = gridMaxRadiance(facts.instances);
 
     // ② 基线臂（门开）+ 重放 + 精确闭式（含非空性守卫）。
-    const std::string profile = stageGridProfile(configDir, true, true);
+    const std::string profile = stageGridProfile(configDir, true);
     runBaselineArm(c, run, profile);
     RtgiReplayResult replay;
     c.replay = &replay;
@@ -355,12 +355,12 @@ int cmdRtgiGrid(const std::string& configDir, bool weak)
         vs.push_back(std::move(v));
     printVerdictsFrom(vs, beforeInj);
 
-    // ⑤ 敏感性臂 + 门关臂（rtgi_grid_arms.cpp：各自再跑一次引擎）。
+    // ⑤ 敏感性臂（rtgi_grid_arms.cpp：再跑一次引擎）。原「门关臂」随 RT-off 退化档一起退役
+    //（RT 恒前置，`rtgi.enabled` 键已删）。
     const GridSensitivityInput sensIn {configDir, profile, run, run + "/data/presets/procedural_presets.lua",
         &facts, &base.rays, &base.hitInst, &base.cellsHigh, c.probeCount, c.raysHigh,
         c.maxRadiance};
     vs.push_back(runGridSensitivityArm(sensIn));
-    vs.push_back(runGridGateOffArm(configDir, run, c.raysLow, c.raysHigh));
     printVerdictsFrom(vs, beforeInj + 4);
 
     bool ok = true;

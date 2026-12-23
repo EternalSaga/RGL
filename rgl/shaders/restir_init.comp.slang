@@ -269,8 +269,8 @@ void main(uint3 tid : SV_DispatchThreadID)
     // `lights.slang` 的 binding 24 读（与出厂前向同一份契约）。
     const SceneLight sharedLight = readSceneLight();
     const float envIntensity = readEnvIntensity();
-    // ambient 的施加条件逐字同 `pbr.shadeAmbient`：环境在场（mipRange>0）时它整项不用，
-    // 只有无环境回落分支才加。传 0 = IEEE 精确旁路。
+    // ambient 只在无环境（mipRange==0）时加：环境在场时命中面的环境光已由 env cubemap /
+    // 天空表记账，再加常值 ambient = 双计。传 0 = IEEE 精确旁路。
     const float3 ambientTerm
         = readEnvMipRange() > 0.0 ? float3(0.0, 0.0, 0.0) : sharedLight.ambient;
 

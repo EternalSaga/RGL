@@ -4,7 +4,7 @@ import render_graph_features;  // clang 不给 partition impl unit 隐式 import
 import rlstd;
 import render_graph;      // deferredRenderGraphDesc + buildShadowBasePasses + kDepthName（base 名字与附件名现取）
 import pass_vocabulary;   // kTonemapState（aa.fsr 的图外消费者挂点 state）
-import runtime_config;    // RuntimeConfig / AaMode / AoMode / SsrTuning（节点参数默认值）
+import runtime_config;    // RuntimeConfig / AaMode / SsrTuning（节点参数默认值）
 import shadow_config;     // ShadowConfig / ShadowMode / ContactShadowMode / PointShadowMode
 import scene_param_defaults;  // aa / ao 节点参数默认值的唯一真相源（不抄数字；不 import 整份 scene_config，避免 rlframe 经目录吃进 entities[].physics）
 
@@ -52,11 +52,11 @@ void addIntentSlots(RgFeatureCatalog& catalog) {
 		RgIntentSlot{
 			.id = "ao",
 			.implementationSlot = "ao",
+			// 砍旧退化链：AO 只有 RTAO 一条通道（旧 `screen`/SSAO 已删）。
 			.choices = {
-				RgIntentChoice{.choice = "screen", .implementations = {"ao.ssao"}},
 				RgIntentChoice{.choice = "ray", .implementations = {"ao.rtao"}},
 			},
-			.defaultChoice = "screen",
+			.defaultChoice = "ray",
 		},
 		RgIntentSlot{
 			.id = "gi",
@@ -106,7 +106,7 @@ void addImplementationSlots(RgFeatureCatalog& catalog) {
 		RgImplementationSlot{.id = "aa",
 			.alternatives = {"aa.off", "aa.taa", "aa.fsr"}, .defaultAlternative = "aa.off"},
 		RgImplementationSlot{.id = "ao",
-			.alternatives = {"ao.ssao", "ao.rtao"}, .defaultAlternative = "ao.ssao"},
+			.alternatives = {"ao.rtao"}, .defaultAlternative = "ao.rtao"},
 		RgImplementationSlot{.id = "gi",
 			.alternatives = {"gi.baked", "gi.realtime"}, .defaultAlternative = "gi.baked"},
 		RgImplementationSlot{.id = "contact_shadow",
@@ -185,11 +185,8 @@ void addAaImplementations(RgFeatureCatalog& catalog) {
 
 // ── ao：base 持 ao pass；rtao 是它的通道身份替换（不新增 pass） ──
 // ── gi：两条**最终 GI 路径**共用 rtgi_bake（共享 provider，不属于替代项） ──
-/** ao 两档 + gi 两档。 */
+/** ao（只有 RTAO 一条通道）+ gi 两档。 */
 void addAoGiImplementations(RgFeatureCatalog& catalog) {
-	catalog.implementations.push_back(RgImplementationDesc{.id = "ao.ssao",
-		.implementationSlot = "ao", .switchCost = RgSwitchCost::device,
-		.structural = false});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "ao.rtao",
 		.implementationSlot = "ao", .switchCost = RgSwitchCost::device,
 		.structural = false,
@@ -362,8 +359,8 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 			std::string{kSceneTlasPrevResourceName}},
 		.providesAttachmentPrefixes = {"rtgi_di_"},
 		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
-	// S4b-1：TLAS 逐帧 refit 的帧首段申报归位（旧表由 Renderer 硬编码）。它蕴含 rtgi.enabled
-	// （rtgiBake 能力）与 rtgi.realtime（gi.realtime 前置）：前置不满足现在由 resolver /
+	// S4b-1：TLAS 逐帧 refit 的帧首段申报归位（旧表由 Renderer 硬编码）。它要求 rtgiBake
+	// 能力（RT 硬前置）与 rtgi.realtime（gi.realtime 前置）：前置不满足现在由 resolver /
 	// compileFeatures 结构化拒绝；装配期 `wireRtgiDynamicTlas` 仍做设备/装配事实的硬失败，
 	// 两者职责不同（前者挡配置，后者挡设备）。装配期挂 `tlasRefit` 指针，运行期不换。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.dynamic_tlas",
@@ -587,10 +584,8 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 		case AaMode::taa: intent("aa", "aa"); break;
 		case AaMode::fsr: intent("aa", "upscale"); break;
 	}
-	switch (runtime.aoMode) {
-		case AoMode::ssao: intent("ao", "screen"); break;
-		case AoMode::rtao: intent("ao", "ray"); break;
-	}
+	// AO 只有 RTAO 一条通道（旧 `ao.mode` 双通道选路已删）。
+	intent("ao", "ray");
 	intent("gi", runtime.rtgiRealtime ? "realtime" : "baked");
 	switch (shadow.contactShadow) {
 		case ContactShadowMode::off: intent("contact_shadow", "off"); break;
@@ -618,7 +613,7 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	feature("velocity_skinned", runtime.velocityObjectMotion);
 	feature("ao_apply", runtime.aaWantsFsr());
 	feature("shadow.izb", shadow.izb);
-	feature("rtgi.bake", runtime.rtgiEnabled);
+	feature("rtgi.bake", true);  // RT 设备能力是硬前置（旧 rtgi.enabled 配置门已删）
 	feature("rtgi.di", runtime.rtgiDi);
 	feature("rtgi.dynamic_tlas", runtime.rtgiDynamicTlas);  // S4b-1：正交开关同族映射
 	// S4b-3b：meshlet 资产与逐簇剔除两道门都开才请求图内 cull pass（单项开 = 无消费者 /

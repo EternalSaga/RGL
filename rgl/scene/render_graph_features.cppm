@@ -3,7 +3,7 @@ export module render_graph_features;
 import rlstd;
 export import param_value;  // RgParamValue：hot 镜像表住 rlbase，值类型必须先下沉一层（既有调用点零改动）
 import render_graph;  // RgGraphDesc / deferredRenderGraphDesc：provenance 吃编译前的图声明
-import runtime_config;  // RuntimeConfig / AaMode / AoMode / GiSource（builtinIntent 的配置映射）
+import runtime_config;  // RuntimeConfig / AaMode / GiSource（builtinIntent 的配置映射）
 import shadow_config;  // ShadowConfig / ShadowMode / ContactShadowMode / PointShadowMode
 import offgraph_contract;  // RgOffGraphWorkDecl + 五个申报名常量（S4a：特性目录申报图外工作）
 
@@ -620,8 +620,7 @@ export [[nodiscard]] RgFeatureActivation computeFeatureActivation(
 
 /**
  * 某实现不可用时的**唯一原因**口径：缺能力优先（anchor = capabilityKeyName），其次缺前置
- * （anchor = 第一个不满足的 required id）。正交项的 `rtgi.di` 缺 rtgiBake 会点名
- * `rtgi.enabled=false`。resolver / 报告 / 生效集共用，不各写一套。
+ * （anchor = 第一个不满足的 required id）。resolver / 报告 / 生效集共用，不各写一套。
  * @param impl 实现描述
  * @param capability 能力快照
  * @param required 第一个不满足的前置 id（空串 = 前置全满足）

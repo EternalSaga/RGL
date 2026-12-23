@@ -293,21 +293,10 @@ struct ProfileOpts {
     /// 🔴 只在交付配置路径有实现（同第 6..9 枚）；门开而 `wet` 块/任一枚键不在 = 抛。
     bool overrideWetContrast = false;
     double wetContrastBias = 0.0;  ///< δ（粗糙度线性域，非字节域）；两臂共用同一个 δ
-    /// **第 11 个例外门**（`rtgi-motion`）：true = 覆写交付配置 `runtime.lua` 的 `rtgi.enabled`
-    /// 成 `rtgiEnabledValue`（本命令强制 true = 这次跑的就是实时 GI）。
-    ///
-    /// 为什么这**不算**「工具再抄一份真相」（同第 6..10 枚的判据 = 覆写的是不是 A/B 实验本身）：
-    /// 实时 RTGI 链出厂默认关（`configs/runtime.lua` 的 `rtgi.realtime = false`），本量具测的
-    /// 正是**门开路径**（运动态去遮挡噪声 / 时域滞后）——不覆写它就没有被测对象。语义
-    /// （设备创建期门 / 蕴含关系 / 硬失败纪律）以 `configs/runtime.lua` 与
-    /// `rgl/runtime_config.cppm` 为唯一真相源，本字段不重述。
-    /// 🔴 只在交付配置路径有实现（同第 6..10 枚：合成 profile 的 runtime.lua 里没有 rtgi 块，
-    /// 写了 = 静默不生效）；门开而无 `deliveryConfigDir` 一律抛。覆写失败（键不存在）抛。
-    bool overrideRtgiEnabled = false;
-    bool rtgiEnabledValue = true;
-    /// **第 12 个例外门**（同上）：true = 覆写交付配置 `runtime.lua` 的 `rtgi.realtime`
+    /// **第 11 个例外门**（`rtgi-motion`）：true = 覆写交付配置 `runtime.lua` 的 `rtgi.realtime`
     /// 成 `rtgiRealtimeValue`（本命令强制 true = 渲染图里有 `rtgi_trace` 那条实时链，
-    /// 采到的 GI 不是探针 bake）。默认两枚都**不写键** = 其他命令逐位不变。
+    /// 采到的 GI 不是探针 bake）。RT 恒前置，`rtgi.enabled` 键已删、不再有对应的覆写门。
+    /// 默认**不写键** = 其他命令逐位不变。
     bool overrideRtgiRealtime = false;
     bool rtgiRealtimeValue = true;
     /// **第 13/14 个例外门**（`temporal-tail --motion step --denoise`）：覆写交付配置
@@ -1195,7 +1184,7 @@ int cmdShadowSwimWall();
 int cmdProbe(const std::string& configDir, int x, int y, Vec3 albedo, double roughness,
     double metallic, Vec3 l, double intensity, int tol, bool lightOverride = false);
 
-/// 逐像素闭式对拍（RTGI 批 2 刀 4b-1，`rtgi-hits`）：引擎开着 rtgi.enabled 起跑 → 读探针
+/// 逐像素闭式对拍（RTGI 批 2 刀 4b-1，`rtgi-hits`）：引擎起跑（RT 恒前置） → 读探针
 /// dump 的 rays/hits bin → 独立第二实现（场景事实只来自 rgl/data/presets/procedural_presets.lua +
 /// <config>/scene.lua，闭式侧**不 import 引擎**）逐像素对拍 (hitKind, instanceIndex,
 /// distanceT)。判据成对：正半 = 真实射线全过；反半 = hits 字节注入必须恰红在注入格。
@@ -1203,7 +1192,7 @@ int cmdProbe(const std::string& configDir, int x, int y, Vec3 albedo, double rou
 /// 「该打中什么」）。全部论证 → `rtgi_hits.cpp` 头注释；容差理由 → `imgqa check`。
 int cmdRtgiHits(const std::string& configDir);
 
-/// 世界空间 SH9 探针网格的闭式对拍（RTGI 批 2 刀 5，`rtgi-grid`）：引擎开着 rtgi.enabled 起跑
+/// 世界空间 SH9 探针网格的闭式对拍（RTGI 批 2 刀 5，`rtgi-grid`）：引擎起跑（RT 恒前置）
 /// → 读烘焙落盘的五件（probes/rays/hits/cells_r{R}/cells_r{4R}）→ 独立第二实现算出每探针每
 /// 系数该是多少并对拍。🔴 判「追交 + 加权 + 归约 + 存储」，**不判**「物理对不对」（决定 C）。
 /// 精度分四层（决定 D）：紧层重放 / l=0·l=1 真闭式 / l=2 参考求积（自身由 l=0 钉住）/ 误差
