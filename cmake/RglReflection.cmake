@@ -181,6 +181,10 @@ rgl_reflect_slang(shaders/rtgi_probe.slang shaders/rtgi_probe_schema.lua rtgi_pr
 # RTGI 批 2 刀 5：SH9 探针网格的两张 buffer 元素契约（RtgiProbeGridCell / RtgiProbeGridColor）。
 # 同上一条的形态：契约类型住可 import 的 .slang（R3 对入口单元类型的排除是刻意的）。
 rgl_reflect_slang(shaders/rtgi_probe_grid.slang shaders/rtgi_probe_grid_schema.lua rtgi_probe_grid_types_generated)
+# 统一场景辐亮度场（W-C1，docs/渲染共享底座_plan.md §5.2）：头部元数据 + 镜面探针记录。
+# 纯契约模块（零 binding、零 import），C++ 侧只吃生成物。漫反射元素复用 RtgiProbeGridCell，
+# 不重定义；网格几何仍住 RtgiParamsBlock/RtgiGridParams（不在此头里抄第二份）。
+rgl_reflect_slang(shaders/scene_radiance_field.slang shaders/scene_radiance_field_schema.lua scene_radiance_field_types_generated)
 # RTGI 表面探针（阶段 1）：播种 pass 命中记录契约（RtgiSurfaceProbeHit）。同上两条的形态：
 # 契约类型住可 import 的 .slang（R3 对入口单元类型的排除是刻意的）。
 rgl_reflect_slang(shaders/rtgi_surface_probe.slang shaders/rtgi_surface_probe_schema.lua rtgi_surface_probe_types_generated)

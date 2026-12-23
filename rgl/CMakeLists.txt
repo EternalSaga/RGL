@@ -653,6 +653,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/cull_tables_types_generated.cppm"   # GPU cull 三张表的元素契约：CullEntry / CullSequence / CullCount（cull.comp 与 stream_fanout.comp 共用；替换 gpu_cull.cppm 手抄镜像）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rtgi_probe_types_generated.cppm"    # RTGI 刀 4：ray query 探针两张 buffer 的元素契约 RtgiProbeRay / RtgiProbeHit（rtgi_probe 的 CPU 射线生成 + GPU 读回共用；纯值零设备 ⟹ rlbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rtgi_probe_grid_types_generated.cppm"  # RTGI 刀 5：SH9 探针网格两张 buffer 的元素契约 RtgiProbeGridCell / RtgiProbeGridColor（rtgi_bake 的落盘布局声明处；纯值零设备 ⟹ rlbase）
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/scene_radiance_field_types_generated.cppm"  # W-C1：统一场景辐亮度场的头部/镜面探针契约（scene_radiance_field.slang 经反射生成；漫反射元素复用 RtgiProbeGridCell；纯值零设备 ⟹ rlbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rtgi_surface_probe_types_generated.cppm"  # RTGI 表面探针（阶段 1）：播种 pass 命中记录契约 RtgiSurfaceProbeHit（rtgi_surface_probe 的 GPU 写侧 + CPU 读回共用；纯值零设备 ⟹ rlbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_push_types_generated.cppm"  # compute push 契约（无 schema；替换 evssm/izb 手写镜像 struct）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_bindings_generated.cppm"    # compute binding 名 → 号 接口表（makeMappedCompute 的查表对象；纯查表无设备 ⟹ rlbase）

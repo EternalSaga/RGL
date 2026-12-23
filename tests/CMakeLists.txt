@@ -358,6 +358,7 @@ set(RGL_TEST_SOURCES
     test_restir_gi_algebra.cppm # gpu 套件：**真 `restir_gi.slang`** 的设备端代数（不是 CPU 副本）——测试 shader import 引擎模块，1 case/线程跑 Make 三态 / Combine 选中与不选中 / Finalize basic+bias+零分母 / Shade+Empty / Pack 与 Unpack 两个方向的通道映射；每条用例先回读哨兵自证，再逐 16 槽对拍
     test_temporal_reprojection.cppm # 重投影共享纯数学（阶段 A）：CPU 源树契约（helper 零 binding/不 import scene、mulM 与 y 翻转逐字同源、四消费者迁移无旧式、阈值量化仍在原位）+ gpu 套件 **真 `temporal_reprojection.slang`** 的逐位探针（同一组合成输入 vs 独立 C++ 契约实现；哨兵自证）
     test_material_lobes.cppm # W-A1 材质光瓣分账：CPU 镜像闭式（金属/电介质/玻璃/植被/unlit/水/边界 clamp/水膜 amount=0 零位恒等）+ 源树契约（零 binding/不 import scene/单一派生点/transmissionF0 单一来源/枚举逐值）+ gpu 套件 **真 `material_lobes.slang`** 的逐位探针（同一组合成输入 vs 独立 C++ 契约实现；哨兵自证）
+    test_scene_radiance_field.cppm # W-C1 统一场景辐亮度场契约：CPU 源树契约（零 binding/零 import/不重定义既有场类型/头部 16 与探针 8 个标量字段逐名/常量锚点/uvw 与 rtgi_volume_field 同式）+ 生成物 sizeof/offsetof 手算闭式 + gpu 套件 **真 `scene_radiance_field.slang`** 的 uvw/tap 逐位探针（独立 C++ 契约实现；哨兵自证）
     test_rt_gt_pixel.cppm            # GT 逐像素 direct（**纯 CPU**，零设备）：oct 法线解码对拍 / readback 字节 → RT 原点空间输入（double 域减法）/ 非有限与负值统计 / 32B 落盘头
                                       # —— probeRayBasis 两个闭式姿态（identity + 45° 俯角）+ aspect 钉带 + 退化早退
                                       # —— probeRayAt 四角逐分量闭式（y 翻转口径 + 非 1 宽高比各钉一处）+ 中心行 ndcY 恰 0
@@ -476,6 +477,13 @@ compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/material_lobes.comp.s
     MATERIAL_LOBES_COMP_SPV "${CMAKE_SOURCE_DIR}/rgl/shaders"
     "${CMAKE_SOURCE_DIR}/rgl/shaders/material_lobes.slang")
 
+# 场景辐亮度场契约探针（tests/test_scene_radiance_field.cppm）：测试 shader import 引擎真模块
+# `scene_radiance_field.slang`（零 binding、零 import）⟹ 只列它自己一条 dep：改契约必须重编
+# 本探针 SPV，否则对拍的是过期数学，红/绿都无意义。
+compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_radiance_field.comp.slang"
+    SCENE_RADIANCE_FIELD_COMP_SPV "${CMAKE_SOURCE_DIR}/rgl/shaders"
+    "${CMAKE_SOURCE_DIR}/rgl/shaders/scene_radiance_field.slang")
+
 # ─── 测试支撑模块 ─────────────────────────────────────────────────────────
 # doctest 头（GMF）+ 共享断言宏 + **确定性采样器**。确定性是硬要求：历史教训
 # 元模式「验证工具自己错」——属性测试用真随机时，失败无法重跑，"上次跑过"也不等于
@@ -517,6 +525,7 @@ target_sources(rgl_tests PRIVATE ${IZB_SPIKE_MESH_SPV} ${IZB_SPIKE_FRAG_SPV}
     ${RESTIR_GI_ALGEBRA_SPV}
     ${TEMPORAL_REPROJECTION_COMP_SPV}
     ${MATERIAL_LOBES_COMP_SPV}
+    ${SCENE_RADIANCE_FIELD_COMP_SPV}
     ${RT_HIT_COMP_SPV})
 # 链接面：rlbase 之外**也**链 rlgfx/rlscene/rlframe（批 12.2d）。
 #
