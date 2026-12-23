@@ -4,11 +4,11 @@
 // `compile_slang_imports` 的 `-I` 找到），不是测试侧副本：副本与真文件的漂移会让本用例在
 // 真模块改坏时保持全绿。
 //
-// 输入/输出都是 R32_SFLOAT storage image：每 case **24** 个输入 float、**20** 个输出 float，
+// 输入/输出都是 R32_SFLOAT storage image：每 case **25** 个输入 float、**21** 个输出 float，
 // 宽 = caseCount×stride、高 = 1。槽位表只在本文件与 `tests/test_material_lobes.cppm`
 // 各出现一次，两边必须同步；它只是测试协议，不是引擎契约（所以没有生成物）。
 //
-// ## 输入槽位（每 case 24 个 float）
+// ## 输入槽位（每 case 25 个 float）
 //   [0..2]   canonical.albedo           [3]      canonical.metallic
 //   [4]      canonical.roughness        [5..7]   canonical.emissive（派生不读）
 //   [8]      canonical.ior              [9]      canonical.transmission
@@ -17,9 +17,9 @@
 //   [16]     SurfaceModel（uint 值）
 //   [17]     wet.amount                 [18]     wet.thickness
 //   [19..21] wet.absorption             [22]     wet.ior
-//   [23]     wet.roughness
+//   [23]     wet.roughness            [24]     surfaceModel tag（uint 值，测 surfaceModelFromTag 回落）
 //
-// ## 输出槽位（每 case 20 个 float）
+// ## 输出槽位（每 case 21 个 float）
 //   [0..2]   lobes.diffuseBase           [3..5]   lobes.specBase
 //   [6]      lobes.specRoughness         [7]      lobes.clearcoat
 //   [8]      lobes.clearcoatRoughness    [9..11]  lobes.sheenColor
@@ -27,6 +27,7 @@
 //   [14]     lobes.wetFilm
 //   [15..17] applyWetFilmToCanonical(canonical, wet).albedo
 //   [18]     它的 roughness              [19]     它的 ior
+//   [20]     surfaceModelFromTag(tag) 的数值（越界必须回落 0 = OpaquePbr）
 //
 // 判据结构与变异红线 → `tests/test_material_lobes.cppm` 文件头。
 
@@ -60,8 +61,8 @@ void out3(uint base, uint o, float3 v)
 [numthreads(1, 1, 1)]
 void main(uint3 tid : SV_DispatchThreadID)
 {
-    const uint b = tid.x * 24u;
-    const uint o = tid.x * 20u;
+    const uint b = tid.x * 25u;
+    const uint o = tid.x * 21u;
 
     CanonicalMaterial c;
     c.albedo = in3(b, 0);
@@ -99,4 +100,5 @@ void main(uint3 tid : SV_DispatchThreadID)
     out3(o, 15, wetCanonical.albedo);
     out1(o, 18, wetCanonical.roughness);
     out1(o, 19, wetCanonical.ior);
+    out1(o, 20, float(uint(surfaceModelFromTag(uint(in1(b, 24))))));
 }

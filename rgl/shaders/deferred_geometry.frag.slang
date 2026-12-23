@@ -3,6 +3,7 @@ import material;  // 统一 push constant（DrawArgs 超集）
 import scene;     // 场景级 bindless（binding 23 对象矩阵表，worldPos/worldNormal）
 import scene_tables;  // 批 T1：逐对象四张表 StructuredBuffer 读取面（binding 23/25/26/33）
 import normalmap;  // Phase 8 方案 A：normal 贴图标准 TBN + 逐对象 Y 约定解码（P2a，binding 6/7 消费）
+import material_lobes;  // W-A3b：per-asset wet_film 的唯一施加点（applyWetFilmToCanonical）
 
 // Phase 7 D1：G-buffer 几何 pass fragment。复用 model.mesh.slang（同 ModelVertexOutput、
 // 同绑定 binding0 顶点/1 baseColorTex/2 sampler/3 空位/6 normalTex/7 ormTex），
@@ -189,6 +190,33 @@ void main(
         //    F0 不受影响：湿面是电介质（metallic=0），F0 = lerp(0.04, albedo, 0) = 0.04
         //    与 albedo 无关，压暗不会连带改镜面反射的底色。
         albedo = albedo * lerp(1.0, wp.y, k);
+    }
+
+    // ── 逐资产水膜 wet_film（W-A3b；V13：唯一施加点 = G-buffer 写入者）──
+    // 与上面的全局 WetTuning 调制是**两条独立的 overlay**（同名不同义，见
+    // docs/渲染共享底座_plan.md §9.1）：全局段是全场景按 roughness 门控的程序化湿面，
+    // 本节是资产显式声明的水膜参数。顺序刻意放在全局段**之后**：
+    //   · 全局段的身份判据（`wet = 1 − smoothstep(gate, roughness)`）读的是**调制前**粗糙度，
+    //     它已在上面算完；逐资产膜不改写它、也不反馈回它；
+    //   · 写进 G-buffer 的是两者叠加后的值，light.frag / ssr_trace 读 G-buffer 自动同源。
+    // 只在 `wetAmount > 0` 时构造 canonical 并施加（NaN 走 false = 旧路径；helper 内部另有
+    // 有限性守卫）。只回写 albedo / roughness：ior 没有 G-buffer 通道，light.frag 会从同一张
+    // ext 表重读它。
+    if (ext.wetAmount > 0.0)
+    {
+        CanonicalMaterial wetCanonical;
+        wetCanonical.albedo = albedo;
+        wetCanonical.roughness = roughness;
+        wetCanonical.ior = ext.ior;
+        WetFilmParams wet;
+        wet.amount = ext.wetAmount;
+        wet.thickness = ext.wetThickness;
+        wet.absorption = ext.wetAbsorption;
+        wet.ior = ext.wetIor;
+        wet.roughness = ext.wetRoughness;
+        wetCanonical = applyWetFilmToCanonical(wetCanonical, wet);
+        albedo = wetCanonical.albedo;
+        roughness = wetCanonical.roughness;
     }
 
     outAlbedo = float4(albedo, 1.0);

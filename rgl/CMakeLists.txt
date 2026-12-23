@@ -32,7 +32,7 @@ rgl_shader_specialize(meshlet.mesh MESHLET_MESH_TINT_SPV MeshletTint meshlet.mes
 # Phase 7 D1：deferred G-buffer 几何 frag（mesh 复用 model.mesh.spv，写 4 MRT，import scene 对象矩阵）
 # Phase 8 ③a：normal 贴图导数 TBN + ORM（normalmap.slang 契约，与已删除的 forward 路
 # 严格同源——历史对偶，见 git history @ < 2026-10-18）
-rgl_shader(deferred_geometry.frag DEFERRED_GEOM_FRAG_SPV model material scene normalmap scene_tables material_class)
+rgl_shader(deferred_geometry.frag DEFERRED_GEOM_FRAG_SPV model material scene normalmap scene_tables material_class material_lobes)
 # 零贴图程序化材质：同一份泛型入口按图案类型特化（-specialize <Pattern>），图案数学在
 # procedural_patterns.slang（噪声基元 procedural_noise.slang）。spec 名 → SPV 的接线 =
 # configs/material_wiring.lua；资产 sidecar 只登记风格键，不写 SPV 路径。
@@ -74,18 +74,18 @@ rgl_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnl
 # scene_tables（P2a）：light.frag 经 readObjectMaterialExt 读 per-object 材质扩展表（binding 54）
 # ⟹ 改它必须重编 light 六个变体（六个变体逐一登记，漏一个 = 该变体吃陈旧 SPV）。
 rgl_shader(light.mesh LIGHT_MESH_SPV)
-rgl_shader(light.frag LIGHT_FRAG_SPV scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class)
+rgl_shader(light.frag LIGHT_FRAG_SPV scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class material_lobes)
 # 批 11.3-1e：IZB 消费变体（-DIZB_CONSUME；门关选原版 = 逐位红线构造性保证，见 RglSlang.cmake）
-rgl_shader_defined(light.frag LIGHT_IZB_FRAG_SPV IZB_CONSUME scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
+rgl_shader_defined(light.frag LIGHT_IZB_FRAG_SPV IZB_CONSUME scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes)
 # 批 11.5：PCSS 接触硬化软阴影变体（-DPCSS_SOFT；阴影采样 frag = light.frag 一族——
 # forward 三个 import shadow 的 frag 已随刀②删除）。
 # 门关选原版 = 逐位红线构造性保证；IZB×PCSS 组合 = 双 define（registry 拼接顺序 = 此处顺序））
-rgl_shader_defined(light.frag LIGHT_PCSS_FRAG_SPV PCSS_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
-rgl_shader_defined2(light.frag LIGHT_IZB_PCSS_FRAG_SPV IZB_CONSUME PCSS_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
+rgl_shader_defined(light.frag LIGHT_PCSS_FRAG_SPV PCSS_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes)
+rgl_shader_defined2(light.frag LIGHT_IZB_PCSS_FRAG_SPV IZB_CONSUME PCSS_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes)
 # 批 11.6d-2：EVSSM 远场软阴影变体（-DEVSSM_SOFT；同 light.frag 一族 + IZB 组合，
 # 门控模式同 11.5。两门同开 = shadow.slang 内 EVSSM 优先分支）
-rgl_shader_defined(light.frag LIGHT_EVSSM_FRAG_SPV EVSSM_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
-rgl_shader_defined2(light.frag LIGHT_IZB_EVSSM_FRAG_SPV IZB_CONSUME EVSSM_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
+rgl_shader_defined(light.frag LIGHT_EVSSM_FRAG_SPV EVSSM_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes)
+rgl_shader_defined2(light.frag LIGHT_IZB_EVSSM_FRAG_SPV IZB_CONSUME EVSSM_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes)
 # Phase 11 批 11.2：级联阴影 depth-only 管线。mesh 自带 8B push（objectIndex +
 # cascadeIndex）——**不 import material.slang**：共享的 4B DrawArgs 契约不能为阴影多加一个
 # 字段（改了 = 1591 条模型条目全重建），故阴影管线自带 push 块。frag 空壳（无输出）。
@@ -196,7 +196,7 @@ rgl_shader(ao_apply.frag AO_APPLY_FRAG_SPV scene material_class)
 # P1-D1：trace 的 IBL 相减改走 pbr.slang 的共享算式（shadeAmbient，只算环境镜面），
 # 并按 MaterialClass/材质扩展分类 ⟹ DEP 补 pbr（自身又 import lights）、
 # scene_tables（readObjectMaterialExt，binding 54）。
-rgl_shader(ssr_trace.frag SSR_TRACE_FRAG_SPV scene ssr_trace material_class pbr scene_tables lights)
+rgl_shader(ssr_trace.frag SSR_TRACE_FRAG_SPV scene ssr_trace material_class pbr scene_tables lights material_lobes)
 rgl_shader(ssr_apply.frag SSR_APPLY_FRAG_SPV scene material_class)
 rgl_shader(taa.frag TAA_FRAG_SPV scene material_class temporal_reprojection)
 # Phase 7b（批次 5）：GPU culling compute。契约 = cull_tables.slang（三张表的元素类型，
@@ -351,7 +351,7 @@ rgl_shader_defined(rtgi_di_final.comp RTGI_DI_FINAL_POLICY_SPV POINT_SHADOW_POLI
 rgl_shader(rtgi_denoise_pack.comp RTGI_DENOISE_PACK_SPV scene rtgi_denoise_shape rtgi_signal_grid material_class temporal_reprojection)
 # 水面 v0（2026-12-09 拍板）：屏幕空间 compute 水，只 import scene（worldFromDepth / 参数区）。
 # DEP = scene：改 scene.slang 的契约/头区必须触发本 SPV 重编译（R1 闭包对账）。
-rgl_shader(water.comp WATER_SPV scene ssr_trace water_params pbr lights material_class)
+rgl_shader(water.comp WATER_SPV scene ssr_trace water_params pbr lights material_class material_lobes)
 # HDR bloom 后处理链（G1）：prefilter 读曝光（import scene）；blur / apply 不读场景参数、
 # 零共享模块（apply/blur 的核与插值算式都在各自文件里，没有可漏登的契约文件）。
 rgl_shader(bloom_prefilter.comp BLOOM_PREFILTER_SPV scene material_class)

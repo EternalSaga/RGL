@@ -116,6 +116,7 @@ import ssr_trace;   // 共享 DDA 求交（与水面反射同一份实现）
 import material_class; // MaterialClass（emissive.a tag → 具名谓词；减法按 light.frag 的分类口径走）
 import pbr;          // shadeAmbient 的唯一算式（减法 = 同一个函数，禁止第二份镜像）
 import scene_tables; // readObjectMaterialExt（binding 54）
+import material_lobes;  // SurfaceModel / MaterialLobes（W-A3b：与 light.frag 同一条派生路径）
 
 [[vk::binding(4, 0)]] Texture2D<float4> sceneHdrTex;    // 本帧成片（RGBA16F 线性 HDR，全分辨率）
 [[vk::binding(5, 0)]] Texture2D<float2> normalTex;      // G-buffer oct 法线（rg16_snorm）
@@ -260,21 +261,24 @@ float4 main(SsrInput input) : SV_Target
     //   · metallic = clamp(mr.r, 0, 1) 再被 `forcesDielectric()` 归零（light.frag 的两次赋值）；
     //   · roughness = clamp(mr.g, 0.04, 1.0)（light.frag 的钳制；**门控**用的是未钳制那份，
     //     两口径别混）；
-    //   · ext = 逐对象材质扩展（binding 54），clearcoat/sheen 的 env 项靠它才相消；
-    //   · mc 已在上面读出，植被的镜面归零由 shadeAmbient 自己判。
-    // ⚠ 加法那一项的 Schlick F 用 `saturate(abs(dot(N,V)))` 与未归零的 mr.r（见上），与减法
-    //   口径**刻意不同**：abs 只服务加法（背面像素的 fresnel 不该塌成 1），减法必须镜像 light。
+    //   · ext = 逐对象材质扩展（binding 54），clearcoat/sheen/模型 tag 靠它才相消；
+    //   · 与 light.frag 走**同一条**派生路径（deriveObjectLobes + 水膜恒零），不在这里手算 F0。
     const float3 albedo = albedoTex.Load(int3(gpix, 0)).xyz;
-    const float3 F0 = lerp(float3(0.04), albedo, mr.r);
-    const float NoV = saturate(abs(dot(N, V)));
-    const float3 F = F0 + (1.0 - F0) * pow(1.0 - NoV, 5.0);
-
     const EnvParams env = readEnvParams();
     const ObjectMaterialExt ext = readObjectMaterialExt(uint(posSample.w + 0.5));
     const float metallicLight = mc.forcesDielectric() ? 0.0 : clamp(mr.r, 0.0, 1.0);
     const float roughClamped = clamp(roughness, 0.04, 1.0);
-    const float3 iblSpec = shadeAmbient(envMapL, envSamplerL, N, V, albedo,
-        metallicLight, roughClamped, mc, env, ext);
+    const SurfaceModel model = surfaceModelFromTag(ext.surfaceModel);
+    // emissive 不参与派生（MaterialLobes 只管光瓣），给零不影响相消。
+    const MaterialLobes lobes = deriveObjectLobes(
+        canonicalFromExt(albedo, metallicLight, roughClamped, float3(0.0), ext), ext);
+    const float3 iblSpec = shadeAmbient(envMapL, envSamplerL, N, V, lobes, model, env);
+    // 加法项的 Fresnel F0 = 同一份 specBase（不再是未强制电介质的 lerp(0.04, albedo, mr.r)）。
+    // 角度仍用 `saturate(abs(dot(N,V)))`：abs 只服务加法（背面像素的 fresnel 不该塌成 1），
+    // 减法必须镜像 light，两条口径别混。
+    const float3 F0 = lobes.specBase;
+    const float NoV = saturate(abs(dot(N, V)));
+    const float3 F = F0 + (1.0 - F0) * pow(1.0 - NoV, 5.0);
 
     // premultiplied 输出（契约 → 文件头）：rgb 已乘 weight、a = weight。加法在 ssr_apply。
     // 命中取色用**显式 LOD 0**：scene_hdr 是单 mip 的 HDR 附件，隐式 `Sample` 的 mip 由 2×2 quad

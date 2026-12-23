@@ -34,12 +34,16 @@ export float3 toRadiance(float3 E)
     return E / kPi;
 }
 
-/// Lambert 漫反射出射 = E/π·albedo·(1−metallic)（**成片消费边界**：`rtgi.slang::rtgiDiffuse`）。
+/// Lambert 漫反射出射 = E/π·diffuseBase（**成片消费边界**：`rtgi.slang::rtgiDiffuse`）。
 /// 这里的 `/π` 是 BRDF 的 1/π，与上面 GI 单位换算的 π 数值相同但语义不同；两者同住本文件
 /// 是为了让"π 只有一个出处"在**字面量层面**也成立，而不是靠读者记得"那两个 π 不是一回事"。
-export float3 lambertOutgoing(float3 E, float3 albedo, float metallic)
+///
+/// W-A3b：第二参从 `albedo + metallic` 收成 `MaterialLobes.diffuseBase`（派生点已乘过
+/// `(1−metallic)(1−transmission)`）——本文件不再知道 metallic 的存在，金属/玻璃的漫反射
+/// 归零由单点派生负责，不是在这里再乘一次。
+export float3 lambertOutgoing(float3 E, float3 diffuseBase)
 {
-    return E / kPi * albedo * (1.0 - metallic);
+    return E / kPi * diffuseBase;
 }
 
 /// BRDF 侧取 π 的**读取面**（`restir_gi.slang` 的 GGX `D` 项与 Lambert 的 `1/π`）。

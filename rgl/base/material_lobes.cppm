@@ -200,10 +200,24 @@ export [[nodiscard]] inline glm::vec3 iorToF0(float ior) {
 }
 
 /**
+ * 水膜参数的有限性守卫：任一字段非有限 ⟹ 回落中性（amount = 0 = 精确 no-op）。
+ * 镜像 shader `sanitizeWetFilm`：`saturate(NaN)` 仍是 NaN，坏数据的最小恶是忽略水膜而不是
+ * 把像素染成 NaN。有限输入逐位不变。
+ */
+export [[nodiscard]] inline WetFilmParams sanitizeWetFilm(WetFilmParams wet) {
+	const bool finite = std::isfinite(wet.amount) && std::isfinite(wet.thickness)
+		&& std::isfinite(wet.absorption.x) && std::isfinite(wet.absorption.y)
+		&& std::isfinite(wet.absorption.z) && std::isfinite(wet.ior) && std::isfinite(wet.roughness);
+	if (!finite)
+		return WetFilmParams{};  // 全零 = 中性
+	return wet;
+}
+
+/**
  * 把水膜 overlay 施加到 canonical 参数，返回新的 canonical（入参不改）。
  *
  * 精确公式（只调制 albedo / roughness / ior）：
- *   a = saturate(amount)；a <= 0 ⟹ 原样返回（零位恒等，不做任何算术）
+ *   wet = sanitizeWetFilm(wet)；a = saturate(amount)；a <= 0 ⟹ 原样返回（零位恒等）
  *   film = exp(-max(absorption, 0) * max(thickness, 0))
  *   albedo'    = lerp(albedo,    albedo * film,  a)
  *   roughness' = lerp(roughness, clamp(roughnessTarget, 0.04, 1), a)
@@ -214,6 +228,7 @@ export [[nodiscard]] inline glm::vec3 iorToF0(float ior) {
  * @return 施加水膜后的 canonical
  */
 export [[nodiscard]] inline CanonicalMaterial applyWetFilmToCanonical(CanonicalMaterial c, WetFilmParams wet) {
+	wet = sanitizeWetFilm(wet);
 	const float a = detail::lobeSaturate(wet.amount);
 	if (a <= 0.0f)
 		return c;  // 精确 no-op：先于任何算术，保证零位恒等
@@ -241,6 +256,7 @@ export [[nodiscard]] inline CanonicalMaterial applyWetFilmToCanonical(CanonicalM
  */
 export [[nodiscard]] inline MaterialLobes deriveMaterialLobes(CanonicalMaterial c, SurfaceModel model,
 	WetFilmParams wet) {
+	wet = sanitizeWetFilm(wet);  // 非有限 ⟹ 中性；下面的 wetFilm 掩膜也吃守卫后的值
 	c = applyWetFilmToCanonical(c, wet);
 
 	MaterialLobes o;

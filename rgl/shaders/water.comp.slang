@@ -74,6 +74,7 @@ import scene;         // worldFromDepth / readSceneEyePos / SceneHeaderBlock（b
 import water_params;  // WaterParamsBlock 载体 + readWater*（binding 53；只在本 pass）
 import ssr_trace;     // 共享屏幕空间 DDA 求交（与 ssr_trace.frag 同一份）
 import pbr;           // shadeLight：主方向光 GGX 高光（与 deferred/transparent 同一式）
+import material_lobes;  // MaterialLobes：水面显式光瓣（不派生——见下方太阳高光段）
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_sceneColor;
 [[vk::binding(1, 0)]] Texture2D<float> g_depth;
@@ -442,11 +443,18 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float reflWeight = saturate(F * absorption.w);
     color = lerp(color, refl, reflWeight);
 
-    // 主方向光（太阳/月亮）GGX 高光：复用 pbr::shadeLight 的唯一算式（F0 = 水面 F0、
-    // albedo/metallic 清 0 只留镜面项），法线驱动波光。高光加在透明/反射混合之后。
+    // 主方向光（太阳/月亮）GGX 高光：复用 pbr::shadeLight 的唯一算式，法线驱动波光。
+    // 高光加在透明/反射混合之后。
+    // 🔴 水面是**独立 pass**，不调 `deriveMaterialLobes`：`WaterBody` 模型的派生结果是全零
+    //（不参与 SSGI/GTAO 分账的哨兵），喂给 shadeLight 会把太阳高光整条杀掉。这里显式构造
+    // 水面自己的光瓣：无漫反射、F0 = 水面 Fresnel 基（shallow.a）、粗糙度 = 水面粗糙度，
+    // 保持本 pass 独立语义。
     const SceneLight shared = readSceneLight();
-    const float3 directSpec = shadeLight(N, V, float3(0.0, 0.0, 0.0), 0.0, roughness,
-        -shared.direction, shared.color, 1.0, float3(shallow.a, shallow.a, shallow.a));
+    MaterialLobes sunLobes = {};
+    sunLobes.diffuseBase = float3(0.0, 0.0, 0.0);
+    sunLobes.specBase = float3(shallow.a, shallow.a, shallow.a);
+    sunLobes.specRoughness = roughness;
+    const float3 directSpec = shadeLight(N, V, sunLobes, -shared.direction, shared.color, 1.0);
     color += directSpec;
 
     // 风格化岸线泡沫：水下距离小于 foamDepth 时按 foamStrength 混白（smoothstep 软过渡，

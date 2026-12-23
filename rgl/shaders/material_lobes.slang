@@ -35,6 +35,26 @@ enum SurfaceModel
     WaterBody = kSurfaceModelWaterBody,
 }
 
+/** 逐对象数值 tag → 显式模型（`ObjectMaterialExt.surfaceModel` 的**唯一读取面**）。
+ *
+ *  CPU `fillObjectMaterialExt` 恒填 0..4（`resolveSurfaceModel` 已解析），shader 只读 tag。
+ *  未知值（未来新 tag / 垃圾数据）一律回落 `OpaquePbr`：保守 = 按最通用的 BRDF 处理，
+ *  **不**静默变成 unlit / 水面（那会让坏 tag 变成一个看不见的材质类别）。
+ *  @param tag 0..4 = `kSurfaceModel*` 锚点值
+ *  @return 对应的显式模型；越界回落 OpaquePbr */
+SurfaceModel surfaceModelFromTag(uint tag)
+{
+    if (tag == kSurfaceModelTransmissivePbr)
+        return SurfaceModel.TransmissivePbr;
+    if (tag == kSurfaceModelVegetation)
+        return SurfaceModel.Vegetation;
+    if (tag == kSurfaceModelUnlitEmissive)
+        return SurfaceModel.UnlitEmissive;
+    if (tag == kSurfaceModelWaterBody)
+        return SurfaceModel.WaterBody;
+    return SurfaceModel.OpaquePbr;  // 0 与一切未知值
+}
+
 /** authored canonical 参数（资产 / 材质文档写入；本模块只读不改入参）。
  *  刻意不含纹理 / normal map / alpha：那是几何与透明的事实，不是材质光瓣参数。 */
 struct CanonicalMaterial
@@ -121,9 +141,35 @@ float3 iorToF0(float ior)
     return float3(f * f);
 }
 
+/// 中性水膜（全零）：`amount = 0` ⟹ `applyWetFilmToCanonical` 精确 no-op。
+/// 具名构造而不是散写 `WetFilmParams{}`：Slang 不接受聚合初始化作表达式（实测 E20001）。
+WetFilmParams noWetFilm()
+{
+    WetFilmParams wet = {};
+    return wet;
+}
+
+/** 水膜参数的有限性守卫：任一字段非有限 ⟹ 回落中性（amount = 0 = 精确 no-op）。
+ *
+ *  为什么需要：`saturate(NaN)` 仍是 NaN，一旦流进 albedo / roughness 会把整块像素染成
+ *  NaN（黑块 / 闪烁），而坏资产数据的最小恶是「忽略水膜」而不是「毁掉画面」。有限输入
+ *  逐位不变（守卫只做比较，不碰算术）。
+ *  @param wet 原始水膜参数（可能来自 GPU 数据面的任意位型）
+ *  @return 有限则原样；否则全零中性 */
+WetFilmParams sanitizeWetFilm(WetFilmParams wet)
+{
+    const bool finite = isfinite(wet.amount) && isfinite(wet.thickness)
+        && isfinite(wet.absorption.x) && isfinite(wet.absorption.y)
+        && isfinite(wet.absorption.z) && isfinite(wet.ior) && isfinite(wet.roughness);
+    if (!finite)
+        return noWetFilm();
+    return wet;
+}
+
 /** 把水膜 overlay 施加到 canonical 参数，返回**新的** canonical（入参不改）。
  *
  *  精确公式（只调制 albedo / roughness / ior）：
+ *    wet = sanitizeWetFilm(wet)（非有限 ⟹ 中性，见那条）
  *    a = saturate(amount)；a <= 0 ⟹ 原样返回（零位恒等，不做任何算术）
  *    film = exp(-max(absorption, 0) * max(thickness, 0))
  *    albedo'    = lobeLerp(albedo,    albedo * film,  a)
@@ -137,6 +183,7 @@ float3 iorToF0(float ior)
  *  canonical 自身的作者值不在这里 clamp；光瓣输出的 clamp 在 `deriveMaterialLobes`。 */
 CanonicalMaterial applyWetFilmToCanonical(CanonicalMaterial c, WetFilmParams wet)
 {
+    wet = sanitizeWetFilm(wet);
     const float a = saturate(wet.amount);
     if (a <= 0.0)
         return c;  // 精确 no-op：先于任何算术，保证零位恒等
@@ -155,7 +202,7 @@ CanonicalMaterial applyWetFilmToCanonical(CanonicalMaterial c, WetFilmParams wet
  *     `specBase = lobeLerp(float3(0.04), albedo, m)`（不拿 iorToF0 顶 0.04）；
  *   · `TransmissivePbr`：同 diffuseBase，
  *     `specBase = lobeLerp(lobeLerp(float3(0.04), albedo, m), iorToF0(ior), T)`
- *     （与 transparent.frag 的 effF0 同序：内层电介质 F0 先、IOR F0 按 T 外插）；
+ *     （内层电介质 F0 先、IOR F0 按 T 外插）；
  *   · `Vegetation`：`diffuseBase = albedo`（忽略 metallic，强制电介质）、
  *     `specBase = float3(0.04)`、`transmission = 0`（叶片透光是该模型内部的 BRDF 项，
  *     不是透射/折射光瓣）；
@@ -165,9 +212,9 @@ CanonicalMaterial applyWetFilmToCanonical(CanonicalMaterial c, WetFilmParams wet
  *     `specRoughness` = `clamp(roughness, 0.04, 1)`。
  *
  *  模型事实而不是第二套 BRDF：植被的环境镜面在 pbr.slang 里是 ×0 的消费者策略
- *  （`mc.isVegetation() ? 0.0 : 1.0`）。本模块**不**加「ambient spec」布尔字段：
- *  消费者手里已经有显式 `SurfaceModel`，A3 接线时按 `model == SurfaceModel.Vegetation`
- *  保留那条策略即可；`specBase` 必须仍是 0.04（直接光高光不该被绕）。
+ *  （`model == SurfaceModel.Vegetation ? 0.0 : 1.0`，W-A3b 已接线）。本模块**不**加
+ *  「ambient spec」布尔字段：消费者手里已经有显式 `SurfaceModel`；`specBase` 必须仍是
+ *  0.04（直接光高光不该被绕）。
  *
  *  @param c     canonical 参数（作者值）
  *  @param model 显式表面模型
@@ -175,6 +222,7 @@ CanonicalMaterial applyWetFilmToCanonical(CanonicalMaterial c, WetFilmParams wet
  *  @return 已归一化的光瓣权重 / 掩膜 */
 MaterialLobes deriveMaterialLobes(CanonicalMaterial c, SurfaceModel model, WetFilmParams wet)
 {
+    wet = sanitizeWetFilm(wet);  // 非有限 ⟹ 中性；下面的 wetFilm 掩膜也吃守卫后的值
     c = applyWetFilmToCanonical(c, wet);
 
     MaterialLobes o = {};

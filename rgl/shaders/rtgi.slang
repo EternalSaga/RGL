@@ -41,7 +41,7 @@
 //  ① 🔴 **π 的唯一出处 = `rtgi_units.slang`**，本文件通过 `toIrradiance(L)` 调用它（本地不再有
 //     字面量）。生产者 `restir_init.comp.slang` 刻意写 L 而不是 E（它的文件头那条 ⚠ 就是留给
 //     消费那一刀的），因为余弦加权 1 spp 的**无偏**辐照度估计是 `E = π·mean(L)`，而 π 属于
-//     **合成公式**（`lambertOutgoing` 的 `E/π·albedo·(1−metallic)`）。线性域里两边各乘一次
+//     **合成公式**（`lambertOutgoing` 的 `E/π·diffuseBase`）。线性域里两边各乘一次
 //     = 亮 π 倍、都不乘 = 暗 π 倍；
 //     🔴 **这条「乘 π → E」只对旧路径成立**（对照臂 trace / 探针 / direct-GT）。
 //     🔴 **ReSTIR 出射口径那一支（`rtgiRealtimeRadiance`，门 `readRtgiFinalBrdf`）完全不碰 π**：
@@ -167,7 +167,7 @@ float readRtgiDiConsume()
  *
  * 采 binding 52 的 `rtgi_diffuse_full` 并**原样返回 .rgb**：不乘 π、不除 π、不乘 albedo。
  * 🔴 这三条"不做"就是本函数与 `rtgiIrradiance` 实时分支的**全部**差别，也是它必须独立成一条
- * 函数的理由：那一条的产物是**辐照度 E**（`π·L`），`rtgiDiffuse` 随后除 π 再乘 albedo/π；
+ * 函数的理由：那一条的产物是**辐照度 E**（`π·L`），`rtgiDiffuse` 随后除 π 再乘 diffuseBase；
  * 本函数的产物已经是**出射 radiance**，任何再乘都是双乘。两条的口径由 `finalParams.x` 选，
  * 互斥、不可叠加。
  *
@@ -287,7 +287,7 @@ bool rtgiSurfaceIrradiance(float3 P, float3 N, out float3 E)
  * @param N 世界法向（单位）
  * @param pixel 屏幕像素坐标（SV_Position.xy）——只有实时分支用它换算**全分辨率** uv；
  *              门关路径一次都不读（体网格/表面两条分支的算式与浮点序逐位不变）
- * @return E_GI（辐照度，非出射 radiance——调用点再乘 albedo/π）
+ * @return E_GI（辐照度，非出射 radiance——调用点再乘 diffuseBase/π）
  */
 float3 rtgiIrradiance(float3 P, float3 N, float2 pixel)
 {
@@ -296,7 +296,7 @@ float3 rtgiIrradiance(float3 P, float3 N, float2 pixel)
     //  ① 🔴 **π 只在这一行乘**（文件头那条契约）。链上所有生产者（`rtgi_trace` 写本帧 L、
     //     `rtgi_temporal` 写累积后的 L、`rtgi_atrous` 写滤波后的 L、`rtgi_upsample` 写全分辨率 L）
     //     存的都是辐亮度 L，余弦加权 1 spp 的无偏辐照度估计 E = π·mean(L)；`rtgiDiffuse` 随后
-    //     除回 π，净效果 = L·albedo·(1−metallic)。线性域里两边各乘一次 = 亮 π 倍、都不乘 = 暗 π 倍
+    //     除回 π，净效果 = L·diffuseBase。线性域里两边各乘一次 = 亮 π 倍、都不乘 = 暗 π 倍
     //     ⟹ 判据 = 三臂的「实时臂/探针臂亮度比」离开 1；⚠ 别按 π 倍读，出图过 ACES+sRGB，
     //     实测删 π = 0.8641、乘两次 = 1.1138。
     //  ② uv 公式 = **全分辨率像素中心**：`pixel` 是 SV_Position（像素中心 = 整数下标 + 0.5），
@@ -360,23 +360,23 @@ float readRtgiDirectGt()
 }
 
 /**
- * GI 的 Lambert 漫反射出射 = E_GI / π · albedo · (1 − metallic)。
- * 与直接光 `shadeLight` 的 albedo/π 同一 Lambert 口径（E 是真辐照度，出射 = E·albedo/π）；
+ * GI 的 Lambert 漫反射出射 = E_GI / π · diffuseBase（光瓣由 `MaterialLobes` 单点派生，W-A3b）。
+ * 与直接光 `shadeLight` 的 `diffuseBase/π` 同一 Lambert 口径（E 是真辐照度，出射 = E·diffuseBase/π）；
  * 本函数就是 light.frag 2026-11-02 之前那一行 `giIrradiance / 3.14159265 * albedo *
- * (1.0 - metallic)` 的原式搬移——`/π` 已收进 `rtgi_units.slang::lambertOutgoing`。门关时
- * `rtgiIrradiance` 返回精确 0 ⟹ 本项恰为 +0。
+ * (1.0 - metallic)` 的原式搬移——`/π` 已收进 `rtgi_units.slang::lambertOutgoing`，
+ * `(1−metallic)` 已收进 `MaterialLobes.diffuseBase`。门关时 `rtgiIrradiance` 返回精确 0 ⟹
+ * 本项恰为 +0。
  * 🔴 **这里的除 π 与 `rtgiIrradiance` 实时分支的乘 π 是一对**（E 存的是辐照度、出射要除回
  * π），两条都不许单独动——现在两者共用 `rtgi_units` 的同一个 `kPi`，改一处就是改两处。
  * @param P 世界位置（渲染相对空间）
  * @param N 世界法向（单位）
- * @param albedo 材质基色
- * @param metallic 金属度（0..1）
+ * @param diffuseBase 漫反射基色（= `MaterialLobes.diffuseBase`，已含金属/透射扣减）
  * @param pixel 屏幕像素坐标（SV_Position.xy），透给 `rtgiIrradiance` 的实时分支
  * @return 间接漫反射 radiance（不含 AO——AO 由调用方乘在本项上）
  */
-float3 rtgiDiffuse(float3 P, float3 N, float3 albedo, float metallic, float2 pixel)
+float3 rtgiDiffuse(float3 P, float3 N, float3 diffuseBase, float2 pixel)
 {
-    return lambertOutgoing(rtgiIrradiance(P, N, pixel), albedo, metallic);
+    return lambertOutgoing(rtgiIrradiance(P, N, pixel), diffuseBase);
 }
 
 /// 自发光烘焙探针消费门（scene data `reservedGi0.x`；CPU 真值 = `rtgi.emissive_bake` 且
@@ -387,7 +387,8 @@ bool rtgiEmissiveBakeReady()
 }
 
 /// 自发光烘焙的漫反射出射 radiance（只含 emissive 发射面贡献，独立于主 GI 场/ReSTIR 出射）。
-float3 rtgiEmissiveDiffuse(float3 P, float3 N, float3 albedo, float metallic)
+/// W-A3b：光瓣由调用方以 `MaterialLobes.diffuseBase` 传入（与 `rtgiDiffuse` 同口径）。
+float3 rtgiEmissiveDiffuse(float3 P, float3 N, float3 diffuseBase)
 {
-    return lambertOutgoing(rtgiEmissiveFieldIrradiance(P, N), albedo, metallic);
+    return lambertOutgoing(rtgiEmissiveFieldIrradiance(P, N), diffuseBase);
 }

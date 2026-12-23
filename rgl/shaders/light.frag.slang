@@ -7,6 +7,8 @@ import pbr;      // 共享着色核（GGX / 植被 / IBL 环境光 / 多灯循�
 import material_class;  // MaterialClass 具名谓词（材质类别收敛刀 A′：替换 emissive.a 开区间判据）
 import rtgi;     // RTGI SH9 探针网格取样面（binding 36..45 + rtgiIrradiance/rtgiGridReady/rtgiDiffuse）
                  //——2026-11-02 自本文件搬出，透明段同吃这一份（docs/rtgi_gt_参考路径追踪.md §3.3/§5）
+import rtgi_units;  // lambertOutgoing(E, diffuseBase)：π 的唯一出处（direct-GT 调试项）
+import material_lobes;  // SurfaceModel / 单点派生（W-A3b：材质光瓣只从这里来）
 
 // Phase 7 D1：deferred light pass —— 全屏逐灯光照，读 G-buffer 4+1 RT 重建 albedo/法线/
 // 世界位置/metal-rough，套用与已删除的 model_pbr.frag **逐式相同**（历史对偶，git history）的简化 PBR（GGX Cook-Torrance）。
@@ -224,6 +226,11 @@ float4 main(LightInput input) : SV_Target0
     // P2a：per-object 材质扩展（clearcoat/sheen/法线约定）。天空已在上面早退，这里才读表。
     const ObjectMaterialExt ext
         = readObjectMaterialExt(uint(posSample.w + 0.5));
+    // W-A3b：材质光瓣 = 单点派生（canonical 由 G-buffer 事实 + ext 组成，水膜恒零：
+    // per-asset wet_film 已在 deferred_geometry 写 G-buffer 时施加一次，V13）。
+    const SurfaceModel model = surfaceModelFromTag(ext.surfaceModel);
+    const MaterialLobes lobes = deriveObjectLobes(
+        canonicalFromExt(albedo, metallic, roughness, emis.rgb, ext), ext);
     // AO 施加点：只有 RTAO 一条通道（旧 `ao.mode` 双通道选路已删），AO 只乘 **GI 间接漫反射**
     //（下面各 GI 项）。IBL 只剩镜面，`shadeAmbient` 不再有漫反射项、也不收 AO。
     // ⚠ 必须走 `lerp(1, ao, ao.strength)` 这同一条式（与 taa.frag / ao_apply.frag /
@@ -239,8 +246,7 @@ float4 main(LightInput input) : SV_Target0
     // （均匀多面体表），GI 项 = 面项 + **带遮挡的天空**。天空已经在 GI 里 ⟹ 全局 IBL 漫反射
     // 整项移除（否则双计）——`shadeAmbient` 现在只算环境镜面。
     const bool giConsumed = rtgiGridReady();
-    float3 color = shadeAmbient(envMapL, envSamplerL, N, V, albedo, metallic, roughness,
-        mc, env, ext);
+    float3 color = shadeAmbient(envMapL, envSamplerL, N, V, lobes, model, env);
     // RTGI 静态烘焙的间接漫反射（单次弹射、**只含命中面**）：E_GI / π · albedo（Lambert，
     // 与 shadeAmbient 镜面项不同项、不重叠）。🔴 AO 乘在 GI 项上（`aoOnGi`）：AO 只剩 RTAO 一条
     // 通道，它近似的是「间接光被近场遮挡」（债-184 的修法本体，口径 →
@@ -248,7 +254,7 @@ float4 main(LightInput input) : SV_Target0
     // 门关（grid.x=0）⟹ rtgiDiffuse 恰为 +0（IEEE 精确），交付图逐位不变的红线靠它。
     // 算式本体在 rtgi.slang（transparent.frag 同吃那一份，无第二份实现）。
     // 🔴 debug-only 门 `rtgi.direct_gt`（readRtgiDirectGt）：开 = GI 项改采 binding 47 的
-    // 屏幕空间逐像素**直接**辐照度（`/gt-direct` 产出，同一 1/π · albedo · (1−metallic) 口径），
+    // 屏幕空间逐像素**直接**辐照度（`/gt-direct` 产出，同一 1/π · diffuseBase 口径），
     // 供 2AFC「真 GT 渲染」。**门开但纹理还没被 /gt-direct 更新 ⟹ 本项 = 0/旧值（图像明显
     // 异常）——这是工具时序的责任**（先 /readback + /gt-direct 再截图）；🔴 刻意不回落 SH9：
     // 回落 = 2AFC 两臂混源。像素坐标 = SV_Position.xy（framebuffer 像素，与 G-buffer/readback
@@ -256,7 +262,7 @@ float4 main(LightInput input) : SV_Target0
     if (giConsumed && readRtgiDirectGt() > 0.5) {
         const int2 px = int2(input.position.xy);
         const float3 E = directGtTex.Load(int3(px, 0)).rgb;
-        color += E / 3.14159265 * albedo * (1.0 - metallic);
+        color += lambertOutgoing(E, lobes.diffuseBase);
     } else if (readRtgiFinalBrdf() > 0.5) {
         // 🔴 **ReSTIR 出射口径分支**（门 scene data `finalParams.x`，读取面 `readRtgiFinalBrdf`）：
         // `rtgi_diffuse_full` 里装的是 `restir_resolve` 算好的**出射 radiance**
@@ -272,11 +278,11 @@ float4 main(LightInput input) : SV_Target0
         // 屏幕像素坐标 = `input.position.xy`（SV_Position，与上面 direct-GT 分支同一个来源）：
         // 实时 GI 门开时它要按它把半分辨率 `rtgi_signal` 折回全分辨率（`rtgiIrradiance` 的
         // 实时分支）。门关路径不读这个参数 ⟹ 算式逐位不变。
-        color += rtgiDiffuse(P, N, albedo, metallic, input.position.xy) * aoOnGi;
+        color += rtgiDiffuse(P, N, lobes.diffuseBase, input.position.xy) * aoOnGi;
     }
     // 自发光烘焙探针场（独立于主 GI/ReSTIR；门关 = 不采样、逐位不变）。
     if (rtgiEmissiveBakeReady())
-        color += rtgiEmissiveDiffuse(P, N, albedo, metallic) * aoOnGi;
+        color += rtgiEmissiveDiffuse(P, N, lobes.diffuseBase) * aoOnGi;
 
     // Phase 11 批 11.2：阴影因子。当年**与 forward 三个光照风格同体**（同一份 shadow.slang，
     // forward 已随刀②.2 删除）——11.0c 的教训：两路只要有一路没接就是“只有一路有”的破口。
@@ -298,7 +304,7 @@ float4 main(LightInput input) : SV_Target0
     // 累加**进去（不是「返回直接光再相加」）：浮点结合律不成立，抽出前后必须逐次同序。
     // 点光可见度走 P2-I I1 的按灯数伸缩 storage buffer（binding 63 + 像素坐标寻址）。
     color = shadeLights(pointVisibilityBuffer, uint2(input.position.xy), true, color, N, V, P,
-        albedo, metallic, roughness, mc, shadowFactor, shared, ext);
+        lobes, model, shadowFactor, shared);
     // ── ReSTIR DI 的点光源直出（门 = scene data finalParams.y，CPU 真值 = 图事实
     // `rtgiDiDecorated`）────────────────────────────────────────────────────────────
     // `rtgi_di_out` 里是 **出射 radiance**：`BRDF·cos·L·visibility·weightSum`（diffuse+specular

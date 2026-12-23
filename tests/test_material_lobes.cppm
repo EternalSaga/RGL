@@ -8,6 +8,7 @@ module;
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -32,7 +33,8 @@ module;
  * ## 期望值独立于实现
  *
  * GPU 侧的 `reference()` 是按契约公式（`docs/渲染共享底座_plan.md` §3 /
- * `docs/ssgi_gtao_plan.md` §5）重写的第二实现，**不调用、不 include C++ 镜像**；
+ * `docs/ssgi_gtao_plan.md` §5）重写的第二实现，**不调用、不 include C++ 镜像**；探针协议
+ * （W-A3b 起每 case 25 入 / 21 出）另覆盖 `surfaceModelFromTag` 的越界回落与非有限水膜守卫；
  * 乘法项用 `volatile` 暂存挡住 `-ffp-contract=fast` 的 FMA 收缩（理由同
  * `test_temporal_reprojection.cppm`）。用例向量全是二进制可精确表示的值
  *（t ∈ {0, 0.5, 1}、二进小数 albedo、零吸收 ⟹ `exp(-0)=1`），让 lerp/FMix 的
@@ -48,6 +50,10 @@ module;
  *  M3 C++ 镜像 `specRoughness` 的下限 0.04 改成 0 → CPU 用例红（实测 2 条：
  *     「电介质 / 金属闭式」的 0.02 != 0.04 与「边界 clamp」的 0 != 0.04）。
  *  M4 把 `iorToF0` 的公式抄回 `transmission.slang` → CPU 源树契约红（按构造，未单独实跑）。
+ *  M5（W-A3b）`pbr.slang::shadeLight` 的 `lobes.diffuseBase / 3.14159265` 改回
+ *     `lobes.diffuseBase * (1.0 - lobes.specBase) / 3.14159265` → 「A3b 消费者接线」源树契约红
+ *     （实测：`CHECK( countAll(pbrCode, "lobes.diffuseBase / 3.14159265") == 1 )` 得 `0 == 1`，
+ *     1 例失败 / 55 过；还原后同过滤 56/56 绿，源文件 sha256 与变异前逐位相同）。
  *
  * 实测记录（变异 + 还原后基线复跑）→ 交付报告；还原只准 `cp f.bak f`，不许 `git checkout --`。
  * 还原证明：探针 SPV 的 sha256 与变异前逐位相同（`sha256sum -c`），GPU 探针 1046/1046 复绿。
@@ -378,6 +384,118 @@ TEST_CASE("applyWetFilmToCanonical：amount=0 零位恒等，且只动 albedo/ro
     CHECK(deriveMaterialLobes(c, SurfaceModel::OpaquePbr, wet).wetFilm == 0.0f);
 }
 
+TEST_CASE("applyWetFilmToCanonical：非有限水膜回落中性（NaN/inf 不流进像素）")
+{
+    const CanonicalMaterial c = baseCanonical();
+    WetFilmParams bad = noWet();
+    bad.amount = 1.0f;
+    bad.thickness = 2.5f;
+    bad.absorption = {1.0f, 2.0f, 3.0f};
+    bad.ior = 2.0f;
+    bad.roughness = 0.1f;
+    // 反向锚点：同一组有限值必须真的施加（证明下面的「不变」不是守卫恒真）。
+    REQUIRE(canonBits(applyWetFilmToCanonical(c, bad)) != canonBits(c));
+
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    const auto inf = std::numeric_limits<float>::infinity();
+    // 每个字段单独非有限都要回落（不只 amount）：
+    for (int field = 0; field < 7; ++field)
+    {
+        WetFilmParams w = bad;
+        if (field == 0) w.amount = nan;
+        if (field == 1) w.thickness = inf;
+        if (field == 2) w.absorption.x = nan;
+        if (field == 3) w.absorption.y = inf;
+        if (field == 4) w.absorption.z = nan;
+        if (field == 5) w.ior = inf;
+        if (field == 6) w.roughness = nan;
+        INFO("field " << field);
+        CHECK(canonBits(applyWetFilmToCanonical(c, w)) == canonBits(c));
+        CHECK(deriveMaterialLobes(c, SurfaceModel::OpaquePbr, w).wetFilm == 0.0f);
+    }
+    // 守卫是值函数：全有限 = 原样；且 sanitize 幂等。
+    const WetFilmParams ok = sanitizeWetFilm(bad);
+    CHECK(ok == bad);
+    CHECK(sanitizeWetFilm(ok) == ok);
+}
+
+TEST_CASE("A3b 消费者接线：同一派生点 / 旧 F0 与旧漫反射公式已删 / 水膜只在 G-buffer 施加")
+{
+    const std::string pbr = readShader("pbr.slang");
+    const std::string light = readShader("light.frag.slang");
+    const std::string transparent = readShader("transparent.frag.slang");
+    const std::string ssr = readShader("ssr_trace.frag.slang");
+    const std::string geom = readShader("deferred_geometry.frag.slang");
+    const std::string water = readShader("water.comp.slang");
+    const std::string pointShadow = readShader("point_shadow.frag.slang");
+    const std::string units = readShader("rtgi_units.slang");
+    for (const std::string* t : {&pbr, &light, &transparent, &ssr, &geom, &water, &pointShadow, &units})
+        REQUIRE_MESSAGE(!t->empty(), "读不到 shader 源文件（路径空 = 后面判据静默）");
+
+    const std::string pbrCode = stripComments(pbr);
+    const std::string lightCode = stripComments(light);
+    const std::string transparentCode = stripComments(transparent);
+    const std::string ssrCode = stripComments(ssr);
+    const std::string geomCode = stripComments(geom);
+    const std::string waterCode = stripComments(water);
+    const std::string pointShadowCode = stripComments(pointShadow);
+    const std::string unitsCode = stripComments(units);
+
+    // ── pbr：唯一派生入口，只读光瓣；旧式一律不剩 ──
+    CHECK(countAll(pbrCode, "import material_lobes;") == 1);
+    CHECK(countAll(pbrCode, "MaterialLobes deriveObjectLobes(") == 1);
+    CHECK(countAll(pbrCode, "deriveMaterialLobes(") == 1);   // 只在该入口体内
+    CHECK(countAll(pbrCode, "surfaceModelFromTag(") == 1);   // tag 的唯一读取面
+    CHECK(countAll(pbrCode, "noWetFilm()") == 1);            // 水膜恒零（V13）
+    CHECK(countAll(pbrCode, "lobes.diffuseBase") >= 2);
+    CHECK(countAll(pbrCode, "lobes.specBase") >= 3);
+    CHECK(countAll(pbrCode, "lobes.specRoughness") >= 3);
+    // 漫反射项只乘 diffuseBase（变异红线：改回再乘一次 (1−metallic) 类因子 ⟹ 本行红）。
+    CHECK(countAll(pbrCode, "lobes.diffuseBase / 3.14159265") == 1);
+    for (const char* banned : {"f0Override", "lerp(float3(0.04), albedo, metallic)",
+             "albedo * (1.0 - metallic)", "hasShadingExt()", "mc.isVegetation()"})
+        CHECK_MESSAGE(countAll(pbrCode, banned) == 0, "pbr.slang 仍含旧式 `" << banned << "`");
+
+    // ── rtgi_units：Lambert 出射只乘 diffuseBase，不再知道 metallic ──
+    CHECK(countAll(unitsCode, "lambertOutgoing(float3 E, float3 diffuseBase)") == 1);
+    CHECK(countAll(unitsCode, "return E / kPi * diffuseBase;") == 1);
+    CHECK(countAll(unitsCode, "metallic") == 0);
+
+    // ── light / transparent / ssr：同一条派生路径，且都不吃 per-asset wet ──
+    for (const std::string* code : {&lightCode, &transparentCode, &ssrCode})
+    {
+        CHECK(countAll(*code, "deriveObjectLobes(") >= 1);
+        CHECK(countAll(*code, "canonicalFromExt(") >= 1);
+        CHECK(countAll(*code, "wetAmount") == 0);
+        CHECK(countAll(*code, "wetThickness") == 0);
+        CHECK(countAll(*code, "deriveMaterialLobes(") == 0);  // 不经派生点之外的入口
+    }
+    // 透明：旧 effAlbedo/effF0 与 f0Override 已删；背景 Fresnel 仍走 IOR 的 F0（物理上不同的量）。
+    CHECK(countAll(transparentCode, "effAlbedo") == 0);
+    CHECK(countAll(transparentCode, "effF0") == 0);
+    CHECK(countAll(transparentCode, "f0Override") == 0);
+    CHECK(countAll(transparentCode, "transmissionF0(") == 1);
+    // SSR：加法 F0 也来自 lobes，不再手算未强制电介质的 lerp。
+    CHECK(countAll(ssrCode, "lerp(float3(0.04), albedo, mr.r)") == 0);
+    CHECK(countAll(ssrCode, "const float3 F0 = lobes.specBase;") == 1);
+
+    // ── deferred_geometry：水膜唯一施加点 + 只在有膜时 + 不派生 ──
+    CHECK(countAll(geomCode, "applyWetFilmToCanonical(") == 1);
+    CHECK(countAll(geomCode, "ext.wetAmount > 0.0") == 1);
+    CHECK(countAll(geomCode, "deriveMaterialLobes") == 0);
+    CHECK(countAll(geomCode, "deriveObjectLobes") == 0);
+
+    // ── water：独立 pass 不派生（WaterBody 全零会杀掉太阳高光）──
+    CHECK(countAll(waterCode, "deriveMaterialLobes") == 0);
+    CHECK(countAll(waterCode, "deriveObjectLobes") == 0);
+    CHECK(countAll(waterCode, "MaterialLobes sunLobes") == 1);
+    CHECK(countAll(waterCode, "sunLobes.specBase = float3(shallow.a, shallow.a, shallow.a)") == 1);
+
+    // ── point_shadow：语义是遮挡体透射，不是接收面光瓣 ──
+    CHECK(countAll(pointShadowCode, "deriveMaterialLobes") == 0);
+    CHECK(countAll(pointShadowCode, "MaterialLobes") == 0);
+}
+
 TEST_CASE("deriveMaterialLobes：wet amount=0 时与无 overlay 逐位相同")
 {
     const CanonicalMaterial c = baseCanonical();
@@ -472,8 +590,8 @@ TEST_CASE("surfaceModelName/FromName：五个 canonical 名往返；未知/大�
 }
 
 // ── ② 设备端探针：协议（与 tests/shaders/material_lobes.comp.slang 同步）────────────
-constexpr uint32_t kInFloats = 24;
-constexpr uint32_t kOutFloats = 20;
+constexpr uint32_t kInFloats = 25;
+constexpr uint32_t kOutFloats = 21;
 constexpr float kSentinel = -12345.5f;
 
 using In = std::array<float, kInFloats>;
@@ -521,8 +639,11 @@ Out reference(const In& in)
     const float wA0 = in[19], wA1 = in[20], wA2 = in[21];
     const float wIor = in[22], wRough = in[23];
 
-    // 水膜 overlay（与契约同式：guard 先于任何算术）。
-    const float amt = refSat(wAmount);
+    // 水膜 overlay（与契约同式：有限性守卫先于任何算术，非有限 ⟹ 中性）。
+    const bool wetFinite = std::isfinite(wAmount) && std::isfinite(wThick)
+        && std::isfinite(wA0) && std::isfinite(wA1) && std::isfinite(wA2)
+        && std::isfinite(wIor) && std::isfinite(wRough);
+    const float amt = wetFinite ? refSat(wAmount) : 0.0f;
     float ca = alb, cb = alb1, cc = alb2, cr = roughness, ci = ior;
     if (amt > 0.0f)
     {
@@ -538,7 +659,10 @@ Out reference(const In& in)
     }
 
     Out o{};
-    o[14] = refSat(wAmount);  // wetFilm 掩膜
+    o[14] = amt;  // wetFilm 掩膜（守卫后）
+    // 逐对象 tag → 显式模型：0..4 原样，越界回落 0（OpaquePbr）。
+    const uint tag = static_cast<uint>(in[24]);
+    o[20] = tag <= 4u ? float(tag) : 0.0f;
     o[15] = ca;
     o[16] = cb;
     o[17] = cc;
@@ -615,6 +739,7 @@ In baseInput()
     in[14] = 0.125f;
     in[15] = 0.5f;  // sheenRoughness
     in[16] = 0.0f;  // model = OpaquePbr
+    in[24] = 0.0f;  // surfaceModel tag = OpaquePbr
     return in;
 }
 
@@ -680,6 +805,18 @@ std::vector<LobeCase> makeCases()
     wetNeg[17] = -1.0f;
     ins.push_back(wetNeg);
 
+    In badTag = baseInput();
+    badTag[24] = 7.0f;  // 越界 tag：surfaceModelFromTag 必须回落 OpaquePbr(0)
+    ins.push_back(badTag);
+
+    In waterTag = baseInput();
+    waterTag[24] = 4.0f;  // 合法 tag 原样映射（不是回落）
+    ins.push_back(waterTag);
+
+    In wetNan = wetFull;
+    wetNan[17] = std::numeric_limits<float>::quiet_NaN();  // 非有限 ⟹ 守卫回落中性
+    ins.push_back(wetNan);
+
     In clamps = baseInput();
     clamps[3] = -1.0f;
     clamps[4] = -1.0f;
@@ -709,7 +846,7 @@ TEST_CASE("探针参考实现自检：闭式锚点先钉住 reference()，防止
 {
     // 这是“期望值独立于实现”的元判据：reference 是手写的第二实现，它自己也要有锚。
     const std::vector<LobeCase> cases = makeCases();
-    REQUIRE(cases.size() == 13);
+    REQUIRE(cases.size() == 16);  // 原 13 + badTag / waterTag / wetNan
     const Out& c0 = cases[0].expected;
     CHECK(c0[0] == 0.08f);  // diffuse = albedo（电介质、无透射）
     CHECK(c0[1] == 0.02f);
@@ -724,6 +861,20 @@ TEST_CASE("探针参考实现自检：闭式锚点先钉住 reference()，防止
     CHECK(cMetal[0] == 0.0f);
     CHECK(cMetal[3] == 0.08f);  // spec = albedo
     CHECK(cMetal[6] == 0.04f);
+    // tag 映射：基例 0；越界 7 回落 0；合法 4 原样。三枚一起才区分「映射」与「恒 0」。
+    CHECK(cases[0].expected[20] == 0.0f);
+    const Out& cBadTag = cases[12].expected;
+    CHECK(cBadTag[20] == 0.0f);
+    const Out& cWaterTag = cases[13].expected;
+    CHECK(cWaterTag[20] == 4.0f);
+    // 非有限水膜：守卫后掩膜 = 0，canonical 三个回写字段逐位不变。
+    const Out& cWetNan = cases[14].expected;
+    CHECK(cWetNan[14] == 0.0f);
+    CHECK(cWetNan[15] == cases[0].expected[15]);
+    CHECK(cWetNan[16] == cases[0].expected[16]);
+    CHECK(cWetNan[17] == cases[0].expected[17]);
+    CHECK(cWetNan[18] == cases[0].expected[18]);
+    CHECK(cWetNan[19] == cases[0].expected[19]);
 }
 
 std::vector<float> runCases(const std::vector<LobeCase>& cases)
