@@ -13,7 +13,7 @@
  * registry 的 `RenderExtent`**（与投影/抖动同一个渲染网格口径），由 `renderListSystem` 每帧
  * 填进 `SceneFrameData`；shader 里没有第二份分辨率常量。
  *
- * 基址 = 材质扩展表末端 1265472 按 `kSceneRegionAlign`（256）取整 → **1265664**。
+ * 基址 = 材质扩展表末端 1396576 按 `kSceneRegionAlign`（256）取整 → **1396736**。
  * `scene_data.cppm` 里有一条 `static_assert` 把它与
  * `alignUp(kSceneDataObjectMaterialExtOffset + kSceneDataObjectMaterialExtBytes, kSceneRegionAlign)`
  * 相连，前区任一容量改动都会同时红。
@@ -32,7 +32,7 @@ import scene_forward_types_generated;  // TransmissionParamsBlock（区字节数
 namespace RGL {
 
 /** 透射参数区在 scene data buffer 中的字节偏移（256B 对齐）。 */
-export inline constexpr uint32_t kSceneDataTransmissionOffset = 1265664;
+export inline constexpr uint32_t kSceneDataTransmissionOffset = 1396736;
 /** 区字节数 = 生成 struct 的 sizeof（C++ 侧漂移即编译失败）。 */
 export inline constexpr uint32_t kSceneDataTransmissionBytes = sizeof(TransmissionParamsBlock);
 

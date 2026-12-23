@@ -33,9 +33,11 @@ import scene;
 [[vk::binding(26, 0)]] StructuredBuffer<ObjectDraw> objectDrawTable;
 // 逐对象簇区间表（旧 sceneData 字节 740608..806144，stride 16 × 4096 + 1 哨兵）
 [[vk::binding(33, 0)]] StructuredBuffer<ObjectClusterRange> objectClusterRangeTable;
-// 逐对象材质扩展表（scene data 尾区 @kSceneDataObjectMaterialExtOffset，stride 64 × 4096 + 1 哨兵；
+// 逐对象材质扩展表（scene data 尾区 @kSceneDataObjectMaterialExtOffset，
+// stride = sizeof(ObjectMaterialExt)（W-A3a 起 96）× 4096 + 1 哨兵；
 // 字段语义与零扩展约定 → scene.slang ObjectMaterialExt 注释）。P2a 的消费者 =
 // deferred_geometry（法线 Y 约定）、light.frag / transparent.frag（clearcoat/sheen 着色）。
+// W-A3a 尾追加的 surfaceModel/wet* 本刀零消费者（A3b 起接线）。
 [[vk::binding(54, 0)]] StructuredBuffer<ObjectMaterialExt> objectMaterialExtTable;
 
 // 以下四个读取函数**沿用批 T1 之前的名字与语义**，消费端只需多一句 `import scene_tables;`。

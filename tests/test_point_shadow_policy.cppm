@@ -4,7 +4,7 @@ module;
  *
  * ## 钉什么
  * (a) **布局**：`PointShadowPolicyBlock`（schema 反射生成）192B = 12×vec4，字段偏移
- *     0/16/32/48/64（overrides[8] 在 64）；区基址 1265920 = 透射参数区尾 1265680 按 256
+ *     0/16/32/48/64（overrides[8] 在 64）；区基址 1396992 = 透射参数区尾 1396752 按 256
  *     对齐，且 buffer 总字节数 = 本区尾（scene_data 的派生链）。
  * (b) **旧档全零**：`off`/`rt` 传一份"很吵"的策略（非默认后端/阈值/覆盖）仍得全零块
  *     （flags.x = policyActive = 0）——这是"旧档不读 = 构造性逐位不变"的机器判据，不是
@@ -20,7 +20,7 @@ module;
  *   ② pointShadowPolicyBlockOf 把 backend_near/far 写反 → (c) 的 selection 红；
  *   ③ off/rt 分支删掉（旧档也编码策略）→ (b) 红；
  *   ④ schema 常量值与 shader 锚点漂 → 反射对账面 3（rules_reflection）红，不在本进程；
- *   ⑤ 区基址搬家/容量漂 → (a) 的 1265920/192 与 scene_data 派生断言一起红；
+ *   ⑤ 区基址搬家/容量漂 → (a) 的 1396992/192 与 scene_data 派生断言一起红；
  *   ⑥ 覆盖循环用 `policy.overrides.size()` 不夹容量 → (d) 越界写（UB/崩溃）。
  */
 #include <doctest/doctest.h>
@@ -68,7 +68,7 @@ static_assert(sizeof(PointShadowPolicyBlock) == 12u * sizeof(glm::vec4));
 }  // namespace
 
 TEST_CASE("点光阴影策略区：契约 192B / 尾区基址 / buffer 尾派生") {
-	CHECK(kSceneDataPointShadowPolicyOffset == 1265920u);
+	CHECK(kSceneDataPointShadowPolicyOffset == 1396992u);
 	CHECK(kSceneDataPointShadowPolicyBytes == 192u);
 	CHECK(kSceneDataPointShadowPolicyBytes == sizeof(PointShadowPolicyBlock));
 	CHECK(kSceneDataPointShadowPolicyOffset

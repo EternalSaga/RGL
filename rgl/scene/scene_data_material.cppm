@@ -6,7 +6,7 @@
  * 是自包含的几条事实，不碰 `SceneDataService` 的任何私有成员。拆出去 = 主文件只保留
  * 「基址 = 水面区尾按 256 对齐」这一条派生关系与总字节数，本模块承载本区的全部常量。
  *
- * 基址 = 水面参数区末端 1003872 按 `kSceneRegionAlign`（256）取整 → **1004032**。
+ * 基址 = 水面参数区末端 1003264 按 `kSceneRegionAlign`（256）取整 → **1003264**（已对齐）。
  * `scene_data.cppm` 里有一条 `static_assert` 把它与
  * `alignUp(kSceneDataWaterOffset + kSceneDataWaterBytes, kSceneRegionAlign)` 相连，
  * 前区任一容量改动都会同时红。
@@ -36,15 +36,16 @@ export inline constexpr uint32_t kSceneDataObjectMaterialExtSentinelOffset =
 	kSceneDataObjectMaterialExtOffset
 	+ kSceneDataObjectMaterialExtCapacity * kSceneDataObjectMaterialExtStride;
 
-// stride 是 shader 契约 ObjectMaterialExt 的布局（字段序 0/4/8/12/16/32/36/40/44/48，
-// scalar layout 无 padding）。生成物自带逐字段 offsetof 断言，这里钉的是"区容量口径"。
-static_assert(kSceneDataObjectMaterialExtStride == 64,
-	"ObjectMaterialExt must stay 64B (10 fields, scalar layout: 0/4/8/12/16/32/36/40/44/48)");
+// stride 是 shader 契约 ObjectMaterialExt 的布局（W-A3a 起 96B：旧 10 字段
+// 0/4/8/12/16/32/36/40/44/48 + 光瓣数据面 64/68/72/76/88/92，scalar layout 无 padding）。
+// 生成物自带逐字段 offsetof 断言，这里钉的是"区容量口径"。
+static_assert(kSceneDataObjectMaterialExtStride == 96,
+	"ObjectMaterialExt must stay 96B (16 fields, scalar layout: 0/4/8/12/16/32/36/40/44/48 + 64/68/72/76/88/92)");
 static_assert(kSceneDataObjectMaterialExtCapacity == 4096,
 	"usable capacity must stay 4096 (the sentinel widens the REGION, never the capacity)");
 static_assert(kSceneDataObjectMaterialExtOffset % 256 == 0,
 	"material-ext region base must be 256B aligned (subrange descriptor VUID-12351)");
-static_assert(kSceneDataObjectMaterialExtSentinelOffset == 1265408,
-	"sentinel absolute address drifted (hand-computed: base 1004032 + 4096×64)");
+static_assert(kSceneDataObjectMaterialExtSentinelOffset == 1396480,
+	"sentinel absolute address drifted (hand-computed: base 1003264 + 4096×96)");
 
 }  // namespace RGL

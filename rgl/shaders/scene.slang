@@ -208,10 +208,10 @@ struct ObjectDraw
 // readObjectDraw 已迁 **scene_tables.slang**（批 T1，StructuredBuffer<ObjectDraw> @binding 25）。
 
 // 室内场景 P2a：per-object **材质扩展表**条目（scene data 尾区 @kSceneDataObjectMaterialExtOffset，
-// stride 64，容量 4096 + 1 毒化哨兵，按 objectIndex 索引；读取面 = scene_tables.slang binding 54）。
+// stride 96，容量 4096 + 1 毒化哨兵，按 objectIndex 索引；读取面 = scene_tables.slang binding 54）。
 // 布局唯一真相源 = 本声明（scene_forward_schema 登记 → C API 反射生成同名 C++ struct +
 // 逐字段 offsetof static_assert）。字段按使用方分组（transmission/ior/volume、clearcoat、sheen、
-// 法线约定），**零/中性值 = 无扩展 = 老场景路径**：
+// 法线约定、W-A3a 光瓣数据），**零/中性值 = 无扩展 = 老场景路径**：
 //   · transmission / ior / thickness / attenuationDistance / attenuationColor —— 透射+体积
 //     （KHR_materials_transmission / ior / volume；消费者归 P2b 的透射特性，本批只落表）；
 //   · clearcoat / clearcoatRoughness —— KHR_materials_clearcoat；
@@ -219,6 +219,8 @@ struct ObjectDraw
 //   · normalYSign —— 法线贴图 Y 约定（+1 = 标准 glTF/OpenGL +Y，缺省；−1 = 旧 DirectX 兼容，
 //     sidecar `asset.normal_convention = "dx"` 显式登记）。CPU 对所有对象都填 ±1；表项全零
 //     （空表 / 越界邻区）时读 0，`tangentNormalYSign()` 把 0 归为标准 +1。
+//   · surfaceModel / wetAmount / wetThickness / wetAbsorption / wetIor / wetRoughness ——
+//     W-A3a 的 MaterialLobes GPU 数据面（尾追加 32B，旧 10 字段与偏移 0..63 逐位不动）。
 struct ObjectMaterialExt
 {
     float transmission;         // @0
@@ -231,6 +233,21 @@ struct ObjectMaterialExt
     float sheenRoughness;       // @40
     float normalYSign;          // @44
     float4 sheenColor;          // @48
+    // ── W-A3a：MaterialLobes 数据面（尾追加）──
+    // CPU 已解析好的 SurfaceModel 数值 tag（锚点 = material_lobes.slang 的 kSurfaceModel*，0..4），
+    // 由 resolveSurfaceModel 唯一解析：显式声明 > unlit > transmission>0 > vegetation > opaque；
+    // water_body 只能显式声明，Light 类别落 opaque。CPU 恒填 0..4，shader 只读 tag、不再判来源。
+    // 🔴 用 uint 而不是 enum：本 struct 经 scene_forward 反射生成 C++ 同名类型，enum 字段会与
+    // MaterialClass 的 enum 生成路径撞（同一契约里两种 enum 语义），而这里要的只是数值。
+    uint surfaceModel;          // @64
+    // 可选水膜 overlay 的原始参数（WetFilmParams 逐字段展开；无 wet_film = 全零）。
+    // 🔴 零值是中性：wetAmount = 0 ⟹ applyWetFilmToCanonical 在任何算术之前早退（零位恒等），
+    // 所以 wetIor / wetRoughness = 0 虽不在各自值域内也无害；消费者必须先看 wetAmount。
+    float wetAmount;            // @68
+    float wetThickness;         // @72
+    float3 wetAbsorption;       // @76
+    float wetIor;               // @88
+    float wetRoughness;         // @92
 };
 
 /** 材质扩展条目的具名谓词（语义只拼写一次；open interval 魔数不进消费者）。 */

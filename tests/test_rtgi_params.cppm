@@ -205,12 +205,12 @@ TEST_CASE("RTGI 参数区：Contract 布局 / 区宽 / 尾区相邻关系（变�
 	// B1a 起 RTGI 区之后追加两张表：ObjectSkin @806656（65552B）+ 调色板 @872448（131136B）。
 	CHECK(kSceneDataObjectSkinOffset == 805888u);
 	CHECK(kSceneDataJointPaletteOffset == 871680u);
-	// P2a：水面区（P1-E2 起 256B，基址不变）之后追加材质扩展表（4097×64B）⟹ buffer 尾随之后移。
+	// P2a：水面区（P1-E2 起 256B，基址不变）之后追加材质扩展表（4097×96B，W-A3a 起）⟹ buffer 尾随之后移。
 	CHECK(kSceneDataWaterOffset == 1003008u);
 	CHECK(kSceneDataObjectMaterialExtOffset == 1003264u);
-	CHECK(kSceneDataPointShadowPolicyOffset == 1265920u);
-	CHECK(kSceneDataPointShadowFaceOffset == 1266176u);
-	CHECK(kSceneDataBytes == 1270528u);
+	CHECK(kSceneDataPointShadowPolicyOffset == 1396992u);
+	CHECK(kSceneDataPointShadowFaceOffset == 1397248u);
+	CHECK(kSceneDataBytes == 1401600u);
 }
 
 TEST_CASE("fillRtgiParams：绝对 AABB − 渲染原点 → 相对 origin（double 域做差）") {

@@ -52,8 +52,14 @@ namespace RGL {
         float sheenRoughness;
         float normalYSign;
         glm::vec4 sheenColor;
+        uint32_t surfaceModel;
+        float wetAmount;
+        float wetThickness;
+        glm::vec3 wetAbsorption;
+        float wetIor;
+        float wetRoughness;
     };
-    static_assert(sizeof(ObjectMaterialExt) == 64, "Size of C++ struct ObjectMaterialExt does not match shader reflection!");
+    static_assert(sizeof(ObjectMaterialExt) == 96, "Size of C++ struct ObjectMaterialExt does not match shader reflection!");
     static_assert(offsetof(ObjectMaterialExt, ior) == 4, "Field ObjectMaterialExt.ior offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(ObjectMaterialExt, thickness) == 8, "Field ObjectMaterialExt.thickness offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(ObjectMaterialExt, attenuationDistance) == 12, "Field ObjectMaterialExt.attenuationDistance offset does not match shader reflection (scalar layout drift!)");
@@ -63,6 +69,12 @@ namespace RGL {
     static_assert(offsetof(ObjectMaterialExt, sheenRoughness) == 40, "Field ObjectMaterialExt.sheenRoughness offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(ObjectMaterialExt, normalYSign) == 44, "Field ObjectMaterialExt.normalYSign offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(ObjectMaterialExt, sheenColor) == 48, "Field ObjectMaterialExt.sheenColor offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectMaterialExt, surfaceModel) == 64, "Field ObjectMaterialExt.surfaceModel offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectMaterialExt, wetAmount) == 68, "Field ObjectMaterialExt.wetAmount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectMaterialExt, wetThickness) == 72, "Field ObjectMaterialExt.wetThickness offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectMaterialExt, wetAbsorption) == 76, "Field ObjectMaterialExt.wetAbsorption offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectMaterialExt, wetIor) == 88, "Field ObjectMaterialExt.wetIor offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectMaterialExt, wetRoughness) == 92, "Field ObjectMaterialExt.wetRoughness offset does not match shader reflection (scalar layout drift!)");
 
     export struct TransmissionParamsBlock {
         glm::vec4 viewport;

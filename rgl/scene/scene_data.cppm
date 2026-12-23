@@ -819,25 +819,27 @@ static_assert(kSceneDataPointShadowFaceOffset
 	"point shadow face region base must stay the policy tail aligned to 256");
 
 /** scene data buffer 总字节数 = **尾区（点光 EVSSM face 数据区）末端**
- *  （= 1266176 + 4352 = 1270528B，编译期派生）。批 L 起各区基址按 256 取整、区间存在
+ *  （= 1397248 + 4352 = 1401600B，编译期派生）。批 L 起各区基址按 256 取整、区间存在
  *  对齐间隙 ⟹ 旧的「各区字节数求和」公式失真（求和会漏掉间隙），改为直接取尾区末端——
  *  它同时就是「最后一个区无重叠无空洞且贴 buffer 尾」的构造性定义。SceneDataService::ensure
  *  的分配尺寸与 drawFrame 每帧 staging 拷贝区尺寸均为本值（vkrenderer.cppm ⑥.5）。
  *  ⚠ 2026-11-22 B1a 从 806544 长到 1003584（+197040）：RTGI 区之后追加 ObjectSkin 表
  *  (4097×16=65552B，基址 806656) 与关节调色板区 (2049×64=131136B，基址 872448)。
- *  ⚠ 2026-12-09 水面 v0 追加 96B（基址 1003776，关节调色板尾 1003584 按 256 对齐）；
+ *  ⚠ 2026-12-09 水面 v0 追加 96B（基址 1003008，关节调色板尾 1003584 按 256 对齐）；
  *    P1-E2 扩到 256B（水体掩码），仍落在同一个 256B 对齐间隙里 ⟹ 后续基址不变。
- *  ⚠ 2026-12-17 P2a 追加材质扩展表 262208B（基址 1004032，水面尾 1003872 按 256 对齐）。
- *  ⚠ 2026-12-17 P2b 追加透射参数区 16B（基址 1265664，材质扩展表尾 1265472 按 256 对齐）。
- *  ⚠ 2026-12-21 I2 Phase 1b 追加点光阴影策略区 192B（基址 1265920，透射参数区尾 1265680
+ *  ⚠ 2026-12-17 P2a 追加材质扩展表（基址 1003264，水面尾 1003264 按 256 对齐）。
+ *  ⚠ 2026-12-17 P2b 追加透射参数区 16B（基址 1396736，材质扩展表尾 1396576 按 256 对齐）。
+ *  ⚠ 2026-12-21 I2 Phase 1b 追加点光阴影策略区 192B（基址 1396992，透射参数区尾 1396752
  *    按 256 对齐）。
- *  ⚠ 2026-12-21 I2 Phase 3a 追加点光 EVSSM face 数据区 4352B（基址 1266176，策略区尾
- *    1266112 按 256 对齐）。
+ *  ⚠ 2026-12-21 I2 Phase 3a 追加点光 EVSSM face 数据区 4352B（基址 1397248，策略区尾
+ *    1397184 按 256 对齐）。
+ *  ⚠ 2026-12-24 W-A3a ObjectMaterialExt 64→96B（尾追加光瓣数据面）：区 262208→393312B，
+ *    其后的透射/策略/face 区与 buffer 尾整体后移（旧值各 +131104）。
  *  分配与每帧 staging 拷贝都**取自本常量**，仓库里没有第二处硬编码（这正是它当初改成
  *  派生式的理由）。 */
 export inline constexpr vk::DeviceSize kSceneDataBytes =
 	kSceneDataPointShadowFaceOffset + kSceneDataPointShadowFaceBytes;
-static_assert(kSceneDataBytes == 1270528, "kSceneDataBytes drifted from the documented 1270528");
+static_assert(kSceneDataBytes == 1401600, "kSceneDataBytes drifted from the documented 1401600");
 
 /** 批 L 布局红线（§9.7）：**所有区基址 256B 对齐**——子范围描述符（§9.2）的唯一前置。
  *  新增区时把基址加进本组（漏加 = 本 assert 红，而不是运行期 VUID 炸）。 */
@@ -921,7 +923,7 @@ static_assert(kSceneDataObjectMatrixSentinelOffset == 262400
 		&& kSceneDataClusterRangeSentinelOffset == 805376
 		&& kSceneDataObjectSkinSentinelOffset == 871424
 		&& kSceneDataJointPaletteSentinelOffset == 1002752
-		&& kSceneDataObjectMaterialExtSentinelOffset == 1265408,
+		&& kSceneDataObjectMaterialExtSentinelOffset == 1396480,
 	"sentinel absolute address drifted (region width or some upstream region changed size)");
 
 /**

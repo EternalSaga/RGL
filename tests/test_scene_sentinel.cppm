@@ -27,7 +27,7 @@ module;
  *
  * 写侧 = `scene_data_writes.cppm`（P2a 自 scene_data 拆出）的 `writeSceneSentinels` 与各表写端，
  * 常量来自 `scene_data` / `scene_data_material`；读回侧 = 本文件**手抄的绝对字面量**
- * （262400 / 525568 / 738816 / 806144 / 872192 / 1003520 / 1266176）+ 手抄的邻居区基址。
+ * （262400 / 524800 / 738048 / 805376 / 871424 / 1002752 / 1396480）+ 手抄的邻居区基址。
  * 手抄值与 C++ 常量各写一份、互为对账（先例 = test_ssr_params / test_meshlet_ranges 的"两源"）。
  *
  * ## 变异红线声明（哪个变异让我红）
@@ -72,18 +72,19 @@ import scene_forward_types_generated;  // ObjectClusterRange（writeClusterRange
 namespace RGL {
 namespace {
 
-/** 手抄的六个哨兵绝对字节地址（第二源；出处 = scene_data.cppm 各区派生式，此处独立写死）。
- *  期望值来源是**手算**：矩阵表 256 + 4096×64 / MVP 263424 + 4096×64 /
- *  材质表 525824 + 4096×52 / 簇区间表 740608 + 4096×16（材质类别收敛刀 A 把 draw stride 48→52）/
- *  ObjectSkin 表 806656 + 4096×16 / 关节调色板 872448 + 2048×64（B1a 两枚新尾区）。 */
+/** 手抄的七个哨兵绝对字节地址（第二源；出处 = scene_data.cppm 各区派生式，此处独立写死）。
+ *  期望值来源是**手算**：矩阵表 256 + 4096×64 / MVP 262656 + 4096×64 /
+ *  材质表 525056 + 4096×52 / 簇区间表 739840 + 4096×16 /
+ *  ObjectSkin 表 805888 + 4096×16 / 关节调色板 871680 + 2048×64（B1a 两枚新尾区）/
+ *  材质扩展表 1003264 + 4096×96（W-A3a 起 stride 96）。 */
 constexpr uint32_t kSentinelMatrix = 262400;
 constexpr uint32_t kSentinelMvp = 524800;
 constexpr uint32_t kSentinelDraw = 738048;
 constexpr uint32_t kSentinelCluster = 805376;
 constexpr uint32_t kSentinelSkin = 871424;
 constexpr uint32_t kSentinelPalette = 1002752;
-// P2a：材质扩展表 1004032 + 4096×64 = 1266176（水面尾 1003872 按 256 取整）。
-constexpr uint32_t kSentinelMaterialExt = 1265408;
+// P2a：材质扩展表 1003264 + 4096×96 = 1396480（W-A3a 尾追加 32B 后；水面尾 1003264 按 256 取整）。
+constexpr uint32_t kSentinelMaterialExt = 1396480;
 
 /** 手抄的各表基址、stride、容量（同上，独立写死，不复用被测常量做期望值）。 */
 constexpr uint32_t kBaseMatrix = 256;
@@ -98,7 +99,7 @@ constexpr uint32_t kStrideDraw = 52;
 constexpr uint32_t kStrideCluster = 16;
 constexpr uint32_t kStrideSkin = 16;
 constexpr uint32_t kStridePalette = 64;
-constexpr uint32_t kStrideMaterialExt = 64;
+constexpr uint32_t kStrideMaterialExt = 96;
 constexpr uint32_t kCapacity = 4096;
 constexpr uint32_t kCapacityPalette = 2048;
 

@@ -751,7 +751,7 @@ set(RGL_SCENE_MODULE_SOURCES
     # ── 场景数据 / 渲染图 / 环境 / 纹理 / 模型 / draw list ──
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_water.cppm"  # 水面 v0 参数区布局常量（基址/字节数/契约 sizeof）。为什么独立：scene_data.cppm 加水面区后顶破 500 代码行护栏；这三条事实自包含、不碰 SceneDataService 私有成员，拆出去后主文件只留「基址 = 关节调色板尾按 256 对齐」的连接断言
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_material.cppm"  # P2a：per-object 材质扩展表（ObjectMaterialExt）布局常量（基址 1004032 / 容量 4096+1 哨兵 / stride 64 / 区字节数 / 哨兵偏移）。为什么独立：与 water 同一条先例与同一种拆法——scene_data.cppm 实测恰 500 代码行护栏，本区事实自包含；主文件只留「基址 = 水面区尾按 256 对齐」的派生断言与总字节数
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_material.cppm"  # P2a：per-object 材质扩展表（ObjectMaterialExt）布局常量（基址 1003264 / 容量 4096+1 哨兵 / stride = sizeof(ObjectMaterialExt)（W-A3a 起 96）/ 区字节数 / 哨兵偏移）。为什么独立：与 water 同一条先例与同一种拆法——scene_data.cppm 实测恰 500 代码行护栏，本区事实自包含；主文件只留「基址 = 水面区尾按 256 对齐」的派生断言与总字节数
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_transmission.cppm"  # P2b：透射参数区（TransmissionParamsBlock::viewport，stride 16）布局常量（基址 = 材质扩展表尾按 256 对齐 / 字节数 / 契约 sizeof）。与 water/material 同一种拆法：本区事实自包含，主文件只留派生断言与总字节数
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_point_shadow.cppm"  # I2 Phase 1b：点光阴影策略区（PointShadowPolicyBlock，binding 73）布局常量（基址 = 透射参数区尾按 256 对齐 / 字节数 / 契约 sizeof）。与 transmission 同一种拆法：本区事实自包含、不碰 SceneDataService 私有成员；主文件只留派生断言与总字节数（scene_data.cppm 实测 469/500 代码行，加本区常量会贴线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_writes.cppm"  # P2a：scene data staging 的写端接缝（writeSceneSentinels / 簇区间表 / 通用表写端 / 蒙皮表 / 关节调色板 / 材质扩展表）。拆的判据 = 职责边界：主模块答「布局是什么 + 载体怎么建」，本模块答「每帧怎么把字节写进 staging」；失效形态不同轴（写端错 = 越界踩哨兵 / 门关残值 / 静默截断，无 VVL，正是 tests/test_scene_sentinel、test_meshlet_ranges 直接打的那批函数）。触发点 = P2a 要给主文件加材质扩展表而它恰 500 行；纯搬移（函数体与断言逐字未改）

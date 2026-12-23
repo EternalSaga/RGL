@@ -34,13 +34,14 @@ return {
             },
         },
         -- 室内场景 P2a：per-object 材质扩展表条目（scene.slang ObjectMaterialExt，表基址 =
-        -- scene_data_material.cppm kSceneDataObjectMaterialExtOffset，stride 64 × (4096 + 1 哨兵)，
+        -- scene_data_material.cppm kSceneDataObjectMaterialExtOffset，stride 96 × (4096 + 1 哨兵)，
         -- 读取面 = scene_tables.slang binding 54）。字段按使用方分组（transmission/ior/volume、
-        -- clearcoat、sheen、法线约定），零/中性值 = 无扩展。字段序 = 内存序（scalar layout 下
-        -- 0/4/8/12/16/32/36/40/44/48 无 padding）。
+        -- clearcoat、sheen、法线约定、W-A3a 光瓣数据），零/中性值 = 无扩展。字段序 = 内存序
+        -- （scalar layout 下 0/4/8/12/16/32/36/40/44/48/64/68/72/76/88/92 无 padding）。
+        -- W-A3a 尾追加 32B：旧 10 字段的偏移 0..63 一个不动，stride 64→96。
         {
             name = "ObjectMaterialExt",
-            stride = 64,
+            stride = 96,
             attributes = {
                 { name = "transmission",        type = "float", offset = 0 },
                 { name = "ior",                 type = "float", offset = 4 },
@@ -52,6 +53,14 @@ return {
                 { name = "sheenRoughness",      type = "float", offset = 40 },
                 { name = "normalYSign",         type = "float", offset = 44 },
                 { name = "sheenColor",          type = "vec4",  offset = 48 },
+                -- W-A3a：MaterialLobes GPU 数据面（surfaceModel = CPU 解析好的 0..4 tag；
+                -- wet* = WetFilmParams 展开，无 wet_film = 全零）。语义 → scene.slang 注释。
+                { name = "surfaceModel",       type = "uint",   offset = 64 },
+                { name = "wetAmount",          type = "float", offset = 68 },
+                { name = "wetThickness",       type = "float", offset = 72 },
+                { name = "wetAbsorption",      type = "vec3",  offset = 76 },
+                { name = "wetIor",             type = "float", offset = 88 },
+                { name = "wetRoughness",       type = "float", offset = 92 },
             },
         },
         -- 室内场景 P2b：透射参数区（scene.slang TransmissionParamsBlock，binding 56，区基址 =

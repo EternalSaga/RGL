@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2 已完成（MaterialLobes 契约/派生 + 资产 sidecar 显式声明）；下一步 W-A3（材质正确性优先；原为「计划，未实施」，同日从 `docs/ssgi_gtao_plan.md` 的 SSGI 前置中单拎）。
+> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面）；下一步 W-A3b（材质正确性优先的核心消费者接线；原为「计划，未实施」，同日从 `docs/ssgi_gtao_plan.md` 的 SSGI 前置中单拎）。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -248,7 +248,7 @@ V22 冷/热载入与换场景缓存命中、键变化/损坏可观测；V9 天�
 
 1. **W-B1**：`TemporalReprojection` 纯数学 helper + 四消费者迁移（阶段 A 零漂移）；共享测试向量 + 现有锚零漂移证据。**已完成（2026-12-23）**：`temporal_reprojection.slang` + TAA/ReSTIR GI/DI temporal & final/降噪尾/velocity 迁移；CPU 源树契约 + GPU 探针 870/870；基线/截图 sha256 逐位不变；16 条已知红不扩。
 2. **W-A1/A2**：`MaterialLobes` 契约/派生/资产显式声明；纯函数与资产解析单测；不接线或先只接一个消费者保锚。**W-A1 已完成（2026-12-24）**：`material_lobes.slang` 五模型 + `CanonicalMaterial`/`WetFilmParams`/`MaterialLobes` + 单点派生 + IOR→F0 单源；`rgl/base/material_lobes.cppm` 纯镜像；CPU 11 例 + GPU 逐位探针 1046/1046，变异 3 条红；基线截图 sha256 不变；16 条已知红不扩。**W-A2 已完成（2026-12-24）**：sidecar `materials[].surface_model`（五 canonical 名精确串）与 `wet_film`（五字段全必填嵌套表）严格解析 + 值轨迹；`AssetProfile::Material`/`GltfPrimitive`/`MaterialAsset` 尾追加字段并投影/去重/金丝雀；CPU +8 例、2 条变异红；无 GPU 布局/消费变化，16 条已知红不扩。
-3. **W-A3**：消费者接线（light/transparent/pbr/rtgi_units/SSR/rtgi_hit_lighting 等）+ GPU 数据面 + V10–V14 分区判据。**材质正确性优先（用户 2026-12-24 覆盖原阶段 A 零漂移口径）**：允许并预期画面漂移，按消费者/数据面分刀 A/B 记录旧/新锚与归因并重锚；不为了让旧画面不动而保留 `lerp`/旧结合序/特例。拆分建议 → §9.2。
+3. **W-A3**：消费者接线（light/transparent/pbr/rtgi_units/SSR/rtgi_hit_lighting 等）+ GPU 数据面 + V10–V14 分区判据。**材质正确性优先（用户 2026-12-24 覆盖原阶段 A 零漂移口径）**：允许并预期画面漂移，按消费者/数据面分刀 A/B 记录旧/新锚与归因并重锚；不为了让旧画面不动而保留 `lerp`/旧结合序/特例。拆分建议 → §9.2。**W-A3a 已完成（2026-12-24）**：`ObjectMaterialExt` 尾追加 32B（64→96B：`surfaceModel` tag + wet 五参数），`fillObjectMaterialExt` 跑 `resolveSurfaceModel` 并直传 wet（缺省全零 = `amount=0` no-op）；schema/反射生成/场景数据区偏移与哨兵测试同步（`kSceneDataBytes` 1270528→1401600）；GPU 消费者尚未接线，两张基线截图仍逐位不变，16 条已知红不扩。下一步 W-A3b。
 4. **W-C1/C2**：`SceneRadianceField` 契约 + 探针烘焙升级（去未遮挡天空）+ 镜面 probes；室内外机位与预算读数。
 5. **W-C4/C3**：持久缓存（键/原子写/命中/失效/计数）+ 统一消费者接线（IBL/SSR/水面/次级命中/未来 SSGI fallback）。
 6. **W-B2**：reset/generation 单源 + `deriveVelocityField` 多消费者（单独重锚；可放 C 之后或与 D 并行）。
@@ -321,9 +321,15 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
 
 ### 9.2 待实施轨道的已识别冲突 / 高风险管理
 - **W-A3 拆分建议（材质正确性优先，按数据面/消费者分刀便于归因）**：
-  - A3a 数据面：显式 `SurfaceModel` / `WetFilmParams` 进 GPU（推荐尾追加 `ObjectMaterialExt` 64→96B 或独立表；CPU
-    `fillObjectMaterialExt` 跑一次 `resolveSurfaceModel` 落 tag，shader 只读 tag）；布局常量/生成物/sentinel 单测同步，
-    不与公式改动混刀。
+  - A3a **已完成（2026-12-24）**：数据面 `ObjectMaterialExt` 尾追加 32B（64→96B：`uint surfaceModel` @64、
+    `wetAmount/@68`、`wetThickness/@72`、`wetAbsorption(vec3)/@76`、`wetIor/@88`、`wetRoughness/@92`）；
+    CPU `fillObjectMaterialExt` 唯一解析 `resolveSurfaceModel` 落 tag + 直传 wet（缺省全零，`wetAmount=0`
+    使派生无算术前早退）；`scene.slang`/`scene_forward_schema.lua`/生成物/场景数据区与哨兵断言同步
+    （材质表 262208→393312B，其后的透射/点光策略/face 区与 `kSceneDataBytes` 1401600 整体后移 +131104B）。
+    成本风险 = staging 拷贝多 ~128KB、材质表 span ×1.5（未做性能读数）；旧 10 字段偏移不动，无消费者读新字段，
+    `baseline-ext/int` sha256 仍为 `6ff57d6e…`/`19ac7bb4…`；`test_object_material_ext` 新增五模型/回落/湿膜/
+    覆写用例，2 条变异红；16 红不扩。风险 = `wetIor/wetRoughness` 缺席为 0 不在值域内，A3b 必须先看 `wetAmount`；
+    shader 读 tag 要用 `material_lobes.slang` 的 `kSurfaceModel*` 锚点，不硬抄数字。
   - A3b 核心光瓣消费者：`pbr.slang`（shadeLight/shadeAmbient/Veg/Ext）+ `transparent.frag` + `rtgi_units` 用 `MaterialLobes`；
     保留 `forcesDielectric` 后传 metallic、Vegetation 环境镜面归零由消费者显式模型判断；允许画面漂移并单独记录旧/新锚。
   - A3c `wet_film` 唯一施加点（`deferred_geometry`）与 `WetTuning` 并存顺序；shader 侧加 finite 守卫（NaN/越界 tag 回退），

@@ -65,7 +65,7 @@ export inline void writeSceneSentinels(std::span<std::byte> staging) {
 	// 带进 device buffer、writeSceneStaging 永不覆盖"生命周期。
 	fill(kSceneDataObjectSkinSentinelOffset, kSceneDataObjectSkinStride);
 	fill(kSceneDataJointPaletteSentinelOffset, kSceneDataJointPaletteStride);
-	// P2a：材质扩展表（per-object，stride 64）。
+	// P2a：材质扩展表（per-object，stride = sizeof(ObjectMaterialExt)，W-A3a 起 96B）。
 	fill(kSceneDataObjectMaterialExtSentinelOffset, kSceneDataObjectMaterialExtStride);
 }
 

@@ -17,8 +17,8 @@
  * （面 view-proj、灯参数、图集布局、tile 映射）。生产端 =
  * `render_list_point_shadow::selectPointEvssmLights`；旧档与 `rt_ssp` 写零块（映射全 −1）。
  *
- * 区基址 = 透射参数区末端 1265680 按 `kSceneRegionAlign`（256）取整 → **1265920**
- * （策略区），face 区 = 策略区尾 1266112 取整 → **1266176**。
+ * 区基址 = 透射参数区末端 1396752 按 `kSceneRegionAlign`（256）取整 → **1396992**
+ * （策略区），face 区 = 策略区尾 1397184 取整 → **1397248**。
  * `scene_data.cppm` 里两条 `static_assert` 把它们与前区相连，并派生 `kSceneDataBytes`。
  */
 export module scene_data_point_shadow;
@@ -29,7 +29,7 @@ import scene_forward_types_generated;  // PointShadowPolicyBlock（区字节数�
 namespace RGL {
 
 /** 点光阴影策略区在 scene data buffer 中的字节偏移（256B 对齐）。 */
-export inline constexpr uint32_t kSceneDataPointShadowPolicyOffset = 1265920;
+export inline constexpr uint32_t kSceneDataPointShadowPolicyOffset = 1396992;
 /** 区字节数 = 生成 struct 的 sizeof（C++ 侧漂移即编译失败）。 */
 export inline constexpr uint32_t kSceneDataPointShadowPolicyBytes = sizeof(PointShadowPolicyBlock);
 
@@ -39,10 +39,10 @@ static_assert(kSceneDataPointShadowPolicyOffset % 256 == 0,
 	"point shadow policy region base must be 256B aligned (subrange descriptor VUID-12350)");
 
 /**
- * 点光 EVSSM face 数据区（I2 Phase 3a）的基址 = 策略区尾 1266112 按 256 取整 → **1266176**。
+ * 点光 EVSSM face 数据区（I2 Phase 3a）的基址 = 策略区尾 1397184 按 256 取整 → **1397248**。
  * `scene_data.cppm` 里有一条 static_assert 把它与策略区尾的 alignUp 相连。
  */
-export inline constexpr uint32_t kSceneDataPointShadowFaceOffset = 1266176;
+export inline constexpr uint32_t kSceneDataPointShadowFaceOffset = 1397248;
 /** 区字节数 = `PointShadowFaceBlock` 的 sizeof（4352B = 3072 + 768 + 4×128）。 */
 export inline constexpr uint32_t kSceneDataPointShadowFaceBytes = sizeof(PointShadowFaceBlock);
 
