@@ -541,6 +541,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/compute_access_log.cppm"  # B2-2：compute 访问日志 + hazard 派生（纯值 + 一次查表，零设备 ⟹ rlbase；裁决在 rlgfx 的 offgraph_sync）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/shutdown_ledger.cppm"  # 债-140③：诊断账注册表（纯逻辑零设备 ⟹ rlbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/pass_vocabulary.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/history_events.cppm"  # 渲染共享底座 B2：时域历史的**事件词表 + 失效策略 + generation 世代快照**（纯值零设备 ⟹ rlbase）。拆的判据 = 职责边界：这里是「哪些事件算历史失效」的唯一策略点与世代精确比较，事件的**探测**（相机连续性阈值）仍住 taa_jitter 的 cameraJumps 唯一实现；scene_context（TaaState）与 rtgi 消费者都 import 本模块而不是各自手抄一份判据
     "${CMAKE_CURRENT_SOURCE_DIR}/base/taa_jitter.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/velocity_field.cppm"   # 批 14.4：逐像素速度场纯函数层（rlbase，FSR 硬前置）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/coordinate_rebase.cppm"  # 债-85 批 1 护栏：原点 rebase 距离余量 / snap 粒度纯函数（零运行期消费者是故意的，判据 → docs/相对坐标地基_plan.md §3）

@@ -57,6 +57,7 @@ import vk_resources;
 import render_target_cache;
 import render_graph;
 import scene_data;
+import history_events;  // B2：HistoryGenerationEpoch（历史 RT 世代的精确快照）
 import compute_registry;
 import rtgi_restir_offsets;  // RestirNeighborOffsetTable（spatial 的邻居表持有者）
 
@@ -149,13 +150,18 @@ private:
 	Resources& resources;
 	/** RT 缓存（逐帧读 `rtgi_di_out_hist` generation 判历史换代）。 */
 	RenderTargetCache& rtCache;
+	/**
+	 * scene data 服务（`record` 每帧读 CPU 侧 `historyEvents()`：首帧 / resize / 相机跳切
+	 * 与 TAA、去噪尾、FSR 同一份来源，B2 / V24）。只绑引用，不发 Vulkan 调用。
+	 */
+	SceneDataService& sceneData;
 	vk::Extent2D fullExtent{};
 	/** `rtgi_di_final.comp` 的 shader object（门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
 	/** 自持帧号（首帧历史无效；与 temporal 同一套 generation 判据）。 */
 	uint32_t frameIndex = 0;
-	/** `rtgi_di_out_hist` 上一帧的 RT generation（换代 ⟹ 历史无效）。 */
-	uint64_t outHistGeneration = 0;
+	/** `rtgi_di_out_hist` 上一帧的 RT generation 快照（换代 ⟹ 历史无效；精确比较）。 */
+	HistoryGenerationEpoch<1> outHistEpoch{};
 	/** 上一帧灯内容 hash（灯集合变 ⟹ 历史无效）。 */
 	uint32_t lastDiLightHash = 0;
 };
@@ -213,10 +219,16 @@ private:
 	Resources& resources;
 	/** RT 缓存（逐帧读四张历史图的 generation 判换代；同 rtgi_restir 的 temporal）。 */
 	RenderTargetCache& rtCache;
+	/**
+	 * scene data 服务（`record` 每帧读 CPU 侧 `historyEvents()`：首帧 / resize / 相机跳切
+	 * 与 TAA、去噪尾、FSR 同一份来源，B2 / V24）。只绑引用，不发 Vulkan 调用。
+	 */
+	SceneDataService& sceneData;
 	/** 全分辨率尺寸（dispatch 覆盖的像素数 / push 越界守卫）。 */
 	vk::Extent2D fullExtent{};
-	/** 上一帧四张历史图的 generation（两张 reservoir + 两张表面历史；任一代变 = 换代）。 */
-	std::array<uint64_t, 4> histGenerations{};
+	/** 上一帧四张历史图的 generation 快照（两张 reservoir + 两张表面历史；任一代变 = 换代；
+	 *  精确逐元素比较，实现 = `history_events.cppm::historyGenerationAdvanced`）。 */
+	HistoryGenerationEpoch<4> histEpoch{};
 	/** 自持帧号（随机数哈希的时间输入；与 initial 的乘数分开）。 */
 	uint32_t frameIndex = 0;
 	/** 上一帧的 DI 灯身份 hash（0 = 还没有上一帧；变化 ⟹ 本帧 historyValid = 0）。 */

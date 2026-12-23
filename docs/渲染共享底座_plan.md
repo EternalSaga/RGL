@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射 Neumann 修正烘焙）；下一步 W-C4（持久缓存）与 W-C3（统一消费者接线），C2c 镜面 probes 另行拆分；材质余项 A3c 待补。
+> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；下一步 W-D（EVSSM/hybrid 图内化，SSGI 前必须完成）；C3/C4/C2c 与材质 A3c 余项按余力推进。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -250,8 +250,8 @@ V22 冷/热载入与换场景缓存命中、键变化/损坏可观测；V9 天�
 2. **W-A1/A2**：`MaterialLobes` 契约/派生/资产显式声明；纯函数与资产解析单测；不接线或先只接一个消费者保锚。**W-A1 已完成（2026-12-24）**：`material_lobes.slang` 五模型 + `CanonicalMaterial`/`WetFilmParams`/`MaterialLobes` + 单点派生 + IOR→F0 单源；`rgl/base/material_lobes.cppm` 纯镜像；CPU 11 例 + GPU 逐位探针 1046/1046，变异 3 条红；基线截图 sha256 不变；16 条已知红不扩。**W-A2 已完成（2026-12-24）**：sidecar `materials[].surface_model`（五 canonical 名精确串）与 `wet_film`（五字段全必填嵌套表）严格解析 + 值轨迹；`AssetProfile::Material`/`GltfPrimitive`/`MaterialAsset` 尾追加字段并投影/去重/金丝雀；CPU +8 例、2 条变异红；无 GPU 布局/消费变化，16 条已知红不扩。
 3. **W-A3**：消费者接线（light/transparent/pbr/rtgi_units/SSR/rtgi_hit_lighting 等）+ GPU 数据面 + V10–V14 分区判据。**材质正确性优先（用户 2026-12-24 覆盖原阶段 A 零漂移口径）**：允许并预期画面漂移，按消费者/数据面分刀 A/B 记录旧/新锚与归因并重锚；不为了让旧画面不动而保留 `lerp`/旧结合序/特例。拆分建议 → §9.2。**W-A3a 已完成（2026-12-24）**：`ObjectMaterialExt` 尾追加 32B（64→96B：`surfaceModel` tag + wet 五参数），`fillObjectMaterialExt` 跑 `resolveSurfaceModel` 并直传 wet（缺省全零 = `amount=0` no-op）；schema/反射生成/场景数据区偏移与哨兵测试同步（`kSceneDataBytes` 1270528→1401600）；GPU 消费者尚未接线，两张基线截图仍逐位不变，16 条已知红不扩。**W-A3b 已完成（2026-12-24）**：`pbr.slang` 着色核全改吃 `MaterialLobes`（canonicalFromExt/deriveObjectLobes 单入口；删 f0Override/inline F0/旧 diffuse；植被环境镜面按显式模型归零），`light/transparent/ssr/rtgi_units/rtgi/deferred_geometry/water` 接线，水膜唯一施加点在 G-buffer（`wetAmount>0`，有限性守卫），透明/水面不吃水膜，`point_shadow` 不动；GPU 探针 16 cases/1350 assertions、`smoke --sync` hazard 0、基线 sha256 当前仍逐位不变（bistro 无显式模型/湿膜，差异被 8-bit 输出吸收）；16 条已知红不扩。余项 A3c：ReSTIR/DI/`rtgi_hit_lighting` 数据缺口 + V10–V14 专项判据。
 4. **W-C1/C2**：`SceneRadianceField` 契约 + 探针烘焙升级（去未遮挡天空）+ 镜面 probes；室内外机位与预算读数。**W-C1 已完成（2026-12-24）**：`scene_radiance_field.slang`（零 binding/零 import）定义 64B Header、32B `SceneSpecularProbe`、flags/units/fallback 与 uvw/三线性 tap/探针下标纯函数；schema + 反射生成物 + CPU 源树/布局测试 + GPU 探针 1302/1302，4 条变异红。**W-C2a/C2b 已完成（2026-12-24）**：`rtgi.grid.iterations`（默认 0，上界 3）→ `RtgiProbeGridPush` 124B + binding16 `g_fieldPrev` + `rtgi_bake:field` ping-pong Neumann 修正（`C1=T·(F0−E_sky·I)`、`Ck=T·C(k−1)`、`F_k=F0+ΣCk`，修正轮不重加天空/直接光/ambient）；新槽 20 / 占位表面烘焙槽 17；默认 0 基线两张截图 sha256 不变、F0 dump 未重写；iterations=1/3 smoke（C1=7.2446/C2=5.72948/C3=5.47425，DC 均值 3.634→3.872→4.109→4.274，确定性）通过；脚本测试 16 红不扩。**未做**：C2c 镜面 radiance probes 单独立项/后续；C3 消费者仍读基准场（9 枚纹理仍是 F0，修正场仅落盘）。
-5. **W-C4/C3**：持久缓存（键/原子写/命中/失效/计数）+ 统一消费者接线（IBL/SSR/水面/次级命中/未来 SSGI fallback）。
-6. **W-B2**：reset/generation 单源 + `deriveVelocityField` 多消费者（单独重锚；可放 C 之后或与 D 并行）。
+5. **W-C4/C3**：持久缓存（键/原子写/命中/失效/计数）+ 统一消费者接线（IBL/SSR/水面/次级命中/未来 SSGI fallback）。**状态**：C2 已让修正场落盘但 9 枚纹理仍装 F0；C4/C3 调研完成、未实施（调研见 §9.2/工作记录；时间不足时明确留给后续，不假称通过 V19/V22）。
+6. **W-B2**：reset/generation 单源 + `deriveVelocityField` 多消费者（单独重锚；可放 C 之后或与 D 并行）。**已完成（2026-12-24）**：`history_events.cppm`（HistoryEvent 5 位/kInvalidating=FirstFrame|Resize|CameraCut/HistoryGenerationEpoch）、`historyEventsFor` 单探测 + `taaHistoryUsable` 薄包装；TAA 每帧算一次经 FrameDrawList/SceneDataService 快照喂 TAA/降噪尾/ReSTIR GI/DI/FSR；`OriginRebase`/`MaterialEpoch` 仅通知不失效（MaterialEpoch 无生产者）；velocity 改 `VelocityConsumer` 位集派生（SSGI 位已定义今天 false）；静态基线 sha256 不变、smoke sync hazard0、16 红不扩、3 条变异红。
 7. **W-D**：EVSSM/hybrid 图内化（图属多 mip RT + point face 图属 depth）+ 删除 `externalImage` 与全部特判；
    16 条已知红归零；夜景 A/B 保锚；**SSGI 开工前必须完成**。
 8. 收尾：`just build` / `just test`（必须 0 失败）/ `just checks --strict` / `just tools-check` / 相关 `just regress`
@@ -304,6 +304,20 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   后续动该 helper 的影响面更大，依赖清单必须随 `just reflect`/R1 维持。
 - **W-A1 水膜 Beer–Lambert 的 GPU 判据边界**：GPU 探针只用零吸收（`exp(-0)=1` 精确逐位），非零吸收由 CPU 数学闭式覆盖；
   GPU `exp` 与 CPU `expf` 不保证逐位相同。**风险**：未来若把非零吸收纳入逐位契约，需要专用数值判据而非硬加容差。
+- **W-B2 历史事件/重置收敛落地（2026-12-24）**：新增 rlbase `history_events.cppm`：`HistoryEvent`
+  `FirstFrame/Resize/CameraCut/OriginRebase/MaterialEpoch` 五位、`kInvalidatingHistoryEvents = FirstFrame|Resize|CameraCut`
+  唯一策略点、`invalidatesTemporalHistory`、`HistoryGenerationEpoch<N>` + `historyGenerationAdvanced`（精确逐元素，基准
+  同刻推进）。`taa_jitter.cppm::historyEventsFor` 是事件探测唯一来源（`cameraJumps` 阈值不复制），`taaHistoryUsable` 改薄包装。
+  `TaaState.historyEvents` 每帧算一次（`ecs_impl.cppm`），`historyValid`/`denoiseHistoryValid` 从它派生；`FrameDrawList`/
+  `SceneDataService` CPU 快照（无 GPU schema 变更）喂 TAA、降噪尾、ReSTIR GI temporal、ReSTIR DI temporal/final、FSR reset；
+  `OriginRebase`/`MaterialEpoch` 只通知不失效（rebase 由 payloadMotion 补偿；参数 0/0 = 无材质修订生产者）；三处消费者
+  generation 数组换共享快照。`deriveVelocityField` 改 `velocityConsumers(fsr,denoise,ssgi)` 位集（`VelocityConsumer::Ssgi` 位
+  已定义、今天传 false）；`velocity.object_motion` 仍只跟 FSR（既有测试保留）；`restir_window` 预算位移与 shader 抖动后
+  `prevViewProj` 已文档分名、公式不合并。验证：`just build`/`checks --strict`/`tools-check`/`just velocity-check` 绿；
+  `just test` 2309 例 16 已知红无新增；`just smoke --sync` hazard0；`baseline-ext/int` sha256 仍 `6ff57d6e…`/`19ac7bb4…`；
+  3 条变异红（CameraCut 移出失效集、OriginRebase 加入失效集、velocity 漏 Denoise 位）经 `cp` 还原。残留：材质切换
+  reset 无生产者（MaterialEpoch 仅词表）；无相机跳切图像判据（仅 CPU 单测/接线）；FSR 只加 reset 未改抖动相位；无消费者
+  读 OriginRebase 通知位；`DenoiseCameraSnapshot` 矩阵/jitter 字段无读者保留；世代名单仍各自持有（仅比较/快照统一）。
 - **W-C1 契约落地（2026-12-24）**：`SceneRadianceFieldHeader` 64B（16×4B 标量，magic `0x31465253` 'SRF1'、
   version 1、flags 含 Diffuse/Specular/SkyFallbackSkybox/SkyFallbackSkyTable/IncludesDirect/SunInSkySH/EnvIntensityAtBake、
   bounceCount、diffuseProbeCount、specularProbeCount/FaceSize/MipCount/AtlasLayers、skyFallbackMode、units、envIntensity、
@@ -375,6 +389,17 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
     颜色表可考虑 CPU 先派生 diffuseBase 或新增 per-instance 光瓣表）；`water`/`point_shadow` 语义不同不硬接。
   - A3d V10–V14 判据（CPU 源树契约 + GPU 探针 + 图像/附件分桶）；逐刀 `just shot`/`just regress` A/B 记录旧/新哈希与归因重锚。
     当前 A3b 两张基线未漂，不能据此宣称 bistro 材质已正确；需专门场景（金属/玻璃/植被/湿膜/水面）验证。
+- **W-C4/C3 调研结论（未实施，待后续）**：
+  - C4 键可用来源：`collectTlasInstances` 绝对空间实例表 + `MeshAsset` 拓扑字段 + instanceColors/instanceGeometries（只哈希
+    stride/slot，禁设备地址）+ masks/maskAlphaMaps + `instanceColors` + 静态灯/太阳/ambient + sky HDR 内容键 +
+    envIntensity + grid 参数 + iterations + 格式/版本/SPV 内容哈希。缺口：顶点/索引内容（需 model source 哈希）、
+    蒙皮/动态 BLAS（`dynamicBlasCount()>0` 建议旁路缓存并出声）、纹理内容（烘焙只用 baseColorFactor+MASK alpha）；
+    `rtOrigin`/device 身份是否入键、命中路径绕开诊断 dump（`rtgi-gate-on` 必须冷跑）、缺失文件需出声——均为需裁决项。
+  - C3 分层：C3a 最便宜 = 把最终 `F_k` 回写 9 枚 3D 漫反射纹理（当前 `copyPlanesToImages` 在修正轮之前，需搬到之后且
+    `iterations==0` 保持原位）；C3b = `restir_init` 命中面环境改读体场（需补 `rtgiGrid*`/sampler 映射、SPV 重编，旧
+    “SPV 一字未改”干净性论证作废）；C3d IBL/SSR/水面镜面需等 C2c 镜面 probes，并受 `shadeAmbient` 冻结令约束（新入口
+    或单独 A/B）；A3c 的命中面 MaterialLobes 缺口仍在。冲突：`envIntensity` 天空/命中面两处标定不一致、band gain 只作用于
+    `irradianceSH` 而不入烘焙场、场 header 无 GPU 承载、`rtgi_volume_field.slang` 过期注释等。
 - **SH9 能量问题（用户 2026-12-24 提示）**：当前烘焙主路径未“减去太阳”；真实施加的是 ReSTIR 的 B-only 天空表
   （`makeSkyCellsNoSun` + resolve 加回，实测净偏亮 +0.081 LSB，属无偏估计量不是能量损失）。实际隐患 = 命中面用**未遮挡**全局
   天空 SH（室内漏天光）且又加直接太阳（潜在双计）、`envIntensity` 在天空/命中面两处标定不一致、单次弹射、镜面仍走 env cubemap。

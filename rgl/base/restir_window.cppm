@@ -91,6 +91,12 @@ export inline glm::vec2 projectWorldToPixel(const glm::mat4& vp, const glm::vec3
 /**
  * 本帧重投影屏幕位移（全分辨率像素）的**唯一算式**。
  *
+ * 🔴 **与 shader 的重投影不是同一条公式，刻意的**（重投影阶段 B 的裁决，V24）：
+ * 本函数是 CPU 侧的**预算窗口近似**——未抖矩阵 + 代表点，只回答「这一帧算不算大运动」；
+ * shader（`restir_temporal.comp.slang`）吃的是**抖动后**的 `prevViewProj` 做逐像素重投影。
+ * 两者不能合并（一个要稳定判档、一个要逐像素正确），也不能互相校验数值；名字各带
+ * `Displacement` / `prevViewProj` 就是为了不再被读成同一个量。本裁决不改公式。
+ *
  * @param curVP      本帧未抖 proj·view（渲染相对空间 → clip）
  * @param prevVP     上一帧未抖 proj·view（= TaaState::prevProjUnjittered * prevView）
  * @param motion     本帧 TAA payloadMotion（当前渲染空间 → 上一帧渲染空间，含 ΔO 补偿）

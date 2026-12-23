@@ -3,6 +3,7 @@ module;
 export module taa_jitter;
 
 import rlstd;  // std::pow（对齐 vendor 的 pow(n,2) 取整行为）
+export import history_events;  // HistoryEvent(s) / invalidatesTemporalHistory（失效策略的唯一策略点）
 
 // 批 12.6 TAA：亚像素抖动序列与帧间连续性判据（**纯函数层**，rlbase）。
 //
@@ -191,20 +192,67 @@ export bool cameraJumps(glm::vec3 prevCamPos, glm::vec3 curCamPos,
 }
 
 /**
- * 本帧历史可否复用（**taaSystem 的判据本体**，提纯成自由函数是为了进 `just test`——
- * system 体在 ecs:impl 分区里不导出，直接测不到）。四条全过才可用：
- *  ① TAA 开着；② 不是首帧（历史图内容未定义）；③ 窗口尺寸没变（RT 重建 ⇒ 内容丢弃）；
- *  ④ 相机没跳切（见 cameraJumps）。
+ * 本帧的历史事件位集（首帧 / resize / 相机跳切 / 原点 rebase / 材质换代）——
+ * **事件探测的唯一来源**：`taaSystem` 每帧算一次存进 `TaaState`，再经 CPU 快照交给
+ * TAA / 去噪尾 / ReSTIR / FSR，所有消费者读同一份位集（渲染共享底座 B2 / V24）。
+ *
+ * 阈值算术不在这里复制：相机连续性仍由上面 `cameraJumps` 判（它自己是唯一实现）。
+ * 原点用 `dvec3` **精确**比较（`TaaState::prevOrigin` 与 `RenderOrigin::position` 存的就是
+ * `dvec3`；先收窄成 float 会把「没动」读成「动了」= 每帧误报 rebase）。
+ *
+ * `OriginRebase` / `MaterialEpoch` 是**通知位**，不进 `invalidatesTemporalHistory`：
+ * 前者由 `payloadMotion` 的两帧原点差精确补偿（丢历史反而回来时域噪声），
+ * 后者今天没有跨帧修订号来源（两个修订号默认 0/0 = 无生产者），材质变化由逐像素材质
+ * 相似判据处理。语义与判据 → `history_events.cppm` 文件头。
+ * @param frameIndex 渲染帧号（0 = 首帧）
+ * @param prevExtent 上一帧渲染网格
+ * @param curExtent 本帧渲染网格
+ * @param prevCamPos 上一帧相机位置（float 域，与 cameraJumps 同口径）
+ * @param curCamPos 本帧相机位置
+ * @param prevForward 上一帧相机朝向
+ * @param curForward 本帧相机朝向
+ * @param sceneRadius 场景包围球半径（≤0 = 空场景，跳过位移判据）
+ * @param prevOrigin 上一帧渲染原点（绝对层）
+ * @param curOrigin 本帧渲染原点
+ * @param prevMaterialRev 上一帧材质修订号（0 = 无生产者）
+ * @param curMaterialRev 本帧材质修订号
+ * @return 事件位集（0 = 历史连续）
+ */
+export HistoryEvents historyEventsFor(uint32_t frameIndex, glm::ivec2 prevExtent,
+	glm::ivec2 curExtent, glm::vec3 prevCamPos, glm::vec3 curCamPos, glm::vec3 prevForward,
+	glm::vec3 curForward, float sceneRadius, glm::dvec3 prevOrigin = glm::dvec3{0.0},
+	glm::dvec3 curOrigin = glm::dvec3{0.0}, uint32_t prevMaterialRev = 0u,
+	uint32_t curMaterialRev = 0u) {
+	HistoryEvents events = 0u;
+	if (frameIndex == 0u)
+		events |= HistoryEvent::FirstFrame;
+	if (prevExtent != curExtent)
+		events |= HistoryEvent::Resize;
+	if (cameraJumps(prevCamPos, curCamPos, prevForward, curForward, sceneRadius))
+		events |= HistoryEvent::CameraCut;
+	if (prevOrigin != curOrigin)
+		events |= HistoryEvent::OriginRebase;
+	if (prevMaterialRev != curMaterialRev)
+		events |= HistoryEvent::MaterialEpoch;
+	return events;
+}
+
+/**
+ * 本帧历史可否复用（提纯成自由函数是为了进 `just test`——system 体在 ecs:impl 分区里
+ * 不导出，直接测不到）。判据本体已收口到 `historyEventsFor` + `invalidatesTemporalHistory`
+ * （`history_events.cppm`），本函数只是「`enabled` 门 + 失效策略」的薄包装，保留它是为了
+ * 既有调用点/用例的签名与语义逐位不变：
+ *  ① TAA 开着（**只有 TAA 有这一条**；去噪尾传 enabled=true）；② 不是首帧；
+ *  ③ 窗口尺寸没变；④ 相机没跳切。
  * false ⇒ taa.frag 走 historyValid=0 分支 = 直接输出本帧（逐位旁路）。
  */
 export bool taaHistoryUsable(bool enabled, uint32_t frameIndex, glm::ivec2 prevExtent,
 	glm::ivec2 curExtent, glm::vec3 prevCamPos, glm::vec3 curCamPos,
 	glm::vec3 prevForward, glm::vec3 curForward, float sceneRadius) {
-	if (!enabled || frameIndex == 0u)
+	if (!enabled)
 		return false;
-	if (prevExtent != curExtent)
-		return false;
-	return !cameraJumps(prevCamPos, curCamPos, prevForward, curForward, sceneRadius);
+	return !invalidatesTemporalHistory(historyEventsFor(frameIndex, prevExtent, curExtent,
+		prevCamPos, curCamPos, prevForward, curForward, sceneRadius));
 }
 
 }  // namespace RGL

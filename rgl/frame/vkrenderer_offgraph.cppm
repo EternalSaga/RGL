@@ -272,7 +272,10 @@ void Renderer::fsrTonemapPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan&
 	const float shiftScale = fsrColorBaseSpace ? 0.0f : 1.0f;
 	in.contentShiftX = colorShift.x * shiftScale;
 	in.contentShiftY = colorShift.y * shiftScale;
-	in.reset = !fsrDispatchedOnce;  // 首帧 = 时域重置（vendor 靠它清内部历史）
+	// 时域重置（vendor 靠它清内部历史）：首帧（没 dispatch 过）+ 同一份 `HistoryEvents`
+	// 里的失效位（首帧 / resize / 相机跳切）。B2 之前这里只认 `fsrDispatchedOnce`，
+	// resize / 跳切后 FSR 会拿另一个视图/尺寸的历史继续升频（鬼影）。
+	in.reset = !fsrDispatchedOnce || invalidatesTemporalHistory(list.historyEvents);
 	if (!fsrDispatchedOnce) {
 		if (auto* lg = RLLogger::getInstance())
 			// 申报量进这条诊断的理由（批 14.5 第四批）：它是**成对约束的一半**，而错了

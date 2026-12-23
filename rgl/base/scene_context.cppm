@@ -9,6 +9,7 @@ module;
 export module scene_context;
 
 import rlstd;
+import history_events;   // HistoryEvents（渲染共享底座 B2：历史 reset 事件的单一来源）
 import coordinate_space;  // Origin<Tag> / Space*（原点身份 phantom tag，债-219 刀B：本模块的
                           // 原点字段（RenderOrigin / TaaState::prevOrigin / WetAnchor /
                           // RtgiTlasSnapshot::origin / RtgiGridTuning::rtOrigin）带身份，
@@ -1128,12 +1129,18 @@ export struct TaaState {
 	/// renderListSystem 排在 taaSystem 之后，彼时 `prevOrigin` 已被推进成当前帧原点 ⟹
 	/// `fillRtgiParams` 要读上一帧原点必须吃这一份，不能读 `prevOrigin`（会退化成 0 差）。
 	Origin<SpacePrev> payloadPrevOrigin{};
+	/// 本帧历史事件位集（首帧 / resize / 相机跳切 / 原点 rebase / 材质换代）：
+	/// **事件探测的唯一来源**，`taaSystem` 每帧算一次（`historyEventsFor`），下面两个
+	/// bool 与全部 GPU 消费者（经 CPU 快照）都从它派生。语义 → `history_events.cppm`。
+	HistoryEvents historyEvents = 0u;
 	bool historyValid = false;      ///< 本帧历史可否复用（false = shader 输出本帧）
+	                                ///< = `aa` 门 且 `!invalidatesTemporalHistory(historyEvents)`
 	/// 本帧未抖 camera 矩阵（view / projUnjittered）与上一帧逐位相同：水面静水档
 	/// 时域累积的静止判据（静帧 + 静止相机才启用，动相机不拖影）。
 	bool payloadCameraStatic = false;
-	/// 去噪尾的历史可用性：判据与 `historyValid` 同源（首帧 / resize / 相机跳切），但**不看
-	/// `aa` 开关**——去噪尾在 `aa=off` 下也跑，不能把 TAA 的门当成去噪尾的门。`taaSystem` 每帧写。
+	/// 去噪尾的历史可用性 = `!invalidatesTemporalHistory(historyEvents)`：判据与 `historyValid`
+	/// 同源（首帧 / resize / 相机跳切），但**不看 `aa` 开关**——去噪尾在 `aa=off` 下也跑，
+	/// 不能把 TAA 的门当成去噪尾的门。`taaSystem` 每帧写。
 	bool denoiseHistoryValid = false;
 };
 

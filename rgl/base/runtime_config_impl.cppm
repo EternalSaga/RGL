@@ -613,12 +613,15 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 }
 
 /**
- * 速度场门的**唯一派生点**（债-129 S2.5-C 撤并 `velocity_field` 键之后的形态；第四刀扩第二条来源）。
+ * 速度场门的**唯一派生点**（债-129 S2.5-C 撤并 `velocity_field` 键之后的形态；B2 起点扩成多消费者）。
  *
- * `velocityField` 是纯派生件，两条来源：
+ * `velocityField` 是纯派生件，消费者位集见 `VelocityConsumer`：
  *   ① `aa = "fsr"` —— FSR 的 motionVectors 输入就是那张图；
  *   ② `rtgi.denoise_shape = true` —— 自研去噪尾的 temporal 要真 MV 重投影历史。它不经过 FSR、
- *      不做升频，所以 `aa=off` / `aa=taa` 下也要有这张图。
+ *      不做升频，所以 `aa=off` / `aa=taa` 下也要有这张图；
+ *   ③ 未来 SSGI 时域累积（位已定义，今天显式 false —— SSGI 未立项，不新增死配置键）。
+ * 派生式本身在 `runtime_config.cppm::velocityConsumers`（纯函数，8 组组合有单测）；
+ * 本函数只负责把配置读成三个 bool。
  *
  * 🔴 必须在**所有**键解析完之后调用一次：`aa` 与 `rtgi.denoise_shape` 分属两个解析段，任何一个
  * 提前置点都会让另一个来源失效——症状不是报错，而是去噪器的 motion 静默退回假 0（运动机位
@@ -626,7 +629,8 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
  * @param cfg 解析完成的配置（只写 `velocityField` 一个字段）
  */
 static void deriveVelocityField(RuntimeConfig& cfg) {
-	cfg.velocityField = cfg.aaWantsFsr() || cfg.rtgiDenoiseShape;
+	cfg.velocityField = velocityConsumers(cfg.aaWantsFsr(), cfg.rtgiDenoiseShape,
+		/*ssgi=*/false) != 0u;
 }
 
 /**
@@ -702,7 +706,8 @@ static void deriveVelocityObjectMotion(RuntimeConfig& cfg, bool explicitValue) {
 
 		applyRenderScale(root, cfg.renderScale, logger, *trace);  // 批 14.3：内部渲染分辨率倍率
 		// velocityField 不从键读：velocity_field 键已随债-129 S2.5-C 撤并，它是纯派生件，
-		// 唯一置重点 = `deriveVelocityField`（本函数末尾调一次；来源 = aa=fsr 或 rtgi.denoise_shape）。
+		// 唯一置重点 = `deriveVelocityField`（本函数末尾调一次；来源 = VelocityConsumer 位集：
+		// aa=fsr / rtgi.denoise_shape / 未来 SSGI）。
 		// fail-fast 键链（aa 三态 + ★0.5-b2 meshlet.coplanar 三态；未知值 = 启动报错退出，
 		// 不静默回落——四臂主判据的假绿防线，→ applyFailFastKeys 注释）
 		if (auto err = applyFailFastKeys(root, cfg, path, *trace); err)

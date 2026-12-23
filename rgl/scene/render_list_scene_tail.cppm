@@ -109,6 +109,9 @@ void fillTaaData(FrameDrawList& out, const ViewProjection& viewProj, const Scene
 	out.sceneData.taaParams = {env.taaFeedback, taa.historyValid ? 1.0f : 0.0f,
 		contentShift.x, contentShift.y};
 	out.cameraStatic = taa.payloadCameraStatic;
+	// B2：事件位集是本函数唯一的「历史 reset」载荷来源（去噪尾/ReSTIR/FSR 经 renderer
+	// 的 CPU 快照读同一份）；下面那个 bool 只是它的派生视图（水面消费者）。
+	out.historyEvents = taa.historyEvents;
 	out.temporalHistoryValid = taa.denoiseHistoryValid;
 	// ── 批 13.5 基空间累积（门 `taa.base_space`，**语义已改义**）──
 	// 旧义（批 13.2）：在 tonemap 加 `+c_t` 采样偏移把**输出**搬回基空间（只修显示那一半）。

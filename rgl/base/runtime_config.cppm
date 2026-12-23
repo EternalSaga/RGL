@@ -489,6 +489,51 @@ export enum class AaMode {
 };
 
 /**
+ * 速度场（velocity 图）的**消费者位**：谁需要这张图，谁就置自己那一位。
+ *
+ * 为什么是位集而不是一个布尔：`velocityField` 是纯派生件，来源本来就有两条（FSR、
+ * 去噪尾），SSGI 时域累积会是第三条。写成 `a || b` 时加第三个来源要改派生式、改注释、
+ * 改测试三处；写成位集后**新增消费者 = 新增一位**，派生式
+ * `velocityConsumers(...) != 0` 一个字不动（V16：`aa="off"` + SSGI 开时 velocity 照样自动开）。
+ *
+ * 🔴 位与位之间**没有**顺序/优先级：任何一位非空都要整张 velocity pass（消费者拿的是
+ * 同一份像素，不存在"给 FSR 的 MV"与"给去噪尾的 MV"两份）。
+ */
+export enum class VelocityConsumer : uint32_t {
+	None = 0u,
+	Fsr = 1u << 0u,          ///< FSR3-upscaler 的 motionVectors 输入
+	RtgiDenoise = 1u << 1u,  ///< 自研去噪尾 temporal 的真 MV 重投影历史
+	Ssgi = 1u << 2u,         ///< 未来 SSGI 时域累积（今天没有 SSGI 消费者，位先定义）
+};
+
+/** 消费者位集（位值 = `VelocityConsumer`）。 */
+export using VelocityConsumers = uint32_t;
+
+/** 单个消费者 → 位。 */
+export constexpr VelocityConsumers velocityConsumerBit(VelocityConsumer consumer) noexcept {
+	return static_cast<VelocityConsumers>(consumer);
+}
+
+/**
+ * 速度场的**唯一派生式**（`deriveVelocityField` 调它；判据 = tests/test_scene_config）。
+ * @param fsr `aa = "fsr"`（FSR 要 MV）
+ * @param rtgiDenoise `rtgi.denoise_shape = true`（去噪尾 temporal 要 MV）
+ * @param ssgi 未来 SSGI 是否开时域（今天恒 false：SSGI 未立项，不新增死配置键）
+ * @return 非空 = 图里要有 velocity pass
+ */
+export constexpr VelocityConsumers velocityConsumers(bool fsr, bool rtgiDenoise,
+	bool ssgi) noexcept {
+	VelocityConsumers consumers = 0u;
+	if (fsr)
+		consumers |= velocityConsumerBit(VelocityConsumer::Fsr);
+	if (rtgiDenoise)
+		consumers |= velocityConsumerBit(VelocityConsumer::RtgiDenoise);
+	if (ssgi)
+		consumers |= velocityConsumerBit(VelocityConsumer::Ssgi);
+	return consumers;
+}
+
+/**
  * **tonemap 曲线档**（configs/runtime.lua `tonemap.curve`，P1-F1）：两态互斥，选的是
  * **哪份 SPV**（`rgl_shader_specialize` 的泛型特化），不是运行期分支。
  *
@@ -744,7 +789,8 @@ export struct RuntimeConfig {
 	 *
 	 * 🔴 债-129 S2.5-C（2026-10-17）：`velocity_field` lua 键**已撤并**，本字段是
 	 * **纯派生件**——唯一置重点 = `deriveVelocityField`（`runtime_config_impl.cppm`，在
-	 * **所有**键解析完之后调一次；`applyAaKey` 不再自己写它）。两条来源：
+	 * **所有**键解析完之后调一次；`applyAaKey` 不再自己写它）。消费者位集见
+	 * `VelocityConsumer` / `velocityConsumers`（B2 起多消费者推导，V16）：
 	 *   ① `aa = "fsr"` —— FSR 的 motionVectors 输入就是那张图（原裁决，未变）；
 	 *   ② `rtgi.denoise_shape = true` —— 自研去噪尾的 temporal 要用真 MV 重投影历史。它不经过
 	 *      FSR、不做升频，所以 `aa=off` / `aa=taa` 下也会有这张图（`aa=taa` 时 velocity 与

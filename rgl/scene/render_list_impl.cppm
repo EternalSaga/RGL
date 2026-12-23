@@ -95,7 +95,7 @@ void fillDenoiseCamera(FrameDrawList& out, const ViewProjection& viewProj, const
 	out.sceneData.denoiseWorldToViewPrev = taa.prevView * taa.payloadMotion;
 	out.sceneData.denoiseJitter = viewProj.jitterPx;
 	out.sceneData.denoisePrevJitter = taa.prevJitter;
-	out.sceneData.denoiseHistoryValid = taa.denoiseHistoryValid;
+	// 历史 reset 判据不在这里：B2 起统一走 `fillTaaData` 填的 `FrameDrawList::historyEvents`。
 }
 
 /**

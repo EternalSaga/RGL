@@ -800,7 +800,7 @@ export constexpr std::string_view rtgiDenoiseMomentsName(bool splitTail) {
  * 判得不一样，而这类错法的现场是"换代判据去比错对象"——不崩、不报错，只是历史静默失效。
  *
  * 🔴 顺序**必须**与 contracts 表逐字对齐（`kRtgiDenoiseHistNames`）：下标承重（节点体
- *    `histGenerations[i]` 与 `kRtgiDenoiseHistSpecs[i]` 按同一个 i 走）。判据 = `rtgi_denoise_impl.cppm`
+ *    `histEpoch.generations[i]` 与 `kRtgiDenoiseHistSpecs[i]` 按同一个 i 走）。判据 = `rtgi_denoise_impl.cppm`
  *    那条「同序同数」的 static_assert + `:plans_rtgi_denoise` 那条按名逐个比。
  * ⚠ 债-204 起只有这一族（spec 那一路的四张已删除），本函数不带"哪一路"参数。
  */

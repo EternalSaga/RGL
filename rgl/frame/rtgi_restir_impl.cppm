@@ -21,6 +21,7 @@ import vk_resources;
 import render_target_cache;
 import render_graph;  // kRestir* / kRtgiFixed* + resolvedRtExtent + ensure*Slot 一族
 import scene_data;
+import history_events;  // B2：historyGenerationAdvanced / invalidatesTemporalHistory（单一判据实现）
 import rtgi_bake;
 import rtgi_restir_offsets;  // makeRestirNeighborOffsets / createRestirNeighborOffsetTable
 import rtgi_realtime;      // kRtgiTraceTMaxPlaceholder（与 trace **同一个**射线远界，理由在那条常量）
@@ -528,7 +529,8 @@ RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resourc
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
 	vk::Extent2D renderExtent, bool enabled, uint32_t historyWindow,
 	std::shared_ptr<RestirHistoryLive> restirWindowLive)
-		: rtCache(rtCache), restirWindowLive(std::move(restirWindowLive)) {
+		: rtCache(rtCache), sceneData(sceneData),
+		  restirWindowLive(std::move(restirWindowLive)) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），逐字同上面两条。
 	// 初始化列表里的 `rtCache(rtCache)` 已经发生，但它只是绑引用、零设备调用（逐字同
 	// `RtgiTemporal` 那条），所以"门关零分配"这条构造性保证仍然成立。
@@ -561,11 +563,13 @@ RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resourc
 	// 规格与 ② 逐字相同（同一个 ensure 函数）。
 	const auto [histSurfSampled, histSurfGeneration] = ensureRestirHistories<3>(
 		rtCache, halfExtent, kRestirSurfaceHistImageNames);
-	// 换代判据读七张图的 generation（四 reservoir + 三接收面），合成一张表存进成员。
+	// 换代判据读七张图的 generation（四 reservoir + 三接收面），构造期快照即基准。
+	std::array<uint64_t, 7> initialGenerations{};
 	for (size_t i = 0; i < histGeneration.size(); ++i)
-		this->histGenerations[i] = histGeneration[i];
+		initialGenerations[i] = histGeneration[i];
 	for (size_t i = 0; i < histSurfGeneration.size(); ++i)
-		this->histGenerations[histGeneration.size() + i] = histSurfGeneration[i];
+		initialGenerations[histGeneration.size() + i] = histSurfGeneration[i];
+	histEpoch = historyGenerationEpoch(initialGenerations);
 	// ── 输出：temporal 的四张图（storage 槽）──
 	const auto temporalStorages = ensureRestirStorages<4>(rtCache, renderExtent,
 		kRestirTemporalImageNames);
@@ -647,14 +651,17 @@ void RtgiRestirTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& 
 	//   且错得看起来像"重投影偏了一点"。
 	//   七图同缩放同格式、同一条退役路径 ⟹ 今天不可分叉；判据写成七条独立读数是为了
 	//   "分叉了会响"，而不是信任"它们不会分叉"。
-	bool histSameImage = true;
+	std::array<uint64_t, kRestirAllHistNames.size()> currentGenerations{};
 	for (size_t i = 0; i < kRestirAllHistNames.size(); ++i) {
 		const auto* rt = rtCache.find(
 			std::string{std::string{kRestirAllHistNames[i]}.c_str()});
-		const uint64_t generation = rt == nullptr ? 0u : rt->generation;
-		histSameImage = histSameImage && (generation == histGenerations[i]);
-		histGenerations[i] = generation;
+		currentGenerations[i] = rt == nullptr ? 0u : rt->generation;
 	}
+	// 任一代变都算换代；基准在 helper 里同刻推进（不会出现「比了忘推进」= 只红一帧）。
+	const bool histChanged = historyGenerationAdvanced(histEpoch, currentGenerations);
+	// B2：首帧 / resize / 相机跳切与 TAA、去噪尾、FSR 同一份事件源（RT 换代是 resize 的
+	// 第二条独立读数，两者任一成立都丢历史）。
+	const bool eventsOk = !invalidatesTemporalHistory(sceneData.historyEvents());
 
 	const RestirTemporalPush push{
 		.frameIndex = frameIndex,
@@ -670,7 +677,7 @@ void RtgiRestirTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& 
 		//   判据在 `tests/test_restir_gi.cppm`「历史不可用」那条（写的是相对容差，
 		//   第一版按逐位写红了——红的是判据的强度，不是实现）。
 		//   🔴 真正逐位不变的是**门关**：那条 pass 根本不在图里（构造性保证），与本条无关。
-		.historyValid = (frameIndex > 0u && histSameImage) ? 1u : 0u,
+		.historyValid = (frameIndex > 0u && !histChanged && eventsOk) ? 1u : 0u,
 		// 🔴 与 init 的 push.tMax **同一个常量**：天空样本的可见性射线远界必须与"当初生成
 		// 那个假点"用的远界相同，否则天空样本的可见性射线会比它短（打不到本该打的东西是小事，
 		// 关键是 Jacobian 里的距离也跟着错）。

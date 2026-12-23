@@ -201,8 +201,8 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 		// ── 自研尾三条（temporal ×2 + unpack）──
 		// temporal 只要 RT 缓存的槽（五张输入 + 四张历史 + 四张输出），不碰 G-buffer；它的 SPV
 		// 里连 sceneHeader 都没有（`rtgi_denoise_temporal.comp.slang` 文件头那条）。给它 sceneData
-		// **只为** CPU 侧的相机跳切位 `denoiseCamera().historyValid`（叠加到 push 的 historyValid 上），
-		// 不领任何描述符——"接了相机历史作废判据"≠"绑了 scene data"。
+		// **只为** CPU 侧的历史事件位集 `historyEvents()`（首帧 / resize / 相机跳切；
+		// 叠加到 push 的 historyValid 上），不领任何描述符——"接了相机历史作废判据"≠"绑了 scene data"。
 		// P2a 第 2 步：这两条节点体吃的档位与上面 resolve 那个是**同一个 bool**
 		//   （形参 `denoiseSplitTail` = 调用方 `assembleRtgiTrace` 折好的 `splitTailArm`），
 		//   也即与图侧 `appendRtgiDenoiseSelfPasses` 挂边时吃的是同一个决定：temporal 用它换

@@ -706,7 +706,7 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 	if (auto r = writeSceneStaging(list, frameSlot); !r)
 		return std::unexpected(std::move(r).error());
 	// 去噪尾的相机快照是 CPU 侧字段（不进 scene data buffer）：在这里交给服务，pass 循环里的
-	// 自研 temporal 节点体在 record 时读 `historyValid`。门关时也写（纯 CPU 拷贝，零 GPU 调用）。
+	// 自研 temporal 节点体在 record 时读。门关时也写（纯 CPU 拷贝，零 GPU 调用）。
 	sceneData->setDenoiseCamera(DenoiseCameraSnapshot{
 		.viewToClip = list.sceneData.denoiseViewToClip,
 		.viewToClipPrev = list.sceneData.denoisePrevViewToClip,
@@ -714,8 +714,10 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 		.worldToViewPrev = list.sceneData.denoiseWorldToViewPrev,
 		.jitter = list.sceneData.denoiseJitter,
 		.jitterPrev = list.sceneData.denoisePrevJitter,
-		.historyValid = list.sceneData.denoiseHistoryValid,
 	});
+	// B2：历史 reset 事件的单一来源（taaSystem → FrameDrawList → 这里 → 各消费者）。
+	// 同帧、同 pass 循环之前写；门关时也写（纯 CPU 拷贝，零 GPU 调用）。
+	sceneData->setHistoryEvents(list.historyEvents);
 
 	// ④c GPU culling 数据通路（Phase 7b 批次 5；手术 3：块体迁 CullDriver::runFrame——
 	// cull CB 录制/提交/同步等待/读回/对账 + 三档驱动方式与 fence 时序契约见其类注释）

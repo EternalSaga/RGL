@@ -17,6 +17,7 @@ import vk_resources;
 import render_target_cache;
 import render_graph;  // kRtgiDi*Name / ensureRtgiDiStorageSlot / ensureRtgiDiHistorySlot
 import scene_data;
+import history_events;  // B2：historyGenerationAdvanced / invalidatesTemporalHistory（单一判据实现）
 import shader;
 import shadow_config;  // I2 Phase 2：RtgiDiFinal 按 activeShadowFormPlan().pointShadows 选 SPV 变体
 import compute_registry;
@@ -161,8 +162,8 @@ RtgiDiTemporal::RtgiDiTemporal(DeviceContext& device, Resources& resources,
 	uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t diLightSlot,
 	vk::Extent2D renderExtent, uint32_t maxHistoryLengthValue, uint32_t prevTlasSlot0,
 	uint32_t prevTlasSlot1, bool raytraced, bool enabled)
-	: resources(resources), rtCache(rtCache), maxHistoryLength(maxHistoryLengthValue),
-	  biasCorrectionMode(raytraced ? 2u : 0u) {
+	: resources(resources), rtCache(rtCache), sceneData(sceneData),
+	  maxHistoryLength(maxHistoryLengthValue), biasCorrectionMode(raytraced ? 2u : 0u) {
 	if (!enabled)
 		return;
 	fullExtent = renderExtent;
@@ -173,10 +174,12 @@ RtgiDiTemporal::RtgiDiTemporal(DeviceContext& device, Resources& resources,
 		kDiHistResNames, kRtgiDiReservoirFormat);
 	const auto [surfHist, surfHistGeneration] = ensureDiHistories<2>(rtCache, renderExtent,
 		kDiSurfHistNames, kRtgiSignalFormat);
+	std::array<uint64_t, 4> initialGenerations{};
 	for (size_t i = 0; i < histGeneration.size(); ++i)
-		histGenerations[i] = histGeneration[i];
+		initialGenerations[i] = histGeneration[i];
 	for (size_t i = 0; i < surfHistGeneration.size(); ++i)
-		histGenerations[histGeneration.size() + i] = surfHistGeneration[i];
+		initialGenerations[histGeneration.size() + i] = surfHistGeneration[i];
+	histEpoch = historyGenerationEpoch(initialGenerations);
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
 		{"g_curRes0", HeapSlot{cur[0].sampled}},
 		{"g_curRes1", HeapSlot{cur[1].sampled}},
@@ -222,13 +225,15 @@ void RtgiDiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pa
 	fullExtent = sizeExtent;
 	// 换代判据（与 `restir_temporal` 同一条）：四张历史图必须同新旧，
 	// 任一代变都算换代（新图内容未定义）。首帧（frameIndex 0）也没有上一帧。
-	bool histSameImage = frameIndex > 0u;
+	std::array<uint64_t, 4> currentGenerations{};
 	for (size_t i = 0; i < kDiAllHistNames.size(); ++i) {
 		const auto* rt = rtCache.find(std::string{std::string{kDiAllHistNames[i]}.c_str()});
-		const uint64_t generation = rt == nullptr ? 0u : rt->generation;
-		histSameImage = histSameImage && generation == histGenerations[i];
-		histGenerations[i] = generation;
+		currentGenerations[i] = rt == nullptr ? 0u : rt->generation;
 	}
+	// 任一代变都算换代；基准在 helper 里同刻推进（精确比较，不是哈希）。
+	const bool histChanged = historyGenerationAdvanced(histEpoch, currentGenerations);
+	// B2：首帧 / resize / 相机跳切与 TAA、去噪尾、FSR 同一份事件源。
+	const bool eventsOk = !invalidatesTemporalHistory(sceneData.historyEvents());
 	// 灯集合**内容** hash（Stage 4c-2）：历史 reservoir 存的是**灯索引**，本仓没有灯索引
 	// 翻译表（规格 §9 第 13 行：identity + 灯身份 hash）⟹ 灯集合内容一变，旧索引可能指到
 	// 别的灯。兜底 = 丢一帧历史（下一帧从 initial 重新累积）。偏离不是对齐，见
@@ -252,7 +257,9 @@ void RtgiDiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pa
 		.fullH = renderExtent.height,
 		.frameIndex = frameIndex,
 		.maxHistoryLength = maxHistoryLength,
-		.historyValid = (histSameImage && !lightsChanged) ? 1u : 0u,
+		// 首帧仍由本消费者自己的 frameIndex 兜底（events 的首帧位与它是两个独立计数，
+		// 直调 record 的测试不设事件快照时行为与改前逐位相同）。
+		.historyValid = (frameIndex > 0u && !histChanged && eventsOk && !lightsChanged) ? 1u : 0u,
 		// C2b：C2a 在本帧 pass 之前把当前 TLAS clone 进 previous[frameSlot % 2]，
 		// 所以上一帧几何在**另一枚**槽 (frameSlot + 1) % 2（frameIndex 与 Renderer 帧槽
 		// 同为 kFramesInFlight=2 轮换、都从 0 起）。Basic/Pairwise 这两格填 0/0 不变。
@@ -354,7 +361,7 @@ RtgiDiFinal::RtgiDiFinal(DeviceContext& device, Resources& resources,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
 	uint32_t diLightSlot, uint32_t pointEvssmSampleSlot, uint32_t pointEvssmSamplerSlot,
 	vk::Extent2D renderExtent, bool enabled)
-	: resources(resources), rtCache(rtCache) {
+	: resources(resources), rtCache(rtCache), sceneData(sceneData) {
 	if (!enabled)
 		return;
 	fullExtent = renderExtent;
@@ -368,7 +375,7 @@ RtgiDiFinal::RtgiDiFinal(DeviceContext& device, Resources& resources,
 	constexpr std::array<std::string_view, 1> outHistNames{kRtgiDiOutHistName};
 	const auto [outHist, outHistGenerations] = ensureDiHistories<1>(rtCache, renderExtent,
 		outHistNames, kRtgiSignalFormat);
-	outHistGeneration = outHistGenerations[0];
+	outHistEpoch = historyGenerationEpoch(std::array<uint64_t, 1>{outHistGenerations[0]});
 	const auto [surfHist, surfHistGenerations] = ensureDiHistories<2>(rtCache, renderExtent,
 		kDiSurfHistNames, kRtgiSignalFormat);
 	(void)surfHistGenerations;
@@ -433,11 +440,12 @@ void RtgiDiFinal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*
 	const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
 	vk::Extent2D renderExtent) {
 	fullExtent = sizeExtent;
-	bool histSameImage = frameIndex > 0u;
 	const auto* histRt = rtCache.find(std::string{kRtgiDiOutHistName});
 	const uint64_t generation = histRt == nullptr ? 0u : histRt->generation;
-	histSameImage = histSameImage && generation == outHistGeneration;
-	outHistGeneration = generation;
+	const bool histChanged = historyGenerationAdvanced(
+		outHistEpoch, std::array<uint64_t, 1>{generation});
+	// B2：首帧 / resize / 相机跳切与 TAA、去噪尾、FSR 同一份事件源。
+	const bool eventsOk = !invalidatesTemporalHistory(sceneData.historyEvents());
 	const uint32_t diLightHash = resources.diLightContentHash();
 	const uint32_t previousLightHash = lastDiLightHash;
 	const bool lightsChanged = previousLightHash != 0u && diLightHash != previousLightHash;
@@ -445,7 +453,7 @@ void RtgiDiFinal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*
 	const RtgiDiFinalPush push{
 		.fullW = renderExtent.width,
 		.fullH = renderExtent.height,
-		.historyValid = (histSameImage && !lightsChanged) ? 1u : 0u,
+		.historyValid = (frameIndex > 0u && !histChanged && eventsOk && !lightsChanged) ? 1u : 0u,
 		.historyWeight = resources.diLightHistoryWeight(),
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};

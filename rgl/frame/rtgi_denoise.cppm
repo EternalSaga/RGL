@@ -69,6 +69,7 @@ import rlstd;
 import rlvk;
 import vk_device;            // DeviceContext（raii device）
 import vk_resources;         // Resources（descriptor heap 尺寸 + compute 访问日志）
+import history_events;       // B2：HistoryGenerationEpoch（历史 RT 世代的精确快照）
 import scene_data;           // SceneDataService：pack 吃 headerSlot（scene.slang 的 binding 22），
                              // temporal 吃 CPU 侧的 denoiseCamera().historyValid（相机跳切判据）
 import render_target_cache;  // RenderTargetCache（各枚槽的 ensure 入口 + record 期读 generation）
@@ -267,13 +268,14 @@ public:
 	 *   `docs/denoiser_mechanism_spec.md` §2）。本类**一个字没改**：三张历史的名单/格式/换代判据
 	 *   与"那张图由谁写"无关，变的只有帧末哪条 blit 喂它。所以"换代三枚同生同死"这条不变式在本刀
 	 *   之后仍逐字成立（没有引进第四张历史，也没有把任何一张换成两张）。
-	 * 🔴 第三条**同样置 0** 的形态 = **相机跳切 / 瞬移**（读 `sceneData.denoiseCamera().historyValid`，
-	 *   CPU 侧一位，不占描述符）。缺它的现场不是"画面糊一下"：本帧的屏幕系与上一帧根本不是同一个
+	 * 🔴 第三条**同样置 0** 的形态 = **相机跳切 / 瞬移**（读 `sceneData.historyEvents()` +
+	 *   `invalidatesTemporalHistory`，CPU 侧位集，不占描述符；B2 起与 TAA/ReSTIR/FSR 同源）。
+	 *   缺它的现场不是"画面糊一下"：本帧的屏幕系与上一帧根本不是同一个
 	 *   视图，而 temporal 只吃 pack 的 velocity 做重投影，跳切那一帧的 velocity 里没有这个位移量
 	 *   ⟹ 另一个视图的历史被按"同一视图的上一帧"混进来（能量叠加 / 拖影）。厂商去噪器那条路一直有
 	 *   这一条（`resetHistory = firstFrame || !cam.historyValid`），本尾是补齐它，不是新语义。
-	 *   ⚠ 这一位**不门控 `aa`**：`denoiseHistoryValid` 走 `taaHistoryUsable(enabled=true, …)`
-	 *   （`rgl/frame/ecs_impl.cppm`），aa=off 下照样逐帧算，所以静止机位下它恒 true（除首帧）。
+	 *   ⚠ 这一位**不门控 `aa`**：事件位集里没有 aa 开关（`rgl/frame/ecs_impl.cppm` 只把 aa 门
+	 *   加给 TAA 自己的 `historyValid`），aa=off 下照样逐帧算，所以静止机位下它恒 true（除首帧）。
 	 * 为什么三枚必须一起判：shader 里两条矩共用同一个 `if` 块、而第六刀的 n 也在同一个块里读，
 	 * 只判两枚的话第三枚换代那一帧会把 m1 与 m2（同帧）和一个来自已作废旧图的 n 混进同一个 alpha。
 	 * @param cmd     本帧命令缓冲（录制期）
@@ -295,7 +297,8 @@ private:
 	 */
 	RenderTargetCache& rtCache;
 	/**
-	 * scene data 服务（`record` 每帧只读 `denoiseCamera().historyValid` 这一位 CPU 侧布尔）。
+	 * scene data 服务（`record` 每帧只读 CPU 侧 `historyEvents()`：首帧 / resize / 相机跳切
+	 * 与 TAA、ReSTIR、FSR 同一份来源，B2 / V24）。
 	 * 🔴 **不是**描述符来源：本类不领 `headerSlot()`，SPV 里也没有 `sceneHeader`（类注释那条 🔴）。
 	 * 引用成员在成员初始化列表里绑，早退之前就已绑好——与上面 `rtCache` 同一句理由，
 	 * 「门关 = 零设备调用」这条判据不受影响。
@@ -313,7 +316,7 @@ private:
 	 *   （`RtgiRestirTemporal` 要六枚），但判据的**形态**与那边逐字相同 —— 枚数不是重点，
 	 *   "分叉了会响"才是。
 	 */
-	std::array<uint64_t, kRtgiDenoiseHistNames.size()> histGenerations{};
+	HistoryGenerationEpoch<kRtgiDenoiseHistNames.size()> histEpoch{};
 	/**
 	 * 帧号（只用来判「首帧没有上一帧」）。⚠ 与同链其余节点体的 frameIndex 各自独立计数，
 	 * 本类比 restir 少一个用途：temporal 的哈希流不住在这里（shader 里没随机数），
@@ -346,7 +349,7 @@ private:
 	 * generation 时吃的就是这份）。
 	 * 🔴 为什么存成员、而 `record` 里不直接写 `kRtgiDenoiseHistNames`：名字与 generation 必须同源
 	 *    同序（换代判据按下标比）；两侧各写一份顺序 = 比错对象，不崩、不报错。
-	 * ⚠ 下标与 `histGenerations` 同一个序（两侧都由那张表推出来，不各写一份顺序）。
+	 * ⚠ 下标与 `histEpoch.generations` 同一个序（两侧都由那张表推出来，不各写一份顺序）。
 	 * ⚠ 债-204 前这里还按 `specPath` 选过第二族（spec 的四张），已随 spec 链删除；
 	 *    那枚 bool 也一并删掉——现在只有一族历史，留一枚恒真的门位 = 给不可达状态写静默语义。
 	 */

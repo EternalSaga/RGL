@@ -7,6 +7,7 @@ export module scene_data;
 import rlstd;
 import rlvk;
 import rllogger;
+import history_events;  // HistoryEvents（B2：历史 reset 事件的 CPU 侧快照，不进 buffer）
 import scene_forward_types_generated;  // 前向头 SceneLight（C API 反射生成）
 export import scene_data_water;  // 水面 v0 参数区布局常量（本文件只保留与关节调色板尾的连接断言；export = 消费者照旧只 import scene_data）
 export import scene_data_material;  // per-object 材质扩展表（ObjectMaterialExt）布局常量（P2a；同 water 的拆法：主文件只保留派生关系与总字节数）
@@ -944,9 +945,10 @@ static_assert(kSceneDataObjectMatrixSentinelOffset == 262400
  * 去噪尾的相机快照（CPU 侧，**不进 scene data buffer**）。
  *
  * 由 `renderListSystem` 从 `ViewProjection` / `TaaState` 填进 `FrameDrawList`，Renderer 在
- * pass 循环前以本结构交给 `SceneDataService`；自研去噪尾的 temporal 在 record 里读它的
- * `historyValid`（相机跳切 = 历史作废）。矩阵与 jitter 字段是 vendor 去噪尾
+ * pass 循环前以本结构交给 `SceneDataService`。矩阵与 jitter 字段是 vendor 去噪尾
  * （2026-11-20 已删除）留下的共用点：全部是**未抖**矩阵 + 独立 jitter 的口径保留。
+ * 历史 reset 判据**不在这里**：B2 起统一走 `setHistoryEvents` 的位集（同一份也喂
+ * ReSTIR GI/DI 与 FSR），本结构不再持有 `historyValid` 的第二份 bool。
  */
 export struct DenoiseCameraSnapshot {
 	glm::mat4 viewToClip{1.0f};      ///< 本帧未抖**投影**（view→clip）
@@ -955,7 +957,6 @@ export struct DenoiseCameraSnapshot {
 	glm::mat4 worldToViewPrev{1.0f}; ///< 当前世界 → 上一帧 view（复合 scene spin / 原点差）
 	glm::vec2 jitter{0.0f};          ///< 本帧相机抖动（像素）
 	glm::vec2 jitterPrev{0.0f};      ///< 上一帧相机抖动（像素）
-	bool historyValid = false;       ///< 首帧 / resize / 相机跳切 = false（去噪尾清历史）
 };
 
 /** SceneData buffer 服务（详细职责见上段；构造于 Resources 之后、Renderer 之前）。 */
@@ -1154,6 +1155,15 @@ export class SceneDataService {
 	/** @return 最近一次 setDenoiseCamera 的快照（未设置 = 单位矩阵 / 零抖动）。 */
 	[[nodiscard]] const DenoiseCameraSnapshot& denoiseCamera() const { return denoiseCameraSnapshot; }
 
+	/**
+	 * 更新本帧历史 reset 事件位集（Renderer 每帧 pass 循环前调；纯 CPU，不碰 GPU）。
+	 * 单一来源 = `ecs_impl.cppm::taaSystem` 的 `HistoryEvents`，经 `FrameDrawList` 到这里；
+	 * 消费者（去噪尾 / ReSTIR GI / DI）一律用 `invalidatesTemporalHistory` 解释它。
+	 */
+	void setHistoryEvents(HistoryEvents events) { historyEventsValue = events; }
+	/** @return 最近一次 setHistoryEvents 的位集（未设置 = 0 = 无事件）。 */
+	[[nodiscard]] HistoryEvents historyEvents() const { return historyEventsValue; }
+
    private:
 	/** 区槽总数（含全区 scene.data 本身）= ensure 领槽数 = writeRegionDescriptors 行数。
 	 *  🔴 每迁一区 +1 时**只改这一处**：四张 std::array 都以它取尺寸，漏写描述符行会
@@ -1172,6 +1182,7 @@ export class SceneDataService {
 	RGL::DeviceContext& device;  // 设备层引用（writeResourceDescriptorsEXT）
 	RGL::VmaBuffer sceneDataBuffer;  // 设备端 scene data buffer（BDA + eTransferDst；未创建 = 空句柄）
 	DenoiseCameraSnapshot denoiseCameraSnapshot;  // 去噪尾的 CPU 侧相机快照（不进 buffer）
+	HistoryEvents historyEventsValue = 0u;  // 本帧历史 reset 事件（CPU 侧，不进 buffer）
 	// 批 N+1：原 `sceneDataSlot`（全区 binding 3 的 heap 槽）已删——全区读取面归零后
 	// 没有任何 mapping 指向它。buffer 本体保留（下面 19 个子范围描述符全部指进它的各区）。
 	uint32_t sceneHeaderSlot = 0;  // 头区 UBO 子范围槽号（迁移批 S-5，binding 22）

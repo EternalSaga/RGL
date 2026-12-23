@@ -228,10 +228,11 @@ module;
  * 而本刀的实际失效形态是**调用点少喂一个操作数**，真值表对它全绿。算子本身用 `countAll("&&") == 2`
  * 钉住，否则 `&& cameraOk` 写成 `|| cameraOk` 时"三个操作数都在"会全绿。
  *
- *   · 把 `.historyValid` 改回 `(frameIndex > 0u && histSameImage)` → ① 的 `cameraOk` 那条红
- *     **且**反向那条红（旧式的 `histSameImage)` 紧跟闭括号）
+ *   · 把 `.historyValid` 改回 `(frameIndex > 0u && histSameImage && cameraOk)` → ① 的
+ *     `histChanged` 那条红**且**反向那条红（旧名 `histSameImage` 不许回来）
  *   · 把 `&& cameraOk` 换成 `|| cameraOk` → ① 的算子条红（`&&` 只剩一枚 + 出现 `||`）
- *   · 把 `cameraOk` 写成常量 / 另造一份阈值 → ② 红（取值行不再含 `sceneData` / `denoiseCamera()`）
+ *   · 把 `cameraOk` 写成常量 / 另造一份阈值 → ② 红（取值行不再含
+ *     `invalidatesTemporalHistory(` / `sceneData` / `historyEvents()`）
  *   · 顺手给 temporal 的 bindings 表加 `sceneHeader`（"接相机位"走成"绑描述符"）→ ③ 红，
  *     外加 `tests/test_compute_bindings.cppm` 那条「temporal 不该 import scene」
  *   · 端到端跳切的**图像**读数：今天**没有**（`temporal-tail --motion step` 的超阈值跳切被工具守卫
@@ -5480,7 +5481,7 @@ TEST_CASE("denoise 自研尾历史判据源树契约：首帧 / 换代 / 相机�
 	REQUIRE_MESSAGE(!combo.empty(), "record 里找不到 `.historyValid =` 那一行");
 	CHECK_MESSAGE(combo.find("frameIndex") != std::string::npos,
 		"首帧那半条没了（换代判据在构造期就记了基准，第 0 帧没有上一帧）：" << combo);
-	CHECK_MESSAGE(combo.find("histSameImage") != std::string::npos,
+	CHECK_MESSAGE(combo.find("histChanged") != std::string::npos,
 		"generation 换代那半条没了（resize 后把未定义内容当历史）：" << combo);
 	CHECK_MESSAGE(combo.find("cameraOk") != std::string::npos,
 		"相机跳切那半条没了 = 本刀修的病（跳切帧把另一个视图当历史混进 EMA）：" << combo);
@@ -5494,10 +5495,11 @@ TEST_CASE("denoise 自研尾历史判据源树契约：首帧 / 换代 / 相机�
 	CHECK_MESSAGE(countAll(combo, "&&") == 2, "组合不再是两枚 `&&`：" << combo);
 	const bool noOr = combo.find("||") == std::string::npos;
 	CHECK_MESSAGE(noOr, "组合里出现了 `||`（那是「任一作废就丢历史」，反方向的同一个病）：" << combo);
-	// 反向半边：两操作数的旧式（`histSameImage` 紧跟闭括号）不许回来。只判"含 cameraOk"的话，
-	// 有人把整行改回旧式、另塞一个没人读的 cameraOk 局部量，① 的三条都还能过。
-	const bool noLegacy = combo.find("histSameImage)") == std::string::npos;
-	CHECK_MESSAGE(noLegacy, "两操作数的旧式历史判据回来了：" << combo);
+	// 反向半边：旧名字 `histSameImage` 不许回来（B2 起判据收口到 `historyGenerationAdvanced`
+	// 的 `histChanged`）。只判"含 cameraOk"的话，有人把整行改回旧式、另塞一个没人读的
+	// cameraOk 局部量，① 的三条都还能过。
+	const bool noLegacy = combo.find("histSameImage") == std::string::npos;
+	CHECK_MESSAGE(noLegacy, "旧式 `histSameImage` 判据回来了：" << combo);
 
 	// ①′ **换代循环按成员 `histNames` 读历史**（债-204 后只有 diffuse 一路，但按名读
 	// 仍是机器判据：写死全局名单会让"哪四张历史"这件事出现第二份真相）。
@@ -5520,17 +5522,17 @@ TEST_CASE("denoise 自研尾历史判据源树契约：首帧 / 换代 / 相机�
 		"`denoiseHistSpecs()` 的出现数不是「定义 + 唯一调用」两处："
 			<< countAll(impl, "denoiseHistSpecs()"));
 
-	// ② `cameraOk` 的来源必须**就是** scene data 的 CPU 侧相机位（帧首 taaSystem 写的那一位），
-	//    而不是在节点体里另造一份跳切阈值——
+	// ② `cameraOk` 的来源必须**就是** scene data 的 CPU 侧事件位集（帧首 taaSystem 写的那一份，
+	//    B2 起与 TAA/ReSTIR/FSR 同源），而不是在节点体里另造一份跳切阈值——
 	//    那是同一个算法的第二份真相（两份阈值迟早对"什么算跳切"给出不一致的答复）。
 	const std::string camLine = lineWithToken(body, "cameraOk =");
 	REQUIRE_MESSAGE(!camLine.empty(), "record 里找不到 `cameraOk =` 那一行");
-	const bool fromScene = camLine.find("sceneData") != std::string::npos
-		&& camLine.find("denoiseCamera()") != std::string::npos
-		&& camLine.find("historyValid") != std::string::npos;
+	const bool fromScene = camLine.find("invalidatesTemporalHistory(") != std::string::npos
+		&& camLine.find("sceneData") != std::string::npos
+		&& camLine.find("historyEvents()") != std::string::npos;
 	CHECK_MESSAGE(fromScene,
-		"cameraOk 不是 SceneDataService::denoiseCamera().historyValid（跳切判据只准有一份）："
-		<< camLine);
+		"cameraOk 不是 invalidatesTemporalHistory(sceneData.historyEvents())"
+		"（跳切判据只准有一份）：" << camLine);
 
 	// ③ 🔴 这一刀的**边界**：接的是 CPU 侧那一位，**不是**给 temporal 绑 scene data 描述符。
 	//    走错成后者的两种现场：① 多映射一条 SPV 里没声明的描述符 = VVL 报布局不符（响亮，但要

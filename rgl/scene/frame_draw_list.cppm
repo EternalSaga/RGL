@@ -12,6 +12,7 @@ import shadow_config;  // PointShadowMode / PointShadowPolicy（点光阴影策�
 import mdi_rows;    // MdiShadowRow（★M-1b：真 MDI 行表的行类型；FrameDrawList::mdiSegments 的行）
 import compute_push_types_generated;  // CullPush（cull.comp.slang push constant 的反射生成物 = CullFrameInput 的布局单源）
 import rtgi_tlas_desc;  // TlasInstanceDesc（RTGI 逐帧 refit 的实例描述；rlbase 纯值模块，**不是** rt_assembly——见那个模块的头注释）
+import history_events;  // HistoryEvents（B2：历史 reset 事件位集，taaSystem 算一次、全消费者同源）
 import animation;  // C1：SkinnedPositionBatch（CPU 蒙皮 position，执行器据此 refit 动态 BLAS）
 
 namespace RGL {
@@ -401,8 +402,8 @@ export struct SceneFrameData {
 	///   细线的 box5 随抖动相位双峰 ⟹ 静止机位残余 97.8% 住在这条路上（`git:调试历史` 2026-10-06）。
 	glm::vec4 taaClipControl{0.0f};
 	// ── 去噪尾的相机快照（**不进 scene data buffer**：无 shader 消费者，纯 CPU 侧）。
-	//    现状唯一被读的字段 = `denoiseHistoryValid`（自研去噪尾的 temporal 读它判相机跳切）；
-	//    矩阵与 jitter 字段是 vendor 去噪尾（2026-11-20 已删除）留下的共用点，保留不改结构。
+	//    矩阵与 jitter 字段是 vendor 去噪尾（2026-11-20 已删除）留下的共用点，保留不改结构；
+	//    历史 reset 判据 B2 起统一走下面的 `historyEvents`（不再有第二份 bool）。
 	/// 本帧 world→view（非抖动）。
 	glm::mat4 denoiseView{1.0f};
 	/// 上一帧 world→view。
@@ -419,9 +420,7 @@ export struct SceneFrameData {
 	glm::vec2 denoiseJitter{0.0f};
 	/// 上一帧相机抖动。
 	glm::vec2 denoisePrevJitter{0.0f};
-	/// 去噪历史可用性（首帧 / resize / 相机跳切 = false ⟹ 尾走"清历史重启"）。
-	/// 与 TAA 的 `historyValid` 同源但**不看 `aa` 开关**（判据在 `taaSystem`）。
-	bool denoiseHistoryValid = false;
+
 	// ── Phase 15 批 15.1 SSR（屏幕空间反射）帧载荷，scene data 尾区 SSR 区（迁移批 S-3 起
 	//    = 契约 SsrParamsBlock 的 viewProj / params / gate 三字段，binding 31 载体）──
 	/// 本帧**抖动后** proj·view（与 @64 skyInvViewProj 严格互逆、与深度缓冲配套；口径与
@@ -742,6 +741,10 @@ export struct FrameDrawList {
 	/// `GpuLight.position` 是相对它的 float 值 ⟹ 判断「灯位有没有真的动」必须换回绝对层再比，
 	/// 否则原点 snap 一步就被误读成所有灯整体平移（见 `Resources::updateDiLightBuffer`）。
 	glm::dvec3 renderOrigin{0.0};
+	/// 本帧历史 reset 事件位集（B2 单一来源 = `taaSystem` 的 `TaaState::historyEvents`，
+	/// `fillTaaData` 填）。消费者一律经 `invalidatesTemporalHistory` 解释：
+	/// 首帧 / resize / 相机跳切失效；原点 rebase / 材质换代只是通知位。
+	HistoryEvents historyEvents = 0u;
 	/// 跨帧历史可复用的通用判据（首帧 / resize / 相机跳切 = false；与去噪尾同源）。
 	bool temporalHistoryValid = false;
 	SceneFrameData sceneData;

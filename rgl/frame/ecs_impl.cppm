@@ -36,6 +36,7 @@ import animation_instance;  // P3-play：**逐实例**动画求值接缝（clip 
                             // CPU 蒙皮 position）。拆的触发 = 加"有组件走实例、没组件走全局"这条
                             // 分支前本文件实测 493/500 代码行，按 rigid_motion / velocity_motion 先例拆
 import taa_jitter;  // 批 12.6 TAA：halton 抖动 / jitter→投影 / 跳切判据（纯函数层）
+import history_events;  // B2：HistoryEvents 位集（taaSystem 算一次，全消费者同源）
 import coordinate_rebase;  // 批 4 第一刀：motionWithOriginShift（跨帧原点差复合）
 import coordinate_space;   // 债-219 刀B：Origin<Tag> / Space*（prevOrigin 与渲染原点是两个身份）
 import restir_window_tick;  // 债-215：帧循环唯一的重投影位移生产点（systems 链后写活值载体）
@@ -369,18 +370,20 @@ void taaSystem(entt::registry& rg, const RGL::FrameTime& ft) {
 		viewProj.proj = applyProjectionJitter(viewProj.proj, viewProj.jitterPx,
 			{static_cast<float>(extent.width), static_cast<float>(extent.height)});
 
-	// ② 历史可用性（判据本体 = taaHistoryUsable 纯函数，单测覆盖）。
-	// **帧序契约**：本段必须在推进簿记之前算（用的还是上一帧的值）。
-	taa.historyValid = taaHistoryUsable(env.taaEnabled, taa.frameIndex, taa.prevExtent, now,
-		taa.prevCamPos, camPos, taa.prevForward, forward, bounds.radius);
+	// ② 历史事件与可用性（判据本体 = historyEventsFor / invalidatesTemporalHistory 纯函数，
+	// 单测覆盖）。**帧序契约**：本段必须在推进簿记之前算（用的还是上一帧的值）。
+	// 事件位集是**全消费者单一来源**（TAA/去噪尾/ReSTIR/FSR 经 CPU 快照读同一份）；
+	// 原点用 dvec3 精确比较（prevOrigin 与 position 本就是 dvec3，收窄成 float = 每帧误报）。
+	taa.historyEvents = historyEventsFor(taa.frameIndex, taa.prevExtent, now, taa.prevCamPos,
+		camPos, taa.prevForward, forward, bounds.radius, taa.prevOrigin.value,
+		origin.position.value);
+	// TAA 自己的门 = aa 开关 **且** 事件不失效。去噪尾/ReSTIR/FSR 只吃后半条（不看 aa：
+	// 它们在 aa=off 下也跑，不能继承 TAA 的开关）。
+	taa.historyValid = env.taaEnabled && !invalidatesTemporalHistory(taa.historyEvents);
+	taa.denoiseHistoryValid = !invalidatesTemporalHistory(taa.historyEvents);
 	// 水面静水档时域累积的静止判据：本帧未抖相机矩阵与上一帧逐位相同（含渲染原点平移）。
 	taa.payloadCameraStatic = sameMat4(viewProj.view, taa.prevView)
 		&& sameMat4(viewProj.projUnjittered, taa.prevProjUnjittered);
-	// 厂商去噪器的历史判据：**同一个函数、同一个帧序位置**，但把 `enabled` 写死 true —— 去噪尾
-	// 在 aa=off 下也跑，不能继承 TAA 的开关。首帧 / resize / 相机跳切三种形态与 TAA 逐位同源
-	// （`prev*` 簿记在下面 ④ 一起推进，所以两枚门永远看同一对帧）。
-	taa.denoiseHistoryValid = taaHistoryUsable(/*enabled=*/true, taa.frameIndex, taa.prevExtent, now,
-		taa.prevCamPos, camPos, taa.prevForward, forward, bounds.radius);
 
 	// ②b 本帧权重（scene data @723584.x = taaParams.x）**不经 TaaState**：批 13.14b 删掉
 	// 静态机位权重提升（static boost）后 taaSystem 不再产出 feedback，载荷直接取

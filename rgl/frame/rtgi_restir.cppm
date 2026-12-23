@@ -73,6 +73,7 @@ import vk_resources;         // Resources（descriptor heap 尺寸 + compute 访
 import render_target_cache;  // RenderTargetCache（三张 reservoir 与 fixed/fixed2 的 ensure 入口）
 import render_graph;         // kRestir* / kRtgiFixed* 契约常量 + resolvedRtExtent
 import scene_data;           // SceneDataService::headerSlot（scene.slang 的 binding 22）
+import history_events;       // B2：HistoryGenerationEpoch（历史 RT 世代的精确快照）
 import rtgi_bake;            // RtgiTraceSlots（TLAS / 颜色表 / 两张天空表 / 实例几何表）
 import compute_registry;     // ComputePassBody（本模块两个类实现的接口）
 import runtime_config;       // RtgiDenoiseLive（P1.5：命中距离米刻度的活值载体，与 rtgi_denoise 同一条路）
@@ -412,6 +413,12 @@ private:
 	 * 不发任何 Vulkan 调用，「门关 = 零设备调用」这条判据不受影响（逐字同 `RtgiTemporal`）。
 	 */
 	RenderTargetCache& rtCache;
+	/**
+	 * scene data 服务（`record` 每帧读 CPU 侧的 `historyEvents()`：首帧 / resize / 相机跳切
+	 * 与 TAA、去噪尾、FSR 同一份来源，B2 / V24）。
+	 * 引用成员在成员初始化列表里绑，早退之前就已绑好——只是绑引用，不发 Vulkan 调用。
+	 */
+	SceneDataService& sceneData;
 	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
 	vk::Extent2D halfExtent{};
 	/** 渲染网格（push 里 fullW/fullH）。 */
@@ -431,8 +438,10 @@ private:
 	 * 🔴 第 2.5 段起**必须**把接收面那三张也算进来：表面匹配与 Jacobian 的旧接收面读的是它们，
 	 * 若它们换代而 reservoir 历史没换，本帧会拿"新接收面 + 旧 reservoir"做重加权 ——
 	 * 那正是"样本与它的旧接收面来自不同帧"的形态（target/Jacobian 用错面），不崩不 NaN，只是偏。
+	 * B2 起比较与基准推进收口到 `history_events.cppm::historyGenerationAdvanced`（精确逐元素，
+	 * 不是哈希），本成员只是那份快照。
 	 */
-	std::array<uint64_t, 7> histGenerations{};
+	HistoryGenerationEpoch<7> histEpoch{};
 	/**
 	 * 时域窗长的**静止档上限**（= 配置 `rtgi.restir_history`，构造期校验 0..20）。
 	 * 🔴 它不再是逐帧 push 的值：shader 里没有 `kMaxHistoryLength` 常量，push 的值每帧由

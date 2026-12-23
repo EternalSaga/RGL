@@ -18,6 +18,7 @@ import vkerror;
 import vk_device;
 import vk_resources;
 import scene_data;
+import history_events;  // B2：historyGenerationAdvanced / invalidatesTemporalHistory（单一判据实现）
 import render_target_cache;
 import render_graph;  // kRtgiDenoise* / kRtgiFixedName / kRtgiDiffuseName + resolvedRtExtent
                       // + ensureRtgiFixedSlot / ensureRtgiDiffuseSlot / ensureRtgiAtrousSlot
@@ -501,7 +502,7 @@ RtgiDenoiseTemporal::RtgiDenoiseTemporal(DeviceContext& device, Resources& resou
 	//   diffuse 名单 —— P2b 起两条链各有四张，读错一族 = 比错对象（不响）。
 	const auto histTargets = ensureTemporalHistories(rtCache, halfExtent);
 	const std::array<uint32_t, kRtgiDenoiseHistNames.size()>& histSlots = histTargets.sampled;
-	histGenerations = histTargets.generations;
+	histEpoch = historyGenerationEpoch(histTargets.generations);
 	histNames = histTargets.names;
 
 	// ── ④ **四**张输出：storage 槽给 g_out / g_out2 / g_outLen / g_outFast，采样槽给 à-trous 三轮
@@ -655,35 +656,35 @@ void RtgiDenoiseTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan&
 	//   被钳的是整段慢历史。判据写成逐枚独立读数是为了"分叉了会响"，不信任"它们不会分叉"。
 	// ⚠ 循环体按 `histNames` 长（构造期由 `denoiseHistSpecs(specPath)` 填的本路四张），所以新增一张
 	//   历史**不需要**改这里（改的是构造期那张规格表 + 上面 bindings 的两条）。
-	bool histSameImage = true;
+	std::array<uint64_t, kRtgiDenoiseHistNames.size()> currentGenerations{};
 	for (size_t i = 0; i < histNames.size(); ++i) {
 		const auto* rt = rtCache.find(std::string{histNames[i]}.c_str());
-		const uint64_t generation = rt == nullptr ? 0u : rt->generation;
-		histSameImage = histSameImage && (generation == histGenerations[i]);
-		histGenerations[i] = generation;
+		currentGenerations[i] = rt == nullptr ? 0u : rt->generation;
 	}
+	// 任一代变都算换代；基准在 helper 里同刻推进（精确比较，不是哈希）。
+	const bool histChanged = historyGenerationAdvanced(histEpoch, currentGenerations);
 
-	// ── 相机跳切 / 瞬移（CPU 侧一位，**不占描述符**）──
+	// ── 相机跳切 / 瞬移（CPU 侧位集，**不占描述符**）──
 	// 厂商去噪器那条路一直有它（`resetHistory = firstFrame || !cam.historyValid`），本尾此前只判
 	// 换代与首帧 ⟹ 跳切那一帧把**另一个视图**当成"同一视图的上一帧"混进来（能量叠加 / 拖影）：
 	// temporal 的重投影只吃 pack 的 velocity，而 velocity 里从来没有这个跳切位移量。
-	// 这一位的来源含首帧 / resize / 跳切三种形态（判据本体 = `base/taa_jitter.cppm::
-	// taaHistoryUsable`，`enabled` 写死 true ⟹ **不随 aa 开关**，静止机位下除首帧外恒 true）。
-	const bool cameraOk = sceneData.denoiseCamera().historyValid;
-	// 🔵 **诊断行**（不是产品日志）：只在「相机位说历史不可用，而 generation 与帧号都说可用」时
+	// 来源含首帧 / resize / 跳切三种失效形态（B2 起 = `HistoryEvents` 单一来源，
+	// `invalidatesTemporalHistory` 是唯一策略点；aa 开关不参与，静止机位下除首帧外恒 true）。
+	const bool cameraOk = !invalidatesTemporalHistory(sceneData.historyEvents());
+	// 🔵 **诊断行**（不是产品日志）：只在「事件位集说历史不可用，而 generation 与帧号都说可用」时
 	//   出声。正常静止档**一次都不该出现**；出现到刷屏 = 这一位的来源错了（历史被整条关掉，
 	//   现场正是格式失配那条"换代判据恒失效"的同形病）。resize 那一帧会合法地出一行。
 	if (auto* logger = RLLogger::getInstance(); logger && !cameraOk && frameIndex > 0u)
-		logger->info("rtgi: denoise_shape temporal 历史作废 frame={} histSameImage={} "
+		logger->info("rtgi: denoise_shape temporal 历史作废 frame={} histChanged={} "
 			"cameraHistoryValid={}（换代与首帧之外的作废只能来自相机跳切；静止长跑里这行不该反复出现）",
-			frameIndex, histSameImage, cameraOk);
+			frameIndex, histChanged, cameraOk);
 
 	const RtgiDenoiseTemporalPush push{
 		.halfW = halfExtent.width,
 		.halfH = halfExtent.height,
 		// 首帧（frameIndex 0）没有上一帧；换代帧的新图没内容；相机跳切帧的上一帧是**另一个视图**。
 		// 三条任一成立都让 shader 走「只用本帧」那条分支（这就是 shader 侧不需要第三态的原因）。
-		// 🔴 三条必须**同时**在：少了 `cameraOk` 就是本刀修的病；少了 `histSameImage` 会在 resize
+		// 🔴 三条必须**同时**在：少了 `cameraOk` 就是本刀修的病；少了 `!histChanged` 会在 resize
 		//   后把未定义内容当历史。机器判据 = `tests/test_restir_gi.cppm` 的「denoise 自研尾历史判据」
 		//   那条源树锚（删掉任一个操作数即红，实测）。
 		// 🔴 P2b（2026-11-18）：这里**不再有**第四枚 `withHistory`。P2a 那一档它是必需的（spec 那
@@ -694,7 +695,7 @@ void RtgiDenoiseTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan&
 		//   不再由 push 位承重 —— 换错一族仍然会让两条链互混历史，而那条判据在绑定表与 static_assert。
 		// ⚠ 与 restir 那边不同，本枚 push 里**没有** frameIndex：temporal 的 shader 里没有随机数、
 		//   没有邻域起点，帧号不进任何数值路径（它只在这里当一次"是不是第 0 帧"）。
-		.historyValid = (frameIndex > 0u && histSameImage && cameraOk) ? 1u : 0u,
+		.historyValid = (frameIndex > 0u && !histChanged && cameraOk) ? 1u : 0u,
 		// ── 三条**数值**字段：逐字抄自**活值**（`rtgi.denoise`，两帧之间可被热载改掉）──
 		// 🔴 用**指定初始化**（`.slowHistory = …`）而不是位置聚合：债-118 记着「调用点用位置聚合
 		//   初始化时生成物重新失去保护」，而本枚 push 的 @12/@16/@20 三格**同型相邻**（全是 float），
