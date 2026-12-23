@@ -1,0 +1,895 @@
+module;
+#include <doctest/doctest.h>
+#include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED（rlvk 不含宏）
+#include <glm/glm.hpp>  // 测试 TU 与引擎同形：rlstd 不导出 glm，GMF 直接进
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+/**
+ * test_material_lobes —— `MaterialLobes` 光瓣分账（W-A1）的 CPU 镜像/源树契约 +
+ * 设备端逐位探针。
+ *
+ * ## 两层判据，缺一都有洞
+ *
+ *  ① **CPU 镜像 + 源树契约**（无设备）：C++ 镜像（`rgl/base/material_lobes.cppm`）的闭式用例
+ *     （金属/电介质/玻璃/植被/unlit/水）、边界 clamp、水膜 amount=0 零位恒等；
+ *     以及 `.slang` 真相源的契约：零 binding / 不 import scene / 只有一个派生点 /
+ *     transmissionF0 单一来源 / 消费者阈值没有搬进来 / 枚举逐值对齐。
+ *     只有它 = shader 里的公式写错没人知道（镜像自己也可能同错）。
+ *  ② **设备端探针**（`TEST_SUITE("gpu")`）：`tests/shaders/material_lobes.comp.slang`
+ *     import **真模块** `rgl/shaders/material_lobes.slang`，对每组合成输入算出全部分账字段，
+ *     与测试里**独立重写的契约参考实现**逐位对拍。只有它 = 产品 shader 改坏、镜像碰巧没改
+ *     照样绿（镜像与 shader 是两份代码）。
+ *
+ * ## 期望值独立于实现
+ *
+ * GPU 侧的 `reference()` 是按契约公式（`docs/渲染共享底座_plan.md` §3 /
+ * `docs/ssgi_gtao_plan.md` §5）重写的第二实现，**不调用、不 include C++ 镜像**；
+ * 乘法项用 `volatile` 暂存挡住 `-ffp-contract=fast` 的 FMA 收缩（理由同
+ * `test_temporal_reprojection.cppm`）。用例向量全是二进制可精确表示的值
+ *（t ∈ {0, 0.5, 1}、二进小数 albedo、零吸收 ⟹ `exp(-0)=1`），让 lerp/FMix 的
+ * 各种驱动译法给出同一结果；非零吸收的 Beer–Lambert 行为在 CPU 用例里按数学闭式验。
+ *
+ * ## 变异红线声明（哪个变异让我红）
+ *
+ *  M1 shader `diffuseBase` 的 `(1.0 - m)` 改成 `m` → GPU 用例红（实测 21 条断言失败，
+ *     首个 = case[0] 的 diffuse 分量，got 0 want 0x3DA3D70A）。
+ *  M2 shader 水膜 roughness 的 `lobeLerp(..., a)` 改成丢 `a`（直接取目标）→ GPU 用例
+ *     case[9]（amount=0.5）的 slot 6（specRoughness）与 slot 18（canonical roughness）红；
+ *     case[8]（amount=1）不变。
+ *  M3 C++ 镜像 `specRoughness` 的下限 0.04 改成 0 → CPU 用例红（实测 2 条：
+ *     「电介质 / 金属闭式」的 0.02 != 0.04 与「边界 clamp」的 0 != 0.04）。
+ *  M4 把 `iorToF0` 的公式抄回 `transmission.slang` → CPU 源树契约红（按构造，未单独实跑）。
+ *
+ * 实测记录（变异 + 还原后基线复跑）→ 交付报告；还原只准 `cp f.bak f`，不许 `git checkout --`。
+ * 还原证明：探针 SPV 的 sha256 与变异前逐位相同（`sha256sum -c`），GPU 探针 1046/1046 复绿。
+ */
+
+export module test_material_lobes;
+
+import rlstd;
+import rlvk;
+import test_support;
+import test_device_primitives;
+import material_lobes;
+import material_class;
+import scene_forward_types_generated;  // MaterialClass 枚举本体（material_class 不导出它）
+
+using namespace RGL;
+
+namespace RGL::testing::material_lobes {
+
+using testing::gpu::Fixture;
+using testing::gpu::makeImage;
+using testing::gpu::readImage;
+using testing::gpu::writeImage;
+
+// ── 源树读取（与 test_temporal_reprojection 同款：路径拼空时 ifstream 静默给空串）────
+std::string readShader(const std::string& file)
+{
+    std::ifstream in(std::string(RGL_SHADER_SRC_DIR) + "/" + file);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+int countAll(const std::string& text, const std::string& needle)
+{
+    int n = 0;
+    for (size_t pos = text.find(needle); pos != std::string::npos; pos = text.find(needle, pos + 1))
+        ++n;
+    return n;
+}
+
+// 判据只看代码，不看散文：契约检查允许注释里解释消费者策略（那正是该写的地方）。
+// 行注释与块注释都剥（简单状态机；被测代码里没有含 "//" 的字符串字面量）。
+std::string stripComments(const std::string& text)
+{
+    std::string out;
+    bool block = false;
+    for (size_t i = 0; i < text.size();)
+    {
+        if (block)
+        {
+            if (text.compare(i, 2, "*/") == 0)
+            {
+                block = false;
+                i += 2;
+            }
+            else
+                ++i;
+            continue;
+        }
+        if (text.compare(i, 2, "//") == 0)
+        {
+            while (i < text.size() && text[i] != '\n')
+                ++i;
+            continue;
+        }
+        if (text.compare(i, 2, "/*") == 0)
+        {
+            block = true;
+            i += 2;
+            continue;
+        }
+        out += text[i];
+        ++i;
+    }
+    return out;
+}
+
+// ── ① CPU 源树契约 ─────────────────────────────────────────────────────────────────
+
+TEST_CASE("MaterialLobes 契约：零 binding / 不 import scene / 单一派生点")
+{
+    const std::string helper = readShader("material_lobes.slang");
+    REQUIRE_MESSAGE(!helper.empty(), "读不到 material_lobes.slang（路径空 = 后面所有判据静默）");
+    CHECK(helper.find("import scene;") == std::string::npos);
+    CHECK(helper.find("[[vk::binding") == std::string::npos);
+    CHECK(helper.find("ConstantBuffer<") == std::string::npos);
+    CHECK(helper.find("Texture2D") == std::string::npos);
+    CHECK(helper.find("SamplerState") == std::string::npos);
+    CHECK(helper.find("StructuredBuffer") == std::string::npos);
+
+    // 唯一派生点：一个定义、一次内部调用，没有第二个算光瓣的函数。
+    CHECK(countAll(helper, "MaterialLobes deriveMaterialLobes(") == 1);
+    CHECK(countAll(helper, "CanonicalMaterial applyWetFilmToCanonical(") == 1);
+    CHECK(countAll(helper, "= applyWetFilmToCanonical(") == 1);  // 派生点内部恰好一次
+    // 四个显式分支模型各在派生函数里出现（OpaquePbr 是文档化的保守回落，不写分支；
+    // 它的枚举值由下面的枚举对账钉住）。分支的行为半边在 CPU/GPU 用例。
+    for (const char* m : {"SurfaceModel.TransmissivePbr", "SurfaceModel.Vegetation",
+             "SurfaceModel.UnlitEmissive", "SurfaceModel.WaterBody"})
+        CHECK_MESSAGE(countAll(helper, m) >= 1, "派生函数里没有模型 `" << m << "` 的分支");
+    CHECK(countAll(helper, "OpaquePbr = kSurfaceModelOpaquePbr,") == 1);
+}
+
+TEST_CASE("MaterialLobes 契约：transmissionF0 单一来源，消费者阈值没搬进模块")
+{
+    const std::string helper = readShader("material_lobes.slang");
+    const std::string transmission = readShader("transmission.slang");
+    REQUIRE_MESSAGE(!helper.empty(), "读不到 material_lobes.slang");
+    REQUIRE_MESSAGE(!transmission.empty(), "读不到 transmission.slang");
+
+    // IOR→F0 的唯一算式在 helper；transmission.slang 只转发。
+    CHECK(countAll(helper, "(clamped - 1.0) / (clamped + 1.0)") == 1);
+    CHECK(countAll(transmission, "(clamped - 1.0) / (clamped + 1.0)") == 0);
+    CHECK(countAll(transmission, "import material_lobes;") == 1);
+    CHECK(countAll(transmission, "return iorToF0(ior);") == 1);
+
+    // 不透明镜面基仍是字面量 0.04：不许用 iorToF0(1.5) 顶替（两者不是同一个 float）。
+    CHECK(countAll(helper, "lobeLerp(float3(0.04), c.albedo, m)") == 1);
+
+    // 消费者阈值/策略不进契约（选了哪条通路、AO 乘哪、裁剪容差都留在消费者）。
+    // 只看代码不看注释：注释里解释消费者策略是契约文档的一部分。
+    const std::string helperCode = stripComments(helper);
+    // 不用 `lerp` 内建：它降成 FMix，而下落在驱动手里（实测 a=1 时差 2 ulp）。
+    CHECK(countAll(helperCode, " lerp(") == 0);
+    for (const char* banned : {"kNormalThreshold", "kDepthThreshold", "discard",
+             "aoTex", "specularAO", "transmission > 0", "0.9999", "readObject",
+             "isVegetation()", "rgba16f", "shadowFactor"})
+        CHECK_MESSAGE(countAll(helperCode, banned) == 0,
+            "模块里出现消费者策略 `" << std::string(banned) << "` ⟹ 契约在变胖");
+}
+
+TEST_CASE("MaterialLobes 枚举：C++ 镜像与 shader 锚点逐值一致")
+{
+    // 先钉 C++ 侧的字面量（期望值独立于自身：写死 0..4，不是互相引用）。
+    static_assert(static_cast<uint32_t>(SurfaceModel::OpaquePbr) == 0u);
+    static_assert(static_cast<uint32_t>(SurfaceModel::TransmissivePbr) == 1u);
+    static_assert(static_cast<uint32_t>(SurfaceModel::Vegetation) == 2u);
+    static_assert(static_cast<uint32_t>(SurfaceModel::UnlitEmissive) == 3u);
+    static_assert(static_cast<uint32_t>(SurfaceModel::WaterBody) == 4u);
+
+    // shader 侧：锚点字面量与 enum 体同时在场（枚举真的引用锚点，而不是另写一份数字）。
+    const std::string helper = readShader("material_lobes.slang");
+    REQUIRE_MESSAGE(!helper.empty(), "读不到 material_lobes.slang");
+    const auto anchor = [&](const char* name, const char* enumName, uint32_t v) {
+        const std::string n = std::to_string(v);
+        CHECK_MESSAGE(helper.find("static const uint " + std::string(name) + " = " + n + "u;")
+                != std::string::npos,
+            "shader 缺锚点 " << name << " = " << n << "u");
+        CHECK_MESSAGE(helper.find(std::string(enumName) + " = " + name + ",") != std::string::npos,
+            "shader 枚举 " << enumName << " 没有引用锚点 " << name << "（值可能被另写一份）");
+    };
+    anchor("kSurfaceModelOpaquePbr", "OpaquePbr", static_cast<uint32_t>(SurfaceModel::OpaquePbr));
+    anchor("kSurfaceModelTransmissivePbr", "TransmissivePbr",
+        static_cast<uint32_t>(SurfaceModel::TransmissivePbr));
+    anchor("kSurfaceModelVegetation", "Vegetation", static_cast<uint32_t>(SurfaceModel::Vegetation));
+    anchor("kSurfaceModelUnlitEmissive", "UnlitEmissive",
+        static_cast<uint32_t>(SurfaceModel::UnlitEmissive));
+    anchor("kSurfaceModelWaterBody", "WaterBody", static_cast<uint32_t>(SurfaceModel::WaterBody));
+}
+
+// ── ① CPU 镜像闭式用例 ─────────────────────────────────────────────────────────────
+
+CanonicalMaterial baseCanonical()
+{
+    CanonicalMaterial c;
+    c.albedo = {0.5f, 0.25f, 0.125f};
+    c.metallic = 0.0f;
+    c.roughness = 0.5f;
+    c.emissive = {0.75f, 0.5f, 0.25f};
+    c.ior = 1.5f;
+    c.transmission = 0.0f;
+    c.clearcoat = 0.5f;
+    c.clearcoatRoughness = 0.5f;
+    c.sheenColor = {0.25f, 0.5f, 0.125f};
+    c.sheenRoughness = 0.5f;
+    return c;
+}
+
+WetFilmParams noWet()
+{
+    return WetFilmParams{};
+}
+
+bool allLightLobesZero(const MaterialLobes& l)
+{
+    return l.diffuseBase == glm::vec3(0.0f) && l.specBase == glm::vec3(0.0f)
+        && l.specRoughness == 0.0f && l.clearcoat == 0.0f && l.clearcoatRoughness == 0.0f
+        && l.sheenColor == glm::vec3(0.0f) && l.sheenRoughness == 0.0f
+        && l.transmission == 0.0f;
+}
+
+// 结构逐字段位比较：水膜 no-op 必须是“零位恒等”，不是“近似相等”。
+using CanonBits = std::array<uint32_t, 16>;
+CanonBits canonBits(const CanonicalMaterial& c)
+{
+    static_assert(sizeof(CanonicalMaterial) == sizeof(CanonBits),
+        "CanonicalMaterial 有 padding 的话 bit_cast 读到的填充位不是语义");
+    return std::bit_cast<CanonBits>(c);
+}
+
+TEST_CASE("deriveMaterialLobes：电介质 / 金属闭式")
+{
+    const MaterialLobes d
+        = deriveMaterialLobes(baseCanonical(), SurfaceModel::OpaquePbr, noWet());
+    CHECK(d.diffuseBase == glm::vec3(0.5f, 0.25f, 0.125f));  // (1−0)(1−0)=1
+    CHECK(d.specBase == glm::vec3(0.04f));                    // lerp(0.04, a, 0) = 0.04
+    CHECK(d.specRoughness == 0.5f);
+    CHECK(d.clearcoat == 0.5f);
+    CHECK(d.clearcoatRoughness == 0.5f);
+    CHECK(d.sheenColor == glm::vec3(0.25f, 0.5f, 0.125f));
+    CHECK(d.sheenRoughness == 0.5f);
+    CHECK(d.transmission == 0.0f);
+    CHECK(d.wetFilm == 0.0f);
+
+    CanonicalMaterial metal = baseCanonical();
+    metal.metallic = 1.0f;
+    metal.roughness = 0.02f;  // 低于 0.04 下限
+    const MaterialLobes m = deriveMaterialLobes(metal, SurfaceModel::OpaquePbr, noWet());
+    CHECK(m.diffuseBase == glm::vec3(0.0f));  // 镜子没有漫反射
+    CHECK(m.specBase == metal.albedo);        // lerp(0.04, a, 1) = a
+    CHECK(m.specRoughness == 0.04f);          // clamp 下限
+
+    metal.roughness = 2.0f;
+    CHECK(deriveMaterialLobes(metal, SurfaceModel::OpaquePbr, noWet()).specRoughness == 1.0f);
+}
+
+TEST_CASE("deriveMaterialLobes：玻璃 / 透射闭式（与 transparent.frag 的 effF0 同序）")
+{
+    CanonicalMaterial glass = baseCanonical();
+    glass.metallic = 0.0f;
+    glass.transmission = 1.0f;
+    glass.ior = 1.5f;
+    const MaterialLobes g = deriveMaterialLobes(glass, SurfaceModel::TransmissivePbr, noWet());
+    CHECK(g.diffuseBase == glm::vec3(0.0f));  // 1−T = 0
+    CHECK(g.transmission == 1.0f);
+    // 闭式：T=1 ⟹ specBase = F0(ior)，而不是字面量 0.04。
+    const float f = (1.5f - 1.0f) / (1.5f + 1.0f);
+    CHECK(g.specBase == glm::vec3(f * f));
+    CHECK_MESSAGE(g.specBase.x != 0.04f,
+        "iorToF0(1.5) 与字面量 0.04 恰好同值？那本用例失去区分力（契约要求它们是不同的 float）");
+
+    glass.transmission = 0.5f;
+    glass.metallic = 0.5f;
+    glass.ior = 2.0f;
+    const MaterialLobes h = deriveMaterialLobes(glass, SurfaceModel::TransmissivePbr, noWet());
+    CHECK(h.transmission == 0.5f);
+    CHECK(h.diffuseBase == glass.albedo * 0.5f * 0.5f);
+    const glm::vec3 dielectric = glm::vec3(0.04f) * 0.5f + glass.albedo * 0.5f;
+    const float f2 = (2.0f - 1.0f) / (2.0f + 1.0f);
+    const glm::vec3 want = dielectric * 0.5f + glm::vec3(f2 * f2) * 0.5f;
+    CHECK(h.specBase == want);
+}
+
+TEST_CASE("deriveMaterialLobes：植被 / unlit / 水面不越界")
+{
+    CanonicalMaterial veg = baseCanonical();
+    veg.metallic = 1.0f;       // 植被强制电介质：必须被忽略
+    veg.transmission = 0.5f;   // 透射光瓣不属于植被模型
+    const MaterialLobes v = deriveMaterialLobes(veg, SurfaceModel::Vegetation, noWet());
+    CHECK(v.diffuseBase == veg.albedo);   // 不用 (1−metallic)
+    CHECK(v.specBase == glm::vec3(0.04f));
+    CHECK(v.transmission == 0.0f);
+    CHECK(v.specRoughness == 0.5f);        // 直接光高光仍要 roughness
+
+    CanonicalMaterial unlit = baseCanonical();
+    unlit.clearcoat = 2.0f;
+    unlit.transmission = 1.0f;
+    const MaterialLobes u = deriveMaterialLobes(unlit, SurfaceModel::UnlitEmissive, noWet());
+    CHECK(allLightLobesZero(u));
+
+    const MaterialLobes w = deriveMaterialLobes(unlit, SurfaceModel::WaterBody, noWet());
+    CHECK(allLightLobesZero(w));
+}
+
+TEST_CASE("applyWetFilmToCanonical：amount=0 零位恒等，且只动 albedo/roughness/ior")
+{
+    const CanonicalMaterial c = baseCanonical();
+    WetFilmParams wet = noWet();
+    wet.amount = 0.0f;
+    wet.thickness = 2.5f;
+    wet.absorption = {1.0f, 2.0f, 3.0f};
+    wet.ior = 2.0f;
+    wet.roughness = 0.1f;
+    CHECK(canonBits(applyWetFilmToCanonical(c, wet)) == canonBits(c));
+
+    wet.amount = -1.0f;  // 负掩膜同样 no-op
+    CHECK(canonBits(applyWetFilmToCanonical(c, wet)) == canonBits(c));
+
+    // amount=1、吸收 0：film=exp(0)=1 ⟹ albedo 不变；roughness/ior 取目标值。
+    wet.amount = 1.0f;
+    wet.absorption = {0.0f, 0.0f, 0.0f};
+    wet.thickness = 0.75f;
+    wet.ior = 2.0f;
+    wet.roughness = 0.25f;
+    const CanonicalMaterial w1 = applyWetFilmToCanonical(c, wet);
+    CHECK(w1.albedo == c.albedo);
+    CHECK(w1.roughness == 0.25f);
+    CHECK(w1.ior == 2.0f);
+    // 其余 canonical 字段逐位不变（overlay 的作用域是写死的）。
+    CHECK(w1.metallic == c.metallic);
+    CHECK(w1.transmission == c.transmission);
+    CHECK(w1.clearcoat == c.clearcoat);
+    CHECK(w1.clearcoatRoughness == c.clearcoatRoughness);
+    CHECK(w1.sheenColor == c.sheenColor);
+    CHECK(w1.sheenRoughness == c.sheenRoughness);
+    CHECK(w1.emissive == c.emissive);
+
+    // amount=0.5：半程插值（精确二进值）。
+    wet.amount = 0.5f;
+    const CanonicalMaterial h = applyWetFilmToCanonical(c, wet);
+    CHECK(h.roughness == 0.375f);  // lerp(0.5, 0.25, 0.5)
+    CHECK(h.ior == 1.75f);         // lerp(1.5, 2.0, 0.5)
+
+    // Beer–Lambert：吸收越大越暗，且与闭式 exp 一致（CPU 侧按数学式验，不逐位）。
+    WetFilmParams dark = noWet();
+    dark.amount = 1.0f;
+    dark.thickness = 1.0f;
+    dark.absorption = {1.0f, 0.0f, 0.0f};
+    const CanonicalMaterial d = applyWetFilmToCanonical(c, dark);
+    testing::expectNear(d.albedo.x, c.albedo.x * std::exp(-1.0f), 1e-6);
+    CHECK(d.albedo.y == c.albedo.y);  // 该通道吸收 0 ⟹ film=1
+    CHECK(d.albedo.z == c.albedo.z);
+
+    // 掩膜：saturate(amount)，越界夹取。
+    wet.amount = 2.0f;
+    CHECK(deriveMaterialLobes(c, SurfaceModel::OpaquePbr, wet).wetFilm == 1.0f);
+    wet.amount = -3.0f;
+    CHECK(deriveMaterialLobes(c, SurfaceModel::OpaquePbr, wet).wetFilm == 0.0f);
+}
+
+TEST_CASE("deriveMaterialLobes：wet amount=0 时与无 overlay 逐位相同")
+{
+    const CanonicalMaterial c = baseCanonical();
+    WetFilmParams wet = noWet();
+    wet.thickness = 2.5f;
+    wet.absorption = {1.0f, 2.0f, 3.0f};
+    wet.ior = 2.0f;
+    wet.roughness = 0.1f;
+    const MaterialLobes a = deriveMaterialLobes(c, SurfaceModel::OpaquePbr, wet);
+    const MaterialLobes b = deriveMaterialLobes(c, SurfaceModel::OpaquePbr, noWet());
+    CHECK(std::bit_cast<uint32_t>(a.diffuseBase.x) == std::bit_cast<uint32_t>(b.diffuseBase.x));
+    CHECK(std::bit_cast<uint32_t>(a.diffuseBase.y) == std::bit_cast<uint32_t>(b.diffuseBase.y));
+    CHECK(std::bit_cast<uint32_t>(a.diffuseBase.z) == std::bit_cast<uint32_t>(b.diffuseBase.z));
+    CHECK(std::bit_cast<uint32_t>(a.specBase.x) == std::bit_cast<uint32_t>(b.specBase.x));
+    CHECK(std::bit_cast<uint32_t>(a.specRoughness) == std::bit_cast<uint32_t>(b.specRoughness));
+    CHECK(std::bit_cast<uint32_t>(a.clearcoat) == std::bit_cast<uint32_t>(b.clearcoat));
+    CHECK(std::bit_cast<uint32_t>(a.sheenColor.x) == std::bit_cast<uint32_t>(b.sheenColor.x));
+    CHECK(std::bit_cast<uint32_t>(a.sheenRoughness) == std::bit_cast<uint32_t>(b.sheenRoughness));
+    CHECK(std::bit_cast<uint32_t>(a.transmission) == std::bit_cast<uint32_t>(b.transmission));
+    CHECK(std::bit_cast<uint32_t>(a.wetFilm) == std::bit_cast<uint32_t>(b.wetFilm));
+}
+
+TEST_CASE("deriveMaterialLobes：边界 clamp（0/1 与越界）")
+{
+    CanonicalMaterial c = baseCanonical();
+    c.metallic = -1.0f;         // → 0
+    c.transmission = 2.0f;      // → 1
+    c.clearcoat = 2.0f;         // → 1
+    c.clearcoatRoughness = -1.0f;  // → 0.04
+    c.sheenColor = {-1.0f, 2.0f, 0.5f};  // → 0 / 1 / 0.5
+    c.sheenRoughness = 2.0f;    // → 1
+    c.roughness = -1.0f;        // → 0.04
+    const MaterialLobes l = deriveMaterialLobes(c, SurfaceModel::OpaquePbr, noWet());
+    CHECK(l.diffuseBase == glm::vec3(0.0f));  // metallic→0? 注意：-1 clamp 成 0，(1−0)=1；但 T=1 ⟹ 0
+    CHECK(l.transmission == 1.0f);
+    CHECK(l.clearcoat == 1.0f);
+    CHECK(l.clearcoatRoughness == 0.04f);
+    CHECK(l.sheenColor == glm::vec3(0.0f, 1.0f, 0.5f));
+    CHECK(l.sheenRoughness == 1.0f);
+    CHECK(l.specRoughness == 0.04f);
+    CHECK(l.specBase == glm::vec3(0.04f));  // metallic clamp 到 0
+
+    c = baseCanonical();
+    c.metallic = 2.0f;  // → 1
+    c.transmission = -2.0f;  // → 0
+    const MaterialLobes m = deriveMaterialLobes(c, SurfaceModel::OpaquePbr, noWet());
+    CHECK(m.diffuseBase == glm::vec3(0.0f));
+    CHECK(m.specBase == c.albedo);
+    CHECK(m.transmission == 0.0f);
+}
+
+TEST_CASE("resolveSurfaceModel：显式声明优先，其余按既有事实回落（不猜水）")
+{
+    using MC = MaterialClass;
+    CHECK(resolveSurfaceModel(SurfaceModel::WaterBody, MC::Unlit, 1.0f)
+        == SurfaceModel::WaterBody);  // 显式永远优先
+    CHECK(resolveSurfaceModel(std::nullopt, MC::Unlit, 1.0f) == SurfaceModel::UnlitEmissive);
+    CHECK(resolveSurfaceModel(std::nullopt, MC::Pbr, 0.3f) == SurfaceModel::TransmissivePbr);
+    CHECK(resolveSurfaceModel(std::nullopt, MC::Vegetation, 0.0f) == SurfaceModel::Vegetation);
+    CHECK(resolveSurfaceModel(std::nullopt, MC::Pbr, 0.0f) == SurfaceModel::OpaquePbr);
+    CHECK(resolveSurfaceModel(std::nullopt, MC::Pbr, -1.0f) == SurfaceModel::OpaquePbr);
+    // Light 是发光的光照类别，不是 unlit 表面（自发光在 canonical.emissive）。
+    CHECK(resolveSurfaceModel(std::nullopt, MC::Light, 0.0f) == SurfaceModel::OpaquePbr);
+    // 永不从类别/名字猜出水面：只有显式声明。
+    CHECK(resolveSurfaceModel(std::nullopt, MC::Pbr, 1.0f) != SurfaceModel::WaterBody);
+}
+
+// ── ② 设备端探针：协议（与 tests/shaders/material_lobes.comp.slang 同步）────────────
+constexpr uint32_t kInFloats = 24;
+constexpr uint32_t kOutFloats = 20;
+constexpr float kSentinel = -12345.5f;
+
+using In = std::array<float, kInFloats>;
+using Out = std::array<float, kOutFloats>;
+
+struct LobeCase
+{
+    In in{};
+    Out expected{};
+};
+
+// 独立契约参考：纯 float 实现，不经过 C++ 镜像（也不 include 它）。
+float refSat(float x)
+{
+    return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x);  // clamp(x,0,1)
+}
+
+float refClamp(float x, float lo, float hi)
+{
+    return x < lo ? lo : (x > hi ? hi : x);
+}
+
+float refLerp(float x, float y, float a)
+{
+    volatile float xa = x * (1.0f - a);  // volatile：挡 FMA 收缩
+    volatile float ya = y * a;
+    return xa + ya;
+}
+
+float refF0(float ior)
+{
+    const float clamped = ior > 1.0f ? ior : 1.0f;
+    const float f = (clamped - 1.0f) / (clamped + 1.0f);
+    return f * f;
+}
+
+Out reference(const In& in)
+{
+    const float alb = in[0], alb1 = in[1], alb2 = in[2];
+    const float metallic = in[3], roughness = in[4];
+    const float ior = in[8], transmission = in[9], clearcoat = in[10], ccRough = in[11];
+    const float sh0 = in[12], sh1 = in[13], sh2 = in[14], sheenRough = in[15];
+    const int model = static_cast<int>(in[16]);
+    const float wAmount = in[17], wThick = in[18];
+    const float wA0 = in[19], wA1 = in[20], wA2 = in[21];
+    const float wIor = in[22], wRough = in[23];
+
+    // 水膜 overlay（与契约同式：guard 先于任何算术）。
+    const float amt = refSat(wAmount);
+    float ca = alb, cb = alb1, cc = alb2, cr = roughness, ci = ior;
+    if (amt > 0.0f)
+    {
+        const float t = wThick > 0.0f ? wThick : 0.0f;
+        const float e0 = std::exp(-(wA0 > 0.0f ? wA0 : 0.0f) * t);
+        const float e1 = std::exp(-(wA1 > 0.0f ? wA1 : 0.0f) * t);
+        const float e2 = std::exp(-(wA2 > 0.0f ? wA2 : 0.0f) * t);
+        ca = refLerp(alb, alb * e0, amt);
+        cb = refLerp(alb1, alb1 * e1, amt);
+        cc = refLerp(alb2, alb2 * e2, amt);
+        cr = refLerp(roughness, refClamp(wRough, 0.04f, 1.0f), amt);
+        ci = refLerp(ior, wIor > 1.0f ? wIor : 1.0f, amt);
+    }
+
+    Out o{};
+    o[14] = refSat(wAmount);  // wetFilm 掩膜
+    o[15] = ca;
+    o[16] = cb;
+    o[17] = cc;
+    o[18] = cr;
+    o[19] = ci;
+
+    const float m = refClamp(metallic, 0.0f, 1.0f);
+    const float T = refSat(transmission);
+    if (model == 3 || model == 4)  // unlit / water：除掩膜外全零
+        return o;
+
+    o[6] = refClamp(cr, 0.04f, 1.0f);
+    o[7] = refSat(clearcoat);
+    o[8] = refClamp(ccRough, 0.04f, 1.0f);
+    o[9] = refSat(sh0);
+    o[10] = refSat(sh1);
+    o[11] = refSat(sh2);
+    o[12] = refClamp(sheenRough, 0.04f, 1.0f);
+
+    if (model == 2)  // 植被
+    {
+        o[0] = ca;
+        o[1] = cb;
+        o[2] = cc;
+        o[3] = 0.04f;
+        o[4] = 0.04f;
+        o[5] = 0.04f;
+        return o;
+    }
+
+    o[0] = ca * (1.0f - m) * (1.0f - T);
+    o[1] = cb * (1.0f - m) * (1.0f - T);
+    o[2] = cc * (1.0f - m) * (1.0f - T);
+    o[13] = T;
+    const float d0 = refLerp(0.04f, ca, m);
+    const float d1 = refLerp(0.04f, cb, m);
+    const float d2 = refLerp(0.04f, cc, m);
+    if (model == 1)  // 透射：F0(ior) 按 T 外插
+    {
+        o[3] = refLerp(d0, refF0(ci), T);
+        o[4] = refLerp(d1, refF0(ci), T);
+        o[5] = refLerp(d2, refF0(ci), T);
+    }
+    else
+    {
+        o[3] = d0;
+        o[4] = d1;
+        o[5] = d2;
+    }
+    return o;
+}
+
+// 向量选择规则（逐位判据的前提）：插值只在「a ∈ {0, 0.5, 1} 且 y−x 可精确表示」时
+// 与代数形无关（x·(1−a)+y·a 与 x+(y−x)·a 在乘 2 的幂与精确差下逐位相同）。albedo 取
+// 0.04±0.02 这类值让 lerp(0.04, albedo, m) 的差精确；ior 取 1.5（F0 与 0.04 的差由
+// Sterbenz 引理精确）。这样任何编译器/驱动的规范形都给出同一读数。
+In baseInput()
+{
+    In in{};
+    in[0] = 0.08f;  // 0.08 − 0.04 = 0.04 精确
+    in[1] = 0.02f;  // 0.04 − 0.02 = 0.02 精确
+    in[2] = 0.08f;
+    in[3] = 0.0f;   // metallic
+    in[4] = 0.5f;   // roughness
+    in[5] = 0.75f;  // emissive（派生不读，仅证明不泄漏）
+    in[6] = 0.5f;
+    in[7] = 0.25f;
+    in[8] = 1.5f;   // ior
+    in[9] = 0.0f;   // transmission
+    in[10] = 0.5f;  // clearcoat
+    in[11] = 0.5f;  // clearcoatRoughness
+    in[12] = 0.25f; // sheenColor
+    in[13] = 0.5f;
+    in[14] = 0.125f;
+    in[15] = 0.5f;  // sheenRoughness
+    in[16] = 0.0f;  // model = OpaquePbr
+    return in;
+}
+
+std::vector<LobeCase> makeCases()
+{
+    std::vector<In> ins;
+    ins.push_back(baseInput());
+
+    In metal = baseInput();
+    metal[3] = 1.0f;
+    metal[4] = 0.02f;
+    ins.push_back(metal);
+
+    In metalRough = metal;
+    metalRough[4] = 2.0f;
+    ins.push_back(metalRough);
+
+    In glass = baseInput();
+    glass[9] = 1.0f;
+    glass[16] = 1.0f;
+    ins.push_back(glass);
+
+    In halfGlass = glass;
+    halfGlass[3] = 0.5f;
+    halfGlass[9] = 0.5f;
+    halfGlass[8] = 1.5f;  // F0(1.5) 与电介质 F0 的差由 Sterbenz 精确
+    ins.push_back(halfGlass);
+
+    In veg = baseInput();
+    veg[3] = 1.0f;   // 被忽略
+    veg[9] = 0.5f;   // 被忽略
+    veg[16] = 2.0f;
+    ins.push_back(veg);
+
+    In unlit = baseInput();
+    unlit[10] = 2.0f;
+    unlit[16] = 3.0f;
+    unlit[17] = 1.0f;   // 水膜掩膜仍报事实
+    unlit[22] = 2.0f;   // 水膜目标值取差精确的档（见 baseInput 的规则）
+    unlit[23] = 0.25f;
+    ins.push_back(unlit);
+
+    In water = unlit;
+    water[16] = 4.0f;
+    ins.push_back(water);
+
+    In wetFull = baseInput();
+    wetFull[17] = 1.0f;
+    wetFull[18] = 0.75f;
+    wetFull[22] = 2.0f;
+    wetFull[23] = 0.25f;
+    ins.push_back(wetFull);
+
+    In wetHalf = wetFull;
+    wetHalf[17] = 0.5f;
+    ins.push_back(wetHalf);
+
+    In wetZero = wetFull;  // amount=0：其余水膜字段非零也必须恒等
+    wetZero[17] = 0.0f;
+    ins.push_back(wetZero);
+
+    In wetNeg = wetFull;
+    wetNeg[17] = -1.0f;
+    ins.push_back(wetNeg);
+
+    In clamps = baseInput();
+    clamps[3] = -1.0f;
+    clamps[4] = -1.0f;
+    clamps[8] = 0.5f;
+    clamps[9] = 2.0f;
+    clamps[10] = 2.0f;
+    clamps[11] = -1.0f;
+    clamps[12] = -1.0f;
+    clamps[13] = 2.0f;
+    clamps[15] = 2.0f;
+    clamps[16] = 1.0f;
+    ins.push_back(clamps);
+
+    std::vector<LobeCase> cases;
+    cases.reserve(ins.size());
+    for (const In& in : ins)
+    {
+        LobeCase c{};
+        c.in = in;
+        c.expected = reference(in);
+        cases.push_back(c);
+    }
+    return cases;
+}
+
+TEST_CASE("探针参考实现自检：闭式锚点先钉住 reference()，防止参考与 shader 一起错")
+{
+    // 这是“期望值独立于实现”的元判据：reference 是手写的第二实现，它自己也要有锚。
+    const std::vector<LobeCase> cases = makeCases();
+    REQUIRE(cases.size() == 13);
+    const Out& c0 = cases[0].expected;
+    CHECK(c0[0] == 0.08f);  // diffuse = albedo（电介质、无透射）
+    CHECK(c0[1] == 0.02f);
+    CHECK(c0[2] == 0.08f);
+    CHECK(c0[3] == 0.04f);  // spec = 0.04
+    CHECK(c0[6] == 0.5f);
+    const Out& cUnlit = cases[6].expected;
+    for (uint32_t i = 0; i < 14; ++i)
+        CHECK(cUnlit[i] == 0.0f);
+    CHECK(cUnlit[14] == 1.0f);  // 掩膜
+    const Out& cMetal = cases[1].expected;
+    CHECK(cMetal[0] == 0.0f);
+    CHECK(cMetal[3] == 0.08f);  // spec = albedo
+    CHECK(cMetal[6] == 0.04f);
+}
+
+std::vector<float> runCases(const std::vector<LobeCase>& cases)
+{
+    REQUIRE_MESSAGE(!cases.empty(), "空 case 集（哨兵断言会恒真）");
+    const Fixture fx;
+    const uint32_t n = static_cast<uint32_t>(cases.size());
+
+    std::vector<float> input(static_cast<size_t>(n) * kInFloats);
+    std::vector<float> sentinel(static_cast<size_t>(n) * kOutFloats, kSentinel);
+    for (uint32_t i = 0; i < n; ++i)
+    {
+        std::memcpy(input.data() + static_cast<size_t>(i) * kInFloats, cases[i].in.data(),
+            kInFloats * sizeof(float));
+        for (uint32_t slot = 0; slot < kOutFloats; ++slot)
+            REQUIRE_MESSAGE(cases[i].expected[slot] != kSentinel,
+                "case[" << i << "] 槽 " << slot << " 的期望值 = 哨兵 ⟹ 该槽的未写锚点会静默失效");
+    }
+    const auto toBytes = [](const std::vector<float>& v) {
+        std::vector<uint8_t> bytes(v.size() * sizeof(float));
+        std::memcpy(bytes.data(), v.data(), bytes.size());
+        return bytes;
+    };
+
+    auto inImg = makeImage(fx, vk::Format::eR32Sfloat, n * kInFloats, 1,
+        vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eTransferDst
+            | vk::ImageUsageFlagBits::eTransferSrc);
+    auto outImg = makeImage(fx, vk::Format::eR32Sfloat, n * kOutFloats, 1,
+        vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eTransferDst
+            | vk::ImageUsageFlagBits::eTransferSrc);
+    writeImage(fx, inImg, toBytes(input));
+    writeImage(fx, outImg, toBytes(sentinel));
+
+    // 判据 ⓪ 前半：先回读哨兵，再 dispatch。
+    const auto primed = readImage(fx, outImg);
+    REQUIRE(primed.size() == sentinel.size() * sizeof(float));
+    for (size_t i = 0; i < sentinel.size(); ++i)
+    {
+        float got = 0.0f;
+        std::memcpy(&got, primed.data() + i * sizeof(float), sizeof(float));
+        REQUIRE_MESSAGE(got == kSentinel,
+            "哨兵未生效：输出槽 " << i << " 读到 " << got << "（应为 " << kSentinel << "）");
+    }
+
+    vk::ImageViewCreateInfo vi{};
+    vi.image = *inImg.image;
+    vi.viewType = vk::ImageViewType::e2D;
+    vi.format = vk::Format::eR32Sfloat;
+    vi.subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+    const vk::raii::ImageView inView(fx.device(), vi);
+    vi.image = *outImg.image;
+    const vk::raii::ImageView outView(fx.device(), vi);
+
+    const std::array<vk::DescriptorSetLayoutBinding, 2> bindings{{
+        {0, vk::DescriptorType::eStorageImage, 1, vk::ShaderStageFlagBits::eCompute, nullptr},
+        {1, vk::DescriptorType::eStorageImage, 1, vk::ShaderStageFlagBits::eCompute, nullptr},
+    }};
+    vk::DescriptorSetLayoutCreateInfo li{};
+    li.setBindings(bindings);
+    const vk::raii::DescriptorSetLayout dsLayout(fx.device(), li);
+    const std::array<vk::DescriptorPoolSize, 1> poolSizes{
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage, 2}};
+    vk::DescriptorPoolCreateInfo pi{};
+    pi.flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet;
+    pi.setPoolSizes(poolSizes);
+    pi.setMaxSets(1);
+    const vk::raii::DescriptorPool pool(fx.device(), pi);
+    vk::DescriptorSetAllocateInfo sai{};
+    sai.descriptorPool = *pool;
+    sai.descriptorSetCount = 1;
+    sai.pSetLayouts = &*dsLayout;
+    const auto sets = fx.device().allocateDescriptorSets(sai);
+    REQUIRE(sets.size() == 1);
+
+    const std::array<vk::DescriptorImageInfo, 2> imgInfos{{
+        {{}, *inView, vk::ImageLayout::eGeneral},
+        {{}, *outView, vk::ImageLayout::eGeneral},
+    }};
+    std::array<vk::WriteDescriptorSet, 2> writes{};
+    for (uint32_t i = 0; i < 2u; ++i)
+    {
+        writes[i].dstSet = *sets[0];
+        writes[i].dstBinding = i;
+        writes[i].descriptorCount = 1;
+        writes[i].descriptorType = vk::DescriptorType::eStorageImage;
+        writes[i].pImageInfo = &imgInfos[i];
+    }
+    fx.device().updateDescriptorSets(writes, {});
+
+    vk::PipelineLayoutCreateInfo plci{};
+    plci.setLayoutCount = 1;
+    plci.pSetLayouts = &*dsLayout;
+    const vk::raii::PipelineLayout pipeLayout(fx.device(), plci);
+
+    std::ifstream f(RGL_TEST_SHADER_DIR "/material_lobes.comp.spv",
+        std::ios::binary | std::ios::ate);
+    REQUIRE_MESSAGE(f.is_open(),
+        "打不开 material_lobes.comp.spv（测试 SPV 缺失 = 失败，不 skip）");
+    std::vector<char> spvBytes(static_cast<size_t>(f.tellg()));
+    f.seekg(0);
+    f.read(spvBytes.data(), static_cast<std::streamsize>(spvBytes.size()));
+    const std::vector<uint32_t> code(reinterpret_cast<const uint32_t*>(spvBytes.data()),
+        reinterpret_cast<const uint32_t*>(spvBytes.data()) + spvBytes.size() / 4);
+    vk::ShaderModuleCreateInfo mi{};
+    mi.setCode(code);
+    const vk::raii::ShaderModule mod(fx.device(), mi);
+
+    vk::PipelineShaderStageCreateInfo st{};
+    st.stage = vk::ShaderStageFlagBits::eCompute;
+    st.module = *mod;
+    st.pName = "main";
+    vk::ComputePipelineCreateInfo ci{};
+    ci.stage = st;
+    ci.layout = *pipeLayout;
+    const vk::raii::Pipeline pipe(fx.device(), nullptr, ci);
+
+    const auto barrier = [](const vk::raii::Image& image, vk::PipelineStageFlags2 srcStage,
+                             vk::AccessFlags2 srcAccess, vk::PipelineStageFlags2 dstStage,
+                             vk::AccessFlags2 dstAccess) {
+        vk::ImageMemoryBarrier2 b{};
+        b.srcStageMask = srcStage;
+        b.srcAccessMask = srcAccess;
+        b.dstStageMask = dstStage;
+        b.dstAccessMask = dstAccess;
+        b.oldLayout = vk::ImageLayout::eGeneral;
+        b.newLayout = vk::ImageLayout::eGeneral;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = *image;
+        b.subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+        return b;
+    };
+
+    fx.submitAndWait([&](vk::raii::CommandBuffer& cmd) {
+        std::array pre{
+            barrier(inImg.image, vk::PipelineStageFlagBits2::eTransfer,
+                vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eComputeShader,
+                vk::AccessFlagBits2::eShaderStorageRead),
+            barrier(outImg.image, vk::PipelineStageFlagBits2::eTransfer,
+                vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eComputeShader,
+                vk::AccessFlagBits2::eShaderStorageWrite),
+        };
+        vk::DependencyInfo dep0{};
+        dep0.setImageMemoryBarriers(pre);
+        cmd.pipelineBarrier2(dep0);
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *pipe);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *pipeLayout, 0, *sets[0], {});
+        cmd.dispatch(n, 1, 1);  // [numthreads(1,1,1)]
+        const auto post = barrier(outImg.image, vk::PipelineStageFlagBits2::eComputeShader,
+            vk::AccessFlagBits2::eShaderStorageWrite, vk::PipelineStageFlagBits2::eTransfer,
+            vk::AccessFlagBits2::eTransferRead);
+        vk::DependencyInfo dep1{};
+        dep1.setImageMemoryBarriers(post);
+        cmd.pipelineBarrier2(dep1);
+    });
+
+    const auto outBytes = readImage(fx, outImg);
+    REQUIRE(outBytes.size() == sentinel.size() * sizeof(float));
+    std::vector<float> result(sentinel.size());
+    std::memcpy(result.data(), outBytes.data(), outBytes.size());
+
+    int unwritten = 0;
+    for (const float v : result)
+        if (v == kSentinel)
+            ++unwritten;
+    CHECK_MESSAGE(unwritten == 0, unwritten << " 个输出槽仍是哨兵 ⟹ compute 未写目标");
+
+    MESSAGE("设备 " << fx.deviceName() << "，case 数 " << n);
+    for (uint32_t i = 0; i < n; ++i)
+    {
+        INFO("case[" << i << "]");
+        for (uint32_t slot = 0; slot < kOutFloats; ++slot)
+        {
+            const float got = result[static_cast<size_t>(i) * kOutFloats + slot];
+            const float want = cases[i].expected[slot];
+            INFO("output slot " << slot);
+            CHECK_MESSAGE(got != kSentinel, "该槽仍是哨兵 ⟹ shader 没写它");
+            const uint32_t gotBits = std::bit_cast<uint32_t>(got);
+            const uint32_t wantBits = std::bit_cast<uint32_t>(want);
+            CHECK_MESSAGE(gotBits == wantBits,
+                "逐位不符：got " << got << " (0x" << std::hex << gotBits << ") want " << want
+                                 << " (0x" << wantBits << ")" << std::dec);
+        }
+    }
+    return result;
+}
+
+TEST_SUITE("gpu") {
+TEST_CASE("MaterialLobes 设备端逐位：真 shader 模块与独立 C++ 契约实现一致")
+{
+    runCases(makeCases());
+}
+}  // TEST_SUITE("gpu")
+
+}  // namespace RGL::testing::material_lobes

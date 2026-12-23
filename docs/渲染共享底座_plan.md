@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移），下一步 W-A1/A2（原为「计划，未实施」，同日从 `docs/ssgi_gtao_plan.md` 的 SSGI 前置中单拎）。
+> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1 已完成（MaterialLobes 契约/派生 + C++ 镜像 + GPU 探针）；下一步 W-A2（原为「计划，未实施」，同日从 `docs/ssgi_gtao_plan.md` 的 SSGI 前置中单拎）。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -243,7 +243,7 @@ V22 冷/热载入与换场景缓存命中、键变化/损坏可观测；V9 天�
 ## 7. 施工顺序与 worker 任务卡（共用构建锁，串行落盘）
 
 1. **W-B1**：`TemporalReprojection` 纯数学 helper + 四消费者迁移（阶段 A 零漂移）；共享测试向量 + 现有锚零漂移证据。**已完成（2026-12-23）**：`temporal_reprojection.slang` + TAA/ReSTIR GI/DI temporal & final/降噪尾/velocity 迁移；CPU 源树契约 + GPU 探针 870/870；基线/截图 sha256 逐位不变；16 条已知红不扩。
-2. **W-A1/A2**：`MaterialLobes` 契约/派生/资产显式声明；纯函数与资产解析单测；不接线或先只接一个消费者保锚。
+2. **W-A1/A2**：`MaterialLobes` 契约/派生/资产显式声明；纯函数与资产解析单测；不接线或先只接一个消费者保锚。**W-A1 已完成（2026-12-24）**：`material_lobes.slang` 五模型 + `CanonicalMaterial`/`WetFilmParams`/`MaterialLobes` + 单点派生 + IOR→F0 单源；`rgl/base/material_lobes.cppm` 纯镜像；CPU 11 例 + GPU 逐位探针 1046/1046，变异 3 条红；基线截图 sha256 不变；16 条已知红不扩。下一步 W-A2。
 3. **W-A3**：消费者接线（light/transparent/pbr/rtgi_hit_lighting 等）+ V10–V14 分区判据；阶段 A 锚零漂移。
 4. **W-C1/C2**：`SceneRadianceField` 契约 + 探针烘焙升级（去未遮挡天空）+ 镜面 probes；室内外机位与预算读数。
 5. **W-C4/C3**：持久缓存（键/原子写/命中/失效/计数）+ 统一消费者接线（IBL/SSR/水面/次级命中/未来 SSGI fallback）。
@@ -272,7 +272,58 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
 - **不要顺手回 VFX P3 / SSGI**：本计划收口前 VFX P3（play_script/编辑器/marker）暂停；SSGI 等本计划 + VFX P3 之后按
   `docs/ssgi_gtao_plan.md` 再启。
 
-## 9. 指针
+## 9. 施工裁决 / 哲学与决策风险台账（自治推进，待用户醒后复核）
+
+> 用户 2026-12-24 睡前授权：按计划自主推进，重大抉择/架构问题不必等醒；可能违反哲学或与既有决策冲突之处记入本表。
+> 每条记「事实 → 本次裁决 → 风险/何时复核」，不是新增需求。
+
+### 9.1 已落地（W-B1 / W-A1）
+- **W-B1 范围比任务卡四消费者多两处**：实际把 `rtgi_di_final.comp.slang` 与 `velocity.frag.slang` 迁到同一 `TemporalReprojection`
+  数学；纯数学抽离不改策略/量化，截图/探针逐位零漂移。风险 = 未来改共享 helper 会多动两个消费者，按阶段 B/C 单刀 A/B。
+- **W-A1 `specBase` 与粗糙度拆字段**：计划字面 `specBase = F0 + roughness` 若照字面会把颜色与标量混进一个字段；本次裁决
+  `specBase` 只存 F0 颜色，粗糙度另置 `specRoughness`（plan 中 `+` 按「同一分支一起给」解释）。风险 = A3 接线必须同时读两字段。
+- **W-A1 显式插值 `lobeLerp(x,y,a)=x*(1-a)+y*a`**：实测 Slang `lerp`→`FMix` 在 a=1 时不等 y（NVIDIA 5090 上差 2 ulp），
+  故 `material_lobes.slang` 不用 `lerp`。**与现有消费者 `lerp` 的差异**属 A3 阶段 B/重锚边界：接线时若出现 ≤2 ulp 漂移，
+  单独 A/B 并记录旧/新锚，不能塞进阶段 A 硬改；风险 = A3 零漂移不是结构性保证而是逐消费者实测。
+- **W-A1 植被环境镜面未加独立布尔**：`specBase` 保持 `0.04`（直接光高光不能绕），环境镜面 ×0 仍由 A3 消费者按显式
+  `SurfaceModel == Vegetation` 保留。**哲学风险**：模型语义在派生点与消费者两处都被知道（不是单点真相），A3 必须明确标注并
+  在 V10–V14 判据里钉住；若后续要消灭这处双读，需再改契约并 A/B。
+- **W-A1 `wet_film` 与现有全局湿面并存**：现有 `WetTuning` + `deferred_geometry` 按 roughness 门控做的场景级湿面调制**原样保留**；
+  新 `wet_film` 是逐资产显式 overlay（`amount/thickness/absorption/ior/roughness`），两者同名不同义。**风险**：未来同屏叠加可能
+  双计/互相覆盖；A2/A3 期间必须保持两条路径独立，是否合并由后续单独裁决并 A/B，不在 A1/A2 顺手改。
+- **W-A1 `SurfaceModel` vs `MaterialClass` 双分类**：`MaterialClass`（管线/光照类别）一行不改；`SurfaceModel` 显式声明 + C++
+  `resolveSurfaceModel` 兼容回落。**风险**：显式模型与 legacy class/unlit/transmission 矛盾时的优先级必须在 A2 用表驱动测试钉死
+  （当前 A1 兼容层：显式 > unlit > transmission>0 > vegetation > opaque；`WaterBody` 只能显式，`Light` 落 `OpaquePbr`）。
+- **W-A1 IOR→F0 单源化了 `transmission.slang`**：`transmissionF0` 改为转发 `material_lobes.slang::iorToF0`，`transparency/point_shadow`
+  SPV 依赖补登。实测 `transparent.frag.spv` 仅 ID 编号变化、归一化指令流相同，其余三个产物字节相同；主 agent 重采
+  `baseline1_ext_gi`/`baseline2_int_di` sha256 与 W-B1 前一致。风险 = `transmission.slang` 现在传递依赖 `material_lobes`，
+  后续动该 helper 的影响面更大，依赖清单必须随 `just reflect`/R1 维持。
+- **W-A1 水膜 Beer–Lambert 的 GPU 判据边界**：GPU 探针只用零吸收（`exp(-0)=1` 精确逐位），非零吸收由 CPU 数学闭式覆盖；
+  GPU `exp` 与 CPU `expf` 不保证逐位相同。**风险**：未来若把非零吸收纳入逐位契约，需要专用数值判据而非硬加容差。
+
+### 9.2 待实施轨道的已识别冲突 / 高风险管理
+- **SH9 能量问题（用户 2026-12-24 提示）**：当前烘焙主路径未“减去太阳”；真实施加的是 ReSTIR 的 B-only 天空表
+  （`makeSkyCellsNoSun` + resolve 加回，实测净偏亮 +0.081 LSB，属无偏估计量不是能量损失）。实际隐患 = 命中面用**未遮挡**全局
+  天空 SH（室内漏天光）且又加直接太阳（潜在双计）、`envIntensity` 在天空/命中面两处标定不一致、单次弹射、镜面仍走 env cubemap。
+  Track C 契约必须显式定：场存 L 还是 E；太阳/直接光归场一次还是灯 pass 一次；`envIntensity` 单点乘法；场外回退。
+  任何修正都改既有锚，必须单独 A/B 分桶记录，不与阶段 A 混刀。
+- **Track C 现有 `shadeAmbient` 硬约束**：`docs/rtgi_plan.md` 有“不许改 `shadeAmbient` 常数与形态”的既有约束；统一 IBL/SSR/水面
+  消费者不能顺手改它，需新入口或分阶段 A/B。风险 = 与常量/形态冻结冲突；记录为待 A/B 裁决。
+- **Track C 多份 SH9 场并存**：主体探针 SH9、表面探针、自发光 SH9 已三份；新 `SceneRadianceField` 若再加第四份，有双源/预算风险；
+  合并它们会动 `rtgi.surface_probes*` 门与落盘契约，C1/C2 先不合并，只做统一消费入口并记录。
+- **Track C 缓存即第二真相源风险**：键必须包含几何/静态灯/天空 HDR/`envIntensity`/style/band gain/探针参数（密度、射线数、迭代数、
+  面大小、格式）/baker 版本；miss 必须逐项点名，损坏不得静默回天空。缺失/失效行为与现有纹理缓存“缺失不出声”不同，需新口径。
+- **Track D `externalImage` 删除与既有 16 红**：不恢复后门、保留 EVSSM/hybrid；需要把 `externalImage` 整 kind 删掉并以图属
+  `offscreen`/`depthOffscreen` 多 mip/多描述符/depth 目标替换。风险：`graphPlansImageLayout` 目前无生产调用点（计划声称的 plan-only
+  早退实际不在），D 必须决定删除该函数或真正接进 plan（否则“单一来源不承重”）；描述符 sampled SRO vs storage General 布局、
+  预发堆槽与首建顺序、图哈希/旧测试重写都要单独 A/B/重锚；`test_attachment_external_image` 等旧用例不能只改断言保绿而要让新机制
+  带变异红线。
+- **Track D 点光 face depth 多 tile 渲染**：`GraphicsPassTargets` 可给 depth view，建议整图一个 rendering 实例逐 tile viewport/scissor；
+  若保留逐 tile 实例需为 `GraphicsDepthTarget` 补 image 句柄发同布局 barrier。风险 = 动态渲染实例间无隐式依赖，漏 barrier 是 VVL 级错误。
+- **阶段 B/C 的既有锚债务**：F4 记录的出厂 f64 floor hash 与旧文档锚差异（`673f122f…` vs 旧文档）未追因；任何阶段 B/C 重锚前
+  先记录当前基线并单列差异，不把既有漂移混入新刀。
+
+## 10. 指针
 
 - `docs/ssgi_gtao_plan.md`（§2.3 辐亮度场/缓存、§4.6 重投影、§5 材质分账、§7 分阶段、§8 判据）
 - 材质相关：`rgl/base/material_class.cppm`、`rgl/shaders/material_class.slang`、`rgl/base/material_wiring.cppm`、

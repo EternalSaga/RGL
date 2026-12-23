@@ -63,8 +63,8 @@ rgl_shader_specialize(procedural_geometry.frag PROC_WATERWEED_FRAG_SPV Waterweed
 # 逐物体 od.materialClass）+ unlit 特化 `TransparentUnlit`（早退折成死码，见 shader 里的接口注释）。
 # 2026-11-22 起 unlit 不再是 `#define` + `#include` 的 wrapper 文件，产物名沿用 `transparent_unlit.frag.spv`
 # ⟹ registry / configs / 测试一字不改。
-rgl_shader_specialize(transparent.frag TRANSPARENT_FRAG_SPV TransparentLit transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission)
-rgl_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnlit transparent_unlit.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission)
+rgl_shader_specialize(transparent.frag TRANSPARENT_FRAG_SPV TransparentLit transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission material_lobes)
+rgl_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnlit transparent_unlit.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission material_lobes)
 # Phase 7 D1：light pass（全屏大三角 mesh + 采样 G-buffer 的 deferred 光照 frag）。
 # DEP 里的 pbr = 共享着色核（2026-10-18 透明混合管线刀0 抽出，docs/透明混合管线_plan.md §1-2）：
 # 改 pbr.slang 必须触发 light.frag **全部六个变体**重编译（漏一个 = 该变体吃陈旧 SPV，
@@ -175,11 +175,11 @@ rgl_shader(contact_shadow_rt.frag CONTACT_SHADOW_RT_FRAG_SPV scene material_clas
 # `shadeLights` 点光分支（与 contact shadow 那条定向光轴互不覆盖）。门关 = 图里
 # 没有这条 pass = 出厂形态**结构性**不变（同 contact shadow 的纪律）。DEP = scene（octDecode /
 # readRtgiParams）+ lights（readLightCount / readGpuLight，binding 24 灯位）。
-rgl_shader(point_shadow.frag POINT_SHADOW_FRAG_SPV scene lights material_class scene_tables transmission point_shadow_policy point_shadow_rt point_shadow_evssm)
+rgl_shader(point_shadow.frag POINT_SHADOW_FRAG_SPV scene lights material_class scene_tables transmission material_lobes point_shadow_policy point_shadow_rt point_shadow_evssm)
 # I2 Phase 2：点光策略变体（`point_shadows = "rt_ssp"/"evssm"/"hybrid"` 三档选它；旧 "off"/"rt"
 # 仍选上面那条原版 SPV ⟹ 旧档 token 流与编译产物逐位不变）。接口差 = 变体读 binding 73 的
 # PointShadowPolicyBlock（scene data 尾区），泛型特化表达不了全局 binding 的**使用**，故留 -D。
-rgl_shader_defined(point_shadow.frag POINT_SHADOW_POLICY_FRAG_SPV POINT_SHADOW_POLICY scene lights material_class scene_tables transmission point_shadow_policy point_shadow_rt point_shadow_evssm)
+rgl_shader_defined(point_shadow.frag POINT_SHADOW_POLICY_FRAG_SPV POINT_SHADOW_POLICY scene lights material_class scene_tables transmission material_lobes point_shadow_policy point_shadow_rt point_shadow_evssm)
 rgl_shader(velocity.frag VELOCITY_FRAG_SPV scene material_class temporal_reprojection)   # 批 14.4：逐像素速度场（全屏 pass，消费 scene data 既有槽位）
 # D 批（债-35 ②）：蒙皮对象速度 prepass（独立入口，不动 skinning.slang）。mesh 用上一帧调色板/
 # 对象矩阵算 prevClip（binding 60/61 来自独立历史 buffer）；frag 按 velocity.frag 同式算基空间速度
@@ -562,6 +562,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/camera_config_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_render_config.cppm"  # 「渲染该用哪份 SPV」那一小撮配置（PipelineSpec：规格名 + mesh/frag/task 路径）。拆的判据 = **消费者与失效形态**：rlframe 的 shader_registry 只吃这一枚（失效 = 选错 SPV 对），而 scene_config 是「场景里有什么/长什么样」且 import 物理（entities[].physics）。原先 shader_registry 顺带 import 整份 scene_config ⟹ rlframe 的 import 闭包看得见物理（docs/物理模块化_plan.md §1.2 第一条易漏边）。scene_config 用 `export import` 重新导出 ⟹ 既有消费者零改动。零设备 ⟹ rlbase
     "${CMAKE_CURRENT_SOURCE_DIR}/base/material_class.cppm"  # 材质类别 C++ 侧派生（classFromStyle，纯函数 ⟹ rlbase）。与 shader 侧 material_class.slang 共用反射生成的 MaterialClass enum，case 值只有 schema 一处真相
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/material_lobes.cppm"  # W-A1：材质光瓣分账（MaterialLobes 派生 + 水膜 overlay + 显式 SurfaceModel）的 C++ **镜像**，只作单测/资产诊断。运行期真相源 = shader rgl/shaders/material_lobes.slang（GPU 探针 import 真模块）；纯值与算术零设备 ⟹ rlbase。判据 = tests/test_material_lobes.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/material_wiring.cppm"  # 材质接线表（configs/material_wiring.lua）装载器 + 强 schema 校验 + 纯查询/dump。零设备（Lua 解析 + 查表）⟹ rlbase。数据档把"哪几格、指向哪个 SPV"归一到一处，逻辑（blend 永不查 deferred）仍在 scene_config 结构上保证。判据 = tests/test_material_wiring.cppm + imgqa wiring dump
     "${CMAKE_CURRENT_SOURCE_DIR}/base/material_wiring_impl.cppm"  # 同上（实现分区单元；Lua 表 → MaterialWiring 的严格解析，未知键/重名/两族成对/spec 存在全在装载期拒）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_param_defaults.cppm"  # 节点参数 schema 的五枚出厂默认值（TAA/AO）。拆的判据 = 职责边界：完整 scene_config 带 entities[].physics（物理侧），而 render_graph_features 只要这些标量种子；原先经目录让 rlframe 的 RPC 接线把 physics_types 带进渲染闭包（docs/物理模块化_plan.md §3）。SceneConfig 成员初值直接引用本模块常量 = 仍是唯一真相源；先例 = scene_render_config

@@ -357,6 +357,7 @@ set(RGL_TEST_SOURCES
     test_restir_gi.cppm # 门 rtgi.restir（ReSTIR GI 第 1 段）的 **reservoir 估计量代数面**（**纯 CPU**，零设备）：闭式 (★) L = L̂·mean(lum Lᵢ)/lum(L̂) 的三条推论（常数天空恰为 1 / 常数 baseColor 恰为该色 / 变亮度下 lum 输出 = 候选亮度均值，期望值**不经 reservoir 任何一步**独立算）+ π 在全链相消（pdfScale 1 vs 1/π 逐位同，**且**逐候选重标定必须改变结果 = 对称判据的另半边）+ 🔴 反向锚点「确定性大者胜破坏色度无偏」（配对样本差：随机版残差 <0.02、大者胜版 >0.05 且大 5 倍 = 旧 spike 全图压暗 9.5% 的机制）+ 源树对账（π 字面量零枚 / init 必须 import rtgi_hemi 且**不许**有 kR2Alpha 实现体 / resolve **不许** import scene / 两条 pass 不许自己摸 reservoir 的 .w 通道）
     test_restir_gi_algebra.cppm # gpu 套件：**真 `restir_gi.slang`** 的设备端代数（不是 CPU 副本）——测试 shader import 引擎模块，1 case/线程跑 Make 三态 / Combine 选中与不选中 / Finalize basic+bias+零分母 / Shade+Empty / Pack 与 Unpack 两个方向的通道映射；每条用例先回读哨兵自证，再逐 16 槽对拍
     test_temporal_reprojection.cppm # 重投影共享纯数学（阶段 A）：CPU 源树契约（helper 零 binding/不 import scene、mulM 与 y 翻转逐字同源、四消费者迁移无旧式、阈值量化仍在原位）+ gpu 套件 **真 `temporal_reprojection.slang`** 的逐位探针（同一组合成输入 vs 独立 C++ 契约实现；哨兵自证）
+    test_material_lobes.cppm # W-A1 材质光瓣分账：CPU 镜像闭式（金属/电介质/玻璃/植被/unlit/水/边界 clamp/水膜 amount=0 零位恒等）+ 源树契约（零 binding/不 import scene/单一派生点/transmissionF0 单一来源/枚举逐值）+ gpu 套件 **真 `material_lobes.slang`** 的逐位探针（同一组合成输入 vs 独立 C++ 契约实现；哨兵自证）
     test_rt_gt_pixel.cppm            # GT 逐像素 direct（**纯 CPU**，零设备）：oct 法线解码对拍 / readback 字节 → RT 原点空间输入（double 域减法）/ 非有限与负值统计 / 32B 落盘头
                                       # —— probeRayBasis 两个闭式姿态（identity + 45° 俯角）+ aspect 钉带 + 退化早退
                                       # —— probeRayAt 四角逐分量闭式（y 翻转口径 + 非 1 宽高比各钉一处）+ 中心行 ndcY 恰 0
@@ -468,6 +469,13 @@ compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/temporal_reprojection
     TEMPORAL_REPROJECTION_COMP_SPV "${CMAKE_SOURCE_DIR}/rgl/shaders"
     "${CMAKE_SOURCE_DIR}/rgl/shaders/temporal_reprojection.slang")
 
+# 材质光瓣分账探针（tests/test_material_lobes.cppm）：测试 shader import 引擎真模块
+# `material_lobes.slang`（零 binding、不 import scene）⟹ 只列它自己一条 dep：改契约必须重编
+# 本探针 SPV，否则对拍的是过期公式，红/绿都无意义。
+compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/material_lobes.comp.slang"
+    MATERIAL_LOBES_COMP_SPV "${CMAKE_SOURCE_DIR}/rgl/shaders"
+    "${CMAKE_SOURCE_DIR}/rgl/shaders/material_lobes.slang")
+
 # ─── 测试支撑模块 ─────────────────────────────────────────────────────────
 # doctest 头（GMF）+ 共享断言宏 + **确定性采样器**。确定性是硬要求：历史教训
 # 元模式「验证工具自己错」——属性测试用真随机时，失败无法重跑，"上次跑过"也不等于
@@ -508,6 +516,7 @@ target_sources(rgl_tests PRIVATE ${IZB_SPIKE_MESH_SPV} ${IZB_SPIKE_FRAG_SPV}
     ${DHEAP_STRIDE_COMP_SPV} ${DHEAP_STRIDE_WRONG_COMP_SPV}
     ${RESTIR_GI_ALGEBRA_SPV}
     ${TEMPORAL_REPROJECTION_COMP_SPV}
+    ${MATERIAL_LOBES_COMP_SPV}
     ${RT_HIT_COMP_SPV})
 # 链接面：rlbase 之外**也**链 rlgfx/rlscene/rlframe（批 12.2d）。
 #

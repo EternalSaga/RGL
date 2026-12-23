@@ -5,14 +5,15 @@
 // helper 模块里，被 import 进各自的编译单元。
 
 import scene;  // ObjectMaterialExt（scene.slang 的材质扩展表契约）
+import material_lobes;  // iorToF0：IOR→F0 的唯一算式（本文件的 transmissionF0 只转发）
 
 /// IOR → 法向入射 F0（标准 glTF 近似：`((ior − 1)/(ior + 1))²`）。
 /// ior < 1 按 1 夹住（分母不会过零，结果 ∈ [0,1)）。
+/// 🔴 算式单一来源 = `material_lobes.slang::iorToF0`；本函数只是既有调用面的转发，
+/// 不要再把公式抄回来（`transparent.frag` / `point_shadow.frag` 的 import 面不变）。
 float3 transmissionF0(float ior)
 {
-    const float clamped = max(ior, 1.0);
-    const float f = (clamped - 1.0) / (clamped + 1.0);
-    return float3(f * f);
+    return iorToF0(ior);
 }
 
 /// `KHR_materials_volume` 的 Beer–Lambert 透射率 = `attenuationColor^(thickness/attenuationDistance)`。
