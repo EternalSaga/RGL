@@ -192,6 +192,10 @@ rgl_reflect_slang(shaders/rt_gt_sky.slang shaders/rt_gt_sky_schema.lua rt_gt_sky
 # C++ 侧 sizeof 可对账 ⟹ 必须进 schema。这张表是 spatial 那一段**唯一**的跨侧布局事实
 # （CPU 生成 8192 项 → GPU 逐元素读），生成物自带 sizeof/offsetof assert，两侧不再各抄 8 这个数。
 rgl_reflect_slang(shaders/restir_gi_offsets.slang shaders/restir_gi_offsets_schema.lua restir_gi_offsets_types_generated)
+# VFX 粒子契约（docs/粒子特效_plan.md §4.2/§5）：粒子池元素 / 生成指令 / 逐 emitter 参数表 /
+# 曲线 LUT / draw push 类型。C++ 侧 import vfx_particles_types_generated。入口 shader 五个，
+# 其中 spawn/simulate 的 binding 表与 push 布局在下面对应的 compute 管线名单里。
+rgl_reflect_slang(shaders/vfx_particles.slang shaders/vfx_particles_schema.lua vfx_particles_types_generated)
 
 # compute binding 表（B2，docs/compute_调研.md §7.10/§7.11）——**一条管线两份产物**：
 # compute_access.json（binding × 方向）+ compute_bindings_generated.cppm（binding 名 → 号）。
@@ -243,7 +247,11 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/bloom_apply.comp.slang
     # 标准透射（P2b）：透明段之前的 scene_hdr → transmission_color 背景副本。
     shaders/transmission_copy.comp.slang
-    shaders/stream_fanout.comp.slang)
+    shaders/stream_fanout.comp.slang
+    # VFX 粒子（docs/粒子特效_plan.md §4.2）：spawn 与 simulate 两个 compute 入口。
+    # 节点体要按名烘 mapping（access 表）与填 push（push 布局），两份产物都少不了。
+    shaders/vfx_spawn.comp.slang
+    shaders/vfx_simulate.comp.slang)
 
 # GT 参考路径追踪刀 6-A：RT pipeline 的 raygen 入口 binding 表（`STAGE=raygeneration`）。
 #
@@ -339,7 +347,12 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/bloom_apply.comp.slang
     # 标准透射（P2b）：透明段之前的 scene_hdr → transmission_color 背景副本。
     shaders/transmission_copy.comp.slang
-    shaders/stream_fanout.comp.slang)
+    shaders/stream_fanout.comp.slang
+    # VFX 粒子（docs/粒子特效_plan.md §4.2）：两枚 compute 入口的 push（VfxSpawnPush /
+    # VfxSimPush）。vfx_draw.task 的 VfxDrawPush **不**在这里：它已由 vfx_particles_schema.lua
+    # 的 vertexLayouts 提取（同一类型造两份生成物 = 第二个真相源）。
+    shaders/vfx_spawn.comp.slang
+    shaders/vfx_simulate.comp.slang)
 
 # features 管线（config JSON → 模板渲染，无 slangc 步骤）
 set(FEATURES_CPPM "${GEN_SRC_DIR}/features_generated.cppm")

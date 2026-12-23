@@ -164,7 +164,7 @@ namespace {
  * 顺序无意义（查表是线性扫 + 无序对比较），但每条都写**为什么这条边覆盖它**：红了要能就地判断
  * 是「漏申报」还是「这条 hazard 本就不该存在」，而不是再去读一遍两个模块的录制代码。
  */
-constexpr std::array<RgComputeHazardEdge, 6> kComputeHazardEdges = {
+constexpr std::array<RgComputeHazardEdge, 7> kComputeHazardEdges = {
 	// EVSSM 矩链第一跳：moments dispatch 把矩写进 mip0（mipSlots[0]，storage image），
 	// 第一级 downsample 的 mipSrc 读同一个槽。覆盖边 = evssm_moments_chain：recordFrame 的
 	// ③ 循环在**每次** downsample dispatch 之前发它一次，第一条正好夹在 moments 写之后；
@@ -231,6 +231,15 @@ constexpr std::array<RgComputeHazardEdge, 6> kComputeHazardEdges = {
 		.readerParam = "sequences",
 		.edge = RgSyncEdgeId::cullSeqFanoutChain,
 	},
+	// VFX：spawn dispatch 写粒子池（RW），simulate dispatch 又读又写同一个池。覆盖边 =
+	// vfx_spawn_to_simulate：VfxSimBody::record 在两个 dispatch 之间发它一次。
+	RgComputeHazardEdge{
+		.writerShader = "vfx_spawn.comp.slang",
+		.writerParam = "particles",
+		.readerShader = "vfx_simulate.comp.slang",
+		.readerParam = "particles",
+		.edge = RgSyncEdgeId::vfxSpawnToSimulate,
+	},
 };
 
 }  // namespace
@@ -280,7 +289,7 @@ namespace {
  * `evssm_moments_to_light` 边同步，但那套申报 API（declareBufferProductions/Consumptions）
  * 是 buffer 专属的；externalImage 的生产/消费声明直接写在图 plan 里，图已经看得见。
  */
-constexpr std::array<RgAttachmentSyncEdge, 4> kAttachmentSyncEdges = {
+constexpr std::array<RgAttachmentSyncEdge, 5> kAttachmentSyncEdges = {
 	// meshlet 可见标志表：compute 写（帧首 prologue，图侧以 pass 0 为生产者锚点）→
 	// mesh shader 读（binding 21 早退，图侧以首个 drawSource=opaque 的 drawMesh pass 为
 	// 消费者锚点）。覆盖边 = meshlet_visible_write_to_mesh；跨帧写前依赖是另一条边
@@ -304,6 +313,13 @@ constexpr std::array<RgAttachmentSyncEdge, 4> kAttachmentSyncEdges = {
 	RgAttachmentSyncEdge{
 		.attachment = "izb_mask",
 		.edge = RgSyncEdgeId::izbMaskToLight,
+	},
+	// VFX：粒子池在 `vfx_sim`（storageWrite）与 `vfx_draw`（storageRead）之间共享；覆盖边 =
+	// vfx_particles_to_draw（sim 末尾发）。表行是字面量（rlgfx 不 import rlscene 的常量），
+	// 与 kVfxParticlesBufferName 的一致性由 tests/test_attachment_sync.cppm 钉死。
+	RgAttachmentSyncEdge{
+		.attachment = "vfx_particles",
+		.edge = RgSyncEdgeId::vfxParticlesToDraw,
 	},
 };
 

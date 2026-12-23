@@ -92,6 +92,9 @@ set(RGL_TEST_SOURCES
     test_frame_time.cppm        # 确定性 T0/T1a：advanceFrame 单入口（正常 / 上限恰好 / 负增量夹 0 / 帧号 0 起单调连续）+ 显式 maxDeltaSeconds（0.1 与 0.05 两档）+ 阳性锚点先钉初值；四条变异红线（去掉上/下限 clamp、返回前自增帧号、硬编码 0.1）
     test_sim_config.cppm        # 确定性 T1a/T1b-1：configs/sim.lua 严格解析（四键必填 / 未知键 fail-fast / 类型错 / 三范围两端接受与越界拒绝 / mode 闭集合 / fixedStepSeconds 逐位 + 120Hz 派生）+ 阳性锚点先解析字段再派生；变异红线 M3（忽略未知键）/ 删范围检查 / 硬编码 1/60
     test_audio_config.cppm      # 独立音频配置 audio.lua 的严格解析（rlbase，零设备）：合法档逐字段 + 缺省值（省略 enabled=true、spatial=false、volume=1）+ enabled=false 合法但仍校验 + 未知根/clip 键 + listener 只认 camera + 音量非负有限（负值/NaN）+ events/music 引用不存在 clip + 类型错与空串逐项点名；M1–M7 变异红线
+    test_vfx_descriptor.cppm    # VFX 运行时描述（rlbase，纯 CPU 零设备）：完整导出产物逐字段 + 缺省落地（budget 2048 / end=duration / blend·soft 材质表）+ budget 边界与 burst 总和 + 各层未知键/非法枚举/交叉字段/曲线严格性/track 时间序逐条拒绝 + 错误消息点名路径 + 标量/vec4 曲线与四元数/yaw/轨迹采样闭式（端点夹取、clamp vs loop、最短弧）；M1–M7 变异红线（见文件头）
+    test_vfx_plan.cppm          # VFX 图侧（P2 图形侧，纯 CPU 零设备）：生产 vfx_plan.lua 经真 LuaPlanProvider 落内建 deferred 图的形状 golden（五附件逐档 / 三 pass 逐字段 / 线性序 / consumer redirect / 可编译 / 幂等）+ 自定义 Lua 图兼容 + 拒绝面（缺消费者 missingAnchor / 缺 depth missingRole）+ 目录次序（vfx before bloom，错误序 orderConflict）+ 门映射 + buffer 字节契约；变异红线见文件头
+    test_vfx_runtime.cppm       # VFX 时间轴运行时（rlscene，纯 CPU 零设备）：真夹具装载 + 固定/变 dt 总发射对闭式 + burst 只发一次 + between/caster 变换列（减渲染原点）+ LUT 与采样器逐点一致 + 材质/形状/标志映射 + 槽位复用与世代递增 + 同输入同输出 + oneshot 回收 + loop 回卷 + 未知 id 点名 + 池耗尽显式拒绝；M1–M5 变异红线（见文件头）
     test_game_events.cppm       # 中性语义事件队列（rlbase，零设备）：带/不带位置事件逐字段与顺序 + drain 取走后清空不串帧 + 空名字/NaN/±inf 丢弃 + clear；G1–G5 变异红线
     test_audio_host.cppm        # 音频宿主（rlaudio_host，不属于引擎七层）+ 假插件真 dlopen：相机→监听者闭式、mount 的 clips 编号/流式标志/音量、startMusic 循环 2D、update 事件→play 请求逐字段与队列清空/未映射忽略、缺插件/入口空/ABI 版本/结构大小/空函数表/创建失败/加载失败/播放失败；H1–H7 变异红线
     test_sim_clock.cppm         # 确定性 T1b-1：advanceSim 调度（deterministic 1 步/帧 + 步号 1..10 + 不碰累积器；realtime 逐字复刻累积器：60/120Hz、上限 1 vs 4 丢 5 vs 2、夹 0.01 vs 0.1、负/零 dt、u64 跨帧累加） + M1–M3 变异红线
@@ -585,6 +588,10 @@ target_compile_definitions(rgl_tests PRIVATE RGL_MODULE_SRC_DIR="${CMAKE_SOURCE_
 # deferredRenderGraphDesc() 那份 9 pass 的测试最小图；机制同上面的源树路径宏。
 target_compile_definitions(rgl_tests PRIVATE
     RGL_TEST_CONFIG_DIR="${CMAKE_SOURCE_DIR}/configs")
+# VFX 导出产物夹具（真产物：NAS `goldensun_assets/vfx/export/<id>.rgl.lua` 的逐字节副本）。
+# 测试运行时读源树文件，不另写一份"长得一样"的手写假夹具（同 procedural_preset_data 惯例）。
+target_compile_definitions(rgl_tests PRIVATE
+    RGL_VFX_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/vfx")
 # 引擎 SPV 由 rgl 目标的 slang 规则产出：rgl_tests 直接依赖它，否则 `just test-gpu`
 # 单测目标时拿到陈旧 SPV（"改完 shader 没重建就报全通过"的 modules 环境坑同款）。
 add_dependencies(rgl_tests rgl)

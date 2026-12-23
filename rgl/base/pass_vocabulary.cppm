@@ -57,14 +57,14 @@ export struct RgStateName {
 };
 
 /**
- * pass.state 全量状态名词表（**单一真相源**，19 条）——键集合 = StateKit::stateFor
+ * pass.state 全量状态名词表（**单一真相源**，20 条）——键集合 = StateKit::stateFor
  * 能解析的名字集合（static_assert 绑定）；按 scope 派生出图校验用的两个子集。
  *
  * 加一个状态 = 本表加一行 + StateKit 加成员与实现（漏实现编译不过）；
  * Lua 配置侧与文档不再各自抄名单（写错的启动报错会列出合法值）。
  * （"skybox" 条目已随 forward 绘制机制删除，2026-10-18 图变体收敛刀②.2。）
  */
-export inline constexpr std::array<RgStateName, 19> kAllPassStates{{
+export inline constexpr std::array<RgStateName, 20> kAllPassStates{{
 	{"opaque", RgStateScope::meshPass},
 	{"transparent", RgStateScope::meshPass},
 	{"picking", RgStateScope::meshPass},       // 批 10.5：id pass 重放 opaque 段
@@ -94,6 +94,9 @@ export inline constexpr std::array<RgStateName, 19> kAllPassStates{{
 	// render pass 并逐面 tile 录制）。状态值与 "shadow" 同源（depth-only、双面、斜率偏置），
 	// 由 StateKit 构造期拷贝；名字进本表是为了让执行器按 kind 校验 graphics pass 的 state。
 	{"point_evssm_face", RgStateScope::graphicsPass},
+	// VFX 粒子绘制（P2 图形侧）：graphics 档自定义节点（task+mesh 管线的先例 = shadow_meshlet）。
+	// 状态值 = 测深开、不写深、开混合、不剔面（理由 → StateKit 构造器里 vfxDrawState 那一段）。
+	{"vfx_draw", RgStateScope::graphicsPass},
 }};
 
 // 派生工具（非导出实现细节）。两点注意：
@@ -155,6 +158,21 @@ export inline constexpr std::string_view kBloomPrefilterState = "bloom_prefilter
 export inline constexpr std::string_view kBloomBlurHState = "bloom_blur_h";
 export inline constexpr std::string_view kBloomBlurVState = "bloom_blur_v";
 export inline constexpr std::string_view kBloomApplyState = "bloom_apply";
+
+/**
+ * VFX 两条图内 pass 的 state 名（P2 图形侧，docs/粒子特效_plan.md §5）。
+ *
+ * `kVfxSimState` = 粒子模拟 compute pass（`kComputePassStates` 档，ComputeRegistry 条目名）；
+ * `kVfxDrawState` = 粒子绘制 graphics pass（`kAllPassStates` 的 graphicsPass 档，
+ * GraphicsRegistry 条目名 + StateKit 动态状态名）。两枚各自与图里 pass.state 逐字同源：
+ * 图里有 pass 而注册表/词表无条目 = 执行器构造期 throw 点名 state。
+ *
+ * `vfx_copy`（blit）没有 state：blit 档不查 state 词表（同 water_commit），它的 pass 名
+ * 住 `render_graph:contracts` 的 `kVfxCopyPassName`。
+ */
+export inline constexpr std::string_view kVfxSimState = "vfx_sim";
+/** @see kVfxSimState（粒子绘制 graphics pass） */
+export inline constexpr std::string_view kVfxDrawState = "vfx_draw";
 
 /**
  * EVSSM 矩链的 compute state 名（下一批渲染图收口第 1 刀，= ComputeRegistry 条目名 =
@@ -432,14 +450,16 @@ export constexpr bool isGraphicsPassState(std::string_view name) {
 // `izb_create` = IZB 的 create/prime 段（下一批收口第 2 刀；mask 是 graphics 档，不在本表）。
 // `point_evssm_moments` = 点光 EVSSM 矩链（下一批收口第 3 刀），只在 point_shadows 为
 // evssm/hybrid 时在图里；face pass 是 graphics 档（`kPointEvssmFaceState`），不在本表。
-export inline constexpr std::array<std::string_view, 25> kComputePassStates{{
+// `vfx_sim` = VFX 粒子模拟（P2 图形侧，门 `vfx.enabled`）：图内 buffer-only compute pass，
+// dispatch = bodyOwned（组数由节点体按活动实例定）。登记理由同上；门关时这个名字不被任何人查。
+export inline constexpr std::array<std::string_view, 26> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
 	"rtgi_di_initial", "rtgi_di_temporal",
 	"rtgi_di_spatial", "rtgi_di_final", "meshlet_cull", "water", "transmission_copy",
 	"bloom_prefilter", "bloom_blur_h", "bloom_blur_v", "bloom_apply", "evssm_moments",
-	"izb_create", "point_evssm_moments"}};
+	"izb_create", "point_evssm_moments", "vfx_sim"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，
@@ -492,6 +512,10 @@ static_assert(isKnownStateName(kPointEvssmFaceState) && isGraphicsPassState(kPoi
 	"kPointEvssmFaceState 必须是 kAllPassStates 里的 graphicsPass 档状态名（动态状态仍走 StateKit）");
 static_assert(isKnownStateName(kPointShadowState) && isFullscreenPassState(kPointShadowState),
 	"kPointShadowState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
+static_assert(isComputePassState(kVfxSimState),
+	"kVfxSimState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
+static_assert(isKnownStateName(kVfxDrawState) && isGraphicsPassState(kVfxDrawState),
+	"kVfxDrawState 必须是 kAllPassStates 里的 graphicsPass 档状态名（动态状态仍走 StateKit）");
 
 // 同名同数校验（StateKit 用它做 static_assert）。三个函数各管一段，合成一条判据；
 // 用 `export { }` 包一块是因为 doc 检查的"可跳过 template 引入行"只认行首

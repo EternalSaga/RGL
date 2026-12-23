@@ -28,8 +28,10 @@ import render_graph_config;       // loadRenderGraphConfig（configs/render_grap
 import render_graph_assembly;     // S5a：纯图组装（base + 意图 + 能力 → 图与报告）
 import render_graph_features;     // builtinFeatureCatalog / builtinIntent / RgRefusal
 import render_graph_feature_compiler;  // RgPlanProvider（W2b：外部 Lua plan）
+import pass_vocabulary;           // kVfxSimState（VFX 落图事实的判据常量）
 import lua_plan_provider;         // LuaPlanProvider（W2b：水面 plan 的生产实现）
 import vk_resources;              // diLightBufferBytesFor（DI 灯 buffer 的注册字节数，owner = Resources）
+import vfx_graph_contracts;       // registerVfxGraphResources（VFX buffer 附件的唯一登记口径）
 import runtime_config;            // RuntimeConfig（四枚图形态开关的唯一来源）
 import shadow_config;             // shadowConfig()（装配期唯一读全局阴影配置的地方）
 import diagnostics;               // diagnostics().picking（进程级注入）
@@ -75,6 +77,9 @@ std::runtime_error featureRefused(std::string_view requested, const RgRefusal& r
  *  - IZB 的 head/nodes/mask：owner = `IzbService`，字节数公式在 `izb_shadow` 接口。首编译
  *    之前必须已注册（`shadow.izb` 的 plan 会把它们声明成图附件）；resize 后由服务同名
  *    替换。门关时无人引用，无害。
+ *  - VFX 的粒子池 / 生成指令 / emitter 参数 / 曲线 LUT：owner = 下一批的 GPU 粒子池，
+ *    容量与字节数公式在 `vfx_graph_contracts`（图侧只登记名字与字节数，句柄由 owner 注册）。
+ *    门关时无人引用，无害。
  * 注册表进程级、幂等 ⟹ 运行期编辑器重编译吃同一份。
  * @param lightCapacity 前向灯容量（DI 灯 buffer 字节数）
  * @param renderExtent  渲染网格（IZB nodes/mask 字节数；extent 漂移由 IzbService 重注册）
@@ -85,6 +90,7 @@ void registerGraphResourceNames(uint32_t lightCapacity, vk::Extent2D renderExten
 	registerBufferAttachment(kDiLightBufferResourceName,
 		[lightCapacity] { return diLightBufferBytesFor(lightCapacity); });
 	registerIzbGraphAttachments(renderExtent, shadowConfig().izbGrid);
+	registerVfxGraphResources();
 }
 
 /**
@@ -117,13 +123,13 @@ void runGateLint(const RuntimeConfig& runtime, const DeviceContext& device,
 }
 
 /**
- * 早图编译的装配段（runEngine 的一个生命周期阶段）：资源名注册 → water plan provider →
+ * 早图编译的装配段（runEngine 的一个生命周期阶段）：资源名注册 → Lua plan provider →
  * `compileGraphOrThrow`（早图，不含 cull pass）→ 门组合自检。
  *
  * 为什么收成一步：main() 顶在 120 代码行上限（AGENTS 红线），P2b 的透射判据与资产前移让这段
  * 变成一个完整的阶段；先例 = main:startup 的各 phase helper。定义在 main:graph = 「启动期
  * 渲染图这一族」，与 compileGraphOrThrow 的包装层同处。
- * @param runtime 运行配置（water 门 + 图形态开关）
+ * @param runtime 运行配置（water/vfx 门 + 图形态开关）
  * @param capability 设备/装配能力快照
  * @param device 设备上下文（门组合自检的事实来源）
  * @param assets 已上传资产（P2b：透射自动激活判据来自它）
@@ -134,9 +140,9 @@ CompiledGraphResult compileEarlyGraph(const RuntimeConfig& runtime,
 	const RgCapability& capability, DeviceContext& device, const UploadedAssets& assets,
 	uint32_t lightCapacity, vk::Extent2D renderExtent) {
 	registerGraphResourceNames(lightCapacity, renderExtent);
-	// W2b：水面 plan 走 Lua。门关 = provider 为空（不读脚本）；门开但脚本装载失败 =
+	// 生产 plan 走 Lua。全部门关 = provider 为空（不读脚本）；任一门开但脚本装载失败 =
 	// 拒启动，不回落 C++（一个特性只能有一个 plan owner）。
-	auto planProvider = loadWaterPlanProviderOrThrow(runtime);
+	auto planProvider = loadPlanProviderOrThrow(runtime);
 	auto graphResult = compileGraphOrThrow(configPath("render_graph.lua").c_str(), runtime,
 		capability, /*includeMeshletCull=*/false, std::move(planProvider),
 		sceneNeedsTransmission(assets));
@@ -145,38 +151,62 @@ CompiledGraphResult compileEarlyGraph(const RuntimeConfig& runtime,
 }
 
 /**
- * W2b：按 runtime 的 water 门装载 Lua plan provider（`rgl/data/plans/water_plan.lua`）。
- * 门关 = 返回空（不读脚本）；门开但装载失败 = 返回空 + error。
- * @param runtime 运行配置（只读 water.enabled）
- * @param error 失败消息
- * @return provider（可能为空）
+ * 一枚 plan 脚本的路径：源树优先（开发态），打包态 = CWD 相对 `data/plans/`
+ * （引擎 CWD = build/rgl/，由 RglRuntimeAssets 拷贝）。
+ * @param file 脚本文件名（如 `water_plan.lua`）
+ * @return 路径字符串
  */
-std::shared_ptr<const RgPlanProvider> loadWaterPlanProvider(const RuntimeConfig& runtime,
-	std::string& error) {
-	error.clear();
-	if (!runtime.water.enabled)
-		return {};
+std::string planScriptPath(std::string_view file) {
 #ifdef RGL_SOURCE_ROOT
-	const std::string path = std::string{RGL_SOURCE_ROOT} + "/data/plans/water_plan.lua";
+	return std::string{RGL_SOURCE_ROOT} + "/data/plans/" + std::string{file};
 #else
-	const std::string path = "data/plans/water_plan.lua";  // 打包态：CWD = build/rgl，由 RglRuntimeAssets 拷贝
+	return "data/plans/" + std::string{file};
 #endif
-	auto provider = std::make_shared<LuaPlanProvider>();
-	if (!provider->load("water", path, error))
-		return {};
-	return provider;
 }
 
 /**
- * W2b：装配版本——water 门开而脚本装载失败 = 抛启动错误（不回落 C++ plan）。
- * @param runtime 运行配置
- * @return provider（门关时为空）
+ * 按 runtime 的 water / vfx 门装载 Lua plan provider（各自 `data/plans/<feature>_plan.lua`）。
+ *
+ * 一个 provider 持多台 host（一个 feature 一台，D 批已支持）；全部门关 = 返回空
+ * （不读脚本）。任一门开而装载失败 = 返回空 + error 点名 feature 与路径（调用方拒启动）。
+ * @param runtime 运行配置（只读 water.enabled / vfx.enabled）
+ * @param error 失败消息（多枚失败时逐条累积）
+ * @return provider（全部门关或任一失败时为空）
  */
-std::shared_ptr<const RgPlanProvider> loadWaterPlanProviderOrThrow(const RuntimeConfig& runtime) {
+std::shared_ptr<const RgPlanProvider> loadPlanProvider(const RuntimeConfig& runtime,
+	std::string& error) {
+	error.clear();
+	if (!runtime.water.enabled && !runtime.vfx.enabled)
+		return {};
+	auto provider = std::make_shared<LuaPlanProvider>();
+	const auto loadOne = [&](std::string_view feature, std::string_view file) {
+		std::string one;
+		if (provider->load(feature, planScriptPath(file), one))
+			return true;
+		if (!error.empty())
+			error += "；";
+		error += std::string{feature} + " (" + planScriptPath(file) + "): " + one;
+		return false;
+	};
+	bool ok = true;
+	if (runtime.water.enabled)
+		ok = loadOne("water", "water_plan.lua") && ok;
+	if (runtime.vfx.enabled)
+		ok = loadOne("vfx", "vfx_plan.lua") && ok;
+	return ok ? provider : nullptr;
+}
+
+/**
+ * 装配版本：任一特性门开而脚本装载失败 = 抛启动错误（不回落 C++ plan）。
+ * @param runtime 运行配置
+ * @return provider（全部门关时为空）
+ */
+std::shared_ptr<const RgPlanProvider> loadPlanProviderOrThrow(const RuntimeConfig& runtime) {
 	std::string error;
-	auto provider = loadWaterPlanProvider(runtime, error);
-	if (runtime.water.enabled && !provider)
-		throw std::runtime_error("water.enabled=true 但 Lua plan 装载失败：" + error);
+	auto provider = loadPlanProvider(runtime, error);
+	if ((runtime.water.enabled || runtime.vfx.enabled) && !provider)
+		throw std::runtime_error(
+			"water/vfx 特性门已开，但 Lua plan 装载失败：" + error);
 	return provider;
 }
 
@@ -232,9 +262,13 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	// S5b 第一刀：末位 residency 是装配层真正建好的常驻快照（应用侧在 assembleBackEnd 后补齐）。
 	RgGraphServiceSeed seed{std::move(context), featureState, a.desc, a.resolution, a.report,
 		a.provenance, a.residency, {}};
+	// 先读图事实再 move：聚合初始化按声明序求值，`std::move(a.graph)` 在前会把 passes 搬空。
+	const bool vfxDecorated = graphHasPassState(a.graph.passes, RgPassKind::compute,
+		kVfxSimState);
 	return CompiledGraphResult{std::move(a.graph), std::move(a.desc), a.deferredMode,
 		a.taaDecorated, a.velocityDecorated, a.aoApplyDecorated, a.ssrDecorated,
-		a.waterDecorated, a.bloomDecorated, a.transmissionDecorated, a.rtgiTraceDecorated,
+		a.waterDecorated, a.bloomDecorated, vfxDecorated, a.transmissionDecorated,
+		a.rtgiTraceDecorated,
 		a.rtgiDiDecorated,
 		a.rtaoDecorated, a.contactShadowDecorated, a.pointShadowDecorated,
 		std::move(a.highlightPlan), std::move(a.offGraphWork), std::move(seed)};

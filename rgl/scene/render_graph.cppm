@@ -879,6 +879,22 @@ export std::expected<RtgiStorageTarget, Error> ensureWaterOutSlot(
 	RenderTargetCache& rts, vk::Extent2D renderExtent);
 
 /**
+ * VFX 合成图 `vfx_out`（见 kVfxOutName）：确保 RT（名字/格式 = kVfxOutName/kVfxOutFormat
+ * 单一真相源，rgba16_sfloat offscreen、**非 storageImage**）并返回其 SAMPLED_IMAGE 堆槽。
+ *
+ * 消费者 = `tonemap_vfx` 变体条目（sampled 槽烘进 binding）+ plan（图声明：blit 写 /
+ * graphics 写 / tonemap 采样读）。执行器 `ensureOffscreenAttachments` 之后按同名命中复用，
+ * 所以这里先 ensure 的规格必须与图附件声明一致（默认 offscreen 档、全分辨率）。
+ * 调用时序 = `assembleHdrAoChain` 内、`addTonemapEntry("tonemap_vfx")` 之前；门关
+ * （图里没有 vfx pass）时**不调用**（不领 RT）。
+ * @param rts RT 缓存
+ * @param renderExtent 本帧渲染网格（全分辨率）
+ * @return SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽缺失
+ */
+export std::expected<uint32_t, Error> ensureVfxOutSlot(
+	RenderTargetCache& rts, vk::Extent2D renderExtent);
+
+/**
  * 水面跨帧历史附件 `water_hist`（见 kWaterHistName）：全分辨率 rgba16_sfloat、默认 sampled
  * 规格（history=true、无 storage；写者是帧末 `water_commit` blit）。返回 SAMPLED_IMAGE 堆槽。
  * 消费者 = WaterPass 构造期烘 `g_waterHist` binding；调用时序与 ensureWaterOutSlot 同段。

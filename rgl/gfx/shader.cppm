@@ -380,6 +380,13 @@ export struct RenderState {
 	bool alphaToCoverage = false;
 	bool alphaToOne = false;
 	bool colorBlend = false;
+	/**
+	 * 混合因子口径（只有 colorBlend=true 时有意义）：false = 传统 straight-alpha
+	 * （srcColor=SRC_ALPHA）；true = **预乘**（srcColor=ONE，dst 仍 ONE_MINUS_SRC_ALPHA，
+	 * alpha 通道同理）。预乘档的首个消费者 = VFX 粒子（frag 恒输出预乘色，
+	 * 契约 → vfx_draw.frag.slang 头注释）。默认 false ⟹ 既有混合 pass 逐位不变。
+	 */
+	bool premultipliedBlend = false;
 	vk::ColorComponentFlags colorWriteMask =
 		vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
 		vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
@@ -460,11 +467,13 @@ export void applyDynamicState(vk::raii::CommandBuffer& cmd, const vk::Rect2D& ar
 		// hpp 包装类无聚合初始化（仅默认/拷贝/Vk* 构造）——裸 C 结构体逐字段填后包一层。
 		// 注意 v341 头：单 colorBlendOp/alphaBlendOp 字段（非 src/dst 各一，新版头才拆分）
 		VkColorBlendEquationEXT raw{};
-		raw.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+		raw.srcColorBlendFactor = state.premultipliedBlend ? VK_BLEND_FACTOR_ONE
+			: VK_BLEND_FACTOR_SRC_ALPHA;
 		raw.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
 		raw.colorBlendOp = VK_BLEND_OP_ADD;
 		raw.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-		raw.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+		raw.dstAlphaBlendFactor = state.premultipliedBlend
+			? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ZERO;
 		raw.alphaBlendOp = VK_BLEND_OP_ADD;
 		const std::vector<vk::ColorBlendEquationEXT> eqs(colorAttachmentCount,
 			vk::ColorBlendEquationEXT(raw));

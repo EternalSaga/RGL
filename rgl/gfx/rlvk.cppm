@@ -45,6 +45,7 @@ using vk::BindImageMemoryInfo;  // surface-less headless：raii Device::bindImag
 using vk::Bool32;
 using vk::BorderColor;
 using vk::Buffer;
+using vk::BufferCopy;  // VFX 粒子池：staging → device 的拷贝区间
 using vk::BufferCreateInfo;
 using vk::BufferDeviceAddressInfo;
 using vk::BufferImageCopy;

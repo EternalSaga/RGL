@@ -554,6 +554,20 @@ std::expected<RtgiStorageTarget, Error> ensureWaterOutSlot(
 }
 
 /**
+ * ensureVfxOutSlot 定义（VFX 合成图；接口注释见 render_graph.cppm）：全分辨率
+ * RGBA16F、**只走采样/渲染角色**（非 storageImage）⟹ 与执行器 `ensureOffscreenAttachments`
+ * 的默认 offscreen 档同规格（单 sampled 槽，走上面的 `ensureSampleSlot` 骨架）。
+ */
+std::expected<uint32_t, Error> ensureVfxOutSlot(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
+	return ensureSampleSlot(rtCache, kVfxOutName, renderExtent, kVfxOutFormat,
+		[](RLLogger& logger, vk::Extent2D extent, uint32_t slot) {
+			logger.info("{} ({}, 全分辨率 VFX 合成): {}x{} sample slot {}", kVfxOutName,
+				kVfxOutFormat, extent.width, extent.height, slot);
+		});
+}
+
+/**
  * ensureWaterHistorySlot 定义（水面跨帧历史，接口注释见 render_graph.cppm）：默认 sampled
  * 规格（无 storage；写者 = 帧末 water_commit blit），规格与执行器 ensureOffscreenAttachments
  * 的默认 offscreen 档一致。

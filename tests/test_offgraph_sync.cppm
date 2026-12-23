@@ -84,12 +84,13 @@ struct Gates {
 	bool tlasRefit = false;
 	bool skinnedBlas = false;
 	bool pointEvssm = false;
+	bool vfx = false;
 };
 
 /** 门位数组（顺序 = `RgSyncGate` 声明序；帧末真实现场用**具名赋值**，见 §7.5）。 */
 constexpr std::array<bool, kSyncGateCount> gates(const Gates& g) {
 	return {g.evssm, g.izb, g.izbDump, g.izbMask, g.cull, g.cullFanout, g.meshlet, g.tlasRefit,
-		g.skinnedBlas, g.pointEvssm};
+		g.skinnedBlas, g.pointEvssm, g.vfx};
 }
 
 /** 失败消息（绿 = 空串）；口径同 `test_offgraph_contract`。 */
@@ -453,6 +454,19 @@ TEST_CASE("offgraph_sync: 边表逐条钉死 = 旧代码 24 处 barrier 调用�
 		{RgSyncEdgeId::pointEvssmMomentsChain, "point_evssm_moments_chain", executionOrder,
 			pointEvssm, Stage::eComputeShader, Acc::eShaderWrite, Stage::eComputeShader,
 			Acc::eShaderRead | Acc::eShaderWrite},
+		// VFX 四条（P1/P2 实现层）：① 上传（TR 写 → CS 读，全局执行序；三张表一条 barrier）
+		// ② 粒子池跨帧写前（上一帧 AG|CS 读写 → 本帧 CS 写）③ spawn 写 → simulate 读写
+		// ④ simulate 写 → draw 的 AG 读。
+		{RgSyncEdgeId::vfxUploadToSim, "vfx_upload_to_sim", executionOrder, vfx,
+			Stage::eTransfer, Acc::eTransferWrite, Stage::eComputeShader, Acc::eShaderRead},
+		{RgSyncEdgeId::vfxParticlesPriorToSim, "vfx_particles_prior_to_sim", buffer, vfx,
+			Stage::eAllGraphics | Stage::eComputeShader,
+			Acc::eShaderRead | Acc::eShaderWrite, Stage::eComputeShader, Acc::eShaderWrite},
+		{RgSyncEdgeId::vfxSpawnToSimulate, "vfx_spawn_to_simulate", buffer, vfx,
+			Stage::eComputeShader, Acc::eShaderWrite, Stage::eComputeShader,
+			Acc::eShaderRead | Acc::eShaderWrite},
+		{RgSyncEdgeId::vfxParticlesToDraw, "vfx_particles_to_draw", buffer, vfx,
+			Stage::eComputeShader, Acc::eShaderWrite, Stage::eAllGraphics, Acc::eShaderRead},
 	};
 	// 边数也要钉：加边不写用例 = 新边没人验（这条红比"某条边写错"更常见）。
 	REQUIRE(std::size(expects) == OffGraphSync::kEdgeCount);
@@ -547,6 +561,40 @@ TEST_CASE("offgraph_sync: cull 八条边全发够才绿；逐条漏发各点名�
 		INFO("漏掉的边：" << syncEdgeDesc(skip).name);
 		CHECK(msg.find(syncEdgeDesc(skip).name) != std::string::npos);
 	}
+}
+
+TEST_CASE("offgraph_sync: VFX 四条边全发够才绿；逐条漏发各点名一条") {
+	// 现场门位 = 只开 vfx 一道门（门 = 图里有 vfx_sim pass，边由 VfxSimBody 每帧恒发）。
+	const auto on = gates({.vfx = true});
+	OffGraphSync sync;
+	constexpr RgSyncEdgeId kVfxEdges[] = {RgSyncEdgeId::vfxUploadToSim,
+		RgSyncEdgeId::vfxParticlesPriorToSim, RgSyncEdgeId::vfxSpawnToSimulate,
+		RgSyncEdgeId::vfxParticlesToDraw};
+
+	// 阳性锚点：门开着、4 条各发一次 ⟹ 绿（应发次数全是 1）。
+	sync.beginFrame();
+	for (const auto edge : kVfxEdges) emitTimes(sync, edge);
+	CHECK(messageOf(sync.checkEmission(std::span<const bool>{on})).empty());
+	CHECK(std::size(kVfxEdges) == 4);
+
+	// 漏一条（发射点被删而边表还在）。③ 与 ④ 同资源不同方向、② 与 ③ 同资源不同窗口
+	// ⟹ 必须点名到具体那条，红了才能直接对着 VfxSimBody::record 的序号读。
+	for (const auto skip : kVfxEdges) {
+		sync.beginFrame();
+		for (const auto edge : kVfxEdges) {
+			if (edge != skip) emitTimes(sync, edge);
+		}
+		const auto msg = messageOf(sync.checkEmission(std::span<const bool>{on}));
+		REQUIRE_FALSE(msg.empty());
+		INFO("漏掉的边：" << syncEdgeDesc(skip).name);
+		CHECK(msg.find(syncEdgeDesc(skip).name) != std::string::npos);
+	}
+
+	// 门关却发 = 红（与其它族同一条红线）。
+	const auto allOff = gates({});
+	sync.beginFrame();
+	emitTimes(sync, RgSyncEdgeId::vfxUploadToSim);
+	CHECK_FALSE(sync.checkEmission(std::span<const bool>{allOff}).has_value());
 }
 
 TEST_CASE("offgraph_sync: meshlet 四条边全发够才绿；逐条漏发各点名一条") {

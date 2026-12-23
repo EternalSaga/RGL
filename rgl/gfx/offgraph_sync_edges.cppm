@@ -348,6 +348,46 @@ constexpr std::array<RgSyncEdgeDesc, static_cast<size_t>(RgSyncEdgeId::count)> k
 		.dst = RgSyncUsage::computeReadWrite,
 		.gate = RgSyncGate::pointEvssm,
 	},
+	// ===== 以下 4 条 = VFX 粒子（门 `vfx`）。序号沿用 `VfxSimBody::record` 的注释序。=====
+	// ① 上传三张表（transfer write）→ spawn/simulate 经描述符读它们。无句柄执行序而不是
+	//    buffer 档：一条 barrier 同时覆盖三张表（三条 copy 之后），拆三份只是多两条命令。
+	RgSyncEdgeDesc{
+		.name = "vfx_upload_to_sim",
+		.scope = RgSyncScope::executionOrder,
+		.src = RgSyncUsage::transferWrite,
+		.dst = RgSyncUsage::computeRead,
+		.gate = RgSyncGate::vfx,
+		.expectedPerFrame = 1,
+	},
+	// ② 粒子池跨帧写前依赖（单份跨 frames-in-flight 共享）：上一帧 draw 读 + simulate 写
+	//    → 本帧 spawn 写。src 同时含读与写（WAR/WAW 都要挡，口径同 meshletVisiblePriorToWrite）。
+	RgSyncEdgeDesc{
+		.name = "vfx_particles_prior_to_sim",
+		.scope = RgSyncScope::buffer,
+		.src = RgSyncUsage::priorAccessGfxCsReadWrite,
+		.dst = RgSyncUsage::computeWrite,
+		.gate = RgSyncGate::vfx,
+		.expectedPerFrame = 1,
+	},
+	// ③ spawn 写 → simulate 既读又写同一个粒子池（同帧两 dispatch，dst 必须 RW）。
+	RgSyncEdgeDesc{
+		.name = "vfx_spawn_to_simulate",
+		.scope = RgSyncScope::buffer,
+		.src = RgSyncUsage::computeWrite,
+		.dst = RgSyncUsage::computeReadWrite,
+		.gate = RgSyncGate::vfx,
+		.expectedPerFrame = 1,
+	},
+	// ④ simulate 写 → vfx_draw 的 task/mesh 读（图形阶段，AG/ShaderRead；mesh stage 含在
+	//    AllGraphics 里，本层没有"mesh 阶段"原子——同 meshlet_visible_write_to_mesh 的口径）。
+	RgSyncEdgeDesc{
+		.name = "vfx_particles_to_draw",
+		.scope = RgSyncScope::buffer,
+		.src = RgSyncUsage::computeWrite,
+		.dst = RgSyncUsage::graphicsRead,
+		.gate = RgSyncGate::vfx,
+		.expectedPerFrame = 1,
+	},
 };  // kEdgeTable
 
 }  // namespace

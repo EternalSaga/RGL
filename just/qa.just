@@ -66,6 +66,14 @@ regress *ARGS="":
 regress-raw *ARGS="":
     @python tools/regress.py raw {{ ARGS }}
 
+# VFX P2 截图回归锚（docs/粒子特效_plan.md §5）：火球命中 f36 / 冰锥喷发 f21。
+# 判定 = 同构建地板（SSIM ≥ 标定档）+ 钳位自检；不存 golden（工具口径），跨构建对比用
+# `just regress ab --ref <sha> --config-base qa/configs/vfx_demo --start-frame N`。
+# 触发 = RGL_VFX_PROBE 环境变量（P1 QA 探针，rgl/app/main_vfx.cppm；P3 由 play_script 取代）。
+regress-vfx *ARGS="":
+    @RGL_VFX_PROBE=fireball python tools/regress.py floor --config-base qa/configs/vfx_demo --start-frame 36 --runs 2 {{ ARGS }}
+    @RGL_VFX_PROBE=ice_spike python tools/regress.py floor --config-base qa/configs/vfx_demo --start-frame 21 --runs 2 {{ ARGS }}
+
 # 债-175 验收线量具（辐照度域）：三带增益对照表；口径 → tools/rtgi_band_threshold.py
 band-threshold *ARGS="":
     @python tools/rtgi_band_threshold.py {{ ARGS }}

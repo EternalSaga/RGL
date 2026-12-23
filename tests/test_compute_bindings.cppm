@@ -504,14 +504,16 @@ TEST_CASE("rtgi_denoise_pack / rtgi_denoise_temporal 的绑定面：23 键 / 15 
 	CHECK(historyCount == 4);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 29 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 34 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
-	// 覆盖锚点：28 = 当前 compute-access 管线名单长度（cmake/RglReflection.cmake 的
-	// rgl_reflect_compute_access 参数；2026-12-08 legacy RTGI 生产段退役后从 29 减少 4 枚：
-	// rtgi_trace / rtgi_temporal / rtgi_skynee / rtgi_history_fix；G1 加 bloom 三枚：
-	// bloom_prefilter / bloom_blur / bloom_apply）。
+	// 覆盖锚点：34 = 当前 compute-access 管线名单长度（cmake/RglReflection.cmake 的
+	// rgl_reflect_compute_access 参数；**名单本身是真相源**，这里的数只是它的读数：
+	// 2026-12-08 legacy RTGI 生产段退役后从 29 减少 4 枚（rtgi_trace / rtgi_temporal /
+	// rtgi_skynee / rtgi_history_fix），G1 加 bloom 三枚（bloom_prefilter / bloom_blur /
+	// bloom_apply），之后又陆续加入 rtgi_emissive_probe / rtgi_upsample / rtgi_surface_probe /
+	// rtgi_di_* 等，VFX 粒子加 vfx_spawn / vfx_simulate 两枚）。
 	// 各调用点涉及的 shader 都必须在表里：摘掉一枚 → 这里红（变异 ③）；产品侧同时抛
 	// "shader 不在接口表里"。节点体 `makeMappedCompute` 是按**文件名**查接口表的，
 	// 登记与门无关（门关时"登记了但没人调"）。

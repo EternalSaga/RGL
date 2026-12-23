@@ -175,13 +175,14 @@ set(AUDIO_ASSET_SOURCES
 rgl_copy_files(AUDIO_ASSET_OUTPUTS audio/village_play ${AUDIO_ASSET_SOURCES})
 add_custom_target(copy_audio_assets ALL DEPENDS ${AUDIO_ASSET_OUTPUTS})
 
-# ─── rgl/data/plans/water_plan.lua → build/data/plans/（W2b：水面生产 plan）──────────────
+# ─── rgl/data/plans/*.lua → build/data/plans/（生产 Lua plan：water W2b、vfx P2）─────────
 # 同一条运行期资源惯例（CWD 相对 `data/`，引擎 CWD = build/rgl/）；门关不读，门开缺档 =
 # LuaPlanProvider 装载失败 = 启动期拒图（不回落 C++ plan）。
-set(WATER_PLAN_SOURCES
-    "${PROJECT_SOURCE_DIR}/rgl/data/plans/water_plan.lua")
-rgl_copy_files(WATER_PLAN_OUTPUTS data/plans ${WATER_PLAN_SOURCES})
-add_custom_target(copy_water_plan ALL DEPENDS ${WATER_PLAN_OUTPUTS})
+set(LUA_PLAN_SOURCES
+    "${PROJECT_SOURCE_DIR}/rgl/data/plans/water_plan.lua"
+    "${PROJECT_SOURCE_DIR}/rgl/data/plans/vfx_plan.lua")
+rgl_copy_files(LUA_PLAN_OUTPUTS data/plans ${LUA_PLAN_SOURCES})
+add_custom_target(copy_lua_plans ALL DEPENDS ${LUA_PLAN_OUTPUTS})
 
 # ─── assets/<dir>/*.png → build skybox/<dir>/（Phase 5.5）────────────────────
 # 6 面 cubemap 素材（nightSky/rainbow，面顺序定案见 git:phase5_5_plan.md）。

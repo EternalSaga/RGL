@@ -99,6 +99,37 @@ export inline constexpr std::string_view kBloomFormat = kSceneHdrFormat;
 export inline constexpr float kBloomScale = 0.25f;
 
 /**
+ * VFX 粒子（P2 图形侧，docs/粒子特效_plan.md §5）的图契约（单一真相源）。
+ *
+ * 图内形状 = 三枚 pass + 五枚附件：
+ *  - `vfx_copy`（blit，无 state）：把 swapchain 色消费者的**当前**色输入整幅拷进
+ *    `vfx_out`。与 water 的链尾接法同形，避免直接改 TAA 输出污染 `taa_hist` 历史；
+ *  - `vfx_sim`（compute，state = `kVfxSimState`）：写 `vfx_particles`，读生成指令 /
+ *    emitter 参数表 / 曲线 LUT 三张常驻 buffer；
+ *  - `vfx_draw`（graphics，state = `kVfxDrawState`）：`vfx_out` 图属 colorWrite（load/store，
+ *    不写深度）+ `depth` sampleRead 做 soft test，读粒子 / emitter buffer。
+ *
+ * `vfx_out` 是 offscreen、`rgba16_sfloat`、**非 storageImage**（它只走渲染/传输角色：
+ * blit 写、graphics 写、消费者采样读）。格式复用 `kSceneHdrFormat`：与 scene_hdr/taa_out/
+ * water_out 同域（tonemap 前的线性 HDR；新开格式要三处挂号的理由 → `kWaterOutName` 那段）。
+ *
+ * 四张 buffer 附件的**容量与字节数**不在这里：它们由 `vfx_graph_contracts` 按
+ * `vfx_particles_types_generated` 的 sizeof 与生成常量现算，并负责图侧注册。
+ */
+export inline constexpr std::string_view kVfxOutName = "vfx_out";
+export inline constexpr std::string_view kVfxOutFormat = kSceneHdrFormat;
+/// `vfx_copy` 的 pass 名（blit 没有 state，故它是这枚 pass 的唯一身份）。
+export inline constexpr std::string_view kVfxCopyPassName = "vfx_copy";
+/// 图内生产/消费的粒子池（非 resident：`vfx_sim` storageWrite → `vfx_draw` storageRead）。
+export inline constexpr std::string_view kVfxParticlesBufferName = "vfx_particles";
+/// 每帧 spawn 指令表（resident：图外生产，`vfx_sim` storageRead）。
+export inline constexpr std::string_view kVfxSpawnBufferName = "vfx_spawn";
+/// 每帧 emitter 参数表（resident：图外生产，`vfx_sim` 与 `vfx_draw` 都 storageRead）。
+export inline constexpr std::string_view kVfxEmittersBufferName = "vfx_emitters";
+/// overLife 曲线 LUT（resident：图外生产，`vfx_sim` storageRead）。
+export inline constexpr std::string_view kVfxLutBufferName = "vfx_lut";
+
+/**
  * 标准透射（P2b，`material.transmission` 特性）的附件 + pass 契约（单一真相源）。
  *
  * `transmission_color` = 透明段着色前那份**已着色背景副本**（rgba16_sfloat、全分辨率、

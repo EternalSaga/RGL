@@ -4515,8 +4515,13 @@ TEST_CASE("默认档对账：出厂即「带时域 + 带天空 NEE」") {
 
 	// ④ 门的所有权在特性层：`builtinIntent` 把配置折成正交特性，`planRtgiTrace` 从 plan
 	//   输入读门并发显式 ops（T1 起不再喂旧装饰器）；main_graph 不直接调装饰器。
+	// 🔴 读**两份**：P2 图形侧把 `builtinIntent` 与节点参数 schema 从 :catalog 拆到
+	//   :catalog_config（`render_graph_features_catalog_config.cppm`，拆的理由见该文件头）。
+	//   只读 :catalog = 下面「必须含 feature(...)」三条恒红或恒真，取决于查哪一侧。
 	const std::string catalogSrc = stripComments(
-		readRepoFile("rgl/render_graph_features_catalog.cppm"));
+		readRepoFile("rgl/render_graph_features_catalog.cppm")
+		+ "\n// ── 上 = catalog 数据面｜下 = catalog_config 配置映射 ──\n"
+		+ readRepoFile("rgl/render_graph_features_catalog_config.cppm"));
 	const std::string planSrc = stripComments(
 		readRepoFile("rgl/render_graph_feature_compiler_plans_rtgi.cppm"));
 	// T2（2026-12-09）：旧桥与形状源已删；生产 plan 必须发显式 op，且源码里不得再出现装饰器调用

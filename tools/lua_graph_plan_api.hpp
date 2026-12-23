@@ -171,6 +171,9 @@ class PassBuilder {
 	/// @ffi string:identifier rg.name
 	/// @return PassBuilder
 	Borrowed<PassBuilder> size_from(std::string_view attachment);
+	/// compute dispatch 交回节点体（bodyOwned 档：groups 全 0、size_from 必须为空）。
+	/// @return PassBuilder
+	Borrowed<PassBuilder> body_owned();
 	/// 追加一条读边（load/store 显式写 load/store）。
 	/// @ffi string:identifier rg.name
 	/// @return PassBuilder

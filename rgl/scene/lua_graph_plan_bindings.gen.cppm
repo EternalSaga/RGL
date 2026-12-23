@@ -44,6 +44,7 @@ export void registerGraphPlanBindings(lua::embed::State& state) {
   state.Method<&GraphPlan::redirect_input>("GraphPlan", "redirect_input");
   state.Method<&GraphPlan::refuse>("GraphPlan", "refuse");
   state.Method<&GraphPlan::swapchain_color_consumer>("GraphPlan", "swapchain_color_consumer");
+  state.Method<&PassBuilder::body_owned>("PassBuilder", "body_owned");
   state.Method<&PassBuilder::draw_source>("PassBuilder", "draw_source");
   state.Method<&PassBuilder::entry_state>("PassBuilder", "entry_state");
   state.Method<&PassBuilder::input>("PassBuilder", "input");

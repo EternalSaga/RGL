@@ -61,6 +61,7 @@ import evssm_shadow;       // 同上：kEvssmMipLevels（矩链级数）与 kEvs
 import water_pass;         // 水面 v0：屏幕空间 compute 节点体（门 water.enabled）
 import bloom_pass;         // HDR bloom：四段 compute 节点体（门 bloom.enabled）
 import transmission_pass;  // P2b：透射背景色副本 compute 节点体（图事实 transmissionDecorated）
+import :vfx;               // VFX 装配（运行时 + 池 + 节点体 + 帧槽；门 vfx.enabled 的图事实形态）
 import meshlet_cull_service;  // S4b-3b：节点体借用的剔除服务（所有权在装配层）
 import pass_vocabulary;   // S4b-3b：kMeshletCullState（compute 档 state = 注册表条目名）
 import offgraph_sync;     // OffGraphSync（图外同步发射账，本函数造、Renderer 用）
@@ -130,6 +131,22 @@ makeLiveTuningCarriers(entt::registry& registry, RtgiDenoiseTuning rtgiDenoise,
 		RestirHistoryLive{.tuning = restirWindowTuning});
 	registry.ctx().emplace<std::shared_ptr<RestirHistoryLive>>(restirWindowLive);
 	return {std::move(denoiseLive), std::move(restirWindowLive)};
+}
+
+/**
+ * D 批（债-35 ②）速度历史 buffer 的按需分配：门 `velocity.object_motion`（默认 false =
+ * 出厂逐位不变）开才领槽/分配（393344B + 两枚描述符），门关 = 零分配零槽零命令。
+ * 判据源 = 装配前 `wireStartupContexts` 已 emplace 的 `SceneAnimation`（与 animationSystem
+ * 同一枚位）。抽成一行调用 = assembleBackEnd 的函数体长度红线（判据与说明不挪）。
+ * @param registry  场景注册表
+ * @param resources 资源层
+ * @return 门位（Renderer 构造参数同值）
+ */
+bool ensureVelocityHistory(entt::registry& registry, Resources& resources) {
+	const bool velocityObjectMotion = registry.ctx().get<SceneAnimation>().velocityObjectMotion;
+	if (velocityObjectMotion)
+		orThrow(resources.ensureVelocityHistorySlots(), "velocity 历史 buffer 槽分配失败");
+	return velocityObjectMotion;
 }
 
 }  // namespace
@@ -268,7 +285,7 @@ HdrChainSlots assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	SamplerLibrary& samplers, RenderTargetCache& rtCache, ShaderRegistry& pipelines,
 	bool taaDecorated, [[maybe_unused]] bool velocityDecorated, bool fsrUsable = false,
 	bool aoApplyDecorated = false, bool ssrDecorated = false, bool waterDecorated = false,
-	bool bloomDecorated = false,
+	bool bloomDecorated = false, bool vfxDecorated = false,
 	const std::optional<std::array<uint32_t, 5>>& gbSlots = {},
 	std::optional<uint32_t> rtaoTlasSlot = {}) {
 	const auto hdrSlot = orThrow(ensureSceneHdrSlot(rtCache, swapchain), "scene_hdr RT 创建失败");
@@ -337,6 +354,10 @@ HdrChainSlots assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	const uint32_t waterInputSlot = graphColorSlot;  // 水面 pass 读的那张（water 覆盖前）
 	if (waterColorSlot)
 		graphColorSlot = *waterColorSlot;
+	// VFX（P1）：粒子画进 vfx_out；接线（ensure RT + 烘 tonemap_vfx 条目）在 main:vfx 的
+	// `wireVfxChain`（职责边界同 wireBloomChain）。链序 = water 之后、bloom 之前。
+	wireVfxChain(rtCache, pipelines, samplers, graphColorSlot, aoSlot,
+		swapchain.getRenderExtent(), vfxDecorated);
 	// HDR bloom（G1）：读 water 之后的链头（= tonemap 当前色输入），四张 RT 在 wireBloomChain
 	// 里一次 ensure（`tonemap_bloom` 条目要先把 bloom_out 的 sampled 槽烘进去）；bloom_out
 	// 随后覆盖成新的链头。
@@ -905,26 +926,23 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 		registerBufferHandle(kDiLightBufferResourceName, resources.diLightBufferHandle());
 	}
 	// D 批（债-35 ②）：上一帧历史 buffer，门 velocity.object_motion（默认 false = 出厂逐位不变）。
-	// 门开才领槽/分配（393344B + 两枚描述符），门关 = 本行不进 ⟹ 零分配零槽零命令。
-	// 判据源 = 装配前 wireStartupContexts 已 emplace 的 SceneAnimation（与 animationSystem 同一枚位）。
-	const bool velocityObjectMotion = registry.ctx().get<SceneAnimation>().velocityObjectMotion;
-	if (velocityObjectMotion)
-		orThrow(resources.ensureVelocityHistorySlots(), "velocity 历史 buffer 槽分配失败");
+	// 门开才领槽/分配，门关 = 零分配零槽零命令（判据与说明 → ensureVelocityHistory）。
+	const bool velocityObjectMotion = ensureVelocityHistory(registry, resources);
 	// 批 14.5 第二批：FSR 生效判据在装配层一次算完（判据本体见 computeFsrUsable），
 	// 申报侧两枚 + 抖动同一处接线（wireFsrAssembly）。
 	const bool fsrUsable = wireFsrAssembly(device, swapchain, registry, graphResult.graph,
 		fsrEnabled, fsrTemporal, fsrJitter, velocityDecorated);
 	HdrChainSlots hdrSlots = assembleHdrAoChain(swapchain, resources, samplers, rtCache,
 		pipelines, taaDecorated, velocityDecorated, fsrUsable, aoApplyDecorated, ssrDecorated,
-		graphResult.waterDecorated, graphResult.bloomDecorated, gbSlots, rtaoTlasSlot);
+		graphResult.waterDecorated, graphResult.bloomDecorated, graphResult.vfxDecorated,
+		gbSlots, rtaoTlasSlot);
 
 	// Phase 7b：DGC 命令生成（NVIDIA 路 / RADV 静态路 / CPU 读回重放）的选路与构造，
 	// 含那条启动期选路日志。拆出去的判据 = 失效形态不同轴（选错路 vs 装配时序错），
 	// 逐字见 `assembleDgcPaths` 的头注释。`dgcStaticEnabled` 与 `dgcStaticEntryCount`
 	// 留在调用方算：前者要读候选表（本函数上面刚造完 cull），后者是**此刻**的管线表条目数
 	// ——sky/light 等杂项条目在其后加入，那个 N 必须是加之前的快照（契约见 GpuCull 构造）。
-	DgcPaths paths = assembleDgcPaths(device, pipelines, *cull, dgcStaticEnabled,
-		dgcStaticEntryCount);
+	DgcPaths paths = assembleDgcPaths(device, pipelines, *cull, dgcStaticEnabled, dgcStaticEntryCount);
 	std::unique_ptr<DgcCommands> dgc = std::move(paths.dgc);
 	std::unique_ptr<DgcStaticCommands> dgcStatic = std::move(paths.dgcStatic);
 	// Renderer 以 prvalue **直接初始化**进聚合并 move-init 的 RenderBackEnd 槽位——
@@ -949,10 +967,13 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	auto* computeRegistryRaw = computeRegistry.get();
 	// 图内节点体的共享件（下一批收口第 2 刀）：graphics 注册表 + IZB 生命周期。
 	auto nodeBodies = makeNodeBodies(device, resources, swapchain.getRenderExtent(), *syncRaw);
+	// VFX（P1/P2 实现层；门 = 终图里有 vfx_sim pass = runtime.vfx.enabled 的图事实形态）：
+	// 门关 = assembleVfx 首行空装配 ⟹ 零 buffer/槽/条目/帧槽，默认场景逐位不变。
+	VfxAssembly vfx = assembleVfx(device, resources, registry, *syncRaw,
+		*computeRegistryRaw, *nodeBodies.graphicsRegistryRaw, graphResult.graph);
 	// ── 降噪尾与运动自适应窗的**活值载体**：唯一实例在 makeLiveTuningCarriers 里创建并进
 	// ctx（判据与默认值来源见该 helper）──
-	auto [denoiseLive, restirWindowLive] = makeLiveTuningCarriers(registry, rtgiDenoise,
-		rtgiRestirHistory);
+	auto [denoiseLive, restirWindowLive] = makeLiveTuningCarriers(registry, rtgiDenoise, rtgiRestirHistory);
 	// 实时链 compute pass 档第三刀：门开（= 调用方给了非空 rtgiBake）就构造 `rtgi_trace` 的节点体
 	// 并登记。抽成 helper 而不是内联：本函数的认知复杂度已压线（`resolveFsrTemporal` 的头注释
 	// 记的就是"内联版加两行即超 15 被点名"），而这段有三条独立失败判据。
@@ -1003,7 +1024,8 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
 	return RenderBackEnd{std::move(cull), std::move(dgc), std::move(dgcStatic),
-		std::move(sync), std::move(computeRegistry),
+		std::move(sync), std::move(vfx.runtime), std::move(vfx.pool),
+		std::move(computeRegistry),
 		std::move(nodeBodies.graphicsRegistry), std::move(nodeBodies.izbService),
 		Renderer(device, swapchain, resources, sceneData, env, rtCache, pipelines,
 			*computeRegistryRaw, *nodeBodies.graphicsRegistryRaw,

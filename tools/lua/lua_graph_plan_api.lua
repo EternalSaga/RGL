@@ -160,6 +160,10 @@ function GraphPlan:refuse(code, message) end
 function GraphPlan:swapchain_color_consumer() end
 
 ---@class PassBuilder
+--- compute dispatch 交回节点体（bodyOwned 档：groups 全 0、size_from 必须为空）。
+---@return PassBuilder
+function PassBuilder:body_owned() end
+
 --- 设 FrameDrawList 段名（drawMesh 必填）。
 ---@param name string
 ---@return PassBuilder

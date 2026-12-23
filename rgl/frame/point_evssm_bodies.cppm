@@ -58,11 +58,14 @@ public:
 	 * @param pass 编译 pass 计划（归因用；动态状态名由模块自己取）
 	 * @param renderExtent 未使用（tile 网格来自图集布局）
 	 * @param stateKit 执行器的动态状态表
+	 * @param targets 图属渲染目标（externalImage 是 plan-only：深度布局与 barrier 归模块，本体不消费）
 	 */
 	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
-		vk::Extent2D renderExtent, const StateKit& stateKit) override {
+		vk::Extent2D renderExtent, const StateKit& stateKit,
+		const GraphicsPassTargets& targets) override {
 		(void)pass;
 		(void)renderExtent;
+		(void)targets;
 		if (frameList == nullptr)
 			throw std::runtime_error(
 				"point_evssm_face: 节点体被录但执行器没有注入帧上下文");

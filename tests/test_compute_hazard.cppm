@@ -265,13 +265,14 @@ TEST_CASE("🔴 双源对账：hazard 表每条声明的两个 (shader,param) �
 	}
 }
 
-TEST_CASE("数量锚：hazard 表恰好 6 条（钉「有人偷偷加一条带 reason 的豁免」）") {
-	// 6 = 产品调用点与反射方向相交出的共享槽访问对全集（moments→mipSrc / mipDst→mipSrc /
-	// point moments→mipSrc / izb head / izb nodes / cull sequences）。点光矩链的级间
+TEST_CASE("数量锚：hazard 表恰好 7 条（钉「有人偷偷加一条带 reason 的豁免」）") {
+	// 7 = 产品调用点与反射方向相交出的共享槽访问对全集（moments→mipSrc / mipDst→mipSrc /
+	// point moments→mipSrc / izb head / izb nodes / cull sequences / vfx spawn→simulate）。
+	// 点光矩链的级间
 	// (mipDst→mipSrc) 与方向光同类，按类去重后不另占一条（类身份 = (shader,param) 对）。
 	// 多一条 = 有人加了申报（要么真 hazard 要么豁免），
 	// 少一条 = 有人删了申报（真 hazard 裸奔）。两种都必须在这里出声，而不是留给运行期。
-	CHECK(computeHazardEdges().size() == 6);
+	CHECK(computeHazardEdges().size() == 7);
 	// 表里没有"不需要边"的豁免位：每条都必须指向一条真实存在的边、且两侧名字非空。
 	for (const auto& e : computeHazardEdges()) {
 		INFO(side(e.writerShader, e.writerParam) << " ↔ " << side(e.readerShader, e.readerParam));
@@ -286,7 +287,7 @@ TEST_CASE("数量锚：hazard 表恰好 6 条（钉「有人偷偷加一条带 r
 
 TEST_CASE("全产品面复算：调用点派生出的 hazard 类集合 == hazard 表（双向）") {
 	// ⚠ **调用点地图是手抄副本**（真身在 izb_shadow_impl / evssm_shadow_impl / gpu_cull_impl /
-	// meshlet_cull_service_impl 五个文件）。它的价值 = 方向来自
+	// meshlet_cull_service_impl / vfx_sim_body 五个文件）。它的价值 = 方向来自
 	// 反射生成物（不是手抄），所以 shader 侧改方向会在这里翻脸；它**不**保证调用点本身不被改
 	// （那条限制别读丢）。
 	// 槽号：跨模块互不相同（各模块各自 allocSlot / ensure* 领号），同模块共享的用同一个数。
@@ -327,6 +328,14 @@ TEST_CASE("全产品面复算：调用点派生出的 hazard 类集合 == hazard
 	add("meshlet_cull.comp.slang", {
 		{"cullItems", 500, false, true}, {"clusters", 501, false, true},
 		{"clusterVisible", 502, true, true}, {"objectMatrixTable", 403, false, true}});
+	// VFX（P1/P2 实现层，VfxSimBody）：粒子池槽 600（spawn 写、simulate 读写），
+	// 生成指令 601（只 spawn 读）、emitter 参数 602 与 LUT 603（两枚都读，同槽同向）。
+	add("vfx_spawn.comp.slang", {
+		{"particles", 600, true, true}, {"spawnCommands", 601, false, true},
+		{"emitterParams", 602, false, true}, {"curveLut", 603, false, true}});
+	add("vfx_simulate.comp.slang", {
+		{"particles", 600, true, true}, {"emitterParams", 602, false, true},
+		{"curveLut", 603, false, true}});
 
 	// 派生集合 ⊆ 表：每条派生出的 hazard 都能查到边（未申报 ⟹ 这里红并点名两侧）。
 	for (const auto& h : derived) {

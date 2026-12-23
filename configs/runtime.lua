@@ -239,6 +239,16 @@ return {
                                    -- texel（sigmaQuarter = clamp(radius_px / 4, 0.5, 8.0)，17 tap 固定核）
     },
 
+    -- ── VFX 粒子特效（P2 图形侧；**默认关**）──
+    -- 渲染图 catalog 特性 `vfx`：Lua plan（rgl/data/plans/vfx_plan.lua）沿链尾接三枚 pass
+    -- （blit 拷贝当前色输入 → compute 模拟 → graphics 绘制粒子），并把 swapchain 色消费者
+    -- 的色输入 redirect 到 vfx_out。`enabled` 是**创建期门**（关 = 图里根本没有 vfx pass/
+    -- 附件、不建节点体条目，结构性逐位不变）。默认值唯一真相源 = C++ 的 VfxTuning 成员
+    -- 初始化器（rgl/runtime_config.cppm）；本文件不写 fallback 常量。
+    vfx = {
+        enabled = false,           -- 创建期门；VFX 演示档显式开
+    },
+
     -- ── ★0-b1 簇化渲染路径（meshlet 产物）资源门，🔴 **★18-C 起默认开** ──
     -- 🔴 **资源门 ≠ 块内各键的总门**（拍板 A(a) 的语义本体）：本键决定簇条目烘不烘、4 段簇 buffer
     --    与描述符槽在不在；生效前置**不含**它的只有 `mode = "overlay"` 档一枚（它的宿主是叠加段自己，

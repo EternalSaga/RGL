@@ -636,6 +636,27 @@
       ]
     },
     {
+      "shader": "vfx_simulate.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "particles", "access": "readWrite"},
+        {"binding": 0, "param": "vfxSimPush", "access": "none"},
+        {"binding": 1, "param": "emitterParams", "access": "read"},
+        {"binding": 2, "param": "curveLut", "access": "read"}
+      ]
+    },
+    {
+      "shader": "vfx_spawn.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "particles", "access": "readWrite"},
+        {"binding": 0, "param": "vfxSpawnPush", "access": "none"},
+        {"binding": 1, "param": "spawnCommands", "access": "read"},
+        {"binding": 2, "param": "emitterParams", "access": "read"},
+        {"binding": 3, "param": "curveLut", "access": "read"}
+      ]
+    },
+    {
       "shader": "water.comp.slang",
       "entry": "main",
       "params": [

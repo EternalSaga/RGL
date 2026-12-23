@@ -34,6 +34,7 @@ import frame_draw_list;  // FrameDrawList（pass 循环与节点体的逐帧上�
 import features;
 import render_graph;
 import compute_registry;  // compute pass 档第一刀：pass 循环的 compute 分支按 state 名取节点体
+import graphics_registry;  // graphics pass 档：节点体接口 + 图属目标解析（buildGraphicsPassTargets）
 import evssm_shadow;  // 批 11.6d-2：EvssmShadow（门控构造，make_unique 需完整类型）
 
 namespace RGL {
@@ -551,6 +552,7 @@ void Renderer::recordComputePass(vk::raii::CommandBuffer& cmd, const RgPassPlan&
 		break;
 	}
 	body->setFrameContext(list);  // 每次 record 前注入；引用仅本次 record 有效（默认空不伤旧体）
+	body->setFrameSlot(session.currentFrameSlot());  // per-frame 环下标（默认空不伤旧体）
 	body->record(cmd, pass, groups, sizeExtent, renderExtent);
 }
 
@@ -558,8 +560,10 @@ void Renderer::recordComputePass(vk::raii::CommandBuffer& cmd, const RgPassPlan&
 // vkrenderer.cppm::recordGraphicsPass）。图只把「位置 + 附件 + 依赖边 + 校验」管到这里；
 // beginRendering / 动态状态 / draw / endRendering / 自己的同步全在模块的
 // GraphicsPassBody::record 里。StateKit 是执行器的同一份表（节点体不持第二份）。
+// 图属 colors/depth 目标由 `buildGraphicsPassTargets` 按同一套 SlotResolver 解析（view/
+// layout/load-store/clear/renderRect 全部来自编译图，不自己算尺寸、不猜 view）。
 void Renderer::recordGraphicsPass(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
-	const FrameDrawList& list, vk::Extent2D renderExtent) const {
+	const FrameDrawList& list, SlotResolver& slots) const {
 	auto* body = graphicsRegistry.find(pass.state);
 	if (body == nullptr)
 		throw std::runtime_error(fmt::format(
@@ -567,7 +571,11 @@ void Renderer::recordGraphicsPass(vk::raii::CommandBuffer& cmd, const RgPassPlan
 			"(ctor / recompile entry checks should have rejected this graph — if you see this, "
 			"an entry was withdrawn behind the graph's back)", pass.name, pass.state));
 	body->setFrameContext(list);  // 引用仅本次 record 有效
-	body->record(cmd, pass, renderExtent, stateKit);
+	// targets（含 colors 向量）只活本函数栈帧：节点体只能当次 record 读，不许缓存。
+	const GraphicsPassTargets targets = buildGraphicsPassTargets(pass,
+		slots.renderRectFor(pass),
+		[&slots](RgAttachmentSlot slot) { return slots.viewForSlot(slot); });
+	body->record(cmd, pass, slots.renderExtent, stateKit, targets);
 }
 
 // ⑤ pass 循环（手术 7：块体自 drawFrame 摘出为私有方法，命令录制顺序、每条 vk 调用参数、
@@ -626,7 +634,7 @@ void Renderer::recordPassLoop(vk::raii::CommandBuffer& cmd,
 		// graphics pass（下一批收口第 2 刀）：与 compute 同形——节点体自己开合 render pass，
 		// 执行器只发图 barrier 并注入上下文，录完 continue。
 		if (pass.kind == RgPassKind::graphics) {
-			recordGraphicsPass(cmd, pass, list, slots.renderExtent);
+			recordGraphicsPass(cmd, pass, list, slots);
 			gpuProfilerEnd(cmd);
 			continue;
 		}

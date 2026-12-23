@@ -50,6 +50,8 @@ export class PassBuilder {
 	Borrowed<PassBuilder> workgroup(int64_t x, int64_t y, int64_t z);
 	/** compute dispatch 尺寸来源（必须命中本 pass 的 storageImageWrite 输出）。 */
 	Borrowed<PassBuilder> size_from(std::string_view attachment);
+	/** compute dispatch 交回节点体（bodyOwned 档：groups 全 0、size_from 必须为空）。 */
+	Borrowed<PassBuilder> body_owned();
 	/** 追加一条读边（附件必须已在 base 或本 plan 的 new_attachment 里）。 */
 	Borrowed<PassBuilder> input(std::string_view attachment, RgUsage usage);
 	/** 追加一条读边并显式给 load/store（要默认 clear/store 的形状时用）。 */
@@ -302,6 +304,21 @@ inline Borrowed<PassBuilder> PassBuilder::size_from(std::string_view attachment)
 		else {
 			desc.compute.dispatch = RgComputeDispatch::imageExtent;
 			desc.compute.sizeFrom = std::string{attachment};
+		}
+	}
+	return Borrowed<PassBuilder>{this};
+}
+
+inline Borrowed<PassBuilder> PassBuilder::body_owned() {
+	if (!consumed) {
+		if (desc.kind != RgPassKind::compute) {
+			owner->refuseOnce(RgRefusalCode::invalidEdit,
+				"PassBuilder.body_owned: pass '" + desc.name + "' is not compute");
+		} else {
+			// 档位是唯一读点（render_graph:compute 的判据）：显式置 bodyOwned 并清掉
+			// sizeFrom，setter 次序无关（last setter wins），预检仍会拒「bodyOwned 带 groups」。
+			desc.compute.dispatch = RgComputeDispatch::bodyOwned;
+			desc.compute.sizeFrom.clear();
 		}
 	}
 	return Borrowed<PassBuilder>{this};

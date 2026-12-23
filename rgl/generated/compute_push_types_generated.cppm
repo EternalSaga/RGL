@@ -527,6 +527,28 @@ namespace RGL {
     static_assert(offsetof(TransmissionCopyPush, pad0) == 8, "Field TransmissionCopyPush.pad0 offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(TransmissionCopyPush, pad1) == 12, "Field TransmissionCopyPush.pad1 offset does not match shader reflection (scalar layout drift!)");
 
+    export struct VfxSimPush {
+        uint32_t particleBase;
+        uint32_t particleCount;
+        float dt;
+        uint32_t emitterCount;
+    };
+    static_assert(sizeof(VfxSimPush) == 16, "Size of C++ struct VfxSimPush does not match shader reflection!");
+    static_assert(offsetof(VfxSimPush, particleCount) == 4, "Field VfxSimPush.particleCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(VfxSimPush, dt) == 8, "Field VfxSimPush.dt offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(VfxSimPush, emitterCount) == 12, "Field VfxSimPush.emitterCount offset does not match shader reflection (scalar layout drift!)");
+
+    export struct VfxSpawnPush {
+        uint32_t commandCount;
+        uint32_t particleCapacity;
+        uint32_t emitterCount;
+        uint32_t pad0;
+    };
+    static_assert(sizeof(VfxSpawnPush) == 16, "Size of C++ struct VfxSpawnPush does not match shader reflection!");
+    static_assert(offsetof(VfxSpawnPush, particleCapacity) == 4, "Field VfxSpawnPush.particleCapacity offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(VfxSpawnPush, emitterCount) == 8, "Field VfxSpawnPush.emitterCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(VfxSpawnPush, pad0) == 12, "Field VfxSpawnPush.pad0 offset does not match shader reflection (scalar layout drift!)");
+
     export struct WaterPush {
         uint32_t width;
         uint32_t height;

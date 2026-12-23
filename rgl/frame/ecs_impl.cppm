@@ -713,9 +713,10 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, RGL::Resources& r
 	// 槽可用性判据用 FrameHooks 自己的成员（不在这里另写一份"has_value 就算有"）
 	const bool hasPreCamera = hooks != nullptr && hooks->hasPreCamera();
 	const bool hasPostCamera = hooks != nullptr && hooks->hasPostCamera();
+	const bool hasPostRenderList = hooks != nullptr && hooks->hasPostRenderList();
 	std::vector<FrameSystem> systems;
-	systems.reserve(8u);
-	for (const auto phase : framePhaseOrder(hasPreCamera, hasPostCamera)) {
+	systems.reserve(9u);
+	for (const auto phase : framePhaseOrder(hasPreCamera, hasPostCamera, hasPostRenderList)) {
 		switch (phase) {
 		case FramePhase::preCamera:
 			// 每次调用现读槽（不快照）：组合根在帧循环期间换掉 fn，下一帧即生效。
@@ -768,6 +769,15 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, RGL::Resources& r
 				// 采集期与录制期同值，执行器 prepareMdiShadowRows 有机器核对，失配 = 抛）
 				renderer.currentFrameSlot(), {extent.width, extent.height});
 			}});
+			break;
+		case FramePhase::postRenderList:
+			// 第二枚帧槽消费者（VFX 时间轴）：本帧 FrameDrawList 已产出（渲染原点/相机都在
+			// 里面）且 drawFrame 还没开始；引用现读槽，不快照。
+			systems.push_back({hooks->postRenderList->name,
+				[hooks](entt::registry& rg, const RGL::FrameTime& ft) {
+					if (hooks->hasPostRenderList())
+						hooks->postRenderList->fn(rg, ft);
+				}});
 			break;
 		}
 	}

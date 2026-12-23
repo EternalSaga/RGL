@@ -50,6 +50,7 @@ export enum class FramePhase {
 	projection,  ///< `projectionSystem`（并生产 RenderOrigin）
 	taa,         ///< `taaSystem`（抖动注入 + 帧间簿记）
 	renderlist,  ///< `renderListSystem`（→ FrameDrawList）
+	postRenderList,  ///< 可选槽：`renderListSystem` 之后、`drawFrame` 之前（VFX 时间轴推进）
 };
 
 /**
@@ -75,6 +76,19 @@ export struct PostCameraHook {
 };
 
 /**
+ * 绘制列表之后的帧槽（registry context 的 `FrameHooks::postRenderList`，由组合根填写）。
+ *
+ * 存在理由 = 第二个消费者（VFX 时间轴）需要「本帧 FrameDrawList 已产出（渲染原点、
+ * 相机矩阵都在里面）」且「drawFrame 还没开始」的那个时刻；`postCamera` 被物理占用且
+ * 太早（投影/渲染列表还没跑）。契约同 `PreCameraHook::name`（静态存储期字符串）。
+ */
+export struct PostRenderListHook {
+	std::string_view name;  ///< 标签（出厂唯一用法 = "vfx"）
+	/** 本帧动作（收不可变 FrameTime；可空 = 视同槽未填）。 */
+	std::function<void(entt::registry&, const FrameTime&)> fn;
+};
+
+/**
  * 两个帧槽的容器（registry context；不存在 = 帧循环不插任何可选 system = 旧场景零行为变化）。
  *
  * 填写方 = 组合根（出厂唯一填写方 = `main:physics`）；消费方 = `ecs_impl` 的 system 表构造。
@@ -83,6 +97,7 @@ export struct PostCameraHook {
 export struct FrameHooks {
 	std::optional<PreCameraHook> preCamera;    ///< 相机前（未填 = 该相位不进帧序）
 	std::optional<PostCameraHook> postCamera;  ///< 相机后（未填 = 该相位不进帧序）
+	std::optional<PostRenderListHook> postRenderList;  ///< 绘制列表后（未填 = 该相位不进帧序）
 
 	/**
 	 * 「相机前槽本帧到底有没有活」的判据 = 帧循环决定插不插那条 system 时吃的**同一份**。
@@ -95,6 +110,14 @@ export struct FrameHooks {
 	 */
 	bool hasPreCamera() const {
 		return preCamera.has_value() && static_cast<bool>(preCamera->fn);
+	}
+
+	/**
+	 * 「绘制列表后槽本帧到底有没有活」的判据（口径与 `hasPreCamera()` 逐字同）。
+	 * @return 槽已填且动作可调用
+	 */
+	bool hasPostRenderList() const {
+		return postRenderList.has_value() && static_cast<bool>(postRenderList->fn);
 	}
 
 	/**
@@ -130,9 +153,10 @@ export inline FrameHooks& ensureFrameHooks(entt::registry& rg) {
  * @param hasPostCamera `FrameHooks::postCamera` 有可用动作
  * @return 相位序列（调用方按序执行，不重排）
  */
-export inline std::vector<FramePhase> framePhaseOrder(bool hasPreCamera, bool hasPostCamera) {
+export inline std::vector<FramePhase> framePhaseOrder(bool hasPreCamera, bool hasPostCamera,
+	bool hasPostRenderList = false) {
 	std::vector<FramePhase> phases;
-	phases.reserve(8u);
+	phases.reserve(9u);
 	if (hasPreCamera)
 		phases.push_back(FramePhase::preCamera);
 	phases.push_back(FramePhase::camera);
@@ -143,6 +167,8 @@ export inline std::vector<FramePhase> framePhaseOrder(bool hasPreCamera, bool ha
 	phases.push_back(FramePhase::projection);
 	phases.push_back(FramePhase::taa);
 	phases.push_back(FramePhase::renderlist);
+	if (hasPostRenderList)
+		phases.push_back(FramePhase::postRenderList);
 	return phases;
 }
 

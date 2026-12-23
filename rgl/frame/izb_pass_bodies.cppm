@@ -111,11 +111,14 @@ public:
 	 * @param pass 编译 pass 计划（归因用；动态状态名取 pass.state）
 	 * @param renderExtent 本帧渲染网格（未使用：mask 的 renderArea 是光空间 G×G）
 	 * @param stateKit 执行器的动态状态表
+	 * @param targets 图属渲染目标（本 pass 零附件声明 = 空；节点体自持 render pass）
 	 */
 	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
-		vk::Extent2D renderExtent, const StateKit& stateKit) override {
+		vk::Extent2D renderExtent, const StateKit& stateKit,
+		const GraphicsPassTargets& targets) override {
 		(void)pass;
 		(void)renderExtent;
+		(void)targets;
 		if (frameList == nullptr)
 			throw std::runtime_error("izb_mask: 节点体被录但执行器没有注入帧上下文");
 		const auto seg = segmentSpan(shadowDrawSource(0), *frameList);

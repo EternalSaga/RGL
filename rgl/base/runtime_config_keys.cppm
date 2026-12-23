@@ -119,6 +119,9 @@ constexpr std::string_view kRuntimeKeys[]{
 	"bloom.knee",
 	"bloom.intensity",
 	"bloom.radius_px",
+	// VFX 粒子特效（P2 图形侧）：创建期门。块表名 `vfx` 由子键前缀覆盖；类型错由
+	// readVfxBlock fail-fast，拼错的子键由未知键 lint 出声。
+	"vfx.enabled",
 	"meshlet.assets",
 	"meshlet.mode",
 	"meshlet.instrument",

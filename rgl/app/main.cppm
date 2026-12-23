@@ -64,6 +64,8 @@ import compute_registry;       // ComputeRegistry（compute pass 档第一刀：
 import graphics_registry;      // GraphicsRegistry（下一批收口第 2 刀：同上，graphics 节点体）
 import izb_service;            // IzbService（同上：IZB 数据层生命周期，Renderer 与节点体共享）
 import offgraph_sync;           // OffGraphSync（图外同步发射账：装配层持有，Renderer 持引用）
+import vfx_runtime;            // VfxRuntime（VFX 时间轴运行时；RenderBackEnd 持有）
+import vfx_particle_pool;      // VfxParticlePool（VFX GPU 粒子池；RenderBackEnd 持有）
 import picking;              // PickingService（wirePicking 签名，Phase 10 批 10.5）
 import shutdown_ledger;      // ShutdownLedger（registerDiagnosticReporters 签名，债-140 第四击 ③）
 import vk_renderer;         // Renderer
@@ -243,6 +245,10 @@ export struct CompiledGraphResult {
 	/// 领四张 bloom RT、建 `tonemap_bloom` 变体条目、注册四条 BloomPass 节点体；bloom 是
 	/// water 之后、tonemap 之前的最后一段（读 tonemap 当前色输入并 redirect 到 bloom_out）。
 	bool bloomDecorated = false;
+	/// VFX 粒子图是否落图（门 `vfx.enabled` 且 `vfx_plan.lua` 未拒绝）。装配层据此把
+	/// `vfx_out` 的采样槽烘进 `tonemap_vfx` 变体条目（图侧 redirect 只管布局，真正换读图
+	/// 的还有描述符这一条通道）。与 `assembleVfx` 的判据同一图事实表达式。
+	bool vfxDecorated = false;
 	/// 标准透射（P2b）是否落图：场景有 transmission>0 的 primitive（builtinIntent 自动激活）
 	/// 且 `planMaterialTransmission` 未拒绝。装配层据此决定 transmission_color RT 的
 	/// sampled 槽是否在 C1 前领、TransmissionCopyPass 节点体是否构造并登记进 ComputeRegistry；
@@ -560,31 +566,33 @@ export CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeCo
 	bool sceneHasTransmission = false);
 
 /**
- * W2b：按 runtime 的 water 门装载 Lua plan provider（`rgl/data/plans/water_plan.lua`）。
- * 门关 = 返回空（不读脚本）；门开但脚本装载失败 = 返回空 + error，调用方拒启动。
- * @param runtime 运行配置（只读 water.enabled）
- * @param error 失败消息
- * @return provider（可能为空）
+ * 按 runtime 的 water / vfx 门装载 Lua plan provider（各自 `data/plans/<feature>_plan.lua`）。
+ * 全部门关 = 返回空（不读脚本）；任一门开但脚本装载失败 = 返回空 + error，调用方拒启动。
+ * @param runtime 运行配置（只读 water.enabled / vfx.enabled）
+ * @param error 失败消息（多枚失败逐条累积）
+ * @return provider（全部门关或任一失败时为空）
  */
-export std::shared_ptr<const RgPlanProvider> loadWaterPlanProvider(const RuntimeConfig& runtime,
+export std::shared_ptr<const RgPlanProvider> loadPlanProvider(const RuntimeConfig& runtime,
 	std::string& error);
 
 /**
- * W2b：`loadWaterPlanProvider` 的装配版本——water 门开而脚本装载失败 = 抛启动错误
- * （不回落 C++ plan；一个特性只能有一个 plan owner）。门关 = 返回空。
+ * `loadPlanProvider` 的装配版本——任一特性门开而脚本装载失败 = 抛启动错误
+ * （不回落 C++ plan；一个特性只能有一个 plan owner）。全部门关 = 返回空。
  * @param runtime 运行配置
- * @return provider（门关时为空）
+ * @return provider（全部门关时为空）
  */
-export std::shared_ptr<const RgPlanProvider> loadWaterPlanProviderOrThrow(
+export std::shared_ptr<const RgPlanProvider> loadPlanProviderOrThrow(
 	const RuntimeConfig& runtime);
 
 /**
  * 编译图之前的**跨模块资源名注册**（P3a2c2 收口）：`scene_tlas` / `scene_tlas_prev` 两枚
- * AS 逻辑名 + DI 灯 buffer。三者都是「图按名认识、句柄归 owner」的声明面（`RtAssembly` /
- * `Resources` 仍是 owner），注册表进程级、幂等；收成一处 = main:impl 的启动流只留一行调用。
- * 定义在 main:graph。
+ * AS 逻辑名 + DI 灯 buffer + IZB 三张 buffer + VFX 四张 buffer。它们都是「图按名认识、
+ * 句柄归 owner」的声明面（`RtAssembly` / `Resources` / `IzbService` / VFX 粒子池仍是 owner），
+ * 注册表进程级、幂等；收成一处 = main:impl 的启动流只留一行调用。定义在 main:graph。
+ * @param lightCapacity 前向灯容量（DI 灯 buffer 字节数）
+ * @param renderExtent 渲染网格（IZB nodes/mask 字节数）
  */
-export void registerGraphResourceNames();
+export void registerGraphResourceNames(uint32_t lightCapacity, vk::Extent2D renderExtent);
 
 /**
  * S4b-3b：两段图编译的**终图收口**（定义在 main:meshlet_graph，调用点在 wireMeshletPostRegistration
@@ -1076,10 +1084,10 @@ export void applySidecarDerivedFacts(SceneConfig& scene, const UploadedAssets& a
 export bool sceneNeedsTransmission(const UploadedAssets& uploaded);
 
 /**
- * 早图编译的装配段（runEngine 的一个生命周期阶段）：资源名注册 → water plan provider →
+ * 早图编译的装配段（runEngine 的一个生命周期阶段）：资源名注册 → Lua plan provider →
  * `compileGraphOrThrow`（早图，不含 cull pass）→ 门组合自检。定义在 main:graph。
  * 收成一步 = main() 120 代码行红线（先例 = main:startup 的各 phase helper）。
- * @param runtime 运行配置（water 门 + 图形态开关）
+ * @param runtime 运行配置（water/vfx 门 + 图形态开关）
  * @param capability 设备/装配能力快照
  * @param device 设备上下文（门组合自检的事实来源）
  * @param assets 已上传资产（P2b：透射自动激活判据来自它）
@@ -1652,6 +1660,11 @@ export struct RenderBackEnd {
 	// 图外同步发射账的所有权在装配层（Renderer 与 compute 节点体都持引用）。声明在
 	// computeRegistry/renderer **之前** ⟹ 逆序析构时 sync 晚于两者毁，引用不会悬空。
 	std::unique_ptr<OffGraphSync> sync;
+	// VFX（P1/P2 实现层）：时间轴运行时（帧槽 lambda 与节点体共享，registry 可能活过后端
+	// ⟹ shared_ptr）与 GPU 粒子池（节点体只持引用）。声明在 compute/graphics 注册表**之前**
+	// ⟹ 逆序析构时注册表（含节点体）先毁、池与运行时后毁，引用不悬空。
+	std::shared_ptr<VfxRuntime> vfxRuntime;
+	std::unique_ptr<VfxParticlePool> vfxPool;
 	// compute pass 档第一刀：compute 条注册表（Renderer 持引用；堆分配同 cull 的理由——
 	// 聚合返回时局部对象析构会悬空，堆地址跨 move 稳定）。动态 GI 门开时它装着 ReSTIR
 	// 生产段与共享去噪尾的节点体。

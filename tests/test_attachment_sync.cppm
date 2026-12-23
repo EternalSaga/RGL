@@ -107,11 +107,11 @@ bool contains(const std::string& haystack, std::string_view needle) {
 // 表本体：数量锚 + 名字钉死（变异 1/10 的靶子）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("附件↔边表：数量锚 4 + 名字钉死 + 边指向对应门") {
+TEST_CASE("附件↔边表：数量锚 5 + 名字钉死 + 边指向对应门") {
 	// 表 = 「图内写×图内读共享」的全集。多一条 = 有人加了申报，少一条 = 真共享裸奔，
 	// 两种都必须在这里出声（数量锚口径同 hazard 表）。
 	const auto edges = attachmentSyncEdges();
-	REQUIRE(edges.size() == 4);
+	REQUIRE(edges.size() == 5);
 	// 🔴 两侧唯一相遇点：表行是字面量（rlgfx 侧不 import 归属模块），模块常量改名 /
 	// 表行手滑，都在这一条红（变异 10）。
 	CHECK(edges[0].attachment == kMeshletVisibleFlagsAttachment);
@@ -130,6 +130,10 @@ TEST_CASE("附件↔边表：数量锚 4 + 名字钉死 + 边指向对应门") {
 		CHECK(edges[i + 1].edge == izbRows[i].second);
 		CHECK(syncEdgeDesc(edges[i + 1].edge).gate == RgSyncGate::izbMaskSegment);
 	}
+	// VFX 粒子池：sim 写 × draw 读。表行是字面量，这里与契约常量相遇（变异 10 的第二靶子）。
+	CHECK(edges[4].attachment == kVfxParticlesBufferName);
+	CHECK(edges[4].edge == RgSyncEdgeId::vfxParticlesToDraw);
+	CHECK(syncEdgeDesc(edges[4].edge).gate == RgSyncGate::vfx);
 
 	// 查表正反两半：真名命中同一条边；假名红且点名附件 + 指路表名。
 	const auto hit = checkAttachmentSyncEdge("meshletVisibleFlags");

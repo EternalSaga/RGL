@@ -64,6 +64,16 @@ public:
 	 * @param list 本帧绘制列表（执行器持有，生命周期盖住本次 `record`）
 	 */
 	virtual void setFrameContext(const FrameDrawList&) {}
+
+	/**
+	 * 注入本帧帧槽（`FrameSession::currentFrameSlot()`；per-frame 环的下标）。
+	 *
+	 * 存在理由 = 节点体自己持有 host 写 staging 环时必须按帧槽分槽（跨帧 WAR 的判据 →
+	 * `vfx_particle_pool.cppm` 文件头）；帧槽的唯一来源是帧会话，节点体不许自己从帧号
+	 * 取模重推（跳帧时帧号与槽会分家）。默认空实现——旧节点体一行不动。
+	 * @param slot 本帧帧槽（0..kFramesInFlight−1）
+	 */
+	virtual void setFrameSlot(uint32_t) {}
 	/**
 	 * 本节点体是否自己拥有 dispatch（S4b-3a）：默认 false，旧节点体一行不动。
 	 * 🔴 bodyOwned 节点体**必须** override 返回 true——图把组数交回节点体时，它同时接手

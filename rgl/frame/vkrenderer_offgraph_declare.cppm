@@ -230,6 +230,11 @@ void Renderer::offGraphEndFrame(const FrameDrawList& list) {
 		// 运行期关档/重编译撤掉矩链 pass 后对象可能仍驻留，那会让这条对账假阳性。
 		pointEvssmSyncActive(renderGraph.passes, list,
 			shadowConfig().pointShadowPolicy.evssmMaxLights),
+		// VFX 粒子的门 = **图事实**（`vfx_sim` pass 在终图里）。节点体只在图事实成立时登记，
+		// 它每帧恒发四条边（无活动实例 = 空 span 但仍发 barrier，见 VfxSimBody::record）。
+		// 判据取图事实而不是「运行时本帧有没有实例」：后者是节点体刚做过的判断，拿它当门
+		// 就是自证；前者与 plan 装载同源（门 vfx.enabled）。
+		graphHasPassState(renderGraph.passes, RgPassKind::compute, kVfxSimState),
 	};
 	if (auto r = offGraphSync.checkEmission(std::span<const bool>{syncActive}); !r)
 		reportOffGraphViolation(r.error());

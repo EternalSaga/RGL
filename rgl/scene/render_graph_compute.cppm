@@ -300,46 +300,7 @@ std::expected<void, Error> validateAsUsageMatch(const RgPassDesc& pass, const Rg
 }
 
 /**
- * externalImage 的引用档（规则 9a/9b/9，从 `validateStorageUsageMatch` 拆出的第二半）。
- *
- * 拆的判据 = 职责边界：这三条只回答「模块自有的图能被谁、以什么角色引用」，与 buffer/image
- * 的 storage 双向匹配（规则 5-8）不同轴；混在一起时认知复杂度实测 17>15。
- *
- *  9a. depthWrite 只准由 graphics 节点体**声明**（节点体自己开合 render pass 并写深度附件）；
- *  9b. 反过来，graphics 的 depthWrite 只对模块自有图有意义（图属深度条目没人消费）；
- *  9.  其余引用只收 sampleRead / storageImageRead / storageImageWrite。
- * @param pass     引用所在 pass（kind 与错误消息用）
- * @param a        单条附件引用
- * @param compiled 已解析的编译附件记录（kind 判据来源）
- * @return 空值 = 放行；否则首个违例的 Error
- */
-std::expected<void, Error> validateExternalImageUsage(const RgPassDesc& pass,
-	const RgPassAttachment& a, const RgCompiledAttachment& compiled) {
-	const bool external = compiled.kind == RgAttachmentKind::externalImage;
-	const bool depthWrite = a.usage == RgUsage::depthWrite;
-	if (external && depthWrite && pass.kind != RgPassKind::graphics)
-		return std::unexpected(rgComputeError(fmt::format(
-			"render_graph: pass '{}' declares depthWrite on module-owned external image '{}' "
-			"(only a graphics pass may declare it: its node body owns the render pass)",
-			pass.name, a.attachment)));
-	if (!external && depthWrite && pass.kind == RgPassKind::graphics)
-		return std::unexpected(rgComputeError(fmt::format(
-			"render_graph: graphics pass '{}' declares depthWrite on '{}' (only module-owned "
-			"external images accept a declarative depthWrite from a graphics pass)",
-			pass.name, a.attachment)));
-	if (external && !depthWrite && a.usage != RgUsage::sampleRead
-		&& a.usage != RgUsage::storageImageRead && a.usage != RgUsage::storageImageWrite)
-		return std::unexpected(rgComputeError(fmt::format(
-			"render_graph: pass '{}' references external image '{}' with usage '{}' (a "
-			"module-owned image accepts sampleRead/storageImageRead/storageImageWrite only — "
-			"its layout and barriers belong to the owning module)",
-			pass.name, a.attachment, rgUsageName(a.usage))));
-	return {};
-}
-
-/**
- * **storage 半边**的三方匹配（批次 B2-3 双向规则 + compute pass 档第一刀 + externalImage
- * 的引用档，规则 5-9）：
+ * **storage 半边**的三方匹配（批次 B2-3 双向规则 + compute pass 档第一刀，规则 5-8）：
  *  5.（原有，消息逐字节不变）buffer 档 storage 用法引用**非 buffer** 附件 → 拒。image 的同步
  *     语义是布局，写成 storage = 声明"我不转布局" = 静默漏同步（syncval 实测盲区）。
  *  6.（原有）storageImage 两档引用 **buffer** 附件 → 拒。消息与规则 5 可区分（"buffer 用错"：
@@ -347,13 +308,6 @@ std::expected<void, Error> validateExternalImageUsage(const RgPassDesc& pass,
  *  7.（原有）storageImage 两档出现在**非 compute** pass → 拒（"非 compute 用错"：图形 pass 的
  *     写就是 colorWrite/depthWrite，绕到 storageImage 写 = 声明一个不 beginRendering 的渲染写）。
  *  8.（原有，消息逐字节不变）buffer 附件用非 storage 档引用 → 拒。
- *  9.（本刀）**externalImage** 只收 `sampleRead` / `storageImageRead` / `storageImageWrite`
- *     三档（外加 graphics pass 的 `depthWrite` 声明，规则 9a）：它的布局与 barrier 归模块，
- *     colorWrite/depthWrite/transfer 两档/storage（buffer）两档/AS 各档对它都没有可兑现的
- *     语义（图既不为它 beginRendering，也不为它发 barrier）。规则 9 排在 5 之前：
- *     externalImage 用 storage(buffer) 档时，可归因的是"这一档不收这个 usage"，而不是泛泛的
- *     "非 buffer 附件用了 storage"。9a/9b/9 实现在 `validateExternalImageUsage`（拆出去 =
- *     认知复杂度红线，判据一条没挪）。
  * 规则 6 排在 8 前面：buffer + storageImage 同时满足"非 storage 档"，但**可归因**的那条是
  * "buffer 用错了档"，不是泛泛的"非 storage usage"。
  * @param pass     引用所在 pass（kind 与错误消息用）
@@ -367,9 +321,6 @@ std::expected<void, Error> validateStorageUsageMatch(const RgPassDesc& pass,
 	const bool storageImageUsage
 		= a.usage == RgUsage::storageImageRead || a.usage == RgUsage::storageImageWrite;
 	const bool bufferAttachment = compiled.kind == RgAttachmentKind::buffer;
-	// 9a/9b/9：externalImage 的引用档与 graphics depthWrite 的归属（见上方 helper）。
-	if (auto r = validateExternalImageUsage(pass, a, compiled); !r)
-		return std::unexpected(std::move(r).error());
 	if (storageUsage && !bufferAttachment)
 		return std::unexpected(rgComputeError(fmt::format(
 			"render_graph: pass '{}' uses storage usage on non-buffer attachment '{}'", pass.name,
@@ -379,15 +330,11 @@ std::expected<void, Error> validateStorageUsageMatch(const RgPassDesc& pass,
 			"render_graph: pass '{}' uses storage image usage on buffer attachment '{}' (a buffer "
 			"has no image layout to transition — reference buffers with storageRead/storageWrite)",
 			pass.name, a.attachment)));
-	// compute 与 graphics 两档都允许 storageImage*：前者的节点体是 dispatch、后者是完整
-	// 渲染录制，两者的共同点是「节点体自己绑描述符」，与 drawMesh/drawLight 由图字段建
-	// beginRendering 条目相反。
-	if (storageImageUsage && pass.kind != RgPassKind::compute
-	    && pass.kind != RgPassKind::graphics)
+	if (storageImageUsage && pass.kind != RgPassKind::compute)
 		return std::unexpected(rgComputeError(fmt::format(
 			"render_graph: pass '{}' uses storage image usage on attachment '{}' but only compute "
-			"or graphics passes may declare it (rendering passes write images via "
-			"colorWrite/depthWrite)", pass.name, a.attachment)));
+			"passes may declare it (rendering passes write images via colorWrite/depthWrite)",
+			pass.name, a.attachment)));
 	if (bufferAttachment && !storageUsage)
 		return std::unexpected(rgComputeError(fmt::format(
 			"render_graph: pass '{}' references buffer attachment '{}' with non-storage usage",

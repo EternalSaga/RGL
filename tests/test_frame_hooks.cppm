@@ -76,6 +76,8 @@ const char* phaseName(FramePhase phase) {
 		return "taa";
 	case FramePhase::renderlist:
 		return "renderlist";
+	case FramePhase::postRenderList:
+		return "postRenderList";
 	}
 	return "<未知相位>";
 }
@@ -248,7 +250,7 @@ TEST_CASE("ensureFrameHooks 按 registry 隔离：两个 registry 各自一份�
 	CHECK_MESSAGE(!rb.hasPreCamera(), "另一个 registry 不该看见这份槽内容");
 }
 
-TEST_CASE("phaseName 自证：八个相位标签各钉一次拼写（判据消息的可读性也有判据）") {
+TEST_CASE("phaseName 自证：九个相位标签各钉一次拼写（判据消息的可读性也有判据）") {
 	// 这张表只进失败消息，不参与比较；钉它是为了让"读得出报错"这件事不漂。
 	CHECK(std::string_view(phaseName(FramePhase::preCamera)) == "preCamera");
 	CHECK(std::string_view(phaseName(FramePhase::camera)) == "camera");
@@ -258,6 +260,21 @@ TEST_CASE("phaseName 自证：八个相位标签各钉一次拼写（判据消�
 	CHECK(std::string_view(phaseName(FramePhase::projection)) == "projection");
 	CHECK(std::string_view(phaseName(FramePhase::taa)) == "taa");
 	CHECK(std::string_view(phaseName(FramePhase::renderlist)) == "renderlist");
+	CHECK(std::string_view(phaseName(FramePhase::postRenderList)) == "postRenderList");
+}
+
+TEST_CASE("framePhaseOrder 第三槽：postRenderList 只排在 renderlist 之后、缺省不出现") {
+	// 缺省两参调用 = 旧行为（第三相不出现）⟹ 既有场景零变化。
+	CHECK_MESSAGE(countPhase(framePhaseOrder(true, true), FramePhase::postRenderList) == 0u,
+		"没填 postRenderList 槽却出现了该相位");
+	const auto got = framePhaseOrder(true, true, true);
+	checkOrder("三槽", got, {
+		FramePhase::preCamera, FramePhase::camera, FramePhase::postCamera,
+		FramePhase::animation, FramePhase::bounds, FramePhase::projection,
+		FramePhase::taa, FramePhase::renderlist, FramePhase::postRenderList});
+	// 🔴 承重顺序：它必须在 renderlist 之后（VFX 时间轴要读本帧 FrameDrawList）。
+	CHECK_MESSAGE(indexOf(got, FramePhase::renderlist) < indexOf(got, FramePhase::postRenderList),
+		"postRenderList 没排在 renderlist 之后 —— 时间轴读不到本帧绘制列表");
 }
 
 }  // namespace RGL

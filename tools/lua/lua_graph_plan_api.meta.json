@@ -463,6 +463,12 @@
    "ownership": "borrowed",
    "methods": [
     {
+     "name": "body_owned",
+     "lua": "body_owned",
+     "returns": "Borrowed<PassBuilder>",
+     "params": []
+    },
+    {
      "name": "draw_source",
      "lua": "draw_source",
      "returns": "Borrowed<PassBuilder>",

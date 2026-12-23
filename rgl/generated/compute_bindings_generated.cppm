@@ -577,6 +577,21 @@ namespace RGL {
 		{"g_transmissionColor", 1, true, true},
 	}};
 
+	// vfx_simulate.comp.slang（3 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_vfx_simulate_comp_slang{{
+		{"particles", 0, true, true},
+		{"emitterParams", 1, false, true},
+		{"curveLut", 2, false, true},
+	}};
+
+	// vfx_spawn.comp.slang（4 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 4> kComputeBindings_vfx_spawn_comp_slang{{
+		{"particles", 0, true, true},
+		{"spawnCommands", 1, false, true},
+		{"emitterParams", 2, false, true},
+		{"curveLut", 3, false, true},
+	}};
+
 	// water.comp.slang（19 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 19> kComputeBindings_water_comp_slang{{
 		{"g_sceneColor", 0, false, true},
@@ -608,7 +623,7 @@ namespace RGL {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 32> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 34> kComputeBindingTables{{
 		{"bloom_apply.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_apply_comp_slang)},
 		{"bloom_blur.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_blur_comp_slang)},
 		{"bloom_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_prefilter_comp_slang)},
@@ -640,6 +655,8 @@ namespace RGL {
 		{"rtgi_upsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_upsample_comp_slang)},
 		{"stream_fanout.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_stream_fanout_comp_slang)},
 		{"transmission_copy.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_transmission_copy_comp_slang)},
+		{"vfx_simulate.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_vfx_simulate_comp_slang)},
+		{"vfx_spawn.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_vfx_spawn_comp_slang)},
 		{"water.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_water_comp_slang)},
 	}};
 

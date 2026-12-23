@@ -20,7 +20,8 @@ module;
  *  ④ **指令预算**：`while true do end` 的 plan 返回 `invalidEdit`，进程不挂。
  *
  * 纯 CPU：不建 VkDevice、不启动引擎。变异红线：builder 少发一条 op、ops 顺序换了、
- * usage 词表抄错、预算没设 ⟹ 对应组必红。
+ * usage 词表抄错、预算没设 ⟹ 对应组必红。多 feature provider 组另有两条：
+ * 「resolve 只认首个 feature」「失败 load 清空/覆盖全部 host」⟹ 对应用例必红。
  */
 export module test_lua_graph_plan;
 
@@ -878,6 +879,144 @@ return { plan = plan }
 	CHECK_FALSE(error.empty());
 	CHECK(error.find("budget") != std::string::npos);
 	CHECK(plan.refusal.code == RgRefusalCode::invalidEdit);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 多 feature LuaPlanProvider（P2 前置：water + vfx 同开）
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** feature_b 的测试脚本：产物唯一命名，用来分辨是哪台 host 求值的。 */
+constexpr std::string_view kFeatureBScript = R"lua(
+local function plan()
+  local g = graph_new()
+  local att = g:new_attachment("feature_b_out", rg.kind.offscreen, rg.format.rgba16_sfloat)
+  g:append(att)
+  local p = g:new_pass("feature_b", rg.pass.compute)
+  p:state("rtgi_denoise_pack"):workgroup(8, 8, 1):size_from("feature_b_out")
+  p:input("scene_hdr", rg.usage.sampleRead)
+  p:output("feature_b_out", rg.usage.storageImageWrite, rg.load.clear, rg.store.store)
+  g:insert_before(p, "tonemap")
+end
+return { plan = plan }
+)lua";
+
+/** water 的同 id 重载脚本：产物改名，用来区分「旧 host 快照」与「新 host」。 */
+constexpr std::string_view kWaterReloadedScript = R"lua(
+local function plan()
+  local g = graph_new()
+  local att = g:new_attachment("water_reloaded_out", rg.kind.offscreen, rg.format.rgba16_sfloat)
+  g:append(att)
+  local p = g:new_pass("water_reloaded", rg.pass.compute)
+  p:state("rtgi_denoise_pack"):workgroup(8, 8, 1):size_from("water_reloaded_out")
+  p:input("scene_hdr", rg.usage.sampleRead)
+  p:output("water_reloaded_out", rg.usage.storageImageWrite, rg.load.clear, rg.store.store)
+  g:insert_before(p, "tonemap")
+end
+return { plan = plan }
+)lua";
+
+namespace {
+
+/** 把 plan 函数求值并落到 base 的副本上；返回落图后的图（拒绝时由 REQUIRE 中止并点名）。 */
+RgGraphDesc applyResolvedPlan(const RgFeaturePlanFn& fn, const RgGraphDesc& base,
+	const char* what) {
+	RgGraphDesc graph = base;
+	const RgFeaturePlan plan = fn(base, RgPlanInput{});
+	REQUIRE_MESSAGE(!plan.refusal.refused(), (std::string{what} + "：" + plan.refusal.message));
+	const RgRefusal applied = applyFeaturePlan(graph, plan);
+	REQUIRE_MESSAGE(!applied.refused(), (std::string{what} + " apply：" + applied.message));
+	return graph;
+}
+
+/** 图里有没有某附件 / 某 pass（自建查找，不吃被测查找函数）。 */
+bool hasAttachmentNamed(const RgGraphDesc& d, std::string_view name) {
+	return std::ranges::any_of(d.attachments,
+		[&](const RgAttachmentDesc& a) { return a.name == name; });
+}
+
+bool hasPassNamed(const RgGraphDesc& d, std::string_view name) {
+	return std::ranges::any_of(d.passes,
+		[&](const RgPassDesc& p) { return p.name == name; });
+}
+
+}  // namespace
+
+TEST_CASE("W2b LuaPlanProvider 多 feature：water + feature_b 同 provider 各自可解析，未知 id 为空") {
+	// 变异红线：resolve 只认首个/单个 feature（旧单 host 语义）→ feature_b 的非空断言红；
+	// load 覆盖掉别的 feature → 两张图各自的产物断言红。
+	const RgGraphDesc base = deferredRenderGraphDesc();
+	TempLuaFile featureB{"feature_b", kFeatureBScript};
+	LuaPlanProvider provider;
+	std::string error;
+	REQUIRE_MESSAGE(provider.load("water", waterPlanPath(), error), error);
+	REQUIRE_MESSAGE(provider.load("feature_b", featureB.pathStr(), error), error);
+
+	const auto waterFn = provider.resolve("water");
+	const auto featureBFn = provider.resolve("feature_b");
+	REQUIRE(waterFn);
+	REQUIRE(featureBFn);
+	CHECK_FALSE(provider.resolve("unknown_feature"));
+
+	// 两台 host 各自落图：water 产水面 pass，feature_b 产自己的名字，互不串台。
+	const RgGraphDesc waterGraph = applyResolvedPlan(waterFn, base, "water");
+	CHECK(hasPassNamed(waterGraph, "water"));
+	CHECK_FALSE(hasAttachmentNamed(waterGraph, "feature_b_out"));
+	const RgGraphDesc featureBGraph = applyResolvedPlan(featureBFn, base, "feature_b");
+	CHECK(hasPassNamed(featureBGraph, "feature_b"));
+	CHECK(hasAttachmentNamed(featureBGraph, "feature_b_out"));
+	CHECK_FALSE(hasAttachmentNamed(featureBGraph, "water_out"));
+}
+
+TEST_CASE("W2b LuaPlanProvider：坏脚本不破坏已装载 feature；同 id 失败保旧、成功换新，移动后快照仍可用") {
+	// 变异红线：失败 load 清空全部 host → 两条「仍可解析」断言红；同 id 重载失败却替换 →
+	// 旧 host 产物断言红；resolve 捕获裸指针而非 shared_ptr → 成功重载/移动后旧快照悬空
+	// （用例在重载与移动之后调用旧函数，UAF 或产物错）。
+	const RgGraphDesc base = deferredRenderGraphDesc();
+	TempLuaFile featureB{"feature_b", kFeatureBScript};
+	TempLuaFile bad{"bad_plan", "local function plan( end\nreturn { plan = plan }\n"};
+	TempLuaFile waterReloaded{"water_reloaded", kWaterReloadedScript};
+
+	LuaPlanProvider provider;
+	std::string error;
+	REQUIRE(provider.load("water", waterPlanPath(), error));
+	REQUIRE(provider.load("feature_b", featureB.pathStr(), error));
+	const auto waterFnBefore = provider.resolve("water");
+	REQUIRE(waterFnBefore);
+
+	// 新 id 装载失败：provider 仍可用，旧 feature 不受影响。
+	CHECK_FALSE(provider.load("broken", bad.pathStr(), error));
+	CHECK_FALSE(error.empty());
+	CHECK_FALSE(provider.resolve("broken"));
+	CHECK(provider.resolve("water"));
+	CHECK(provider.resolve("feature_b"));
+
+	// 同 id 失败重载：旧 host 原样保留（求值仍出水面产物）。
+	error.clear();
+	CHECK_FALSE(provider.load("water", bad.pathStr(), error));
+	CHECK_FALSE(error.empty());
+	const auto waterFnAfterFailedReload = provider.resolve("water");
+	REQUIRE(waterFnAfterFailedReload);
+	CHECK(hasPassNamed(applyResolvedPlan(waterFnAfterFailedReload, base, "water/失败重载后"),
+		"water"));
+
+	// 同 id 成功重载：新 resolve 拿到新脚本；重载前取出的旧快照仍可调用且仍是旧脚本。
+	REQUIRE_MESSAGE(provider.load("water", waterReloaded.pathStr(), error), error);
+	const auto waterFnNew = provider.resolve("water");
+	REQUIRE(waterFnNew);
+	const RgGraphDesc reloadedGraph = applyResolvedPlan(waterFnNew, base, "water/新脚本");
+	CHECK(hasAttachmentNamed(reloadedGraph, "water_reloaded_out"));
+	CHECK_FALSE(hasAttachmentNamed(reloadedGraph, "water_out"));
+	const RgGraphDesc snapshotGraph = applyResolvedPlan(waterFnBefore, base, "water/旧快照");
+	CHECK(hasAttachmentNamed(snapshotGraph, "water_out"));
+
+	// 移动 provider：移动前取出的函数（waterFnNew）与移动后的 resolve 都可继续调用。
+	LuaPlanProvider moved = std::move(provider);
+	const auto featureBFnAfterMove = moved.resolve("feature_b");
+	REQUIRE(featureBFnAfterMove);
+	CHECK(hasPassNamed(applyResolvedPlan(featureBFnAfterMove, base, "feature_b/移动后"),
+		"feature_b"));
+	CHECK(hasAttachmentNamed(applyResolvedPlan(waterFnNew, base, "water/移动后旧函数"),
+		"water_reloaded_out"));
 }
 
 }  // namespace RGL

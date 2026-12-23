@@ -702,17 +702,19 @@ export class Renderer {
 		const FrameDrawList& list, vk::Extent2D sizeExtent, vk::Extent2D renderExtent) const;
 	/**
 	 * 图内 graphics 节点的录制（下一批收口第 2 刀；与 recordComputePass 同形：barrier 之后、
-	 * beginPassRendering 之前调，录完 continue）。做三件事：按 state 名取节点体 → 注入帧上下文
-	 * → `record`（节点体自己开合 render pass / 设动态状态 / draw）。
+	 * beginPassRendering 之前调，录完 continue）。做四件事：按 state 名取节点体 → 注入帧上下文
+	 * → 按 `SlotResolver` 解析图属 colors/depth 目标与 renderRect → `record`（节点体自己开合
+	 * render pass / 设动态状态 / draw）。图属目标的布局与 barrier 已由 `pass.barriers` 发完；
+	 * 节点体自持目标的 pass 拿到空 targets。
 	 * 🔴 条目缺失 = 构造期与安全点重编译各核一次；这里仍留 throw 兜底（nullptr 解引用是 UB，
 	 * throw 点名 state 是护栏）。
 	 * @param cmd 本帧命令缓冲（录制期，任何 render pass 之外）
 	 * @param pass 编译 pass 计划
 	 * @param list 本帧绘制列表（record 前经 setFrameContext 注入）
-	 * @param renderExtent 本帧渲染网格
+	 * @param slots 本帧附件槽解析器（view/extent/renderRect 的唯一解析点，不外泄）
 	 */
 	void recordGraphicsPass(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
-		const FrameDrawList& list, vk::Extent2D renderExtent) const;
+		const FrameDrawList& list, SlotResolver& slots) const;
 	/**
 	 * 簇化轴 ★1-a1ii-α：影子叠加段盲执行（executePassDraws 通用分支在 opaque 段之后
 	 * 调用；口径全在调用点注释）。空向量 = 零 draw 零开销。

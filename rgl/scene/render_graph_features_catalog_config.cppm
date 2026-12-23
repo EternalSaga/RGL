@@ -1,0 +1,211 @@
+/**
+ * render_graph_features:catalog_config —— 配置 → 图意图 + 节点参数 schema（S0 目录的配置映射分区）。
+ *
+ * ## 为什么是一条缝（判据 = 职责边界，不是文件余量）
+ *
+ * 本分区是三块里唯一**吃配置结构体**（RuntimeConfig / ShadowConfig）的部分：
+ * `builtinIntent` 把配置枚举映射成语义档与正交特性，`addNodeParamSchemas` 把配置结构体的
+ * 默认实例变成节点参数 schema 的默认值（不抄数字）。而留在 :catalog 的是纯目录数据
+ * （语义槽 / 实现组 / 实现清单 / base 名字）。失效形态不同轴：这里错 = 配置到图的映射漂了
+ * （参数默认值抄错、门映射错）；:catalog 错 = 目录申报漏/多、resolver 认不到实现。
+ *
+ * 触发点 = P2 图形侧给 :catalog 加 VFX 目录条目后实测 498/500 代码行，按职责把「配置映射 +
+ * 参数 schema」整体搬出，不压行数不找空位（先例 = :catalog_names 的同类拆法）。
+ * 搬移性质：函数体与注释逐字原样，唯一改动 = `addNodeParamSchemas` 加 export 前缀
+ * （跨分区调用），以及 `WaterParamField` / `kWaterParamFields` 随两枚消费者一起搬走。
+ */
+
+module render_graph_features:catalog_config;
+
+import render_graph_features;  // RgFeatureCatalog / RgGraphState / RgParamDesc / RgNodeParamSchema
+import rlstd;
+import runtime_config;         // RuntimeConfig / AaMode / AoMode（builtinIntent 的配置映射）
+import shadow_config;          // ShadowConfig / ShadowMode / ContactShadowMode / PointShadowMode
+import scene_param_defaults;   // aa / ao 节点参数默认值的唯一真相源（不抄数字）
+
+namespace RGL {
+
+/**
+ * water 参数表：schema 声明与 builtinIntent 种值共用同一份名字 + 成员指针。
+ * 两处各抄一份名字 = 第二个真相源（schema 叫 foamDepth、种值时叫 foam_depth 也不会报错）。
+ * 只收标量：RgParamType 没有 vec3，四个颜色数组仍只在 WaterTuning 里。
+ */
+struct WaterParamField {
+	std::string_view name;      ///< 参数名（schema / 图状态 / Lua 共用）
+	float WaterTuning::* member;///< WaterTuning 字段（默认值与当前值都从这里取）
+	std::string_view unit;     ///< 单位（可空；只进 schema 文档面）
+};
+
+constexpr WaterParamField kWaterParamFields[] = {
+	{"level", &WaterTuning::level, "m"},
+	{"waveScale", &WaterTuning::waveScale, "rad/m"},
+	{"waveSpeed", &WaterTuning::waveSpeed, "rad/s"},
+	{"normalStrength", &WaterTuning::normalStrength, ""},
+	{"refraction", &WaterTuning::refraction, ""},
+	{"absorptionDistance", &WaterTuning::absorptionDistance, ""},
+	{"f0", &WaterTuning::f0, ""},
+	{"depthScale", &WaterTuning::depthScale, "m"},
+	{"foamDepth", &WaterTuning::foamDepth, "m"},
+	{"foamStrength", &WaterTuning::foamStrength, ""},
+};
+
+/**
+ * S1b 节点参数 schema 第一版：只收有真实配置来源的节点。
+ * 默认值从配置结构体的默认实例读（不抄数字：抄一次漂一次）；GI 有跨参数约束、
+ * tonemap 没有 base-node 存储，两族等后续刀再做。
+ */
+void addNodeParamSchemas(RgFeatureCatalog& catalog) {
+	const ShadowConfig shadowDefaults;
+	const RuntimeConfig runtimeDefaults;
+	const auto numeric = [](std::string name, RgParamType type, double min, double max,
+			double value, bool bounded, std::string unit, RgParamEffect effect) {
+		return RgParamDesc{.name = std::move(name), .type = type, .minValue = min,
+			.maxValue = max, .defaultValue = value, .effect = effect,
+			.unit = std::move(unit), .bounded = bounded};
+	};
+	const auto boolean = [](std::string name, bool value, RgParamEffect effect) {
+		return RgParamDesc{.name = std::move(name), .type = RgParamType::boolean,
+			.effect = effect, .defaultBoolean = value};
+	};
+
+	catalog.nodeParams.push_back(RgNodeParamSchema{.node = "shadow.quality",
+		.slot = "shadow.quality",
+		.params = {
+			numeric("soft.sun_degrees", RgParamType::floating, 0.0, 5.0,
+				shadowDefaults.pcss.sunDegrees, true, "°", RgParamEffect::reload),
+			numeric("soft.search_radius", RgParamType::floating, 1.0, 64.0,
+				shadowDefaults.pcss.searchRadius, true, "atlas texels", RgParamEffect::reload),
+			numeric("soft.max_penumbra", RgParamType::floating, 1.0, 64.0,
+				shadowDefaults.pcss.maxPenumbra, true, "atlas texels", RgParamEffect::reload),
+			numeric("soft.min_footprint_texels", RgParamType::floating, 0.0, 64.0,
+				shadowDefaults.pcss.minFootprintTexels, true, "atlas texels",
+				RgParamEffect::reload),
+			numeric("izb.grid", RgParamType::integer, 64.0, 2048.0,
+				static_cast<double>(shadowDefaults.izbGrid), true, "cells",
+				RgParamEffect::reload)},
+		.effect = RgParamEffect::reload});
+
+	catalog.nodeParams.push_back(RgNodeParamSchema{.node = "aa", .slot = "aa",
+		.params = {
+			numeric("temporal.feedback", RgParamType::floating, 0.0, 0.0,
+				kSceneTaaFeedback, false, "", RgParamEffect::hot),
+			numeric("temporal.jitter_scale", RgParamType::floating, 0.0, 0.0,
+				kSceneTaaJitterScale, false, "", RgParamEffect::hot),
+			boolean("temporal.base_space", kSceneTaaBaseSpace, RgParamEffect::hot),
+			boolean("temporal.reprojection", kSceneTaaReprojection, RgParamEffect::hot)},
+		.effect = RgParamEffect::hot});
+
+	catalog.nodeParams.push_back(RgNodeParamSchema{.node = "ao", .slot = "ao",
+		.params = {numeric("strength", RgParamType::floating, 0.0, 0.0,
+			kSceneAoStrength, false, "", RgParamEffect::hot)},
+		.effect = RgParamEffect::hot});
+
+	// ssr 是正交实现（没有语义槽）：按实现 id 存进 RgFeatureState.params。
+	catalog.nodeParams.push_back(RgNodeParamSchema{.node = "ssr", .slot = "",
+		.params = {
+			numeric("max_distance_radii", RgParamType::floating, 0.0, 0.0,
+				runtimeDefaults.ssr.maxDistanceRadii, false, "scene radii", RgParamEffect::hot),
+			numeric("thickness_px", RgParamType::floating, 0.0, 0.0,
+				runtimeDefaults.ssr.thicknessPx, false, "px", RgParamEffect::hot),
+			numeric("bias_px", RgParamType::floating, 0.0, 0.0,
+				runtimeDefaults.ssr.biasPx, false, "px", RgParamEffect::hot),
+			numeric("blur_scale", RgParamType::floating, 0.0, 0.0,
+				runtimeDefaults.ssr.blurScale, false, "px", RgParamEffect::hot)},
+		.effect = RgParamEffect::hot});
+
+	// water 是正交实现：参数进 RgFeatureState.params，plan 经 RgPlanInput 读取。
+	// 全部 hot（只写 scene data）、bounded=false（上下界未定，不抄数字）。
+	std::vector<RgParamDesc> waterParams;
+	for (const WaterParamField& field : kWaterParamFields)
+		waterParams.push_back(numeric(std::string{field.name}, RgParamType::floating, 0.0, 0.0,
+			runtimeDefaults.water.*field.member, false, std::string{field.unit},
+			RgParamEffect::hot));
+	catalog.nodeParams.push_back(RgNodeParamSchema{.node = "water", .slot = "",
+		.params = std::move(waterParams), .effect = RgParamEffect::hot});
+}
+
+/** 配置枚举 → 语义档的映射（声明与契约见主接口）。 */
+RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
+	bool diagnosticsPicking, bool sceneHasTransmission) {
+	RgGraphState state;
+	state.preset = "builtin.deferred";
+	auto intent = [&](std::string slot, std::string choice) {
+		state.intent.push_back(
+			RgIntentSlotState{.slot = std::move(slot), .choice = std::move(choice)});
+	};
+	auto feature = [&](std::string id, bool enabled) {
+		state.orthogonal.push_back(RgFeatureState{.id = std::move(id), .enabled = enabled});
+	};
+
+	switch (shadow.mode) {
+		case ShadowMode::none: intent("shadow.quality", "none"); break;
+		case ShadowMode::csm: intent("shadow.quality", "hard"); break;
+		case ShadowMode::pcss: intent("shadow.quality", "soft"); break;
+		case ShadowMode::evssm: intent("shadow.quality", "very_soft"); break;
+	}
+	switch (runtime.aa) {
+		case AaMode::off: intent("aa", "off"); break;
+		case AaMode::taa: intent("aa", "aa"); break;
+		case AaMode::fsr: intent("aa", "upscale"); break;
+	}
+	switch (runtime.aoMode) {
+		case AoMode::ssao: intent("ao", "screen"); break;
+		case AoMode::rtao: intent("ao", "ray"); break;
+	}
+	intent("gi", runtime.rtgiRealtime ? "realtime" : "baked");
+	switch (shadow.contactShadow) {
+		case ContactShadowMode::off: intent("contact_shadow", "off"); break;
+		case ContactShadowMode::screenSpace: intent("contact_shadow", "screen"); break;
+		case ContactShadowMode::rayTraced: intent("contact_shadow", "ray"); break;
+	}
+	switch (shadow.pointShadows) {
+		case PointShadowMode::off: intent("point_shadows", "off"); break;
+		case PointShadowMode::rt: intent("point_shadows", "ray"); break;
+		// I2 Phase 1c：新三档各有自己的意图名；evssm/hybrid 的 EVSSM 附件/pass 在 Phase 3 接，
+		// 在那之前它们的 plan 仍落共用的 point_shadow pass（有影胜过静默无影）。
+		case PointShadowMode::rtSsp: intent("point_shadows", "rt_ssp"); break;
+		case PointShadowMode::evssm: intent("point_shadows", "evssm"); break;
+		case PointShadowMode::hybrid: intent("point_shadows", "hybrid"); break;
+	}
+
+	feature("ssr", runtime.ssrEnabled);
+	feature("water", runtime.water.enabled);
+	feature("bloom", runtime.bloom.enabled);
+	// VFX 粒子（P2 图形侧）：创建期门 `vfx.enabled`，默认关 = plan 不跑、图里没有 vfx pass、
+	// 不领附件、不建节点体条目 ⟹ 结构性逐位不变（与 water/bloom 同一条门语义）。
+	feature("vfx", runtime.vfx.enabled);
+	// P2b：标准透射由**场景资产事实**自动激活（任意 primitive transmission > 0），没有强制关
+	// 特性门（用户 2026-12-17 拍板：不做特性关/开 A/B 配对臂）。false = 图里不插 transmission_copy、
+	// 不领 transmission_color、透明段条目绑白纹理槽 ⟹ 默认场景逐位不变。
+	feature("material.transmission", sceneHasTransmission);
+	feature("velocity", runtime.velocityField);
+	feature("velocity_skinned", runtime.velocityObjectMotion);
+	feature("ao_apply", runtime.aaWantsFsr());
+	feature("shadow.izb", shadow.izb);
+	feature("rtgi.bake", runtime.rtgiEnabled);
+	feature("rtgi.di", runtime.rtgiDi);
+	feature("rtgi.dynamic_tlas", runtime.rtgiDynamicTlas);  // S4b-1：正交开关同族映射
+	// S4b-3b：meshlet 资产与逐簇剔除两道门都开才请求图内 cull pass（单项开 = 无消费者 /
+	// 无产物，状态里这枚 active 特性不出现）。终图还叠加「服务在场且 itemCount>0」的运行期
+	// 事实（见 main:meshlet_graph）——这里只映射配置意图，不做设备/装配裁决。
+	feature("meshlet_cull", runtime.meshletAssets && runtime.meshletCull);
+	// S3a：三个分支门进正交状态（无 plan，只作 `planRtgiTrace` 的输入）。
+	feature("rtgi.restir_spatial", runtime.rtgiRestirSpatial);
+	feature("rtgi.denoise_shape", runtime.rtgiDenoiseShape);
+	feature("rtgi.denoise_split_tail", runtime.rtgiDenoiseSplitTail);
+	// S1b：诊断开关不是艺术意图（进程级注入、不落盘），但图内归属/报告需要两枚正交项在 state
+	// 里，所以无论开关真假都追加；highlight 也跟着 picking 同门（两者今天共用 diagnostics.picking）。
+	feature("diagnostics.picking", diagnosticsPicking);
+	feature("diagnostics.highlight", diagnosticsPicking);
+	// W3：water 的标量参数从 RuntimeConfig 种进图状态（名字/成员与 schema 同一份表）。
+	for (RgFeatureState& entry : state.orthogonal) {
+		if (entry.id != "water")
+			continue;
+		for (const WaterParamField& field : kWaterParamFields)
+			entry.params.push_back(RgParamValue{.name = std::string{field.name},
+				.number = static_cast<double>(runtime.water.*field.member)});
+	}
+	return state;
+}
+
+}  // namespace RGL

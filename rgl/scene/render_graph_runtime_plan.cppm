@@ -43,6 +43,7 @@ export enum class RgColorChainEnd : uint8_t {
 	aoApplied,     ///< AO 施加后的成片
 	fsrOut,        ///< FSR 上采样输出（外部模块）
 	waterOut,      ///< 水面 v0 compute 输出（P1-E1 起是后处理链尾、tonemap 之前）
+	vfxOut,        ///< VFX 粒子绘制输出（P1：water 之后、bloom 之前，tonemap 之前）
 	bloomOut,      ///< HDR bloom 输出（G1：water 之后、tonemap 之前的最后一段）
 };
 

@@ -39,6 +39,7 @@ std::string colorSuffix(RgColorChainEnd color) {
 		case RgColorChainEnd::aoApplied: return "_ao";
 		case RgColorChainEnd::fsrOut: return "_fsr";
 		case RgColorChainEnd::waterOut: return "_water";
+		case RgColorChainEnd::vfxOut: return "_vfx";
 		case RgColorChainEnd::bloomOut: return "_bloom";
 	}
 	return {};
@@ -97,7 +98,7 @@ void addReservedAttachments(RgRuntimeResourcePlan& plan) {
 void addColorChainVariants(RgRuntimeResourcePlan& plan) {
 	for (const auto color : {RgColorChainEnd::sceneHdr, RgColorChainEnd::ssrApplied,
 			RgColorChainEnd::taaOut, RgColorChainEnd::aoApplied, RgColorChainEnd::fsrOut,
-			RgColorChainEnd::waterOut, RgColorChainEnd::bloomOut})
+			RgColorChainEnd::waterOut, RgColorChainEnd::vfxOut, RgColorChainEnd::bloomOut})
 		addVariant(plan, RgEntryVariantKey{.role = RgPassRole::tonemap, .color = color},
 			"tonemap");
 	for (const auto color : {RgColorChainEnd::sceneHdr, RgColorChainEnd::ssrApplied})
@@ -259,12 +260,14 @@ RgVariantSelections selectVariantStates(std::span<const std::string> activeFeatu
 	if (hasFeature(activeFeatures, "aa.fsr"))
 		return out;
 	RgColorChainEnd color = RgColorChainEnd::sceneHdr;
-	// 后处理链尾优先级（高 → 低）：bloom_out > water_out > ao_applied > taa_out >
-	// ssr_applied > scene_hdr。bloom 在 water 之后落图（目录 after），它读 water_out 并
-	// redirect tonemap，所以 bloom 在场时 tonemap 读的永远是 bloom_out。
+	// 后处理链尾优先级（高 → 低）：bloom_out > vfx_out > water_out > ao_applied > taa_out >
+	// ssr_applied > scene_hdr。落图序 = 目录 after/before：water 先、vfx 叠在它上面、
+	// bloom 最后读 vfx_out 并 redirect tonemap，所以 bloom 在场时 tonemap 读的永远是 bloom_out。
 	// 它下面那几档仍按原序判断（taa/ao_apply 条目变体各自选自己的上游）。
 	if (hasFeature(activeFeatures, "bloom"))
 		color = RgColorChainEnd::bloomOut;
+	else if (hasFeature(activeFeatures, "vfx"))
+		color = RgColorChainEnd::vfxOut;
 	else if (hasFeature(activeFeatures, "water"))
 		color = RgColorChainEnd::waterOut;
 	else if (hasFeature(activeFeatures, "ao_apply") && residency.has(RgResidencyKey::aoApply))

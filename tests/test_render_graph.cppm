@@ -810,7 +810,8 @@ constexpr std::array<std::string_view, 11> kExpectFullscreen{"light", "ao", "rta
 // 下一批收口第 2 刀：izb_mask 从 internal 档迁到 graphicsPass 档（它进图了）⟹ internal
 // 当前零条目。名单仍显式写出来：它是"这一档现在是什么"的独立见证，不是从实现反推的空表。
 constexpr std::array<std::string_view, 0> kExpectInternal{};
-constexpr std::array<std::string_view, 2> kExpectGraphics{"izb_mask", "point_evssm_face"};
+constexpr std::array<std::string_view, 3> kExpectGraphics{"izb_mask", "point_evssm_face",
+    "vfx_draw"};
 
 /** name 数组 → 集合（比较用；kAllPassStates 走 scope 过滤后也汇成它）。 */
 std::set<std::string_view> toSet(std::span<const std::string_view> names) {
@@ -835,7 +836,7 @@ std::set<std::string_view> namesInGraphics() {
     return out;
 }
 
-TEST_CASE("kAllPassStates = 十九名、无重复、每名恰属一档") {
+TEST_CASE("kAllPassStates = 二十名、无重复、每名恰属一档") {
     // 计数写死 = 「加一个状态」必须是显式决定（本项目的口径漂移正是从多一个名字
     // 而四处口径没人改开始的：izb_mask 落地时单测/Lua 头注释/AGENTS 三处都没跟）。
     // "skybox" 一条已随 forward 绘制机制删除（2026-10-18 刀②.2），15 → 14；
@@ -844,7 +845,8 @@ TEST_CASE("kAllPassStates = 十九名、无重复、每名恰属一档") {
     // 2026-11-21 加 "point_shadow"（前向点光硬阴影，只乘点光分支），16 → 17。
     // 2026-11-23 D 批加 "velocity_skinned"（蒙皮速度 prepass，drawMesh 档），17 → 18。
     // 下一批收口第 3 刀加 "point_evssm_face"（点光 EVSSM face 图集 graphics 档），18 → 19。
-    REQUIRE(kAllPassStates.size() == 19);
+    // P2 图形侧加 "vfx_draw"（VFX 粒子绘制 graphics 档），19 → 20。
+    REQUIRE(kAllPassStates.size() == 20);
     // 无重复 + 每名都能被自己那一档承认（档判据与表自洽）。
     for (const auto& e : kAllPassStates) {
         INFO("state = " << e.name);
@@ -872,8 +874,8 @@ TEST_CASE("kMeshPassStates 恰含六个（两主段 + picking / highlight / shad
     CHECK(toSet(kMeshPassStates) == toSet(kExpectMesh));
 }
 
-TEST_CASE("kGraphicsPassStates 恰含 izb_mask / point_evssm_face 两个（派生自 graphicsPass 档）") {
-    REQUIRE(kGraphicsPassStates.size() == 2);
+TEST_CASE("kGraphicsPassStates 恰含 izb_mask / point_evssm_face / vfx_draw 三个（派生自 graphicsPass 档）") {
+    REQUIRE(kGraphicsPassStates.size() == 3);
     CHECK(toSet(kGraphicsPassStates) == toSet(kExpectGraphics));
 }
 
@@ -4298,7 +4300,7 @@ TEST_CASE("graphHasPassState：kind 与 state 两半边各钉一条（对称判�
 	CHECK_FALSE(graphHasDeferredLight(fakeKind));
 }
 
-TEST_CASE("graphFsrColorInput：bloom_out > water_out > ao_applied > taa_out > ssr_applied > scene_hdr 逐档例 + 基空间判定") {
+TEST_CASE("graphFsrColorInput：bloom_out > vfx_out > water_out > ao_applied > taa_out > ssr_applied > scene_hdr 逐档例 + 基空间判定") {
 	// 态 0（P1-E1/G1）：bloom 与水面都在链尾 → 六档全在取 bloom_out（它读 water_out，
 	// 而 water_out 读它下面的 ao_applied）⟹ 非基空间。
 	const auto allFive = attTable({{"swapchain", RgAttachmentKind::swapchain},
@@ -4325,6 +4327,24 @@ TEST_CASE("graphFsrColorInput：bloom_out > water_out > ao_applied > taa_out > s
 	REQUIRE(c0b.has_value());
 	CHECK(c0b->slot == 2u);
 	CHECK(c0b->baseSpace);
+
+	// 态 0c（VFX P2）：vfx_out 是 water 之上的新链尾（bloom 之下）→ 取 vfx_out，且基空间规则
+	// 与 water/bloom 逐字相同（它同样不重投影，只重混）。vfx + water 同在当时 vfx 赢。
+	const auto vfxTaa = attTable({{"scene_hdr", RgAttachmentKind::offscreen},
+		{"taa_out", RgAttachmentKind::offscreen}, {"water_out", RgAttachmentKind::offscreen},
+		{"vfx_out", RgAttachmentKind::offscreen}});
+	const auto c0c = graphFsrColorInput(vfxTaa);
+	REQUIRE(c0c.has_value());
+	CHECK(c0c->slot == 3u);
+	CHECK(c0c->baseSpace);
+	// 有 ao_applied 时不再是基空间（同 water/bloom 的判定）。
+	const auto vfxAo = attTable({{"scene_hdr", RgAttachmentKind::offscreen},
+		{"taa_out", RgAttachmentKind::offscreen}, {"ao_applied", RgAttachmentKind::offscreen},
+		{"vfx_out", RgAttachmentKind::offscreen}});
+	const auto c0d = graphFsrColorInput(vfxAo);
+	REQUIRE(c0d.has_value());
+	CHECK(c0d->slot == 3u);
+	CHECK_FALSE(c0d->baseSpace);
 
 	// 态 1：无 bloom/水面、三档全在 → 取 ao_applied，且**不是**基空间（AO 施加点带抖动）。
 	// 🔴 这一格就是收口前 computeFsrUsable 漏掉的那一档（它只判 taa_out || scene_hdr）。
@@ -4375,7 +4395,7 @@ TEST_CASE("graphFsrColorInput：bloom_out > water_out > ao_applied > taa_out > s
 	CHECK_FALSE(graphFsrColorInput(none).has_value());
 }
 
-TEST_CASE("色输入链 64 组合对账：graphFsrColorInput 必须与装配层 tonemap 链同解") {
+TEST_CASE("色输入链 128 组合对账：graphFsrColorInput 必须与装配层 tonemap 链同解") {
 	/*
 	 * 期望值出处 = 装配层 `assembleHdrAoChain`（main_scene.cppm）那条链的**顺序覆盖**写法
 	 * （低优先级先赋、高优先级后覆盖）——那是被测码之外的第二判据，不是抄本函数。
@@ -4384,36 +4404,39 @@ TEST_CASE("色输入链 64 组合对账：graphFsrColorInput 必须与装配层 
 	 * 堆槽零变化，是逐位性质），改成「先问链头再领对应槽」会动到领建序。所以本表是当前形态下
 	 * 能做到的最强判据；真正合一 = S1b 候选收口对象（论证 → render_graph.cppm 接口注释）。
 	 *
-	 * 变异红线：① 删掉 ssr_applied 档 → mask 含 ssr 而不含 ao/taa/water/bloom 的那些格红；
-	 * ② 删掉 water_out 档 → 所有含 water 而不含 bloom 的格红（P1-E1 的链尾）；
+	 * 变异红线：① 删掉 ssr_applied 档 → mask 含 ssr 而不含 ao/taa/water/vfx/bloom 的那些格红；
+	 * ② 删掉 water_out 档 → 所有含 water 而不含 vfx/bloom 的格红（P1-E1 的链尾）；
 	 * ③ 删掉 bloom_out 档 → 所有含 bloom 的格红（G1 的新链尾）；
-	 * ④ 实现退化成「取表里第一个存在的附件」→ **全部含更高优先级档的格红**（附件表故意按
-	 *    优先级**从低到高**铺，见下）；⑤ baseSpace 恒真/恒假 → 对应格红。
+	 * ④ 删掉 vfx_out 档 → 所有含 vfx 而不含 bloom 的格红（P2 的链尾；这条就是本表
+	 *    2026-12-23 从 64 扩到 128 的理由——VFX 档曾落在表外，链序靠注释而非判据）；
+	 * ⑤ 实现退化成「取表里第一个存在的附件」→ **全部含更高优先级档的格红**（附件表故意按
+	 *    优先级**从低到高**铺，见下）；⑥ baseSpace 恒真/恒假 → 对应格红。
 	 */
-	const std::string_view tiers[6] = {std::string_view{kBloomOutName},
-		std::string_view{kWaterOutName}, std::string_view{kAoAppliedName},
-		std::string_view{kTaaOutName}, std::string_view{kSsrAppliedName},
-		std::string_view{kSceneHdrName}};  // 序 = 优先级高 → 低
-	for (int mask = 0; mask < (1 << 6); ++mask) {
+	const std::string_view tiers[7] = {std::string_view{kBloomOutName},
+		std::string_view{kVfxOutName}, std::string_view{kWaterOutName},
+		std::string_view{kAoAppliedName}, std::string_view{kTaaOutName},
+		std::string_view{kSsrAppliedName}, std::string_view{kSceneHdrName}};  // 序 = 优先级高 → 低
+	for (int mask = 0; mask < (1 << 7); ++mask) {
 		std::vector<RgCompiledAttachment> atts{ca("swapchain", RgAttachmentKind::swapchain)};
-		for (size_t t = 6; t-- > 0;)  // 按优先级**从低到高**铺 ⟹ 表序与优先级相反
+		for (size_t t = 7; t-- > 0;)  // 按优先级**从低到高**铺 ⟹ 表序与优先级相反
 			if (mask & (1 << t))
 				atts.push_back(ca(std::string{tiers[t]}, RgAttachmentKind::offscreen));
 		// 期望 = 优先级最高的存在档（= 装配层顺序覆盖的终值）。
 		int expected = -1;
-		for (size_t t = 0; t < 6; ++t)
+		for (size_t t = 0; t < 7; ++t)
 			if (mask & (1 << t)) { expected = static_cast<int>(t); break; }
-		// 基空间判定：taa_out 本身基空间；bloom_out / water_out 继承它输入那一档
-		// （两者都不重投影、只重混；实现规则 = 「ao_applied 不在 且 taa_out 在」，
-		// 与中间还隔着几档无关——water 在场时 bloom 继承的仍是同一条规则）。
+		// 基空间判定：taa_out 本身基空间；bloom_out / vfx_out / water_out 继承它输入那一档
+		// （三者都不重投影、只重混；实现规则 = 「ao_applied 不在 且 taa_out 在」，
+		// 与中间还隔着几档无关）。
 		bool expectedBase = false;
 		if (expected >= 0 && tiers[static_cast<size_t>(expected)] == kTaaOutName)
 			expectedBase = true;
 		else if (expected >= 0 && (tiers[static_cast<size_t>(expected)] == kBloomOutName
+				|| tiers[static_cast<size_t>(expected)] == kVfxOutName
 				|| tiers[static_cast<size_t>(expected)] == kWaterOutName))
-			expectedBase = (mask & (1 << 3)) && !(mask & (1 << 2));  // taa 在且 ao 不在
+			expectedBase = (mask & (1 << 4)) && !(mask & (1 << 3));  // taa 在且 ao 不在
 		INFO("mask = " << mask
-			<< "（bit0=bloom bit1=water bit2=ao bit3=taa bit4=ssr bit5=hdr）");
+			<< "（bit0=bloom bit1=vfx bit2=water bit3=ao bit4=taa bit5=ssr bit6=hdr）");
 		const auto got = graphFsrColorInput(atts);
 		if (expected < 0) {
 			CHECK_FALSE(got.has_value());

@@ -23,6 +23,7 @@ import rtgi_surface_probe_types_generated;
 // 与 `FrameDrawList` 共用同一份反射生成物，不新开 schema）。
 import lights_types_generated;
 import velocity_field;  // D 批：上一帧历史 buffer 容量常量（kVelocityHistoryBytes）
+import vfx_pool_contract;  // VfxPoolBuffer：VFX 粒子池四张 buffer 的稳定下标（rlbase 纯值）
 
 namespace RGL {
 
@@ -501,6 +502,18 @@ export class Resources {
 	 * 图计划只存名字，执行器帧内按名解析）。句柄所有权仍在 Resources。
 	 */
 	[[nodiscard]] VkBuffer diLightBufferHandle() const;
+
+	// ── VFX 粒子池的四枚持久槽（门 vfx.enabled；定义在分区 vk_resources:vfx）──
+	/**
+	 * 领取（幂等）VFX 粒子池四张 buffer 的 storage 描述符槽。
+	 *
+	 * 槽是**持久**的：buffer owner 是 `VfxParticlePool`（rlgfx），它换 buffer 时重写同一槽
+	 * descriptor ⟹ 已烘进 spawn/simulate/task/mesh shader object 的槽号终身稳定。
+	 * 返回顺序 = `VfxPoolBuffer` 的下标（particles/spawn/emitters/lut）。
+	 * @return 四枚槽号；Error = Runtime 段耗尽
+	 */
+	[[nodiscard]] std::expected<std::array<uint32_t,
+		static_cast<size_t>(VfxPoolBuffer::count)>, Error> ensureVfxPoolSlots();
 
 	// ── P2-I I1：前向灯数组（binding 24，运行期容量；定义在分区 vk_resources:lights）──
 	/** 前向灯数组容量（槽数）由场景灯数决定；容量不足时重分配并重写同槽描述符（幂等）。 */
@@ -1064,6 +1077,12 @@ export class Resources {
 	std::optional<VmaBuffer> diLightBuffer;
 	/** DI 灯 buffer 字节数（ensure 时写；门关 = 0）。帧层据此分配 staging 与拷贝区间。 */
 	vk::DeviceSize diLightBufferBytes = 0;
+	// ── VFX 粒子池的持久槽（门 vfx.enabled；定义全在分区 vk_resources:vfx）──
+	/** 「槽未领取」哨兵（同 kNoDiLightSlot 惯例）。 */
+	static constexpr uint32_t kNoVfxPoolSlot = 0xFFFFFFFFu;
+	/** 四张 VFX buffer 的 storage 槽（下标 = VfxPoolBuffer；未领取 = 哨兵）。 */
+	std::array<uint32_t, static_cast<size_t>(VfxPoolBuffer::count)> vfxPoolSlots{
+		kNoVfxPoolSlot, kNoVfxPoolSlot, kNoVfxPoolSlot, kNoVfxPoolSlot};
 	// ── P2-I I1：前向灯 + 点光可见度 buffer（定义全在分区 vk_resources:lights）──
 	static constexpr uint32_t kNoForwardLightSlot = 0xFFFFFFFFu;
 	uint32_t forwardLightSlotValue = kNoForwardLightSlot;

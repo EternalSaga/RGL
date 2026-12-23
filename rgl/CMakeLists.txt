@@ -365,6 +365,20 @@ rgl_shader(bloom_blur.comp BLOOM_BLUR_SPV)
 rgl_shader(bloom_apply.comp BLOOM_APPLY_SPV)
 # 标准透射（P2b）：透明段之前的 scene_hdr → transmission_color 背景副本（8×8 全屏 compute）。
 rgl_shader(transmission_copy.comp TRANSMISSION_COPY_COMP_SPV)
+# VFX 粒子（docs/粒子特效_plan.md §4.2）：契约 `vfx_particles` + 五个入口。
+# DEP 必须列全所 import 的共享 .slang（check_shader_deps R1：漏登 = 改契约不触发本 SPV
+# 重编译 = stale SPV 静默残留）。task/mesh/frag 与 shadow_meshlet.* 同形态：入口由
+# [shader("…")] 属性选 stage，rgl_shader 不加 -stage/-entry。
+#   · vfx_spawn.comp    import vfx_particles + rtgi_hemi（hashU/u01，不造第二套 hash）
+#   · vfx_simulate.comp import vfx_particles
+#   · vfx_draw.task     import vfx_particles（VfxDrawPush 是唯一 push 声明处）
+#   · vfx_draw.mesh     import vfx_particles（payload 契约的第二份拼写）
+#   · vfx_draw.frag     import vfx_particles + procedural_noise（零贴图噪声唯一真相源）
+rgl_shader(vfx_spawn.comp VFX_SPAWN_SPV vfx_particles rtgi_hemi)
+rgl_shader(vfx_simulate.comp VFX_SIMULATE_SPV vfx_particles)
+rgl_shader(vfx_draw.task VFX_DRAW_TASK_SPV vfx_particles)
+rgl_shader(vfx_draw.mesh VFX_DRAW_MESH_SPV vfx_particles)
+rgl_shader(vfx_draw.frag VFX_DRAW_FRAG_SPV vfx_particles procedural_noise)
 # temporal 的 DEP（B 刀 2026-11-14 起有一条）：`rtgi_denoise_shape` = 邻域包围盒算式与 YCoCg 正反
 # 变换的**单一来源**（`denoiseYccBox*` / `denoiseLinearToYCoCg` / `denoiseYCoCgToLinear`），与探针 op22 吃同一份
 # —— 漏登 = 改盒的算式不触发本 SPV 重编译（R1 会拒），而"钳位钳在哪个色空间"这种漂只表现为画面
@@ -495,6 +509,13 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/audio_api.cppm"  # 音频宿主 ↔ 插件窄 ABI 契约（纯 POD + 函数表 + 版本；零设备、零 miniaudio 头，宿主和插件共同 import 同一份 BMI）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/audio_config.cppm"  # audio.lua 纯值类型 + 严格解析器接口（rlbase，零设备零文件 IO）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/audio_config_impl.cppm"  # audio_config 实现分区（未知键/类型/引用校验与根表编排；GMF 只在这里含 fmt）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/vfx_descriptor.cppm"  # VFX 运行时描述（导出产物 vfx/export/<id>.rgl.lua）的纯值类型 + 严格解析/校验 + 曲线/轨迹采样纯数学（rlbase，零设备零文件 IO 副作用；判据 = tests/test_vfx_descriptor.cppm）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/vfx_descriptor_values.cppm"  # 值解析分区 :values（未知键 lint / 严格数组 / 有限数 / vecN / 枚举白名单；兄弟分区 import 复用，主接口不 re-export）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/vfx_descriptor_curves.cppm"  # 曲线/轨迹 key 序列分区 :curves（标量/vec4 曲线、transform/between 轨迹；拆分触发点 = :values 实测 551/500 代码行）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/vfx_descriptor_emitters.cppm"  # 发射器 schema 分区 :emitters（交叉字段 + 缺省落地 + burst marker 展开与时间序）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/vfx_descriptor_document.cppm"  # 文档层实现分区 :document（顶层自洽性 + budget/emitters 汇总 + 三个对外入口定义）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/vfx_descriptor_sample.cppm"  # 采样实现分区 :sample（时间 clamp/loop、标量/vec4 线性、四元数最短弧、yaw 最短路径、轨迹逐分量）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/vfx_pool_contract.cppm"  # VFX 粒子池容量/字节数（单一来源）：rlgfx 的 GPU 池与 rlscene 的图侧注册同吃一份公式（rlbase 不 import rlvk ⟹ 返回 uint64_t）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/game_events.cppm"  # 中性语义事件队列（游戏逻辑只发 play.* 事件，不认识音频；仅音频挂载时由组合根放进 ctx）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/overlay_primitives.cppm"  # 屏幕空间中性绘制原语（rlbase，纯值、零 ImGui）：Line/Triangle/Circle/Text/OverlayFrame，rleditor 产原语、rlframe 的通用 ImGui 叠加层消费（债-226：app 零 ImGui 依赖）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/input_types.cppm"   # 规范化输入值层（零 SDL / 零设备）：Key/MouseButton/GamepadButton/GamepadAxis/InputSnapshot/ActionValue。拆的判据 = 输入输出类型：它是设备后端与动作层共用的**值**，既不属于 SDL 后端（rlbase 不 link SDL）也不属于规则解析（input_map）。判据 = tests/test_input_map.cppm / test_camera_follow.cppm
@@ -631,6 +652,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/model_types_generated.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/scene_forward_types_generated.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/meshlet_cull_types_generated.cppm"   # ★1-a2-i：MeshletCullItem / cullPush（反射单一真相源）
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/vfx_particles_types_generated.cppm"  # VFX 粒子契约：粒子池元素 / 生成指令 / emitter 参数表 / 曲线 LUT / draw push 类型（vfx_particles.slang 经反射生成；纯值零设备 ⟹ rlbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/cull_tables_types_generated.cppm"   # GPU cull 三张表的元素契约：CullEntry / CullSequence / CullCount（cull.comp 与 stream_fanout.comp 共用；替换 gpu_cull.cppm 手抄镜像）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rtgi_probe_types_generated.cppm"    # RTGI 刀 4：ray query 探针两张 buffer 的元素契约 RtgiProbeRay / RtgiProbeHit（rtgi_probe 的 CPU 射线生成 + GPU 读回共用；纯值零设备 ⟹ rlbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rtgi_probe_grid_types_generated.cppm"  # RTGI 刀 5：SH9 探针网格两张 buffer 的元素契约 RtgiProbeGridCell / RtgiProbeGridColor（rtgi_bake 的落盘布局声明处；纯值零设备 ⟹ rlbase）
@@ -679,6 +701,8 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_velocity_history.cppm"  # vk_resources 的上一帧动画历史 buffer 分区 :velocity_history（D 批：prev palette + prev 对象矩阵，容量 393344B；缝 = 职责边界「历史表 buffer 的槽/分配/每帧拷贝」vs「Resources 本体」，失效形态不重叠；先例 :di_lights 同型。门 velocity.object_motion 关 = 本分区零分配零命令）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_lights.cppm"  # vk_resources 的 P2-I I1 运行期灯存储分区 :lights（前向灯 storage buffer + 点光可见度 SSBO；缝 = 职责边界，容量运行期、不含固定槽数）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_di_lights.cppm"  # vk_resources 的 ReSTIR DI 独立灯 buffer 分区 :di_lights（P2-I I1 起容量由 ensureDiLightSlot(capacity) 按场景灯数运行期分配，host-visible StructuredBuffer<GpuLight> + Runtime 槽 + 每帧 update）。缝 = 职责边界（「DI 灯表 buffer 的槽/分配/每帧写」vs「Resources 本体：allocator/heap/显存账」，失效形态不重叠）；buffer 随 Resources 只因 DI 管线条目会烘这枚槽 = AGENTS 生命周期红线。门 rtgi.di 关 = 本分区零分配，先例 vk_resources:rtgi_surface 同形
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_vfx.cppm"  # vk_resources 的 VFX 粒子池持久槽分区 :vfx（四枚 Runtime 槽终身固定：buffer owner 是 rlgfx 的 VfxParticlePool，换 buffer 重写同一槽 descriptor ⟹ 已烘 mapping 不失效）。门 vfx.enabled 关 = 装配层根本不调 = 零槽零写
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vfx_particle_pool.cppm"  # VFX GPU 粒子池（rlgfx）：四张持久 buffer（字节数取自 vfx_pool_contract，不手抄）+ staging 环（frames-in-flight，跨帧 WAR 论证见文件头）+ 四枚固定槽与描述符写；提供 writeFrame/recordUpload/bufferHandle/slot
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/izb_shadow.cppm"        # 批 11.3-1d：FTIZB IZB 数据层（图外 compute，门控构造）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/izb_shadow_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/evssm_shadow.cppm"      # 批 11.6d-1：EVSSM 矩图数据层（图外 compute，门控构造）
@@ -736,6 +760,10 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data_writes.cppm"  # P2a：scene data staging 的写端接缝（writeSceneSentinels / 簇区间表 / 通用表写端 / 蒙皮表 / 关节调色板 / 材质扩展表）。拆的判据 = 职责边界：主模块答「布局是什么 + 载体怎么建」，本模块答「每帧怎么把字节写进 staging」；失效形态不同轴（写端错 = 越界踩哨兵 / 门关残值 / 静默截断，无 VVL，正是 tests/test_scene_sentinel、test_meshlet_ranges 直接打的那批函数）。触发点 = P2a 要给主文件加材质扩展表而它恰 500 行；纯搬移（函数体与断言逐字未改）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_contracts.cppm"  # 2026-11-10 纯结构拆分：把 render_graph 主接口的**契约常量**（TAA/commit/rtgi/restir/denoise/ssr/shadow 各族的 inline constexpr 名字·格式·缩放·pass/state 名 + 自带 static_assert）抽成**接口分区** :contracts。缝 = 职责边界：本分区只装「单一真相源」的纯名字/格式数据（失效形态 = 名字漂一处 = 「图说写 A、描述符指 B」那类静默错），与主接口吃 RgGraphDesc / 吐编译产物的图编译器逻辑（失效形态 = 布局链推错 / barrier 计划错）不同轴；先例 = :usage / :compute / :decorate 那几次按职责拆。触发点 = 主接口实测 485/500 代码行贴线、连续三刀都要往这里加契约常量——按职责拆，不压行数不找空位。与 :usage/:compute 的**唯一形态差别**：这里的名字本就是 render_graph 的公开 API（装饰器 / 节点体 / 执行器 / 测试全经 `import render_graph` 拿它们）⟹ 主接口 `export import :contracts;` 重新导出，消费方零改动（先例 = rtgi_bake:mask，分区**不** import 主接口以断环）。与类型强耦合的常量（RgHistoryCommit / RtgiAtrousStage 及其 kRestirCommits* / kRtgiAtrousStages / restirCommits / restirResolveImageNames）**刻意留主接口**——搬进本分区会逼它反过来 import 主接口而成环。**纯搬移**（非注释行多重集差 0，逐字不动）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/vfx_graph_contracts.cppm"  # VFX 图侧 buffer 附件的容量/字节数/注册（P2 图形侧）：字节数 = 生成契约 vfx_particles_types_generated 的 sizeof × 容量常量（不手抄字节数），registerVfxGraphResources 是唯一登记口径（main_graph 与测试共用）。缝 = 职责边界：render_graph:contracts 只装纯名字/格式常量（只 import rlstd），本模块要吃生成类型与图侧 buffer 注册表，失效形态（名字漂 vs 容量/字节漂）不同轴
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/vfx_runtime.cppm"  # VFX 实例时间轴运行时（P1/P2 实现层，零设备）：锚点/每帧输出值类型 + play/stop/clear/update 最小 API（描述符懒加载缓存、槽位/世代、rate 积分余数、burst 跨越、LUT 烘焙；判据 = tests/test_vfx_runtime.cppm）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/vfx_runtime_timeline.cppm"  # vfx_runtime 的纯数学分区 :timeline（区间积分、burst 跨越、发射器仿射合成、LUT 烘焙、枚举映射、种子哈希；复用 vfx_descriptor 的采样器）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/vfx_runtime_impl.cppm"  # vfx_runtime 的实现分区 :impl（实例/槽位/表、描述符缓存、每帧推进与上传视图；pimpl 状态住这里）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/dynamic_render_graph.cppm"  # B2-4③′：脏驱动的图派生件（D5 第一刀，纯逻辑可 just test）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/dynamic_render_graph_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_impl.cppm"
@@ -753,7 +781,8 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_config_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features.cppm"  # S0 特性层地基：艺术意图/能力绑定/实现解析 + provenance（纯值 + 纯函数，零设备）；不改渲染行为
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_catalog.cppm"  # 目录与配置映射（数据面）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_catalog.cppm"  # 目录数据面（语义槽 / 实现组 / 实现清单 / base 名字）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_catalog_config.cppm"  # 配置 → 图意图 + 节点参数 schema（从 catalog 按职责拆出：本分区是唯一吃 RuntimeConfig/ShadowConfig 的部分；触发点 = P2 图形侧加 VFX 条目后 :catalog 实测 498/500 代码行，不压行数）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_catalog_names.cppm"  # 目录枚举→可读串名称映射（从 catalog 拆出，纯输出映射）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_impl.cppm"    # resolver / 编辑 / 归属（判定面）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_active.cppm"  # S3a 生效 id 的唯一口径（:active 实现分区，与 resolver/plan 两侧解耦；缝 = 只读两个值吐 id 串，失效形态不同轴）
@@ -878,6 +907,8 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/compute_registry.cppm"  # compute pass 档第一刀：compute 条注册表（名字→节点体）。**不并进 shader_registry** 的判据 = 条目类型不同轴（那边是图形 RenderPipeline 全套 dynamic-rendering 语义），文件头有完整裁决记录；本模块零设备调用，判据 = tests/test_compute_pass.cppm 的 fake body
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/graphics_registry.cppm"  # 下一批收口第 2 刀：graphics 条注册表（名字→完整图形录制节点体）。与 compute_registry 分成两表的判据 = 条目类型不同轴（dispatch vs begin/endRendering + 动态状态），合成一张只会让执行器两分支都要先按 kind 过滤；本模块零设备调用，判据 = 无设备单测的 fake body
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/water_pass.cppm"  # 水面 compute 节点体（门 water.enabled）：绑 water.comp.spv + 色输入/depth/water_out + scene data 子区（header/SSR/water）+ 灯数组 + env cubemap/sky sampler，填 WaterPush 发 dispatch。资源全借自 RT 缓存/Resources/SceneDataService/Environment，零自有 GPU 资源；门关 = 构造首行早退
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/vfx_sim_body.cppm"  # VFX 粒子模拟 compute 节点体（门 vfx.enabled，bodyOwned）：上传三表 + spawn/simulate 两段 dispatch + 四条图外同步边（上传→sim / 粒子跨帧写前 / spawn→simulate / sim→draw）。组数按活动实例区间算，CPU 不数活粒子
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/vfx_draw_body.cppm"  # VFX 粒子绘制 graphics 节点体（门 vfx.enabled）：task+mesh+frag 管线（设备规格核对），图属 vfx_out 颜色附件 beginRendering + 动态状态 + 逐活动批直派 drawMeshTasksEXT（按 kVfxMaxTaskGroupsPerDraw 拆）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/bloom_pass.cppm"  # HDR bloom 链的四段 compute 节点体（门 bloom.enabled）：按 BloomStage 绑各自 shader 与描述符（prefilter 另绑 sceneHeader 读曝光），填生成的 Bloom*Push 发 dispatch。四张 RT 双槽由装配层一次 ensure，本类只借；门关 = 构造首行早退
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/transmission_pass.cppm"  # P2b 标准透射的背景色副本 compute 节点体（只在 material.transmission 装饰落图时构造）：绑 transmission_copy.comp.spv + scene_hdr 采样槽 + transmission_color storage 槽，填 TransmissionCopyPush{width,height} 发 dispatch。资源全借自 RT 缓存/SceneDataService；没透射场景完全不构造 ⟹ 不插 pass/不领 RT/不建 shader object
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/meshlet_cull_body.cppm"  # S4b-3b：`meshlet_cull` 的 bodyOwned 节点体（图首 compute pass 的 dispatch/组数/buffer barrier 归它）。缝 = dispatch 所有权那一半：图只管位置/附件/图像 barrier，服务管 buffer barrier；非拥有引用 + 当帧 FrameDrawList 指针，生命周期契约写在文件头
@@ -984,6 +1015,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_graph.cppm"  # 渲染意图图分区（render_graph.lua 加载 + 六个装饰失败出口 + compileRenderGraph），自 main:impl 拆出（该文件已顶到 500 行代码上限，实测 499/500，且 main() 单函数顶到 120 行上限；判据 = 吃 RgGraphDesc / 吐 CompiledGraphResult 的一族，与"进程怎么活起来"无交集）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_graph.cppm"  # S4b-3b 两段图编译的终图阶段（早图 C1 / 终图 Renderer + 图像 slot 兼容核对），自 main:impl 拆出。缝 = 生命周期阶段 + 输入输出（只吃配置/能力/registry/服务/早图，吐终图或抛，不碰设备/窗口）；触发点 = main() 实测 120/120 代码行红线，按阶段拆不压行数
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_vfx.cppm"  # main:vfx 分区：VFX 特性的一整段装配（运行时 + GPU 池 + vfx_sim/vfx_draw 节点体 + postRenderList 帧槽；门 = 终图里有 vfx_sim pass）。拆的判据 = 职责边界（装配 VFX 设备对象 vs main:scene 主干的后处理链/执行器装配），并使 main_scene.cppm 回到 500 代码行红线内
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_entities.cppm"  # scene.lua → 实体那一族（module main:scene_entities）：物理形状推断/刚体挂载/模型与预设 entity 注册/灯 entity 注册/脚本模板捕获，自 main:scene 拆出（G1 bloom 接线后实测 514 > 500 代码行）。缝 = 本单元回答"实体怎么进 registry"，main:scene 回答"渲染后端怎么拼起来"；入口 registerSceneEntities 的声明仍在主接口，纯搬移（非注释行多重集差 0）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_physics.cppm"  # 物理启动期装配分区（刚体世界 + 脚本 system 的 on_start），自 main:impl 拆出（合并 restir-standard 后 main:impl 508 > 500；判据 = 生命周期阶段「实体注册之后、后端装配之前把 ECS 事实交给 Jolt」，与 main:impl 的主启动流、main:scene 的实体注册/后端装配失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_assets.cppm"  # 资产上传 + 逐资产/逐光源管线条目烘焙分区（A0/A1/A2 + env + C1 + 克隆 + light 条目），自 main:scene 拆出（该文件已顶到 500 行代码上限，实测 500/500；缝在"资产驱动 vs 图形态驱动"的数据流上，判据 → main_assets.cppm 文件头）

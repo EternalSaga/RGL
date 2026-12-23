@@ -246,6 +246,25 @@ export struct BloomTuning {
 };
 
 /**
+ * VFX 粒子特效的调参（configs/runtime.lua `vfx` 块，P2 图形侧）。
+ *
+ * ## 首版只有一枚创建期门
+ *
+ * `enabled = false`（出厂）= vfx 特性不进生效集 ⟹ 图里没有 vfx_copy / vfx_sim / vfx_draw
+ * 三条 pass、不领 vfx_out 与四张 buffer 附件、不建 compute/graphics 条目 ⟹ **结构性**
+ * 逐位不变。改它要重启（与 water / bloom 同档）。
+ *
+ * 逐效果参数（budget / 颜色 / 曲线）之后走 VFX 描述产物（`vfx_descriptor`）与图状态参数，
+ * 不往这里塞：本结构只回答「这个特性开不开」。
+ *
+ * 消费链 = main 启动期 builtinIntent 种入正交特性 vfx、main:graph 按门装载
+ * `vfx_plan.lua`；plan 与 buffer 容量契约 → `vfx_graph_contracts`。
+ */
+export struct VfxTuning {
+	bool enabled = false;  ///< 创建期门：false = 图里没有 vfx pass
+};
+
+/**
  * denoise 形状去噪尾的 **8 枚可热载调参**（configs/runtime.lua `rtgi.denoise` 块，2026-11-17 四枚 →
  * P1.5 五枚 → P3 七枚 → P4c 八枚 → P4d 九枚；同块下另有三枚**结构键**不在这份结构里，见下）。
  *
@@ -853,6 +872,12 @@ export struct RuntimeConfig {
 	 * 语义 / 单位 / 默认值唯一真相源 → `BloomTuning` 注释。
 	 */
 	BloomTuning bloom;
+	/**
+	 * VFX 粒子特效（configs/runtime.lua `vfx` 块，P2 图形侧）：首版只有一枚创建期门
+	 * `enabled`。消费链 = builtinIntent 种入正交特性 vfx + main:graph 按门装载
+	 * `vfx_plan.lua`（图形态）；语义 / 默认值唯一真相源 → `VfxTuning` 注释。
+	 */
+	VfxTuning vfx;
 	/**
 	 * 簇化渲染路径（meshlet 产物）**资源门**（configs/runtime.lua `meshlet` 块 `assets` 键，★0-b1）。
 	 *

@@ -98,8 +98,8 @@
     just regress ab    [--ref HEAD] [--runs 3]  同会话双构建 + 归因（判定 = SSIM ≥ 标定档）
     just regress burst [--n 32] [--lag 16]    连拍 N 帧，量最小同相位周期
     just regress raw --ref <sha> --start-frame N --attachments a,b [--runs 2]  raw 面双构建门
-    配置旗标与 just smoke 同源：--aa --size --frames --clip --render-scale --start-frame …
-                          （--start-frame N = 精确帧号采集，需要"分辨得出改动"的档用它，判据 6）
+    配置旗标与 just smoke 同源：--aa --size --frames --clip --render-scale --start-frame
+                         --config-base …（--start-frame N = 精确帧号采集，需要"分辨得出改动"的档用它，判据 6）
 
 退出码: 0 = 通过（逐位相同，或 SSIM ≥ 标定档 / 差异 ⊆ 地板）且自检过 ·
         1 = SSIM 低于地板（本批引入）/ 零分辨力（钳位）/ 自检不过 / 前置不满足。
@@ -958,6 +958,11 @@ class Cfg:
     #    实测默认出厂档 5 次落帧 8/9/10 ⟹ 地板比的是**不同帧**（SSIM 0.9974），判据失去分辨率
     #    （模块 docstring 判据 6）。给了它 `frames` 不参与采集口径。
     start_frame: int | None = None
+    # 与 just smoke --config-base 同源（qa 靶配置目录）。为什么回归工具需要它：VFX / 水面 /
+    # SSR 这类特性的验收场景住在 `qa/configs/<name>/`，它们的配置基准不是出厂 `configs/`；
+    # 没有这条就只能手改 build 副本再跑，而「忘复原」是静默的（smoke 模块 docstring 开篇）。
+    # 两侧必须同源：配置不同 = 比的不是同一件事。
+    config_base: Path | None = None
     # 与 just smoke --set 同源的通用配置注入（两侧必须同源：配置不同 = 比的不是同一件事）。
     # 为什么要有它：门控特性（EVSSM / IZB / meshlet-cull）的 A/B 只能在对开的档上做，
     # 而"门关逐位不变"单独构成假绿——B1b 迁移 barrier 时门开侧才是被测路径。
@@ -971,6 +976,7 @@ class Cfg:
                 + (f" clip={self.clip}" if self.clip is not None else "")
                 + (f" start_frame={self.start_frame}" if self.start_frame is not None else
                    "（落帧随墙钟）")
+                + (f" config_base={self.config_base}" if self.config_base is not None else "")
                 + (f" set={list(self.overrides)}" if self.overrides else ""))
 
 
@@ -1003,6 +1009,7 @@ def stage(cfg: Cfg, rpc_port: int | None = None) -> None:
     """
     smoke.stage_configs(False, cfg.size, cfg.render_scale, cfg.aa,
                         cfg.clip, cfg.fsr_temporal, cfg.fsr_jitter,
+                        config_base=cfg.config_base,
                         overrides=list(cfg.overrides), rpc_port=rpc_port)
 
 
@@ -1783,6 +1790,7 @@ def cfg_from(args: argparse.Namespace) -> Cfg:
                clip=args.clip,
                fsr_temporal=args.fsr_temporal, fsr_jitter=args.fsr_jitter,
                timeout=args.timeout, start_frame=args.start_frame,
+               config_base=args.config_base,
                overrides=tuple(args.overrides or ()))
 
 
@@ -1805,6 +1813,10 @@ def add_cfg_args(p: argparse.ArgumentParser, *, start_frame_required: bool = Fal
                         "start_frame）：落帧不再随墙钟变，于是「地板」与「跨构建」比的都是"
                         "同一帧。不带它时地板含落帧不确定（实测出厂档 SSIM 低到 0.9974），"
                         "判据只能拦粗改动——需要分辨得出改动的档请加它，理由见模块 docstring 判据 6")
+    # 与 just smoke --config-base 同源：qa 靶配置（VFX / 水面 / SSR 验收场景）的基准目录。
+    p.add_argument("--config-base", type=Path, metavar="DIR",
+                   help="配置基准目录（同 just smoke --config-base；缺省 = 仓库 configs/）。"
+                        "qa/configs/* 的验收场景住在那里；两侧同源是判据前提")
     p.add_argument("--timeout", type=int, default=120)
 
 

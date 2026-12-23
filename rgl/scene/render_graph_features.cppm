@@ -486,6 +486,16 @@ export struct RgGraphEdit {
 export RgFeatureCatalog builtinFeatureCatalog();
 
 /**
+ * 节点参数 schema 的装配（S1b 第一版；定义在 :catalog_config）。
+ *
+ * 默认值从配置结构体的默认实例读（不抄数字：抄一次漂一次）；与 `builtinIntent` 同住一个
+ * 分区，因为两者是同一件事的两面——配置里的值/默认值 ↔ 图状态里的参数。只由
+ * `builtinFeatureCatalog` 调用；跨分区调用故在主接口声明。
+ * @param catalog 目标目录（追加 `nodeParams`）
+ */
+export void addNodeParamSchemas(RgFeatureCatalog& catalog);
+
+/**
  * S4a：按目录序收集所有实现的图外工作申报（`RgImplementationDesc::offGraphWork`）。
  * 🔴 不按 active 过滤：申报集要稳定，启用与否由 Renderer 现有门位数组表达（OffGraphWorkTable
  * 的既有语义）。下一批收口第 1 刀起 EVSSM 矩链已纳图，不再有引擎-owned 申报。

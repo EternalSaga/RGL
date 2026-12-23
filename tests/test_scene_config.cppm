@@ -2377,6 +2377,51 @@ TEST_CASE("runtime_config：water 块（水面 v0）——缺块回落默认、�
 	}
 }
 
+TEST_CASE("runtime_config：vfx 块（P2 图形侧）——缺块默认关、双向显式值、类型错 fail-fast、块内拼错键出声") {
+	// 判据来源 = 实读 runtime_config_impl::readVfxBlock（首版只有创建期门 enabled）。
+	// 变异红线声明：
+	//   ① readVfxBlock 漏读 enabled（或键名打错）→「显式 true」红；
+	//   ② 类型错被静默当缺键 →「类型错 fail-fast」红（门写错 = 以为开了其实没开，日志零行）；
+	//   ③ 出厂默认被改成 true →「缺块默认关」红；
+	//   ④ 键表漏登记 vfx.enabled → 块内拼错键的 lint 用例红（不下钻就喊不出 vfx.enabld）。
+	{  // 缺块 = 出厂默认关（图里没有 vfx pass）
+		TempLua f("rt_vfx_default", "return {}\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK_FALSE(r->vfx.enabled);
+	}
+	{  // 双向显式值：true 开、false 关（创建期门不是"只读一次 true"）
+		TempLua on("rt_vfx_on", "return { vfx = { enabled = true } }\n");
+		auto r = loadRuntimeConfig(on.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->vfx.enabled);
+		TempLua off("rt_vfx_off", "return { vfx = { enabled = false } }\n");
+		auto r2 = loadRuntimeConfig(off.pathStr());
+		REQUIRE(r2.has_value());
+		CHECK_FALSE(r2->vfx.enabled);
+	}
+	{  // 类型错 = fail-fast 且点名键
+		TempLua f("rt_vfx_badtype", "return { vfx = { enabled = \"yes\" } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().message.find("vfx.enabled") != std::string::npos);
+	}
+	{  // 没有扁平键双读：顶层 vfx_enabled 什么都不发生
+		TempLua f("rt_vfx_flat", "return { vfx_enabled = true }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK_FALSE(r->vfx.enabled);
+	}
+	{  // 块内拼错键：键表登记 vfx. 前缀 ⟹ 未知键 lint 下钻一层并出声
+		LogTailer log;
+		TempLua f("rt_vfx_typo", "return { vfx = { enabld = true } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK_FALSE(r->vfx.enabled);
+		CHECK(hasUnknownKeyWarn(log.delta(), "runtime", "vfx.enabld"));
+	}
+}
+
 TEST_CASE("runtime_config：meshlet 块（★0-b1 簇路径总门）——缺块 = true、显式关门、无扁平键双读") {
 	// 判据来源 = 实读 runtime_config:failfast 的 readMeshletBlock / readBoolKey（缺键 = 不写目标字段）。
 	// 🔴 ★18-C 起默认 **true**（用户拍板「默认开 D=5」）。P5「门关 = 逐位不变」仍是硬护栏，

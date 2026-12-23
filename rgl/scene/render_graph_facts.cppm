@@ -193,6 +193,13 @@ std::optional<RgFsrColorInput> graphFsrColorInput(
 			&& graphAttachmentSlot(attachments, kTaaOutName).has_value();
 		return RgFsrColorInput{.slot = *bloom, .baseSpace = inputBaseSpace};
 	}
+	// VFX（P1）：与 tonemap 条目同一条链序（bloom > vfx > water > …）。vfx_out 是全幅重混、
+	// **不重投影**（同 water/bloom）⟹ 基空间判定与它们逐字相同。
+	if (const auto vfx = graphAttachmentSlot(attachments, kVfxOutName)) {
+		const bool inputBaseSpace = !graphAttachmentSlot(attachments, kAoAppliedName)
+			&& graphAttachmentSlot(attachments, kTaaOutName).has_value();
+		return RgFsrColorInput{.slot = *vfx, .baseSpace = inputBaseSpace};
+	}
 	if (const auto water = graphAttachmentSlot(attachments, kWaterOutName)) {
 		const bool inputBaseSpace = !graphAttachmentSlot(attachments, kAoAppliedName)
 			&& graphAttachmentSlot(attachments, kTaaOutName).has_value();

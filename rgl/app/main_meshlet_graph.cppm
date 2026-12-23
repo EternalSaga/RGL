@@ -64,7 +64,9 @@ void finalizeMeshletCullGraph(const RuntimeConfig& runtime, const RgCapability& 
 
 	CompiledGraphResult finalResult = compileGraphOrThrow(
 		configPath("render_graph.lua").c_str(), runtime, capability, /*includeMeshletCull=*/true,
-		nullptr, graphResult.transmissionDecorated);
+		// 与早图同一份门/装载口径：终图重编也必须带上 Lua plan provider，否则 water/vfx
+		// 的 pass 会在终图里静默消失（早图有、终图没有，而图像 slot 核对只看附件不看 pass）。
+		loadPlanProviderOrThrow(runtime), graphResult.transmissionDecorated);
 
 	// 硬判据：图像附件名→slot 必须逐项相同。终图只准追加 buffer 附件 + 图首 compute pass。
 	if (const auto compat = checkImageSlotCompatibility(graphResult.graph, finalResult.graph);

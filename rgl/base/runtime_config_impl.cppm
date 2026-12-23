@@ -334,6 +334,37 @@ static void readBloomBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyT
 }
 
 /**
+ * `vfx` 嵌套块解析（VFX 粒子特效，P2 图形侧）：首版只有一枚**创建期**门 `enabled`。
+ * 缺块 / 缺键 = 保持 `VfxTuning` 成员默认（默认值唯一真相源 = 结构体成员初始化器）。
+ *
+ * 形态先例 = readWaterBlock / readBloomBlock（嵌套块，无扁平键双读兼容）。类型错误
+ * **fail-fast**（返回错误消息，调用方拒启动）：门写错类型被静默当缺键，等于「以为开了
+ * 其实没开」而日志零行——meshlet 块 readStrictBoolKey 注释里那条实测纪律同样适用。
+ * 块内拼错的键由 lintUnknownRuntimeKeys 出 warn（键表已登记 `vfx.enabled` ⟹ 下钻一层）。
+ * @param root runtime.lua 顶层表
+ * @param cfg 写入目标（缺块/缺键时原样保留默认）
+ * @param trace 键轨迹
+ * @param path 配置路径（错误消息用）
+ * @return nullopt = 缺键或类型正确；有值 = 错误消息（调用方 fail-fast）
+ */
+static std::optional<std::string> readVfxBlock(const LuaTable& root, RuntimeConfig& cfg,
+	RuntimeKeyTrace& trace, std::string_view path) {
+	trace.read.emplace_back("vfx.enabled");
+	const LuaTable vfx = root.getTable("vfx");
+	if (!vfx.valid())
+		return std::nullopt;
+	const LuaValue value = vfx["enabled"];
+	const LuaType type = value.get_type();
+	if (type == LuaType::Nil)
+		return std::nullopt;  // 缺键 = 出厂默认（门关）
+	if (type != LuaType::Boolean)
+		return fmt::format("runtime config ({}): vfx.enabled must be a boolean, got {}",
+			path, luaTypeName(type));
+	cfg.vfx.enabled = value.asBool().value_or(false);
+	return std::nullopt;
+}
+
+/**
  * `coordinate` 嵌套块解析（相对坐标计划批 3：原点 rebase 门）。只有一枚布尔
  * `rebase`，缺块 / 缺键 = 保持结构体默认（**`coordinateRebase = true` = 门开**，2026-10-26
  * 随批 5 的两条图像判据转绿而翻；门关 = 显式写 `rebase = false`）。形态先例 = readFsrBlock
@@ -686,6 +717,8 @@ static void deriveVelocityObjectMotion(RuntimeConfig& cfg, bool explicitValue) {
 		readWetBlock(root, cfg, *trace);  // 批 15.2：湿面参数（嵌套块，缺块/缺键 = WetTuning 默认；消费者 = deferred_geometry 湿面调制）
 		readWaterBlock(root, cfg, *trace);  // 水面 v0（嵌套块，缺块/缺键 = WaterTuning 默认；enabled = 创建期门）
 		readBloomBlock(root, cfg, *trace);  // HDR bloom 后处理链（嵌套块，缺块/缺键 = BloomTuning 默认；enabled = 创建期门）
+		if (auto err = readVfxBlock(root, cfg, *trace, path); err)  // VFX 粒子（嵌套块；enabled = 创建期门，类型错 fail-fast）
+			return std::unexpected(Error{ErrorCode::ConfigLoadFailed, *err});
 		// 相对坐标批 3：coordinate.rebase 门（嵌套块，缺块/缺键 = **true = 门开**，2026-10-26 翻；
 		// 门关 = 显式 false = projectionSystem 把原点钉零；门开 = projectionSystem 每帧算动态原点，
 		// 配置层不拦——理由 → readCoordinateBlock 注释）

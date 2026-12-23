@@ -1,6 +1,7 @@
 # 粒子特效 / 魔法演出（VFX）计划
 
-> 状态：未开工（2026-12-22 讨论定稿；先落数据层 + 导出/校验工具，再 GPU 后端与集成）。
+> 状态：P0–P2 已完成并在 B50 上验收（2026-12-23）；P3（play_script / 编辑器预览 / marker 事件）
+> 待开工；8060S 未复测。验收读数与遗留项见 §11。
 > 目标：为格子地图上的**回合制 / ATB** 法术提供 GPU 驱动的 **3D 程序化粒子**特效；
 > Blender 只做时间轴与发射器轨迹，参数走 Lua 配置，运行时不依赖 `.blend`。
 >
@@ -240,7 +241,15 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 > （`rgl/base/physics.cppm` 头注释明确暂不做位姿插值，高刷屏 1 帧级台阶）。它属于通用时间层，
 > 不夹带进 VFX；VFX 首版只落 §4.1 第 1–3 条，全局 alpha 落地时展示时间直接接同源 alpha，不另造时钟。
 
-### 4.2 GPU 粒子后端
+### 4.2b GPU 优先原则（2026-12-23 拍板）
+
+**CPU 只产"发射指令"，不产粒子状态**：CPU 只做时间轴求值/代码级 marker/事件、每 emitter 的生成数
+（rate 积分 + 小数余数）与发射器变换，写小批量 `VfxSpawnCommand`；**不维护 CPU 粒子数组、不逐粒子
+算位置/速度/颜色/尺寸/寿命、不逐粒子循环**。粒子初态（生成位置/方向/速度/随机属性）、积分、曲线
+求值（LUT）、culling 压缩与 indirect 绘制参数全部住 GPU。任何「先在 CPU 算好再上传」的粒子字段
+都算偏离本原则（需要在读数/偏差表里点名理由）。曲线 LUT 由 CPU 侧同一采样规则烘焙、GPU 侧查表。
+
+## 4.2 GPU 粒子后端
 
 - **存储**：持久化 storage buffer 粒子池（默认总容量 32768 粒子），按效果预留/回收槽位；**不逐帧分配、不回读**。
   每粒子紧凑定长布局（位置/速度、年龄/寿命、seed、颜色/尺寸/旋转、emitter 索引等），shader 与 C++ 共用同一布局契约。
@@ -250,30 +259,83 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
   2. compute pass：`spawn`（按指令在粒子槽位生成初态：随机方向/速度/寿命/颜色，用 per-particle hash +
      实例 seed）→ `simulate`（积分、重力/阻力、寿命/尺寸/颜色/旋转 LUT 求值、culling 标记）；
      曲线在实例启动时烘成小 LUT 上传，逐粒子查表插值，避免 shader 内搜索关键帧；
-  3. 渲染：compute 压缩/生成间接绘制参数（`vkCmdDrawIndirect`/`drawCount`，死粒子不画）；billboard 顶点从粒子 buffer
-     **vertex pulling** 生成四边形（无顶点缓冲），fragment 用程序化材质；
+  3. 绘制（**mesh shader 主路线**，2026-12-23 裁决）：无独立「compute 压缩 + 间接参数」pass——
+     `vfx.draw` 是 `RgPassKind::graphics` 自定义节点（`GraphicsPassBody`，先例 = `shadow_meshlet`
+     task/mesh pipeline），task shader 读粒子 buffer 做死粒子/视锥/预算 cull 并 `EmitMeshTasksEXT`
+     发 mesh workgroup；mesh shader 按粒子属性直接发射 billboard 四边形或 `proc:shard` 几何
+     （无顶点/索引缓冲、无 vertex pulling 固定管线），fragment 用程序化材质。
+     **走直派（`vkCmdDrawMeshTasksEXT`）而不是间接 mesh draw**：gfx1151 上该间接×mesh 取数链
+     缺陷 Mesa 已修复（2026-12-23 用户确认），直派不再是 bug 规避而是**更简单的主线**——
+     照 `shadow_meshlet` 的 `MDI_DIRECT` 先例，grid X = CPU 从**活动实例槽位表**算出的 task
+     组数（每实例按预留槽位/每 task 组覆盖的粒子数上界，CPU 不读粒子存活数；组数本来就是 CPU
+     已知的，无需间接参数 buffer），task shader 对空组/死粒子早退（`gcX==0` 不发
+     `EmitMeshTasksEXT`）；单次直派组数设上限常量，超限按活动实例槽位区间拆多次直派。
+     无活动 VFX 实例时由 CPU 实例表跳过整个 draw。粒子 buffer 只是「sim compute 写 → draw 读」
+     的一条图边；
   4. 实例结束/取消：CPU 释放槽位并换代（粒子的 generation 不匹配即丢弃），不等自然消亡。
-- **渲染原语**：
-  - `billboard`：程序化 shader（软圆/SDF 噪声/色带/溶解；`add` 或预乘 `alpha`），面向相机，可选按速度拉伸（后续）；
-  - `mesh`：`proc:shard` 等程序化低模实例（顶点/索引由引擎生成并缓存，粒子属性给变换），首版用于冰锥；
+- **渲染原语（mesh shader 统一发射）**：
+  - `billboard`：task cull 后 mesh shader 每粒子发 4 顶点 2 三角，fragment 用程序化 shader
+    （软圆/SDF 噪声/色带/溶解；`add` 或预乘 `alpha`），面向相机，可选按速度拉伸（后续）；
+  - `mesh`：`proc:shard` 等程序化低模实例模板（模板顶点/索引由引擎生成并缓存到 shader/常量，
+    mesh shader 按每粒子变换发射），首版用于冰锥；
   - `ribbon`/拖尾、屏幕扭曲/径向模糊不在首版（后续阶段）。
+- **mesh shader 边界与代价**：task/mesh 只省几何装配与 cull，**不省 fragment 填充/带宽**——
+  8060S 的瓶颈仍是程序化噪声与大面片 overdraw，`vfx.draw` 的真实瓶颈按 GpuProfiler 读数判；
+  每 workgroup 的 `maxMeshOutputVertices/Primitives` 与 task payload 上限决定每批粒子数，
+  billboard 与 `proc:shard` 分 workgroup 尺寸；mesh shader 不做透明排序（与首版不排序口径一致）。
+  不做 vertex-pulling 固定管线备用分支（单管线路线；仅当实测证明 mesh shader 在 B50/8060S
+  有阻塞缺陷才回评审）。
 - **混合/深度**：HDR 加色为主，alpha 用预乘、深度测试开、深度写关；`soft` 开时在 fragment 采样场景深度做边缘衰减。
   首版不排序（加色无序；alpha 烟用低不透明度+软边缘接受），若验收出现明显残影再补排序/分层。
 - **预算与性能（B50 / 8060S）**：单效果 `budget.maxParticles`；全局池耗尽 = 打 warning + 诊断计数并丢弃超限生成，不静默。
-  不作 evict 逻辑；B50/8060S 均只用标准 Vulkan compute/indirect，不绑厂商扩展。8060S 是共享带宽受限，
+  不作 evict 逻辑；B50/8060S 均只用标准 Vulkan compute + `EXT_mesh_shader`（多厂商扩展、主路线；
+  不用任何厂商私有扩展）。8060S 是共享带宽受限，
   控制大面片加色 overdraw 与噪声循环档数；若实测填充受限，再加半分辨率加色/软辉光分支（由读数驱动，先不做）。
 - **不做光照/阴影**：粒子不写 G-buffer、不投影、不进 TLAS；亮感靠 HDR 自发光 + 现有 bloom/tonemap。
 
 ## 5. 渲染图与 TAA 集成
 
 - 按 `rgl-render-feature` 裁决：登记 catalog 特性 `vfx`，由 plan/ops 往图里挂：
-  - `vfx.sim`：compute 节点（写粒子 buffer，读生成指令/曲线 LUT）；
-  - `vfx.draw`：粒子绘制节点，输出写 `scene_hdr`（load，不写深度，读深度做 soft test），无可见粒子时 zero-dispatch/no-op。
+  - `vfx_sim`（compute，state=`vfx_sim`）：写粒子 buffer，读生成指令/曲线 LUT；
+  - `vfx_copy`（blit）：把消费者当前色输入整幅拷到 `vfx_out`（rgba16_sfloat offscreen）——
+    与 `water` 的链尾接法同形，避免直接改 TAA 输出污染 `taa_hist` 历史；无活动实例时
+    节点体可跳过拷贝（图仍走布局链）；
+  - `vfx_draw`（`RgPassKind::graphics` 自定义节点：task+mesh shader 管线，state=`vfx_draw`）：
+    **图属 `vfx_out` 作为 colorWrite 输出**（load/store、不写深度）+ `depth` sampleRead 做 soft test，
+    读粒子 buffer；这是 graphics pass 新增的「图属颜色附件」能力（见 `render_graph_precheck`
+    的 graphics 白名单必须放行 `colorWrite`，`GraphicsPassBody` 拿到执行器解析好的目标
+    view/layout/load-store）。完成后把 `swapchain_color_consumer()` 的当前色输入 redirect 到
+    `vfx_out`（与 water/bloom 同一条链尾接线）；依赖用 `rg.*` 生成常量。
+    `catalog` 登记：`providesPasses = {"vfx_sim", "vfx_copy", "vfx_draw"}`、
+    `providesAttachments = {"vfx_out"}`、`after = {"aa.taa", "aa.fsr", "ssr", "ao_apply", "water"}`、
+    `before = {"bloom"}`；锚点用 `swapchain_color_consumer()`（缺色输入 = 结构化拒绝），
+    这样内建图与自定义 Lua 图两档都成立。
   不塞进 `deferredRenderGraphDesc` 固定图；自定义 Lua 图与内建图两档都要有 golden/装配判据。
-- **TAA 口径**：当前透明段不写 velocity，高速运动粒子直接处于 TAA 前会产生拖影。首版倾向把 `vfx.draw`
-  排在 **TAA 之后、bloom/tonemap 之前**（不进历史累积，避免拖影）；实现时用 B50/8060S 实测确认与 bloom/tonemap
-  的插入点；若观感需要 TAA 抗锯齿再评估给粒子输出 velocity 的 MRT 方案。验收硬判据 = 高速粒子无可见残影、无闪烁。
-- 现有 `GpuProfiler` 加 `vfx.sim` / `vfx.draw` 段读数；`just regress` 截图回归覆盖至少一帧火球命中与一帧冰锥喷发。
+> **前置能力（已落地）**：① `LuaPlanProvider` 已支持多 feature（water + vfx 同装一个 provider）；
+> ② graphics pass 已可声明图属 `colorWrite` 输出，执行器经 `GraphicsPassTargets` 把解析好的
+> view/layout/load-store/renderRect 交给 `GraphicsPassBody`（`buildGraphicsPassTargets`，图产布局链/barrier）。
+> **裁决（2026-12-23，已按此实现）**：渲染图侧按 **Lua 扩展**落地，不写进 built-in C++ 固定图，也不新增生产
+> C++ plan（一个特性一个 plan owner）：
+> - catalog 登记特性 `vfx`（`providesPasses = {"vfx_sim", "vfx_copy", "vfx_draw"}`、
+>   `providesAttachments` 含 `vfx_out` 与四张 buffer 附件），图内 pass 名/state 名/附件名进
+>   `rgl/scene/render_graph_contracts.cppm`（单一来源），再 `just lua-graph-api` 生成 `rg.*` 常量；
+> - 生产 plan = `rgl/data/plans/vfx_plan.lua`（对象 builder，模板 `water_plan.lua`；只发 `RgEditOp`，
+>   不碰 Vulkan/shader/资源生命周期），`LuaPlanProvider` 在 `main_graph` 按 `vfx` 门装载并挂
+>   `RgGraphAssemblyContext::planProvider`；门开而脚本装载失败 = 拒启动，不回落 C++；
+> - 不登记同一个 `vfx` 的 C++ 生产 plan；需要 oracle 时只进 tests；
+> - `vfx_sim`（compute bodyOwned）、`vfx_copy`（blit）、`vfx_draw`（graphics，写 `vfx_out`）的
+>   插入点同时覆盖内建图与自定义 Lua 图（`configs/render_graph.lua` 有 `attachments`/`passes` 时也成立），
+>   两档都有形状 golden。链尾除图上的 redirect 外，还要同步烘焙成片消费者的描述符通道
+>   （`tonemap_vfx` / FSR 色输入 `vfx_out` 档，见 `render_graph_runtime_plan*` 与 `main_vfx.cppm`）。
+
+- **TAA 口径（已实测，B50）**：`vfx_draw` 执行序在 `taa` 之后、`bloom`/`tonemap` 之前，且 `vfx` 三枚 pass
+  对 `taa_hist` 零读写（`vfx_copy` 拷的是 `taa_out`，不污染历史）；11 帧 `aa=off` vs `aa=taa` 对比
+  粒子能量比 ∈ [0.999, 1.001]、面积差 ≤0.2%、质心差 ≤0.6px，无时域滞后混合；验收硬判据保持
+  = 高速粒子无可见残影、无闪烁。FSR 时域档粒子无 motion vector，实测能量比 off 高约 3.4%
+  （纯空间 0.13%），暂登记为后续观感风险，非接线 bug。
+
+- 现有 `GpuProfiler` 已自动有 `vfx_sim` / `vfx_draw`（及 `vfx_copy`）段读数；`just regress-vfx` 截图回归
+  覆盖火球命中（f36）与冰锥喷发（f21）两锚；`just regress` 既有锚共用 `tools/regress.py` 的 `--config-base`。
 
 ## 6. 与格子编辑器 / 回合制 ATB 的接口
 
@@ -291,15 +353,19 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 | 阶段 | 内容 | 验收判据 |
 |---|---|---|
 | **P0 数据层 + 工具** | `vfx_descriptor`（解析/校验/曲线求值/四元数 slerp/生成指令枚举）+ 单测；NAS `export_vfx.py` / `validate_vfx.py`；缓存 fireball/ice_spike 样例（作者交付后合并导出） | `just test` 新用例绿：合法样例通过；未知键/乱序曲线/缺 marker/emitter 不匹配/超预算逐条必红；标量/向量曲线+旋转最短弧 slerp+clamp/loop+时间缩放单测；`validate_vfx.py` 对两样板产物通过 |
-| **P1 GPU 粒子后端** | 粒子池/资源、compute spawn+sim、billboard + `proc:shard` 网格、程序化材质白名单、indirect draw；QA 场景固定机位出图 | 无 CPU 回读、无逐帧分配；headless 帧序列非黑屏且粒子随帧演进；B50/8060S 均出图并落盘 GpuProfiler 读数 |
-| **P2 渲染图 + TAA** | catalog 特性 `vfx` + plan/ops（`vfx.sim`/`vfx.draw` 写 `scene_hdr`）；TAA 顺序/无残影实测；自定义图兼容 | 内建图与自定义图测试绿；火球/冰锥高速运动帧无可见残影；`just regress` 锚更新/通过 |
+| **P1 GPU 粒子后端** | 粒子池/资源、compute spawn+sim、task/mesh 直派 billboard + `proc:shard` 网格、程序化材质白名单；QA 场景固定机位出图 | 无 CPU 回读、无逐帧分配；headless 帧序列非黑屏且粒子随帧演进；B50 已出图并落盘 GpuProfiler 读数（8060S 待测） |
+| **P2 渲染图 + TAA** | catalog 特性 `vfx` + Lua plan（`vfx_copy`→`vfx_sim`→`vfx_draw` 写 `vfx_out`；`tonemap_vfx`/FSR 色链）；TAA 顺序/无残影实测；自定义图兼容 | 内建图与自定义图测试绿；TAA/bloom/water/FSR 组合 B50 实测通过；`just regress-vfx` 两锚通过 |
 | **P3 时间轴运行时 + 玩法/编辑器** | 效果实例/锚点/事件/暂停倍速跳过取消、展示时间连续采样（含 alpha 口径）、`play_script` 绑定、格子编辑器预览命令、`light_flash` 点光事件 | 无设备单测时间轴/marker/时间缩放/跨帧率求值一致（同一秒出同一采样值）；真机演示：格子编辑器选施法者与目标格，触发火球 1.2s / 冰锥 1.0s，暂停/×2/跳过/取消行为符合；`hit` 时刻同步结算 |
 | **P4 后续原语** | ribbon/拖尾、闪电/光束、更多程序化网格、透明排序/半分辨率（按实测需要） | 各原语独立验收；不破坏 P0–P3 判据 |
 
 ## 8. 已知风险 / 待实测
 
-- **TAA/后效顺序**：粒子排在 TAA 后是否与 bloom/tonemap 插入点冲突；若出现边缘锯齿/观感问题时再评估 velocity MRT。
-- **8060S 填充率/带宽**：大面片加色与噪声循环可能先撞带宽；以两机读数决定是否加半分辨率/简化材质档。
+- **TAA/后效顺序**：已实测（B50）通过；同帧 TAA 抖动相位会让粒子区与 `aa=off` 有逐像素残差（能量/面积/
+  质心/包围盒对齐 0.1% 内、无滞后混合），属亚像素抖动预期；若观感需要再评估 velocity MRT。
+- **8060S 填充率/带宽**：**尚未复测**（现有全部真机读数来自 B50）；大面片加色与噪声循环可能先撞带宽；
+  以两机读数决定是否加半分辨率/简化材质档。
+- **FSR 时域 × 粒子**：粒子在色输入里但无 motion vector，实测能量比 off 高约 3.4%（纯空间 0.13%），
+  暂登记为观感风险；若可见拖影再评估 velocity MRT。
 - **透明排序**：alpha 烟首版不排序；若明显遮挡错误再补按深度/发射器排序或 OIT，不预先上复杂度。
 - **噪声重复实现**：程序化材质需要噪声模块；优先复用现有 `procedural_noise.slang` 口径，避免第二套噪声真相源（实现前核对 shader import 边界）。
 - **GPU 模拟跨厂商**：不作为 gameplay 确定性依据；逻辑 marker/伤害结算在 CPU；截图回归按语义/区域与容差，不逐像素跨卡对齐。
@@ -308,7 +374,95 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 - **引擎级固定步→渲染 alpha 插值尚未落地**：VFX 展示时间先按连续秒/展示时钟自持；全局铺开时接同源 alpha，别形成两套时钟。
 - **锚点局限**：首版无骨骼 socket，法术起点按实体原点+yaw；需要逐骨骼挂点/多段飞行时另立子阶段。
 
-## 9. 指针
+## 9. P0 实施口径（2026-12-23 开工）
+
+- **运行时描述 = 导出产物**：引擎 `vfx_descriptor` 只吃 `export/<id>.rgl.lua`（必须含 `duration`、
+  `markers`、每个 emitter 的 `track`）；作者那份不含 `track` 的 `<id>.rgl.lua` 只交给
+  `export_vfx.py` / `validate_vfx.py`，不进运行时装载器。
+- **材质预设缺省**（`blend` / `soft` 省略时按此表，`.rgl.lua` 显式值可覆盖）：
+
+  | material | blend | soft |
+  |---|---|---|
+  | `spark` / `fire_core` / `ember` | `add` | `false` |
+  | `smoke` / `frost_mist` | `alpha` | `true` |
+  | `ice_crystal` | `alpha` | `false` |
+
+- **首版曲线插值只有线性**（`overLife` 归一化 `t∈[0,1]`；效果时间曲线 `t∈[0,duration]`）；
+  旋转用四元数最短弧 slerp（`yaw_deg` 走最短路径增量）；一次性效果时间夹取、`loop` 回卷。
+- **夹具**：作者交付物在 NAS `goldensun_assets/vfx/`；导出产物落 NAS `vfx/export/<id>.rgl.lua`，
+  并在 RGL 仓内留一份副本 `tests/fixtures/vfx/<id>.rgl.lua` 供 `tests/test_vfx_descriptor.cppm`
+  按源树路径加载（真产物，不另手写"长得一样"的假夹具）。
+- **参考实现登记（只读事实/算法/默认值，不抄表达）**：Effekseer，
+  `/home/robin/mounts/gm7000/program/Effekseer`，commit `b570008`（2026-10-30），根 `LICENSE` = MIT
+  （`LICENSE_RUNTIME_DIRECTX` / `LICENSE_RUNTIME_VULKAN` / `LICENSE_TOOL` 另册，未读，不碰对应目录）。
+  可读：粒子生成分布、更新公式、默认参数、GPU 粒子缓冲/计算/渲染形态、已知缺陷；不可抄：代码文本/
+  注释/文件分解/结构体位布局/它自己的 bug。GPU 粒子参考入口
+  `Dev/Cpp/EffekseerRendererCommon/EffekseerRendererCommon/EffekseerRenderer.GpuParticles.*` 与
+  `Dev/Cpp/Effekseer/Effekseer/Parameter/Effekseer.GpuParticlesParameter.*`。
+  任何进入实现的参考值必须在偏差表记录出处与「架构约束 / scope cut」分类。
+
+## 10. 实施进展与验收读数（2026-12-23）
+
+### 已完成（P0–P2；全部真机读数来自 B50 / gentoo-9950x）
+
+- **P0 数据层 + 工具**：引擎 `rgl/base/vfx_descriptor*.cppm`（六个分区：values/curves/emitters/document/sample + 接口）
+  严格解析 `export/<id>.rgl.lua`（含 duration/markers/track），曲线/轨迹采样与 `animation.cppm` 同口径；
+  NAS `vfx/export_vfx.py`、`vfx/validate_vfx.py`（`--selftest` 56/56）已真跑导出两样板，产物落
+  `vfx/export/` 与仓内真夹具 `tests/fixtures/vfx/`。单测 `tests/test_vfx_descriptor.cppm`：16 cases / 718 assertions
+  （含真夹具装载）；7 条 harness 变异 + 主 agent 独立变异均验红。`loadVfxDescriptorFile` 做 id 与文件名基名对账。
+- **P1 GPU 后端**：
+  - 契约 `rgl/shaders/vfx_particles.slang` + `vfx_particles_schema.lua` → 生成
+    `rgl/generated/vfx_particles_types_generated.cppm`（`VfxParticle` 64B / `VfxSpawnCommand` 80B /
+    `VfxEmitterGpu` 96B / `VfxLutKey` 20B / `VfxDrawPush` 120B；state 位域 generation/material/shape/alive，
+    `flags` bit0=soft、bit1=alphaBlend）；五个入口 shader `vfx_spawn.comp` / `vfx_simulate.comp` /
+    `vfx_draw.task` / `vfx_draw.mesh` / `vfx_draw.frag`（全程序化材质、纯 GPU 生成初态/模拟/剔除/发射几何）。
+  - CPU 侧 `rgl/scene/vfx_runtime.cppm`（+ `:timeline` / `:impl`）：rate 闭式积分 + 小数余数、burst 用 `ceil` 差分跨点、
+    oneshot 回收/loop 回卷、实例固定槽区间 + 环形游标、emitter 持久槽 + generation 递增、between/caster/target
+    锚点合成（减渲染原点）、overLife 3×16 LUT 烘焙；`tests/test_vfx_runtime.cppm` 13 cases / 1895 assertions，
+    8 条变异验红。
+  - GPU 侧 `rgl/gfx/vfx_particle_pool.cppm` + `vkresources_vfx.cppm`（4 张持久 VMA buffer：粒子 2,097,152B /
+    spawn 20,480B / emitter 24,576B / LUT 245,760B；staging 环 + pre barrier + copy）；`rgl/frame/vfx_sim_body.cppm`
+    （bodyOwned：上传 → spawn → barrier → simulate → barrier）与 `rgl/frame/vfx_draw_body.cppm`
+    （task+mesh+frag `RenderPipeline`，`GraphicsPassTargets` 的 `vfx_out` colorWrite，16 粒子/task 组，
+    `drawMeshTasksEXT` 直派、4096 组上限拆分；预乘 `ONE/ONE_MINUS_SRC_ALPHA` + frag 对 add 输出 alpha=0）。
+  - 装配 `rgl/app/main_vfx.cppm`：以图事实（有 `vfx_sim` pass）门控；门关零分配/零槽/零条目/零帧槽（附件数 61 基线：
+    出厂 smoke 门关与不设门逐位一致）。`postRenderList` 帧槽推进时间轴；OffGraphSync 新门 `vfx` + 4 条边
+    （`vfx_upload_to_sim` / `vfx_particles_prior_to_sim` / `vfx_spawn_to_simulate` / `vfx_particles_to_draw`），
+    hazard/附件账本与测试同步。QA 触发（P1 临时探针）`RGL_VFX_PROBE=<id>`（门关不读 env；未知 id 响亮报错）。
+  - QA 配置 `qa/configs/vfx_demo/`（`vfx.enabled=true`、deterministic 60Hz、固定机位、暗背景、真产物
+    `data/vfx/{fireball,ice_spike}.rgl.lua`、README 记帧表/锚点/跑法）。B50 截图读数（vs 空场景差分）：
+    fireball f12=1394px / f27=9615px / **f36(命中)=11479px=1.246%**（bbox (616,300)-(1009,396)）；
+    ice f21(喷发)=15105px=1.639% / f30(碎裂)=7036px / f36=22510px；图像已人工看图确认无黑/爆亮/穿帮。
+    `--sync` hazard 0；VVL errors=0。GpuProfiler（ice f30 32 帧）：`vfx_sim` GPU mean 0.029ms、
+    `vfx_draw` GPU mean 0.031ms、`vfx_copy` 0.038ms，CPU 同段 0.016/0.015ms。
+- **P2 渲染图 + TAA**：
+  - 前置：`LuaPlanProvider` 多 feature；graphics pass `colorWrite` 图属目标 + `GraphicsPassTargets` /
+    `buildGraphicsPassTargets`；`StateKit` 加 `vfx_draw`（depthTest 开/depthWrite 关/colorBlend 开/cull none）。
+  - `rgl/data/plans/vfx_plan.lua`（唯一 plan owner）：`vfx_copy`(blit) → `vfx_sim`(compute bodyOwned) →
+    `vfx_draw`(graphics) 全锚在 `swapchain_color_consumer()` 前并 redirect 其色输入；catalog `vfx`
+    after `{aa.taa, aa.fsr, ssr, ao_apply, water}` / before `{bloom}`；`runtime.vfx.enabled` 门（默认 false，严格解析）；
+    `rgl/scene/vfx_graph_contracts.cppm` + `rgl/base/vfx_pool_contract.cppm`（容量/字节单一来源）；
+    `tests/test_vfx_plan.cppm` 7 cases（内建图/自定义 Lua 图/拒绝面/次序/门映射/buffer 契约/water+vfx 多 provider）。
+  - 真机验证（B50）：TAA 下执行序 `taa → vfx_copy → vfx_sim → vfx_draw → tonemap → taa_commit`、描述符条目
+    `tonemap_vfx`、TAA 无滞后混合（粒子能量比 0.999–1.001、无残影）；bloom 组合见粒子辉光（+16% 亮度）、
+    `tonemap_bloom` 优先级正确；water/bloom+water 组合正常；FSR 空间/时域组合编译/出图/`--sync` 通过，
+    `graphFsrColorInput` 的 vfx 档已进 128 组合单测。回归锚 `just regress-vfx`（火球 f36 `88b30d84…`、
+    冰锥 f21 `aec11db6…`，各 2/2 同哈希）与 P1 基线逐位一致；既有 `just regress floor --start-frame 64`
+    通过（读得 `673f122f…`，与 `configs/runtime.lua` 旧锚不同，未追因）。
+  - 已知缺口/风险：**8060S 尚未复测**；FSR 时域无粒子 velocity 可能轻微累积（能量比 off +3.4%，纯空间 +0.13%）；
+    task 组级剔除未做全局预算剔除；透明排序未做；softDistance 仍是具名常量（schema 尚无该字段）；
+    `vfx_draw` 的 `vfx_out` 链路依赖 `wireVfxChain` 烘焙消费者描述符变体（不要再只 redirect 图边）。
+
+### P3 待办（下一步）
+
+- `play_script` 侧 `play_vfx(id, caster_entity/cell, target_entity/cell, opts)` typed FFI + 句柄查询
+  （duration / markers.release/hit/end / cancel）与锚点从 ECS/格子位置取；替换 `RGL_VFX_PROBE`（或仅留 QA 内部）。
+- 事件：时间轴跨 marker 发 `light_flash` 到场景事件/ECS/点光通道（VFX 层不自持灯）。
+- 格子编辑器类型化协议预览命令（独立预览实例、不计玩法状态/不写 doc、坏 id/sidecar 回错误点名）。
+- 暂停/倍速/跳过/取消（作用玩法时钟→展示时钟），`hit` 时刻同步结算；无设备时间轴/marker/时间缩放测试。
+- 8060S 复测、TAA+bloom 观感锚复核、透明排序/半分辨率按读数决定（P4）。
+
+## 11. 指针
 
 - 架构与分层：`docs/架构.md`；渲染图特性：skill `rgl-render-feature`；Lua 数据/宿主：skill `rgl-lua-pilot`；
   测试纪律：skill `rgl-test-discipline`；DCC 导出先例：NAS `goldensun_assets/.opencode/skills/dcc-asset-export/SKILL.md`、
