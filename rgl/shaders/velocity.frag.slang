@@ -37,7 +37,8 @@
 // 天空像素（深度 ≥ 0.9999）：**不施加自旋补偿**但仍做相机重投影（与 taa.frag:533 同判据）
 // —— 天空在无穷远，相机旋转时它在屏幕上确实会动，FSR 需要这个速度。
 
-import scene;  // 头区 UBO（binding 22）+ 共享的 worldFromDepth / mulM / uvFromClip（批 14.4 抬升）
+import scene;  // 头区 UBO（binding 22）+ 共享的 worldFromDepth / mulM（批 14.4 抬升）
+import temporal_reprojection;  // 重投影纯数学（prevClip / prevUv，零 binding）
 
 [[vk::binding(4, 0)]] Texture2D<float> depthTex;  // eD32Sfloat 深度图（eDepth aspect）
 
@@ -68,10 +69,16 @@ float4 main(VelocityInput input) : SV_Target
     const float depth = depthTex.Load(int3(int2(input.position.xy), 0)).r;
 
     const float3 world = worldFromDepth(baseUv, depth);
+    const ObjectMatrix prevViewProj = readTaaPrevViewProj();
+    const ObjectMatrix motion = readTaaMotion();
+    const ReprojectionMatrix prevViewProjM = reprojectionMatrix(
+        prevViewProj.c0, prevViewProj.c1, prevViewProj.c2, prevViewProj.c3);
+    const ReprojectionMatrix motionM = reprojectionMatrix(
+        motion.c0, motion.c1, motion.c2, motion.c3);
     float4 worldPrev = float4(world, 1.0);
     if (depth < 0.9999)  // 天空不随场景自旋（motion 是场景旋转补偿）；阈值同 rtao.frag
-        worldPrev = mulM(readTaaMotion(), worldPrev);
-    const float4 prevClip = mulM(readTaaPrevViewProj(), worldPrev);
+        worldPrev = mulReprojection(motionM, worldPrev);
+    const float4 prevClip = mulReprojection(prevViewProjM, worldPrev);
 
     // 上一帧相机背后：「搬到哪里」没有定义。写**零速度**（调用方策略，与 CPU 侧
     // `PixelVelocity::valid == false` 对应——CPU 层保证无效时不吐数，GPU 层的对应形态
@@ -80,7 +87,7 @@ float4 main(VelocityInput input) : SV_Target
     if (prevClip.w <= 0.0)
         return float4(0.0, 0.0, 0.0, 0.0);
 
-    const float2 prevUv = uvFromClip(prevClip);
+    const float2 prevUv = reprojectionUv(prevClip);
     // 抖动空间速度（= CPU 侧 `pixelVelocity(uv = baseUv)` 的逐位对应式）
     const float2 velocityJitteredPx = (prevUv - baseUv) / texel;
     // → 基空间（= CPU 侧 `toBaseSpace`）：静止表面点在抖动网格里的位移是 c_{t−1} − c_t

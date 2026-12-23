@@ -96,6 +96,7 @@ import lights;            // GpuLight
 import rtgi_di_light;     // DiLight / DiLightSample / diSample*（Stage 1）
 import rtgi_di_reservoir; // DiReservoir / decode / encode / isValid
 import restir_gi;         // RestirGiMaterial / restirGiMakeMaterial / restirGiBrdfTimesNoL
+import temporal_reprojection;  // 重投影纯数学（prevClip / prevUv，零 binding）
 // I2 Phase 2：策略变体（POINT_SHADOW_POLICY）才 import。旧单射线路径的原版 SPV 不经过这里
 // ⟹ token 流与编译产物逐位不变；决策与采样几何各只有一份（前向 point_shadow.frag 共用）。
 #ifdef POINT_SHADOW_POLICY
@@ -328,12 +329,15 @@ void main(uint3 tid : SV_DispatchThreadID)
     float3 outColor = currentO;
     if (push.historyValid != 0u)
     {
-        const float4 prevClip = mulM(readTaaPrevViewProj(), mulM(readTaaMotion(), float4(P, 1.0)));
-        if (prevClip.w > 0.0)
+        const ObjectMatrix prevViewProj = readTaaPrevViewProj();
+        const ObjectMatrix motion = readTaaMotion();
+        const float4 prevClip = prevClipFromWorld(
+            reprojectionMatrix(prevViewProj.c0, prevViewProj.c1, prevViewProj.c2, prevViewProj.c3),
+            reprojectionMatrix(motion.c0, motion.c1, motion.c2, motion.c3), P);
+        if (depthRefUsable(prevClip))
         {
-            const float2 prevNdc = prevClip.xy / prevClip.w;
-            const float2 prevUv = float2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
-            if (prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0 && prevUv.y <= 1.0)
+            const float2 prevUv = reprojectionUv(prevClip);
+            if (prevUvInFrame(prevUv))
             {
                 const float2 extent = float2(float(push.fullW), float(push.fullH));
                 // 纹素中心坐标 = floor(uv·extent)（round(uv·extent) 会系统偏半个像素，
@@ -345,9 +349,9 @@ void main(uint3 tid : SV_DispatchThreadID)
                 {
                     const float4 hs1 = g_histSurf1.Load(int3(hpx, 0));
                     const float4 hist = sampleDiHistBilinear(prevUv);
-                    const float depthDiff = abs(prevClip.w - hs1.w);
-                    const float depthBand = kDiAccumDepthRel * (prevClip.w + hs1.w);
-                    if (hist.a > 0.5 && dot(N, hs1.xyz) >= kDiAccumNormalDot
+                    const float depthDiff = abs(prevViewDepth(prevClip) - hs1.w);
+                    const float depthBand = kDiAccumDepthRel * (prevViewDepth(prevClip) + hs1.w);
+                    if (hist.a > 0.5 && normalDot(N, hs1.xyz) >= kDiAccumNormalDot
                         && depthDiff <= depthBand)
                     {
                         const float hw = saturate(push.historyWeight);

@@ -161,6 +161,7 @@ import restir_gi;   // reservoir 代数 + 三件时域 helper + 存储/元数据
 import scene;       // worldFromDepth(22) / octDecode / readTaaPrevViewProj + mulM(30) / readSceneEyePos
                     // + sceneToRtSpace(35)：只有与 RT 样本混算的接收面才搬，重投影仍吃渲染空间
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
+import temporal_reprojection;  // 重投影纯数学（prevClip / prevUv / 原始差量，零 binding）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 8 个 4B 槽、零 padding（scalar block layout）；尺寸契约单一落点 = 反射生成物。
@@ -420,16 +421,18 @@ Reprojection reprojectToHalf(float3 worldPos)
     //   `readTaaMotion()`（ΔO 跳变 + 场景自旋的复合）投到上一帧渲染空间，再投 prevViewProj，
     //   口径才同 `taa.frag` / `velocity.frag` 那一族消费点。天空 / 无效由调用方 `cur0.valid`
     //   早退挡掉，这里不必再判。
-    const float4 prevClip = mulM(readTaaPrevViewProj(), mulM(readTaaMotion(), float4(worldPos, 1.0)));
-    const float2 prevNdc = prevClip.xy / prevClip.w;
+    const ObjectMatrix prevViewProj = readTaaPrevViewProj();
+    const ObjectMatrix motion = readTaaMotion();
+    const float4 prevClip = prevClipFromWorld(
+        reprojectionMatrix(prevViewProj.c0, prevViewProj.c1, prevViewProj.c2, prevViewProj.c3),
+        reprojectionMatrix(motion.c0, motion.c1, motion.c2, motion.c3), worldPos);
     // y 翻转：`worldFromDepth` 的正向是 ndc.y = 1 − uv·2，逆向即 uv = 0.5 − ndc·0.5。
-    const float2 prevUv = float2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
+    const float2 prevUv = reprojectionUv(prevClip);
     Reprojection r;
-    r.prevViewDepth = prevClip.w;
+    r.prevViewDepth = prevViewDepth(prevClip);
     r.prevUv = prevUv;
-    r.depthRefUsable = prevClip.w > 0.0;
-    r.neighborhoodUsable = r.depthRefUsable && prevUv.x >= 0.0 && prevUv.x <= 1.0
-        && prevUv.y >= 0.0 && prevUv.y <= 1.0;
+    r.depthRefUsable = depthRefUsable(prevClip);
+    r.neighborhoodUsable = r.depthRefUsable && prevUvInFrame(prevUv);
     // floor 而不是 round：半像素 h 的代表纹素是全像素 2h，其 uv 中心 = (h + 0.25)/halfW，
     // floor(uv·halfW) 恰好回到 h（round 会在 h 与 h+1 的边界上偏一格）。
     r.texel = int2(prevUv * float2(float(push.halfW), float(push.halfH)));
@@ -582,8 +585,10 @@ bool temporalHistoryCandidate(int2 hp, const TemporalSurface cur,
     // 债-216：先比世界点，再走原三道。cur.pos 是当前帧渲染空间，s.pos 是上一帧渲染空间；
     // readTaaMotion() 把前者搬进后者的空间（scene_data.cppm:396，与 reprojectToHalf 同款），
     // 于是静止/推拉/场景自旋下"同一表面"两位置都该落进 1 texel 的半分辨率足迹。
-    const float3 curPrev = mulM(readTaaMotion(), float4(cur.pos, 1.0)).xyz;
-    const float3 dP = s.pos - curPrev;
+    const ObjectMatrix motion = readTaaMotion();
+    const float3 curPrev = prevWorldPos(
+        reprojectionMatrix(motion.c0, motion.c1, motion.c2, motion.c3), cur.pos);
+    const float3 dP = worldPointDelta(s.pos, curPrev);
     if (dot(dP, dP) > samePointTol * samePointTol)
         return false;
     if (!restirGiSameReceiverSurface(cur.nrm, s.nrm, expectedPrevViewDepth, s.viewDepth,
@@ -798,8 +803,7 @@ TemporalResult temporalResample(uint3 tid)
         // ~0.5 全像素，静止机位会被误判成运动、静态锚当场漂（2026-11-24 实测）。
         const float pixelMotionPx = length((reproj.prevUv - curUv)
             * float2(float(push.fullW), float(push.fullH)));
-        const float depthRel = abs(reproj.prevViewDepth - cur0.viewDepth)
-            / max(cur0.viewDepth, 1e-6);
+        const float depthRel = viewDepthRel(reproj.prevViewDepth, cur0.viewDepth);
         const bool pixelMoving = pixelMotionPx >= kRestirPixelMotionWindowPx
             || depthRel >= kRestirPixelDepthRelWindow;
         const uint pixelWindow = pixelMoving

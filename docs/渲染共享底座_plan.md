@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：计划，未实施（2026-12-23 从 `docs/ssgi_gtao_plan.md` 的 SSGI 前置中单拎）。
+> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移），下一步 W-A1/A2（原为「计划，未实施」，同日从 `docs/ssgi_gtao_plan.md` 的 SSGI 前置中单拎）。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -242,7 +242,7 @@ V22 冷/热载入与换场景缓存命中、键变化/损坏可观测；V9 天�
 
 ## 7. 施工顺序与 worker 任务卡（共用构建锁，串行落盘）
 
-1. **W-B1**：`TemporalReprojection` 纯数学 helper + 四消费者迁移（阶段 A 零漂移）；共享测试向量 + 现有锚零漂移证据。
+1. **W-B1**：`TemporalReprojection` 纯数学 helper + 四消费者迁移（阶段 A 零漂移）；共享测试向量 + 现有锚零漂移证据。**已完成（2026-12-23）**：`temporal_reprojection.slang` + TAA/ReSTIR GI/DI temporal & final/降噪尾/velocity 迁移；CPU 源树契约 + GPU 探针 870/870；基线/截图 sha256 逐位不变；16 条已知红不扩。
 2. **W-A1/A2**：`MaterialLobes` 契约/派生/资产显式声明；纯函数与资产解析单测；不接线或先只接一个消费者保锚。
 3. **W-A3**：消费者接线（light/transparent/pbr/rtgi_hit_lighting 等）+ V10–V14 分区判据；阶段 A 锚零漂移。
 4. **W-C1/C2**：`SceneRadianceField` 契约 + 探针烘焙升级（去未遮挡天空）+ 镜面 probes；室内外机位与预算读数。

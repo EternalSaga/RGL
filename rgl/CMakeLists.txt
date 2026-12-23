@@ -180,7 +180,7 @@ rgl_shader(point_shadow.frag POINT_SHADOW_FRAG_SPV scene lights material_class s
 # 仍选上面那条原版 SPV ⟹ 旧档 token 流与编译产物逐位不变）。接口差 = 变体读 binding 73 的
 # PointShadowPolicyBlock（scene data 尾区），泛型特化表达不了全局 binding 的**使用**，故留 -D。
 rgl_shader_defined(point_shadow.frag POINT_SHADOW_POLICY_FRAG_SPV POINT_SHADOW_POLICY scene lights material_class scene_tables transmission point_shadow_policy point_shadow_rt point_shadow_evssm)
-rgl_shader(velocity.frag VELOCITY_FRAG_SPV scene material_class)   # 批 14.4：逐像素速度场（全屏 pass，消费 scene data 既有槽位）
+rgl_shader(velocity.frag VELOCITY_FRAG_SPV scene material_class temporal_reprojection)   # 批 14.4：逐像素速度场（全屏 pass，消费 scene data 既有槽位）
 # D 批（债-35 ②）：蒙皮对象速度 prepass（独立入口，不动 skinning.slang）。mesh 用上一帧调色板/
 # 对象矩阵算 prevClip（binding 60/61 来自独立历史 buffer）；frag 按 velocity.frag 同式算基空间速度
 # 并把 .w 置 1 作蒙皮覆盖标记。DEP 与 model.mesh 同集（多读两张历史表，不新开契约类型）。
@@ -198,7 +198,7 @@ rgl_shader(ao_apply.frag AO_APPLY_FRAG_SPV scene material_class)
 # scene_tables（readObjectMaterialExt，binding 54）。
 rgl_shader(ssr_trace.frag SSR_TRACE_FRAG_SPV scene ssr_trace material_class pbr scene_tables lights)
 rgl_shader(ssr_apply.frag SSR_APPLY_FRAG_SPV scene material_class)
-rgl_shader(taa.frag TAA_FRAG_SPV scene material_class)
+rgl_shader(taa.frag TAA_FRAG_SPV scene material_class temporal_reprojection)
 # Phase 7b（批次 5）：GPU culling compute。契约 = cull_tables.slang（三张表的元素类型，
 # 经 cull_tables_schema.lua 反射成 C++ 侧同一份布局；本文件自此零字节字面量）。🔴 契约**必须列
 # DEP**：漏登 = 改契约不触发本 SPV 重编译（stale SPV 静默残留，check_shader_deps R1 点名）。
@@ -274,7 +274,7 @@ rgl_shader(restir_resolve.comp RTGI_RESTIR_RESOLVE_SPV restir_gi scene rtgi_unit
 # 重加权 → 可见性 → Combine → basic bias correction）。DEP 比 init 少 rtgi_probe_grid/rtgi_hit
 # （它不查天空表、不重建命中法向——历史样本的法向直接吃 reservoir 里存的那一份），
 # 但同样要 rtgi_hemi（确定性随机数）与 scene（重投影要吃 prevViewProj）。
-rgl_shader(restir_temporal.comp RTGI_RESTIR_TEMPORAL_SPV rtgi_hemi restir_gi rtgi_units scene rtgi_signal_grid material_class)
+rgl_shader(restir_temporal.comp RTGI_RESTIR_TEMPORAL_SPV rtgi_hemi restir_gi rtgi_units scene rtgi_signal_grid material_class temporal_reprojection)
 # restir_spatial：同帧空间重采样（低差异圆盘邻居 → 表面匹配 → Jacobian → 材质相似
 # → Combine → basic bias correction）。DEP 与 temporal 同三份：rtgi_hemi（确定性随机数）、
 # restir_gi（含本段新提共享的 restirGiSampleRay）、scene（重建当前/邻居 primary 的 worldFromDepth）。
@@ -331,7 +331,7 @@ rgl_shader_specialize(rtgi_upsample.comp RTGI_UPSAMPLE_OFF_SPV UpsampleBaseline 
 # 改 `rtgi_hemi` 不重编译 initial，SPV 里会留着旧哈希常量（2026-11-13 换编码时由
 # `check_shader_deps.py` 的 R1 抓出，补登）。
 rgl_shader(rtgi_di_initial.comp RTGI_DI_INITIAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units rtgi_hemi material_class)
-rgl_shader(rtgi_di_temporal.comp RTGI_DI_TEMPORAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units rtgi_hemi material_class)
+rgl_shader(rtgi_di_temporal.comp RTGI_DI_TEMPORAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units rtgi_hemi material_class temporal_reprojection)
 # spatial 的 DEP：`restir_gi_offsets`（偏移表元素契约）、`restir_gi`（表面/材质判据的唯一实现）、
 # `rtgi_di_reservoir`（combine/finalize 的唯一实现）、`rtgi_di_light`（灯采样）、`rtgi_hemi`
 # （确定性哈希）。漏登 = 改判据不触发本 SPV 重编译（shader-dep-check 会拒）。
@@ -344,11 +344,11 @@ rgl_shader(rtgi_di_temporal.comp RTGI_DI_TEMPORAL_SPV scene lights rtgi_di_light
 # DEP 两臂逐条相同（R1：漏登 = 改契约不触发重编译）。
 rgl_shader_specialize(rtgi_di_spatial.comp RTGI_DI_SPATIAL_SPV DiNeighborGuardBasic rtgi_di_spatial.comp scene lights rtgi_di_light rtgi_di_reservoir restir_gi restir_gi_offsets rtgi_units rtgi_hemi material_class)
 rgl_shader_specialize(rtgi_di_spatial.comp RTGI_DI_SPATIAL_RAYTRACED_SPV DiNeighborGuardRaytraced rtgi_di_spatial.comp_RGL_DI_RAYTRACED scene lights rtgi_di_light rtgi_di_reservoir restir_gi restir_gi_offsets rtgi_units rtgi_hemi material_class)
-rgl_shader(rtgi_di_final.comp RTGI_DI_FINAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units material_class point_shadow_policy point_shadow_rt point_shadow_evssm)
+rgl_shader(rtgi_di_final.comp RTGI_DI_FINAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units material_class point_shadow_policy point_shadow_rt point_shadow_evssm temporal_reprojection)
 # I2 Phase 2：DI final 的点光策略变体（rt_ssp/evssm/hybrid 三档选它；旧 "off"/"rt" 仍选上面
 # 原版）。与 point_shadow 同一组共享模块（point_shadow_policy / point_shadow_rt）。
-rgl_shader_defined(rtgi_di_final.comp RTGI_DI_FINAL_POLICY_SPV POINT_SHADOW_POLICY scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units material_class point_shadow_policy point_shadow_rt point_shadow_evssm)
-rgl_shader(rtgi_denoise_pack.comp RTGI_DENOISE_PACK_SPV scene rtgi_denoise_shape rtgi_signal_grid material_class)
+rgl_shader_defined(rtgi_di_final.comp RTGI_DI_FINAL_POLICY_SPV POINT_SHADOW_POLICY scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units material_class point_shadow_policy point_shadow_rt point_shadow_evssm temporal_reprojection)
+rgl_shader(rtgi_denoise_pack.comp RTGI_DENOISE_PACK_SPV scene rtgi_denoise_shape rtgi_signal_grid material_class temporal_reprojection)
 # 水面 v0（2026-12-09 拍板）：屏幕空间 compute 水，只 import scene（worldFromDepth / 参数区）。
 # DEP = scene：改 scene.slang 的契约/头区必须触发本 SPV 重编译（R1 闭包对账）。
 rgl_shader(water.comp WATER_SPV scene ssr_trace water_params pbr lights material_class)
@@ -380,7 +380,7 @@ rgl_shader(vfx_draw.frag VFX_DRAW_FRAG_SPV vfx_particles procedural_noise)
 # 已换算成 UV 的位移，所以 SPV 里连 sceneHeader(22) 都没有，节点体的 mapping 表因此少一条。
 # shape 是零绑定纯函数层 ⟹ 加这条 DEP **不**给 temporal 添描述符（绑定面那 11 条不变，
 # `test_compute_bindings` 盯着）。
-rgl_shader(rtgi_denoise_temporal.comp RTGI_DENOISE_TEMPORAL_SPV rtgi_denoise_shape rtgi_signal_grid)
+rgl_shader(rtgi_denoise_temporal.comp RTGI_DENOISE_TEMPORAL_SPV rtgi_denoise_shape rtgi_signal_grid temporal_reprojection)
 # P2a 第 2 步：unpack 的重建式要**块左上**材质 ⟹ 需要 `rtgiSignalFullPix`（倍数唯一主人 =
 # rtgi_signal_grid.slang（同一个 import）；漏登 DEP 的后果是改那个文件不触发
 # 本 SPV 重编译 = 反射/SPV 与源码不同代，判据 = check_shader_deps.py 的 DEP 闭包对账）。

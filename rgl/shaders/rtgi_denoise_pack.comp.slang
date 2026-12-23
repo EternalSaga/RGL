@@ -160,6 +160,7 @@ import rtgi_denoise_shape; // denoisePackRadianceHitDist / denoiseMotionVectorUV
                        // + denoiseNormHitDist（P1 真 hitDist 的归一化**单一来源**，与外部尾同一个函数）
                        // + P3：denoiseMotionVectorZ / denoiseHistoryConfidence / denoiseHalfSampleUv / denoiseHalfTexelAt
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
+import temporal_reprojection;  // 重投影纯数学（prevClip.w / prevUv 屏幕运动，零 binding）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 6 个 4B 槽、零 padding、24B（P1.5 加米刻度 → 5 格；P2a 加 `splitTail` → 6 格；
@@ -269,8 +270,12 @@ void main(uint3 tid : SV_DispatchThreadID)
     //   复合）投到上一帧渲染空间，再喂 `readTaaPrevViewProj()`（**抖动后** proj·view，列组合
     //   惯例）——这才与 `velocity.frag` / `taa.frag` 那一族消费点同口径。漏掉 motion 时跳点帧
     //   的 P3 天生错一个 ΔO，可见亮边就出在这里。天空格不反投影 ⟹ P 是原点，valid 早退已挡。
+    const ObjectMatrix prevViewProj = readTaaPrevViewProj();
+    const ObjectMatrix motion = readTaaMotion();
     const float prevViewZExpected = valid
-        ? mulM(readTaaPrevViewProj(), mulM(readTaaMotion(), float4(P, 1.0))).w
+        ? prevViewDepth(prevClipFromWorld(
+              reprojectionMatrix(prevViewProj.c0, prevViewProj.c1, prevViewProj.c2, prevViewProj.c3),
+              reprojectionMatrix(motion.c0, motion.c1, motion.c2, motion.c3), P))
         : 0.0;
 
     // 法向走 `scene.slang::octDecode` **单一来源**（light / ssr_trace / rtgi_trace / à-trous 同一份）。
@@ -317,7 +322,8 @@ void main(uint3 tid : SV_DispatchThreadID)
     if (push.splitTail != 0u)
     {
         const float2 halfSize = float2(float(push.halfW), float(push.halfH));
-        const int2 prevPx = denoiseHalfTexelAt(denoiseHalfSampleUv(px, halfSize) + mvUV, halfSize);
+        const int2 prevPx = denoiseHalfTexelAt(
+            prevUvFromMotion(denoiseHalfSampleUv(px, halfSize), mvUV), halfSize);
         // 越界 / 速度无效 / 天空格 → conf = 0（`denoiseHistoryConfidence` 内部还各自挡 prevZ≤0、
         // 预测≤0、非有限三态，这里只挡"根本不该去 Load"的那两种：越界读会拿到 (0,0,0,1)）。
         const bool prevInside = all(prevPx >= int2(0, 0))

@@ -335,6 +335,7 @@
 // 里没有纹理/缓冲区声明），所以绑定面那张表不因它变长（`test_compute_bindings` 盯的是 0..13
 // 那 14 条自己声明的）。
 import rtgi_denoise_shape;
+import temporal_reprojection;  // 重投影纯数学（屏幕运动 / mvZ 视深，零 binding）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = **8** 个 4B 槽、零 padding、**32B**（债-204 删掉原第 9 格 `specPath`）；尺寸契约单一
@@ -517,7 +518,7 @@ DenoiseTemporalMixed denoiseTemporalBilinear(int2 px, float3 cur, float4 m2Cur, 
         bool depthOk = false;
         if (push.splitTail != 0u)
         {
-            const float prevViewZExpected = viewZCur + mvZ;
+            const float prevViewZExpected = prevViewDepthFromMotionZ(viewZCur, mvZ);
             depthOk = prevZ > 0.0 && prevViewZExpected > 0.0
                 && abs(prevZ - prevViewZExpected)
                     <= kDenoiseDepthRelTol * max(abs(prevViewZExpected), kDenoiseDepthEps);
@@ -535,7 +536,7 @@ DenoiseTemporalMixed denoiseTemporalBilinear(int2 px, float3 cur, float4 m2Cur, 
         // 被混进刚露出的地面（狐狸脚下贴地亮环）。`nCur` 仍是本帧 Guides1 在 px 的法向 —— 本帧
         // 接收面 vs 历史样本的那一面，两边帧归属正确。
         const float3 nPrevTap = g_historyNormals.Load(int3(tap, 0)).xyz;
-        if (!depthOk || !(dot(nCur, nPrevTap) >= kDenoiseNormalThreshold))
+        if (!depthOk || !(normalDot(nCur, nPrevTap) >= kDenoiseNormalThreshold))
             continue;
 
         const float w = tapW[k];
@@ -694,7 +695,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         //   `(px + 0.5)/halfSize` 是块中心假设 ⟹ 原点比数据所在的位置偏 0.25 半纹素（= 0.5 个
         //   全像素），`prevPx` 的换格阈值跟着偏（负向从 0.5 全像素推到 1.0）。静态 mv=0 时两条
         //   都回到 `px` ⟹ 静态读数不动，只有动的时候才有反应。落点量化同理走 `denoiseHalfTexelAt`。
-        const float2 prevUv = denoiseHalfSampleUv(px, halfSize) + mv;
+        const float2 prevUv = prevUvFromMotion(denoiseHalfSampleUv(px, halfSize), mv);
         const int2 prevPx = denoiseHalfTexelAt(prevUv, halfSize);
 
         // 越界**必须**显式守卫，不是防御性写法：按 SPIR-V 附录（Image OOB access），Fetch 越界返回
@@ -746,7 +747,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             bool depthOk = false;
             if (push.splitTail != 0u)
             {
-                const float prevViewZExpected = viewZCur + mvSample.z;
+                const float prevViewZExpected = prevViewDepthFromMotionZ(viewZCur, mvSample.z);
                 depthOk = prevZ > 0.0 && prevViewZExpected > 0.0
                     && abs(prevZ - prevViewZExpected)
                         <= kDenoiseDepthRelTol * max(abs(prevViewZExpected), kDenoiseDepthEps);
@@ -764,7 +765,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             // guides1，等于拿「本帧另一个世界点」当历史面的法向，推拉时挡不住去遮挡。
             const float3 nCur = g_guides1.Load(int3(px, 0)).xyz;
             const float3 nPrev = g_historyNormals.Load(int3(prevPx, 0)).xyz;
-            const bool normalOk = dot(nCur, nPrev) >= kDenoiseNormalThreshold;
+            const bool normalOk = normalDot(nCur, nPrev) >= kDenoiseNormalThreshold;
 
             // 🔴 这一个 if 块**同时**混两条矩、同时更新两条历史的帧数。别把它拆成两个（哪怕只是
             //   把 m2 那条挪出去配一个自己的判据）：拆了之后「m1 混了几帧」与「m2 混了几帧」变成

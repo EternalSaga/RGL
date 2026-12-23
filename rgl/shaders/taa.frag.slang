@@ -74,6 +74,7 @@
 //   所以给它加盒下限是**只付风险不拿收益**（盒变宽 = 鬼影保护变松）。诊断开关已随定案删除。
 
 import scene;  // 头区 readSkyInvViewProj（binding 22）+ TAA 区读取面（binding 30）
+import temporal_reprojection;  // 重投影纯数学（prevClip / prevUv / prevUvBase，零 binding）
 
 [[vk::binding(4, 0)]] Texture2D<float4> colorTex;    // 本帧成片（RGBA16F 线性 HDR）
 [[vk::binding(5, 0)]] Texture2D<float4> historyTex;  // taa_hist = 上一帧 taa_out 帧末 blit
@@ -512,15 +513,21 @@ float4 main(TaaInput input) : SV_Target
     //   "just build 0 警告" 在增量下只覆盖本轮真正重编的文件，别把它当全量结论）。
     const float depth = depthTex.Load(int3(int2(input.position.xy), 0)).r;
     float3 world = worldFromDepth(baseUv, depth);
+    const ObjectMatrix prevViewProj = readTaaPrevViewProj();
+    const ObjectMatrix motion = readTaaMotion();
+    const ReprojectionMatrix prevViewProjM = reprojectionMatrix(
+        prevViewProj.c0, prevViewProj.c1, prevViewProj.c2, prevViewProj.c3);
+    const ReprojectionMatrix motionM = reprojectionMatrix(
+        motion.c0, motion.c1, motion.c2, motion.c3);
     float4 worldPrev = float4(world, 1.0);
     if (depth < 1.0)  // 天空不随场景自旋（motion 是场景旋转补偿）
-        worldPrev = mulM(readTaaMotion(), worldPrev);
-    const float4 prevClip = mulM(readTaaPrevViewProj(), worldPrev);
+        worldPrev = mulReprojection(motionM, worldPrev);
+    const float4 prevClip = mulReprojection(prevViewProjM, worldPrev);
     if (prevClip.w <= 0.0)  // 上一帧相机背后：无历史可言
         return float4(cur, diag > 0.5 ? 0.75 : 1.0);  // 诊断码 0.75 = 重投影拒收
-    // ndc → uv 与 worldFromDepth 的 y 翻转互逆（批 14.4 起改用 scene.slang 的共享
-    // `uvFromClip`：它收 clip，**不引入第二次矩阵乘**，算术逐位不变——红线已实测）
-    const float2 prevUv = uvFromClip(prevClip);
+    // ndc → uv 与 worldFromDepth 的 y 翻转互逆（共享 `TemporalReprojection` 的
+    // `reprojectionUv`：收 clip，**不引入第二次矩阵乘**，算术逐位不变）
+    const float2 prevUv = reprojectionUv(prevClip);
     // ── 基空间对齐（批 13.5）──
     // prevViewProj 是**抖动后**矩阵 ⟹ 上面的 prevUv 落在上一帧的**抖动**网格上
     // （= β_{t−1}(w) + c_{t−1}，β = 基网格位置），而历史图自批 13.5 起住**基空间**（按 β
@@ -528,7 +535,7 @@ float4 main(TaaInput input) : SV_Target
     //（改前：每帧按 δ_t 亚像素重采样历史 = 「固定频率 + 固定位置」shimmer 的成因）。
     // ⚠ 与 prevViewProj 的「抖动后」口径**成对**：把它改成未抖矩阵就必须删掉本行
     //   （否则 = 多减一次 c_{t−1}，同样错）。见 scene.slang / scene_data.cppm 同段警告。
-    const float2 prevUvBase = prevUv - readTaaPrevContentShift().xy * texel;
+    const float2 prevUvBase = baseSpaceUv(prevUv, readTaaPrevContentShift().xy, texel);
     // 出画判据带**半个纹容差**：uv 的合法域是纹素中心 [0.5·texel, 1 − 0.5·texel]，
     // 而判据原来写的是 [0,1] —— 最外一圈的纹素中心本来就"出界"半个纹，于是**整列 x=1279
     // 或整行 y=0** 被误拒（mode 8 诊断图实测，交付配置 + 用户机位 js=1：旧判据逐帧拒

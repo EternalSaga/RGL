@@ -137,6 +137,7 @@ import rtgi_di_reservoir; // DiReservoir / unpack / pack / combine / finalize
 import rtgi_hemi;         // hashU / u01（确定性随机数）
 import restir_gi;         // RestirGiMaterial / restirGiMakeMaterial / restirGiLuminance
                       //   / restirGiSameReceiverSurface（表面匹配的唯一实现）
+import temporal_reprojection;  // 重投影纯数学（prevClip / prevUv，零 binding）
 
 struct RtgiDiTemporalPush
 {
@@ -336,11 +337,13 @@ DiReservoir temporalResample(int2 p)
     // 🔴 P 是本帧渲染空间的点，先乘 `readTaaMotion()`（ΔO 跳变 + 场景自旋的复合）投到上一帧
     //   渲染空间，再投 prevViewProj，口径才同 `taa.frag` / `velocity.frag` 那一族消费点；天空
     //   在 temporalResample 入口的 `d >= kFarDepth` 早退已挡掉，这里不必再判。
-    const float4 prevClip = mulM(readTaaPrevViewProj(), mulM(readTaaMotion(), float4(P, 1.0)));
-    const float2 prevNdc = prevClip.xy / prevClip.w;
-    const float2 prevUv = float2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
-    const bool inBounds = prevClip.w > 0.0 && prevUv.x >= 0.0 && prevUv.x <= 1.0
-        && prevUv.y >= 0.0 && prevUv.y <= 1.0;
+    const ObjectMatrix prevViewProj = readTaaPrevViewProj();
+    const ObjectMatrix motion = readTaaMotion();
+    const float4 prevClip = prevClipFromWorld(
+        reprojectionMatrix(prevViewProj.c0, prevViewProj.c1, prevViewProj.c2, prevViewProj.c3),
+        reprojectionMatrix(motion.c0, motion.c1, motion.c2, motion.c3), P);
+    const float2 prevUv = reprojectionUv(prevClip);
+    const bool inBounds = depthRefUsable(prevClip) && prevUvInFrame(prevUv);
     if (!inBounds)
     {
         return cur;
@@ -361,7 +364,7 @@ DiReservoir temporalResample(int2 p)
     const DiHistSurface histSurface = histSurfaceAt(histPos);
     if (!histSurface.valid)
         return cur;
-    if (!restirGiSameReceiverSurface(N, histSurface.nrm, prevClip.w, histSurface.viewDepth,
+    if (!restirGiSameReceiverSurface(N, histSurface.nrm, prevViewDepth(prevClip), histSurface.viewDepth,
            kNormalThreshold, kDepthThreshold))
         return cur;
 

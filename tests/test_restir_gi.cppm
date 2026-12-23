@@ -5338,8 +5338,7 @@ TEST_CASE("P3 真 mvZ 与历史置信度源树契约：预测独立于历史 / �
 	CHECK_MESSAGE(countAll(pack, "readTaaPrevViewProj") == 1,
 		"pack 里 prevViewProj 的取用不是恰一处（0 处 = mvZ 又回到假值或历史差；2 处 = 两份预测）："
 		<< countAll(pack, "readTaaPrevViewProj"));
-	CHECK_MESSAGE(pack.find("mulM(readTaaPrevViewProj(), mulM(readTaaMotion(), float4(P, 1.0))).w")
-			!= std::string::npos,
+	CHECK_MESSAGE(pack.find("prevViewDepth(prevClipFromWorld(") != std::string::npos,
 		"prevViewZExpected 不再是「对本帧重建点 P 先乘 readTaaMotion()（ΔO 跳变 + 场景自旋复合）"
 		"投到上一帧渲染空间，再乘 prevViewProj 取 .w」（漏 motion = 跳点帧天生错一个 ΔO，"
 		"可见亮边的直接来源；口径错 = 拿 clip.z 冒充线性视深）");
@@ -5363,10 +5362,12 @@ TEST_CASE("P3 真 mvZ 与历史置信度源树契约：预测独立于历史 / �
 		"pack 与 temporal 两侧对 mvZ 的符号约定可以分家，而 temporal 那边是加法）");
 	// 门关档直接读 `mvSample.z`；交付臂读**形参** `mvZ`（main 把同一个数传进去）。两条加法各一次
 	// ⟹ mvZ 的语义解释处仍只有"那条加法"，只是两条路径各写一次。
-	CHECK_MESSAGE(countAll(temporal, "viewZCur + mvSample.z") == 1,
-		"门关档的 mvZ 加法消费点不是恰一处：" << countAll(temporal, "viewZCur + mvSample.z"));
-	CHECK_MESSAGE(countAll(bilPath, "viewZCur + mvZ") == 1,
-		"交付臂的 mvZ 加法消费点不是恰一处：" << countAll(bilPath, "viewZCur + mvZ"));
+	CHECK_MESSAGE(countAll(temporal, "prevViewDepthFromMotionZ(viewZCur, mvSample.z)") == 1,
+		"门关档的 mvZ 加法消费点不是恰一处："
+			<< countAll(temporal, "prevViewDepthFromMotionZ(viewZCur, mvSample.z)"));
+	CHECK_MESSAGE(countAll(bilPath, "prevViewDepthFromMotionZ(viewZCur, mvZ)") == 1,
+		"交付臂的 mvZ 加法消费点不是恰一处："
+			<< countAll(bilPath, "prevViewDepthFromMotionZ(viewZCur, mvZ)"));
 	CHECK_MESSAGE(countAll(temporal, "mvSample.z") == 2,
 		"motion 的 `.z` 在 temporal 里的读者不再是恰两处（门关那次加法 + main 把同一个数传给"
 		"交付臂那一次；第三处 = 第二个 mvZ 解释）：" << countAll(temporal, "mvSample.z"));
@@ -6836,7 +6837,7 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(tmp.find("surf1.w") == std::string::npos);
 	CHECK(tmp.find("g_histSurf1.Load(int3(p, 0)).w") == std::string::npos);
 	// 表面匹配走标准判据（唯一实现 = restir_gi.slang），期望视深 = prevClip.w。
-	CHECK(tmp.find("restirGiSameReceiverSurface(N, histSurface.nrm, prevClip.w, histSurface.viewDepth")
+	CHECK(tmp.find("restirGiSameReceiverSurface(N, histSurface.nrm, prevViewDepth(prevClip), histSurface.viewDepth")
 		!= std::string::npos);
 	CHECK(tmp.find("kNormalThreshold = 0.5") != std::string::npos);
 	CHECK(tmp.find("kDepthThreshold = 0.1") != std::string::npos);
