@@ -166,7 +166,8 @@ export [[nodiscard]] std::string rgActiveGraphHash(const RgGraphDesc& desc);
 
 /**
  * 附件表的确定性摘要（口径同 rgActiveGraphHash）。按附件 slot 序，喂 name / kind / format /
- * extent 两项 / extentScale / history / storageImage / reserved。reserved 占位变化 = 表变。
+ * extent 两项 / extentScale / history / storageImage / reserved / resident / mipLevels / usage /
+ * descriptorCount / 每项描述符的 mipLevel+mipCount+type+layout。reserved 占位变化 = 表变。
  */
 export [[nodiscard]] std::string rgAttachmentTableHash(const RgGraphDesc& desc);
 

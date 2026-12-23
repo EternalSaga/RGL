@@ -773,6 +773,7 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_formats.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_usage.cppm"  # B2-3：usage 推导表 + 四个 kind 谓词（解 impl 的 500 代码行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_compute.cppm"  # compute pass 档第一刀：compute 预检 + storage 三方匹配（:compute 接口分区；拆的判据 = 职责边界「compute 申报合法性」vs「布局链推导主循环」，触发点 = 加 storageImage 两档后 :impl 实测 462/500 贴线再 +55 破线；先例 = :usage/:decorate/:rtslot 三次同款）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_attachment_spec.cppm"  # 多 mip/多描述符能力单元（W-D1）：图属 RT 规格声明合法性（:attachment_spec 接口分区；拆的判据 = 职责边界「一张 RT 的规格自不自洽」vs「布局链推导主循环」，输入只有 RgAttachmentDesc、不碰游标；触发点 = :impl 实测 483/500 代码行，本刀再加一条校验链）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_precheck.cppm"  # S2c 边界布局开工前置：drawMesh/drawLight/blit 三档的 pass 申报合法性预检抽成 :precheck 接口分区。缝 = 职责边界：本分区只读 RgPassDesc、只产 Error，不碰游标/不产 barrier/不产 beginRendering 条目（那四件事 = :impl 的布局链推导主循环，失效形态不同轴：漏判 = 坏图放行到执行器 vs 主循环错 = 全图布局错）；与 :compute 同型（那枚是 compute 档预检）。触发点 = 本刀要往 :impl 加「外部消费者锚点解析 + 布局注入」约 +85 代码行，而 :impl 实测 478/500 贴线（tools/checks/main.py --only style 现算）。纯搬移：四个函数体与注释逐字搬，非注释行多重集差 = 唯一新增的 export 前缀
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_external.cppm"  # S2c 债-213 图外消费者边界声明的**解析层** :external。缝 = 数据流方向：输入是图外的 RgExternalConsumer 声明 + 已编译附件表/名字表，输出是「读哪个 slot、要不要补图像布局转换」的注入请求；只读游标、不写图、不发 barrier（落盘与游标推进仍归 :impl 的布局链主循环）。失效形态也不同轴：声明解析错 = 编译期拒绝 vs 主循环错 = 运行期布局错。触发点 = 整段算法先住 :impl 实测 516/500 代码行（现算），按职责拆出解析层，不压行数不找空位
 
@@ -884,6 +885,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/point_evssm_shadow.cppm"  # I2 Phase 3b：点光 EVSSM 的数据层（深度图集 → 透视线性距离矩 mip 链）。住 rlframe 而不是 rlgfx（与 EvssmShadow 不同）的判据 = 依赖方向：它要 ShaderRegistry / StateKit / FrameDrawList 才能录制 face draw 与矩 dispatch，而 rlgfx 不许 import rlframe；失效形态 = 矩图错（半影偏亮/偏暗、面接缝），与方向光 EVSSM 的资源层不同轴
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/point_evssm_shadow_impl.cppm"  # 同上：规格申报 / 一次性布局转移 / 每帧命令流
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/vkrenderer_offgraph.cppm"  # 批 14.3：图外 compute 编舞（IZB/FSR；EVSSM 矩链已纳图）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/graph_rt_spec.cppm"  # W-D1：图属 RT 附件 → RT 缓存规格的唯一转换点（默认档 = 老四参规格；多 mip/usage/描述符；采样预发槽；显式描述符链要求预建条目的判据）。住 rlframe 的判据 = 两个消费方（执行器 ensureOffscreenAttachments 与启动期 EVSSM ensure）都在 rlframe，纯函数零设备
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/vkrenderer_point_evssm.cppm"  # vk_renderer 的点光阴影分区 :point_evssm（I2 Phase 3b 自 :offgraph 拆出）。缝 = 职责边界：:offgraph 是 IZB/方向光 EVSSM/FSR 的图外编舞，本分区是点光那一类（矩链懒构造 + point_shadow 前录制 + 可见度 SSBO 同步），共享同一条档位门与同一套 PointEvssmShadow 资源；失效形态「点光影子错」与其余三类不同轴。拆的直接触发 = :offgraph 519/500 代码行
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/vkrenderer_offgraph_declare.cppm"  # 同上模块的**接口分区** :offgraph_declare（TLAS 逐帧 refit 那一刀拆出）。拆的判据 = 职责边界而不是文件余量：:offgraph = 各**图外客户**的录制编舞（失效 = 画面错），本分区 = 申报面 + 门位规则 + 帧末两条对账这套**护栏机制**在 Renderer 侧的胶水（失效 = 判据静默不响而画面全对）——两类东西对账方式与修复位置都不同，"加一个图外客户"要同时改两件事时最容易漏掉后者。机制侧本仓早已是独立模块（offgraph_contract / offgraph_sync），本分区是同一条缝在 Renderer 内的延伸；先例 = rt_assembly:core（接口分区供兄弟分区 import 自由函数，匿名 namespace 改挂 module 链接那一步同理）。触发点 = :offgraph 493/500 贴线 + 本刀要往两处表各加一项
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_exec.cppm"

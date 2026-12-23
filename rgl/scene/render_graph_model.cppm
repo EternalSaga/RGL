@@ -265,9 +265,31 @@ export struct RgClearValue {
 };
 
 /**
+ * 图属 RT 的一个**描述符规格**（多描述符能力单元；EVSSM 矩图类图内化的图侧表达）。
+ *
+ * 一个附件可以有多个描述符（例：矩图 = 每 mip 一个 STORAGE_IMAGE + 一个全 mip
+ * SAMPLED_IMAGE），它们共用同一张图、各自持自己的 view 子资源范围 / 描述符类型 /
+ * image layout。**heap 槽号刻意不在这里**：那是运行期分配事实（外部台账预发，或 RT 缓存
+ * 首建时领号），图只声明「要哪些描述符、各自看哪段子资源」。
+ *
+ * aspect / arrayLayer 也不在这里：aspect 由附件 kind 推导（`aspectOf`），图属 RT 恒单层。
+ */
+export struct RgAttachmentDescriptorDesc {
+	uint32_t mipLevel = 0;  // 起始 mip（view 子资源范围的 baseMipLevel）
+	uint32_t mipCount = 1;  // mip 段长度（≥1；mipLevel + mipCount 不得超过附件的 mipLevels）
+	vk::DescriptorType type = vk::DescriptorType::eSampledImage;  // 只准 sampled / storage（校验）
+	vk::ImageLayout layout = vk::ImageLayout::eShaderReadOnlyOptimal;  // 描述符声明的 image layout
+};
+
+/**
  * 附件声明（RgGraphDesc.attachments 元素）：name 全局唯一（编译产物中的 slot 下标）；
  * kind 决定资源来源；format 仅 offscreen/depthOffscreen 可取词表具名格式（各查各表），
  * 其余档（swapchain/depth/buffer/accelerationStructure/externalImage）必须 "inherit"（编译校验）。
+ *
+ * `mipLevels` / `usage` / `descriptors` 三格是**图属 RT 规格**（仅 offscreen/depthOffscreen
+ * 合法）：默认值 = 既有行为逐位不变（单 mip、按 aspect 的 RT 缓存默认 usage、一个全 mip
+ * 采样描述符）。校验与运行期转换的落点见 `validateAttachmentRtSpec`（:impl）与
+ * `rtSpecFor`（graph_rt_spec）。
  */
 export struct RgAttachmentDesc {
 	std::string name;
@@ -314,6 +336,19 @@ export struct RgAttachmentDesc {
 	// 跨帧语义（那只对 offscreen 合法、且帧首 barrier 要提档）——两者都表达不出「写者在图外」。
 	// barrier 仍由归属模块经 `OffGraphSync` 发（plan-only 红线，同 kind 的既有契约）。
 	bool resident = false;
+	// ── 图属 RT 规格（仅 offscreen / depthOffscreen 合法；默认值 = 既有行为逐位不变）──
+	// **多 mip**：图的 mip 数（默认 1）。描述符各自按 `RgAttachmentDescriptorDesc` 的
+	// mipLevel/mipCount 指子资源；整图 view / 布局链仍按附件 aspect 走。
+	uint32_t mipLevels = 1;
+	// **自定义 image usage**：空 = RT 缓存按 aspect 的默认档（颜色 = COLOR_ATTACHMENT |
+	// TRANSFER_SRC | TRANSFER_DST | SAMPLED；深度 = DEPTH_STENCIL_ATTACHMENT | SAMPLED）。
+	// 非空 = 完整申报，RT 缓存逐字使用（只有 `storageImage` 归一化会再或上 STORAGE）：
+	// 校验只查「描述符 / depthOffscreen 必需的位在不在」（validateAttachmentRtSpec），
+	// 转换器不再悄悄补位——声明面是唯一来源。
+	vk::ImageUsageFlags usage{};
+	// **描述符清单**：空 = 一个全 mip 的 SAMPLED_IMAGE（老行为）；非空 = 逐项声明
+	//（RT 缓存照此建 view / 写描述符；heap 槽由运行期分配，不在图里）。至多一个 sampled 项。
+	std::vector<RgAttachmentDescriptorDesc> descriptors;
 };
 
 /**
@@ -908,7 +943,9 @@ export {
 
 /**
  * 附件声明的字段访问器：`name, kind, format, extent[0], extent[1], extentScale, history,
- * storageImage, reserved, resident`（= 附件表摘要 `computeAttachmentTableHash` 的现状顺序）。
+ * storageImage, reserved, resident, mipLevels, usage, descriptorCount, descriptors.*`
+ *（每项四个标量格 mipLevel/mipCount/type/layout，按 index 重复；= 附件表摘要
+ * `computeAttachmentTableHash` 的现状顺序）。
  *
  * ⚠ 两个消费口径**刻意不同**，都从这里取同一份清单：
  *  - 已删的桥（T2）`diffPlans` 的 `sameAttachment` **全等**比较（含 `reserved` / `resident`；下面两条是桥当年的口径）：翻转它 =
@@ -931,6 +968,26 @@ void visitAttachmentFields(const RgAttachmentDesc& a, const RgAttachmentDesc& b,
 	visit("storageImage", a.storageImage, b.storageImage);
 	visit("reserved", a.reserved, b.reserved);
 	visit("resident", a.resident, b.resident);
+	// 图属 RT 规格（尾追加 = 只增不改既有字段序）。枚举格转成数字标量：摘要侧
+	// appendCanonicalValue 只登记了数字/名字函数的类型，转数字是「这一格进摘要拼成什么串」的
+	// 显式回答（不引第二套名表）。
+	visit("mipLevels", a.mipLevels, b.mipLevels);
+	visit("usage", static_cast<uint32_t>(a.usage), static_cast<uint32_t>(b.usage));
+	visit("descriptorCount", a.descriptors.size(), b.descriptors.size());
+	// 数组由访问器逐项展开（协议：成对访问器只出标量）。两侧长度可不同：缺的一侧按默认值比，
+	// 长度差本身由上面 descriptorCount 一格点名。字段名按 index 重复，顺序即下标。
+	const size_t descriptorCount = std::max(a.descriptors.size(), b.descriptors.size());
+	for (size_t i = 0; i < descriptorCount; ++i) {
+		const RgAttachmentDescriptorDesc da
+			= i < a.descriptors.size() ? a.descriptors[i] : RgAttachmentDescriptorDesc{};
+		const RgAttachmentDescriptorDesc db
+			= i < b.descriptors.size() ? b.descriptors[i] : RgAttachmentDescriptorDesc{};
+		visit("descriptors.mipLevel", da.mipLevel, db.mipLevel);
+		visit("descriptors.mipCount", da.mipCount, db.mipCount);
+		visit("descriptors.type", static_cast<uint32_t>(da.type), static_cast<uint32_t>(db.type));
+		visit("descriptors.layout", static_cast<uint32_t>(da.layout),
+			static_cast<uint32_t>(db.layout));
+	}
 }
 
 /**
@@ -1040,6 +1097,12 @@ export struct RgCompiledAttachment {
 	// `validatePassRef` 的读前置豁免。它**不建立任何分配路径**：buffer/AS 的资源仍归各自
 	// owner（Resources / RtAssembly），执行器不按它 ensure RT、不绑描述符。
 	bool resident = false;
+	// ── 图属 RT 规格透传（见 RgAttachmentDesc 同名字段；仅 offscreen/depthOffscreen 非默认）──
+	// 消费方 = 执行器 RT 装配（`rtSpecFor` 转成 `RtAttachmentSpec`）。默认值 = 老四参路径
+	// 逐位不变（单 mip、默认 usage、一个全 mip sampled 描述符）。
+	uint32_t mipLevels = 1;
+	vk::ImageUsageFlags usage{};
+	std::vector<RgAttachmentDescriptorDesc> descriptors;
 };
 
 /**

@@ -212,6 +212,10 @@ set(RGL_TEST_SOURCES
     test_render_graph_feature_rtgi_plan.cppm  # RTGI plan-only 形状 golden（op 计数/图事实，三门代表组合 + 重放）+ adoptFeature/compileFeatures skip/A→B→A + planRtgiDi 形状 golden（T2 起桥已删）
     test_meshlet_cull_graph.cppm       # S4b-3b：图首 bodyOwned cull plan 合成图编译/幂等 + 两段图图像 slot 兼容核对 + 正交特性/关档映射（纯 CPU）
     test_attachment_kind.cppm   # RgAttachmentKind 分派点穷尽性：kindName 拼写 + 四 validator 消息逐字节
+    test_attachment_rt_spec.cppm # W-D1 多 mip/多描述符能力单元：图属 RT 规格字段透传 + 唯一转换器
+                                 # rtSpecFor（默认档 = 老四参规格逐字段 / usage 原样 / 预发号只给采样项）
+                                 # + needsPreCreatedRtEntry + validateAttachmentRtSpec 拒绝面逐条
+                                 # （M1–M6 变异红线写在文件头）
     test_attachment_buffer.cppm  # 批次 B2-3 本体：buffer 档按名注册拒绝面 + storage×kind 双向规则
                                  # + plan-only 做成类型（buffer 不进 barrier 计划/渲染条目）+ Lua 词表
                                  # + 组 8（B2-4③′）：注册字节 >0 拒绝面 + 同名替换正常路径

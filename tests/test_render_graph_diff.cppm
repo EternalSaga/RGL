@@ -378,10 +378,16 @@ TEST_CASE("图哈希字节锚：字段清单少一格 / 换顺序 / 改拼写都
 	// 2026-12-23 再录 graph[3] 一枚 activeGraphHash：「砍旧退化链」后 AO 只剩 RTAO 一条通道，
 	// 汇编图里那条 ao pass 的 name/state 恒被 `ao.rtao` plan 改成 rtao 并多一条 gbuffer_normal
 	// 输入边 ⟹ 含 AO 段的图摘要内容变了（graph[0..2] 与全部 attachmentTableHash 逐位不变）。
+	// 2026-12-24 W-D1 再录**四枚** attachmentTableHash（activeGraphHash 四枚逐位不变）：
+	// `visitAttachmentFields` 尾追加 `mipLevels` / `usage` / `descriptorCount` / 每项描述符的
+	// `mipLevel+mipCount+type+layout`（图属 RT 多 mip/多描述符能力单元）⟹ 每个附件都多进
+	// 默认值字段。旧→新：1241c08df58003fe→813dcb1c8b4d2546、10ed96a48241ecc3→6724293db144bbd3、
+	// bf3055b7771120cb→f51c3e71c90f99bb、19e77cb42c515394→18d5aaf651e15849。
+	// **模型扩展导致，不是画面变化**：默认字段全 0/1/空，运行时规格与老四参入口逐字段相同。
 	static constexpr std::array<std::string_view, 4> kActiveAnchors{
 		{"cbd2ed688eb195b8", "36751babcbd902dc", "481e7562296c6eae", "2ef319fbe9eba1b7"}};
 	static constexpr std::array<std::string_view, 4> kAttachmentAnchors{
-		{"1241c08df58003fe", "10ed96a48241ecc3", "bf3055b7771120cb", "19e77cb42c515394"}};
+		{"813dcb1c8b4d2546", "6724293db144bbd3", "f51c3e71c90f99bb", "18d5aaf651e15849"}};
 	const auto graphs = hashAnchorGraphs();
 	REQUIRE(graphs.size() == kActiveAnchors.size());  // 夹具漂了先在这里红，别拿错锚
 	for (size_t i = 0; i < graphs.size(); ++i) {

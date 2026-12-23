@@ -34,6 +34,7 @@ import vk_resources;
 import frame_session;    // B2-4③′ 债-124：kFramesInFlight（RT 退役 due 帧计算）
 import profiler;         // zone（IZB / FSR 帧首段与重建段观测）
 import render_graph;     // RgPassKind + graphHasPassState（IZB 帧首门 = 图里有 izb_create pass）
+import graph_rt_spec;    // 图属 RT 规格的唯一转换点（rtSpecFor / needsPreCreatedRtEntry）
 import pass_vocabulary;  // kMeshletCullState（终图里图首 cull pass 的判据名）/ kIzbCreateState
 import dynamic_render_graph;  // B2-4③′：graph 成员类型（meshlet 生产者/消费者声明改 desc）
 import vulkan_utils;     // layoutDrift（图外布局对账的判定 + 值可读化，批 14.4b 步 2）
@@ -450,17 +451,14 @@ std::expected<void, Error> Renderer::ensureOffscreenAttachments(vk::Extent2D ext
 		// 白名单形态下第五个 kind 静默落进 continue ⟹ 它的布局槽永不随资源重建归零，下帧首
 		// 条 barrier 拿陈旧 oldLayout —— 与批 12.6 T4 那条「每帧抹成 eUndefined」是同一个
 		// 变量的反方向漂移（那次是抹太狠，这次是漏抹），症状同样只在重建帧现形。
-		// 穷尽 switch 把「这一档占不占 RT 缓存、走哪个 aspect」变成编译期必答。
-		vk::ImageAspectFlags rtAspect = {};
+		// 穷尽 switch 把「这一档占不占 RT 缓存」变成编译期必答；占的档 aspect 由
+		// `aspectOf` 的推导（RgCompiledAttachment::aspect）统一给，不在执行器另算一份。
 		switch (att.kind) {
 			case RgAttachmentKind::swapchain:  // 后缓冲：录制期按 imageIndex 解析，不占 RT
 			case RgAttachmentKind::depth:      // 主深度图：Resources 持有
 				continue;
-			case RgAttachmentKind::offscreen:
-				rtAspect = vk::ImageAspectFlagBits::eColor;
-				break;
-			case RgAttachmentKind::depthOffscreen:
-				rtAspect = vk::ImageAspectFlagBits::eDepth;
+			case RgAttachmentKind::offscreen:  // 图属颜色 RT
+			case RgAttachmentKind::depthOffscreen:  // 图属深度 RT（阴影图）
 				break;
 			// buffer 档不占 RT 缓存（资源归模块申请），故与 swapchain/depth 同侧 continue。
 			// 上面那条"漏抹布局"的担心对它不成立：`attachmentLayouts[s]` 只在 planBarrier
@@ -487,24 +485,20 @@ std::expected<void, Error> Renderer::ensureOffscreenAttachments(vk::Extent2D ext
 		const vk::Extent2D rtExtent = resolvedRtExtent(att.extent, att.extentScale, extent);
 		// B2-4③′ 债-124：extent 漂移 → 退役（判据与本体见 requestRetireOnDrift）。
 		requestRetireOnDrift(*rtCache, att.name, rtExtent, frame);
-		// compute pass 档第二刀：storageImage 输出必须走**规格入口**（老四参入口只给
-		// SAMPLED_IMAGE、image usage 不含 STORAGE ⟹ storage view 非法）。规格必须与启动期
-		// 模块烘 shader object 时的那份**逐项一致**（采样项在前、storage 项由 ensure 的
-		// storageImage 归一化追加），否则 checkSpec 的项数对账会当场报漂移。
-		auto rtResult = [&]() -> std::expected<RtAttachment*, Error> {
-			if (!att.storageImage)
-				return rtCache->ensure(att.name, rtExtent, fmt, rtAspect);
-			RtAttachmentSpec spec{};
-			spec.aspect = rtAspect;
-			spec.storageImage = true;
-			spec.descriptors.push_back(RtDescriptorSpec{
-				.range = vk::ImageSubresourceRange{rtAspect, 0, 1, 0, 1},
-				.type = vk::DescriptorType::eSampledImage,
-				.layout = vk::ImageLayout::eShaderReadOnlyOptimal,
-				.heapSlot = std::nullopt,
-			});
-			return rtCache->ensure(att.name, rtExtent, fmt, spec);
-		}();
+		// 图属 RT 规格的唯一转换点（graph_rt_spec::rtSpecFor）：默认档与老四参入口逐字段
+		// 相同（单 mip / 默认 usage / 一个全 mip sampled），多 mip / 自定义 usage / 多描述符
+		// 由图声明透传。storageImage 的 storage 项仍由 RT 缓存归一化追加在末尾。
+		//
+		// 🔴 显式描述符链的槽号必须是**已存在**的：它由启动期 ensure（或外部台账预发）
+		// 在管线条目烘焙前定好，执行器若成为首建就会领新槽 = 与烘进 shader object 的号
+		// 错配（不崩、不 VVL 报错，只是节点体读写自己的图看不见的 view）。退役条目在场
+		// 时例外：下面的 ensure 会继承它的描述符链（槽号不变），那是合法的重建路径。
+		// 判据本体是纯函数（graph_rt_spec::checkPreCreatedRtEntry，无设备可测）。
+		if (auto ok = checkPreCreatedRtEntry(
+				att, rtCache->find(att.name) != nullptr, rtCache->retiredPending(att.name));
+			!ok)
+			return std::unexpected(std::move(ok).error());
+		auto rtResult = rtCache->ensure(att.name, rtExtent, fmt, rtSpecFor(att));
 		if (!rtResult)
 			return std::unexpected(std::move(rtResult).error());
 		offscreenRt[s] = *rtResult;

@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；下一步 W-D（EVSSM/hybrid 图内化，SSGI 前必须完成）；C3/C4/C2c 与材质 A3c 余项按余力推进。
+> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；下一步 W-D2（EVSSM/hybrid 图内化 + 删除 externalImage，SSGI 前必须完成）；C3/C4/C2c 与材质 A3c 余项按余力推进。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -253,7 +253,13 @@ V22 冷/热载入与换场景缓存命中、键变化/损坏可观测；V9 天�
 5. **W-C4/C3**：持久缓存（键/原子写/命中/失效/计数）+ 统一消费者接线（IBL/SSR/水面/次级命中/未来 SSGI fallback）。**状态**：C2 已让修正场落盘但 9 枚纹理仍装 F0；C4/C3 调研完成、未实施（调研见 §9.2/工作记录；时间不足时明确留给后续，不假称通过 V19/V22）。
 6. **W-B2**：reset/generation 单源 + `deriveVelocityField` 多消费者（单独重锚；可放 C 之后或与 D 并行）。**已完成（2026-12-24）**：`history_events.cppm`（HistoryEvent 5 位/kInvalidating=FirstFrame|Resize|CameraCut/HistoryGenerationEpoch）、`historyEventsFor` 单探测 + `taaHistoryUsable` 薄包装；TAA 每帧算一次经 FrameDrawList/SceneDataService 快照喂 TAA/降噪尾/ReSTIR GI/DI/FSR；`OriginRebase`/`MaterialEpoch` 仅通知不失效（MaterialEpoch 无生产者）；velocity 改 `VelocityConsumer` 位集派生（SSGI 位已定义今天 false）；静态基线 sha256 不变、smoke sync hazard0、16 红不扩、3 条变异红。
 7. **W-D**：EVSSM/hybrid 图内化（图属多 mip RT + point face 图属 depth）+ 删除 `externalImage` 与全部特判；
-   16 条已知红归零；夜景 A/B 保锚；**SSGI 开工前必须完成**。
+   16 条已知红归零；夜景 A/B 保锚；**SSGI 开工前必须完成**。**W-D1 已完成（2026-12-24）**：`RgAttachmentDesc`/
+   `RgCompiledAttachment` 尾追加 `mipLevels`/`usage`/`descriptors`（`RgAttachmentDescriptorDesc` 无 heapSlot），
+   `visitAttachmentFields` 尾展开（四枚 attachmentTableHash 有意重锚，activeGraphHash 不变）；新 `render_graph:attachment_spec`
+   校验（仅图属 RT、mip 段合法、至多一 sampled、storage 不上 depth、显式描述符需显式 format、usage 完整覆盖、
+   storageImage 与显式 storage 互斥）；新 `graph_rt_spec::rtSpecFor` 单一转换器 + `needsPreCreatedRtEntry`/`checkPreCreatedRtEntry`
+   预建条目护栏；执行器 `ensureOffscreenAttachments` 全部图属 RT 走转换器。新增 8 例 + 2 条变异红；16 已知红不变、
+   两张基线 sha256 仍逐位不变、smoke sync hazard0。下一步 W-D2。
 8. 收尾：`just build` / `just test`（必须 0 失败）/ `just checks --strict` / `just tools-check` / 相关 `just regress`
    锚更新；文档更新（本计划状态、`docs/ssgi_gtao_plan.md` 引用、`docs/技术概念.md` 若新增机制）。
 
@@ -389,6 +395,13 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
     颜色表可考虑 CPU 先派生 diffuseBase 或新增 per-instance 光瓣表）；`water`/`point_shadow` 语义不同不硬接。
   - A3d V10–V14 判据（CPU 源树契约 + GPU 探针 + 图像/附件分桶）；逐刀 `just shot`/`just regress` A/B 记录旧/新哈希与归因重锚。
     当前 A3b 两张基线未漂，不能据此宣称 bistro 材质已正确；需专门场景（金属/玻璃/植被/湿膜/水面）验证。
+- **W-D1 图属 RT 规格落地（2026-12-24）**：新 `RgAttachmentDesc` 字段 `mipLevels=1/usage{}/descriptors`（仅
+  offscreen/depthOffscreen；descriptor 项含 mipLevel/mipCount/type/layout，无 heapSlot）；`render_graph:attachment_spec`
+  校验与 `graph_rt_spec` 转换器（默认档与老四参 ensure 规格逐字段同、显式链预发槽只发 sampled、执行器对显式链首建
+  响亮失败/退役重建继承槽）；四枚附件表哈希重锚（activeGraphHash 不变）；`test_attachment_rt_spec` 8 例 + 2 变异红；
+  D2 交接风险：矩图 sampled 描述符 layout 必须与图 light pass SRO 计划一致、启动期一次性 Undefined→General 转移必须删、
+  多 mip 主 view 不能直接作 color/depth 渲染目标、预发槽需扩为按项槽表/或首建由缓存领槽、`dedicatedMemory/allocationName`
+  不是图事实。D1 未迁 EVSSM/未删 externalImage，16 红原样。
 - **W-C4/C3 调研结论（未实施，待后续）**：
   - C4 键可用来源：`collectTlasInstances` 绝对空间实例表 + `MeshAsset` 拓扑字段 + instanceColors/instanceGeometries（只哈希
     stride/slot，禁设备地址）+ masks/maskAlphaMaps + `instanceColors` + 静态灯/太阳/ambient + sky HDR 内容键 +

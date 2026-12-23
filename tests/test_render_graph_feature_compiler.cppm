@@ -166,11 +166,20 @@ const RgPassDesc* findPass(const RgGraphDesc& desc, std::string_view name) {
 
 /** 每格都**非默认**的附件声明：默认值会让"比错了格 / 传错了侧"恰好相等，判据就抓不到了。
  *  ⚠ 本夹具只喂字段访问器、不进 `compileRenderGraph`，所以逐格非默认优先于「按 kind 合法」
- *  （`storageImage`/`history` 与 `depthOffscreen` 本来也不同档共存，`resident` 同理）。 */
+ *  （`storageImage`/`history` 与 `depthOffscreen` 本来也不同档共存，`resident` 同理；
+ *  两枚描述符同样非默认且互不相同——长度、类型、布局、mip 段各一格）。 */
 RgAttachmentDesc fullAttachment() {
 	return RgAttachmentDesc{.name = "probe_attachment", .kind = RgAttachmentKind::depthOffscreen,
 		.format = "d32_sfloat", .extent = {32u, 16u}, .extentScale = 0.25f, .history = true,
-		.storageImage = true, .reserved = true, .resident = true};
+		.storageImage = true, .reserved = true, .resident = true, .mipLevels = 4u,
+		.usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled,
+		.descriptors = {
+			RgAttachmentDescriptorDesc{.mipLevel = 1u, .mipCount = 2u,
+				.type = vk::DescriptorType::eSampledImage,
+				.layout = vk::ImageLayout::eShaderReadOnlyOptimal},
+			RgAttachmentDescriptorDesc{.mipLevel = 3u, .mipCount = 2u,
+				.type = vk::DescriptorType::eStorageImage, .layout = vk::ImageLayout::eGeneral},
+		}};
 }
 
 /** 每格都非默认的一条 pass 附件引用（含 `clear` 六格）。 */
@@ -192,8 +201,11 @@ RgPassDesc fullPass() {
 }
 
 /** 🔴 期望字段清单（**只活在测试里**，与 `:model` 的三枚访问器逐格对账）。 */
-constexpr std::array<std::string_view, 10> kExpectedAttachmentFields{{"name", "kind", "format",
-	"extent[0]", "extent[1]", "extentScale", "history", "storageImage", "reserved", "resident"}};
+constexpr std::array<std::string_view, 21> kExpectedAttachmentFields{{"name", "kind", "format",
+	"extent[0]", "extent[1]", "extentScale", "history", "storageImage", "reserved", "resident",
+	"mipLevels", "usage", "descriptorCount", "descriptors.mipLevel", "descriptors.mipCount",
+	"descriptors.type", "descriptors.layout", "descriptors.mipLevel", "descriptors.mipCount",
+	"descriptors.type", "descriptors.layout"}};
 constexpr std::array<std::string_view, 9> kExpectedPassAttachmentFields{{"attachment", "usage",
 	"loadOp", "storeOp", "clear.color[0]", "clear.color[1]", "clear.color[2]", "clear.color[3]",
 	"clear.depth"}};
@@ -1967,6 +1979,22 @@ TEST_CASE("访问器逐格送值：单格变异必须恰好被看见一格") {
 	residentFlipped.resident = !attachment.resident;
 	checkFieldNames(attachmentDiffFields(attachment, residentFlipped),
 		std::array<std::string_view, 1>{{"resident"}}, "附件变异 resident");
+	auto mipLevelsChanged = attachment;
+	mipLevelsChanged.mipLevels = 8u;
+	checkFieldNames(attachmentDiffFields(attachment, mipLevelsChanged),
+		std::array<std::string_view, 1>{{"mipLevels"}}, "附件变异 mipLevels");
+	auto descriptorChanged = attachment;
+	descriptorChanged.descriptors[1].mipCount = 3u;
+	checkFieldNames(attachmentDiffFields(attachment, descriptorChanged),
+		std::array<std::string_view, 1>{{"descriptors.mipCount"}},
+		"附件变异 descriptors.mipCount");
+	// 长度差：少一枚描述符 ⟹ descriptorCount 一格 + 缺的那 index 四个标量格（对默认值）
+	auto shortened = attachment;
+	shortened.descriptors.pop_back();
+	checkFieldNames(attachmentDiffFields(attachment, shortened),
+		std::array<std::string_view, 5>{{"descriptorCount", "descriptors.mipLevel",
+			"descriptors.mipCount", "descriptors.type", "descriptors.layout"}},
+		"附件变异 descriptors 长度");
 
 	const auto ref = fullPassAttachment();
 	auto storeChanged = ref;

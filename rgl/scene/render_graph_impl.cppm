@@ -12,6 +12,7 @@ import :usage;  // usageInfo / isWriteUsage / isReadUsage + 四个 kind 谓词�
 import :precheck;  // precheckPass：pass 申报合法性（兄弟分区，S2c 拆出解 478/500 贴线）
 import :external;  // planExternalReads / validateExternalConsumers（图外声明解析层）
 import :compute;  // precheckComputePass / validateUsageKindMatch（兄弟分区，compute pass 档第一刀拆出）
+import :attachment_spec;  // validateAttachmentRtSpec（图属 RT 规格：多 mip / usage / 描述符链）
 
 namespace RGL {
 
@@ -249,7 +250,7 @@ std::expected<void, Error> validateAttachmentAccelerationStructureName(const RgA
 	return {};
 }
 
-/** ① 单 attachment 校验与落图：空名 / 重名 / swapchain 计数 / 格式（validateAttachmentFormat）/ 尺寸（validateAttachmentExtent）/ 缩放（validateAttachmentExtentScale）/ 历史（validateAttachmentHistory）/ buffer 注册（validateAttachmentBufferName）/ AS 注册（validateAttachmentAccelerationStructureName）→ 名字→slot + 图记录 + 游标。@return 失败带定位 Error */
+/** ① 单 attachment 校验与落图：空名 / 重名 / swapchain 计数 / 格式（validateAttachmentFormat）/ 尺寸（validateAttachmentExtent）/ 缩放（validateAttachmentExtentScale）/ 历史（validateAttachmentHistory）/ storageImage（validateAttachmentStorageImage）/ 图属 RT 规格（validateAttachmentRtSpec）/ buffer 注册（validateAttachmentBufferName）/ AS 注册（validateAttachmentAccelerationStructureName）→ 名字→slot + 图记录 + 游标。@return 失败带定位 Error */
 std::expected<void, Error> registerAttachment(const RgAttachmentDesc& att, CompileCtx& ctx) {
 	if (att.name.empty())
 		return std::unexpected(rgError("render_graph: attachment with empty name"));
@@ -270,6 +271,8 @@ std::expected<void, Error> registerAttachment(const RgAttachmentDesc& att, Compi
 		return std::unexpected(std::move(r).error());
 	if (auto r = validateAttachmentStorageImage(att); !r)
 		return std::unexpected(std::move(r).error());
+	if (auto r = validateAttachmentRtSpec(att); !r)
+		return std::unexpected(std::move(r).error());
 	if (auto r = validateAttachmentResident(att); !r)
 		return std::unexpected(std::move(r).error());
 	if (auto r = validateAttachmentBufferName(att); !r)
@@ -289,6 +292,9 @@ std::expected<void, Error> registerAttachment(const RgAttachmentDesc& att, Compi
 		.storageImage = att.storageImage,  // compute 输出（执行器 RT 装配走 STORAGE 规格）
 		.reserved = att.reserved,  // S4.5：预规划占位（warning 跳过 + 观测面）
 		.resident = att.resident,  // P3a2c1：图外生产（读前置豁免；不建分配路径）
+		.mipLevels = att.mipLevels,  // 图属 RT 规格透传（默认 = 老四参路径逐位不变）
+		.usage = att.usage,
+		.descriptors = att.descriptors,
 	});
 	ctx.slots.emplace_back();
 	return {};
