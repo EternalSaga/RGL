@@ -12,9 +12,8 @@
 // 选哪份在**装配期**定（`addContactShadowEntry` 按档查 spec），不是运行期分支：那条教训原文在
 // `light.frag.slang` 的 IZB_CONSUME 注释（运行时 flag 挡不住 slang 对源码差异的浮点重排）。
 //
-// 本档相对 rt 档的**唯一优势是不依赖 RT**：遮挡信息全部来自**本帧深度缓冲**，所以
-// `rtgi.enabled = false` 也照样出活（rt 档蕴含那扇门，判点在
-// `main:shadow_slots::contactTlasSlotOrThrow`）。画质上它**严格弱于** rt 档（下面两条已知边界），
+// 本档相对 rt 档的**唯一优势是不依赖 TLAS**：遮挡信息全部来自**本帧深度缓冲**（rt 档要
+// 启动期烘焙那枚 TLAS，判点在 `main:shadow_slots::contactTlasSlotOrThrow`）。画质上它**严格弱于** rt 档（下面两条已知边界），
 // 换的是帧时间与依赖面。取舍表 → `docs/contact_shadow_plan.md`。
 //
 // 病是什么病（peter-panning 那条亮缝从哪来、为什么调小偏置只是换一种病）、为什么 AO 补不了、
@@ -150,7 +149,7 @@ static const uint kContactSteps = 16u;
 static const float kSkySqEps = 1e-12;
 
 // 远平面判据：深度 = 远平面清值 ⟹ 该屏幕位置无几何 ⟹ 谈不上遮挡。0.9999 而非 ==1.0
-// （clear 值位级未必精确是 1），逐字同 ao.frag / rtao.frag。
+// （clear 值位级未必精确是 1），逐字同 rtao.frag。
 static const float kFarDepth = 0.9999;
 
 struct ContactShadowInput

@@ -241,8 +241,7 @@ RtgiDollyArm collectArm(const RtgiDollyPlan& plan, const BistroCam& base,
 {
     ProfileOpts o;
     o.deliveryConfigDir = configDir;   // 红线：判据不跑在合成绿上（ProfileOpts 该字段注释）
-    o.overrideRtgiEnabled = true;      // 第 11 枚例外门：这次跑的就是实时 GI
-    o.overrideRtgiRealtime = true;     // 第 12 枚：采的是实时链尾，不是探针 bake
+    o.overrideRtgiRealtime = true;     // 例外门：采的是实时链尾，不是探针 bake
     // 起点机位写进 camera.lua（从第 1 帧生效，避开「RPC 落帧之前那几帧已经进了历史」那条实测
     // 污染）；frame_yaw 不注入 ⟹ 全程只有平移，G1 才分得开谁在动。
     o.hasCamera = true;

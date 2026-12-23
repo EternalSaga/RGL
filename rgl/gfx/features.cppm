@@ -85,8 +85,8 @@ export bool presentTimingSupported(const OptionalFeatureSupport& opt) {
 }
 
 /**
- * RTGI（光线查询路线）设备侧**整组门**：配置要了（`runtime.lua` 的 `rtgi.enabled`）**且**
- * 三条扩展对应的能力全部探测可用，才算支持。与上面 presentTimingSupported 同族：
+ * RTGI（光线查询路线）设备侧**整组门**：调用方要 RT（自「砍旧退化链」起是硬前置，
+ * 生产调用点恒传 true）**且**三条扩展对应的能力全部探测可用，才算支持。与上面 presentTimingSupported 同族：
  * 两个调用点（本模块 getDeviceExtensions 的扩展启用、vkdevice 构造期算 rtgiOn，其结果同时
  * 供 feature 结构条件链接与启动日志）**必须走这同一个函数**，不可各自重写条件——
  * 分叉一次就再也查不出来。
@@ -104,9 +104,9 @@ export bool presentTimingSupported(const OptionalFeatureSupport& opt) {
  * 它的唯一需求方是离线参考路径追踪（GT），理由与实时性能无关 → docs/rtgi_gt_参考路径追踪.md §5 前置 2。
  * 也不含 VK_KHR_buffer_device_address：本仓已启 Vulkan 1.2 核心的 bufferDeviceAddress 特性位。
  *
- * @param wanted 调用方**是否要** RT 能力（= `runtime.lua` 的 `rtgi.enabled`，默认 false）。
- *        🔴 传的是配置门，不是"驱动支持"：门不开时下面三个能力位再齐也不启用，
- *        这样出厂设备形态与"RT 代码不存在"逐位相同（docs/rtgi_plan.md §8 的硬性要求）。
+ * @param wanted 调用方**是否要** RT 能力（生产恒 true；默认 false 只为单测能构造「不要 RT」
+ *        的设备形态）。🔴 传的是请求位，不是"驱动支持"：wanted=false 时下面能力位再齐也不启用，
+ *        设备形态与"RT 代码不存在"逐位相同。
  * @param opt queryOptionalFeatures 探测结果
  * @return true = 门开且三项能力齐备（可启用三条扩展 + 链接两个 feature 结构）；
  *         门开而能力不齐 = false —— ⚠ 调用点 `precheckDevice` 在 `wanted=true` 时据此
@@ -125,11 +125,9 @@ export bool rtgiSupported(bool wanted, const OptionalFeatureSupport& opt) {
  * 离线参考路径追踪（GT）的 RT pipeline 整组门：在 RTGI 门**已开**的前提下，额外启用
  * `VK_KHR_ray_tracing_pipeline` 扩展 + `rayTracingPipeline` 特性。
  *
- * 🔴 **为什么是独立的一枚门、而不是并进 `rtgi.enabled`**：多启一个扩展会改变驱动的内部布局
- * 选择（本文件头注释同一条理由）。⚠ 立项时这里写的是「`rtgi.enabled=true` 出图与门关逐位相同
- * （尚无着色器读探针输出）」——**那条事实已于 2026-11-02 失效**：`rtgi.slang` 已成为不透明段与
- * 透明段的 GI 消费面，且 `rtgi.enabled` 出厂默认 on。本门仍独立的理由只剩设备形态代价：GT 是
- * 永不进交付路径的离线通路，它的需求不该让实时侧多启 `ray_tracing_pipeline`。
+ * 🔴 **为什么是独立的一枚门、而不是并进 RTGI 主门**：多启一个扩展会改变驱动的内部布局
+ * 选择（本文件头注释同一条理由）。本门独立的理由只剩设备形态代价：GT 是永不进交付路径的
+ * 离线通路，它的需求不该让实时侧多启 `ray_tracing_pipeline`。
  *
  * @param rtgiOn 上面 `rtgiSupported` 的结果（RT pipeline 规范上依赖 acceleration_structure
  *        扩展与特性，门没开时本门**无从成立**——不是"降级启用"，是根本不启用）
@@ -146,9 +144,9 @@ export bool rtPipelineSupported(bool rtgiOn, bool wanted, const OptionalFeatureS
  * @brief RTGI 门要了但设备缺哪几条能力（点名用；空串 = 三条齐备）。
  *
  * 与 `rtgiSupported` **同源**：本函数只解释"为什么是 false"，判据仍只住那一个函数。
- * 为什么要它：`rtgi.enabled=true` 自 2026-11-01 起是**启动期硬失败**（转正裁决：本仓不承诺
- * 无 RT 设备，不设计静默降级），而失败消息必须点名缺哪条——否则用户只看到"设备不支持 RT"，
- * 分不清是扩展缺失、特性缺失还是配置忘了关。
+ * 为什么要它：RT 能力自 2026-11-01 起是**启动期硬失败**（转正裁决：本仓不承诺无 RT 设备，
+ * 不设计静默降级），而失败消息必须点名缺哪条——否则用户只看到"设备不支持 RT"，
+ * 分不清是扩展缺失还是特性缺失。
  * @param opt queryOptionalFeatures 探测结果
  * @return 缺失项，以 " / " 分隔；空 = 三条齐备
  */
@@ -217,7 +215,7 @@ export bool conservativeModeDynamicSupported(const OptionalFeatureSupport& opt) 
  * 跨驱动降级不破坏启动。depthClipBase 依赖 extended_dynamic_state_3 为底座
  *（VUID-07451，两者须同开，见函数内逐条追加）。
  * @param opt queryOptionalFeatures 探测结果
- * @param rtgiWanted 调用方是否要 RT 能力（= `runtime.lua` 的 `rtgi.enabled`，默认 false）。
+ * @param rtgiWanted 调用方是否要 RT 能力（生产恒 true；默认 false 只为单测形态）。
  *        只作为入参喂给 rtgiSupported，本函数不自己判"驱动支持"——见该函数注释。
  * @param rtReferenceWanted 调用方是否要离线参考路径追踪（= `runtime.lua` 的 `rtgi.reference`，
  *        默认 false）。只在 rtgiWanted 已成立时才可能生效，见 `rtPipelineSupported`。

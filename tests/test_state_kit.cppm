@@ -44,7 +44,7 @@ module;
  * - 把 `izb_mask` 的形态改成与 light 不同（例：depthTest=true）→ 组 9"五种形态"红。
  * - 把任一成员指针指错（`{"ao", &StateKit::lightState}`）→ 地址互异红（两名字同址）。
  * - 词表加名而本文件不动 → 派生的 kAllNames 自动跟上（这正是派生的目的）；
- *   词表**改名**（如 ao→ssao）→ 组 4 的逐段字面断言红。
+ *   词表**改名**（如 ao→rtao）→ 组 4 的逐段字面断言红。
  * - 删掉 StateKit ctor 里 shadowState 的 depthBias* 两行（configs/shadow.lua 的
  *   `csm.slope_bias` 的消费点）→ 组 6 的「shadow 段吃 csm.slope_bias」红；把两行写成
  *   对所有 pass 生效 → 同一条用例末尾的 13 名反向锚点红。

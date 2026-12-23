@@ -237,7 +237,7 @@ int cmdGiGt()
     const RtgiSceneFacts facts = loadRtgiSceneFacts(
         (fs::path(projectRoot()) / kGiGtConfigDir).string());
     requireGiGtConfigSemantics(facts, kGiGtProcConfigExpect);
-    std::printf("  ✓ 冻结配置语义自检通过（rtgi.enabled/reference=true / headless=true / "
+    std::printf("  ✓ 冻结配置语义自检通过（rtgi.reference=true / headless=true / "
                 "4R=1024 / ao.strength=0.0 / rpc=true）\n");
 
     const ProbeGrid grid = probeGridFrom(facts.grid);
@@ -276,7 +276,7 @@ int cmdGiGt()
     const RtgiSceneFacts bistroFacts = loadRtgiSceneFacts(
         (fs::path(projectRoot()) / kGiGtBistroConfigDir).string());
     requireGiGtConfigSemantics(bistroFacts, kGiGtBistroConfigExpect);
-    std::printf("  ✓ 冻结配置语义自检通过（rtgi.enabled/reference=true / headless=true / "
+    std::printf("  ✓ 冻结配置语义自检通过（rtgi.reference=true / headless=true / "
                 "4R=1024 / ao.strength=0.0 / rpc=true）\n");
     const ProbeGrid bistroGrid = probeGridFrom(bistroFacts.grid);
     const uint32_t bistroRaysHigh = bistroFacts.grid.raysPerProbe * kGridRayMultiplier;

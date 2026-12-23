@@ -252,7 +252,7 @@ void fillWaterParams(FrameDrawList& out, const WaterTuning& tuning, const glm::d
  *  口径的单一真相源在主接口，此处不复述——doc-check 的「impl 定义处豁免」按文件名匹配
  *  `*_impl.cppm`，本分区不在它的豁免面上，故补这一句指针而不是补一份注释副本）。 */
 void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning,
-	const Origin<SpaceRender>& origin, const Origin<SpacePrev>& prevOrigin, float aoMode,
+	const Origin<SpaceRender>& origin, const Origin<SpacePrev>& prevOrigin,
 	bool directGt) {
 	// 绝对点减原点：aabbMin 是绝对层的点、origin 是渲染原点，两者相减得到的才是渲染相对坐标。
 	// 债-219 刀C：减法走 toRelativeDouble 这一个入口（本文件不再手写 `aabbMin - origin.value`），
@@ -265,13 +265,13 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning,
 		static_cast<float>(lo.z), 0.0f};
 	out.sceneData.rtgiExtent = {static_cast<float>(ext.x), static_cast<float>(ext.y),
 		static_cast<float>(ext.z), 0.0f};
-	// aoParams：**x = AO 通道**（`SceneEnv::aoMode` = `aoModeSceneValue(AoMode)`，1 = SSAO /
-	// 2 = RTAO，决定 shader 侧的**施加点**）；**y = directGt**（🔴 debug-only 门 rtgi.direct_gt）；
+	// aoParams：**x = 保留位，恒 0**（旧 AO 通道编码随 SSAO 双通道一起删除；vec4 布局保留
+	// 以免改 struct/schema）；**y = directGt**（🔴 debug-only 门 rtgi.direct_gt）；
 	// **z = 实时消费门**（tuning.realtimeConsume = 图事实 rtgiTraceDecorate）；
 	// **w = kRtgiSignalScale**（rtgi_signal 的半→全缩放，消费者据此折 uv，不在 shader 里写死）。
-	// 默认 1（ssao）/ false / 常量 ⟹ 出厂 bake 逐位不变；z/w 的语义与「为什么复用本 vec4 的保留位」
+	// y 默认 false / z 门关 0 / w 常量 ⟹ 出厂 bake 逐位不变；z/w 的语义与「为什么复用本 vec4 的保留位」
 	// → scene.slang `RtgiParamsBlock::aoParams` 注释。
-	out.sceneData.rtgiAoParams = {aoMode, directGt ? 1.0f : 0.0f,
+	out.sceneData.rtgiAoParams = {0.0f, directGt ? 1.0f : 0.0f,
 		tuning.realtimeConsume ? 1.0f : 0.0f, kRtgiSignalScale};
 	// surfaceParams（阶段 3，表面探针消费）：x = tuning.surfaceConsume（门 + 装表 + 体网格
 	// 可消费三件事在装配层收敛成这一枚位，见 RtgiGridTuning::surfaceConsume 注释）；

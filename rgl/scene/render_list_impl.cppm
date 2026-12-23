@@ -883,10 +883,9 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 		rg.ctx().get<WetTuning>(), rg.ctx().get<WaterTuning>(), origin.position,
 		rg.ctx().get<WetAnchor>().position, renderExtent);
 	// RTGI 网格参数（light.frag 的 GI 项）：绝对 AABB 收窄成**相对渲染原点**再进 scene data。
-	// aoMode = AO 通道（施加点的唯一来源，默认 1 = ssao = 出厂逐位不变）；
 	// directGt = debug-only 门 rtgi.direct_gt（SceneEnv，默认 false = 出厂逐位不变）。
 	fillRtgiParams(fresh, rg.ctx().get<RtgiGridTuning>(), origin.position,
-		taa.payloadPrevOrigin, rg.ctx().get<SceneEnv>().aoMode, rg.ctx().get<SceneEnv>().directGt);
+		taa.payloadPrevOrigin, rg.ctx().get<SceneEnv>().directGt);
 	fillFsrCameraInput(fresh, viewProj);  // 批 14.5：FSR 相机输入
 	// 批 12.6 TAA 载荷（三矩阵/参数，细节见 fillTaaData）
 	fillTaaData(fresh, viewProj, env, taa);

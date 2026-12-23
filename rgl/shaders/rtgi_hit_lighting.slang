@@ -41,8 +41,7 @@ import sh9;     // kSh9Pi（π 的唯一声明点，不写裸字面量）
 ///                      RT 原点空间对齐，灯位置由 `writeGpuLight` 写在渲染相对空间）
 /// @param fallbackDir   灯数组为空时回落的单灯照射方向（scene 头区 `SceneLight.direction`）
 /// @param fallbackColor 回落单灯颜色 × 强度（scene 头区 `SceneLight.color`）
-/// @param ambient       场景头区 ambient（无环境贴图时的常值环境项，与 `pbr.shadeAmbient`
-///                      的回落同口径：直接加在出射上，不除 π）
+/// @param ambient       场景头区 ambient（无环境贴图时的常值环境项；直接加在出射上，不除 π）
 /// @param envIrradiance 命中法向处的环境辐照度 E_env(N)（**已含** intensity；调用方按自己的
 ///                      天空表示算好）
 /// @return 出射辐亮度（非负的物理量；albedo = 0 或全黑场景 = 0）

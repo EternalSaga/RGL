@@ -51,11 +51,11 @@ void addIntentSlots(RgFeatureCatalog& catalog) {
 		RgIntentSlot{
 			.id = "ao",
 			.implementationSlot = "ao",
+			// 砍旧退化链：AO 只有 RTAO 一条通道（旧 `screen`/SSAO 已删）。
 			.choices = {
-				RgIntentChoice{.choice = "screen", .implementations = {"ao.ssao"}},
 				RgIntentChoice{.choice = "ray", .implementations = {"ao.rtao"}},
 			},
-			.defaultChoice = "screen",
+			.defaultChoice = "ray",
 		},
 		RgIntentSlot{
 			.id = "gi",
@@ -105,7 +105,7 @@ void addImplementationSlots(RgFeatureCatalog& catalog) {
 		RgImplementationSlot{.id = "aa",
 			.alternatives = {"aa.off", "aa.taa", "aa.fsr"}, .defaultAlternative = "aa.off"},
 		RgImplementationSlot{.id = "ao",
-			.alternatives = {"ao.ssao", "ao.rtao"}, .defaultAlternative = "ao.ssao"},
+			.alternatives = {"ao.rtao"}, .defaultAlternative = "ao.rtao"},
 		RgImplementationSlot{.id = "gi",
 			.alternatives = {"gi.baked", "gi.realtime"}, .defaultAlternative = "gi.baked"},
 		RgImplementationSlot{.id = "contact_shadow",
@@ -184,11 +184,8 @@ void addAaImplementations(RgFeatureCatalog& catalog) {
 
 // ── ao：base 持 ao pass；rtao 是它的通道身份替换（不新增 pass） ──
 // ── gi：两条**最终 GI 路径**共用 rtgi_bake（共享 provider，不属于替代项） ──
-/** ao 两档 + gi 两档。 */
+/** ao（只有 RTAO 一条通道）+ gi 两档。 */
 void addAoGiImplementations(RgFeatureCatalog& catalog) {
-	catalog.implementations.push_back(RgImplementationDesc{.id = "ao.ssao",
-		.implementationSlot = "ao", .switchCost = RgSwitchCost::device,
-		.structural = false});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "ao.rtao",
 		.implementationSlot = "ao", .switchCost = RgSwitchCost::device,
 		.structural = false,
@@ -377,8 +374,8 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 			std::string{kSceneTlasPrevResourceName}},
 		.providesAttachmentPrefixes = {"rtgi_di_"},
 		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
-	// S4b-1：TLAS 逐帧 refit 的帧首段申报归位（旧表由 Renderer 硬编码）。它蕴含 rtgi.enabled
-	// （rtgiBake 能力）与 rtgi.realtime（gi.realtime 前置）：前置不满足现在由 resolver /
+	// S4b-1：TLAS 逐帧 refit 的帧首段申报归位（旧表由 Renderer 硬编码）。它要求 rtgiBake
+	// 能力（RT 硬前置）与 rtgi.realtime（gi.realtime 前置）：前置不满足现在由 resolver /
 	// compileFeatures 结构化拒绝；装配期 `wireRtgiDynamicTlas` 仍做设备/装配事实的硬失败，
 	// 两者职责不同（前者挡配置，后者挡设备）。装配期挂 `tlasRefit` 指针，运行期不换。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.dynamic_tlas",

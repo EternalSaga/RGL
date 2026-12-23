@@ -269,14 +269,13 @@ export struct CompiledGraphResult {
 	/// 有 deferred light + 完整 G-buffer 契约）。装配层据此决定 `RtgiDiInitial` 节点体是否注册；
 	/// 该 pass 写 `rtgi_di_out`，消费者 = deferred `light` pass（binding 57）。
 	bool rtgiDiDecorated = false;
-	/// `ao.mode = "rtao"`（ray-traced AO 通道）是否落图（选了 rtao 档 **且**图里有 `ao` pass
-	/// **且**有 `gbuffer_normal` 附件）。落图 = `ao.rtao` plan 已把那条 pass 的 name/state 改成
-	/// `"rtao"`。装配层据此决定建哪条 AO 通道：true = `addRtaoEntry`（条目 "rtao"，rtao.frag.spv，
-	/// 多绑 gbuffer_normal + TLAS），false = `addAoEntry`（条目 "ao"，SSAO，逐位不变）。
+	/// AO（只剩 RTAO 一条通道）是否落图（图里有 `ao` pass **且**有 `gbuffer_normal` 附件）。
+	/// 落图 = `ao.rtao` plan 已把那条 pass 的 name/state 改成 `"rtao"`。装配层据此决定建
+	/// AO 条目：true = `addRtaoEntry`（条目 "rtao"，rtao.frag.spv，多绑 gbuffer_normal + TLAS），
+	/// false = 图里没有 AO pass（自定义图）⟹ 不建条目。
 	///
-	/// 🔴 与 `rtgiTraceDecorated` 同一条「带出**实际图形态**而非配置意图」的纪律：选了 rtao 档而
-	/// 装饰没落图时，装配若照样建 rtao 条目 = 图上没有 state="rtao" 的 pass（该条目白建），
-	/// 而 ssao 那条 pass 又没被建条目 = Renderer 构造期 throw 点名 state。今天 plan 的结构化拒绝
+	/// 🔴 与 `rtgiTraceDecorated` 同一条「带出**实际图形态**而非配置意图」的纪律：装饰没落图时，
+	/// 装配若照样建 rtao 条目 = 图上没有 state="rtao" 的 pass（该条目白建）。今天 plan 的结构化拒绝
 	/// （`missingAnchor` / `missingRole`）会先拒启动，所以两者**暂时**等价；带出图形态 = 把
 	/// "暂时等价"变成"结构上不可能不等价"。
 	bool rtaoDecorated = false;
@@ -777,14 +776,13 @@ export void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg, bool enab
  * @param rg 场景 registry（读 / 写 `RtgiTlasSnapshot`）
  * @param renderer 已装配的后端
  * @param runtime 运行配置（读 `rtgiDynamicTlas` / `rtgiRealtime`）
- * @param device 设备层（读 `rtgiEnabled()` 的**实际生效**值，不是配置请求值）
  * @param rtAssembly 装配表（须已 `buildTlas`）
- * @note 蕴含关系不满足（缺 `rtgi.enabled` 或缺 `rtgi.realtime`）、或 TLAS 根本没建 → **抛**
+ * @note 蕴含关系不满足（`rtgi.realtime` 关）、或 TLAS 根本没建 → **抛**
  *       并点名缺哪一枚（启动期 fail-fast，与 `buildSceneTlas` 同一条契约；静默回落 = 本门的判据
  *       「对账 WARN 从有到无」失去意义）
  */
 export void wireRtgiDynamicTlas(entt::registry& rg, RGL::Renderer& renderer,
-	const RuntimeConfig& runtime, const RGL::DeviceContext& device, RtAssembly& rtAssembly);
+	const RuntimeConfig& runtime, RtAssembly& rtAssembly);
 
 /**
  * RTGI 批 2 刀 4：门开时跑一次启动期 ray query 命中探针（引擎第一个追射线的 pass）。从
@@ -825,7 +823,7 @@ export void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::
 	AssetTable& assets, const RuntimeConfig& runtime, const std::string& skyHdr, float tMax);
 
 /**
- * RTGI 表面探针（阶段 1）：门开（`rtgi.surface_probes`，嵌在 `rtgi.enabled` 之内）时跑一次
+ * RTGI 表面探针（阶段 1）：门开（`rtgi.surface_probes`；RT 设备能力是硬前置）时跑一次
  * 启动期播种 pass——网格 AABB 内密格点射线追 TLAS，命中表面点解顶点几何法向，去重后落
  * `rtgi_surface_probes.bin`（**只播种不消费**：不接光照、不改任何 frag、不动渲染图）。
  *
@@ -893,20 +891,19 @@ export void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake,
  * （`RtgiGridTuning::surfaceConsume`）⟹ light/transparent 的 GI 项改走表面查找。
  *
  * 🔴 **判门在本函数内**（门关 = 直接返回、零分配零描述符写——四枚截图锚逐位不变的构造性保证）。
- * 🔴 **响亮失败，不静默回落**（consume 门的语义 = 显式授权）：`rtgi.surface_probes` 或
- * `rtgi.enabled` 关（点名两枚门）/ 上游 optional 或内存表为空 / 体网格不可消费（回退目标不在场）
+ * 🔴 **响亮失败，不静默回落**（consume 门的语义 = 显式授权）：`rtgi.surface_probes` 关
+ * （点名那枚门）/ 上游 optional 或内存表为空 / 体网格不可消费（回退目标不在场）
  * / 建表或装表失败 —— 任一都**抛**。回落 = 图看起来正常但 GI 来源不明，本仓反复踩的假绿形态。
  *
  * 🔴 调用时序契约：`runRtgiSurfaceBake`（读它的内存 cells）与 `runRtgiGridBake`（对账
  * `RtgiGridTuning::consume`）**之后**。启动期一次性（表随进程，换表 = 重启）。
- * @param device 设备层（门位 `rtgiEnabled()`）
  * @param resources 资源层（装表落点；buffer 随其生命周期——生命周期红线）
  * @param rg 场景 registry（读写 ctx `RtgiGridTuning`）
  * @param runtime 运行配置（门位 `rtgiSurfaceProbesConsume` / `rtgiSurfaceProbes`）
  * @param probe 阶段 1 播种器（读其内存探针表；门开时调用方保证已 run）
  * @param bake 阶段 2 烘焙器（读其内存 cells；同上）
  */
-export void runRtgiSurfaceConsume(RGL::DeviceContext& device, RGL::Resources& resources,
+export void runRtgiSurfaceConsume(RGL::Resources& resources,
 	entt::registry& rg, const RuntimeConfig& runtime,
 	const std::optional<RtgiSurfaceProbe>& probe, const std::optional<RtgiSurfaceBake>& bake);
 
@@ -1187,7 +1184,7 @@ export std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 // ── 烘焙后光追槽解析（定义住分区 main:shadow_slots；判据 = 生命周期阶段 + 输入输出类型，
 //    文件头注释在那里）。四个函数/结构在 main.cppm 声明、main:impl 的 main() 经主接口可见。 ──
 
-/** `ao.mode="rtao"` 的 TLAS 蕴含判点（rtao 档而 TLAS 不在场即抛，ssao 档 = nullopt）。 */
+/** RTAO 的 TLAS 蕴含判点（rtao 落图而 TLAS 不在场即抛，未落图 = nullopt）。 */
 export std::optional<uint32_t> rtaoTlasSlotOrThrow(bool rtaoDecorated,
 	const RtgiBake& rtgiBake);
 /** 接触阴影档位的 TLAS 蕴含判点（"rt" 档而 TLAS 不在场即抛，off/ss = nullopt）。 */
@@ -1721,8 +1718,8 @@ export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& d
 
 /**
  * ReSTIR DI Stage 4b 的节点体登记（`RtgiDiInitial` / `RtgiDiTemporal` / `RtgiDiSpatial` /
- * `RtgiDiFinal`）：门 `rtgi.di` 开且图里确实插了四条 DI pass 时调一次。TLAS 取
- * `rtgi.enabled` 的烘焙（DI 不另建；initial 的初始可见性与 final 的 final visibility 用它）；
+ * `RtgiDiFinal`）：门 `rtgi.di` 开且图里确实插了四条 DI pass 时调一次。TLAS 取启动期
+ * RTGI 烘焙（DI 不另建；initial 的初始可见性与 final 的 final visibility 用它）；
  * 灯 buffer 槽由 Stage 2 的 `Resources::diLightSlot()` 给；temporal 吃 scene data 的 TAA 区
  * （`prevViewProj`）；spatial 自持邻居偏移表。`rtgi_di_out` 由 deferred `light` pass
  * （binding 57）消费。
@@ -1752,7 +1749,7 @@ export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& devi
  * @param rtgiBake 实时链 trace 的**资源来源**（nullptr = 门关）。非空 = `rtgi.realtime` 开且
  *                 `rtgiTraceDecorated` 为真 ⟹ 本函数登记 ReSTIR 生产段与去噪尾的节点体进 computeRegistry。
  *                 🔴 拿不到 trace 槽（烘焙没跑/失败）= **抛**，不静默不接（静默 = 图里有 pass
- *                 而注册表空 = Renderer 构造期 throw，消息还不点名 rtgi.enabled）。
+ *                 而注册表空 = Renderer 构造期 throw，消息不点名根因）。
  *                 生命周期：本指针指向的对象必须比返回的 RenderBackEnd **活得久**（装配层把
  *                 `RtgiBake` 声明在 backEnd 之前，逆序析构正好先毁后端再毁烘焙）。
  * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse` SAMPLED_IMAGE 槽（透给 gBufferSlotsAndLightEntry
@@ -1799,13 +1796,13 @@ export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& devi
 	 *                 的 `computeFeatureActivation`（跑在本函数之前），本函数不重复判。
  *                 绑槽不同源 = 描述符指一张图而 barrier 布局按另一张图转。蕴含判据
  *                 （`denoise_shape` 而 `rtgi.realtime` 关）在 `computeFeatureActivation` 已拒过，本函数不重复判。
- * @param rtaoTlasSlot `ao.mode = "rtao"` 的 TLAS 堆槽（透给 `assembleHdrAoChain` 选 AO 通道：
- *                 有值 = 建 `rtao` 条目，nullopt = 建 `ao`（SSAO）条目，逐位不变）。来源唯一 =
- *                 `RtgiBake::traceSlots()->tlas`，判点 = `rtaoTlasSlotOrThrow`（蕴含关系不满足
+ * @param rtaoTlasSlot RTAO 的 TLAS 堆槽（透给 `assembleHdrAoChain`：
+ *                 有值 = 建 `rtao` 条目，nullopt = 图里没有 AO pass ⟹ 不建条目）。来源唯一 =
+ *                 `RtgiBake::traceSlots()->tlas`，判点 = `rtaoTlasSlotOrThrow`（TLAS 不在场
  *                 即抛，不静默回落）。🔴 它必须在 `std::move(graphResult)` **之前**算好落局部量：
  *                 同一个调用里再读 `graphResult.rtaoDecorated` = 吃「实参求值序未指定」。
- * @param diBake ReSTIR DI 的 TLAS 来源（`rtgi.enabled` 的烘焙；nullptr = 门关或未烘焙）。
- *              DI initial sampling 与 `rtgi.realtime` 无关，只要求 `rtgi.enabled`。
+ * @param diBake ReSTIR DI 的 TLAS 来源（启动期 RTGI 烘焙；nullptr = 未烘焙）。
+ *              DI initial sampling 与 `rtgi.realtime` 无关，只要求 RT 烘焙在场。
  * @param rtgiDi 门 `rtgi.di`（ReSTIR DI Stage 2/3a）：true = 装配期领独立灯 buffer 槽
  *               （`Resources::ensureDiLightSlot(capacity)`，容量按场景灯数运行期给出）+
  *               Renderer 每帧更新。门关 = 零分配。
@@ -1888,7 +1885,7 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
  *     涉及 basis 状态语义，重启生效）
  *   · runtime.lua → **只有 `rtgi.denoise` 那九枚**（2026-11-17 加，扫参不重启）。写的是
  *     `registry.ctx()` 里那个 `shared_ptr<RtgiDenoiseLive>` 的 `value`，消费者每帧现取。
- *     🔴 **只此九枚**：runtime.lua 的其余全部键（各道图门、`denoise_shape`、轮数、`ao.mode`、
+ *     🔴 **只此九枚**：runtime.lua 的其余全部键（各道图门、`denoise_shape`、轮数、
  *     `aa`…）改的都是**图形态**，热套 = 描述符与 barrier 按两张不同的图走，只有重启才成立；
  *     日志的措辞因此必须点名"其余键不热载"，否则"runtime.lua 已热载"会被读成整份都生效了。
  *     值域判点仍在解析期（本回调先 `loadRuntimeConfig` 再搬）⟹ 非法档 = 解析失败 = warn +

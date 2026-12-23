@@ -4,7 +4,6 @@
   "total": 35,
 
   "files": {
-    "rgl/shaders/ao.frag.slang": 0,
     "rgl/shaders/ao_apply.frag.slang": 0,
     "rgl/shaders/cull.comp.slang": 0,
     "rgl/shaders/cull_tables.slang": 0,

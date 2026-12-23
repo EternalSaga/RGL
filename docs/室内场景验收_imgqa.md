@@ -210,10 +210,10 @@ A/B 对照，也不设特性门。
 |---|---|---|---|
 | E1 | `cell-style` vs 基线（`mesh_cell` 或任意带 `cell_map.lua` 配置） | 日志 `cell_style: 已应用 hot 字段 environment.intensity/exposure/ao.strength/cutaway`；`ApplyReport generation=N ok=true（…；风格：…）`；截图 | 截图与基线可区分（曝光/AO/环境强度/太阳 hot 字段生效）；无 VVL error |
 | E2 | `cell-style-undo` | 日志 `ApplyReport …风格：基础风格已清除（恢复场景档/资产默认）`；截图 | 撤销后截图与首版基线逐字节相同（doc 权威 + 重建基线） |
-| E3 | `cell-style-env`（`rtgi.enabled=false`，合法第二张 HDR） | 日志 `env reload: … 复用 res slot …（旧环境已原子替换）`；`ApplyReport …环境来源已重载`；截图 | 截图与基线不同（环境照明同步变化）；`--sync` 0 hazard；槽号不变（绑定 4/5 mapping 未重建） |
+| E3 | `cell-style-env`（合法第二张 HDR；🔴 原 `rtgi.enabled=false` 臂已不可构造，RT 恒前置） | 日志 `env reload: … 复用 res slot …（旧环境已原子替换）`；`ApplyReport …环境来源已重载`；截图 | 截图与基线不同（环境照明同步变化）；`--sync` 0 hazard；槽号不变（绑定 4/5 mapping 未重建） |
 | E4 | `cell-style-env-bad`（缺文件/非法 HDR） | `ApplyReport …环境来源切换失败：…（已保留旧环境）`；状态行归因 | 旧环境保留（截图与“仅 hot 风格”臂逐字节相同）；hot 字段仍生效；无崩溃/无半套环境 |
 | E5 | `cell-style-env-undo` | 两次 `env reload`（去/回基线）+ `ApplyReport` 清除归因 | 切回后截图与基线撤销臂逐字节相同 |
-| E6 | `cell-style-env`（`rtgi.enabled=true` 烘焙在场） | `ApplyReport …环境来源切换被拒绝：RTGI 烘焙内嵌启动期天空表…（已保留旧环境）` | 明确拒绝且不动旧环境；hot 字段仍应用（避免“表面换 HDR、GI 仍用旧天空”） |
+| E6 | `cell-style-env`（烘焙在场；RT 恒前置） | `ApplyReport …环境来源切换被拒绝：RTGI 烘焙内嵌启动期天空表…（已保留旧环境）` | 明确拒绝且不动旧环境；hot 字段仍应用（避免“表面换 HDR、GI 仍用旧天空”） |
 
 ## 4. 判据注册与报告格式
 

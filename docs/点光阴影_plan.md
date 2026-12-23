@@ -39,8 +39,8 @@
 - 门 = `configs/shadow.lua` 顶层 `point_shadows ∈ {"off","rt"}`（两值互斥，未知值 fail-fast
   并列出合法值；布尔/数字报 "不是布尔"）。解析 = `shadow_config`；决策表 = `shadowFormPlan`。
 - **代码默认 `off`**（QA 配置目录不写本键 = 逐位原样）；**出厂 lua 翻 `rt`**。
-- `"rt"` **蕴含 `rtgi.enabled`**：TLAS 只有一条来路（与 rtgi_trace / RTAO / contact_shadow_rt
-  同一枚，烘焙持有，不另建）。蕴含不满足 = 装配期拒启动并点名 `shadow.point_shadows = "rt"`。
+- `"rt"` **要 TLAS**（RT 恒前置，`rtgi.enabled` 键已删）：TLAS 只有一条来路（与 rtgi_trace /
+  RTAO / contact_shadow_rt 同一枚，烘焙持有，不另建）。
 - 门关 = 图里没有 `point_shadow` pass/附件（**结构性**逐位不变）；scene header `pointShadowWords = 0`
   ⟹ `shadeLights` 不读可见度 buffer、点光因子恒 1.0（`x * 1.0` IEEE 精确旁路；旧版 binding 19 的
   1×1 白纹理已退役）。

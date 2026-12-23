@@ -12,7 +12,7 @@ module;
  * 四枚实例常量）+ `rgl/scene_context.cppm` 的 `reconcileTlasTransforms`（决定 B 的对账读数）。
  * **不是** `TEST_SUITE("gpu")`：这几段一个 VkDevice 都不碰（分流判据 = 「这段逻辑需不需要一个
  * VkDevice 才能跑」）。设备侧那半（真建 TLAS）的判据 = 门开态引擎冒烟（`just smoke --set
- * rtgi.enabled=true` 的 TLAS 汇总行 + VVL errors=0），不在这里做。
+ * RTGI 恒开后的 TLAS 汇总行 + VVL errors=0），不在这里做。
  *
  * ## 为什么这几条值得单独钉（截图与冒烟都看不见的那一类）
  * 本刀建出来的 TLAS **没有任何 shader 消费**（第一个消费者是刀 4）。所以"实例数组排错了"这件事

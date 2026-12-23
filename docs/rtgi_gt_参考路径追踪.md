@@ -84,51 +84,47 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 这不等于宣称当前 RTGI 已完全替代 IBL：静态 SH9 的表示损失与当前实时链的最终 GT 误差仍由债-175
 跟踪；这里收的是**职责边界**，不是精度达标。
 
-### 3.2 SSAO 与 GI 怎么组合
+### 3.2 AO 与 GI 怎么组合（2026-12-23：AO 只剩 RTAO）
 
 - 🔴 **旧形态**是 `hdr.rgb × lerp(1, ao, strength)`——**整张 HDR 后乘**，直接光、IBL、
   镜面都被压。物理上 AO 只该衰减"还没有被 GI 遮挡的天空/环境光"。
-  **2026-11-01 起不走这条**；`ao.in_lighting` 布尔已于 **2026-11-06 删除**（见下）。
-- **两条互斥的 AO 通道**（2026-11-06，配置键 `ao.mode`；逐条理由 → `docs/rtao_plan.md`）：
-  * `ao.mode = "ssao"`（默认）：AO 只乘 **IBL 漫反射**，
-    `final = direct + IBL_diffuse × AO_ssao + GI_total_diffuse + specular`。
-    出厂 `rtgi.enabled=true` 时 `IBL_diffuse` 整项为 0 ⟹ SSAO 对成片**零贡献**（实测：strength
-    0↔1 两张截图差 1 像素的 run-to-run 噪声）。
-  * `ao.mode = "rtao"`：AO 乘 **GI 间接漫反射**（不透明与透明段同口径），
-    `final = direct + IBL_diffuse + GI_total_diffuse × AO_rtao + specular`。
-    补的是探针网格分辨不出的高频接触尺度；与烘焙里已含的低频天空遮挡**部分双计**，靠
-    `ao.strength` 收敛（没有对 GT 的 A/B 读数）。
-- 减法契约 `ambient + (GI − IBL_diffuse)` 与第二种等价：
-  `IBL + (GI_total − IBL) = GI_total`。中间量可能为负，**不要加钳制**。
-- **GT 验收**：探针处 `IBL_diffuse × AO_ssao + GI_surface_diffuse` 应逐法向接近
-  `E_sky_occluded + E_surface`；误差只剩"SSAO 的 AO 与 GT 的 AO 之差"。
+  **2026-11-01 起不走这条**；`ao.in_lighting` 布尔已于 **2026-11-06 删除**。
+- 🔴 **现行只有一条 AO 通道：RTAO 乘 GI 间接漫反射**（不透明与透明段同口径）：
+  `final = direct + IBL_specular + GI_total_diffuse × AO_rtao`。
+  `ao.mode` 键与 SSAO 通道已退役（`docs/rtao_plan.md`）；`ao.strength = 0` 是唯一关法。
+  AO 补的是探针网格分辨不出的高频接触尺度；与烘焙里已含的低频天空遮挡**部分双计**，靠
+  `ao.strength` 收敛。
+- **屏幕侧 IBL 漫反射消费已退场**：`shadeAmbient` 只算镜面；IBL 现在只服务镜面、天空背景
+  与 SSR 的减法基线。`irradianceSH` / SH9 仍服务 **GI 的天空/探针输入**（别再把它当屏幕
+  IBL 漫反射加回成片 = 双计）。
+- 减法契约（历史，双通道时期）`ambient + (GI − IBL_diffuse)`：中间量可能为负，**不要加钳制**。
+- **GT 验收**：探针处 `GI_surface_diffuse`（债-172 起含天空）应逐法向接近
+  `E_sky_occluded + E_surface`；AO 只在 GI 间接漫反射那一项上施加，误差含"RTAO 的 AO 与
+  GT 的 AO 之差"。
 
 ### 3.3 现状：两个答案已经进渲染器（2026-11-01 接线）
 
 - **GI 项**：`RtgiBake` 的 9 张 RGBA32F 3D 贴图烘完即装进 `Resources` 发的 9 枚采样槽，
   `light.frag` 按世界位置三线性取系数 → `scene.slang::sh9Irradiance` 求 `E_GI(N)` →
-  `E_GI/π · albedo · (1−metallic)` 加到成片。门 = `rtgi.enabled` **且**烘焙成功 **且**
+  `E_GI/π · albedo · (1−metallic)` 加到成片。门 = 烘焙成功 **且**
   RGBA32F 支持线性过滤（否则 `grid.x = 0`，shader 一次采样都不发）。
 - **IBL 降额（2026-11-01 起按 §3.1 第二行）**：烘焙自债-172 起 **含天空**（miss 回落到均匀
-  多面体表，估计量 = 未遮挡 SH − 被遮挡部分）⟹ `light.frag` 在 GI 可消费时把 **漫反射 IBL
-  整项移除**（`shadeAmbient` 的 `diffuseWeight = 0`），只留镜面 + GI。GI 门关 ⟹ 权重恒 1 ⟹
-  出厂锚逐位不变。
+  多面体表，估计量 = 未遮挡 SH − 被遮挡部分）⟹ 屏幕侧 **漫反射 IBL 消费已整项退场**
+  （`shadeAmbient` 只算镜面），漫反射只来自 GI；天空背景与镜面 IBL 不受影响。
 - **透明段消费 GI（2026-11-02 已落地）**：`transparent.frag` 与不透明段**同一口径**——同一个
   `rtgi.slang::rtgiDiffuse`（算式只有一份，不抄第二份）、同一个 `rtgiGridReady` 门
   （`grid.x > 0.5`）、同一条「GI 可消费 ⟹ 漫反射 IBL 整项移除」规则（GI 含天空，留着 IBL
   漫反射 = 双计）。GI 门关 ⟹ 权重 1.0 且 GI 项恰为 +0 ⟹ 透明段逐位不变。描述符侧
   `addModelEntry` 对不透明/透明条目无条件追加 binding 36..45（批 M 按 SPV 声明过滤）。
-- GI 项的 AO 只来自 **rtao 档**（`ao.mode="rtao"` 时乘接触 AO）；`ssao` 档的 GI 项乘 1.0。
-  天空的遮挡在 GI 里由探针射线算，不是屏幕空间 AO（rtao 补的是它分辨不出的高频接触尺度）。
-- **SSAO 施加点**（**默认 `true`**，2026-11-01 翻默认）：AO pass 提前到 light **之前**，
-  `light.frag` 只把 AO 乘在 IBL 漫反射上（`shadeAmbient` 的 `aoVisibility` 参数），
-  直接光/GI/镜面不受影响；`taa` / `ao_apply` / `tonemap` 按同一枚标志（`readAoInLighting`）
-  跳过各自的整图乘法。⚠ 施加式是 `lerp(1, ao, ao.strength)`——**必须自己乘 lerp**，
-  AO 贴图里只有 `ao` 原字节（strength=0 时是写死的 1.0，其余档位没有 lerp）。
-  `in_lighting = false` = 旧形态（整图后乘），留作 A/B 对照臂。
+- GI 项的 AO 来自 **RTAO（唯一 AO 通道）**。
+  天空的遮挡在 GI 里由探针射线算，不是屏幕空间 AO（RTAO 补的是它分辨不出的高频接触尺度）。
+- **RTAO 施加点**：AO pass 在 light **之前**，`light.frag` 把 AO 乘在 **GI 间接漫反射**上
+  （不透明与透明段同口径）；直接光/镜面不受影响。
+  ⚠ 施加式是 `lerp(1, ao, ao.strength)`——**必须自己乘 lerp**，AO 贴图里只有 `ao` 原字节
+  （strength=0 时是写死的 1.0，其余档位没有 lerp）。`ao.strength = 0` 是唯一关法。
 - ~~⚠ **还没做的**：透明段消费 GI 网格~~ **已落地（2026-11-02）**：透明段与不透明段同吃
   `rtgi.slang`（同一 `rtgiDiffuse` / 同一 `rtgiGridReady` 门 / 同一「GI 可消费 ⟹ IBL 漫反射
-  整项移除」），见上。仍未做：多次弹射；逐像素把 SSAO 的 AO 与 GT 的逐探针 AO 对拍（通道
+  整项移除」），见上。仍未做：多次弹射；逐像素把 AO 与 GT 的逐探针 AO 对拍（通道
   已存在：`/shot` 的 `attachment:"ao"` 出 PNG，见 §4 产物与命令）。
 
 ## 4. 关键文件、行号与范围
@@ -146,7 +142,7 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 | `rgl/gfx/rt_gt_dump.cppm` | 155/211 sky dump/log；276/310 bounce dump/log | 落盘 + 汇总 |
 | `rgl/gfx/rt_gt_sky_math.cppm` | 44 `gtSkyCellFloats`；55/70/251/265 打包；97 求积误差；212/340 重放；383 求和 | 纯数学（可测） |
 | `rgl/shaders/rtgi.slang` | 绑定 36–45；`rtgiIrradiance` / `rtgiGridReady` / `rtgiDiffuse` | GI 取样面（不透明 + 透明共用同一份） |
-| `rgl/shaders/light.frag.slang` | `rtgiGridReady` / `rtgiDiffuse` 调用点；AO + GI 相加 | 不透明段 GI 消费 + SSAO 施加点 |
+| `rgl/shaders/light.frag.slang` | `rtgiGridReady` / `rtgiDiffuse` 调用点；AO + GI 相加 | 不透明段 GI 消费 + RTAO 施加点 |
 | `rgl/shaders/transparent.frag.slang` | `rtgiGridReady` / `rtgiDiffuse` 调用点（shadeAmbient 之后、shadeLights 之前） | 透明段 GI 消费（2026-11-02） |
 | `rgl/shaders/scene.slang` | 354 `sh9Irradiance`（唯一卷积式）；690–720 `RtgiParamsBlock` / `readAoInLighting` | 参数契约 + 共享卷积 |
 | `rgl/gfx/vkresources.cppm` / `_impl.cppm` | `ensureRtgiGridSlots`（界面 325 / 实现 342）；`installRtgiGridImages`（424） | 9 枚采样槽 + 占位/装槽 |
@@ -169,8 +165,8 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 | `tools/imgqa/data/judgments.lua` | 87 `rtgi-grid-gt-sky-visibility` | 判据表 |
 | `rgl/app/main_impl.cppm` | 219 `buildSceneTlas`；244 `runRtgiProbe`；268 `collectRtgiInstanceColors`；299 `gridParamsFrom`；325 `runRtGt`；390 `runRtgiGridBake` | 启动装配 |
 | `rgl/gfx/rtgi_bake.cppm` / `_impl.cppm` | 261 `RtgiBake`；`_impl:66` `gridImages`；`_impl:97` planes→9 张 3D 纹理 | 静态烘焙（**当前出厂 GI 的消费源**；表面探针为离线臂） |
-| `rgl/shaders/pbr.slang` / `scene.slang` | `pbr:110` `shadeAmbient`；`scene:354` `irradianceSH` | 实时 IBL |
-| `rgl/shaders/ao_apply.frag.slang` | 72 整图后乘 AO | 当前 SSAO 组合 |
+| `rgl/shaders/pbr.slang` / `scene.slang` | `pbr:110` `shadeAmbient`；`scene:354` `irradianceSH` | 镜面 IBL（屏幕漫反射已退场）+ GI 天空/探针输入 |
+| `rgl/shaders/ao_apply.frag.slang` | 72 整图后乘 AO | 退役前 SSAO 组合（历史） |
 | `qa/configs/proc_scene/runtime.lua` | 32–56 rtgi 块；38 `reference`；50–55 `grid` | 一期场景 |
 | `qa/configs/proc_scene/scene.lua` | 114–118 environment；117 `intensity` | 环境 |
 | `tests/test_env_sh.cppm` | 用例 7–10 | 采样器 |
@@ -180,19 +176,14 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 **产物与命令**：
 
 - 引擎：`just gates`（四步）；`just smoke --config-base qa/configs/proc_scene
-  --set rtgi.enabled=true --set rtgi.reference=true`；`just shot --config-base qa/configs/proc_scene
-  --name proc_scene_gt --set rtgi.enabled=true --set rtgi.reference=true`。
+  --set rtgi.reference=true`；`just shot --config-base qa/configs/proc_scene
+  --name proc_scene_gt --set rtgi.reference=true`。
 - 仪器：`just imgqa rtgi-grid`（含 `gt-sky-visibility` 与 L1/IBL 读数）；`just tools-check`（selftest）。
 - 图：`build/rgl/screenshots/proc_scene_gt.png`、`gt_sky_fraction.png`、`gt_ibl_raw.png`、
   `gt_ibl_residual.png`、`gt_ibl_ao.png`。
-- **GI + SSAO 组合的单次复现**（proc_scene）：
-  `just shot --config-base qa/configs/proc_scene --name gi_ao --set rtgi.enabled=true
-  --set scene:ao.strength=1.0 --set scene:ao.in_lighting=true`。
-  对照臂 = 同命令改 `in_lighting=false`（整图后乘）或去掉 `rtgi.enabled`（无 GI）。
-- **出厂档 SSAO 施加点 A/B**（bistro，AO strength 0.5）：
-  `just shot --name il_off --set scene:ao.in_lighting=false` —— 该臂逐位落在旧锚
-  （`6a3f48b0` / 门关三脚 `7ab9c6b6` / 湿面消融 `2fee04a3`）上，是「翻默认只改了施加点」
-  的机器证据。
+- 🔴 **GI + SSAO 组合与 SSAO 施加点 A/B 的复现命令已失效**（`rtgi.enabled` / `ao.mode` /
+  `ao.in_lighting` 全退役）：旧读数留在 §2/§3 作历史。现行 AO 只有 RTAO，
+  关法 = `--set scene:ao.strength=0`。
 - **AO 附件回读**（已存在的独立通道）：RPC `POST /shot {"attachment":"ao"}` → PNG；
   r8_unorm 原字节直接灌进 RGB（不过 gamma），见 `rgl/frame/capture_sink_impl.cppm` 的 r8 分支。
 

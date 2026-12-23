@@ -196,14 +196,13 @@ TEST_CASE("builtinIntent：配置枚举映射成语义档，且不出现实现�
 	};
 	CHECK(choiceOf("shadow.quality") == "hard");  // 代码默认 csm
 	CHECK(choiceOf("aa") == "off");
-	CHECK(choiceOf("ao") == "screen");
+	CHECK(choiceOf("ao") == "ray");
 	CHECK(choiceOf("gi") == "baked");
 	CHECK(choiceOf("contact_shadow") == "off");
 	CHECK(choiceOf("point_shadows") == "off");
 
 	// 换配置：每个语义槽都要跟着换，且不得把 evssm/fsr/rtao 这些实现名写进意图。
 	runtime.aa = AaMode::fsr;
-	runtime.aoMode = AoMode::rtao;
 	runtime.rtgiRealtime = true;
 	runtime.ssrEnabled = true;
 	runtime.velocityField = true;
@@ -363,7 +362,6 @@ TEST_CASE("resolve：同输入同 hash；状态顺序无关；解析结果按语
 	RuntimeConfig runtime;
 	ShadowConfig shadow;
 	runtime.aa = AaMode::taa;
-	runtime.aoMode = AoMode::rtao;
 	runtime.rtgiRealtime = true;
 	runtime.ssrEnabled = true;
 	shadow.mode = ShadowMode::pcss;
@@ -867,7 +865,6 @@ TEST_CASE("S3c 传递闭包：前置自己不生效时，下游不假装 active�
 TEST_CASE("S3c rtgi.di：蕴含烘焙能力（rtgiBake），不蕴含 realtime") {
 	const auto catalog = builtinFeatureCatalog();
 	RuntimeConfig noBake = baseRuntime();
-	noBake.rtgiEnabled = false;  // rtgiBake 能力位由装配层从 rtgi.enabled 推出
 	noBake.rtgiDi = true;
 	auto capability = allCapabilities();
 	capability.set(RgCapabilityKey::rtgiBake, false);
@@ -876,11 +873,10 @@ TEST_CASE("S3c rtgi.di：蕴含烘焙能力（rtgiBake），不蕴含 realtime")
 	CHECK(badReport.selectionRefusal.code == RgRefusalCode::capabilityMissing);
 	CHECK(badReport.selectionRefusal.feature == "rtgi.di");
 	CHECK(badReport.selectionRefusal.anchor == "rtgiBake");
-	CHECK(badReport.selectionRefusal.message.find("rtgi.enabled=false") != std::string::npos);
+	CHECK(badReport.selectionRefusal.message.find("rtgiBake") != std::string::npos);
 
 	// 回归锚：realtime=false + di=true + 烘焙在场 = 合法（di_point 的形态）
 	RuntimeConfig diOnly = baseRuntime();
-	diOnly.rtgiEnabled = true;
 	diOnly.rtgiDi = true;
 	const auto okState = builtinIntent(diOnly, ShadowConfig{});
 	const auto okReport = resolve(okState, catalog, allCapabilities());
@@ -894,7 +890,6 @@ TEST_CASE("S3c 一致性：报告里每个正交项 active ⟺ 在 report.active
 	for (bool realtime : {false, true}) {
 		auto runtime = baseRuntime();
 		runtime.rtgiRealtime = realtime;
-		runtime.rtgiEnabled = true;
 		runtime.rtgiDi = true;
 		const auto state = builtinIntent(runtime, ShadowConfig{});
 		const auto report = resolve(state, catalog, allCapabilities());
@@ -1109,11 +1104,9 @@ TEST_CASE("S1b provenance：shadow + picking + highlight + 多特性的整条序
 	runtime.aa = AaMode::taa;
 	runtime.velocityField = true;
 	runtime.velocityObjectMotion = true;
-	runtime.aoMode = AoMode::rtao;
 	runtime.rtgiRealtime = true;
 	runtime.rtgiDenoiseShape = true;
 	runtime.rtgiDenoiseSplitTail = true;
-	runtime.rtgiEnabled = true;
 	runtime.rtgiDi = true;
 	ShadowConfig shadow;
 	shadow.contactShadow = ContactShadowMode::screenSpace;
@@ -1318,7 +1311,6 @@ TEST_CASE("S4b-1 resolver：dynamic_tlas 前置由 gi.realtime 与 rtgiBake 裁�
 	};
 
 	RuntimeConfig enabled = baseRuntime();  // 五门保持关，isolate 出 dynamic_tlas 这一条
-	enabled.rtgiEnabled = true;
 	enabled.rtgiRealtime = true;
 	enabled.rtgiDynamicTlas = true;
 	const auto ok = reportFor(enabled, allCapabilities());
@@ -1336,7 +1328,7 @@ TEST_CASE("S4b-1 resolver：dynamic_tlas 前置由 gi.realtime 与 rtgiBake 裁�
 	CHECK_FALSE(has(bad.activeFeatures, "rtgi.dynamic_tlas"));
 
 	auto noBake = allCapabilities();
-	noBake.set(RgCapabilityKey::rtgiBake, false);  // 装配层从 rtgi.enabled 推出，这里直接清位
+	noBake.set(RgCapabilityKey::rtgiBake, false);  // 能力位正常由设备 RT 能力推出，这里直接清位做拒绝臂
 	const auto noBakeReport = reportFor(enabled, noBake);
 	REQUIRE(noBakeReport.selectionRefusal.refused());
 	CHECK(noBakeReport.selectionRefusal.code == RgRefusalCode::capabilityMissing);

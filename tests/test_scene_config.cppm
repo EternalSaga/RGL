@@ -1435,7 +1435,7 @@ TEST_CASE("runtime_config：aa 三态（批 14.6；缺键 = off、三值命中�
 	// 出厂画像：aa = off 且两个谓词都关。变异红线：默认被翻成 taa → 本条红（默认漂移 =
 	// 出厂就开一条时域滤波，而所有红线基线都是在 off 上拍的，没有任何判据会因此变红）。
 	{
-		TempLua f("rt_aa_default", "return {}\n");
+		TempLua f("rt_aa_default", "return { rtgi = { denoise_shape = false } }\n");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->aa == AaMode::off);
@@ -1454,7 +1454,7 @@ TEST_CASE("runtime_config：aa 三态（批 14.6；缺键 = off、三值命中�
 		CHECK(r->aaWantsFsr() == false);
 	}
 	{  // taa 态单独：只推导 TAA，**不**碰 velocity（denoise_shape 关时）
-		TempLua f("rt_aa_taa", R"lua(return { aa = "taa" })lua");
+		TempLua f("rt_aa_taa", R"lua(return { aa = "taa", rtgi = { denoise_shape = false } })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->aa == AaMode::taa);
@@ -1488,7 +1488,7 @@ TEST_CASE("runtime_config：aa 三态（批 14.6；缺键 = off、三值命中�
 	// 「velocity_field=true × aa=off = 每帧白付全屏 pass + RT」被**结构性**消灭。
 	// 变异红线：解析器重新读该键 → 本条红（velocityField 被置 true）。
 	{
-		TempLua f("rt_aa_off_vel_on", R"lua(return { aa = "off", velocity_field = true })lua");
+		TempLua f("rt_aa_off_vel_on", R"lua(return { aa = "off", velocity_field = true, rtgi = { denoise_shape = false } })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->aaWantsFsr() == false);
@@ -1499,7 +1499,7 @@ TEST_CASE("runtime_config：aa 三态（批 14.6；缺键 = off、三值命中�
 	// 失效形态 = 去噪 temporal 的 motion 静默全 0（静态机位读数全绿、运动机位拖影）。
 	{
 		TempLua f("rt_denoise_off_vel", R"lua(return { aa = "off",
-			rtgi = { enabled = true, realtime = true, restir = true, denoise_shape = true } })lua");
+			rtgi = { realtime = true, restir = true, denoise_shape = true } })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->aaWantsFsr() == false);
@@ -1510,25 +1510,17 @@ TEST_CASE("runtime_config：aa 三态（批 14.6；缺键 = off、三值命中�
 	// "velocity 落在 taa 之后"，那条防御性覆盖从此变成可达判据）。
 	{
 		TempLua f("rt_denoise_taa_vel", R"lua(return { aa = "taa",
-			rtgi = { enabled = true, realtime = true, restir = true, denoise_shape = true } })lua");
+			rtgi = { realtime = true, restir = true, denoise_shape = true } })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->aaWantsTaa() == true);
 		CHECK(r->velocityField == true);
 	}
 	// 反向：denoise_shape = false 时 rtgi 的其余门**不得**顺手打开速度场（否则默认档每帧白付
-	// 一条全屏 pass + RT）。变异红线：derive 写成只看 rtgiEnabled → 本条红。
+	// 一条全屏 pass + RT）。变异红线：derive 写成恒 true（不看 denoise_shape）→ 本条红。
 	{
 		TempLua f("rt_denoise_off_novel", R"lua(return { aa = "off",
-			rtgi = { enabled = true, realtime = true, restir = true, denoise_shape = false } })lua");
-		auto r = loadRuntimeConfig(f.pathStr());
-		REQUIRE(r.has_value());
-		CHECK(r->velocityField == false);
-	}
-	// 反向：denoise_shape 而 rtgi.enabled = false —— 没有 RT 烘焙就没有去噪尾，不派生速度场。
-	{
-		TempLua f("rt_denoise_disabled_vel", R"lua(return { aa = "off",
-			rtgi = { enabled = false, denoise_shape = true } })lua");
+			rtgi = { realtime = true, restir = true, denoise_shape = false } })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->velocityField == false);
@@ -1582,7 +1574,7 @@ TEST_CASE("runtime_config：velocity.object_motion 未配置 = 由 aa 蕴含（D
 	}
 	{  // 蕴含来源只能是 aaWantsFsr()，不是 velocityField：denoise_shape 不得顺带开物体速度
 		TempLua f("rt_om_denoise", R"lua(return { aa = "off",
-			rtgi = { enabled = true, realtime = true, restir = true, denoise_shape = true } })lua");
+			rtgi = { realtime = true, restir = true, denoise_shape = true } })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->velocityField == true);

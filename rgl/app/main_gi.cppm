@@ -16,8 +16,8 @@ module;
 //     装错要怎么响亮地死**"。
 //   · main:scene = 场景实体注册、HDR/AO 后处理链、FSR 可用性判定、剔除候选表、Renderer
 //     构造。它回答的是"**渲染后端怎么拼起来**"。
-//   ⟹ 判据 = **被测对象是不是 GI 的时域/探针语义**。本单元里每一个 throw 都在判 GI 的蕴含关系
-//     （`rtgi.realtime` ⇒ `rtgi.enabled`、图里有 pass ⇒ 注册表有条目），而 main:scene 里的
+//   ⟹ 判据 = **被测对象是不是 GI 的时域/探针语义**。本单元里每一个 throw 都在判 GI 的装配事实
+//     （`rtgi.realtime` 的门、图里有 pass ⇒ 注册表有条目），而 main:scene 里的
 //     每一个 throw 都在判后端装配顺序。两类失败没有一条重合。
 //
 // 顺带一条真实收益：`assembleRtgiTrace` 与 `assembleRtgiDi` 的入参表（各 9~11 项）
@@ -251,8 +251,8 @@ void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
 	const auto slots = rtgiBake.traceSlots();
 	if (!slots)
 		throw std::runtime_error(
-			"rtgi.di=true 但 RtgiBake 没给出 trace 槽（TLAS）——rtgi.di 蕴含 rtgi.enabled，"
-			"烘焙没跑/RtgiBake::run 失败/buildSceneTlas 没跑三者之一；DI 不另建第二份 TLAS");
+			"rtgi.di=true 但 RtgiBake 没给出 trace 槽（TLAS）——烘焙没跑 / RtgiBake::run 失败 / "
+			"buildSceneTlas 没跑三者之一；DI 不另建第二份 TLAS");
 	computeRegistry.add(std::make_unique<RtgiDiInitial>(device, resources, rtCache, sceneData,
 		slots->tlas, depthSlot, normalSlot, albedoSlot, metalroughSlot, diLightSlot,
 		renderExtent, /*enabled=*/true),
@@ -325,9 +325,8 @@ void registerAtrousStages(ComputeRegistry& computeRegistry, DeviceContext& devic
  *  1. `rtgiBake == nullptr` 而图里有 ReSTIR 生产段 pass —— 装配错（调用方漏传），不是配置错。
  *     判它没意义？不：这条把「图与装配的判据分家」从"Renderer 构造期 throw 一条不点 rtgi 的名"
  *     变成"这里 throw 并点名"。判据 = 图事实（编译产物里有没有这条 pass），不是配置意图。
- *  2. `bake->traceSlots()` 无值 —— `rtgi.realtime=true` 而 `rtgi.enabled=false`，或烘焙跑了但
- *     失败。这是**蕴含关系**的判点（`rtgiRealtime` 声明处写了"门开但 enabled=false = 启动期硬
- *     失败"），回落 = 图看起来正常而 GI 来源不明。
+ *  2. `bake->traceSlots()` 无值 —— 烘焙跑了但失败。这是**装配事实**的判点，回落 = 图看起来
+ *     正常而 GI 来源不明。
  *  3. G-buffer normal 槽不在场（`gbSlots` 无值）—— 装饰器的 G-buffer 契约表判据已经保证图里有
  *     那些附件，而 `gbSlots` 是 `deferredMode || ssrDecorated` 才领的；rtgi_trace 的锚点是
  *     deferred 光照 pass ⟹ deferredMode 必真 ⟹ 本判据今天不可达。留着它是**防御性断言**
@@ -373,8 +372,8 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	if (!slots)
 		throw std::runtime_error(
 			"rtgi.realtime=true 但 RtgiBake 没给出 trace 槽（TLAS / 颜色表 / 天空表）——"
-			"三种来源之一：rtgi.enabled=false（实时 trace 蕴含它，烘焙没跑）；RtgiBake::run 返回 "
-			"Error（烘焙失败，看启动日志 rtgi 那几行）；buildSceneTlas 没跑（TLAS 地址为 0）。"
+			"两种来源之一：RtgiBake::run 返回 Error（烘焙失败，看启动日志 rtgi 那几行）；"
+			"buildSceneTlas 没跑（TLAS 地址为 0）。"
 			"实时 trace 不另建第二份 TLAS/颜色表（那是第二个真相源），所以烘焙不在场就没法接");
 	if (!gbSlots)
 		throw std::runtime_error(
@@ -452,7 +451,7 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 
 /**
  * ReSTIR DI Stage 4b 节点体登记的入口（从 assembleBackEnd 抽出；判据见文件头）。
- * 与实时 GI 链**独立**：它只要求 `rtgi.enabled` 的 TLAS（由调用方的 `diBake` 指针体现），
+ * 与实时 GI 链**独立**：它只要求启动期烘焙的 TLAS（由调用方的 `diBake` 指针体现），
  * 门关 = 整段不进 = 注册表里那些条目缺席，而图里也没有那几条 pass（装饰器同吃图事实）
  * ⟹ 执行器构造期那条「图里有 compute pass 而表里无条目即 throw」的核对不会误红。
  */
@@ -465,7 +464,7 @@ void registerDiChain(ComputeRegistry& computeRegistry, DeviceContext& device,
 		if (!diBake || !gbSlots)
 			throw std::runtime_error(
 				"rtgi.di=true 但 DI 装配缺依赖：TLAS 烘焙指针或 G-buffer 槽表不在场——"
-				"装饰器已通过（rtgi.enabled=true + deferred 图），因此这是装配接线漂移");
+				"装饰器已通过（deferred 图），因此这是装配接线漂移");
 		const uint32_t diDepthSlot = orThrow(resources.ensureDepthSampleSlot(),
 			"rtgi.di: 深度采样槽分配失败");
 		const uint32_t diLights = resources.diLightSlot();

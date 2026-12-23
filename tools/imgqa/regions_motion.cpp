@@ -427,8 +427,7 @@ int runRegionsMotionCapture(const Args& args, const RegionPose& pose, const std:
 
     ProfileOpts o;
     o.deliveryConfigDir = configDir;  // 红线：交付副本，不是合成绿（也不用夜景档）
-    o.overrideRtgiEnabled = true;     // 第 11 枚例外门
-    o.overrideRtgiRealtime = true;    // 第 12 枚
+    o.overrideRtgiRealtime = true;    // 例外门（RT 恒前置，`rtgi.enabled` 键已删）
     o.taaClipMode = args.number("--clip");      // 0 = 不写键 ⟹ makeProfile 出声（见 --clip 的说明）
     o.taaClipSoft = args.number("--clip-soft");
     o.hasCamera = true;               // 机位从第 1 帧就对上（进场第一档就是它）
@@ -439,7 +438,7 @@ int runRegionsMotionCapture(const Args& args, const RegionPose& pose, const std:
     makeProfile(profileDir, o);
 
     std::printf("\n── 往返阶梯 · 机位 %s ────────\n", tag.c_str());
-    std::printf("  配置 %s（交付副本 + rtgi.enabled/rtgi.realtime）｜产物 → %s/row<NN>/\n",
+    std::printf("  配置 %s（交付副本 + rtgi.realtime）｜产物 → %s/row<NN>/\n",
         configDir.c_str(), armDir.string().c_str());
 
     MotionProvenance prov;

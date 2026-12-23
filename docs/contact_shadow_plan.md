@@ -35,8 +35,8 @@
 
 ## 2. 为什么 AO 补不了、为什么必须是一条独立 pass
 
-**AO 补不了**：出厂 `ao.in_lighting` 之后 SSAO/RTAO 只乘 **IBL 漫反射**或 **GI 间接漫反射**，
-**直接光那一项不过 AO**（施加点选路 → `light.frag` 的 AO 施加点段 + `readAoMode`）。
+**AO 补不了**：AO 恒为 RTAO、只乘 **GI 间接漫反射**，
+**直接光那一项不过 AO**（施加点 → `light.frag` 的 AO 施加点段）。
 而这条亮缝正是**直接光**的缺陷 ⟹ 遮蔽必须乘在直接光上。裁决原文 =
 `docs/rtgi_plan.md` §4.3「按光照项分工」表里「直接光 | 阴影贴图（接触阴影缺）| 该 —— 补接触」
 那一格。
@@ -59,11 +59,11 @@
 `contact_shadow = false` 这种活体，静默读成 off = 「已经配好接触阴影的目录看起来一切正常
 而它什么都没接」。启动即失败并点名新写法。
 
-| 档 | 遮挡来源 | shader | 蕴含 `rtgi.enabled` | 屏幕外遮挡体 |
+| 档 | 遮挡来源 | shader | RT/TLAS | 屏幕外遮挡体 |
 |---|---|---|---|---|
 | `"off"` | —（图里没有这条 pass） | — | — | — |
-| `"ss"` | 本帧深度缓冲，16 步屏幕空间深度步进 | `contact_shadow_ss.frag.slang` | **不蕴含** | **看不见**（按可见处理）|
-| `"rt"` | 启动期烘焙那枚 TLAS，沿太阳方向一条短射线 | `contact_shadow_rt.frag.slang` | **蕴含** | 看得见（真三维 TLAS）|
+| `"ss"` | 本帧深度缓冲，16 步屏幕空间深度步进 | `contact_shadow_ss.frag.slang` | **不碰** | **看不见**（按可见处理）|
+| `"rt"` | 启动期烘焙那枚 TLAS，沿太阳方向一条短射线 | `contact_shadow_rt.frag.slang` | **要 TLAS**（RT 恒前置） | 看得见（真三维 TLAS）|
 
 **共用面**（两档只换一份 SPV，其余全同）：同一条 pass（state = `contact_shadow`）、同一张
 R8 可见度附件、同一个 `light.frag` 施加点（binding 17 采样 + 18 共享 sampler）、同一个
@@ -76,14 +76,14 @@ R8 可见度附件、同一个 `light.frag` 施加点（binding 17 采样 + 18 �
 **binding 并集一次绑好**（4 depth / 5 point sampler / 6 position / 7 normal / 8 TLAS），
 SPV 没声明的由 `bakeBindingMappings` 按真声明集合裁掉（批 M）。两档**共用 6/7** 号段就是这个
 设计的直接后果：按档各写一份 binding = 两份会漂而不报错的真相源。
-🔴 唯一按档分支的是 **8 号**：`rtgi.enabled=false` 时那枚 TLAS 描述符从未被写入堆槽，
-ss 档追加它 = 指向无主槽。图侧同源的一条 = ss 档那条 plan 声明 depth 的 sampleRead、rt 档不
+🔴 唯一按档分支的是 **8 号**：RT 恒前置（`rtgi.enabled` 键已删），那枚 TLAS 描述符恒在场，
+但 ss 档不需要它、追加它等于白绑一个无读者槽。图侧同源的一条 = ss 档那条 plan 声明 depth 的 sampleRead、rt 档不
 声明（`planContactShadowSs` / `planContactShadowRt`，档差就在这一格），两处必须同源，否则 ss
 少声明 → VVL 布局不符。
 
-**蕴含关系是档相关的**，两个判点各管一半：lint 侧（`gate_lint_impl.cppm` 的 `contact_shadow`
+**TLAS 依赖是档相关的**，两个判点各管一半：lint 侧（`gate_lint_impl.cppm` 的 `contact_shadow`
 **warn**）与装配侧（`main:shadow_slots::contactTlasSlotOrThrow`）**都只判 rt 档**。判据本体 =
-`ss` 档读深度缓冲，`rtgi.enabled=false` 是它的**正常用法**而不是错配。
+`ss` 档读深度缓冲，不碰 RT 是它的正常用法而不是错配。
 
 ## 4. 调参常量
 
@@ -143,7 +143,7 @@ ss 档另有 `kContactThicknessRadii = 0.0002`（≈ 7 mm，最小视深差）�
 真解 = **rt 档**（三维射线，看得见屏幕外与竖直面后面的真几何）。
 
 **rt 档两条**：
-① 蕴含 `rtgi.enabled`（TLAS 只有一条来路 = `RtgiBake::traceSlots()->tlas`，
+① 要 TLAS（RT 恒前置；TLAS 只有一条来路 = `RtgiBake::traceSlots()->tlas`，
 不另建第二枚 —— 逐帧 refit 只打中其中一枚）。
 ② 🔴 **射线原点必须走 `rtgiGridShift` 桥接**（`P_rt = P + rtgiGridShift`）。这一度被当成 rt 档的
 质量缺陷（「向阳侧方向错误 + 中景细杆 0 命中」，2026-11-07 一度据此把配置名改成
@@ -358,14 +358,13 @@ y[+0.57,+1.59] m、z[+5.79,+6.70] m ⟹ **背景绿篱/墙**。它出现在那�
 
 | 配置 | 结果 |
 |---|---|
-| `rtgi.enabled=false` + `rtgi.realtime=false` + `ao.mode="ssao"` + `contact_shadow="ss"` | **PASS errors=0 warnings=0**（2026-11-07 复测）——ss 档不依赖 RT |
-| 同上但 `contact_shadow="rt"` | **拒启动**，消息点名四种来源并指向另一档：`shadow.contact_shadow = "rt" 但拿不到 TLAS 堆槽——**rt 档**蕴含 rtgi.enabled … 不依赖 RT 的另一档 = contact_shadow = "ss"` |
+| `contact_shadow="ss"`（RT 恒前置） | **PASS errors=0 warnings=0**（2026-11-07 首次复测）——ss 档不依赖 RT |
+| ~~`rtgi.enabled=false` + `contact_shadow="rt"`~~ | **已不可构造**（`rtgi.enabled` 键已删）；rt 档要 TLAS，RT 恒前置 ⟹ 恒满足。历史读数：当年拒启动并点名四种来源 |
 | 自定义 Lua 图（有 deferred light + G-buffer 契约表五通道，但**插入点之前没有任何 pass 写 depth**）+ `contact_shadow="ss"` | **拒启动**（2026-12-08 起，长程计划 §2 不变量 5）：`contact_shadow.ss` 的 plan 报 `missingRole` / anchor `depth` =「ss 档要读 depth，但插入点之前没有任何 pass 写 depth」。旧口径是引用规范名 `depth` 照插、判定交回 compile，可 ss 档连名字都反查不到 ⟹ compile 对这种图**放行**（它只校验声明过的引用），少一条输入的产物会带着「已经接好」的脸跑起来。rt 档不受影响（它本来不读深度）。⚠ 没有可直接跑的出厂配置能造出这种形态（只有自定义图能）⟹ 判据钉在 `tests/test_render_graph.cppm`「contact_shadow.ss 借不到前驱 depth 写者」那条，变异 N1–N3 实测红 |
 | `contact_shadow="rt-experimental"` | **拒启动**（未知值）：`contact_shadow must be "off", "ss" or "rt", got "rt-experimental"` ⟹ 那个改名只存在过几小时，配置面**只有一个 rt 名字**（钉在 `tests/test_scene_config.cppm` 的非法值清单里，防止改名残留成两个都能写的双真相源） |
 
-⚠ 第一条必须**同时**关 `rtgi.realtime` 与把 `ao.mode` 换回 `"ssao"`：出厂这两扇门也蕴含
-`rtgi.enabled`，不一起关就撞在**别人家**的蕴含上（实测第一条就是被 `ao.mode="rtao"` 拒的）。
-这三枚 `--set` 是诊断注入，**没有改任何出厂默认**。
+⚠ 双通道/RT 总门时代的复现配方（同时关 `rtgi.realtime`、把 `ao.mode` 换回 `"ssao"`）已随
+`rtgi.enabled` / `ao.mode` 两枚键一起退役，不能再跑。那时的 `--set` 是诊断注入，**没有改任何出厂默认**。
 
 ### 7.5 VVL（`--sync` 臂）与确定性
 
@@ -378,7 +377,7 @@ y[+0.57,+1.59] m、z[+5.79,+6.70] m ⟹ **背景绿篱/墙**。它出现在那�
 
 `tools/cpu_baseline.py` 的 profiler 给**逐 pass 的 GPU 时间戳**，`contact_shadow` 那一行
 **在场**（不是拿 frame p50 之差做代理）。臂表新增 `contact-ss` / `contact-rt` 两臂
-（先例 = `rtao-on` / `ssr-on`）。口径 = `--repeat 3`（同配置同会话连跑，取中位 + 带）。
+（先例 = `ssr-on`）。口径 = `--repeat 3`（同配置同会话连跑，取中位 + 带）。
 
 | 臂 | `gpu\|contact_shadow` 中位 | 该 zone 的带 | 可 A/B | `gpu.frame` | frame p50 | draws |
 |---|---|---|---|---|---|---|

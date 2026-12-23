@@ -172,12 +172,12 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	for (const auto& k : runtimeConfigKnownKeys())
 		if (k.starts_with("meshlet."))
 			meshletKeys.push_back(k);
-	CHECK(rules.size() == 58u);       // 截图通路收敛：G-buffer 直读门那条 error 规则随配置面一起删
+	CHECK(rules.size() == 56u);       // 截图通路收敛：G-buffer 直读门那条 error 规则随配置面一起删
+	                                  // −2 = 砍旧退化链：contact_shadow / point_shadows 的「蕴含
+	                                  //      rtgi.enabled」两条 warn 随配置门删除
 	                                  // +1 = 债-140 §27 meshlet.mdi_shadow_direct 跨键宿主残留行
-	                                  // +1 = 债-178 contact_shadow **rt 档**蕴含 rtgi.enabled 的 warn 行
 	                                  // +1 = ★18-B2 meshlet.shadow_lod_near 跨键宿主残留行（宿主第二脚
 	                                  //        = shadow_lod ≥ 0，与 shadow_proxy / mdi_shadow 同形态）
-	                                  // +1 = 本刀 point_shadows 非 off 档蕴含 rtgi.enabled 的 warn 行
 	                                  // +1 = gpu_frame_overlap 无前置挂号线（docs/在飞帧_plan.md §2）
 	                                  // （三档化后规则数不变：一条规则换了谓词，不是加一条）
 	                                  // （19 行 nullptr 挂号 + 25 行谓词；债-129 S2：
@@ -203,18 +203,25 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	};
 	for (const auto& k : echo)
 		CHECK_MESSAGE(*coveredBy(k), "来源键既无块条目也无独立行（没回答「生效前置是什么」）: ", k);
-	for (const auto& k : shadowEcho)
+	// 砍旧退化链：RTGI 设备能力成为硬前置后，contact_shadow / point_shadows 不再有可表达的
+	// 「生效前置」（旧的「蕴含 rtgi.enabled」warn 已删；TLAS 缺席仍由装配层硬失败）。
+	// 显式豁免而不是悄悄漏挂：其余来源键仍逐枚要求覆盖。
+	constexpr std::array<std::string_view, 2> kNoGateNeeded{"contact_shadow", "point_shadows"};
+	for (const auto& k : shadowEcho) {
+		if (std::ranges::find(kNoGateNeeded, k) != kNoGateNeeded.end())
+			continue;
 		CHECK_MESSAGE(*coveredBy(k), "来源键既无块条目也无独立行（没回答「生效前置是什么」）: ", k);
+	}
 	for (const auto& k : meshletKeys)
 		CHECK_MESSAGE(*coveredBy(k), "来源键既无块条目也无独立行（没回答「生效前置是什么」）: ", k);
 	// 去重门数钉在「独立行 ∪ 块条目」的并集上（= 三方来源键数之和）。
 	std::vector<std::string> unionGates = rules;
 	unionGates.insert(unionGates.end(), blockKeys.begin(), blockKeys.end());
-	CHECK(distinctGateCount(unionGates) == 77u);  // +1 = meshlet.mdi_shadow_direct（债-140 §27）；+1 = contact_shadow（债-178）
+	CHECK(distinctGateCount(unionGates) == 75u);  // −2 = 砍旧退化链删掉的 contact_shadow / point_shadows 两条 warn
+	                                              // +1 = meshlet.mdi_shadow_direct（债-140 §27）
 	                                              // +1 = rpc_host（诊断门回显新增；两条规则同键去重后 +1）
 	                                              // +1 = gpu_frame_overlap（在飞帧 I 批新增的独立门）
 	                                              // +1 = meshlet.shadow_lod_near（★18-B2；块条目与残留行同名，去重后只 +1）
-	                                              // +1 = point_shadows（顶层键新增独立 warn 行）
 	                                              // +11 = point_shadow_policy.*（I2 Phase 1a 块条目）
 	// 反向：独立行与块条目吃的都必须是已知来源键（陈旧/拼错门名）。
 	auto known = [&](std::string_view k) {
@@ -443,70 +450,6 @@ TEST_CASE("gate_lint warn 组（shadow）：izb 开 = warn（交付默认已关�
 	// 反向：交付默认（izb 关）零 findings —— 变异红线：谓词写成恒真即红
 	CHECK(find(lint(DiagnosticsConfig{}, def, kHappyEnv), "izb.on")
 		== nullptr);
-}
-
-TEST_CASE("gate_lint warn 组（shadow）：contact_shadow **只有 rt 档**蕴含 rtgi.enabled（三档化的核心判据）") {
-	// 这条规则是三档化里**唯一档相关**的 lint 判据，也是两档**语义差别**的机器化表达：
-	// ss 档读本帧深度缓冲，`rtgi.enabled=false` 是它的正常用法；rt 档追 TLAS，那扇门是前置。
-	// 变异红线：
-	// ① 谓词写成 `contactShadow != off`（把 ss 也判进去）→ 「ss 档 + rtgi 关 = 不喊」那条红
-	//    = 屏幕空间档在每一次不依赖 RT 的正常运行里被假警淹一下（假警的长期代价是把真警淹掉）；
-	// ② 谓词整个删掉 → 「rt 档 + rtgi 关 = warn」那条红；
-	// ③ 谓词反了（判 rtgiEnabled 而不是 !rtgiEnabled）→ 两条同时红。
-	const auto def = passesOf(deferredRenderGraphDesc());
-	{  // 正例：rt 档 + rtgi 关 ⟹ 恰一条 warn，且消息要**指向另一档**（只喊"你错了"不喊"怎么办"
-	   // 的 warn 等于让人把门关掉，而关掉不是这里的解）
-		const auto fs = lint(DiagnosticsConfig{}, def, kHappyEnv,
-			ShadowConfig{.contactShadow = ContactShadowMode::rayTraced});
-		REQUIRE(find(fs, "contact_shadow") != nullptr);
-		CHECK(find(fs, "contact_shadow")->severity == GateSeverity::warn);
-		CHECK(find(fs, "contact_shadow")->message.find("rtgi.enabled") != std::string::npos);
-		CHECK(find(fs, "contact_shadow")->message.find("\"ss\"") != std::string::npos);
-	}
-	{  // 反向①（本用例的主角）：**ss 档 + rtgi 关 = 不喊**。这一条就是「接触阴影不再依赖 RT」
-	   // 在 lint 层的断言，与实机那条 `--set rtgi.enabled=false --set shadow:contact_shadow="ss"`
-	   // 冒烟 errors=0 互为表里（实机那条在 docs/contact_shadow_plan.md §验收）。
-		const auto fs = lint(DiagnosticsConfig{}, def, kHappyEnv,
-			ShadowConfig{.contactShadow = ContactShadowMode::screenSpace});
-		CHECK(find(fs, "contact_shadow") == nullptr);
-	}
-	{  // 反向②：rt 档 + rtgi **开** = 不喊（蕴含满足）
-		RuntimeConfig r;
-		r.rtgiEnabled = true;
-		CHECK(find(lint(DiagnosticsConfig{}, def, kHappyEnv,
-			ShadowConfig{.contactShadow = ContactShadowMode::rayTraced}, r), "contact_shadow")
-			== nullptr);
-	}
-	{  // 反向③：出厂默认（off）不喊
-		CHECK(find(lint(DiagnosticsConfig{}, def, kHappyEnv), "contact_shadow") == nullptr);
-	}
-}
-
-TEST_CASE("gate_lint warn 组（shadow）：point_shadows 非 off 档本阶段都蕴含 rtgi.enabled") {
-	// I2 Phase 1c：rt / rt_ssp / hybrid 是光追后端；evssm 本阶段临时共用含 RayQuery 的
-	// point_shadow SPV（Phase 3 拆分后可能放开，TODO 在 catalog 的 point_shadows.evssm 条目）。
-	// 变异红线：谓词退回 `== rt` → 三个新档的正例红；谓词写成恒真 → off 的反例红；
-	// 丢掉 !rtgiEnabled → rtgi 开着的反例红。
-	const auto def = passesOf(deferredRenderGraphDesc());
-	CHECK(find(lint(DiagnosticsConfig{}, def, kHappyEnv), "point_shadows")
-		== nullptr);  // 出厂 off 不喊
-	for (const PointShadowMode m :
-		{PointShadowMode::rt, PointShadowMode::rtSsp, PointShadowMode::evssm,
-			PointShadowMode::hybrid}) {
-		const auto fs = lint(DiagnosticsConfig{}, def, kHappyEnv,
-			ShadowConfig{.pointShadows = m});
-		REQUIRE_MESSAGE(find(fs, "point_shadows") != nullptr, pointShadowModeName(m));
-		CHECK(find(fs, "point_shadows")->severity == GateSeverity::warn);
-		CHECK(find(fs, "point_shadows")->message.find("rtgi.enabled") != std::string::npos);
-		// 消息要把「哪些档、为什么、Phase 3 可能放开」都写出来（只喊"你错了"的 warn 等于让人
-		// 把门关掉，而关掉不是这里的解）。
-		CHECK(find(fs, "point_shadows")->message.find("rt_ssp") != std::string::npos);
-		CHECK(find(fs, "point_shadows")->message.find("Phase 3") != std::string::npos);
-		RuntimeConfig r;
-		r.rtgiEnabled = true;
-		CHECK(find(lint(DiagnosticsConfig{}, def, kHappyEnv,
-			ShadowConfig{.pointShadows = m}, r), "point_shadows") == nullptr);
-	}
 }
 
 TEST_CASE("gate_lint warn 组（shadow）：izb.dump_frame × izb 关") {

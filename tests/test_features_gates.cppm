@@ -228,7 +228,7 @@ TEST_CASE("rtgiSupported 真值表：配置门 × 五能力位 all-or-nothing（
 }
 
 TEST_CASE("describeMissingRtgi / describeMissingRtPipeline：失败消息点名缺项") {
-	// 为什么值得测：2026-11-01 转正裁决把 rtgi.enabled=true 改成**启动期硬失败**（本仓不承诺
+	// 为什么值得测：2026-11-01 转正裁决把缺 RT 能力改成**启动期硬失败**（本仓不承诺
 	// 无 RT 设备），而这个失败路径**没有真机可验**（三台工作机器都支持 RT）。能验的一半就是
 	// 这条：决策函数（rtgiSupported）与文案函数（describeMissing*）必须对同一组能力位给出一致
 	// 结论，且文案真的点名了缺的那条。真机 throw 路径由 precheckDevice 的同族机制保证（见文件

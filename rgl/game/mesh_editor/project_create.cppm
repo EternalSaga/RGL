@@ -261,7 +261,6 @@ std::expected<std::string, Error> renderRuntimeLua() {
 	winSize.append(DataValue::integer(1600));
 	winSize.append(DataValue::integer(900));
 	DataTable rtgi;
-	rtgi.set("enabled", DataValue::boolean(false));
 	rtgi.set("denoise_shape", DataValue::boolean(false));
 	rtgi.set("denoise_split_tail", DataValue::boolean(false));
 	DataTable root;

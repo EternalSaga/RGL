@@ -52,7 +52,7 @@ std::vector<SubcommandSpec> transparentGiSpecs()
                 "`.glb`/manifest（错误消息给生成命令）· 采集尺寸不符 · 五个区域/红块正面屏幕"
                 "四边形互相重叠（含与红块重叠）· `redness(ref) − redness(neutral)` 为负"
                 "（场景摆反了）· camera.lua 与 manifest 机位不一致 · 区域红度低于测量地板。",
-                "冻结配置 = `qa/configs/transparent_gi/`（**显式 `rtgi.enabled = true`**；"
+                "冻结配置 = `qa/configs/transparent_gi/`（RT 恒前置；"
                 "grid AABB 覆盖被测表面 z=1 及其 +Z 前半球，z 下界 = 板深度——z<1 的探针在板"
                 "背后，会先打到板本身）；工具只在**副本**上打开 RPC 采集门，仓库里的冻结目录"
                 "一个键不碰。单帧采集（第 ≥8 帧、1280x720，走 RPC `/shot`）。",

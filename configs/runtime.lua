@@ -421,27 +421,15 @@ return {
         rebase = true,
     },
 
-    -- ── RTGI（光线查询路线的全局光）总门 ——🔴 **设备创建期**门，不是运行期开关 ──
-    -- 🔴 出厂态 = **开**（`enabled = true`，2026-11-02 转正，见下面本键那行）。下面说的
-    --   「关」是 `enabled = false` 那一档（QA 靶目录与回落值仍是它），不是出厂态。
-    -- 关 = 逻辑 device **一个 RT 扩展都不启用、一个 RT 特性结构都不链接**，
-    --   不是"启了但没用"。为什么必须做到这一层：运行期分支挡不住着色器/驱动对源码差异的
-    --   重排，而"启用了扩展但没用"本身就改变了设备形态 ⟹ 门关态必须与"RT 代码不存在"
-    --   逐位相同（docs/rtgi_plan.md §8 的硬性要求；与上面 ssr.enabled「图里根本没有那个
-    --   pass」是同一种结构性旁路）。
-    -- 开 = 请求启用三条扩展（VK_KHR_acceleration_structure + VK_KHR_ray_query +
+    -- ── RTGI（光线查询路线的全局光）——🔴 **RT 是硬前置，不是配置开关** ──
+    -- 设备创建期请求三条扩展（VK_KHR_acceleration_structure + VK_KHR_ray_query +
     --   VK_KHR_deferred_host_operations，第三条是前两条的 depends 前置，必须一起启用）与
-    --   两个特性结构（accelerationStructure / rayQuery）。
-    --   🔴 **整组**启用：三项能力缺一即整体不启用（部分启用 = 启了扩展永不使用），回落到与
-    --   门关完全相同的形态，不坏启动。判定条件唯一住在 rgl/features.cppm 的 rtgiSupported，
-    --   本文件不重述它，只看配置这一枚布尔。
-    --   生效现场看启动日志 `Device rtgi gate: wanted=… -> enabled=…` 那一行，三种形态一眼可分：
-    --   wanted=false（门没要）/ wanted=true enabled=false（门要了但这台设备能力不齐）/
-    --   enabled=true（三条扩展已出现在上面的扩展清单里）。
-    -- 本键**只到设备形态**：渲染图里还没有任何 RT pass，开了它画面逐位不变（RTGI 批 2 起
-    -- 才建加速结构）。改它要走重启（创建期量，RuntimeConfig 只在启动期读一次）。
-    -- 默认值唯一真相源 = RuntimeConfig::rtgiEnabled 成员初始化（rgl/runtime_config.cppm）；
-    -- 本文件不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
+    --   两个特性结构（accelerationStructure / rayQuery）。判定条件唯一住在
+    --   rgl/features.cppm 的 rtgiSupported，本文件不重述它。
+    -- 🔴 **无 RT 设备 = 启动失败并点名缺哪条**（2026-11-01 转正裁决：本仓不承诺无 RT 设备，
+    --   不设计静默降级——静默回落会让同一份配置在不同机器上出两种画面）。原 `rtgi.enabled`
+    --   总门已删，不再有 RT-off 退化档。
+    -- 生效现场看启动日志 `Device rtgi gate: …` 那一行。
     rtgi = {
         -- ⚠ **2026-11-19 交付默认（用户拍板）**：`denoise_shape` / `denoise_split_tail`
         --   两枚转 true（ReSTIR 分通道尾）。`restir` 键已删：2026-12-08 动态 RTGI 完全由 ReSTIR
@@ -452,24 +440,16 @@ return {
         --   à-trous 尾锚 `68a09034` = `--set rtgi.denoise_shape=false --set rtgi.denoise_split_tail=false`
         --   （都与出厂锚同帧 64）；
         --   门开/出厂锚 = `649ede97…`（`just shot --start-frame 64`；近级 shadow_lod_near=6 后）。
-        -- 🔴 **2026-11-02 出厂默认翻 on**（转正）：探针网格烘焙 + 不透明段消费 + 透明段消费
-        -- 三件都已接线并有判据（`imgqa rtgi-grid` / `shadow-cutout` / `rtgi-gate-on` 的门开锚），
-        -- 出厂交付图从此含 GI。上一版（滚回关闭）= `enabled = false`，两枚旧锚随之改叫
-        -- 「RT 关锚」（配方见 `docs/还债总账.md` 红线块）。
-        -- 开 = 设备能力必须齐备（三条扩展 + 两个特性），**缺任一项 = 启动期硬失败并点名缺哪条**
-        --（2026-11-01 转正裁决：本仓不承诺无 RT 设备，不设计静默降级——静默回落会让同一份配置
-        -- 在不同机器上出两种画面）。
         -- ⚠ **已知折衷（债-169 的声明）**：间接光的发射色取材质 `baseColorFactor`，而 bistro 的
         -- 132 枚材质**全部只带 baseColorTexture、没写 factor** ⟹ 隐式纯白 ⟹ **出厂场景的间接光
         -- 无色**（红遮阳篷不会把地面染红）。直接光仍然有色（纹理正常采样）。选择「接受 + 显式
         -- 声明」而不是「命中处采纹理」：后者要 BLAS 加 UV/tangent + 命中采样 + 新的闭式判据。
         -- 启动日志 `rtgi: 发射色来源 …` 会打印本场景有多少实例是纯白。
-        enabled = true,
         -- GT 离线参考路径追踪的门（RTGI GT 刀 6-A）：开 = 额外启用 VK_KHR_ray_tracing_pipeline
-        -- + rayTracingPipeline 特性（允许建 ray tracing pipeline）。🔴 独立一枚门而不并进
-        -- enabled：多启一个扩展会改变驱动内部布局选择，而 GT 是永不进交付路径的离线通路，
-        -- 不该让实时侧付设备形态变化的代价（全文 → docs/rtgi_gt_参考路径追踪.md §5 前置 2）。
-        -- 嵌在 enabled 之内：enabled=false 时本键为 true 也不启用任何东西。
+        -- + rayTracingPipeline 特性（允许建 ray tracing pipeline）。🔴 独立一枚门：多启一个
+        -- 扩展会改变驱动内部布局选择，而 GT 是永不进交付路径的离线通路，不该让实时侧付设备
+        -- 形态变化的代价（全文 → docs/rtgi_gt_参考路径追踪.md §5 前置 2）。
+        -- RT 恒前置，本键只决定是否额外启用 ray tracing pipeline。
         reference = false,
         -- 🔴 **debug-only**（默认 false = 出厂 bake 逐位不变，`just shot` 锚 224096bd… 钉住）：
         -- 开 = light.frag 的 GI 项不再采上面的 SH9 探针网格，改采 `/gt-direct` 产出的**屏幕空间
@@ -482,7 +462,7 @@ return {
         -- P2 自发光照明（默认关）：把材质 emissive 非零的发射面按面积采样烘成独立 SH9
         -- 探针场，light/transparent 在 GI 之外叠加它（不生成运行期显式灯；材质 emissive
         -- 控颜色/强度，scale 是全局倍率，range>0 为平滑距离截断、0 = 平方反比不截断）。
-        -- 蕴含 rtgi.enabled；门关 = 零新烘焙命令/零纹理覆写，默认交付锚不变。
+        -- 需要 RT 能力（恒前置）；门关 = 零新烘焙命令/零纹理覆写，默认交付锚不变。
         emissive_bake = false,
         emissive_scale = 1.0,
         emissive_range = 0.0,
@@ -491,13 +471,13 @@ return {
         -- ray query，命中表面点从顶点解几何法向、CPU 哈希格去重后落 `rtgi_surface_probes.bin`。
         -- 🔴 阶段 1 **只播种、零消费者**：不做半球烘焙、不接 rtgi.slang 消费路径、不改交付图。
         -- 门关 = 连播种对象都不构造（零分配零 shader object 零 dispatch）⟹ 出厂锚 224096bd… 逐位
-        -- 不变。嵌在 enabled 之内（要 TLAS + ray query 能力）。全文 → runtime_config.cppm
+        -- 不变。需要 TLAS + ray query 能力（RT 恒前置）。全文 → runtime_config.cppm
         -- `rtgiSurfaceProbes` 声明处。
         surface_probes = false,
         -- RTGI **表面探针消费**门（表面探针阶段 3，默认 false = 门关）：开 = light.frag /
         -- transparent.frag 的 GI 项改从「表面探针 + 最近 K 查找」求值（哈希格 3×3×3 邻域，
         -- binding 48..51），体探针三线性路径原样保留为回退项与消融对照。
-        -- 🔴 本门为 true 而 `surface_probes` 为 false（或 enabled 为 false）= **启动期硬失败
+        -- 🔴 本门为 true 而 `surface_probes` 为 false = **启动期硬失败
         -- 并点名两枚门**——静默回落会让图看起来正常而 GI 来源不明（本仓反复踩的假绿形态）。
         -- 两枚都关 = 出厂锚 224096bd… 逐位不变。全文 → runtime_config.cppm
         -- `rtgiSurfaceProbesConsume` 声明处。
@@ -521,9 +501,9 @@ return {
         -- `docs/rtgi_plan.md` §4 表；时域累积与去噪已落地（§6 刀 4 起）。
         -- 门关 = 装饰器根本不调 = 图里没有这个 pass（**结构性**逐位不变，与 ssr/taa/表面探针同一
         -- 套门纪律；运行时分支挡不住 slang 的浮点重排）。
-        -- 🔴 本门**蕴含** `enabled`：trace 追的是烘焙持有的那枚 TLAS，并复用它的颜色表 / 天空表
-        -- 堆槽。门开而烘焙没跑（`enabled = false`、或烘焙失败）= **启动期硬失败并点名缺什么**，
-        -- 不静默回落（回落 = 图看起来正常而 GI 来源不明）。全文 → runtime_config.cppm `rtgiRealtime`。
+        -- 🔴 trace 追的是烘焙持有的那枚 TLAS，并复用它的颜色表 / 天空表堆槽。门开而烘焙没跑
+        -- （烘焙失败）= **启动期硬失败并点名缺什么**，不静默回落（回落 = 图看起来正常而 GI
+        -- 来源不明）。全文 → runtime_config.cppm `rtgiRealtime`。
         -- 🔴 **门开态的逐位锚必须钉住绝对帧号**（2026-11-06 转正时实测修正了原口径）：样本随
         -- `frameIndex` 变 ⟹ 用 `just shot`（轮询 `frame >= N` 取实际收单帧号，见
         -- `tools/regress.py::_wait_frame`）连跑 6 次出 **4 种哈希**；但那是**采集口径**的问题，不是
@@ -727,13 +707,13 @@ return {
         --   （烘焙 / 网格 / 天空表都在那个空间）。剩余边界 → `RtAssembly::rtOrigin()` 注释。
         -- 为什么默认关：出厂 spin 关 ⟹ 每帧 refit 结果与启动那次逐位相同，纯属白付一次 AS 重建。
         -- 门关 = `Renderer::tlasRefit` 恒 nullptr ⟹ 零命令零分配（四枚截图锚逐位不变的前提）。
-        -- 🔴 本门**蕴含** `enabled`（要那枚 TLAS 在）**且** `realtime`（否则没有任何逐帧射线消费者，
-        -- refit 白做）；不满足 = **启动期硬失败并点名缺哪一枚**，不静默回落（回落 = "动态到底生效
+        -- 🔴 本门**蕴含** `realtime`（否则没有任何逐帧射线消费者，refit 白做）；不满足 =
+        -- **启动期硬失败并点名**，不静默回落（回落 = "动态到底生效
         -- 没有"无从判断，而本门的判据正是 TLAS/光栅对账的 WARN 从有到无）。
         -- 判据与读数 → `git:docs/rtgi批2_场景TLAS.md`；全文 → runtime_config.cppm `rtgiDynamicTlas`。
         dynamic_tlas = false,
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F）：**没有自己的门**——烘焙与探针同档
-        -- （enabled 开才跑），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员
+        -- （RT 恒前置），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员
         -- 初始化（rgl/runtime_config.cppm），本文件不写 fallback；缺子表 = 全用那份默认。
         -- 🔴 网格 AABB 属**场景配置**（哪个场景烘哪块空间），要显式写在场景那份 runtime.lua 里
         -- ——闭式侧（imgqa rtgi-grid）解析同一份，任何一侧"自动算包围盒"都是第二个来源。
@@ -776,40 +756,14 @@ return {
                  res = { 16, 8, 16 }, rays_per_probe = 256 },
     },
 
-    -- ── AO 通道选路（2026-11-06 双通道重构）——两档**互斥**，各是一条完整通道 ──
-    -- 为什么是一枚枚举而不是两个布尔（`aa` 三态同一条理由）：两布尔的失效形态 = 「两个都开、
-    --   引擎静默关掉一个」，申报值与生效值分家；一个槽位只有一个值，那种写法根本不存在。
-    -- "ssao"（**回落值**，非出厂态）= pass state "ao" / 条目 ao / shaders/ao.frag（深度图屏幕空间采样）
-    --   ⟹ 施加点 = **IBL 漫反射**（light.frag 的 shadeAmbient）。⚠ 它在出厂 GI 下**按设计无贡献**
-    --   （`rtgi.enabled=true` 时 IBL 漫反射整项置 0，而 SSAO 的施加点就是那一项 → `docs/rtao_plan.md` §4），
-    --   且 `docs/rtgi_plan.md` 的实时链也不吃它 ⟹ 选 "rtao" 之前，AO 在出厂图上是看不见的。
-    --   （选路在装配期，非出厂那份 SPV 连管线都不进 = 结构性旁路，不是"有但旁路"。）
-    -- "rtao" 🔴 **出厂态**（2026-11-06 转正）= pass state "rtao" / 条目 rtao / shaders/rtao.frag（从 G-buffer 重建 P/N，
-    --   沿法向正半球发 4 条余弦加权短射线，追启动期那枚 TLAS）
-    --   ⟹ 施加点 = **GI 间接漫反射**（light 与透明段同口径）。两档写**同一张** R8 可见度附件
-    --   （附件名恒 `ao`，`/readback` 名单不变），但施加点不同 ⟹ 成片必须不同。
-    -- 🔴 本键**蕴含** `rtgi.enabled`（rtao 档要烘焙那枚 TLAS，与 rtgi_trace 同一枚，不另建）：
-    --   不满足 = **启动期硬失败并点名**，不静默回落（回落 = 画面照样出而"这块暗的到底是 SSAO
-    --   还是 RTAO"无从判断）。判点在装配层 `rtaoTlasSlotOrThrow`，配置层看不见烘焙在不在场。
-    -- 🔴 **没有 "off" 档**（写了 = 未知值 = 启动报错）：`scene.lua` 的 `ao.strength = 0` 就是
-    --   唯一的关法，而且是**逐位**的关法（两枚 AO shader 都早退写 1.0、消费者乘 1）。
-    -- ✅ rtao 档**逐位可复现**（实测 2026-11-06，与 `runtime_config.cppm::aoMode` 声明处「不做逐位锚」
-    --   的原话相反——那条的理由是「它是另一套 AO、语义与四枚 ssao 档锚不同」，不是「它不可复现」；
-    --   本键的样本按**像素哈希**取低差异序列，不吃帧号 ⟹ 逐帧同图）：实时关时同配置两次独立进程
-    --   同为 `f2de982afcf545d6`。转正后它并进出厂默认锚（当代 `a7f66306a94ffb6e…`，上一版 `40fc6a8d96c18496…`；
-    --   那一枚要钉绝对帧号，因为**实时链**吃帧号，与本档无关——同日两次换代（转正、噪声修复）动的都是实时链，
-    --   本档自身形态未变）。
-    --   4 射线二值命中 ⟹ 可见度只有 5 个台阶，仍是本档的已知画质代价（无时域、无去噪）；
-    --   画质判据（零 VVL + 接触区更暗 + 平坦区 ≈ 1 + 成片与 ssao 档不同）→ rgl/shaders/rtao.frag.slang 头注释。
-    -- 生效现场看启动日志 `pipeline entry: rtao（…）` 或 `pipeline entry: ao（SSAO…）`；
-    --   改它要走重启（选哪条通道在装配时定）。
-    -- 回落值唯一真相源 = RuntimeConfig::aoMode 成员初始化（rgl/runtime_config.cppm，仍是 ssao）；
-    --   🔴 **成员默认刻意不动、只翻本文件**，与上面 `rtgi.enabled` 同一条裁决（741-744 行那段）：
-    --   `qa/configs/` 各靶目录都不写 `ao.mode`，翻成员默认会把它们一并翻成 rtao，而那些判据的画面
-    --   与阈值是按 ssao 档标定的（实测确认：qa/configs 下无一处写 `ao.mode` 或 `rtgi.realtime`）。
-    ao = {
-        mode = "rtao",
-    },
+    -- AO 恒为 RTAO（2026-11-06 转正）：pass state "rtao" / 条目 rtao / shaders/rtao.frag（从 G-buffer
+    -- 重建 P/N，沿法向正半球发 4 条余弦加权短射线，追那枚 TLAS）⟹ 施加点 = **GI 间接漫反射**
+    -- （light 与透明段同口径），可见度写进 R8 `ao` 附件（`/readback` 名单不变）。
+    -- 🔴 没有 `ao.mode` 选路、没有 SSAO 通道（双通道真相源已删）：AO 只有 RTAO 一条路。
+    -- 🔴 **没有 "off" 档**：`ao.strength = 0`（scene.lua / 资产 sidecar）就是唯一关法，而且是
+    --   **逐位**的关法（AO shader 早退写 1.0、消费者乘 1）。
+    -- 画质判据（零 VVL + 接触区更暗 + 平坦区 ≈ 1 + 成片与退役前 ssao 档不同）→
+    --   rgl/shaders/rtao.frag.slang 头注释。生效现场看启动日志 `pipeline entry: rtao（…）`。
 
     -- DIAG：隐藏窗启动、第 N 帧后显示（可见窗 fault 排查；-1 = 立即显示）
     show_after = -1,

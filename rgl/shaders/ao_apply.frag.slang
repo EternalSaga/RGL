@@ -38,7 +38,7 @@ import scene;  // 头区 readAoStrength（binding 22）+ TAA 区 readTaaParams�
 
 [[vk::binding(4, 0)]] Texture2D<float4> sceneHdrTex;   // 本帧成片（RGBA16F 线性 HDR）
 [[vk::binding(5, 0)]] SamplerState hdrSampler;         // 共享 sampler（linear / mipLod 0）
-[[vk::binding(6, 0)]] Texture2D<float> aoTex;          // SSAO 可见度（r8_unorm，1 = 通透）
+[[vk::binding(6, 0)]] Texture2D<float> aoTex;          // AO 可见度（r8_unorm，1 = 通透）
 
 struct AoApplyInput
 {
@@ -69,10 +69,9 @@ float4 main(AoApplyInput input) : SV_Target
 
     // AO 在曝光**之前**相乘：遮蔽是入射光的衰减，属物理量，曝光是显示映射（口径同 tonemap）。
     // ao 是**可见度乘数**（1 = 不遮蔽）：strength=1 且 ao=0 才压成全黑。
-    // AO 已在 light/transparent 施加（两条 AO 通道都是）⟹ 本 pass 退化成纯拷贝（strength 0 使
-    // `lerp(1, ao, 0) ≡ 1.0`，IEEE 精确）。🔴 「整图后乘」这一臂已随 `ao.in_lighting` 退役
-    //（2026-11-06 双通道重构，`readAoMode()` 恒 ≥ 1 ⟹ 本条三目恒取 0.0；为什么留着整段
-    // 而不是删掉，理由逐字同 taa.frag 那条）。
-    const float strength = readAoMode() >= 1.0 ? 0.0 : readAoStrength();
+    // AO 已在 light/transparent 施加（只剩 RTAO 一条通道，乘在 GI 间接漫反射上）⟹ 本 pass 退化
+    // 成纯拷贝（strength 0 使 `lerp(1, ao, 0) ≡ 1.0`，IEEE 精确）。保留 aoTex 采样与绑定
+    //（SPV 静态活性），只去掉对旧 `readAoMode()` 的依赖（通道选路已删）。
+    const float strength = 0.0;
     return float4(hdr.rgb * lerp(1.0, ao, strength), hdr.a);
 }

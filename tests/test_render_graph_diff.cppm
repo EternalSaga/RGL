@@ -375,8 +375,11 @@ TEST_CASE("图哈希字节锚：字段清单少一格 / 换顺序 / 改拼写都
 	// 2026-12-23 再录 graph[1..3] 三枚 activeGraphHash：债-16 ⑤ 统一 pass 名与段名编号口径
 	// （级 0 段名 shadow0 → shadow，与 shadowPassName() 同名）⟹ 含阴影段的图摘要内容变了；
 	// attachmentTableHash 与不含阴影段的 graph[0] 逐位不变。
+	// 2026-12-23 再录 graph[3] 一枚 activeGraphHash：「砍旧退化链」后 AO 只剩 RTAO 一条通道，
+	// 汇编图里那条 ao pass 的 name/state 恒被 `ao.rtao` plan 改成 rtao 并多一条 gbuffer_normal
+	// 输入边 ⟹ 含 AO 段的图摘要内容变了（graph[0..2] 与全部 attachmentTableHash 逐位不变）。
 	static constexpr std::array<std::string_view, 4> kActiveAnchors{
-		{"cbd2ed688eb195b8", "36751babcbd902dc", "481e7562296c6eae", "36751babcbd902dc"}};
+		{"cbd2ed688eb195b8", "36751babcbd902dc", "481e7562296c6eae", "2ef319fbe9eba1b7"}};
 	static constexpr std::array<std::string_view, 4> kAttachmentAnchors{
 		{"1241c08df58003fe", "10ed96a48241ecc3", "bf3055b7771120cb", "19e77cb42c515394"}};
 	const auto graphs = hashAnchorGraphs();

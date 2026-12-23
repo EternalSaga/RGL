@@ -114,9 +114,9 @@ const RgGraphDesc& deferredRenderGraphDesc() {
 				RgStoreOp::store),
 			writeAtt("depth", RgUsage::depthWrite, RgLoadOp::load, RgStoreOp::store)};
 		// 🔴 2026-11-01：ao 提前到 light **之前**（原来在 transparent 之后）。理由 = AO 的
-		// 物理施加点在光照里（ssao 档乘 IBL 漫反射、rtao 档乘 GI 间接漫反射，选路键
-		// `ao.mode`），那需要在 light.frag / transparent.frag 里就能采到 AO。AO 本身只采 depth
-		// （rtao 多一张 gbuffer_normal），与 light/透明段无依赖。代价 = depth 布局多
+		// 物理施加点在光照里（AO 只剩 RTAO，乘 GI 间接漫反射），那需要在 light.frag /
+		// transparent.frag 里就能采到 AO。AO 本身采 depth + gbuffer_normal，
+		// 与 light/透明段无依赖。代价 = depth 布局多
 		// 两趟（SRO→DSAO→SRO），换来的是「直接光不被 AO 压」。
 		// light 声明 ao 的 sampleRead 输入（不随通道分支——图形态启动期定死，少声明 = 采样
 		// 时布局未转换的 VVL 错误）。

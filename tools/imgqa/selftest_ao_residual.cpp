@@ -112,7 +112,7 @@ void checkAoMedianResidual(Checker& c, const AoFixture& fx)
             "lapRms=" + std::to_string(s.lapRms));
     }
     // ③ 反向用例：逐位 255 的场（= strength 0 的附件）在**所有**噪声读数上必须是 0。
-    //    这是整条判据的零点（`ao.frag.slang:118` 的位级早退），它红了后面所有数字全部作废。
+    //    这是整条判据的零点（`rtao.frag.slang` 的位级早退），它红了后面所有数字全部作废。
     {
         const RegionStat s = statRegion(all, all);
         c.chk("AO 度量：平坦契约场的四个读数全为 0（零点）",

@@ -34,7 +34,7 @@ export module rtgi_di;
  *
  * ## 与 GI 链共享的东西（就两样）
  *
- *  · TLAS：由 `rtgi.enabled` 的烘焙建立，装配层按值给槽号（DI 不另建第二份，AGENTS 哲学 1）；
+ *  · TLAS：由启动期 RTGI 烘焙建立（RT 设备能力是硬前置），装配层按值给槽号（DI 不另建第二份，AGENTS 哲学 1）；
  *  · G-buffer 采样槽（depth / normal / albedo / metalrough）与 scene data 头区（`worldFromDepth`）。
  * DI 灯 buffer 是 Stage 2 的 `Resources::diLightSlot()`，只读、不重建。
  *
@@ -70,7 +70,7 @@ public:
 	 * @param resources    资源层（descriptor heap 尺寸 + compute 访问日志）
 	 * @param rtCache      RT 缓存（reservoir / 表面历史两张图的 ensure / storage 槽）
 	 * @param sceneData    scene data 服务（binding 22 头区，`worldFromDepth` 吃 skyInvVP）
-	 * @param tlasSlot     TLAS 的堆槽（由 `rtgi.enabled` 的烘焙给；DI 不另建）
+	 * @param tlasSlot     TLAS 的堆槽（由启动期 RTGI 烘焙给；DI 不另建）
 	 * @param depthSlot    主深度图采样槽
 	 * @param normalSlot   gbuffer_normal 采样槽
 	 * @param albedoSlot   gbuffer_albedo 采样槽
@@ -121,7 +121,7 @@ public:
 	 * @param resources   资源层（descriptor heap 尺寸 + compute 访问日志）
 	 * @param rtCache     RT 缓存（`rtgi_di_out` 的 ensure + 两张 spatial reservoir 的 sampled 槽）
 	 * @param sceneData   scene data 服务（binding 22 头区；策略变体另读 73/74）
-	 * @param tlasSlot    TLAS 的堆槽（final visibility 那一根射线；由 `rtgi.enabled` 的烘焙给）
+	 * @param tlasSlot    TLAS 的堆槽（final visibility 那一根射线；由启动期 RTGI 烘焙给）
 	 * @param depthSlot   主深度图采样槽
 	 * @param normalSlot   gbuffer_normal 采样槽
 	 * @param albedoSlot   gbuffer_albedo 采样槽

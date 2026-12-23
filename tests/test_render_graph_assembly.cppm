@@ -47,8 +47,8 @@ public:
 };
 
 /**
- * 默认 RuntimeConfig 的 restir/denoise 门是开的，而默认 rtgi.enabled=false —— 那是一组非法
- * 组合（正交项要 gi.realtime）。造合法无 RTGI 图要显式关掉它们（同 feature-compiler 夹具）。
+ * 默认 RuntimeConfig 的 restir/denoise 门是开的，而默认 rtgi.realtime=false —— 那是一组非法
+ * 组合（正交项要 gi.realtime）。造合法无实时 GI 图要显式关掉它们（同 feature-compiler 夹具）。
  */
 RuntimeConfig baseRuntime() {
 	RuntimeConfig runtime;
@@ -201,7 +201,6 @@ RgImplementationDesc* catalogImplementation(RgFeatureCatalog& catalog, std::stri
 /** RTGI + 逐帧 TLAS refit 的合法运行时组合（出厂 dynamic_tlas = false，这里显式打开）。 */
 RuntimeConfig refitRuntime() {
 	RuntimeConfig runtime = baseRuntime();
-	runtime.rtgiEnabled = true;
 	runtime.rtgiRealtime = true;
 	runtime.rtgiDynamicTlas = true;
 	return runtime;
@@ -210,7 +209,6 @@ RuntimeConfig refitRuntime() {
 /** ReSTIR DI + 实时 RTGI 的合法运行时组合（灯 buffer 的字节数与 AS 名字由用例现注册）。 */
 RuntimeConfig diRuntime() {
 	RuntimeConfig runtime = baseRuntime();
-	runtime.rtgiEnabled = true;
 	runtime.rtgiRealtime = true;
 	runtime.rtgiDi = true;
 	return runtime;
@@ -632,7 +630,6 @@ TEST_CASE("P3a2b assembly：AS 有读者而 dynamic_tlas 不生效 = 静态 resi
 	// 图内只读，不要求图外写申报。这条同时是「检查不会恒拒」的阴性对照。
 	registerAccelerationStructure(kSceneTlasResourceName);
 	RuntimeConfig runtime = baseRuntime();
-	runtime.rtgiEnabled = true;
 	runtime.rtgiRealtime = true;  // dynamic_tlas 保持出厂 false
 	const auto context = makeContext(runtime, ShadowConfig{});
 	auto assembled = assembleGraph(context, makeState(context), false, {});
@@ -687,7 +684,6 @@ TEST_CASE("P3b assembly：dynamic_tlas 生效 → 首个 AS 读者 pass 前有 b
 TEST_CASE("P3b assembly：dynamic_tlas 不生效（静态 resident AS）→ 不产帧内屏障") {
 	registerAccelerationStructure(kSceneTlasResourceName);
 	RuntimeConfig runtime = baseRuntime();
-	runtime.rtgiEnabled = true;
 	runtime.rtgiRealtime = true;  // dynamic_tlas 保持出厂 false
 	const auto context = makeContext(runtime, ShadowConfig{});
 	auto assembled = assembleGraph(context, makeState(context), false, {});

@@ -61,7 +61,7 @@ export import rtgi_probe_types_generated;
  *
  * ## 门关态零对象零 Vulkan 调用（红线）
  *
- * 门 = `rtgi.surface_probes`（与阶段 1 **同一道门**，默认 false，嵌在 `rtgi.enabled` 之内）。门关 =
+ * 门 = `rtgi.surface_probes`（与阶段 1 **同一道门**，默认 false；要求 RT 设备能力，硬前置）。门关 =
  * 装配层连本类都不构造（`std::optional` + 判门在 `runRtgiSurfaceBake` 内，`runRtGt` 先例）——出厂锚
  * `224096bd…` 与三枚门关锚逐位不变由这条构造性保证；判据 = 门关冒烟日志没有 `rtgi: surface bake` 行
  * + 两个 .bin 都不生成（门关阳性锚与阶段 1 合跑一条）。

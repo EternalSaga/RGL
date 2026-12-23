@@ -4554,7 +4554,7 @@ TEST_CASE("内建 deferred 图 = geometry→ao→light→transparent→tonemap�
 	CHECK(g->passes[0].colors.size() == 5);
 	// 深度布局链（2026-11-01 新序）：ao 是**第一个**把 depth 转成 ShaderReadOnly 的 pass
 	//（它要采深度算遮蔽）；light 不碰深度；透明段在 ao 之后借深度只测不写 ⟹ 必须
-	// SRO→DSAO 再转回来（代价换来「直接光不再被 SSAO 压」）。
+	// SRO→DSAO 再转回来（代价换来「直接光不再被 AO 压」）。
 	const auto depthLayout = [](const RgPassPlan& p, vk::ImageLayout want) {
 		return std::ranges::any_of(p.barriers, [want](const RgBarrierPlan& b) {
 			return b.aspect == vk::ImageAspectFlagBits::eDepth && b.newLayout == want;
@@ -4573,9 +4573,9 @@ TEST_CASE("ao.rtao plan 落图：rtao 通道改 pass 身份 + 末尾追加 gbuff
 	//   `replacePassIdentity` + `appendInput`）。形状断言逐条原样保留；「缺件返回 false」升级成
 	//   带码的结构化拒绝（`missingAnchor` = 没有 state=ao 的 pass / `missingRole` = 没有
 	//   gbuffer_normal），并各配一条「拒绝且整图形状不变」。
-	// 【为什么值得单测】两条 AO 通道**互斥**，靠的就是这条编辑改掉的 pass 身份：执行器按
+	// 【为什么值得单测】AO 只剩 RTAO 一条通道，靠的就是这条编辑改掉的 pass 身份：执行器按
 	// `pass.state` 去 registry 查固定全屏条目，state 不改 = 装配建了 `rtao` 条目而图上那条 pass
-	// 还查 `ao` = Renderer 构造期 throw（或更坏：装配按 ssao 建条目、图侧却改了 state）。
+	// 还查 `ao` = Renderer 构造期 throw（或更坏：装配按旧条目建、图侧却改了 state）。
 	// 另一半风险：少一条 gbuffer_normal 的输入边 = 编译器不生成 ColorAttachmentOptimal →
 	// ShaderReadOnly 的布局转换 ⟹ 症状只在真机 VVL 上出现（无设备单测抓不到）。第三半：
 	// gbuffer_normal 也是**色**附件，而 taa / ao_apply / picking 三处装饰按「首个 sampleRead

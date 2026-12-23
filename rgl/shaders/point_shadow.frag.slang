@@ -42,10 +42,10 @@
 // 写 0；`light.frag` binding 63 在门关时指向 16B 占位 buffer，但 `shadeLights` 见 words=0
 // 根本不读它，直接返回点光因子 1.0（IEEE 精确旁路）⟹ QA 靶目录（不写本键）的截图锚逐位不变。
 //
-// ## 蕴含 rtgi.enabled（装配期硬失败，不在这里）
+// ## 要 TLAS（装配期硬失败，不在这里）
 //
 // TLAS 只有一条来路：`RtgiBake::traceSlots()->tlas`（与 rtgi_trace / RTAO / contact_shadow_rt
-// 同一枚，烘焙持有、不另建）。只开本门不开 `rtgi.enabled` = 装配期拒启动并点名
+// 同一枚，烘焙持有、不另建；RT 设备能力是硬前置）。TLAS 不在场 = 装配期拒启动并点名
 // `shadow.point_shadows = "rt"`（判点 = main:shadow_slots::pointShadowTlasSlotOrThrow）。
 //
 // ## 确定性（判据前提）

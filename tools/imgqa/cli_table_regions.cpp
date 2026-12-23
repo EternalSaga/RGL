@@ -84,7 +84,7 @@ std::vector<FlagSpec> regionFlagsTable()
             FlagSpec{ "--capture", nullptr,
                 "按位姿起**一次**引擎、把三级阶梯要的原始附件按臂目录格式落到 "
                 "`<out>/<tag>/frame<N>/`（manifest.json + raw_*.bin + 同帧可视化 PNG）。"
-                "配置 = 交付副本 + `rtgi.enabled`/`rtgi.realtime` 两枚门，其余一律不动；"
+                "配置 = 交付副本 + `rtgi.realtime` 门，其余一律不动；"
                 "要点名的三枚 debug 附件由 `region_table.h::regionDefaultLadder()` 给"
                 "（采集与出表共用同一张表）。与 --build-labels 互斥",
                 FlagKind::Bool },
@@ -286,8 +286,7 @@ std::vector<SubcommandSpec> regionSpecs()
                 "raw_*.png}`（默认六件 = 固定三项 ao/gbuffer_position/gbuffer_normal + 阶梯三枚；"
                 "`--tiers` 换档位名单、`--attachments` 再点名追加，例：外部臂 `rtgi_fixed2` / "
                 "自研臂 `rtgi_hitdist`）。实际请求集与跳过项都打在 stdout 与 `capture.txt` 上。"
-                "配置 = 交付副本 + `rtgi.enabled`"
-                "/`rtgi.realtime` 两枚门，其余一律不动（**不是**夜景档，也不是合成 profile）。"
+                "配置 = 交付副本 + `rtgi.realtime` 门，其余一律不动（**不是**夜景档，也不是合成 profile）。"
                 "`/readback` 没有 `start_frame` 闸门 ⟹ 落帧是实况值：目录名 `frame<N>` 读作「N 帧"
                 "时域历史的采样点」，真实落帧落在 manifest 的 `frame` 与 `capture.txt`；落帧早于"
                 "或晚于请求帧号超过 64 帧都**抛**，不静默改目录名（口径全文 → `regions_capture.cpp`"

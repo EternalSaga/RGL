@@ -39,12 +39,11 @@ return {
     rtgi = {
         denoise_shape = false,
         denoise_split_tail = false,
-        enabled = false,
         -- GT 离线参考路径追踪的门（RTGI GT 刀 6-A/6-B）：开 = 额外启用 VK_KHR_ray_tracing_pipeline
-        -- + rayTracingPipeline 特性。独立一枚门而不并进 enabled（理由 → configs/runtime.lua 同键
+        -- + rayTracingPipeline 特性。独立一枚门（RT 恒前置；理由 → configs/runtime.lua 同键
         -- 注释与 docs/rtgi_gt_参考路径追踪.md §5 前置 2）。本目录不动它。
         reference = false,
-        -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F；`--set rtgi.enabled=true` 开门后生效）。
+        -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F；RT 恒前置，无需开门）。
         -- 🔴 AABB/分辨率/射线数**显式写死在这里**——`imgqa rtgi-grid` 的闭式侧解析同一份配置
         -- 对账落盘的 probes.bin（任何一侧"自动算包围盒"= 第二个来源，场景一改就漂）。
         -- 版面选择（绑本场景实体，换场景要重算）：

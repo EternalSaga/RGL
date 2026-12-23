@@ -47,7 +47,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     if (d >= push.emptyDepth || d <= 0.0)  // far miss / 无效深度 → 无节点
         return;
 
-    // ndc.y 必须走引擎口径（负 viewport：fb 行 0 = 顶 = ndc.y +1，ao.frag
+    // ndc.y 必须走引擎口径（负 viewport：fb 行 0 = 顶 = ndc.y +1，rtao.frag
     // worldFromDepth 同款 `1 - uv*2`）——写成 ndc 直式 (py/H*2−1) 会把世界重建
     // 上下镜像，节点 uv 落进错误世界点 = mask 几何整体错位（2026-10-02 实测）。
     const float2 ndc = float2((px + 0.5f) / push.pixelW * 2.0 - 1.0,

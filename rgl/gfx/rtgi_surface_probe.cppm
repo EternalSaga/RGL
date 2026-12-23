@@ -50,7 +50,7 @@ export import rtgi_surface_probe_types_generated;  // RtgiSurfaceProbeHit（布�
  *
  * ## 门关态零对象零 Vulkan 调用（红线）
  *
- * 门 = `rtgi.surface_probes`（默认 false，嵌在 `rtgi.enabled` 之内）。门关 = 装配层**连本类都
+ * 门 = `rtgi.surface_probes`（默认 false；要求 RT 设备能力，硬前置）。门关 = 装配层**连本类都
  * 不构造**（`std::optional` + 判门在 `runRtgiSurfaceProbe` 内，`runRtGt` 先例）——零分配零
  * shader object 零 dispatch，出厂锚 `224096bd…` 逐位不变由这条构造性保证，判据 = 门关冒烟日志
  * 里没有 `rtgi: surface probe` 行 + 该文件不生成。

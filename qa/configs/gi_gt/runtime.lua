@@ -39,9 +39,8 @@ return {
     rtgi = {
         denoise_shape = false,
         denoise_split_tail = false,
-        enabled = true,
         -- GT 离线参考路径追踪的门（RTGI GT 刀 6-A/6-B）：开 = 额外启用 VK_KHR_ray_tracing_pipeline
-        -- + rayTracingPipeline 特性。独立一枚门而不并进 enabled（理由 → configs/runtime.lua 同键
+        -- + rayTracingPipeline 特性。独立一枚门（RT 恒前置；理由 → configs/runtime.lua 同键
         -- 注释与 docs/rtgi_gt_参考路径追踪.md §5 前置 2）。本目录**必须**开它才能拿到 GT 天空项。
         reference = true,
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F；门开后生效）。

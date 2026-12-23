@@ -100,7 +100,6 @@ RtgiSceneFacts goodGates()
     RtgiSceneFacts f;
     f.rpc = true;
     f.headless = true;
-    f.rtgiEnabled = true;
     f.rtgiReference = true;
     f.cameraFovPresent = true;
     f.cameraFovDegrees = kGiAbFovDegrees;
@@ -233,8 +232,6 @@ void checkGiAbConfigSemantics(Checker& c)
         [](RtgiSceneFacts& f) { f.rpc = false; });
     checkRejected(c, "gi-ab 配置语义：headless = false 拒", GiAbArm::Bake,
         [](RtgiSceneFacts& f) { f.headless = false; });
-    checkRejected(c, "gi-ab 配置语义：rtgi.enabled = false 拒", GiAbArm::Bake,
-        [](RtgiSceneFacts& f) { f.rtgiEnabled = false; });
     checkRejected(c, "gi-ab 配置语义：fov 不是 45 拒", GiAbArm::Bake,
         [](RtgiSceneFacts& f) { f.cameraFovDegrees = 46.0; });
     checkRejected(c, "gi-ab 配置语义：camera.lua 没有 fovDegrees 拒", GiAbArm::Bake,

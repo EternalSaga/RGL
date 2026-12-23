@@ -360,7 +360,7 @@ int cmdGiAb()
     // 前置自检先于跑引擎（「这次测量没有意义」不配报 PASS）。
     requireGiAbConfigSemantics(loadGiAbConfigFacts(giAbFrozenConfigDir()), GiAbArm::Bake,
         giAbFrozenConfigDir());
-    std::printf("  ✓ 冻结配置语义成立（rpc / headless / rtgi.enabled / rtgi.reference 全开，"
+    std::printf("  ✓ 冻结配置语义成立（rpc / headless / rtgi.reference 全开，"
         "direct_gt 缺省或 false，fov 与 camera.lua 对上）\n");
 
     clearGiAbStaleArtifacts();

@@ -79,8 +79,8 @@ import scene;  // 头区 readSkyInvViewProj（binding 22）+ TAA 区读取面（
 [[vk::binding(5, 0)]] Texture2D<float4> historyTex;  // taa_hist = 上一帧 taa_out 帧末 blit
 [[vk::binding(6, 0)]] Texture2D<float>  depthTex;    // 本帧深度（D32Sfloat，eDepth aspect）
 [[vk::binding(7, 0)]] SamplerState linearSampler;    // 共享 sampler（历史亚像素查找）
-[[vk::binding(8, 0)]] SamplerState pointSampler;     // 深度不可过滤（同 ao.frag 理由）
-[[vk::binding(9, 0)]] Texture2D<float> aoTex;        // SSAO 可见度（r8_unorm，ao pass 产出，1=通透）
+[[vk::binding(8, 0)]] SamplerState pointSampler;     // 深度不可过滤（同 rtao.frag 理由）
+[[vk::binding(9, 0)]] Texture2D<float> aoTex;        // AO 可见度（r8_unorm，ao pass 产出，1=通透）
 
 struct TaaInput
 {
@@ -90,7 +90,7 @@ struct TaaInput
 
 // ── scene data 读段 ──
 // `mulM` / `clipToWorld` / `worldFromDepth` / `uvFromClip` 自批 14.4 起是 **scene.slang
-// 的共享函数**（此前 ao.frag / taa.frag 各存一份逐字相同的拷贝，速度场是第三家；
+// 的共享函数**（此前 ao/taa 两个 pass 各存一份逐字相同的拷贝，速度场是第三家；
 // 抬升理由与口径见 scene.slang「屏幕 ↔ 世界重建」段头）。本文件不再定义，只用。
 
 // ── Reinhard 域（AABB 与裁剪的工作空间；Filament taa.mat "Reinhard" 分支）──
@@ -426,17 +426,14 @@ float4 main(TaaInput input) : SV_Target
     //      变的 ≤0.5px 错位** = 把刚消掉的相位相关量从输入侧重新塞回来。
     //   ② **线性采，不点采**：baseUv 是分数坐标，点采会随相位**跳纹素** ⟹ AO 仍是相位阶跃
     //      函数，EMA 收不拢；线性采把它变成相位的连续函数才谈得上被平均。
-    //      （批 13.5b 在 ao.frag 里搬 baseUv 之所以**零指标收益**，根因就是它只能点采——
+    //      （批 13.5b 在旧 ao.frag 里搬 baseUv 之所以**零指标收益**，根因就是它只能点采——
     //       D32Sfloat 深度不可过滤。AO 是 r8_unorm，可过滤，本条才成立。两者别混为一谈。）
     // strength = 0 时 lerp(1, ao, 0) ≡ 1.0（IEEE 精确）⟹ 逐位旁路，与 ao pass 侧同一技巧。
-    // AO 已在 light/transparent 施加（两条 AO 通道都是，只是乘在不同项上）⟹ 本 pass 的整图乘法
-    // **恒跳过**（strength 0 ⟹ `lerp(1, ao, 0) ≡ 1.0` 精确，与改前逐位同）。
-    // 🔴 「整图后乘」这一臂已随 `ao.in_lighting` 退役（2026-11-06 双通道重构）：`readAoMode()`
-    // 恒 ≥ 1（1 = ssao / 2 = rtao，没有第三档），所以这条三目今天恒取 0.0。留着那个分支而不是
-    // 删掉整段，是因为 `aoTex` 的绑定与这条乘法是**同一批消费者共用的形态**——删了它就得同时删
-    // taa/ao_apply/tonemap 三处的 AO 采样与绑定，那是另一刀的事（且会让「AO 只在一处施加」这条
-    // 不变量失去它的机器对照）。
-    const float aoStrength = readAoMode() >= 1.0 ? 0.0 : readAoStrength();
+    // AO 已在 light/transparent 施加（只剩 RTAO 一条通道，乘在 GI 间接漫反射上）⟹ 本 pass 的
+    // 整图乘法**恒跳过**：strength 恒 0 ⟹ `lerp(1, ao, 0) ≡ 1.0` 精确。
+    // 保留 aoTex 的采样与绑定（同一批消费者共用的形态，SPV 静态活性需要它），只去掉对旧
+    // `readAoMode()` 的依赖（那个通道选路已删）。
+    const float aoStrength = 0.0;
     const float3 cur = sampleSceneAo(baseUv, aoStrength);
 
     // 逐位旁路早退（首帧 / resize / 跳切；见头注释"逐位旁路"段）

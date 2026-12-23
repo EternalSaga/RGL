@@ -50,7 +50,7 @@ struct VelocityInput
 [shader("fragment")]
 float4 main(VelocityInput input) : SV_Target
 {
-    // 一个纹素的 uv 尺寸。**不查纹理尺寸**（ao.frag 同款免分辨率技巧：1:1 对齐的插值器 uv
+    // 一个纹素的 uv 尺寸。**不查纹理尺寸**（rtao.frag 同款免分辨率技巧：1:1 对齐的插值器 uv
     // 满足 fwidth(uv) = (1/width, 1/height)），因此 `/texel` 就是「uv 差 → 渲染分辨率像素差」，
     // 且 renderScale ≠ 1 时自动取**渲染**网格而非后缓冲网格（批 14.3 起两者可不等；
     // 写成窗口尺寸会让 0.5 档速度错 2 倍）。
@@ -69,7 +69,7 @@ float4 main(VelocityInput input) : SV_Target
 
     const float3 world = worldFromDepth(baseUv, depth);
     float4 worldPrev = float4(world, 1.0);
-    if (depth < 0.9999)  // 天空不随场景自旋（motion 是场景旋转补偿）；阈值同 ao.frag
+    if (depth < 0.9999)  // 天空不随场景自旋（motion 是场景旋转补偿）；阈值同 rtao.frag
         worldPrev = mulM(readTaaMotion(), worldPrev);
     const float4 prevClip = mulM(readTaaPrevViewProj(), worldPrev);
 

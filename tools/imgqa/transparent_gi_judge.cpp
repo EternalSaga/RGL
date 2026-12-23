@@ -88,7 +88,7 @@ void pushTransparentGiOpaqueVerdict(std::vector<Verdict>& vs, double paneOpaque,
           "「信号本身在该位置成立」的同画面证据）";
     if (!ok)
         obs += "\n  归因：连不透明板都没读到红 ⟹ 该位置的 GI 本身没生效/没被消费"
-               "（先查 rtgi.enabled、烘焙是否成功、opaque 段 light.frag 的 GI 调用），"
+               "（先查 rtgi.reference、烘焙是否成功、opaque 段 light.frag 的 GI 调用），"
                "此时 J1 的红/绿都不能归因给透明段";
     vs.push_back(verdictFor("transparent-gi-opaque-twin", ok, std::move(obs)));
 }

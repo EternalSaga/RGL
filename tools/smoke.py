@@ -1268,10 +1268,8 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     taaRequested = cfg.aa_eff == "taa"
     fsrRequested = cfg.aa_eff == "fsr"
     ssrRequested = cfg.ssr
-    # 第二条来源要连 rtgi.enabled 一起看：引擎的 `deriveVelocityField` 是
-    # `aa=fsr || (rtgi.enabled && denoise_shape)`，只读 denoise_shape 会在「显式关掉 rtgi」的 profile 上
-    # 把引擎正确的不建 RT 读成「请求了却没落图」。出厂 configs/runtime.lua 里 enabled=true，
-    # 所以这里只需要处理**显式覆盖成 false** 的那一档。
+    # 第二条来源 = denoise_shape：引擎的 `deriveVelocityField` 是 `aa=fsr || denoise_shape`
+    # （RT 恒前置，`rtgi.enabled` 键已删 ⟹ 不再有「显式关掉 rtgi」的 profile）。
     denoiseOverride = set_value(cfg.overrides, "runtime", "rtgi.denoise_shape")
     # 🔴 覆写是**三态**：True/False 都以覆写为准，None 才回落到配置基准。原来的
     #   `set_switch_on(...) or lua_bool(...)` 只认"覆写成 true"，把 `--set rtgi.denoise_shape=false`
@@ -1279,8 +1277,7 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     #   正是这么红的：夹具用 `rtgi.denoise_shape=false` 关门，判据却仍去读 staging 的出厂 true）。
     denoiseShapeRequested = (lua_bool(STAGING / "runtime.lua", "denoise_shape")
         if denoiseOverride is None else denoiseOverride.lower() in {"true", "1"})
-    rtgiDisabled = (set_value(cfg.overrides, "runtime", "rtgi.enabled") or "").lower() in {"false", "0"}
-    velRequested = fsrRequested or (denoiseShapeRequested and not rtgiDisabled)
+    velRequested = fsrRequested or denoiseShapeRequested
     # velocity（旧数据源 = `velocity (RGBA16F…): WxH slot N` 行；新 = attachments 里名为
     # velocity 的条目）。旧行「出现 ⟺ ensure 成功建了」，新判据同口径：条目在**且 rtBuilt
     # = true** 才算建了；「条目在而 rtBuilt = false」是 JSON 才能分出的新事实，单独报。

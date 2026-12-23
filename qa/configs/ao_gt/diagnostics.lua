@@ -4,7 +4,7 @@
 -- gbuffer_position / gbuffer_normal），再与启动期落盘的 GT 天空项比逐像素 AO。配置目录、
 -- 输出目录、帧号、阈值一律不做 flag —— 能调 = 能调绿。故这里把采集形态钉死，工具只读不写。
 --
--- 与 readback 副本的差异只有 runtime.lua 的 `rtgi.enabled = true` + `rtgi.reference = true`
+-- 与 readback 副本的差异只有 runtime.lua 的 `rtgi.reference = true`（RT 恒前置）
 -- （GT 天空项要两枚同时开；理由见 runtime.lua 头注）。本文件保持 `rpc = true`（/readback
 -- 端点只在 RPC 门开时存在）。
 --

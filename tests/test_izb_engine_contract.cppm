@@ -8,7 +8,7 @@ module;
  * 钉的是链表机制；引擎 shader（rgl/shaders/izb_create.comp.slang → 真 SPV）的
  * **屏幕 ndc 口径 / 字节偏移 / guard 语义**没有任何测试覆盖——2026-10-02「影子几何
  * 严重错位」正是从这条缝里过的：create 用 ndc 直式（fb 行 0 = ndc.y −1），而引擎负
- * viewport 惯例是 fb 行 0 ↔ ndc.y +1（ao.frag worldFromDepth 先例）→ 深度重建世界
+ * viewport 惯例是 fb 行 0 ↔ ndc.y +1（worldFromDepth 的既有先例）→ 深度重建世界
  * 位置上下镜像 → 节点光空间 uv 落错世界点。spike 的自洽场景（自己的约定自己测）
  * 结构上测不到这条契约。本文件把**引擎产物本体**（build/rgl/generated_shaders/
  * izb_create.comp.spv）拉上设备，用闭式解钉死它。

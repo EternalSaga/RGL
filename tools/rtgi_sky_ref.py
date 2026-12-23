@@ -6,7 +6,7 @@
 （→ `docs/还债总账.md` 债-172、`docs/rtgi_gt_参考路径追踪.md` §5b）。本工具是**第一条**把
 那个被约定成 0 的量**独立算出来**的东西：吃引擎烘焙时落的 `.bin`，不碰引擎、不改判据、只报数。
 
-**输入**（`rtgi.enabled = true` 起跑时由 `rgl/rtgi_bake_dump.cppm` 落盘于 `build/rgl/`）：
+**输入**（引擎起跑时由 `rgl/rtgi_bake_dump.cppm` 落盘于 `build/rgl/`）：
   rtgi_grid_probes.bin / rtgi_grid_rays.bin(24B: origin+dir f32×3) /
   rtgi_grid_hits.bin(u32 instPlusOne, 0=miss) / rtgi_grid_cells_r1024.bin(27×f32 = 9 系数×RGB)
 
@@ -35,7 +35,7 @@
      （c0 实测 2.803 → 3.098，太阳偏红，逐通道差很多）。尖峰特征就是这种东西：
      **面积占比与能量占比差四个数量级，而逐通道的比例还各不相同**。
 
-用法：`python3 tools/rtgi_sky_ref.py`（先跑一次 `rtgi.enabled=true` 的烘焙产出 `.bin`）
+用法：`python3 tools/rtgi_sky_ref.py`（先跑一次烘焙产出 `.bin`）
 """
 from __future__ import annotations
 

@@ -13,7 +13,7 @@ module;
  *     区宽 == sizeof（子范围描述符 range 必须等于契约宽）+ 区基址与前一区（簇区间表）的
  *     256 台阶关系。抓的是「字段序换 / 区宽改 / 区搬家没同步」。
  * (b) **填值**：`grid = (consume, resX, resY, resZ)`、`origin = aabbMin − 渲染原点`（double
- *     域做差后收窄）、`extent = aabbMax − aabbMin`、`aoParams.x = aoMode`（AO 通道编码）、
+ *     域做差后收窄）、`extent = aabbMax − aabbMin`、`aoParams.x = 0`（保留位）、
  *     `aoParams.y = directGt`（🔴 debug-only 门 rtgi.direct_gt）、
  *     `aoParams.z = realtimeConsume`（实时单帧消费门）、`aoParams.w = kRtgiSignalScale`；逐位。
  * (c) **相对坐标**：origin = 0（出厂 + 门关）⟹ origin 逐位 == aabbMin；远工作点
@@ -31,10 +31,9 @@ module;
  *   ② 区宽改成 48/56 或 kSceneDataRtgiOffset 漂 → 编译期 static_assert 红。
  *   ③ fillRtgiParams 改成「绝对坐标直接写」（不减 origin）→ (b)/(c) 红。
  *   ④ 减法先在 float 里做（`float(aabbMin) − float(origin)`）→ (c) 的远工作点阳性对照红。
- *   ⑤ consume / aoMode 写反或漏写 → (b)/(d) 红。
- *   ⑤b aoParams 的三枚独立位（x=aoMode / y=directGt / z=realtimeConsume）串位或漏写
- *      → 「aoParams 三枚独立位」用例红（三条臂各只置一枚 ⟹ 任意互换/合并必错其中一条；
- *      两条臂分不出「把 z 也写进 x」这种三合一，所以三条都要在）。
+ *   ⑤ consume 写反或漏写 → (b)/(d) 红。
+ *   ⑤b aoParams 的独立位（x 恒 0 / y=directGt / z=realtimeConsume）串位或漏写
+ *      → 「aoParams 独立位」用例红（各臂只置一枚 ⟹ 任意互换/合并必错其中一条）。
  *   ⑤d aoParams.w 漏写 / 写死 0 → 「aoParams 三枚独立位」的 w 断言红（三臂都要求它 == 常量，
  *      门关臂也不例外）。⚠ **已知覆盖缺口**：把 `fillRtgiParams` 里的 `kRtgiSignalScale` 换成
  *      字面量 0.5f 本测试**不红**（两者今天同值，断言分不出"消费来源"与"抄一份"）——抓到它的
@@ -217,7 +216,7 @@ TEST_CASE("RTGI 参数区：Contract 布局 / 区宽 / 尾区相邻关系（变�
 TEST_CASE("fillRtgiParams：绝对 AABB − 渲染原点 → 相对 origin（double 域做差）") {
 	FrameDrawList list;
 	const auto t = probeTuning(true);
-	fillRtgiParams(list, t, glm::dvec3{1.25, 0.75, -0.5}, glm::dvec3{1.25, 0.75, -0.5}, 1.0f, false);
+	fillRtgiParams(list, t, glm::dvec3{1.25, 0.75, -0.5}, glm::dvec3{1.25, 0.75, -0.5}, false);
 	const auto& sd = list.sceneData;
 	CHECK(sd.rtgiGrid.x == 1.0f);
 	CHECK(sd.rtgiGrid.y == 8.0f);
@@ -233,15 +232,15 @@ TEST_CASE("fillRtgiParams：绝对 AABB − 渲染原点 → 相对 origin（dou
 	CHECK(sd.rtgiExtent.y == 2.0f);
 	CHECK(sd.rtgiExtent.z == 6.0f);
 	CHECK(sd.rtgiExtent.w == 0.0f);
-	// x = AO 通道编码（本臂传 1.0f = ssao）；它不参与 origin/extent 的算术，
+	// x = 保留位（恒 0）；它不参与 origin/extent 的算术，
 	// 断它只为钉「本函数确实写了这一位，且写的是入参」。
-	CHECK(sd.rtgiAoParams.x == 1.0f);
+	CHECK(sd.rtgiAoParams.x == 0.0f);
 }
 
 TEST_CASE("fillRtgiParams：origin = 0（出厂 + 门关）⟹ origin 逐位 == aabbMin") {
 	FrameDrawList list;
 	const auto t = probeTuning(true);
-	fillRtgiParams(list, t, glm::dvec3{0.0}, glm::dvec3{0.0}, 1.0f, false);
+	fillRtgiParams(list, t, glm::dvec3{0.0}, glm::dvec3{0.0}, false);
 	CHECK(list.sceneData.rtgiOrigin.x == static_cast<float>(t.aabbMin.x));
 	CHECK(list.sceneData.rtgiOrigin.y == static_cast<float>(t.aabbMin.y));
 	CHECK(list.sceneData.rtgiOrigin.z == static_cast<float>(t.aabbMin.z));
@@ -254,7 +253,7 @@ TEST_CASE("fillRtgiParams：远工作点（1e6）下 origin 是小量且逐位�
 	// 做差会丢低位数 ⟹ 下面的「恰为大数」对照要能分辨两种实现）。
 	t.aabbMin = glm::dvec3{1'000'000.0, 1'000'000.0, 1'000'000.0};
 	t.aabbMax = glm::dvec3{1'000'006.0, 1'000'002.0, 1'000'006.0};
-	fillRtgiParams(list, t, glm::dvec3{1'000'000.0, 1'000'000.0, 1'000'000.0}, glm::dvec3{1'000'000.0, 1'000'000.0, 1'000'000.0}, 1.0f, false);
+	fillRtgiParams(list, t, glm::dvec3{1'000'000.0, 1'000'000.0, 1'000'000.0}, glm::dvec3{1'000'000.0, 1'000'000.0, 1'000'000.0}, false);
 	CHECK(list.sceneData.rtgiOrigin.x == 0.0f);
 	CHECK(list.sceneData.rtgiOrigin.y == 0.0f);
 	CHECK(list.sceneData.rtgiOrigin.z == 0.0f);
@@ -267,41 +266,39 @@ TEST_CASE("fillRtgiParams：远工作点（1e6）下 origin 是小量且逐位�
 
 TEST_CASE("fillRtgiParams：consume=false 落 grid.x == +0，res 仍为真实值（门关形态，变异⑤）") {
 	FrameDrawList list;
-	fillRtgiParams(list, probeTuning(false), glm::dvec3{1.0, 2.0, 3.0}, glm::dvec3{1.0, 2.0, 3.0}, 1.0f, false);
+	fillRtgiParams(list, probeTuning(false), glm::dvec3{1.0, 2.0, 3.0}, glm::dvec3{1.0, 2.0, 3.0}, false);
 	CHECK(list.sceneData.rtgiGrid.x == 0.0f);
 	CHECK(std::signbit(list.sceneData.rtgiGrid.x) == false);  // 恰为 +0（不是 -0）
 	CHECK(list.sceneData.rtgiGrid.y == 8.0f);
 	CHECK(list.sceneData.rtgiGrid.z == 4.0f);
 	CHECK(list.sceneData.rtgiGrid.w == 8.0f);
-	CHECK(list.sceneData.rtgiAoParams.x == 1.0f);
+	CHECK(list.sceneData.rtgiAoParams.x == 0.0f);
 	CHECK(list.sceneData.rtgiAoParams.y == 0.0f);
 	CHECK(list.sceneData.rtgiAoParams.z == 0.0f);
 	// w **不是** 0：它是常量缩放，与门无关（门关也写，尾区字节因此仍可预测）。
 	CHECK(list.sceneData.rtgiAoParams.w == kRtgiSignalScale);
 }
 
-TEST_CASE("fillRtgiParams：aoParams 三枚独立位 x/y/z + w 恒为缩放常量（变异⑤b/⑤d）") {
-	// 三条臂各只置一枚非零 ⟹ 「都写 x」「x↔y」「y↔z」「把 z 也写进 x」四种串位必错其中一条；
-	// 两条臂分不出三合一，所以三条都在。语义：
-	//   x = **AO 通道编码**（1 = SSAO / 2 = RTAO，唯一产地 `aoModeSceneValue`；决定 shader 侧
-	//       的施加点：1 乘 IBL 漫反射、2 乘 GI 间接漫反射）
+TEST_CASE("fillRtgiParams：aoParams 独立位 y/z + x 保留位恒 0 + w 恒为缩放常量（变异⑤b/⑤d）") {
+	// 三条臂各只置一枚非零 ⟹ 「x↔y」「y↔z」串位必错其中一条；两条臂分不出三合一，
+	// 所以三条都在。语义：
+	//   x = **保留位，恒 0**（旧 AO 通道编码已随 SSAO 双通道一起删除；vec4 布局保留）
 	//   y = 🔴 debug-only rtgi.direct_gt（GI 改采 binding 47）
 	//   z = 实时消费门（GI 改采 binding 52 的 rtgi_signal 并乘 π）
 	//   w = kRtgiSignalScale（半→全 uv 换算，消费者不在 shader 里写死）
-	// 🔴 x 用**两值**（1/2）而不是 0/1：臂 b 写 2 而 y 写 1 ⟹ 「x↔y 互换」在这条臂上读出
-	// {1,2,0,w} ≠ {2,1,0,w} 当场红；若 x 也只有 0/1，两值互换在「两个都真」之外**分不出来**。
+	// 🔴 x 恒 0 本身也是判据：任何把 y 或 z 写进 x 的串位当场红。
 	FrameDrawList a;
-	fillRtgiParams(a, probeTuning(true), glm::dvec3{0.0}, glm::dvec3{0.0}, /*aoMode=*/1.0f, /*directGt=*/false);
-	CHECK(a.sceneData.rtgiAoParams == glm::vec4{1.0f, 0.0f, 0.0f, kRtgiSignalScale});
+	fillRtgiParams(a, probeTuning(true), glm::dvec3{0.0}, glm::dvec3{0.0}, /*directGt=*/false);
+	CHECK(a.sceneData.rtgiAoParams == glm::vec4{0.0f, 0.0f, 0.0f, kRtgiSignalScale});
 	FrameDrawList b;
-	fillRtgiParams(b, probeTuning(true), glm::dvec3{0.0}, glm::dvec3{0.0}, /*aoMode=*/2.0f, /*directGt=*/true);
-	CHECK(b.sceneData.rtgiAoParams == glm::vec4{2.0f, 1.0f, 0.0f, kRtgiSignalScale});
-	// 实时臂：只有 z = 1（x/y 必须仍是 0 —— 门开消费**不**顺带选 AO 通道或打开 direct-GT）。
+	fillRtgiParams(b, probeTuning(true), glm::dvec3{0.0}, glm::dvec3{0.0}, /*directGt=*/true);
+	CHECK(b.sceneData.rtgiAoParams == glm::vec4{0.0f, 1.0f, 0.0f, kRtgiSignalScale});
+	// 实时臂：只有 z = 1（x/y 必须仍是 0 —— 门开消费**不**顺带打开 direct-GT）。
 	FrameDrawList c;
 	{
 		auto t = probeTuning(true);
 		t.realtimeConsume = true;
-		fillRtgiParams(c, t, glm::dvec3{0.0}, glm::dvec3{0.0}, 0.0f, false);
+		fillRtgiParams(c, t, glm::dvec3{0.0}, glm::dvec3{0.0}, false);
 	}
 	CHECK(c.sceneData.rtgiAoParams == glm::vec4{0.0f, 0.0f, 1.0f, kRtgiSignalScale});
 	// 反向对照：realtimeConsume = false 时 z 恰为 +0（不是 -0 / 不是脏值）——门关逐位不变的
@@ -310,7 +307,7 @@ TEST_CASE("fillRtgiParams：aoParams 三枚独立位 x/y/z + w 恒为缩放常�
 	{
 		auto t = probeTuning(true);
 		t.realtimeConsume = false;
-		fillRtgiParams(off, t, glm::dvec3{0.0}, glm::dvec3{0.0}, 1.0f, false);
+		fillRtgiParams(off, t, glm::dvec3{0.0}, glm::dvec3{0.0}, false);
 	}
 	CHECK(off.sceneData.rtgiAoParams.z == 0.0f);
 	CHECK(std::signbit(off.sceneData.rtgiAoParams.z) == false);
@@ -332,7 +329,7 @@ TEST_CASE("fillRtgiParams：surfaceParams 门关写零 / 门开 yzw = 渲染原�
 		auto t = probeTuning(true);
 		t.surfaceConsume = false;
 		t.rtOrigin = glm::dvec3{7.5, -3.25, 11.0};
-		fillRtgiParams(off, t, glm::dvec3{1.0, 2.0, 3.0}, glm::dvec3{1.0, 2.0, 3.0}, 1.0f, false);
+		fillRtgiParams(off, t, glm::dvec3{1.0, 2.0, 3.0}, glm::dvec3{1.0, 2.0, 3.0}, false);
 	}
 	CHECK(off.sceneData.rtgiSurfaceParams == glm::vec4{0.0f, 0.0f, 0.0f, 0.0f});
 	// 门开臂：x = 1，yzw = origin − rtOrigin 逐位（小工作点，期望值闭式手算）。
@@ -341,7 +338,7 @@ TEST_CASE("fillRtgiParams：surfaceParams 门关写零 / 门开 yzw = 渲染原�
 		auto t = probeTuning(true);
 		t.surfaceConsume = true;
 		t.rtOrigin = glm::dvec3{0.5, -0.25, 2.0};
-		fillRtgiParams(on, t, glm::dvec3{1.25, 0.75, -0.5}, glm::dvec3{1.25, 0.75, -0.5}, 1.0f, false);
+		fillRtgiParams(on, t, glm::dvec3{1.25, 0.75, -0.5}, glm::dvec3{1.25, 0.75, -0.5}, false);
 	}
 	CHECK(on.sceneData.rtgiSurfaceParams.x == 1.0f);
 	CHECK(on.sceneData.rtgiSurfaceParams.y == 0.75f);   // 1.25 − 0.5
@@ -353,16 +350,16 @@ TEST_CASE("fillRtgiParams：surfaceParams 门关写零 / 门开 yzw = 渲染原�
 		auto t = probeTuning(true);
 		t.surfaceConsume = true;
 		t.rtOrigin = glm::dvec3{1'000'000.0, 1'000'000.0, 1'000'000.0};
-		fillRtgiParams(far, t, glm::dvec3{1'000'000.5, 1'000'000.25, 999'999.5}, glm::dvec3{1'000'000.5, 1'000'000.25, 999'999.5}, 1.0f, false);
+		fillRtgiParams(far, t, glm::dvec3{1'000'000.5, 1'000'000.25, 999'999.5}, glm::dvec3{1'000'000.5, 1'000'000.25, 999'999.5}, false);
 	}
 	CHECK(far.sceneData.rtgiSurfaceParams.y == 0.5f);
 	CHECK(far.sceneData.rtgiSurfaceParams.z == 0.25f);
 	CHECK(far.sceneData.rtgiSurfaceParams.w == -0.5f);
 	// 串位对照：surfaceParams 与 aoParams/grid 互不侵犯（consume 两枚位各写各的）。
 	// aoParams 的 w = 常量（与门无关），z 在 realtimeConsume = false 时恰为 0；
-	// x = 本臂传入的 AO 通道编码（1 = ssao），它**不随** surfaceConsume / 远原点变。
+	// x = 保留位（恒 0），它**不随** surfaceConsume / 远原点变。
 	CHECK(far.sceneData.rtgiGrid.x == 1.0f);
-	CHECK(far.sceneData.rtgiAoParams == glm::vec4{1.0f, 0.0f, 0.0f, kRtgiSignalScale});
+	CHECK(far.sceneData.rtgiAoParams == glm::vec4{0.0f, 0.0f, 0.0f, kRtgiSignalScale});
 }
 
 TEST_CASE("fillRtgiParams：rtgiGridShift = 渲染原点 − RT 原点，且**不受 surfaceConsume 门控**（债-187，变异⑪）") {
@@ -383,7 +380,7 @@ TEST_CASE("fillRtgiParams：rtgiGridShift = 渲染原点 − RT 原点，且**�
 		auto t = probeTuning(true);
 		t.surfaceConsume = false;
 		t.rtOrigin = kRtOrigin;
-		fillRtgiParams(gateOff, t, kOrigin, kOrigin, 1.0f, false);
+		fillRtgiParams(gateOff, t, kOrigin, kOrigin, false);
 	}
 	CHECK(gateOff.sceneData.rtgiSurfaceParams == glm::vec4{0.0f, 0.0f, 0.0f, 0.0f});
 	CHECK(gateOff.sceneData.rtgiGridShift == glm::vec4{0.75f, 1.0f, -2.5f, 0.0f});  // 期望闭式手算
@@ -394,7 +391,7 @@ TEST_CASE("fillRtgiParams：rtgiGridShift = 渲染原点 − RT 原点，且**�
 		auto t = probeTuning(true);
 		t.surfaceConsume = true;
 		t.rtOrigin = kRtOrigin;
-		fillRtgiParams(gateOn, t, kOrigin, kOrigin, 1.0f, false);
+		fillRtgiParams(gateOn, t, kOrigin, kOrigin, false);
 	}
 	CHECK(gateOn.sceneData.rtgiGridShift.x == gateOn.sceneData.rtgiSurfaceParams.y);
 	CHECK(gateOn.sceneData.rtgiGridShift.y == gateOn.sceneData.rtgiSurfaceParams.z);
@@ -407,7 +404,7 @@ TEST_CASE("fillRtgiParams：rtgiGridShift = 渲染原点 − RT 原点，且**�
 		auto t = probeTuning(true);
 		t.surfaceConsume = false;
 		t.rtOrigin = glm::dvec3{0.0, 0.0, 0.0};
-		fillRtgiParams(sentinel, t, kOrigin, kOrigin, 1.0f, false);
+		fillRtgiParams(sentinel, t, kOrigin, kOrigin, false);
 	}
 	CHECK(sentinel.sceneData.rtgiGridShift == glm::vec4{1.25f, 0.75f, -0.5f, 0.0f});
 	CHECK(sentinel.sceneData.rtgiGridShift != glm::vec4{0.0f, 0.0f, 0.0f, 0.0f});
@@ -423,14 +420,14 @@ TEST_CASE("fillRtgiParams：rtgiGridShift = 渲染原点 − RT 原点，且**�
 		t.rtOrigin = glm::dvec3{10'000'000.0, 10'000'000.0, 10'000'000.0};
 		fillRtgiParams(far, t,
 			glm::dvec3{10'000'000.5, 10'000'000.25, 9'999'999.5},
-			glm::dvec3{10'000'000.5, 10'000'000.25, 9'999'999.5}, 1.0f, false);
+			glm::dvec3{10'000'000.5, 10'000'000.25, 9'999'999.5}, false);
 	}
 	CHECK(far.sceneData.rtgiGridShift == glm::vec4{0.5f, 0.25f, -0.5f, 0.0f});
 	// ⑤ 串位对照：rtgiGridShift 与两条布局占位互不侵犯（各写各的）。
 	auto t5 = probeTuning(true);
 	t5.rtOrigin = kRtOrigin;
 	FrameDrawList mix;
-	fillRtgiParams(mix, t5, kOrigin, kOrigin, 1.0f, false);
+	fillRtgiParams(mix, t5, kOrigin, kOrigin, false);
 	CHECK(mix.sceneData.reservedGi0 == glm::vec4{0.0f});
 	CHECK(mix.sceneData.reservedGi1 == glm::vec4{0.0f});
 	CHECK(mix.sceneData.rtgiGridShift == glm::vec4{0.75f, 1.0f, -2.5f, 0.0f});
@@ -451,7 +448,7 @@ TEST_CASE("fillRtgiParams：prevRtgiGridShift = 上一帧原点 − RT 原点（
 	{
 		auto t = probeTuning(false);  // 门关也要写（与当前 shift 同一条"无条件写"契约）
 		t.rtOrigin = kRtOrigin;
-		fillRtgiParams(jump, t, kOrigin, kPrevOrigin, 1.0f, false);
+		fillRtgiParams(jump, t, kOrigin, kPrevOrigin, false);
 	}
 	CHECK(jump.sceneData.rtgiPrevGridShift == glm::vec4{-1.0f, 0.75f, -0.5f, 0.0f});
 	CHECK(jump.sceneData.rtgiGridShift == glm::vec4{0.75f, 1.0f, -2.5f, 0.0f});
@@ -465,7 +462,7 @@ TEST_CASE("fillRtgiParams：prevRtgiGridShift = 上一帧原点 − RT 原点（
 	{
 		auto t = probeTuning(false);
 		t.rtOrigin = kRtOrigin;
-		fillRtgiParams(swapped, t, kPrevOrigin, kOrigin, 1.0f, false);
+		fillRtgiParams(swapped, t, kPrevOrigin, kOrigin, false);
 	}
 	CHECK(swapped.sceneData.rtgiGridShift == jump.sceneData.rtgiPrevGridShift);
 	CHECK(swapped.sceneData.rtgiPrevGridShift == jump.sceneData.rtgiGridShift);
@@ -477,7 +474,7 @@ TEST_CASE("fillRtgiParams：prevRtgiGridShift = 上一帧原点 − RT 原点（
 		t.rtOrigin = glm::dvec3{10'000'000.0, 10'000'000.0, 10'000'000.0};
 		fillRtgiParams(far, t,
 			glm::dvec3{10'000'000.5, 9'999'999.75, 10'000'000.0},
-			glm::dvec3{9'999'999.5, 10'000'000.25, 10'000'001.5}, 1.0f, false);
+			glm::dvec3{9'999'999.5, 10'000'000.25, 10'000'001.5}, false);
 	}
 	CHECK(far.sceneData.rtgiPrevGridShift == glm::vec4{-0.5f, 0.25f, 1.5f, 0.0f});
 	CHECK(far.sceneData.rtgiGridShift == glm::vec4{0.5f, -0.25f, 0.0f, 0.0f});
@@ -490,7 +487,7 @@ TEST_CASE("fillRtgiParams：prevRtgiGridShift = 上一帧原点 − RT 原点（
 	{
 		auto t = probeTuning(false);
 		t.rtOrigin = kRtOrigin;
-		fillRtgiParams(still, t, kOrigin, kOrigin, 1.0f, false);
+		fillRtgiParams(still, t, kOrigin, kOrigin, false);
 	}
 	CHECK(still.sceneData.rtgiPrevGridShift == still.sceneData.rtgiGridShift);
 	CHECK(still.sceneData.rtgiPrevGridShift == glm::vec4{0.75f, 1.0f, -2.5f, 0.0f});
@@ -510,7 +507,7 @@ TEST_CASE("fillRtgiParams：finalParams.x = 标准 BRDF final 门（图事实）
 	{
 		auto t = probeTuning(true);
 		t.realtimeConsume = true;  // 反向半边：实时消费开着也不许顺带把 final 门打开
-		fillRtgiParams(off, t, glm::dvec3{0.0}, glm::dvec3{0.0}, 1.0f, false);
+		fillRtgiParams(off, t, glm::dvec3{0.0}, glm::dvec3{0.0}, false);
 	}
 	CHECK(off.sceneData.rtgiFinalParams == glm::vec4{0.0f, 0.0f, 0.0f, 0.0f});
 	CHECK(std::signbit(off.sceneData.rtgiFinalParams.x) == false);  // 恰为 +0（门关逐位可预测）
@@ -521,12 +518,12 @@ TEST_CASE("fillRtgiParams：finalParams.x = 标准 BRDF final 门（图事实）
 		auto t = probeTuning(true);
 		t.realtimeConsume = true;
 		t.restirFinalBrdf = true;
-		fillRtgiParams(on, t, glm::dvec3{0.0}, glm::dvec3{0.0}, 2.0f, false);
+		fillRtgiParams(on, t, glm::dvec3{0.0}, glm::dvec3{0.0}, false);
 	}
 	CHECK(on.sceneData.rtgiFinalParams == glm::vec4{1.0f, 0.0f, 0.0f, 0.0f});
 	// 串位对照：finalParams 与 aoParams 互不侵犯（本臂 realtimeConsume 也开着 ⟹ aoParams.z = 1，
-	// 而 x = 传入的 AO 通道编码 2；两枚位各写各的，谁也不吃掉谁）。
-	CHECK(on.sceneData.rtgiAoParams == glm::vec4{2.0f, 0.0f, 1.0f, kRtgiSignalScale});
+	// 而 x = 保留位恒 0；两枚位各写各的，谁也不吃掉谁）。
+	CHECK(on.sceneData.rtgiAoParams == glm::vec4{0.0f, 0.0f, 1.0f, kRtgiSignalScale});
 	CHECK(on.sceneData.rtgiGrid.x == 1.0f);
 }
 

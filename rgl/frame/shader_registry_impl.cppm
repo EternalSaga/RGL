@@ -139,7 +139,8 @@ namespace RGL {
 				* res.getSamplerHeap().getDescriptorSize()});
 		// RTGI 静态烘焙：9 枚 SH9 系数 3D 纹理（binding 36..44）+ 采样器（45，复用本条目
 		// 已有的共享 LINEAR sampler）。**无条件追加**，与 addLightEntry 同一条纪律：
-		// 不看 `rtgi.enabled`（门关 = 1×1×1 零占位图 + shader 早退，一次采样不发），也不看
+		// 不看配置门（RT 设备能力是硬前置；烘焙失败 = 1×1×1 零占位图 + shader 早退，
+		// 一次采样不发），也不看
 		// 本条目 SPV 是否声明——批 M 按 SPV 声明过滤（理由同上方 binding 12/13/15/16：
 		// 「声明了未传」才是 VVL 错误；不声明 = 不烘）。本函数同时服务不透明与透明条目
 		//（`transparent.frag` 2026-11-02 起 import rtgi），两条路共用同一组映射。
@@ -155,9 +156,9 @@ namespace RGL {
 		b.extra.push_back({.binding = 45, .sampler = true, .samplerHeapOffset = samplerHeapOffset});
 		// 自发光烘焙探针场（binding 64..72；与 light 条目成对追加）。
 		appendRtgiEmissiveSlots(b, "model entry");
-		// AO 可见度（binding 46）：`transparent.frag` 按 `ao.mode` 选定的施加点采它（rtao 档乘在
-		// GI 项上；ssao 档乘 1.0 = 逐位不变）。**无条件追加**，与 36..45 / 48..52 同一条纪律：
-		// 不看通道、不看门（被强制的是 mapping 存在，实测删掉 = 启动期 VUID-11292），SPV 未声明
+		// AO 可见度（binding 46）：`transparent.frag` 采它乘在 GI 项上（AO 只剩 RTAO）。
+		// **无条件追加**，与 36..45 / 48..52 同一条纪律：
+		// 不看门（被强制的是 mapping 存在，实测删掉 = 启动期 VUID-11292），SPV 未声明
 		// 的变体（deferred_geometry 四族、透明 unlit）由批 M 过滤自动裁掉。
 		// 🔴 槽号必须在**本条目生成之前**存在（mapping 烘后不能换槽）——来源 = 装配层在 C1 之前
 		// 领的那一枚 `ensureAoSlot`（与 light 条目 binding 46 同一枚号，ensureAoSlot 幂等）。
@@ -512,8 +513,8 @@ namespace RGL {
 		b.extra.push_back({.binding = 45, .sampler = true, .samplerHeapOffset = samplerHeapOffset});
 		// 自发光烘焙探针场（binding 64..72；与 model 条目成对追加）。
 		appendRtgiEmissiveSlots(b, "light entry");
-		// AO 可见度（binding 46）：light.frag 按 `ao.mode` 选定的施加点采它（ssao 档乘 IBL
-		// 漫反射；rtao 档那一项乘 1.0，AO 改乘 GI）。恒绑（图形态启动期定死，与 addModelEntry
+		// AO 可见度（binding 46）：light.frag 采它乘在 GI 间接漫反射上（AO 只剩 RTAO）。
+		// 恒绑（图形态启动期定死，与 addModelEntry
 		// 的 transparent 条目同一枚槽号）；不采的那条路径像素逐位不变。
 		b.extra.push_back({.binding = 46, .sampler = false, .heapSlot = aoSlot});
 		// 🔴 debug-only（binding 47，direct-GT 屏幕纹理）：light.frag SPV **恒声明**

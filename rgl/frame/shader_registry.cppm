@@ -338,8 +338,8 @@ export class ShaderRegistry {
 	 *        **mapping 存在**，不是**槽的内容**——细则 → `kRtgiAccumFallbackName` 声明处）。
 	 *        槽号来源 = `ensureRtgiDiffuseFullSlot`（须先于本条目——mapping 烘后不能换槽）。
 	 *        transparent 条目 = 本函数路，与 addLightEntry **成对**（只在一处加 = 另一处启动期红）
-	 * @param aoSlot AO 可见度（r8_unorm）的 SAMPLED_IMAGE 槽（**binding 46**；`transparent.frag`
-	 *        按 `ao.mode` 选定的施加点采它）。与 36..45 / 48..52 同一条「无条件追加」纪律，
+	 * @param aoSlot AO 可见度（r8_unorm，RTAO 产出）的 SAMPLED_IMAGE 槽（**binding 46**；
+	 *        `transparent.frag` 采它乘在 GI 项上）。与 36..45 / 48..52 同一条「无条件追加」纪律，
 	 *        未声明该 binding 的变体由批 M 过滤裁掉。槽号来源 = 装配层 **C1 之前**的
 	 *        `ensureAoSlot`（与 addLightEntry 的 binding 46 同一枚号，mapping 烘后不能换槽）
 	 * @param transmissionColorSlot 透射背景副本 `transmission_color` 的 SAMPLED_IMAGE 槽
@@ -430,9 +430,9 @@ export class ShaderRegistry {
 	 * @param evssmMapSlot EVSSM 矩图 SAMPLED_IMAGE 槽（**binding 15**，批 11.6d-2；
 	 *        无条件传入（批 M 按声明过滤烘焙）+ binding 16 复用本条目 LINEAR sampler，
 	 *        细则见 addModelEntry）
-	 * @param aoSlot AO 可见度 SAMPLED_IMAGE 槽（**binding 46**；light.frag 按 `ao.mode` 选定的
-	 *        施加点采它：ssao 档乘 IBL 漫反射、rtao 档乘 1.0 而由 GI 项乘。恒传入 = 图形态启动期
-	 *        定死；与 addModelEntry 的 transparent 条目同一枚槽号）
+	 * @param aoSlot AO 可见度 SAMPLED_IMAGE 槽（**binding 46**；light.frag 采它乘在 GI 间接
+	 *        漫反射上，AO 只剩 RTAO 一条通道。恒传入 = 图形态启动期定死；与 addModelEntry 的
+	 *        transparent 条目同一枚槽号）
 	 * @param directGtSlot 🔴 debug-only（门 `rtgi.direct_gt`）：direct-GT 屏幕纹理
 	 *        （RGBA32F，`/gt-direct` 帧边界拷入）的 SAMPLED_IMAGE 槽（**binding 47**）。
 	 *        恒传入 = light.frag SPV 恒声明（VVL 静态活性）；门关路径 shader 不读，
@@ -494,27 +494,9 @@ export class ShaderRegistry {
 		uint32_t samplerSlot, std::string_view stateName = "tonemap");
 
 	/**
-	 * Phase 11 批 11.4：SSAO pass 管线条目（单条目，仿 addTonemapEntry）。spec = "ao"
-	 *（mesh 复用 light.mesh.spv 全屏大三角 + depth-only SSAO frag）。binding：0/1 占位
-	 * + 3 sceneData（@12 eyePos / @64 invViewProj 做深度↔世界坐标重建）+ extra：
-	 * 4 → 深度图的 SAMPLED_IMAGE 堆槽（eDepth aspect）、5 → 共享 sampler（须 point
-	 * 采样，由 AO 条目自行声明，与模型条目的 linear 共享槽不冲突——同一 sampler 描述符
-	 * 对全屏 1:1 采样等价）。前提 = 深度图 usage 含 eSampled 且已领采样槽
-	 * （Resources::ensureDepthSampleSlot）。幂等。
-	 *
-	 * 🔴 2026-11-06：本条目 = **SSAO 那一条通道**（`ao.mode = "ssao"`，出厂默认）。RTAO 不再
-	 * 是本条目的"SPV 变体"，而是**另一条完整通道** = 另一枚 pass state + 另一个条目名 +
-	 * 另一份 SPV + 另一个施加点（见 `addRtaoEntry`）。为什么换轨、以及上一刀"同 pass 变体"
-	 * 实测出的债-184 → `pass_vocabulary::kRtaoState`。
-	 * @param depthSlot 深度图 SAMPLED_IMAGE heap 槽（binding 4）
-	 * @param samplerSlot 共享 sampler 的 sampler heap 槽（binding 5）
-	 * @return 条目下标；规格缺失抛 runtime_error
-	 */
-	[[nodiscard]] uint32_t addAoEntry(uint32_t depthSlot, uint32_t samplerSlot);
-
-	/**
 	 * 2026-11-06 AO 双通道重构：**RTAO 通道**的管线条目（条目名 = pass state = `"rtao"`）。
-	 * spec = "rtao"（mesh 复用 light.mesh.spv 全屏大三角 + `rtao.frag.spv`）。
+	 * spec = "rtao"（mesh 复用 light.mesh.spv 全屏大三角 + `rtao.frag.spv`）。「砍旧退化链」
+	 * 之后这是 AO 的**唯一**通道（旧的 SSAO `addAoEntry` 已删）。
 	 *
 	 * ## 为什么条目名必须等于 state 名
 	 * 执行器按 `pass.state` 去本表查固定全屏条目（vkrenderer_draws 的 fullscreenPipelineIdx），
@@ -613,7 +595,7 @@ export class ShaderRegistry {
 	 * （RG16_SNORM）、法向读到 RGBA32F 位置 = 一片脏影而日志全绿（先例 → main:assets 注释）。
 	 * @param positionSlot gbuffer_position SAMPLED_IMAGE 堆槽（binding 6）
 	 * @param normalSlot gbuffer_normal SAMPLED_IMAGE 堆槽（binding 7）
-	 * @param tlasSlot TLAS 堆槽（binding 8；蕴含 rtgi.enabled，判点在装配层）
+	 * @param tlasSlot TLAS 堆槽（binding 8；RT 设备能力是硬前置，TLAS 在场判点在装配层）
 	 * @param pointEvssmSampleSlot 点光矩图 SAMPLED_IMAGE 堆槽（binding 15，仅策略变体）
 	 * @param pointEvssmSamplerSlot 线性 clamp sampler 的 sampler heap 槽（binding 16，仅策略变体）
 	 * @param stateName S4.5 条目名（= 图上 `pass.entryState`）。只有 "point_shadow" 一档，
@@ -625,7 +607,7 @@ export class ShaderRegistry {
 		std::string_view stateName = "point_shadow");
 
 	/**
-	 * Phase 14 批 14.4：逐像素速度场 pass 管线条目（单条目，仿 addAoEntry）。S4.5 起
+	 * Phase 14 批 14.4：逐像素速度场 pass 管线条目（单条目，仿 addRtaoEntry）。S4.5 起
 	 * resident 模式无条件调用（运行期可切换），未启用时条目闲置。spec = "velocity"（mesh 复用 light.mesh.spv 全屏
 	 * 大三角 + 速度场 frag）。binding：0/1 占位 + 3 sceneData（@64 invViewProj +
 	 * TAA 尾区 @723456 起两帧矩阵与内容位移）+ extra：4 → 深度图 SAMPLED_IMAGE 堆槽。
@@ -648,7 +630,7 @@ export class ShaderRegistry {
 	 * SAMPLED_IMAGE 堆槽、5 → taa_hist RT 的 SAMPLED_IMAGE 堆槽、6 → 深度图堆槽
 	 * （重投影的世界坐标来源）、7 → 共享 sampler（历史亚像素查找取 LINEAR；本帧色
 	 * 在像素中心采样与点采等价）、8 → **point sampler**（D32Sfloat 深度不可过滤，
-	 * 同 addAoEntry 的理由）、9 → **ao RT 的 SAMPLED_IMAGE 堆槽**（批 13.6：AO 施加点搬进
+	 * 同 addRtaoEntry 的理由）、9 → **ao RT 的 SAMPLED_IMAGE 堆槽**（批 13.6：AO 施加点搬进
 	 * taa pass = 时域滤波**之前**，与 Filament 同构；tonemap 据 scene data @723600.z 跳过）。
 	 * 前提 = 两个 TAA RT 已 ensure + 领槽（ensureTaaSlots）+ 深度采样槽已领 + ao RT 已领槽。
 	 * 幂等。
@@ -1088,17 +1070,9 @@ export class ShaderRegistry {
 				"generated_shaders/shadow_meshlet.task_MDI_DIRECT.spv"},
 			{"izb_mask", "generated_shaders/izb_mask.mesh.spv",
 				"generated_shaders/izb_mask.frag.spv"},
-			{"ao", "generated_shaders/light.mesh.spv",
-				"generated_shaders/ao.frag.spv"},  // mesh 复用全屏大三角（同 tonemap/light）
-			// 2026-11-06 AO 双通道重构：RTAO 是**另一条通道**（pass state / 条目名 / SPV / 施加点
-			// 四者同生同死），不是 `ao` 条目的 frag 变体（上一刀那个形态实测出债-184，理由全文 →
-			// `pass_vocabulary::kRtaoState`）。🔴 **spec 名 = 条目名 = state 名 = "rtao"**，
-			// mesh 与上面那条逐字相同（全屏大三角），只换 frag。
-			// 🔴 **另开一条 spec 而不是改上面那条**：ssao 档必须选 `ao.frag.spv`（四枚截图锚的
-			//    构造性保证——改表就等于把出厂形态换掉了），选哪条由装配层按图事实决定
-			//    （`assembleHdrAoChain` → `addAoEntry` 或 `addRtaoEntry`；先例 = 本表
-			//    `shadow_meshlet_mdi_selfcheck` / light.frag 的 IZB / PCSS / EVSSM 变体，那条教训
-			//    原文在 RglSlang.cmake 的门控变体注释）。
+			// 2026-11-06 AO 双通道重构：RTAO 是 AO 的**唯一通道**（pass state / 条目名 / SPV /
+			// 施加点四者同生同死）；旧的 SSAO `ao` spec 已随「砍旧退化链」删除。🔴 **spec 名 =
+			// 条目名 = state 名 = "rtao"**，mesh 复用全屏大三角，只换 frag。
 			{"rtao", "generated_shaders/light.mesh.spv",
 				"generated_shaders/rtao.frag.spv"},
 			// 债-178 接触阴影（门 configs/shadow.lua 顶层 `contact_shadow`，**三档** off/ss/rt，

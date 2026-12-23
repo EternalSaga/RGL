@@ -55,7 +55,7 @@ size_t countNeedle(const std::string& haystack, const std::string& needle)
     return n;
 }
 
-/// 冻结配置自检：五枚键**各恰出现 1 次**。少一次 = 键被删/换了写法；多一次 = 注释里也有
+/// 冻结配置自检：四枚键**各恰出现 1 次**。少一次 = 键被删/换了写法；多一次 = 注释里也有
 /// （本工具只认带前导换行 + 缩进的**键行**，不认文件头注里的提及）。
 void requireConfigPinned()
 {
@@ -69,7 +69,6 @@ void requireConfigPinned()
         const char* what;
     };
     const Need needs[] = {
-        {"runtime.lua", "\n        enabled = true,", "rtgi.enabled = true（GT 嵌在主门内）"},
         {"runtime.lua", "\n        reference = true,", "rtgi.reference = true（GT 天空项）"},
         {"runtime.lua", "\n    headless = true,", "runtime.headless = true（RPC 驱动）"},
         {"scene.lua", "\n    ao = { strength = 0.5", "scene.ao.strength = 0.5（要量到 SSAO）"},
@@ -378,7 +377,7 @@ int cmdAoGt()
 {
     std::printf("ao-gt —— 逐像素 SSAO AO vs GT 天空可见度（report-only，不设画质阈值）\n");
     requireConfigPinned();
-    std::printf("  ✓ 冻结配置自检通过（rtgi.enabled/reference=true / ao.strength=0.5 / "
+    std::printf("  ✓ 冻结配置自检通过（rtgi.reference=true / ao.strength=0.5 / "
                 "rpc=true / headless=true）\n");
     clearStaleArtifacts();
 

@@ -19,7 +19,7 @@ module render_graph_features:catalog_config;
 
 import render_graph_features;  // RgFeatureCatalog / RgGraphState / RgParamDesc / RgNodeParamSchema
 import rlstd;
-import runtime_config;         // RuntimeConfig / AaMode / AoMode（builtinIntent 的配置映射）
+import runtime_config;         // RuntimeConfig / AaMode（builtinIntent 的配置映射）
 import shadow_config;          // ShadowConfig / ShadowMode / ContactShadowMode / PointShadowMode
 import scene_param_defaults;   // aa / ao 节点参数默认值的唯一真相源（不抄数字）
 
@@ -148,10 +148,8 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 		case AaMode::taa: intent("aa", "aa"); break;
 		case AaMode::fsr: intent("aa", "upscale"); break;
 	}
-	switch (runtime.aoMode) {
-		case AoMode::ssao: intent("ao", "screen"); break;
-		case AoMode::rtao: intent("ao", "ray"); break;
-	}
+	// AO 只有 RTAO 一条通道（旧 `ao.mode` 双通道选路已删）。
+	intent("ao", "ray");
 	intent("gi", runtime.rtgiRealtime ? "realtime" : "baked");
 	switch (shadow.contactShadow) {
 		case ContactShadowMode::off: intent("contact_shadow", "off"); break;
@@ -182,7 +180,7 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	feature("velocity_skinned", runtime.velocityObjectMotion);
 	feature("ao_apply", runtime.aaWantsFsr());
 	feature("shadow.izb", shadow.izb);
-	feature("rtgi.bake", runtime.rtgiEnabled);
+	feature("rtgi.bake", true);  // RT 设备能力是硬前置（旧 rtgi.enabled 配置门已删）
 	feature("rtgi.di", runtime.rtgiDi);
 	feature("rtgi.dynamic_tlas", runtime.rtgiDynamicTlas);  // S4b-1：正交开关同族映射
 	// S4b-3b：meshlet 资产与逐簇剔除两道门都开才请求图内 cull pass（单项开 = 无消费者 /

@@ -304,7 +304,9 @@ void testJudgmentFamilies(Checker& c)
     // 一条判据；阈值标定的两个实测数挂在它自己的正文里，代码与文档都不再抄一份）。
     // 164 → 165：债-199 第一半的 `rawdiff-cross-arm`（两臂各两次回读的 raw 附件逐位对拍；
     // 分类器 + 自校准地板取代固定容差；正文在 tools/imgqa/data/judgments.lua）。
-    c.chk("判据总数 == 165（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条；gi-gt 加八条 = proc 2 + bistro 2 + 同探针臂 2 + 表面臂 2；gi-ab 加两条；temporal-tail --denoise 加地板/激励两条；ssim 相似度加一条；rawdiff 跨臂对拍加一条）", all.size() == 165,
+    // 165 → 164：`rtgi-grid-gate-off-zero` 随 RT-off 退化档退役（RT 恒前置，`rtgi.enabled`
+    // 键已删，门关臂不再有被测对象）。
+    c.chk("判据总数 == 164（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条；gi-gt 加八条 = proc 2 + bistro 2 + 同探针臂 2 + 表面臂 2；gi-ab 加两条；temporal-tail --denoise 加地板/激励两条；ssim 相似度加一条；rawdiff 跨臂对拍加一条；rtgi-grid 门关臂退役减一条）", all.size() == 164,
         std::to_string(all.size()));
     size_t n[4] = {0, 0, 0, 0};
     for (const auto& j : all) {

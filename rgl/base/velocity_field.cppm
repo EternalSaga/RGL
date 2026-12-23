@@ -19,7 +19,7 @@ import rlstd;
  *
  * ## 口径（四条，逐条都有对应用例钉住；改任何一条要同时改 `docs/FSR输入契约.md`）
  * 1. **uv = framebuffer uv**：原点左上、y 向下，纹素中心在 `((px+0.5)/W, (py+0.5)/H)`。
- *    ndc.x = uv.x·2−1，ndc.y = 1−uv.y·2 —— 与 `ao.frag.slang` / `taa.frag.slang` 的
+ *    ndc.x = uv.x·2−1，ndc.y = 1−uv.y·2 —— 与 `rtao.frag.slang` / `taa.frag.slang` 的
  *    `worldFromDepth` **同一套**（本模块就是它的 CPU 侧镜像，两者必须互逆）。
  * 2. **depth = Vulkan 深度 [0,1]**，0 = near、1 = far。`depth == 1` 判为天空
  *    （与 `taa.frag.slang:533` 的 `depth < 1.0` 同判据）：天空不随场景自旋。
@@ -126,7 +126,7 @@ export struct PixelVelocity {
 };
 
 /**
- * 屏幕 uv + 深度 → 世界坐标（`ao.frag.slang` / `taa.frag.slang` 的 `worldFromDepth`
+ * 屏幕 uv + 深度 → 世界坐标（`rtao.frag.slang` / `taa.frag.slang` 的 `worldFromDepth`
  * 的 CPU 侧镜像，逐式相同：ndc.y = 1 − uv.y·2 做 y 翻转，Vulkan 深度 [0,1] 直接用）。
  *
  * 单独导出：调用方常常还需要世界坐标本身（膨胀深度、可视化），且"两者互逆"这件事

@@ -1,5 +1,5 @@
 module;
-#include <fmt/format.h>  // addAoEntry 的变体日志与抛错消息（GMF 先例 = shader_registry:impl 同头）
+#include <fmt/format.h>  // 条目变体日志与抛错消息（GMF 先例 = shader_registry:impl 同头）
 /**
  * shader_registry:fullscreen —— 全屏后处理 pass 条目组（tonemap / ao / rtao / contact_shadow /
  * velocity / ao_apply / taa / ssr_trace / ssr）实现单元（批 15.1 前半自 :impl 拆出，先例 = vk_renderer:offgraph；
@@ -62,41 +62,6 @@ namespace RGL {
 			logger->debug(
 				"pipeline entry: {} (scene_hdr slot {}, ao slot {}) → 下标 {}",
 				stateName, sceneHdrSlot, aoSlot, index);
-		return index;
-	}
-
-	uint32_t ShaderRegistry::addAoEntry(uint32_t depthSlot, uint32_t samplerSlot) {
-		if (auto idx = pipelineIndex("ao"))
-			return *idx;
-		const RGL::PipelineSpec* spec = findSpec("ao");
-		if (!spec)
-			throw std::runtime_error("pipeline spec not found: ao");
-		const uint32_t descriptorSize = res.getDescriptorHeap().getDescriptorSize();
-		RGL::PipelineBindings b{};
-		b.descriptorSize = descriptorSize;
-		b.slotVertex = 0;   // binding 0/1 占位（ao mesh = light.mesh 全屏大三角，不声明顶点）
-		b.slotIndex = 1;
-		sceneData.ensure();  // 幂等创建 scene data buffer + 各子范围槽（批 N+1 起无返回槽号）
-		fillSceneRegionSlots(b);  // scene data 子范围载体（binding 表以该函数为准，别在此抄）
-		//（恒带上，SPV 未声明的那条由批 M 过滤自动裁掉——C++ 侧不登记谁用）
-		b.hasSceneData = true;
-		const uint32_t samplerHeapOffset =
-			samplerSlot * res.getSamplerHeap().getDescriptorSize();
-		b.extra = {
-			// 深度图（eDepth aspect，usage 含 eSampled——见 Resources::createDepthImage）
-			{.binding = 4, .sampler = false, .heapSlot = depthSlot},
-			{.binding = 5, .sampler = true, .samplerHeapOffset = samplerHeapOffset},
-		};
-		auto entry = PipelineEntry{.name = "ao",
-			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
-				"ao"),
-			.spec = *spec, .bindings = b};
-		const uint32_t index = static_cast<uint32_t>(entries.size());
-		indexByName[entry.name] = index;
-		entries.push_back(std::move(entry));
-		if (auto* logger = RLLogger::getInstance())
-			logger->info("pipeline entry: ao（SSAO，ao.frag；depth slot {}）→ 下标 {}",
-				depthSlot, index);
 		return index;
 	}
 
@@ -217,8 +182,8 @@ namespace RGL {
 			{.binding = 6, .sampler = false, .heapSlot = positionSlot},
 			{.binding = 7, .sampler = false, .heapSlot = normalSlot},
 		};
-		// 🔴 8 号**按档追加**，不是"绑着无害"：`rtgi.enabled=false` 时那枚 TLAS 描述符从未被
-		// 写入堆槽（它由烘焙 `writeBakeDesc` 填），ss 档在没有 RT 的机器上走到这里也会拿到一个
+		// 🔴 8 号**按档追加**，不是"绑着无害"：没有 TLAS 时那枚描述符从未被
+		// 写入堆槽（它由烘焙 `writeBakeDesc` 填），ss 档走到这里也会拿到一个
 		// 无主槽号。4/5 两枚没这个问题——`ensureDepthSampleSlot` / `ensurePointSampler` 幂等且
 		// 与 rtgi 无关（调用方保证已领）。
 		if (mode == ContactShadowMode::rayTraced)
@@ -305,7 +270,7 @@ namespace RGL {
 		return index;
 	}
 
-	/** addVelocityEntry 实现（契约见接口注释；批 14.4，仿 addAoEntry，少一个 sampler 绑定）。 */
+	/** addVelocityEntry 实现（契约见接口注释；批 14.4，仿 addRtaoEntry，少一个 sampler 绑定）。 */
 	uint32_t ShaderRegistry::addVelocityEntry(uint32_t depthSlot) {
 		if (auto idx = pipelineIndex("velocity"))
 			return *idx;
@@ -420,7 +385,7 @@ uint32_t ShaderRegistry::addTaaEntry(uint32_t colorSlot, uint32_t historySlot,
 	 *  批 15.2 子步 C 补齐 11/12：env cubemap + sky sampler，命中处减 IBL specular 的重算源；
 	 *  批 15.3-B 自 addSsrEntry 改名——march 体不变，模糊+合成拆给 addSsrApplyEntry；
 	 *  P1-D1 补 binding 13：G-buffer emissive（.a = MaterialClass tag），减法改走
-	 *  pbr.slang::ambientSpecularOnly 后它决定植被归零/光源电介质/ext 路径与 light 同口径）。 */
+	 *  pbr.slang::shadeAmbient 后它决定植被归零/光源电介质/ext 路径与 light 同口径）。 */
 	uint32_t ShaderRegistry::addSsrTraceEntry(uint32_t colorSlot, uint32_t normalSlot,
 			uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t depthSlot,
 			uint32_t albedoSlot, uint32_t samplerSlot, uint32_t emissiveSlot) {

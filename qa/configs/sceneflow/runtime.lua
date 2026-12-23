@@ -9,7 +9,6 @@ return {
     present_mode = "immediate",
     aa = "off",
     rtgi = {
-        enabled = false,
         reference = false,
         denoise_shape = false,
         denoise_split_tail = false,

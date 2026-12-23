@@ -378,8 +378,9 @@ bool fileExists(const std::string& path)
     return static_cast<bool>(in);
 }
 
-/// 配置的**门位语义**：runtime.lua 的 rtgi.enabled/reference + headless、scene.lua 的
-/// ao.strength、diagnostics.lua 的 rpc。`gi-gt` 用它替代「按字符格式钉 lua 文本」——
+/// 配置的**门位语义**：runtime.lua 的 rtgi.reference + headless、scene.lua 的
+/// ao.strength、diagnostics.lua 的 rpc（RT 恒前置，`rtgi.enabled` 键已删）。`gi-gt` 用它
+/// 替代「按字符格式钉 lua 文本」——
 /// 后者对同一语义的不同排版（单行 grid / 多行 ao）会误红，而拼错键仍表现为缺省值。
 void loadConfigGates(const std::string& configDir, const LuaValue& runtimeRoot,
     const LuaValue& sceneRoot, RtgiSceneFacts& facts)
@@ -388,7 +389,6 @@ void loadConfigGates(const std::string& configDir, const LuaValue& runtimeRoot,
     readOptionalBool(runtimeRoot, "headless", file, facts.headless);
     if (const LuaValue* rtgi = runtimeRoot.find("rtgi");
         rtgi != nullptr && rtgi->kind == LuaValue::Kind::Table) {
-        readOptionalBool(*rtgi, "enabled", file, facts.rtgiEnabled);
         readOptionalBool(*rtgi, "reference", file, facts.rtgiReference);
         readOptionalBool(*rtgi, "surface_probes", file, facts.rtgiSurfaceProbes);
         readOptionalBool(*rtgi, "direct_gt", file, facts.rtgiDirectGt);

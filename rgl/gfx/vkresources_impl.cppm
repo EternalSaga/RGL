@@ -79,7 +79,7 @@ std::expected<RGL::VmaImage, Error> Resources::createDepthImage(RGL::VmaAllocato
 		depthImageInfo.samples = vk::SampleCountFlagBits::e1;
 		depthImageInfo.tiling = vk::ImageTiling::eOptimal;
 		depthImageInfo.usage = vk::ImageUsageFlagBits::eDepthStencilAttachment |
-			// Phase 11 批 11.4 SSAO：ao.frag 以 SAMPLED_IMAGE 读深度重建世界坐标
+			// 全屏 AO / 接触阴影 / 速度场以 SAMPLED_IMAGE 读深度重建世界坐标
 			//（见 Resources::ensureDepthSampleSlot）。此前无任何 shader 采深度，
 			// 故本 flag 增量为纯行为中性（不改变既有渲染结果）。
 			vk::ImageUsageFlagBits::eSampled;

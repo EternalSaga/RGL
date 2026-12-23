@@ -459,17 +459,13 @@ void applyDeliveryRuntimeLua(const std::string& outDir, const ProfileOpts& o)
     // 键表与守卫都在 `fsrKeyValues` / `checkFsrOpts`，合成路径共用同一份（理由见彼处）。
     for (const auto& fk : fsrKeyValues(o))
         replaceValue(rt, "runtime.lua", fk.first, fk.second);
-    // ── 第 11/12 例外门（`rtgi-motion`）：rtgi.enabled / rtgi.realtime ──
-    // 默认两枚门都关 = **不写键** = 交付配置原样 = 其他命令逐位不变。
+    // ── 第 11 例外门（`rtgi-motion`）：rtgi.realtime ──
+    // 默认门关 = **不写键** = 交付配置原样 = 其他命令逐位不变。RT 恒前置，`rtgi.enabled`
+    // 键已删 ⟹ 只剩 realtime 这一枚要覆写。
     // 🔴 用 `overrideValueInTable` 而不是任务速记的 `replaceValueInBlock`，是实测挡下来的：
-    // 交付 runtime.lua 的 rtgi 块里，真键 `enabled = true` **之前**的注释行（「上一版（滚回
-    // 关闭）= `enabled = false`」）就含 `enabled = ` 字样，而 `replaceValueInBlock` 是**裸 find**
-    // 不跳注释 ⟹ 它会改写注释、真键静默不动（同 `findClipModeKey` 记过的注释陷阱，方向从
-    // 「读出注释里的数」变成「写进注释里」同样致命）。`overrideValueInTable` 走 `findKeyHits`
-    // （行注释排除 + 表跨度限定 + 命中不唯一即抛），三种失效形态全部出声。
-    if (o.overrideRtgiEnabled)
-        overrideValueInTable(rt, "runtime.lua", "rtgi", "enabled",
-            o.rtgiEnabledValue ? "true" : "false");
+    // `replaceValueInBlock` 是**裸 find** 不跳注释 ⟹ 它会改写注释、真键静默不动（同
+    // `findClipModeKey` 记过的注释陷阱）。`overrideValueInTable` 走 `findKeyHits`（行注释排除
+    // + 表跨度限定 + 命中不唯一即抛），三种失效形态全部出声。
     if (o.overrideRtgiRealtime)
         overrideValueInTable(rt, "runtime.lua", "rtgi", "realtime",
             o.rtgiRealtimeValue ? "true" : "false");
@@ -734,13 +730,13 @@ std::string makeProfile(const std::string& outDir, const ProfileOpts& o)
             "overrideCoordinateRebase 是交付配置模式的例外门（覆写**交付** runtime.lua 的 "
             "coordinate.rebase），而本 opts 没给 deliveryConfigDir ⟹ 没有实现路径。开着门却静默"
             "不生效 = 四格对拍里两格跑在同一个开关态上，拒绝生成");
-    // 第 11/12 例外门（rtgi.enabled / rtgi.realtime，`rtgi-motion`）同罪同判据：合成 profile
+    // 第 11 例外门（rtgi.realtime，`rtgi-motion`）同罪同判据：合成 profile
     // 的 runtime.lua 是从零写的、没有 rtgi 块（写了 = 静默不生效 = 采的是探针 GI 或门关图）。
-    if (o.deliveryConfigDir.empty() && (o.overrideRtgiEnabled || o.overrideRtgiRealtime
+    if (o.deliveryConfigDir.empty() && (o.overrideRtgiRealtime
             || o.overrideRtgiDenoiseShape || o.overrideRtgiDenoiseShapeOff
             || o.overrideRtgiDenoiseSplitTailOff))
         throw std::runtime_error(
-            "overrideRtgiEnabled / overrideRtgiRealtime / "
+            "overrideRtgiRealtime / "
             "overrideRtgiDenoiseShape / overrideRtgiDenoiseShapeOff / overrideRtgiDenoiseSplitTailOff "
             "是交付配置模式的例外门（覆写**交付** runtime.lua 的 rtgi 块），而本 opts 没给 "
             "deliveryConfigDir ⟹ 没有实现路径（合成 profile 的 runtime.lua 里根本没有 rtgi 块）。"

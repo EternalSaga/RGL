@@ -219,44 +219,10 @@ const GateRule kGateRules[]{
 	{"mode", GateSeverity::error,
 		"mode = \"evssm\" 需图为 deferred（EvssmShadow 不构造 = 该档整体无效，消费点在 deferred light pass）",
 		[](const Ctx& c) { return c.shadow.mode == ShadowMode::evssm && !c.deferredLight; }},
-	// 债-178 接触阴影：**蕴含关系**的 lint 侧（装配侧那一半在 main:shadow_slots::contactTlasSlotOrThrow，
-	// 那里才看得见烘焙有没有产出 TLAS）。级别取 **warn 不取 error** 的理由 = 本仓的级别判据
-	// 「error 只留给必然完全无效**且无其他信号**」：本组合**有**更响的信号（装配层直接拒启动并
-	// 点名四种来源），lint 这条只是把归因提前到门回显那几行。
-	// 🔴 为什么值得单独一条：本门在 configs/shadow.lua，而那扇门在 configs/runtime.lua，
-	// **两处不同文件**是全项目最容易只开一边的组合（izb 吃的是 mode，同文件同表，没这个问题）。
-	// 🔴 **只判 rt 档（`rt`）**：蕴含是**档相关**的——`ss` 档读本帧深度缓冲，
-	// `rtgi.enabled=false` 是它的**正常用法**而不是错配。判据写成 `!= off` 会让屏幕空间档在
-	// 每一次不依赖 RT 的正常运行里喊一声假警，而假警的长期代价是把真警淹掉。
-	// （2026-11-07 曾把本档改名 `rt-experimental` 并拒绝旧名，理由「向阳侧方向错误 → 债-186
-	//   的 TLAS 几何」；**归因已推翻**：真根因 = `RtgiGridTuning::rtOrigin` 零值哨兵让
-	//   `rtgiGridShift` 退化，射线原点偏一整枚 RT 原点 → 债-187。配置名已恢复 `"rt"`。）
-	// ⚠ 同样刻意**不**判 `mode == "none"`：接触阴影是一条独立的光照遮挡源，阴影图不画时太阳照旧、
-	// 物体根部那一圈照样缺（判据本体 → shadowFormPlan 的 contactShadow 那条注释）。
-	{"contact_shadow", GateSeverity::warn,
-		"contact_shadow = \"rt\" 追的是**启动期烘焙那枚 TLAS**（与 rtgi_trace / RTAO 同一枚，"
-		"不另建）⟹ 本档**蕴含** runtime.lua 的 rtgi.enabled。那只门关上时装配层直接拒启动（消息"
-		"点名四种来源），本行把归因提前到门回显——两枚键在不同文件里，只开一边是最常见的笔误。"
-		"想要不依赖 RT 的接触阴影，改 configs/shadow.lua 的 contact_shadow = \"ss\"",
-		[](const Ctx& c) {
-			return c.shadow.contactShadow == ContactShadowMode::rayTraced
-				&& !c.runtime.rtgiEnabled;
-		}},
-	// 前向点光阴影的蕴含关系（装配侧那一半在 main:shadow_slots::pointShadowTlasSlotOrThrow）。
-	// 与 contact_shadow 那条同形：门在 shadow.lua、rtgi.enabled 在 runtime.lua，两处不同文件，
-	// 只开一边是最常见笔误；装配层会拒启动，这条 warn 把归因提前到门回显。
-	// I2 Phase 1c：非 off 四档本阶段都判（rt / rt_ssp / hybrid = RT 后端；evssm 临时共用含
-	// RayQuery 的 point_shadow SPV）。TODO(I2 Phase 3)：EVSSM 的 SPV 拆出后 evssm 可退出本判据。
-	{"point_shadows", GateSeverity::warn,
-		"point_shadows = \"<档>\"（rt / rt_ssp / evssm / hybrid）的每个点光可见性射线追的是"
-		"**启动期烘焙那枚 TLAS**（与 rtgi_trace / RTAO / contact_shadow_rt 同一枚，不另建）"
-		"⟹ 本档蕴含 runtime.lua 的 rtgi.enabled。rt / rt_ssp / hybrid 是光追后端；evssm 本阶段"
-		"仍共用含 RayQuery 的 point_shadow SPV（Phase 3 拆出独立 EVSSM SPV 后才可能放开）。"
-		"那只门关上时装配层拒启动（消息点名四种来源），本行把归因提前到门回显——两枚键在不同"
-		"文件里，只开一边是最常见的笔误。不需要 RT 的写法是 point_shadows = \"off\"",
-		[](const Ctx& c) {
-			return c.shadow.pointShadows != PointShadowMode::off && !c.runtime.rtgiEnabled;
-		}},
+	// 债-178 接触阴影 / 点光阴影的「蕴含 rtgi.enabled」warn 已随「砍旧退化链」删除：
+	// RTGI 设备能力成为硬前置后，那扇门不再存在，两条规则永不触发（留 = 死判据）。
+	// 装配侧对 TLAS 缺席的硬失败仍在 main:shadow_slots（rtaoTlasSlotOrThrow /
+	// pointShadowTlasSlotOrThrow），归因信息不缺。
 	{"picking_probe.frame", GateSeverity::error,
 		"picking_probe 需 picking=on（object_id pass 由 picking 装饰进图，探针无的放矢）",
 		[](const Ctx& c) { return deviated(c, &DiagnosticsConfig::pickingProbeFrame) && !c.cfg.picking; }},

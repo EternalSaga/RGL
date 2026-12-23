@@ -64,17 +64,17 @@ export [[nodiscard]] std::expected<ShadowMode, Error> parseShadowMode(std::strin
  *
  * ## 两档的取舍（完整版 → `docs/contact_shadow_plan.md`，此处只留判据形状）
  *
- * | 档 | 遮挡来源 | 蕴含 `rtgi.enabled` | 屏幕外遮挡体 |
+ * | 档 | 遮挡来源 | 需要 TLAS（RT 硬前置） | 屏幕外遮挡体 |
  * |---|---|---|---|
- * | `screenSpace` | 本帧深度缓冲（16 步屏幕空间步进） | **不蕴含** | 看不见（按可见处理）|
- * | `rayTraced`   | 启动期烘焙那枚 TLAS（一条短射线） | **蕴含** | 看得见 |
+ * | `screenSpace` | 本帧深度缓冲（16 步屏幕空间步进） | **不需要** | 看不见（按可见处理）|
+ * | `rayTraced`   | 启动期烘焙那枚 TLAS（一条短射线） | **需要** | 看得见 |
  *
  * 默认 `off` = 出厂截图锚不动；翻默认要重立锚，等用户按帧预算拍板。
  */
 export enum class ContactShadowMode {
 	off,          ///< 默认：不接这条 pass（图里没有它，light 的 binding 17 指 1×1 白纹理）
 	screenSpace,  ///< `"ss"`：屏幕空间深度步进，不依赖 RT
-	rayTraced,    ///< `"rt"`：沿太阳方向追 TLAS 短射线，蕴含 rtgi.enabled
+	rayTraced,    ///< `"rt"`：沿太阳方向追 TLAS 短射线（需要 TLAS）
 };
 
 /**
@@ -122,8 +122,8 @@ export [[nodiscard]] std::expected<ContactShadowMode, Error> parseContactShadowM
  *    空槽 / 强度 0 / 退化距离按 1.0（失效方向 = 不压暗）。
  *  · **透明段**：transmission 分支已接点光可见度（binding 63）；非透射 BLEND 保持旧旁路。
  *  · **软半影**：radius > 0 取 8 条黄金角圆盘射线平均；radius = 0 单条射线（理想点光）。
- *  · `"rt"` **蕴含 `rtgi.enabled`**（射线追的是启动期烘焙那枚 TLAS，与 contact shadow 的
- *    rt 档 / RTAO / RTGI 同一枚，不另建）。蕴含不满足的判点在装配层，不在这里。
+ *  · `"rt"` 要**启动期烘焙那枚 TLAS**（与 contact shadow 的 rt 档 / RTAO / RTGI 同一枚，
+ *    不另建；RT 设备能力是硬前置）。TLAS 在场判点在装配层，不在这里。
  */
 export enum class PointShadowMode {
 	off,     ///< 默认（代码默认；出厂 shadow.lua 翻到 "rt"）：图里没有这条 pass
@@ -411,7 +411,7 @@ export struct ShadowConfig {
 	 *
 	 * 治的是阴影图在物体与地面交界处「松手」的那一圈亮缝（peter-panning）：抗痤疮的两枚偏置
 	 * （`kShadowDepthBiasWorld` / `kShadowNormalOffsetScale`）必然把影子从桩底推开一条缝，
-	 * 而 AO 补不了它——出厂 `ao.in_lighting` 之后 AO 只乘 IBL 漫反射 / GI 间接漫反射，
+	 * 而 AO 补不了它——AO（只剩 RTAO）只乘 GI 间接漫反射，
 	 * **直接光那一项不过 AO**（裁决 → `docs/rtgi_plan.md` §4.3「按光照项分工」）。
 	 *
 	 * 形态 = 一条**独立的全屏 fragment pass**，写一张 R8 可见度附件，由 `light.frag` 乘到直接光
@@ -419,11 +419,10 @@ export struct ShadowConfig {
 	 * 门关（`"off"`）= 图里没有这条 pass，而 light 的 binding 17 指向 1×1 白纹理 ⟹ 乘 1.0 =
 	 * 逐位不变。
 	 *
-	 * 🔴 **只有 `"rt"` 档蕴含 `rtgi.enabled`**（射线要追启动期烘焙那枚 TLAS）；
-	 * `"ss"` 档读的是本帧深度缓冲，**rtgi 关着也能用**——这一条正是它相对 rt 档的全部存在理由，
-	 * 也是 gate_lint 那条 warn 今天**只判 rt 档**的判据本体。蕴含不满足的判点在装配层
-	 * （`main:shadow_slots::contactTlasSlotOrThrow`，抛并点名四种来源），不在解析器里——
-	 * 解析器看不见设备事实，而「配置能写出而跑不起来」的组合由 gate_lint 喊、由装配硬失败兜。
+	 * 🔴 **只有 `"rt"` 档要 TLAS**（射线要追启动期烘焙那枚 TLAS）；
+	 * `"ss"` 档读的是本帧深度缓冲，不需要 TLAS。TLAS 不在场的判点在装配层
+	 * （`main:shadow_slots::contactTlasSlotOrThrow`，抛并点名来源），不在解析器里——
+	 * 解析器看不见设备事实。
 	 *
 	 * 🔴 **`"rt"` 是有效档**（2026-11-07 恢复原名）。它一度被改名 `"rt-experimental"` 并拒绝旧名，
 	 * 理由「把接触阴影加在向阳侧，根因是 TLAS/BLAS 几何」——**归因错了**：真根因是

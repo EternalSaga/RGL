@@ -117,16 +117,16 @@ export class DeviceContext {
 	 *        🔴 传的是门，不是"驱动支持"：启用 `deviceFaultReportMasked` 后驱动可以内部恢复
 	 *        故障而不再报 device lost，默认开 = 可能把要查的 hang 变成"什么都没发生"。门不开
 	 *        = feature 位传 FALSE，通路仍在（device lost 后照样能查 fault）。
-	 * @param rtgiWanted 调用方**是否要** RT 能力（= `runtime.lua` 的 `rtgi.enabled`，默认 false）。
-	 *        🔴 传的是门，不是"驱动支持"：门不开时**一个 RT 扩展都不启用、一个 RT 特性结构都不
-	 *        链接**（不是"启了但没用"），这样出厂设备形态与"RT 代码不存在"逐位相同
-	 *        （docs/rtgi_plan.md §8 的硬性要求）。门开而设备能力不齐 = 整体不启用，回落同一形态。
-	 *        判定条件只写在 `features.cppm` 的 `rtgiSupported` 一处，本类不重写。
+	 * @param rtgiWanted 调用方**是否要** RT 能力。🔴 RTGI 自「砍旧退化链」起是**硬前置**，
+	 *        生产调用点恒传 true（旧 `rtgi.enabled` 配置门已删）；参数保留是为了让
+	 *        「不要 RT」的设备形态仍可被单测构造。传 true 而设备能力不齐 = **启动期硬失败**
+	 *        （本仓不承诺无 RT 设备，判定见 `features.cppm` 的 `rtgiSupported` 与 precheckDevice）；
+	 *        传 false 时**一个 RT 扩展都不启用、一个 RT 特性结构都不链接**。
 	 * @param rtReferenceWanted 调用方**是否要**离线参考路径追踪（= `runtime.lua` 的
-	 *        `rtgi.reference`，默认 false）。🔴 独立的一枚门，不并进 `rtgi.enabled`：多启一个
-	 *        扩展会改变驱动内部布局选择，而 GT 是一条永不进交付路径的离线通路，不该让实时侧
-	 *        付设备形态变化的代价（理由全文 → docs/rtgi_gt_参考路径追踪.md §5 前置 2）。
-	 *        它嵌在 rtgi 门之内：`rtgi.enabled=false` 时本门无从成立。
+	 *        `rtgi.reference`，默认 false）。🔴 独立的一枚门：多启一个扩展会改变驱动内部
+	 *        布局选择，而 GT 是一条永不进交付路径的离线通路，不该让实时侧付设备形态变化的
+	 *        代价（理由全文 → docs/rtgi_gt_参考路径追踪.md §5 前置 2）。它嵌在 RTGI 主门之内
+	 *        （RT pipeline 依赖 acceleration_structure）。
 	 * @note 失败路径：pickPhysicalDevice 失败 / precheckDevice 扩展或 feature 缺失抛
 	 *   std::runtime_error（describe() 带 [Code]）；raii Device / CommandPool 构造
 	 *   失败抛 vk::SystemError（createCommandPool 的 expected Error 分支是预留路径，
@@ -280,9 +280,9 @@ export class DeviceContext {
 	 *  轮询（`pollDeviceFaults`）——两者都在 `backend == none` 时零调用返回。 */
 	const RGL::DeviceFaultSupport& getDeviceFaultSupport() const { return deviceFaultSupport; }
 	/**
-	 * RTGI 整组门的**决策结果**（直接读 rtgiOn 成员：配置门 `rtgi.enabled` × 三项设备能力，
-	 * 判定条件只住在 features.cppm 的 rtgiSupported 一处，本类不重算，因此与三条 RT 扩展的
-	 * 启用、两个 feature 结构的链接同源，不可能分叉）。
+	 * RTGI 整组门的**决策结果**（直接读 rtgiOn 成员：请求位 × 三项设备能力，判定条件只住在
+	 * features.cppm 的 rtgiSupported 一处，本类不重算，因此与三条 RT 扩展的启用、两个 feature
+	 * 结构的链接同源，不可能分叉）。RTGI 是硬前置 ⟹ 生产上它恒为 true（设备建成即已校验）。
 	 *
 	 * 🔴 与 git:docs/rtgi批1_加速结构装配.md §6b 的关系——**§6b 没有被推翻，是它的前提变了**。
 	 * §6b 的原话是"不需要给 `DeviceContext` 加一个只为测试存在的 getter（那是要判据才加的
@@ -292,8 +292,8 @@ export class DeviceContext {
 	 * 门关时 usage 必须逐位不变）；② 启动期要不要真的构建加速结构（§4f 第 10 条的验收）。
 	 * 本访问器是**被这两个判据要求加的**，不是预留接口——后来者若要再加第三个消费者，
 	 * 先确认它同样有真调用点。
-	 * @return RTGI 门是否真的开着（false 含"门没要"与"门要了但设备能力不齐"两种关态，不区分；
-	 *  区分它们看启动日志的 `Device rtgi gate:` 一行）
+	 * @return RTGI 门是否真的开着（生产路径恒 true；false 只出现在「显式不要 RT」的单测形态，
+	 *  或设备能力不齐——后者在 precheckDevice 已硬失败）
 	 */
 	[[nodiscard]] bool rtgiEnabled() const { return rtgiOn; }
 
@@ -351,14 +351,14 @@ export class DeviceContext {
 		if (rtgiWanted) {
 			const auto missing = RGL::describeMissingRtgi(opt);
 			if (!missing.empty())
-				throw std::runtime_error("rtgi.enabled=true 但设备缺 RTGI 能力：" + missing
-					+ "（本仓不承诺无 RT 设备，见 configs/runtime.lua 的 rtgi 段）");
+				throw std::runtime_error("设备缺 RTGI 能力：" + missing
+					+ "（RTGI 是本仓硬前置，不承诺无 RT 设备，见 configs/runtime.lua 的 rtgi 段）");
 		}
 		if (rtReferenceWanted) {
 			// 嵌套门：reference 单独开而主门关，GT 根本不会跑——这比"缺特性"更像配置错误，
 			// 必须单独报，不能把原因混进能力缺失。
 			if (!rtgiWanted)
-				throw std::runtime_error("rtgi.reference=true 但 rtgi.enabled=false——"
+				throw std::runtime_error("rtgi.reference=true 但未请求 RTGI 主门（rtgiWanted=false）——"
 					"GT 嵌套在主门内，不会启用任何 RT pipeline");
 			const auto missing = RGL::describeMissingRtPipeline(opt);
 			if (!missing.empty())
@@ -645,8 +645,8 @@ export class DeviceContext {
 	 * @param deviceFaultSupport device fault 探测结论（决定链接哪一个后端结构，none = 都不链）
 	 * @param deviceFaultKhrFeature device fault KHR feature 结构（backend==khr 时链接）
 	 * @param deviceFaultExtFeature device fault EXT feature 结构（backend==ext 时链接）
-	 * @param rtgiWanted 配置门（= `runtime.lua` 的 `rtgi.enabled`）；只用于日志区分
-	 *   「门没要」与「门要了但能力不齐」两种关态，不参与链接判据（判据 = 下面的 rtgiOn）
+	 * @param rtgiWanted 调用方是否要 RT 能力（生产恒 true）；只用于日志区分
+	 *   「门没要」与「门要了但能力不齐」两种形态，不参与链接判据（判据 = 下面的 rtgiOn）
 	 * @param rtgiOn RTGI 整组门决策（rtgiSupported 的结果；与 getDeviceExtensions 的三条
 	 *   扩展启用同一个值）——false = 两个 RT 结构都不链接
 	 * @param rtgiAsFeature acceleration_structure feature 结构（rtgiOn 为真时链接）

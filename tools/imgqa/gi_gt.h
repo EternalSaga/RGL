@@ -17,7 +17,7 @@
 //
 // ## 为什么不是 SSAO（最重要的那句）
 //
-// `rtgi.enabled` 出厂开时，`light.frag` 把 **IBL 漫反射整项移除**（`diffuseWeight = 0`），
+// 屏幕侧 IBL 漫反射已退场（`shadeAmbient` 只算镜面），`light.frag` 的漫反射只来自 GI 项，
 // 环境光 = GI 探针网格（自债-172 起**含带遮挡的天空**）。SSAO 在该路径上**按设计不生效**
 // （`rtgi.slang::rtgiDiffuse` 注释、GT 文档 §3.2）。所以交付环境光的验收对象是 **GI vs GT**，
 // 不是 SSAO vs GT。`ao-gt` 量的是 GI 关路径的 SSAO，两台仪器不要混读。

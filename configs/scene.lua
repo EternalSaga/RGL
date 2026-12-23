@@ -136,11 +136,10 @@ return {
     spin_frame_angle = 0.0,
     spin_axis = { 0.5, 1.0, 0.0 },
 
-    -- exposure（tonemap 曝光，ACES 前线性倍率）与 ao.strength（SSAO 施加强度）的**值**现在
-    -- 随场景默认走 sidecar（本文件写了才压过它）。AO 的**施加点**不在这里也不在 sidecar——
-    -- 那是图形态，归 runtime.lua 的 `ao.mode`（ssao → 乘 IBL 漫反射 / rtao → 乘 GI 间接
-    -- 漫反射）；施加点曾以 `ao.in_lighting` 住在本文件，因债-184「两个键都写着开而实际零贡献」
-    -- 删除。半径/采样数/增益等**形状**参数是 ao.frag.slang 内的常量，不走配置。
+    -- exposure（tonemap 曝光，ACES 前线性倍率）与 ao.strength（RTAO 施加强度）的**值**现在
+    -- 随场景默认走 sidecar（本文件写了才压过它）。AO 恒为 RTAO，施加点 = GI 间接漫反射
+    -- （light 与透明段同口径），没有 `ao.mode` 选路（SSAO 通道已退役）；`ao.strength = 0`
+    -- 是唯一关法。半径/采样数/增益等**形状**参数在 rtao.frag.slang 内，不走配置。
 
     -- 批 12.6 TAA 时域抗锯齿的**调参**块。批 14.6：**开关不在本文件**——「TAA 在不在图里」
     -- 是图形态问题，收进 runtime.lua 的 `aa` 三态（选 "taa" = decorateTaaPass 进图，比

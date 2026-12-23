@@ -135,17 +135,15 @@ return {
                      -- env 从 0.2 抬到 1.0 后画面整体亮度本就上来，曝光回到中性 1.0，
                      -- 避免双重提亮把全图推到过曝区（饱和像素 0.78%→0.26%）。
 
-    -- Phase 11 批 11.4：SSAO（ambient occlusion）施加强度。ao pass（state="ao"）读深度
-    -- 重建世界坐标算**可见度**（1 = 通透）写 r8_unorm RT，tonemap 以 lerp(1, ao, strength)
-    -- 在曝光前相乘。strength = 0 → 逐位旁路（实测三个 shader 版本间 strength=0 截图 sha256
-    -- 相同 = BIT-IDENTICAL 基线成立）；0..1 之间连续可调。
+    -- Phase 11 批 11.4：AO（ambient occlusion）施加强度。AO 恒为 RTAO：从 G-buffer 重建 P/N
+    -- 追短射线算**可见度**（1 = 通透）写 r8_unorm RT，乘到 GI 间接漫反射上。
+    -- strength = 0 → 逐位旁路（唯一关法，BIT-IDENTICAL 基线成立）；0..1 之间连续可调。
     -- 0.5 = 2026-09-29 Bistro 外景 look-dev 值：灌木体块/雨篷接触/踏板车接地的分离感出来
     -- 而不过火（1.0 时深色立面与灌木被压得太死）。
-    -- 半径/采样数/增益等**形状**参数是 ao.frag.slang 内的常量（look-dev 值），不走配置。
-    -- 🔴 2026-11-06：**施加点不在这块里**（原 `in_lighting` 布尔已删）。施加点由「走哪条 AO 通道」
-    --   决定，而通道是**图形态**，归 runtime.lua 的 `ao.mode`（ssao → 乘 IBL 漫反射 /
-    --   rtao → 乘 GI 间接漫反射）。留在本块的两个真相源就是债-184 的病灶：`in_lighting=true`
-    --   的 AO 只乘 IBL 漫反射，而出厂 `rtgi.enabled=true` 把那一项整项置 0 ⟹ AO 对成片零贡献。
+    -- 半径/采样数/增益等**形状**参数是 rtao.frag.slang 内的常量（look-dev 值），不走配置。
+    -- 🔴 2026-11-06：**施加点不在这块里**（原 `in_lighting` 布尔已删）。AO 恒为 RTAO，
+    --   施加点 = GI 间接漫反射（light 与透明段同口径）；没有 `ao.mode` 选路（SSAO 已退役），
+    --   `ao.strength = 0` 是唯一关法。
     ao = {
         strength = 0.5,
     },

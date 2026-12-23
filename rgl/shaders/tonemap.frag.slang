@@ -200,14 +200,11 @@ float4 main<V : ITonemapOutput>(TonemapInput input) : SV_Target
     // ——自定义 blit 上屏图装饰失败时它仍为 true，拿配置派生会双跳成零施）。
     // 两个分支都位精确：lerp(x, 1, 1) ≡ 1.0、lerp(x, 1, 0) ≡ x ⟹ TAA 关时本行逐位 = 改前
     // （门红线：TAA 关截图 sha256 必须不变）。
-    // 2026-11-01：`ao.in_lighting` 时 AO 已在 light.frag 里只乘过 IBL 漫反射 ⟹ 本处必须
-    // 跳过整图乘法（否则双施，且直接光又被压一次）。两个标志取 max 与"或"逐位同。
-    // 🔴 2026-11-06 双通道重构后**第二条恒真**：AO 现在恒在 light/transparent 施加（ssao 乘
-    // IBL 漫反射、rtao 乘 GI），`readAoMode() >= 1.0` 就是「本帧有人乘过了」的判据，
-    // ⟹ 本 pass 的整图后乘臂已退役（`lerp(x, 1, 1) ≡ 1.0` 位精确，与改前逐位同）。
-    // 第一项 `readAoAppliedPreTemporal()` 留着 = taa / ao_apply 那两处施加点的既有标志，
-    // 删它要连 scene data 那一位一起删（另一刀的事，理由同 taa.frag 那条注释）。
-    const float aoApplied = max(readAoAppliedPreTemporal(), readAoMode() >= 1.0 ? 1.0 : 0.0);
+    // 2026-11-01：`ao.in_lighting` 时 AO 已在 light.frag 里施加过。AO 现在只剩 RTAO 一条通道、
+    // 恒在 light/transparent 施加（乘 GI 间接漫反射）⟹ 本 pass 的整图后乘臂已退役：
+    // `aoApplied` 恒 1 ⟹ `lerp(…, 1.0, 1.0) ≡ 1.0`（位精确，与改前逐位同）。
+    // 旧 `readAoMode()` 通道选路已删，不再读它；aoTex 的采样与绑定保留（SPV 静态活性）。
+    const float aoApplied = 1.0;
     hdr *= lerp(lerp(1.0, ao, readAoStrength()), 1.0, aoApplied);
     // 曲线档由泛型特化选（P1-F1）：ACES 档 = 原来的 acesTonemap 调用逐字不动；filmic 档
     // = 自有 AgX-like 曲线。曝光与 AO 施加点两档完全一致。

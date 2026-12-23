@@ -108,7 +108,8 @@ export class SamplerLibrary {
 	 *   ② AO 必须 point 采样：深度是**逐像素可见性数据**，插值出来的深度没有物理意义
 	 *      （会在物体轮廓上产生假的中间深度），而且 AO 采样核的抖动本身就要求硬取样；
 	 *   ③ REPEAT wrap 对屏幕空间坐标同样有害（uv 越界会绕回另一侧采到无关像素）。
-	 * AO 逐像素算好遮蔽量、无需滤波，故此 sampler 只被 ao.frag 消费。
+	 * AO / 接触阴影 / 点光阴影逐像素算好遮蔽量、无需滤波，故此 sampler 只供这些
+	 * 需要点采深度/可见度图的 pass 消费。
 	 * 幂等（首次调用写入，之后返回既有槽号）。
 	 * @return AO point sampler 在 sampler heap 的槽号
 	 */

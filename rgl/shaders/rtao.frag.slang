@@ -1,26 +1,23 @@
-// rtao.frag.slang —— **光线追踪 AO**（configs/runtime.lua `ao.mode = "rtao"`，默认选 "ssao"）：
-// 与 `ao.frag`（SSAO）**互斥的另一条完整通道**，写同一张 R8 可见度附件（附件名仍是 `ao`），
-// 但施加点不同：本通道乘 **GI 间接漫反射**，SSAO 那条乘 IBL 漫反射。
+// rtao.frag.slang —— **光线追踪 AO**（AO 的唯一通道，「砍旧退化链」后旧 SSAO 已删）：
+// 写 R8 可见度附件（附件名仍是 `ao`），施加点 = **GI 间接漫反射**。
 //
 // ## 为什么是「另一条通道」而不是「`ao` pass 的第二个 frag 变体」
 //
-// 上一刀（`b7249fa`）做的是后者，实测出**债-184**：出厂 `rtgi.enabled=true` 时 `light.frag`
+// 上一刀（`b7249fa`）做的是后者，实测出**债-184**：出厂 GI 开时 `light.frag`
 // 把 IBL 漫反射**整项置 0**（天空已进 GI，不置 0 就双计），而"同 pass 变体"的施加点就是那一项
 // ⟹ AO 在出厂路径上对成片**完全无效**（`ao.strength` 0↔1 两张截图逐位相同 = 实测）。
 // 根因不是施加点选错，是**两条通道的施加点本来就不同**却共用一枚 pass 身份：装配层看不出
-// 「现在跑的是哪条」，配置面（`ao.in_lighting` × `rtao.enabled`）能写出四种组合、其中两种
-// 静默无效。改成一枚枚举 + 一枚 state 之后：pass 身份、管线条目、SPV、施加点四者同生同死。
+// 「现在跑的是哪条」，配置面能写出四种组合、其中两种静默无效。改成一枚 state 之后：
+// pass 身份、管线条目、SPV、施加点四者同生同死。
 //
-// 选路在**装配期**（`assembleHdrAoChain` 按图事实选 `addAoEntry` 还是 `addRtaoEntry`），不是
-// 运行期分支——运行时 flag 挡不住 slang 对源码差异的浮点重排，那条教训原文在
-// `light.frag.slang` 的 IZB_CONSUME 注释；ssao 档必须连本文件的 SPV 都不进管线（四枚截图锚
-// 的构造性保证）。
+// 装配期按图事实建条目（`assembleHdrAoChain` → `addRtaoEntry`），不是运行期分支——运行时
+// flag 挡不住 slang 对源码差异的浮点重排，那条教训原文在 `light.frag.slang` 的 IZB_CONSUME 注释。
 //
-// ## 与 SSAO 的语义差别（读 A/B 图之前先看这段）
+// ## 与旧 SSAO 的语义差别（读 A/B 图之前先看这段）
 //
 // · **真三维遮挡**：射线打的是启动期那枚 TLAS（`RtgiBake::traceSlots()->tlas`，与 rtgi_trace
-//   同一枚，不另建），所以屏幕外、被前景挡住的后景几何**都算遮挡**。SSAO 只看深度图里有的像素
-//   ⟹ 前景轮廓外那圈 AO 光晕（`ao.frag` 文件头记的已知近似）在这里结构性不存在。
+//   同一枚，不另建），所以屏幕外、被前景挡住的后景几何**都算遮挡**。旧 SSAO 只看深度图里有的像素
+//   ⟹ 前景轮廓外那圈 AO 光晕（旧 `ao.frag` 文件头记的已知近似）在这里结构性不存在。
 // · **接触 AO**：`tMax` 是**场景半径的一个比例**（下面 `kAoTRangeRadii`），不是绝对米数，也不
 //   是场景尺度本身。语义 = 「贴着这个点、场景半径 0.15% 的球内有没有东西」，所以开阔街道不会
 //   被整体压暗（判据：平坦无遮挡区 AO ≈ 1，实测 0.953）。要全局 AO 就把这个比例抬到 1——那是
@@ -39,7 +36,7 @@
 // ## 绑定面（避让 `scene.slang` 的 22 起整号段）
 //
 //   4 = depth（eD32Sfloat 的 eDepth aspect，`Sample` + point sampler）
-//   5 = point sampler（深度图不可过滤，与 SSAO 共用 `SamplerLibrary::ensurePointSampler` 那枚）
+//   5 = point sampler（深度图不可过滤，AO 专用 `SamplerLibrary::ensurePointSampler` 那枚）
 //   6 = `gbuffer_normal`（RG16_SNORM oct 法线，`Load` 直取不占 sampler）
 //   7 = TLAS（`rtgi.bake.tlas` 槽，烘焙持有）
 //  22 = `scene.slang` 的 `sceneHeader`（`import scene` 带出：`worldFromDepth` 吃 skyInvVP、
@@ -53,8 +50,7 @@
 //
 // 🔴 6 号是本通道对图的一处**依赖**：`ao` pass 原先只声明 depth 输入，rtao 通道要多一条
 // `gbuffer_normal` 的 sampleRead（否则采样一张从未被转到 SHADER_READ_ONLY 的图 = VVL 报错）。
-// 那条输入连同 pass 的 name/state 改成 "rtao" 由 `ao.rtao` plan 在**选了本通道时**做，
-// ssao 档 = 根本不跑 = 图逐位不变。
+// 那条输入连同 pass 的 name/state 改成 "rtao" 由 `ao.rtao` plan 在落图时做。
 
 import scene;  // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法线解码单一来源）
                 // + readAoStrength（施加强度，0 = 逐位旁路）+ readSsrParams().x（尺度锚点，binding 31）

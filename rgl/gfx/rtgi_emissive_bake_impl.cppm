@@ -369,7 +369,7 @@ std::expected<void, Error> RtgiEmissiveBake::run(const RtgiEmissiveBakeInput& in
 	auto& self = *impl;
 	if (!self.enabled)
 		return std::unexpected(Error{ErrorCode::FeatureUnavailable,
-			"rtgi: 自发光烘焙门开但设备未启用 RTGI（rtgi.enabled 的设备门为 false）"});
+			"rtgi: 自发光烘焙门开但设备未启用 RTGI（RT 设备能力不在场）"});
 	if (self.initialized)
 		return std::unexpected(Error{ErrorCode::VulkanError,
 			"rtgi: 自发光烘焙只能启动期运行一次"});

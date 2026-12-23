@@ -36,7 +36,7 @@ GT_CELLS = BUILD_RGL / "rt_gt_cells.bin"
 # 两条基线共同要证明的实时 GI 链（缺任一条 = grep 绿但像素不是那一版，硬 FAIL）。
 GI_CHAIN_CHECKS = (
     (r"Device rtgi gate: .* -> enabled=true",
-     "🔴 门开冒烟没启用 RTGI（出厂 rtgi.enabled 被翻了？）"),
+     "🔴 设备没启用 RT（RT 是硬前置，启动本该失败并点名缺哪条扩展/特性）"),
     (r"rtgi: grid bake",
      "🔴 门开冒烟没跑烘焙（errors=0 是假绿）"),
     (r"rtgi restir: init",
@@ -48,7 +48,7 @@ GI_CHAIN_CHECKS = (
     (r"rtgi: denoise_shape temporal",
      "🔴 去噪 temporal 没跑（尾的时域累积没接）"),
     (r"pipeline entry: rtao",
-     "🔴 出厂 AO 通道不是 rtao（ao.mode 被翻回 ssao？那档在出厂 GI 下按设计无贡献 = AO 静默消失）"),
+     "🔴 出厂 AO 通道不是 rtao（AO 恒为 RTAO，SSAO 通道已退役 = 不该有第二条路）"),
 )
 EXT_CHECKS = GI_CHAIN_CHECKS + (
     (r"MASK 拒绝 [1-9]",
@@ -247,7 +247,7 @@ def main(argv: list[str]) -> int:
     # proc 配置 rtgi.realtime=false ⟹ ReSTIR 生产段不在图里；去噪尾的门也显式关掉，
     # 保证这条冒烟只验烘焙 + GT 产物（与它自己 runtime.lua 的钉法一致）。
     if run_just("smoke", "--config-base", "qa/configs/proc_scene",
-                "--set", "rtgi.enabled=true", "--set", "rtgi.reference=true",
+                "--set", "rtgi.reference=true",
                 "--set", "rtgi.denoise_shape=false",
                 "--set", "rtgi.denoise_split_tail=false") != 0:
         return 1

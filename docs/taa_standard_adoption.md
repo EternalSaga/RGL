@@ -66,7 +66,7 @@ Filament 对照（我们真正的作业本）：`filament/src/materials/antiAlia
 |---|---|---|---|---|
 | 抖动序列 | Halton(2,3)×16，NDC | 可配，NDC | Halton(2,3)×16，像素 ±0.5（`taa_jitter.cppm:82-139`） | **已对齐** |
 | 历史重投影 | G-buffer **motion vectors**（`TAA_...fx:232-240`） | **velocity** 三种采样 + 矩阵回退（`taa.comp:391-438`） | 解析 `prevViewProj` + 全局 `prevSpin·inverse(curSpin)`（`taa.frag:505-545`） | **缺 per-object** |
-| 速度场 | 硬要求 | 硬要求（默认 movers only） | `velocity.frag.slang` 已存在，`velocityField` 有**两条**来源（`aa="fsr"` 或 `rtgi.enabled && rtgi.denoise_shape`）；真 NRD 的 `IN_MV` 消费它 | **已有；TAA 未消费**（per-object 仍缺） |
+| 速度场 | 硬要求 | 硬要求（默认 movers only） | `velocity.frag.slang` 已存在，`velocityField` 有**两条**来源（`aa="fsr"` 或 `rtgi.denoise_shape`（RT 恒前置））；真 NRD 的 `IN_MV` 消费它 | **已有；TAA 未消费**（per-object 仍缺） |
 | 上一帧深度 | 硬要求；3×3 搜索 + `exp(-Δdepth/maxDepth)`（`TAA_...fx:108-136`） | 可选深度剔除（`taa.comp:813-823`；自己写 FIXME「该用线性深度」） | **没有** | **架构缺件** |
 | 邻域统计 | 3×3 Welford，可选 Gaussian 权重（`:191-222`） | 3×3；可选 shaped box（5 折中 9）与方差盒（`taa.comp:259-319`） | **box5 十字**（默认）；box9 / 扩盒是消融臂（`taa.frag:451-503`） | **未对齐（Filament 默认是 5/9 折中）** |
 | 裁剪算子 | 方差裁剪 `mean ± γσ`，γ 静止 2.5 / 运动 0.75；裁向**当前色**（`:98-106,254-256`） | clamp / clip / 方差可选；方差时裁向**均值**（`taa.comp:259-319,321-345`） | 硬 min/max AABB + Lottes 线段，裁向**邻域均值**（`taa.frag:139-160,573`） | **未对齐（差一个方差分支）** |
