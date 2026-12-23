@@ -1,21 +1,22 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
 > 状态：计划，未实施（2026-12-23 从 `docs/ssgi_gtao_plan.md` 的 SSGI 前置中单拎）。
-> 目的：这三块是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
+> 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
 > 配置不新增枚举真相源（不复活 `ao.mode`/tier），默认值唯一源在 C++ 成员初始化器。
 
-## 0. 结论速览（三轨道 + 开工顺序）
+## 0. 结论速览（三轨道 + 已知红基线 + EVSSM 图内化）
 
 | 轨道 | 内容 | 对应 SSGI 前置 | 判据 |
 |---|---|---|---|
-| **S0 清障** | 修 16 条 `just test` 失败（恢复 externalImage 契约特判 + graphics `storageImage*` 放行） | 基础 | `just test` 全绿 |
+| **已知红基线** | 16 条 `just test` 失败（externalImage 特判半删）**暂不修、不放行特例**；除这 16 条外不得新增红 | — | 失败集合 ⊆ 已知 16 条；D 完成后归零 |
 | **A 材质分账** | `MaterialLobes` 单点派生：canonical 参数 + 显式 surface model + `wet_film` overlay → `diffuseBase/specBase/clearcoat/sheen/transmission/wetFilm` | §5 / 0 阶段 | V10–V14 |
 | **B 重投影收敛** | `TemporalReprojection` 共享纯数学 helper（阶段 A 零漂移）→ reset/generation 单源 + `deriveVelocityField` 多消费者（阶段 B）→ 阶段 C 逐项 A/B | §4.6 / 0.5 阶段 | V15/V16/V17/V23/V24 |
 | **C 场景辐亮度场 + 缓存** | 载入期 RT 烘统一场景辐亮度场（漫反射 SH9 + 镜面 radiance probes）+ 持久磁盘缓存；统一 IBL/SSR/水面/次级命中/未来 SSGI fallback | §2.3 / 1.5 阶段 | V19/V20/V22 |
+| **D EVSSM/hybrid 图内化** | **不恢复 externalImage 后门**；把 EVSSM/hybrid 的矩图/深度图集变成图属 RT（图知道 view/layout/barrier），然后删掉 `externalImage` kind 与全部特判 | SSGI 开工前必须完成 | 16 条红归零；EVSSM/hybrid 夜景 A/B 保锚；零 VVL/sync |
 
-依赖与顺序：**S0 先做**（否则门禁一直红）→ **B 阶段 A 可最先独立落**（纯数学零漂移，风险最低）→ **A 契约+派生** → **C 场烘焙与缓存** → B 阶段 B / C 消费者统一接线 → 再回 VFX P3 / SSGI。
+依赖与顺序：**16 条已知红先挂着**（不恢复特判）→ **B 阶段 A**（纯数学零漂移，最先落）→ **A 契约+派生** → **C 场烘焙与缓存** → B 阶段 B / C 消费者统一接线 → **D EVSSM/hybrid 图内化 + 删 externalImage**（SSGI 开工前完成）→ 再回 VFX P3 / SSGI。
 同一时间只有一个 worker 构建（共用 `build/`）；并行探索只读，落盘改动按任务卡串行。
 
 ## 1. 背景
@@ -28,48 +29,54 @@
 - `cut-rt-off-ssao` 砍掉 RT-off/SSAO 退化链后，RT/AO 只剩硬前置单通路；共享底座必须补齐，
   否则每个新特性都在补丁式接线（VFX P2 的 `tonemap_vfx` 描述符通道与图边双真相就是同型教训）。
 
-## 2. 轨道 S0：清障（16 条 `just test` 失败）— 立刻做
+## 2. 已知红基线：16 条 `just test` 失败（暂不修，交给轨道 D 归零）
 
 ### 2.1 根因（子 agent 只读调研结论，HEAD = `37d2c737`）
 
 16 条全部来自同一族回归：commit `3be35c2e`（「同批带入工作树内既有的影子渲染图 ops 纯图化改动」）
 删掉了校验器里 **externalImage 的三类特判** 与 **graphics pass 的 `storageImage*` 放行**，
 但计划/执行器/枚举/Lua 词表/测试仍按旧契约运行。`cut-rt-off-ssao`（`f3882ac3`）在这些文件上零改动，
-**不是 merge 解决错**，**不需要改任何测试**，应恢复 `7594b139` 对应 hunk：
+**不是 merge 解决错**。调研推荐的「恢复旧特判」方案已被否决：**不恢复后门**，EVSSM/hybrid 是重要夜景选项，
+目标是在轨道 D 把它们的图真正纳入渲染图（删 `externalImage` 而非放行特例）；在那之前这 16 条**先红着**。
 
-| 族 | 文件:行 | 恢复内容 |
+| 族 | 文件:行 | 当前缺口（轨道 D 迁走后自然消失） |
 |---|---|---|
-| R `resident` 收窄（4 条） | `rgl/scene/render_graph_impl.cppm` `validateAttachmentResident` | 允许 `externalImage` + 旧消息 `requires kind=buffer, accelerationStructure or externalImage ...` |
-| D `depthWrite` 豁免/引用档规则被删（9 条） | `rgl/scene/render_graph_impl.cppm` depthWrite 检查；`rgl/scene/render_graph_compute.cppm` `validateStorageUsageMatch` | 恢复 `validateExternalImageUsage`（9a：externalImage 的 depthWrite 只准 graphics；9b：graphics 的 depthWrite 只准 externalImage；9：其余只收 `sampleRead/storageImageRead/storageImageWrite`）与 `&& compiled.kind != RgAttachmentKind::externalImage` |
-| P plan-only 早退（2 主 + 3 次生） | `rgl/scene/render_graph_impl.cppm` `planBarrier` / `planBeginRenderingEntry` | 两处恢复 `&& graphPlansImageLayout(compiled.kind)`（`render_graph_usage.cppm` 注释与实现仍在，当前无生产调用者） |
-| S graphics `storageImage*`（1 条） | `rgl/scene/render_graph_compute.cppm` `validateStorageUsageMatch` | 恢复 `pass.kind != compute && pass.kind != graphics` 与消息 `only compute or graphics passes may declare it`（与 `GraphicsPassTargets` 能力一致） |
+| R `resident` 收窄（4 条） | `rgl/scene/render_graph_impl.cppm` `validateAttachmentResident` | 只允许 buffer/AS；externalImage 迁成图属 offscreen/depthOffscreen 后不再需要 resident 特例 |
+| D `depthWrite` 豁免/引用档规则被删（9 条） | `rgl/scene/render_graph_impl.cppm` depthWrite 检查；`rgl/scene/render_graph_compute.cppm` `validateStorageUsageMatch` | externalImage 迁走后不再需要 `validateExternalImageUsage`（9a/9b/9）与 depthWrite 豁免；图属 depth 目标由常规 depth 规则 + `GraphicsPassTargets` 接 |
+| P plan-only 早退（2 主 + 3 次生） | `rgl/scene/render_graph_impl.cppm` `planBarrier` / `planBeginRenderingEntry` | externalImage 迁成图属 image 后，图正常产布局/barrier/beginRendering 条目，不再需要 `graphPlansImageLayout` 早退 |
+| S graphics `storageImage*`（1 条） | `rgl/scene/render_graph_compute.cppm` `validateStorageUsageMatch` | 恢复 `pass.kind != compute && pass.kind != graphics` 与消息 `only compute or graphics passes may declare it`（这条与 externalImage 无关，D 或任意刀可先修） |
 
-### 2.2 真实运行期 bug（原因不只是测试过期）
+### 2.2 真实运行期 bug（当前红基线里藏着的）
 
 1. **对 externalImage 发 null-image barrier**：`emitBarriers` 会用 `VK_NULL_HANDLE` 物化 `VkImageMemoryBarrier2`
-   （子 agent 单跑 `shadow.evssm 落图` 日志见 `externalImages=1 ... transitions=2`）——族 P 修复后清零。
+   （子 agent 单跑 `shadow.evssm 落图` 日志见 `externalImages=1 ... transitions=2`）——轨道 D 让矩图/深度图
+   变成图属 image 后由图发真实 barrier，消失。
 2. **`GraphicsPassTargets` 对 externalImage 深度条目 throw**：`point_evssm_face` 一旦过 depthWrite 校验，
-   执行器录制时 `buildGraphicsPassTargets` 会因 externalImage 无 view 抛错——恢复 plan-only 早退后不产生条目。
+   执行器录制时 `buildGraphicsPassTargets` 会因 externalImage 无 view 抛错——轨道 D 让它成为图属
+   depthOffscreen 目标，`GraphicsPassTargets` 拿到真实 view（该能力已由 VFX 先例验证）。
 
-### 2.3 顺带发现的口径矛盾（本轮最小修，或记入后续）
+### 2.3 必须顺手收口的口径矛盾（轨道 D 一起做）
 
-- `rgl/scene/render_graph_model.cppm` 的 `RgAttachmentDesc::resident` 字段注释（「仅 buffer/AS」）与同文件
-  externalImage 段（`resident` 同义）矛盾；`depthWrite` 注释写「一律拒」与 9a 不一致。→ 本轮改成
-  「buffer/AS/externalImage 合法；externalImage 的 depthWrite 仅 graphics pass 可声明」。
+- `rgl/scene/render_graph_model.cppm` 的 `RgAttachmentDesc::resident` / externalImage 段注释与规则不一致；
+  删 externalImage 后统一为「resident 只准 buffer/AS；图属 image 用 history/reserved」。
 - `rgl/gfx/evssm_shadow.cppm` 注释仍说矩链是图外 compute；实际是图内 `evssm_moments` compute 节点
   （`rgl/frame/evssm_moments_body.cppm`）。`pass_vocabulary.cppm` 说 `kEvssmMomentsName` 是
-  `kEvssmMomentsAttachment` 别名，但 `evssm_shadow` 改成了字面量（值相同但单一来源破）。→ 本轮顺手收口或记 P4 债。
-- `rgl/frame/vkrenderer_passrec.cppm` 注释称 externalImage 在 barrier 物化路径「不可达」——族 P 回归时可达；修后恢复。
-- `precheckGraphicsPass` 已放行 graphics 的 `depthWrite`/图属 depth 目标，但当前没有 plan 使用（半接线）；
-  现在**不要**把 externalImage 9b 改成「graphics 可 depthWrite 图属 depth」去绕开——先恢复旧契约，
-  等点光 EVSSM 真正迁到图属 depth（play/plan 同步改）再做迁移刀 + 测试。
-- `graphics_registry.cppm` 的 `GraphicsPassTargets` 是 VFX 需要的能力，保留；与 externalImage 不冲突。
+  `kEvssmMomentsAttachment` 别名，但 `evssm_shadow` 改成了字面量（值相同但单一来源破）——D 统一回单一来源。
+- `rgl/frame/vkrenderer_passrec.cppm` 注释称 externalImage 在 barrier 物化路径「不可达」——D 删档后该注释连同 switch 分支一起删。
+- `precheckGraphicsPass` 已放行 graphics 的图属 `depthWrite` 目标（`GraphicsPassTargets` 已能解析 view），
+  D 的点光 EVSSM face 就是第一个正式用户。
+- IZB 不受这 16 条影响：它用 `buffer` 附件（`izb_head`/`izb_nodes`/`izb_mask`）与 `izb_create`/`izb_mask` pass，
+  已是图内形态；本计划不动 IZB（后续是否被方向光 RT 阴影替代另议）。
 
-### 2.4 S0 验收
+### 2.4 已知红基线纪律（D 完成前）
 
-`just test` 从 16 失败回到 **0 失败**（2258 例全过/81 skip）；`just build`、`just checks --strict`、
-`just tools-check` 绿；同时跑一条门关默认 smoke 与 VFX QA 锚（`just regress-vfx`）确认无回归。
-不需要改任何测试文件；恢复 hunk 前后 `git diff 7594b139` 核对无额外语义混入。
+- 允许这 16 条保持红（文件族：`test_attachment_buffer`、`test_attachment_external_image`、
+  `test_attachment_kind`、`test_attachment_sync`、`test_compute_pass`、`test_render_graph`（point_shadows）、
+  `test_render_graph_assembly`（S5a point_shadows）、`test_render_graph_point_evssm` 4 条、
+  `test_render_graph_shadow_evssm`）。
+- 每刀收尾跑 `just test`：失败集合必须 **⊆ 这 16 条**，不得新增；若新增必须当刀修绿。
+- 轨道 D 完成后：这 16 条对应的旧 externalImage 测试被删除/改写为新图属契约测试，`just test` 必须 100% 全绿；
+  `just build` / `just checks --strict` / `just tools-check` 全程保持绿。
 
 ## 3. 轨道 A：材质分账 `MaterialLobes`（对应 SSGI §5，判据 V10–V14）
 
@@ -185,28 +192,79 @@ V17 不与 RTGI 降噪尾混源；V23 阶段 A 现有锚逐位零漂移；V24 �
 V19 封闭室内无 skybox 屋顶漏光/反射天空、室外正常、覆盖外回退有声可分桶；V20 最弱 RT 设备冷烘实测落盘；
 V22 冷/热载入与换场景缓存命中、键变化/损坏可观测；V9 天空只算一次不双计；SSR 减法相消关系不变（与 GI 分账 V21 同形）。
 
-## 6. 施工顺序与 worker 任务卡（共用构建锁，串行落盘）
+## 6. 轨道 D：EVSSM/hybrid 图内化 + 删除 `externalImage`（SSGI 开工前完成）
 
-1. **W-S0**：`render_graph_impl.cppm` + `render_graph_compute.cppm` 恢复 externalImage 三类特判与 graphics `storageImage*`；
-   顺手修 §2.3 两处注释矛盾；验证 16 条红全绿 + `just test` 全绿 + `just regress-vfx` + 门关 smoke；变异红线（删任一特判回红）。
-2. **W-B1**：`TemporalReprojection` 纯数学 helper + 四消费者迁移（阶段 A 零漂移）；共享测试向量 + 现有锚零漂移证据。
-3. **W-A1/A2**：`MaterialLobes` 契约/派生/资产显式声明；纯函数与资产解析单测；不接线或先只接一个消费者保锚。
-4. **W-A3**：消费者接线（light/transparent/pbr/rtgi_hit_lighting 等）+ V10–V14 分区判据；阶段 A 锚零漂移。
-5. **W-C1/C2**：`SceneRadianceField` 契约 + 探针烘焙升级（去未遮挡天空）+ 镜面 probes；室内外机位与预算读数。
-6. **W-C4/C3**：持久缓存（键/原子写/命中/失效/计数）+ 统一消费者接线（IBL/SSR/水面/次级命中/未来 SSGI fallback）。
-7. **W-B2**：reset/generation 单源 + `deriveVelocityField` 多消费者（单独重锚；可放 C 之后或与 C3 并行）。
-8. 收尾：`just build` / `just test` / `just checks --strict` / `just tools-check` / 相关 `just regress` 锚更新；
-   文档更新（本计划状态、`docs/ssgi_gtao_plan.md` 引用、`docs/技术概念.md` 若新增机制）。
+### 6.1 目标与不变量
 
-每刀都带：无设备单测（现在 `just test` 应全绿，不允许留既有红）、至少一条变异红线、涉及画面的刀跑 `just shot`/`just regress`
-对比、门关/旧锚零漂移证明。若某刀必须重锚，单独 A/B 记录旧/新哈希与差异归因，不与阶段 A 混刀。
+- **不恢复 externalImage 后门**；`RgAttachmentKind::externalImage` 是过渡形态，最终**整个删掉**
+  （枚举值、`kindName`、所有穷尽 switch、Lua 词表、`graphPlansImageLayout` 特判、`validateExternalImageUsage`、
+  `validateAttachmentResident` 特例、depthWrite 豁免、相关测试与注释）。
+- **EVSSM/hybrid 保留且行为不变**：方向光 `shadow.mode="evssm"` 与点光 `point_shadows="evssm"`/`"hybrid"`
+  是重要夜景选项；迁移必须**逐位保锚**（同配置同帧号画面与迁移前逐位相同或已登记容差内，先 A/B 记录旧锚）。
+- 资源所有权不变：图像仍由 `RenderTargetCache` 托管（多 mip/自定义 usage/多描述符），但**图知道它**：
+  图声明附件规格/name、执行器按图 ensure、图产布局链/barrier/beginRendering 条目、模块拿到解析好的句柄/目标。
+- 模块自有同步边中，纯 mip 链内部边（`evssm_moments_chain`、`pointEvssmMomentsChain`）可保留为 OffGraphSync
+  （mip 级 barrier 图不拆）；跨 pass 边（face depth→moments、moments→point_shadow、moments→light）交给图的
+  布局/barrier 计划或明确记账，不许双发/漏发。
 
-## 7. 已知风险 / 待决
+### 6.2 技术路线（建议，实施时按代码细化）
+
+1. **图属自定义 RT 规格（不新增特例 kind）**：让 `RgAttachmentDesc` 的 `offscreen`/`depthOffscreen` 能表达
+   EVSSM 需要的 RT 规格（多 mip、RGBA16F/D32、storageImage 多描述符链、自定义 usage/数组面若需要），
+   执行器 `ensureOffscreenAttachments` 用既有 `RenderTargetCache::ensure(name, extent, format, RtAttachmentSpec)`
+   统一 ensure；`SlotResolver` 能解析其 view/extent/mip 子资源；图正常为它产布局转换/barrier。
+   - 方向光 `evssm_moments`（8 mip RGBA16F，storage 每 mip + sampled 全 mip）：从 `externalImage` 改为图属
+     多 mip offscreen；`evssm_moments` compute pass 写 storageImageWrite，light 读 sampleRead，图产
+     General→ShaderReadOnly 等布局/同步；`EvssmShadow` 不再自己 ensure 图属 RT/预发采样槽（或改为按图解析），
+     `kEvssmMomentsName` 单一来源恢复别名。
+   - 点光 `point_evssm_depth`（D32 atlas）→ 图属 `depthOffscreen`；`point_evssm_face` graphics pass 的
+     `depthWrite` 由图的 `planBeginRenderingEntry` 产 depth 条目，执行器经 `GraphicsPassTargets` 把解析好的
+     depth view/layout 交给节点体（`PointEvssmFaceBody` 用 targets 开 dynamic rendering；不再自己 ensure/自转布局）。
+   - 点光 `point_evssm_moments`（RGBA16F + mip）→ 图属多 mip offscreen；`point_evssm_moments` compute pass
+     storageImageWrite、`point_shadow` sampleRead，图产布局链；`PointEvssmShadow` 的 RT/描述符槽解析随图走。
+   - 描述符槽：管线 shader object 需要 heap 槽号；沿用「装配期预发号 + 缓存照规格写描述符」模式或让图属 RT
+     在装配期 ensure 拿槽，规则写清单一来源（不要在模块和图各算一份）。
+2. **删 externalImage**：迁移完成后删除 `RgAttachmentKind::externalImage` 与所有分支（`kindName`、诊断/Lua 词表、
+   `render_graph_usage` 谓词、`render_graph_external`、`offgraph_sync_impl`、`vkrenderer_offgraph`/`passrec`、
+   `debug_rpc_capabilities` 等），把所有穷尽 switch 收口到编译通过；删旧 externalImage 专属测试或改写为
+   图属多 mip/depth RT 的正反用例（验证图产 barrier、beginRendering 条目、无 null-image）。
+3. **注释/文档收口**：`render_graph_model.cppm` 的 kind 注释、`pass_vocabulary` 的别名、`evssm_shadow`/
+   `point_evssm_shadow` 头注释、`docs/ssgi_gtao_plan.md` 里「externalImage」历史提法标注已退役（或改为图属 RT）。
+
+### 6.3 D 验收
+
+- `externalImage` 在生产代码/Lua 词表/测试中零出现（仅历史文档可留）；`just test` 从已知 16 红回到 **0 失败**。
+- 新单测：方向光 EVSSM + 点光 evssm/hybrid 的图编译形状 golden（附件 mip/format、pass 输入输出、barrier 计划、
+  point face depth 条目与 `GraphicsPassTargets` 解析），以及「图属多 mip 矩图写→读 barrier 非空、无 null-image」。
+- 真机：B50 上 `shadow.mode="evssm"`、`point_shadows="evssm"`、`point_shadows="hybrid"` 夜景 QA 截图 A/B
+  与迁移前逐位比对（记录旧/新锚）；`--sync` hazard 0、VVL errors=0；`just regress` 相关锚不漂或重锚有记录。
+- 门禁：`just build` / `just test`（全绿）/ `just checks --strict` / `just tools-check`。
+
+## 7. 施工顺序与 worker 任务卡（共用构建锁，串行落盘）
+
+1. **W-B1**：`TemporalReprojection` 纯数学 helper + 四消费者迁移（阶段 A 零漂移）；共享测试向量 + 现有锚零漂移证据。
+2. **W-A1/A2**：`MaterialLobes` 契约/派生/资产显式声明；纯函数与资产解析单测；不接线或先只接一个消费者保锚。
+3. **W-A3**：消费者接线（light/transparent/pbr/rtgi_hit_lighting 等）+ V10–V14 分区判据；阶段 A 锚零漂移。
+4. **W-C1/C2**：`SceneRadianceField` 契约 + 探针烘焙升级（去未遮挡天空）+ 镜面 probes；室内外机位与预算读数。
+5. **W-C4/C3**：持久缓存（键/原子写/命中/失效/计数）+ 统一消费者接线（IBL/SSR/水面/次级命中/未来 SSGI fallback）。
+6. **W-B2**：reset/generation 单源 + `deriveVelocityField` 多消费者（单独重锚；可放 C 之后或与 D 并行）。
+7. **W-D**：EVSSM/hybrid 图内化（图属多 mip RT + point face 图属 depth）+ 删除 `externalImage` 与全部特判；
+   16 条已知红归零；夜景 A/B 保锚；**SSGI 开工前必须完成**。
+8. 收尾：`just build` / `just test`（必须 0 失败）/ `just checks --strict` / `just tools-check` / 相关 `just regress`
+   锚更新；文档更新（本计划状态、`docs/ssgi_gtao_plan.md` 引用、`docs/技术概念.md` 若新增机制）。
+
+每刀都带：无设备单测、至少一条变异红线、涉及画面的刀跑 `just shot`/`just regress` 对比、门关/旧锚零漂移证明。
+W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合不得扩大；W-D 之后必须全绿。
+若某刀必须重锚，单独 A/B 记录旧/新哈希与差异归因，不与阶段 A 混刀。
+
+## 8. 已知风险 / 待决
 
 - **锚的既有漂移**：F4 发现出厂 `just regress floor --start-frame 64` 读得 `673f122f…` 与旧文档锚不同（未追因，
-  可能是工作区既有改动/机器绑定）；W-S0 前先记录当前基线，不把既有漂移混进新刀。
-- **externalImage 的去留**：恢复 externalImage 是为了让当前 point_shadows/EVSSM 回到已测契约；它仍是图属/模块自有的
-  过渡形态。后续若迁到图属 depth 目标（`GraphicsPassTargets` 已支持），要连同 9b 测试与 plan 一起迁，单独一刀。
+  可能是工作区既有改动/机器绑定）；W-D 前先记录当前基线，不把既有漂移混进新刀。
+- **EVSSM/hybrid 图内化的取舍（已裁）**：不恢复 externalImage 后门、也不删 EVSSM/hybrid——它们是重要夜景选项、
+  刚加入不久。留给轨道 D：把矩图/深度图集变成图属 RT（多 mip/自定义规格由图声明与同步），完成后删 `externalImage`
+  整个 kind 与特判；16 条已知红在 D 完成前保持红，但不得扩大。D 的风险点是描述符 heap 槽号（管线 shader object
+  需装配期确定槽）与多 mip/subresource 的图布局链；先在无设备形状 golden 钉住再由 B50 夜景 A/B 验。
 - **阶段 A 的逐位零漂移**：`.slang` 函数边界/SSA 重排可能改 FP 形态（VFX/RTGI 已有实测先例）；每刀先拿既有锚当红绿灯，
   任何 1-LSB 变化按阶段 B/C 处理并重锚，不硬塞进 A。
 - **缓存键完备性**：漏掉静态灯/sky/style/格式/baker 版本 = 缓存成为第二真相源；键比较与失效日志要可读可测试。
@@ -214,7 +272,7 @@ V22 冷/热载入与换场景缓存命中、键变化/损坏可观测；V9 天�
 - **不要顺手回 VFX P3 / SSGI**：本计划收口前 VFX P3（play_script/编辑器/marker）暂停；SSGI 等本计划 + VFX P3 之后按
   `docs/ssgi_gtao_plan.md` 再启。
 
-## 8. 指针
+## 9. 指针
 
 - `docs/ssgi_gtao_plan.md`（§2.3 辐亮度场/缓存、§4.6 重投影、§5 材质分账、§7 分阶段、§8 判据）
 - 材质相关：`rgl/base/material_class.cppm`、`rgl/shaders/material_class.slang`、`rgl/base/material_wiring.cppm`、
@@ -224,7 +282,11 @@ V22 冷/热载入与换场景缓存命中、键变化/损坏可观测；V9 天�
   `rgl/base/taa_jitter.cppm`、`rgl/base/restir_window.cppm`
 - 辐亮度场/缓存相关：`rgl/shaders/rtgi_probe_grid.comp.slang`、`rgl/shaders/rtgi_hit_lighting.slang`、`rgl/shaders/ssr_trace.slang`、
   `rgl/shaders/water.comp.slang`、`rgl/gfx/rtgi_bake.cppm`、`rgl/base/asset_cache.cppm`、`rgl/scene/environment.cppm`
-- S0 清障相关：`rgl/scene/render_graph_impl.cppm`、`rgl/scene/render_graph_compute.cppm`、
+- EVSSM/图内化相关：`rgl/scene/render_graph_impl.cppm`、`rgl/scene/render_graph_compute.cppm`、
   `rgl/scene/render_graph_usage.cppm`、`rgl/scene/render_graph_model.cppm`、`rgl/frame/vkrenderer_passrec.cppm`、
-  `rgl/frame/graphics_registry.cppm`、`rgl/scene/render_graph_feature_compiler_plans_point_shadows.cppm`
+  `rgl/frame/vkrenderer_offgraph.cppm`、`rgl/frame/graphics_registry.cppm`、
+  `rgl/scene/render_graph_feature_compiler_plans_point_shadows.cppm`、`rgl/scene/render_graph_feature_compiler_plans.cppm`、
+  `rgl/gfx/evssm_shadow.cppm`、`rgl/gfx/evssm_shadow_impl.cppm`、`rgl/frame/evssm_moments_body.cppm`、
+  `rgl/frame/point_evssm_bodies.cppm`、`rgl/frame/point_evssm_shadow.cppm`、`rgl/frame/point_evssm_shadow_impl.cppm`、
+  `rgl/gfx/render_target_cache.cppm`
 - 判据/基线：`docs/rtao_plan.md`、`docs/rtgi_plan.md`、`docs/技术概念.md`、`docs/画面基线.md`
