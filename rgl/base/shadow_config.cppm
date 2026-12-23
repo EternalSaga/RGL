@@ -219,6 +219,11 @@ export struct PointShadowLightOverride {
 	double nearDistance = -1.0;                           ///< <0 = 用全局 near_distance
 };
 
+/** 点光 EVSSM 策略默认灯预算 / 面边长（`PointShadowPolicy` 成员初值与本文件单一源）。 */
+export inline constexpr uint32_t kPointShadowPolicyDefaultEvssmMaxLights = 4;
+/** 点光 EVSSM 策略默认单面边长（见上）。 */
+export inline constexpr uint32_t kPointShadowPolicyDefaultEvssmFaceResolution = 256;
+
 /**
  * **点光阴影策略块**（configs/shadow.lua 的 `point_shadow_policy`；`docs/I2_混合阴影_plan.md`
  * §3.1 / §3.4）。
@@ -252,8 +257,8 @@ export struct PointShadowPolicy {
 	PointShadowLayerMetric layerMetric = PointShadowLayerMetric::viewDepth;  ///< layer_metric
 	double nearDistance = 18.0;        ///< near_distance（米；>= 0 且有限）
 	uint32_t nearSsp = 16;              ///< near_ssp（[1, 64]）
-	uint32_t evssmMaxLights = 4;        ///< evssm_max_lights（>= 1）
-	uint32_t evssmFaceResolution = 256; ///< evssm_face_resolution（2 的幂，[64, 1024]）
+	uint32_t evssmMaxLights = kPointShadowPolicyDefaultEvssmMaxLights;  ///< evssm_max_lights（>= 1）
+	uint32_t evssmFaceResolution = kPointShadowPolicyDefaultEvssmFaceResolution; ///< evssm_face_resolution（2 的幂，[64, 1024]）
 	double evssmExponent = 5.5;         ///< evssm_exponent（(0, 8]）
 	double evssmSearchRadius = 16.0;    ///< evssm_search_radius（有限且 > 0）
 	double evssmMaxPenumbra = 32.0;     ///< evssm_max_penumbra（有限且 > 0）

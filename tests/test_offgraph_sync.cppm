@@ -23,11 +23,10 @@ module;
  *
  * ## 变异红线（哪个变异让我红；答不出 = 摆设）
  *
- *   1. **词表改一位**：`computeReadWrite` 的 access 去掉 `eShaderWrite`、`anyWriteGlobal` 的
- *      stage 从 `eAllGraphics` 改成 `eComputeShader`、或 `priorAccessWideGfx` 补上 `eComputeShader`
+ *   1. **词表改一位**：`computeReadWrite` 的 access 去掉 `eShaderWrite`、或
+ *      `priorAccessWideGfx` 补上 `eComputeShader`
  *      （把两条宽档并成一条）→ 「词表逐位」与「边物化出的掩码对」两条同时红。
- *   2. **边的 src/dst 互换**：`evssm_depth_to_compute` 的 src/dst 对调 → 边表用例红
- *      （对调后与旧代码的 src=AG / dst=CS 不符）。
+ *   2. **边的 src/dst 互换**：`evssm_moments_chain` 的 src/dst 对调 → 边表用例红。
  *   3. **边挂错门**：`izb_dump_head` 的 gate 从 `izbDump` 改成 `izb` → 边表用例红 +
  *      「子门关着却发」那条红（后者是 §7.5 第 1 条"条件边写两条边各挂各的门"的机器判据）。
  *   4. **对账少半边**：删 `active && got != want` → 「门开少发」红；删 `!active && got != 0`
@@ -152,23 +151,16 @@ constexpr RgSyncEdgeId kTlasCopyEdges[] = {
 }  // namespace
 
 TEST_CASE("offgraph_sync: usage 词表逐位钉死（期望值 = 迁移前各模块 barrier 字面量）") {
-	// —— EVSSM（出处：evssm_shadow_impl.cppm 的 stageBarrier 三处调用点）——
-	// E1 的 src：旧代码 `stageBarrier(cmd, eAllGraphics, eMemoryWrite, ...)`
-	CHECK(syncUsageMasks(RgSyncUsage::anyWriteGlobal).stage == Stage::eAllGraphics);
-	CHECK(syncUsageMasks(RgSyncUsage::anyWriteGlobal).access == Acc::eMemoryWrite);
-	// E1 的 dst：`eComputeShader, eShaderRead`
+	// —— EVSSM 级间链（出处：evssm_shadow_impl.cppm 的 recordFrame 级间 barrier）——
 	CHECK(syncUsageMasks(RgSyncUsage::computeRead).stage == Stage::eComputeShader);
 	CHECK(syncUsageMasks(RgSyncUsage::computeRead).access == Acc::eShaderRead);
-	// E2 / E3 的 src：`eComputeShader, eShaderWrite`
+	// 级间 src：`eComputeShader, eShaderWrite`
 	CHECK(syncUsageMasks(RgSyncUsage::computeWrite).stage == Stage::eComputeShader);
 	CHECK(syncUsageMasks(RgSyncUsage::computeWrite).access == Acc::eShaderWrite);
-	// E2 的 dst：`eComputeShader, eShaderRead | eShaderWrite`（**两个位都要在**）
+	// 级间 dst：`eComputeShader, eShaderRead | eShaderWrite`（**两个位都要在**）
 	CHECK(syncUsageMasks(RgSyncUsage::computeReadWrite).stage == Stage::eComputeShader);
 	CHECK(syncUsageMasks(RgSyncUsage::computeReadWrite).access ==
 		(Acc::eShaderRead | Acc::eShaderWrite));
-	// E3 的 dst：`eFragmentShader, eShaderRead`（**FS 不是 AG**——IZB 的 AG/ShaderRead 是另一个原子）
-	CHECK(syncUsageMasks(RgSyncUsage::fragmentRead).stage == Stage::eFragmentShader);
-	CHECK(syncUsageMasks(RgSyncUsage::fragmentRead).access == Acc::eShaderRead);
 
 	// —— IZB（出处：izb_shadow_impl.cppm 的 bufferBarrier 十三处调用点）——
 	// 图形阶段三个原子：AG/SW（mask frag 写）、AG/SR（frag 读）、AG/SW|SR（清零后两侧都要）
@@ -297,7 +289,7 @@ TEST_CASE("offgraph_sync: usage 词表逐位钉死（期望值 = 迁移前各模
 		!= syncUsageMasks(RgSyncUsage::asBuildWrite).stage);
 	// 词表规模（守的变异 = 「加/删原子却没动本文件」：数字对不上立刻红，逼后来者为新原子补
 	// 上面那组逐位断言，而不是只往枚举里塞一行就完事）
-	CHECK(static_cast<uint32_t>(RgSyncUsage::count) == 26);
+	CHECK(static_cast<uint32_t>(RgSyncUsage::count) == 24);
 
 	// 变异 9：词表不养闲原子——每个原子至少被某条边的某一侧用到。加原子而没人用 = 白占一个
 	// "看起来已覆盖"的名额，后面铺客户时会被当成现成的档乱用。
@@ -312,7 +304,7 @@ TEST_CASE("offgraph_sync: usage 词表逐位钉死（期望值 = 迁移前各模
 	}
 }
 
-TEST_CASE("offgraph_sync: 边表逐条钉死 = 旧代码 24 处 barrier 调用的等价形态") {
+TEST_CASE("offgraph_sync: 边表逐条钉死 = 旧代码 barrier 调用的等价形态") {
 	struct Expect {
 		RgSyncEdgeId id;
 		std::string_view name;
@@ -329,13 +321,10 @@ TEST_CASE("offgraph_sync: 边表逐条钉死 = 旧代码 24 处 barrier 调用�
 	// + beginMaskPass / endMaskPass 三处调用点，以及 gpu_cull_impl.cppm 的 recordCullPass
 	// 七处（heap / scene 前后 / 序列上传 / 序列+count 读回 / host 读回）+ recordFanoutDispatch 一处。
 	constexpr Expect expects[] = {
-		{RgSyncEdgeId::evssmDepthToCompute, "evssm_depth_to_compute", executionOrder, evssm,
-			Stage::eAllGraphics, Acc::eMemoryWrite, Stage::eComputeShader, Acc::eShaderRead},
+		// EVSSM 只余 mip 级间链边；depth→compute / compute→light 两条已归图的布局/barrier 计划。
 		{RgSyncEdgeId::evssmMomentsChain, "evssm_moments_chain", executionOrder, evssm,
 			Stage::eComputeShader, Acc::eShaderWrite, Stage::eComputeShader,
 			Acc::eShaderRead | Acc::eShaderWrite},
-		{RgSyncEdgeId::evssmMomentsToLight, "evssm_moments_to_light", executionOrder, evssm,
-			Stage::eComputeShader, Acc::eShaderWrite, Stage::eFragmentShader, Acc::eShaderRead},
 		{RgSyncEdgeId::izbHeadPriorToClear, "izb_head_prior_to_clear", buffer, izb,
 			Stage::eAllGraphics | Stage::eComputeShader | Stage::eTransfer,
 			Acc::eShaderWrite | Acc::eShaderRead | Acc::eTransferRead,
@@ -494,24 +483,18 @@ TEST_CASE("offgraph_sync: 门开着 ⟺ 发够次数（L1 的两个半边）") {
 
 	// 阳性锚点：默认应发次数（边表全是 1）全发够 ⟹ 必须绿
 	sync.beginFrame();
-	emitTimes(sync, RgSyncEdgeId::evssmDepthToCompute);
 	emitTimes(sync, RgSyncEdgeId::evssmMomentsChain);
-	emitTimes(sync, RgSyncEdgeId::evssmMomentsToLight);
 	CHECK(messageOf(sync.checkEmission(std::span<const bool>{on})).empty());
 
 	// 半边 A：门开着少发 = 漏同步 = 未定义行为，必须当场红并点名边
 	sync.beginFrame();
-	emitTimes(sync, RgSyncEdgeId::evssmDepthToCompute);
-	emitTimes(sync, RgSyncEdgeId::evssmMomentsToLight);
 	const auto low = messageOf(sync.checkEmission(std::span<const bool>{on}));
 	REQUIRE_FALSE(low.empty());
 	CHECK(low.find("evssm_moments_chain") != std::string::npos);
 
 	// 变异 5：把"次数"弱化成"有没有"，下面这条是唯一能抓住它的用例
 	sync.beginFrame();
-	emitTimes(sync, RgSyncEdgeId::evssmDepthToCompute, 2);
-	emitTimes(sync, RgSyncEdgeId::evssmMomentsChain);
-	emitTimes(sync, RgSyncEdgeId::evssmMomentsToLight);
+	emitTimes(sync, RgSyncEdgeId::evssmMomentsChain, 2);
 	CHECK_FALSE(sync.checkEmission(std::span<const bool>{on}).has_value());
 }
 
@@ -878,10 +861,10 @@ TEST_CASE("offgraph_sync: 门关着必须零命令（逐位不变红线的同步
 
 	// 门关却发了 = 门关时命令流多了一条 barrier = 破逐位不变
 	sync.beginFrame();
-	emitTimes(sync, RgSyncEdgeId::evssmMomentsToLight);
+	emitTimes(sync, RgSyncEdgeId::evssmMomentsChain);
 	const auto bad = messageOf(sync.checkEmission(std::span<const bool>{off}));
 	REQUIRE_FALSE(bad.empty());
-	CHECK(bad.find("evssm_moments_to_light") != std::string::npos);
+	CHECK(bad.find("evssm_moments_chain") != std::string::npos);
 
 	// IZB 侧同型（首发客户红过不代表别的客户也红）
 	sync.beginFrame();
@@ -906,24 +889,19 @@ TEST_CASE("offgraph_sync: 构造期申报的次数跨帧生效，本帧计数每
 	sync.expectCount(RgSyncEdgeId::evssmMomentsChain, 7);
 
 	sync.beginFrame();
-	emitTimes(sync, RgSyncEdgeId::evssmDepthToCompute);
 	emitTimes(sync, RgSyncEdgeId::evssmMomentsChain, 7);
-	emitTimes(sync, RgSyncEdgeId::evssmMomentsToLight);
 	CHECK(messageOf(sync.checkEmission(std::span<const bool>{on})).empty());
 	CHECK(sync.emitted(RgSyncEdgeId::evssmMomentsChain) == 7);
 
 	// 变异 6：`beginFrame` 若不清账，第二帧会拿上一帧剩下的 7 被读成"够"
 	sync.beginFrame();
 	CHECK(sync.emitted(RgSyncEdgeId::evssmMomentsChain) == 0);
-	emitTimes(sync, RgSyncEdgeId::evssmDepthToCompute);
 	emitTimes(sync, RgSyncEdgeId::evssmMomentsChain, 6);  // 循环少跑一圈（mip 数被改动）
 	CHECK_FALSE(sync.checkEmission(std::span<const bool>{on}).has_value());
 
 	// 变异 7：应发次数是**启动期**事实，若被 beginFrame 一起清回 1，这条会误判成绿
 	sync.beginFrame();
-	emitTimes(sync, RgSyncEdgeId::evssmDepthToCompute);
 	emitTimes(sync, RgSyncEdgeId::evssmMomentsChain);
-	emitTimes(sync, RgSyncEdgeId::evssmMomentsToLight);
 	CHECK_FALSE(sync.checkEmission(std::span<const bool>{on}).has_value());
 }
 
@@ -943,17 +921,13 @@ TEST_CASE("offgraph_sync: 点光矩链与方向光矩链各自申报、互不覆
 	sync.expectCount(RgSyncEdgeId::evssmMomentsChain, 7);
 	const auto both = gates({.evssm = true, .pointEvssm = true});
 	sync.beginFrame();
-	emitTimes(sync, RgSyncEdgeId::evssmDepthToCompute);
 	emitTimes(sync, RgSyncEdgeId::evssmMomentsChain, 7);
-	emitTimes(sync, RgSyncEdgeId::evssmMomentsToLight);
 	emitTimes(sync, RgSyncEdgeId::pointEvssmMomentsChain, 7);
 	CHECK(messageOf(sync.checkEmission(std::span<const bool>{both})).empty());
 
 	// 变异：点光链少跑一圈（mip 数被改动）→ 红且点名点光那条边，而不是方向光的。
 	sync.beginFrame();
-	emitTimes(sync, RgSyncEdgeId::evssmDepthToCompute);
 	emitTimes(sync, RgSyncEdgeId::evssmMomentsChain, 7);
-	emitTimes(sync, RgSyncEdgeId::evssmMomentsToLight);
 	emitTimes(sync, RgSyncEdgeId::pointEvssmMomentsChain, 6);
 	const auto bad = messageOf(sync.checkEmission(std::span<const bool>{both}));
 	REQUIRE_FALSE(bad.empty());
@@ -965,9 +939,7 @@ TEST_CASE("offgraph_sync: 门位表长度不符即错（新增门而帧末没跟
 	OffGraphSync sync;
 	// 先造一个"次数全发够"的现场，好让下面两条红只可能来自长度这一件事。
 	sync.beginFrame();
-	emitTimes(sync, RgSyncEdgeId::evssmDepthToCompute);
 	emitTimes(sync, RgSyncEdgeId::evssmMomentsChain);
-	emitTimes(sync, RgSyncEdgeId::evssmMomentsToLight);
 	CHECK(messageOf(sync.checkEmission(std::span<const bool>{on})).empty());
 
 	// 多一位 = 新增了门而帧末门位表没扩。此时次数**是够的**，所以"删掉长度校验"这个变异

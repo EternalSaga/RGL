@@ -1254,4 +1254,48 @@ export std::expected<uint32_t, Error> ensureVelocitySlot(
  */
 export std::expected<uint32_t, Error> ensureShadowMapSlot(RenderTargetCache& rts, uint32_t mapSize);
 
+/**
+ * EVSSM 矩图的**图属 RT 附件规格工厂**（单一来源；plan 与节点体启动期 ensure 同吃这一份）。
+ *
+ * 形状：`evssm_moments`、offscreen、rgba16_sfloat、`kShadowMapSize²`、`kEvssmMipLevels` 级
+ * mip、usage = STORAGE|SAMPLED、描述符 = 每 mip 一枚 STORAGE_IMAGE（General）+ 一枚全 mip
+ * SAMPLED_IMAGE（ShaderReadOnly，与 light pass 的图布局转换一致）。extent 与 shadow_map
+ * 同源（`kShadowMapSize`），不是窗口尺寸。
+ * @return 未编译的图附件声明（plan 直接 append；节点体经 `compiledAttachmentFromDesc` +
+ *         `graph_rt_spec::rtSpecFor` 转成 RT 缓存规格）
+ */
+export RgAttachmentDesc evssmMomentsAttachmentDesc();
+
+/**
+ * 点光 EVSSM 深度图集的图属 RT 附件规格工厂（`point_evssm_depth`、depthOffscreen、
+ * d32_sfloat、atlasSize²；单 mip，默认 sampled 描述符 = SRO）。atlasSize =
+ * `pointEvssmAtlasLayout(min(maxLights, kPointShadowEvssmMaxLights), faceResolution).atlasSize`。
+ * @param maxLights 图集灯预算（内部夹到契约上限 8）
+ * @param faceResolution 单面边长
+ * @return 未编译的图附件声明
+ */
+export RgAttachmentDesc pointEvssmDepthAttachmentDesc(uint32_t maxLights,
+	uint32_t faceResolution);
+
+/**
+ * 点光 EVSSM 矩图的图属 RT 附件规格工厂（`point_evssm_moments`、offscreen、rgba16_sfloat、
+ * atlasSize²、`layout.mipLevels` 级 mip、usage = STORAGE|SAMPLED、描述符 = 每 mip 一枚
+ * STORAGE_IMAGE（General）+ 一枚全 mip SAMPLED_IMAGE（SRO））。与深度图集共用同一份布局算术
+ * （`pointEvssmAtlasLayout`），extent/mip 随策略参数走。
+ * @param maxLights 图集灯预算（内部夹到契约上限 8）
+ * @param faceResolution 单面边长
+ * @return 未编译的图附件声明
+ */
+export RgAttachmentDesc pointEvssmMomentsAttachmentDesc(uint32_t maxLights,
+	uint32_t faceResolution);
+
+/**
+ * 把 `RgAttachmentDesc` 声明转成 `RgCompiledAttachment` 形态的纯值视图（只用于启动期
+ * `graph_rt_spec::rtSpecFor` 消费：aspect/frameStartDiscard 由 kind 推导，与编译期
+ * `registerAttachment` 同一条 `aspectOf`/`frameStartDiscards` 来源）。不是第二个编译入口。
+ * @param desc 图附件声明
+ * @return 编译期同形记录（不含图内 slot）
+ */
+export RgCompiledAttachment compiledAttachmentFromDesc(const RgAttachmentDesc& desc);
+
 }  // namespace RGL

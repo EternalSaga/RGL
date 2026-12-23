@@ -2374,11 +2374,18 @@ TEST_CASE("point_shadows 新三档 plan：rt_ssp 与 rt 同形；evssm/hybrid �
 		const size_t basePasses = d.passes.size();
 		const size_t baseAttachments = d.attachments.size();
 		REQUIRE_FALSE(applyPlanned(d, id).refused());
-		// 附件：point_shadow 自身先落，两枚 externalImage 随后（都是表末追加）。
+		// 附件：point_shadow 自身先落，两枚图属 RT（depthOffscreen + 多 mip offscreen）随后
+		// （都是表末追加）。
 		REQUIRE(d.attachments.size() == baseAttachments + 3);
 		CHECK(d.attachments[baseAttachments].name == "point_shadow");
-		CHECK(d.attachments[baseAttachments + 1].kind == RgAttachmentKind::externalImage);
-		CHECK(d.attachments[baseAttachments + 2].kind == RgAttachmentKind::externalImage);
+		CHECK(d.attachments[baseAttachments + 1].name == "point_evssm_depth");
+		CHECK(d.attachments[baseAttachments + 1].kind == RgAttachmentKind::depthOffscreen);
+		CHECK(d.attachments[baseAttachments + 1].format == "d32_sfloat");
+		CHECK(d.attachments[baseAttachments + 2].name == "point_evssm_moments");
+		CHECK(d.attachments[baseAttachments + 2].kind == RgAttachmentKind::offscreen);
+		CHECK(d.attachments[baseAttachments + 2].format == "rgba16_sfloat");
+		CHECK(d.attachments[baseAttachments + 2].mipLevels == 8u);
+		CHECK(d.attachments[baseAttachments + 2].descriptors.size() == 9u);
 		// pass：两枚新节点，顺序 face → moments → point_shadow（都在 light 之前）。
 		REQUIRE(d.passes.size() == basePasses + 2 + 1);  // + point_shadow 本身
 		const size_t pointIdx = passIndexOf(d, "point_shadow");

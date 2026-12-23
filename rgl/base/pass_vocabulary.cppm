@@ -178,24 +178,28 @@ export inline constexpr std::string_view kVfxDrawState = "vfx_draw";
  * EVSSM 矩链的 compute state 名（下一批渲染图收口第 1 刀，= ComputeRegistry 条目名 =
  * 图里 pass.state = planShadowEvssm 插入的 pass 名）。
  *
- * 同一字符串也是**图附件名**（`kEvssmMomentsAttachment`）：矩图是模块自有持久图像
- * （`RgAttachmentKind::externalImage`），图只按名表达「compute 写它、light 采样读它」，
- * 资源本体（RT 缓存 key）也用这同一个常量（`evssm_shadow` 的 `kEvssmMomentsName` 是它的别名）。
- * 两处共享一枚常量而不是各写一份字面量：图不认识它的资源，拼错没有任何机器判据会红。
+ * 同一字符串也是**图附件名**（`kEvssmMomentsAttachment`）：矩图是图属 offscreen RT
+ * （多 mip + 自定义 usage/描述符），图声明规格、产布局链与 barrier；资源本体（RT 缓存
+ * key）也用这同一个常量（`evssm_shadow` 的 `kEvssmMomentsName` 是它的别名）。两处共享
+ * 一枚常量而不是各写一份字面量。
  */
 export inline constexpr std::string_view kEvssmMomentsState = "evssm_moments";
 /// EVSSM 矩图在图里的附件名（= `kEvssmMomentsState`；见上条注释）。
 export inline constexpr std::string_view kEvssmMomentsAttachment = "evssm_moments";
+/// EVSSM 矩链级数（含 mip0；= 探针口径 11.6c。消费端 maxMipLevel = 本值−1，scene data
+/// shadowEvssm.w 由 render_list 从本常量导出——禁双源写死 7）。
+export inline constexpr uint32_t kEvssmMipLevels = 8;
 
 /**
- * 点光 EVSSM 的两枚图附件名（下一批渲染图收口第 3 刀；`RgAttachmentKind::externalImage`）。
+ * 点光 EVSSM 的两枚图附件名（下一批渲染图收口第 3 刀）：深度图集是图属 depthOffscreen、
+ * 矩图是图属多 mip offscreen（图声明规格/布局/barrier，模块启动期按同规格 ensure 拿槽）。
  *
  * 同一枚常量同时是 **RT 缓存 key**（`point_evssm_shadow` 的 `ensure` 用它）与图附件名：
- * 图不认识这两个资源（布局、描述符、barrier 全归模块），名字一旦分家，图边指 A 而缓存里是
- * B，没有任何机器判据会红。与 `kEvssmMomentsAttachment` 同一条纪律，不写字面量。
+ * 名字一旦分家，图边指 A 而缓存里是 B，没有任何机器判据会红。与 `kEvssmMomentsAttachment`
+ * 同一条纪律，不写字面量。
  *
  * `point_evssm_depth` = D32 立方体面深度图集（face graphics pass 写、矩链 compute 读）；
- * `point_evssm_moments` = RGBA16F 8-mip 矩图（矩链写、point_shadow/rtgi_di_final 采）。
+ * `point_evssm_moments` = RGBA16F 多 mip 矩图（矩链写、point_shadow/rtgi_di_final 采）。
  */
 export inline constexpr std::string_view kPointEvssmDepthAttachment = "point_evssm_depth";
 /** @see kPointEvssmDepthAttachment（点光矩图） */

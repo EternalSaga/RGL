@@ -2,7 +2,10 @@ module render_graph:facts;
 
 import render_graph;  // clang 不给 partition 实现单元隐式 import 主接口——必须显式
 import rlstd;
-import pass_vocabulary;  // kDeferredLightState
+import pass_vocabulary;  // kDeferredLightState / kEvssm*Attachment / kEvssmMipLevels
+import point_evssm_layout;  // pointEvssmAtlasLayout（点光 EVSSM 图集布局）
+import shadow_config;  // kPointShadowEvssmMaxLights（图集灯预算契约上限）
+import :usage;  // aspectOf / frameStartDiscards（编译附件视图与编译期同源）
 
 // 图事实查询面（债-129 S1a 自 render_graph_impl 拆出，解该文件 500 代码行红线；先例 =
 // :formats / :decorate / :usage / :rtslot 四次同款拆分）。
@@ -243,6 +246,83 @@ RgFsrInputs graphFsrInputs(std::span<const RgCompiledAttachment> attachments) {
 		// 深度按**名**查（`kDepthName`），与 IZB 按 kind 查不同轴 → 接口注释。
 		.depth = graphAttachmentSlot(attachments, kDepthName),
 	};
+}
+
+namespace {
+
+/** 矩图类附件的描述符链：每 mip 一枚 STORAGE_IMAGE(General) + 一枚全 mip SAMPLED_IMAGE(SRO)。 */
+std::vector<RgAttachmentDescriptorDesc> momentsDescriptorChain(uint32_t mipLevels) {
+	std::vector<RgAttachmentDescriptorDesc> descriptors;
+	descriptors.reserve(mipLevels + 1u);
+	for (uint32_t mip = 0; mip < mipLevels; ++mip)
+		descriptors.push_back(RgAttachmentDescriptorDesc{.mipLevel = mip, .mipCount = 1u,
+			.type = vk::DescriptorType::eStorageImage, .layout = vk::ImageLayout::eGeneral});
+	descriptors.push_back(RgAttachmentDescriptorDesc{.mipLevel = 0, .mipCount = mipLevels,
+		.type = vk::DescriptorType::eSampledImage,
+		.layout = vk::ImageLayout::eShaderReadOnlyOptimal});
+	return descriptors;
+}
+
+/** 矩图类附件的统一规格（名字/格式/使用域/描述符链）；extent 与 mip 数由调用方给。 */
+RgAttachmentDesc momentsAttachment(std::string_view name, std::array<uint32_t, 2> extent,
+	uint32_t mipLevels) {
+	RgAttachmentDesc desc;
+	desc.name = std::string{name};
+	desc.kind = RgAttachmentKind::offscreen;
+	desc.format = std::string{kSceneHdrFormat};
+	desc.extent = extent;
+	desc.mipLevels = mipLevels;
+	desc.usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled;
+	desc.descriptors = momentsDescriptorChain(mipLevels);
+	return desc;
+}
+
+}  // namespace
+
+/** 方向光 EVSSM 矩图附件工厂（契约见主接口声明）。 */
+RgAttachmentDesc evssmMomentsAttachmentDesc() {
+	return momentsAttachment(kEvssmMomentsAttachment, {kShadowMapSize, kShadowMapSize},
+		kEvssmMipLevels);
+}
+
+/** 点光 EVSSM 深度图集附件工厂（契约见主接口声明）。 */
+RgAttachmentDesc pointEvssmDepthAttachmentDesc(uint32_t maxLights, uint32_t faceResolution) {
+	const PointEvssmAtlasLayout layout = pointEvssmAtlasLayout(
+		std::min(maxLights, kPointShadowEvssmMaxLights), faceResolution);
+	RgAttachmentDesc desc;
+	desc.name = std::string{kPointEvssmDepthAttachment};
+	desc.kind = RgAttachmentKind::depthOffscreen;
+	desc.format = "d32_sfloat";
+	desc.extent = {layout.atlasSize, layout.atlasSize};
+	return desc;
+}
+
+/** 点光 EVSSM 矩图附件工厂（契约见主接口声明）。 */
+RgAttachmentDesc pointEvssmMomentsAttachmentDesc(uint32_t maxLights, uint32_t faceResolution) {
+	const PointEvssmAtlasLayout layout = pointEvssmAtlasLayout(
+		std::min(maxLights, kPointShadowEvssmMaxLights), faceResolution);
+	return momentsAttachment(kPointEvssmMomentsAttachment,
+		{layout.atlasSize, layout.atlasSize}, layout.mipLevels);
+}
+
+/** 声明 → 编译期同形记录（契约见主接口声明）。 */
+RgCompiledAttachment compiledAttachmentFromDesc(const RgAttachmentDesc& desc) {
+	RgCompiledAttachment out;
+	out.name = desc.name;
+	out.kind = desc.kind;
+	out.format = desc.format;
+	out.extent = desc.extent;
+	out.extentScale = desc.extentScale;
+	out.aspect = aspectOf(desc.kind);
+	out.frameStartDiscard = frameStartDiscards(desc.kind);
+	out.history = desc.history;
+	out.storageImage = desc.storageImage;
+	out.reserved = desc.reserved;
+	out.resident = desc.resident;
+	out.mipLevels = desc.mipLevels;
+	out.usage = desc.usage;
+	out.descriptors = desc.descriptors;
+	return out;
 }
 
 }  // namespace RGL

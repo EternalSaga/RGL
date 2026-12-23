@@ -6,12 +6,12 @@ export module point_evssm_bodies;
  *
  * ## 缝 = 录制所有权的那一半
  * 图拥有两条 pass 的位置（`point_evssm_face` 在 `point_evssm_moments` 之前、两者都在
- * `point_shadow` 之前）、两枚模块自有持久图附件（`point_evssm_depth` /
- * `point_evssm_moments`，`RgAttachmentKind::externalImage`）与逻辑依赖边
- * （depth→moments、moments→point_shadow）。本模块拥有两段录制：
- *  - `PointEvssmFaceBody`（graphics）：逐面 tile 的 beginRendering + `shadow` 动态态 +
- *    face 管线重放；深度图布局链也归它自己（图对 externalImage 是 plan-only）。
- *  - `PointEvssmMomentsBody`（compute，bodyOwned）：矩派生 + 逐级降采样 + 模块同步边。
+ * `point_shadow` 之前）、两枚图属 RT 附件（`point_evssm_depth` depthOffscreen /
+ * `point_evssm_moments` 多 mip offscreen）与逻辑依赖边（depth→moments、moments→point_shadow），
+ * 并产布局链/barrier 与 face 的 depth beginRendering 条目。本模块拥有两段录制：
+ *  - `PointEvssmFaceBody`（graphics）：用 `GraphicsPassTargets::depth` 开一个整幅渲染实例 +
+ *    逐 tile 动态态 + face 管线重放；
+ *  - `PointEvssmMomentsBody`（compute，bodyOwned）：矩派生 + 逐级降采样 + mip 级间链边。
  *
  * ## 生命周期
  * 两个节点体共享同一个 `PointEvssmShadow`（`std::shared_ptr`）。构造发生在装配期
@@ -36,8 +36,9 @@ namespace RGL {
 /**
  * `point_evssm_face` graphics pass 的节点体：写点光立方体面深度图集。
  *
- * 图给位置与 `point_evssm_depth` 的产出边（depthWrite 只是声明：externalImage 的布局与
- * barrier 归模块）；本类自己开合 render pass、设动态状态、重放 face 段 draw。
+ * 图给位置与 `point_evssm_depth` 的深度产出边：布局转换、barrier 与 depth beginRendering
+ * 条目由图书产，执行器把解析好的 `targets.depth` 交进来；本类核验目标后交给数据层开合整幅
+ * 渲染实例、逐 tile 设动态态、重放 face 段 draw。
  * 早退语义保持原样（无选中灯 = 零命令，矩链随后也不跑）。
  */
 export class PointEvssmFaceBody final : public GraphicsPassBody {
@@ -53,23 +54,34 @@ public:
 	void setFrameContext(const FrameDrawList& list) override { frameList = &list; }
 
 	/**
-	 * 录制 face 深度图集（布局转移 + 整幅 clear + 逐面 tile）。
+	 * 录制 face 深度图集（用图解析的 depth target 开一个整幅渲染实例 + 逐面 tile）。
 	 * @param cmd 本帧命令缓冲（heap 已绑定）
 	 * @param pass 编译 pass 计划（归因用；动态状态名由模块自己取）
 	 * @param renderExtent 未使用（tile 网格来自图集布局）
 	 * @param stateKit 执行器的动态状态表
-	 * @param targets 图属渲染目标（externalImage 是 plan-only：深度布局与 barrier 归模块，本体不消费）
+	 * @param targets 图属渲染目标（必须含已解析的 depth：view + DepthStencilAttachmentOptimal）
 	 */
 	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
 		vk::Extent2D renderExtent, const StateKit& stateKit,
 		const GraphicsPassTargets& targets) override {
 		(void)pass;
 		(void)renderExtent;
-		(void)targets;
 		if (frameList == nullptr)
 			throw std::runtime_error(
 				"point_evssm_face: 节点体被录但执行器没有注入帧上下文");
-		shadow->recordFaceDepth(cmd, *frameList, registry, stateKit);
+		if (!targets.depth)
+			throw std::runtime_error(
+				"point_evssm_face: graph 没有解析出 depth attachment（point_evssm_depth 必须由"
+				"图声明 depthWrite 并产 beginRendering depth 条目）");
+		const GraphicsDepthTarget& depth = *targets.depth;
+		if (!depth.view)
+			throw std::runtime_error(
+				"point_evssm_face: 图解析的 depth attachment view 为空（执行器/图契约漂移）");
+		if (depth.layout != vk::ImageLayout::eDepthStencilAttachmentOptimal)
+			throw std::runtime_error(
+				"point_evssm_face: 图解析的 depth layout 不是 DepthStencilAttachmentOptimal"
+				"（图 barrier 与 depthWrite 角色不同源）");
+		shadow->recordFaceTiles(cmd, *frameList, registry, stateKit, depth);
 	}
 
 private:
@@ -81,8 +93,9 @@ private:
 /**
  * `point_evssm_moments` compute pass 的节点体（bodyOwned）：从深度图集派生矩并逐级降采样。
  *
- * 图给位置（face 之后、point_shadow 之前）与附件读写边；本类录 dispatch、级间 barrier
- * 与收尾的全局内存屏障。无选中灯 = 零命令（与 face 半边同一条输入事实）。
+ * 图给位置（face 之后、point_shadow 之前）与附件读写边/布局链；本类录 dispatch 与 mip
+ * 级间 barrier（scene data copy→compute ⓪ 仍在数据层）。无选中灯 = 零命令（与 face 半边
+ * 同一条输入事实）。
  */
 export class PointEvssmMomentsBody final : public ComputePassBody {
 public:

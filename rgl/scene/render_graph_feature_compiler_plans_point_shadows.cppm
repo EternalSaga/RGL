@@ -75,22 +75,24 @@ RgFeaturePlan planPointShadow(const RgGraphDesc& desc, std::string_view featureI
 }
 
 /**
- * evssm/hybrid 的图扩展（下一批收口第 3 刀）：在 point_shadow 之前接两枚节点。
+ * evssm/hybrid 的图扩展：在 point_shadow 之前接两枚节点。
  *
- * 形状：两枚 externalImage 附件（深度图集 + 矩图）→ `point_evssm_face`（graphics，写
- * depth）→ `point_evssm_moments`（compute，读 depth、写 moments）→ `point_shadow`
- * 补 moments sampleRead 输入。两个 insert 都锚在 `point_shadow` 上：先插 face、再插
- * moments ⟹ 执行序 face → moments → point_shadow（applyFeaturePlan 逐 op 作用于演进中的图）。
+ * 形状：两枚图属 RT 附件（`point_evssm_depth` depthOffscreen + `point_evssm_moments` 多 mip
+ * offscreen，规格由共享工厂按策略参数单源给）→ `point_evssm_face`（graphics，depthWrite）→
+ * `point_evssm_moments`（compute，读 depth、写 moments）→ `point_shadow` 补 moments
+ * sampleRead 输入。两个 insert 都锚在 `point_shadow` 上：先插 face、再插 moments ⟹ 执行序
+ * face → moments → point_shadow（applyFeaturePlan 逐 op 作用于演进中的图）。
  *
- * 图对这两枚图只做声明/校验/排序：布局、描述符、barrier 全归 PointEvssmShadow
- * （`RgAttachmentKind::externalImage` 的 plan-only 红线）。
+ * 图产布局链/barrier 与 face 的 depth beginRendering 条目；节点体拿 `GraphicsPassTargets`
+ * 的解析深度目标录制（不再自己 ensure / 自转布局）。
  * @param desc 当前工作图（只读；point_shadow 已由 planPointShadow 声明）
  * @param plan 已含 point shadow 前半的计划（本函数追加后返回同一份）
+ * @param input 计划输入（点光 EVSSM 策略：`pointEvssmMaxLights`/`pointEvssmFaceResolution`）
  * @param featureId 实现 id（拒绝文案用）
  * @return 计划（失败时 plan.refusal 已填）
  */
 RgFeaturePlan appendPointEvssmGraph(const RgGraphDesc& desc, RgFeaturePlan plan,
-	std::string_view featureId) {
+	const RgPlanInput& input, std::string_view featureId) {
 	const bool hasFace = hasPass(desc, kPointEvssmFaceState);
 	const bool hasMoments = hasPass(desc, kPointEvssmMomentsState);
 	if (hasFace && hasMoments)
@@ -104,13 +106,13 @@ RgFeaturePlan appendPointEvssmGraph(const RgGraphDesc& desc, RgFeaturePlan plan,
 		return plan;
 	}
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
-		.attachment = RgAttachmentDesc{.name = std::string{kPointEvssmDepthAttachment},
-			.kind = RgAttachmentKind::externalImage}});
+		.attachment = pointEvssmDepthAttachmentDesc(input.pointEvssmMaxLights,
+			input.pointEvssmFaceResolution)});
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
-		.attachment = RgAttachmentDesc{.name = std::string{kPointEvssmMomentsAttachment},
-			.kind = RgAttachmentKind::externalImage}});
-	// face 深度图集（graphics 节点体）：depthWrite 是**声明性**产出边（externalImage 的
-	// 布局/barrier 归模块，图不产 beginRendering 条目也不产 barrier）。
+		.attachment = pointEvssmMomentsAttachmentDesc(input.pointEvssmMaxLights,
+			input.pointEvssmFaceResolution)});
+	// face 深度图集（graphics 节点体）：depthWrite 产出边由图标出布局转换与 beginRendering
+	// 的 depth 条目（节点体经 GraphicsPassTargets 拿解析好的 view/layout/load-clear/store）。
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore,
 		.pass = RgPassDesc{.name = std::string{kPointEvssmFaceState},
 			.kind = RgPassKind::graphics, .state = std::string{kPointEvssmFaceState},
@@ -160,19 +162,19 @@ RgFeaturePlan planPointShadowRtSsp(const RgGraphDesc& desc, const RgPlanInput&) 
 }
 
 /** point_shadows = evssm：point_shadow 前半 + face 深度图集 + 矩链两枚图节点。 */
-RgFeaturePlan planPointShadowEvssm(const RgGraphDesc& desc, const RgPlanInput&) {
+RgFeaturePlan planPointShadowEvssm(const RgGraphDesc& desc, const RgPlanInput& input) {
 	RgFeaturePlan plan = planPointShadow(desc, "point_shadows.evssm");
 	if (plan.refusal.refused())
 		return plan;
-	return appendPointEvssmGraph(desc, std::move(plan), "point_shadows.evssm");
+	return appendPointEvssmGraph(desc, std::move(plan), input, "point_shadows.evssm");
 }
 
 /** point_shadows = hybrid：近 RT 多 SSP / 远 EVSSM；图面同 evssm（EVSSM 层两枚节点）。 */
-RgFeaturePlan planPointShadowHybrid(const RgGraphDesc& desc, const RgPlanInput&) {
+RgFeaturePlan planPointShadowHybrid(const RgGraphDesc& desc, const RgPlanInput& input) {
 	RgFeaturePlan plan = planPointShadow(desc, "point_shadows.hybrid");
 	if (plan.refusal.refused())
 		return plan;
-	return appendPointEvssmGraph(desc, std::move(plan), "point_shadows.hybrid");
+	return appendPointEvssmGraph(desc, std::move(plan), input, "point_shadows.hybrid");
 }
 
 }  // namespace RGL

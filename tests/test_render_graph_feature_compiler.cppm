@@ -756,7 +756,7 @@ TEST_CASE("point_shadows 新三档 plan：rt_ssp 与 .rt 图逐字段相同；ev
 		const size_t passesBefore = d.passes.size();
 		const size_t attachmentsBefore = d.attachments.size();
 		REQUIRE_FALSE(applyPlanned(d, id).refused());
-		// 两枚图节点（face 在矩链之前、都在 point_shadow 之前）+ 两枚 externalImage。
+		// 两枚图节点（face 在矩链之前、都在 point_shadow 之前）+ 两枚图属 RT。
 		const size_t face = indexOfPass(d, kPointEvssmFaceState);
 		const size_t moments = indexOfPass(d, kPointEvssmMomentsState);
 		const size_t point = indexOfPass(d, kPointShadowPassName);
@@ -1933,7 +1933,7 @@ TEST_CASE("S1b picking：无 opaque+depth 锚点 / 锚点 depth 附件名缺失�
 TEST_CASE("S1b shadow 行为性三档恒无 plan；evssm 有矩链 plan（下一批收口第 1 刀）") {
 	for (const auto* id : {"shadow.none", "shadow.csm", "shadow.pcss"})
 		CHECK(featurePlanFunction(id) == nullptr);
-	// evssm 是四档里唯一声明图编辑的一档（矩链 compute pass + externalImage 附件）。
+	// evssm 是四档里唯一声明图编辑的一档（矩链 compute pass + 图属多 mip offscreen 附件）。
 	CHECK(featurePlanFunction("shadow.evssm") != nullptr);
 
 	const auto fixture = makeFixture(baseRuntime(), ShadowConfig{});  // 默认 hard = shadow.csm

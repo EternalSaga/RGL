@@ -57,7 +57,6 @@ namespace RGL {
  *
  * | 宽档 | 为什么宽 |
  * |---|---|
- * | `anyWriteGlobal` | 生产者**本模块无句柄**（EVSSM 的阴影图归 RT 缓存）⟹ 表达不成 buffer 档 |
  * | `allCommandsWrite` | 生产者是一条 **API 命令**（`vkCmdFillBuffer`），它没有"只写这一档"的窄 access 可给 |
  * | `priorAccessWideCs` / `Gfx` | **跨帧**依赖的源侧：上一帧最后访问点取决于当时的门（dump 开没开），拿不准的一律纳入 |
  * | `heapReadWide` | 消费者是 **EXT 描述符堆**——它是一个扩展对象、不是本层能命名句柄的 buffer ⟹ 表达不成 buffer 档，只能走无句柄执行序 |
@@ -78,7 +77,6 @@ export enum class RgSyncUsage : uint8_t {
 	computeWrite,      ///< compute 写 storage（CS / ShaderWrite）
 	computeRead,       ///< compute 读（CS / ShaderRead）
 	computeReadWrite,  ///< 下一个 dispatch **既读又写**同一资源（CS / ShaderRead|ShaderWrite）
-	fragmentRead,      ///< fragment 采样读（**FS** / ShaderRead）
 	graphicsWrite,     ///< 图形阶段写（**AG** / ShaderWrite）——IZB mask frag 的 atomic 写
 	graphicsRead,      ///< 图形阶段读（**AG** / ShaderRead）
 	graphicsReadWrite, ///< 图形阶段既写又读（AG / ShaderRead|ShaderWrite）
@@ -86,7 +84,6 @@ export enum class RgSyncUsage : uint8_t {
 	transferWrite,     ///< 拷贝**写**它（作为拷贝目的；TR / TransferWrite）
 	hostRead,          ///< host 读 mapped 内存（Host / HostRead）
 	hostWrite,         ///< host **写**它（本层唯一 host 写侧原子；cull 的 CPU 侧填 descriptor heap）
-	anyWriteGlobal,    ///< 宽档兜底：无句柄的全局写序（AG / MemoryWrite）
 	allCommandsWrite,  ///< 宽档兜底：**任意阶段**的写（AllCommands / MemoryWrite）
 	priorAccessWideCs, ///< 宽档兜底：上一帧「图形 + compute + 传输读」的全部访问（跨帧依赖）
 	priorAccessWideGfx,///< 宽档兜底：同上但**不含 compute**（该资源不经 compute）
@@ -173,9 +170,9 @@ export constexpr uint32_t kSyncGateCount = 11;
 
 /** 已登记的同步边（顺序 = 内部计数数组下标）。 */
 export enum class RgSyncEdgeId : uint8_t {
-	evssmDepthToCompute,  ///< 阴影图 depth-write → 矩派生 read（无句柄纯执行序）
+	// 方向光 EVSSM 矩链只保留 mip 级间链边；跨 pass 边（shadow_map depth→compute 读、
+	// moments compute→light 采样）已归图的布局链/barrier，不再有模块手发边。
 	evssmMomentsChain,    ///< 矩链级间 compute→compute（**每帧 mipLevels−1 次**，构造期申报）
-	evssmMomentsToLight,  ///< 矩链 compute write → light pass fragment 采样
 	// —— 以下 13 条 = IzbShadow（批次 B1b 第二刀；资源档全是 buffer）——
 	izbHeadPriorToClear,   ///< ② head 清零**前**的跨帧依赖（宽档，见 usage 表）
 	izbHeadClearToCreate,  ///< ② FillBuffer 写 → create dispatch 写

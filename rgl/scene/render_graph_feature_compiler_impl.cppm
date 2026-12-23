@@ -407,7 +407,7 @@ const std::vector<RgParamValue>* storedParamsForFeature(const RgFeatureCatalog& 
 RgRefusal adoptFeatureInternal(RgGraphDesc& desc, const RgFeatureCatalog& catalog,
 	const RgGraphState& state, const RgResolutionReport& report, std::string_view featureId,
 	std::span<const RgParamValue> params, RgFeaturePlan* appliedPlan,
-	const RgPlanProvider* provider) {
+	const RgPlanProvider* provider, RgPointEvssmPlanPolicy pointEvssm) {
 	const auto* impl = catalog.implementation(featureId);
 	if (!impl)
 		return featureRefusal(RgRefusalCode::unknownFeature, std::string{featureId}, "",
@@ -430,7 +430,8 @@ RgRefusal adoptFeatureInternal(RgGraphDesc& desc, const RgFeatureCatalog& catalo
 	const auto beforePasses = passNames(desc);
 	const auto beforeAttachments = attachmentNames(desc);
 	const auto activeFeatures = activeFeatureIds(state, report);
-	const RgPlanInput input{.params = params, .activeFeatures = activeFeatures};
+	const RgPlanInput input{.params = params, .activeFeatures = activeFeatures,
+		.pointEvssmMaxLights = pointEvssm.maxLights, .pointEvssmFaceResolution = pointEvssm.faceResolution};
 	RgFeaturePlan plan = planFn(desc, input);
 	if (plan.refusal.refused())
 		return plan.refusal;
@@ -542,7 +543,7 @@ RgRefusal applyFeaturePlan(RgGraphDesc& desc, const RgFeaturePlan& plan) {
 RgRefusal adoptFeature(RgGraphDesc& desc, const RgFeatureCatalog& catalog,
 	const RgGraphState& state, const RgResolutionReport& report, std::string_view featureId,
 	std::span<const RgParamValue> params, const RgPlanProvider* provider) {
-	return adoptFeatureInternal(desc, catalog, state, report, featureId, params, nullptr, provider);
+	return adoptFeatureInternal(desc, catalog, state, report, featureId, params, nullptr, provider, {});
 }
 
 RgRefusal adoptIntentSlot(RgGraphDesc& desc, const RgFeatureCatalog& catalog,
@@ -565,7 +566,8 @@ RgRefusal adoptIntentSlot(RgGraphDesc& desc, const RgFeatureCatalog& catalog,
 RgFeatureCompileResult compileFeatures(const RgGraphDesc& base,
 	const RgFeatureCatalog& catalog, const RgGraphState& state,
 	const RgCapability& capability, std::span<const RgResolutionOverride> overrides,
-	std::initializer_list<std::string_view> skip, const RgPlanProvider* provider) {
+	std::initializer_list<std::string_view> skip, const RgPlanProvider* provider,
+	RgPointEvssmPlanPolicy pointEvssm) {
 	RgFeatureCompileResult result;
 	result.desc = base;
 	result.resolution = resolve(state, catalog, capability, overrides);
@@ -600,7 +602,7 @@ RgFeatureCompileResult compileFeatures(const RgGraphDesc& base,
 			result.resolution, featureId,
 			params ? std::span<const RgParamValue>{*params}
 			       : std::span<const RgParamValue>{},
-			&appliedPlan, provider);
+			&appliedPlan, provider, pointEvssm);
 		if (refused.refused()) {
 			result.refusal = refused;
 			result.desc = base;

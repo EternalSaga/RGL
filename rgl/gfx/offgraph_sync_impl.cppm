@@ -31,8 +31,6 @@ RgSyncMasks syncUsageMasks(RgSyncUsage usage) {
 		return {Stage::eComputeShader, Acc::eShaderRead};
 	case RgSyncUsage::computeReadWrite:
 		return {Stage::eComputeShader, Acc::eShaderRead | Acc::eShaderWrite};
-	case RgSyncUsage::fragmentRead:
-		return {Stage::eFragmentShader, Acc::eShaderRead};
 	case RgSyncUsage::graphicsWrite:
 		return {Stage::eAllGraphics, Acc::eShaderWrite};
 	case RgSyncUsage::graphicsRead:
@@ -50,11 +48,6 @@ RgSyncMasks syncUsageMasks(RgSyncUsage usage) {
 		// （`GpuCull::writeHeapDescriptors`）。本层此前只有 hostRead（dump 读 mapped 内存），
 		// host 写侧是 cull 那条 heap 序才需要的第一个原子。
 		return {Stage::eHost, Acc::eHostWrite};
-	case RgSyncUsage::anyWriteGlobal:
-		// 宽档：EVSSM 的阴影图**本模块无句柄**（归 RT 缓存），depth-write → compute-read
-		// 这条序只能表达成"全局写 → compute 读"，access 用 eMemoryWrite 通配。
-		// ⚠ 不许悄悄当默认档用——它比真实访问宽，宽出来的部分是本模块白付的同步成本。
-		return {Stage::eAllGraphics, Acc::eMemoryWrite};
 	case RgSyncUsage::allCommandsWrite:
 		// 宽档：生产者是一条 `vkCmdFillBuffer`（IZB 的 head/mask 每帧清零）。清零是 API 命令、
 		// 不是 shader 访问，dst 侧要覆盖"接下来谁都可能先碰它"，所以 stage 给 AllCommands。
@@ -285,9 +278,8 @@ namespace {
  * ——名字的一致性由单测钉死（`tests/test_attachment_sync.cppm` 断言表行 ==
  * `kMeshletVisibleFlagsAttachment`，两侧任何一侧改名都红）。
  *
- * ⚠ externalImage（EVSSM 矩图）**不在这张表里**：它的写→读共享由模块的
- * `evssm_moments_to_light` 边同步，但那套申报 API（declareBufferProductions/Consumptions）
- * 是 buffer 专属的；externalImage 的生产/消费声明直接写在图 plan 里，图已经看得见。
+ * ⚠ 图属 image（EVSSM 矩图/深度图集）**不在这张表里**：本表只记 buffer 档的共享；
+ * image 的写→读共享由图的布局链/barrier 直接物化（表只收 kind=buffer 的附件）。
  */
 constexpr std::array<RgAttachmentSyncEdge, 5> kAttachmentSyncEdges = {
 	// meshlet 可见标志表：compute 写（帧首 prologue，图侧以 pass 0 为生产者锚点）→

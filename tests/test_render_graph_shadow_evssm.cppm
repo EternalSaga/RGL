@@ -4,12 +4,13 @@ module;
  *
  * ## 被测契约（四句话）
  *
- *  1. `shadow.evssm` 现在是**有 plan 的实现**：plan 追加 `evssm_moments` 附件
- *     （`RgAttachmentKind::externalImage`）+ 在 deferred light pass 之前插一条 bodyOwned
- *     compute pass + 给 light 补一条 `evssm_moments` sampleRead 输入。
+ *  1. `shadow.evssm` 现在是**有 plan 的实现**：plan 追加 `evssm_moments` 图属多 mip
+ *     offscreen 附件（`evssmMomentsAttachmentDesc` 单源：RGBA16F、kShadowMapSize²、8 mip、
+ *     STORAGE|SAMPLED、每 mip storage General + 全 mip sampled SRO）+ 在 deferred light pass
+ *     之前插一条 bodyOwned compute pass + 给 light 补一条 `evssm_moments` sampleRead 输入。
  *  2. 位置由**图的依赖**表达：矩 pass 在 shadow 生产者之后（它读 `shadow_map`）、light 之前
- *     （light 读矩图）。图对矩图零 barrier 产物，但必须在矩 pass 之前已为 `shadow_map` 建立
- *     布局转换链（阳性锚点：证明图真的看见了这条依赖）。
+ *     （light 读矩图）。图对矩图**发真实 barrier**（矩 pass 前 General、light 前 SRO），不再
+ *     是 null-image 的模块自管布局。
  *  3. csm / pcss / none 三档**不落**矩 pass 与附件（同一份 plan 只对 evssm 生效）。
  *  4. plan 幂等；缺 light = `missingAnchor`、缺 shadow_map = `missingRole`（结构化拒绝）。
  *
@@ -22,13 +23,18 @@ module;
  * ## 变异红线（哪个变异让我红；答不出 = 摆设）
  *
  *  1. plan 不插 pass（只 append 附件）→ 组 1 的 pass 找不到红。
- *  2. 去掉 light 的矩图输入边 → 组 1 的消费者断言红。
+ *  2. 去掉 light 的矩图输入边 → 组 1 的消费者断言与 light barrier 断言红。
  *  3. 矩 pass 的 shadow_map 输入删掉 → 组 1 的「shadow 之后」与 shadow_map barrier 断言红。
  *  4. plan 锚错 pass（插在 light 之后）→ 组 1 的位置断言红。
  *  5. catalog 给 csm/pcss 也挂计划（或 plan 不看生效档）→ 组 2 红。
+ *  6. 手册/工厂把矩图描述符链写错（mip 数 ≠ kEvssmMipLevels / storage 布局非 General /
+ *     sampled 布局非 SRO / usage 缺位）→ 组 1 的附件规格断言红。
+ *  7. 图对矩图不发 barrier（退回 plan-only）→ 组 1 的 General/SRO barrier 断言红。
  */
 #include <doctest/doctest.h>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -131,7 +137,7 @@ bool hasAttachmentRef(const RgPassDesc& pass, std::string_view name, RgUsage usa
 }  // namespace
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 组 1：evssm 档的图形态（附件 / pass / 边 / 位置 / plan-only）
+// 组 1：evssm 档的图形态（附件 / pass / 边 / 位置 / 图产 barrier）
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST_CASE("shadow.evssm 落图：矩 pass 在 shadow 之后、light 之前；附件/输入输出正确") {
@@ -152,14 +158,32 @@ TEST_CASE("shadow.evssm 落图：矩 pass 在 shadow 之后、light 之前；附
 	CHECK(moments.computeDispatch == RgComputeDispatch::bodyOwned);
 	CHECK(moments.computeSizeSource == kRgNoAttachment);
 
-	// 附件：模块自有持久图（externalImage）。图不持有尺寸/格式。
+	// 附件：图属多 mip offscreen（规格来自唯一共享工厂 evssmMomentsAttachmentDesc）。
 	const auto extSlot = attachmentSlot(a.graph, kEvssmMomentsAttachment);
 	REQUIRE_MESSAGE(extSlot.has_value(), "evssm_moments 附件不在终图里");
 	const RgCompiledAttachment& ext = a.graph.attachments[*extSlot];
-	CHECK(ext.kind == RgAttachmentKind::externalImage);
-	CHECK(ext.format == "inherit");
-	CHECK(ext.aspect == vk::ImageAspectFlags{});
+	CHECK(ext.kind == RgAttachmentKind::offscreen);
+	CHECK(ext.format == "rgba16_sfloat");
+	CHECK(ext.aspect == vk::ImageAspectFlagBits::eColor);
+	CHECK(ext.extent[0] == kShadowMapSize);
+	CHECK(ext.extent[1] == kShadowMapSize);
+	CHECK(ext.mipLevels == kEvssmMipLevels);
+	CHECK(ext.usage == (vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled));
 	CHECK_FALSE(ext.resident);  // 本 pass 写它、light 读它：读前置要证明写在前
+	REQUIRE(ext.descriptors.size() == kEvssmMipLevels + 1u);
+	for (uint32_t mip = 0; mip < kEvssmMipLevels; ++mip) {
+		INFO("storage descriptor mip=" << mip);
+		CHECK(ext.descriptors[mip].mipLevel == mip);
+		CHECK(ext.descriptors[mip].mipCount == 1u);
+		CHECK(ext.descriptors[mip].type == vk::DescriptorType::eStorageImage);
+		CHECK(ext.descriptors[mip].layout == vk::ImageLayout::eGeneral);
+	}
+	CHECK(ext.descriptors[kEvssmMipLevels].mipLevel == 0u);
+	CHECK(ext.descriptors[kEvssmMipLevels].mipCount == kEvssmMipLevels);
+	CHECK(ext.descriptors[kEvssmMipLevels].type == vk::DescriptorType::eSampledImage);
+	// sampled 描述符布局必须与 light pass 的计划布局一致（图把矩图转成 SRO）。
+	CHECK(ext.descriptors[kEvssmMipLevels].layout
+		== vk::ImageLayout::eShaderReadOnlyOptimal);
 
 	// 边：矩 pass 读 shadow_map（保证排在 shadow 之后），写矩图；light 读矩图。
 	const RgPassDesc& momentsDesc = a.desc.passes[*momentsIdx];
@@ -171,9 +195,10 @@ TEST_CASE("shadow.evssm 落图：矩 pass 在 shadow 之后、light 之前；附
 	CHECK(momentsDesc.outputs[0].usage == RgUsage::storageImageWrite);
 	CHECK(hasAttachmentRef(a.desc.passes[*lightIdx], kEvssmMomentsAttachment, RgUsage::sampleRead));
 
-	// plan-only：矩图零 barrier、零渲染条目；阳性锚点 = 图在矩 pass 之前（含）已经为
-	// shadow_map 发过布局转换（几何 pass 的 sampleRead 消费阴影图，转换链由此建立）。
-	// 矩 pass 自己不必再发一条：同布局读→读跳过，这正是 planBarrier 的幂等口径。
+	// 图产真实 barrier：阳性锚点 = 图在矩 pass 之前（含）已经为 shadow_map 发过布局转换
+	// （几何 pass 的 sampleRead 消费阴影图，转换链由此建立）；矩 pass 自己产出矩图
+	// storageImageWrite 的 General barrier；light pass 前把矩图 General -> SRO（与
+	// sampled 描述符同布局）。
 	const auto shadowSlot = attachmentSlot(a.graph, kShadowMapName);
 	REQUIRE(shadowSlot.has_value());
 	bool shadowMapBarrierBeforeMoments = false;
@@ -183,9 +208,20 @@ TEST_CASE("shadow.evssm 落图：矩 pass 在 shadow 之后、light 之前；附
 				shadowMapBarrierBeforeMoments = true;
 	CHECK_MESSAGE(shadowMapBarrierBeforeMoments,
 		"矩 pass 之前没有任何 shadow_map 的布局转换——图的依赖半边失效");
+	bool momentsGeneral = false;
 	for (const auto& barrier : moments.barriers)
-		CHECK_MESSAGE(barrier.attachment != *extSlot,
-			"externalImage 出现在 barrier 计划里（布局归 EvssmShadow）");
+		if (barrier.attachment == *extSlot && barrier.newLayout == vk::ImageLayout::eGeneral)
+			momentsGeneral = true;
+	CHECK_MESSAGE(momentsGeneral,
+		"矩 pass 没有为 evssm_moments 产 General 布局转换（图把它当 plan-only 了）");
+	const RgPassPlan& light = a.graph.passes[*lightIdx];
+	bool lightSro = false;
+	for (const auto& barrier : light.barriers)
+		if (barrier.attachment == *extSlot
+			&& barrier.newLayout == vk::ImageLayout::eShaderReadOnlyOptimal)
+			lightSro = true;
+	CHECK_MESSAGE(lightSro,
+		"light pass 前没有把 evssm_moments 转到 ShaderReadOnly（与 sampled 描述符布局错配）");
 	CHECK(moments.colors.empty());
 	CHECK_FALSE(moments.depth.has_value());
 	CHECK_FALSE(moments.blitTarget.has_value());
@@ -264,6 +300,34 @@ TEST_CASE("planShadowEvssm 拒绝面：无 light = missingAnchor；无 shadow_ma
 	CHECK(noShadowPlan.refusal.code == RgRefusalCode::missingRole);
 	CHECK(noShadowPlan.refusal.feature == "shadow.evssm");
 	CHECK(noShadowPlan.refusal.anchor == kShadowMapName);
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 组 4：D2a 源树契约（移除模块自管布局/跨 pass 边）
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("D2a 源树契约：EvssmShadow 不再做一次性布局转移/跨 pass 边，只留级间链") {
+	const auto read = [](std::string_view rel) {
+		std::ifstream in(std::string{RGL_MODULE_SRC_DIR} + "/" + std::string{rel});
+		REQUIRE_MESSAGE(in.is_open(), "读不到 " << rel);
+		std::ostringstream ss;
+		ss << in.rdbuf();
+		return ss.str();
+	};
+	const std::string implSrc = read("gfx/evssm_shadow_impl.cppm");
+	CHECK(implSrc.find("runOnce") == std::string::npos);
+	CHECK(implSrc.find("evssmDepthToCompute") == std::string::npos);
+	CHECK(implSrc.find("evssmMomentsToLight") == std::string::npos);
+	CHECK(implSrc.find("eUndefined") == std::string::npos);
+	CHECK(implSrc.find("evssmMomentsChain") != std::string::npos);
+	const std::string bodySrc = read("frame/evssm_moments_body.cppm");
+	CHECK(bodySrc.find("evssmMomentsAttachmentDesc") != std::string::npos);
+	CHECK(bodySrc.find("rtSpecFor") != std::string::npos);
+	const std::string planSrc = read("scene/render_graph_feature_compiler_plans_point_shadows.cppm");
+	CHECK(planSrc.find("externalImage") == std::string::npos);
+	CHECK(planSrc.find("pointEvssmDepthAttachmentDesc") != std::string::npos);
+	CHECK(planSrc.find("pointEvssmMomentsAttachmentDesc") != std::string::npos);
 }
 
 }  // namespace RGL

@@ -1,5 +1,4 @@
 module;
-#include <vulkan/vulkan.h>  // VK_* 宏/C 函数（rlvk 不含宏）
 #include <fmt/format.h>
 module evssm_shadow:impl;
 
@@ -30,86 +29,36 @@ namespace {
 // "期望值 = 去 shader 逐字段手算"这条独立判据没有丢，它挪进了 tests/test_compute_push_layout.cppm
 // ——红在测试里，而不是静默在渲染里。
 
-/** 一次性 layout 转移 CB（vulkan_utils::submitCmdBufferAndWait 同款机制——raii 局部
- *  cmd/fence 函数尾销毁；提交 graphics 队列 + fence 等待——但本站失败直接抛，
- *  = 启动期 fail-fast 契约，故不复用那个返回 expected 的版本）。 */
-void runOnce(vk::raii::Device& dev, const vk::raii::CommandPool& pool, VkQueue queue,
-	const std::function<void(vk::raii::CommandBuffer&)>& body) {
-	vk::CommandBufferAllocateInfo ai{*pool, vk::CommandBufferLevel::ePrimary, 1};
-	auto buffers = dev.allocateCommandBuffers(ai);
-	auto& cmd = buffers[0];
-	cmd.begin({});
-	body(cmd);
-	cmd.end();
-	vk::raii::Fence fence(dev, vk::FenceCreateInfo{});
-	const VkCommandBuffer raw = *cmd;
-	VkSubmitInfo si{};
-	si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-	si.commandBufferCount = 1;
-	si.pCommandBuffers = &raw;
-	if (::vkQueueSubmit(queue, 1, &si, *fence) != VK_SUCCESS)
-		throw std::runtime_error("EvssmShadow: 一次性提交失败");
-	if (dev.waitForFences(std::array<vk::Fence, 1>{*fence}, true, UINT64_MAX) != vk::Result::eSuccess)
-		throw std::runtime_error("EvssmShadow: 一次性 fence 超时");
-}
-
-/** 矩图的规格申报（RT 缓存托管的唯一形态来源；本模块不再自己建图 / 领槽 / 持 view）。 */
-RtAttachmentSpec momentsSpec(uint32_t mipLevels, uint32_t momentsSampleSlot) {
-	RtAttachmentSpec spec{};
-	spec.aspect = vk::ImageAspectFlagBits::eColor;
-	spec.mipLevels = mipLevels;
-	// 无 color/transfer flag：矩图只被 compute 写（STORAGE）+ light pass 采（SAMPLED）
-	spec.usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled;
-	spec.dedicatedMemory = true;  // 采样 image（RT 缓存先例同款）
-	spec.allocationName = "evssm_shadow/mipmaps";  // vma 日志归属名（迁入前后同名，账可比）
-	spec.descriptors.reserve(mipLevels + 1);
-	// 每 mip 一个 STORAGE_IMAGE（降采样链逐级读写），描述符 layout 一律 GENERAL
-	for (uint32_t i = 0; i < mipLevels; ++i)
-		spec.descriptors.push_back(RtDescriptorSpec{
-			.range = {vk::ImageAspectFlagBits::eColor, i, 1, 0, 1},
-			.type = vk::DescriptorType::eStorageImage,
-			.layout = vk::ImageLayout::eGeneral,
-			.heapSlot = std::nullopt,  // 由缓存领号（模块侧不再自领 Runtime 段槽）
-		});
-	// 全 mip SAMPLED（light pass binding 15）：🔴 **预发号**——槽号装配期就要烘进管线，
-	// 而图首帧才懒构造，两段式不可合并（见 Resources::ensureEvssmSampleSlot）
-	spec.descriptors.push_back(RtDescriptorSpec{
-		.range = {vk::ImageAspectFlagBits::eColor, 0, mipLevels, 0, 1},
-		.type = vk::DescriptorType::eSampledImage,
-		.layout = vk::ImageLayout::eGeneral,
-		.heapSlot = momentsSampleSlot,
-	});
-	return spec;
-}
-
 }  // namespace
 
 EvssmShadow::EvssmShadow(RGL::DeviceContext& vkDevice, RGL::Resources& vkResources,
-	RGL::RenderTargetCache& rtCache, uint32_t mapSize_, uint32_t cols_, uint32_t mipLevels_,
-	float exponent_, uint32_t shadowMapSlot_, uint32_t momentsSampleSlot_, OffGraphSync& sync_)
+	RGL::RenderTargetCache& rtCache, uint32_t mapSize_, uint32_t cols_, float exponent_,
+	uint32_t shadowMapSlot_, uint32_t momentsSampleSlot_, const RtAttachmentSpec& momentsSpec,
+	OffGraphSync& sync_)
 	: sync(sync_), deviceCtx(&vkDevice), resources(&vkResources), mapSize(mapSize_), cols(cols_),
-	  mipLevels(mipLevels_), exponent(exponent_), shadowMapSlot(shadowMapSlot_),
+	  mipLevels(momentsSpec.mipLevels), exponent(exponent_), shadowMapSlot(shadowMapSlot_),
 	  sampleSlot(momentsSampleSlot_) {
-	// 批次 B1b：级间 barrier 每帧恰发 `mipLevels − 1` 次（③ 那个循环的圈数）。**构造期**申报
+	if (mipLevels == 0u)
+		throw std::runtime_error("EvssmShadow: momentsSpec.mipLevels 必须 >= 1");
+	// 批次 B1b：级间 barrier 每帧恰发 `mipLevels − 1` 次（② 那个循环的圈数）。**构造期**申报
 	// 这个事实，帧末对账才独立——录制期申报等于自己出题自己答，那条判据就自证了。
 	sync.expectCount(RgSyncEdgeId::evssmMomentsChain, mipLevels - 1u);
 	auto& dev = vkDevice.getDevice();
 	const uint32_t descSize = static_cast<uint32_t>(resources->getDescriptorHeap().getDescriptorSize());
 
-	// ── 矩图：向 RT 缓存按规格 ensure（幂等；本模块零私有资源）──
+	// ── 矩图：向 RT 缓存按节点体传入的图规格 ensure（幂等；本模块零私有资源）──
 	auto moments = rtCache.ensure(std::string{kEvssmMomentsName},
-		vk::Extent2D{mapSize, mapSize}, vk::Format::eR16G16B16A16Sfloat,
-		momentsSpec(mipLevels, momentsSampleSlot_));
+		vk::Extent2D{mapSize, mapSize}, vk::Format::eR16G16B16A16Sfloat, momentsSpec);
 	if (!moments)
 		throw std::runtime_error(fmt::format("EvssmShadow: 矩图 ensure 失败: {}",
 			moments.error().describe()));
 	RtAttachment& rt = **moments;
 	// 到手描述符必须与规格逐项同号同类（下面按**规格顺序**取 storage 槽，序即契约：
 	// 前 mipLevels 项 = 每 mip 一个 storage，末项 = 全 mip sampled）
-	if (rt.descriptors.size() != mipLevels + 1u)
+	if (rt.descriptors.size() != momentsSpec.descriptors.size())
 		throw std::runtime_error(fmt::format(
 			"EvssmShadow: 矩图描述符数 {} ≠ 规格 {}（缓存没照规格发号）",
-			rt.descriptors.size(), mipLevels + 1u));
+			rt.descriptors.size(), momentsSpec.descriptors.size()));
 	const auto mipSlot = [&](uint32_t level) {
 		const auto& d = rt.descriptors[level];
 		if (d.type != vk::DescriptorType::eStorageImage)
@@ -118,24 +67,8 @@ EvssmShadow::EvssmShadow(RGL::DeviceContext& vkDevice, RGL::Resources& vkResourc
 		return d.heapSlot;
 	};
 
-	// 初始 UNDEFINED → GENERAL（一次性 CB；此后帧内零 layout 转移）。图本体归缓存，本模块
-	// 只在构造期对它发这一次：矩图 extent = kShadowMapSize 与窗口解耦、模块一旦构造就不再
-	// 重建（generation 恒 1）。若将来它变成会重建的附件，这里要跟着 generation 重发。
-	runOnce(dev, vkDevice.getGraphicsCommandPool(), vkDevice.getGraphicsQueue(), [&](vk::raii::CommandBuffer& cmd) {
-		vk::ImageMemoryBarrier2 b{};
-		b.srcStageMask = vk::PipelineStageFlagBits2::eTopOfPipe;
-		b.dstStageMask = vk::PipelineStageFlagBits2::eComputeShader;
-		b.dstAccessMask = vk::AccessFlagBits2::eShaderWrite;
-		b.oldLayout = vk::ImageLayout::eUndefined;
-		b.newLayout = vk::ImageLayout::eGeneral;
-		b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		b.image = rt.image.image;
-		b.subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, mipLevels, 0, 1};
-		vk::DependencyInfo dep{};
-		dep.setImageMemoryBarriers(b);
-		cmd.pipelineBarrier2(dep);
-	});
+	// 布局链（初始 Undefined → 每帧 compute General → light sample SRO）由渲染图的 pass
+	// barriers 产生；本模块构造期不再做一次性 layout 转移。
 
 	// ── compute shader objects（binding→槽一对一，常量偏移映射）──
 	// 键 = shader 里的 binding **变量名**（号由构建期接口表查得）：以前这里手抄 `{0, …}`，
@@ -154,19 +87,16 @@ EvssmShadow::EvssmShadow(RGL::DeviceContext& vkDevice, RGL::Resources& vkResourc
 			&resources->computeAccessLog()));
 
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("EvssmShadow: {}x{} RGBA16F x{} mip（GENERAL）| {} heap 槽 | 矩从 D32 派生（C 方案）",
-			mapSize, mapSize, mipLevels, mipLevels + 1);
+		logger->info("EvssmShadow: {}x{} RGBA16F x{} mip（图属 RT，图产布局链）| {} 描述符项 | 矩从 D32 派生（C 方案）",
+			mapSize, mapSize, mipLevels, momentsSpec.descriptors.size());
 }
 
 void EvssmShadow::recordFrame(vk::raii::CommandBuffer& cmd) {
-	// ① 阴影图 depth-write → 本链 read（边 `evssm_depth_to_compute`：无句柄、纯执行依赖，
-	//    覆盖 shadow pass 写 → compute 读；布局由 PCF 侧既有转移保证，本模块零漂移）。
-	//    为什么是纯执行序边而不是 layout sandwich（IZB 那种）：矩图全程 GENERAL 零转移、
-	//    阴影图归 RT 缓存本模块无句柄 ⟹「依赖要、布局免」。masks 出处 = usage 词表
-	//    （`offgraph_sync`），本模块不写 stage/access 字面量。
-	sync.emit(cmd, RgSyncEdgeId::evssmDepthToCompute);
+	// 阴影图 depth-write → 本 pass compute 读的布局/barrier 已由图的 pass barriers 在节点体
+	// 之前发出（planShadowEvssm 的 shadow_map sampleRead 输入）；矩图 Undefined/上帧残留
+	// → General 也由图的 storageImageWrite 输出 barrier 发出。
 
-	// ② 矩派生（全幅同 tile 布局恒等映射）
+	// ① 矩派生（全幅同 tile 布局恒等映射）
 	{
 		std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 		std::array<vk::ShaderEXT, 1> handles = {*momentsShader};
@@ -178,7 +108,7 @@ void EvssmShadow::recordFrame(vk::raii::CommandBuffer& cmd) {
 		cmd.dispatch(mapSize / 8u, mapSize / 8u, 1);
 	}
 
-	// ③ 逐级 box 降采样（dispatch z = tile；级间 compute→compute barrier）
+	// ② 逐级 box 降采样（dispatch z = tile；级间 compute→compute barrier）
 	const uint32_t baseTile = mapSize / cols;
 	for (uint32_t level = 1; level < mipLevels; ++level) {
 		// 级间边（`evssm_moments_chain`）：本循环圈数 = 构造期申报的应发次数
@@ -193,8 +123,8 @@ void EvssmShadow::recordFrame(vk::raii::CommandBuffer& cmd) {
 		cmd.dispatch((dstTile + 7u) / 8u, (dstTile + 7u) / 8u, cols * cols);
 	}
 
-	// ④ 收尾：compute write → light pass fragment 采样 read（边 `evssm_moments_to_light`）
-	sync.emit(cmd, RgSyncEdgeId::evssmMomentsToLight);
+	// 收尾的矩图 General → ShaderReadOnly 布局转换与 compute→light 依赖由图在 light pass
+	// 之前发出（light 的 evssm_moments sampleRead 输入）；本模块不再发跨 pass 边。
 }
 
 }  // namespace RGL

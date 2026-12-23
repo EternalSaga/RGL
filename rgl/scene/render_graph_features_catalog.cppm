@@ -119,7 +119,7 @@ void addImplementationSlots(RgFeatureCatalog& catalog) {
 }
 
 // ── shadow.soft：shadow pass 由 base 无条件持有；none/csm/pcss 三档只改 SPV / 零 draw，
-//    evssm 另有 plan（矩链 compute pass + externalImage 附件）──
+//    evssm 另有 plan（矩链 compute pass + 图属多 mip offscreen 附件）──
 /** shadow.soft 的四档实现。 */
 void addShadowImplementations(RgFeatureCatalog& catalog) {
 	// S3d：四档都带 `shadowMode`（装配变体，plan/ops 不消费）。EVSSM 是 shader 变体，
@@ -136,9 +136,9 @@ void addShadowImplementations(RgFeatureCatalog& catalog) {
 		.implementationSlot = "shadow.soft", .switchCost = RgSwitchCost::graph,
 		.structural = false, .shadowMode = ShadowMode::pcss,
 		.requiresResidency = {RgResidencyKey::shadowVariants}});
-	// 下一批收口第 1 刀：EVSSM 矩链从图外 sandwich 收进图内 compute pass（plan = planShadowEvssm）。
-	// 矩图是模块自有持久图像（externalImage）：图表达逻辑依赖/位置，资源与 barrier 仍归
-	// EvssmShadow。它不再是图外工作项，所以没有 offGraphWork。
+	// EVSSM 矩链已从图外 sandwich 收进图内 compute pass（plan = planShadowEvssm）。
+	// 矩图是图属多 mip offscreen RT：图声明规格/布局/barrier；EvssmShadow 只借缓存托管与
+	// 描述符槽。它不再是图外工作项，所以没有 offGraphWork。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "shadow.evssm",
 		.implementationSlot = "shadow.soft",
 		.switchCost = RgSwitchCost::device, .structural = true,

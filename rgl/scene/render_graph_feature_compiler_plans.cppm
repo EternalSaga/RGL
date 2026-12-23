@@ -400,7 +400,7 @@ RgFeaturePlanFn computeChainPlanFunction(std::string_view featureId) {
 	if (featureId == "bloom")
 		return planBloom;  // G1：HDR bloom 四段链（tonemap 前、后处理链尾之后）
 	if (featureId == "shadow.evssm")
-		return planShadowEvssm;  // 下一批收口：矩链 compute pass + externalImage 附件
+		return planShadowEvssm;  // 矩链 compute pass + 图属多 mip offscreen 附件
 	if (featureId == "shadow.izb")
 		return planShadowIzb;  // 下一批收口第 2 刀：create compute + mask graphics
 	return nullptr;
@@ -445,9 +445,10 @@ RgFeaturePlanFn staticFeaturePlanFunction(std::string_view featureId) {
 }  // namespace
 
 /**
- * shadow.evssm：矩链 compute pass 落图（下一批收口第 1 刀；声明/契约 → 主接口）。
+ * shadow.evssm：矩链 compute pass 落图（声明/契约 → 主接口）。
  *
- * 形状：`evssm_moments` externalImage 附件 → light 之前插 bodyOwned compute
+ * 形状：`evssm_moments` 图属多 mip offscreen 附件（规格 = `evssmMomentsAttachmentDesc`
+ * 单源：8 mip RGBA16F、每 mip storage + 全 mip sampled）→ light 之前插 bodyOwned compute
  * （shadow_map sampleRead 入 / evssm_moments storageImageWrite 出）→ light 补 evssm_moments
  * sampleRead 输入。附件先于两条引用 op 追加（appendInput 当场校验附件在场）。
  *
@@ -470,10 +471,8 @@ RgFeaturePlan planShadowEvssm(const RgGraphDesc& desc, const RgPlanInput&) {
 		return plan;
 	}
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
-		// 模块自有持久图：图只按名表达依赖，不分配、不转布局。`resident` 刻意留 false：
-		// 本 pass 写它、light 读它，读前置仍要证明「写在前」；图外内容归模块这件事由 kind 表达。
-		.attachment = RgAttachmentDesc{.name = std::string{kEvssmMomentsAttachment},
-			.kind = RgAttachmentKind::externalImage}});
+		// 图属 RT：规格由共享工厂单源给（plan 与节点体启动期 ensure 同吃），图产布局链/barrier。
+		.attachment = evssmMomentsAttachmentDesc()});
 	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore,
 		.pass = RgPassDesc{.name = std::string{kEvssmMomentsState},
 			.kind = RgPassKind::compute, .state = std::string{kEvssmMomentsState},

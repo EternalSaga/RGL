@@ -12,11 +12,14 @@ export module point_evssm_shadow;
  * （E3 的采样 helper 的事）。失效形态 = 矩图错（半影系统性偏亮/偏暗、面接缝），与选灯错
  * （灯影整个错位）不同轴。
  *
- * ## 资源形态（RT 缓存托管，本模块不私有图）
- * · `point_evssm_depth`：D32 单 mip 图集，depth attachment + sampled（矩派生读）；
- * · `point_evssm_moments`：RGBA16F 多 mip，每 mip 一枚 storage 描述符 + 全 mip 采样的
- *   预发号槽（`momentsSampleSlot`，调用点在构造前发号；未来采样条目若在装配期烘它，
- *   发号必须提前到启动期）。矩图全程 GENERAL，帧内零布局转移。
+ * ## 资源形态（图属 RT，RT 缓存托管；本模块不私有图）
+ * · `point_evssm_depth`：图属 depthOffscreen（D32 单 mip 图集，默认 sampled 描述符 SRO），
+ *   由 face graphics pass 写、矩链 compute 读；图产布局链/barrier 与 beginRendering depth 条目。
+ * · `point_evssm_moments`：图属多 mip offscreen（RGBA16F，每 mip 一枚 storage 描述符 +
+ *   全 mip 采样预发号槽）；图产 compute General → point_shadow 采样 SRO 的 barrier。
+ * 两枚附件规格来自共享工厂（`pointEvssm*AttachmentDesc`，按策略参数算 atlas/extent/mip）；
+ * 构造期用 `compiledAttachmentFromDesc` + `graph_rt_spec::rtSpecFor` 转成 RT 缓存规格 ensure
+ * 拿到描述符槽，不自拼第二份规格、不做一次性 layout 转移。
  * 两枚 RT 缓存 key = `pass_vocabulary` 的图附件名常量（同一枚字符串，不各写一份）。
  *
  * ## 门与生命周期（下一批渲染图收口第 3 刀起）
@@ -32,9 +35,10 @@ import vk_device;
 import vk_resources;      // kEvssmExponent 默认值 / 描述符堆
 import render_target_cache;  // RtAttachment（深度图集句柄与逐 mip 描述符）
 import scene_data;        // SceneDataService::pointShadowFaceSlot（binding 74）
-import shader_registry;   // recordFaceDepth 的管线映射（pointFaceEntryFor）
+import shader_registry;   // recordFaceTiles 的管线映射（pointFaceEntryFor）
 import state_kit;         // 阴影 pass 的动态状态
 import frame_draw_list;   // FrameDrawList（face 段 + PointShadowFaceBlock）
+import graphics_registry; // GraphicsPassTargets::depth（图解析好的深度目标）
 import offgraph_sync;     // 矩链级间边的发射账
 import point_evssm_layout;  // pointEvssmAtlasLayout
 import pass_vocabulary;   // kPointEvssm* 名字常量（图附件名 = RT 缓存 key，单一来源）
@@ -82,11 +86,12 @@ export [[nodiscard]] bool pointEvssmSyncActive(std::span<const RgPassPlan> passe
 export class PointEvssmShadow {
    public:
 	/**
-	 * 构造 = 向 RT 缓存按规格 ensure 两张图 + 一次性矩图布局转移 + 建 compute shader object。
+	 * 构造 = 用共享工厂的图附件规格转 `rtSpecFor`，向 RT 缓存按规格 ensure 两张图（启动期
+	 * 首建拿到描述符槽）+ 建 compute shader object（不做一次性 layout 转移；布局链归图）。
 	 *
-	 * @param vkDevice 设备层（命令池 / 队列 / 一次性提交）
+	 * @param vkDevice 设备层（命令池 / 队列）
 	 * @param resources descriptor heap（槽 / compute 访问日志）
-	 * @param rtCache  offscreen RT 缓存（深度图集与矩图的持有者；本模块只有句柄与槽号）
+	 * @param rtCache  offscreen RT 缓存（深度图集与矩图的持有者；本模块只有槽号）
 	 * @param sceneData scene data 服务（binding 74 的子范围槽）
 	 * @param maxLights 图集灯预算（调用方已取策略值；内部再夹到契约上限）
 	 * @param faceResolution 单面边长（2 的幂，配置层已校验）
@@ -101,23 +106,25 @@ export class PointEvssmShadow {
 		OffGraphSync& sync);
 
 	/**
-	 * **face 深度图集半边**（`point_evssm_face` graphics 节点体调；pass 外、图 barrier 之后）：
-	 * 布局转移（首帧 UNDEFINED，之后 SRO → DEPTH_ATTACHMENT）→ 整幅 clear → 逐选中灯×6 面
-	 * `beginRendering(tileRect)` + face 动态态（`point_evssm_face`，值 = shadow 状态拷贝）
-	 * + face 管线重放 → end → 深度 → SRO
-	 *（矩派生读）。无选中灯 = 一条命令都不发（采样端回退 RT）。
+	 * **face 深度图集半边**（`point_evssm_face` graphics 节点体调；图 barrier 之后）：
+	 * 用图解析好的 `GraphicsDepthTarget`（view/layout/loadOp/storeOp/clear）开**唯一一个**
+	 * 整幅 dynamic rendering 实例（renderArea = 整幅图集；loadOp clear 清整幅），在实例内
+	 * 逐选中灯×6 面设 tile 动态态（`point_evssm_face`，值 = shadow 状态拷贝）+ 重放 face 管线。
+	 * 不再自己开合逐 tile render pass、不再手发整幅 clear→面 / 深度→SRO 的 barrier。
+	 * 无选中灯 = 一条命令都不发（采样端回退 RT）。
 	 * @param cmd 本帧命令缓冲（heap 已绑定）
 	 * @param list 本帧绘制列表（`pointShadowFaces` / `pointShadowSegment`）
 	 * @param registry 管线条目表（face 克隆映射）
 	 * @param stateKit pass 动态状态（face 状态 + edS3 能力门）
+	 * @param depthTarget 图解析好的深度附件目标（view/layout/load/store/clear）
 	 */
-	void recordFaceDepth(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
-		ShaderRegistry& registry, const StateKit& stateKit);
+	void recordFaceTiles(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
+		ShaderRegistry& registry, const StateKit& stateKit, const GraphicsDepthTarget& depthTarget);
 
 	/**
 	 * **矩链半边**（`point_evssm_moments` compute 节点体调）：scene data copy→本 compute
-	 * 读 barrier + mip0 矩派生 dispatch + 逐级降采样（级间边 `point_evssm_moments_chain`）
-	 * + 全局 compute→图读者内存屏障。无选中灯 = 零命令。
+	 * 读 barrier + mip0 矩派生 dispatch + 逐级降采样（级间边 `point_evssm_moments_chain`）。
+	 * depth→SRO、moments General→SRO 的布局/同步由图在 pass 前后发。无选中灯 = 零命令。
 	 * @param cmd 本帧命令缓冲
 	 * @param list 本帧绘制列表（早退判据与 face 半边同源）
 	 */
@@ -136,17 +143,6 @@ export class PointEvssmShadow {
 	[[nodiscard]] uint32_t getMomentsSlot() const { return sampleSlot; }
 
    private:
-	/**
-	 * 逐选中灯 × 6 面录 face tile（beginRendering(tileRect, clear) + shadow 动态态 +
-	 * 逐 draw 的 point-face 管线重放 + endRendering）。
-	 * @param cmd 本帧命令缓冲
-	 * @param list 本帧绘制列表（face 段）
-	 * @param registry 管线条目表（face 克隆映射）
-	 * @param stateKit 动态状态（face 状态 + edS3 能力门）
-	 */
-	void recordFaceTiles(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
-		ShaderRegistry& registry, const StateKit& stateKit);
-
 	/// 图外同步发射账（装配层持有，生命周期覆盖本模块）
 	OffGraphSync& sync;
 	DeviceContext* deviceCtx = nullptr;
@@ -160,8 +156,6 @@ export class PointEvssmShadow {
 	float exponent = kEvssmExponent;  ///< EVSM 指数（构造参数；默认仅作初值）
 	uint32_t sampleSlot = 0;  ///< 矩图全 mip 采样槽（预发号）
 	uint32_t depthSampleSlot = 0;  ///< 深度图集采样槽（矩派生 binding）
-	RtAttachment* depthRt = nullptr;  ///< 深度图集在 RT 缓存里的节点（地址稳定）
-	vk::ImageLayout depthLayout = vk::ImageLayout::eUndefined;  ///< 深度图当前布局（跨帧追踪）
 	std::optional<vk::raii::ShaderEXT> momentsShader;  ///< point_evssm_moments.comp
 	std::vector<vk::raii::ShaderEXT> downShaders;  ///< index = level−1（复用的 evssm_downsample.comp）
 };

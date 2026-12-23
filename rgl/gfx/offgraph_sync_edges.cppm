@@ -25,14 +25,6 @@ namespace {
  */
 constexpr std::array<RgSyncEdgeDesc, static_cast<size_t>(RgSyncEdgeId::count)> kEdgeTable = {
 	RgSyncEdgeDesc{
-		.name = "evssm_depth_to_compute",
-		.scope = RgSyncScope::executionOrder,
-		.src = RgSyncUsage::anyWriteGlobal,
-		.dst = RgSyncUsage::computeRead,
-		.gate = RgSyncGate::evssm,
-		.expectedPerFrame = 1,
-	},
-	RgSyncEdgeDesc{
 		.name = "evssm_moments_chain",
 		.scope = RgSyncScope::executionOrder,
 		.src = RgSyncUsage::computeWrite,
@@ -40,14 +32,6 @@ constexpr std::array<RgSyncEdgeDesc, static_cast<size_t>(RgSyncEdgeId::count)> k
 		.gate = RgSyncGate::evssm,
 		// 默认 1；真实次数 = mipLevels−1，由 `EvssmShadow` 构造期 `expectCount` 覆写
 		// （构造期而不是录制期：录制期申报 = 自己出题自己答，判据会自证）。
-		.expectedPerFrame = 1,
-	},
-	RgSyncEdgeDesc{
-		.name = "evssm_moments_to_light",
-		.scope = RgSyncScope::executionOrder,
-		.src = RgSyncUsage::computeWrite,
-		.dst = RgSyncUsage::fragmentRead,
-		.gate = RgSyncGate::evssm,
 		.expectedPerFrame = 1,
 	},
 	// —— IzbShadow（B1b 第二刀）。13 条全是 buffer 档：句柄由发射点给（词表不持资源）。
@@ -254,7 +238,7 @@ constexpr std::array<RgSyncEdgeDesc, static_cast<size_t>(RgSyncEdgeId::count)> k
 		.gate = RgSyncGate::meshlet,
 	},
 	// compute 写标志 → mesh shader 读（消费方 = meshlet.mesh.slang binding 21 的早退）。
-	// dst 用 `graphicsRead`（AG）而不是 fragmentRead：MeshShaderStage 含在 AllGraphics 里，
+	// dst 用 `graphicsRead`（AG）而不是 fragment 阶段：MeshShaderStage 含在 AllGraphics 里，
 	// 而本层没有"mesh 阶段"这个原子——少给一档 = mesh 读到上一帧的标志（边界簇闪烁）。
 	RgSyncEdgeDesc{
 		.name = "meshlet_visible_write_to_mesh",

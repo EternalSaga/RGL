@@ -3,6 +3,7 @@ export module render_graph_feature_compiler;
 import rlstd;
 import render_graph;            // RgGraphDesc / RgAttachmentDesc / RgPassDesc
 import render_graph_features;  // RgFeatureCatalog / RgGraphState / RgResolutionReport / RgRefusal
+import shadow_config;          // 点光 EVSSM 策略默认值（RgPlanInput 默认字段与 ShadowConfig 同源）
 
 // S1 特性契约（skill `rgl-render-feature`）：
 // 特性只**声明**一份小而封闭的编辑操作（`RgEditOp`），不碰 `RgGraphDesc&`；落图、锚点校验、
@@ -87,6 +88,17 @@ export struct RgFeaturePlan {
 export struct RgPlanInput {
 	std::span<const RgParamValue> params;       ///< 本实现的节点/槽参数
 	std::span<const std::string> activeFeatures;  ///< 满足前置闭包后的生效集（S3c）
+	/// 点光 EVSSM 策略参数（`PointShadowPolicy::evssmMaxLights/evssmFaceResolution` 的
+	/// 编译期快照；`planPointShadowEvssm/Hybrid` 据此声明矩图/深度图集的 extent/mip）。
+	uint32_t pointEvssmMaxLights = kPointShadowPolicyDefaultEvssmMaxLights;
+	uint32_t pointEvssmFaceResolution = kPointShadowPolicyDefaultEvssmFaceResolution;
+};
+
+/** 点光 EVSSM 策略快照：装配层从 `RgGraphAssemblyContext::shadow.pointShadowPolicy` 取出，
+ *  随 `compileFeatures` → plan 输入透传（不读全局单例；`just test` / 编辑器试算同源）。 */
+export struct RgPointEvssmPlanPolicy {
+	uint32_t maxLights = kPointShadowPolicyDefaultEvssmMaxLights;
+	uint32_t faceResolution = kPointShadowPolicyDefaultEvssmFaceResolution;
 };
 
 /**
@@ -228,15 +240,14 @@ export [[nodiscard]] RgFeaturePlan planMaterialTransmission(const RgGraphDesc& d
 	const RgPlanInput& input);
 
 /**
- * 方向光 EVSSM 矩链的计划函数（下一批渲染图收口第 1 刀）：append `evssm_moments`
- * 附件（`RgAttachmentKind::externalImage`，模块自有持久图）+ 在 deferred light pass 之前
- * 插一条 bodyOwned compute pass `evssm_moments`（输入 `shadow_map` sampleRead，保证排在阴影
- * 生产者之后；输出 `evssm_moments` storageImageWrite）+ 给 light pass 补一条
- * `evssm_moments` sampleRead 输入（让图看见消费者；EVSSM 变体的 light 确实采样它）。
- *
- * 图不分配矩图、不转它的布局、不发它的 barrier（`graphPlansImageLayout` == false）：
- * 节点体 `EvssmMomentsBody` 调 `EvssmShadow::recordFrame`，同步走 `offgraph_sync` 的边。
- * 缺 deferred light = `missingAnchor`；缺 `shadow_map` 附件 = `missingRole`。
+ * 方向光 EVSSM 矩链的计划函数：append `evssm_moments` 图属 RT 附件（多 mip offscreen +
+ * 每 mip storage/全 mip sampled 描述符链，规格由 `evssmMomentsAttachmentDesc` 单源给）+ 在
+ * deferred light pass 之前插一条 bodyOwned compute pass `evssm_moments`（输入 `shadow_map`
+ * sampleRead，保证排在阴影生产者之后；输出 `evssm_moments` storageImageWrite）+ 给 light
+ * pass 补一条 `evssm_moments` sampleRead 输入。图产布局链/barrier（compute 写 General →
+ * light 采样 SRO）；节点体 `EvssmMomentsBody` 只录 dispatch 与 mip 级间链边
+ * （`evssm_moments_chain`）。缺 deferred light = `missingAnchor`；缺 `shadow_map` 附件 =
+ * `missingRole`。
  * @param desc 当前工作图（只读）
  * @param input 计划输入（本计划忽略；档位已由特性生效集决定）
  * @return 编辑 ops；已接过 = 空 ops
@@ -360,7 +371,8 @@ export struct RgFeatureCompileResult {
 export [[nodiscard]] RgFeatureCompileResult compileFeatures(const RgGraphDesc& base,
 	const RgFeatureCatalog& catalog, const RgGraphState& state,
 	const RgCapability& capability, std::span<const RgResolutionOverride> overrides = {},
-	std::initializer_list<std::string_view> skip = {}, const RgPlanProvider* provider = nullptr);
+	std::initializer_list<std::string_view> skip = {}, const RgPlanProvider* provider = nullptr,
+	RgPointEvssmPlanPolicy pointEvssm = {});
 
 /**
  * 编辑操作种类的可读名（日志/报错共用）。

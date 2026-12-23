@@ -57,7 +57,6 @@ import point_evssm_shadow;  // 下一批收口第 3 刀：点光 EVSSM 数据层
 import point_evssm_bodies;  // 同上：point EVSSM 的 face（graphics）/ 矩链（compute）节点体
 import meshlet_cull_body;  // S4b-3b：图首 meshlet_cull 的 bodyOwned 节点体
 import evssm_moments_body;  // 下一批收口第 1 刀：方向光 EVSSM 矩链的 bodyOwned 节点体
-import evssm_shadow;       // 同上：kEvssmMipLevels（矩链级数）与 kEvssmMomentsName
 import water_pass;         // 水面 v0：屏幕空间 compute 节点体（门 water.enabled）
 import bloom_pass;         // HDR bloom：四段 compute 节点体（门 bloom.enabled）
 import transmission_pass;  // P2b：透射背景色副本 compute 节点体（图事实 transmissionDecorated）
@@ -719,8 +718,8 @@ void registerEvssmMoments(ComputeRegistry& registry, DeviceContext& device, Reso
 	const uint32_t momentsSlot = orThrow(
 		resources.ensureEvssmSampleSlot(), "EVSSM 矩图采样槽发号失败");
 	registry.add(std::make_unique<EvssmMomentsBody>(device, resources, rtCache, sync,
-		kShadowMapSize, shadowAtlasColumns(kActiveShadowCascades), kEvssmMipLevels,
-		kEvssmExponent, shadowSlot, momentsSlot), std::string{kEvssmMomentsState});
+		shadowAtlasColumns(kActiveShadowCascades), kEvssmExponent, shadowSlot, momentsSlot),
+		std::string{kEvssmMomentsState});
 }
 
 /**

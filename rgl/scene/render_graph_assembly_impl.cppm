@@ -545,7 +545,10 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 
 	RgFeatureCompileResult featureCompile =
 		compileFeatures(desc, context.catalog, effectiveState, context.capability, overrides, {},
-			context.planProvider.get());
+			context.planProvider.get(),
+			RgPointEvssmPlanPolicy{
+				.maxLights = context.shadow.pointShadowPolicy.evssmMaxLights,
+				.faceResolution = context.shadow.pointShadowPolicy.evssmFaceResolution});
 	logFeatureResolution(featureCompile.resolution);
 	if (featureCompile.refusal.refused())
 		return std::unexpected(featureCompile.refusal);
