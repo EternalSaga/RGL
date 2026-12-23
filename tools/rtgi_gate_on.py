@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""`just rtgi-gate-on` 的实现体：门开冒烟 + GT 全链路判据（stdlib-only）。
+"""`just rtgi-gate-on` 的实现体：画面双基线 + GT 全链路判据（stdlib-only）。
 
 从 Justfile 搬出来（2026-12-07 Justfile 治理）：配方体原本是 12 条同形 grep + 一段哈希
 比对，现改成一张判据表。**退出码语义一条没改**：
-  * 12 条日志判据里，除逐位锚外全部硬判 FAIL；
+  * 日志判据里，除逐位锚外全部硬判 FAIL；
   * 第 64 帧逐位锚按 2026-11-17 用户裁决只 WARN + 落盘（债-196；`imgqa refuse ssim`），
     WARN 不等于「不用管」——要判画面变没变走 `just regress ab --start-frame 64`。
 
-两个场景：
-  * bistro 出厂（实时 RTGI + RTAO 交付路径）：冒烟 + 第 64 帧截图锚；
-  * proc_scene（RT pipeline / GT 最小 harness）：显式关回 legacy 尾，验烘焙 + GT 产物。
+画面基线（2026-12-23 起，定义与选机位理由 → `docs/画面基线.md`）：
+  * 基线一 = bistro 外景 GI（imgqa `kBistroCams::wetground` 近景机位，场景档
+    `bistro_exterior_wetground`）——外景基本是 GI，近景比出厂大全景更容易测出差距；
+  * 基线二 = bistro 室内 DI（`bistro_interior` + `rtgi.di=true`）——两盏点光 + ReSTIR DI，
+    覆盖外景几乎没有的直接光路径；
+  * 另跑 proc_scene（RT pipeline / GT 最小 harness）：显式关回 legacy 尾，验烘焙 + GT 产物。
 本脚本需要真设备、起引擎（~20s），**不进 pre-push**；它本身是 `just gates` 的第五步。
 """
 from __future__ import annotations
@@ -20,18 +23,18 @@ import re
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD_RGL = ROOT / "build" / "rgl"
 SMOKE_LOG = BUILD_RGL / "smoke_run.log"
-SHOT_PATH = BUILD_RGL / "screenshots" / "rtgi_gate_on.png"
 ANCHOR_TSV = BUILD_RGL / ".regress" / "rtgi_gate_on_anchor.tsv"
 GT_CELLS = BUILD_RGL / "rt_gt_cells.bin"
-EXPECTED_ANCHOR = "35a0a30d2c01cddd"
 
-BISTRO_CHECKS = (
+# 两条基线共同要证明的实时 GI 链（缺任一条 = grep 绿但像素不是那一版，硬 FAIL）。
+GI_CHAIN_CHECKS = (
     (r"Device rtgi gate: .* -> enabled=true",
      "🔴 门开冒烟没启用 RTGI（出厂 rtgi.enabled 被翻了？）"),
     (r"rtgi: grid bake",
@@ -46,11 +49,27 @@ BISTRO_CHECKS = (
      "🔴 去噪 temporal 没跑（尾的时域累积没接）"),
     (r"pipeline entry: rtao",
      "🔴 出厂 AO 通道不是 rtao（ao.mode 被翻回 ssao？那档在出厂 GI 下按设计无贡献 = AO 静默消失）"),
+)
+EXT_CHECKS = GI_CHAIN_CHECKS + (
     (r"MASK 拒绝 [1-9]",
-     "🔴 M1b 阳性锚：bistro 有 10 个 MASK 材质却一次没拒绝（alpha-test 没生效）"),
+     "🔴 M1b 阳性锚：bistro 外景有 10 个 MASK 材质却一次没拒绝（alpha-test 没生效）"),
     (r"MASK alpha 自检 0 违例",
      "🔴 M1b 阳性锚：自检没跑（或没通过）——它判「被接受的表面必须不透明」，"
      "实测抓到过 NonUniform 索引缺失（9% 射线读错纹理）"),
+)
+INT_CHECKS = GI_CHAIN_CHECKS + (
+    (r"scene profile: bistro_interior 生效",
+     "🔴 基线二没装进 bistro_interior 场景档（跑回了外景或别的档）"),
+    (r"rtgi: di lights buffer",
+     "🔴 基线二没建 DI 灯 buffer（rtgi.di 被关？那就不再测直接光 DI 了）"),
+    (r"rtgi: di initial",
+     "🔴 基线二 ReSTIR DI initial 没进图"),
+    (r"rtgi: di temporal",
+     "🔴 基线二 ReSTIR DI temporal 没进图"),
+    (r"rtgi: di spatial",
+     "🔴 基线二 ReSTIR DI spatial 没进图"),
+    (r"rtgi: di final",
+     "🔴 基线二 ReSTIR DI final 没进图"),
 )
 PROC_CHECKS = (
     (r"Device rt_pipeline gate: .* -> enabled=true",
@@ -60,6 +79,38 @@ PROC_CHECKS = (
     (r"MASK 拒绝 0）",
      "🔴 M1b 反向锚：proc 无 MASK 材质，拒绝次数必须是 0（判 isMask 写错/纹理索引越界）"),
 )
+
+
+@dataclass(frozen=True)
+class Baseline:
+    """一条画面基线：配方参数 + 日志判据 + 第 64 帧逐位锚（旁证）。"""
+    key: str
+    label: str
+    image_name: str
+    sets: tuple[str, ...]
+    checks: tuple[tuple[str, str], ...]
+    expected_anchor: str
+
+
+BASELINES = (
+    Baseline(
+        key="baseline1_ext_gi",
+        label="基线一：bistro 外景 GI（imgqa wetground 机位）",
+        image_name="baseline1_ext_gi",
+        sets=('scene:scene_profile="bistro_exterior_wetground"',),
+        checks=EXT_CHECKS,
+        expected_anchor="6ff57d6e773308be",
+    ),
+    Baseline(
+        key="baseline2_int_di",
+        label="基线二：bistro 室内 DI（bistro_interior + rtgi.di=true）",
+        image_name="baseline2_int_di",
+        sets=('scene:scene_profile="bistro_interior"', "rtgi.di=true"),
+        checks=INT_CHECKS,
+        expected_anchor="19ac7bb4279ab540",
+    ),
+)
+
 # 每条模式都必须有阳性样本（`--selftest` 用；改模式不补样本会当场红）。
 SELFTEST_SAMPLES = {
     r"Device rtgi gate: .* -> enabled=true": "Device rtgi gate: rtgi=1 -> enabled=true",
@@ -71,6 +122,13 @@ SELFTEST_SAMPLES = {
     r"pipeline entry: rtao": "pipeline entry: rtao",
     r"MASK 拒绝 [1-9]": "MASK 拒绝 3（alpha-test）",
     r"MASK alpha 自检 0 违例": "MASK alpha 自检 0 违例",
+    r"scene profile: bistro_interior 生效":
+        "scene profile: bistro_interior 生效（entities=1 pointLights=2 spin=false camera=yes）",
+    r"rtgi: di lights buffer": "rtgi: di lights buffer 3 slots × 64B",
+    r"rtgi: di initial": "rtgi: di initial full-res 1280x720",
+    r"rtgi: di temporal": "rtgi: di temporal full-res 1280x720",
+    r"rtgi: di spatial": "rtgi: di spatial full-res 1280x720",
+    r"rtgi: di final": "rtgi: di final full-res 1280x720",
     r"Device rt_pipeline gate: .* -> enabled=true":
         "Device rt_pipeline gate: ray tracing=1 -> enabled=true",
     r"MASK 拒绝 0）": "MASK 拒绝 0）",
@@ -82,9 +140,9 @@ def run_just(*args: str) -> int:
     return subprocess.run(["just", *args], cwd=str(ROOT)).returncode
 
 
-def check_log(checks: tuple[tuple[str, str], ...]) -> bool:
+def check_log(checks: tuple[tuple[str, str], ...], label: str) -> bool:
     if not SMOKE_LOG.is_file():
-        print(f"🔴 冒烟日志不在场：{SMOKE_LOG}")
+        print(f"🔴 {label}：日志不在场：{SMOKE_LOG}")
         return False
     text = SMOKE_LOG.read_text(encoding="utf-8", errors="replace")
     ok = True
@@ -106,33 +164,50 @@ def check_residual_processes() -> bool:
     return True
 
 
-def check_anchor() -> None:
+def check_anchor(baseline: Baseline) -> bool:
     """第 64 帧逐位锚：命中即报；不命中只 WARN + 落盘（债-196 的用户裁决）。"""
-    if not SHOT_PATH.is_file():
-        print(f"🔴 截图不在场：{SHOT_PATH}")
-        raise SystemExit(1)
-    actual = hashlib.sha256(SHOT_PATH.read_bytes()).hexdigest()[:16]
-    if actual == EXPECTED_ANCHOR:
-        print(f"[rtgi-gate-on] 门开逐位锚命中 {actual}…"
-              "（出厂实时 RTGI + RTAO 在第 64 帧的落点）")
-        return
+    shot_path = BUILD_RGL / "screenshots" / f"{baseline.image_name}.png"
+    if not shot_path.is_file():
+        print(f"🔴 {baseline.label}：截图不在场：{shot_path}")
+        return False
+    actual = hashlib.sha256(shot_path.read_bytes()).hexdigest()[:16]
+    if actual == baseline.expected_anchor:
+        print(f"[rtgi-gate-on] {baseline.label} 逐位锚命中 {actual}…")
+        return True
     ANCHOR_TSV.parent.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with ANCHOR_TSV.open("a", encoding="utf-8") as f:
-        f.write(f"{stamp}\t{actual}\texpect={EXPECTED_ANCHOR}\tWARN\n")
-    print(f"[rtgi-gate-on] ⚠ 门开逐位锚**不命中**：实际 {actual}…，期望 {EXPECTED_ANCHOR}… "
+        f.write(f"{baseline.key}\t{stamp}\t{actual}\texpect={baseline.expected_anchor}\tWARN\n")
+    print(f"[rtgi-gate-on] ⚠ {baseline.label} 逐位锚**不命中**：实际 {actual}…，"
+          f"期望 {baseline.expected_anchor}… "
           "⟹ **只 WARN 不 FAIL**（2026-11-17 用户裁决：逐位哈希降级为旁证，"
           "判定改「SSIM ≥ 标定档」；边界原文见 `imgqa refuse ssim`，账 → 债-196）")
     print("[rtgi-gate-on]   实际哈希已记入 build/rgl/.regress/rtgi_gate_on_anchor.tsv"
           "（旁证要落盘，别只在终端滚过去）")
-    print("[rtgi-gate-on]   🔴 WARN 不等于「锚不用管」：这枚锚守的是「门开路径画出来的是这一版」，"
+    print("[rtgi-gate-on]   🔴 WARN 不等于「锚不用管」：这枚锚守的是「这张基线画出来的是这一版」，"
           "上面那组 grep 只证明链跑了。要判「画面变了还是末位漂」→ 同会话双构建加 SSIM："
-          "`just regress ab --start-frame 64`；确认是有意的画质改动就连同三枚门关锚一起换代，"
-          "并同步 还债总账 的红线块")
+          "`just regress ab --start-frame 64`；确认是有意的画质改动就换代并同步 "
+          "`docs/画面基线.md` 与 `tools/rtgi_gate_on.py`")
+    return True
+
+
+def capture_baseline(baseline: Baseline) -> bool:
+    # 直接起 smoke.py 而不是经 just shot：`--set` 的 Lua 字符串值要带引号，just 的
+    # `{{ ARGS }}` 会把引号再剥一层（rgl-verify 的已知坑）⟹ 这里用参数数组避开 sh。
+    args = [sys.executable, str(ROOT / "tools" / "smoke.py"), "shot",
+            "--name", baseline.image_name, "--start-frame", "64"]
+    for item in baseline.sets:
+        args += ["--set", item]
+    if subprocess.run(args, cwd=str(ROOT)).returncode != 0:
+        return False
+    if not check_log(baseline.checks, baseline.label):
+        return False
+    return check_anchor(baseline)
 
 
 def selftest() -> int:
-    missing = [p for p, _ in (*BISTRO_CHECKS, *PROC_CHECKS) if p not in SELFTEST_SAMPLES]
+    all_checks = (*GI_CHAIN_CHECKS, *EXT_CHECKS, *INT_CHECKS, *PROC_CHECKS)
+    missing = [p for p, _ in all_checks if p not in SELFTEST_SAMPLES]
     if missing:
         print("🔴 selftest：以下判据模式没有阳性样本：" + ", ".join(missing))
         return 1
@@ -143,8 +218,12 @@ def selftest() -> int:
         if re.search(pattern, SELFTEST_SAMPLES[pattern]) is None:
             print(f"🔴 selftest：阳性样本不命中：{pattern}")
             return 1
-    total = len(BISTRO_CHECKS) + len(PROC_CHECKS)
-    print(f"[rtgi-gate-on] selftest：{total} 条判据模式 + 锚常量 OK")
+    for baseline in BASELINES:
+        if not baseline.expected_anchor:
+            print(f"🔴 selftest：基线 {baseline.key} 缺逐位锚常量")
+            return 1
+    total = len(set(p for p, _ in all_checks))
+    print(f"[rtgi-gate-on] selftest：{len(BASELINES)} 条画面基线 / {total} 条判据模式 + 锚常量 OK")
     return 0
 
 
@@ -159,14 +238,9 @@ def main(argv: list[str]) -> int:
     if not check_residual_processes():
         return 1
 
-    if run_just("smoke") != 0:
-        return 1
-    if not check_log(BISTRO_CHECKS):
-        return 1
-
-    if run_just("shot", "--name", "rtgi_gate_on", "--start-frame", "64") != 0:
-        return 1
-    check_anchor()
+    for baseline in BASELINES:
+        if not capture_baseline(baseline):
+            return 1
 
     # proc 场景的 GT 检查必须吃本次运行的产物，先删上一次的。
     GT_CELLS.unlink(missing_ok=True)
@@ -177,13 +251,13 @@ def main(argv: list[str]) -> int:
                 "--set", "rtgi.denoise_shape=false",
                 "--set", "rtgi.denoise_split_tail=false") != 0:
         return 1
-    if not check_log(PROC_CHECKS):
+    if not check_log(PROC_CHECKS, "proc_scene GT"):
         return 1
     if not GT_CELLS.is_file() or GT_CELLS.stat().st_size == 0:
         print("🔴 GT 总传输产物不在场（rtgi.reference 没真跑）")
         return 1
 
-    print("[rtgi-gate-on] 门开两场景全绿（实时烘焙 + GT 全链路）")
+    print("[rtgi-gate-on] 双画面基线 + GT 全链路全绿（外景 GI / 室内 DI / 实时烘焙）")
     return 0
 
 

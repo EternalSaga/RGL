@@ -546,6 +546,24 @@ TEST_CASE("scene_profile：出厂 configs/scenes/*.lua 解析干净且事实对�
 	REQUIRE(ext->camera->position.has_value());
 	REQUIRE(ext->camera->target.has_value());
 
+	// 画面基线一：外景近景机位（imgqa kBistroCams::wetground），与出厂档同实体、只换机位。
+	const auto wt = loadSceneProfile("configs/scenes/bistro_exterior_wetground.lua");
+	REQUIRE(wt.has_value());
+	REQUIRE(wt->entities.size() == 1);
+	CHECK(wt->entities[0].file == "models/bistro_exterior.glb");
+	CHECK(wt->pointLights.empty());
+	REQUIRE(wt->spin.has_value());
+	CHECK(*wt->spin == false);
+	REQUIRE(wt->camera.has_value());
+	REQUIRE(wt->camera->position.has_value());
+	REQUIRE(wt->camera->target.has_value());
+	CHECK(wt->camera->position->x == -15.7946);
+	CHECK(wt->camera->position->y == 5.4863);
+	CHECK(wt->camera->position->z == 1.4969);
+	CHECK(wt->camera->target->x == -3.0544);
+	CHECK(wt->camera->target->y == -11.7198);
+	CHECK(wt->camera->target->z == -20.2296);
+
 	const auto in = loadSceneProfile("configs/scenes/bistro_interior.lua");
 	REQUIRE(in.has_value());
 	REQUIRE(in->entities.size() == 1);
