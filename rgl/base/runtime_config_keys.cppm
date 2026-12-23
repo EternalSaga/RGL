@@ -228,6 +228,7 @@ constexpr std::string_view kRuntimeKeys[]{
 	"rtgi.grid.aabb_max",
 	"rtgi.grid.res",
 	"rtgi.grid.rays_per_probe",
+	"rtgi.grid.iterations",
 	"show_after",
 	"present_mode",
 	"ui_font",

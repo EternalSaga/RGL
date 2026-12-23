@@ -10,6 +10,7 @@ import :input;  // 烘焙输入分区（bakeInputIssue / instanceTableIssue / re
 import rtgi_probe;  // writeIfChanged（刀 4 落地的"内容变了才换文件"，不另造第二份）
 import :dump;  // 落盘与可观测性分区（dumpGridOutputs / logGridHealth / logGridSummary）
 import :gpu;   // GPU 装配 plumbing 分区（BakeBufferMemory / 描述符 / 屏障）
+import :field; // 多弹射修正分区（bakeFieldRounds / FieldRoundTargets；缝的裁决见该文件头）
 // 债-172 天空表：buildSkyTableData 的声明在主接口（跨模块复用 + 断环 → 声明处注释），
 // 定义在 `:sky` 分区——本文件经 `import rtgi_bake;` 拿到声明，不再 `import :sky;`。
 import :mask;  // M1b：alpha 自检分区（maskAlphaSelfCheck）
@@ -74,6 +75,12 @@ struct RtgiBake::Impl {
 	VmaBuffer skyCellsNoSunBuffer;
 	/** cell 写出（GPU-only；两档共用一块，靠 waitIdle 串行）。 */
 	VmaBuffer cellsBuffer;
+	/**
+	 * W-C2b：上一轮场（`g_fieldPrev` 的读源，GPU-only）。每轮修正 CB 先把 cells 拷进来
+	 * （见 `bakeFieldRound`）⟹ 同一 dispatch 内「读 prev、写 cells」不构成同 buffer 竞争，
+	 * 确定性仍是一线程一探针 + 线程内射线序串行。
+	 */
+	VmaBuffer fieldPrevBuffer;
 	/** 纹理平面暂存（GPU-only；平面主序 9×探针数×16B，供 buffer→image 连续拷贝）。 */
 	VmaBuffer planesBuffer;
 	/** 只含命中面的同形 cell（GPU-only；判据的紧臂：与闭式侧逐位可比）。 */
@@ -108,7 +115,7 @@ struct RtgiBake::Impl {
 	/**
 	 * 实时 trace 需要的三枚**烘焙已有**的堆槽（TLAS / 颜色表 / 天空细面表）。
 	 *
-	 * 🔴 **只存槽号、不持有任何资源**：这三枚槽的**归属仍是 `prepare` 里那 15 条 slotSpecs**
+	 * 🔴 **只存槽号、不持有任何资源**：这三枚槽的**归属仍是 `prepare` 里那 20 条 slotSpecs**
 	 * （allocSlot 挂号名 `rtgi.bake.tlas` / `.colors` / `.skycells`，描述符写在那边，buffer 本体
 	 * 在下面的 `colorsBuffer` / `skyCellBuffer` 里）。本字段是**同一批槽的第二份引用**，不是
 	 * 第二份资源——实时侧若另建一份 TLAS 描述符或颜色表就是第二个真相源（AGENTS 哲学第 1 条），
@@ -155,6 +162,7 @@ struct RtgiBake::Impl {
 		uint32_t raysPerProbe, uint32_t counterIndex, VmaBuffer& staging,
 		vk::DeviceSize cellBytes, vk::DeviceSize hitBytes, vk::DeviceSize uvBytes,
 		const char* label);
+
 	/**
 	 * 平面 → 9 枚 3D 纹理（一条 CB：planes 已由高档 dispatch 写过 ⟹ 只做 compute→transfer
 	 * 排序 + buffer→image + 两段布局转移）。
@@ -163,10 +171,6 @@ struct RtgiBake::Impl {
 };
 
 namespace {
-
-/** VkRayFlagsKHR 的 NONE 位——权威位图与"Vulkan 头不声明这个枚举"的实录 → rtgi_probe_impl 的
- *  kProbeRayFlagsNone 注释（唯一一份，此处引用同一个值，不重述）。 */
-constexpr uint32_t kGridRayFlagsNone = 0u;
 
 /** 纹理归因名（静态字面量数组：VMA 登记名要求创建期存活，std::string 临时量是雷）。 */
 constexpr const char* kGridImageNames[kGridPlaneCount] = {
@@ -224,7 +228,9 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		.skyBaseBytes = skyBaseBytes, .skyUnoccBytes = skyUnoccBytes,
 		.skyCellBytes = skyCellBytes,
 		.skyCellNoSunBytes = skyNee.selection.enabled ? skyCellBytes : 0,
-		.cellBytes = cellBytes, .planeBytes = planeBytes,
+		.cellBytes = cellBytes,
+		// W-C2b：上一轮场与 cells 同长（恒分配，理由 → BakeBufferSizes::fieldPrevBytes）。
+		.fieldPrevBytes = cellBytes, .planeBytes = planeBytes,
 		.hitBytes = hitBytes,
 		.instanceBytes = sizeof(RtgiProbeGridInstance)
 			* static_cast<vk::DeviceSize>(input.instanceCount),
@@ -241,14 +247,14 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	// 计数器 / M1b 记账**创建期归零**（InterlockedAdd 是加不是写；脏初值直接进读数）。
 	zeroMapped(buffers->counter, 4u * sizeof(uint32_t));
 	zeroMapped(buffers->maskStat, sizes.maskStatBytes);
-	// ② 18 枚 Runtime 段堆槽 + 描述符（15 枚既有 + 2 枚 C2b previous TLAS + 1 枚命中面灯数组；
-	//   + 独立的门控 B-only 天空表）。登记这件事住 `:gpu`
+	// ② 19 枚 Runtime 段堆槽 + 描述符（15 枚既有 + 2 枚 C2b previous TLAS + 1 枚命中面灯数组
+	//   + 1 枚灯头 UBO + 1 枚 W-C2b 上一轮场；+ 独立的门控 B-only 天空表）。登记这件事住 `:gpu`
 	// （`registerBakeSlots` 的头注释写了为什么这是一条缝：分配 / 登记 / 上传三件事的失效形态互不相交，
 	// 而编排层不该同时持有「槽位布局」这个事实）。
 	const auto slots = registerBakeSlots(resources, dev, *buffers, sizes, input);
 	if (!slots)
 		return std::unexpected(std::move(slots).error());
-	const std::array<uint32_t, 19>& slotIds = slots->ids;
+	const std::array<uint32_t, 20>& slotIds = slots->ids;
 	// ③ shader object（binding **变量名** 键，号查构建期接口表；两档共用同一枚——差异全在
 	//   push，cells 复用由两档各自的 waitIdle 串行，见 Impl::shader 注释）。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
@@ -272,6 +278,8 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		{"lightArray", HeapSlot{slotIds[17]}},
 		// P2-I I1：SceneHeaderBlock UBO 快照（readLightCount 走 header.lightCount）。
 		{"sceneHeader", HeapSlot{slotIds[18]}},
+		// W-C2b：上一轮场（修正段读源；轮数 0 时 shader 不读，但静态使用要求描述符合法）。
+		{"g_fieldPrev", HeapSlot{slotIds[19]}},
 	};
 	shader.emplace(makeMappedCompute(dev,
 		"generated_shaders/rtgi_probe_grid.comp.spv", bindings,
@@ -305,6 +313,7 @@ void RtgiBake::Impl::takeOverBuffers(BakeBuffers&& buffers) {
 	skyCellsNoSunBuffer = std::move(buffers.skyCellsNoSun);
 	gridSurfaceBuffer = std::move(buffers.surface);
 	cellsBuffer = std::move(buffers.cells);
+	fieldPrevBuffer = std::move(buffers.fieldPrev);
 	planesBuffer = std::move(buffers.planes);
 	stagingA = std::move(buffers.stagingA);
 	stagingB = std::move(buffers.stagingB);
@@ -604,7 +613,17 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 		logGridSummary(p, probeCount, hitsA, hitsB, maskRejects, self.linearFilterable, msA, msB,
 			rayBytes,
 			cellBytes, planeBytes, dumped, input.debugEmitRgbCycle);
-		return {};
+		// ⑦ W-C2b：多弹射 Neumann 修正轮（默认 0 轮 = `bakeFieldRounds` 首行早退：零 dispatch、
+		//    零落盘、零日志，基准产物与三枚锚逐位不变）。每轮读上一轮场、写本轮修正量 C_k；
+		//    宿主累加 F_k = F(k−1) + C_k 并落盘。放在全部基准读数读走之后：修正轮的计数/记账
+		//    写入不污染上面任何一条读数（它们只写共享计数器的和值，没人再读）。
+		//    ⚠ 纹理已在 ⑥ 从 F0 的平面装好：轮数 > 0 时渲染器仍看到基准场，修正场只有落盘
+		//    （消费者接线是 C3，本刀不做）。
+		//    上下文只带指针（修正分区的定义住 `:field`：Impl 的定义在非接口分区 :impl，
+		//    别的分区按名字 import 不到它 → rtgi_bake_field.cppm 文件头）。
+		const FieldRoundTargets fieldTargets{&self.device, &self.resources, &*self.shader,
+			&self.cellsBuffer, &self.fieldPrevBuffer, &self.stagingB};
+		return bakeFieldRounds(fieldTargets, input, cellsB->total, cellBytes);
 	} catch (const vk::SystemError& e) {
 		return std::unexpected(Error{ErrorCode::VulkanError,
 			fmt::format("rtgi: 网格烘焙运行抛 vk 异常：{}", e.what())});

@@ -568,6 +568,7 @@
         {"binding": 13, "param": "g_masks", "access": "read"},
         {"binding": 14, "param": "g_textures", "access": "read"},
         {"binding": 15, "param": "g_maskStats", "access": "readWrite"},
+        {"binding": 16, "param": "g_fieldPrev", "access": "read"},
         {"binding": 22, "param": "sceneHeader", "access": "none"},
         {"binding": 24, "param": "lightArray", "access": "read"},
         {"binding": 27, "param": "sceneIrradiance", "access": "none"},

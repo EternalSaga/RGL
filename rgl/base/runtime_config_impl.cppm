@@ -496,6 +496,7 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	trace.read.emplace_back("rtgi.grid.aabb_max");
 	trace.read.emplace_back("rtgi.grid.res");
 	trace.read.emplace_back("rtgi.grid.rays_per_probe");
+	trace.read.emplace_back("rtgi.grid.iterations");
 	trace.read.emplace_back("rtgi.debug_emit_rgb_cycle");  // 验证通道（刀 5b），键表必须有它
 	trace.read.emplace_back("rtgi.emissive_bake");  // 自发光发射面烘焙探针场门，键表必须有它
 	trace.read.emplace_back("rtgi.emissive_scale");  // 自发光全局倍率
@@ -604,6 +605,11 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	readUInt3Key(grid, "res", cfg.rtgiGridRes);
 	if (std::optional<uint32_t> rays = grid["rays_per_probe"].asUint32(); rays && *rays > 0u)
 		cfg.rtgiGridRaysPerProbe = *rays;
+	// 多弹射修正轮数：缺键/负值/小数 = 保持默认 0（`asUint32` 自己拒脏值）。**不在这里 clamp**
+	// 上界：> kMaxGridFieldIterations 由烘焙输入校验硬失败并点名（静默截断 = 配置写了 4 却按 3
+	// 跑，读数"看起来收敛"而配置从未生效）。
+	if (std::optional<uint32_t> iterations = grid["iterations"].asUint32(); iterations)
+		cfg.rtgiGridFieldIterations = *iterations;
 }
 
 /**

@@ -108,6 +108,11 @@ export std::optional<std::string> bakeInputIssue(const RtgiBakeInput& input) {
 		return "AABB 逐分量须 max > min";
 	if (!(input.tMax > 0.0f))
 		return fmt::format("tMax {:.1f}：须 > 0", input.tMax);
+	// 多弹射修正轮数上界：超了硬失败并点名（不在配置层静默截断——那种"看起来收敛"的
+	// 假读数比拒绝更难查）。合法域住在 rtgi_bake 主接口的 gridFieldIterationsValid。
+	if (!gridFieldIterationsValid(input.fieldIterations))
+		return fmt::format("fieldIterations {}：须 ∈ [0, {}]（上界 = rtgi_bake.cppm::kMaxGridFieldIterations）",
+			input.fieldIterations, kMaxGridFieldIterations);
 	if (input.skyHdrPath.empty())
 		return "skyHdrPath 为空：miss 射线必须有天空回落（回落成 0 = 天空那一次弹射消失）";
 	return {};

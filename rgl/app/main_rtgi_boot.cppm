@@ -437,6 +437,8 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 		.maskAlphaMaps = std::move(alphaMaps),
 		.debugEmitRgbCycle = runtime.rtgiGridDebugEmitRgbCycle,  // 验证通道，默认 false = 交付路径
 		.params = gridParamsFrom(runtime, rtAssembly.rtOrigin()),  // 债-164：AABB 住 RT 原点空间
+		// 多弹射 Neumann 修正轮数（默认 0 = 现行单弹射烘焙逐位不变；上界由烘焙输入校验硬失败）。
+		.fieldIterations = runtime.rtgiGridFieldIterations,
 		.rtOrigin = rtAssembly.rtOrigin(),  // 只喂落盘边界（加回绝对空间给 imgqa）
 		.tMax = tMax,
 		.skyHdrPath = skyHdr,  // 债-172：miss 回落的天空表从这张 env 建（空 = 输入非法）

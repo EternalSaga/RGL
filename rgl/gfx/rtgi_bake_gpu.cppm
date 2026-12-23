@@ -27,6 +27,15 @@ namespace RGL {
 export using BakeBufferMemory = BufferDirection;
 
 /**
+ * `VkRayFlagsKHR` 的 NONE 位——权威位图与"Vulkan 头不声明这个枚举"的实录 →
+ * `rtgi_probe_impl` 的 `kProbeRayFlagsNone` 注释（唯一一份，此处引用同一个值，不重述）。
+ *
+ * 为什么住 `:gpu` 而不是某个使用者的匿名 namespace：两个消费者（基准烘焙 `:impl` 与多弹射
+ * 修正 `:field`）要**同一个值**；各写一份 `0u` = 第二个真相源，改（或误解）一处不报错。
+ */
+export inline constexpr uint32_t kGridRayFlagsNone = 0u;
+
+/**
  * 分配一块烘焙 buffer。三件纪律（pAllocInfo 必传 / 内存方向区分 / 映射指针当场校验）现在只有
  * 一份实现：`vulkan_utils::allocBufferWithDirection`。本函数保留为薄包装的理由是**不动已验收的
  * 接口面**（调用点与 `BakeBufferMemory` 名字都在原地），台账名与 `sub` 前缀（"rtgi: 网格烘焙"，
@@ -114,6 +123,13 @@ export struct BakeBufferSizes {
      */
     vk::DeviceSize skyCellNoSunBytes = 0;
     vk::DeviceSize cellBytes = 0;
+    /**
+     * W-C2b：上一轮场的 cell 缓冲（修正段读源 `g_fieldPrev`）。恒 = cellBytes（不是门控的）：
+     * `g_fieldPrev` 是 SPIR-V 里**静态使用**的 binding，轮数 0 时 shader 不读它，但描述符必须
+     * 合法（VUID 不认运行期分支）⟹ 无「门关就不分配」这个选项（与 B-only 天空表不同：那是同一个
+     * binding 换绑目标，这是新 binding）。
+     */
+    vk::DeviceSize fieldPrevBytes = 0;
     vk::DeviceSize planeBytes = 0;
     vk::DeviceSize hitBytes = 0;
     vk::DeviceSize instanceBytes = 0;  ///< M1：实例几何表（16B × 实例数）
@@ -133,6 +149,8 @@ export struct BakeBufferSizes {
 export struct BakeBuffers {
     VmaBuffer rays, colors, skyBase, skyUnocc, skyCells, cells, planes, surface;
     VmaBuffer instances, masks, uv;
+    /** W-C2b：上一轮场（修正段读源；每轮由 cells 拷入，见 `RtgiBake::Impl::bakeFieldRound`）。 */
+    VmaBuffer fieldPrev;
     VmaBuffer maskStat;  ///< M1b 对拍记账（GPU 写、CPU 读）
     VmaBuffer lights;    ///< 命中面着色的灯数组（host 写、shader 读；运行期容量 GpuLight[]）
     VmaBuffer lightHeader;  ///< SceneHeaderBlock 快照（lightCount 头，binding 22）
@@ -144,6 +162,33 @@ export struct BakeBuffers {
      */
     VmaBuffer skyCellsNoSun;
 };
+
+/**
+ * 非表驱动尾段的分配（从 allocateBakeBuffers 拆出控复杂度——拆的理由同
+ * `allocateBakeLightBuffers`：每个 buffer 的**内存方向**是一份独立规格，表驱动那三张表装不下
+ * 「同一个表里 usage 不同」与「门控有无」两类块）：
+ *  · W-C2b 上一轮场（恒分配；GpuOnly + TransferDst，每轮从 cells 拷入、shader 只读 →
+ *    `BakeBufferSizes::fieldPrevBytes`）；
+ *  · B-only 天空表（`skyCellNoSunBytes == 0` = 不分配，门关零新分配）。
+ */
+std::expected<void, Error> allocateBakeExtraBuffers(BakeBuffers& out, const BakeBufferSizes& s,
+    const std::function<std::expected<void, Error>(VmaBuffer&, vk::DeviceSize,
+        vk::BufferUsageFlags, BakeBufferMemory, const char*)>& alloc) {
+    const auto storage = vk::BufferUsageFlagBits::eStorageBuffer
+        | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+    // W-C2b：上一轮场（GpuOnly + TransferDst：每轮从 cells 拷入；shader 只读）。
+    if (auto r = alloc(out.fieldPrev, s.fieldPrevBytes,
+            storage | vk::BufferUsageFlagBits::eTransferDst, BakeBufferMemory::GpuOnly,
+            "rtgi.bake/fieldprev"); !r)
+        return r;
+    // B-only 天空表：**零字节 = 不分配**（门关必须连 buffer 都不多，见 BakeBufferSizes 那条注释）。
+    // 分配失败与其余 host buffer 同一条路（已分配的随返回值析构，不留半初始化）。
+    if (s.skyCellNoSunBytes > 0)
+        if (auto r = alloc(out.skyCellsNoSun, s.skyCellNoSunBytes, storage,
+                BakeBufferMemory::HostWriteToGpu, "rtgi.bake/skycells_nosun"); !r)
+            return r;
+    return {};
+}
 
 /** 灯数组 storage buffer + 灯头 UBO 的分配（从 allocateBakeBuffers 拆出控复杂度）。 */
 std::expected<void, Error> allocateBakeLightBuffers(BakeBuffers& out,
@@ -208,6 +253,9 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
         if (auto r = alloc(*spec.dst, spec.bytes, storage | vk::BufferUsageFlagBits::eTransferSrc,
                 BakeBufferMemory::GpuOnly, spec.name); !r)
             return std::unexpected(std::move(r).error());
+    // W-C2b：非表驱动的尾段（上一轮场恒分配 + B-only 天空表门控），拆出理由见 helper 注释。
+    if (auto r = allocateBakeExtraBuffers(out, s, alloc); !r)
+        return std::unexpected(std::move(r).error());
     const Spec hostReadSpecs[] = {
         {&out.stagingA, s.cellBytes, "rtgi.bake/stagingA"},
         {&out.stagingB, s.cellBytes, "rtgi.bake/stagingB"},
@@ -232,12 +280,6 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
     if (auto r = alloc(out.maskStat, s.maskStatBytes,
             storage, BakeBufferMemory::GpuWriteToHost, "rtgi.bake/maskstats"); !r)
         return std::unexpected(std::move(r).error());
-    // B-only 天空表：**零字节 = 不分配**（门关必须连 buffer 都不多，见 BakeBufferSizes 那条注释）。
-    // 分配失败与其余 host buffer 同一条路（已分配的随返回值析构，不留半初始化）。
-    if (s.skyCellNoSunBytes > 0)
-        if (auto r = alloc(out.skyCellsNoSun, s.skyCellNoSunBytes, storage,
-                BakeBufferMemory::HostWriteToGpu, "rtgi.bake/skycells_nosun"); !r)
-            return std::unexpected(std::move(r).error());
     return out;
 }
 
@@ -324,8 +366,9 @@ std::expected<uint32_t, Error> allocSkyNeeSlot(Resources& resources,
  * `skyCellsNoSun` 无值 = 门关 / 判据说无集中亮源 ⟹ 一次 `allocSlot` 都不发，堆槽布局与出厂态逐字相同。
  */
 export struct BakeSlots {
-	// 15 枚既有 + 2 枚 C2b 的 previous TLAS + 1 枚命中面灯数组（17）+ 1 枚灯头 UBO（18）。
-	std::array<uint32_t, 19> ids;
+	// 15 枚既有 + 2 枚 C2b 的 previous TLAS + 1 枚命中面灯数组（17）+ 1 枚灯头 UBO（18）
+	// + 1 枚 W-C2b 的上一轮场（19）。
+	std::array<uint32_t, 20> ids;
 	std::optional<uint32_t> skyCellsNoSun;  ///< 门控的 B-only 天空表（**独立** allocSlot，不在 ids 里）
 };
 
@@ -362,7 +405,7 @@ export std::expected<BakeSlots, Error> registerBakeSlots(Resources& resources,
 		uint64_t addr;
 		vk::DeviceSize size;
 	};
-	const std::array<SlotDesc, 19> slotSpecs{{
+	const std::array<SlotDesc, 20> slotSpecs{{
 		{"rtgi.bake.tlas", vk::DescriptorType::eAccelerationStructureKHR, input.tlasAddress,
 			input.tlasSize},
 		{"rtgi.bake.rays", vk::DescriptorType::eStorageBuffer, buffers.rays.getDeviceAddress(),
@@ -408,6 +451,10 @@ export std::expected<BakeSlots, Error> registerBakeSlots(Resources& resources,
 			buffers.lights.getDeviceAddress(), sizes.lightBytes},
 		{"rtgi.bake.lightheader", vk::DescriptorType::eUniformBuffer,
 			buffers.lightHeader.getDeviceAddress(), sizes.lightHeaderBytes},
+		// W-C2b：上一轮场（`g_fieldPrev`，binding 16）。恒登记：SPIR-V 静态使用它，轮数 0 只是
+		// 不读（描述符仍须合法）→ BakeBufferSizes::fieldPrevBytes 那条注释。
+		{"rtgi.bake.fieldprev", vk::DescriptorType::eStorageBuffer,
+			buffers.fieldPrev.getDeviceAddress(), sizes.fieldPrevBytes},
 	}};
 	BakeSlots out;
 	for (size_t i = 0; i < slotSpecs.size(); ++i) {

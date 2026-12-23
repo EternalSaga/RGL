@@ -243,7 +243,8 @@ rgl_shader(rtgi_probe.comp RTGI_PROBE_SPV rtgi_probe)
 # **复用**刀 4 那份，不造第二个 RtgiProbeRay）与 sh9（SH 基函数唯一声明点，决定 A）。
 # 命中面着色（2026-12-19 P2-H1）：rtgi_hit（命中法向）+ rtgi_hit_lighting（出射辐亮度，
 # 与 ReSTIR init 同一份）+ lights（灯数组契约）+ scene（sh9Irradiance 卷积唯一求值式）。
-rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid rtgi_hit rtgi_hit_lighting lights scene sh9 material_class)
+# W-C2b 多弹射修正段：scene_radiance_field（场坐标/三线性抽头/格点下标唯一数学，零 binding）。
+rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid rtgi_hit rtgi_hit_lighting lights scene sh9 material_class scene_radiance_field)
 # P2 自发光烘焙：材质 emissive 非零的发射面样本 → 独立 SH9 探针场（默认门关，不与主网格共享输出）。
 rgl_shader(rtgi_emissive_probe.comp RTGI_EMISSIVE_PROBE_SPV rtgi_probe_grid sh9)
 # ── ReSTIR GI 第 1 段（门 `rtgi.restir`）两条 pass ──────────────────────────────────────────
@@ -730,6 +731,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_emissive_bake.cppm"  # P2 自发光发射面烘焙进独立 SH9 探针场（接口纯函数 = 面积分层采样；门 rtgi.emissive_bake）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_emissive_bake_impl.cppm"  # 同上：实现分区（GPU 纹理/缓冲/dispatch/安装槽，待机零构造）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_impl.cppm"     # 同上：buffer/纹理/描述符/双档 dispatch/读回在实现分区（pImpl 的缝）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_field.cppm"    # rtgi_bake 的**多弹射 Neumann 修正分区** :field（W-C2b）。缝 = 生命周期阶段：本分区答「基准产物之上再叠几轮间接光修正、每轮怎么 ping-pong、怎么落盘」（失效形态 = 级数不收敛 / 场查表错位 / 读到自己），:impl 答「基准两档怎么烘、读回后怎么出声」（失效形态 = 射线/颜色表/格点阵 / barrier / 提交）。为什么不是 Impl 的成员：Impl 的定义在非 interface partition :impl，别的分区按名字 import 不到；上下文收成只带指针的 FieldRoundTargets，不把 Impl 搬上主接口（Vulkan 类型进公开面）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_probe.cppm"    # RTGI 表面探针（阶段 1）：启动期一次性播种 pass（密格点 LCG 射线 → 命中点 + 顶点几何法向 → CPU 去重落盘）。与 rtgi_probe 同一条缝（接口纯函数 + 实现分区设备侧），要 VkDevice/TLAS → rlgfx（同 rtgi_probe/rtgi_bake 归层）。判据 = tests/test_rtgi_surface_probe.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_probe_impl.cppm"  # 同上：buffer/描述符/shader object/dispatch/读回/去重/落盘全在实现分区（pImpl 的缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_bake.cppm"    # RTGI 表面探针（阶段 2）：给阶段 1 的**内存**探针表烘 SH9（**复用** rtgi_probe_grid.comp.spv，零 shader 改动——缝在 rays buffer 的内容不在累加数学），落盘 rtgi_surface_probe_cells.bin（32B 头 RGLSPC1 + count×108B）。新模块的缝 = 职责边界：「探针从哪来」（阶段 1，判覆盖度）vs「给定位置集怎么烘 SH9」（本模块，判分位对照/逐位确定性）——失效形态与验收命令都不同；rtgi_bake:impl 499 代码行贴 500 红线是**症状**，"两种探针位置集各背一套输入/落盘契约塞进同一家"才是病因。先例 = 每个图外 compute 消费者各一个模块。要 VkDevice/TLAS → rlgfx。判据 = tests/test_rtgi_surface_bake.cppm

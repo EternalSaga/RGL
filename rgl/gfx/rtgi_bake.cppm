@@ -72,7 +72,7 @@ export import :mask;
  *
  * ## 生命周期红线（AGENTS §生命周期红线）
  *
- * 本类持有 6 块 VmaBuffer + 9 枚 RGBA32F 3D VmaImage + 6 枚描述符堆槽 + 1 枚 shader object。
+ * 本类持有 shader object、全部烘焙 VmaBuffer/VmaImage 与描述符堆槽（清单 = `Impl` 的成员声明序，不在注释里抄数）。
  * 装配层必须把它声明在 `DeviceContext` / `Resources` **之后**、与 `rtAssembly` 同作用域
  * （描述符引用 TLAS 设备地址 ⟹ 析构序必须"先毁本类、再毁 TLAS"，同 rtgi_probe 那条）。
  */
@@ -104,6 +104,47 @@ export inline constexpr uint32_t kGridRayMultiplier = 4u;
 
 /** 一条 cell 的 float 数（9 系数 × rgb；声明处 = rtgi_probe_grid.slang，此处只给纯函数用）。 */
 export inline constexpr uint32_t kGridCellFloats = 27u;
+
+/**
+ * 多弹射 Neumann 修正轮数上界（`RtgiBakeInput::fieldIterations` 的合法域 = [0, 本值]）。
+ *
+ * 为什么是 3：每轮是一整次 `probeCount × 4R` 的 ray query 重放（与基准高档同量级），
+ * 而 albedo < 1 的 Neumann 级数在 2–3 轮后修正量已落到首轮的量级百分比以下（计划
+ * docs/ssgi_gtao_plan.md §2.3 的"至少 2–3 轮"）。上界是**输入校验**的判据（超了硬失败），
+ * 不是渲染画质开关：调大它必须同时有预算读数（V20）。
+ */
+export inline constexpr uint32_t kMaxGridFieldIterations = 3u;
+
+/**
+ * 修正轮数是否在合法域内（纯函数，`RtgiBake::run` 的输入守卫与单测共用同一条判据）。
+ * @param iterations 配置来的轮数（0 = 不跑修正）
+ * @return true = 可烘
+ */
+export inline bool gridFieldIterationsValid(uint32_t iterations) {
+	return iterations <= kMaxGridFieldIterations;
+}
+
+/**
+ * 把一轮修正量并进累加场并返回本轮的最大绝对值（W-C2b）。
+ *
+ * 纯函数（无设备）⟹ 单测直接打：`Fk = F(k−1) + Ck` 是「F 是 Neumann 级数和」这条语义的
+ * **唯一实现点**（写成覆盖 `field = correction` = 只剩最后一轮；maxAbs 读数照样单调下降、
+ * 落盘的场却是错的，没有别的读数会响）。长度不等 = 调用方坏了：只算较短段（不越界读），
+ * 返回值也只覆盖那一段。
+ * @param[in,out] field 累加场（F(k−1) → Fk）
+ * @param correction 本轮修正量 Ck
+ * @return max |Ck|（收敛读数；空修正 = 0 且 field 不动）
+ */
+export inline float accumulateFieldRound(std::vector<float>& field,
+	const std::vector<float>& correction) {
+	const size_t n = std::min(field.size(), correction.size());
+	float maxAbs = 0.0f;
+	for (size_t i = 0; i < n; ++i) {
+		field[i] += correction[i];
+		maxAbs = std::max(maxAbs, std::abs(correction[i]));
+	}
+	return maxAbs;
+}
 
 /**
  * 纹理平面数 = SH 系数数（每系数一枚 RGBA32F 3D 纹理，texel.rgb = c_l.rgb、a = 0；
@@ -499,6 +540,16 @@ export struct RtgiBakeInput {
 	/** 网格参数（configs/runtime.lua `rtgi.grid`；**RT 原点空间**——装配层用 `gridParamsFrom(runtime,
 	 *  rtOrigin)` 减过原点，与 TLAS 实例矩阵同一个空间）。 */
 	RtgiGridParams params;
+	/**
+	 * 多弹射 Neumann 修正轮数（configs/runtime.lua `rtgi.grid.iterations`；合法域
+	 * [0, `kMaxGridFieldIterations`]，越界 = `run` 拒）。
+	 *
+	 * 0 = 现行单弹射烘焙**逐位不变**（修正段整个不进：无额外 dispatch、无场读 buffer 的有效读取）。
+	 * k ≥ 1 = 在基准高档 `F0` 之后跑 k 轮 `C_k = T·C_{k−1}`：命中面用**上一轮场**的三线性辐照度
+	 * 代替未遮挡天空，且不再加直接光/ambient；`F_k = F0 + C1 + … + C_k` 由宿主累加并落盘。
+	 * 轮数是缓存键的一员（C4）且进 push（shader 侧分支的唯一来源）。
+	 */
+	uint32_t fieldIterations = 0;
 	/**
 	 * **RT 原点**（= `RtAssembly::rtOrigin()`；params/射线住这个空间，TLAS 也是）。
 	 *

@@ -44,8 +44,9 @@ module;
 export module test_rtgi_bake;
 
 import rlstd;
-import asset_table;  // alphaHistBelowFraction（M1b 对拍的纯算术内核）
-import rtgi_bake;  // 被测：格点阵 / golden 射线 / 坏形态扫描 / MASK alpha 自检 / 共同契约常数
+import asset_table;    // alphaHistBelowFraction（M1b 对拍的纯算术内核）
+import rtgi_bake;      // 被测：格点阵 / golden 射线 / 坏形态扫描 / MASK alpha 自检 / 共同契约常数 / 修正轮累加
+import runtime_config;  // W-C2b：`rtgi.grid.iterations` 的解析与键轨迹（loadRuntimeConfig）
 
 using namespace RGL;
 namespace fs = std::filesystem;
@@ -112,6 +113,48 @@ std::set<std::string> floatLiterals(const std::string& text) {
 }
 
 const char* const kShadersDir = RGL_SHADER_SRC_DIR;
+
+/** 临时 lua 配置（构造写盘、析构删除）。tag 全局唯一 = 文件名互不踩踏（同 test_bloom_params）。 */
+class TempRtgiLua {
+  public:
+	TempRtgiLua(std::string_view tag, std::string_view body)
+		: path_(fs::temp_directory_path() / ("rgl_rtgi_bake_" + std::string(tag) + ".lua")) {
+		std::ofstream out(path_);
+		out << body;
+	}
+	TempRtgiLua(const TempRtgiLua&) = delete;
+	TempRtgiLua& operator=(const TempRtgiLua&) = delete;
+	~TempRtgiLua() {
+		std::error_code ec;
+		fs::remove(path_, ec);
+	}
+	std::string pathStr() const { return path_.string(); }
+
+  private:
+	fs::path path_;
+};
+
+/**
+ * 从源文本里抠出一个函数体（`head` 起点到其后第一条行首 `}`）。
+ * 读不到 = 空串，调用侧必须先 REQUIRE 非空（对空集合的断言是假绿）。
+ */
+std::string functionBody(const std::string& src, std::string_view head) {
+	const size_t start = src.find(head);
+	if (start == std::string::npos)
+		return {};
+	const size_t end = src.find("\n}", start);
+	if (end == std::string::npos)
+		return {};
+	return src.substr(start, end - start);
+}
+
+/** 子串出现次数（契约"只出现一次"类断言用）。 */
+size_t countIn(const std::string& text, std::string_view needle) {
+	size_t n = 0;
+	for (size_t i = 0; (i = text.find(needle, i)) != std::string::npos; i += needle.size())
+		++n;
+	return n;
+}
 
 }  // namespace
 
@@ -370,4 +413,127 @@ TEST_CASE("maskAlphaSelfCheck：被接受的表面必须不透明（透明 texel
 	std::fill(allOpaque.alpha.begin(), allOpaque.alpha.end(),
 		static_cast<uint8_t>(255));
 	CHECK(maskAlphaSelfCheck(uv, masks, {allOpaque}).violations == 0);
+}
+
+// ── W-C2b：多弹射 Neumann 修正轮（纯函数 + 源树契约）────────────────────────────────
+//
+// 🔴 变异红线声明（哪条用例会红）：
+//  · 上界被改（kMaxGridFieldIterations 3→4）或校验写成 `<` 而不是 `<=` → 「合法域」红；
+//  · 配置解析漏读 iterations / 键名打错 → 「解析」的显式命中红（探针值 ≠ 默认）；
+//  · 配置层擅自 clamp 4→3 → 「>3 原样保留」红（静默截断 = 配置从未生效）；
+//  · `accumulateFieldRound` 写成覆盖（field = correction）→ 「级数和」红；
+//  · shader 的修正段改回加未遮挡天空 / 直接光 / ambient，或去掉第 1 轮的减法 →
+//    「修正段源树契约」红；
+//  · 每轮少掉 cells → fieldPrev 的拷贝 → 「ping-pong 源树契约」红（shader 会读未初始化 buffer，
+//    运行期不报错，只有这条静态契约拦得住）。
+
+TEST_CASE("rtgi bake：修正轮数的合法域（0..kMaxGridFieldIterations，超界拒）") {
+	CHECK(kMaxGridFieldIterations == 3u);
+	for (uint32_t n = 0; n <= kMaxGridFieldIterations; ++n)
+		CHECK(gridFieldIterationsValid(n));
+	CHECK_FALSE(gridFieldIterationsValid(kMaxGridFieldIterations + 1u));
+	CHECK_FALSE(gridFieldIterationsValid(0xFFFFFFFFu));
+}
+
+TEST_CASE("rtgi bake：修正轮累加 = Neumann 级数和（覆盖写会红）+ maxAbs 收敛读数") {
+	std::vector<float> field{1.0f, -2.0f, 0.5f};
+	// maxAbs = max |C|（1.5 来自 −1.5，不是 field 的最大值 2.0 —— 读数口径是修正量本身）。
+	const float m = accumulateFieldRound(field, {0.25f, 0.5f, -1.5f});
+	REQUIRE(field.size() == 3u);
+	CHECK(field[0] == 1.25f);
+	CHECK(field[1] == -1.5f);
+	CHECK(field[2] == -1.0f);
+	CHECK(m == 1.5f);
+	// 空修正 = 恒等 + 0 读数（不许把 field 清零）
+	CHECK(accumulateFieldRound(field, {}) == 0.0f);
+	CHECK(field[0] == 1.25f);
+	CHECK(field[1] == -1.5f);
+	CHECK(field[2] == -1.0f);
+}
+
+TEST_CASE("runtime_config：rtgi.grid.iterations 解析（缺键/负值保持 0，显式值原样，>3 交给烘焙拒）") {
+	{  // 缺块 = 成员默认 0（唯一真相源 = RuntimeConfig 成员初始化）
+		TempRtgiLua f("missing", "return {}\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiGridFieldIterations == 0u);
+	}
+	{  // 显式命中（探针值 ≠ 默认）
+		TempRtgiLua f("set", "return { rtgi = { grid = { iterations = 2 } } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiGridFieldIterations == 2u);
+	}
+	{  // 负值 = `asUint32` 拒（不是静默变成巨大 uint）⟹ 保持默认 0
+		TempRtgiLua f("negative", "return { rtgi = { grid = { iterations = -1 } } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiGridFieldIterations == 0u);
+	}
+	{  // > 上界**原样保留**：配置层不 clamp，由 RtgiBake::run 的输入校验硬失败并点名
+		TempRtgiLua f("over", "return { rtgi = { grid = { iterations = 4 } } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiGridFieldIterations == 4u);
+		CHECK_FALSE(gridFieldIterationsValid(r->rtgiGridFieldIterations));
+	}
+	{  // 键轨迹无条件记录 + 键表声明（覆盖率护栏的输入，漏一条 = 未知键 lint 反向误报）
+		TempRtgiLua f("trace", "return {}\n");
+		RuntimeKeyTrace trace;
+		auto r = loadRuntimeConfig(f.pathStr(), &trace);
+		REQUIRE(r.has_value());
+		const auto known = runtimeConfigKnownKeys();
+		CHECK(std::ranges::find(trace.read, std::string_view{"rtgi.grid.iterations"})
+			!= trace.read.end());
+		CHECK(std::ranges::find(known, std::string_view{"rtgi.grid.iterations"})
+			!= known.end());
+	}
+}
+
+TEST_CASE("rtgi bake：修正段源树契约（吃场查表，不重加天空/直接光/ambient）") {
+	const std::string src = readStripped(fs::path(kShadersDir) / "rtgi_probe_grid.comp.slang");
+	REQUIRE_FALSE(src.empty());
+	// ① 场查表只走 C1 契约的三个纯函数（坐标/抽头/下标），数据源 = 上一轮场。
+	const std::string fieldBody = functionBody(src, "float3 fieldIrradianceAt(");
+	REQUIRE_FALSE(fieldBody.empty());
+	CHECK(fieldBody.find("sceneRadianceFieldUvw(") != std::string::npos);
+	CHECK(fieldBody.find("sceneRadianceFieldTap(") != std::string::npos);
+	CHECK(fieldBody.find("sceneRadianceFieldProbeIndex(") != std::string::npos);
+	CHECK(fieldBody.find("g_fieldPrev") != std::string::npos);
+	CHECK(fieldBody.find("sh9Irradiance(") != std::string::npos);
+	// ② 修正段的命中着色不含基准段的能量来源（否则就是双计）。
+	const std::string corrBody = functionBody(src, "float3 fieldCorrectionHitRadiance(");
+	REQUIRE_FALSE(corrBody.empty());
+	CHECK(corrBody.find("fieldIrradianceAt(") != std::string::npos);
+	CHECK(corrBody.find("rtgiHitRadiance") == std::string::npos);
+	CHECK(corrBody.find("push.sunColor") == std::string::npos);
+	CHECK(corrBody.find("push.ambient") == std::string::npos);
+	CHECK(corrBody.find("skyCellOf") == std::string::npos);
+	// ③ 第 1 轮必须**减**掉基准命中面用过的未遮挡天空（不减 = 天空被再弹一次，
+	//    封闭室内收敛到非零漏光；加号是等差一个符号的变异）。
+	CHECK(corrBody.find("E -= skyE * push.envIntensity;") != std::string::npos);
+	// ④ 基准段仍是唯一调用 rtgiHitRadiance 的地方。
+	CHECK(countIn(src, "rtgiHitRadiance") == 1u);
+	// ⑤ 场读源是 binding 16 的只读 StructuredBuffer。
+	CHECK(src.find("[[vk::binding(16)]] StructuredBuffer<RtgiProbeGridCell> g_fieldPrev")
+		!= std::string::npos);
+}
+
+TEST_CASE("rtgi bake：修正轮的 ping-pong 源树契约（每轮先拷上一轮产物进场读源）") {
+	// 这条钉的是运行期不可见的错：shader 读 g_fieldPrev，若宿主忘了每轮从 cells 拷入，
+	// 读到的就是未初始化/上一场景的字节——不报错、不越界，只有数值错。静态契约是唯一
+	// 零设备判据（真机端到端 = 文档记录的多轮 smoke 读数）。
+	const std::string impl = readStripped(
+		fs::path(kShadersDir).parent_path() / "gfx/rtgi_bake_field.cppm");
+	REQUIRE_FALSE(impl.empty());
+	const std::string roundBody = functionBody(impl, "traceFieldRound(");
+	REQUIRE_FALSE(roundBody.empty());
+	CHECK(roundBody.find("vkCmdCopyBuffer(*cmd, **targets.cells, **targets.fieldPrev")
+		!= std::string::npos);
+	// 拷贝在 dispatch 之前（先 ping-pong 再读）。
+	const size_t copyAt = roundBody.find("vkCmdCopyBuffer(*cmd, **targets.cells");
+	const size_t dispatchAt = roundBody.find("cmd.dispatch(");
+	REQUIRE(copyAt != std::string::npos);
+	REQUIRE(dispatchAt != std::string::npos);
+	CHECK(copyAt < dispatchAt);
 }

@@ -68,7 +68,7 @@ export import rtgi_probe_types_generated;
  *
  * ## 生命周期红线（AGENTS §生命周期红线）
  *
- * 本类持有 15 块 VmaBuffer + 15 枚描述符堆槽 + 1 枚 shader object（raii）。装配层必须把它声明在
+ * 本类持有 16 块 VmaBuffer + 16 枚描述符堆槽 + 1 枚 shader object（raii）。装配层必须把它声明在
  * `DeviceContext` / `Resources` **之后**、与 `rtAssembly` 同作用域（描述符引用 TLAS 设备地址 ⟹ 逆序
  * 析构才是"先毁本类、再毁它追的那枚 TLAS"）。析构次序由实现分区 `Impl` 成员声明顺序承载（shader
  * 最前 = 最后毁，先例 rtgi_surface_probe::Impl）。

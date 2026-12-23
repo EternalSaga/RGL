@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1 已完成（SceneRadianceField 纯契约/反射布局/GPU 探针）；下一步 W-C2（多弹射烘焙升级）；材质轨道余项 A3c（ReSTIR/命中面数据缺口 + V10–V14 判据）待补。
+> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射 Neumann 修正烘焙）；下一步 W-C4（持久缓存）与 W-C3（统一消费者接线），C2c 镜面 probes 另行拆分；材质余项 A3c 待补。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -249,7 +249,7 @@ V22 冷/热载入与换场景缓存命中、键变化/损坏可观测；V9 天�
 1. **W-B1**：`TemporalReprojection` 纯数学 helper + 四消费者迁移（阶段 A 零漂移）；共享测试向量 + 现有锚零漂移证据。**已完成（2026-12-23）**：`temporal_reprojection.slang` + TAA/ReSTIR GI/DI temporal & final/降噪尾/velocity 迁移；CPU 源树契约 + GPU 探针 870/870；基线/截图 sha256 逐位不变；16 条已知红不扩。
 2. **W-A1/A2**：`MaterialLobes` 契约/派生/资产显式声明；纯函数与资产解析单测；不接线或先只接一个消费者保锚。**W-A1 已完成（2026-12-24）**：`material_lobes.slang` 五模型 + `CanonicalMaterial`/`WetFilmParams`/`MaterialLobes` + 单点派生 + IOR→F0 单源；`rgl/base/material_lobes.cppm` 纯镜像；CPU 11 例 + GPU 逐位探针 1046/1046，变异 3 条红；基线截图 sha256 不变；16 条已知红不扩。**W-A2 已完成（2026-12-24）**：sidecar `materials[].surface_model`（五 canonical 名精确串）与 `wet_film`（五字段全必填嵌套表）严格解析 + 值轨迹；`AssetProfile::Material`/`GltfPrimitive`/`MaterialAsset` 尾追加字段并投影/去重/金丝雀；CPU +8 例、2 条变异红；无 GPU 布局/消费变化，16 条已知红不扩。
 3. **W-A3**：消费者接线（light/transparent/pbr/rtgi_units/SSR/rtgi_hit_lighting 等）+ GPU 数据面 + V10–V14 分区判据。**材质正确性优先（用户 2026-12-24 覆盖原阶段 A 零漂移口径）**：允许并预期画面漂移，按消费者/数据面分刀 A/B 记录旧/新锚与归因并重锚；不为了让旧画面不动而保留 `lerp`/旧结合序/特例。拆分建议 → §9.2。**W-A3a 已完成（2026-12-24）**：`ObjectMaterialExt` 尾追加 32B（64→96B：`surfaceModel` tag + wet 五参数），`fillObjectMaterialExt` 跑 `resolveSurfaceModel` 并直传 wet（缺省全零 = `amount=0` no-op）；schema/反射生成/场景数据区偏移与哨兵测试同步（`kSceneDataBytes` 1270528→1401600）；GPU 消费者尚未接线，两张基线截图仍逐位不变，16 条已知红不扩。**W-A3b 已完成（2026-12-24）**：`pbr.slang` 着色核全改吃 `MaterialLobes`（canonicalFromExt/deriveObjectLobes 单入口；删 f0Override/inline F0/旧 diffuse；植被环境镜面按显式模型归零），`light/transparent/ssr/rtgi_units/rtgi/deferred_geometry/water` 接线，水膜唯一施加点在 G-buffer（`wetAmount>0`，有限性守卫），透明/水面不吃水膜，`point_shadow` 不动；GPU 探针 16 cases/1350 assertions、`smoke --sync` hazard 0、基线 sha256 当前仍逐位不变（bistro 无显式模型/湿膜，差异被 8-bit 输出吸收）；16 条已知红不扩。余项 A3c：ReSTIR/DI/`rtgi_hit_lighting` 数据缺口 + V10–V14 专项判据。
-4. **W-C1/C2**：`SceneRadianceField` 契约 + 探针烘焙升级（去未遮挡天空）+ 镜面 probes；室内外机位与预算读数。**W-C1 已完成（2026-12-24）**：`scene_radiance_field.slang`（零 binding/零 import）定义 64B Header（magic/version/flags/bounces/维度/skyFallback/units/envIntensity/reserved）、32B `SceneSpecularProbe`、`kSceneRadianceFieldFlag*`（Diffuse/Specular/SkyFallback/IncludesDirect/SunInSkySH/EnvIntensityAtBake）与 uvw/三线性 tap/探针下标纯函数；schema + `rgl_reflect_slang` 生成 `scene_radiance_field_types_generated`（静态断言逐字段）；CPU 源树/布局/常量 + GPU 逐位探针 1302/1302，4 条变异红；无运行期行为变化，16 条已知红不扩。下一步 W-C2。
+4. **W-C1/C2**：`SceneRadianceField` 契约 + 探针烘焙升级（去未遮挡天空）+ 镜面 probes；室内外机位与预算读数。**W-C1 已完成（2026-12-24）**：`scene_radiance_field.slang`（零 binding/零 import）定义 64B Header、32B `SceneSpecularProbe`、flags/units/fallback 与 uvw/三线性 tap/探针下标纯函数；schema + 反射生成物 + CPU 源树/布局测试 + GPU 探针 1302/1302，4 条变异红。**W-C2a/C2b 已完成（2026-12-24）**：`rtgi.grid.iterations`（默认 0，上界 3）→ `RtgiProbeGridPush` 124B + binding16 `g_fieldPrev` + `rtgi_bake:field` ping-pong Neumann 修正（`C1=T·(F0−E_sky·I)`、`Ck=T·C(k−1)`、`F_k=F0+ΣCk`，修正轮不重加天空/直接光/ambient）；新槽 20 / 占位表面烘焙槽 17；默认 0 基线两张截图 sha256 不变、F0 dump 未重写；iterations=1/3 smoke（C1=7.2446/C2=5.72948/C3=5.47425，DC 均值 3.634→3.872→4.109→4.274，确定性）通过；脚本测试 16 红不扩。**未做**：C2c 镜面 radiance probes 单独立项/后续；C3 消费者仍读基准场（9 枚纹理仍是 F0，修正场仅落盘）。
 5. **W-C4/C3**：持久缓存（键/原子写/命中/失效/计数）+ 统一消费者接线（IBL/SSR/水面/次级命中/未来 SSGI fallback）。
 6. **W-B2**：reset/generation 单源 + `deriveVelocityField` 多消费者（单独重锚；可放 C 之后或与 D 并行）。
 7. **W-D**：EVSSM/hybrid 图内化（图属多 mip RT + point face 图属 depth）+ 删除 `externalImage` 与全部特判；
@@ -314,6 +314,22 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   `rgl_reflect_slang` 生成 `scene_radiance_field_types_generated`；CPU 5 例/152 断言 + GPU 探针 1302/1302；4 条变异红
   （uvw res−1、tap 权重对调、flag 值、schema offset）；无运行期变化，16 条已知红不扩。C2 交接：烘焙必须置 units=0，
   正确填 bounceCount 与 SunInSkySH/IncludesDirect/EnvIntensityAtBake；缓存键需含 magic/version/flags/envIntensity/spec 维度。
+- **W-C2a/C2b 多弹射修正落地（2026-12-24）**：配置 `rtgi.grid.iterations`（RuntimeConfig::rtgiGridFieldIterations，默认 0，上界
+  `kMaxGridFieldIterations=3`，越界由 `bakeInputIssue` 硬拒；配置层不静默 clamp）→ `RtgiBakeInput::fieldIterations`。push
+  `RtgiProbeGridPush` 124B（fieldIteration @84 / fieldOrigin @88 / fieldExtent @100 / fieldRes @112；≤128 硬界）+
+  `[[vk::binding(16)]] g_fieldPrev`；`rtgi_bake:field` 新分区做逐轮 ping-pong（cells→fieldPrev→dispatch→staging 读回）和
+  `F_k=F(k−1)+C_k` 累加；落盘 `rtgi_grid_field_iter{k}.bin`（每轮累加场，布局同 cells）+ `logFieldRounds` 逐轮 maxAbs。
+  修正公式：`F0` 为现行基准（含命中面未遮挡天空×envIntensity、直接光/ambient）；第 1 轮 `C1=T·(F0−E_sky·I)`、第 k≥2 轮
+  `Ck=T·C(k−1)`，修正命中着色只取上一轮场的三线性辐照度（经 C1 uvw/tap/probeIndex + `sh9Irradiance`），不再加天空/direct/
+  ambient；不写面/平面/命中表；`units=0` L 投影。新增槽 `rtgi.bake.fieldprev`（共 20 槽）；`rtgi_surface_bake` 复用同 SPV
+  补了占位 `g_fieldPrev`（17 槽）但该路径在 HEAD 本就因缺 `lightArray`/`sceneHeader` 映射而 VUID-11292（未越权修，记债）。
+  验证：`just build` / `just reflect` / `just checks --strict` / `just tools-check` 绿；`just test` 2297 例 16 已知红无新增；默认 iterations=0
+  `baseline-ext/int` sha256 仍逐位不变，F0 dump 未重写；smoke `iterations=1` PASS C1=7.2446、`iterations=3` PASS
+  C1=7.2446/C2=5.72948/C3=5.47425（DC 均值 3.634→3.872→4.109→4.274，逐轮递减，两次启动 1 轮文件 sha 相同）；
+  变异①第 1 轮天空减法改加、②删 ping-pong 拷贝，均在 `test_rtgi_bake` 红并 `cp` 还原。风险/交接：修正轮用场原生单位（不乘
+  envIntensity），第 1 轮精确抵消基准命中面天空项；`sh9Irradiance` 的 max(·,0) 对负残差非线性会偏亮（C3 A/B 量）；
+  命中面仍只有 baseColor（无 MaterialLobes，A3c 缺口）；9 枚 3D 纹理仍装 F0，修正场只落盘（C3 才消费）；C2c 镜面 probes 未做；
+  性能未单独计时（bistro smoke 墙钟 4.3–4.4s 主导为启动其它开销，不作 V20 预算读数）。
 - **W-A2 sidecar 策略与影响面**：`surface_model` 五名精确串（大小写敏感、不按名猜）；`wet_film` 在场即五字段全必填
   （`amount`/`thickness`/`absorption`/`ior`/`roughness`，`amount=0` 是显式关闭；无隐式默认避免 silent no-op），
   嵌套子键不在 `present` 采集面、靠严格子解析白名单兜底（已知盲区，已在测试钉住）。只落 sidecar（不做 glTF extras 解析——

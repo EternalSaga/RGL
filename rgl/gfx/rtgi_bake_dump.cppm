@@ -120,6 +120,43 @@ GridDumpResult dumpGridOutputs(const RtgiGridParams& p, const glm::dvec3& rtOrig
 }
 
 /**
+ * W-C2b：多弹射修正轮的落盘（`rtgi_grid_field_iter{k}.bin`，k = 1..轮数）。
+ *
+ * 每件 = **累加场** F_k = F0 + C1 + … + Ck，布局与 `rtgi_grid_cells_r*.bin` 逐字相同
+ * （探针主序 × 27 float32，即 `RtgiProbeGridCell` 的落盘契约）⟹ 既有读者（imgqa）按同一条
+ * 记录尺寸能直接读。第 k 轮的原始修正量 C_k 可由 F_k − F(k−1) 复原，不另存一份。
+ * 全走 `writeIfChanged`（内容没变不重写；确定性 = 同一输入两次启动逐位同）。
+ * @param rounds 每轮累加后的场（rounds.size() = 实际跑过的轮数；空 = 一次 IO 都不发）
+ * @return true = 全部成功（含"内容相同未换"）；false = 首件 IO 失败（调用方出声）
+ */
+bool dumpFieldRounds(const std::vector<std::vector<float>>& rounds) {
+	bool changed = false;
+	for (size_t k = 0; k < rounds.size(); ++k) {
+		const std::string name = fmt::format("rtgi_grid_field_iter{}.bin", k + 1u);
+		if (!writeIfChanged(name.c_str(), asBytes(rounds[k]), changed))
+			return false;
+	}
+	return true;
+}
+
+/**
+ * W-C2b 的事实行（INFO；只在轮数 > 0 时打 ⟹ 默认路径的启动日志逐字不变）：
+ * 每轮修正量的最大绝对值。它按轮单调下降 = Neumann 级数在收敛（|T| < 1 的经验读数）；
+ * 不降 = 场/传输算子接错（如忘了减基准天空项，修正会围绕非零漏光收敛）。
+ */
+void logFieldRounds(uint32_t iterations, const std::vector<float>& roundMaxAbs, bool dumped) {
+	auto* logger = RLLogger::getInstance();
+	if (!logger)
+		return;
+	std::string tail;
+	for (size_t k = 0; k < roundMaxAbs.size(); ++k)
+		tail += fmt::format(" C{}={:.6g}", k + 1u, roundMaxAbs[k]);
+	logger->info("rtgi: grid 多弹射修正 {} 轮（命中面吃上一轮场辐照度；F = F0 + ΣCk）:{} / 落盘 {}",
+		iterations, tail,
+		dumped ? "rtgi_grid_field_iter{k}.bin（每轮累加场，布局同 cells）" : "🔴 失败");
+}
+
+/**
  * MASK alpha 自检的**失败文案**（空串 = 通过）。判据只有一条：违例数必须为 0——
  * "接受的表面必须是不透明的"没有任何容差可给（容差在这里等于承认"偶尔接受透明面"）。
  * `skipped > 0` 同样拒：那意味着自检对一部分射线**根本没数据**，绿色是空的。

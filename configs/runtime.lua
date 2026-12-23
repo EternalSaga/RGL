@@ -753,7 +753,12 @@ return {
         -- 现值 = 实测场景包围盒 ×100（与旧世界**同一物理盒子**，y 下界留 10 m 余量防切地面），
         --   res 保持 16×8×16 ⟹ 格子 = 14.5 m（旧 0.155 单位 ×100 = 同一物理间距）。
         grid = { aabb_min = { -116.26, -10.0, -116.26 }, aabb_max = { 116.26, 116.26, 116.26 },
-                 res = { 16, 8, 16 }, rays_per_probe = 256 },
+                 res = { 16, 8, 16 }, rays_per_probe = 256,
+                 -- 多弹射 Neumann 修正轮数（0 = 现行单弹射烘焙逐位不变，默认）。
+                 -- 上界 3（rtgi_bake.cppm::kMaxGridFieldIterations，越界 = 启动期硬失败）。
+                 -- 语义 → runtime_config.cppm `rtgiGridFieldIterations` 声明处；
+                 -- 算法 → rtgi_probe_grid.comp.slang 的修正段注释。
+                 iterations = 0 },
     },
 
     -- AO 恒为 RTAO（2026-11-06 转正）：pass state "rtao" / 条目 rtao / shaders/rtao.frag（从 G-buffer

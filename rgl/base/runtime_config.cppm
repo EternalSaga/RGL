@@ -1181,6 +1181,19 @@ export struct RuntimeConfig {
 	uint32_t rtgiGridRaysPerProbe = 256;                       ///< 低档射线数 R（高档恒 = 4R，误差单调性判据）
 
 	/**
+	 * 多弹射 Neumann 修正轮数（configs/runtime.lua `rtgi.grid.iterations`，默认 **0** = 现行单弹射
+	 * 烘焙逐位不变）。开 = 在基准烘焙 `F0` 之后，每轮按场查表做一次 `C_k = T·C_{k−1}` 的间接光修正
+	 * （`F = F0 + C1 + C2 + …`），命中面不再加未遮挡天空/直接光/ambient，只加场景场辐照度。
+	 *
+	 * 上界 = `rtgi_bake.cppm::kMaxGridFieldIterations`（3，由烘焙输入校验硬失败，不在配置层静默截断
+	 * ——写了 4 却按 3 跑，读数会"看起来收敛"而配置从未生效）。负值/小数由 `LuaValue::asUint32`
+	 * 拒绝 ⟹ 本键保持默认 0（与其余数值键同一口径，不另造错误路径）。
+	 * 语义与算法 → `rtgi_probe_grid.comp.slang` 的修正段注释；轮数是缓存键的一员
+	 * （docs/ssgi_gtao_plan.md §2.3.4）。
+	 */
+	uint32_t rtgiGridFieldIterations = 0;
+
+	/**
 	 * 自发光发射面**烘焙进独立 SH9 探针场**（configs/runtime.lua `rtgi.emissive_bake`，
 	 * 默认 false = 门关）。开 = 启动期从 `UploadedAssets`/registry 收集材质 `emissive`
 	 * 非零的图元，按面积采样成 `RtgiEmissiveSample` 表跑 `rtgi_emissive_probe.comp.slang`，

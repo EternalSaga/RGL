@@ -188,6 +188,21 @@ TEST_CASE("compute push struct 名单：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtgiSurfaceProbePush, tMax) == 8);
 	CHECK(offsetof(RtgiSurfaceProbePush, rayFlags) == 12);
 
+	// ── rtgi_probe_grid.comp.slang `struct RtgiProbeGridPush`（W-C2b 加多弹射修正段：
+	//      fieldIteration + 网格几何 origin/extent/res）──
+	// 期望值 = 声明序 + scalar layout（逐字段紧排、对齐 4、零 padding）手算，不抄生成物：
+	// 前 15 个字段止于 envIntensity @80，其后 fieldIteration @84、fieldOrigin @88、
+	// fieldExtent @100、fieldRes @112（uint3 = 3×4B）。
+	// 🔴 上界判据是**设备契约**：Vulkan 只保证 maxPushConstantsSize ≥ 128，本 struct 必须
+	// 不超过它（再加字段先想清楚还有没有地方放，不许假设本机能跑就到处能跑）。
+	CHECK(sizeof(RtgiProbeGridPush) == 124);
+	CHECK(offsetof(RtgiProbeGridPush, envIntensity) == 80);  // 基准段最后一个字段（不变）
+	CHECK(offsetof(RtgiProbeGridPush, fieldIteration) == 84);
+	CHECK(offsetof(RtgiProbeGridPush, fieldOrigin) == 88);
+	CHECK(offsetof(RtgiProbeGridPush, fieldExtent) == 100);
+	CHECK(offsetof(RtgiProbeGridPush, fieldRes) == 112);
+	CHECK(sizeof(RtgiProbeGridPush) <= 128u);  // Vulkan 保证的最小 push 上限
+
 	// ── rt_gt.trace.slang `struct RtGtTracePush { uint rayCount; float tMax; uint rayFlags; }`
 	//      （RTGI GT 刀 6-A，**名单里唯一非 compute 的一枚**：RT pipeline 的 raygen 入口）──
 	// 期望值同样 = 声明序 + scalar layout 手算（三字段紧排 0/4/8，总 12），不抄生成物。

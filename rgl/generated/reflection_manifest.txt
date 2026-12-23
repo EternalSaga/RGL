@@ -48,7 +48,7 @@ effbf005ee0fddf5ea1f3ef0be3e952ed6fc4413  rgl/shaders/izb_prime.comp.slang
 6f7103e042a02ae5f043b2ee36ce3af2df96b530  rgl/shaders/mip_gen.comp.slang
 e6c7f5b28986d3d4a6fa1b6829a4caab86eca4e4  rgl/shaders/point_evssm_moments.comp.slang
 fcfe0c614eb54e20b6c99c98367893b346a9e27a  rgl/shaders/rtgi_probe.comp.slang
-3e1191bff233272d62070e947f9d44e152528bb6  rgl/shaders/rtgi_probe_grid.comp.slang
+c9ce84074bfa1e4c87caa394c372d224d0421b3d  rgl/shaders/rtgi_probe_grid.comp.slang
 735160b75ad085d0f5adcfcd7679ef9d6e34125e  rgl/shaders/rtgi_emissive_probe.comp.slang
 c370d29b6c451ef3f2cfac8359a05263359a7ea1  rgl/shaders/rtgi_surface_probe.comp.slang
 a2972eb47bc831c3b268bcb76f302fa93091e66e  rgl/shaders/rtgi_atrous.comp.slang
@@ -161,7 +161,7 @@ effbf005ee0fddf5ea1f3ef0be3e952ed6fc4413  rgl/shaders/izb_prime.comp.slang
 6f7103e042a02ae5f043b2ee36ce3af2df96b530  rgl/shaders/mip_gen.comp.slang
 e6c7f5b28986d3d4a6fa1b6829a4caab86eca4e4  rgl/shaders/point_evssm_moments.comp.slang
 fcfe0c614eb54e20b6c99c98367893b346a9e27a  rgl/shaders/rtgi_probe.comp.slang
-3e1191bff233272d62070e947f9d44e152528bb6  rgl/shaders/rtgi_probe_grid.comp.slang
+c9ce84074bfa1e4c87caa394c372d224d0421b3d  rgl/shaders/rtgi_probe_grid.comp.slang
 735160b75ad085d0f5adcfcd7679ef9d6e34125e  rgl/shaders/rtgi_emissive_probe.comp.slang
 c370d29b6c451ef3f2cfac8359a05263359a7ea1  rgl/shaders/rtgi_surface_probe.comp.slang
 a2972eb47bc831c3b268bcb76f302fa93091e66e  rgl/shaders/rtgi_atrous.comp.slang
@@ -337,7 +337,7 @@ c13b8459e0a04bcf4a39437d0047ed4d795d2d09  rgl/shaders/rtgi_hit.slang
 53190600223e1f6e837f369f069e3c8e3ee11dad  rgl/shaders/rtgi_hit_lighting.slang
 fcfe0c614eb54e20b6c99c98367893b346a9e27a  rgl/shaders/rtgi_probe.comp.slang
 1e5d6c704fa98ee6d7480489c099429cd3c5dbce  rgl/shaders/rtgi_probe.slang
-3e1191bff233272d62070e947f9d44e152528bb6  rgl/shaders/rtgi_probe_grid.comp.slang
+c9ce84074bfa1e4c87caa394c372d224d0421b3d  rgl/shaders/rtgi_probe_grid.comp.slang
 908b0078235ab7f4d15f7c4ec196271b4f3fe35a  rgl/shaders/rtgi_probe_grid.slang
 83f2919efe09c50cd0c333c851e66e2e5ef7781f  rgl/shaders/rtgi_signal_grid.slang
 c370d29b6c451ef3f2cfac8359a05263359a7ea1  rgl/shaders/rtgi_surface_probe.comp.slang
@@ -450,7 +450,7 @@ c13b8459e0a04bcf4a39437d0047ed4d795d2d09  rgl/shaders/rtgi_hit.slang
 53190600223e1f6e837f369f069e3c8e3ee11dad  rgl/shaders/rtgi_hit_lighting.slang
 fcfe0c614eb54e20b6c99c98367893b346a9e27a  rgl/shaders/rtgi_probe.comp.slang
 1e5d6c704fa98ee6d7480489c099429cd3c5dbce  rgl/shaders/rtgi_probe.slang
-3e1191bff233272d62070e947f9d44e152528bb6  rgl/shaders/rtgi_probe_grid.comp.slang
+c9ce84074bfa1e4c87caa394c372d224d0421b3d  rgl/shaders/rtgi_probe_grid.comp.slang
 908b0078235ab7f4d15f7c4ec196271b4f3fe35a  rgl/shaders/rtgi_probe_grid.slang
 83f2919efe09c50cd0c333c851e66e2e5ef7781f  rgl/shaders/rtgi_signal_grid.slang
 c370d29b6c451ef3f2cfac8359a05263359a7ea1  rgl/shaders/rtgi_surface_probe.comp.slang
@@ -563,7 +563,7 @@ c13b8459e0a04bcf4a39437d0047ed4d795d2d09  rgl/shaders/rtgi_hit.slang
 53190600223e1f6e837f369f069e3c8e3ee11dad  rgl/shaders/rtgi_hit_lighting.slang
 fcfe0c614eb54e20b6c99c98367893b346a9e27a  rgl/shaders/rtgi_probe.comp.slang
 1e5d6c704fa98ee6d7480489c099429cd3c5dbce  rgl/shaders/rtgi_probe.slang
-3e1191bff233272d62070e947f9d44e152528bb6  rgl/shaders/rtgi_probe_grid.comp.slang
+c9ce84074bfa1e4c87caa394c372d224d0421b3d  rgl/shaders/rtgi_probe_grid.comp.slang
 908b0078235ab7f4d15f7c4ec196271b4f3fe35a  rgl/shaders/rtgi_probe_grid.slang
 83f2919efe09c50cd0c333c851e66e2e5ef7781f  rgl/shaders/rtgi_signal_grid.slang
 c370d29b6c451ef3f2cfac8359a05263359a7ea1  rgl/shaders/rtgi_surface_probe.comp.slang
@@ -676,7 +676,7 @@ c13b8459e0a04bcf4a39437d0047ed4d795d2d09  rgl/shaders/rtgi_hit.slang
 53190600223e1f6e837f369f069e3c8e3ee11dad  rgl/shaders/rtgi_hit_lighting.slang
 fcfe0c614eb54e20b6c99c98367893b346a9e27a  rgl/shaders/rtgi_probe.comp.slang
 1e5d6c704fa98ee6d7480489c099429cd3c5dbce  rgl/shaders/rtgi_probe.slang
-3e1191bff233272d62070e947f9d44e152528bb6  rgl/shaders/rtgi_probe_grid.comp.slang
+c9ce84074bfa1e4c87caa394c372d224d0421b3d  rgl/shaders/rtgi_probe_grid.comp.slang
 908b0078235ab7f4d15f7c4ec196271b4f3fe35a  rgl/shaders/rtgi_probe_grid.slang
 83f2919efe09c50cd0c333c851e66e2e5ef7781f  rgl/shaders/rtgi_signal_grid.slang
 c370d29b6c451ef3f2cfac8359a05263359a7ea1  rgl/shaders/rtgi_surface_probe.comp.slang
@@ -730,7 +730,7 @@ e6c7f5b28986d3d4a6fa1b6829a4caab86eca4e4  rgl/shaders/point_evssm_moments.comp.s
 187c742efe2fc483f787fa8a0f9d1de8f56e4419  rgl/shaders/rt_gt_pixel.trace.slang
 1506cb80b535bd75f81edadcc5c00a9be1ff300d  rgl/shaders/rt_gt_probe_direct.trace.slang
 fcfe0c614eb54e20b6c99c98367893b346a9e27a  rgl/shaders/rtgi_probe.comp.slang
-3e1191bff233272d62070e947f9d44e152528bb6  rgl/shaders/rtgi_probe_grid.comp.slang
+c9ce84074bfa1e4c87caa394c372d224d0421b3d  rgl/shaders/rtgi_probe_grid.comp.slang
 735160b75ad085d0f5adcfcd7679ef9d6e34125e  rgl/shaders/rtgi_emissive_probe.comp.slang
 c370d29b6c451ef3f2cfac8359a05263359a7ea1  rgl/shaders/rtgi_surface_probe.comp.slang
 a2972eb47bc831c3b268bcb76f302fa93091e66e  rgl/shaders/rtgi_atrous.comp.slang

@@ -43,6 +43,13 @@ export struct SurfaceBakeSizes {
 	vk::DeviceSize rayBytes = 0, cellBytes = 0, planeBytes = 0, hitBytes = 0, uvBytes = 0;
 	vk::DeviceSize colorBytes = 0, instanceBytes = 0, maskBytes = 0, maskStatBytes = 0;
 	vk::DeviceSize skyBaseBytes = 0, skyCellBytes = 0, skyUnoccBytes = 0;
+	/**
+	 * W-C2b：`g_fieldPrev` 的占位描述符字节数（一条 cell）。表面烘焙的 push 不带修正轮号
+	 * （恒 0）⟹ 这条 binding 永不被读，但它是 SPIR-V 静态使用的新 binding，描述符必须合法
+	 * （VUID 不认运行期分支）。只分配一条 cell 而不是与 cells 同长：多弹射是体烘焙的职责，
+	 * 表面探针烘焙复用同一枚 SPV 只为同一份命中着色。
+	 */
+	vk::DeviceSize fieldPrevBytes = 0;
 };
 
 /**
@@ -146,6 +153,7 @@ export inline SurfaceBakeSizes surfaceBakeSizes(const RtgiSurfaceBakeInput& inpu
 	s.skyBaseBytes = sizeof(RtgiSkyBaseFace) * sky.base.size();
 	s.skyCellBytes = sizeof(RtgiSkyCell) * sky.cells.size();
 	s.skyUnoccBytes = sizeof(RtgiProbeGridPlaneTexel) * sky.unocc.size();
+	s.fieldPrevBytes = sizeof(RtgiProbeGridCell);  // 占位一条（永不被读，见字段注释）
 	return s;
 }
 
