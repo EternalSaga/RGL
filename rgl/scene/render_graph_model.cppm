@@ -98,22 +98,6 @@ export enum class RgAttachmentKind : uint8_t {
 	//      并在首个 asRead 读者 pass 前发——锚点只有图知道）。build→copy / copy→compute
 	//      仍归模块：它们夹在 build / copy 命令之间，图插不进去。
 	accelerationStructure,
-	// **模块自有持久图像**（下一批渲染图收口第 1 刀；首个客户 = EVSSM 矩图 `evssm_moments`）。
-	// 与 buffer/AS 同族（plan-only），但它是 **image**，所以必须把「图对 image 的那套产物」
-	// 逐项关掉，而不是靠"它不是 image"：
-	//   ① **资源不由图申请也不由图解析句柄**：image/view/描述符/每 mip 子资源全归模块
-	//      （EVSSM = RenderTargetCache 托管 + `EvssmShadow` 的 shader object）。执行器不 ensure、
-	//      不绑、不转布局；`attachmentLayouts` 里它的槽永不变化。
-	//   ② **不进 image barrier 计划 / beginRendering 条目**：`graphPlansImageLayout` 对这一
-	//      档答 false ⟹ `planBarrier` / `planBeginRenderingEntry` 结构性早退（判据 =
-	//      tests/test_attachment_external_image.cppm）。模块自己的 barrier 经 `offgraph_sync`
-	//      的边名发（plan-only 红线，同 buffer 的 ③）。
-	//   ③ 引用档 = `sampleRead`（图内读者，如 light 采样矩图）/ `storageImageRead` /
-	//      `storageImageWrite`（compute 节点体写它，如矩链）；colorWrite/depthWrite/transfer*
-	//      与 storage(buffer)/AS 各档一律拒（`validateUsageKindMatch`）。
-	//   ④ `resident` 与 buffer/AS 同义（图外生产、图内只读 ⟹ 读前置豁免）；与它们一样
-	//      名字不是"跳过校验"的通行证：谁产谁消、读前置（非 resident 时）照常。
-	externalImage,
 };
 
 /**
@@ -143,7 +127,6 @@ export inline constexpr std::string_view kindName(RgAttachmentKind kind) {
 		case RgAttachmentKind::depthOffscreen: return "depthOffscreen";
 		case RgAttachmentKind::buffer: return "buffer";
 		case RgAttachmentKind::accelerationStructure: return "accelerationStructure";
-		case RgAttachmentKind::externalImage: return "externalImage";
 	}
 	return "?";  // 不可达（穷尽），消 -Wreturn-type
 }
@@ -164,8 +147,9 @@ export inline constexpr std::string_view kindName(RgAttachmentKind kind) {
  * "plan-only 的结构性护栏"，而不是一句注释。
  *
  * 🔴 **storageImage 两档与 storage 两档是相反的一条轴**（渲染图 compute pass 档第一刀）：它们
- * 作用在 **image** 附件上、**有**布局（`eGeneral`），是 compute 读写图属 RT 的唯一合法方式；
- * 且只准 `kind == compute` 的 pass 声明（`validatePassRef` 的第三条规则）。**不许拿它们替代
+ * 作用在 **image** 附件上、**有**布局（`eGeneral`），是 compute / graphics 节点体读写图属 RT 的
+ * 唯一合法方式；且只准 `kind == compute` 或 `kind == graphics` 的 pass 声明（`validatePassRef`
+ * 的第三条规则）。**不许拿它们替代
  * storage 两档**，也不许改造 storage 两档去支持 image——那会把上面那条"plan-only 做成类型"的
  * 结构性护栏拆掉（buffer 会重新出现在 image barrier 计划里）。
  */
@@ -177,12 +161,11 @@ export enum class RgUsage : uint8_t {
 	transferWrite, // blit/copy 目标写
 	storageRead,   // compute/graphics shader 读 storage buffer（**仅 buffer 档**，无布局）
 	storageWrite,  // compute/graphics shader 写 storage buffer（**仅 buffer 档**，无布局）
-	// 图像 storage 两档（compute pass 档第一刀）：**仅非 buffer 附件 + 仅 compute pass**，
-	// 布局 = eGeneral（storage 读写 image 的唯一合法布局），barrier 由图正常发（image 侧
-	// 图一直在发 barrier，plan-only 红线只管 buffer/图外侧 → docs/rtgi_plan.md §3.5）。
-	// ⚠ externalImage 档也用这两档，但它的布局归模块 ⟹ 图不产 barrier（见该 kind 的注释）。
-	storageImageRead,   // compute shader 读 storage image（eGeneral）
-	storageImageWrite,  // compute shader 写 storage image（eGeneral）
+	// 图像 storage 两档（compute pass 档第一刀）：**仅非 buffer 附件 + 仅 compute / graphics
+	// pass**，布局 = eGeneral（storage 读写 image 的唯一合法布局），barrier 由图正常发（image
+	// 侧图一直在发 barrier，plan-only 红线只管 buffer/图外侧 → docs/rtgi_plan.md §3.5）。
+	storageImageRead,   // compute/graphics 节点体读 storage image（eGeneral）
+	storageImageWrite,  // compute/graphics 节点体写 storage image（eGeneral）
 	// AS 两档（长程计划 §P3a1）：只作用在 `RgAttachmentKind::accelerationStructure` 上。
 	// 与 storage 两档同一条 plan-only 形态（layout = nullopt ⟹ 图不产 barrier、不进
 	// beginRendering），区别在**谁允许用**：
@@ -284,7 +267,7 @@ export struct RgAttachmentDescriptorDesc {
 /**
  * 附件声明（RgGraphDesc.attachments 元素）：name 全局唯一（编译产物中的 slot 下标）；
  * kind 决定资源来源；format 仅 offscreen/depthOffscreen 可取词表具名格式（各查各表），
- * 其余档（swapchain/depth/buffer/accelerationStructure/externalImage）必须 "inherit"（编译校验）。
+ * 其余档（swapchain/depth/buffer/accelerationStructure）必须 "inherit"（编译校验）。
  *
  * `mipLevels` / `usage` / `descriptors` 三格是**图属 RT 规格**（仅 offscreen/depthOffscreen
  * 合法）：默认值 = 既有行为逐位不变（单 mip、按 aspect 的 RT 缓存默认 usage、一个全 mip

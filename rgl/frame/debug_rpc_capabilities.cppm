@@ -93,9 +93,6 @@ export nlohmann::json rpcCapabilitiesJson(const DynamicRenderGraph& graph,
 			case RgAttachmentKind::buffer:
 			// AS 同 buffer：没有图像尺寸（句柄/地址在 RtAssembly，字节数不在这一段）。
 			case RgAttachmentKind::accelerationStructure:
-			// externalImage：尺寸/格式/mip 在模块的规格里，图没有任何可报的读数；
-			// **不调 rtBuilt**（它不是图属 RT，RT 缓存里那张图不归这段能力面）。
-			case RgAttachmentKind::externalImage:
 				entry["width"] = 0u;
 				entry["height"] = 0u;
 				break;

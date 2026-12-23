@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a 已完成（方向光 EVSSM + 点光 EVSSM/hybrid 图属 RT + 删模块自管布局/跨 pass 边，剩 9 条旧 externalImage 测试红）；下一步 W-D2b（整删 externalImage kind 并重写测试至 0 失败，SSGI 前必须完成）；C3/C4/C2c 与材质 A3c 余项按余力推进。
+> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a 已完成（方向光 EVSSM + 点光 EVSSM/hybrid 图属 RT + 删模块自管布局/跨 pass 边）；**2026-12-24 W-D2b 已完成（整删 `externalImage` kind/特判/Lua 词表与旧测试，`just test` 2315/2315 全绿 0 失败）**；下一步 C3a/C3b（修正场消费者接线）、C4 缓存、C2c 镜面探针与材质 A3c 余项按余力推进。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -10,7 +10,7 @@
 
 | 轨道 | 内容 | 对应 SSGI 前置 | 判据 |
 |---|---|---|---|
-| **已知红基线** | 16 条 `just test` 失败（externalImage 特判半删）**暂不修、不放行特例**；D2a 后余 9 条（全是旧 externalImage 家族）；除这 9 条外不得新增 | — | 失败集合 ⊆ 已知 9 条；D2b 完成后归零 |
+| **已知红基线** | 16 条 `just test` 失败（externalImage 特判半删）；D2a 后余 9 条，D2b 已全部归零（旧 `test_attachment_external_image.cppm` 删除、余下用例重写为图属 RT 正反契约） | — | **2026-12-24 已达成：`just test` 2315/2315 通过、0 失败** |
 | **A 材质分账** | `MaterialLobes` 单点派生：canonical 参数 + 显式 surface model + `wet_film` overlay → `diffuseBase/specBase/clearcoat/sheen/transmission/wetFilm` | §5 / 0 阶段 | V10–V14 |
 | **B 重投影收敛** | `TemporalReprojection` 共享纯数学 helper（阶段 A 零漂移）→ reset/generation 单源 + `deriveVelocityField` 多消费者（阶段 B）→ 阶段 C 逐项 A/B | §4.6 / 0.5 阶段 | V15/V16/V17/V23/V24 |
 | **C 场景辐亮度场 + 缓存** | 载入期 RT 烘统一场景辐亮度场（漫反射 SH9 + 镜面 radiance probes）+ 持久磁盘缓存；统一 IBL/SSR/水面/次级命中/未来 SSGI fallback | §2.3 / 1.5 阶段 | V19/V20/V22 |
@@ -265,7 +265,17 @@ V22 冷/热载入与换场景缓存命中、键变化/损坏可观测；V9 天�
    单整幅 dynamic rendering 实例 + 逐 tile 动态态；`kEvssmMipLevels` 归 `pass_vocabulary`；`just build`/`checks`/`tools-check` 绿，
    `just test` 2320 例 2311 过 9 红（全是旧 externalImage 家族，属已知 16 子集），默认/方向 EVSSM/点光 EVSSM/hybrid `--sync`
    smoke 全过（errors=0/hazard0），两张基线 sha256 仍 `6ff57d6e…`/`19ac7bb4…`，1 条变异（sampled 描述符布局）红并 `cp` 还原。
-   下一步 W-D2b（删 `externalImage` kind 与重写旧测试至 0 失败）。
+   下一步 W-D2b（删 `externalImage` kind 与重写旧测试至 0 失败）。**W-D2b 已完成（2026-12-24）**：`RgAttachmentKind::externalImage`
+   整档删除（枚举/kindName/usage 四谓词/`graphPlansImageLayout` 死辅助/`render_graph_external`/`slot_compat`/assembly ledger
+   `externalImageAttachments` 与 `externalImages=` 日志键/`lua_graph_plan_impl` 词表/`render_graph_config_impl` Lua 词表/
+   执行器 `vkrenderer_passrec`/`vkrenderer_offgraph`/`debug_rpc_capabilities`/`graphics_registry` 全部分支与注释）；恢复 graphics
+   pass `storageImage*` 合法档并把 `usageInfo(storageImageRead/Write).stage` 扩成 `AllGraphics|ComputeShader`（避免 graphics
+   消费者 barrier 漏阶段）；旧 `test_attachment_external_image.cppm` 删除，其余 8 个测试文件改写为图属 RT 正反契约
+   （resident 仅 buffer/AS、六档 kind 表、graphics storageImage 正向+barrier、AS/buffer slot 兼容追加）；`just build`/
+   `checks --strict`/`tools-check` 绿，`just reflect` 无生成物变化；`just test` **2315 例 2315 过 0 失败 / 390057 断言全过**；
+   smoke 默认/方向 EVSSM/点光 EVSSM/hybrid `--sync` 全 PASS errors=0/warnings=4/hazard0；两张基线 sha256 仍
+   `6ff57d6e…`/`19ac7bb4…`；变异（graphics storageImage 退回 compute-only）`test_compute_pass` 红并 `cp` 还原全绿。
+   **W-D 轨道收口：SSGI 开工前置已清零。**
 8. 收尾：`just build` / `just test`（必须 0 失败）/ `just checks --strict` / `just tools-check` / 相关 `just regress`
    锚更新；文档更新（本计划状态、`docs/ssgi_gtao_plan.md` 引用、`docs/技术概念.md` 若新增机制）。
 
@@ -430,6 +440,23 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   既有行为，图边本身正确）；⑤ 共享工厂在 `render_graph_facts.cppm` 实现但声明在 `render_graph.cppm`，`render_graph_assembly`
   透传策略参数，`compileFeatures` 尾参数带默认值以兼容旧调用。D2b 待删 `RgAttachmentKind::externalImage` 全部分支/Lua 词表/
   旧测试并收口 graphics `storageImage*` 规则到 0 失败。
+- **W-D2b 删 externalImage 与测试归零（2026-12-24）**：`RgAttachmentKind` 从七档收回六档；所有穷尽 switch 去掉
+  `externalImage` 分支。删掉 `graphPlansImageLayout`（D1 交接的“无生产调用点”裁决：plan-only 结构性护栏已由
+  `usageInfo(...).layout == nullopt` 的 buffer/AS 类型承载；不存在外部图档后该函数无意义）。`slot_compat` 仅允许终图追加
+  buffer/AS；assembly 摘要删 `externalImageAttachments` 字段与 `externalImages={}` 日志键（仓内无解析消费方）；Lua 词表
+  与 prelude 只剩六 kind。恢复 graphics `storageImageRead/Write` 放行（原 `3be35c2e` 契约），并**顺手把
+  `usageInfo(storageImageRead/Write).stage` 从 `ComputeShader` 扩成 `AllGraphics|ComputeShader`**：因为 pass-kind 校验已
+  允许 graphics 声明这两档，若 stage 只留 compute，未来 graphics 消费者的 barrier 会漏掉图形阶段（同 buffer storage 档
+  给 AllGraphics 的宽档理由；增加 barrier 范围但默认 compute 路径画面/基线逐位不变，修正了 D2b worker 原卖出的残留风险）。
+  测试：删 `test_attachment_external_image.cppm`（原 externalImage 专属 43 断言面），旧测试重写/扩充（`test_attachment_buffer`
+  resident 图属两档拒绝、`test_attachment_kind` 六档表、`test_attachment_sync` 图属 image vs buffer 不对称、`test_compute_pass`
+  graphics storageImage 正向与 barrier stage、`test_meshlet_cull_graph` AS+buffer 追加、RTGI plan 附件改图属 offscreen）；
+  `just test` 2315/2315 0 失败。验证全绿、baseline sha256 不变；smoke 默认/方向 EVSSM/点光 EVSSM/hybrid `--sync` 全过。
+  变异：graphics `storageImage*` 退回 compute-only → `test_compute_pass` 正向用例红（1 failed）→ `cp` 还原重建全绿。
+  残留：`docs/compute_调研.md`/`docs/还债总账.md` 等历史文档仍可保留 externalImage 记载（历史，不是生产真相）；
+  `test_render_graph_shadow_evssm.cppm` 保留来源树反“externalImage”纪律断言；graphics `storageImage*` 现无生产消费者
+  （仅正向编译/单测），`usageInfo` stage 已提前覆盖 graphics 阶段；旧 assembly 日志消费方若解析 `externalImages=` 需同步更新
+  （仓内无）。D2a/D2b 均无 `just reflect` 生成物变化。
 - **W-C4/C3 调研结论（未实施，待后续）**：
   - C4 键可用来源：`collectTlasInstances` 绝对空间实例表 + `MeshAsset` 拓扑字段 + instanceColors/instanceGeometries（只哈希
     stride/slot，禁设备地址）+ masks/maskAlphaMaps + `instanceColors` + 静态灯/太阳/ambient + sky HDR 内容键 +

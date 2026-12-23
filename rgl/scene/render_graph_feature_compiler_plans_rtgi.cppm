@@ -305,11 +305,11 @@ RgFeaturePlan planRtgiDi(const RgGraphDesc& desc, const RgPlanInput& input) {
 	for (const RgPassDesc& pass : ordered)
 		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore, .pass = pass,
 			.anchor = desc.passes[*lightIdx].name});
-	// 点光矩图的第二个读者（下一批收口第 3 刀）：POINT_SHADOW_POLICY 变体的 rtgi_di_final
-	// 也采 binding 15（与 point_shadow 同一张模块图）。只在点光 EVSSM 已落图时补这条声明边；
+	// 点光矩图的第二个读者（图属 RT 多 mip offscreen）：POINT_SHADOW_POLICY 变体的 rtgi_di_final
+	// 也采 binding 15（与 point_shadow 同一张矩图）。只在点光 EVSSM 已落图时补这条声明边；
 	// 次序由插入序保证（point_shadows 的 plan 先于 rtgi.di，两者都锚在 light 之前）⟹ 本 op 不
-	// 改执行序。图对 externalImage 是 plan-only：它不产 barrier，这条边只让「谁读同一张模块
-	// 图」在图里可查。前置不成立（矩链不在 light 之前）时不补——那会把一条非法读声明成合法。
+	// 改执行序。布局转换由图的 sampleRead 边统一产出。前置不成立（矩链不在 light 之前）时不补
+	// ——那会把一条非法读声明成合法。
 	if (hasAttachment(desc, kPointEvssmMomentsAttachment)) {
 		const auto momentsIdx = findPassIndex(desc, kPointEvssmMomentsState);
 		if (momentsIdx && *momentsIdx < *lightIdx)

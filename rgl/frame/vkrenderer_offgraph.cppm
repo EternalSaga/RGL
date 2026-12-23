@@ -469,11 +469,6 @@ std::expected<void, Error> Renderer::ensureOffscreenAttachments(vk::Extent2D ext
 			// AS 同理不占 RT 缓存（RtAssembly 持有），且它只会以 asRead 被引用 ⟹ 同样结构性
 			// 不进任何 image barrier 计划。
 			case RgAttachmentKind::accelerationStructure:
-			// externalImage 的资源归模块（EVSSM 矩图由 EvssmShadow 在 RT 缓存里 ensure），
-			// 布局也归模块且恒定 ⟹ 执行器既不 ensure 也不追踪它的布局。它不进
-			// `attachmentLayouts` 的任何计划（graphPlansImageLayout == false），这里 continue
-			// 的安全性同样来自那条不变式而不是"记得写 continue"。
-			case RgAttachmentKind::externalImage:
 				continue;
 		}
 		const auto fmt = RGL::resolveRgFormat(att.format, swapchain->getFormat().format);

@@ -489,18 +489,6 @@ std::expected<void, RgRefusal> fillLedgerEntry(RgBarrierLedgerEntry& entry,
 				entry.coverageEdge = std::string{syncEdgeDesc(row->proveEdge).name};
 			}
 			return {};
-		// 模块自有持久图像（本刀）：图不分配、不转布局，但「声明了却没人碰」仍要拒
-		// （与 image 同一条悬空声明判据）。覆盖来源只能来自附件↔边 表（模块自己发的同步边）：
-		// 图对它零 barrier 产物，所以没有 graphPlan 档。
-		case RgAttachmentKind::externalImage:
-			if (!entry.reserved && entry.graphReaders + entry.graphWriters == 0)
-				return std::unexpected(ledgerRefusal("external image attachment", entry.resource,
-					fmt::format("external image 附件 '{}' 在图里但没有任何 pass 引用"
-						"（input/output）= 零使用的悬空声明；给消费者挂引用，或删掉它",
-						entry.resource)));
-			// 同步由模块的 OffGraphSync 边记账（帧末 checkEmission 按图事实门对账），
-			// 图对它零 barrier 产物 ⟹ 本账本没有可列的覆盖边。
-			return {};
 	}
 	return {};
 }
@@ -524,9 +512,6 @@ void deriveLedgerSummary(RgBarrierLedger& ledger) {
 			case RgAttachmentKind::accelerationStructure:
 				++ledger.summary.asAttachments;
 				ledger.summary.asReaders += entry.graphReaders;
-				break;
-			case RgAttachmentKind::externalImage:
-				++ledger.summary.externalImageAttachments;
 				break;
 		}
 	}
@@ -585,10 +570,9 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	if (auto* logger = RLLogger::getInstance()) {
 		const RgBarrierLedgerSummary& s = barrierLedger->summary;
 		logger->info("barrier ledger: images={} transitions={} / buffers={} edgeCovered={} / "
-			"AS={} readers={} / externalImages={} / offgraphWrites={} covered={}",
+			"AS={} readers={} / offgraphWrites={} covered={}",
 			s.imageAttachments, s.imageTransitions, s.bufferAttachments, s.bufferEdgeCovered,
-			s.asAttachments, s.asReaders, s.externalImageAttachments, s.offGraphWrites,
-			s.offGraphWriteCovered);
+			s.asAttachments, s.asReaders, s.offGraphWrites, s.offGraphWriteCovered);
 		for (const RgBarrierLedgerEntry& e : barrierLedger->entries)
 			if (e.coverage == RgLedgerCoverage::none && !e.reserved)
 				logger->info("barrier ledger: no coverage declared for '{}' (kind={} resident={} "

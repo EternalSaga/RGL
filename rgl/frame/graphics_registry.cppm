@@ -87,7 +87,7 @@ export using GraphicsViewLookup = std::function<vk::ImageView(RgAttachmentSlot)>
  * 执行器与无设备单测共用本函数（执行器传 `SlotResolver::viewForSlot`，测试传假表），
  * 别在测试里另写一份映射。
  *
- * 🔴 空 view = 该 slot 不是本 pass 可解析的图像（buffer/AS/externalImage 档，或槽表错位）：
+ * 🔴 空 view = 该 slot 不是本 pass 可解析的图像（buffer/AS 档，或槽表错位）：
  * **当场 throw** 点名 pass 与 slot，不静默给空句柄（空 view 进 beginRendering = VVL 或崩）。
  *
  * @param pass       编译 pass 计划（colors/depth 顺序即 color index）
@@ -105,7 +105,7 @@ export [[nodiscard]] GraphicsPassTargets buildGraphicsPassTargets(const RgPassPl
 		if (!view)
 			throw std::runtime_error(fmt::format(
 				"GraphicsPassTargets: pass '{}' color attachment slot {} has no resolved image "
-				"view (buffer / AS / external image slots never reach a graphics color target)",
+				"view (buffer / AS slots never reach a graphics color target)",
 				pass.name, cp.slot));
 		targets.colors.push_back(GraphicsColorTarget{.view = view, .layout = cp.layout,
 			.loadOp = cp.loadOp, .storeOp = cp.storeOp, .clear = cp.clearValue.color});
@@ -115,7 +115,7 @@ export [[nodiscard]] GraphicsPassTargets buildGraphicsPassTargets(const RgPassPl
 		if (!view)
 			throw std::runtime_error(fmt::format(
 				"GraphicsPassTargets: pass '{}' depth attachment slot {} has no resolved image "
-				"view (module-owned external images cannot be handed to the node body)",
+				"view (buffer / AS slots never reach a graphics depth target)",
 				pass.name, pass.depth->slot));
 		targets.depth = GraphicsDepthTarget{.view = view, .layout = pass.depth->layout,
 			.loadOp = pass.depth->loadOp, .storeOp = pass.depth->storeOp,

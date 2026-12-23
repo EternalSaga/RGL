@@ -301,9 +301,9 @@ TEST_CASE("validateAttachmentRtSpec 拒绝面：kind / 格式 / mip 段") {
 	swap.mipLevels = 8;
 	CHECK(errOfSingle(swap).find("only allowed on offscreen or depthOffscreen")
 		!= std::string::npos);
-	auto ext = RgAttachmentDesc{.name = "rt", .kind = RgAttachmentKind::externalImage};
-	ext.usage = vk::ImageUsageFlagBits::eSampled;
-	CHECK(errOfSingle(ext).find("only allowed on offscreen or depthOffscreen")
+	auto nonRtDepth = RgAttachmentDesc{.name = "rt", .kind = RgAttachmentKind::depth};
+	nonRtDepth.usage = vk::ImageUsageFlagBits::eSampled;
+	CHECK(errOfSingle(nonRtDepth).find("only allowed on offscreen or depthOffscreen")
 		!= std::string::npos);
 
 	// mipLevels 下界（M4：删这条检查即红）

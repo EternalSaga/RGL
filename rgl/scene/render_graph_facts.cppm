@@ -137,9 +137,6 @@ bool isColorAttachment(const RgGraphDesc& desc, std::string_view name) {
 		case RgAttachmentKind::buffer: return false;
 		// AS 同理不是色附件；它的引用档只有 asRead（compute 输入），永远到不了采色那条路。
 		case RgAttachmentKind::accelerationStructure: return false;
-		// externalImage 也不是"色链上的图"：它归模块（EVSSM 矩图由 light 采），若判 true，
-		// `sampledColorName` 会把它当成成片色输入，TAA / velocity / highlight 的插入点跟着挪位。
-		case RgAttachmentKind::externalImage: return false;
 	}
 	return true;  // 不可达（穷尽），消 -Wreturn-type
 }

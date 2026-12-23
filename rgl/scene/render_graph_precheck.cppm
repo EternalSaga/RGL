@@ -140,8 +140,8 @@ std::expected<void, Error> precheckFullscreenPass(const RgPassDesc& pass) {
  *    节点体自持渲染目标仍是主形态（IZB mask 零附件、EVSSM face 自持深度图集）；
  *    声明 `colorWrite`/`depthWrite` 时改由图负责该目标：布局链与 barrier 由编译器
  *    照常产出，执行器把解析好的 view/layout/load-store/clear 作为 `GraphicsPassTargets`
- *    交给节点体（见 graphics_registry.cppm）。`storageImage*` 的 compute-only 规则
- *    由 validateUsageKindMatch 判，不在本函数重复。
+ *    交给节点体（见 graphics_registry.cppm）。`storageImage*` 的 pass-kind 规则
+ *    （仅 compute / graphics）由 validateUsageKindMatch 判，不在本函数重复。
  * @param pass 待预检的 pass 声明
  * @return 失败带定位 Error（消息点名 pass 与违例字段）
  */

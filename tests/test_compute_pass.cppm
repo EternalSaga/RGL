@@ -39,8 +39,9 @@ module;
  *       附件解引用 blitSource 发 vkCmdBlitImage）。
  *   M3. `usageInfo(sampleRead).stage` 改窄回 `eAllGraphics` → 组 1 的 dstStage 断言红 +
  *       tests/test_render_graph.cppm「跨布局读→读」那条的 srcStage 红。
- *   M4. `validateStorageUsageMatch` 删「storageImage 只准 compute pass」一条 → 组 3
- *       「draw pass 用 storageImageWrite」红（图形 pass 绕开 beginRendering 写 image）。
+ *   M4. `validateStorageUsageMatch` 删「storageImage 只准 compute/graphics pass」一条 →
+ *       组 3「draw pass 用 storageImageWrite」红（图形 pass 绕开 beginRendering 写 image）。
+ *   M4b. 同条规则退回「只准 compute」（不放行 graphics）→ 组 3.1 的 graphics 正向用例红。
  *   M5. 删「storageImage 档用在 buffer 附件」一条 → 组 3 对应条红（会落进泛化的
  *       non-storage 消息，逐字节钉的期望串拦住归因错）。
  *   M6. 删「至少一个 storageImageWrite」一条 → 组 3 第一条红（纯 buffer 写的 compute
@@ -229,15 +230,16 @@ TEST_CASE("compute pass：输出转 eGeneral/Compute、不产 colors/depth/blitT
 
 	// 🔴 阳性锚点（少了它下面的"零条目"会因"图根本没编出 compute"而空真）：compute 的
 	// 输出附件**确实产了一条 barrier**，且三元组 = storageImageWrite 的定义
-	// （eGeneral / ComputeShader / ShaderWrite —— 出处 = Vulkan spec：storage image 读写
-	// 只允许 GENERAL 布局；stage 只给 Compute 不给 AllGraphics|Compute，因 validatePassRef
-	// 已把这两档限死只准 compute pass 声明，见 usageInfo 注释）。
+	// （eGeneral / AllGraphics|ComputeShader / ShaderWrite —— 出处 = Vulkan spec：storage
+	// image 读写只允许 GENERAL 布局；pass-kind 校验放行 compute 与 graphics 两档，stage 必须
+	// 同时覆盖两阶段，只给 ComputeShader = graphics 消费者漏同步）。
 	const RgAttachmentSlot rtSlot = plan->computeSizeSource;
 	REQUIRE(rtSlot != kRgNoAttachment);
 	const auto* writeBarrier = barrierAt(*plan, rtSlot);
 	REQUIRE(writeBarrier != nullptr);
 	CHECK(writeBarrier->newLayout == vk::ImageLayout::eGeneral);
-	CHECK(writeBarrier->dstStage == vk::PipelineStageFlagBits2::eComputeShader);
+	CHECK(writeBarrier->dstStage
+		== (vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eComputeShader));
 	CHECK(writeBarrier->dstAccess == vk::AccessFlagBits2::eShaderWrite);
 
 	// sampleRead 的 dst 侧必须覆盖 compute（变异 M3 的靶子）：geometry 的 depthWrite →
@@ -441,8 +443,8 @@ TEST_CASE("三方匹配拒绝面：draw pass 用 storageImageWrite / buffer 附�
 		d.passes[0].outputs.push_back(RgPassAttachment{.attachment = "rt",
 			.usage = RgUsage::storageImageWrite});
 		const auto msg = errOfBuild(d);
-		// 下一批收口第 2 刀：graphics 档也允许 storageImage*（节点体自己绑描述符），
-		// 消息随之改；drawMesh/drawLight 仍是拒绝面。
+		// graphics 档也允许 storageImage*（节点体自己绑描述符），drawMesh/drawLight 仍是
+		// 拒绝面；消息点名两档合法 pass。
 		CHECK(msg.find("pass 'geometry' uses storage image usage on attachment 'rt' but only "
 		               "compute or graphics passes may declare it") != std::string::npos);
 	}
@@ -482,6 +484,50 @@ TEST_CASE("三方匹配拒绝面：draw pass 用 storageImageWrite / buffer 附�
 		const auto msg = errOfBuild(d);
 		CHECK(msg.find("reads 'swapchain' before any write in the frame") != std::string::npos);
 	}
+}
+
+TEST_CASE("三方匹配正向：graphics 节点体可声明 storageImageRead/Write（节点体自己绑描述符）") {
+	// 图：trace（compute 写 rtIn storageImageWrite）→ compose（graphics 读 rtIn
+	// storageImageRead、写 rtOut storageImageWrite）→ tonemap（drawLight 读 rtOut 上屏）。
+	// 阳性锚点（变异 M4b 的靶子）：validateStorageUsageMatch 的 storageImage* 规则必须放行
+	// graphics 档；退回「只准 compute」→ REQUIRE(compiled) 红。同图把 compose 改成 drawMesh
+	// 则仍被拒（拒绝面在上一用例 ①）。
+	const RgGraphDesc d{
+		.attachments = {
+			RgAttachmentDesc{.name = "swapchain", .kind = RgAttachmentKind::swapchain},
+			RgAttachmentDesc{.name = "rtIn", .kind = RgAttachmentKind::offscreen,
+				.format = "rgba16_sfloat", .storageImage = true},
+			RgAttachmentDesc{.name = "rtOut", .kind = RgAttachmentKind::offscreen,
+				.format = "rgba16_sfloat", .storageImage = true},
+		},
+		.passes = {
+			RgPassDesc{.name = "trace", .kind = RgPassKind::compute, .state = "restir_init",
+				.compute = RgComputeDesc{.workgroup = {8u, 8u, 1u}, .sizeFrom = "rtIn"},
+				.outputs = {RgPassAttachment{.attachment = "rtIn",
+					.usage = RgUsage::storageImageWrite}}},
+			RgPassDesc{.name = "compose", .kind = RgPassKind::graphics, .state = "izb_mask",
+				.outputs = {RgPassAttachment{.attachment = "rtOut",
+					.usage = RgUsage::storageImageWrite}},
+				.inputs = {RgPassAttachment{.attachment = "rtIn",
+					.usage = RgUsage::storageImageRead}}},
+			RgPassDesc{.name = "tonemap", .kind = RgPassKind::drawLight, .state = "tonemap",
+				.outputs = {RgPassAttachment{.attachment = "swapchain",
+					.usage = RgUsage::colorWrite}},
+				.inputs = {RgPassAttachment{.attachment = "rtOut",
+					.usage = RgUsage::sampleRead}}},
+		},
+	};
+	const auto g = compileRenderGraph(d);
+	REQUIRE_MESSAGE(g.has_value(), errOfBuild(d).c_str());
+	const auto* compose = passNamed(*g, "compose");
+	REQUIRE(compose != nullptr);
+	CHECK(compose->kind == RgPassKind::graphics);
+	// 图仍为它在 compute 写之后发 General 转换（storageImage 读写布局 = GENERAL；
+	// dst 阶段必须同时覆盖 graphics 与 compute）。
+	CHECK(barrierAt(*compose, 1u) != nullptr);
+	CHECK(barrierAt(*compose, 1u)->newLayout == vk::ImageLayout::eGeneral);
+	CHECK(barrierAt(*compose, 1u)->dstStage
+		== (vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eComputeShader));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

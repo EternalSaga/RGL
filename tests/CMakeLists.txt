@@ -221,8 +221,6 @@ set(RGL_TEST_SOURCES
                                  # + 组 8（B2-4③′）：注册字节 >0 拒绝面 + 同名替换正常路径
     test_attachment_as.cppm      # §P3a1：AS 档按名注册拒绝面 + asRead/asBuildWrite 规则
                                  # + plan-only（AS 不进 barrier/渲染条目）+ resident 读前置豁免 + Lua 词表
-    test_attachment_external_image.cppm  # 下一批收口第 1 刀：externalImage 档字段拒绝面 + 引用档
-                                  # + plan-only（不进 barrier/渲染条目）+ resident 读前置 + Lua 词表
     test_render_graph_shadow_evssm.cppm  # 下一批收口第 1 刀：shadow.evssm 落图（矩 pass 位置/边/
                                   # plan-only/幂等）+ csm/pcss/none 不落 + catalog + plan 拒绝面
     test_render_graph_shadow_izb.cppm  # 下一批收口第 2 刀：shadow.izb 落图（create compute + mask

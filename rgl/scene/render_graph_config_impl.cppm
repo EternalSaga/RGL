@@ -107,7 +107,7 @@ std::expected<RgPassAttachment, Error> readPassAttachment(const LuaTable& item,
 			{"storageRead", RgUsage::storageRead},
 			{"storageWrite", RgUsage::storageWrite},
 			// storageImage 两档 = 图像 storage（compute pass 档第一刀）：只准非 buffer 附件 +
-			// 只准 kind="compute" 的 pass（三方匹配 = validateUsageKindMatch）。
+			// 只准 kind="compute" 或 "graphics" 的 pass（三方匹配 = validateUsageKindMatch）。
 			{"storageImageRead", RgUsage::storageImageRead},
 			{"storageImageWrite", RgUsage::storageImageWrite},
 			// AS 三档（§P3a1 / P3a2c2）：asRead 只准 compute pass 输入；asBuildWrite / asCopyWrite
@@ -234,10 +234,7 @@ std::expected<std::vector<RgAttachmentDesc>, Error> readAttachments(const LuaTab
 					// buffer 档：不持资源的名字申报（资源归模块申请），见 render_graph.cppm 契约注释
 					{"buffer", RgAttachmentKind::buffer},
 					// AS 档（§P3a1）：名字由 AS 注册表校验，资源归 RtAssembly。
-					{"accelerationStructure", RgAttachmentKind::accelerationStructure},
-					// 模块自有持久图像（下一批渲染图收口第 1 刀）：图只做逻辑依赖/位置排序，
-					// 资源与布局归模块。名字不是"跳过校验"的通行证。
-					{"externalImage", RgAttachmentKind::externalImage}},
+					{"accelerationStructure", RgAttachmentKind::accelerationStructure}},
 				"attachment kind", path);
 			if (!kindResult)
 				return std::unexpected(std::move(kindResult).error());

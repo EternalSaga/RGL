@@ -130,6 +130,9 @@ TEST_CASE("S4b-3b：终图只追加 buffer 附件时早图图像 slot 逐项不�
 		.kind = RgAttachmentKind::buffer});
 	ok.attachments.push_back(RgCompiledAttachment{
 		.name = std::string{kMeshletVisibleFlagsAttachment}, .kind = RgAttachmentKind::buffer});
+	// AS 与 buffer 同属允许追加的非 image 档（两类各追加一枚，漏一类即红）。
+	ok.attachments.push_back(RgCompiledAttachment{
+		.name = "as_extra", .kind = RgAttachmentKind::accelerationStructure});
 	CHECK(checkImageSlotCompatibility(early, ok).compatible);
 
 	CompiledRenderGraph swapped = early;

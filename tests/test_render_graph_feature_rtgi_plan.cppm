@@ -823,7 +823,7 @@ TEST_CASE("planRtgiDi：点光矩链在 light 之前时给 rtgi_di_final 补 sam
 		REQUIRE(it != d.passes.end());
 		d.attachments.push_back(RgAttachmentDesc{
 			.name = std::string{kPointEvssmMomentsAttachment},
-			.kind = RgAttachmentKind::externalImage});
+			.kind = RgAttachmentKind::offscreen, .format = "rgba16_sfloat"});
 		d.passes.insert(it, RgPassDesc{.name = std::string{kPointEvssmMomentsState},
 			.kind = RgPassKind::compute, .state = std::string{kPointEvssmMomentsState}});
 		const auto plan = planRtgiDi(d, RgPlanInput{});
@@ -855,7 +855,7 @@ TEST_CASE("planRtgiDi：点光矩链在 light 之前时给 rtgi_di_final 补 sam
 		REQUIRE(it != d.passes.end());
 		d.attachments.push_back(RgAttachmentDesc{
 			.name = std::string{kPointEvssmMomentsAttachment},
-			.kind = RgAttachmentKind::externalImage});
+			.kind = RgAttachmentKind::offscreen, .format = "rgba16_sfloat"});
 		d.passes.insert(it + 1, RgPassDesc{.name = std::string{kPointEvssmMomentsState},
 			.kind = RgPassKind::compute, .state = std::string{kPointEvssmMomentsState}});
 		const auto plan = planRtgiDi(d, RgPlanInput{});

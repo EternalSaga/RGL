@@ -112,13 +112,15 @@ export UsageInfo usageInfo(RgUsage u) {
 		// storageImage 两档（compute pass 档第一刀）：**有布局**（eGeneral = storage 读写 image
 		// 的唯一合法布局），与上面两档相反——它们作用在 image 上，而 image 侧的布局转换
 		// **本来就是图发的**（plan-only 红线只管 buffer/图外侧，docs/rtgi_plan.md
-		// §3.5）。stage 只给 ComputeShader 不给 AllGraphics|Compute：这两档被 validatePassRef
-		// 限死只准 compute pass 声明，图形阶段到不了这里，给精确档而不是"看起来保险"的宽档
-		// （同 depthWrite 那条"最小覆盖"纪律）。
+		// §3.5）。pass-kind 校验放行 compute 与 graphics 两档（节点体自绑描述符），故
+		// stage 必须同时覆盖两阶段：只给 ComputeShader 时 graphics 消费者声明的 storageImage*
+		// barrier 会漏掉图形阶段（同 buffer storage 两档给 AllGraphics 的理由）。
 		case RgUsage::storageImageRead:
-			return {vk::ImageLayout::eGeneral, Stage::eComputeShader, Acc::eShaderRead};
+			return {vk::ImageLayout::eGeneral,
+				Stage::eAllGraphics | Stage::eComputeShader, Acc::eShaderRead};
 		case RgUsage::storageImageWrite:
-			return {vk::ImageLayout::eGeneral, Stage::eComputeShader, Acc::eShaderWrite};
+			return {vk::ImageLayout::eGeneral,
+				Stage::eAllGraphics | Stage::eComputeShader, Acc::eShaderWrite};
 		// AS 两档（§P3a1）：**layout 留 nullopt**（加速结构不在任何 image 布局状态机里）⟹
 		// planBarrier / planBeginRenderingEntry 拿到它们直接早退，与 buffer 两档同一条
 		// plan-only 结构性护栏。stage/access 与 `offgraph_sync` 的同名原子逐位同源
@@ -190,7 +192,7 @@ export bool isReadUsage(RgUsage u) {
 // ── 三个 kind 谓词：全部写成**穷尽 switch、无 default**（正面样板 = vkrenderer_passrec
 //    的 imageForSlot）。为什么不许写 default、也不许留三元式：`-Wswitch` 只对「switch 缺
 //    case」出声，写了 default 就永远不缺；三元式 `a || b ? X : Y` 更是把「其余一律 Y」这个
-//    兜底写进了语义里。本枚举每加一个新值（如 buffer / externalImage 档），这三个谓词是整条链的
+//    兜底写进了语义里。本枚举每加一个新值（如 buffer 档），这三个谓词是整条链的
 //    源头（aspect 进 barrier / view / 描述符，两个布尔位进校验与 clearValue 选择），
 //    兜底 = 新 kind 静默按 image 档走完全链，而 docs/compute_调研.md §7.10 点名的正是这条。
 //    穷尽 switch 把失效方向换成「编译不过」：加值的人必须在这里逐个回答它是什么面、
@@ -215,9 +217,6 @@ export vk::ImageAspectFlags aspectOf(RgAttachmentKind kind) {
 		case RgAttachmentKind::buffer: return {};
 		// AS 同 buffer：加速结构没有 image 子资源，空 mask = "这不是 image"。
 		case RgAttachmentKind::accelerationStructure: return {};
-		// externalImage 是 image，但它的子资源视图归模块（图没有 image/view 句柄）；
-		// 空 mask = "图不解析它的 aspect"，与 buffer/AS 同一个记号而不是假装知道它是 eColor。
-		case RgAttachmentKind::externalImage: return {};
 	}
 	return {};  // 不可达（穷尽），消 -Wreturn-type
 }
@@ -241,9 +240,6 @@ export bool isRtBackedKind(RgAttachmentKind kind) {
 		// AS 的资源由 `RtAssembly` 持有（BLAS/TLAS 唯一 owner）⟹ 执行器不按名 ensure 它，
 		// 独立 extent 对它也毫无意义（它不是像素网格）。
 		case RgAttachmentKind::accelerationStructure: return false;
-		// externalImage 的资源归模块（EVSSM = RenderTargetCache + EvssmShadow）⟹ 执行器不按名
-		// ensure 它；它的尺寸/格式/mip 全在模块的规格里，`RgAttachmentDesc::extent` 表达不了。
-		case RgAttachmentKind::externalImage: return false;
 	}
 	return false;  // 不可达（穷尽），消 -Wreturn-type
 }
@@ -264,8 +260,6 @@ export bool isDepthKind(RgAttachmentKind kind) {
 		case RgAttachmentKind::buffer: return false;
 		// AS 也没有面：clearValue 不走 depth 分量（它不进 beginRendering）、depthWrite 被拒。
 		case RgAttachmentKind::accelerationStructure: return false;
-		// externalImage 同理没有图属面：它不进 beginRendering、depthWrite 被 usage 匹配拒。
-		case RgAttachmentKind::externalImage: return false;
 	}
 	return false;  // 不可达（穷尽），消 -Wreturn-type
 }
@@ -300,40 +294,9 @@ export bool frameStartDiscards(RgAttachmentKind kind) {
 		// AS 同 buffer：没有布局，也就没有"帧首丢不丢旧布局"；它的跨帧状态是 TLAS 本体的
 		// 内容（由 RtAssembly 的 refit 管），与布局追踪无关。
 		case RgAttachmentKind::accelerationStructure: return false;
-		// externalImage 的布局归模块且恒定（EVSSM 矩图全程 GENERAL），图的追踪表里没有它的
-		// 真实状态 ⟹ "帧首丢弃"这个概念不成立；判 false = 不与 offscreen 的持久档混淆。
-		// 它实际不进 barrier 计划（`graphPlansImageLayout` 挡住），本值只是语义登记。
-		case RgAttachmentKind::externalImage: return false;
 	}
 	return false;  // 不可达（穷尽），消 -Wreturn-type
 }
 
-/**
- * 图是否为该 kind 推导并发射 **image 布局链**（`planBarrier` / `planBeginRenderingEntry`
- * 的结构性早退判据）。
- *
- * 与 `usageInfo(usage).layout` 是**两条独立的轴**：那张表回答「这个 usage 的语义布局是什么」，
- * 本函数回答「这个附件的布局归谁」。两者都必须成立才产计划：
- *  - buffer / AS：usage 的 layout 是 nullopt（表就写不出来）；
- *  - **externalImage**：usage 的 layout 不是 nullopt（`storageImageWrite` 语义上就是
- *    eGeneral），但真实布局由模块持有且恒定 ⟹ 图发 barrier 会拿自己从未追踪过的
- *    oldLayout 去转一张模块的图（VVL 报在下一次 barrier 或静默损坏）。
- *
- * 🔴 穷尽 switch、无 default：加一档必须回答「图管不管它的布局」。
- * @param kind 附件种类
- * @return true = 图产布局转换（执行器物化）；false = 布局归模块，图一条不发
- */
-export bool graphPlansImageLayout(RgAttachmentKind kind) {
-	switch (kind) {
-		case RgAttachmentKind::swapchain:
-		case RgAttachmentKind::depth:
-		case RgAttachmentKind::offscreen:
-		case RgAttachmentKind::depthOffscreen: return true;
-		case RgAttachmentKind::buffer:
-		case RgAttachmentKind::accelerationStructure: return false;
-		case RgAttachmentKind::externalImage: return false;  // 布局归模块（plan-only）
-	}
-	return false;  // 不可达（穷尽），消 -Wreturn-type
-}
 
 }  // namespace RGL

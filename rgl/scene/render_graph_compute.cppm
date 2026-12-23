@@ -305,8 +305,9 @@ std::expected<void, Error> validateAsUsageMatch(const RgPassDesc& pass, const Rg
  *     语义是布局，写成 storage = 声明"我不转布局" = 静默漏同步（syncval 实测盲区）。
  *  6.（原有）storageImage 两档引用 **buffer** 附件 → 拒。消息与规则 5 可区分（"buffer 用错"：
  *     buffer 没有布局，storageImage 档承诺的就是转布局）。
- *  7.（原有）storageImage 两档出现在**非 compute** pass → 拒（"非 compute 用错"：图形 pass 的
- *     写就是 colorWrite/depthWrite，绕到 storageImage 写 = 声明一个不 beginRendering 的渲染写）。
+ *  7.（原有）storageImage 两档出现在**非 compute / 非 graphics** pass → 拒（"非节点体用错"：
+ *     图形 pass 的写就是 colorWrite/depthWrite，绕到 storageImage 写 = 声明一个不 beginRendering
+ *     的渲染写）。
  *  8.（原有，消息逐字节不变）buffer 附件用非 storage 档引用 → 拒。
  * 规则 6 排在 8 前面：buffer + storageImage 同时满足"非 storage 档"，但**可归因**的那条是
  * "buffer 用错了档"，不是泛泛的"非 storage usage"。
@@ -330,11 +331,15 @@ std::expected<void, Error> validateStorageUsageMatch(const RgPassDesc& pass,
 			"render_graph: pass '{}' uses storage image usage on buffer attachment '{}' (a buffer "
 			"has no image layout to transition — reference buffers with storageRead/storageWrite)",
 			pass.name, a.attachment)));
-	if (storageImageUsage && pass.kind != RgPassKind::compute)
+	// compute 与 graphics 两档都允许 storageImage*：前者的节点体是 dispatch、后者是完整
+	// 渲染录制，两者的共同点是「节点体自己绑描述符」，与 drawMesh/drawLight 由图字段建
+	// beginRendering 条目相反。
+	if (storageImageUsage && pass.kind != RgPassKind::compute
+	    && pass.kind != RgPassKind::graphics)
 		return std::unexpected(rgComputeError(fmt::format(
 			"render_graph: pass '{}' uses storage image usage on attachment '{}' but only compute "
-			"passes may declare it (rendering passes write images via colorWrite/depthWrite)",
-			pass.name, a.attachment)));
+			"or graphics passes may declare it (rendering passes write images via "
+			"colorWrite/depthWrite)", pass.name, a.attachment)));
 	if (bufferAttachment && !storageUsage)
 		return std::unexpected(rgComputeError(fmt::format(
 			"render_graph: pass '{}' references buffer attachment '{}' with non-storage usage",
