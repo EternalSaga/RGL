@@ -98,6 +98,8 @@ void PickingService::collect(vk::raii::Device& device, vk::Fence inFlightFence) 
 	(void)device.waitForFences(inFlightFence, VK_TRUE,
 		std::numeric_limits<uint64_t>::max());
 	if (stagingMapped) {
+		// 回读失效（债-225）：GPU_TO_CPU 不保证 host coherent，fence 之后、读之前必须 invalidate。
+		(void)staging.invalidate();
 		const uint32_t rawId = *static_cast<const uint32_t*>(stagingMapped);
 		if (auto* logger = RLLogger::getInstance())
 			logger->info("picking: 回读 raw id = {}（0 = 未命中）", rawId);

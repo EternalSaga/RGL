@@ -547,6 +547,9 @@ void FrameCapturer::collect(vk::raii::Device& device, vk::Fence inFlightFence) {
 		return;
 	(void)device.waitForFences(inFlightFence, VK_TRUE,
 		std::numeric_limits<uint64_t>::max());
+	// 回读失效（债-225）：GPU_TO_CPU 不保证 host coherent，fence 之后、读映射指针之前
+	// 必须 invalidate（capture 与 raw 两条路都读同一块 staging）。
+	(void)captureStaging.invalidate();
 	if (captureArmed) {
 		if (captureMapped) {
 			auto* src = static_cast<const uint8_t*>(captureMapped);

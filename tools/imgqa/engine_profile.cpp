@@ -722,8 +722,9 @@ std::string makeProfile(const std::string& outDir, const ProfileOpts& o)
     // entities 由 glb / entitiesLua 两枚既有字段给，根本没有「覆写交付 entities」这回事。
     if (o.deliveryConfigDir.empty() && o.overrideDeliveryEntities)
         throw std::runtime_error(
-            "overrideDeliveryEntities 是交付配置模式的例外门（它覆写的是**交付** scene.lua 的顶层 "
-            "entities 表），而本 opts 没给 deliveryConfigDir ⟹ 没有实现路径（合成 profile 请直接给 "
+            "overrideDeliveryEntities 是交付配置模式的例外门（它覆写的是**交付**里生效的那份 "
+            "entities 表：无 scene_profile 时是 scene.lua 顶层，有则是对应场景档 scenes/<name>.lua），"
+            "而本 opts 没给 deliveryConfigDir ⟹ 没有实现路径（合成 profile 请直接给 "
             "glb / entitiesLua）。开着门却静默不生效 = 场景里装的根本不是靶，拒绝生成");
     // 第 9 例外门（coordinate.rebase）同罪同判据：它覆写的是**交付** runtime.lua 里的键，
     // 合成 profile 的 runtime.lua 里没有 coordinate 块（overrideValueInTable 会抛「没有表

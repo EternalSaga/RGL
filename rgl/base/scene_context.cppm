@@ -595,14 +595,19 @@ export inline float quantizeShadowDistance(float d) {
 /** 阴影 pass 名（图内通用名，不带分块号）。 */
 export inline std::string_view shadowPassName() { return "shadow"; }
 
-/** 阴影 pass 的 drawSource（FrameDrawList 段名 = "shadow" + 分块号）。
+/** 阴影 pass 的 drawSource（FrameDrawList 段名；与 pass 名同一编号口径）。
  *  分块号进字符串而不是固定 4 个名字面量：执行器的拓扑校验与 segmentSpan 都走
  *  同一条“前缀匹配”路径，kActiveShadowCascades 从 1 改 4 时无需动任何词表。
+ *  级 0 = shadow（与 `shadowPassName()` 同名，无后缀），级 ≥1 = shadow<cascade>；
+ *  pass 名（`render_graph_builtin.cppm`）与本函数共用这一条口径——不再出现
+ *  pass 叫 `shadow` 而段叫 `shadow0` 的两套编号（债-16 ⑤）。
  * @param cascade 分块号
  * @return 段名（小字符串，调用点在图编译/录制期即消耗）
  */
 export inline std::string shadowDrawSource(uint32_t cascade) {
-	return "shadow" + std::to_string(cascade);
+	if (cascade == 0)
+		return std::string{shadowPassName()};
+	return std::string{shadowPassName()} + std::to_string(cascade);
 }
 
 /**

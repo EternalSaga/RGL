@@ -808,7 +808,7 @@ uint32_t shadowCascadeOf(std::string_view drawSource) {
  * **为何改 span**：阴影段存在独立向量 FrameDrawList::shadowCalls 里（见该字段注释：不拼进
  * calls 是为了不打破 GPU culling 的候选序对账契约），二者不共用索引空间 → 一个统一的
  * span 返回值比“返回下标对、由调用点自己取对应向量”不容易错。
- * @param drawSource 段名（"opaque" / "transparent" / "shadow0..3"；"skybox" 已随刀②.2 删除）
+ * @param drawSource 段名（"opaque" / "transparent" / "shadow" 或 "shadow1..3"；"skybox" 已随刀②.2 删除）
  * @param list 每帧绘制列表
  * @return 该段的 draw 序列（空段 = 空 span，无特判）
  */

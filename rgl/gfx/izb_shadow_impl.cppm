@@ -317,6 +317,8 @@ void IzbShadow::drainReadback() {
 
 	const size_t cells = static_cast<size_t>(gridDim) * gridDim;
 	const size_t pixels = static_cast<size_t>(extent.width) * extent.height;
+	// 回读失效（债-225）：GPU_TO_CPU 不保证 host coherent；本函数是真正读它的地方。
+	(void)staging[slot].invalidate();
 	const auto* headData = static_cast<const uint32_t*>(stagingMapped[slot]);
 	const auto* nodeData = reinterpret_cast<const uint32_t*>(
 		static_cast<const std::byte*>(stagingMapped[slot]) + cells * 4);

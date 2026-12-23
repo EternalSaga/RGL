@@ -94,6 +94,8 @@ static void verifyVertexUpload(RGL::DeviceContext& vkDevice, RGL::Resources& res
 		logger->error("vtx canary: waitForFences failed");
 		return;
 	}
+	// 回读失效（债-225）：GPU_TO_CPU 不保证 host coherent；fence 之后、memcmp 之前必须 invalidate。
+	(void)staging.invalidate();
 	uint8_t* back = static_cast<uint8_t*>(ad.pMappedData);
 	bool allPass = true;
 	uint32_t failCount = 0;

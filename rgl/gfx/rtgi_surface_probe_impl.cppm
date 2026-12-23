@@ -355,6 +355,7 @@ std::expected<std::vector<RtgiSurfaceProbeHit>, Error> RtgiSurfaceProbe::Impl::d
 		"rtgi", "surface probe"); !submitted)
 		return std::unexpected(std::move(submitted).error());
 	std::vector<RtgiSurfaceProbeHit> hits(probeCount);
+	(void)stagingBuffer.invalidate();  // 债-225：GPU_TO_CPU 非 coherent，读前失效
 	std::memcpy(hits.data(), stagingBuffer.getMappedData(), static_cast<size_t>(hitBytes));
 	return hits;
 }

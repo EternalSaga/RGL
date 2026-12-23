@@ -538,6 +538,7 @@ std::expected<GtPixelStats, Error> RtGtPixel::run(const GtPixelInput& input) {
 
 		// 读回 = 16B/像素的 GPU 记录；落盘文件仍是 3 float/像素（工具/A-B 已消费的契约）——
 		// 收窄在 `narrowGtPixelDirect`（纯函数，判据 = tests/test_rt_gt_pixel.cppm）。
+		(void)self.stagingBuffer.invalidate();  // 债-225：GPU_TO_CPU 非 coherent，读前失效
 		std::vector<RtGtPixelDirectRgba> raw(pixelCount);
 		std::memcpy(raw.data(), self.stagingBuffer.getMappedData(),
 			static_cast<size_t>(outBytes));

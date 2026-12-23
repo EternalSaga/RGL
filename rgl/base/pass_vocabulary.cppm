@@ -559,7 +559,8 @@ export struct RgDrawSourcePattern {
 
 /**
  * pass.draws 绘制段名词表（**单一真相源**）——消费方 = isKnownDrawSource（图校验）
- * 与文档口径。阴影段名 = "shadow" + 分块号（scene_context::shadowDrawSource），
+ * 与文档口径。阴影段名与 pass 名同口径（scene_context::shadowDrawSource）：级 0 = "shadow"，
+ * 级 ≥1 = "shadow" + 分块号。
  * 分块号可变（kActiveShadowCascades 1→4），故用**前缀匹配**：写死字面量会在切
  * 级联时漏校验。
  *

@@ -48,6 +48,7 @@
 #include <fstream>
 #include <iterator>
 #include <random>
+#include <regex>
 #include <set>
 #include <string>
 #include <vector>
@@ -496,6 +497,92 @@ void testShadowKernelScaleInstrument(Checker& c)
             found = found || std::string(j.name) == name;
         c.chk("kernelscale 判据已挂号进注册表", found, name);
     }
+}
+
+/// 面 F：第 8 例外门（换 entities 装程序化靶）在 **entities 已下沉进场景档** 之后的定位
+/// （债-224 ②）。契约 = `engine_profile_gates.cpp` 该门头注：
+///   真相源由 `scene.lua` 的 `scene_profile` 决定；覆写与写后读回**同一套顶层判据**；
+///   两来源并存 / 两处都没有 = 生成期抛（不是引擎启动期天书，也不是静默装回 bistro）。
+///
+/// 变异红线（2026-12-23 实测，红过的才写在这里）：
+///  · 让 `deliverySceneProfileName` 恒返回空（= 退回「只认 scene.lua 顶层 entities」）→ 4 条红：
+///    生成成功 / 靶落在场景档 / 靶全文恰 1 份 / 两来源并存必须抛；
+///  · 删掉档名守卫的 `.lua` 后缀检查 → 第 7 条红（消息变成「读不到文件 …<name>.lua.lua」，
+///    正是这条断言必须断言消息而不是「抛没抛」的理由）。
+void testDeliveryEntitiesGate(Checker& c)
+{
+    const std::string base = "/tmp/imgqa_selftest_entities";
+    std::error_code ec;
+    std::filesystem::remove_all(base, ec);
+    // 整份交付配置（含 scenes/ 子目录）拷到临时基底：负向用例要改 scene.lua，不能动仓库原件。
+    std::filesystem::copy(projectRoot() + "/configs", base,
+        std::filesystem::copy_options::recursive);
+    const std::string target
+        = "{ type = \"model\", file = \"models/selftest_entities_rig.glb\" }";
+    ProfileOpts o;
+    o.deliveryConfigDir = base;
+    o.overrideDeliveryEntities = true;
+    o.deliveryEntitiesLua = target;
+
+    std::string err;
+    try {
+        makeProfile(base + "/profile", o);
+    } catch (const std::exception& e) {
+        err = e.what();
+    }
+    c.chk("entities 门：交付配置下沉形态下生成成功（债-224 ② 的 rc=3 已消）", err.empty(), err);
+
+    // 档名从交付 scene.lua 自己读（硬编码 bistro_exterior = 第二份真相，改档就漂）。
+    const std::string sceneLua = readSelftestText(base + "/scene.lua");
+    const std::string rawName = topLevelValueOf(sceneLua, "scene_profile", "scene.lua");
+    const std::string profileRel = "scenes/" + rawName.substr(1, rawName.size() - 2) + ".lua";
+    const std::string prof = readSelftestText(base + "/profile/" + profileRel);
+    c.chk("entities 门：靶落在场景档的顶层 entities（覆写与读回同一判据）",
+        topLevelValueOf(prof, "entities", profileRel).find(target) != std::string::npos, prof);
+    c.chk("entities 门：全局 scene.lua 不新增顶层 entities（两来源并存 = 引擎启动错误）",
+        throwsStd([&] {
+            topLevelValueOf(readSelftestText(base + "/profile/scene.lua"), "entities", "scene.lua");
+        }));
+    int copies = 0;
+    for (const auto& e : std::filesystem::recursive_directory_iterator(base + "/profile"))
+        if (e.path().extension() == ".lua")
+            copies += static_cast<int>(softnessCount(readSelftestText(e.path().string()), target));
+    c.chk("entities 门：靶文本在整份 profile 里恰好 1 份（没有第二真相源）", copies == 1,
+        std::to_string(copies));
+
+    // 负向：同一份临时交付目录，改 scene.lua 一处再生成 = 必须抛。
+    const auto genThrows = [&](const std::string& text) {
+        writeSelftestText(base + "/scene.lua", text);
+        return throwsStd([&] { makeProfile(base + "/profile", o); });
+    };
+    /// 生成并取错误消息：有的守卫与「文件读不到」同形（都抛），只有消息能区分是谁拦的。
+    const auto genError = [&](const std::string& text) {
+        writeSelftestText(base + "/scene.lua", text);
+        try {
+            makeProfile(base + "/profile", o);
+        } catch (const std::exception& e) {
+            return std::string(e.what());
+        }
+        return std::string();
+    };
+    const std::string noProfileNoEntities
+        = std::regex_replace(sceneLua, std::regex(R"rx(\n\s*scene_profile\s*=\s*"[^"]*",)rx"), "\n");
+    c.chk("entities 门：既无 entities 又无 scene_profile = 抛（装靶位置不存在）",
+        noProfileNoEntities != sceneLua && genThrows(noProfileNoEntities));
+    const auto tailAt = sceneLua.rfind('}');
+    c.chk("entities 门：scene_profile 与顶层 entities 并存 = 抛（两来源冲突）",
+        tailAt != std::string::npos
+            && genThrows(sceneLua.substr(0, tailAt)
+                + "    entities = { { type = \"model\", file = \"models/x.glb\" } },\n"
+                + sceneLua.substr(tailAt)));
+    // 档名带 .lua = 引擎会拼成 <name>.lua.lua。断言消息而不是「抛没抛」：不带守卫时
+    // 读文件那一步同样抛（消息是路径不存在），两种成因长得一样，只有消息能区分。
+    const std::string suffixErr = genError(std::regex_replace(sceneLua,
+        std::regex(R"rx(scene_profile\s*=\s*"[^"]*")rx"),
+        "scene_profile = \"bistro_exterior.lua\""));
+    c.chk("entities 门：档名自带 .lua 后缀 = 生成期点名拒绝（不是引擎启动期「文件不存在」）",
+        suffixErr.find("不是合法档名") != std::string::npos, suffixErr);
+    writeSelftestText(base + "/scene.lua", sceneLua);  // 还原（后续用例/复用同一基底时不留脏）
 }
 
 }  // namespace RGL::imgqa

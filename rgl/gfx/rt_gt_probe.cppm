@@ -408,6 +408,7 @@ std::expected<std::vector<RtGtProbeDirect>, Error> RtGtProbe::Impl::traceAndRead
 			"gt-probe"); !submitted)
 		return std::unexpected(std::move(submitted).error());
 	std::vector<RtGtProbeDirect> out(pairs);
+	(void)stagingBuffer.invalidate();  // 债-225：GPU_TO_CPU 非 coherent，读前失效
 	std::memcpy(out.data(), stagingBuffer.getMappedData(), static_cast<size_t>(outBytes));
 	return out;
 }

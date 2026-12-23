@@ -250,8 +250,13 @@ struct ProfileOpts {
     /// ⚠ 只在交付配置路径有实现（同第 6 枚）；覆写失败（`csm` 块或键不存在）抛。
     bool overrideShadowForceCascade = false;
     int shadowForceCascadeValue = -1;
-    /// **第 8 个例外**（`shadow-edge-ruler`）：true = 把交付配置 `scene.lua` 的**顶层 `entities`
-    /// 表**整值覆写成 `deliveryEntitiesLua`（外层花括号由本工具补）。
+    /// **第 8 个例外**（`shadow-edge-ruler`）：true = 把交付配置里**真正生效的 entities 表**
+    /// 整值覆写成 `deliveryEntitiesLua`（外层花括号由本工具补）。
+    ///
+    /// 🔴 2026-11-21 场景默认下沉后 entities 的真相源由 `scene.lua` 的 `scene_profile`
+    /// 选择键决定（`docs/场景档_plan.md` §3）：没有它 = 覆写 `scene.lua` 顶层 `entities`；
+    /// 有它 = 覆写 `scenes/<name>.lua` 顶层 `entities`（两来源并存被引擎判为启动错误，
+    /// 所以本门绝不把 entities 写回全局）。定位与写后读回同一套顶层判据。
     ///
     /// 为什么这**不算**「工具再抄一份真相」（同第 6/7 枚的判据）：本仪器的被测对象是**程序化靶**
     /// （`tools/qa_scenes.py` 产出的 `models/shadow_edge_rig.glb` + 同目录簇产物），「装进场景的是
@@ -259,7 +264,7 @@ struct ProfileOpts {
     /// ProfileOpts」性质不同（那枚不是任何判据的自变量）。簇路径生效要求靶带 `.meshlets.bin`
     /// 产物（`rgl/main_scene.cppm` 的逐资产门），而级联/LOD 两枚自变量键只存在于交付配置
     /// ⟹ 必须走交付路径 + 换 entities。🔴 只在交付配置路径有实现，门开而无 `deliveryConfigDir`
-    /// 一律抛；覆写失败（`entities` 键不在 / 不唯一 / 形状不认识）抛，写后读回自检不同也抛。
+    /// 一律抛；覆写失败（entities 键不在 / 不唯一 / 形状不认识）抛，写后读回自检不同也抛。
     bool overrideDeliveryEntities = false;
     std::string deliveryEntitiesLua;  ///< entities 表**值内容**（不含外层花括号）
     /// **第 9 个例外门**（`shadow-edge-rebase`，相对坐标批 5 第 2 刀）：true = 覆写交付配置

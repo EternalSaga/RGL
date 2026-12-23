@@ -445,6 +445,7 @@ std::expected<std::vector<float>, Error> RtgiSurfaceBake::Impl::dispatchBatch(
 		"rtgi", "surface bake"); !submitted)
 		return std::unexpected(std::move(submitted).error());
 	std::vector<float> cells(cellBytes / sizeof(float));
+	(void)stagingCells.invalidate();  // 债-225：GPU_TO_CPU 非 coherent，读前失效
 	std::memcpy(cells.data(), stagingCells.getMappedData(), static_cast<size_t>(cellBytes));
 	return cells;
 }
@@ -509,6 +510,7 @@ std::expected<void, Error> RtgiSurfaceBake::run(const RtgiSurfaceBakeInput& inpu
 		if (!cells)
 			return std::unexpected(std::move(cells).error());
 		// counter 读回（waitIdle 之后直读常驻映射；跨批累加，见 dispatchBatch 的 counterIndex 注）。
+		(void)self.counterBuffer.invalidate();  // 债-225：GPU_TO_CPU 非 coherent，读前失效
 		const auto* counters = static_cast<const RtgiProbeGridCounter*>(
 			self.counterBuffer.getMappedData());
 		const uint32_t hits = counters[0].hits;

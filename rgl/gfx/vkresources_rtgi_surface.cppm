@@ -103,9 +103,24 @@ void writeSurfaceMapped(VmaBuffer& dst, const void* src, vk::DeviceSize bytes) {
 	vmaFlushAllocation(dst.allocatorBlock->handle, dst.allocation, 0, bytes);
 }
 
-/** 回退计数的常驻映射指针（install 写一次，退出读；reporter 是无参函数指针形态，
- *  进程级挂点先例 = bindGpuProfiler）。 */
-const uint32_t* gRtgiSurfaceCounter = nullptr;
+/** 回退计数的常驻映射视图：映射指针 + 失效所需的 (分配器句柄, 分配句柄)。
+ *  函数内 static（先例 = `device_fault_impl` 的轮询账）而不是 namespace 全局：它只在 install
+ *  写一次、退出收口读一次，是诊断账不是场景状态。三个字段都是**不持所有权**的裸句柄，不延长
+ *  分配器寿命；report 时 Resources 仍活着（映射指针本来也依赖这一点），之后不再被读。 */
+struct RtgiSurfaceCounterView {
+	VmaAllocator allocator = nullptr;
+	VmaAllocation allocation = nullptr;
+	const uint32_t* mapped = nullptr;
+};
+/**
+ * 回退计数视图的进程级单例（函数内 static = 无静态初始化顺序问题；先例 = `device_fault_impl`
+ * 的轮询账）。install 写一次，退出收口读一次。
+ * @return 视图引用（三个字段同处一份，避免"读的是这枚、失效的是那枚"）
+ */
+RtgiSurfaceCounterView& rtgiSurfaceCounterView() {
+	static RtgiSurfaceCounterView view;
+	return view;
+}
 
 }  // namespace
 
@@ -194,7 +209,9 @@ std::expected<void, Error> Resources::installRtgiSurfaceBuffers(
 	rtgiSurfaceCells = std::move(*cellBuf);
 	rtgiSurfaceMeta = std::move(*metaBuf);
 	rtgiSurfaceCounter = std::move(*counterBuf);
-	gRtgiSurfaceCounter = static_cast<const uint32_t*>(rtgiSurfaceCounter.getMappedData());
+	rtgiSurfaceCounterView() = RtgiSurfaceCounterView{rtgiSurfaceCounter.allocatorBlock->handle,
+		rtgiSurfaceCounter.allocation,
+		static_cast<const uint32_t*>(rtgiSurfaceCounter.getMappedData())};
 	rtgiSurfaceInstalled = true;
 	return {};
 }
@@ -206,12 +223,15 @@ std::expected<void, Error> Resources::installRtgiSurfaceBuffers(
 void reportRtgiSurfaceFallback() {
 	// 门关 / 未装表 = 一行都不打（门关零行纪律）；waitIdle 之后读常驻映射（退出收口与
 	// device-lost 两条路都在设备静默后）。
-	if (gRtgiSurfaceCounter == nullptr)
+	auto& view = rtgiSurfaceCounterView();
+	if (view.mapped == nullptr)
 		return;
 	auto* logger = RLLogger::getInstance();
 	if (!logger)
 		return;
-	const uint32_t count = *gRtgiSurfaceCounter;
+	// 债-225：计数 buffer 是 GPU_TO_CPU（非 coherent），设备静默后、读之前必须失效。
+	invalidateAllocation(view.allocator, view.allocation);
+	const uint32_t count = *view.mapped;
 	logger->info("rtgi: surface consume 回退像素累计 {}（fragment 原子上界口径；0 = 运行期"
 		"没观测到覆盖洞；结构下界见 'rtgi: surface consume' 启动汇总行）", count);
 	if (count > 0u)

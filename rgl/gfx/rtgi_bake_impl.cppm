@@ -431,8 +431,11 @@ std::expected<BakeCells, Error> RtgiBake::Impl::bakeOnce(const RtgiBakeInput& in
 		return std::unexpected(std::move(submitted).error());
 	BakeCells out;
 	out.total.resize(cellBytes / sizeof(float));
+	// 债-225：两块 staging 都是 GPU_TO_CPU（非 coherent），读前逐块失效。
+	(void)staging.invalidate();
 	std::memcpy(out.total.data(), staging.getMappedData(), static_cast<size_t>(cellBytes));
 	out.surface.resize(cellBytes / sizeof(float));
+	(void)stagingSurface.invalidate();
 	std::memcpy(out.surface.data(), stagingSurface.getMappedData(),
 		static_cast<size_t>(cellBytes));
 	return out;
@@ -548,6 +551,8 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 		const double msB = toMs(steadyNowNs() - startB);
 		if (auto copied = self.copyPlanesToImages(input); !copied)
 			return copied;
+		// 债-225：以下四块常驻映射都是 GPU_TO_CPU（非 coherent），各自读前失效。
+		(void)self.counterBuffer.invalidate();
 		const auto* counters =
 			static_cast<const RtgiProbeGridCounter*>(self.counterBuffer.getMappedData());
 		const uint32_t hitsA = counters[0].hits;
@@ -562,10 +567,12 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 				"miss 已退化成全黑，拒绝交付坏网格", skyMisses)});
 		// 逐射线命中读回（stagingHits = 高档全量；低档判据读前缀，同一批射线）。
 		std::vector<uint32_t> hitInst(hitBytes / sizeof(uint32_t));
+		(void)self.stagingHits.invalidate();
 		std::memcpy(hitInst.data(), self.stagingHits.getMappedData(),
 			static_cast<size_t>(hitBytes));
 		// M1a：UV 通路读回（stagingUV = 高档全量，与 hits 同序）。
 		std::vector<RtgiProbeGridUV> uvRecs(uvBytes / sizeof(RtgiProbeGridUV));
+		(void)self.stagingUV.invalidate();
 		std::memcpy(uvRecs.data(), self.stagingUV.getMappedData(), static_cast<size_t>(uvBytes));
 		// ④ 坏形态先出声再落盘（NaN = 求交/归一化坏了；全零 = 追交/加权没跑——落一份
 		//    "看起来新鲜"的坏网格正是 §1.8 点名的最贵错法，WARN 必须比文件先到人眼）。
@@ -582,6 +589,7 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 		self.linearFilterable = probeLinearFilter(self.device);
 		// ⑥ 平面 → 纹理用的是**高档** cells（planes 由 dispatch 直接写，纹理 = 高档形态）。
 		// M1b 对拍：逐实例判定/拒绝读回（同 counter 的读法，waitIdle 之后直读常驻映射）。
+		(void)self.maskStatBuffer.invalidate();
 		const auto* maskStatRaw = static_cast<const RtgiProbeGridMaskStat*>(
 			self.maskStatBuffer.getMappedData());
 		const std::vector<RtgiProbeGridMaskStat> maskStats(maskStatRaw,

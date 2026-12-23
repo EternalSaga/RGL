@@ -426,9 +426,10 @@ EVSSM 的 0.14% 就是缺陷而不是测量失败。
 **所以 N6d 的第一步必须是把这条判据落成 imgqa 子命令**（§5 的"判据先行"不是流程洁癖：
 没有它，F1/F2 修完只能靠肉眼说"看起来软了"）。
 
-**剩余**：债-16②（两套执行世界观，"收进图"已否决 → 只剩清晰度）· 债-16⑤ 另两半（pass 名
-`shadow/shadow1..3` vs 段名 `shadow0..3` 的编号口径、`light.frag` vs `model_light.frag`）·
-N6d EVSSM 修复批（要改着色器，**需用户放行**）。
+**剩余（2026-12-23 更新）**：债-16 已结案——② 两套执行世界观已通过 2026-12-22 渲染图收口三刀
+收口（EVSSM 矩链 / IZB / 点光 EVSSM 入图）；⑤ 的 pass 名与段名统一为 `shadow` + `shadow1..3`
+（级 0 同名，`shadowDrawSource(0) == shadowPassName()`），`model_light.frag` 已随 forward 刀②.2 删除，
+只剩 `light.frag`。N6d EVSSM 修复批（要改着色器，**需用户放行**）仍在其后。
 
 ## 6.1 N6d 步 0 已落地：`imgqa shadow-softness`（2026-10-09）
 

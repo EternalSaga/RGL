@@ -1,0 +1,15 @@
+{
+  "_comment": "markdown 表格列数棘轮基线（债-174：坏表行按文件记）。这些是**存量**——历史文档里代码跨度裸竖线 / 表头被绝对值记号撑开 / 裸换行拆行留下的坏行；只准降不准升：新增一条 = 新写的表列数不一致，处置是修表，不是来这里登记额度。确实清掉一批后用 `python3 tools/checks/main.py --update-md-table-baseline` 收账。判据三条口径 → tools/checks/md_table_checks.py 的 docstring。",
+  "total": 21,
+  "files": {
+    "docs/denoise_shape_plan.md": 4,
+    "docs/denoiser_replay_plan.md": 1,
+    "docs/device_generated_commands_research.md": 1,
+    "docs/phase14_plan.md": 1,
+    "docs/restir_spec.md": 2,
+    "docs/债140_跨驱动与上游取证.md": 1,
+    "docs/相对坐标地基_plan.md": 6,
+    "docs/还债实测数据.md": 3,
+    "docs/还债总账.md": 2
+  }
+}

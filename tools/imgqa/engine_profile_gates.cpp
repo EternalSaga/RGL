@@ -6,6 +6,7 @@
 
 #include "imgqa.h"
 #include "engine_lua_edit.h"
+#include "engine_profile_camera.h"  // deliverySceneProfileName：与机位写入共用一份档名解析
 
 #include <filesystem>
 #include <iomanip>
@@ -193,7 +194,18 @@ void applyShadowForceCascadeGate(const std::string& dir, const ProfileOpts& o)
  * `imgqa.h` 的 ProfileOpts 字段注释）。覆写器 = `overrideTopLevelValue`（命中数 != 1 /
  * 形状不认识 = 抛）；写后读回**必须与覆写同一套定位判据**（`topLevelValueOf` 顶层口径），
  * 否则「打偏到别的表而自检说没问题」的形态又回来了（requireBlockKey 的同一条纪律，顶层版）。
- * @throws entities 键不在/不唯一、读回不含给定值
+ *
+ * 🔴 2026-11-21 场景默认下沉后 entities 的真相源由 `scene.lua` 的 `scene_profile` 选择键决定
+ * （`docs/场景档_plan.md` §3；引擎侧拼接 = `scene_config_profile.cppm` 的
+ * `loadAndApplySceneProfile`）。两种形态，按同一套顶层判据裁决：
+ *  A) 无 `scene_profile`：entities 住 `scene.lua` 顶层（qa 历史配置 / 手写档）→ 就地覆写；
+ *  B) 有 `scene_profile = "<name>"`：entities 住 `scenes/<name>.lua` 顶层。此时**绝不能**
+ *     写回 scene.lua：引擎对两来源同名键做冲突检查（`checkProfileConflicts`）⟹ 写进去不是
+ *     「覆写生效」而是下一次启动直接报错。
+ * 两处都没有 = 装靶的位置不存在（写进空气 = 判据照跑而场景没换）⟹ 抛。
+ * 档名解析与机位写入（`writeCameraIntoSceneProfile`）共用 `deliverySceneProfileName`
+ * 一份：两者写的是同一份场景档，各解析一次 = 两个「档名是什么」的判据会各自漂。
+ * @throws entities 键不在/不唯一、两来源并存、档名拼不成路径、读回不含给定值
  */
 void applyDeliveryEntitiesGate(const std::string& dir, const ProfileOpts& o)
 {
@@ -202,14 +214,31 @@ void applyDeliveryEntitiesGate(const std::string& dir, const ProfileOpts& o)
     if (o.deliveryEntitiesLua.empty())
         throw std::runtime_error("overrideDeliveryEntities=true 而 deliveryEntitiesLua 为空"
             "——装进场景的是哪个实体都不知道，拒绝生成");
-    std::string sc = readTextFile(dir + "/scene.lua");
-    overrideTopLevelValue(sc, "scene.lua", "entities", "{ " + o.deliveryEntitiesLua + " }");
-    const std::string back = topLevelValueOf(sc, "entities", "scene.lua");
+    std::string file = "scene.lua";
+    std::string text = readTextFile(dir + "/" + file);
+    const std::string profileName = deliverySceneProfileName(text);
+    if (!profileName.empty()) {
+        if (hasTopLevelKey(text, "entities"))
+            throw std::runtime_error("scene.lua 同时写了顶层 `entities` 与 `scene_profile`"
+                "——引擎判为两来源冲突（启动错误）。本门不替你猜哪份是真的，先删其中一份");
+        file = "scenes/" + profileName + ".lua";
+        text = readTextFile(dir + "/" + file);
+    } else if (!hasTopLevelKey(text, "entities")) {
+        throw std::runtime_error("scene.lua 既没有顶层 `entities` 也没有 `scene_profile`"
+            "——装靶的位置不存在（写进空气 = 判据照跑而场景没换），拒绝生成");
+    }
+    overrideTopLevelValue(text, file, "entities", "{ " + o.deliveryEntitiesLua + " }");
+    const std::string back = topLevelValueOf(text, "entities", file);
     if (back.find(o.deliveryEntitiesLua) == std::string::npos)
-        throw std::runtime_error("scene.lua 覆写 entities 后自检失败：读回的不是 "
+        throw std::runtime_error(file + " 覆写 entities 后自检失败：读回的不是 "
             + o.deliveryEntitiesLua + "（读回 = " + back
             + "）——覆写打偏或被别处盖掉，拒绝在交付场景上跑靶判据");
-    writeTextFile(dir + "/scene.lua", sc);
+    // 同 requireLuaSyntax 的判据（它只看 profile 顶层目录，场景档在 scenes/ 子目录里），
+    // 在这里对**被写的那一份**补上：值跨度算错时先炸在生成期，而不是引擎的 '{' expected。
+    if (!bracesBalanced(text))
+        throw std::runtime_error(file + " 覆写 entities 后花括号不配对"
+            "——覆写原语吃掉了闭括号，拒绝把语法坏的配置交给引擎");
+    writeTextFile(dir + "/" + file, text);
 }
 /**
  * 第 9 个例外门（`shadow-edge-rebase`，相对坐标批 5 第 2 刀）：覆写交付配置 `runtime.lua` 的

@@ -451,6 +451,7 @@ std::expected<std::vector<RtgiProbeHit>, Error> RtGt::Impl::traceAndReadback(
 		"rtgt", "gt"); !submitted)
 		return std::unexpected(std::move(submitted).error());
 	// 读回（staging 的常驻映射此刻已可读；命中事实交给 run 去统计与落盘）。
+	(void)stagingBuffer.invalidate();  // 债-225：GPU_TO_CPU 非 coherent，读前失效
 	std::vector<RtgiProbeHit> hits(rayCount);
 	std::memcpy(hits.data(), stagingBuffer.getMappedData(), static_cast<size_t>(hitBytes));
 	return hits;

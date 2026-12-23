@@ -629,7 +629,8 @@ export [[nodiscard]] std::expected<VmaBuffer, Error> allocBufferWithDirection(
 		case BufferDirection::GpuWriteToHost:
 			// 读回 ring 同款（izb staging）：GPU_TO_CPU + MAPPED，**不带** SEQUENTIAL_WRITE
 			// （那是写侧提示）。host 读映射指针前靠 CB 末的 transfer→host barrier + 提交路径的
-			// waitIdle 排序。
+			// waitIdle 排序；**非一致性显存上还必须先 `VmaBuffer::invalidate()`**（债-225：
+			// GPU_TO_CPU 不保证 HOST_COHERENT，读前失效是调用方责任，见 VmaBuffer.cppm 契约）。
 			alloc.usage = VMA_MEMORY_USAGE_GPU_TO_CPU;
 			alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
 			break;

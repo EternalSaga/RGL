@@ -49,6 +49,7 @@ import render_graph;
 import vkerror;  // Error（compileRenderGraph 的 expected 失败侧）
 import scene_data;  // kActiveShadowCascades（render_graph 内部用它，但不 re-export）
 import pass_vocabulary;  // kAllPassStates / kMeshPassStates / kFullscreenPassStates / kAllDrawSources
+import scene_context;   // shadowPassName / shadowDrawSource（债-16 ⑤ 命名口径对账）
 import frame_draw_list;  // FrameDrawList / segmentSpan（段名词表的映射侧）
 // P2-a（长程计划 §7 T5）：velocity 的旧装饰器已删，本文件的 velocity/次序用例改喂 plan/ops
 // 与目录入口，所以需要特性层那几个模块（此前只有 test_render_graph_feature_compiler 引它们）。
@@ -1286,8 +1287,15 @@ TEST_CASE("buildShadowBasePasses：图首插 kActiveShadowCascades 个 pass + �
     REQUIRE(d.passes.size() == before + kActiveShadowCascades);
     CHECK(d.passes[0].name == "shadow");
     CHECK(d.passes[0].state == "shadow");
-    if (kActiveShadowCascades > 1)
+    // 债-16 ⑤：pass 名与段名同一编号口径（级 0 = shadow，级 ≥1 = shadow<n>；不再 pass
+    // 叫 shadow 而段叫 shadow0）。逐级钉住，免得某一侧单独改回去。
+    CHECK(d.passes[0].drawSource == shadowDrawSource(0));
+    CHECK(d.passes[0].drawSource == d.passes[0].name);
+    if (kActiveShadowCascades > 1) {
         CHECK(d.passes[1].name == "shadow1");  // 级 0 无后缀，级 ≥1 带序号
+        CHECK(d.passes[1].drawSource == shadowDrawSource(1));
+        CHECK(d.passes[1].drawSource == d.passes[1].name);
+    }
     // 每一级的 depth 输出 loadOp = **clear**（批 12.3d · B3，"各清各块"契约）：动态渲染的
     // clear 只作用于本 pass 的 renderArea（= 自己的分块子矩形，viewport 由下一条 TEST_CASE
     // 钉住）→ 分块互不重叠、清不到别级。若误改成 load（2026-09-29 4 级首测即"只清级 0"

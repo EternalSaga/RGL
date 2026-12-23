@@ -275,6 +275,7 @@ set(RGL_TEST_SOURCES
     test_features_gates.cppm     # 能力门真值表：depthClip 双条件/presentTiming 三合一/扩展清单（12.3d）
     test_asset_table.cppm        # AssetTable::expectedGeometrySlot 槽号算术契约（12.3d）
     test_slot_ledger.cppm        # sampler heap 申报制领槽：幂等 / 不同 owner 不同槽 / 超容量不越界（2026-10-04 槽相撞事故护栏）
+    test_vma_readback_contract.cppm  # 债-225 VmaBuffer 回读契约：invalidate() 在 const 面/返回 bool/空分配安全（设备层真失效归 gpu 套件）
     test_gltf_texcoord.cppm      # glTF TEXCOORD_0 vec2 步长 + 去索引展开（手构 GLB，2026-08-30 越界读回归，12.3d-C）
     test_gltf_attributes.cppm    # P1 标准 glTF：TANGENT VEC4（xyz+w 逐位、同三角不同手性）/ VEC3 历史兼容（UV Jacobian 符号两向）/ w=0 回落 / VEC2 与坏 accessor 整体失败 + textures[]→images[] 间接层（source != index）/ sampler REPEAT↔CLAMP_TO_EDGE/缺省/未知值 + prefersClampToEdgeSampler 正反 + 越界 texture/source 不整体失败 + KHR transmission/ior/volume/clearcoat/sheen 全字段/零扩展/int 值
     test_gltf_visibility.cppm    # P1 节点 extras 可见性元数据：two_story 风格全量映射（hide_group/kind/hideable/cutaway_default_hidden/inward_normal/light_persists）+ 缺 extras/非对象 extras 全默认 + 字段坏类型逐个回落（合法邻居仍生效）+ 同 mesh 多 node 只取首个

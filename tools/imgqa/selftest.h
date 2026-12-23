@@ -1,6 +1,6 @@
 #pragma once
 //
-// selftest.h —— `imgqa selftest` 的**跨 TU 共享层**（Checker + 两个共享断言辅助 + 131 条
+// selftest.h —— `imgqa selftest` 的**跨 TU 共享层**（Checker + 两个共享断言辅助 + 132 条
 // testXxx 声明）。
 //
 //   为什么拆：`selftest.cpp` 到 1927 代码行（工具侧上限 500）被文件护栏逼出刀。缝按**被测
@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1837
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1847
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   2026-11-18 读回通路批：1650 → 1705（+55）。**每族**都上过变异（不是逐条：拼名 / 空表
 //   那类平凡断言靠同族的夹具一起被覆盖，没单独买变异），可红的实测出处 =
@@ -140,6 +140,14 @@
 //   分格/三条守卫；变异红线见该 TU 头注）。
 //   2026-12-20 动态噪点：1823 → 1837（+14 全在新 TU `selftest_motion_noise.cpp`：摆幅/分格/
 //   朝向/focus/NaN 跳过与四条守卫；变异红线见该 TU 头注）。
+//   2026-12-23 债-221：1837 → 1840（+3 在 `selftest_velocity.cpp` ⑨：0..1 与 0..100 两把尺子
+//   同一份数据的闭式值 + 同数字不同刻度的可区分性；另两条命名面检查是 `static_assert`，不进
+//   本计数。可红性：把 percentileFraction 的 p 当 0..100 用（乘 100）→ 第一条红；把
+//   percentile100 改吃 0..1 → 第三条红）。
+//   2026-12-23 债-224 ②：1840 → 1847（+7 全在 `testDeliveryEntitiesGate`：下沉形态生成成功 /
+//   靶落在场景档 / 全局不新增 entities / 靶全文恰 1 份 / 无位置抛 / 两来源并存抛 / 档名带
+//   .lua 抛。可红性实测：把 scene_profile 分支判成恒假 → 4 条红；删掉档名后缀守卫 →
+//   第 7 条红（它断言消息，因为不带守卫时「读文件失败」同样抛）。
 //   声明·定义·cmdSelftest 调用三方集合——定义了没被路由 = 整条测试静默不跑，只有那条护栏抓。
 //   判据与盲区 → docs/风格检查规则.md §13。
 //
@@ -254,7 +262,7 @@ std::string captureStdout(F fn)
 #endif
 }
 
-// ── 131 条测试的声明（定义按仪器族分散在 `selftest*.cpp` 多个 TU——TU 条数不抄进注释，
+// ── 132 条测试的声明（定义按仪器族分散在 `selftest*.cpp` 多个 TU——TU 条数不抄进注释，
 //    glob 到谁是真相源；调用顺序只写在 `cmdSelftest`）──
 void testAttachmentStats(Checker& c);  // D 批：速度附件掩膜内中位/分位（selftest_velocity.cpp）
 void testMaterialMask(Checker& c);     // `material-check`：材质/隐藏组掩膜 + G-buffer 通道读数（selftest_material_mask.cpp）
@@ -283,6 +291,7 @@ void testShadowSoftnessArms(Checker& c);
 void testShadowSoftnessIzbForm(Checker& c);
 void testShadowSoftnessCommentTrap(Checker& c);
 void testShadowLuaSpanLastScalar(Checker& c);
+void testDeliveryEntitiesGate(Checker& c);  // 债-224 ②：entities 下沉进场景档后第 8 门仍装得上靶
 void testShadowSoftnessMetrics(Checker& c);
 void testShadowKernelScale(Checker& c);
 void testShadowKernelScaleSampling(Checker& c);

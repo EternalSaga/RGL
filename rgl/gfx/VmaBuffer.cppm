@@ -93,10 +93,38 @@ inline void unregisterAllocation(const SharedAllocator& block, VmaAllocation all
 }
 
 /**
+ * 对一块已映射分配做 host 侧**失效**（`vmaInvalidateAllocation` 的整块形态）。
+ *
+ * 为什么需要：`GPU_TO_CPU`（含 `BufferDirection::GpuWriteToHost`）只保证 HOST_VISIBLE、
+ * 偏好 HOST_CACHED，**不保证 HOST_COHERENT**。GPU 写完、host 读映射指针前必须先失效，
+ * 否则非一致性显存（独显）上可能读到旧值 / 脏值，而分配、提交、barrier 全部成功。
+ * HOST_COHERENT 分配上 VMA 内部直接短路成功，所以只在真正回读时调用（不要每次取映射
+ * 指针都调）。写方向（CPU→GPU）要的是 flush，不走本函数。
+ *
+ * 独立成自由函数（同 registerAllocation / unregisterAllocation 的形态）：只拿得到
+ * (分配器句柄, 分配句柄) 的长期挂点（如退出收口 reporter 的进程级视图）也能走同一份实现，
+ * 不必保存 `VmaBuffer` 成员的地址（Resources 一旦被移动就悬空）。
+ *
+ * @param allocator VMA 分配器句柄
+ * @param allocation 分配句柄
+ * @return true = 失效成功（或一致性内存由 VMA 短路）；false = 句柄无效或失效失败
+ */
+export inline bool invalidateAllocation(VmaAllocator allocator, VmaAllocation allocation) {
+	if (!allocator || !allocation)
+		return false;
+	return vmaInvalidateAllocation(allocator, allocation, 0, VK_WHOLE_SIZE) == VK_SUCCESS;
+}
+
+/**
  * VMA 托管 buffer 的 RAII 包装：持有 (buffer, allocation) 对，析构时
  * vmaDestroyBuffer 一并销毁；move-only（拷贝删除）。deviceAddress =
  * vkGetBufferDeviceAddress 结果（BDA 用途，0 = 未查询）；pMappedData =
  * 主机映射指针（nullptr = 未映射）。
+ *
+ * 🔴 host 读回契约：`VMA_MEMORY_USAGE_GPU_TO_CPU`（含 `BufferDirection::GpuWriteToHost`）
+ * 只保证 HOST_VISIBLE、偏好 HOST_CACHED，**不保证 HOST_COHERENT**。GPU 写完、host 读
+ * `getMappedData()` 之前**必须**先 `invalidate()`（见该方法注释）；写方向（CPU→GPU）不做
+ * invalidate，仍按既有 flush 路径。
  */
 export struct VmaBuffer {
 	SharedAllocator allocatorBlock;
@@ -166,6 +194,19 @@ export struct VmaBuffer {
 	vk::DeviceAddress getDeviceAddress() const { return deviceAddress; }
 	/** 主机映射指针（可能为 nullptr）。 */
 	void* getMappedData() const { return pMappedData; }
+
+	/**
+	 * GPU 写完、host 读映射内存前的**失效**（`invalidateAllocation` 的成员形态：整块分配）。
+	 *
+	 * 契约见文件内 `invalidateAllocation` 与 `VmaBuffer` 结构体注释：`GPU_TO_CPU` 不保证
+	 * host coherent，host 读 `getMappedData()` 之前必须调用本函数；HOST_COHERENT 分配上
+	 * VMA 内部短路，因此只在真正回读时调用。CPU→GPU 写路径不调用（要的是 flush）。
+	 *
+	 * @return true = 失效成功（或一致性内存短路）；false = 本对象无有效分配或失效失败
+	 */
+	bool invalidate() const {
+		return invalidateAllocation(allocatorBlock ? allocatorBlock->handle : nullptr, allocation);
+	}
 };
 
 /**

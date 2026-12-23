@@ -9,8 +9,8 @@
 
 namespace RGL::imgqa {
 
-/// 口径与"为什么本文件的样本容器不许从 float 改成 double"→ `attachment_stats.h` 声明处。
-double percentile100(const std::vector<float>& sorted, double p)
+/// 口径（0..1 分数刻度）与命名理由 → `attachment_stats.h` 声明处。
+double percentileFraction(const std::vector<float>& sorted, double p)
 {
     if (sorted.empty())
         return std::numeric_limits<double>::quiet_NaN();
@@ -20,8 +20,8 @@ double percentile100(const std::vector<float>& sorted, double p)
 
 namespace {
 /// float 样本 → `medianSorted` 吃的 `double` 序列（float→double 逐值精确，不改任何读数）。
-/// 为什么不干脆把三个样本容器改成 `double`：见上面 `percentile100` 那句「同名两刻度」警告——
-/// 一改，`percentile100(mags, 0.1)` 就静默改选 `imgqa.h` 那个 0..100 刻度的重载，p10 退化成最小值。
+/// 中位数只走 `medianSorted`；分位只走 `percentileFraction`（0..1）——两个名字各自唯一，
+/// 不再有"同名两刻度、由容器类型决定含义"的形态（债-221）。
 std::vector<double> asDouble(const std::vector<float>& v)
 {
     return {v.begin(), v.end()};
@@ -67,14 +67,14 @@ AttachmentStats computeAttachmentStats(const cv::Mat& vel, const cv::Mat& mask)
     std::sort(mags.begin(), mags.end());
     // 🔴 三个中位数走 `medianSorted` = **真中位**（偶数取两中间的平均）。改前吃的是
     // `percentile100(..., 0.5)` 的 `floor((n-1)·0.5)`，那是**下中位**：偶数样本上比真中位低
-    // 半个序（n=10 时给第 5 小而不是 5、6 的平均）。p10/p90 **仍走 `percentile100`**：
-    // 它们本来就是分位，口径不动（换成正经中位口径 = 换一台仪器，历史读数全部作废）。
+    // 半个序（n=10 时给第 5 小而不是 5、6 的平均）。p10/p90 **仍走分位** `percentileFraction`
+    // （0..1 刻度）：它们本来就是分位，口径不动（换成正经中位口径 = 换一台仪器，历史读数全部作废）。
     // 中位与分位**在同一份文件里并存**是刻意的，两种口径的名字不许互相顶替。
     out.medX = medianSorted(asDouble(xs));
     out.medY = medianSorted(asDouble(ys));
     out.medMag = medianSorted(asDouble(mags));
-    out.p10Mag = percentile100(mags, 0.1);
-    out.p90Mag = percentile100(mags, 0.9);
+    out.p10Mag = percentileFraction(mags, 0.1);
+    out.p90Mag = percentileFraction(mags, 0.9);
     return out;
 }
 

@@ -23,6 +23,7 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     DOC_POINTER_BASELINE_FILE, DOC_POINTER_EXAMPLE_FILES,
                     DOC_POINTER_IMGQA_CLI_TABLE, DOC_POINTER_JUSTFILE,
                     DOC_POINTER_MOVED_KEY,
+                    DOC_POINTER_TMP_KEY,
                     DOC_POINTER_PATH_EXTS, DOC_POINTER_PATH_ROOTS,
                     DOC_POINTER_REF_ROOTS, DOC_POINTER_UPDATE_CMD,
                     EXCLUDE_FILES,
@@ -674,6 +675,19 @@ def doc_pointer_checks() -> list[Warning]:
     🔴 基线不可用 / 扫描面为空 / 真相源解析出 0 条 ⟹ 一律 error 声明「本次未做任何对账」，
     绝不把"零警告"读成"指针都有效"（同 `rules_layers` / `rules_reflection` 的纪律）。
 
+    另两条独立判定（各自棘轮段，均 error 级）：
+
+    5. **目录搬迁口径**（`moved` 段）：指针写的是搬家前的目录、基名唯一命中——存在性判据
+       刻意容忍搬迁，但读的人看不出它旧了；新写一条旧口径即红。
+    6. **/tmp 口径**（`tmp` 段，债-176）：反引号里出现 `/tmp/` 前缀的路径。`/tmp` 是机器
+       本地临时盘（重启即蒸发），而它常被当读数出处 / 变异工装 / 原始日志的证据指针 ⟹
+       下一个会话按它复核时一条都读不到，最坏是唯一物证消失。`DOC_POINTER_PATH_ROOTS`
+       只认仓库根起的项目目录，`/tmp/...` **结构性**不在 ③ 的扫描面里——所以「0 警告」
+       与「43 条悬空」可以同时成立，这条就是补那个盲区。
+       **给出路（不是只说"不许写"）**：要当证据的东西要么**进仓库**（小文本 / 读数表，
+       直接写进任务文档或台账），要么落 `~/program/rgl-artifacts/<日期>_<主题>/` 并在
+       文档里写**相对主题名**而不是绝对路径（绝对路径绑的是这台机器）。
+
     扫描面/排除面见 `config.DOC_POINTER_*`（tools/checks/ 自身不扫：规则必然写出被禁名）。
     """
     warnings: list[Warning] = []
@@ -726,6 +740,7 @@ SCAN_BACKTICK: dict[str, int] = {}
 # 最近一次执行逐文件命中的条数（`--update-doc-pointer-baseline` 收账时的输入）
 LAST_BACKTICK_COUNTS: dict[str, int] = {}
 LAST_MOVED_COUNTS: dict[str, int] = {}
+LAST_TMP_COUNTS: dict[str, int] = {}
 
 
 def doc_pointer_readout() -> str:
@@ -743,6 +758,11 @@ def doc_pointer_counts() -> dict[str, int]:
 def doc_moved_counts() -> dict[str, int]:
     """最近一次执行"目录搬迁口径"的逐文件条数（与悬空分开计数，收账时一并写回）。"""
     return dict(LAST_MOVED_COUNTS)
+
+
+def doc_tmp_counts() -> dict[str, int]:
+    """最近一次执行「/tmp 口径」的逐文件条数（债-176；收账时与另两档一并写回）。"""
+    return dict(LAST_TMP_COUNTS)
 
 
 # 「基名 → 仓库内全部相对路径」索引，一次扫描多处共用（裸名判据 + 斜杠路径的搬迁容忍）。
@@ -923,8 +943,11 @@ def load_doc_pointer_baseline() -> tuple[dict[str, int], str | None]:
     return {str(k): int(v) for k, v in files.items()}, None
 
 
-def load_doc_pointer_moved_baseline() -> tuple[dict[str, int], str | None]:
-    """读"目录搬迁口径"棘轮段（同一基线文件的 `moved`）。缺失 = 未登记，不是零。"""
+def _load_doc_pointer_section(key: str) -> tuple[dict[str, int], str | None]:
+    """读基线文件里的一个分档段（`moved` / `tmp`）→ ({rel: 条数}, 不可用原因)。
+
+    缺失 = 未登记，**不是零**：调用侧据此报「本次未做任何对账」，别把没数读成干净。
+    """
     path = Path(ROOT) / DOC_POINTER_BASELINE_FILE
     if not path.is_file():
         return {}, f"基线文件不存在：{DOC_POINTER_BASELINE_FILE}"
@@ -932,33 +955,45 @@ def load_doc_pointer_moved_baseline() -> tuple[dict[str, int], str | None]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         return {}, f"基线文件读不出来：{DOC_POINTER_BASELINE_FILE}（{type(e).__name__}: {e}）"
-    moved = data.get(DOC_POINTER_MOVED_KEY) if isinstance(data, dict) else None
-    if not isinstance(moved, dict):
-        return {}, (f"基线缺 `{DOC_POINTER_MOVED_KEY}` 段（格式不符）："
-                    f"{DOC_POINTER_BASELINE_FILE}——用 `{DOC_POINTER_UPDATE_CMD}` 重建")
-    bad = sorted(str(k) for k, v in moved.items()
+    section = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(section, dict):
+        return {}, (f"基线缺 `{key}` 段（格式不符）：{DOC_POINTER_BASELINE_FILE}"
+                    f"——用 `{DOC_POINTER_UPDATE_CMD}` 重建")
+    bad = sorted(str(k) for k, v in section.items()
                  if isinstance(v, bool) or not isinstance(v, int))
     if bad:
-        return {}, (f"基线 `{DOC_POINTER_MOVED_KEY}` 有非整数条数："
-                    f"{DOC_POINTER_BASELINE_FILE} 的 {bad[:3]}")
-    return {str(k): int(v) for k, v in moved.items()}, None
+        return {}, (f"基线 `{key}` 有非整数条数：{DOC_POINTER_BASELINE_FILE} 的 {bad[:3]}")
+    return {str(k): int(v) for k, v in section.items()}, None
+
+
+def load_doc_pointer_moved_baseline() -> tuple[dict[str, int], str | None]:
+    """读"目录搬迁口径"棘轮段（同一基线文件的 `moved`）。缺失 = 未登记，不是零。"""
+    return _load_doc_pointer_section(DOC_POINTER_MOVED_KEY)
+
+
+def load_doc_pointer_tmp_baseline() -> tuple[dict[str, int], str | None]:
+    """读「/tmp 口径」棘轮段（同一基线文件的 `tmp`，债-176）。缺失 = 未登记，不是零。"""
+    return _load_doc_pointer_section(DOC_POINTER_TMP_KEY)
 
 
 def write_doc_pointer_baseline(counts: dict[str, int],
-                               moved: dict[str, int] | None = None) -> str:
+                               moved: dict[str, int] | None = None,
+                               tmp: dict[str, int] | None = None) -> str:
     """按当前条数重写棘轮基线（收账）；返回写入路径。
 
-    `moved` = 「目录搬迁口径」那一档（指针写的是搬家前目录、基名唯一命中）。两档都写，
-    否则收账只降价不降搬迁口径，下一次又会喊"可下调"。
+    三档都写：`files`（悬空/命令名）、`moved`（目录搬迁口径）、`tmp`（/tmp 口径，债-176）。
+    少写一档 = 收账只降一档，下一次又会喊"可下调"（或那一档整段被判「未登记」）。
     """
     files = {k: int(v) for k, v in sorted(counts.items())}
     moved_files = {k: int(v) for k, v in sorted((moved or {}).items()) if v > 0}
+    tmp_files = {k: int(v) for k, v in sorted((tmp or {}).items()) if v > 0}
     path = Path(ROOT) / DOC_POINTER_BASELINE_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(
         {"_comment": DOC_POINTER_BASELINE_COMMENT,
          "total": sum(files.values()), "files": files,
-         DOC_POINTER_MOVED_KEY: moved_files},
+         DOC_POINTER_MOVED_KEY: moved_files,
+         DOC_POINTER_TMP_KEY: tmp_files},
         ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return DOC_POINTER_BASELINE_FILE
 
@@ -990,9 +1025,36 @@ def _truth_source(pattern: str | tuple[str, ...], rx: re.Pattern[str],
     return names, None
 
 
+# ─── 判定 ⑥：/tmp 口径（债-176）──────────────────────────────────────────────
+# 机器本地临时盘路径：重启即蒸发，当证据出处引用 = 下一个会话读不到（最坏是唯一物证消失）。
+# 判据 = 反引号片段（去空白后）以 `/tmp/` 开头。刻意**不**判 `/tmp` 的其它出现形态：
+#   · 片段中间（`cp a /tmp/b`、`"/tmp/x"`）= 命令行/代码，不是"出处指针"（同 ③④ 的收窄理由）；
+#   · 裸 `/tmp`（无尾斜杠）= 目录名而非某个产物，且本仓实测引用都是具体路径。
+_TMP_PREFIX = "/tmp/"
+# 判据自检锚点：(片段, 期望是否判)。阳性对照必须在，阴性锚点钉住"不是路径的形态"。
+_TMP_POINTER_ANCHORS: tuple[tuple[str, bool], ...] = (
+    ("/tmp/opencode/readings/summary.json", True),   # 阳性对照
+    ("  /tmp/opencode/log.txt  ", True),             # 去空白后判
+    ("docs/mdi_plan.md", False),                     # 仓库内路径不归本条
+    ("/home/u/tmp/x.txt", False),                    # 只有**前缀**是 /tmp/ 才算
+    ("tmp/opencode/x.log", False),                   # 缺前导斜杠 = 相对路径
+    ("cp a /tmp/b", False),                          # 命令行里的 /tmp 不是出处指针
+)
+
+
+def _is_tmp_pointer(span: str) -> bool:
+    """判定 ⑥ 的判据本体：反引号片段是不是 /tmp 前缀路径（锚点自检吃同一个）。"""
+    return span.strip().startswith(_TMP_PREFIX)
+
+
 def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
-    """判定 ③④ 的驱动：扫反引号片段 → 逐文件计数 → 与棘轮基线比对。"""
+    """判定 ③④⑤⑥ 的驱动：扫反引号片段 → 逐文件计数 → 与棘轮基线比对。"""
     warnings: list[Warning] = []
+    # 先自检判定 ⑥ 的判据本体：阳性锚点必须判、阴性锚点必须不判（判据自己也会漂）。
+    for sample, want in _TMP_POINTER_ANCHORS:
+        if _is_tmp_pointer(sample) != want:
+            warnings.append(Warning("tools/checks/rules_text.py", 0,
+                f"/tmp 判据自检失败：{sample!r} 期望 {'判' if want else '不判'}", "error"))
     SCAN_BACKTICK.clear()
     if not files:
         SCAN_BACKTICK["文件"] = 0
@@ -1010,6 +1072,8 @@ def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
     hits: dict[str, list[tuple[int, str]]] = {}
     moved_counts: dict[str, int] = {}
     moved_hits: dict[str, list[tuple[int, str]]] = {}
+    tmp_counts: dict[str, int] = {}
+    tmp_hits: dict[str, list[tuple[int, str]]] = {}
     spans = paths = cmds = 0
     for rel in files:
         if rel in DOC_POINTER_EXAMPLE_FILES:
@@ -1021,6 +1085,16 @@ def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
             spans += 1
             span = m.group(1)
             line = src[:m.start()].count("\n") + 1
+            # 判定 ⑥（债-176）：反引号里的 /tmp 前缀路径。与 ③④ 分开计数：它不是
+            # "仓库里找不到"，而是**根本不在仓库**（机器本地临时盘）⟹ 扫描面结构性看不见它，
+            # 这正是本判据存在的理由（存量走同一基线文件的 `tmp` 段棘轮）。
+            if span.strip().startswith("/tmp/"):
+                tmp_counts[rel] = tmp_counts.get(rel, 0) + 1
+                tmp_hits.setdefault(rel, []).append((line,
+                    f"反引号里的 /tmp 路径 {span.strip()}：/tmp 是机器本地临时盘（重启即蒸发），"
+                    "下一个会话会把它当权威出处却读不到。要当证据的东西要么**进仓库**"
+                    "（小文本/读数表），要么落 `~/program/rgl-artifacts/<日期>_<主题>/` 并在文档里"
+                    "写**相对主题名**而不是绝对路径（绝对路径绑这台机器）——债-176"))
             cand, bad, pth = _bad_backtick_path(span, names)
             kind = "项目路径"
             if not cand and not cmd_off:
@@ -1052,12 +1126,15 @@ def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
     LAST_BACKTICK_COUNTS.update(counts)
     LAST_MOVED_COUNTS.clear()
     LAST_MOVED_COUNTS.update(moved_counts)
+    LAST_TMP_COUNTS.clear()
+    LAST_TMP_COUNTS.update(tmp_counts)
     baseline, bad_base = load_doc_pointer_baseline()
     SCAN_BACKTICK.update({"文件": len(files) - len(DOC_POINTER_EXAMPLE_FILES),
                           "反例豁免": len(DOC_POINTER_EXAMPLE_FILES),
                           "反引号": spans, "路径候选": paths,
                           "命令候选": cmds, "命中": base_total,
                           "搬迁口径": sum(moved_counts.values()),
+                          "tmp 口径": sum(tmp_counts.values()),
                           "基线": sum(baseline.values()) if not bad_base else 0})
     # 🔴 三条"规则空转"失效：扫描面非空却一个反引号都没抓到（正则坏了）、真相源解析出 0 条、
     # 基线不可用。任何一种都不许把"零警告"读成"已对账"。
@@ -1132,6 +1209,33 @@ def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
         elif cur < base:
             warnings.append(Warning(rel, 0,
                 f"搬迁口径可下调 {cur} < {base}——用 `{DOC_POINTER_UPDATE_CMD}` 收账"))
+    # ── 判定 ⑥：「/tmp 口径」棘轮（债-176）──
+    # /tmp 路径结构性不在 ③ 的扫描面里（DOC_POINTER_PATH_ROOTS 只认仓库根起的项目目录），
+    # 所以「0 警告」与「43 条悬空」曾经同时成立。单独计数、只准降：新写一条即红，文案指
+    # 持久盘约定（给出路），不是只说「不许写」。
+    tmp_base, bad_tmp = load_doc_pointer_tmp_baseline()
+    if bad_tmp:
+        warnings.append(Warning(DOC_POINTER_BASELINE_FILE, 1,
+            f"/tmp 口径棘轮**本次未做任何对账**：{bad_tmp}"
+            f"（当前 {sum(tmp_counts.values())} 条未比对）", "error"))
+        return warnings
+    for rel in sorted(set(tmp_counts) | set(tmp_base)):
+        cur, base = tmp_counts.get(rel, 0), tmp_base.get(rel, 0)
+        if rel not in tmp_counts:
+            if base > 0:
+                warnings.append(Warning(rel, 0,
+                    f"/tmp 口径基线仍记 {base} 条但该文件已清零/不在扫描面——"
+                    f"用 `{DOC_POINTER_UPDATE_CMD}` 收账"))
+            continue
+        if cur > base:
+            for line, why in tmp_hits[rel]:
+                warnings.append(Warning(rel, line, why, "error"))
+            warnings.append(Warning(rel, 0,
+                f"/tmp 口径条数上升 {cur} > {base}——把证据产物挪到持久盘并在文档里写相对主题名，"
+                f"基线只准降（确实清了才用 `{DOC_POINTER_UPDATE_CMD}`）", "error"))
+        elif cur < base:
+            warnings.append(Warning(rel, 0,
+                f"/tmp 口径可下调 {cur} < {base}——用 `{DOC_POINTER_UPDATE_CMD}` 收账"))
     return warnings
 
 

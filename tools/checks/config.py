@@ -391,6 +391,15 @@ DOC_POINTER_BASELINE_FILE = "tools/checks/doc_pointer_baseline.json"
 # （2026-11-12 分层搬迁时用户拍板"不改文档"，351 处指针一次性放行），容忍的代价 = 读的人
 # 看不出这条指针旧了、搬第二次就成悬空。故单独计数、只准降：新写一条旧口径即红。
 DOC_POINTER_MOVED_KEY = "moved"
+# 判定 ⑥ 的「/tmp 口径」棘轮段（同一基线文件里的 `tmp`，债-176）：反引号里写成
+# `/tmp/...` 的机器本地路径。`/tmp` 是临时盘（重启即蒸发），而文档习惯把它当读数出处 /
+# 变异工装 / 原始日志的证据指针 ⟹ 下一个会话按它复核时一条都读不到，最坏是唯一物证消失
+# （devcoredump blob、一次性判据脚本）。存量只准降：新增一条即红。
+# 证据产物的持久盘约定（「给出路」的那一半，规则文案也指向它）：
+#   · 小文本 / 读数表 → **进仓库**（就地写进任务文档或台账）；
+#   · 大产物 / 图片 / 日志 → `~/program/rgl-artifacts/<日期>_<主题>/`，文档里写**相对主题名**
+#     而不是绝对路径（绝对路径绑的是这台机器）。
+DOC_POINTER_TMP_KEY = "tmp"
 DOC_POINTER_UPDATE_CMD = "python3 tools/checks/main.py --update-doc-pointer-baseline"
 DOC_POINTER_BASELINE_COMMENT = (
     "反引号指针棘轮基线（§1.7 判定 ③④：反引号里写成项目路径 / `just 配方` / `imgqa 子命令`"
@@ -400,6 +409,20 @@ DOC_POINTER_BASELINE_COMMENT = (
     f"`{DOC_POINTER_MOVED_KEY}` 段 = 判定 ⑤「目录搬迁口径」（指针写的是搬家前的目录、基名唯一命中），"
     "同样只准降——它单独计数的理由见 config 里 DOC_POINTER_MOVED_KEY 的注释。"
     "判据与排除形态 → docs/风格检查规则.md §1.7。")
+
+# ─── markdown 表格列数护栏（md_table_checks，债-174）────────────────────────────
+# 扫描面 = doc_pointer_files() 里的 .md（同一套目录/排除面；规则与存量处置 → 模块 docstring）。
+# 存量棘轮基线（机制先例 = jargon_baseline.json）：按文件记坏行数，只准降不准升。
+MD_TABLE_BASELINE_FILE = "tools/checks/md_table_baseline.json"
+MD_TABLE_UPDATE_CMD = "python3 tools/checks/main.py --update-md-table-baseline"
+# 规则全景文档必须原样写出被禁形态才讲得清判据（同 DOC_POINTER_EXAMPLE_FILES 的理由）：
+# 演示「坏表长什么样」的示例会被规则当成真坏行，故整份豁免（其余 .md 照管）。
+MD_TABLE_EXAMPLE_FILES = ("docs/风格检查规则.md",)
+MD_TABLE_BASELINE_COMMENT = (
+    "markdown 表格列数棘轮基线（债-174：坏表行按文件记）。这些是**存量**——历史文档里"
+    "代码跨度裸竖线 / 表头被绝对值记号撑开 / 裸换行拆行留下的坏行；只准降不准升："
+    "新增一条 = 新写的表列数不一致，处置是修表，不是来这里登记额度。"
+    f"确实清掉一批后用 `{MD_TABLE_UPDATE_CMD}` 收账。判据三条口径 → tools/checks/md_table_checks.py 的 docstring。")
 
 # 退役文档：文件名（含后缀）→ 退役理由 + 现在的归宿。名字**再次出现**即 error——
 # 删一份文档只有在全仓指针清零后才成立，而"从 git 里捞回来重建一份"是最容易复发的形态。

@@ -335,6 +335,7 @@ std::expected<RtGtBounce::Impl::Readback, Error> RtGtBounce::Impl::traceAndReadb
 	Readback rb;
 	rb.cells.resize(probes);
 	rb.hitInst.resize(static_cast<size_t>(probes) * samples);
+	(void)stagingBuffer.invalidate();  // 债-225：GPU_TO_CPU 非 coherent，读前失效
 	const auto* base = static_cast<const std::byte*>(stagingBuffer.getMappedData());
 	std::memcpy(rb.cells.data(), base, static_cast<size_t>(cellBytes));
 	std::memcpy(rb.hitInst.data(), base + cellBytes, static_cast<size_t>(hitBytes));

@@ -484,6 +484,8 @@ void GpuCull::recordFanoutDispatch(vk::raii::CommandBuffer& cmd, OffGraphSync& s
 }
 
 uint32_t GpuCull::readCullResult(uint32_t slot) {
+	// 回读失效（债-225）：GPU_TO_CPU 不保证 host coherent；本函数就是真正读它的地方。
+	(void)readback[slot].invalidate();
 	readbackSeqPtr[slot] = static_cast<const std::byte*>(readbackMapped[slot]) + kCullCountBytes;
 	// 可见数由 meshCmdX 位统计（count 区的 reserved 保留未用——旧 visible atomicAdd
 	// 无人清零已删，2026-09-15）

@@ -412,6 +412,7 @@ std::expected<void, Error> RtgiEmissiveBake::run(const RtgiEmissiveBakeInput& in
 		if (auto d = recordEmissiveDispatch(self.device, self.resources, *self.shader, input,
 				*buffers, self.images, cellBytes); !d)
 			return d;
+		(void)(*buffers)[3].invalidate();  // 债-225：GPU_TO_CPU 非 coherent，读回前失效
 		const uint32_t nonzero = countNonzeroEmissiveProbes((*buffers)[3], probeCount);
 		const auto props = self.device.getPhysicalDevice().getFormatProperties(
 			vk::Format::eR32G32B32A32Sfloat);

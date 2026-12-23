@@ -215,6 +215,24 @@ const ProceduralPresetTable& loaded() {
 }
 
 /**
+ * 取一枚预设的模型本体，装载缺失即 REQUIRE 红（债-166）。
+ *
+ * 🔴 为什么不写 `proceduralPresetOf(type)` 之后直接 `->model`：对空 optional 解引用是 UB。产品侧一旦返回空
+ * （数据档缺项 / 前缀判断改了 / 装载失败），测试二进制的表现是**段错误 rc=-11** 而不是 doctest 红
+ * ——崩溃会连带吞掉同一次运行里其余用例的读数与汇总，"哪些用例过了"变成未知。
+ * REQUIRE 之后再取值，保证"缺预设"永远是一条可读的红行。
+ *
+ * @param type 预设类型名
+ * @return 模型本体（进程内静态单例，只读）
+ */
+const GltfModel& requireModel(std::string_view type) {
+	const auto preset = proceduralPresetOf(type);
+	REQUIRE_MESSAGE(preset.has_value(), "预设缺失: " << type);
+	REQUIRE(preset->model != nullptr);
+	return *preset->model;
+}
+
+/**
  * 全部预设（**逐条来自加载值**；三角形数才是手算闭式）。
  *
  * ⚠ 返回**值**而不是引用：表中 `model` 是指向静态存储期单例的指针，值拷贝安全；
@@ -231,7 +249,7 @@ std::vector<PresetCase> allPresets() {
 		uint32_t want = kWantBoxTriangles;
 		if (p.shape == ProcShapeKind::uvSphere)
 			want = kWantSphereTriangles;
-		out.push_back(PresetCase{p.type, p.key, proceduralPresetOf(p.type)->model, want});
+		out.push_back(PresetCase{p.type, p.key, &requireModel(p.type), want});
 	}
 	return out;
 }
@@ -445,7 +463,7 @@ TEST_CASE("proc_presets：尺度闭式（盒/地面张成 ±0.5³ / 球半径恒
 	builtinDataPath();  // 内置档 = 源树那份（引擎的 CWD 相对路径在测试里打不开）
 	{
 		INFO("盒");
-		const auto& prim = onlyPrim(*proceduralPresetOf("proc_box")->model, "proc_box");
+		const auto& prim = onlyPrim(requireModel("proc_box"), "proc_box");
 		const auto b = boundsOf(prim.vertices);
 		for (uint32_t a = 0; a < 3u; ++a) {
 			// 逐位取等：0.5 是二进制精确值，生成器只做加减 ⟹ 写成近似比较会放过"半轴算成 0.25"
@@ -453,14 +471,14 @@ TEST_CASE("proc_presets：尺度闭式（盒/地面张成 ±0.5³ / 球半径恒
 			CHECK(std::bit_cast<uint32_t>(b.hi[a]) == std::bit_cast<uint32_t>(kWantHalfExtent));
 		}
 		// 保守包围球 = 盒对角线之半（"装得下"与"不比闭式大"由 expectNear 的等式同时钉住）
-		const auto& model = *proceduralPresetOf("proc_box")->model;
+		const auto& model = requireModel("proc_box");
 		expectNear(model.bounds.radius, kWantBoxRadius, 1e-6, 0.0);
 		for (uint32_t a = 0; a < 3u; ++a)
 			expectNear(model.bounds.center[a], 0.0, 0.0, 1e-7);
 	}
 	{
 		INFO("地面（与盒同为单位盒 ⟹ 同一条尺度闭式；形状靠实体 scale，见预设模块注释）");
-		const auto& model = *proceduralPresetOf("proc_ground")->model;
+		const auto& model = requireModel("proc_ground");
 		const auto& prim = onlyPrim(model, "proc_ground");
 		const auto b = boundsOf(prim.vertices);
 		for (uint32_t a = 0; a < 3u; ++a) {
@@ -471,7 +489,7 @@ TEST_CASE("proc_presets：尺度闭式（盒/地面张成 ±0.5³ / 球半径恒
 	}
 	{
 		INFO("球");
-		const auto& model = *proceduralPresetOf("proc_sphere")->model;
+		const auto& model = requireModel("proc_sphere");
 		const auto& prim = onlyPrim(model, "proc_sphere");
 		// 球心在原点（生成器以原点为中心）⟹ 顶点到原点距离恒 = 半径。
 		// 🔴 期望半径 = **手写字面值**（不是加载值）：加载值与它的对账在「拓扑闭式」那条里。
@@ -491,7 +509,7 @@ TEST_CASE("proc_presets：尺度闭式（盒/地面张成 ±0.5³ / 球半径恒
 	}
 	{
 		INFO("墙（三个半轴逐轴对账：8m 宽 × 5m 高 × 10cm 厚）");
-		const auto& model = *proceduralPresetOf("proc_wall")->model;
+		const auto& model = requireModel("proc_wall");
 		const auto& prim = onlyPrim(model, "proc_wall");
 		const auto b = boundsOf(prim.vertices);
 		// 逐轴**不同**的期望值 ⟹ 顺带钉住"哪个半轴进哪个轴"（写成同一个 ±0.5 的循环就抓不到换轴，
@@ -532,14 +550,14 @@ TEST_CASE("proc_presets：墙是薄板（加载到的三半轴互不相等 + 厚
 	CHECK(procWallIsThin(wantRole("wall")));
 	// 🔴 墙 ≠ 盒的几何（逐位比较顶点）：撞成同一份 ⟹ "墙"这枚预设白加，而**画面照样满**
 	//（盒拉大成墙那么宽，看着也像一面墙），只有逐位比较抓得住。
-	const auto& boxPrim = onlyPrim(*proceduralPresetOf("proc_box")->model, "proc_box");
-	const auto& wallPrim = onlyPrim(*proceduralPresetOf("proc_wall")->model, "proc_wall");
+	const auto& boxPrim = onlyPrim(requireModel("proc_box"), "proc_box");
+	const auto& wallPrim = onlyPrim(requireModel("proc_wall"), "proc_wall");
 	CHECK_FALSE(bitwiseEqual(boxPrim.vertices, wallPrim.vertices));
 	// 🔴 上面那条的**反向对照**（阳性锚点）：地面**故意**与盒同几何（形状靠实体 scale，见
 	// `procGroundModel` 的注释），所以同一条比较对地面必须为**真**。没有这一条，"墙 ≠ 盒"红与
 	// "bitwiseEqual 恒真"长得一模一样，判据就失去了意义（skill rgl-test-discipline：辅助函数
 	// 也要有独立判据）。两条一起把 helper 钉死在"真能分辨同与不同"。
-	const auto& groundPrim = onlyPrim(*proceduralPresetOf("proc_ground")->model, "proc_ground");
+	const auto& groundPrim = onlyPrim(requireModel("proc_ground"), "proc_ground");
 	CHECK(bitwiseEqual(boxPrim.vertices, groundPrim.vertices));
 }
 
@@ -547,7 +565,7 @@ TEST_CASE("proc_presets：外观在预设这一层（产物字段 == 加载值�
 	builtinDataPath();  // 内置档 = 源树那份（引擎的 CWD 相对路径在测试里打不开）
 	for (const auto& p : loaded().presets) {
 		INFO("预设 " << p.type);
-		const auto& prim = onlyPrim(*proceduralPresetOf(p.type)->model, p.type);
+		const auto& prim = onlyPrim(requireModel(p.type), p.type);
 		// 🔴 **产物逐位等于加载值**：这一条判的是"上外观那一步（paintPreset）真的生效了"。
 		// 它与下面"两两不同色"是两件事——后者判档里的颜色能不能分开，本条判引擎有没有把档里的
 		// 颜色搬进模型。缺了它，"装载对了但忘了上外观（退回 glTF 缺省钝金属）"就只剩 metallic 那条。
@@ -700,7 +718,7 @@ TEST_CASE("proc_presets：上传前对账两半边（预设非空 = 阳性；畸
 	CHECK(diagnoseUploadableModel(emptyWall, "builtin:proc_wall").has_value());
 	// 反向的反向：非空模型（哪怕键是空串）一律放行——
 	// 判据不许顺手扩大射程去管"三角形太少"之类它不负责的事
-	CHECK_FALSE(diagnoseUploadableModel(*proceduralPresetOf("proc_box")->model, "").has_value());
+	CHECK_FALSE(diagnoseUploadableModel(requireModel("proc_box"), "").has_value());
 }
 
 TEST_CASE("proc_presets：确定性单例（同预设两次取到同一份数据；各枚是不同对象）") {

@@ -30,17 +30,17 @@ struct AttachmentStats {
     double medX = 0.0;     ///< 速度 x 的真中位（`medianSorted`，px）
     double medY = 0.0;     ///< 速度 y 的真中位（`medianSorted`，px）
     double medMag = 0.0;   ///< |v| 的真中位（`medianSorted`，px）
-    double p10Mag = 0.0;   ///< |v| 的 p10（分位，`percentile100` 口径，非中位）
+    double p10Mag = 0.0;   ///< |v| 的 p10（分位，`percentileFraction` 口径 **0..1**，非中位）
     double p90Mag = 0.0;   ///< |v| 的 p90（同上）
 };
 
-/// 下标 = floor((n-1)·p)；空集给出 NaN（由调用方计数守卫，不在这里悄悄给 0）。
-/// ⚠ 本文件这枚 `percentile100` 的 `p` 是 **0..1**，与 `imgqa.h` 那枚同名的 **0..100** 刻度
-/// **不是同一把尺子**（重载按形参容器分开：这里吃 `vector<float>`，那边吃 `vector<double>`）。
-/// 正因为两个刻度共用一个名字，本文件的样本容器**不许**为了少一次转换就从 `float` 改成
-/// `double` —— 一改，`percentile100(mags, 0.1)` 静默改选 `imgqa.h` 那个重载，p10 退化成最小值，
-/// 编译照过、不抛、只出鬼数（中位数因此才走 `asDouble` 现拷一份）。
-[[nodiscard]] double percentile100(const std::vector<float>& sorted, double p);
+/// 下标 = floor((n-1)·p)，`p` 是 **0..1** 分数（不是 0..100 百分数）；空集给出 NaN（由调用方
+/// 计数守卫，不在这里悄悄给 0）。
+/// ⚠ 与 `imgqa.h::percentile100`（`p` 是 **0..100**）刻意不同名：此前两枚同名重载只靠样本容器
+/// 类型（`vector<float>` vs `vector<double>`）区分，传错容器不报错、只静默换刻度（债-221）。
+/// 名字分开后，本文件的样本容器仍是 `float`（不为了少一次转换改 `double`）：`percentile100`
+/// 只吃 `vector<double>`，改类型会静默改选另一个接口的旧形态从编译期就不可能再发生。
+[[nodiscard]] double percentileFraction(const std::vector<float>& sorted, double p);
 
 /// 掩膜内速度统计。vel 必须 CV_32FC4、mask 必须 8UC1、尺寸相同；否则抛 std::invalid_argument。
 [[nodiscard]] AttachmentStats computeAttachmentStats(const cv::Mat& vel, const cv::Mat& mask);

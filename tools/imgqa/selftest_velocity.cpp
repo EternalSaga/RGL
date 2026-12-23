@@ -1,11 +1,11 @@
 // selftest_velocity.cpp —— D 批（债-35 ②）`attachment-stats` 纯度量层的自检段。
 // 缝按仪器切（同 selftest_rawdiff.cpp 的先例）：算子只吃合成 cv::Mat，不读盘、不启引擎。
-// 8 条断言：常量场中位闭式 / 掩膜只算命中格 / 有效位剔除 / 真中位 5.5 + p10/p90 分位 /
-// 格式守卫抛 / `medianSorted` 三条直接锚（奇、偶、空集）。
-// 后三条测的是 `image.cpp::medianSorted`（`imgqa.h` 声明），落在本 TU 的原因：本仪器的
-// `medX/medY/medMag` 是它的消费者，口径与消费者并排读；`selftest.h` 的 TU 分工表按**仪器族**
-// 切，不按被测函数的定义文件切（先例 = 本 TU 早已覆盖 `attachment_stats` 那枚 `percentile100`
-// 的口径，而它同样住在度量层）。
+// 12 条断言：常量场中位闭式 / 掩膜只算命中格 / 有效位剔除 / 真中位 5.5 + p10/p90 分位 /
+// 格式守卫抛 / `medianSorted` 三条直接锚（奇、偶、空集）/ 债-221 两刻度三条（0..1 vs 0..100）。
+// `medianSorted` 三条测的是 `image.cpp::medianSorted`（`imgqa.h` 声明），落在本 TU 的原因：本仪器
+// 的 `medX/medY/medMag` 是它的消费者，口径与消费者并排读；`selftest.h` 的 TU 分工表按**仪器族**
+// 切，不按被测函数的定义文件切（先例 = 本 TU 早已覆盖 `attachment_stats` 那枚
+// `percentileFraction` 的口径，而它同样住在度量层）。
 #include "selftest.h"
 #include "attachment_stats.h"
 
@@ -16,6 +16,15 @@
 #include <vector>
 
 namespace RGL::imgqa {
+
+namespace {
+/// 命名面静态检查的载体（债-221）：requires 里的表达式必须依赖模板参数，失败才会成 false
+/// （非依赖的坏表达式在 requires 里仍是硬错）。
+template <typename T>
+concept Percentile100Callable = requires(T v) { percentile100(v, 0.5); };
+template <typename T>
+concept PercentileFractionCallable = requires(T v) { percentileFraction(v, 0.5); };
+}  // namespace
 
 void testAttachmentStats(Checker& c)
 {
@@ -87,6 +96,26 @@ void testAttachmentStats(Checker& c)
         medianSorted(std::vector<double>{1.0, 2.0, 3.0, 4.0}) == 2.5);
     c.chk("medianSorted 空集 → NaN（不是 0：0 是合法中位数，占不了「没数」那个位置）",
         std::isnan(medianSorted({})));
+    // ⑨ 债-221：0..1 与 0..100 两把尺子不再同名。同一份数据 {10,20,30,40,50}：
+    //    percentileFraction(0..1) p=0.5 → 下标 floor(4·0.5)=2 → 30；
+    //    percentile100(0..100) q=50   → 下标 floor(4·50/100)=2 → 30（同一点同值，两接口对得上）；
+    //    percentile100 吃同一个数字 0.5 → 下标 floor(4·0.005)=0 → 10（旧同名重载下这里静默给 30）。
+    //    最后一格是刻度混淆的可观测差：名字分开后，传错刻度不再"编译通过、静默换含义"。
+    {
+        const std::vector<float> mags{10.f, 20.f, 30.f, 40.f, 50.f};
+        const std::vector<double> asDoubles{10.0, 20.0, 30.0, 40.0, 50.0};
+        c.chk("percentileFraction：0..1 刻度 p=0.5 → 30", percentileFraction(mags, 0.5) == 30.0);
+        c.chk("percentile100：0..100 刻度 q=50 → 30（与上一条同一点同值）",
+            percentile100(asDoubles, 50.0) == 30.0);
+        c.chk("同数字不同刻度可区分：percentile100(q=0.5) → 10，不是 percentileFraction 的 30",
+            percentile100(asDoubles, 0.5) == 10.0);
+        // 命名面编译期锚：旧同名重载已不存在（vector<float> 只能进 percentileFraction）。
+        // 用 concept 而不是裸 requires：非依赖的坏表达式在 requires 里是硬错，不会失败成 false。
+        static_assert(!Percentile100Callable<std::vector<float>>,
+            "percentile100 不许再接受 vector<float>：那是 0..1 刻度的旧同名重载（债-221）");
+        static_assert(PercentileFractionCallable<std::vector<float>>);
+        static_assert(Percentile100Callable<std::vector<double>>);
+    }
 }
 
 }  // namespace RGL::imgqa

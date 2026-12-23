@@ -523,6 +523,7 @@ void runCoreChecks(Checker& c)
     testShadowSoftnessIzbForm(c);
     testShadowSoftnessCommentTrap(c);
     testShadowLuaSpanLastScalar(c);
+    testDeliveryEntitiesGate(c);
     testShadowSoftnessMetrics(c);
     testShadowKernelScale(c);
     testShadowKernelScaleSampling(c);

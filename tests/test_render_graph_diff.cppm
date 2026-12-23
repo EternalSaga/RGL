@@ -372,8 +372,11 @@ TEST_CASE("图哈希字节锚：字段清单少一格 / 换顺序 / 改拼写都
 	// 2026-12-20 再录 graph[2] 两枚：DI 直出时域累积新增 `rtgi_di_out_hist` 附件、final 的
 	// 三条历史读边与 `rtgi_di_commit_out` 帧末 blit ⟹ 只有含 DI plan 的那张图变了。
 	// 其余三枚 activeGraphHash / 三枚 attachmentTableHash 逐位不变（重录范围只到变动那张）。
+	// 2026-12-23 再录 graph[1..3] 三枚 activeGraphHash：债-16 ⑤ 统一 pass 名与段名编号口径
+	// （级 0 段名 shadow0 → shadow，与 shadowPassName() 同名）⟹ 含阴影段的图摘要内容变了；
+	// attachmentTableHash 与不含阴影段的 graph[0] 逐位不变。
 	static constexpr std::array<std::string_view, 4> kActiveAnchors{
-		{"cbd2ed688eb195b8", "1d7b953f4ba87de3", "32563dbb3116a2d1", "1d7b953f4ba87de3"}};
+		{"cbd2ed688eb195b8", "36751babcbd902dc", "481e7562296c6eae", "36751babcbd902dc"}};
 	static constexpr std::array<std::string_view, 4> kAttachmentAnchors{
 		{"1241c08df58003fe", "10ed96a48241ecc3", "bf3055b7771120cb", "19e77cb42c515394"}};
 	const auto graphs = hashAnchorGraphs();

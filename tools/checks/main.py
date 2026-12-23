@@ -83,7 +83,7 @@ from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         editor_ui_home_checks, editor_ui_home_readout,
                         imgui_namespace_checks, imgui_namespace_readout,
                         doc_moved_counts, doc_pointer_checks,
-                        doc_pointer_counts, doc_pointer_readout,
+                        doc_pointer_counts, doc_pointer_readout, doc_tmp_counts,
                         generated_init_checks, generated_init_counts,
                         generated_init_readout,
                         graph_fact_predicate_checks, graph_fact_predicate_readout,
@@ -106,6 +106,8 @@ from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         hot_reload_coverage_checks, SCAN_HOT_RELOAD,
                         write_hot_reload_baseline, wallclock_checks,
                          wallclock_readout, wallclock_scope_checks)
+from md_table_checks import (load_md_table_baseline, md_table_checks, md_table_counts,
+                             md_table_readout, write_md_table_baseline)
 from models import Thresholds, Warning
 from tool_baseline import compare as compare_baseline
 from tool_baseline import load_baseline, write_baseline
@@ -220,6 +222,10 @@ def parse_args() -> argparse.Namespace:
                     help="用当前裸 Vulkan 资源生命周期 C API 命中条数重写 "
                          "raw_vulkan_baseline.json（§19 存量棘轮收账；上升时**不要**用它，"
                          "处置是把调用点改成 VmaBuffer / vk::raii::*）")
+    ap.add_argument("--update-md-table-baseline", action="store_true",
+                    help="用当前 markdown 表格坏行数重写 md_table_baseline.json"
+                         "（债-174 存量棘轮收账；**先确认**没有新写坏的表再用它，"
+                         "上升时不要用它，那是修表的活儿）")
     return ap.parse_args()
 
 
@@ -416,11 +422,26 @@ def main() -> None:
             old = load_doc_pointer_baseline()[0]
             merged = {k: v for k, v in doc_pointer_counts().items() if v > 0}
             moved = {k: v for k, v in doc_moved_counts().items() if v > 0}
-            path = write_doc_pointer_baseline(merged, moved)
+            tmp = {k: v for k, v in doc_tmp_counts().items() if v > 0}
+            path = write_doc_pointer_baseline(merged, moved, tmp)
             print(f"[style-check] 反引号指针基线已重写: 悬空 {sum(old.values())} → "
                   f"{sum(merged.values())} 条 / {len(old)} → {len(merged)} 个文件；"
-                  f"搬迁口径 {sum(moved.values())} 条 / {len(moved)} 个文件 → {path}")
+                  f"搬迁口径 {sum(moved.values())} 条 / {len(moved)} 个文件；"
+                  f"/tmp 口径 {sum(tmp.values())} 条 / {len(tmp)} 个文件 → {path}")
         warnings.extend(doc_pointer_checks())
+        # markdown 表格列数（债-174）：与反引号指针同一种棘轮形态（按文件记存量，只准降）。
+        if args.update_md_table_baseline:
+            md_table_checks()
+            if not md_table_readout():
+                print("[style-check-ERROR] 表格列数基线**未重写**：本次扫描面未运行"
+                      "（覆盖面读数为空）——先修规则，别把「没数」写进基线", file=sys.stderr)
+                sys.exit(2)
+            old_t = load_md_table_baseline()[0]
+            merged_t = {k: v for k, v in md_table_counts().items() if v > 0}
+            path_t = write_md_table_baseline(merged_t)
+            print(f"[style-check] 表格列数基线已重写: {sum(old_t.values())} → "
+                  f"{sum(merged_t.values())} 条 / {len(old_t)} → {len(merged_t)} 个文件 → {path_t}")
+        warnings.extend(md_table_checks())
         warnings.extend(judgments_pointer_checks())
         # 已退役配置键的「可执行配方」对账（§1.10）：§1.7 只认路径、不认符号名，删掉的配置键
         # 会以「抄了就能跑的旧配方」形态留在文档里。判定与不判散文的理由 → rules_text 同名函数。
@@ -562,6 +583,9 @@ def main() -> None:
         bp_readout = doc_pointer_readout()
         print("[style-check] 反引号指针对账: "
               + (bp_readout if bp_readout else "**本次未执行**（规则没跑到）"))
+        mt_readout = md_table_readout()
+        print("[style-check] 表格列数对账: "
+              + (mt_readout if mt_readout else "**本次未执行**（规则没跑到）"))
         # 退役配置键配方的读数（§1.10）：「命中 0」与「扫了 0 个文件 / 0 个围栏」必须一眼可分
         rk_readout = retired_config_key_readout()
         print("[style-check] 退役键配方对账: "
