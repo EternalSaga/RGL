@@ -4,6 +4,8 @@
 > SSAO 双通道链砍掉（`rtgi.enabled` / `ao.mode` / SSAO 通道及其 shader 全部退役，
 > RT 成为硬前置），把地基弄干净；**本计划不混在那次清理里实施**。
 > 型式先例：`docs/rtao_plan.md`（通道形状 + 验收机位 + 读数）、`docs/rtgi_plan.md`（长程分刀）。
+> **通用前置已单拎**：§5 材质分账、§4.6 重投影收敛、§2.3 场景辐亮度场与持久缓存对现行 RTGI/RTAO/IBL/SSR 路线
+> 立刻有益且不依赖 SSGI ⟹ 先按 `docs/渲染共享底座_plan.md` 实施，SSGI/GTAO 等该计划收口后再开工。
 > 🔴 **当前 RGL 没有全局特效分级/tier 体系**：特效是各自独立的特性门/图 plan；本文「低档」
 > 只是「SSGI+GTAO 路线」的口语说法，不是要新增一个运行时 tier 枚举（§6）。
 
