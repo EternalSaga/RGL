@@ -186,12 +186,19 @@ constexpr std::array<std::string_view, 7> kRestirAllHistNames{
 	kRestirHist0Name, kRestirHist1Name, kRestirHist2Name, kRestirHistMetaName,
 	kRestirSurfaceHist0Name, kRestirSurfaceHist1Name, kRestirSurfaceHist2Name};
 
+/// `rtgi_volume_field.slang` 的 9 枚 SH9 系数 3D 纹理 binding 变量名（顺序 = SH 系数序，
+/// 与 `Resources::ensureRtgiGridSlots` 返回的槽数组逐位对齐）。名字必须与 shader 声明逐字
+/// 相同（`makeMappedCompute` 按名查表）；抽成常量是为了不漏第 i 枚、也便于源树判据对账。
+constexpr std::array<std::string_view, Resources::kRtgiGridImageCount> kRtgiGridBindingNames{
+	"rtgiGrid0", "rtgiGrid1", "rtgiGrid2", "rtgiGrid3", "rtgiGrid4",
+	"rtgiGrid5", "rtgiGrid6", "rtgiGrid7", "rtgiGrid8"};
+
 }  // namespace
 
 RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, const RtgiTraceSlots& slots,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-	vk::Extent2D renderExtent, bool enabled, uint32_t candidates) {
+	uint32_t gridSamplerSlot, vk::Extent2D renderExtent, bool enabled, uint32_t candidates) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），与同链其余类逐字同一条构造性保证
 	// ——出厂四枚截图锚的逐位不变由这条保证，不是"建了但旁路"。
 	if (!enabled)
@@ -219,6 +226,15 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 	// 🔴 随槽号一起从烘焙取，不在这里数 TLAS 实例数（那是第二个真相源）。
 	instanceCount = slots.instanceCount;
 
+	// ── 体场 9 枚 3D 纹理的堆槽（binding 36..44）──
+	// 幂等取号（烘焙期 `installRtgiGridImages` 覆写同槽；未烘焙/设备不支持线性过滤时仍是
+	// 1×1×1 零占位图，shader 按 `rtgiParams.grid.x <= 0.5` 走回落路径、一次都不采样）。
+	// 🔴 失败必须响亮：少一枚描述符 = VVL/未映射或指到别的图，画面照动；这里拒绝构造。
+	const auto gridSlots = resources.ensureRtgiGridSlots();
+	if (!gridSlots)
+		refuseRtgiRestir(fmt::format(
+			"rtgiGrid0..8 槽领取失败（ensureRtgiGridSlots）：{}", gridSlots.error().describe()));
+
 	// ── 输出：三张 reservoir 图 + 一张元数据图（storage 槽给 g_outReservoir0/1/2 + g_outVariance）──
 	const auto reservoirStorages = ensureRestirStorages<4>(rtCache, renderExtent,
 		kRestirInitImageNames);
@@ -230,11 +246,12 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 		kRestirSurfaceImageNames);
 
 	// ── shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
-	// 只映射 SPV 真引用的 20 条（g_tlas..g_outSurfaceMat + sceneHeader + rtgiParams +
-	// sceneIrradiance + lightArray）。债-210：
-	// 候选射线起点过 `sceneToRtSpace`、天空假点也在 RT 空间，35 真被引用。`import scene` 还声明
-	// 的 27/28/29/30/31/32 未被引用即被死代码消除 ⟹ 不给它们烘 mapping
-	// （逐字同 `RtgiRealtime` 那段，理由与实测口径在那边）。
+	// 只映射 SPV 真引用的 30 条（g_tlas..g_outSurfaceMat + sceneHeader + rtgiParams +
+	// sceneIrradiance + lightArray + 体场 rtgiGrid0..8 + sampler rtgiGridSampler）。
+	// 债-210：候选射线起点过 `sceneToRtSpace`、天空假点也在 RT 空间，35 真被引用。
+	// `import scene` 还声明的 28/29/30/31/32 未被引用即被死代码消除 ⟹ 不给它们烘 mapping；
+	// `import rtgi_volume_field` 还声明自发光场 64..72（本 pass 不调用），同样未引用即被
+	// 死代码消除 ⟹ 不映射（逐字同 `RtgiRealtime` 那段，理由与实测口径在那边）。
 	// ── 天空表绑哪一张：启动期划分判定（本臂是唯一消费者）──
 	//  · `skyNee.enabled` = 门开**且**确有集中亮源 → 绑 **B-only 表**（A 格 meanRGB 已被零掉）
 	//    ⟹ 本 pass 的 K 个余弦候选只覆盖 B，A 交给 `RtgiRestirResolve` 那根确定性阴影射线补回；
@@ -243,10 +260,11 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 	// 而 resolve 那侧读的是同一个（两边不同源 = 双计或漏计，症状是整体偏亮/偏暗一个与内容
 	// 成比例的常数）。`g_skyBase` 恒绑原表：两级查表第一级要能定位到 A 格（副本的三边平面
 	// 逐字保留），只是查出来的辐亮度是 0。判据与 `RtgiRealtime` 那段同构、同一个来源。
-	// ⚠ 本 pass 的 **SPV 一字未改**，换的只是输入 buffer ⟹ "加了 NEE" 的读数差里不会混进
-	//   "候选循环被重编"这一项（这条干净性是对照臂先立的，逐字沿用）。
+	// ⚠ 这里只换输入 buffer（SPV 不变的是 skyNee 那一刀）；W-C3b 起本 pass import
+	//   `rtgi_volume_field` 并读体场，SPV 已随「命中面环境读体场 + 回落」重编——旧"SPV 一字未改"
+	//   干净性论证只属于 skyNee 那一刀，不再对当前产物成立。
 	const uint32_t skyCellsSlot = slots.skyNee.enabled ? slots.skyCellsNoSun : slots.skyCells;
-	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
+	std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
 		{"g_tlas", HeapSlot{slots.tlas}},
 		{"g_colors", HeapSlot{slots.colors}},
 		{"g_skyCells", HeapSlot{skyCellsSlot}},
@@ -270,12 +288,26 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 		// 命中面着色（`rtgi_hit_lighting.slang`）：环境辐照度与灯数组。
 		// 🔴 辐照度绑的是 scene data 的辐照度区（与出厂 IBL 漫反射同一个值），不是另算一份 SH；
 		// 灯数组与出厂前向是**同一份**运行期灯 storage buffer（binding 24；点光位置已相对渲染原点）。
+		// 这两条只服务**回落路径**（体场未就绪时 `rtgiHitRadiance`）；体场就绪时 shader 不读它们，
+		// 但仍恒绑定（SPV 无条件声明；图形态只有一种）。
 		{"sceneIrradiance", HeapSlot{sceneData.irradianceSlot()}},
 		{"lightArray", HeapSlot{resources.forwardLightSlot()}},
 	};
+	// 体场 F_k：9 枚 SH9 系数 3D 纹理（binding 36..44），与 `ensureRtgiGridSlots` 的返回逐位对齐。
+	// 名字表 `kRtgiGridBindingNames` 与 `kRtgiGridImageCount` 同长（static_assert 防漏一枚）。
+	static_assert(kRtgiGridBindingNames.size() == Resources::kRtgiGridImageCount,
+		"rtgiGrid 名字表长度必须与 9 枚槽数组一致（漏一枚 = 某系数 3D 纹理永远读 0）");
+	for (uint32_t i = 0; i < Resources::kRtgiGridImageCount; ++i)
+		bindings.emplace_back(kRtgiGridBindingNames[i], HeapSlot{(*gridSlots)[i]});
+	// sampler heap：共享 LINEAR sampler（`rtgiGridSampler`，binding 45）。与资源堆分开映射
+	// （`makeMappedCompute` 混合重载；sampler 槽不能当 resource 槽乘错 descriptorSize）。
+	const std::vector<std::pair<std::string_view, HeapSamplerSlot>> samplerBindings{
+		{"rtgiGridSampler", HeapSamplerSlot{gridSamplerSlot}},
+	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
-		"generated_shaders/restir_init.comp.spv", bindings,
-		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
+		"generated_shaders/restir_init.comp.spv", bindings, samplerBindings,
+		resources.getDescriptorHeap().getDescriptorSize(),
+		resources.getSamplerHeap().getDescriptorSize(), &resources.computeAccessLog()));
 
 	if (auto* logger = RLLogger::getInstance())
 		// 🔴 第 5 刀：`g_skyCells` 绑的是**哪一张表**必须打进日志。它是划分契约那一半的
@@ -284,13 +316,17 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 		logger->info("rtgi restir: init half-res {}x{} / workgroup 8x8 / 余弦候选 "
 			"K={}（reservoir storage {} {} {} + variance {} + **surface** {} {} {} / "
 			"TLAS slot {} / 实例 {} / g_skyCells slot {} = **{}** / "
-			"**材质** albedo slot {} + metalrough slot {} = target 走标准 BRDF）",
+			"**材质** albedo slot {} + metalrough slot {} = target 走标准 BRDF / "
+			"**命中面环境** = 体场 SH9 rtgiGrid0..8 slot {}/{}/{}/{}/{}/{}/{}/{}/{} + sampler {}"
+			"（rtgiVolumeFieldReady 门；未就绪回落 rtgiHitRadiance + 未遮挡 SH × envIntensity））",
 			halfExtent.width, halfExtent.height, candidates,
 			reservoirStorages[0], reservoirStorages[1], reservoirStorages[2],
 			reservoirStorages[3], surfaceStorages[0], surfaceStorages[1], surfaceStorages[2],
 			slots.tlas, instanceCount, skyCellsSlot,
 			slots.skyNee.enabled ? "B-only（A 格已让给 resolve 的 NEE）" : "原表",
-			albedoSlot, metalroughSlot);
+			albedoSlot, metalroughSlot,
+			(*gridSlots)[0], (*gridSlots)[1], (*gridSlots)[2], (*gridSlots)[3], (*gridSlots)[4],
+			(*gridSlots)[5], (*gridSlots)[6], (*gridSlots)[7], (*gridSlots)[8], gridSamplerSlot);
 }
 
 void RtgiRestirInit::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,

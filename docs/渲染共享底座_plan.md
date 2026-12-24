@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a/D2b 已完成（EVSSM/hybrid 图属 RT + 整删 `externalImage`，`just test` 0 失败，SSGI 前置清零）；2026-12-24 W-C3a 已完成（最终场 F_k 写回 9 枚 3D 纹理、realtime=false A/B 已记）；下一步 C3b（`restir_init`/`rtgi_hit_lighting` 次级环境读体场）、C4 缓存、C2c 镜面探针与材质 A3c 余项按余力推进。
+> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a/D2b 已完成（EVSSM/hybrid 图属 RT + 整删 `externalImage`，`just test` 0 失败，SSGI 前置清零）；2026-12-24 W-C3a 已完成（最终场 F_k 写回 9 枚 3D 纹理、realtime=false A/B 已记）；2026-12-24 W-C3b 已完成（`restir_init` 命中面环境读体场 F_k + 未就绪回落旧路径，默认基线重锚 `d00a555d…`/`156239ba…`）；下一步 C4 持久缓存、C2c 镜面探针与材质 A3c 余项按余力推进。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -472,14 +472,34 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   Neumann 累加 F_k 相符；默认 `rtgi.realtime=true` 读屏幕空间 `rtgi_diffuse_full` 不经烘场故截图逐位不变（归因明确）。
   残留：C3b（`restir_init`/`rtgi_hit_lighting` 次级环境读体场）与 C3d（IBL/SSR/水面镜面，待 C2c）未做；轮数 >0 启动期
   多一条 CB/5 次更新，无性能预算读数（启动期一次性）。
+- **W-C3b 命中面环境读体场（2026-12-24）**：`restir_init.comp.slang` import `rtgi_volume_field`，命中几何分支按
+  `rtgiVolumeFieldReady()` 门：就绪时 `hitRender = rtSpaceToScene(hitPos)`（渲染相对空间）→ `E_field =
+  rtgiVolumeFieldIrradiance(hitRender, hitNrm)` → `L = lambertOutgoing(E_field, albedo)`（**不**调 `rtgiHitRadiance`、不叠
+  `irradianceSH*envIntensity` —— 场已是含直接光/环境/天空/多弹射的总场，避免双计）；未就绪（未烘/不支持线性过滤）逐字回落旧
+  `rtgiHitRadiance(... irradianceSH*envIntensity)`。`RtgiRestirInit` 构造期 `ensureRtgiGridSlots()` 幂等取 9 槽并逐名映射
+  `rtgiGrid0..8`（36..44）+ 混合 `makeMappedCompute` 映射 sampler heap `rtgiGridSampler`（45），装配链
+  `main_scene` 传 `samplers.ensureShared()` → `assembleRtgiTrace` → `registerRestirProduction` → `RtgiRestirInit`；
+  `computeAccess` 无新增 compute hazard（只读场槽由 bake/transfer 写）；`just reflect` 更新 `compute_access.json`/
+  `compute_bindings_generated.cppm`（restir_init 绑定 28→47，含被 DCE 的 emissive 声明）/`reflection_manifest.txt`。
+  单测 +2（`test_restir_gi` 源树契约 + `test_compute_bindings` 绑定面）；`just test` 2320/2320 0 失败；`checks --strict`/
+  `tools-check` 绿；默认 `smoke --sync` errors=0/hazard0；iterations=1/3 `--sync` 通过（p50 59.0→59.7→61.0，证明修正场进入
+  实时链）；`rtgi.realtime=false`（含关 `denoise_shape`/`denoise_split_tail`）`--sync` 通过；变异①场分支加回
+  `rtgiHitRadiance` 双计（4 断言红）②映射丢 `rtgiGrid8`（1 断言红）均 `cp` 还原重建绿。默认基线 A/B（iterations=0，F0 场）：
+  ext 旧 `6ff57d6e…` → 新 `d00a555d67da7c5c5b2ec8608cfebaf6beb4bff5ac9715bc6ca2305816df979`（95.7% 像素变，亮度均值
+  101.72→105.64 +3.86%，80.7% 变亮/12.5% 变暗，无白裁塌缩）；int 旧 `19ac7bb4…` → 新
+  `156239ba3cc262106ec067d86b823791c5140a4cf68e4329eea113c77d8357ce`（75.7% 变，亮度 64.19→82.31 +28.2%，室内场
+  低于未遮挡天空 SH 的漏光被收回后重新按空间辐亮度定标，主体变亮且无暗斑）；`docs/画面基线.md` 与
+  `tools/rtgi_gate_on.py` 锚已重锚（`just rtgi-gate-on` 过）。残留/风险：场用**烘焙时** `envIntensity`/灯/天空，运行时改
+  envIntensity/灯的标定不随场刷新（`SceneRadianceFieldHeader` 标志无 GPU 消费）；场仅漫反射 SH9（无镜面）；命中面材质仍为
+  逐实例 baseColorFactor（A3c MaterialLobes 缺口）；回落臂仅源树契约/逻辑验证，默认烘焙成功故 smoke 不触发；每命中候选多
+  10 个描述符 + 9 次 3D 采样，无性能预算读数。
 - **W-C4/C3 调研结论（未实施，待后续）**：
   - C4 键可用来源：`collectTlasInstances` 绝对空间实例表 + `MeshAsset` 拓扑字段 + instanceColors/instanceGeometries（只哈希
     stride/slot，禁设备地址）+ masks/maskAlphaMaps + `instanceColors` + 静态灯/太阳/ambient + sky HDR 内容键 +
     envIntensity + grid 参数 + iterations + 格式/版本/SPV 内容哈希。缺口：顶点/索引内容（需 model source 哈希）、
     蒙皮/动态 BLAS（`dynamicBlasCount()>0` 建议旁路缓存并出声）、纹理内容（烘焙只用 baseColorFactor+MASK alpha）；
     `rtOrigin`/device 身份是否入键、命中路径绕开诊断 dump（`rtgi-gate-on` 必须冷跑）、缺失文件需出声——均为需裁决项。
-  - C3 分层：C3a **已完成（见 §9.1）** = 最终 `F_k` 写回 9 枚 3D 漫反射纹理；C3b = `restir_init` 命中面环境改读体场（需补 `rtgiGrid*`/sampler 映射、SPV 重编，旧
-    “SPV 一字未改”干净性论证作废）；C3d IBL/SSR/水面镜面需等 C2c 镜面 probes，并受 `shadeAmbient` 冻结令约束（新入口
+  - C3 分层：C3a **已完成（见 §9.1）**、C3b **已完成（见 §9.1）**（`restir_init` 命中面环境读体场，默认基线已重锚）；C3d IBL/SSR/水面镜面需等 C2c 镜面 probes，并受 `shadeAmbient` 冻结令约束（新入口
     或单独 A/B）；A3c 的命中面 MaterialLobes 缺口仍在。冲突：`envIntensity` 天空/命中面两处标定不一致、band gain 只作用于
     `irradianceSH` 而不入烘焙场、场 header 无 GPU 承载、`rtgi_volume_field.slang` 过期注释等。
 - **SH9 能量问题（用户 2026-12-24 提示）**：当前烘焙主路径未“减去太阳”；真实施加的是 ReSTIR 的 B-only 天空表

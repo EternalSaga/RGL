@@ -11,8 +11,10 @@
 //     E_hit = E_env(N) + Σ_lights color · atten · max(N·L, 0)
 //
 // 其中 `albedo` 仍是那张逐实例颜色表（baseColorFactor 本来就是 albedo，不是辐亮度），
-// `E_env(N)` 由调用方按它手上的天空表示算好传入（实时链 = scene data 的 irradiance SH ×
-// env intensity；烘焙 = 同一批未遮挡天空 SH9 经 `scene.slang::sh9Irradiance` 卷积）。
+// `E_env(N)` 由调用方按它手上的天空表示算好传入（烘焙 = 同一批未遮挡天空 SH9 经
+// `scene.slang::sh9Irradiance` 卷积；实时链 = 体场未就绪回落时的 scene data irradiance SH ×
+// env intensity。W-C3b 起 `restir_init` 在场就绪时改读烘焙体场 F_k 的 E，走
+// `rtgi_units::lambertOutgoing(E_field, albedo)`，**不调用本函数**——本函数不负责体场）。
 //
 // 【为什么必须是共享函数而不是两处各写一遍】
 // 两个消费者（ReSTIR init 的逐候选、探针网格烘焙的逐射线）在**同一个估计量**上工作，只要有一
@@ -43,7 +45,7 @@ import sh9;     // kSh9Pi（π 的唯一声明点，不写裸字面量）
 /// @param fallbackColor 回落单灯颜色 × 强度（scene 头区 `SceneLight.color`）
 /// @param ambient       场景头区 ambient（无环境贴图时的常值环境项；直接加在出射上，不除 π）
 /// @param envIrradiance 命中法向处的环境辐照度 E_env(N)（**已含** intensity；调用方按自己的
-///                      天空表示算好）
+///                      天空表示算好。体场就绪时的消费者不走本函数，改走 `lambertOutgoing`）
 /// @return 出射辐亮度（非负的物理量；albedo = 0 或全黑场景 = 0）
 float3 rtgiHitRadiance(float3 albedo, float3 hitN, float3 hitP,
     float3 fallbackDir, float3 fallbackColor, float3 ambient, float3 envIrradiance)

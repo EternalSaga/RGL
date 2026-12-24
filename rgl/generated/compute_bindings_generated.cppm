@@ -169,8 +169,8 @@ namespace RGL {
 		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// restir_init.comp.slang（28 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 28> kComputeBindings_restir_init_comp_slang{{
+	// restir_init.comp.slang（47 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 47> kComputeBindings_restir_init_comp_slang{{
 		{"g_tlas", 0, false, true},
 		{"g_colors", 1, false, true},
 		{"g_skyCells", 2, false, true},
@@ -196,7 +196,26 @@ namespace RGL {
 		{"sceneSsr", 31, false, false},
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
+		{"rtgiGrid0", 36, false, true},
+		{"rtgiGrid1", 37, false, true},
+		{"rtgiGrid2", 38, false, true},
+		{"rtgiGrid3", 39, false, true},
+		{"rtgiGrid4", 40, false, true},
+		{"rtgiGrid5", 41, false, true},
+		{"rtgiGrid6", 42, false, true},
+		{"rtgiGrid7", 43, false, true},
+		{"rtgiGrid8", 44, false, true},
+		{"rtgiGridSampler", 45, false, false},
 		{"sceneTransmission", 56, false, false},
+		{"rtgiEmissiveGrid0", 64, false, true},
+		{"rtgiEmissiveGrid1", 65, false, true},
+		{"rtgiEmissiveGrid2", 66, false, true},
+		{"rtgiEmissiveGrid3", 67, false, true},
+		{"rtgiEmissiveGrid4", 68, false, true},
+		{"rtgiEmissiveGrid5", 69, false, true},
+		{"rtgiEmissiveGrid6", 70, false, true},
+		{"rtgiEmissiveGrid7", 71, false, true},
+		{"rtgiEmissiveGrid8", 72, false, true},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},
 	}};

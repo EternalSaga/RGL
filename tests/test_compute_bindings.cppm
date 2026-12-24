@@ -676,6 +676,34 @@ TEST_CASE("restir_resolve 的绑定面：17 条真资源 + scene 声明的 Const
 		}
 }
 
+TEST_CASE("restir_init 的绑定面：体场 rtgiGrid0..8 (36..44) 只读 + rtgiGridSampler(45) 进表") {
+	// W-C3b：restir_init import rtgi_volume_field，命中面环境改读烘焙体场 F_k。
+	// 期望值出处 = rgl/shaders/rtgi_volume_field.slang 的 `[[vk::binding(36..45)]]` 声明
+	// （逐条打开 shader 读实参，不抄生成物）。9 枚 Texture3D 是只读；sampler 是 none（两个方向 false）。
+	// 表里另有 64..72（同模块声明的自发光场）：本 pass 不调用 → SPIR-V DCE → 产品映射不烘，
+	// 但反射表是**声明面**（同 `import scene` 的 28..32 先例），所以总数 = 旧 28 + 19。
+	const auto b = computeBindings("restir_init.comp.slang");
+	REQUIRE(b.size() == 47);
+	for (uint32_t i = 0; i < 9; ++i) {
+		const std::string name = "rtgiGrid" + std::to_string(i);
+		const auto it = std::ranges::find(b, name, &RgComputeBinding::name);
+		REQUIRE_MESSAGE(it != b.end(), "restir_init 缺体场 binding 名：" << name);
+		INFO("binding=" << name);
+		CHECK(it->binding == 36u + i);
+		CHECK(it->readable);
+		CHECK_FALSE(it->writable);
+	}
+	const auto sampler = std::ranges::find(b, "rtgiGridSampler", &RgComputeBinding::name);
+	REQUIRE(sampler != b.end());
+	CHECK(sampler->binding == 45u);
+	CHECK_FALSE(sampler->writable);
+	CHECK_FALSE(sampler->readable);
+	// 回落路径的两条输入（灯数组 + 未遮挡天空 SH）仍在声明面，且号不变（旧路径不走丢）。
+	CHECK(resolveComputeBinding("restir_init.comp.slang", "lightArray") == 24u);
+	CHECK(resolveComputeBinding("restir_init.comp.slang", "sceneIrradiance") == 27u);
+	CHECK(resolveComputeBinding("restir_init.comp.slang", "rtgiParams") == 35u);
+}
+
 TEST_CASE("compute sampler 槽解析：water 的 envSamplerL → binding 5，错名/重复可归因") {
 	// 水面 E3（2026-12-19）：反射采样预滤波环境 cubemap 需要独立 sampler heap 映射。
 	// 名字 → 号仍走 compute binding 接口表；槽号由调用方给，解析只负责校验名字并绑定号。

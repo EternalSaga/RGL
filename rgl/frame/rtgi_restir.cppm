@@ -114,6 +114,11 @@ public:
 	 *                     **不**自己 ensure（第二份规格 = `checkSpec` 项数对账报漂移）。
 	 * @param metalroughSlot `gbuffer_metalrough` 的 SAMPLED_IMAGE 堆槽（binding 14，契约表序
 	 *                     `[3]`：`.r = metallic`、`.g = roughness`）。与 albedoSlot 同一条纪律。
+	 * @param gridSamplerSlot `rtgiGridSampler`（binding 45）在 **sampler heap** 的槽号
+	 *                     （= 装配层的 `SamplerLibrary::ensureShared()`；体场 9 张 3D 纹理共用）。
+	 *                     与 9 枚 `rtgiGrid0..8`（构造期 `Resources::ensureRtgiGridSlots()` 幂等取号）
+	 *                     一起烘进 shader object：命中面环境在 `rtgiVolumeFieldReady()` 时读体场 F_k，
+	 *                     未就绪（`rtgiParams.grid.x <= 0.5`）回落旧 `rtgiHitRadiance` 路径。
 	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算，不传半尺寸）
 	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated` **且** 配置 `rtgi.realtime`）。
 	 *                     false = 首行早退，零分配
@@ -124,13 +129,14 @@ public:
 	 *                     ⟹ 整幅写空 reservoir（画面 GI 全黑但**不报错**），那正是必须拒启动
 	 *                     而不能靠下游守卫的形态。
 	 * @throw std::runtime_error 门开时：K 越界、RT ensure 失败、reservoir 图无 storage 槽、
-	 *                           `makeMappedCompute` 的三类构造期抛（SPV 缺失 / binding 名解析
-	 *                           失败 / 未申报的 compute hazard）
+	 *                           `ensureRtgiGridSlots` 失败、`makeMappedCompute` 的三类构造期抛
+	 *                           （SPV 缺失 / binding 名解析失败 / 未申报的 compute hazard）
 	 */
 	RtgiRestirInit(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, const RtgiTraceSlots& slots, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-		vk::Extent2D renderExtent, bool enabled, uint32_t candidates);
+		uint32_t gridSamplerSlot, vk::Extent2D renderExtent, bool enabled,
+		uint32_t candidates);
 
 	/**
 	 * 录一次 dispatch（同链上其余类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。

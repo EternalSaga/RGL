@@ -1704,11 +1704,15 @@ export struct RenderBackEnd {
  *                 emplace 进 ctx、帧循环每帧写 `reprojectionPx`，本函数只把同一个 shared_ptr
  *                 递给 `RtgiRestirTemporal`，由它 `record` 时现取。任何一处改成拷值或让节点体
  *                 自己读 ECS，都会破坏「位移只有一个生产点」这条红线（静止档逐位不变的前提）。
+ * @param gridSamplerSlot 共享 LINEAR sampler 在 sampler heap 的槽号（`rtgiGridSampler` binding 45；
+ *        调用方 = 装配层的 `samplers.ensureShared()`）。透传给 `registerRestirProduction` →
+ *        `RtgiRestirInit`，与构造期幂等领取的 9 枚 `rtgiGrid0..8` 一起供体场查询。
  * @throw std::runtime_error 三条硬失败判据之一（详见定义处的文件头），无静默回落。
  */
 export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
-	Swapchain& swapchain, const std::optional<std::array<uint32_t, 5>>& gbSlots,
+	Swapchain& swapchain, uint32_t gridSamplerSlot,
+	const std::optional<std::array<uint32_t, 5>>& gbSlots,
 	RGL::RtgiBake* rtgiBake, uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 	uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
 	uint32_t rtgiRestirHistory, bool rtgiDenoiseShape,

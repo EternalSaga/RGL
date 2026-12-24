@@ -7720,6 +7720,125 @@ TEST_CASE("2026-11-20 灰蒙刀源树契约：unpack 交付支只交 diffuse（�
 //  - ecs_impl 把 `taa.payloadPrevOrigin = taa.prevOrigin;` 挪到帧尾推进之后（或删掉）→ 下方
 //    次序锚红（taaSystem 之后 prevOrigin 已是本帧原点，fill 会又算出 0 差）；
 //  - render_list_impl 传 `taa.prevOrigin` 而不是 `taa.payloadPrevOrigin` → 下方调用锚红。
+// ── W-C3b 源树契约：ReSTIR GI 命中面环境读烘焙体场 F_k，未就绪回落旧路径 ─────────────
+//
+// ## 变异红线声明（哪个变异让我红）
+//  ① 场分支里保留/加回 `rtgiHitRadiance(...)` 或 `irradianceSH(hitNrm) * envIntensity`
+//     （直接光 / 未遮挡环境双计）→ fieldBlock 内 `countAll(..., "rtgiHitRadiance(") == 0`
+//     或 `irradianceSH(`/`envIntensity == 0` 红；
+//  ② 删掉 `if (rtgiVolumeFieldReady())` 门（字段永远读体场）→ fallback 切片里
+//     `rtgiHitRadiance`/`irradianceSH(hitNrm) * envIntensity` 断言红；
+//  ③ 删掉 `lambertOutgoing` / 改成 `E_field * albedo`（π 多/少一次）→ fieldBlock 的
+//     `lambertOutgoing(` 断言红；
+//  ④ `rtgi_restir_impl.cppm` 少一枚 `rtgiGrid*` 名字、漏 `rtgiGridSampler` 映射或
+//     `ensureRtgiGridSlots` 失败不响亮 → 映射契约那段红；
+//  ⑤ 装配链没把 `samplers.ensureShared()` 传给 `assembleRtgiTrace` / 没透到
+//     `RtgiRestirInit` → 调用链那段红。
+TEST_CASE("W-C3b 源树契约：restir_init 命中面环境读体场 F_k（门 + lambertOutgoing）且回落旧路径 / 映射与装配透传") {
+	const std::string init = stripComments(readShader("restir_init.comp.slang"));
+	const std::string hitLighting = stripComments(readShader("rtgi_hit_lighting.slang"));
+	const std::string volume = stripComments(readShader("rtgi_volume_field.slang"));
+	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_restir_impl.cppm"));
+	const std::string restirIfc = stripComments(readRepoFile("rgl/frame/rtgi_restir.cppm"));
+	const std::string mainGi = stripComments(readRepoFile("rgl/app/main_gi.cppm"));
+	const std::string mainCpp = stripComments(readRepoFile("rgl/app/main.cppm"));
+	const std::string mainScene = stripComments(readRepoFile("rgl/app/main_scene.cppm"));
+	REQUIRE_MESSAGE(!init.empty(), "读不到 restir_init.comp.slang");
+	REQUIRE_MESSAGE(!hitLighting.empty(), "读不到 rtgi_hit_lighting.slang");
+	REQUIRE_MESSAGE(!volume.empty(), "读不到 rtgi_volume_field.slang");
+	REQUIRE_MESSAGE(!impl.empty(), "读不到 rtgi_restir_impl.cppm");
+	REQUIRE_MESSAGE(!restirIfc.empty(), "读不到 rtgi_restir.cppm");
+	REQUIRE_MESSAGE(!mainGi.empty(), "读不到 main_gi.cppm");
+	REQUIRE_MESSAGE(!mainCpp.empty(), "读不到 main.cppm");
+	REQUIRE_MESSAGE(!mainScene.empty(), "读不到 main_scene.cppm");
+
+	// ① shader import 与唯一开关：body 只在 `rtgiVolumeFieldReady()` 时读体场。
+	CHECK(init.find("import rtgi_volume_field;") != std::string::npos);
+	CHECK(volume.find("readRtgiParams().grid.x > 0.5") != std::string::npos);
+	const std::string branch = functionBody(init, "if (hitGeometry)");
+	REQUIRE_MESSAGE(!branch.empty(), "切不到 hitGeometry 分支（判据会恒真）");
+	const size_t gateAt = branch.find("if (rtgiVolumeFieldReady())");
+	REQUIRE_MESSAGE(gateAt != std::string::npos, "命中分支没有 rtgiVolumeFieldReady 门");
+	const std::string fieldBlock = functionBody(branch, "if (rtgiVolumeFieldReady())");
+	REQUIRE_MESSAGE(!fieldBlock.empty(), "切不到体场分支（花括号不配平？）");
+	// 坐标口径：命中点先回渲染相对空间（与 rtgiVolumeFieldIrradiance 的 P 同空间），再进门。
+	const size_t hitRenderAt = branch.find("const float3 hitRender = rtSpaceToScene(hitPos);");
+	REQUIRE_MESSAGE(hitRenderAt != std::string::npos, "命中点没有经 rtSpaceToScene 回渲染相对空间");
+	CHECK_MESSAGE(hitRenderAt < gateAt, "hitRender 换算排在体场门之后（顺序漂了）");
+	// 场分支：E_field = 体场辐照度；L = lambertOutgoing(E_field, albedo)；不许 double-add。
+	CHECK_MESSAGE(countAll(fieldBlock, "rtgiVolumeFieldIrradiance(hitRender, hitNrm)") == 1,
+		"体场分支必须按 (hitRender, hitNrm) 取 E，且恰一次");
+	CHECK_MESSAGE(countAll(fieldBlock, "lambertOutgoing(") == 1,
+		"体场分支必须走 rtgi_units::lambertOutgoing（π 唯一出处）");
+	CHECK_MESSAGE(countAll(fieldBlock, "rtgiHitRadiance(") == 0,
+		"体场分支又调了 rtgiHitRadiance（直接光/环境双计）");
+	CHECK_MESSAGE(countAll(fieldBlock, "irradianceSH(") == 0,
+		"体场分支又加未遮挡天空 SH（与烘焙场双计）");
+	CHECK_MESSAGE(countAll(fieldBlock, "envIntensity") == 0,
+		"体场分支又乘 envIntensity（场已是总场，不可再标定）");
+	// 反向 / 回落半边：else 支逐字保留旧路径（rtgiHitRadiance + irradianceSH*envIntensity）。
+	const std::string rest = branch.substr(gateAt + fieldBlock.size());
+	const size_t elseAt = rest.find("else");
+	REQUIRE_MESSAGE(elseAt != std::string::npos, "体场门没有 else 回落支");
+	const std::string elseBlock = rest.substr(elseAt);
+	CHECK_MESSAGE(elseBlock.find("rtgiHitRadiance(albedo, hitNrm, hitRender,") != std::string::npos,
+		"回落分支不再调旧 rtgiHitRadiance(albedo, hitNrm, hitRender, ...)");
+	CHECK_MESSAGE(elseBlock.find("irradianceSH(hitNrm) * envIntensity") != std::string::npos,
+		"回落分支不再用旧 irradianceSH(hitNrm) * envIntensity");
+	CHECK_MESSAGE(countAll(elseBlock, "rtgiVolumeFieldIrradiance(") == 0,
+		"回落分支混入了体场读取");
+	CHECK_MESSAGE(countAll(init, "rtgiHitRadiance(") == 1,
+		"restir_init 里 rtgiHitRadiance 应只在回落支恰一处");
+	CHECK_MESSAGE(countAll(init, "rtgiVolumeFieldIrradiance(") == 1,
+		"restir_init 里 rtgiVolumeFieldIrradiance 应恰一处");
+	// 共享函数本身仍是旧公式（不因新消费者改口径）。
+	CHECK(hitLighting.find("return albedo * (E / kSh9Pi + ambient);") != std::string::npos);
+
+	// ② C++ 节点体：9 枚体场槽幂等领取（失败响亮）+ 逐名映射 + sampler heap 混合重载 + 访问日志。
+	const std::string ctor = functionBody(impl, "RtgiRestirInit::RtgiRestirInit(");
+	REQUIRE_MESSAGE(!ctor.empty(), "切不到 RtgiRestirInit 构造体");
+	CHECK_MESSAGE(countAll(ctor, "ensureRtgiGridSlots()") == 1,
+		"构造体必须恰调一次 ensureRtgiGridSlots()");
+	CHECK(ctor.find("if (!gridSlots)") != std::string::npos);
+	CHECK(ctor.find("gridSlots.error().describe()") != std::string::npos);
+	CHECK(impl.find("kRtgiGridBindingNames") != std::string::npos);
+	for (int i = 0; i < 9; ++i) {
+		const std::string name = "\"rtgiGrid" + std::to_string(i) + "\"";
+		INFO("expected grid binding name " << name);
+		CHECK_MESSAGE(impl.find(name) != std::string::npos,
+			"rtgi_restir_impl.cppm 少体场绑定名 " << name);
+	}
+	CHECK_MESSAGE(countAll(impl, "\"rtgiGridSampler\"") == 1,
+		"rtgiGridSampler 映射名应恰一处");
+	const std::string expectedGridLoop
+		= "bindings.emplace_back(kRtgiGridBindingNames[i], HeapSlot{(*gridSlots)[i]});";
+	CHECK(ctor.find(expectedGridLoop) != std::string::npos);
+	CHECK(ctor.find("for (uint32_t i = 0; i < Resources::kRtgiGridImageCount; ++i)")
+		!= std::string::npos);
+	CHECK(ctor.find("{\"rtgiGridSampler\", HeapSamplerSlot{gridSamplerSlot}}") != std::string::npos);
+	CHECK(ctor.find("resources.getSamplerHeap().getDescriptorSize()") != std::string::npos);
+	CHECK(ctor.find("&resources.computeAccessLog()") != std::string::npos);
+	// 构造签名与接口声明都要有 gridSamplerSlot（与上面的 mixed overload 同一条线程）。
+	CHECK(impl.find("uint32_t gridSamplerSlot") != std::string::npos);
+	CHECK(restirIfc.find("uint32_t gridSamplerSlot") != std::string::npos);
+
+	// ③ 装配透传：main_scene 传 samplers.ensureShared() → main_gi → RtgiRestirInit。
+	const auto sceneCallAt = mainScene.find("assembleRtgiTrace(*computeRegistryRaw");
+	REQUIRE_MESSAGE(sceneCallAt != std::string::npos, "main_scene 找不到 assembleRtgiTrace 调用");
+	const std::string sceneCall = mainScene.substr(sceneCallAt, 400);
+	CHECK_MESSAGE(sceneCall.find("samplers.ensureShared()") != std::string::npos,
+		"main_scene 没有把 samplers.ensureShared() 传给 assembleRtgiTrace");
+	CHECK(mainCpp.find("uint32_t gridSamplerSlot") != std::string::npos);
+	CHECK(mainGi.find("uint32_t gridSamplerSlot") != std::string::npos);
+	CHECK_MESSAGE(mainGi.find("RtgiRestirInit>(device, resources, rtCache, sceneData,\n"
+		"\t\tslots, depthSlot, normalSlot, albedoSlot, metalroughSlot, gridSamplerSlot,")
+		!= std::string::npos,
+		"registerRestirProduction 没把 gridSamplerSlot 传给 RtgiRestirInit");
+	CHECK_MESSAGE(mainGi.find("registerRestirProduction(computeRegistry, device, resources, "
+		"rtCache, sceneData, swapchain,\n\t\tgridSamplerSlot, *slots,") != std::string::npos,
+		"assembleRtgiTrace 没把 gridSamplerSlot 传给 registerRestirProduction");
+}
+
 TEST_CASE("债-211 源树契约：prevRtgiGridShift 字段 / prevSceneToScene 方向 / payload 帧序 / fill 接线") {
 	const std::string sceneSrc = stripComments(readShader("scene.slang"));
 	const std::string ecsImpl = stripComments(readRepoFile("rgl/frame/ecs_impl.cppm"));

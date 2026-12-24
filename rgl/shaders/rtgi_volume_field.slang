@@ -8,7 +8,7 @@
 // 改一处忘一处 = 先验与实时 GI 在同一个像素上读到两个不同的场，而两边都"看起来正确"。
 //
 // 因此绑定声明（36..44 九张系数 3D 图 + 45 共享 LINEAR sampler）也住在这里：
-//  - 消费方（`rtgi.slang` 的成片 GI、`rtgi_history_fix` 的先验）import 本模块，拿到的
+//  - 消费方（`rtgi.slang` 的成片 GI、`restir_init` 的命中面环境）import 本模块，拿到的
 //    是**同一批 binding 号与同一份采样公式**；
 //  - 装配层（`shader_registry_impl` / `RtgiHistoryFix` 节点体）按**变量名**映射同一批堆槽，
 //    名字不变 ⟹ 槽号来源不必各写一份。
@@ -58,8 +58,9 @@ export bool rtgiVolumeFieldReady()
 }
 
 /// 世界位置 `P`（渲染相对空间）→ 探针场的归一化采样坐标 `uvw`。
-/// **坐标口径的唯一出处**：硬件采样（`rtgiVolumeFieldIrradiance`）与手动三线性
-/// （compute shader object 无法映射 sampler heap 的已知限制）
+/// **坐标口径的唯一出处**：硬件采样（`rtgiVolumeFieldIrradiance`）与烘焙修正轮的手动三线性
+/// （`rtgi_probe_grid.comp.slang` 读上一轮场；compute shader object 映射 sampler heap 现已有
+/// `restir_init` / `water` 先例，这里保留手动拷贝只为复用同一份 uvw/tap 数学）
 /// 都调它，改 AABB/格点数换算只改这一处。
 export float3 rtgiVolumeFieldUvw(float3 P)
 {

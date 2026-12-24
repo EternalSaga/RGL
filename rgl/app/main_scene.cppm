@@ -979,7 +979,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// ⟹ 执行器构造期那条「图里有 compute pass 而表里无条目即 throw」的核对循环空转，
 	// 四枚截图锚逐位不变。
 	assembleRtgiTrace(*computeRegistryRaw, device, resources, rtCache, sceneData, swapchain,
-		gbSlots, rtgiBake, rtgiRestirCandidates,
+		samplers.ensureShared(), gbSlots, rtgiBake, rtgiRestirCandidates,
 		rtgiRestirSpatial, rtgiRestirSpatialSamples, rtgiRestirSpatialRadius,
 		rtgiRestirHistory, rtgiDenoiseShape, rtgiDenoiseSplitTail,
 		denoiseLive, restirWindowLive);

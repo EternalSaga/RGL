@@ -997,7 +997,8 @@ float4 readTaaClipControl()
  *    = 0 时 9 枚 3D 纹理内容是 Resources 的 1×1×1 零占位图，读出来也是 0——本标志
  *    让"没有 RTGI"与"有 RTGI 但探针全黑"在像素上可分，也让门关路径不付采样代价。
  *  · `grid.yzw` = (resX, resY, resZ)：三维格点数（**含两端点**，见 `gridProbePosition`）。
- *  · `origin.xyz` = AABB 下角（**绝对世界空间**；渲染侧在采样前要加渲染原点）。
+ *  · `origin.xyz` = AABB 下角（**渲染相对空间**：`fillRtgiParams` 写 `aabbMin − 本帧渲染原点`，
+ *    与 G-buffer/采样点 P 同空间；不要再加渲染原点）。
  *  · `extent.xyz` = AABB 边长（上角 − 下角）。
  *
  * 🔴 采样坐标换算（格点含两端点 ⟹ 纹素中心在 (i+0.5)/n，不是 i/(n−1)）：

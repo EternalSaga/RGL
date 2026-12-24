@@ -63,7 +63,11 @@
 //  13 = gbuffer_albedo                14 = gbuffer_metalrough
 //  15 = RW surface material —— `(albedo.rgb, 12+12 bit packed metallic/roughness)`，无效写 -1
 //  22 = `scene.slang` 的 `sceneHeader`（worldFromDepth 吃它的 skyInvVP）
-//  35 = `scene.slang` 的 `rtgiParams`（`sceneToRtSpace` 吃 `rtgiGridShift.xyz`，债-210）
+//  24 = `lights.slang` 的灯数组（`rtgiHitRadiance` 的回落命中面直接光；体场分支不读）
+//  27 = `scene.slang` 的 `sceneIrradiance`（回落分支的未遮挡天空 SH9）
+//  35 = `scene.slang` 的 `rtgiParams`（`sceneToRtSpace` 债-210 + 体场 uvw 的 origin/extent/grid）
+//  36..44 = `rtgi_volume_field.slang` 的 9 枚 SH9 系数 3D 纹理（烘焙体场 F_k）
+//  45 = `rtgi_volume_field.slang` 的 `rtgiGridSampler`（共享 LINEAR sampler heap 槽）
 //
 // 🔴 **13/14 是规格 target 的材质来源**（2026-11-11 这一刀加的）。为什么本 pass **必须**读材质
 // 而不能只让 resolve 读：target 是**选择权重**，"哪个候选值得留下"这件事就发生在 init 把 K 个
@@ -75,13 +79,14 @@
 import rtgi_probe_grid;  // RtgiProbeGridColor / RtgiSkyBaseFace / RtgiSkyCell / RtgiProbeGridInstance / skyCellOf / kSkyLocateMiss
 import rtgi_hemi;        // cosineHemiDir / hashU / u01（与 rtgi_trace **同一份**方向序列）
 import rtgi_hit;         // rtgiHitNormal（命中几何法向，共享实现）
-import rtgi_hit_lighting; // rtgiHitRadiance（命中面出射辐亮度 = GI 的能量来源，与网格烘焙同一份）
-import lights;           // GpuLight 契约（binding 24 的载体；本 pass 的命中面着色读灯数组）
+import rtgi_hit_lighting; // rtgiHitRadiance（仅场未就绪时的回落路径；与网格烘焙同一份）
+import rtgi_volume_field; // 烘焙体场 F_k（binding 36..45）：命中面环境的就绪路径
+import lights;           // GpuLight 契约（binding 24 的载体；回落路径的命中面着色读灯数组）
 import restir_gi;        // RestirGiStream（Push / PushNormalized / Close）+ 存储契约 + BRDF/target
-import rtgi_units;       // cosToSolidAnglePdf（π 的唯一出处；本文件不许出现 π 字面量）
+import rtgi_units;       // cosToSolidAnglePdf / lambertOutgoing（π 的唯一出处；本文件不许出现 π 字面量）
 import scene;            // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法向解码单一来源）
-                         // + sceneToRtSpace（射线起点/样本位置进 RT 空间，binding 35）
-                         // + irradianceSH（binding 27：命中面环境辐照度，与出厂 IBL 同一求值式）
+                         // + sceneToRtSpace / rtSpaceToScene（射线起点与命中点换空间，binding 35）
+                         // + irradianceSH（binding 27：回落路径的命中面环境辐照度）
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
@@ -322,9 +327,24 @@ void main(uint3 tid : SV_DispatchThreadID)
             // 命中点回**渲染相对空间**：灯位置住那里（writeGpuLight 的 toRelative），而
             // hitPos 住 RT 空间（rd.Origin = P_rt）。法向是方向量，平移不变，不用换。
             const float3 hitRender = rtSpaceToScene(hitPos);
-            L = rtgiHitRadiance(albedo, hitNrm, hitRender,
-                sharedLight.direction, sharedLight.color, ambientTerm,
-                irradianceSH(hitNrm) * envIntensity);
+            if (rtgiVolumeFieldReady())
+            {
+                // 🔴 体场分支：烘焙最终场 F_k 已经是**总场**（含直接光/环境/天空 + 多弹射），
+                // 所以命中面出射只能做 Lambert 的 E/π·albedo，不能再叠 `rtgiHitRadiance`
+                // 或 `irradianceSH*envIntensity`（那是直接光/环境双计）。场返回辐照度 E
+                // （`rtgiVolumeFieldIrradiance` 契约），`lambertOutgoing` 是 π 的唯一换算入口。
+                // 坐标：hitRender 在渲染相对空间，与 `rtgiVolumeFieldUvw` 吃的 P 同空间。
+                const float3 E_field = rtgiVolumeFieldIrradiance(hitRender, hitNrm);
+                L = lambertOutgoing(E_field, albedo);
+            }
+            else
+            {
+                // 场未就绪（未烘焙 / 设备不支持 RGBA32F 线性过滤）：逐字保留旧路径
+                // （未遮挡全局 SH 环境 + 直接光 + ambient），不回归回落臂逐位行为。
+                L = rtgiHitRadiance(albedo, hitNrm, hitRender,
+                    sharedLight.direction, sharedLight.color, ambientTerm,
+                    irradianceSH(hitNrm) * envIntensity);
+            }
         }
         else
         {

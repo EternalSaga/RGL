@@ -98,6 +98,10 @@ namespace RGL {
  *        MV；它的门 `velocityField` 由 `deriveVelocityField` 派生（`aa=fsr || rtgi.denoise_shape`），
  *        所以 `denoiseShape` 为真时这张图必在图里——取不到槽 = 派生/装饰/装配三者之一漂了，
  *        `assembleRtgiTrace` 在那之前已响亮 throw，本函数只在 `denoiseShape` 分支里用这个号。
+ * @param gridSamplerSlot 共享 LINEAR sampler 在 sampler heap 的槽号（`rtgiGridSampler` binding 45；
+ *        由 `assembleRtgiTrace` 从调用方传入，后者取 `SamplerLibrary::ensureShared()`）。
+ *        与 `RtgiRestirInit` 构造期的 `ensureRtgiGridSlots`（9 枚 3D 纹理）一起烘进 shader object，
+ *        供命中面环境读烘焙体场 F_k。
  * @param denoise 降噪尾可调常数的**活值**载体（`rtgi.denoise`，由 `assembleRtgiTrace` 原样透传，
  *        唯一实例在 `assembleBackEnd` 里创建并 emplace 进 `registry.ctx()`）。本函数只用它的三枚
  *        （帽子两枚 + γ），落点唯一 = `RtgiDenoiseTemporal` 构造 → 它每帧填的那个 push。
@@ -110,7 +114,8 @@ namespace RGL {
  */
 void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& device,
 		Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
-		Swapchain& swapchain, const RtgiTraceSlots& slots, uint32_t depthSlot, uint32_t normalSlot,
+		Swapchain& swapchain, uint32_t gridSamplerSlot, const RtgiTraceSlots& slots,
+		uint32_t depthSlot, uint32_t normalSlot,
 		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t velocitySlot, uint32_t candidates,
 		bool spatial, uint32_t spatialSamples, float spatialRadius, uint32_t historyWindow,
 		bool denoiseShape, bool denoiseSplitTail,
@@ -123,8 +128,8 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 	// 于是"同一帧的 fresh target 在 init 与 temporal 里逐位相同"这条前提有结构保证 ——
 	// 各自 ensure 一份就是给同一张图造两个规格（`checkSpec` 项数对账报漂移的那条红线）。
 	computeRegistry.add(std::make_unique<RtgiRestirInit>(device, resources, rtCache, sceneData,
-		slots, depthSlot, normalSlot, albedoSlot, metalroughSlot, swapchain.getRenderExtent(),
-		/*enabled=*/true, candidates),
+		slots, depthSlot, normalSlot, albedoSlot, metalroughSlot, gridSamplerSlot,
+		swapchain.getRenderExtent(), /*enabled=*/true, candidates),
 		std::string{kRestirInitPassName});
 	// ── 时域复用（第 2 段）：本帧 init 四张 + 上一帧 hist 四张 → 合并 → temporal 四张 ──
 	// 它**不再**收 slots：Basic 档一根射线都不追，原先那枚 TLAS 绑定 2026-11-14 从 shader 与
@@ -354,7 +359,8 @@ void registerAtrousStages(ComputeRegistry& computeRegistry, DeviceContext& devic
  */
 void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
-	Swapchain& swapchain, const std::optional<std::array<uint32_t, 5>>& gbSlots,
+	Swapchain& swapchain, uint32_t gridSamplerSlot,
+	const std::optional<std::array<uint32_t, 5>>& gbSlots,
 	RGL::RtgiBake* rtgiBake,
 		uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 		uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
@@ -420,8 +426,8 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	// 契约表改序会静默指错通道（债-118 那个洞的又一处，今天没有机器判据，只有这条注释 +
 	// `tests/test_render_graph.cppm` 的按名断言兜着）。
 	registerRestirProduction(computeRegistry, device, resources, rtCache, sceneData, swapchain,
-		*slots, depthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], velocitySlot,
-		rtgiRestirCandidates, rtgiRestirSpatial, rtgiRestirSpatialSamples,
+		gridSamplerSlot, *slots, depthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3],
+		velocitySlot, rtgiRestirCandidates, rtgiRestirSpatial, rtgiRestirSpatialSamples,
 		rtgiRestirSpatialRadius, rtgiRestirHistory, denoiseTail, splitTailArm, rtgiDenoise,
 		restirWindowLive);
 	// ── 去噪：à-trous 多轮（同一个类多个实例，round = 表的行号）──
