@@ -290,6 +290,19 @@ export struct RtgiInstanceGeometry {
 	uint32_t vertexStride = 0;
 	/** Scene data 的 ObjectDraw 下标（M1a 不消费；M1b 取 alphaCutoff）。 */
 	uint32_t objectSlot = 0;
+	/**
+	 * 拓扑字段（W-C4 缓存键；均来自 `MeshAsset`，非设备地址）：
+	 * 顶点/三角形/索引个数。它们与 `vertexStride`/`objectSlot` 一起决定追交与 UV 读取的几何形状；
+	 * 设备地址（`vertexAddress`）**不进键**（换设备/重分配不该让缓存失效）。
+	 */
+	uint32_t vertexCount = 0;
+	uint32_t triangleCount = 0;
+	uint32_t indexCount = 0;
+	/**
+	 * 装配层给出的稳定网格内容键（W-C4）：有 `UploadedAssets` 的 CPU 顶点源时 =
+	 * 该资产 `ModelVertex[]` 字节的 FNV 内容哈希；无 CPU 源 = 0。**永远不是设备地址**。
+	 */
+	uint64_t meshContentKey = 0;
 };
 
 /**
@@ -556,6 +569,12 @@ export struct RtgiBakeInput {
 	std::vector<glm::vec3> instanceColors;
 	/** M1：每实例的几何访问信息（命中处读 UV 的唯一来源）；长度必须 = instanceCount。 */
 	std::vector<RtgiInstanceGeometry> instanceGeometries;
+	/**
+	 * W-C4：每实例的 TLAS 世界矩阵（RT 原点空间 float，= `RtAssembly::tlasWorldMatrices()`；
+	 * 下标 = objectSlot，长度必须 = instanceCount）。它决定 TLAS 里的几何位置/朝向/尺度 ⟹
+	 * **必须进缓存键**（Transforms 组；不含设备地址，也不含设备地址）。
+	 */
+	std::vector<glm::mat4> instanceTransforms;
 	/** M1b：每实例的 MASK 判定输入（纹理 id / cutoff / 是否 MASK）；长度必须 = instanceCount。 */
 	std::vector<RtgiInstanceMask> instanceMasks;
 	/**
@@ -596,6 +615,17 @@ export struct RtgiBakeInput {
 	glm::dvec3 rtOrigin{0.0, 0.0, 0.0};
 	/** 射线远界（= `Camera::farPlane`，米；与刀 4 探针同源）。 */
 	float tMax = 0.0f;
+	/**
+	 * W-C4：装配层观察到的动态 BLAS 数（= `RtAssembly::dynamicBlasCount()`）。
+	 * **> 0 = 场景含蒙皮/逐帧重写几何** ⟹ 静态烘焙场不再是场景的纯函数，缓存必须整条旁路
+	 * （`RtgiBake::run` 见 >0 就 WARN + 冷烘，不读也不写磁盘缓存）。
+	 */
+	uint32_t dynamicBlasCount = 0;
+	/**
+	 * W-C4：调用方显式要求**冷跑/诊断运行**（不读也不写缓存）。门禁工具
+	 * `just rtgi-gate-on` 经 `RGL_RTGI_CACHE=0` 之外也可用本字段；正常启动保持 false。
+	 */
+	bool cacheBypass = false;
 	/**
 	 * 🔴 债-172：环境 HDR 路径（= `scene.lua` 的 `environment.hdr`，CWD 相对）。
 	 * 烘焙用它建**均匀多面体天空表**——miss 射线回落成 0 等于"远处天空那一次弹射整个消失"
@@ -666,6 +696,240 @@ export inline GridScanResult gridScanIssues(const std::vector<float>& cells,
 	}
 	return r;
 }
+
+// ── W-C4：RTGI 网格烘焙的持久磁盘缓存（纯 CPU 键/校验 + 原子落盘）────────────────────────
+//
+// 缓存对象 = `bakeOnce` 两档 + `fieldIterations` 轮修正后的**最终场 F_k** 的
+// `packGridFieldPlanes` 字节（9 枚 RGBA32F 3D 纹理的平面主序 texel）。命中时仍执行
+// `prepare`（天空表/输入上传/堆槽）+ `createGridImages` + `uploadGridPlanes` +
+// `copyPlanesToImages`（装 9 枚纹理），只跳过 ray-query dispatch、修正轮与诊断落盘。
+//
+// 目录 = `.cache/rtgi_grid/`（与 textures/env/bc 平级，语义独立不混用）。
+// 禁用 = 环境变量 `RGL_RTGI_CACHE=0`，或 `RtgiBakeInput::cacheBypass`，或动态 BLAS > 0 自动旁路。
+// 目录覆盖 = `RGL_RTGI_CACHE_DIR`；清空 = 删除 `.cache/rtgi_grid`（键是内容哈希，删了只会重烘）。
+//
+// 文件格式（小端、宿主 ABI 无关；192 B 头 + payload）：
+// ```
+//   0  char[8]  magic          = "RLRTGI01"
+//   8  uint32   formatVersion  = kRtgiGridCacheFormatVersion
+//  12  uint32   headerBytes    = kRtgiGridCacheHeaderBytes (192)
+//  16  uint64   keyHash        （= RtgiGridCacheKey::hash）
+//  24  uint64   payloadBytes   = 9 × probeCount × 16
+//  32  uint64   payloadHash    （payload 字节的 FNV-1a 8 字节字折叠）
+//  40  uint32   probeCount
+//  44  uint32   resX / @48 resY / @52 resZ
+//  56  uint32   raysPerProbe
+//  60  uint32   fieldIterations
+//  64  uint32   keyGroupCount  = kRtgiGridCacheGroupCount (12)
+//  68  uint32   reserved       = 0
+//  72  uint64   groupHashes[12]（偏移 72 + 8*g，共 96 B，到 168）
+// 168  uint64   reserved[3]    = 0（到 192）
+// 192  payload（小端 float32 × 9 × probeCount × 4；payloadBytes 必须 = 文件长 - 192）
+// ```
+// 头部逐字段校验 magic/版本/key/groupHashes/形状/长度/校验和；任一不符 = WARN + 删文件 + 重烘。
+
+/** 网格烘焙 compute shader 的相对路径（缓存键的 SPV 内容身份与 `prepare` 加载必须同一份）。 */
+export inline constexpr std::string_view kRtgiProbeGridSpvPath
+	= "generated_shaders/rtgi_probe_grid.comp.spv";
+/** RTGI 网格缓存载荷格式版本（只有磁盘字节布局/头部字段变才抬）。 */
+export inline constexpr uint32_t kRtgiGridCacheFormatVersion = 1u;
+/** RTGI 网格烘焙口径版本（C++ 侧烘焙/天空表/打包数学变了但 SPV 与布局没变时抬它）。 */
+export inline constexpr uint32_t kRtgiGridCacheBakerVersion = 1u;
+/** 缓存键分组数（miss 归因/头部存储共用；枚举与常量 static_assert 对齐）。 */
+export inline constexpr uint32_t kRtgiGridCacheGroupCount = 12u;
+/** 缓存文件头字节数（偏移表见上）。 */
+export inline constexpr uint32_t kRtgiGridCacheHeaderBytes = 192u;
+/** 缓存文件 magic（8 字节，无 NUL）。 */
+export inline constexpr std::string_view kRtgiGridCacheMagic = "RLRTGI01";
+/** 默认缓存目录（相对 CWD = build/rgl；`RGL_RTGI_CACHE_DIR` 可覆盖）。 */
+export inline constexpr std::string_view kRtgiGridCacheDefaultDir = ".cache/rtgi_grid";
+/** 与 asset_cache 同一族 FNV-1a 64 偏移基准（期望值出处 = FNV 规范）。 */
+export inline constexpr uint64_t kRtgiHashOffsetBasis = 0xcbf29ce484222325ull;
+/** 与 asset_cache 同一族 FNV-1a 64 素数。 */
+export inline constexpr uint64_t kRtgiHashPrime = 0x100000001b3ull;
+
+/** 缓存键分组（`RtgiGridCacheKey::groups` 下标；日志里点名哪组变了）。 */
+export enum class RtgiGridCacheGroup : uint32_t {
+	Format = 0,   ///< 磁盘格式版本 + baker 版本 + 打包/射线常量
+	Shader = 1,   ///< rtgi_probe_grid.comp.spv 内容哈希 + 字节数
+	Grid = 2,     ///< AABB(min/max double) + resXYZ + raysPerProbe
+	Bake = 3,     ///< fieldIterations + tMax + skyNee + debugEmitRgbCycle
+	Instances = 4,///< instanceCount + instanceColors
+	Geometry = 5, ///< 逐实例 stride/objectSlot/拓扑计数 + CPU 网格内容键（不含设备地址）
+	Masks = 6,    ///< 逐实例 textureId/alphaCutoff/isMask/alphaBelow
+	AlphaMaps = 7,///< maskAlphaMaps 的 id/尺寸/alpha 字节内容
+	Lights = 8,   ///< 静态灯数组内容（GpuLight 逐字段）
+	Lighting = 9, ///< sunDirection/sunColor/ambient/envIntensity
+	Sky = 10,     ///< sky HDR 字节内容哈希 + 尺寸 + 天空表形状常量 + NEE 阈值
+	Transforms = 11, ///< 逐实例 TLAS 世界矩阵（RT 原点空间 float，决定命中几何位置）
+};
+
+/**
+ * 缓存键：12 组独立内容哈希 + 由全部组哈希折叠出的总键（文件名用总键）。
+ * 分组让 miss 日志能点名「哪一组输入变了」，而不是静默换键。
+ */
+export struct RtgiGridCacheKey {
+	uint64_t hash = 0;  ///< 总键（文件名 `rtgi_grid-<hash16>-...`）
+	std::array<uint64_t, kRtgiGridCacheGroupCount> groups{};  ///< 每组内容哈希（下标 = RtgiGridCacheGroup）
+};
+
+/**
+ * 缓存键的**文件内容身份**输入（纯数据，便于无设备测试打）：
+ * SPV 与天空 HDR 的字节内容哈希/长度（不是路径、mtime、设备地址）。
+ */
+export struct RtgiGridCacheKeyMeta {
+	uint64_t shaderContentHash = 0;  ///< rtgi_probe_grid.comp.spv 字节内容哈希
+	uint64_t shaderContentSize = 0;  ///< SPV 字节数
+	uint64_t skyHdrContentHash = 0;  ///< 天空 HDR 原始字节内容哈希
+	uint64_t skyHdrContentSize = 0;  ///< HDR 字节数
+};
+
+/**
+ * FNV-1a 64 的 8 字节字折叠核心（与 asset_cache:disk::fnvWords 同口径；小端组字、尾字节逐字节；
+ * 分块链式调用与整段一次扫同值，前提 = 前面每块长度为 8 的倍数）。
+ * @param data 起始字节（size=0 时允许空指针）
+ * @param size 字节数
+ * @param seed 初始状态（默认偏移基准；内容哈希/校验和用不同种子）
+ * @return 64 位哈希
+ */
+export uint64_t rtgiHashWords(const uint8_t* data, size_t size, uint64_t seed);
+
+/** 组下标 → 稳定英文名（miss 日志/测试对账用；越界返回 "unknown"）。 */
+export std::string_view rtgiGridCacheGroupName(uint32_t group);
+
+/**
+ * 由烘焙输入 + 文件内容身份构造缓存键（可指定格式/烘焙版本 —— 测试验版本入键；运行期用常量）。
+ *
+ * 入键字段：格式/烘焙版本 + 打包常量；SPV 内容哈希+长度；grid AABB/res/rays；
+ * fieldIterations/tMax/skyNee/debugEmitRgbCycle；instanceCount/instanceColors；
+ * instanceGeometries 的 stride/objectSlot/vertexCount/triangleCount/indexCount/meshContentKey；
+ * instanceTransforms（每实例 TLAS 世界矩阵 16 float；缺失/长度不符由输入校验拒）；
+ * instanceMasks（textureId/cutoff/isMask/alphaBelow）；maskAlphaMaps（id/尺寸/内容）；
+ * lights 全字段；sunDirection/sunColor/ambient/envIntensity；sky HDR 内容哈希+长度 +
+ * 天空表形状常量 + `kSkyNeeMinFluxFraction`。
+ * **不入键**：tlasAddress/tlasSize/prevTlasAddress*、vertexAddress 等设备地址；skyHdrPath；
+ * rtOrigin（只影响诊断落盘的绝对坐标平移，不参与 GPU 场计算）。
+ * @param input 烘焙输入
+ * @param meta SPV/天空 HDR 的字节身份
+ * @param formatVersion 磁盘格式版本（默认常量）
+ * @param bakerVersion 烘焙口径版本（默认常量）
+ * @return 键（含 12 组哈希与总键）
+ */
+export RtgiGridCacheKey rtgiGridCacheKeyWithVersions(const RtgiBakeInput& input,
+	const RtgiGridCacheKeyMeta& meta, uint32_t formatVersion, uint32_t bakerVersion);
+
+/**
+ * 稳定序列化后哈希全部入键字段的缓存键（版本 = `kRtgiGridCache*Version`）。
+ * @param input 烘焙输入
+ * @param meta SPV/天空 HDR 字节身份
+ * @return 缓存键
+ */
+export RtgiGridCacheKey rtgiGridCacheKey(const RtgiBakeInput& input,
+	const RtgiGridCacheKeyMeta& meta);
+
+/**
+ * 比较两个键的 12 组哈希，返回发生变化的组名（顺序 = 枚举序）；空 = 全组相同。
+ * @param a 旧/参照键
+ * @param b 新键
+ * @return 变化的组名列表
+ */
+export std::vector<std::string> rtgiGridCacheChangedGroups(const RtgiGridCacheKey& a,
+	const RtgiGridCacheKey& b);
+
+/** 读文件字节的内容身份（FNV-1a 字折叠；分块链式，块长 64KiB 为 8 的倍数）。 */
+export bool rtgiGridCacheFileIdentity(const std::string& path, uint64_t& contentHash,
+	uint64_t& contentSize);
+
+/** 缓存目录：`RGL_RTGI_CACHE_DIR` 非空则用它，否则 `.cache/rtgi_grid`（相对 CWD）。 */
+export std::string rtgiGridCacheDir();
+
+/** 环境开关：`RGL_RTGI_CACHE` 为 `"0"`/`"false"`/`"off"`（不分大小写）⟹ true（禁用缓存）。 */
+export bool rtgiGridCacheDisabledByEnv();
+
+/**
+ * 缓存键 → 文件路径（纯字符串运算，不建目录）：`<dir>/rtgi_grid-<hash16>-p<probeCount>-v<ver>.bin`。
+ * @param key 缓存键
+ * @param probeCount 探针数（文件名第二维度，头部仍逐字段核对）
+ * @param cacheDir 缓存目录（空 = 默认目录）
+ * @return 文件路径
+ */
+export std::string rtgiGridCachePath(const RtgiGridCacheKey& key, uint32_t probeCount,
+	const std::string& cacheDir);
+
+/** 一次缓存读取的三种结果（与 asset_cache 同一区分：没有 ≠ 坏了）。 */
+export enum class RtgiGridCacheReadStatus : uint32_t { Hit, MissMissing, Rejected };
+
+/** 缓存读取结果（命中 = 最终场平面 floats；未命中/被拒 = 空）。 */
+export struct RtgiGridCacheReadResult {
+	RtgiGridCacheReadStatus status = RtgiGridCacheReadStatus::MissMissing;
+	std::string path;             ///< 查找的文件路径
+	std::string reason;           ///< 未命中/拒绝原因（miss 含相对最近条目的变更组）
+	std::vector<float> planes;    ///< 命中：9×probeCount×4 float（平面主序）
+	uint64_t payloadBytes = 0;    ///< 命中：payload 字节数
+	double readMs = 0.0;          ///< 读盘+校验墙钟毫秒（命中/被拒）
+};
+
+/**
+ * 读缓存条目：验证 magic/版本/头长/键/组哈希/形状/文件长/payload 校验和。
+ * 文件不存在 = MissMissing（不出 warn，附相对最近缓存条目的变更组归因）；任一校验不符 =
+ * WARN 点名原因 + 删除坏文件 + Rejected（调用方重烘）；全部通过 = Hit（计命中/读盘时间）。
+ * @param key 期望键
+ * @param params 期望网格形状（probeCount/resXYZ/raysPerProbe）
+ * @param fieldIterations 期望修正轮数
+ * @param cacheDir 缓存目录
+ * @return 读取结果
+ */
+export RtgiGridCacheReadResult rtgiGridCacheLoad(const RtgiGridCacheKey& key,
+	const RtgiGridParams& params, uint32_t fieldIterations, const std::string& cacheDir);
+
+/**
+ * 原子写缓存条目（同目录唯一 tmp + rename；失败只 WARN 不阻断启动，与 asset_cache 同口径）。
+ * 写前校验 `planes` 长度 = 9×probeCount×4；payload 转小端字节落盘。
+ * @param key 缓存键
+ * @param params 网格形状
+ * @param fieldIterations 修正轮数
+ * @param planes 最终场平面 floats（`packGridFieldPlanes` 产物）
+ * @param cacheDir 缓存目录
+ * @return true = 已写成功；false = 形状非法或 IO 失败（已出声）
+ */
+export bool rtgiGridCacheStore(const RtgiGridCacheKey& key, const RtgiGridParams& params,
+	uint32_t fieldIterations, const std::vector<float>& planes, const std::string& cacheDir);
+
+/**
+ * 缓存决策（启动期一次）：动态几何/显式冷跑/环境禁用/无法读取文件内容 ⟹ enabled=false 并出声；
+ * 否则读 SPV/HDR 内容身份并构造键。单独成函数是为了把旁路判据收一处（`run` 不重复判）。
+ */
+export struct RtgiGridCachePlan {
+	bool enabled = false;       ///< true = 本次走缓存（读/写都启用）
+	RtgiGridCacheKey key;       ///< enabled=true 时的键
+	std::string cacheDir;       ///< 解析后的目录
+};
+
+/**
+ * 本次烘焙的缓存决策（含旁路日志/计数）。
+ * @param input 烘焙输入（读 dynamicBlasCount/cacheBypass/skyHdrPath/键字段）
+ * @return 计划；enabled=false 时已按原因打日志并计旁路
+ */
+export RtgiGridCachePlan rtgiGridCachePlan(const RtgiBakeInput& input);
+
+/** RTGI 网格缓存计数（进程内诊断读数；命中/未命中/损坏/写盘/旁路/读盘秒）。 */
+export struct RtgiGridCacheCounters {
+	uint64_t hits = 0;      ///< 命中次数
+	uint64_t misses = 0;    ///< 未命中次数（含损坏被拒）
+	uint64_t corrupt = 0;   ///< 其中文件存在但被拒的次数
+	uint64_t writes = 0;    ///< 成功写盘次数
+	uint64_t bypasses = 0;  ///< 旁路次数（动态几何/显式冷跑/环境禁用/文件不可读）
+	double readSeconds = 0; ///< 命中/被拒时的读盘+校验累计秒
+};
+
+/** 进程内唯一的 RTGI 网格缓存计数（函数内静态，同 asset_cacheCounters 先例）。 */
+export RtgiGridCacheCounters& rtgiGridCacheCounters();
+
+/** 打一条旁路日志（warn=true 用于动态几何/文件不可读；false 用于显式冷跑/环境禁用）并计数。 */
+export void rtgiGridCacheLogBypass(std::string_view reason, bool warn);
+
+/** 打一行汇总（有活动才出声：`rtgi: grid bake cache: 命中 H / 未命中 M / 损坏 C / 写盘 W / 旁路 B / 读盘 R ms`）。 */
+export void rtgiGridCacheLogSummary();
 
 /**
  * 启动期一次性 SH9 探针网格烘焙。门关 = 装配层根本不构造/不调用（零分配零 shader object）。

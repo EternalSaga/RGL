@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -34,11 +35,16 @@ ANCHOR_TSV = BUILD_RGL / ".regress" / "rtgi_gate_on_anchor.tsv"
 GT_CELLS = BUILD_RGL / "rt_gt_cells.bin"
 
 # 两条基线共同要证明的实时 GI 链（缺任一条 = grep 绿但像素不是那一版，硬 FAIL）。
+# 烘焙判据只认**冷跑汇总行**（`rtgi: grid bake N 探针 (…)`）——缓存命中行不以这个形态出现，
+# 且本脚本把 `RGL_RTGI_CACHE=0` 注进子进程环境，确保门验的是真烘焙而不是缓存载荷。
+GRID_BAKE_COLD_PATTERN = r"rtgi: grid bake \d+ 探针 \("
 GI_CHAIN_CHECKS = (
     (r"Device rtgi gate: .* -> enabled=true",
      "🔴 设备没启用 RT（RT 是硬前置，启动本该失败并点名缺哪条扩展/特性）"),
-    (r"rtgi: grid bake",
-     "🔴 门开冒烟没跑烘焙（errors=0 是假绿）"),
+    (GRID_BAKE_COLD_PATTERN,
+     "🔴 门开冒烟没跑真烘焙（errors=0 是假绿；只认冷跑汇总行，缓存命中不算）"),
+    (r"rtgi: grid bake cache bypass",
+     "🔴 门禁没强制冷跑缓存（RGL_RTGI_CACHE=0 没传进子进程 / 旁路没生效）"),
     (r"rtgi restir: init",
      "🔴 出厂 ReSTIR 生产段没进图（rtgi.realtime 被关？）"),
     (r"rtgi restir: temporal",
@@ -74,8 +80,8 @@ INT_CHECKS = GI_CHAIN_CHECKS + (
 PROC_CHECKS = (
     (r"Device rt_pipeline gate: .* -> enabled=true",
      "🔴 proc 冒烟没启用 RT pipeline"),
-    (r"rtgi: grid bake",
-     "🔴 proc 冒烟没跑烘焙"),
+    (GRID_BAKE_COLD_PATTERN,
+     "🔴 proc 冒烟没跑真烘焙（缓存命中不算）"),
     (r"MASK 拒绝 0）",
      "🔴 M1b 反向锚：proc 无 MASK 材质，拒绝次数必须是 0（判 isMask 写错/纹理索引越界）"),
 )
@@ -114,7 +120,8 @@ BASELINES = (
 # 每条模式都必须有阳性样本（`--selftest` 用；改模式不补样本会当场红）。
 SELFTEST_SAMPLES = {
     r"Device rtgi gate: .* -> enabled=true": "Device rtgi gate: rtgi=1 -> enabled=true",
-    r"rtgi: grid bake": "rtgi: grid bake 2048 probes",
+    GRID_BAKE_COLD_PATTERN: "rtgi: grid bake 2048 探针 (8x4x8) / 射线 256→1024",
+    r"rtgi: grid bake cache bypass": "rtgi: grid bake cache bypass：RGL_RTGI_CACHE=0（本次不读不写缓存）",
     r"rtgi restir: init": "rtgi restir: init",
     r"rtgi restir: temporal": "rtgi restir: temporal",
     r"rtgi: denoise_shape pack": "rtgi: denoise_shape pack",
@@ -222,6 +229,11 @@ def selftest() -> int:
         if not baseline.expected_anchor:
             print(f"🔴 selftest：基线 {baseline.key} 缺逐位锚常量")
             return 1
+    # 反向样本：缓存命中行不得匹配冷跑烘焙判据（否则门会被缓存命中骗绿）。
+    if re.search(GRID_BAKE_COLD_PATTERN,
+                 "rtgi: grid bake cache hit key=0123456789abcdef") is not None:
+        print("🔴 selftest：冷跑烘焙判据会命中缓存命中行")
+        return 1
     total = len(set(p for p, _ in all_checks))
     print(f"[rtgi-gate-on] selftest：{len(BASELINES)} 条画面基线 / {total} 条判据模式 + 锚常量 OK")
     return 0
@@ -237,6 +249,11 @@ def main(argv: list[str]) -> int:
 
     if not check_residual_processes():
         return 1
+
+    # W-C4：门禁必须验证**真烘焙**（冷跑日志/锚/诊断产物），不吃磁盘缓存。
+    # 子进程（smoke.py / just smoke）继承本进程环境 ⟹ 这一行覆盖全部判据路径。
+    os.environ["RGL_RTGI_CACHE"] = "0"
+    print("[rtgi-gate-on] 强制冷跑：RGL_RTGI_CACHE=0（不读不写 RTGI 网格缓存）")
 
     for baseline in BASELINES:
         if not capture_baseline(baseline):

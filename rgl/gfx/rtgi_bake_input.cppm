@@ -46,6 +46,7 @@ export module rtgi_bake:input;
  */
 import rtgi_bake;   // RtgiBakeInput / RtgiInstanceGeometry / RtgiInstanceMask（clang 不给 partition 隐式 import 主接口）
 import rlstd;
+import vkerror;  // Error（W-C4 把 run 的启动前置校验收进本分区，供 impl 复用）
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridColor（发射色的契约类型，布局两侧同源）
 
 namespace RGL {
@@ -100,6 +101,9 @@ export std::optional<std::string> bakeInputIssue(const RtgiBakeInput& input) {
 	if (input.instanceCount == 0u || input.instanceColors.size() != input.instanceCount)
 		return fmt::format("实例 {} / 颜色 {}：颜色表长度须等于 TLAS 实例数",
 			input.instanceCount, input.instanceColors.size());
+	if (input.instanceTransforms.size() != input.instanceCount)
+		return fmt::format("实例 {} / 变换 {}：TLAS 世界矩阵表长度须等于实例数（W-C4 缓存键输入）",
+			input.instanceCount, input.instanceTransforms.size());
 	// M1/M1b：几何表与 MASK 表都要与颜色表同序同长（细节见 instanceTableIssue）。
 	if (auto issue = instanceTableIssue(input); issue.has_value())
 		return issue;
@@ -115,6 +119,32 @@ export std::optional<std::string> bakeInputIssue(const RtgiBakeInput& input) {
 			input.fieldIterations, kMaxGridFieldIterations);
 	if (input.skyHdrPath.empty())
 		return "skyHdrPath 为空：miss 射线必须有天空回落（回落成 0 = 天空那一次弹射消失）";
+	return {};
+}
+
+/**
+ * W-C4：`RtgiBake::run` 的启动前置校验（门位 / 二次调用 / TLAS 地址 / 输入合法性）。
+ * 从 `:impl` 抽到本输入分区的理由 = 失效形态与 `bakeInputIssue` 同轴（放过坏输入/错误状态），
+ * 且把 `run` 的代码行/认知复杂度压回护栏下；返回空 = 可烘。
+ * @param rtgiEnabled 构造期门位（`DeviceContext::rtgiEnabled()` 快照）
+ * @param initialized 本对象是否已成功烘过（一次性契约）
+ * @param input 烘焙输入
+ * @return 有值 = 首个硬失败（含 ErrorCode）；无值 = 通过
+ */
+export std::optional<Error> bakePreflightError(bool rtgiEnabled, bool initialized,
+	const RtgiBakeInput& input) {
+	if (!rtgiEnabled)
+		return Error{ErrorCode::FeatureUnavailable,
+			"rtgi: 门关态调用 RtgiBake::run——设备未启用 accelerationStructure"};
+	if (initialized)
+		return Error{ErrorCode::VulkanError,
+			"rtgi: RtgiBake::run 被调用第二次——网格烘焙是启动期一次性，每帧化是形式 2 的事"};
+	if (input.tlasAddress == 0u)
+		return Error{ErrorCode::VulkanError,
+			"rtgi: 网格烘焙输入 tlasAddress 为 0——buildTlas 没跑或没登记 TLAS 设备地址"};
+	if (const auto issue = bakeInputIssue(input); issue.has_value())
+		return Error{ErrorCode::VulkanError,
+			fmt::format("rtgi: 网格烘焙输入非法（{}）", *issue)};
 	return {};
 }
 

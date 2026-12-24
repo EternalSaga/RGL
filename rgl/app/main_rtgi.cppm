@@ -60,13 +60,31 @@ std::vector<glm::vec3> collectRtgiInstanceColors(const RtAssembly& rtAssembly, e
  * @param rtAssembly 已建 TLAS（实例数 = 稠密槽上界）
  * @param rg 场景 registry（`MeshRef` + `Transform`）
  * @param assets 资产表（`MeshRef.asset` → 顶点池）
+ * @param uploaded 可选 CPU 模型源（W-C4：给出该资产顶点字节内容键；nullptr = 无内容键）
  * @return 下标 = objectSlot 的几何表；失败 = 抛（槽越界 / 重复 / 未领取 / 顶点 buffer 缺失）
  */
 std::vector<RtgiInstanceGeometry> collectRtgiInstanceGeometries(const RtAssembly& rtAssembly,
-	entt::registry& rg, const AssetTable& assets) {
+	entt::registry& rg, const AssetTable& assets, const UploadedAssets* uploaded) {
 	const uint32_t instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size());
 	std::vector<RtgiInstanceGeometry> geoms(instanceCount);
 	std::vector<bool> filled(instanceCount, false);
+	// W-C4：每个网格资产的 CPU 顶点字节内容键（asset id → FNV）。只给需要缓存的装配点传
+	// uploaded；内容键绝不含设备地址。多 primitive 模型按 assetIds 同序映射。
+	std::unordered_map<uint32_t, uint64_t> contentKeys;
+	if (uploaded != nullptr) {
+		for (const auto& um : uploaded->models) {
+			if (!um.model)
+				continue;
+			const size_t n = std::min(um.assetIds.size(), um.model->primitives.size());
+			for (size_t i = 0; i < n; ++i) {
+				const auto& prim = um.model->primitives[i];
+				const uint64_t h = rtgiHashWords(
+					reinterpret_cast<const uint8_t*>(prim.vertices.data()),
+					prim.vertices.size() * sizeof(prim.vertices[0]), kRtgiHashOffsetBasis);
+				contentKeys.emplace(um.assetIds[i], h);
+			}
+		}
+	}
 	rg.view<MeshRef, Transform>().each([&](const MeshRef& meshRef, const Transform&) {
 		const uint32_t slot = meshRef.objectSlot;
 		if (slot >= instanceCount)
@@ -85,10 +103,15 @@ std::vector<RtgiInstanceGeometry> collectRtgiInstanceGeometries(const RtAssembly
 			throw std::runtime_error(fmt::format(
 				"rtgi: 实例几何表 slot {} 的资产 {} 顶点步长为 0——命中处会读同一顶点", slot,
 				meshRef.asset));
+		const auto keyIt = contentKeys.find(meshRef.asset);
 		geoms[slot] = RtgiInstanceGeometry{
 			.vertexAddress = mesh.vertexBuffer->getDeviceAddress() + mesh.vertexOffset,
 			.vertexStride = mesh.vertexStride,
 			.objectSlot = slot,
+			.vertexCount = mesh.vertexCount,
+			.triangleCount = mesh.triangleCount,
+			.indexCount = mesh.indexCount,
+			.meshContentKey = keyIt != contentKeys.end() ? keyIt->second : 0u,
 		};
 		filled[slot] = true;
 	});

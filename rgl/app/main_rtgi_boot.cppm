@@ -389,7 +389,8 @@ void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky,
  */
 
 void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registry& rg,
-	AssetTable& assets, const RuntimeConfig& runtime, const std::string& skyHdr, float tMax) {
+	AssetTable& assets, const UploadedAssets& uploaded, const RuntimeConfig& runtime,
+	const std::string& skyHdr, float tMax) {
 	const uint32_t instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size());
 	std::vector<glm::vec3> colors = collectRtgiInstanceColors(rtAssembly, rg, assets);
 	// 🔴 债-169 的**显式声明**（2026-11-02 转正时落实裁决 ①）：发射色来源 = 材质
@@ -406,7 +407,7 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 	}
 	// M1：命中处的几何访问表（与颜色表同序；长度校验在 RtgiBake::run）
 	std::vector<RtgiInstanceGeometry> geoms
-		= collectRtgiInstanceGeometries(rtAssembly, rg, assets);
+		= collectRtgiInstanceGeometries(rtAssembly, rg, assets, &uploaded);
 	std::vector<RtgiInstanceMask> masks = collectRtgiInstanceMasks(rtAssembly, rg, assets);
 	// M1b 自检输入（alpha 平面搬出资产表；自检 = 拿第二份数据复采每条被接受的命中）
 	std::vector<RtgiMaskAlphaMap> alphaMaps = collectRtgiMaskAlphaMaps(assets, masks);
@@ -433,6 +434,8 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 		.instanceCount = instanceCount,
 		.instanceColors = std::move(colors),
 		.instanceGeometries = std::move(geoms),
+		// W-C4：TLAS 世界矩阵（RT 原点空间）入缓存键——位置/朝向/尺度变了必须重烘。
+		.instanceTransforms = rtAssembly.tlasWorldMatrices(),
 		.instanceMasks = std::move(masks),
 		.maskAlphaMaps = std::move(alphaMaps),
 		.debugEmitRgbCycle = runtime.rtgiGridDebugEmitRgbCycle,  // 验证通道，默认 false = 交付路径
@@ -441,6 +444,8 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 		.fieldIterations = runtime.rtgiGridFieldIterations,
 		.rtOrigin = rtAssembly.rtOrigin(),  // 只喂落盘边界（加回绝对空间给 imgqa）
 		.tMax = tMax,
+		// W-C4：动态 BLAS > 0 = 蒙皮/逐帧几何，缓存强制旁路（RtgiBakeInput 声明处）。
+		.dynamicBlasCount = rtAssembly.dynamicBlasCount(),
 		.skyHdrPath = skyHdr,  // 债-172：miss 回落的天空表从这张 env 建（空 = 输入非法）
 		// 天空亮格划分（2026-12-08 legacy 臂退役后 = ReSTIR 唯一生产段的无条件判据）：
 		// 开 = 烘焙顺手算判据并上传 B-only 天空表。
@@ -555,7 +560,7 @@ void runRtgiSurfaceProbe(std::optional<RtgiSurfaceProbe>& probe, RGL::DeviceCont
 		.aabbMax = glm::dvec3(toRelative(hi, rtOrigin)),
 		.tMax = rg.ctx().get<Camera>().farPlane,  // 与刀 4 探针同源
 		.rtOrigin = rtOrigin,  // 只喂落盘边界（加回绝对空间）
-		.instanceGeometries = collectRtgiInstanceGeometries(rtAssembly, rg, assets),
+		.instanceGeometries = collectRtgiInstanceGeometries(rtAssembly, rg, assets, nullptr),
 	};
 	if (!probe)
 		probe.emplace(device, resources);
@@ -599,7 +604,7 @@ void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake, std::optional<Rtgi
 		.tlasSize = rtAssembly.tlasSize(),
 		.instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size()),
 		.instanceColors = collectRtgiInstanceColors(rtAssembly, rg, assets),
-		.instanceGeometries = collectRtgiInstanceGeometries(rtAssembly, rg, assets),
+		.instanceGeometries = collectRtgiInstanceGeometries(rtAssembly, rg, assets, nullptr),
 		.instanceMasks = collectRtgiInstanceMasks(rtAssembly, rg, assets),
 		.probes = std::vector<SurfaceProbe>(seeds.begin(), seeds.end()),  // 内存表拷贝（RT 原点空间）
 		.raysPerProbe = runtime.rtgiGridRaysPerProbe * kGridRayMultiplier,  // 体烘焙高档同值
@@ -840,7 +845,7 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 	// object 零命令——三枚出厂截图锚逐位不变的构造性保证）。tMax 与探针同源
 	// （Camera::farPlane，绝对层相机）。
 	if (vkDevice.rtgiEnabled()) {
-		runRtgiGridBake(rtgiBake, rtAssembly, registry, assetTable, configs.runtime,
+		runRtgiGridBake(rtgiBake, rtAssembly, registry, assetTable, uploaded, configs.runtime,
 			skyHdr, registry.ctx().get<Camera>().farPlane);
 		// 烘焙成功且格式可线性过滤 ⟹ 渲染器消费 GI（否则 grid.x 留 0，light.frag 早退）。
 		registry.ctx().get<RtgiGridTuning>().consume = rtgiBake.consumable();

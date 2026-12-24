@@ -263,7 +263,7 @@ rgl_shader(rtgi_emissive_probe.comp RTGI_EMISSIVE_PROBE_SPV rtgi_probe_grid sh9)
 # + octDecode 法向解码单一来源）。
 # P2-H1 起再 + rtgi_hit_lighting（命中面出射辐亮度）+ lights（灯数组）+ sh9（它经 leaf 传递
 # import 的 π）：命中面的 L 不再是被命中实例的常数 baseColor，而是 albedo × 命中处入射光。
-rgl_shader(restir_init.comp RTGI_RESTIR_INIT_SPV rtgi_probe_grid rtgi_hemi rtgi_hit rtgi_hit_lighting lights sh9 restir_gi rtgi_units scene rtgi_signal_grid material_class)
+rgl_shader(restir_init.comp RTGI_RESTIR_INIT_SPV rtgi_probe_grid rtgi_hemi rtgi_hit rtgi_hit_lighting lights sh9 restir_gi rtgi_units rtgi_volume_field scene rtgi_signal_grid material_class)
 # restir_resolve：final shading（radiance·weightSum）→ 既有的 rtgi_fixed / rtgi_fixed2。
 # 第 5 刀起 DEP 从一份变三份：scene（`worldFromDepth` 的 binding 22 头区 + octDecode 法向解码
 # 单一来源）与 rtgi_units（E→L 的唯一换算点 = π 的唯一出处）。理由 = 本 pass 现在还要做天空
@@ -724,6 +724,8 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_probe.cppm"         # RTGI 刀 4：启动期一次性 ray query 命中探针（第一个追 TLAS 的消费者，要 VkDevice → rlgfx；接口 unit 不含 vk 类型）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_probe_impl.cppm"    # 同上：探针的 buffer/描述符/dispatch/读回/落盘全在实现分区（pImpl 的缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_cache.cppm"  # W-C4：RTGI 网格烘焙持久磁盘缓存（键/头/payload 编解码分区）——纯 CPU，单测 tests/test_rtgi_cache.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_cache_disk.cppm"  # W-C4：RTGI 网格缓存磁盘读写/原子 rename/旁路决策/计数分区（键/头编解码在 rtgi_bake:cache）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_gpu.cppm"  # rtgi_bake 的 GPU 装配分区（buffer/描述符/屏障 plumbing）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_mask.cppm"   # rtgi_bake 的 MASK alpha 自检分区（纯 CPU 判据：接受射线按 UV 复采 CPU 副本；单测直接打，先例 :sky）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_input.cppm"    # rtgi_bake 的**烘焙输入分区** :input（接口分区，仅 :impl import；主接口不 re-export ⟹ 公开面零增长，先例 render_graph:usage / rtgi_bake:dump）。缝 = 职责边界：本分区答「这次烘焙**能不能跑**、跑的话**发射色是什么**」（纯函数，失效形态 = 放过坏输入 / 发错颜色，无设备可测），:impl 答「GPU 上怎么装配怎么烘」（失效形态 = 分配/barrier/提交）。直接触发条件 = 实时链第三刀要往 :impl 加 trace 槽存储（≈+8 行）而它实测 **498/500** 代码行贴线——按职责拆，不压行数不找空位。搬移**纯无损**（三个函数体逐字不动，非注释行多重集差 0）

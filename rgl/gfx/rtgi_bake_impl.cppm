@@ -146,6 +146,15 @@ struct RtgiBake::Impl {
 	Impl(DeviceContext& device, Resources& resources, bool enabled)
 		: device(device), resources(resources), enabled(enabled) {}
 
+	/** 初始化前校验（门位/二次调用/TLAS 地址/输入合法性）——从 run 拆出守认知复杂度与行数。 */
+	std::expected<void, Error> preflight(const RtgiBakeInput& input);
+	/** 缓存命中尝试：命中的话装 9 枚纹理+能力位并返回 true；未命中返回 false。 */
+	std::expected<bool, Error> tryInstallCachedGrid(const RtgiBakeInput& input,
+		const RtgiGridCachePlan& cache, vk::DeviceSize planeBytes);
+	/** 冷路径成功后写缓存（轮数 0 用 F0、轮数 >0 用 F_k）+ 打缓存汇总；旁路时只打汇总。 */
+	void storeColdCache(const RtgiBakeInput& input, const RtgiGridCachePlan& cache,
+		const std::vector<float>& field, const std::vector<float>& baseline,
+		uint32_t probeCount);
 	/**
 	 * 资源准备（buffer ×9 → 堆槽 ×7 + 描述符 → shader object → 射线/颜色/计数器写映射）。
 	 * 拆出来的理由同探针：装配期失败即返回，不留半初始化状态给执行期。
@@ -175,6 +184,16 @@ struct RtgiBake::Impl {
 	 */
 	std::expected<void, Error> copyPlanesToImages(const RtgiBakeInput& input,
 		bool planesFromTransfer);
+	/**
+	 * W-C4 缓存命中收尾：把缓存里的最终场平面经 `uploadGridPlanes` 写进 `planesBuffer`，
+	 * 再走 `copyPlanesToImages(input, true)` 装 9 枚纹理，并置 `linearFilterable` 与
+	 * `initialized`（与冷路径同一能力探测点）。
+	 * @param input 烘焙输入（网格形状/纹理 extent）
+	 * @param planes 缓存命中的平面 floats（9×probeCount×4）
+	 * @param planeBytes 期望字节数
+	 */
+	std::expected<void, Error> installCachedGrid(const RtgiBakeInput& input,
+		const std::vector<float>& planes, vk::DeviceSize planeBytes);
 };
 
 namespace {
@@ -289,7 +308,7 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		{"g_fieldPrev", HeapSlot{slotIds[19]}},
 	};
 	shader.emplace(makeMappedCompute(dev,
-		"generated_shaders/rtgi_probe_grid.comp.spv", bindings,
+		std::string(kRtgiProbeGridSpvPath), bindings,
 		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
 	// 实时 trace 的槽位**引用**（实时链 compute pass 档第三刀）：0 = TLAS、2 = 颜色表、
 	// 7 = 天空基面表、8 = 天空细面表，下标即上面 slotSpecs 的条目序（那张表是本模块堆槽的
@@ -519,6 +538,57 @@ std::expected<void, Error> RtgiBake::Impl::copyPlanesToImages(const RtgiBakeInpu
 		vk::Extent3D{input.params.resX, input.params.resY, input.params.resZ});
 }
 
+/** W-C4：初始化前校验（实现在 `:input`，把 run 的代码行/认知复杂度压回护栏下）。 */
+std::expected<void, Error> RtgiBake::Impl::preflight(const RtgiBakeInput& input) {
+	if (auto err = bakePreflightError(enabled, initialized, input); err.has_value())
+		return std::unexpected(std::move(*err));
+	return {};
+}
+
+/** W-C4：缓存命中尝试（读盘/校验在 cache 分区；命中后装纹理并完成收尾）。 */
+std::expected<bool, Error> RtgiBake::Impl::tryInstallCachedGrid(const RtgiBakeInput& input,
+	const RtgiGridCachePlan& cache, vk::DeviceSize planeBytes) {
+	if (!cache.enabled)
+		return false;
+	const auto cached = rtgiGridCacheLoad(cache.key, input.params, input.fieldIterations,
+		cache.cacheDir);
+	if (cached.status != RtgiGridCacheReadStatus::Hit)
+		return false;
+	if (auto hit = installCachedGrid(input, cached.planes, planeBytes); !hit)
+		return std::unexpected(std::move(hit).error());
+	rtgiGridCacheLogSummary();
+	return true;
+}
+
+/** W-C4：冷路径成功后写缓存（轮数 0 = F0，轮数 >0 = F_k）并打缓存汇总。 */
+void RtgiBake::Impl::storeColdCache(const RtgiBakeInput& input, const RtgiGridCachePlan& cache,
+	const std::vector<float>& field, const std::vector<float>& baseline, uint32_t probeCount) {
+	if (cache.enabled) {
+		const std::vector<float> planes = input.fieldIterations > 0u
+			? packGridFieldPlanes(field, probeCount)
+			: packGridFieldPlanes(baseline, probeCount);
+		(void)rtgiGridCacheStore(cache.key, input.params, input.fieldIterations, planes,
+			cache.cacheDir);
+	}
+	rtgiGridCacheLogSummary();
+}
+
+/**
+ * W-C4：缓存命中收尾（不跑 ray query、不跑修正轮、不写诊断文件）。
+ * 复用冷路径同一对 `uploadGridPlanes` + `copyPlanesToImages(input, true)` 与同一个
+ * `probeLinearFilter` 能力探测点——缓存只替换「最终场平面从哪来」，不另开一条装配路。
+ */
+std::expected<void, Error> RtgiBake::Impl::installCachedGrid(const RtgiBakeInput& input,
+	const std::vector<float>& planes, vk::DeviceSize planeBytes) {
+	if (auto uploaded = uploadGridPlanes(device, planesBuffer, planes, planeBytes); !uploaded)
+		return std::unexpected(std::move(uploaded).error());
+	if (auto copied = copyPlanesToImages(input, true); !copied)
+		return copied;
+	linearFilterable = probeLinearFilter(device);
+	initialized = true;
+	return {};
+}
+
 /**
  * 一次完整烘焙（编排：守卫 → 生成射线 → 装配 → 两档 dispatch + 读回 → 坏形态出声 → 落盘 →
  * 汇总 → 多弹射修正轮 → 最终场写回 planes → 平面拷进 9 枚纹理）。函数体刻意只编排、不放
@@ -526,18 +596,8 @@ std::expected<void, Error> RtgiBake::Impl::copyPlanesToImages(const RtgiBakeInpu
  */
 std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 	auto& self = *impl;
-	if (!self.enabled)
-		return std::unexpected(Error{ErrorCode::FeatureUnavailable,
-			"rtgi: 门关态调用 RtgiBake::run——设备未启用 accelerationStructure"});
-	if (self.initialized)
-		return std::unexpected(Error{ErrorCode::VulkanError,
-			"rtgi: RtgiBake::run 被调用第二次——网格烘焙是启动期一次性，每帧化是形式 2 的事"});
-	if (input.tlasAddress == 0u)
-		return std::unexpected(Error{ErrorCode::VulkanError,
-			"rtgi: 网格烘焙输入 tlasAddress 为 0——buildTlas 没跑或没登记 TLAS 设备地址"});
-	if (const auto issue = bakeInputIssue(input); issue.has_value())
-		return std::unexpected(Error{ErrorCode::VulkanError,
-			fmt::format("rtgi: 网格烘焙输入非法（{}）", *issue)});
+	if (auto pre = self.preflight(input); !pre)
+		return pre;
 	const auto& p = input.params;
 	const uint32_t probeCount = gridProbeCount(p);
 	const vk::DeviceSize rayBytes = sizeof(RtgiProbeRay)
@@ -548,6 +608,8 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 		* static_cast<vk::DeviceSize>(probeCount) * p.raysPerProbe * kGridRayMultiplier;
 	const vk::DeviceSize uvBytes = sizeof(RtgiProbeGridUV)
 		* static_cast<vk::DeviceSize>(probeCount) * p.raysPerProbe * kGridRayMultiplier;
+	// W-C4：缓存决策（动态几何/显式冷跑/环境禁用/文件内容身份不可读都会出声并旁路）。
+	const RtgiGridCachePlan cache = rtgiGridCachePlan(input);
 	// ① 射线在 CPU 生成（golden 序列，**RT 原点空间**；决定 B：这批射线逐字节落盘供闭式侧重放，
 	//    落盘边界再加回绝对空间 → dumpGridOutputs）。
 	const auto rays = gridGenerateRays(p);
@@ -559,6 +621,10 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 			return prepared;
 		if (auto images = self.createGridImages(input); !images)
 			return images;
+		if (auto hit = self.tryInstallCachedGrid(input, cache, planeBytes); !hit)
+			return std::unexpected(std::move(hit).error());
+		else if (*hit)
+			return {};
 		// ②③ 两档烘焙（各自 submit+waitIdle；低档 = 每探针前 R 条，高档 = 前 4R 条——
 		//    同一批方向的前缀，误差单调性判据的比较对象）。
 		const uint64_t startA = steadyNowNs();
@@ -648,6 +714,7 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 				if (auto copied = self.copyPlanesToImages(input,
 						input.fieldIterations > 0u); !copied)
 					return copied;
+				self.storeColdCache(input, cache, field, cellsB->total, probeCount);
 				self.initialized = true;
 				return {};
 			});

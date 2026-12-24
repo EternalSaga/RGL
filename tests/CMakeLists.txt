@@ -350,6 +350,7 @@ set(RGL_TEST_SOURCES
                                       # —— 首帧对账读数（相同=0 / 单槽定位 / 未写跳过 / 越表计数 / worstSlot 确定性）
     test_rtgi_probe.cppm             # RTGI 批 2 刀 4（**纯 CPU**，零设备）：ray query 命中探针的射线生成/闭式/编码/统计
     test_rtgi_bake.cppm              # RTGI 批 2 刀 5（**纯 CPU**，零设备）：SH9 探针网格的格点阵/golden 前缀性/坏形态扫描 + SH 约定源树对账
+    test_rtgi_cache.cppm             # W-C4（**纯 CPU**，零设备）：RTGI 网格烘焙持久缓存——键 11 组逐组换键/设备地址不改键/独立 golden + payload 往返逐位/原子写无 tmp/覆盖写 + 坏文件全形态拒并删（magic/版本/头长/键/组/形状/长度/校验和）+ miss 变化组归因 + 旁路（动态几何/显式冷跑/env）+ 命中仍装配并跳过 bakeOnce/dump + gate 强制冷跑源树契约
     test_rtgi_emissive.cppm          # P2 自发光烘焙（**纯 CPU**，零设备）：面积分层样本/确定性/变换/退化拒绝 + scene data 消费门位
     test_rtgi_surface_probe.cppm     # RTGI 表面探针阶段 1（**纯 CPU**，零设备）：LCG 首步闭式 / 均匀球面单位长与 z 覆盖 / 种子射线数量+确定性+抖动落格 / 去重正反两半（同点合、远点留、对角邻格、越界、坏法向、消融档、输出序确定）/ 法向分档 / 绝对记录（normal 不加原点）/ 落盘头 encode↔decode 往返 + 六类坏头全拒
     test_rtgi_surface_bake.cppm      # RTGI 表面探针阶段 2（**纯 CPU**，零设备）：surfaceBakeRays 原点**位型**逐位 = pos（±0.0 钉住"零算术"）+ dir = golden(i) 同序 + 探针主序/数量 + 确定性（两次调用 & 分批切片拼接逐字节同）/ cells 落盘头 encode↔decode 往返（count/cellFloats/raysPerProbe 自描述 + payload 逐字节）+ 七类坏头全拒（magic/version/cellFloats/reserved/截断/多尾/头不足）

@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a/D2b 已完成（EVSSM/hybrid 图属 RT + 整删 `externalImage`，`just test` 0 失败，SSGI 前置清零）；2026-12-24 W-C3a 已完成（最终场 F_k 写回 9 枚 3D 纹理、realtime=false A/B 已记）；2026-12-24 W-C3b 已完成（`restir_init` 命中面环境读体场 F_k + 未就绪回落旧路径，默认基线重锚 `d00a555d…`/`156239ba…`）；下一步 C4 持久缓存、C2c 镜面探针与材质 A3c 余项按余力推进。
+> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a/D2b 已完成（EVSSM/hybrid 图属 RT + 整删 `externalImage`，`just test` 0 失败，SSGI 前置清零）；2026-12-24 W-C3a 已完成（最终场 F_k 写回 9 枚 3D 纹理、realtime=false A/B 已记）；2026-12-24 W-C3b 已完成（`restir_init` 命中面环境读体场 F_k + 未就绪回落旧路径，默认基线重锚 `d00a555d…`/`156239ba…`）；2026-12-24 W-C4 已完成（RTGI 烘焙持久磁盘缓存：12 组键/原子写/损坏拒绝/冷热跑同图、`just rtgi-gate-on` 强制冷跑）；下一步 C2c 镜面探针、C3d 镜面消费者、A3c/A3d 材质余项与 C5 预算实测按余力推进。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -493,8 +493,34 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   envIntensity/灯的标定不随场刷新（`SceneRadianceFieldHeader` 标志无 GPU 消费）；场仅漫反射 SH9（无镜面）；命中面材质仍为
   逐实例 baseColorFactor（A3c MaterialLobes 缺口）；回落臂仅源树契约/逻辑验证，默认烘焙成功故 smoke 不触发；每命中候选多
   10 个描述符 + 9 次 3D 采样，无性能预算读数。
-- **W-C4/C3 调研结论（未实施，待后续）**：
-  - C4 键可用来源：`collectTlasInstances` 绝对空间实例表 + `MeshAsset` 拓扑字段 + instanceColors/instanceGeometries（只哈希
+- **W-C4 持久磁盘缓存（2026-12-24）**：新增 `rtgi_bake:cache`（纯 CPU 键/头/payload 编解码）与 `rtgi_bake:cache_disk`
+  （磁盘 IO/原子写/旁路/计数），缓存对象 = 最终场 F_k 的 9 平面打包 float（`packGridFieldPlanes` 布局）。默认目录
+  `.cache/rtgi_grid`（`RGL_RTGI_CACHE_DIR` 覆盖；`RGL_RTGI_CACHE=0|false|off` 禁用；`RtgiBakeInput::cacheBypass` 或
+  `dynamicBlasCount>0` WARN 旁路）。文件名 `rtgi_grid-<key16>-p<probeCount>-v1.bin`，192B 小端头（magic `RLRTGI01`/
+  format+baker 版本/keyHash/payload 长度/checksum/形状/12 组哈希）+ 小端 float payload；写盘同目录唯一 tmp+rename
+  原子替换（失败只 WARN 不阻断）；读盘校验 magic/版本/键与 12 组哈希/形状/文件长/payload 校验和，坏文件 WARN+删除+重烘，
+  缺失为正常 miss 并相对最近条目点名变化组（如 `bake`）。键 12 组：format（版本/常量）、shader（实际加载
+  `rtgi_probe_grid.comp.spv` 字节内容哈希+长度）、grid（RT 相对 AABB double 位型/res/rays）、bake（iterations/tMax/
+  skyNee/debug）、instances（instanceCount+colors）、geometry（逐实例 stride/objectSlot/vertex/triangle/index 数 + CPU
+  顶点字节内容 FNV，**不含设备地址**）、masks、alphaMaps（内容）、lights（GpuLight 全字段）、lighting（sun/ambient/
+  envIntensity）、sky（HDR 字节内容哈希+长度+天空表形状但非路径）、transforms（逐实例 TLAS 世界矩阵 float 位型）；
+  显式排除 tlasAddress/tlasSize/prevTlasAddress/vertexAddress/rtOrigin/skyHdrPath/dynamicBlasCount/cacheBypass。
+  命中路径：`prepare`（CPU 缓冲/天空表/描述符，traceSlots 有效）→ `createGridImages` → 读缓存 → `uploadGridPlanes`
+  → `copyPlanesToImages(input,true)` 装 9 图 → `probeLinearFilter` → `initialized=true`；跳过两档 `bakeOnce`、修正轮、
+  MASK/健康诊断与全部 `rtgi_grid_*.bin` 重写。冷路径沿用原烘焙后在 `and_then` 成功尾写缓存（轮数 0 写 F0、>0 写 F_k）。
+  `tools/rtgi_gate_on.py` 强制 `RGL_RTGI_CACHE=0` 并只认冷跑汇总行（阳性样本 + 命中行反向样本），新增
+  `tests/test_rtgi_cache.cppm` 9 例；`just test` 2329/2329 0 失败；`just build`/`checks --strict`/`tools-check` 绿。
+  设备验证（`--sync`）：默认冷跑 miss 写 294912B（key `4a195538ba6953d8`，A 9.40ms/B 29.09ms，wall 5306ms）→ 热跑 hit
+  （read 0.073ms，wall 4870ms），errors=0/hazard0；ext/int 冷/热图 sha256 逐位相同并保持 `d00a555d…`/`156239ba…`；
+  热跑不重写 `rtgi_grid_*` 与 `rtgi_mask_stats.bin`；iter=1/3 分别独立键（`882a4a23…`/`816491f7…`）冷写热读通过，
+  realtime=false 冷/热通过；`just rtgi-gate-on` 冷跑过。变异三条（灯光 position 漏入键、payload 校验和检查失效、
+  payload 解码首 float 改 0）均 `cp` 还原重建绿。审查补丁：C3b 漏登的 `rgl_shader(restir_init.comp ... rtgi_volume_field)` 依赖表
+  补入 `rgl/CMakeLists.txt`，`shader-dep-check` ERROR 1→0（原 C3b 交付未报该非阻断 ERROR）。残留风险：合成/自定义
+  `MeshAsset` 无 CPU 顶点源时 `meshContentKey=0` 仅靠拓扑计数；无 alpha 平面的 MASK 材质/索引 buffer 内容未入键；
+  烘焙时 envIntensity/灯不变运行期；缓存命中不重写诊断 dump（门禁强制冷跑）；无淘汰/GC（按键累积）；仅 64 位 FNV
+  非密码学（有形状/校验和/键组多重校验）；目录相对 CWD `.cache/rtgi_grid`（清理 `rm -rf`）。
+- **W-C4/C3 调研结论（未实施项，待后续）**：
+  - 缓存键候选（C4 已落地见 §9.1；后续扩面时注意）：`collectTlasInstances` 绝对空间实例表 + `MeshAsset` 拓扑字段 + instanceColors/instanceGeometries（只哈希
     stride/slot，禁设备地址）+ masks/maskAlphaMaps + `instanceColors` + 静态灯/太阳/ambient + sky HDR 内容键 +
     envIntensity + grid 参数 + iterations + 格式/版本/SPV 内容哈希。缺口：顶点/索引内容（需 model source 哈希）、
     蒙皮/动态 BLAS（`dynamicBlasCount()>0` 建议旁路缓存并出声）、纹理内容（烘焙只用 baseColorFactor+MASK alpha）；
