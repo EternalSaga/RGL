@@ -351,6 +351,8 @@ set(RGL_TEST_SOURCES
                                       # —— 首帧对账读数（相同=0 / 单槽定位 / 未写跳过 / 越表计数 / worstSlot 确定性）
     test_rtgi_probe.cppm             # RTGI 批 2 刀 4（**纯 CPU**，零设备）：ray query 命中探针的射线生成/闭式/编码/统计
     test_rtgi_bake.cppm              # RTGI 批 2 刀 5（**纯 CPU**，零设备）：SH9 探针网格的格点阵/golden 前缀性/坏形态扫描 + SH 约定源树对账
+    test_rtgi_specular_bake.cppm     # C2c-2/3（**纯 CPU**，零设备）：rtgi.specular 配置/参数合法域/mip 尺寸/header flags + 镜面三 shader 源树契约
+    test_rtgi_specular_probe.cppm    # C2c-0（**纯 CPU**，零设备）：镜面探针覆盖半径闭式（各向异性/退化/缩放）+ 探针表顺序/位置/首层号/flags/pad/坏长度拒绝
     test_rtgi_cache.cppm             # W-C4（**纯 CPU**，零设备）：RTGI 网格烘焙持久缓存——键 11 组逐组换键/设备地址不改键/独立 golden + payload 往返逐位/原子写无 tmp/覆盖写 + 坏文件全形态拒并删（magic/版本/头长/键/组/形状/长度/校验和）+ miss 变化组归因 + 旁路（动态几何/显式冷跑/env）+ 命中仍装配并跳过 bakeOnce/dump + gate 强制冷跑源树契约
     test_rtgi_emissive.cppm          # P2 自发光烘焙（**纯 CPU**，零设备）：面积分层样本/确定性/变换/退化拒绝 + scene data 消费门位
     test_rtgi_surface_probe.cppm     # RTGI 表面探针阶段 1（**纯 CPU**，零设备）：LCG 首步闭式 / 均匀球面单位长与 z 覆盖 / 种子射线数量+确定性+抖动落格 / 去重正反两半（同点合、远点留、对角邻格、越界、坏法向、消融档、输出序确定）/ 法向分档 / 绝对记录（normal 不加原点）/ 落盘头 encode↔decode 往返 + 六类坏头全拒
@@ -364,6 +366,9 @@ set(RGL_TEST_SOURCES
     test_temporal_reprojection.cppm # 重投影共享纯数学（阶段 A）：CPU 源树契约（helper 零 binding/不 import scene、mulM 与 y 翻转逐字同源、四消费者迁移无旧式、阈值量化仍在原位）+ gpu 套件 **真 `temporal_reprojection.slang`** 的逐位探针（同一组合成输入 vs 独立 C++ 契约实现；哨兵自证）
     test_material_lobes.cppm # W-A1 材质光瓣分账：CPU 镜像闭式（金属/电介质/玻璃/植被/unlit/水/边界 clamp/水膜 amount=0 零位恒等）+ 源树契约（零 binding/不 import scene/单一派生点/transmissionF0 单一来源/枚举逐值）+ gpu 套件 **真 `material_lobes.slang`** 的逐位探针（同一组合成输入 vs 独立 C++ 契约实现；哨兵自证）
     test_scene_radiance_field.cppm # W-C1 统一场景辐亮度场契约：CPU 源树契约（零 binding/零 import/不重定义既有场类型/头部 16 与探针 8 个标量字段逐名/常量锚点/uvw 与 rtgi_volume_field 同式）+ 生成物 sizeof/offsetof 手算闭式 + gpu 套件 **真 `scene_radiance_field.slang`** 的 uvw/tap 逐位探针（独立 C++ 契约实现；哨兵自证）
+    test_rtgi_specular_prefilter.cppm  # C2c-3 gpu 套件：引擎真 box/prefilter SPV 在 cube-compatible atlas 上的盒式链/预滤波源视图隔离/层号回读
+    test_specular_field.cppm  # C3d cpu 套件：镜面场查询入口/绑定 75..80/四消费者同入口/管线映射与回退汇总源树契约
+    test_specular_cube_array.cppm  # C2c-0 gpu 套件：TextureCubeArray 可行性探针——cube-compatible RGBA16F 图（2 探针×6 面×3 mip）经 RWTexture2DArray 逐 mip 写入/布局转换/同图 eCubeArray sampled 视图经 descriptor heap + shader object 采样回读；CPU 期望由 env_sh::cubeFaceDir 独立闭式算；imageCubeArray 缺位时 REQUIRE 红并提示回退 2D atlas
     test_rt_gt_pixel.cppm            # GT 逐像素 direct（**纯 CPU**，零设备）：oct 法线解码对拍 / readback 字节 → RT 原点空间输入（double 域减法）/ 非有限与负值统计 / 32B 落盘头
                                       # —— probeRayBasis 两个闭式姿态（identity + 45° 俯角）+ aspect 钉带 + 退化早退
                                       # —— probeRayAt 四角逐分量闭式（y 翻转口径 + 非 1 宽高比各钉一处）+ 中心行 ndcY 恰 0
@@ -488,6 +493,19 @@ compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/material_lobes.comp.s
 compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_radiance_field.comp.slang"
     SCENE_RADIANCE_FIELD_COMP_SPV "${CMAKE_SOURCE_DIR}/rgl/shaders"
     "${CMAKE_SOURCE_DIR}/rgl/shaders/scene_radiance_field.slang")
+compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_radiance_field_math.comp.slang"
+    SCENE_RADIANCE_FIELD_MATH_COMP_SPV "${CMAKE_SOURCE_DIR}/rgl/shaders"
+    "${CMAKE_SOURCE_DIR}/rgl/shaders/scene_radiance_field.slang")
+# C2c-0 TextureCubeArray 可行性探针（tests/test_specular_cube_array.cppm）：
+# 写侧逐一 mip 的 RWTexture2DArray storage 视图（不 import）；读侧 import 引擎真模块
+# scene_radiance_field.slang 用新纯函数生成方向并以 TextureCubeArray 采样（同图）。
+compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/specular_cube_write.comp.slang"
+    SPECULAR_CUBE_WRITE_COMP_SPV)
+compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/specular_cube_sample.comp.slang"
+    SPECULAR_CUBE_SAMPLE_COMP_SPV "${CMAKE_SOURCE_DIR}/rgl/shaders"
+    "${CMAKE_SOURCE_DIR}/rgl/shaders/scene_radiance_field.slang")
+compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/specular_atlas_fill.comp.slang"
+    SPECULAR_ATLAS_FILL_COMP_SPV)
 
 # ─── 测试支撑模块 ─────────────────────────────────────────────────────────
 # doctest 头（GMF）+ 共享断言宏 + **确定性采样器**。确定性是硬要求：历史教训
@@ -531,6 +549,10 @@ target_sources(rgl_tests PRIVATE ${IZB_SPIKE_MESH_SPV} ${IZB_SPIKE_FRAG_SPV}
     ${TEMPORAL_REPROJECTION_COMP_SPV}
     ${MATERIAL_LOBES_COMP_SPV}
     ${SCENE_RADIANCE_FIELD_COMP_SPV}
+    ${SCENE_RADIANCE_FIELD_MATH_COMP_SPV}
+    ${SPECULAR_CUBE_WRITE_COMP_SPV}
+    ${SPECULAR_CUBE_SAMPLE_COMP_SPV}
+    ${SPECULAR_ATLAS_FILL_COMP_SPV}
     ${RT_HIT_COMP_SPV})
 # 链接面：rlbase 之外**也**链 rlgfx/rlscene/rlframe（批 12.2d）。
 #

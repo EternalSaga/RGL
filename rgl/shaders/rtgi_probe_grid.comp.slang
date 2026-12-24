@@ -19,14 +19,11 @@
 // 1mm 防自交地板是本文件私有的数值地板，闭式侧从 t=0 起算的语义差 → rtgi_closed_form.cpp）。
 
 import rtgi_probe;       // RtgiProbeRay（与刀 4 探针同一份射线元素契约——不另造）
-import rtgi_probe_grid;  // RtgiProbeGridCell / RtgiProbeGridColor（落盘布局的声明处）
-import rtgi_hit;         // rtgiHitNormal（命中几何法向，与 ReSTIR/表面探针同一份实现）
-import rtgi_hit_lighting; // rtgiHitRadiance（命中面出射辐亮度 = GI 的能量来源，与 ReSTIR 同一份）
-import lights;          // GpuLight 契约（binding 24 的载体；命中面着色读灯数组）
-import scene;           // sh9Irradiance（辐照度卷积的唯一求值式，与 irradianceSH 同一份）
+import rtgi_probe_grid;  // RtgiProbeGrid* 契约类型 / skyCellOf / kSkyLocateMiss
+import rtgi_hit_path;    // C2c-1：共享命中路径（MASK 重打 / UV+tint / 静态材质表 / wet / 出射分支）
+import scene;            // sh9Irradiance（辐照度卷积的唯一求值式，与 irradianceSH 同一份）
 import sh9;              // sh9Basis（SH 基函数引擎侧唯一声明点）
 import scene_radiance_field;  // W-C2b：场坐标/三线性抽头/格点下标的唯一数学（C1 契约，零 binding）
-import wet_surface;      // A3c 收尾：命中面全局 WetTuning 调制（三消费者共享，零 binding）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 struct RtgiProbeGridPush
@@ -66,13 +63,11 @@ struct RtgiProbeGridPush
 //    → `rtgi_probe.comp.slang::kProbeTMin` 那条（本族 10 枚 tMin 的权威位）。
 static const float kGridTMin = 0.1;  // 同 rtgi_probe.comp.slang 的 kProbeTMin（10cm 口径，出处在那边）
 
-[[vk::binding(0)]] RaytracingAccelerationStructure g_tlas;
+// C2c-1：命中路径的 8 个 binding（g_tlas/g_colors/g_hitCounter/g_instances/g_masks/
+// g_textures/g_maskStats/g_wet，号/名不变）已随共享命中路径（`rtgi_hit_path.slang`）搬走，
+// 由 import 带入；本文件只留射线/输出/天空表/场读源/调试输出这 10 条自己的 binding。
 [[vk::binding(1)]] StructuredBuffer<RtgiProbeRay> g_rays;
-[[vk::binding(2)]] StructuredBuffer<RtgiProbeGridColor> g_colors;
 [[vk::binding(3)]] RWStructuredBuffer<RtgiProbeGridCell> g_grid;
-[[vk::binding(4)]] RWStructuredBuffer<RtgiProbeGridCounter> g_hitCounter;  // 命中计数（整数原子和
-                                                           //   与次序无关 ⟹ 确定性不破；汇总行的
-                                                           //   hits 读数）
 [[vk::binding(5)]] RWStructuredBuffer<RtgiProbeGridPlaneTexel> g_planes;   // 纹理平面暂存（**平面
                                                            //   主序**：平面 l 第 p 段 =
                                                            //   (c_l.rgb, 0)，供 buffer→image
@@ -94,27 +89,13 @@ static const float kGridTMin = 0.1;  // 同 rtgi_probe.comp.slang 的 kProbeTMin
                                                            //   （判据的"紧"臂：与闭式侧逐位可比；
                                                            //    total − 它 = 天空项）
 
-[[vk::binding(11)]] StructuredBuffer<RtgiProbeGridInstance> g_instances;  // M1：实例几何表
-                                                           //   （顶点池 BDA/步长/ObjectDraw 下标）；
-                                                           //   命中处读 UV 的唯一来源
 [[vk::binding(12)]] RWStructuredBuffer<RtgiProbeGridUV> g_uvDebug;  // M1a：逐射线 UV 通路记录
                                                            //   （落盘判据；u/v + 重心重建残差）
-[[vk::binding(13)]] StructuredBuffer<RtgiProbeGridMask> g_masks;  // M1b：逐实例 MASK 判定输入
-                                                           //   （textureId/cutoff/isMask）
-[[vk::binding(14)]] Texture2D<float4> g_textures[];  // M1b：纹理段**连续**数组（绑定 = 段首槽；
-                                                           //   元素 i 就在槽 begin+i）——`Load`
-                                                           //   不需要 sampler，避免再给 compute
-                                                           //   工厂加 sampler-heap 映射面
-[[vk::binding(15)]] RWStructuredBuffer<RtgiProbeGridMaskStat> g_maskStats;  // M1b 对拍：逐实例
-                                                           //   判定/拒绝记账（与 g_masks 同序）
 // W-C2b：上一轮场的 cell（修正段唯一新增读源）。基准段（fieldIteration == 0）**从不读它**，
 // 所以轮数 0 时它只是一枚合法但未被访问的描述符（宿主仍必须映射它：静态使用由 SPIR-V 决定，
 // 与运行期分支无关）。宿主每轮把上一轮产物拷进来，本轮只读它、写 g_grid（不同 buffer ⟹ 无同
 // dispatch 读写竞争，确定性 = 一线程一探针 + 线程内射线序串行）。
 [[vk::binding(16)]] StructuredBuffer<RtgiProbeGridCell> g_fieldPrev;
-// A3c 收尾：命中面湿面调制参数快照（单元素；启动期上传一次，体/表面烘焙共用）。
-// 为什么不进 push：`RtgiProbeGridPush` 已 124B（Vulkan 最小 128B 上限）；不读 scene=启动期还没写。
-[[vk::binding(17)]] StructuredBuffer<RtgiProbeGridWet> g_wet;
 
 [[vk::push_constant]] RtgiProbeGridPush push;
 
@@ -210,20 +191,6 @@ float3 fieldIrradianceAt(float3 P, float3 N)
     return sh9Irradiance(c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], N);
 }
 
-/// 修正段的命中面出射辐亮度：albedo/π · E_field（第 1 轮先减掉基准命中面当时用的
-/// 未遮挡天空 × 环境强度，推导见本段头注释）。**不含**直接光 / ambient / 天空加法。
-/// @param P 命中点（RT 原点空间）
-/// @param hitN 命中点几何法向（已翻向射线来向）
-/// @param albedo 命中实例基色（线性域；烘焙只有这一份材质数据 → 残差 A3c）
-/// @param skyE 未遮挡天空在 hitN 上的辐照度（**未乘** envIntensity；只在第 1 轮被减）
-float3 fieldCorrectionHitRadiance(float3 P, float3 hitN, float3 albedo, float3 skyE)
-{
-    float3 E = fieldIrradianceAt(P, hitN);
-    if (push.fieldIteration == 1u)
-        E -= skyE * push.envIntensity;  // 精确抵消基准 F0 的命中面天空项 ⟹ F1 = S + T·F0
-    return albedo * (E / kSh9Pi);       // Lambert：1/π 只在 sh9.slang 的 π 出处
-}
-
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void main(uint3 tid : SV_DispatchThreadID)
@@ -233,18 +200,8 @@ void main(uint3 tid : SV_DispatchThreadID)
         return;
 
     // A3c 收尾：湿面调制参数（单元素 buffer；一次读、全线程复用）+ 共用算式参数。
-    const RtgiProbeGridWet wetRec = g_wet[0];
-    WetSurfaceParams wetP;
-    wetP.strength = wetRec.strength;
-    wetP.dark = wetRec.dark;
-    wetP.roughLo = wetRec.roughLo;
-    wetP.roughHi = wetRec.roughHi;
-    wetP.rippleAmp = wetRec.rippleAmp;
-    wetP.puddleFreqRadii = wetRec.puddleFreqRadii;
-    wetP.ssrGateLo = wetRec.ssrGateLo;
-    wetP.ssrGateHi = wetRec.ssrGateHi;
-    wetP.sceneRadius = wetRec.sceneRadius;
-    const float2 wetAnchorXZ = float2(wetRec.rtToWetAnchorX, wetRec.rtToWetAnchorZ);
+    // C2c-1：读取与逐字段映射搬进 `rtgi_hit_path.slang::rtgiBakeWetRead`（与 C2c-2 共用）。
+    const RtgiBakeWet wet = rtgiBakeWetRead();
 
     // (4π/R)：均匀球面 MC 的无偏归一化（∫_Ω ≈ 4π/R·Σ）。π 的字面量出处 = sh9.slang（对账钉住）。
     const float scale = 4.0 * kSh9Pi / float(push.raysPerProbe);
@@ -272,9 +229,10 @@ void main(uint3 tid : SV_DispatchThreadID)
         rd.TMin = kGridTMin;
         rd.TMax = push.tMax;
 
-        RayQuery<RAY_FLAG_NONE> q;
-        q.TraceRayInline(g_tlas, push.rayFlags, 0xFFu, rd);
-        q.Proceed();
+        // C2c-1：命中路径（MASK alpha-test 重打 + UV/baseColor tint + 静态材质表 + wet 调制 +
+        // 出射分支）走共享模块 `rtgi_hit_path.slang`，与 C2c-2 镜面烘焙同一份。
+        const RtgiBakeHit bh = rtgiTraceBakeHit(rd, push.rayFlags, push.instanceCount,
+            wet.params, wet.anchorXZ, push.maskRejectIndex);
 
         // 命中面着色（下面接受分支里）：albedo × 命中处入射光；越界 index = 不贡献（按 0 计）。
         //
@@ -290,136 +248,45 @@ void main(uint3 tid : SV_DispatchThreadID)
         // 在那里 ⟹ 太阳的方差整个从估计量里消失。全开场景 = 精确的未遮挡 SH（零噪声），
         // 全封闭场景 = 两项相消成 0——两个端点是构造性的。
         float3 Lsurface = float3(0.0, 0.0, 0.0);
-        RtgiProbeGridHitRec hitRec;
-        hitRec.instPlusOne = 0u;
-        float2 uvHit = float2(0.0, 0.0);
-        float baryResidual = 0.0;
-        // M1b：alpha-test 拒绝后从 t+ε **重打**。ray query 的不透明三角形命中不能原地
-        // ignore（Proceed 直接进 Committed），所以用重打循环；上界与 ε 走共享常量
-        // （`kRtgiMaskMaxAttempts` / `kRtgiMaskRayEpsilon`，rtgi_probe_grid.slang 是唯一来源），
-        // 超过按 miss 处理（`zerot` 不写，hits 读数自然反映；不许把"没找到存活表面"当命中）。
-        float tStart = kGridTMin;
-        for (uint attempt = 0u; attempt < kRtgiMaskMaxAttempts; ++attempt)
+        if (bh.hit)
         {
-            if (tStart >= rd.TMax)
-                break;
-            RayDesc rdTry = rd;
-            rdTry.TMin = tStart;
-            RayQuery<RAY_FLAG_NONE> q;
-            q.TraceRayInline(g_tlas, push.rayFlags, 0xFFu, rdTry);
-            q.Proceed();
-            if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
-                break;
-            const uint idx = q.CommittedInstanceIndex();
-            // 命中点（RT 原点空间，与灯位置同一空间：装配层把灯数组也相对 RT 原点上传）。
-            const float3 P = rd.Origin + rd.Direction * q.CommittedRayT();
-            float2 uv = float2(0.0, 0.0);
-            float resid = 0.0;
-            float3 baseColorTint = float3(1.0, 1.0, 1.0);
-            float4 baseTexel = float4(1.0, 1.0, 1.0, 1.0);
-            if (idx < push.instanceCount)
+            if (bh.materialValid)
             {
-                // M1a：命中处的几何访问（顶点池 BDA）。硬件重心坐标 `(b1, b2)` 与 GT pipeline
-                // 的 `attrs.barycentrics` 同一 Vulkan 约定 ⟹ 两侧不必各写一套重心公式。
-                // 残差 = |P − (b0·P0+b1·P1+b2·P2)|：读错基址/步长/三角形索引时它会立刻变大。
-                const RtgiProbeGridInstance gi = g_instances[idx];
-                const uint64_t vaddr
-                    = (uint64_t(gi.vertexAddressHi) << 32) | uint64_t(gi.vertexAddressLo);
-                const uint stride = gi.vertexStride;
-                const uint64_t vb = vaddr + uint64_t(q.CommittedPrimitiveIndex() * 3u)
-                    * uint64_t(stride);
-                const float2 bc = q.CommittedTriangleBarycentrics();
-                uv = rtgiHitUv(g_instances, push.instanceCount, idx,
-                    q.CommittedPrimitiveIndex(), bc);
-                // 🔴 顶点是**局部空间**（BLAS 几何吃模型顶点，世界变换在 TLAS 实例上）——
-                // 交点必须经 WorldToObject 转回局部再比，否则残差 = 实例变换尺度。
-                const float3 p0 = *(float3*)(uint64_t(vb));
-                const float3 p1 = *(float3*)(uint64_t(vb + uint64_t(stride)));
-                const float3 p2 = *(float3*)(uint64_t(vb + 2u * uint64_t(stride)));
-                const float3 Pl = mul(q.CommittedWorldToObject3x4(), float4(P, 1.0));
-                const float3 Pb = (1.0 - bc.x - bc.y) * p0 + bc.x * p1 + bc.y * p2;
-                resid = length(Pb - Pl);
-                // A3c-4：命中面 baseColor 纹理 tint（UV 采样；无纹理 = 白）。SH9 体场当前只做
-                // Lambert，所以只把纹理乘到 diffuseBase（命中面材质光瓣的漫反射分量）。
-                const RtgiProbeGridMask m0 = g_masks[idx];
-                if (m0.textureId != 0xFFFFFFFFu)
-                {
-                    // 索引必须 NonUniform（逐 lane 纹理下标；同 MASK 分支理由）。
-                    const uint texId = NonUniformResourceIndex(m0.textureId);
-                    uint tw = 1u, th = 1u;
-                    g_textures[texId].GetDimensions(tw, th);
-                    const int2 pix = rtgiMaskTexel(uv, tw, th);
-                    baseTexel = g_textures[texId].Load(int3(pix, 0));
-                    baseColorTint = baseTexel.rgb;
-                }
-            }
-            // M1b：二值 alpha-test（与光栅 `ObjectDraw::alphaDiscard` 同一语义，判定本体 =
-            // `rtgiMaskAccept` 唯一来源）。`Load` 不需要 sampler：光栅用 wrap sampler，
-            // 这里走共享的 `rtgiMaskTexel` 手动 frac + clamp。
-            bool accept = true;
-            if (idx < push.instanceCount)
-            {
-                const RtgiProbeGridMask m = g_masks[idx];
-                accept = rtgiMaskAccept(m, baseTexel.a);
-                if (m.isMask != 0u && m.textureId != 0xFFFFFFFFu)
-                {
-                    // 对拍记账：分母 = 真的做过判定的次数（不是"命中过这个实例"——那是另一
-                    // 个数，会把比例稀释）。两条累加都在同一个分支里，避免"记了分子忘分母"。
-                    InterlockedAdd(g_maskStats[idx].evaluated, 1u);
-                    if (!accept)
-                        InterlockedAdd(g_maskStats[idx].rejected, 1u);
-                }
-            }
-            if (!accept)
-            {
-                InterlockedAdd(g_hitCounter[push.maskRejectIndex].hits, 1u);
-                tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;
-                continue;
-            }
-            hitRec.instPlusOne = idx + 1u;
-            uvHit = uv;
-            baryResidual = resid;
-            if (idx < push.instanceCount)
-            {
-                const RtgiProbeGridColor c = g_colors[idx];
-                float3 hitN = rtgiHitNormal(g_instances, push.instanceCount, idx,
-                    q.CommittedPrimitiveIndex(), rd.Direction, q.CommittedObjectToWorld3x4());
-                float3 diffuseBase
-                    = float3(c.diffuseR, c.diffuseG, c.diffuseB) * baseColorTint;
-                // A3c 收尾：先 wet_surface 调制 diffuseBase 与 hitN，再算 envE / 直光 / 体场采样。
-                // P 住 RT 原点空间 ⟹ 图案自变量 = P + (rtOrigin − wetSceneAnchor)（与 deferred
-                // 的 world − anchor 严格等价；double 域做差在 CPU 侧完成）。strength<=0 或干面
-                // k<=0 时 applyWetSurface 逐位返回输入 = 精确 no-op。
-                WetSurfaceInput hitWetIn;
-                hitWetIn.albedo = diffuseBase;
-                hitWetIn.roughness = c.roughness;
-                hitWetIn.normal = hitN;
-                hitWetIn.worldMinusAnchorXZ = P.xz + wetAnchorXZ;
-                const WetSurfaceResult hitWet = applyWetSurface(wetP, hitWetIn);
-                diffuseBase = hitWet.albedo;
-                hitN = hitWet.normal;
+                RtgiBakeHitShadeInput shadeIn;
+                shadeIn.diffuseBase = bh.diffuseBase;
+                shadeIn.hitN = bh.N;
+                shadeIn.hitP = bh.P;
+                shadeIn.sunDirection = push.sunDirection;
+                shadeIn.sunColor = push.sunColor;
+                shadeIn.ambient = push.ambient;
+                shadeIn.envIntensity = push.envIntensity;
+                shadeIn.fieldIteration = push.fieldIteration;
                 if (push.fieldIteration == 0u)
                 {
                     // 基准段：命中面的出射辐亮度 = 材质 albedo × 命中处的实际入射光（债-195
                     // 根因①：不再把 baseColorFactor 当常数发射面）。与 ReSTIR init 同一个函数。
                     // 环境项 = 同一张未遮挡天空 SH9 在命中法向上的辐照度 × 环境强度
                     //（天空表存的是辐亮度原值，intensity 由消费端乘——与出厂 IBL 同口径）。
-                    const float3 envE = sh9Irradiance(skySH[0], skySH[1], skySH[2], skySH[3],
-                        skySH[4], skySH[5], skySH[6], skySH[7], skySH[8], hitN)
+                    shadeIn.fieldReady = false;
+                    shadeIn.envIrradiance = sh9Irradiance(skySH[0], skySH[1], skySH[2],
+                        skySH[3], skySH[4], skySH[5], skySH[6], skySH[7], skySH[8], bh.N)
                         * push.envIntensity;
-                    // A3c：命中面响应来自逐实例统一派生的静态 diffuseBase（不再是 baseColorFactor-only）。
-                    Lsurface = rtgiHitRadiance(diffuseBase, hitN, P,
-                        push.sunDirection, push.sunColor, push.ambient, envE);
-                    InterlockedAdd(g_hitCounter[push.counterIndex].hits, 1u);
+                    shadeIn.fieldIrradiance = float3(0.0, 0.0, 0.0);
+                    shadeIn.skyE = float3(0.0, 0.0, 0.0);
                 }
                 else
                 {
                     // 修正段：命中面入射光 = 上一轮**场**的辐照度（不是未遮挡天空），出射 =
                     // albedo/π·E；直接光/ambient/天空一个都不加（推导见本段头注释）。
-                    const float3 skyE = sh9Irradiance(skySH[0], skySH[1], skySH[2],
-                        skySH[3], skySH[4], skySH[5], skySH[6], skySH[7], skySH[8], hitN);
-                    Lsurface = fieldCorrectionHitRadiance(P, hitN, diffuseBase, skyE);
+                    shadeIn.fieldReady = true;
+                    shadeIn.skyE = sh9Irradiance(skySH[0], skySH[1], skySH[2],
+                        skySH[3], skySH[4], skySH[5], skySH[6], skySH[7], skySH[8], bh.N);
+                    shadeIn.fieldIrradiance = fieldIrradianceAt(bh.P, bh.N);
+                    shadeIn.envIrradiance = float3(0.0, 0.0, 0.0);
                 }
+                Lsurface = rtgiShadeBakeHit(shadeIn);
+                if (push.fieldIteration == 0u)
+                    InterlockedAdd(g_hitCounter[push.counterIndex].hits, 1u);
             }
             if (push.fieldIteration == 0u)
             {
@@ -438,14 +305,15 @@ void main(uint3 tid : SV_DispatchThreadID)
                         accSkyBlocked[l] += Lblocked * sh9Basis(l, dd);
                 }
             }
-            break;
         }
+        RtgiProbeGridHitRec hitRec;
+        hitRec.instPlusOne = bh.hit ? bh.instanceIndex + 1u : 0u;
         g_hitInst[base + i] = hitRec;
         {
             RtgiProbeGridUV uvRec;  // 命中 = 最终存活命中；miss = 全零（显式写，不依赖 buffer 初始化）
-            uvRec.u = uvHit.x;
-            uvRec.v = uvHit.y;
-            uvRec.baryResidual = baryResidual;
+            uvRec.u = bh.uv.x;
+            uvRec.v = bh.uv.y;
+            uvRec.baryResidual = bh.baryResidual;
             uvRec.instPlusOne = hitRec.instPlusOne;
             g_uvDebug[base + i] = uvRec;
         }

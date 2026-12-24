@@ -159,6 +159,9 @@ WaterPass::WaterPass(DeviceContext& device, Resources& resources, Environment& e
 	// 资源堆：输出/深度/色输入 + scene data 子区（头区 22 / SSR 31 / 水面 53）+ 灯数组 24
 	// （pbr::shadeLight 高光读主方向光；SPV 声明即映射）+ 环境 cubemap（未上传回落槽 0）。
 	// sampler 堆：sky sampler（binding 5，预滤波 mip 的唯一入口；未上传回落槽 0）。
+	auto sceneField = resources.ensureSceneRadianceFieldSlots();
+	if (!sceneField)
+		refuseWater("场景辐亮度场槽分配失败：" + sceneField.error().describe());
 	const uint32_t lightSlot = resources.forwardLightSlot();
 	const auto* envAsset = env.get();
 	const uint32_t envMapSlot = envAsset != nullptr ? envAsset->heapSlot : 0u;
@@ -175,9 +178,17 @@ WaterPass::WaterPass(DeviceContext& device, Resources& resources, Environment& e
 		{"sceneSsr", HeapSlot{sceneData.ssrSlot()}},
 		{"sceneTaa", HeapSlot{sceneData.taaSlot()}},
 		{"sceneWater", HeapSlot{sceneData.waterSlot()}},
+		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
+		// C3d：统一场景镜面场（binding 75..80；water 经 pbr/specular_field 声明）。
+		{"sceneSpecularAtlas", HeapSlot{sceneField->atlas}},
+		{"sceneFieldHeader", HeapSlot{sceneField->header}},
+		{"sceneFieldProbes", HeapSlot{sceneField->probes}},
+		{"sceneFieldFallback", HeapSlot{sceneField->fallback}},
+		{"sceneSpecularAtlas1", HeapSlot{sceneField->atlas1}},
 	};
 	const std::vector<std::pair<std::string_view, HeapSamplerSlot>> samplerBindings{
 		{"envSamplerL", HeapSamplerSlot{envSamplerSlot}},
+		{"sceneSpecularSampler", HeapSamplerSlot{sceneField->sampler}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(), "generated_shaders/water.comp.spv",
 		bindings, samplerBindings, resources.getDescriptorHeap().getDescriptorSize(),

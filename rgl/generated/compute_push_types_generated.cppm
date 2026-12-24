@@ -507,6 +507,71 @@ namespace RGL {
     static_assert(offsetof(RtgiProbePush, tMax) == 8, "Field RtgiProbePush.tMax offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbePush, rayFlags) == 12, "Field RtgiProbePush.rayFlags offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtgiSpecularBoxPush {
+        uint32_t srcSize;
+        uint32_t dstSize;
+        uint32_t pad0;
+    };
+    static_assert(sizeof(RtgiSpecularBoxPush) == 12, "Size of C++ struct RtgiSpecularBoxPush does not match shader reflection!");
+    static_assert(offsetof(RtgiSpecularBoxPush, dstSize) == 4, "Field RtgiSpecularBoxPush.dstSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularBoxPush, pad0) == 8, "Field RtgiSpecularBoxPush.pad0 offset does not match shader reflection (scalar layout drift!)");
+
+    export struct RtgiSpecularPrefilterPush {
+        uint32_t level;
+        uint32_t mipLevels;
+        uint32_t faceSize;
+        uint32_t srcFaceSize;
+        uint32_t srcBaseMip;
+        uint32_t sampleCount;
+    };
+    static_assert(sizeof(RtgiSpecularPrefilterPush) == 24, "Size of C++ struct RtgiSpecularPrefilterPush does not match shader reflection!");
+    static_assert(offsetof(RtgiSpecularPrefilterPush, mipLevels) == 4, "Field RtgiSpecularPrefilterPush.mipLevels offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularPrefilterPush, faceSize) == 8, "Field RtgiSpecularPrefilterPush.faceSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularPrefilterPush, srcFaceSize) == 12, "Field RtgiSpecularPrefilterPush.srcFaceSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularPrefilterPush, srcBaseMip) == 16, "Field RtgiSpecularPrefilterPush.srcBaseMip offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularPrefilterPush, sampleCount) == 20, "Field RtgiSpecularPrefilterPush.sampleCount offset does not match shader reflection (scalar layout drift!)");
+
+    export struct RtgiSpecularProbePush {
+        uint32_t probeCount;
+        uint32_t faceSize;
+        uint32_t raysPerTexel;
+        uint32_t instanceCount;
+        uint32_t maskRejectIndex;
+        uint32_t skyMissIndex;
+        uint32_t fallbackIndex;
+        uint32_t rayFlags;
+        float tMax;
+        float envIntensity;
+        uint32_t fieldReady;
+        uint32_t skyBaseCount;
+        uint32_t skyCellsPerBase;
+        glm::vec3 sunDirection;
+        glm::vec3 sunColor;
+        glm::vec3 ambient;
+        glm::vec3 fieldOrigin;
+        glm::vec3 fieldExtent;
+        glm::uvec3 fieldRes;
+    };
+    static_assert(sizeof(RtgiSpecularProbePush) == 124, "Size of C++ struct RtgiSpecularProbePush does not match shader reflection!");
+    static_assert(offsetof(RtgiSpecularProbePush, faceSize) == 4, "Field RtgiSpecularProbePush.faceSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, raysPerTexel) == 8, "Field RtgiSpecularProbePush.raysPerTexel offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, instanceCount) == 12, "Field RtgiSpecularProbePush.instanceCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, maskRejectIndex) == 16, "Field RtgiSpecularProbePush.maskRejectIndex offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, skyMissIndex) == 20, "Field RtgiSpecularProbePush.skyMissIndex offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, fallbackIndex) == 24, "Field RtgiSpecularProbePush.fallbackIndex offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, rayFlags) == 28, "Field RtgiSpecularProbePush.rayFlags offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, tMax) == 32, "Field RtgiSpecularProbePush.tMax offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, envIntensity) == 36, "Field RtgiSpecularProbePush.envIntensity offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, fieldReady) == 40, "Field RtgiSpecularProbePush.fieldReady offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, skyBaseCount) == 44, "Field RtgiSpecularProbePush.skyBaseCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, skyCellsPerBase) == 48, "Field RtgiSpecularProbePush.skyCellsPerBase offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, sunDirection) == 52, "Field RtgiSpecularProbePush.sunDirection offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, sunColor) == 64, "Field RtgiSpecularProbePush.sunColor offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, ambient) == 76, "Field RtgiSpecularProbePush.ambient offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, fieldOrigin) == 88, "Field RtgiSpecularProbePush.fieldOrigin offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, fieldExtent) == 100, "Field RtgiSpecularProbePush.fieldExtent offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, fieldRes) == 112, "Field RtgiSpecularProbePush.fieldRes offset does not match shader reflection (scalar layout drift!)");
+
     export struct RtgiSurfaceProbePush {
         uint32_t probeCount;
         uint32_t instanceCount;

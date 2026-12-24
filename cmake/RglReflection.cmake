@@ -218,6 +218,10 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/rtgi_probe_grid.comp.slang
     shaders/rtgi_emissive_probe.comp.slang
     shaders/rtgi_surface_probe.comp.slang
+    # C2c-2/3 镜面探针烘焙（raw radiance / 盒式 mip / GGX 预滤波）
+    shaders/rtgi_specular_probe.comp.slang
+    shaders/rtgi_specular_box.comp.slang
+    shaders/rtgi_specular_prefilter.comp.slang
     shaders/rtgi_atrous.comp.slang
     shaders/rtgi_upsample.comp.slang
     # denoise 形状去噪尾（门 `rtgi.denoise_shape`，**shader 先行、图后接**）：pack 把 `rtgi_fixed` +
@@ -320,6 +324,10 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/rtgi_probe_grid.comp.slang
     shaders/rtgi_emissive_probe.comp.slang
     shaders/rtgi_surface_probe.comp.slang
+    # C2c-2/3 镜面探针烘焙（raw radiance / 盒式 mip / GGX 预滤波）
+    shaders/rtgi_specular_probe.comp.slang
+    shaders/rtgi_specular_box.comp.slang
+    shaders/rtgi_specular_prefilter.comp.slang
     shaders/rtgi_atrous.comp.slang
     shaders/rtgi_upsample.comp.slang
     # denoise 形状去噪尾（门 `rtgi.denoise_shape`，**shader 先行、图后接**）：pack 把 `rtgi_fixed` +

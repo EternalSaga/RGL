@@ -491,8 +491,11 @@ TEST_CASE("runtime_config：rtgi.grid.iterations 解析（缺键/负值保持 0�
 }
 
 TEST_CASE("rtgi bake：修正段源树契约（吃场查表，不重加天空/直接光/ambient）") {
-	const std::string src = readStripped(fs::path(kShadersDir) / "rtgi_probe_grid.comp.slang");
+	const fs::path shaders(kShadersDir);
+	const std::string src = readStripped(shaders / "rtgi_probe_grid.comp.slang");
+	const std::string hitPath = readStripped(shaders / "rtgi_hit_path.slang");
 	REQUIRE_FALSE(src.empty());
+	REQUIRE_FALSE(hitPath.empty());
 	// ① 场查表只走 C1 契约的三个纯函数（坐标/抽头/下标），数据源 = 上一轮场。
 	const std::string fieldBody = functionBody(src, "float3 fieldIrradianceAt(");
 	REQUIRE_FALSE(fieldBody.empty());
@@ -501,19 +504,38 @@ TEST_CASE("rtgi bake：修正段源树契约（吃场查表，不重加天空/�
 	CHECK(fieldBody.find("sceneRadianceFieldProbeIndex(") != std::string::npos);
 	CHECK(fieldBody.find("g_fieldPrev") != std::string::npos);
 	CHECK(fieldBody.find("sh9Irradiance(") != std::string::npos);
-	// ② 修正段的命中着色不含基准段的能量来源（否则就是双计）。
-	const std::string corrBody = functionBody(src, "float3 fieldCorrectionHitRadiance(");
-	REQUIRE_FALSE(corrBody.empty());
-	CHECK(corrBody.find("fieldIrradianceAt(") != std::string::npos);
-	CHECK(corrBody.find("rtgiHitRadiance") == std::string::npos);
-	CHECK(corrBody.find("push.sunColor") == std::string::npos);
-	CHECK(corrBody.find("push.ambient") == std::string::npos);
-	CHECK(corrBody.find("skyCellOf") == std::string::npos);
+	// ② 修正段的命中着色（C2c-1 搬入共享命中路径 `rtgi_hit_path.slang`）不含基准段的
+	//    能量来源（否则就是双计）；场分支走 lambertOutgoing，回落分支走 rtgiHitRadiance。
+	const std::string shadeBody
+		= functionBody(hitPath, "float3 rtgiShadeBakeHit(const RtgiBakeHitShadeInput s)");
+	REQUIRE_FALSE(shadeBody.empty());
+	const size_t lambertAt = shadeBody.find("lambertOutgoing(");
+	const size_t fallbackAt = shadeBody.find("rtgiHitRadiance(");
+	REQUIRE_MESSAGE(lambertAt != std::string::npos, "rtgiShadeBakeHit 场分支不再走 lambertOutgoing");
+	REQUIRE_MESSAGE(fallbackAt != std::string::npos, "rtgiShadeBakeHit 回落分支不再调 rtgiHitRadiance");
+	CHECK_MESSAGE(lambertAt < fallbackAt, "rtgiShadeBakeHit 场/回落分支顺序漂了");
+	const std::string fieldSlice = shadeBody.substr(0, lambertAt);
+	const std::string fallbackSlice = shadeBody.substr(lambertAt);
+	CHECK(fieldSlice.find("E -= s.skyE * s.envIntensity;") != std::string::npos);
+	CHECK(fieldSlice.find("rtgiHitRadiance") == std::string::npos);
+	CHECK(fieldSlice.find("sunColor") == std::string::npos);
+	CHECK(fieldSlice.find("ambient") == std::string::npos);
+	CHECK(fallbackSlice.find("rtgiHitRadiance(s.diffuseBase, s.hitN, s.hitP,")
+		!= std::string::npos);
 	// ③ 第 1 轮必须**减**掉基准命中面用过的未遮挡天空（不减 = 天空被再弹一次，
 	//    封闭室内收敛到非零漏光；加号是等差一个符号的变异）。
-	CHECK(corrBody.find("E -= skyE * push.envIntensity;") != std::string::npos);
-	// ④ 基准段仍是唯一调用 rtgiHitRadiance 的地方。
-	CHECK(countIn(src, "rtgiHitRadiance") == 1u);
+	CHECK(shadeBody.find("if (s.fieldIteration == 1u)") != std::string::npos);
+	// ④ 基准段仍在共享命中路径里唯一调用 rtgiHitRadiance；entry 只调共享分支。
+	CHECK_MESSAGE(countIn(hitPath, "rtgiHitRadiance(") == 1u,
+		"rtgi_hit_path 的 rtgiHitRadiance 应只在回落分支恰一处");
+	CHECK_MESSAGE(countIn(src, "rtgiHitRadiance(") == 0u,
+		"entry 不再直接调 rtgiHitRadiance（应走共享 rtgiShadeBakeHit）");
+	CHECK_MESSAGE(countIn(src, "rtgiShadeBakeHit(") == 1u,
+		"entry 应恰好调用一次共享 rtgiShadeBakeHit");
+	const std::string mainBody = functionBody(src, "void main(");
+	REQUIRE_FALSE(mainBody.empty());
+	CHECK_MESSAGE(countIn(mainBody, "fieldIrradianceAt(") == 1u,
+		"entry 主循环应恰好调用一次 fieldIrradianceAt（修正段场查表）");
 	// ⑤ 场读源是 binding 16 的只读 StructuredBuffer。
 	CHECK(src.find("[[vk::binding(16)]] StructuredBuffer<RtgiProbeGridCell> g_fieldPrev")
 		!= std::string::npos);
@@ -655,7 +677,7 @@ TEST_CASE("wet_surface：三消费者共享同一调制函数 + 零 binding 纯�
 	struct Consumer { const char* file; };
 	const Consumer consumers[] = {
 		{"deferred_geometry.frag.slang"}, {"restir_init.comp.slang"},
-		{"rtgi_probe_grid.comp.slang"}};
+		{"rtgi_hit_path.slang"}};
 	for (const auto& c : consumers) {
 		const std::string src = readStripped(shaders / c.file);
 		REQUIRE_MESSAGE(!src.empty(), "读不到 " << c.file);
@@ -674,8 +696,53 @@ TEST_CASE("wet_surface：三消费者共享同一调制函数 + 零 binding 纯�
 		CHECK_MESSAGE(src.find("worldMinusAnchorXZ") != std::string::npos,
 			c.file << " 未把锚定后的世界 xz 喂给 wet_surface");
 	}
+	// C2c-1：烘焙入口不再直接调 applyWetSurface，只经共享命中路径一次（避免两处施加）。
+	const std::string grid = readStripped(shaders / "rtgi_probe_grid.comp.slang");
+	REQUIRE_MESSAGE(!grid.empty(), "读不到 rtgi_probe_grid.comp.slang");
+	CHECK_MESSAGE(countIn(grid, "import rtgi_hit_path;") == 1u,
+		"rtgi_probe_grid.comp.slang 必须恰好 import rtgi_hit_path 一次");
+	CHECK_MESSAGE(countIn(grid, "rtgiTraceBakeHit(") == 1u,
+		"rtgi_probe_grid.comp.slang 必须恰好调用 rtgiTraceBakeHit 一次");
+	CHECK_MESSAGE(countIn(grid, "applyWetSurface(") == 0u,
+		"rtgi_probe_grid.comp.slang 不得再直接 applyWetSurface（会与共享命中路径两处施加）");
 	// 烘焙/ReSTIR 的命中面输入都来自静态材质表 roughness（同一身份判据来源）。
 	CHECK(wet.find("smoothstep(p.ssrGateLo, p.ssrGateHi, s.roughness)") != std::string::npos);
 	// 旁路判据：_if (k > 0.0)_ 必须在共享函数里（strength=0/干面逐位精确 no-op 的唯一落点）。
 	CHECK(wet.find("if (k > 0.0)") != std::string::npos);
+}
+
+TEST_CASE("ggx_prefilter：env 预滤波与镜面 atlas 共享同一份 GGX 逐样本数学 + 零 binding（禁止手抄）") {
+	// 源树契约住本文件（CPU 套件、已有 readStripped/countIn）：真正的数值判据在 gpu 套件的
+	// test_env_prefilter_lod.cppm（引擎真 SPV 角剖面）；本条钉的是"唯一实现点 + 不手抄"。
+	// 消费者 = env_prefilter.comp.slang（C2c-1 迁出）与 C2c-3 镜面 atlas 预滤波（尚未落地，
+	// docs/渲染共享底座_plan.md §5.4「预滤波单源」）。
+	const fs::path shaders(kShadersDir);
+	const std::string ggx = readStripped(shaders / "ggx_prefilter.slang");
+	REQUIRE_MESSAGE(!ggx.empty(), "读不到 ggx_prefilter.slang（判据会在空串上恒真）");
+	CHECK(ggx.find("float radicalInverseVdC(") != std::string::npos);
+	CHECK(ggx.find("float2 hammersley(") != std::string::npos);
+	CHECK(ggx.find("float3 importanceSampleGGX(") != std::string::npos);
+	CHECK(ggx.find("GgxPrefilterSample ggxPrefilterSample(") != std::string::npos);
+	// 债-144 的 4π 在 saTexel 里的机器形态（删 4.0 = LOD 恒偏大 1.83 级）。
+	CHECK(ggx.find("4.0 * kGgxPi / (6.0 * float(srcFaceSize) * float(srcFaceSize))")
+		!= std::string::npos);
+	// 零 binding / 零 import 叶子模块纪律（不给消费者引入新绑定面/依赖边）。
+	CHECK_MESSAGE(countIn(ggx, "[[vk::binding") == 0u, "ggx_prefilter.slang 不得声明任何 binding");
+	CHECK_MESSAGE(countIn(ggx, "import ") == 0u, "ggx_prefilter.slang 不得 import 任何模块");
+
+	const std::string env = readStripped(shaders / "env_prefilter.comp.slang");
+	REQUIRE_MESSAGE(!env.empty(), "读不到 env_prefilter.comp.slang");
+	CHECK_MESSAGE(countIn(env, "import ggx_prefilter;") == 1u,
+		"env_prefilter.comp.slang 必须恰好 import ggx_prefilter 一次");
+	CHECK_MESSAGE(countIn(env, "ggxPrefilterSample(") == 1u,
+		"env_prefilter.comp.slang 必须消费同一 ggxPrefilterSample（不许本地另写一份）");
+	// 局部不得再手写三件采样本体与逐样本 LOD 公式（注释已剥）。
+	CHECK_MESSAGE(env.find("float radicalInverseVdC(") == std::string::npos,
+		"env_prefilter 仍手写 radicalInverseVdC（应住 ggx_prefilter.slang）");
+	CHECK_MESSAGE(env.find("float2 hammersley(") == std::string::npos,
+		"env_prefilter 仍手写 hammersley（应住 ggx_prefilter.slang）");
+	CHECK_MESSAGE(env.find("float3 importanceSampleGGX(") == std::string::npos,
+		"env_prefilter 仍手写 importanceSampleGGX（应住 ggx_prefilter.slang）");
+	CHECK_MESSAGE(env.find("0.5 * log2(") == std::string::npos,
+		"env_prefilter 仍手写逐样本 LOD 公式（应住 ggx_prefilter.slang）");
 }

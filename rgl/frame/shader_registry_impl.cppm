@@ -62,6 +62,21 @@ namespace RGL {
 				.heapSlot = (*surfaceSlots)[i]});
 	}
 
+	// C3d：统一场景辐亮度场镜面层六枚槽（75 atlas0/76 sampler/77 header/78 probes/79 fallback/80 atlas1）。
+	void ShaderRegistry::appendSceneFieldSlots(RGL::PipelineBindings& b, const char* who) {
+		auto slots = res.ensureSceneRadianceFieldSlots();
+		if (!slots)
+			throw std::runtime_error(std::string(who) + ": scene radiance field slots: "
+				+ slots.error().describe());
+		b.extra.push_back({.binding = 75, .sampler = false, .heapSlot = slots->atlas});
+		b.extra.push_back({.binding = 76, .sampler = true,
+			.samplerHeapOffset = slots->sampler * res.getSamplerHeap().getDescriptorSize()});
+		b.extra.push_back({.binding = 77, .sampler = false, .heapSlot = slots->header});
+		b.extra.push_back({.binding = 78, .sampler = false, .heapSlot = slots->probes});
+		b.extra.push_back({.binding = 79, .sampler = false, .heapSlot = slots->fallback});
+		b.extra.push_back({.binding = 80, .sampler = false, .heapSlot = slots->atlas1});
+	}
+
 	void ShaderRegistry::appendRtgiEmissiveSlots(RGL::PipelineBindings& b, const char* who) {
 		auto slots = res.ensureRtgiEmissiveGridSlots();
 		if (!slots)
@@ -166,6 +181,8 @@ namespace RGL {
 		// RTGI 表面探针消费端（阶段 3）：binding 48..51 同一组追加（transparent 条目 = 本函数路，
 		// 与 addLightEntry 成对——只在一处加 = 另一处 SPV 声明了未绑，细则 → 声明处注释）。
 		appendRtgiSurfaceSlots(b, "model entry");
+		// C3d：统一场景辐亮度场镜面层（binding 75..80；pbr 经 specular_field 声明）。
+		appendSceneFieldSlots(b, "model entry");
 		// 实时 RTGI 的 `rtgi_diffuse_full`（binding 52，**SAMPLED_IMAGE** 槽）：与 36..45 / 48..51
 		// 同一条「恒绑定」纪律（`rtgi.slang` 无条件声明，VVL 看 SPV 声明不看门位），故**不看**
 		// `rtgi.realtime`；门关 = 槽指向 1×1 fallback，shader 门位 0 一次都不读。采样器复用
@@ -525,6 +542,8 @@ namespace RGL {
 		// RTGI 表面探针消费端（阶段 3）：binding 48..51，与 addModelEntry **成对追加**
 		// （同一组堆槽；只在一处加 = 另一处 SPV 声明了未绑，细则 → 声明处注释）。
 		appendRtgiSurfaceSlots(b, "light entry");
+		// C3d：统一场景辐亮度场镜面层（binding 75..80；与 addModelEntry 成对）。
+		appendSceneFieldSlots(b, "light entry");
 		// 实时 RTGI 的 `rtgi_diffuse_full`（binding 52，**SAMPLED_IMAGE** 槽）：与 addModelEntry 成对
 		// （`rtgi.slang` 无条件声明 ⟹ 两个条目都必须绑）。恒绑定、不看门，门关 = 1×1 fallback，
 		// 细则 → addModelEntry 同名注释与声明处。

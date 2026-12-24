@@ -7,7 +7,7 @@
 -- 逐项比对，不等即 [FAIL] 中止生成（tools/generator.cppm::validateSlangVertexLayout）。
 -- 写错本表只会拒绝生成，不会生成出错位的结构体。
 --
--- 期望值（64 = 16×4 与 32 = 8×4）的**独立**判据在 tests/test_scene_radiance_field.cppm
+-- 期望值（64 = 16×4 与 32 = 8×4；C2c-3 起 offset48 = specularAtlasProbes）的**独立**判据在 tests/test_scene_radiance_field.cppm
 -- ——那份不抄本表也不抄生成物，出处是"全标量、4B 对齐、零 padding"的闭式算术。
 --
 -- constants 段：反射端无对应数据，由本表直接生成 C++ constexpr（tools/generator.cppm）。
@@ -18,7 +18,9 @@ return {
     constants = {
         -- 'SRF1' 小端 = 0x31465253。
         { name = "kSceneRadianceFieldMagic", value = 826692179 },
-        { name = "kSceneRadianceFieldVersion", value = 1 },
+        { name = "kSceneRadianceFieldVersion", value = 3 },
+        -- 每探针 cube 面数（Vulkan cube 层序 +X,−X,+Y,−Y,+Z,−Z）；atlasLayers = 本值 × 探针数
+        { name = "kSceneSpecularCubeFaceCount", value = 6 },
         -- flags 位
         { name = "kSceneRadianceFieldFlagDiffuse", value = 1 },
         { name = "kSceneRadianceFieldFlagSpecular", value = 2 },
@@ -57,7 +59,7 @@ return {
                 { name = "skyFallbackMode",    type = "uint",  offset = 36 },
                 { name = "units",              type = "uint",  offset = 40 },
                 { name = "envIntensity",       type = "float", offset = 44 },
-                { name = "reserved0",          type = "uint",  offset = 48 },
+                { name = "specularAtlasProbes", type = "uint", offset = 48 },
                 { name = "reserved1",          type = "uint",  offset = 52 },
                 { name = "reserved2",          type = "uint",  offset = 56 },
                 { name = "reserved3",          type = "uint",  offset = 60 },
@@ -76,6 +78,25 @@ return {
                 { name = "flags",      type = "uint",  offset = 20 },
                 { name = "pad0",       type = "uint",  offset = 24 },
                 { name = "pad1",       type = "uint",  offset = 28 },
+            },
+        },
+        -- 逐镜面探针 flags 槽（烘焙 compute 原子 OR Fallback；4B）。
+        {
+            name = "SceneSpecularProbeFlag",
+            stride = 4,
+            attributes = {
+                { name = "flags", type = "uint", offset = 0 },
+            },
+        },
+        -- 镜面场运行时回退计数（binding 79）：四个 uint 标量，16B 零 padding。
+        {
+            name = "SceneRadianceFieldFallbackStat",
+            stride = 16,
+            attributes = {
+                { name = "sampled",      type = "uint", offset = 0 },
+                { name = "coverageMiss", type = "uint", offset = 4 },
+                { name = "notReady",     type = "uint", offset = 8 },
+                { name = "reserved",     type = "uint", offset = 12 },
             },
         },
     },

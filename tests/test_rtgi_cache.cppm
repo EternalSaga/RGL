@@ -24,7 +24,7 @@ module;
  *
  * ## 期望值出处（独立于被测实现）
  *  - FNV-1a 64 公开向量：`"abc"` = `0xe71fa2190541574b`（FNV 规范 / 标准向量），空串 = 偏移基准；
- *  - 键 golden：按声明的小端逐字段序列化契约，用独立 Python 参考脚本一次算出 13 组哈希与总键
+ *  - 键 golden：按声明的小端逐字段序列化契约，用独立 Python 参考脚本一次算出 14 组哈希与总键
  *    （不调被测码）；组偏移/版本常量同样钉在契约上；
  *  - 头部偏移（magic@0/版本@8/头长@12/keyHash@16/payloadBytes@24/payloadHash@32/形状@40../
  *    groups@72）来自 `rtgi_bake.cppm` 的磁盘契约，测试用自己的一份 poke/read，不 import 实现。
@@ -94,6 +94,12 @@ RtgiGridCacheKeyMeta baseMeta() {
 		.shaderContentSize = 4096u,
 		.skyHdrContentHash = 0x2222222222222222ull,
 		.skyHdrContentSize = 1000000u,
+		.specularProbeShaderHash = 0x3333333333333333ull,
+		.specularProbeShaderSize = 5000u,
+		.specularBoxShaderHash = 0x4444444444444444ull,
+		.specularBoxShaderSize = 6000u,
+		.specularPrefilterShaderHash = 0x5555555555555555ull,
+		.specularPrefilterShaderSize = 7000u,
 	};
 }
 
@@ -141,6 +147,11 @@ RtgiBakeInput baseInput() {
 		.raysPerProbe = 4u,
 	};
 	in.fieldIterations = 1u;
+	in.specularEnabled = true;
+	in.specularFaceSize = 16u;
+	in.specularMipCount = 5u;
+	in.specularRaysPerTexel = 1u;
+	in.specularPrefilterSamples = 128u;
 	in.rtOrigin = glm::dvec3{10.0, 20.0, 30.0};
 	in.tMax = 42.0f;
 	in.skyHdrPath = "env/test.hdr";
@@ -261,20 +272,20 @@ TEST_CASE("rtgi grid cache：FNV 字折叠公开向量 + 分块链式等于整�
 		RGL::kRtgiHashOffsetBasis)) == whole);
 }
 
-TEST_CASE("rtgi grid cache：键 golden 已知答案（13 组哈希 + 总键，独立参考值）") {
+TEST_CASE("rtgi grid cache：键 golden 已知答案（14 组哈希 + 总键，独立参考值）") {
 	const RtgiBakeInput in = baseInput();
 	const auto meta = baseMeta();
 	const RtgiGridCacheKey key = RGL::rtgiGridCacheKey(in, meta);
 	const std::array<uint64_t, RGL::kRtgiGridCacheGroupCount> expected = {
-		0x2bfe7e36b43ae712ull, 0x8fa1b107acba600aull, 0x80d4f9142820037dull,
+		0x22d46e0d9baa58a4ull, 0x8fa1b107acba600aull, 0x80d4f9142820037dull,
 		0x2a572307b4e88e77ull, 0xe63a9af84df53ea0ull, 0xd6a3e19e68a96bf0ull,
 		0x0704205cf4ab7ed6ull, 0x0fac5e8e95dd640eull, 0x4a279c42e33533acull,
 		0x0ed16860c49f03aaull, 0x675ab06eeec3d79bull, 0xa7403efdc37402a9ull,
-		0x65a883287d780b26ull,
+		0x65a883287d780b26ull, 0xa0fafa06931afcf9ull,
 	};
 	for (uint32_t g = 0; g < RGL::kRtgiGridCacheGroupCount; ++g)
 		CHECK(key.groups[g] == expected[g]);
-	CHECK(key.hash == 0x8f4fff398d3099c7ull);
+	CHECK(key.hash == 0xcca31890ddb45340ull);
 	// 稳定性：同输入两次逐位同（无 padding/未初始化字节漂移）。
 	const RtgiGridCacheKey again = RGL::rtgiGridCacheKey(in, meta);
 	CHECK(again.hash == key.hash);
@@ -282,7 +293,7 @@ TEST_CASE("rtgi grid cache：键 golden 已知答案（13 组哈希 + 总键，�
 	// 组名表稳定（miss 日志/测试按名对账）。
 	const char* names[] = {"format", "shader", "grid", "bake", "instances",
 		"geometry", "masks", "alphaMaps", "lights", "lighting", "sky", "transforms",
-		"wet"};
+		"wet", "specular"};
 	for (uint32_t g = 0; g < RGL::kRtgiGridCacheGroupCount; ++g)
 		CHECK(RGL::rtgiGridCacheGroupName(g) == names[g]);
 	CHECK(RGL::rtgiGridCacheGroupName(999u) == "unknown");
@@ -441,6 +452,25 @@ TEST_CASE("rtgi grid cache：每个输入组变化换键（逐组点名，不串
 	inMut("wet anchor z", "wet",
 		[](RtgiBakeInput& i) { i.wetBake.wetSceneAnchor.z -= 0.5; });
 	inMut("rtOrigin z", "wet", [](RtgiBakeInput& i) { i.rtOrigin.z += 2.0; });
+	// specular（C2c-4）：开关/四项精度参数 + 三枚镜面 SPV 内容身份（probe/box/prefilter）。
+	inMut("specular enabled", "specular", [](RtgiBakeInput& i) { i.specularEnabled = false; });
+	inMut("specular face", "specular", [](RtgiBakeInput& i) { i.specularFaceSize = 8u; });
+	inMut("specular mips", "specular", [](RtgiBakeInput& i) { i.specularMipCount = 4u; });
+	inMut("specular rays", "specular", [](RtgiBakeInput& i) { i.specularRaysPerTexel = 2u; });
+	inMut("specular prefilter", "specular",
+		[](RtgiBakeInput& i) { i.specularPrefilterSamples = 64u; });
+	metaMut("specular probe hash", "specular",
+		[](auto& m) { m.specularProbeShaderHash ^= 1u; });
+	metaMut("specular probe size", "specular",
+		[](auto& m) { m.specularProbeShaderSize += 1u; });
+	metaMut("specular box hash", "specular",
+		[](auto& m) { m.specularBoxShaderHash ^= 1u; });
+	metaMut("specular box size", "specular",
+		[](auto& m) { m.specularBoxShaderSize += 1u; });
+	metaMut("specular prefilter hash", "specular",
+		[](auto& m) { m.specularPrefilterShaderHash ^= 1u; });
+	metaMut("specular prefilter size", "specular",
+		[](auto& m) { m.specularPrefilterShaderSize += 1u; });
 }
 
 TEST_CASE("rtgi grid cache：设备地址/路径/rtOrigin/旁路位不改键（反向半边）") {
@@ -503,12 +533,12 @@ TEST_CASE("rtgi grid cache：写读往返逐位一致 + 覆盖写 + 原子 tmp �
 		planes[i] = std::bit_cast<float>(bits);
 	}
 	RGL::rtgiGridCacheCounters() = {};
-	CHECK(RGL::rtgiGridCacheStore(key, in.params, in.fieldIterations, planes,
-		dir.path.string()));
+	CHECK(RGL::rtgiGridCacheStore(key, in, planes, std::nullopt, dir.path.string()));
 	const std::string pathStr = RGL::rtgiGridCachePath(key, probeCount, dir.path.string());
 	REQUIRE(fs::exists(pathStr));
 	const auto fileBytes = readBytes(pathStr);
-	REQUIRE(fileBytes.size() == RGL::kRtgiGridCacheHeaderBytes + expectedBytes);
+	const size_t expectedPayload = expectedBytes + 64u;  // diffuse + specular 段头(present=0)
+	REQUIRE(fileBytes.size() == RGL::kRtgiGridCacheHeaderBytes + expectedPayload);
 	// 磁盘契约头部逐字段（独立偏移，不抄实现）。
 	CHECK(std::string_view(reinterpret_cast<const char*>(fileBytes.data()), 8) == "RLRTGI01");
 	CHECK(fileBytes[8] == RGL::kRtgiGridCacheFormatVersion);
@@ -518,11 +548,11 @@ TEST_CASE("rtgi grid cache：写读往返逐位一致 + 覆盖写 + 原子 tmp �
 			++tmpCount;
 	CHECK(tmpCount == 0u);
 
-	const auto loaded = RGL::rtgiGridCacheLoad(key, in.params, in.fieldIterations,
-		dir.path.string());
+	const auto loaded = RGL::rtgiGridCacheLoad(key, in, dir.path.string());
 	REQUIRE(loaded.status == RGL::RtgiGridCacheReadStatus::Hit);
 	CHECK(loaded.path == pathStr);
-	CHECK(loaded.payloadBytes == expectedBytes);
+	CHECK(loaded.payloadBytes == expectedPayload);
+	CHECK_FALSE(loaded.specular.has_value());
 	REQUIRE(loaded.planes.size() == planes.size());
 	for (size_t i = 0; i < planes.size(); ++i)
 		CHECK(std::bit_cast<uint32_t>(loaded.planes[i])
@@ -533,10 +563,8 @@ TEST_CASE("rtgi grid cache：写读往返逐位一致 + 覆盖写 + 原子 tmp �
 	// 覆盖写（同键新内容）：原子 rename 替换旧文件；不留 tmp；读回新值。
 	std::vector<float> planes2 = planes;
 	planes2[0] = std::bit_cast<float>(0x40490fdbu);
-	CHECK(RGL::rtgiGridCacheStore(key, in.params, in.fieldIterations, planes2,
-		dir.path.string()));
-	const auto loaded2 = RGL::rtgiGridCacheLoad(key, in.params, in.fieldIterations,
-		dir.path.string());
+	CHECK(RGL::rtgiGridCacheStore(key, in, planes2, std::nullopt, dir.path.string()));
+	const auto loaded2 = RGL::rtgiGridCacheLoad(key, in, dir.path.string());
 	REQUIRE(loaded2.status == RGL::RtgiGridCacheReadStatus::Hit);
 	REQUIRE(loaded2.planes.size() == planes2.size());
 	CHECK(std::bit_cast<uint32_t>(loaded2.planes[0]) == 0x40490fdbu);
@@ -545,9 +573,8 @@ TEST_CASE("rtgi grid cache：写读往返逐位一致 + 覆盖写 + 原子 tmp �
 
 	// 形状非法拒写（不创建文件/不改既有文件）。
 	const std::vector<float> bad(planes.size() - 1u, 1.0f);
-	CHECK_FALSE(RGL::rtgiGridCacheStore(key, in.params, in.fieldIterations, bad,
-		dir.path.string()));
-	CHECK(RGL::rtgiGridCacheLoad(key, in.params, in.fieldIterations, dir.path.string())
+	CHECK_FALSE(RGL::rtgiGridCacheStore(key, in, bad, std::nullopt, dir.path.string()));
+	CHECK(RGL::rtgiGridCacheLoad(key, in, dir.path.string())
 		.status == RGL::RtgiGridCacheReadStatus::Hit);
 }
 
@@ -560,8 +587,7 @@ TEST_CASE("rtgi grid cache：未命中含变化组归因 + 目录写失败不致
 	const std::vector<float> planes(static_cast<size_t>(kGridPlaneCount) * probeCount * 4u,
 		1.25f);
 	RGL::rtgiGridCacheCounters() = {};
-	REQUIRE(RGL::rtgiGridCacheStore(keyA, in.params, in.fieldIterations, planes,
-		dir.path.string()));
+	REQUIRE(RGL::rtgiGridCacheStore(keyA, in, planes, std::nullopt, dir.path.string()));
 
 	// 改 lighting 得 keyB；未写盘 ⟹ MissMissing + 相对最近条目点名 lighting。
 	RtgiBakeInput changed = in;
@@ -569,8 +595,7 @@ TEST_CASE("rtgi grid cache：未命中含变化组归因 + 目录写失败不致
 	const RtgiGridCacheKey keyB = RGL::rtgiGridCacheKey(changed, meta);
 	const std::string pathB = RGL::rtgiGridCachePath(keyB, probeCount, dir.path.string());
 	CHECK_FALSE(fs::exists(pathB));
-	const auto miss = RGL::rtgiGridCacheLoad(keyB, changed.params, changed.fieldIterations,
-		dir.path.string());
+	const auto miss = RGL::rtgiGridCacheLoad(keyB, changed, dir.path.string());
 	CHECK(miss.status == RGL::RtgiGridCacheReadStatus::MissMissing);
 	CHECK(miss.planes.empty());
 	CHECK(miss.reason.find("无此键条目") != std::string::npos);
@@ -581,8 +606,7 @@ TEST_CASE("rtgi grid cache：未命中含变化组归因 + 目录写失败不致
 
 	// 空目录缺失：不建目录、不出 corrupt、不建文件（反向半边）。
 	TempDir empty;
-	const auto emptyMiss = RGL::rtgiGridCacheLoad(keyA, in.params, in.fieldIterations,
-		(empty.path / "nested").string());
+	const auto emptyMiss = RGL::rtgiGridCacheLoad(keyA, in, (empty.path / "nested").string());
 	CHECK(emptyMiss.status == RGL::RtgiGridCacheReadStatus::MissMissing);
 	CHECK(emptyMiss.reason.find("无缓存条目") != std::string::npos);
 	CHECK_FALSE(fs::exists(empty.path / "nested"));
@@ -591,8 +615,7 @@ TEST_CASE("rtgi grid cache：未命中含变化组归因 + 目录写失败不致
 	TempDir blocked;
 	const fs::path blocker = blocked.path / "blocker";
 	writeBytes(blocker, {1, 2, 3});
-	CHECK_FALSE(RGL::rtgiGridCacheStore(keyA, in.params, in.fieldIterations, planes,
-		blocker.string()));
+	CHECK_FALSE(RGL::rtgiGridCacheStore(keyA, in, planes, std::nullopt, blocker.string()));
 	CHECK(fs::is_regular_file(blocker));
 	CHECK(readBytes(blocker) == std::vector<uint8_t>{1, 2, 3});
 }
@@ -608,16 +631,14 @@ TEST_CASE("rtgi grid cache：坏文件全形态被拒并删除（magic/版本/�
 	const std::string pathStr = RGL::rtgiGridCachePath(key, probeCount, dir.path.string());
 
 	const auto mutateReject = [&](const char* what, const char* reasonPart, auto&& mutate) {
-		REQUIRE(RGL::rtgiGridCacheStore(key, in.params, in.fieldIterations, planes,
-			dir.path.string()));
+		REQUIRE(RGL::rtgiGridCacheStore(key, in, planes, std::nullopt, dir.path.string()));
 		const fs::path p(pathStr);
 		auto bytes = readBytes(p);
 		REQUIRE(bytes.size() > RGL::kRtgiGridCacheHeaderBytes);
 		mutate(bytes);
 		writeBytes(p, bytes);
 		RGL::rtgiGridCacheCounters() = {};
-		const auto res = RGL::rtgiGridCacheLoad(key, in.params, in.fieldIterations,
-			dir.path.string());
+		const auto res = RGL::rtgiGridCacheLoad(key, in, dir.path.string());
 		CHECK_MESSAGE(res.status == RGL::RtgiGridCacheReadStatus::Rejected, std::string(what));
 		CHECK_MESSAGE(res.planes.empty(), std::string(what));
 		CHECK_MESSAGE(res.reason.find(reasonPart) != std::string::npos, std::string(what));
@@ -627,9 +648,8 @@ TEST_CASE("rtgi grid cache：坏文件全形态被拒并删除（magic/版本/�
 		CHECK_MESSAGE(!fs::exists(p, ec), std::string(what));  // 坏文件必须消失（删除重建）
 	};
 	// 阳性锚点先自证：原样文件能命中。
-	REQUIRE(RGL::rtgiGridCacheStore(key, in.params, in.fieldIterations, planes,
-		dir.path.string()));
-	CHECK(RGL::rtgiGridCacheLoad(key, in.params, in.fieldIterations, dir.path.string())
+	REQUIRE(RGL::rtgiGridCacheStore(key, in, planes, std::nullopt, dir.path.string()));
+	CHECK(RGL::rtgiGridCacheLoad(key, in, dir.path.string())
 		.status == RGL::RtgiGridCacheReadStatus::Hit);
 
 	mutateReject("magic", "magic", [](std::vector<uint8_t>& b) { b[0] ^= 0xffu; });
@@ -653,17 +673,187 @@ TEST_CASE("rtgi grid cache：坏文件全形态被拒并删除（magic/版本/�
 	other.lights[0].color.x = 0.9f;
 	const RtgiGridCacheKey keyB = RGL::rtgiGridCacheKey(other, meta);
 	const std::string pathB = RGL::rtgiGridCachePath(keyB, probeCount, dir.path.string());
-	REQUIRE(RGL::rtgiGridCacheStore(key, in.params, in.fieldIterations, planes,
-		dir.path.string()));
+	REQUIRE(RGL::rtgiGridCacheStore(key, in, planes, std::nullopt, dir.path.string()));
 	std::error_code ec;
 	fs::copy_file(pathStr, pathB, fs::copy_options::overwrite_existing, ec);
 	REQUIRE_FALSE(ec);
-	const auto wrong = RGL::rtgiGridCacheLoad(keyB, other.params, other.fieldIterations,
-		dir.path.string());
+	const auto wrong = RGL::rtgiGridCacheLoad(keyB, other, dir.path.string());
 	CHECK(wrong.status == RGL::RtgiGridCacheReadStatus::Rejected);
 	CHECK(wrong.reason.find("键哈希") != std::string::npos);
 	CHECK_FALSE(fs::exists(pathB));
 	CHECK(fs::exists(pathStr));  // 别误删别的键的合法条目
+}
+
+TEST_CASE("rtgi grid cache：specular 段往返（header + probe 表 + 双 atlas 全 mip 字节）与损坏拒绝") {
+	TempDir dir;
+	RtgiBakeInput in = baseInput();
+	in.specularFaceSize = 4u;
+	in.specularMipCount = 3u;
+	in.specularRaysPerTexel = 2u;
+	in.specularPrefilterSamples = 32u;
+	const uint32_t probeCount = gridProbeCount(in.params);
+	REQUIRE(probeCount == 8u);
+	// 独立字节尺寸参照（不调被测 impl）：每 mip 递增，layer = probes×6，RGBA16F = 8B。
+	const auto mipSide = [](uint32_t fs, uint32_t level) {
+		return level >= 32u ? 1u : std::max(1u, fs >> level);
+	};
+	const auto independentAtlasBytes = [&](uint32_t probes, uint32_t fs, uint32_t mips) {
+		uint64_t texels = 0u;
+		for (uint32_t l = 0u; l < mips; ++l) {
+			const uint64_t s = mipSide(fs, l);
+			texels += s * s;
+		}
+		return static_cast<size_t>(texels * 6u * probes * 8u);
+	};
+	RtgiSpecularCacheSection sec;
+	sec.faceSize = 4u;
+	sec.mipCount = 3u;
+	sec.atlasCount = 2u;
+	sec.probesPerAtlas = 5u;
+	sec.header = SceneRadianceFieldHeader{
+		.magic = kSceneRadianceFieldMagic,
+		.version = kSceneRadianceFieldVersion,
+		.flags = kSceneRadianceFieldFlagDiffuse | kSceneRadianceFieldFlagSpecular
+			| kSceneRadianceFieldFlagSkyFallbackSkybox
+			| kSceneRadianceFieldFlagIncludesDirect
+			| kSceneRadianceFieldFlagEnvIntensityAtBake,
+		.bounceCount = 0u,
+		.diffuseProbeCount = probeCount,
+		.specularProbeCount = probeCount,
+		.specularFaceSize = 4u,
+		.specularMipCount = 3u,
+		.specularAtlasLayers = probeCount * 6u,
+		.skyFallbackMode = kSceneRadianceFieldSkyFallbackSkybox,
+		.units = kSceneRadianceFieldUnitsRadianceProjection,
+		.envIntensity = in.envIntensity,
+		.specularAtlasProbes = 5u,
+		.reserved1 = 0u,
+		.reserved2 = 0u,
+		.reserved3 = 0u,
+	};
+	std::vector<uint32_t> flags(probeCount, kSceneSpecularProbeFlagValid);
+	flags[2] = kSceneSpecularProbeFlagValid | kSceneSpecularProbeFlagFellBackToSkybox;
+	sec.probes = buildSceneSpecularProbes(in.params, flags);
+	REQUIRE(sec.probes.size() == probeCount);
+	const size_t expAtlas0 = independentAtlasBytes(5u, 4u, 3u);
+	const size_t expAtlas1 = independentAtlasBytes(3u, 4u, 3u);
+	REQUIRE(expAtlas0 == RGL::rtgiSpecularAtlasBytes(5u, 4u, 3u));
+	REQUIRE(expAtlas1 == RGL::rtgiSpecularAtlasBytes(3u, 4u, 3u));
+	sec.atlas0.resize(expAtlas0);
+	sec.atlas1.resize(expAtlas1);
+	for (size_t i = 0; i < sec.atlas0.size(); ++i)
+		sec.atlas0[i] = static_cast<uint8_t>((i * 31u + 7u) & 0xffu);
+	for (size_t i = 0; i < sec.atlas1.size(); ++i)
+		sec.atlas1[i] = static_cast<uint8_t>((i * 17u + 3u) & 0xffu);
+
+	const auto meta = baseMeta();
+	const RtgiGridCacheKey key = RGL::rtgiGridCacheKey(in, meta);
+	const size_t diffuseBytes = static_cast<size_t>(kGridPlaneCount) * probeCount * 4u
+		* sizeof(float);
+	std::vector<float> planes(diffuseBytes / sizeof(float));
+	for (size_t i = 0; i < planes.size(); ++i)
+		planes[i] = static_cast<float>(i) * 0.25f - 3.0f;
+	const size_t expectPayload = diffuseBytes + 64u + 64u
+		+ static_cast<size_t>(probeCount) * 32u + expAtlas0 + expAtlas1;
+	RGL::rtgiGridCacheCounters() = {};
+	REQUIRE(RGL::rtgiGridCacheStore(key, in, planes, sec, dir.path.string()));
+	const std::string pathStr = RGL::rtgiGridCachePath(key, probeCount, dir.path.string());
+	const auto fileBytes = readBytes(pathStr);
+	REQUIRE(fileBytes.size() == RGL::kRtgiGridCacheHeaderBytes + expectPayload);
+	// 头部 14 组哈希占 72..184，184..192 保留零（v4 头部布局契约）。
+	for (size_t i = 184u; i < 192u; ++i)
+		CHECK(fileBytes[i] == 0u);
+	const auto loaded = RGL::rtgiGridCacheLoad(key, in, dir.path.string());
+	REQUIRE(loaded.status == RGL::RtgiGridCacheReadStatus::Hit);
+	CHECK(loaded.payloadBytes == expectPayload);
+	REQUIRE(loaded.specular.has_value());
+	const auto& got = *loaded.specular;
+	CHECK(got.faceSize == sec.faceSize);
+	CHECK(got.mipCount == sec.mipCount);
+	CHECK(got.atlasCount == sec.atlasCount);
+	CHECK(got.probesPerAtlas == sec.probesPerAtlas);
+	CHECK(got.header.magic == sec.header.magic);
+	CHECK(got.header.version == sec.header.version);
+	CHECK(got.header.flags == sec.header.flags);
+	CHECK(got.header.specularFaceSize == 4u);
+	CHECK(got.header.specularMipCount == 3u);
+	CHECK(got.header.specularAtlasProbes == 5u);
+	CHECK(std::bit_cast<uint32_t>(got.header.envIntensity)
+		== std::bit_cast<uint32_t>(sec.header.envIntensity));
+	REQUIRE(got.probes.size() == sec.probes.size());
+	for (size_t i = 0; i < sec.probes.size(); ++i) {
+		CHECK(got.probes[i].posX == sec.probes[i].posX);
+		CHECK(got.probes[i].posY == sec.probes[i].posY);
+		CHECK(got.probes[i].posZ == sec.probes[i].posZ);
+		CHECK(got.probes[i].radius == sec.probes[i].radius);
+		CHECK(got.probes[i].atlasLayer == sec.probes[i].atlasLayer);
+		CHECK(got.probes[i].flags == sec.probes[i].flags);
+	}
+	CHECK(got.atlas0 == sec.atlas0);
+	CHECK(got.atlas1 == sec.atlas1);
+	for (size_t i = 0; i < planes.size(); ++i)
+		CHECK(std::bit_cast<uint32_t>(loaded.planes[i])
+			== std::bit_cast<uint32_t>(planes[i]));
+
+	// 非法段拒绝写（不创建目录/不改写既有合法条目）。
+	{
+		RtgiSpecularCacheSection badSec = sec;
+		badSec.faceSize = 8u;  // 与输入 face_size=4 不符
+		CHECK_FALSE(RGL::rtgiGridCacheStore(key, in, planes, badSec,
+			(dir.path / "bad").string()));
+		CHECK_FALSE(fs::exists(dir.path / "bad"));
+		RtgiSpecularCacheSection badBytes = sec;
+		badBytes.atlas1.pop_back();
+		CHECK_FALSE(RGL::rtgiGridCacheStore(key, in, planes, badBytes,
+			(dir.path / "bad2").string()));
+		CHECK_FALSE(fs::exists(dir.path / "bad2"));
+	}
+	// 损坏拒绝：段 magic / 段头形状 / 内嵌 header 版本 / 内嵌 header envIntensity / 尾部多字节。
+	const size_t specOff = RGL::kRtgiGridCacheHeaderBytes + diffuseBytes;
+	const auto refreshPayloadHash = [](std::vector<uint8_t>& b) {
+		uint64_t payloadBytes = 0;
+		for (uint32_t i = 0; i < 8u; ++i)
+			payloadBytes |= static_cast<uint64_t>(b[24u + i]) << (8u * i);
+		const uint64_t h = RGL::rtgiHashWords(b.data() + RGL::kRtgiGridCacheHeaderBytes,
+			static_cast<size_t>(payloadBytes), 0x9ddfea08eb382d69ull);
+		pokeU64(b, 32u, h);
+	};
+	const auto rejectMutation = [&](const char* what, const char* reasonPart, auto&& mutate,
+		bool fixHash = true) {
+		REQUIRE(RGL::rtgiGridCacheStore(key, in, planes, sec, dir.path.string()));
+		const fs::path fp(pathStr);
+		auto bytes = readBytes(fp);
+		REQUIRE(bytes.size() > specOff + 64u);
+		mutate(bytes);
+		if (fixHash)
+			refreshPayloadHash(bytes);
+		writeBytes(fp, bytes);
+		RGL::rtgiGridCacheCounters() = {};
+		const auto res = RGL::rtgiGridCacheLoad(key, in, dir.path.string());
+		CHECK_MESSAGE(res.status == RGL::RtgiGridCacheReadStatus::Rejected, std::string(what));
+		CHECK_MESSAGE(!res.specular.has_value(), std::string(what));
+		CHECK_MESSAGE(res.reason.find(reasonPart) != std::string::npos,
+			(std::string(what) + " 实际: " + res.reason));
+		CHECK_MESSAGE(RGL::rtgiGridCacheCounters().corrupt == 1u, std::string(what));
+		std::error_code ec;
+		CHECK_MESSAGE(!fs::exists(fp, ec), std::string(what));
+	};
+	rejectMutation("spec magic", "specular 段", [&](std::vector<uint8_t>& b) {
+		b[specOff] ^= 0xffu;
+	});
+	rejectMutation("spec shape probesPerAtlas", "specular", [&](std::vector<uint8_t>& b) {
+		pokeU32(b, specOff + 24, 9u);  // > probeCount
+	});
+	rejectMutation("embedded header version", "header version", [&](std::vector<uint8_t>& b) {
+		pokeU32(b, specOff + 64u + 4u, 2u);
+	});
+	rejectMutation("embedded header envIntensity", "envIntensity",
+		[&](std::vector<uint8_t>& b) {
+			pokeU32(b, specOff + 64u + 44u, std::bit_cast<uint32_t>(9.0f));
+		});
+	rejectMutation("spec tail extra", "文件长度", [](std::vector<uint8_t>& b) {
+		b.push_back(0u);
+	}, false);
 }
 
 TEST_CASE("rtgi grid cache：旁路决策（动态几何 / 显式冷跑 / env）+ 环境目录覆盖") {

@@ -37,6 +37,30 @@
 // 镜面纹理容器 = 既有 RGBA32F 3D 图先例。本模块**不 import rtgi_probe_grid**：这里没有
 // 任何函数/结构消费那些类型（uvw/tap 只吃标量与向量），import 只会平白把两份契约绑死。
 // 独立性是元数据级的：谁将来同时需要两边，由那个消费者 import，不在本文件代劳。
+//
+// 【镜面探针层（C2c-0 裁决，version 2）】
+//  · **几何**：第一版镜面探针复用漫反射的同一套 3D 格点几何（同 AABB / `RtgiParamsBlock`
+//    分辨率 / `RtgiGridParams`），`specularProbeCount == diffuseProbeCount`；查找复用
+//    `sceneRadianceFieldUvw/Tap/probeIndex` 三线性混合。`SceneSpecularProbe::radius` =
+//    覆盖/有效性元数据（所在格点单元的半对角线，米），**不用于距离加权查找**；
+//    `Header::bounceCount` 只表示漫反射 Neumann 轮数，镜面第一版固定单次命中出射、
+//    不由此字段表达，也不借 `reserved0..3` 偷塞语义（需要时升 version）。
+//  · **容器**：cube-compatible RGBA16F 2D 图像，`arrayLayers = 6 × specularProbeCount`，
+//    每探针 6 个连续层，面序 = Vulkan cube 层序 `+X, −X, +Y, −Y, +Z, −Z`；`Header::
+//    specularAtlasLayers == 6 × specularProbeCount`；`SceneSpecularProbe::atlasLayer` = 该
+//    探针**首层**号 `probeIndex × 6`（不是单面层号）。`specularFaceSize` = mip0 面边长
+//    （2 的幂），`specularMipCount ∈ [2, log2(faceSize)+1]`。mip0 = 原始射线辐亮度，
+//    mip1..L−1 = GGX 预滤波（`roughness = level/(mips−1)`，采样
+//    `lod = saturate(roughness)×(mips−1)`，与 env 预滤波同口径）。
+//  · **能量/单位**：镜面场与漫反射场同存最终辐亮度 L（`units=0`）；`EnvIntensityAtBake`
+//    置位 = `envIntensity` 已在烘焙时乘进存储值，消费者查场后**不再乘**；门关/未就绪/
+//    覆盖外回落旧天空路径时按旧路径乘回 `env.intensity` 以保持同单位。`env.intensity==0`
+//    仍关闭环境；运行时改 `envIntensity` 不自动刷新已烘场。太阳/天空双计属单独 A/B，
+//    第一版沿用漫反射共享命中着色并如实记 `SunInSkySH`/`IncludesDirect` flags。
+//  · **flags 语义**：`Valid` = 该探针 atlas 层已填充、可直接采样（正常烘焙与显式天空兜底
+//    都置位）；`FellBackToSkybox` = 探针数据缺失/无法烘焙、已用预滤波天空填充，必须计数/
+//    出声；**正常室外探针射线打空（命中天空背景）不是失败，不置该位**；两枚都无 = 无数据，
+//    消费者须显式回落并计数（不许当黑或静默当天空）。
 
 // ── 头部魔数 / 版本 ────────────────────────────────────────────────────────────────
 /// 'SRF1' 的小端 uint32（字节序 S=0x53 R=0x52 F=0x46 1=0x31）。落盘/缓存文件头首字。
@@ -44,7 +68,15 @@
 /// 十六进制形态见行尾注释，两边必须同改。
 static const uint kSceneRadianceFieldMagic = 826692179u;  // 0x31465253 'SRF1'
 /// 布局 + 烘焙器语义的版本号。任何字段含义/烘焙口径变化都要 +1（缓存键必须含它）。
-static const uint kSceneRadianceFieldVersion = 1u;
+/// v2（C2c-0）：补齐镜面探针层语义（radius=覆盖元数据、atlasLayer=探针首层、flags 口径、
+/// 单次命中边界），布局字节不变。
+/// v3（C2c-3）：`reserved0` → `specularAtlasProbes`（每枚 atlas 的探针数；默认 2048 探针
+/// ×6 面 = 12288 层超过 8060S 的 maxArrayLayers=8192，按设备容量拆成至多 2 枚 atlas）。
+static const uint kSceneRadianceFieldVersion = 3u;
+
+// ── 镜面探针容器几何常数 ─────────────────────────────────────────────────────────
+/// 每枚镜面探针的 cube 面数（Vulkan cube 层序 +X,−X,+Y,−Y,+Z,−Z）：atlasLayers = 本值 × 探针数。
+static const uint kSceneSpecularCubeFaceCount = 6u;
 
 // ── flags 位（SceneRadianceFieldHeader::flags）────────────────────────────────────
 /// 场里有漫反射 SH9 探针层。
@@ -77,9 +109,10 @@ static const uint kSceneRadianceFieldUnitsRadianceProjection = 0u;
 static const uint kSceneRadianceFieldUnitsIrradianceReserved = 1u;
 
 // ── 镜面探针 flags 位（SceneSpecularProbe::flags）─────────────────────────────────
-/// 该探针有有效烘焙数据。
+/// 该探针 atlas 层已填充、可直接采样（正常烘焙与显式天空兜底都置位）。
 static const uint kSceneSpecularProbeFlagValid = 1u;
-/// 该探针烘失败/覆盖外，已显式回退 skybox（必须出声/计数，不许静默）。
+/// 该探针数据缺失/无法烘焙，已用预滤波天空兜底填充（必须出声/计数，不许静默）；
+/// 正常室外探针射线打空（命中天空背景）不是失败，不置此位。
 static const uint kSceneSpecularProbeFlagFellBackToSkybox = 2u;
 
 // ── 头部：16 × 4B = 64B，scalar layout 零 padding ─────────────────────────────────
@@ -90,25 +123,27 @@ struct SceneRadianceFieldHeader
     uint magic;                // @0   = kSceneRadianceFieldMagic
     uint version;              // @4   = kSceneRadianceFieldVersion
     uint flags;                // @8   kSceneRadianceFieldFlag* 位集合
-    uint bounceCount;          // @12  已烘弹射轮数（0 = 只有直接光/未烘；C2 目标 2–3）
+    uint bounceCount;          // @12  漫反射场已烘 Neumann 修正轮数（0 = 基准 F0）；镜面第一版固定单次命中，不由此字段表达
     uint diffuseProbeCount;    // @16  漫反射 SH9 探针数（几何不由本头承载，见文件头）
-    uint specularProbeCount;   // @20  镜面探针数
-    uint specularFaceSize;     // @24  镜面面边长（texel）
-    uint specularMipCount;     // @28  GGX 预滤波 mip 数（roughness 分级）
-    uint specularAtlasLayers;  // @32  octahedral/cubemap atlas 层数
+    uint specularProbeCount;   // @20  镜面探针数（第一版 == diffuseProbeCount，复用同一 3D 格点几何）
+    uint specularFaceSize;     // @24  镜面 mip0 面边长（texel；2 的幂）
+    uint specularMipCount;     // @28  GGX 预滤波总 mip 数（mip0 raw + 1..L−1；∈[2, log2(faceSize)+1]）
+    uint specularAtlasLayers;  // @32  逻辑总层数 = kSceneSpecularCubeFaceCount × specularProbeCount（按设备 maxArrayLayers 拆 atlas）
     uint skyFallbackMode;      // @36  = kSceneRadianceFieldSkyFallback*（0/1/2）
     uint units;                // @40  = kSceneRadianceFieldUnits*（0 唯一允许；1 禁写）
-    float envIntensity;        // @44  单点乘法；是否已烘进去看 EnvIntensityAtBake
-    uint reserved0;            // @48  恒 0
+    float envIntensity;        // @44  单点乘法；是否已烘进去看 EnvIntensityAtBake（置位 = 存储值已含，消费者不再乘）
+    uint specularAtlasProbes;  // @48  atlas 0 的探针数（atlas 1 = 剩余；version >= 3）
     uint reserved1;            // @52  恒 0
     uint reserved2;            // @56  恒 0
     uint reserved3;            // @60  恒 0
 };                             // 64B = 16×4B
 
 // ── 镜面探针记录：8 × 4B = 32B ────────────────────────────────────────────────────
-// 位置在**渲染相对空间**（与探针网格/RT 射线同一空间）；radius = 该探针的覆盖半径
-// （查找时按距离权重插值，覆盖外走 skyFallbackMode）。atlasLayer = 该探针在镜面 atlas
-// 的层号（0..specularAtlasLayers-1）。pad 显式写 0：未初始化字节进缓存 = 读数噪声底不可复现。
+// 位置在**渲染相对空间**（与探针网格/RT 射线同一空间，= RT 原点空间）；radius = 该探针的
+// **覆盖/有效性元数据**（所在格点单元的半对角线，米）——不参与查找加权：查找复用同一套
+// 三线性 sceneRadianceFieldUvw/Tap。atlasLayer = 该探针在镜面 atlas 的**首层号**（恒
+// probeIndex × kSceneSpecularCubeFaceCount；该探针六面占连续 6 层，不是单面层号）。
+// flags = kSceneSpecularProbeFlag*。pad 显式写 0：未初始化字节进缓存 = 读数噪声底不可复现。
 struct SceneSpecularProbe
 {
     float posX;       // @0
@@ -120,6 +155,22 @@ struct SceneSpecularProbe
     uint pad0;        // @24  恒 0
     uint pad1;        // @28  恒 0
 };                    // 32B = 8×4B
+
+// ── 逐镜面探针 flags 槽（烘焙器原子 OR Fallback 位；4B 标量契约）──────────────
+struct SceneSpecularProbeFlag
+{
+    uint flags;  // @0  kSceneSpecularProbeFlag* 位集合
+};               // 4B
+
+// ── 镜面场运行时回退计数（binding 79；仿 rtgiSurfaceFallback 退出汇总）────────────
+// 消费者在覆盖外/未就绪时回落旧 env 路径并原子累加对应计数；三枚有效位之外恒 0。
+struct SceneRadianceFieldFallbackStat
+{
+    uint sampled;       // @0  本次查询命中场（覆盖内且 header 就绪）
+    uint coverageMiss;  // @4  P 在 AABB 外（回落旧 env 并计数）
+    uint notReady;      // @8  场未烘/门关/设备不支持（回落旧 env 并计数）
+    uint reserved;      // @12 恒 0
+};                      // 16B = 4×4B
 
 // ── 场坐标与三线性抽头（纯数学，无 binding）──────────────────────────────────────
 
@@ -192,4 +243,58 @@ uint sceneRadianceFieldProbeIndex(int3 i, uint3 res)
 {
     const uint3 n = max(res, uint3(1u, 1u, 1u));
     return (uint(i.z) * n.y + uint(i.y)) * n.x + uint(i.x);
+}
+
+/// cube 面连续坐标 (s,t) ∈ [−1,1] → 方向（**未归一化**）。面序 = Vulkan cube 层序
+/// `+X,−X,+Y,−Y,+Z,−Z`；face ≥ 6 走 −Z（同 CPU default）。表本体唯一住这里。
+float3 sceneRadianceFieldCubeDirST(uint face, float s, float t)
+{
+    if (face == 0u) return float3(1.0, -t, -s);
+    if (face == 1u) return float3(-1.0, -t, s);
+    if (face == 2u) return float3(s, 1.0, t);
+    if (face == 3u) return float3(s, -1.0, -t);
+    if (face == 4u) return float3(s, -t, 1.0);
+    return float3(-s, -t, -1.0);
+}
+
+/// cube 面 texel 中心 → 方向（**未归一化**；与 `env_sh.cppm::cubeFaceDir` 逐式同表，调用方
+/// 自己 normalize）。面序 = Vulkan cube 层序 `+X,−X,+Y,−Y,+Z,−Z`；face ≥ 6 走 −Z（同 CPU
+/// default）。`size` 为当前 mip 的面边长（≥ 1）。
+///   s = 2·(x+0.5)/size − 1, t = 2·(y+0.5)/size − 1
+///   +X:(1,−t,−s) −X:(−1,−t,s) +Y:(s,1,t) −Y:(s,−1,−t) +Z:(s,−t,1) −Z:(−s,−t,−1)
+float3 sceneRadianceFieldCubeFaceDir(uint face, uint x, uint y, uint size)
+{
+    const float s = 2.0 * (float(x) + 0.5) / float(max(size, 1u)) - 1.0;
+    const float t = 2.0 * (float(y) + 0.5) / float(max(size, 1u)) - 1.0;
+    return sceneRadianceFieldCubeDirST(face, s, t);
+}
+
+/// 显式覆盖判据（闭区间 AABB）：P 在 `[origin, origin + extent]` 内（含边界）= true。
+/// 与 `sceneRadianceFieldUvw` 的 saturate 分工：uvw 只负责坐标钳制，本函数负责“有没有
+/// 数据/要不要回落”的判据（消费者在覆盖外走显式回落并计数，不许静默贴边采样）。
+bool sceneRadianceFieldCovers(float3 P, float3 origin, float3 extent)
+{
+    const float3 hi = origin + extent;
+    return P.x >= origin.x && P.y >= origin.y && P.z >= origin.z
+        && P.x <= hi.x && P.y <= hi.y && P.z <= hi.z;
+}
+
+/// 镜面粗糙度 → 采样 mip LOD：`saturate(roughness) × (mipCount − 1)`（与 env 预滤波
+/// `roughness = level/(mipCount−1)` 同口径；mipCount ≤ 1 退化返回 0）。
+float sceneSpecularRoughnessToLod(float roughness, uint mipCount)
+{
+    const float m = float(max(mipCount, 1u) - 1u);
+    return saturate(roughness) * m;
+}
+
+/// 镜面探针在 atlas 的**首层号**（该探针六面 = [base, base + 6)）。
+uint sceneSpecularProbeBaseLayer(uint probeIndex)
+{
+    return probeIndex * kSceneSpecularCubeFaceCount;
+}
+
+/// 镜面探针第 `face` 面的 atlas 层号（face 按 Vulkan cube 层序 0..5 = +X,−X,+Y,−Y,+Z,−Z）。
+uint sceneSpecularProbeFaceLayer(uint probeIndex, uint face)
+{
+    return sceneSpecularProbeBaseLayer(probeIndex) + face;
 }

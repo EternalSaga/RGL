@@ -457,6 +457,8 @@ void registerDiagnosticReporters(ShutdownLedger& ledger) {
 	ledger.add(reportHeapSlotAuditSummary);
 	// RTGI 表面探针消费（阶段 3）回退计数汇总（门关/未装表 = 一行都不打；口径 → 声明处注释）。
 	ledger.add(reportRtgiSurfaceFallback);
+	// C3d：镜面场运行期回退计数（binding 79；覆盖外/未就绪回落旧 env 出声）。
+	ledger.add(reportSceneRadianceFieldFallback);
 }
 
 }  // namespace RGL

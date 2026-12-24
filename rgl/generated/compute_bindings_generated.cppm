@@ -607,6 +607,60 @@ namespace RGL {
 		{"pointShadowFaces", 74, false, false},
 	}};
 
+	// rtgi_specular_box.comp.slang（3 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_rtgi_specular_box_comp_slang{{
+		{"g_boxSrc", 0, false, true},
+		{"g_boxDst", 1, true, true},
+		{"g_boxSampler", 2, false, false},
+	}};
+
+	// rtgi_specular_prefilter.comp.slang（3 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_rtgi_specular_prefilter_comp_slang{{
+		{"g_prefilterSrc", 0, false, true},
+		{"g_prefilterDst", 1, true, true},
+		{"g_prefilterSampler", 2, false, false},
+	}};
+
+	// rtgi_specular_probe.comp.slang（36 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 36> kComputeBindings_rtgi_specular_probe_comp_slang{{
+		{"g_tlas", 0, false, true},
+		{"g_colors", 2, false, true},
+		{"g_hitCounter", 4, true, true},
+		{"g_skyBase", 7, false, true},
+		{"g_skyCells", 8, false, true},
+		{"g_skyUnocc", 10, false, true},
+		{"g_instances", 11, false, true},
+		{"g_masks", 13, false, true},
+		{"g_textures", 14, false, true},
+		{"g_maskStats", 15, true, true},
+		{"g_wet", 17, false, true},
+		{"g_specularAtlas", 18, true, true},
+		{"g_probeFlags", 19, true, true},
+		{"g_probes", 20, false, true},
+		{"sceneHeader", 22, false, false},
+		{"lightArray", 24, false, true},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+		{"g_fieldGrid0", 36, false, true},
+		{"g_fieldGrid1", 37, false, true},
+		{"g_fieldGrid2", 38, false, true},
+		{"g_fieldGrid3", 39, false, true},
+		{"g_fieldGrid4", 40, false, true},
+		{"g_fieldGrid5", 41, false, true},
+		{"g_fieldGrid6", 42, false, true},
+		{"g_fieldGrid7", 43, false, true},
+		{"g_fieldGrid8", 44, false, true},
+		{"g_fieldSampler", 45, false, false},
+		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
+	}};
+
 	// rtgi_surface_probe.comp.slang（4 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 4> kComputeBindings_rtgi_surface_probe_comp_slang{{
 		{"g_tlas", 0, false, true},
@@ -663,8 +717,8 @@ namespace RGL {
 		{"curveLut", 3, false, true},
 	}};
 
-	// water.comp.slang（19 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 19> kComputeBindings_water_comp_slang{{
+	// water.comp.slang（25 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 25> kComputeBindings_water_comp_slang{{
 		{"g_sceneColor", 0, false, true},
 		{"g_depth", 1, false, true},
 		{"g_waterOut", 2, true, true},
@@ -684,6 +738,12 @@ namespace RGL {
 		{"sceneTransmission", 56, false, false},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},
+		{"sceneSpecularAtlas", 75, false, true},
+		{"sceneSpecularSampler", 76, false, false},
+		{"sceneFieldHeader", 77, false, true},
+		{"sceneFieldProbes", 78, false, true},
+		{"sceneFieldFallback", 79, true, true},
+		{"sceneSpecularAtlas1", 80, false, true},
 	}};
 
 	// 一张表 = shader 文件名（basename，与 SPV 同名只差后缀）+ 它的 binding 表。
@@ -694,7 +754,7 @@ namespace RGL {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 35> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 38> kComputeBindingTables{{
 		{"bloom_apply.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_apply_comp_slang)},
 		{"bloom_blur.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_blur_comp_slang)},
 		{"bloom_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_prefilter_comp_slang)},
@@ -723,6 +783,9 @@ namespace RGL {
 		{"rtgi_emissive_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_emissive_probe_comp_slang)},
 		{"rtgi_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_probe_comp_slang)},
 		{"rtgi_probe_grid.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_probe_grid_comp_slang)},
+		{"rtgi_specular_box.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_specular_box_comp_slang)},
+		{"rtgi_specular_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_specular_prefilter_comp_slang)},
+		{"rtgi_specular_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_specular_probe_comp_slang)},
 		{"rtgi_surface_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_surface_probe_comp_slang)},
 		{"rtgi_upsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_upsample_comp_slang)},
 		{"stream_fanout.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_stream_fanout_comp_slang)},

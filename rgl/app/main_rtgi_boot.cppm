@@ -38,6 +38,7 @@ import rt_gt_sky_math; // packGtDirections / packGtBounceColors（逐像素 dire
                        // packGtSkyProbes（表面档把内存探针表装成 GPU 探针记录）
 import rt_gt_sky_types_generated;  // RtGtSkySample / RtGtDirection（表元素契约）
 import rtgi_bake;      // RtgiBake / RtgiBakeInput / RtgiGridParams / gridGoldenRay / kGridRayMultiplier
+import rtgi_specular_bake;  // C2c：镜面探针 atlas 烘焙（复用同一 RtgiBakeInput 快照）
 import camera;  // 机位 / farPlane（探针与网格烘焙同源）
 import coordinate_rebase;  // toRelative：全仓唯一那条「绝对 → 相对」减法
 import coordinate_space;   // Origin<SpaceRt>（债-219 刀B：RT 原点身份显式写进 ctx 两处）
@@ -388,7 +389,8 @@ void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky,
  * 闭式侧从数据档读的也是线性域，两侧同域才谈得上对拍（决定 C）。
  */
 
-void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registry& rg,
+void runRtgiGridBake(RtgiBake& bake, RGL::DeviceContext& vkDevice, RGL::Resources& vkResources,
+	std::optional<RtgiSpecularBake>& specularBake, const RtAssembly& rtAssembly, entt::registry& rg,
 	AssetTable& assets, const UploadedAssets& uploaded, const RuntimeConfig& runtime,
 	const std::string& skyHdr, float tMax) {
 	const uint32_t instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size());
@@ -441,6 +443,12 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 		.params = gridParamsFrom(runtime, rtAssembly.rtOrigin()),  // 债-164：AABB 住 RT 原点空间
 		// 多弹射 Neumann 修正轮数（默认 0 = 现行单弹射烘焙逐位不变；上界由烘焙输入校验硬失败）。
 		.fieldIterations = runtime.rtgiGridFieldIterations,
+		// C2c-4：镜面烘焙参数快照进缓存键 specular 组（默认值唯一源 = RuntimeConfig 成员初始化）。
+		.specularEnabled = runtime.rtgiSpecularEnabled,
+		.specularFaceSize = runtime.rtgiSpecularFaceSize,
+		.specularMipCount = runtime.rtgiSpecularMipCount,
+		.specularRaysPerTexel = runtime.rtgiSpecularRaysPerTexel,
+		.specularPrefilterSamples = runtime.rtgiSpecularPrefilterSamples,
 		.rtOrigin = rtAssembly.rtOrigin(),  // 只喂落盘边界（加回绝对空间给 imgqa）
 		.tMax = tMax,
 		// W-C4：动态 BLAS > 0 = 蒙皮/逐帧几何，缓存强制旁路（RtgiBakeInput 声明处）。
@@ -468,8 +476,16 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 		// rtgiWetBakeParamsOf）。
 		.wetBake = rtgiWetBakeParamsOf(runtime, rg),
 	};
-	if (auto ran = bake.run(input); !ran)
-		throw std::runtime_error(fmt::format("rtgi: 网格烘焙运行失败：{}", ran.error().describe()));
+	// C2c-4：统一 v4 缓存交接（漫反射段落盘/命中由 RtgiBake 负责；镜面门开时写盘延后到
+	// 镜面冷烘之后，一条缓存同时含 header + probe 表 + 两枚 atlas 全 mip 字节）。
+	RtgiBakeCacheHandoff handoff;
+	if (auto ran = bake.run(input, &handoff); !ran) throw std::runtime_error(
+		fmt::format("rtgi: 网格烘焙运行失败：{}", ran.error().describe()));
+	// C2c-2/3/4：镜面探针 atlas 阶段（同一 RtgiBakeInput 快照；门关零设备调用并出声，
+	// 缓存命中走 installCached，冷烘由 runRtgiSpecularStage 合并写回 v4 条目并汇总）。
+	if (auto ran = runRtgiSpecularStageFromConfig(vkDevice, vkResources, specularBake, input,
+			runtime, bake.consumable(), handoff); !ran)
+		throw std::runtime_error(fmt::format("rtgi: 镜面探针烘焙失败：{}", ran.error().describe()));
 }
 
 /**
@@ -824,7 +840,8 @@ void runRtGtProbeSurface(std::optional<RtGtSky>& sky, std::optional<RtgiSurfaceP
 void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResources,
 		RtAssembly& rtAssembly, entt::registry& registry, AssetTable& assetTable,
 		const UploadedAssets& uploaded, const StartupConfigs& configs, RtgiProbe& rtgiProbe,
-		RtgiBake& rtgiBake, std::optional<RtGt>& rtGt, std::optional<RtGtSky>& rtGtSky,
+		RtgiBake& rtgiBake, std::optional<RtgiSpecularBake>& rtgiSpecularBake,
+	std::optional<RtGt>& rtGt, std::optional<RtGtSky>& rtGtSky,
 		std::optional<RtGtBounce>& rtGtBounce, std::optional<RtGtPixel>& rtGtPixel,
 		std::optional<RtgiSurfaceProbe>& rtgiSurfaceProbe,
 		std::optional<RtgiSurfaceBake>& rtgiSurfaceBake) {
@@ -850,8 +867,9 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 	// object 零命令——三枚出厂截图锚逐位不变的构造性保证）。tMax 与探针同源
 	// （Camera::farPlane，绝对层相机）。
 	if (vkDevice.rtgiEnabled()) {
-		runRtgiGridBake(rtgiBake, rtAssembly, registry, assetTable, uploaded, configs.runtime,
-			skyHdr, registry.ctx().get<Camera>().farPlane);
+		runRtgiGridBake(rtgiBake, vkDevice, vkResources, rtgiSpecularBake, rtAssembly, registry,
+			assetTable, uploaded, configs.runtime, skyHdr,
+			registry.ctx().get<Camera>().farPlane);
 		// 烘焙成功且格式可线性过滤 ⟹ 渲染器消费 GI（否则 grid.x 留 0，light.frag 早退）。
 		registry.ctx().get<RtgiGridTuning>().consume = rtgiBake.consumable();
 		// 天空亮格与场景 authored 方向光的对账（只出声，不改任何一侧）。

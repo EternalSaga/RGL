@@ -739,7 +739,8 @@ TEST_CASE("restir_init 的绑定面：体场 rtgiGrid0..8 (36..44) 只读 + rtgi
 
 TEST_CASE("rtgi_probe_grid 的湿面参数 binding：g_wet 在 17、只读 StructuredBuffer") {
 	// A3c 收尾：烘焙命中面湿面调制参数快照（`RtgiProbeGridWet`，schema 生成物 48B）。
-	// 期望值出处 = rgl/shaders/rtgi_probe_grid.comp.slang 的 `[[vk::binding(17)]]` 声明。
+	// 期望值出处 = rgl/shaders/rtgi_hit_path.slang 的 `[[vk::binding(17)]]` 声明（C2c-1 随
+	// 共享命中路径搬出；`rtgi_probe_grid.comp.slang` import 它带入同一张绑定表）。
 	// 为什么不进 push：`RtgiProbeGridPush` 已 124B（Vulkan 最小上限 128B，test_compute_push_layout 钉）。
 	CHECK(resolveComputeBinding("rtgi_probe_grid.comp.slang", "g_wet") == 17u);
 	const auto b = computeBindings("rtgi_probe_grid.comp.slang");
@@ -763,6 +764,14 @@ TEST_CASE("compute sampler 槽解析：water 的 envSamplerL → binding 5，错
 	CHECK(resolveComputeBinding("water.comp.slang", "envMapL") == 4u);
 	CHECK(resolveComputeBinding("water.comp.slang", "sceneSsr") == 31u);
 	CHECK(resolveComputeBinding("water.comp.slang", "lightArray") == 24u);
+	// C3d：水面镜面场查询（specular_field.slang 经 pbr/直接 import 带入）绑定 75..80。
+	CHECK(resolveComputeBinding("water.comp.slang", "sceneSpecularAtlas") == 75u);
+	CHECK(resolveComputeBinding("water.comp.slang", "sceneSpecularSampler") == 76u);
+	CHECK(resolveComputeBinding("water.comp.slang", "sceneFieldHeader") == 77u);
+	CHECK(resolveComputeBinding("water.comp.slang", "sceneFieldProbes") == 78u);
+	CHECK(resolveComputeBinding("water.comp.slang", "sceneFieldFallback") == 79u);
+	CHECK(resolveComputeBinding("water.comp.slang", "sceneSpecularAtlas1") == 80u);
+	CHECK(resolveComputeBinding("water.comp.slang", "rtgiParams") == 35u);
 
 	const auto messageOf = [](const std::vector<std::pair<std::string_view, HeapSamplerSlot>>& names) {
 		try {
@@ -1076,6 +1085,41 @@ TEST_CASE("B′ 产物面：两枚 SPV 的声明集与除法数关系（读 just
 			<< "。**OFF 变多 = 运行时值渗进逐位档**（门关 38 / legacy 43 个 1-LSB 像素那笔账的原点）；"
 		       "变少 = 交付态的粗糙度感知或相对深度代理没接上，画质判据那半白做");
 	}
+}
+
+
+TEST_CASE("C2c 镜面探针 shader 绑定面：共享命中模式 + raw/box/prefilter 关键号") {
+	const auto probe = computeBindings("rtgi_specular_probe.comp.slang");
+	auto findProbe = [&](std::string_view name) {
+		for (const auto& b : probe)
+			if (b.name == name)
+				return b;
+		return RgComputeBinding{.name = "", .binding = 0, .writable = false, .readable = false};
+	};
+	CHECK(findProbe("g_specularAtlas").binding == 18u);
+	CHECK(findProbe("g_specularAtlas").writable);
+	CHECK(findProbe("g_probeFlags").binding == 19u);
+	CHECK(findProbe("g_probeFlags").writable);
+	CHECK(findProbe("g_probes").binding == 20u);
+	CHECK_FALSE(findProbe("g_probes").writable);
+	CHECK(findProbe("g_probeFlags").readable);
+	if (probe.size() == 36u) {
+		for (uint32_t i = 0; i < 9u; ++i)
+			CHECK(findProbe(std::string("g_fieldGrid") + std::to_string(i)).binding == 36u + i);
+		CHECK(findProbe("g_fieldSampler").binding == 45u);
+	}
+	for (uint32_t i = 0; i < 3u; ++i) {
+		const auto b = computeBindings(i == 0u ? "rtgi_specular_box.comp.slang"
+			: i == 1u ? "rtgi_specular_prefilter.comp.slang" : "");
+		if (!b.empty())
+			REQUIRE(b.size() == 3u);
+	}
+	CHECK(resolveComputeBinding("rtgi_specular_box.comp.slang", "g_boxSrc") == 0u);
+	CHECK(resolveComputeBinding("rtgi_specular_box.comp.slang", "g_boxDst") == 1u);
+	CHECK(resolveComputeBinding("rtgi_specular_box.comp.slang", "g_boxSampler") == 2u);
+	CHECK(resolveComputeBinding("rtgi_specular_prefilter.comp.slang", "g_prefilterSrc") == 0u);
+	CHECK(resolveComputeBinding("rtgi_specular_prefilter.comp.slang", "g_prefilterDst") == 1u);
+	CHECK(resolveComputeBinding("rtgi_specular_prefilter.comp.slang", "g_prefilterSampler") == 2u);
 }
 
 }  // namespace RGL

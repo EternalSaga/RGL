@@ -46,6 +46,7 @@ import rt_assembly;        // RtAssembly（RTGI 刀 5b：buildSceneBlas 入参�
 import rtgi_probe;          // RtgiProbe（RTGI 刀 4：runRtgiProbe 入参，启动期一次性 ray query 命中探针）
 import rt_gt;               // RtGt（RTGI GT 刀 6-A：runRtGt 入参，启动期一次性 RT pipeline 追射线）
 import rtgi_bake;           // RtgiBake / RtgiBakeInput / RtgiGridParams（RTGI 刀 5：runRtgiGridBake 入参）
+import rtgi_specular_bake;  // C2c：RtgiSpecularBake（镜面探针 atlas 烘焙，启动期排在漫反射场安装之后）
 import rtgi_surface_probe;   // RtgiSurfaceProbe（RTGI 表面探针阶段 1：runRtgiSurfaceProbe 入参，启动期一次性播种）
 import rtgi_surface_bake;    // RtgiSurfaceBake（RTGI 表面探针阶段 2：runRtgiSurfaceBake 入参，启动期一次性 SH9 烘焙）
 import asset_profile;      // AssetProfile（UploadedModel::profile，债-161 批 B 的 sidecar 装载产物）
@@ -822,8 +823,10 @@ export void runRtgiProbe(RtgiProbe& probe, const RtAssembly& rtAssembly, entt::r
  * @param skyHdr 环境 HDR 路径（= `scene.lua` 的 `environment.hdr`；债-172 miss 回落的天空表）
  * @param tMax 射线远界（= `Camera::farPlane`，与刀 4 探针同源）
  */
-export void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registry& rg,
-	AssetTable& assets, const RuntimeConfig& runtime, const std::string& skyHdr, float tMax);
+export void runRtgiGridBake(RtgiBake& bake, RGL::DeviceContext& vkDevice,
+	RGL::Resources& vkResources, std::optional<RtgiSpecularBake>& specularBake,
+	const RtAssembly& rtAssembly, entt::registry& rg, AssetTable& assets,
+	const RuntimeConfig& runtime, const std::string& skyHdr, float tMax);
 
 /**
  * RTGI 表面探针（阶段 1）：门开（`rtgi.surface_probes`；RT 设备能力是硬前置）时跑一次
@@ -969,7 +972,8 @@ export void runRtGtProbeSurface(std::optional<RtGtSky>& sky,
 export void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResources,
 	RtAssembly& rtAssembly, entt::registry& registry, AssetTable& assetTable,
 	const UploadedAssets& uploaded, const StartupConfigs& configs, RtgiProbe& rtgiProbe,
-	RtgiBake& rtgiBake, std::optional<RtGt>& rtGt, std::optional<RtGtSky>& rtGtSky,
+	RtgiBake& rtgiBake, std::optional<RtgiSpecularBake>& rtgiSpecularBake,
+	std::optional<RtGt>& rtGt, std::optional<RtGtSky>& rtGtSky,
 	std::optional<RtGtBounce>& rtGtBounce, std::optional<RtGtPixel>& rtGtPixel,
 	std::optional<RtgiSurfaceProbe>& rtgiSurfaceProbe,
 	std::optional<RtgiSurfaceBake>& rtgiSurfaceBake);

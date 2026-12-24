@@ -759,6 +759,10 @@ return {
                  -- 语义 → runtime_config.cppm `rtgiGridFieldIterations` 声明处；
                  -- 算法 → rtgi_probe_grid.comp.slang 的修正段注释。
                  iterations = 0 },
+        -- C2c 镜面探针预烘焙精度分档（RuntimeConfig::rtgiSpecular* 成员初始化为默认真相源；
+        -- 这里列出现行档位以便 `--set rtgi.specular.*` 覆写/回显）。
+        specular = { enabled = true, face_size = 16, mips = 5, rays_per_texel = 1,
+                     prefilter_samples = 128 },
     },
 
     -- AO 恒为 RTAO（2026-11-06 转正）：pass state "rtao" / 条目 rtao / shaders/rtao.frag（从 G-buffer

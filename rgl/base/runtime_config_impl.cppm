@@ -474,6 +474,25 @@ static bool readVelocityBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeK
 }
 
 /**
+ * 解析 `rtgi.specular` 子表（C2c 镜面探针参数）：缺块/缺键 = 保持 RuntimeConfig 成员默认；
+ * 合法域由 `specularParamsIssue` 在唯一消费点拒启动并点名（本函数不 clamp）。
+ */
+static void readRtgiSpecularBlock(const LuaTable& rtgi, RuntimeConfig& cfg) {
+	const LuaTable spec = rtgi.getTable("specular");
+	if (!spec.valid())
+		return;
+	readBoolKey(spec, "enabled", cfg.rtgiSpecularEnabled);
+	if (std::optional<uint32_t> v = spec["face_size"].asUint32(); v)
+		cfg.rtgiSpecularFaceSize = *v;
+	if (std::optional<uint32_t> v = spec["mips"].asUint32(); v)
+		cfg.rtgiSpecularMipCount = *v;
+	if (std::optional<uint32_t> v = spec["rays_per_texel"].asUint32(); v)
+		cfg.rtgiSpecularRaysPerTexel = *v;
+	if (std::optional<uint32_t> v = spec["prefilter_samples"].asUint32(); v)
+		cfg.rtgiSpecularPrefilterSamples = *v;
+}
+
+/**
  * `rtgi` 嵌套块解析：刀 5 的 `grid` 子表（SH9 探针网格参数，缺子表 = 保持成员默认）
  * 与各功能门。RTGI 设备能力自「砍旧退化链」起是**硬前置**（无配置门、无退化档）：
  * 设备构造无条件请求三条 RT 扩展，能力不齐由 `features.cppm` 的 `rtgiSupported` 在
@@ -497,6 +516,12 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	trace.read.emplace_back("rtgi.grid.res");
 	trace.read.emplace_back("rtgi.grid.rays_per_probe");
 	trace.read.emplace_back("rtgi.grid.iterations");
+	trace.read.emplace_back("rtgi.specular");  // C2c 镜面探针子表（表名一条 + 子键各一条）
+	trace.read.emplace_back("rtgi.specular.enabled");
+	trace.read.emplace_back("rtgi.specular.face_size");
+	trace.read.emplace_back("rtgi.specular.mips");
+	trace.read.emplace_back("rtgi.specular.rays_per_texel");
+	trace.read.emplace_back("rtgi.specular.prefilter_samples");
 	trace.read.emplace_back("rtgi.debug_emit_rgb_cycle");  // 验证通道（刀 5b），键表必须有它
 	trace.read.emplace_back("rtgi.emissive_bake");  // 自发光发射面烘焙探针场门，键表必须有它
 	trace.read.emplace_back("rtgi.emissive_scale");  // 自发光全局倍率
@@ -598,18 +623,19 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	// rtgi.grid（刀 5，决定 F）：网格参数进配置、不进数据档；缺块/缺键 = 保持成员默认。
 	// 🔴 默认值唯一真相源 = RuntimeConfig 成员初始化（本函数不写 fallback 常量）。
 	const LuaTable grid = rtgi.getTable("grid");
-	if (!grid.valid())
-		return;
-	readDouble3Key(grid, "aabb_min", cfg.rtgiGridAabbMin);
-	readDouble3Key(grid, "aabb_max", cfg.rtgiGridAabbMax);
-	readUInt3Key(grid, "res", cfg.rtgiGridRes);
-	if (std::optional<uint32_t> rays = grid["rays_per_probe"].asUint32(); rays && *rays > 0u)
-		cfg.rtgiGridRaysPerProbe = *rays;
-	// 多弹射修正轮数：缺键/负值/小数 = 保持默认 0（`asUint32` 自己拒脏值）。**不在这里 clamp**
-	// 上界：> kMaxGridFieldIterations 由烘焙输入校验硬失败并点名（静默截断 = 配置写了 4 却按 3
-	// 跑，读数"看起来收敛"而配置从未生效）。
-	if (std::optional<uint32_t> iterations = grid["iterations"].asUint32(); iterations)
-		cfg.rtgiGridFieldIterations = *iterations;
+	if (grid.valid()) {
+		readDouble3Key(grid, "aabb_min", cfg.rtgiGridAabbMin);
+		readDouble3Key(grid, "aabb_max", cfg.rtgiGridAabbMax);
+		readUInt3Key(grid, "res", cfg.rtgiGridRes);
+		if (std::optional<uint32_t> rays = grid["rays_per_probe"].asUint32(); rays && *rays > 0u)
+			cfg.rtgiGridRaysPerProbe = *rays;
+		// 多弹射修正轮数：缺键/负值/小数 = 保持默认 0（`asUint32` 自己拒脏值）。**不在这里 clamp**
+		// 上界：> kMaxGridFieldIterations 由烘焙输入校验硬失败并点名（静默截断 = 配置写了 4 却按 3
+		// 跑，读数"看起来收敛"而配置从未生效）。
+		if (std::optional<uint32_t> iterations = grid["iterations"].asUint32(); iterations)
+			cfg.rtgiGridFieldIterations = *iterations;
+	}
+	readRtgiSpecularBlock(rtgi, cfg);
 }
 
 /**

@@ -74,6 +74,7 @@ import scene;         // worldFromDepth / readSceneEyePos / SceneHeaderBlock（b
 import water_params;  // WaterParamsBlock 载体 + readWater*（binding 53；只在本 pass）
 import ssr_trace;     // 共享屏幕空间 DDA 求交（与 ssr_trace.frag 同一份）
 import pbr;           // shadeLight：主方向光 GGX 高光（与 deferred/transparent 同一式）
+import specular_field;  // C3d：统一场景镜面场查询（binding 75..80；水面交点 S 与反射方向 R/roughness）
 import material_lobes;  // MaterialLobes：水面显式光瓣（不派生——见下方太阳高光段）
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_sceneColor;
@@ -412,8 +413,15 @@ void main(uint3 tid : SV_DispatchThreadID)
     float3 refl = reflection.rgb * (0.5 + 0.5 * saturate(R.y));
     if (envMipRange > 0.0)
     {
-        refl = envMapL.SampleLevel(envSamplerL, R, roughness * envMipRange).rgb
-            * readEnvIntensity();
+        // C3d：镜面场就绪且覆盖 S 时直接用场（已含烘焙 envIntensity，不再乘）；覆盖外/未就绪
+        // 由查询内计数后回落旧 env 路径（乘回 env.intensity 保持同单位）。
+        float3 fieldL;
+        if (readEnvIntensity() > 0.0
+            && sceneSpecularFieldRadiance(S, R, roughness, fieldL))
+            refl = fieldL;
+        else
+            refl = envMapL.SampleLevel(envSamplerL, R, roughness * envMipRange).rgb
+                * readEnvIntensity();
     }
     const float3 Nmirror = float3(0.0, 1.0, 0.0);
     const float3 Rmirror = reflect(-V, Nmirror);

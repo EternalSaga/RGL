@@ -167,7 +167,7 @@ float4 shadeTransmission(TransparentSurface surface, float3 N, float3 P, float m
     const float NdotV = saturate(dot(N, V));
     const float3 F = F0t + (float3(1.0) - F0t) * pow(1.0 - NdotV, 5.0);
 
-    float3 color = shadeAmbient(envMap, envSampler, N, V, lobes, model, env);
+    float3 color = shadeAmbientResolved(P, N, V, lobes, model, env, envMap, envSampler);
     if (readRtgiFinalBrdf() > 0.5)
         color += rtgiRealtimeRadiance(surface.svPosition.xy) * aoOnGi;
     else
@@ -250,7 +250,7 @@ struct TransparentLit : ITransparentShading{
         // sampler 绑定。先例 = 本文件同族的 `directGtTex.Load(int3(px, 0))`（light.frag）。
         const float aoOnGi
             = lerp(1.0, aoTexLight.Load(int3(int2(svPosition.xy), 0)).r, readAoStrength());
-        float3 color = shadeAmbient(envMap, envSampler, N, V, lobes, model, env);
+        float3 color = shadeAmbientResolved(P, N, V, lobes, model, env, envMap, envSampler);
         // 位置与 light.frag 一致：shadeAmbient 之后、shadeLights 之前（累加次序是语义）。
         // 屏幕像素坐标 = svPosition.xy（本文件 2026-11-05 起多带一枚 SV_Position 语义参数，与
         // light.frag 的 `input.position.xy` 同值）——实时 GI 门开时 `rtgiIrradiance` 要按它把

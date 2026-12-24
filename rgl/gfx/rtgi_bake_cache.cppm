@@ -143,6 +143,22 @@ void putWetRecord(std::vector<uint8_t>& b, const RtgiBakeInput& input) {
 	putFloat(b, w.sceneRadius);
 }
 
+/** C2c-4：Specular 组字段（开关/四项精度参数 + 三枚镜面 SPV 内容身份）。 */
+void putSpecularKeyFields(std::vector<uint8_t>& b, const RtgiBakeInput& input,
+	const RtgiGridCacheKeyMeta& meta) {
+	putU32(b, input.specularEnabled ? 1u : 0u);
+	putU32(b, input.specularFaceSize);
+	putU32(b, input.specularMipCount);
+	putU32(b, input.specularRaysPerTexel);
+	putU32(b, input.specularPrefilterSamples);
+	putU64(b, meta.specularProbeShaderHash);
+	putU64(b, meta.specularProbeShaderSize);
+	putU64(b, meta.specularBoxShaderHash);
+	putU64(b, meta.specularBoxShaderSize);
+	putU64(b, meta.specularPrefilterShaderHash);
+	putU64(b, meta.specularPrefilterShaderSize);
+}
+
 /** 小端 poke 到定长头缓冲。 */
 void pokeU32(std::vector<uint8_t>& b, size_t off, uint32_t v) {
 	for (uint32_t i = 0; i < 4u; ++i)
@@ -189,6 +205,7 @@ std::string_view rtgiGridCacheGroupName(uint32_t group) {
 	case RtgiGridCacheGroup::Sky: return "sky";
 	case RtgiGridCacheGroup::Transforms: return "transforms";
 	case RtgiGridCacheGroup::Wet: return "wet";
+	case RtgiGridCacheGroup::Specular: return "specular";
 	}
 	return "unknown";
 }
@@ -300,6 +317,9 @@ RtgiGridCacheKey rtgiGridCacheKeyWithVersions(const RtgiBakeInput& input,
 	// 不会错吃旧烘焙；rtToWetAnchor 由 rtOrigin 与 wetSceneAnchor 在 double 域做差后收窄。
 	putWetRecord(b, input);
 	setGroup(RtgiGridCacheGroup::Wet);
+	// 13 Specular（C2c-4）：镜面开关/精度分档 + 三枚镜面 SPV 内容身份（probe/box/prefilter）。
+	putSpecularKeyFields(b, input, meta);
+	setGroup(RtgiGridCacheGroup::Specular);
 
 	finalizeKey(key);
 	return key;
@@ -448,5 +468,6 @@ export std::vector<float> rtgiCacheDecodePayload(const std::vector<uint8_t>& byt
 		out[i] = std::bit_cast<float>(getU32(bytes, off + i * 4u));
 	return out;
 }
+
 
 }  // namespace RGL

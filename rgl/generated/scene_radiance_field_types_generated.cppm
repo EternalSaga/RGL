@@ -21,7 +21,7 @@ namespace RGL {
         uint32_t skyFallbackMode;
         uint32_t units;
         float envIntensity;
-        uint32_t reserved0;
+        uint32_t specularAtlasProbes;
         uint32_t reserved1;
         uint32_t reserved2;
         uint32_t reserved3;
@@ -38,7 +38,7 @@ namespace RGL {
     static_assert(offsetof(SceneRadianceFieldHeader, skyFallbackMode) == 36, "Field SceneRadianceFieldHeader.skyFallbackMode offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(SceneRadianceFieldHeader, units) == 40, "Field SceneRadianceFieldHeader.units offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(SceneRadianceFieldHeader, envIntensity) == 44, "Field SceneRadianceFieldHeader.envIntensity offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(SceneRadianceFieldHeader, reserved0) == 48, "Field SceneRadianceFieldHeader.reserved0 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SceneRadianceFieldHeader, specularAtlasProbes) == 48, "Field SceneRadianceFieldHeader.specularAtlasProbes offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(SceneRadianceFieldHeader, reserved1) == 52, "Field SceneRadianceFieldHeader.reserved1 offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(SceneRadianceFieldHeader, reserved2) == 56, "Field SceneRadianceFieldHeader.reserved2 offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(SceneRadianceFieldHeader, reserved3) == 60, "Field SceneRadianceFieldHeader.reserved3 offset does not match shader reflection (scalar layout drift!)");
@@ -62,12 +62,30 @@ namespace RGL {
     static_assert(offsetof(SceneSpecularProbe, pad0) == 24, "Field SceneSpecularProbe.pad0 offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(SceneSpecularProbe, pad1) == 28, "Field SceneSpecularProbe.pad1 offset does not match shader reflection (scalar layout drift!)");
 
+    export struct SceneSpecularProbeFlag {
+        uint32_t flags;
+    };
+    static_assert(sizeof(SceneSpecularProbeFlag) == 4, "Size of C++ struct SceneSpecularProbeFlag does not match shader reflection!");
+
+    export struct SceneRadianceFieldFallbackStat {
+        uint32_t sampled;
+        uint32_t coverageMiss;
+        uint32_t notReady;
+        uint32_t reserved;
+    };
+    static_assert(sizeof(SceneRadianceFieldFallbackStat) == 16, "Size of C++ struct SceneRadianceFieldFallbackStat does not match shader reflection!");
+    static_assert(offsetof(SceneRadianceFieldFallbackStat, coverageMiss) == 4, "Field SceneRadianceFieldFallbackStat.coverageMiss offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SceneRadianceFieldFallbackStat, notReady) == 8, "Field SceneRadianceFieldFallbackStat.notReady offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SceneRadianceFieldFallbackStat, reserved) == 12, "Field SceneRadianceFieldFallbackStat.reserved offset does not match shader reflection (scalar layout drift!)");
+
 
 
     // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
     export inline constexpr uint32_t kSceneRadianceFieldMagic = 826692179;
     // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
-    export inline constexpr uint32_t kSceneRadianceFieldVersion = 1;
+    export inline constexpr uint32_t kSceneRadianceFieldVersion = 3;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kSceneSpecularCubeFaceCount = 6;
     // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
     export inline constexpr uint32_t kSceneRadianceFieldFlagDiffuse = 1;
     // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）

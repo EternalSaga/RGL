@@ -69,6 +69,13 @@
 // 看着"不钳位"）。账 → 债-145。
 // 前提：源图 level ≥1 必须是**盒式降采样链**（本图 level ≥1 原为 UNDEFINED，现由上传路径的
 // LINEAR blit 链先填，见 texture_upload_cubemap.cppm::recordGgxMipChain）。
+//
+// 实现归属：`radicalInverseVdC` / `hammersley` / `importanceSampleGGX` 与**逐样本 LOD 公式**
+// （含上面 4π 推导的机器形态、a2、钳位）已迁到零 binding 共享模块 `ggx_prefilter.slang`
+// （与 C2c-3 镜面 atlas 预滤波共用同一份，禁止各抄）。本文件只剩采样循环与 binding/push 契约；
+// 上面的推导仍是该公式的单一真相源，改动标度请连同模块一起审。
+
+import ggx_prefilter;
 
 [[vk::binding(0, 0)]]
 TextureCube<float4> srcEnv;
@@ -88,43 +95,6 @@ struct EnvPrefilterPush
 [[vk::push_constant]] EnvPrefilterPush push;
 
 static const uint SAMPLE_COUNT = 256u;
-static const float kPi = 3.14159265358979323846;
-
-// 低差异序列：radical inverse base 2（Van der Corput，位反转，Karis/GGX 标准，非 rand()）。
-float radicalInverseVdC(uint bits)
-{
-    bits = (bits << 16u) | (bits >> 16u);
-    bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
-    bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
-    bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
-    bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
-    return float(bits) * 2.3283064365386963e-10;  // / 0x100000000
-}
-
-// Hammersley 2D 低差异点集：Xi.x = radicalInverse（喂 cosTheta）、Xi.y = i/N（喂 phi）——
-// 与 importanceSampleGGX 内的分量约定一一对应（任务指定）。
-float2 hammersley(uint i, uint n)
-{
-    return float2(radicalInverseVdC(i), float(i) / float(n));
-}
-
-// GGX 半球重要性采样半向量 H（Karis importanceSampleGGX）：a = roughness²、a2 = a⁴，
-// cosThetaH = sqrt((1−Xi.x)/((a2−1)·Xi.x + 1))，phi = 2π·Xi.y；绕 N 建 TBN 后返回世界半向量。
-float3 importanceSampleGGX(float2 Xi, float3 N, float roughness)
-{
-    float a = roughness * roughness;
-    float a2 = a * a;
-    float phi = 2.0 * kPi * Xi.y;
-    float cosTheta = sqrt((1.0 - Xi.x) / ((a2 - 1.0) * Xi.x + 1.0));
-    float sinTheta = sqrt(saturate(1.0 - cosTheta * cosTheta));
-    // 以 +Z 为轴的半球半向量
-    float3 Hh = float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
-    // N→世界 TBN（up 退化保护：N 近 ±Z 时切换 up）
-    float3 up = abs(N.z) < 0.999 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
-    float3 tangent = normalize(cross(up, N));
-    float3 bitangent = cross(N, tangent);
-    return normalize(tangent * Hh.x + bitangent * Hh.y + N * Hh.z);
-}
 
 // 每线程一个 dst texel（8×8 组，z = face）。越界线程直接返回（faceSize 非 8 倍数时）。
 [numthreads(8, 8, 1)]
@@ -153,42 +123,17 @@ void main(uint3 gid : SV_DispatchThreadID)
 
     float3 sum = float3(0.0, 0.0, 0.0);
     float weight = 0.0;
-    // 逐样本 LOD（Karis 原式，与文件头推导逐字同形）：lod = 0.5·log2(saSample/saTexel)。
-    // saSample = 1/(N·pdf) 是一个样本覆盖的立体角，saTexel = 4π/(6·W²) 是一个源纹素的立体角
-    // （立方图 6 面各 W² 纹素铺满 4π 球面），pdf = D_GGX/4。
-    // 🔴 saTexel 分子上的 4π **不是可约掉的常数**（2026-10-25 修，债-144）：本行此前写成
-    // `0.5·log2(6W²/(N·pdf))`，等价于把 saTexel 当成 1/(6W²)，LOD 恒定偏大 0.5·log2(4π)=1.83
-    // 级 ⟹ 每个样本都去读比它自己足迹糊近两级的源，整张预滤波图偏糊。之所以把两个立体角各写
-    // 成一个具名量、而不是把 4π 折进分子：折进去后这一行与文件头推导就再也对不上字，而本文件
-    // 头 2026-10-18 那版推导**本来就是带 4π 的正确式**——错的一直是代码，它却靠"注释与代码
-    // 不一致"活了七天（AGENTS 哲学 §1 点名的形态：注释里的推导像护栏）。
-    // a2 = roughness⁴ = α²，与 importanceSampleGGX 内的 a2 同值（两处必须一致，否则样本
-    // 分布与它的 pdf 对不上，LOD 就选错）。
-    const float r2 = roughness * roughness;
-    const float a2 = r2 * r2;
-    const float saTexel =
-        4.0 * kPi / (6.0 * float(push.srcFaceSize) * float(push.srcFaceSize));
-    // 源视图只覆盖 [srcBaseMip, mipLevels)，故 LOD 先减 baseMip 再钳到视图内（视图外的级
-    // 硬件也会钳，这里显式写出来是为了让「读不到什么」在本文件可读）
-    const float srcBase = float(push.srcBaseMip);
-    const float srcMaxLod = float(push.mipLevels - push.srcBaseMip) - 1.0;
+    // 逐样本 GGX 数学（Hammersley → H/L → NoL → 逐样本 LOD）住 `ggx_prefilter.slang`
+    // 的 `ggxPrefilterSample`：saTexel = 4π/(6·W²)、pdf = D_GGX/4、a2 = roughness⁴、视图内
+    // 钳位全部在那里唯一实现（推导仍见本文件头 + 债-144/145）。本循环只按 NoL>0 采样累加。
     for (uint i = 0u; i < SAMPLE_COUNT; ++i)
     {
-        float2 Xi = hammersley(i, SAMPLE_COUNT);
-        float3 H = importanceSampleGGX(Xi, N, roughness);
-        float3 L = normalize(reflect(-V, H));
-        float NoL = dot(N, L);
-        if (NoL > 0.0)
+        GgxPrefilterSample s = ggxPrefilterSample(i, SAMPLE_COUNT, N, N, roughness,
+            float(push.srcFaceSize), push.mipLevels, push.srcBaseMip);
+        if (s.NoL > 0.0)
         {
-            // Heitz D_GGX（与上面样本分布同一 a2）
-            float NoH = max(dot(N, H), 0.0);
-            float d = NoH * NoH * (a2 - 1.0) + 1.0;
-            float D = a2 / (kPi * d * d);
-            float pdf = max(D * 0.25, 1e-20);
-            float saSample = 1.0 / (float(SAMPLE_COUNT) * pdf);
-            float lod = clamp(0.5 * log2(saSample / saTexel) - srcBase, 0.0, srcMaxLod);
-            sum += srcEnv.SampleLevel(srcSampler, L, lod).rgb * NoL;
-            weight += NoL;
+            sum += srcEnv.SampleLevel(srcSampler, s.L, s.lod).rgb * s.NoL;
+            weight += s.NoL;
         }
     }
     float3 color = weight > 0.0 ? sum / weight : float3(0.0, 0.0, 0.0);

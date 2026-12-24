@@ -229,6 +229,13 @@ constexpr std::string_view kRuntimeKeys[]{
 	"rtgi.grid.res",
 	"rtgi.grid.rays_per_probe",
 	"rtgi.grid.iterations",
+	// C2c 镜面探针子表（`rtgi.specular`）：表名一条 + 子键各一条（同 rtgi.grid 口径）。
+	"rtgi.specular",
+	"rtgi.specular.enabled",
+	"rtgi.specular.face_size",
+	"rtgi.specular.mips",
+	"rtgi.specular.rays_per_texel",
+	"rtgi.specular.prefilter_samples",
 	"show_after",
 	"present_mode",
 	"ui_font",

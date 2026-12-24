@@ -7877,10 +7877,12 @@ TEST_CASE("债-211 源树契约：prevRtgiGridShift 字段 / prevSceneToScene �
 TEST_CASE("A3c MASK 共享口径源树契约：三 pass 消费同一 rtgiMaskAccept/rtgiMaskTexel/常量") {
 	const std::string leaf = stripComments(readShader("rtgi_probe_grid.slang"));
 	const std::string probe = stripComments(readShader("rtgi_probe_grid.comp.slang"));
+	const std::string hitPath = stripComments(readShader("rtgi_hit_path.slang"));
 	const std::string init = stripComments(readShader("restir_init.comp.slang"));
 	const std::string resolve = stripComments(readShader("restir_resolve.comp.slang"));
 	REQUIRE_MESSAGE(!leaf.empty(), "读不到 rtgi_probe_grid.slang（判据会在空串上恒真）");
 	REQUIRE_MESSAGE(!probe.empty(), "读不到 rtgi_probe_grid.comp.slang（判据会在空串上恒真）");
+	REQUIRE_MESSAGE(!hitPath.empty(), "读不到 rtgi_hit_path.slang（判据会在空串上恒真）");
 	REQUIRE_MESSAGE(!init.empty(), "读不到 restir_init.comp.slang（判据会在空串上恒真）");
 	REQUIRE_MESSAGE(!resolve.empty(), "读不到 restir_resolve.comp.slang（判据会在空串上恒真）");
 
@@ -7906,9 +7908,11 @@ TEST_CASE("A3c MASK 共享口径源树契约：三 pass 消费同一 rtgiMaskAcc
 	CHECK(texelBody.find("clamp(pix, int2(0, 0), int2(int(width) - 1, int(height) - 1))")
 		!= std::string::npos);
 
-	// ② 三个入口各自消费共享实现/常量，且没有各自抄一份判据。
+	// ② 三个消费点各自消费共享实现/常量，且没有各自抄一份判据。
+	// C2c-1：烘焙入口的 MASK 重打搬进共享命中路径 `rtgi_hit_path.slang` ⟹ site 从
+	// `rtgi_probe_grid.comp.slang` 换成 `rtgi_hit_path.slang`；入口只经它一次。
 	const std::pair<std::string_view, const std::string*> sites[] = {
-		{"rtgi_probe_grid.comp.slang", &probe},
+		{"rtgi_hit_path.slang", &hitPath},
 		{"restir_init.comp.slang", &init},
 		{"restir_resolve.comp.slang", &resolve},
 	};
@@ -7933,9 +7937,20 @@ TEST_CASE("A3c MASK 共享口径源树契约：三 pass 消费同一 rtgiMaskAcc
 		CHECK_MESSAGE(countAll(*src, "TraceRayInline(") >= 1,
 			name << " 里没有 TraceRayInline（仪器坏了/文件读空）");
 	}
-	// ③ 重打循环的拒绝分支：probe / init 各恰一处，resolve 的 final visibility + NEE 各一处。
-	CHECK_MESSAGE(countAll(probe, "tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;") == 1,
-		"rtgi_probe_grid 的 MASK 拒绝重打分支不再恰一处");
+	// 烘焙入口：恰好 import 共享命中路径一次并调 rtgiTraceBakeHit 一次；不再自己直连 MASK/trace。
+	CHECK_MESSAGE(countAll(probe, "import rtgi_hit_path;") == 1,
+		"rtgi_probe_grid.comp.slang 没有恰好 import rtgi_hit_path 一次");
+	CHECK_MESSAGE(countAll(probe, "rtgiTraceBakeHit(") == 1,
+		"rtgi_probe_grid.comp.slang 没有恰好调用 rtgiTraceBakeHit 一次");
+	CHECK_MESSAGE(countAll(probe, "rtgiMaskAccept(") == 0,
+		"rtgi_probe_grid.comp.slang 仍在直接调 rtgiMaskAccept（应走共享命中路径）");
+	CHECK_MESSAGE(countAll(probe, "rtgiMaskTexel(") == 0,
+		"rtgi_probe_grid.comp.slang 仍在直接调 rtgiMaskTexel（应走共享命中路径）");
+	CHECK_MESSAGE(countAll(probe, "TraceRayInline(") == 0,
+		"rtgi_probe_grid.comp.slang 仍在直接 TraceRayInline（应走共享命中路径）");
+	// ③ 重打循环的拒绝分支：hitPath / init 各恰一处，resolve 的 final visibility + NEE 各一处。
+	CHECK_MESSAGE(countAll(hitPath, "tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;") == 1,
+		"rtgi_hit_path 的 MASK 拒绝重打分支不再恰一处");
 	CHECK_MESSAGE(countAll(init, "tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;") == 1,
 		"restir_init 的 MASK 拒绝重打分支不再恰一处（删掉 = 次级命中不做 alpha-test）");
 	CHECK_MESSAGE(countAll(resolve, "restirResolveMaskAccept(") == 3,

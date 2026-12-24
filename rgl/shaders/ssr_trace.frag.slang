@@ -272,7 +272,7 @@ float4 main(SsrInput input) : SV_Target
     // emissive 不参与派生（MaterialLobes 只管光瓣），给零不影响相消。
     const MaterialLobes lobes = deriveObjectLobes(
         canonicalFromExt(albedo, metallicLight, roughClamped, float3(0.0), ext), ext);
-    const float3 iblSpec = shadeAmbient(envMapL, envSamplerL, N, V, lobes, model, env);
+    const float3 iblSpec = shadeAmbientResolved(P, N, V, lobes, model, env, envMapL, envSamplerL);
     // 加法项的 Fresnel F0 = 同一份 specBase（不再是未强制电介质的 lerp(0.04, albedo, mr.r)）。
     // 角度仍用 `saturate(abs(dot(N,V)))`：abs 只服务加法（背面像素的 fresnel 不该塌成 1），
     // 减法必须镜像 light，两条口径别混。

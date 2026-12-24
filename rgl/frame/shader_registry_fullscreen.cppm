@@ -438,6 +438,8 @@ uint32_t ShaderRegistry::addTaaEntry(uint32_t colorSlot, uint32_t historySlot,
 			b.extra.push_back({.binding = 11, .sampler = false, .heapSlot = 0});
 			b.extra.push_back({.binding = 12, .sampler = true, .samplerHeapOffset = 0});
 		}
+		// C3d：IBL 减法与 light.frag 必须同一入口/同一批镜面场槽（binding 75..80），否则相消失效。
+		appendSceneFieldSlots(b, "ssr_trace entry");
 		auto entry = PipelineEntry{.name = "ssr_trace",
 			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
 				"ssr_trace"),

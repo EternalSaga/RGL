@@ -657,6 +657,69 @@
       ]
     },
     {
+      "shader": "rtgi_specular_box.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_boxSrc", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_boxDst", "access": "readWrite"},
+        {"binding": 2, "param": "g_boxSampler", "access": "none"}
+      ]
+    },
+    {
+      "shader": "rtgi_specular_prefilter.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_prefilterSrc", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_prefilterDst", "access": "readWrite"},
+        {"binding": 2, "param": "g_prefilterSampler", "access": "none"}
+      ]
+    },
+    {
+      "shader": "rtgi_specular_probe.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_tlas", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 2, "param": "g_colors", "access": "read"},
+        {"binding": 4, "param": "g_hitCounter", "access": "readWrite"},
+        {"binding": 7, "param": "g_skyBase", "access": "read"},
+        {"binding": 8, "param": "g_skyCells", "access": "read"},
+        {"binding": 10, "param": "g_skyUnocc", "access": "read"},
+        {"binding": 11, "param": "g_instances", "access": "read"},
+        {"binding": 13, "param": "g_masks", "access": "read"},
+        {"binding": 14, "param": "g_textures", "access": "read"},
+        {"binding": 15, "param": "g_maskStats", "access": "readWrite"},
+        {"binding": 17, "param": "g_wet", "access": "read"},
+        {"binding": 18, "param": "g_specularAtlas", "access": "readWrite"},
+        {"binding": 19, "param": "g_probeFlags", "access": "readWrite"},
+        {"binding": 20, "param": "g_probes", "access": "read"},
+        {"binding": 22, "param": "sceneHeader", "access": "none"},
+        {"binding": 24, "param": "lightArray", "access": "read"},
+        {"binding": 27, "param": "sceneIrradiance", "access": "none"},
+        {"binding": 28, "param": "sceneShadowViewProj", "access": "none"},
+        {"binding": 29, "param": "sceneShadowParams", "access": "none"},
+        {"binding": 30, "param": "sceneTaa", "access": "none"},
+        {"binding": 31, "param": "sceneSsr", "access": "none"},
+        {"binding": 32, "param": "sceneWet", "access": "none"},
+        {"binding": 35, "param": "rtgiParams", "access": "none"},
+        {"binding": 36, "param": "g_fieldGrid0", "access": "read"},
+        {"binding": 37, "param": "g_fieldGrid1", "access": "read"},
+        {"binding": 38, "param": "g_fieldGrid2", "access": "read"},
+        {"binding": 39, "param": "g_fieldGrid3", "access": "read"},
+        {"binding": 40, "param": "g_fieldGrid4", "access": "read"},
+        {"binding": 41, "param": "g_fieldGrid5", "access": "read"},
+        {"binding": 42, "param": "g_fieldGrid6", "access": "read"},
+        {"binding": 43, "param": "g_fieldGrid7", "access": "read"},
+        {"binding": 44, "param": "g_fieldGrid8", "access": "read"},
+        {"binding": 45, "param": "g_fieldSampler", "access": "none"},
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
+      ]
+    },
+    {
       "shader": "rtgi_surface_probe.comp.slang",
       "entry": "main",
       "params": [
@@ -753,7 +816,13 @@
         {"binding": 53, "param": "sceneWater", "access": "none"},
         {"binding": 56, "param": "sceneTransmission", "access": "none"},
         {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
-        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"},
+        {"binding": 75, "param": "sceneSpecularAtlas", "access": "read"},
+        {"binding": 76, "param": "sceneSpecularSampler", "access": "none"},
+        {"binding": 77, "param": "sceneFieldHeader", "access": "read"},
+        {"binding": 78, "param": "sceneFieldProbes", "access": "read"},
+        {"binding": 79, "param": "sceneFieldFallback", "access": "readWrite"},
+        {"binding": 80, "param": "sceneSpecularAtlas1", "access": "read"}
       ]
     }
   ]

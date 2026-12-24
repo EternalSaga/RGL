@@ -38,6 +38,7 @@ import rt_assembly;  // RTGI 刀 5b：RtAssembly / BlasInput（启动期 BLAS �
 import rtgi_probe;   // RTGI 刀 4：RtgiProbe / RtgiProbeInput（启动期一次性 ray query 命中探针）
 import rt_gt;        // RTGI GT 刀 6-A：RtGt / RtGtInput（启动期一次性 RT pipeline 追射线，第二条派发路径）
 import rtgi_bake;    // RTGI 刀 5：RtgiBake / RtgiBakeInput / RtgiGridParams（启动期 SH9 网格烘焙）
+import rtgi_specular_bake;  // C2c：RtgiSpecularBake（镜面探针 atlas 烘焙）
 import rtgi_surface_probe;  // RTGI 表面探针阶段 1：RtgiSurfaceProbe（启动期播种，门关恒空 optional）
 import rtgi_surface_bake;   // RTGI 表面探针阶段 2：RtgiSurfaceBake（启动期 SH9 烘焙，门关恒空 optional）
 import shader_registry;
@@ -335,8 +336,14 @@ struct PreBakeConsumerSlots {
  * @throw std::runtime_error `ao` / `transmission_color` / `point_shadow` RT 创建失败
  */
 PreBakeConsumerSlots wirePreBakeConsumerSlots(RenderTargetCache& rtCache,
-	Swapchain& swapchain, entt::registry& registry, const CompiledGraphResult& graph) {
+	Swapchain& swapchain, RGL::Resources& resources, entt::registry& registry,
+	const CompiledGraphResult& graph) {
 	PreBakeConsumerSlots out;
+	// C2c：场景辐亮度场消费槽（binding 75..79）先于管线条目烘焙占位（两段式；烘焙后
+	// installSceneRadianceField 覆写同槽）。设备缺能力也占位（header 全零 → notReady 回落）。
+	if (auto slots = resources.ensureSceneRadianceFieldSlots(); !slots)
+		throw std::runtime_error(fmt::format("rtgi: 场景辐亮度场槽领取失败：{}",
+			slots.error().describe()));
 	out.rtgiTraceDecorated = graph.rtgiTraceDecorated;
 	out.rtgiDiffuseSlot = wireRtgiRealtimeConsume(rtCache, swapchain, registry,
 		out.rtgiTraceDecorated);
@@ -810,7 +817,10 @@ int runSceneWorld(SceneWorldIo& io) {
 	// 构造只存引用零 Vulkan 调用、下面的 run 调用点整条不进（"网格烘焙产生零命令"的构造性保证，
 	// 三枚截图锚逐位不变的前提）。🔴 声明序同 rtgiProbe：在 rtAssembly **之后**（描述符引用 TLAS
 	// 设备地址，逆序析构才是"先毁烘焙器、再毁它追的那枚 TLAS"，AGENTS 生命周期红线）。
-	RtgiBake rtgiBake(vkDevice, vkResources);
+	RtgiBake rtgiBake(vkDevice, vkResources); std::optional<RtgiSpecularBake> rtgiSpecularBake;
+	// C2c：镜面探针 atlas 烘焙（启动期一次性；门 = rtgi.specular.enabled，门关/能力不足保持空
+	// optional 或跳过）。声明序同 rtgiProbe：在 rtAssembly/rtgiBake 之后，持有 atlas image 与
+	// host-mapped buffer，生命周期必须覆盖整个渲染循环（AGENTS 生命周期红线）。
 	// RTGI GT 刀 6-A：启动期一次性 **RT pipeline** 追射线（第二条派发路径，对拍 ray_query 那一侧）。
 	// 这里**只声明、不构造**：判门与 emplace 都在 `runRtGt` 里（门关 = 恒空 optional，见那里的
 	// 两条理由）。但声明位必须在**这里**——GT 持有 6 块 VmaBuffer，AGENTS 生命周期红线要求它的
@@ -916,7 +926,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	// C1 之前必须领完的**消费者堆槽**（实时 RTGI binding 52 / DI binding 57 / AO binding 46）
 	// + 图事实。两条时序契约（① 早于 C1 的 mapping 烘焙、② 图事实必须先于
 	// `std::move(graphResult)` 落局部）的完整论述在 `wirePreBakeConsumerSlots` 文件头。
-	const auto preBake = wirePreBakeConsumerSlots(rtCache, vkSwapchain, registry, graphResult);
+	const auto preBake = wirePreBakeConsumerSlots(rtCache, vkSwapchain, vkResources, registry, graphResult);
 	// C1：管线条目烘焙（per **unique 模型**——instancing 共享条目；addModelEntry
 	// 按 (规格,顶点 slot,纹理 slot) 组合去重兜底）
 	bakePipelineEntries(assets, configs.scene, shaderRegistry, vkResources, samplers,
@@ -973,8 +983,8 @@ int runSceneWorld(SceneWorldIo& io) {
 	// 是一个完整的生命周期阶段，五条时序契约现在集中在 `runRtgiStartupPasses` 的文件头
 	// （纯搬移零行为变化；门判据除两条 rtgiEnabled 外各自住在 run* 内）。
 	runRtgiStartupPasses(vkDevice, vkResources, rtAssembly, registry, assetTable, assets,
-		configs, rtgiProbe, rtgiBake, rtGt, rtGtSky, rtGtBounce, rtGtPixel, rtgiSurfaceProbe,
-		rtgiSurfaceBake);
+		configs, rtgiProbe, rtgiBake, rtgiSpecularBake, rtGt, rtGtSky, rtGtBounce, rtGtPixel,
+		rtgiSurfaceProbe, rtgiSurfaceBake);
 	// P6：RTGI 烘焙完成即冻结其天空表（运行期换 HDR 不能表面换图而 GI 仍用旧天空；
 	// cell_style 对来源切换给明确拒绝归因并保留旧环境）。
 	setCellStyleRtgiSkyFrozen(registry, rtgiBake.traceSlots().has_value());

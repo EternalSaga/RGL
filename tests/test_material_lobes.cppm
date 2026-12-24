@@ -712,9 +712,10 @@ TEST_CASE("W-A3c 源树契约：统一派生 / ReSTIR-DI 无旧 PBR 重解 / 命
     const std::string spatial = readShader("restir_spatial.comp.slang");
     const std::string resolve = readShader("restir_resolve.comp.slang");
     const std::string probeGrid = readShader("rtgi_probe_grid.comp.slang");
+    const std::string hitPath = readShader("rtgi_hit_path.slang");
     const std::string hitLighting = readShader("rtgi_hit_lighting.slang");
     for (const std::string* t : {&transport, &surface, &gi, &init, &temporal, &spatial,
-             &resolve, &probeGrid, &hitLighting})
+             &resolve, &probeGrid, &hitPath, &hitLighting})
         REQUIRE_MESSAGE(!t->empty(), "读不到 A3c shader 源文件");
     auto codeOf = [](const std::string& x) { return stripComments(x); };
     const std::string tc = codeOf(transport);
@@ -725,6 +726,7 @@ TEST_CASE("W-A3c 源树契约：统一派生 / ReSTIR-DI 无旧 PBR 重解 / 命
     const std::string spc = codeOf(spatial);
     const std::string rc = codeOf(resolve);
     const std::string pgc = codeOf(probeGrid);
+    const std::string hpc = codeOf(hitPath);
     const std::string hc = codeOf(hitLighting);
 
     // material_transport 是纯契约：零 binding、不 import scene/lights、不重新派生 lobes。
@@ -777,13 +779,17 @@ TEST_CASE("W-A3c 源树契约：统一派生 / ReSTIR-DI 无旧 PBR 重解 / 命
     CHECK(countAll(rc, "material.diffuseBase") >= 1);
 
     // A3c-4：命中/烘焙用共享 rtgiHitUv + baseColor 纹理 tint 乘到 diffuseBase（Lambert 场能力）。
+    // C2c-1：命中路径（UV/tint/radiance）搬进共享 `rtgi_hit_path.slang`；烘焙入口只调它一次。
     CHECK(countAll(ic, "rtgiHitUv(") == 1);
     CHECK(countAll(ic, "g_textures[texId].Load(") == 1);
     CHECK(countAll(ic, "baseColorTint") >= 2);  // 声明 + 乘 diffuse
-    CHECK(countAll(pgc, "rtgiHitUv(") == 1);
-    CHECK(countAll(pgc, "g_textures[texId].Load(") == 1);
-    CHECK(countAll(pgc, "baseColorTint") >= 2);
-    CHECK(countAll(pgc, "rtgiHitRadiance(diffuseBase, hitN, P,") == 1);
+    CHECK(countAll(pgc, "import rtgi_hit_path;") == 1);
+    CHECK(countAll(pgc, "rtgiHitUv(") == 0);
+    CHECK(countAll(pgc, "g_textures[texId].Load(") == 0);
+    CHECK(countAll(hpc, "rtgiHitUv(") == 1);
+    CHECK(countAll(hpc, "g_textures[texId].Load(") == 1);
+    CHECK(countAll(hpc, "baseColorTint") >= 2);
+    CHECK(countAll(hpc, "rtgiHitRadiance(s.diffuseBase, s.hitN, s.hitP,") == 1);
     CHECK(countAll(hc, "return diffuseBase * (E / kSh9Pi + ambient);") == 1);
     CHECK(countAll(hc, "return albedo *") == 0);
 
@@ -891,8 +897,9 @@ TEST_CASE("A3d-0 V10–V14：单源光瓣 / 金属零漫反射 / 玻璃 / 水膜
             "rtao.frag.slang 混入材质/镜面项 `" << banned << "`（V14 破坏：ao 附件混镜面）");
     CHECK(countAll(rtaoCode, "normalTex.Load(") == 1);
     CHECK(countAll(rtaoCode, "return 1.0 - float(hits) / float(kRayCount);") == 1);
-    // 主着色侧 AO 只乘 GI 间接漫反射项，不乘 shadeAmbient 环境镜面。
-    CHECK(countAll(lightCode, "shadeAmbient(envMapL, envSamplerL, N, V, lobes, model, env);") == 1);
+    // 主着色侧 AO 只乘 GI 间接漫反射项，不乘环境镜面（C3d：走统一镜面场入口 shadeAmbientResolved）。
+    CHECK(countAll(lightCode,
+        "shadeAmbientResolved(P, N, V, lobes, model, env, envMapL, envSamplerL);") == 1);
     CHECK(countAll(lightCode, "rtgiDiffuse(P, N, lobes.diffuseBase, input.position.xy) * aoOnGi")
         == 1);
 }

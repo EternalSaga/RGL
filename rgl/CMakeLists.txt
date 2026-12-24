@@ -63,8 +63,8 @@ rgl_shader_specialize(procedural_geometry.frag PROC_WATERWEED_FRAG_SPV Waterweed
 # 逐物体 od.materialClass）+ unlit 特化 `TransparentUnlit`（早退折成死码，见 shader 里的接口注释）。
 # 2026-11-22 起 unlit 不再是 `#define` + `#include` 的 wrapper 文件，产物名沿用 `transparent_unlit.frag.spv`
 # ⟹ registry / configs / 测试一字不改。
-rgl_shader_specialize(transparent.frag TRANSPARENT_FRAG_SPV TransparentLit transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission material_lobes material_transport)
-rgl_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnlit transparent_unlit.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission material_lobes material_transport)
+rgl_shader_specialize(transparent.frag TRANSPARENT_FRAG_SPV TransparentLit transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission material_lobes material_transport specular_field scene_radiance_field)
+rgl_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnlit transparent_unlit.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission material_lobes material_transport specular_field scene_radiance_field)
 # Phase 7 D1：light pass（全屏大三角 mesh + 采样 G-buffer 的 deferred 光照 frag）。
 # DEP 里的 pbr = 共享着色核（2026-10-18 透明混合管线刀0 抽出，docs/透明混合管线_plan.md §1-2）：
 # 改 pbr.slang 必须触发 light.frag **全部六个变体**重编译（漏一个 = 该变体吃陈旧 SPV，
@@ -74,18 +74,18 @@ rgl_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnl
 # scene_tables（P2a）：light.frag 经 readObjectMaterialExt 读 per-object 材质扩展表（binding 54）
 # ⟹ 改它必须重编 light 六个变体（六个变体逐一登记，漏一个 = 该变体吃陈旧 SPV）。
 rgl_shader(light.mesh LIGHT_MESH_SPV)
-rgl_shader(light.frag LIGHT_FRAG_SPV scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class material_lobes material_transport)
+rgl_shader(light.frag LIGHT_FRAG_SPV scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class material_lobes material_transport specular_field scene_radiance_field)
 # 批 11.3-1e：IZB 消费变体（-DIZB_CONSUME；门关选原版 = 逐位红线构造性保证，见 RglSlang.cmake）
-rgl_shader_defined(light.frag LIGHT_IZB_FRAG_SPV IZB_CONSUME scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport)
+rgl_shader_defined(light.frag LIGHT_IZB_FRAG_SPV IZB_CONSUME scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport specular_field scene_radiance_field)
 # 批 11.5：PCSS 接触硬化软阴影变体（-DPCSS_SOFT；阴影采样 frag = light.frag 一族——
 # forward 三个 import shadow 的 frag 已随刀②删除）。
 # 门关选原版 = 逐位红线构造性保证；IZB×PCSS 组合 = 双 define（registry 拼接顺序 = 此处顺序））
-rgl_shader_defined(light.frag LIGHT_PCSS_FRAG_SPV PCSS_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport)
-rgl_shader_defined2(light.frag LIGHT_IZB_PCSS_FRAG_SPV IZB_CONSUME PCSS_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport)
+rgl_shader_defined(light.frag LIGHT_PCSS_FRAG_SPV PCSS_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport specular_field scene_radiance_field)
+rgl_shader_defined2(light.frag LIGHT_IZB_PCSS_FRAG_SPV IZB_CONSUME PCSS_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport specular_field scene_radiance_field)
 # 批 11.6d-2：EVSSM 远场软阴影变体（-DEVSSM_SOFT；同 light.frag 一族 + IZB 组合，
 # 门控模式同 11.5。两门同开 = shadow.slang 内 EVSSM 优先分支）
-rgl_shader_defined(light.frag LIGHT_EVSSM_FRAG_SPV EVSSM_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport)
-rgl_shader_defined2(light.frag LIGHT_IZB_EVSSM_FRAG_SPV IZB_CONSUME EVSSM_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport)
+rgl_shader_defined(light.frag LIGHT_EVSSM_FRAG_SPV EVSSM_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport specular_field scene_radiance_field)
+rgl_shader_defined2(light.frag LIGHT_IZB_EVSSM_FRAG_SPV IZB_CONSUME EVSSM_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport specular_field scene_radiance_field)
 # Phase 11 批 11.2：级联阴影 depth-only 管线。mesh 自带 8B push（objectIndex +
 # cascadeIndex）——**不 import material.slang**：共享的 4B DrawArgs 契约不能为阴影多加一个
 # 字段（改了 = 1591 条模型条目全重建），故阴影管线自带 push 块。frag 空壳（无输出）。
@@ -196,7 +196,7 @@ rgl_shader(ao_apply.frag AO_APPLY_FRAG_SPV scene material_class)
 # P1-D1：trace 的 IBL 相减改走 pbr.slang 的共享算式（shadeAmbient，只算环境镜面），
 # 并按 MaterialClass/材质扩展分类 ⟹ DEP 补 pbr（自身又 import lights）、
 # scene_tables（readObjectMaterialExt，binding 54）。
-rgl_shader(ssr_trace.frag SSR_TRACE_FRAG_SPV scene ssr_trace material_class pbr scene_tables lights material_lobes material_transport)
+rgl_shader(ssr_trace.frag SSR_TRACE_FRAG_SPV scene ssr_trace material_class pbr scene_tables lights material_lobes material_transport specular_field scene_radiance_field)
 rgl_shader(ssr_apply.frag SSR_APPLY_FRAG_SPV scene material_class)
 rgl_shader(taa.frag TAA_FRAG_SPV scene material_class temporal_reprojection)
 # Phase 7b（批次 5）：GPU culling compute。契约 = cull_tables.slang（三张表的元素类型，
@@ -228,9 +228,11 @@ rgl_shader(highlight.frag HIGHLIGHT_FRAG_SPV model material scene scene_tables m
 # Phase 8 批次 ③b：2D 纹理 compute mip 链（独立契约 mip_gen.comp.slang 头注释，无 import 契约文件；
 # 传统 descriptor set + 经典 compute 管线，与 bindless 渲染路径隔离，见 mip_gen.cppm）
 rgl_shader(mip_gen.comp MIP_GEN_SPV)
-# Phase 8 批次 ④b：GGX 预滤波 env cubemap compute（独立契约 env_prefilter.comp.slang 头注释，
-# 无 import 契约文件；descriptor heap + shader object，mip_gen 变体，见 env_prefilter.cppm）
-rgl_shader(env_prefilter.comp ENV_PREFILTER_SPV)
+# Phase 8 批次 ④b：GGX 预滤波 env cubemap compute（契约/推导见 env_prefilter.comp.slang 头注释；
+# descriptor heap + shader object，mip_gen 变体，见 env_prefilter.cppm）。
+# DEP = ggx_prefilter（C2c-1 抽出的零 binding GGX 预滤波共享数学：Hammersley/importanceSampleGGX/
+# 逐样本 LOD 唯一实现点，env 预滤波与 C2c-3 镜面 atlas 预滤波共用；改它必须重编本 SPV）。
+rgl_shader(env_prefilter.comp ENV_PREFILTER_SPV ggx_prefilter)
 # 静态 shader DGC spike：per-entry 序列流扇出（git:docs/archive/radv_static_dgc_spike.md）。
 # 契约 = cull_tables.slang（与 cull.comp **同一份**元素类型，故本文件也零字节字面量）。
 rgl_shader(stream_fanout.comp STREAM_FANOUT_SPV cull_tables)
@@ -244,7 +246,14 @@ rgl_shader(rtgi_probe.comp RTGI_PROBE_SPV rtgi_probe)
 # 命中面着色（2026-12-19 P2-H1）：rtgi_hit（命中法向）+ rtgi_hit_lighting（出射辐亮度，
 # 与 ReSTIR init 同一份）+ lights（灯数组契约）+ scene（sh9Irradiance 卷积唯一求值式）。
 # W-C2b 多弹射修正段：scene_radiance_field（场坐标/三线性抽头/格点下标唯一数学，零 binding）。
-rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid rtgi_hit rtgi_hit_lighting lights scene sh9 material_class scene_radiance_field wet_surface)
+# C2c-1：命中路径（MASK 重打/UV+tint/静态材质表/wet/出射分支）抽进 rtgi_hit_path.slang
+# （与 C2c-2 镜面烘焙共用）；其内部 import rtgi_units（lambertOutgoing，π 唯一出处）⟹ 一并登记。
+rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid rtgi_hit rtgi_hit_lighting rtgi_units lights scene sh9 material_class scene_radiance_field wet_surface rtgi_hit_path)
+# C2c-2/3 镜面探针烘焙：raw radiance（复用 rtgi_hit_path 命中着色 + 同一 RtgiBakeInput 快照）→
+# 盒式 mip 链 → GGX 预滤波（复用 ggx_prefilter 逐样本数学）。三枚 SPV。
+rgl_shader(rtgi_specular_probe.comp RTGI_SPECULAR_PROBE_SPV rtgi_probe_grid rtgi_hit_path rtgi_hit rtgi_hit_lighting rtgi_units lights scene sh9 material_class scene_radiance_field wet_surface ggx_prefilter)
+rgl_shader(rtgi_specular_box.comp RTGI_SPECULAR_BOX_SPV)
+rgl_shader(rtgi_specular_prefilter.comp RTGI_SPECULAR_PREFILTER_SPV ggx_prefilter scene_radiance_field)
 # P2 自发光烘焙：材质 emissive 非零的发射面样本 → 独立 SH9 探针场（默认门关，不与主网格共享输出）。
 rgl_shader(rtgi_emissive_probe.comp RTGI_EMISSIVE_PROBE_SPV rtgi_probe_grid sh9)
 # ── ReSTIR GI 第 1 段（门 `rtgi.restir`）两条 pass ──────────────────────────────────────────
@@ -355,7 +364,7 @@ rgl_shader_defined(rtgi_di_final.comp RTGI_DI_FINAL_POLICY_SPV POINT_SHADOW_POLI
 rgl_shader(rtgi_denoise_pack.comp RTGI_DENOISE_PACK_SPV scene rtgi_denoise_shape rtgi_signal_grid material_class temporal_reprojection)
 # 水面 v0（2026-12-09 拍板）：屏幕空间 compute 水，只 import scene（worldFromDepth / 参数区）。
 # DEP = scene：改 scene.slang 的契约/头区必须触发本 SPV 重编译（R1 闭包对账）。
-rgl_shader(water.comp WATER_SPV scene ssr_trace water_params pbr lights material_class material_lobes material_transport)
+rgl_shader(water.comp WATER_SPV scene ssr_trace water_params pbr lights material_class material_lobes material_transport specular_field scene_radiance_field)
 # HDR bloom 后处理链（G1）：prefilter 读曝光（import scene）；blur / apply 不读场景参数、
 # 零共享模块（apply/blur 的核与插值算式都在各自文件里，没有可漏登的契约文件）。
 rgl_shader(bloom_prefilter.comp BLOOM_PREFILTER_SPV scene material_class)
@@ -705,6 +714,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_direct_gt.cppm"  # vk_resources 的 direct-GT 屏幕纹理分区 :direct_gt（🔴 debug-only 门 rtgi.direct_gt：RGBA32F 纹理创建/布局/逐像素 out buffer 拷贝三成员函数定义）——缝 = 职责边界（「这张调试纹理的布局与内容」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；纹理随 Resources 只因生命周期红线），先例 rtgi_bake:dump；拆的直接触发条件 = 加完本通路后 :impl 499 代码行贴 500 红线
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_rtgi_surface.cppm"  # vk_resources 的 RTGI 表面探针消费端分区 :rtgi_surface（阶段 3：binding 48..51 两段式发号/装表 + 回退计数 buffer + 退出汇总 reporter）——缝 = 职责边界（「这套查找 buffer 的槽号/描述符/计数账」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；buffer 随 Resources 只因生命周期红线，light/transparent 条目每帧绑这些描述符），先例 vk_resources:direct_gt 同形同法
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_rtgi_emissive.cppm"  # vk_resources 的自发光烘焙探针场纹理槽分区 :rtgi_emissive（binding 64..72 两段式发号/占位/装图；图像本体随 Resources 保活）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_scene_field.cppm"  # C2c：统一场景辐亮度场槽分区 :scene_field（binding 75..79 两段式占位/装槽 + 专用 CLAMP sampler）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_velocity_history.cppm"  # vk_resources 的上一帧动画历史 buffer 分区 :velocity_history（D 批：prev palette + prev 对象矩阵，容量 393344B；缝 = 职责边界「历史表 buffer 的槽/分配/每帧拷贝」vs「Resources 本体」，失效形态不重叠；先例 :di_lights 同型。门 velocity.object_motion 关 = 本分区零分配零命令）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_lights.cppm"  # vk_resources 的 P2-I I1 运行期灯存储分区 :lights（前向灯 storage buffer + 点光可见度 SSBO；缝 = 职责边界，容量运行期、不含固定槽数）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_di_lights.cppm"  # vk_resources 的 ReSTIR DI 独立灯 buffer 分区 :di_lights（P2-I I1 起容量由 ensureDiLightSlot(capacity) 按场景灯数运行期分配，host-visible StructuredBuffer<GpuLight> + Runtime 槽 + 每帧 update）。缝 = 职责边界（「DI 灯表 buffer 的槽/分配/每帧写」vs「Resources 本体：allocator/heap/显存账」，失效形态不重叠）；buffer 随 Resources 只因 DI 管线条目会烘这枚槽 = AGENTS 生命周期红线。门 rtgi.di 关 = 本分区零分配，先例 vk_resources:rtgi_surface 同形
@@ -732,6 +742,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_probe_impl.cppm"    # 同上：探针的 buffer/描述符/dispatch/读回/落盘全在实现分区（pImpl 的缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_cache.cppm"  # W-C4：RTGI 网格烘焙持久磁盘缓存（键/头/payload 编解码分区）——纯 CPU，单测 tests/test_rtgi_cache.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_cache_spec.cppm"  # C2c-4：rtgi_grid v4 的 specular 缓存段编解码与校验分区（拆自 rtgi_bake:cache，压回 500 行/函数行数红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_cache_disk.cppm"  # W-C4：RTGI 网格缓存磁盘读写/原子 rename/旁路决策/计数分区（键/头编解码在 rtgi_bake:cache）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_gpu.cppm"  # rtgi_bake 的 GPU 装配分区（buffer/描述符/屏障 plumbing）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_mask.cppm"   # rtgi_bake 的 MASK alpha 自检分区（纯 CPU 判据：接受射线按 UV 复采 CPU 副本；单测直接打，先例 :sky）
@@ -744,6 +755,10 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_field.cppm"    # rtgi_bake 的**多弹射 Neumann 修正分区** :field（W-C2b）。缝 = 生命周期阶段：本分区答「基准产物之上再叠几轮间接光修正、每轮怎么 ping-pong、怎么落盘」（失效形态 = 级数不收敛 / 场查表错位 / 读到自己），:impl 答「基准两档怎么烘、读回后怎么出声」（失效形态 = 射线/颜色表/格点阵 / barrier / 提交）。为什么不是 Impl 的成员：Impl 的定义在非 interface partition :impl，别的分区按名字 import 不到；上下文收成只带指针的 FieldRoundTargets，不把 Impl 搬上主接口（Vulkan 类型进公开面）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_probe.cppm"    # RTGI 表面探针（阶段 1）：启动期一次性播种 pass（密格点 LCG 射线 → 命中点 + 顶点几何法向 → CPU 去重落盘）。与 rtgi_probe 同一条缝（接口纯函数 + 实现分区设备侧），要 VkDevice/TLAS → rlgfx（同 rtgi_probe/rtgi_bake 归层）。判据 = tests/test_rtgi_surface_probe.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_probe_impl.cppm"  # 同上：buffer/描述符/shader object/dispatch/读回/去重/落盘全在实现分区（pImpl 的缝）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_specular_bake.cppm"  # C2c-2/3：启动期镜面探针 atlas raw radiance + 盒式链 + GGX 预滤波（复用 rtgi_hit_path / ggx_prefilter）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_specular_bake_gpu.cppm"  # 同上：GPU 装配 plumbing 分区 :gpu（buffer/描述符/屏障/atlas 创建）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_specular_bake_impl.cppm"  # 同上：实现分区（shader object/dispatch/读回/装槽/汇总）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_specular_bake_cache_ops.cppm"  # C2c-4/C3d：缓存段读写/装槽发布/阶段编排/布局规划分区（拆自 :impl 压回 500 行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_bake.cppm"    # RTGI 表面探针（阶段 2）：给阶段 1 的**内存**探针表烘 SH9（**复用** rtgi_probe_grid.comp.spv，零 shader 改动——缝在 rays buffer 的内容不在累加数学），落盘 rtgi_surface_probe_cells.bin（32B 头 RGLSPC1 + count×108B）。新模块的缝 = 职责边界：「探针从哪来」（阶段 1，判覆盖度）vs「给定位置集怎么烘 SH9」（本模块，判分位对照/逐位确定性）——失效形态与验收命令都不同；rtgi_bake:impl 499 代码行贴 500 红线是**症状**，"两种探针位置集各背一套输入/落盘契约塞进同一家"才是病因。先例 = 每个图外 compute 消费者各一个模块。要 VkDevice/TLAS → rlgfx。判据 = tests/test_rtgi_surface_bake.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_bake_gpu.cppm"  # 同上：GPU 装配 plumbing 分区 :gpu（buffer 分配/描述符/屏障/写映射/字节数表）——缝 = 职责边界（"GPU 资源怎么装配"失效在 VMA/方向/VUID vs "烘焙怎么编排执行"失效在 barrier/提交/落盘口径），先例 rtgi_bake:gpu 同名同形；拆的直接触发条件 = 加完本 pass 后 :impl 485 代码行贴 500 红线
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_bake_impl.cppm"  # 同上：描述符表/shader object/分批 dispatch/读回/落盘/汇总在实现分区（pImpl 的缝；分批约束显存——rays/hitInst/uvDebug 随探针数线性增长，单发 4827×1024 ≈ 220MB，一线程一探针 ⟹ 批边界不改确定性）

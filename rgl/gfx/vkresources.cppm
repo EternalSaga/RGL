@@ -44,6 +44,35 @@ export enum class SlotSegment : uint8_t {
 };
 
 /**
+ * 统一场景辐亮度场（SceneRadianceField，C2c）的 5 枚槽号：atlas(cube array) / sampler /
+ * header / probe 表 / 回退计数（binding 75..79，其中 76 在 sampler heap）。两段式同
+ * ensureRtgiGridSlots：装配期 ensureSceneRadianceFieldSlots 只发号 + 合法占位，烘焙后
+ * installSceneRadianceField 以真资源覆写同一批槽。
+ */
+export struct SceneRadianceFieldSlots {
+	uint32_t atlas = 0xFFFFFFFFu, atlas1 = 0xFFFFFFFFu, sampler = 0xFFFFFFFFu;
+	uint32_t header = 0xFFFFFFFFu, probes = 0xFFFFFFFFu, fallback = 0xFFFFFFFFu;
+	/** @return true = 槽已领取（atlas 非哨兵）。 */
+	[[nodiscard]] bool allocated() const { return atlas != 0xFFFFFFFFu; }
+};
+
+/** 一枚镜面 atlas 的安装载荷（image + 本枚层数对应的探针数；atlas1 probeCount=0 = 不用）。 */
+export struct SceneRadianceFieldAtlasInstall {
+	vk::Image image{};
+	uint32_t probeCount = 0;
+};
+/**
+ * installSceneRadianceField 的装配载荷（真实 atlas 与 header/probes buffer 由烘焙器持有并
+ * 保证活过渲染；本函数只把同一批稳定槽的描述符改指向它们）。
+ */
+export struct SceneRadianceFieldInstall {
+	SceneRadianceFieldAtlasInstall atlas0, atlas1;
+	uint32_t faceSize = 0, mipCount = 0, probeCount = 0;
+	vk::DeviceAddress headerAddress = 0, probesAddress = 0;
+	vk::DeviceSize headerBytes = 0, probesBytes = 0;
+};
+
+/**
  * IZB 四描述符槽号（批 11.3-1d 后半，`Resources::ensureIzbSlots` 发号）。
  * 哨兵 = 全 0xFFFFFFFF（未领）；槽号终身稳定（管线条目 bake 依赖，见 ensureIzbSlots 注释）。
  */
@@ -417,6 +446,17 @@ export class Resources {
 	 */
 	[[nodiscard]] std::expected<void, Error> installRtgiEmissiveGridImages(
 		std::vector<VmaImage>&& images, vk::Extent3D extent);
+
+	/**
+	 * 统一场景辐亮度场（C2c）5 枚槽（binding 75..79）的装配期占位：atlas(cube array 1×1×6) /
+	 * sampler(CLAMP LINEAR, maxLod=20) / header+probe 零占位 storage buffer / 回退计数 16B 零
+	 * buffer。幂等；槽号终身稳定，installSceneRadianceField 覆写同槽。定义在分区
+	 * `vk_resources:scene_field`。
+	 */
+	[[nodiscard]] std::expected<SceneRadianceFieldSlots, Error> ensureSceneRadianceFieldSlots();
+	/** 把烘焙产物装进同一批槽（启动期一次性，二次调用拒）：atlas eCubeArray SRO + header/probes storage。 */
+	[[nodiscard]] std::expected<void, Error> installSceneRadianceField(
+		const SceneRadianceFieldInstall& install);
 
 	/**
 	 * RTGI **表面探针消费端**（阶段 3）的四枚 storage-buffer 槽（binding 48..51：探针记录 /
@@ -1032,6 +1072,15 @@ export class Resources {
 	std::array<vk::ResourceDescriptorInfoEXT, kRtgiGridImageCount> rtgiEmissiveGridResDescs{};
 	/** 自发光网格图像本体（装槽后由 Resources 持有，生命周期覆盖所有使用它的条目的映射）。 */
 	std::vector<VmaImage> rtgiEmissiveGridImages;
+	// ── 统一场景辐亮度场（C2c）槽／占位／视图链（定义全在分区 vk_resources:scene_field）──
+	static constexpr uint32_t kNoSceneFieldSlot = 0xFFFFFFFFu;
+	SceneRadianceFieldSlots sceneFieldSlotsValue{};
+	std::optional<VmaImage> sceneFieldDummyAtlas;
+	std::optional<VmaBuffer> sceneFieldHeaderBuffer, sceneFieldProbesBuffer;
+	VmaBuffer sceneFieldFallbackBuffer;
+	ImageDescChain sceneFieldAtlasChain{}, sceneFieldAtlas1Chain{};
+	vk::SamplerCreateInfo sceneFieldSamplerCreateInfo{};
+	bool sceneFieldInstalled = false;
 	// ── RTGI 表面探针消费端（阶段 3，binding 48..51；成员生命周期契约 = 随 Resources，
 	//    light/transparent 描述符引用这些 buffer，AGENTS 生命周期红线；定义全在分区
 	//    vk_resources:rtgi_surface）──
@@ -1151,5 +1200,11 @@ export class Resources {
  * 定义在分区 `vk_resources:rtgi_surface`。
  */
 export void reportRtgiSurfaceFallback();
+
+/**
+ * 退出收口的**统一场景辐亮度场**运行期回退汇总（binding 79 原子计数；有查询才出声；
+ * coverageMiss/notReady 非零 WARN）。定义在分区 `vk_resources:scene_field`。
+ */
+export void reportSceneRadianceFieldFallback();
 
 }  // namespace RGL

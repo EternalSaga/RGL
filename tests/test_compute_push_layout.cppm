@@ -277,7 +277,7 @@ TEST_CASE("MaterialDebugPush 布局：16B 四格零 padding（width/height/view/
 	CHECK(offsetof(MaterialDebugPush, pad) == 12);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 39 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 42 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
@@ -330,10 +330,10 @@ TEST_CASE("数量锚点：生成物里恰好 39 个 struct（漏登记一枚 sha
 	// P2 自发光烘焙新增第 35 枚 `RtgiEmissiveProbePush`（rtgi_emissive_probe.comp.slang）。
 	// I2 Phase 3b 新增第 36 枚 `PointEvssmMomentsPush`（point_evssm_moments.comp.slang）。
 	// VFX 粒子（docs/粒子特效_plan.md §4.2）新增两枚：`VfxSpawnPush` / `VfxSimPush`。
-	CHECK(countOccurrences(text, "export struct ") == 39);
+	CHECK(countOccurrences(text, "export struct ") == 42);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 39);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 42);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {
@@ -671,6 +671,44 @@ TEST_CASE("反向用例：生成物里没有 MeshletCullPush（同一个 push �
 	// struct），否则"没有 MeshletCullPush"在一份空文件上也成立。
 	REQUIRE(text.find("export struct CullPush") != std::string::npos);
 	CHECK(text.find("MeshletCullPush") == std::string::npos);
+}
+
+
+TEST_CASE("C2c 镜面探针三枚 push 布局：124B / 12B / 24B，关键字段位置与 push 上限") {
+	// 期望值出处 = rgl/shaders/rtgi_specular_probe.comp.slang / _box.comp.slang /
+	// _prefilter.comp.slang 的 struct 声明序（标量 4B 紧排，零 padding）。
+	CHECK(sizeof(RtgiSpecularProbePush) == 124);
+	CHECK(sizeof(RtgiSpecularProbePush) <= 128u);
+	CHECK(offsetof(RtgiSpecularProbePush, probeCount) == 0);
+	CHECK(offsetof(RtgiSpecularProbePush, faceSize) == 4);
+	CHECK(offsetof(RtgiSpecularProbePush, raysPerTexel) == 8);
+	CHECK(offsetof(RtgiSpecularProbePush, instanceCount) == 12);
+	CHECK(offsetof(RtgiSpecularProbePush, maskRejectIndex) == 16);
+	CHECK(offsetof(RtgiSpecularProbePush, skyMissIndex) == 20);
+	CHECK(offsetof(RtgiSpecularProbePush, fallbackIndex) == 24);
+	CHECK(offsetof(RtgiSpecularProbePush, rayFlags) == 28);
+	CHECK(offsetof(RtgiSpecularProbePush, tMax) == 32);
+	CHECK(offsetof(RtgiSpecularProbePush, envIntensity) == 36);
+	CHECK(offsetof(RtgiSpecularProbePush, fieldReady) == 40);
+	CHECK(offsetof(RtgiSpecularProbePush, skyBaseCount) == 44);
+	CHECK(offsetof(RtgiSpecularProbePush, skyCellsPerBase) == 48);
+	CHECK(offsetof(RtgiSpecularProbePush, sunDirection) == 52);
+	CHECK(offsetof(RtgiSpecularProbePush, sunColor) == 64);
+	CHECK(offsetof(RtgiSpecularProbePush, ambient) == 76);
+	CHECK(offsetof(RtgiSpecularProbePush, fieldOrigin) == 88);
+	CHECK(offsetof(RtgiSpecularProbePush, fieldExtent) == 100);
+	CHECK(offsetof(RtgiSpecularProbePush, fieldRes) == 112);
+	CHECK(sizeof(RtgiSpecularBoxPush) == 12);
+	CHECK(offsetof(RtgiSpecularBoxPush, srcSize) == 0);
+	CHECK(offsetof(RtgiSpecularBoxPush, dstSize) == 4);
+	CHECK(offsetof(RtgiSpecularBoxPush, pad0) == 8);
+	CHECK(sizeof(RtgiSpecularPrefilterPush) == 24);
+	CHECK(offsetof(RtgiSpecularPrefilterPush, level) == 0);
+	CHECK(offsetof(RtgiSpecularPrefilterPush, mipLevels) == 4);
+	CHECK(offsetof(RtgiSpecularPrefilterPush, faceSize) == 8);
+	CHECK(offsetof(RtgiSpecularPrefilterPush, srcFaceSize) == 12);
+	CHECK(offsetof(RtgiSpecularPrefilterPush, srcBaseMip) == 16);
+	CHECK(offsetof(RtgiSpecularPrefilterPush, sampleCount) == 20);
 }
 
 }  // namespace RGL

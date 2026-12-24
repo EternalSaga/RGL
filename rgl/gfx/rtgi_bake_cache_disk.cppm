@@ -12,6 +12,7 @@ export module rtgi_bake:cache_disk;
  */
 import rtgi_bake;  // 分区 impl 显式 import 主接口
 import :cache;  // 内部键/头/payload 编解码与整读文件（模块内共享，不对外 re-export）
+import :cache_spec;  // C2c-4 specular 缓存段编解码/自适应校验（模块内共享）
 import rlstd;
 import rllogger;
 import timing_util;  // steadyNowNs / toMs
@@ -112,22 +113,29 @@ std::string headerKeyIssue(const RtgiGridCacheKey& key, const RtgiCacheHeaderVie
 	return {};
 }
 
-/** 完整读取校验（键/形状/长度/校验和）；返回空串 = 通过。 */
-std::string validateLoaded(const RtgiGridCacheKey& key, const RtgiGridParams& params,
-	uint32_t fieldIterations, uint64_t expectedBytes, const RtgiCacheHeaderView& h,
-	const std::vector<uint8_t>& bytes) {
+/** 完整读取校验（键/形状/长度/校验和/specular 段）；返回空串 = 通过。 */
+std::string validateLoaded(const RtgiBakeInput& input, const RtgiGridCacheKey& key,
+	const RtgiCacheHeaderView& h, const std::vector<uint8_t>& bytes,
+	std::optional<RtgiSpecularCacheSection>& specOut) {
+	specOut.reset();
 	if (auto issue = headerKeyIssue(key, h); !issue.empty())
 		return issue;
+	const RtgiGridParams& params = input.params;
 	if (h.probeCount != gridProbeCount(params) || h.resX != params.resX
 		|| h.resY != params.resY || h.resZ != params.resZ
-		|| h.raysPerProbe != params.raysPerProbe || h.fieldIterations != fieldIterations)
+		|| h.raysPerProbe != params.raysPerProbe || h.fieldIterations != input.fieldIterations)
 		return fmt::format(
 			"形状/轮数不符（头部 {}x{}x{} probes={} rays={} iter={}；期望 {}x{}x{} probes={} rays={} iter={}）",
 			h.resX, h.resY, h.resZ, h.probeCount, h.raysPerProbe, h.fieldIterations,
 			params.resX, params.resY, params.resZ, gridProbeCount(params),
-			params.raysPerProbe, fieldIterations);
-	if (h.payloadBytes != expectedBytes)
-		return fmt::format("payload 字节数 {} ≠ 期望 {}", h.payloadBytes, expectedBytes);
+			params.raysPerProbe, input.fieldIterations);
+	const uint64_t probeCount = gridProbeCount(params);
+	const uint64_t diffuseBytes = static_cast<uint64_t>(kGridPlaneCount) * probeCount * 4u
+		* sizeof(float);
+	const uint64_t minPayload = diffuseBytes + kRtgiCacheSpecSectionHeaderBytes;
+	if (h.payloadBytes < minPayload)
+		return fmt::format("payload 字节数 {} < 最小 {}（漫反射 {} + specular 段头 {}）",
+			h.payloadBytes, minPayload, diffuseBytes, kRtgiCacheSpecSectionHeaderBytes);
 	if (bytes.size() != static_cast<size_t>(kRtgiGridCacheHeaderBytes + h.payloadBytes))
 		return fmt::format("文件长度 {} ≠ 头 {} + payload {}（截断/多尾）", bytes.size(),
 			kRtgiGridCacheHeaderBytes, h.payloadBytes);
@@ -136,6 +144,17 @@ std::string validateLoaded(const RtgiGridCacheKey& key, const RtgiGridParams& pa
 	if (gotHash != h.payloadHash)
 		return fmt::format("payload 校验和 {:016x} ≠ 头部 {:016x}（字节被改）", gotHash,
 			h.payloadHash);
+	std::string sectionReason;
+	const size_t specOff = static_cast<size_t>(kRtgiGridCacheHeaderBytes + diffuseBytes);
+	std::optional<RtgiSpecularCacheSection> section;
+	if (!rtgiCacheDecodeSpecSection(bytes, specOff, section, sectionReason))
+		return fmt::format("specular 段损坏：{}", sectionReason);
+	if (section.has_value()) {
+		const std::string issue = rtgiSpecularCacheSectionIssue(input, *section);
+		if (!issue.empty())
+			return fmt::format("specular 段与输入/契约不符：{}", issue);
+		specOut = std::move(section);
+	}
 	return {};
 }
 
@@ -242,11 +261,9 @@ std::string rtgiGridCachePath(const RtgiGridCacheKey& key, uint32_t probeCount,
 
 /** 契约见主接口 `rtgi_bake.cppm` 的声明（完整校验 + 坏文件删除 + 变化组归因）。 */
 RtgiGridCacheReadResult rtgiGridCacheLoad(const RtgiGridCacheKey& key,
-	const RtgiGridParams& params, uint32_t fieldIterations, const std::string& cacheDir) {
+	const RtgiBakeInput& input, const std::string& cacheDir) {
 	auto& counters = rtgiGridCacheCounters();
-	const uint32_t probeCount = gridProbeCount(params);
-	const uint64_t expectedBytes = static_cast<uint64_t>(kGridPlaneCount) * probeCount * 4u
-		* sizeof(float);
+	const uint32_t probeCount = gridProbeCount(input.params);
 	RtgiGridCacheReadResult out;
 	out.path = rtgiGridCachePath(key, probeCount, cacheDir);
 	const uint64_t startNs = steadyNowNs();
@@ -268,29 +285,34 @@ RtgiGridCacheReadResult rtgiGridCacheLoad(const RtgiGridCacheKey& key,
 	std::string reason;
 	if (!rtgiCacheParseHeader(bytes, header, reason))
 		return rejectLoad(out, key, startNs, reason);
-	if (auto issue = validateLoaded(key, params, fieldIterations, expectedBytes, header, bytes);
-		!issue.empty())
+	std::optional<RtgiSpecularCacheSection> specular;
+	if (auto issue = validateLoaded(input, key, header, bytes, specular); !issue.empty())
 		return rejectLoad(out, key, startNs, issue);
 
+	const uint64_t diffuseBytes = static_cast<uint64_t>(kGridPlaneCount)
+		* static_cast<uint64_t>(probeCount) * 4u * sizeof(float);
 	out.planes = rtgiCacheDecodePayload(bytes, kRtgiGridCacheHeaderBytes,
-		static_cast<size_t>(header.payloadBytes));
+		static_cast<size_t>(diffuseBytes));
+	out.specular = std::move(specular);
 	out.payloadBytes = header.payloadBytes;
 	out.status = RtgiGridCacheReadStatus::Hit;
 	out.readMs = toMs(steadyNowNs() - startNs);
 	++counters.hits;
 	counters.readSeconds += out.readMs / 1000.0;
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("rtgi: grid bake cache hit key={:016x} path={} planes={}B iter={} read={:.3f} ms（跳过 2 档 bakeOnce 与 {} 轮修正）",
-			key.hash, out.path, out.payloadBytes, fieldIterations, out.readMs,
-			fieldIterations);
+		logger->info("rtgi: grid bake cache hit key={:016x} path={} diffuse={}B payload={}B specular={} iter={} read={:.3f} ms（跳过 2 档 bakeOnce 与 {} 轮修正）",
+			key.hash, out.path, diffuseBytes, out.payloadBytes,
+			out.specular.has_value() ? "present" : "absent", input.fieldIterations,
+			out.readMs, input.fieldIterations);
 	return out;
 }
 
 /** 契约见主接口 `rtgi_bake.cppm` 的声明（原子 tmp+rename，失败只 WARN 不阻断）。 */
-bool rtgiGridCacheStore(const RtgiGridCacheKey& key, const RtgiGridParams& params,
-	uint32_t fieldIterations, const std::vector<float>& planes, const std::string& cacheDir) {
+bool rtgiGridCacheStore(const RtgiGridCacheKey& key, const RtgiBakeInput& input,
+	const std::vector<float>& planes, const std::optional<RtgiSpecularCacheSection>& specular,
+	const std::string& cacheDir) {
 	auto& counters = rtgiGridCacheCounters();
-	const uint32_t probeCount = gridProbeCount(params);
+	const uint32_t probeCount = gridProbeCount(input.params);
 	const uint64_t expectedFloats
 		= static_cast<uint64_t>(kGridPlaneCount) * probeCount * 4u;
 	if (probeCount == 0u || planes.size() != expectedFloats) {
@@ -299,19 +321,34 @@ bool rtgiGridCacheStore(const RtgiGridCacheKey& key, const RtgiGridParams& param
 				planes.size(), expectedFloats, probeCount);
 		return false;
 	}
+	if (specular.has_value()) {
+		const std::string issue = rtgiSpecularCacheSectionIssue(input, *specular);
+		if (!issue.empty()) {
+			if (auto* logger = RLLogger::getInstance())
+				logger->warn("rtgi: grid bake cache 拒写：specular 段非法（{}）", issue);
+			return false;
+		}
+	}
 	const std::string dir = cacheDir.empty() ? rtgiGridCacheDir() : cacheDir;
 	const std::string finalPath = rtgiGridCachePath(key, probeCount, dir);
-	const std::vector<uint8_t> payload = rtgiCacheEncodePayload(planes);
+	std::vector<uint8_t> payload = rtgiCacheEncodePayload(planes);
+	const std::vector<uint8_t> section = rtgiCacheEncodeSpecSection(specular);
+	payload.insert(payload.end(), section.begin(), section.end());
 	const uint64_t payloadHash = rtgiHashWords(payload.data(), payload.size(),
 		kRtgiCachePayloadSeed);
-	const std::vector<uint8_t> header = rtgiCacheBuildHeader(key, params, fieldIterations,
-		payload.size(), payloadHash);
+	const std::vector<uint8_t> header = rtgiCacheBuildHeader(key, input.params,
+		input.fieldIterations, payload.size(), payloadHash);
 	if (!writeFileAtomic(finalPath, dir, header, payload))
 		return false;
 	++counters.writes;
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("rtgi: grid bake cache write key={:016x} path={} bytes={}（{} 探针 × 9 平面 × 16B）",
-			key.hash, finalPath, payload.size(), probeCount);
+		logger->info("rtgi: grid bake cache write key={:016x} path={} bytes={}（{} 探针 × 9 平面 × 16B + specular {}）",
+			key.hash, finalPath, payload.size(), probeCount,
+			specular.has_value()
+				? fmt::format("{} 探针 / atlas0 {}B / atlas1 {}B",
+					specular->probes.size(), specular->atlas0.size(),
+					specular->atlas1.size())
+				: std::string("present=0"));
 	return true;
 }
 
@@ -338,6 +375,28 @@ RtgiGridCachePlan rtgiGridCachePlan(const RtgiBakeInput& input) {
 		rtgiGridCacheLogBypass(fmt::format("无法读取 SPV 内容身份 {}", kRtgiProbeGridSpvPath),
 			true);
 		return plan;
+	}
+	if (input.specularEnabled) {
+		struct SpecSpv {
+			std::string_view path;
+			uint64_t* hash;
+			uint64_t* size;
+		};
+		const SpecSpv specSpvs[] = {
+			{kRtgiSpecularProbeSpvPath, &meta.specularProbeShaderHash,
+				&meta.specularProbeShaderSize},
+			{kRtgiSpecularBoxSpvPath, &meta.specularBoxShaderHash,
+				&meta.specularBoxShaderSize},
+			{kRtgiSpecularPrefilterSpvPath, &meta.specularPrefilterShaderHash,
+				&meta.specularPrefilterShaderSize},
+		};
+		for (const auto& spv : specSpvs) {
+			if (!rtgiGridCacheFileIdentity(std::string(spv.path), *spv.hash, *spv.size)) {
+				rtgiGridCacheLogBypass(
+					fmt::format("无法读取镜面 SPV 内容身份 {}", spv.path), true);
+				return plan;
+			}
+		}
 	}
 	if (!rtgiGridCacheFileIdentity(input.skyHdrPath, meta.skyHdrContentHash,
 			meta.skyHdrContentSize)) {

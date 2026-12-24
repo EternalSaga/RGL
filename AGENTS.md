@@ -29,6 +29,8 @@
 
 - 主 agent 审代码 / 数学推导 / 归因 / 测试边界；子 agent 执行。同机同命令的落盘读数直接采信，
   不重跑 → `rgl-subagent-review`。只读调研交 `researcher`，实现交 `worker`。
+- **验收门控判据 = 更正确，不是不变**：旧锚只用于防退化；产生更正确画面/结果时单独 A/B 记录并更新锚点，
+  不为保旧图拒绝正确性改动（见 `docs/渲染共享底座_plan.md` 顶部验收口径）。
 - **「按下葫芦浮起瓢」是换路径的信号**：同一类症状换位置出现时停手，回标准答案/根因测量，
   别继续扫参数（先把读数落盘，再归因；历史读数 → `docs/还债实测数据.md`）。
 - 命中触发词先读对应 skill；高频入口：设计取舍/拍板前 → `rgl-decide` · 改渲染 → `rgl-verify` · 加渲染特性 → `rgl-render-feature` ·
@@ -59,6 +61,9 @@
   稳定 FFI，真需要就另立 C++ 工具。
 - **CreateInfo 的 `pApplicationInfo` / `pNext` 引用必须是类成员**；长生命周期 GPU 资源不得是
   `main()` 局部量——悬空与 UAF 编译器都不报。
+- **自己写的代码永远一起编译，不设计 C API / ABI**（内部子系统只走 C++ 模块与接口，不加
+  `extern "C"` 稳定壳）；唯一要单独过问的是跨 shared library 的多线程、生命周期与内存归属。
+  设计稿与来由 → `docs/子系统化_shader_playground_设计.md §0`。
 - 目录职责与架构图 = `docs/架构.md`；模块清单 = `rgl/CMakeLists.txt`；装配/启动顺序 =
   同文件 `docs/架构.md §main 启动流`；实现细节以各 `.cppm` 头注释为准。
 

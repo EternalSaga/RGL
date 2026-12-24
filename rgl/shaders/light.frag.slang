@@ -246,7 +246,7 @@ float4 main(LightInput input) : SV_Target0
     // （均匀多面体表），GI 项 = 面项 + **带遮挡的天空**。天空已经在 GI 里 ⟹ 全局 IBL 漫反射
     // 整项移除（否则双计）——`shadeAmbient` 现在只算环境镜面。
     const bool giConsumed = rtgiGridReady();
-    float3 color = shadeAmbient(envMapL, envSamplerL, N, V, lobes, model, env);
+    float3 color = shadeAmbientResolved(P, N, V, lobes, model, env, envMapL, envSamplerL);
     // RTGI 静态烘焙的间接漫反射（单次弹射、**只含命中面**）：E_GI / π · albedo（Lambert，
     // 与 shadeAmbient 镜面项不同项、不重叠）。🔴 AO 乘在 GI 项上（`aoOnGi`）：AO 只剩 RTAO 一条
     // 通道，它近似的是「间接光被近场遮挡」（债-184 的修法本体，口径 →

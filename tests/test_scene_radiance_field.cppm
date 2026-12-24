@@ -187,10 +187,15 @@ TEST_CASE("SceneRadianceField 契约：零 binding / 零 import / 不重定义�
         CHECK_MESSAGE(countAll(code, banned) == 0, "重定义了既有类型 `" << banned << "`");
 
     // 必需的契约面在场：两个 schema struct + 非 schema tap + 三个纯函数。
-    for (const char* need : {"struct SceneRadianceFieldHeader", "struct SceneSpecularProbe",
+    for (const char* need : {"struct SceneRadianceFieldHeader", "struct SceneSpecularProbe\n",
              "struct SceneRadianceFieldTap", "float3 sceneRadianceFieldUvw(",
              "SceneRadianceFieldTap sceneRadianceFieldTap(",
-             "uint sceneRadianceFieldProbeIndex("})
+             "uint sceneRadianceFieldProbeIndex(",
+             "float3 sceneRadianceFieldCubeFaceDir(",
+             "bool sceneRadianceFieldCovers(",
+             "float sceneSpecularRoughnessToLod(",
+             "uint sceneSpecularProbeBaseLayer(",
+             "uint sceneSpecularProbeFaceLayer("})
         CHECK_MESSAGE(countAll(code, need) == 1, "缺契约声明 `" << need << "`");
 }
 
@@ -204,7 +209,7 @@ TEST_CASE("SceneRadianceField 头部/探针：全 4B 标量、字段逐名且无
     REQUIRE_MESSAGE(!header.empty(), "解析不到 SceneRadianceFieldHeader 的字段体");
     const char* headerFields[] = {"magic", "version", "flags", "bounceCount",
         "diffuseProbeCount", "specularProbeCount", "specularFaceSize", "specularMipCount",
-        "specularAtlasLayers", "skyFallbackMode", "units", "envIntensity", "reserved0",
+        "specularAtlasLayers", "skyFallbackMode", "units", "envIntensity", "specularAtlasProbes",
         "reserved1", "reserved2", "reserved3"};
     for (const char* f : headerFields)
         CHECK_MESSAGE(countAll(header, std::string(f) + ";") == 1, "头部字段 `" << f << "` 不在场");
@@ -242,7 +247,8 @@ TEST_CASE("SceneRadianceField 常量锚点：与 schema/生成物同一组手写
 
     const std::map<std::string, uint32_t> want{
         {"kSceneRadianceFieldMagic", 0x31465253u},  // 'SRF1' 小端
-        {"kSceneRadianceFieldVersion", 1u},
+        {"kSceneRadianceFieldVersion", 3u},
+        {"kSceneSpecularCubeFaceCount", 6u},
         {"kSceneRadianceFieldFlagDiffuse", 1u << 0},
         {"kSceneRadianceFieldFlagSpecular", 1u << 1},
         {"kSceneRadianceFieldFlagSkyFallbackSkybox", 1u << 2},
@@ -295,7 +301,7 @@ TEST_CASE("SceneRadianceField 生成物：sizeof/offsetof 与手算闭式一致"
     CHECK(offsetof(SceneRadianceFieldHeader, skyFallbackMode) == 36);
     CHECK(offsetof(SceneRadianceFieldHeader, units) == 40);
     CHECK(offsetof(SceneRadianceFieldHeader, envIntensity) == 44);
-    CHECK(offsetof(SceneRadianceFieldHeader, reserved0) == 48);
+    CHECK(offsetof(SceneRadianceFieldHeader, specularAtlasProbes) == 48);
     CHECK(offsetof(SceneRadianceFieldHeader, reserved1) == 52);
     CHECK(offsetof(SceneRadianceFieldHeader, reserved2) == 56);
     CHECK(offsetof(SceneRadianceFieldHeader, reserved3) == 60);
@@ -313,7 +319,8 @@ TEST_CASE("SceneRadianceField 生成物：sizeof/offsetof 与手算闭式一致"
 
     // 生成物常量 = schema 声明；与 shader 锚点的一致性由 ① 的另一半钉住。
     CHECK(kSceneRadianceFieldMagic == 0x31465253u);
-    CHECK(kSceneRadianceFieldVersion == 1u);
+    CHECK(kSceneRadianceFieldVersion == 3u);
+    CHECK(kSceneSpecularCubeFaceCount == 6u);
     CHECK(kSceneRadianceFieldFlagDiffuse == 1u);
     CHECK(kSceneRadianceFieldFlagSpecular == 2u);
     CHECK(kSceneRadianceFieldFlagSkyFallbackSkybox == 4u);
@@ -733,10 +740,386 @@ std::vector<float> runCases(const std::vector<FieldCase>& cases)
     return result;
 }
 
+// ── ④ C2c-0 镜面纯函数设备端探针（协议 = tests/shaders/scene_radiance_field_math.comp.slang）
+constexpr uint32_t kMathInFloats = 16;
+constexpr uint32_t kMathOutFloats = 7;
+constexpr float kMathSentinel = -12345.5f;
+
+using MathIn = std::array<float, kMathInFloats>;
+using MathOut = std::array<float, kMathOutFloats>;
+
+struct MathCase
+{
+    MathIn in{};
+    MathOut expected{};
+};
+
+// 独立契约参考：按 scene_radiance_field.slang 注释里的公式重写，不调用生成物/被测 shader。
+MathOut mathReference(const MathIn& in)
+{
+    MathOut o{};
+    const float px = in[0], py = in[1], pz = in[2];
+    const float ox = in[3], oy = in[4], oz = in[5];
+    const float ex = in[6], ey = in[7], ez = in[8];
+    o[0] = (px >= ox && py >= oy && pz >= oz && px <= ox + ex && py <= oy + ey
+               && pz <= oz + ez)
+        ? 1.0f
+        : 0.0f;
+    const float rough = std::min(std::max(in[9], 0.0f), 1.0f);
+    const uint32_t mips = static_cast<uint32_t>(in[10]);
+    o[1] = rough * static_cast<float>(mips > 1u ? mips - 1u : 0u);
+
+    const uint32_t face = static_cast<uint32_t>(in[12]);
+    const uint32_t x = static_cast<uint32_t>(in[13]);
+    const uint32_t y = static_cast<uint32_t>(in[14]);
+    const uint32_t size = std::max(static_cast<uint32_t>(in[15]), 1u);
+    const float s = 2.0f * (static_cast<float>(x) + 0.5f) / static_cast<float>(size) - 1.0f;
+    const float t = 2.0f * (static_cast<float>(y) + 0.5f) / static_cast<float>(size) - 1.0f;
+    switch (face)
+    {
+    case 0: o[2] = 1.0f; o[3] = -t; o[4] = -s; break;
+    case 1: o[2] = -1.0f; o[3] = -t; o[4] = s; break;
+    case 2: o[2] = s; o[3] = 1.0f; o[4] = t; break;
+    case 3: o[2] = s; o[3] = -1.0f; o[4] = -t; break;
+    case 4: o[2] = s; o[3] = -t; o[4] = 1.0f; break;
+    default: o[2] = -s; o[3] = -t; o[4] = -1.0f; break;
+    }
+    const uint32_t probe = static_cast<uint32_t>(in[11]);
+    o[5] = static_cast<float>(probe * 6u);
+    o[6] = static_cast<float>(probe * 6u + face);
+    return o;
+}
+
+MathIn mathBaseIn()
+{
+    MathIn in{};
+    in[0] = in[1] = in[2] = 0.5f;   // P
+    in[3] = in[4] = in[5] = 0.0f;   // origin
+    in[6] = in[7] = in[8] = 1.0f;   // extent
+    in[9] = 0.5f;                   // roughness
+    in[10] = 5.0f;                  // mipCount
+    in[11] = 3.0f;                  // probeIndex
+    in[12] = 0.0f;                  // face
+    in[13] = 0.0f;                  // x
+    in[14] = 0.0f;                  // y
+    in[15] = 2.0f;                  // size
+    return in;
+}
+
+std::vector<MathCase> makeMathCases()
+{
+    std::vector<MathIn> ins;
+    // 六个面 × 四个尺寸/偏中心 texel（覆盖面序、方向符号与 (s,t) 手性）。
+    const float sizes[4] = {1.0f, 2.0f, 4.0f, 8.0f};
+    const float xs[4] = {0.0f, 1.0f, 2.0f, 7.0f};
+    const float ys[4] = {0.0f, 0.0f, 1.0f, 6.0f};
+    for (uint32_t face = 0; face < 6; ++face)
+        for (int k = 0; k < 4; ++k)
+        {
+            MathIn in = mathBaseIn();
+            in[12] = static_cast<float>(face);
+            in[13] = xs[k];
+            in[14] = ys[k];
+            in[15] = sizes[k];
+            ins.push_back(in);
+        }
+    // 覆盖判据：边界内/上/外、非零 origin。
+    {
+        MathIn onMin = mathBaseIn();
+        onMin[0] = onMin[1] = onMin[2] = 0.0f;
+        ins.push_back(onMin);
+        MathIn onMax = mathBaseIn();
+        onMax[0] = onMax[1] = onMax[2] = 1.0f;
+        ins.push_back(onMax);
+        MathIn outNeg = mathBaseIn();
+        outNeg[0] = -0.001f;
+        ins.push_back(outNeg);
+        MathIn outY = mathBaseIn();
+        outY[1] = 1.001f;
+        ins.push_back(outY);
+        MathIn outZ = mathBaseIn();
+        outZ[2] = 2.0f;
+        ins.push_back(outZ);
+        MathIn shifted = mathBaseIn();
+        shifted[0] = 2.0f; shifted[1] = 3.0f; shifted[2] = 3.0f;
+        shifted[3] = -2.0f; shifted[4] = 1.0f; shifted[5] = -3.0f;
+        shifted[6] = 4.0f; shifted[7] = 2.0f; shifted[8] = 6.0f;
+        ins.push_back(shifted);
+        MathIn shiftedOut = shifted;
+        shiftedOut[0] = 2.01f;
+        ins.push_back(shiftedOut);
+    }
+    // roughness→lod：上下钳位、0/1 退化边界。
+    {
+        MathIn neg = mathBaseIn();
+        neg[9] = -0.5f;
+        ins.push_back(neg);
+        MathIn zero = mathBaseIn();
+        zero[9] = 0.0f;
+        ins.push_back(zero);
+        MathIn quarter = mathBaseIn();
+        quarter[9] = 0.25f;
+        quarter[10] = 9.0f;
+        ins.push_back(quarter);
+        MathIn one = mathBaseIn();
+        one[9] = 1.0f;
+        one[10] = 2.0f;
+        ins.push_back(one);
+        MathIn over = mathBaseIn();
+        over[9] = 2.0f;
+        ins.push_back(over);
+        MathIn zeroMips = mathBaseIn();
+        zeroMips[10] = 0.0f;
+        ins.push_back(zeroMips);
+        MathIn oneMip = mathBaseIn();
+        oneMip[10] = 1.0f;
+        ins.push_back(oneMip);
+    }
+    // 层号公式：0/1/255 探针与 0/5 面。
+    for (uint32_t probe : {0u, 1u, 255u})
+        for (uint32_t face : {0u, 5u})
+        {
+            MathIn in = mathBaseIn();
+            in[11] = static_cast<float>(probe);
+            in[12] = static_cast<float>(face);
+            ins.push_back(in);
+        }
+    std::vector<MathCase> cases;
+    cases.reserve(ins.size());
+    for (const MathIn& in : ins)
+    {
+        MathCase c{};
+        c.in = in;
+        c.expected = mathReference(in);
+        cases.push_back(c);
+    }
+    return cases;
+}
+
+TEST_CASE("镜面纯函数参考实现自检：闭式锚点先钉住 reference()")
+{
+    const std::vector<MathCase> cases = makeMathCases();
+    REQUIRE(cases.size() > 30);
+    // 面 0 + size 2, x=0,y=0：s=t=-0.5 → +X:(1,0.5,0.5)。
+    MathIn in = mathBaseIn();
+    in[12] = 0.0f; in[13] = 0.0f; in[14] = 0.0f; in[15] = 2.0f;
+    const MathOut o = mathReference(in);
+    CHECK(o[0] == 1.0f);
+    CHECK(o[1] == 2.0f);  // 0.5 × (5−1)
+    CHECK(o[2] == 1.0f);
+    CHECK(o[3] == 0.5f);
+    CHECK(o[4] == 0.5f);
+    CHECK(o[5] == 18.0f); // 3×6
+    CHECK(o[6] == 18.0f);
+    // −Y 面中心：size 1 → s=t=0 → (0,−1,0)。
+    in = mathBaseIn();
+    in[12] = 3.0f; in[15] = 1.0f; in[11] = 0.0f;
+    const MathOut oy = mathReference(in);
+    CHECK(oy[2] == 0.0f);
+    CHECK(oy[3] == -1.0f);
+    CHECK(oy[4] == 0.0f);
+    CHECK(oy[5] == 0.0f);
+    CHECK(oy[6] == 3.0f);
+    // 覆盖边界：上边界算内、越界一点算外。
+    in = mathBaseIn();
+    in[0] = in[1] = in[2] = 1.0f;
+    CHECK(mathReference(in)[0] == 1.0f);
+    in[0] = 1.001f;
+    CHECK(mathReference(in)[0] == 0.0f);
+}
+
+std::vector<float> runMathCases(const std::vector<MathCase>& cases)
+{
+    REQUIRE_MESSAGE(!cases.empty(), "空 case 集（哨兵断言会恒真）");
+    const Fixture fx;
+    const uint32_t n = static_cast<uint32_t>(cases.size());
+
+    std::vector<float> input(static_cast<size_t>(n) * kMathInFloats);
+    std::vector<float> sentinel(static_cast<size_t>(n) * kMathOutFloats, kMathSentinel);
+    for (uint32_t i = 0; i < n; ++i)
+    {
+        std::memcpy(input.data() + static_cast<size_t>(i) * kMathInFloats, cases[i].in.data(),
+            kMathInFloats * sizeof(float));
+        for (uint32_t slot = 0; slot < kMathOutFloats; ++slot)
+            REQUIRE_MESSAGE(cases[i].expected[slot] != kMathSentinel,
+                "case[" << i << "] 槽 " << slot << " 的期望值 = 哨兵 ⟹ 该槽的未写锚点会静默失效");
+    }
+    const auto toBytes = [](const std::vector<float>& v) {
+        std::vector<uint8_t> bytes(v.size() * sizeof(float));
+        std::memcpy(bytes.data(), v.data(), bytes.size());
+        return bytes;
+    };
+    auto inImg = makeImage(fx, vk::Format::eR32Sfloat, n * kMathInFloats, 1,
+        vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eTransferDst
+            | vk::ImageUsageFlagBits::eTransferSrc);
+    auto outImg = makeImage(fx, vk::Format::eR32Sfloat, n * kMathOutFloats, 1,
+        vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eTransferDst
+            | vk::ImageUsageFlagBits::eTransferSrc);
+    writeImage(fx, inImg, toBytes(input));
+    writeImage(fx, outImg, toBytes(sentinel));
+
+    const auto primed = readImage(fx, outImg);
+    REQUIRE(primed.size() == sentinel.size() * sizeof(float));
+    for (size_t i = 0; i < sentinel.size(); ++i)
+    {
+        float got = 0.0f;
+        std::memcpy(&got, primed.data() + i * sizeof(float), sizeof(float));
+        REQUIRE_MESSAGE(got == kMathSentinel,
+            "哨兵未生效：输出槽 " << i << " 读到 " << got << "（应为 " << kMathSentinel << "）");
+    }
+
+    vk::ImageViewCreateInfo vi{};
+    vi.image = *inImg.image;
+    vi.viewType = vk::ImageViewType::e2D;
+    vi.format = vk::Format::eR32Sfloat;
+    vi.subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+    const vk::raii::ImageView inView(fx.device(), vi);
+    vi.image = *outImg.image;
+    const vk::raii::ImageView outView(fx.device(), vi);
+
+    const std::array<vk::DescriptorSetLayoutBinding, 2> bindings{{
+        {0, vk::DescriptorType::eStorageImage, 1, vk::ShaderStageFlagBits::eCompute, nullptr},
+        {1, vk::DescriptorType::eStorageImage, 1, vk::ShaderStageFlagBits::eCompute, nullptr},
+    }};
+    vk::DescriptorSetLayoutCreateInfo li{};
+    li.setBindings(bindings);
+    const vk::raii::DescriptorSetLayout dsLayout(fx.device(), li);
+    const std::array<vk::DescriptorPoolSize, 1> poolSizes{
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage, 2}};
+    vk::DescriptorPoolCreateInfo pi{};
+    pi.flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet;
+    pi.setPoolSizes(poolSizes);
+    pi.maxSets = 1;
+    const vk::raii::DescriptorPool pool(fx.device(), pi);
+    vk::DescriptorSetAllocateInfo sai{};
+    sai.descriptorPool = *pool;
+    sai.descriptorSetCount = 1;
+    sai.pSetLayouts = &*dsLayout;
+    const auto sets = fx.device().allocateDescriptorSets(sai);
+    REQUIRE(sets.size() == 1);
+
+    const std::array<vk::DescriptorImageInfo, 2> imgInfos{{
+        {{}, *inView, vk::ImageLayout::eGeneral},
+        {{}, *outView, vk::ImageLayout::eGeneral},
+    }};
+    std::array<vk::WriteDescriptorSet, 2> writes{};
+    for (uint32_t i = 0; i < 2u; ++i)
+    {
+        writes[i].dstSet = *sets[0];
+        writes[i].dstBinding = i;
+        writes[i].descriptorCount = 1;
+        writes[i].descriptorType = vk::DescriptorType::eStorageImage;
+        writes[i].pImageInfo = &imgInfos[i];
+    }
+    fx.device().updateDescriptorSets(writes, {});
+
+    vk::PipelineLayoutCreateInfo plci{};
+    plci.setLayoutCount = 1;
+    plci.pSetLayouts = &*dsLayout;
+    const vk::raii::PipelineLayout pipeLayout(fx.device(), plci);
+
+    std::ifstream f(RGL_TEST_SHADER_DIR "/scene_radiance_field_math.comp.spv",
+        std::ios::binary | std::ios::ate);
+    REQUIRE_MESSAGE(f.is_open(),
+        "打不开 scene_radiance_field_math.comp.spv（测试 SPV 缺失 = 失败，不 skip）");
+    std::vector<char> spvBytes(static_cast<size_t>(f.tellg()));
+    f.seekg(0);
+    f.read(spvBytes.data(), static_cast<std::streamsize>(spvBytes.size()));
+    const std::vector<uint32_t> code(reinterpret_cast<const uint32_t*>(spvBytes.data()),
+        reinterpret_cast<const uint32_t*>(spvBytes.data()) + spvBytes.size() / 4);
+    vk::ShaderModuleCreateInfo mi{};
+    mi.setCode(code);
+    const vk::raii::ShaderModule mod(fx.device(), mi);
+
+    vk::PipelineShaderStageCreateInfo st{};
+    st.stage = vk::ShaderStageFlagBits::eCompute;
+    st.module = *mod;
+    st.pName = "main";
+    vk::ComputePipelineCreateInfo ci{};
+    ci.stage = st;
+    ci.layout = *pipeLayout;
+    const vk::raii::Pipeline pipe(fx.device(), nullptr, ci);
+
+    const auto barrier = [](const vk::raii::Image& image, vk::PipelineStageFlags2 srcStage,
+                             vk::AccessFlags2 srcAccess, vk::PipelineStageFlags2 dstStage,
+                             vk::AccessFlags2 dstAccess) {
+        vk::ImageMemoryBarrier2 b{};
+        b.srcStageMask = srcStage;
+        b.srcAccessMask = srcAccess;
+        b.dstStageMask = dstStage;
+        b.dstAccessMask = dstAccess;
+        b.oldLayout = vk::ImageLayout::eGeneral;
+        b.newLayout = vk::ImageLayout::eGeneral;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = *image;
+        b.subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+        return b;
+    };
+
+    fx.submitAndWait([&](vk::raii::CommandBuffer& cmd) {
+        std::array pre{
+            barrier(inImg.image, vk::PipelineStageFlagBits2::eTransfer,
+                vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eComputeShader,
+                vk::AccessFlagBits2::eShaderStorageRead),
+            barrier(outImg.image, vk::PipelineStageFlagBits2::eTransfer,
+                vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eComputeShader,
+                vk::AccessFlagBits2::eShaderStorageWrite),
+        };
+        vk::DependencyInfo dep0{};
+        dep0.setImageMemoryBarriers(pre);
+        cmd.pipelineBarrier2(dep0);
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *pipe);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *pipeLayout, 0, *sets[0], {});
+        cmd.dispatch(n, 1, 1);
+        const auto post = barrier(outImg.image, vk::PipelineStageFlagBits2::eComputeShader,
+            vk::AccessFlagBits2::eShaderStorageWrite, vk::PipelineStageFlagBits2::eTransfer,
+            vk::AccessFlagBits2::eTransferRead);
+        vk::DependencyInfo dep1{};
+        dep1.setImageMemoryBarriers(post);
+        cmd.pipelineBarrier2(dep1);
+    });
+
+    const auto outBytes = readImage(fx, outImg);
+    REQUIRE(outBytes.size() == sentinel.size() * sizeof(float));
+    std::vector<float> result(sentinel.size());
+    std::memcpy(result.data(), outBytes.data(), outBytes.size());
+
+    int unwritten = 0;
+    for (const float v : result)
+        if (v == kMathSentinel)
+            ++unwritten;
+    CHECK_MESSAGE(unwritten == 0, unwritten << " 个输出槽仍是哨兵 ⟹ compute 未写目标");
+
+    MESSAGE("设备 " << fx.deviceName() << "，镜面纯函数 case 数 " << n);
+    for (uint32_t i = 0; i < n; ++i)
+    {
+        INFO("math case[" << i << "]");
+        for (uint32_t slot = 0; slot < kMathOutFloats; ++slot)
+        {
+            const float got = result[static_cast<size_t>(i) * kMathOutFloats + slot];
+            const float want = cases[i].expected[slot];
+            INFO("output slot " << slot);
+            CHECK_MESSAGE(got != kMathSentinel, "该槽仍是哨兵 ⟹ shader 没写它");
+            if (slot == 0u || slot == 5u || slot == 6u)
+                CHECK_MESSAGE(got == want, "精确槽不符：got " << got << " want " << want);
+            else
+                CHECK_MESSAGE(std::abs(got - want) <= 1e-6f,
+                    "浮点槽不符：got " << got << " want " << want);
+        }
+    }
+    return result;
+}
+
 TEST_SUITE("gpu") {
 TEST_CASE("SceneRadianceField 设备端逐位：真 shader 模块与独立 C++ 契约实现一致")
 {
     runCases(makeCases());
+}
+
+TEST_CASE("SceneRadianceField 镜面纯函数设备端：覆盖/lod/面方向/层号")
+{
+    runMathCases(makeMathCases());
 }
 }  // TEST_SUITE("gpu")
 

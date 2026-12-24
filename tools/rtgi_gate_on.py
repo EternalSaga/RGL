@@ -105,7 +105,7 @@ BASELINES = (
         image_name="baseline1_ext_gi",
         sets=('scene:scene_profile="bistro_exterior_wetground"',),
         checks=EXT_CHECKS,
-        expected_anchor="ca057c6db344586f",
+        expected_anchor="64cee912b44d96c4",
     ),
     Baseline(
         key="baseline2_int_di",
@@ -113,7 +113,7 @@ BASELINES = (
         image_name="baseline2_int_di",
         sets=('scene:scene_profile="bistro_interior"', "rtgi.di=true"),
         checks=INT_CHECKS,
-        expected_anchor="0af89f6c9bb8a42a",
+        expected_anchor="36bc81912f4d48bf",
     ),
 )
 

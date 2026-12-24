@@ -24,6 +24,7 @@ import lights;   // 多灯：readLightCount / readGpuLight（lights 自带 bindi
 import material_class;  // MaterialClass 具名谓词（材质类别收敛刀 A′：isVeg bool → 具名 enum）
 import material_lobes;  // MaterialLobes 单点派生（W-A3b：本文件的 F0/漫反射基只从这里来）
 import material_transport;  // W-A3c-0：canonicalFromFields 共享字段映射
+import specular_field;  // C3d：统一场景镜面场唯一查询入口（binding 75..80；light/transparent/ssr_trace/water 同吃）
 
 // env 参数（头区契约字段 SceneHeaderBlock::envParams.xy，scene.slang 共用读取面；本结构只是
 // 本地成对取值，无字节偏移）。名字与字段承自 env.slang 的同名结构——刀0 把**读取面**收进着色核
@@ -253,6 +254,45 @@ float3 shadeAmbient(TextureCube<float4> envMap, SamplerState envSampler,
         return ambient * env.intensity;
     }
     return float3(0.0);
+}
+
+/// C3d：共享环境镜面入口（四个消费者唯一入口；旧 `shadeAmbient` 保留为 skybox 回落路径）。
+///
+/// 场就绪且 P 在 AABB 内：基础镜面 / 清漆 / sheen 各按自己的粗糙度查镜面场（场存最终 L、已含
+/// 烘焙 envIntensity），按旧 `shadeAmbient` 同一组 BRDF 权重合成，**不再乘 env.intensity**；
+/// 覆盖外/未就绪由 `sceneSpecularFieldRadiance` 计数并回落旧 `shadeAmbient`（逐位同旧路径）。
+/// 与旧路径同样在 `env.mipRange<=0`（无环境）或 `env.intensity<=0`（环境总闸关）直接返回 0。
+float3 shadeAmbientResolved(float3 P, float3 N, float3 V, MaterialLobes lobes,
+                            SurfaceModel model, EnvParams env,
+                            TextureCube<float4> envMap, SamplerState envSampler)
+{
+    if (env.mipRange <= 0.0 || env.intensity <= 0.0)
+        return float3(0.0);
+    const float3 R = reflect(-V, N);
+    const float roughness = lobes.specRoughness;
+    float3 fieldBase;
+    if (!sceneSpecularFieldRadiance(P, R, roughness, fieldBase))
+        return shadeAmbient(envMap, envSampler, N, V, lobes, model, env);
+    const float3 F0 = lobes.specBase;
+    const float NdotV = max(dot(N, V), 1e-4);
+    float3 ambient = fieldBase * envBrdfFactor(NdotV, roughness, F0)
+        * (model == SurfaceModel.Vegetation ? 0.0 : 1.0);
+    if (lobes.clearcoat > 0.0)
+    {
+        const float cc = lobes.clearcoat;
+        const float ccRough = lobes.clearcoatRoughness;
+        ambient *= 1.0 - cc * clearcoatFresnel(NdotV);
+        float3 ccL;
+        if (sceneSpecularFieldRadiance(P, R, ccRough, ccL))
+            ambient += cc * ccL * envBrdfFactor(NdotV, ccRough, float3(0.04));
+    }
+    if (dot(lobes.sheenColor, lobes.sheenColor) > 0.0)
+    {
+        float3 sheenL;
+        if (sceneSpecularFieldRadiance(P, R, lobes.sheenRoughness, sheenL))
+            ambient += sheenL * envBrdfFactor(NdotV, lobes.sheenRoughness, lobes.sheenColor);
+    }
+    return ambient;
 }
 
 /// 点光可见度读取（P2-I I1：可见度存储 = 按灯数伸缩的 SSBO，每像素 words 个 uint，

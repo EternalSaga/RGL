@@ -57,6 +57,31 @@ bool probeShader16Supported(const vk::raii::PhysicalDevice& device) {
 }
 
 /**
+ * core 可选特性位按探测结果置位（`VkPhysicalDeviceFeatures2` 本身就是 required 链头，
+ * 无需挂链；不支持 = 恒 FALSE，消费侧按 `getOptionalFeatures()` 降级）：
+ *  · `samplerAnisotropy` → SamplerLibrary 共享 sampler 开 AF；
+ *  · `imageCubeArray` → C2c 镜面探针 `TextureCubeArray` 前置（缺位回退 2D atlas）；
+ *  · `shaderInt16`/`shaderFloat16` → 批 14.5 FSR 3.1.4 shader 前置（FSR 按此降级）。
+ * 从 createDevice 抽出：纯特性装配与队列/扩展无关，且 createDevice 已贴 100 行函数体红线。
+ */
+static void enableOptionalCoreFeatures(RGL::FeatureChain& featuresChain,
+	const RGL::OptionalFeatureSupport& optionalFeatures,
+	const vk::raii::PhysicalDevice& physicalDevice) {
+	if (optionalFeatures.samplerAnisotropy)
+		featuresChain.get<vk::PhysicalDeviceFeatures2>().features.samplerAnisotropy = VK_TRUE;
+	if (optionalFeatures.imageCubeArray)
+		featuresChain.get<vk::PhysicalDeviceFeatures2>().features.imageCubeArray = VK_TRUE;
+	// 批 14.5：FSR 3.1.4 的 SPIR-V 声明了 Float16 / Int16 capability（**与它选哪个 fp16
+	// 数学排列无关**——生成期 `..._REPROJECT_SAMPLERS_USE_DATA_HALF = 1` 让 shader 用
+	// half **采样数据**，那条路径恒开），缺这两个位 = vkCreateShaderModule 直接报
+	// VUID-VkShaderModuleCreateInfo-pCode-08740。置位口径见 probeShader16Supported。
+	if (probeShader16Supported(physicalDevice)) {
+		featuresChain.get<vk::PhysicalDeviceFeatures2>().features.shaderInt16 = VK_TRUE;
+		featuresChain.get<vk::PhysicalDeviceVulkan12Features>().shaderFloat16 = VK_TRUE;
+	}
+}
+
+/**
  * DGC（VK_EXT_device_generated_commands）能力位（DeviceContext 构造期自
  * VkPhysicalDeviceDeviceGeneratedCommandsPropertiesEXT.supportedIndirectCommandsShaderStagesShaderBinding
  * 派生；culling 子系统据此选路——Phase 7b，见 docs/device_generated_commands_research.md）。
@@ -687,19 +712,9 @@ export class DeviceContext {
 			deviceFaultKhrFeature, deviceFaultExtFeature, rtgiOn, rtgiAsFeature, rtgiRqFeature,
 			rtPipelineOn, rtPipelineFeature);
 
-		// core 可选特性（与上面 optional 扩展结构的条件链接不同：VkPhysicalDeviceFeatures2
-		// 本身就是 required 链头，无需挂链，按探测结果直接置位）：不支持 = 恒 FALSE，
-		// 消费侧按 getOptionalFeatures() 降级（samplerAnisotropy → SamplerLibrary 不开 AF）。
-		if (optionalFeatures.samplerAnisotropy)
-			featuresChain.get<vk::PhysicalDeviceFeatures2>().features.samplerAnisotropy = VK_TRUE;
-		// 批 14.5：FSR 3.1.4 的 SPIR-V 声明了 Float16 / Int16 capability（**与它选哪个 fp16
-		// 数学排列无关**——生成期 `..._REPROJECT_SAMPLERS_USE_DATA_HALF = 1` 让 shader 用
-		// half **采样数据**，那条路径恒开），缺这两个位 = vkCreateShaderModule 直接报
-		// VUID-VkShaderModuleCreateInfo-pCode-08740。置位口径见 probeShader16Supported。
-		if (probeShader16Supported(physicalDevice)) {
-			featuresChain.get<vk::PhysicalDeviceFeatures2>().features.shaderInt16 = VK_TRUE;
-			featuresChain.get<vk::PhysicalDeviceVulkan12Features>().shaderFloat16 = VK_TRUE;
-		}
+		// core 可选特性（samplerAnisotropy / imageCubeArray / shader16）按探测结果置位：
+		// 不支持 = 恒 FALSE，消费侧按 getOptionalFeatures() 降级。
+		enableOptionalCoreFeatures(featuresChain, optionalFeatures, physicalDevice);
 		enableRtgiBindlessFeatures(featuresChain, optionalFeatures, rtgiOn);
 
 		vk::DeviceCreateInfo deviceCreateInfo{};
@@ -777,8 +792,10 @@ export class DeviceContext {
 			logger->info("Device optional features: depthClipEnable={}",
 				optionalFeatures.depthClipEnable);
 			logger->info("Device optional features: samplerAnisotropy={} (core 位，命中则共享 sampler 开 AF)"
+				" imageCubeArray={} (C2c 镜面探针 TextureCubeArray 前置，缺位则需回退 2D atlas)"
 				" shader16={} (批 14.5：FSR shader 前置，缺位则 FSR 降级)",
-				optionalFeatures.samplerAnisotropy, probeShader16Supported(physicalDevice));
+				optionalFeatures.samplerAnisotropy, optionalFeatures.imageCubeArray,
+				probeShader16Supported(physicalDevice));
 			logger->info("Device optional features: robustBufferAccess2={} nullDescriptor={}",
 				optionalFeatures.robustBufferAccess2, optionalFeatures.nullDescriptor);
 			logger->info("Device optional ext: calibratedTimestamps={} (Phase 9.2 GPU 时间戳)",

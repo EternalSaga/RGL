@@ -928,6 +928,15 @@ export class ShaderRegistry {
 	void appendRtgiEmissiveSlots(RGL::PipelineBindings& b, const char* who);
 
 	/**
+	 * C3d：统一场景辐亮度场镜面层（binding 75 atlas0 / 76 sampler offset / 77 header /
+	 * 78 probes / 79 fallback counter / 80 atlas1）一次追加进 PipelineBindings。
+	 * light / model / ssr_trace 三条条目全部调用（pbr 经 specular_field import 无条件声明
+	 * 这六条；声明了就必须有 mapping，批 M 过滤不声明的变体）。槽号来自
+	 * `Resources::ensureSceneRadianceFieldSlots`（幂等，先于条目烘焙占位）。
+	 */
+	void appendSceneFieldSlots(RGL::PipelineBindings& b, const char* who);
+
+	/**
 	 * I2 Phase 3a：evssm/hybrid 档下给一条阴影条目惰性建**点光 face 克隆**（同 bindings /
 	 * argsSize，只换 mesh SPV）。已有映射直接返回；`off`/`rt`/`rt_ssp` 不建（零额外条目）。
 	 * 判据 = `activeShadowFormPlan().pointShadows`，与图/装配同源（本函数不重述配置）。

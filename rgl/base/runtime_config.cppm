@@ -1240,6 +1240,19 @@ export struct RuntimeConfig {
 	uint32_t rtgiGridFieldIterations = 0;
 
 	/**
+	 * 镜面探针烘焙（configs/runtime.lua `rtgi.specular` 子表，C2c 镜面场）：
+	 * enabled 门 + 预烘焙精度分档（face_size 幂、mips ∈ [2, log2(faceSize)+1] 等）。
+	 * 🔴 默认值唯一真相源 = 本组成员初始化（lua 只显式覆盖）；合法域判点在
+	 * `rtgi_specular_bake.cppm::specularParamsIssue`（非法 = 启动期硬失败点名，不静默截断）。
+	 * C2c-4 起默认开启（门关只作退化回退/对照臂；设备不支持 = 显式 WARN 跳过并计数）。
+	 */
+	bool rtgiSpecularEnabled = true;
+	uint32_t rtgiSpecularFaceSize = 16;        ///< 镜面 mip0 面边长（2 的幂）
+	uint32_t rtgiSpecularMipCount = 5;         ///< 总 mip 数（mip0 raw + 1..L−1）
+	uint32_t rtgiSpecularRaysPerTexel = 1;     ///< 每 cube face texel 射线数
+	uint32_t rtgiSpecularPrefilterSamples = 128; ///< 每 texel GGX 预滤波样本数
+
+	/**
 	 * 自发光发射面**烘焙进独立 SH9 探针场**（configs/runtime.lua `rtgi.emissive_bake`，
 	 * 默认 false = 门关）。开 = 启动期从 `UploadedAssets`/registry 收集材质 `emissive`
 	 * 非零的图元，按面积采样成 `RtgiEmissiveSample` 表跑 `rtgi_emissive_probe.comp.slang`，

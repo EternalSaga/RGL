@@ -50,6 +50,7 @@
         {"vk_type": "vk::PhysicalDeviceVulkan12Features", "path": "runtimeDescriptorArray", "field": "runtimeDescriptorArray", "extension": null},
         {"vk_type": "vk::PhysicalDeviceVulkan12Features", "path": "shaderSampledImageArrayNonUniformIndexing", "field": "shaderSampledImageArrayNonUniformIndexing", "extension": null},
         {"vk_type": "vk::PhysicalDeviceFeatures2", "path": "features.samplerAnisotropy", "field": "samplerAnisotropy", "extension": null},
+        {"vk_type": "vk::PhysicalDeviceFeatures2", "path": "features.imageCubeArray", "field": "imageCubeArray", "extension": null},
         {"vk_type": "vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT", "path": "extendedDynamicState3DepthClipEnable", "field": "depthClipEnable", "extension": "VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME"},
         {"vk_type": "vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT", "path": "extendedDynamicState3ConservativeRasterizationMode", "field": "conservativeRasterizationDynamic", "extension": "VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME"},
         {"vk_type": "vk::PhysicalDeviceDepthClipEnableFeaturesEXT", "path": "depthClipEnable", "field": "depthClipBase", "extension": "VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME"},
