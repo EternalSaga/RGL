@@ -10,7 +10,7 @@ module;
  * 那些是「哪个段有哪些键、键之间什么关系」的判据，住在 :impl 与 :material。
  * 失效形态因此不同轴：本分区错了 = 所有段的错误消息/类型判据一起漂（一处错、全 loader 假绿）；
  * 段解析错了 = 只有那一段的键被误读。
- * 触发点 = W-A2 给 materials 条目加 surface_model / wet_film 时 :impl 实测 476/500 代码行
+ * 触发点 = W-A2 给 materials 条目加显式语义字段（现为 render_mode / wet_film）时 :impl 实测 476/500 代码行
  * （现算），新语法约 70 行 ⟹ 必撞红线；先例 = render_list:object_tables（按职责拆而非压行数）。
  *
  * ## 为什么要拆成独立分区而不是继续塞进 :impl

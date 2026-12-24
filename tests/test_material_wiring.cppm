@@ -20,9 +20,11 @@ module;
 // 9. resolveSpecName 缺格回落删掉 → 「pbr 风格回落到族 fallback」红。
 // 10. syntheticStyleLua 从数据档派生改回硬编码 → 「合成段与档同源」红。
 // 11. dumpWiring 的 SPV 存在性删掉 → 「MISSING 与 OK 可分」红。
+// 12. mode 名解析放宽（接受任意字符串/不查 RenderMode 清单）→ 「非法 mode 拒收」红。
 export module test_material_wiring;
 
 import rlstd;
+import render_mode;
 import material_wiring;
 
 using namespace RGL;
@@ -50,10 +52,9 @@ return {
     { name = "t1", mesh = "m.spv", frag = "t1.spv" },
   },
   routes = {
-    { style = "vegetation", family = "deferred", spec = "d1" },
-    { style = "vegetation", family = "transparent", spec = "t1" },
+    { mode = "vegetation", family = "deferred", spec = "d1" },
+    { mode = "vegetation", family = "transparent", spec = "t1" },
   },
-  patterns = {},
 }
 )";
 
@@ -77,7 +78,6 @@ TEST_CASE("material wiring：合法档装载 + 四段条数")
 	CHECK(w->fallback.transparent == "t0");
 	CHECK(w->specs.size() == 4);
 	CHECK(w->routes.size() == 2);
-	CHECK(w->patterns.empty());
 	fs::remove(path);
 }
 
@@ -86,12 +86,13 @@ TEST_CASE("material wiring：resolveSpecName 命中/缺格回落/pbr 回落")
 	const auto path = writeTemp("rgl_wiring_resolve.lua", kGood);
 	auto w = loadMaterialWiring(path);
 	REQUIRE(w.has_value());
-	CHECK(resolveSpecName(*w, "vegetation", WiringFamily::Deferred) == "d1");
-	CHECK(resolveSpecName(*w, "vegetation", WiringFamily::Transparent) == "t1");
-	// pbr 不上榜 = 两族的回落值本身（这不是"缺格"，是设计点）。
-	CHECK(resolveSpecName(*w, "pbr", WiringFamily::Deferred) == "d0");
-	CHECK(resolveSpecName(*w, "pbr", WiringFamily::Transparent) == "t0");
-	CHECK(resolveSpecName(*w, "unknown_style", WiringFamily::Deferred) == "d0");
+	CHECK(w->routes[0].mode == RenderMode::Vegetation);
+	CHECK(resolveSpecName(*w, RenderMode::Vegetation, WiringFamily::Deferred) == "d1");
+	CHECK(resolveSpecName(*w, RenderMode::Vegetation, WiringFamily::Transparent) == "t1");
+	// OpaquePbr 不上榜 = 两族的回落值本身（这不是"缺格"，是设计点）。
+	CHECK(resolveSpecName(*w, RenderMode::OpaquePbr, WiringFamily::Deferred) == "d0");
+	CHECK(resolveSpecName(*w, RenderMode::OpaquePbr, WiringFamily::Transparent) == "t0");
+	CHECK(resolveSpecName(*w, RenderMode::Light, WiringFamily::Deferred) == "d0");
 	const auto* s = findSpec(*w, "t1");
 	REQUIRE(s != nullptr);
 	CHECK(s->frag == "t1.spv");
@@ -157,7 +158,7 @@ return {
   fallback = { deferred = "d0", transparent = "t0" },
   specs = { { name = "d0", mesh = "m.spv", frag = "d0.spv" },
             { name = "t0", mesh = "m.spv", frag = "t0.spv" } },
-  routes = { { style = "light", family = "transparent", spec = "t0" } },
+  routes = { { mode = "light", family = "transparent", spec = "t0" } },
 }
 )";
 	const auto path = writeTemp("rgl_wiring_single_family.lua", src);
@@ -165,7 +166,7 @@ return {
 	REQUIRE(w.has_value());
 	CHECK(w->routes.size() == 1);
 	CHECK(w->routes[0].family == WiringFamily::Transparent);
-	CHECK(resolveSpecName(*w, "light", WiringFamily::Deferred) == "d0");  // deferred 恒回落
+	CHECK(resolveSpecName(*w, RenderMode::Light, WiringFamily::Deferred) == "d0");  // deferred 恒回落
 	fs::remove(path);
 }
 
@@ -176,8 +177,8 @@ return {
   fallback = { deferred = "d0", transparent = "t0" },
   specs = { { name = "d0", mesh = "m.spv", frag = "d0.spv" },
             { name = "t0", mesh = "m.spv", frag = "t0.spv" } },
-  routes = { { style = "light", family = "deferred", spec = "d0" },
-             { style = "unlit", family = "transparent", spec = "t0" } },
+  routes = { { mode = "light", family = "deferred", spec = "d0" },
+             { mode = "unlit_emissive", family = "transparent", spec = "t0" } },
 }
 )";
 	const auto path = writeTemp("rgl_wiring_unpaired.lua", src);
@@ -193,9 +194,9 @@ return {
   fallback = { deferred = "d0", transparent = "t0" },
   specs = { { name = "d0", mesh = "m.spv", frag = "d0.spv" },
             { name = "t0", mesh = "m.spv", frag = "t0.spv" } },
-  routes = { { style = "light", family = "deferred", spec = "d0" },
-             { style = "light", family = "deferred", spec = "d0" },
-             { style = "unlit", family = "transparent", spec = "t0" } },
+  routes = { { mode = "light", family = "deferred", spec = "d0" },
+             { mode = "light", family = "deferred", spec = "d0" },
+             { mode = "unlit_emissive", family = "transparent", spec = "t0" } },
 }
 )";
 	const auto path = writeTemp("rgl_wiring_dup_route.lua", src);
@@ -210,19 +211,17 @@ return {
   fallback = { deferred = "d0", transparent = "t0" },
   specs = { { name = "d0", mesh = "m.spv", frag = "d0.spv" },
             { name = "t0", mesh = "m.spv", frag = "t0.spv" } },
-  routes = { { style = "unlit", family = "deferred", spec = "d0" },
-             { style = "unlit", family = "transparent", spec = "t0" } },
-  patterns = { { pattern = "Emissive", style = "light" },
-               { pattern = "Foliage", style = "vegetation" } },
+  routes = { { mode = "unlit_emissive", family = "deferred", spec = "d0" },
+             { mode = "unlit_emissive", family = "transparent", spec = "t0" } },
 }
 )";
 	const auto path = writeTemp("rgl_wiring_synth.lua", src);
 	auto w = loadMaterialWiring(path);
 	REQUIRE(w.has_value());
 	const std::string lua = syntheticStyleLua(*w);
-	CHECK(lua.find("deferred_styles = { unlit = \"d0\" }") != std::string::npos);
-	CHECK(lua.find("transparent_styles = { unlit = \"t0\" }") != std::string::npos);
-	CHECK(lua.find("Emissive") != std::string::npos);
+	CHECK(lua.find("deferred_styles = { unlit_emissive = \"d0\" }") != std::string::npos);
+	CHECK(lua.find("transparent_styles = { unlit_emissive = \"t0\" }") != std::string::npos);
+	CHECK(lua.find("material_styles") == std::string::npos);
 	fs::remove(path);
 }
 
@@ -237,11 +236,26 @@ TEST_CASE("material wiring：文本层重复键守卫（真 Lua 折叠同名键�
 return {
   fallback = { deferred = "d0", deferred = "d1", transparent = "t0" },
   specs = { { name = "d0", mesh = "m.spv", frag = "d0.spv" } },
-  routes = { { style = "unlit", family = "deferred", spec = "d0" } },
+  routes = { { mode = "unlit_emissive", family = "deferred", spec = "d0" } },
 }
 )";
 	auto r = loadMaterialWiringText(dupFallback, "dup_fallback");
 	CHECK(!r.has_value());  // deferred 文本出现 2 次，解析 fallback 只有 1 个 → 拒
+}
+
+TEST_CASE("material wiring：mode 非法/旧 style 键拒收（只接受 RenderMode canonical 名）")
+{
+	// 旧 style 值（"unlit"）与拼错值都不是 RenderMode 显示名 ⟹ 装载期拒（不静默回落）。
+	const auto p1 = writeTemp("rgl_wiring_bad_mode.lua",
+		sub(kGood, "mode = \"vegetation\"", "mode = \"unlit\""));
+	const auto p2 = writeTemp("rgl_wiring_ghost_mode.lua",
+		sub(kGood, "mode = \"vegetation\"", "mode = \"proc_ghost\""));
+	const auto p3 = writeTemp("rgl_wiring_style_key.lua",
+		sub(kGood, "mode = \"vegetation\"", "style = \"vegetation\""));
+	CHECK(!loadMaterialWiringText(sub(kGood, "mode = \"vegetation\"", "mode = \"unlit\""), "bad_mode").has_value());
+	CHECK(!loadMaterialWiringText(sub(kGood, "mode = \"vegetation\"", "mode = \"proc_ghost\""), "ghost_mode").has_value());
+	CHECK(!loadMaterialWiringText(sub(kGood, "mode = \"vegetation\"", "style = \"vegetation\""), "style_key").has_value());
+	fs::remove(p1); fs::remove(p2); fs::remove(p3);
 }
 
 TEST_CASE("material wiring：dump 的 SPV 存在性 MISSING/OK 可分 + 顺序确定")
@@ -251,8 +265,8 @@ return {
   fallback = { deferred = "d0", transparent = "t0" },
   specs = { { name = "d0", mesh = "m.spv", frag = "d0.spv" },
             { name = "t0", mesh = "m.spv", frag = "t0.spv" } },
-  routes = { { style = "unlit", family = "deferred", spec = "d0" },
-             { style = "unlit", family = "transparent", spec = "t0" } },
+  routes = { { mode = "unlit_emissive", family = "deferred", spec = "d0" },
+             { mode = "unlit_emissive", family = "transparent", spec = "t0" } },
 }
 )";
 	const auto path = writeTemp("rgl_wiring_dump.lua", src);

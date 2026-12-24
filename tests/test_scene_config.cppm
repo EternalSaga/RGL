@@ -37,6 +37,7 @@ import rllogger;  // LogTailer 逼出 logger 构造（warn 阳性锚点的观测
 import procedural_preset_data;  // procPresets()（白名单拼写绊线的另一侧：刀 4b-0 起权威拼写在**数据档**，见那条用例）
 import physics_types;           // entities[].physics 的枚举值（PhysicsMotion / PhysicsShapeKind）
 import gltf_material;           // P2b：isTransparentMaterial（透明段判据本体）
+import render_mode;             // RenderMode（数值渲染模式通道）
 
 namespace RGL {
 namespace {
@@ -154,17 +155,16 @@ TEST_CASE("scene_config：缺文件回落默认（warn 不报错）——默认 
 	// **实际行为**：缺文件路径**不经 parseEntities**，entities 保持**空**——
 	// 与"存在但空的 lua"不同（下一条），这个不对称是既有语义，钉住防"顺手统一"。
 	CHECK(r->pipelines.size() == 3);
-	// 🔴 债-161 批 B：默认集里**不再有** material_styles pattern（原 {Emissive→light,
-	// Foliage→vegetation} 是 bistro 的命名习惯被编译进引擎当全局默认）。风格的第一来源 =
-	// 资产 sidecar 精确名登记；本表为空 ⟹ **出厂态回落面为空**（plan §3「pattern 表清零即删」
-	// 的前置）。这条断言就是"回落面为空"的机器形态。
-	CHECK(r->materialRules.empty());
-	CHECK(patternStyleForMaterial(*r, "Emissive_Lamp") == nullptr);  // 兜底面对出厂名不响应
-	// 刀 B：deferred 族没有风格维度（类别走逐物体 enum），风格表空 = 恒回落 deferred_geometry。
-	CHECK(r->deferredStyleMap.empty());
-	// 透明族刀 C：veg/lamp 并入 base（运行时 class），只剩 unlit 一格。
-	CHECK(r->transparentStyleMap.size() == 1);
-	CHECK(r->transparentStyleMap.at("unlit") == "transparent_unlit");
+	// 渲染模式只走数值 RenderMode：material_styles 名称 pattern 兜底已删除。
+	CHECK(r->deferredModeMap.empty());
+	// 透明族刀 C：veg/lamp 并入 base（运行时 class），只剩 UnlitEmissive 一格。
+	CHECK(r->transparentModeMap.size() == 1);
+	CHECK(r->transparentModeMap.at(RenderMode::UnlitEmissive) == "transparent_unlit");
+	// material_styles 已不在键表（旧配置写了只会触发未知键 warn，不参与渲染）。
+	const auto keys = sceneConfigKnownKeys();
+	CHECK(std::ranges::none_of(keys, [](const std::string& k) {
+		return k.rfind("material_styles", 0) == 0;
+	}));
 	CHECK(r->entities.empty());
 	CHECK(r->spin == true);
 	CHECK(r->modelPath.empty());
@@ -183,8 +183,8 @@ TEST_CASE("scene_config：空表 return {} → 各字段 = 默认值，entities 
 	expectNear(r->aoStrength, 0.0, 0.0, 1e-6);
 	// 管线/两族风格表 = 默认集（parsePipelines / parseStyleMap 缺段不覆盖）
 	CHECK(r->pipelines.size() == 3);
-	CHECK(r->deferredStyleMap.empty());  // 刀 B：deferred 无风格维度
-	CHECK(r->transparentStyleMap.at("unlit") == "transparent_unlit");  // 刀 C：透明仅 unlit 一格
+	CHECK(r->deferredModeMap.empty());  // 刀 B：deferred 无默认模式维度
+	CHECK(r->transparentModeMap.at(RenderMode::UnlitEmissive) == "transparent_unlit");
 	// 内建 cube 删除后，缺省合成源只剩旧 model 字段；空表 = entities 空（缺文件那条同形态）。
 	CHECK(r->entities.empty());
 	// **实际行为**（parseLights 回落，:208-210）：lights 缺段/空段 → 合成 [light]
@@ -1037,209 +1037,124 @@ TEST_CASE("scene_config：lightOverridden / lightsOverridden / exposureOverridde
 	}
 }
 
-// ── resolvePipelineSpecName：风格 → 规格名（透明混合管线刀1 的 blend 护栏）─────────────
-// 判据本体 = scene_config_impl.cppm::resolvePipelineSpecName（两步：风格键 → 族）。
-// 🔴 本用例守的是那条**顺序护栏**：blend 图元永不查 deferred_styles，因此永不拿到
+// ── resolvePipelineSpecName：数值 RenderMode → 规格名（透明混合管线刀1 的 blend 护栏）─────────────
+// 判据本体 = scene_config_impl.cppm::resolvePipelineSpecName（两步：族判据 → 按数值 RenderMode 查表）。
+// 🔴 本用例守的是那条**顺序护栏**：blend 图元永不查 deferredModeMap，因此永不拿到
 // 写 5-MRT 的 deferred_geometry* 规格——透明 pass 只挂一张色附件，那种条目画进那张 pass
 // 是"编译得过、VVL 才炸"的形态（论证 → docs/透明混合管线_plan.md §1-3）。
 //
 // **变异红线**（改坏被测码必须让本用例红，答不出 = 摆设）：
-//  A 族判据恒走 deferred（`alphaModeBlend ? transparentStyleMap : deferredStyleMap`
-//    → 去掉三元）→ 「blend 拿透明族」三条 + 「缺格回落 transparent」一条红；
-//  B 回落值写死 deferred 本体（三元回落 → kDeferredGeometrySpec）→ 「缺格回落」一条红
-//    （这条专防"族判据只写了一半：查表走对了、回落走错了"）；
-//  C 族判据反向（`!alphaModeBlend`）→ **反向用例**（blend=false 必须留在 deferred 族）红；
-//  D 风格派生里 material_rules 的 break 丢掉（有序首个命中 → 末个命中）→ 风格键断言红
-//    （本用例同时是刀1 之前那条派生逻辑的回归锚：blend=false 的期望值逐字承自旧实现）。
-TEST_CASE("resolvePipelineSpecName：blend 决定族、风格决定族内哪一支；blend 永不拿 G-buffer 规格") {
-	// ⚠ **不是 `SceneConfig d;`**：materialRules / 两张风格表**没有类内初始化器**，默认构造 =
-	// 全空（默认值住 defaultSceneConfig()，同 DiagnosticsConfig 的"结构体默认 = 交付形态"不同）。
-	// ⚠ 债-161 批 B 起 defaultSceneConfig() 的 materialRules **也是空的**（默认集删了），
-	// 而本用例要验的正是"pattern 兜底 + 族判据"这套机制本身 ⟹ 规则表在此**显式铺**，
-	// 不靠任何默认（铺的就是被测机制的输入，不是被测码的副本）。
+//  A 族判据恒走 deferred → 「blend 拿透明族」三条 + 「缺格回落 transparent」一条红；
+//  B 回落值写死 deferred 本体 → 「缺格回落」一条红；
+//  C 族判据反向（`!alphaModeBlend`）→ 反向用例（blend=false 必须留在 deferred 族）红；
+//  D 模式查表改回字符串/材质名匹配 → 同一数值模式在不同名字下不再一致 + 源树护栏红。
+TEST_CASE("resolvePipelineSpecName：blend 决定族、数值 RenderMode 决定族内哪一支；blend 永不拿 G-buffer 规格") {
 	SceneConfig d = defaultSceneConfig();
-	d.materialRules = {{std::string("Emissive"), std::string("light")},
-		{std::string("Foliage"), std::string("vegetation")}};
-	// 刀 B 后 defaultSceneConfig 的 deferred 风格表为空（类别走运行时 enum）；本组用例要验
-	// "风格决定族内哪一支"的机制本身，显式铺一张测试表（与 materialRules 同为被测输入）。
-	d.deferredStyleMap = {{"unlit", "deferred_geometry_unlit"},
-		{"vegetation", "deferred_geometry_vegetation"},
-		{"light", "deferred_geometry_light"}};
-	// 刀 C 后透明族默认仅 unlit 一格；本组用例要验"族判据/查序"机制，显式铺满三格。
-	d.transparentStyleMap = {{"unlit", "transparent_unlit"},
-		{"vegetation", "transparent_vegetation"},
-		{"light", "transparent_light"}};
-	// ① blend=false：与刀1 之前逐字同结果（回归锚，四条覆盖 unlit/两 pattern/回落）
-	CHECK(resolvePipelineSpecName(d, "", true, false) == "deferred_geometry_unlit");
-	CHECK(resolvePipelineSpecName(d, "Foliage_Tree_01", false, false) == "deferred_geometry_vegetation");
-	CHECK(resolvePipelineSpecName(d, "Emissive_Lamp", false, false) == "deferred_geometry_light");
-	CHECK(resolvePipelineSpecName(d, "Wall_Stone", false, false) == "deferred_geometry");
-	// ② blend=true：同一批输入必须**整族换掉**（风格语义保住，族换成前向单附件）
-	CHECK(resolvePipelineSpecName(d, "", true, true) == "transparent_unlit");
-	CHECK(resolvePipelineSpecName(d, "Foliage_Tree_01", false, true) == "transparent_vegetation");
-	CHECK(resolvePipelineSpecName(d, "Emissive_Lamp", false, true) == "transparent_light");
-	CHECK(resolvePipelineSpecName(d, "Wall_Stone", false, true) == "transparent");
-	// ③ 护栏的**穷尽形式**：不是"上面四条恰好没返回 deferred"，而是"任何材质名都返回不了"。
-	// 名字表刻意含两族全部风格词 + 空串（编译期字面量数组，不可能为空 = 无需空集合守卫）。
-	static constexpr std::string_view names[]{
-		"", "Foliage", "Emissive", "Foliage_Emissive_Both", "unlit", "Whatever_Mesh_02"};
-	static constexpr bool unlitFlags[]{false, true};
-	for (std::string_view n : names)
-		for (bool u : unlitFlags) {
-			const std::string spec = resolvePipelineSpecName(d, n, u, true);
-			CHECK(spec.find("deferred") == std::string::npos);  // blend 永不进 G-buffer 族
-			CHECK_FALSE(spec.empty());  // 空规格名 = findSpec 回落 nullptr，比错族更糟
-		}
-	// ④ 缺格回落（变异 B 的靶）：透明族清空 ⟹ 回落**透明本体**，不是 deferred 本体。
-	// deferred 侧的对照用"风格不在表里"的输入（pbr 两族都不上榜 = 它就是回落值本身），
-	// 而不是把 deferred 族也清空——清空两份就测不到"两族各自回落"这件事了。
+	d.deferredModeMap = {{RenderMode::UnlitEmissive, "deferred_geometry_unlit"},
+		{RenderMode::Vegetation, "deferred_geometry_vegetation"},
+		{RenderMode::Light, "deferred_geometry_light"}};
+	d.transparentModeMap = {{RenderMode::UnlitEmissive, "transparent_unlit"},
+		{RenderMode::Vegetation, "transparent_vegetation"},
+		{RenderMode::Light, "transparent_light"}};
+	// ① blend=false：族内按数值模式选支；未登记模式回落 deferred_geometry。
+	CHECK(resolvePipelineSpecName(d, RenderMode::UnlitEmissive, false) == "deferred_geometry_unlit");
+	CHECK(resolvePipelineSpecName(d, RenderMode::Vegetation, false) == "deferred_geometry_vegetation");
+	CHECK(resolvePipelineSpecName(d, RenderMode::Light, false) == "deferred_geometry_light");
+	CHECK(resolvePipelineSpecName(d, RenderMode::OpaquePbr, false) == "deferred_geometry");
+	// ② blend=true：同一数值模式整族换掉（族内语义保住）
+	CHECK(resolvePipelineSpecName(d, RenderMode::UnlitEmissive, true) == "transparent_unlit");
+	CHECK(resolvePipelineSpecName(d, RenderMode::Vegetation, true) == "transparent_vegetation");
+	CHECK(resolvePipelineSpecName(d, RenderMode::Light, true) == "transparent_light");
+	CHECK(resolvePipelineSpecName(d, RenderMode::OpaquePbr, true) == "transparent");
+	// ③ 护栏穷尽形式：任意 RenderMode 在 blend=true 下都不返回 deferred 规格（非空）
+	for (const RenderMode m : kRenderModes) {
+		const std::string spec = resolvePipelineSpecName(d, m, true);
+		CHECK(spec.find("deferred") == std::string::npos);  // blend 永不进 G-buffer 族
+		CHECK_FALSE(spec.empty());
+	}
+	// ④ 缺格回落（变异 B 的靶）：透明族清空 ⟹ 回落透明本体，不是 deferred 本体。
 	SceneConfig emptyMap = d;
-	emptyMap.transparentStyleMap.clear();
-	CHECK(resolvePipelineSpecName(emptyMap, "Foliage_Tree_01", false, true) == "transparent");
-	CHECK(resolvePipelineSpecName(d, "Wall_Stone", false, false) == "deferred_geometry");
-	// ⑤ 两族独立：用户只覆盖透明族 ⟹ deferred 族一格不动（防"两张表其实指向同一个 map"）
+	emptyMap.transparentModeMap.clear();
+	CHECK(resolvePipelineSpecName(emptyMap, RenderMode::Vegetation, true) == "transparent");
+	CHECK(resolvePipelineSpecName(d, RenderMode::OpaquePbr, false) == "deferred_geometry");
+	// ⑤ 两族独立：只覆盖透明族 ⟹ deferred 族一格不动
 	SceneConfig one = d;
-	one.transparentStyleMap["vegetation"] = "my_blend_veg";
-	CHECK(resolvePipelineSpecName(one, "Foliage_Tree_01", false, true) == "my_blend_veg");
-	CHECK(resolvePipelineSpecName(one, "Foliage_Tree_01", false, false) == "deferred_geometry_vegetation");
+	one.transparentModeMap[RenderMode::Vegetation] = "my_blend_veg";
+	CHECK(resolvePipelineSpecName(one, RenderMode::Vegetation, true) == "my_blend_veg");
+	CHECK(resolvePipelineSpecName(one, RenderMode::Vegetation, false) == "deferred_geometry_vegetation");
 }
 
-// ── 查序（债-161 批 B）：unlit 元数据 → sidecar 精确名登记 → pattern 回落 → pbr ──────────
-// 判据本体 = scene_config_impl.cppm::resolvePipelineSpecName 的第 ① 步。
-// 🔴 **变异红线**（本用例存在的全部理由；rgl-test-discipline §变异）：
-//  E 查序反过来（pattern 先吃：把 profileStyle 分支挪到 pattern 之后，或把 `else if` 改成
-//    `if`）→ 「登记与 pattern 冲突时登记赢」红。**这条就是任务要的"查序反过来应红"**：
-//    出厂态（pattern 表空）它不响，所以必须有一张两侧都给值的表——本用例的 d 就是那张表。
-//  F profileStyle 判据写成恒真（`if (true)` / 去掉 !empty()）→ 「未登记时仍走 pattern」红、
-//    「pbr 回落」红（专防"登记永远赢，包括没登记的时候"这种把 nullopt 读成空串的形状）。
-//  G profileStyle 判据恒假（删掉那一支）→ 登记三条全红（= 接线白做，回落面吞掉登记）。
-//  H unlit 与登记的先后反过来（登记吃 unlit）→ 「unlit 压过登记」红。
-//  I 族判据被动过（blend 拿 deferred）→ 由上面那条用例的 ③ 穷尽形式守着，本用例只补
-//    「登记换的是**风格**不是**族**」这一格（profileStyle 非空 + blend=true 必须落透明族）。
-TEST_CASE("查序：unlit 元数据 > sidecar 精确名登记 > pattern 回落 > pbr；登记换风格不换族") {
+TEST_CASE("resolvePipelineSpecName：查表只看数值 RenderMode；名称/sidecar 风格标签不影响结果") {
+	// 同一数值模式在不同「名字」情境下结果恒同——函数签名本身已不接收名字/风格字符串，
+	// 这里是行为级确认 + 出厂默认表（deferred 空 / transparent 仅 unlit_emissive 一格）。
 	SceneConfig d = defaultSceneConfig();
-	d.materialRules = {{std::string("Emissive"), std::string("light")},
-		{std::string("Foliage"), std::string("vegetation")}};
-	// 刀 B 后 defaultSceneConfig 的 deferred 风格表为空（类别走运行时 enum）；本组用例要验
-	// "风格决定族内哪一支"的机制本身，显式铺一张测试表（与 materialRules 同为被测输入）。
-	d.deferredStyleMap = {{"unlit", "deferred_geometry_unlit"},
-		{"vegetation", "deferred_geometry_vegetation"},
-		{"light", "deferred_geometry_light"}};
-	// 刀 C 后透明族默认仅 unlit 一格；本组用例要验"族判据/查序"机制，显式铺满三格。
-	d.transparentStyleMap = {{"unlit", "transparent_unlit"},
-		{"vegetation", "transparent_vegetation"},
-		{"light", "transparent_light"}};
-	// ① 登记命中 ⟹ 用它，**不再问 pattern**（两侧给不同的值才测得出先后：材质名刻意同时
-	//    含 "Emissive"（pattern → light）与登记给 vegetation）
-	CHECK(resolvePipelineSpecName(d, "Emissive_Lamp", false, false, "vegetation")
-		== "deferred_geometry_vegetation");
-	CHECK(resolvePipelineSpecName(d, "Foliage_Tree", false, false, "light")
-		== "deferred_geometry_light");
-	// ② 未登记（profileStyle 空 = GltfPrimitive::style == nullopt）⟹ pattern 兜底照旧
-	CHECK(resolvePipelineSpecName(d, "Emissive_Lamp", false, false) == "deferred_geometry_light");
-	CHECK(resolvePipelineSpecName(d, "Emissive_Lamp", false, false, "") == "deferred_geometry_light");
-	// ③ 两侧都不中 ⟹ pbr 回落（deferred 本体）
-	CHECK(resolvePipelineSpecName(d, "Wall_Stone", false, false, "") == "deferred_geometry");
-	CHECK(resolvePipelineSpecName(d, "Wall_Stone", false, false, "pbr") == "deferred_geometry");
-	// ④ unlit 是资产自己的元数据，压过按名字登记（裁决 → resolvePipelineSpecName 头注释）
-	CHECK(resolvePipelineSpecName(d, "Emissive_Lamp", true, false, "vegetation")
-		== "deferred_geometry_unlit");
-	// ⑤ 登记换的是**风格**，族判据（blend → 透明族）一格不动：同一个登记值两族各落一次
-	CHECK(resolvePipelineSpecName(d, "Wall_Stone", false, true, "vegetation")
-		== "transparent_vegetation");
-	CHECK(resolvePipelineSpecName(d, "Wall_Stone", false, false, "vegetation")
-		== "deferred_geometry_vegetation");
-	// ⑥ 出厂态（pattern 表为空 = defaultSceneConfig 原样）：登记是唯一来源，未登记必落 pbr。
-	//    这条钉的是"删掉 C++ 默认集"之后出厂回落面确实为空（与上面「缺文件回落默认」那条
-	//    的 materialRules.empty() 互为表里：那里数表，这里问结果）。
+	d.deferredModeMap = {{RenderMode::Vegetation, "deferred_geometry_vegetation"},
+		{RenderMode::Light, "deferred_geometry_light"}};
+	d.transparentModeMap = {{RenderMode::UnlitEmissive, "transparent_unlit"},
+		{RenderMode::Light, "transparent_light"}};
+	CHECK(resolvePipelineSpecName(d, RenderMode::Vegetation, false) == "deferred_geometry_vegetation");
+	CHECK(resolvePipelineSpecName(d, RenderMode::Light, false) == "deferred_geometry_light");
+	CHECK(resolvePipelineSpecName(d, RenderMode::UnlitEmissive, false) == "deferred_geometry");
+	CHECK(resolvePipelineSpecName(d, RenderMode::UnlitEmissive, true) == "transparent_unlit");
+	CHECK(resolvePipelineSpecName(d, RenderMode::Vegetation, true) == "transparent");
+	// 出厂态：deferred 表空 ⟹ 任何模式都落 deferred_geometry；透明仅 unlit 命中。
 	const SceneConfig factory = defaultSceneConfig();
-	CHECK(resolvePipelineSpecName(factory, "Emissive_Lamp", false, false) == "deferred_geometry");
-	// 刀 B：deferred 风格表空（类别走运行时 enum）⟹ 即便登记 light 也仍落 deferred_geometry 一份。
-	CHECK(resolvePipelineSpecName(factory, "Emissive_Lamp", false, false, "light")
-		== "deferred_geometry");
+	CHECK(resolvePipelineSpecName(factory, RenderMode::OpaquePbr, false) == "deferred_geometry");
+	CHECK(resolvePipelineSpecName(factory, RenderMode::Light, false) == "deferred_geometry");
+	CHECK(resolvePipelineSpecName(factory, RenderMode::UnlitEmissive, true) == "transparent_unlit");
+	CHECK(resolvePipelineSpecName(factory, RenderMode::OpaquePbr, true) == "transparent");
 }
 
 // ── P2b：transmission 与 BLEND 同属透明段族 ──────────────────────────────────────────────
 // 判据本体 = gltf_material::isTransparentMaterial + resolvePipelineSpecName 的族判据。
-// 🔴 **变异红线**（改坏被测码必须让本用例红）：
-//  M 判据写成只认 BLEND（`return alphaModeBlend;`）→ ② 的 OPAQUE+transmission 三条红；
-//  N 判据写成只认 transmission（`return transmission > 0;`）→ ① 的旧 BLEND 一条红；
-//  O 族判据不吃 transmission（resolve 里仍只看 alphaModeBlend）→ ② 的"不查 deferred 族"红；
-//  P 边界写成 `>= 0`（零 transmission 也算透明）→ ③ 的普通不透明一条红。
+// **变异红线**：M 只认 BLEND / N 只认 transmission / O 族判据不吃 transmission /
+// P 边界写成 >=0（零 transmission 也算透明）→ 对应断言红。
 TEST_CASE("isTransparentMaterial / resolvePipelineSpecName：transmission 与 BLEND 同族，永不拿 deferred 规格") {
-	// ① 旧 BLEND 路径两向不变
 	CHECK(isTransparentMaterial(true, 0.0f));
 	CHECK(isTransparentMaterial(true, 1.0f));
-	// ② OPAQUE + transmission（玻璃/灯罩的常见组合）也是透明段
 	CHECK(isTransparentMaterial(false, 0.3f));
 	CHECK(isTransparentMaterial(false, 1.0f));
-	// ③ 普通不透明（transmission 恰 0 = 无扩展）
 	CHECK_FALSE(isTransparentMaterial(false, 0.0f));
 
 	SceneConfig d = defaultSceneConfig();
-	// ② 玻璃即使 glb alphaMode=OPAQUE（blend=false）也必须拿透明槽的 spec：
-	//    style={"pbr"} 落到 transparent fallback（transparentStyleMap 出厂只有 unlit 一格）。
-	CHECK(resolvePipelineSpecName(d, "M_GlassWindow", false, false, "pbr", true)
-		== "transparent");
-	CHECK(resolvePipelineSpecName(d, "M_GlassWindow", false, false, {}, true)
-		== "transparent");
-	// 风格键仍决定**族内**哪一支：transparent_styles 命中就用它。
-	d.transparentStyleMap["glass"] = "transparent_glass";
-	CHECK(resolvePipelineSpecName(d, "", false, false, "glass", true) == "transparent_glass");
-	// 🔴 同一风格键在 deferred 表里也有值时，transmission 图元**不许**查 deferred 表。
-	d.deferredStyleMap["glass"] = "deferred_geometry_glass";
-	CHECK(resolvePipelineSpecName(d, "", false, false, "glass", true) == "transparent_glass");
-	// 反向用例：没有 transmission 时同一风格键照旧落 deferred 族。
-	CHECK(resolvePipelineSpecName(d, "", false, false, "glass", false)
+	// OPAQUE + transmission 也必须拿透明族规格（缺格回落 transparent）。
+	CHECK(resolvePipelineSpecName(d, RenderMode::OpaquePbr, false, true) == "transparent");
+	CHECK(resolvePipelineSpecName(d, RenderMode::UnlitEmissive, false, true) == "transparent_unlit");
+	// 数值模式仍决定族内哪一支：透明表命中就用它；同一模式在 deferred 表也有值时
+	// transmission 图元**不许**查 deferred 表。
+	d.transparentModeMap[RenderMode::TransmissivePbr] = "transparent_glass";
+	d.deferredModeMap[RenderMode::TransmissivePbr] = "deferred_geometry_glass";
+	CHECK(resolvePipelineSpecName(d, RenderMode::TransmissivePbr, false, true) == "transparent_glass");
+	// 反向用例：没有 transmission 时同一数值模式照旧落 deferred 族。
+	CHECK(resolvePipelineSpecName(d, RenderMode::TransmissivePbr, false, false)
 		== "deferred_geometry_glass");
 	// BLEND + transmission 同时成立也是透明族（判据是或，不是异或）。
-	CHECK(resolvePipelineSpecName(d, "", false, true, {}, true) == "transparent");
+	CHECK(resolvePipelineSpecName(d, RenderMode::OpaquePbr, true, true) == "transparent");
 }
 
-// ── patternStyleForMaterial：匹配本体（查序第二档与装载期回落审计共用的那一份循环）──────
-// 变异红线：J 首中 → 末中（去掉 return）→ 「两条都命中取第一条」红；
-// K `find` 改成精确 ==（匹配算子换掉）→ 「子串命中」红；
-// L 空表返回非空（比如回落 "pbr"）→ 「空表 nullptr」红——审计与查序都靠 nullptr 分辨"没命中"。
-TEST_CASE("patternStyleForMaterial：有序首个命中；子串/大小写/空表各归位；命中返回表内值") {
-	SceneConfig d = defaultSceneConfig();
-	d.materialRules = {{std::string("Emissive"), std::string("light")},
-		{std::string("Foliage"), std::string("vegetation")}};
-	// 刀 B 后 defaultSceneConfig 的 deferred 风格表为空（类别走运行时 enum）；本组用例要验
-	// "风格决定族内哪一支"的机制本身，显式铺一张测试表（与 materialRules 同为被测输入）。
-	d.deferredStyleMap = {{"unlit", "deferred_geometry_unlit"},
-		{"vegetation", "deferred_geometry_vegetation"},
-		{"light", "deferred_geometry_light"}};
-	// 刀 C 后透明族默认仅 unlit 一格；本组用例要验"族判据/查序"机制，显式铺满三格。
-	d.transparentStyleMap = {{"unlit", "transparent_unlit"},
-		{"vegetation", "transparent_vegetation"},
-		{"light", "transparent_light"}};
-	const std::string* hit = patternStyleForMaterial(d, "Paris_StringLights_Emissive");
-	REQUIRE(hit != nullptr);
-	CHECK(*hit == "light");
-	CHECK(patternStyleForMaterial(d, "Foliage_Trunk") != nullptr);
-	// 子串即命中（这是 pattern 的本行，与 sidecar 的精确名相对）；大小写敏感
-	CHECK(patternStyleForMaterial(d, "emissive_lamp") == nullptr);
-	CHECK(patternStyleForMaterial(d, "Wall_Stone") == nullptr);
-	// 两条都命中 ⟹ 取**第一条**（有序首中；审计与查序共用同一份顺序）
-	const std::string* both = patternStyleForMaterial(d, "Foliage_Emissive_Mix");
-	REQUIRE(both != nullptr);
-	CHECK(*both == "light");
-	// 空表 = 出厂态 ⟹ 恒 nullptr（回落面为空的判据源）
-	CHECK(patternStyleForMaterial(defaultSceneConfig(), "Emissive_Lamp") == nullptr);
-	// 空材质名（未命名材质）不被任何非空 pattern 命中
-	CHECK(patternStyleForMaterial(d, "") == nullptr);
+TEST_CASE("material_styles 旧键：装载只 warn 未知键，不产生任何渲染路由（pattern 兜底已删）") {
+	LogTailer log;
+	TempLua f("sc_material_styles_deprecated",
+		"return { material_styles = { { pattern = \"Emissive\", style = \"light\" } } }\n");
+	auto r = loadSceneConfig(f.pathStr());
+	REQUIRE(r.has_value());
+	// 未知键 lint 点名 material_styles（顶层键）
+	CHECK(log.delta().find("未知键 'material_styles'") != std::string::npos);
+	// 任何模式下结果与出厂默认一致：名字/旧 pattern 不改变渲染路由
+	CHECK(resolvePipelineSpecName(*r, RenderMode::Light, false) == "deferred_geometry");
+	CHECK(resolvePipelineSpecName(*r, RenderMode::OpaquePbr, true) == "transparent");
 }
 
 TEST_CASE("scene_config：transparent_styles 与 deferred_styles 各自覆盖默认（共用 parseStyleMap）") {
 	// 共用解析函数（parseStyleMap）的阳性锚点：只写 transparent_styles 时，deferred_styles
 	// 保持默认集（若两表误共用一个 clear/into，这里必红）。
-	TempLua f("sc_tstyles", R"lua(return { transparent_styles = { pbr = "mine_blend" } })lua");
+	TempLua f("sc_tstyles", R"lua(return { transparent_styles = { opaque_pbr = "mine_blend" } })lua");
 	auto r = loadSceneConfig(f.pathStr());
 	REQUIRE(r.has_value());
-	REQUIRE(r->transparentStyleMap.size() == 1);  // 覆盖而非追加
-	CHECK(r->transparentStyleMap.at("pbr") == "mine_blend");
-	CHECK(r->deferredStyleMap.empty());  // 刀 B：deferred 默认无风格维度，另一族没被牵连
-	CHECK(resolvePipelineSpecName(*r, "Wall_Stone", false, true) == "mine_blend");
+	REQUIRE(r->transparentModeMap.size() == 1);  // 覆盖而非追加
+	CHECK(r->transparentModeMap.at(RenderMode::OpaquePbr) == "mine_blend");
+	CHECK(r->deferredModeMap.empty());  // 刀 B：另一族没被牵连
+	CHECK(resolvePipelineSpecName(*r, RenderMode::OpaquePbr, true) == "mine_blend");
 }
 
 TEST_CASE("scene_config：pipelines/deferred_styles 非空覆盖默认；pipeline 缺 name 报错；语法错误报错") {
@@ -1248,15 +1163,15 @@ TEST_CASE("scene_config：pipelines/deferred_styles 非空覆盖默认；pipelin
 		// deferred_styles——两段的「非空 = 覆盖而非追加」语义同源（parseStyleMap 先 clear）。
 		TempLua f("sc_pipe",
 			R"lua(return { pipelines = { { name = "mine", mesh = "m.spv", frag = "f.spv" } },
-  deferred_styles = { pbr = "mine" } })lua");
+  deferred_styles = { opaque_pbr = "mine" } })lua");
 		auto r = loadSceneConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		REQUIRE(r->pipelines.size() == 1);  // 覆盖而非追加
 		CHECK(r->pipelines[0].name == "mine");
 		CHECK(r->pipelines[0].meshSpv == "m.spv");
 		CHECK(r->pipelines[0].fragSpv == "f.spv");
-		REQUIRE(r->deferredStyleMap.size() == 1);  // 覆盖而非追加（map 段半边）
-		CHECK(r->deferredStyleMap.at("pbr") == "mine");
+		REQUIRE(r->deferredModeMap.size() == 1);  // 覆盖而非追加（map 段半边）
+		CHECK(r->deferredModeMap.at(RenderMode::OpaquePbr) == "mine");
 	}
 	{
 		TempLua f("sc_pipe_noname", R"lua(return { pipelines = { { mesh = "m.spv" } } })lua");
@@ -4445,20 +4360,20 @@ TEST_CASE("债-129 开放 map 不钻（前缀条件的判据本体）：scene de
 	//  deferred_styles 一枚——样本少一枚，判据本体不变。）
 	LogTailer log;
 	TempLua f("sc_openmap",
-		"return { deferred_styles = { pbr = \"deferred_geometry\", "
-		"my_style_z1 = \"deferred_geometry_unlit\" } }\n");
+		"return { deferred_styles = { opaque_pbr = \"deferred_geometry\", "
+		"unlit_emissive = \"deferred_geometry_unlit\" } }\n");
 	SceneKeyTrace trace;
 	auto r = loadSceneConfig(f.pathStr(), &trace);
 	REQUIRE(r.has_value());
-	// 零 warn 断言在**全 delta** 上（不只钉"没喊 deferred_styles.pbr"——任何一条未知键 warn 都算违反红线）
+	// 零 warn 断言在**全 delta** 上（不只钉"没喊某个点分名"——任何一条未知键 warn 都算违反红线）
 	CHECK(log.delta().find("未知键") == std::string::npos);
-	// 解析照常：开放 map 的子键真的被吃进映射（否则"不 warn"是假绿）
-	CHECK(r->deferredStyleMap.size() == 2u);
-	CHECK(r->deferredStyleMap.at("my_style_z1") == "deferred_geometry_unlit");
+	// 解析照常：可读 mode 名在装载边界转成数值键（否则"不 warn"是假绿）
+	CHECK(r->deferredModeMap.size() == 2u);
+	CHECK(r->deferredModeMap.at(RenderMode::UnlitEmissive) == "deferred_geometry_unlit");
 	// 判据本体：present 里只有裸表名，没有任何 deferred_styles.* 点分名
 	CHECK(containsKey(trace.present, "deferred_styles"));
-	CHECK_FALSE(containsKey(trace.present, "deferred_styles.pbr"));
-	CHECK_FALSE(containsKey(trace.present, "deferred_styles.my_style_z1"));
+	CHECK_FALSE(containsKey(trace.present, "deferred_styles.opaque_pbr"));
+	CHECK_FALSE(containsKey(trace.present, "deferred_styles.unlit_emissive"));
 }
 
 TEST_CASE("material wiring 刀2：scene.lua 同目录有接线档则覆盖四段；无则不碰（qa/测试回落默认）") {
@@ -4477,33 +4392,30 @@ return {
     { name = "t0", mesh = "m.spv", frag = "t0.spv" },
   },
   routes = {
-    { style = "unlit", family = "deferred", spec = "d0" },
-    { style = "unlit", family = "transparent", spec = "t0" },
+    { mode = "opaque_pbr", family = "deferred", spec = "d0" },
+    { mode = "opaque_pbr", family = "transparent", spec = "t0" },
   },
-  patterns = { { pattern = "Emissive", style = "light" } },
 }
 )";
 	}
 	auto over = loadSceneConfig(scenePath.string());
 	REQUIRE(over.has_value());
-	// 四段被数据档覆盖：数据档 2 specs = 2 条；两族各 1 条；pattern 1 条。
+	// 两段被数据档覆盖：数据档 2 specs = 2 条；两族各 1 条（按数值 RenderMode 键）。
 	CHECK(over->pipelines.size() == 2);
 	CHECK(over->pipelines[0].name == "d0");
 	CHECK(over->pipelines[1].name == "t0");
-	CHECK(over->deferredStyleMap.size() == 1);
-	CHECK(over->deferredStyleMap.at("unlit") == "d0");
-	CHECK(over->transparentStyleMap.size() == 1);
-	CHECK(over->transparentStyleMap.at("unlit") == "t0");
-	CHECK(over->materialRules.size() == 1);
-	CHECK(over->materialRules[0].first == "Emissive");
+	CHECK(over->deferredModeMap.size() == 1);
+	CHECK(over->deferredModeMap.at(RenderMode::OpaquePbr) == "d0");
+	CHECK(over->transparentModeMap.size() == 1);
+	CHECK(over->transparentModeMap.at(RenderMode::OpaquePbr) == "t0");
 
-	// 同目录接线档删掉 → 回落 C++ 默认（刀 C：3 管线 + 空 deferred 风格表 + 1 透明 + 空 pattern），不报错。
+	// 同目录接线档删掉 → 回落 C++ 默认（3 管线 + 空 deferred + 1 透明 unlit），不报错。
 	fs::remove(wiringPath);
 	auto plain = loadSceneConfig(scenePath.string());
 	REQUIRE(plain.has_value());
 	CHECK(plain->pipelines.size() == 3);
-	CHECK(plain->deferredStyleMap.empty());
-	CHECK(plain->materialRules.empty());
+	CHECK(plain->deferredModeMap.empty());
+	CHECK(plain->transparentModeMap.size() == 1);
 
 	// 坏接线档 → unexpected（不静默用默认）。
 	{ std::ofstream(wiringPath) << "return { fallback = {} }\n"; }

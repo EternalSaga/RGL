@@ -18,12 +18,12 @@ module;
  * 下方 loadAssetProfile」），**不是**为了给新键腾位而临时挪东西。
  *
  * ## W-A2 再次按职责拆出两个分区（不压行数）
- * 加 `materials[].surface_model` / `wet_film` 前本单元实测 476/500 代码行（现算），新语法约 70 行 ⟹
+ * 加 `materials[].render_mode` / `wet_film` 前本单元实测 476/500 代码行（现算），新语法约 70 行 ⟹
  * 必撞红线。按职责拆：
  *  - `:lua_read`（asset_profile_lua_read.cppm）= 通用 Lua 值读取层（缺失判据 / 类型白话名 /
  *    错误构造器 / number·计数·段表·必填串·可选串五枚读取器）——所有段解析器共用，不认识任何段；
  *  - `:material`（asset_profile_material.cppm）= materials 条目的字段语法与值域
- *    （白名单 / name·style / 外观覆写 / surface_model / wet_film / parseMaterialEntry）;
+ *    （白名单 / name·style 显示 / 外观覆写 / 数值 render_mode / wet_film / parseMaterialEntry）;
  *  - 本单元留下：键表 / 键轨迹 / 未知键 lint / asset·pack·scene 段 / materials 数组循环与重名检查
  *    （键表与读键点必须同单元，覆盖率护栏判的就是两者同源）/ 合并两半 / loadAssetProfile。
  * 依赖单向：本单元 → :lua_read、:material；两个分区都不 import :impl。
@@ -57,7 +57,7 @@ namespace {
  * ① 未知键 lint 的判据表；② tests 双向覆盖率断言的输入。
  * 🔴 **没有 `useProfile`，且不许加**——它的"未知"状态就是 A6 活口在前向兼容方向上的门
  * （模块头「A6 落点」）；同理，任何未来键先改键表再写解析，顺序反了 = 静默忽略新键。
- * materials 是数组段（条目字段 name/style，同 material_styles 形态）；asset.bounds 只到
+ * materials 是数组段（条目字段 name/style/render_mode）；asset.bounds 只到
  * 块名一层（二级子键不被采集 = 已知盲区，兜底 = 严格解析报错，见模块头）；scene 段是**两层**
  * 点分键（`scene.environment.hdr`）⟹ 采集器要多钻一层，且 `scene.environment` 这类中间路径
  * 由 isKnownAssetKey 认成已知（判据与「要不要再钻」同一个 declaresDeeper，两处不各写一遍）。
@@ -81,10 +81,10 @@ constexpr std::string_view kAssetProfileKeys[]{
 	"materials.alpha",
 	"materials.roughness",
 	"materials.metallic",
-	// W-A2 显式语义字段（逐材质可选；值域/未知子键判据在 :material 的 parseSurfaceModel /
+	// 显式语义字段（逐材质可选；值域/未知子键判据在 :material 的 parseRenderMode /
 	// parseWetFilm）。注意它们与条目里其它键一样是**数组元素**的子键：采集器不往数组元素里
 	// 钻 ⟹ present 里永远没有它们，未知子键由严格解析兜底（同一处已知盲区，同 asset.bounds）。
-	"materials.surface_model",
+	"materials.render_mode",
 	"materials.wet_film",
 	"pack.mustL0Diag",
 	// scene 段（两层子键 ⟹ 采集器要多钻一层，判据 = declaresDeeper；解析本体在
@@ -338,11 +338,11 @@ std::expected<void, Error> parseAssetSection(const LuaTable& root, AssetProfile&
 }
 
 /**
- * `materials` 段解析（数组形态 = material_styles 同族：{ name=..., style=... } 逐条。
+ * `materials` 段解析（数组形态：{ name=..., style=..., render_mode=... } 逐条。
  * 🔴 为什么不是 plan §3 草案的 map 形态（材质名直接当键）：Lua 表**重复键静默覆盖**，
  * 重名检测在 map 形态下结构性写不出来，而 §6 弱点①的处置要求"多命中即启动错误点名"；
  * 数组形态让重名可检，代价 = 键名从表键变成 name 字段（精确匹配判据在 materialForName）。
- * 键轨迹在段入口无条件记 name/style/alpha/roughness/metallic/surface_model/wet_film 七键
+ * 键轨迹在段入口无条件记 name/style/alpha/roughness/metallic/render_mode/wet_film 七键
  *（覆盖率护栏输入与文件内容无关）。
  * @return 结构/类型/重名违例 = Error
  */
@@ -353,7 +353,7 @@ std::expected<void, Error> parseMaterials(const LuaTable& root, AssetProfile& pr
 	trace.read.emplace_back("materials.alpha");
 	trace.read.emplace_back("materials.roughness");
 	trace.read.emplace_back("materials.metallic");
-	trace.read.emplace_back("materials.surface_model");
+	trace.read.emplace_back("materials.render_mode");
 	trace.read.emplace_back("materials.wet_film");
 	auto sec = readSection(root, "materials");
 	if (!sec)
@@ -440,11 +440,11 @@ std::expected<void, Error> parseSceneSection(const LuaTable& root, AssetProfile&
 }
 
 /**
- * 外观覆写 + 显式语义字段的写入（projectProfileStyles 的第二个动作，抽出 = 认知复杂度红线）：
- * 六枚可选字段逐个"在才写"。写进 prim 字段 ⟹ buildMaterialAssets 取首图元样本、
- * checkMaterialConsistency 逐图元比对，两侧看到同一个值（任务书约束，勿改金丝雀）。
- * 含 unlit：alpha 对 unlit 同样参与 BLEND；surface_model 的显式声明在 resolveSurfaceModel
- * 的优先序里高于 unlit；wet_film 是 G-buffer 调制数据，unlit 不读 PBR 参数但保留声明无害。
+ * 外观覆写 + 显式数值渲染模式 + 可选水膜的写入（projectProfileStyles 的第二个动作，
+ * 抽出 = 认知复杂度红线）：可选字段逐个"在才写"。写进 prim 字段 ⟹ buildMaterialAssets
+ * 取首图元样本、checkMaterialConsistency 逐图元比对，两侧看到同一个值（任务书约束，勿改金丝雀）。
+ * `render_mode` 是唯一渲染模式来源（显式覆盖物理事实回落）；style 只写显示标签；wet_film
+ * 是 G-buffer 调制数据，unlit 不读 PBR 参数但保留声明无害。
  */
 void applyMaterialOverrides(GltfPrimitive& prim, const AssetProfile::Material& m) {
 	if (m.alpha)
@@ -453,36 +453,25 @@ void applyMaterialOverrides(GltfPrimitive& prim, const AssetProfile::Material& m
 		prim.roughness = *m.roughness;
 	if (m.metallic)
 		prim.metallic = *m.metallic;
-	if (m.surfaceModel)
-		prim.surfaceModel = m.surfaceModel;
+	prim.renderMode = resolveRenderMode(prim.unlit, prim.materialExtensions.transmission,
+		m.renderMode);
 	if (m.wetFilm)
 		prim.wetFilm = m.wetFilm;
 }
 
 /**
- * 合并的**生效半边**：逐图元按精确名查表写 `prim.style` + 外观覆写/显式语义字段。与「存在半边」
- * （findUnregisteredNames）分成两个函数不是控复杂度：两条判据问的是不同的问题——「登记
- * 有没有落到图元上」与「登记的名字在不在资产里」，unlit 图元恰好是两者唯一不同答案的那一格。
- *
- * 🔴 style 与外观覆写的 unlit 口径**刻意不同**：style 落在 unlit 图元上 = warn 且**不写**
- * （KHR_materials_unlit 是资产元数据，优先级高于按名字登记）；外观覆写**不管 unlit 都写**——
- * alpha 对 unlit 图元同样参与 BLEND 混合（未命名/无贴图时尤其关键），roughness/metallic 对
- * unlit 无意义但无害（unlit 片元不读 PBR 参数）。两者不能因为共用一个 `continue` 而互相绑死。
+ * 合并的**生效半边**：逐图元按精确名查表写显示标签 `prim.style` + 外观覆写/显式语义字段。
+ * 与「存在半边」（findUnregisteredNames）分成两个函数不是控复杂度：两条判据问的是不同的问题
+ * ——「登记有没有落到图元上」与「登记的名字在不在资产里」。
+ * 显示标签与外观/渲染模式覆写各自独立：style 只给人和 GUI 看，不再因 unlit 元数据被抑制
+ * （它已不影响渲染模式/管线路由）；render_mode 显式覆盖对 unlit 同样生效（显式优先）。
  */
 void projectProfileStyles(GltfModel& model, const AssetProfile& profile) {
-	auto* logger = RLLogger::getInstance();
 	for (auto& prim : model.primitives) {
 		const AssetProfile::Material* m = materialForName(profile, prim.materialName);
 		if (!m)
 			continue;
-		if (prim.unlit) {
-			if (logger)
-				logger->warn("asset profile: 材质 '{}' 登记 style='{}'，但图元带 "
-					"KHR_materials_unlit ⟹ 资产元数据优先，本条 style 不生效（外观覆写仍写）",
-					prim.materialName, m->style);
-		} else {
-			prim.style = m->style;
-		}
+		prim.style = m->style;  // 显示标签（人/GUI），不参与任何渲染判断
 		applyMaterialOverrides(prim, *m);
 	}
 }

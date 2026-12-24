@@ -6,12 +6,12 @@ module;
  *
  * ## 这条缝的判据（职责边界，不是文件余量）
  * 本分区只答一件事：**materials 的一个条目长什么样、每个字段怎么判**——条目键白名单、
- * name/style 两串、三枚外观覆写、显式 `surface_model`、可选 `wet_film` 嵌套表。
+ * name/style 两串（style 仅显示标签）、三枚外观覆写、显式数值 `render_mode`、可选 `wet_film` 嵌套表。
  * 它不做数组遍历、不做重名检查、不记键轨迹（那是 :impl 的 parseMaterials：键表与读键点必须
  * 同单元，覆盖率护栏判的就是两者同源）。
  * 失效形态因此不同轴：本分区错了 = 某枚字段被误读或静默忽略（材质透明/表面语义漂，画面错）；
  * :impl 的材料段错了 = 条目漏读/重名放过（条数就少了）。
- * 触发点 = W-A2 加 `surface_model` / `wet_film` 时 :impl 已 476/500 代码行（现算），按职责拆而非压行数。
+ * 触发点 = W-A2 加显式语义字段（现为 `render_mode` / `wet_film`）时 :impl 已 476/500 代码行（现算），按职责拆而非压行数。
  *
  * ## 依赖方向（单向）
  * :impl `import :material;` 调 parseMaterialEntry；本分区**不** import :impl。
@@ -29,7 +29,8 @@ import :lua_read;      // isMissingKind / typeError / shapeError / readStrReq / 
 import rlstd;
 import vkerror;
 import lua_config;
-import material_lobes;  // SurfaceModel / WetFilmParams + canonical 名映射（唯一字符串表）
+import material_lobes;  // WetFilmParams（水膜 overlay）
+import render_mode;     // RenderMode / renderModeList（唯一数值渲染模式通道）
 
 namespace RGL {
 namespace {
@@ -39,10 +40,11 @@ namespace {
  * 任何拼错的多余键都被顶层 lint 漏掉（materials 是数组段，条目子键是数字，采集器不往里钻），
  * 于是 `alhpa` 这类拼写错误被静默忽略 = 透明材质又变回不透明。这里把白名单做成**启动错误**，
  * 与项目「登记错了要炸在登记处」的纪律一致（不能靠 warn：warn 一多就没人看）。
- * W-A2 增两枚语义字段：`surface_model`（显式表面模型）、`wet_film`（水膜 overlay）。
+ * W-A2 增两枚语义字段：`render_mode`（显式数值渲染模式，取代旧 surface_model 字符串）、
+ * `wet_film`（水膜 overlay）。
  */
 constexpr std::string_view kMaterialEntryKeys[]{
-	"name", "style", "alpha", "roughness", "metallic", "surface_model", "wet_film"};
+	"name", "style", "alpha", "roughness", "metallic", "render_mode", "wet_film"};
 
 /**
  * 单枚键是否属于 materials 条目白名单（kMaterialEntryKeys 的精确成员判据）。
@@ -71,28 +73,34 @@ bool isKnownFilmKey(std::string_view key) {
 }
 
 /**
- * `materials[].surface_model`：可选非空串，只认 material_lobes 的五个 canonical 名。
- * 缺键 = nullopt；非串 / 空串 / 未知名（含大小写不符）= 启动错误，点名路径与**实得值**。
- * 不按材质名猜、不小写化：拼写就是契约（surfaceModelFromName 是唯一映射表）。
+ * `materials[].render_mode`：可选**数值**枚举（`RenderMode` 固定数值 anchor，0..18）。
+ * 缺键 = nullopt；非数 / 非整数 / 非有限 / 越界 = 启动错误，点名路径与**实得值**。
+ * 只收数值：字符串（含旧 `surface_model` 五名）、布尔、表一律拒收——渲染模式只走数值通道，
+ * 字符串只留给人和 GUI。
  * @param item 条目表
  * @param i    条目序号（1 起，错误路径点名用）
  */
-std::expected<std::optional<SurfaceModel>, Error> parseSurfaceModel(const LuaTable& item, int i) {
-	const std::string path = fmt::format("materials[{}].surface_model", i);
-	const LuaType ty = item["surface_model"].get_type();
+std::expected<std::optional<RenderMode>, Error> parseRenderMode(const LuaTable& item, int i) {
+	const std::string path = fmt::format("materials[{}].render_mode", i);
+	const double maxValue = static_cast<double>(kRenderModes.size() - 1);
+	const LuaType ty = item["render_mode"].get_type();
 	if (isMissingKind(ty))
 		return {std::nullopt};
-	if (ty != LuaType::String)
-		return std::unexpected(typeError(path, "string", ty));
-	const std::string value = item["surface_model"].asString().value_or(std::string{});
-	if (value.empty())
-		return std::unexpected(shapeError(path, "不得为空串（实得 \"\"）"));
-	const auto model = surfaceModelFromName(value);
-	if (!model)
+	if (ty == LuaType::String) {
+		const std::string text = item["render_mode"].asString().value_or(std::string{});
 		return std::unexpected(shapeError(path,
-			fmt::format("未知表面模型 \"{}\"（只接受 {}；大小写敏感、不按材质名猜）", value,
-				surfaceModelList())));
-	return {*model};
+			fmt::format("须为整数 RenderMode 数值 0..{}，实得字符串 \"{}\"（字符串只留给显示/GUI，"
+				"不再作为渲染模式来源）", maxValue, text)));
+	}
+	if (ty != LuaType::Number)
+		return std::unexpected(typeError(path, "number", ty));
+	const double value = item["render_mode"].asDouble().value_or(0.0);
+	if (!std::isfinite(value) || value < 0.0 || value > maxValue
+		|| value != static_cast<double>(static_cast<uint32_t>(value)))
+		return std::unexpected(shapeError(path,
+			fmt::format("须为整数 RenderMode 数值 0..{}（可取值: {}），实得 {}", maxValue,
+				renderModeList(), value)));
+	return static_cast<RenderMode>(static_cast<uint32_t>(value));
 }
 
 /**
@@ -215,7 +223,7 @@ std::expected<void, Error> validateMaterialEntryKeys(const LuaTable& item, int i
 			continue;
 		if (!isKnownMaterialEntryKey(*key))
 			return std::unexpected(shapeError(fmt::format("materials[{}].{}", i, *key),
-				"未知键（条目只认 name/style/alpha/roughness/metallic/surface_model/wet_film，拼错不放行）"));
+				"未知键（条目只认 name/style/alpha/roughness/metallic/render_mode/wet_film，拼错不放行）"));
 	}
 	return {};
 }
@@ -255,8 +263,8 @@ std::expected<void, Error> readAppearanceOverrides(const LuaTable& item, int i,
 }  // namespace
 
 /**
- * materials 单条目解析（name/style 两串必填 + 三枚外观覆写可选 + surface_model / wet_film
- * 显式语义字段可选；重名检查在调用方 :impl 的 parseMaterials——它要全表）。
+ * materials 单条目解析（name/style 两串必填（style 仅显示标签）+ 三枚外观覆写可选 +
+ * render_mode / wet_film 显式语义字段可选；重名检查在调用方 :impl 的 parseMaterials——它要全表）。
  * 未知键 / 覆写越界 / 覆写非数 / 语义字段非法 = 启动错误，消息点名到 `materials[N].<key>`。
  * @param item 条目表
  * @param i    条目序号（1 起，错误路径点名用）
@@ -277,11 +285,11 @@ std::expected<AssetProfile::Material, Error> parseMaterialEntry(const LuaTable& 
 		entry.style = *s;
 	if (auto a = readAppearanceOverrides(item, i, entry); !a)
 		return std::unexpected(a.error());
-	// 显式语义字段：surface_model（五名之一）/ wet_film（在场即五字段全必填）。
-	if (auto s = parseSurfaceModel(item, i); !s)
+	// 显式语义字段：render_mode（数值枚举）/ wet_film（在场即五字段全必填）。
+	if (auto s = parseRenderMode(item, i); !s)
 		return std::unexpected(s.error());
 	else
-		entry.surfaceModel = *s;
+		entry.renderMode = *s;
 	if (auto w = parseWetFilm(item, i); !w)
 		return std::unexpected(w.error());
 	else

@@ -610,16 +610,6 @@ class Piece:
     #                （封闭 + 一致 + 连通 + 一个外向种子 ⟹ 全表面朝外）。
     radial: bool = True
     closed: bool = True
-    # ── blend_lit（债-134）加的一枚：材质名**故意**含 "Emissive"/"Foliage" 以走 material_styles
-    # 连连看（透明/延迟的 vegetation、light 类别变体）。默认 False = 下面那条"名字会被静默改路由"
-    # 的防御照旧生效，既有九个场景一个字节不变。
-    # 🔴 为什么需要这枚旗：那条防御保护的是**闭式颜色预测**（名字改路由 ⟹ 预期值作废），而
-    # blend_lit 按台账裁决**不写闭式**（透明光照的闭式要复刻 BRDF+IBL+CSM，成本 > 收益），
-    # 防御的前提在这里不成立，但防御本身不能拆（blend_sort 还靠它）。⟹ 加显式 opt-in，
-    # 而不是放宽条件。开了这枚 = 作者声明"我知道这个名字会换管线，且本靶不预测像素值"。
-    # ⚠ 它**不**豁免 BLEND+emissive 那条（债-131）：本靶的 light 件 emissive 恒 None，
-    # 走的是"名字换类别变体、自发光电平为 0"的形态，×1/4 那个未决系数根本不进算式。
-    style_routed: bool = False
     # ── 纹理面（默认全关 = 既有五个场景一个字节都不变）────────────────────────
     # 三条加载器契约见文件头「TEXCOORD_0 / TANGENT / normalTexture」段（①index 是 images[]
     # 下标 ②图片必须内嵌 ③normal 走 linear 上传且会生成 mip 链）。
@@ -648,20 +638,6 @@ class Piece:
     def __post_init__(self):
         if not self.palette_free and self.color not in PAL.values():
             raise ValueError(f"piece {self.name}: color {self.color} not in fixed PAL")
-        # 材质名连连看防御（material_styles pattern：材质名含 "Emissive" →
-        # light 风格、含 "Foliage" → 植被风格）：非自发光 piece 的名字若意外包含这两个
-        # 子串，会被静默改路由、渲染到另一条管线上，piece 颜色对应的"预期值"整个作废。
-        # style_routed=True = 作者显式声明这次路由是设计（见字段注）。
-        if (self.emissive is None and not self.style_routed
-                and ("Emissive" in self.name or "Foliage" in self.name)):
-            raise ValueError(f"piece {self.name}: name would be style-routed by "
-                             f"material_styles pattern; rename it")
-        # 反向对账（阳性锚点，缺则 style_routed 变成"关掉防御的万能钥匙"）：开了旗却名字
-        # 不含任何 pattern ⟹ 防御被白关了一次而路由没换，作者意图与产物不符。
-        if self.style_routed and not ("Emissive" in self.name or "Foliage" in self.name):
-            raise ValueError(f"piece {self.name}: style_routed=True 但名字不含 "
-                             f"Emissive/Foliage —— 这枚旗的唯一作用是声明"
-                             f"「这次静默改路由是设计」，名字不命中 pattern 就是白关防御")
         # 透明混合管线刀3 加的两条构建期闸门（默认值下两条恒不触发 = 既有场景零影响）：
         if not 0.0 < self.alpha <= 1.0:
             raise ValueError(f"piece {self.name}: alpha {self.alpha} 不在 (0,1]")
@@ -719,6 +695,10 @@ class Scene:
     # 刻意与 name 分开：manifest 里的 scene 字段要能带上参数（自描述），文件名也要，
     # 但 SCENES 注册表要求 name 是稳定键。
     out_name: str | None = None
+    # 非 None = 同时写同名 `.rgl.lua` sidecar 的 materials 段（数值 render_mode 通道）。
+    # 条目 shape = {"name": str, "style": str, "render_mode": int}；默认 None = 既有场景
+    # 不产出 sidecar，字节不变。
+    sidecar_materials: list | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -2026,11 +2006,11 @@ def scene_blend_sort() -> Scene:
 # 任何"只给一臂改几何"的写法都会让另一臂跟着变，所以想不同源都难。
 #
 # ## 为什么是三支 lit 变体、为什么 α 取两档
-# 三个 pane 的**材质名**分别命中 material_styles 的两条 pattern（qa/configs/blend_lit/scene.lua
-# 自带那两条；债-161 批 B 起出厂配置与 C++ 默认集都不再有 pattern）（"Foliage"
-# → vegetation、"Emissive" → light），第三条不命中 = pbr 回落。⟹ 一次运行把
+# 三个 pane 的**数值渲染模式**由生成器同时写出的同名 sidecar（`.rgl.lua` 的
+# `materials[].render_mode`，固定数值 anchor：Vegetation=2 / Light=5）声明；材质名仍故意
+# 保留 Foliage/Emissive 子串作反例载荷（证明名字/style 不再影响渲染模式）。⟹ 一次运行把
 # transparent / transparent_vegetation / transparent_light 三支 SPV 全打上像素。
-# （OPAQUE 臂同名字走 deferred_geometry 那三格 —— 名字换的是**族**，两臂各得其所。）
+# （OPAQUE 臂同名字/同 sidecar 走 deferred_geometry —— render_mode 换的是**族内模式**，两臂各得其所。）
 # α 取 0.25 与 0.5 两档：blend_sort 的教训是单个 α 能被「某种取整恰好蒙对」糊过去，
 # 两个互不相同的 α 各命中一次才堵得掉。本靶不预测像素值，但同一枚纪律不花钱。
 #
@@ -2059,17 +2039,17 @@ BLEND_LIT_XS = (-3.0, 0.0, 3.0)  # 三个 pane 的 node 原点 x（互不重叠�
 # 故写成常量并由 manifest 带出去给 imgqa 侧对账，不在 C++ 里重抄。
 BLEND_LIT_BACK = 16.0
 BLEND_LIT_BACK_Z = -2.0
-# (piece 名, PAL 色, α, 设计意图)。名字里的 Foliage/Emissive 是**载荷**，不是手滑：
-# material_styles 靠它把类别变体路由出来（见头注），故 style_routed 由名字派生（见下面构造处）。
+# (piece 名, PAL 色, α, 设计意图)。名字里的 Foliage/Emissive 是**反例载荷**（曾经的
+# material_styles 命名连连看）；今天渲染模式只由同名 sidecar 的数值 render_mode 决定。
 _BLEND_LIT_PANES = (
     ("pane_pbr", "red", 0.25,
-     "不命中 material_styles 任何 pattern ⟹ 回落 transparent 本体（pbr 前向）；α=0.25"),
+     "默认 OpaquePbr（render_mode=0）⟹ 透明族回落 transparent 本体（pbr 前向）；α=0.25"),
     ("pane_Foliage", "green", 0.5,
-     "名字含 Foliage ⟹ style=vegetation ⟹ BLEND 臂走 transparent_vegetation、"
-     "OPAQUE 臂走 deferred_geometry_vegetation；α=0.5"),
+     "显式 render_mode=2（Vegetation）⟹ BLEND 臂 transparent_vegetation、"
+     "OPAQUE 臂 deferred_geometry_vegetation；名字含 Foliage 但不再参与匹配；α=0.5"),
     ("pane_Emissive", "yellow", 0.25,
-     "名字含 Emissive ⟹ style=light ⟹ BLEND 臂走 transparent_light、OPAQUE 臂走 "
-     "deferred_geometry_light；emissive 恒 None（债-131 的 ×1/4 不进算式）；α=0.25"),
+     "显式 render_mode=5（Light）⟹ BLEND 臂 transparent_light、OPAQUE 臂 "
+     "deferred_geometry_light；名字含 Emissive 但不再参与匹配；emissive 恒 None；α=0.25"),
 )
 
 
@@ -2119,14 +2099,20 @@ def scene_blend_lit(blend: bool = True) -> Scene:
         intent="OPAQUE PBR 背景（**两臂都 OPAQUE**）：给混合提供 dst，也是「无 pane 参考点」"
                "所在。α 恒 1 = 两臂同值，不参与单变量"))
     for (name, color, alpha, intent), x in zip(_BLEND_LIT_PANES, BLEND_LIT_XS):
-        # 旗由名字派生而不是逐枚手写：命中 pattern 的那两枚才是"设计过的路由"，
-        # 手写会漂（改名字忘了改旗 → 要么白关防御、要么被反向检查打回）
         s.pieces.append(Piece(
             name, _xy_quad(BLEND_LIT_PANE), PAL[color],
             alpha=(alpha if blend else 1.0),
-            style_routed=("Emissive" in name or "Foliage" in name),
             translation=(x, 0.0, BLEND_LIT_Z), radial=False, closed=False, roughness=0.35,
             intent=intent + ("" if blend else "（OPAQUE 臂：α 归 1，本件走 deferred 族）")))
+    # 数值渲染模式走同名 sidecar（models/<stem>.rgl.lua 的 materials 段）：名字/style 只作
+    # 显示与反例载荷。固定数值 anchor = rgl/base/render_mode.cppm（0=OpaquePbr,
+    # 2=Vegetation, 5=Light）——与 tests/test_render_mode.cppm 的锚点对账。
+    s.sidecar_materials = [
+        {"name": name, "style": ("pbr" if name == "pane_pbr"
+                                 else "vegetation" if name == "pane_Foliage" else "light"),
+         "render_mode": (0 if name == "pane_pbr" else 2 if name == "pane_Foliage" else 5)}
+        for (name, _color, _alpha, _intent) in _BLEND_LIT_PANES
+    ]
     # ── 自检：背景板必须在自身深度上铺满整屏（"背景板可见竖条"的区域归因依赖它）────────
     # 不写死数字：用同一个投影算子在 backdropZ 处算视锥半尺寸，与 BLEND_LIT_BACK 比。
     bh, _ = blend_lit_projection(BLEND_LIT_BACK_Z)
@@ -4244,7 +4230,7 @@ class GlbBuilder:
             attrs["TANGENT"] = self._add_accessor(tan_bytes, n, "VEC3", COMP_F32, None)
 
         mat: dict = {
-            "name": piece.name,  # 引擎 material_styles 连连看的匹配字段（见 Piece 校验）
+            "name": piece.name,  # 显示/调试名（渲染模式不再靠材质名匹配；见 sidecar render_mode）
             "pbrMetallicRoughness": {
                 # 三因子全部显式写出（含 metallic/roughness）：不吃 tinygltf / 规范默认值，
                 # manifest 的 color 与 JSON 的 baseColorFactor 才能做精确相等校验。
@@ -5040,6 +5026,19 @@ def main(argv=None) -> int:
         stem = scene.out_name or scene.name
         (out / f"{stem}.glb").write_bytes(glb)
         (out / f"{stem}.manifest.json").write_text(manifest_json, encoding="ascii")
+        if scene.sidecar_materials is not None:
+            lines = [
+                "-- %s.rgl.lua —— tools/qa_scenes.py 生成（同名 glb 的 sidecar）。" % stem,
+                "-- 渲染模式只走数值 render_mode（固定 anchor = rgl/base/render_mode.cppm）；",
+                "-- style 只是显示标签。材质名里的 Foliage/Emissive 是反例载荷（不再参与匹配）。",
+                "return {",
+                "    materials = {",
+            ]
+            for m in scene.sidecar_materials:
+                lines.append('        { name = "%s", style = "%s", render_mode = %d },'
+                             % (m["name"], m["style"], m["render_mode"]))
+            lines += ["    },", "}"]
+            (out / f"{stem}.rgl.lua").write_text("\n".join(lines) + "\n", encoding="utf-8")
         # transparent_gi 另发一张**暗中性程序化 HDR**：它放在 build/rgl/env/（引擎
         # `environment.hdr` 的相对根 = CWD=build/rgl），与 glb/manifest 同一次生成。
         # 为什么必须程序化：RTGI 天空表直接解码这张 HDR，而 IBL 另受 intensity 缩放；

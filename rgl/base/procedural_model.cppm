@@ -35,9 +35,9 @@ module;
  *
  * 任务书给的形状是 `makeProceduralModel(const ProceduralMesh&, std::string_view name)`。
  * 落不下去：`GltfModel` 里**没有任何字段承载"这份模型叫什么"**（只有 primitives / bounds /
- * bufferData / images），唯一的字符串槽是 `GltfPrimitive::materialName`，而它是
- * `resolvePipelineSpecName` 的 pattern 子串匹配对象（植被路由判据「Foliage」前缀）——把模型名
- * 塞进材质名 = 让一个"叫什么"的元数据悄悄获得改管线规格的权力，正是本项目点名的形态。
+ * bufferData / images），唯一的字符串槽是 `GltfPrimitive::materialName`（资产官方元数据 /
+ * sidecar 精确名查表键 + 显示）——把模型名塞进材质名 = 让一个"叫什么"的元数据污染资产身份；
+ * 渲染模式走数值 `RenderMode` 通道，名字不再有改管线规格的权力，但这条接口纪律仍成立。
  * 先例也站在"名字不住模型里"：`aa_target` 的 `GltfModel` 不设 materialName，去重键
  * `aaTarget::kModelKey` 住模块常量。**⟹ 键归调用方**（下一个刀在 `main:assets` 里给）。
  *

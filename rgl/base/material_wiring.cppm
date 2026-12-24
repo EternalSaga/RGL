@@ -5,20 +5,21 @@ export module material_wiring;
 import rlstd;
 import vkerror;
 import lua_config;
+import render_mode;  // WiringRoute::mode（唯一数值渲染模式通道；装载期把显示名一次转成枚举）
 
 /**
- * material_wiring —— 「建模材质风格 × 渲染族 → 管线规格 → SPV」接线表的装载器与纯判据。
+ * material_wiring —— 「渲染模式 × 渲染族 → 管线规格 → SPV」接线表的装载器与纯判据。
  *
  * ## 为什么是一条缝（职责边界，不是"文件有空位"）
  * 接线数据（哪几格、指向哪个 SPV）住在数据档 `configs/material_wiring.lua`，由 lua_cpp 的
  * 配置层 VM 读取；接线**逻辑**（blend 永不查 deferred 族、缺格回落到哪）住在 C++ 的
- * `resolveSpecName` / 既有 `scene_config::resolvePipelineSpecName`。这刀只做数据归一 + 校验 +
- * dump 面；引擎侧默认集与 `configs/scene.lua` 的切换在刀 2，故本刀不改任何渲染行为。
+ * `resolveSpecName` / 既有 `scene_config::resolvePipelineSpecName`。运行期查表按数值
+ * `RenderMode`；数据档里的可读 `mode` 名只在装载边界一次转成枚举（未知值拒启动）。
  *
  * ## 强校验 = 这刀的判据本体（替代被搬走的编译期表长）
  * 坏档一律 `unexpected(ConfigLoadFailed)`，消息带「第 N 条 + 键名」，绝不静默回落缺省：
- * 未知顶层/条目键 · 必填键缺或非串 · spec 名重 · route 的 style×family 重 ·
- * family 非枚举值 · route 指向不存在的 spec · style×family 重名。
+ * 未知顶层/条目键 · 必填键缺或非串 · spec 名重 · route 的 mode×family 重 ·
+ * family 非枚举值 · mode 不在 RenderMode 清单 · route 指向不存在的 spec。
  * 旧版"两族同数成对"已随材质类别运行时化作废（deferred 无风格维度），见 validateRoutes。
  *
  * ## 已知盲区（留文本层，不假装解决）
@@ -38,22 +39,16 @@ export struct WiringSpec {
 	std::string frag;
 };
 
-/** 一条接线：style（风格键）× family（族）→ 规格名。 */
+/** 一条接线：数值 RenderMode × family（族）→ 规格名。 */
 export struct WiringRoute {
-	std::string style;
+	RenderMode mode = RenderMode::OpaquePbr;
 	WiringFamily family = WiringFamily::Deferred;
 	std::string spec;
 };
 
-/** 一条退役中的材质名 pattern 兜底（有序，首中语义）。 */
-export struct WiringPattern {
-	std::string pattern;
-	std::string style;
-};
-
-/** 完整接线表：两族回落 + 四段数据。 */
+/** 完整接线表：两族回落 + 两段数据（材质名 pattern 兜底已删除，不得再决定渲染）。 */
 export struct MaterialWiring {
-	/** 两族缺格回落值（"pbr" 风格不上 routes，就是这两枚本身）。 */
+	/** 两族缺格回落值（OpaquePbr 不上 routes，就是这两枚本身）。 */
 	struct Fallback {
 		std::string deferred;
 		std::string transparent;
@@ -61,7 +56,6 @@ export struct MaterialWiring {
 	Fallback fallback;
 	std::vector<WiringSpec> specs;
 	std::vector<WiringRoute> routes;
-	std::vector<WiringPattern> patterns;
 };
 
 /// 接线数据档文件名（引擎相对 CWD=build/rgl，imgqa 从源码树 projectRoot 拼，内容同源）。
@@ -83,18 +77,19 @@ export std::expected<MaterialWiring, Error> loadMaterialWiringText(std::string_v
 	std::string_view name);
 
 /**
- * 纯函数：style + family → 规格名；该族没登记这个 style（含 "pbr"）= 该族 fallback。
+ * 纯函数：RenderMode + family → 规格名（按数值查表，无字符串匹配）；该族没登记这个 mode
+ * （含 OpaquePbr）= 该族 fallback。
  * 🔴 本函数只做"按族查表"这一维；"blend 永不查 deferred 族"那道护栏不在这里——它在
  * `scene_config::resolvePipelineSpecName` 的查序里，结构上不可能绕过。两处别混。
  */
-export std::string_view resolveSpecName(const MaterialWiring& wiring, std::string_view style,
+export std::string_view resolveSpecName(const MaterialWiring& wiring, RenderMode mode,
 	WiringFamily family);
 
 /** 规格名 → SPV 路径对；未登记 = nullptr。 */
 export const WiringSpec* findSpec(const MaterialWiring& wiring, std::string_view name);
 
 /**
- * imgqa 合成 profile 用的 styles 段（material_styles + deferred_styles + transparent_styles）。
+ * imgqa 合成 profile 用的模式表段（deferred_styles + transparent_styles，按 RenderMode 显示名）。
  * 从数据档派生而非手写第二份：合成 profile 与工厂真相同源。
  */
 export std::string syntheticStyleLua(const MaterialWiring& wiring);

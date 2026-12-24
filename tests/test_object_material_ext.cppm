@@ -4,7 +4,7 @@ module;
  * （per-object 材质扩展表条目的唯一生产点）。
  *
  * 被测 = `render_list` 的 `fillObjectMaterialExt`（`:object_tables` 分区定义、主接口导出）+
- * `gltf_material::normalYSignOf` + `material_lobes::resolveSurfaceModel` 的落 tag 结果。
+ * `gltf_material::normalYSignOf` + `render_mode::surfaceModelOf` 的落 tag 结果。
  * 这些是「资产字段 → GPU 表条目」的唯一映射：错了**没有任何运行期错误信号**——法线静默
  * 翻向、清漆/织物静默消失、透射参数错位到另一个字段、光瓣 tag 或水膜参数静默丢失，画面
  * 只是"看起来不一样"，VVL 与日志全绿。
@@ -17,9 +17,8 @@ module;
  *  3. gl/dx 约定符号两向。
  *  4. 出参**整体覆写**：带旧垃圾值的条目也必须被冲掉（含 W-A3a 的尾字段——否则"无扩展"
  *     对象会继承上一对象的光瓣/水膜）。
- *  5. W-A3a：五个显式 `SurfaceModel` 逐个落 tag（数值 = shader `kSurfaceModel*` 锚点）；
- *     兼容回落表（nullopt → unlit > transmission>0 > vegetation > opaque；Light 落 opaque；
- *     `WaterBody` 只能显式）。
+ *  5. W-A3a + RenderMode：`MaterialAsset::renderMode` 纯投影到 shader `kSurfaceModel*` 锚点；
+ *     消费点不再二次猜测（transmission/materialClass 不覆盖已解析的 renderMode；Light 落 opaque）。
  *  6. W-A3a：`wet_film` 在场 = 五字段逐槽；缺席 = 全零（amount 0 = 中性，见 scene.slang）。
  *
  * ## 变异红线声明（哪个变异让我红）
@@ -29,8 +28,9 @@ module;
  *  M4 填充改成"只在字段非默认时写"（不整体覆写）→ 用例 4 红；
  *  M5 `transmission` 与 `thickness` 对调 → 用例 2 红（探针值互不相等）；
  *  M6 丢掉 `.wetFilm` 映射（尾字段恒 0）→ 用例 2 的 wet 逐槽 + 用例 6 红；
- *  M7 `.surfaceModel` 写死 `OpaquePbr`（不调 resolveSurfaceModel）→ 用例 2（显式 Vegetation）
- *     + 用例 5 的显式表与 transmission/vegetation/unlit 回落行全红。
+ *  M7 `.surfaceModel` 写死 `OpaquePbr`（不调 surfaceModelOf）→ 用例 2（Vegetation）
+ *     + 用例 5 的模式表全红；
+ *  M8 `fillObjectMaterialExt` 改回按 `materialClass`/transmission 猜测 → 用例 5b（消费点不重判）红。
  */
 #include <doctest/doctest.h>
 #include <glm/glm.hpp>
@@ -45,6 +45,7 @@ import scene_forward_types_generated;  // ObjectMaterialExt / MaterialClass
 import asset_table;   // MaterialAsset
 import gltf_material; // GltfMaterialExtensions / normalYSignOf
 import material_lobes;  // SurfaceModel / WetFilmParams（W-A3a 数据面）
+import render_mode;     // RenderMode / surfaceModelOf
 
 namespace RGL {
 namespace {
@@ -62,9 +63,9 @@ MaterialAsset probeMaterial(bool dx) {
 	m.materialExtensions.sheenColor = glm::vec3{0.875f, 0.3125f, 0.0625f};
 	m.materialExtensions.sheenRoughness = 0.4375f;
 	m.normalConventionDx = dx;
-	// W-A3a：显式 Vegetation(2) 刻意与 transmission>0 的回落（TransmissivePbr=1）不同值
-	// ⟹ 「显式优先」在逐字段用例里也可见，不是只有表驱动用例才覆盖。
-	m.surfaceModel = SurfaceModel::Vegetation;
+	// W-A3a + RenderMode：数值通道 Vega(2) 刻意与 transmission>0 的默认回落
+	// （TransmissivePbr=1）不同值 ⟹ 投影结果由 renderMode 决定，不二次猜测。
+	m.renderMode = RenderMode::Vegetation;
 	m.wetFilm = WetFilmParams{
 		.amount = 0.25f, .thickness = 0.5f, .absorption = glm::vec3{0.125f, 0.25f, 0.375f},
 		.ior = 1.25f, .roughness = 0.75f};
@@ -120,7 +121,7 @@ TEST_CASE("fillObjectMaterialExt：十六个字段逐槽落位（探针值互不
 	CHECK(ext.sheenRoughness == 0.4375f);
 	CHECK(ext.sheenColor == glm::vec4(0.875f, 0.3125f, 0.0625f, 0.0f));
 	CHECK(ext.normalYSign == 1.0f);
-	// W-A3a：显式 Vegetation = shader 锚点 2（不是 transmission>0 的回落 1）。
+	// W-A3a + RenderMode：Vegetation 投影 = shader 锚点 2（不是 transmission>0 的 1）。
 	CHECK(ext.surfaceModel == 2u);
 	CHECK(ext.wetAmount == 0.25f);
 	CHECK(ext.wetThickness == 0.5f);
@@ -179,24 +180,27 @@ TEST_CASE("fillObjectMaterialExt：整体覆写（旧垃圾值必须被冲掉，
 	CHECK(ext.surfaceModel == 0u);
 }
 
-TEST_CASE("fillObjectMaterialExt：显式 SurfaceModel 五个值逐个落 tag（数值 = shader 锚点）") {
+TEST_CASE("fillObjectMaterialExt：RenderMode 五个基础模式逐个落 tag（数值 = shader 锚点）") {
 	// 期望值是 material_lobes.slang 的 kSurfaceModel* 字面量（0..4），不取 C++ enum 的值。
 	struct Row {
-		SurfaceModel model;
+		RenderMode mode;
 		uint32_t tag;
 	};
 	const Row rows[] = {
-		{SurfaceModel::OpaquePbr, 0u},
-		{SurfaceModel::TransmissivePbr, 1u},
-		{SurfaceModel::Vegetation, 2u},
-		{SurfaceModel::UnlitEmissive, 3u},
-		{SurfaceModel::WaterBody, 4u},
+		{RenderMode::OpaquePbr, 0u},
+		{RenderMode::TransmissivePbr, 1u},
+		{RenderMode::Vegetation, 2u},
+		{RenderMode::UnlitEmissive, 3u},
+		{RenderMode::WaterBody, 4u},
+		{RenderMode::Light, 0u},
+		{RenderMode::ProcLeaf, 2u},
+		{RenderMode::ProcBrick, 0u},
 	};
 	for (const Row& r : rows) {
 		INFO("tag = ", r.tag);
 		MaterialAsset m;
-		m.surfaceModel = r.model;
-		// 反向干扰：legacy 类别与 transmission 都指向别的模型 ⟹ 显式必须赢。
+		m.renderMode = r.mode;
+		// 反向干扰：legacy 类别与 transmission 都指向别的模型 ⟹ 已解析的 renderMode 必须赢。
 		m.materialClass = MaterialClass::Unlit;
 		m.materialExtensions.transmission = 1.0f;
 		ObjectMaterialExt ext;
@@ -205,37 +209,29 @@ TEST_CASE("fillObjectMaterialExt：显式 SurfaceModel 五个值逐个落 tag（
 	}
 }
 
-TEST_CASE("fillObjectMaterialExt：兼容回落（nullopt → unlit > transmission>0 > vegetation > opaque）") {
-	struct Row {
-		MaterialClass cls;
-		float transmission;
-		uint32_t tag;
-		const char* why;
-	};
-	const Row rows[] = {
-		{MaterialClass::Pbr, 0.0f, 0u, "普通不透明"},
-		{MaterialClass::Unlit, 1.0f, 3u, "unlit 压过 transmission"},
-		{MaterialClass::Pbr, 0.25f, 1u, "transmission>0 → 透射"},
-		{MaterialClass::Vegetation, 0.0f, 2u, "植被"},
-		{MaterialClass::Light, 0.0f, 0u, "灯不是 unlit 表面 → opaque"},
-	};
-	for (const Row& r : rows) {
-		INFO(r.why);
-		MaterialAsset m;
-		m.materialClass = r.cls;
-		m.materialExtensions.transmission = r.transmission;
-		ObjectMaterialExt ext;
-		fillObjectMaterialExt(ext, m);
-		CHECK(ext.surfaceModel == r.tag);
-	}
-	// WaterBody 只能显式：任何 legacy 组合都不得猜出 4。
+TEST_CASE("fillObjectMaterialExt：消费点不二次猜测（renderMode 唯一；WaterBody 只显式可得）") {
+	// 反向干扰：materialClass/transmission 指向别的模型，但 renderMode 已解析为 OpaquePbr
+	// ⟹ fillObjectMaterialExt 必须直接投影 renderMode（不重新按 legacy 事实回落）。
+	MaterialAsset m;
+	m.renderMode = RenderMode::OpaquePbr;
+	m.materialClass = MaterialClass::Unlit;
+	m.materialExtensions.transmission = 1.0f;
+	ObjectMaterialExt ext;
+	fillObjectMaterialExt(ext, m);
+	CHECK(ext.surfaceModel == 0u);
+	// 反向：renderMode = UnlitEmissive 但 transmission=0 / class=Pbr 仍落 3。
+	m.renderMode = RenderMode::UnlitEmissive;
+	m.materialClass = MaterialClass::Pbr;
+	m.materialExtensions.transmission = 0.0f;
+	fillObjectMaterialExt(ext, m);
+	CHECK(ext.surfaceModel == 3u);
+	// WaterBody 只能显式：默认 MaterialAsset（OpaquePbr）与 transmission/class 组合都不得猜出 4。
 	for (const MaterialClass cls : {MaterialClass::Pbr, MaterialClass::Vegetation,
 			 MaterialClass::Light, MaterialClass::Unlit}) {
-		MaterialAsset m;
-		m.materialClass = cls;
-		m.materialExtensions.transmission = 1.0f;
-		ObjectMaterialExt ext;
-		fillObjectMaterialExt(ext, m);
+		MaterialAsset d;
+		d.materialClass = cls;
+		d.materialExtensions.transmission = 1.0f;
+		fillObjectMaterialExt(ext, d);
 		CHECK(ext.surfaceModel != 4u);
 	}
 }

@@ -3,8 +3,6 @@ module;
 export module material_lobes;
 
 import rlstd;
-import material_class;               // resolveSurfaceModel 读既有管线类别（不新增运行期枚举）
-import scene_forward_types_generated;  // MaterialClass 枚举本体（material_class 不导出它）
 
 /**
  * material_lobes —— 材质光瓣分账的 **C++ 镜像**（W-A1）。
@@ -289,40 +287,6 @@ export [[nodiscard]] inline MaterialLobes deriveMaterialLobes(CanonicalMaterial 
 		: dielectricF0;
 	return o;
 }
-
-/**
- * 兼容层：显式 `SurfaceModel` 优先，否则按既有事实回落（A2 资产读入口用）。
- *
- * 回落次序（每一条都对应现行消费者的真实分支，不按材质名猜）：
- *   1. `legacyClass == Unlit` → `UnlitEmissive`（KHR_materials_unlit 资产元数据，
- *      现行由独立 SPV 特化承载）；
- *   2. `saturate(transmission) > 0` → `TransmissivePbr`（transparent.frag 的透射分支判据）；
- *   3. `legacyClass == Vegetation` → `Vegetation`；
- *   4. 其余 → `OpaquePbr`。
- *
- * `WaterBody` **只能显式声明**，本函数永不返回它（水面不靠材质名猜）。
- * `MaterialClass::Light` 也落 `OpaquePbr`：灯是发光的光照类别，不是 unlit 表面；
- * 自发光在 canonical `emissive`，光照类别仍由 material_class 管线类别承载。
- * 未知名 `MaterialClass` 同样落 `OpaquePbr`（保守回落，不静默变成 unlit）。
- *
- * @param explicitModel 资产显式声明的模型（nullopt = 未声明）
- * @param legacyClass   既有管线材质类别
- * @param transmission  材质扩展里的 transmission 作者值
- * @return 解析出的表面模型（显式声明永远优先）
- */
-export [[nodiscard]] inline SurfaceModel resolveSurfaceModel(std::optional<SurfaceModel> explicitModel,
-	MaterialClass legacyClass, float transmission) {
-	if (explicitModel)
-		return *explicitModel;
-	if (legacyClass == MaterialClass::Unlit)
-		return SurfaceModel::UnlitEmissive;
-	if (detail::lobeSaturate(transmission) > 0.0f)
-		return SurfaceModel::TransmissivePbr;
-	if (legacyClass == MaterialClass::Vegetation)
-		return SurfaceModel::Vegetation;
-	return SurfaceModel::OpaquePbr;
-}
-
 
 /**
  * W-A3c-0：行为差异位（镜像 shader `material_transport.slang` 的 kMaterialBehavior*）。

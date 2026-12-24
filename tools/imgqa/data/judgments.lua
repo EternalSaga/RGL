@@ -1005,7 +1005,7 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
       "tools/smoke.py 的 count_severities（同一口径的 Python 侧实现，跨语言无法共享实现，故两处注释互指——改一处必须改另一处）",
       "rgl/utils.cppm 的 vulkanDebugCallback（severity 映射的真相源：什么落 [error]）",
       "本机实测（2026-10-24）：两臂各一次启动，[error] = 0 + 0（`just smoke` 对同一份冻结配置独立读数亦为 errors=0 warnings=0）",
-      "⚠ 读数已过时到 2026-10-27（债-161 批 B）：本条判据只看 [error]，warning 侧现在**按设计**有 3 条（models/blend_lit.rgl.lua 不存在 = sidecar 门关 1 条 + pane_Foliage/pane_Emissive 各 1 条 pattern 回落点名）。后两条正是本靶靠 pattern 路由的证据，不是回归；本靶的 material_styles 已随 C++ 默认集删除而写进qa/configs/blend_lit/scene.lua 自己（不写 = 三支 pane 只剩一支 SPV 在画）",
+      "2026-12-24 起三支 pane 的渲染模式走 tools/qa_scenes.py 同时生成的同名 sidecar 数值 render_mode（0/2/5），不再有 pattern 回落警告；material_styles 已整路删除。本条判据只看 [error]，warning 侧不覆盖",
     },
   },
   {

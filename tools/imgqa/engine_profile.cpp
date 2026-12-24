@@ -613,12 +613,13 @@ void writeSyntheticDiagnosticsLua(const std::string& outDir, const ProfileOpts& 
         + lb(o.picking) + ",\n  rpc = true,\n  rpc_port = 8788,\n}\n");
 }
 
-/// 合成 profile 的 scene.lua：entities / material_styles / deferred_styles /
-/// environment / light / spin / ao（+ TAA 时的 taa 调参段）。原 styles 表随刀②.2 删除。
+/// 合成 profile 的 scene.lua：entities / deferred_styles / transparent_styles /
+/// environment / light / spin / ao（+ TAA 时的 taa 调参段）。material_styles 名称 pattern
+/// 兜底已删除，渲染模式只走数值 RenderMode。
 void writeSyntheticSceneLua(const std::string& outDir, const ProfileOpts& o)
 {
     std::set<std::string> sceneKeys
-        = {"entities", "material_styles", "deferred_styles", "transparent_styles",
+        = {"entities", "deferred_styles", "transparent_styles",
            "environment", "light", "spin", "exposure", "ao"};
     if (o.aa == Aa::Taa)
         sceneKeys.insert("taa");  // 只在 TAA 真在图时写这段（批 14.6：开关在 runtime 的 aa，本块只剩调参）
@@ -655,10 +656,8 @@ void writeSyntheticSceneLua(const std::string& outDir, const ProfileOpts& o)
                      : "")
               + " },\n"
         : "";
-    // styles 段从唯一接线数据档 configs/material_wiring.lua 派生（材质接线收敛刀 1）：
-    // 旧版这里硬编码着一份**已退役**的 pattern 表（Emissive→light / Foliage→vegetation，
-    // 出厂 configs/scene.lua 债-161 批 B 已删）和 deferred_styles，与交付真相漂移多年无人发现。
-    // 现在合成 profile 与工厂读同一张表、同一套 schema 校验；读不到/坏档 = 抛（拒绝在默认值上下判据）。
+    // 两张按数值 RenderMode 索引的模式表从唯一接线数据档 configs/material_wiring.lua 派生：
+    // 合成 profile 与工厂读同一张表、同一套 schema 校验；读不到/坏档 = 抛（拒绝在默认值上下判据）。
     auto wiring = loadMaterialWiring(projectRoot() + "/" + std::string(kWiringFileName));
     if (!wiring)
         throw std::runtime_error("合成 profile 读接线数据档失败: " + wiring.error().message);

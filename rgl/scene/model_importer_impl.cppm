@@ -10,7 +10,7 @@ import model_importer;  // clang 不给 partition impl unit 隐式 import 主接
 import rlstd;
 import rlvk;
 import rllogger;
-import material_class;  // classFromStyle（材质类别派生；查序同 resolvePipelineSpecName 风格键部分）
+import render_mode;   // materialClassOf（RenderMode → MaterialClass 纯数值派生）
 import diagnostics;  // vtx_canary 诊断单例（configs/diagnostics.lua）
 import vkerror;
 import VmaRaii;
@@ -413,12 +413,11 @@ static std::map<int, uint32_t> buildMaterialAssets(RGL::AssetTable& assets,
 			.alphaModeMask = prim.alphaModeMask,
 			.alphaCutoff = prim.alphaCutoff,
 			.doubleSided = prim.doubleSided,
-			.materialClass = classFromStyle(prim.unlit, prim.style, prim.materialName),
+			.materialClass = materialClassOf(prim.renderMode),
 			.materialExtensions = prim.materialExtensions,
 			.normalConventionDx = prim.normalConventionDx,
-			// W-A2：显式材质语义逐字段搬运（nullopt 照搬 = 未声明；不在这里做兼容回落，
-			// resolveSurfaceModel 仍是 A3 消费点的唯一回落）
-			.surfaceModel = prim.surfaceModel,
+			// 数值渲染模式逐字段搬运（装载边界已解析一次；下游只消费 renderMode 派生）
+			.renderMode = prim.renderMode,
 			.wetFilm = prim.wetFilm,
 		});
 	}
@@ -441,14 +440,14 @@ static std::vector<uint32_t> checkMaterialConsistency(RGL::AssetTable& assets,
 			mat.unlit != prim.unlit || mat.emissive != prim.emissive ||
 			mat.alphaModeMask != prim.alphaModeMask || mat.alphaCutoff != prim.alphaCutoff ||
 			mat.doubleSided != prim.doubleSided ||
-			mat.materialClass != classFromStyle(prim.unlit, prim.style, prim.materialName) ||
+			mat.materialClass != materialClassOf(prim.renderMode) ||
 			// P1：扩展参数与法线约定也必须在两侧一致（同 materialIndex = 同材质字段是
 			// glTF 格式保证；漂了 = loader 或投影的 bug，启动期直接报错）
 			mat.materialExtensions != prim.materialExtensions ||
 			mat.normalConventionDx != prim.normalConventionDx ||
-			// W-A2：显式语义同样必须两侧一致（同 materialIndex = 同材质字段是 glTF 格式保证；
+			// 数值渲染模式 / 水膜同样必须两侧一致（同 materialIndex = 同材质字段是 glTF 格式保证；
 			// 漂了 = 投影或搬运的 bug，启动期直接报错，不静默带病渲染）
-			mat.surfaceModel != prim.surfaceModel || mat.wetFilm != prim.wetFilm) {
+			mat.renderMode != prim.renderMode || mat.wetFilm != prim.wetFilm) {
 			throw std::runtime_error(fmt::format(
 				"glTF material inconsistency: primitive {} (materialIndex {})", i, prim.materialIndex));
 		}

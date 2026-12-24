@@ -7,7 +7,8 @@ import rlvk;
 import VmaRaii;
 import gltf_skin;  // B1a：Skeleton / AnimationClip / GltfNodeGraph（rlbase 纯值层；只向下 import）
 export import gltf_material;  // P1：GltfMaterialExtensions（loader 材质扩展参数的同型载体）；P3：GltfVisibilityMeta 随 MeshAsset 一并导出
-export import material_lobes;  // W-A2：MaterialAsset 的 SurfaceModel / WetFilmParams 公开成员类型
+export import render_mode;     // MaterialAsset::renderMode 的公开数值通道
+export import material_lobes;  // WetFilmParams / SurfaceModel 公开成员类型
 import model_types_generated;
 import scene_forward_types_generated;  // MaterialClass（反射生成 enum，材质类别字段类型）
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridColor（A3c：静态命中面材质表记录）
@@ -277,10 +278,11 @@ export struct MaterialAsset {
 	GltfMaterialExtensions materialExtensions;
 	// P1：法线贴图约定（true = 旧 DirectX flip-G；由 sidecar 显式兼容标记写入，不按名字猜）
 	bool normalConventionDx = false;
-	// W-A2：显式材质语义（sidecar `materials[].surface_model` / `wet_film` 经 GltfPrimitive
-	// 投影而来）。nullopt = 未声明；兼容回落（resolveSurfaceModel）不落库，仍在消费点。
-	// 与 MaterialClass 双轨：后者是管线/光照类别路由，前者是非 BRDF 语义声明，一行都不改路由。
-	std::optional<SurfaceModel> surfaceModel;
+	// 唯一数值渲染模式（装载/资产边界解析一次；sidecar `materials[].render_mode` 显式覆盖
+	// 物理事实回落）。MaterialClass / SurfaceModel / ObjectMaterialExt / RTGI 材质表全部从
+	// 本字段派生（materialClassOf / surfaceModelOf），不再各自按字符串或 legacy class 猜。
+	RenderMode renderMode = RenderMode::OpaquePbr;
+	// 可选水膜 overlay（sidecar `materials[].wet_film` 经 GltfPrimitive 投影而来；nullopt = 未声明）。
 	std::optional<WetFilmParams> wetFilm;
 
 	/**
@@ -326,8 +328,7 @@ export inline RtgiProbeGridColor rtgiMaterialRecord(const MaterialAsset& mat) {
 	canonical.clearcoatRoughness = m.clearcoatRoughness;
 	canonical.sheenColor = m.sheenColor;
 	canonical.sheenRoughness = m.sheenRoughness;
-	const SurfaceModel model = resolveSurfaceModel(mat.surfaceModel, mat.materialClass,
-		m.transmission);
+	const SurfaceModel model = surfaceModelOf(mat.renderMode);
 	const WetFilmParams wet = mat.wetFilm.value_or(WetFilmParams{});
 	const MaterialLobes lobes = deriveMaterialLobes(canonical, model, wet);
 	const SurfaceMaterial sm = surfaceMaterialFromLobes(lobes, model);
@@ -527,9 +528,9 @@ export class AssetTable {
 				materials[i].materialClass == material.materialClass &&
 				materials[i].materialExtensions == material.materialExtensions &&
 				materials[i].normalConventionDx == material.normalConventionDx &&
-				// W-A2：显式材质语义也参与值去重（否则两份只差 surface_model/wet_film
+				// 数值渲染模式 / 水膜也参与值去重（否则两份只差 render_mode/wet_film
 				// 的材质会被静默合并，后登记的那份声明丢失）
-				materials[i].surfaceModel == material.surfaceModel &&
+				materials[i].renderMode == material.renderMode &&
 				materials[i].wetFilm == material.wetFilm)
 				return i;
 		materials.push_back(material);

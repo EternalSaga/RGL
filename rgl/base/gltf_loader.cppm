@@ -16,8 +16,9 @@ export import gltf_skin;
 // 切线数学的纯值层（Frisvad 退化回落 + UV 累加生成，gltf_tangent.cppm）：re-export ⟹
 // 既有 `import gltf_loader;` 的消费者（procedural_model / 测试）不改一行就看得见。
 export import gltf_tangent;
-// W-A2：GltfPrimitive 携带显式材质语义（SurfaceModel / WetFilmParams），公开成员类型必须
-// 对 `import gltf_loader;` 的消费者可见 ⟹ re-export（同 gltf_material 先例）。
+// 材质数据面公开成员类型：RenderMode（唯一数值渲染模式通道）/ WetFilmParams ⟹ re-export，
+// `import gltf_loader;` 的消费者零额外 import（同 gltf_material 先例）。
+export import render_mode;
 export import material_lobes;
 
 namespace RGL {
@@ -54,22 +55,17 @@ export struct GltfPrimitive {
 	float alphaCutoff = 0.5f;       // material alphaCutoff（仅 MASK 消费；glTF 缺省 0.5）
 	bool doubleSided = false;       // material doubleSided（Phase 8 C2：加载期背面副本复制，见 loader）
  	int materialIndex = -1;         // glTF materials 数组下标（-1 = 无材质）——批次 2 材质资产去重键
- 	std::string materialName;       // material.name（资产官方元数据；植被路由判据「Foliage」前缀）
+	std::string materialName;       // material.name（资产官方元数据；仅作 sidecar 精确名查表与显示，不做渲染模式匹配）
 	// Phase 4 批次 3：材质风格字段（loader 输出即数据源，风格→管线映射经 scene.lua
 	// deferred_styles；原 styles 表随刀②.2 删除）
 	float metallic = 1.0f;          // pbrMetallicRoughness.metallicFactor（缺省 1.0）
 	float roughness = 1.0f;         // pbrMetallicRoughness.roughnessFactor（缺省 1.0）
 	bool unlit = false;             // material.extensions["KHR_materials_unlit"] 存在性
 	/**
-	 * 材质**风格键**（"light" / "vegetation" / …，进 deferred_styles 查表）——
-	 * 🔴 **loader 自己不填它**：本字段是资产 sidecar（`models/<name>.rgl.lua` 的 materials 段）
-	 * 在装载期的**合并落点**（债-161 批 B，唯一写入者 = `asset_profile::applyProfileStyles`）。
-	 * 为什么住 GltfPrimitive 而不是 MaterialAsset：风格在 **C1 烘管线条目**时就要用，而材质资产
-	 * 要到 C2 `registerScene` 才进表（同 `alphaModeBlend` 那条时序契约，见
-	 * `main_assets.cppm::validateBlendSupport` 头注释「判据源只能是 GltfPrimitive」）——
-	 * 挂 MaterialAsset 会让 C1 拿不到登记，回落面重新变成「按名字猜」。
-	 * nullopt = 未登记（门关态 / 本资产没这条登记）⟹ 查序走 pattern 回落（退役中的兼容层）。
-	 * 追加在**末尾**且带默认值 ⟹ 既有聚合初始化点不到它（同 PipelineSpec::taskSpv 那条纪律）。
+	 * 材质**显示标签**（sidecar `materials[].style`，人/GUI 看）。
+	 * 🔴 只作显示，不参与任何渲染模式分类或管线路由；loader 不填它，唯一写入者 =
+	 * `asset_profile::applyProfileStyles`。旧的风格字符串匹配入口已删除，渲染模式只走
+	 * `renderMode` 数值通道。
 	 */
 	std::optional<std::string> style;
 	// ─── 骨骼动画 A 批（docs/骨骼动画_plan.md §3 A）───────────────────────────
@@ -100,14 +96,14 @@ export struct GltfPrimitive {
 	 *  inward_normal/light_persists）。默认空 = 该节点没登记；同 mesh 多 node 实例化时只取
 	 *  首个引用该 mesh 的 node（见 gltf_loader_impl 的 buildMeshToNode 已知限制）。 */
 	GltfVisibilityMeta visibility;
-	// ─── W-A2：显式材质语义（sidecar `materials[].surface_model` / `wet_film` 的投影落点）───
+	// ─── 材质数值通道与显式语义（sidecar `materials[].render_mode` / `wet_film` 的投影落点）───
 	// 追加在末尾且带默认值 ⟹ 既有聚合初始化点零改动（同 style 那条纪律）。
 	/**
-	 * 显式表面模型（nullopt = 未声明）。唯一写入者 = `asset_profile::applyProfileStyles`
-	 * （与 style 同一合并点）；显式声明在 `resolveSurfaceModel` 的优先序里高于 unlit，
-	 * 但**不**改变 `MaterialClass` 的任何路由。运行期兼容回落仍在消费点，不落库。
+	 * 唯一数值渲染模式（CPU 装载/资产边界解析一次）：loader 按 `resolveRenderMode(unlit,
+	 * transmission, nullopt)` 落默认值，sidecar 显式 `render_mode` 在同一装载期覆盖。
+	 * 下游 `MaterialClass` / `SurfaceModel` / 管线路由 / ObjectMaterialExt 全部从本字段派生。
 	 */
-	std::optional<SurfaceModel> surfaceModel;
+	RenderMode renderMode = RenderMode::OpaquePbr;
 	/** 可选水膜 overlay（nullopt = 未声明；声明即五字段全有值，见 asset_profile:material）。 */
 	std::optional<WetFilmParams> wetFilm;
 
@@ -151,6 +147,9 @@ export void applyMaterialMetadata(GltfPrimitive& prim, const GltfMaterialMetadat
 	prim.emissiveTextureIndex = meta.emissiveTexture.imageIndex;
 	prim.emissiveSampler = meta.emissiveTexture.sampler;
 	prim.materialExtensions = meta.extensions;
+	// 唯一数值渲染模式在资产装载边界解析一次：物理/资产事实位（unlit / transmission）→ 默认模式。
+	// 特殊策略（Vegetation/Light/WaterBody/proc_*）由 sidecar 显式数值 render_mode 覆盖（同一合并点）。
+	prim.renderMode = resolveRenderMode(meta.unlit, meta.extensions.transmission, std::nullopt);
 }
 
 /**

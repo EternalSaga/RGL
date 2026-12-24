@@ -4,6 +4,7 @@ export module scene_config;
 
 import rlstd;
 import vkerror;
+export import render_mode;  // RenderMode（数值渲染模式通道；SceneConfig 路由表按数值查）
 export import scene_render_config;  // PipelineSpec（管线规格）。**重新导出** ⟹ 既有写一句
                                     // import scene_config 的消费者（main:* / tests / :impl）零改动；
                                     // 抽出去的动机 → scene_render_config.cppm 文件头
@@ -238,22 +239,17 @@ export struct SceneConfig {
 	std::vector<PipelineSpec> pipelines;   // pipeline 规格列表
 	// 原 styleMap（Phase 4 批次 3：风格名→forward 管线规格名）已随刀②.2 删除——
 	// forward 规格与 styles 配置键同刀消失（git:docs/archive/图变体收敛_plan.md §5）。
-	// Phase 8 批次 F：材质名连连看规则表（有序，首个命中生效）——材质名含 pattern → 风格键。
-	// 风格键经 deferredStyleMap 落规格名；空 = 全走 pbr。
-	// 🔴 **债-161 批 B 起它是退役中的兼容层**：风格的第一来源是资产 sidecar 的精确名登记
-	// （`models/<name>.rgl.lua` → `GltfPrimitive::style`），本表只在**未登记**时兜底，命中即
-	// warn 点名（查序 → resolvePipelineSpecName）。默认集里**不再有** pattern（原
-	// {Emissive→light, Foliage→vegetation} 是 bistro 的命名习惯，已按实测全量迁进它的
-	// sidecar）⟹ 出厂态本表为空 = 回落面为空。字段与 `material_styles` 解析**保留**：
-	// 无 sidecar 的资产（第三方 glb 直读）仍靠它路由，清零即删（plan §3）。
-	std::vector<std::pair<std::string, std::string>> materialRules;
-	std::map<std::string, std::string> deferredStyleMap;  // 风格名→deferred 规格名（缺省风格 = deferred_geometry）
-	// 透明混合管线刀1（docs/透明混合管线_plan.md §1-3）：**同一批风格键**在透明族里的落点。
-	// 为什么是第二张表而不是给规格名加命名约定（"风格 + _transparent 后缀"之类）：约定 =
-	// 靠字符串猜的第二个真相源，改名/加风格时没有任何东西会替你核对；表是显式的，缺哪一格
+	// 渲染模式路由表：**按数值 RenderMode 查表**（唯一渲染模式匹配通道）。
+	// 原 `material_styles` 名称 pattern 兜底已删除——材质名/风格标签不再决定渲染；
+	// 数据档里的可读 mode 名只在装载边界一次转成数值枚举（未知值拒启动）。
+	// deferred 族默认空（OpaquePbr 恒回落 deferred_geometry）；透明族默认仅 UnlitEmissive 一格。
+	std::map<RenderMode, std::string> deferredModeMap;  // RenderMode → deferred 规格名（缺省 = deferred_geometry）
+	// 透明混合管线刀1（docs/透明混合管线_plan.md §1-3）：**同一批数值模式**在透明族里的落点。
+	// 为什么是第二张表而不是给规格名加命名约定（"模式 + _transparent 后缀"之类）：约定 =
+	// 靠字符串猜的第二个真相源，改名/加模式时没有任何东西会替你核对；表是显式的，缺哪一格
 	// 回落哪一格写在 resolvePipelineSpecName 里，一眼看得完。
-	// 🔴 blend 图元**只查这张表**（不查 deferredStyleMap）——见 resolvePipelineSpecName 的护栏说明。
-	std::map<std::string, std::string> transparentStyleMap;
+	// 🔴 blend 图元**只查这张表**（不查 deferredModeMap）——见 resolvePipelineSpecName 的护栏说明。
+	std::map<RenderMode, std::string> transparentModeMap;
 	bool spin = true;                      // 场景整体时间旋转（便于肉眼判断渲染对错）
 	// ── 帧驱动 spin（scene.lua `spin_frame_angle` / `spin_axis`，诊断激励门，默认 = 逐位今天）──
 	// spin_frame_angle ≠ 0 = 门开：angle 按帧号定步推进（纯函数，见 SceneSpin 注释），
@@ -381,10 +377,9 @@ export std::vector<std::string> sceneConfigKnownKeys();
 /**
  * 默认配置：deferred_geometry / transparent / transparent_unlit 三条内建
  * pipeline（SPV 路径与构建产物对应），无模型，开启旋转。
- * 默认 deferred_styles：unlit/vegetation/light → 对应 deferred 规格（缺表风格回落
- * deferred_geometry 本体）。原 forward 规格（model/model_pbr/model_phong/model_pbr_ibl/
- * model_vegetation/model_light）、skybox 规格与 styles 表已随刀②.2 删除
- * （git:docs/archive/图变体收敛_plan.md §5）。
+ * 默认 deferredModeMap 为空（OpaquePbr 恒回落 deferred_geometry 本体）；transparentModeMap
+ * 只登记 UnlitEmissive → transparent_unlit。原 forward/skybox 规格、风格表与材质名
+ * pattern 兜底已删除（渲染模式只走 RenderMode 数值通道）。
  * @return 默认 SceneConfig（值）
  */
 export SceneConfig defaultSceneConfig();
@@ -398,55 +393,35 @@ export inline constexpr std::string_view kDeferredGeometrySpec = "deferred_geome
 export inline constexpr std::string_view kTransparentSpec = "transparent";
 
 /**
- * 风格 → 管线规格名派生（**纯函数**，从 main 搬进本模块的唯一理由：main 的
+ * **数值渲染模式** → 管线规格名派生（**纯函数**，从 main 搬进本模块的唯一理由：main 的
  * CXX_MODULES FILE_SET 只有可执行文件自己能 import，"blend 永远拿不到 G-buffer 规格"
  * 这条护栏在 main 里写不出测试；本模块在 rlbase，`just test` 直接打）。
  *
- * 三步，各管一个独立维度：
- *  ① **风格键**（查序 = 登记优先，债-161 批 B）：`unlit` → "unlit"（资产自带元数据，
- *     不参与名字路由）；否则 `profileStyle` 非空 → 用它（= 资产 sidecar 的**精确名登记**，
- *     登记即真相）；否则 `material_styles` pattern 有序首个命中（**退役中的兼容层**，
- *     命中即 warn 点名）；否则 "pbr"。
- *  ② **族**：`alphaModeBlend || transmission > 0`（= `isTransparentMaterial`，透明段材质判据）
- *     决定查 `transparent_styles` 还是 `deferred_styles`，缺格回落各自族的基础规格
- *     （② 是透明混合管线刀1 新加的那一步；P2b 把 transmission 并入同一判据）。
+ * 两步，各管一个独立维度：
+ *  ① **族**：`alphaModeBlend || transmission > 0`（= `isTransparentMaterial`，透明段材质判据）
+ *     决定查 `transparentModeMap` 还是 `deferredModeMap`，缺格回落各自族的基础规格。
+ *  ② **数值模式**：在族表里按 `RenderMode` 枚举数值查；不读材质名 / style / surface_model
+ *     字符串，不做 pattern 兜底（调度计划把族判据放查表**之前**，护栏本体）。
  *
- * 🔴 **护栏在 ② 的顺序里**：透明段图元（blend 或 transmission）**永不**查 `deferredStyleMap`。
+ * 🔴 **护栏在 ① 的顺序里**：透明段图元（blend 或 transmission）**永不**查 `deferredModeMap`。
  * 透明 pass 只挂 `scene_hdr` 一张色附件，而透明段图元只可能落在透明段 ⟹ 一个 5-MRT 的
  * `deferred_geometry*` 条目画进那张 pass 是"编译得过、VVL 才炸"的形态。把族判据放在
- * 风格查表**之前**（而不是事后校验规格名），这条就不可能被"忘了加一条检查"绕过。
+ * 模式查表**之前**（而不是事后校验规格名），这条就不可能被"忘了加一条检查"绕过。
  * 残余（明知不堵）：用户把 `transparent_styles` 显式指向某个 G-buffer 规格 = 自己写的
  * 配置，症状是 VVL 报错（响亮），账挂 docs/透明混合管线_plan.md §4。
  *
- * @param scene 场景配置（materialRules + 两张风格表）
- * @param materialName glTF 材质名（pattern 匹配对象，可为空）
- * @param unlit glTF `KHR_materials_unlit` 存在性
+ * @param scene 场景配置（两张按 RenderMode 数值索引的映射表）
+ * @param renderMode CPU 装载/资产边界解析好的唯一数值渲染模式
  * @param alphaModeBlend glTF `alphaMode == "BLEND"`
- * @param profileStyle 资产 sidecar 登记的风格键（`GltfPrimitive::style` 解包值；空 = 未登记
- *                     ⟹ 走 pattern 回落。优先级见 ①，判据本体只有一处）
  * @param transmission 标准透射（`KHR_materials_transmission.transmissionFactor > 0`）。与
- *                     `alphaModeBlend` 同属「透明段材质」判据（② 族选择：`blend || transmission`
+ *                     `alphaModeBlend` 同属「透明段材质」判据（`blend || transmission`
  *                     查透明族、**永不**查 deferred 族）——`alphaMode=OPAQUE + transmission>0`
  *                     的玻璃/灯罩也必须拿透明段规格，否则 5-MRT 条目画进单附件 pass 是 VVL 才炸的形态。
  *                     默认 false ⟹ 既有调用语义不变。
  * @return 管线规格名（交 `ShaderRegistry::findSpec` 落 SPV 对）
  */
-export std::string resolvePipelineSpecName(const SceneConfig& scene,
-	std::string_view materialName, bool unlit, bool alphaModeBlend,
-	std::string_view profileStyle = {}, bool transmission = false);
-
-/**
- * 材质名 pattern 连连看的**匹配本体**（有序首个命中）。债-161 批 B 起它只剩两个消费者：
- * `resolvePipelineSpecName` 查序的第二档（回落）与装载期回落审计（main_assets 的 warn）。
- * 抽成函数的理由不是复用本身，是**只留一份匹配循环**：查序与审计各写一遍 `find`，
- * 「首中序」这条语义就有两个真相源（改一处漏一处 = 审计报的与路由做的不一致，
- * 而那正是本批要杀的病形态）。出厂态 `materialRules` 为空 ⟹ 本函数恒返回 nullptr。
- * @param scene        场景配置（materialRules 有序规则表）
- * @param materialName glTF 材质名（子串匹配对象，可为空）
- * @return 命中的风格键指针（指向 scene 内部，生命周期随 scene）；无命中 = nullptr
- */
-export const std::string* patternStyleForMaterial(const SceneConfig& scene,
-	std::string_view materialName);
+export std::string resolvePipelineSpecName(const SceneConfig& scene, RenderMode renderMode,
+	bool alphaModeBlend, bool transmission = false);
 
 /**
  * 从 Lua 配置（configs/scene.lua）初始化场景（字段可选，缺省回落默认值）。

@@ -8,7 +8,7 @@ module scene_config:impl;
 import scene_config;          // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import scene_config_entity;   // parseEntityItem（entities 段单条目解析；见该模块文件头）
 import scene_config_profile;  // scene_profile 选择键 → loadAndApplySceneProfile（路径拼接 + 合并，见该模块文件头）
-import scene_config_styles;  // 风格↔规格名那几张表的装载期写入入口（material_styles / 两族 *_styles / 同目录接线档覆盖），见该模块文件头
+import scene_config_styles;  // 数值 RenderMode ↔ 规格名映射表的装载期写入入口（deferred_styles / transparent_styles / 同目录接线档覆盖），见该模块文件头
 import rlstd;
 import vkerror;
 import rllogger;
@@ -72,58 +72,28 @@ SceneConfig defaultSceneConfig() {
 		{"transparent_unlit", "generated_shaders/model.mesh.spv",
 			"generated_shaders/transparent_unlit.frag.spv"},
 	};
-	// 原 cfg.materialRules = {{Emissive→light}, {Foliage→vegetation}} 已删（债-161 批 B）：
-	// 那两条是 **bistro 的命名习惯**被编译进引擎当全局默认，换资产即整批静默作废，且它让
-	// 「回落面」永远非空 ⟹ pattern 表永远删不掉（plan §3「pattern 表清零即删」）。
-	// 风格的第一来源 = 资产 sidecar 精确名登记（bistro 的 22 条已按实测迁进
-	// models/bistro_exterior.rgl.lua）；本表**默认空**，只在 scene.lua 写了 material_styles
-	// 时才有内容（无 sidecar 的资产的兜底路，命中即 warn）。判据 =
-	// tests/test_scene_config.cppm「缺文件回落默认」+「查序」两组。
-	// 材质类别收敛刀 B：deferred 族没有风格维度（一份覆盖所有类别，类别走运行时 enum），
-	// 本表**空** = 所有 deferred 材质都回落 kDeferredGeometrySpec（= deferred_geometry）。
-	// 旧版 unlit 上榜的理由（缺表回落会静默当 PBR 打光）已不成立——deferred_geometry
-	// 现在按逐物体 materialClass 走 unlit 谓词，不再是"被当 PBR 打光"。
-	cfg.deferredStyleMap = {};
+	// 材质类别收敛刀 B：deferred 族没有默认模式维度（OpaquePbr 恒回落 deferred_geometry）。
+	// 原 materialRules 名称 pattern 兜底已删除：渲染模式唯一走 RenderMode 数值通道。
+	cfg.deferredModeMap = {};
 	// 透明族刀 C：veg/lamp 并入 base（运行时 class），只剩 unlit 一格（偏导早退保守单列）。
-	// 缺省回落 transparent 本体 = PBR 前向；pbr 不上榜 = 两族回落值本身。
-	cfg.transparentStyleMap = {{"unlit", "transparent_unlit"}};
+	// 缺省回落 transparent 本体 = PBR 前向；OpaquePbr 不上榜 = 两族回落值本身。
+	cfg.transparentModeMap = {{RenderMode::UnlitEmissive, "transparent_unlit"}};
 	cfg.spin = true;
 	return cfg;
 }
 
-/** patternStyleForMaterial 定义（契约见 scene_config.cppm：匹配本体只此一份，查序与审计共用）。 */
-const std::string* patternStyleForMaterial(const SceneConfig& scene, std::string_view materialName) {
-	for (const auto& [pattern, styleKey] : scene.materialRules)
-		if (materialName.find(pattern) != std::string_view::npos)
-			return &styleKey;
-	return nullptr;
-}
-
 /**
- * resolvePipelineSpecName 定义（契约见 scene_config.cppm，三步派生 + blend 护栏都在那里）。
- * 🔴 查序（债-161 批 B）：`unlit` 元数据 → sidecar 精确名登记 → pattern 回落 → pbr。
- * 前两条**互斥且有序**：登记是显式真相，命中就不再问 pattern（否则改名/加登记时
- * 两条来源同时生效，谁赢取决于谁先写——正是本批要杀的形态）；unlit 排在登记之前，
- * 因为它是资产自己声明的元数据而不是按名字猜（登记落在 unlit 图元上由
- * asset_profile::applyProfileStyles 当场 warn，不静默失效）。
- * 本函数**不出声**（它是纯函数，而 C1 每图元调一次 = 一次刷屏 1591×2 行）：「pattern 回落
- * 正在被依赖」这件事由装载期审计点名一次一个材质名，判据源同一个
- * patternStyleForMaterial（→ main_assets.cppm::warnPatternFallbacks）。
+ * resolvePipelineSpecName 定义（契约见 scene_config.cppm，两步派生 + blend 护栏都在那里）。
+ * 🔴 查表按数值 RenderMode：不读材质名、style、surface_model 字符串，不做 pattern 兜底。
+ * 本函数**不出声**（它是纯函数，而 C1 每图元调一次 = 一次刷屏 1591×2 行）。
  */
-std::string resolvePipelineSpecName(const SceneConfig& scene, std::string_view materialName,
-	bool unlit, bool alphaModeBlend, std::string_view profileStyle, bool transmission) {
-	std::string style = unlit ? "unlit" : "pbr";
-	if (!unlit) {
-		if (!profileStyle.empty())
-			style = std::string{profileStyle};
-		else if (const std::string* hit = patternStyleForMaterial(scene, materialName))
-			style = *hit;  // 兼容层（装载期审计对它点名一次一个名字，见函数头）
-	}
-	// 🔴 族判据在风格查表**之前**：透明段图元永不查 deferredStyleMap（护栏本体，理由见接口注释）。
+std::string resolvePipelineSpecName(const SceneConfig& scene, RenderMode renderMode,
+	bool alphaModeBlend, bool transmission) {
+	// 🔴 族判据在模式查表**之前**：透明段图元永不查 deferredModeMap（护栏本体，理由见接口注释）。
 	// P2b：判据与 render_list 的分桶同源 = isTransparentMaterial（BLEND 或 transmission > 0）。
 	const bool transparentFamily = isTransparentMaterial(alphaModeBlend, transmission);
-	const auto& map = transparentFamily ? scene.transparentStyleMap : scene.deferredStyleMap;
-	const auto it = map.find(style);
+	const auto& map = transparentFamily ? scene.transparentModeMap : scene.deferredModeMap;
+	const auto it = map.find(renderMode);
 	if (it != map.end())
 		return it->second;
 	return transparentFamily ? std::string{kTransparentSpec} : std::string{kDeferredGeometrySpec};
@@ -197,8 +167,6 @@ constexpr std::string_view kSceneKeys[]{
 	"environment.hdr",
 	"environment.hdr_size",
 	"environment.sh_band_gain",
-	"material_styles.pattern",
-	"material_styles.style",
 	"deferred_styles",
 	"transparent_styles",
 };
@@ -208,7 +176,7 @@ constexpr std::string_view kSceneKeys[]{
  * runtime_config_impl 同构）。🔴 本 loader 是这条前缀条件存在的理由：scene.lua 的
  * deferred_styles 是**开放 map**（子键 = 用户自起的材质名，键表里没有），
  * 键表只有裸表名 ⟹ false ⟹ 不钻——无条件下钻会把 `deferred_styles.my_style` 报成未知键。
- * 数组段（entities/pipelines/material_styles）虽声明了点分前缀，但条目子键是数字
+ * 数组段（entities/pipelines）虽声明了点分前缀，但条目子键是数字
  * 不是字符串键 ⟹ 下钻天然不贡献。
  * @param block 顶层键名（候选块名）
  */
@@ -224,7 +192,7 @@ bool declaresNestedKeys(std::string_view block) {
 /**
  * 「文件里实际出现的键」采集（diagnostics 的 collectPresentKeys 同构，未知键 lint
  * 的输入；present 来自文件本体不来自读取动作）。顶层键照旧记；债-129 第三刀：键表声明了
- * `块.` 点分前缀的块（ao/taa/entities/pipelines/light/lights/environment/material_styles）
+ * `块.` 点分前缀的块（ao/taa/entities/pipelines/light/lights/environment）
  * **下钻一层**，字符串子键以 `块.子键` 追加；开放 map（deferred_styles）不钻
  * （判据见 declaresNestedKeys）。
  * @param root 配置根表
@@ -528,7 +496,7 @@ void applyProfileOverride(SceneConfig& cfg, std::string_view profileOverride) {
 	cfg.sceneProfileName = std::string(profileOverride);
 }
 
-/** loadSceneConfig 定义（接口注释见 scene_config.cppm）：沙箱 dofile + 段调度（entities/pipelines/lights/environment/material_styles/deferred_styles 各 parse* helper，Phase ②b 拆债；原 styles 段随刀②.2 删除）；缺文件回落默认。键轨迹 + 未知键 lint 同 diagnostics（债-11）。
+/** loadSceneConfig 定义（接口注释见 scene_config.cppm）：沙箱 dofile + 段调度（entities/pipelines/lights/environment/deferred_styles/transparent_styles 各 parse* helper，Phase ②b 拆债；原 styles / material_styles 段已删）；缺文件回落默认。键轨迹 + 未知键 lint 同 diagnostics（债-11）。
  *  profileOverride 非空 = 显式请求的场景档，覆盖 scene.lua 自己的 scene_profile 键
  *  （运行期换场按名字加载的入口；空串 = 既有语义逐位不变）。 */
 [[nodiscard]] std::expected<SceneConfig, Error> loadSceneConfigImpl(
@@ -639,10 +607,10 @@ void applyProfileOverride(SceneConfig& cfg, std::string_view profileOverride) {
 		parseLights(root, cfg, *trace);
 		if (auto r = parseEnvironment(root, cfg, *trace); !r)
 			return std::unexpected(r.error());
-		// 这三段的实现住在 scene_config_styles（拆的判据 = 装载期写入 vs 查询算法，见该模块文件头）
-		parseMaterialStyles(root, cfg, *trace);
-		parseStyleMap(root, "deferred_styles", cfg.deferredStyleMap, *trace);
-		parseStyleMap(root, "transparent_styles", cfg.transparentStyleMap, *trace);
+		// 这两段的实现住在 scene_config_styles（拆的判据 = 装载期写入 vs 查询算法，见该模块文件头）；
+		// 数据档里的可读 mode 名在此边界一次转成数值 RenderMode（未知/非 RenderMode 名 = 拒启动）。
+		if (auto r = parseModeMaps(root, cfg, *trace); !r)
+			return std::unexpected(r.error());
 
 		// 材质接线收敛刀 2：工厂档从同目录 material_wiring.lua 覆盖四段（值逐字同源，逐位不变）。
 		if (auto r = overlayMaterialWiring(path, cfg); !r)

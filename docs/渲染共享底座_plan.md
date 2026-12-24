@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a/D2b 已完成（EVSSM/hybrid 图属 RT + 整删 `externalImage`，`just test` 0 失败，SSGI 前置清零）；2026-12-24 W-C3a 已完成（最终场 F_k 写回 9 枚 3D 纹理、realtime=false A/B 已记）；2026-12-24 W-C3b 已完成（`restir_init` 命中面环境读体场 F_k + 未就绪回落旧路径，默认基线重锚 `d00a555d…`/`156239ba…`）；2026-12-24 W-C4 已完成（RTGI 烘焙持久磁盘缓存：12 组键/原子写/损坏拒绝/冷热跑同图、`just rtgi-gate-on` 强制冷跑）；下一步 C2c 镜面探针、C3d 镜面消费者、A3d 材质专项判据余项与 C5 预算实测按余力推进；W-A3c 已完成（2026-12-24：传输契约 + ReSTIR GI/DI 统一材质/四图历史 + RTGI 命中/烘焙静态材质表与 baseColor 纹理 tint，默认双基线已重锚；残留见 §9.1/§9.2）。
+> 状态：进行中 —— 2026-12-24 渲染模式匹配收敛已完成（唯一数值 `RenderMode` 通道：删除 `classFromStyle` / `surface_model` 字符串与 `material_styles` pattern 兜底，sidecar 显式 `render_mode` + 物理事实回落）；2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a/D2b 已完成（EVSSM/hybrid 图属 RT + 整删 `externalImage`，`just test` 0 失败，SSGI 前置清零）；2026-12-24 W-C3a 已完成（最终场 F_k 写回 9 枚 3D 纹理、realtime=false A/B 已记）；2026-12-24 W-C3b 已完成（`restir_init` 命中面环境读体场 F_k + 未就绪回落旧路径，默认基线重锚 `d00a555d…`/`156239ba…`）；2026-12-24 W-C4 已完成（RTGI 烘焙持久磁盘缓存：12 组键/原子写/损坏拒绝/冷热跑同图、`just rtgi-gate-on` 强制冷跑）；下一步 C2c 镜面探针、C3d 镜面消费者、A3d 材质专项判据余项与 C5 预算实测按余力推进；W-A3c 已完成（2026-12-24：传输契约 + ReSTIR GI/DI 统一材质/四图历史 + RTGI 命中/烘焙静态材质表与 baseColor 纹理 tint，默认双基线已重锚；残留见 §9.1/§9.2）。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -82,16 +82,19 @@
 
 ### 3.1 现状与问题
 
-- 现有 `rgl/base/material_class.cppm` / `rgl/shaders/material_class.slang` 只有 `Pbr/Vegetation/Light/Unlit`
-  类别谓词（用于着色核强制电介质/自发光缩放），不是光瓣分账；`diffuseBase`/`specBase`/clearcoat/sheen/
-  transmission/wetFilm 尚未收成单一派生层；`rgl/base/material_wiring.cppm` + `configs/material_wiring.lua`
-  管 SPV 选择；`rgl/shaders/pbr.slang`、`light.frag.slang`、`transparent.frag.slang`、`rtgi_hit_lighting.slang`
-  各自消费材质参数。材质类名/风格键（`classFromStyle` 的 style/pattern 兜底）仍在。
+- 历史现状（W-A1/A2 前）与当前收敛后的边界：材质渲染模式唯一走 `rgl/base/render_mode.cppm` 的数值
+  `RenderMode` 通道（固定数值 anchor：OpaquePbr/TransmissivePbr/Vegetation/UnlitEmissive/WaterBody/Light +
+  proc_* 变体）；`RenderMode → MaterialClass`（shader/兼容视图）与 `RenderMode → SurfaceModel`（GPU
+  `ObjectMaterialExt.surfaceModel` / MaterialLobes 派生）是纯派生投影。旧 `classFromStyle` 的
+  style/pattern 字符串匹配、sidecar `materials[].surface_model` 字符串、`material_styles` 名称 pattern
+  兜底与 `material_wiring` 的 style 路由已删除；`style`/材质名只作显示标签，不参与任何分类或管线路由。
+- 解析边界：CPU 装载/资产边界只解析一次 `RenderMode`（`resolveRenderMode`）：显式数值 `render_mode` 覆盖 >
+  unlit 事实 → `UnlitEmissive` > `saturation(transmission)>0` → `TransmissivePbr` > `OpaquePbr`；
+  `Vegetation`/`Light`/`WaterBody`/`proc_*` 必须显式数值声明（不从名字/标签猜）。
 - 目标（SSGI §5 已裁）：① canonical 参数（albedo/metallic/roughness/normal/emissive/ior/transmission/
-  clearcoat/sheen）→ ② 显式 `surface model`（`opaque_pbr`/`transmissive_pbr`/`vegetation`/`unlit_emissive`/
-  `water_body`，不许按名字猜）→ ③ 可选 `wet_film` overlay → ④ 引擎**单点派生** `MaterialLobes`；
-  所有估计器只读派生结果。`water_body` 独立 pass 不参与分账；镜面 AO 另立（`specBase × specularAO`）不进 GTAO；
-  不复活 `ao.mode` 式配置枚举。
+  clearcoat/sheen）→ ② `RenderMode` 数值通道派生 `SurfaceModel`（不按名字/字符串猜）→ ③ 可选 `wet_film`
+  overlay → ④ 引擎**单点派生** `MaterialLobes`；所有估计器只读派生结果。`water_body` 独立 pass 不参与分账；
+  镜面 AO 另立（`specBase × specularAO`）不进 GTAO；不复活 `ao.mode` 式配置枚举。
 
 ### 3.2 切片（按风险从低到高）
 
@@ -99,13 +102,14 @@
   + 唯一派生函数（`diffuseBase = albedo×(1−metallic)×(1−transmission)`、`specBase = F0(metallic,ior)+roughness`、
   clearcoat/sheen/transmission/wetFilm 掩码）；schema/反射生成 C++ 侧同名枚举/结构（需要时）；C++ 纯函数镜像只作
   单测/资产诊断，不另写第二份真相（或直接由生成物/测试向量对账）。补派生闭式单测（金属/电介质/玻璃/植被/湿膜）。
-- **A2 `surface model` + `wet_film` 显式声明与资产读入口**：资产 sidecar/glTF 导入把显式 surface model 与
-  wet_film overlay 进 canonical 参数（现有 style/材质类映射保留兼容层，只做显式声明优先；不做按名猜的新逻辑）；
-  导入/编辑器只给诊断提示不写运行时真相源。
+- **A2 `surface model` + `wet_film` 显式声明与资产读入口**：资产 sidecar 的显式声明原以 `surface_model`
+  五名精确串落地；后续渲染模式匹配收敛已改为**数值 `materials[].render_mode`**（`surface_model` 字符串键
+  移除，未知枚举 = 启动错误点名路径与值）。`wet_film` 五字段全必填语义不变；导入/编辑器只给诊断提示不写
+  运行时真相源。
 - **A3 消费者接线（材质正确性优先；2026-12-24 用户覆盖原「阶段 A 零漂移」口径）**：`pbr.slang` / `light.frag.slang` /
   `transparent.frag.slang` / `rtgi_units.slang` / `ssr_trace.frag.slang` / `rtgi_hit_lighting.slang` 等改用
-  `MaterialLobes` 的 `diffuseBase`/`specBase`/`specRoughness` 等派生值；补齐 GPU 数据面（`SurfaceModel`/`WetFilmParams`
-  进 per-object ext 或独立表、CPU `resolveSurfaceModel` 落 tag、`wet_film` 唯一施加点）并按 V10–V14 补判据。
+  `MaterialLobes` 的 `diffuseBase`/`specBase`/`specRoughness` 等派生值；补齐 GPU 数据面（`RenderMode` 装载期
+  解析一次、消费点投影 `SurfaceModel` 到 `ObjectMaterialExt`、`wet_film` 唯一施加点）并按 V10–V14 补判据。
   **不再以旧画面逐位零漂移为前提**（用户 2026-12-24：当前 bistro 材质并不正确，改材质导致画面漂移正常；不漂才奇怪）。
   修复旧材质语义不一致优先，哪怕改 `lerp`/结合序/特例；仍按消费者/数据面分刀做 A/B，记录旧/新截图哈希与差异归因并重锚。
 - **A4 回归与文档**：旧 `material_class` 保留为管线/着色类别（不与其冲突）；更新 `docs/材质接线收敛_plan.md`
@@ -317,9 +321,9 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
 - **W-A1 `wet_film` 与现有全局湿面并存**：现有 `WetTuning` + `deferred_geometry` 按 roughness 门控做的场景级湿面调制**原样保留**；
   新 `wet_film` 是逐资产显式 overlay（`amount/thickness/absorption/ior/roughness`），两者同名不同义。**风险**：未来同屏叠加可能
   双计/互相覆盖；A2/A3 期间必须保持两条路径独立，是否合并由后续单独裁决并 A/B，不在 A1/A2 顺手改。
-- **W-A1 `SurfaceModel` vs `MaterialClass` 双分类**：`MaterialClass`（管线/光照类别）一行不改；`SurfaceModel` 显式声明 + C++
-  `resolveSurfaceModel` 兼容回落。**风险**：显式模型与 legacy class/unlit/transmission 矛盾时的优先级必须在 A2 用表驱动测试钉死
-  （当前 A1 兼容层：显式 > unlit > transmission>0 > vegetation > opaque；`WaterBody` 只能显式，`Light` 落 `OpaquePbr`）。
+- **W-A1 `SurfaceModel` vs `MaterialClass` 双分类**：后续已收敛到唯一数值 `RenderMode` 通道（`RenderMode →
+  MaterialClass` / `SurfaceModel` 纯派生）；旧 `legacyClass` 回落删除。优先级固定在资产边界：
+  显式数值 `render_mode` > unlit 事实 > transmission>0 > OpaquePbr；`WaterBody` 只能显式，`Light` 落 `OpaquePbr`。
 - **W-A1 IOR→F0 单源化了 `transmission.slang`**：`transmissionF0` 改为转发 `material_lobes.slang::iorToF0`，`transparency/point_shadow`
   SPV 依赖补登。实测 `transparent.frag.spv` 仅 ID 编号变化、归一化指令流相同，其余三个产物字节相同；主 agent 重采
   `baseline1_ext_gi`/`baseline2_int_di` sha256 与 W-B1 前一致。风险 = `transmission.slang` 现在传递依赖 `material_lobes`，
@@ -366,13 +370,25 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   envIntensity），第 1 轮精确抵消基准命中面天空项；`sh9Irradiance` 的 max(·,0) 对负残差非线性会偏亮（C3 A/B 量）；
   命中面当时仍只有 baseColor（后由 A3c 静态材质表/baseColor tint 关闭）；9 枚 3D 纹理仍装 F0，修正场只落盘（C3 才消费）；C2c 镜面 probes 未做；
   性能未单独计时（bistro smoke 墙钟 4.3–4.4s 主导为启动其它开销，不作 V20 预算读数）。
-- **W-A2 sidecar 策略与影响面**：`surface_model` 五名精确串（大小写敏感、不按名猜）；`wet_film` 在场即五字段全必填
-  （`amount`/`thickness`/`absorption`/`ior`/`roughness`，`amount=0` 是显式关闭；无隐式默认避免 silent no-op），
-  嵌套子键不在 `present` 采集面、靠严格子解析白名单兜底（已知盲区，已在测试钉住）。只落 sidecar（不做 glTF extras 解析——
-  无标准扩展，别的 DCC 写 extras 暂不识别），字段尾追加到 `AssetProfile::Material`/`GltfPrimitive`/`MaterialAsset`，
-  `MaterialClass`/管线路由/GPU `ObjectMaterialExt` 一行未动；A2 不把 wet 烘进 canonical，留给 A3 单点施加。
-  为守住 500 行预算按职责拆了 `asset_profile:lua_read` 与 `asset_profile:material`（纯搬移 + 新条目语法），
-  风险 = 分区间 module 链接可见性范围扩大，但都非 export、checks/tests 已过。
+- **W-A2 sidecar 策略与影响面（其字符串 `surface_model` 已被后续 RenderMode 收敛取代）**：`wet_film` 在场即五字段
+  全必填（`amount`/`thickness`/`absorption`/`ior`/`roughness`，`amount=0` 是显式关闭；无隐式默认避免 silent no-op），
+  嵌套子键不在 `present` 采集面、靠严格子解析白名单兜底（已知盲区，已在测试钉住）。只落 sidecar（不做 glTF extras
+  解析——无标准扩展，别的 DCC 写 extras 暂不识别），字段尾追加到 `AssetProfile::Material`/`GltfPrimitive`/`MaterialAsset`。
+  为守住 500 行预算按职责拆了 `asset_profile:lua_read` 与 `asset_profile:material`（纯搬移 + 新条目语法）。
+- **渲染模式匹配收敛落地（2026-12-24）**：新增 `rgl/base/render_mode.cppm`（`RenderMode` 固定数值 anchor 0..18 +
+  `renderModeName/FromName` 唯一显示名映射 + `materialClassOf` / `surfaceModelOf` / `resolveRenderMode`）；
+  `AssetProfile::Material`/`GltfPrimitive`/`MaterialAsset` 用数值 `renderMode` 取代 `surface_model` 字符串；
+  loader/资产边界解析一次（unlit/transmission 事实回落，显式数值覆盖）；`resolvePipelineSpecName` 与
+  `material_wiring` 改为按数值枚举查表（配置可读 mode 名只在装载边界转枚举）；删除 `classFromStyle`、
+  `patternStyleForMaterial`、`materialRules`、`main_assets` pattern 审计、`material_styles` 键与显示标签对渲染的
+  一切影响。bistro 外景 12 灯 `render_mode=5` / 10 植被 `render_mode=2`、室内植被 `render_mode=2`；
+  blend_lit QA 由 `tools/qa_scenes.py` 生成同名 sidecar 显式声明 0/2/5。防复发：`tests/test_render_mode.cppm`
+  只改材质名/style 标签时全部派生结果逐位不变 + 源码树字符串匹配护栏（显示名映射白名单）；变异（模式匹配改回
+  字符串、破坏装载边界 unlit/transmission 参数回落）均实测红后 `cp` 还原。
+  验证（2026-12-24 本机 gentoo-9950x / RTX 5090）：`just gates` 六步全绿（`just test` 2340 例 / 397954 断言全过）；
+  `just smoke --sync` PASS（errors=0 / hazard 0）；默认双基线 `baseline1_ext_gi` / `baseline2_int_di` 文件 sha256
+  仍分别为 `0bab2bbebed50817…` / `d24f13f88adf1e95…`（逐位不变，未重锚）；`just test-gpu` 84 例 76 过 / 8 红
+  （全部为本机既有设备 golden 红，见 `docs/机器档案/gentoo-9950x.md`，无新增）。
 - **用户 2026-12-24 口径覆盖（材质正确性优先）**：原计划要求 A3「阶段 A 现有锚零漂移」作废。当前 bistro 材质并不正确，
   改材质导致渲染漂移正常（不漂才奇怪）；A3 以所有消费者读同一份 `MaterialLobes` 派生、修正现有材质语义为目标，
   允许改 `lerp`/结合序/特例与 `lerp→lobeLerp` 误差；仅要求分刀 A/B、记录旧/新截图哈希与归因并重锚。该覆盖只针对材质轨道，
@@ -476,7 +492,7 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
       镜像的同公式实现 + CPU/GPU 探针向量对账（不是共享可执行代码/自动生成）；新增 A3c CPU 派生载荷必须同步扩探针
       向量与源树/布局断言，防止两实现漂移；新光瓣/新派生规则先改契约和两侧镜像再接线，禁止出现第三套材质语义。
     - **传输与历史设计**：G-buffer 只存消费者能力所需的最小无损派生切片（可能压缩 `diffuseBase/F0/roughness/transmission/
-      行为 flag`，不必塞原始 `surface_model`/`wet_film`）；ReSTIR 的 BRDF evaluate、target/PDF、采样分布、reservoir
+      行为 flag`，不必塞原始字符串标签/`wet_film`）；ReSTIR 的 BRDF evaluate、target/PDF、采样分布、reservoir
       权重是一套估计量，必须同批检查/更新（不得只换最终着色公式）；历史格式/派生规则变更新增 schema 版本或
       `MaterialEpoch`/HistoryEvent 失效（B2 已留 `MaterialEpoch` 无生产者）。RTGI 命中表从 `g_colors`/baseColorFactor
       升级为实例→材质绑定/静态参数表，复用现有 `MaterialAsset`/`ObjectMaterialExt`/`deriveMaterialLobes` 语义，不新造
@@ -630,7 +646,7 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
 ## 10. 指针
 
 - `docs/ssgi_gtao_plan.md`（§2.3 辐亮度场/缓存、§4.6 重投影、§5 材质分账、§7 分阶段、§8 判据）
-- 材质相关：`rgl/base/material_class.cppm`、`rgl/shaders/material_class.slang`、`rgl/base/material_wiring.cppm`、
+- 材质相关：`rgl/base/render_mode.cppm`、`rgl/shaders/material_class.slang`、`rgl/base/material_lobes.cppm`、`rgl/base/material_wiring.cppm`、
   `rgl/shaders/pbr.slang`、`rgl/shaders/light.frag.slang`、`rgl/shaders/transparent.frag.slang`、`rgl/shaders/rtgi_hit_lighting.slang`
 - 重投影相关：`rgl/shaders/taa.frag.slang`、`rgl/shaders/restir_temporal.comp.slang`、`rgl/shaders/rtgi_di_temporal.comp.slang`、
   `rgl/shaders/rtgi_denoise_temporal.comp.slang`、`rgl/shaders/rtgi_denoise_pack.comp.slang`、`rgl/shaders/scene.slang`、

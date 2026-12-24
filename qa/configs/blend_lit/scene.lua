@@ -45,16 +45,8 @@ return {
     -- 收窄到「透明段自己写的那部分」，并让反向臂（OPAQUE）的像素与透明臂的差只来自混合。
     ao = { strength = 0.0 },
 
-    -- 材质风格的两张**映射表**照旧不写（缺省 = 吃 scene_config_impl 的 deferredStyleMap /
-    -- transparentStyleMap，两族同数同形由 test_scene_config 钉住）。但**两条 pattern 必须
-    -- 本靶自带**（债-161 批 B 起的变更）：C++ 默认集里的 {Emissive→light, Foliage→vegetation}
-    -- 已删——那是 bistro 的命名习惯被编译进引擎当全局默认，现已按实测迁进 bistro 的 sidecar。
-    -- 不写它们，本靶三支 pane 就只剩 transparent 一支 SPV 在画 = 判据静默换靶。
-    -- ⚠ 走的是退役中的 pattern 兼容层（合成靶的材质名是**载荷**，不是资产命名习惯，
-    --   不该为它造 sidecar）。命中会被装载期审计一次一个材质名点名 ⟹ 那两条 warn 是
-    --   预期读数，不是回归。
-    material_styles = {
-        { pattern = "Emissive", style = "light" },
-        { pattern = "Foliage", style = "vegetation" },
-    },
+    -- 材质渲染模式的路由表照旧不写（缺省 = deferredModeMap / transparentModeMap）。
+    -- 本靶三支 pane 的数值 render_mode 在同名 sidecar（models/blend_lit.rgl.lua，
+    -- 由 tools/qa_scenes.py 生成）：pane_pbr=0 / pane_Foliage=2 / pane_Emissive=5。
+    -- 不再写 material_styles（名称 pattern 兜底已删除，不参与渲染）。
 }

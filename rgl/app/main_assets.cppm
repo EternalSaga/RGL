@@ -154,35 +154,6 @@ std::optional<AssetProfile> loadAndMergeProfile(const std::string& modelFile, Gl
 	return profile;
 }
 
-/**
- * pattern 回落审计（债-161 批 B）：把「`material_styles` 兼容层正在被依赖」在装载期
- * **一次一个材质名**地点名（不在 resolvePipelineSpecName 里出声的理由：它是纯函数，而 C1
- * 每图元调一次、叠加条目再调一次 = 出厂规模下 3000+ 行同一条 warn）。
- * 🔴 判据与查序**同源**：匹配本体只有 `patternStyleForMaterial` 一份；「未登记」的判据 =
- * 装载期合并没写进 `prim.style`；unlit 图元不吃名字路由（与查序同一条顺序，两处不会给出
- * 不同答案）。出厂态 materialRules 为空 ⟹ 首行早退 = 零日志零成本。
- */
-void warnPatternFallbacks(const SceneConfig& scene, const GltfModel& model,
-	const std::string& modelFile) {
-	if (scene.materialRules.empty())
-		return;
-	auto* logger = RLLogger::getInstance();
-	if (!logger)
-		return;
-	std::vector<std::string_view> seen;
-	for (const auto& prim : model.primitives) {
-		if (prim.unlit || prim.style || std::ranges::find(seen, prim.materialName) != seen.end())
-			continue;
-		const std::string* hit = patternStyleForMaterial(scene, prim.materialName);
-		if (!hit)
-			continue;
-		logger->warn("scene: 材质 '{}' 走 material_styles pattern 回落（风格 '{}'）——pattern 表是"
-			"退役中的兼容层，请登记进 {} 的同名 sidecar（.rgl.lua）",
-			prim.materialName, *hit, modelFile);
-		seen.push_back(prim.materialName);
-	}
-}
-
 /** deferred light 条目的阴影描述槽（Phase 11 批 11.2）。为何抽出成函数而不内联：它为
  *  assembleBackEnd 多了一个返回值分支（认知复杂度 +1，已触 15 阈值）。
  * 与 bakePipelineEntries 里的同名 ensure 幂等（按名缓存，同尺寸/格式 → 同槽，不重建图）。
@@ -435,7 +406,6 @@ UploadedAssets uploadModelAssets(DeviceContext& device, Resources& resources,
 			// 债-161 批 B：sidecar 装载 + 对账 + 风格合并（在顶点上传**之前**——登记错了
 			// 不该先付一遍 481MB 上传的钱；合成模型无"路径旁的 sidecar"）
 			profile = loadAndMergeProfile(key, *mesh);
-			warnPatternFallbacks(scene, *mesh, key);
 		}
 		// 🔴 空模型**不许**进 uploadModelMeshes（它会为一个 0 字节的块建 buffer：computeChunks
 		// 无条件 push_back(0)）。判据本体在 procedural_model::diagnoseUploadableModel（rlbase，
@@ -589,15 +559,12 @@ void uploadEnvironment(Resources& resources, Environment& env, DeviceContext& de
 	envCtx.intensity = envCfg.intensity;
 	envCtx.mipRange = static_cast<float>(envAsset.mipLevels - 1);
 }
-/** 风格 → 管线规格名（GltfPrimitive 适配层；判据本体 = scene_config::resolvePipelineSpecName，
- *  搬出去的理由 = 那条 blend 护栏要能被 `just test` 打到，而 main 的模块分区只有可执行文件
- *  能 import。原 forward 半边（styleMap + 缺 style 抛错）已随刀②.2 删除，
- *  git:docs/archive/图变体收敛_plan.md §5。 */
+/** 数值渲染模式 → 管线规格名（GltfPrimitive 适配层；判据本体 =
+ *  scene_config::resolvePipelineSpecName，搬出去的理由 = 那条 blend 护栏要能被 `just test` 打到，
+ *  而 main 的模块分区只有可执行文件能 import）。只消费装载边界解析好的 `prim.renderMode`。 */
 std::string resolvePrimitiveSpecName(const SceneConfig& scene, const GltfPrimitive& prim) {
-	// prim.style = sidecar 精确名登记的装载期投影（nullopt = 未登记 ⟹ 查序自行回落 pattern）
 	// P2b：transmission > 0 与 BLEND 同属透明段族判据（玻璃即使 alphaMode=OPAQUE 也拿透明段规格）。
-	return resolvePipelineSpecName(scene, prim.materialName, prim.unlit, prim.alphaModeBlend,
-		prim.style ? std::string_view{*prim.style} : std::string_view{},
+	return resolvePipelineSpecName(scene, prim.renderMode, prim.alphaModeBlend,
 		prim.materialExtensions.transmission > 0.0f);
 }
 /** C1 管线条目烘焙（per unique 模型；风格派生 + 条目去重 + DIAG 分布日志）。 */
@@ -646,13 +613,9 @@ void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 		// 字段即数据源，与 MaterialAsset 一致性由 registerScene 金丝雀保证）→ 风格键经
 		// deferred_styles 表映射到管线规格名（缺表回落 deferred_geometry；forward 的 styles 表
 		// 半边已随刀②.2 删除）。
-		// 材质风格（债-161 批 B 换源）= 资产 sidecar 的精确名登记（装载期已并进
-		// GltfPrimitive::style）；scene.lua material_styles 的 pattern 连连看退为**未登记时的
-		// 兼容层**（默认集已清空，命中由装载期审计点名）。deferred 经 deferredStyleMap 落规格名
-		// （植被/光源两路专属视觉对齐；deferred 变体把类别写进 G-buffer emissive.a，
-		// light.frag 分支按类分支——债-131 的 isLamp 入口就是这条风格键，plan §1.2）。
-		// 风格 → 管线规格名 = resolvePrimitiveSpecName 共享函数（★1-a1ii-α：派生逻辑抬出，
-		// 叠加条目与本体条目同源；原 lambda 删除——独立计分注释随宿主一并搬至定义处）。
+		// 材质渲染模式 = CPU 装载/资产边界解析好的数值 RenderMode（sidecar `materials[].render_mode`
+		// 显式覆盖 + unlit/transmission 事实回落；旧 style/材质名 pattern 兜底已删除，style 只作显示）。
+		// 模式经 resolvePrimitiveSpecName 共享函数按数值查族表落规格名（叠加条目与本体条目同源）。
 		auto addPrimitiveEntry = [&](const GltfPrimitive& prim, size_t i) {
 			const uint32_t id = um.assetIds[i];
 			const uint32_t primSamplerSlot = samplerFor(prim);  // REPEAT 或缺 clamp 二选一（见上）
@@ -691,7 +654,7 @@ void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 				return;
 			std::map<std::string, uint32_t> styleCount;
 			for (size_t i = 0; i < um.assetIds.size(); ++i)
-				++styleCount[model.primitives[i].unlit ? "unlit" : "pbr"];
+				++styleCount[std::string{renderModeName(model.primitives[i].renderMode)}];
 			if (auto logger = RLLogger::getInstance()) {
 				std::string t;
 				for (const auto& [style, cnt] : styleCount)

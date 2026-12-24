@@ -7,6 +7,7 @@ import material_wiring;  // clang 不给 partition impl 隐式 import 主接口�
 import rlstd;
 import vkerror;
 import lua_config;
+import render_mode;  // renderModeName / renderModeFromName（数据档边界唯一显示名映射）
 
 namespace RGL {
 namespace {
@@ -49,11 +50,10 @@ std::expected<void, Error> lintKeys(const LuaTable& t, std::span<const std::stri
 	return {};
 }
 
-constexpr std::string_view kRootKeys[]{"fallback", "specs", "routes", "patterns"};
+constexpr std::string_view kRootKeys[]{"fallback", "specs", "routes"};
 constexpr std::string_view kFallbackKeys[]{"deferred", "transparent"};
 constexpr std::string_view kSpecKeys[]{"name", "mesh", "frag"};
-constexpr std::string_view kRouteKeys[]{"style", "family", "spec"};
-constexpr std::string_view kPatternKeys[]{"pattern", "style"};
+constexpr std::string_view kRouteKeys[]{"mode", "family", "spec"};
 
 /** 解析 fallback 表（两族回落值）。 */
 std::expected<MaterialWiring::Fallback, Error> parseFallback(const LuaTable& root)
@@ -103,16 +103,20 @@ std::expected<std::vector<WiringSpec>, Error> parseSpecs(const LuaTable& root)
 	return out;
 }
 
-/** 解析一条 route 的所有字段（族字符串 → WiringFamily；非法值点名合法值）。 */
+/** 解析一条 route 的所有字段（mode 显示名 → RenderMode 数值；族字符串 → WiringFamily；非法值点名合法值）。 */
 std::expected<WiringRoute, Error> parseOneRoute(const LuaTable& item, std::string_view where)
 {
 	if (!item.valid())
 		return bad(fmt::format("{}: 不是表", where));
 	if (auto e = lintKeys(item, kRouteKeys, where); !e)
 		return std::unexpected(e.error());
-	auto style = reqStr(item, "style", where);
-	if (!style)
-		return std::unexpected(style.error());
+	auto mode = reqStr(item, "mode", where);
+	if (!mode)
+		return std::unexpected(mode.error());
+	const auto renderMode = renderModeFromName(*mode);
+	if (!renderMode)
+		return bad(fmt::format("{}: mode={} 不是合法渲染模式（只接受 {}）",
+			where, *mode, renderModeList()));
 	auto family = reqStr(item, "family", where);
 	if (!family)
 		return std::unexpected(family.error());
@@ -124,7 +128,7 @@ std::expected<WiringRoute, Error> parseOneRoute(const LuaTable& item, std::strin
 			where, *family));
 	const WiringFamily fam = *family == "deferred" ? WiringFamily::Deferred
 		: WiringFamily::Transparent;
-	return WiringRoute{std::move(*style), fam, std::move(*spec)};
+	return WiringRoute{*renderMode, fam, std::move(*spec)};
 }
 
 /** 对账：每条 route 的 spec 名都在 specs 表里。 */
@@ -134,19 +138,19 @@ std::expected<void, Error> checkSpecRefs(const std::vector<WiringRoute>& routes,
 	for (const auto& r : routes)
 		if (!std::ranges::any_of(specs, [&](const WiringSpec& s) { return s.name == r.spec; }))
 			return bad(fmt::format("route {}/{}: spec={} 不在 specs 表里",
-				r.style, r.family == WiringFamily::Deferred ? "deferred" : "transparent",
-				r.spec));
+				renderModeName(r.mode),
+				r.family == WiringFamily::Deferred ? "deferred" : "transparent", r.spec));
 	return {};
 }
 
-/** 对账：style×family 二元组不重复。 */
+/** 对账：mode×family 二元组不重复。 */
 std::expected<void, Error> checkNoDupRoutes(const std::vector<WiringRoute>& routes)
 {
 	for (size_t i = 0; i < routes.size(); ++i)
 		for (size_t j = i + 1; j < routes.size(); ++j)
-			if (routes[i].style == routes[j].style && routes[i].family == routes[j].family)
-				return bad(fmt::format("routes[{}] 与 [{}]: style={} × family={} 重复", i, j,
-					routes[i].style,
+			if (routes[i].mode == routes[j].mode && routes[i].family == routes[j].family)
+				return bad(fmt::format("routes[{}] 与 [{}]: mode={} × family={} 重复", i, j,
+					renderModeName(routes[i].mode),
 					routes[i].family == WiringFamily::Deferred ? "deferred" : "transparent"));
 	return {};
 }
@@ -185,31 +189,6 @@ std::expected<std::vector<WiringRoute>, Error> parseRoutes(const LuaTable& root,
 	}
 	if (auto e = validateRoutes(out, specs); !e)
 		return std::unexpected(e.error());
-	return out;
-}
-
-/** 解析 patterns 数组（可缺 = 空，出厂态退役兼容层为空）。 */
-std::expected<std::vector<WiringPattern>, Error> parsePatterns(const LuaTable& root)
-{
-	std::vector<WiringPattern> out;
-	const LuaTable arr = root.getTable("patterns");
-	if (!arr.valid())
-		return out;
-	for (size_t i = 0; i < arr.size(); ++i) {
-		const LuaTable item = arr.getTable(static_cast<int>(i));
-		const std::string where = fmt::format("patterns[{}]", i);
-		if (!item.valid())
-			return bad(fmt::format("{}: 不是表", where));
-		if (auto e = lintKeys(item, kPatternKeys, where); !e)
-			return std::unexpected(e.error());
-		auto p = reqStr(item, "pattern", where);
-		if (!p)
-			return std::unexpected(p.error());
-		auto s = reqStr(item, "style", where);
-		if (!s)
-			return std::unexpected(s.error());
-		out.push_back(WiringPattern{std::move(*p), std::move(*s)});
-	}
 	return out;
 }
 
@@ -296,15 +275,13 @@ std::expected<void, Error> guardDuplicateTextKeys(std::string_view src,
 				c.key, got, c.want, c.why));
 		return {};
 	};
-	// 必填段头各恰好一次（patterns 段可选，缺 = 空，不要求出现）。
+	// 必填段头各恰好一次。
 	for (const Check& c : {
 		Check{"deferred", 1, "fallback"}, Check{"transparent", 1, "fallback"},
 		Check{"fallback", 1, "段头"}, Check{"specs", 1, "段头"}, Check{"routes", 1, "段头"},
 		Check{"name", w.specs.size(), "specs"}, Check{"mesh", w.specs.size(), "specs"},
 		Check{"frag", w.specs.size(), "specs"}, Check{"spec", w.routes.size(), "routes"},
-		Check{"family", w.routes.size(), "routes"}, Check{"pattern", w.patterns.size(), "patterns"},
-		// style 同时出现在 routes 与 patterns 里，二者相加。
-		Check{"style", w.routes.size() + w.patterns.size(), "routes+patterns"},
+		Check{"family", w.routes.size(), "routes"}, Check{"mode", w.routes.size(), "routes"},
 	}) {
 		if (auto e = need(c); !e)
 			return e;
@@ -331,11 +308,7 @@ std::expected<MaterialWiring, Error> loadMaterialWiringText(std::string_view sou
 	auto routes = parseRoutes(*root, *specs);
 	if (!routes)
 		return std::unexpected(routes.error());
-	auto patterns = parsePatterns(*root);
-	if (!patterns)
-		return std::unexpected(patterns.error());
-	MaterialWiring out{std::move(*fb), std::move(*specs), std::move(*routes),
-		std::move(*patterns)};
+	MaterialWiring out{std::move(*fb), std::move(*specs), std::move(*routes)};
 	// 文本层守卫：解析后数不出的重复键，这里在源码文本上拦。
 	if (auto e = guardDuplicateTextKeys(source, out); !e)
 		return std::unexpected(e.error());
@@ -351,11 +324,11 @@ std::expected<MaterialWiring, Error> loadMaterialWiring(std::string_view path)
 	return loadMaterialWiringText(source, path);
 }
 
-std::string_view resolveSpecName(const MaterialWiring& wiring, std::string_view style,
+std::string_view resolveSpecName(const MaterialWiring& wiring, RenderMode mode,
 	WiringFamily family)
 {
 	for (const auto& r : wiring.routes)
-		if (r.style == style && r.family == family)
+		if (r.mode == mode && r.family == family)
 			return r.spec;
 	return family == WiringFamily::Deferred ? wiring.fallback.deferred
 		: wiring.fallback.transparent;
@@ -371,26 +344,18 @@ const WiringSpec* findSpec(const MaterialWiring& wiring, std::string_view name)
 
 std::string syntheticStyleLua(const MaterialWiring& wiring)
 {
-	std::string out = "    material_styles = {";
-	bool first = true;
-	for (const auto& p : wiring.patterns) {
-		if (!first)
-			out += ",";
-		first = false;
-		out += fmt::format(" {{ pattern = \"{}\", style = \"{}\" }}", p.pattern, p.style);
-	}
-	out += " },\n";
+	std::string out;
 	for (const WiringFamily fam : {WiringFamily::Deferred, WiringFamily::Transparent}) {
 		const char* key = fam == WiringFamily::Deferred ? "deferred_styles" : "transparent_styles";
 		out += fmt::format("    {} = {{", key);
-		first = true;
+		bool first = true;
 		for (const auto& r : wiring.routes) {
 			if (r.family != fam)
 				continue;
 			if (!first)
 				out += ",";
 			first = false;
-			out += fmt::format(" {} = \"{}\"", r.style, r.spec);
+			out += fmt::format(" {} = \"{}\"", renderModeName(r.mode), r.spec);
 		}
 		out += " },\n";
 	}
@@ -427,12 +392,9 @@ WiringDump dumpWiring(const MaterialWiring& wiring, std::string_view spvBaseDir)
 	text += fmt::format("routes: {}\n", wiring.routes.size());
 	for (const auto& r : wiring.routes) {
 		const char* fam = r.family == WiringFamily::Deferred ? "deferred" : "transparent";
-		text += fmt::format("  {}/{} -> {} ({})\n", r.style, fam, r.spec,
-			resolveSpecName(wiring, r.style, r.family));
+		text += fmt::format("  {}/{} -> {} ({})\n", renderModeName(r.mode), fam, r.spec,
+			resolveSpecName(wiring, r.mode, r.family));
 	}
-	text += fmt::format("patterns: {}\n", wiring.patterns.size());
-	for (const auto& p : wiring.patterns)
-		text += fmt::format("  {} -> {}\n", p.pattern, p.style);
 	if (!spvBaseDir.empty()) {
 		text += "spv:\n";
 		out.allSpvPresent = true;

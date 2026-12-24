@@ -9,8 +9,9 @@ import vkerror;
 import rllogger;
 import lua_config;
 import gltf_loader;  // GltfModel / GltfPrimitive（合并点与对账实得分的输入形态，见模块头）
-export import material_lobes;  // SurfaceModel / WetFilmParams：`AssetProfile::Material` 的公开成员类型
-                               // （sidecar `materials[].surface_model` / `wet_film` 的内存形态）⟹
+export import render_mode;  // RenderMode：`AssetProfile::Material` 的公开数值通道
+export import material_lobes;  // WetFilmParams：`AssetProfile::Material` 的公开成员类型
+                               // （sidecar `materials[].render_mode` / `wet_film` 的内存形态）⟹
                                // 消费者 import asset_profile 即见，同 asset_profile_scene 的理由
 export import asset_profile_scene;  // sidecar `scene` 段的 plain 类型 + 严格解析（拆的判据 → 该文件头）。
                                     // 🔴 **export** import：`AssetProfile::scene` 的公开成员就是这个
@@ -158,9 +159,10 @@ export struct AssetProfile {
 		 */
 		NormalConvention normalConvention = NormalConvention::OpenGl;
 	};
-	/** `materials` 段单条目：glTF 材质**精确名** → 风格键 + 可选外观覆写（重名在装载期已拒）。 */
+	/** `materials` 段单条目：glTF 材质**精确名** → 数值渲染模式 + 显示标签 + 可选外观覆写（重名在装载期已拒）。 */
 	struct Material {
 		std::string name;
+		/** 显示标签（只给人和 GUI 看；不参与任何分类/管线路由）。 */
 		std::string style;
 		/**
 		 * 可选外观覆写（sidecar `materials` 条目逐材质给；nullopt = 不覆写 = 用 glTF 原值）。
@@ -174,13 +176,12 @@ export struct AssetProfile {
 		std::optional<float> roughness = std::nullopt;
 		std::optional<float> metallic = std::nullopt;
 		/**
-		 * 显式表面模型（sidecar `materials[].surface_model`；nullopt = 未声明）。
-		 * 值是 `material_lobes` 的五个 canonical 名之一（`surfaceModelFromName` 是唯一映射）；
-		 * 非空串、大小写敏感、不按材质名猜。它**不**改变 `MaterialClass` 路由，也不进任何
-		 * 运行期枚举真相源：A1 的 `resolveSurfaceModel` 是唯一的兼容回落点
-		 * （显式 > unlit > transmission > vegetation > opaque）。
+		 * 显式数值渲染模式（sidecar `materials[].render_mode`；nullopt = 未声明）。
+		 * 值是 `RenderMode` 的数值枚举（严格值域校验，未知/非法 = 启动错误点名路径与值）；
+		 * 与资产事实位（unlit / transmission）一起在装载边界解析一次，绝不再按材质名/style/
+		 * surface_model 字符串猜。显式声明覆盖物理事实回落（Vegetation/Light/WaterBody/proc_*）。
 		 */
-		std::optional<SurfaceModel> surfaceModel = std::nullopt;
+		std::optional<RenderMode> renderMode = std::nullopt;
 		/**
 		 * 可选水膜 overlay（sidecar `materials[].wet_film`；nullopt = 未声明）。
 		 * 声明即严格：五个字段（amount/thickness/absorption/ior/roughness）**全必填**，
@@ -346,10 +347,10 @@ export uint32_t countDistinctMaterialIndices(const GltfModel& model) {
 
 /**
  * **合并点本体**（plan §3「装载产物增风格字段」）：把 profile 的 materials 段按精确名投影进
- * `GltfPrimitive::style`（写入者只有本函数——字段住在 loader，判据住在这里），并把条目的可选
- * 外观覆写写进 `prim.baseColor.a` / `prim.roughness` / `prim.metallic`（外观覆写对 unlit 也写，
- * 口径见 projectProfileStyles 注释）。未命中的图元留 nullopt = 未登记，运行期查序自行回落
- * （scene_config::resolvePipelineSpecName）。
+ * `GltfPrimitive::renderMode`（显式数值覆盖，唯一渲染模式来源）、显示标签 `GltfPrimitive::style`
+ * 与可选外观覆写（写入者只有本函数——字段住在 loader，判据住在这里）。外观覆写写进
+ * `prim.baseColor.a` / `prim.roughness` / `prim.metallic`（外观覆写对 unlit 也写，
+ * 口径见 projectProfileStyles 注释）。未命中的图元保持 loader 已解析的 renderMode 默认值。
  *
  * 三条口径都不静默（plan §6 弱点①「0 命中或多命中即启动错误点名」——多命中那半边已由
  * 装载期重名检查承担）：

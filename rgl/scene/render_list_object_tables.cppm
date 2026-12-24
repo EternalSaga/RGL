@@ -27,7 +27,8 @@ import frame_draw_list;  // FrameDrawList / SceneFrameData（镜像目标）
 import scene_forward_types_generated;  // ObjectDraw / ObjectSkin / ObjectMaterialExt
 import asset_table;      // MeshAsset / MaterialAsset / roughnessMetallic
 import gltf_material;    // normalYSignOf（法线约定 → shader 符号的唯一 C++ 出处）
-import material_lobes;   // resolveSurfaceModel / WetFilmParams（W-A3a 光瓣数据面）
+import render_mode;      // surfaceModelOf（RenderMode → SurfaceModel 派生投影）
+import material_lobes;   // WetFilmParams（W-A3a 光瓣数据面）
 import scene_context;    // ClusterRangeTable 的宿主 ctx 类型族 / SceneSpin / RtgiTlasSnapshot
 import meshlet_ranges;   // ClusterRangeTable
 import rtgi_tlas_instances;  // collectTlasInstances
@@ -81,8 +82,8 @@ void fillObjectDraw(ObjectDraw& draw, const RGL::MeshAsset& asset,
  */
 void fillObjectMaterialExt(ObjectMaterialExt& ext, const MaterialAsset& mat) {
 	const GltfMaterialExtensions& m = mat.materialExtensions;
-	// W-A3a 光瓣数据面：surfaceModel 在这里**解析一次**落 tag（显式 > unlit > transmission>0 >
-	// vegetation > opaque；water_body 只能显式；Light 落 opaque）——shader 只读 tag，不重判来源。
+	// W-A3a 光瓣数据面：RenderMode 已在 CPU 装载/资产边界解析一次；这里只做纯投影
+	// （surfaceModelOf 映射到 shader 的 SurfaceModel 数值 tag），不再按字符串/legacy class 猜。
 	// wet = 可选 overlay，缺省全零：amount = 0 让 applyWetFilmToCanonical 在任何算术前早退。
 	const WetFilmParams wet = mat.wetFilm.value_or(WetFilmParams{});
 	// 🔴 指定初始化器（AGENTS 哲学 2 / 债-118）：生成 struct 无默认成员初始化器，位置式聚合
@@ -98,8 +99,7 @@ void fillObjectMaterialExt(ObjectMaterialExt& ext, const MaterialAsset& mat) {
 		.sheenRoughness = m.sheenRoughness,
 		.normalYSign = normalYSignOf(mat.normalConventionDx),
 		.sheenColor = glm::vec4(m.sheenColor, 0.0f),
-		.surfaceModel = static_cast<uint32_t>(
-			resolveSurfaceModel(mat.surfaceModel, mat.materialClass, m.transmission)),
+		.surfaceModel = static_cast<uint32_t>(surfaceModelOf(mat.renderMode)),
 		.wetAmount = wet.amount,
 		.wetThickness = wet.thickness,
 		.wetAbsorption = wet.absorption,

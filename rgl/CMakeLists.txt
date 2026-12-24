@@ -563,7 +563,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/camera_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/camera_config_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_render_config.cppm"  # 「渲染该用哪份 SPV」那一小撮配置（PipelineSpec：规格名 + mesh/frag/task 路径）。拆的判据 = **消费者与失效形态**：rlframe 的 shader_registry 只吃这一枚（失效 = 选错 SPV 对），而 scene_config 是「场景里有什么/长什么样」且 import 物理（entities[].physics）。原先 shader_registry 顺带 import 整份 scene_config ⟹ rlframe 的 import 闭包看得见物理（docs/物理模块化_plan.md §1.2 第一条易漏边）。scene_config 用 `export import` 重新导出 ⟹ 既有消费者零改动。零设备 ⟹ rlbase
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/material_class.cppm"  # 材质类别 C++ 侧派生（classFromStyle，纯函数 ⟹ rlbase）。与 shader 侧 material_class.slang 共用反射生成的 MaterialClass enum，case 值只有 schema 一处真相
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/render_mode.cppm"  # 唯一数值渲染模式通道 RenderMode（固定数值 anchor + 唯一显示名映射 + RenderMode→MaterialClass/SurfaceModel 派生投影）。原来的 classFromStyle 字符串/pattern 匹配已删除：渲染模式只住数值通道，风格/名字只作显示标签。零设备 ⟹ rlbase
     "${CMAKE_CURRENT_SOURCE_DIR}/base/material_lobes.cppm"  # W-A1：材质光瓣分账（MaterialLobes 派生 + 水膜 overlay + 显式 SurfaceModel）的 C++ **镜像**，只作单测/资产诊断。运行期真相源 = shader rgl/shaders/material_lobes.slang（GPU 探针 import 真模块）；纯值与算术零设备 ⟹ rlbase。判据 = tests/test_material_lobes.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/material_wiring.cppm"  # 材质接线表（configs/material_wiring.lua）装载器 + 强 schema 校验 + 纯查询/dump。零设备（Lua 解析 + 查表）⟹ rlbase。数据档把"哪几格、指向哪个 SPV"归一到一处，逻辑（blend 永不查 deferred）仍在 scene_config 结构上保证。判据 = tests/test_material_wiring.cppm + imgqa wiring dump
     "${CMAKE_CURRENT_SOURCE_DIR}/base/material_wiring_impl.cppm"  # 同上（实现分区单元；Lua 表 → MaterialWiring 的严格解析，未知键/重名/两族成对/spec 存在全在装载期拒）

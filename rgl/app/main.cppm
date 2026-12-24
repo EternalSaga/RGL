@@ -1108,10 +1108,10 @@ export void validateBlendSupport(const UploadedAssets& uploaded, const Environme
 /**
  * C1：管线条目烘焙（per **unique 模型**——instancing 共享条目；addModelEntry 按
  * (规格,顶点 slot,base/normal/orm/emissive 纹理 slot,sampler slot) 组合去重兜底）。
- * 风格派生（债-161 批 B 换源）：查序 = primitive.unlit → "unlit"；否则 sidecar 精确名登记
- * （primitive.style，装载期已并进）；否则 scene.lua material_styles pattern 兜底（有序首个
- * 命中，默认集已空）；否则 "pbr" → deferred_styles 表（缺失回落 deferred_geometry）。
- * forward 的 styles 表半边已随刀②.2 删除。DIAG style_dist/tex_dist：per-模型风格/纹理 slot 分布日志。
+ * 渲染模式路由（2026-12-24 收敛）：CPU 装载边界解析好的数值 `RenderMode`（sidecar 显式
+ * `render_mode` 覆盖 + 物理事实回落）→ resolvePipelineSpecName 按数值查族表；不再有 style/
+ * 材质名 pattern 字符串匹配（`material_styles` 兜底已删除）。forward 的 styles 表半边已随刀②.2 删除。
+ * DIAG style_dist/tex_dist：per-模型渲染模式/纹理 slot 分布日志。
  * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse` **SAMPLED_IMAGE** 槽（透给 addModelEntry 的
  *        binding 52；transparent 条目 = addModelEntry 路，故本刀必须拿到它）。来源 =
  *        `ensureRtgiDiffuseFullSlot`，🔴 **必须早于本函数**（mapping 烘后不能换槽）；门关 = 1×1
@@ -1477,10 +1477,10 @@ export void wireMeshletPostRegistration(entt::registry& registry, const Uploaded
 	const RuntimeConfig& cfg, DeviceContext& device, MeshletAssembly& assembly);
 
 /**
- * 材质风格 → 管线规格名派生的 **GltfPrimitive 适配层**（★1-a1ii-α 起 bakePipelineEntries 与
+ * 材质渲染模式 → 管线规格名派生的 **GltfPrimitive 适配层**（★1-a1ii-α 起 bakePipelineEntries 与
  * bakeMeshletEntries **共用**——叠加与本体必须走同一映射，否则 frag 静默接错；原为
  * bakePipelineEntries 内 lambda，抬出 = 单一真相源）。
- * 债-161 批 B 起多搬一格：`prim.style`（sidecar 装载期合并的精确名登记）→ profileStyle。
+ * 只搬 `prim.renderMode`（数值通道）/ `alphaModeBlend` / `transmission`；`prim.style` 只是显示标签。
  * 🔴 判据本体不在这里，在 `scene_config` 的 `resolvePipelineSpecName`（含 blend 走透明族的护栏）——
  * 本函数只把 prim 的三个字段搬过去。为什么搬：main 的 CXX_MODULES FILE_SET 只有可执行文件能
  * import，判据住在这里就**写不出单测**（透明混合管线刀1 实测撞到此墙）。

@@ -146,6 +146,7 @@ import rlstd;
 import asset_profile;
 import gltf_loader;  // GltfModel / GltfPrimitive（批 B 合并点与对账实得分的输入形态）
 import material_lobes;  // SurfaceModel / WetFilmParams / surfaceModelName（W-A2 语义字段的判据面）
+import render_mode;     // RenderMode / resolveRenderMode（唯一数值渲染模式通道）
 import vkerror;
 import rllogger;
 
@@ -250,6 +251,7 @@ GltfModel makeModel(std::initializer_list<std::pair<const char*, int>> materials
 		prim.materialName = name;
 		prim.materialIndex = index;
 		prim.unlit = std::ranges::find(unlitNames, prim.materialName) != unlitNames.end();
+		prim.renderMode = resolveRenderMode(prim.unlit, 0.0f, std::nullopt);  // 同 loader 边界
 		model.primitives.push_back(std::move(prim));
 	}
 	return model;
@@ -494,63 +496,75 @@ TEST_CASE("materials 外观覆写反向：越界 / 非数 / 未知键 = unexpect
 // W-A2 显式材质语义：materials[].surface_model / wet_film
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("surface_model：五个 canonical 名逐值进枚举；缺键 = nullopt；投影到全部同名图元") {
-	// 变异红线 31/34。值 = material_lobes 的唯一映射（surfaceModelFromName），不在这里另写表。
-	TempLua f("sm_ok", R"lua(
+TEST_CASE("render_mode：数值枚举 0..18 进 Material；缺键 = nullopt；显式投影覆盖物理事实回落") {
+	// 变异红线 31/34：数值解析不落库 / 不投影 / 投影漏图元 → 本用例红。
+	TempLua f("rm_ok", R"lua(
 return { materials = {
-  { name = "M_OP", style = "pbr", surface_model = "opaque_pbr" },
-  { name = "M_TR", style = "glass", surface_model = "transmissive_pbr" },
-  { name = "M_VG", style = "vegetation", surface_model = "vegetation" },
-  { name = "M_UL", style = "light", surface_model = "unlit_emissive" },
-  { name = "M_WA", style = "water", surface_model = "water_body" },
+  { name = "M_OP", style = "pbr", render_mode = 0 },
+  { name = "M_TR", style = "glass", render_mode = 1 },
+  { name = "M_VG", style = "vegetation", render_mode = 2 },
+  { name = "M_UL", style = "light", render_mode = 3 },
+  { name = "M_WA", style = "water", render_mode = 4 },
+  { name = "M_LI", style = "light", render_mode = 5 },
+  { name = "M_PB", style = "proc_brick", render_mode = 6 },
+  { name = "M_PW", style = "proc_waterweed", render_mode = 18 },
   { name = "M_NONE", style = "pbr" },
 } }
 )lua");
 	auto r = loadAssetProfile(f.pathStr());
 	REQUIRE(r.has_value());
 	REQUIRE(r->has_value());
-	struct { const char* name; SurfaceModel want; } cases[] = {
-		{"M_OP", SurfaceModel::OpaquePbr},
-		{"M_TR", SurfaceModel::TransmissivePbr},
-		{"M_VG", SurfaceModel::Vegetation},
-		{"M_UL", SurfaceModel::UnlitEmissive},
-		{"M_WA", SurfaceModel::WaterBody},
+	struct { const char* name; RenderMode want; } cases[] = {
+		{"M_OP", RenderMode::OpaquePbr},
+		{"M_TR", RenderMode::TransmissivePbr},
+		{"M_VG", RenderMode::Vegetation},
+		{"M_UL", RenderMode::UnlitEmissive},
+		{"M_WA", RenderMode::WaterBody},
+		{"M_LI", RenderMode::Light},
+		{"M_PB", RenderMode::ProcBrick},
+		{"M_PW", RenderMode::ProcWaterweed},
 	};
 	for (const auto& c : cases) {
 		INFO("name=" << std::string(c.name));
 		const AssetProfile::Material* m = materialForName(**r, c.name);
 		REQUIRE(m != nullptr);
-		REQUIRE(m->surfaceModel.has_value());
-		CHECK(*m->surfaceModel == c.want);
+		REQUIRE(m->renderMode.has_value());
+		CHECK(*m->renderMode == c.want);
 	}
 	const AssetProfile::Material* none = materialForName(**r, "M_NONE");
 	REQUIRE(none != nullptr);
-	CHECK_FALSE(none->surfaceModel.has_value());  // 缺键 = nullopt，不是 OpaquePbr
-	// 投影：同名多图元都写（不是只写首个），未登记 / 未声明留 nullopt。
-	// 模型必须含全部登记名（applyProfileStyles 的 0 命中是启动错误）。
+	CHECK_FALSE(none->renderMode.has_value());  // 缺键 = nullopt，不是 OpaquePbr
+	// 投影：同名多图元都写（不是只写首个）；显式 render_mode 压过 unlit/transmission 物理事实。
 	auto model = makeModel({{"M_VG", 0}, {"M_VG", 0}, {"M_OP", 1}, {"M_NONE", 2}, {"M_TR", 3},
-		{"M_UL", 4}, {"M_WA", 5}, {"Unreg", 6}});
+		{"M_UL", 4}, {"M_WA", 5}, {"M_LI", 6}, {"M_PB", 7}, {"M_PW", 8}, {"Unreg", 9}},
+		{"M_VG", "M_NONE"});
+	model.primitives[8].materialExtensions.transmission = 1.0f;  // 显式 ProcBrick 压过 transmission
 	REQUIRE(applyProfileStyles(model, **r).has_value());
-	REQUIRE(model.primitives[0].surfaceModel.has_value());
-	CHECK(*model.primitives[0].surfaceModel == SurfaceModel::Vegetation);
-	REQUIRE(model.primitives[1].surfaceModel.has_value());
-	CHECK(*model.primitives[1].surfaceModel == SurfaceModel::Vegetation);
-	REQUIRE(model.primitives[2].surfaceModel.has_value());
-	CHECK(*model.primitives[2].surfaceModel == SurfaceModel::OpaquePbr);
-	CHECK_FALSE(model.primitives[3].surfaceModel.has_value());
-	CHECK_FALSE(model.primitives[7].surfaceModel.has_value());
+	CHECK(model.primitives[0].renderMode == RenderMode::Vegetation);  // 显式压过 unlit
+	CHECK(model.primitives[1].renderMode == RenderMode::Vegetation);
+	CHECK(model.primitives[2].renderMode == RenderMode::OpaquePbr);
+	CHECK(model.primitives[3].renderMode == RenderMode::UnlitEmissive);  // 未声明 → unlit 事实
+	CHECK(model.primitives[4].renderMode == RenderMode::TransmissivePbr);
+	CHECK(model.primitives[5].renderMode == RenderMode::UnlitEmissive);  // 显式 3
+	CHECK(model.primitives[6].renderMode == RenderMode::WaterBody);
+	CHECK(model.primitives[7].renderMode == RenderMode::Light);
+	CHECK(model.primitives[8].renderMode == RenderMode::ProcBrick);
+	CHECK(model.primitives[9].renderMode == RenderMode::ProcWaterweed);
+	CHECK(model.primitives[10].renderMode == RenderMode::OpaquePbr);  // 未登记 → 默认
 }
 
-TEST_CASE("surface_model 反向：未知 / 大小写 / 空串 / 非串 = 启动错误，点名路径与实得值") {
-	// 变异红线 31（映射不严格）。每条都要求消息里出现完整路径前缀（可归因）。
+TEST_CASE("render_mode 反向：字符串/非整数/负/越界/NaN/Inf/非数 = 启动错误，点名路径与实得值") {
+	// 变异红线 31（值域/类型不严格）：字符串（旧 surface_model 五名）一律拒收。
 	struct { const char* tag; const char* body; const char* needle; } cases[] = {
-		{"sm_unknown", "surface_model = \"metal\"", "metal"},
-		{"sm_case", "surface_model = \"Opaque_Pbr\"", "Opaque_Pbr"},
-		{"sm_upper", "surface_model = \"WATER_BODY\"", "WATER_BODY"},
-		{"sm_empty", "surface_model = \"\"", "不得为空串"},
-		{"sm_num", "surface_model = 1", "number"},
-		{"sm_bool", "surface_model = true", "boolean"},
-		{"sm_table", "surface_model = {}", "table"},
+		{"rm_str", "render_mode = \"vegetation\"", "vegetation"},
+		{"rm_str_light", "render_mode = \"light\"", "light"},
+		{"rm_float", "render_mode = 1.5", "1.5"},
+		{"rm_neg", "render_mode = -1", "-1"},
+		{"rm_hi", "render_mode = 19", "19"},
+		{"rm_nan", "render_mode = 0.0/0.0", "nan"},
+		{"rm_inf", "render_mode = 1.0/0.0", "inf"},
+		{"rm_bool", "render_mode = true", "boolean"},
+		{"rm_table", "render_mode = {}", "table"},
 	};
 	for (const auto& c : cases) {
 		INFO("tag=" << std::string(c.tag));
@@ -560,9 +574,18 @@ TEST_CASE("surface_model 反向：未知 / 大小写 / 空串 / 非串 = 启动�
 		REQUIRE_FALSE(r.has_value());
 		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
 		INFO("msg=" << r.error().message);
-		CHECK(msgHas(r.error(), "materials[1].surface_model"));
+		CHECK(msgHas(r.error(), "materials[1].render_mode"));
 		CHECK(msgHas(r.error(), c.needle));
 	}
+}
+
+TEST_CASE("旧 materials[].surface_model 键 = 未知键启动错误（不再是渲染模式来源）") {
+	TempLua f("sm_removed",
+		"return { materials = { { name = \"A\", style = \"pbr\", surface_model = \"vegetation\" } } }\n");
+	const auto r = loadAssetProfile(f.pathStr());
+	REQUIRE_FALSE(r.has_value());
+	CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+	CHECK(msgHas(r.error(), "materials[1].surface_model"));
 }
 
 TEST_CASE("wet_film：五字段全量解析；amount=0 是显式关闭（仍须写全）；缺键 = nullopt；投影含 unlit") {
@@ -601,7 +624,9 @@ return { materials = {
 		REQUIRE(model.primitives[i].wetFilm.has_value());
 		CHECK(model.primitives[i].wetFilm->amount == doctest::Approx(0.5f));
 		CHECK(model.primitives[i].wetFilm->absorption == glm::vec3(0.1f, 0.2f, 0.3f));
-		CHECK_FALSE(model.primitives[i].style.has_value());  // unlit：style 不写（既有口径）
+		REQUIRE(model.primitives[i].style.has_value());  // style 仅显示标签（unlit 也写）
+		CHECK(*model.primitives[i].style == "pbr");
+		CHECK(model.primitives[i].renderMode == RenderMode::UnlitEmissive);  // 未声明 → unlit 事实
 	}
 	REQUIRE(model.primitives[2].wetFilm.has_value());  // Off：显式 amount=0 仍投影
 	CHECK(model.primitives[2].wetFilm->amount == 0.0f);
@@ -690,26 +715,27 @@ TEST_CASE("语义字段键轨迹：各记一遍；present 看不到条目子键�
 	// 免得哪天误以为 lint 覆盖了它。
 	LogTailer log;
 	TempLua f("wf_cov", R"lua(
-return { materials = { { name = "A", style = "pbr", surface_model = "vegetation",
+return { materials = { { name = "A", style = "pbr", render_mode = 2,
   wet_film = { amount = 0.5, thickness = 0.1, absorption = { 0, 0, 0 }, ior = 1.5, roughness = 0.2 } } } }
 )lua");
 	AssetProfileKeyTrace trace;
 	auto r = loadAssetProfile(f.pathStr(), &trace);
 	REQUIRE(r.has_value());
-	CHECK(std::ranges::count(trace.read, "materials.surface_model") == 1);
+	CHECK(std::ranges::count(trace.read, "materials.render_mode") == 1);
 	CHECK(std::ranges::count(trace.read, "materials.wet_film") == 1);
-	CHECK_FALSE(containsKey(trace.present, "materials.surface_model"));
+	CHECK_FALSE(containsKey(trace.present, "materials.render_mode"));
 	CHECK_FALSE(containsKey(trace.present, "materials.wet_film"));
 	const std::string delta = log.delta();
-	CHECK_FALSE(hasUnknownKeyWarn(delta, "materials.surface_model"));
+	CHECK_FALSE(hasUnknownKeyWarn(delta, "materials.render_mode"));
 	CHECK_FALSE(hasUnknownKeyWarn(delta, "materials.wet_film"));
 }
 
-TEST_CASE("applyProfileStyles 空 materials 早退：新字段一个都不写（空 sidecar ≠ 缺 sidecar）") {
-	// 变异红线 34 的反向半边：早退语义必须原样（不能因为新字段改成"总是遍历"）。
-	auto model = makeModel({{"A", 0}});
+TEST_CASE("applyProfileStyles 空 materials 早退：显式语义不写、loader 已解析的 renderMode 不动") {
+	// 变异红线 34 的反向半边：早退语义必须原样（空 sidecar ≠ 缺 sidecar）。
+	auto model = makeModel({{"A", 0}}, {"A"});
+	REQUIRE(model.primitives[0].renderMode == RenderMode::UnlitEmissive);
 	REQUIRE(applyProfileStyles(model, AssetProfile{}).has_value());
-	CHECK_FALSE(model.primitives[0].surfaceModel.has_value());
+	CHECK(model.primitives[0].renderMode == RenderMode::UnlitEmissive);
 	CHECK_FALSE(model.primitives[0].wetFilm.has_value());
 }
 
@@ -862,8 +888,8 @@ TEST_CASE("countDistinctMaterialIndices：按 materialIndex 去重；-1 占一�
 	CHECK(countDistinctMaterialIndices(makeModel({{"Same", 0}, {"Same", 1}})) == 2);
 }
 
-TEST_CASE("applyProfileStyles：精确名写进 style；未登记留 nullopt；unlit 登记不生效且 warn") {
-	// 变异红线 15。
+TEST_CASE("applyProfileStyles：精确名写显示标签 style；未登记留 nullopt；render_mode 显式压过 unlit") {
+	// 变异红线 15：style 只作显示标签（unlit 也写）；渲染模式由 render_mode 数值决定。
 	const auto profile = makeProfile({{"Lamp_A", "light"}, {"Tree_A", "vegetation"}});
 	{
 		auto model = makeModel({{"Lamp_A", 0}, {"Tree_A", 1}, {"Wall_Stone", 2}});
@@ -872,13 +898,12 @@ TEST_CASE("applyProfileStyles：精确名写进 style；未登记留 nullopt；u
 		CHECK(*model.primitives[0].style == "light");
 		REQUIRE(model.primitives[1].style.has_value());
 		CHECK(*model.primitives[1].style == "vegetation");
-		// 未登记 = nullopt（**不是**空串：运行期查序靠 nullopt/空串分辨"没登记"，
-		// 写成空串 = pattern 回落永远不触发，静默把兜底面关掉）
+		// 未登记 = nullopt（不是空串）；renderMode 保持 loader 事实回落
 		CHECK_FALSE(model.primitives[2].style.has_value());
+		CHECK(model.primitives[0].renderMode == RenderMode::OpaquePbr);
+		CHECK(model.primitives[1].renderMode == RenderMode::OpaquePbr);
 	}
-	// 同名多图元（bistro 的真实形态：1591 图元 / 132 材质）⟹ 每枚都写，且不算 0 命中
-	// （登记面收窄成只有 Lamp_A：上面那份 profile 的另一条 Tree_A 在这份模型里就是
-	// 0 命中，正是下一条用例的输入）
+	// 同名多图元（bistro 的真实形态：1591 图元 / 132 材质）⟹ 每枚都写
 	const auto lampOnly = makeProfile({{"Lamp_A", "light"}});
 	{
 		auto model = makeModel({{"Lamp_A", 0}, {"Lamp_A", 0}, {"Lamp_A", 0}});
@@ -888,15 +913,18 @@ TEST_CASE("applyProfileStyles：精确名写进 style；未登记留 nullopt；u
 		REQUIRE(model.primitives[2].style.has_value());
 		CHECK(*model.primitives[2].style == "light");
 	}
-	// 登记落在 unlit 图元上 = warn 且**不写**（资产元数据优先，静默失效更糟）
+	// 登记落在 unlit 图元上：display label 照写；显式 render_mode 覆盖 unlit 事实
 	{
-		LogTailer log;
+		AssetProfile lampMode;
+		lampMode.materials.push_back(
+			AssetProfile::Material{"Lamp_A", "light", std::nullopt, std::nullopt, std::nullopt,
+				RenderMode::Light, std::nullopt});
 		auto model = makeModel({{"Lamp_A", 0}}, {"Lamp_A"});
-		REQUIRE(applyProfileStyles(model, lampOnly).has_value());  // 名字存在 ⟹ 不是 0 命中
-		CHECK_FALSE(model.primitives[0].style.has_value());
-		const std::string delta = log.delta();
-		CHECK(delta.find("KHR_materials_unlit") != std::string::npos);
-		CHECK(delta.find("Lamp_A") != std::string::npos);
+		REQUIRE(model.primitives[0].renderMode == RenderMode::UnlitEmissive);
+		REQUIRE(applyProfileStyles(model, lampMode).has_value());
+		REQUIRE(model.primitives[0].style.has_value());
+		CHECK(*model.primitives[0].style == "light");
+		CHECK(model.primitives[0].renderMode == RenderMode::Light);  // 显式覆盖 unlit
 	}
 	// 空登记（sidecar 存在但没有 materials）= 什么都不写、不报错（空 sidecar ≠ 缺 sidecar）
 	{
@@ -951,20 +979,18 @@ TEST_CASE("applyProfileStyles：外观覆写进所有同名 primitive；未登�
 	CHECK(model.primitives[3].baseColor.a == 1.0f);
 	CHECK_FALSE(model.primitives[3].style.has_value());
 
-	// unlit 同名图元：style 不写 + warn，但三枚外观覆写照样生效（alpha 参与 BLEND 混合）
+	// unlit 同名图元：显示标签照写（不再影响路由），三枚外观覆写照样生效（alpha 参与 BLEND 混合）
 	AssetProfile glassOnly;  // 只登记 Glass，避免 Plain 在这份模型里 0 命中
 	glassOnly.materials.push_back(AssetProfile::Material{"Glass", "glass", 0.35f, 0.05f, 0.0f});
-	LogTailer log;
 	auto unlitModel = makeModel({{"Glass", 0}}, {"Glass"});
 	CHECK(unlitModel.primitives[0].baseColor.a == 1.0f);
 	REQUIRE(applyProfileStyles(unlitModel, glassOnly).has_value());
-	CHECK_FALSE(unlitModel.primitives[0].style.has_value());  // unlit：style 不写
-	CHECK(unlitModel.primitives[0].baseColor.a == doctest::Approx(0.35f));  // 但 alpha 覆写生效
+	REQUIRE(unlitModel.primitives[0].style.has_value());
+	CHECK(*unlitModel.primitives[0].style == "glass");
+	CHECK(unlitModel.primitives[0].renderMode == RenderMode::UnlitEmissive);  // 无显式 → unlit 事实
+	CHECK(unlitModel.primitives[0].baseColor.a == doctest::Approx(0.35f));  // alpha 覆写生效
 	CHECK(unlitModel.primitives[0].roughness == doctest::Approx(0.05f));
 	CHECK(unlitModel.primitives[0].metallic == doctest::Approx(0.0f));
-	const std::string delta = log.delta();
-	CHECK(delta.find("KHR_materials_unlit") != std::string::npos);  // warn 仍发
-	CHECK(delta.find("Glass") != std::string::npos);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1384,17 +1410,21 @@ TEST_CASE("出厂草稿 assets/bistro_exterior.rgl.lua：解析干净 + 实测�
 	CHECK(*p.pack.mustL0Diag == 100.0);
 	// 法线约定 = 旧 DirectX 资产的显式兼容标记（P1）：删掉或改成 "gl" = 出厂法线贴图翻向。
 	CHECK(p.asset.normalConvention == NormalConvention::DirectX);
-	// materials = 当前 material_styles 两条 pattern 的全量命中（有序首中：Emissive 先）
+	// materials = 数值 render_mode 显式登记（12 灯 = Light(5) + 10 植被 = Vegetation(2)）
 	CHECK(p.materials.size() == 22);
-	const std::string* lamp = styleForMaterial(p, "Emissive_StreetLight");
+	const AssetProfile::Material* lamp = materialForName(p, "Emissive_StreetLight");
 	REQUIRE(lamp != nullptr);
-	CHECK(*lamp == "light");
-	const std::string* trunk = styleForMaterial(p, "Foliage_Trunk");
+	CHECK(lamp->style == "light");  // 仅显示标签
+	REQUIRE(lamp->renderMode.has_value());
+	CHECK(*lamp->renderMode == RenderMode::Light);
+	const AssetProfile::Material* trunk = materialForName(p, "Foliage_Trunk");
 	REQUIRE(trunk != nullptr);
-	CHECK(*trunk == "vegetation");
-	// 两条 pattern 都不命中的名字不在表里（草稿只登记命中者；此名 glb 里真实存在，
+	CHECK(trunk->style == "vegetation");
+	REQUIRE(trunk->renderMode.has_value());
+	CHECK(*trunk->renderMode == RenderMode::Vegetation);
+	// 未登记名字不在表里（草稿只登记需要显式模式的材质；此名 glb 里真实存在，
 	// 取自 JSON chunk 材质表实测 dump，不是编出来的假名）
-	CHECK(styleForMaterial(p, "MASTER_Brick_Small_Red") == nullptr);
+	CHECK(materialForName(p, "MASTER_Brick_Small_Red") == nullptr);
 	// 对账键 vs loader 实测口径（1591 primitives / 132 distinct materialIndex）
 	CHECK(reconcileAssetCounts(p, 1591, 132).has_value());
 	// 🔴 `scene` 段（场景默认，2026-11-21 从 configs/scene.lua 搬来）的**出厂值逐条钉住**。

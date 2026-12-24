@@ -66,7 +66,7 @@ import rlvk;
 import test_support;
 import test_device_primitives;
 import material_lobes;
-import material_class;
+import render_mode;
 import asset_table;
 import rtgi_probe_grid_types_generated;
 import scene_forward_types_generated;  // MaterialClass 枚举本体（material_class 不导出它）
@@ -549,20 +549,17 @@ TEST_CASE("deriveMaterialLobes：边界 clamp（0/1 与越界）")
     CHECK(m.transmission == 0.0f);
 }
 
-TEST_CASE("resolveSurfaceModel：显式声明优先，其余按既有事实回落（不猜水）")
+TEST_CASE("resolveSurfaceModel：唯一数值 RenderMode → SurfaceModel 投影（不再读 legacy class）")
 {
-    using MC = MaterialClass;
-    CHECK(resolveSurfaceModel(SurfaceModel::WaterBody, MC::Unlit, 1.0f)
-        == SurfaceModel::WaterBody);  // 显式永远优先
-    CHECK(resolveSurfaceModel(std::nullopt, MC::Unlit, 1.0f) == SurfaceModel::UnlitEmissive);
-    CHECK(resolveSurfaceModel(std::nullopt, MC::Pbr, 0.3f) == SurfaceModel::TransmissivePbr);
-    CHECK(resolveSurfaceModel(std::nullopt, MC::Vegetation, 0.0f) == SurfaceModel::Vegetation);
-    CHECK(resolveSurfaceModel(std::nullopt, MC::Pbr, 0.0f) == SurfaceModel::OpaquePbr);
-    CHECK(resolveSurfaceModel(std::nullopt, MC::Pbr, -1.0f) == SurfaceModel::OpaquePbr);
+    CHECK(resolveSurfaceModel(RenderMode::WaterBody) == SurfaceModel::WaterBody);
+    CHECK(resolveSurfaceModel(RenderMode::UnlitEmissive) == SurfaceModel::UnlitEmissive);
+    CHECK(resolveSurfaceModel(RenderMode::TransmissivePbr) == SurfaceModel::TransmissivePbr);
+    CHECK(resolveSurfaceModel(RenderMode::Vegetation) == SurfaceModel::Vegetation);
+    CHECK(resolveSurfaceModel(RenderMode::OpaquePbr) == SurfaceModel::OpaquePbr);
     // Light 是发光的光照类别，不是 unlit 表面（自发光在 canonical.emissive）。
-    CHECK(resolveSurfaceModel(std::nullopt, MC::Light, 0.0f) == SurfaceModel::OpaquePbr);
-    // 永不从类别/名字猜出水面：只有显式声明。
-    CHECK(resolveSurfaceModel(std::nullopt, MC::Pbr, 1.0f) != SurfaceModel::WaterBody);
+    CHECK(resolveSurfaceModel(RenderMode::Light) == SurfaceModel::OpaquePbr);
+    // 永不从事实猜测水面：只有显式 RenderMode::WaterBody。
+    CHECK(resolveSurfaceModel(RenderMode::TransmissivePbr) != SurfaceModel::WaterBody);
 }
 
 TEST_CASE("surfaceModelName/FromName：五个 canonical 名往返；未知/大小写/空串拒绝")
@@ -696,7 +693,7 @@ TEST_CASE("W-A3c 静态命中实例表：MaterialAsset → 派生 lobes 与行�
     MaterialAsset glass = mat;
     glass.materialExtensions.transmission = 1.0f;
     glass.materialExtensions.ior = 1.5f;
-    glass.materialClass = MaterialClass::Pbr;
+    glass.renderMode = RenderMode::TransmissivePbr;  // 装载边界解析结果（消费点不重新猜测）
     const RtgiProbeGridColor gr = rtgiMaterialRecord(glass);
     CHECK(gr.surfaceModel == static_cast<uint32_t>(SurfaceModel::TransmissivePbr));
     CHECK(gr.transmission == 1.0f);

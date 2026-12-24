@@ -14,7 +14,7 @@
 
 | 产物 | 文件 |
 |---|---|
-| 唯一数据档 | `configs/material_wiring.lua`（fallback / specs×8 / routes×6 / patterns） |
+| 唯一数据档 | `configs/material_wiring.lua`（fallback / specs / routes；现按数值 RenderMode 的 canonical 显示名写 `mode`，装载边界转枚举；`patterns` 段已删除） |
 | rlbase 装载器 | `rgl/base/material_wiring.cppm` 与 `rgl/base/material_wiring_impl.cppm` — schema 强校验 + `resolveSpecName` + `syntheticStyleLua` + `dumpWiring` |
 | dump 面 | `imgqa wiring`（`tools/imgqa/wiring.cpp`）——逐字节、起引擎无关、SPV 存在性检查 |
 | 单测 | `tests/test_material_wiring.cppm`（11 种坏形态各拒 + 合成段同源 + dump 确定性） |
@@ -22,7 +22,7 @@
 
 **强校验清单**（坏档 = `unexpected(ConfigLoadFailed)` 点名「第 N 条 + 键名」，拒启动）：
 未知顶层/条目键 · 必填键缺/非串/空串 · spec 名重 · route 指向不存在的 spec · 非法族、
-点名合法值 · route 的 style×family 重 · 两族不同数 · 两族不逐 style 成对。
+点名合法值 · route 的 mode×family 重 · mode 不在 RenderMode 清单。
 
 **验收读数**（本机 RADV STRIX_HALO / d904d5c7）：
 - `just build` / `just test`（1346 用例全绿）/ `just tools-check` / `just checks --strict`：全绿。
@@ -107,13 +107,12 @@ vertexAttrCppType` + `checks/config.py` 的 `REFLECTION_SCHEMA_TO_CPP_TYPE` 认�
     defaultSceneConfig 6→4、透明风格表 3→1。验收：出厂锚 `649ede97…` 逐位不变（出厂 0 BLEND，
     unlit SPV 1.9KB vs base 53KB 证明确实无光照代码）；`just test` 1352 全绿。
     ⚠ 出厂图 0 BLEND ⟹ 透明段改动无像素覆盖；透明 A/B 真判据需带 BLEND 资产的测试场景（债-134 弱判据边界）。
-  - **D（路由收尾，实质已由 B/C 完成，剩余为可选清理）**：routes 已简化到只剩 unlit 一格（风格维度
-    从两族退到无）、checkPaired 已作废、defaultSceneConfig 9→4（当时的 cube + deferred + transparent +
-    unlit；cube 那条后随内建几何子系统删除，现为 3 条）。`resolvePipelineSpecName` 的风格查表现在近乎空（deferred 空表恒回落、透明仅 unlit 一
-    格），仍是可用扩展点，**不再削**——再删只剩几行字符串逻辑，却要重跑全部路由测试、有破坏逐位
-    锚的风险，收益不抵风险（AGENTS「换路径信号」）。若将来要收，正解是把 class 派生改成消费
-    resolvePipelineSpecName 的已解析风格（消除 classFromStyle 内的 pattern 字符串与配置层的第二来源），
-    那要动 C1→C2 数据流，单独立项。
+  - **D（路由收尾，2026-12-24 渲染模式匹配收敛已完成）**：新增唯一数值通道 `RenderMode`（`rgl/base/render_mode.cppm`）；
+    `classFromStyle`、`material_styles` pattern 兜底、`surface_model` 字符串已删除；`resolvePipelineSpecName` 与
+    `material_wiring` 路由只按数值枚举查表（数据档可读 mode 名在装载边界一次转枚举）；`style` 仅显示标签。
+    B/C 时代的历史记录：routes 已简化到只剩 `UnlitEmissive` 一格、checkPaired 作废、defaultSceneConfig
+    9→4（cube 那条后随内建几何子系统删除，现为 3 条）；当时遗留的 `classFromStyle` / pattern 字符串
+    与配置层第二来源已由 2026-12-24 的 `RenderMode` 收敛一次性关闭。
   - **不做**：Slang 泛型 `-specialize`（A′ 的运行时 enum 谓词已够；泛型收益是"一份源码+折叠分支"，
     成本是新 cmake 函数 + 先实测 `-specialize` 能否喂 enum case；运行时版逐位达标就可不做）。
 
