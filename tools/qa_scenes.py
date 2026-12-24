@@ -634,6 +634,10 @@ class Piece:
     # 而地面要浅灰 0.8、卡片要基色白 × 贴图 —— 灰/白恰好是那三条断言要否定的值。
     # 只在"作者声明本靶不靠颜色反查"时打开，**不许**拿它给普通场景放行。
     palette_free: bool = False
+    # ── A3d-1 材质标定球（默认关 = 既有场景零影响）───────────────────────────────
+    gltf_extensions: dict | None = None   # 写进 material.extensions（如 KHR_materials_transmission/ior）
+    standard_textures: bool = False       # 标准 glTF textures[]/samplers[] 间接层（引擎 loader 按它解析）
+    calibration: dict | None = None       # 材质标定/期望闭式/屏幕区域（进 manifest，供分桶验收）
 
     def __post_init__(self):
         if not self.palette_free and self.color not in PAL.values():
@@ -4106,6 +4110,267 @@ def scene_transparent_gi() -> Scene:
     return s
 
 
+# ---------------------------------------------------------------------------
+# 场景 12：material_spheres —— A3d-1 材质标定球（V10–V14 的真实 GPU 读数载体）
+# ---------------------------------------------------------------------------
+# 6 颗精确标定的材质球（1 piece = 1 mesh = 1 primitive = 1 material），同机位沿 −Z 正视、
+# 同深度同半径、屏幕区域互不重叠。每颗球在 manifest 的 `calibration` 里带：作者参数、
+# 闭式期望（single-point deriveMaterialLobes 口径）与经屏幕投影算子算出的区域（center /
+# radiusPx / safeRadiusPx / bbox）——harness 只按 manifest 分桶，不重抄颜色/位置。
+#
+# 诚实边界（写进 honesty 与 manifest）：
+#   · sphere_glass 的 transmissionFactor=1 > 0 ⟹ 资产边界 resolveRenderMode → TransmissivePbr
+#     → **透明段**前向着色（不写不透明 G-buffer）⟹ material_debug（读 G-buffer）在玻璃球区域
+#     读到的是背景 0（position 清 0 / depth 清 1）。V12 的闭式期望只作为透明纹理/材质契约的
+#     数学标定；GPU 图像读数必须按「透明段无 G-buffer 足迹」如实解读，不掩盖。
+#   · sphere_tex_tint 的彩色 PNG 以 sRGB 字节存线性标定值（0.2,0.7,0.9）的编码；材质
+#     baseColorFactor=(1,1,1,1)，验证纹理 tint 通路（diffuseBase ≈ 贴图线性色，不是纯白 1）。
+#   · sphere_wet 的 wet_film 在 deferred_geometry 写 G-buffer 前施加（唯一施加点，V13）：
+#     albedo'=0.5*(0.2+0.8*exp(-0.2))、roughness'=0.7*0.2+0.08*0.8；闭式写进 calibration。
+#   · 除 sphere_glass 外都不含 transmission；global WetTuning 在 qa 配置里 strength=0。
+
+MATERIAL_SPHERES_CAM = {
+    "position": (0.0, 0.0, 8.0),
+    "target": (0.0, 0.0, 0.0),
+    "fovDegrees": 45.0,
+}
+MATERIAL_SPHERES_SIZE = [1280, 720]
+MATERIAL_SPHERE_RADIUS = 0.6
+MATERIAL_SPHERE_LAT = 16
+MATERIAL_SPHERE_LON = 32
+MATERIAL_SPHERE_COLS = (-3.0, 0.0, 3.0)
+MATERIAL_SPHERE_ROWS = (1.5, -1.5)
+TEX_TINT_LINEAR = (0.2, 0.7, 0.9)
+
+
+def _srgb_encode_linear(v: float) -> float:
+    return 12.92 * v if v <= 0.0031308 else 1.055 * (v ** (1.0 / 2.4)) - 0.055
+
+
+def _srgb_decode_unit(v: float) -> float:
+    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+
+def _srgb_roundtrip(rgb) -> tuple:
+    """模拟 G-buffer RGBA8_SRGB 的线性→sRGB 8bit 量化→线性回读。"""
+    return tuple(_srgb_decode_unit(round(255.0 * _srgb_encode_linear(x)) / 255.0) for x in rgb)
+
+
+def _material_sphere_project(x: float, y: float, z: float) -> tuple:
+    pos = MATERIAL_SPHERES_CAM["position"]
+    tgt = MATERIAL_SPHERES_CAM["target"]
+    if abs(pos[0] - tgt[0]) > 1e-12 or abs(pos[1] - tgt[1]) > 1e-12 or pos[2] <= tgt[2]:
+        raise ValueError("material_spheres 投影只覆盖「沿 −Z 精确正视」的机位")
+    w, h = MATERIAL_SPHERES_SIZE
+    depth = pos[2] - z
+    if depth <= 0.0:
+        raise ValueError(f"material_spheres: z={z} 不在机位之前")
+    tan_half = math.tan(math.radians(MATERIAL_SPHERES_CAM["fovDegrees"] / 2.0))
+    aspect = w / float(h)
+    nx = ((x - pos[0]) / depth) / (tan_half * aspect)
+    ny = ((y - pos[1]) / depth) / tan_half
+    return ((nx * 0.5 + 0.5) * w, (0.5 - ny * 0.5) * h)
+
+
+def _material_sphere_region(x: float, y: float, z: float) -> dict:
+    w, h = MATERIAL_SPHERES_SIZE
+    px, py = _material_sphere_project(x, y, z)
+    pos = MATERIAL_SPHERES_CAM["position"]
+    depth = pos[2] - z
+    tan_half = math.tan(math.radians(MATERIAL_SPHERES_CAM["fovDegrees"] / 2.0))
+    radius_px = math.tan(math.asin(MATERIAL_SPHERE_RADIUS / depth)) / tan_half * (h / 2.0)
+    safe = radius_px * 0.65
+    region = {
+        "center": [_f32(px), _f32(py)],
+        "radiusPx": _f32(radius_px),
+        "safeRadiusPx": _f32(safe),
+        "bbox": [_f32(px - radius_px), _f32(py - radius_px),
+                 _f32(px + radius_px), _f32(py + radius_px)],
+        "safeBbox": [_f32(px - safe), _f32(py - safe), _f32(px + safe), _f32(py + safe)],
+    }
+    if not (4.0 < px - radius_px and px + radius_px < w - 4.0
+            and 4.0 < py - radius_px and py + radius_px < h - 4.0):
+        raise ValueError(f"material_spheres: 球区域出画/贴边 center=({px:.1f},{py:.1f}) "
+                         f"r={radius_px:.1f} size={w}x{h}")
+    return region
+
+
+def _sphere_uv_tangent(cx: float, cy: float, cz: float, r: float, lat: int, lon: int):
+    g = sphere(cx, cy, cz, r, lat, lon)
+    uv, tan = [], []
+    for j in range(lat + 1):
+        phi = math.pi * j / lat
+        sp = math.sin(phi)
+        for i in range(lon):
+            th = 2.0 * math.pi * i / lon
+            uv.append((_f32(i / float(lon)), _f32(j / float(lat))))
+            t = (-math.sin(th), 0.0, math.cos(th)) if sp > 1e-6 else (1.0, 0.0, 0.0)
+            tan.append(tuple(_f32(c) for c in t))
+    return g, uv, tan
+
+
+def _material_sphere_specs():
+    tex_px = tuple(round(255.0 * _srgb_encode_linear(v)) for v in TEX_TINT_LINEAR)
+    tex_linear = tuple(_srgb_decode_unit(b / 255.0) for b in tex_px)
+    wet_film = {"amount": 0.8, "thickness": 1.0, "absorption": [0.2, 0.2, 0.2],
+                "ior": 1.333, "roughness": 0.08}
+    film = math.exp(-wet_film["absorption"][0] * wet_film["thickness"])
+    wet_albedo = 0.5 * (1.0 - wet_film["amount"]) + 0.5 * film * wet_film["amount"]
+    wet_rough = 0.7 * (1.0 - wet_film["amount"]) + 0.08 * wet_film["amount"]
+    q = _srgb_roundtrip
+    base = [
+        dict(name="sphere_dielectric", col=0, row=0, color=(0.8, 0.2, 0.2),
+             metallic=0.0, roughness=0.5, render_mode=0, style="pbr",
+             expected={"diffuseBase": list(q((0.8, 0.2, 0.2))),
+                       "specF0": [0.04, 0.04, 0.04], "transmission": 0.0,
+                       "roughness": 0.5}),
+        dict(name="sphere_metal", col=1, row=0, color=(0.95, 0.78, 0.35),
+             metallic=1.0, roughness=0.25, render_mode=0, style="metal",
+             expected={"diffuseBase": [0.0, 0.0, 0.0],
+                       "specF0": list(q((0.95, 0.78, 0.35))), "transmission": 0.0,
+                       "roughness": 0.25}),
+        dict(name="sphere_glass", col=2, row=0, color=(1.0, 1.0, 1.0),
+             metallic=0.0, roughness=0.05, render_mode=1, style="glass",
+             extensions={"KHR_materials_transmission": {"transmissionFactor": 1.0},
+                         "KHR_materials_ior": {"ior": 1.5}},
+             path="transparent",
+             expected={"diffuseBase": [0.0, 0.0, 0.0], "specF0": [0.04, 0.04, 0.04],
+                       "transmission": 1.0, "roughness": 0.05},
+             expectedMaterialDebug={"diffuseBase": [0.0, 0.0, 0.0],
+                                    "specF0": [0.0, 0.0, 0.0],
+                                    "transmission": 0.0, "roughness": 0.0}),
+        dict(name="sphere_vegetation", col=0, row=1, color=(0.2, 0.65, 0.2),
+             metallic=0.0, roughness=0.8, render_mode=2, style="vegetation",
+             expected={"diffuseBase": list(q((0.2, 0.65, 0.2))),
+                       "specF0": [0.04, 0.04, 0.04], "transmission": 0.0,
+                       "roughness": 0.8}),
+        dict(name="sphere_wet", col=1, row=1, color=(0.5, 0.5, 0.5),
+             metallic=0.0, roughness=0.7, render_mode=0, style="wet",
+             wet_film=wet_film,
+             expected={"diffuseBase": list(q((wet_albedo,) * 3)),
+                       "specF0": [0.04, 0.04, 0.04], "transmission": 0.0,
+                       "roughness": wet_rough}),
+        dict(name="sphere_tex_tint", col=2, row=1, color=(1.0, 1.0, 1.0),
+             metallic=0.0, roughness=0.5, render_mode=0, style="tex_tint",
+             standard_textures=True, baseColorTexture=True, tex_px=tex_px,
+             expected={"diffuseBase": list(q(tex_linear)),
+                       "specF0": [0.04, 0.04, 0.04], "transmission": 0.0,
+                       "roughness": 0.5}),
+    ]
+    return base
+
+
+def scene_material_spheres() -> Scene:
+    specs = _material_sphere_specs()
+    tex_px = next(s["tex_px"] for s in specs if "tex_px" in s)
+    tex_rows = [bytes([tex_px[0], tex_px[1], tex_px[2], 255]) * 8 for _ in range(8)]
+    tex_png = png_encode_rgba(8, 8, tex_rows)
+    dw, dh, drows = png_decode_rgba(tex_png)
+    if (dw, dh) != (8, 8) or drows != tex_rows:
+        raise ValueError("material_spheres: baseColor PNG 往返不一致")
+    s = Scene(
+        name="material_spheres",
+        sidecar_materials=[],
+        purpose="A3d-1 材质标定球：6 颗（电介质/金属/玻璃/植被/湿膜/白 factor+彩色纹理）"
+                "沿 −Z 正视同深同半径、屏幕区域互不重叠；manifest 带闭式标定与区域，"
+                "供 material_debug 四视图 + ao 附件分桶验收（V10–V14）",
+        honesty=(
+            "**不预测最终像素值**（光照/tonemap 不参与标定域）。判据只看 material_debug 线性"
+            "标定附件与 ao 可见度附件的分桶均值。逐条诚实边界：① sphere_glass 的 "
+            "transmissionFactor=1 ⟹ 资产边界 resolveRenderMode → TransmissivePbr → 透明段"
+            "（不写不透明 G-buffer）⟹ material_debug 在玻璃球区域读背景 0（position 清 0 / "
+            "depth 清 1）；V12 闭式只作透明材质契约的标定，不在不透明 G-buffer 上造假；"
+            "② material_debug 附件是 linear RGBA16F，但现有 RPC `/shot {\"attachment\":"
+            "\"material_debug\"}` 落 PNG 走交付外观档（clamp [0,1] + sRGB 编码 + 8bit）⟹ "
+            "读回侧必须 sRGB 反解，精度 ~1/255；③ 不透明球 roughness 还叠加 deferred_geometry "
+            "的 geometric specular AA（normalFiltering），且 G-buffer albedo/metalrough 经 "
+            "RGBA8_SRGB/UNORM 量化 ⟹ 量化误差约 ₋0.02 以内，闭式期望是量化前/量化后双口径；"
+            "④ 无阴影/无 IBL 断言：它们不改 G-buffer 派生（qa 配置 shadow=none、wet strength=0）；"
+            "⑤ ao 附件只验纯可见度，不验证镜面 AO 施加点（那由源树契约 V14 钉住）。"),
+        cameras={"material_spheres": dict(MATERIAL_SPHERES_CAM)},
+        extra={
+            "materialSpheres": {
+                "camera": dict(MATERIAL_SPHERES_CAM),
+                "captureSize": list(MATERIAL_SPHERES_SIZE),
+                "sphereRadius": MATERIAL_SPHERE_RADIUS,
+                "sphereZ": 0.0,
+                "gridCols": list(MATERIAL_SPHERE_COLS),
+                "gridRows": list(MATERIAL_SPHERE_ROWS),
+                "views": ["diffuse_base", "spec_f0", "transmission", "roughness"],
+                "glassHonesty": ("transmission>0 → transparent 段；不透明 G-buffer 无该球足迹，"
+                                 "material_debug 桶读背景 0；V12 闭式只作材质契约标定"),
+                "texTintSrgbBytes": list(tex_px),
+                "texTintLinear": list(TEX_TINT_LINEAR),
+                "wetClosedForm": "albedo'=0.5*(0.2+0.8*exp(-0.2)); roughness'=0.7*0.2+0.08*0.8",
+            },
+        },
+    )
+    regions = []
+    for spec in specs:
+        cx = MATERIAL_SPHERE_COLS[spec["col"]]
+        cy = MATERIAL_SPHERE_ROWS[spec["row"]]
+        cz = 0.0
+        region = _material_sphere_region(cx, cy, cz)
+        regions.append(region)
+        g = sphere(cx, cy, cz, MATERIAL_SPHERE_RADIUS,
+                   MATERIAL_SPHERE_LAT, MATERIAL_SPHERE_LON)
+        uv = tan = png = rows = None
+        if spec.get("baseColorTexture"):
+            g, uv, tan = _sphere_uv_tangent(cx, cy, cz, MATERIAL_SPHERE_RADIUS,
+                                            MATERIAL_SPHERE_LAT, MATERIAL_SPHERE_LON)
+            png, rows = tex_png, tex_rows
+        calib = {
+            "role": spec["name"],
+            "path": spec.get("path", "opaque"),
+            "authored": {
+                "baseColorFactor": list(spec["color"]) + [1.0],
+                "metallic": spec["metallic"],
+                "roughness": spec["roughness"],
+                "render_mode": spec["render_mode"],
+                "wetFilm": spec.get("wet_film"),
+                "materialExtensions": spec.get("extensions"),
+                "baseColorTexture": ("uniform sRGB bytes %s" % (list(tex_px),))
+                                    if spec.get("baseColorTexture") else None,
+            },
+            "screenRegion": region,
+            "expectedClosedForm": spec["expected"],
+            "expectedMaterialDebug": spec.get("expectedMaterialDebug", spec["expected"]),
+        }
+        s.pieces.append(Piece(
+            spec["name"], g, spec["color"], metallic=spec["metallic"],
+            roughness=spec["roughness"], translation=None,
+            uv=uv, tangent=tan, basecolor_png=png,
+            basecolor_info=({"size": [8, 8], "pattern": "uniform",
+                             "srgbBytes": list(tex_px),
+                             "linearFromBytes": list(_srgb_decode_unit(b / 255.0)
+                                                     for b in tex_px)}
+                            if png is not None else None),
+            basecolor_rows=rows, palette_free=True,
+            gltf_extensions=spec.get("extensions"),
+            standard_textures=bool(spec.get("standard_textures")),
+            calibration=calib,
+            intent=f"材质标定球：{spec['name']}（render_mode={spec['render_mode']}，"
+                   f"metallic={spec['metallic']}，roughness={spec['roughness']}）"))
+        if spec.get("wet_film") is not None:
+            wf = spec["wet_film"]
+            film = math.exp(-wf["absorption"][0] * wf["thickness"])
+            assert abs(film - math.exp(-0.2)) < 1e-12
+            assert abs(0.5 * 0.2 + 0.5 * film * 0.8
+                       - calib["expectedClosedForm"]["diffuseBase"][0]) < 0.02
+        s.sidecar_materials.append({
+            "name": spec["name"], "style": spec["style"],
+            "render_mode": spec["render_mode"],
+            **({"wet_film": spec["wet_film"]} if spec.get("wet_film") else {}),
+        })
+    for i in range(len(regions)):
+        for j in range(i + 1, len(regions)):
+            dx = regions[i]["center"][0] - regions[j]["center"][0]
+            dy = regions[i]["center"][1] - regions[j]["center"][1]
+            if math.hypot(dx, dy) <= regions[i]["radiusPx"] + regions[j]["radiusPx"]:
+                raise ValueError(f"material_spheres: 球 {i} 与球 {j} 屏幕区域相交")
+    return s
+
+
 SCENES = {
     "cornell_box": scene_cornell_box,
     "shadow_rig": scene_shadow_rig,
@@ -4118,6 +4383,7 @@ SCENES = {
     # 债-134 前置：BLEND 臂 + 反向臂（同函数、只差 alphaMode），两臂必须都生成
     "blend_lit": scene_blend_lit,
     "blend_lit_opaque": scene_blend_lit_opaque,
+    "material_spheres": scene_material_spheres,
     "shadow_grain": scene_shadow_grain,
     "shadow_cutout": scene_shadow_cutout,
     # 债-181：透明段消费 GI 的常驻颜色判据靶（BLEND + OPAQUE 同材质板 + 红块 + ref/neutral）
@@ -4153,6 +4419,12 @@ class GlbBuilder:
         self.meshes: list[dict] = []
         self.nodes: list[dict] = []
         self.images: list[dict] = []      # 内嵌 PNG（normal map）；空 = JSON 不写 images 键
+        # A3d-1：标准 glTF 纹理间接层（只在新场景 standard_textures=True 时写出；既有场景
+        # 不走这一支 = JSON 字节逐位不变）。引擎 loader 按 textures[i].source 解 image 下标。
+        self.textures: list[dict] = []
+        self.samplers: list[dict] = []
+        self._texture_cache: dict[bytes, int] = {}
+        self._material_extensions: list[str] = []
         # 同一张 PNG 只内嵌一次（shadow_cutout 的两张卡片**共用同一张贴图**：重复内嵌会
         # 变成两个 images[] 槽，而引擎按 images 下标取纹理 ⟹ 两张卡各拿一份，判据还以为
         # 是同一张；这里按字节去重，manifest 侧的 image 下标因此只有一个）。
@@ -4197,6 +4469,19 @@ class GlbBuilder:
         self._image_cache[png] = len(self.images) - 1
         return self._image_cache[png]
 
+    def _add_texture(self, png: bytes) -> int:
+        """标准 glTF texture 下标（textures[i].source = images 下标；sampler 固定 0）。
+        同一张 PNG 复用同一 texture 槽；只在 standard_textures=True 的件上被调用。"""
+        img = self._add_image(png)
+        if not self.samplers:
+            self.samplers.append({"magFilter": 9729, "minFilter": 9987,
+                                  "wrapS": 10497, "wrapT": 10497})
+        if png in self._texture_cache:
+            return self._texture_cache[png]
+        self.textures.append({"source": img, "sampler": 0})
+        self._texture_cache[png] = len(self.textures) - 1
+        return self._texture_cache[png]
+
     def add_piece(self, piece: Piece) -> None:
         g = piece.geom
         if len(g.positions) != len(g.normals):
@@ -4240,13 +4525,17 @@ class GlbBuilder:
             },
         }
         if piece.basecolor_png is not None:
-            # 同 normalTexture：index = images[] 下标（见 _add_image 的 ⚠），texCoord 显式 0。
-            mat["pbrMetallicRoughness"]["baseColorTexture"] = {
-                "index": self._add_image(piece.basecolor_png), "texCoord": 0}
+            # 标准形态 = textures[] 下标（source 指回 images[]）；旧场景默认保持历史形态
+            # （index = images[] 下标，见文件头加载器契约）——standard_textures 显式 opt-in。
+            idx = (self._add_texture(piece.basecolor_png) if piece.standard_textures
+                   else self._add_image(piece.basecolor_png))
+            mat["pbrMetallicRoughness"]["baseColorTexture"] = {"index": idx, "texCoord": 0}
         if piece.normal_png is not None:
             # index = images[] 下标（见 _add_image 的 ⚠）；texCoord 显式写 0，
             # 不吃"缺省即 0"的默认值（与三因子同一纪律）。
-            mat["normalTexture"] = {"index": self._add_image(piece.normal_png), "texCoord": 0}
+            idx = (self._add_texture(piece.normal_png) if piece.standard_textures
+                   else self._add_image(piece.normal_png))
+            mat["normalTexture"] = {"index": idx, "texCoord": 0}
         if piece.emissive is not None:
             mat["emissiveFactor"] = [piece.emissive[0], piece.emissive[1], piece.emissive[2]]
         # alphaMode 只在**真半透**或显式 MASK 时写（写 "OPAQUE" 会改既有场景的 JSON 字节）。
@@ -4260,6 +4549,9 @@ class GlbBuilder:
         if piece.unlit:
             # 引擎只读**存在性**（extensions.count(...) > 0），空对象即合法（glTF 规范同义）。
             mat["extensions"] = {"KHR_materials_unlit": {}}
+        if piece.gltf_extensions is not None:
+            mat.setdefault("extensions", {}).update(piece.gltf_extensions)
+            self._material_extensions.extend(piece.gltf_extensions.keys())
         self.materials.append(mat)
         mat_i = len(self.materials) - 1
         mesh_i = len(self.meshes)
@@ -4296,6 +4588,11 @@ class GlbBuilder:
         # 字节 = 改了 md5 = 所有既有图像基准全部失效（本次改动的硬验收项）。
         if self.images:
             gltf["images"] = self.images
+        if self.samplers:
+            gltf["samplers"] = self.samplers
+            gltf["textures"] = self.textures
+        if self._material_extensions:
+            gltf["extensionsUsed"] = sorted(set(self._material_extensions))
         json_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
         json_bytes += b" " * ((-len(json_bytes)) & 3)  # JSON chunk 填充 = 空格 0x20（规范）
         bin_data = bytes(self.bin) + b"\x00" * ((-len(self.bin)) & 3)
@@ -4611,6 +4908,14 @@ def validate_glb_bytes(glb: bytes, manifest: dict) -> list[str]:
         if json_unlit != bool(entry.get("unlit")):
             errs.append(f"piece {entry['name']}: KHR_materials_unlit 存在性与 manifest "
                         f"unlit 字段不符（存在性 = 引擎路由的唯一判据）")
+        want_ext = entry.get("gltfExtensions")
+        if want_ext is not None:
+            got_ext = mat.get("extensions", {})
+            for ek, ev in want_ext.items():
+                if got_ext.get(ek) != ev:
+                    errs.append(f"piece {entry['name']}: material.extensions[{ek!r}] != manifest")
+            if sorted(want_ext.keys()) != list(root.get("extensionsUsed", [])):
+                errs.append(f"piece {entry['name']}: 根 extensionsUsed 与声明不符")
         want_tr = entry.get("translation")
         if node.get("translation") != want_tr:
             errs.append(f"piece {entry['name']}: node.translation={node.get('translation')} "
@@ -4641,11 +4946,18 @@ def validate_glb_bytes(glb: bytes, manifest: dict) -> list[str]:
                         != (round(hi[0], 5), round(hi[1], 5))):
                     errs.append(f"piece {entry['name']}: baseColor uv 范围与 manifest 不符")
             imgs = root.get("images", [])
+            texs = root.get("textures", [])
             ti = mat.get("pbrMetallicRoughness", {}).get(
                 "baseColorTexture", {}).get("index", -1)
+            if texs:
+                if not (0 <= ti < len(texs)):
+                    errs.append(f"piece {entry['name']}: baseColorTexture.index {ti} 出 textures[]")
+                    ti = -1
+                else:
+                    ti = texs[ti].get("source", -1)
             if not (0 <= ti < len(imgs)):
-                errs.append(f"piece {entry['name']}: baseColorTexture.index {ti} 出 images[] "
-                            f"（引擎按 images 下标取，越界 = 静默回落）")
+                errs.append(f"piece {entry['name']}: baseColorTexture 解析出的 image {ti} 出 images[] "
+                            f"（越界 = 静默回落）")
             else:
                 img = imgs[ti]
                 ibv = root["bufferViews"][img["bufferView"]]
@@ -4956,6 +5268,10 @@ def build_scene(scene: Scene) -> tuple[bytes, str, dict]:
                 "binaryAlpha": all(a in (0, 255) for a in alphas),
                 **p.basecolor_info,
             }
+        if p.gltf_extensions is not None:
+            entry["gltfExtensions"] = p.gltf_extensions
+        if p.calibration is not None:
+            entry["calibration"] = p.calibration
         # 纹理面事实（只在带 normal map 时写 = 既有五场景 manifest 字节不变）。
         # 这里记的是**量化后**的事实（码字直方图 + 反算 tilt），harness 做闭式预测时
         # 必须用它、而不是用"请求角度"——见 _normal_rows 的量化三条回答第 3 条。
@@ -5035,8 +5351,17 @@ def main(argv=None) -> int:
                 "    materials = {",
             ]
             for m in scene.sidecar_materials:
-                lines.append('        { name = "%s", style = "%s", render_mode = %d },'
-                             % (m["name"], m["style"], m["render_mode"]))
+                base = '        { name = "%s", style = "%s", render_mode = %d' % (
+                    m["name"], m["style"], m["render_mode"])
+                if "wet_film" in m:
+                    wf = m["wet_film"]
+                    ab = wf["absorption"]
+                    base += (', wet_film = { amount = %s, thickness = %s, '
+                             'absorption = { %s, %s, %s }, ior = %s, roughness = %s }'
+                             % (repr(float(wf["amount"])), repr(float(wf["thickness"])),
+                                repr(float(ab[0])), repr(float(ab[1])), repr(float(ab[2])),
+                                repr(float(wf["ior"])), repr(float(wf["roughness"]))))
+                lines.append(base + " },")
             lines += ["    },", "}"]
             (out / f"{stem}.rgl.lua").write_text("\n".join(lines) + "\n", encoding="utf-8")
         # transparent_gi 另发一张**暗中性程序化 HDR**：它放在 build/rgl/env/（引擎

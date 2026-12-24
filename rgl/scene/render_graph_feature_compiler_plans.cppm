@@ -11,6 +11,7 @@ import :plans_meshlet;  // S4b-3b：图首 buffer-only compute pass（与图形 
 import :plans_water;    // 水面 v0：后处理链尾、tonemap 前插 screen-space compute pass
 import :plans_bloom;    // HDR bloom：tonemap 前插四段 compute 链（prefilter → blur → apply）
 import :plans_transmission;  // 标准透射：透明段前插背景色副本 + 透明段采样它
+import :plans_material_debug;  // A3d-1 材质标定 debug 视图：light 前插独立受门 compute pass
 import :plans_izb;     // next 批收口第 2 刀：IZB 的 create（compute）+ mask（graphics）落图
 import :plans_point_shadows;  // next 批收口第 3 刀：点光阴影四档（evssm/hybrid 含 face+矩链节点）
 import rlstd;
@@ -406,6 +407,17 @@ RgFeaturePlanFn computeChainPlanFunction(std::string_view featureId) {
 	return nullptr;
 }
 
+/** 诊断特性的 plan 查表（picking / highlight / material_debug；拆出守认知复杂度阈值）。 */
+RgFeaturePlanFn diagnosticFeaturePlanFunction(std::string_view featureId) {
+	if (featureId == "diagnostics.picking")
+		return planDiagnosticsPicking;  // S1b：显式 ops（§7 T8 起与链上特性同批由 compileFeatures 落图）
+	if (featureId == "diagnostics.highlight")
+		return planDiagnosticsHighlight;  // T9b：同门，次序由目录 after/before 承担
+	if (featureId == "diagnostics.material_debug")
+		return planMaterialDebug;  // A3d-1：材质标定 debug 视图（light 前独立 compute pass）
+	return nullptr;
+}
+
 /** 静态 C++ plan 表（外部 provider 没接管时的回落）。 */
 RgFeaturePlanFn staticFeaturePlanFunction(std::string_view featureId) {
 	if (featureId == "velocity")
@@ -433,10 +445,8 @@ RgFeaturePlanFn staticFeaturePlanFunction(std::string_view featureId) {
 		return planPointShadowEvssm;
 	if (featureId == "point_shadows.hybrid")
 		return planPointShadowHybrid;
-	if (featureId == "diagnostics.picking")
-		return planDiagnosticsPicking;  // S1b：显式 ops（§7 T8 起与链上特性同批由 compileFeatures 落图）
-	if (featureId == "diagnostics.highlight")
-		return planDiagnosticsHighlight;  // T9b：同门，次序由目录 after/before 承担
+	if (auto fn = diagnosticFeaturePlanFunction(featureId))
+		return fn;
 	if (auto fn = computeChainPlanFunction(featureId))
 		return fn;
 	return nullptr;

@@ -1010,8 +1010,10 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 没透射的场景**完全不构造**（不插 pass、不领 RT、不建 shader object）⟹ 默认场景逐位不变。
 	// 构造期取 transmission_color 的 storage 槽（sampled 槽已在 C1 前由 wirePreBakeConsumerSlots 领）。
 	if (graphResult.transmissionDecorated)
-		computeRegistryRaw->add(std::make_unique<TransmissionCopyPass>(device, resources, rtCache,
-			swapchain.getRenderExtent(), true), std::string{kTransmissionCopyState});
+		computeRegistryRaw->add(std::make_unique<TransmissionCopyPass>(device, resources, rtCache, swapchain.getRenderExtent(), true), std::string{kTransmissionCopyState});
+	// A3d-1 材质标定 debug 视图：图事实 materialDebugDecorated = 图里有 material_debug pass。
+	// 门关 = 不领 RT、不构造节点体（默认图逐位不变）；节点体装配住分区 main:material_debug。
+	registerMaterialDebugPass(*computeRegistryRaw, device, resources, rtCache, sceneData, gbSlots, swapchain.getRenderExtent(), graphResult.materialDebugDecorated, materialDebugViewShaderCode(diagnostics().materialDebug));
 	// 方向光 EVSSM 矩链（下一批收口第 1 刀）与 IZB（第 2 刀）：图事实判据，门关 = 不登记
 	// 节点体 = 零分配零命令（逐位红线）。
 	registerShadowGraphBodies(*computeRegistryRaw, *nodeBodies.graphicsRegistryRaw,

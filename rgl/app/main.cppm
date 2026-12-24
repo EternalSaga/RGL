@@ -254,6 +254,9 @@ export struct CompiledGraphResult {
 	/// sampled 槽是否在 C1 前领、TransmissionCopyPass 节点体是否构造并登记进 ComputeRegistry；
 	/// false = 图里没有 transmission_copy / 透明段条目绑白纹理槽 / 默认场景逐位不变。
 	bool transmissionDecorated = false;
+	/// A3d-1：材质标定 debug 视图是否落图（`diagnostics.material_debug != "off"` 且
+	/// planMaterialDebug 未拒绝）。装配层据此领 material_debug RT + 构造 MaterialDebugPass。
+	bool materialDebugDecorated = false;
 	/// 动态 GI 生产段是否落图（门 `rtgi.realtime` 开 **且**图里有 deferred 光照 pass +
 	/// 完整 G-buffer 契约）。装配层据此决定 ReSTIR 生产段与共享去噪尾的节点体是否构造并
 	/// 登记进 `ComputeRegistry`。
@@ -1180,6 +1183,12 @@ export std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	ContactShadowMode contactShadow = ContactShadowMode::off,
 	std::optional<uint32_t> contactTlasSlot = {}, PointShadowMode pointShadows = PointShadowMode::off,
 	std::optional<uint32_t> pointTlasSlot = {});
+
+/** A3d-1 材质标定 debug 视图片段装配（定义住分区 main:material_debug；门关 = 零设备调用）。 */
+export void registerMaterialDebugPass(ComputeRegistry& registry, DeviceContext& device,
+	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
+	const std::optional<std::array<uint32_t, 5>>& gbSlots, vk::Extent2D renderExtent,
+	bool decorated, uint32_t viewCode);
 
 // ── 烘焙后光追槽解析（定义住分区 main:shadow_slots；判据 = 生命周期阶段 + 输入输出类型，
 //    文件头注释在那里）。四个函数/结构在 main.cppm 声明、main:impl 的 main() 经主接口可见。 ──

@@ -517,7 +517,8 @@ export [[nodiscard]] std::vector<RgOffGraphWorkDecl> offGraphWorkDecls(
  * @return 内建预设的持久意图
  */
 export RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
-	bool diagnosticsPicking = false, bool sceneHasTransmission = false);
+	bool diagnosticsPicking = false, bool sceneHasTransmission = false,
+	bool diagnosticsMaterialDebug = false);
 
 /**
  * 纯函数解析：语义档 + 能力 + 会话 override → 每个实现组选一个实现。

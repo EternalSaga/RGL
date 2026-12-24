@@ -399,6 +399,29 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   ReSTIR 次级 MASK（已完成，见下）+ MaterialEpoch 生产者 + 空间 WetTuning 命中响应（抽共享纯函数模块
   + 烘焙期/命中点施加 + 进缓存键）；ORM 纹理命中拆为后续可选增强；命中点 normal map（SH9 Lambert 体场
   收益极低）与顶点色（ModelVertex 48B 无字段且无真实资产驱动）明确记为能力边界/残债，不塞进本轮收尾。
+- **A3d-1 材质专项验收与受门控 debug views（2026-12-24）**：
+  - 受门控独立通道：`configs/diagnostics.lua` 新增 `material_debug` 字符串开关（off / diffuse_base /
+    spec_f0 / transmission / roughness；默认 off，未知值启动失败）。off = 渲染图没有 `material_debug`
+    pass/附件、`light.frag.slang` 一字不动；开 = 在 deferred light 之前插独立 compute pass
+    `material_debug`（输入 gbuffer_albedo / gbuffer_metalrough / gbuffer_position / depth，输出 linear
+    rgba16_sfloat storage `material_debug`），节点体 `MaterialDebugPass` 构造首行早退。shader 调用
+    `material_surface.surfaceMaterialFromExt`（内部单点 `deriveMaterialLobes`），不手写 F0/diffuse 公式；
+    命名回读补了 compute 阶段依赖（`frame_capture_impl.cppm`）。
+  - 场景与配置：`tools/qa_scenes.py` 新增 `material_spheres`（6 颗同深同半径球：电介质 / 金属 / 玻璃 /
+    植被 / wet_film 湿膜 / 白 factor+彩色内嵌贴图；sidecar 写 render_mode/wet_film；manifest 每球带屏幕
+    区域与闭式期望；连跑两次 sha256 逐字节一致）。`qa/configs/material_spheres/` 独立配置（aa=off、
+    全局 wet strength=0、shadow=none、rpc 开）。
+  - 真机分桶读数（gentoo-9950x / RTX 5090，headless + VVL syncval on，errors=0；PNG 按 sRGB 反解）：
+    diffuse_base：电介质 (0.799,0.202,0.202)、金属 (0,0,0)、植被 (0.202,0.651,0.202)、湿膜
+    (0.429,0.429,0.429)、纹理 tint (0.202,0.701,0.896)；spec_f0：电介质/植被/湿膜/纹理 0.0395、
+    金属 (0.947,0.784,0.352)；transmission：全部 0；roughness：电介质 0.501、金属 0.250、植被 0.799、
+    湿膜 0.205、纹理 0.501。玻璃球因 transmission>0 走透明段、不写不透明 G-buffer，material_debug 在
+    其区域读背景 0（如实记录，无造假）。ao 附件 6 球区域均为 1.0（球体孤立在空场景、无遮挡物，读数
+    随金属度/粗糙度无分叉；另有 `rtao.frag.slang` 源树契约）。
+  - 验证：`just reflect` / `just build` / `just test`（2355 例 0 失败）/ `just checks --strict` /
+    `just tools-check` 绿；`just smoke --sync`（errors=0 / hazard 0）；`just rtgi-gate-on` 默认门关双基线
+    逐位命中 `ca057c6db344586f…` / `0af89f6c9bb8a42a…`（零漂移）；两条变异（shader 源树破坏单点调用 /
+    门关误开）实测红后 `cp` 还原复测绿。
 - **A3c-4 第一刀：ReSTIR 次级命中 MASK 与 `restir_resolve` 可见性对齐（2026-12-24）**：
   - 共享实现收拢到 `rtgi_probe_grid.slang`：`kRtgiMaskMaxAttempts=8u`、`kRtgiMaskRayEpsilon=1e-4`、
     `rtgiMaskTexel(uv, w, h)`、`rtgiMaskAccept(m, alpha)`，`rtgi_probe_grid.comp.slang` /

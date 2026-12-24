@@ -112,7 +112,7 @@ TEST_CASE("阳性锚点：izb_create 的 head/nodes/depthTex（期望值 = shade
 		for (const auto& b : rows)
 			if (b.name == name)
 				return b;
-		return RgComputeBinding{"", 0, false, false};
+		return RgComputeBinding{.name = "", .binding = 0, .writable = false, .readable = false};
 	};
 	CHECK(find("head").writable);
 	CHECK(find("head").readable);      // RWByteAddressBuffer（:30）
@@ -504,11 +504,41 @@ TEST_CASE("rtgi_denoise_pack / rtgi_denoise_temporal 的绑定面：23 键 / 15 
 	CHECK(historyCount == 4);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 34 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("A3d-1 material_debug 的绑定面：6 条实资源（号/方向）+ scene 声明面可查") {
+	// 期望值出处 = rgl/shaders/material_debug.comp.slang：
+	//   g_albedo(0)/g_metalrough(1)/g_position(2)/g_depth(3) 只读，g_materialDebug(4) RW，
+	//   material_surface 的 g_materialSurfaceExtTable(54) 只读。
+	const auto b = computeBindings("material_debug.comp.slang");
+	REQUIRE_FALSE(b.empty());
+	auto find = [&](std::string_view name) {
+		for (const auto& e : b)
+			if (e.name == name)
+				return e;
+		return RgComputeBinding{.name = "", .binding = 0, .writable = false, .readable = false};
+	};
+	CHECK(find("g_albedo").binding == 0u);
+	CHECK(find("g_albedo").readable);
+	CHECK_FALSE(find("g_albedo").writable);
+	CHECK(find("g_metalrough").binding == 1u);
+	CHECK(find("g_position").binding == 2u);
+	CHECK(find("g_depth").binding == 3u);
+	CHECK(find("g_materialDebug").binding == 4u);
+	CHECK(find("g_materialDebug").writable);
+	CHECK(find("g_materialDebug").readable);
+	CHECK(find("g_materialSurfaceExtTable").binding == 54u);
+	CHECK(find("g_materialSurfaceExtTable").readable);
+	CHECK_FALSE(find("g_materialSurfaceExtTable").writable);
+	// import scene 的声明面（ConstantBuffer，none 方向）仍进表（与 restir_* 同口径）。
+	CHECK(find("sceneHeader").binding == 22u);
+	CHECK_FALSE(find("sceneHeader").readable);
+	CHECK_FALSE(find("sceneHeader").writable);
+}
+
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 35 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
-	// 覆盖锚点：34 = 当前 compute-access 管线名单长度（cmake/RglReflection.cmake 的
+	// 覆盖锚点：35 = 当前 compute-access 管线名单长度（cmake/RglReflection.cmake 的
 	// rgl_reflect_compute_access 参数；**名单本身是真相源**，这里的数只是它的读数：
 	// 2026-12-08 legacy RTGI 生产段退役后从 29 减少 4 枚（rtgi_trace / rtgi_temporal /
 	// rtgi_skynee / rtgi_history_fix），G1 加 bloom 三枚（bloom_prefilter / bloom_blur /
@@ -552,7 +582,7 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 34 枚 shader，逐枚�
 	         "stream_fanout.comp.slang", "meshlet_cull.comp.slang", "rtgi_probe.comp.slang",
 	         "rtgi_surface_probe.comp.slang", "rtgi_di_initial.comp.slang",
 	         "rtgi_di_temporal.comp.slang", "rtgi_di_spatial.comp.slang",
-	         "rtgi_di_final.comp.slang"})
+	         "rtgi_di_final.comp.slang", "material_debug.comp.slang"})
 		CHECK(contains(joined, need));
 }
 

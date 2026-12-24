@@ -409,10 +409,17 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 	// S1b：两枚诊断特性。两枚都由 `compileFeatures` 落图（§7 T8 起 picking、T9b 起 highlight）：
 	// highlight 的 storeOp 补丁带申报原值（`RgEditOp::expectedOriginal`），派生出的
 	// `RgHighlightPlan`（`RgFeatureCompileResult::highlightPlan`）供运行期撤回还原。
-	catalog.implementations.push_back(RgImplementationDesc{.id = "diagnostics.picking",
-		.switchCost = RgSwitchCost::graph, .runtimeEditable = false,
-		.providesPasses = {"picking"}, .providesAttachments = {"object_id"},
-		.requiresResidency = {RgResidencyKey::pickingService}});
+	// A3d-1：材质标定 debug 视图（diagnostics.lua 的 `material_debug` 字符串门）。
+}
+
+/**
+ * 诊断类正交特性（picking / highlight / material_debug）的目录条目。
+ *
+ * 拆的判据 = 失效形态与消费者边界：这三枚都由 diagnostics.lua 门控、只服务 QA/调试读面
+ * （不参与生产后处理链的链尾次序），与 addOrthogonalImplementations 里的后处理特性不同轴；
+ * 直接触发 = 加 A3d-1 后 addOrthogonalImplementations 函数体 101/100 代码行贴线。纯搬移。
+ */
+void addDiagnosticImplementations(RgFeatureCatalog& catalog) {
 	// 两条边与「highlight 改由 compileFeatures 落图」是**同一批**（§7 T9b）：
 	//   after  = picking ⟹ picking 先落（highlight 的 depth 来源要看得到它）；
 	//   before = 链上八枚（P2 图形侧起含 vfx）⟹ highlight 写的场景色必须在它们的 apply pass 之前叠好
@@ -425,12 +432,22 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 	// pass 已在图里（`presentPassOf`）⟹ 谁的 pass 先落图，谁就不能再声明「我必须在它之前」。
 	// 拓扑侧由 `plannedActiveOrder` 的 afterSatisfied/beforeSatisfied 承担；行为矩阵 →
 	// tests/test_render_graph_order.cppm。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "diagnostics.picking",
+		.switchCost = RgSwitchCost::graph, .runtimeEditable = false,
+		.providesPasses = {"picking"}, .providesAttachments = {"object_id"},
+		.requiresResidency = {RgResidencyKey::pickingService}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "diagnostics.highlight",
 		.switchCost = RgSwitchCost::graph, .runtimeEditable = false,
 		.after = {"diagnostics.picking"},
 		.before = {"ssr", "velocity", "velocity_skinned", "aa.taa", "ao_apply", "water",
 			"bloom", "vfx"},
 		.providesPasses = {"highlight"}});
+	// A3d-1：材质标定 debug 视图（diagnostics.lua 的 `material_debug` 字符串门）。独立 compute
+	// pass + rgba16_sfloat storage 附件；门默认关 = 不进图 / 不建附件 / light.frag 一字不动。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "diagnostics.material_debug",
+		.switchCost = RgSwitchCost::graph, .runtimeEditable = false,
+		.providesPasses = {std::string{kMaterialDebugPassName}},
+		.providesAttachments = {std::string{kMaterialDebugAttachmentName}}});
 }
 
 /**
@@ -462,6 +479,7 @@ RgFeatureCatalog builtinFeatureCatalog() {
 	addAoGiImplementations(catalog);
 	addShadowVisibilityImplementations(catalog);
 	addOrthogonalImplementations(catalog);
+	addDiagnosticImplementations(catalog);
 	addMeshletCullImplementation(catalog);
 	addNodeParamSchemas(catalog);
 	return catalog;

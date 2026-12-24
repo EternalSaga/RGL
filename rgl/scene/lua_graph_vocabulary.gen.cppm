@@ -33,6 +33,8 @@ export inline constexpr std::string_view kRgNameVocabulary[] = {
 	kVfxLutBufferName,
 	kTransmissionColorName,
 	kTransmissionCopyPassName,
+	kMaterialDebugAttachmentName,
+	kMaterialDebugPassName,
 	kAoName,
 	kContactShadowName,
 	kContactShadowPassName,
@@ -210,6 +212,7 @@ export inline constexpr std::string_view kRgFeatureVocabulary[] = {
 	"rtgi.denoise_split_tail",
 	"diagnostics.picking",
 	"diagnostics.highlight",
+	"diagnostics.material_debug",
 	"meshlet_cull",
 };
 

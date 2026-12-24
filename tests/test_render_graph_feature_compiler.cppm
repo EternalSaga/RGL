@@ -787,6 +787,120 @@ TEST_CASE("point_shadows 新三档 plan：rt_ssp 与 .rt 图逐字段相同；ev
 	}
 }
 
+TEST_CASE("A3d-1 diagnostics.material_debug plan：门关不进图 / 门开形状 golden / 幂等 / 拒绝面") {
+	const RgGraphDesc base = baseGraph();
+	const Fixture fixtureOff = makeFixture(baseRuntime(), ShadowConfig{});
+	const auto featOff = std::ranges::find_if(fixtureOff.state.orthogonal,
+		[](const RgFeatureState& f) { return f.id == "diagnostics.material_debug"; });
+	REQUIRE(featOff != fixtureOff.state.orthogonal.end());
+	CHECK_FALSE(featOff->enabled);
+	// 门关：compileFeatures 的输出图里没有 material_debug pass / 附件（默认图不变）。
+	const auto compiledOff = compileFeatures(base, fixtureOff.catalog, fixtureOff.state,
+		fixtureOff.capability);
+	REQUIRE_FALSE(compiledOff.refusal.refused());
+	auto hasPassNamed = [](const RgGraphDesc& d, std::string_view name) {
+		return std::ranges::any_of(d.passes,
+			[&](const RgPassDesc& p) { return p.name == name; });
+	};
+	auto hasAttNamed = [](const RgGraphDesc& d, std::string_view name) {
+		return std::ranges::any_of(d.attachments,
+			[&](const RgAttachmentDesc& a) { return a.name == name; });
+	};
+	CHECK_FALSE(hasPassNamed(compiledOff.desc, "material_debug"));
+	CHECK_FALSE(hasAttNamed(compiledOff.desc, "material_debug"));
+	// 门开：state 里 enabled + resolve activeFeatures 含它 + compileFeatures 落图且归属正确。
+	const auto stateOn = builtinIntent(baseRuntime(), ShadowConfig{}, false, false, true);
+	const auto featOn = std::ranges::find_if(stateOn.orthogonal,
+		[](const RgFeatureState& f) { return f.id == "diagnostics.material_debug"; });
+	REQUIRE(featOn != stateOn.orthogonal.end());
+	CHECK(featOn->enabled);
+	const auto reportOn = resolve(stateOn, fixtureOff.catalog, allCapabilities());
+	CHECK(std::ranges::find(reportOn.activeFeatures, std::string{"diagnostics.material_debug"})
+		!= reportOn.activeFeatures.end());
+	const auto compiledOn = compileFeatures(base, fixtureOff.catalog, stateOn,
+		fixtureOff.capability);
+	REQUIRE_FALSE(compiledOn.refusal.refused());
+	CHECK(hasPassNamed(compiledOn.desc, "material_debug"));
+	CHECK(hasAttNamed(compiledOn.desc, "material_debug"));
+	{
+		const auto& passes = compiledOn.provenance.passes;
+		const auto it = std::ranges::find_if(passes,
+			[](const RgProvenanceEntry& e) { return e.name == "material_debug"; });
+		REQUIRE(it != passes.end());
+		CHECK(it->feature == "diagnostics.material_debug");
+	}
+	// 直接 plan 形状 golden：appendAttachment（rgba16_sfloat + storageImage）+ light 前插 compute。
+	RgGraphDesc d = base;
+	REQUIRE_FALSE(applyPlanned(d, "diagnostics.material_debug").refused());
+	REQUIRE(d.attachments.size() == base.attachments.size() + 1);
+	const size_t attIdx = indexOfAttachment(d, kMaterialDebugAttachmentName);
+	REQUIRE(attIdx != std::string_view::npos);
+	CHECK(attIdx == d.attachments.size() - 1);
+	CHECK(d.attachments[attIdx].kind == RgAttachmentKind::offscreen);
+	CHECK(d.attachments[attIdx].format == std::string{kMaterialDebugFormat});
+	CHECK(d.attachments[attIdx].storageImage);
+	REQUIRE(d.passes.size() == base.passes.size() + 1);
+	const size_t dbgIdx = indexOfPass(d, kMaterialDebugPassName);
+	const size_t lightIdx = indexOfPass(d, "light");
+	REQUIRE(dbgIdx != std::string_view::npos);
+	REQUIRE(lightIdx != std::string_view::npos);
+	CHECK(dbgIdx + 1 == lightIdx);
+	const auto* pass = findPass(d, kMaterialDebugPassName);
+	REQUIRE(pass != nullptr);
+	CHECK(pass->kind == RgPassKind::compute);
+	CHECK(pass->state == std::string{kMaterialDebugState});
+	CHECK(pass->compute.dispatch == RgComputeDispatch::imageExtent);
+	CHECK(pass->compute.sizeFrom == std::string{kMaterialDebugAttachmentName});
+	CHECK(pass->compute.workgroup == std::array<uint32_t, 3>{8u, 8u, 1u});
+	REQUIRE(pass->outputs.size() == 1);
+	CHECK(pass->outputs[0].attachment == std::string{kMaterialDebugAttachmentName});
+	CHECK(pass->outputs[0].usage == RgUsage::storageImageWrite);
+	CHECK(pass->outputs[0].loadOp == RgLoadOp::clear);
+	CHECK(pass->outputs[0].storeOp == RgStoreOp::store);
+	REQUIRE(pass->inputs.size() == 4);
+	for (const std::string_view in : std::array<std::string_view, 4>{kGBufferAlbedoName,
+			kGBufferMetalRoughName, kGBufferPositionName, kDepthName}) {
+		const auto it = std::ranges::find_if(pass->inputs,
+			[&](const RgPassAttachment& a) { return a.attachment == std::string{in}; });
+		REQUIRE(it != pass->inputs.end());
+		CHECK(it->usage == RgUsage::sampleRead);
+	}
+	const auto compiled = compileRenderGraph(d);
+	CHECK_MESSAGE(compiled.has_value(), errOf(compiled));
+	// 幂等：同一张图再算一次 = 空 ops。
+	const RgFeaturePlan again = planMaterialDebug(d, RgPlanInput{});
+	CHECK_FALSE(again.refusal.refused());
+	CHECK(again.ops.empty());
+	// 拒绝面：缺 deferred light → missingAnchor；G-buffer 契约不齐 / 缺 depth → missingRole。
+	const auto planOf = [](const RgGraphDesc& g) {
+		return featurePlanFunction("diagnostics.material_debug")(g, RgPlanInput{});
+	};
+	{
+		RgGraphDesc noLight = baseGraph();
+		for (auto it = noLight.passes.begin(); it != noLight.passes.end();)
+			it = it->name == "light" ? noLight.passes.erase(it) : it + 1;
+		const auto refusal = planOf(noLight).refusal;
+		CHECK(refusal.code == RgRefusalCode::missingAnchor);
+		CHECK(refusal.feature == "diagnostics.material_debug");
+	}
+	{
+		RgGraphDesc noGbuffer = baseGraph();
+		for (auto it = noGbuffer.attachments.begin(); it != noGbuffer.attachments.end();)
+			it = it->name == kGBufferEmissiveName ? noGbuffer.attachments.erase(it) : it + 1;
+		const auto refusal = planOf(noGbuffer).refusal;
+		CHECK(refusal.code == RgRefusalCode::missingRole);
+		CHECK(refusal.anchor == "gbuffer");
+	}
+	{
+		RgGraphDesc noDepth = baseGraph();
+		for (auto it = noDepth.attachments.begin(); it != noDepth.attachments.end();)
+			it = it->name == kDepthName ? noDepth.attachments.erase(it) : it + 1;
+		const auto refusal = planOf(noDepth).refusal;
+		CHECK(refusal.code == RgRefusalCode::missingRole);
+		CHECK(refusal.anchor == std::string{kDepthName});
+	}
+}
+
 TEST_CASE("material.transmission plan 的形状契约（golden）：透明段前插背景副本 + 透明段采样"
 	" + 幂等 + 四条拒绝") {
 	const RgGraphDesc base = baseGraph();

@@ -644,6 +644,26 @@ std::expected<RtgiStorageTarget, Error> ensureTransmissionColorSlot(
 	return target;
 }
 
+/**
+ * ensureMaterialDebugSlot 定义（接口注释见 render_graph.cppm，A3d-1）：全分辨率 RGBA16F、
+ * storageImage=true 的 sampled+storage 双槽。只在 `diagnostics.material_debug != "off"`
+ * 落图时调用（门关 = 不领 RT）。
+ */
+std::expected<RtgiStorageTarget, Error> ensureMaterialDebugSlot(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
+	const vk::Format format = resolveRgFormat(
+		std::string{kMaterialDebugFormat}, vk::Format::eUndefined);
+	const std::string name{kMaterialDebugAttachmentName};
+	auto target = ensureRtgiStorageTarget(rtCache, name, renderExtent, format);
+	if (!target)
+		return target;
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("{} ({}, 材质标定 debug 视图): {}x{} sample slot {} / storage slot {}",
+			kMaterialDebugAttachmentName, kMaterialDebugFormat, renderExtent.width,
+			renderExtent.height, target->sampled, target->storage);
+	return target;
+}
+
 /** ensureRtgiDiHistorySlot 定义（接口注释见 render_graph.cppm）：格式名解析 + 历史档两行。 */
 std::expected<RtgiHistoryTarget, Error> ensureRtgiDiHistorySlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName,

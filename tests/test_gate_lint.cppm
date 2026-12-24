@@ -172,7 +172,7 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	for (const auto& k : runtimeConfigKnownKeys())
 		if (k.starts_with("meshlet."))
 			meshletKeys.push_back(k);
-	CHECK(rules.size() == 56u);       // 截图通路收敛：G-buffer 直读门那条 error 规则随配置面一起删
+	CHECK(rules.size() == 57u);       // 截图通路收敛：G-buffer 直读门那条 error 规则随配置面一起删
 	                                  // −2 = 砍旧退化链：contact_shadow / point_shadows 的「蕴含
 	                                  //      rtgi.enabled」两条 warn 随配置门删除
 	                                  // +1 = 债-140 §27 meshlet.mdi_shadow_direct 跨键宿主残留行
@@ -190,7 +190,7 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	                                  // point_shadow_policy 11 枚 = I2 Phase 1a 的 10 字段 + overrides；
 	                                  // meshlet 块 9 枚 = N10 P2 shadow_proxy + 债-140 §27 mdi_shadow_direct
 	                                  // + ★18-B2 shadow_lod_near）
-	CHECK(echo.size() == 39u);
+	CHECK(echo.size() == 40u);
 	CHECK(shadowEcho.size() == 27u);  // 14 → 15 债-178 contact_shadow → 16 point_shadows（顶层两档枚举）
 	                                  // → 27 I2 Phase 1a（point_shadow_policy 11 枚；point_shadows 本身仍是同一枚键）
 	CHECK(meshletKeys.size() == 11u); // 整块 11 枚（债-106 红线：接管整块 = 一枚都不能少；
@@ -217,7 +217,7 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	// 去重门数钉在「独立行 ∪ 块条目」的并集上（= 三方来源键数之和）。
 	std::vector<std::string> unionGates = rules;
 	unionGates.insert(unionGates.end(), blockKeys.begin(), blockKeys.end());
-	CHECK(distinctGateCount(unionGates) == 75u);  // −2 = 砍旧退化链删掉的 contact_shadow / point_shadows 两条 warn
+	CHECK(distinctGateCount(unionGates) == 76u);  // −2 = 砍旧退化链删掉的 contact_shadow / point_shadows 两条 warn
 	                                              // +1 = meshlet.mdi_shadow_direct（债-140 §27）
 	                                              // +1 = rpc_host（诊断门回显新增；两条规则同键去重后 +1）
 	                                              // +1 = gpu_frame_overlap（在飞帧 I 批新增的独立门）

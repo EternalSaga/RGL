@@ -251,6 +251,8 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/bloom_apply.comp.slang
     # 标准透射（P2b）：透明段之前的 scene_hdr → transmission_color 背景副本。
     shaders/transmission_copy.comp.slang
+    # A3d-1 材质标定 debug 视图：独立受门 compute pass（读 G-buffer + material_surface）。
+    shaders/material_debug.comp.slang
     shaders/stream_fanout.comp.slang
     # VFX 粒子（docs/粒子特效_plan.md §4.2）：spawn 与 simulate 两个 compute 入口。
     # 节点体要按名烘 mapping（access 表）与填 push（push 布局），两份产物都少不了。
@@ -351,6 +353,8 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/bloom_apply.comp.slang
     # 标准透射（P2b）：透明段之前的 scene_hdr → transmission_color 背景副本。
     shaders/transmission_copy.comp.slang
+    # A3d-1 材质标定 debug 视图：独立受门 compute pass（MaterialDebugPush 16B）。
+    shaders/material_debug.comp.slang
     shaders/stream_fanout.comp.slang
     # VFX 粒子（docs/粒子特效_plan.md §4.2）：两枚 compute 入口的 push（VfxSpawnPush /
     # VfxSimPush）。vfx_draw.task 的 VfxDrawPush **不**在这里：它已由 vfx_particles_schema.lua

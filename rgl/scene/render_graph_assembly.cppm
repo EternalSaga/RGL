@@ -43,6 +43,8 @@ export struct RgGraphAssemblyContext {
 	RuntimeConfig runtime;
 	ShadowConfig shadow;
 	bool diagnosticsPicking = false;
+	/// A3d-1：材质标定 debug 视图门（diagnostics.lua `material_debug != "off"`；不落盘）。
+	bool diagnosticsMaterialDebug = false;
 	/// 可选外部 plan provider（W2b：Lua plan）。空 = 只用静态 C++ 表；装配层/编辑器服务
 	/// 复制 context 时 shared_ptr 一起保活（provider 生命周期盖住所有 assembleGraph 调用）。
 	std::shared_ptr<const RgPlanProvider> planProvider;
@@ -87,6 +89,9 @@ export struct RgGraphAssemblyResult {
 	/// 未拒绝）。装配层据此领 transmission_color RT + 构造 TransmissionCopyPass 节点体；
 	/// false = 图里没有 transmission_copy、透明段条目绑白纹理槽、默认场景逐位不变。
 	bool transmissionDecorated = false;
+	/// A3d-1 材质标定 debug 视图是否落图（diagnostics.lua `material_debug != "off"` 且
+	/// planMaterialDebug 未拒绝）。装配层据此领 material_debug RT + 构造 MaterialDebugPass。
+	bool materialDebugDecorated = false;
 };
 
 /**

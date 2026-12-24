@@ -150,6 +150,20 @@ export inline constexpr std::string_view kTransmissionColorFormat = kSceneHdrFor
 export inline constexpr std::string_view kTransmissionCopyPassName = "transmission_copy";
 
 /**
+ * A3d-1 材质标定 debug 视图（特性 `diagnostics.material_debug`）的附件 + pass 契约（单一真相源）。
+ *
+ * `material_debug` = offscreen、rgba16_sfloat、storageImage=true；独立 compute pass
+ * `material_debug` 读 G-buffer（albedo/metalrough/position/depth）+ material_surface 的
+ * binding 54，经单点派生 surfaceMaterialFromExt 写视图（diffuse_base / spec_f0 /
+ * transmission / roughness）。门默认关 = 图里没有这条 pass/附件、light.frag.slang 不动。
+ * 消费方 = planMaterialDebug（图声明）+ ensureMaterialDebugSlot（启动期建 RT + storage 槽）+
+ * MaterialDebugPass（storage 槽烘进 compute mapping）+ `/shot {"attachment":"material_debug"}`。
+ */
+export inline constexpr std::string_view kMaterialDebugAttachmentName = "material_debug";
+export inline constexpr std::string_view kMaterialDebugFormat = kSceneHdrFormat;
+export inline constexpr std::string_view kMaterialDebugPassName = "material_debug";
+
+/**
  * Phase 11 批 11.4：SSAO 附件契约（单一真相源）——ao 遮蔽量 RT（r8_unorm offscreen），
  * ao pass（state="ao"）写、tonemap pass 采样施加。消费方 = 内建 deferred 图描述 +
  * ensureAoSlot（启动期建 RT + 采样堆槽）+ addTonemapEntry（烘焙 binding 6）。

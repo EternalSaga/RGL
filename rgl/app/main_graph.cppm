@@ -234,9 +234,11 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	context.runtime = runtime;
 	context.shadow = shadowConfig();
 	context.diagnosticsPicking = diagnostics().picking;
+	context.diagnosticsMaterialDebug = diagnostics().materialDebug != MaterialDebugView::off;
 	context.planProvider = std::move(planProvider);
 	const RgGraphState featureState =
-		builtinIntent(runtime, context.shadow, context.diagnosticsPicking, sceneHasTransmission);
+		builtinIntent(runtime, context.shadow, context.diagnosticsPicking,
+			sceneHasTransmission, context.diagnosticsMaterialDebug);
 	auto assembled = assembleGraph(context, featureState, includeMeshletCull, {});
 	if (!assembled) {
 		const RgRefusal& refusal = assembled.error();
@@ -268,6 +270,7 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	return CompiledGraphResult{std::move(a.graph), std::move(a.desc), a.deferredMode,
 		a.taaDecorated, a.velocityDecorated, a.aoApplyDecorated, a.ssrDecorated,
 		a.waterDecorated, a.bloomDecorated, vfxDecorated, a.transmissionDecorated,
+		a.materialDebugDecorated,
 		a.rtgiTraceDecorated,
 		a.rtgiDiDecorated,
 		a.rtaoDecorated, a.contactShadowDecorated, a.pointShadowDecorated,

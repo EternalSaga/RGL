@@ -12,6 +12,7 @@ import rlstd;
 import rllogger;
 import vkerror;
 import lua_config;
+import :material_debug;  // A3d-1 材质标定 debug 视图枚举/解析（职责分区）
 
 namespace RGL {
 
@@ -500,7 +501,7 @@ struct GateEcho {
  * tests/test_scene_config.cppm 的覆盖率护栏拦下（解析器读了而表里没有 → 红）。
  * 哨兵值出可读文本：texel_canary MAX = "off"、camera_probe.key 0 = "none"。
  */
-const std::array<GateEcho, 39> kGateEcho{{
+const std::array<GateEcho, 40> kGateEcho{{
 	{"no_vvl", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.noVvl); }},
 	{"no_hdr", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.noHdr); }},
 	{"no_present", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.noPresent); }},
@@ -522,6 +523,8 @@ const std::array<GateEcho, 39> kGateEcho{{
 	{"config_reload", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.configReload); }},
 	{"shader_reload", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.shaderReload); }},
 	{"picking", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.picking); }},
+	{"material_debug", [](const DiagnosticsConfig& c) {
+		return std::string(materialDebugViewName(c.materialDebug)); }},
 	// N6b：阴影九行已删（izb_* / shadow_* / pcss_*）——回显面 = configs/shadow.lua 的
 	// loader 自己那行（shadow_config_impl 打印 mode / izb.on / 各档数值）。
 	{"rpc", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.rpc); }},
@@ -691,6 +694,8 @@ static void collectPresentKeys(const LuaTable& root, DiagnosticsKeyTrace& trace)
 		applyProbeAndNumericGates(table, cfg, *trace);
 		// 字符串枚举门（fail-fast：笔误不静默回落，见 applyCullReplayKey 注释）
 		if (auto err = applyCullReplayKey(table, cfg, path, *trace); err)
+			return std::unexpected(Error{ErrorCode::ConfigLoadFailed, std::move(*err)});
+		if (auto err = applyMaterialDebugKey(table, cfg, path, *trace); err)
 			return std::unexpected(Error{ErrorCode::ConfigLoadFailed, std::move(*err)});
 		// 毒化范围（同上：未知名不静默回落，理由见 applyPoisonScopeKey）
 		if (auto err = applyPoisonScopeKey(table, cfg, path, *trace); err)

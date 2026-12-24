@@ -390,15 +390,19 @@ void FrameCapturer::record(vk::raii::CommandBuffer& cmd, VkImage swapchainImage,
 		const auto from = layouts[*slot];
 		barrier(rt->image.image, from, vk::ImageLayout::eTransferSrcOptimal,
 			vk::PipelineStageFlagBits2::eColorAttachmentOutput
-				| vk::PipelineStageFlagBits2::eFragmentShader,
-			vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eShaderRead,
+				| vk::PipelineStageFlagBits2::eFragmentShader
+				| vk::PipelineStageFlagBits2::eComputeShader,
+			vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eShaderRead
+				| vk::AccessFlagBits2::eShaderWrite,
 			vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferRead);
 		if (copyOut(rt->image.image, rt->extent.width, rt->extent.height, rt->format, -1, name))
 			barrier(rt->image.image, vk::ImageLayout::eTransferSrcOptimal, from,
 				vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferRead,
 				vk::PipelineStageFlagBits2::eColorAttachmentOutput
-					| vk::PipelineStageFlagBits2::eFragmentShader,
-				vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eShaderRead);
+					| vk::PipelineStageFlagBits2::eFragmentShader
+					| vk::PipelineStageFlagBits2::eComputeShader,
+				vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eShaderRead
+					| vk::AccessFlagBits2::eShaderWrite);
 	};
 	if (!captureRequestName.empty())
 		recordNamedAttachment();

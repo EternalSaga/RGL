@@ -31,6 +31,37 @@ export enum class CullReplayMode {
 export const char* cullReplayName(CullReplayMode mode);
 
 /**
+ * 材质标定 debug 视图（configs/diagnostics.lua 的 `material_debug`，A3d-1）。
+ *
+ * 默认 `off` = 图里没有 `material_debug` pass/附件、`light.frag.slang` 一字不动（结构性逐位
+ * 不变）。非 off = 在 deferred light 之前插独立 compute pass，把同一单点派生
+ * （`surfaceMaterialFromExt`）的标定通道写进 `material_debug`（linear rgba16_sfloat），
+ * 经 RPC `/shot {"attachment":"material_debug"}` 直读。未知值 = 启动 fail-fast（同 cull_replay）。
+ */
+export enum class MaterialDebugView : uint8_t {
+	off = 0,
+	diffuseBase = 1,  ///< 漫反射基色（diffuse_base）
+	specF0 = 2,       ///< 镜面 F0（spec_f0）
+	transmission = 3, ///< 透射权重（transmission）
+	roughness = 4,    ///< 镜面粗糙度（roughness）
+};
+
+/**
+ * `MaterialDebugView` → `material_debug` 配置名（回显/告警用，与解析表同集合）。
+ * @param view 视图枚举
+ * @return 配置名字符串
+ */
+export const char* materialDebugViewName(MaterialDebugView view);
+
+/**
+ * `MaterialDebugView` → `material_debug.comp.slang` 的 push.view 编码
+ * （0 = off；1..4 = 四个标定视图，与 shader 里 `kMaterialDebug*` 常量逐值对应）。
+ * @param view 视图枚举
+ * @return shader 侧视图编码
+ */
+export uint32_t materialDebugViewShaderCode(MaterialDebugView view);
+
+/**
  * 诊断开关（configs/diagnostics.lua，全可选回落默认 = 全关）：散落在低层模块深处的
  * 调试旋钮，经**单例**承载（仿 RLLogger::getInstance，见 logger/）——避免给
  * uploadTexture/loadEmbedded/AppContext/Renderer 等一串签名加参数。main 启动最早期
@@ -58,6 +89,7 @@ export struct DiagnosticsConfig {
 	bool configReload = false;          // Phase 10 批 10.3 配置热重载总开关（帧边界轮询源 configs/：scene/camera/log_level 的 T1 字段；imgui 面板开关本身不可热载=需重建后端，git:docs/archive/phase10_plan.md）
 	bool shaderReload = false;          // Phase 10 批 10.4 shader 热重载 L1（帧边界 fork slangc 重编源 shaders/ + 同签名守卫换入；slangc/flags/源目录缺失降级关，git:docs/archive/phase10_plan.md）
 	bool picking = false;               // Phase 10 批 10.5 GPU id 点选（编译图期装饰 object_id pass，D10 默认关 = 图逐位同；面板点中实体 → 参数上下文，git:docs/archive/phase10_plan.md）
+	MaterialDebugView materialDebug = MaterialDebugView::off;  // A3d-1：材质标定 debug 视图（material_debug 独立受门 compute pass；默认关 = 不进图/不建附件/light.frag 不动）
 	// ── 阴影字段组：**已于批 N6b 整体删除**（原 9 字段：shadow_pass / shadow_pcss /
 	//    shadow_evssm / pcss_* ×3 / izb_shadow / izb_grid / izb_dump_frame）。配置面与
 	//    消费点真相统一 = configs/shadow.lua（rgl/shadow_config.cppm 的 ShadowConfig +

@@ -126,7 +126,7 @@ void addNodeParamSchemas(RgFeatureCatalog& catalog) {
 
 /** 配置枚举 → 语义档的映射（声明与契约见主接口）。 */
 RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
-	bool diagnosticsPicking, bool sceneHasTransmission) {
+	bool diagnosticsPicking, bool sceneHasTransmission, bool diagnosticsMaterialDebug) {
 	RgGraphState state;
 	state.preset = "builtin.deferred";
 	auto intent = [&](std::string slot, std::string choice) {
@@ -195,6 +195,8 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	// 里，所以无论开关真假都追加；highlight 也跟着 picking 同门（两者今天共用 diagnostics.picking）。
 	feature("diagnostics.picking", diagnosticsPicking);
 	feature("diagnostics.highlight", diagnosticsPicking);
+	// A3d-1：材质标定 debug 视图（默认关 = 图里没有 material_debug pass/附件）。
+	feature("diagnostics.material_debug", diagnosticsMaterialDebug);
 	// W3：water 的标量参数从 RuntimeConfig 种进图状态（名字/成员与 schema 同一份表）。
 	for (RgFeatureState& entry : state.orthogonal) {
 		if (entry.id != "water")

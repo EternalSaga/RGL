@@ -3190,8 +3190,8 @@ return {
 	auto r = loadDiagnosticsConfig(f.pathStr(), &trace);
 	REQUIRE(r.has_value());
 	const auto echo = diagnosticsEchoKeys();
-	CHECK(echo.size() == 39u);            // 钉死门数：加门不更新回显表 → 这里先红
-	CHECK(trace.read.size() == 39u);      // 解析器恰好读一遍（重复读 = 记录点放错层）
+	CHECK(echo.size() == 40u);            // 钉死门数：加门不更新回显表 → 这里先红
+	CHECK(trace.read.size() == 40u);      // 解析器恰好读一遍（重复读 = 记录点放错层）
 	for (const auto& k : echo)
 		CHECK(containsKey(trace.read, k));    // 回显有而解析器不读 = 陈旧键
 	for (const auto& k : trace.read)
@@ -3267,6 +3267,45 @@ TEST_CASE("diagnostics cull_replay：三态各自生效 + 缺键回落 cpu + 未
 	CHECK(std::string_view{cullReplayName(CullReplayMode::gpuLagged)} == "gpu_lagged");
 }
 
+TEST_CASE("diagnostics material_debug：五态各自生效 + 缺键回落 off + 未知值 fail-fast") {
+	// A3d-1：与 cull_replay 同一纪律（未知值不静默回落 = 以为在拍某标定视图，其实拍空门）。
+	auto load = [](std::string_view body) {
+		TempLua f("dg_material_debug", body);
+		return loadDiagnosticsConfig(f.pathStr(), nullptr);
+	};
+	CHECK(load("return {}\n")->materialDebug == MaterialDebugView::off);
+	CHECK(load("return { material_debug = \"off\" }\n")->materialDebug
+		== MaterialDebugView::off);
+	CHECK(load("return { material_debug = \"diffuse_base\" }\n")->materialDebug
+		== MaterialDebugView::diffuseBase);
+	CHECK(load("return { material_debug = \"spec_f0\" }\n")->materialDebug
+		== MaterialDebugView::specF0);
+	CHECK(load("return { material_debug = \"transmission\" }\n")->materialDebug
+		== MaterialDebugView::transmission);
+	CHECK(load("return { material_debug = \"roughness\" }\n")->materialDebug
+		== MaterialDebugView::roughness);
+	const auto bad = load("return { material_debug = \"diffuse\" }\n");
+	CHECK_FALSE(bad.has_value());
+	if (!bad)
+		CHECK(bad.error().message.find("material_debug") != std::string::npos);
+	// 回显名 / shader push 编码：off=0，四视图 1..4（与 shader kMaterialDebug* 常量同序）
+	CHECK(std::string_view{materialDebugViewName(MaterialDebugView::off)} == "off");
+	CHECK(std::string_view{materialDebugViewName(MaterialDebugView::diffuseBase)}
+		== "diffuse_base");
+	CHECK(std::string_view{materialDebugViewName(MaterialDebugView::specF0)} == "spec_f0");
+	CHECK(std::string_view{materialDebugViewName(MaterialDebugView::transmission)}
+		== "transmission");
+	CHECK(std::string_view{materialDebugViewName(MaterialDebugView::roughness)} == "roughness");
+	CHECK(materialDebugViewShaderCode(MaterialDebugView::off) == 0u);
+	CHECK(materialDebugViewShaderCode(MaterialDebugView::diffuseBase) == 1u);
+	CHECK(materialDebugViewShaderCode(MaterialDebugView::specF0) == 2u);
+	CHECK(materialDebugViewShaderCode(MaterialDebugView::transmission) == 3u);
+	CHECK(materialDebugViewShaderCode(MaterialDebugView::roughness) == 4u);
+	DiagnosticsConfig c;
+	c.materialDebug = MaterialDebugView::specF0;
+	CHECK(describeDiagnosticsGates(c, DiagnosticsConfig{}) == "material_debug=spec_f0");
+}
+
 TEST_CASE("diagnostics 回显 describe：全默认 = 空串；改动只列改动门（info 差集语义）；debug 全量") {
 	const DiagnosticsConfig d;
 	// 反向用例：全默认一个都不喊（configs 写满默认值不狂喊的实现基础）
@@ -3281,7 +3320,7 @@ TEST_CASE("diagnostics 回显 describe：全默认 = 空串；改动只列改动
 	CHECK(s.find("texel_canary") == std::string::npos); // 未动的哨兵门不出现
 	const std::string all = describeAllDiagnosticsGates(d);
 	// 全量表 = 39 段 `k=v`（空格分隔），抽查首、中、尾与两个特殊格式条目
-	CHECK(std::ranges::count(all, '=') == 39);
+	CHECK(std::ranges::count(all, '=') == 40);
 	CHECK(all.find("no_vvl=false") != std::string::npos);
 	CHECK(all.find("cull_replay=cpu") != std::string::npos);
 	CHECK(all.find("fault_poll=false") != std::string::npos);  // device fault masked 轮询门

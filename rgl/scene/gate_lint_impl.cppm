@@ -195,6 +195,8 @@ const GateRule kGateRules[]{
 	{"frame_stats", GateSeverity::inertNote, "", nullptr},
 	{"profiler", GateSeverity::inertNote, "", nullptr},
 	{"picking", GateSeverity::inertNote, "", nullptr},  // 自带图装饰，任何可装饰图都行
+	// A3d-1：材质标定 debug 视图（需要 deferred G-buffer；不满足由图编译期结构化拒绝）
+	{"material_debug", GateSeverity::inertNote, "", nullptr},
 	{"rpc", GateSeverity::inertNote, "", nullptr},
 	{"config_reload", GateSeverity::inertNote, "", nullptr},  // 前提缺失有消费者自己的 warn（GateEnv 注释）
 	{"shader_reload", GateSeverity::inertNote, "", nullptr},  // 同上

@@ -108,6 +108,17 @@ namespace RGL {
     static_assert(offsetof(IzbPrimePush, _pad0) == 8, "Field IzbPrimePush._pad0 offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(IzbPrimePush, _pad1) == 12, "Field IzbPrimePush._pad1 offset does not match shader reflection (scalar layout drift!)");
 
+    export struct MaterialDebugPush {
+        uint32_t width;
+        uint32_t height;
+        uint32_t view;
+        uint32_t pad;
+    };
+    static_assert(sizeof(MaterialDebugPush) == 16, "Size of C++ struct MaterialDebugPush does not match shader reflection!");
+    static_assert(offsetof(MaterialDebugPush, height) == 4, "Field MaterialDebugPush.height offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(MaterialDebugPush, view) == 8, "Field MaterialDebugPush.view offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(MaterialDebugPush, pad) == 12, "Field MaterialDebugPush.pad offset does not match shader reflection (scalar layout drift!)");
+
     export struct MipGenPush {
         uint32_t srcMip;
         uint32_t dstWidth;

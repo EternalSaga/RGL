@@ -122,6 +122,27 @@ namespace RGL {
 		{"primed", 3, true, true},
 	}};
 
+	// material_debug.comp.slang（17 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 17> kComputeBindings_material_debug_comp_slang{{
+		{"g_albedo", 0, false, true},
+		{"g_metalrough", 1, false, true},
+		{"g_position", 2, false, true},
+		{"g_depth", 3, false, true},
+		{"g_materialDebug", 4, true, true},
+		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+		{"g_materialSurfaceExtTable", 54, false, true},
+		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
+	}};
+
 	// meshlet_cull.comp.slang（19 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 19> kComputeBindings_meshlet_cull_comp_slang{{
 		{"cullItems", 0, false, true},
@@ -673,7 +694,7 @@ namespace RGL {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 34> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 35> kComputeBindingTables{{
 		{"bloom_apply.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_apply_comp_slang)},
 		{"bloom_blur.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_blur_comp_slang)},
 		{"bloom_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_prefilter_comp_slang)},
@@ -683,6 +704,7 @@ namespace RGL {
 		{"evssm_moments.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_evssm_moments_comp_slang)},
 		{"izb_create.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_izb_create_comp_slang)},
 		{"izb_prime.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_izb_prime_comp_slang)},
+		{"material_debug.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_material_debug_comp_slang)},
 		{"meshlet_cull.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_meshlet_cull_comp_slang)},
 		{"mip_gen.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_mip_gen_comp_slang)},
 		{"point_evssm_moments.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_point_evssm_moments_comp_slang)},

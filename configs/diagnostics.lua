@@ -17,6 +17,12 @@ return {
     config_reload = false,  -- Phase 10 批 10.3 配置热重载（true=帧边界轮询源 configs/：scene.lua spin/exposure/env 强度、camera.lua 调参、log_level.json、runtime.lua 的 **rtgi.denoise 四枚**（降噪尾可调常数，扫参不重启，2026-11-17）；其余 runtime 键 = 图形态只有重启才成立，imgui 开关本身也需重启，见 git:docs/archive/phase10_plan.md）
     shader_reload = false,  -- Phase 10 批 10.4 shader 热重载 L1（true=帧边界 fork slangc 全量重编源 rgl/shaders/ 并同签名守卫换入；接口契约变化保留旧管线提示重启；slangc/源目录缺失降级关，见 git:docs/archive/phase10_plan.md）
     picking = false,  -- Phase 10 批 10.5 GPU id 点选 + 批 10.7 选中高亮（true=编译图期追加 object_id pass（r32ui 写 objectIndex+1，点选回读 1 texel 反查 entity 进面板）+ highlight pass（琥珀高亮叠加成片，按材质过滤=同材质实体一起发光）+ 面板自动切"选中"页 + Esc 取消；默认关=图逐位同，见 git:docs/archive/phase10_plan.md）
+    -- A3d-1 材质标定 debug 视图（默认关 = 不进图、不建附件、light.frag.slang 一字不动：
+    -- 默认双基线构造性逐位不变）。开 = 在 deferred light 之前插独立 compute pass
+    -- material_debug + 加一张 rgba16_sfloat storage 附件；经 RPC `/shot
+    -- {"attachment":"material_debug"}` 读标定通道。可选值 = off / diffuse_base /
+    -- spec_f0 / transmission / roughness（未知值 = 启动失败，同 cull_replay）。
+    material_debug = "off",
     -- ── 阴影键已迁出（批 N6a 迁出、N6b 断根，docs/shadow_routes_plan.md §2 红线 2）──
     -- shadow_pass / shadow_pcss / shadow_evssm / pcss_sun_degrees / pcss_search_radius /
     -- pcss_max_penumbra / izb_shadow / izb_grid / izb_dump_frame 在本文件**出现即启动失败**

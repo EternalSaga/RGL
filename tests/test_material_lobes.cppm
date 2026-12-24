@@ -897,6 +897,28 @@ TEST_CASE("A3d-0 V10–V14：单源光瓣 / 金属零漫反射 / 玻璃 / 水膜
         == 1);
 }
 
+TEST_CASE("A3d-1 material_debug shader 源树契约：消费 material_surface 单点派生，不手写 F0/diffuse 公式")
+{
+    const std::string code = stripComments(readShader("material_debug.comp.slang"));
+    REQUIRE_MESSAGE(!code.empty(), "读不到 material_debug.comp.slang 源");
+    // 必须走共享派生入口（surfaceMaterialFromExt 内部 = canonicalFromFields → deriveMaterialLobes）。
+    CHECK(countAll(code, "import material_surface;") == 1);
+    CHECK(countAll(code, "surfaceMaterialFromExt(") == 1);
+    CHECK(countAll(code, "readSurfaceMaterialExt(") == 1);
+    // 禁止手写第二份材质公式（F0 / lobeLerp / 金属-漫折射分账字面量）。
+    for (const char* banned : {"iorToF0(", "lobeLerp(", "deriveMaterialLobes(", "0.04",
+             "metallic", "albedo *", "(1.0 -"} ) {
+        CHECK_MESSAGE(countAll(code, banned) == 0,
+            "material_debug.comp.slang 手写了材质公式片段 `" << banned << "`");
+    }
+    // 视图编码与天空清零：四种视图常量存在于源（C++ MaterialDebugView 编码 1..4）。
+    for (const char* k : {"kMaterialDebugDiffuseBase = 1u", "kMaterialDebugSpecF0 = 2u",
+             "kMaterialDebugTransmission = 3u", "kMaterialDebugRoughness = 4u"})
+        CHECK(countAll(code, k) >= 1);
+    CHECK(countAll(code, "dot(posSample.xyz, posSample.xyz) < 1e-10") == 1);
+    CHECK(countAll(code, "float4(0.0, 0.0, 0.0, 0.0)") >= 1);
+}
+
 // ── ② 设备端探针：协议（与 tests/shaders/material_lobes.comp.slang 同步）────────────
 constexpr uint32_t kInFloats = 25;
 constexpr uint32_t kOutFloats = 21;

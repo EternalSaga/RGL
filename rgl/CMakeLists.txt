@@ -363,6 +363,9 @@ rgl_shader(bloom_blur.comp BLOOM_BLUR_SPV)
 rgl_shader(bloom_apply.comp BLOOM_APPLY_SPV)
 # 标准透射（P2b）：透明段之前的 scene_hdr → transmission_color 背景副本（8×8 全屏 compute）。
 rgl_shader(transmission_copy.comp TRANSMISSION_COPY_COMP_SPV)
+# A3d-1 材质标定 debug 视图：独立受门 compute pass（读 G-buffer + material_surface，写
+# material_debug；门关时图里没有这条 pass）。DEP = 它 import 的共享模块闭包（R1）。
+rgl_shader(material_debug.comp MATERIAL_DEBUG_COMP_SPV material_lobes material_transport material_surface scene material_class)
 # VFX 粒子（docs/粒子特效_plan.md §4.2）：契约 `vfx_particles` + 五个入口。
 # DEP 必须列全所 import 的共享 .slang（check_shader_deps R1：漏登 = 改契约不触发本 SPV
 # 重编译 = stale SPV 静默残留）。task/mesh/frag 与 shadow_meshlet.* 同形态：入口由
@@ -594,6 +597,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/runtime_config_failfast.cppm"  # 「配置笔误不静默回落」那一族的键装配分区（aa / present_mode / meshlet 块 + readStrictBoolKey / readStrictIntKey），自 runtime_config_impl 拆出（同款 500 行红线；判据 = 错误处理契约，且这条缝是源码里已经写好的——applyFailFastKeys 头注本来就写着「新增 fail-fast 键 = 在此加一行」，本刀把那条注释指向一个文件；与留在 :impl 的宽容装配是**相反**契约（那边 ssr/wet 明写"原样透传，一条 warn 都不发"），两种刻意相反的契约混在一处最容易发生"顺手给 ssr 也补一句 clamp"）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/diagnostics.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/diagnostics_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/diagnostics_material_debug.cppm"  # A3d-1 材质标定 debug 视图枚举/解析分区（:material_debug）；拆的判据 = 职责边界（视图名字↔枚举↔shader 编码与 fail-fast 解析 vs 通用门解析/回显表），触发点 = diagnostics_impl 加本键后 515/500 代码行
     "${CMAKE_CURRENT_SOURCE_DIR}/base/shadow_config.cppm"      # 批 N6a：configs/shadow.lua loader（阴影路线枚举）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/shadow_config_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/shadow_config_policy.cppm"  # 同上（实现分区单元 `:policy`）：point_shadow_policy 策略块（后端/度量枚举名、取值域校验、per-light 覆盖表）。拆的判据 = 职责边界而不是行数余量：本分区只吃「Lua 表里的一棵策略子树」吐 PointShadowPolicy（值）+ 可读错误串，不碰 mode/izb/contact_shadow/CSM 调参，也不认识图或设备；失效形态 = 策略数据非法（类型错/预算越界/覆盖项缺 light）。触发 = shadow_config_impl 实测 566/500 代码行（I2 Phase 1a 加策略块之后，现算），先例 = scene_config_entity / procedural_preset_parse。判据 = tests/test_scene_config.cppm
@@ -818,6 +822,7 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_point_shadows.cppm"  # 下一批收口第 3 刀：点光阴影四档的 plan（:plans_point_shadows）：共用 point_shadow 全屏 pass；evssm/hybrid 另加 face 深度图集（graphics）+ 矩链（compute）两枚模块自有图节点与 point_shadow 读矩图边。缝 = 职责边界（四档共用体 + 点光 EVSSM 专属扩展），与通用链或方向光阴影不同轴；触发点 = :plans 473/500 代码行
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_bloom.cppm"  # HDR bloom（:plans_bloom）：append 四张附件 + tonemap 前按序插四段 compute（prefilter→blur_h→blur_v→apply）+ redirect。缝 = 职责边界：四段互相引用的次序正确性只属于 bloom 链，不混进通用 plan；失效形态 = 辉光错位/读未来图
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_transmission.cppm"  # P2b 标准透射（:plans_transmission）：append transmission_color + 透明段前插 transmission_copy compute pass + 透明段追加 sampleRead。缝 = 职责边界：透射的锚点前提（透明段唯一、scene_hdr、deferred light）只属于透射特性；失效形态 = 读没人写过的图（黑玻璃）/读到正在写的图（反馈回路）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_material_debug.cppm"  # A3d-1 材质标定 debug 视图（:plans_material_debug）：append material_debug + deferred light 前插独立 compute pass。缝 = 职责边界：门控 debug 附件/锚点前提只属于该诊断特性，与生产链特性失效形态不同轴
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_impl.cppm"     # 唯一写者 + 生效判定 + 申报对账（:impl）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_slot_compat.cppm"  # S4b-3b：两段图编译的图像附件名→slot 跨图对账（纯函数，零设备依赖）；缝 = 「编译一张图」vs「核对两张图的 slot 不变」，须被无设备单测直接吃
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/offgraph_contract.cppm"    # 批次 B1：图外工作申报面（挂点/读写面 → 数据；零设备调用 → just test 可测）
@@ -919,6 +924,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/vfx_draw_body.cppm"  # VFX 粒子绘制 graphics 节点体（门 vfx.enabled）：task+mesh+frag 管线（设备规格核对），图属 vfx_out 颜色附件 beginRendering + 动态状态 + 逐活动批直派 drawMeshTasksEXT（按 kVfxMaxTaskGroupsPerDraw 拆）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/bloom_pass.cppm"  # HDR bloom 链的四段 compute 节点体（门 bloom.enabled）：按 BloomStage 绑各自 shader 与描述符（prefilter 另绑 sceneHeader 读曝光），填生成的 Bloom*Push 发 dispatch。四张 RT 双槽由装配层一次 ensure，本类只借；门关 = 构造首行早退
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/transmission_pass.cppm"  # P2b 标准透射的背景色副本 compute 节点体（只在 material.transmission 装饰落图时构造）：绑 transmission_copy.comp.spv + scene_hdr 采样槽 + transmission_color storage 槽，填 TransmissionCopyPush{width,height} 发 dispatch。资源全借自 RT 缓存/SceneDataService；没透射场景完全不构造 ⟹ 不插 pass/不领 RT/不建 shader object
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/material_debug_pass.cppm"  # A3d-1 材质标定 debug 视图 compute 节点体（只在 diagnostics.material_debug != off 落图时构造）：绑 material_debug.comp.spv + G-buffer/depth + material_debug storage + binding 54，填 MaterialDebugPush 发 dispatch。门关 = 构造首行早退（不领 RT/不建 shader object）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/meshlet_cull_body.cppm"  # S4b-3b：`meshlet_cull` 的 bodyOwned 节点体（图首 compute pass 的 dispatch/组数/buffer barrier 归它）。缝 = dispatch 所有权那一半：图只管位置/附件/图像 barrier，服务管 buffer barrier；非拥有引用 + 当帧 FrameDrawList 指针，生命周期契约写在文件头
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/evssm_moments_body.cppm"  # 下一批收口第 1 刀：`evssm_moments` 的 bodyOwned 节点体（方向光 EVSSM 矩链）。缝 = dispatch/同步所有权那一半：图管 pass 位置、图属多 mip 矩图附件与逻辑依赖（shadow_map 入、矩图出、light 读），本节点体持有 EvssmShadow 并录级间 barrier 链；跨 pass 布局由图的布局链统一产出
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/izb_service.cppm"  # 下一批收口第 2 刀：IZB 数据层生命周期（IzbShadow 懒构造 / extent 漂移重建 / 三枚 buffer 附件登记与写上界对账）。缝 = 生命周期所有权：节点体在 assembleBackEnd 构造、早于 Renderer，不能持 Renderer；服务被两者共享 ⟹ resize 重建后节点体每次 record 现取，无悬空/UAF
@@ -1024,6 +1030,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_graph.cppm"  # 渲染意图图分区（render_graph.lua 加载 + 六个装饰失败出口 + compileRenderGraph），自 main:impl 拆出（该文件已顶到 500 行代码上限，实测 499/500，且 main() 单函数顶到 120 行上限；判据 = 吃 RgGraphDesc / 吐 CompiledGraphResult 的一族，与"进程怎么活起来"无交集）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_graph.cppm"  # S4b-3b 两段图编译的终图阶段（早图 C1 / 终图 Renderer + 图像 slot 兼容核对），自 main:impl 拆出。缝 = 生命周期阶段 + 输入输出（只吃配置/能力/registry/服务/早图，吐终图或抛，不碰设备/窗口）；触发点 = main() 实测 120/120 代码行红线，按阶段拆不压行数
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_material_debug.cppm"  # main:material_debug 分区：A3d-1 材质标定 debug 视图的启动期装配（图事实→material_debug RT 双槽→MaterialDebugPass 登记）。拆的判据 = 职责边界（可受门关闭的 debug 片段装配 vs main:scene 后处理链/后端主干），并使 main_scene.cppm 回到 500 代码行红线内
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_vfx.cppm"  # main:vfx 分区：VFX 特性的一整段装配（运行时 + GPU 池 + vfx_sim/vfx_draw 节点体 + postRenderList 帧槽；门 = 终图里有 vfx_sim pass）。拆的判据 = 职责边界（装配 VFX 设备对象 vs main:scene 主干的后处理链/执行器装配），并使 main_scene.cppm 回到 500 代码行红线内
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_entities.cppm"  # scene.lua → 实体那一族（module main:scene_entities）：物理形状推断/刚体挂载/模型与预设 entity 注册/灯 entity 注册/脚本模板捕获，自 main:scene 拆出（G1 bloom 接线后实测 514 > 500 代码行）。缝 = 本单元回答"实体怎么进 registry"，main:scene 回答"渲染后端怎么拼起来"；入口 registerSceneEntities 的声明仍在主接口，纯搬移（非注释行多重集差 0）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_physics.cppm"  # 物理启动期装配分区（刚体世界 + 脚本 system 的 on_start），自 main:impl 拆出（合并 restir-standard 后 main:impl 508 > 500；判据 = 生命周期阶段「实体注册之后、后端装配之前把 ECS 事实交给 Jolt」，与 main:impl 的主启动流、main:scene 的实体注册/后端装配失效形态不重叠 → 文件头）

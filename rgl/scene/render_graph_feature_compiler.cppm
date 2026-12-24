@@ -240,6 +240,18 @@ export [[nodiscard]] RgFeaturePlan planMaterialTransmission(const RgGraphDesc& d
 	const RgPlanInput& input);
 
 /**
+ * A3d-1 材质标定 debug 视图的计划函数：append `material_debug`（rgba16_sfloat、
+ * storageImage）+ 在 deferred light 之前插 compute pass `material_debug`（读 G-buffer
+ * albedo/metalrough/position + depth）。缺 deferred light = `missingAnchor`；G-buffer
+ * 契约不齐 / 缺 depth = `missingRole`。门关时本 plan 不被 adopt（图逐位不变）。
+ * @param desc 当前工作图（只读）
+ * @param input 计划输入（本计划忽略；视图选择走 shader push）
+ * @return 编辑 ops；已落图 = 空 ops
+ */
+export [[nodiscard]] RgFeaturePlan planMaterialDebug(const RgGraphDesc& desc,
+	const RgPlanInput& input);
+
+/**
  * 方向光 EVSSM 矩链的计划函数：append `evssm_moments` 图属 RT 附件（多 mip offscreen +
  * 每 mip storage/全 mip sampled 描述符链，规格由 `evssmMomentsAttachmentDesc` 单源给）+ 在
  * deferred light pass 之前插一条 bodyOwned compute pass `evssm_moments`（输入 `shadow_map`
