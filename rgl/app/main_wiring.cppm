@@ -268,7 +268,8 @@ void wireHotReload(entt::registry& registry) {
 		// S5 参数面：ao.strength 的运行期唯一写入口 = applyHotParam（与 service 的 param sink
 		// 同一张映射表）；不再直接写 env.aoStrength，否则两条路会漂。
 		applyHotParam("ao", RgParamValue{.name = "strength", .number = cfg->aoStrength}, env,
-			registry.ctx().get<SsrTuning>(), registry.ctx().get<WaterTuning>());
+			registry.ctx().get<SsrTuning>(), registry.ctx().get<WaterTuning>(),
+			registry.ctx().find<MaterialEpoch>());
 		env.intensity = cfg->environment.intensity;  // env 未上传时 mipRange=0 = shader 端无贡献，安全
 		// 债-175 量具：三带增益同路热载（默认恒等 = 逐位不变）。🔴 这一行是"扫一档只要
 		// 0.29s 而不是 12.8s"的全部来源——增益住在 SceneEnv ctx、作用在 renderListSystem 的
@@ -385,8 +386,9 @@ RgNodeParamSink wireHotParamSink(entt::registry& registry) {
 		auto& env = registry.ctx().get<SceneEnv>();
 		auto& tuning = registry.ctx().get<SsrTuning>();
 		auto& water = registry.ctx().get<WaterTuning>();
+		auto* materialEpoch = registry.ctx().find<MaterialEpoch>();
 		for (const auto& assignment : assignments)
-			applyHotParam(assignment.node, assignment.value, env, tuning, water);
+			applyHotParam(assignment.node, assignment.value, env, tuning, water, materialEpoch);
 	};
 }
 

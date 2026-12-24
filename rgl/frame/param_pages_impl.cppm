@@ -23,36 +23,64 @@ namespace RGL {
 /** 材质五参数控件块（批 10.2c 材质页 / 批 10.5 "选中"页共用；调用方保证
  *  matId < assets.materialSize()）。写通道 = getMaterialMut（renderListSystem 每帧
  *  读本表写 ObjectDraw = 下一帧生效）；材质表仅注册期增长 = 引用地址稳定。
+ *  写入口只在值实际变化时 `bumpMaterialEpoch(rg)`（重复同值拖动不误报材质换代）。
  *  语义（label/range/speed）= param_semantics_generated（批 10.6，数据源
  *  rgl/param_semantics.json）——本函数只留写入通道。 */
-void appendMaterialControls(ParamPage& page, RGL::AssetTable& assets, uint32_t matId) {
+void appendMaterialControls(ParamPage& page, RGL::AssetTable& assets, uint32_t matId,
+	entt::registry& rg) {
 	MaterialAsset& mat = assets.getMaterialMut(matId);
 	page.colors.push_back({.label = std::string(semantics::kMatBaseColor.label),
 		.get = [&mat] { return glm::vec3(mat.baseColor); },
-		.set = [&mat](const glm::vec3& v) { mat.baseColor = glm::vec4(v, mat.baseColor.a); }});
+		.set = [&mat, &rg](const glm::vec3& v) {
+			const glm::vec4 next(v, mat.baseColor.a);
+			if (mat.baseColor == next) return;
+			mat.baseColor = next;
+			bumpMaterialEpoch(rg);
+		}});
 	page.sliders.push_back({.label = std::string(semantics::kMatAlpha.label),
 		.minValue = semantics::kMatAlpha.minValue, .maxValue = semantics::kMatAlpha.maxValue,
 		.speed = semantics::kMatAlpha.speed,
 		.get = [&mat] { return mat.baseColor.a; },
-		.set = [&mat](float v) { mat.baseColor.a = v; }});
+		.set = [&mat, &rg](float v) {
+			const float next = v;
+			if (mat.baseColor.a == next) return;
+			mat.baseColor.a = next;
+			bumpMaterialEpoch(rg);
+		}});
 	page.sliders.push_back({.label = std::string(semantics::kMatRoughness.label),
 		.minValue = semantics::kMatRoughness.minValue, .maxValue = semantics::kMatRoughness.maxValue,
 		.speed = semantics::kMatRoughness.speed,
 		.get = [&mat] { return mat.roughness; },
-		.set = [&mat](float v) { mat.roughness = v; }});
+		.set = [&mat, &rg](float v) {
+			if (mat.roughness == v) return;
+			mat.roughness = v;
+			bumpMaterialEpoch(rg);
+		}});
 	page.sliders.push_back({.label = std::string(semantics::kMatMetallic.label),
 		.minValue = semantics::kMatMetallic.minValue, .maxValue = semantics::kMatMetallic.maxValue,
 		.speed = semantics::kMatMetallic.speed,
 		.get = [&mat] { return mat.metallic; },
-		.set = [&mat](float v) { mat.metallic = v; }});
+		.set = [&mat, &rg](float v) {
+			if (mat.metallic == v) return;
+			mat.metallic = v;
+			bumpMaterialEpoch(rg);
+		}});
 	page.colors.push_back({.label = std::string(semantics::kMatEmissive.label),
 		.get = [&mat] { return mat.emissive; },
-		.set = [&mat](const glm::vec3& v) { mat.emissive = v; }});
+		.set = [&mat, &rg](const glm::vec3& v) {
+			if (mat.emissive == v) return;
+			mat.emissive = v;
+			bumpMaterialEpoch(rg);
+		}});
 	page.sliders.push_back({.label = std::string(semantics::kMatAlphaCutoff.label),
 		.minValue = semantics::kMatAlphaCutoff.minValue, .maxValue = semantics::kMatAlphaCutoff.maxValue,
 		.speed = semantics::kMatAlphaCutoff.speed,
 		.get = [&mat] { return mat.alphaModeMask ? mat.alphaCutoff : 0.0f; },
-		.set = [&mat](float v) { mat.alphaCutoff = v; }});
+		.set = [&mat, &rg](float v) {
+			if (mat.alphaCutoff == v) return;
+			mat.alphaCutoff = v;
+			bumpMaterialEpoch(rg);
+		}});
 }
 
 /**
@@ -79,7 +107,7 @@ ParamPage buildSelectionPage(entt::registry& rg, AssetTable& assets) {
 				+ std::to_string(matId) + " · 共享该材质的实体数 "
 				+ std::to_string(sharedCount); }});
 		if (matId < assets.materialSize())
-			appendMaterialControls(page, assets, matId);
+			appendMaterialControls(page, assets, matId, rg);
 	} else {
 		page.texts.push_back({.text = [slot] {
 			return "点中 objectSlot " + std::to_string(slot)
@@ -109,9 +137,10 @@ ParamPage buildSelectionPage(entt::registry& rg, AssetTable& assets) {
 ParamPage buildWaterPage(entt::registry& rg, SceneEnv& env, SsrTuning& ssr,
 	WaterTuning& water) {
 	ParamPage page{.name = "水面"};
-	auto writeHot = [&env, &ssr, &water](std::string name, float v) {
+	auto* materialEpoch = rg.ctx().find<MaterialEpoch>();
+	auto writeHot = [&env, &ssr, &water, materialEpoch](std::string name, float v) {
 		applyHotParam("water", RgParamValue{.name = std::move(name), .number = v}, env, ssr,
-			water);
+			water, materialEpoch);
 	};
 	const auto addSlider = [&page](const auto& meta, auto get, auto set) {
 		page.sliders.push_back({.label = std::string(meta.label), .minValue = meta.minValue,
@@ -139,13 +168,18 @@ ParamPage buildWaterPage(entt::registry& rg, SceneEnv& env, SsrTuning& ssr,
 	addSlider(semantics::kWaterFoamStrength, [&water] { return water.foamStrength; },
 		[writeHot](float v) { writeHot("foamStrength", v); });
 
-	const auto addColor = [&page](const auto& meta, std::array<double, 3>& dst) {
+	const auto addColor = [&page, &rg](const auto& meta, std::array<double, 3>& dst) {
 		page.colors.push_back({.label = std::string(meta.label),
 			.get = [&dst] {
 				return glm::vec3(static_cast<float>(dst[0]), static_cast<float>(dst[1]),
 					static_cast<float>(dst[2]));
 			},
-			.set = [&dst](const glm::vec3& v) { dst = {v.x, v.y, v.z}; }});
+			.set = [&dst, &rg](const glm::vec3& v) {
+				const std::array<double, 3> next{v.x, v.y, v.z};
+				if (dst == next) return;
+				dst = next;
+				bumpMaterialEpoch(rg);
+			}});
 	};
 	addColor(semantics::kWaterAbsorptionColor, water.absorptionColor);
 	addColor(semantics::kWaterShallowColor, water.shallowColor);
@@ -223,10 +257,12 @@ std::vector<ParamPage> buildDebugParamPages(entt::registry& rg, RGL::AssetTable&
 	auto& env = rg.ctx().get<SceneEnv>();
 	auto& tuning = rg.ctx().get<SsrTuning>();
 	auto& water = rg.ctx().get<WaterTuning>();
+	auto* materialEpoch = rg.ctx().find<MaterialEpoch>();
 	// S5 参数面：ao.strength / TAA 的写入与 service 的 param sink 共用 applyHotParam。
-	auto writeHot = [&env, &tuning, &water](std::string_view node, std::string param, float v) {
+	auto writeHot = [&env, &tuning, &water, materialEpoch](
+		std::string_view node, std::string param, float v) {
 		applyHotParam(node, RgParamValue{.name = std::move(param), .number = v}, env, tuning,
-			water);
+			water, materialEpoch);
 	};
 	renderPage.sliders.push_back({.label = std::string(semantics::kEnvExposure.label),
 		.minValue = semantics::kEnvExposure.minValue, .maxValue = semantics::kEnvExposure.maxValue,
@@ -320,7 +356,7 @@ std::vector<ParamPage> buildDebugParamPages(entt::registry& rg, RGL::AssetTable&
 		matPage.texts.push_back({.text = [sel, sharedCount] {
 			return "材质 M" + std::to_string(sel) + " · 共享该材质的实体数 " +
 				std::to_string(sharedCount); }});
-		appendMaterialControls(matPage, assets, sel);
+		appendMaterialControls(matPage, assets, sel, rg);
 		out.push_back(std::move(matPage));
 	}
 

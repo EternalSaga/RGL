@@ -29,10 +29,12 @@ import rlstd;  // std::array
 // 只是通知位」用例；`tests/test_taa_cross_frame.cppm` 的 rebase 用例钉的是 motion 复合
 // （变异实测：把 OriginRebase 加进失效集合，它**不会**红——那批只断言 aa=off 时恒 false）。
 //
-// ## MaterialEpoch 是「已词表化、暂无生产者」
-// 材质切换（per-object 材质表换代）今天没有跨帧修订号来源，`historyEventsFor` 的两个修订号
-// 参数默认 0（= 无生产者）。位已定义、策略已定（不失效：材质变化由逐像素材质相似判据处理），
-// 等真有修订号来源时只需接线，不再改词表。
+// ## MaterialEpoch 是「通知位」而不是失效位
+// 材质修订号（`scene_context.cppm::MaterialEpoch`）由运行期真实材质/湿面/水面外观写入口
+// 经 `MaterialEpoch::bump()` 推进；`taaSystem` 每帧比较上一帧/本帧修订号，不等时置位。
+// 策略**仍是不失效**（材质变化由逐像素材质相似判据处理）：`MaterialEpoch` 只作为单帧脉冲
+// 通知位，经 `SceneDataService` 的 `HistoryEventSnapshot`（`update()` 计数/置位）传给
+// 时域消费者作诊断观测；`historyEventsFor` 的修订号默认 0/0 ⟹ 默认静态运行恒不置位。
 
 namespace RGL {
 
@@ -44,7 +46,7 @@ export enum class HistoryEvent : uint32_t {
 	Resize = 1u << 1u,         ///< 渲染网格变了：RT 重建，旧内容不可复用
 	CameraCut = 1u << 2u,      ///< 相机跳切/传送（判据 = cameraJumps，阈值只有一份）
 	OriginRebase = 1u << 3u,   ///< **通知位**：渲染原点移动（motion 已补偿，不失效历史）
-	MaterialEpoch = 1u << 4u,  ///< **通知位**：材质修订号变了（今天无生产者；不失效历史）
+	MaterialEpoch = 1u << 4u,  ///< **通知位**：材质修订号变了（单帧脉冲；不失效历史）
 };
 
 /** 事件位集（位值 = `HistoryEvent`）。 */
@@ -70,6 +72,32 @@ export constexpr HistoryEvents& operator|=(HistoryEvents& events, HistoryEvent e
 export constexpr bool hasHistoryEvent(HistoryEvents events, HistoryEvent event) noexcept {
 	return (events & historyEventBit(event)) != 0u;
 }
+
+/**
+ * 每帧历史事件位集的**消费侧快照**（`SceneDataService` 持有它）：把「收到什么位集」与
+ * 「通知位观测到什么」收在一处，避免每个消费者各自记住上一帧脉冲。
+ *
+ * `HistoryEvent::MaterialEpoch` 是单帧脉冲（`taaSystem` 只在修订号变化那一帧置位）；
+ * 这里原样记录本帧位（`materialEpochThisFrame`，每帧覆盖、不粘滞）并累加脉冲次数
+ * （`materialEpochPulses`，跨帧观测计数）。`events` 仍是全部消费者判断失效策略的唯一位集
+ * （`invalidatesTemporalHistory(events)`），通知位不参与失效。
+ */
+export struct HistoryEventSnapshot {
+	HistoryEvents events = 0u;            ///< 最近一次收到的完整事件位集
+	bool materialEpochThisFrame = false;  ///< 本帧是否收到材质换代通知脉冲
+	uint64_t materialEpochPulses = 0u;    ///< 累计收到的材质换代脉冲次数
+
+	/**
+	 * 收一帧事件位集：更新位集、刷新本帧脉冲标志（不粘滞）、脉冲为真时计数 +1。
+	 * @param next 本帧事件位集（来源 = `taaSystem` 的 `HistoryEvents`）
+	 */
+	constexpr void update(HistoryEvents next) noexcept {
+		events = next;
+		materialEpochThisFrame = hasHistoryEvent(next, HistoryEvent::MaterialEpoch);
+		if (materialEpochThisFrame)
+			++materialEpochPulses;
+	}
+};
 
 /**
  * 真正让时域历史不可复用的那几位——**唯一策略点**。

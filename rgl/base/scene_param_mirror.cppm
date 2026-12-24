@@ -48,28 +48,29 @@ struct HotMapping {
 	std::string_view param;
 	Target target;
 	bool boolean;
+	bool material;  ///< 改这一枚是否改变材质/水面外观（== 材质修订号 bump 的判据）
 };
 
 constexpr HotMapping kHotMappings[] = {
-	{"aa", "temporal.feedback", Target::taaFeedback, false},
-	{"aa", "temporal.jitter_scale", Target::taaJitterScale, false},
-	{"aa", "temporal.base_space", Target::taaBaseSpace, true},
-	{"aa", "temporal.reprojection", Target::taaReprojection, true},
-	{"ao", "strength", Target::aoStrength, false},
-	{"ssr", "max_distance_radii", Target::maxDistanceRadii, false},
-	{"ssr", "thickness_px", Target::thicknessPx, false},
-	{"ssr", "bias_px", Target::biasPx, false},
-	{"ssr", "blur_scale", Target::blurScale, false},
-	{"water", "level", Target::waterLevel, false},
-	{"water", "waveScale", Target::waterWaveScale, false},
-	{"water", "waveSpeed", Target::waterWaveSpeed, false},
-	{"water", "normalStrength", Target::waterNormalStrength, false},
-	{"water", "refraction", Target::waterRefraction, false},
-	{"water", "absorptionDistance", Target::waterAbsorptionDistance, false},
-	{"water", "f0", Target::waterF0, false},
-	{"water", "depthScale", Target::waterDepthScale, false},
-	{"water", "foamDepth", Target::waterFoamDepth, false},
-	{"water", "foamStrength", Target::waterFoamStrength, false},
+	{"aa", "temporal.feedback", Target::taaFeedback, false, false},
+	{"aa", "temporal.jitter_scale", Target::taaJitterScale, false, false},
+	{"aa", "temporal.base_space", Target::taaBaseSpace, true, false},
+	{"aa", "temporal.reprojection", Target::taaReprojection, true, false},
+	{"ao", "strength", Target::aoStrength, false, false},
+	{"ssr", "max_distance_radii", Target::maxDistanceRadii, false, false},
+	{"ssr", "thickness_px", Target::thicknessPx, false, false},
+	{"ssr", "bias_px", Target::biasPx, false, false},
+	{"ssr", "blur_scale", Target::blurScale, false, false},
+	{"water", "level", Target::waterLevel, false, true},
+	{"water", "waveScale", Target::waterWaveScale, false, true},
+	{"water", "waveSpeed", Target::waterWaveSpeed, false, true},
+	{"water", "normalStrength", Target::waterNormalStrength, false, true},
+	{"water", "refraction", Target::waterRefraction, false, true},
+	{"water", "absorptionDistance", Target::waterAbsorptionDistance, false, true},
+	{"water", "f0", Target::waterF0, false, true},
+	{"water", "depthScale", Target::waterDepthScale, false, true},
+	{"water", "foamDepth", Target::waterFoamDepth, false, true},
+	{"water", "foamStrength", Target::waterFoamStrength, false, true},
 };
 
 /** 按 (node, param) 查映射；未命中 = 目录新增了 hot 参数而本表没跟上。 */
@@ -78,6 +79,15 @@ const HotMapping* findMapping(std::string_view node, std::string_view param) {
 		if (entry.node == node && entry.param == param)
 			return &entry;
 	return nullptr;
+}
+
+/** 写入字段并回「值是否真的变了」（同值重复 apply 不触发材质换代）。 */
+template <typename T, typename U>
+bool assignIfChanged(T& field, const U& next) {
+	if (field == next)
+		return false;
+	field = next;
+	return true;
 }
 
 }  // namespace
@@ -89,39 +99,53 @@ export [[nodiscard]] bool isHotParamMapped(std::string_view node, std::string_vi
 
 /**
  * 把一条 hot 参数写进运行时镜像。调用方必须只对 `effect == hot` 的参数调用。
+ * 值真的变化且该参数属于材质/水面外观时，经 `materialEpoch`（可空）推进材质修订号；
+ * 同值重复 apply 不推进（只在值实际变化时 bump）。
+ * @param node          参数节点名（"aa"/"ao"/"ssr"/"water"）
+ * @param value         参数值（名字 + 数值/布尔）
+ * @param env           SceneEnv 镜像（aa/ao 落点）
+ * @param tuning        SsrTuning 镜像（ssr 落点）
+ * @param water         WaterTuning 镜像（水面材质外观落点）
+ * @param materialEpoch 可空材质修订号 ctx 指针；非空且 material 参数值变化时 bump
+ * @return true = 字段值真的发生了变化（false = 同值 no-op）
  * @throws std::logic_error 映射表里没有这条参数（响亮的启动期/测试红，绝不静默忽略）
  */
-export void applyHotParam(std::string_view node, const RgParamValue& value,
-	SceneEnv& env, SsrTuning& tuning, WaterTuning& water) {
+export bool applyHotParam(std::string_view node, const RgParamValue& value,
+	SceneEnv& env, SsrTuning& tuning, WaterTuning& water,
+	MaterialEpoch* materialEpoch = nullptr) {
 	const HotMapping* mapping = findMapping(node, value.name);
 	if (!mapping)
 		throw std::logic_error("hot 参数没有运行时镜像映射: " + std::string{node} + "."
 			+ std::string{value.name});
 	const float number = static_cast<float>(value.number);
+	bool changed = false;
 	switch (mapping->target) {
-	case Target::taaFeedback:    env.taaFeedback = number; return;
-	case Target::taaJitterScale: env.taaJitterScale = number; return;
-	case Target::taaBaseSpace:   env.taaBaseSpace = value.boolean; return;
-	case Target::taaReprojection:env.taaReprojection = value.boolean; return;
-	case Target::aoStrength:     env.aoStrength = number; return;
-	case Target::maxDistanceRadii: tuning.maxDistanceRadii = number; return;
-	case Target::thicknessPx:    tuning.thicknessPx = number; return;
-	case Target::biasPx:         tuning.biasPx = number; return;
-	case Target::blurScale:      tuning.blurScale = number; return;
-	case Target::waterLevel:     water.level = number; return;
-	case Target::waterWaveScale: water.waveScale = number; return;
-	case Target::waterWaveSpeed: water.waveSpeed = number; return;
-	case Target::waterNormalStrength: water.normalStrength = number; return;
-	case Target::waterRefraction: water.refraction = number; return;
-	case Target::waterAbsorptionDistance: water.absorptionDistance = number; return;
-	case Target::waterF0:        water.f0 = number; return;
-	case Target::waterDepthScale: water.depthScale = number; return;
-	case Target::waterFoamDepth: water.foamDepth = number; return;
-	case Target::waterFoamStrength: water.foamStrength = number; return;
-	case Target::count: break;
+	case Target::taaFeedback:    changed = assignIfChanged(env.taaFeedback, number); break;
+	case Target::taaJitterScale: changed = assignIfChanged(env.taaJitterScale, number); break;
+	case Target::taaBaseSpace:   changed = assignIfChanged(env.taaBaseSpace, value.boolean); break;
+	case Target::taaReprojection:changed = assignIfChanged(env.taaReprojection, value.boolean); break;
+	case Target::aoStrength:     changed = assignIfChanged(env.aoStrength, number); break;
+	case Target::maxDistanceRadii: changed = assignIfChanged(tuning.maxDistanceRadii, number); break;
+	case Target::thicknessPx:    changed = assignIfChanged(tuning.thicknessPx, number); break;
+	case Target::biasPx:         changed = assignIfChanged(tuning.biasPx, number); break;
+	case Target::blurScale:      changed = assignIfChanged(tuning.blurScale, number); break;
+	case Target::waterLevel:     changed = assignIfChanged(water.level, number); break;
+	case Target::waterWaveScale: changed = assignIfChanged(water.waveScale, number); break;
+	case Target::waterWaveSpeed: changed = assignIfChanged(water.waveSpeed, number); break;
+	case Target::waterNormalStrength: changed = assignIfChanged(water.normalStrength, number); break;
+	case Target::waterRefraction: changed = assignIfChanged(water.refraction, number); break;
+	case Target::waterAbsorptionDistance: changed = assignIfChanged(water.absorptionDistance, number); break;
+	case Target::waterF0:        changed = assignIfChanged(water.f0, number); break;
+	case Target::waterDepthScale: changed = assignIfChanged(water.depthScale, number); break;
+	case Target::waterFoamDepth: changed = assignIfChanged(water.foamDepth, number); break;
+	case Target::waterFoamStrength: changed = assignIfChanged(water.foamStrength, number); break;
+	case Target::count:
+		throw std::logic_error("hot 参数映射表的 target 未接上: " + std::string{node} + "."
+			+ std::string{value.name});
 	}
-	throw std::logic_error("hot 参数映射表的 target 未接上: " + std::string{node} + "."
-		+ std::string{value.name});
+	if (changed && mapping->material)
+		bumpMaterialEpoch(materialEpoch);
+	return changed;
 }
 
 }  // namespace RGL

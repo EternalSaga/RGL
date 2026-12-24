@@ -414,6 +414,23 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
       1.37px，mean Δ≈0，仅室内植被边缘薄差异）。
   - 验证：`just reflect`/`just build`/`just test`（2343/2343，+46 断言 + 2 变异红后还原）/`just checks --strict`/
     `just tools-check`/`just smoke --sync`（errors=0/hazard 0）/`just rtgi-gate-on` 全绿。
+- **A3c-4 第二刀：MaterialEpoch 生产者与消费闭环（2026-12-24）**：
+  - SSOT：`scene_context.cppm::MaterialEpoch`（`uint64_t value` + `bump()`）与 `bumpMaterialEpoch(entt::registry&)` /
+    `bumpMaterialEpoch(MaterialEpoch*)` 唯一入口；`main_scene_world.cppm::wireTuningContexts` 装配期无条件 emplace；
+    `TaaState::prevMaterialEpoch` + `taaSystem` 每帧 `find<MaterialEpoch>()`（缺位按 0）传入 `historyEventsFor`
+    并在帧尾簿记推进（单帧脉冲、不粘滞；默认 0/0 不置位）。
+  - 生产者：`scene_param_mirror::applyHotParam` 返回是否实际变化，仅 `water.*`（水面材质外观）变化时经可选
+    `MaterialEpoch*` bump；`param_pages_impl` 材质六参数 + 水面颜色直写仅在值变化时 `bumpMaterialEpoch(rg)`；
+    `main_wiring`（hot param sink / scene.lua 热载的 `applyHotParam`）接线。当前 `runtime.lua` 热载只有
+    `rtgi.denoise`、`scene.lua` 无湿面/材质键、`main:cell_style` v1 白名单无材质字段 ⟹ 不硬造配置面，第三刀
+    `WetTuning` 热更新直接复用 `bumpMaterialEpoch`。
+  - 消费闭环：`history_events.cppm::HistoryEventSnapshot`（保完整位集 + `materialEpochThisFrame` 不粘滞 +
+    `materialEpochPulses` 计数），`SceneDataService::setHistoryEvents` 经它观测并暴露 `historyEventSnapshot()`；
+    `rtgi_denoise_impl` temporal 消费该观测位作诊断日志。通知位仍不失效历史（B2 策略未改）。
+  - 验证：`just test` 2348/2348（398742 断言）；新增脉冲/回落/缺 ctx、快照消费、hot 镜像与参数页写入口同值不误触；
+    变异红线实测（`cp` 还原）：漏传 `curMaterialEpoch` → 4 条断言红；删帧尾 `prevMaterialEpoch` 推进 → 5 条红，
+    还原后绿。`just build`/`checks --strict`/`tools-check` 绿；`just smoke --sync` PASS errors=0 hazard0；
+    `just rtgi-gate-on` 双基线逐位命中 `ca057c6db344586f…` / `8c0305d4d2fee237…`（零漂移）。
 - **用户 2026-12-24 口径覆盖（材质正确性优先）**：原计划要求 A3「阶段 A 现有锚零漂移」作废。当前 bistro 材质并不正确，
   改材质导致渲染漂移正常（不漂才奇怪）；A3 以所有消费者读同一份 `MaterialLobes` 派生、修正现有材质语义为目标，
   允许改 `lerp`/结合序/特例与 `lerp→lobeLerp` 误差；仅要求分刀 A/B、记录旧/新截图哈希与归因并重锚。该覆盖只针对材质轨道，
@@ -457,8 +474,8 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   - **A3c-3 历史载荷与兼容性**：GI/DI 表面历史从 3/2 张扩为共享 4 图布局（pos/viewDepth、normal/valid、
     diffuseBase/roughness、specBase+meta；meta 低 12 位 surfaceModel(4)+behaviorFlags(8)、高 12 位量化 transmission），
     图契约/commit/附件/绑定与并发测试同步；兼容性阈值 = roughness 相对 0.5、反射率亮度差 0.25、漫反射亮度差 0.25，
-    且 surfaceModel/behaviorFlags 必须相等；格式换代靠新图布局/缓存 v2，`MaterialEpoch` 仍只有 B2 词表、无运行时
-    材质热更新生产者（热改资产仍须显式失效/重建，不宣称动态失效已接入）。
+    且 surfaceModel/behaviorFlags 必须相等；格式换代靠新图布局/缓存 v2。`MaterialEpoch` 通知位已由 A3c-4 第二刀
+    接入真实生产者/消费快照（见下条），但热改资产仍须显式失效/重建，不宣称动态失效已接入。
   - **A3c-4 纹理/UV 内容（部分，债-169 未清零）**：新增共享 `rtgiHitUv`（顶点 BDA 偏移 24，硬件重心插值），
     `rtgi_probe_grid` 与 `restir_init` 绑定 `g_masks`/`g_textures`，命中用 UV 采材质 `textureId` baseColorTexture
     并乘到 `diffuseBase`（Lambert 场能力）；`RtgiTraceSlots::masks`/slotSpecs[13] 与 ReSTIR init 槽位接线。
@@ -527,7 +544,7 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
       判据 + 失效（接 B2）→ A3c-4 纹理/UV/顶点色内容（债-169）→ A3d V10–V14 专项验证：金属/玻璃/植被/湿膜/白 factor+
       彩色纹理场景，四路对比（主着色 / ReSTIR / 历史复用 / RTGI 命中）+ debug views（diffuseBase/specF0/transmission/
       roughness）+ 能量无偏/变异红线。当前状态：A3c-0/1/2/3 已实施；A3c-4 已接命中 baseColorTexture tint，
-      ORM/normal/顶点色/空间 wet 命中与 MASK 次级命中仍为残留（见 §9.1 W-A3c 记录）；`MaterialEpoch` 生产者未接。
+      ORM/normal/顶点色/空间 wet 命中仍为残留（见 §9.1 W-A3c 记录）；`MaterialEpoch` 生产者/消费已由 A3c-4 第二刀接通。
   - A3d V10–V14 判据（CPU 源树契约 + GPU 探针 + 图像/附件分桶）；逐刀 `just shot`/`just regress` A/B 记录旧/新哈希与归因重锚。
     当前 A3b 两张基线未漂，不能据此宣称 bistro 材质已正确；需专门场景（金属/玻璃/植被/湿膜/水面）验证。
 - **W-D1 图属 RT 规格落地（2026-12-24）**：新 `RgAttachmentDesc` 字段 `mipLevels=1/usage{}/descriptors`（仅

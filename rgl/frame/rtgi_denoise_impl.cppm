@@ -671,6 +671,12 @@ void RtgiDenoiseTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan&
 	// 来源含首帧 / resize / 跳切三种失效形态（B2 起 = `HistoryEvents` 单一来源，
 	// `invalidatesTemporalHistory` 是唯一策略点；aa 开关不参与，静止机位下除首帧外恒 true）。
 	const bool cameraOk = !invalidatesTemporalHistory(sceneData.historyEvents());
+	// 材质换代通知位（`HistoryEvent::MaterialEpoch`）的消费点：不失效历史（见
+	// `history_events.cppm` 策略），只经 `SceneDataService` 快照观测本次脉冲并出声供诊断。
+	if (auto* logger = RLLogger::getInstance();
+		logger && sceneData.historyEventSnapshot().materialEpochThisFrame && frameIndex > 0u)
+		logger->info("rtgi: denoise_shape temporal 收到材质换代通知 frame={}（不失效历史；由逐像素材质判据处理）",
+			frameIndex);
 	// 🔵 **诊断行**（不是产品日志）：只在「事件位集说历史不可用，而 generation 与帧号都说可用」时
 	//   出声。正常静止档**一次都不该出现**；出现到刷屏 = 这一位的来源错了（历史被整条关掉，
 	//   现场正是格式失配那条"换代判据恒失效"的同形病）。resize 那一帧会合法地出一行。

@@ -1085,6 +1085,49 @@ export struct ViewProjection {
 };
 
 /**
+ * 材质修订号（registry context，A3c-4 第二刀；main 启动期 emplace，运行期只在**真实**
+ * 材质/湿面/水面外观写入口值发生变化时经 `bump()` 推进）。
+ *
+ * ## 为什么是 registry ctx 而不是配置或全局变量
+ * 修订号是「本场景这一世」的事实：场景 registry 重建时自动归零，且读取它的 `taaSystem`
+ * 与所有写入口都住在同一条 ctx 通道上（装配层 → system）。默认值 0 = 默认启动/静态运行
+ * 不发生材质变更，`historyEventsFor(..., 0, 0)` 不置 `HistoryEvent::MaterialEpoch` 位 ⟹
+ * 默认双基线逐位不变。
+ *
+ * ## 唯一推进方式
+ * `value` 只由 `MaterialEpoch::bump()`（或它的一行进面 `bumpMaterialEpoch`）推进；
+ * 写入口**必须值未变时不调**（否则重复应用同值会发出假的换代通知）。
+ * 语义是**通知位**（不失效时域历史，见 `history_events.cppm`），消费者经
+ * `SceneDataService` 的 `HistoryEventSnapshot` 观测脉冲并计数。
+ */
+export struct MaterialEpoch {
+	uint64_t value = 0;  ///< 单调递增修订号（0 = 从未变更）
+	/** 推进一代：唯一修改 `value` 的操作（只在实际值变化时调用）。 */
+	void bump() noexcept { ++value; }
+};
+
+/**
+ * 材质修订号的**唯一推进入口**（registry 版）：取 ctx 里的 `MaterialEpoch` 并 `bump()`。
+ * 场景未接线（ctx 缺位，例如单测裸 registry）时 no-op——消费侧 `taaSystem` 同样按 0 读，
+ * 两边不会各自抛；生产装配点由 `main_scene_world.cppm` 无条件 emplace（源树契约钉住）。
+ * @param rg 场景 registry（写 `MaterialEpoch::value`）
+ */
+export inline void bumpMaterialEpoch(entt::registry& rg) {
+	if (auto* epoch = rg.ctx().find<MaterialEpoch>())
+		epoch->bump();
+}
+
+/**
+ * 材质修订号的指针版入口（供 `applyHotParam` 这类只拿到镜像字段、没有 registry 的写入口
+ * 复用同一 `MaterialEpoch::bump()`；nullptr = 未接线的单测调用，直接 no-op）。
+ * @param epoch 可空材质修订号 ctx 指针
+ */
+export inline void bumpMaterialEpoch(MaterialEpoch* epoch) noexcept {
+	if (epoch != nullptr)
+		epoch->bump();
+}
+
+/**
  * TAA 帧间状态（registry context，批 12.6；main 启动期 emplace，**taaSystem** 每帧
  * 先读后推进——它是本项目第一个跨帧 CPU 状态，与 GPU 侧 history 附件同生死）。
  *
@@ -1118,6 +1161,8 @@ export struct TaaState {
 	glm::vec3 prevCamPos{};
 	glm::vec3 prevForward{0.0f, 0.0f, -1.0f};
 	glm::ivec2 prevExtent{0, 0};   ///< resize 检测（RT 重建 ⇒ 历史作废）
+	uint64_t prevMaterialEpoch = 0;  ///< 上一帧材质修订号（taaSystem 帧尾推进；不等即
+	                                  ///< `HistoryEvent::MaterialEpoch` 单帧通知位）
 	uint32_t frameIndex = 0;       ///< jitter 序列游标（跳切**不**重置：抖动相位连续无副作用）
 	// ── 本帧载荷（taaSystem 先算、renderListSystem 后读；与簿记**分开存**：同一字段
 	//    既当载荷又当簿记，就会把「谁先读谁后推进」写成隐式时序耦合）──

@@ -215,6 +215,9 @@ void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
 	rg.ctx().emplace<SsrTuning>(runtime.ssr);
 	rg.ctx().emplace<WetTuning>(runtime.wet);
 	rg.ctx().emplace<WaterTuning>(runtime.water);
+	// 材质修订号 SSOT（A3c-4 第二刀）：默认 0 = 静态运行无材质变更（默认双基线零漂移）；
+	// 运行期真实材质/水面写入口经 bumpMaterialEpoch / MaterialEpoch::bump 推进。
+	rg.ctx().emplace<MaterialEpoch>();
 	// RTGI 网格消费参数（light.frag 的 GI 项）：AABB/分辨率与烘焙侧同一份配置；
 	// `consume` 先 false，烘焙成功后由 main 置真（`RtgiBake::consumable`）。
 	rg.ctx().emplace<RtgiGridTuning>(RtgiGridTuning{

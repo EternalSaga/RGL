@@ -374,9 +374,13 @@ void taaSystem(entt::registry& rg, const RGL::FrameTime& ft) {
 	// 单测覆盖）。**帧序契约**：本段必须在推进簿记之前算（用的还是上一帧的值）。
 	// 事件位集是**全消费者单一来源**（TAA/去噪尾/ReSTIR/FSR 经 CPU 快照读同一份）；
 	// 原点用 dvec3 精确比较（prevOrigin 与 position 本就是 dvec3，收窄成 float = 每帧误报）。
+	// 材质修订号：读 SSOT `MaterialEpoch` ctx（缺 ctx = 未接线场景，按 0）；与上一帧不等
+	// 只产生单帧 `MaterialEpoch` 通知脉冲（帧尾簿记推进后下一帧自动回落）。
+	const auto* materialEpoch = rg.ctx().find<MaterialEpoch>();
+	const uint64_t curMaterialEpoch = materialEpoch != nullptr ? materialEpoch->value : 0u;
 	taa.historyEvents = historyEventsFor(taa.frameIndex, taa.prevExtent, now, taa.prevCamPos,
 		camPos, taa.prevForward, forward, bounds.radius, taa.prevOrigin.value,
-		origin.position.value);
+		origin.position.value, taa.prevMaterialEpoch, curMaterialEpoch);
 	// TAA 自己的门 = aa 开关 **且** 事件不失效。去噪尾/ReSTIR/FSR 只吃后半条（不看 aa：
 	// 它们在 aa=off 下也跑，不能继承 TAA 的开关）。
 	taa.historyValid = env.taaEnabled && !invalidatesTemporalHistory(taa.historyEvents);
@@ -477,6 +481,7 @@ void taaSystem(entt::registry& rg, const RGL::FrameTime& ft) {
 	taa.prevCamPos = camPos;
 	taa.prevForward = forward;
 	taa.prevExtent = now;
+	taa.prevMaterialEpoch = curMaterialEpoch;
 	// T1b-1：不再 ++ —— 相位由本帧开头的 ft.frameId 单一来源给出。
 }
 

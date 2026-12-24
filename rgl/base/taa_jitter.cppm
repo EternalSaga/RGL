@@ -202,8 +202,9 @@ export bool cameraJumps(glm::vec3 prevCamPos, glm::vec3 curCamPos,
  *
  * `OriginRebase` / `MaterialEpoch` 是**通知位**，不进 `invalidatesTemporalHistory`：
  * 前者由 `payloadMotion` 的两帧原点差精确补偿（丢历史反而回来时域噪声），
- * 后者今天没有跨帧修订号来源（两个修订号默认 0/0 = 无生产者），材质变化由逐像素材质
- * 相似判据处理。语义与判据 → `history_events.cppm` 文件头。
+ * 后者来自 `scene_context.cppm::MaterialEpoch`（运行期写入口只在实际变化时 `bump()`；
+ * 默认 0/0 不置位），材质变化由逐像素材质相似判据处理。语义与判据 →
+ * `history_events.cppm` 文件头。
  * @param frameIndex 渲染帧号（0 = 首帧）
  * @param prevExtent 上一帧渲染网格
  * @param curExtent 本帧渲染网格
@@ -214,15 +215,15 @@ export bool cameraJumps(glm::vec3 prevCamPos, glm::vec3 curCamPos,
  * @param sceneRadius 场景包围球半径（≤0 = 空场景，跳过位移判据）
  * @param prevOrigin 上一帧渲染原点（绝对层）
  * @param curOrigin 本帧渲染原点
- * @param prevMaterialRev 上一帧材质修订号（0 = 无生产者）
- * @param curMaterialRev 本帧材质修订号
+ * @param prevMaterialRev 上一帧材质修订号（`TaaState::prevMaterialEpoch`；0 = 无变更）
+ * @param curMaterialRev 本帧材质修订号（`MaterialEpoch::value`）
  * @return 事件位集（0 = 历史连续）
  */
 export HistoryEvents historyEventsFor(uint32_t frameIndex, glm::ivec2 prevExtent,
 	glm::ivec2 curExtent, glm::vec3 prevCamPos, glm::vec3 curCamPos, glm::vec3 prevForward,
 	glm::vec3 curForward, float sceneRadius, glm::dvec3 prevOrigin = glm::dvec3{0.0},
-	glm::dvec3 curOrigin = glm::dvec3{0.0}, uint32_t prevMaterialRev = 0u,
-	uint32_t curMaterialRev = 0u) {
+	glm::dvec3 curOrigin = glm::dvec3{0.0}, uint64_t prevMaterialRev = 0u,
+	uint64_t curMaterialRev = 0u) {
 	HistoryEvents events = 0u;
 	if (frameIndex == 0u)
 		events |= HistoryEvent::FirstFrame;

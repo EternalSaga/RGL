@@ -89,4 +89,40 @@ TEST_CASE("S5 镜像 9b：未知 hot 参数响亮拒绝，不静默 no-op") {
 	CHECK(env.taaFeedback == doctest::Approx(0.01f));  // 拒绝不改字段
 }
 
+TEST_CASE("MaterialEpoch 生产者：water 值变化才 bump，非材质与同值不误触") {
+	SceneEnv env;
+	SsrTuning tuning;
+	WaterTuning water;
+	MaterialEpoch epoch;
+	CHECK(epoch.value == 0u);
+
+	// water.* 改变水面外观 ⟹ 值变了才 bump（返回 changed=true）。
+	CHECK(applyHotParam("water", RgParamValue{.name = "level", .number = 1.75}, env, tuning,
+		water, &epoch));
+	CHECK(water.level == doctest::Approx(1.75f));
+	CHECK(epoch.value == 1u);
+
+	// 同值重复 apply：字段不动、修订号不推进（不误触）。
+	CHECK_FALSE(applyHotParam("water", RgParamValue{.name = "level", .number = 1.75}, env,
+		tuning, water, &epoch));
+	CHECK(epoch.value == 1u);
+
+	// 非材质外观参数（ao/ssr/aa）值变了也不推进材质修订号。
+	CHECK(applyHotParam("ao", RgParamValue{.name = "strength", .number = 0.37}, env, tuning,
+		water, &epoch));
+	CHECK(epoch.value == 1u);
+	CHECK(applyHotParam("ssr", RgParamValue{.name = "bias_px", .number = 0.21}, env, tuning,
+		water, &epoch));
+	CHECK(epoch.value == 1u);
+
+	// water 的另一枚：从默认值出发同值不 bump，变了 bump。
+	water.f0 = 0.02f;
+	CHECK_FALSE(applyHotParam("water", RgParamValue{.name = "f0", .number = 0.02}, env, tuning,
+		water, &epoch));
+	CHECK(epoch.value == 1u);
+	CHECK(applyHotParam("water", RgParamValue{.name = "f0", .number = 0.11}, env, tuning,
+		water, &epoch));
+	CHECK(epoch.value == 2u);
+}
+
 }  // namespace RGL

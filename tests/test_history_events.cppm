@@ -1,5 +1,6 @@
 module;
 #include <doctest/doctest.h>
+#include <entt/entt.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <fstream>
@@ -11,9 +12,10 @@ module;
 /**
  * test_history_events —— 渲染共享底座 B2：历史 reset 事件 / 世代快照 / velocity 多消费者。
  *
- * 被测 = `rgl/base/history_events.cppm`（事件词表 + 失效策略 + 世代快照）、
+ * 被测 = `rgl/base/history_events.cppm`（事件词表 + 失效策略 + 世代快照 + 通知位快照）、
  *        `rgl/base/taa_jitter.cppm::historyEventsFor`（事件探测）、
- *        `rgl/base/runtime_config.cppm::velocityConsumers`（速度场多消费者推导）。
+ *        `rgl/base/runtime_config.cppm::velocityConsumers`（速度场多消费者推导）、
+ *        `rgl/frame/ecs_impl.cppm::taaSystem`（MaterialEpoch 单帧脉冲接线与帧尾推进）。
  * 全都不需要 VkDevice。
  *
  * ## 期望值出处（独立于被测实现）
@@ -40,6 +42,10 @@ import rlstd;
 import history_events;
 import taa_jitter;  // historyEventsFor / cameraJumps（事件探测的唯一实现）
 import runtime_config;  // velocityConsumers / VelocityConsumer
+import scene_context;  // MaterialEpoch / TaaState / SceneEnv / ...（taaSystem 接线判据）
+import ecs;            // taaSystem / RenderExtent
+import camera;         // Camera（taaSystem 跳切判据输入）
+import frame_time;     // FrameTime（taaSystem 帧号输入）
 
 namespace RGL {
 namespace {
@@ -98,6 +104,30 @@ size_t countOf(const std::string& text, std::string_view needle) {
 		++n;
 	return n;
 }
+
+/** taaSystem 接线判据夹具：除 MaterialEpoch 可按场景缺位外，其余 ctx 与跑帧最小集齐。 */
+struct TaaPulseFixture {
+	entt::registry rg;
+	uint32_t nextFrame = 1u;  // 0 留给首帧用例：这里从第 1 帧起更贴近静态运行
+
+	explicit TaaPulseFixture(bool withMaterialEpoch = true) {
+		rg.ctx().emplace<ViewProjection>();
+		rg.ctx().emplace<TaaState>();
+		rg.ctx().emplace<SceneEnv>(SceneEnv{.taaEnabled = true});
+		rg.ctx().emplace<SceneSpin>();
+		rg.ctx().emplace<Camera>();
+		rg.ctx().emplace<RenderExtent>();
+		rg.ctx().emplace<SceneBounds>();
+		rg.ctx().emplace<RenderOrigin>();
+		if (withMaterialEpoch)
+			rg.ctx().emplace<MaterialEpoch>();
+	}
+
+	TaaState& taa() { return rg.ctx().get<TaaState>(); }
+	MaterialEpoch& epoch() { return rg.ctx().get<MaterialEpoch>(); }
+
+	void tick(uint32_t frameId) { taaSystem(rg, FrameTime{.frameId = frameId}); }
+};
 
 }  // namespace
 
@@ -199,12 +229,93 @@ TEST_CASE("historyEventsFor：原点 rebase 只是通知位（不失效），比
 		glm::dvec3{4.0, 5.0, 6.0}, glm::dvec3{4.0, 5.0, 6.0}), HistoryEvent::OriginRebase));
 }
 
-TEST_CASE("historyEventsFor：材质修订位已词表化但无生产者（0/0 = 无位；不同 = 位且不失效）") {
+TEST_CASE("historyEventsFor：材质修订位（0/0 = 无位；不同 = 位且不失效）") {
 	CHECK_FALSE(hasHistoryEvent(events(), HistoryEvent::MaterialEpoch));  // 默认 0/0
 	const HistoryEvents changed = events(1u, kExtent, kExtent, kPos, kPos, kFwd, kFwd, kRadius,
 		glm::dvec3{0.0}, glm::dvec3{0.0}, /*prevRev=*/3u, /*curRev=*/4u);
 	CHECK(hasHistoryEvent(changed, HistoryEvent::MaterialEpoch));
 	CHECK_FALSE(invalidatesTemporalHistory(changed));
+}
+
+TEST_CASE("MaterialEpoch ctx + taaSystem：bump 后当帧脉冲，下一帧回落，不失效历史") {
+	TaaPulseFixture f;
+	// 帧 0：首帧；MaterialEpoch ctx 默认 0 ⟹ 不置材质位（阳性锚点先钉默认零事件）。
+	f.tick(0u);
+	CHECK(hasHistoryEvent(f.taa().historyEvents, HistoryEvent::FirstFrame));
+	CHECK_FALSE(hasHistoryEvent(f.taa().historyEvents, HistoryEvent::MaterialEpoch));
+	CHECK(f.taa().prevMaterialEpoch == 0u);
+
+	// 静态第二帧：默认无材质变更 ⟹ 恒不为 0 位。
+	f.tick(1u);
+	CHECK(f.taa().historyEvents == 0u);
+	CHECK_FALSE(invalidatesTemporalHistory(f.taa().historyEvents));
+	CHECK(f.taa().historyValid);
+	CHECK(f.taa().prevMaterialEpoch == 0u);
+
+	// 真实入口 bump（registry 版）：当帧置 MaterialEpoch 通知脉冲且不失效历史。
+	bumpMaterialEpoch(f.rg);
+	CHECK(f.epoch().value == 1u);
+	f.tick(2u);
+	CHECK(f.taa().historyEvents == historyEventBit(HistoryEvent::MaterialEpoch));
+	CHECK(hasHistoryEvent(f.taa().historyEvents, HistoryEvent::MaterialEpoch));
+	CHECK_FALSE(invalidatesTemporalHistory(f.taa().historyEvents));
+	CHECK(f.taa().historyValid);
+	CHECK(f.taa().denoiseHistoryValid);
+	CHECK(f.taa().prevMaterialEpoch == 1u);
+
+	// 下一帧无变更 ⟹ 自动回落（不粘滞；帧尾忘推进 prevMaterialEpoch 会在这里红）。
+	f.tick(3u);
+	CHECK_FALSE(hasHistoryEvent(f.taa().historyEvents, HistoryEvent::MaterialEpoch));
+	CHECK(f.taa().prevMaterialEpoch == 1u);
+
+	// 同帧多次 bump 仍只产生一次单帧脉冲（修订号跳跃，非计数位）。
+	f.epoch().bump();
+	f.epoch().bump();
+	CHECK(f.epoch().value == 3u);
+	f.tick(4u);
+	CHECK(hasHistoryEvent(f.taa().historyEvents, HistoryEvent::MaterialEpoch));
+	CHECK(f.taa().prevMaterialEpoch == 3u);
+	f.tick(5u);
+	CHECK_FALSE(hasHistoryEvent(f.taa().historyEvents, HistoryEvent::MaterialEpoch));
+}
+
+TEST_CASE("taaSystem：MaterialEpoch ctx 缺位按 0 读，不置材质位") {
+	TaaPulseFixture f(/*withMaterialEpoch=*/false);
+	CHECK(f.rg.ctx().find<MaterialEpoch>() == nullptr);
+	f.tick(0u);
+	f.tick(1u);
+	CHECK_FALSE(hasHistoryEvent(f.taa().historyEvents, HistoryEvent::MaterialEpoch));
+	CHECK(f.taa().prevMaterialEpoch == 0u);
+	// 缺 ctx 时 bump 入口不应崩（no-op）；后续帧仍无位。
+	bumpMaterialEpoch(f.rg);
+	f.tick(2u);
+	CHECK_FALSE(hasHistoryEvent(f.taa().historyEvents, HistoryEvent::MaterialEpoch));
+	CHECK(f.taa().prevMaterialEpoch == 0u);
+}
+
+TEST_CASE("HistoryEventSnapshot：消费侧观测 MaterialEpoch 单帧脉冲并计数（不粘滞）") {
+	HistoryEventSnapshot snapshot;
+	CHECK(snapshot.events == 0u);
+	CHECK_FALSE(snapshot.materialEpochThisFrame);
+	CHECK(snapshot.materialEpochPulses == 0u);
+
+	// 阳性锚点：只有通知位时也计数；混合位集里不丢该位。
+	snapshot.update(historyEventBit(HistoryEvent::OriginRebase)
+		| historyEventBit(HistoryEvent::MaterialEpoch));
+	CHECK(snapshot.materialEpochThisFrame);
+	CHECK(snapshot.materialEpochPulses == 1u);
+	CHECK(hasHistoryEvent(snapshot.events, HistoryEvent::MaterialEpoch));
+
+	// 下一帧无该位：标志回落、计数不增。
+	snapshot.update(historyEventBit(HistoryEvent::CameraCut));
+	CHECK_FALSE(snapshot.materialEpochThisFrame);
+	CHECK(snapshot.materialEpochPulses == 1u);
+	CHECK_FALSE(hasHistoryEvent(snapshot.events, HistoryEvent::MaterialEpoch));
+
+	// 再来一次脉冲：计数递增。
+	snapshot.update(historyEventBit(HistoryEvent::MaterialEpoch));
+	CHECK(snapshot.materialEpochThisFrame);
+	CHECK(snapshot.materialEpochPulses == 2u);
 }
 
 TEST_CASE("historyEventsFor：组合位互不吞（五项同时成立 = 五位全在且失效）") {
@@ -288,6 +399,35 @@ TEST_CASE("B2 接线源树契约：taaSystem 算一次事件，TAA/去噪/ReSTIR
 	// 探测恰一处；两个派生视图都从同一份位集来（删掉任一条 = 消费者各算各的）。
 	CHECK(countOf(ecs, "taa.historyEvents = historyEventsFor(") == 1u);
 	CHECK(countOf(ecs, "!invalidatesTemporalHistory(taa.historyEvents)") == 2u);
+	// A3c-4 第二刀：材质修订号读 SSOT ctx（缺位按 0）+ 帧尾推进（两处：传参/推进）。
+	CHECK(countOf(ecs, "find<MaterialEpoch>()") == 1u);
+	CHECK(countOf(ecs, "taa.prevMaterialEpoch") == 2u);
+	// 生产者 SSOT：ctx 类型/唯一入口住 scene_context，装配层无条件 emplace 一次。
+	const std::string sceneCtx = stripComments(readSource("base/scene_context.cppm"));
+	REQUIRE_MESSAGE(sceneCtx.size() > 1000u, "读不到 scene_context.cppm");
+	CHECK(countOf(sceneCtx, "struct MaterialEpoch") == 1u);
+	CHECK(countOf(sceneCtx, "bumpMaterialEpoch(") == 2u);
+	const std::string world = stripComments(readSource("app/main_scene_world.cppm"));
+	REQUIRE_MESSAGE(world.size() > 1000u, "读不到 main_scene_world.cppm");
+	CHECK(countOf(world, "emplace<MaterialEpoch>()") == 1u);
+	// 消费闭环：SceneDataService 经共享快照观测脉冲，时域消费者真正读取该观测位。
+	const std::string sceneDataSrc = stripComments(readSource("scene/scene_data.cppm"));
+	REQUIRE_MESSAGE(sceneDataSrc.size() > 1000u, "读不到 scene_data.cppm");
+	CHECK(countOf(sceneDataSrc, "historySnapshot.update(events)") == 1u);
+	CHECK(countOf(sceneDataSrc, "historyEventSnapshot()") == 1u);
+	const std::string denoiseImpl = stripComments(readSource("frame/rtgi_denoise_impl.cppm"));
+	REQUIRE_MESSAGE(denoiseImpl.size() > 1000u, "读不到 rtgi_denoise_impl.cppm");
+	CHECK(countOf(denoiseImpl, "historyEventSnapshot().materialEpochThisFrame") == 1u);
+	// 真实生产者接线：hot 镜像（water.* 值变才 bump）与参数页（材质 6 枚 + 水面颜色）。
+	const std::string mirror = stripComments(readSource("base/scene_param_mirror.cppm"));
+	REQUIRE_MESSAGE(mirror.size() > 1000u, "读不到 scene_param_mirror.cppm");
+	CHECK(countOf(mirror, "bumpMaterialEpoch(materialEpoch)") == 1u);
+	const std::string pages = stripComments(readSource("frame/param_pages_impl.cppm"));
+	REQUIRE_MESSAGE(pages.size() > 1000u, "读不到 param_pages_impl.cppm");
+	CHECK(countOf(pages, "bumpMaterialEpoch(rg)") >= 7u);
+	const std::string wiring = stripComments(readSource("app/main_wiring.cppm"));
+	REQUIRE_MESSAGE(wiring.size() > 1000u, "读不到 main_wiring.cppm");
+	CHECK(countOf(wiring, "find<MaterialEpoch>()") == 2u);
 
 	const std::string tail = stripComments(readSource("scene/render_list_scene_tail.cppm"));
 	REQUIRE_MESSAGE(tail.size() > 1000u, "读不到 render_list_scene_tail.cppm");
