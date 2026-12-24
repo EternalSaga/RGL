@@ -809,6 +809,94 @@ TEST_CASE("W-A3c 源树契约：统一派生 / ReSTIR-DI 无旧 PBR 重解 / 命
     }
 }
 
+// ── A3d-0：V10–V14 纯 CPU/源树契约锚点（A3d-1 专用场景与图像分桶另批）────────────
+
+TEST_CASE("A3d-0 V10–V14：单源光瓣 / 金属零漫反射 / 玻璃 / 水膜分账 / AO 不含镜面")
+{
+    // V10：同一参数经唯一派生点得到的光瓣逐位一致；SurfaceMaterial 只是派生切片。
+    const CanonicalMaterial c = baseCanonical();
+    const MaterialLobes a = deriveMaterialLobes(c, SurfaceModel::OpaquePbr, noWet());
+    const MaterialLobes b = deriveMaterialLobes(c, SurfaceModel::OpaquePbr, noWet());
+    CHECK(std::bit_cast<uint32_t>(a.diffuseBase.x) == std::bit_cast<uint32_t>(b.diffuseBase.x));
+    CHECK(std::bit_cast<uint32_t>(a.specBase.x) == std::bit_cast<uint32_t>(b.specBase.x));
+    CHECK(std::bit_cast<uint32_t>(a.specRoughness) == std::bit_cast<uint32_t>(b.specRoughness));
+    const SurfaceMaterial sm = surfaceMaterialFromLobes(a, SurfaceModel::OpaquePbr);
+    CHECK(sm.diffuseBase == a.diffuseBase);
+    CHECK(sm.specBase == a.specBase);
+    CHECK(sm.roughness == a.specRoughness);
+    CHECK(sm.transmission == a.transmission);
+    // 唯一派生入口的源树锚：消费者只调 deriveObjectLobes / 统一切片入口。
+    const std::string pbrCode = stripComments(readShader("pbr.slang"));
+    const std::string lightCode = stripComments(readShader("light.frag.slang"));
+    const std::string transparentCode = stripComments(readShader("transparent.frag.slang"));
+    const std::string ssrCode = stripComments(readShader("ssr_trace.frag.slang"));
+    for (const std::string* code : {&pbrCode, &lightCode, &transparentCode, &ssrCode})
+        REQUIRE_MESSAGE(!code->empty(), "读不到 V10 消费者 shader 源");
+    CHECK(countAll(pbrCode, "deriveObjectLobes(") == 1);
+    for (const std::string* code : {&lightCode, &transparentCode, &ssrCode})
+        CHECK(countAll(*code, "deriveObjectLobes(") >= 1);
+    CHECK(countAll(pbrCode, "deriveMaterialLobes(") == 1);
+
+    // V11：金属（metallic=1）漫反射贡献为零；Lambert 出射公式唯一来自 rtgi_units。
+    CanonicalMaterial metal = baseCanonical();
+    metal.metallic = 1.0f;
+    const MaterialLobes m = deriveMaterialLobes(metal, SurfaceModel::OpaquePbr, noWet());
+    CHECK(m.diffuseBase == glm::vec3(0.0f));
+    CHECK(m.specBase == metal.albedo);
+    const std::string unitsCode = stripComments(readShader("rtgi_units.slang"));
+    REQUIRE_MESSAGE(!unitsCode.empty(), "读不到 rtgi_units.slang");
+    CHECK(countAll(unitsCode, "return E / kPi * diffuseBase;") == 1);
+    CHECK(countAll(unitsCode, "metallic") == 0);
+
+    // V12：电介质漫反射正常；玻璃 transmission=1 漫反射归零、镜面 F0 走 iorToF0。
+    CHECK(deriveMaterialLobes(baseCanonical(), SurfaceModel::OpaquePbr, noWet()).diffuseBase
+        == baseCanonical().albedo);
+    CanonicalMaterial glass = baseCanonical();
+    glass.metallic = 0.0f;
+    glass.transmission = 1.0f;
+    glass.ior = 1.5f;
+    const MaterialLobes g = deriveMaterialLobes(glass, SurfaceModel::TransmissivePbr, noWet());
+    CHECK(g.diffuseBase == glm::vec3(0.0f));
+    CHECK(g.transmission == 1.0f);
+    const float f = (1.5f - 1.0f) / (1.5f + 1.0f);
+    CHECK(g.specBase == glm::vec3(f * f));
+
+    // V13：水面零光瓣；wet_film 只经统一 overlay 调制（albedo/roughness/ior），
+    // 唯一施加点在 deferred_geometry，透明/水面不吃 per-asset wet。
+    const MaterialLobes water = deriveMaterialLobes(baseCanonical(), SurfaceModel::WaterBody,
+        noWet());
+    CHECK(allLightLobesZero(water));
+    WetFilmParams wet = noWet();
+    wet.amount = 0.5f;
+    wet.roughness = 0.25f;
+    const MaterialLobes w = deriveMaterialLobes(baseCanonical(), SurfaceModel::OpaquePbr, wet);
+    CHECK(w.diffuseBase == baseCanonical().albedo);  // absorption=0 ⟹ film=1
+    CHECK(w.specRoughness == 0.375f);               // 0.5*(1-0.5)+0.25*0.5
+    CHECK(w.wetFilm == 0.5f);
+    const std::string geomCode = stripComments(readShader("deferred_geometry.frag.slang"));
+    REQUIRE_MESSAGE(!geomCode.empty(), "读不到 deferred_geometry.frag.slang");
+    CHECK(countAll(geomCode, "applyWetFilmToCanonical(") == 1);
+    CHECK(countAll(geomCode, "ext.wetAmount > 0.0") == 1);
+    const std::string waterCode = stripComments(readShader("water.comp.slang"));
+    REQUIRE_MESSAGE(!waterCode.empty(), "读不到 water.comp.slang");
+    CHECK(countAll(transparentCode, "wetAmount") == 0);
+    CHECK(countAll(waterCode, "wetAmount") == 0);
+
+    // V14：AO 通道只产可见度（depth/normal/TLAS），不绑定材质/镜面项，镜面 AO 不混入 ao 附件。
+    const std::string rtaoCode = stripComments(readShader("rtao.frag.slang"));
+    REQUIRE_MESSAGE(!rtaoCode.empty(), "读不到 rtao.frag.slang");
+    for (const char* banned : {"MaterialLobes", "deriveMaterialLobes", "deriveObjectLobes",
+             "specBase", "specular", "gbuffer_albedo", "gbuffer_metalrough", "wetFilm"})
+        CHECK_MESSAGE(countAll(rtaoCode, banned) == 0,
+            "rtao.frag.slang 混入材质/镜面项 `" << banned << "`（V14 破坏：ao 附件混镜面）");
+    CHECK(countAll(rtaoCode, "normalTex.Load(") == 1);
+    CHECK(countAll(rtaoCode, "return 1.0 - float(hits) / float(kRayCount);") == 1);
+    // 主着色侧 AO 只乘 GI 间接漫反射项，不乘 shadeAmbient 环境镜面。
+    CHECK(countAll(lightCode, "shadeAmbient(envMapL, envSamplerL, N, V, lobes, model, env);") == 1);
+    CHECK(countAll(lightCode, "rtgiDiffuse(P, N, lobes.diffuseBase, input.position.xy) * aoOnGi")
+        == 1);
+}
+
 // ── ② 设备端探针：协议（与 tests/shaders/material_lobes.comp.slang 同步）────────────
 constexpr uint32_t kInFloats = 25;
 constexpr uint32_t kOutFloats = 21;

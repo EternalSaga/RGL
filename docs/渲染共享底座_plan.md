@@ -389,6 +389,14 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   `just smoke --sync` PASS（errors=0 / hazard 0）；默认双基线 `baseline1_ext_gi` / `baseline2_int_di` 文件 sha256
   仍分别为 `0bab2bbebed50817…` / `d24f13f88adf1e95…`（逐位不变，未重锚）；`just test-gpu` 84 例 76 过 / 8 红
   （全部为本机既有设备 golden 红，见 `docs/机器档案/gentoo-9950x.md`，无新增）。
+- **A3d-0 V10–V14 CPU/源树判据（2026-12-24）**：`tests/test_material_lobes.cppm` 新增「A3d-0 V10–V14」用例，
+  钉住单源派生逐位一致（V10）、金属漫反射零与 `rtgi_units` 唯一 Lambert 公式（V11）、电介质/玻璃闭式（V12）、
+  水面零光瓣 + wet_film 只经统一 overlay/G-buffer 施加（V13）、`rtao.frag.slang` 不绑定材质/镜面项且 AO 只乘
+  GI 漫反射（V14）；`tests/test_asset_profile.cppm` 增补 `assets/bistro_interior_wine.rgl.lua` 出厂草稿断言
+  （Plants=Vegetation(2)、glass/wine/water/ice 仅显示标签且无显式 render_mode、8 条登记 + 2289/74 对账）。
+  A3d-1 仍为残项：专用金属/玻璃/植被/湿膜/白 factor+彩色纹理场景、材质 debug views（diffuseBase/specF0/
+  transmission/roughness）、四路图像/附件分桶与逐刀 A/B；A3c-4 仍余 ORM/normal/金属粗糙度纹理命中、顶点色、
+  空间 WetTuning 命中响应、ReSTIR 次级 MASK、MaterialEpoch 生产者。
 - **用户 2026-12-24 口径覆盖（材质正确性优先）**：原计划要求 A3「阶段 A 现有锚零漂移」作废。当前 bistro 材质并不正确，
   改材质导致渲染漂移正常（不漂才奇怪）；A3 以所有消费者读同一份 `MaterialLobes` 派生、修正现有材质语义为目标，
   允许改 `lerp`/结合序/特例与 `lerp→lobeLerp` 误差；仅要求分刀 A/B、记录旧/新截图哈希与归因并重锚。该覆盖只针对材质轨道，

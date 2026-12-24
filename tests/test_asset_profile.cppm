@@ -1464,4 +1464,37 @@ TEST_CASE("出厂草稿 assets/bistro_exterior.rgl.lua：解析干净 + 实测�
 	CHECK(delta.find("asset profile: 未知键") == std::string::npos);
 }
 
+TEST_CASE("出厂草稿 assets/bistro_interior_wine.rgl.lua：语义数值钉死 + 显示标签不参与判定") {
+	// 与 exterior 同口径：文件缺失 / 解析错 = 响亮红（不 SKIP）。
+	LogTailer log;
+	auto r = loadAssetProfile("assets/bistro_interior_wine.rgl.lua");
+	REQUIRE(r.has_value());
+	REQUIRE(r->has_value());
+	const AssetProfile& p = **r;
+	CHECK(p.asset.normalConvention == NormalConvention::DirectX);
+	REQUIRE(p.asset.primCount.has_value());
+	CHECK(*p.asset.primCount == 2289u);
+	REQUIRE(p.asset.materialCount.has_value());
+	CHECK(*p.asset.materialCount == 74u);
+	CHECK(reconcileAssetCounts(p, 2289, 74).has_value());
+	CHECK(p.materials.size() == 8u);
+	const AssetProfile::Material* plants = materialForName(p, "Plants_plants.DoubleSided");
+	REQUIRE(plants != nullptr);
+	CHECK(plants->style == "vegetation");  // 仅显示标签
+	REQUIRE(plants->renderMode.has_value());
+	CHECK(*plants->renderMode == RenderMode::Vegetation);
+	// glass / wine / water / ice 是透明 alpha-blend 外观分组：显示标签保留，数值通道不声明
+	// （loader 按 transmission/alphaMode 事实与默认 OpaquePbr 解析；不按标签猜）。
+	const char* labels[] = {"TransparentGlass", "Red_Wine", "Water", "Ice"};
+	for (const char* name : labels) {
+		const AssetProfile::Material* m = materialForName(p, name);
+		REQUIRE(m != nullptr);
+		CHECK_FALSE(m->style.empty());
+		CHECK_FALSE(m->renderMode.has_value());
+	}
+	CHECK_FALSE(materialForName(p, "TransparentGlass")->style.empty());
+	CHECK(materialForName(p, "TransparentGlass")->alpha.has_value());
+	CHECK(log.delta().find("asset profile: 未知键") == std::string::npos);
+}
+
 }  // namespace RGL
