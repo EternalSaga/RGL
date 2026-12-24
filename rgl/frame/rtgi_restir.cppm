@@ -293,6 +293,12 @@ private:
 	/** 渲染网格（push 里 fullW/fullH：半→全纹素换算，与 init 同口径）。 */
 	vk::Extent2D fullExtent{};
 	/**
+	 * 实例数（= 颜色表长度 = 实例几何表长度，进 push 给 `rtgiHitUv` / MASK 表的越界护栏）。
+	 * 随槽号一起从烘焙取（`RtgiTraceSlots::instanceCount`），不在这里数 TLAS 实例数
+	 * （那是第二个真相源），与 `RtgiRestirInit::instanceCount` 同一个来源。
+	 */
+	uint32_t instanceCount = 0;
+	/**
 	 * A 格的 push 载荷（第 5 刀：天空亮格 NEE）。构造期由 `skyNeeSunPayload(skyNee)` 填一次，
 	 * 逐帧原样进 push —— 它是启动期常量，**连帧号都不吃**，所以这一项的逐帧方差恒为 0
 	 * （这正是它存在的理由：把太阳格从"逐帧来去的随机候选"变成确定项）。

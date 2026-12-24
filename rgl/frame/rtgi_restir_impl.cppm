@@ -11,6 +11,7 @@ module rtgi_restir:impl;
  * （接口 unit 被 `main:scene` import，把 `makeMappedCompute` 的装配体留在实现 unit 里）。
  */
 import rtgi_restir;
+import :detail;        // 共享装配 helper（refuseRtgiRestir / ensureRestir* / kRestirAllHistNames）
 import restir_window;  // 债-215：selectRestirHistoryWindow（逐帧选窗的判据本体）
 import rlstd;
 import rlvk;
@@ -34,11 +35,6 @@ namespace RGL {
 
 namespace {
 
-/** 装配失败统一构造（消息前缀点名词，逐字同 `refuseRtgiRealtime` 的形态）。 */
-[[noreturn]] void refuseRtgiRestir(std::string message) {
-	throw std::runtime_error(fmt::format("rtgi restir: {}", std::move(message)));
-}
-
 /**
  * ReSTIR 初始候选数 K 的合法域上界。
  *
@@ -58,81 +54,6 @@ constexpr uint32_t kRestirCandidatesMax = 8u;
  * 🔴 shader 侧**不写**这个上界（写进去就是第二个真相源；shader 拿什么跑什么才是对的）。
  */
 constexpr uint32_t kRestirHistoryWindowMax = 20u;
-
-/**
- * 一组「由 compute 写的」同规格图**一起** ensure，返回各张的 **storage** 槽。
- *
- * 🔴 为什么是一个函数返回一个数组而不是逐张独立判空：少领到一张的失效形态是「那条通道指到
- * 别的图的 storage 槽」（0 号槽恰好是别的图），画面照动、compile 照过、VVL 照静默，
- * 只有那一个字段是错的。循环 + 单一失败出口在结构上不给「漏判某一张」的机会。
- * @param names 名单（调用点给 `kRestirInitImageNames` / `kRestirTemporalImageNames` /
- *              `kRestirSurfaceImageNames`，🔴 **不在本函数里写死**：这三批图规格逐字相同，
- *              写三份循环就是三个真相源，加一张图时只会改其中一份）
- * @tparam N 由名单长度推出（`static_assert` 挡住"名单比返回值短"这种静默截断）
- * @throw 任一张失败（消息点名是哪一张）
- */
-template <size_t N>
-std::array<uint32_t, N> ensureRestirStorages(RenderTargetCache& rtCache,
-		vk::Extent2D renderExtent, std::span<const std::string_view> names) {
-	static_assert(N <= 8, "名单长度超过 8 说明调用点把两批图混进一张表了（分派对的判据 = 生命周期）");
-	std::array<uint32_t, N> storages{};
-	for (size_t i = 0; i < N; ++i) {
-		auto target = ensureRestirStorageSlot(rtCache, renderExtent, names[i]);
-		if (!target)
-			refuseRtgiRestir(fmt::format("{} RT 创建失败：{}", names[i],
-				target.error().describe()));
-		storages[i] = target->storage;
-	}
-	return storages;
-}
-
-/**
- * 同一批图，返回各张的 **sampled** 槽（读侧）。
- *
- * 与 `ensureRestirStorages` 是**同一次 ensure 的两个面**（同一个 `ensureRestirStorageSlot`、
- * 同一份规格）⟹ 规格漂移的机会在结构上不存在，而 `checkSpec` 的项数对账也不会报漂移。
- */
-template <size_t N>
-std::array<uint32_t, N> ensureRestirSampled(RenderTargetCache& rtCache,
-		vk::Extent2D renderExtent, std::span<const std::string_view> names) {
-	std::array<uint32_t, N> sampled{};
-	for (size_t i = 0; i < N; ++i) {
-		auto target = ensureRestirStorageSlot(rtCache, renderExtent, names[i]);
-		if (!target)
-			refuseRtgiRestir(fmt::format("{} RT 创建失败：{}", names[i],
-				target.error().describe()));
-		sampled[i] = target->sampled;
-	}
-	return sampled;
-}
-
-/**
- * 一组**跨帧历史**图（`history = true` 而 `storageImage = false`）一起 ensure，
- * 返回各张的 sampled 槽 + 各张的 generation（换代判据的读数本体）。
- *
- * 🔴 规格走 `ensureRtgiHistoryTarget`（与对照臂 `rtgi_hist` 同一个函数、同一份规格）：
- * 这里多给一个 storageImage=true 就是多一枚描述符，`checkSpec` 的项数对账当场报漂移
- * （写者是帧末 `restir_commit*` blit，不是 compute）。
- * @param halfExtent 历史图自己的 extent（**不是** renderExtent：那条 helper 收现成尺寸）
- */
-template <size_t N>
-std::pair<std::array<uint32_t, N>, std::array<uint64_t, N>> ensureRestirHistories(
-		RenderTargetCache& rtCache, vk::Extent2D halfExtent,
-		std::span<const std::string_view> names) {
-	const vk::Format format = resolveRgFormat(
-		std::string{kRtgiMomentFormat}, vk::Format::eUndefined);
-	std::array<uint32_t, N> sampled{};
-	std::array<uint64_t, N> generations{};
-	for (size_t i = 0; i < N; ++i) {
-		auto target = ensureRtgiHistoryTarget(rtCache, names[i], halfExtent, format);
-		if (!target)
-			refuseRtgiRestir(fmt::format("{} RT 创建失败：{}", names[i],
-				target.error().describe()));
-		sampled[i] = target->sampled;
-		generations[i] = target->generation;
-	}
-	return {sampled, generations};
-}
 
 /**
  * resolve 的**按名可选输出**领完之后的两枚读数（`ensureResolveAuxSlot` 的返回载体）。
@@ -177,15 +98,6 @@ RtgiResolveAuxSlot ensureResolveAuxSlot(std::string_view name, uint32_t fallback
 		refuseRtgiRestir(fmt::format("{} RT 创建失败：{}", name, target.error().describe()));
 	return RtgiResolveAuxSlot{.active = true, .storage = target->storage};
 }
-
-/// 七张跨帧历史图的名字（四张 reservoir + 三张 primary 接收面）。
-/// 🔴 这张表**只服务换代判据**：那七张图必须同新旧，任一代变都算换代。
-/// 领槽仍按上面两批分别 ensure（规格相同但语义不同：reservoir 历史与接收面历史
-/// 的读者、字段契约都不一样），只有"读 generation"这件事是合在一起的。
-constexpr std::array<std::string_view, 8> kRestirAllHistNames{
-	kRestirHist0Name, kRestirHist1Name, kRestirHist2Name, kRestirHistMetaName,
-	kRestirSurfaceHist0Name, kRestirSurfaceHist1Name, kRestirSurfaceHist2Name,
-	kRestirSurfaceHist3Name};
 
 /// `rtgi_volume_field.slang` 的 9 枚 SH9 系数 3D 纹理 binding 变量名（顺序 = SH 系数序，
 /// 与 `Resources::ensureRtgiGridSlots` 返回的槽数组逐位对齐）。名字必须与 shader 声明逐字
@@ -388,6 +300,9 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 		return;
 	splitSpecular = splitSpecular_; fullExtent = renderExtent;
 	halfExtent = resolvedRtExtent({0u, 0u}, kRestirScale, renderExtent);
+	// 实例数：`rtgiHitUv` / MASK 表的越界护栏（= 颜色表长度 = 实例几何表长度，装配期对账）。
+	// 随槽号一起从烘焙取，与 `RtgiRestirInit::instanceCount` 同一个来源。
+	instanceCount = slots.instanceCount;
 
 	// ── 输入：门 `rtgi.restir_spatial` 决定吃哪四张（temporal 或 spatial，都是本帧刚写的）──
 	// 🔴 名单只有一个主人 = `restirResolveImageNames(spatial)`，图侧 resolve 的输入边吃**同一个
@@ -471,6 +386,11 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 		{"g_metalrough", HeapSlot{metalroughSlot}},
 		{"g_position", HeapSlot{positionSlot}},
 		{"g_materialSurfaceExtTable", HeapSlot{sceneData.objectMaterialExtSlot()}},
+		// A3c：final visibility / NEE 射线的 MASK alpha-test 重打。与 restir_init 绑定同一批
+		// 烘焙槽（instances/masks + 纹理段首槽），不另建第二份表（AGENTS 哲学第 1 条）。
+		{"g_instances", HeapSlot{slots.instances}},
+		{"g_masks", HeapSlot{slots.masks}},
+		{"g_textures", HeapSlot{resources.segmentBegin(SlotSegment::Texture)}},
 		// 标准 final MIS 的 initial sample reservoir（binding 11..14）。
 		{"g_initial0", HeapSlot{initialSampled[0]}},
 		{"g_initial1", HeapSlot{initialSampled[1]}},
@@ -554,6 +474,8 @@ void RtgiRestirResolve::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /
 		// `momentsSlot` 同生同死。位 1 而槽是别名 ⟹ 把矩盖进 `rtgi_fixed2`（第 1 步是同一份值、
 		// 第 2 步之后是顶掉 specular）；位 0 而槽是真图 ⟹ 那张图一帧都没被写过。
 		.splitTail = splitTail ? 1u : 0u,
+		// A3c：final visibility / NEE 的 MASK alpha-test 重打（与 init 同一个来源）。
+		.instanceCount = instanceCount,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

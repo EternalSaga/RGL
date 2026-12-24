@@ -173,6 +173,9 @@
 //  11 = imgInit0  12 = imgInit1  13 = imgInit2  14 = imgInitMeta（规格 final MIS 的 initial
 //      sample reservoir = 本帧 `restir_init` 刚写的四张，与 1..3 同规格）
 //  15 = RW `rtgi_hitdist`（**原始世界米制**命中距离，`.x` 存值、`.gba` = 0；P1 2026-11-17 加）
+//  18 = `RtgiProbeGridInstance` 实例几何表（MASK 判定取 UV 用；同 init 的槽，不另建）
+//  19 = `RtgiProbeGridMask` 逐实例 MASK 判定输入（isMask / textureId / alphaCutoff）
+//  20 = `Texture2D<float4> g_textures[]` 纹理段连续数组（`Load` 无 sampler，同 init/烘焙）
 //      🔴 只在去噪尾存在时才有这条图：`push.outHitDist == 0` 时本文件**一次都不写**它，而节点体把
 //         描述符**别名**到 `rtgi_fixed` 的 storage 槽（SPV 无条件声明 binding 15，mapping 必须覆盖
 //         它，手法逐字同 `rtgi_atrous` 的 `g_len` 门关档）。
@@ -192,9 +195,11 @@ import rtgi_units;  // toRadiance（E→L 的唯一换算点）
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 import material_transport;  // A3c：SurfaceMaterial / MaterialCompatibility 传输契约
 import material_surface; // A3c：G-buffer 事实 + ObjectMaterialExt → 统一派生 SurfaceMaterial
+import rtgi_probe_grid; // RtgiProbeGridMask/Instance + 共享 MASK 常量/判定/UV 取纹素
+import rtgi_hit;        // rtgiHitUv（命中 UV，与 init / 烘焙同一份实现）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
-/// 布局 = 13 个 4B 槽、零 padding、52B；尺寸契约单一落点 = 反射生成物。
+/// 布局 = 18 个 4B 槽、零 padding、72B；尺寸契约单一落点 = 反射生成物。
 /// 🔴 后 8 格与 `RtgiSkyNeePush` 的 sun 段**逐字同形同序**（同一个划分的两个消费者），
 /// 而 C++ 侧的填充只有 `skyNeeSunPayload` 一个函数（两处各写一份映射 = 迟早漂）。
 /// 方向与辐亮度**拆成标量**而不是 `float3`：`float3` 的尺寸/对齐是编译器口径而不是契约声明
@@ -251,6 +256,9 @@ struct RestirResolvePush
     /// 🔴 唯一决定点 = `render_graph_model.cppm::rtgiFixedVarianceName(splitTail)`（装饰器按它申报附件与
     ///   输出边、装配层按它给本位），三处同一个函数，理由逐字同 `outHitDist` 那条。
     uint  splitTail;
+    /// 实例数（= 颜色表长度 = 实例几何表长度，`rtgiHitUv` / MASK 表的越界护栏）。
+    /// 追加在**末尾**（前 17 格偏移逐位不变，见 `test_compute_push_layout`）。
+    uint  instanceCount;
 };
 
 [[vk::binding(0, 0)]] Texture2D<float> g_depth;
@@ -292,6 +300,11 @@ struct RestirResolvePush
 [[vk::binding(16, 0)]] RWTexture2D<float4> g_out3;
 // A3c：当前像素 objectIndex（gbuffer_position.w）；材质扩展表经 material_surface binding 54。
 [[vk::binding(17, 0)]] Texture2D<float4> g_position;
+// A3c：final visibility / NEE 射线的 MASK alpha-test 重打（与 restir_init 绑定同一批槽，
+// 不另建第二份表；实例几何表取命中 UV，掩码表判 alpha-test，纹理段连续数组取 texel）。
+[[vk::binding(18, 0)]] StructuredBuffer<RtgiProbeGridInstance> g_instances;
+[[vk::binding(19, 0)]] StructuredBuffer<RtgiProbeGridMask> g_masks;
+[[vk::binding(20, 0)]] Texture2D<float4> g_textures[];
 
 [[vk::push_constant]] RestirResolvePush push;
 
@@ -311,6 +324,29 @@ static const float kFinalVisTMin = 0.1;   // 本族 tMin = 0.1 m（权威位 rtg
 
 // 天空判据：逐字同链上其余 pass 的 kFarDepth（两边必须同一个数，理由在 rtgi_temporal 那条注释里）。
 static const float kFarDepth = 0.9999;
+
+/// 命中实例的 MASK alpha-test 判定（与 rtgi_probe_grid / restir_init 同口径：
+/// UV→texel 走共享 `rtgiMaskTexel`，判定走共享 `rtgiMaskAccept`）。
+/// 未越界实例或无纹理按**接受**处理（与 `RtgiProbeGridMask` 的白纹理回落口径一致）。
+/// @param idx  命中实例 @param prim 命中三角形 @param bary 硬件重心坐标
+/// @return true = 命中被接受（遮挡 / 收集）；false = alpha-test 拒绝，调用方继续重打
+bool restirResolveMaskAccept(uint idx, uint prim, float2 bary)
+{
+    if (idx >= push.instanceCount)
+        return true;
+    const RtgiProbeGridMask m = g_masks[idx];
+    // 非 MASK / 无纹理按不透明算，且**不**做 UV 采样（遮挡/NEE 射线命中不透明几何是常态，
+    // 没必要为一条 alpha-test 判不用的纹理付 Load 代价）；与 `rtgiMaskAccept` 的短路同语义。
+    if (m.isMask == 0u || m.textureId == 0xFFFFFFFFu)
+        return true;
+    const float2 hitUv = rtgiHitUv(g_instances, push.instanceCount, idx, prim, bary);
+    const uint texId = NonUniformResourceIndex(m.textureId);
+    uint tw = 1u, th = 1u;
+    g_textures[texId].GetDimensions(tw, th);
+    const int2 pix = rtgiMaskTexel(hitUv, tw, th);
+    const float4 baseTexel = g_textures[texId].Load(int3(pix, 0));
+    return rtgiMaskAccept(m, baseTexel.a);
+}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]  // 与图侧装饰器申报的 workgroup 逐字一致（同链 8×8）
@@ -406,11 +442,30 @@ void main(uint3 tid : SV_DispatchThreadID)
     if (restirGiSampleRay(P_rt, reservoir.hit.point, reservoir.hit.facing, sky, kFinalVisTMin,
             push.tMax, visRd))
     {
-        RayQuery<RAY_FLAG_NONE> vq;
-        vq.TraceRayInline(g_tlas, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xFFu, visRd);
-        vq.Proceed();
-        if (vq.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
-            visibility = 0.0;
+        // MASK alpha-test 重打：被拒则从 t+ε 继续，命中已接受几何才判遮挡。
+        // 🔴 不能用 RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH（在第一块被 MASK 拒绝的三角形
+        // 处终止 = 看不到后面的不透明表面），必须 RAY_FLAG_NONE 按距离继续。
+        float tStart = visRd.TMin;
+        for (uint attempt = 0u; attempt < kRtgiMaskMaxAttempts; ++attempt)
+        {
+            if (tStart >= visRd.TMax)
+                break;
+            RayDesc visTry = visRd;
+            visTry.TMin = tStart;
+            RayQuery<RAY_FLAG_NONE> vq;
+            vq.TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xFFu, visTry);
+            vq.Proceed();
+            if (vq.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+                break;
+            const bool accept = restirResolveMaskAccept(vq.CommittedInstanceIndex(),
+                vq.CommittedPrimitiveIndex(), vq.CommittedTriangleBarycentrics());
+            if (accept)
+            {
+                visibility = 0.0;
+                break;
+            }
+            tStart = vq.CommittedRayT() + kRtgiMaskRayEpsilon;
+        }
     }
     // ── 规格 final MIS（§3.4）：final reservoir 与 initial sample 按
     //    `restirGiMisWeight` 的三次方启发式混合。initial 来源 = `restir_init` 本帧的四张。
@@ -492,11 +547,32 @@ void main(uint3 tid : SV_DispatchThreadID)
             rd.TMin = kNeeTMin;
             rd.TMax = push.tMax;
 
-            RayQuery<RAY_FLAG_NONE> q;
-            q.TraceRayInline(g_tlas, kNeeRayFlagsNone, 0xFFu, rd);
-            q.Proceed();
-            // 命中 = A 格被挡住，贡献 0（**不是**打折：单格求积没有半影概念）。
-            if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+            // 与 final visibility 同一套 MASK alpha-test 重打（被拒则 t += ε 继续；
+            // 超过 kRtgiMaskMaxAttempts 按未遮挡处理，与烘焙/init 同口径）。
+            bool blocked = false;
+            float tStart = rd.TMin;
+            for (uint attempt = 0u; attempt < kRtgiMaskMaxAttempts; ++attempt)
+            {
+                if (tStart >= rd.TMax)
+                    break;
+                RayDesc rdTry = rd;
+                rdTry.TMin = tStart;
+                RayQuery<RAY_FLAG_NONE> q;
+                q.TraceRayInline(g_tlas, kNeeRayFlagsNone, 0xFFu, rdTry);
+                q.Proceed();
+                if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+                    break;
+                const bool accept = restirResolveMaskAccept(q.CommittedInstanceIndex(),
+                    q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics());
+                if (accept)
+                {
+                    blocked = true;
+                    break;
+                }
+                tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;
+            }
+            // 命中已接受几何 = A 格被挡住，贡献 0（**不是**打折：单格求积没有半影概念）。
+            if (!blocked)
             {
                 // E_A = L_A · cosθ · Ω_A（辐照度）；/π 由 toRadiance 做，这一处是本项**唯一**
                 // 的 π 相关运算，别在外面再乘/除一次。

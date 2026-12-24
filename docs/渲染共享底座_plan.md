@@ -395,8 +395,25 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   GI 漫反射（V14）；`tests/test_asset_profile.cppm` 增补 `assets/bistro_interior_wine.rgl.lua` 出厂草稿断言
   （Plants=Vegetation(2)、glass/wine/water/ice 仅显示标签且无显式 render_mode、8 条登记 + 2289/74 对账）。
   A3d-1 仍为残项：专用金属/玻璃/植被/湿膜/白 factor+彩色纹理场景、材质 debug views（diffuseBase/specF0/
-  transmission/roughness）、四路图像/附件分桶与逐刀 A/B；A3c-4 仍余 ORM/normal/金属粗糙度纹理命中、顶点色、
-  空间 WetTuning 命中响应、ReSTIR 次级 MASK、MaterialEpoch 生产者。
+  transmission/roughness）、四路图像/附件分桶与逐刀 A/B；A3c-4 收尾裁决（SSOT+SOLID）：本轮收尾做
+  ReSTIR 次级 MASK（已完成，见下）+ MaterialEpoch 生产者 + 空间 WetTuning 命中响应（抽共享纯函数模块
+  + 烘焙期/命中点施加 + 进缓存键）；ORM 纹理命中拆为后续可选增强；命中点 normal map（SH9 Lambert 体场
+  收益极低）与顶点色（ModelVertex 48B 无字段且无真实资产驱动）明确记为能力边界/残债，不塞进本轮收尾。
+- **A3c-4 第一刀：ReSTIR 次级命中 MASK 与 `restir_resolve` 可见性对齐（2026-12-24）**：
+  - 共享实现收拢到 `rtgi_probe_grid.slang`：`kRtgiMaskMaxAttempts=8u`、`kRtgiMaskRayEpsilon=1e-4`、
+    `rtgiMaskTexel(uv, w, h)`、`rtgiMaskAccept(m, alpha)`，`rtgi_probe_grid.comp.slang` /
+    `restir_init.comp.slang` / `restir_resolve.comp.slang` 三处同源，删除重复手写。
+  - `restir_init.comp.slang` 次级命中改为有界重打循环，同一次纹理采样复用给 alpha-test 与 `baseColorTint`；
+    `restir_resolve.comp.slang` 追加 `instanceCount`（@68，72B）与 `g_instances/g_masks/g_textures`
+    （binding 18/19/20，复用烘焙槽），final visibility（去 `RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH`）
+    与 NEE 射线接入同一有界 MASK 重打；`rtgi_restir_detail.cppm` 拆出共享装配 helper 保 `:impl` <500 行。
+  - 双基线 A/B 重锚（冷跑 `RGL_RTGI_CACHE=0`，RTX 5090）：
+    - `baseline1_ext_gi`：`0bab2bbebed50817…` → `ca057c6db344586f…`（SSIM=0.999780，mean Δ=-0.23%；
+      差异集中在左上树篱/右侧盆栽等 MASK 叶片区域及地面 GI，外景 165 MASK 实例拒绝率 54.5%）；
+    - `baseline2_int_di`：`d24f13f88adf1e95…` → `8c0305d4d2fee237…`（SSIM=0.999998，U(2)=0，最大厚度
+      1.37px，mean Δ≈0，仅室内植被边缘薄差异）。
+  - 验证：`just reflect`/`just build`/`just test`（2343/2343，+46 断言 + 2 变异红后还原）/`just checks --strict`/
+    `just tools-check`/`just smoke --sync`（errors=0/hazard 0）/`just rtgi-gate-on` 全绿。
 - **用户 2026-12-24 口径覆盖（材质正确性优先）**：原计划要求 A3「阶段 A 现有锚零漂移」作废。当前 bistro 材质并不正确，
   改材质导致渲染漂移正常（不漂才奇怪）；A3 以所有消费者读同一份 `MaterialLobes` 派生、修正现有材质语义为目标，
   允许改 `lerp`/结合序/特例与 `lerp→lobeLerp` 误差；仅要求分刀 A/B、记录旧/新截图哈希与归因并重锚。该覆盖只针对材质轨道，

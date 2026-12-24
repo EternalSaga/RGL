@@ -7865,4 +7865,87 @@ TEST_CASE("债-211 源树契约：prevRtgiGridShift 字段 / prevSceneToScene �
 	CHECK(listImpl.find("origin.position,\n\t\ttaa.prevOrigin") == std::string::npos);
 }
 
+// ── 2026-12-24 A3c MASK 共享口径源树契约 ────────────────────────────────────────────────────
+//
+// ## 变异红线声明（哪个变异让我红）
+//  ① 把共享 `rtgiMaskAccept` 的 `>=` 改成 `>`（或 `isMask == 0u` 改成 `!=`）→ 共享实现断言红；
+//  ② 删掉 `restir_init.comp.slang` 的 MASK 拒绝分支（`if (!accept)` 里的 tStart 前进）→
+//     `tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;` 计数红；
+//  ③ `restir_resolve.comp.slang` 的 final visibility 退回 `RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH`
+//     或删掉一处 `restirResolveMaskAccept(` 调用 → 对应断言红；
+//  ④ 任一入口重新手写 `alphaCutoff` 比较或 `wrapped = uv - floor(uv)` → 禁止断言红。
+TEST_CASE("A3c MASK 共享口径源树契约：三 pass 消费同一 rtgiMaskAccept/rtgiMaskTexel/常量") {
+	const std::string leaf = stripComments(readShader("rtgi_probe_grid.slang"));
+	const std::string probe = stripComments(readShader("rtgi_probe_grid.comp.slang"));
+	const std::string init = stripComments(readShader("restir_init.comp.slang"));
+	const std::string resolve = stripComments(readShader("restir_resolve.comp.slang"));
+	REQUIRE_MESSAGE(!leaf.empty(), "读不到 rtgi_probe_grid.slang（判据会在空串上恒真）");
+	REQUIRE_MESSAGE(!probe.empty(), "读不到 rtgi_probe_grid.comp.slang（判据会在空串上恒真）");
+	REQUIRE_MESSAGE(!init.empty(), "读不到 restir_init.comp.slang（判据会在空串上恒真）");
+	REQUIRE_MESSAGE(!resolve.empty(), "读不到 restir_resolve.comp.slang（判据会在空串上恒真）");
+
+	// ① 共享本体：常量值与判定式只在 rtgi_probe_grid.slang 一处。
+	double attempts = -1.0, eps = -1.0;
+	CHECK_MESSAGE(slangNum(leaf, "kRtgiMaskMaxAttempts", attempts),
+		"共享常量 kRtgiMaskMaxAttempts 不在 rtgi_probe_grid.slang");
+	CHECK_MESSAGE(slangNum(leaf, "kRtgiMaskRayEpsilon", eps),
+		"共享常量 kRtgiMaskRayEpsilon 不在 rtgi_probe_grid.slang");
+	CHECK(attempts == doctest::Approx(8.0));
+	CHECK(eps == doctest::Approx(1e-4));
+	const std::string acceptBody
+		= functionBody(leaf, "bool rtgiMaskAccept(RtgiProbeGridMask m, float alpha)");
+	REQUIRE_MESSAGE(!acceptBody.empty(), "切不到 rtgiMaskAccept 函数体（仪器坏了）");
+	CHECK_MESSAGE(acceptBody.find(
+			"m.isMask == 0u || m.textureId == 0xFFFFFFFFu || alpha >= m.alphaCutoff")
+			!= std::string::npos,
+		"rtgiMaskAccept 判定式不再是「非 MASK / 无纹理 / alpha >= cutoff」");
+	const std::string texelBody
+		= functionBody(leaf, "int2 rtgiMaskTexel(float2 uv, uint width, uint height)");
+	REQUIRE_MESSAGE(!texelBody.empty(), "切不到 rtgiMaskTexel 函数体（仪器坏了）");
+	CHECK(texelBody.find("const float2 wrapped = uv - floor(uv);") != std::string::npos);
+	CHECK(texelBody.find("clamp(pix, int2(0, 0), int2(int(width) - 1, int(height) - 1))")
+		!= std::string::npos);
+
+	// ② 三个入口各自消费共享实现/常量，且没有各自抄一份判据。
+	const std::pair<std::string_view, const std::string*> sites[] = {
+		{"rtgi_probe_grid.comp.slang", &probe},
+		{"restir_init.comp.slang", &init},
+		{"restir_resolve.comp.slang", &resolve},
+	};
+	for (const auto& [name, src] : sites) {
+		INFO("site=" << name);
+		CHECK_MESSAGE(countAll(*src, "import rtgi_probe_grid;") == 1,
+			name << " 没有 import rtgi_probe_grid（共享 MASK 实现的唯一来源）");
+		CHECK_MESSAGE(countAll(*src, "rtgiMaskAccept(") >= 1,
+			name << " 不调共享 rtgiMaskAccept（alpha-test 判定被抄第二份）");
+		CHECK_MESSAGE(countAll(*src, "rtgiMaskTexel(") >= 1,
+			name << " 不调共享 rtgiMaskTexel（wrap/clamp 被抄第二份）");
+		CHECK_MESSAGE(countAll(*src, "kRtgiMaskMaxAttempts") >= 1,
+			name << " 不消费共享 kRtgiMaskMaxAttempts（重打上界被抄第二份）");
+		CHECK_MESSAGE(countAll(*src, "kRtgiMaskRayEpsilon") >= 1,
+			name << " 不消费共享 kRtgiMaskRayEpsilon（重打 ε 被抄第二份）");
+		CHECK_MESSAGE(countAll(*src, "alphaCutoff") == 0,
+			name << " 自己手写了 alphaCutoff 比较（判据应只在 rtgiMaskAccept）");
+		CHECK_MESSAGE(countAll(*src, "floor(") == 0,
+			name << " 自己手写了 UV wrap（应走 rtgiMaskTexel）");
+		CHECK_MESSAGE(countAll(*src, "RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH") == 0,
+			name << " 仍有 RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH 残余（会截断 MASK 重打）");
+		CHECK_MESSAGE(countAll(*src, "TraceRayInline(") >= 1,
+			name << " 里没有 TraceRayInline（仪器坏了/文件读空）");
+	}
+	// ③ 重打循环的拒绝分支：probe / init 各恰一处，resolve 的 final visibility + NEE 各一处。
+	CHECK_MESSAGE(countAll(probe, "tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;") == 1,
+		"rtgi_probe_grid 的 MASK 拒绝重打分支不再恰一处");
+	CHECK_MESSAGE(countAll(init, "tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;") == 1,
+		"restir_init 的 MASK 拒绝重打分支不再恰一处（删掉 = 次级命中不做 alpha-test）");
+	CHECK_MESSAGE(countAll(resolve, "restirResolveMaskAccept(") == 3,
+		"resolve 的 MASK 判定应「定义 1 + final visibility 1 + NEE 1」三处");
+	CHECK_MESSAGE(countAll(resolve, "+ kRtgiMaskRayEpsilon;") == 2,
+		"resolve 的 final visibility 与 NEE 应各有一处 MASK 拒绝重打");
+	CHECK_MESSAGE(resolve.find("import rtgi_hit;") != std::string::npos,
+		"resolve 不 import rtgi_hit（命中 UV 需走共享 rtgiHitUv）");
+	CHECK_MESSAGE(countAll(resolve, "rtgiHitUv(") == 1,
+		"resolve 的命中 UV 读取不再是恰一处共享 rtgiHitUv 调用");
+}
+
 }  // namespace RGL

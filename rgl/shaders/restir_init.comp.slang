@@ -311,51 +311,73 @@ void main(uint3 tid : SV_DispatchThreadID)
         // ⚠ 这里不许出现逐候选的重标定：相消的前提是"p 与 cosθ 只差一个**全局**常数"。
         const float pdf = cosToSolidAnglePdf(max(dot(N, rd.Direction), 0.0));
 
-        RayQuery<RAY_FLAG_NONE> q;
-        q.TraceRayInline(g_tlas, kTraceRayFlagsNone, 0xFFu, rd);
-        q.Proceed();
-
         // 本候选的次级表面三元组 (position, normal, radiance)。
         // 天空假点也住 RT 空间：拿渲染空间 P 起算会让 samplePos − receiver 混两个空间。
         float3 hitPos = rd.Origin + rd.Direction * push.tMax;
         float3 hitNrm = -rd.Direction;
         float3 L = float3(0.0, 0.0, 0.0);
-        // 本候选是不是"命中几何"（不是天空）。🔴 只在这里问一次 RayQuery，下面 skyFlag 复用
-        // 这个 bool —— 两处各问一次就是两个判据，而 RayQuery 在 Proceed 之后的状态是同一个，
-        // 但"同一个表达式写两遍"这件事本身就是漂移的入口。
-        const bool hitGeometry = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+        // 本候选是不是"命中几何"（不是天空）。🔴 只在这里定一次，下面 skyFlag 复用这个 bool
+        // —— 两处各算一次就是两个判据，而"同一个表达式写两遍"本身就是漂移的入口。
+        bool hitGeometry = false;
+        uint hitIndex = 0u;
+        float3 baseColorTint = float3(1.0, 1.0, 1.0);
+        // MASK alpha-test 拒绝后从 t+ε **重打**（与烘焙 `rtgi_probe_grid.comp.slang` 同口径，
+        // 上界与 ε 走 `rtgi_probe_grid.slang` 的共享常量；超过上界按 miss/sky 处理）。
+        float tStart = rd.TMin;
+        for (uint attempt = 0u; attempt < kRtgiMaskMaxAttempts; ++attempt)
+        {
+            if (tStart >= rd.TMax)
+                break;
+            RayDesc rdTry = rd;
+            rdTry.TMin = tStart;
+            RayQuery<RAY_FLAG_NONE> q;
+            q.TraceRayInline(g_tlas, kTraceRayFlagsNone, 0xFFu, rdTry);
+            q.Proceed();
+            if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+                break;
+            const uint idx = q.CommittedInstanceIndex();
+            // MASK 判定与 baseColor 纹理 tint 共用**同一次**采样（不重复 Load 纹理）。
+            bool accept = true;
+            float3 thisTint = float3(1.0, 1.0, 1.0);
+            if (idx < push.instanceCount)
+            {
+                const RtgiProbeGridMask m = g_masks[idx];
+                if (m.textureId != 0xFFFFFFFFu)
+                {
+                    const float2 hitUv = rtgiHitUv(g_instances, push.instanceCount, idx,
+                        q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics());
+                    const uint texId = NonUniformResourceIndex(m.textureId);
+                    uint tw = 1u, th = 1u;
+                    g_textures[texId].GetDimensions(tw, th);
+                    const int2 pix = rtgiMaskTexel(hitUv, tw, th);
+                    const float4 baseTexel = g_textures[texId].Load(int3(pix, 0));
+                    thisTint = baseTexel.rgb;
+                    accept = rtgiMaskAccept(m, baseTexel.a);
+                }
+            }
+            if (!accept)
+            {
+                tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;
+                continue;
+            }
+            hitGeometry = true;
+            hitPos = rd.Origin + rd.Direction * q.CommittedRayT();
+            hitNrm = rtgiHitNormal(g_instances, push.instanceCount, idx,
+                q.CommittedPrimitiveIndex(), rd.Direction, q.CommittedObjectToWorld3x4());
+            hitIndex = idx;
+            baseColorTint = thisTint;
+            break;
+        }
         if (hitGeometry)
         {
-            hitPos = rd.Origin + rd.Direction * q.CommittedRayT();
-            hitNrm = rtgiHitNormal(g_instances, push.instanceCount,
-                q.CommittedInstanceIndex(), q.CommittedPrimitiveIndex(), rd.Direction,
-                q.CommittedObjectToWorld3x4());
             // 命中面的出射辐亮度 = 材质 albedo × 命中处的实际入射光（债-195 根因①的修法：
             // 不再把 baseColorFactor 当常数发射面）。算式与网格烘焙共用
             // `rtgi_hit_lighting.slang::rtgiHitRadiance`（一处修两处生效）。
             // 🔴 不越界的构造性论证逐字同 trace 那段（实例下标定域 = 颜色表长度 = 建 TLAS 的
             // 实例数）；`rtgiHitNormal` 里那枚 `instanceCount` 护栏是它自己的第二道，不是替代。
-            const uint idx = q.CommittedInstanceIndex();
             // A3c：命中面出射用统一派生的静态 diffuseBase（不再把 baseColorFactor 当 Lambert albedo）；
             // 当前 SH9 体场传输只支持 Lambert，镜面/透射光瓣不在此路径假装支持。
-            const RtgiProbeGridColor hitMat = g_colors[idx];
-            float3 baseColorTint = float3(1.0, 1.0, 1.0);
-            if (idx < push.instanceCount)
-            {
-                const float2 hitUv = rtgiHitUv(g_instances, push.instanceCount, idx,
-                    q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics());
-                const RtgiProbeGridMask m = g_masks[idx];
-                if (m.textureId != 0xFFFFFFFFu)
-                {
-                    const uint texId = NonUniformResourceIndex(m.textureId);
-                    uint tw = 1u, th = 1u;
-                    g_textures[texId].GetDimensions(tw, th);
-                    const float2 wrapped = hitUv - floor(hitUv);
-                    int2 pix = int2(wrapped.x * float(tw), wrapped.y * float(th));
-                    pix = clamp(pix, int2(0, 0), int2(int(tw) - 1, int(th) - 1));
-                    baseColorTint = g_textures[texId].Load(int3(pix, 0)).rgb;
-                }
-            }
+            const RtgiProbeGridColor hitMat = g_colors[hitIndex];
             const float3 diffuseBase = float3(hitMat.diffuseR, hitMat.diffuseG, hitMat.diffuseB)
                 * baseColorTint;
             // 命中点回**渲染相对空间**：灯位置住那里（writeGpuLight 的 toRelative），而

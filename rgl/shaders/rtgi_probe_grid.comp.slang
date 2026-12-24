@@ -277,11 +277,14 @@ void main(uint3 tid : SV_DispatchThreadID)
         float2 uvHit = float2(0.0, 0.0);
         float baryResidual = 0.0;
         // M1b：alpha-test 拒绝后从 t+ε **重打**。ray query 的不透明三角形命中不能原地
-        // ignore（Proceed 直接进 Committed），所以用重打循环；8 = 叶簇层数上界，超过按 miss
-        // 处理（`zerot` 不写，hits 读数自然反映；不许把"没找到存活表面"当命中）。
+        // ignore（Proceed 直接进 Committed），所以用重打循环；上界与 ε 走共享常量
+        // （`kRtgiMaskMaxAttempts` / `kRtgiMaskRayEpsilon`，rtgi_probe_grid.slang 是唯一来源），
+        // 超过按 miss 处理（`zerot` 不写，hits 读数自然反映；不许把"没找到存活表面"当命中）。
         float tStart = kGridTMin;
-        for (uint attempt = 0u; attempt < 8u; ++attempt)
+        for (uint attempt = 0u; attempt < kRtgiMaskMaxAttempts; ++attempt)
         {
+            if (tStart >= rd.TMax)
+                break;
             RayDesc rdTry = rd;
             rdTry.TMin = tStart;
             RayQuery<RAY_FLAG_NONE> q;
@@ -327,22 +330,21 @@ void main(uint3 tid : SV_DispatchThreadID)
                     const uint texId = NonUniformResourceIndex(m0.textureId);
                     uint tw = 1u, th = 1u;
                     g_textures[texId].GetDimensions(tw, th);
-                    const float2 wrapped = uv - floor(uv);
-                    int2 pix = int2(wrapped.x * float(tw), wrapped.y * float(th));
-                    pix = clamp(pix, int2(0, 0), int2(int(tw) - 1, int(th) - 1));
+                    const int2 pix = rtgiMaskTexel(uv, tw, th);
                     baseTexel = g_textures[texId].Load(int3(pix, 0));
                     baseColorTint = baseTexel.rgb;
                 }
             }
-            // M1b：二值 alpha-test（与光栅 `ObjectDraw::alphaDiscard` 同一语义）。
-            // `Load` 不需要 sampler：光栅用 wrap sampler，这里手动 frac + clamp。
+            // M1b：二值 alpha-test（与光栅 `ObjectDraw::alphaDiscard` 同一语义，判定本体 =
+            // `rtgiMaskAccept` 唯一来源）。`Load` 不需要 sampler：光栅用 wrap sampler，
+            // 这里走共享的 `rtgiMaskTexel` 手动 frac + clamp。
             bool accept = true;
             if (idx < push.instanceCount)
             {
                 const RtgiProbeGridMask m = g_masks[idx];
+                accept = rtgiMaskAccept(m, baseTexel.a);
                 if (m.isMask != 0u && m.textureId != 0xFFFFFFFFu)
                 {
-                    accept = baseTexel.a >= m.alphaCutoff;
                     // 对拍记账：分母 = 真的做过判定的次数（不是"命中过这个实例"——那是另一
                     // 个数，会把比例稀释）。两条累加都在同一个分支里，避免"记了分子忘分母"。
                     InterlockedAdd(g_maskStats[idx].evaluated, 1u);
@@ -353,7 +355,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             if (!accept)
             {
                 InterlockedAdd(g_hitCounter[push.maskRejectIndex].hits, 1u);
-                tStart = q.CommittedRayT() + 1e-4;
+                tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;
                 continue;
             }
             hitRec.instPlusOne = idx + 1u;

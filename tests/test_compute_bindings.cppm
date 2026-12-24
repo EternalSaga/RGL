@@ -609,7 +609,7 @@ TEST_CASE("restir_spatial 的绑定面：15 条、号升序（12 空号已让给
 	}
 }
 
-TEST_CASE("restir_resolve 的绑定面：17 条真资源 + scene 声明的 ConstantBuffer，normal/tlas/albedo/metalrough 是读") {
+TEST_CASE("restir_resolve 的绑定面：22 条真资源 + scene 声明的 ConstantBuffer，normal/tlas/albedo/metalrough 是读") {
 	// 第 5 刀：本枚从 7 条长到 10 条（+ g_normal=7 + g_tlas=8 + sceneHeader=22）。
 	// 标准 BRDF final（2026-11-11）：再长到 12 条（+ g_albedo=9 + g_metalrough=10）——
 	// final 侧要按接收点材质把 reservoir 里的入射辐亮度换成出射辐亮度。
@@ -622,9 +622,10 @@ TEST_CASE("restir_resolve 的绑定面：17 条真资源 + scene 声明的 Const
 	//   "没有 sceneTaa"（那是拿 SPV 的语义要求这张表，会红一条没有含义的错）。
 	//   "resolve 不吃跨帧矩阵"这条主张的机器落点在 `tests/test_restir_gi.cppm` 的源树契约。
 	const auto b = computeBindings("restir_resolve.comp.slang");
-	REQUIRE(b.size() == 30);   // 19 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist
-	                           // + P2a/P2b 的两张方差 + A3c g_position）+ 11 条 scene* ConstantBuffer + rtgiParams
-	const std::array<std::pair<std::string_view, uint32_t>, 19> want{{
+	REQUIRE(b.size() == 33);   // 22 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist
+	                           // + P2a/P2b 的两张方差 + A3c g_position / MASK 重打三件套）
+	                           // + 11 条 scene* ConstantBuffer + rtgiParams
+	const std::array<std::pair<std::string_view, uint32_t>, 22> want{{
 		{"g_depth", 0},
 		{"g_reservoir0", 1}, {"g_reservoir1", 2}, {"g_reservoir2", 3},
 		{"g_out", 4}, {"g_out2", 5},
@@ -644,6 +645,8 @@ TEST_CASE("restir_resolve 的绑定面：17 条真资源 + scene 声明的 Const
 		// **不**按门分叉：SPV 恒声明，mapping 恒覆盖。
 		{"g_out3", 16},
 		{"g_position", 17},   // A3c：objectIndex 来源
+		// A3c：final visibility / NEE 的 MASK alpha-test 重打（与 init/烘焙同一批槽）。
+		{"g_instances", 18}, {"g_masks", 19}, {"g_textures", 20},
 		{"sceneHeader", 22}}};  // 第 5 刀：worldFromDepth 的 skyInvVP
 	for (unsigned i = 0; i < want.size(); ++i) {
 		INFO("binding[" << i << "]=" << b[i].name << "@" << b[i].binding);
@@ -659,7 +662,8 @@ TEST_CASE("restir_resolve 的绑定面：17 条真资源 + scene 声明的 Const
 	}
 	for (std::string_view r : {"g_depth", "g_reservoir0", "g_reservoir1", "g_reservoir2",
 	         "g_variance", "g_normal", "g_tlas", "g_albedo", "g_metalrough",
-	         "g_initial0", "g_initial1", "g_initial2", "g_initialMeta"}) {
+	         "g_initial0", "g_initial1", "g_initial2", "g_initialMeta",
+	         "g_instances", "g_masks", "g_textures"}) {
 		const auto it = std::ranges::find(b, r, &RgComputeBinding::name);
 		REQUIRE(it != b.end());
 		CHECK(it->readable);

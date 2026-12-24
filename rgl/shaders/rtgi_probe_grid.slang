@@ -151,6 +151,42 @@ struct RtgiProbeGridMask
     uint  pad;          // @12 恒 0
 };                      // 16B
 
+// ── MASK alpha-test 的**唯一共享实现**（零 binding 纯函数/常量）────────────────────────────
+//
+// 烘焙（`rtgi_probe_grid.comp.slang`）、ReSTIR 次级命中（`restir_init.comp.slang`）与
+// final visibility / NEE（`restir_resolve.comp.slang`）三处必须同口径：
+//   · 重打上界与 t 前进量是同一个数值地板（8 = 叶簇层数上界；ε = 1e-4 米）；
+//   · UV → 最近邻整数 texel 的 wrap/clamp 与无 sampler 的 `Texture2D::Load` 共一条算式；
+//   · 二值 alpha-test 判定与光栅 `ObjectDraw::alphaDiscard` 同语义。
+// 抄第二份会只在边界上分叉（MASK 边缘多/少一圈像素），不报错也不崩 —— 正是本项目
+// 反复登记的「看起来对」形态，故收敛到 `RtgiProbeGridMask` 的声明处（与 `skyCellOf` 同因）。
+
+/// alpha-test 拒绝后的重打上界（超过按 miss/sky 处理，不把「没找到存活表面」当命中）。
+static const uint kRtgiMaskMaxAttempts = 8u;
+
+/// 被拒后下一次 `RayDesc::TMin` 的前进量（米；1 mm 级 ε，防同一交点反复命中）。
+static const float kRtgiMaskRayEpsilon = 1e-4;
+
+/// UV → 最近邻整数 texel 坐标（wrap + clamp；无 sampler、无过滤，与光栅 wrap sampler
+/// 的最近邻读取同口径）。`width/height` 来自 `Texture2D::GetDimensions`。
+/// @param uv     命中的插值 UV（任意实数域；先 `frac` 环绕再乘尺寸）
+/// @param width  纹理宽（像素） @param height 纹理高（像素）
+/// @return 钳到 `[0, dims−1]` 的整数 texel 坐标
+int2 rtgiMaskTexel(float2 uv, uint width, uint height)
+{
+    const float2 wrapped = uv - floor(uv);
+    const int2 pix = int2(int(wrapped.x * float(width)), int(wrapped.y * float(height)));
+    return clamp(pix, int2(0, 0), int2(int(width) - 1, int(height) - 1));
+}
+
+/// 二值 alpha-test 判定（与光栅 `ObjectDraw::alphaDiscard` 同语义）：
+/// 非 MASK（`isMask == 0`）或无纹理（`textureId == 0xFFFFFFFF`）按不透明算；
+/// 否则 `alpha >= alphaCutoff` 接受。
+bool rtgiMaskAccept(RtgiProbeGridMask m, float alpha)
+{
+    return m.isMask == 0u || m.textureId == 0xFFFFFFFFu || alpha >= m.alphaCutoff;
+}
+
 // 【RtgiProbeGridMaskStat】M1b 对拍：逐实例的 alpha-test 记账（与 MASK 表同序）。
 //
 // 为什么要有它：`counter[3]` 只记全局拒绝次数——那是**分子**，没有分母就判不了比例。
