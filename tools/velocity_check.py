@@ -86,7 +86,7 @@ def stage(port: int) -> Path:
                         aa="fsr", fsr_temporal=True, fsr_jitter=True,
                         config_base=ROOT / "configs", rpc_port=port,
                         overrides=[
-                            f'scene:scene_profile="{SCENE}"',
+                            f'playground:profiles.default.scene_profile="{SCENE}"',
                             "runtime:rtgi.di=true",
                             "diagnostics:frame_stats=1",
                             "diagnostics:picking=true",

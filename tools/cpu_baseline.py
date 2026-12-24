@@ -207,7 +207,7 @@ ARMS["heap-audit"] = (
 # 🔴 关臂因 债-213 少一次 tonemap depth sampleRead 布局转换，差值里含这枚既有副作用，
 #    报数时要点出来，不把它算成 prepass 的锅。
 _D_VELOCITY_BASE = [
-    ("scene.lua", "scene_profile", '"anim_fox"'),
+    ("playground.lua", "profiles.default.scene_profile", '"anim_fox"'),
     ("runtime.lua", "aa", '"fsr"'),
     ("runtime.lua", "headless_size", "{ 1400, 1050 }"),
     ("runtime.lua", "animation.enabled", "true"),
@@ -321,7 +321,7 @@ def copy_config_base(base: Path, dst: Path) -> None:
     """把配置基准目录铺进 staging：文件逐字节、**子目录递归**。
 
     🔴 子目录那半是承重的：`configs/scenes/<name>.lua` 是场景档层（2026-11-22 入库），工厂配置的
-    `scene_profile` 在 staging 里找不到档会启动期硬失败。本函数只拷文件时 `just cpu` 全臂起不来
+    `scene_profile`（或 playground profile 指向的场景档）在 staging 里找不到档会启动期硬失败。本函数只拷文件时 `just cpu` 全臂起不来
     （实测：`scene profile: 文件不存在 .../.cpu/scenes/bistro_exterior.lua`）。纪律与
     `smoke.stage_configs` 同一条；`selftest` ① 用临时目录钉这个行为。
     """

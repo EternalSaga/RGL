@@ -120,9 +120,10 @@ return {
         {
             id = "camera", method = "POST", path = "/camera", timeout_ms = 2000,
             summary = "写相机姿态（任意子集，缺字段不改；角度一律度）",
-            -- 顺序 = 处理函数 rpcHandleCamera 的套用顺序（position 必须先于 target：fps 下的
-            -- 朝向反推要用到新 position）。yaw_at_frame 的**状态**判据（frame_yaw 为 0 无从钉、
-            -- 锚点已过 = 409）不在这里——那是运行期快照，不是请求形状。
+            -- 顺序 = main:playground 相机命令（旧 rpcHandleCamera 已迁入）的套用顺序
+            -- （position 必须先于 target：fps 下的朝向反推要用到新 position）。yaw_at_frame 的
+            -- **状态**判据（frame_yaw 为 0 无从钉、锚点已过 = 409）不在这里——那是运行期快照，
+            -- 不是请求形状。
             request = { fields = {
                 { name = "mode", kind = "string", oneOf = { "trackball", "fps" },
                   error = "mode must be \"trackball\" or \"fps\"" },
@@ -140,7 +141,7 @@ return {
                 { name = "yaw_at_frame", kind = "integer", min = 1, max = 4294967295,
                   error = "'yaw_at_frame' must be an integer in [1, 2^32)" },
             } },
-            -- 回包本体 = rpcHandleCamera（成功路径）。
+            -- 回包本体 = main:playground 相机命令（成功路径）。
             response = { fields = {
                 { name = "ok", kind = "boolean", note = "恒 true" },
                 { name = "camera", kind = "object", shape = "camera",
@@ -563,7 +564,7 @@ return {
 
     -- ── 共享响应子结构（批 3）─────────────────────────────────────────────────────────
     -- 被 response.fields 的 shape 键引用；md 参考把每个结构只渲染一次。
-    -- 字段清单出处 = 拼装该结构的函数本体（camera → rpcCameraJson，
+    -- 字段清单出处 = 拼装该结构的函数本体（camera → rpcCameraPoseJson，
     -- statePage/stateRender/stateGraph → rpcHandleState + rpcEntriesJson）。
     shapes = {
         {
@@ -592,7 +593,7 @@ return {
         },
         {
             name = "camera",
-            note = "相机姿态快照（rpcCameraJson）。角度一律度（同 camera.lua 的 fovDegrees 语义）。生效字段随 mode 而异：trackball 看 position/target/up，fps 看 position/yaw/pitch，另一组照样回显（fps 下 target 经 cameraAimAt 与 yaw/pitch 保持一致）",
+            note = "相机姿态快照（rpcCameraPoseJson）。角度一律度（同 camera.lua 的 fovDegrees 语义）。生效字段随 mode 而异：trackball 看 position/target/up，fps 看 position/yaw/pitch，另一组照样回显（fps 下 target 经 cameraAimAt 与 yaw/pitch 保持一致）",
             fields = {
                 { name = "mode", kind = "string", note = "trackball | fps" },
                 { name = "position", kind = "vec3" },

@@ -17,7 +17,7 @@ module;
  * - `scenes/main.lua`：唯一实体 = 地形 `model`（file = sidecar 的 `mesh`），`cell_map` 指向
  *   `data/cell_map.lua`，机位由地形表头算出的取景（不抄任何演示项目）；
  * - `data/cell_map.lua`：规范化自包含整图（`toLuaSource`；摆放/portal 为空）；
- * - 最小运行档（camera/runtime/diagnostics/shadow/sim/render_graph/input_editor）：
+ * - 最小运行档（subsystems/camera/runtime/diagnostics/shadow/sim/render_graph/input_editor）：
  *   只给启动与编辑器必需的最小合法内容，**不引用任何演示资产或演示脚本**。
  * - 所有骨架档都由 `lua.data` 值树构建后经 `emit_data_source` 写出（无手拼 Lua 表文本）。
  *
@@ -301,6 +301,15 @@ std::expected<std::string, Error> renderSimLua() {
 	return emitDoc(DataValue::table(std::move(root)), "sim.lua");
 }
 
+/** 生成最小子系统清单：新项目骨架带 data/cell_map.lua，显式声明 cellmap 子系统。 */
+std::expected<std::string, Error> renderSubsystemsLua() {
+	DataTable cellmap;
+	cellmap.set("name", DataValue::string("cellmap"));
+	DataTable root;
+	root.append(DataValue::table(std::move(cellmap)));
+	return emitDoc(DataValue::table(std::move(root)), "subsystems.lua");
+}
+
 /** 生成最小配置档（启动/编辑器必需；不引用演示资产或脚本）。 */
 std::expected<std::string, Error> renderCameraLua() {
 	return emitDoc(DataValue::table(), "camera.lua");
@@ -377,6 +386,8 @@ std::expected<std::vector<std::pair<std::string, std::string>>, Error> buildSkel
 	if (auto e = addFile("scenes/main.lua", renderSceneProfile(sidecar)); e)
 		return std::unexpected(std::move(*e));
 	files.emplace_back("data/cell_map.lua", cellDoc);
+	if (auto e = addFile("subsystems.lua", renderSubsystemsLua()); e)
+		return std::unexpected(std::move(*e));
 	if (auto e = addFile("camera.lua", renderCameraLua()); e)
 		return std::unexpected(std::move(*e));
 	if (auto e = addFile("runtime.lua", renderRuntimeLua()); e)

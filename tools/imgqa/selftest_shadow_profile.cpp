@@ -501,11 +501,13 @@ void testShadowKernelScaleInstrument(Checker& c)
 
 /// 面 F：第 8 例外门（换 entities 装程序化靶）在 **entities 已下沉进场景档** 之后的定位
 /// （债-224 ②）。契约 = `engine_profile_gates.cpp` 该门头注：
-///   真相源由 `scene.lua` 的 `scene_profile` 决定；覆写与写后读回**同一套顶层判据**；
-///   两来源并存 / 两处都没有 = 生成期抛（不是引擎启动期天书，也不是静默装回 bistro）。
+///   真相源 = 生效场景档（`subsystems.lua` 声明 `shader_playground` 时取 `playground.lua`
+///   当前 profile 的 `scene_profile`，否则 `scene.lua` 的 `scene_profile`）；覆写与写后读回
+///   **同一套顶层判据**；两来源并存 / 两处都没有 = 生成期抛（不是引擎启动期天书，也不是
+///   静默装回 bistro）。
 ///
 /// 变异红线（2026-12-23 实测，红过的才写在这里）：
-///  · 让 `deliverySceneProfileName` 恒返回空（= 退回「只认 scene.lua 顶层 entities」）→ 4 条红：
+///  · 让生效档名解析恒返回空（= 退回「只认 scene.lua 顶层 entities」）→ 4 条红：
 ///    生成成功 / 靶落在场景档 / 靶全文恰 1 份 / 两来源并存必须抛；
 ///  · 删掉档名守卫的 `.lua` 后缀检查 → 第 7 条红（消息变成「读不到文件 …<name>.lua.lua」，
 ///    正是这条断言必须断言消息而不是「抛没抛」的理由）。
@@ -514,7 +516,8 @@ void testDeliveryEntitiesGate(Checker& c)
     const std::string base = "/tmp/imgqa_selftest_entities";
     std::error_code ec;
     std::filesystem::remove_all(base, ec);
-    // 整份交付配置（含 scenes/ 子目录）拷到临时基底：负向用例要改 scene.lua，不能动仓库原件。
+    // 整份交付配置（含 scenes/ / subsystems.lua / playground.lua）拷到临时基底：
+    // 负向用例要改交付文本，不能动仓库原件。
     std::filesystem::copy(projectRoot() + "/configs", base,
         std::filesystem::copy_options::recursive);
     const std::string target
@@ -532,12 +535,28 @@ void testDeliveryEntitiesGate(Checker& c)
     }
     c.chk("entities 门：交付配置下沉形态下生成成功（债-224 ② 的 rc=3 已消）", err.empty(), err);
 
-    // 档名从交付 scene.lua 自己读（硬编码 bistro_exterior = 第二份真相，改档就漂）。
+    // 独立期望：按交付文本自己读生效档名（不调用生产 helper，否则同一份解析两边一起漂）。
+    const std::string subsText = readSelftestText(base + "/subsystems.lua");
     const std::string sceneLua = readSelftestText(base + "/scene.lua");
-    const std::string rawName = topLevelValueOf(sceneLua, "scene_profile", "scene.lua");
-    const std::string profileRel = "scenes/" + rawName.substr(1, rawName.size() - 2) + ".lua";
+    const std::string playgroundLua = readSelftestText(base + "/playground.lua");
+    std::string expectedProfile;
+    if (subsText.find("\"shader_playground\"") != std::string::npos) {
+        const std::string selRaw = topLevelValueOf(playgroundLua, "profile", "playground.lua");
+        const std::string sel = selRaw.substr(1, selRaw.size() - 2);
+        std::smatch m;
+        if (std::regex_search(playgroundLua, m,
+                std::regex(R"rx(\b)rx" + sel + R"rx(\s*=\s*\{[^}]*\bscene_profile\s*=\s*"([^"]+)")rx")))
+            expectedProfile = m[1].str();
+    } else {
+        const std::string raw = topLevelValueOf(sceneLua, "scene_profile", "scene.lua");
+        if (raw.size() >= 2)
+            expectedProfile = raw.substr(1, raw.size() - 2);
+    }
+    c.chk("entities 门：生效场景档可从交付配置独立读出（playground 声明时取 profile，否则 scene_profile）",
+        !expectedProfile.empty(), "expected 为空；subsystems 片段=" + subsText.substr(0, 64));
+    const std::string profileRel = "scenes/" + expectedProfile + ".lua";
     const std::string prof = readSelftestText(base + "/profile/" + profileRel);
-    c.chk("entities 门：靶落在场景档的顶层 entities（覆写与读回同一判据）",
+    c.chk("entities 门：靶落在生效场景档的顶层 entities（覆写与读回同一判据）",
         topLevelValueOf(prof, "entities", profileRel).find(target) != std::string::npos, prof);
     c.chk("entities 门：全局 scene.lua 不新增顶层 entities（两来源并存 = 引擎启动错误）",
         throwsStd([&] {
@@ -550,7 +569,7 @@ void testDeliveryEntitiesGate(Checker& c)
     c.chk("entities 门：靶文本在整份 profile 里恰好 1 份（没有第二真相源）", copies == 1,
         std::to_string(copies));
 
-    // 负向：同一份临时交付目录，改 scene.lua 一处再生成 = 必须抛。
+    // 负向：同一份临时交付目录，改交付文本再生成 = 必须抛。
     const auto genThrows = [&](const std::string& text) {
         writeSelftestText(base + "/scene.lua", text);
         return throwsStd([&] { makeProfile(base + "/profile", o); });
@@ -565,23 +584,39 @@ void testDeliveryEntitiesGate(Checker& c)
         }
         return std::string();
     };
-    const std::string noProfileNoEntities
-        = std::regex_replace(sceneLua, std::regex(R"rx(\n\s*scene_profile\s*=\s*"[^"]*",)rx"), "\n");
-    c.chk("entities 门：既无 entities 又无 scene_profile = 抛（装靶位置不存在）",
-        noProfileNoEntities != sceneLua && genThrows(noProfileNoEntities));
+    // 生效场景档 + scene.lua 顶层 entities 并存 = 引擎两来源冲突。
     const auto tailAt = sceneLua.rfind('}');
-    c.chk("entities 门：scene_profile 与顶层 entities 并存 = 抛（两来源冲突）",
+    c.chk("entities 门：生效场景档与顶层 entities 并存 = 抛（两来源冲突）",
         tailAt != std::string::npos
             && genThrows(sceneLua.substr(0, tailAt)
                 + "    entities = { { type = \"model\", file = \"models/x.glb\" } },\n"
                 + sceneLua.substr(tailAt)));
-    // 档名带 .lua = 引擎会拼成 <name>.lua.lua。断言消息而不是「抛没抛」：不带守卫时
-    // 读文件那一步同样抛（消息是路径不存在），两种成因长得一样，只有消息能区分。
-    const std::string suffixErr = genError(std::regex_replace(sceneLua,
-        std::regex(R"rx(scene_profile\s*=\s*"[^"]*")rx"),
-        "scene_profile = \"bistro_exterior.lua\""));
-    c.chk("entities 门：档名自带 .lua 后缀 = 生成期点名拒绝（不是引擎启动期「文件不存在」）",
-        suffixErr.find("不是合法档名") != std::string::npos, suffixErr);
+    // 未声明 playground + scene.lua 无选择键/顶层 entities = 装靶位置不存在。
+    writeSelftestText(base + "/subsystems.lua", "return {}\n");
+    const bool noProfileThrows = genThrows(sceneLua);
+    writeSelftestText(base + "/subsystems.lua", subsText);
+    c.chk("entities 门：未声明 playground 且 scene.lua 无 scene_profile/entities = 抛"
+          "（装靶位置不存在）", noProfileThrows);
+    // 档名带 .lua = 引擎会拼成 <name>.lua.lua；直接改生效的那一处选择键（playground 声明时改
+    // playground.lua 的默认 profile，否则改 scene.lua）。
+    if (subsText.find("\"shader_playground\"") != std::string::npos) {
+        const std::string bad = std::regex_replace(playgroundLua,
+            std::regex(R"rx((default\s*=\s*\{\s*scene_profile\s*=\s*)"[^"]*")rx"),
+            "$1\"bistro_exterior.lua\"");
+        writeSelftestText(base + "/playground.lua", bad);
+        const std::string suffixErr = genError(sceneLua);
+        writeSelftestText(base + "/playground.lua", playgroundLua);
+        c.chk("entities 门：playground profile 的档名自带 .lua 后缀 = 生成期点名拒绝"
+              "（不是引擎启动期「文件不存在」）",
+            suffixErr.find("不是合法档名") != std::string::npos, suffixErr);
+    } else {
+        const std::string suffixErr = genError(std::regex_replace(sceneLua,
+            std::regex(R"rx(scene_profile\s*=\s*"[^"]*")rx"),
+            "scene_profile = \"bistro_exterior.lua\""));
+        c.chk("entities 门：scene.lua 档名自带 .lua 后缀 = 生成期点名拒绝"
+              "（不是引擎启动期「文件不存在」）",
+            suffixErr.find("不是合法档名") != std::string::npos, suffixErr);
+    }
     writeSelftestText(base + "/scene.lua", sceneLua);  // 还原（后续用例/复用同一基底时不留脏）
 }
 

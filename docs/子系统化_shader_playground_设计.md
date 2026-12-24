@@ -1,6 +1,7 @@
 # 子系统化与 shader_playground 设计
 
-> 状态（2026-12-24）：设计稿，未实施。
+> 状态（2026-12-25）：步骤 1–3 已落地——子系统清单 + `audio`/`cellmap` 显式声明；`CellMap` 出内核；`shader_playground` 子系统（profile/锚点约束/相机控制权解耦/RPC `/camera` 归属/编译配方清单热重载）；`just playground`（`just run` 别名）与门禁锚点切换；`just gates` 六步全绿。
+> 已知边界：compute / ray trace / unknown 输出的热重载无安全热换路径（清单仍重编校验并明确点名跳过）；task 阶段已纳入热重载基线/契约/重建，但未做实机端到端换入；接续任务 = 按 §5.1 开工 `docs/编辑器ticket通道_设计.md`（F1 机位与 fps 帧数两条真实消费者）。
 > 目标：把 `CellMap` 从主路径的内嵌分支迁成可选子系统；把 `shader_playground` 作为第 0 个编辑器和渲染研发工作台独立出来；让 `just run` 成为 just playground 的别名；把当前画面门禁锚点收进 playground 的锚点 profile。
 > 相关：`docs/架构.md`、`docs/编辑器通用设计.md`、`docs/编辑器运行时边界与API.md`、`docs/控制入口与编辑器协议_设计.md`、`docs/画面基线.md`、`docs/音频系统_plan.md`。
 
@@ -22,7 +23,7 @@
 3. **`shader_playground` 只从内核拿走很少的东西：默认运行配置的选择权 + 渲染研发用摄像机（FPS / trackball）的配置与控制权。** SDL 窗口、glTF 解析、资产缓存与上传、场景世界、渲染器、通用相机数学、shader 热重载的替换机制等留在公共内核，不搬进 playground，也不要求每个子系统各带一份。
 4. **`CellMap` 和 `shader_playground` 不共享一个“编辑器内核大杂烩”。** 它们只在通用子系统生命周期、输入裁决、模式栈和场景世界这些中性设施上并列；`CellMap` 有自己的编辑器摄像机与输入，playground 有自己的渲染研发观察摄像机。
 5. **命令入口统一到 just playground，`just run` 只是它的别名。** 两条 bistro 画面基线是 playground 的两个命名 profile（锚点），不再是内核的默认路径；锚点定义仍只住在 `docs/画面基线.md` 和 `tools/rtgi_gate_on.py`。
-6. **RPC 的场景能力归 `shader_playground` 管理。** 不是把 HTTP 插件/请求队列搬进 playground，而是把“场景作用域 RPC provider 的挂载、端点集合、`/camera` 的相机语义”归 playground；`/camera` 必须操作 playground 自己的观察相机，不再直接写内核 `Camera` 上下文。传输底座与无场景的 `/quit` 仍留核心。
+6. **RPC 传输与场景端点挂载保持通用；只有摄像机操控语义归 `shader_playground`。** 不把 HTTP 插件/请求队列搬进 playground，也不把整个场景 RPC provider 绑成 playground 专属——`CellMap` 和其它编辑器同样使用 RPC。目标归属是：传输底座、场景 provider 挂载与 `/quit`、`/shot`、`/state` 等非相机端点继续住中性的场景 RPC 层；`/camera` 这类**渲染研发观察相机**的命令语义归 playground，且只在 playground 是当前相机所有者时生效。受到其它编辑器/模式拥有相机时，`/camera` 明确拒绝（状态码 + 原因），该编辑器用符合自身习性的相机控制语义（例如 CellMap 的轨道/跟随/工具占用），不能绕过模式裁决直接写通用 `Camera`。
 7. **Lua 只选择和配置子系统，不加载任意本机代码。** 支持的子系统来自程序内完整清单；未知名字明确失败，不静默跳过。
 
 ---
@@ -103,7 +104,7 @@
 | 默认运行 profile 的选择（不再由内核默认指向 bistro） | SDL 窗口/设备/交换链 |
 | 渲染研发用 FPS / trackball 摄像机的控制权、配置、输入动作绑定、模式切换 | 通用 `Camera` 数据、投影、`fps` / `trackball` 数学函数（一份，不复制） |
 | 热重载的开关、监视范围、编译状态与用户可见反馈 | glTF 解析、资产缓存/上传、纹理池、场景世界、渲染器、渲染图 |
-| 场景作用域 RPC provider 的挂载与端点集合；`/camera` 等相机端点语义 | HTTP 插件、请求队列、超时、`/quit` 等跨场景传输底座 |
+| 渲染研发观察相机的命令语义与端点（`/camera`，以及 `/state` 相机段的 playground 快照） | 场景作用域 RPC provider 挂载、端点集合、HTTP 插件、请求队列、超时、`/quit` 与 `/shot`/`/state` 等非相机端点（CellMap 与其它编辑器照常使用） |
 | playground 自己的 profile / 锚点 profile 数据与状态 | 输入快照、控制裁决器、模式栈、帧钩子 |
 | 锚点运行时结构性关闭交互与热重载的约束 | shader 热重载的编译/校验/帧边界换入机制（可复用服务，不是 playground 私有实现） |
 
@@ -133,18 +134,18 @@ RPC 做过两层重构，但**只拆了传输与 schema，没有改场景能力�
 
 - **传输/宿主流**：HTTP 服务器在独立插件 `plugins/rpc/plugin`（`rglrpc`）；队列、超时、停机结算、帧边界 `poll()` 在 `plugins/rpc/host`（`rlrpc_host`）；纯值类型在 `rgl/base/debug_rpc.cppm`；app 持久的插件宿主与 `/quit` 分流在 `rgl/app/main_rpc.cppm`（`AppRpc`），由 `main_scene_host` 启动和驱动。
 - **协议单源化**（`docs/rpc_单源_plan.md`）：端点、方法、超时、请求/响应字段的唯一来源是 `rgl/rpc_schema.lua`，经 `just reflect` 生成 `rgl/generated/rpc_schema_generated.cppm`、`rpc_schema.json`、`rpc_schema.md`，注册、分发、超时和形状校验都消费生成物。
-- **场景 provider 本体**仍在 `rgl/frame/debug_rpc_exec.cppm` / `debug_rpc_exec_impl.cppm` 的 `makeSceneRpcProvider`，由 `main_scene_world::wireFrameBoundaryServices` 注册到 `SceneWorldIo::rpcSetProvider`；相机端点仍住在 `rgl/frame/debug_rpc_camera.cppm`，直接读写内核 `Camera` ctx，并假定 `fps` / `trackball` / `frameDolly` 那套渲染研发相机语义。
+- **场景 provider 本体**仍在 `rgl/frame/debug_rpc_exec.cppm` / `debug_rpc_exec_impl.cppm` 的 `makeSceneRpcProvider`，由 `main_scene_world::wireFrameBoundaryServices` 注册到 `SceneWorldIo::rpcSetProvider`；相机端点仍住在 `git:rgl/frame/debug_rpc_camera.cppm`，直接读写内核 `Camera` ctx，并假定 `fps` / `trackball` / `frameDolly` 那套渲染研发相机语义。
 
 所以“RPC 会操控摄像机”这条线今天没有归属：`/camera` 绕过了未来 playground 的相机控制器，直接改通用 `Camera` 上下文。
 
 #### 目标归属
 
-- **核心保留 RPC 传输底座**：插件加载、请求队列、超时、`/quit`、无场景时保持可退出的能力。`/quit` 没有场景世界也要能用，自动化工具也依赖它，不应绑在 playground 的场景 provider 上。跨 shared library 的线程边界（HTTP 插件线程 ↔ 引擎线程）属于 §0 要求单独审查的那一类，继续单独审查。
-- **`shader_playground` 拥有场景作用域 RPC 能力**：provider 的挂载/注销、开放哪些场景端点、`/state` 的相机/工作台快照、`/camera` 的相机语义都归 playground。未声明 playground 时，没有 playground 的场景 RPC provider；只剩 app 级传输与 `/quit`，其余场景路由按现有口径明确返回 503/404，不静默挂在别的子系统上。
-- **`/camera` 变成 playground 相机命令**：`debug_rpc_camera` 从 `rlframe` 的通用层迁到 playground 子系统。它写入/读取的是 playground 相机状态（模式、位置/目标/朝向、fov、帧驱动等），经 playground 的相机控制器生效；`/state` 的 camera 段也从同一份 playground 相机快照生成，不出现第二份编码。
-- **相机所有者冲突显式处理**：如果当前是 CellMap 编辑器拥有相机（编辑器模式），`/camera` 必须明确拒绝（冲突/不可用状态码 + 原因），不能绕过模式裁决直接写 `Camera`。只有 playground 是当前相机所有者时才接受 `/camera`。
-- **端点实现不必全部搬进 playground**：`/shot`、`/shotburst`、`/readback`、`/gt-direct`、`/resize`、`/param`、`/graph/*`、`/sim/*`、`/decorate` 等处理器可以继续住各自的中性模块；改变的是**通过 playground 的场景 RPC provider 注册与生命周期管理**，以及相机端点的归属。`rgl/rpc_schema.lua` 仍是所有端点的唯一来源；覆盖检查要保证 playground 装载时完整注册 schema 声明的场景端点，缺注册直接报错而不是 404 悬空。
-- **自动化工具同步**：`tools/smoke.py`、`tools/regress.py`、`tools/velocity_check.py`、`tools/cpu_baseline.py` 等通过 RPC 采集的工具，其 staging 配置必须显式声明 `shader_playground`（它们本来就跑 playground profile/锚点）；漏声明会导致 RPC 场景能力不挂载并响亮失败，不能回落到通用内核。
+- **核心/通用场景层保留 RPC 传输底座与场景 provider 挂载**：插件加载、请求队列、超时、`/quit`、无场景时保持可退出的能力；场景作用域 provider 的注册/注销与非相机端点继续中性，`CellMap` 或以后别的编辑器加载时也照常拿到 RPC，不依赖 playground 在场。`/quit` 没有场景世界也要能用，自动化工具也依赖它，不应绑在 playground 上。跨 shared library 的线程边界（HTTP 插件线程 ↔ 引擎线程）属于 §0 要求单独审查的那一类，继续单独审查。
+- **`shader_playground` 只拥有 `/camera` 这类“渲染研发观察相机”的命令语义**：它写入/读取的是 playground 相机状态（模式、位置/目标/朝向、fov、帧驱动等），经 playground 的相机控制器生效；`/camera` 不是直接改通用 `Camera` 上下文的通用命令。`/state` 的 playground 相机快照也从同一份编码生成（若其它编辑器需要自己的相机状态输出，由该编辑器提供符合自身语义的段/端点，不假装成 playground 语义）。未声明 playground 时场景 RPC 仍可按通用能力提供非相机端点，但 `/camera` 不是 playground 的可用端点（明确 404/不可用）。
+- **/camera 变成 playground 相机命令**：`debug_rpc_camera` 从 `rlframe` 的通用层迁到 playground 子系统。只有 playground 是当前相机所有者时它才接受；否则明确拒绝（409/不可用 + 原因），不能绕过模式裁决直接写 `Camera`。
+- **相机所有者冲突显式处理**：如果当前是 CellMap 编辑器拥有相机（编辑器模式），`/camera` 必须明确拒绝。CellMap 自己若需要 RPC 操控相机，走自己的摄像机控制语义/端点，不复用 playground 的观察相机语义。
+- **端点实现不必全部搬进 playground**：`/shot`、`/shotburst`、`/readback`、`/gt-direct`、`/resize`、`/param`、`/graph/*`、`/sim/*`、`/decorate` 等处理器继续住各自的中性模块；场景 RPC provider 的挂载也留在通用层。`rgl/rpc_schema.lua` 仍是所有端点的唯一来源；覆盖检查要保证已挂载场景 RPC 时完整注册 schema 声明的可用端点，缺注册直接报错而不是 404 悬空（playground 专属的 `/camera` 只在其声明/所有者条件满足时开放）。
+- **自动化工具同步**：`tools/smoke.py`、`tools/regress.py`、`tools/velocity_check.py`、`tools/cpu_baseline.py` 等通过 RPC 采集的工具，其 staging 配置必须显式声明 `shader_playground`（它们本来就跑 playground profile/锚点）；漏声明会导致 `/camera` 等 playground 端点不可用或场景能力缺失并响亮失败，不能回落到通用内核。其它编辑器（如 CellMap）的 staging 配置则必须声明 `cellmap`，且它们的 RPC 采集不依赖 playground 相机语义。
 
 ### 4.6 命令与 profile
 
@@ -177,15 +178,21 @@ RPC 做过两层重构，但**只拆了传输与 schema，没有改场景能力�
 ### 步骤 2：shader_playground 出内核
 
 1. 按第 4 节立 playground 子系统：profile 配置、场景世界投影、FPS/trackball 观察相机归属、热重载开关/状态；只拿走默认运行配置与相机控制权，不动 SDL/glTF/渲染器/相机数学/热重载机制。
-2. 把场景 RPC provider 的挂载与 `/camera` 相机端点迁到 playground：`/camera` 走 playground 相机状态/控制器，`/state` 相机段共用同一份编码；传输底座与 `/quit` 留核心；CellMap 相机所有者下拒绝 `/camera`。
+2. 把 `/camera` 相机端点语义迁到 playground：操作 playground 相机状态/控制器，`/state` 的 playground 相机段共用同一份编码；RPC 传输、场景 provider 挂载与非相机端点留通用层（CellMap/其它编辑器照常可用）；非 playground 拥有相机时 `/camera` 明确拒绝。
 3. 统一入口 just playground，`just run` 设为别名；把两条 bistro profile 归到 playground 锚点 profile。
 4. 完成编译配方清单与热重载对特化/变体/各阶段的支持。
-5. 验收：改 shader 逻辑能热换看到效果；编译失败保留旧画面；接口契约变化明确拦下；锚点 profile 下热重载/交互结构性关闭；`smoke/regress/imgqa/velocity-check` 在声明 playground 的 staging 配置下全部通过；未声明 playground 时场景 RPC 端点明确不可用。
+5. 验收：改 shader 逻辑能热换看到效果；编译失败保留旧画面；接口契约变化明确拦下；锚点 profile 下热重载/交互结构性关闭；`smoke/regress/imgqa/velocity-check` 在声明 playground 的 staging 配置下全部通过；未声明 playground 时 `/camera` 明确不可用，但 `CellMap` 等已声明子系统的通用场景 RPC 与非相机端点照常工作。
 
 ### 步骤 3：门禁与锚点切换
 
 1. `baseline-ext` / `baseline-int` / `rtgi-gate-on` / `regress` 改用 playground 的锚点 profile。
 2. 验收：既有画面锚点按当前口径通过；修改交互默认 profile 不影响锚点结果；改动锚点 profile 的阳性/反向用例能变红；`just gates` 六步全绿。
+
+### 5.1 核心运行时 API 的参照与暂缓项
+
+- **核心运行时 API 以 `docs/编辑器运行时边界与API.md` 为参照与唯一登记入口**：本文只定义子系统化后的归属与生命周期阶段；新增/迁移的运行时边界 API 先对齐该文档已登记的 `runtime_scene` / `editor_protocol` / `main:scene_host` / `main:scene_world` 形状，不另造第二套平行的 API 词汇。
+- **两条旧功能的临时失效已获允许**：① `F1`（`debug_log_pose` 把当前机位打成 `[camera_saved]`）仍是内核相机动作消费，属于要迁出内核的编辑器消费者；② 参数面板的帧率（fps）读数目前由编辑器侧直接读引擎时钟/快照，也需要跨边界的一次性查询能力。迁移期间这两条可以暂时失效/降级（不阻塞子系统化与门禁），但不得回摆进内核。
+- **ticket 通道排期到当前任务结束**：这两条功能使一次性操作回执的需求从一条变成两条（此前只有 fps 帧数，需求不大）。因此把 `docs/编辑器ticket通道_设计.md` 的落地排到**当前子系统化任务（步骤 1–3）结束之后的第一项**；步骤 1–3 不实现 ticket 代码，只保留允许上述两条功能暂时失效的口径，并在收口时把 ticket 通道作为接续任务开工，复用这两条真实消费者验收（恰好一次、FIFO、队满拒绝、停机取消、二次 poll）。
 
 ---
 

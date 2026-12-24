@@ -253,8 +253,9 @@ struct ProfileOpts {
     /// **第 8 个例外**（`shadow-edge-ruler`）：true = 把交付配置里**真正生效的 entities 表**
     /// 整值覆写成 `deliveryEntitiesLua`（外层花括号由本工具补）。
     ///
-    /// 🔴 2026-11-21 场景默认下沉后 entities 的真相源由 `scene.lua` 的 `scene_profile`
-    /// 选择键决定（`docs/场景档_plan.md` §3）：没有它 = 覆写 `scene.lua` 顶层 `entities`；
+    /// 🔴 2026-11-21 场景默认下沉后 entities 的真相源由生效场景档决定（`subsystems.lua` 声明
+    /// `shader_playground` 时取 `playground.lua` 当前 profile 的 `scene_profile`，否则取
+    /// `scene.lua` 的 `scene_profile`）（`docs/场景档_plan.md` §3）：没有它 = 覆写 `scene.lua` 顶层 `entities`；
     /// 有它 = 覆写 `scenes/<name>.lua` 顶层 `entities`（两来源并存被引擎判为启动错误，
     /// 所以本门绝不把 entities 写回全局）。定位与写后读回同一套顶层判据。
     ///
@@ -446,7 +447,7 @@ struct EngineCameraPose {
  * 供「朝向是帧号纯函数」那一族量具（frame_yaw）用；本枚是**平移**快照，供 dolly 那一族用。
  * 一台仪器只该读自己那族字段——合并成一枚六字段的结构，「dolly 有没有真的推动相机」就会
  * 被写成「yaw 变了没有」，而 dolly **恰好**要求 yaw/pitch 逐位不变（`rtgi-dolly` 的 G1）。
- * 字段名 = `debug_rpc_camera.cppm::rpcCameraJson` 的 `camera.position` / `camera.target`。
+ * 字段名 = `rgl/base/camera_rpc.cppm::rpcCameraPoseJson` 的 `camera.position` / `camera.target`。
  */
 struct EngineCamPos {
     std::array<double, 3> position{};

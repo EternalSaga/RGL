@@ -362,8 +362,9 @@ void checkSceneCellMap(const ProjectCatalog& catalog, std::string_view sceneId,
 	const std::string& mapRel = cfg.cellMapPath;
 	const std::string full = joinPath(catalog.rootDir, mapRel);
 	if (!regularFileExists(full)) {
-		// 缺省 data/cell_map.lua 不存在 = 纯 scene.lua 场景：运行期 cellMapDocPresent=false
-		// 本就不接线（不是半坏项目）。写了别的路径却不存在 = 作者的声明落空，必须点名。
+		// 缺省 data/cell_map.lua 不存在 = 旧式纯 scene.lua 项目（未声明 cellmap 子系统时运行期
+		// 本就不接线，不是半坏项目；清单声明校验由启动期负责）。写了别的路径却不存在 =
+		// 作者的声明落空，必须点名。
 		if (mapRel != SceneConfig{}.cellMapPath)
 			addIssue(issues, ProjectIssueSeverity::Error, ProjectIssueScope::CellMap, mapRel,
 				"cell_map", fmt::format("场景档声明的 cell_map 文档不存在：{}", full), sceneId);

@@ -8,10 +8,10 @@
     WARN 不等于「不用管」——要判画面变没变走 `just regress ab --start-frame 64`。
 
 画面基线（2026-12-23 起，定义与选机位理由 → `docs/画面基线.md`）：
-  * 基线一 = bistro 外景 GI（imgqa `kBistroCams::wetground` 近景机位，场景档
-    `bistro_exterior_wetground`）——外景基本是 GI，近景比出厂大全景更容易测出差距；
-  * 基线二 = bistro 室内 DI（`bistro_interior` + `rtgi.di=true`）——两盏点光 + ReSTIR DI，
-    覆盖外景几乎没有的直接光路径；
+  * 基线一 = playground `anchor_ext` profile（bistro 外景 GI，imgqa `kBistroCams::wetground`
+    近景机位，场景档 `bistro_exterior_wetground`）——外景基本是 GI，近景比出厂大全景更容易测出差距；
+  * 基线二 = playground `anchor_int` profile（bistro 室内 DI，场景档 `bistro_interior` +
+    profile 的 `rtgi_di=true`）——两盏点光 + ReSTIR DI，覆盖外景几乎没有的直接光路径；
   * 另跑 proc_scene（RT pipeline / GT 最小 harness）：显式关回 legacy 尾，验烘焙 + GT 产物。
 本脚本需要真设备、起引擎（~20s），**不进 pre-push**；它本身是 `just gates` 的第五步。
 """
@@ -101,17 +101,17 @@ class Baseline:
 BASELINES = (
     Baseline(
         key="baseline1_ext_gi",
-        label="基线一：bistro 外景 GI（imgqa wetground 机位）",
+        label="基线一：bistro 外景 GI（playground anchor_ext / imgqa wetground 机位）",
         image_name="baseline1_ext_gi",
-        sets=('scene:scene_profile="bistro_exterior_wetground"',),
+        sets=('playground:profile="anchor_ext"',),
         checks=EXT_CHECKS,
         expected_anchor="64cee912b44d96c4",
     ),
     Baseline(
         key="baseline2_int_di",
-        label="基线二：bistro 室内 DI（bistro_interior + rtgi.di=true）",
+        label="基线二：bistro 室内 DI（playground anchor_int profile，含 rtgi_di=true）",
         image_name="baseline2_int_di",
-        sets=('scene:scene_profile="bistro_interior"', "rtgi.di=true"),
+        sets=('playground:profile="anchor_int"',),
         checks=INT_CHECKS,
         expected_anchor="36bc81912f4d48bf",
     ),

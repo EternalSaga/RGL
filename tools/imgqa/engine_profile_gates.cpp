@@ -195,16 +195,19 @@ void applyShadowForceCascadeGate(const std::string& dir, const ProfileOpts& o)
  * 形状不认识 = 抛）；写后读回**必须与覆写同一套定位判据**（`topLevelValueOf` 顶层口径），
  * 否则「打偏到别的表而自检说没问题」的形态又回来了（requireBlockKey 的同一条纪律，顶层版）。
  *
- * 🔴 2026-11-21 场景默认下沉后 entities 的真相源由 `scene.lua` 的 `scene_profile` 选择键决定
- * （`docs/场景档_plan.md` §3；引擎侧拼接 = `scene_config_profile.cppm` 的
- * `loadAndApplySceneProfile`）。两种形态，按同一套顶层判据裁决：
- *  A) 无 `scene_profile`：entities 住 `scene.lua` 顶层（qa 历史配置 / 手写档）→ 就地覆写；
+ * 🔴 2026-11-21 场景默认下沉后 entities 的真相源由**生效场景档**决定：
+ *   · 声明 `shader_playground` 的交付配置（出厂 configs/）⇒ `playground.lua` 当前 profile 的
+ *     `scene_profile`（本批起默认运行配置归 playground）；
+ *   · 未声明的 qa/手写档 ⇒ `scene.lua` 的 `scene_profile`（空了则看顶层 entities）。
+ * 解析口径共用 `deliveryEffectiveSceneProfileName`（与机位写入、闭式场景事实同一份）。
+ * 两种形态，按同一套顶层判据裁决：
+ *  A) 无生效 scene_profile：entities 住 `scene.lua` 顶层（qa 历史配置 / 手写档）→ 就地覆写；
  *  B) 有 `scene_profile = "<name>"`：entities 住 `scenes/<name>.lua` 顶层。此时**绝不能**
  *     写回 scene.lua：引擎对两来源同名键做冲突检查（`checkProfileConflicts`）⟹ 写进去不是
  *     「覆写生效」而是下一次启动直接报错。
  * 两处都没有 = 装靶的位置不存在（写进空气 = 判据照跑而场景没换）⟹ 抛。
- * 档名解析与机位写入（`writeCameraIntoSceneProfile`）共用 `deliverySceneProfileName`
- * 一份：两者写的是同一份场景档，各解析一次 = 两个「档名是什么」的判据会各自漂。
+ * 档名解析与机位写入（`writeCameraIntoSceneProfile`）共用同一份生效解析：
+ * 两者写的是同一份场景档，各解析一次 = 两个「档名是什么」的判据会各自漂。
  * @throws entities 键不在/不唯一、两来源并存、档名拼不成路径、读回不含给定值
  */
 void applyDeliveryEntitiesGate(const std::string& dir, const ProfileOpts& o)
@@ -216,15 +219,16 @@ void applyDeliveryEntitiesGate(const std::string& dir, const ProfileOpts& o)
             "——装进场景的是哪个实体都不知道，拒绝生成");
     std::string file = "scene.lua";
     std::string text = readTextFile(dir + "/" + file);
-    const std::string profileName = deliverySceneProfileName(text);
+    const std::string profileName = deliveryEffectiveSceneProfileName(dir);
     if (!profileName.empty()) {
         if (hasTopLevelKey(text, "entities"))
-            throw std::runtime_error("scene.lua 同时写了顶层 `entities` 与 `scene_profile`"
+            throw std::runtime_error("scene.lua 同时写了顶层 `entities` 与生效场景档（"
+                + profileName + "）"
                 "——引擎判为两来源冲突（启动错误）。本门不替你猜哪份是真的，先删其中一份");
         file = "scenes/" + profileName + ".lua";
         text = readTextFile(dir + "/" + file);
     } else if (!hasTopLevelKey(text, "entities")) {
-        throw std::runtime_error("scene.lua 既没有顶层 `entities` 也没有 `scene_profile`"
+        throw std::runtime_error("scene.lua 既没有顶层 `entities` 也没有生效 `scene_profile`"
             "——装靶的位置不存在（写进空气 = 判据照跑而场景没换），拒绝生成");
     }
     overrideTopLevelValue(text, file, "entities", "{ " + o.deliveryEntitiesLua + " }");

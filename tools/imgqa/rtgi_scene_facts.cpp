@@ -17,6 +17,7 @@
 #include "rtgi_hits.h"
 
 #include "engine_lua_edit.h"  // countTableKeyHits（同名键的文本层计数）
+#include "engine_profile_camera.h"  // deliveryEffectiveSceneProfileName（playground profile / scene_profile 同一生效口径）
 #include "imgqa.h"
 #include "imgqa_lua_data.h"
 
@@ -460,6 +461,25 @@ void loadGridParams(const std::string& configDir, RtgiSceneFacts& facts)
                 + ": rtgi.grid.aabb_max 必须逐分量 > aabb_min");
 }
 
+/// 按生效场景档装 entities：声明 shader_playground 的交付配置读 playground.lua 当前 profile
+/// 的 scene_profile；未声明的 qa 目录回落 scene.lua（与引擎启动投影同一条规则）。有生效档 =
+/// 走引擎组合链；没有 = 保留原来的严格 Lua 解析（坏数据用例依赖它的严格面）。
+void loadEntitiesFromConfig(const std::string& configDir, const LuaValue& sceneRoot,
+    const std::vector<LoadedPreset>& presets, RtgiSceneFacts& facts)
+{
+    const std::string effectiveProfile = deliveryEffectiveSceneProfileName(configDir);
+    if (effectiveProfile.empty() && sceneRoot.find("scene_profile") == nullptr) {
+        loadEntities(sceneRoot, presets, facts);
+        return;
+    }
+    auto composed = effectiveProfile.empty()
+        ? loadSceneConfig(configDir + "/scene.lua")
+        : loadSceneConfigProfile(configDir + "/scene.lua", effectiveProfile);
+    if (!composed)
+        throw std::runtime_error("scene.lua: " + composed.error().message);
+    loadEntitiesComposed(composed->entities, presets, facts);
+}
+
 RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
     const std::string& presetPathOverride)
 {
@@ -469,16 +489,7 @@ RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
         : presetPathOverride;
     const std::vector<LoadedPreset> presets = loadPresets(presetPath);
     const LuaValue sceneRoot = parseLuaFile(configDir + "/scene.lua");
-    // 有 scene_profile = entities 走引擎的组合链（scene.lua + 场景档 → SceneConfig::entities），
-    // 与引擎同一条访问路径；没有 = 保留原来的严格 Lua 解析（坏数据用例依赖它的严格面）。
-    if (sceneRoot.find("scene_profile") != nullptr) {
-        auto composed = loadSceneConfig(configDir + "/scene.lua");
-        if (!composed)
-            throw std::runtime_error("scene.lua: " + composed.error().message);
-        loadEntitiesComposed(composed->entities, presets, facts);
-    } else {
-        loadEntities(sceneRoot, presets, facts);
-    }
+    loadEntitiesFromConfig(configDir, sceneRoot, presets, facts);
     // 债-172：environment.hdr（缺段 = 无环境 ⟹ 天空判据点名"无天空可判"）
     if (const auto* envT = sceneRoot.find("environment"); envT != nullptr)
         if (const auto* hdr = envT->find("hdr");

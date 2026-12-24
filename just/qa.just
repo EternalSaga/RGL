@@ -52,9 +52,9 @@ shot *ARGS="":
 
 # 画面双基线（基线一 外景 GI imgqa wetground 机位 / 基线二 室内 DI）：定义与锚 → docs/画面基线.md
 baseline-ext:
-    @python tools/smoke.py shot --name baseline1_ext_gi --start-frame 64 --set 'scene:scene_profile="bistro_exterior_wetground"'
+    @python tools/smoke.py shot --name baseline1_ext_gi --start-frame 64 --set 'playground:profile="anchor_ext"'
 baseline-int:
-    @python tools/smoke.py shot --name baseline2_int_di --start-frame 64 --set 'scene:scene_profile="bistro_interior"' --set rtgi.di=true
+    @python tools/smoke.py shot --name baseline2_int_di --start-frame 64 --set 'playground:profile="anchor_int"'
 baseline: baseline-ext baseline-int
 
 # 口径 → tools/regress.py docstring；逐位哈希只作旁证；时域档必须 --start-frame

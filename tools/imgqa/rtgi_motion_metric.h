@@ -182,7 +182,7 @@ struct RtgiSpikeProminence {
  * `target − position` 当视线参考方向、以及 `GET /` 的帧数差。为什么视线方向从 target−position
  * 拿、而不由回显的 yaw/pitch 反算：后者等于在工具里再抄一遍引擎的 `cameraForward` 三角式
  * （「复制引擎公式会漂」= `Engine::cameraPoseDegrees` 注释里为反解 pitch 记过的同一课）；
- * 而引擎自己保证 fps 下 target 与 yaw/pitch 一致（`debug_rpc_camera.cppm::rpcCameraJson` 头注：
+ * 而引擎自己保证 fps 下 target 与 yaw/pitch 一致（`rgl/base/camera_rpc.cppm::rpcCameraPoseJson` 头注：
  * 写入即经 `cameraAimAt` 换算），推拉门又**同步**平移 position/target（`applyFrameDrivenDolly`）
  * ⟹ 这对点的差正是那条视线，且整段连拍内**逐位不变**。
  * 为什么沿视线分量与侧向残差要**分开**报：只看 |Δposition|/帧数 无法区分「沿视线推拉」与「相机

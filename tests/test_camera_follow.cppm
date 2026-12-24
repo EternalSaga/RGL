@@ -18,8 +18,8 @@ export module test_camera_follow;
  *  M4  只平移 target 忘了 position                                    → 刚体平移（offset 不变）用例红
  *  M5  smoothing=0 不特判硬跟随                                       → 硬跟用例红
  *  M6  applyCameraActions 用 orbit 以外的键判拖拽                      → 纯函数拖拽用例红
- *  M7  丢掉 debug_log_pose.pressed 边沿                               → 边沿用例红（日志计数）
- *  M8  cameraSystem 改回直接读设备快照（绕过 InputActions）           → registry 夹具用例红（没装该 ctx）
+ *  M7  cameraSystem 无 CameraControlHook 时仍消费 InputActions           → 无 hook 反向用例红（回合内核默认）
+ *  M8  cameraSystem 忽略 CameraControlHook::step（有 hook 也不消费）      → hook 夹具用例红（动作不生效）
  *  M9  applyCameraFollowRig 不校验 target.valid（拿默认点写相机）      → 无目标逐位不动用例红
  *  M10 applyCameraFollowRig 的 position.y 漏 height / 改成累加          → 固定高度用例红
  *  M11 rotate=false 仍读 look_x                                       → 不抢键用例红
@@ -87,6 +87,16 @@ Camera baseCamera() {
 void simulate(Camera& camera, const CameraFollowTarget& follow, float dt, int frames) {
 	for (int i = 0; i < frames; ++i)
 		applyCameraFollow(camera, follow, dt);
+}
+
+/** 模拟当前相机 owner 控制器：注册 CameraControlHook，读 InputActions 并调通用动作消费函数。 */
+void installCameraActionOwner(entt::registry& rg) {
+	rg.ctx().emplace<CameraControlHook>(CameraControlHook{
+		.step = [](Camera& camera, entt::registry& registry, float dt) {
+			const auto* actions = registry.ctx().find<InputActions>();
+			if (actions != nullptr)
+				applyCameraActions(camera, *actions, dt, nullptr);
+		}});
 }
 
 bool samePose(const Camera& a, const Camera& b) {
@@ -204,7 +214,7 @@ TEST_CASE("相机动作：fps 平移吃动作值 × fpsSpeed × dt，方向与 f
 		expectNear(camera.position[k] - baseCamera().position[k], want[k], 1e-5, 1e-5);
 }
 
-TEST_CASE("cameraSystem：只装 Camera/InputActions/CameraFollowTarget 就能跟目标（无需设备快照）") {
+TEST_CASE("cameraSystem：装入 CameraControlHook 的 owner 消费动作并跟随目标（无需设备快照）") {
 	entt::registry rg;
 	auto& camera = rg.ctx().emplace<Camera>(baseCamera());
 	auto& actions = rg.ctx().emplace<InputActions>();
@@ -213,10 +223,27 @@ TEST_CASE("cameraSystem：只装 Camera/InputActions/CameraFollowTarget 就能�
 	follow.point = glm::dvec3{2.0, 0.0, 0.0};
 	follow.smoothing = 10.0f;
 	actions.set("zoom", ActionValue{.value = 1.0f, .held = true});
+	installCameraActionOwner(rg);
 	cameraSystem(rg, 0.1f);
 	CHECK(camera.target.x > 0.0);                     // 跟随真的生效
 	CHECK(camera.target.x < follow.point.x);          // 是平滑不是硬跟随
 	expectNear(glm::length(camera.position - camera.target), 3.0 * 0.97, 0.0, 1e-5);
+}
+
+TEST_CASE("cameraSystem：无 CameraControlHook 不消费 InputActions（无 owner ≠ 内核默认）；有 hook 才消费") {
+	entt::registry rg;
+	auto& camera = rg.ctx().emplace<Camera>(baseCamera());
+	auto& actions = rg.ctx().emplace<InputActions>();
+	actions.set("zoom", ActionValue{.value = 1.0f, .held = true});
+	actions.set("orbit", ActionValue{.value = 1.0f, .held = true});
+	actions.set("look_x", ActionValue{.value = 20.0f, .held = true});
+	const Camera before = camera;
+	cameraSystem(rg, 0.016f);
+	// 反向/阳性锚点：没有 owner 的 CameraControlHook 时动作一个字节都不消费（不是回落到内核默认）。
+	CHECK(samePose(camera, before));
+	installCameraActionOwner(rg);
+	cameraSystem(rg, 0.016f);
+	CHECK(camera.position != before.position);  // 同一输入经 owner hook 真的消费
 }
 
 TEST_CASE("合成手柄快照 → 默认动作表 → cameraSystem：左摇杆前进、右摇杆+肩键轨道公转") {
@@ -236,6 +263,7 @@ TEST_CASE("合成手柄快照 → 默认动作表 → cameraSystem：左摇杆�
 	camera.mode = CameraMode::Fps;
 	camera.fpsSpeed = 10.0f;
 	rg.ctx().emplace<InputActions>() = actions;
+	installCameraActionOwner(rg);
 	cameraSystem(rg, 0.1f);
 	// fpsSpeed 10 × dt 0.1 × forward.value ≈ 1 m 沿 -z（默认 yaw=0）
 	expectNear(camera.position.z - 3.0, -1.0, 0.0, 1e-4);

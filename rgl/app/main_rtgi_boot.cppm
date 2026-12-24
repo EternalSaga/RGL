@@ -23,7 +23,6 @@ import main;  // 分区 impl 单元显式 import 主接口（clang 不给隐式�
 import :rtgi;  // collectRtgiInstanceColors / Materials / Geometries / Masks（数据整形分区）
 import :rtgi_emissive;  // runRtgiEmissiveBake（自发光探针场启动期驱动）
 import :skinned_boot;  // 骨骼动画 C1：动态 BLAS 启动装配 + 准入合同（独立生命周期阶段，见该分区文件头）
-import :cell_style;  // cellStyleEnvSource（天空表与可见环境同源的唯一来源判据）
 import rlstd;
 import scene_context;  // MeshRef / MaterialRef / Transform / Camera / NextObjectSlot / RtgiTlasSnapshot
 import asset_table;    // MeshAsset::vertexBuffer / MaterialAsset::baseColor
@@ -845,11 +844,11 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 		std::optional<RtGtBounce>& rtGtBounce, std::optional<RtGtPixel>& rtGtPixel,
 		std::optional<RtgiSurfaceProbe>& rtgiSurfaceProbe,
 		std::optional<RtgiSurfaceBake>& rtgiSurfaceBake) {
-	// 🔴 天空表 HDR 来源 = **生效**环境来源，不是 scene.lua 的静态值：CellMap 首版 doc 已在
-	// 本函数之前应用（main:scene_world 的启动序），style 若换过 HDR，env cubemap 已是新的；
+	// 🔴 天空表 HDR 来源 = **生效**环境来源，不是 scene.lua 的静态值：子系统首版数据已在
+	// 本函数之前应用（main:scene_world 的启动序），若子系统换过 HDR，env cubemap 已是新的；
 	// 三处天空表消费者（网格烘焙 / GT 天空 / 表面烘焙）再各读一次 scene.lua 就会让 GI 与
-	// 可见环境各指一份 HDR（静默分叉）。空 = 适配层未装配/没换过 ⟹ 回落场景配置。
-	const std::string styleHdr = cellStyleEnvSource(registry);
+	// 可见环境各指一份 HDR（静默分叉）。空 = 子系统未声明/未换过 ⟹ 回落场景配置。
+	const std::string styleHdr = subsystemEffectiveEnvSource(registry);
 	const std::string& skyHdr = styleHdr.empty() ? configs.scene.environment.hdr : styleHdr;
 	// 骨骼动画 C1：动态 BLAS 必须在实体注册之后、TLAS 之前建好（内含准入合同与启动日志）。
 	// 门关 = 首行早退零调用（animation.enabled=false 或 rtgi 门关，出厂锚逐位不变）。

@@ -34,14 +34,15 @@ import vulkan_window;   // SDLWindow（建窗产物 + pixelSize/getWidth 口径�
 import camera_config;   // loadCameraConfig
 import input_map;       // loadInputMap（configs/input.lua；缺文件 = 内置默认 + warn 一次）
 import external_viewport;  // ExternalViewport（wx 原生 Wayland 外部 surface 的尺寸/缩放）
-import scene_config;    // loadSceneConfig
+import scene_config;    // loadSceneConfig / loadSceneConfigProfile
 import vkerror;         // Error（loadConfigChecked 的 expected 形参类型）
 import runtime_config;  // loadRuntimeConfig + RuntimeConfig（窗口/headless 尺寸键）
 import diagnostics;     // loadDiagnosticsConfig + setDiagnostics（启动期单例唯一写入点）
 import shadow_config;   // loadShadowConfig + setShadowConfig（批 N6b 回灌）
 import sim_config;      // SimTuning / parseSimTuning（确定性 T1a 时间参数）
-import audio_config;    // 可选 audio.lua 的解析（缺文件 = 不挂载；解析错 = 启动报错）
-import lua_config;      // loadLuaConfigFile（sim.lua / audio.lua 的文件读取点）
+import audio_config;    // 按 subsystems.lua 声明装载的 audio.lua 解析
+import subsystem_manifest;  // 受支持子系统清单 + subsystems.lua 子集校验（声明才挂载）
+import lua_config;      // loadLuaConfigFile（sim.lua / audio.lua / subsystems.lua 的文件读取点）
 import rllogger;
 
 namespace RGL {
@@ -92,26 +93,153 @@ void logStartupError(std::string_view message) {
 }
 
 /**
- * 可选 audio.lua：文件不存在 = 外层有值且内层空（不挂载）；存在 = 严格读取并解析。
- * 解析失败在函数内记 error 并返回空外层（启动失败，点名路径/键），不静默回落到无音频。
- * @return 空 = 启动失败；有值 = 内层 optional 为音频配置（nullopt = 无 audio.lua）
+ * subsystems.lua 的文件读取 + 清单校验（唯一装载点；缺文件/语法错/校验错都是启动失败）。
+ * @param path subsystems.lua 完整路径（调用点给 configPath("subsystems.lua")）
+ * @return 选中的子系统；失败 = ConfigLoadFailed（消息带路径与条目/键归因）
  */
-std::optional<std::optional<AudioConfig>> loadOptionalAudioConfig() {
-	using Result = std::optional<std::optional<AudioConfig>>;
-	const std::string path = configPath("audio.lua");
-	if (!std::filesystem::exists(path))
-		return Result{std::optional<AudioConfig>{}};
+std::expected<SubsystemSelection, Error> loadSubsystemSelection(std::string_view path) {
 	auto loaded = loadLuaConfigFile(path);
-	if (!loaded) {
-		logStartupError(fmt::format("audio config ({}): {}", path, loaded.error()));
-		return std::nullopt;
+	if (!loaded)
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("subsystems config ({}): {}", path, loaded.error())});
+	auto parsed = parseSubsystemManifest(*loaded, supportedSubsystems());
+	if (!parsed)
+		return std::unexpected(Error{parsed.error().code,
+			fmt::format("subsystems config ({}): {}", path, parsed.error().message)});
+	return parsed;
+}
+
+/** 选中条目 → 启动配置里保存的子系统名列表（保声明顺序）。 */
+std::vector<std::string> selectedSubsystemNames(const SubsystemSelection& selection) {
+	std::vector<std::string> names;
+	names.reserve(selection.entries.size());
+	for (const SubsystemEntry& entry : selection.entries)
+		names.push_back(entry.name);
+	return names;
+}
+
+/** 启动日志点名当前声明的子系统名（空集也打一行，供后续门禁核对）。 */
+void logSubsystems(const SubsystemSelection& selection) {
+	auto* logger = RLLogger::getInstance();
+	if (logger == nullptr)
+		return;
+	if (selection.entries.empty()) {
+		logger->info("subsystems: <none>");
+		return;
 	}
+	std::string names;
+	for (const SubsystemEntry& entry : selection.entries) {
+		if (!names.empty())
+			names += ", ";
+		names += entry.name;
+	}
+	logger->info("subsystems: {}", names);
+}
+
+/**
+ * 解析并记录启动 profile 选择（读 playground.lua 经 main:subsystems 中性挂点）。
+ * 失败 = 已日志并返回空外层 optional；内层 nullopt = 未声明子系统的 profile。
+ * @param selection subsystems.lua 校验后的子系统子集
+ * @return 启动 profile 选择；空外层 = 失败
+ */
+std::optional<std::optional<StartupProfileSelection>> loadStartupProfileSelection(
+	const SubsystemSelection& selection) {
+	auto result = loadConfigChecked(resolveSubsystemStartupProfile(selection));
+	if (!result)
+		return std::nullopt;
+	const std::optional<StartupProfileSelection>& profile = *result;
+	if (profile && profile->anchor)
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("anchor profile: 交互相机输入关闭、shader 热重载关闭（结构性约束）");
+	return result;
+}
+
+/**
+ * 启动期输入配置路径选择（wx 编辑器路径优先 input_editor.lua，缺文件回落并 warn）。
+ * @param editorInput wx 编辑器路径（true = 优先 input_editor.lua）
+ * @return 要加载的 input 配置文件名
+ */
+std::string chooseInputConfig(bool editorInput) {
+	if (!editorInput)
+		return "input.lua";
+	if (std::filesystem::exists(configPath("input_editor.lua")))
+		return "input_editor.lua";
+	if (auto* logger = RLLogger::getInstance())
+		logger->warn("editor: {} 不存在，回落 input.lua（左键=轨道；wx 视口的笔画键位冲突）",
+			configPath("input_editor.lua"));
+	return "input.lua";
+}
+
+/**
+ * 加载 runtime.lua 并应用启动 profile 的可选 rtgi_di 覆盖（今天仅 anchor_int）。
+ * @param profile 启动 profile 选择（nullopt = 未声明 profile）
+ * @return 运行配置；失败 = 已日志并返回空 optional
+ */
+std::optional<RuntimeConfig> loadStartupRuntime(
+	const std::optional<StartupProfileSelection>& profile) {
+	auto runtime = loadConfigChecked(loadRuntimeConfig(configPath("runtime.lua").c_str()));
+	if (!runtime)
+		return std::nullopt;
+	if (profile && profile->rtgiDi) {
+		runtime->rtgiDi = *profile->rtgiDi;
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("runtime: rtgi.di={}（startup profile '{}' 的 rtgi_di 覆盖）",
+				*profile->rtgiDi ? "true" : "false", profile->profileName);
+	}
+	return runtime;
+}
+
+/**
+ * 默认运行场景档装载（子系统 profile 选择 + 中性配置装载/投影）：
+ * profile 提供了场景档 override 时走 `loadSceneConfigProfile`（覆盖 scene.lua 的空占位键）；
+ * 未声明 profile 或无 override = 既有 `loadSceneConfig` 路径（行为等价，qa/configs 的
+ * scene_profile 照旧）。
+ * @param profile 启动 profile 选择（nullopt = 未声明子系统 profile）
+ * @return 场景配置；失败 = 已日志并返回空 optional（不静默回落）
+ */
+std::optional<SceneConfig> loadStartupSceneConfig(
+	const std::optional<StartupProfileSelection>& profile) {
+	if (profile && profile->sceneProfile)
+		return loadConfigChecked(
+			loadSceneConfigProfile(configPath("scene.lua"), *profile->sceneProfile));
+	return loadConfigChecked(loadSceneConfig(configPath("scene.lua").c_str()));
+}
+
+/**
+ * 按 subsystems.lua 声明的 config 路径严格读取并解析 audio.lua（不做文件存在性探测：
+ * 声明了 audio 但文件缺失/读失败/解析失败都是启动失败，点名路径）。
+ */
+std::expected<AudioConfig, Error> loadDeclaredAudioConfig(std::string_view path) {
+	auto loaded = loadLuaConfigFile(path);
+	if (!loaded)
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("audio config ({}): {}", path, loaded.error())});
 	auto parsed = parseAudioConfig(*loaded);
-	if (!parsed) {
-		logStartupError(fmt::format("audio config ({}): {}", path, parsed.error().describe()));
+	if (!parsed)
+		return std::unexpected(Error{parsed.error().code,
+			fmt::format("audio config ({}): {}", path, parsed.error().message)});
+	return std::move(*parsed);
+}
+
+/**
+ * 只有 selection 含 audio 才按其 entry.config 路径读取并解析；未声明 audio 时不读
+ * audio.lua（即使文件存在也零挂载，StartupConfigs.audio 保持 nullopt）。
+ * @return 空外层 = 启动失败（错误已日志）；有值 = 内层 optional（nullopt = 未声明 audio）
+ */
+std::optional<std::optional<AudioConfig>> loadAudioConfigForSelection(
+	const SubsystemSelection& selection) {
+	using Result = std::optional<std::optional<AudioConfig>>;
+	const SubsystemEntry* entry = selection.find("audio");
+	if (entry == nullptr)
+		return Result{std::optional<AudioConfig>{}};
+	if (!entry->config.has_value()) {
+		logStartupError("audio config: audio subsystem declared without config path");
 		return std::nullopt;
 	}
-	return Result{std::optional<AudioConfig>{std::move(*parsed)}};
+	auto config = loadConfigChecked(loadDeclaredAudioConfig(configPath(entry->config->c_str())));
+	if (!config)
+		return std::nullopt;
+	return Result{std::optional<AudioConfig>{std::move(*config)}};
 }
 
 /**
@@ -142,29 +270,32 @@ std::optional<std::string> applySceneCameraPose(CameraConfig& cameraCfg,
 
 /** 启动配置加载（错误日志在内）+ setDiagnostics（先于一切 GPU 对象构造）。 */
 std::optional<StartupConfigs> loadAllConfigs(bool editorInput) {
+	// 子系统清单先于其余配置：subsystems.lua 是必需文件，缺文件/语法错/校验错 = 启动失败。
+	auto subsystemResult = loadConfigChecked(loadSubsystemSelection(configPath("subsystems.lua")));
+	if (!subsystemResult)
+		return std::nullopt;
+	logSubsystems(*subsystemResult);
+	// 启动 profile：读完 subsystems.lua 立刻调中性挂点（错误在其它配置/设备之前暴露）。
+	auto profileResult = loadStartupProfileSelection(*subsystemResult);
+	if (!profileResult)
+		return std::nullopt;
+	const std::optional<StartupProfileSelection>& startupProfile = *profileResult;
+	// 默认运行场景档走 profile 投影（无 profile/无 override = 既有 scene.lua 路径）。
+	auto sceneResult = loadStartupSceneConfig(startupProfile);
+	if (!sceneResult)
+		return std::nullopt;
 	auto cameraResult = loadConfigChecked(loadCameraConfig(configPath("camera.lua").c_str()));
 	if (!cameraResult)
 		return std::nullopt;
 	// 动作映射：缺文件不阻塞（qa 配置目录不必各自复制），其它解析错误 = 启动失败点名。
 	// wx 编辑器路径优先 input_editor.lua（左键 = 笔画、右键 = 轨道）；缺它回落普通表并
-	// **喊一行**——静默落回会让"左键一拖就转相机"，看起来像画笔坏了而不是配置没拷到。
-	const char* inputName = "input.lua";
-	if (editorInput) {
-		if (std::filesystem::exists(configPath("input_editor.lua"))) {
-			inputName = "input_editor.lua";
-		} else if (auto* logger = RLLogger::getInstance()) {
-			logger->warn("editor: {} 不存在，回落 input.lua（左键=轨道；wx 视口的笔画键位冲突）",
-				configPath("input_editor.lua"));
-		}
-	}
-	auto inputResult = loadConfigChecked(loadInputMap(configPath(inputName)));
+	// **喊一行**（逻辑在 chooseInputConfig）。
+	const std::string inputName = chooseInputConfig(editorInput);
+	auto inputResult = loadConfigChecked(loadInputMap(configPath(inputName.c_str())));
 	if (!inputResult)
 		return std::nullopt;
-	auto sceneResult = loadConfigChecked(loadSceneConfig(configPath("scene.lua").c_str()));
-	if (!sceneResult)
-		return std::nullopt;
-	// 可选音频配置（独立 audio.lua；缺文件 = 不挂载，坏档 = 启动失败点名）。
-	auto audioResult = loadOptionalAudioConfig();
+	// 音频配置：只有 subsystems.lua 声明 audio 才按其配置路径读取；未声明 = 零挂载。
+	auto audioResult = loadAudioConfigForSelection(*subsystemResult);
 	if (!audioResult)
 		return std::nullopt;
 	// 场景档机位（docs/场景档_plan.md §3.5）：机位是启动期量，loadSceneConfig 已经把场景档
@@ -174,8 +305,9 @@ std::optional<StartupConfigs> loadAllConfigs(bool editorInput) {
 		logStartupError(*error);
 		return std::nullopt;
 	}
-	// 2026-09-08 env→配置：runtime.lua（运行/窗口模式）+ diagnostics.lua（诊断开关单例）
-	auto runtimeResult = loadConfigChecked(loadRuntimeConfig(configPath("runtime.lua").c_str()));
+	// 2026-09-08 env→配置：runtime.lua（运行/窗口模式 + 启动 profile 的 rtgi_di 覆盖）
+	// + diagnostics.lua（诊断开关单例）
+	auto runtimeResult = loadStartupRuntime(startupProfile);
 	if (!runtimeResult)
 		return std::nullopt;
 	auto diagResult = loadConfigChecked(loadDiagnosticsConfig(configPath("diagnostics.lua").c_str()));
@@ -201,9 +333,14 @@ std::optional<StartupConfigs> loadAllConfigs(bool editorInput) {
 		logger->info("sim: mode={} fixed_hz={:.3f} max_sub_steps={} frame_delta_clamp={:.3f}s",
 			simModeName(simResult->mode), simResult->fixedHz, simResult->maxSubSteps,
 			simResult->frameDeltaClampSeconds);
-	return StartupConfigs{std::move(*cameraResult), std::move(*inputResult),
-		std::move(*sceneResult), std::move(*runtimeResult), std::move(*simResult),
-		std::move(*audioResult)};
+	StartupConfigs configs{.camera = std::move(*cameraResult),
+		.input = std::move(*inputResult), .scene = std::move(*sceneResult),
+		.runtime = std::move(*runtimeResult), .sim = std::move(*simResult),
+		.audio = std::move(*audioResult),
+		.subsystems = selectedSubsystemNames(*subsystemResult),
+		.startupProfile = startupProfile ? startupProfile->profileName : std::string{},
+		.anchorProfile = startupProfile.has_value() && startupProfile->anchor};
+	return configs;
 }
 
 /** 建交互窗（headless = nullptr + 日志；show_after ≥ 0 = 隐藏窗启动；建窗失败抛错）。 */

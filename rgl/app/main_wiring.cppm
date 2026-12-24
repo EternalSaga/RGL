@@ -6,6 +6,8 @@ module;
 // 入口模块 main 的分区实现单元（module main:wiring;）——**诊断/热重载挂点装配**
 // （wireHotReload / wireShaderHotReload / wirePicking + 诊断账登记
 // registerDiagnosticReporters，后者随 main:impl 撞 500 行红线自那里挪来）。
+// 子系统帧边界挂点（如文档通道）由 main:scene_world 的 wireFrameBoundaryServices 经
+// 通用挂点 wireSubsystemsFrameBoundary 在 wireHotReload 之后统一接；本分区不点名子系统。
 //
 // 【为什么从 main:scene 拆出来】批 14.5 第三批给 main:scene 加 AO 施加 pass 的装配时撞上
 // 「单文件代码行 ≤500」红线（该文件此前已顶在 500）。红线不是要绕的，是要找缝的：这三个
@@ -204,15 +206,10 @@ void wireInputHotReload(HotReloader& reloader, entt::registry& registry,
  *    裁决与口径在 `applyRtgiDenoiseHotReload`（本函数只登记它，不在这里判哪些键准进）。
  */
 void wireHotReload(entt::registry& registry) {
-	// 编辑器 doc 通道（定义在 main:cell_map）不是文件热重载：即便 config_reload=false 也
-	// 必须接线——关掉文件监视不该让画面退回 scene.lua 写死。
-	// 它排在文件热重载**之后**（装配时追加到链尾）：doc 是编辑期真相，投影应当压过配置
-	// 驱动的写入。三条出口（门关 / 编译期未注入 / 源目录缺）都必须接上，不能靠 return 漏掉。
-	auto wireDocChannel = [&registry] { wireCellMapDrain(registry); };
-	if (!diagnostics().configReload) {
-		wireDocChannel();
-		return;  // 总开关默认关 = 文件监视链零行为变化（红线）；doc 通道已接好
-	}
+	// 子系统帧边界挂点（如文档通道）不在这里接：它们由 wireFrameBoundaryServices 在
+	// wireHotReload 之后统一经通用挂点接，无论本函数因哪条早退返回都不会漏接。
+	if (!diagnostics().configReload)
+		return;  // 总开关默认关 = 文件监视链零行为变化（红线）
 	// 监视源：RGL_CONFIG_DIR 覆盖时优先（测试用一次性配置目录），否则回退编译期源树
 	// configs/（D7——build 副本会被 just build 覆盖复原，监听它无意义）。
 	// env 已设 = 该目录由调用方负责存在性与生命周期。
@@ -225,7 +222,6 @@ void wireHotReload(entt::registry& registry) {
 #else
 		if (auto* logger = RLLogger::getInstance())
 			logger->warn("hot_reload: 编译期未注入 RGL_SOURCE_CONFIG_DIR，热重载关闭");
-		wireDocChannel();
 		return;
 #endif
 	}
@@ -233,7 +229,6 @@ void wireHotReload(entt::registry& registry) {
 	if (!std::filesystem::is_directory(sourceDir, ec)) {
 		if (auto* logger = RLLogger::getInstance())
 			logger->warn("hot_reload: 源 configs 目录不存在（热重载关闭）: {}", sourceDir.string());
-		wireDocChannel();
 		return;
 	}
 
@@ -326,7 +321,6 @@ void wireHotReload(entt::registry& registry) {
 	wirePhysicsScriptHotReload(*reloader, registry);
 
 	appendConfigReloadHook(registry, [r = std::move(reloader)] { r->poll(); });
-	wireDocChannel();  // 链尾：doc 投影压过配置驱动的写入
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("hot_reload: 已启动，监视源树 {}"
 			"（scene.lua / camera.lua / input.lua / log_level.json / runtime.lua 的 rtgi.denoise 那九枚 /"
@@ -338,12 +332,18 @@ void wireHotReload(entt::registry& registry) {
  * wireShaderHotReload 定义（契约见 main.cppm 接口注释）。复用 ConfigReloadHook
  * 帧边界挂点：config_reload 已挂 = 组合追加（配置链先跑），否则独占 emplace；
  * reloader 所有权在闭包内（ctx 活多久它活多久，同 10.3 模式）。init 失败
- * （编译期三件套缺失 / 基线 SPV 读不到）= 降级关，ShaderHotReloader 内部已日志。
+ * （清单/编译期路径缺失或解析失败）= 降级关，ShaderHotReloader 内部已日志。
  */
 void wireShaderHotReload(entt::registry& registry, ShaderRegistry& pipelines,
 	RenderBackEnd& backEnd) {
 	if (!diagnostics().shaderReload)
 		return;  // 总开关默认关 = 零行为变化（红线）
+	if (!subsystemShaderHotReloadAllowed(registry)) {
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("shader hot reload: 关闭原因 = 锚点 profile（结构性禁用，"
+				"即使 diagnostics.shader_reload=true）");
+		return;  // 不构造/不启动热重载
+	}
 	auto reloader = std::make_shared<ShaderHotReloader>(pipelines, backEnd.renderer,
 		backEnd.dgc.get(), backEnd.dgcStatic.get());
 	if (!reloader->init())
@@ -434,7 +434,7 @@ std::unique_ptr<PickingService> wirePicking(entt::registry& registry, Resources&
 		renderer.getRenderGraphRef());
 	renderer.setPickingService(service.get());
 	PickingHook hook;
-	// 编辑器会话里选中只有一个权威：CellMap 驱动经 view 快照写 `SelectedObject`。
+	// 编辑器会话里选中只有一个权威：编辑器驱动经 view 快照写 `SelectedObject`。
 	// GPU 点选服务仍留在图里（highlight pass 与它同门），但不再发拾取请求——两个写者会让
 	// 选中的摆放被地形或单个成员图元覆盖（实测：点中草后整片地形变亮，因为 id pass 命中的
 	// 是它身后的地形）。没有 EditorUiLink（普通场景 / QA 探针）时行为不变。

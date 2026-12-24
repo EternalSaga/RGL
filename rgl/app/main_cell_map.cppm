@@ -20,19 +20,23 @@ module;
  *   · `wireCellMapDrain`（帧边界装配段）：试玩接线 → 追加帧首 drain（之后的交互更新）。
  *
  * ## 模式边界
- * 两段由不同调用点接：第一段 `wireCellMapStartup` 由 main:scene_world 在实体注册之后、
- * RT 装配之前调用；第二段 `wireCellMapDrain` 由 `wireHotReload` 末尾调用（帧边界装配段）。
- * 第一段入口先用唯一的 `cellMapDocPresent()` 判据检查 `configDir()/data/cell_map.lua`：
- * 存在 ⟹ 编辑器场景，按下面三形态之一驱动；不存在 ⟹ 纯 scene.lua 场景，不接线
- * （通道也不进 ctx）。wx 面板只认 ctx 里的 `EditorChannel`，不关心是哪形态。
+ * 两段由通用子系统生命周期挂点接（声明 `cellmap` 才会分发，见 main:subsystems）：
+ * 第一段 `wireCellMapStartup` 由 `wireSubsystemsBeforeRtgi` 在实体注册之后、RT 装配之前调用；
+ * 第二段 `wireCellMapDrain` 由 `wireSubsystemsFrameBoundary` 在帧边界装配段调用
+ * （排在文件热重载之后）。
+ * 子系统已声明 ⟹ 文档缺失/读取/解析失败是**启动期响亮错误**（抛 `std::runtime_error`
+ * 点名路径/原因；换场预检 `precheckCellMapDoc` 返回错误串），不再按文件存在与否静默回落
+ * 纯 scene.lua 场景（隐式文档判据已删除）。未声明 cellmap = 本分区一行都不执行。
+ * wx 面板只认 ctx 里的 `EditorChannel`，不关心是哪形态。
  *
  * ## 首版 doc 的两条来源（P2 起地形归 doc；旧式 terrain_source 仅作导入/迁移输入）
  * `parseCellMapSource` 先把 Lua 源码按 `CellMapParseLimits` 解析成根表，再由 `parseCellMapDoc`
  * 分一次流：根表带旧式 `terrain_source` ⟹ `importTerrainDoc`（读同目录 sidecar → 解析 →
  * 与 doc 合并成自包含整图 + `terrain_mesh`/`terrain_mesh_hash` provenance → mesh 全文件 SHA1
  * 对账，mesh 按 **CWD** 相对解析；sidecar 只作导入输入，运行期不再依赖它）；不带 ⟹
- * `parseCellMap` 直接读自包含 doc（含地形列/links/provenance）。两条路失败都 warn + 不接线，
- * **不回落**（回落到"当普通 doc 解析"会发布一张合法的全零整图）。帧首 drain 载荷是
+ * `parseCellMap` 直接读自包含 doc（含地形列/links/provenance）。两条路失败都返回错误串
+ * （启动期抛 / 换场预检拒），**不回落**（回落到"当普通 doc 解析"会发布一张合法的全零整图）。
+ * 帧首 drain 载荷是
  * `toLuaSource` 的规范化自包含整图（无 terrain_source），统一走 `parseCellMapLua`；
  * 保存（编辑器 Ctrl+S/按钮）也写同一份自包含规范化 doc，因此写侧与读侧是同一格式。
  *
@@ -53,7 +57,8 @@ module;
  */
 export module main:cell_map;
 
-import main;              // configDir / cellMapDocPresent / wireCellMapDrain / publishSessionPaths 声明
+import main;              // configDir / publishSessionPaths 声明
+import scene_config;      // SceneConfig（cellMapPath 来源）
 import :cell_map_ui;      // CellMapUiDriver（wx 面板/鼠标 → 会话命令）
 import :cell_map_probe;   // cellProbeFromEnv / driveCellProbe / CellProbeContext（无头验收）
 import :play;             // P3-play：wirePlay（试玩层接线，装配期四件事，无玩法）
@@ -67,6 +72,7 @@ import editor_ui_link;    // EditorUiLink（引擎内部 gizmo/状态面；只�
 import editor_protocol;   // EditorProtocol（wx 协议：资产表/观测/命令；面板的唯一控制面）
 import lua_config;        // parseLuaConfig（payload = Lua 源码文本）
 import camera;            // Camera（探针的视角回显）
+import :cell_map_camera;  // CellMap 相机输入控制权（CameraControlHook 注册分区）
 import scene_context;     // SelectedObject（view 选中 → objectSlot 的唯一落点）
 import mesh_cell_map;     // CellMap 类型（parseCellMap 的返回类型，io 分区不重导出）
 import mesh_cell_map_io;  // parseCellMap（CellMap wire format 的唯一裁决）+ readTerrainSource（分流判据）
@@ -123,17 +129,15 @@ std::string assetIdList(std::span<const PlacementAssetInfo> assets) {
 	return ids;
 }
 
-/** 当前场景的 doc 相对路径（ctx 的 CellMapDocPath；缺省 = 旧单场景路径）。 */
-std::string activeCellMapRelativePath(entt::registry& registry) {
-	if (const auto* slot = registry.ctx().find<CellMapDocPath>();
-		slot != nullptr && !slot->path.empty())
-		return slot->path;
-	return std::string{kCellMapPath};
+/** doc 完整路径 = 配置目录 + 场景档给的相对路径。 */
+std::string cellMapConfigPath(std::string_view relativePath) {
+	return configDir() + "/" + std::string{relativePath};
 }
 
-/** 当前场景的 doc 完整路径 = 配置目录 + 场景档给的相对路径。 */
-std::string cellMapConfigPath(entt::registry& registry) {
-	return configDir() + "/" + activeCellMapRelativePath(registry);
+/** 唯一一份文档存在性检查（只在 cell_map 子系统内部用：声明了子系统就必须有可读 doc）。 */
+bool cellMapDocPresent(std::string_view relativePath) {
+	std::ifstream marker(cellMapConfigPath(relativePath));
+	return static_cast<bool>(marker);
 }
 
 /**
@@ -148,19 +152,19 @@ std::string terrainSidecarPath(std::string_view docRelativePath, std::string_vie
 	return configDir() + "/" + directory + std::string{fileName};
 }
 
-/** 装配期 warn（terrain 导入路径专用；`warnCellMap` 在本分区里定义在后面，这里看不到）。 */
+/** 装配期 warn（terrain 导入路径专用）。 */
 void warnTerrain(std::string_view message) {
 	if (auto* logger = RLLogger::getInstance())
 		logger->warn("cell_map: {}", message);
 }
 
-/** 读配置目录下的 doc 源码；读不到 = warn + nullopt（不静默回落到纯场景驱动）。 */
-std::optional<std::string> readCellMapSource(const std::string& path) {
+/** 读配置目录下的 doc 源码；读不到 = warn + 错误串（声明了 cellmap 就是启动失败）。 */
+std::expected<std::string, std::string> readCellMapSource(const std::string& path) {
 	std::ifstream in(path, std::ios::binary);
 	if (!in) {
 		if (auto* logger = RLLogger::getInstance())
-			logger->warn("cell_map: 读不到 {}（不回落到纯场景驱动）", path);
-		return std::nullopt;
+			logger->warn("cell_map: 读不到 {}（cellmap 子系统已声明，需提供可读文档）", path);
+		return std::unexpected(fmt::format("读不到文档 {}", path));
 	}
 	return std::string(std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{});
 }
@@ -174,33 +178,38 @@ std::optional<std::string> readCellMapSource(const std::string& path) {
  * 全零整图（doc 里没有列），画面上是「地形没了但编辑器照常开」，比响亮失败难查一个量级。
  * 成功打一行读数（来源文件 / 格数 / links 条数 / 哈希核对）——排查"导入到哪一步"只看这一行。
  */
-std::optional<CellMap> importTerrainDoc(const LuaTable& docRoot, std::string_view fileName,
-	std::string_view docRelativePath) {
+std::expected<CellMap, std::string> importTerrainDoc(const LuaTable& docRoot,
+	std::string_view fileName, std::string_view docRelativePath) {
 	const std::string sidecarPath = terrainSidecarPath(docRelativePath, fileName);
 	const auto source = readCellMapSource(sidecarPath);
 	if (!source)
-		return std::nullopt;
+		return std::unexpected(source.error());
 	auto sidecarRoot = parseLuaConfig(*source, sidecarPath);
 	if (!sidecarRoot) {
-		warnTerrain(fmt::format("{} 不是合法 Lua（不发布）: {}", sidecarPath, sidecarRoot.error()));
-		return std::nullopt;
+		const std::string error = fmt::format("terrain sidecar {} 不是合法 Lua: {}",
+			sidecarPath, sidecarRoot.error());
+		warnTerrain(error + "（不发布）");
+		return std::unexpected(error);
 	}
 	auto sidecar = parseTerrainSidecar(*sidecarRoot);
 	if (!sidecar) {
-		warnTerrain(fmt::format("{} 不是合法 terrain sidecar（不发布）: {}", sidecarPath,
-			sidecar.error().message));
-		return std::nullopt;
+		const std::string error = fmt::format("terrain sidecar {} 不是合法 terrain sidecar: {}",
+			sidecarPath, sidecar.error().message);
+		warnTerrain(error + "（不发布）");
+		return std::unexpected(error);
 	}
 	auto merged = mergeTerrainDoc(docRoot, *sidecar);
 	if (!merged) {
-		warnTerrain(fmt::format("doc 与 {} 合并失败（不发布）: {}", sidecarPath,
-			merged.error().message));
-		return std::nullopt;
+		const std::string error = fmt::format("doc 与 {} 合并失败: {}", sidecarPath,
+			merged.error().message);
+		warnTerrain(error + "（不发布）");
+		return std::unexpected(error);
 	}
 	if (auto hash = verifyTerrainMeshHash(sidecar->mesh, sidecar->meshHash); !hash) {
-		warnTerrain(fmt::format("{} 的 mesh 对账失败（不发布）: {}", sidecarPath,
-			hash.error().message));
-		return std::nullopt;
+		const std::string error = fmt::format("{} 的 mesh 对账失败: {}", sidecarPath,
+			hash.error().message);
+		warnTerrain(error + "（不发布）");
+		return std::unexpected(error);
 	}
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("cell_map: terrain 导入 {} ⟹ {}×{} = {} 格，links {} 条，摆放 {} 条，"
@@ -216,43 +225,40 @@ std::optional<CellMap> importTerrainDoc(const LuaTable& docRoot, std::string_vie
  * （与 `parseCellMap` 的拒同一份实现）。键在场但值脏（非串/空串）⟹ 条件不成立、交回普通路径，
  * 由 `parseCellMap` 去点那条错：错误串的措辞只许有一处。
  */
-std::optional<CellMap> parseCellMapDoc(const LuaTable& root, const std::string& path,
-	std::string_view docRelativePath) {
+std::expected<CellMap, std::string> parseCellMapDoc(const LuaTable& root,
+	const std::string& path, std::string_view docRelativePath) {
 	if (auto fileName = readTerrainSource(root); fileName && fileName->has_value())
 		return importTerrainDoc(root, **fileName, docRelativePath);
 	auto map = parseCellMap(root);
 	if (!map) {
+		const std::string error = fmt::format("{} 不是合法 doc: {}", path, map.error().message);
 		if (auto* logger = RLLogger::getInstance())
-			logger->warn("cell_map: {} 不是合法 doc（不发布）: {}", path, map.error().message);
-		return std::nullopt;
+			logger->warn("cell_map: {}（不发布）", error);
+		return std::unexpected(error);
 	}
 	return std::move(*map);
 }
 
-/** Lua 源码 → CellMap；解析两步任一步失败 = warn + nullopt（不发布半份 doc）。 */
-std::optional<CellMap> parseCellMapSource(const std::string& source, const std::string& path,
-	std::string_view docRelativePath) {
+/** Lua 源码 → CellMap；解析两步任一步失败 = warn + 错误串（不发布半份 doc）。 */
+std::expected<CellMap, std::string> parseCellMapSource(const std::string& source,
+	const std::string& path, std::string_view docRelativePath) {
 	auto root = parseCellMapLuaRoot(source, path);
 	if (!root) {
+		const std::string error = fmt::format("{} 解析失败: {}", path, root.error().message);
 		if (auto* logger = RLLogger::getInstance())
-			logger->warn("cell_map: {} 解析失败（不发布）: {}", path, root.error().message);
-		return std::nullopt;
+			logger->warn("cell_map: {}（不发布）", error);
+		return std::unexpected(error);
 	}
 	return parseCellMapDoc(*root, path, docRelativePath);
 }
 
-/** 按相对路径装载首版 doc：读源码 + 两步解析；失败 warn 并返回（调用方停止接线）。 */
-std::optional<CellMap> loadInitialCellMapAt(std::string_view relativePath) {
-	const std::string path = configDir() + "/" + std::string{relativePath};
+/** 按相对路径装载首版 doc：读源码 + 两步解析；失败返回错误串（调用方大声失败）。 */
+std::expected<CellMap, std::string> loadInitialCellMapAt(std::string_view relativePath) {
+	const std::string path = cellMapConfigPath(relativePath);
 	auto source = readCellMapSource(path);
 	if (!source)
-		return std::nullopt;
+		return std::unexpected(source.error());
 	return parseCellMapSource(*source, path, relativePath);
-}
-
-/** 当前场景（ctx 的 CellMapDocPath）首版 doc。 */
-std::optional<CellMap> loadInitialCellMap(entt::registry& registry) {
-	return loadInitialCellMapAt(activeCellMapRelativePath(registry));
 }
 
 
@@ -411,6 +417,7 @@ struct CellMapDrainState {
 	std::shared_ptr<Camera> camera;
 	std::shared_ptr<const PlacementAssetCatalog> catalog;
 	std::shared_ptr<ModeHost> modeHost;  ///< 只有编辑器外壳（协议在场）才非空
+	std::string docRelativePath = std::string{kCellMapPath};  ///< 本场景 doc 相对路径（场景档来源）
 	CellProbeKind probeKind = CellProbeKind::None;
 	uint64_t frame = 0;              ///< 帧首 drain 的帧号（从 1 起）
 	uint64_t lastAppliedDocGen = 0;  ///< 成功应用过的最大 doc 发布序号
@@ -448,7 +455,7 @@ std::function<void()> makeCellMapDrain(entt::registry& registry,
 	// 原型取首条目，由驱动内部定。
 	auto driver = interactive ? std::make_shared<CellMapUiDriver>(
 		registry, *state->channel, *ui, *protocol, *state->modeHost, *state->session,
-		state->catalog, state->runtime, cellMapConfigPath(registry)) : nullptr;
+		state->catalog, state->runtime, cellMapConfigPath(state->docRelativePath)) : nullptr;
 	return [&registry, state, driver, probeCtx, ui, protocol, probing] {
 		++state->frame;
 		// 外壳模式命令先于本帧编辑命令：切到试玩后，同帧稍后的编辑命令会被模式门拒绝。
@@ -474,19 +481,19 @@ std::function<void()> makeCellMapDrain(entt::registry& registry,
 
 }  // namespace
 
-/** 装载前预检（契约见 main.cppm）：复用首版 doc 的同一条解析链，不发布、不建池。 */
-std::optional<std::string> precheckCellMapDoc(std::string_view relativePath) {
+/**
+ * CellMap 文档的装载前预检（由 main:subsystems 的 `precheckSubsystemsScene` 在 cellmap 声明时调用）：
+ * 复用首版 doc 的同一条解析链，不发布、不建池。文档缺失/解析失败 = 返回含路径与原因的可读错误串。
+ */
+export std::optional<std::string> precheckCellMapDoc(std::string_view relativePath) {
+	const std::string path = cellMapConfigPath(relativePath);
 	if (!cellMapDocPresent(relativePath))
-		return std::nullopt;
-	if (loadInitialCellMapAt(relativePath))
-		return std::nullopt;
-	return fmt::format("cell_map 文档 '{}' 解析失败（详见上方日志）", relativePath);
-}
-
-/** 装配期 warn（失败串自带归因；抽函数是为了让 wireCellMapStartup 远离认知上限）。 */
-void warnCellMap(std::string_view message) {
-	if (auto* logger = RLLogger::getInstance())
-		logger->warn("cell_map: {}", message);
+		return fmt::format("cell_map 文档 '{}' 不存在（路径 {}；cellmap 子系统已声明）", relativePath,
+			path);
+	if (auto loaded = loadInitialCellMapAt(relativePath); !loaded)
+		return fmt::format("cell_map 文档 '{}' 解析失败（路径 {}）: {}", relativePath, path,
+			loaded.error());
+	return std::nullopt;
 }
 
 /**
@@ -607,51 +614,52 @@ void logCellMapMode(bool interactive, CellProbeKind probeKind) {
 }
 
 /**
- * wireCellMapStartup 定义（契约见 main.cppm 同名声明）。
- * 建通道 → 装载 doc → 建池 → 建会话 → 发布首版 → **就地应用首版** → 状态入 ctx。
- * 任何一步失败都 warn + return：画面保持 scene.lua 注册态，通道仍留在 ctx 供面板接手
- * （失败形态与拆前逐字相同，只是发生得更早）。
+ * wireCellMapStartup 定义（由 main:subsystems 的 `wireSubsystemsBeforeRtgi` 在 cellmap
+ * 声明时调用）。建通道 → 预检/装载 doc → 建池 → 建会话 → 发布首版 → **就地应用首版** → 状态入 ctx。
+ * 子系统已声明 ⟹ doc 缺失/读取/解析失败 = 抛 std::runtime_error（点名路径/原因）；代入位池 /
+ * 会话 / 首版序列化失败同样抛出，不再静默回落 scene.lua 场景。
  */
-export void wireCellMapStartup(entt::registry& registry) {
+export void wireCellMapStartup(entt::registry& registry, const SceneConfig& scene) {
 	EditorProtocol* protocol = findEditorProtocol(registry);
-	// 项目/场景/资产目录：外壳的「打开目录」按钮用。没有 CellMap doc 的纯 scene.lua
-	// 项目也要发布（否则按钮只能空着），因此放在下面的早退之前。
+	// 项目/场景/资产目录：外壳的「打开目录」按钮用。
 	if (protocol != nullptr)
 		publishSessionPaths(*protocol);
-	const std::string docRelativePath = activeCellMapRelativePath(registry);
-	// 共享判据：只有 main:impl 那一处 ifstream 决定是不是 CellMap 模式。
-	if (!cellMapDocPresent(docRelativePath)) {
-		warnCellMap(fmt::format("cellMapDocPresent('{}')=false，不接线（纯 scene.lua 场景）",
-			docRelativePath));
-		return;
-	}
-	// 通道先入 ctx：doc/池/会话失败时外壳仍可接手并看到空通道。
+	const std::string docRelativePath = scene.cellMapPath.empty()
+		? std::string{kCellMapPath} : scene.cellMapPath;
+	const std::string docPath = cellMapConfigPath(docRelativePath);
+	if (!cellMapDocPresent(docRelativePath))
+		throw std::runtime_error(fmt::format(
+			"cell_map: cellmap 子系统已声明，但文档 '{}' 不存在（路径 {}）",
+			docRelativePath, docPath));
+	// 通道先入 ctx：后续步骤若失败，异常展开前外壳仍可看到通道状态。
 	auto channel = std::make_shared<EditorChannel>();
 	registry.ctx().emplace<std::shared_ptr<EditorChannel>>(channel);
-	auto doc = loadInitialCellMap(registry);
+	auto doc = loadInitialCellMapAt(docRelativePath);
 	if (!doc)
-		return;
+		throw std::runtime_error(fmt::format(
+			"cell_map: 文档 '{}' 加载/解析失败（路径 {}）: {}", docRelativePath, docPath,
+			doc.error()));
 	// 一次解析、四处共用（建池 / 帧首 apply / 驱动 / 探针）：同一个 drain 里出现两种资产表
 	// 就是"摆放落到池上但驱动按另一套尺寸拾取"那种难查的错位。
 	const auto catalog = placementCatalog(registry);
 	auto runtime = buildCellMapRuntime(registry, *doc, catalog->entries);
 	if (!runtime) {
 		// buildCellMapRuntime 的错误串自带实际 asset→数量分布（点名，不猜）。
-		warnCellMap(fmt::format("池绑定失败（不发布）: {}", runtime.error()));
-		return;
+		throw std::runtime_error(fmt::format(
+			"cell_map: 文档 '{}' 池绑定失败（路径 {}）: {}", docRelativePath, docPath,
+			runtime.error()));
 	}
 	const size_t placementCount = doc->placements.size();
 	auto sessionOpt = CellMapSession::create(std::move(*doc));
-	if (!sessionOpt) {
-		warnCellMap(fmt::format("建会话失败（不发布）: {}", sessionOpt.error()));
-		return;
-	}
+	if (!sessionOpt)
+		throw std::runtime_error(fmt::format(
+			"cell_map: 文档 '{}' 建会话失败（路径 {}）: {}", docRelativePath, docPath,
+			sessionOpt.error()));
 	auto session = std::make_shared<CellMapSession>(std::move(*sessionOpt));
 	auto firstSnapshot = session->initialSnapshot();
-	if (!firstSnapshot) {
-		warnCellMap("首版 doc 序列化失败（不发布）");
-		return;
-	}
+	if (!firstSnapshot)
+		throw std::runtime_error(fmt::format(
+			"cell_map: 文档 '{}' 首版序列化失败（路径 {}）", docRelativePath, docPath));
 	channel->publishDoc(std::move(*firstSnapshot));  // 首版仍只发一次
 	EditorUiLink* ui = findUiLink(registry);
 	auto state = std::make_shared<CellMapDrainState>();
@@ -660,6 +668,7 @@ export void wireCellMapStartup(entt::registry& registry) {
 	state->runtime = std::make_shared<CellMapRuntime>(std::move(*runtime));
 	state->camera = std::make_shared<Camera>(registry.ctx().get<Camera>());  // 探针视角回显
 	state->catalog = catalog;
+	state->docRelativePath = docRelativePath;
 	state->probeKind = cellProbeFromEnv();
 	// 模式宿主：只有编辑器外壳（有协议）才存在。无外壳路径不建它，行为与之前逐位相同。
 	// 放进 ctx 供 CellMap 驱动与 main:play 的帧槽查询；shared_ptr = 跨帧持有不随 ctx 桶搬家。
@@ -687,12 +696,15 @@ export void wireCellMapStartup(entt::registry& registry) {
 		applyCellMapSnapshot(registry, *snapshot, *state->runtime, state->catalog, *channel,
 			state->lastAppliedDocGen, ui, protocol, state->bindings);
 	registry.ctx().emplace<std::shared_ptr<CellMapDrainState>>(std::move(state));
+	// 相机输入控制权归 CellMap 编辑器 owner（注册 CameraControlHook；判据与过渡口径 → :cell_map_camera）。
+	wireCellMapCameraHook(registry);
 }
 
 /**
- * wireCellMapDrain 定义（契约见 main.cppm 同名声明）。
+ * wireCellMapDrain 定义（由 main:subsystems 的 `wireSubsystemsFrameBoundary` 在 cellmap
+ * 声明时调用，排在文件热重载之后）。
  * 启动期状态（`wireCellMapStartup` 已建好并应用过首版）→ 试玩接线 → 追加帧首 drain。
- * 没有状态 = 没有 doc 或启动期接线失败：一行不接（与拆前的早退同一形态）。
+ * 没有状态 = 启动期失败（已抛出）或未声明 cellmap：一行不接。
  */
 export void wireCellMapDrain(entt::registry& registry) {
 	auto* slot = registry.ctx().find<std::shared_ptr<CellMapDrainState>>();

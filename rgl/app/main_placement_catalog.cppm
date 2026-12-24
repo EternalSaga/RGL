@@ -3,9 +3,11 @@ module;
 #include <fmt/format.h>
 #include <filesystem>
 /**
- * 入口模块 main 的分区实现单元（module main:placement_catalog;）——**资产 sidecar → CellMap
- * 摆放目录**这一族：把已上传模型的 `asset.size` / `asset.groupId` 翻成 `PlacementAssetInfo`
- * 条目，emplace 进 registry.ctx()，并打一行启动读数。
+ * 入口模块 main 的分区接口单元（export module main:placement_catalog;）——**资产 sidecar →
+ * CellMap 摆放目录**这一族：把已上传模型的 `asset.size` / `asset.groupId` 翻成
+ * `PlacementAssetInfo` 条目，emplace 进 registry.ctx()，并打一行启动读数。
+ * 导出面只有 `buildPlacementCatalogFromSidecars`（由 main:subsystems 的通用挂点调用；
+ * 主路径不 import 本分区）。
  *
  * ## 为什么从 main:assets 拆出来（判据 = 职责，不是行数）
  * main:assets 答「scene.lua 里的东西怎么进 GPU，以及按材质/光源烘哪些管线条目」；本单元答
@@ -22,9 +24,9 @@ module;
  * UploadedAssets::models 下标登记，成员表 primAssets 负责映射回物理图元；
  * 单图元场景两者恰好相等 ⟹ 旧配置与旧日志逐位不变。
  */
-module main:placement_catalog;
+export module main:placement_catalog;
 
-import main;  // buildPlacementCatalogFromSidecars 的声明（主接口）
+import main;  // UploadedAssets 类型（主接口）
 import rlstd;
 import mesh_cell_apply;  // PlacementAssetInfo / placementEntryForModel / validateGroupIds
 import rllogger;
@@ -108,7 +110,9 @@ void logPlacementCatalog(const std::vector<PlacementAssetInfo>& entries) {
 }  // namespace
 
 /**
- * buildPlacementCatalogFromSidecars 定义（声明与时序契约见 main.cppm）。
+ * buildPlacementCatalogFromSidecars 定义（由 main:subsystems 的通用挂点
+ * `wireSubsystemsAfterAssets` 在 subsystems.lua 声明 cellmap 时调用：时序契约 =
+ * uploadModelAssets 之后、实体注册与子系统首版应用之前）。
  *
  * ## 为什么这是一条独立的缝（不并进 applySceneDefaultsFromSidecars）
  * 那个函数答「这份资产在场时**场景**默认长什么样」，产物在装配期改写 SceneConfig；
@@ -120,7 +124,8 @@ void logPlacementCatalog(const std::vector<PlacementAssetInfo>& entries) {
  * ⟹ `main:cell_map` 原样用它自己的硬编码原型表。qa/configs/mesh_cell 的场景全是 proc_* 预设
  * （合成模型没有路径、也就没有 sidecar）⟹ 恒走这条回落路（另一半边 = geom 缺省 1.0 除 1 不变）。
  */
-void buildPlacementCatalogFromSidecars(const UploadedAssets& assets, entt::registry& registry) {
+export void buildPlacementCatalogFromSidecars(const UploadedAssets& assets,
+	entt::registry& registry) {
 	std::vector<PlacementAssetInfo> entries;
 	for (size_t i = 0; i < assets.models.size(); ++i)
 		if (const auto entry = placementEntryOf(assets.models[i], static_cast<uint32_t>(i)))

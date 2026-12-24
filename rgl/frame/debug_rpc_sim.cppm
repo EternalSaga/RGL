@@ -10,7 +10,7 @@ module;
  * 输入只有 registry ctx 里那两枚会话状态（`SimSchedule` 帧循环每帧 push、`SimControl` RPC 编辑），
  * 输出是一份 JSON 回包。既不需要 Renderer、也不碰相机 / 参数页 / 截图会话——与分发宿主
  * `debug_rpc_exec_impl` 的「协议装配 + 跨帧会话编排」不同职责。后者当时 409/500
- * 代码行，继续往里塞端点会贴护栏；按既有先例（`debug_rpc_camera` / `debug_rpc_claim` /
+ * 代码行，继续往里塞端点会贴护栏；按既有先例（`debug_rpc_claim` /
  * `debug_rpc_readback`）把单个端点的投影搬成兄弟模块，缝 = 输入输出类型与失效形态：
  * 这里错了是回包字段名/类型/schema 不一致，宿主错了是帧边界时序。
  *

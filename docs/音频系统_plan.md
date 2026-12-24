@@ -12,7 +12,7 @@
 | 挂载点 | 生命周期挂载在 app 层组合根（当前仓库没有单独叫 Runtime Host 的类，承担它的是 `rgl/app` 的 main 及其分区）；base 只放纯契约、配置解析和事件队列 | base 被渲染内核、游戏层和测试共同链接，不能把动态库加载、线程、插件生命周期放进去 |
 | 后端形态 | 独立动态库插件，**接口和插件都用 C++20 module 包装**；热挂载由 app 完成 | 用户选择动态库；沿用 script_spike 已验证的“BMI 契约 + dlopen + `extern "C"` 入口”路线 |
 | 后端实现 | **miniaudio**（vcpkg 已有 0.11.25） | 单头文件、跨平台、内置 WAV/FLAC/MP3、许可证宽松；SDL3 在本项目是静态库，插件再链一份有同进程两份 SDL3 状态的风险 |
-| 配置位置 | 单独一份可选配置文件 **audio.lua**，放在配置目录（村庄试玩 = qa/configs/village_play/audio.lua） | 不往 scene.lua 里塞；文件不存在或关闭 = 不挂载音频 |
+| 配置位置 | 单独一份配置文件 **audio.lua**，放在配置目录（村庄试玩 = qa/configs/village_play/audio.lua），由 **subsystems.lua** 显式声明 `{ name = "audio", config = "audio.lua" }` 才读取 | 不往 scene.lua 里塞；未在 subsystems.lua 声明 audio 或关闭 = 不挂载音频（文件存在也不读） |
 | 游戏逻辑对接 | 游戏逻辑只发**语义事件**（中性事件队列），不 import 音频；事件的音效映射写在 audio.lua | 游戏逻辑完全不认识音频实现 |
 | 移动音效时机 | 每走一格触发一次（`beginStep`，含连续走动的下一格） | 用户拍板；与现有格子状态机天然对齐 |
 | BGM | 用 `/home/robin/program/mdi_music/out/voyage.mp3`（《星海漫游》，4:00，48 kHz 立体声，约 9.6 MB） | 整轨循环、流式播放，不整段预解码进内存 |
@@ -58,7 +58,7 @@
    ▼
 中性事件队列（rlbase：game_events，帧内有效；仅音频挂载时创建）
    │
-   ├── audio.lua（配置目录里的可选文件，解析为 AudioConfig）
+   ├── audio.lua（subsystems.lua 声明 audio 时按其 config 路径读取，解析为 AudioConfig）
    ▼
 rgl/app 的 main:audio（唯一挂载点 / Runtime Host 接线）
    │ dlopen + BMI 契约 + extern "C" 入口
@@ -78,8 +78,8 @@ Camera ctx ──每帧取位置/前向/上方向──▶ main:audio ──▶ 
    用 `tools/checks/rules_layers.py` 的闭包检查扩一条规则并做阳性锚点。
 2. **主程序不链接音频后端**：miniaudio 和插件只存在于独立共享库目标；`rgl` 可执行文件的
    链接命令行/依赖里不得出现 miniaudio 或插件目标。插件路径与元数据记在编译期配置或启动查找。
-3. **没声明就不挂载**：没有 audio.lua 或 `enabled = false` 时，不 `dlopen`、不建线程、不注册帧钩子、
-   不创建事件队列；旧场景和旧截图逐位不变。
+3. **没声明就不挂载**：subsystems.lua 未声明 audio 或 `enabled = false` 时，不 `dlopen`、不建线程、
+   不注册帧钩子、不创建事件队列（未声明时连 audio.lua 都不读）；旧场景和旧截图逐位不变。
 4. **跨界规则不变**：契约模块只含 POD/枚举/函数指针；过界函数 `noexcept`；异常不过界；
    std 容器/字符串不过界；入口用 `extern "C"` 避免名字修饰；宿主/插件同编译器与同标准。
 5. **失败口径**：
@@ -108,7 +108,7 @@ Camera ctx ──每帧取位置/前向/上方向──▶ main:audio ──▶ 
     （宿主 `dlopen` 后 `dlsym` 这个名字；名字最终落地时写进契约注释）。
 - **audio_config**（rgl/base/audio_config.cppm + 实现分区）
   - 解析 audio.lua 为 `AudioConfig` 纯值类型；
-  - 字段：`enabled`（文件存在时默认 true）、`listener`（第一版只认 `"camera"`）、
+  - 字段：`enabled`（缺省 true）、`listener`（第一版只认 `"camera"`）、
     `master_volume`、`clips{ name -> { file, spatial, volume } }`、`events{ 事件名 -> clip 名 }`、`music`（clip 名，可选）；
   - 校验：clip 名引用存在、文件路径非空、音量有限且非负、事件名非空、`music` 指向存在 clip；
   - 不读文件、不碰声卡。判据 = tests/test_audio_config.cppm（正例 / 缺文件 / 各类错例）。
@@ -117,7 +117,8 @@ Camera ctx ──每帧取位置/前向/上方向──▶ main:audio ──▶ 
   - `GameEventQueue` 放 registry ctx，每帧一条，仅音频挂载时创建/清空；
   - 提供追加和取走本帧事件的纯逻辑；判据 = 队列正反用例。
 - 不改 `scene_config`（既然配置独立成 audio.lua，场景配置不需要认识音频）。
-  `audio_config` 的装载由 `main_startup` 调，`main_startup` / `StartupConfigs` 增加可选 AudioConfig。
+  `audio_config` 的装载由 `main_startup` 按 `subsystems.lua` 声明调，`main_startup` / `StartupConfigs` 保存可选 AudioConfig；
+  `subsystem_manifest` 管受支持子系统清单与 `subsystems.lua` 子集校验。
 
 ### 3.2 rlgame / Lua：只发事件
 
@@ -155,7 +156,7 @@ Camera ctx ──每帧取位置/前向/上方向──▶ main:audio ──▶ 
 6. 挂载成功时启动配置里的音乐（循环）；所有音效一次性播放，按配置空间化。
 7. 退出/异常路径：帧钩子不再调用，后端销毁，动态库卸载；如果插件/设备失败，日志说明原因并保持未挂载状态。
 
-接线位置：`main_startup.cppm` 的 `loadAllConfigs` 读取可选 audio.lua 放进 `StartupConfigs`；
+接线位置：`main_startup.cppm` 的 `loadAllConfigs` 先校验 subsystems.lua，仅在声明 audio 时按 `config` 路径读取 audio.lua 放进 `StartupConfigs`；
 `runEngine` 在 `wireFrameBoundaryServices`（内部先 `wireHotReload`，玩法钩子已就绪）之后调用
 `wireAudio(registry, configs.audio)`，再进入 `renderSystem`。具体加参数的位置按 main_impl
 500 行/120 行代码上限选择最小侵入方案（必要时经 ctx 传可选配置），但**调用序必须是音频在玩法之后**。
@@ -186,7 +187,7 @@ Camera ctx ──每帧取位置/前向/上方向──▶ main:audio ──▶ 
 
 ## 4. 配置格式：audio.lua
 
-文件位置 = 配置目录下 audio.lua（`configPath("audio.lua")`；缺失 = 不挂载）。
+文件位置 = 配置目录下（由 `subsystems.lua` 的 audio 条目 `config` 指定，通常为 `audio.lua`；未声明 = 不挂载，已声明却缺失或解析错 = 启动失败点名路径）。
 路径字段按现有运行期资源惯例相对 CWD（引擎 CWD = `build/rgl/`），资产由 CMake 从
 assets/audio/ 拷到 `build/audio/`。
 
@@ -326,13 +327,13 @@ return {
 
 | 检查 | 形态 | 预期 |
 |---|---|---|
-| audio.lua 解析 | 纯单测：正常 / 缺文件 / 类型错 / 引用不存在 clip / 非法数值 | 正常通过；错误点名；缺文件 = 不挂载 |
+| audio.lua 解析 | 纯单测：正常 / 缺文件 / 类型错 / 引用不存在 clip / 非法数值 | 正常通过；错误点名；未声明 = 不挂载，声明后缺文件 = 启动失败 |
 | 事件队列 | 纯单测：追加 / 取空 / 清空 / 无队列 no-op | 不串帧、不泄漏 |
 | play_demo 事件 | 真宿主 + 真脚本 + 真地图 | 每格一次 footstep；开箱一次 chest_opened；无事件队列时不崩 |
 | 宿主事件映射 | fake 插件记录调用 | clip、坐标、音量、空间化标志正确 |
 | 监听者 | fake 插件 + 固定相机 | 位置/方向与 Camera ctx 一致 |
 | 失败路径 | 缺插件 / 版本不符 / 结构大小不符 / 设备失败 | 明确日志、销毁清理、游戏继续 |
-| 不挂载半边 | 无 audio.lua 的旧配置 | 零 dlopen、零帧钩子、零事件队列；旧截图不变 |
+| 不挂载半边 | subsystems.lua 未声明 audio 的配置（即使目录里有 audio.lua） | 零 dlopen、零帧钩子、零事件队列；旧截图不变 |
 | 后端链接边界 | 链接命令行/`ldd` | 主程序与四个内核库不含 miniaudio/插件符号 |
 | import 闭包 | rules_layers 新规则 + 阳性锚点 | rlgfx/rlframe/rlgame 闭包零 audio* |
 | 实际听感 | 交互窗口村庄试玩人工检查 | 移动沙沙、开箱叮声、BGM 循环音量可接受 |

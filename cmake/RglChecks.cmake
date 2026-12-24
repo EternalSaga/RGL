@@ -64,3 +64,25 @@ add_custom_target(shader_dep_check ALL
             --build-dir ${CMAKE_BINARY_DIR} --slangc ${SLANGC_EXECUTABLE}
             --probe-dir ${CMAKE_BINARY_DIR}/checks/stride_probe
     COMMENT "Shader DEP 表检查：import 闭包 ⊆ DEP + StructuredBuffer 契约/stride 对账（警告不阻断）")
+
+# ─── shader_manifest（批 7：编译配方清单，单一来源）─────────────────────────
+# 输入 = configure 期 rgl_write_shader_recipes() 写出的基础配方
+# ${GEN_DIR}/shader_recipes.tsv（含 #COMMON SLANG_FLAGS_STR），加上 shaders 目录的
+# import 闭包；输出 = ${GEN_DIR}/shader_manifest.tsv（相对构建 CWD = build/rgl 的
+# 运行时契约路径）。只新增清单产物，不改变现有 SPV 编译规则/输出。
+# 依赖 = 配方文件、生成脚本及其复用的 check_shader_deps.py、全部 .slang（改 shader
+# 时重生成闭包；GLOB 带 CONFIGURE_DEPENDS，新增/删除 shader 文件会触发重配置）。
+file(GLOB_RECURSE RGL_SHADER_MANIFEST_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.slang")
+add_custom_target(shader_manifest ALL
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen_shader_manifest.py
+            --recipes ${GEN_DIR}/shader_recipes.tsv
+            --shaders-dir ${CMAKE_CURRENT_SOURCE_DIR}/shaders
+            --output ${GEN_DIR}/shader_manifest.tsv
+    DEPENDS
+        ${GEN_DIR}/shader_recipes.tsv
+        ${CMAKE_SOURCE_DIR}/tools/gen_shader_manifest.py
+        ${CMAKE_SOURCE_DIR}/tools/check_shader_deps.py
+        ${RGL_SHADER_MANIFEST_SOURCES}
+    COMMENT "生成 shader 编译配方清单：shader_recipes.tsv → shader_manifest.tsv"
+    VERBATIM)

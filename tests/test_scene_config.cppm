@@ -4165,9 +4165,11 @@ TEST_CASE("债-11 扫描面非空 + 交付 configs 零 warn：configs/{scene,run
 	};
 	static constexpr std::array<DeliveryConfig, 3> configs{{
 		// 场景档迁移（docs/场景档_plan.md）：entities 已从全局 scene.lua 下沉到
-		// configs/scenes/<name>.lua；出厂档现在的特征顶层键是 scene_profile。探针跟着迁移，
-		// 否则这个"扫描面非空 + 扫到对的东西"的阳性锚点会因为**配置改对了**而红。
-		{"configs/scene.lua", "scene_profile"},
+		// configs/scenes/<name>.lua；默认运行场景/机位选择随后归 configs/playground.lua
+		// （shader_playground 子系统），scene.lua 的 scene_profile/model 只留空占位真键。
+		// 特征顶层键改钉仍在场的诊断旋钮 spin_frame_angle，否则这个"扫描面非空 + 扫到
+		// 对的东西"的阳性锚点会因为**配置改对了**而红。
+		{"configs/scene.lua", "spin_frame_angle"},
 		{"configs/runtime.lua", "meshlet"},
 		{"configs/camera.lua", "fovDegrees"},  // keys 段已迁到 input.lua
 	}};

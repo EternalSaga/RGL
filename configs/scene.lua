@@ -2,21 +2,21 @@
 -- model 是旧兼容字段：entities 缺段时合成 [model]；地面/盒子请用场景档里的 proc_* 预设
 -- pipelines 每条: name（管线表条目名）+ mesh/frag 的 SPV 相对路径（相对 build/rgl/）
 return {
-    -- 场景档选择（真键 + 默认值，docs/场景档_plan.md §3.1）：引擎据此读同目录
+    -- 场景档选择（真键，docs/场景档_plan.md §3.1）：非空时引擎据此读同目录
     -- scenes/<name>.lua，那档才拥有 entities / 附加点光 / spin / 机位（天空/太阳/曝光/AO
-    -- 仍走资产 sidecar）。没有这个键 = 今天的行为（qa/configs/* 全部保持无此键）。
-    -- 🔴 必须是真键而非注释：`smoke.py --set 'scene:scene_profile="bistro_interior"'`
-    --    是替换语义，要求键在文件里恰好出现一次。
-    scene_profile = "bistro_exterior",
+    -- 仍走资产 sidecar）。出厂默认选择已归 configs/playground.lua（shader_playground 子系统）；
+    -- 这里留空占位 = 未声明 shader_playground 时内核不打开 bistro 或任何观察场景。
+    -- 🔴 必须是真键而非注释：声明 shader_playground 的配置目录仍由 playground profile 覆盖
+    --    本键（定制/qa 配置可 `--set 'playground:profiles.default.scene_profile="..."'` 或
+    --    `--set playground:profile="anchor_ext"`；未声明 shader_playground 的 qa 目录仍用
+    --    `--set 'scene:scene_profile="..."'`——键本体可被 --set 替换，要求文件里恰好一次）。
+    scene_profile = "",
 
-    -- model = "models/grass_variations.glb",  -- 快速排查模型（4 primitive / 1 张内嵌 PNG，全 BLEND）
-    -- model = "models/castle_of_loarre.glb",  -- Loarre 城堡：11 primitive / 1 纹理，包围球 center=(-3.4,0.6,17.7) r=59.7
-    -- model = "models/kyoto_fushimi_inari_taisha_temple.glb",  -- 伏见稻荷大社：18 primitive / 3 纹理，包围球 center≈(0,0,0) r=73.3
-    model = "models/bistro_exterior.glb",  -- ⚠ **工具兼容镜像**（旧消费者/imgqa 读它）；引擎真正用
-                                           -- scene_profile 指向的场景档的 entities。改这里不会改引擎场景。
-                                           -- 它的资产固有事实（primitive/材质计数、包围球、单位修正、
-                                           -- 材质风格登记）全在同名 sidecar models/bistro_exterior.rgl.lua，
-                                           -- 本文件不抄（抄一份 = 第二个会漂的副本，债-161）
+    -- model 同理留空占位：出厂默认模型已归 playground profile 指向的场景档。
+    -- 旧兼容字段的备忘：entities 缺段且 model 非空时合成 [model]；它的资产固有事实
+    -- （primitive/材质计数、包围球、单位修正、材质风格登记）住同名 sidecar
+    -- models/<name>.rgl.lua，本文件不抄（抄一份 = 第二个会漂的副本，债-161）。
+    model = "",
 
     -- 🔴 entities / spin / 附加点光 / 机位已下沉到 configs/scenes/<name>.lua（由 scene_profile 选择）；
     -- 这里再写会与场景档冲突 ⟹ 启动错误（plan §3.4）。下面保留示例供手写场景档时参考。

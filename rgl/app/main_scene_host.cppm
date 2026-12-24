@@ -15,7 +15,7 @@ module;
  *  - 命令来源：编辑器协议的单槽意图（latest-wins）或无头探针 `RGL_SCENE_PROBE`；
  *  - 纯状态机 `RuntimeSceneState`（rlbase）：提交 → 校验 → accepted → commit/失败；
  *  - **先校验后卸旧**：目标场景的 scene.lua + 场景档、相机/出生机位、模型与 HDR 存在性、
- *    CellMap 文档可解析——全部不碰 GPU；校验失败 = 旧场景继续渲染；
+ *    已声明子系统的场景预检——全部不碰 GPU；校验失败 = 旧场景继续渲染；
  *  - 来源期望对账：请求带的 expectedSource 与当前 activeScene+generation 不符 = `scene.stale_source`
  *    拒绝（传送门在换场途中被再次触发时，陈旧那一跳直接丢掉）。
  *
@@ -30,7 +30,7 @@ module;
  */
 module main:scene_host;
 
-import main;              // configPath / precheckCellMapDoc / runSceneWorld / SceneWorldIo
+import main;              // configPath / precheckSubsystemsScene / runSceneWorld / SceneWorldIo
 import rlstd;
 import runtime_scene;     // RuntimeSceneState / SceneActivationIntent / SceneHostSnapshot
 import editor_protocol;   // EditorProtocol（单槽意图 + 观测发布）
@@ -330,7 +330,7 @@ std::optional<std::string> validateSceneFiles(const SceneConfig& scene) {
 /**
  * CPU 侧完整解析/校验一条加载请求（不碰 GPU、不改任何现役对象）。
  * 顺序 = 便宜到贵：场景档解析（含重名冲突/未知键）→ camera.lua + 机位 → 模型文件存在性 →
- * CellMap 文档可解析。失败 = 可读原因（调用方记 lastError 并保留旧场景）。
+ * 已声明子系统的场景预检。失败 = 可读原因（调用方记 lastError 并保留旧场景）。
  */
 std::expected<PreparedScene, std::string> prepareSceneLoad(const SceneLoadRequest& request,
 	const StartupConfigs& globals) {
@@ -345,7 +345,7 @@ std::expected<PreparedScene, std::string> prepareSceneLoad(const SceneLoadReques
 		return std::unexpected(*error);
 	if (auto error = validateSceneFiles(*scene))
 		return std::unexpected(*error);
-	if (auto error = precheckCellMapDoc(scene->cellMapPath))
+	if (auto error = precheckSubsystemsScene(*scene, globals.subsystems))
 		return std::unexpected(*error);
 	StartupConfigs configs = globals;
 	configs.scene = std::move(*scene);

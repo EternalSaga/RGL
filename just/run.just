@@ -2,9 +2,13 @@
 check-run-ready:
     @python "{{ WORKSPACE }}/tools/run_engine.py" --check
 
-# 运行引擎（CWD = build/rgl，绝对路径启动，退出码透传；驱动/配置注入 → tools/run_engine.py）
-run:
-    @python "{{ WORKSPACE }}/tools/run_engine.py"
+# 统一运行入口：shader_playground（默认/profile 选择在 configs/playground.lua；
+# 启动、配置注入与驱动选择透传给 tools/run_engine.py）
+playground *ARGS="":
+    @python "{{ WORKSPACE }}/tools/run_engine.py" {{ ARGS }}
+
+# `just run` 是 `just playground` 的别名（不再有第二条启动语义）
+alias run := playground
 
 # 程序化场景窗口（qa/configs/proc_scene；不碰仓库 configs/，默认场景与截图锚不变）
 run-procedural:

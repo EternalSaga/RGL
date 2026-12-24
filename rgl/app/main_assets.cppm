@@ -23,8 +23,9 @@ module;
 //            + 候选表 / GpuCull / DGC / Renderer（C3）。
 //   ⟹ 判据 = 烘出来的条目是"**画东西 / 打光**"的（本单元）还是"**后处理**"的（main:scene）。
 //
-// 摆放目录（sidecar `asset.size`/`groupId` → CellMap 编辑器的 PlacementAssetCatalog）已拆到
-// main:placement_catalog（2026-12-13：加资产组后本单元实测 468/500 代码行；缝 = 产物只给编辑器
+// 摆放目录（sidecar `asset.size`/`groupId` → 子系统资产目录）已拆到子系统实现分区，并由
+// main:subsystems 的通用挂点 `wireSubsystemsAfterAssets` 按声明分发（本单元不再 import
+// 子系统实现；2026-12-13 拆出时加资产组使本单元实测 468/500 代码行，缝 = 产物只给子系统
 // 消费，与上传/烘焙的失效形态不同轴。判据与 asset id 口径 → 该文件头）。
 //
 // ⚠ 一条**如实记下的不完美**：gBufferSlotsAndLightEntry 跟着搬过来了，而它吃两枚图形态标志
@@ -63,8 +64,7 @@ import shader_registry;
 import asset_table;
 import asset_profile;  // 债-161 批 B：sidecar 装载 + 对账 + 风格合并（装载点在本分区 uploadModelFile）
 import scene_sidecar_defaults;  // sidecar `scene` 段的合并（优先级规则本体在那个字模块，本分区只接线）
-import mesh_cell_apply;   // PlacementAssetCatalog / placementInfoFromNativeSize（CellMap 摆放盒目录）
-import play_script;      // P3-play：PlayRequest（scene.lua 的 play 块 → ctx；时序与摆放盒目录同一条）
+import play_script;      // P3-play：PlayRequest（scene.lua 的 play 块 → ctx；时序与资产目录同一条）
 import meshlet_asset;  // ★0-b2：loadMeshletAsset（产物读取侧，纯 CPU 无设备）
 import meshlet_geometry;  // ★1-a0：uploadMeshletGeometry（簇产物 4 段的 GPU 侧持有者，rlgfx）
 import render_graph;
@@ -471,9 +471,8 @@ void applySceneDefaultsFromSidecars(SceneConfig& scene, const UploadedAssets& as
  * P3-play：`scene.lua` 的 `play` 块 → ctx 里的 `PlayRequest`（**在场 = 本配置声明了试玩层**；
  * 空脚本 = 不 emplace ⟹ `main:play` 一行都不接，qa/configs/village 与 mesh_cell 旧锚逐字节不变）。
  *
- * 时序契约与 `buildPlacementCatalogFromSidecars` 逐字相同（所以就在它后面一行）：必须在
- * `wireCellMapStartup`（建池）与 `wireHotReload`（→ `wireCellMapDrain` → `wirePlay`）
- * **之前**进 ctx。
+ * 时序契约与 sidecar 派生事实同一段：必须在实体注册与子系统首版应用之前进 ctx（真正消费它
+ * 的是 `main:play`，挂载点由子系统帧边界挂点在建好会话与池之后接）。
  * 为什么要经 ctx 走这一趟、而不是给 `wireFrameBoundaryServices` 加一个 `const SceneConfig&`
  * 参数：`main_impl.cppm` 实测 498/500 代码行，多一个参数就没地方放（按职责拆 main_impl 是
  * 另一刀的事，不该由本刀顺手做）；理由全文 → `play_script.cppm` 的 `PlayRequest` 注释。
@@ -487,7 +486,7 @@ void buildPlayRequestFromSceneConfig(const SceneConfig& scene, entt::registry& r
 		.script = scene.playScript, .heroAsset = scene.playHeroAsset,
 		.chestAsset = scene.playChestAsset});
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("play: 配置就位 script='{}' hero_asset={} chest_asset={}（接线等 CellMap"
+		logger->info("play: 配置就位 script='{}' hero_asset={} chest_asset={}（接线等子系统"
 			" 会话建好之后）", scene.playScript, scene.playHeroAsset, scene.playChestAsset);
 }
 
@@ -510,7 +509,6 @@ bool sceneNeedsTransmission(const UploadedAssets& uploaded) {
 void applySidecarDerivedFacts(SceneConfig& scene, const UploadedAssets& assets,
 	entt::registry& registry) {
 	applySceneDefaultsFromSidecars(scene, assets, registry);
-	buildPlacementCatalogFromSidecars(assets, registry);
 	buildPlayRequestFromSceneConfig(scene, registry);
 }
 

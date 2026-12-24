@@ -17,7 +17,6 @@ import :animation;  // 启动期动画预检（容量 + clip 存在性；本文�
 import :rtgi;  // RTGI 装配数据准备分区（实例颜色/几何表；2026-11-01 M1 拆出）
 import :shadow_resolve;  // S3d：启动期 shadow 解析 → 装配事实（在 ShaderRegistry 之前调用）
 import :audio;  // 音频生命周期挂载点（Runtime Host 分区；必须在 wireHotReload/wirePlay 之后接帧槽）
-import :cell_style;  // P5：基础风格基线捕获（实体注册后、doc 应用前）
 import :imgui_wiring;  // ImGui 层钩子装配（调试面板 + 编辑器叠加层；自 main:impl 按职责拆出）
 import rlstd;
 import rlvk;  // vk::raii::CommandBuffer 等（imgui hook lambda 形参类型）
@@ -463,8 +462,8 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	// FrameDrawList（vkrenderer.cppm，渲染 system 产出、drawFrame 消费）
 	//（规范化快照/动作/跟随槽见 wireInputContexts）
 	wireWindowContexts(registry, pre);
-	// wx 外壳命令/状态面（main:cell_map_ui 的交互驱动与 main:wx 共用同一枚）；
-	// 必须在 wireCellMapStartup（发布模式/资产表读它）与 wireHotReload（→ wireCellMapDrain）之前进 ctx。
+	// wx 外壳命令/状态面（编辑器交互驱动与 main:wx 共用同一枚）；
+	// 必须在子系统启动挂点与帧边界装配之前进 ctx。
 	if (editorUi)
 		registry.ctx().emplace<std::shared_ptr<EditorUiLink>>(editorUi);
 	if (editorProtocol)
@@ -473,9 +472,11 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 		registry.ctx().emplace<std::shared_ptr<ParamBridge>>(paramBridge);
 	registry.ctx().emplace<AppExit>();
 	registry.ctx().emplace<Camera>(std::move(configs.camera.camera));
-	// 场景自己的 CellMap doc 路径（scene profile `cell_map` 键；缺省 data/cell_map.lua）：
-	// wireCellMapStartup / 保存 / 预检都从这一处读，不再写死单一路径。
-	registry.ctx().emplace<CellMapDocPath>(CellMapDocPath{configs.scene.cellMapPath});
+	// 本次启动声明的子系统名（通用挂点按名分发；清单子集校验已在 loadAllConfigs 完成）。
+	registry.ctx().emplace<ActiveSubsystems>(ActiveSubsystems{.names = configs.subsystems});
+	// 本次启动 profile 状态（中性查询/挂点：相机 owner 与 shader 热重载结构性约束读它）。
+	registry.ctx().emplace<StartupProfileState>(StartupProfileState{
+		.profileName = configs.startupProfile, .anchor = configs.anchorProfile});
 	// 跟随相机 rig 基线（场景档 camera.follow 给姿态参数；camera.lua 给 rotate/sensitivity）。
 	FollowCameraState followState;
 	followState.rig.rotate = configs.camera.followRotate;
@@ -607,8 +608,9 @@ FrameBoundaryServices wireFrameBoundaryServices(SceneWorldIo& io, entt::registry
 	Resources& resources, RenderTargetCache& rts, RgGraphServiceSeed seed) {
 	FrameBoundaryServices out;
 	wireHotReload(registry);
-	// 音频挂载必须排在 wireHotReload（→ wirePlay 装 postCamera 钩子）之后：同帧玩法发事件 →
-	// 音频消费。没有 audio.lua / enabled=false 时 wireAudio 第一行返回（零副作用）。
+	wireSubsystemsFrameBoundary(registry);
+	// 音频挂载必须排在 wireHotReload（→ 子系统帧边界挂点 → wirePlay 装 postCamera 钩子）之后：
+	// 同帧玩法发事件 → 音频消费。没有 audio.lua / enabled=false 时 wireAudio 第一行返回（零副作用）。
 	wireAudio(registry, audio, runtime.headless);
 	wireParamPanel(registry, assetTable);
 	wireShaderHotReload(registry, shaderRegistry, backEnd);
@@ -744,6 +746,33 @@ void ensurePointVisibilityStorage(Resources& vkResources, Swapchain& vkSwapchain
 	uint32_t lightCapacity, bool pointShadowDecorated) {
 	orThrow(vkResources.ensurePointVisibilityBuffer(vkSwapchain.getRenderExtent(), lightCapacity,
 		pointShadowDecorated), "lights.point_visibility buffer 创建失败");
+}
+
+/**
+ * 渲染后端装配之后的「装配后挂」阶段（Renderer 已构造、帧循环之前一次；从
+ * `runSceneWorld` 抽出 = 其函数体 100 行接口瘦身红线，纯搬移调用序逐位不变）：
+ *   ① 簇化轴 ★0.5-b2 / ★1-a2-i / ★M-1b 三连（coplanar 双臂 INFO + 逐簇剔除生效档 +
+ *     MDI 行表载体指针；顺序契约与各自早退口径 → main:meshlets 定义处）。必须在
+ *     assembleBackEnd 之后（Renderer 已构造）；门关 = 零调用零日志；
+ *   ② RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`，默认关）：同「装配后挂」惯例，
+ *     门关 = 首行早退零日志（`Renderer::tlasRefit` 恒 nullptr ⟹ 帧首零命令零分配），
+ *     门开而蕴含不满足 = 抛并点名（不静默回落）；
+ *   ③ 通用子系统阶段挂点（`wireSubsystemsAfterRenderer`）：声明 shader_playground 时
+ *     装配 `/camera` 相机命令服务（registry ctx 的 CameraRpcService）；未声明 = 一行
+ *     不执行（/camera 无服务 = 409，/state 回落同一编码）。
+ * @param registry 场景 registry
+ * @param renderer 已装配渲染器（assembleBackEnd 之后）
+ * @param shaderRegistry 已装配管线表（同上）
+ * @param runtime 运行配置（读 meshlet/tlas 门）
+ * @param meshletAssembly 簇化轴服务持有者
+ * @param rtAssembly 装配表（须已 buildTlas）
+ */
+void wireAfterBackEndStages(entt::registry& registry, Renderer& renderer,
+	const RuntimeConfig& runtime, MeshletAssembly& meshletAssembly, RtAssembly& rtAssembly,
+	ShaderRegistry& shaderRegistry) {
+	wireMeshletRendererServices(registry, renderer, runtime, meshletAssembly);
+	wireRtgiDynamicTlas(registry, renderer, runtime, rtAssembly);
+	wireSubsystemsAfterRenderer(registry, renderer, shaderRegistry);
 }
 
 /**
@@ -900,13 +929,11 @@ int runSceneWorld(SceneWorldIo& io) {
 	// ① 场景默认的第二来源 = 资产 sidecar 的 `scene` 段（值在 models/*.rgl.lua，规则与判据
 	//    → docs/场景配置下沉_plan.md）。🔴 **两条时序契约**：必须在 uploadModelAssets 之后
 	//    （profile 是它的产物）、在下面 uploadEnvironment 与 C2 的 registerSceneEntities
-	//    **之前**（那两步才是吃 environment / lights 的人）。SceneEnv 的两枚 ctx 由它补写
+	//    **之前**（那两步才是吃 environment 的人）。SceneEnv 的两枚 ctx 由它补写
 	//    （wireSceneEnvContexts 早于此处）——漏了就等于出厂 AO 强度回到引擎默认 0。
 	//    门关（无 sidecar scene 段）= 一条都不改。
-	// ② CellMap 编辑器的可摆放资产目录（sidecar `asset.size` → registry.ctx()）：还多一条
-	//    时序契约 = 必须在 wireCellMapStartup 之前（它才从 ctx 取目录建池）。
-	//    没有任何 size 登记 = 不建目录 = 编辑器回落它的硬编码原型表（出厂 mesh_cell 场景
-	//    因此逐位不变）。
+	// ② 子系统专属的派生事实（资产目录等）由通用子系统挂点分发：时序契约同样是
+	//    uploadModelAssets 之后、registerSceneEntities 之前；未声明子系统 = 挂点一行不执行。
 	applySidecarDerivedFacts(configs.scene, assets, registry);
 	// RTGI 批 1 刀 5b：门开才真的建加速结构（门关一行都不执行）。这次真实调用是
 	// git:docs/rtgi批1_加速结构装配.md §6b 那条 M3 缺口的堵法——"扩展照 push 而特性结构不链"在
@@ -946,9 +973,9 @@ int runSceneWorld(SceneWorldIo& io) {
 		preBake.transmissionColorSlot, preBake.pointShadowSlot);
 	// C2/C2b：场景实体注册（模型/预设/灯）+ 实例矩阵槽容量契约
 	registerSceneEntities(registry, assets, configs.scene, vkResources, assetTable);
-	// P5：基础风格适配层基线（SceneEnv/主光/环境来源/可隐藏建筑组房间中心）。必须在实体
-	// 注册之后（Light/CullSphere 才齐）、wireCellMapStartup 的首个 doc 应用之前捕获。
-	captureCellStyleBaseline(registry, configs.scene, assetTable, &vkDevice, &vkResources, &env);
+	// 子系统适配层基线（风格/环境来源/可隐藏组房间中心等）：必须在实体注册之后捕获；
+	// 未声明子系统 = 通用挂点一行不执行。
+	wireSubsystemsAfterEntities(registry, configs.scene, assetTable, &vkDevice, &vkResources, &env);
 	// 骨骼动画 B1b/B2：容量 + clip 存在性启动预检（本体在 main:animation 分区，门关零开销）
 	precheckAnimation(registry, assetTable, configs.runtime, configs.scene);
 	// 刚体物理（scene.lua 有 entities[].physics 段才建）：世界住 registry ctx，
@@ -956,9 +983,9 @@ int runSceneWorld(SceneWorldIo& io) {
 	// 旧场景（无 physics 段）连 PhysicsWorld 都不 emplace ⟹ 帧循环里的两个 physics
 	// system 首行早退，零行为变化。
 	wirePhysicsScene(registry, configs.scene, configs.sim);
-	// P3：剖视隐藏槽位投影（app/运行时按策略+相机解析成 HiddenObjectSlots；渲染器只消费掩码）。
-	// 挂在所有 postCamera 既有钩子之后（物理/玩法/音频先跑），本帧相机更新后、renderlist 前生效。
-	installCellStyleVisibilityProjection(registry);
+	// 子系统帧投影挂点（如剖视隐藏槽位投影）：挂在所有 postCamera 既有钩子之后
+	// （物理/玩法/音频先跑），本帧相机更新后、renderlist 前生效；未声明子系统 = 一行不接。
+	wireSubsystemsAfterPhysicsScene(registry);
 	// 簇化轴 ★1-a1i + ★1-a1ii-β-1：簇区间表装配 + 原位取代开关落地（**必须在实体注册之后**——
 	// 两步都读 MeshRef，且开关的逐资产对账要读区间表；顺序契约内聚在 helper）。门关 = 两步
 	// 各自首行返回，ctx 不建条目 ⟹ scene data 尾区 @724224 全 0（逐位不变）。
@@ -971,13 +998,13 @@ int runSceneWorld(SceneWorldIo& io) {
 	finalizeMeshletCullGraph(configs.runtime, graphCapability, registry,
 		meshletAssembly.cullService.get(), graphResult);
 
-	// 画质提升计划 A1：CellMap 首版 doc 必须在下面这串 RT 启动 pass **之前**应用。
+	// 子系统首版数据必须在下面这串 RT 启动 pass **之前**就地应用。
 	// 为什么是这里（而不是更早/更晚）：更早会波及与 RT 无关的启动消费者（物理刚体、阴影
 	// proxy 钉段表、meshlet 表都读 Transform），更晚则 TLAS 实例矩阵、RTGI 探针/网格烘焙、
-	// RTAO 与 RT 阴影射线已经按摆放前的场景定型。放在这一段 = 只改 RT 启动 pass 看到的
-	// Transform 与基础风格环境。前提已在上方成立：captureCellStyleBaseline（风格基线必须先于
-	// doc 投影）与 registerSceneEntities（建池要读 MeshRef 分布）。没有 doc 时本行一行不接。
-	wireCellMapStartup(registry);
+	// RTAO 与 RT 阴影射线已经按应用前的场景定型。放在这一段 = 只改 RT 启动 pass 看到的
+	// Transform 与子系统基础环境。前提已在上方成立：实体注册后的子系统基线挂点（基线必须先于
+	// 首版应用）与 registerSceneEntities（建池要读 MeshRef 分布）。未声明子系统 = 挂点一行不执行。
+	wireSubsystemsBeforeRtgi(registry, configs.scene);
 	// 启动期**光追离线 pass 的依赖序**（TLAS 装配 → 探针 → 网格烘焙 → GT → 表面探针
 	// 阶段 1/2/3 → GT 表面档）。自本函数搬出：`main()` 实测 120/120 代码行贴线，而这一串
 	// 是一个完整的生命周期阶段，五条时序契约现在集中在 `runRtgiStartupPasses` 的文件头
@@ -985,9 +1012,9 @@ int runSceneWorld(SceneWorldIo& io) {
 	runRtgiStartupPasses(vkDevice, vkResources, rtAssembly, registry, assetTable, assets,
 		configs, rtgiProbe, rtgiBake, rtgiSpecularBake, rtGt, rtGtSky, rtGtBounce, rtGtPixel,
 		rtgiSurfaceProbe, rtgiSurfaceBake);
-	// P6：RTGI 烘焙完成即冻结其天空表（运行期换 HDR 不能表面换图而 GI 仍用旧天空；
-	// cell_style 对来源切换给明确拒绝归因并保留旧环境）。
-	setCellStyleRtgiSkyFrozen(registry, rtgiBake.traceSlots().has_value());
+	// RTGI 烘焙完成后通知子系统冻结其天空表来源（运行期换 HDR 由子系统给明确拒绝归因并保留
+	// 旧环境）；未声明子系统 = 挂点一行不执行。
+	wireSubsystemsAfterRtgiBake(registry, rtgiBake.traceSlots().has_value());
 
 	// 烘焙之后的**三枚 TLAS 堆槽 + 两档阴影档位**（rtao / 接触阴影 / 点光硬阴影）。四条同源判据
 	// ——判据是烘焙事实（必须排在 `runRtgiStartupPasses` 之后）、必须在下面
@@ -1070,16 +1097,11 @@ int runSceneWorld(SceneWorldIo& io) {
 		// pass 由 graphResult.bloomDecorated 带出，本参数只给节点体持有值。
 		configs.runtime.bloom);
 
-	// 簇化轴 ★0.5-b2 / ★1-a2-i / ★M-1b：「Renderer 装配后挂」三连（coplanar 双臂 INFO +
-	// 逐簇剔除生效档 + MDI 行表载体指针；顺序契约与各自早退口径 → main:meshlets 定义处）。
-	// 🔴 必须在 assembleBackEnd 之后（Renderer 已构造，与 wireMeshletOverlay 的「之前」
-	// 契约互补）。门关 = 零调用零日志；门开 = INFO 打印生效档（四臂假绿的第二道机器护栏）。
-	wireMeshletRendererServices(registry, backEnd.renderer, configs.runtime, meshletAssembly);
-
-	// RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`，默认关）：同「装配后挂」惯例，必须在
-	// `assembleBackEnd` 之后。门关 = 首行早退零日志（`Renderer::tlasRefit` 恒 nullptr ⟹ 帧首
-	// 零命令零分配，四枚截图锚的前提）；门开而蕴含不满足 = 抛并点名（不静默回落）。
-	wireRtgiDynamicTlas(registry, backEnd.renderer, configs.runtime, rtAssembly);
+	// 后端装配后挂阶段（Renderer / ShaderRegistry 就绪、帧循环之前一次）：簇化轴三连 →
+	// RTGI 逐帧 refit TLAS → 通用子系统阶段挂点（shader_playground 在此装配相机命令服务）。
+	// 必须在 assembleBackEnd 之后；细节与门控见 helper 文件头。
+	wireAfterBackEndStages(registry, backEnd.renderer, configs.runtime, meshletAssembly,
+		rtAssembly, shaderRegistry);
 
 	// 编辑器 ImGui 宿主（game/editor 的 editor::imgui 包装；只有 --wx 编辑器路径装配）。
 	// 声明序在 backEnd 之后 = 析构序其先（后端 shutdown 需 device/swapchain 存活）。

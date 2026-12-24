@@ -22,6 +22,7 @@
 #include "fmt.h"  // 读数格式化单点（fx2/fx3/fx4/fx6/g17/fixedN）：本 TU 原地的同名格式化函数改成一行转发
 #include "temporal_homography_metric.h"
 
+#include "engine_profile_camera.h"  // deliveryEffectiveSceneProfileName（playground profile / scene_profile）
 #include "material_attribution.h"
 #include "temporal_flicker.h"
 
@@ -65,22 +66,32 @@ inline const double kAlignSweepAlphas[]
  */
 std::string deliveryGlb(const std::string& configDir)
 {
-    std::ifstream in(configDir + "/scene.lua");
+    // 生效场景档：声明 shader_playground 的出厂 configs/ 由 playground.lua 选场景档（scene.lua
+    // 的 scene_profile/model 只是空占位），未声明的 qa 目录回落 scene.lua scene_profile。
+    const std::string profile = deliveryEffectiveSceneProfileName(configDir);
+    const std::string path = profile.empty()
+        ? configDir + "/scene.lua" : configDir + "/scenes/" + profile + ".lua";
+    std::ifstream in(path);
     if (!in)
-        throw std::runtime_error("读不到交付配置: " + configDir + "/scene.lua");
+        throw std::runtime_error("读不到交付场景配置: " + path);
     const std::string txt((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    // 逐行找**未注释**的 `model = "...glb"`。为什么不用 `std::regex` 的 `(?m)`：本工具链的
-    // `std::regex` 走 ECMAScript 语法，`(?...)` 只认零宽断言，`(?m)` 直接抛
-    // `Invalid '(?...)' zero-width assertion`（实测踩过）。逐行 + 行首锚定既没有这个坑，
-    // 也天然跳过 `-- model = ...` 这种注释行（它们的首个非空字符是 `-`）。
-    static const std::regex rx(R"rx(^\s*model\s*=\s*"([^"]+\.glb)")rx");
+    // 逐行找**未注释**的模型来源：场景档 = entities 里的 `file = "...glb"`；无档旧形态 =
+    // 顶层 `model = "...glb"`。为什么不用 `std::regex` 的 `(?m)`：本工具链的 `std::regex` 走
+    // ECMAScript 语法，`(?...)` 只认零宽断言，`(?m)` 直接抛（实测踩过）。逐行 + 行首/注释
+    // 跳过既没有这个坑，也天然跳过 `-- ...` 注释示例。
+    static const std::regex modelRx(R"rx(^\s*model\s*=\s*"([^"]+\.glb)")rx");
+    static const std::regex entityRx(R"rx(^\s*\{[^}]*\bfile\s*=\s*"([^"]+\.glb)")rx");
     std::istringstream lines(txt);
     for (std::string line; std::getline(lines, line);) {
+        const auto first = line.find_first_not_of(" \t");
+        if (first == std::string::npos || line.compare(first, 2, "--") == 0)
+            continue;
         std::smatch m;
-        if (std::regex_search(line, m, rx))
+        if (std::regex_search(line, m, profile.empty() ? modelRx : entityRx))
             return projectRoot() + "/build/rgl/" + m[1].str();
     }
-    throw std::runtime_error("交付配置 scene.lua 里没有未注释的 model 键，材质归因无法建立映射");
+    throw std::runtime_error("交付场景配置 " + path + " 里没有未注释的模型文件名（model/file 键），"
+        "材质归因无法建立映射");
 }
 
 /// 全帧分位：1px 边缘只占 0.16% 像素，p99.5 会把它整条抹平（实测踩过）

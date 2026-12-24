@@ -19,6 +19,9 @@ module;
  *  M2 不拒绝非空目录 → 「不覆盖已有项目」用例红。
  *  M3 生成的 doc 不写 terrain_mesh/hash 或四列丢失 → 阳性锚点逐字段断言红。
  *  M4 不把 manifest/scene/cell_map 串起来（例如 entry_scene 写错）→ 健康检查用例红。
+ *  M5 骨架漏生成 subsystems.lua 或 subsystems.lua 未声明 cellmap → 生成文件清单断言 /
+ *     generated subsystems 声明断言红（运行期缺必需 subsystems.lua；带 cell_map 文档
+ *     却不声明 cellmap 会让新项目打开后子系统不接线）。
  */
 export module test_project_create;
 
@@ -31,6 +34,7 @@ import project_model;
 import project_model_health;
 import project_create;
 import runtime_config;
+import subsystem_manifest;
 
 namespace RGL {
 namespace {
@@ -131,7 +135,7 @@ TEST_CASE("project_create：从地形 sidecar + glb 生成项目骨架并通过�
 	CHECK(created->linkCount == 1);
 
 	for (const char* file : {"project.lua", "scene.lua", "scenes/main.lua", "data/cell_map.lua",
-			 "camera.lua", "runtime.lua", "diagnostics.lua", "shadow.lua", "sim.lua",
+			 "subsystems.lua", "camera.lua", "runtime.lua", "diagnostics.lua", "shadow.lua", "sim.lua",
 			 "render_graph.lua", "input_editor.lua"}) {
 		std::error_code ec;
 		CHECK_MESSAGE(std::filesystem::is_regular_file(std::filesystem::path{projectDir} / file, ec),
@@ -146,6 +150,14 @@ TEST_CASE("project_create：从地形 sidecar + glb 生成项目骨架并通过�
 	CHECK(catalog->entrySource == ProjectEntrySource::Manifest);
 	REQUIRE(catalog->scenes.size() == 1);
 	CHECK(catalog->scenes[0].id == "main");
+
+	// 生成的 subsystems.lua 必须真的声明 cellmap（不只是"文件在"）：经生产清单校验解析。
+	auto subsystemsRoot = loadLuaConfigFile(projectDir + "/subsystems.lua");
+	REQUIRE(subsystemsRoot.has_value());
+	auto subsystems = parseSubsystemManifest(*subsystemsRoot, supportedSubsystems());
+	REQUIRE(subsystems.has_value());
+	CHECK(subsystems->contains("cellmap"));
+	CHECK(subsystems->find("cellmap") != nullptr);
 
 	// 生成的地图必须逐字段等于 sidecar 四列/links/provenance（不只是"文件在"）。
 	auto root = loadLuaConfigFile(projectDir + "/data/cell_map.lua");

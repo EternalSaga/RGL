@@ -8,6 +8,7 @@ import shader_hot_reload;
 import rlstd;
 import rllogger;
 import shader;  // loadShaderSpv + spvInterfaceSignature（守卫签名）
+import shader_manifest;
 import shader_registry;
 import vk_renderer;
 import vk_indirect_commands;
@@ -16,6 +17,10 @@ import hot_reload;
 namespace RGL {
 
 namespace {
+
+/** 单条目三阶段角色下标 → 清单阶段枚举（0=mesh，1=frag，2=可选 task）。 */
+constexpr std::array<ShaderStage, 3> kRoleStages{
+	ShaderStage::Mesh, ShaderStage::Frag, ShaderStage::Task};
 
 /** SPV 字节 FNV-1a（词粒度）：字节无变 = 免重建的快速判据。 */
 uint64_t spvHash(std::span<const uint32_t> words) {
@@ -29,13 +34,79 @@ uint64_t spvHash(std::span<const uint32_t> words) {
 	return h;
 }
 
-/** spec SPV 相对路径（"generated_shaders/model.mesh.spv"）→ 源树 .slang 绝对路径
- *  （basename 换扩展，同 compile_slang 的 1:1 命名规则）。 */
-std::filesystem::path slangOf(const std::string& spvRelPath, const std::filesystem::path& sourceDir) {
-	std::string name = std::filesystem::path(spvRelPath).filename().string();
-	if (name.size() > 4 && name.compare(name.size() - 4, 4, ".spv") == 0)
-		name.replace(name.size() - 4, 4, ".slang");
-	return sourceDir / name;
+/** 读取 slangc 日志尾部用于失败原因点名（截断 + 换行压空格）。 */
+std::string readLogSnippet(const std::filesystem::path& logPath) {
+	std::ifstream in(logPath, std::ios::binary);
+	if (!in)
+		return "(slangc 输出不可读)";
+	std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	for (char& c : text)
+		if (c == '\n' || c == '\r')
+			c = ' ';
+	constexpr size_t kMax = 400;
+	if (text.size() > kMax)
+		text = text.substr(text.size() - kMax);
+	return text;
+}
+
+/** 清单阶段分布摘要（启动日志用；按 mesh/frag/comp/task/trace/unknown 顺序）。 */
+std::string stageCountsSummary(const std::vector<ShaderRecipe>& recipes) {
+	std::array<size_t, 6> counts{};
+	for (const ShaderRecipe& recipe : recipes)
+		++counts[static_cast<size_t>(recipe.stage)];
+	std::string out;
+	for (size_t i = 0; i < counts.size(); ++i) {
+		if (counts[i] == 0)
+			continue;
+		if (!out.empty())
+			out += ", ";
+		out += shaderStageName(static_cast<ShaderStage>(i));
+		out += "=";
+		out += std::to_string(counts[i]);
+	}
+	return out;
+}
+
+/** logger 可能未装（早退路径）：统一 warn 出口。 */
+void warnHotReload(const std::string& text) {
+	if (auto* logger = RLLogger::getInstance())
+		logger->warn("{}", text);
+}
+
+/** 已重编但当前没有可热换在役条目的输出：明确点名跳过（comp/trace/unknown INFO，其余 WARN）。 */
+void logUnusedRecipe(const ShaderRecipe& recipe) {
+	auto* logger = RLLogger::getInstance();
+	if (!logger)
+		return;
+	const bool noSafePath = recipe.stage == ShaderStage::Comp
+		|| recipe.stage == ShaderStage::Trace || recipe.stage == ShaderStage::Unknown;
+	if (noSafePath)
+		logger->info("shader_hot_reload: 跳过已重编输出 {}（stage={}）——当前无安全热换路径"
+			"（compute/ray trace 需重启重建，旧管线/GPU 资源保持）",
+			recipe.output, shaderStageName(recipe.stage));
+	else
+		logger->warn("shader_hot_reload: 跳过已重编输出 {}（stage={}）——当前可热换在役条目"
+			"未使用该输出（未装配变体或仅被已跳过条目引用，需重启重建）",
+			recipe.output, shaderStageName(recipe.stage));
+}
+
+/** 候选 ShaderEffect 中某角色阶段的码流引用（0=mesh，1=frag，2=task）。 */
+const std::vector<uint32_t>& effectStageWords(const ShaderEffect& effect, size_t role) {
+	if (role == 0)
+		return effect.meshStageSpv;
+	if (role == 1)
+		return effect.fragStageSpv;
+	return effect.taskStageSpv;
+}
+
+/** 把某角色阶段码流写进 ShaderEffect 对应成员。 */
+void assignStageWords(ShaderEffect& effect, size_t role, const std::vector<uint32_t>& words) {
+	if (role == 0)
+		effect.meshStageSpv = words;
+	else if (role == 1)
+		effect.fragStageSpv = words;
+	else
+		effect.taskStageSpv = words;
 }
 
 }  // namespace
@@ -50,209 +121,376 @@ ShaderHotReloader::~ShaderHotReloader() {
 		std::filesystem::remove_all(tempDir, ec);
 }
 
-bool ShaderHotReloader::init() {
-	auto* logger = RLLogger::getInstance();
-#ifdef RGL_SLANGC_PATH
+bool ShaderHotReloader::loadManifest() {
+#if !defined(RGL_SLANGC_PATH) || !defined(RGL_SOURCE_SHADER_DIR) || !defined(RGL_SHADER_MANIFEST_PATH)
+	warnHotReload("shader_hot_reload: 编译期宏缺失（需 RGL_SLANGC_PATH / "
+		"RGL_SOURCE_SHADER_DIR / RGL_SHADER_MANIFEST_PATH；热重载关）");
+	return false;
+#else
 	std::error_code ec;
 	if (!std::filesystem::exists(RGL_SLANGC_PATH, ec)) {
-		if (logger)
-			logger->warn("shader_hot_reload: slangc 不存在（热重载关）: {}", RGL_SLANGC_PATH);
+		warnHotReload(std::string("shader_hot_reload: slangc 不存在（热重载关）: ")
+			+ RGL_SLANGC_PATH);
 		return false;
 	}
 	sourceDir = RGL_SOURCE_SHADER_DIR;
 	if (!std::filesystem::is_directory(sourceDir, ec)) {
-		if (logger)
-			logger->warn("shader_hot_reload: 源 shaders 目录不存在（热重载关）: {}", sourceDir.string());
+		warnHotReload("shader_hot_reload: 源 shaders 目录不存在（热重载关）: "
+			+ sourceDir.string());
 		return false;
 	}
-#else
-	if (logger)
-		logger->warn("shader_hot_reload: 编译期未注入 RGL_SLANGC_PATH（热重载关）");
-	return false;
-#endif
-	if (!buildBaselines())
+	const std::filesystem::path manifestPath = RGL_SHADER_MANIFEST_PATH;
+	if (!std::filesystem::exists(manifestPath, ec)) {
+		warnHotReload("shader_hot_reload: shader manifest 不存在（热重载关）: "
+			+ manifestPath.string());
 		return false;
-	const int watched = watchSources();
+	}
+	std::ifstream in(manifestPath, std::ios::binary);
+	if (!in) {
+		warnHotReload("shader_hot_reload: shader manifest 读取失败（热重载关）: "
+			+ manifestPath.string());
+		return false;
+	}
+	const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	auto parsed = parseShaderManifest(text);
+	if (!parsed) {
+		warnHotReload("shader_hot_reload: shader manifest 解析失败（热重载关）: "
+			+ manifestPath.string() + " — " + parsed.error().message);
+		return false;
+	}
+	recipes = std::move(*parsed);
+	return true;
+#endif
+}
 
+void ShaderHotReloader::createTempDir() {
+	std::error_code ec;
 	tempDir = std::filesystem::temp_directory_path() / ("rgl_shader_reload_"
 		+ std::to_string(std::hash<std::string>{}(sourceDir.string())
 			^ static_cast<size_t>(
 				std::chrono::steady_clock::now().time_since_epoch().count())));
 	std::filesystem::create_directories(tempDir, ec);
+}
 
-	if (logger)
-		logger->info("shader_hot_reload: 已启动（L1 同签名热换），监视 {}（{} 个 .slang，"
-			"变更 = 全量重编 ≈{} 条 fork，阻塞帧循环数秒）",
-			sourceDir.string(), watched, watched);
+bool ShaderHotReloader::init() {
+	if (!loadManifest())
+		return false;
+	for (uint32_t i = 0; i < recipes.size(); ++i)
+		recipeByOutput[recipes[i].output] = i;
+	int skipped = 0;
+	bindEntries(skipped);
+	const int watched = watchDependencies();
+	createTempDir();
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("shader_hot_reload: 已启动（manifest 驱动热换：清单 {} 条 [{}]），"
+			"可热换条目 {}，跳过条目 {}，监视依赖 {} 个",
+			recipes.size(), stageCountsSummary(recipes), entryBindings.size(), skipped, watched);
 	return true;
 }
 
-bool ShaderHotReloader::buildBaselines() {
-	auto* logger = RLLogger::getInstance();
-	for (const auto& entry : registry.entriesView()) {
-		std::array<StageSource, 2> stages{};
-		const std::array<const std::string*, 2> spvPaths{&entry.spec.meshSpv, &entry.spec.fragSpv};
-		for (size_t s = 0; s < 2; ++s) {
-			auto spv = RGL::loadShaderSpv(*spvPaths[s]);
-			if (!spv) {  // 基线不全则守卫无从判起 → 降级关
-				if (logger)
-					logger->warn("shader_hot_reload: 基线 SPV 读取失败（热重载关）: {} — {}",
-						*spvPaths[s], spv.error().message);
-				return false;
-			}
-			stages[s].slang = slangOf(*spvPaths[s], sourceDir);
-			stages[s].baselineHash = spvHash(*spv);
-			stages[s].baselineSignature = spvInterfaceSignature(*spv);
-		}
-		stageSources.push_back(std::move(stages));
-	}
-	return true;
-}
-
-int ShaderHotReloader::watchSources() {
-	int watched = 0;
-	for (const auto& dirEntry : std::filesystem::recursive_directory_iterator(sourceDir)) {
-		if (dirEntry.is_directory() || dirEntry.path().extension() != ".slang")
+void ShaderHotReloader::bindEntries(int& skipped) {
+	for (uint32_t i = 0; i < registry.entriesView().size(); ++i) {
+		const auto& entry = registry.entriesView()[i];
+		EntryBinding binding;
+		binding.pipelineIndex = i;
+		bool ok = bindStage(binding, 0, entry.spec.meshSpv, ShaderStage::Mesh);
+		ok = bindStage(binding, 1, entry.spec.fragSpv, ShaderStage::Frag) && ok;
+		if (!entry.spec.taskSpv.empty())
+			ok = bindStage(binding, 2, entry.spec.taskSpv, ShaderStage::Task) && ok;
+		if (!ok) {
+			++skipped;
 			continue;
-		watcher.watch(dirEntry.path(), [this](const std::string&) { dirty = true; });
+		}
+		entryBindings.push_back(std::move(binding));
+	}
+}
+
+bool ShaderHotReloader::bindStage(EntryBinding& binding, size_t role,
+	const std::string& spv, ShaderStage expected) {
+	auto* logger = RLLogger::getInstance();
+	const auto& entry = registry.entriesView()[binding.pipelineIndex];
+	const std::string_view roleName = shaderStageName(expected);
+	if (spv.empty()) {
+		if (logger)
+			logger->warn("shader_hot_reload: 跳过条目 {}（{}）——{} 阶段 SPV 路径为空（期望 stage={}）",
+				binding.pipelineIndex, entry.name, roleName, roleName);
+		return false;
+	}
+	const auto recipeIt = recipeByOutput.find(spv);
+	if (recipeIt == recipeByOutput.end()) {
+		if (logger)
+			logger->warn("shader_hot_reload: 跳过条目 {}（{}）——{} 阶段 SPV「{}」在清单中找不到（期望 stage={}）",
+				binding.pipelineIndex, entry.name, roleName, spv, roleName);
+		return false;
+	}
+	const uint32_t recipeIndex = recipeIt->second;
+	const ShaderRecipe& recipe = recipes[recipeIndex];
+	if (recipe.stage != expected) {
+		if (logger)
+			logger->warn("shader_hot_reload: 跳过条目 {}（{}）——阶段不匹配：{} 角色 SPV「{}」"
+				"的清单 stage={}，期望 {}",
+				binding.pipelineIndex, entry.name, roleName, spv,
+				shaderStageName(recipe.stage), roleName);
+		return false;
+	}
+	auto spvResult = RGL::loadShaderSpv(spv);
+	if (!spvResult) {
+		if (logger)
+			logger->warn("shader_hot_reload: 跳过条目 {}（{}）——{} 阶段在役 SPV 读取失败「{}」: {}",
+				binding.pipelineIndex, entry.name, roleName, spv, spvResult.error().message);
+		return false;
+	}
+	StageSource& stage = binding.stages[role];
+	stage.recipeIndex = recipeIndex;
+	stage.baselineWords = std::move(*spvResult);
+	stage.baselineHash = spvHash(stage.baselineWords);
+	stage.baselineSignature = spvInterfaceSignature(stage.baselineWords);
+	binding.present[role] = true;
+	return true;
+}
+
+int ShaderHotReloader::watchDependencies() {
+	for (uint32_t idx = 0; idx < recipes.size(); ++idx)
+		for (const std::string& dep : recipes[idx].deps)
+			depToRecipes[dep].insert(idx);
+	int watched = 0;
+	for (const auto& entry : depToRecipes) {
+		const std::string dep = entry.first;
+		watcher.watch(sourceDir / dep, [this, dep](const std::string&) {
+			const auto it = depToRecipes.find(dep);
+			if (it == depToRecipes.end())
+				return;
+			for (const uint32_t idx : it->second)
+				pendingDirty.insert(idx);
+		});
 		++watched;
 	}
 	return watched;
 }
 
 void ShaderHotReloader::poll() {
-	watcher.poll();  // 回调只置 dirty（同帧多文件变更合并成一次重载）
-	if (!dirty)
+	watcher.poll();  // 回调只累积 dirty recipe 集合（同帧多文件变更合并成一次 reload）
+	if (pendingDirty.empty())
 		return;
-	dirty = false;
-	reloadAll();
+	const std::set<uint32_t> dirty = std::move(pendingDirty);
+	pendingDirty.clear();  // 先清空再处理：失败不重试风暴，等下次保存
+	reload(dirty);
 }
 
-bool ShaderHotReloader::reloadAll() {
-	std::map<std::string, std::vector<uint32_t>> compiled;
-	if (!compileAll(compiled))
+bool ShaderHotReloader::reload(const std::set<uint32_t>& dirty) {
+	auto* logger = RLLogger::getInstance();
+	if (logger)
+		logger->info("shader_hot_reload: 检测到 {} 条受影响配方，按清单增量重编", dirty.size());
+	std::map<uint32_t, std::vector<uint32_t>> compiled;
+	if (!compileDirty(dirty, compiled))
 		return false;
-	auto candidates = collectCandidates(compiled);
+	const std::set<uint32_t> blocked = checkContracts(dirty, compiled);
+	auto candidates = buildCandidates(dirty, compiled, blocked);
 	if (candidates.empty()) {
-		if (auto* logger = RLLogger::getInstance())
-			logger->info("shader_hot_reload: 重编完成，无接口兼容的可热换变更（或被守卫拦下）");
+		if (logger)
+			logger->info("shader_hot_reload: 重编完成，无可热换条目"
+				"（字节无变/契约被拦/输出无在役条目需要换入）");
 		return false;
 	}
 	return swapIn(candidates);
 }
 
-bool ShaderHotReloader::compileAll(std::map<std::string, std::vector<uint32_t>>& compiled) {
-#ifdef RGL_SLANGC_PATH
+bool ShaderHotReloader::compileDirty(const std::set<uint32_t>& dirty,
+	std::map<uint32_t, std::vector<uint32_t>>& compiled) {
+#if defined(RGL_SLANGC_PATH)
 	auto* logger = RLLogger::getInstance();
-	// 收集唯一源（共享 .slang 只 fork 一次）
-	std::set<std::string> uniqueSources;
-	for (const auto& stages : stageSources)
-		for (const auto& st : stages)
-			uniqueSources.insert(st.slang.string());
-	for (const auto& src : uniqueSources) {
-		const std::string outName = std::filesystem::path(src).filename().string() + ".spv";
-		const std::filesystem::path outSpv = tempDir / outName;
-		const std::string cmd = std::string("\"") + RGL_SLANGC_PATH + "\" \"" + src + "\" "
-			+ RGL_SLANG_FLAGS + " -I \"" + sourceDir.string() + "\" -o \"" + outSpv.string() + "\" 2>&1";
-		if (std::system(cmd.c_str()) != 0) {
+	for (const uint32_t idx : dirty) {
+		const ShaderRecipe& recipe = recipes[idx];
+		const std::string outBase = std::filesystem::path(recipe.output).filename().string();
+		const std::filesystem::path outSpv = tempDir / outBase;
+		const std::filesystem::path logPath = tempDir / (outBase + ".log");
+		const std::filesystem::path srcPath = sourceDir / recipe.source;
+		const std::string cmd = std::string("\"") + RGL_SLANGC_PATH + "\" \"" + srcPath.string()
+			+ "\" " + recipe.flags + " -I \"" + sourceDir.string() + "\" -o \"" + outSpv.string()
+			+ "\" > \"" + logPath.string() + "\" 2>&1";
+		const int rc = std::system(cmd.c_str());
+		if (rc != 0) {
 			if (logger)
-				logger->warn("shader_hot_reload: 编译失败（全部旧管线保留，等下次保存）: {}", src);
+				logger->warn("shader_hot_reload: 编译失败（整次热重载放弃，全部旧管线保留，等下次保存）: "
+					"source={} output={} rc={} detail={}",
+					recipe.source, recipe.output, rc, readLogSnippet(logPath));
 			return false;
 		}
 		auto spv = RGL::loadShaderSpv(outSpv.string());
 		if (!spv) {
 			if (logger)
-				logger->warn("shader_hot_reload: 编译产物读取失败（旧管线保留）: {}", outSpv.string());
+				logger->warn("shader_hot_reload: 编译产物读取失败（整次热重载放弃，全部旧管线保留）: "
+					"source={} output={} tsv={} — {}",
+					recipe.source, recipe.output, outSpv.string(), spv.error().message);
 			return false;
 		}
-		compiled[src] = std::move(*spv);
+		if (logger)
+			logger->info("shader_hot_reload: 按清单重编 {}（source={}，stage={}）",
+				recipe.output, recipe.source, shaderStageName(recipe.stage));
+		compiled[idx] = std::move(*spv);
 	}
 	return true;
 #else
+	(void)dirty;
 	(void)compiled;
-	return false;  // init 已保证宏齐备才会到这里
+	return false;
 #endif
 }
 
-std::vector<ShaderHotReloader::Candidate> ShaderHotReloader::collectCandidates(
-	const std::map<std::string, std::vector<uint32_t>>& compiled) {
+ShaderHotReloader::ContractCheck ShaderHotReloader::checkRecipeContract(
+	uint32_t recipeIndex, const std::string& newSignature) const {
 	auto* logger = RLLogger::getInstance();
-	std::vector<Candidate> candidates;
-	for (uint32_t i = 0; i < stageSources.size(); ++i) {
-		const auto& stages = stageSources[i];
-		// 🔴 **带 task stage 的条目不参与热重载**（★M-3T-a，docs/mdi_plan.md §19.16）：本工具只
-		// 认 mesh + frag 两阶段，重建出的 ShaderEffect 会丢 taskSpv ⟹ RenderPipeline 退回
-		// 「两条 createInfo + NO_TASK_SHADER_BIT」形态，而 mesh 那份 SPV 已经在等 payload
-		// ⟹ payload 无生产者 = 静默画错。热重载与 `meshlet.mdi_shadow` 双双默认关，但"静默错"
-		// 不在可接受形态里，故出声并保留旧管线（要热换 task 条目请重启）。
-		if (!registry.entriesView()[i].spec.taskSpv.empty()) {
+	ContractCheck check;
+	for (const EntryBinding& binding : entryBindings) {
+		for (size_t role = 0; role < 3; ++role) {
+			if (!binding.present[role] || binding.stages[role].recipeIndex != recipeIndex)
+				continue;
+			check.referenced = true;
+			if (binding.stages[role].baselineSignature == newSignature)
+				continue;
+			check.mismatch = true;
 			if (logger)
-				logger->info("shader_hot_reload: 跳过条目 {}（{}）——带 task stage，本工具只认 mesh+frag",
-					i, registry.entriesView()[i].name);
+				logger->warn("shader_hot_reload: 接口契约变化——output={} 条目 {}（{}）阶段={} "
+					"新签名与在役基线不一致，保留旧管线（引用该输出的条目都不换入；需重启/重建）",
+					recipes[recipeIndex].output, binding.pipelineIndex,
+					registry.entriesView()[binding.pipelineIndex].name,
+					shaderStageName(kRoleStages[role]));
+		}
+	}
+	return check;
+}
+
+std::set<uint32_t> ShaderHotReloader::checkContracts(const std::set<uint32_t>& dirty,
+	const std::map<uint32_t, std::vector<uint32_t>>& compiled) {
+	std::set<uint32_t> blocked;
+	for (const uint32_t idx : dirty) {
+		const ContractCheck check = checkRecipeContract(
+			idx, spvInterfaceSignature(compiled.at(idx)));
+		if (!check.referenced) {
+			logUnusedRecipe(recipes[idx]);
 			continue;
 		}
-		const auto& mesh = compiled.at(stages[0].slang.string());
-		const auto& frag = compiled.at(stages[1].slang.string());
-		const std::array<uint64_t, 2> hash{spvHash(mesh), spvHash(frag)};
-		if (hash[0] == stages[0].baselineHash && hash[1] == stages[1].baselineHash)
-			continue;  // 本条目两阶段字节无变
-		const std::array<std::string, 2> sig{spvInterfaceSignature(mesh),
-			spvInterfaceSignature(frag)};
-		if (sig[0] != stages[0].baselineSignature || sig[1] != stages[1].baselineSignature) {
-			if (logger)
-				logger->warn("shader_hot_reload: 条目 {}（{}）接口契约变化——保留旧管线"
-					"（同签名守卫 L1；完成契约迁移请重启）",
-					i, registry.entriesView()[i].name);
-			continue;  // 签名不符 = 契约变化被拦
-		}
-		candidates.push_back({i, ShaderEffect{mesh, frag}, hash, sig});
+		if (check.mismatch)
+			blocked.insert(idx);
+	}
+	return blocked;
+}
+
+bool ShaderHotReloader::entryNeedsRebuild(const EntryBinding& binding,
+	const std::set<uint32_t>& dirty,
+	const std::map<uint32_t, std::vector<uint32_t>>& compiled,
+	const std::set<uint32_t>& blocked, std::array<bool, 3>& changed) const {
+	bool any = false;
+	for (size_t role = 0; role < 3; ++role) {
+		if (!binding.present[role])
+			continue;
+		const StageSource& stage = binding.stages[role];
+		if (blocked.count(stage.recipeIndex))
+			return false;
+		if (!dirty.count(stage.recipeIndex))
+			continue;
+		changed[role] = spvHash(compiled.at(stage.recipeIndex)) != stage.baselineHash;
+		any = any || changed[role];
+	}
+	return any;
+}
+
+ShaderHotReloader::Candidate ShaderHotReloader::makeCandidate(uint32_t bindingIndex,
+	const EntryBinding& binding, const std::array<bool, 3>& changed,
+	const std::map<uint32_t, std::vector<uint32_t>>& compiled) const {
+	Candidate cand;
+	cand.bindingIndex = bindingIndex;
+	cand.pipelineIndex = binding.pipelineIndex;
+	for (size_t role = 0; role < 3; ++role) {
+		if (!binding.present[role])
+			continue;
+		const StageSource& stage = binding.stages[role];
+		const std::vector<uint32_t>& words = changed[role]
+			? compiled.at(stage.recipeIndex) : stage.baselineWords;
+		cand.newHash[role] = changed[role] ? spvHash(words) : stage.baselineHash;
+		cand.newSignature[role] = changed[role]
+			? spvInterfaceSignature(words) : stage.baselineSignature;
+		assignStageWords(cand.effect, role, words);
+	}
+	return cand;
+}
+
+std::vector<ShaderHotReloader::Candidate> ShaderHotReloader::buildCandidates(
+	const std::set<uint32_t>& dirty,
+	const std::map<uint32_t, std::vector<uint32_t>>& compiled,
+	const std::set<uint32_t>& blocked) {
+	std::vector<Candidate> candidates;
+	for (uint32_t bi = 0; bi < entryBindings.size(); ++bi) {
+		const EntryBinding& binding = entryBindings[bi];
+		std::array<bool, 3> changed{};
+		if (!entryNeedsRebuild(binding, dirty, compiled, blocked, changed))
+			continue;
+		candidates.push_back(makeCandidate(bi, binding, changed, compiled));
 	}
 	return candidates;
+}
+
+void ShaderHotReloader::refreshBaseline(EntryBinding& binding, const Candidate& cand) {
+	for (size_t role = 0; role < 3; ++role) {
+		if (!binding.present[role])
+			continue;
+		StageSource& stage = binding.stages[role];
+		stage.baselineWords = effectStageWords(cand.effect, role);
+		stage.baselineHash = cand.newHash[role];
+		stage.baselineSignature = cand.newSignature[role];
+	}
+}
+
+void ShaderHotReloader::refreshExecutionSets(uint32_t pipelineIndex,
+	const RenderPipeline& pipeline) {
+	if (dgc)
+		dgc->updateShaderPair(pipelineIndex, pipeline.fragShaderHandle(),
+			pipeline.meshShaderHandle());
+	if (dgcStatic)
+		dgcStatic->updateEntryShader(pipelineIndex, pipeline.fragShaderHandle(),
+			pipeline.meshShaderHandle());
 }
 
 bool ShaderHotReloader::swapIn(const std::vector<Candidate>& candidates) {
 	auto* logger = RLLogger::getInstance();
 	// buildReplacement：旧管线仍活，单条目创建失败 = 该条目保留旧，其余继续。
-	// swaps 存候选副本 + 新建管线（避免下方按下标对齐 candidates[k]——buildReplacement
-	// 部分失败会让两个 vector 错位）。
+	// swaps 存候选指针 + 新建管线（避免按下标对齐——buildReplacement 部分失败不错位）。
 	struct Swap {
-		Candidate cand;
+		const Candidate* cand;
 		RenderPipeline pipeline;
 	};
 	std::vector<Swap> swaps;
 	swaps.reserve(candidates.size());
 	for (const auto& cand : candidates) {
 		try {
-			swaps.push_back({cand, registry.buildReplacement(cand.index, cand.effect)});
+			swaps.push_back({&cand, registry.buildReplacement(cand.pipelineIndex, cand.effect)});
 		} catch (const std::exception& ex) {
 			if (logger)
-				logger->warn("shader_hot_reload: 条目 {} 新管线创建失败（保留旧）: {}",
-					cand.index, ex.what());
+				logger->warn("shader_hot_reload: 条目 {}（{}）新管线创建失败（保留旧管线）: {}",
+					cand.pipelineIndex,
+					registry.entriesView()[cand.pipelineIndex].name, ex.what());
 		}
 	}
 	if (swaps.empty())
 		return false;
-
-	// 帧边界换入：排空 in-flight → DGC 槽指新句柄 → commit（旧句柄此刻销毁）
+	// 帧边界换入：排空 in-flight → DGC 槽指新句柄 → commit（旧句柄此刻销毁）→ 刷基线
 	renderer.waitForIdle();
+	std::string names;
 	for (auto& swap : swaps) {
-		const uint32_t index = swap.cand.index;
-		if (dgc)
-			dgc->updateShaderPair(index, swap.pipeline.fragShaderHandle(),
-				swap.pipeline.meshShaderHandle());
-		if (dgcStatic)
-			dgcStatic->updateEntryShader(index, swap.pipeline.fragShaderHandle(),
-				swap.pipeline.meshShaderHandle());
+		const Candidate& cand = *swap.cand;
+		const uint32_t index = cand.pipelineIndex;
+		refreshExecutionSets(index, swap.pipeline);
 		registry.commitReplacement(index, std::move(swap.pipeline));
-		// 刷基线 = 本候选的新 hash/签名（下轮守卫判据 = 最近一次已接受状态）
-		stageSources[index][0].baselineHash = swap.cand.newHash[0];
-		stageSources[index][1].baselineHash = swap.cand.newHash[1];
-		stageSources[index][0].baselineSignature = swap.cand.newSignature[0];
-		stageSources[index][1].baselineSignature = swap.cand.newSignature[1];
+		refreshBaseline(entryBindings[cand.bindingIndex], cand);
+		if (!names.empty())
+			names += ", ";
+		names += std::to_string(index);
+		names += ":";
+		names += registry.entriesView()[index].name;
 	}
 	if (logger)
-		logger->info("shader_hot_reload: 已重建 {} 条管线（pipelineIndex 不变，下一帧生效）",
-			swaps.size());
+		logger->info("shader_hot_reload: 已重建 {} 条管线（pipelineIndex 不变，下一帧生效）：{}",
+			swaps.size(), names);
 	return true;
 }
 

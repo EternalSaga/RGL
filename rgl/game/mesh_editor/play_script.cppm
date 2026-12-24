@@ -68,12 +68,11 @@ export struct PlayProbeInput {
  * `scene.lua` 的 `play` 块在 ctx 里的投影（由 `main:assets` 的 `applySidecarDerivedFacts`
  * 放进 ctx，**在场 = 本配置声明了试玩层**；不在场 = `main:play` 一行都不接）。
  *
- * 为什么要经 ctx 走这一趟：`wireCellMapDrain`（试玩接线的地方）只有 registry，而它要的
- * 两枚实体在 `CellMapRuntime` 的池里——池只有那里有。把"要哪份脚本、哪两枚资产"随
- * 装配期事实一起进 ctx，是为了不去改 `wireHotReload`/`wireFrameBoundaryServices` 的参数表
- * （`main_impl.cppm` 实测 498/500 代码行，多一个参数就没地方放了；按职责拆它是另一刀的事，
- * 不该由本刀顺手做）。时序契约与 `PlacementAssetCatalog` 逐字相同：必须在
- * `wireCellMapStartup`（建池）与 `wireHotReload`（→ `wireCellMapDrain` → `wirePlay`）**之前**进 ctx。
+ * 为什么要经 ctx 走这一趟：试玩接线（`main:play` 经 `main:cell_map` 的帧边界接线调用）只有
+ * registry，而它要的两枚实体在 `CellMapRuntime` 的池里——池只有那里有。把"要哪份脚本、
+ * 哪两枚资产"随装配期事实一起进 ctx，是为了不去改 `wireHotReload`/`wireFrameBoundaryServices`
+ * 的参数表（`main_impl.cppm` 实测 498/500 代码行，多一个参数就没地方放了）。
+ * 时序契约与 `PlacementAssetCatalog` 逐字相同：必须在实体注册与子系统首版应用**之前**进 ctx。
  */
 export struct PlayRequest {
 	std::string script;       ///< 控制器 Lua 路径（CWD 相对，同 physics.script）

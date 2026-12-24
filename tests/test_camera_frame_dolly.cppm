@@ -244,7 +244,7 @@ TEST_CASE("camera_frame_dolly：RPC 写机位 = 天然新基准（写入不被�
 	setupFpsOnOrigin(rig.camera, kStep);
 	for (uint32_t k = 0; k < 3u; ++k)
 		rig.frame(0.016f);
-	// 模拟 `rpcHandleCamera` 的写入顺序（position 先、target 后经 cameraAimAt 反推朝向）
+	// 模拟 `/camera` 相机命令的写入顺序（position 先、target 后经 cameraAimAt 反推朝向）
 	const glm::dvec3 written(5.0, 5.0, 5.0);
 	rig.camera.position = written;
 	cameraAimAt(rig.camera, glm::dvec3(5.0, 5.0, 0.0));  // 看向 −z：yaw/pitch 都变

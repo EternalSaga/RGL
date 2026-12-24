@@ -1,5 +1,5 @@
 -- 场景档：Khronos Fox 骨骼动画验收（骨骼动画 B2，clip 播放 + 阴影/IZB 蒙皮）。
--- 被 `--set 'scene:scene_profile="anim_fox"'` 选中（configs/scene.lua 的 scene_profile 键）。
+-- 被 `--set 'playground:profiles.default.scene_profile="anim_fox"'` 选中（configs/playground.lua 的默认 profile）。
 -- Fox.glb 的单位是厘米（155 单位长）⟹ scale=0.01 收到 ~1.55 m，机位按此取景。
 --
 -- 地面 = proc_ground（程序化预设，模型路；与 qa/configs/ao_gt 同源的“正确玩法”）。

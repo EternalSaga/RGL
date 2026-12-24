@@ -56,17 +56,6 @@ void rglAftermathDumpCb(const void* data, uint32_t size, void*) {
 
 namespace RGL {
 
-/**
- * CellMap 模式判据（契约见 main.cppm 同名声明）。**唯一一份文件存在性检查**：
- * main:cell_map 的接线调这里，不另写 ifstream。旧 4×4 编辑器已删除，没有第二条路径。
- * 用 configDir() 而非 CWD 相对路径：qa/configs/mesh_cell 由 RGL_CONFIG_DIR 注入；
- * 没有 data/cell_map.lua 的配置目录 = 纯 scene.lua 场景。
- */
-bool cellMapDocPresent(std::string_view relativePath) {
-	std::ifstream marker(configDir() + "/" + std::string{relativePath});
-	return static_cast<bool>(marker);
-}
-
 /** push data 容量契约检查（超限抛 std::runtime_error）。 */
 void checkPushDataLimits(const DeviceContext& device) {
 	// push data 契约（Phase 5）：shader object + descriptor heap 模式无 pipeline layout →

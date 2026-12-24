@@ -425,6 +425,10 @@ rgl_shader(rt_gt_pixel.trace RT_GT_PIXEL_TRACE_SPV rt_gt_sky rtgi_probe_grid sh9
 # g_normals；输出 6 float（E_sky/E_bounce 分量都落）。契约复用 rt_gt_sky（含新增 RtGtProbeDirect）。
 rgl_shader(rt_gt_probe_direct.trace RT_GT_PROBE_DIRECT_TRACE_SPV rt_gt_sky rtgi_probe_grid sh9)
 
+# 批 7：以上全部 rgl_shader* 声明完毕 → 写出基础编译配方（单一来源；构建期
+# shader_manifest 目标再读它生成 shader_manifest.tsv，供热重载器按清单编译）。
+rgl_write_shader_recipes("${GEN_DIR}/shader_recipes.tsv")
+
 # tinygltf_impl.cpp：tinygltf C++ API 实现 TU（v3 非 header-only，见该文件头注释）。
 # 曾用 -O0（-O2 下编译吃内存，24 并发时打爆 swap）；2026-09-02 用户调整内存/显存
 # 分配至 32GB 后回归目标级 -O2（启动路径代码质量优先，编译峰值内存已非瓶颈）。
@@ -508,17 +512,22 @@ get_property(RGL_SPV GLOBAL PROPERTY RGL_SPV_OUTPUTS)
 # ⚠️ include 面 / 编译宏的归属判据 = **哪个库拥有用它的那个 TU**，不是"谁在用它"。
 #   批 12.2c 在这两处各踩一次：imgui 头挂在 rlgfx 而唯一 include 它的是 rlframe 的
 #   imgui_layer_impl；2026-12-16 起 imgui 头只进 rleditor 的 game/editor/editor_imgui_impl（编辑器 UI 归 game/editor）。
-#   RGL_SLANGC_PATH 宏留在 rgl 而用它的 shader_hot_reload* 已搬进
-#   rlframe。后者症状极偏：`#ifdef` 落进 #else 分支（那里是 return，编译期仍继续
-#   解析）→ 后面某行报 "undeclared identifier 'ec'"。
+#   shader 热重载宏（RGL_SLANGC_PATH / RGL_SOURCE_SHADER_DIR / RGL_SHADER_MANIFEST_PATH）
+#   归 rlframe（拥有 shader_hot_reload* 的库）；rgl 仅保留历史上同名两份 SLANGC/SOURCE
+#   定义。宏可见性踩坑：`#ifdef` 落进 #else 分支后仍会继续解析 → 报
+#   "undeclared identifier 'ec'"。
 # ═══════════════════════════════════════════════════════════════════════════
 
 set(RGL_BASE_MODULE_SOURCES
     # ── 纯值 / 数学 / 配置解析 / 资产解析 —— **整层无设备依赖** ──
     "${CMAKE_CURRENT_SOURCE_DIR}/base/camera.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/camera_rpc.cppm"  # RPC 相机姿态编码（rpcCameraPoseJson，/state 与 /camera 共用唯一一份）+ 中性 CameraRpcService 服务契约（registry ctx；相机命令语义归 shader_playground）。拆的判据 = 输入输出类型（只吃 Camera 吐 JSON / 只吃命令体吐 RpcOutcome），不碰 Renderer/子系统名，归 rlbase 零设备
     "${CMAKE_CURRENT_SOURCE_DIR}/base/audio_api.cppm"  # 音频宿主 ↔ 插件窄 ABI 契约（纯 POD + 函数表 + 版本；零设备、零 miniaudio 头，宿主和插件共同 import 同一份 BMI）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/audio_config.cppm"  # audio.lua 纯值类型 + 严格解析器接口（rlbase，零设备零文件 IO）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/audio_config_impl.cppm"  # audio_config 实现分区（未知键/类型/引用校验与根表编排；GMF 只在这里含 fmt）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/subsystem_manifest.cppm"  # 受支持子系统完整清单 + subsystems.lua 子集校验（rlbase，纯 CPU、零设备、零文件 IO；拆的判据 = 输入是内存 Lua 表而非磁盘，与 audio_config 同族但管“加载谁”而不是“某子系统怎么配”；新增子系统必须同时登记实现与清单，判据 = tests/test_subsystem_manifest.cppm）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/shader_manifest.cppm"  # shader 编译配方清单 shader_manifest.tsv 的纯解析器（rlbase，纯 CPU、零设备、零文件 IO）：输入文本 → ShaderRecipe 列表，文件 IO 留给后续热重载器；拆的判据 = 输入是构建期生成的 TSV 文本而非 CMake 状态，与 subsystem_manifest 同族（清单解析）；判据 = tests/test_shader_manifest.cppm，生成源 = cmake/RglSlang.cmake + tools/gen_shader_manifest.py
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/playground_config.cppm"  # shader_playground 配置 playground.lua 的纯值类型 + 严格解析/装载（rlbase，零设备；吃已执行好的 Lua 表，文件 IO 收在 loadPlaygroundConfig；默认运行 profile 的选择归子系统，核心只承接它投影的场景档名；判据 = tests/test_playground_config.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/vfx_descriptor.cppm"  # VFX 运行时描述（导出产物 vfx/export/<id>.rgl.lua）的纯值类型 + 严格解析/校验 + 曲线/轨迹采样纯数学（rlbase，零设备零文件 IO 副作用；判据 = tests/test_vfx_descriptor.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/vfx_descriptor_values.cppm"  # 值解析分区 :values（未知键 lint / 严格数组 / 有限数 / vecN / 枚举白名单；兄弟分区 import 复用，主接口不 re-export）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/vfx_descriptor_curves.cppm"  # 曲线/轨迹 key 序列分区 :curves（标量/vec4 曲线、transform/between 轨迹；拆分触发点 = :values 实测 551/500 代码行）
@@ -916,7 +925,6 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_exec.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_exec_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_claim.cppm"  # 请求认领阶段（查表 + 方法核对 + 形状闸）自 debug_rpc_exec_impl 拆出：它是纯分类前半段（无运行期状态），与分发/跨帧编排不同职责；拆前分发宿主被 /readback 一条路由顶过 500 行红线
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_camera.cppm"  # 相机协议（姿态 JSON + /camera 套用）：/state 与 /camera 共用一份编码；拆的判据 = 只吃 Camera/请求体，不碰 Renderer 与 pending 会话
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_sim.cppm"  # T1b-2b：GET /sim/schedule 的只读投影（把 registry ctx 里 SimSchedule 的快照翻成 JSON；零设备零 I/O）。拆的判据 = 职责边界与输入输出类型：分发宿主负责协议装配/跨帧会话编排（409/500 代码行，再加端点贴 500 行护栏），本模块只回答「这一枚调度环怎么投影」，与相机/readback 等兄弟端点同先例；不碰 /state /shot /readback 既有字段。消费方 = T3 录制数据源
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_readback.cppm"  # /readback 会话 + 跨帧两步（拆的判据 = 生命周期只在收单→帧边界，且四种职责挤进分发宿主会顶破 500 行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_gt_direct.cppm"  # /gt-direct 会话 + 帧边界执行（读上一次 /readback 缓存 → 渲染线程跑 RtGtPixel；HTTP 线程不碰 Vulkan）
@@ -1050,11 +1058,15 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_entities.cppm"  # scene.lua → 实体那一族（module main:scene_entities）：物理形状推断/刚体挂载/模型与预设 entity 注册/灯 entity 注册/脚本模板捕获，自 main:scene 拆出（G1 bloom 接线后实测 514 > 500 代码行）。缝 = 本单元回答"实体怎么进 registry"，main:scene 回答"渲染后端怎么拼起来"；入口 registerSceneEntities 的声明仍在主接口，纯搬移（非注释行多重集差 0）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_physics.cppm"  # 物理启动期装配分区（刚体世界 + 脚本 system 的 on_start），自 main:impl 拆出（合并 restir-standard 后 main:impl 508 > 500；判据 = 生命周期阶段「实体注册之后、后端装配之前把 ECS 事实交给 Jolt」，与 main:impl 的主启动流、main:scene 的实体注册/后端装配失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_assets.cppm"  # 资产上传 + 逐资产/逐光源管线条目烘焙分区（A0/A1/A2 + env + C1 + 克隆 + light 条目），自 main:scene 拆出（该文件已顶到 500 行代码上限，实测 500/500；缝在"资产驱动 vs 图形态驱动"的数据流上，判据 → main_assets.cppm 文件头）
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_placement_catalog.cppm"  # sidecar 资产元数据（size/groupId）→ CellMap 摆放目录的分区（`main:placement_catalog`），自 main:assets 拆出（加资产组后实测 468/500 代码行，先拆再改）。缝 = 产物只有编辑器消费（ctx 目录 + 读数），与上传/烘焙的失效形态不同轴。🔴 asset id 是**逻辑 id = 模型首现序**（cell_map 的历史口径），成员表 primAssets 映射物理图元；单图元场景两者相等 ⟹ 旧日志逐位不变
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_placement_catalog.cppm"  # sidecar 资产元数据（size/groupId）→ CellMap 摆放目录的分区（`main:placement_catalog`），自 main:assets 拆出（加资产组后实测 468/500 代码行，先拆再改）。缝 = 产物只有子系统消费（ctx 目录 + 读数），与上传/烘焙的失效形态不同轴；如今由 main:subsystems 的 wireSubsystemsAfterAssets 按声明分发、主路径不再 import。🔴 asset id 是**逻辑 id = 模型首现序**（cell_map 的历史口径），成员表 primAssets 映射物理图元；单图元场景两者相等 ⟹ 旧日志逐位不变
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_gi.cppm"  # GI 链节点体登记与装配分区（对照臂四条 / 实验臂 restir 四条），自 main:scene 拆出（该文件 465/500，而 ReSTIR 第 3 段要往 registerRestirProduction 再加一条节点体登记；缝 = **被测对象是不是 GI 的时域/探针语义**——本单元每个 throw 都判 GI 的蕴含关系，main:scene 的每个 throw 判后端装配顺序，两类失败无一条重合；判据 → main_gi.cppm 文件头）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_subsystem_contract.cppm"  # 通用子系统身份与启动 profile 契约分区接口（ActiveSubsystems / StartupProfileSelection / StartupProfileState / resolveSubsystemStartupProfile / subsystemShaderHotReloadAllowed）；从 main.cppm 拆出，缝 = 子系统身份+启动 profile 选择/查询这一族中性契约 vs 启动流/挂点/渲染/编辑器 API；直接触发 = main.cppm 加 playground profile 字段后实测 506/500 代码行，拆完主接口 export import 转出口、既有 importer 零改动
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_subsystems.cppm"  # 通用子系统生命周期挂点分区（module main:subsystems）：主路径只调中性阶段函数，本分区是唯一知道子系统名→实现对应关系的地方（按 registry ctx 的 ActiveSubsystems 声明名分发；cellmap 的启动/预检/帧边界/风格挂点集中在此；启动期 profile 选择经 resolveSubsystemStartupProfile 分发给 shader_playground）。拆的判据 = 职责边界（通用注册表/挂点分发 vs 各子系统的业务实现），只允许本分区 import 子系统实现分区
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_playground.cppm"  # shader_playground 子系统实现分区（module main:playground）：承接默认运行 profile 解析/投影（playground.lua → 场景档名/anchor/rtgi_di）+ `/camera` 相机命令语义（锚点 profile 下 409 且不注册交互相机 hook）（旧 debug_rpc_camera 整体迁入；rpcCameraPoseJson 唯一编码住 rlbase camera_rpc，wirePlaygroundSubsystem 装配 CameraRpcService 并做 cellmap/playground 相机所有权过渡判据），由 main:subsystems 按声明名调用；清单驱动 shader 热重载机制在公共内核 rlframe，本分区只承接开关/锚点约束
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wiring.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map.cppm"  # P2b-2c：CellMap 编辑器的**唯一**引擎侧接线（main:cell_map）——旧 4×4 编辑器路径已删除；缝 = 接线（通道/首版/帧首 drain/view 选中投影）vs 交互驱动（main:cell_map_ui）vs 无头脚本（main:cell_map_probe）vs wx 控件（game/editor/editor_cell_panel），失效形态不同轴。driver/probe/静态三形态共用帧首 drain；cellMapDocPresent() 为真才接线
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map.cppm"  # P2b-2c：CellMap 编辑器的**唯一**引擎侧接线（main:cell_map）——旧 4×4 编辑器路径已删除；缝 = 接线（通道/首版/帧首 drain/view 选中投影）vs 交互驱动（main:cell_map_ui）vs 无头脚本（main:cell_map_probe）vs wx 控件（game/editor/editor_cell_panel），失效形态不同轴。driver/probe/静态三形态共用帧首 drain；声明 cellmap 子系统才由 main:subsystems 的通用挂点分发，文档缺失/解析失败启动期响亮报错
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_ui.cppm"  # P2b-2b：CellMap 交互驱动（main:cell_map_ui）——把 wx 面板命令与鼠标射线翻成 CellMapSession 命令并发布 doc/view；与 main:cell_map 的「通道接线」、main:cell_map_probe 的「无头脚本」失效形态不同轴（命令没到 vs 通道断 vs 帧号写错），不 import 待删的旧网格探针
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_camera.cppm"  # main:cell_map_camera：CellMap 编辑器的相机输入控制权分区（声明 cellmap 时注册 CameraControlHook，读 InputActions 经通用 applyCameraActions 消费、FollowRigActionGate active 时让位给试玩跟随 rig）。拆的判据 = 职责边界（相机输入 owner 注册 vs 文档/会话/风格/驱动接线；与 main:playground 的 hook 同构互斥），直接触发 = main_cell_map.cppm 加 hook 后实测 505/500 代码行
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_control.cppm"  # main:cell_map_control：交互驱动的**控制车道**分区（意图/命令/会话操作/观测发布）。拆的判据 = 职责边界（控制准入与执行 vs 鼠标/gizmo/拾取交互），直接触发 = main_cell_map_ui 实测 537/500 代码行；成员定义住同模块另一分区，类声明仍在 main:cell_map_ui
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_style.cppm"  # P5：CellMap 基础风格 doc → 渲染器运行期状态的唯一单向适配层（main:cell_style）——基线捕获 + hot 字段投影（SceneEnv/Light/SceneVisibilityPolicy）+ postCamera 隐藏槽位投影（HiddenObjectSlots）+ 环境来源切换 needsReload 归因；rglapp 组合根，rlscene/rlgame 零互 import
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_cell_map_probe.cppm"  # P2b-2b：CellMap 无头验收脚本（main:cell_map_probe）——RGL_EDITOR_PROBE 四段 cell-* 脚本 + 每步 doc/view 发布与验收日志；与旧网格探针互不依赖（不 import Probe/ProbeStep/driveProbe），P2b-2c 删旧时零牵动
@@ -1344,14 +1356,14 @@ target_sources(rlframe PUBLIC
 target_link_libraries(rlframe
     PUBLIC rlbase rlgfx rlscene
     PRIVATE httplib::httplib nlohmann_json::nlohmann_json)
-# Phase 10 批 10.4 shader 热重载（L1）：fork slangc 重编源树 shaders/ 所需三件套
-# （D11：flags = SLANG_FLAGS_STR 同源派生串，与构建期 SPV 编译 flag 恒一致；
-#  路径/flags 缺失 = wireShaderHotReload 降级关并日志）。归属 **本库**：
-#  grep 核对仅 shader_hot_reload / shader_hot_reload:impl 使用这三个宏。
+# Phase 10 批 10.4 shader 热重载（清单驱动，设计稿 §4.4）：fork slangc 按构建期
+# shader_manifest.tsv 重编源树 shaders/ 所需三件套（slangc 路径 / 源目录 / 清单路径；
+# 编译 flags 由清单逐条携带，不再经编译期宏复制一份 SLANG_FLAGS）。
+# 归属 **本库**：grep 核对仅 shader_hot_reload / shader_hot_reload:impl 使用这些宏。
 target_compile_definitions(rlframe PRIVATE
 	"RGL_SLANGC_PATH=\"${SLANGC_EXECUTABLE}\""
-	"RGL_SLANG_FLAGS=\"${SLANG_FLAGS_STR}\""
-	"RGL_SOURCE_SHADER_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/shaders\"")
+	"RGL_SOURCE_SHADER_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/shaders\""
+	"RGL_SHADER_MANIFEST_PATH=\"${CMAKE_CURRENT_BINARY_DIR}/generated_shaders/shader_manifest.tsv\"")
 add_dependencies(rlframe reflection_check)
 
 # ── wxWidgets 外壳（P2 第一刀）：GUI 主循环住 wx，引擎线程渲染到包装的视口 X11 窗 ──
@@ -1431,6 +1443,9 @@ add_dependencies(rgl reflection_check)
 # shader DEP 表检查（批 12.3d-D1）：R1/R3 只读源树，R4（stride 对账）现场编探针，
 # 三者都不读已构建 SPV，与编译并行（挂法同 reflection_check，详见 cmake/RglChecks.cmake 内注释）。
 add_dependencies(rgl shader_dep_check)
+# 批 7：构建期 shader 编译配方清单（目标在 cmake/RglChecks.cmake 定义；ALL 已覆盖，
+# 这里再挂显式依赖确保 `--target rgl` 也产出清单）。
+add_dependencies(rgl shader_manifest)
 # 源码检查必须等编译产物就绪（libclang 读半写 BMI 会 crash，坑 4c，
 # 详见 cmake/RglChecks.cmake 头注释）。
 add_dependencies(source_checks rgl)
@@ -1448,12 +1463,10 @@ target_compile_definitions(rgl PRIVATE "RGL_SOURCE_CONFIG_DIR=\"${PROJECT_SOURCE
 # 用 CMAKE_CURRENT_SOURCE_DIR（= 仓库的 rgl/）而不是 PROJECT_SOURCE_DIR：build/rgl 镜像的是 rgl/，
 # 不是仓库根（2026-11-18 实测：用仓库根会去 repo/data 找一个不存在的文件）。
 target_compile_definitions(rgl PRIVATE "RGL_SOURCE_ROOT=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
-# Phase 10 批 10.4 shader 热重载（L1）：fork slangc 重编源树 shaders/ 所需的三件套
-# （D11：flags = SLANG_FLAGS_STR 同源派生串，与构建期 SPV 编译 flag 恒一致；
-#  路径/flags 缺失 = wireShaderHotReload 降级关并日志）
+# Phase 10 批 10.4 shader 热重载（清单驱动）：保留与原 rgl 入口一致的 slangc 路径/
+# 源目录宏（编译 flags 由 shader_manifest.tsv 逐条携带，不再注入编译期 flags 宏）
 target_compile_definitions(rgl PRIVATE
 	"RGL_SLANGC_PATH=\"${SLANGC_EXECUTABLE}\""
-	"RGL_SLANG_FLAGS=\"${SLANG_FLAGS_STR}\""
 	"RGL_SOURCE_SHADER_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/shaders\"")
 find_package(SDL3 CONFIG REQUIRED)
 

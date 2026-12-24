@@ -13,10 +13,12 @@ constexpr std::array<ControlMode, 1> kEditorModeOnly{ControlMode::Editor};
 constexpr std::array<ControlMode, 1> kPlaytestModeOnly{ControlMode::Playtest};
 constexpr std::array<ControlMode, 0> kNoFormalModes{};
 
-// cameraSystem 实际读的动作（rgl/base/camera.cppm::applyCameraActions，按 configs/input.lua 的名字）。
-constexpr std::array<std::string_view, 9> kCameraInputs{{
+// native.camera 声明的动作面：由当前相机所有者子系统 controller 注册的 CameraControlHook 经
+// 通用 applyCameraActions（rgl/base/camera.cppm，一份，不复制；动作名按 configs/input.lua）
+// 消费。F1 debug_log_pose 已随相机控制权解耦迁出内核（暂时失效，绑定暂留配置）。
+constexpr std::array<std::string_view, 8> kCameraInputs{{
 	"camera_forward", "camera_back", "camera_left", "camera_right",
-	"look_x", "look_y", "orbit", "zoom", "debug_log_pose",
+	"look_x", "look_y", "orbit", "zoom",
 }};
 
 // CellMapUiDriver 当前读的原始量与 EditorUiLink 面板计数（动作迁移后目标 = editor.*）。
@@ -89,8 +91,9 @@ constexpr std::array<ControllerDesc, 6> kControllers{{
 		.order = 30,
 		.modes = kEditorModeOnly,
 		.inputs = kCameraInputs,
-		.consumer = "cameraSystem (rgl/base/camera.cppm)：读 InputActions、写 Camera；"
-			"视口相机属编辑器模式，试玩模式由游戏设计相机压过（设计稿 §1.1）",
+		.consumer = "相机所有者子系统 controller hook（CameraControlHook：playground 或 "
+			"CellMap 编辑器注册）→ applyCameraActions (rgl/base/camera.cppm)：读 "
+			"InputActions、写 Camera；cameraSystem 只按 hook 调用，不再自带输入回落",
 	},
 	{
 		.id = "legacy.physics.demo",

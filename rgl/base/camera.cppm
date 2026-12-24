@@ -404,33 +404,6 @@ struct FrameInput {
 	float wheel = 0.0f;
 };
 
-/** F1 调试快捷键：当前机位打进日志（camera_saved 行，可直接抄回 camera.lua）。 */
-void logCameraPose(const Camera& camera, RLLogger* logger) {
-	if (!logger)
-		return;
-	// 机位打印的 `t`（fps 下"沿视线推一段的假想 target"）**整条改在 double 域**（债-151 同族，
-	// 2026-10-26）：旧写法先把 position/target 各收窄成 float32 再相减取长度、再往 float 的 pos
-	// 上加偏移——|camera| = 1e6 处那个"假想 target"会整分量掉进 0.0625 m 的网格。本行的用途是
-	// **抄回 camera.lua 当绝对机位**，打错位的数比不打更坏。
-	// ⚠ 但 position/target 六个分量打的是**绝对层的 double**，
-	// 不再是它的 float32 影子：交付机位（configs/camera.lua 的 1.1/0.75/1.05/0.14/0.12/0.02
-	// 与 fov 45）实测 {:.6f} 读数逐字符不变，|camera| 到 625 量级那档才会看到差别
-	//（改前 625.123413 = float32 舍入的影子，改后 625.123400 = Lua 里那个数本身）。
-	// 这条日志的用途是"抄回 camera.lua"，打原值比打影子更对。
-	// ⚠ 口径差别（批 4 第二刀起要说明）：这里打的**永远是绝对层世界位置**——它回答
-	// "相机在世界哪里"，绝对才是对的答案（camera.lua 里存的就是绝对机位）。而 shader 侧
-	// 的世界坐标（view / scene data）在门开态是**相对渲染原点**的（cameraView 减过原点），
-	// 两边数值不同是设计如此，不是漂移；门关（出厂默认）两者重合。
-	const glm::dvec3 t = camera.mode == CameraMode::Fps
-		? camera.position + glm::dvec3(cameraForward(camera)) *
-			std::max(glm::length(camera.target - camera.position), 0.05)
-		: camera.target;
-	logger->info("[camera_saved] mode = \"{}\", position = {{ {:.6f}, {:.6f}, {:.6f} }}, target = {{ {:.6f}, {:.6f}, {:.6f} }}, fovDegrees = {:.4f}",
-		camera.mode == CameraMode::Fps ? "fps" : "trackball",
-		camera.position.x, camera.position.y, camera.position.z,
-		t.x, t.y, t.z, glm::degrees(camera.fov));
-}
-
 /** Fps 拖拽 look：原地转朝向（拖右→向右看、拖上→向上看）。 */
 void applyFpsDrag(Camera& camera, float dx, float dy) {
 	camera.yaw -= dx * camera.fpsSensitivity;
@@ -716,14 +689,16 @@ export ControlRequest followCameraRequest(bool rotate) {
 }
 
 /**
- * 相机动作消费（纯函数；可脱离 registry 单测）：轨道/缩放/fps 平移/调试打印全走动作名。
+ * 相机动作消费（纯函数；可脱离 registry 单测）：轨道/缩放/fps 平移全走动作名。
  * `orbit` 按住才吃 look_x/look_y（冲量类：鼠标增量只在拖拽时消费，设计稿 §3）；
- * `debug_log_pose` 用 pressed 边沿；数值语义与原按键路径逐字相同。
+ * 数值语义与原按键路径逐字相同。
+ * ⚠ F1 `debug_log_pose` 已随 §4.3 相机控制权解耦迁出内核（绑定暂留配置/默认表，但内核不再
+ * 消费 = 迁移期允许暂时失效）。
+ * ⚠ 本函数**不再由 `cameraSystem` 自动调用**：由当前相机所有者子系统 controller 注册的
+ * `CameraControlHook` 决定本帧是否以及怎样调用它（见下方相机输入控制挂点注释）。
  */
 export void applyCameraActions(Camera& camera, const InputActions& actions, float dt,
 	RLLogger* logger) {
-	if (actions.get("debug_log_pose").pressed)
-		logCameraPose(camera, logger);
 	const FrameInput frame{glm::vec2{actions.get("look_x").value, actions.get("look_y").value},
 		actions.get("zoom").value};
 	if (actions.get("orbit").held)
@@ -830,32 +805,47 @@ void applyFrameDrivenMotion(Camera& camera) {
 
 /**
  * 跟随 rig 的输入动作门（registry ctx；模式宿主按当前模式写）：
- * 试玩且启用跟随 rig 时 cameraSystem 不再消费 camera/orbit/look 动作（避免与跟随控制器抢键，
- * 也避免 rotate=false 时 orbit 仍被 native.camera 消费）。编辑器模式下 active=false，视口相机照常。
+ * 试玩且启用跟随 rig 时由**当前相机控制器 hook** 跳过 camera/orbit/look 动作消费
+ *（避免与跟随控制器抢键，也避免 rotate=false 时 orbit 仍被消费）。cameraSystem 不再
+ * 自己读这道门决定是否调 applyCameraActions；各子系统 controller step 自己检查它。
+ * 编辑器模式下 active=false，视口相机照常。
  */
 export struct FollowRigActionGate {
-	bool active = false;       ///< true = cameraSystem 跳过 applyCameraActions
+	bool active = false;       ///< true = 当前相机控制器 hook 跳过 applyCameraActions
 	bool consumeLook = false;  ///< true = 跟随 rig 自己消费 look_x（rotate=true）
 };
 
 /**
+ * 相机输入控制挂点（registry ctx；§4.3 相机控制权解耦的中性边界）。
+ *
+ * 谁会消费相机输入动作由**当前相机所有者子系统的控制器**决定（playground 或 CellMap
+ * 编辑器各注册一枚），内核的 `cameraSystem` 只在挂点存在且有 step 时调用它。
+ *
+ * 约定：
+ * - **无 hook = 当前无相机输入控制 owner**：不读 `InputActions`（不是回落到内核默认）。
+ * - 通用相机数据/投影/fps/trackball 数学与 `applyCameraActions` 仍住本模块（一份，不复制）；
+ *   控制器 hook 只负责决定“本帧是否以及怎样”调用它（例如检查 `FollowRigActionGate`）。
+ * - 联合模式（同一配置声明多个相机 owner）当前按过渡判据由 cellmap 优先；完整所有权
+ *   裁决留后续 ModeStack 批次。
+ */
+export struct CameraControlHook {
+	std::function<void(Camera&, entt::registry&, float dt)> step;
+};
+
+/**
  * 相机 system（每帧一次，system 链首位：camera→origin→animation→bounds→projection→renderlist）：
- * 1) 读本帧 InputActions（只读；事件流由 eventSystem 每帧开头清一次，相机不再触碰）；
- * 2) 动作消费：orbit + look、zoom、fps 平移、debug_log_pose（applyCameraActions）；
- * 3) 跟随姿态（CameraFollowTarget，valid=false / 目标不动 = 逐位不变）；
- * 4) 帧驱动激励（两枚诊断门 `frame_yaw` / `frame_dolly`，默认全关；见 applyFrameDrivenMotion，
+ * 1) 相机输入控制：查 registry ctx 的 `CameraControlHook`，有 `step` 才调用（由子系统控制器
+ *    决定是否消费 `InputActions`；无 hook = 无输入 owner，不读 `InputActions`）；
+ * 2) 跟随姿态（CameraFollowTarget，valid=false / 目标不动 = 逐位不变）；
+ * 3) 帧驱动激励（两枚诊断门 `frame_yaw` / `frame_dolly`，默认全关；见 applyFrameDrivenMotion，
  *    计数器只在这里推进一次，两门共用）。
- * @param rg registry（读 InputActions/CameraFollowTarget；写 Camera）
+ * @param rg registry（读 CameraControlHook / CameraFollowTarget；写 Camera）
  * @param dt 帧间隔（秒，调用方已限幅到 0.1s）
  */
 export void cameraSystem(entt::registry& rg, float dt) {
 	auto& camera = rg.ctx().get<Camera>();
-	const auto* actions = rg.ctx().find<InputActions>();
-	auto* logger = RLLogger::getInstance();
-
-	const auto* gate = rg.ctx().find<FollowRigActionGate>();
-	if (actions && (gate == nullptr || !gate->active))
-		applyCameraActions(camera, *actions, dt, logger);
+	if (const auto* hook = rg.ctx().find<CameraControlHook>(); hook != nullptr && hook->step)
+		hook->step(camera, rg, dt);
 	if (const auto* follow = rg.ctx().find<CameraFollowTarget>())
 		applyCameraFollow(camera, *follow, dt);
 

@@ -1,42 +1,41 @@
 module;
-#include <entt/entt.hpp>      // registry.ctx() 的 Camera
+#include <entt/entt.hpp>      // registry.ctx() 的 Camera / CameraRpcService
 #include <glm/glm.hpp>        // 相机姿态与三维参数值（vec3 / dvec3 / degrees / radians）
 #include <nlohmann/json.hpp>  // 协议 JSON（第三方头，不受 GMF STL 白名单约束）
-export module debug_rpc_camera;
+#include <fmt/format.h>
+/**
+ * main:playground —— `shader_playground` 子系统实现分区（app 组合根）。
+ *
+ * ## 这条缝是什么
+ *
+ * `shader_playground` 是第 0 个编辑器 / 渲染研发工作台（docs/子系统化_shader_playground_
+ * 设计.md §4）。本分区是它在 app 侧的落点：
+ *   - **默认运行 profile 解析/投影**：读 `playground.lua`（纯解析住 rlbase 的
+ *     `playground_config`），按当前 profile 解出完整启动信息（scene_profile/anchor/rtgi_di）返回给中性启动挂点；
+ *   - **`/camera` 相机命令语义**（§4.5）：请求子集解析、fps 下 target→`cameraAimAt` 反推、
+ *     `yaw_at_frame` 锚点、`frameDolly`、回包姿态（`rpcCameraPoseJson` 唯一编码）。旧
+ *     rlframe 相机协议模块（已删除）的内容整体迁到这里，rlframe 不再认识相机命令语义。
+ * 清单驱动 shader 热重载机制留在公共内核 rlframe（ShaderHotReloader），本分区只承接
+ * playground 开关与锚点 profile 的结构性约束（subsystemShaderHotReloadAllowed）。
+ *
+ * 失效形态 = 声明了 `shader_playground` 但 profile 拼错/配置坏/档位引用不存在在启动期
+ * 响亮失败；「未声明 `shader_playground`」则由 `main:subsystems` 直接返回空 optional、
+ * 本分区一行都不进（核心不自行选择 bistro 或任何观察场景，/camera 也无服务可查 = 409）。
+ */
+export module main:playground;
 
+import main;  // 分区单元显式 import 主接口（ActiveSubsystems 类型）
 import rlstd;
-import debug_rpc_payload;    // RpcOutcome / rpcOk / rpcFail（应答形状闸）
-import rpc_schema_generated; // rpc_field::camera / rpc_value::camera（字段名与白名单的唯一来源）
-import camera;               // Camera / CameraMode / cameraAimAt / frameDrivenYawPin
-
-// 相机协议：姿态快照 JSON + `POST /camera` 的整套套用逻辑。
-//
-// ## 为什么从 debug_rpc_exec_impl 拆出来
-//
-// 这是 `/state` 与 `/camera` **共用**的一份相机契约（同一结构不能有两份编码），而分发宿主
-// 的职责是「认领 + 分发 + 跨帧句柄生命周期」。拆的判据 = 输入输出类型：这一段只吃
-// `Camera` / 请求体，产 JSON 或写 `Camera`，不碰 Renderer、不碰任何 pending 会话。
-// 拆前分发宿主贴着 500 行红线（/readback 加一条路由就顶破），拆后有余量。
+import playground_config;
+import camera;               // Camera / CameraMode / cameraAimAt / frameDrivenYawPin / CameraControlHook
+import camera_rpc;          // rpcCameraPoseJson / CameraRpcService（中性姿态编码与服务契约）
+import input_types;         // InputActions（摄像头 hook 读动作，gate 由子系统控制）
+import debug_rpc_payload;   // RpcOutcome / rpcOk / rpcFail
+import rpc_schema_generated;  // rpc_field::camera / rpc_value::camera（字段与白名单唯一来源）
+import vkerror;
+import rllogger;
 
 namespace RGL {
-
-/**
- * 相机姿态快照（/state 内嵌 + /camera 回显；角度字段一律**度**，与 camera.lua
- * `fovDegrees` 同语义）。生效字段随 mode 而异：trackball 看 position/target/up，
- * fps 看 position/yaw/pitch（见 cameraView），另一组字段照样回显。
- * fps 下的 `target` 经 cameraAimAt 与 yaw/pitch 保持一致（写入即换算朝向）。
- */
-export nlohmann::json rpcCameraJson(const Camera& cam) {
-	return nlohmann::json{
-		{"mode", cam.mode == CameraMode::Trackball ? "trackball" : "fps"},
-		{"position", {cam.position.x, cam.position.y, cam.position.z}},
-		{"target", {cam.target.x, cam.target.y, cam.target.z}},
-		{"up", {cam.up.x, cam.up.y, cam.up.z}},
-		{"yawDegrees", glm::degrees(cam.yaw)},
-		{"pitchDegrees", glm::degrees(cam.pitch)},
-		{"fovDegrees", glm::degrees(cam.fov)},
-	};
-}
 
 namespace {
 
@@ -110,17 +109,16 @@ std::optional<RpcOutcome> rpcApplyYawAnchor(const nlohmann::json& body, uint32_t
 	return {};
 }
 
-}  // namespace
-
 /**
- * POST /camera：任意子集套用（缺字段不改；形状错 → 400）。
- * 直接写 `Camera` ctx —— cameraSystem 只在有输入时改姿态，帧首套用本帧即生效。
+ * `/camera` 相机命令套用（从旧 rlframe 相机协议模块整体搬来，逻辑逐字段不变）。
+ * 任意子集套用（缺字段不改；形状错 → 400）。直接写 `Camera` ctx —— cameraSystem 只在
+ * 有输入时改姿态，帧首套用本帧即生效。调用方已确认当前相机所有者是 playground。
  * @param registry 场景 registry（Camera ctx 所在）
  * @param frameNow 引擎当前帧计数（`RpcWiring::frame`，yaw_at_frame 锚点用）
  * @param body 请求体对象（已过 `rpcValidateRequest` 的形状校验）
  * @return 套用后姿态回显
  */
-export RpcOutcome rpcHandleCamera(entt::registry& registry, uint32_t frameNow,
+RpcOutcome rpcHandleCamera(entt::registry& registry, uint32_t frameNow,
 	const nlohmann::json& body) {
 	auto& cam = registry.ctx().get<Camera>();
 	rpcApplyCameraMode(body, cam);
@@ -161,10 +159,102 @@ export RpcOutcome rpcHandleCamera(entt::registry& registry, uint32_t frameNow,
 	uint32_t yawPinned = 0;
 	if (auto fail = rpcApplyYawAnchor(body, frameNow, cam, yawPinned); fail)
 		return *fail;
-	nlohmann::json out{ {"ok", true}, {"camera", rpcCameraJson(cam)} };
+	nlohmann::json out{ {"ok", true}, {"camera", rpcCameraPoseJson(cam)} };
 	if (yawPinned != 0)
 		out["yawPinnedFrame"] = yawPinned;  // 回显自证：客户端核对锚点帧号（没回显 = 没钉）
 	return rpcOk(std::move(out));
+}
+
+}  // namespace
+
+/**
+ * 读取 playground.lua 并按当前 profile 解析完整启动信息（scenario override / profile 名 /
+ * anchor 标记 / 可选 rtgi_di 覆盖），交给中性启动流应用。
+ * @param configPath playground.lua 的完整路径（调用方按 configDir + 声明 config 拼接）
+ * @return 启动 profile 信息；失败 = ConfigLoadFailed（带路径与原因）
+ */
+export std::expected<StartupProfileSelection, Error> resolvePlaygroundProfile(
+	const std::string& configPath) {
+	auto config = loadPlaygroundConfig(configPath);
+	if (!config)
+		return std::unexpected(std::move(config.error()));
+	const auto it = config->profiles.find(config->profile);
+	if (it == config->profiles.end())
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("playground config ({}): key 'profile' = '{}' does not name a profile in "
+				"'profiles'", configPath, config->profile)});
+	const PlaygroundProfile& profile = it->second;
+	if (auto* logger = RLLogger::getInstance()) {
+		std::string rtgi;
+		if (profile.rtgiDi)
+			rtgi = fmt::format(", rtgi_di={}", *profile.rtgiDi ? "true" : "false");
+		logger->info("playground profile: {} (scene_profile={}, anchor={}{})",
+			config->profile, profile.sceneProfile, profile.anchor ? "true" : "false", rtgi);
+	}
+	return StartupProfileSelection{.profileName = config->profile,
+		.sceneProfile = profile.sceneProfile, .anchor = profile.anchor,
+		.rtgiDi = profile.rtgiDi};
+}
+
+/**
+ * 装配 `shader_playground` 的相机命令服务与相机输入控制挂点（写入 registry ctx 的
+ * `CameraRpcService` / `CameraControlHook`）。
+ *
+ * 只有 `ActiveSubsystems` 含 `shader_playground` 时由 `main:subsystems` 的
+ * `wireSubsystemsAfterRenderer` 调用；未声明时本函数一行不进（`/camera` 无服务 = 409，
+ * 相机输入也无 owner）。调用时机在帧循环之前。
+ *
+ * 相机所有权过渡判据（本批，不假装修了完整 ModeStack）：
+ *   - 锚点 profile（`StartupProfileState::anchor`）= 结构性禁用交互相机输入：**不**注册
+ *     `CameraControlHook`，`/camera` 的 `apply` 明确 409 + 原因（`snapshot` 保留供 `/state`）；
+ *   - 否则 `ActiveSubsystems` 含 `cellmap` ⇒ CellMap 编辑器拥有相机（其 controller 在
+ *     `main:cell_map_camera` 注册自己的 `CameraControlHook`；这里**不**注册 hook，`/camera`
+ *     的 `apply` 也明确返回 409 + 原因，不绕过模式裁决直接写通用 `Camera`）；
+ *   - 否则 playground 拥有相机并注册 hook（读 `InputActions`、`FollowRigActionGate`
+ *     active 时让位给试玩跟随 rig、调一份通用的 `applyCameraActions`）。
+ * 将来联合模式（cellmap 与 playground 同开）应由模式栈决定 owner，届时只改这里的所有权
+ * 判据，`/camera` 命令语义、`CameraControlHook` 通用层与相机数学不动。
+ * @param registry 场景 registry（读 ActiveSubsystems / StartupProfileState / Camera；
+ *                 写 CameraRpcService / CameraControlHook ctx）
+ */
+export void wirePlaygroundSubsystem(entt::registry& registry) {
+	const auto* active = registry.ctx().find<ActiveSubsystems>();
+	const bool cellMapOwnsCamera = active != nullptr && active->contains("cellmap");
+	const auto* startup = registry.ctx().find<StartupProfileState>();
+	const bool anchor = startup != nullptr && startup->anchor;
+	registry.ctx().emplace<CameraRpcService>(CameraRpcService{
+		.snapshot = [&registry] {
+			return rpcCameraPoseJson(registry.ctx().get<Camera>());
+		},
+		.apply = [&registry, cellMapOwnsCamera, anchor](uint32_t frameNow,
+			const nlohmann::json& body) -> RpcOutcome {
+			if (anchor)
+				return rpcFail(409, "camera command disabled in anchor profile");
+			if (cellMapOwnsCamera)
+				return rpcFail(409,
+					"camera command unavailable: camera is owned by cellmap editor "
+					"(use its own camera semantics)");
+			return rpcHandleCamera(registry, frameNow, body);
+		},
+	});
+	if (anchor) {
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("anchor profile: 交互相机输入关闭（不注册 CameraControlHook）/camera 409");
+		return;
+	}
+	if (cellMapOwnsCamera)
+		return;  // cellmap 是相机 owner：它的 controller hook 已/将注册，playground 不抢
+	registry.ctx().insert_or_assign<CameraControlHook>(CameraControlHook{
+		.step = [](Camera& camera, entt::registry& rg, float dt) {
+			const auto* actions = rg.ctx().find<InputActions>();
+			if (actions == nullptr)
+				return;
+			if (const auto* gate = rg.ctx().find<FollowRigActionGate>();
+				gate != nullptr && gate->active)
+				return;  // 试玩跟随 rig 已接管动作，观察相机消费让位
+			applyCameraActions(camera, *actions, dt, RLLogger::getInstance());
+		},
+	});
 }
 
 }  // namespace RGL

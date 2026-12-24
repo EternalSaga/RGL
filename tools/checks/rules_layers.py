@@ -528,3 +528,84 @@ def audio_link_surface_checks() -> list[Warning]:
                 "音频链接面越界：rgliaudio 链接了 rlaudio_host（宿主与插件只能共享纯值 "
                 "audio_api 契约，不能共享宿主生命周期实现）", "error"))
     return warnings
+
+
+# ─── 子系统边界（主路径只经通用挂点，不直连子系统实现）─────────────────────────
+# 主路径（场景装配/宿主/资产/RTGI 启动驱动）不认识 CellMap 业务类型与固定调用点：
+# 是否加载完全由 subsystems.lua 声明决定，实际分发集中在 main:subsystems。本规则用轻量
+# 文本扫描守住这条机械边界；它不替代编译期模块边界（导入实现模块即会在这 6 个文件报红）。
+SUBSYSTEM_MAIN_PATH_FILES = (
+    "rgl/app/main_scene_world.cppm",
+    "rgl/app/main_wiring.cppm",
+    "rgl/app/main_scene_host.cppm",
+    "rgl/app/main_impl.cppm",
+    "rgl/app/main_assets.cppm",
+    "rgl/app/main_rtgi_boot.cppm",
+)
+_SUBSYSTEM_FORBIDDEN_PATTERNS = (
+    (re.compile(r"import\s+:cell_"), "子系统实现分区 import"),
+    (re.compile(r"import\s+mesh_cell"), "子系统实现模块 import"),
+    (re.compile(r"import\s+placement_catalog"), "子系统实现模块 import"),
+    (re.compile(r"\bwireCellMap"), "子系统固定调用"),
+    (re.compile(r"\bprecheckCellMap"), "子系统预检固定调用"),
+    (re.compile(r"\bcellMapDocPresent\b"), "子系统文档判据"),
+    (re.compile(r"\bCellMapDocPath\b"), "子系统文档路径类型"),
+    (re.compile(r"\bcaptureCellStyleBaseline\b"), "子系统风格基线调用"),
+    (re.compile(r"\bapplyCellMapStyle\b"), "子系统风格应用调用"),
+    (re.compile(r"\binstallCellStyleVisibilityProjection\b"), "子系统可见性投影调用"),
+    (re.compile(r"\bsetCellStyleRtgiSkyFrozen\b"), "子系统天空表冻结调用"),
+    (re.compile(r"\bcellStyleEnvSource\b"), "子系统环境来源查询"),
+    (re.compile(r"\bbuildPlacementCatalogFromSidecars\b"), "子系统资产目录构建调用"),
+)
+SCAN_SUBSYSTEM_BOUNDARY: dict[str, str] = {}
+
+
+def subsystem_boundary_checks() -> list[Warning]:
+    """扫描主路径文件，禁止出现 CellMap 专属 import / 调用 / 类型（error 级）。
+
+    文件读不到 / 清单为空 / 扫描面为空都必须报 error，绝不静默通过（同本文件各条规则的
+    「失效必须出声」纪律）。
+    """
+    warnings: list[Warning] = []
+    SCAN_SUBSYSTEM_BOUNDARY.clear()
+    if not SUBSYSTEM_MAIN_PATH_FILES:
+        return [Warning("rgl/app", 0,
+            "subsystem_boundary: 主路径文件清单为空，规则本次未执行——这条 error 不是边界通过",
+            "error")]
+    scanned_files = scanned_lines = hits = 0
+    for rel in SUBSYSTEM_MAIN_PATH_FILES:
+        src = read_text(f"{ROOT}/{rel}")
+        if src is None:
+            warnings.append(Warning(rel, 0,
+                "subsystem_boundary: 读不到主路径文件，规则本次未完整执行——这条 error 不是边界通过",
+                "error"))
+            continue
+        scanned_files += 1
+        for line_no, line in enumerate(src.splitlines(), 1):
+            scanned_lines += 1
+            for pattern, label in _SUBSYSTEM_FORBIDDEN_PATTERNS:
+                match = pattern.search(line)
+                if match:
+                    hits += 1
+                    warnings.append(Warning(rel, line_no,
+                        f"子系统边界越界：主路径出现 CellMap 专属标识/调用 '{match.group(0)}'"
+                        f"（{label}）；主路径只许经 main:subsystems 的通用挂点/子系统清单分发，"
+                        f"禁止直接 import 或固定调用子系统实现", "error"))
+    if scanned_files == 0 or scanned_lines == 0:
+        warnings.append(Warning("rgl/app", 0,
+            "subsystem_boundary: 扫描面为空（0 文件 / 0 行），规则本次未执行——这条 error 不是边界通过",
+            "error"))
+    SCAN_SUBSYSTEM_BOUNDARY.update({
+        "文件": f"{scanned_files}/{len(SUBSYSTEM_MAIN_PATH_FILES)}",
+        "行": str(scanned_lines),
+        "命中": str(hits),
+    })
+    return warnings
+
+
+def subsystem_boundary_readout() -> str:
+    """子系统边界扫描面读数；没跑过 = 空串（main.py 据此打「未执行」）。"""
+    if not SCAN_SUBSYSTEM_BOUNDARY:
+        return ""
+    return (f"主路径文件 {SCAN_SUBSYSTEM_BOUNDARY['文件']} / 扫描行 "
+            f"{SCAN_SUBSYSTEM_BOUNDARY['行']} / 越界命中 {SCAN_SUBSYSTEM_BOUNDARY['命中']} 条")

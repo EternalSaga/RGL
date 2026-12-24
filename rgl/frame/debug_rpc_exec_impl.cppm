@@ -15,7 +15,7 @@ import camera;       // Camera ctx（/camera 写、/state 读）
 import debug_rpc_burst;  // /shotburst 协议判据（形状解析 + 锚点裁决，rlbase 层纯逻辑）
 import debug_rpc_shape;   // 批 2：请求形状校验（消费 rpc_schema.lua 生成表）
 import debug_rpc_claim;   // 认领阶段（方法词表 + 查表 + 形状闸），自分发宿主拆出（行数红线）
-import debug_rpc_camera;  // 相机协议（姿态 JSON + /camera 套用），/state 与 /camera 共用一份编码
+import camera_rpc;  // 相机姿态编码（rpcCameraPoseJson）+ 中性 CameraRpcService 服务契约（/camera 语义归 shader_playground）
 import debug_rpc_payload;  // B2-5：应答形状闸 + 参数页↔JSON 编解码（拆出去顶的是文件行数红线）
 import debug_rpc_capabilities;  // 能力观测批 1：capabilities 段拼装 + 批 3 失败类别→状态码（纯函数，判据在 tests/）
                            //   + 批 2：fsr 段拼装（申报侧 × 生效侧八枚事实，同一纯函数模块）
@@ -102,6 +102,36 @@ RgGraphEditorService* graphService(RpcWiring& w) {
 	return holder ? holder->get() : nullptr;
 }
 
+/**
+ * `/state` 的相机姿态段：优先走 registry ctx 里已装配的 `CameraRpcService::snapshot()`
+ * （= 当前相机所有者子系统的原生快照，未声明 shader_playground 时回落同编码的
+ * `rpcCameraPoseJson(Camera)`）。两路共用 `rpcCameraPoseJson` 这一份编码，字段形状不变。
+ * @param w 装配态
+ * @return 相机姿态 JSON（`camera` 段）
+ */
+nlohmann::json rpcCameraSnapshotJson(RpcWiring& w) {
+	if (const auto* service = w.registry.ctx().find<CameraRpcService>();
+		service != nullptr && service->snapshot)
+		return service->snapshot();
+	return rpcCameraPoseJson(w.registry.ctx().get<Camera>());
+}
+
+/**
+ * POST /camera：查 registry ctx 的 `CameraRpcService`。缺服务（未声明/未装配
+ * shader_playground）= 明确 409 + 原因（不静默写通用 Camera）；有服务则把命令体交给
+ * 当前相机所有者子系统（shader_playground 的命令语义在 main:playground；CameraRpcService
+ * 存在但相机归其它编辑器拥有时由 apply 内部再按所有权明确拒绝）。
+ * @param w 装配态
+ * @param body 请求体对象（已过形状校验）
+ * @return 套用回显或明确拒绝
+ */
+RpcOutcome rpcHandleCameraRoute(RpcWiring& w, const nlohmann::json& body) {
+	const auto* service = w.registry.ctx().find<CameraRpcService>();
+	if (service == nullptr || !service->apply)
+		return rpcFail(409, "camera command unavailable: shader_playground is not active");
+	return service->apply(w.frame, body);
+}
+
 /** GET /state：相机姿态 + 全部参数页（label 发现面，/param 按 label 寻址）。 */
 RpcOutcome rpcHandleState(RpcWiring& w) {
 	auto pages = buildDebugParamPages(w.registry, w.assets);
@@ -134,7 +164,7 @@ RpcOutcome rpcHandleState(RpcWiring& w) {
 	//   API"，而真因在服务端少一层花括号。形状守卫见 `rpcOk`。
 	return rpcOk({{"ok", true},
 		{"frame", w.frame},
-		{"camera", rpcCameraJson(w.registry.ctx().get<Camera>())},
+		{"camera", rpcCameraSnapshotJson(w)},
 		{"pages", std::move(pageList)},
 		{"render", nlohmann::json{
 			{"windowWidth", we.width},
@@ -540,7 +570,7 @@ void rpcDispatch(RpcWiring& w, const RpcRequest& request, RpcResponder responder
 			reply(rpcHandleState(w));
 			return;
 		case RpcRouteId::camera:
-			reply(rpcHandleCamera(w.registry, w.frame, body));
+			reply(rpcHandleCameraRoute(w, body));
 			return;
 		case RpcRouteId::param:
 			reply(rpcHandleParam(w, body));

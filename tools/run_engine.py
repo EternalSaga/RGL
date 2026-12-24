@@ -9,6 +9,7 @@
 `./` 前缀）；子进程退出码必须原样透传，否则引擎崩了 `just run` 还报 0。
 
 用法：
+  just playground [--config-dir ...]               # 统一运行入口（just run 是它的别名）
   python tools/run_engine.py                       # 出厂配置
   python tools/run_engine.py --config-dir qa/configs/proc_scene
   python tools/run_engine.py --wx                  # wx 编辑器：无项目目录 = 项目大厅

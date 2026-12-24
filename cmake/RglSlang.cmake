@@ -31,6 +31,65 @@ string(REPLACE ";" " " SLANG_FLAGS_STR "${SLANG_FLAGS}")
 set(GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_shaders")
 file(MAKE_DIRECTORY ${GEN_DIR})
 
+# ─── Shader 编译配方登记（批 7：单一来源，热重载清单的输入）──────────────────
+# 四个对外函数（rgl_shader / _specialize / _defined / _defined2）在生成编译规则的
+# 同时把 (src, out_stem, extra_flags) 追加到全局属性 RGL_SHADER_RECIPES。同一次
+# configure 里 rgl_write_shader_recipes() 把它写成基础配方 TSV；构建期
+# tools/gen_shader_manifest.py 再并入 SLANG_FLAGS（#COMMON 行）与 import 闭包，
+# 生成 machine-readable 的 shader_manifest.tsv。任何 rgl_shader* 新调用自动进清单，
+# 不需要在别处再登记一份（单一来源）。
+#
+# 记录形态 = `${src}|${out_stem}|${extra_flags}`：
+#   · src / out_stem 是标识符短名，flags 只含 `-`/字母/数字/空格/下划线/点，三者都不会
+#     出现 `|`；登记时校验字段不含分隔符、tab 与换行。
+#   · extra_flags 先把 CMake 列表分号 string(REPLACE) 成空格串，避免被全局属性列表
+#     （本身以 `;` 分隔）再拆散。
+set(RGL_SHADER_RECIPE_SEP "|")
+
+# 内部：登记一条 shader 编译配方（字段校验 + 追加全局属性）。
+function(_rgl_record_shader_recipe src out_stem extra_flags)
+    string(REPLACE ";" " " _flags "${extra_flags}")
+    if("${src}" STREQUAL "" OR "${out_stem}" STREQUAL "")
+        message(FATAL_ERROR "rgl shader 配方登记失败：src/out_stem 不能为空")
+    endif()
+    foreach(_field "${src}" "${out_stem}" "${_flags}")
+        string(FIND "${_field}" "${RGL_SHADER_RECIPE_SEP}" _sep_pos)
+        string(FIND "${_field}" "\t" _tab_pos)
+        string(FIND "${_field}" "\n" _nl_pos)
+        if(NOT _sep_pos EQUAL -1 OR NOT _tab_pos EQUAL -1 OR NOT _nl_pos EQUAL -1)
+            message(FATAL_ERROR
+                "rgl shader 配方登记失败：字段含保留分隔符（'${RGL_SHADER_RECIPE_SEP}'/TAB/换行）: ${_field}")
+        endif()
+    endforeach()
+    set_property(GLOBAL APPEND PROPERTY RGL_SHADER_RECIPES
+        "${src}${RGL_SHADER_RECIPE_SEP}${out_stem}${RGL_SHADER_RECIPE_SEP}${_flags}")
+endfunction()
+
+# 调用：rgl_write_shader_recipes(<out_file>)
+# 在全部 rgl_shader* 声明完成后调用一次：写基础配方 TSV。格式（每行）：
+#   #COMMON<TAB><SLANG_FLAGS_STR>          ← 与 CMake SLANG_FLAGS 同源，绝不抄进脚本
+#   <src><TAB><out_stem><TAB><extra_flags>
+# 注释行与空行被 tools/gen_shader_manifest.py 跳过。空清单直接 FATAL（生成链失效
+# 不应静默产出一个空 manifest）。
+function(rgl_write_shader_recipes out_file)
+    get_property(_recipes GLOBAL PROPERTY RGL_SHADER_RECIPES)
+    if(NOT _recipes)
+        message(FATAL_ERROR "rgl_write_shader_recipes：RGL_SHADER_RECIPES 为空（尚未声明任何 rgl_shader*？）")
+    endif()
+    set(_content "# shader 编译基础配方 —— cmake/RglSlang.cmake 的 rgl_write_shader_recipes() 在 configure 期生成，勿手改。\n")
+    string(APPEND _content "# 首行 #COMMON 携带 SLANG_FLAGS_STR 空格串（与 SLANG_FLAGS 同源）；每行 src<TAB>out_stem<TAB>extra_flags。\n")
+    string(APPEND _content "#COMMON\t${SLANG_FLAGS_STR}\n")
+    foreach(_record IN LISTS _recipes)
+        string(REPLACE "${RGL_SHADER_RECIPE_SEP}" "\t" _line "${_record}")
+        string(APPEND _content "${_line}\n")
+    endforeach()
+    get_filename_component(_out_dir "${out_file}" DIRECTORY)
+    file(MAKE_DIRECTORY "${_out_dir}")
+    file(WRITE "${out_file}" "${_content}")
+    list(LENGTH _recipes _count)
+    message(STATUS "shader 编译配方：已登记 ${_count} 条 → ${out_file}")
+endfunction()
+
 # ─── 内部：compile_slang / compile_slang_imports 共用的 add_custom_command 形状 ───
 # 参数：SHADER_SOURCE OUT_SPV_PATH OUT_VAR
 # 额外输入从**调用方作用域变量**读：
@@ -128,6 +187,7 @@ function(rgl_shader src out_var)
     compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/${src}.slang" _spv ${deps})
     set(${out_var} "${_spv}" PARENT_SCOPE)
     set_property(GLOBAL APPEND PROPERTY RGL_SPV_OUTPUTS "${_spv}")
+    _rgl_record_shader_recipe("${src}" "${src}" "")
 endfunction()
 
 # 泛型特化变体编译（2026-11-22）：同一 .slang 编多份，变体由 **slangc `-specialize <类型>`**
@@ -159,6 +219,7 @@ function(rgl_shader_specialize src out_var specialize_type out_stem)
     _compile_slang_command("${CMAKE_CURRENT_SOURCE_DIR}/shaders/${src}.slang" "" _spv)
     set(${out_var} "${_spv}" PARENT_SCOPE)
     set_property(GLOBAL APPEND PROPERTY RGL_SPV_OUTPUTS "${_spv}")
+    _rgl_record_shader_recipe("${src}" "${out_stem}" "-entry main -specialize ${specialize_type}")
 endfunction()
 
 # 门控变体编译（批 11.3-1e 红线终态）：同一 .slang 编两份——**无 -D 的原版逐位不变** +
@@ -186,6 +247,7 @@ function(rgl_shader_defined src out_var define_name)
     )
     set(${out_var} "${OUTPUT_SPV}" PARENT_SCOPE)
     set_property(GLOBAL APPEND PROPERTY RGL_SPV_OUTPUTS "${OUTPUT_SPV}")
+    _rgl_record_shader_recipe("${src}" "${src}_${define_name}" "-D${define_name}")
 endfunction()
 
 # 双 define 变体（批 11.5：IZB×PCSS 组合，如 light.frag_IZB_CONSUME_PCSS_SOFT.spv）。
@@ -211,4 +273,5 @@ function(rgl_shader_defined2 src out_var define_a define_b)
     )
     set(${out_var} "${OUTPUT_SPV}" PARENT_SCOPE)
     set_property(GLOBAL APPEND PROPERTY RGL_SPV_OUTPUTS "${OUTPUT_SPV}")
+    _rgl_record_shader_recipe("${src}" "${src}_${define_a}_${define_b}" "-D${define_a} -D${define_b}")
 endfunction()

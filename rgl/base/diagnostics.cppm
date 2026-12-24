@@ -87,7 +87,7 @@ export struct DiagnosticsConfig {
 	uint32_t profiler = 0;              // Phase 9 zone profiler 帧窗口 N（0 = 关；最近 N 帧 → 退出 dump trace+stats，git:docs/archive/phase9_plan.md）
 	bool imgui = false;                 // Phase 10 IMGUI 调试面板总开关（帧末 UI 段 + 输入拦截；headless 无窗天然 no-op，git:docs/archive/phase10_plan.md）
 	bool configReload = false;          // Phase 10 批 10.3 配置热重载总开关（帧边界轮询源 configs/：scene/camera/log_level 的 T1 字段；imgui 面板开关本身不可热载=需重建后端，git:docs/archive/phase10_plan.md）
-	bool shaderReload = false;          // Phase 10 批 10.4 shader 热重载 L1（帧边界 fork slangc 重编源 shaders/ + 同签名守卫换入；slangc/flags/源目录缺失降级关，git:docs/archive/phase10_plan.md）
+	bool shaderReload = false;          // Phase 10 批 10.4 shader 热重载 L1（帧边界按 shader_manifest.tsv 监视 deps 闭包、重编受影响 recipe + 同签名守卫换入 mesh/frag/可选 task；清单/路径缺失降级关；compute/ray trace 明确跳过）
 	bool picking = false;               // Phase 10 批 10.5 GPU id 点选（编译图期装饰 object_id pass，D10 默认关 = 图逐位同；面板点中实体 → 参数上下文，git:docs/archive/phase10_plan.md）
 	MaterialDebugView materialDebug = MaterialDebugView::off;  // A3d-1：材质标定 debug 视图（material_debug 独立受门 compute pass；默认关 = 不进图/不建附件/light.frag 不动）
 	// ── 阴影字段组：**已于批 N6b 整体删除**（原 9 字段：shadow_pass / shadow_pcss /

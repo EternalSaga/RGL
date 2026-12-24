@@ -329,7 +329,8 @@ void injectFrameDriveKey(std::string& cam, const char* key, double value)
  *
  * 2026-11-21 场景档迁移后：`configs/camera.lua` 只剩光学/速度，机位在 `scenes/<name>.lua`
  * 的 camera 块。因此机位写入分两路：camera.lua 有未注释 position/target（qa 合成档）就写它；
- * 没有就按 `scene.lua` 的 `scene_profile` 写进 `scenes/<name>.lua`。`fovDegrees` 恒在
+ * 没有就按生效场景档（playground 声明时取 playground.lua profile，否则 scene.lua 的
+ * `scene_profile`）写进 `scenes/<name>.lua`。`fovDegrees` 恒在
  * camera.lua（场景档只拥有 mode/position/target）。
  *
  * 为什么必须共用：此前只有交付分支写，合成 profile 根本不产出 camera.lua
@@ -718,7 +719,8 @@ std::string makeProfile(const std::string& outDir, const ProfileOpts& o)
     if (o.deliveryConfigDir.empty() && o.overrideDeliveryEntities)
         throw std::runtime_error(
             "overrideDeliveryEntities 是交付配置模式的例外门（它覆写的是**交付**里生效的那份 "
-            "entities 表：无 scene_profile 时是 scene.lua 顶层，有则是对应场景档 scenes/<name>.lua），"
+            "entities 表：无生效 scene_profile（playground profile / scene.lua）时是 scene.lua 顶层，"
+            "有则是对应场景档 scenes/<name>.lua），"
             "而本 opts 没给 deliveryConfigDir ⟹ 没有实现路径（合成 profile 请直接给 "
             "glb / entitiesLua）。开着门却静默不生效 = 场景里装的根本不是靶，拒绝生成");
     // 第 9 例外门（coordinate.rebase）同罪同判据：它覆写的是**交付** runtime.lua 里的键，

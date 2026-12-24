@@ -363,7 +363,7 @@ namespace {
     for (const char* key : { "position", "target" }) {
         if (!cam.contains(key) || !cam.at(key).is_array() || cam.at(key).size() != 3)
             throw std::runtime_error(std::string(what)
-                + " 的回显缺合法 position/target（引擎侧 rpcCameraJson 的形状变了，"
+                + " 的回显缺合法 position/target（引擎侧 rpcCameraPoseJson 的形状变了，"
                   "dolly 的「相机真的动了」守卫无从求值）");
         std::array<double, 3>& dst = std::string(key) == "position" ? out.position : out.target;
         for (int i = 0; i < 3; ++i)
@@ -387,7 +387,7 @@ EngineCamPos Engine::setCameraEcho(const Camera& cam)
 
 EngineCamPos Engine::cameraPosition()
 {
-    // 空 body = 只读回显（同 `cameraPoseDegrees` 那条线：`rpcHandleCamera` 对缺字段一律不改）。
+    // 空 body = 只读回显（同 `cameraPoseDegrees` 那条线：相机命令对缺字段一律不改）。
     // 与写入版共用 `camPosFromJson` = 「读回引擎侧机位」的口径只有一份（两处各写各的字段名，
     // 必有一处先漂，而漂了的方向是「守卫以为相机纹丝不动」）。
     auto res = impl_->http->Post("/camera", "{}", "application/json");

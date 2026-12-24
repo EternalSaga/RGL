@@ -95,6 +95,11 @@ p95 ∈ [180, 250]，只在**出厂交付档**自动判（无 --set / --from-bui
                                [--timeout S] [--sync] [--allow-stale]
     python tools/smoke.py shot  --config-base qa/configs/ssr_rig --name ssr_rig
                                # 用仓库里的靶配置出图（qa/configs/* 的既有目录同此用法）
+    python tools/smoke.py shot  --name ext --set 'playground:profile="anchor_ext"'
+                               # 仓库 configs/ 声明了 shader_playground：场景档/锚点由
+                               # playground.lua 的 profile 决定（--set playground:profile=...，
+                               # 或嵌套改写 profile 的 scene_profile）；未声明该子系统的 qa 配置
+                               # 目录仍用 --set scene:scene_profile=...
     python tools/smoke.py shot  --name wetoff --set strength=0
                                # 通用配置注入（可重复，作用于 staging 的 runtime.lua；
                                # 键命中 ≠ 1 即 FAIL——湿面关消融档 / 参数扫描表复现）
@@ -146,7 +151,7 @@ STAGING = BUILD_RGL / ".smoke"
 LOG_PATH = BUILD_RGL / "smoke_run.log"
 EXE_NAME = "rgl.exe" if os.name == "nt" else "rgl"
 # configDir() 里必须齐的配置（少一个引擎就启动失败，见 main_impl.cppm loadAllConfigs）
-CONFIG_FILES = ("camera.lua", "scene.lua", "runtime.lua", "diagnostics.lua", "render_graph.lua", "shadow.lua", "sim.lua")
+CONFIG_FILES = ("subsystems.lua", "camera.lua", "scene.lua", "runtime.lua", "diagnostics.lua", "render_graph.lua", "shadow.lua", "sim.lua")
 # `--set [FILE:]KEY=VALUE` 的目标文件白名单（批 15.2 子步 D1）。为什么要有这张表而不是
 # "前缀是什么就打开同名文件"：拼错的目标（`--set camrea:mode=...`）会去 staging 里新建一个
 # 没人加载的 camrea.lua ⟹ **静默不生效**，而 patch_lua 的"键命中 ≠ 1 即 FAIL"护栏在错误
@@ -643,8 +648,10 @@ def stage_configs(from_build: bool,
             shutil.copy2(f, STAGING / f.name)
         elif f.is_dir():
             # 场景档 configs/scenes/<name>.lua 必须跟着基准目录一起进 staging，否则工厂档的
-            # scene_profile 会在 staging 里找不到档而启动失败（响亮失败是正确方向，但那是
-            # 拷漏了该拷的东西，不是验证目标）。dirs_exist_ok 容忍同名目录（这里每次重建 STAGING）。
+            # 场景档（声明 shader_playground 时由 playground profile 的 scene_profile 决定；
+            # 未声明的 qa 目录仍读 scene.lua 的 scene_profile）在 staging 里找不到档而启动失败
+            # （响亮失败是正确方向，但那是拷漏了该拷的东西，不是验证目标）。dirs_exist_ok
+            # 容忍同名目录（这里每次重建 STAGING）。
             shutil.copytree(f, STAGING / f.name, dirs_exist_ok=True)
 
     runtime = STAGING / "runtime.lua"

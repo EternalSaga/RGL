@@ -92,6 +92,9 @@ set(RGL_TEST_SOURCES
     test_frame_time.cppm        # 确定性 T0/T1a：advanceFrame 单入口（正常 / 上限恰好 / 负增量夹 0 / 帧号 0 起单调连续）+ 显式 maxDeltaSeconds（0.1 与 0.05 两档）+ 阳性锚点先钉初值；四条变异红线（去掉上/下限 clamp、返回前自增帧号、硬编码 0.1）
     test_sim_config.cppm        # 确定性 T1a/T1b-1：configs/sim.lua 严格解析（四键必填 / 未知键 fail-fast / 类型错 / 三范围两端接受与越界拒绝 / mode 闭集合 / fixedStepSeconds 逐位 + 120Hz 派生）+ 阳性锚点先解析字段再派生；变异红线 M3（忽略未知键）/ 删范围检查 / 硬编码 1/60
     test_audio_config.cppm      # 独立音频配置 audio.lua 的严格解析（rlbase，零设备）：合法档逐字段 + 缺省值（省略 enabled=true、spatial=false、volume=1）+ enabled=false 合法但仍校验 + 未知根/clip 键 + listener 只认 camera + 音量非负有限（负值/NaN）+ events/music 引用不存在 clip + 类型错与空串逐项点名；M1–M7 变异红线
+    test_subsystem_manifest.cppm  # 受支持子系统完整清单 + subsystems.lua 子集校验（rlbase，纯 CPU 零设备）：合法单条/多条保序/空表 + 未知名字/重复/非数组根/非表元素/未知键/缺 name/缺或空 config/非法相对路径/依赖缺失逐条拒绝 + requiresConfig 与依赖用自造 catalog + supportedSubsystems 不重不漏阳性锚点；M1–M12 变异红线见文件头
+    test_shader_manifest.cppm  # shader 编译配方清单 shader_manifest.tsv 纯解析（rlbase，纯 CPU 零设备）：六阶段名称/解析 + 正例（各阶段/多 deps/flags 含空格/注释/空行/空 flags/空 deps）+ 列数错/stage 非法/空 output·source/duplicate output/空条目/deps 空段/行号累计逐条拒绝；M1–M11 变异红线见文件头
+    test_playground_config.cppm  # shader_playground 配置 playground.lua 严格解析/装载（rlbase，纯 CPU 零设备）：合法默认多 profile + anchor/rtgi_di 可选字段 + 缺省/必填（profile/profiles/scene_profile）+ 未知根键/profile 子键（含 capture_frame/hot_reload）+ 类型错/空串/引用不存在 profile + 仓库 configs/playground.lua 真实三 profile 解析 + 语法错/读文件失败带路径；M1–M11 变异红线见文件头
     test_vfx_descriptor.cppm    # VFX 运行时描述（rlbase，纯 CPU 零设备）：完整导出产物逐字段 + 缺省落地（budget 2048 / end=duration / blend·soft 材质表）+ budget 边界与 burst 总和 + 各层未知键/非法枚举/交叉字段/曲线严格性/track 时间序逐条拒绝 + 错误消息点名路径 + 标量/vec4 曲线与四元数/yaw/轨迹采样闭式（端点夹取、clamp vs loop、最短弧）；M1–M7 变异红线（见文件头）
     test_vfx_plan.cppm          # VFX 图侧（P2 图形侧，纯 CPU 零设备）：生产 vfx_plan.lua 经真 LuaPlanProvider 落内建 deferred 图的形状 golden（五附件逐档 / 三 pass 逐字段 / 线性序 / consumer redirect / 可编译 / 幂等）+ 自定义 Lua 图兼容 + 拒绝面（缺消费者 missingAnchor / 缺 depth missingRole）+ 目录次序（vfx before bloom，错误序 orderConflict）+ 门映射 + buffer 字节契约；变异红线见文件头
     test_vfx_runtime.cppm       # VFX 时间轴运行时（rlscene，纯 CPU 零设备）：真夹具装载 + 固定/变 dt 总发射对闭式 + burst 只发一次 + between/caster 变换列（减渲染原点）+ LUT 与采样器逐点一致 + 材质/形状/标志映射 + 槽位复用与世代递增 + 同输入同输出 + oneshot 回收 + loop 回卷 + 未知 id 点名 + 池耗尽显式拒绝；M1–M5 变异红线（见文件头）
@@ -253,6 +256,7 @@ set(RGL_TEST_SOURCES
     test_camera_frame_dolly.cppm # 帧驱动相机**推拉**闭式 + system 推进（门 frame_dolly 判据本体：position/target
                                  # 同步平移不改朝向、与 frame_yaw 共用一枚帧号、外部写机位 = 天然新基准；
                                  # imgqa rtgi-motion 推拉档的 G1/G3 反推进就建立在这四条性质上）
+    test_camera_rpc.cppm        # 相机姿态编码唯一一份（rgl/base/camera_rpc.cppm 的 rpcCameraPoseJson）：字段集恰等七枚 / 角度弧度→度换算+反例 / trackball·fps 两档 mode / 绝对层 position·target 保 double（16777217 不被 float 收窄）；M1–M4 变异红线见文件头
     test_burst_protocol.cppm     # /shotburst 协议判据：形状六反向 + 绝对帧号锚点三态（债-89，跨进程逐帧复现的地基）
     test_rpc_contract.cppm       # RPC 路由单源生成物内部契约：唯一性 + 查表可逆 + 回包逐条同序（批 1）
     test_rpc_host.cppm           # RPC 宿主支持库（rlrpc_host，不属于引擎七层）+ 假插件真 dlopen：插件缺失/ABI 握手五种失败、请求入队→poll 兑现、超时 504、停机 503 结算、RpcRouter 的 /quit 无场景可用与 provider 注销后 503；R1–R6 变异红线

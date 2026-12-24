@@ -357,7 +357,8 @@ std::string styleDetail(const CellMapStyle& style, const std::string& envNote,
 }  // namespace
 
 /**
- * 装配期基线捕获（调用点 = main_impl 的 registerSceneEntities 之后、wireFrameBoundaryServices 之前）。
+ * 装配期基线捕获（调用点 = main:subsystems 的通用挂点 `wireSubsystemsAfterEntities`，
+ * 在 registerSceneEntities 之后、RT 启动前；只在 subsystems.lua 声明 cellmap 时执行）。
  * 记录 SceneEnv / 主光 / 环境来源 / 可隐藏建筑组的房间中心；纯 CPU、零命令。
  * @param registry 场景 registry（读 SceneEnv/Light/MeshRef/Transform/CullSphere）
  * @param scene 已合并 sidecar 默认的场景配置（环境来源基线）
@@ -431,7 +432,8 @@ export void setCellStyleRtgiSkyFrozen(entt::registry& registry, bool frozen) {
 /**
  * 当前**生效**的环境来源 HDR 路径（`CellStyleState` 的只读投影；空 = 适配层未装配）。
  *
- * 消费者 = RTGI 启动期天空表的来源判据（main:rtgi_boot）。天空表与 env cubemap 必须同源：
+ * 消费者 = RTGI 启动期天空表的来源判据（经 main:subsystems 的 `subsystemEffectiveEnvSource`）。
+ * 天空表与 env cubemap 必须同源：
  * 首版 doc 在 RT 装配之前应用（main:scene_world 的启动序），style 若换了 HDR，env 已是新的，
  * 天空表再读 scene.lua 的静态值就会让 GI 与可见环境各指一份（静默分叉）。
  * 只在装配期/帧边界读（单线程），不跨帧缓存。

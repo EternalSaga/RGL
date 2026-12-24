@@ -389,7 +389,7 @@ DEBUG-ONLY 能力探针（不是编辑路径；特性开关验收走 PUT /graph/
 
 ### `camera`
 
-相机姿态快照（rpcCameraJson）。角度一律度（同 camera.lua 的 fovDegrees 语义）。生效字段随 mode 而异：trackball 看 position/target/up，fps 看 position/yaw/pitch，另一组照样回显（fps 下 target 经 cameraAimAt 与 yaw/pitch 保持一致）
+相机姿态快照（rpcCameraPoseJson）。角度一律度（同 camera.lua 的 fovDegrees 语义）。生效字段随 mode 而异：trackball 看 position/target/up，fps 看 position/yaw/pitch，另一组照样回显（fps 下 target 经 cameraAimAt 与 yaw/pitch 保持一致）
 
 - `mode`（string）——trackball | fps
 - `position`（vec3）

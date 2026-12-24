@@ -728,8 +728,10 @@ _SUFFIX_RX = re.compile(r"::|[:§]")
 # 与 imgqa 注册表条目名（`SubcommandSpec{ "名字"`，权威清单 = cli_table.cpp 本体）。
 # ⚠ 变量行的排除**不能**写成 `[^:=]*`（那是"既不含 : 也不含 ="，`test *ARGS=""` 里的 = 会把
 # 整条配方判没，实测 44 条只解析出 18 条 ⟹ 真配方被报成"没有这一条"= 规则说谎）。
+# 别名行 `alias run := playground` 同样是合法命令入口（`just run` 可调用），解析其左名。
 _JUST_RECIPE_RX = re.compile(
-    r"(?m)^(?!@?[A-Za-z_][A-Za-z0-9_-]*\s*[:?+]?=)(@?[A-Za-z_][A-Za-z0-9_-]*)(?:\s.*)?:\s*$")
+    r"(?m)^(?:(?!@?[A-Za-z_][A-Za-z0-9_-]*\s*[:?+]?=)@?([A-Za-z_][A-Za-z0-9_-]*)(?:\s.*)?:[ \t]*$"
+    r"|alias[ \t]+([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:=)")
 _IMGQA_SUB_RX = re.compile(r'SubcommandSpec\{\s*"([a-z][a-z0-9_-]*)"')
 # 反引号里写成命令时**不算子命令名**的第二 token：flag、可选参数、交替简写、占位
 _CMD_PLACEHOLDER = ("-", "[", "<", "(", '"', "“", "…", "|", "*", "$")
@@ -1019,7 +1021,10 @@ def _truth_source(pattern: str | tuple[str, ...], rx: re.Pattern[str],
         src = read_text(f)
         if src is None:
             return set(), f"真相源 {rel_posix(f)} 读不到"
-        names |= {n.lstrip("@") for n in rx.findall(src)}
+        for m in rx.finditer(src):
+            groups = [g for g in m.groups() if g]
+            if groups:
+                names.add(groups[0].lstrip("@"))
     if not names:
         return set(), f"真相源 {pattern_label} 解析出 0 条{label}（格式变了？同步改正则，别让判定 ④ 空跑）"
     return names, None

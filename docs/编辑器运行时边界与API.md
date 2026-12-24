@@ -37,12 +37,19 @@
 | `main:scene_world` | app（场景实例） | 单个场景世界的一次装配 + 帧循环；返回即整个场景世界析构 | 不跨场景保留状态（除经持久层传入的引用） |
 | `main:impl` | app（持久层） | 配置/窗口、Vulkan 实例/设备/交换链/Resources、`GpuProfiler`、编辑器协议宿主、`runSceneHost` 外层 | 不持有场景 registry / 渲染器 / 资产表 |
 | `scene_config` / `scene_config_profile` | rlbase | `loadSceneConfigProfile(path, profileOverride)` 支持按名字覆盖场景档选择键 | 不改既有 `loadSceneConfig` 语义；不碰设备 |
+| `subsystem_manifest` | rlbase | 受支持子系统完整清单 + `subsystems.lua` 子集/配置路径/依赖校验（纯 CPU，无文件 IO） | 不加载子系统实现、不碰 registry/设备 |
+| `playground_config` | rlbase | `shader_playground` 配置 `playground.lua` 的纯值类型 + 严格解析/装载（`profile` → `scene_profile` + 可选 `anchor` / `rtgi_di`；纯 CPU） | 不加载子系统实现、不碰设备/相机/热重载状态 |
+| `camera_rpc` | rlbase | 相机姿态快照的唯一编码 `rpcCameraPoseJson`（`/state` 与 `/camera` 共用）+ 中性 `CameraRpcService` 服务契约（registry ctx：`snapshot` / `apply`） | 不加载子系统实现、不认子系统名/相机所有权；`/camera` 命令语义归 `shader_playground` |
+| `camera` | rlbase | 通用 `Camera` 数据、投影、fps/trackball 数学与动作消费纯函数 `applyCameraActions`（一份）+ 中性 `CameraControlHook` 挂点（registry ctx：`step(Camera&, entt::registry&, float dt)`；`cameraSystem` 只按 hook 调用，无 hook 不读 `InputActions`） | 不认子系统名/模式归属/输入回落；动作由当前相机 owner 的子系统 controller 决定消费 |
+| `main:subsystem_contract` | app（分区接口） | 子系统身份与启动 profile 契约：`ActiveSubsystems` / `StartupProfileSelection` / `StartupProfileState` + `resolveSubsystemStartupProfile` / `subsystemShaderHotReloadAllowed` 声明（由 `main.cppm` `export import` 转出口，既有 `import main` 零改动） | 不含实现/不认具体子系统；生命周期阶段分发仍在 `main:subsystems` |
+| `main:subsystems` | app（通用挂点） | 按 `ActiveSubsystems`（来自 `subsystems.lua`）在固定生命周期阶段分发到子系统实现；唯一知道子系统名与实现对应的分区（含启动期 profile 选择挂点 `resolveSubsystemStartupProfile`、热重载中性查询 `subsystemShaderHotReloadAllowed` 与后端装配后的阶段挂点） | 不定义子系统业务规则；主路径其它分区不 import 子系统实现 |
+| `main:playground` | app（子系统实现） | `shader_playground` 在 app 侧的实现分区：启动 profile 解析/投影（`resolvePlaygroundProfile`：scene_profile / profile 名 / anchor / rtgi_di）+ `/camera` 相机命令语义（请求解析、fps `target`→`cameraAimAt`、`yaw_at_frame` 锚点、`frameDolly`）；`wirePlaygroundSubsystem` 装配 `CameraRpcService` 与（非锚点 profile 且 `cellmap` 未声明时）`CameraControlHook`（锚点 profile 下不注册 hook 且 `/camera` 409；`cellmap` 声明在场时按既有过渡规则 409 且不注册 hook） | 未声明 `shader_playground` 一行不进；清单驱动 shader 热重载机制留公共内核 `rlframe`（`ShaderHotReloader`），子系统只决定开关与锚点结构性约束 |
 | `vk_resources` | rlgfx | `beginSceneScope` / `endSceneScope` 场景槽记账与回收；持久缓存槽走持久分配口 | 不回收持久槽；不在帧路径做批量回收 |
 | `ecs::renderSystem` | rlframe | 新增可选 `frameBoundaryLeave` 帧边界退出判据（默认空 = 零变化） | 不认识场景宿主/场景档 |
 | `compute_access_log` | rlbase | `clear()` 只在场景重建边界调用（槽号跨场景复用，避免旧记录派生假 hazard） | 不做每帧清空 |
 
-> 子系统加载/跳过的条件（渲染常驻、物理按 `entities[].physics`、音频按 `audio.lua` 动态插件、玩法脚本按 `play` 块、
-> 渲染图 Lua 扩展按配置门）见 `docs/架构.md` §1.4；打包边界与编辑器产物目录见同文 §3。
+> 子系统加载/跳过的条件：`subsystems.lua` 是必需启动文件，声明的子集必须命中 `subsystem_manifest::supportedSubsystems()`（当前已接线：`audio` 需要 config 路径，`cellmap` 无清单 config 路径、doc 由场景档 `cell_map` 决定，`shader_playground` 需要 config 路径且由其 `playground.lua` 当前 profile 投影默认场景档 + `anchor` / 可选 `rtgi_di`）。
+> 未声明 = 零挂载（即使配置目录里存在 `audio.lua` / `playground.lua` / `data/cell_map.lua` 也不读、不接线）；其它子系统门（渲染常驻、物理按 `entities[].physics`、玩法脚本按 `play` 块、渲染图 Lua 扩展按配置门）见 `docs/架构.md` §1.4；打包边界与编辑器产物目录见同文 §3。
 
 ---
 
@@ -67,7 +74,13 @@
 `RtgiProbe` / `RtgiBake` / `RtGt*` / `RtgiSurface*`、`ShaderRegistry`、`UploadedAssets`、
 `MeshletAssembly` 与场景网格/阴影/剔除表、`RenderBackEnd`（Renderer/ComputeRegistry/DGC/Cull/Sync）、
 `CompiledGraphResult`、场景作用域 RPC provider（`RpcProviderLease`，注销时结算在途 503）、`PickingService`、
-`RgGraphEditorService`、ImGui Layer、音频挂载、CellMap 会话/通道/驱动、场景级帧钩子与风格/可见性基线。
+`RgGraphEditorService`、ImGui Layer、音频挂载（仅声明 `audio` 时）、CellMap 会话/通道/驱动（仅声明 `cellmap` 时）、
+相机命令服务（`CameraRpcService`，仅声明 `shader_playground` 时由 `wireSubsystemsAfterRenderer` 装配；
+锚点 profile 下 `snapshot` 保留供 `/state`，`apply` 明确 409）、
+相机输入控制挂点（`CameraControlHook`：声明 `shader_playground` 且非锚点 profile 且未声明 `cellmap` 时由同一阶段挂点装配；
+锚点 profile 下 playground 不注册 hook；声明 `cellmap` 时由 `wireCellMapStartup` 注册编辑器自己的 controller hook，
+联合配置按过渡判据 cellmap 优先）、
+场景级帧钩子与风格/可见性基线（仅声明 `cellmap` 时）。
 
 - 声明序即析构逆序：与原先一次性启动装配保持同一契约（`Renderer` 引用 `ShaderRegistry` /
   `AssetTable` / `SceneDataService` / `Environment` / RT 缓存等，不能提前析构）。
@@ -228,16 +241,48 @@ int runSceneHost(AppContext&, DeviceContext&, Swapchain&, Resources&,
 - `scene_config::loadSceneConfigProfile(path, profileOverride, trace = nullptr)`：
   非空 `profileOverride` 覆盖 `scene.lua` 自己的 `scene_profile`；空串与 `loadSceneConfig` 逐位同语义；
   冲突/未知键/缺文件口径沿用同一实现。
+- `resolveSubsystemStartupProfile(selection)`（`main.cppm` 声明 / `main:subsystems` 定义）：
+  中性启动期 profile 挂点，返回 `StartupProfileSelection`（`profileName` / `sceneProfile` override /
+  `anchor` / 可选 `rtgiDi`）。声明 `shader_playground` 时按声明的 `config` 路径调
+  `main:playground` 的 `resolvePlaygroundProfile`（`playground_config::loadPlaygroundConfig`
+  解析 `playground.lua`，按当前 `profile` 取 `profiles[profile]` 的 `scene_profile` / `anchor` /
+  `rtgi_di`）；`main:startup` 用它走 `loadSceneConfigProfile`，并在 `RuntimeConfig` 解析成功后
+  把 `rtgi_di` 写进 `runtime.rtgiDi`，同时把 profile 名与 anchor 存入 `StartupConfigs`
+  （`wireStartupContexts` 装入 `StartupProfileState` ctx）；未声明 = 空 optional，核心不自行选择
+  观察场景（`configs/scene.lua` 的 `scene_profile`/`model` 只是空占位真键）；声明但配置
+  缺失/坏档/引用不存在 profile = 启动失败并点名。
+- `subsystemShaderHotReloadAllowed(registry)`（`main.cppm` 声明 / `main:subsystems` 定义）：
+  读 `StartupProfileState` ctx；`anchor=true` 返回 false，`wireShaderHotReload` 在
+  `diagnostics.shader_reload=true` 时也不构造/不启动热重载并打一行原因日志；未声明或
+  default profile 行为不变（仍按诊断门）。
+- **Shader 热重载（内核机制，`ShaderHotReloader`）**：启动读 `RGL_SHADER_MANIFEST_PATH`
+  指向的构建期 `shader_manifest.tsv`（字段/生成链见 `docs/检查机制.md`），按清单监视全部
+  `deps` 闭包、只重编受影响 recipe（含 specialize/`-D` 变体）、按 output 做接口契约守卫并
+  在帧边界换入 mesh/frag/可选 task 管线；编译/产物失败或契约变化保留旧管线并点名原因，
+  compute/ray trace/未装配变体明确跳过并提示重启重建。配置开关仍为
+  `diagnostics.shader_reload`，锚点 profile 结构性关闭。
 - `ecs::renderSystem(..., onFrame = {}, frameBoundaryLeave = {})`：每帧末尾（统计之后）询问
   `frameBoundaryLeave`，true = 与 `AppExit` 同一收尾路径退出（循环外 `waitForIdle`）。默认空 = 零变化。
 - `Resources::beginSceneScope()` / `endSceneScope(bool recycle = true)` / `sceneScopeDepth()` /
   `sceneOwnedSlotCount()`：场景作用域内 `allocSlot` 记入场景账，`freeSlot` 即时出账；
   `endSceneScope(true)` 批量归还到各段 free-list（最小号优先）；`recycle=false` 仅进程最终退出用。
   调用前必须已 `waitIdle` 且场景世界已析构。
-- `main::precheckCellMapDoc(relativePath = "data/cell_map.lua")`：装载前复用 CellMap 解析链，
-  不发布、不建池；`cellMapDocPresent(relativePath)` 同参。文档路径来自场景档 `cell_map` 键
-  （`SceneConfig::cellMapPath`），装配期经 registry ctx 的 `CellMapDocPath` 传给 `main:cell_map`
-  的装载/保存/预检；缺省仍 `data/cell_map.lua`。
+- **子系统清单与生命周期挂点**：`StartupConfigs::subsystems` 保存 `subsystems.lua` 声明的子系统名（声明顺序），
+  装配期以 `ActiveSubsystems` 放 registry ctx；主路径（`main:scene_world` / `main:wiring` / `main:scene_host` /
+  `main:impl` / `main:assets` / `main:rtgi_boot`）只调用 `main.cppm` 声明的通用阶段挂点
+  （`wireSubsystemsAfterAssets` / `wireSubsystemsAfterEntities` / `wireSubsystemsAfterPhysicsScene` /
+  `wireSubsystemsBeforeRtgi` / `wireSubsystemsAfterRtgiBake` / `wireSubsystemsAfterRenderer` /
+  `wireSubsystemsFrameBoundary` / `precheckSubsystemsScene` / `subsystemEffectiveEnvSource`），
+  不 import 任何具体子系统实现；分发只在
+  `main:subsystems` 进行，且按 `ActiveSubsystems` 判断。`subsystems.lua` 缺文件/语法错/未知名字/重复/缺依赖/缺声明配置 =
+  启动失败并点名。
+- **CellMap 子系统（声明 `cellmap` 才挂载）**：`SceneConfig::cellMapPath`（场景档 `cell_map` 键，缺省
+  `data/cell_map.lua`）给出文档路径，`wireCellMapStartup(registry, scene)` 直接从该值读取并在
+  `CellMapDrainState::docRelativePath` 保存（不再有 `CellMapDocPath` ctx 类型或按文件存在性自动接线）；
+  启动成功后同时注册 CellMap 编辑器自己的 `CameraControlHook`（相机输入控制权归当前 owner）。
+  已声明 `cellmap` 时文档缺失/读取/解析失败 = 启动期抛错（点名路径/原因），换场 CPU 预检经
+  `precheckSubsystemsScene` → `precheckCellMapDoc(scene.cellMapPath)` 返回错误串并拒绝换场、保留旧场景；
+  未声明 `cellmap` 时零 CellMap 上下文/零帧钩子/零模块接线。
 - **CellMap doc v3**：`portals`（`id/cell/level/trigger/radius_m/target_scene/spawn`，v1 只
   `trigger="interact"`）、`Placement.script`（相对配置目录 `data/scripts/*.lua`）、`style.camera`
   （`mode` + `follow` rig 覆盖）；v2 兼容（`interior=0`、无 `door`），v1 拒绝；旧
@@ -251,6 +296,14 @@ int runSceneHost(AppContext&, DeviceContext&, Swapchain&, Resources&,
   `play` 写主角位姿后更新 `CameraFollowTarget`，postCamera 尾部的跟随钩子经 `ControlDispatcher`
   写 Camera；`FollowCameraState`（`FollowCameraState.enabled/rig`）由场景档基线 + doc
   `style.camera` 覆盖投影。
+- **相机输入控制权（`CameraControlHook`）**：通用 `Camera` 数据/投影/fps+trackball 数学与
+  `applyCameraActions` 一份住 `camera`；`cameraSystem` 只查 registry ctx 的 `CameraControlHook`
+  调用 `step`，无 hook = 无输入控制 owner（**不读 `InputActions`，不回落内核默认**）。当前相机 owner
+  的子系统 controller 注册 hook 并自己检查 `FollowRigActionGate`：声明 `shader_playground`、
+  非锚点 profile 且未声明 `cellmap` 时由 `wirePlaygroundSubsystem` 注册；锚点 profile 下
+  结构性不注册 hook、`/camera` 409（`snapshot` 仍供 `/state`）；声明 `cellmap` 时由
+  `wireCellMapStartup` 注册（联合配置按过渡判据 cellmap 优先，`/camera` 同时 409；
+  完整联合模式裁决留后续 ModeStack）。
 
 ### 3.4 无头探针 `RGL_SCENE_PROBE`
 
@@ -279,14 +332,15 @@ python3 tools/smoke.py shot --config-base qa/configs/sceneflow --name sceneflow 
 1. 初始场景：启动期解析的 `configs` 经状态机记为 generation 1（默认路径不额外打日志）。
 2. 帧边界取意图（协议或探针）→ `submit` 单槽覆盖 → `staleSource` 对账。
 3. **CPU 预检（不碰 GPU、旧场景仍在渲染）**：`loadSceneConfigProfile` 解析 scene.lua + 目标场景档、
-   重读 camera.lua、应用场景档 camera 或调用方出生机位、检查模型文件存在性、CellMap 文档可解析。
+   重读 camera.lua、应用场景档 camera 或调用方出生机位、检查模型文件存在性、已声明子系统的 CPU 预检
+   （当前 = `cellmap` 时经 `precheckSubsystemsScene` 检查 CellMap 文档可解析）。
    任一失败 = `rejectPending` + 日志/协议状态行，旧场景继续。
    - 环境 HDR 缺失**不**在预检硬拒：沿用生产路径“告警 + 回落 PNG faces”的既有语义。
    - sidecar 对账、RTGI 烘焙、资产上传等只能在建场时验证的失败，走建场失败路径。
 4. 预检通过 → `acceptPending` → 当前帧循环在帧边界收尾退出（`renderSystem` 调 `waitForIdle`）→
    场景世界全部析构 → `endSceneScope(true)` 归还槽位 → 下一轮装配新世界。
 5. 新世界装配完成、帧循环前 `commitLoaded`（generation+1、phase=Loaded、清 `lastError`），
-   按场景档/出生机位重建 Camera、实体、灯光、环境、图、RTGI、CellMap 会话与风格/可见性投影。
+   按场景档/出生机位重建 Camera、实体、灯光、环境、图、RTGI；声明 `cellmap` 时再建 CellMap 会话与风格/可见性投影。
 6. 建场阶段 GPU 异常 = 记录并返回 `-1` 退出进程（旧世界已在帧边界析构，不回退）；不留下半套世界。
 
 ### 4.2 卸载（Unload）
@@ -303,7 +357,7 @@ python3 tools/smoke.py shot --config-base qa/configs/sceneflow --name sceneflow 
 - 场景档配置错误：沿用 `scene_config_profile` 既有错误串（文件不存在、未知键、来源冲突、灯数超限等）。
 - 相机/出生机位错误：沿用 `camera_config` 的 `mode` 合法性与场景档/`camera.lua` 机位互斥口径。
 - 模型文件缺失：`模型文件不存在: <path>`。
-- CellMap 文档解析失败：`cell_map 文档解析失败（详见上方日志）`。
+- CellMap 文档预检失败（仅声明 `cellmap` 时）：文档不存在/解析失败原因串，由 `precheckSubsystemsScene` 返回并写入 `lastError`。
 - 拒绝经 `EditorProtocol::noteStatus("scene: " + lastError)` 写状态行并随观测快照发布。
 
 ---
@@ -337,5 +391,7 @@ python3 tools/smoke.py shot --config-base qa/configs/sceneflow --name sceneflow 
   并发提交/取走不撕裂。
 - `tests/test_render_target_cache.cppm`：场景槽作用域回收/复用、`freeSlot` 不二次归还、持久槽不入账（M11）。
 - `tests/test_scene_profile.cppm`：`loadSceneConfigProfile` 覆盖/空串原语义/缺档响亮失败。
+- `tests/test_playground_config.cppm`：`playground.lua` 严格解析/装载（多 profile、`anchor`/`rtgi_di` 可选字段与类型错、必填、未知键（含 `capture_frame`/`hot_reload` 假字段）、类型/空串、引用不存在、仓库 `configs/playground.lua` 真实三 profile、读/语法失败带路径）。
+- `tests/test_subsystem_manifest.cppm`：受支持子系统清单不重不漏（`audio`/`cellmap`/`shader_playground`）与声明校验。
 - 无头换场冒烟：`qa/configs/sceneflow` 配 `RGL_SCENE_PROBE`（见 §3.4），验证换场、坏档保留旧场景、
   陈旧来源拒绝、卸载后再加载、`--sync` 0 hazard 与默认路径冒烟不变。

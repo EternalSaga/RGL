@@ -1152,7 +1152,7 @@ position 下一帧就会被再推一次。**不是**绕过它（不再写补偿�
 
 - `rgl/rpc_schema.lua` 的 `/camera` 请求加 `frameDolly`（number）；`just reflect` 带出
   `rpc_schema_generated.cppm` / `.json` / `.md`；
-- `rgl/frame/debug_rpc_camera.cppm::rpcHandleCamera` 按 `rpc_field::camera::frameDolly` 写
+- `rgl/app/main_playground.cppm::rpcHandleCamera` 按 `rpc_field::camera::frameDolly` 写
   `Camera::frameDolly`（绝对 double 层，与 `camera_config_impl` 同类型）。写 0 后
   `applyFrameDrivenDolly` / `applyFrameDrivenMotion` 两处首行早退，机位再不被碰。
 

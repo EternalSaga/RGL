@@ -72,6 +72,8 @@ import shutdown_ledger;      // ShutdownLedger（registerDiagnosticReporters 签
 import vk_renderer;         // Renderer
 import debug_rpc;           // RpcProvider（场景作用域 RPC provider 的值类型，SceneWorldIo 成员）
 
+export import :subsystem_contract;  // 通用子系统挂点与启动 profile 契约（见该分区头注释）
+
 namespace RGL {
 
 // 用 `export { }` 包一块：doc 检查的"可跳过 template 引入行"只认行首 `template`，
@@ -107,7 +109,10 @@ export struct StartupConfigs {
 	SceneConfig scene;
 	RuntimeConfig runtime;
 	SimTuning sim;  ///< T1a：sim.lua 的解析结果，装配物理/帧循环的唯一来源
-	std::optional<AudioConfig> audio;  ///< 可选 audio.lua；缺失 = 不挂载音频（零副作用）
+	std::optional<AudioConfig> audio;  ///< 仅当 subsystems.lua 声明 audio 且解析成功时非空；nullopt = 零挂载
+	std::vector<std::string> subsystems;  ///< subsystems.lua 声明的子系统名（保声明顺序；空 = 零挂载；供启动日志与后续挂载点消费）
+	std::string startupProfile;  ///< 启动 profile 名（子系统 profile 挂点给出；空 = 无 profile）
+	bool anchorProfile = false;  ///< 锚点 profile 标记（结构性关闭交互输入与 shader 热重载）
 };
 
 /**
@@ -151,16 +156,7 @@ export std::string configDir();
 export std::string configPath(const char* fileName);
 
 /**
- * 当前场景的 CellMap 文档路径（相对配置目录；由 scene profile 的 `cell_map` 键决定，
- * 缺省 `data/cell_map.lua`）。装配期放进 registry ctx，`main:cell_map` 从 ctx 读取，
- * 不再写死单一文档路径。
- */
-export struct CellMapDocPath {
-	std::string path = "data/cell_map.lua";  ///< 相对配置目录的安全相对路径
-};
-
-/**
- * 跟随相机 rig 的当前生效状态（registry ctx；场景档基线 → CellMap style.camera 覆盖 →
+ * 跟随相机 rig 的当前生效状态（registry ctx；场景档基线 → 子系统 style.camera 覆盖 →
  * 编辑器实时调整的唯一运行时值）。`enabled=false` = 不启用跟随（旧场景逐位不变）。
  * 实际姿态更新由 postCamera 尾部的跟随控制器执行，写 Camera 前经 ControlDispatcher 裁决。
  */
@@ -171,29 +167,9 @@ export struct FollowCameraState {
 };
 
 /**
- * 是否处于 CellMap 编辑器模式 = 配置目录里有该场景的 CellMap doc（定义在 main:impl）。
- *
- * 🔴 **唯一一份文件存在性检查**：`main:cell_map` 的接线调用本函数，不再各自写 `ifstream`。
- * 旧 4×4 编辑器已随 P2b-2c 删除，没有第二条路径；这份检查现在的意义只是区分
- * 「编辑器场景」与「纯 scene.lua 场景」，改路径只需改这里一处。
- * @param relativePath 相对配置目录的 doc 路径（缺省旧单场景 `data/cell_map.lua`）
- * @return true = 启用 CellMap 编辑器；false = 纯场景（不接线）
- */
-export bool cellMapDocPresent(std::string_view relativePath = "data/cell_map.lua");
-
-/**
- * CellMap 文档的装载前预检（运行期换场校验用；定义在 main:cell_map）：
- * 复用首版 doc 的同一条解析链（Lua 解析 + doc / terrain 导入），**不发布、不建池**。
- * 没有该 doc = 纯 scene.lua 场景，直接通过。
- * @param relativePath 相对配置目录的 doc 路径（场景档 `cell_map`；缺省旧路径）
- * @return nullopt = 没有文档或它能解析；有值 = 错误原因（调用方拒绝换场并保留旧场景）
- */
-export std::optional<std::string> precheckCellMapDoc(
-	std::string_view relativePath = "data/cell_map.lua");
-
-/**
- * 加载七份启动配置（camera/input/scene/runtime/diagnostics/shadow/sim）并应用诊断单例（setDiagnostics
- * 必须先于一切 GPU 对象构造——vkinstance 建 instance 时读 no_vvl）。
+ * 加载启动配置：先读必需文件 subsystems.lua（校验子系统子集），再读 camera/input/scene/
+ * runtime/diagnostics/shadow/sim，并仅在声明了 audio 时按其配置路径读 audio.lua；最后应用
+ * 诊断单例（setDiagnostics 必须先于一切 GPU 对象构造——vkinstance 建 instance 时读 no_vvl）。
  * @param editorInput true = 优先读 `input_editor.lua`（wx 编辑器：左键笔画/右键轨道）；
  *        缺文件回落 `input.lua` 并 warn 一次。普通运行传 false。
  * @return 空 optional = 任一配置加载失败（错误已在本函数内日志）
@@ -1048,35 +1024,100 @@ export void applySceneDefaultsFromSidecars(SceneConfig& scene, const UploadedAss
 	entt::registry& registry);
 
 /**
- * CellMap 编辑器可摆放资产目录的**装配期构建**（定义在 `main:placement_catalog`；目录类型住
- * rlgame 的 `mesh_cell_apply`，两侧经 registry.ctx() 传事实——同 `SceneSidecarDefaults` 的既有形态）。
- * 扫 `assets.models[]`：凡 sidecar 登记了 `asset.size`（资产原生 AABB 尺寸，米）的模型 →
- * 一条 `PlacementAssetInfo{asset = 该模型的首现序逻辑 id, primAssets = 该模型全部图元 id,
- * 视觉 = 原生 = 那三枚数}`；一条都没有 ⟹ **不 emplace**（ctx 里根本没有这个类型）
- * ⟹ `main:cell_map` 回落它的硬编码原型表。
- * 🔴 调用时序契约 = `uploadModelAssets` **之后**（profile 与 assetIds 都是它的产物）、
- * `wireCellMapStartup` **之前**（它才从 ctx 取目录建摆放池）。
- * @note 多 primitive 资产**必须**登记 sidecar `asset.groupId`，否则 **抛**（拒启动并点名文件）：
- *       没有显式组标志就会按图元裂成多池、每条摆放只吃到第一个 asset id，症状是"一半资产停在
- *       装配期位姿"——登记错了要炸在登记处，不静默降级。目录内 groupId 重复同样抛（点名两者）。
- *       判据本体 = `mesh_cell_apply::placementEntryForModel` / `validateGroupIds`（→ 定义处注释）。
- */
-export void buildPlacementCatalogFromSidecars(const UploadedAssets& assets,
-	entt::registry& registry);
-
-/**
- * 装配期「**sidecar 派生事实**」这一段的唯一入口：把上面两步按固定次序串起来——
+ * 装配期「**sidecar 派生事实**」这一段的唯一入口：把通用的两步按固定次序串起来——
  * ① `applySceneDefaultsFromSidecars`（sidecar `scene` 段 → SceneConfig + SceneEnv 补写）
- * ② `buildPlacementCatalogFromSidecars`（sidecar `asset.size` → CellMap 摆放盒目录进 ctx）。
+ * ② `buildPlayRequestFromSceneConfig`（scene.lua 的 `play` 块 → PlayRequest ctx）。
  * 🔴 为什么包成一步：两者是同一条缝的两半（吃同一份 `UploadedAssets.models[].profile`，
  * 时序契约逐字相同 = uploadModelAssets 之后、wireHotReload 之前），**分开调就会有人只调一半**——
- * 少了 ① 是出厂 AO/曝光回默认（画面漂，看得见），少了 ② 是编辑器静默用回硬编码原型盒
- * （看不见，因为画面上"也能摆"）。次序在这里定死，调用点一行。
- * @note 两步各自的三态与失败口径（合并冲突 = 抛 / 多 primitive 缺 groupId = 抛 /
- *       groupId 重复 = 抛 / 无登记 = 不建）在各自的声明与定义处，本函数不加任何判据。
+ * 少了 ① 是出厂 AO/曝光回默认（画面漂，看得见），少了 ② 是试玩静默不接（看不见）。
+ * 次序在这里定死，调用点一行。
+ * 子系统专属的派生事实（如可摆放资产目录）由 `main:subsystems` 的通用挂点
+ * `wireSubsystemsAfterAssets` 接在 `uploadModelAssets` 之后、`registerSceneEntities` 之前；
+ * 本接口不点名任何子系统。
+ * @note 两步各自的三态与失败口径（合并冲突 = 抛 / 无登记 = 不建）在各自的声明与定义处，
+ *       本函数不加任何判据。
  */
 export void applySidecarDerivedFacts(SceneConfig& scene, const UploadedAssets& assets,
 	entt::registry& registry);
+
+// ── 通用子系统生命周期挂点（定义在 main:subsystems；声明保持中性，不含任何子系统专属类型/名）──
+// 主路径只调用这些固定阶段函数；是否分发到某子系统完全由 registry ctx 的 ActiveSubsystems
+// （来自 subsystems.lua 声明）决定，且只有 main:subsystems 知道具体子系统实现。
+
+/**
+ * 资产上传之后、实体注册之前的子系统阶段挂点。
+ * @param registry 场景 registry（读 ActiveSubsystems；子系统可写 ctx）
+ * @param assets 已上传资产（UploadedAssets 产物）
+ */
+export void wireSubsystemsAfterAssets(entt::registry& registry, const UploadedAssets& assets);
+
+/**
+ * 实体注册之后、物理场景接线之前的子系统阶段挂点。
+ * @param registry 场景 registry（读 ActiveSubsystems；子系统可写 ctx）
+ * @param scene 场景配置（子系统基线/默认来源）
+ * @param assets 资产表（子系统投影读资产元数据）
+ * @param device 设备上下文（可空：子系统只借指针，不持有；空 = 不接运行期重载）
+ * @param resources 资源层（可空：同上）
+ * @param environment 环境服务（可空：同上）
+ */
+export void wireSubsystemsAfterEntities(entt::registry& registry, const SceneConfig& scene,
+	const AssetTable& assets, DeviceContext* device, Resources* resources,
+	Environment* environment);
+
+/**
+ * 物理场景接线之后的子系统阶段挂点（帧循环之前一次；子系统在帧钩子上装投影）。
+ * @param registry 场景 registry（读 ActiveSubsystems；子系统可挂帧钩子/写 ctx）
+ */
+export void wireSubsystemsAfterPhysicsScene(entt::registry& registry);
+
+/**
+ * RTGI 启动 pass 之前的子系统阶段挂点（子系统首版数据在此就地应用到场景）。
+ * @param registry 场景 registry（读 ActiveSubsystems；子系统可写 ctx/实体组件）
+ * @param scene 场景配置（子系统文档路径/data 来源）
+ */
+export void wireSubsystemsBeforeRtgi(entt::registry& registry, const SceneConfig& scene);
+
+/**
+ * RTGI 烘焙之后、后端装配之前的子系统阶段挂点。
+ * @param registry 场景 registry（读 ActiveSubsystems；子系统可写 ctx）
+ * @param rtgiSkyFrozen true = RTGI 烘焙已内嵌启动期天空表
+ */
+export void wireSubsystemsAfterRtgiBake(entt::registry& registry, bool rtgiSkyFrozen);
+
+/**
+ * 渲染后端装配之后、帧循环之前的子系统阶段挂点（`assembleBackEnd` 之后由 `main:scene_world`
+ * 调一次）。按 registry ctx 的 `ActiveSubsystems` 声明顺序分发；当前 = 声明了
+ * `shader_playground` 时装配 `/camera` 相机命令服务（`CameraRpcService` 写入 registry ctx）。
+ * `renderer` / `shaderRegistry` 预留给后续热重载挂点，本批服务不消费它们（只借引用，不持有）。
+ * @param registry 场景 registry（读 ActiveSubsystems；子系统写 ctx）
+ * @param renderer 已装配的渲染器（调用序契约 = `assembleBackEnd` 之后）
+ * @param shaderRegistry 已装配的管线表（同上）
+ */
+export void wireSubsystemsAfterRenderer(entt::registry& registry, Renderer& renderer,
+	ShaderRegistry& shaderRegistry);
+
+/**
+ * 帧边界装配阶段的子系统挂点（插在 wireHotReload 之后，由 wireFrameBoundaryServices 调一次）。
+ * @param registry 场景 registry（读 ActiveSubsystems；子系统可追加 ConfigReloadHook）
+ */
+export void wireSubsystemsFrameBoundary(entt::registry& registry);
+
+/**
+ * 场景换场前的子系统 CPU 预检（不碰 GPU；返回可读错误串则拒绝换场、保留旧场景）。
+ * @param scene 目标场景配置（子系统配置来源）
+ * @param activeSubsystems 本次启动声明的子系统名（保声明顺序）
+ * @return nullopt = 通过；有值 = 第一个子系统的可读错误原因
+ */
+export std::optional<std::string> precheckSubsystemsScene(const SceneConfig& scene,
+	const std::vector<std::string>& activeSubsystems);
+
+/**
+ * 子系统对「当前生效环境来源」的只读投影（空串 = 未装配/无覆盖）；供需要与
+ * 子系统环境同源的启动期消费者使用，主路径不感知具体子系统语义。
+ * @param registry 场景 registry（读 ActiveSubsystems 与子系统 ctx）
+ * @return 生效来源路径；空串 = 回落场景配置
+ */
+export std::string subsystemEffectiveEnvSource(entt::registry& registry);
 
 /**
  * P2b：场景是否需要标准透射（任意 primitive 的 `transmissionFactor > 0`）——`material.transmission`
@@ -1926,41 +1967,15 @@ export void wireHotReload(entt::registry& registry);
 export void wireParamPanel(entt::registry& registry, AssetTable& assets);
 
 /**
- * CellMap 装配期接线第一段（定义在 main:cell_map，由 main:scene_world 在
- * `captureCellStyleBaseline` 之后、RT 装配之前调用一次）；旧 4×4 编辑器已随 P2b-2c 删除。
- * `cellMapDocPresent()` 为真时装载 `configDir()/data/cell_map.lua` → 按 `MeshRef.asset`
- * 建摆放池 → `CellMapSession` 发布首版 → **就地应用首版**（摆放写进 ECS Transform、
- * 基础风格投影到 SceneEnv / 主光 / 环境来源）→ 会话状态入 ctx。
- * 🔴 **为什么必须在 RT 装配之前**：TLAS 实例矩阵、RTGI 探针/网格/SH9/天空表、RTAO、
- * contact_shadow rt、point_shadows rt 全是启动期一次性 pass，它们在 `runRtgiStartupPasses`
- * 里建好；晚一步应用，它们消费的就是 scene.lua 的初始实体（池子全停在原点），而不是摆放后的
- * 村庄（画质提升计划 A1 的根因，读数 = `rtgiTlasReconcile` 的残差 1.575e+01）。
- * 没有 doc = 纯 scene.lua 场景，不接线（通道也不进 ctx）。
- * @param registry 场景 registry（写 EditorChannel / 会话状态 ctx）
- */
-export void wireCellMapStartup(entt::registry& registry);
-
-/**
- * CellMap 编辑器**唯一**的引擎侧接线第二段（定义在 main:cell_map，由 wireHotReload **末尾**调用，
- * 排在文件热重载之后）：从 ctx 取第一段建好的会话状态 → 试玩接线 → 追加帧首 drain。
- * 帧首 driver/probe → takeDoc → parseCellMap → applyCellMap → publishApplyReport，再按
- * view.docGeneration ≤ 已应用 doc 序号把选中（摆放 id → bindings → objectSlot）写进
- * SelectedObject。首版已由 `wireCellMapStartup` 应用（lastAppliedDocGen 已推进，不重复）。
- * 没有会话状态 = 没有 doc 或启动期接线失败，一行不接。
- * 🔴 与文件热重载门无关：`config_reload` 默认关，但编辑器画面必须由 doc 驱动，所以无论门
- * 开关都接；装配时追加到 ConfigReloadHook 链尾（无钩子则自己 emplace），且排在文件热重载
- * 之后——doc 投影压过配置驱动的写入。
- * @param registry 场景 registry（读第一段的会话状态；写 ConfigReloadHook 挂点）
- */
-export void wireCellMapDrain(entt::registry& registry);
-
-/**
- * shader 热重载装配（Phase 10 批 10.4，L1 = D2 同签名才热换；git:docs/archive/phase10_plan.md §6）。
- * 门 = `diagnostics.shader_reload`（默认 false = 直接返回零变化）。独立于 config_reload
+ * shader 热重载装配（Phase 10 批 10.4，L1 = D2 同签名才热换；设计稿 §4.4 清单驱动）。
+ * 门 = `diagnostics.shader_reload`（默认 false = 直接返回零变化）；锚点 profile
+ *（`subsystemShaderHotReloadAllowed` = false）= 即使诊断门开也不构造/不启动并打原因日志。
+ * 独立于 config_reload
  * 但**复用同一 ConfigReloadHook 帧边界挂点**（已 emplace = 组合追加，未 emplace = 独占
  * emplace）。装配 = 构造 ShaderHotReloader（基线 = 在役 SPV hash+接口签名）+ init
- * （失败降级关：编译期三件套缺失 / 基线 SPV 读不到）；poll 时 fork slangc 全量重编源
- * rgl/shaders/，同签名条目同槽重建（pipelineIndex 不变 = 资产表/cull 零改动）。
+ * （失败降级关：清单/编译期路径缺失或解析失败）；poll 时只重编清单内受影响 recipe
+ * （含 specialize/-D 变体），按 output 逐项做契约守卫并同槽重建（pipelineIndex 不变 =
+ * 资产表/cull 零改动）；compute/ray trace/未装配变体明确跳过并提示重启。
  * @param registry 场景 registry（ConfigReloadHook ctx 挂点）
  * @param pipelines 管线表（基线来源 + build/commitReplacement 宿主）
  * @param backEnd 后端（waitForIdle 宿主 + DGC 两路可空指针——换入前清 in-flight、

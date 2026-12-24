@@ -174,14 +174,24 @@ struct ProjRig {
 	}
 };
 
-/** 一次驱动 cameraSystem 的最小 registry（Camera + InputActions；动作即拖拽入口）。 */
+/**
+ * 一次驱动 cameraSystem 的最小 registry（Camera + InputActions + owner 的 CameraControlHook；
+ * 动作由 hook 经通用 applyCameraActions 消费，模拟当前相机所有者控制器）。
+ */
 struct DragRig {
 	entt::registry rg;
 	Camera& camera;
 	InputActions& actions;
 
 	DragRig()
-	: camera(rg.ctx().emplace<Camera>()), actions(rg.ctx().emplace<InputActions>()) {}
+	: camera(rg.ctx().emplace<Camera>()), actions(rg.ctx().emplace<InputActions>()) {
+		rg.ctx().emplace<CameraControlHook>(CameraControlHook{
+			.step = [](Camera& cam, entt::registry& r, float dt) {
+				const auto* frameActions = r.ctx().find<InputActions>();
+				if (frameActions != nullptr)
+					applyCameraActions(cam, *frameActions, dt, nullptr);
+			}});
+	}
 };
 
 /** 置「orbit 按住 + 本帧 look 增量」动作，跑一帧 cameraSystem（原左键拖拽入口）。 */

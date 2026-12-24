@@ -15,7 +15,7 @@ return {
     profiler = 0,           -- Phase 9 CPU zone profiler：帧窗口 N（0=关；最近 N 帧，退出 dump 到 profiles/，见 git:docs/archive/phase9_plan.md）
     imgui = false,          -- Phase 10 IMGUI 调试面板总开关（true=帧末渲染 UI + 输入拦截；headless 无窗天然关，见 git:docs/archive/phase10_plan.md）
     config_reload = false,  -- Phase 10 批 10.3 配置热重载（true=帧边界轮询源 configs/：scene.lua spin/exposure/env 强度、camera.lua 调参、log_level.json、runtime.lua 的 **rtgi.denoise 四枚**（降噪尾可调常数，扫参不重启，2026-11-17）；其余 runtime 键 = 图形态只有重启才成立，imgui 开关本身也需重启，见 git:docs/archive/phase10_plan.md）
-    shader_reload = false,  -- Phase 10 批 10.4 shader 热重载 L1（true=帧边界 fork slangc 全量重编源 rgl/shaders/ 并同签名守卫换入；接口契约变化保留旧管线提示重启；slangc/源目录缺失降级关，见 git:docs/archive/phase10_plan.md）
+    shader_reload = false,  -- Phase 10 批 10.4 shader 热重载（true=帧边界按构建期 shader_manifest.tsv 监视 deps 闭包，只重编受影响 recipe（含 specialize/-D 变体）并同签名守卫换入 mesh/frag/可选 task；编译失败/接口契约变化保留旧管线并点名；compute/ray trace 明确跳过提示重启；清单/slangc/源目录缺失降级关）
     picking = false,  -- Phase 10 批 10.5 GPU id 点选 + 批 10.7 选中高亮（true=编译图期追加 object_id pass（r32ui 写 objectIndex+1，点选回读 1 texel 反查 entity 进面板）+ highlight pass（琥珀高亮叠加成片，按材质过滤=同材质实体一起发光）+ 面板自动切"选中"页 + Esc 取消；默认关=图逐位同，见 git:docs/archive/phase10_plan.md）
     -- A3d-1 材质标定 debug 视图（默认关 = 不进图、不建附件、light.frag.slang 一字不动：
     -- 默认双基线构造性逐位不变）。开 = 在 deferred light 之前插独立 compute pass
