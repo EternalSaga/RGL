@@ -151,6 +151,41 @@ export inline float accumulateFieldRound(std::vector<float>& field,
  * 汇总行"纹理 9×"与显存账共用本常数。工具侧经日志读数对账，不另抄——决定 E 的存储映射）。
  */
 export inline constexpr uint32_t kGridPlaneCount = 9u;
+static_assert(kGridPlaneCount * 3u == kGridCellFloats,
+	"每平面 3 通道 × 9 平面必须等于一条 cell 的 float 数（27）");
+
+/**
+ * 把探针主序的累加场打包成 9 枚 3D 纹理的**平面主序 texel 字节**（W-C3a）。
+ *
+ * 布局（与基准烘焙 shader 写 `g_planes` 的映射逐 texel 相同：
+ * `g_planes[l * probeCount + p] = float4(c_l.r, c_l.g, c_l.b, 0)`）：
+ *   out[((l * probeCount) + p) * 4 + c] = field[p * kGridCellFloats + l * 3 + c]  (c = 0,1,2)
+ *   out[((l * probeCount) + p) * 4 + 3] = 0
+ * 其中 `l` = SH 系数（`kGridPlaneCount` 枚平面对应 9 个系数，顺序同 `RtgiProbeGridCell`），
+ * `p` = 探针（`gridProbeIndex` 序）；`field` 是 `bakeFieldRounds` 的最终累加场 F_k。
+ *
+ * 纯函数（零设备依赖）⟹ 单测直接打；平面主序与探针主序不可互换、a 必须恒 0（shader 只读 rgb，
+ * 但平面 texel 的 a 若沾上系数值 = 打包布局违规、RGBA32F 显存内容错）。
+ * @param field 探针主序累加场（长度必须恰为 `probeCount * kGridCellFloats`）
+ * @param probeCount 探针数
+ * @return 平面主序 float 数组（长度 = `kGridPlaneCount * probeCount * 4`）；
+ *         **形状不合法**（`probeCount == 0` 或长度不匹配）返回空 vector，不越界读、不猜
+ */
+export [[nodiscard]] inline std::vector<float> packGridFieldPlanes(
+	const std::vector<float>& field, uint32_t probeCount) {
+	if (probeCount == 0u
+		|| field.size() != static_cast<size_t>(probeCount) * kGridCellFloats)
+		return {};
+	std::vector<float> planes(
+		static_cast<size_t>(kGridPlaneCount) * probeCount * 4u, 0.0f);
+	for (uint32_t plane = 0; plane < kGridPlaneCount; ++plane)
+		for (uint32_t probe = 0; probe < probeCount; ++probe)
+			for (uint32_t c = 0; c < 3u; ++c)
+				planes[(static_cast<size_t>(plane) * probeCount + probe) * 4u + c]
+					= field[static_cast<size_t>(probe) * kGridCellFloats
+						+ static_cast<size_t>(plane) * 3u + c];
+	return planes;
+}
 
 /** 探针总数（= 三维格点乘积；0 = 非法输入，由 `RtgiBake::run` 拒，纯函数不拒）。 */
 export inline uint32_t gridProbeCount(const RtgiGridParams& p) {
@@ -546,7 +581,8 @@ export struct RtgiBakeInput {
 	 *
 	 * 0 = 现行单弹射烘焙**逐位不变**（修正段整个不进：无额外 dispatch、无场读 buffer 的有效读取）。
 	 * k ≥ 1 = 在基准高档 `F0` 之后跑 k 轮 `C_k = T·C_{k−1}`：命中面用**上一轮场**的三线性辐照度
-	 * 代替未遮挡天空，且不再加直接光/ambient；`F_k = F0 + C1 + … + C_k` 由宿主累加并落盘。
+	 * 代替未遮挡天空，且不再加直接光/ambient；`F_k = F0 + C1 + … + C_k` 由宿主累加并落盘，
+	 * 再打包写回 `planesBuffer` 装成 9 枚 3D 纹理（W-C3a）。
 	 * 轮数是缓存键的一员（C4）且进 push（shader 侧分支的唯一来源）。
 	 */
 	uint32_t fieldIterations = 0;
@@ -661,7 +697,8 @@ export class RtgiBake {
 
 	/**
 	 * 跑一次完整烘焙（两档射线）：CPU 生成射线 → 上传 → dispatch(R) → dispatch(4R) →
-	 * 读回 + 拷进 9 枚 RGBA32F 3D 纹理 → 落盘四件 → 打汇总行（含**格式能力读数**，决定 E）。
+	 * 读回 + 多弹射修正轮（轮数 > 0 时最终场写回 planes）→ 拷进 9 枚 RGBA32F 3D 纹理 →
+	 * 落盘 + 打汇总行（含**格式能力读数**，决定 E）。
 	 * @param input TLAS + 颜色表 + 网格参数（见 `RtgiBakeInput`）
 	 * @return 成功 = 已落盘并打完汇总；Error = 门关 / 输入非法 / 分配或提交失败
 	 */

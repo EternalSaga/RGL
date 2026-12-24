@@ -519,6 +519,105 @@ TEST_CASE("rtgi bake：修正段源树契约（吃场查表，不重加天空/�
 		!= std::string::npos);
 }
 
+// ── W-C3a：最终累加场装回 9 枚 3D 纹理（纯函数打包 + 源树契约）──────────────────────
+//
+// 🔴 变异红线声明（哪条用例会红）：
+//  · `packGridFieldPlanes` 的平面/探针主序对调或 stride 写错 → 「平面打包 golden」红；
+//  · a 通道写成非 0（或把系数写进 a）→ 「a 恒 0」断言红；
+//  · 形状校验缺失/写松（越界读或接非法长度）→ 「非法形状拒绝」红；
+//  · `run` 里 `copyPlanesToImages` 挪回 `bakeFieldRounds` 之前、上传不 gate 在 iterations > 0、
+//    `packGridFieldPlanes` / 上传顺序错、或 `bakeFieldRounds` 不再返回最终场 → 「装纹理源树契约」红；
+//  · `uploadGridPlanes` 漏 `vkCmdUpdateBuffer` / 分块上界改大 → 同条源树契约红。
+
+TEST_CASE("rtgi bake：最终场平面打包 golden（平面主序 × 探针，rgb 分通道，a=0）") {
+	const uint32_t probeCount = 3u;
+	std::vector<float> field(static_cast<size_t>(probeCount) * kGridCellFloats);
+	// 独立期望来源 = 契约：field[p*27 + l*3 + c] 唯一可辨认（p*100 + l*10 + c + 1）。
+	for (uint32_t p = 0; p < probeCount; ++p)
+		for (uint32_t l = 0; l < kGridPlaneCount; ++l)
+			for (uint32_t c = 0; c < 3u; ++c)
+				field[static_cast<size_t>(p) * kGridCellFloats + l * 3u + c]
+					= static_cast<float>(p * 100u + l * 10u + c + 1u);
+	const std::vector<float> planes = packGridFieldPlanes(field, probeCount);
+	REQUIRE(planes.size() == static_cast<size_t>(kGridPlaneCount) * probeCount * 4u);
+	for (uint32_t l = 0; l < kGridPlaneCount; ++l)
+		for (uint32_t p = 0; p < probeCount; ++p) {
+			const size_t base = (static_cast<size_t>(l) * probeCount + p) * 4u;
+			for (uint32_t c = 0; c < 3u; ++c)
+				CHECK(planes[base + c] == field[static_cast<size_t>(p) * kGridCellFloats
+					+ l * 3u + c]);
+			CHECK(planes[base + 3] == 0.0f);  // 变异：写非零或把 rgb 写进 a → 这里红
+		}
+	// 显式钉死平面主序 / 探针 stride（避免实现与期望同错）：
+	// plane 0 probe 1 = field probe 1 coefficient 0 red = 101；probe-major 抄错会读到 1。
+	CHECK(planes[0] == 1.0f);
+	CHECK(planes[4] == 101.0f);
+	CHECK(planes[(1u * probeCount + 0u) * 4u] == 11.0f);   // plane 1, probe 0 = 0*100+1*10+0+1
+	CHECK(planes[(8u * probeCount + 2u) * 4u + 2u] == 283.0f);  // plane 8, probe 2, b
+}
+
+TEST_CASE("rtgi bake：最终场平面打包拒绝非法形状（不越界读，空 vector 为拒）") {
+	std::vector<float> valid(2u * kGridCellFloats, 1.5f);
+	// 阳性锚：合法形状必须先有非空输出，否则下面的空断言全是真的。
+	CHECK(packGridFieldPlanes(valid, 2u).size() == kGridPlaneCount * 2u * 4u);
+	CHECK(packGridFieldPlanes(valid, 1u).empty());  // 太长
+	CHECK(packGridFieldPlanes(valid, 3u).empty());  // 太短
+	std::vector<float> shortField(valid.begin(), valid.end() - 1);
+	CHECK(packGridFieldPlanes(shortField, 2u).empty());
+	CHECK(packGridFieldPlanes({}, 0u).empty());
+	CHECK(packGridFieldPlanes({}, 1u).empty());
+}
+
+TEST_CASE("rtgi bake：最终场装纹理源树契约（修正轮之后 + iterations>0 才上传 + copy 仅一次）") {
+	// 运行期不可见的错：copy 留在修正轮之前 / 上传不 gate 在轮数 > 0 / 修正轮不交最终场
+	// 都会让 iterations>0 仍装 F0 或让 iterations==0 多出命令；静态契约是零设备判据。
+	const fs::path gfxDir = fs::path(kShadersDir).parent_path() / "gfx";
+	const std::string impl = readStripped(gfxDir / "rtgi_bake_impl.cppm");
+	const std::string fieldImpl = readStripped(gfxDir / "rtgi_bake_field.cppm");
+	const std::string gpuImpl = readStripped(gfxDir / "rtgi_bake_gpu.cppm");
+	REQUIRE_FALSE(impl.empty());
+	REQUIRE_FALSE(fieldImpl.empty());
+	REQUIRE_FALSE(gpuImpl.empty());
+	const std::string runBody = functionBody(impl, "RtgiBake::run(");
+	REQUIRE_FALSE(runBody.empty());
+	const size_t fieldAt = runBody.find("bakeFieldRounds(");
+	const size_t packAt = runBody.find("packGridFieldPlanes(");
+	const size_t uploadAt = runBody.find("uploadGridPlanes(");
+	const size_t copyAt = runBody.find("copyPlanesToImages(");
+	REQUIRE(fieldAt != std::string::npos);
+	REQUIRE(packAt != std::string::npos);
+	REQUIRE(uploadAt != std::string::npos);
+	REQUIRE(copyAt != std::string::npos);
+	CHECK(fieldAt < packAt);
+	CHECK(packAt < uploadAt);
+	CHECK(uploadAt < copyAt);  // copy 必须在修正轮/最终场上传之后
+	CHECK(countIn(runBody, "copyPlanesToImages(") == 1u);
+	const size_t gateAt = runBody.find("if (input.fieldIterations > 0u)");
+	REQUIRE(gateAt != std::string::npos);
+	CHECK(gateAt < packAt);
+	CHECK(gateAt < uploadAt);
+	const size_t copyArgsAt = runBody.find("input.fieldIterations > 0u", copyAt);
+	const size_t copyCallEnd = runBody.find("; !copied", copyAt);
+	REQUIRE(copyArgsAt != std::string::npos);
+	REQUIRE(copyCallEnd != std::string::npos);
+	CHECK(copyArgsAt < copyCallEnd);  // 拷贝屏障源阶段与上传闸同一条 iterations > 0 事实
+	// 修正轮：0 轮首行早退在 traceFieldRound 之前；成功返回最终累加场 field。
+	const std::string roundsBody = functionBody(fieldImpl, "bakeFieldRounds(");
+	REQUIRE_FALSE(roundsBody.empty());
+	const size_t zeroAt = roundsBody.find("if (input.fieldIterations == 0u)");
+	const size_t traceAt = roundsBody.find("traceFieldRound(");
+	REQUIRE(zeroAt != std::string::npos);
+	REQUIRE(traceAt != std::string::npos);
+	CHECK(zeroAt < traceAt);
+	CHECK(roundsBody.find("return field;") != std::string::npos);
+	// 上传 helper：分块 vkCmdUpdateBuffer（<=65536）+ planes 分配带 TransferDst。
+	const std::string uploadBody = functionBody(gpuImpl, "uploadGridPlanes(");
+	REQUIRE_FALSE(uploadBody.empty());
+	CHECK(uploadBody.find("vkCmdUpdateBuffer") != std::string::npos);
+	CHECK(uploadBody.find("65536") != std::string::npos);
+	CHECK(gpuImpl.find("vk::BufferUsageFlagBits::eTransferDst") != std::string::npos);
+}
+
 TEST_CASE("rtgi bake：修正轮的 ping-pong 源树契约（每轮先拷上一轮产物进场读源）") {
 	// 这条钉的是运行期不可见的错：shader 读 g_fieldPrev，若宿主忘了每轮从 cells 拷入，
 	// 读到的就是未初始化/上一场景的字节——不报错、不越界，只有数值错。静态契约是唯一

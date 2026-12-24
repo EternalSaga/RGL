@@ -34,7 +34,10 @@ export module rtgi_bake:field;
  *
  *  · 镜面 radiance probes（C2c）：场只有漫反射 SH9 层（`units=0`，见 scene_radiance_field.slang）；
  *  · 持久磁盘缓存（C4）：轮数已是缓存键的一员（RuntimeConfig 注释），但键/落盘/命中不在本刀；
- *  · 消费者接线（C3）：修正场只落盘，light/SSR/水面仍读基准场（9 枚 3D 纹理在修正前装好）。
+ *  · 消费者接线（C3）：**C3a 已接线**——`bakeFieldRounds` 返回最终累加场 F_k，`RtgiBake::run`
+ *    在轮数 > 0 时经 `packGridFieldPlanes` 打包、`uploadGridPlanes` 写回 `planesBuffer` 并装入
+ *    9 枚 3D 纹理（轮数 0 仍 = 基准 F0，GPU 命令与产物逐位不变）；C3b（restir_init /
+ *    rtgi_hit_lighting 次级环境改读体场）与 C3d（IBL/SSR/水面镜面，待 C2c）尚未接线。
  */
 
 import rtgi_bake;  // RtgiBakeInput / RtgiGridParams / gridProbeCount / kGridRayMultiplier（主接口）
@@ -153,18 +156,21 @@ std::expected<std::vector<float>, Error> traceFieldRound(const FieldRoundTargets
 }
 
 /**
- * 全部修正轮（宿主循环）：逐轮 dispatch、累加 `Fk = F(k−1) + Ck`、落盘、出声。
+ * 全部修正轮（宿主循环）：逐轮 dispatch、累加 `Fk = F(k−1) + Ck`、落盘、出声，并返回最终场。
  *
  * `baselineField` = 基准高档总传输 F0（`bakeOnce` 的读回值，**不重读 GPU**）；它同时是
  * 第 1 轮的场读源（`cells` 此刻就装着它）。
  *
- * @return 成功 = 已落盘并打完汇总；Error = 某轮提交失败
+ * 轮数 0 首行早退：零 dispatch、零落盘、零日志、返回**空场**（调用方据此跳过打包/上传，
+ * 保持基准产物与命令序列逐位不变）。
+ * @return 成功 = 最终累加场 F_k（0 轮 = 空 vector；已落盘并打完汇总）；
+ *         Error = 某轮提交失败
  */
-export std::expected<void, Error> bakeFieldRounds(const FieldRoundTargets& targets,
+export std::expected<std::vector<float>, Error> bakeFieldRounds(const FieldRoundTargets& targets,
 	const RtgiBakeInput& input, const std::vector<float>& baselineField,
 	vk::DeviceSize cellBytes) {
 	if (input.fieldIterations == 0u)
-		return {};  // 出厂默认：零 dispatch、零落盘、零日志（基准产物逐位不变）
+		return std::vector<float>{};  // 出厂默认：零 dispatch、零落盘、零日志（基准产物逐位不变）
 	std::vector<float> field = baselineField;
 	std::vector<std::vector<float>> rounds;
 	std::vector<float> roundMaxAbs;
@@ -181,7 +187,7 @@ export std::expected<void, Error> bakeFieldRounds(const FieldRoundTargets& targe
 		RLLogger::getInstance()->warn(
 			"rtgi: grid 修正场落盘失败——迭代读数没东西可读，检查 CWD 可写");
 	logFieldRounds(input.fieldIterations, roundMaxAbs, dumped);
-	return {};
+	return field;
 }
 
 }  // namespace RGL

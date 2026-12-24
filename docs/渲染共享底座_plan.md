@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a 已完成（方向光 EVSSM + 点光 EVSSM/hybrid 图属 RT + 删模块自管布局/跨 pass 边）；**2026-12-24 W-D2b 已完成（整删 `externalImage` kind/特判/Lua 词表与旧测试，`just test` 2315/2315 全绿 0 失败）**；下一步 C3a/C3b（修正场消费者接线）、C4 缓存、C2c 镜面探针与材质 A3c 余项按余力推进。
+> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a/D2b 已完成（EVSSM/hybrid 图属 RT + 整删 `externalImage`，`just test` 0 失败，SSGI 前置清零）；2026-12-24 W-C3a 已完成（最终场 F_k 写回 9 枚 3D 纹理、realtime=false A/B 已记）；下一步 C3b（`restir_init`/`rtgi_hit_lighting` 次级环境读体场）、C4 缓存、C2c 镜面探针与材质 A3c 余项按余力推进。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -10,7 +10,7 @@
 
 | 轨道 | 内容 | 对应 SSGI 前置 | 判据 |
 |---|---|---|---|
-| **已知红基线** | 16 条 `just test` 失败（externalImage 特判半删）；D2a 后余 9 条，D2b 已全部归零（旧 `test_attachment_external_image.cppm` 删除、余下用例重写为图属 RT 正反契约） | — | **2026-12-24 已达成：`just test` 2315/2315 通过、0 失败** |
+| **已知红基线** | 16 条 `just test` 失败（externalImage 特判半删）；D2a 后余 9 条，D2b 已全部归零（旧 externalImage 专属测试文件删除、余下用例重写为图属 RT 正反契约） | — | **2026-12-24 已达成：`just test` 2315/2315 通过、0 失败（C3a 后 2318/2318）** |
 | **A 材质分账** | `MaterialLobes` 单点派生：canonical 参数 + 显式 surface model + `wet_film` overlay → `diffuseBase/specBase/clearcoat/sheen/transmission/wetFilm` | §5 / 0 阶段 | V10–V14 |
 | **B 重投影收敛** | `TemporalReprojection` 共享纯数学 helper（阶段 A 零漂移）→ reset/generation 单源 + `deriveVelocityField` 多消费者（阶段 B）→ 阶段 C 逐项 A/B | §4.6 / 0.5 阶段 | V15/V16/V17/V23/V24 |
 | **C 场景辐亮度场 + 缓存** | 载入期 RT 烘统一场景辐亮度场（漫反射 SH9 + 镜面 radiance probes）+ 持久磁盘缓存；统一 IBL/SSR/水面/次级命中/未来 SSGI fallback | §2.3 / 1.5 阶段 | V19/V20/V22 |
@@ -70,7 +70,7 @@
 
 ### 2.4 已知红基线纪律（D 完成前）
 
-- 允许这 16 条保持红（文件族：`test_attachment_buffer`、`test_attachment_external_image`、
+- 允许这 16 条保持红（文件族：`test_attachment_buffer`、旧 externalImage 专属测试（已删除）、
   `test_attachment_kind`、`test_attachment_sync`、`test_compute_pass`、`test_render_graph`（point_shadows）、
   `test_render_graph_assembly`（S5a point_shadows）、`test_render_graph_point_evssm` 4 条、
   `test_render_graph_shadow_evssm`）。
@@ -270,7 +270,7 @@ V22 冷/热载入与换场景缓存命中、键变化/损坏可观测；V9 天�
    `externalImageAttachments` 与 `externalImages=` 日志键/`lua_graph_plan_impl` 词表/`render_graph_config_impl` Lua 词表/
    执行器 `vkrenderer_passrec`/`vkrenderer_offgraph`/`debug_rpc_capabilities`/`graphics_registry` 全部分支与注释）；恢复 graphics
    pass `storageImage*` 合法档并把 `usageInfo(storageImageRead/Write).stage` 扩成 `AllGraphics|ComputeShader`（避免 graphics
-   消费者 barrier 漏阶段）；旧 `test_attachment_external_image.cppm` 删除，其余 8 个测试文件改写为图属 RT 正反契约
+   消费者 barrier 漏阶段）；旧 externalImage 专属测试文件删除，其余 8 个测试文件改写为图属 RT 正反契约
    （resident 仅 buffer/AS、六档 kind 表、graphics storageImage 正向+barrier、AS/buffer slot 兼容追加）；`just build`/
    `checks --strict`/`tools-check` 绿，`just reflect` 无生成物变化；`just test` **2315 例 2315 过 0 失败 / 390057 断言全过**；
    smoke 默认/方向 EVSSM/点光 EVSSM/hybrid `--sync` 全 PASS errors=0/warnings=4/hazard0；两张基线 sha256 仍
@@ -448,7 +448,7 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   `usageInfo(storageImageRead/Write).stage` 从 `ComputeShader` 扩成 `AllGraphics|ComputeShader`**：因为 pass-kind 校验已
   允许 graphics 声明这两档，若 stage 只留 compute，未来 graphics 消费者的 barrier 会漏掉图形阶段（同 buffer storage 档
   给 AllGraphics 的宽档理由；增加 barrier 范围但默认 compute 路径画面/基线逐位不变，修正了 D2b worker 原卖出的残留风险）。
-  测试：删 `test_attachment_external_image.cppm`（原 externalImage 专属 43 断言面），旧测试重写/扩充（`test_attachment_buffer`
+  测试：删旧 externalImage 专属测试文件（原 externalImage 专属 43 断言面），旧测试重写/扩充（`test_attachment_buffer`
   resident 图属两档拒绝、`test_attachment_kind` 六档表、`test_attachment_sync` 图属 image vs buffer 不对称、`test_compute_pass`
   graphics storageImage 正向与 barrier stage、`test_meshlet_cull_graph` AS+buffer 追加、RTGI plan 附件改图属 offscreen）；
   `just test` 2315/2315 0 失败。验证全绿、baseline sha256 不变；smoke 默认/方向 EVSSM/点光 EVSSM/hybrid `--sync` 全过。
@@ -457,14 +457,28 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   `test_render_graph_shadow_evssm.cppm` 保留来源树反“externalImage”纪律断言；graphics `storageImage*` 现无生产消费者
   （仅正向编译/单测），`usageInfo` stage 已提前覆盖 graphics 阶段；旧 assembly 日志消费方若解析 `externalImages=` 需同步更新
   （仓内无）。D2a/D2b 均无 `just reflect` 生成物变化。
+- **W-C3a 最终场写回 9 枚 3D 纹理（2026-12-24）**：`rtgi_bake.cppm` 新增纯函数 `packGridFieldPlanes`（探针主序
+  probeCount×27 float → 平面主序 9×probeCount×4，rgb 分通道、a 恒 0，非法形状返空）+ `static_assert` 9×3=27；
+  `bakeFieldRounds` 轮数 0 仍首行早退返回空场（零 dispatch/落盘/日志/上传），>0 返回最终累加场 F_k。
+  `rtgi_bake_gpu.cppm` 新增 `uploadGridPlanes`：`planesBuffer` 加 `TransferDst` usage，分块 `vkCmdUpdateBuffer`
+  （≤65536B、4B 对齐；无新 VmaBuffer 分配）+ compute 写→transfer 写 WAW 屏障 + submit/wait；`rtgi_bake_impl.cppm`
+  把 `copyPlanesToImages` 从基准读回前挪到修正轮之后，轮数 >0 时 pack→upload→copy（copy 屏障源阶段 transfer/TW），
+  轮数 ==0 原样 compute/SW→transfer/TR；`initialized` 仅在最终 copy 成功后才置 true。单测 +3 例（打包 golden/形状
+  拒绝/源树契约），`just test` 2318/2318 0 失败；变异①打包 plane/probe stride 对调（74 断言红）②上传闸 `>0` 改 `>1`
+  （源树契约红）均还原重建绿。默认 `smoke --sync`/两张基线 sha256 仍 `6ff57d6e…`/`19ac7bb4…`，默认不触碰场 dump；
+  iterations=1/3 `--sync` 全 PASS hazard0；真实变化在烘场消费者（`rtgi.realtime=false`，wetground 第 64 帧）：旧
+  iter1/iter3 同 `a6ce5d00…`，新 iter1 `aff45581…`（luma 94.44→116.38，+21.93）、新 iter3 `4faed878…`
+  （94.44→128.33，+33.89），98.5%/98.7% 像素变化、97.5%/98.7% 变亮、无全白塌缩且 iter3 单调强于 iter1，方向与
+  Neumann 累加 F_k 相符；默认 `rtgi.realtime=true` 读屏幕空间 `rtgi_diffuse_full` 不经烘场故截图逐位不变（归因明确）。
+  残留：C3b（`restir_init`/`rtgi_hit_lighting` 次级环境读体场）与 C3d（IBL/SSR/水面镜面，待 C2c）未做；轮数 >0 启动期
+  多一条 CB/5 次更新，无性能预算读数（启动期一次性）。
 - **W-C4/C3 调研结论（未实施，待后续）**：
   - C4 键可用来源：`collectTlasInstances` 绝对空间实例表 + `MeshAsset` 拓扑字段 + instanceColors/instanceGeometries（只哈希
     stride/slot，禁设备地址）+ masks/maskAlphaMaps + `instanceColors` + 静态灯/太阳/ambient + sky HDR 内容键 +
     envIntensity + grid 参数 + iterations + 格式/版本/SPV 内容哈希。缺口：顶点/索引内容（需 model source 哈希）、
     蒙皮/动态 BLAS（`dynamicBlasCount()>0` 建议旁路缓存并出声）、纹理内容（烘焙只用 baseColorFactor+MASK alpha）；
     `rtOrigin`/device 身份是否入键、命中路径绕开诊断 dump（`rtgi-gate-on` 必须冷跑）、缺失文件需出声——均为需裁决项。
-  - C3 分层：C3a 最便宜 = 把最终 `F_k` 回写 9 枚 3D 漫反射纹理（当前 `copyPlanesToImages` 在修正轮之前，需搬到之后且
-    `iterations==0` 保持原位）；C3b = `restir_init` 命中面环境改读体场（需补 `rtgiGrid*`/sampler 映射、SPV 重编，旧
+  - C3 分层：C3a **已完成（见 §9.1）** = 最终 `F_k` 写回 9 枚 3D 漫反射纹理；C3b = `restir_init` 命中面环境改读体场（需补 `rtgiGrid*`/sampler 映射、SPV 重编，旧
     “SPV 一字未改”干净性论证作废）；C3d IBL/SSR/水面镜面需等 C2c 镜面 probes，并受 `shadeAmbient` 冻结令约束（新入口
     或单独 A/B）；A3c 的命中面 MaterialLobes 缺口仍在。冲突：`envIntensity` 天空/命中面两处标定不一致、band gain 只作用于
     `irradianceSH` 而不入烘焙场、场 header 无 GPU 承载、`rtgi_volume_field.slang` 过期注释等。
@@ -482,7 +496,7 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
 - **Track D `externalImage` 删除与既有 16 红**：不恢复后门、保留 EVSSM/hybrid；需要把 `externalImage` 整 kind 删掉并以图属
   `offscreen`/`depthOffscreen` 多 mip/多描述符/depth 目标替换。风险：`graphPlansImageLayout` 目前无生产调用点（计划声称的 plan-only
   早退实际不在），D 必须决定删除该函数或真正接进 plan（否则“单一来源不承重”）；描述符 sampled SRO vs storage General 布局、
-  预发堆槽与首建顺序、图哈希/旧测试重写都要单独 A/B/重锚；`test_attachment_external_image` 等旧用例不能只改断言保绿而要让新机制
+  预发堆槽与首建顺序、图哈希/旧测试重写都要单独 A/B/重锚；旧 externalImage 等旧用例不能只改断言保绿而要让新机制
   带变异红线。
 - **Track D 点光 face depth 多 tile 渲染**：`GraphicsPassTargets` 可给 depth view，建议整图一个 rendering 实例逐 tile viewport/scissor；
   若保留逐 tile 实例需为 `GraphicsDepthTarget` 补 image 句柄发同布局 barrier。风险 = 动态渲染实例间无隐式依赖，漏 barrier 是 VVL 级错误。

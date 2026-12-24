@@ -81,7 +81,9 @@ struct RtgiBake::Impl {
 	 * 确定性仍是一线程一探针 + 线程内射线序串行。
 	 */
 	VmaBuffer fieldPrevBuffer;
-	/** 纹理平面暂存（GPU-only；平面主序 9×探针数×16B，供 buffer→image 连续拷贝）。 */
+	/** 纹理平面暂存（GPU-only；平面主序 9×探针数×16B，供 buffer→image 连续拷贝）。
+	 *  基准高档 dispatch 写入 F0 平面；W-C3a 起轮数 > 0 时由 `uploadGridPlanes` 覆写为最终
+	 *  累加场 F_k 的平面（`eTransferDst` usage）。 */
 	VmaBuffer planesBuffer;
 	/** 只含命中面的同形 cell（GPU-only；判据的紧臂：与闭式侧逐位可比）。 */
 	VmaBuffer gridSurfaceBuffer;
@@ -110,7 +112,8 @@ struct RtgiBake::Impl {
 	VmaBuffer uvBuffer;
 	/** M1a：UV 读回落点（host-visible 常驻映射；落盘 = rtgi_grid_uv_r{R}.bin）。 */
 	VmaBuffer stagingUV;
-	/** 9 枚 RGBA32F 3D 纹理（每系数一枚，texel.rgb = c_l.rgb；决定 E 的存储形态，本刀零消费者）。 */
+	/** 9 枚 RGBA32F 3D 纹理（每系数一枚，texel.rgb = c_l.rgb；由 `copyPlanesToImages` 装进
+	 *  `light.frag` 的 GI 采样槽：轮数 0 = 基准 F0，轮数 > 0 = 最终累加场 F_k）。 */
 	std::vector<VmaImage> gridImages;
 	/**
 	 * 实时 trace 需要的三枚**烘焙已有**的堆槽（TLAS / 颜色表 / 天空细面表）。
@@ -164,10 +167,14 @@ struct RtgiBake::Impl {
 		const char* label);
 
 	/**
-	 * 平面 → 9 枚 3D 纹理（一条 CB：planes 已由高档 dispatch 写过 ⟹ 只做 compute→transfer
-	 * 排序 + buffer→image + 两段布局转移）。
+	 * 平面 → 9 枚 3D 纹理（一条 CB：buffer→image + 两段布局转移）。
+	 * @param input 烘焙输入（网格 extent）
+	 * @param planesFromTransfer true = planes 由 `uploadGridPlanes` 的 transfer 写覆写（轮数 > 0，
+	 *        源阶段 transfer/TransferWrite）；false = 由基准高档 dispatch 的 compute 写（轮数 0，
+	 *        源阶段 compute/ShaderWrite）。
 	 */
-	std::expected<void, Error> copyPlanesToImages(const RtgiBakeInput& input);
+	std::expected<void, Error> copyPlanesToImages(const RtgiBakeInput& input,
+		bool planesFromTransfer);
 };
 
 namespace {
@@ -451,22 +458,30 @@ std::expected<BakeCells, Error> RtgiBake::Impl::bakeOnce(const RtgiBakeInput& in
 }
 
 /**
- * 平面 → 9 枚 3D 纹理（一条 CB）+ 把它们装进 light.frag 的采样槽。planes 已由**高档**
- * dispatch 写过（低档写的平面被高档覆写，纹理 = 高档形态）；跨 CB 的交接靠"上一段 submit+waitIdle 已完成"的队列全序 + 本 CB 内
- * 显式 compute→transfer barrier 表达依赖（不靠隐式排序，VVL 只认提交进队列的显式 barrier）。
- * 纹理内容本刀无人读——这一步的存在理由 = 把"存储 = 3D 纹理"从注释变成真分配 + 真拷贝 +
- * 真布局（下一刀接消费者时不再第一次踩）。
+ * 平面 → 9 枚 3D 纹理（一条 CB）+ 把它们装进 light.frag 的采样槽。
+ *
+ * planes 的写来源有两种（`planesFromTransfer`）：轮数 0 = 基准高档 dispatch 的 compute 写
+ * （F0）；轮数 > 0 = `uploadGridPlanes` 的 `vkCmdUpdateBuffer` transfer 写（最终累加场 F_k）。
+ * 跨 CB 的交接靠"上一段 submit+waitIdle 已完成"的队列全序 + 本 CB 内显式
+ * compute/transfer 写→transfer 读 barrier 表达依赖（不靠隐式排序，VVL 只认提交进队列的显式
+ * barrier）。9 枚纹理经 `installRtgiGridImages` 装进 `light.frag` 的 GI 采样槽（只装一次）。
  */
-std::expected<void, Error> RtgiBake::Impl::copyPlanesToImages(const RtgiBakeInput& input) {
+std::expected<void, Error> RtgiBake::Impl::copyPlanesToImages(const RtgiBakeInput& input,
+	bool planesFromTransfer) {
 	auto& dev = device.getDevice();
 	const uint32_t probeCount = gridProbeCount(input.params);
 	auto allocated = dev.allocateCommandBuffers(vk::CommandBufferAllocateInfo{
 		*device.getGraphicsCommandPool(), vk::CommandBufferLevel::ePrimary, 1});
 	vk::raii::CommandBuffer cmd(std::move(allocated[0]));
 	cmd.begin(vk::CommandBufferBeginInfo{vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-	emitGridBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader,
-		vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eTransfer,
-		vk::AccessFlagBits2::eTransferRead);
+	if (planesFromTransfer)
+		emitGridBarrier(cmd, vk::PipelineStageFlagBits2::eTransfer,
+			vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eTransfer,
+			vk::AccessFlagBits2::eTransferRead);
+	else
+		emitGridBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader,
+			vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eTransfer,
+			vk::AccessFlagBits2::eTransferRead);
 	std::vector<VkImage> raw;
 	raw.reserve(gridImages.size());
 	for (const auto& img : gridImages)
@@ -505,9 +520,9 @@ std::expected<void, Error> RtgiBake::Impl::copyPlanesToImages(const RtgiBakeInpu
 }
 
 /**
- * 一次完整烘焙（编排：守卫 → 生成射线 → 装配 → 两档 dispatch + 读回 → 纹理拷贝 →
- * 坏形态出声 → 落盘 → 汇总）。函数体刻意只编排、不放算术（先例 RtgiProbe::run；
- * 算术全在接口纯函数与上面的匿名 helper——判据够得着的地方）。
+ * 一次完整烘焙（编排：守卫 → 生成射线 → 装配 → 两档 dispatch + 读回 → 坏形态出声 → 落盘 →
+ * 汇总 → 多弹射修正轮 → 最终场写回 planes → 平面拷进 9 枚纹理）。函数体刻意只编排、不放
+ * 算术（先例 RtgiProbe::run；算术全在接口纯函数与上面的匿名 helper——判据够得着的地方）。
  */
 std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 	auto& self = *impl;
@@ -558,8 +573,6 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 		if (!cellsB)
 			return std::unexpected(std::move(cellsB).error());
 		const double msB = toMs(steadyNowNs() - startB);
-		if (auto copied = self.copyPlanesToImages(input); !copied)
-			return copied;
 		// 债-225：以下四块常驻映射都是 GPU_TO_CPU（非 coherent），各自读前失效。
 		(void)self.counterBuffer.invalidate();
 		const auto* counters =
@@ -593,10 +606,8 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 			return std::unexpected(Error{ErrorCode::VulkanError, issue});
 		logMaskAlpha(alphaCheck);
 		logGridHealth(cellsB->total, probeCount, hitsB);
-		self.initialized = true;
 		// ⑤ 决定 E 的能力读数（实现住 `:gpu` 分区）
 		self.linearFilterable = probeLinearFilter(self.device);
-		// ⑥ 平面 → 纹理用的是**高档** cells（planes 由 dispatch 直接写，纹理 = 高档形态）。
 		// M1b 对拍：逐实例判定/拒绝读回（同 counter 的读法，waitIdle 之后直读常驻映射）。
 		(void)self.maskStatBuffer.invalidate();
 		const auto* maskStatRaw = static_cast<const RtgiProbeGridMaskStat*>(
@@ -615,15 +626,31 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 			cellBytes, planeBytes, dumped, input.debugEmitRgbCycle);
 		// ⑦ W-C2b：多弹射 Neumann 修正轮（默认 0 轮 = `bakeFieldRounds` 首行早退：零 dispatch、
 		//    零落盘、零日志，基准产物与三枚锚逐位不变）。每轮读上一轮场、写本轮修正量 C_k；
-		//    宿主累加 F_k = F(k−1) + C_k 并落盘。放在全部基准读数读走之后：修正轮的计数/记账
-		//    写入不污染上面任何一条读数（它们只写共享计数器的和值，没人再读）。
-		//    ⚠ 纹理已在 ⑥ 从 F0 的平面装好：轮数 > 0 时渲染器仍看到基准场，修正场只有落盘
-		//    （消费者接线是 C3，本刀不做）。
+		//    宿主累加 F_k = F(k−1) + C_k 并落盘。
+		//    W-C3a：轮数 > 0 时把最终累加场 F_k 打包写回 `planesBuffer`（`uploadGridPlanes`），
+		//    随后 `copyPlanesToImages` 装入 9 枚 3D 纹理；轮数 == 0 跳过上传，仍由基准高档
+		//    dispatch 写入的 F0 平面装纹理（GPU 命令与产物逐位不变）。
+		//    放在全部基准读数读走之后：修正轮的计数/记账写入不污染上面任何一条读数
+		//    （它们只写共享计数器的和值，没人再读）。
 		//    上下文只带指针（修正分区的定义住 `:field`：Impl 的定义在非接口分区 :impl，
 		//    别的分区按名字 import 不到它 → rtgi_bake_field.cppm 文件头）。
 		const FieldRoundTargets fieldTargets{&self.device, &self.resources, &*self.shader,
 			&self.cellsBuffer, &self.fieldPrevBuffer, &self.stagingB};
-		return bakeFieldRounds(fieldTargets, input, cellsB->total, cellBytes);
+		return bakeFieldRounds(fieldTargets, input, cellsB->total, cellBytes)
+			.and_then([&](std::vector<float>&& field) -> std::expected<void, Error> {
+				if (input.fieldIterations > 0u) {
+					const std::vector<float> packed
+						= packGridFieldPlanes(field, probeCount);
+					if (auto uploaded = uploadGridPlanes(self.device, self.planesBuffer,
+							packed, planeBytes); !uploaded)
+						return std::unexpected(std::move(uploaded).error());
+				}
+				if (auto copied = self.copyPlanesToImages(input,
+						input.fieldIterations > 0u); !copied)
+					return copied;
+				self.initialized = true;
+				return {};
+			});
 	} catch (const vk::SystemError& e) {
 		return std::unexpected(Error{ErrorCode::VulkanError,
 			fmt::format("rtgi: 网格烘焙运行抛 vk 异常：{}", e.what())});
