@@ -104,7 +104,7 @@ RtgiBakeInput baseInput() {
 	in.prevTlasAddress0 = 0x2000u;
 	in.prevTlasAddress1 = 0x3000u;
 	in.instanceCount = 1u;
-	in.instanceColors = {glm::vec3{0.25f, 0.5f, 0.75f}};
+	in.instanceColors = {RtgiProbeGridColor{.r = 0.25f, .g = 0.5f, .b = 0.75f, .pad = 0.0f, .diffuseR = 0.25f, .diffuseG = 0.5f, .diffuseB = 0.75f, .specR = 0.04f, .specG = 0.04f, .specB = 0.04f, .roughness = 0.5f, .transmission = 0.0f, .surfaceModel = 0u, .behaviorFlags = 0u, .reserved0 = 0u, .reserved1 = 0u}};
 	in.instanceGeometries = {RtgiInstanceGeometry{
 		.vertexAddress = 0x1234u,
 		.vertexStride = 48u,
@@ -256,14 +256,14 @@ TEST_CASE("rtgi grid cache：键 golden 已知答案（12 组哈希 + 总键，�
 	const auto meta = baseMeta();
 	const RtgiGridCacheKey key = RGL::rtgiGridCacheKey(in, meta);
 	const std::array<uint64_t, RGL::kRtgiGridCacheGroupCount> expected = {
-		0x23f86efcaa22d951ull, 0x8fa1b107acba600aull, 0x80d4f9142820037dull,
-		0x2a572307b4e88e77ull, 0x7bef225e5de88cc4ull, 0xd6a3e19e68a96bf0ull,
+		0x3948e40bb908e280ull, 0x8fa1b107acba600aull, 0x80d4f9142820037dull,
+		0x2a572307b4e88e77ull, 0xe63a9af84df53ea0ull, 0xd6a3e19e68a96bf0ull,
 		0x0704205cf4ab7ed6ull, 0x0fac5e8e95dd640eull, 0x4a279c42e33533acull,
 		0x0ed16860c49f03aaull, 0x675ab06eeec3d79bull, 0xa7403efdc37402a9ull,
 	};
 	for (uint32_t g = 0; g < RGL::kRtgiGridCacheGroupCount; ++g)
 		CHECK(key.groups[g] == expected[g]);
-	CHECK(key.hash == 0x0180e9257c79c11cull);
+	CHECK(key.hash == 0x0f8d77cb923a1b801ull);
 	// 稳定性：同输入两次逐位同（无 padding/未初始化字节漂移）。
 	const RtgiGridCacheKey again = RGL::rtgiGridCacheKey(in, meta);
 	CHECK(again.hash == key.hash);
@@ -330,7 +330,8 @@ TEST_CASE("rtgi grid cache：每个输入组变化换键（逐组点名，不串
 	inMut("bake skyNee", "bake", [](RtgiBakeInput& i) { i.skyNee = false; });
 	inMut("bake debug", "bake", [](RtgiBakeInput& i) { i.debugEmitRgbCycle = true; });
 	// instances。
-	inMut("instances color", "instances", [](RtgiBakeInput& i) { i.instanceColors[0].x = 0.5f; });
+	inMut("instances color", "instances", [](RtgiBakeInput& i) { i.instanceColors[0].r = 0.5f; });
+	inMut("instances diffuse", "instances", [](RtgiBakeInput& i) { i.instanceColors[0].diffuseR = 0.75f; });
 	inMut("instances count", "instances", [](RtgiBakeInput& i) { i.instanceCount = 2u; });
 	// geometry。
 	inMut("geom stride", "geometry", [](RtgiBakeInput& i) { i.instanceGeometries[0].vertexStride = 24u; });
@@ -395,7 +396,7 @@ TEST_CASE("rtgi grid cache：设备地址/路径/rtOrigin/旁路位不改键（�
 	// 形状轨迹：交换两个颜色顺序必须改键（单源聚合真的逐元素在算）。
 	RtgiBakeInput two = base;
 	two.instanceCount = 2u;
-	two.instanceColors = {glm::vec3{1.0f, 0.0f, 0.0f}, glm::vec3{0.0f, 1.0f, 0.0f}};
+	two.instanceColors = {RtgiProbeGridColor{.r = 1.0f, .pad = 0.0f}, RtgiProbeGridColor{.g = 1.0f, .pad = 0.0f}};
 	two.instanceGeometries.push_back(two.instanceGeometries[0]);
 	two.instanceMasks.push_back(two.instanceMasks[0]);
 	const auto kOrderA = RGL::rtgiGridCacheKey(two, meta);
@@ -557,7 +558,7 @@ TEST_CASE("rtgi grid cache：坏文件全形态被拒并删除（magic/版本/�
 		.status == RGL::RtgiGridCacheReadStatus::Hit);
 
 	mutateReject("magic", "magic", [](std::vector<uint8_t>& b) { b[0] ^= 0xffu; });
-	mutateReject("version", "版本", [](std::vector<uint8_t>& b) { pokeU32(b, 8, 2u); });
+	mutateReject("version", "版本", [](std::vector<uint8_t>& b) { pokeU32(b, 8, 1u); });
 	mutateReject("headerBytes", "头长度", [](std::vector<uint8_t>& b) { pokeU32(b, 12, 191u); });
 	mutateReject("keyHash", "键哈希", [](std::vector<uint8_t>& b) { pokeU64(b, 16, 0xdeadbeefu); });
 	mutateReject("groupHash", "组哈希", [](std::vector<uint8_t>& b) { b[72] ^= 0x01u; });

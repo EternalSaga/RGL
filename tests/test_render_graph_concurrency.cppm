@@ -192,8 +192,8 @@ TEST_CASE("S5b-3 T1 版本自洽：读回复逐份属于 A / B / A′，任何�
 	const Version a1 = versionOf(stateA(), 1);
 	const Version b2 = versionOf(stateB(), 2);
 	const Version a3 = versionOf(stateA(), 3);  // A′：回到 A 的 hash，但 revision = 3
-	REQUIRE(a1.passCount == 33);
-	REQUIRE(b2.passCount == 35);
+	REQUIRE(a1.passCount == 34);
+	REQUIRE(b2.passCount == 36);
 	REQUIRE(a1.stateHash == a3.stateHash);
 	REQUIRE(a1.activeGraphHash == a3.activeGraphHash);
 	REQUIRE(a1.attachmentTableHash == a3.attachmentTableHash);

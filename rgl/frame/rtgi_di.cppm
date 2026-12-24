@@ -84,7 +84,7 @@ public:
 	RtgiDiInitial(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, uint32_t tlasSlot, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-		uint32_t diLightSlot, vk::Extent2D renderExtent, bool enabled);
+		uint32_t positionSlot, uint32_t diLightSlot, vk::Extent2D renderExtent, bool enabled);
 
 	/** 录一次 `rtgi_di_initial` dispatch。 */
 	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
@@ -137,8 +137,8 @@ public:
 	RtgiDiFinal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, uint32_t tlasSlot, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-		uint32_t diLightSlot, uint32_t pointEvssmSampleSlot, uint32_t pointEvssmSamplerSlot,
-		vk::Extent2D renderExtent, bool enabled);
+		uint32_t positionSlot, uint32_t diLightSlot, uint32_t pointEvssmSampleSlot,
+		uint32_t pointEvssmSamplerSlot, vk::Extent2D renderExtent, bool enabled);
 
 	/** 录一次 `rtgi_di_final` dispatch。 */
 	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
@@ -205,9 +205,9 @@ public:
 	 */
 	RtgiDiTemporal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, uint32_t depthSlot, uint32_t normalSlot,
-		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t diLightSlot,
-		vk::Extent2D renderExtent, uint32_t maxHistoryLength, uint32_t prevTlasSlot0,
-		uint32_t prevTlasSlot1, bool raytraced, bool enabled);
+		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t positionSlot,
+		uint32_t diLightSlot, vk::Extent2D renderExtent, uint32_t maxHistoryLength,
+		uint32_t prevTlasSlot0, uint32_t prevTlasSlot1, bool raytraced, bool enabled);
 
 	/** 录一次 `rtgi_di_temporal` dispatch。 */
 	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
@@ -228,7 +228,7 @@ private:
 	vk::Extent2D fullExtent{};
 	/** 上一帧四张历史图的 generation 快照（两张 reservoir + 两张表面历史；任一代变 = 换代；
 	 *  精确逐元素比较，实现 = `history_events.cppm::historyGenerationAdvanced`）。 */
-	HistoryGenerationEpoch<4> histEpoch{};
+	HistoryGenerationEpoch<6> histEpoch{};
 	/** 自持帧号（随机数哈希的时间输入；与 initial 的乘数分开）。 */
 	uint32_t frameIndex = 0;
 	/** 上一帧的 DI 灯身份 hash（0 = 还没有上一帧；变化 ⟹ 本帧 historyValid = 0）。 */
@@ -276,8 +276,9 @@ public:
 	 */
 	RtgiDiSpatial(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, uint32_t tlasSlot, uint32_t depthSlot, uint32_t normalSlot,
-		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t diLightSlot,
-		vk::Extent2D renderExtent, bool pairwise, bool raytraced, bool enabled);
+		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t positionSlot,
+		uint32_t diLightSlot, vk::Extent2D renderExtent, bool pairwise, bool raytraced,
+		bool enabled);
 
 	/** 录一次 `rtgi_di_spatial` dispatch。 */
 	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,

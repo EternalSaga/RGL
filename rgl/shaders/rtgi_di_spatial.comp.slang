@@ -80,9 +80,9 @@
 // ## 表面匹配口径（与 temporal 同一条）
 //
 // 法向 `dot >= 0.5`、线性视深相对差 `<= 0.1`（规格 §5.1 的 DI 默认档），判据函数 = `restir_gi.slang`
-// 的 `restirGiSameReceiverSurface`（唯一实现）；材质相似 = `restirGiSameSurfaceKey`（两侧材质各
-// 折成一枚 `restirGiSurfaceKeyOf` 表面键再比；规格 §2.8 的三条阈值：roughness 相对差 0.5 +
-// specularF0 亮度差 0.25 + albedo 亮度差 0.25）。邻居的材质**只**喂相似判据，一次都不进 target
+// 的 `restirGiSameReceiverSurface`（唯一实现）；材质相似 = `restirGiSameMaterial`
+// （`MaterialCompatibility`：surfaceModel/behaviorFlags 一致 + roughness 相对差 0.5 +
+// 反射率亮度差 0.25 + 漫反射亮度差 0.25）。邻居的材质**只**喂相似判据，一次都不进 target
 // —— target 永远在当前接收面 + 当前材质上算（与 temporal 同一条裁决）。
 //
 // ## 确定性
@@ -108,8 +108,10 @@ import rtgi_di_light;         // DiLight / DiLightSample / diSample* / diLightTa
 import rtgi_di_reservoir;     // DiReservoir / unpack / pack / combine / finalize
 import rtgi_hemi;             // hashU / u01（确定性随机数）
 import restir_gi;             // RestirGiMaterial / restirGiMakeMaterial / restirGiSameReceiverSurface
-                          //   / restirGiSurfaceKeyOf + restirGiSameSurfaceKey / restirGiLuminance
+                          //   / restirGiSameMaterial / restirGiLuminance
 import restir_gi_offsets;     // RestirNeighborOffset（binding 9 的元素契约）
+import material_transport;  // A3c：SurfaceMaterial / MaterialCompatibility 传输契约
+import material_surface;      // A3c：G-buffer 事实 + ObjectMaterialExt → 统一派生 SurfaceMaterial
 
 struct RtgiDiSpatialPush
 {
@@ -136,6 +138,8 @@ struct RtgiDiSpatialPush
 [[vk::binding(9, 0)]] StructuredBuffer<RestirNeighborOffset> g_neighborOffsets;
 // C2b mode 2：邻居是本帧表面 ⟹ 查**当前** TLAS（不是 C2a 的 previous ring）。
 [[vk::binding(10, 0)]] RaytracingAccelerationStructure g_tlas;
+// A3c：当前/邻居像素 objectIndex 来源（gbuffer_position.w），材质扩展表经 binding 54。
+[[vk::binding(11, 0)]] Texture2D<float4> g_position;
 
 [[vk::push_constant]] RtgiDiSpatialPush push;
 
@@ -210,7 +214,7 @@ DiSpatialSurface emptySurface()
     DiSpatialSurface s;
     s.pos = float3(0.0, 0.0, 0.0);
     s.nrm = float3(0.0, 0.0, 0.0);
-    s.material = restirGiMakeMaterial(float3(0.0, 0.0, 0.0), 0.0, 0.0);
+    s.material = restirGiEmptyMaterial();
     s.viewDepth = 0.0;
     s.valid = false;
     return s;
@@ -229,7 +233,9 @@ DiSpatialSurface surfaceAt(int2 p)
     s.pos = worldFromDepth(uv, d);
     s.nrm = octDecode(g_normal.Load(int3(p, 0)));
     const float4 metalrough = g_metalrough.Load(int3(p, 0));
-    s.material = restirGiMakeMaterial(g_albedo.Load(int3(p, 0)).rgb, metalrough.r, metalrough.g);
+    const uint objectIndex = uint(g_position.Load(int3(p, 0)).w + 0.5);
+    s.material = restirGiMakeMaterial(surfaceMaterialFromExt(g_albedo.Load(int3(p, 0)).rgb,
+        metalrough, readSurfaceMaterialExt(objectIndex)));
     s.viewDepth = sceneViewDepth(s.pos);
     s.valid = true;
     return s;
@@ -348,8 +354,8 @@ void main<G : IDiSpatialNeighborGuard>(uint3 tid : SV_DispatchThreadID)
             const DiSpatialSurface ns = surfaceAt(nb);
             if (!ns.valid)
                 continue;
-            if (!restirGiSameSurfaceKey(restirGiSurfaceKeyOf(cur.material),
-                    restirGiSurfaceKeyOf(ns.material)))
+            if (!restirGiSameMaterial(restirGiMaterialCompatibilityOf(cur.material),
+                    restirGiMaterialCompatibilityOf(ns.material)))
                 continue;
             if (!restirGiSameReceiverSurface(cur.nrm, ns.nrm, cur.viewDepth, ns.viewDepth,
                    kNormalThreshold, kDepthThreshold))
@@ -433,8 +439,8 @@ void main<G : IDiSpatialNeighborGuard>(uint3 tid : SV_DispatchThreadID)
         if (!ns.valid)
             continue;
         // 材质相似（规格 §2.8 的三条阈值）：邻居材质只喂这条判据，不进 target。
-        if (!restirGiSameSurfaceKey(restirGiSurfaceKeyOf(cur.material),
-                restirGiSurfaceKeyOf(ns.material)))
+        if (!restirGiSameMaterial(restirGiMaterialCompatibilityOf(cur.material),
+                restirGiMaterialCompatibilityOf(ns.material)))
             continue;
         if (!restirGiSameReceiverSurface(cur.nrm, ns.nrm, cur.viewDepth, ns.viewDepth,
                kNormalThreshold, kDepthThreshold))

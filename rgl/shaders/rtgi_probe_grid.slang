@@ -57,11 +57,26 @@ struct RtgiProbeGridCell
 // 未初始化字节进 dump = 判据读数的噪声底不可复现。
 struct RtgiProbeGridColor
 {
-    float r;     // @0
-    float g;     // @4
-    float b;     // @8
-    float pad;   // @12 恒 0
-};               // 16B
+    // 旧 4 字段（r/g/b=baseColorFactor, pad=0）偏移不变：GT 直出工具仍读它。
+    float r;            // @0
+    float g;            // @4
+    float b;            // @8
+    float pad;          // @12 恒 0
+    // W-A3c：逐实例静态派生材质切片（MaterialLobes，wet=0 canonical + 资产 wet_film）。
+    // 命中/烘焙/回落只读这里的 diffuseBase/specBase/roughness；不含纹理/UV/顶点色（债-169，A3c-4）。
+    float diffuseR;     // @16
+    float diffuseG;     // @20
+    float diffuseB;     // @24
+    float specR;        // @28
+    float specG;        // @32
+    float specB;        // @36
+    float roughness;    // @40
+    float transmission; // @44
+    uint  surfaceModel; // @48
+    uint  behaviorFlags;// @52
+    uint  reserved0;    // @56 恒 0
+    uint  reserved1;    // @60 恒 0
+};                      // 64B
 
 // 【RtgiEmissiveSample】自发光烘焙的**发射面采样**（`rtgi_emissive_probe.comp.slang` 的输入）。
 // 装配层把场景材质 `emissiveFactor × KHR_materials_emissive_strength` 非零的网格按面积

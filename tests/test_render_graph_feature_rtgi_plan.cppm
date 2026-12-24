@@ -183,8 +183,9 @@ void checkDiGraphFacts(const RgGraphDesc& graph, bool previousTlas) {
 	for (const auto name : {kRtgiDiRes0Name, kRtgiDiRes1Name, kRtgiDiTmpRes0Name,
 	         kRtgiDiTmpRes1Name, kRtgiDiSpatialRes0Name, kRtgiDiSpatialRes1Name,
 	         kRtgiDiShadeRes0Name, kRtgiDiShadeRes1Name, kRtgiDiSurf0Name, kRtgiDiSurf1Name,
-	         kRtgiDiHistRes0Name, kRtgiDiHistRes1Name, kRtgiDiSurfHist0Name,
-	         kRtgiDiSurfHist1Name, kRtgiDiOutName, kRtgiDiOutHistName})
+	         kRtgiDiSurf2Name, kRtgiDiSurf3Name, kRtgiDiHistRes0Name, kRtgiDiHistRes1Name,
+	         kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name, kRtgiDiSurfHist2Name,
+	         kRtgiDiSurfHist3Name, kRtgiDiOutName, kRtgiDiOutHistName})
 		CHECK_MESSAGE(attachmentCount(name) == 1, "DI 附件份数：" << name);
 	CHECK(attachmentCount(kDiLightBufferResourceName) == 1);
 	CHECK(attachmentCount(kSceneTlasResourceName) == 1);  // 幂等：trace 先落也只有 1 份
@@ -263,11 +264,11 @@ void checkDiPlanShape(bool previousTlas, bool afterTrace) {
 			[&](const RgEditOp& op) { return op.kind == kind; });
 	};
 	CHECK(count(RgEditOpKind::insertPassBefore) == 4);
-	CHECK(count(RgEditOpKind::appendPass) == 5);    // 五条帧末 commit
+	CHECK(count(RgEditOpKind::appendPass) == 7);    // 七条帧末 commit
 	CHECK(count(RgEditOpKind::appendInput) == 1);   // light 的 rtgi_di_out 消费者边
 	CHECK(count(RgEditOpKind::patchStoreOp) == 1);  // depth 借用补 store
-	// 16 张 DI 附件恒发；scene_tlas 只有 base 起点发；prev ring 只随门；灯 buffer 恒发。
-	const long expectedAttachments = 16 + (afterTrace ? 0 : 1) + (previousTlas ? 1 : 0) + 1;
+	// 20 张 DI 图属附件恒发；scene_tlas 只有 base 起点发；prev ring 只随门；灯 buffer 恒发。
+	const long expectedAttachments = 20 + (afterTrace ? 0 : 1) + (previousTlas ? 1 : 0) + 1;
 	CHECK(count(RgEditOpKind::appendAttachment) == expectedAttachments);
 
 	RgGraphDesc planned = start;
@@ -405,16 +406,16 @@ void checkTracePlanShape(bool spatial, bool denoiseShape, bool denoiseSplitTail,
 	REQUIRE_FALSE(plan.refusal.refused());
 
 	const bool splitTailArm = denoiseShape && denoiseSplitTail;
-	// 附件：scene_tlas（幂等）+ restir 18/22 + fixed/fixed2 + à-trous 3 + diffuse_full
+	// 附件：scene_tlas（幂等）+ restir 20/24 + fixed/fixed2 + à-trous 3 + diffuse_full
 	//       + [去噪 15] + [split 2]。
-	const long expectedAttachments = (afterDi ? 0 : 1) + (spatial ? 22 : 18) + 2 + 3 + 1
+	const long expectedAttachments = (afterDi ? 0 : 1) + (spatial ? 24 : 20) + 2 + 3 + 1
 		+ (denoiseShape ? 15 : 0) + (splitTailArm ? 2 : 0);
 	CHECK(opCount(plan, RgEditOpKind::appendAttachment) == static_cast<size_t>(expectedAttachments));
 	CHECK(opCount(plan, RgEditOpKind::patchStoreOp) == 1);  // depth 借用补 store
 	// pass：生产段 3/4 + à-trous 3 + upsample 1 + [去噪 3]。
 	CHECK(opCount(plan, RgEditOpKind::insertPassBefore)
 		== static_cast<size_t>(7 + (spatial ? 1 : 0) + (denoiseShape ? 3 : 0)));
-	CHECK(opCount(plan, RgEditOpKind::appendPass) == static_cast<size_t>(7 + (denoiseShape ? 5 : 0)));
+	CHECK(opCount(plan, RgEditOpKind::appendPass) == static_cast<size_t>(8 + (denoiseShape ? 5 : 0)));
 	CHECK(opCount(plan, RgEditOpKind::appendInput) == 2);  // light + transparent 消费者边
 	CHECK(opCount(plan, RgEditOpKind::redirectInput) == 0);
 	CHECK(opCount(plan, RgEditOpKind::replacePassIdentity) == 0);

@@ -157,6 +157,8 @@ import restir_gi;   // reservoir 代数 + Jacobian + 表面匹配 + 元数据契
 import restir_gi_offsets;  // RestirNeighborOffset（binding 13 那张表的元素契约，布局两侧同源）
 import scene;       // worldFromDepth(22) / octDecode / readSceneEyePos + sceneToRtSpace(35)
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
+import material_transport;  // A3c：SurfaceMaterial / MaterialCompatibility 传输契约
+import material_surface; // A3c：G-buffer 事实 + ObjectMaterialExt → 统一派生 SurfaceMaterial
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 8 个 4B 槽、零 padding（scalar block layout）；尺寸契约单一落点 = 反射生成物。
@@ -193,11 +195,10 @@ struct RestirSpatialPush
 //    可见性由 `restir_resolve` 对**被选中**的那一条追一根。本绑定保留给 ray-traced bias
 //    correction（规格 §5.2 的第三种档，未开；§9 第 6 行）。
 [[vk::binding(10, 0)]] RaytracingAccelerationStructure g_tlas;
-// G-buffer albedo：**只**是规格 target 的漫反射输入 + 材质构造输入（`restirGiMakeMaterial`
-// 的 albedo 那一格）。材质相似判据比的是**完整材质折出的表面键**（`restirGiSurfaceKeyOf` →
-// `restirGiSameSurfaceKey`，roughness + specularF0
-// + albedo，规格 §2.8 的三条阈值），不再是
-// "albedo 逐通道 0.1"那种近似。
+// G-buffer albedo：**只**是规格 target 的漫反射输入 + 统一派生 `surfaceMaterialFromExt`
+// 的 G-buffer 事实输入（binding 54 `ObjectMaterialExt` 同源）。材质相似判据比的是
+// **`MaterialCompatibility`**（`restirGiSameMaterial`：surfaceModel/behaviorFlags 一致 +
+// roughness/反射率亮度/漫反射亮度三条阈值），不再是旧 albedo 逐通道近似。
 // 白墙 0.18 与门板 0.45 在法向/深度上可能都"像同一个面"，只有材质能把跨材质复用拦住。
 [[vk::binding(11, 0)]] Texture2D<float4> g_albedo;
 // G-buffer metalrough（`.r = metallic`、`.g = roughness`，见 `deferred_geometry.frag.slang`
@@ -214,6 +215,8 @@ struct RestirSpatialPush
 //      （方向由 `neighborPixel` 的扇区给）；同一张表的**二维**用法只剩 DI 那条 pass
 //      （`rtgi_di_spatial.comp.slang`），两条链的口径分别写在规格 §3.3 / §4.3。
 [[vk::binding(13, 0)]] StructuredBuffer<RestirNeighborOffset> g_neighborOffsets;
+// A3c：当前像素 objectIndex 来源（gbuffer_position.w），配合 binding 54 材质扩展表求 MaterialLobes。
+[[vk::binding(14, 0)]] Texture2D<float4> g_position;
 
 [[vk::push_constant]] RestirSpatialPush push;
 
@@ -252,8 +255,8 @@ static const float kNeighborSectorJitter = 0.5;
 /// 一个"接收面"的最小描述：世界位置 + 法向 + 材质 + 线性视深。`valid = false` = 天空或越界。
 /// 与 temporal 的同名 struct 同形 —— 两段的表面判据必须同一条（见文件头阈值那条）。
 /// 🔴 `material` 有两个**互相独立**的用途，别当成一回事：
-///  · 整条 `material` 参与**材质相似判据**（`restirGiSameSurfaceKey`，邻居 vs 当前）——
-///    那是"能不能复用"（规格 §2.8 的 roughness + specularF0 + albedo 三条）；
+///  · 整条 `material` 参与**材质相似判据**（`restirGiSameMaterial`，邻居 vs 当前）——
+///    那是"能不能复用"（`MaterialCompatibility`：模型/行为位 + roughness/反射率/漫反射）；
 ///  · 整条 `material` 参与**当前面的 target**—— 那是"这个样本对我多重要"。
 ///    邻居的 material **只**喂给判据，一次都不进 target（target 永远吃 `cur.material`，
 ///    与 temporal 同一条裁决：规格 §3.3 的 `target(r, 当前面 + 当前材质)`）。
@@ -273,7 +276,7 @@ SpatialSurface emptySurface()
     SpatialSurface s;
     s.pos = float3(0.0, 0.0, 0.0);
     s.nrm = float3(0.0, 0.0, 0.0);
-    s.material = restirGiMakeMaterial(float3(0.0, 0.0, 0.0), 0.0, 0.0);
+    s.material = restirGiEmptyMaterial();
     s.viewDepth = 0.0;
     s.valid = false;
     return s;
@@ -294,11 +297,13 @@ SpatialSurface surfaceAt(int2 hp)
     SpatialSurface s;
     s.pos = worldFromDepth(uv, d);
     s.nrm = octDecode(g_normal.Load(int3(gpix, 0)).xy);
+    // 材质与 P/N/albedo 取**同一个纹素**（口径逐字同 init 的 13/14）：G-buffer 事实 +
+    // ObjectMaterialExt（binding 54）经统一派生，不再自己按旧 PBR 解释。
     const float3 albedo = g_albedo.Load(int3(gpix, 0)).rgb;
-    // 材质与 P/N/albedo 取**同一个纹素**（口径逐字同 init 的 13/14）。albedo 只在这里
-    // 作为构造输入出现一次，不额外存进 struct（见 struct 头注释那条）。
     const float4 metalrough = g_metalrough.Load(int3(gpix, 0));
-    s.material = restirGiMakeMaterial(albedo, metalrough.r, metalrough.g);
+    const uint objectIndex = uint(g_position.Load(int3(gpix, 0)).w + 0.5);
+    s.material = restirGiMakeMaterial(surfaceMaterialFromExt(albedo, metalrough,
+        readSurfaceMaterialExt(objectIndex)));
     s.viewDepth = sceneViewDepth(s.pos);
     s.valid = true;
     return s;
@@ -471,9 +476,9 @@ void main(uint3 tid : SV_DispatchThreadID)
         // specularF0 亮度差（0.25）+ albedo 亮度差（0.25）。法向/深度相同但材质差得多
         // = 白墙/门板这类跨材质边界，必须拒，否则会把邻居的亮/暗样本搬过来。
         // 🔴 判据吃**完整材质折出的表面键**，不是 albedo 逐通道近似（旧 `kAlbedoThreshold = 0.1`）。
-        const RestirGiSurfaceKey curKey = restirGiSurfaceKeyOf(cur.material);
-        const RestirGiSurfaceKey nbKey = restirGiSurfaceKeyOf(ns.material);
-        if (!restirGiSameSurfaceKey(curKey, nbKey))
+        const MaterialCompatibility curKey = restirGiMaterialCompatibilityOf(cur.material);
+        const MaterialCompatibility nbKey = restirGiMaterialCompatibilityOf(ns.material);
+        if (!restirGiSameMaterial(curKey, nbKey))
             continue;
         // 表面匹配（同帧、当前 G-buffer，不涉及历史）：规格 §3.3 的线性视深相对差 + 法向阈值。
         // 两侧都是当前帧的 `sceneViewDepth`，与规格的"线性视深"同口径（§2.3）。

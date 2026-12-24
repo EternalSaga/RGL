@@ -67,6 +67,8 @@ import test_support;
 import test_device_primitives;
 import material_lobes;
 import material_class;
+import asset_table;
+import rtgi_probe_grid_types_generated;
 import scene_forward_types_generated;  // MaterialClass 枚举本体（material_class 不导出它）
 
 using namespace RGL;
@@ -587,6 +589,227 @@ TEST_CASE("surfaceModelName/FromName：五个 canonical 名往返；未知/大�
     // 列表与映射同源（错误消息的「可取值」不是手抄名单）
     CHECK(surfaceModelList()
         == std::string("opaque_pbr/transmissive_pbr/vegetation/unlit_emissive/water_body"));
+}
+
+
+// ── W-A3c：材质传输契约 / 兼容性 / 命中实例表 CPU 判据 ────────────────────────────────
+
+TEST_CASE("W-A3c MaterialCompatibility：行为位与三类光瓣阈值（金属/玻璃/植被/湿膜可分）")
+{
+    // 电介质不透明：diffuse=albedo, spec=0.04, flags=0。
+    CanonicalMaterial d = baseCanonical();
+    d.metallic = 0.0f;
+    d.clearcoat = 0.0f;
+    d.sheenColor = {0.0f, 0.0f, 0.0f};
+    d.transmission = 0.0f;
+    const MaterialLobes dl = deriveMaterialLobes(d, SurfaceModel::OpaquePbr, noWet());
+    const SurfaceMaterial ds = surfaceMaterialFromLobes(dl, SurfaceModel::OpaquePbr);
+    const MaterialCompatibility dc = materialCompatibilityOf(ds);
+    CHECK(dc.surfaceModel == static_cast<uint32_t>(SurfaceModel::OpaquePbr));
+    CHECK(dc.behaviorFlags == 0u);
+    CHECK(std::abs(dc.reflectivity - 0.04f) < 1e-6f);
+    CHECK(std::abs(dc.diffuseLuma - materialLuminance(d.albedo)) < 1e-6f);
+
+    // 同材质兼容；换到金属后 reflectivity/diffuse 都变，且 surfaceModel 若不同也必须拒。
+    CHECK(materialCompatible(dc, dc));
+    CanonicalMaterial m = d;
+    m.metallic = 1.0f;
+    const SurfaceMaterial ms = surfaceMaterialFromLobes(
+        deriveMaterialLobes(m, SurfaceModel::OpaquePbr, noWet()), SurfaceModel::OpaquePbr);
+    const MaterialCompatibility mc = materialCompatibilityOf(ms);
+    CHECK(mc.reflectivity > dc.reflectivity + 0.25f);
+    CHECK(mc.diffuseLuma < 1e-6f);
+    CHECK_FALSE(materialCompatible(dc, mc));
+
+    // glass（TransmissivePbr）与 opaque 即使 lobes 接近也不能跨模型复用（behaviorFlags/model 差异）。
+    CanonicalMaterial g = d;
+    g.transmission = 0.5f;
+    g.ior = 1.5f;
+    const SurfaceMaterial gs = surfaceMaterialFromLobes(
+        deriveMaterialLobes(g, SurfaceModel::TransmissivePbr, noWet()), SurfaceModel::TransmissivePbr);
+    const MaterialCompatibility gc = materialCompatibilityOf(gs);
+    CHECK((gc.behaviorFlags & kMaterialBehaviorTransmission) != 0u);
+    CHECK_FALSE(materialCompatible(dc, gc));
+
+    // 植被忽略 metallic，但 flag 标记环境镜面归零策略。
+    CanonicalMaterial v = d;
+    v.metallic = 1.0f;
+    const SurfaceMaterial vs = surfaceMaterialFromLobes(
+        deriveMaterialLobes(v, SurfaceModel::Vegetation, noWet()), SurfaceModel::Vegetation);
+    const MaterialCompatibility vc = materialCompatibilityOf(vs);
+    CHECK(vs.diffuseBase == v.albedo);  // 不是 0（强制电介质）
+    CHECK(vs.specBase == glm::vec3(0.04f));
+    CHECK((vc.behaviorFlags & kMaterialBehaviorVegetationEnvSpecZero) != 0u);
+
+    // wet_film 在派生后留下 wetFilm 掩膜/flag；干湿两档行为位不同（历史不得混用）。
+    WetFilmParams wet = noWet();
+    wet.amount = 0.5f;
+    wet.thickness = 1.0f;
+    wet.absorption = {0.0f, 0.0f, 0.0f};
+    wet.ior = 1.5f;
+    wet.roughness = 0.2f;
+    const SurfaceMaterial ws = surfaceMaterialFromLobes(
+        deriveMaterialLobes(d, SurfaceModel::OpaquePbr, wet), SurfaceModel::OpaquePbr);
+    const MaterialCompatibility wc = materialCompatibilityOf(ws);
+    CHECK((wc.behaviorFlags & kMaterialBehaviorWetFilm) != 0u);
+    CHECK_FALSE(materialCompatible(dc, wc));
+    CHECK(std::abs(ws.roughness - (0.5f * 0.5f + 0.2f * 0.5f)) < 1e-6f);
+
+    // 阈值边界：relative 容差 0.5，绝对亮度 0.25（0 ≈ 0.2 收，0 ≈ 0.26 拒）。
+    MaterialCompatibility a{};
+    a.surfaceModel = 0u; a.behaviorFlags = 0u; a.roughness = 0.5f;
+    a.reflectivity = 0.04f; a.diffuseLuma = 0.0f;
+    MaterialCompatibility b = a;
+    b.roughness = 0.75f;
+    CHECK(materialCompatible(a, b));  // 0.25 <= 0.5*0.75 = 0.375
+    b.roughness = 1.1f;
+    CHECK_FALSE(materialCompatible(a, b));  // |0.5-1.1|=0.6 > 0.5*1.1=0.55
+}
+
+TEST_CASE("W-A3c 静态命中实例表：MaterialAsset → 派生 lobes 与行为位")
+{
+    MaterialAsset mat;
+    mat.baseColor = glm::vec4{0.5f, 0.25f, 0.125f, 1.0f};
+    mat.metallic = 0.0f;
+    mat.roughness = 0.5f;
+    mat.materialClass = MaterialClass::Pbr;
+    const RtgiProbeGridColor opaque = rtgiMaterialRecord(mat);
+    CHECK(opaque.r == 0.5f);  // baseColorFactor 保留给旧 GT/纹理 tint
+    CHECK(opaque.diffuseR == 0.5f);
+    CHECK(opaque.diffuseG == 0.25f);
+    CHECK(opaque.diffuseB == 0.125f);
+    CHECK(opaque.specR == 0.04f);
+    CHECK(opaque.roughness == 0.5f);
+    CHECK(opaque.surfaceModel == 0u);
+    CHECK(opaque.behaviorFlags == 0u);
+
+    MaterialAsset metal = mat;
+    metal.metallic = 1.0f;
+    const RtgiProbeGridColor mr = rtgiMaterialRecord(metal);
+    CHECK(mr.diffuseR == 0.0f);
+    CHECK(mr.diffuseG == 0.0f);
+    CHECK(mr.diffuseB == 0.0f);
+    CHECK(mr.specR == 0.5f);
+    CHECK(mr.specG == 0.25f);
+    CHECK(mr.specB == 0.125f);
+
+    MaterialAsset glass = mat;
+    glass.materialExtensions.transmission = 1.0f;
+    glass.materialExtensions.ior = 1.5f;
+    glass.materialClass = MaterialClass::Pbr;
+    const RtgiProbeGridColor gr = rtgiMaterialRecord(glass);
+    CHECK(gr.surfaceModel == static_cast<uint32_t>(SurfaceModel::TransmissivePbr));
+    CHECK(gr.transmission == 1.0f);
+    CHECK(gr.diffuseR == 0.0f);  // (1−T)=0
+    const float gf = (1.5f - 1.0f) / (1.5f + 1.0f);
+    CHECK(std::abs(gr.specR - gf * gf) < 1e-6f);  // iorToF0(1.5)
+}
+
+TEST_CASE("W-A3c 源树契约：统一派生 / ReSTIR-DI 无旧 PBR 重解 / 命中纹理与 UV 接线")
+{
+    const std::string transport = readShader("material_transport.slang");
+    const std::string surface = readShader("material_surface.slang");
+    const std::string gi = readShader("restir_gi.slang");
+    const std::string init = readShader("restir_init.comp.slang");
+    const std::string temporal = readShader("restir_temporal.comp.slang");
+    const std::string spatial = readShader("restir_spatial.comp.slang");
+    const std::string resolve = readShader("restir_resolve.comp.slang");
+    const std::string probeGrid = readShader("rtgi_probe_grid.comp.slang");
+    const std::string hitLighting = readShader("rtgi_hit_lighting.slang");
+    for (const std::string* t : {&transport, &surface, &gi, &init, &temporal, &spatial,
+             &resolve, &probeGrid, &hitLighting})
+        REQUIRE_MESSAGE(!t->empty(), "读不到 A3c shader 源文件");
+    auto codeOf = [](const std::string& x) { return stripComments(x); };
+    const std::string tc = codeOf(transport);
+    const std::string sc = codeOf(surface);
+    const std::string gc = codeOf(gi);
+    const std::string ic = codeOf(init);
+    const std::string trc = codeOf(temporal);
+    const std::string spc = codeOf(spatial);
+    const std::string rc = codeOf(resolve);
+    const std::string pgc = codeOf(probeGrid);
+    const std::string hc = codeOf(hitLighting);
+
+    // material_transport 是纯契约：零 binding、不 import scene/lights、不重新派生 lobes。
+    CHECK(countAll(tc, "[[vk::binding") == 0);
+    CHECK(countAll(tc, "import scene;") == 0);
+    CHECK(countAll(tc, "deriveMaterialLobes(") == 0);
+    CHECK(countAll(tc, "materialCompatible(") == 1);
+    CHECK(countAll(tc, "materialCompatibilityOf(") == 1);
+    CHECK(countAll(tc, "kMaterialBehaviorWetFilm") >= 2);
+    // material_surface 唯一把 G-buffer+ObjectMaterialExt 折回统一派生点，且 wet=0（不二次施加）。
+    CHECK(countAll(sc, "import material_transport;") == 1);
+    CHECK(countAll(sc, "import material_lobes;") == 1);
+    CHECK(countAll(sc, "deriveMaterialLobes(") == 1);
+    CHECK(countAll(sc, "noWetFilm()") == 1);
+    CHECK(countAll(sc, "readSurfaceMaterialExt(") == 1);
+
+    // ReSTIR 材质切片只消费 SurfaceMaterial：无旧 PBR 重建/albedo/metallic 字段。
+    CHECK(countAll(gc, "import material_transport;") == 1);
+    CHECK(countAll(gc, "struct RestirGiMaterial") == 1);
+    CHECK(countAll(gc, "float3 diffuseBase;") == 1);
+    CHECK(countAll(gc, "float3 specBase;") == 1);
+    CHECK(countAll(gc, "return b.diffuse * m.diffuseBase + b.specular;") == 1);
+    CHECK(countAll(gc, "const float3 F0 = m.specBase;") == 1);
+    CHECK(countAll(gc, "m.albedo") == 0);
+    CHECK(countAll(gc, "m.metallic") == 0);
+    CHECK(countAll(gc, "restirGiSpecularF0") == 0);
+    CHECK(countAll(gc, "restirGiSameSurfaceKey") == 0);
+    CHECK(countAll(gc, "MaterialCompatibility restirGiMaterialCompatibilityOf(") == 1);
+    CHECK(countAll(gc, "restirGiPackSurface3(") == 1);
+    CHECK(countAll(gc, "restirGiUnpackSurface(float4 p, float4 n, float4 m, float4 m2)") == 1);
+
+    // 所有 ReSTIR/DI 接收面都从 G-buffer+ext 走统一派生；历史材质经 4 张图携带。
+    for (const std::string* code : {&ic, &trc, &spc, &rc})
+    {
+        CHECK(countAll(*code, "surfaceMaterialFromExt(") >= 1);
+        CHECK(countAll(*code, "restirGiMakeMaterial(") >= 1);
+        CHECK(countAll(*code, "RestirGiSurfaceKey") == 0);
+        CHECK(countAll(*code, "restirGiSameSurfaceKey") == 0);
+    }
+    // 三处直接嵌套（init 把 surfaceMaterial 先存局部变量，行为等价）
+    CHECK(countAll(trc, "restirGiMakeMaterial(surfaceMaterialFromExt(") == 1);
+    CHECK(countAll(spc, "restirGiMakeMaterial(surfaceMaterialFromExt(") == 1);
+    CHECK(countAll(rc, "restirGiMakeMaterial(surfaceMaterialFromExt(") == 1);
+    CHECK(countAll(trc, "g_histSurfMat2") == 2);
+    CHECK(countAll(trc, "restirGiUnpackSurface(") == 1);
+    CHECK(countAll(spc, "restirGiSameMaterial(") == 1);
+    CHECK(countAll(rc, "restirGiSameMaterial(") == 0);
+    CHECK(countAll(rc, "MaterialCompatibility") == 0);
+    CHECK(countAll(rc, "const float3 F0 = material.specBase;") == 1);
+    CHECK(countAll(rc, "material.diffuseBase") >= 1);
+
+    // A3c-4：命中/烘焙用共享 rtgiHitUv + baseColor 纹理 tint 乘到 diffuseBase（Lambert 场能力）。
+    CHECK(countAll(ic, "rtgiHitUv(") == 1);
+    CHECK(countAll(ic, "g_textures[texId].Load(") == 1);
+    CHECK(countAll(ic, "baseColorTint") >= 2);  // 声明 + 乘 diffuse
+    CHECK(countAll(pgc, "rtgiHitUv(") == 1);
+    CHECK(countAll(pgc, "g_textures[texId].Load(") == 1);
+    CHECK(countAll(pgc, "baseColorTint") >= 2);
+    CHECK(countAll(pgc, "rtgiHitRadiance(float3(c.diffuseR, c.diffuseG, c.diffuseB) * baseColorTint") == 1);
+    CHECK(countAll(hc, "return diffuseBase * (E / kSh9Pi + ambient);") == 1);
+    CHECK(countAll(hc, "return albedo *") == 0);
+
+    // DI 三 pass 也走统一派生，旧 material/albedo/metallic 字段不再存在。
+    for (const char* f : {"rtgi_di_initial.comp.slang", "rtgi_di_temporal.comp.slang",
+             "rtgi_di_spatial.comp.slang", "rtgi_di_final.comp.slang"})
+    {
+        const std::string dc = codeOf(readShader(f));
+        INFO(f);
+        CHECK(countAll(dc, "surfaceMaterialFromExt(") >= 1);
+        CHECK(countAll(dc, "restirGiMakeMaterial(surfaceMaterialFromExt(") >= 1);
+        CHECK(countAll(dc, "restirGiSameSurfaceKey") == 0);
+        if (std::string_view{f} == "rtgi_di_temporal.comp.slang")
+        {
+            CHECK(countAll(dc, "restirGiUnpackSurface(") == 1);
+            CHECK(countAll(dc, "g_histSurf2") == 2);
+            CHECK(countAll(dc, "g_histSurf3") == 2);
+            CHECK(countAll(dc, "histSurface.material") >= 1);
+            CHECK(countAll(dc, "restirGiSameMaterial(") == 1);
+        }
+        if (std::string_view{f} == "rtgi_di_final.comp.slang")
+            CHECK(countAll(dc, "restirGiUnpackSurface(") == 1);
+    }
 }
 
 // ── ② 设备端探针：协议（与 tests/shaders/material_lobes.comp.slang 同步）────────────

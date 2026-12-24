@@ -10,6 +10,7 @@ export import gltf_material;  // P1：GltfMaterialExtensions（loader 材质扩�
 export import material_lobes;  // W-A2：MaterialAsset 的 SurfaceModel / WetFilmParams 公开成员类型
 import model_types_generated;
 import scene_forward_types_generated;  // MaterialClass（反射生成 enum，材质类别字段类型）
+import rtgi_probe_grid_types_generated;  // RtgiProbeGridColor（A3c：静态命中面材质表记录）
 
 namespace RGL {
 
@@ -301,6 +302,53 @@ export struct MaterialAsset {
  */
 export inline glm::vec2 roughnessMetallic(const MaterialAsset& mat) {
 	return {mat.roughness, mat.metallic};
+}
+
+/**
+ * W-A3c：MaterialAsset → 逐实例静态命中面材质记录（`RtgiProbeGridColor` 扩展字段）。
+ *
+ * 唯一纯 CPU 派生点（main:rtgi 的 `collectRtgiInstanceMaterials` 只做 registry 遍历与
+ * 稠密排布守卫，不再自己抄一份公式）。r/g/b 保留 baseColorFactor（旧 GT 兼容/纹理 tint 的
+ * CPU 侧来源）；diffuse/spec/roughness/model/behaviorFlags 由统一 `deriveMaterialLobes`
+ * 从 canonical + 显式 SurfaceModel + 资产 wet_film 派生。
+ * 🔴 静态表不采样纹理/UV：命中 shader 用 UV 采 baseColorTexture（`MaterialAsset::textureId`）
+ * tint 到 diffuseBase；ORM/法线/顶点色/空间 wet 不在静态表，见 §9.2 的 A3c-4 边界。
+ */
+export inline RtgiProbeGridColor rtgiMaterialRecord(const MaterialAsset& mat) {
+	const GltfMaterialExtensions& m = mat.materialExtensions;
+	CanonicalMaterial canonical;
+	canonical.albedo = glm::vec3{mat.baseColor.x, mat.baseColor.y, mat.baseColor.z};
+	canonical.metallic = mat.metallic;
+	canonical.roughness = mat.roughness;
+	canonical.ior = m.ior;
+	canonical.transmission = m.transmission;
+	canonical.clearcoat = m.clearcoat;
+	canonical.clearcoatRoughness = m.clearcoatRoughness;
+	canonical.sheenColor = m.sheenColor;
+	canonical.sheenRoughness = m.sheenRoughness;
+	const SurfaceModel model = resolveSurfaceModel(mat.surfaceModel, mat.materialClass,
+		m.transmission);
+	const WetFilmParams wet = mat.wetFilm.value_or(WetFilmParams{});
+	const MaterialLobes lobes = deriveMaterialLobes(canonical, model, wet);
+	const SurfaceMaterial sm = surfaceMaterialFromLobes(lobes, model);
+	return RtgiProbeGridColor{
+		.r = mat.baseColor.x,
+		.g = mat.baseColor.y,
+		.b = mat.baseColor.z,
+		.pad = 0.0f,
+		.diffuseR = sm.diffuseBase.x,
+		.diffuseG = sm.diffuseBase.y,
+		.diffuseB = sm.diffuseBase.z,
+		.specR = sm.specBase.x,
+		.specG = sm.specBase.y,
+		.specB = sm.specBase.z,
+		.roughness = sm.roughness,
+		.transmission = sm.transmission,
+		.surfaceModel = sm.surfaceModel,
+		.behaviorFlags = sm.behaviorFlags,
+		.reserved0 = 0u,
+		.reserved1 = 0u,
+	};
 }
 
 /**

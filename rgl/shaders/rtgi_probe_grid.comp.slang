@@ -294,6 +294,8 @@ void main(uint3 tid : SV_DispatchThreadID)
             const float3 P = rd.Origin + rd.Direction * q.CommittedRayT();
             float2 uv = float2(0.0, 0.0);
             float resid = 0.0;
+            float3 baseColorTint = float3(1.0, 1.0, 1.0);
+            float4 baseTexel = float4(1.0, 1.0, 1.0, 1.0);
             if (idx < push.instanceCount)
             {
                 // M1a：命中处的几何访问（顶点池 BDA）。硬件重心坐标 `(b1, b2)` 与 GT pipeline
@@ -305,21 +307,32 @@ void main(uint3 tid : SV_DispatchThreadID)
                 const uint stride = gi.vertexStride;
                 const uint64_t vb = vaddr + uint64_t(q.CommittedPrimitiveIndex() * 3u)
                     * uint64_t(stride);
-                const float2 uv0 = *(float2*)(uint64_t(vb + 24u));
-                const float2 uv1 = *(float2*)(uint64_t(vb + uint64_t(stride) + 24u));
-                const float2 uv2 = *(float2*)(uint64_t(vb + 2u * uint64_t(stride) + 24u));
                 const float2 bc = q.CommittedTriangleBarycentrics();
-                const float b0 = 1.0 - bc.x - bc.y;
-                uv = float2(b0 * uv0.x + bc.x * uv1.x + bc.y * uv2.x,
-                    b0 * uv0.y + bc.x * uv1.y + bc.y * uv2.y);
+                uv = rtgiHitUv(g_instances, push.instanceCount, idx,
+                    q.CommittedPrimitiveIndex(), bc);
                 // 🔴 顶点是**局部空间**（BLAS 几何吃模型顶点，世界变换在 TLAS 实例上）——
                 // 交点必须经 WorldToObject 转回局部再比，否则残差 = 实例变换尺度。
                 const float3 p0 = *(float3*)(uint64_t(vb));
                 const float3 p1 = *(float3*)(uint64_t(vb + uint64_t(stride)));
                 const float3 p2 = *(float3*)(uint64_t(vb + 2u * uint64_t(stride)));
                 const float3 Pl = mul(q.CommittedWorldToObject3x4(), float4(P, 1.0));
-                const float3 Pb = b0 * p0 + bc.x * p1 + bc.y * p2;
+                const float3 Pb = (1.0 - bc.x - bc.y) * p0 + bc.x * p1 + bc.y * p2;
                 resid = length(Pb - Pl);
+                // A3c-4：命中面 baseColor 纹理 tint（UV 采样；无纹理 = 白）。SH9 体场当前只做
+                // Lambert，所以只把纹理乘到 diffuseBase（命中面材质光瓣的漫反射分量）。
+                const RtgiProbeGridMask m0 = g_masks[idx];
+                if (m0.textureId != 0xFFFFFFFFu)
+                {
+                    // 索引必须 NonUniform（逐 lane 纹理下标；同 MASK 分支理由）。
+                    const uint texId = NonUniformResourceIndex(m0.textureId);
+                    uint tw = 1u, th = 1u;
+                    g_textures[texId].GetDimensions(tw, th);
+                    const float2 wrapped = uv - floor(uv);
+                    int2 pix = int2(wrapped.x * float(tw), wrapped.y * float(th));
+                    pix = clamp(pix, int2(0, 0), int2(int(tw) - 1, int(th) - 1));
+                    baseTexel = g_textures[texId].Load(int3(pix, 0));
+                    baseColorTint = baseTexel.rgb;
+                }
             }
             // M1b：二值 alpha-test（与光栅 `ObjectDraw::alphaDiscard` 同一语义）。
             // `Load` 不需要 sampler：光栅用 wrap sampler，这里手动 frac + clamp。
@@ -329,19 +342,7 @@ void main(uint3 tid : SV_DispatchThreadID)
                 const RtgiProbeGridMask m = g_masks[idx];
                 if (m.isMask != 0u && m.textureId != 0xFFFFFFFFu)
                 {
-                    // 🔴 索引**必须**标 NonUniform：同一波内的射线命中不同材质，纹理下标是
-                    // 逐 lane 的值。不标 = 未定义行为（驱动可按"每波一个下标"处理 ⟹ 部分
-                    // 射线读到隔壁材质的纹理；实测正是"91% 对、9% 错了但错得很像"的形态，
-                    // 因为 bistro 的叶卡贴图互为近邻变体）。设备位 =
-                    // shaderSampledImageArrayNonUniformIndexing（进 rtgiSupported 整组门）。
-                    const uint texId = NonUniformResourceIndex(m.textureId);
-                    uint tw = 1u, th = 1u;
-                    g_textures[texId].GetDimensions(tw, th);
-                    const float2 wrapped = uv - floor(uv);
-                    int2 pix = int2(wrapped.x * float(tw), wrapped.y * float(th));
-                    pix = clamp(pix, int2(0, 0), int2(int(tw) - 1, int(th) - 1));
-                    const float4 texel = g_textures[texId].Load(int3(pix, 0));
-                    accept = texel.a >= m.alphaCutoff;
+                    accept = baseTexel.a >= m.alphaCutoff;
                     // 对拍记账：分母 = 真的做过判定的次数（不是"命中过这个实例"——那是另一
                     // 个数，会把比例稀释）。两条累加都在同一个分支里，避免"记了分子忘分母"。
                     InterlockedAdd(g_maskStats[idx].evaluated, 1u);
@@ -372,7 +373,8 @@ void main(uint3 tid : SV_DispatchThreadID)
                     const float3 envE = sh9Irradiance(skySH[0], skySH[1], skySH[2], skySH[3],
                         skySH[4], skySH[5], skySH[6], skySH[7], skySH[8], hitN)
                         * push.envIntensity;
-                    Lsurface = rtgiHitRadiance(float3(c.r, c.g, c.b), hitN, P,
+                    // A3c：命中面响应来自逐实例统一派生的静态 diffuseBase（不再是 baseColorFactor-only）。
+                    Lsurface = rtgiHitRadiance(float3(c.diffuseR, c.diffuseG, c.diffuseB) * baseColorTint, hitN, P,
                         push.sunDirection, push.sunColor, push.ambient, envE);
                     InterlockedAdd(g_hitCounter[push.counterIndex].hits, 1u);
                 }
@@ -382,7 +384,8 @@ void main(uint3 tid : SV_DispatchThreadID)
                     // albedo/π·E；直接光/ambient/天空一个都不加（推导见本段头注释）。
                     const float3 skyE = sh9Irradiance(skySH[0], skySH[1], skySH[2],
                         skySH[3], skySH[4], skySH[5], skySH[6], skySH[7], skySH[8], hitN);
-                    Lsurface = fieldCorrectionHitRadiance(P, hitN, float3(c.r, c.g, c.b), skyE);
+                    Lsurface = fieldCorrectionHitRadiance(P, hitN,
+                        float3(c.diffuseR, c.diffuseG, c.diffuseB) * baseColorTint, skyE);
                 }
             }
             if (push.fieldIteration == 0u)

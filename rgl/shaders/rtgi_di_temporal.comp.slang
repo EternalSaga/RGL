@@ -83,7 +83,8 @@
 //   surf1 = (N.xyz, viewDepth)          —— view-space z（`sceneViewDepth`，与 `prevViewProj*P` 的
 //                                            `.w` 同测度）
 //
-// 4a 的旧契约是 `surf0 = (viewDepth,0,0,0)` / `surf1 = (N,valid)`。改版的原因 = bias correction
+// 4a 的旧契约是 `surf0 = (viewDepth,0,0,0)` / `surf1 = (N,valid)`；A3c-3 起扩展为 4 张
+// （`surf2 = (diffuseBase, roughness)` / `surf3 = (specBase, packed meta)`）。改版的原因 = bias correction
 // 要在**上一帧那个面**上求 `temporalP`，而那个面需要世界位置（只有视深不够重建 P 之外的法向
 // 与视线）；valid 因此挪到 surf0.w。🔴 读端**只准**用 `surf0.w` 判有效，不许再用 `surf1.w`
 // （那里现在是视深）。
@@ -138,6 +139,8 @@ import rtgi_hemi;         // hashU / u01（确定性随机数）
 import restir_gi;         // RestirGiMaterial / restirGiMakeMaterial / restirGiLuminance
                       //   / restirGiSameReceiverSurface（表面匹配的唯一实现）
 import temporal_reprojection;  // 重投影纯数学（prevClip / prevUv，零 binding）
+import material_transport;  // A3c：SurfaceMaterial / MaterialCompatibility 传输契约
+import material_surface;  // A3c：G-buffer 事实 + ObjectMaterialExt → 统一派生 SurfaceMaterial
 
 struct RtgiDiTemporalPush
 {
@@ -183,6 +186,10 @@ struct RtgiDiTemporalPush
 // （shader 不读）——装配层指当前 TLAS 兜底，不留未写描述符。
 [[vk::binding(13, 0)]] RaytracingAccelerationStructure g_prevTlas0;
 [[vk::binding(14, 0)]] RaytracingAccelerationStructure g_prevTlas1;
+// A3c：历史表面材质两张切片 + 当前 objectIndex 来源。
+[[vk::binding(15, 0)]] Texture2D<float4> g_histSurf2;
+[[vk::binding(16, 0)]] Texture2D<float4> g_histSurf3;
+[[vk::binding(17, 0)]] Texture2D<float4> g_position;
 
 [[vk::push_constant]] RtgiDiTemporalPush push;
 
@@ -247,7 +254,8 @@ struct DiHistSurface
 {
     float3 pos;        ///< 上一帧该像素的世界位置（bias correction 的求值面）
     float3 nrm;        ///< 上一帧该像素的世界法向
-    float  viewDepth;  ///< 上一帧该像素的 view-space z（= surf1.w）
+    RestirGiMaterial material;  ///< 上一帧该像素的派生材质切片（A3c）
+    float  viewDepth;  ///< 上一帧该像素的 view-space z
     bool   valid;
 };
 
@@ -256,26 +264,26 @@ DiHistSurface invalidHistSurface()
     DiHistSurface s;
     s.pos = float3(0.0, 0.0, 0.0);
     s.nrm = float3(0.0, 0.0, 0.0);
+    s.material = restirGiEmptyMaterial();
     s.viewDepth = 0.0;
     s.valid = false;
     return s;
 }
 
-/// 上一帧像素 → 上一帧表面；越界 / 天空（surf0.w < 0.5）返回 invalid。
+/// 上一帧像素 → 上一帧表面；越界/天空/材质哨兵由共享 `restirGiUnpackSurface` 判。
 DiHistSurface histSurfaceAt(int2 p)
 {
     if (p.x < 0 || p.y < 0 || uint(p.x) >= push.fullW || uint(p.y) >= push.fullH)
         return invalidHistSurface();
-    const float4 s0 = g_histSurf0.Load(int3(p, 0));
-    // 🔴 新契约：有效性只看 surf0.w。surf1.w 现在是视深，拿它判 valid 是 4a 的旧写法。
-    if (s0.w < 0.5)
-        return invalidHistSurface();
-    const float4 s1 = g_histSurf1.Load(int3(p, 0));
+    const RestirGiSurface h = restirGiUnpackSurface(
+        g_histSurf0.Load(int3(p, 0)), g_histSurf1.Load(int3(p, 0)),
+        g_histSurf2.Load(int3(p, 0)), g_histSurf3.Load(int3(p, 0)));
     DiHistSurface s;
-    s.pos = s0.xyz;
-    s.nrm = s1.xyz;
-    s.viewDepth = s1.w;
-    s.valid = true;
+    s.pos = h.pos;
+    s.nrm = h.nrm;
+    s.material = h.material;
+    s.viewDepth = h.viewDepth;
+    s.valid = h.valid;
     return s;
 }
 
@@ -327,10 +335,11 @@ DiReservoir temporalResample(int2 p)
     const float3 P = worldFromDepth(uv, d);
     const float3 N = octDecode(g_normal.Load(int3(p, 0)));
     const float3 V = normalize(readSceneEyePos() - P);
-    const RestirGiMaterial material = restirGiMakeMaterial(
+    const uint objectIndex = uint(g_position.Load(int3(p, 0)).w + 0.5);
+    const RestirGiMaterial material = restirGiMakeMaterial(surfaceMaterialFromExt(
         g_albedo.Load(int3(p, 0)).rgb,
-        g_metalrough.Load(int3(p, 0)).r,
-        g_metalrough.Load(int3(p, 0)).g);
+        g_metalrough.Load(int3(p, 0)),
+        readSurfaceMaterialExt(objectIndex)));
 
     // ── ① 重投影到上一帧全分辨率像素（y 翻转与 restir/rtgi 的同一条：uv = 0.5 − ndc·0.5）──
     // 与规格同形（§4.2 的 `prevPos = round(px + motion.xy)`，四舍五入，不是 floor）。
@@ -366,6 +375,9 @@ DiReservoir temporalResample(int2 p)
         return cur;
     if (!restirGiSameReceiverSurface(N, histSurface.nrm, prevViewDepth(prevClip), histSurface.viewDepth,
            kNormalThreshold, kDepthThreshold))
+        return cur;
+    if (!restirGiSameMaterial(restirGiMaterialCompatibilityOf(material),
+           restirGiMaterialCompatibilityOf(histSurface.material)))
         return cur;
 
     // ── ③ 历史 reservoir：有效性 + M 钳制 + age（顺序按规格 §4.2：先钳 M、再 age++）──
@@ -416,8 +428,9 @@ DiReservoir temporalResample(int2 p)
     const DiLightSample histSamplePrev = (histType == kDiLightTypeDirectional)
         ? diSampleDirectionalLight(light, prevP)
         : diSamplePointLight(light, prevP);
-    // 🔴 已知偏离：材质取**当前**帧那份（没有上一帧材质 G-buffer；见文件头）。
-    const float temporalPBase = diLightTargetPdf(histSamplePrev, prevP, prevN, prevV, material);
+    // A3c：历史材质随表面历史第 2/3 张图携带，temporalP 在上一帧面 + 上一帧材质上求值。
+    const float temporalPBase = diLightTargetPdf(histSamplePrev, prevP, prevN, prevV,
+        histSurface.material);
     // C2b mode 2：把上一帧面的保守可见性折进**上一帧那一项**。命中 ⟹ temporalP = 0，
     // 于是 `pi`（历史被选中时）与 `piSum` 里的历史那项同时清零 —— Basic 的归一化形态不变。
     // 🔴 mode != 2 时只是原值的逐位拷贝；Basic/Pairwise 一条射线都不追。

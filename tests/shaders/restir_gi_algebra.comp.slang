@@ -232,6 +232,7 @@
 // 理由：如果 pack 与 unpack 在 `restir_gi.slang` 里被同一个通道交换同时改掉，pack→unpack→pack
 // 的往返仍然会通过；只有让 C++ 侧按**语义字段**读回，才能让「位置读到法向」这种交换变红。
 
+import material_transport;
 import restir_gi;
 import rtgi_units;     // cosToSolidAnglePdf（op14 要独立拿密度，不能只拿 target）
 import rtgi_denoise_shape;  // 去噪形状语义契约（纯函数；本文件是它的 GPU 探针）
@@ -239,6 +240,20 @@ import rtgi_signal_grid;  // 信号格 ↔ 渲染格的换算（op23 的**显式
 import rtgi_di_light;   // DI 灯采样纯函数契约（Stage 1；op20 的**被测真模块**）
 import rtgi_di_reservoir;  // DI reservoir 代数（Stage 4a；op21 的**被测真模块**）
 import rtgi_atrous_kernel;  // à-trous / 上采样**共用**的边缘停止核（op29 的**被测真模块**）
+
+// A3c：测试用 OpaquePbr 材质的统一派生（与产品同一份公式：diffuseBase = albedo*(1-m)、
+// specBase = lerp(0.04, albedo, m)）；roughness 保留旧构造点下限 0.03 以覆盖 RestirGiMaterial 钳制。
+RestirGiMaterial testMakeMaterial(float3 albedo, float metallic, float roughness)
+{
+    SurfaceMaterial sm;
+    sm.diffuseBase = albedo * (1.0 - saturate(metallic));
+    sm.specBase = lerp(float3(0.04, 0.04, 0.04), albedo, saturate(metallic));
+    sm.roughness = max(roughness, kRestirGiMinRoughness);
+    sm.transmission = 0.0;
+    sm.surfaceModel = 0u;
+    sm.behaviorFlags = 0u;
+    return restirGiMakeMaterial(sm);
+}
 
 [[vk::binding(0, 0)]] RWTexture2D<float> g_in;
 [[vk::binding(1, 0)]] RWTexture2D<float> g_out;
@@ -703,7 +718,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             const bool sky = inAt(caseIdx, kAPdf) > 0.5;
             // 材质（槽位见文件头那张表）：metallic / roughness 复用 A 的两个标量槽，
             // albedo 拆成 B.pdf + 保留两格。
-            const RestirGiMaterial mat = restirGiMakeMaterial(
+            const RestirGiMaterial mat = testMakeMaterial(
                 float3(inAt(caseIdx, kBPdf), inAt(caseIdx, kAlbedoY), inAt(caseIdx, kAlbedoZ)),
                 inAt(caseIdx, kAWeightSum), inAt(caseIdx, kAM));
             const float t = restirGiTargetPdf(samplePos, rad, storedNrm, sky,
@@ -730,7 +745,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             const float3 N = normalize(inVec3(caseIdx, kANormal));
             const float3 V = normalize(inVec3(caseIdx, kBNormal));
             const float3 L = normalize(inVec3(caseIdx, kBPosition));
-            const RestirGiMaterial mat = restirGiMakeMaterial(
+            const RestirGiMaterial mat = testMakeMaterial(
                 inVec3(caseIdx, kARadiance), inAt(caseIdx, kAPdf), inAt(caseIdx, kAWeightSum));
             const float3 b = restirGiBrdfTimesNoL(N, V, L, mat);
             outAt(caseIdx, 0u, b.x);
@@ -748,29 +763,29 @@ void main(uint3 tid : SV_DispatchThreadID)
     case kOpMaterialSimilar:  // 18：材质相似（**真函数**，规格 §2.8 的判据）
         {
             // 槽位见文件头 op18 那条：两侧材质都走产品同一条构造点（钳 roughness 下限）。
-            const RestirGiMaterial a = restirGiMakeMaterial(inVec3(caseIdx, kARadiance),
+            const RestirGiMaterial a = testMakeMaterial(inVec3(caseIdx, kARadiance),
                 inAt(caseIdx, kAPdf), inAt(caseIdx, kAWeightSum));
-            const RestirGiMaterial b = restirGiMakeMaterial(inVec3(caseIdx, kBRadiance),
+            const RestirGiMaterial b = testMakeMaterial(inVec3(caseIdx, kBRadiance),
                 inAt(caseIdx, kBPdf), inAt(caseIdx, kBWeightSum));
             // 产品侧先把两侧材质各折成一枚表面键（[4..7] 交回键的两个亮度坐标，
             // 于是"键算错了"与"比较写反了"分得开），再比键。
-            const RestirGiSurfaceKey ka = restirGiSurfaceKeyOf(a);
-            const RestirGiSurfaceKey kb = restirGiSurfaceKeyOf(b);
+            const MaterialCompatibility ka = restirGiMaterialCompatibilityOf(a);
+            const MaterialCompatibility kb = restirGiMaterialCompatibilityOf(b);
             // 三个子判据分别交回：用的阈值是上面测试侧的 `kTestMaterial*Threshold`。
             const bool roughOk = restirGiWithinRelativeTolerance(
                 a.roughness, b.roughness, kTestMaterialRoughnessThreshold);
             const bool reflOk = abs(ka.reflectivity - kb.reflectivity)
                 <= kTestMaterialReflectivityThreshold;
-            const bool albedoOk = abs(ka.albedoLuma - kb.albedoLuma)
+            const bool albedoOk = abs(ka.diffuseLuma - kb.diffuseLuma)
                 <= kTestMaterialAlbedoThreshold;
-            outAt(caseIdx, 0u, restirGiSameSurfaceKey(ka, kb) ? 1.0 : 0.0);
+            outAt(caseIdx, 0u, restirGiSameMaterial(ka, kb) ? 1.0 : 0.0);
             outAt(caseIdx, 1u, roughOk ? 1.0 : 0.0);
             outAt(caseIdx, 2u, reflOk ? 1.0 : 0.0);
             outAt(caseIdx, 3u, albedoOk ? 1.0 : 0.0);
             outAt(caseIdx, 4u, ka.reflectivity);
             outAt(caseIdx, 5u, kb.reflectivity);
-            outAt(caseIdx, 6u, ka.albedoLuma);
-            outAt(caseIdx, 7u, kb.albedoLuma);
+            outAt(caseIdx, 6u, ka.diffuseLuma);
+            outAt(caseIdx, 7u, kb.diffuseLuma);
             outAt(caseIdx, 8u, 1.0);   // 跑到本分支的哨兵
             for (uint s = 9u; s < 15u; ++s)
                 outAt(caseIdx, s, 0.0);
@@ -786,19 +801,25 @@ void main(uint3 tid : SV_DispatchThreadID)
             s.pos = float3(1.0, 2.0, 3.0);
             s.nrm = float3(0.0, 1.0, 0.0);
             s.viewDepth = 10.0;
-            s.material = restirGiMakeMaterial(inVec3(caseIdx, kARadiance),
+            s.material = testMakeMaterial(inVec3(caseIdx, kARadiance),
                 inAt(caseIdx, kAPdf), inAt(caseIdx, kAWeightSum));
             s.valid = inAt(caseIdx, kAM) > 0.5;
             const RestirGiSurface u = restirGiUnpackSurface(
-                restirGiPackSurface0(s), restirGiPackSurface1(s), restirGiPackSurface2(s));
-            outAt(caseIdx, 0u, u.material.albedo.x);
-            outAt(caseIdx, 1u, u.material.albedo.y);
-            outAt(caseIdx, 2u, u.material.albedo.z);
-            outAt(caseIdx, 3u, u.material.metallic);
-            outAt(caseIdx, 4u, u.material.roughness);
-            outAt(caseIdx, 5u, u.valid ? 1.0 : 0.0);
-            outAt(caseIdx, 6u, 1.0);   // 跑到本分支的哨兵
-            for (uint s2 = 7u; s2 < 15u; ++s2)
+                restirGiPackSurface0(s), restirGiPackSurface1(s),
+                restirGiPackSurface2(s), restirGiPackSurface3(s));
+            outAt(caseIdx, 0u, u.material.diffuseBase.x);
+            outAt(caseIdx, 1u, u.material.diffuseBase.y);
+            outAt(caseIdx, 2u, u.material.diffuseBase.z);
+            outAt(caseIdx, 3u, u.material.specBase.x);
+            outAt(caseIdx, 4u, u.material.specBase.y);
+            outAt(caseIdx, 5u, u.material.specBase.z);
+            outAt(caseIdx, 6u, u.material.roughness);
+            outAt(caseIdx, 7u, u.material.transmission);
+            outAt(caseIdx, 8u, float(u.material.surfaceModel));
+            outAt(caseIdx, 9u, float(u.material.behaviorFlags));
+            outAt(caseIdx, 10u, u.valid ? 1.0 : 0.0);
+            outAt(caseIdx, 11u, 1.0);   // 跑到本分支的哨兵
+            for (uint s2 = 12u; s2 < 15u; ++s2)
                 outAt(caseIdx, s2, 0.0);
             outAt(caseIdx, 15u, 1.0);
         }
@@ -815,7 +836,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             const float3 P = inVec3(caseIdx, kBPosition);
             const float3 N = normalize(inVec3(caseIdx, kBNormal));
             const float3 V = normalize(inVec3(caseIdx, kBRadiance));
-            const RestirGiMaterial material = restirGiMakeMaterial(
+            const RestirGiMaterial material = testMakeMaterial(
                 float3(inAt(caseIdx, kBPdf), inAt(caseIdx, kAlbedoY), inAt(caseIdx, kAlbedoZ)),
                 inAt(caseIdx, kAM), inAt(caseIdx, kAAge));
             const DiLightSample sample = light.type == kDiLightTypeDirectional

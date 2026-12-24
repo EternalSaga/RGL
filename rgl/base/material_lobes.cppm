@@ -323,4 +323,112 @@ export [[nodiscard]] inline SurfaceModel resolveSurfaceModel(std::optional<Surfa
 	return SurfaceModel::OpaquePbr;
 }
 
+
+/**
+ * W-A3c-0：行为差异位（镜像 shader `material_transport.slang` 的 kMaterialBehavior*）。
+ * 这些差异不能只由 `diffuseBase/specBase/roughness` 数值反推。
+ */
+export inline constexpr uint32_t kMaterialBehaviorNone = 0u;
+export inline constexpr uint32_t kMaterialBehaviorVegetationEnvSpecZero = 1u << 0;
+export inline constexpr uint32_t kMaterialBehaviorUnlit = 1u << 1;
+export inline constexpr uint32_t kMaterialBehaviorWaterBody = 1u << 2;
+export inline constexpr uint32_t kMaterialBehaviorTransmission = 1u << 3;
+export inline constexpr uint32_t kMaterialBehaviorClearcoat = 1u << 4;
+export inline constexpr uint32_t kMaterialBehaviorSheen = 1u << 5;
+export inline constexpr uint32_t kMaterialBehaviorWetFilm = 1u << 6;
+
+/** 消费者最小无损传输切片（镜像 shader `SurfaceMaterial`；由 MaterialLobes 折出）。 */
+export struct SurfaceMaterial {
+	glm::vec3 diffuseBase{0.0f};
+	glm::vec3 specBase{0.0f};
+	float roughness = 0.0f;
+	float transmission = 0.0f;
+	uint32_t surfaceModel = 0u;
+	uint32_t behaviorFlags = 0u;
+};
+
+/** 时空复用兼容性键（镜像 shader `MaterialCompatibility`；与 MaterialLobes 分轴）。 */
+export struct MaterialCompatibility {
+	float roughness = 0.0f;
+	float reflectivity = 0.0f;
+	float diffuseLuma = 0.0f;
+	uint32_t surfaceModel = 0u;
+	uint32_t behaviorFlags = 0u;
+};
+
+/** Rec.709 亮度（与 shader `materialLuminance` 同系数）。 */
+export [[nodiscard]] inline float materialLuminance(glm::vec3 v) {
+	return v.x * 0.2126f + v.y * 0.7152f + v.z * 0.0722f;
+}
+
+/** 行为差异位（唯一实现；与 shader 的 kMaterialBehavior* 逐位对齐）。 */
+export [[nodiscard]] inline uint32_t materialBehaviorFlagsOf(const MaterialLobes& lobes,
+	SurfaceModel model) {
+	uint32_t flags = kMaterialBehaviorNone;
+	if (model == SurfaceModel::Vegetation)
+		flags |= kMaterialBehaviorVegetationEnvSpecZero;
+	if (model == SurfaceModel::UnlitEmissive)
+		flags |= kMaterialBehaviorUnlit;
+	if (model == SurfaceModel::WaterBody)
+		flags |= kMaterialBehaviorWaterBody;
+	if (model == SurfaceModel::TransmissivePbr || lobes.transmission > 0.0f)
+		flags |= kMaterialBehaviorTransmission;
+	if (lobes.clearcoat > 0.0f)
+		flags |= kMaterialBehaviorClearcoat;
+	if (lobes.sheenColor.x != 0.0f || lobes.sheenColor.y != 0.0f || lobes.sheenColor.z != 0.0f)
+		flags |= kMaterialBehaviorSheen;
+	if (lobes.wetFilm > 0.0f)
+		flags |= kMaterialBehaviorWetFilm;
+	return flags;
+}
+
+/** MaterialLobes + 模型 → 最小传输切片（不重新派生材质）。 */
+export [[nodiscard]] inline SurfaceMaterial surfaceMaterialFromLobes(const MaterialLobes& lobes,
+	SurfaceModel model) {
+	SurfaceMaterial m;
+	m.diffuseBase = lobes.diffuseBase;
+	m.specBase = lobes.specBase;
+	m.roughness = std::max(lobes.specRoughness, 0.03f);
+	m.transmission = detail::lobeSaturate(lobes.transmission);
+	m.surfaceModel = static_cast<uint32_t>(model);
+	m.behaviorFlags = materialBehaviorFlagsOf(lobes, model);
+	return m;
+}
+
+/** 时空复用兼容性键（唯一构造点）。 */
+export [[nodiscard]] inline MaterialCompatibility materialCompatibilityOf(
+	const SurfaceMaterial& m) {
+	MaterialCompatibility c;
+	c.roughness = m.roughness;
+	c.reflectivity = materialLuminance(m.specBase);
+	c.diffuseLuma = materialLuminance(m.diffuseBase);
+	c.surfaceModel = m.surfaceModel;
+	c.behaviorFlags = m.behaviorFlags;
+	return c;
+}
+
+/** 相对容差判点（与 shader `materialWithinRelativeTolerance` 同式）。 */
+export [[nodiscard]] inline bool materialWithinRelativeTolerance(float reference, float candidate,
+	float tolerance) {
+	if (tolerance <= 0.0f)
+		return true;
+	return std::abs(reference - candidate) <= tolerance * std::max(reference, candidate);
+}
+
+/** 复用兼容性判据（规格 §2.8 三条 + surfaceModel/behaviorFlags 必须一致）。 */
+export [[nodiscard]] inline bool materialCompatible(const MaterialCompatibility& a,
+	const MaterialCompatibility& b) {
+	if (a.surfaceModel != b.surfaceModel)
+		return false;
+	if (a.behaviorFlags != b.behaviorFlags)
+		return false;
+	if (!materialWithinRelativeTolerance(a.roughness, b.roughness, 0.5f))
+		return false;
+	if (std::abs(a.reflectivity - b.reflectivity) > 0.25f)
+		return false;
+	if (std::abs(a.diffuseLuma - b.diffuseLuma) > 0.25f)
+		return false;
+	return true;
+}
+
 }  // namespace RGL

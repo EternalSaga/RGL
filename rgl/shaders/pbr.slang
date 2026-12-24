@@ -23,6 +23,7 @@ import scene;    // envBrdfFactor / readSceneLight（SceneLight）/ readEnvInten
 import lights;   // 多灯：readLightCount / readGpuLight（lights 自带 binding 24 载体）
 import material_class;  // MaterialClass 具名谓词（材质类别收敛刀 A′：isVeg bool → 具名 enum）
 import material_lobes;  // MaterialLobes 单点派生（W-A3b：本文件的 F0/漫反射基只从这里来）
+import material_transport;  // W-A3c-0：canonicalFromFields 共享字段映射
 
 // env 参数（头区契约字段 SceneHeaderBlock::envParams.xy，scene.slang 共用读取面；本结构只是
 // 本地成对取值，无字节偏移）。名字与字段承自 env.slang 的同名结构——刀0 把**读取面**收进着色核
@@ -59,17 +60,10 @@ EnvParams readEnvParams()
 CanonicalMaterial canonicalFromExt(float3 albedo, float metallic, float roughness,
                                    float3 emissive, ObjectMaterialExt ext)
 {
-    CanonicalMaterial c;
-    c.albedo = albedo;
-    c.metallic = metallic;
-    c.roughness = roughness;
+    CanonicalMaterial c = canonicalFromFields(albedo, metallic, roughness, ext.ior,
+        ext.transmission, ext.clearcoat, ext.clearcoatRoughness,
+        ext.sheenColor.rgb, ext.sheenRoughness);
     c.emissive = emissive;
-    c.ior = ext.ior;
-    c.transmission = ext.transmission;
-    c.clearcoat = ext.clearcoat;
-    c.clearcoatRoughness = ext.clearcoatRoughness;
-    c.sheenColor = ext.sheenColor.rgb;
-    c.sheenRoughness = ext.sheenRoughness;
     return c;
 }
 

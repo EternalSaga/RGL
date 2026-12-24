@@ -88,6 +88,8 @@ import scene;            // worldFromDepth（binding 22 头区）+ octDecode（G
                          // + sceneToRtSpace / rtSpaceToScene（射线起点与命中点换空间，binding 35）
                          // + irradianceSH（binding 27：回落路径的命中面环境辐照度）
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
+import material_transport;  // A3c：SurfaceMaterial / MaterialCompatibility 传输契约
+import material_surface; // A3c：G-buffer 事实 + ObjectMaterialExt → 统一派生 SurfaceMaterial
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 9 个 4B 槽、零 padding。尺寸契约单一落点 = `rgl_reflect_compute_push` 的生成物
@@ -146,6 +148,13 @@ struct RestirInitPush
 // （打包契约 → `restir_gi.slang`，12+12 bit 的理由在那里）。write 在 material 之后 —— 本 pass
 // 的材质本来就是给这张图准备的那一份，不另算。
 [[vk::binding(15, 0)]] RWTexture2D<float4> g_outSurfaceMat;
+// A3c：第 4 张接收面材质（specBase + 打包 model/behavior/transmission）；objectIndex 来自
+// gbuffer_position.w（A3c 起新增读边），对象扩展表经 material_surface 的 binding 54 读取。
+[[vk::binding(16, 0)]] Texture2D<float4> g_position;
+[[vk::binding(17, 0)]] RWTexture2D<float4> g_outSurfaceMat2;
+// A3c-4：命中面 baseColor 纹理 tint（纹理段连续数组 + 逐实例纹理下标；无纹理 = 白）。
+[[vk::binding(18, 0)]] StructuredBuffer<RtgiProbeGridMask> g_masks;
+[[vk::binding(19, 0)]] Texture2D<float4> g_textures[];
 
 [[vk::push_constant]] RestirInitPush push;
 
@@ -207,6 +216,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         g_outSurfacePos[tid.xy] = restirGiPackSurface0(noSurface);
         g_outSurfaceNrm[tid.xy] = restirGiPackSurface1(noSurface);
         g_outSurfaceMat[tid.xy] = restirGiPackSurface2(noSurface);
+        g_outSurfaceMat2[tid.xy] = restirGiPackSurface3(noSurface);
         return;
     }
 
@@ -237,10 +247,12 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 🔴 材质取**块左上那个全分辨率纹素**（与上面的 P/N 同一个纹素，理由见绑定 13/14 那条）。
     // V = 表面指向相机（`readSceneEyePos()` 与 `worldFromDepth` 同一个空间，逐字同
     // `light.frag` 的 `normalize(shared.eyePos - P)`）。GGX 的 `H = normalize(V + L)` 吃它。
-    const RestirGiMaterial material = restirGiMakeMaterial(
+    const uint objectIndex = uint(g_position.Load(int3(gpix, 0)).w + 0.5);
+    const SurfaceMaterial surfaceMaterial = surfaceMaterialFromExt(
         g_albedo.Load(int3(gpix, 0)).rgb,
-        g_metalrough.Load(int3(gpix, 0)).r,   // .r = metallic（G-buffer 契约表序）
-        g_metalrough.Load(int3(gpix, 0)).g);  // .g = roughness
+        g_metalrough.Load(int3(gpix, 0)),
+        readSurfaceMaterialExt(objectIndex));
+    const RestirGiMaterial material = restirGiMakeMaterial(surfaceMaterial);
     const float3 V = normalize(readSceneEyePos() - P);
 
     // ── 三张 surface 图在材质算完之后写（第 3 张的内容就是 `primary.material`）──────────────
@@ -248,6 +260,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     g_outSurfacePos[tid.xy] = restirGiPackSurface0(primary);
     g_outSurfaceNrm[tid.xy] = restirGiPackSurface1(primary);
     g_outSurfaceMat[tid.xy] = restirGiPackSurface2(primary);
+    g_outSurfaceMat2[tid.xy] = restirGiPackSurface3(primary);
 
     const uint pixelIndex = tid.y * push.halfW + tid.x;
     // 空累加器 = 零初始化（`est.pooled == 0` 即"还没有任何候选"，见 `RestirGiStream` 那条）。
@@ -323,7 +336,28 @@ void main(uint3 tid : SV_DispatchThreadID)
             // 🔴 不越界的构造性论证逐字同 trace 那段（实例下标定域 = 颜色表长度 = 建 TLAS 的
             // 实例数）；`rtgiHitNormal` 里那枚 `instanceCount` 护栏是它自己的第二道，不是替代。
             const uint idx = q.CommittedInstanceIndex();
-            const float3 albedo = float3(g_colors[idx].r, g_colors[idx].g, g_colors[idx].b);
+            // A3c：命中面出射用统一派生的静态 diffuseBase（不再把 baseColorFactor 当 Lambert albedo）；
+            // 当前 SH9 体场传输只支持 Lambert，镜面/透射光瓣不在此路径假装支持。
+            const RtgiProbeGridColor hitMat = g_colors[idx];
+            float3 baseColorTint = float3(1.0, 1.0, 1.0);
+            if (idx < push.instanceCount)
+            {
+                const float2 hitUv = rtgiHitUv(g_instances, push.instanceCount, idx,
+                    q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics());
+                const RtgiProbeGridMask m = g_masks[idx];
+                if (m.textureId != 0xFFFFFFFFu)
+                {
+                    const uint texId = NonUniformResourceIndex(m.textureId);
+                    uint tw = 1u, th = 1u;
+                    g_textures[texId].GetDimensions(tw, th);
+                    const float2 wrapped = hitUv - floor(hitUv);
+                    int2 pix = int2(wrapped.x * float(tw), wrapped.y * float(th));
+                    pix = clamp(pix, int2(0, 0), int2(int(tw) - 1, int(th) - 1));
+                    baseColorTint = g_textures[texId].Load(int3(pix, 0)).rgb;
+                }
+            }
+            const float3 diffuseBase = float3(hitMat.diffuseR, hitMat.diffuseG, hitMat.diffuseB)
+                * baseColorTint;
             // 命中点回**渲染相对空间**：灯位置住那里（writeGpuLight 的 toRelative），而
             // hitPos 住 RT 空间（rd.Origin = P_rt）。法向是方向量，平移不变，不用换。
             const float3 hitRender = rtSpaceToScene(hitPos);
@@ -335,13 +369,13 @@ void main(uint3 tid : SV_DispatchThreadID)
                 // （`rtgiVolumeFieldIrradiance` 契约），`lambertOutgoing` 是 π 的唯一换算入口。
                 // 坐标：hitRender 在渲染相对空间，与 `rtgiVolumeFieldUvw` 吃的 P 同空间。
                 const float3 E_field = rtgiVolumeFieldIrradiance(hitRender, hitNrm);
-                L = lambertOutgoing(E_field, albedo);
+                L = lambertOutgoing(E_field, diffuseBase);
             }
             else
             {
                 // 场未就绪（未烘焙 / 设备不支持 RGBA32F 线性过滤）：逐字保留旧路径
                 // （未遮挡全局 SH 环境 + 直接光 + ambient），不回归回落臂逐位行为。
-                L = rtgiHitRadiance(albedo, hitNrm, hitRender,
+                L = rtgiHitRadiance(diffuseBase, hitNrm, hitRender,
                     sharedLight.direction, sharedLight.color, ambientTerm,
                     irradianceSH(hitNrm) * envIntensity);
             }

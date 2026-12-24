@@ -507,7 +507,7 @@ export struct RgHistoryCommit {
     std::string_view destination;///< 下一帧读的历史（transferWrite）
 };
 /// spatial 门关时的七条历史提交（前四条源 = temporal 输出；后三条 = 当前帧接收面）。
-export inline constexpr std::array<RgHistoryCommit, 7> kRestirCommits{{
+export inline constexpr std::array<RgHistoryCommit, 8> kRestirCommits{{
     {"restir_commit0", kRestirTemporal0Name, kRestirHist0Name},
     {"restir_commit1", kRestirTemporal1Name, kRestirHist1Name},
     {"restir_commit2", kRestirTemporal2Name, kRestirHist2Name},
@@ -515,6 +515,7 @@ export inline constexpr std::array<RgHistoryCommit, 7> kRestirCommits{{
     {"restir_commit_surface0", kRestirSurface0Name, kRestirSurfaceHist0Name},
     {"restir_commit_surface1", kRestirSurface1Name, kRestirSurfaceHist1Name},
     {"restir_commit_surface2", kRestirSurface2Name, kRestirSurfaceHist2Name},
+    {"restir_commit_surface3", kRestirSurface3Name, kRestirSurfaceHist3Name},
 }};
 
 /// spatial 门开时的七条历史提交：前四条源 = **spatial 输出**（标准 ST-ReSTIR）。
@@ -523,7 +524,7 @@ export inline constexpr std::array<RgHistoryCommit, 7> kRestirCommits{{
 /// 永远进不了下一帧」），而下一帧 temporal 读的就是这份历史 ⟹ 下一帧 temporal 读的是上一帧
 /// **最终的**（spatial 之后的）reservoir。这里不新增 blit，只把既有四条 `restir_commit*`
 /// 的源从 temporal 换成 spatial；接收面三条不变。
-export inline constexpr std::array<RgHistoryCommit, 7> kRestirCommitsSpatial{{
+export inline constexpr std::array<RgHistoryCommit, 8> kRestirCommitsSpatial{{
     {"restir_commit0", kRestirSpatial0Name, kRestirHist0Name},
     {"restir_commit1", kRestirSpatial1Name, kRestirHist1Name},
     {"restir_commit2", kRestirSpatial2Name, kRestirHist2Name},
@@ -531,6 +532,7 @@ export inline constexpr std::array<RgHistoryCommit, 7> kRestirCommitsSpatial{{
     {"restir_commit_surface0", kRestirSurface0Name, kRestirSurfaceHist0Name},
     {"restir_commit_surface1", kRestirSurface1Name, kRestirSurfaceHist1Name},
     {"restir_commit_surface2", kRestirSurface2Name, kRestirSurfaceHist2Name},
+    {"restir_commit_surface3", kRestirSurface3Name, kRestirSurfaceHist3Name},
 }};
 
 /**
@@ -544,7 +546,7 @@ export inline constexpr std::array<RgHistoryCommit, 7> kRestirCommitsSpatial{{
  * @return spatial 开 = `kRestirCommitsSpatial`（源 = spatial 四张）；关 = `kRestirCommits`
  *         （源 = temporal 四张）。三条接收面提交在两档里相同。
  */
-export inline auto restirCommits(bool spatial) -> const std::array<RgHistoryCommit, 7>&
+export inline auto restirCommits(bool spatial) -> const std::array<RgHistoryCommit, 8>&
 {
     return spatial ? kRestirCommitsSpatial : kRestirCommits;
 }
@@ -565,11 +567,13 @@ export inline auto restirCommits(bool spatial) -> const std::array<RgHistoryComm
 ///     不变量，不是因为内容不同。
 /// 与规格 §6.1 的「下一帧 temporal 读上一帧最终输出」同一条裁决，也是 GI 链
 /// `kRestirCommitsSpatial` 的同一条（源 = 本帧最终）。
-export inline constexpr std::array<RgHistoryCommit, 5> kRtgiDiCommits{{
+export inline constexpr std::array<RgHistoryCommit, 7> kRtgiDiCommits{{
     {"rtgi_di_commit_res0", kRtgiDiShadeRes0Name, kRtgiDiHistRes0Name},
     {"rtgi_di_commit_res1", kRtgiDiShadeRes1Name, kRtgiDiHistRes1Name},
     {"rtgi_di_commit_surf0", kRtgiDiSurf0Name, kRtgiDiSurfHist0Name},
     {"rtgi_di_commit_surf1", kRtgiDiSurf1Name, kRtgiDiSurfHist1Name},
+    {"rtgi_di_commit_surf2", kRtgiDiSurf2Name, kRtgiDiSurfHist2Name},
+    {"rtgi_di_commit_surf3", kRtgiDiSurf3Name, kRtgiDiSurfHist3Name},
     // 直出 radiance 的时域累积历史：final 的输出是已累积结果，提交给下一帧 final 读。
     {"rtgi_di_commit_out", kRtgiDiOutName, kRtgiDiOutHistName},
 }};

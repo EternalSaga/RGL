@@ -1734,8 +1734,8 @@ export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& d
 export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 	RGL::RtgiBake& rtgiBake, uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot,
-	uint32_t metalroughSlot, uint32_t diLightSlot, uint32_t pointEvssmSampleSlot,
-	uint32_t pointEvssmSamplerSlot, vk::Extent2D renderExtent,
+	uint32_t metalroughSlot, uint32_t positionSlot, uint32_t diLightSlot,
+	uint32_t pointEvssmSampleSlot, uint32_t pointEvssmSamplerSlot, vk::Extent2D renderExtent,
 	bool pairwise, bool raytraced, bool enabled);
 
 

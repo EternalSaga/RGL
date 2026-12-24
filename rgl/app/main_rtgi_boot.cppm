@@ -20,7 +20,7 @@ module;
 module main:rtgi_boot;
 
 import main;  // 分区 impl 单元显式 import 主接口（clang 不给隐式）
-import :rtgi;  // collectRtgiInstanceColors / Geometries / Masks（数据整形分区）
+import :rtgi;  // collectRtgiInstanceColors / Materials / Geometries / Masks（数据整形分区）
 import :rtgi_emissive;  // runRtgiEmissiveBake（自发光探针场启动期驱动）
 import :skinned_boot;  // 骨骼动画 C1：动态 BLAS 启动装配 + 准入合同（独立生命周期阶段，见该分区文件头）
 import :cell_style;  // cellStyleEnvSource（天空表与可见环境同源的唯一来源判据）
@@ -392,17 +392,16 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 	AssetTable& assets, const UploadedAssets& uploaded, const RuntimeConfig& runtime,
 	const std::string& skyHdr, float tMax) {
 	const uint32_t instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size());
-	std::vector<glm::vec3> colors = collectRtgiInstanceColors(rtAssembly, rg, assets);
-	// 🔴 债-169 的**显式声明**（2026-11-02 转正时落实裁决 ①）：发射色来源 = 材质
-	// `baseColorFactor`，而只带 baseColorTexture 的资产（如 bistro 全部 132 枚）factor 是
-	// glTF 隐式默认纯白 ⟹ 这些实例的**间接光无色**（直接光仍由纹理正常着色）。这里把本场景
-	// 有多少实例是纯白打出来，让"GI 不带颜色"在启动日志里可见，而不是只躺在台账里。
+	std::vector<RtgiProbeGridColor> colors = collectRtgiInstanceMaterials(rtAssembly, rg, assets);
+	// 🔴 债-169 的**显式声明**（A3c：静态派生材质表已进入命中/烘焙，但纹理内容仍未消费）：
+	// 只带 baseColorTexture 的资产（bistro 132 枚）factor 纯白 ⟹ 静态 diffuseBase 仍偏白。
+	// 这里把本场景有多少实例 baseColorFactor 为纯白打出来，让纹理空间缺口可见而非藏进注释。
 	if (auto* logger = RLLogger::getInstance()) {
-		const auto white = std::ranges::count_if(colors, [](const glm::vec3& c) {
+		const auto white = std::ranges::count_if(colors, [](const RtgiProbeGridColor& c) {
 			return c.r >= 0.999f && c.g >= 0.999f && c.b >= 0.999f;
 		});
-		logger->info("rtgi: 发射色来源 = 材质 baseColorFactor；本场景 {} / {} 个实例为纯白"
-					 "（只带纹理、没写 factor 的资产 ⟹ 间接光无色，债-169 已声明）",
+		logger->info("rtgi: 命中面材质表 = 统一 MaterialLobes 静态派生（含资产 wet_film；不含纹理/UV/"
+					 "顶点色，债-169）；baseColorFactor 纯白 {} / {} 个实例",
 			white, colors.size());
 	}
 	// M1：命中处的几何访问表（与颜色表同序；长度校验在 RtgiBake::run）
@@ -603,7 +602,7 @@ void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake, std::optional<Rtgi
 		.tlasAddress = rtAssembly.tlasDeviceAddress(),
 		.tlasSize = rtAssembly.tlasSize(),
 		.instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size()),
-		.instanceColors = collectRtgiInstanceColors(rtAssembly, rg, assets),
+		.instanceColors = collectRtgiInstanceMaterials(rtAssembly, rg, assets),
 		.instanceGeometries = collectRtgiInstanceGeometries(rtAssembly, rg, assets, nullptr),
 		.instanceMasks = collectRtgiInstanceMasks(rtAssembly, rg, assets),
 		.probes = std::vector<SurfaceProbe>(seeds.begin(), seeds.end()),  // 内存表拷贝（RT 原点空间）

@@ -587,8 +587,8 @@ struct MaterialSimilarExpect {
     bool albedo = false;
     float lumF0a = 0.0f;
     float lumF0b = 0.0f;
-    float lumAlbedoA = 0.0f;
-    float lumAlbedoB = 0.0f;
+    float lumDiffuseA = 0.0f;
+    float lumDiffuseB = 0.0f;
 };
 
 MaterialSimilarExpect cpuAreMaterialsSimilar(const Vec3f& albedoA, float metallicA,
@@ -598,13 +598,15 @@ MaterialSimilarExpect cpuAreMaterialsSimilar(const Vec3f& albedoA, float metalli
     const float roughB = std::max(roughnessB, kMinRoughness);
     const Vec3f f0a = cpuSpecularF0(albedoA, metallicA);
     const Vec3f f0b = cpuSpecularF0(albedoB, metallicB);
+    const Vec3f diffuseA = scale3(albedoA, 1.0f - metallicA);
+    const Vec3f diffuseB = scale3(albedoB, 1.0f - metallicB);
     e.lumF0a = lum3(f0a);
     e.lumF0b = lum3(f0b);
-    e.lumAlbedoA = lum3(albedoA);
-    e.lumAlbedoB = lum3(albedoB);
+    e.lumDiffuseA = lum3(diffuseA);
+    e.lumDiffuseB = lum3(diffuseB);
     e.roughness = cpuCompareRelativeDifference(roughA, roughB, kMaterialRoughnessThreshold);
     e.reflectivity = std::abs(e.lumF0a - e.lumF0b) <= kMaterialReflectivityThreshold;
-    e.albedo = std::abs(e.lumAlbedoA - e.lumAlbedoB) <= kMaterialAlbedoThreshold;
+    e.albedo = std::abs(e.lumDiffuseA - e.lumDiffuseB) <= kMaterialAlbedoThreshold;
     e.similar = e.roughness && e.reflectivity && e.albedo;
     return e;
 }
@@ -618,55 +620,40 @@ std::array<float, kOutFloats> materialSimilarExpected(const MaterialSimilarExpec
     out[3] = e.albedo ? 1.0f : 0.0f;
     out[4] = e.lumF0a;
     out[5] = e.lumF0b;
-    out[6] = e.lumAlbedoA;
-    out[7] = e.lumAlbedoB;
+    out[6] = e.lumDiffuseA;
+    out[7] = e.lumDiffuseB;
     out[8] = 1.0f;  // 跑到本分支的哨兵
     out[15] = 1.0f;
     return out;
 }
 
-// ── CPU 侧的 surface2 12+12 bit 打包镜像（op19 的**期望值出处**）────────────────────────────
-//
-// 🔴 独立第二实现，按 `restir_gi.slang` 通道契约手写（不是抄 shader）：metallic/roughness 各
-// 量化到 12 bit，`packed = (m << 12) | r`；解包再除 4095。浮点只有 24 位尾数 ⟹ 12+12 是能
-// **精确**塞进 float32 的上界（16+16 会丢低位，那是设计红线，不是风格）。
-constexpr float kPackChannelMax = 4095.0f;  ///< 12-bit 量化的分母（下限 0 / 上限 1 → 0 / 4095）
-constexpr float kPackQuantum = 1.0f / kPackChannelMax;  ///< ≈ 2.44e-4
-constexpr float kPackTolerance = 3.0e-4;  ///< expectNear 的绝对容差（> 半格；不拿 1e-5 卡量化）
-
-uint32_t cpuPackChannel(float v) {
-    return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * kPackChannelMax));
-}
-
-float cpuUnpackChannel(uint32_t bits) {
-    return static_cast<float>(bits) / kPackChannelMax;
-}
-
+// ── CPU 侧的 surface 材质四图往返镜像（op19 的**期望值出处**）──────────────────────────────
+// A3c：surface2 = (diffuseBase.xyz, roughness)，surface3 = (specBase.xyz, meta)；
+// meta = 低 12-bit (surfaceModel 4 + behaviorFlags 8) | 高 12-bit transmission(0..4095)。
 struct SurfaceMaterialExpect {
-    Vec3f albedo{};
-    float metallic = 0.0f;
+    Vec3f diffuseBase{};
+    Vec3f specBase{};
     float roughness = 0.0f;
+    float transmission = 0.0f;
+    uint32_t surfaceModel = 0;
+    uint32_t behaviorFlags = 0;
     bool valid = false;
 };
 
-/// 与 `packSurface0/1/2 → unpackSurface` 同语义的 CPU 侧往返：`valid=false` 走 `-1` 哨兵分支，
-/// 解出的材质与 `restirGiMakeMaterial` 同一条下限（roughness 钳到 `kMinRoughness`）。
 SurfaceMaterialExpect cpuSurfaceMaterialRoundtrip(
     const Vec3f& albedo, float metallic, float roughness, bool valid) {
     SurfaceMaterialExpect e;
     if (!valid) {
-        // invalid：packSurface2 写 -1 ⟹ unpack 出零材质，再经 makeMaterial（roughness 0.03）。
-        e.albedo = {0.0f, 0.0f, 0.0f};
-        e.metallic = 0.0f;
+        e.diffuseBase = {0.0f, 0.0f, 0.0f};
+        e.specBase = {0.0f, 0.0f, 0.0f};
         e.roughness = std::max(0.0f, kMinRoughness);
         e.valid = false;
         return e;
     }
-    const float rClamped = std::max(roughness, kMinRoughness);  // 先过构造点，再打包
-    const uint32_t packed = (cpuPackChannel(metallic) << 12) | cpuPackChannel(rClamped);
-    e.albedo = albedo;
-    e.metallic = cpuUnpackChannel(packed >> 12);
-    e.roughness = std::max(cpuUnpackChannel(packed & 0xFFFu), kMinRoughness);
+    const float rClamped = std::max(roughness, kMinRoughness);
+    e.diffuseBase = scale3(albedo, 1.0f - metallic);
+    e.specBase = cpuSpecularF0(albedo, metallic);
+    e.roughness = rClamped;
     e.valid = true;
     return e;
 }
@@ -674,13 +661,18 @@ SurfaceMaterialExpect cpuSurfaceMaterialRoundtrip(
 /// op19 的 16 槽期望（槽位见测试 shader 文件头 op19 那条）。
 std::array<float, kOutFloats> surfaceMaterialExpected(const SurfaceMaterialExpect& e) {
     std::array<float, kOutFloats> out{};
-    out[0] = e.albedo[0];
-    out[1] = e.albedo[1];
-    out[2] = e.albedo[2];
-    out[3] = e.metallic;
-    out[4] = e.roughness;
-    out[5] = e.valid ? 1.0f : 0.0f;
-    out[6] = 1.0f;  // 跑到本分支的哨兵
+    out[0] = e.diffuseBase[0];
+    out[1] = e.diffuseBase[1];
+    out[2] = e.diffuseBase[2];
+    out[3] = e.specBase[0];
+    out[4] = e.specBase[1];
+    out[5] = e.specBase[2];
+    out[6] = e.roughness;
+    out[7] = e.transmission;
+    out[8] = static_cast<float>(e.surfaceModel);
+    out[9] = static_cast<float>(e.behaviorFlags);
+    out[10] = e.valid ? 1.0f : 0.0f;
+    out[11] = 1.0f;
     out[15] = 1.0f;
     return out;
 }
@@ -2233,29 +2225,25 @@ TEST_CASE("restir gi shader 代数：surface2 的 12+12 bit 材质往返（有�
         c.a.M = r.valid ? 1.0f : 0.0f;  // 本 op 复用为 valid
         c.expected = surfaceMaterialExpected(cpuSurfaceMaterialRoundtrip(
             r.albedo, r.metallic, r.roughness, r.valid));
-        c.absTol = kPackTolerance;
+        c.absTol = 1e-6f;
         cases.push_back(c);
     }
-    // 🔴 阳性锚点 + 可分辨性自证：valid/invalid、金属度两端、粗糙度两端各自都有正反两档，
-    //    否则"整体恒 0 / 整体恒 1"或"打包通道全错"也能全绿。
-    REQUIRE(cases[0].expected[5] == 1.0f);   // 至少一条 valid
-    REQUIRE(cases[1].expected[5] == 0.0f);   // 至少一条 invalid
-    REQUIRE(cases[1].expected[0] == 0.0f);   // 无效表面的 albedo = 0（哨兵解出来）
-    REQUIRE(cases[1].expected[3] == 0.0f);   // 无效表面的 metallic = 0
-    REQUIRE(std::abs(cases[1].expected[4] - kMinRoughness) < 1e-6f);  // roughness 下限
-    REQUIRE(cases[0].expected[6] == 1.0f);   // 跑到本分支（同一哨兵每一档都写）
-    REQUIRE(cases[2].expected[3] == 0.0f);   // metallic=0 档
-    REQUIRE(cases[3].expected[3] == 1.0f);   // metallic=1 档
-    REQUIRE(std::abs(cases[4].expected[4] - kMinRoughness) < kPackQuantum);  // 0.03 档
-    REQUIRE(cases[5].expected[4] == 1.0f);   // 1.0 档逐位可表示
-    // 量化误差必须在一格以内（这条把"pack 其实没做 / unpack 直接返回原值"与"量化正常"分开：
-    // 前者误差是 0 但通道语义错，后者落在半格；真正的通道错（高低 12 位互换）差 1 量级）。
-    REQUIRE(std::abs(cases[0].expected[3] - 0.6f) < 0.5f * kPackQuantum + 1e-6f);
-    REQUIRE(std::abs(cases[0].expected[4] - 0.42f) < 0.5f * kPackQuantum + 1e-6f);
-    // albedo 不量化：原样回来（与上面量化项形成对照，防止"连 albedo 也被塞进 12-bit"）。
-    REQUIRE(cases[0].expected[0] == 0.72f);
-    REQUIRE(cases[0].expected[1] == 0.31f);
-    REQUIRE(cases[0].expected[2] == 0.18f);
+    // 🔴 阳性锚点 + 可分辨性自证：valid/invalid、金属度两端、粗糙度两端各自都有正反两档。
+    REQUIRE(cases[0].expected[10] == 1.0f);  // valid
+    REQUIRE(cases[1].expected[10] == 0.0f);  // invalid
+    REQUIRE(cases[1].expected[0] == 0.0f);   // 无效表面 diffuseBase = 0
+    REQUIRE(cases[1].expected[3] == 0.0f);   // 无效表面 specBase = 0
+    REQUIRE(std::abs(cases[1].expected[6] - kMinRoughness) < 1e-6f);  // roughness 下限
+    REQUIRE(cases[0].expected[11] == 1.0f);  // 跑到本分支哨兵
+    REQUIRE(cases[2].expected[3] == 0.04f);  // metallic=0 -> specBase 0.04
+    REQUIRE(cases[3].expected[3] == 0.5f);   // metallic=1 -> specBase = albedo
+    REQUIRE(std::abs(cases[4].expected[6] - kMinRoughness) < 1e-6f);  // 0.03 档
+    REQUIRE(cases[5].expected[6] == 1.0f);   // 1.0 档
+    // diffuseBase 随 metallic 衰减：case0 metallic=0.6
+    REQUIRE(std::abs(cases[0].expected[0] - 0.72f * 0.4f) < 1e-6f);
+    REQUIRE(cases[0].expected[7] == 0.0f);   // transmission=0
+    REQUIRE(cases[0].expected[8] == 0.0f);   // surfaceModel=OpaquePbr
+    REQUIRE(cases[0].expected[9] == 0.0f);   // behaviorFlags=0
     runCases(cases);
 }
 

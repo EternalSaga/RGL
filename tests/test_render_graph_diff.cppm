@@ -383,11 +383,14 @@ TEST_CASE("图哈希字节锚：字段清单少一格 / 换顺序 / 改拼写都
 	// `mipLevel+mipCount+type+layout`（图属 RT 多 mip/多描述符能力单元）⟹ 每个附件都多进
 	// 默认值字段。旧→新：1241c08df58003fe→813dcb1c8b4d2546、10ed96a48241ecc3→6724293db144bbd3、
 	// bf3055b7771120cb→f51c3e71c90f99bb、19e77cb42c515394→18d5aaf651e15849。
-	// **模型扩展导致，不是画面变化**：默认字段全 0/1/空，运行时规格与老四参入口逐字段相同。
+	// 2026-12-24 W-A3c 再录 graph[2] 两枚（含 DI plan 的那张图）：DI 表面历史新增 surf2/3 两张当前
+	// 附图 + 两张历史附图 + 两条 commit blit，pass 输入边多 gbuffer_position 与四张表面材质图；
+	// activeGraphHash 481e7562296c6eae→7c5b9b7e46a61c3c、attachmentTableHash
+	// f51c3e71c90f99bb→c10480387637ae63。其余三张图不含 DI plan，逐位不变。
 	static constexpr std::array<std::string_view, 4> kActiveAnchors{
-		{"cbd2ed688eb195b8", "36751babcbd902dc", "481e7562296c6eae", "2ef319fbe9eba1b7"}};
+		{"cbd2ed688eb195b8", "36751babcbd902dc", "7c5b9b7e46a61c3c", "2ef319fbe9eba1b7"}};
 	static constexpr std::array<std::string_view, 4> kAttachmentAnchors{
-		{"813dcb1c8b4d2546", "6724293db144bbd3", "f51c3e71c90f99bb", "18d5aaf651e15849"}};
+		{"813dcb1c8b4d2546", "6724293db144bbd3", "c10480387637ae63", "18d5aaf651e15849"}};
 	const auto graphs = hashAnchorGraphs();
 	REQUIRE(graphs.size() == kActiveAnchors.size());  // 夹具漂了先在这里红，别拿错锚
 	for (size_t i = 0; i < graphs.size(); ++i) {

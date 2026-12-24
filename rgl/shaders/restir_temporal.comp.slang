@@ -162,6 +162,8 @@ import scene;       // worldFromDepth(22) / octDecode / readTaaPrevViewProj + mu
                     // + sceneToRtSpace(35)：只有与 RT 样本混算的接收面才搬，重投影仍吃渲染空间
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 import temporal_reprojection;  // 重投影纯数学（prevClip / prevUv / 原始差量，零 binding）
+import material_transport;  // A3c：SurfaceMaterial / MaterialCompatibility 传输契约
+import material_surface;  // A3c：G-buffer 事实 + ObjectMaterialExt → 统一派生 SurfaceMaterial
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 8 个 4B 槽、零 padding（scalar block layout）；尺寸契约单一落点 = 反射生成物。
@@ -219,6 +221,10 @@ struct RestirTemporalPush
 // 上一帧接收面的材质：`(albedo.rgb, packed metal/rough)`。2026-11-12 起材质相似判据
 // （规格 §3.2 的 temporal 在 normal/depth 之外还比材质）与 bias correction 的 `temporalP` 都吃它。
 [[vk::binding(19, 0)]] Texture2D<float4> g_histSurfMat;
+// A3c：历史接收面第 4 张材质图（specBase + 打包 model/behavior/transmission）。
+[[vk::binding(20, 0)]] Texture2D<float4> g_histSurfMat2;
+// A3c：当前像素 objectIndex 来源（gbuffer_position.w），配合 binding 54 材质扩展表求 MaterialLobes。
+[[vk::binding(21, 0)]] Texture2D<float4> g_position;
 // ── target 的两条材质输入（2026-11-11 这一刀加的，口径逐字同 `restir_init` 的 13/14）──
 // 🔴 **fresh 与历史合并**两条 target 调用吃**当前像素**这一份材质与 V：target 问的是"这个样本
 //   对**我**有多重要"，规格 §3.2 的 `target(样本, 当前的接收面)` 里那个接收面就是当前表面。
@@ -327,7 +333,7 @@ TemporalSurface emptySurface()
     TemporalSurface s;
     s.pos = float3(0.0, 0.0, 0.0);
     s.nrm = float3(0.0, 0.0, 0.0);
-    s.material = restirGiMakeMaterial(float3(0.0, 0.0, 0.0), 0.0, 0.0);
+    s.material = restirGiEmptyMaterial();
     s.viewDepth = 0.0;
     s.valid = false;
     return s;
@@ -355,10 +361,11 @@ TemporalSurface currentSurfaceAt(int2 hp)
     s.pos = worldFromDepth(uv, d);
     s.nrm = octDecode(g_normal.Load(int3(gpix, 0)).xy);
     // 材质与 P/N 取**同一个全分辨率纹素**（块左上），口径逐字同 init 的 13/14。
-    s.material = restirGiMakeMaterial(
+    const uint objectIndex = uint(g_position.Load(int3(gpix, 0)).w + 0.5);
+    s.material = restirGiMakeMaterial(surfaceMaterialFromExt(
         g_albedo.Load(int3(gpix, 0)).rgb,
-        g_metalrough.Load(int3(gpix, 0)).r,   // .r = metallic
-        g_metalrough.Load(int3(gpix, 0)).g);  // .g = roughness
+        g_metalrough.Load(int3(gpix, 0)),
+        readSurfaceMaterialExt(objectIndex)));
     s.viewDepth = sceneViewDepth(s.pos);
     s.valid = true;
     return s;
@@ -386,7 +393,7 @@ TemporalSurface historySurfaceAt(int2 hp)
         return emptySurface();
     const RestirGiSurface g = restirGiUnpackSurface(
         g_histSurfPos.Load(int3(hp, 0)), g_histSurfNrm.Load(int3(hp, 0)),
-        g_histSurfMat.Load(int3(hp, 0)));
+        g_histSurfMat.Load(int3(hp, 0)), g_histSurfMat2.Load(int3(hp, 0)));
     TemporalSurface s;
     s.pos = g.pos;
     s.nrm = g.nrm;
@@ -572,7 +579,7 @@ uint ageLimitAtPixel(int2 hp)
 /// 深度项的口径 = 规格 §3.2 的线性视深相对差：左边是 `expectedPrevViewDepth`（当前世界点经
 /// 上一帧矩阵投出的 clip.w），右边是历史图里存的上一帧 `sceneViewDepth`；两者同测度，直接比。
 bool temporalHistoryCandidate(int2 hp, const TemporalSurface cur,
-    const RestirGiSurfaceKey curKey, float expectedPrevViewDepth, float samePointTol,
+    const MaterialCompatibility curKey, float expectedPrevViewDepth, float samePointTol,
     out HistoryCandidate hc)
 {
     // 🔴 第 2.5 段的核心一行：这里读的是**上一帧**的 G-buffer，不再是当前帧的。
@@ -597,8 +604,8 @@ bool temporalHistoryCandidate(int2 hp, const TemporalSurface cur,
     // 材质相似（规格 §2.8 的三条阈值）：temporal 在 normal/depth 之外**还比材质**。
     // 材质不是"零运动就当然相同"的量（相机不动而材质编辑/延迟着色抖动都会让它变），
     // 所以它对**每一条**候选都要判，包括"本像素自己"那条。
-    const RestirGiSurfaceKey histKey = restirGiSurfaceKeyOf(s.material);
-    if (!restirGiSameSurfaceKey(curKey, histKey))
+    const MaterialCompatibility histKey = restirGiMaterialCompatibilityOf(s.material);
+    if (!restirGiSameMaterial(curKey, histKey))
         return false;
     // 历史 reservoir 有效性（候选数 != 0）。
     const RestirGiReservoir h = restirGiUnpack(g_hist0.Load(int3(hp, 0)),
@@ -644,7 +651,7 @@ bool gatherHistory(int2 curHalf, const Reprojection reproj, float phase,
     if (!reproj.depthRefUsable)
         return false;
     // 当前面的材质键只算一次（所有候选共用；旧版在循环里逐候选重复折一次）。
-    const RestirGiSurfaceKey curKey = restirGiSurfaceKeyOf(cur.material);
+    const MaterialCompatibility curKey = restirGiMaterialCompatibilityOf(cur.material);
     if (reproj.neighborhoodUsable)
     {
         if (temporalHistoryCandidate(reproj.texel, cur, curKey, reproj.prevViewDepth,

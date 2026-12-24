@@ -321,7 +321,8 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		.prevTlasAddress0 = input.prevTlasAddress0, .prevTlasAddress1 = input.prevTlasAddress1,
 		.colors = slotIds[2], .skyBase = slotIds[7],
 		.skyCells = slotIds[8], .skyCellsNoSun = slots->skyCellsNoSun.value_or(0u),
-		.skyNee = skyNee.selection, .instances = slotIds[11], .instanceCount = input.instanceCount};
+		.skyNee = skyNee.selection, .instances = slotIds[11], .masks = slotIds[13],
+		.instanceCount = input.instanceCount};
 	// ④ 输入写映射（rays / colors / 实例表 / MASK 表 / 三张天空表 / B-only 天空表）。抽进 `:gpu` 的
 	// 理由（prepare 贴 120 行红线 + 这一族 helper 早已住那边）见 `uploadBakeInputs` 头注释。
 	uploadBakeInputs(*buffers, rays, resolveEmitColors(input), input, sizes, skyData.value(),

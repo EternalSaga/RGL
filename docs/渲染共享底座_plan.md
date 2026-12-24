@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a/D2b 已完成（EVSSM/hybrid 图属 RT + 整删 `externalImage`，`just test` 0 失败，SSGI 前置清零）；2026-12-24 W-C3a 已完成（最终场 F_k 写回 9 枚 3D 纹理、realtime=false A/B 已记）；2026-12-24 W-C3b 已完成（`restir_init` 命中面环境读体场 F_k + 未就绪回落旧路径，默认基线重锚 `d00a555d…`/`156239ba…`）；2026-12-24 W-C4 已完成（RTGI 烘焙持久磁盘缓存：12 组键/原子写/损坏拒绝/冷热跑同图、`just rtgi-gate-on` 强制冷跑）；下一步 C2c 镜面探针、C3d 镜面消费者、A3c/A3d 材质余项与 C5 预算实测按余力推进；W-A3c 传输契约设计已记录（§9.2，待拍板实施）。
+> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a/D2b 已完成（EVSSM/hybrid 图属 RT + 整删 `externalImage`，`just test` 0 失败，SSGI 前置清零）；2026-12-24 W-C3a 已完成（最终场 F_k 写回 9 枚 3D 纹理、realtime=false A/B 已记）；2026-12-24 W-C3b 已完成（`restir_init` 命中面环境读体场 F_k + 未就绪回落旧路径，默认基线重锚 `d00a555d…`/`156239ba…`）；2026-12-24 W-C4 已完成（RTGI 烘焙持久磁盘缓存：12 组键/原子写/损坏拒绝/冷热跑同图、`just rtgi-gate-on` 强制冷跑）；下一步 C2c 镜面探针、C3d 镜面消费者、A3d 材质专项判据余项与 C5 预算实测按余力推进；W-A3c 已完成（2026-12-24：传输契约 + ReSTIR GI/DI 统一材质/四图历史 + RTGI 命中/烘焙静态材质表与 baseColor 纹理 tint，默认双基线已重锚；残留见 §9.1/§9.2）。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -364,7 +364,7 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   C1=7.2446/C2=5.72948/C3=5.47425（DC 均值 3.634→3.872→4.109→4.274，逐轮递减，两次启动 1 轮文件 sha 相同）；
   变异①第 1 轮天空减法改加、②删 ping-pong 拷贝，均在 `test_rtgi_bake` 红并 `cp` 还原。风险/交接：修正轮用场原生单位（不乘
   envIntensity），第 1 轮精确抵消基准命中面天空项；`sh9Irradiance` 的 max(·,0) 对负残差非线性会偏亮（C3 A/B 量）；
-  命中面仍只有 baseColor（无 MaterialLobes，A3c 缺口）；9 枚 3D 纹理仍装 F0，修正场只落盘（C3 才消费）；C2c 镜面 probes 未做；
+  命中面当时仍只有 baseColor（后由 A3c 静态材质表/baseColor tint 关闭）；9 枚 3D 纹理仍装 F0，修正场只落盘（C3 才消费）；C2c 镜面 probes 未做；
   性能未单独计时（bistro smoke 墙钟 4.3–4.4s 主导为启动其它开销，不作 V20 预算读数）。
 - **W-A2 sidecar 策略与影响面**：`surface_model` 五名精确串（大小写敏感、不按名猜）；`wet_film` 在场即五字段全必填
   （`amount`/`thickness`/`absorption`/`ior`/`roughness`，`amount=0` 是显式关闭；无隐式默认避免 silent no-op），
@@ -390,8 +390,50 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   `shadeAmbient` 冻结约束本次以改签名但基线 sha256 仍逐位不变（两枚）作 A/B 裁决，风险 = 既有计划文档约束已被覆盖，需醒后确认。
   实测：`just build`/checks/tools 绿；`just test` 2286 例 16 已知红无新增；GPU `MaterialLobes*` 16 cases/1350 assertions；
   `just smoke --sync` hazard 0；SSR/水面 `--sync` 通过；变异（pbr diffuse 改回乘 `(1-specBase)`）源树契约红并还原。
-  残留：ReSTIR GI/DI 与 `rtgi_hit_lighting` 尚未吃 `MaterialLobes`（数据缺口/历史材质打包需单独设计，A3c）；V10–V14 专项
+  残留：ReSTIR GI/DI 与 `rtgi_hit_lighting` 当时未吃 `MaterialLobes`（后由 A3c 关闭，见下条）；V10–V14 专项
   图像/附件判据未全部落；`ObjectMaterialExt::hasShadingExt()` 已无 shader 消费者（保留待清理）；每像素多一次派生未测性能。
+
+- **W-A3c 落地事实与残留（2026-12-24）**：按 §9.2 切片实施，统一语义、未强求统一载荷。
+  - **A3c-0 传输契约**：新增零 binding `material_transport.slang`（`SurfaceMaterial`/`MaterialCompatibility`/行为位
+    `kMaterialBehavior*`/`surfaceMaterialFromLobes`/`materialCompatibilityOf`/`materialCompatible`/`canonicalFromFields`）
+    与 `material_surface.slang`（G-buffer albedo+metalRough + binding 54 `ObjectMaterialExt` → `surfaceMaterialFromExt`，
+    wet=0 防二次施加）；`pbr.slang` 的 `canonicalFromExt` 共用 `canonicalFromFields`；CPU 镜像扩 `SurfaceMaterial`/
+    `MaterialCompatibility` 及同式函数（`material_lobes.cppm`），`test_material_lobes` 新增兼容性/静态表/源树判据。
+    未支持光瓣（transmission/clearcoat/sheen/Vegetation/Unlit/Water/wetFilm）以行为位显式携带，兼容性要求
+    surfaceModel+behaviorFlags 完全一致，历史不得跨策略复用；`RestirGiMaterial` 的 BRDF 仍只实现 Lambert+单 GGX，
+    行为位用于隔离与策略记录，不代表 ReSTIR/体场已支持透射/清漆/绒毛光瓣。
+  - **A3c-1 RTGI 命中/烘焙静态材质表**：`RtgiProbeGridColor` 16B→64B（保留 r/g/b=baseColorFactor 旧 GT 位置，追加
+    diffuseBase/specBase/roughness/transmission/surfaceModel/behaviorFlags），schema/生成物同步；CPU 唯一派生点
+    `rtgiMaterialRecord(MaterialAsset)`（canonical+显式 SurfaceModel+资产 wet_film），`collectRtgiInstanceMaterials`
+    填实例表并进 `RtgiBakeInput`/`RtgiSurfaceBakeInput`/缓存键全字段；`kRtgiGridCacheFormatVersion/BakerVersion`
+    1→2（旧 v1 缓存自然 miss，磁盘文件名带 `-v2`）；`rtgi_probe_grid`/`rtgi_hit_lighting`/`restir_init` 命中 Lambert
+    出射吃派生 `diffuseBase`，不再吃 baseColorFactor 冒充材质。静态表不含空间 `WetTuning`/纹理采样结果/ORM/法线/
+    顶点色（命中面仍未全对，见下）。
+  - **A3c-2 ReSTIR GI/DI 统一派生**：`RestirGiMaterial` 改 `diffuseBase/specBase/roughness/transmission/surfaceModel/
+    behaviorFlags`，删旧 albedo/metallic/`restirGiSpecularF0`；BRDF、target/PDF、采样与 final 同组改吃派生光瓣；
+    `restir_init/temporal/spatial/resolve` 与 DI 四 pass 全部经 `surfaceMaterialFromExt`；DI temporal 的历史
+    `temporalP` 改吃历史存储材质（修复旧“历史样本用当前材质重算”的偏差），并加 `restirGiSameMaterial` 拒收。
+  - **A3c-3 历史载荷与兼容性**：GI/DI 表面历史从 3/2 张扩为共享 4 图布局（pos/viewDepth、normal/valid、
+    diffuseBase/roughness、specBase+meta；meta 低 12 位 surfaceModel(4)+behaviorFlags(8)、高 12 位量化 transmission），
+    图契约/commit/附件/绑定与并发测试同步；兼容性阈值 = roughness 相对 0.5、反射率亮度差 0.25、漫反射亮度差 0.25，
+    且 surfaceModel/behaviorFlags 必须相等；格式换代靠新图布局/缓存 v2，`MaterialEpoch` 仍只有 B2 词表、无运行时
+    材质热更新生产者（热改资产仍须显式失效/重建，不宣称动态失效已接入）。
+  - **A3c-4 纹理/UV 内容（部分，债-169 未清零）**：新增共享 `rtgiHitUv`（顶点 BDA 偏移 24，硬件重心插值），
+    `rtgi_probe_grid` 与 `restir_init` 绑定 `g_masks`/`g_textures`，命中用 UV 采材质 `textureId` baseColorTexture
+    并乘到 `diffuseBase`（Lambert 场能力）；`RtgiTraceSlots::masks`/slotSpecs[13] 与 ReSTIR init 槽位接线。
+    残留：ORM/metallic-roughness/normal 纹理、顶点色（`ModelVertex` 当前无顶点色字段）、空间 WetTuning 命中响应、
+    ReSTIR 次级命中 MASK alpha-test 仍未接；不得将此刀读成命中面材质全对。
+  - **验证与 A/B**：`just reflect`/`just gates` 全绿（build → test 2332/2332 → tools-check → checks --strict →
+    rtgi-gate-on 冷跑双锚命中 → velocity-check）；`just smoke --sync` PASS errors=0/hazard 0；`just test-gpu`
+    76/84（新增 `MaterialLobes`/restir_gi_algebra 设备用例全过；8 条红为本机既有设备事实红，见
+    `docs/机器档案/gentoo-9950x.md`，非本刀引入）。变异红线（`cp` 还原）：CPU `materialCompatible` 删 behaviorFlags
+    比较 → 兼容性用例红；`material_surface.slang` 改 `noWetFilm()` → 源树契约红；`rtgi_probe_grid.comp.slang`
+    命中出射去掉 `* baseColorTint` → 源树契约红。默认双基线 A/B（材质正确性优先，允许漂移）：ext 旧
+    `d00a555d67da7c5c5b2ec8608cfebaf6beb4bff5ac9715bc6ca2305816df979` → 新
+    `0bab2bbebed50817c3f98547372b306661fc3496861ca1b0f939450afbb9ec6f`；int 旧
+    `156239ba3cc262106ec067d86b823791c5140a4cf68e4329eea113c77d8357ce` → 新
+    `d24f13f88adf1e95ef38c5a174249bf40841d9103c4ebd028c580f5e69952634`；归因 = ReSTIR/DI 历史材质改统一派生 +
+    命中 baseColorTexture tint + 静态材质表，`docs/画面基线.md` 与 `tools/rtgi_gate_on.py` 锚已重锚。
 
 ### 9.2 待实施轨道的已识别冲突 / 高风险管理
 - **W-A3 拆分建议（材质正确性优先，按数据面/消费者分刀便于归因）**：
@@ -443,7 +485,8 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
       升级（静态语义先通，标明空间缺口）→ A3c-2 ReSTIR GI/DI 当前表面 BRDF + target/PDF/采样同组接线 → A3c-3 历史兼容
       判据 + 失效（接 B2）→ A3c-4 纹理/UV/顶点色内容（债-169）→ A3d V10–V14 专项验证：金属/玻璃/植被/湿膜/白 factor+
       彩色纹理场景，四路对比（主着色 / ReSTIR / 历史复用 / RTGI 命中）+ debug views（diffuseBase/specF0/transmission/
-      roughness）+ 能量无偏/变异红线。当前状态：设计已记，等待拍板后从 A3c-0 开工。
+      roughness）+ 能量无偏/变异红线。当前状态：A3c-0/1/2/3 已实施；A3c-4 已接命中 baseColorTexture tint，
+      ORM/normal/顶点色/空间 wet 命中与 MASK 次级命中仍为残留（见 §9.1 W-A3c 记录）；`MaterialEpoch` 生产者未接。
   - A3d V10–V14 判据（CPU 源树契约 + GPU 探针 + 图像/附件分桶）；逐刀 `just shot`/`just regress` A/B 记录旧/新哈希与归因重锚。
     当前 A3b 两张基线未漂，不能据此宣称 bistro 材质已正确；需专门场景（金属/玻璃/植被/湿膜/水面）验证。
 - **W-D1 图属 RT 规格落地（2026-12-24）**：新 `RgAttachmentDesc` 字段 `mipLevels=1/usage{}/descriptors`（仅
@@ -525,8 +568,8 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   `156239ba3cc262106ec067d86b823791c5140a4cf68e4329eea113c77d8357ce`（75.7% 变，亮度 64.19→82.31 +28.2%，室内场
   低于未遮挡天空 SH 的漏光被收回后重新按空间辐亮度定标，主体变亮且无暗斑）；`docs/画面基线.md` 与
   `tools/rtgi_gate_on.py` 锚已重锚（`just rtgi-gate-on` 过）。残留/风险：场用**烘焙时** `envIntensity`/灯/天空，运行时改
-  envIntensity/灯的标定不随场刷新（`SceneRadianceFieldHeader` 标志无 GPU 消费）；场仅漫反射 SH9（无镜面）；命中面材质仍为
-  逐实例 baseColorFactor（A3c MaterialLobes 缺口）；回落臂仅源树契约/逻辑验证，默认烘焙成功故 smoke 不触发；每命中候选多
+  envIntensity/灯的标定不随场刷新（`SceneRadianceFieldHeader` 标志无 GPU 消费）；场仅漫反射 SH9（无镜面）；命中面当时仍为
+  逐实例 baseColorFactor（后由 A3c 静态材质表/baseColor tint 取代）；回落臂仅源树契约/逻辑验证，默认烘焙成功故 smoke 不触发；每命中候选多
   10 个描述符 + 9 次 3D 采样，无性能预算读数。
 - **W-C4 持久磁盘缓存（2026-12-24）**：新增 `rtgi_bake:cache`（纯 CPU 键/头/payload 编解码）与 `rtgi_bake:cache_disk`
   （磁盘 IO/原子写/旁路/计数），缓存对象 = 最终场 F_k 的 9 平面打包 float（`packGridFieldPlanes` 布局）。默认目录
@@ -561,7 +604,7 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
     蒙皮/动态 BLAS（`dynamicBlasCount()>0` 建议旁路缓存并出声）、纹理内容（烘焙只用 baseColorFactor+MASK alpha）；
     `rtOrigin`/device 身份是否入键、命中路径绕开诊断 dump（`rtgi-gate-on` 必须冷跑）、缺失文件需出声——均为需裁决项。
   - C3 分层：C3a **已完成（见 §9.1）**、C3b **已完成（见 §9.1）**（`restir_init` 命中面环境读体场，默认基线已重锚）；C3d IBL/SSR/水面镜面需等 C2c 镜面 probes，并受 `shadeAmbient` 冻结令约束（新入口
-    或单独 A/B）；A3c 的命中面 MaterialLobes 缺口仍在。冲突：`envIntensity` 天空/命中面两处标定不一致、band gain 只作用于
+    或单独 A/B）；A3c 的命中面静态材质表/baseColor tint 已接（残留见 §9.1 W-A3c）。冲突：`envIntensity` 天空/命中面两处标定不一致、band gain 只作用于
     `irradianceSH` 而不入烘焙场、场 header 无 GPU 承载、`rtgi_volume_field.slang` 过期注释等。
 - **SH9 能量问题（用户 2026-12-24 提示）**：当前烘焙主路径未“减去太阳”；真实施加的是 ReSTIR 的 B-only 天空表
   （`makeSkyCellsNoSun` + resolve 加回，实测净偏亮 +0.081 LSB，属无偏估计量不是能量损失）。实际隐患 = 命中面用**未遮挡**全局

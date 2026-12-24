@@ -78,8 +78,8 @@ RgPassAttachment diSampleRead(std::string_view name) {
 void appendDiGBufferInputs(RgPassDesc& pass, const std::string& depthName) {
 	pass.inputs.push_back(RgPassAttachment{.attachment = depthName,
 		.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store});
-	for (const std::string_view gb : {kGBufferNormalName, kGBufferAlbedoName,
-	         kGBufferMetalRoughName})
+	for (const std::string_view gb : {kGBufferNormalName, kGBufferPositionName,
+	         kGBufferAlbedoName, kGBufferMetalRoughName})
 		pass.inputs.push_back(diSampleRead(gb));
 }
 
@@ -99,7 +99,8 @@ void appendDiTlasRead(RgPassDesc& pass, std::string_view name) {
 RgPassDesc diInitialPass(const std::string& depthName) {
 	RgPassDesc pass = diComputePass(kRtgiDiInitialPassName, kRtgiDiRes0Name);
 	pass.outputs = {diStorageWrite(kRtgiDiRes0Name), diStorageWrite(kRtgiDiRes1Name),
-		diStorageWrite(kRtgiDiSurf0Name), diStorageWrite(kRtgiDiSurf1Name)};
+		diStorageWrite(kRtgiDiSurf0Name), diStorageWrite(kRtgiDiSurf1Name),
+		diStorageWrite(kRtgiDiSurf2Name), diStorageWrite(kRtgiDiSurf3Name)};
 	appendDiGBufferInputs(pass, depthName);
 	appendDiLightBufferRead(pass);
 	appendDiTlasRead(pass, kSceneTlasResourceName);
@@ -115,7 +116,8 @@ RgPassDesc diTemporalPass(const std::string& depthName, bool previousTlas) {
 	         kRtgiDiHistRes1Name})
 		pass.inputs.push_back(diSampleRead(name));
 	appendDiGBufferInputs(pass, depthName);
-	for (const auto name : {kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name})
+	for (const auto name : {kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name,
+	         kRtgiDiSurfHist2Name, kRtgiDiSurfHist3Name})
 		pass.inputs.push_back(diSampleRead(name));
 	appendDiLightBufferRead(pass);
 	if (previousTlas)
@@ -145,7 +147,8 @@ RgPassDesc diFinalPass(const std::string& depthName) {
 	for (const auto name : {kRtgiDiSpatialRes0Name, kRtgiDiSpatialRes1Name})
 		pass.inputs.push_back(diSampleRead(name));
 	appendDiGBufferInputs(pass, depthName);
-	for (const auto name : {kRtgiDiOutHistName, kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name})
+	for (const auto name : {kRtgiDiOutHistName, kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name,
+	         kRtgiDiSurfHist2Name, kRtgiDiSurfHist3Name})
 		pass.inputs.push_back(diSampleRead(name));
 	appendDiLightBufferRead(pass);
 	appendDiTlasRead(pass, kSceneTlasResourceName);
@@ -184,13 +187,15 @@ void appendDiAttachmentOps(const RgGraphDesc& desc, bool previousTlas, RgFeature
 	         kRtgiDiShadeRes0Name, kRtgiDiShadeRes1Name})
 		appendAttachmentOp(plan, diAttachment(name, kRtgiDiReservoirFormat, /*history=*/false,
 			/*storage=*/true));
-	for (const auto name : {kRtgiDiSurf0Name, kRtgiDiSurf1Name})
+	for (const auto name : {kRtgiDiSurf0Name, kRtgiDiSurf1Name, kRtgiDiSurf2Name,
+	         kRtgiDiSurf3Name})
 		appendAttachmentOp(plan, diAttachment(name, kRtgiSignalFormat, /*history=*/false,
 			/*storage=*/true));
 	for (const auto name : {kRtgiDiHistRes0Name, kRtgiDiHistRes1Name})
 		appendAttachmentOp(plan, diAttachment(name, kRtgiDiReservoirFormat, /*history=*/true,
 			/*storage=*/false));
-	for (const auto name : {kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name})
+	for (const auto name : {kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name, kRtgiDiSurfHist2Name,
+	         kRtgiDiSurfHist3Name})
 		appendAttachmentOp(plan, diAttachment(name, kRtgiSignalFormat, /*history=*/true,
 			/*storage=*/false));
 	appendAttachmentOp(plan,

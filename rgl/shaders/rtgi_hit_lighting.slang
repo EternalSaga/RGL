@@ -37,7 +37,7 @@ import sh9;     // kSh9Pi（π 的唯一声明点，不写裸字面量）
 
 /// 命中面的漫反射出射辐亮度（沿「命中点 → 接收点」方向；Lambert 与出射方向无关）。
 ///
-/// @param albedo        命中面基色（线性域 = 逐实例颜色表 baseColorFactor）
+/// @param diffuseBase   命中面统一派生的漫反射基色（MaterialLobes.diffuseBase；A3c 起不再用 baseColorFactor 猜）
 /// @param hitN          命中点几何法向（单位，已翻向射线来向 = 表面朝射线这一侧）
 /// @param hitP          命中点世界位置（**与灯位置同一空间**——调用方负责把渲染相对空间 /
 ///                      RT 原点空间对齐，灯位置由 `writeGpuLight` 写在渲染相对空间）
@@ -47,7 +47,7 @@ import sh9;     // kSh9Pi（π 的唯一声明点，不写裸字面量）
 /// @param envIrradiance 命中法向处的环境辐照度 E_env(N)（**已含** intensity；调用方按自己的
 ///                      天空表示算好。体场就绪时的消费者不走本函数，改走 `lambertOutgoing`）
 /// @return 出射辐亮度（非负的物理量；albedo = 0 或全黑场景 = 0）
-float3 rtgiHitRadiance(float3 albedo, float3 hitN, float3 hitP,
+float3 rtgiHitRadiance(float3 diffuseBase, float3 hitN, float3 hitP,
     float3 fallbackDir, float3 fallbackColor, float3 ambient, float3 envIrradiance)
 {
     float3 E = envIrradiance;
@@ -77,5 +77,5 @@ float3 rtgiHitRadiance(float3 albedo, float3 hitN, float3 hitP,
             E += gl.color.rgb * atten * max(0.0, dot(hitN, toLight / max(dist, 1e-4)));
         }
     }
-    return albedo * (E / kSh9Pi + ambient);
+    return diffuseBase * (E / kSh9Pi + ambient);
 }

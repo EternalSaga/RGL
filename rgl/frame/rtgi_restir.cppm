@@ -135,7 +135,7 @@ public:
 	RtgiRestirInit(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, const RtgiTraceSlots& slots, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-		uint32_t gridSamplerSlot, vk::Extent2D renderExtent, bool enabled,
+		uint32_t positionSlot, uint32_t gridSamplerSlot, vk::Extent2D renderExtent, bool enabled,
 		uint32_t candidates);
 
 	/**
@@ -271,8 +271,8 @@ public:
 	RtgiRestirResolve(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, const RtgiTraceSlots& slots, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-		vk::Extent2D renderExtent, bool enabled, bool spatial, RtgiSkyNeeSelection skyNee,
-		bool splitSpecular, bool denoiseTail, bool splitTail,
+		uint32_t positionSlot, vk::Extent2D renderExtent, bool enabled, bool spatial,
+		RtgiSkyNeeSelection skyNee, bool splitSpecular, bool denoiseTail, bool splitTail,
 		std::shared_ptr<RtgiDenoiseLive> denoiseLive);
 
 	/**
@@ -397,7 +397,7 @@ public:
 	RtgiRestirTemporal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-		vk::Extent2D renderExtent, bool enabled, uint32_t historyWindow,
+		uint32_t positionSlot, vk::Extent2D renderExtent, bool enabled, uint32_t historyWindow,
 		std::shared_ptr<RestirHistoryLive> restirWindowLive);
 
 	/**
@@ -447,7 +447,7 @@ private:
 	 * B2 起比较与基准推进收口到 `history_events.cppm::historyGenerationAdvanced`（精确逐元素，
 	 * 不是哈希），本成员只是那份快照。
 	 */
-	HistoryGenerationEpoch<7> histEpoch{};
+	HistoryGenerationEpoch<8> histEpoch{};
 	/**
 	 * 时域窗长的**静止档上限**（= 配置 `rtgi.restir_history`，构造期校验 0..20）。
 	 * 🔴 它不再是逐帧 push 的值：shader 里没有 `kMaxHistoryLength` 常量，push 的值每帧由
@@ -540,7 +540,8 @@ public:
 	RtgiRestirSpatial(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, const RtgiTraceSlots& slots, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-		vk::Extent2D renderExtent, bool enabled, uint32_t samples, float radius);
+		uint32_t positionSlot, vk::Extent2D renderExtent, bool enabled, uint32_t samples,
+		float radius);
 
 	/**
 	 * 录一次 dispatch。

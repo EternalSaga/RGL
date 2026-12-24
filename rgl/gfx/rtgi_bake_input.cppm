@@ -164,15 +164,19 @@ export std::vector<RtgiProbeGridColor> resolveEmitColors(const RtgiBakeInput& in
 	std::vector<RtgiProbeGridColor> colors(input.instanceCount);
 	for (uint32_t i = 0; i < input.instanceCount; ++i) {
 		if (input.debugEmitRgbCycle) {
+			const float r = (i % 3u == 0u) ? 1.0f : 0.0f;
+			const float g = (i % 3u == 1u) ? 1.0f : 0.0f;
+			const float b = (i % 3u == 2u) ? 1.0f : 0.0f;
 			colors[i] = RtgiProbeGridColor{
-				.r = (i % 3u == 0u) ? 1.0f : 0.0f,
-				.g = (i % 3u == 1u) ? 1.0f : 0.0f,
-				.b = (i % 3u == 2u) ? 1.0f : 0.0f,
-				.pad = 0.0f};
+				.r = r, .g = g, .b = b, .pad = 0.0f,
+				.diffuseR = r, .diffuseG = g, .diffuseB = b,
+				.specR = 0.0f, .specG = 0.0f, .specB = 0.0f,
+				.roughness = 1.0f, .transmission = 0.0f,
+				.surfaceModel = 0u, .behaviorFlags = 0u,
+				.reserved0 = 0u, .reserved1 = 0u};
 			continue;
 		}
-		const glm::vec3& c = input.instanceColors[i];
-		colors[i] = RtgiProbeGridColor{.r = c.x, .g = c.y, .b = c.z, .pad = 0.0f};
+		colors[i] = input.instanceColors[i];
 	}
 	return colors;
 }

@@ -3626,19 +3626,17 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 		// NaN 进 luminance ⟹ target 变 NaN ⟹ Combine 的选中判据恒假，症状是"某些邻居从不被复用"）。
 		CHECK(brdfBody.find("if (NdotL <= 0.0)") != std::string::npos);
 		CHECK(brdfBody.find("return out;") != std::string::npos);
-		// F0 = lerp(0.04, albedo, metallic)（规格 §2.8 的 `F0` 换算），且换算
-		// **只有一份**：BRDF 与材质相似判据都调 `restirGiSpecularF0`。判"调用在 BRDF 体里"
-		// + "lerp 只在 helper 里"（下面那条 `countAll(gi, ...)`），而不是判字面复制了几次。
-		CHECK(brdfBody.find("restirGiSpecularF0(") != std::string::npos);
-		CHECK(countAll(gi, "lerp(float3(0.04), m.albedo, m.metallic)") == 1);
-		CHECK(countAll(brdfBody, "lerp(float3(0.04)") == 0);
+		// A3c：F0 直接取统一派生的 MaterialLobes.specBase（不再由 restir_gi 自己 lerp 旧 PBR）。
+		CHECK(brdfBody.find("const float3 F0 = m.specBase;") != std::string::npos);
+		CHECK(countAll(gi, "restirGiSpecularF0(") == 0);
+		CHECK(countAll(gi, "lerp(float3(0.04), m.albedo, m.metallic)") == 0);
 		// 方向来源必须共用 `restirGiSampleDir`（天空样本走存储法向，不是拿 tMax 假点做
 		// normalize）—— refl / samplePdf / final split 各调一次，定义自身一次 ⟹ 共 4 处。
 		CHECK(reflBody.find("restirGiSampleDir(") != std::string::npos);
 		CHECK(sampleBody.find("restirGiSampleDir(") != std::string::npos);
 		CHECK(countAll(gi, "restirGiSampleDir(") == 4);
 		// 粗糙度下限**只钳在构造点**（散进 GGX 里 = 新增一条 BRDF 就漏钳，0/0 出 NaN）。
-		CHECK(matBody.find("max(roughness, kRestirGiMinRoughness)") != std::string::npos);
+		CHECK(matBody.find("out.roughness = max(m.roughness, kRestirGiMinRoughness)") != std::string::npos);
 		CHECK(countAll(brdfBody, "kRestirGiMinRoughness") == 0);
 		// 旧 B′ 的 target 替身（`lum(L)·cos/π`）不许以任何形态回来。
 		CHECK(countAll(gi, "cosToSolidAnglePdf(") == 0);
@@ -4016,7 +4014,7 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	//    W5 之前那条零运动候选就是这么绕过去的（`!isFallback && !restirGiSameReceiverSurface(`），
 	//    数量判据把那种"同一个判据两种松紧"的形态直接编不过去。
 	CHECK(countAll(temporal, "restirGiSameReceiverSurface(") == 1);
-	CHECK(countAll(temporal, "restirGiSameSurfaceKey(curKey, histKey)") == 1);
+	CHECK(countAll(temporal, "restirGiSameMaterial(curKey, histKey)") == 1);
 	// ⑤a 🔴 **时域候选图案 = 自研低差异圆盘**（2026-11-13 换掉「8 项 3×3 环表 + 环形轮转 +
 	//    固定 6 次循环」，净室第四阶段 W5）。这组源树锚点是"图案与扫描结构真的换了"的**唯一**
 	//    机器判据：静止机位下这条搜索整个不被行使（重投影就是本像素、候选 0 恒通过）⟹ 三档
@@ -4151,10 +4149,11 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	// ⑤ 三张历史图各自一条绑定（漏一条 = 另一条通道读的是没映射的槽）。
 	CHECK(countAll(temporal, "g_histSurfPos") == 2);  // 声明 + Load
 	CHECK(countAll(temporal, "g_histSurfNrm") == 2);
-	CHECK(countAll(temporal, "g_histSurfMat") == 2);
+	CHECK(countAll(temporal, "g_histSurfMat.Load(") == 1);
+	CHECK(countAll(temporal, "g_histSurfMat2") == 2);
 	// ⑥ 材质相似判据必须在 temporal 的邻居/fallback 循环里（规格 §3.2 的 temporal 在 normal/depth
 	//    之外还比材质）。判函数名在不在 + 两侧吃的是**接收面结构体**的 material。
-	CHECK(temporal.find("restirGiSameSurfaceKey(curKey, histKey)")
+	CHECK(temporal.find("restirGiSameMaterial(curKey, histKey)")
 		!= std::string::npos);
 	// ⑦ basic bias correction 的 `temporalP` 吃**历史接收面**的材质与视向（2026-11-12 补上
 	//    “没有上一帧材质 G-buffer”这条已知偏离）。视线必须从历史点算，不能复用当前面的
@@ -4308,18 +4307,16 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	//    （roughness + specularF0 + albedo 亮度），不再有 albedo 逐通道 0.1 那条近似。
 	//    白墙/门板在法向/深度上可能都"像同一个面"，没有这条会把跨材质样本搬过来。
 	CHECK(spatial.find("g_albedo") != std::string::npos);
-	CHECK(spatial.find("restirGiSameSurfaceKey(curKey, nbKey)")
+	CHECK(spatial.find("restirGiSameMaterial(curKey, nbKey)")
 		!= std::string::npos);
 	// 反向半边：旧近似不许回来。
 	CHECK(countAll(spatial, "kAlbedoThreshold") == 0);
 	CHECK(spatial.find("abs(cur.albedo - ns.albedo)") == std::string::npos);
 	// ②c 判据本体住在 `restir_gi.slang`（唯一实现），三个阈值具名且出处 = 规格 §2.8 / §5.2。
 	//    `restirGiSpecularF0` 同时被 BRDF 与判据调用 ⟹ "选择用的 F0"与"着色用的 F0"只有一份换算。
-	CHECK(gi.find("bool restirGiSameSurfaceKey(") != std::string::npos);
-	CHECK(gi.find("restirGiSpecularF0(") != std::string::npos);
-	CHECK(gi.find("kRestirGiMaterialRoughnessThreshold") != std::string::npos);
-	CHECK(gi.find("kRestirGiMaterialReflectivityThreshold") != std::string::npos);
-	CHECK(gi.find("kRestirGiMaterialAlbedoThreshold") != std::string::npos);
+	CHECK(gi.find("bool restirGiSameMaterial(MaterialCompatibility a") != std::string::npos);
+	CHECK(gi.find("restirGiMaterialCompatibilityOf(") != std::string::npos);
+	CHECK(gi.find("import material_transport;") != std::string::npos);
 	// ③ Basic 模式**不追样本可见性**（与 temporal 同一条标准默认）：最终可见性由 resolve
 	//    对选中的那一条追。spatial 里出现 `TraceRayInline(` = 非标准的 per-sample visibility。
 	CHECK(countAll(spatial, "TraceRayInline(") == 0);
@@ -6788,9 +6785,10 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(di.find("g_out[p] =") == std::string::npos);
 	CHECK(di.find("rtgi_di_out") == std::string::npos);
 	CHECK(di.find("restirGiBrdfTimesNoL(") == std::string::npos);
-	// 表面历史新契约（Stage 4c-1）：surf0 = (P, valid)、surf1 = (N, viewDepth)。
-	CHECK(di.find("g_outSurf0[p] = float4(P, 1.0)") != std::string::npos);
-	CHECK(di.find("g_outSurf1[p] = float4(N, viewDepth)") != std::string::npos);
+	// 表面历史新契约（A3c：与 GI 同四张布局，经共享 pack/unpack）。
+	CHECK(di.find("restirGiPackSurface0(primarySurface)") != std::string::npos);
+	CHECK(di.find("restirGiPackSurface1(primarySurface)") != std::string::npos);
+	CHECK(di.find("restirGiPackSurface3(primarySurface)") != std::string::npos);
 	CHECK(di.find("sceneViewDepth(P)") != std::string::npos);
 	// 反向：4a 的旧打包不许回来（viewDepth 进 surf0.w / valid 进 surf1.w）。
 	CHECK(di.find("float4(viewDepth, 0.0, 0.0, 0.0)") == std::string::npos);
@@ -6831,13 +6829,13 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(tmp.find("foundNeighbor") == std::string::npos);
 	CHECK(tmp.find("(jitter - 0.5)") == std::string::npos);
 	CHECK(tmp.find("for (uint i = 0u; i < kTemporalNeighborCount") == std::string::npos);
-	// 表面历史新契约：valid 只看 surf0.w；surf1.w 是视深（旧写法不许回来）。
-	CHECK(tmp.find("if (s0.w < 0.5)") != std::string::npos);
-	CHECK(tmp.find("s.viewDepth = s1.w;") != std::string::npos);
+	// 表面历史新契约（A3c）：四张图经共享 restirGiUnpackSurface（valid/材质哨兵统一判）。
+	CHECK(tmp.find("restirGiUnpackSurface(") != std::string::npos);
 	CHECK(tmp.find("g_histSurf0.Load") != std::string::npos);
 	CHECK(tmp.find("g_histSurf1.Load") != std::string::npos);
+	CHECK(tmp.find("g_histSurf2.Load") != std::string::npos);
+	CHECK(tmp.find("g_histSurf3.Load") != std::string::npos);
 	CHECK(tmp.find("surf1.w") == std::string::npos);
-	CHECK(tmp.find("g_histSurf1.Load(int3(p, 0)).w") == std::string::npos);
 	// 表面匹配走标准判据（唯一实现 = restir_gi.slang），期望视深 = prevClip.w。
 	CHECK(tmp.find("restirGiSameReceiverSurface(N, histSurface.nrm, prevViewDepth(prevClip), histSurface.viewDepth")
 		!= std::string::npos);
@@ -6896,8 +6894,9 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(tmp.find("piSum += temporalP * prevM;") != std::string::npos);
 	CHECK(tmp.find("stream.CloseBiasCorrected(pi, piSum);") != std::string::npos);
 	// temporalP 在**上一帧面**（prevP/prevN/prevV）上求；tHist 在**当前**面。
-	CHECK(tmp.find("diLightTargetPdf(histSamplePrev, prevP, prevN, prevV, material)")
+	CHECK(tmp.find("diLightTargetPdf(histSamplePrev, prevP, prevN, prevV,")
 		!= std::string::npos);
+	CHECK(tmp.find("histSurface.material);") != std::string::npos);
 	CHECK(tmp.find("diLightTargetPdf(histSampleCur, P, N, V, material)") != std::string::npos);
 	CHECK(tmp.find("normalize(readSceneEyePos() - prevP)") != std::string::npos);
 	// 债-211：上一帧表面点先 prevSceneToScene 搬回本帧渲染空间（灯位/眼睛/当前 shift 都同口径）；
@@ -7070,7 +7069,7 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	}
 	// 判据 = restir_gi 的真函数（不新写一份）；阈值 = 规格 §5.1 的 DI 默认 0.5 / 0.1。
 	CHECK(sp.find("restirGiSameReceiverSurface(") != std::string::npos);
-	CHECK(sp.find("restirGiSameSurfaceKey(") != std::string::npos);
+	CHECK(sp.find("restirGiSameMaterial(") != std::string::npos);
 	CHECK(sp.find("kNormalThreshold = 0.5") != std::string::npos);
 	CHECK(sp.find("kDepthThreshold = 0.1") != std::string::npos);
 	// 合并代数 = 与 temporal 同一个 leaf 函数，从空 reservoir 起把中心 finalized 权重乘回来。
@@ -7577,11 +7576,13 @@ TEST_CASE("P2a 矩搬家与 diffuse 纯方差源树契约：写者=resolve / 三
 		{"plans_rtgi_denoise", denoiseDeco}, {"main_gi", gi}})
 		CHECK_MESSAGE(!text.empty(), "读不到 " << name << "（判据会在空串上恒真）");
 
-	// ① 写者 = resolve：binding 16 (g_out3) 在，binding 17 (g_out4) 已随 spec 链删除。
+	// ① 写者 = resolve：binding 16 (g_out3) 在；A3c 起 binding 17 = g_position（旧 spec 方差图不许回来）。
 	CHECK_MESSAGE(lineWithToken(resolve, "[[vk::binding(16, 0)]] RWTexture2D<float4> g_out3;")
 			.find("g_out3") != std::string::npos,
 		"resolve 不再声明 binding 16 的 g_out3（分通道档 diffuse 方差没有落点）");
-	CHECK(countAll(resolve, "[[vk::binding(17, 0)]]") == 0);
+	CHECK_MESSAGE(resolve.find("[[vk::binding(17, 0)]] Texture2D<float4> g_position;") != std::string::npos,
+		"resolve binding 17 不是 A3c g_position");
+	CHECK(countAll(resolve, "g_fixed_variance_spec") == 0);
 
 	// ② 三处写点（天空 / 空 reservoir / 正常出口）全部在 `if (push.splitTail != 0u)` 内。
 	const std::string needle{"g_out3[px] ="};
@@ -7781,7 +7782,7 @@ TEST_CASE("W-C3b 源树契约：restir_init 命中面环境读体场 F_k（门 +
 	const size_t elseAt = rest.find("else");
 	REQUIRE_MESSAGE(elseAt != std::string::npos, "体场门没有 else 回落支");
 	const std::string elseBlock = rest.substr(elseAt);
-	CHECK_MESSAGE(elseBlock.find("rtgiHitRadiance(albedo, hitNrm, hitRender,") != std::string::npos,
+	CHECK_MESSAGE(elseBlock.find("rtgiHitRadiance(diffuseBase, hitNrm, hitRender,") != std::string::npos,
 		"回落分支不再调旧 rtgiHitRadiance(albedo, hitNrm, hitRender, ...)");
 	CHECK_MESSAGE(elseBlock.find("irradianceSH(hitNrm) * envIntensity") != std::string::npos,
 		"回落分支不再用旧 irradianceSH(hitNrm) * envIntensity");
@@ -7792,7 +7793,7 @@ TEST_CASE("W-C3b 源树契约：restir_init 命中面环境读体场 F_k（门 +
 	CHECK_MESSAGE(countAll(init, "rtgiVolumeFieldIrradiance(") == 1,
 		"restir_init 里 rtgiVolumeFieldIrradiance 应恰一处");
 	// 共享函数本身仍是旧公式（不因新消费者改口径）。
-	CHECK(hitLighting.find("return albedo * (E / kSh9Pi + ambient);") != std::string::npos);
+	CHECK(hitLighting.find("return diffuseBase * (E / kSh9Pi + ambient);") != std::string::npos);
 
 	// ② C++ 节点体：9 枚体场槽幂等领取（失败响亮）+ 逐名映射 + sampler heap 混合重载 + 访问日志。
 	const std::string ctor = functionBody(impl, "RtgiRestirInit::RtgiRestirInit(");
@@ -7831,9 +7832,9 @@ TEST_CASE("W-C3b 源树契约：restir_init 命中面环境读体场 F_k（门 +
 	CHECK(mainCpp.find("uint32_t gridSamplerSlot") != std::string::npos);
 	CHECK(mainGi.find("uint32_t gridSamplerSlot") != std::string::npos);
 	CHECK_MESSAGE(mainGi.find("RtgiRestirInit>(device, resources, rtCache, sceneData,\n"
-		"\t\tslots, depthSlot, normalSlot, albedoSlot, metalroughSlot, gridSamplerSlot,")
+		"\t\tslots, depthSlot, normalSlot, albedoSlot, metalroughSlot, positionSlot, gridSamplerSlot,")
 		!= std::string::npos,
-		"registerRestirProduction 没把 gridSamplerSlot 传给 RtgiRestirInit");
+		"registerRestirProduction 没把 positionSlot/gridSamplerSlot 传给 RtgiRestirInit");
 	CHECK_MESSAGE(mainGi.find("registerRestirProduction(computeRegistry, device, resources, "
 		"rtCache, sceneData, swapchain,\n\t\tgridSamplerSlot, *slots,") != std::string::npos,
 		"assembleRtgiTrace 没把 gridSamplerSlot 传给 registerRestirProduction");

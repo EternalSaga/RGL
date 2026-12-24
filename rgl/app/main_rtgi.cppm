@@ -8,6 +8,8 @@ import main;  // 分区 impl 单元显式 import 主接口（clang 不给隐式�
 import rlstd;
 import scene_context;  // MeshRef / MaterialRef / Transform
 import asset_table;    // MaterialAsset::baseColor / MeshAsset::vertexBuffer
+import material_lobes; // A3c：MaterialLobes 派生（静态命中面材质表）
+import gltf_material;  // GltfMaterialExtensions（材质扩展字段）
 import rt_assembly;    // RtAssembly::tlasWorldMatrices
 import rtgi_bake;      // RtgiInstanceGeometry
 import rtgi_emissive_bake;  // buildEmissiveSamples / RtgiEmissiveSample / 采样预算
@@ -49,6 +51,41 @@ std::vector<glm::vec3> collectRtgiInstanceColors(const RtAssembly& rtAssembly, e
 				"rtgi: TLAS 实例 {} 的 slot {} 没有实体领色——实例数组与 registry 视图不同序",
 				instanceCount, slot));
 	return colors;
+}
+
+/**
+ * A3c：逐实例**静态派生材质表**（RtgiProbeGridColor 扩展字段）。
+ *
+ * 与 `collectRtgiInstanceColors` 同形同序；r/g/b 保留 baseColorFactor（旧 GT 工具/
+ * 对拍面），diffuse/spec/roughness/model/behaviorFlags 由统一 `deriveMaterialLobes`
+ * 从 `MaterialAsset`（canonical + 显式 SurfaceModel + 资产 wet_film）派生。
+ * 🔴 静态 = 不含 UV 纹理采样结果/ORM/法线/顶点色与全局 WetTuning 空间噪声（债-169；A3c-4
+ * 已接命中 baseColorTexture tint，其余仍未全对），不能在判据里读成"命中面材质已全对"。
+ */
+std::vector<RtgiProbeGridColor> collectRtgiInstanceMaterials(const RtAssembly& rtAssembly,
+	entt::registry& rg, const AssetTable& assets) {
+	const uint32_t instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size());
+	std::vector<RtgiProbeGridColor> records(instanceCount);
+	std::vector<bool> filled(instanceCount, false);
+	rg.view<MeshRef, MaterialRef>().each([&](const MeshRef& meshRef, const MaterialRef& matRef) {
+		const uint32_t slot = meshRef.objectSlot;
+		if (slot >= instanceCount)
+			throw std::runtime_error(fmt::format(
+				"rtgi: 材质表越界（objectSlot {} ≥ TLAS 实例 {}）——决定 A 的稠密排布被破坏",
+				slot, instanceCount));
+		if (filled[slot])
+			throw std::runtime_error(fmt::format(
+				"rtgi: objectSlot {} 被两枚实体领取——NextObjectSlot 单调契约被破坏", slot));
+		const MaterialAsset& mat = assets.getMaterial(matRef.material);
+		records[slot] = rtgiMaterialRecord(mat);
+		filled[slot] = true;
+	});
+	for (uint32_t slot = 0; slot < instanceCount; ++slot)
+		if (!filled[slot])
+			throw std::runtime_error(fmt::format(
+				"rtgi: TLAS 实例 {} 的 slot {} 没有实体领材质——实例数组与 registry 视图不同序",
+				instanceCount, slot));
+	return records;
 }
 
 /**

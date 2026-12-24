@@ -74,7 +74,8 @@ std::pair<std::array<uint32_t, N>, std::array<uint64_t, N>> ensureDiHistories(
 constexpr std::array<std::string_view, 2> kDiResNames{kRtgiDiRes0Name, kRtgiDiRes1Name};
 constexpr std::array<std::string_view, 2> kDiTmpResNames{kRtgiDiTmpRes0Name,
 	kRtgiDiTmpRes1Name};
-constexpr std::array<std::string_view, 2> kDiSurfNames{kRtgiDiSurf0Name, kRtgiDiSurf1Name};
+constexpr std::array<std::string_view, 4> kDiSurfNames{kRtgiDiSurf0Name, kRtgiDiSurf1Name,
+	kRtgiDiSurf2Name, kRtgiDiSurf3Name};
 constexpr std::array<std::string_view, 2> kDiSpatialResNames{kRtgiDiSpatialRes0Name,
 	kRtgiDiSpatialRes1Name};
 constexpr std::array<std::string_view, 2> kDiShadeResNames{kRtgiDiShadeRes0Name,
@@ -88,18 +89,19 @@ constexpr std::array<std::string_view, 2> kDiShadeResNames{kRtgiDiShadeRes0Name,
 //    整条删除（规格 §9 第 30 行）。push 里那两格一并移除 ⟹ `RtgiDiTemporalPush` 32B → 24B。
 constexpr std::array<std::string_view, 2> kDiHistResNames{kRtgiDiHistRes0Name,
 	kRtgiDiHistRes1Name};
-constexpr std::array<std::string_view, 2> kDiSurfHistNames{kRtgiDiSurfHist0Name,
-	kRtgiDiSurfHist1Name};
-/// 四张历史图的**换代判据**名单（两张 reservoir + 两张表面历史）：任一代变都算换代。
-constexpr std::array<std::string_view, 4> kDiAllHistNames{kRtgiDiHistRes0Name,
-	kRtgiDiHistRes1Name, kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name};
+constexpr std::array<std::string_view, 4> kDiSurfHistNames{kRtgiDiSurfHist0Name,
+	kRtgiDiSurfHist1Name, kRtgiDiSurfHist2Name, kRtgiDiSurfHist3Name};
+/// 六张历史图的**换代判据**名单（两张 reservoir 历史 + 四张表面历史）：任一代变都算换代。
+constexpr std::array<std::string_view, 6> kDiAllHistNames{kRtgiDiHistRes0Name,
+	kRtgiDiHistRes1Name, kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name,
+	kRtgiDiSurfHist2Name, kRtgiDiSurfHist3Name};
 
 }  // namespace
 
 RtgiDiInitial::RtgiDiInitial(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t tlasSlot,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-	uint32_t diLightSlot, vk::Extent2D renderExtent, bool enabled) {
+	uint32_t positionSlot, uint32_t diLightSlot, vk::Extent2D renderExtent, bool enabled) {
 	// 🔴 门关 = 首行早退（零分配 / 零 shader object / 零日志），与同链其余类逐字同一条构造性保证。
 	if (!enabled)
 		return;
@@ -107,7 +109,7 @@ RtgiDiInitial::RtgiDiInitial(DeviceContext& device, Resources& resources,
 	diLightCapacity = std::max(1u, resources.diLightCapacity());
 	// Stage 4a：输出 = 两张 finalized reservoir（moment 档）+ 两张本帧表面历史（signal 档）。
 	const auto res = ensureDiStorages<2>(rtCache, renderExtent, kDiResNames, kRtgiDiReservoirFormat);
-	const auto surf = ensureDiStorages<2>(rtCache, renderExtent, kDiSurfNames, kRtgiSignalFormat);
+	const auto surf = ensureDiStorages<4>(rtCache, renderExtent, kDiSurfNames, kRtgiSignalFormat);
 
 	// 只映射 SPV 真声明的 12 条（0..9 + sceneHeader + rtgiParams）。`import lights` 的 24 号 lightArray
 	// 本 pass 不读（DI 灯源 = binding 5），未引用即死代码消除 ⟹ 不给它烘 mapping。
@@ -116,12 +118,16 @@ RtgiDiInitial::RtgiDiInitial(DeviceContext& device, Resources& resources,
 		{"g_normal", HeapSlot{normalSlot}},
 		{"g_albedo", HeapSlot{albedoSlot}},
 		{"g_metalrough", HeapSlot{metalroughSlot}},
+		{"g_position", HeapSlot{positionSlot}},
+		{"g_materialSurfaceExtTable", HeapSlot{sceneData.objectMaterialExtSlot()}},
 		{"g_tlas", HeapSlot{tlasSlot}},
 		{"g_diLights", HeapSlot{diLightSlot}},
 		{"g_outRes0", HeapSlot{res[0].storage}},
 		{"g_outRes1", HeapSlot{res[1].storage}},
 		{"g_outSurf0", HeapSlot{surf[0].storage}},
 		{"g_outSurf1", HeapSlot{surf[1].storage}},
+		{"g_outSurf2", HeapSlot{surf[2].storage}},
+		{"g_outSurf3", HeapSlot{surf[3].storage}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
 		// 见 initial 那一处的理由：射线起点搬进 TLAS 空间要读 binding 35。
 		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
@@ -159,9 +165,9 @@ void RtgiDiInitial::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pas
 
 RtgiDiTemporal::RtgiDiTemporal(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t depthSlot,
-	uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t diLightSlot,
-	vk::Extent2D renderExtent, uint32_t maxHistoryLengthValue, uint32_t prevTlasSlot0,
-	uint32_t prevTlasSlot1, bool raytraced, bool enabled)
+	uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t positionSlot,
+	uint32_t diLightSlot, vk::Extent2D renderExtent, uint32_t maxHistoryLengthValue,
+	uint32_t prevTlasSlot0, uint32_t prevTlasSlot1, bool raytraced, bool enabled)
 	: resources(resources), rtCache(rtCache), sceneData(sceneData),
 	  maxHistoryLength(maxHistoryLengthValue), biasCorrectionMode(raytraced ? 2u : 0u) {
 	if (!enabled)
@@ -172,9 +178,9 @@ RtgiDiTemporal::RtgiDiTemporal(DeviceContext& device, Resources& resources,
 	const auto tmp = ensureDiStorages<2>(rtCache, renderExtent, kDiTmpResNames, kRtgiDiReservoirFormat);
 	const auto [hist, histGeneration] = ensureDiHistories<2>(rtCache, renderExtent,
 		kDiHistResNames, kRtgiDiReservoirFormat);
-	const auto [surfHist, surfHistGeneration] = ensureDiHistories<2>(rtCache, renderExtent,
+	const auto [surfHist, surfHistGeneration] = ensureDiHistories<4>(rtCache, renderExtent,
 		kDiSurfHistNames, kRtgiSignalFormat);
-	std::array<uint64_t, 4> initialGenerations{};
+	std::array<uint64_t, 6> initialGenerations{};
 	for (size_t i = 0; i < histGeneration.size(); ++i)
 		initialGenerations[i] = histGeneration[i];
 	for (size_t i = 0; i < surfHistGeneration.size(); ++i)
@@ -189,6 +195,10 @@ RtgiDiTemporal::RtgiDiTemporal(DeviceContext& device, Resources& resources,
 		{"g_normal", HeapSlot{normalSlot}},
 		{"g_histSurf0", HeapSlot{surfHist[0]}},
 		{"g_histSurf1", HeapSlot{surfHist[1]}},
+		{"g_histSurf2", HeapSlot{surfHist[2]}},
+		{"g_histSurf3", HeapSlot{surfHist[3]}},
+		{"g_position", HeapSlot{positionSlot}},
+		{"g_materialSurfaceExtTable", HeapSlot{sceneData.objectMaterialExtSlot()}},
 		{"g_diLights", HeapSlot{diLightSlot}},
 		{"g_outRes0", HeapSlot{tmp[0].storage}},
 		{"g_outRes1", HeapSlot{tmp[1].storage}},
@@ -211,10 +221,11 @@ RtgiDiTemporal::RtgiDiTemporal(DeviceContext& device, Resources& resources,
 			"**单像素重投影（论文口径：`prevPos` 是唯一候选，不做 9 邻域搜索、无 permutation）"
 			" + M 钳制（窗长 × 当帧候选数）+ basic bias correction + "
 			"灯身份 hash 兜底 / 样本年龄上限 32**"
-			"（cur sampled {} {} / hist sampled {} {} / surfHist {} {} / DI lights slot {} / "
+			"（cur sampled {} {} / hist sampled {} {} / surfHist {} {} {} {} / DI lights slot {} / "
 			"tmp {} {} / C2b mode {}（0=Basic 0 射线 / 2=Raytraced 追 previous TLAS；槽 {} {}））",
 			fullExtent.width, fullExtent.height, maxHistoryLength,
 			cur[0].sampled, cur[1].sampled, hist[0], hist[1], surfHist[0], surfHist[1],
+			surfHist[2], surfHist[3],
 			diLightSlot, tmp[0].storage, tmp[1].storage, biasCorrectionMode,
 			prevTlasSlot0, prevTlasSlot1);
 }
@@ -225,7 +236,7 @@ void RtgiDiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pa
 	fullExtent = sizeExtent;
 	// 换代判据（与 `restir_temporal` 同一条）：四张历史图必须同新旧，
 	// 任一代变都算换代（新图内容未定义）。首帧（frameIndex 0）也没有上一帧。
-	std::array<uint64_t, 4> currentGenerations{};
+	std::array<uint64_t, 6> currentGenerations{};
 	for (size_t i = 0; i < kDiAllHistNames.size(); ++i) {
 		const auto* rt = rtCache.find(std::string{std::string{kDiAllHistNames[i]}.c_str()});
 		currentGenerations[i] = rt == nullptr ? 0u : rt->generation;
@@ -278,8 +289,8 @@ void RtgiDiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pa
 
 RtgiDiSpatial::RtgiDiSpatial(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t tlasSlot, uint32_t depthSlot,
-	uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t diLightSlot,
-	vk::Extent2D renderExtent, bool pairwise, bool raytraced, bool enabled) {
+	uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t positionSlot,
+	uint32_t diLightSlot, vk::Extent2D renderExtent, bool pairwise, bool raytraced, bool enabled) {
 	// 🔴 门关 = 首行早退（零分配、零偏移表、零 shader object、零日志）。
 	if (!enabled)
 		return;
@@ -305,6 +316,8 @@ RtgiDiSpatial::RtgiDiSpatial(DeviceContext& device, Resources& resources,
 		{"g_normal", HeapSlot{normalSlot}},
 		{"g_albedo", HeapSlot{albedoSlot}},
 		{"g_metalrough", HeapSlot{metalroughSlot}},
+		{"g_position", HeapSlot{positionSlot}},
+		{"g_materialSurfaceExtTable", HeapSlot{sceneData.objectMaterialExtSlot()}},
 		{"g_diLights", HeapSlot{diLightSlot}},
 		{"g_outRes0", HeapSlot{spatial[0].storage}},
 		{"g_outRes1", HeapSlot{spatial[1].storage}},
@@ -359,8 +372,8 @@ void RtgiDiSpatial::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pas
 RtgiDiFinal::RtgiDiFinal(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t tlasSlot,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-	uint32_t diLightSlot, uint32_t pointEvssmSampleSlot, uint32_t pointEvssmSamplerSlot,
-	vk::Extent2D renderExtent, bool enabled)
+	uint32_t positionSlot, uint32_t diLightSlot, uint32_t pointEvssmSampleSlot,
+	uint32_t pointEvssmSamplerSlot, vk::Extent2D renderExtent, bool enabled)
 	: resources(resources), rtCache(rtCache), sceneData(sceneData) {
 	if (!enabled)
 		return;
@@ -376,7 +389,7 @@ RtgiDiFinal::RtgiDiFinal(DeviceContext& device, Resources& resources,
 	const auto [outHist, outHistGenerations] = ensureDiHistories<1>(rtCache, renderExtent,
 		outHistNames, kRtgiSignalFormat);
 	outHistEpoch = historyGenerationEpoch(std::array<uint64_t, 1>{outHistGenerations[0]});
-	const auto [surfHist, surfHistGenerations] = ensureDiHistories<2>(rtCache, renderExtent,
+	const auto [surfHist, surfHistGenerations] = ensureDiHistories<4>(rtCache, renderExtent,
 		kDiSurfHistNames, kRtgiSignalFormat);
 	(void)surfHistGenerations;
 	// I2 Phase 2：点光策略变体只在 rt_ssp/evssm/hybrid 三档启用；旧 "off"/"rt" 仍吃原版 SPV
@@ -391,6 +404,8 @@ RtgiDiFinal::RtgiDiFinal(DeviceContext& device, Resources& resources,
 		{"g_normal", HeapSlot{normalSlot}},
 		{"g_albedo", HeapSlot{albedoSlot}},
 		{"g_metalrough", HeapSlot{metalroughSlot}},
+		{"g_position", HeapSlot{positionSlot}},
+		{"g_materialSurfaceExtTable", HeapSlot{sceneData.objectMaterialExtSlot()}},
 		{"g_diLights", HeapSlot{diLightSlot}},
 		{"g_out", HeapSlot{outTarget->storage}},
 		{"g_tlas", HeapSlot{tlasSlot}},
@@ -399,6 +414,8 @@ RtgiDiFinal::RtgiDiFinal(DeviceContext& device, Resources& resources,
 		{"g_histOut", HeapSlot{outHist[0]}},
 		{"g_histSurf0", HeapSlot{surfHist[0]}},
 		{"g_histSurf1", HeapSlot{surfHist[1]}},
+		{"g_histSurf2", HeapSlot{surfHist[2]}},
+		{"g_histSurf3", HeapSlot{surfHist[3]}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
 		// 见 initial 那一处的理由：射线起点搬进 TLAS 空间要读 binding 35。
 		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
@@ -429,11 +446,11 @@ RtgiDiFinal::RtgiDiFinal(DeviceContext& device, Resources& resources,
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: di final full-res {}x{} / workgroup 8x8（spatial sampled {} {} / "
 			"DI lights slot {} / TLAS slot {} / out storage {} / **shade 写回 {} {}** / "
-			"时域累积：histOut sampled {} + surfHist {} {}；final-vis = 每帧无条件追 1 根；"
+			"时域累积：histOut sampled {} + surfHist {} {} {} {}；final-vis = 每帧无条件追 1 根；"
 			"点光 spec = {}）",
 			fullExtent.width, fullExtent.height, spatial[0].sampled, spatial[1].sampled,
 			diLightSlot, tlasSlot, outTarget->storage, shade[0].storage, shade[1].storage,
-			outHist[0], surfHist[0], surfHist[1],
+			outHist[0], surfHist[0], surfHist[1], surfHist[2], surfHist[3],
 			policyVariant ? "point_shadow_policy（rt_ssp/evssm/hybrid）" : "原版 rt");
 }
 void RtgiDiFinal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,

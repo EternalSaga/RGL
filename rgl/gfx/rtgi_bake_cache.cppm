@@ -110,6 +110,16 @@ void putLight(std::vector<uint8_t>& b, const GpuLight& l) {
 		putFloat(b, l.params[c]);
 }
 
+/** 逐字段写逐实例静态材质记录（RtgiProbeGridColor 全字段；小端无 padding）。 */
+void putProbeGridColor(std::vector<uint8_t>& b, const RtgiProbeGridColor& c) {
+	putFloat(b, c.r); putFloat(b, c.g); putFloat(b, c.b); putFloat(b, c.pad);
+	putFloat(b, c.diffuseR); putFloat(b, c.diffuseG); putFloat(b, c.diffuseB);
+	putFloat(b, c.specR); putFloat(b, c.specG); putFloat(b, c.specB);
+	putFloat(b, c.roughness); putFloat(b, c.transmission);
+	putU32(b, c.surfaceModel); putU32(b, c.behaviorFlags);
+	putU32(b, c.reserved0); putU32(b, c.reserved1);
+}
+
 /** 逐字段写 vec3（3 个 float）。 */
 void putVec3(std::vector<uint8_t>& b, const glm::vec3& v) {
 	putFloat(b, v.x);
@@ -208,10 +218,10 @@ RtgiGridCacheKey rtgiGridCacheKeyWithVersions(const RtgiBakeInput& input,
 	putU32(b, input.skyNee ? 1u : 0u);
 	putU32(b, input.debugEmitRgbCycle ? 1u : 0u);
 	setGroup(RtgiGridCacheGroup::Bake);
-	// 4 Instances：实例数 + 命中面 baseColor。
+		// 4 Instances：实例数 + 逐实例静态派生材质表（全字段入键；r/g/b 保留 baseColorFactor）。
 	putU32(b, input.instanceCount);
 	for (const auto& c : input.instanceColors)
-		putVec3(b, c);
+		putProbeGridColor(b, c);
 	setGroup(RtgiGridCacheGroup::Instances);
 	// 5 Geometry：逐实例 stride/objectSlot/拓扑/CPU 内容键（**不含 vertexAddress**）。
 	putU32(b, static_cast<uint32_t>(input.instanceGeometries.size()));

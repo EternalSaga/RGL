@@ -80,3 +80,26 @@ float3 rtgiHitNormal(StructuredBuffer<RtgiProbeGridInstance> instances, uint ins
         nw = -nw;
     return nw;
 }
+
+
+/// 命中点的 UV（M1a 顶点 BDA + 硬件重心插值；与探针网格/烘焙同一寻址）。
+/// 顶点布局 = ModelVertex：uv 在偏移 24（float2）；三角形基址 = vaddr + primitiveIndex·3·stride。
+/// @param instances 实例几何表 @param instanceCount 实例数护栏 @param instanceIndex 命中实例
+/// @param primitiveIndex 命中三角形 @param barycentrics 硬件重心 `CommittedTriangleBarycentrics()`
+/// @return 插值 UV（越界实例返回 0）
+float2 rtgiHitUv(StructuredBuffer<RtgiProbeGridInstance> instances, uint instanceCount,
+    uint instanceIndex, uint primitiveIndex, float2 barycentrics)
+{
+    if (instanceIndex >= instanceCount)
+        return float2(0.0, 0.0);
+    const RtgiProbeGridInstance gi = instances[instanceIndex];
+    const uint64_t vaddr = (uint64_t(gi.vertexAddressHi) << 32) | uint64_t(gi.vertexAddressLo);
+    const uint stride = gi.vertexStride;
+    const uint64_t vb = vaddr + uint64_t(primitiveIndex * 3u) * uint64_t(stride);
+    const float2 uv0 = *(float2*)(uint64_t(vb + 24u));
+    const float2 uv1 = *(float2*)(uint64_t(vb + uint64_t(stride) + 24u));
+    const float2 uv2 = *(float2*)(uint64_t(vb + 2u * uint64_t(stride) + 24u));
+    const float b0 = 1.0 - barycentrics.x - barycentrics.y;
+    return float2(b0 * uv0.x + barycentrics.x * uv1.x + barycentrics.y * uv2.x,
+        b0 * uv0.y + barycentrics.x * uv1.y + barycentrics.y * uv2.y);
+}

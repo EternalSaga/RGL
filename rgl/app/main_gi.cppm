@@ -116,7 +116,8 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 		Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 		Swapchain& swapchain, uint32_t gridSamplerSlot, const RtgiTraceSlots& slots,
 		uint32_t depthSlot, uint32_t normalSlot,
-		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t velocitySlot, uint32_t candidates,
+		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t positionSlot,
+		uint32_t velocitySlot, uint32_t candidates,
 		bool spatial, uint32_t spatialSamples, float spatialRadius, uint32_t historyWindow,
 		bool denoiseShape, bool denoiseSplitTail,
 		std::shared_ptr<RtgiDenoiseLive> denoise,
@@ -128,7 +129,7 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 	// 于是"同一帧的 fresh target 在 init 与 temporal 里逐位相同"这条前提有结构保证 ——
 	// 各自 ensure 一份就是给同一张图造两个规格（`checkSpec` 项数对账报漂移的那条红线）。
 	computeRegistry.add(std::make_unique<RtgiRestirInit>(device, resources, rtCache, sceneData,
-		slots, depthSlot, normalSlot, albedoSlot, metalroughSlot, gridSamplerSlot,
+		slots, depthSlot, normalSlot, albedoSlot, metalroughSlot, positionSlot, gridSamplerSlot,
 		swapchain.getRenderExtent(), /*enabled=*/true, candidates),
 		std::string{kRestirInitPassName});
 	// ── 时域复用（第 2 段）：本帧 init 四张 + 上一帧 hist 四张 → 合并 → temporal 四张 ──
@@ -138,7 +139,7 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 	// 窗长（`rtgi.restir_history`）在这里进节点体：它是 shader 侧那个 M 上限的**唯一来源**
 	// （shader 里的 `kMaxHistoryLength` 常量已删），合法域 0..20 的判点也在那个构造函数。
 	computeRegistry.add(std::make_unique<RtgiRestirTemporal>(device, resources, rtCache,
-		sceneData, depthSlot, normalSlot, albedoSlot, metalroughSlot,
+		sceneData, depthSlot, normalSlot, albedoSlot, metalroughSlot, positionSlot,
 		swapchain.getRenderExtent(), /*enabled=*/true, historyWindow, restirWindowLive),
 		std::string{kRestirTemporalPassName});
 	// ── 同帧空间重采样（第 3 段）：temporal 本帧刚写的四张 + 同帧邻居 → spatial 四张 ──
@@ -151,7 +152,7 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 	// shader object（静默）—— 所以两边都吃同一个 bool，而不是各自判。
 	if (spatial)
 		computeRegistry.add(std::make_unique<RtgiRestirSpatial>(device, resources, rtCache,
-			sceneData, slots, depthSlot, normalSlot, albedoSlot, metalroughSlot,
+			sceneData, slots, depthSlot, normalSlot, albedoSlot, metalroughSlot, positionSlot,
 			swapchain.getRenderExtent(),
 			/*enabled=*/true, spatialSamples, spatialRadius),
 			std::string{kRestirSpatialPassName});
@@ -165,7 +166,7 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 	// 那一个）。两边不同源 = 双计（都补 A）或漏计（都不补 A），症状是整体偏亮/偏暗一个与内容
 	// 成比例的常数，而画面照动、VVL 照静默、编译照过。
 	computeRegistry.add(std::make_unique<RtgiRestirResolve>(device, resources, rtCache,
-		sceneData, slots, depthSlot, normalSlot, albedoSlot, metalroughSlot,
+		sceneData, slots, depthSlot, normalSlot, albedoSlot, metalroughSlot, positionSlot,
 		swapchain.getRenderExtent(), /*enabled=*/true,
 		// P1 末位 = 尾的合取（resolve 是否写 `rtgi_hitdist`）。本函数只在 `restir` 为真时被调，
 		// 所以这里传 `denoiseShape` 与图侧 `restir && denoiseShape` 等价；节点体内部经 `rtgiHitDistName`
@@ -231,7 +232,8 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 	RGL::RtgiBake& rtgiBake, uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot,
-	uint32_t metalroughSlot, uint32_t diLightSlot, uint32_t pointEvssmSampleSlot,
+	uint32_t metalroughSlot, uint32_t positionSlot, uint32_t diLightSlot,
+	uint32_t pointEvssmSampleSlot,
 	uint32_t pointEvssmSamplerSlot, vk::Extent2D renderExtent, bool pairwise,
 	bool raytraced, bool enabled) {
 	// 门关 / 图里没有这条 pass = 调用方传 false ⟹ 不注册（结构性零改动）。
@@ -259,24 +261,25 @@ void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
 			"rtgi.di=true 但 RtgiBake 没给出 trace 槽（TLAS）——烘焙没跑 / RtgiBake::run 失败 / "
 			"buildSceneTlas 没跑三者之一；DI 不另建第二份 TLAS");
 	computeRegistry.add(std::make_unique<RtgiDiInitial>(device, resources, rtCache, sceneData,
-		slots->tlas, depthSlot, normalSlot, albedoSlot, metalroughSlot, diLightSlot,
+		slots->tlas, depthSlot, normalSlot, albedoSlot, metalroughSlot, positionSlot, diLightSlot,
 		renderExtent, /*enabled=*/true),
 		std::string{kRtgiDiInitialPassName});
 	// temporal 吃 TAA 区（`prevViewProj`）与当前材质；C2b mode 2 额外吃两枚 previous TLAS
 	// （两枚 AS 描述符槽来自烘焙、地址启动期固定；Basic/Pairwise 也绑合法槽但 shader 不读）。
 	computeRegistry.add(std::make_unique<RtgiDiTemporal>(device, resources, rtCache, sceneData,
-		depthSlot, normalSlot, albedoSlot, metalroughSlot, diLightSlot, renderExtent,
-		kRtgiDiMaxHistoryLength, slots->prevTlas0, slots->prevTlas1, raytraced, /*enabled=*/true),
+		depthSlot, normalSlot, albedoSlot, metalroughSlot, positionSlot, diLightSlot,
+		renderExtent, kRtgiDiMaxHistoryLength, slots->prevTlas0, slots->prevTlas1, raytraced,
+		/*enabled=*/true),
 		std::string{kRtgiDiTemporalPassName});
 	// spatial 吃当前 TLAS（C2b mode 2 的邻居面可见性）+ 自有邻居偏移表。
 	computeRegistry.add(std::make_unique<RtgiDiSpatial>(device, resources, rtCache, sceneData,
-		slots->tlas, depthSlot, normalSlot, albedoSlot, metalroughSlot, diLightSlot, renderExtent,
-		pairwise, raytraced, /*enabled=*/true),
+		slots->tlas, depthSlot, normalSlot, albedoSlot, metalroughSlot, positionSlot, diLightSlot,
+		renderExtent, pairwise, raytraced, /*enabled=*/true),
 		std::string{kRtgiDiSpatialPassName});
 	// final 吃 TLAS：对最终被选中的样本追**恰好一根** final visibility（论文口径，每帧无条件追，
 	// 没有复用窗口 / shortcut）。
 	computeRegistry.add(std::make_unique<RtgiDiFinal>(device, resources, rtCache, sceneData,
-		slots->tlas, depthSlot, normalSlot, albedoSlot, metalroughSlot, diLightSlot,
+		slots->tlas, depthSlot, normalSlot, albedoSlot, metalroughSlot, positionSlot, diLightSlot,
 		pointEvssmSampleSlot, pointEvssmSamplerSlot, renderExtent, /*enabled=*/true),
 		std::string{kRtgiDiFinalPassName});
 }
@@ -427,7 +430,8 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	// `tests/test_render_graph.cppm` 的按名断言兜着）。
 	registerRestirProduction(computeRegistry, device, resources, rtCache, sceneData, swapchain,
 		gridSamplerSlot, *slots, depthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3],
-		velocitySlot, rtgiRestirCandidates, rtgiRestirSpatial, rtgiRestirSpatialSamples,
+		(*gbSlots)[2], velocitySlot, rtgiRestirCandidates, rtgiRestirSpatial,
+		rtgiRestirSpatialSamples,
 		rtgiRestirSpatialRadius, rtgiRestirHistory, denoiseTail, splitTailArm, rtgiDenoise,
 		restirWindowLive);
 	// ── 去噪：à-trous 多轮（同一个类多个实例，round = 表的行号）──
@@ -488,7 +492,7 @@ void registerDiChain(ComputeRegistry& computeRegistry, DeviceContext& device,
 			pointEvssmSamplerSlot = samplers.ensureMaterialClamp();
 		}
 		assembleRtgiDi(computeRegistry, device, resources, rtCache, sceneData, *diBake,
-			diDepthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], diLights,
+			diDepthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], (*gbSlots)[2], diLights,
 			pointEvssmSampleSlot, pointEvssmSamplerSlot,
 			swapchain.getRenderExtent(), rtgiDiPairwise, rtgiDiRaytraced, /*enabled=*/true);
 	}

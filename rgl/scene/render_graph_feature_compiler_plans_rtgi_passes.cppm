@@ -141,8 +141,9 @@ RgPassDesc restirInitPassDesc(const std::string& depthName) {
 		.outputs = {storageWrite(kRestirReservoir0Name), storageWrite(kRestirReservoir1Name),
 			storageWrite(kRestirReservoir2Name), storageWrite(kRestirVarianceName),
 			storageWrite(kRestirSurface0Name), storageWrite(kRestirSurface1Name),
-			storageWrite(kRestirSurface2Name)},
-		.inputs = {depthRead(depthName), sampleRead(kGBufferNormalName)}};
+			storageWrite(kRestirSurface2Name), storageWrite(kRestirSurface3Name)},
+		.inputs = {depthRead(depthName), sampleRead(kGBufferNormalName),
+			sampleRead(kGBufferPositionName)}};
 	appendTlasRead(pass);  // 真的读 g_tlas 的三条之一（表 = appendSceneTlasReads）
 	return pass;
 }
@@ -163,12 +164,13 @@ RgPassDesc restirTemporalPassDesc(const std::string& depthName) {
 		.outputs = {storageWrite(kRestirTemporal0Name), storageWrite(kRestirTemporal1Name),
 			storageWrite(kRestirTemporal2Name), storageWrite(kRestirTemporalMetaName)},
 		.inputs = {depthRead(depthName), sampleRead(kGBufferNormalName),
+			sampleRead(kGBufferPositionName),
 			sampleRead(kRestirReservoir0Name), sampleRead(kRestirReservoir1Name),
 			sampleRead(kRestirReservoir2Name), sampleRead(kRestirVarianceName),
 			sampleRead(kRestirHist0Name), sampleRead(kRestirHist1Name),
 			sampleRead(kRestirHist2Name), sampleRead(kRestirHistMetaName),
 			sampleRead(kRestirSurfaceHist0Name), sampleRead(kRestirSurfaceHist1Name),
-			sampleRead(kRestirSurfaceHist2Name)}};
+			sampleRead(kRestirSurfaceHist2Name), sampleRead(kRestirSurfaceHist3Name)}};
 }
 
 /**
@@ -186,6 +188,7 @@ RgPassDesc restirSpatialPassDesc(const std::string& depthName) {
 		.outputs = {storageWrite(kRestirSpatial0Name), storageWrite(kRestirSpatial1Name),
 			storageWrite(kRestirSpatial2Name), storageWrite(kRestirSpatialMetaName)},
 		.inputs = {depthRead(depthName), sampleRead(kGBufferNormalName),
+			sampleRead(kGBufferPositionName),
 			sampleRead(kGBufferAlbedoName), sampleRead(kRestirTemporal0Name),
 			sampleRead(kRestirTemporal1Name), sampleRead(kRestirTemporal2Name),
 			sampleRead(kRestirTemporalMetaName)}};
@@ -210,7 +213,8 @@ RgPassDesc restirResolvePassDesc(const std::string& depthName, bool spatial,
 			.sizeFrom = std::string{kRtgiFixedName},
 		},
 		.outputs = {storageWrite(kRtgiFixedName), storageWrite(kRtgiFixed2Name)},
-		.inputs = {depthRead(depthName), sampleRead(kGBufferNormalName)}};
+		.inputs = {depthRead(depthName), sampleRead(kGBufferNormalName),
+			sampleRead(kGBufferPositionName)}};
 	// 三条按名可选的输出边（空名 = 本档不发）。承重的是"边在不在"。
 	for (const auto name : {hitDistName, momentsName})
 		if (!name.empty())

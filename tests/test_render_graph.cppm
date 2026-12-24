@@ -3182,7 +3182,7 @@ TEST_CASE("rtgi 生产段 + restir_spatial 的图声明：四条 pass、二十�
 	// 画面照动、compile 照过、VVL 照静默 —— 本行是它唯一的机器判据）。
 	// 🔴 第 2.5 段起第 5/6/7 条 = primary 接收面（判据 ⑦）：它们与 reservoir 四张**同一次 dispatch**
 	//   写（另开一条 pass 重建 P/N/材质 = 第二个 uv/深度纹素口径），条数断言一并覆盖它们。
-	REQUIRE(init.outputs.size() == 7);
+	REQUIRE(init.outputs.size() == 8);
 	for (size_t i = 0; i < kRestirReservoirNames.size(); ++i) {
 		CHECK(init.outputs[i].attachment == std::string{kRestirReservoirNames[i]});
 		CHECK(init.outputs[i].usage == RgUsage::storageImageWrite);
@@ -3211,7 +3211,7 @@ TEST_CASE("rtgi 生产段 + restir_spatial 的图声明：四条 pass、二十�
 	// 🔴 判的是条数而不是"每条都在"：条数少一条的形态是"某张图根本没接"，
 	// 而 `inputIndexOf` 逐条查在漏接**同一张**时也会红，两者等价；但条数断言额外能抓
 	// "多接一条"（多一条边 = 节点体多一条没映射的描述符，VVL 报布局不符）。
-	REQUIRE(temporal.inputs.size() == 13);
+	REQUIRE(temporal.inputs.size() == 15);
 	CHECK(inputIndexOf(temporal, std::string{kDepthName}) != static_cast<size_t>(-1));
 	CHECK(inputIndexOf(temporal, std::string{kGBufferNormalName}) != static_cast<size_t>(-1));
 	for (const auto name : kRestirInitImageNames)
@@ -3260,7 +3260,7 @@ TEST_CASE("rtgi 生产段 + restir_spatial 的图声明：四条 pass、二十�
 	}
 	// 输入 = depth + normal + **albedo**（材质相似）+ temporal 四张 + **scene_tlas/asRead**（P3a2a）= **8 条**。
 	// 🔴 判条数不判"每条都在"的理由逐字同 temporal 那段（条数断言额外能抓"多接一条"）。
-	REQUIRE(spatial.inputs.size() == 8);
+	REQUIRE(spatial.inputs.size() == 9);
 	CHECK(spatial.inputs.back().attachment == std::string{kSceneTlasResourceName});
 	CHECK(spatial.inputs.back().usage == RgUsage::asRead);
 	CHECK(inputIndexOf(spatial, std::string{kDepthName}) != static_cast<size_t>(-1));
@@ -3342,14 +3342,15 @@ TEST_CASE("rtgi 生产段 + restir_spatial 的图声明：四条 pass、二十�
 	// 🔴 期望值**不抄 `restirCommits(true)`**（抄它 = 恒真断言，那张表整个写错也测不出来 ——
 	//   正是「单一来源不承重、访问路径必须消费那个来源」那条反的形态）。这里按
 	//   "哪张源该进哪张目的"这条**语义**独立写死，表与语义不一致就红。
-	constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kWantCommits{{
+	constexpr std::array<std::pair<std::string_view, std::string_view>, 8> kWantCommits{{
 		{kRestirSpatial0Name, kRestirHist0Name},
 		{kRestirSpatial1Name, kRestirHist1Name},
 		{kRestirSpatial2Name, kRestirHist2Name},
 		{kRestirSpatialMetaName, kRestirHistMetaName},
 		{kRestirSurface0Name, kRestirSurfaceHist0Name},
 		{kRestirSurface1Name, kRestirSurfaceHist1Name},
-		{kRestirSurface2Name, kRestirSurfaceHist2Name}}};
+		{kRestirSurface2Name, kRestirSurfaceHist2Name},
+		{kRestirSurface3Name, kRestirSurfaceHist3Name}}};
 	// 🔴 判据 ⑧ 的另一半（标准 ST-ReSTIR）：spatial 门开时前四条提交的源必须是 **spatial**
 	// 四张（下一帧 temporal 读上一帧最终结果；规格 §6.1 的帧末 blit 源），**不许**退回 temporal。退回的症状 = spatial 每帧照跑、画面照动、VVL 照静默，
 	// 但跨帧累积又变成 temporal-only —— 正是这条测试要抓的"看起来改了、实际没改"。
@@ -3411,7 +3412,7 @@ TEST_CASE("rtgi.restir_spatial 的门控：门关 = spatial 的 pass 与四张�
 		// depth + 四张 reservoir 面 + gbuffer_normal（第 5 刀：NEE 项要 cosθ）。
 		// 🔴 normal **恒在**，不按 `rtgi.sky_nee` 分叉（节点体的描述符也恒绑）——
 		// 图边与描述符是两条独立的路，两边同进同退才不会漂（见 restirResolveImageNames 那段）。
-		REQUIRE(resolve.inputs.size() == 11);  // 含 P3a2a 的 scene_tlas/asRead
+		REQUIRE(resolve.inputs.size() == 12);  // 含 P3a2a 的 scene_tlas/asRead
 		CHECK(inputIndexOf(resolve, std::string{kGBufferNormalName}) != static_cast<size_t>(-1));
 		for (const auto name : kRestirTemporalImageNames)
 			CHECK(inputIndexOf(resolve, std::string{name}) != static_cast<size_t>(-1));
@@ -3461,7 +3462,7 @@ TEST_CASE("rtgi.restir_spatial 的门控：门关 = spatial 的 pass 与四张�
 			!= b.attachments.end());
 	{
 		const auto& resolve = b.passes[passIndexOf(b, kRestirResolvePassName)];
-		REQUIRE(resolve.inputs.size() == 11);   // depth + 四张 + normal（第 5 刀）+ scene_tlas/asRead（P3a2a）
+		REQUIRE(resolve.inputs.size() == 12);   // depth + 四张 + normal + position(A3c) + scene_tlas/asRead（P3a2a）
 		for (const auto name : kRestirSpatialImageNames)
 			CHECK(inputIndexOf(resolve, std::string{name}) != static_cast<size_t>(-1));
 		for (const auto name : kRestirTemporalImageNames)
@@ -4917,8 +4918,9 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 		std::printf("DI reservoir 附件 %s 格式 = %s\n", std::string{name}.c_str(),
 			att->format.c_str());
 	}
-	for (const auto name : {kRtgiDiSurf0Name, kRtgiDiSurf1Name, kRtgiDiSurfHist0Name,
-	         kRtgiDiSurfHist1Name, kRtgiDiOutName, kRtgiDiOutHistName}) {
+	for (const auto name : {kRtgiDiSurf0Name, kRtgiDiSurf1Name, kRtgiDiSurf2Name,
+	         kRtgiDiSurf3Name, kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name,
+	         kRtgiDiSurfHist2Name, kRtgiDiSurfHist3Name, kRtgiDiOutName, kRtgiDiOutHistName}) {
 		const auto att = attachOf(on, name);
 		REQUIRE(att != on.attachments.end());
 		CHECK(att->format == std::string{kRtgiSignalFormat});
@@ -4927,13 +4929,14 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	for (const auto name : {kRtgiDiRes0Name, kRtgiDiRes1Name, kRtgiDiTmpRes0Name,
 	         kRtgiDiTmpRes1Name, kRtgiDiSpatialRes0Name, kRtgiDiSpatialRes1Name,
 	         kRtgiDiShadeRes0Name, kRtgiDiShadeRes1Name, kRtgiDiSurf0Name, kRtgiDiSurf1Name,
-	         kRtgiDiOutName}) {
+	         kRtgiDiSurf2Name, kRtgiDiSurf3Name, kRtgiDiOutName}) {
 		const auto att = attachOf(on, name);
 		CHECK(att->storageImage == true);
 		CHECK(att->history == false);
 	}
 	for (const auto name : {kRtgiDiHistRes0Name, kRtgiDiHistRes1Name, kRtgiDiSurfHist0Name,
-	         kRtgiDiSurfHist1Name, kRtgiDiOutHistName}) {
+	         kRtgiDiSurfHist1Name, kRtgiDiSurfHist2Name, kRtgiDiSurfHist3Name,
+	         kRtgiDiOutHistName}) {
 		const auto att = attachOf(on, name);
 		CHECK(att->storageImage == false);
 		CHECK(att->history == true);
@@ -4944,19 +4947,21 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(init.kind == RgPassKind::compute);
 	CHECK(init.state == std::string{kRtgiDiInitialPassName});
 	CHECK(init.compute.sizeFrom == std::string{kRtgiDiRes0Name});
-	REQUIRE(init.outputs.size() == 4);
+	REQUIRE(init.outputs.size() == 6);
 	CHECK(init.outputs[0].attachment == std::string{kRtgiDiRes0Name});
 	CHECK(init.outputs[1].attachment == std::string{kRtgiDiRes1Name});
 	CHECK(init.outputs[2].attachment == std::string{kRtgiDiSurf0Name});
 	CHECK(init.outputs[3].attachment == std::string{kRtgiDiSurf1Name});
+	CHECK(init.outputs[4].attachment == std::string{kRtgiDiSurf2Name});
+	CHECK(init.outputs[5].attachment == std::string{kRtgiDiSurf3Name});
 	for (const auto& o : init.outputs)
 		CHECK(o.usage == RgUsage::storageImageWrite);
-	REQUIRE(init.inputs.size() == 6);
-	for (size_t i = 0; i < 4; ++i)
+	REQUIRE(init.inputs.size() == 7);
+	for (size_t i = 0; i < 5; ++i)
 		CHECK(init.inputs[i].usage == RgUsage::sampleRead);
 	// P3a2c1：灯 buffer 的 storageRead 追加在 G-buffer 之后、AS 读边之前。
-	CHECK(init.inputs[4].attachment == std::string{kDiLightBufferResourceName});
-	CHECK(init.inputs[4].usage == RgUsage::storageRead);
+	CHECK(init.inputs[5].attachment == std::string{kDiLightBufferResourceName});
+	CHECK(init.inputs[5].usage == RgUsage::storageRead);
 	CHECK(init.inputs.back().attachment == std::string{kSceneTlasResourceName});
 	CHECK(init.inputs.back().usage == RgUsage::asRead);
 	// temporal：输出 2 张 tmp；输入 = 本帧 reservoir ×2 + 上一帧 reservoir ×2 + G-buffer ×4
@@ -4970,14 +4975,15 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(temp.outputs[1].attachment == std::string{kRtgiDiTmpRes1Name});
 	for (const auto& o : temp.outputs)
 		CHECK(o.usage == RgUsage::storageImageWrite);
-	REQUIRE(temp.inputs.size() == 11);
+	REQUIRE(temp.inputs.size() == 14);
 	for (size_t i = 0; i + 1 < temp.inputs.size(); ++i)
 		CHECK(temp.inputs[i].usage == RgUsage::sampleRead);
 	// P3a2c1：temporal 也读灯 buffer（binding 8）；它没有 AS 读边（上一轮 ring 是 P3a2c2）。
 	CHECK(temp.inputs.back().attachment == std::string{kDiLightBufferResourceName});
 	CHECK(temp.inputs.back().usage == RgUsage::storageRead);
 	for (const auto name : {kRtgiDiRes0Name, kRtgiDiRes1Name, kRtgiDiHistRes0Name,
-	         kRtgiDiHistRes1Name, kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name})
+	         kRtgiDiHistRes1Name, kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name,
+	         kRtgiDiSurfHist2Name, kRtgiDiSurfHist3Name})
 		CHECK(inputIndexOf(temp, std::string{name}) != static_cast<size_t>(-1));
 	// 反向：temporal 不读 tmp（它是自己的输出）、不读 spatial/out。
 	CHECK(inputIndexOf(temp, std::string{kRtgiDiTmpRes0Name}) == static_cast<size_t>(-1));
@@ -4996,7 +5002,7 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(spat.outputs[1].attachment == std::string{kRtgiDiSpatialRes1Name});
 	for (const auto& o : spat.outputs)
 		CHECK(o.usage == RgUsage::storageImageWrite);
-	REQUIRE(spat.inputs.size() == 8);
+	REQUIRE(spat.inputs.size() == 9);
 	for (size_t i = 0; i + 2 < spat.inputs.size(); ++i)
 		CHECK(spat.inputs[i].usage == RgUsage::sampleRead);
 	CHECK(spat.inputs[spat.inputs.size() - 2].attachment
@@ -5023,7 +5029,7 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(fin.outputs[2].attachment == std::string{kRtgiDiShadeRes1Name});
 	for (const auto& o : fin.outputs)
 		CHECK(o.usage == RgUsage::storageImageWrite);
-	REQUIRE(fin.inputs.size() == 11);
+	REQUIRE(fin.inputs.size() == 14);
 	for (size_t i = 0; i + 2 < fin.inputs.size(); ++i)
 		CHECK(fin.inputs[i].usage == RgUsage::sampleRead);
 	CHECK(fin.inputs[fin.inputs.size() - 2].attachment
@@ -5034,7 +5040,8 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	CHECK(inputIndexOf(fin, std::string{kRtgiDiSpatialRes0Name}) != static_cast<size_t>(-1));
 	CHECK(inputIndexOf(fin, std::string{kRtgiDiSpatialRes1Name}) != static_cast<size_t>(-1));
 	// 直出时域累积：final 读上一帧累积色 + 上一帧表面历史（重投影/表面匹配）。
-	for (const auto name : {kRtgiDiOutHistName, kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name})
+	for (const auto name : {kRtgiDiOutHistName, kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name,
+	         kRtgiDiSurfHist2Name, kRtgiDiSurfHist3Name})
 		CHECK(inputIndexOf(fin, std::string{name}) != static_cast<size_t>(-1));
 	for (const auto name : {kRtgiDiRes0Name, kRtgiDiRes1Name, kRtgiDiTmpRes0Name,
 	         kRtgiDiTmpRes1Name})

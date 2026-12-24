@@ -774,19 +774,21 @@ static_assert(kRestirTemporalImageNames.size() == kRestirHistImageNames.size(),
 export inline constexpr std::string_view kRestirSurface0Name = "restir_surface0";
 export inline constexpr std::string_view kRestirSurface1Name = "restir_surface1";
 export inline constexpr std::string_view kRestirSurface2Name = "restir_surface2";
+export inline constexpr std::string_view kRestirSurface3Name = "restir_surface3";
 export inline constexpr std::string_view kRestirSurfaceHist0Name = "restir_surface_hist0";
 export inline constexpr std::string_view kRestirSurfaceHist1Name = "restir_surface_hist1";
 export inline constexpr std::string_view kRestirSurfaceHist2Name = "restir_surface_hist2";
+export inline constexpr std::string_view kRestirSurfaceHist3Name = "restir_surface_hist3";
 
-/// init 的第 5/6/7 张输出（当前帧 primary 接收面）。🔴 **不在** `kRestirInitImageNames` 里：
-/// 那张表是"一个 reservoir 的四张面"，消费者按 `restirGiPackPoint / PackFacing /
-/// PackIncidence` + 元数据的下标寻址；
-/// 接收面是**另一个概念**（primary 的法向 vs reservoir 里那个 secondary 样本的法向同名不同物）。
-export inline constexpr std::array<std::string_view, 3> kRestirSurfaceImageNames{
-    kRestirSurface0Name, kRestirSurface1Name, kRestirSurface2Name};
-/// 接收面的三张历史图（与 `kRestirSurfaceImageNames` 逐位配对）。
-export inline constexpr std::array<std::string_view, 3> kRestirSurfaceHistImageNames{
-    kRestirSurfaceHist0Name, kRestirSurfaceHist1Name, kRestirSurfaceHist2Name};
+/// init 的第 5/6/7/8 张输出（当前帧 primary 接收面）。🔴 **不在** `kRestirInitImageNames` 里：
+/// 接收面是另一个概念；A3c 起四张 = (pos/viewDepth, normal/valid, diffuse+roughness,
+/// specBase+meta)，历史同布局。
+export inline constexpr std::array<std::string_view, 4> kRestirSurfaceImageNames{
+    kRestirSurface0Name, kRestirSurface1Name, kRestirSurface2Name, kRestirSurface3Name};
+/// 接收面的四张历史图（与 `kRestirSurfaceImageNames` 逐位配对）。
+export inline constexpr std::array<std::string_view, 4> kRestirSurfaceHistImageNames{
+    kRestirSurfaceHist0Name, kRestirSurfaceHist1Name, kRestirSurfaceHist2Name,
+    kRestirSurfaceHist3Name};
 
 /// 第 2 段新增的 compute pass / state 名。
 /** ReSTIR DI Stage 4b：final shading 直出图（full-res RGBA16F；deferred light binding 57 消费）。 */
@@ -840,9 +842,13 @@ export inline constexpr std::string_view kRtgiDiHistRes1Name = "rtgi_di_hist_res
  *  correction 的"上一帧面"求值原料。🔴 有效性只看 surf0.w。 */
 export inline constexpr std::string_view kRtgiDiSurf0Name = "rtgi_di_surf0";
 export inline constexpr std::string_view kRtgiDiSurf1Name = "rtgi_di_surf1";
+export inline constexpr std::string_view kRtgiDiSurf2Name = "rtgi_di_surf2";
+export inline constexpr std::string_view kRtgiDiSurf3Name = "rtgi_di_surf3";
 /** 上一帧表面历史（`history = true`，写者 = 帧末 `rtgi_di_commit_surf*` blit）。 */
 export inline constexpr std::string_view kRtgiDiSurfHist0Name = "rtgi_di_surf_hist0";
 export inline constexpr std::string_view kRtgiDiSurfHist1Name = "rtgi_di_surf_hist1";
+export inline constexpr std::string_view kRtgiDiSurfHist2Name = "rtgi_di_surf_hist2";
+export inline constexpr std::string_view kRtgiDiSurfHist3Name = "rtgi_di_surf_hist3";
 /** ReSTIR DI 的四条 pass 名 / compute 注册表 state 名（图序 = initial → temporal → spatial → final）。 */
 export inline constexpr std::string_view kRtgiDiInitialPassName = "rtgi_di_initial";
 export inline constexpr std::string_view kRtgiDiTemporalPassName = "rtgi_di_temporal";

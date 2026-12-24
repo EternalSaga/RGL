@@ -372,15 +372,13 @@ std::expected<void, Error> RtgiSurfaceBake::Impl::createShaderObject(
  */
 void RtgiSurfaceBake::Impl::uploadStaticInputs(const RtgiSurfaceBakeInput& input,
 	const SkyTableData& sky, const SurfaceBakeSizes& sizes) {
-	std::vector<RtgiProbeGridColor> colors(input.instanceCount);
+	const std::vector<RtgiProbeGridColor>& colors = input.instanceColors;
 	std::vector<RtgiProbeGridInstance> instances(input.instanceCount);
 	std::vector<RtgiProbeGridMask> masks(input.instanceCount);
 	for (uint32_t i = 0; i < input.instanceCount; ++i) {
-		const glm::vec3& c = input.instanceColors[i];
 		const RtgiInstanceGeometry& g = input.instanceGeometries[i];
 		const RtgiInstanceMask& m = input.instanceMasks[i];
 		// 🔴 指定初始化（债-118：位置聚合初始化让"同类型换序"静默不红）
-		colors[i] = RtgiProbeGridColor{.r = c.x, .g = c.y, .b = c.z, .pad = 0.0f};
 		instances[i] = RtgiProbeGridInstance{
 			.vertexAddressLo = static_cast<uint32_t>(g.vertexAddress & 0xFFFFFFFFu),
 			.vertexAddressHi = static_cast<uint32_t>(g.vertexAddress >> 32),

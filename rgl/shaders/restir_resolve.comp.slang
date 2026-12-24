@@ -190,6 +190,8 @@ import scene;       // worldFromDepth（binding 22 头区）+ octDecode + readSc
                     // + sceneToRtSpace（binding 35；与 RT 样本混算时才搬接收面）
 import rtgi_units;  // toRadiance（E→L 的唯一换算点）
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
+import material_transport;  // A3c：SurfaceMaterial / MaterialCompatibility 传输契约
+import material_surface; // A3c：G-buffer 事实 + ObjectMaterialExt → 统一派生 SurfaceMaterial
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 13 个 4B 槽、零 padding、52B；尺寸契约单一落点 = 反射生成物。
@@ -288,9 +290,8 @@ struct RestirResolvePush
 // 少了什么、为什么少 → 下面 binding 17 的声明处与 `main` 末尾那对写点。
 // 🔴 无条件声明（SPV 里恒有这条 binding），写不写由 `push.splitTail` 决定 —— 与 15 同形。
 [[vk::binding(16, 0)]] RWTexture2D<float4> g_out3;
-// （债-204，2026-11-22：原 binding 17 = spec 路方差 `rtgi_fixed_variance_spec` 已随 spec 链
-//  一起摘除；号位留洞不复用。今天 `g_out3` 是本 pass 唯一的方差出口，载荷 = **diffuse 交付域**
-//  的方差。换算式与"为什么不是二阶矩" → `main` 末尾 `g_out3` 写点的注释。）
+// A3c：当前像素 objectIndex（gbuffer_position.w）；材质扩展表经 material_surface binding 54。
+[[vk::binding(17, 0)]] Texture2D<float4> g_position;
 
 [[vk::push_constant]] RestirResolvePush push;
 
@@ -379,8 +380,9 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 材质与 V（GGX 的两条新入参）。材质取**与 P/N 同一个纹素**（块左上），口径逐字同
     // init/temporal/spatial；V = 表面指向相机，逐字同 `light.frag` 的 `normalize(eyePos - P)`。
     const float4 metalrough = g_metalrough.Load(int3(gpix, 0));
-    const RestirGiMaterial material = restirGiMakeMaterial(
-        g_albedo.Load(int3(gpix, 0)).rgb, metalrough.r, metalrough.g);
+    const uint objectIndex = uint(g_position.Load(int3(gpix, 0)).w + 0.5);
+    const RestirGiMaterial material = restirGiMakeMaterial(surfaceMaterialFromExt(
+        g_albedo.Load(int3(gpix, 0)).rgb, metalrough, readSurfaceMaterialExt(objectIndex)));
     const float3 V = normalize(readSceneEyePos() - P);
 
     // ── final shading（规格口径：出射 radiance）─────────────────────────────────────────
@@ -418,7 +420,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         g_initial2.Load(int3(px, 0)));
     const bool initialValid = restirGiIsValid(initial);
     const bool initialSky = restirGiUnpackSkyFlag(g_initialMeta.Load(int3(px, 0)));
-    const float3 diffuseScale = material.albedo * (1.0 - material.metallic);
+    const float3 diffuseScale = material.diffuseBase;
     float3 O;
     float3 diffuseO = float3(0.0, 0.0, 0.0);
     float3 specularO = float3(0.0, 0.0, 0.0);
@@ -435,9 +437,9 @@ void main(uint3 tid : SV_DispatchThreadID)
         const RestirGiBrdfSplit finalRough = restirGiBrdfSplit(N, V, finalDir, roughMaterial);
         const RestirGiBrdfSplit initialRough = restirGiBrdfSplit(N, V, initialDir, roughMaterial);
         const float finalWeight = 1.0 - restirGiMisWeight(
-            finalRough, finalTrue, material.albedo, material.metallic);
+            finalRough, finalTrue, material.diffuseBase);
         const float initialWeight = restirGiMisWeight(
-            initialRough, initialTrue, material.albedo, material.metallic);
+            initialRough, initialTrue, material.diffuseBase);
         const float3 finalRadiance = restirGiShade(reservoir) * visibility;
         const float3 initialRadiance = restirGiShade(initial);
         // 自研尾的 `O` 保持**逐位同**改前算式（它是 `rtgi_fixed` 的唯一写者，背后挂着
@@ -528,7 +530,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     //   转 YCoCg，不再做除法（除法放这里 = 用同一个样本的 BRDF，不会在材质边缘错配）。
      //   ⚠ `splitTail` 这一档下面另有**两条**写点（`g_out2` 的 else-if 与 `g_out3`），
      //   别把上面几行当成"第三档只多一张图"读 —— 那是 P2a 的形态。
-    const float3 F0 = lerp(float3(0.04, 0.04, 0.04), material.albedo, material.metallic);
+    const float3 F0 = material.specBase;
     const float3 specularDemod = specularO / max(F0, float3(0.01, 0.01, 0.01));
     // 🔴 三档而不是两档（P2a 第 2 步）：外部臂（`splitSpecular`）与自研分通道档（`splitTail`）
     //   都要 `g_out = diffuseDemod`，但 `g_out2` / `g_out3` 的语义不同（见下面那两段）。

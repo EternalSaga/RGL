@@ -569,17 +569,15 @@ TEST_CASE("restir_spatial 的绑定面：15 条、号升序（12 空号已让给
 	// 号写死而**不查生成物**：查它就是恒真断言（本项目「单一来源不承重、访问路径必须消费
 	// 那个来源」那条反的形态）——这里判的是"shader 侧的号与我声明的一致"。
 	const auto b = computeBindings("restir_spatial.comp.slang");
-	REQUIRE(b.size() == 25);   // 14 条真资源 + sceneHeader + 10 条 scene 声明的 ConstantBuffer
-	const std::array<std::pair<std::string_view, uint32_t>, 15> want{{
+	REQUIRE(b.size() == 27);   // 16 条真资源 + 11 条 scene 声明 ConstantBuffer
+	const std::array<std::pair<std::string_view, uint32_t>, 16> want{{
 		{"g_depth", 0}, {"g_normal", 1},
 		{"g_src0", 2}, {"g_src1", 3}, {"g_src2", 4}, {"g_srcMeta", 5},
 		{"g_out0", 6}, {"g_out1", 7}, {"g_out2", 8}, {"g_outMeta", 9},
 		{"g_tlas", 10}, {"g_albedo", 11},
-		// 标准 BRDF target（2026-11-11）：金属度/粗糙度。12 号原先**空着**（本表按任务书取 13），
-		// 现在由它填上——所以本用例的名字写"号升序"而不是"无洞"（上面那条通用用例判严格升序）。
 		{"g_metalrough", 12},
-		// 邻居偏移表（8192 项低差异圆盘，节点体构造期生成的 host-visible buffer）。
 		{"g_neighborOffsets", 13},
+		{"g_position", 14},  // A3c：objectIndex 来源（gbuffer_position.w）
 		{"sceneHeader", 22}}};
 	for (unsigned i = 0; i < want.size(); ++i) {
 		INFO("binding[" << i << "]=" << b[i].name << "@" << b[i].binding);
@@ -624,9 +622,9 @@ TEST_CASE("restir_resolve 的绑定面：17 条真资源 + scene 声明的 Const
 	//   "没有 sceneTaa"（那是拿 SPV 的语义要求这张表，会红一条没有含义的错）。
 	//   "resolve 不吃跨帧矩阵"这条主张的机器落点在 `tests/test_restir_gi.cppm` 的源树契约。
 	const auto b = computeBindings("restir_resolve.comp.slang");
-	REQUIRE(b.size() == 28);   // 18 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist
-	                           // + P2a/P2b 的两张方差）+ 10 条 scene* ConstantBuffer + rtgiParams
-	const std::array<std::pair<std::string_view, uint32_t>, 18> want{{
+	REQUIRE(b.size() == 30);   // 19 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist
+	                           // + P2a/P2b 的两张方差 + A3c g_position）+ 11 条 scene* ConstantBuffer + rtgiParams
+	const std::array<std::pair<std::string_view, uint32_t>, 19> want{{
 		{"g_depth", 0},
 		{"g_reservoir0", 1}, {"g_reservoir1", 2}, {"g_reservoir2", 3},
 		{"g_out", 4}, {"g_out2", 5},
@@ -645,6 +643,7 @@ TEST_CASE("restir_resolve 的绑定面：17 条真资源 + scene 声明的 Const
 		// + 门关档别名到 `rtgi_fixed2` 的槽 + 靠 push 位 `splitTail` 一次都不写），所以这里也
 		// **不**按门分叉：SPV 恒声明，mapping 恒覆盖。
 		{"g_out3", 16},
+		{"g_position", 17},   // A3c：objectIndex 来源
 		{"sceneHeader", 22}}};  // 第 5 刀：worldFromDepth 的 skyInvVP
 	for (unsigned i = 0; i < want.size(); ++i) {
 		INFO("binding[" << i << "]=" << b[i].name << "@" << b[i].binding);
@@ -683,7 +682,7 @@ TEST_CASE("restir_init 的绑定面：体场 rtgiGrid0..8 (36..44) 只读 + rtgi
 	// 表里另有 64..72（同模块声明的自发光场）：本 pass 不调用 → SPIR-V DCE → 产品映射不烘，
 	// 但反射表是**声明面**（同 `import scene` 的 28..32 先例），所以总数 = 旧 28 + 19。
 	const auto b = computeBindings("restir_init.comp.slang");
-	REQUIRE(b.size() == 47);
+	REQUIRE(b.size() == 52);
 	for (uint32_t i = 0; i < 9; ++i) {
 		const std::string name = "rtgiGrid" + std::to_string(i);
 		const auto it = std::ranges::find(b, name, &RgComputeBinding::name);

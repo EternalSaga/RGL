@@ -87,7 +87,9 @@ import lights;            // GpuLight（DI buffer 的元素契约；24 号绑定
 import rtgi_di_light;     // DiLight / DiLightSample / diSample* / diLightTargetPdf
 import rtgi_di_reservoir; // DiReservoir / pack / finalize（Stage 4a 的归一化提前点）
 import rtgi_hemi;         // hashU / u01（确定性随机数）
-import restir_gi;         // RestirGiMaterial / restirGiMakeMaterial / restirGiLuminance
+import restir_gi;         // RestirGiMaterial / restirGiMakeMaterial / restirGiLuminance / Surface 打包
+import material_transport;  // A3c：SurfaceMaterial / MaterialCompatibility 传输契约
+import material_surface;  // A3c：G-buffer 事实 + ObjectMaterialExt → 统一派生 SurfaceMaterial
 
 struct RtgiDiInitialPush
 {
@@ -107,6 +109,10 @@ struct RtgiDiInitialPush
 [[vk::binding(7, 0)]] RWTexture2D<uint4> g_outRes1;
 [[vk::binding(8, 0)]] RWTexture2D<float4> g_outSurf0;
 [[vk::binding(9, 0)]] RWTexture2D<float4> g_outSurf1;
+// A3c：表面历史第 2 张材质切片（diffuseBase+roughness / specBase+meta）与 objectIndex 来源。
+[[vk::binding(10, 0)]] Texture2D<float4> g_position;
+[[vk::binding(11, 0)]] RWTexture2D<float4> g_outSurf2;
+[[vk::binding(12, 0)]] RWTexture2D<float4> g_outSurf3;
 
 [[vk::push_constant]] RtgiDiInitialPush push;
 
@@ -130,8 +136,11 @@ void main(uint3 tid : SV_DispatchThreadID)
         // "M 随机大数 / 表面视深随机"的假历史）。
         g_outRes0[p] = uint4(0u, 0u, 0u, 0u);
         g_outRes1[p] = uint4(0u, 0u, 0u, 0u);
-        g_outSurf0[p] = float4(0.0, 0.0, 0.0, 0.0);
-        g_outSurf1[p] = float4(0.0, 0.0, 0.0, 0.0);
+        const RestirGiSurface noSurface = restirGiEmptySurface();
+        g_outSurf0[p] = restirGiPackSurface0(noSurface);
+        g_outSurf1[p] = restirGiPackSurface1(noSurface);
+        g_outSurf2[p] = restirGiPackSurface2(noSurface);
+        g_outSurf3[p] = restirGiPackSurface3(noSurface);
         return;
     }
 
@@ -139,17 +148,26 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float3 P = worldFromDepth(uv, d);
     const float3 N = octDecode(g_normal.Load(int3(p, 0)));
     const float3 V = normalize(readSceneEyePos() - P);
-    const RestirGiMaterial material = restirGiMakeMaterial(
+    const uint objectIndex = uint(g_position.Load(int3(p, 0)).w + 0.5);
+    const RestirGiMaterial material = restirGiMakeMaterial(surfaceMaterialFromExt(
         g_albedo.Load(int3(p, 0)).rgb,
-        g_metalrough.Load(int3(p, 0)).r,   // .r = metallic
-        g_metalrough.Load(int3(p, 0)).g);  // .g = roughness
+        g_metalrough.Load(int3(p, 0)),
+        readSurfaceMaterialExt(objectIndex)));
 
-    // ── 本帧表面历史（Stage 4c-1 契约：surf0 = (P, valid)、surf1 = (N, viewDepth)）──
+    // ── 本帧表面历史（A3c：与 GI 同四张布局：pos/viewDepth、normal/valid、diffuse+rough、spec+meta）──
     // 🔴 在灯采样之前写：reservoir 无效（无选中）时表面仍然存在，temporal 的重投影校验
     //    不能因为"这个像素没选中灯"就把表面历史当无效。
     const float viewDepth = sceneViewDepth(P);
-    g_outSurf0[p] = float4(P, 1.0);
-    g_outSurf1[p] = float4(N, viewDepth);
+    RestirGiSurface primarySurface;
+    primarySurface.pos = P;
+    primarySurface.nrm = N;
+    primarySurface.material = material;
+    primarySurface.viewDepth = viewDepth;
+    primarySurface.valid = true;
+    g_outSurf0[p] = restirGiPackSurface0(primarySurface);
+    g_outSurf1[p] = restirGiPackSurface1(primarySurface);
+    g_outSurf2[p] = restirGiPackSurface2(primarySurface);
+    g_outSurf3[p] = restirGiPackSurface3(primarySurface);
 
     const uint pixelIndex = tid.y * push.fullW + tid.x;
     const float selectionPdf = 1.0 / float(max(push.maxLights, 1u));

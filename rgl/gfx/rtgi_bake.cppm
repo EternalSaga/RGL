@@ -535,6 +535,8 @@ export struct RtgiTraceSlots {
 	 * BDA/步长只在这张表里。同 `colors` 一条理由：不另建第二份表。
 	 */
 	uint32_t instances = 0;
+	/// 逐实例 MASK/材质纹理索引表（`RtgiProbeGridMask`，slotSpecs[13]；A3c-4 命中面 baseColor 纹理 tint 与 alpha）。
+	uint32_t masks = 0;
 	/**
 	 * 实例数（= `RtgiBakeInput::instanceCount`，也是上面两张表的颜色/实例长度）。
 	 * 为什么随槽号一起给：shader 侧解法向要**越界守卫**（`instanceIndex ≥ 本值` 就不读表），
@@ -562,11 +564,11 @@ export struct RtgiBakeInput {
 	/** TLAS 实例数（= `RtAssembly::tlasWorldMatrices().size()`；颜色表长度必须等于它）。 */
 	uint32_t instanceCount = 0;
 	/**
-	 * instanceIndex（= objectSlot，决定 A 的稠密排布）→ 命中辐照度（决定 C：baseColor，
-	 * **线性域**）。装配层从 `view<MeshRef, MaterialRef>` → `AssetTable::getMaterial` 取，
-	 * 与闭式侧读的 `rgl/data/presets/procedural_presets.lua` 同一来源（引擎吃 build 副本）。
+	 * instanceIndex（= objectSlot，决定 A 的稠密排布）→ 静态派生材质表（A3c：r/g/b 保留
+	 * baseColorFactor 兼容旧 GT；diffuse/spec/roughness/model/flags 来自 MaterialLobes）。
+	 * 装配层从 `MaterialAsset`（canonical + SurfaceModel + wet_film）派生；不含纹理/UV（债-169）。
 	 */
-	std::vector<glm::vec3> instanceColors;
+	std::vector<RtgiProbeGridColor> instanceColors;
 	/** M1：每实例的几何访问信息（命中处读 UV 的唯一来源）；长度必须 = instanceCount。 */
 	std::vector<RtgiInstanceGeometry> instanceGeometries;
 	/**
@@ -732,9 +734,9 @@ export inline GridScanResult gridScanIssues(const std::vector<float>& cells,
 export inline constexpr std::string_view kRtgiProbeGridSpvPath
 	= "generated_shaders/rtgi_probe_grid.comp.spv";
 /** RTGI 网格缓存载荷格式版本（只有磁盘字节布局/头部字段变才抬）。 */
-export inline constexpr uint32_t kRtgiGridCacheFormatVersion = 1u;
+export inline constexpr uint32_t kRtgiGridCacheFormatVersion = 2u;
 /** RTGI 网格烘焙口径版本（C++ 侧烘焙/天空表/打包数学变了但 SPV 与布局没变时抬它）。 */
-export inline constexpr uint32_t kRtgiGridCacheBakerVersion = 1u;
+export inline constexpr uint32_t kRtgiGridCacheBakerVersion = 2u;
 /** 缓存键分组数（miss 归因/头部存储共用；枚举与常量 static_assert 对齐）。 */
 export inline constexpr uint32_t kRtgiGridCacheGroupCount = 12u;
 /** 缓存文件头字节数（偏移表见上）。 */

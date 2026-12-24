@@ -182,9 +182,10 @@ RtgiResolveAuxSlot ensureResolveAuxSlot(std::string_view name, uint32_t fallback
 /// 🔴 这张表**只服务换代判据**：那七张图必须同新旧，任一代变都算换代。
 /// 领槽仍按上面两批分别 ensure（规格相同但语义不同：reservoir 历史与接收面历史
 /// 的读者、字段契约都不一样），只有"读 generation"这件事是合在一起的。
-constexpr std::array<std::string_view, 7> kRestirAllHistNames{
+constexpr std::array<std::string_view, 8> kRestirAllHistNames{
 	kRestirHist0Name, kRestirHist1Name, kRestirHist2Name, kRestirHistMetaName,
-	kRestirSurfaceHist0Name, kRestirSurfaceHist1Name, kRestirSurfaceHist2Name};
+	kRestirSurfaceHist0Name, kRestirSurfaceHist1Name, kRestirSurfaceHist2Name,
+	kRestirSurfaceHist3Name};
 
 /// `rtgi_volume_field.slang` 的 9 枚 SH9 系数 3D 纹理 binding 变量名（顺序 = SH 系数序，
 /// 与 `Resources::ensureRtgiGridSlots` 返回的槽数组逐位对齐）。名字必须与 shader 声明逐字
@@ -198,7 +199,8 @@ constexpr std::array<std::string_view, Resources::kRtgiGridImageCount> kRtgiGrid
 RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, const RtgiTraceSlots& slots,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-	uint32_t gridSamplerSlot, vk::Extent2D renderExtent, bool enabled, uint32_t candidates) {
+	uint32_t positionSlot, uint32_t gridSamplerSlot, vk::Extent2D renderExtent, bool enabled,
+	uint32_t candidates) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），与同链其余类逐字同一条构造性保证
 	// ——出厂四枚截图锚的逐位不变由这条保证，不是"建了但旁路"。
 	if (!enabled)
@@ -242,7 +244,7 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 	// 🔴 与 reservoir 那四张**分两批 ensure**（不是一张七元表）：两批的生命周期与读者不同
 	// （reservoir 四张只被本帧的 temporal 读，接收面三张要被帧末 blit 提交成下一帧的历史），
 	// 混进一张表会让"哪张图有历史"这件事失去结构表达。
-	const auto surfaceStorages = ensureRestirStorages<3>(rtCache, renderExtent,
+	const auto surfaceStorages = ensureRestirStorages<4>(rtCache, renderExtent,
 		kRestirSurfaceImageNames);
 
 	// ── shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
@@ -279,6 +281,11 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 		{"g_outSurfacePos", HeapSlot{surfaceStorages[0]}},
 		{"g_outSurfaceNrm", HeapSlot{surfaceStorages[1]}},
 		{"g_outSurfaceMat", HeapSlot{surfaceStorages[2]}},
+		{"g_outSurfaceMat2", HeapSlot{surfaceStorages[3]}},
+		{"g_position", HeapSlot{positionSlot}},
+		{"g_materialSurfaceExtTable", HeapSlot{sceneData.objectMaterialExtSlot()}},
+		{"g_masks", HeapSlot{slots.masks}},
+		{"g_textures", HeapSlot{resources.segmentBegin(SlotSegment::Texture)}},
 		// 标准 target 的两条材质输入（binding 13/14）。恒绑，不按门分叉（同 resolve 那两条的
 		// 理由：附件/边按门有而描述符按门无 = 那条静默错）。
 		{"g_albedo", HeapSlot{albedoSlot}},
@@ -314,7 +321,7 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 		// 现场证据（resolve 那行报的是它补的 A 格，这行报的是它少算的那一格）：两行的
 		// 槽号/格号一对，就能看出"补了一份而没少算"或反之。静默绑 0 号槽不报错。
 		logger->info("rtgi restir: init half-res {}x{} / workgroup 8x8 / 余弦候选 "
-			"K={}（reservoir storage {} {} {} + variance {} + **surface** {} {} {} / "
+			"K={}（reservoir storage {} {} {} + variance {} + **surface** {} {} {} {} / "
 			"TLAS slot {} / 实例 {} / g_skyCells slot {} = **{}** / "
 			"**材质** albedo slot {} + metalrough slot {} = target 走标准 BRDF / "
 			"**命中面环境** = 体场 SH9 rtgiGrid0..8 slot {}/{}/{}/{}/{}/{}/{}/{}/{} + sampler {}"
@@ -322,6 +329,7 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 			halfExtent.width, halfExtent.height, candidates,
 			reservoirStorages[0], reservoirStorages[1], reservoirStorages[2],
 			reservoirStorages[3], surfaceStorages[0], surfaceStorages[1], surfaceStorages[2],
+			surfaceStorages[3],
 			slots.tlas, instanceCount, skyCellsSlot,
 			slots.skyNee.enabled ? "B-only（A 格已让给 resolve 的 NEE）" : "原表",
 			albedoSlot, metalroughSlot,
@@ -366,8 +374,8 @@ void RtgiRestirInit::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pa
 RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, const RtgiTraceSlots& slots,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-	vk::Extent2D renderExtent, bool enabled, bool spatial, RtgiSkyNeeSelection skyNee,
-	bool splitSpecular_, bool denoiseTail, bool splitTail_,
+	uint32_t positionSlot, vk::Extent2D renderExtent, bool enabled, bool spatial,
+	RtgiSkyNeeSelection skyNee, bool splitSpecular_, bool denoiseTail, bool splitTail_,
 	std::shared_ptr<RtgiDenoiseLive> denoiseLive)
 		: denoise(std::move(denoiseLive)) {
 	// 🔴 活值载体的空指针判点**在早退之前**（nullptr 与门开门关一样都是装配接线错；只读一个指针、
@@ -378,8 +386,7 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 	// 🔴 门关 = 首行早退，逐字同上面那条。
 	if (!enabled)
 		return;
-	splitSpecular = splitSpecular_;
-	fullExtent = renderExtent;
+	splitSpecular = splitSpecular_; fullExtent = renderExtent;
 	halfExtent = resolvedRtExtent({0u, 0u}, kRestirScale, renderExtent);
 
 	// ── 输入：门 `rtgi.restir_spatial` 决定吃哪四张（temporal 或 spatial，都是本帧刚写的）──
@@ -416,8 +423,7 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 	// à-trous 那三张同一个实例。存的是**原始米制**而非归一化值的理由 → `rtgiHitDistName` 函数头。
 	const auto hitAux = ensureResolveAuxSlot(rtgiHitDistName(denoiseTail), fixedTarget->storage,
 		rtCache, renderExtent, &ensureRtgiAtrousSlot);
-	outHitDist = hitAux.active;
-	hitDistSlot = hitAux.storage;
+	outHitDist = hitAux.active; hitDistSlot = hitAux.storage;
 
  	// ── P2a 分通道档：`rtgi_fixed_variance` 的 storage 槽（resolve 的第四条输出 = 搬出来的矩）──
 	// 同一条契约的第二个实例（判据函数 = `rtgiFixedVarianceName`）。规格 = moment 档
@@ -463,6 +469,8 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 		// 标准 final 的 BRDF 输入（binding 9/10）。恒绑，理由逐字同上面 g_normal/g_tlas 那条。
 		{"g_albedo", HeapSlot{albedoSlot}},
 		{"g_metalrough", HeapSlot{metalroughSlot}},
+		{"g_position", HeapSlot{positionSlot}},
+		{"g_materialSurfaceExtTable", HeapSlot{sceneData.objectMaterialExtSlot()}},
 		// 标准 final MIS 的 initial sample reservoir（binding 11..14）。
 		{"g_initial0", HeapSlot{initialSampled[0]}},
 		{"g_initial1", HeapSlot{initialSampled[1]}},
@@ -563,7 +571,7 @@ void RtgiRestirResolve::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /
 RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-	vk::Extent2D renderExtent, bool enabled, uint32_t historyWindow,
+	uint32_t positionSlot, vk::Extent2D renderExtent, bool enabled, uint32_t historyWindow,
 	std::shared_ptr<RestirHistoryLive> restirWindowLive)
 		: rtCache(rtCache), sceneData(sceneData),
 		  restirWindowLive(std::move(restirWindowLive)) {
@@ -597,12 +605,11 @@ RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resourc
 	// 🔴 这三张就是本段存在的全部理由：表面匹配与 Jacobian 的旧接收面从这里读，
 	// 不再拿当前 G-buffer 在重投影像素处近似；第三张（材质）还喂材质相似判据与 temporalP。
 	// 规格与 ② 逐字相同（同一个 ensure 函数）。
-	const auto [histSurfSampled, histSurfGeneration] = ensureRestirHistories<3>(
+	const auto [histSurfSampled, histSurfGeneration] = ensureRestirHistories<4>(
 		rtCache, halfExtent, kRestirSurfaceHistImageNames);
-	// 换代判据读七张图的 generation（四 reservoir + 三接收面），构造期快照即基准。
-	std::array<uint64_t, 7> initialGenerations{};
-	for (size_t i = 0; i < histGeneration.size(); ++i)
-		initialGenerations[i] = histGeneration[i];
+	// 换代判据读八张图的 generation（四 reservoir + 四接收面），构造期快照即基准。
+	std::array<uint64_t, 8> initialGenerations{};
+	for (size_t i = 0; i < histGeneration.size(); ++i) initialGenerations[i] = histGeneration[i];
 	for (size_t i = 0; i < histSurfGeneration.size(); ++i)
 		initialGenerations[histGeneration.size() + i] = histSurfGeneration[i];
 	histEpoch = historyGenerationEpoch(initialGenerations);
@@ -636,6 +643,9 @@ RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resourc
 		{"g_histSurfPos", HeapSlot{histSurfSampled[0]}},
 		{"g_histSurfNrm", HeapSlot{histSurfSampled[1]}},
 		{"g_histSurfMat", HeapSlot{histSurfSampled[2]}},
+		{"g_histSurfMat2", HeapSlot{histSurfSampled[3]}},
+		{"g_position", HeapSlot{positionSlot}},
+		{"g_materialSurfaceExtTable", HeapSlot{sceneData.objectMaterialExtSlot()}},
 		{"g_out0", HeapSlot{temporalStorages[0]}},
 		{"g_out1", HeapSlot{temporalStorages[1]}},
 		{"g_out2", HeapSlot{temporalStorages[2]}},
@@ -660,14 +670,14 @@ RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resourc
 	logger->info("rtgi restir: temporal half-res {}x{} / workgroup 8x8 / 中心 + 5 条圆盘候选 + 零运动位置（Basic 档不追射线）"
 			" / **静止档窗长 M 上限 = {}**{}"
 			"（init sampled {} {} {} + {} / hist sampled {} {} {} + {}"
-			" + **histSurface** {} {} {} / temporal storage {} {} {} + {}"
+			" + **histSurface** {} {} {} {} / temporal storage {} {} {} + {}"
 			" / **材质** albedo slot {} + metalrough slot {}）",
 			halfExtent.width, halfExtent.height, historyWindow,
 			historyWindow == 0u ? "（= 0 ⟹ 历史权重归零，本臂退化成 **k4n**）"
 				: "（8 = 出厂默认档；0 = 运动对照臂 k4n）",
 			initSampled[0], initSampled[1], initSampled[2], initSampled[3],
 			histSampled[0], histSampled[1], histSampled[2], histSampled[3],
-			histSurfSampled[0], histSurfSampled[1], histSurfSampled[2],
+			histSurfSampled[0], histSurfSampled[1], histSurfSampled[2], histSurfSampled[3],
 			temporalStorages[0], temporalStorages[1], temporalStorages[2], temporalStorages[3],
 			albedoSlot, metalroughSlot);
 }
@@ -747,7 +757,7 @@ void RtgiRestirTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& 
 RtgiRestirSpatial::RtgiRestirSpatial(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, const RtgiTraceSlots& slots,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-	vk::Extent2D renderExtent,
+	uint32_t positionSlot, vk::Extent2D renderExtent,
 	bool enabled, uint32_t samples, float radius) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、**零偏移表**、零日志），逐字同其余三条。
 	// 「门关不创建 buffer」这一条不是省 64 KiB：它是"门关路径逐位不变"的构造性保证的一部分
@@ -792,6 +802,8 @@ RtgiRestirSpatial::RtgiRestirSpatial(DeviceContext& device, Resources& resources
 		{"g_albedo", HeapSlot{albedoSlot}},
 		// 标准 target 的 GGX 项（binding 12 = 此前那个空号，邻居表照旧占 13）。
 		{"g_metalrough", HeapSlot{metalroughSlot}},
+		{"g_position", HeapSlot{positionSlot}},
+		{"g_materialSurfaceExtTable", HeapSlot{sceneData.objectMaterialExtSlot()}},
 		{"g_src0", HeapSlot{temporalSampled[0]}},
 		{"g_src1", HeapSlot{temporalSampled[1]}},
 		{"g_src2", HeapSlot{temporalSampled[2]}},

@@ -154,6 +154,7 @@
 // `cosToSolidAnglePdf` 进来、BRDF 的 π 只准经 `brdfPi` 进来，判据在 `tests/test_restir_gi.cppm`
 // 的源树对账那条。
 import rtgi_units;  // cosToSolidAnglePdf(cosθ) = cosθ/π（真立体角密度，sr⁻¹）+ brdfPi()
+import material_transport;  // MaterialCompatibility / SurfaceMaterial / behavior flags（A3c-0）
 
 // Rec.709 亮度系数。⚠ 与 `rtgi_atrous.comp.slang::kLumaCoef` 同一组数（两份各自持有，
 // 收成一枚共享常数是**另一笔债**，不在本刀范围）。两处必须同值：reservoir 的**选择权重**、
@@ -191,66 +192,49 @@ float restirGiLuminance(float3 v)
 // （例如 target 只看亮度、final 才乘 BRDF）= 选择密度与被估函数不匹配，方差收益全丢，
 // 而画面照动、不报错。所以本文件只给一条 `restirGiBrdfTimesNoL`，两侧都走它。
 
-/// ReSTIR GI 的 target/final 用的材质（G-buffer 的三条：albedo / metallic / roughness）。
-/// 语义 = 规格 §2.8 的材质（`albedo.rgb` + `metallic` + `roughness`）；差别只在
-/// 本仓 G-buffer 存的是 (albedo, metallic) 而不是直接存 `F0`——`F0` 的换算在下面。
+/// ReSTIR GI 的 target/final 用的材质切片（W-A3c：来自统一 MaterialLobes 派生，不再自行按旧
+/// PBR 解释；差异位显式保留，未支持的光瓣不假装支持）。
 struct RestirGiMaterial
 {
-    float3 albedo;
-    float  metallic;
-    float  roughness;
+    float3 diffuseBase;   ///< Lambert 漫反射基色（MaterialLobes.diffuseBase）
+    float3 specBase;      ///< 单 GGX 镜面 F0（MaterialLobes.specBase）
+    float  roughness;     ///< 镜面粗糙度（构造点钳到 >= 0.03）
+    float  transmission;  ///< 透射权重（本链 BRDF 不支持透射光瓣；仅作行为差异记录）
+    uint   surfaceModel;  ///< SurfaceModel 数值 tag
+    uint   behaviorFlags; ///< kMaterialBehavior* 位集
 }
 
-/// 规格 §2.8：`roughness` 在**构造点**钳到 `≥ 0.03`。
-/// 🔴 钳在**构造点**而不是散在 GGX 里：`a = roughness²` 一旦取到 0，`D` 的分子 `a2` 与
-/// 分母的 epsilon 同时归零 ⟹ 0/0，掠射 + 完美镜面的组合会产出 NaN 再被 `luminance` 折进
-/// target（选择权重变 NaN ⟹ 整条 reservoir 被随机数判据丢掉，症状是"某些像素没有 GI"）。
+/// 规格 §2.8：`roughness` 在**构造点**钳到 `≥ 0.03`（lobes.specRoughness 已 >=0.04，这里保底）。
 static const float kRestirGiMinRoughness = 0.03;
 
-/// 建材质（🔴 唯一入口：粗糙度下限只在这里钳，调用点**不许**自己 max）。
-RestirGiMaterial restirGiMakeMaterial(float3 albedo, float metallic, float roughness)
+/// SurfaceMaterial → RestirGiMaterial（唯一收缩入口，不做第二次材质派生）。
+RestirGiMaterial restirGiMakeMaterial(SurfaceMaterial m)
 {
-    RestirGiMaterial m;
-    m.albedo = albedo;
-    m.metallic = metallic;
-    m.roughness = max(roughness, kRestirGiMinRoughness);
-    return m;
+    RestirGiMaterial out;
+    out.diffuseBase = m.diffuseBase;
+    out.specBase = m.specBase;
+    out.roughness = max(m.roughness, kRestirGiMinRoughness);
+    out.transmission = m.transmission;
+    out.surfaceModel = m.surfaceModel;
+    out.behaviorFlags = m.behaviorFlags;
+    return out;
 }
 
-// ── 复用判据的两块地基：**相对容差**基元 + **表面键**比较（规格 §2.8 / §3.2）────────────────
-//
-// 这两条是整个复用链的"能不能复用"的入口（temporal / spatial / DI 两条链都吃它们），
-// 所以它们的**边界**要切在"问什么问题"上，而不是切在"用了哪几个数"上：
-//  · 相对容差是一条**算术判点**，被"距离对不对"和"粗糙度像不像"两处共用 ⟹ 一处一份就迟早分叉；
-//  · 材质相似问的其实是"这两块表面在复用判据眼里是不是**同一类**"⟹ 先把材质折成一枚可比较的
-//    键、再比键（键的三个坐标还能被设备端逐条交回，红的时候说得出是哪一栏）。
-// 表面匹配（法向 + 视深）的另一半在下面「第 2 段」那节，因为它要与 `restirGiSampleDir` 的
-// 测度口径同处一节才被读得懂。
-//
-// 材质键的三条阈值 = 规格 §2.8：roughness 相对差 ≤ 0.5、`lum(specularF0)` 差 ≤ 0.25、
-// `lum(albedo)` 差 ≤ 0.25。
-//
-// 🔴 三枚阈值写成具名常量而不是散在判据里的字面量：判据的每一半在设备端 op18 里分别交回
-//    （见 `tests/shaders/restir_gi_algebra.comp.slang`），具名常量让"改了一个数"与
-//    "改了一条逻辑"在源码上分得开。
-static const float kRestirGiMaterialRoughnessThreshold = 0.5;
-static const float kRestirGiMaterialReflectivityThreshold = 0.25;
-static const float kRestirGiMaterialAlbedoThreshold = 0.25;
-
-/// 规格 §2.8 的 `specularF0` 换算：`lerp(float3(0.04), diffuseAlbedo, metallic)`。
-/// 🔴 **唯一换算点**：BRDF（`restirGiBrdfSplit`）与表面键（`restirGiSurfaceKeyOf`）
-///    都调这一条。两处各写一份 = "选择用的 F0"与"着色用的 F0"可以分叉，而画面照动、不报错。
-float3 restirGiSpecularF0(RestirGiMaterial m)
+/// 空/无效材质（构造点唯一；天空与越界表面用）。
+RestirGiMaterial restirGiEmptyMaterial()
 {
-    return lerp(float3(0.04), m.albedo, m.metallic);
+    SurfaceMaterial empty;
+    empty.diffuseBase = float3(0.0, 0.0, 0.0);
+    empty.specBase = float3(0.0, 0.0, 0.0);
+    empty.roughness = kRestirGiMinRoughness;
+    empty.transmission = 0.0;
+    empty.surfaceModel = 0u;
+    empty.behaviorFlags = 0u;
+    return restirGiMakeMaterial(empty);
 }
 
-/// 相对容差判点（规格 §3.2 的深度判据定义；本链两条判据共用这一条算术）：
-/// `tolerance <= 0` **恒真**（规格 §3.2：零/负阈值是"关掉这条判据"），否则要求
-/// `|reference − candidate| <= tolerance · max(reference, candidate)`。
-/// 两个视深都是正数；式子里**没有除法**，所以 `depth = 0` 也不会炸（有效性由别的判据管）。
-/// ⚠ 写成"先判阈值、再比较"两条 return，而不是一条 `||` 表达式：这条判点在两条链上被复用，
-///   读的人要一眼看到"阈值 ≤ 0 时后面的 abs/max 根本没被求值"。
+/// 相对容差判点（规格 §3.2 的深度判据定义；本链两条判据共用这一条算术）。
+/// `tolerance <= 0` **恒真**（零/负阈值是"关掉这条判据"）。
 bool restirGiWithinRelativeTolerance(float reference, float candidate, float tolerance)
 {
     if (tolerance <= 0.0)
@@ -258,44 +242,23 @@ bool restirGiWithinRelativeTolerance(float reference, float candidate, float tol
     return abs(reference - candidate) <= tolerance * max(reference, candidate);
 }
 
-/// 一块表面的**键**：材质相似判据真正比较的那三个坐标（由材质折出来）。
-/// 为什么先折成键、而不是在判据里三条各比各的：折出来之后"同一类表面"是一个**可交回、可打印**
-/// 的三元组（设备端 op18 逐条交回 [4..7]），而"三条 if"形态只能交回一个 bool，
-/// 红的时候说不出是粗糙度还是亮度。
-/// 🔴 两条彩色项是**亮度**，不是逐通道最大差：规格 §2.8 就是这么定义的，而逐通道近似会把
-///    `{1,0,0}` 与 `{0,0,1}`（同亮度档的两种材质）判成不同材质 —— 设备端 op18 有一条
-///    专门钉这个差别（旧的逐通道 0.1 近似会拒，规格判据会收）。
-struct RestirGiSurfaceKey
+/// 材质 → 复用兼容性键（与 MaterialLobes 分轴；唯一入口，不比较 Material ID/原始参数）。
+MaterialCompatibility restirGiMaterialCompatibilityOf(RestirGiMaterial m)
 {
-    float roughness;    ///< 构造点钳过下限的粗糙度（下限只在 `restirGiMakeMaterial` 钳）
-    float reflectivity; ///< `lum(specularF0)`（F0 换算的唯一出处 = `restirGiSpecularF0`）
-    float albedoLuma;   ///< `lum(albedo)`
-};
-
-/// 材质 → 表面键（规格 §2.8 的三条判据所依赖的三个量，折一次算一份）。
-RestirGiSurfaceKey restirGiSurfaceKeyOf(RestirGiMaterial m)
-{
-    RestirGiSurfaceKey key;
-    key.roughness = m.roughness;
-    key.reflectivity = restirGiLuminance(restirGiSpecularF0(m));
-    key.albedoLuma = restirGiLuminance(m.albedo);
-    return key;
+    SurfaceMaterial sm;
+    sm.diffuseBase = m.diffuseBase;
+    sm.specBase = m.specBase;
+    sm.roughness = m.roughness;
+    sm.transmission = m.transmission;
+    sm.surfaceModel = m.surfaceModel;
+    sm.behaviorFlags = m.behaviorFlags;
+    return materialCompatibilityOf(sm);
 }
 
-/// 两块表面是不是**同一类材质**（= 上面那枚键的三条比较）。阈值 → 上面三枚
-/// `kRestirGiMaterial*Threshold`（出处 = 规格 §2.8）。
-/// 🔴 比较方向不许"顺手统一"：粗糙度走**相对**差（绝对差对 0.03 下限附近那档太严），
-///   两条彩色项走**绝对**亮度差（相对差对暗材质太松，`0.0` 与 `0.2` 的墙会被判成同一类）。
-bool restirGiSameSurfaceKey(const RestirGiSurfaceKey a, const RestirGiSurfaceKey b)
+/// 两个接收面是否可安全复用（行为位/surfaceModel + 三条光瓣阈值都在 materialCompatible 里）。
+bool restirGiSameMaterial(MaterialCompatibility a, MaterialCompatibility b)
 {
-    if (!restirGiWithinRelativeTolerance(
-            a.roughness, b.roughness, kRestirGiMaterialRoughnessThreshold))
-        return false;
-    if (abs(a.reflectivity - b.reflectivity) > kRestirGiMaterialReflectivityThreshold)
-        return false;
-    if (abs(a.albedoLuma - b.albedoLuma) > kRestirGiMaterialAlbedoThreshold)
-        return false;
-    return true;
+    return materialCompatible(a, b);
 }
 
 /// BRDF 的拆分形态（规格 §3.4 的 `diffuse` / `specular` 两半）：`diffuse` 是**不含 albedo**
@@ -319,7 +282,7 @@ RestirGiBrdfSplit restirGiBrdfSplit(float3 N, float3 V, float3 L, RestirGiMateri
     const float NdotL = dot(N, L);
     if (NdotL <= 0.0)
         return out;
-    const float3 F0 = restirGiSpecularF0(m);
+    const float3 F0 = m.specBase;
     const float NdotV = max(dot(N, V), 1e-4);
     const float3 H = normalize(V + L);
     const float NdotH = saturate(dot(N, H));
@@ -343,16 +306,16 @@ RestirGiBrdfSplit restirGiBrdfSplit(float3 N, float3 V, float3 L, RestirGiMateri
 float3 restirGiBrdfTimesNoL(float3 N, float3 V, float3 L, RestirGiMaterial m)
 {
     const RestirGiBrdfSplit b = restirGiBrdfSplit(N, V, L, m);
-    return b.diffuse * (m.albedo * (1.0 - m.metallic)) + b.specular;
+    return b.diffuse * m.diffuseBase + b.specular;
 }
 
 /// 规格 §3.4 的 MIS 权重（三次方启发式）：
 /// `combined = split.diffuse·albedo·(1−metallic) + split.specular`，
 /// `w = saturate(lum(true)/(lum(true+rough)))^3`。
 float restirGiMisWeight(RestirGiBrdfSplit rough, RestirGiBrdfSplit trueBrdf,
-    float3 albedo, float metallic)
+    float3 diffuseBase)
 {
-    const float3 diffuseScale = albedo * (1.0 - metallic);
+    const float3 diffuseScale = diffuseBase;
     float3 combinedRough = rough.diffuse * diffuseScale + rough.specular;
     float3 combinedTrue = trueBrdf.diffuse * diffuseScale + trueBrdf.specular;
     combinedRough = clamp(combinedRough, 1e-4, 1e4);
@@ -684,8 +647,8 @@ struct RestirGiSurface
 {
     float3 pos;        ///< 世界位置（与 `worldFromDepth` 同一个空间）
     float3 nrm;        ///< 世界法向（与 `octDecode(gbuffer_normal)` 同一个空间）
-    RestirGiMaterial material;  ///< 该接收面的材质（albedo + metallic + roughness；天空为零）
-    float  viewDepth;  ///< 线性视深 length(P − eyePos)；0 = 无表面
+    RestirGiMaterial material;  ///< 该接收面的派生材质切片（A3c；天空为零）
+    float  viewDepth;  ///< 线性视深；0 = 无表面
     bool   valid;
 };
 
@@ -695,28 +658,29 @@ RestirGiSurface restirGiEmptySurface()
     RestirGiSurface s;
     s.pos = float3(0.0, 0.0, 0.0);
     s.nrm = float3(0.0, 0.0, 0.0);
-    s.material = restirGiMakeMaterial(float3(0.0, 0.0, 0.0), 0.0, 0.0);
+    s.material = restirGiEmptyMaterial();
     s.viewDepth = 0.0;
     s.valid = false;
     return s;
 }
 
-/// metallic / roughness 的 12+12 bit 打包（写进 surface2 的 `.w`）。理由 → 上面通道契约那一段。
-/// 🔴 12-bit 而不是两个 16-bit：32-bit 整数超过 2^24，塞进 float32 会丢低位。
-float restirGiPackMetalRough(float metallic, float roughness)
+/// surface3.w 的元数据打包：低 12-bit = surfaceModel(4)+behaviorFlags(8)，高 12-bit = transmission
+/// 量化（0..4095）。组合值 < 2^24 ⟹ float32 精确表示（store/blit 不丢位）。
+float restirGiPackMaterialMeta(uint surfaceModel, uint behaviorFlags, float transmission)
 {
-    const uint m = uint(round(saturate(metallic) * 4095.0));
-    const uint r = uint(round(saturate(roughness) * 4095.0));
-    return float((m << 12) | r);
+    const uint low = (surfaceModel & 0xFu) | ((behaviorFlags & 0xFFu) << 4);
+    const uint high = uint(round(saturate(transmission) * 4095.0));
+    return float((high << 12) | low);
 }
 
-/// 12+12 bit 解包（只对有效表面调用；`packed < 0` 是哨兵，由 `restirGiUnpackSurface` 先判掉）。
-/// 返回的是**量化后的原值**，不在这里钳 roughness 下限——那一条只在 `restirGiMakeMaterial`。
-void restirGiUnpackMetalRough(float packed, out float metallic, out float roughness)
+void restirGiUnpackMaterialMeta(float packed, out uint surfaceModel, out uint behaviorFlags,
+    out float transmission)
 {
     const uint bits = uint(packed);
-    metallic = float(bits >> 12) / 4095.0;
-    roughness = float(bits & 0xFFFu) / 4095.0;
+    const uint low = bits & 0xFFFu;
+    surfaceModel = low & 0xFu;
+    behaviorFlags = (low >> 4) & 0xFFu;
+    transmission = float(bits >> 12) / 4095.0;
 }
 
 /// surface0/1 的打包（写者只有 `restir_init` 一处）。
@@ -730,36 +694,45 @@ float4 restirGiPackSurface1(const RestirGiSurface s)
     return float4(s.nrm, s.valid ? 1.0 : 0.0);
 }
 
-/// 第三张：材质。无效表面写 `-1.0` 哨兵（`.w < 0` 是有效性判据的一半）。
+/// 第三张：diffuseBase.rgb + specRoughness。无效表面写 `-1.0` 哨兵。
 float4 restirGiPackSurface2(const RestirGiSurface s)
 {
     if (!s.valid)
         return float4(0.0, 0.0, 0.0, -1.0);
-    return float4(s.material.albedo,
-        restirGiPackMetalRough(s.material.metallic, s.material.roughness));
+    return float4(s.material.diffuseBase, s.material.roughness);
 }
 
-/// 三张图 → 表面（读式唯一入口；init 与 temporal 都不许自己 .xyz/.w）。
-/// 🔴 有效性取**三条**判据的与：viewDepth > 0、normal 的 valid != 0、材质哨兵 >= 0。三张图由
-/// 三条独立 blit 提交，换代那一帧可能一张新一张旧，任一判据不过就当没有表面（宁可少一条历史，
-/// 不要一条半新半旧的）。
-RestirGiSurface restirGiUnpackSurface(float4 p, float4 n, float4 m)
+/// 第四张：specBase.rgb + 打包的 model/behavior/transmission。无效表面写 `-1.0` 哨兵。
+float4 restirGiPackSurface3(const RestirGiSurface s)
+{
+    if (!s.valid)
+        return float4(0.0, 0.0, 0.0, -1.0);
+    return float4(s.material.specBase,
+        restirGiPackMaterialMeta(s.material.surfaceModel, s.material.behaviorFlags,
+            s.material.transmission));
+}
+
+/// 四张图 → 表面（读式唯一入口；init 与 temporal 都不许自己 .xyz/.w）。
+/// 🔴 有效性取四条判据的与：viewDepth > 0、normal 的 valid != 0、两张材质哨兵 >= 0。
+RestirGiSurface restirGiUnpackSurface(float4 p, float4 n, float4 m, float4 m2)
 {
     RestirGiSurface s;
     s.pos = p.xyz;
     s.nrm = n.xyz;
     s.viewDepth = p.w;
-    s.valid = p.w > 0.0 && n.w > 0.5 && m.w >= 0.0;
+    s.valid = p.w > 0.0 && n.w > 0.5 && m.w >= 0.0 && m2.w >= 0.0;
     if (s.valid)
     {
-        float metallic = 0.0;
-        float roughness = 0.0;
-        restirGiUnpackMetalRough(m.w, metallic, roughness);
-        s.material = restirGiMakeMaterial(m.xyz, metallic, roughness);
+        SurfaceMaterial mat;
+        mat.diffuseBase = m.xyz;
+        mat.roughness = m.w;
+        mat.specBase = m2.xyz;
+        restirGiUnpackMaterialMeta(m2.w, mat.surfaceModel, mat.behaviorFlags, mat.transmission);
+        s.material = restirGiMakeMaterial(mat);
     }
     else
     {
-        s.material = restirGiMakeMaterial(float3(0.0, 0.0, 0.0), 0.0, 0.0);
+        s.material = restirGiEmptyMaterial();
     }
     return s;
 }

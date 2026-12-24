@@ -2,6 +2,8 @@ module;
 // GMF 只放第三方头（STL 走 import rlstd，Vulkan 类型一个都不出现在本接口里——先例 rtgi_surface_probe）。
 #include <glm/glm.hpp>  // glm::vec3（射线原点逐位照抄的来源，纯类型算术，非 Vulkan）
 export module rtgi_surface_bake;
+import rtgi_probe_grid_types_generated;  // RtgiProbeGridColor（A3c 静态材质表）
+
 
 import rlstd;
 import vk_device;
@@ -226,8 +228,8 @@ export struct RtgiSurfaceBakeInput {
 	uint64_t tlasSize = 0;
 	/** TLAS 实例数（三张逐实例表长度必须等于它；命中越界判据上界）。 */
 	uint32_t instanceCount = 0;
-	/** instanceIndex → 命中辐照度（baseColor 线性域；与体烘焙**同一份装配层数据**）。 */
-	std::vector<glm::vec3> instanceColors;
+	/** instanceIndex → 静态派生材质表（与体烘焙同一份；A3c）。 */
+	std::vector<RtgiProbeGridColor> instanceColors;
 	/** 逐实例几何访问表（命中处读 UV 的唯一来源；与体烘焙 M1 同一份——地址口径教训在那边）。 */
 	std::vector<RtgiInstanceGeometry> instanceGeometries;
 	/** 逐实例 MASK 判定输入（alpha-test 与体烘焙同语义、同 shader；本 pass 不落对拍账）。 */

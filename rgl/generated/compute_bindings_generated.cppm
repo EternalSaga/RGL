@@ -169,8 +169,8 @@ namespace RGL {
 		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// restir_init.comp.slang（47 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 47> kComputeBindings_restir_init_comp_slang{{
+	// restir_init.comp.slang（52 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 52> kComputeBindings_restir_init_comp_slang{{
 		{"g_tlas", 0, false, true},
 		{"g_colors", 1, false, true},
 		{"g_skyCells", 2, false, true},
@@ -187,6 +187,10 @@ namespace RGL {
 		{"g_albedo", 13, false, true},
 		{"g_metalrough", 14, false, true},
 		{"g_outSurfaceMat", 15, true, true},
+		{"g_position", 16, false, true},
+		{"g_outSurfaceMat2", 17, true, true},
+		{"g_masks", 18, false, true},
+		{"g_textures", 19, false, true},
 		{"sceneHeader", 22, false, false},
 		{"lightArray", 24, false, true},
 		{"sceneIrradiance", 27, false, false},
@@ -206,6 +210,7 @@ namespace RGL {
 		{"rtgiGrid7", 43, false, true},
 		{"rtgiGrid8", 44, false, true},
 		{"rtgiGridSampler", 45, false, false},
+		{"g_materialSurfaceExtTable", 54, false, true},
 		{"sceneTransmission", 56, false, false},
 		{"rtgiEmissiveGrid0", 64, false, true},
 		{"rtgiEmissiveGrid1", 65, false, true},
@@ -220,8 +225,8 @@ namespace RGL {
 		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// restir_resolve.comp.slang（28 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 28> kComputeBindings_restir_resolve_comp_slang{{
+	// restir_resolve.comp.slang（30 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 30> kComputeBindings_restir_resolve_comp_slang{{
 		{"g_depth", 0, false, true},
 		{"g_reservoir0", 1, false, true},
 		{"g_reservoir1", 2, false, true},
@@ -239,6 +244,7 @@ namespace RGL {
 		{"g_initialMeta", 14, false, true},
 		{"g_outHitDist", 15, true, true},
 		{"g_out3", 16, true, true},
+		{"g_position", 17, false, true},
 		{"sceneHeader", 22, false, false},
 		{"sceneIrradiance", 27, false, false},
 		{"sceneShadowViewProj", 28, false, false},
@@ -247,13 +253,14 @@ namespace RGL {
 		{"sceneSsr", 31, false, false},
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
+		{"g_materialSurfaceExtTable", 54, false, true},
 		{"sceneTransmission", 56, false, false},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// restir_spatial.comp.slang（25 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 25> kComputeBindings_restir_spatial_comp_slang{{
+	// restir_spatial.comp.slang（27 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 27> kComputeBindings_restir_spatial_comp_slang{{
 		{"g_depth", 0, false, true},
 		{"g_normal", 1, false, true},
 		{"g_src0", 2, false, true},
@@ -268,6 +275,7 @@ namespace RGL {
 		{"g_albedo", 11, false, true},
 		{"g_metalrough", 12, false, true},
 		{"g_neighborOffsets", 13, false, true},
+		{"g_position", 14, false, true},
 		{"sceneHeader", 22, false, false},
 		{"sceneIrradiance", 27, false, false},
 		{"sceneShadowViewProj", 28, false, false},
@@ -276,13 +284,14 @@ namespace RGL {
 		{"sceneSsr", 31, false, false},
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
+		{"g_materialSurfaceExtTable", 54, false, true},
 		{"sceneTransmission", 56, false, false},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// restir_temporal.comp.slang（30 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 30> kComputeBindings_restir_temporal_comp_slang{{
+	// restir_temporal.comp.slang（33 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 33> kComputeBindings_restir_temporal_comp_slang{{
 		{"g_depth", 0, false, true},
 		{"g_normal", 1, false, true},
 		{"g_cur0", 2, false, true},
@@ -302,6 +311,8 @@ namespace RGL {
 		{"g_albedo", 17, false, true},
 		{"g_metalrough", 18, false, true},
 		{"g_histSurfMat", 19, false, true},
+		{"g_histSurfMat2", 20, false, true},
+		{"g_position", 21, false, true},
 		{"sceneHeader", 22, false, false},
 		{"sceneIrradiance", 27, false, false},
 		{"sceneShadowViewProj", 28, false, false},
@@ -310,6 +321,7 @@ namespace RGL {
 		{"sceneSsr", 31, false, false},
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
+		{"g_materialSurfaceExtTable", 54, false, true},
 		{"sceneTransmission", 56, false, false},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},
@@ -392,8 +404,8 @@ namespace RGL {
 		{"g_metalrough", 4, false, true},
 	}};
 
-	// rtgi_di_final.comp.slang（28 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 28> kComputeBindings_rtgi_di_final_comp_slang{{
+	// rtgi_di_final.comp.slang（32 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 32> kComputeBindings_rtgi_di_final_comp_slang{{
 		{"g_res0", 0, false, true},
 		{"g_res1", 1, false, true},
 		{"g_depth", 2, false, true},
@@ -410,6 +422,9 @@ namespace RGL {
 		{"g_histSurf1", 13, false, true},
 		{"pointEvssmMoments", 15, false, true},
 		{"pointEvssmSampler", 16, false, false},
+		{"g_histSurf2", 17, false, true},
+		{"g_histSurf3", 18, false, true},
+		{"g_position", 19, false, true},
 		{"sceneHeader", 22, false, false},
 		{"lightArray", 24, false, true},
 		{"sceneIrradiance", 27, false, false},
@@ -419,13 +434,14 @@ namespace RGL {
 		{"sceneSsr", 31, false, false},
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
+		{"g_materialSurfaceExtTable", 54, false, true},
 		{"sceneTransmission", 56, false, false},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// rtgi_di_initial.comp.slang（22 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 22> kComputeBindings_rtgi_di_initial_comp_slang{{
+	// rtgi_di_initial.comp.slang（26 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 26> kComputeBindings_rtgi_di_initial_comp_slang{{
 		{"g_depth", 0, false, true},
 		{"g_normal", 1, false, true},
 		{"g_albedo", 2, false, true},
@@ -436,6 +452,9 @@ namespace RGL {
 		{"g_outRes1", 7, true, true},
 		{"g_outSurf0", 8, true, true},
 		{"g_outSurf1", 9, true, true},
+		{"g_position", 10, false, true},
+		{"g_outSurf2", 11, true, true},
+		{"g_outSurf3", 12, true, true},
 		{"sceneHeader", 22, false, false},
 		{"lightArray", 24, false, true},
 		{"sceneIrradiance", 27, false, false},
@@ -445,13 +464,14 @@ namespace RGL {
 		{"sceneSsr", 31, false, false},
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
+		{"g_materialSurfaceExtTable", 54, false, true},
 		{"sceneTransmission", 56, false, false},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// rtgi_di_spatial.comp.slang（23 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 23> kComputeBindings_rtgi_di_spatial_comp_slang{{
+	// rtgi_di_spatial.comp.slang（25 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 25> kComputeBindings_rtgi_di_spatial_comp_slang{{
 		{"g_src0", 0, false, true},
 		{"g_src1", 1, false, true},
 		{"g_depth", 2, false, true},
@@ -463,6 +483,7 @@ namespace RGL {
 		{"g_outRes1", 8, true, true},
 		{"g_neighborOffsets", 9, false, true},
 		{"g_tlas", 10, false, true},
+		{"g_position", 11, false, true},
 		{"sceneHeader", 22, false, false},
 		{"lightArray", 24, false, true},
 		{"sceneIrradiance", 27, false, false},
@@ -472,13 +493,14 @@ namespace RGL {
 		{"sceneSsr", 31, false, false},
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
+		{"g_materialSurfaceExtTable", 54, false, true},
 		{"sceneTransmission", 56, false, false},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// rtgi_di_temporal.comp.slang（27 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 27> kComputeBindings_rtgi_di_temporal_comp_slang{{
+	// rtgi_di_temporal.comp.slang（31 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 31> kComputeBindings_rtgi_di_temporal_comp_slang{{
 		{"g_curRes0", 0, false, true},
 		{"g_curRes1", 1, false, true},
 		{"g_histRes0", 2, false, true},
@@ -494,6 +516,9 @@ namespace RGL {
 		{"g_metalrough", 12, false, true},
 		{"g_prevTlas0", 13, false, true},
 		{"g_prevTlas1", 14, false, true},
+		{"g_histSurf2", 15, false, true},
+		{"g_histSurf3", 16, false, true},
+		{"g_position", 17, false, true},
 		{"sceneHeader", 22, false, false},
 		{"lightArray", 24, false, true},
 		{"sceneIrradiance", 27, false, false},
@@ -503,6 +528,7 @@ namespace RGL {
 		{"sceneSsr", 31, false, false},
 		{"sceneWet", 32, false, false},
 		{"rtgiParams", 35, false, false},
+		{"g_materialSurfaceExtTable", 54, false, true},
 		{"sceneTransmission", 56, false, false},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},

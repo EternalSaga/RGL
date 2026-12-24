@@ -50,15 +50,28 @@ return {
                 { name = "c8b", type = "float", offset = 104 },
             },
         },
-        -- instanceIndex → 命中辐照度（baseColor 线性域，pad 恒 0）。
+        -- instanceIndex → 静态派生材质切片（r/g/b=baseColorFactor 兼容旧 GT；diffuse/spec/roughness
+        -- = MaterialLobes；surfaceModel/behaviorFlags 显式行为差异；reserved 恒 0）。
         {
             name = "RtgiProbeGridColor",
-            stride = 16,
+            stride = 64,
             attributes = {
-                { name = "r",   type = "float", offset = 0 },
-                { name = "g",   type = "float", offset = 4 },
-                { name = "b",   type = "float", offset = 8 },
-                { name = "pad", type = "float", offset = 12 },
+                { name = "r",             type = "float", offset = 0 },
+                { name = "g",             type = "float", offset = 4 },
+                { name = "b",             type = "float", offset = 8 },
+                { name = "pad",           type = "float", offset = 12 },
+                { name = "diffuseR",      type = "float", offset = 16 },
+                { name = "diffuseG",      type = "float", offset = 20 },
+                { name = "diffuseB",      type = "float", offset = 24 },
+                { name = "specR",         type = "float", offset = 28 },
+                { name = "specG",         type = "float", offset = 32 },
+                { name = "specB",         type = "float", offset = 36 },
+                { name = "roughness",     type = "float", offset = 40 },
+                { name = "transmission",  type = "float", offset = 44 },
+                { name = "surfaceModel",  type = "uint",  offset = 48 },
+                { name = "behaviorFlags", type = "uint",  offset = 52 },
+                { name = "reserved0",     type = "uint",  offset = 56 },
+                { name = "reserved1",     type = "uint",  offset = 60 },
             },
         },
         -- 自发光发射面采样（`rtgi_emissive_probe.comp.slang` 的输入；10 个标量 float = 40B 零 padding）。

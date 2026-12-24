@@ -97,6 +97,8 @@ import rtgi_di_light;     // DiLight / DiLightSample / diSample*（Stage 1）
 import rtgi_di_reservoir; // DiReservoir / decode / encode / isValid
 import restir_gi;         // RestirGiMaterial / restirGiMakeMaterial / restirGiBrdfTimesNoL
 import temporal_reprojection;  // 重投影纯数学（prevClip / prevUv，零 binding）
+import material_transport;  // A3c：SurfaceMaterial / MaterialCompatibility 传输契约
+import material_surface;  // A3c：G-buffer 事实 + ObjectMaterialExt → 统一派生 SurfaceMaterial
 // I2 Phase 2：策略变体（POINT_SHADOW_POLICY）才 import。旧单射线路径的原版 SPV 不经过这里
 // ⟹ token 流与编译产物逐位不变；决策与采样几何各只有一份（前向 point_shadow.frag 共用）。
 #ifdef POINT_SHADOW_POLICY
@@ -126,6 +128,10 @@ struct RtgiDiFinalPush
 [[vk::binding(11, 0)]] Texture2D<float4> g_histOut;
 [[vk::binding(12, 0)]] Texture2D<float4> g_histSurf0;
 [[vk::binding(13, 0)]] Texture2D<float4> g_histSurf1;
+// A3c：历史表面材质两张切片 + 当前 objectIndex 来源。
+[[vk::binding(17, 0)]] Texture2D<float4> g_histSurf2;
+[[vk::binding(18, 0)]] Texture2D<float4> g_histSurf3;
+[[vk::binding(19, 0)]] Texture2D<float4> g_position;
 
 [[vk::push_constant]] RtgiDiFinalPush push;
 
@@ -264,10 +270,11 @@ void main(uint3 tid : SV_DispatchThreadID)
         if (type == kDiLightTypeDirectional || type == kDiLightTypePoint)
         {
             const float3 V = normalize(readSceneEyePos() - P);
-            const RestirGiMaterial material = restirGiMakeMaterial(
+            const uint objectIndex = uint(g_position.Load(int3(p, 0)).w + 0.5);
+            const RestirGiMaterial material = restirGiMakeMaterial(surfaceMaterialFromExt(
                 g_albedo.Load(int3(p, 0)).rgb,
-                g_metalrough.Load(int3(p, 0)).r,
-                g_metalrough.Load(int3(p, 0)).g);
+                g_metalrough.Load(int3(p, 0)),
+                readSurfaceMaterialExt(objectIndex)));
 
             DiLight light;
             light.position = g.position.xyz;
@@ -344,14 +351,15 @@ void main(uint3 tid : SV_DispatchThreadID)
                 // 让 surface 匹配在纹素交界处随 jitter 相位跳错像素）。
                 const int2 hpx = clamp(int2(floor(prevUv * extent)), int2(0, 0),
                     int2(int(push.fullW) - 1, int(push.fullH) - 1));
-                const float4 hs0 = g_histSurf0.Load(int3(hpx, 0));
-                if (hs0.w > 0.5)
+                const RestirGiSurface hs = restirGiUnpackSurface(
+                    g_histSurf0.Load(int3(hpx, 0)), g_histSurf1.Load(int3(hpx, 0)),
+                    g_histSurf2.Load(int3(hpx, 0)), g_histSurf3.Load(int3(hpx, 0)));
+                if (hs.valid)
                 {
-                    const float4 hs1 = g_histSurf1.Load(int3(hpx, 0));
                     const float4 hist = sampleDiHistBilinear(prevUv);
-                    const float depthDiff = abs(prevViewDepth(prevClip) - hs1.w);
-                    const float depthBand = kDiAccumDepthRel * (prevViewDepth(prevClip) + hs1.w);
-                    if (hist.a > 0.5 && normalDot(N, hs1.xyz) >= kDiAccumNormalDot
+                    const float depthDiff = abs(prevViewDepth(prevClip) - hs.viewDepth);
+                    const float depthBand = kDiAccumDepthRel * (prevViewDepth(prevClip) + hs.viewDepth);
+                    if (hist.a > 0.5 && normalDot(N, hs.nrm) >= kDiAccumNormalDot
                         && depthDiff <= depthBand)
                     {
                         const float hw = saturate(push.historyWeight);
