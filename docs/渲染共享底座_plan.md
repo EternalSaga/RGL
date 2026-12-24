@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：进行中 —— 2026-12-24 渲染模式匹配收敛已完成（唯一数值 `RenderMode` 通道：删除 `classFromStyle` / `surface_model` 字符串与 `material_styles` pattern 兜底，sidecar 显式 `render_mode` + 物理事实回落）；2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a/D2b 已完成（EVSSM/hybrid 图属 RT + 整删 `externalImage`，`just test` 0 失败，SSGI 前置清零）；2026-12-24 W-C3a 已完成（最终场 F_k 写回 9 枚 3D 纹理、realtime=false A/B 已记）；2026-12-24 W-C3b 已完成（`restir_init` 命中面环境读体场 F_k + 未就绪回落旧路径，默认基线重锚 `d00a555d…`/`156239ba…`）；2026-12-24 W-C4 已完成（RTGI 烘焙持久磁盘缓存：12 组键/原子写/损坏拒绝/冷热跑同图、`just rtgi-gate-on` 强制冷跑）；下一步 C2c 镜面探针、C3d 镜面消费者、A3d 材质专项判据余项与 C5 预算实测按余力推进；W-A3c 已完成（2026-12-24：传输契约 + ReSTIR GI/DI 统一材质/四图历史 + RTGI 命中/烘焙静态材质表与 baseColor 纹理 tint，默认双基线已重锚；残留见 §9.1/§9.2）。
+> 状态：进行中 —— 2026-12-24 渲染模式匹配收敛已完成（唯一数值 `RenderMode` 通道：删除 `classFromStyle` / `surface_model` 字符串与 `material_styles` pattern 兜底，sidecar 显式 `render_mode` + 物理事实回落）；2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a/D2b 已完成（EVSSM/hybrid 图属 RT + 整删 `externalImage`，`just test` 0 失败，SSGI 前置清零）；2026-12-24 W-C3a 已完成（最终场 F_k 写回 9 枚 3D 纹理、realtime=false A/B 已记）；2026-12-24 W-C3b 已完成（`restir_init` 命中面环境读体场 F_k + 未就绪回落旧路径，默认基线重锚 `d00a555d…`/`156239ba…`）；2026-12-24 W-C4 已完成（RTGI 烘焙持久磁盘缓存：13 组键（A3c 尾加 wet 组）/原子写/损坏拒绝/冷热跑同图、`just rtgi-gate-on` 强制冷跑）；下一步 C2c 镜面探针、C3d 镜面消费者、A3d 材质专项判据余项与 C5 预算实测按余力推进；W-A3c 已完成（2026-12-24：传输契约 + ReSTIR GI/DI 统一材质/四图历史 + RTGI 命中/烘焙静态材质表与 baseColor 纹理 tint，默认双基线已重锚；残留见 §9.1/§9.2）。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -431,6 +431,13 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
     变异红线实测（`cp` 还原）：漏传 `curMaterialEpoch` → 4 条断言红；删帧尾 `prevMaterialEpoch` 推进 → 5 条红，
     还原后绿。`just build`/`checks --strict`/`tools-check` 绿；`just smoke --sync` PASS errors=0 hazard0；
     `just rtgi-gate-on` 双基线逐位命中 `ca057c6db344586f…` / `8c0305d4d2fee237…`（零漂移）。
+- **A3c-4 第三刀：空间 WetTuning 命中响应与共享湿面模块（2026-12-24；A3c 收尾三刀完成）**：
+  - SSOT：新增零 binding / 零 import 纯函数模块 `rgl/shaders/wet_surface.slang`（`wetHash`/`wetFbm`/`wetFbmGrad`/`applyWetSurface`，`k<=0` 精确旁路），`deferred_geometry.frag.slang` / `restir_init.comp.slang` / `rtgi_probe_grid.comp.slang` 三处共享同一实现；`aggregateSceneBounds(registry)` 抽为单一聚合来源避免启动期空半径；`wetAnchorOffsetRt` 在 double 域算 `(rtOrigin - wetSceneAnchor).xz` 后收窄与光栅空间对齐。
+  - 烘焙数据面与缓存键：`rtgi_probe_grid.slang` 新增 48B `RtgiProbeGridWet`（binding 17 `g_wet`，避开 124B push constant 上限），体烘焙与表面烘焙共用；`RtgiGridCacheKey` 扩为 13 组（新增 `Wet` 组序列化全部 11 个非 pad 字段，格式/baker 版本升 3），防止缓存成为过期第二真相源。
+  - 双基线 A/B 重锚（冷跑 `RGL_RTGI_CACHE=0`，RTX 5090）：
+    - `baseline1_ext_gi`：`ca057c6db344586f…` 逐位不变（SSIM=1.0；实测外景落入门控的 `Pavement_*` 材质 `metallicFactor=1.0`，静态 `diffuseBase=0`，Lambert 命中响应被金属漫反射通道结构性屏蔽）；
+    - `baseline2_int_di`：`8c0305d4d2fee237…` → `0af89f6c9bb8a42a…`（SSIM=0.999465，全图变暗 0.43%，99.96% 差异像素为变暗；室内 `wet.strength=1.0` 且玻璃/酒/水/冰 `metallic=0, roughness=0.02–0.12` 落入门控，体场与 ReSTIR 命中面受同源湿面压暗）。
+  - 验证：`just reflect`/`just build`/`just test`（2351/2351，1 条缓存键变异红后还原）/`just checks --strict`/`just tools-check`/`just smoke --sync`（hazard 0）/`just rtgi-gate-on` 全绿。
 - **用户 2026-12-24 口径覆盖（材质正确性优先）**：原计划要求 A3「阶段 A 现有锚零漂移」作废。当前 bistro 材质并不正确，
   改材质导致渲染漂移正常（不漂才奇怪）；A3 以所有消费者读同一份 `MaterialLobes` 派生、修正现有材质语义为目标，
   允许改 `lerp`/结合序/特例与 `lerp→lobeLerp` 误差；仅要求分刀 A/B、记录旧/新截图哈希与归因并重锚。该覆盖只针对材质轨道，
@@ -633,13 +640,13 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
   （磁盘 IO/原子写/旁路/计数），缓存对象 = 最终场 F_k 的 9 平面打包 float（`packGridFieldPlanes` 布局）。默认目录
   `.cache/rtgi_grid`（`RGL_RTGI_CACHE_DIR` 覆盖；`RGL_RTGI_CACHE=0|false|off` 禁用；`RtgiBakeInput::cacheBypass` 或
   `dynamicBlasCount>0` WARN 旁路）。文件名 `rtgi_grid-<key16>-p<probeCount>-v1.bin`，192B 小端头（magic `RLRTGI01`/
-  format+baker 版本/keyHash/payload 长度/checksum/形状/12 组哈希）+ 小端 float payload；写盘同目录唯一 tmp+rename
-  原子替换（失败只 WARN 不阻断）；读盘校验 magic/版本/键与 12 组哈希/形状/文件长/payload 校验和，坏文件 WARN+删除+重烘，
-  缺失为正常 miss 并相对最近条目点名变化组（如 `bake`）。键 12 组：format（版本/常量）、shader（实际加载
+  format+baker 版本/keyHash/payload 长度/checksum/形状/13 组哈希）+ 小端 float payload；写盘同目录唯一 tmp+rename
+  原子替换（失败只 WARN 不阻断）；读盘校验 magic/版本/键与 13 组哈希/形状/文件长/payload 校验和，坏文件 WARN+删除+重烘，
+  缺失为正常 miss 并相对最近条目点名变化组（如 `bake`）。键 13 组：format（版本/常量）、shader（实际加载
   `rtgi_probe_grid.comp.spv` 字节内容哈希+长度）、grid（RT 相对 AABB double 位型/res/rays）、bake（iterations/tMax/
   skyNee/debug）、instances（instanceCount+colors）、geometry（逐实例 stride/objectSlot/vertex/triangle/index 数 + CPU
   顶点字节内容 FNV，**不含设备地址**）、masks、alphaMaps（内容）、lights（GpuLight 全字段）、lighting（sun/ambient/
-  envIntensity）、sky（HDR 字节内容哈希+长度+天空表形状但非路径）、transforms（逐实例 TLAS 世界矩阵 float 位型）；
+  envIntensity）、sky（HDR 字节内容哈希+长度+天空表形状但非路径）、transforms（逐实例 TLAS 世界矩阵 float 位型）、wet（A3c：WetTuning 六枚 + ssrGate 两枚 + sceneRadius + rtToWetAnchor xz）；
   显式排除 tlasAddress/tlasSize/prevTlasAddress/vertexAddress/rtOrigin/skyHdrPath/dynamicBlasCount/cacheBypass。
   命中路径：`prepare`（CPU 缓冲/天空表/描述符，traceSlots 有效）→ `createGridImages` → 读缓存 → `uploadGridPlanes`
   → `copyPlanesToImages(input,true)` 装 9 图 → `probeLinearFilter` → `initialized=true`；跳过两档 `bakeOnce`、修正轮、

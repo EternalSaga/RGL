@@ -707,6 +707,19 @@ TEST_CASE("restir_init 的绑定面：体场 rtgiGrid0..8 (36..44) 只读 + rtgi
 	CHECK(resolveComputeBinding("restir_init.comp.slang", "rtgiParams") == 35u);
 }
 
+TEST_CASE("rtgi_probe_grid 的湿面参数 binding：g_wet 在 17、只读 StructuredBuffer") {
+	// A3c 收尾：烘焙命中面湿面调制参数快照（`RtgiProbeGridWet`，schema 生成物 48B）。
+	// 期望值出处 = rgl/shaders/rtgi_probe_grid.comp.slang 的 `[[vk::binding(17)]]` 声明。
+	// 为什么不进 push：`RtgiProbeGridPush` 已 124B（Vulkan 最小上限 128B，test_compute_push_layout 钉）。
+	CHECK(resolveComputeBinding("rtgi_probe_grid.comp.slang", "g_wet") == 17u);
+	const auto b = computeBindings("rtgi_probe_grid.comp.slang");
+	const auto it = std::ranges::find(b, std::string_view{"g_wet"}, &RgComputeBinding::name);
+	REQUIRE(it != b.end());
+	CHECK(it->binding == 17u);
+	CHECK(it->readable);
+	CHECK_FALSE(it->writable);
+}
+
 TEST_CASE("compute sampler 槽解析：water 的 envSamplerL → binding 5，错名/重复可归因") {
 	// 水面 E3（2026-12-19）：反射采样预滤波环境 cubemap 需要独立 sampler heap 映射。
 	// 名字 → 号仍走 compute binding 接口表；槽号由调用方给，解析只负责校验名字并绑定号。

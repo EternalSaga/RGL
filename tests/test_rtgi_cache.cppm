@@ -24,7 +24,7 @@ module;
  *
  * ## 期望值出处（独立于被测实现）
  *  - FNV-1a 64 公开向量：`"abc"` = `0xe71fa2190541574b`（FNV 规范 / 标准向量），空串 = 偏移基准；
- *  - 键 golden：按声明的小端逐字段序列化契约，用独立 Python 参考脚本一次算出 12 组哈希与总键
+ *  - 键 golden：按声明的小端逐字段序列化契约，用独立 Python 参考脚本一次算出 13 组哈希与总键
  *    （不调被测码）；组偏移/版本常量同样钉在契约上；
  *  - 头部偏移（magic@0/版本@8/头长@12/keyHash@16/payloadBytes@24/payloadHash@32/形状@40../
  *    groups@72）来自 `rtgi_bake.cppm` 的磁盘契约，测试用自己的一份 poke/read，不 import 实现。
@@ -155,6 +155,16 @@ RtgiBakeInput baseInput() {
 	in.sunColor = glm::vec3{1.0f, 0.9f, 0.8f};
 	in.ambient = glm::vec3{0.1f, 0.2f, 0.3f};
 	in.envIntensity = 1.5f;
+	in.wetBake.tuning.strength = 0.75f;
+	in.wetBake.tuning.dark = 0.55f;
+	in.wetBake.tuning.roughLo = 0.08f;
+	in.wetBake.tuning.roughHi = 0.32f;
+	in.wetBake.tuning.rippleAmp = 0.25f;
+	in.wetBake.tuning.puddleFreqRadii = 11.0f;
+	in.wetBake.ssr.roughFull = 0.18f;
+	in.wetBake.ssr.roughCutoff = 0.42f;
+	in.wetBake.sceneRadius = 12.5f;
+	in.wetBake.wetSceneAnchor = glm::dvec3{1.5, -2.0, 3.25};
 	return in;
 }
 
@@ -251,29 +261,77 @@ TEST_CASE("rtgi grid cache：FNV 字折叠公开向量 + 分块链式等于整�
 		RGL::kRtgiHashOffsetBasis)) == whole);
 }
 
-TEST_CASE("rtgi grid cache：键 golden 已知答案（12 组哈希 + 总键，独立参考值）") {
+TEST_CASE("rtgi grid cache：键 golden 已知答案（13 组哈希 + 总键，独立参考值）") {
 	const RtgiBakeInput in = baseInput();
 	const auto meta = baseMeta();
 	const RtgiGridCacheKey key = RGL::rtgiGridCacheKey(in, meta);
 	const std::array<uint64_t, RGL::kRtgiGridCacheGroupCount> expected = {
-		0x3948e40bb908e280ull, 0x8fa1b107acba600aull, 0x80d4f9142820037dull,
+		0x2bfe7e36b43ae712ull, 0x8fa1b107acba600aull, 0x80d4f9142820037dull,
 		0x2a572307b4e88e77ull, 0xe63a9af84df53ea0ull, 0xd6a3e19e68a96bf0ull,
 		0x0704205cf4ab7ed6ull, 0x0fac5e8e95dd640eull, 0x4a279c42e33533acull,
 		0x0ed16860c49f03aaull, 0x675ab06eeec3d79bull, 0xa7403efdc37402a9ull,
+		0x65a883287d780b26ull,
 	};
 	for (uint32_t g = 0; g < RGL::kRtgiGridCacheGroupCount; ++g)
 		CHECK(key.groups[g] == expected[g]);
-	CHECK(key.hash == 0x0f8d77cb923a1b801ull);
+	CHECK(key.hash == 0x8f4fff398d3099c7ull);
 	// 稳定性：同输入两次逐位同（无 padding/未初始化字节漂移）。
 	const RtgiGridCacheKey again = RGL::rtgiGridCacheKey(in, meta);
 	CHECK(again.hash == key.hash);
 	CHECK(again.groups == key.groups);
 	// 组名表稳定（miss 日志/测试按名对账）。
 	const char* names[] = {"format", "shader", "grid", "bake", "instances",
-		"geometry", "masks", "alphaMaps", "lights", "lighting", "sky", "transforms"};
+		"geometry", "masks", "alphaMaps", "lights", "lighting", "sky", "transforms",
+		"wet"};
 	for (uint32_t g = 0; g < RGL::kRtgiGridCacheGroupCount; ++g)
 		CHECK(RGL::rtgiGridCacheGroupName(g) == names[g]);
 	CHECK(RGL::rtgiGridCacheGroupName(999u) == "unknown");
+}
+
+TEST_CASE("rtgi grid cache：wet 记录映射（48B 标量表）+ strength=0 消融档不共享条目 + double 域锚差") {
+	// 阳性锚点：测试侧独立写一遍「WetTuning 六枚 + ssrGate 两枚 + sceneRadius + rtToWetAnchor」
+	// 到 RtgiProbeGridWet 的映射，期望值 = baseInput 里手写的字面量（不抄实现）。
+	const RtgiBakeInput in = baseInput();
+	const RtgiProbeGridWet rec = RGL::rtgiProbeGridWetRecord(in.wetBake, in.rtOrigin);
+	CHECK(rec.strength == 0.75f);
+	CHECK(rec.dark == 0.55f);
+	CHECK(rec.roughLo == 0.08f);
+	CHECK(rec.roughHi == 0.32f);
+	CHECK(rec.rippleAmp == 0.25f);
+	CHECK(rec.puddleFreqRadii == 11.0f);
+	CHECK(rec.ssrGateLo == 0.18f);
+	CHECK(rec.ssrGateHi == 0.42f);
+	CHECK(rec.sceneRadius == 12.5f);
+	// rtToWetAnchor = (rtOrigin − anchor).xz = (10−1.5, 30−3.25) = (8.5, 26.75)。
+	CHECK(rec.rtToWetAnchorX == 8.5f);
+	CHECK(rec.rtToWetAnchorZ == 26.75f);
+	CHECK(rec.pad == 0.0f);
+	CHECK(sizeof(RtgiProbeGridWet) == 48u);  // 12×float，4B 对齐零 padding
+
+	// strength=0 是合法消融档，但仍是键的一个值：与出厂档不共享缓存条目（反向：不吃旧烘焙）。
+	const auto meta = baseMeta();
+	const RtgiGridCacheKey on = RGL::rtgiGridCacheKey(in, meta);
+	RtgiBakeInput off = in;
+	off.wetBake.tuning.strength = 0.0f;
+	const RtgiGridCacheKey keyOff = RGL::rtgiGridCacheKey(off, meta);
+	CHECK(keyOff.hash != on.hash);
+	CHECK(RGL::rtgiGridCacheChangedGroups(on, keyOff) == std::vector<std::string>{"wet"});
+	// 自洽：strength=0 下改其余 WetTuning 参数键**仍变**（键不是「门关就塌成常量」的假条目，
+	// 否则 strength=0 的两次不同配置会误命中）。
+	RtgiBakeInput off2 = off;
+	off2.wetBake.tuning.dark = 0.4f;
+	const RtgiGridCacheKey keyOff2 = RGL::rtgiGridCacheKey(off2, meta);
+	CHECK(keyOff2.hash != keyOff.hash);
+	CHECK(RGL::rtgiGridCacheChangedGroups(keyOff, keyOff2) == std::vector<std::string>{"wet"});
+
+	// double 域做差：1e6 工作点上「先收窄再减」会丢掉 0.5/0.75（ULP(1e6)≈0.0625）；
+	// 正确路径先 double 做差再收窄 ⟹ 偏移恰 0.5 / 0.75。
+	RtgiWetBakeParams far;
+	far.wetSceneAnchor = glm::dvec3{1000000.0, 0.0, 2000000.0};
+	const RtgiProbeGridWet recFar
+		= RGL::rtgiProbeGridWetRecord(far, glm::dvec3{1000000.5, 0.0, 2000000.75});
+	CHECK(recFar.rtToWetAnchorX == 0.5f);
+	CHECK(recFar.rtToWetAnchorZ == 0.75f);
 }
 
 TEST_CASE("rtgi grid cache：每个输入组变化换键（逐组点名，不串组）") {
@@ -367,6 +425,22 @@ TEST_CASE("rtgi grid cache：每个输入组变化换键（逐组点名，不串
 	// sky。
 	metaMut("sky hash", "sky", [](auto& m) { m.skyHdrContentHash ^= 1u; });
 	metaMut("sky size", "sky", [](auto& m) { m.skyHdrContentSize += 1u; });
+	// wet（A3c）：WetTuning 六枚 + ssrGate 两枚 + sceneRadius + rtToWetAnchor（由 rtOrigin−anchor 派生）。
+	inMut("wet strength", "wet", [](RtgiBakeInput& i) { i.wetBake.tuning.strength = 0.5f; });
+	inMut("wet dark", "wet", [](RtgiBakeInput& i) { i.wetBake.tuning.dark = 0.4f; });
+	inMut("wet roughLo", "wet", [](RtgiBakeInput& i) { i.wetBake.tuning.roughLo = 0.1f; });
+	inMut("wet roughHi", "wet", [](RtgiBakeInput& i) { i.wetBake.tuning.roughHi = 0.4f; });
+	inMut("wet rippleAmp", "wet", [](RtgiBakeInput& i) { i.wetBake.tuning.rippleAmp = 0.1f; });
+	inMut("wet puddleFreqRadii", "wet",
+		[](RtgiBakeInput& i) { i.wetBake.tuning.puddleFreqRadii = 10.0f; });
+	inMut("wet ssrGateLo", "wet", [](RtgiBakeInput& i) { i.wetBake.ssr.roughFull = 0.2f; });
+	inMut("wet ssrGateHi", "wet", [](RtgiBakeInput& i) { i.wetBake.ssr.roughCutoff = 0.45f; });
+	inMut("wet sceneRadius", "wet", [](RtgiBakeInput& i) { i.wetBake.sceneRadius = 14.0f; });
+	inMut("wet anchor x", "wet",
+		[](RtgiBakeInput& i) { i.wetBake.wetSceneAnchor.x += 1.0; });
+	inMut("wet anchor z", "wet",
+		[](RtgiBakeInput& i) { i.wetBake.wetSceneAnchor.z -= 0.5; });
+	inMut("rtOrigin z", "wet", [](RtgiBakeInput& i) { i.rtOrigin.z += 2.0; });
 }
 
 TEST_CASE("rtgi grid cache：设备地址/路径/rtOrigin/旁路位不改键（反向半边）") {
@@ -388,7 +462,8 @@ TEST_CASE("rtgi grid cache：设备地址/路径/rtOrigin/旁路位不改键（�
 	mut("prevTlas0", [](RtgiBakeInput& i) { i.prevTlasAddress0 = 0x8888u; });
 	mut("prevTlas1", [](RtgiBakeInput& i) { i.prevTlasAddress1 = 0x7777u; });
 	mut("vertexAddress", [](RtgiBakeInput& i) { i.instanceGeometries[0].vertexAddress = 0xbeefu; });
-	mut("rtOrigin", [](RtgiBakeInput& i) { i.rtOrigin = glm::dvec3{100.0, 200.0, 300.0}; });
+	// rtOrigin.y 不进 rtToWetAnchor（只有 xz 参与湿面图案）⟹ 单独改 y 不改键。
+	mut("rtOrigin.y", [](RtgiBakeInput& i) { i.rtOrigin.y += 5.0; });
 	mut("skyHdrPath", [](RtgiBakeInput& i) { i.skyHdrPath = "env/another_name.hdr"; });
 	mut("dynamicBlasCount", [](RtgiBakeInput& i) { i.dynamicBlasCount = 3u; });
 	mut("cacheBypass", [](RtgiBakeInput& i) { i.cacheBypass = true; });

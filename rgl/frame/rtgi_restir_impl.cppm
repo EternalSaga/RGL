@@ -160,10 +160,11 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 		kRestirSurfaceImageNames);
 
 	// ── shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
-	// 只映射 SPV 真引用的 30 条（g_tlas..g_outSurfaceMat + sceneHeader + rtgiParams +
-	// sceneIrradiance + lightArray + 体场 rtgiGrid0..8 + sampler rtgiGridSampler）。
+	// 只映射 SPV 真引用的条目（g_tlas..g_outSurfaceMat + sceneHeader + rtgiParams +
+	// sceneIrradiance + lightArray + sceneWet + sceneSsr + 体场 rtgiGrid0..8 + sampler rtgiGridSampler）。
 	// 债-210：候选射线起点过 `sceneToRtSpace`、天空假点也在 RT 空间，35 真被引用。
-	// `import scene` 还声明的 28/29/30/31/32 未被引用即被死代码消除 ⟹ 不给它们烘 mapping；
+	// `import scene` 还声明的 28/29/30 未被引用即被死代码消除 ⟹ 不给它们烘 mapping；
+	// A3c 起 sceneWet(32)/sceneSsr(31) 被 readWet*/readSsr* 引用 ⟹ 必须映射；
 	// `import rtgi_volume_field` 还声明自发光场 64..72（本 pass 不调用），同样未引用即被
 	// 死代码消除 ⟹ 不映射（逐字同 `RtgiRealtime` 那段，理由与实测口径在那边）。
 	// ── 天空表绑哪一张：启动期划分判定（本臂是唯一消费者）──
@@ -210,6 +211,11 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 		// 这两条只服务**回落路径**（体场未就绪时 `rtgiHitRadiance`）；体场就绪时 shader 不读它们，
 		// 但仍恒绑定（SPV 无条件声明；图形态只有一种）。
 		{"sceneIrradiance", HeapSlot{sceneData.irradianceSlot()}},
+		// A3c 收尾：命中面湿面调制读 scene data 的湿面区（binding 32）与 SSR 门控区（binding 31）。
+		// 两条都是既有的 scene 子范围槽（零新增 binding）；SPIR-V 从「声明但 DCE」变成真引用 ⟹
+		// 映射必须补上（漏 = VUID 报 has no mapping，smoke 当场红）。
+		{"sceneWet", HeapSlot{sceneData.wetSlot()}},
+		{"sceneSsr", HeapSlot{sceneData.ssrSlot()}},
 		{"lightArray", HeapSlot{resources.forwardLightSlot()}},
 	};
 	// 体场 F_k：9 枚 SH9 系数 3D 纹理（binding 36..44），与 `ensureRtgiGridSlots` 的返回逐位对齐。

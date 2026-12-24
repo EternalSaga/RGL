@@ -463,6 +463,10 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 		.sunColor = lightingScratch.sceneData.light.color,
 		.ambient = envMipRange > 0.0f ? glm::vec3(0.0f) : lightingScratch.sceneData.light.ambient,
 		.envIntensity = envIntensity,
+		// A3c 收尾：命中面湿面调制快照（与 deferred_geometry / restir_init 同一份 WetTuning；
+		// sceneRadius = 启动期未聚合前的 SceneBounds 由 aggregateSceneBounds 现算，理由见
+		// rtgiWetBakeParamsOf）。
+		.wetBake = rtgiWetBakeParamsOf(runtime, rg),
 	};
 	if (auto ran = bake.run(input); !ran)
 		throw std::runtime_error(fmt::format("rtgi: 网格烘焙运行失败：{}", ran.error().describe()));
@@ -609,6 +613,8 @@ void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake, std::optional<Rtgi
 		.raysPerProbe = runtime.rtgiGridRaysPerProbe * kGridRayMultiplier,  // 体烘焙高档同值
 		.tMax = rg.ctx().get<Camera>().farPlane,  // 与刀 4 探针同源
 		.skyHdrPath = std::string{skyHdr},  // 债-172：天空回落表与体烘焙同张 env（生效来源）
+		.rtOrigin = rtAssembly.rtOrigin(),  // A3c：只喂 wet 锚定偏移（不碰射线原点）
+		.wetBake = rtgiWetBakeParamsOf(runtime, rg),  // A3c：命中面湿面调制与体烘焙同一份
 	};
 	if (!bake)
 		bake.emplace(device, resources);

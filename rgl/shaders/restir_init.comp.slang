@@ -90,6 +90,7 @@ import scene;            // worldFromDepth（binding 22 头区）+ octDecode（G
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 import material_transport;  // A3c：SurfaceMaterial / MaterialCompatibility 传输契约
 import material_surface; // A3c：G-buffer 事实 + ObjectMaterialExt → 统一派生 SurfaceMaterial
+import wet_surface;      // A3c 收尾：命中面全局 WetTuning 调制（与 deferred/烘焙共享同一算式）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 9 个 4B 槽、零 padding。尺寸契约单一落点 = `rgl_reflect_compute_push` 的生成物
@@ -291,6 +292,23 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 天空表记账，再加常值 ambient = 双计。传 0 = IEEE 精确旁路。
     const float3 ambientTerm
         = readEnvMipRange() > 0.0 ? float3(0.0, 0.0, 0.0) : sharedLight.ambient;
+    // A3c 收尾：命中面全局 WetTuning 调制参数（scene data 已在逐帧写好；restir_init 本来就
+    // import scene，读 readWetParams/readWetSpatial/readSsrGate/readSsrParams = 零新增 binding）。
+    // 颜色/粗糙度/法线经 `wet_surface.slang::applyWetSurface` 同一算式调制（与 deferred_geometry
+    // 的 G-buffer 调制同源）；门关（strength<=0）或干面 k<=0 时逐位 no-op。
+    const float4 wetParams = readWetParams();    // (strength, dark, roughLo, roughHi)
+    const float4 wetSpatial = readWetSpatial();  // (rippleAmp, puddleFreqRadii, -, -)
+    const float4 wetGate = readSsrGate();
+    WetSurfaceParams wetP;
+    wetP.strength = wetParams.x;
+    wetP.dark = wetParams.y;
+    wetP.roughLo = wetParams.z;
+    wetP.roughHi = wetParams.w;
+    wetP.rippleAmp = wetSpatial.x;
+    wetP.puddleFreqRadii = wetSpatial.y;
+    wetP.ssrGateLo = wetGate.x;
+    wetP.ssrGateHi = wetGate.y;
+    wetP.sceneRadius = readSsrParams().x;
 
     for (uint k = 0u; k < push.candidates; ++k)
     {
@@ -378,11 +396,22 @@ void main(uint3 tid : SV_DispatchThreadID)
             // A3c：命中面出射用统一派生的静态 diffuseBase（不再把 baseColorFactor 当 Lambert albedo）；
             // 当前 SH9 体场传输只支持 Lambert，镜面/透射光瓣不在此路径假装支持。
             const RtgiProbeGridColor hitMat = g_colors[hitIndex];
-            const float3 diffuseBase = float3(hitMat.diffuseR, hitMat.diffuseG, hitMat.diffuseB)
+            float3 diffuseBase = float3(hitMat.diffuseR, hitMat.diffuseG, hitMat.diffuseB)
                 * baseColorTint;
             // 命中点回**渲染相对空间**：灯位置住那里（writeGpuLight 的 toRelative），而
             // hitPos 住 RT 空间（rd.Origin = P_rt）。法向是方向量，平移不变，不用换。
             const float3 hitRender = rtSpaceToScene(hitPos);
+            // A3c 收尾：命中面全局湿面调制（同一 `applyWetSurface`；命中面静态材质表只有
+            // roughness，用它作身份判据）。调制后的 diffuseBase / hitNrm 才进下面的
+            // `rtgiVolumeFieldIrradiance` / `rtgiHitRadiance`（先调制，再采场/算光）。
+            WetSurfaceInput hitWetIn;
+            hitWetIn.albedo = diffuseBase;
+            hitWetIn.roughness = hitMat.roughness;
+            hitWetIn.normal = hitNrm;
+            hitWetIn.worldMinusAnchorXZ = hitRender.xz + wetSpatial.zw;
+            const WetSurfaceResult hitWet = applyWetSurface(wetP, hitWetIn);
+            diffuseBase = hitWet.albedo;
+            hitNrm = hitWet.normal;
             if (rtgiVolumeFieldReady())
             {
                 // 🔴 体场分支：烘焙最终场 F_k 已经是**总场**（含直接光/环境/天空 + 多弹射），

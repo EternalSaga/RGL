@@ -32,7 +32,7 @@ rgl_shader_specialize(meshlet.mesh MESHLET_MESH_TINT_SPV MeshletTint meshlet.mes
 # Phase 7 D1：deferred G-buffer 几何 frag（mesh 复用 model.mesh.spv，写 4 MRT，import scene 对象矩阵）
 # Phase 8 ③a：normal 贴图导数 TBN + ORM（normalmap.slang 契约，与已删除的 forward 路
 # 严格同源——历史对偶，见 git history @ < 2026-10-18）
-rgl_shader(deferred_geometry.frag DEFERRED_GEOM_FRAG_SPV model material scene normalmap scene_tables material_class material_lobes)
+rgl_shader(deferred_geometry.frag DEFERRED_GEOM_FRAG_SPV model material scene normalmap scene_tables material_class material_lobes wet_surface)
 # 零贴图程序化材质：同一份泛型入口按图案类型特化（-specialize <Pattern>），图案数学在
 # procedural_patterns.slang（噪声基元 procedural_noise.slang）。spec 名 → SPV 的接线 =
 # configs/material_wiring.lua；资产 sidecar 只登记风格键，不写 SPV 路径。
@@ -244,7 +244,7 @@ rgl_shader(rtgi_probe.comp RTGI_PROBE_SPV rtgi_probe)
 # 命中面着色（2026-12-19 P2-H1）：rtgi_hit（命中法向）+ rtgi_hit_lighting（出射辐亮度，
 # 与 ReSTIR init 同一份）+ lights（灯数组契约）+ scene（sh9Irradiance 卷积唯一求值式）。
 # W-C2b 多弹射修正段：scene_radiance_field（场坐标/三线性抽头/格点下标唯一数学，零 binding）。
-rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid rtgi_hit rtgi_hit_lighting lights scene sh9 material_class scene_radiance_field)
+rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid rtgi_hit rtgi_hit_lighting lights scene sh9 material_class scene_radiance_field wet_surface)
 # P2 自发光烘焙：材质 emissive 非零的发射面样本 → 独立 SH9 探针场（默认门关，不与主网格共享输出）。
 rgl_shader(rtgi_emissive_probe.comp RTGI_EMISSIVE_PROBE_SPV rtgi_probe_grid sh9)
 # ── ReSTIR GI 第 1 段（门 `rtgi.restir`）两条 pass ──────────────────────────────────────────
@@ -263,7 +263,7 @@ rgl_shader(rtgi_emissive_probe.comp RTGI_EMISSIVE_PROBE_SPV rtgi_probe_grid sh9)
 # + octDecode 法向解码单一来源）。
 # P2-H1 起再 + rtgi_hit_lighting（命中面出射辐亮度）+ lights（灯数组）+ sh9（它经 leaf 传递
 # import 的 π）：命中面的 L 不再是被命中实例的常数 baseColor，而是 albedo × 命中处入射光。
-rgl_shader(restir_init.comp RTGI_RESTIR_INIT_SPV rtgi_probe_grid rtgi_hemi rtgi_hit rtgi_hit_lighting lights sh9 restir_gi rtgi_units rtgi_volume_field scene rtgi_signal_grid material_class material_lobes material_transport material_surface)
+rgl_shader(restir_init.comp RTGI_RESTIR_INIT_SPV rtgi_probe_grid rtgi_hemi rtgi_hit rtgi_hit_lighting lights sh9 restir_gi rtgi_units rtgi_volume_field scene rtgi_signal_grid material_class material_lobes material_transport material_surface wet_surface)
 # restir_resolve：final shading（radiance·weightSum）→ 既有的 rtgi_fixed / rtgi_fixed2。
 # 第 5 刀起 DEP 从一份变三份：scene（`worldFromDepth` 的 binding 22 头区 + octDecode 法向解码
 # 单一来源）与 rtgi_units（E→L 的唯一换算点 = π 的唯一出处）。理由 = 本 pass 现在还要做天空

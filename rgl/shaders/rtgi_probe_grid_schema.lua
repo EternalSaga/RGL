@@ -74,6 +74,26 @@ return {
                 { name = "reserved1",     type = "uint",  offset = 60 },
             },
         },
+        -- A3c 收尾：烘焙命中面湿面调制参数快照（`g_wet` binding 17，单元素 buffer）。
+        -- 12 个标量 float = 48B 零 padding；字段序/偏移 = rtgi_probe_grid.slang 声明序。
+        {
+            name = "RtgiProbeGridWet",
+            stride = 48,
+            attributes = {
+                { name = "strength",        type = "float", offset = 0 },
+                { name = "dark",            type = "float", offset = 4 },
+                { name = "roughLo",         type = "float", offset = 8 },
+                { name = "roughHi",         type = "float", offset = 12 },
+                { name = "rippleAmp",       type = "float", offset = 16 },
+                { name = "puddleFreqRadii", type = "float", offset = 20 },
+                { name = "rtToWetAnchorX",  type = "float", offset = 24 },
+                { name = "rtToWetAnchorZ",  type = "float", offset = 28 },
+                { name = "ssrGateLo",       type = "float", offset = 32 },
+                { name = "ssrGateHi",       type = "float", offset = 36 },
+                { name = "sceneRadius",     type = "float", offset = 40 },
+                { name = "pad",             type = "float", offset = 44 },
+            },
+        },
         -- 自发光发射面采样（`rtgi_emissive_probe.comp.slang` 的输入；10 个标量 float = 40B 零 padding）。
         {
             name = "RtgiEmissiveSample",

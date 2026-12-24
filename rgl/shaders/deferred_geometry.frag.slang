@@ -4,6 +4,7 @@ import scene;     // 场景级 bindless（binding 23 对象矩阵表，worldPos/
 import scene_tables;  // 批 T1：逐对象四张表 StructuredBuffer 读取面（binding 23/25/26/33）
 import normalmap;  // Phase 8 方案 A：normal 贴图标准 TBN + 逐对象 Y 约定解码（P2a，binding 6/7 消费）
 import material_lobes;  // W-A3b：per-asset wet_film 的唯一施加点（applyWetFilmToCanonical）
+import wet_surface;    // A3c 收尾：全局 WetTuning 调制（三消费者共享的零 binding 纯函数）
 
 // Phase 7 D1：G-buffer 几何 pass fragment。复用 model.mesh.slang（同 ModelVertexOutput、
 // 同绑定 binding0 顶点/1 baseColorTex/2 sampler/3 空位/6 normalTex/7 ormTex），
@@ -60,49 +61,6 @@ float2 octEncode(float3 n)
     return n.xy;
 }
 
-// ── 湿面调制辅助（15.2B）──
-//
-// 格点值噪声的角点哈希（Wang hash 惯用形态）。⚠ 与旧 ao.frag 的 hash12 **不是同一个函数、
-// 别抄那个**：那是逐像素抖动相位（整数像素进、随机数出，天生不连续没关系），这里是
-// value noise 的格点角值——要与 frac/lerp 双线性插值配套才连续，抄过来得到的是
-// 格点不连续的白噪声。
-float wetHash(float2 p)
-{
-    float3 p3 = frac(float3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return frac((p3.x + p3.y) * p3.z);
-}
-
-// 2 oct 值噪声，输出 [0,1)。oct 数**不是配置旋钮**（旋钮只有 WetTuning 六枚）：1 oct
-// 水洼太团状规则；第 3 oct 的高频被下游 smoothstep(0.45, 0.65) 的形状截断吃掉，只多花
-// 采样。幅值 0.6/0.4 保输出在 [0,1)；第二 oct 点阵平移错开，避免与第一 oct 同相。
-float wetFbm(float2 p)
-{
-    float2 i = floor(p);
-    float2 f = frac(p);
-    float2 u = f * f * (3.0 - 2.0 * f);  // smootherstep 插值权重：格点处 C1，无线性插值脊
-    float a = lerp(lerp(wetHash(i), wetHash(i + float2(1.0, 0.0)), u.x),
-                  lerp(wetHash(i + float2(0.0, 1.0)), wetHash(i + float2(1.0, 1.0)), u.x), u.y);
-    float2 p2 = p * 2.0 + float2(17.3, 9.7);
-    float2 i2 = floor(p2);
-    float2 f2 = frac(p2);
-    float2 u2 = f2 * f2 * (3.0 - 2.0 * f2);
-    float b = lerp(lerp(wetHash(i2), wetHash(i2 + float2(1.0, 0.0)), u2.x),
-                  lerp(wetHash(i2 + float2(0.0, 1.0)), wetHash(i2 + float2(1.0, 1.0)), u2.x), u2.y);
-    return 0.6 * a + 0.4 * b;
-}
-
-// wetFbm 的中心差分。eps = 基频点阵的 1/8：小到不糊掉第二 oct 结构，大到 float 精度
-// 不会把差分淹成 0。⚠ **没有除 2·eps**——返回的是「差」不是严格梯度：幅度天然被
-// wetFbm 的值域 [0,1) 界住，ripple_amp 因此直接是水膜法线切向偏移的上界（法线单位），
-// 调参语义可预测（严格梯度会再乘 1/(2·eps) = 4 倍，幅度含义随 eps 漂）。
-float2 wetFbmGrad(float2 p)
-{
-    const float e = 0.125;
-    return float2(wetFbm(p + float2(e, 0.0)) - wetFbm(p - float2(e, 0.0)),
-                  wetFbm(p + float2(0.0, e)) - wetFbm(p - float2(0.0, e)));
-}
-
 [shader("fragment")]
 void main(
     ModelVertexOutput input,
@@ -147,50 +105,37 @@ void main(
     roughness = normalFiltering(roughness, geoN);
 
     // ── 湿面调制（Phase 15 批 15.2 子步 B；设计论证见文件头「湿面调制」小节）──
+    // 实现 = `wet_surface.slang::applyWetSurface`（A3c 收尾：与 restir_init / rtgi_probe_grid
+    // 共享同一份算式；本文件不再手写 wetHash/wetFbm/wetFbmGrad）。
     // **身份** = 与 SSR 粗糙度门控同区间同源（readSsrGate）：湿面资产标定写在 roughness
     // 通道里（湿 0.122 / 干 ~0.74/1.0，phase15 §2.4），零材质白名单、零契约改动。
     // ⚠ wet 必须用**调制前**的 roughness（= 本会写进 G-buffer 的原值）；在覆写之后
     // 再算会自我反馈（调制结果喂回身份）。
-    float4 gate = readSsrGate();
-    float4 wp = readWetParams();    // (strength, dark, roughLo, roughHi)
-    float4 ws = readWetSpatial();   // (rippleAmp, puddleFreqRadii, -, -)
-    float wet = 1.0 - smoothstep(gate.x, gate.y, roughness);
-    float k = wp.x * wet;
-    if (k > 0.0) {   // 干面 / 门关（strength=0）恒跳过：数学与逐位双重精确 no-op
-                     //（strength=0 消融档 = 逐位回旧红线 A，机器可验的恒等旁路）
-        // 水洼掩码 = 低频值噪声(世界 xz) × 朝上程度。噪声频率 = puddleFreqRadii / sceneRadius
-        //（尺度无关，锚点 = readSsrParams().x，与 SSR 同一颗 SceneBounds.radius 球）；
-        // 1e-6 是空场景防零除守卫不是调定值（同 ssr.frag 的 maxDistance 守卫）。
-        float freq = ws.y / max(readSsrParams().x, 1e-6);
-        // 🔴 **图案自变量 = 世界 − 场景锚，不是「相对渲染原点的世界坐标」**（债-152）。
-        // P 是相对渲染原点的（rebase 之后），而原点每帧 snap 到级联纹素粒度并跟相机走 ⟹
-        // 只写 `P.xz * freq` 的话，整片水洼场随相机平移（用户肉眼所见：湿面反光随相机游）。
-        // ws.zw = 「渲染原点 − 场景锚」的 xz（CPU 在 double 域做差后收窄），加上它得到
-        // (world − anchor)·freq —— 三项全程小量。
-        // 🔴 为什么不是 `q = (P + origin)·freq`（把原点直接加回去）：远工作点（+1e6）下
-        // freq ≈ 10 ⟹ 把 ~1e7 喂进 float32 值噪声，ULP(1e7) ≈ 1 ⟹ 噪声直接被毁，而且毁在
-        // rebase 专门要支持的那些坐标上。锚的选择与三条裁决（相机无关 / 出厂恰零 / 离场景
-        // 够近）→ coordinate_rebase.cppm 的 wetSceneAnchor 头注释。
-        // 出厂工作点 + 门关（原点恒零）⟹ ws.zw = (+0, +0) ⟹ 本式与改前逐位相同。
-        float2 q = (P.xz + ws.zw) * freq;
-        float n = wetFbm(q);
-        // 0.45/0.65（内部常数，不是旋钮）：0.45 以下是干石、0.65 以上满水洼，带宽 0.2 ≈
-        // 噪声特征尺寸的 1/3，再窄出水洼硬边、再宽水洼轮廓糊掉。upness 0.3/0.7：水只聚
-        // 在朝上面，43°–73° 过渡带盖住「近竖直的墙不聚水」的视觉边界。
-        float upness = smoothstep(0.3, 0.7, N.y);
-        float puddle = smoothstep(0.45, 0.65, n) * upness;
-        // ① 粗糙度空间变化：水洼 → roughLo(0.05)、湿石 → roughHi(0.35)。资产湿面均匀
-        //    0.122 给不了这个结构（§2.4）。SSR 门控读 G-buffer 自动跟随 ⟹ 反射向水洼集中。
-        roughness = lerp(roughness, lerp(wp.w, wp.z, puddle), k);
-        // ② 水膜法线扰动：同一 fbm 的梯度（与粗糙度场结构相关，**不是**第二副独立噪声），
-        //    ∝ wet·(1−puddle)——水洼 = 静水镜面，波纹只给湿石部分。
-        float2 g = wetFbmGrad(q);
-        N = normalize(N + float3(g.x, 0.0, g.y) * (ws.x * k * (1.0 - puddle)));
-        // ③ albedo 压暗（水填微观凹凸 → 漫反射压暗；结案 AGENTS「湿面只加高光不压暗」）。
-        //    F0 不受影响：湿面是电介质（metallic=0），F0 = lerp(0.04, albedo, 0) = 0.04
-        //    与 albedo 无关，压暗不会连带改镜面反射的底色。
-        albedo = albedo * lerp(1.0, wp.y, k);
-    }
+    // 图案自变量 = 世界 − 场景锚（债-152）：P 是相对渲染原点的，ws.zw = 渲染原点 − 场景锚；
+    // 两项相加后才是 (world − anchor)，全程小量（推导 → coordinate_rebase.cppm 的 wetSceneAnchor）。
+    // 出厂工作点 + 门关（原点恒零）⟹ ws.zw = (+0, +0) ⟹ 与改前逐位相同。
+    const float4 wetGate = readSsrGate();
+    const float4 wetParams = readWetParams();    // (strength, dark, roughLo, roughHi)
+    const float4 wetSpatial = readWetSpatial();  // (rippleAmp, puddleFreqRadii, -, -)
+    WetSurfaceParams wetP;
+    wetP.strength = wetParams.x;
+    wetP.dark = wetParams.y;
+    wetP.roughLo = wetParams.z;
+    wetP.roughHi = wetParams.w;
+    wetP.rippleAmp = wetSpatial.x;
+    wetP.puddleFreqRadii = wetSpatial.y;
+    wetP.ssrGateLo = wetGate.x;
+    wetP.ssrGateHi = wetGate.y;
+    wetP.sceneRadius = readSsrParams().x;  // 尺度锚点 = 与 SSR 同一颗 SceneBounds.radius 球
+    WetSurfaceInput wetIn;
+    wetIn.albedo = albedo;
+    wetIn.roughness = roughness;
+    wetIn.normal = N;
+    wetIn.worldMinusAnchorXZ = P.xz + wetSpatial.zw;
+    const WetSurfaceResult wetOut = applyWetSurface(wetP, wetIn);
+    albedo = wetOut.albedo;
+    roughness = wetOut.roughness;
+    N = wetOut.normal;
 
     // ── 逐资产水膜 wet_film（W-A3b；V13：唯一施加点 = G-buffer 写入者）──
     // 与上面的全局 WetTuning 调制是**两条独立的 overlay**（同名不同义，见

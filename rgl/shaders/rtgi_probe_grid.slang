@@ -78,6 +78,29 @@ struct RtgiProbeGridColor
     uint  reserved1;    // @60 恒 0
 };                      // 64B
 
+// 【RtgiProbeGridWet】A3c 收尾：烘焙命中面湿面调制的**只读参数快照**（`g_wet` binding 17）。
+// 为什么走单元素 StructuredBuffer 而不是 push：`RtgiProbeGridPush` 已 124B，Vulkan 只保证
+// `maxPushConstantsSize >= 128`（只差 4B），塞不下 48B；而启动期 scene data 尚未写入，
+// 不能像实时链那样读 `sceneWet`（会读到全 0 = 静默不调制）。本表在烘焙启动期上传一次，
+// 体烘焙与表面烘焙共用同一枚 SPV ⟹ 同一份参数快照与同一算式（`wet_surface.slang`）。
+// 全部标量、4B 对齐零 padding；`rtToWetAnchorX/Z` = (rtOrigin − wetSceneAnchor).xz 在 double
+// 域做差后收窄（与 deferred_geometry 的 `(P + (renderOrigin − anchor))` 坐标域严格等价）。
+struct RtgiProbeGridWet
+{
+    float strength;         // @0  WetTuning.strength（0 = 关 = 消融档）
+    float dark;             // @4  WetTuning.dark
+    float roughLo;          // @8  WetTuning.roughLo（水洼粗糙度）
+    float roughHi;          // @12 WetTuning.roughHi（湿石粗糙度）
+    float rippleAmp;        // @16 WetTuning.rippleAmp
+    float puddleFreqRadii;  // @20 WetTuning.puddleFreqRadii
+    float rtToWetAnchorX;   // @24 (rtOrigin − wetSceneAnchor).x（收窄到 float32）
+    float rtToWetAnchorZ;   // @28 (rtOrigin − wetSceneAnchor).z
+    float ssrGateLo;        // @32 SsrTuning.roughFull（湿面身份门控下端点）
+    float ssrGateHi;        // @36 SsrTuning.roughCutoff（上端点）
+    float sceneRadius;      // @40 SceneBounds.radius（尺度锚点；0 → max 守卫）
+    float pad;              // @44 恒 0
+};                          // 48B = 12×float
+
 // 【RtgiEmissiveSample】自发光烘焙的**发射面采样**（`rtgi_emissive_probe.comp.slang` 的输入）。
 // 装配层把场景材质 `emissiveFactor × KHR_materials_emissive_strength` 非零的网格按面积
 // 分层采样成固定数量（每实例 ≤ 64）的样本：pos/normal 在 **RT 原点空间**（与探针/射线同空间）、

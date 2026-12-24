@@ -88,7 +88,7 @@ uint64_t hashGroup(const std::vector<uint8_t>& b) {
 	return rtgiHashWords(b.data(), b.size(), kRtgiHashOffsetBasis);
 }
 
-/** 组哈希 → 总键（magic 域分隔 + 12 组哈希小端串）。 */
+/** 组哈希 → 总键（magic 域分隔 + 全部组哈希小端串）。 */
 void finalizeKey(RtgiGridCacheKey& key) {
 	std::vector<uint8_t> total;
 	total.reserve(8u + kRtgiGridCacheGroupCount * 8u);
@@ -125,6 +125,22 @@ void putVec3(std::vector<uint8_t>& b, const glm::vec3& v) {
 	putFloat(b, v.x);
 	putFloat(b, v.y);
 	putFloat(b, v.z);
+}
+
+/** 逐字段写命中面湿面调制参数（与 GPU `RtgiProbeGridWet` 同一份记录，pad 不入键）。 */
+void putWetRecord(std::vector<uint8_t>& b, const RtgiBakeInput& input) {
+	const RtgiProbeGridWet w = rtgiProbeGridWetRecord(input.wetBake, input.rtOrigin);
+	putFloat(b, w.strength);
+	putFloat(b, w.dark);
+	putFloat(b, w.roughLo);
+	putFloat(b, w.roughHi);
+	putFloat(b, w.rippleAmp);
+	putFloat(b, w.puddleFreqRadii);
+	putFloat(b, w.rtToWetAnchorX);
+	putFloat(b, w.rtToWetAnchorZ);
+	putFloat(b, w.ssrGateLo);
+	putFloat(b, w.ssrGateHi);
+	putFloat(b, w.sceneRadius);
 }
 
 /** 小端 poke 到定长头缓冲。 */
@@ -172,11 +188,12 @@ std::string_view rtgiGridCacheGroupName(uint32_t group) {
 	case RtgiGridCacheGroup::Lighting: return "lighting";
 	case RtgiGridCacheGroup::Sky: return "sky";
 	case RtgiGridCacheGroup::Transforms: return "transforms";
+	case RtgiGridCacheGroup::Wet: return "wet";
 	}
 	return "unknown";
 }
 
-/** 契约见主接口 `rtgi_bake.cppm` 的声明（逐组小端序列化 + 12 组哈希 + 总键）。 */
+/** 契约见主接口 `rtgi_bake.cppm` 的声明（逐组小端序列化 + 13 组哈希 + 总键）。 */
 RtgiGridCacheKey rtgiGridCacheKeyWithVersions(const RtgiBakeInput& input,
 	const RtgiGridCacheKeyMeta& meta, uint32_t formatVersion, uint32_t bakerVersion) {
 	RtgiGridCacheKey key;
@@ -278,6 +295,11 @@ RtgiGridCacheKey rtgiGridCacheKeyWithVersions(const RtgiBakeInput& input,
 			for (int r = 0; r < 4; ++r)
 				putFloat(b, m[c][r]);
 	setGroup(RtgiGridCacheGroup::Transforms);
+	// 12 Wet：命中面湿面调制（A3c 收尾）。序列化 GPU 实际读的那份 48B 记录的全部非 pad 字段
+	// （WetTuning 六枚 + ssrGate 两枚 + sceneRadius + rtToWetAnchor xz）⟹ 改任一枚必换键，
+	// 不会错吃旧烘焙；rtToWetAnchor 由 rtOrigin 与 wetSceneAnchor 在 double 域做差后收窄。
+	putWetRecord(b, input);
+	setGroup(RtgiGridCacheGroup::Wet);
 
 	finalizeKey(key);
 	return key;

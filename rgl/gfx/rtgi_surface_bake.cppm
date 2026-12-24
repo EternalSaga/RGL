@@ -43,8 +43,10 @@ export import rtgi_probe_types_generated;
  * `RtgiSurfaceProbe::probes()` 是唯一入口。从 `rtgi_surface_probes.bin` 读回 = 给同一个事实开第二
  * 条访问路径（AGENTS 哲学第 1 条：单一来源不承重，「访问路径必须消费那个来源」才承重）。内存表
  * 本来就是 **RT 原点空间**（绝对化只发生在阶段 1 的落盘边界）⟹ 射线原点**逐位照抄**，本模块不存在
- * 任何原点加减法——减第二次就是两侧文件头都点名的红线错法。cells 文件不含坐标，烘焙输入根本不需要
- * rtOrigin（`RtgiSurfaceBakeInput` 没有这个字段 = 构造性堵法）。
+ * 任何射线原点加减法——减第二次就是两侧文件头都点名的红线错法。A3c 收尾起多带 `rtOrigin`
+ * 与 `wetBake`：唯一用途是算命中面湿面图案的 `(rtOrigin − wetSceneAnchor)`（命中点 P 住 RT
+ * 原点空间 ⟹ world − anchor = P + (rtOrigin − anchor)），不参与射线生成（`surfaceBakeRays`
+ * 仍零算术）。
  *
  * ## 复用 shader = 复用累加数学，零 shader 改动
  *
@@ -70,7 +72,7 @@ export import rtgi_probe_types_generated;
  *
  * ## 生命周期红线（AGENTS §生命周期红线）
  *
- * 本类持有 16 块 VmaBuffer + 16 枚描述符堆槽 + 1 枚 shader object（raii）。装配层必须把它声明在
+ * 本类持有 17 块 VmaBuffer + 17 枚描述符堆槽 + 1 枚 shader object（raii）。装配层必须把它声明在
  * `DeviceContext` / `Resources` **之后**、与 `rtAssembly` 同作用域（描述符引用 TLAS 设备地址 ⟹ 逆序
  * 析构才是"先毁本类、再毁它追的那枚 TLAS"）。析构次序由实现分区 `Impl` 成员声明顺序承载（shader
  * 最前 = 最后毁，先例 rtgi_surface_probe::Impl）。
@@ -218,8 +220,8 @@ export inline std::optional<SurfaceProbeCellsFile> decodeSurfaceProbeCellsFile(
 
 /**
  * 一次表面烘焙的全部输入（全纯类型，零 Vulkan 句柄——接口 unit 因此不 import rlvk）。
- * 形态照 `RtgiSurfaceProbeInput`/`RtgiBakeInput`；🔴 **没有 rtOrigin 字段**——cells 文件不含坐标、
- * 输入又已在 RT 原点空间，本模块不存在需要原点的路径（字段存在本身就是给"减两次"留门）。
+ * 形态照 `RtgiSurfaceProbeInput`/`RtgiBakeInput`；🔴 `rtOrigin` **只**用于湿面锚定偏移
+ * （见下）：cells 文件不含坐标、射线原点仍已在 RT 原点空间逐位照抄，不许拿它再减一次射线原点。
  */
 export struct RtgiSurfaceBakeInput {
 	/** TLAS 设备地址（= `RtAssembly::tlasDeviceAddress()`；0 = 未建，`run` 直接拒）。 */
@@ -245,6 +247,10 @@ export struct RtgiSurfaceBakeInput {
 	float tMax = 0.0f;
 	/** 环境 HDR 路径（债-172 天空回落表的输入；空 = 输入非法，同体烘焙口径——不许静默退全黑）。 */
 	std::string skyHdrPath;
+	/** RT 原点（= `RtAssembly::rtOrigin()`；**只**喂 `rtgiProbeGridWetRecord` 的锚定差）。 */
+	glm::dvec3 rtOrigin{0.0, 0.0, 0.0};
+	/** A3c 收尾：命中面湿面参数快照（与体烘焙 / 实时链同一份 WetTuning/SsrTuning/场景半径/锚）。 */
+	RtgiWetBakeParams wetBake;
 };
 
 /**

@@ -11,13 +11,34 @@ import asset_table;    // MaterialAsset::baseColor / MeshAsset::vertexBuffer
 import material_lobes; // A3c：MaterialLobes 派生（静态命中面材质表）
 import gltf_material;  // GltfMaterialExtensions（材质扩展字段）
 import rt_assembly;    // RtAssembly::tlasWorldMatrices
-import rtgi_bake;      // RtgiInstanceGeometry
+import rtgi_bake;      // RtgiInstanceGeometry / RtgiWetBakeParams（A3c 湿面快照）
+import runtime_config;  // RuntimeConfig（wet / ssr 参数快照）
 import rtgi_emissive_bake;  // buildEmissiveSamples / RtgiEmissiveSample / 采样预算
 import gltf_loader;    // GltfPrimitive::vertices（CPU 顶点源）
 import VmaRaii;        // VmaBuffer::getDeviceAddress（顶点池 BDA）
 import rllogger;       // 自发光样本采集读数
 
 namespace RGL {
+
+/**
+ * A3c 收尾：组装烘焙命中面湿面参数快照（与逐帧 scene data 同源）。
+ *
+ * `sceneRadius` 取 `aggregateSceneBounds(rg).radius`（与 `boundsSystem` 每帧同一聚合实现）——
+ * 启动期首帧 boundsSystem 尚未跑，直接读 ctx 的 `SceneBounds` 会拿到空球 0，使水洼频率
+ * 退化成 `max(0, 1e-6)` = 1e7，与 deferred_geometry 的频率完全分家。`wetSceneAnchor` 取
+ * 装配期 emplace 的 `WetAnchor`（债-152 世界锚；缺 emplace 此处 get 当场抛，不静默零锚）。
+ * @param runtime 运行配置（WetTuning 六枚 + SsrTuning 门控两枚）
+ * @param rg 场景 registry（读 `Bounds` 聚合 + `WetAnchor`）
+ * @return 湿面输入快照（`rtgiProbeGridWetRecord` 再与 rtOrigin 合成 GPU 记录）
+ */
+RtgiWetBakeParams rtgiWetBakeParamsOf(const RuntimeConfig& runtime, entt::registry& rg) {
+	return RtgiWetBakeParams{
+		.tuning = runtime.wet,
+		.ssr = runtime.ssr,
+		.sceneRadius = aggregateSceneBounds(rg).radius,
+		.wetSceneAnchor = rg.ctx().get<WetAnchor>().position.value,
+	};
+}
 
 /**
  * TLAS 实例数组下标的**逐实例 baseColor 表**（线性域）——烘焙与 GT 命中面项共用这一份。

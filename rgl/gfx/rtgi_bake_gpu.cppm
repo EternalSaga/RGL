@@ -48,6 +48,22 @@ export std::expected<VmaBuffer, Error> makeBakeBuffer(const vk::raii::Device& de
 		"rtgi: 网格烘焙");
 }
 
+/** 一档的 cells 记录字节数（探针数 × sizeof(RtgiProbeGridCell)——尺寸来自生成物不抄数）。 */
+export inline vk::DeviceSize gridCellBytes(uint32_t probeCount) {
+	return sizeof(RtgiProbeGridCell) * static_cast<vk::DeviceSize>(probeCount);
+}
+
+/** 平面暂存字节数（9 × 探针数 × 4 通道 × float32）。 */
+export inline vk::DeviceSize gridPlaneBytes(uint32_t probeCount) {
+	return static_cast<vk::DeviceSize>(kGridPlaneCount) * probeCount * 4u * sizeof(float);
+}
+
+/** host-mapped buffer 前 `bytes` 字节清零并 flush（atomic 累加型 buffer 的创建期归零）。 */
+export void zeroMapped(VmaBuffer& buf, vk::DeviceSize bytes) {
+	std::memset(buf.getMappedData(), 0, static_cast<size_t>(bytes));
+	vmaFlushAllocation(buf.allocatorBlock->handle, buf.allocation, 0, bytes);
+}
+
 /**
  * 往 descriptor heap 的某槽写一条描述符（AS 与 storage buffer 同路；AS 走 pAddressRange、
  * 256 对齐红线与 VVL 实录 → rtgi_probe_impl::writeHeapDesc，出处在那边，不重述）。
@@ -143,6 +159,8 @@ export struct BakeBufferSizes {
     vk::DeviceSize lightBytes = 0;
     /** 命中面灯头 UBO 快照（`SceneHeaderBlock`，binding 22；仅 lightCount 有值）。 */
     vk::DeviceSize lightHeaderBytes = 0;
+    /** A3c 收尾：命中面湿面调制参数快照（`RtgiProbeGridWet`，binding 17，单元素）。 */
+    vk::DeviceSize wetBytes = 0;
 };
 
 /** 一档烘焙的全部 buffer（顺序 = 声明序；`prepare` 逐个接管进 Impl）。 */
@@ -154,6 +172,7 @@ export struct BakeBuffers {
     VmaBuffer maskStat;  ///< M1b 对拍记账（GPU 写、CPU 读）
     VmaBuffer lights;    ///< 命中面着色的灯数组（host 写、shader 读；运行期容量 GpuLight[]）
     VmaBuffer lightHeader;  ///< SceneHeaderBlock 快照（lightCount 头，binding 22）
+    VmaBuffer wet;       ///< 命中面湿面调制参数快照（RtgiProbeGridWet，单元素，binding 17）
     VmaBuffer stagingA, stagingB, stagingSurface, counter, hit, stagingHits, stagingUV;
     /**
      * B-only 天空细面表（动态 GI 开**且**确有集中亮源时才分配；其余情况 = 默认构造的空
@@ -236,6 +255,7 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
         {&out.skyCells, s.skyCellBytes, "rtgi.bake/skycells"},
         {&out.instances, s.instanceBytes, "rtgi.bake/instances"},
         {&out.masks, s.maskBytes, "rtgi.bake/masks"},
+        {&out.wet, s.wetBytes, "rtgi.bake/wet"},
     };
     for (const auto& spec : hostSpecs)
         if (auto r = alloc(*spec.dst, spec.bytes, storage, BakeBufferMemory::HostWriteToGpu,
@@ -386,8 +406,8 @@ export void uploadSkyCellsNoSun(VmaBuffer& dst, const std::vector<RtgiSkyCell>& 
  * 一段**门控的**装配（门关整段不进）留在 prepare 里，等于让同一个函数同时描述「出厂那张天空表怎么
  * 装」与「门开时第二张表怎么装」，后者的失效形态（亮格选错 / 副本没零掉 / 槽没写）与前者的不同轴。
  *
- * ⚠ 它**不在** `prepare` 那份 `slotSpecs` 表里（那张表是本模块堆槽的真相源，但它是固定 15 项的
- * `std::array`，逐项无条件分配）。门控的第 16 枚只能单独走这条路，理由见 `BakeBufferSizes::
+ * ⚠ 它**不在** `prepare` 那份 `slotSpecs` 表里（那张表是本模块堆槽的真相源，但它是固定 21 项的
+ * `std::array`，逐项无条件分配）。门控的那枚只能单独走这条路，理由见 `BakeBufferSizes::
  * skyCellNoSunBytes` 那条「0 = 不分配」。
  * @param noSunBuffer `allocateBakeBuffers` 里那块 B-only buffer（门关时**未被分配**，本函数也不会
  *                    被调到——判据在调用点，与 `skyCellNoSunBytes = 0` 是同一条事实的两半）
@@ -412,21 +432,21 @@ std::expected<uint32_t, Error> allocSkyNeeSlot(Resources& resources,
  */
 export struct BakeSlots {
 	// 15 枚既有 + 2 枚 C2b 的 previous TLAS + 1 枚命中面灯数组（17）+ 1 枚灯头 UBO（18）
-	// + 1 枚 W-C2b 的上一轮场（19）。
-	std::array<uint32_t, 20> ids;
+	// + 1 枚 W-C2b 的上一轮场（19）+ 1 枚 A3c 湿面参数快照（20）。
+	std::array<uint32_t, 21> ids;
 	std::optional<uint32_t> skyCellsNoSun;  ///< 门控的 B-only 天空表（**独立** allocSlot，不在 ids 里）
 };
 
 /**
  * 把 `allocateBakeBuffers` 分好的 buffer 登记成 Runtime 段堆槽 + 描述符（AS 走 pAddressRange，
- * 理由 → `writeBakeDesc` 注释），并按门追加第 16 枚（B-only 天空表）。
+ * 理由 → `writeBakeDesc` 注释），并按门追加那枚门控槽（B-only 天空表）。
  *
  * ## 为什么这是一条缝（而不是"prepare 有余位就放进去"）
  *
  * 生命周期阶段不同：`allocateBakeBuffers` 只管**要多少显存**，`uploadBakeInputs` 只管**往里写什么**，
  * 本函数只管**这些显存以什么名字被着色器看到**。三者的失效形态互不相交——分配失败是 OOM、
  * 上传错是数据脏、登记错是**着色器读到别的 buffer**（描述符串位不报错，症状落在三跳之外的画面上）。
- * 而 `prepare` 的职责是**编排**（按顺序叫这三件事 + 建 shader object），把 15 项表摊在它函数体里
+ * 而 `prepare` 的职责是**编排**（按顺序叫这三件事 + 建 shader object），把 21 项表摊在它函数体里
  * 等于让编排层同时持有"槽位布局"这个事实。
  *
  * 🔴 抽本函数的高潮动机是护栏：`prepare` 在加天空亮格那一步之后到了 114/120 代码行、
@@ -450,7 +470,7 @@ export std::expected<BakeSlots, Error> registerBakeSlots(Resources& resources,
 		uint64_t addr;
 		vk::DeviceSize size;
 	};
-	const std::array<SlotDesc, 20> slotSpecs{{
+	const std::array<SlotDesc, 21> slotSpecs{{
 		{"rtgi.bake.tlas", vk::DescriptorType::eAccelerationStructureKHR, input.tlasAddress,
 			input.tlasSize},
 		{"rtgi.bake.rays", vk::DescriptorType::eStorageBuffer, buffers.rays.getDeviceAddress(),
@@ -500,6 +520,9 @@ export std::expected<BakeSlots, Error> registerBakeSlots(Resources& resources,
 		// 不读（描述符仍须合法）→ BakeBufferSizes::fieldPrevBytes 那条注释。
 		{"rtgi.bake.fieldprev", vk::DescriptorType::eStorageBuffer,
 			buffers.fieldPrev.getDeviceAddress(), sizes.fieldPrevBytes},
+		// A3c 收尾：湿面参数快照（`g_wet`，binding 17）。恒登记（SPIR-V 静态使用；HostWriteToGpu）。
+		{"rtgi.bake.wet", vk::DescriptorType::eStorageBuffer,
+			buffers.wet.getDeviceAddress(), sizes.wetBytes},
 	}};
 	BakeSlots out;
 	for (size_t i = 0; i < slotSpecs.size(); ++i) {
@@ -511,7 +534,7 @@ export std::expected<BakeSlots, Error> registerBakeSlots(Resources& resources,
 				slotSpecs[i].size); !w)
 			return std::unexpected(std::move(w).error());
 	}
-	// B-only 天空表的第 16 枚：门控，所以**不在**上面那张 15 项表里（那张是无条件分配的真相源）。
+	// B-only 天空表那枚：门控，所以**不在**上面那张 21 项表里（那张是无条件分配的真相源）。
 	// 门关/无集中亮源 = 一次 allocSlot 都不发，堆槽布局与出厂态逐字相同。
 	if (sizes.skyCellNoSunBytes != 0) {
 		auto slot = allocSkyNeeSlot(resources, dev, buffers.skyCellsNoSun,
@@ -597,6 +620,11 @@ export void uploadBakeInputs(BakeBuffers& buffers, const std::vector<RtgiProbeRa
 	}
 	uploadSkyTable(buffers.skyBase, buffers.skyCells, buffers.skyUnocc, sizes.skyBaseBytes,
 		sizes.skyCellBytes, sizes.skyUnoccBytes, skyData);
+	// A3c 收尾：命中面湿面参数快照（单元素；与 deferred_geometry / restir_init 同一份 WetTuning）。
+	{
+		const RtgiProbeGridWet wetRec = rtgiProbeGridWetRecord(input.wetBake, input.rtOrigin);
+		write(buffers.wet, &wetRec, sizes.wetBytes);
+	}
 	// 🔴 B-only 表只在判据说「有集中亮源」时才传：那块 buffer 在门关/无集中亮源时**没分配**
 	// （`BakeBufferSizes::skyCellNoSunBytes = 0`），往它 memcpy = 写空 buffer 的映射指针。
 	if (skyNee.selection.enabled)

@@ -783,7 +783,7 @@ TEST_CASE("W-A3c 源树契约：统一派生 / ReSTIR-DI 无旧 PBR 重解 / 命
     CHECK(countAll(pgc, "rtgiHitUv(") == 1);
     CHECK(countAll(pgc, "g_textures[texId].Load(") == 1);
     CHECK(countAll(pgc, "baseColorTint") >= 2);
-    CHECK(countAll(pgc, "rtgiHitRadiance(float3(c.diffuseR, c.diffuseG, c.diffuseB) * baseColorTint") == 1);
+    CHECK(countAll(pgc, "rtgiHitRadiance(diffuseBase, hitN, P,") == 1);
     CHECK(countAll(hc, "return diffuseBase * (E / kSh9Pi + ambient);") == 1);
     CHECK(countAll(hc, "return albedo *") == 0);
 

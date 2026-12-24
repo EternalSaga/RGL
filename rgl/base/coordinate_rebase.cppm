@@ -470,6 +470,24 @@ export glm::dvec2 wetAnchorOffset(const Origin<SpaceRender>& origin,
 	return glm::dvec2 { static_cast<float>(delta.x), static_cast<float>(delta.z) };
 }
 
+/**
+ * 光追（RT 原点空间）侧的同一枚锚定偏移 = `(rtOrigin − wetSceneAnchor).xz`。
+ *
+ * 与上面的渲染原点重载**只差分谁做被减数**：烘焙里的命中点 `P` 住 RT 原点空间
+ * （`P = world − rtOrigin`），故 `world − anchor = P + (rtOrigin − anchor)`。两份命中面
+ * 调制（ReSTIR 实时链用渲染原点、烘焙用 RT 原点）因此都在各自空间里得到同一个
+ * `world − anchor`，图案不会因两个原点差（债-164 的 snap 偏移）而错位。
+ * 减法是 double 域、最后一步才收窄（同上面重载与 toRelative 的纪律）。
+ *
+ * @param origin RT 原点（`RtAssembly::rtOrigin()`，绝对层，带 `SpaceRt` 身份）
+ * @param anchor 场景锚（`wetSceneAnchor`，绝对层，带 `SpaceWet` 身份）
+ */
+export glm::dvec2 wetAnchorOffsetRt(const Origin<SpaceRt>& origin,
+                                  const Origin<SpaceWet>& anchor) {
+	const glm::dvec3 delta = origin.value - anchor.value;  // double 域做差
+	return glm::dvec2 { static_cast<float>(delta.x), static_cast<float>(delta.z) };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // RTGI 批 2 刀 3（决定 B 的第三版，债-164）：TLAS ↔ 光栅 首帧对账，**只对残差出声**
 // ─────────────────────────────────────────────────────────────────────────────

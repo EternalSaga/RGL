@@ -26,6 +26,7 @@ import lights;          // GpuLight 契约（binding 24 的载体；命中面着
 import scene;           // sh9Irradiance（辐照度卷积的唯一求值式，与 irradianceSH 同一份）
 import sh9;              // sh9Basis（SH 基函数引擎侧唯一声明点）
 import scene_radiance_field;  // W-C2b：场坐标/三线性抽头/格点下标的唯一数学（C1 契约，零 binding）
+import wet_surface;      // A3c 收尾：命中面全局 WetTuning 调制（三消费者共享，零 binding）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 struct RtgiProbeGridPush
@@ -111,6 +112,9 @@ static const float kGridTMin = 0.1;  // 同 rtgi_probe.comp.slang 的 kProbeTMin
 // 与运行期分支无关）。宿主每轮把上一轮产物拷进来，本轮只读它、写 g_grid（不同 buffer ⟹ 无同
 // dispatch 读写竞争，确定性 = 一线程一探针 + 线程内射线序串行）。
 [[vk::binding(16)]] StructuredBuffer<RtgiProbeGridCell> g_fieldPrev;
+// A3c 收尾：命中面湿面调制参数快照（单元素；启动期上传一次，体/表面烘焙共用）。
+// 为什么不进 push：`RtgiProbeGridPush` 已 124B（Vulkan 最小 128B 上限）；不读 scene=启动期还没写。
+[[vk::binding(17)]] StructuredBuffer<RtgiProbeGridWet> g_wet;
 
 [[vk::push_constant]] RtgiProbeGridPush push;
 
@@ -227,6 +231,20 @@ void main(uint3 tid : SV_DispatchThreadID)
     const uint probe = tid.x;
     if (probe >= push.probeCount)
         return;
+
+    // A3c 收尾：湿面调制参数（单元素 buffer；一次读、全线程复用）+ 共用算式参数。
+    const RtgiProbeGridWet wetRec = g_wet[0];
+    WetSurfaceParams wetP;
+    wetP.strength = wetRec.strength;
+    wetP.dark = wetRec.dark;
+    wetP.roughLo = wetRec.roughLo;
+    wetP.roughHi = wetRec.roughHi;
+    wetP.rippleAmp = wetRec.rippleAmp;
+    wetP.puddleFreqRadii = wetRec.puddleFreqRadii;
+    wetP.ssrGateLo = wetRec.ssrGateLo;
+    wetP.ssrGateHi = wetRec.ssrGateHi;
+    wetP.sceneRadius = wetRec.sceneRadius;
+    const float2 wetAnchorXZ = float2(wetRec.rtToWetAnchorX, wetRec.rtToWetAnchorZ);
 
     // (4π/R)：均匀球面 MC 的无偏归一化（∫_Ω ≈ 4π/R·Σ）。π 的字面量出处 = sh9.slang（对账钉住）。
     const float scale = 4.0 * kSh9Pi / float(push.raysPerProbe);
@@ -364,8 +382,22 @@ void main(uint3 tid : SV_DispatchThreadID)
             if (idx < push.instanceCount)
             {
                 const RtgiProbeGridColor c = g_colors[idx];
-                const float3 hitN = rtgiHitNormal(g_instances, push.instanceCount, idx,
+                float3 hitN = rtgiHitNormal(g_instances, push.instanceCount, idx,
                     q.CommittedPrimitiveIndex(), rd.Direction, q.CommittedObjectToWorld3x4());
+                float3 diffuseBase
+                    = float3(c.diffuseR, c.diffuseG, c.diffuseB) * baseColorTint;
+                // A3c 收尾：先 wet_surface 调制 diffuseBase 与 hitN，再算 envE / 直光 / 体场采样。
+                // P 住 RT 原点空间 ⟹ 图案自变量 = P + (rtOrigin − wetSceneAnchor)（与 deferred
+                // 的 world − anchor 严格等价；double 域做差在 CPU 侧完成）。strength<=0 或干面
+                // k<=0 时 applyWetSurface 逐位返回输入 = 精确 no-op。
+                WetSurfaceInput hitWetIn;
+                hitWetIn.albedo = diffuseBase;
+                hitWetIn.roughness = c.roughness;
+                hitWetIn.normal = hitN;
+                hitWetIn.worldMinusAnchorXZ = P.xz + wetAnchorXZ;
+                const WetSurfaceResult hitWet = applyWetSurface(wetP, hitWetIn);
+                diffuseBase = hitWet.albedo;
+                hitN = hitWet.normal;
                 if (push.fieldIteration == 0u)
                 {
                     // 基准段：命中面的出射辐亮度 = 材质 albedo × 命中处的实际入射光（债-195
@@ -376,7 +408,7 @@ void main(uint3 tid : SV_DispatchThreadID)
                         skySH[4], skySH[5], skySH[6], skySH[7], skySH[8], hitN)
                         * push.envIntensity;
                     // A3c：命中面响应来自逐实例统一派生的静态 diffuseBase（不再是 baseColorFactor-only）。
-                    Lsurface = rtgiHitRadiance(float3(c.diffuseR, c.diffuseG, c.diffuseB) * baseColorTint, hitN, P,
+                    Lsurface = rtgiHitRadiance(diffuseBase, hitN, P,
                         push.sunDirection, push.sunColor, push.ambient, envE);
                     InterlockedAdd(g_hitCounter[push.counterIndex].hits, 1u);
                 }
@@ -386,8 +418,7 @@ void main(uint3 tid : SV_DispatchThreadID)
                     // albedo/π·E；直接光/ambient/天空一个都不加（推导见本段头注释）。
                     const float3 skyE = sh9Irradiance(skySH[0], skySH[1], skySH[2],
                         skySH[3], skySH[4], skySH[5], skySH[6], skySH[7], skySH[8], hitN);
-                    Lsurface = fieldCorrectionHitRadiance(P, hitN,
-                        float3(c.diffuseR, c.diffuseG, c.diffuseB) * baseColorTint, skyE);
+                    Lsurface = fieldCorrectionHitRadiance(P, hitN, diffuseBase, skyE);
                 }
             }
             if (push.fieldIteration == 0u)

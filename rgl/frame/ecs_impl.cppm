@@ -192,12 +192,7 @@ void animationSystem(entt::registry& rg, const RGL::FrameTime& ft,
  * @param rg registry（遍历 Bounds view，写 SceneBounds）
  */
 void boundsSystem(entt::registry& rg) {
-	auto& sceneBounds = rg.ctx().get<SceneBounds>();
-	SceneBounds acc{};
-	rg.view<Bounds>().each([&](const Bounds& b) {
-		acc = unionBoundsSphere(acc, SceneBounds{b.center, b.radius});
-	});
-	sceneBounds = acc;
+	rg.ctx().get<SceneBounds>() = aggregateSceneBounds(rg);
 }
 
 /**

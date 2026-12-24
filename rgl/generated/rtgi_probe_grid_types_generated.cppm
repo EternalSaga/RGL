@@ -100,6 +100,33 @@ namespace RGL {
     static_assert(offsetof(RtgiProbeGridColor, reserved0) == 56, "Field RtgiProbeGridColor.reserved0 offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbeGridColor, reserved1) == 60, "Field RtgiProbeGridColor.reserved1 offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtgiProbeGridWet {
+        float strength;
+        float dark;
+        float roughLo;
+        float roughHi;
+        float rippleAmp;
+        float puddleFreqRadii;
+        float rtToWetAnchorX;
+        float rtToWetAnchorZ;
+        float ssrGateLo;
+        float ssrGateHi;
+        float sceneRadius;
+        float pad;
+    };
+    static_assert(sizeof(RtgiProbeGridWet) == 48, "Size of C++ struct RtgiProbeGridWet does not match shader reflection!");
+    static_assert(offsetof(RtgiProbeGridWet, dark) == 4, "Field RtgiProbeGridWet.dark offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridWet, roughLo) == 8, "Field RtgiProbeGridWet.roughLo offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridWet, roughHi) == 12, "Field RtgiProbeGridWet.roughHi offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridWet, rippleAmp) == 16, "Field RtgiProbeGridWet.rippleAmp offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridWet, puddleFreqRadii) == 20, "Field RtgiProbeGridWet.puddleFreqRadii offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridWet, rtToWetAnchorX) == 24, "Field RtgiProbeGridWet.rtToWetAnchorX offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridWet, rtToWetAnchorZ) == 28, "Field RtgiProbeGridWet.rtToWetAnchorZ offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridWet, ssrGateLo) == 32, "Field RtgiProbeGridWet.ssrGateLo offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridWet, ssrGateHi) == 36, "Field RtgiProbeGridWet.ssrGateHi offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridWet, sceneRadius) == 40, "Field RtgiProbeGridWet.sceneRadius offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridWet, pad) == 44, "Field RtgiProbeGridWet.pad offset does not match shader reflection (scalar layout drift!)");
+
     export struct RtgiEmissiveSample {
         float posX;
         float posY;

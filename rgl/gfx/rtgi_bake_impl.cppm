@@ -112,6 +112,8 @@ struct RtgiBake::Impl {
 	VmaBuffer uvBuffer;
 	/** M1a：UV 读回落点（host-visible 常驻映射；落盘 = rtgi_grid_uv_r{R}.bin）。 */
 	VmaBuffer stagingUV;
+	/** A3c 收尾：命中面湿面参数快照（host-mapped；RtgiProbeGridWet 单元素，binding 17）。 */
+	VmaBuffer wetBuffer;
 	/** 9 枚 RGBA32F 3D 纹理（每系数一枚，texel.rgb = c_l.rgb；由 `copyPlanesToImages` 装进
 	 *  `light.frag` 的 GI 采样槽：轮数 0 = 基准 F0，轮数 > 0 = 最终累加场 F_k）。 */
 	std::vector<VmaImage> gridImages;
@@ -205,23 +207,6 @@ constexpr const char* kGridImageNames[kGridPlaneCount] = {
 	"rtgi.bake/grid8",
 };
 
-/** host-mapped buffer 前 `bytes` 字节清零并 flush（atomic 累加型 buffer 的创建期归零）。 */
-void zeroMapped(VmaBuffer& buf, vk::DeviceSize bytes) {
-	std::memset(buf.getMappedData(), 0, static_cast<size_t>(bytes));
-	vmaFlushAllocation(buf.allocatorBlock->handle, buf.allocation, 0, bytes);
-}
-
-/** 一档的 cells 记录字节数（探针数 × sizeof(RtgiProbeGridCell)——尺寸来自生成物不抄数）。 */
-vk::DeviceSize gridCellBytes(uint32_t probeCount) {
-	return sizeof(RtgiProbeGridCell) * static_cast<vk::DeviceSize>(probeCount);
-}
-
-/** 平面暂存字节数（9 × 探针数 × 4 通道 × float32）。 */
-vk::DeviceSize gridPlaneBytes(uint32_t probeCount) {
-	return static_cast<vk::DeviceSize>(kGridPlaneCount) * probeCount * 4u * sizeof(float);
-}
-
-
 }  // namespace
 
 
@@ -266,21 +251,22 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 			* static_cast<vk::DeviceSize>(input.instanceCount),
 		.uvBytes = uvBytes,
 		.lightBytes = sizeof(GpuLight) * std::max<size_t>(1, input.lights.size()),
-		.lightHeaderBytes = sizeof(SceneHeaderBlock)};
+		.lightHeaderBytes = sizeof(SceneHeaderBlock),
+		.wetBytes = sizeof(RtgiProbeGridWet)};
 	auto buffers = allocateBakeBuffers(dev, resources, sizes);
 	if (!buffers)
 		return std::unexpected(std::move(buffers).error());
 	// 计数器 / M1b 记账**创建期归零**（InterlockedAdd 是加不是写；脏初值直接进读数）。
 	zeroMapped(buffers->counter, 4u * sizeof(uint32_t));
 	zeroMapped(buffers->maskStat, sizes.maskStatBytes);
-	// ② 19 枚 Runtime 段堆槽 + 描述符（15 枚既有 + 2 枚 C2b previous TLAS + 1 枚命中面灯数组
-	//   + 1 枚灯头 UBO + 1 枚 W-C2b 上一轮场；+ 独立的门控 B-only 天空表）。登记这件事住 `:gpu`
+	// ② 21 枚 Runtime 段堆槽 + 描述符（逐项表见 :gpu 的 slotSpecs：含 C2b previous TLAS、
+	//   命中面灯数组/灯头、W-C2b 上一轮场与 A3c 湿面快照；+ 独立的门控 B-only 天空表）。登记这件事住 `:gpu`
 	// （`registerBakeSlots` 的头注释写了为什么这是一条缝：分配 / 登记 / 上传三件事的失效形态互不相交，
 	// 而编排层不该同时持有「槽位布局」这个事实）。
 	const auto slots = registerBakeSlots(resources, dev, *buffers, sizes, input);
 	if (!slots)
 		return std::unexpected(std::move(slots).error());
-	const std::array<uint32_t, 20>& slotIds = slots->ids;
+	const std::array<uint32_t, 21>& slotIds = slots->ids;
 	// ③ shader object（binding **变量名** 键，号查构建期接口表；两档共用同一枚——差异全在
 	//   push，cells 复用由两档各自的 waitIdle 串行，见 Impl::shader 注释）。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
@@ -306,6 +292,8 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		{"sceneHeader", HeapSlot{slotIds[18]}},
 		// W-C2b：上一轮场（修正段读源；轮数 0 时 shader 不读，但静态使用要求描述符合法）。
 		{"g_fieldPrev", HeapSlot{slotIds[19]}},
+		// A3c 收尾：命中面湿面参数快照（单元素 buffer，binding 17）。
+		{"g_wet", HeapSlot{slotIds[20]}},
 	};
 	shader.emplace(makeMappedCompute(dev,
 		std::string(kRtgiProbeGridSpvPath), bindings,
@@ -353,6 +341,7 @@ void RtgiBake::Impl::takeOverBuffers(BakeBuffers&& buffers) {
 	maskStatBuffer = std::move(buffers.maskStat);
 	uvBuffer = std::move(buffers.uv);
 	stagingUV = std::move(buffers.stagingUV);
+	wetBuffer = std::move(buffers.wet);
 }
 
 /**

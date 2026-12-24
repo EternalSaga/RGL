@@ -249,6 +249,23 @@ export inline SceneBounds unionBoundsSphere(const SceneBounds& a, const SceneBou
 }
 
 /**
+ * 聚合 registry 里全部 `Bounds` 组件 → 场景内容包围球（空场景 = radius 0）。
+ *
+ * 唯一实现点：`boundsSystem` 每帧用它更新 ctx，启动期需要同值消费者（RTGI 网格烘焙的
+ * 湿面尺度锚点 `sceneRadius`，在首帧 boundsSystem 之前跑）也调它——两处各写一遍遍历 =
+ * 两个可能漂的聚合序/空球语义。顺序 = entt view 遍历序（同 CLOSED 元素，逐次确定）。
+ * @param rg registry（只读 view<Bounds>）
+ * @return 聚合球（center 绝对层 double，radius float）
+ */
+export inline SceneBounds aggregateSceneBounds(entt::registry& rg) {
+	SceneBounds acc{};
+	rg.view<Bounds>().each([&](const Bounds& b) {
+		acc = unionBoundsSphere(acc, SceneBounds{b.center, b.radius});
+	});
+	return acc;
+}
+
+/**
  * Phase 7 批次 4：逐图元节点局部包围球（component，registerScene 每 primitive entity 挂一个）。
  * 与 Bounds 分离：Bounds = 模型根世界聚合球（boundsSystem union 供 near/far），CullSphere = 逐 draw
  * 图元 node-local 球（render_list 每帧 modelMatrix 变换后测视锥），互不污染。数据源 = GltfPrimitive::bounds。

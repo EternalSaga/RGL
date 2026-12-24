@@ -636,3 +636,46 @@ TEST_CASE("rtgi bake：修正轮的 ping-pong 源树契约（每轮先拷上一�
 	REQUIRE(dispatchAt != std::string::npos);
 	CHECK(copyAt < dispatchAt);
 }
+
+TEST_CASE("wet_surface：三消费者共享同一调制函数 + 零 binding 纯函数模块（禁止手抄噪声/调制）") {
+	// 源树契约：三处必须 import wet_surface 且调用同一个 applyWetSurface，且不再各自手写
+	// wetHash/wetFbm/wetFbmGrad（抄一份 = 只在边界/局部分叉的静默错）。零 binding 模块不能被
+	// 任何消费者拖进额外绑定面（restir_init 的 binding 计数另有 test_compute_bindings 钉）。
+	const fs::path shaders(kShadersDir);
+	const std::string wet = readStripped(shaders / "wet_surface.slang");
+	REQUIRE_MESSAGE(!wet.empty(), "读不到 wet_surface.slang（判据会在空串上恒真）");
+	CHECK(wet.find("WetSurfaceResult applyWetSurface(") != std::string::npos);
+	CHECK(wet.find("float wetHash(") != std::string::npos);
+	CHECK(wet.find("float wetFbm(") != std::string::npos);
+	CHECK(wet.find("float2 wetFbmGrad(") != std::string::npos);
+	// 零 binding / 零 import 模块纪律：本模块不得声明任何 vk::binding / import。
+	CHECK(wet.find("[[vk::binding") == std::string::npos);
+	CHECK(wet.find("import ") == std::string::npos);
+
+	struct Consumer { const char* file; };
+	const Consumer consumers[] = {
+		{"deferred_geometry.frag.slang"}, {"restir_init.comp.slang"},
+		{"rtgi_probe_grid.comp.slang"}};
+	for (const auto& c : consumers) {
+		const std::string src = readStripped(shaders / c.file);
+		REQUIRE_MESSAGE(!src.empty(), "读不到 " << c.file);
+		INFO(c.file);
+		CHECK_MESSAGE(countIn(src, "import wet_surface;") == 1u,
+			c.file << " 必须恰好 import wet_surface 一次（共享调制实现的唯一来源）");
+		CHECK_MESSAGE(countIn(src, "applyWetSurface(") == 1u,
+			c.file << " 必须消费同一调制函数 applyWetSurface（不许本地另写一份）");
+		// 局部不得再手写三件噪声/调制本体（注释已剥）。
+		CHECK_MESSAGE(src.find("float wetHash(") == std::string::npos,
+			c.file << " 仍手写 wetHash（应住 wet_surface.slang）");
+		CHECK_MESSAGE(src.find("float wetFbm(") == std::string::npos,
+			c.file << " 仍手写 wetFbm（应住 wet_surface.slang）");
+		CHECK_MESSAGE(src.find("float2 wetFbmGrad(") == std::string::npos,
+			c.file << " 仍手写 wetFbmGrad（应住 wet_surface.slang）");
+		CHECK_MESSAGE(src.find("worldMinusAnchorXZ") != std::string::npos,
+			c.file << " 未把锚定后的世界 xz 喂给 wet_surface");
+	}
+	// 烘焙/ReSTIR 的命中面输入都来自静态材质表 roughness（同一身份判据来源）。
+	CHECK(wet.find("smoothstep(p.ssrGateLo, p.ssrGateHi, s.roughness)") != std::string::npos);
+	// 旁路判据：_if (k > 0.0)_ 必须在共享函数里（strength=0/干面逐位精确 no-op 的唯一落点）。
+	CHECK(wet.find("if (k > 0.0)") != std::string::npos);
+}

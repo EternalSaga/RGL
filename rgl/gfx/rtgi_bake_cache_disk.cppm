@@ -100,7 +100,7 @@ std::string describeMiss(const std::string& cacheDir, const RtgiGridCacheKey& ke
 		name, changed);
 }
 
-/** 头部身份校验（键哈希 + 12 组哈希）；返回空串 = 通过。 */
+/** 头部身份校验（键哈希 + 13 组哈希）；返回空串 = 通过。 */
 std::string headerKeyIssue(const RtgiGridCacheKey& key, const RtgiCacheHeaderView& h) {
 	if (h.keyHash != key.hash)
 		return fmt::format("头部键哈希 {:016x} ≠ 期望 {:016x}（文件改错名/键碰撞）",

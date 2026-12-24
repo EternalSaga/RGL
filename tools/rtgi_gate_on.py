@@ -113,7 +113,7 @@ BASELINES = (
         image_name="baseline2_int_di",
         sets=('scene:scene_profile="bistro_interior"', "rtgi.di=true"),
         checks=INT_CHECKS,
-        expected_anchor="8c0305d4d2fee237",
+        expected_anchor="0af89f6c9bb8a42a",
     ),
 )
 

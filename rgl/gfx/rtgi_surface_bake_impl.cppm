@@ -43,13 +43,15 @@ struct RtgiSurfaceBake::Impl {
 	bool enabled = false;
 
 	/**
-	 * **复用体烘焙的** `rtgi_probe_grid.comp.spv`（同一枚 shader 文件、同一份 17 binding 形态——
+	 * **复用体烘焙的** `rtgi_probe_grid.comp.spv`（同一枚 shader 文件、同一份 18 binding 形态——
 	 * 缝在 rays buffer 的内容，不在 shader；`run` 惰性建；raii 无默认构造 ⟹ optional）。
 	 */
 	std::optional<vk::raii::ShaderEXT> shader;
 	/** host-mapped 输入（CPU 直写、shader 读；rays 每批覆写，其余一次写满）。声明在 shader 之后 = 先毁它们。 */
 	VmaBuffer raysBuffer, colorsBuffer, instancesBuffer, masksBuffer;
 	VmaBuffer skyBaseBuffer, skyCellsBuffer, skyUnoccBuffer;
+	/** A3c 收尾：命中面湿面参数快照（`RtgiProbeGridWet` 单元素，binding 17）。 */
+	VmaBuffer wetBuffer;
 	/** GPU-only 写出（cells 是唯一读回件；其余四样是 shader 无条件写的纯开销件——按批封顶就是分批的存在理由）。 */
 	VmaBuffer cellsBuffer, cellsSurfaceBuffer, planesBuffer, hitBuffer, uvBuffer;
 	/** W-C2b：`g_fieldPrev` 的占位目标（一条 cell，永不被读；多弹射是体烘焙的职责）。 */
@@ -77,15 +79,15 @@ struct RtgiSurfaceBake::Impl {
 		: device(device), resources(resources), enabled(enabled) {}
 
 	/**
-	 * 资源准备（三段：buffer ×16 → 堆槽 ×16 + 描述符 + shader object → 静态输入写映射）。
+	 * 资源准备（三段：buffer ×17 → 堆槽 ×17 + 描述符 + shader object → 静态输入写映射）。
 	 * 拆出来的理由同 rtgi_surface_probe::prepare：装配期（一次性、失败即返回）与执行期（录 CB、
 	 * 提交、读回）失效面不同——前者坏在"分配/登记/接口表"，后者坏在"barrier 次序/堆绑定/拷贝"。
 	 */
 	std::expected<void, Error> prepare(const RtgiSurfaceBakeInput& input, const SkyTableData& sky,
 		const SurfaceBakeSizes& sizes);
-	/** 分配 15 块 buffer + counter/maskStat 创建期归零（从 prepare 拆出 = 函数体红线，纯装配）。 */
+	/** 分配 16 块 buffer + counter/maskStat 创建期归零（从 prepare 拆出 = 函数体红线，纯装配）。 */
 	std::expected<void, Error> allocateBuffers(const SurfaceBakeSizes& sizes);
-	/** 16 枚 Runtime 段堆槽 + 描述符 + shader object（从 prepare 拆出；binding 名键 = 构建期接口表）。 */
+	/** 17 枚 Runtime 段堆槽 + 描述符 + shader object（从 prepare 拆出；binding 名键 = 构建期接口表）。 */
 	std::expected<void, Error> createShaderObject(const RtgiSurfaceBakeInput& input,
 		const SurfaceBakeSizes& sizes);
 	/** 颜色/几何/MASK/天空表三块写映射 + flush（rays 不在这里——每批覆写，见 bakeAll）。 */
@@ -253,6 +255,8 @@ std::expected<void, Error> RtgiSurfaceBake::Impl::allocateBuffers(const SurfaceB
 			"rtgi.surfacebake/skycells"},
 		{&skyUnoccBuffer, sizes.skyUnoccBytes, storage, SurfaceBakeBufferMemory::HostWriteToGpu,
 			"rtgi.surfacebake/skyunocc"},
+		{&wetBuffer, sizes.wetBytes, storage, SurfaceBakeBufferMemory::HostWriteToGpu,
+			"rtgi.surfacebake/wet"},
 		{&cellsBuffer, sizes.cellBytes, storage | vk::BufferUsageFlagBits::eTransferSrc,
 			SurfaceBakeBufferMemory::GpuOnly, "rtgi.surfacebake/cells"},
 		{&cellsSurfaceBuffer, sizes.cellBytes, storage | vk::BufferUsageFlagBits::eTransferSrc,
@@ -288,7 +292,7 @@ std::expected<void, Error> RtgiSurfaceBake::Impl::allocateBuffers(const SurfaceB
 }
 
 /**
- * 16 枚 Runtime 段堆槽 + 描述符 + shader object。全部领**新槽位**（名字前缀 rtgi.surfacebake.*
+ * 17 枚 Runtime 段堆槽 + 描述符 + shader object。全部领**新槽位**（名字前缀 rtgi.surfacebake.*
  * 进债-31 台账）；唯一与体烘焙"共用"的是 g_textures 的纹理段首槽——只读 ⟹ 派生不出 hazard
  * （makeMappedCompute 的构造期对账若响，说明槽撞了别人的号——那是装配坏了，先例 rtgi_probe ④）。
  */
@@ -301,7 +305,7 @@ std::expected<void, Error> RtgiSurfaceBake::Impl::createShaderObject(
 		uint64_t addr;
 		vk::DeviceSize size;
 	};
-	const std::array<SlotDesc, 16> slotSpecs{{
+	const std::array<SlotDesc, 17> slotSpecs{{
 		{"rtgi.surfacebake.tlas", vk::DescriptorType::eAccelerationStructureKHR,
 			input.tlasAddress, input.tlasSize},
 		{"rtgi.surfacebake.rays", vk::DescriptorType::eStorageBuffer,
@@ -335,8 +339,11 @@ std::expected<void, Error> RtgiSurfaceBake::Impl::createShaderObject(
 		// W-C2b：g_fieldPrev 的占位（同 SPV 的新 binding；本路径 push 恒 0 ⟹ 永不被读）。
 		{"rtgi.surfacebake.fieldprev", vk::DescriptorType::eStorageBuffer,
 			fieldPrevBuffer.getDeviceAddress(), sizes.fieldPrevBytes},
+		// A3c 收尾：湿面参数快照（`g_wet`，binding 17；与体烘焙共用同一枚 SPV 的静态绑定）。
+		{"rtgi.surfacebake.wet", vk::DescriptorType::eStorageBuffer,
+			wetBuffer.getDeviceAddress(), sizes.wetBytes},
 	}};
-	std::array<uint32_t, 16> slotIds{};
+	std::array<uint32_t, 17> slotIds{};
 	for (size_t i = 0; i < slotSpecs.size(); ++i) {
 		auto slot = resources.allocSlot(SlotSegment::Runtime, slotSpecs[i].name);
 		if (!slot)
@@ -346,7 +353,7 @@ std::expected<void, Error> RtgiSurfaceBake::Impl::createShaderObject(
 			slotSpecs[i].addr, slotSpecs[i].size); !w)
 			return std::unexpected(std::move(w).error());
 	}
-	// binding **变量名** 键、16 条与体烘焙逐字同集（同一份 SPV）；g_textures = 纹理段首槽，
+	// binding **变量名** 键、18 条与体烘焙逐字同集（同一份 SPV）；g_textures = 纹理段首槽，
 	// shader 的 `g_textures[textureId]` 就是槽 begin+id（段隔离 → rtgi_bake_impl ③ 注释）。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
 		{"g_tlas", HeapSlot{slotIds[0]}}, {"g_rays", HeapSlot{slotIds[1]}},
@@ -358,6 +365,7 @@ std::expected<void, Error> RtgiSurfaceBake::Impl::createShaderObject(
 		{"g_uvDebug", HeapSlot{slotIds[12]}}, {"g_masks", HeapSlot{slotIds[13]}},
 		{"g_maskStats", HeapSlot{slotIds[14]}},
 		{"g_fieldPrev", HeapSlot{slotIds[15]}},
+		{"g_wet", HeapSlot{slotIds[16]}},
 		{"g_textures", HeapSlot{resources.segmentBegin(SlotSegment::Texture)}},
 	};
 	shader.emplace(makeMappedCompute(dev, "generated_shaders/rtgi_probe_grid.comp.spv", bindings,
@@ -392,6 +400,8 @@ void RtgiSurfaceBake::Impl::uploadStaticInputs(const RtgiSurfaceBakeInput& input
 	writeMapped(skyBaseBuffer, sky.base.data(), sizes.skyBaseBytes);
 	writeMapped(skyCellsBuffer, sky.cells.data(), sizes.skyCellBytes);
 	writeMapped(skyUnoccBuffer, sky.unocc.data(), sizes.skyUnoccBytes);
+	const RtgiProbeGridWet wetRec = rtgiProbeGridWetRecord(input.wetBake, input.rtOrigin);
+	writeMapped(wetBuffer, &wetRec, sizes.wetBytes);
 }
 
 /**
@@ -490,7 +500,7 @@ std::expected<void, Error> RtgiSurfaceBake::run(const RtgiSurfaceBakeInput& inpu
 	if (!self.enabled)
 		return std::unexpected(Error{ErrorCode::FeatureUnavailable,
 			"rtgi: 门关态调用 RtgiSurfaceBake::run——设备未启用 accelerationStructure"});
-	// 一次性契约（同探针/体烘焙）：第二次 run 会把描述符重写到同 16 枚槽、重分配 buffer——语义上
+	// 一次性契约（同探针/体烘焙）：第二次 run 会把描述符重写到同 17 枚槽、重分配 buffer——语义上
 	// 没人要求这个能力，给了就多一条要验的路，直接拒。
 	if (self.initialized)
 		return std::unexpected(Error{ErrorCode::VulkanError,

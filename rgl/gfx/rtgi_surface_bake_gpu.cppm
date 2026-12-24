@@ -50,6 +50,8 @@ export struct SurfaceBakeSizes {
 	 * 表面探针烘焙复用同一枚 SPV 只为同一份命中着色。
 	 */
 	vk::DeviceSize fieldPrevBytes = 0;
+	/** A3c 收尾：命中面湿面参数快照（`RtgiProbeGridWet`，单元素，binding 17）。 */
+	vk::DeviceSize wetBytes = 0;
 };
 
 /**
@@ -154,6 +156,7 @@ export inline SurfaceBakeSizes surfaceBakeSizes(const RtgiSurfaceBakeInput& inpu
 	s.skyCellBytes = sizeof(RtgiSkyCell) * sky.cells.size();
 	s.skyUnoccBytes = sizeof(RtgiProbeGridPlaneTexel) * sky.unocc.size();
 	s.fieldPrevBytes = sizeof(RtgiProbeGridCell);  // 占位一条（永不被读，见字段注释）
+	s.wetBytes = sizeof(RtgiProbeGridWet);
 	return s;
 }
 

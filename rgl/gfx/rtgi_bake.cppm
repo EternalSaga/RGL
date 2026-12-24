@@ -7,6 +7,9 @@ import rlstd;
 import vk_device;
 import vk_resources;
 import vkerror;
+import coordinate_rebase;  // wetAnchorOffset(SpaceRt, SpaceWet)：rtOrigin − wetSceneAnchor 唯一换算入口
+import coordinate_space;  // Origin<SpaceRt> / Origin<SpaceWet>（原点身份 tag）
+export import runtime_config;  // WetTuning / SsrTuning（RtgiWetBakeParams 的公开成员类型 + 默认值唯一真相源）
 // 命中面着色的灯契约 = 前向同一份生成物（GpuLight；数量运行期决定）
 import lights_types_generated;
 // 射线元素契约**复用刀 4 那一份**（RtgiProbeRay）：烘焙射线与探针射线是同一个字节形态，
@@ -546,6 +549,56 @@ export struct RtgiTraceSlots {
 };
 
 /**
+ * A3c 收尾：烘焙命中面湿面调制的全部输入（与逐帧 scene data 同源同契约的**值快照**）。
+ *
+ * 四个字段对应实时链 `deferred_geometry` / `restir_init` 读的四个来源：
+ *  · `tuning` = WetTuning 六枚（默认值唯一真相源 = 成员初始化器）；
+ *  · `ssr` = SsrTuning（**只消费** roughFull/roughCutoff 两枚 = 湿面身份门控，与 readSsrGate 同源；
+ *    其余轨迹参数与烘焙无关，不入缓存键）；
+ *  · `sceneRadius` = SceneBounds.radius（水洼频率 = puddleFreqRadii / sceneRadius 的尺度锚点）；
+ *  · `wetSceneAnchor` = WetAnchor::position（世界锚，绝对层 double；图案自变量 = world − anchor）。
+ * 配合 `RtgiBakeInput::rtOrigin`（RT 原点空间）由 `rtgiProbeGridWetRecord` 组装成 GPU 的
+ * `RtgiProbeGridWet`（rtToWetAnchorXZ = (rtOrigin − anchor).xz，double 域做差后收窄）。
+ */
+export struct RtgiWetBakeParams {
+	WetTuning tuning;                       ///< 6 枚湿面调制参数
+	SsrTuning ssr;                          ///< 只消费 roughFull / roughCutoff（湿面身份门控）
+	float sceneRadius = 0.0f;               ///< 场景包围球半径（空场景 0，shader max 守卫）
+	glm::dvec3 wetSceneAnchor{0.0, 0.0, 0.0};  ///< 湿面图案世界锚（绝对层 double）
+};
+
+/**
+ * 组装烘焙 GPU 侧的湿面参数快照（`RtgiProbeGridWet`，48B 标量表）。
+ *
+ * 唯一映射点：`rtgi_bake:gpu` 的上传与 `rtgi_bake:cache` 的缓存键都调它 ⟹ 键里序列化的
+ * 就是着色器真正读到的同一组值（不给「键算一份、shader 读另一份」留第二个来源）。
+ * `rtToWetAnchor` 走 `coordinate_rebase::wetAnchorOffset(Origin<SpaceRt>, Origin<SpaceWet>)`：
+ * double 域做差、最后一步收窄到 float32（同 deferred_geometry 的 ws.zw 纪律）。
+ * @param wet 湿面输入快照
+ * @param rtOrigin RT 原点（= 网格/射线/TLAS 所在空间原点，绝对层 double）
+ * @return 48B 参数记录（pad 恒 0）
+ */
+export inline RtgiProbeGridWet rtgiProbeGridWetRecord(const RtgiWetBakeParams& wet,
+	const glm::dvec3& rtOrigin) {
+	const glm::dvec2 off = wetAnchorOffsetRt(Origin<SpaceRt>{rtOrigin},
+		Origin<SpaceWet>{wet.wetSceneAnchor});
+	RtgiProbeGridWet rec{};
+	rec.strength = wet.tuning.strength;
+	rec.dark = wet.tuning.dark;
+	rec.roughLo = wet.tuning.roughLo;
+	rec.roughHi = wet.tuning.roughHi;
+	rec.rippleAmp = wet.tuning.rippleAmp;
+	rec.puddleFreqRadii = wet.tuning.puddleFreqRadii;
+	rec.rtToWetAnchorX = off.x;
+	rec.rtToWetAnchorZ = off.y;
+	rec.ssrGateLo = wet.ssr.roughFull;
+	rec.ssrGateHi = wet.ssr.roughCutoff;
+	rec.sceneRadius = wet.sceneRadius;
+	rec.pad = 0.0f;
+	return rec;
+}
+
+/**
  * 一次网格烘焙的全部输入（全纯类型，零 Vulkan 句柄——接口 unit 因此不 import rlvk）。
  * 形态逐字照 `RtgiProbeInput`（TLAS 只给地址+背身字节；颜色表由装配层从 registry 取）。
  */
@@ -664,6 +717,13 @@ export struct RtgiBakeInput {
 	glm::vec3 sunColor{0.0f};
 	glm::vec3 ambient{0.0f};
 	float envIntensity = 0.0f;
+	/**
+	 * A3c 收尾：命中面湿面调制输入快照（见 `RtgiWetBakeParams`）。烘焙命中处用
+	 * `wet_surface.slang::applyWetSurface` 调制 diffuseBase / hitN，再算直光/环境/体场；
+	 * 实时链的 `deferred_geometry` / `restir_init` 与它吃同一份 WetTuning 与同一算式。
+	 * 🔴 它全部入缓存键（Wet 组）——改任意一枚都必须 cache miss，不能错吃旧烘焙。
+	 */
+	RtgiWetBakeParams wetBake;
 };
 
 /**
@@ -722,10 +782,10 @@ export inline GridScanResult gridScanIssues(const std::vector<float>& cells,
 //  44  uint32   resX / @48 resY / @52 resZ
 //  56  uint32   raysPerProbe
 //  60  uint32   fieldIterations
-//  64  uint32   keyGroupCount  = kRtgiGridCacheGroupCount (12)
+//  64  uint32   keyGroupCount  = kRtgiGridCacheGroupCount (13)
 //  68  uint32   reserved       = 0
-//  72  uint64   groupHashes[12]（偏移 72 + 8*g，共 96 B，到 168）
-// 168  uint64   reserved[3]    = 0（到 192）
+//  72  uint64   groupHashes[13]（偏移 72 + 8*g，共 104 B，到 176）
+// 176  uint64   reserved[2]    = 0（到 192）
 // 192  payload（小端 float32 × 9 × probeCount × 4；payloadBytes 必须 = 文件长 - 192）
 // ```
 // 头部逐字段校验 magic/版本/key/groupHashes/形状/长度/校验和；任一不符 = WARN + 删文件 + 重烘。
@@ -733,12 +793,12 @@ export inline GridScanResult gridScanIssues(const std::vector<float>& cells,
 /** 网格烘焙 compute shader 的相对路径（缓存键的 SPV 内容身份与 `prepare` 加载必须同一份）。 */
 export inline constexpr std::string_view kRtgiProbeGridSpvPath
 	= "generated_shaders/rtgi_probe_grid.comp.spv";
-/** RTGI 网格缓存载荷格式版本（只有磁盘字节布局/头部字段变才抬）。 */
-export inline constexpr uint32_t kRtgiGridCacheFormatVersion = 2u;
-/** RTGI 网格烘焙口径版本（C++ 侧烘焙/天空表/打包数学变了但 SPV 与布局没变时抬它）。 */
-export inline constexpr uint32_t kRtgiGridCacheBakerVersion = 2u;
+/** RTGI 网格缓存载荷格式版本（只有磁盘字节布局/头部字段变才抬；v3 = 13 组哈希）。 */
+export inline constexpr uint32_t kRtgiGridCacheFormatVersion = 3u;
+/** RTGI 网格烘焙口径版本（C++ 侧烘焙/天空表/打包数学变了但 SPV 与布局没变时抬；v3 = 命中面湿面调制）。 */
+export inline constexpr uint32_t kRtgiGridCacheBakerVersion = 3u;
 /** 缓存键分组数（miss 归因/头部存储共用；枚举与常量 static_assert 对齐）。 */
-export inline constexpr uint32_t kRtgiGridCacheGroupCount = 12u;
+export inline constexpr uint32_t kRtgiGridCacheGroupCount = 13u;
 /** 缓存文件头字节数（偏移表见上）。 */
 export inline constexpr uint32_t kRtgiGridCacheHeaderBytes = 192u;
 /** 缓存文件 magic（8 字节，无 NUL）。 */
@@ -764,10 +824,11 @@ export enum class RtgiGridCacheGroup : uint32_t {
 	Lighting = 9, ///< sunDirection/sunColor/ambient/envIntensity
 	Sky = 10,     ///< sky HDR 字节内容哈希 + 尺寸 + 天空表形状常量 + NEE 阈值
 	Transforms = 11, ///< 逐实例 TLAS 世界矩阵（RT 原点空间 float，决定命中几何位置）
+	Wet = 12,     ///< 命中面湿面调制：WetTuning 六枚 + ssrGate 两枚 + sceneRadius + rtToWetAnchor
 };
 
 /**
- * 缓存键：12 组独立内容哈希 + 由全部组哈希折叠出的总键（文件名用总键）。
+ * 缓存键：13 组独立内容哈希 + 由全部组哈希折叠出的总键（文件名用总键）。
  * 分组让 miss 日志能点名「哪一组输入变了」，而不是静默换键。
  */
 export struct RtgiGridCacheKey {
@@ -808,14 +869,16 @@ export std::string_view rtgiGridCacheGroupName(uint32_t group);
  * instanceTransforms（每实例 TLAS 世界矩阵 16 float；缺失/长度不符由输入校验拒）；
  * instanceMasks（textureId/cutoff/isMask/alphaBelow）；maskAlphaMaps（id/尺寸/内容）；
  * lights 全字段；sunDirection/sunColor/ambient/envIntensity；sky HDR 内容哈希+长度 +
- * 天空表形状常量 + `kSkyNeeMinFluxFraction`。
+ * 天空表形状常量 + `kSkyNeeMinFluxFraction`；wetBake（`rtgiProbeGridWetRecord` 的 11 个
+ * 非 pad 字段：WetTuning 六枚 + ssrGate 两枚 + sceneRadius + rtToWetAnchor xz）。
  * **不入键**：tlasAddress/tlasSize/prevTlasAddress*、vertexAddress 等设备地址；skyHdrPath；
- * rtOrigin（只影响诊断落盘的绝对坐标平移，不参与 GPU 场计算）。
+ * rtOrigin（单独值时只影响诊断落盘的绝对坐标平移；它与 wetSceneAnchor 的组合只通过
+ * rtToWetAnchor 进 Wet 组）。
  * @param input 烘焙输入
  * @param meta SPV/天空 HDR 的字节身份
  * @param formatVersion 磁盘格式版本（默认常量）
  * @param bakerVersion 烘焙口径版本（默认常量）
- * @return 键（含 12 组哈希与总键）
+ * @return 键（含 13 组哈希与总键）
  */
 export RtgiGridCacheKey rtgiGridCacheKeyWithVersions(const RtgiBakeInput& input,
 	const RtgiGridCacheKeyMeta& meta, uint32_t formatVersion, uint32_t bakerVersion);
@@ -830,7 +893,7 @@ export RtgiGridCacheKey rtgiGridCacheKey(const RtgiBakeInput& input,
 	const RtgiGridCacheKeyMeta& meta);
 
 /**
- * 比较两个键的 12 组哈希，返回发生变化的组名（顺序 = 枚举序）；空 = 全组相同。
+ * 比较两个键的 13 组哈希，返回发生变化的组名（顺序 = 枚举序）；空 = 全组相同。
  * @param a 旧/参照键
  * @param b 新键
  * @return 变化的组名列表
