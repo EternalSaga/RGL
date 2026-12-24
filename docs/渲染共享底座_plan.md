@@ -1,6 +1,6 @@
 # 渲染共享底座计划：材质分账 / 重投影收敛 / 场景辐亮度场与缓存
 
-> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a/D2b 已完成（EVSSM/hybrid 图属 RT + 整删 `externalImage`，`just test` 0 失败，SSGI 前置清零）；2026-12-24 W-C3a 已完成（最终场 F_k 写回 9 枚 3D 纹理、realtime=false A/B 已记）；2026-12-24 W-C3b 已完成（`restir_init` 命中面环境读体场 F_k + 未就绪回落旧路径，默认基线重锚 `d00a555d…`/`156239ba…`）；2026-12-24 W-C4 已完成（RTGI 烘焙持久磁盘缓存：12 组键/原子写/损坏拒绝/冷热跑同图、`just rtgi-gate-on` 强制冷跑）；下一步 C2c 镜面探针、C3d 镜面消费者、A3c/A3d 材质余项与 C5 预算实测按余力推进。
+> 状态：进行中 —— 2026-12-23 W-B1 已完成（重投影纯数学单源，阶段 A 逐位零漂移）；2026-12-24 W-A1/A2/A3a/A3b 已完成（MaterialLobes 契约/派生 + 资产显式声明 + GPU 数据面 + 核心消费者接线）；2026-12-24 W-C1/C2 已完成（SceneRadianceField 纯契约 + 多弹射修正烘焙）；2026-12-24 W-B2 已完成（历史事件单源 + 世代快照 + velocity 多消费者）；2026-12-24 W-D1 已完成（图属 RT 多 mip/usage/描述符规格 + 单一转换器 + 执行器接线）；2026-12-24 W-D2a/D2b 已完成（EVSSM/hybrid 图属 RT + 整删 `externalImage`，`just test` 0 失败，SSGI 前置清零）；2026-12-24 W-C3a 已完成（最终场 F_k 写回 9 枚 3D 纹理、realtime=false A/B 已记）；2026-12-24 W-C3b 已完成（`restir_init` 命中面环境读体场 F_k + 未就绪回落旧路径，默认基线重锚 `d00a555d…`/`156239ba…`）；2026-12-24 W-C4 已完成（RTGI 烘焙持久磁盘缓存：12 组键/原子写/损坏拒绝/冷热跑同图、`just rtgi-gate-on` 强制冷跑）；下一步 C2c 镜面探针、C3d 镜面消费者、A3c/A3d 材质余项与 C5 预算实测按余力推进；W-A3c 传输契约设计已记录（§9.2，待拍板实施）。
 > 目的：这三块 + EVSSM/hybrid 图内化（消灭 externalImage）是 SSGI+GTAO 的开工前置，但对**现行 RTGI/RTAO/IBL/SSR/TAA 路线立刻有益**；
 > 不依赖 SSGI 立项，也不引入全局 tier。先补共享「小脑」，再回 VFX P3 与 SSGI。
 > 施工纪律：每条轨道先「阶段 A 逐位零漂移保锚」再「允许重锚单独 A/B」；
@@ -409,6 +409,41 @@ W-D 之前 `just test` 的 16 条已知红基线允许保持，但失败集合�
     基线截图暂仍逐位不变）。详见 §9.1。
   - A3c（余项）：ReSTIR GI/DI 与 `rtgi_hit_lighting` 数据缺口补齐与接线（历史材质三图打包缺 surface model/wet；烘焙/实例
     颜色表可考虑 CPU 先派生 diffuseBase 或新增 per-instance 光瓣表）；`water`/`point_shadow` 语义不同不硬接。
+  - **W-A3c 设计契约（2026-12-24 讨论记录，未实施；先 A3c-0 定契约，再动代码）**：
+    - **总原则：统一语义，不强求统一载荷。** `MaterialLobes` 是唯一材质语义解释结果；G-buffer、Reservoir History、
+      RTGI Hit Material Table 各自按消费者能力定义最小无损传输格式，不再各自重解旧 PBR 参数；`MaterialCompatibility`
+      与 `MaterialLobes` 分轴——前者只答历史样本能否复用（按 surface class/行为 flag/关键光瓣量化特征，不用 Material ID
+      或原始参数），后者答物理着色光瓣；两者都只认同一套派生逻辑。
+    - **三层概念与现码边界**：资产/对象定义（`AssetProfile`/`MaterialAsset`/`ObjectMaterialExt`/`g_colors` 目前只带静态
+      baseColorFactor）→ 表面求值上下文（UV/纹理/顶点色/全局 `WetTuning` 位置噪声/逐资产 `wet_film`）→ per-surface
+      `MaterialLobes`。**`MaterialLobes` 不是纯静态实例数据**：现码 `deferred_geometry` 已逐像素施加全局 WetTuning 与
+      逐资产 wet_film 并写 G-buffer albedo/roughness，`light/transparent/ssr` 以 G-buffer 事实 + `ObjectMaterialExt` 经
+      `deriveObjectLobes(canonicalFromExt(...), ext)`（wet=0）重建逐像素光瓣；因此 RT 命中/烘焙表不能把最终
+      `MaterialLobes` 当实例静态量直接缓存，应存静态 canonical 材质参数 + 不可从光瓣推导的行为 flag（例如 Vegetation
+      环境镜面归零、Unlit/Water 特殊策略），命中点有 UV/世界位置/法线等上下文时再按统一 evaluator 求值。A3c-1 可先只
+      接静态 canonical 参数，但必须显式标注未含空间湿膜/纹理，不得当“命中面材质已全对”。
+    - **消费者能力矩阵（草案，先声明再实现；数据能表达 ≠ 算法支持）**：ReSTIR GI/DI 当前 BRDF = Lambert + 单 GGX 光瓣
+      （接收面只读 G-buffer albedo/metallic/roughness；F0 目前 `lerp(0.04, albedo, metallic)`；history 存 albedo + 12+12bit
+      metal/rough）；不含 transmission/clearcoat/sheen/Vegetation 特例/空间湿膜响应，也未带 G-buffer 外的材质上下文。
+      RTGI SH9 体场传输 = Lambert 漫反射（命中面与接收面各乘一次 `diffuseBase`），不含镜面/透射，不得假装支持。
+      Hit fallback `rtgiHitRadiance` = Lambert 直接/ambient/未遮挡天空 SH，无材质光瓣。Clearcoat/sheen 仅主 `pbr.slang`
+      (`shadeLightExt`) 支持，ReSTIR/体场不支持。每个消费者对不支持的光瓣必须显式策略（隔离/近似/独立通道/flag），
+      不能静默按旧 PBR 猜；`F_k` 是入射辐亮度场（烘焙必须含命中面材质响应，消费端只乘一次自己的接收面响应，不把材质
+      从烘焙里删掉）；体场多弹射仍只走 Lambert，镜面/透射另立 C2c/C3d 或独立通道。
+    - **CPU/GPU 单源保证（现状与要求）**：`rgl/shaders/material_lobes.slang` 与 `rgl/base/material_lobes.cppm` 目前是人工
+      镜像的同公式实现 + CPU/GPU 探针向量对账（不是共享可执行代码/自动生成）；新增 A3c CPU 派生载荷必须同步扩探针
+      向量与源树/布局断言，防止两实现漂移；新光瓣/新派生规则先改契约和两侧镜像再接线，禁止出现第三套材质语义。
+    - **传输与历史设计**：G-buffer 只存消费者能力所需的最小无损派生切片（可能压缩 `diffuseBase/F0/roughness/transmission/
+      行为 flag`，不必塞原始 `surface_model`/`wet_film`）；ReSTIR 的 BRDF evaluate、target/PDF、采样分布、reservoir
+      权重是一套估计量，必须同批检查/更新（不得只换最终着色公式）；历史格式/派生规则变更新增 schema 版本或
+      `MaterialEpoch`/HistoryEvent 失效（B2 已留 `MaterialEpoch` 无生产者）。RTGI 命中表从 `g_colors`/baseColorFactor
+      升级为实例→材质绑定/静态参数表，复用现有 `MaterialAsset`/`ObjectMaterialExt`/`deriveMaterialLobes` 语义，不新造
+      平行材质系统；纹理/UV/顶点色/baseColorTexture（债-169）独立为 A3c-4，不与语义正确混刀。
+    - **建议切片顺序**：A3c-0 传输契约 + 能力矩阵（含 schema/源树断言，不改渲染）→ A3c-1 RTGI 命中/烘焙实例材质表
+      升级（静态语义先通，标明空间缺口）→ A3c-2 ReSTIR GI/DI 当前表面 BRDF + target/PDF/采样同组接线 → A3c-3 历史兼容
+      判据 + 失效（接 B2）→ A3c-4 纹理/UV/顶点色内容（债-169）→ A3d V10–V14 专项验证：金属/玻璃/植被/湿膜/白 factor+
+      彩色纹理场景，四路对比（主着色 / ReSTIR / 历史复用 / RTGI 命中）+ debug views（diffuseBase/specF0/transmission/
+      roughness）+ 能量无偏/变异红线。当前状态：设计已记，等待拍板后从 A3c-0 开工。
   - A3d V10–V14 判据（CPU 源树契约 + GPU 探针 + 图像/附件分桶）；逐刀 `just shot`/`just regress` A/B 记录旧/新哈希与归因重锚。
     当前 A3b 两张基线未漂，不能据此宣称 bistro 材质已正确；需专门场景（金属/玻璃/植被/湿膜/水面）验证。
 - **W-D1 图属 RT 规格落地（2026-12-24）**：新 `RgAttachmentDesc` 字段 `mipLevels=1/usage{}/descriptors`（仅
