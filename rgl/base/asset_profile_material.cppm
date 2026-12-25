@@ -6,7 +6,8 @@ module;
  *
  * ## 这条缝的判据（职责边界，不是文件余量）
  * 本分区只答一件事：**materials 的一个条目长什么样、每个字段怎么判**——条目键白名单、
- * name/style 两串（style 仅显示标签）、三枚外观覆写、显式数值 `render_mode`、可选 `wet_film` 嵌套表。
+ * name/style 两串（style 仅显示标签）、三枚外观覆写、transmission/ior 物理覆写、显式数值
+ * `render_mode`、可选 `wet_film` 嵌套表。
  * 它不做数组遍历、不做重名检查、不记键轨迹（那是 :impl 的 parseMaterials：键表与读键点必须
  * 同单元，覆盖率护栏判的就是两者同源）。
  * 失效形态因此不同轴：本分区错了 = 某枚字段被误读或静默忽略（材质透明/表面语义漂，画面错）；
@@ -44,7 +45,8 @@ namespace {
  * `wet_film`（水膜 overlay）。
  */
 constexpr std::string_view kMaterialEntryKeys[]{
-	"name", "style", "alpha", "roughness", "metallic", "render_mode", "wet_film"};
+	"name", "style", "alpha", "roughness", "metallic", "transmission", "ior", "render_mode",
+	"wet_film"};
 
 /**
  * 单枚键是否属于 materials 条目白名单（kMaterialEntryKeys 的精确成员判据）。
@@ -223,7 +225,8 @@ std::expected<void, Error> validateMaterialEntryKeys(const LuaTable& item, int i
 			continue;
 		if (!isKnownMaterialEntryKey(*key))
 			return std::unexpected(shapeError(fmt::format("materials[{}].{}", i, *key),
-				"未知键（条目只认 name/style/alpha/roughness/metallic/render_mode/wet_film，拼错不放行）"));
+				"未知键（条目只认 name/style/alpha/roughness/metallic/transmission/ior/"
+				"render_mode/wet_film，拼错不放行）"));
 	}
 	return {};
 }
@@ -242,7 +245,21 @@ std::expected<std::optional<float>, Error> readFactorOpt(const LuaTable& item, c
 	return {static_cast<float>(d)};
 }
 
-/** 三枚外观覆写（alpha / roughness / metallic）读取并落进条目；任一枚非法即错误。 */
+/** IOR 物理覆写：缺 = nullopt；非数 / 非有限 / < 1 = 启动错误（KHR_materials_ior 约定 >= 1）。 */
+std::expected<std::optional<float>, Error> readIorOpt(const LuaTable& item, std::string_view path) {
+	auto v = readNumOpt(item, "ior", path);
+	if (!v)
+		return std::unexpected(v.error());
+	if (!*v)
+		return std::nullopt;
+	const double d = **v;
+	if (!(std::isfinite(d) && d >= 1.0))
+		return std::unexpected(shapeError(path,
+			fmt::format("须为有限且 >= 1（KHR_materials_ior 约定），实得 {}", d)));
+	return {static_cast<float>(d)};
+}
+
+/** 三枚外观覆写（alpha / roughness / metallic）+ 物理覆写（transmission / ior）读取并落进条目；任一非法即错误。 */
 std::expected<void, Error> readAppearanceOverrides(const LuaTable& item, int i,
 	AssetProfile::Material& entry) {
 	if (auto a = readFactorOpt(item, "alpha", fmt::format("materials[{}].alpha", i)); !a)
@@ -257,14 +274,24 @@ std::expected<void, Error> readAppearanceOverrides(const LuaTable& item, int i,
 		return std::unexpected(m.error());
 	else
 		entry.metallic = *m;
+	if (auto t = readFactorOpt(item, "transmission",
+		fmt::format("materials[{}].transmission", i)); !t)
+		return std::unexpected(t.error());
+	else
+		entry.transmission = *t;
+	if (auto f = readIorOpt(item, fmt::format("materials[{}].ior", i)); !f)
+		return std::unexpected(f.error());
+	else
+		entry.ior = *f;
 	return {};
 }
 
 }  // namespace
 
 /**
- * materials 单条目解析（name/style 两串必填（style 仅显示标签）+ 三枚外观覆写可选 +
- * render_mode / wet_film 显式语义字段可选；重名检查在调用方 :impl 的 parseMaterials——它要全表）。
+ * materials 单条目解析（name/style 两串必填（style 仅显示标签）+ 三枚外观覆写 / transmission/ior
+ * 物理覆写可选 + render_mode / wet_film 显式语义字段可选；重名检查在调用方 :impl 的
+ * parseMaterials——它要全表）。
  * 未知键 / 覆写越界 / 覆写非数 / 语义字段非法 = 启动错误，消息点名到 `materials[N].<key>`。
  * @param item 条目表
  * @param i    条目序号（1 起，错误路径点名用）

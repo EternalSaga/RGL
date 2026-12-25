@@ -81,6 +81,9 @@ constexpr std::string_view kAssetProfileKeys[]{
 	"materials.alpha",
 	"materials.roughness",
 	"materials.metallic",
+	// 物理参数覆写（逐材质可选；transmission/ior 写进 materialExtensions，驱动透射路径）
+	"materials.transmission",
+	"materials.ior",
 	// 显式语义字段（逐材质可选；值域/未知子键判据在 :material 的 parseRenderMode /
 	// parseWetFilm）。注意它们与条目里其它键一样是**数组元素**的子键：采集器不往数组元素里
 	// 钻 ⟹ present 里永远没有它们，未知子键由严格解析兜底（同一处已知盲区，同 asset.bounds）。
@@ -342,8 +345,8 @@ std::expected<void, Error> parseAssetSection(const LuaTable& root, AssetProfile&
  * 🔴 为什么不是 plan §3 草案的 map 形态（材质名直接当键）：Lua 表**重复键静默覆盖**，
  * 重名检测在 map 形态下结构性写不出来，而 §6 弱点①的处置要求"多命中即启动错误点名"；
  * 数组形态让重名可检，代价 = 键名从表键变成 name 字段（精确匹配判据在 materialForName）。
- * 键轨迹在段入口无条件记 name/style/alpha/roughness/metallic/render_mode/wet_film 七键
- *（覆盖率护栏输入与文件内容无关）。
+ * 键轨迹在段入口无条件记 name/style/alpha/roughness/metallic/transmission/ior/
+ * render_mode/wet_film 九键（覆盖率护栏输入与文件内容无关）。
  * @return 结构/类型/重名违例 = Error
  */
 std::expected<void, Error> parseMaterials(const LuaTable& root, AssetProfile& profile,
@@ -353,6 +356,8 @@ std::expected<void, Error> parseMaterials(const LuaTable& root, AssetProfile& pr
 	trace.read.emplace_back("materials.alpha");
 	trace.read.emplace_back("materials.roughness");
 	trace.read.emplace_back("materials.metallic");
+	trace.read.emplace_back("materials.transmission");
+	trace.read.emplace_back("materials.ior");
 	trace.read.emplace_back("materials.render_mode");
 	trace.read.emplace_back("materials.wet_film");
 	auto sec = readSection(root, "materials");
@@ -440,10 +445,11 @@ std::expected<void, Error> parseSceneSection(const LuaTable& root, AssetProfile&
 }
 
 /**
- * 外观覆写 + 显式数值渲染模式 + 可选水膜的写入（projectProfileStyles 的第二个动作，
+ * 外观/物理覆写 + 显式数值渲染模式 + 可选水膜的写入（projectProfileStyles 的第二个动作，
  * 抽出 = 认知复杂度红线）：可选字段逐个"在才写"。写进 prim 字段 ⟹ buildMaterialAssets
  * 取首图元样本、checkMaterialConsistency 逐图元比对，两侧看到同一个值（任务书约束，勿改金丝雀）。
- * `render_mode` 是唯一渲染模式来源（显式覆盖物理事实回落）；style 只写显示标签；wet_film
+ * transmission/ior 写进 materialExtensions（必须早于 resolveRenderMode，物理事实才能参与回落）；
+ * `render_mode` 仍是唯一显式渲染模式覆盖（显式优先于物理事实）；style 只写显示标签；wet_film
  * 是 G-buffer 调制数据，unlit 不读 PBR 参数但保留声明无害。
  */
 void applyMaterialOverrides(GltfPrimitive& prim, const AssetProfile::Material& m) {
@@ -453,6 +459,10 @@ void applyMaterialOverrides(GltfPrimitive& prim, const AssetProfile::Material& m
 		prim.roughness = *m.roughness;
 	if (m.metallic)
 		prim.metallic = *m.metallic;
+	if (m.transmission)
+		prim.materialExtensions.transmission = *m.transmission;
+	if (m.ior)
+		prim.materialExtensions.ior = *m.ior;
 	prim.renderMode = resolveRenderMode(prim.unlit, prim.materialExtensions.transmission,
 		m.renderMode);
 	if (m.wetFilm)

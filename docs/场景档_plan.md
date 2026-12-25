@@ -18,7 +18,8 @@
    太阳的 direction/color/intensity/ambient 仍由资产 sidecar 的 `scene.light` 给。这样同一颗
    太阳不会在两个场景档里各抄一份。
 5. **不能靠场景档解决的三件事**（今天如实记账，别在验收里混进来）：
-   玻璃/酒液的透射与折射（7 个 `BLEND` 材质，引擎不读 `KHR_materials_transmission`）、
+   玻璃/酒液的完整折射与体积（P2b 已支持 `KHR_materials_transmission`；baseline glb 无扩展，
+   玻璃两条由 sidecar `transmission/ior` 物理覆写走 `shadeTransmission` v1，无屏幕空间折射位移）、
    自发光不参与 GI（债-195）、**Wine 版本来就没有 analytic light**（官方靠
    `emissiveFactor *= 1000` + 折射材质；4 盏灯的是 `BistroInterior.fbx`，不是这一份）。
    今天入库的这份还是 baseline 包（`emissiveStrength = 1.0`），连官方的自发光配方都没有。
@@ -295,7 +296,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 | `asset.primCount` | `2289` | 引擎 `glTF loaded` 与 python 读数一致 |
 | `asset.materialCount` | `74` | distinct materialIndex（不是 AssetTable 的 71，见 §1.1） |
 | `asset.bounds` | `center = { 9.715276, 2.2980115, -3.5334861 }, radius = 17.64` | loader 日志 |
-| `materials` | `Plants_plants.DoubleSided` → `vegetation`；7 个透明材质登记 `glass / wine / water / ice` 并给 `alpha / roughness / metallic` 覆写 | 材质类别仍走运行时 `od.materialClass`；外观覆写是 sidecar 的逐材质 shader 输入（`AssetProfile::Material` 的三个 optional），不是新 SPV。5 个自发光材质暂不登记 `light`：`light` 类会把自发光 ×0.25，而 baseline 的自发光强度本来只有 1.0。MASK 的 `Plates_Details` / `MASTER_Interior_01_Paris_Lantern1` 按类别语义逐个看 |
+| `materials` | `Plants_plants.DoubleSided` → `vegetation`；7 个透明材质登记 `glass / wine / water / ice` 并给 `alpha / roughness / metallic` 外观覆写；`TransparentGlass` / `TransparentGlassWine` 另给 `transmission = 1.0 / ior = 1.55` 物理覆写走 P2b 透射 | 材质类别仍走运行时 `od.materialClass`；外观/物理覆写是 sidecar 的逐材质 shader 输入（`AssetProfile::Material` 的 optional 字段），不是新 SPV，也不按名字/style 路由。5 个自发光材质暂不登记 `light`：`light` 类会把自发光 ×0.25，而 baseline 的自发光强度本来只有 1.0。MASK 的 `Plates_Details` / `MASTER_Interior_01_Paris_Lantern1` 按类别语义逐个看 |
 | `scene.environment` | 待标定 | 室内不能用外景太阳直照；外景 HDR 只是「不黑」的近似（`docs/外部资产实测.md` §6） |
 | `scene.exposure` | 待标定 | 探针用 2.0，只是为了让画面可读，不是 look 定案 |
 | `scene.ao.strength` | 待标定 | 室内接触/角落比外景更吃 AO |
@@ -377,9 +378,9 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
   `loadSceneConfig` 的调用链里实现一次；工具要读就读同一份组合结果。
 - **不把透射/折射/自发光 GI 混进本批**：它们各自有账（债-195、债-177 与
   `docs/外部资产实测.md` §5），本批的验收不能因为「玻璃像奶白块」被读成场景档失败。
-- **不承诺官方的 Wine 版外观**：今天入库/探针用的是 baseline 包（`emissiveStrength=1.0`，
-  无 transmission/ior/volume），不是 `--pyscene` 产物。要官方外观是另一批（转换侧 + 引擎侧
-  都要动）。
+- **不承诺官方的 Wine 版外观**：入库/探针用的是 baseline 包（`emissiveStrength=1.0`，
+  无 transmission/ior/volume），不是 `--pyscene` 产物；玻璃两条由 sidecar 物理参数覆写接入
+  P2b 透射，其余液体/水/冰仍走 BLEND 外观覆写。要官方外观是另一批（转换侧 + 液体体积等）。
 
 ## 7. 已拍板（2026-11-21）
 
@@ -394,9 +395,9 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
    （用户 2026-11-21 明确）。
 5. **专属 shader 配置**：先做数据层——透明材质按 `glass / wine / water / ice` 登记进
    `configs/material_wiring.lua` 的 routes，并在室内 sidecar 的 `materials` 条目里给
-   `alpha / roughness / metallic` 覆写。**不新增 SPV**：材质类别收敛刀 C 才把透明收到
-   base + unlit 两份，四格指向同一个 `transparent` 是现状而不是半成品；真要新 SPV，
-   必须先说清它相对 base 的独立语义（例如真透射）。
+   `alpha / roughness / metallic` 外观覆写（玻璃另给 `transmission/ior` 物理覆写，走既有
+   `shadeTransmission`）。**不新增 SPV**：透明族仍走 `transparent` 规格；透射与否吃
+   `ObjectMaterialExt::transmission` 数值参数而不是新管线。
 
 ### 7.1 实施状态（第一批，2026-11-21）
 

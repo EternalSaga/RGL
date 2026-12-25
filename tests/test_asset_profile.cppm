@@ -493,6 +493,99 @@ TEST_CASE("materials 外观覆写反向：越界 / 非数 / 未知键 = unexpect
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// 物理参数覆写：materials[].transmission / ior → materialExtensions → 透射路由
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("materials 物理参数覆写 transmission/ior：解析、投影、自动派生 TransmissivePbr 与显式 render_mode 优先") {
+	// 变异红线 35：transmission/ior 不解析 / 不投影 / 投影晚于 resolveRenderMode → 对应断言红。
+	TempLua f("mat_phys_ok", R"lua(
+return { materials = {
+  { name = "Glass", style = "glass", transmission = 1.0, ior = 1.55, alpha = 0.35 },
+  { name = "Partial", style = "glass", transmission = 0.25, ior = 1.0 },
+  { name = "Off", style = "pbr", transmission = 0.0 },
+  { name = "Plain", style = "pbr" },
+  { name = "Explicit", style = "pbr", transmission = 1.0, render_mode = 6 },
+  { name = "UnlitG", style = "glass", transmission = 1.0, ior = 1.33 },
+} }
+)lua");
+	auto r = loadAssetProfile(f.pathStr());
+	REQUIRE(r.has_value());
+	REQUIRE(r->has_value());
+	const AssetProfile::Material* glass = materialForName(**r, "Glass");
+	REQUIRE(glass != nullptr);
+	REQUIRE(glass->transmission.has_value());
+	CHECK(*glass->transmission == doctest::Approx(1.0f));
+	REQUIRE(glass->ior.has_value());
+	CHECK(*glass->ior == doctest::Approx(1.55f));
+	const AssetProfile::Material* partial = materialForName(**r, "Partial");
+	REQUIRE(partial != nullptr);
+	REQUIRE(partial->transmission.has_value());
+	CHECK(*partial->transmission == doctest::Approx(0.25f));
+	REQUIRE(partial->ior.has_value());
+	CHECK(*partial->ior == 1.0f);  // 边界 1.0 合法
+	const AssetProfile::Material* off = materialForName(**r, "Off");
+	REQUIRE(off != nullptr);
+	REQUIRE(off->transmission.has_value());
+	CHECK(*off->transmission == 0.0f);  // 边界 0.0 合法（显式关闭透射）
+	CHECK_FALSE(off->ior.has_value());
+	const AssetProfile::Material* plain = materialForName(**r, "Plain");
+	REQUIRE(plain != nullptr);
+	CHECK_FALSE(plain->transmission.has_value());
+	CHECK_FALSE(plain->ior.has_value());
+	const AssetProfile::Material* unlit = materialForName(**r, "UnlitG");
+	REQUIRE(unlit != nullptr);
+	REQUIRE(unlit->ior.has_value());
+	CHECK(*unlit->ior == doctest::Approx(1.33f));
+
+	auto model = makeModel({{"Glass", 0}, {"Glass", 0}, {"Partial", 1}, {"Off", 2},
+		{"Plain", 3}, {"Explicit", 4}, {"UnlitG", 5}}, {"UnlitG"});
+	REQUIRE(applyProfileStyles(model, **r).has_value());
+	for (size_t i = 0; i < 2; ++i) {
+		CHECK(model.primitives[i].materialExtensions.transmission == doctest::Approx(1.0f));
+		CHECK(model.primitives[i].materialExtensions.ior == doctest::Approx(1.55f));
+		CHECK(model.primitives[i].renderMode == RenderMode::TransmissivePbr);
+	}
+	CHECK(model.primitives[2].materialExtensions.transmission == doctest::Approx(0.25f));
+	CHECK(model.primitives[2].renderMode == RenderMode::TransmissivePbr);
+	CHECK(model.primitives[3].materialExtensions.transmission == 0.0f);
+	CHECK(model.primitives[3].renderMode == RenderMode::OpaquePbr);  // 0 = 不触发透射
+	CHECK(model.primitives[4].materialExtensions.transmission == 0.0f);  // 缺省 = glTF 0
+	CHECK(model.primitives[4].materialExtensions.ior == doctest::Approx(1.5f));  // 缺省 = glTF 1.5
+	CHECK(model.primitives[4].renderMode == RenderMode::OpaquePbr);
+	CHECK(model.primitives[5].materialExtensions.transmission == doctest::Approx(1.0f));
+	CHECK(model.primitives[5].renderMode == RenderMode::ProcBrick);  // 显式 render_mode 压过物理事实
+	CHECK(model.primitives[6].materialExtensions.transmission == doctest::Approx(1.0f));
+	CHECK(model.primitives[6].materialExtensions.ior == doctest::Approx(1.33f));
+	CHECK(model.primitives[6].renderMode == RenderMode::UnlitEmissive);  // unlit 事实仍优先于 transmission
+}
+
+TEST_CASE("materials 物理参数覆写反向：值域/类型/非有限/拼错键 = 启动错误（点名路径）") {
+	struct { const char* tag; const char* body; const char* needle; } cases[] = {
+		{"ph_tr_lo", "transmission = -0.1", "materials[1].transmission"},
+		{"ph_tr_hi", "transmission = 1.5", "materials[1].transmission"},
+		{"ph_tr_str", "transmission = \"1.0\"", "materials[1].transmission"},
+		{"ph_tr_nan", "transmission = 0.0/0.0", "materials[1].transmission"},
+		{"ph_tr_inf", "transmission = 1.0/0.0", "materials[1].transmission"},
+		{"ph_tr_table", "transmission = {}", "materials[1].transmission"},
+		{"ph_ior_lo", "ior = 0.5", "materials[1].ior"},
+		{"ph_ior_str", "ior = \"1.5\"", "materials[1].ior"},
+		{"ph_ior_nan", "ior = 0.0/0.0", "materials[1].ior"},
+		{"ph_ior_inf", "ior = 1.0/0.0", "materials[1].ior"},
+		{"ph_typo", "transmision = 1.0", "materials[1].transmision"},
+	};
+	for (const auto& c : cases) {
+		INFO("tag=" << std::string(c.tag));
+		TempLua f(c.tag,
+			std::string("return { materials = { { name = \"A\", style = \"pbr\", ") + c.body + " } } }\n");
+		const auto r = loadAssetProfile(f.pathStr());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+		INFO("msg=" << r.error().message);
+		CHECK(msgHas(r.error(), c.needle));
+	}
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // W-A2 显式材质语义：materials[].surface_model / wet_film
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -721,8 +814,12 @@ return { materials = { { name = "A", style = "pbr", render_mode = 2,
 	AssetProfileKeyTrace trace;
 	auto r = loadAssetProfile(f.pathStr(), &trace);
 	REQUIRE(r.has_value());
+	CHECK(std::ranges::count(trace.read, "materials.transmission") == 1);
+	CHECK(std::ranges::count(trace.read, "materials.ior") == 1);
 	CHECK(std::ranges::count(trace.read, "materials.render_mode") == 1);
 	CHECK(std::ranges::count(trace.read, "materials.wet_film") == 1);
+	CHECK_FALSE(containsKey(trace.present, "materials.transmission"));
+	CHECK_FALSE(containsKey(trace.present, "materials.ior"));
 	CHECK_FALSE(containsKey(trace.present, "materials.render_mode"));
 	CHECK_FALSE(containsKey(trace.present, "materials.wet_film"));
 	const std::string delta = log.delta();
@@ -916,9 +1013,8 @@ TEST_CASE("applyProfileStyles：精确名写显示标签 style；未登记留 nu
 	// 登记落在 unlit 图元上：display label 照写；显式 render_mode 覆盖 unlit 事实
 	{
 		AssetProfile lampMode;
-		lampMode.materials.push_back(
-			AssetProfile::Material{"Lamp_A", "light", std::nullopt, std::nullopt, std::nullopt,
-				RenderMode::Light, std::nullopt});
+		lampMode.materials.push_back(AssetProfile::Material{.name = "Lamp_A", .style = "light",
+			.renderMode = RenderMode::Light});
 		auto model = makeModel({{"Lamp_A", 0}}, {"Lamp_A"});
 		REQUIRE(model.primitives[0].renderMode == RenderMode::UnlitEmissive);
 		REQUIRE(applyProfileStyles(model, lampMode).has_value());
@@ -1494,6 +1590,16 @@ TEST_CASE("出厂草稿 assets/bistro_interior_wine.rgl.lua：语义数值钉死
 	}
 	CHECK_FALSE(materialForName(p, "TransparentGlass")->style.empty());
 	CHECK(materialForName(p, "TransparentGlass")->alpha.has_value());
+	// 玻璃两条用物理参数覆写走 P2b 透射（官方 pyscene 值），不靠名字/style 路由
+	for (const char* name : {"TransparentGlass", "TransparentGlassWine"}) {
+		const AssetProfile::Material* m = materialForName(p, name);
+		REQUIRE(m != nullptr);
+		REQUIRE(m->transmission.has_value());
+		CHECK(*m->transmission == doctest::Approx(1.0f));
+		REQUIRE(m->ior.has_value());
+		CHECK(*m->ior == doctest::Approx(1.55f));
+	}
+	CHECK_FALSE(materialForName(p, "Red_Wine")->transmission.has_value());
 	CHECK(log.delta().find("asset profile: 未知键") == std::string::npos);
 }
 

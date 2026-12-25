@@ -87,6 +87,10 @@ return {
   transmission>0 > OpaquePbr**（唯一解析点 `resolveRenderMode`）；`resolvePipelineSpecName`
   只按数值 `RenderMode` 查族表，不读材质名/style/`surface_model` 字符串。旧五字符串
   `surface_model` 与 `material_styles` 名称 pattern 兜底整路删除。
+  物理参数覆写 `materials[].transmission / ior` 写进 `GltfPrimitive::materialExtensions`
+  （与 glTF `KHR_materials_transmission / ior` 同义，取值 `[0,1]` / `>=1`），在
+  `resolveRenderMode` 之前投影：`transmission>0` 自动派生 `TransmissivePbr` 并激活
+  `material.transmission` 特性；仍不按材质名/style 路由。
 - **缺省语义**：sidecar 缺失 = 现状逐位不变（门关态护栏照常成立）；某键缺失 = 该键现状值。
 - **验收判据（Phase 1 的硬门）**：把 bistro 全部在册参数迁进 sidecar 后，出厂态与门关态
   **截图逐位不变**（`just regress` 现行三锚，配方 → skill `rgl-verify`，锚值不在本文抄）。

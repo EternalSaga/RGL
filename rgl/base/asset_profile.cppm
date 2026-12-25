@@ -170,11 +170,23 @@ export struct AssetProfile {
 		 * alpha 上，决定 BLEND 混合强度），roughness/metallic 写同名 prim 字段（决定高光）。
 		 * 取值域 [0,1]，装载期校验（越界/非数 = 启动错误，见 parseMaterialEntry）。
 		 * 用途：Wine 包 7 个 BLEND 材质 baseColorFactor.a 全为 1 且无 baseColor 贴图，透明段按
-		 * alpha=1 混合看起来不透明；引擎不读 KHR_materials_transmission，故用本覆写修正。
+		 * alpha=1 混合看起来不透明；baseline 包没有 KHR_materials_transmission（引擎已支持读该扩展，
+		 * 但本资产无该字段），故用本覆写修正。
 		 */
 		std::optional<float> alpha = std::nullopt;
 		std::optional<float> roughness = std::nullopt;
 		std::optional<float> metallic = std::nullopt;
+		/**
+		 * 可选物理参数覆写（sidecar `materials` 条目逐材质给；nullopt = 不覆写 = 用 glTF 原值）：
+		 * `transmission` 写 `GltfPrimitive::materialExtensions.transmission`
+		 * （KHR_materials_transmission.transmissionFactor，取值 [0,1]）；`ior` 写
+		 * `materialExtensions.ior`（KHR_materials_ior.ior，有限且 >= 1）。
+		 * 投影早于 `resolveRenderMode`：未显式声明 render_mode 时 transmission > 0 自动派生
+		 * TransmissivePbr，并由 `sceneNeedsTransmission` 自动激活 `material.transmission` 特性——
+		 * 走哪条渲染路径只吃物理参数，不按材质名/style 字符串猜。
+		 */
+		std::optional<float> transmission = std::nullopt;
+		std::optional<float> ior = std::nullopt;
 		/**
 		 * 显式数值渲染模式（sidecar `materials[].render_mode`；nullopt = 未声明）。
 		 * 值是 `RenderMode` 的数值枚举（严格值域校验，未知/非法 = 启动错误点名路径与值）；
