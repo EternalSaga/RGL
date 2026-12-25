@@ -117,7 +117,10 @@ void putProbeGridColor(std::vector<uint8_t>& b, const RtgiProbeGridColor& c) {
 	putFloat(b, c.specR); putFloat(b, c.specG); putFloat(b, c.specB);
 	putFloat(b, c.roughness); putFloat(b, c.transmission);
 	putU32(b, c.surfaceModel); putU32(b, c.behaviorFlags);
-	putU32(b, c.reserved0); putU32(b, c.reserved1);
+	putFloat(b, c.metallicFactor); putFloat(b, c.roughnessFactor); putFloat(b, c.ior);
+	putFloat(b, c.wetAmount); putFloat(b, c.wetThickness);
+	putFloat(b, c.wetAbsorptionR); putFloat(b, c.wetAbsorptionG); putFloat(b, c.wetAbsorptionB);
+	putFloat(b, c.wetIor); putFloat(b, c.wetRoughness);
 }
 
 /** 逐字段写 vec3（3 个 float）。 */
@@ -272,6 +275,7 @@ RtgiGridCacheKey rtgiGridCacheKeyWithVersions(const RtgiBakeInput& input,
 	putU32(b, static_cast<uint32_t>(input.instanceMasks.size()));
 	for (const auto& m : input.instanceMasks) {
 		putU32(b, m.textureId);
+		putU32(b, m.ormTextureId);
 		putFloat(b, m.alphaCutoff);
 		putU32(b, m.isMask ? 1u : 0u);
 		putFloat(b, m.alphaBelow);

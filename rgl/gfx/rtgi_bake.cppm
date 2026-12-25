@@ -931,8 +931,8 @@ export inline constexpr std::string_view kRtgiSpecularPrefilterSpvPath
 	= "generated_shaders/rtgi_specular_prefilter.comp.spv";
 /** RTGI 网格缓存载荷格式版本（只有磁盘字节布局/头部字段变才抬；v4 = specular 段 + 14 组哈希）。 */
 export inline constexpr uint32_t kRtgiGridCacheFormatVersion = 4u;
-/** RTGI 网格烘焙口径版本（C++ 侧烘焙/天空表/打包数学变了但 SPV 与布局没变时抬；v4 = C2c 镜面探针）。 */
-export inline constexpr uint32_t kRtgiGridCacheBakerVersion = 4u;
+/** RTGI 网格烘焙口径版本（C++ 侧烘焙/天空表/打包数学变了但 SPV 与布局没变时抬；v5 = 命中材质表 +ORM/wet 因子与 Mask ormTextureId）。 */
+export inline constexpr uint32_t kRtgiGridCacheBakerVersion = 5u;
 /** 缓存键分组数（miss 归因/头部存储共用；枚举与常量 static_assert 对齐；v4 = +specular）。 */
 export inline constexpr uint32_t kRtgiGridCacheGroupCount = 14u;
 /** 缓存文件头字节数（偏移表见上）。 */

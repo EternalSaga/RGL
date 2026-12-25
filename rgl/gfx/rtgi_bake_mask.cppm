@@ -21,7 +21,8 @@ namespace RGL {
  * 住本分区（而非主接口）是为了断开「主接口 re-export 分区、分区又 import 主接口」的环。
  */
 export struct RtgiInstanceMask {
-	uint32_t textureId = 0;
+	uint32_t textureId = 0;       ///< baseColorTexture 纹理段 id（MASK alpha-test）
+	uint32_t ormTextureId = 0xFFFFFFFFu;  ///< metallicRoughnessTexture 纹理段 id（0xFFFFFFFF = 白回落）
 	float alphaCutoff = 0.5f;
 	bool isMask = false;
 	/**

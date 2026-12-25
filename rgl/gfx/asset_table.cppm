@@ -264,6 +264,9 @@ export [[nodiscard]] float textureAlphaBelowFraction(const TextureAsset& tex, fl
 export struct MaterialAsset {
 	glm::vec4 baseColor{1.0f};
 	uint32_t textureId = kInvalidTextureId;
+	// glTF metallicRoughnessTexture 的纹理资产 id（ORM 约定 R=occlusion/G=roughness/B=metallic）；
+	// kInvalidTextureId = 无贴图/无 uv → 命中处按白 (1,1,1) 回落 factor。RTGI 静态材质表用它。
+	uint32_t ormTextureId = kInvalidTextureId;
 	bool alphaModeBlend = false;  // glTF alphaMode == "BLEND"（Phase 5 透明用，预留）
 	// Phase 4 批次 3：材质风格字段（registerScene 金丝雀保证同 materialIndex 一致）
 	float metallic = 1.0f;        // pbrMetallicRoughness.metallicFactor（缺省 1.0）
@@ -312,9 +315,12 @@ export inline glm::vec2 roughnessMetallic(const MaterialAsset& mat) {
  * 唯一纯 CPU 派生点（main:rtgi 的 `collectRtgiInstanceMaterials` 只做 registry 遍历与
  * 稠密排布守卫，不再自己抄一份公式）。r/g/b 保留 baseColorFactor（旧 GT 兼容/纹理 tint 的
  * CPU 侧来源）；diffuse/spec/roughness/model/behaviorFlags 由统一 `deriveMaterialLobes`
- * 从 canonical + 显式 SurfaceModel + 资产 wet_film 派生。
- * 🔴 静态表不采样纹理/UV：命中 shader 用 UV 采 baseColorTexture（`MaterialAsset::textureId`）
- * tint 到 diffuseBase；ORM/法线/顶点色/空间 wet 不在静态表，见 §9.2 的 A3c-4 边界。
+ * 从 canonical + 显式 SurfaceModel + 资产 wet_film 派生（无纹理 factor-only 参考值）。
+ * 债-169 收窄：记录末尾同时携带命中处采 ORM 后重派生所需的 canonical 因子
+ *（metallicFactor / roughnessFactor / ior）与 sanitize 后的资产 wet_film 快照；命中 shader
+ * 用 `RtgiProbeGridMask` 里的 ORM 纹理 id 采样后经 `rtgi_hit_material.slang`
+ * 回到 `deriveMaterialLobes` 单点派生。baseColorTexture 只作 MASK alpha（bistro factor 隐式
+ * 纯白，命中能量不乘纹理以保留校准后的间接光亮度）；仍不含 normal/顶点色/空间 wet。
  */
 export inline RtgiProbeGridColor rtgiMaterialRecord(const MaterialAsset& mat) {
 	const GltfMaterialExtensions& m = mat.materialExtensions;
@@ -329,7 +335,7 @@ export inline RtgiProbeGridColor rtgiMaterialRecord(const MaterialAsset& mat) {
 	canonical.sheenColor = m.sheenColor;
 	canonical.sheenRoughness = m.sheenRoughness;
 	const SurfaceModel model = surfaceModelOf(mat.renderMode);
-	const WetFilmParams wet = mat.wetFilm.value_or(WetFilmParams{});
+	const WetFilmParams wet = sanitizeWetFilm(mat.wetFilm.value_or(WetFilmParams{}));
 	const MaterialLobes lobes = deriveMaterialLobes(canonical, model, wet);
 	const SurfaceMaterial sm = surfaceMaterialFromLobes(lobes, model);
 	return RtgiProbeGridColor{
@@ -347,8 +353,16 @@ export inline RtgiProbeGridColor rtgiMaterialRecord(const MaterialAsset& mat) {
 		.transmission = sm.transmission,
 		.surfaceModel = sm.surfaceModel,
 		.behaviorFlags = sm.behaviorFlags,
-		.reserved0 = 0u,
-		.reserved1 = 0u,
+		.metallicFactor = mat.metallic,
+		.roughnessFactor = mat.roughness,
+		.ior = m.ior,
+		.wetAmount = wet.amount,
+		.wetThickness = wet.thickness,
+		.wetAbsorptionR = wet.absorption.x,
+		.wetAbsorptionG = wet.absorption.y,
+		.wetAbsorptionB = wet.absorption.z,
+		.wetIor = wet.ior,
+		.wetRoughness = wet.roughness,
 	};
 }
 

@@ -52,7 +52,9 @@ export [[nodiscard]] std::expected<std::vector<uint32_t>, Error> uploadModelMesh
  * @param model 已解析 gltf 模型
  * @param assetIds mesh 资产 id 列表（uploadModelMeshes 产物，与 model.primitives 下标对齐）
  * @param primitiveTextureIds 纹理资产 id 列表（texture_pool::uploadModelTextures 产物，
- *   与 model.primitives 下标对齐；材质引用图解析有效纹理 id 用）
+ *   与 model.primitives 下标对齐；材质引用图解析有效 baseColor 纹理 id 用）
+ * @param primitiveOrmTextureIds ORM 纹理资产 id 列表（同上，metallicRoughnessTexture image
+ *   解析结果；命中面 RTGI 材质表与 G-buffer 同源消费 ORM 的 metallic/roughness）
  * @param resources 资源层（资产表：材质资产注册 / 查询）
  * @param rootTransform 场景根变换（**绝对层 double**，默认 identity；批 3 第二刀起直接吃
  *   rootTransformOf 的 double 产物，per-primitive 的复合也在 double 域乘——旧形态在 float 域
@@ -63,6 +65,7 @@ export [[nodiscard]] std::expected<std::vector<uint32_t>, Error> uploadModelMesh
  */
 export entt::entity registerScene(entt::registry& rg, const RGL::GltfModel& model,
 	std::span<const uint32_t> assetIds, std::span<const uint32_t> primitiveTextureIds,
+	std::span<const uint32_t> primitiveOrmTextureIds,
 	RGL::Resources& resources, RGL::AssetTable& assets, const glm::dmat4& rootTransform = glm::dmat4(1.0),
 	const glm::dvec3& motionPerFrame = glm::dvec3(0.0), std::string_view visibilityGroup = {});
 

@@ -182,7 +182,8 @@ void registerModelEntities(entt::registry& registry, const UploadedAssets& asset
 		// 恒等由 applyUnitScale 的早退保证，见 scene_config::rootTransformOf 头注释）
 		const entt::entity root = registerScene(registry, *um.model,
 			std::span<const uint32_t>(um.assetIds),
-			std::span<const uint32_t>(um.textureIds.base), resources, table,
+			std::span<const uint32_t>(um.textureIds.base),
+			std::span<const uint32_t>(um.textureIds.orm), resources, table,
 			rootTransformOf(ent, um.unitScale()),
 			ent.motion.value_or(glm::dvec3{0.0}), ent.visibilityGroup);
 		const bool templateType = ent.type == "proc_box" || ent.type == "proc_sphere";

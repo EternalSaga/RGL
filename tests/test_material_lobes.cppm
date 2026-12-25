@@ -679,6 +679,11 @@ TEST_CASE("W-A3c 静态命中实例表：MaterialAsset → 派生 lobes 与行�
     CHECK(opaque.roughness == 0.5f);
     CHECK(opaque.surfaceModel == 0u);
     CHECK(opaque.behaviorFlags == 0u);
+    // 命中处重派生所需的 canonical 因子（baseColor/ORM 纹理采样后回到 deriveMaterialLobes）
+    CHECK(opaque.metallicFactor == 0.0f);
+    CHECK(opaque.roughnessFactor == 0.5f);
+    CHECK(opaque.ior == 1.5f);
+    CHECK(opaque.wetAmount == 0.0f);
 
     MaterialAsset metal = mat;
     metal.metallic = 1.0f;
@@ -778,17 +783,22 @@ TEST_CASE("W-A3c 源树契约：统一派生 / ReSTIR-DI 无旧 PBR 重解 / 命
     CHECK(countAll(rc, "const float3 F0 = material.specBase;") == 1);
     CHECK(countAll(rc, "material.diffuseBase") >= 1);
 
-    // A3c-4：命中/烘焙用共享 rtgiHitUv + baseColor 纹理 tint 乘到 diffuseBase（Lambert 场能力）。
-    // C2c-1：命中路径（UV/tint/radiance）搬进共享 `rtgi_hit_path.slang`；烘焙入口只调它一次。
+    // A3c-4：命中/烘焙用共享 rtgiHitUv + ORM 纹理（metallic/roughness 路由）；baseColor 纹理
+    // 仅 MASK alpha-test 用，命中面能量不乘 baseColorTexture（保留校准后的间接光亮度）。
+    // C2c-1：命中路径（UV/ORM/radiance）搬进共享 `rtgi_hit_path.slang`；烘焙入口只调它一次。
     CHECK(countAll(ic, "rtgiHitUv(") == 1);
     CHECK(countAll(ic, "g_textures[texId].Load(") == 1);
-    CHECK(countAll(ic, "baseColorTint") >= 2);  // 声明 + 乘 diffuse
+    CHECK(countAll(ic, "baseColorTint") == 0);
+    CHECK(countAll(ic, "rtgiHitSurfaceMaterial(") == 1);
+    CHECK(countAll(ic, "ormTextureId") >= 1);
     CHECK(countAll(pgc, "import rtgi_hit_path;") == 1);
     CHECK(countAll(pgc, "rtgiHitUv(") == 0);
     CHECK(countAll(pgc, "g_textures[texId].Load(") == 0);
     CHECK(countAll(hpc, "rtgiHitUv(") == 1);
     CHECK(countAll(hpc, "g_textures[texId].Load(") == 1);
-    CHECK(countAll(hpc, "baseColorTint") >= 2);
+    CHECK(countAll(hpc, "baseColorTint") == 0);
+    CHECK(countAll(hpc, "rtgiHitSurfaceMaterial(") == 1);
+    CHECK(countAll(hpc, "ormTextureId") >= 1);
     CHECK(countAll(hpc, "rtgiHitRadiance(s.diffuseBase, s.hitN, s.hitP,") == 1);
     CHECK(countAll(hc, "return diffuseBase * (E / kSh9Pi + ambient);") == 1);
     CHECK(countAll(hc, "return albedo *") == 0);

@@ -80,10 +80,18 @@ namespace RGL {
         float transmission;
         uint32_t surfaceModel;
         uint32_t behaviorFlags;
-        uint32_t reserved0;
-        uint32_t reserved1;
+        float metallicFactor;
+        float roughnessFactor;
+        float ior;
+        float wetAmount;
+        float wetThickness;
+        float wetAbsorptionR;
+        float wetAbsorptionG;
+        float wetAbsorptionB;
+        float wetIor;
+        float wetRoughness;
     };
-    static_assert(sizeof(RtgiProbeGridColor) == 64, "Size of C++ struct RtgiProbeGridColor does not match shader reflection!");
+    static_assert(sizeof(RtgiProbeGridColor) == 96, "Size of C++ struct RtgiProbeGridColor does not match shader reflection!");
     static_assert(offsetof(RtgiProbeGridColor, g) == 4, "Field RtgiProbeGridColor.g offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbeGridColor, b) == 8, "Field RtgiProbeGridColor.b offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbeGridColor, pad) == 12, "Field RtgiProbeGridColor.pad offset does not match shader reflection (scalar layout drift!)");
@@ -97,8 +105,16 @@ namespace RGL {
     static_assert(offsetof(RtgiProbeGridColor, transmission) == 44, "Field RtgiProbeGridColor.transmission offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbeGridColor, surfaceModel) == 48, "Field RtgiProbeGridColor.surfaceModel offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbeGridColor, behaviorFlags) == 52, "Field RtgiProbeGridColor.behaviorFlags offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiProbeGridColor, reserved0) == 56, "Field RtgiProbeGridColor.reserved0 offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiProbeGridColor, reserved1) == 60, "Field RtgiProbeGridColor.reserved1 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridColor, metallicFactor) == 56, "Field RtgiProbeGridColor.metallicFactor offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridColor, roughnessFactor) == 60, "Field RtgiProbeGridColor.roughnessFactor offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridColor, ior) == 64, "Field RtgiProbeGridColor.ior offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridColor, wetAmount) == 68, "Field RtgiProbeGridColor.wetAmount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridColor, wetThickness) == 72, "Field RtgiProbeGridColor.wetThickness offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridColor, wetAbsorptionR) == 76, "Field RtgiProbeGridColor.wetAbsorptionR offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridColor, wetAbsorptionG) == 80, "Field RtgiProbeGridColor.wetAbsorptionG offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridColor, wetAbsorptionB) == 84, "Field RtgiProbeGridColor.wetAbsorptionB offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridColor, wetIor) == 88, "Field RtgiProbeGridColor.wetIor offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridColor, wetRoughness) == 92, "Field RtgiProbeGridColor.wetRoughness offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiProbeGridWet {
         float strength;
@@ -170,12 +186,12 @@ namespace RGL {
         uint32_t textureId;
         float alphaCutoff;
         uint32_t isMask;
-        uint32_t pad;
+        uint32_t ormTextureId;
     };
     static_assert(sizeof(RtgiProbeGridMask) == 16, "Size of C++ struct RtgiProbeGridMask does not match shader reflection!");
     static_assert(offsetof(RtgiProbeGridMask, alphaCutoff) == 4, "Field RtgiProbeGridMask.alphaCutoff offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbeGridMask, isMask) == 8, "Field RtgiProbeGridMask.isMask offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiProbeGridMask, pad) == 12, "Field RtgiProbeGridMask.pad offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridMask, ormTextureId) == 12, "Field RtgiProbeGridMask.ormTextureId offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiProbeGridMaskStat {
         uint32_t evaluated;

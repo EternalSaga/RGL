@@ -46,6 +46,8 @@ import rtgi_hit;         // rtgiHitNormal / rtgiHitUv（命中几何与 UV 的�
 import rtgi_hit_lighting;  // rtgiHitRadiance（基准单弹射命中面出射辐亮度）
 import rtgi_units;       // lambertOutgoing（场分支的 π 唯一出处）
 import wet_surface;      // applyWetSurface / WetSurfaceParams / WetSurfaceInput（湿面调制）
+import rtgi_hit_material;  // rtgiHitSurfaceMaterial（ORM → 统一 MaterialLobes 单点派生）
+import material_transport;  // SurfaceMaterial（命中面派生切片）
 
 // ── 搬入的 binding 声明（号/名与旧 `rtgi_probe_grid.comp.slang` 逐字一致）──────────────
 [[vk::binding(0)]] RaytracingAccelerationStructure g_tlas;
@@ -105,7 +107,7 @@ struct RtgiBakeHit
     float baryResidual; // |P − 重心重建 P|（米；miss/越界 = 0）
     float3 P;           // 命中点（RT 原点空间；miss = 0）
     float3 N;           // 命中点几何法向（经 wet 调制；miss/越界 = 0）
-    float3 diffuseBase; // 命中面漫反射基色（静态材质表 × baseColor tint，经 wet 调制；miss/越界 = 0）
+    float3 diffuseBase; // 命中面漫反射基色（静态材质表经 ORM 派生 + wet 调制；miss/越界 = 0）
 };
 
 /// 沿一条射线做 MASK 重打 + 命中着色准备（逐字搬自 `rtgi_probe_grid.comp.slang` 主循环）。
@@ -163,8 +165,8 @@ RtgiBakeHit rtgiTraceBakeHit(RayDesc rd, uint rayFlags, uint instanceCount,
         const float3 P = rd.Origin + rd.Direction * q.CommittedRayT();
         float2 uv = float2(0.0, 0.0);
         float resid = 0.0;
-        float3 baseColorTint = float3(1.0, 1.0, 1.0);
         float4 baseTexel = float4(1.0, 1.0, 1.0, 1.0);
+        float4 ormTexel = float4(1.0, 1.0, 1.0, 1.0);
         if (idx < instanceCount)
         {
             // M1a：命中处的几何访问（顶点池 BDA）。硬件重心坐标 `(b1, b2)` 与 GT pipeline
@@ -187,18 +189,28 @@ RtgiBakeHit rtgiTraceBakeHit(RayDesc rd, uint rayFlags, uint instanceCount,
             const float3 Pl = mul(q.CommittedWorldToObject3x4(), float4(P, 1.0));
             const float3 Pb = (1.0 - bc.x - bc.y) * p0 + bc.x * p1 + bc.y * p2;
             resid = length(Pb - Pl);
-            // A3c-4：命中面 baseColor 纹理 tint（UV 采样；无纹理 = 白）。SH9 体场当前只做
-            // Lambert，所以只把纹理乘到 diffuseBase（命中面材质光瓣的漫反射分量）。
+            // A3c-4：命中面 baseColor 纹理（仅 MASK alpha-test）+ ORM 纹理采样（UV 采样；
+            // 无纹理 = 白，回落 factor）。SH9 体场当前只做 Lambert，ORM 决定命中面的
+            // metallic/roughness 路由（bistro 131/132 factor=1 但真实 metallic 在 ORM.B=0）。
             const RtgiProbeGridMask m0 = g_masks[idx];
-            if (m0.textureId != 0xFFFFFFFFu)
+            if (m0.isMask != 0u && m0.textureId != 0xFFFFFFFFu)
             {
+                // baseColorTexture 在本路径只剩 MASK alpha-test 用途（命中能量取静态
+                // baseColorFactor；理由见 rtgi_hit_material.slang 文件头）。
                 // 索引必须 NonUniform（逐 lane 纹理下标；同 MASK 分支理由）。
                 const uint texId = NonUniformResourceIndex(m0.textureId);
                 uint tw = 1u, th = 1u;
                 g_textures[texId].GetDimensions(tw, th);
                 const int2 pix = rtgiMaskTexel(uv, tw, th);
                 baseTexel = g_textures[texId].Load(int3(pix, 0));
-                baseColorTint = baseTexel.rgb;
+            }
+            if (m0.ormTextureId != 0xFFFFFFFFu)
+            {
+                const uint ormId = NonUniformResourceIndex(m0.ormTextureId);
+                uint ow = 1u, oh = 1u;
+                g_textures[ormId].GetDimensions(ow, oh);
+                const int2 opix = rtgiMaskTexel(uv, ow, oh);
+                ormTexel = g_textures[ormId].Load(int3(opix, 0));
             }
         }
         // M1b：二值 alpha-test（与光栅 `ObjectDraw::alphaDiscard` 同一语义，判定本体 =
@@ -235,15 +247,15 @@ RtgiBakeHit rtgiTraceBakeHit(RayDesc rd, uint rayFlags, uint instanceCount,
             const RtgiProbeGridColor c = g_colors[idx];
             float3 hitN = rtgiHitNormal(g_instances, instanceCount, idx,
                 q.CommittedPrimitiveIndex(), rd.Direction, q.CommittedObjectToWorld3x4());
-            float3 diffuseBase
-                = float3(c.diffuseR, c.diffuseG, c.diffuseB) * baseColorTint;
+            const SurfaceMaterial hitMat = rtgiHitSurfaceMaterial(c, ormTexel);
+            float3 diffuseBase = hitMat.diffuseBase;
             // A3c 收尾：先 wet_surface 调制 diffuseBase 与 hitN，再算 envE / 直光 / 体场采样。
             // P 住 RT 原点空间 ⟹ 图案自变量 = P + (rtOrigin − wetSceneAnchor)（与 deferred
             // 的 world − anchor 严格等价；double 域做差在 CPU 侧完成）。strength<=0 或干面
             // k<=0 时 applyWetSurface 逐位返回输入 = 精确 no-op。
             WetSurfaceInput hitWetIn;
             hitWetIn.albedo = diffuseBase;
-            hitWetIn.roughness = c.roughness;
+            hitWetIn.roughness = hitMat.roughness;
             hitWetIn.normal = hitN;
             hitWetIn.worldMinusAnchorXZ = P.xz + wetAnchorXZ;
             const WetSurfaceResult hitWet = applyWetSurface(wetP, hitWetIn);
@@ -267,7 +279,7 @@ RtgiBakeHit rtgiTraceBakeHit(RayDesc rd, uint rayFlags, uint instanceCount,
 /// 命中面出射分支的输入（把入口的场景光照快照与场查表结果一次传齐；本模块不读 push）。
 struct RtgiBakeHitShadeInput
 {
-    float3 diffuseBase;      // 命中面漫反射基色（已含 baseColor tint 与 wet 调制）
+    float3 diffuseBase;      // 命中面漫反射基色（已含 ORM 派生材质与 wet 调制）
     float3 hitN;             // 命中面几何法向（已翻向射线来向、经 wet 调制）
     float3 hitP;             // 命中点（RT 原点空间）
     float3 envIrradiance;    // 基准单弹射的环境辐照度（已乘 envIntensity；场就绪时置 0）

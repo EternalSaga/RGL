@@ -570,7 +570,7 @@ export void writeInstanceTables(VmaBuffer& instDst, VmaBuffer& maskDst, const Rt
 			.textureId = m.textureId,
 			.alphaCutoff = m.alphaCutoff,
 			.isMask = m.isMask ? 1u : 0u,
-			.pad = 0u,
+			.ormTextureId = m.ormTextureId,
 		};
 	}
 	std::memcpy(instDst.getMappedData(), instances.data(), static_cast<size_t>(instBytes));

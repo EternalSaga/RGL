@@ -392,7 +392,7 @@ void RtgiSurfaceBake::Impl::uploadStaticInputs(const RtgiSurfaceBakeInput& input
 			.vertexAddressHi = static_cast<uint32_t>(g.vertexAddress >> 32),
 			.vertexStride = g.vertexStride, .objectIndex = g.objectSlot};
 		masks[i] = RtgiProbeGridMask{.textureId = m.textureId, .alphaCutoff = m.alphaCutoff,
-			.isMask = m.isMask ? 1u : 0u, .pad = 0u};
+			.isMask = m.isMask ? 1u : 0u, .ormTextureId = m.ormTextureId};
 	}
 	writeMapped(colorsBuffer, colors.data(), sizes.colorBytes);
 	writeMapped(instancesBuffer, instances.data(), sizes.instanceBytes);

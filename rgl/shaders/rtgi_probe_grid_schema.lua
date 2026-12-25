@@ -51,10 +51,11 @@ return {
             },
         },
         -- instanceIndex → 静态派生材质切片（r/g/b=baseColorFactor 兼容旧 GT；diffuse/spec/roughness
-        -- = MaterialLobes；surfaceModel/behaviorFlags 显式行为差异；reserved 恒 0）。
+        -- = MaterialLobes；surfaceModel/behaviorFlags 显式行为差异；后 10 个 float = 命中处
+        -- 采 ORM 后重派生所需的 canonical 因子 + 资产 wet_film 快照）。
         {
             name = "RtgiProbeGridColor",
-            stride = 64,
+            stride = 96,
             attributes = {
                 { name = "r",             type = "float", offset = 0 },
                 { name = "g",             type = "float", offset = 4 },
@@ -70,8 +71,16 @@ return {
                 { name = "transmission",  type = "float", offset = 44 },
                 { name = "surfaceModel",  type = "uint",  offset = 48 },
                 { name = "behaviorFlags", type = "uint",  offset = 52 },
-                { name = "reserved0",     type = "uint",  offset = 56 },
-                { name = "reserved1",     type = "uint",  offset = 60 },
+                { name = "metallicFactor", type = "float", offset = 56 },
+                { name = "roughnessFactor",type = "float", offset = 60 },
+                { name = "ior",            type = "float", offset = 64 },
+                { name = "wetAmount",      type = "float", offset = 68 },
+                { name = "wetThickness",   type = "float", offset = 72 },
+                { name = "wetAbsorptionR", type = "float", offset = 76 },
+                { name = "wetAbsorptionG", type = "float", offset = 80 },
+                { name = "wetAbsorptionB", type = "float", offset = 84 },
+                { name = "wetIor",         type = "float", offset = 88 },
+                { name = "wetRoughness",   type = "float", offset = 92 },
             },
         },
         -- A3c 收尾：烘焙命中面湿面调制参数快照（`g_wet` binding 17，单元素 buffer）。
@@ -130,15 +139,15 @@ return {
                 { name = "objectIndex",     type = "uint", offset = 12 },
             },
         },
-        -- M1b：逐实例 MASK 判定输入（纹理段 id / cutoff / 是否 MASK）。
+        -- M1b：逐实例 MASK 判定输入（baseColor 纹理段 id / cutoff / 是否 MASK / ORM 纹理段 id）。
         {
             name = "RtgiProbeGridMask",
             stride = 16,
             attributes = {
-                { name = "textureId",   type = "uint",  offset = 0 },
-                { name = "alphaCutoff", type = "float", offset = 4 },
-                { name = "isMask",      type = "uint",  offset = 8 },
-                { name = "pad",         type = "uint",  offset = 12 },
+                { name = "textureId",    type = "uint",  offset = 0 },
+                { name = "alphaCutoff",  type = "float", offset = 4 },
+                { name = "isMask",       type = "uint",  offset = 8 },
+                { name = "ormTextureId", type = "uint",  offset = 12 },
             },
         },
         -- M1b 对拍：逐实例 alpha-test 记账（判定次数 / 拒绝次数）。

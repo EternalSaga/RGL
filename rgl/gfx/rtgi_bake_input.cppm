@@ -173,7 +173,10 @@ export std::vector<RtgiProbeGridColor> resolveEmitColors(const RtgiBakeInput& in
 				.specR = 0.0f, .specG = 0.0f, .specB = 0.0f,
 				.roughness = 1.0f, .transmission = 0.0f,
 				.surfaceModel = 0u, .behaviorFlags = 0u,
-				.reserved0 = 0u, .reserved1 = 0u};
+				.metallicFactor = 0.0f, .roughnessFactor = 1.0f, .ior = 1.0f,
+				.wetAmount = 0.0f, .wetThickness = 0.0f,
+				.wetAbsorptionR = 0.0f, .wetAbsorptionG = 0.0f, .wetAbsorptionB = 0.0f,
+				.wetIor = 0.0f, .wetRoughness = 0.0f};
 			continue;
 		}
 		colors[i] = input.instanceColors[i];

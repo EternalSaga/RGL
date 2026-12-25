@@ -62,8 +62,10 @@ struct RtgiProbeGridColor
     float g;            // @4
     float b;            // @8
     float pad;          // @12 恒 0
-    // W-A3c：逐实例静态派生材质切片（MaterialLobes，wet=0 canonical + 资产 wet_film）。
-    // 命中/烘焙/回落只读这里的 diffuseBase/specBase/roughness；不含纹理/UV/顶点色（债-169，A3c-4）。
+    // W-A3c：逐实例静态派生材质切片（MaterialLobes，canonical + 资产 wet_film）。
+    // 命中/烘焙把 baseColor 纹理 tint 与 ORM（G=roughness/B=metallic）乘回 canonical，再走
+    // `material_lobes.slang::deriveMaterialLobes` 单点派生；这里的 diffuse/spec/roughness 是
+    // 无纹理（factor-only）静态参考值。不含 normal/顶点色（债-169 收窄为 ORM+baseColor 已接）。
     float diffuseR;     // @16
     float diffuseG;     // @20
     float diffuseB;     // @24
@@ -74,9 +76,18 @@ struct RtgiProbeGridColor
     float transmission; // @44
     uint  surfaceModel; // @48
     uint  behaviorFlags;// @52
-    uint  reserved0;    // @56 恒 0
-    uint  reserved1;    // @60 恒 0
-};                      // 64B
+    // A3c 收尾 / 债-169 收窄：canonical + 资产 wet_film 原始输入（命中处采 ORM/baseColor 后重派生）。
+    float metallicFactor;   // @56 pbrMetallicRoughness.metallicFactor
+    float roughnessFactor;  // @60 pbrMetallicRoughness.roughnessFactor
+    float ior;              // @64 KHR_materials_ior.ior
+    float wetAmount;        // @68 资产 wet_film（sanitize 后的快照；全零 = 无膜）
+    float wetThickness;     // @72
+    float wetAbsorptionR;   // @76
+    float wetAbsorptionG;   // @80
+    float wetAbsorptionB;   // @84
+    float wetIor;           // @88
+    float wetRoughness;     // @92
+};                          // 96B = 24×float
 
 // 【RtgiProbeGridWet】A3c 收尾：烘焙命中面湿面调制的**只读参数快照**（`g_wet` binding 17）。
 // 为什么走单元素 StructuredBuffer 而不是 push：`RtgiProbeGridPush` 已 124B，Vulkan 只保证
@@ -168,10 +179,10 @@ struct RtgiProbeGridInstance
 // alpha=1 也恒不 discard，所以两种落法等价）。
 struct RtgiProbeGridMask
 {
-    uint  textureId;    // @0
+    uint  textureId;    // @0  baseColorTexture 纹理段 id
     float alphaCutoff;  // @4
     uint  isMask;       // @8  1 = alphaMode == MASK
-    uint  pad;          // @12 恒 0
+    uint  ormTextureId; // @12 metallicRoughnessTexture 纹理段 id（0xFFFFFFFF = 无 → 白 (1,1,1)）
 };                      // 16B
 
 // ── MASK alpha-test 的**唯一共享实现**（零 binding 纯函数/常量）────────────────────────────

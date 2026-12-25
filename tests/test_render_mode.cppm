@@ -217,7 +217,11 @@ bool sameRecord(const RtgiProbeGridColor& a, const RtgiProbeGridColor& b) {
 		&& a.specR == b.specR && a.specG == b.specG && a.specB == b.specB
 		&& a.roughness == b.roughness && a.transmission == b.transmission
 		&& a.surfaceModel == b.surfaceModel && a.behaviorFlags == b.behaviorFlags
-		&& a.reserved0 == b.reserved0 && a.reserved1 == b.reserved1;
+		&& a.metallicFactor == b.metallicFactor && a.roughnessFactor == b.roughnessFactor
+		&& a.ior == b.ior && a.wetAmount == b.wetAmount && a.wetThickness == b.wetThickness
+		&& a.wetAbsorptionR == b.wetAbsorptionR && a.wetAbsorptionG == b.wetAbsorptionG
+		&& a.wetAbsorptionB == b.wetAbsorptionB && a.wetIor == b.wetIor
+		&& a.wetRoughness == b.wetRoughness;
 }
 
 void expectSameSnapshot(const DerivedSnapshot& a, const DerivedSnapshot& b) {

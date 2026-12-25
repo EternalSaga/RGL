@@ -110,7 +110,7 @@ RtgiBakeInput baseInput() {
 	in.prevTlasAddress0 = 0x2000u;
 	in.prevTlasAddress1 = 0x3000u;
 	in.instanceCount = 1u;
-	in.instanceColors = {RtgiProbeGridColor{.r = 0.25f, .g = 0.5f, .b = 0.75f, .pad = 0.0f, .diffuseR = 0.25f, .diffuseG = 0.5f, .diffuseB = 0.75f, .specR = 0.04f, .specG = 0.04f, .specB = 0.04f, .roughness = 0.5f, .transmission = 0.0f, .surfaceModel = 0u, .behaviorFlags = 0u, .reserved0 = 0u, .reserved1 = 0u}};
+	in.instanceColors = {RtgiProbeGridColor{.r = 0.25f, .g = 0.5f, .b = 0.75f, .pad = 0.0f, .diffuseR = 0.25f, .diffuseG = 0.5f, .diffuseB = 0.75f, .specR = 0.04f, .specG = 0.04f, .specB = 0.04f, .roughness = 0.5f, .transmission = 0.0f, .surfaceModel = 0u, .behaviorFlags = 0u, .metallicFactor = 0.25f, .roughnessFactor = 0.5f, .ior = 1.5f, .wetAmount = 0.0f, .wetThickness = 0.0f, .wetAbsorptionR = 0.0f, .wetAbsorptionG = 0.0f, .wetAbsorptionB = 0.0f, .wetIor = 0.0f, .wetRoughness = 0.0f}};
 	in.instanceGeometries = {RtgiInstanceGeometry{
 		.vertexAddress = 0x1234u,
 		.vertexStride = 48u,
@@ -127,6 +127,7 @@ RtgiBakeInput baseInput() {
 	in.instanceTransforms = {xform};
 	in.instanceMasks = {RtgiInstanceMask{
 		.textureId = 7u,
+		.ormTextureId = 11u,
 		.alphaCutoff = 0.5f,
 		.isMask = true,
 		.alphaBelow = 0.125f,
@@ -277,15 +278,15 @@ TEST_CASE("rtgi grid cache：键 golden 已知答案（14 组哈希 + 总键，�
 	const auto meta = baseMeta();
 	const RtgiGridCacheKey key = RGL::rtgiGridCacheKey(in, meta);
 	const std::array<uint64_t, RGL::kRtgiGridCacheGroupCount> expected = {
-		0x22d46e0d9baa58a4ull, 0x8fa1b107acba600aull, 0x80d4f9142820037dull,
-		0x2a572307b4e88e77ull, 0xe63a9af84df53ea0ull, 0xd6a3e19e68a96bf0ull,
-		0x0704205cf4ab7ed6ull, 0x0fac5e8e95dd640eull, 0x4a279c42e33533acull,
+		0x1de6a9109baa58a4ull, 0x8fa1b107acba600aull, 0x80d4f9142820037dull,
+		0x2a572307b4e88e77ull, 0x62644277a605f8a0ull, 0xd6a3e19e68a96bf0ull,
+		0xd2aa996d6718bf8cull, 0x0fac5e8e95dd640eull, 0x4a279c42e33533acull,
 		0x0ed16860c49f03aaull, 0x675ab06eeec3d79bull, 0xa7403efdc37402a9ull,
 		0x65a883287d780b26ull, 0xa0fafa06931afcf9ull,
 	};
 	for (uint32_t g = 0; g < RGL::kRtgiGridCacheGroupCount; ++g)
 		CHECK(key.groups[g] == expected[g]);
-	CHECK(key.hash == 0xcca31890ddb45340ull);
+	CHECK(key.hash == 0xa131c289053ff33aull);
 	// 稳定性：同输入两次逐位同（无 padding/未初始化字节漂移）。
 	const RtgiGridCacheKey again = RGL::rtgiGridCacheKey(in, meta);
 	CHECK(again.hash == key.hash);
@@ -401,6 +402,9 @@ TEST_CASE("rtgi grid cache：每个输入组变化换键（逐组点名，不串
 	// instances。
 	inMut("instances color", "instances", [](RtgiBakeInput& i) { i.instanceColors[0].r = 0.5f; });
 	inMut("instances diffuse", "instances", [](RtgiBakeInput& i) { i.instanceColors[0].diffuseR = 0.75f; });
+	inMut("instances metal", "instances", [](RtgiBakeInput& i) { i.instanceColors[0].metallicFactor = 0.75f; });
+	inMut("instances ior", "instances", [](RtgiBakeInput& i) { i.instanceColors[0].ior = 1.33f; });
+	inMut("instances wet", "instances", [](RtgiBakeInput& i) { i.instanceColors[0].wetAmount = 0.5f; });
 	inMut("instances count", "instances", [](RtgiBakeInput& i) { i.instanceCount = 2u; });
 	// geometry。
 	inMut("geom stride", "geometry", [](RtgiBakeInput& i) { i.instanceGeometries[0].vertexStride = 24u; });
@@ -418,6 +422,7 @@ TEST_CASE("rtgi grid cache：每个输入组变化换键（逐组点名，不串
 	});
 	// masks。
 	inMut("mask tex", "masks", [](RtgiBakeInput& i) { i.instanceMasks[0].textureId = 8u; });
+	inMut("mask orm", "masks", [](RtgiBakeInput& i) { i.instanceMasks[0].ormTextureId = 12u; });
 	inMut("mask cutoff", "masks", [](RtgiBakeInput& i) { i.instanceMasks[0].alphaCutoff = 0.25f; });
 	inMut("mask flag", "masks", [](RtgiBakeInput& i) { i.instanceMasks[0].isMask = false; });
 	inMut("mask below", "masks", [](RtgiBakeInput& i) { i.instanceMasks[0].alphaBelow = 0.5f; });

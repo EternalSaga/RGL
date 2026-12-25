@@ -389,10 +389,26 @@ static uint32_t resolveMaterialTexture(const RGL::GltfModel& model, size_t n,
 	return kInvalidTextureId;
 }
 
+/** 解析某 primitive 材质引用的 ORM 纹理资产 id（与 baseColor 同口径：按 image + 有 uv 取
+ * 首个上传 id；缺纹理/无内嵌数据/全模型无 uv → kInvalidTextureId = 命中处按白 (1,1,1) 回落）。 */
+static uint32_t resolveMaterialOrmTexture(const RGL::GltfModel& model, size_t n,
+	std::span<const uint32_t> primitiveOrmTextureIds, size_t primIndex) {
+	const auto& prim = model.primitives[primIndex];
+	if (prim.metallicRoughnessTextureIndex < 0
+		|| model.images[prim.metallicRoughnessTextureIndex].data.empty())
+		return kInvalidTextureId;
+	for (size_t j = 0; j < n; ++j)
+		if (model.primitives[j].metallicRoughnessTextureIndex == prim.metallicRoughnessTextureIndex
+			&& model.primitives[j].hasUv)
+			return primitiveOrmTextureIds[j];
+	return kInvalidTextureId;
+}
+
 /** 材质资产注册（按 materialIndex 去重；-1 = 无材质 → 默认材质 {白 baseColor, 无纹理, OPAQUE}）：
  * 每个 materialIndex 取首个 primitive 为字段样本，解析其纹理后 addMaterial，返回 materialIndex→资产 id。 */
 static std::map<int, uint32_t> buildMaterialAssets(RGL::AssetTable& assets,
-	const RGL::GltfModel& model, size_t n, std::span<const uint32_t> primitiveTextureIds) {
+	const RGL::GltfModel& model, size_t n, std::span<const uint32_t> primitiveTextureIds,
+	std::span<const uint32_t> primitiveOrmTextureIds) {
 	std::map<int, uint32_t> materialOfIndex;
 	std::map<int, size_t> firstPrimOfIndex;  // 每个 materialIndex 的首个 primitive（取字段样本）
 	for (size_t i = 0; i < n; ++i)
@@ -400,11 +416,14 @@ static std::map<int, uint32_t> buildMaterialAssets(RGL::AssetTable& assets,
 	for (const auto& [index, first] : firstPrimOfIndex) {
 		const auto& prim = model.primitives[first];
 		const uint32_t textureId = resolveMaterialTexture(model, n, primitiveTextureIds, first);
+		const uint32_t ormTextureId
+			= resolveMaterialOrmTexture(model, n, primitiveOrmTextureIds, first);
 		// 指定初始化（AGENTS 项目哲学 2 / 债-118：位置式聚合初始化对加字段/换序全部静默）：
 		// 字段名逐个写出来，P1 新增的两枚（materialExtensions / normalConventionDx）不会错位。
 		materialOfIndex[index] = assets.addMaterial(MaterialAsset{
 			.baseColor = prim.baseColor,
 			.textureId = textureId,
+			.ormTextureId = ormTextureId,
 			.alphaModeBlend = prim.alphaModeBlend,
 			.metallic = prim.metallic,
 			.roughness = prim.roughness,
@@ -467,6 +486,7 @@ static std::vector<uint32_t> checkMaterialConsistency(RGL::AssetTable& assets,
 // 真引用（E5.3）——材质身份（baseColor/textureId/alphaMode）收敛进资产表，纹理→primitive
 entt::entity registerScene(entt::registry& rg, const RGL::GltfModel& model,
 	std::span<const uint32_t> assetIds, std::span<const uint32_t> primitiveTextureIds,
+	std::span<const uint32_t> primitiveOrmTextureIds,
 	RGL::Resources&, RGL::AssetTable& assets, const glm::dmat4& rootTransform,
 	const glm::dvec3& motionPerFrame, std::string_view visibilityGroup) {
 	auto sceneRoot = rg.create();
@@ -497,7 +517,8 @@ entt::entity registerScene(entt::registry& rg, const RGL::GltfModel& model,
 
 	// 材质资产注册（按 materialIndex 去重；-1 = 无材质 → 默认材质）+ per-primitive 材质引用
 	// 一致性金丝雀（语义与被抽出的 buildMaterialAssets / checkMaterialConsistency 注释一致）
-	auto materialOfIndex = buildMaterialAssets(assets, model, n, primitiveTextureIds);
+	auto materialOfIndex = buildMaterialAssets(assets, model, n, primitiveTextureIds,
+		primitiveOrmTextureIds);
 	auto primitiveMaterialIds = checkMaterialConsistency(assets, model, n, materialOfIndex);
 
 	{

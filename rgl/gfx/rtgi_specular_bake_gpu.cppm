@@ -263,7 +263,7 @@ export void uploadSpecularBakeInputs(SpecularBakeBuffers& b, const SpecularBakeB
 			.textureId = m.textureId,
 			.alphaCutoff = m.alphaCutoff,
 			.isMask = m.isMask ? 1u : 0u,
-			.pad = 0u,
+			.ormTextureId = m.ormTextureId,
 		};
 	}
 	writeMapped(b.instances, inst.data(), s.instanceBytes);

@@ -81,7 +81,7 @@ std::vector<glm::vec3> collectRtgiInstanceColors(const RtAssembly& rtAssembly, e
  * 对拍面），diffuse/spec/roughness/model/behaviorFlags 由统一 `deriveMaterialLobes`
  * 从 `MaterialAsset`（canonical + 显式 SurfaceModel + 资产 wet_film）派生。
  * 🔴 静态 = 不含 UV 纹理采样结果/ORM/法线/顶点色与全局 WetTuning 空间噪声（债-169；A3c-4
- * 已接命中 baseColorTexture tint，其余仍未全对），不能在判据里读成"命中面材质已全对"。
+ * 已接命中 ORM 派生（baseColorTexture 只作 MASK alpha），其余仍未全对），不能在判据里读成"命中面材质已全对"。
  */
 std::vector<RtgiProbeGridColor> collectRtgiInstanceMaterials(const RtAssembly& rtAssembly,
 	entt::registry& rg, const AssetTable& assets) {
@@ -214,6 +214,7 @@ std::vector<RtgiInstanceMask> collectRtgiInstanceMasks(const RtAssembly& rtAssem
 			: -1.0f;
 		masks[slot] = RtgiInstanceMask{
 			.textureId = m.textureId,
+			.ormTextureId = m.ormTextureId,
 			.alphaCutoff = m.alphaCutoff,
 			.isMask = m.alphaModeMask,
 			.alphaBelow = alphaBelow,

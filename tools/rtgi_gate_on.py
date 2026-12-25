@@ -105,7 +105,7 @@ BASELINES = (
         image_name="baseline1_ext_gi",
         sets=('playground:profile="anchor_ext"',),
         checks=EXT_CHECKS,
-        expected_anchor="64cee912b44d96c4",
+        expected_anchor="a69e6177c1713c9d",
     ),
     Baseline(
         key="baseline2_int_di",
@@ -113,7 +113,7 @@ BASELINES = (
         image_name="baseline2_int_di",
         sets=('playground:profile="anchor_int"',),
         checks=INT_CHECKS,
-        expected_anchor="36bc81912f4d48bf",
+        expected_anchor="88729cf605eeddf8",
     ),
 )
 

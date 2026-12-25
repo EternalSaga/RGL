@@ -401,8 +401,8 @@ void runRtgiGridBake(RtgiBake& bake, RGL::DeviceContext& vkDevice, RGL::Resource
 		const auto white = std::ranges::count_if(colors, [](const RtgiProbeGridColor& c) {
 			return c.r >= 0.999f && c.g >= 0.999f && c.b >= 0.999f;
 		});
-		logger->info("rtgi: 命中面材质表 = 统一 MaterialLobes 静态派生（含资产 wet_film；不含纹理/UV/"
-					 "顶点色，债-169）；baseColorFactor 纯白 {} / {} 个实例",
+		logger->info("rtgi: 命中面材质表 = 统一 MaterialLobes 静态派生（命中处采 ORM 后"
+					 "重派生；含资产 wet_film；baseColorTexture 只作 MASK alpha），baseColorFactor 纯白 {} / {} 个实例",
 			white, colors.size());
 	}
 	// M1：命中处的几何访问表（与颜色表同序；长度校验在 RtgiBake::run）
