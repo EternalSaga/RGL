@@ -258,10 +258,10 @@ S3 的额外产出（2026-12-12）：
 ## 10. 文件与命令
 
 - `tools/lua_graph_plan_api.hpp`：窄 API 头（绑定与字符串分类的单一来源）。
-- `tools/lua_graph_api.py`：RGL 侧生成入口（`just lua-graph-api`）。
+- `tools/lua_graph_api.py`：Knodax 侧生成入口（`just lua-graph-api`）。
 - `third_party/lua_cpp/tools/ffi/apigen.py`：类型表/stub/bind 生成与 `check`。
 - `third_party/lua_cpp/tools/ffi/sig_dump.cpp`：libclang AST 参数名 + class/method。
-- `tools/lua_stub.py`：RGL 侧契约三件套（header/producer/stub）与 `lua-stub-check`。
+- `tools/lua_stub.py`：Knodax 侧契约三件套（header/producer/stub）与 `lua-stub-check`。
 - `rgl/scene/lua_graph_plan.cppm` / `lua_graph_plan_builder.cppm` / `lua_graph_plan_impl.cppm`：
   Lua 宿主与对象 builder 方法体。
 - `rgl/scene/lua_plan_provider.cppm`：`RgPlanProvider` 适配（不 import Lua 的抽象在编译器侧）。

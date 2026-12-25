@@ -442,7 +442,7 @@ view 时 format/aspect **全取自我们填的 `FfxResourceDescription`**（`ffx
    ⚠ 别照抄 `ensureVelocitySlot`。
 3. **`ffx_fsr3upscaler_vk` target 已存在**（STATIC，`third_party/fsr/CMakeLists.txt:27`，
    `SYSTEM PUBLIC` 带 vendor include），但 `FFX_FSR3UPSCALER` 编译宏是 **PRIVATE**（`:41`）
-   ⟹ 链进来拿不到该宏，rgl 侧若依赖它要自己加。
+   ⟹ 链进来拿不到该宏，Knodax 侧若依赖它要自己加。
 4. 🔴 **dispatch 超 `maxRenderSize` 是硬失败**：`FFX_RETURN_ON_ERROR(... FFX_ERROR_OUT_OF_RANGE)`
    （`ffx_fsr3upscaler.cpp:1253-1258`）。⚠ 勘察报告原话是"只警告"——**不准确**：`:235-238` 那条
    才是警告，dispatch 处是返回错误码。⟹ **必须检查 `ContextDispatch` 的返回码**，否则 resize

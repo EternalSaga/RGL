@@ -106,12 +106,12 @@
   不足 128 像素的掩膜上任何「0 变化 / 通过」都是假绿，该条判据必须直接失败而不是跳过。
 - **cutaway 按层**：资产是分层的（`interior_ground_floor.glb` / `interior_upper_floor.glb`，家具实体名
   带 `_ground`/`_upper`）；Blender 预览在完整场景里用主相机可见性隐藏另一层（「render_previews_blender.py」
-  的 `apply_cutaway` 置 `visible_camera=False`，仍参与 GI/阴影/反射）。RGL 场景档用
+  的 `apply_cutaway` 置 `visible_camera=False`，仍参与 GI/阴影/反射）。Knodax 场景档用
   `entities[].visibility_group` 给实体标中性层组（如 `layer_ground` / `layer_upper`），场景档预览的
   `cutaway.hidden_groups`（或 CellMap 基础风格同名块）选择要从主相机隐藏的层组；完整场景继续加载
   两层，不靠删掉另一层来“看起来对”。上游
   `rgl_handoff/rgl_preview/scenes/two_story_interior_{ground,upper}.lua` 草稿档由
-  「make_rgl_preview.py」生成，两份都列了全部 15 个实体和 3 盏灯，接入 RGL 时在验收/整合配置里补层的
+  「make_rgl_preview.py」生成，两份都列了全部 15 个实体和 3 盏灯，接入 Knodax 时在验收/整合配置里补层的
   `visibility_group` 与顶层 `cutaway` 块。⚠ 若改用 `data/cell_map.lua` 的 `style.cutaway` 驱动 two_story，
   `placements` 不能为空：空地图会把资产池全部停到 y=-50（只剩环境背景）。
 

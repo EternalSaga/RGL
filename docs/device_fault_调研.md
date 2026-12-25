@@ -10,7 +10,7 @@
 
 ## 1. 背景与动机
 
-RGL 现行策略 = **device lost 即死**：`rgl/frame/frame_session_impl.cppm` 三处出口
+Knodax 现行策略 = **device lost 即死**：`rgl/frame/frame_session_impl.cppm` 三处出口
 （fence 等待超时 L90-105 / submit 返回 -4 L182-186 / present 返回 L273-276）
 注释原文"DEVICE_LOST：GPU 挂起/复位，不可恢复——记录后退出帧循环"。该策略本身合理
 （恢复代码 = 全代码库最不可测试的代码，见对话讨论），短板在**死得不明不白**：
@@ -35,7 +35,7 @@ fence 超时路径对"GPU 为什么停了"零信息。
 | `deviceFault` | true | 基础故障报告 |
 | `deviceFaultVendorBinary` | **false** | 无厂商二进制 crash dump |
 | **`deviceFaultReportMasked`** | **true** | **关键能力：可报"驱动内部已恢复"的 masked fault** |
-| `deviceFaultDeviceLostOnMasked` | false | 用途 = 把 masked 故障转成 device-lost（RGL 不需要此方向） |
+| `deviceFaultDeviceLostOnMasked` | false | 用途 = 把 masked 故障转成 device-lost（Knodax 不需要此方向） |
 | `maxDeviceFaultCount` | **1** | 故障队列深度 1（只留最近一条） |
 | `VK_KHR_shader_abort` | advertised rev 1，`shaderAbort=true` | 见 §5.3 |
 | `VK_KHR_shader_constant_data` | advertised rev 1 | shader_abort 的依赖扩展，齐备 |
@@ -79,14 +79,14 @@ fence 超时路径对"GPU 为什么停了"零信息。
 - 关键警告：**masked fault 发生时，"所有正在被写入的资源内容 undefined"**
   —— 即驱动替你兜底了设备存活，但那帧的写目标已经是垃圾
 - `deviceFaultDeviceLostOnMasked` = 另一半：把本应 masked 的故障转成 device-lost 返回
-  （RADV 未提供；RGL 不需要）
+  （RADV 未提供；Knodax 不需要）
 
 ### 3.4 异步故障语义（修正心智模型）
 
 `proposals/VK_KHR_device_fault.adoc` 明确：故障可由**已返回的 submit 异步触发**
 （"provoked asynchronously by a submitted command buffer, but were not triggered until
 after the queue submit had returned"）。即 **submit 成功 ≠ 没事**；fence 永不信号
-的超时点正是异步故障的"常规到达点"——RGL 现行 fence 超时出口恰好是查询故障的正确时机。
+的超时点正是异步故障的"常规到达点"——Knodax 现行 fence 超时出口恰好是查询故障的正确时机。
 
 ### 3.5 EXT vs KHR 与 apiVersion
 
@@ -102,7 +102,7 @@ after the queue submit had returned"）。即 **submit 成功 ≠ 没事**；fen
   support 页列出 `VK_EXT_device_fault [Linux]` → 换机后 5090 侧大概率三驱动最全
   （`deviceFaultVendorBinary` 大概率 true）
 
-## 4. 对 RGL 的价值（补 die 策略，不改 die 策略）
+## 4. 对 Knodax 的价值（补 die 策略，不改 die 策略）
 
 ### 5.1 死后验尸（主用途）
 
@@ -111,7 +111,7 @@ after the queue submit had returned"）。即 **submit 成功 ≠ 没事**；fen
 1. **`WATCHDOG_TIMEOUT` vs `MEMORY_ADDRESS` 二分**：GPU 挂死（驱动/硬件/真 hang）
    vs 非法访存（**几乎必是应用 bug**：坏 BDA / 越界写 / UAF）。现 fence 超时路径零信息，
    这一对 flags 直接把"为什么死"砍成二选一
-2. **GPU VA → RGL 对象**：fault VA 对 VMA 分配地址表 → 哪个 buffer/纹理/heap 槽 →
+2. **GPU VA → Knodax 对象**：fault VA 对 VMA 分配地址表 → 哪个 buffer/纹理/heap 槽 →
    哪个资产。UAF 场景（VA 已释放）对到的是**现持有者**，VA 未复用即可定罪；
    要铁证需 recently-freed ring log（可选二期）
 3. 结合 `groupId`/`description`/`instructionAddressInfo`，验尸报告从"一行日志"
@@ -159,7 +159,7 @@ canary 答"GPU 还活着吗"，masked fault 答"GPU 干了坏事但驱动帮你�
 ### 案例 B：NV DGC push 挂死（5090/610.57.04，**机理未闭环——唯一还能真拿答案的**）
 
 - 形态（`git:调试历史`）：官方 sample `PUSH_CONSTANT` × 44412 序列
-  → `VK_ERROR_DEVICE_LOST` + 黑屏，栈卡 fence 等待；RGL 侧已 bindless 化规避（push 降 4B）
+  → `VK_ERROR_DEVICE_LOST` + 黑屏，栈卡 fence 等待；Knodax 侧已 bindless 化规避（push 降 4B）
 - 未闭环（`git:调试历史`）：**"push 字节数 × 序列数阈值规律太邪门"**，
   真正的 NV DGC 挂死机理留待复查（候选实验全部未做）
 - 故障报告会强制二分：

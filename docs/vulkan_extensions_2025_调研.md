@@ -1,4 +1,4 @@
-# 2025+ Vulkan 新扩展调研（结合 rgl 项目）
+# 2025+ Vulkan 新扩展调研（结合 Knodax 项目）
 
 **日期**：2026-09-02
 **环境**：本地 Vulkan-Docs `v1.4.360`（commit 2026-08-14，`/home/robin/program/Vulkan-Docs`）

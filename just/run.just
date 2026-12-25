@@ -2,8 +2,7 @@
 check-run-ready:
     @python "{{ WORKSPACE }}/tools/run_engine.py" --check
 
-# 统一运行入口：shader_playground（默认/profile 选择在 configs/playground.lua；
-# 启动、配置注入与驱动选择透传给 tools/run_engine.py）
+# 统一运行入口：shader_playground（默认/profile 在 configs/playground.lua）；预设子入口 just playground bistro-out|bistro-inner|bistro-night（独立 Lua 配置目录 qa/configs/bistro_*）
 playground *ARGS="":
     @python "{{ WORKSPACE }}/tools/run_engine.py" {{ ARGS }}
 

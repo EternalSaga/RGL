@@ -1,6 +1,6 @@
 # 任天堂 Owl 引擎架构（Hookshot 静态重编译产物反推）
 
-> 配套文档：[`../脚本长期规划.md`](../脚本长期规划.md)。那篇讲 RGL 自己的三层分工，这篇是外部参照：
+> 配套文档：[`../脚本长期规划.md`](../脚本长期规划.md)。那篇讲 Knodax 自己的三层分工，这篇是外部参照：
 > 任天堂第一方引擎把“原生组件 / 事件图 / 脚本 VM / 数据表 / 场景资源银行”拆成了什么形状。
 
 ## 0. 一句话结论
@@ -14,7 +14,7 @@
   外面套一层 **`SeqExecute*/SeqOneShot*/SeqQuery*` 序列命令系统**（577 条命令）做流程编排；
 - 所有通道共用两样东西：**RSDB 数据表**（按名字索引的生成式 typed param）和 **Blackboard**（类型化共享状态）。
 
-对 RGL 的意义：我们无意间已经把“原生组件 + 数据表 + 脚本 + 图/事件”里的前几样走出来了；
+对 Knodax 的意义：我们无意间已经把“原生组件 + 数据表 + 脚本 + 图/事件”里的前几样走出来了；
 这份调研的价值是看清**还缺哪一层**，以及任天堂如何给脚本“上锁”。
 
 ## 1. 分层架构（证据可直读）
@@ -67,7 +67,7 @@ Work/Banc/Scene/<Scene>.bcett.json
 Work/GameData/Entity/*.gmdentity.json
 ```
 
-这和 RGL 的 `configs/*.lua` + sidecar 是同一思路，但规模大得多：**每个 actor/event/component/UI/sound
+这和 Knodax 的 `configs/*.lua` + sidecar 是同一思路，但规模大得多：**每个 actor/event/component/UI/sound
 都有独立表**，带类型后缀与生成式校验。
 
 ### 2.2 场景 = 资源银行（Banc）
@@ -85,7 +85,7 @@ Work/GameData/Entity/*.gmdentity.json
   - `SeqOneShotClearTextureCacheAll`
 
 推断：**一个场景 = 一个资源银行 + 一批常驻 actor + 事件设置 + 专用堆**。切场景不是逐个 free，而是
-load current bank → 调整 scene heap → 优化/切换 bank → unload 旧 bank。RGL 目前的 `AssetTable` /
+load current bank → 调整 scene heap → 优化/切换 bank → unload 旧 bank。Knodax 目前的 `AssetTable` /
 `AssetCache` / `TexturePool` 更接近全局池，这一层的“场景资源银行 + 生命周期”是更明确的边界。
 
 ### 2.3 资源格式、大小表、堆
@@ -103,7 +103,7 @@ System/Resource/ResourceSizeTable.%s.%s.Nin_Ounce_NVN2.rsizetable
 ```
 
 推断：构建期就有一张“每个资源占多少内存”的表，用于 streaming / 内存预算 / 场景堆规划。
-RGL 目前很多尺寸是装载时才知道；这套表值得对照。
+Knodax 目前很多尺寸是装载时才知道；这套表值得对照。
 
 堆的分层：
 
@@ -117,7 +117,7 @@ System/HeapSize/
 memory_pool_heap_size / effectmodel_heap_size / vfx3_resource_heap_size / UserCreateHeapSize
 ```
 
-`FrameHeap` / `WorkHeap` 是典型的**帧堆/工作堆**：帧尾整体重置，避免碎片和泄漏。RGL 用 VMA 但没有
+`FrameHeap` / `WorkHeap` 是典型的**帧堆/工作堆**：帧尾整体重置，避免碎片和泄漏。Knodax 用 VMA 但没有
 “帧作用域堆”的抽象。
 
 ### 2.4 区域/平台变体
@@ -130,7 +130,7 @@ System/RegionLangConfig.txt / System/RegionLangMask.txt
 UI/LayoutArchiveCategory.%s.byml
 ```
 
-推断：资源按 **平台（Ounce/NVN2）× 区域 × 语言** 分变体，构建期生成地址/大小表。RGL 的
+推断：资源按 **平台（Ounce/NVN2）× 区域 × 语言** 分变体，构建期生成地址/大小表。Knodax 的
 `configs/` + `qa/configs/` 是“同一套配置的不同 QA 目录”，不是“同一逻辑资源的平台变体”，两件事不同。
 
 ## 3. 脚本接入（重点）
@@ -213,7 +213,7 @@ Work/Lua/
 - 有 **interpreter-version** 字段；
 - 装载路径是 `Work/Lua/`。
 
-这跟 RGL 的“谁申请不等于谁执行”哲学同向：**脚本存在 ≠ 脚本有权启动**。
+这跟 Knodax 的“谁申请不等于谁执行”哲学同向：**脚本存在 ≠ 脚本有权启动**。
 
 ### 3.2 序列命令系统：真正的流程层
 
@@ -277,24 +277,24 @@ Sequence 命令层
   全部围绕 RSDB 表 + Blackboard
 ```
 
-## 4. 对 RGL 的映射与差距
+## 4. 对 Knodax 的映射与差距
 
-| 任天堂 | RGL 现状 | 差距 / 可借鉴 |
+| 任天堂 | Knodax 现状 | 差距 / 可借鉴 |
 |---|---|---|
-| `sead` TaskMgr / MethodTreeMgr / Root→Sys→App 阶段 | ECS 显式 system 列表 + render graph | RGL 更扁平；任天堂的“方法树”适合大量插件式模块，可对照是否需要阶段/任务树 |
-| `agl` 模块注册 + `agl__*Param` + `agl_technique_*` | render graph passes + shader 变体 + gate_lint | 方向一致；agl 的“每模块 typed param + 技术分类”值得对照 RGL 的配置块 |
-| RSDB 生成式数据表 | `configs/*.lua` + sidecar + reflection 生成物 | RGL 是小型版；可往“每个 actor/event/场景一张 typed 表 + 生成式校验”走 |
-| `Work/` 作者数据树 | `configs/` + `assets/*.rgl.lua` + `procedural_presets.lua` | RGL 已分离“源配置/构建副本”；任天堂把每个 actor/event 拆成独立文件 + 类型后缀，可读性/可校验性更强 |
+| `sead` TaskMgr / MethodTreeMgr / Root→Sys→App 阶段 | ECS 显式 system 列表 + render graph | Knodax 更扁平；任天堂的“方法树”适合大量插件式模块，可对照是否需要阶段/任务树 |
+| `agl` 模块注册 + `agl__*Param` + `agl_technique_*` | render graph passes + shader 变体 + gate_lint | 方向一致；agl 的“每模块 typed param + 技术分类”值得对照 Knodax 的配置块 |
+| RSDB 生成式数据表 | `configs/*.lua` + sidecar + reflection 生成物 | Knodax 是小型版；可往“每个 actor/event/场景一张 typed 表 + 生成式校验”走 |
+| `Work/` 作者数据树 | `configs/` + `assets/*.rgl.lua` + `procedural_presets.lua` | Knodax 已分离“源配置/构建副本”；任天堂把每个 actor/event 拆成独立文件 + 类型后缀，可读性/可校验性更强 |
 | 场景 Banc + `ResourceSizeTable` | `AssetTable` / `AssetCache` / `TexturePool` | **缺场景资源银行 + 构建期大小表**；这是 streaming / 内存预算的关键 |
 | `agl::FrameHeap` / `WorkHeap` / `CompactibleHeap` | VMA 分配 | **缺帧作用域堆**；帧尾整体重置能消掉碎片与泄漏 |
-| EventFlow 图 VM | 无 | **明确缺口**：RGL 没有“过场/任务/演出”的中间层，C++ system 与 Lua 之间是空的 |
+| EventFlow 图 VM | 无 | **明确缺口**：Knodax 没有“过场/任务/演出”的中间层，C++ system 与 Lua 之间是空的 |
 | Lua/C# allowlist + `SetIsForbidStartScript` + `default/fallback/version` | 配置 Lua（只读）；用户层 Lua 还在 P3/P4 | **缺启动权模型**：白名单、临时禁启、默认/回退脚本、解释器版本 |
 | Blackboard typed key | ECS 组件 + Lua 配置表 | **缺脚本/组件共享的 typed 黑板**；直接传 table 容易变成第二真相源 |
 | `Seq*` 异步命令流 | main 启动链里的显式代码 | 启动/切场景/热重载可改造成命令列表 + 等待条件，诊断更好 |
 | phive / BSA / AI | 无（当前不做动画/行为层） | 超出现阶段范围；但 motion matching / IK / ragdoll 的数据表形态可作为远期参考 |
 
-一句话：**RGL 已经在走“原生组件 + 数据表 + 脚本 + 图/事件”这条路线**；任天堂这份样本把“图/事件层、
-脚本启动权、typed 黑板、场景资源银行”四件事做得很实，正好是 RGL 还缺的那几块。
+一句话：**Knodax 已经在走“原生组件 + 数据表 + 脚本 + 图/事件”这条路线**；任天堂这份样本把“图/事件层、
+脚本启动权、typed 黑板、场景资源银行”四件事做得很实，正好是 Knodax 还缺的那几块。
 
 ## 5. 证据清单（可复核）
 
@@ -334,10 +334,10 @@ Sequence 命令层
   当成游戏引擎自研。
 - **C# 角色未定**：`engine__ecsharp__AllowStartCSharpList` 只有两条字符串，无法判断是运行时脚本、
   编辑器工具还是 UGC；但“独立 allowlist”本身说明它被当成一类脚本通道。
-- **法律**：这些字符串/数据来自商业游戏，只做架构参考，不能把字符串、表结构或代码搬进 RGL。
+- **法律**：这些字符串/数据来自商业游戏，只做架构参考，不能把字符串、表结构或代码搬进 Knodax。
   Hookshot 自己的 GPL 代码另说；`gen/` 是游戏衍生物，不在 GPL 覆盖范围内。
 - **未做 xref**：没有把字符串地址映射回 1.4GB lift 代码里的具体函数。若将来需要“调用图证据”，
   可以从 `image.bin` 取字符串 VA（`0x80000000 + offset`）再扫生成 C，但成本较高，当前不做。
 
-> **RGL 自己的 task 线程剔除设计**（本文只做外部参考，不搬代码）→
+> **Knodax 自己的 task 线程剔除设计**（本文只做外部参考，不搬代码）→
 > [`../meshlet_task_cull_plan.md`](../meshlet_task_cull_plan.md)。

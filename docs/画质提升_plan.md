@@ -1,7 +1,7 @@
 # 画质提升计划（village_fantasy 起手，不追求逐像素对齐 Cycles）
 
 > 状态（2026-12-19）：**§1 对齐与首轮实拍完成；P0-A1/A2/B1/C1、P1-D1/E1/E2/E3/F1（E3 = 水面共享 SSR 场景反射 + 预滤波环境 cubemap + 主方向光 GGX + 多频帧号确定性波纹，夜景水面痤疮与桥反射修复）、P2-H1（夜景基线 + RTGI 能量解耦 + 可选软点光阴影）、P2-H3/H4（可选 HDR bloom、夜景色调/曝光/水面夜空反射、夜景多机位与动态验收）、P2-I I1（灯数据/可见度运行期容量解耦、8/16/32 灯验收）、P2-I I2（点光双后端：多 SSP RT + 点光 EVSSM 直接光/DI 阴影，策略留给编辑器，2026-12-21 落地）与 P2-J（自发光发射面烘焙进独立 SH9 探针场，默认关、realtime/baked 两路径可叠）已落地（§4/§7）；继续按 §3 推进 P2-G 等。**
-> 目标不是复刻 Blender 离线渲染，而是把当前 RGL 光栅 + 光线查询骨架的观感拉到接近离线参考：
+> 目标不是复刻 Blender 离线渲染，而是把当前 Knodax 光栅 + 光线查询骨架的观感拉到接近离线参考：
 > 先修能看出错的（RTGI 烘焙时序、EVSSM 转正、ReSTIR 动态降噪、SSR 正确性/可用域、水面与后处理链），
 > 再补增益项（色调、bloom、透射、天空资产）。每批给出可验的读数与回归，不靠“看着好”。
 > **验收口径（2026-12-18 更新）**：全景只做 sanity；主验收 = **Blender 参考机位多机位取景 + imgqa
@@ -620,7 +620,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
 - 对齐档（全后处理，水面关）`village_aligned_full.png`：PASS errors=0 warnings=9
   （警告=既有输入文件缺失/TANGENT 回退/meshlet 汇总/RTGI TLAS 对账，后者见 A1）。
   亮度（Rec.709 字节域）：mean 61.3 / p50 52.8 / p90 117.7；Cycles overview：mean 83.9 /
-  p50 73.6 / p90 148.5；旧 RGL：mean 68.1 / p50 53.7 / p90 138.3。
+  p50 73.6 / p90 148.5；旧 Knodax：mean 68.1 / p50 53.7 / p90 138.3。
 - SSR 开/关差分：15 px / 0.002%（max 13 LSB，mean 0.0008）。
 - EVSSM vs CSM：175204 px / 19.011%（max 124 LSB，mean 2.108）。
 - RTGI 烘焙先于 CellMap Apply：日志 TLAS 19:01:24.398 / grid 24.592 / ApplyReport 25.395；
@@ -639,7 +639,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
   `just checks --strict` 已随文档修正通过。残留：运行期烘焙后换 HDR 仍由 P6 冻结拒绝
   （留 §F2 重烘）；与 RT 无关的物理/阴影 proxy/meshlet 表仍在 doc 应用之前捕获（刻意最小面）。
 - **2026-12-18 P0-A2 已落地**（worker 实现 + 主 agent 复核）：资产侧 scene_layout.py 新增
-  `tree_camera/resolve_camera` 单一真相源（Blender 与 RGL 共用），render_previews_blender.py
+  `tree_camera/resolve_camera` 单一真相源（Blender 与 Knodax 共用），render_previews_blender.py
   在写 `rotation_euler` 前切 `rotation_mode="XYZ"`，6 张 Cycles 参考图已重渲（sha256 全变）；
   run_rgl_cameras.py（stdlib-only）逐机位调 smoke；`tools/smoke.py` 的 SSR/AA 期望改从
   staging 后的配置事实读回，并补自检（selftest 28 项通过）。对齐档 6 机位基准图落盘
@@ -647,7 +647,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
   overview 51.1/134.0 · plaza 117.7/239.1 · chapel 146.5/240.1 · windmill 157.3/241.1 ·
   bridge_river 107.3/242.3 · tree_closeup 95.2/237.7（P0-B1 后对齐档 pin EVSSM foot=2 重拍）；
   同帧两次运行像素级稳定（个别 LSB 差）。
-  已用 plaza 同机位并排目检 RGL vs Cycles 参考图，构图/朝向一致。残留：`previews/stats.json`
+  已用 plaza 同机位并排目检 Knodax vs Cycles 参考图，构图/朝向一致。残留：`previews/stats.json`
   与 README 的旧亮度表未重算；smoke 的 FSR 参数期望仍只从旗标/--set 推。
 - **2026-12-18 P0-B1 EVSSM 多机位评估完成（只读评估，57 次引擎运行全部 rc=0）**：
   - foot=16（旧出厂）vs CSM：村庄 5 机位变化像素 28.7–49.8%，tree_closeup 的细枝/灌木影、
@@ -865,7 +865,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
 - **P0-A1 选方案 (a)**：把 CellMap 首版 doc 应用提前到 RT 启动 pass 之前，而不是建完 TLAS/烘焙后再重建。
   - 边界：运行期（烘焙之后）换 HDR 仍被 P6 冻结拒绝（留 §F2 重烘）；物理/阴影 proxy/meshlet 等
     与 RT 无关的启动消费者仍在 doc 应用前捕获 Transform（刻意最小改动面，未改）。
-- **P0-A2 取舍**：机位公式放资产 scene_layout.py，Blender 与 RGL 共用；smoke 能力期望改为读
+- **P0-A2 取舍**：机位公式放资产 scene_layout.py，Blender 与 Knodax 共用；smoke 能力期望改为读
   staging 后配置事实。
   - 边界：smoke 的 FSR `temporal/jitter` 期望仍只从旗标/`--set` 推（config-base
     自带这些值时同类问题仍在，对齐档 aa=taa 不触发）；`previews/stats.json` 与 README 旧亮度表

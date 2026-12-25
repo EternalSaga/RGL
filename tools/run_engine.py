@@ -10,6 +10,9 @@
 
 用法：
   just playground [--config-dir ...]               # 统一运行入口（just run 是它的别名）
+  just playground bistro-out                       # 预设子入口（见 ENTRY_CONFIG_DIRS）
+  just playground bistro-inner                     # Bistro 室内（Wine）
+  just playground bistro-night                     # Bistro 室内夜景
   python tools/run_engine.py                       # 出厂配置
   python tools/run_engine.py --config-dir qa/configs/proc_scene
   python tools/run_engine.py --wx                  # wx 编辑器：无项目目录 = 项目大厅
@@ -30,6 +33,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUILD_RGL = ROOT / "build" / "rgl"
 EXE = BUILD_RGL / ("rgl.exe" if os.name == "nt" else "rgl")
+
+# 预设子入口名 → 仓库相对配置目录（独立 Lua 配置目录，不依赖 shader_playground profile）。
+ENTRY_CONFIG_DIRS = {
+    "bistro-out": "qa/configs/bistro_out",
+    "bistro-inner": "qa/configs/bistro_inner",
+    "bistro-night": "qa/configs/bistro_night",
+}
 
 ICD_DIRS = (Path("/usr/share/vulkan/icd.d"), Path("/etc/vulkan/icd.d"))
 DRIVERS = {
@@ -83,6 +93,8 @@ def driver_env(driver: str) -> dict[str, str] | None:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("entry", nargs="?", choices=tuple(ENTRY_CONFIG_DIRS),
+                        help="预设子入口配置目录：%s" % " / ".join(ENTRY_CONFIG_DIRS))
     parser.add_argument("--check", action="store_true", help="只检查二进制/配置/SPV，不启动引擎")
     parser.add_argument("--config-dir", metavar="DIR",
                         help="覆盖 RGL_CONFIG_DIR（相对仓库根或绝对路径）")
@@ -90,19 +102,25 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--driver", choices=("radeon", "nvidia", "intel"),
                         help="只暴露一块 Linux ICD（换机用 RGL_DGPU_PROVIDER 覆盖 provider 编号）")
     args = parser.parse_args(argv)
+    if args.entry and args.config_dir:
+        parser.error("预设子入口与 --config-dir 只能二选一")
 
     if not check_ready():
         return 1
 
     env = dict(os.environ)
-    if args.config_dir:
-        cfg = Path(args.config_dir)
-        if not cfg.is_absolute():
-            cfg = ROOT / cfg
-        if not cfg.is_dir():
-            print(f"Error: config dir not found: {cfg}")
+    config_dir: Path | None = None
+    if args.entry:
+        config_dir = ROOT / ENTRY_CONFIG_DIRS[args.entry]
+    elif args.config_dir:
+        config_dir = Path(args.config_dir)
+        if not config_dir.is_absolute():
+            config_dir = ROOT / config_dir
+    if config_dir is not None:
+        if not config_dir.is_dir():
+            print(f"Error: config dir not found: {config_dir}")
             return 1
-        env["RGL_CONFIG_DIR"] = str(cfg)
+        env["RGL_CONFIG_DIR"] = str(config_dir)
 
     if args.driver:
         extra = driver_env(args.driver)

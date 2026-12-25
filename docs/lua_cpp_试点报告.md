@@ -130,7 +130,7 @@
 - 宿主表 API（`size/get/entries/asString/asDouble`）在 163 条 / 275 KB 数据上行为正确；
   0-based 数组顺序、长字符串、中文、嵌套表都过。
 - 同名键折叠是 **Lua 语义**，不是 lua_cpp 缺陷；修法在调用方（文本层计数），不应去改 VM。
-- 后续如果撞到真 bug，按用户指示**直接改 `third_party/lua_cpp`**，不在 RGL 侧写第二套规避；
+- 后续如果撞到真 bug，按用户指示**直接改 `third_party/lua_cpp`**，不在 Knodax 侧写第二套规避；
   本报告不预登记未发生的 bug。
 
 ### 4.1 第二个真实消费者：村庄试玩控制器（2026-12-07）
@@ -178,7 +178,7 @@
    适配器本身可测，再谈迁移。
 4. **imgqa 阈值数据化**：等 schema 定案；不要把「实测读数」和「判据阈值」混成一份可以随手改的
    配置——那会把变异判据的推导变成注释。
-5. **rgl 核心动态面**：配置层已经吃 lua_cpp；typed FFI 现在有两个真实消费者——
+5. **Knodax 核心动态面**：配置层已经吃 lua_cpp；typed FFI 现在有两个真实消费者——
    `physics_script`（场景/物理编排）和 `play_script`（村庄试玩控制器，每帧跑）。
    `LuaFunction` / `State::call` / extern context / 严格全局 / `Result<T,E>` 都已验证；
    physics 已有帧边界热重载。剩下的阶梯 5 缺口 = **play 控制器的热重载（跨帧状态归属）**
@@ -193,7 +193,7 @@
 命中时直接读写宿主内存，不再走 `__index` C 调用与字段名查找；类型变、表重注册、借用过期、
 owned/shared 已 close、>16B boxed 字段一律回退通用路径（错误文案与 `skip=` 语义不变）。
 
-RGL 侧**零改动**：缓存由 lua_cpp 在 FFI 建元表时自行安装，`physics_script` 的
+Knodax 侧**零改动**：缓存由 lua_cpp 在 FFI 建元表时自行安装，`physics_script` 的
 `camera_position().x` / `body_position(id).pos.x` 这类读法直接受益。量级（lua_cpp PLAN §0.2m，
 同机 A/B）：顶层字段读 89.7→10.9 ns，闭包捕获的字段读 101.3→18.1 ns，嵌套 `b.pos.x`
 194→37.7 ns——命中后的外部字段读已与 Lua 表字段同量级。

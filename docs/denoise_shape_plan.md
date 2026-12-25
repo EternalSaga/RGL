@@ -80,7 +80,7 @@
     `just test-gpu` **72/72、31120 断言**（第二检查点当时）。
   🔴 **第二检查点当时尚未做**（第三/第四检查点已完成）：把 NRD 接到图里替换自研 tail、
     adapter pack（YCoCg / R10G10B10A2 / viewZ）、NRD 输入/输出图的布局与 resize 重建、画质
-    读数。当时测试喂的是人工构造输入，不是 RGL 渲染链的产物；当时不能据此说“NRD 已替换”。
+    读数。当时测试喂的是人工构造输入，不是 Knodax 渲染链的产物；当时不能据此说“NRD 已替换”。
 
 - **2026-11-11 第三检查点：真 NRD 已进图（门 `rtgi.nrd_external`，默认 false）**：
   - 图形态：rtgi_denoise_pack → rtgi_nrd_adapter → rtgi_nrd_external → rtgi_nrd_external_unpack
@@ -982,7 +982,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag denoise_on --start-fram
 | 分辨率 | 没有 resize 能力；改分辨率 = 销毁 instance 重建 | `NRD/README.md:142` |
 | 单位 | 喂 NRD 的是**已 demodulate 的出射 radiance**，不是本仓的入射 L | `NRD/README.md:578-589`、`NRD/Shaders/NRD.hlsli:752-763` |
 
-## 2. 当前 à-trous 的实际形态（RGL 源码事实）
+## 2. 当前 à-trous 的实际形态（Knodax 源码事实）
 
 - 3 轮 5×5 孔洞核，step 1/2/4；半分辨率；纯逐帧、无 history、无 commit；
 - 输入 = `rtgi_fixed`（L）、`rtgi_fixed2`（L²+方差）、depth、gbuffer_normal；
@@ -1281,7 +1281,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag denoise_on --start-fram
 
 1. **NRD 许可**：proprietary；真接库前需要用户明确同意分发条款。
 2. **Slang 编 NRD HLSL**：只有 `__SLANG__` 分支，未实机编译。
-3. **两个 descriptor space**：RGL 当前写死 `descriptorSet=0`（`rgl/gfx/shader.cppm:142`）。
+3. **两个 descriptor space**：Knodax 当前写死 `descriptorSet=0`（`rgl/gfx/shader.cppm:142`）。
 4. **`VK_KHR_compute_shader_derivatives`**：RADV STRIX_HALO 未验；不可用则 quad intrinsics 关档。
 5. **hitT 语义**：NRD 对 ReSTIR 选中样本的 hitT 有“in-lobe/概率性接受”要求
    （`NRD/README.md:521-522`）；本仓 `length(reservoir.position−P)` 是否满足**未验**。

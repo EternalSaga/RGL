@@ -390,7 +390,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 - **首版曲线插值只有线性**（`overLife` 归一化 `t∈[0,1]`；效果时间曲线 `t∈[0,duration]`）；
   旋转用四元数最短弧 slerp（`yaw_deg` 走最短路径增量）；一次性效果时间夹取、`loop` 回卷。
 - **夹具**：作者交付物在 NAS `goldensun_assets/vfx/`；导出产物落 NAS `vfx/export/<id>.rgl.lua`，
-  并在 RGL 仓内留一份副本 `tests/fixtures/vfx/<id>.rgl.lua` 供 `tests/test_vfx_descriptor.cppm`
+  并在 Knodax 仓内留一份副本 `tests/fixtures/vfx/<id>.rgl.lua` 供 `tests/test_vfx_descriptor.cppm`
   按源树路径加载（真产物，不另手写"长得一样"的假夹具）。
 - **参考实现登记（只读事实/算法/默认值，不抄表达）**：Effekseer，
   `/home/robin/mounts/gm7000/program/Effekseer`，commit `b570008`（2026-10-30），根 `LICENSE` = MIT

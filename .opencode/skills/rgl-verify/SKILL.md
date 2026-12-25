@@ -1,6 +1,6 @@
 ---
 name: rgl-verify
-description: 运行 RGL 程序做 headless 冒烟、RPC /shot 截图多模态读图、截图回归比对、imgqa 区域归因判据。触发词：运行、冒烟、just smoke、just shot、截图、验证渲染、回归、headless、RPC、/shot、--gbuf、RGL_CONFIG_DIR、配置副本、认设备/哪台机器、G-buffer 直读、图像判据、归属/可见性/影响域、闭式解预测、黑面/没画还是没着色。也适用于排查 "Log config file not found" 等启动问题。
+description: 运行 Knodax 程序做 headless 冒烟、RPC /shot 截图多模态读图、截图回归比对、imgqa 区域归因判据。触发词：运行、冒烟、just smoke、just shot、截图、验证渲染、回归、headless、RPC、/shot、--gbuf、RGL_CONFIG_DIR、配置副本、认设备/哪台机器、G-buffer 直读、图像判据、归属/可见性/影响域、闭式解预测、黑面/没画还是没着色。也适用于排查 "Log config file not found" 等启动问题。
 ---
 
 # 运行 / 截图 / 回归

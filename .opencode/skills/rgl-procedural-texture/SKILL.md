@@ -1,6 +1,6 @@
 ---
 name: rgl-procedural-texture
-description: RGL 零贴图程序化延迟材质图案的设计与验收——PBR 三通道的硬约束（底色值域/粗糙度保均值/金属语义）、三层对比预算、像素足迹与法线衰减、斑点覆盖率的离线定量、G-buffer 通道读数验收、四处注册同步。触发词：程序化纹理、程序化材质、procedural pattern、proc_ 风格键、麻子、斑点、IPattern、SurfaceSample、footprint、瓦片图案、漆面剥落、图案难看、粗糙度调制、法线太弱、flat、G-buffer 读数。
+description: Knodax 零贴图程序化延迟材质图案的设计与验收——PBR 三通道的硬约束（底色值域/粗糙度保均值/金属语义）、三层对比预算、像素足迹与法线衰减、斑点覆盖率的离线定量、G-buffer 通道读数验收、四处注册同步。触发词：程序化纹理、程序化材质、procedural pattern、proc_ 风格键、麻子、斑点、IPattern、SurfaceSample、footprint、瓦片图案、漆面剥落、图案难看、粗糙度调制、法线太弱、flat、G-buffer 读数。
 ---
 
 # 程序化纹理（零贴图延迟材质图案）
@@ -83,7 +83,7 @@ pbr 规格），本 skill 只管零贴图图案这一支。
 1. `rgl/CMakeLists.txt`：`rgl_shader_specialize(... XxxPattern proc_xxx.frag ...)` 一行。
 2. `rgl/../configs/material_wiring.lua`：specs 加一格、routes 加一行（预设配置目录里的
    `material_wiring.lua` 是独立副本，同步加，否则该目录下风格静默回落——预览配置在
-   goldensun 仓时只许改副本不许改源，分工见 RGL 仓 configs 的消费说明）。
+   goldensun 仓时只许改副本不许改源，分工见 Knodax 仓 configs 的消费说明）。
 3. `tests/test_material_class.cppm`：登记在 `classFromStyle` 里的预期类别；植物三件套
    （leaf/grass/waterweed）必须归 Vegetation，其邻项要断言保持 Pbr。
 4. `tests/test_material_wiring.cppm` 负责转发：schema 正反向、spec 存在性、重名拒绝

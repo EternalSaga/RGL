@@ -2,10 +2,11 @@
 -- model 是旧兼容字段：空字符串 = 不加载模型（场景由 entities 决定）
 -- pipelines 每条: name（管线表条目名）+ mesh/frag 的 SPV 相对路径（相对 build/rgl/）
 return {
+    scene_profile = "",
+    model = "",
     -- model = "models/grass_variations.glb",  -- 快速排查模型（4 primitive / 1 张内嵌 PNG，全 BLEND）
     -- model = "models/castle_of_loarre.glb",  -- Loarre 城堡：11 primitive / 1 纹理，包围球 center=(-3.4,0.6,17.7) r=59.7
     -- model = "models/kyoto_fushimi_inari_taisha_temple.glb",  -- 伏见稻荷大社：18 primitive / 3 纹理，包围球 center≈(0,0,0) r=73.3
-    model = "models/bistro_exterior.glb",  -- Phase 7 D1 测试主场景。它的**资产固有事实**
                                            -- （primitive/材质计数、包围球、单位修正、材质风格
                                            -- 登记）全在同名 sidecar models/bistro_exterior.rgl.lua，
                                            -- 本文件不抄（抄一份 = 第二个会漂的副本，债-161）
@@ -17,18 +18,8 @@ return {
     -- 住 models/bistro_exterior.rgl.lua 的 asset.unitScale = 0.01，两者经 applyUnitScale 相乘
     -- （无 sidecar 的资产 = 1.0 ⟹ 逐位不变）。
     -- Bistro 室内夜景（P2-H1）：模型换 Wine 室内，点光 = 吊灯（radius 启软点光阴影）。
-    entities = {
-        { type = "model", file = "models/bistro_interior_wine.glb" },
-    },
     -- 两盏合成吊灯（位置 = 吊灯几何质心，标定同 configs/scenes/bistro_interior.lua；
     -- radius = 发光体半径 → point_shadow 在灯球锥内多采样 = 软半影）。
-    lights = {
-        -- slot 0 = 方向光（室内强度 0，只为占住「太阳通道」让两盏点光落 1/2 槽拿到阴影；
-        -- 前向灯槽 = 本数组下标，point_shadow 只覆盖 1..3）。
-        { type = 0, direction = { 0.5, -0.75, -0.45 }, color = { 1.0, 0.98, 0.95 }, intensity = 0.0 },
-        { type = 1, position = { 13.18, 4.60, 3.24 }, color = { 1.0, 0.82, 0.60 }, intensity = 2.0, range = 18.0, radius = 0.35 },
-        { type = 1, position = { 5.84, 4.20, -1.42 }, color = { 1.0, 0.82, 0.60 }, intensity = 2.0, range = 18.0, radius = 0.35 },
-    },
 
     -- Phase 6 批次 5：entities 列表（非空 = 权威场景构成，覆盖旧 model 字段；
     -- 缺省 = 由旧字段合成）。type = "model"（file 必填）| "proc_*" | "aa_target"；
@@ -125,12 +116,11 @@ return {
     light = {
         direction = { 0.5, -0.75, -0.45 },  -- 照射方向（消费时归一化；从相机侧上方照）
         color = { 1.0, 0.98, 0.95 },
-        intensity = 0.05,  -- 2026-09-29：15→12。env 抬到 1.0 后天空补光变足，太阳相对降一档
+        intensity = 0.0,  -- 夜景：旧 lights[0] 的太阳强度 = 0.0；点光由场景档给  -- 2026-09-29：15→12。env 抬到 1.0 后天空补光变足，太阳相对降一档
                            -- 保住对比（扫描表：sun12/env1.0/exp1.0 → 墙阴影 46、饱和 0.26%）
         ambient = { 0.005, 0.005, 0.008 },
     },
 
-    spin = false,  -- 场景整体时间旋转（true 便于肉眼判断渲染对错；false 静止便于排查遮挡）
     -- 帧驱动 spin（诊断激励门，默认关 = 逐位今天）：spin_frame_angle ≠ 0（rad/帧）时
     -- angle = spin_frame_angle × 帧号（**纯函数**，与帧时长无关 ⟹ 跨进程可复现的帧序列，
     -- 时域判据的参考图才能与候选图逐帧对齐；dt 累积随帧时长漂 = 不可复现，

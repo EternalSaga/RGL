@@ -2,7 +2,7 @@
 
 ## 0. 结论
 
-RGL 现在的逐簇剔除是 **compute 剔除 + mesh 早退**：
+Knodax 现在的逐簇剔除是 **compute 剔除 + mesh 早退**：
 
 - `rgl/shaders/meshlet_cull.comp.slang`：64 线程，一个线程一个 `MeshletCullItem`，算完写
   `clusterVisible[item]`；
@@ -67,7 +67,7 @@ void main(uint ti : SV_GroupIndex, uint3 gid : SV_GroupID)
 
 ### 2.2 mesh 侧
 
-新增一个 mesh 变体（`MESHLET_TASK` 宏或独立 mesh shader 文件；按 RGL 既有纪律，
+新增一个 mesh 变体（`MESHLET_TASK` 宏或独立 mesh shader 文件；按 Knodax 既有纪律，
 **选 SPV/管线，不在 shader 里跑运行时 flag**）：
 
 ```hlsl
@@ -168,19 +168,19 @@ const uint objectSlot = it.objectSlot;
 ## 8. 后续（不在第一刀）
 
 - **cone culling**：`MeshletClusterHeader` 增法线锥（axis + cutoff），packer/schema/生成物同步；
-- **粗深度网格**：先有 Z-prepass / Hi-Z 或粗深度附件，再让 task 逐格走；RGL 现在没有这层，
+- **粗深度网格**：先有 Z-prepass / Hi-Z 或粗深度附件，再让 task 逐格走；Knodax 现在没有这层，
   这是任天堂样本里真正省 GPU 的部分，但需要渲染图新增 pass 与附件；
 - **整段 MDI**：一个 task 覆盖多个对象 → `meshCmdX` 从“mesh 组数”变成“task 数”，
   `mdi_rows.cppm` 的不变量 3b / `sumMeshGroupCount` / `test_mdi_shadow_emit` 要一起改；
   主 opaque 段还受“一次 draw 一个材质”约束，先不做；
 - **阴影段**：阴影没有材质绑定，最容易做“整段 task 剔除”；`shadow_meshlet.task.slang` 现在是
   批量派发，改成逐簇剔除是自然的第二站；
-- **非 mesh GPU 回退**：RGL 的 meshlet 路径依赖 mesh shader；如果以后要覆盖无 mesh 的设备，
+- **非 mesh GPU 回退**：Knodax 的 meshlet 路径依赖 mesh shader；如果以后要覆盖无 mesh 的设备，
   可参考 compute + 生成 vertex 的形态，但不在本稿范围。
 
 ## 9. 不做与边界
 
-- 不引入 NVN2 的 stage buffer/ISBE ABI；RGL 继续用 Slang 的 mesh 输出与 Vulkan `DispatchMesh`；
+- 不引入 NVN2 的 stage buffer/ISBE ABI；Knodax 继续用 Slang 的 mesh 输出与 Vulkan `DispatchMesh`；
 - 不把外部（Hookshot/游戏）代码或字符串搬进仓库；
 - 不在 shader 里加运行时 `if (task_cull)`：门选 SPV/管线；
 - 不为了 task 剔除改变 `meshlet.cull` 的“门关逐位不变”契约；关路径必须一行不动。

@@ -1,9 +1,9 @@
 ---
 name: rgl-lua-pilot
-description: RGL 的 Lua 用法手册——判断一份数据/逻辑该不该用 Lua、什么时候用（逻辑级控制器、场景编排、配置、数据表）什么时候不要用（逐实体热循环、引擎规则、设备/资源生命周期），以及怎么加一个 Lua 脚本宿主（physics_script / play_script 模板）、怎么做纯数据 table 的序列化/反序列化/修改（lua.data / lua.data_embed）：typed FFI、extern context、严格全局、LuaFunction、契约 stub、无头探针、测试与验收。触发词：Lua 控制器、游戏逻辑用 Lua、play_script、physics_script、FFI 宿主、extern context、严格全局、LuaFunction、State::call、apigen、Lua stub、lua-stub-check、数据档外置、判据表搬 Lua、脚本 system、Lua 化、评估脚本化、热重载、指令预算、table 序列化、table 反序列化、lua.data、lua.data_embed、parse_data_source、emit_data_source、from_embed、手拼 Lua 表、编辑器 doc 序列化。只在「要不要用 Lua / 加 Lua 宿主 / 搬数据或逻辑 / 读写或序列化数据表 / 评估边界」时读；只改配置值、读配置、写 shader、建普通模块、写单测时不要读。
+description: Knodax 的 Lua 用法手册——判断一份数据/逻辑该不该用 Lua、什么时候用（逻辑级控制器、场景编排、配置、数据表）什么时候不要用（逐实体热循环、引擎规则、设备/资源生命周期），以及怎么加一个 Lua 脚本宿主（physics_script / play_script 模板）、怎么做纯数据 table 的序列化/反序列化/修改（lua.data / lua.data_embed）：typed FFI、extern context、严格全局、LuaFunction、契约 stub、无头探针、测试与验收。触发词：Lua 控制器、游戏逻辑用 Lua、play_script、physics_script、FFI 宿主、extern context、严格全局、LuaFunction、State::call、apigen、Lua stub、lua-stub-check、数据档外置、判据表搬 Lua、脚本 system、Lua 化、评估脚本化、热重载、指令预算、table 序列化、table 反序列化、lua.data、lua.data_embed、parse_data_source、emit_data_source、from_embed、手拼 Lua 表、编辑器 doc 序列化。只在「要不要用 Lua / 加 Lua 宿主 / 搬数据或逻辑 / 读写或序列化数据表 / 评估边界」时读；只改配置值、读配置、写 shader、建普通模块、写单测时不要读。
 ---
 
-# RGL Lua 手册（从数据试点到玩法控制器）
+# Knodax Lua 手册（从数据试点到玩法控制器）
 
 一句话：**Lua 适合「逻辑级、每帧少量跨界调用」的编排；C++ 适合批量 kernel、引擎规则和生命周期。**
 不是「逻辑不能写 Lua」，也不是「什么都搬 Lua」——分界线是**每帧跨界次数**和**事实归属**。
@@ -61,7 +61,7 @@ description: RGL 的 Lua 用法手册——判断一份数据/逻辑该不该用
 |---|---|---|
 | 读/改/写**纯数据** Lua 源码（配置档、项目清单、编辑器 doc、工具数据档） | `import lua.data`：`parse_data_source` / `emit_data_source` + `Value`/`Table` | 不建 VM、不执行、有显式上限；拒绝函数/表达式/语句，错误带 0-based `chunk:line:col` 或 `$.path` |
 | 已经用 VM 求值出的任意 Lua table（允许表达式/算术，或要指令/内存上限） | `import lua.data_embed`：`from_embed(const embed::LuaValue&)` / `to_embed(State&, const Value&)` | 显式深拷贝桥；函数/userdata/线程/表键等不可表示值带路径报错，不静默丢字段 |
-| RGL 现有配置装载入口（`scene.lua`/`runtime.lua` 等，允许 `1+2` 表达式） | `lua_config`（`rgl/base/lua_config.cppm`） | 内部仍是 `lua.embed` VM 求值 + `from_embed` 落到 `lua.data` 值树；`LuaValue/LuaTable` 是值树视图（0-based） |
+| Knodax 现有配置装载入口（`scene.lua`/`runtime.lua` 等，允许 `1+2` 表达式） | `lua_config`（`rgl/base/lua_config.cppm`） | 内部仍是 `lua.embed` VM 求值 + `from_embed` 落到 `lua.data` 值树；`LuaValue/LuaTable` 是值树视图（0-based） |
 | `.lua` 逻辑脚本（函数/闭包/控制器） | 文本 + `lua.embed`（脚本宿主 / 外部编辑器） | 脚本不是数据表，绝不走 `lua.data` 序列化再写出 |
 
 **数据模型与确定性（实现 = `third_party/lua_cpp/src/data/`）：**
@@ -79,7 +79,7 @@ description: RGL 的 Lua 用法手册——判断一份数据/逻辑该不该用
 - 可选 `EmitOptions`：`sort_keys`、`trailing_newline`、`include_return`、
   `allow_non_finite`、`max_depth`。
 
-**RGL 侧纪律：**
+**Knodax 侧纪律：**
 
 - **不要手拼 Lua 表字符串**（`fmt::format(R"(return { ... })")`、`out += "key = "`、自写
   `luaQuote`/double 格式化）：引号/控制字符/最短往返/`-0.0`/缩进会各处分叉。构造
@@ -90,7 +90,7 @@ description: RGL 的 Lua 用法手册——判断一份数据/逻辑该不该用
 - 纯数据工具/编辑器优先 `parse_data_source`，不要为了读一张表建 `embed::State`；需要保留
   Lua 表达式求值或 VM 指令/内存预算才走 `lua_config`/`lua.embed`。
 - 判据在 `third_party/lua_cpp/tests/unit/data_test.cpp`（值树/往返/拒绝/上限）与
-  `data_bridge_test.cpp`（桥正反用例）；RGL 消费面由 `test_project_create` /
+  `data_bridge_test.cpp`（桥正反用例）；Knodax 消费面由 `test_project_create` /
   `test_mesh_cell_map_io` / `test_lua_config` 钉住。
 
 ## 2. 五问（任一为否就停，把原因写下来）
@@ -268,4 +268,4 @@ just gates
 7. **记读数**：删了几个 TU、编译时间、改数据档后构建是否 no-op、运行期是否变慢 → 当前任务文档。
 
 怀疑 lua_cpp 本身有 bug：**直接改 `third_party/lua_cpp`**，先在它自己的测试/差分网里复现，
-修完跑 `./test.sh full` 与 `./test.sh negctl`；不在 RGL 侧写规避。RGL 侧只留「宿主怎么用」的判据。
+修完跑 `./test.sh full` 与 `./test.sh negctl`；不在 Knodax 侧写规避。Knodax 侧只留「宿主怎么用」的判据。

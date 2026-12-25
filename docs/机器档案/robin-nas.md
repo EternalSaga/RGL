@@ -16,7 +16,7 @@
 | 磁盘 | C: 476 GB · E: 932 GB · D:/F: 7.45 TB each · G: 22.4 TB（`TieredData`） |
 | 显示器 | 1 台 active（WMI `TSB8801`）；另有 SudoMaker Virtual Display Adapter |
 
-- 机器角色是 NAS（大容量盘 + 常开）；RGL 在这台机器上走 **Windows 原生**（Justfile 有
+- 机器角色是 NAS（大容量盘 + 常开）；Knodax 在这台机器上走 **Windows 原生**（Justfile 有
   Windows 分支），WSL 只当 Linux shell 用——两条路的边界见下面两节。
 
 ## GPU
@@ -126,7 +126,7 @@ STARTF_USESTDHANDLES（stdout/stderr → `build/rgl/imgqa_run.log`，cwd = `buil
 | vulkan-tools | 未安装（无 `vulkaninfo`） |
 
 ⟹ WSL **只当 Linux shell 用**：没有实机 GPU 的 Vulkan（virtio/Venus 不是 5060 Ti 的原生路径，
-也没有 RT / descriptor_heap / DGC 的可用面），不作为构建环境。RGL 走 Windows 原生。
+也没有 RT / descriptor_heap / DGC 的可用面），不作为构建环境。Knodax 走 Windows 原生。
 需要 GPU 读数时用 Windows 原生 `vulkaninfoSDK.exe`。
 
 ## 现读命令（Windows 特有）

@@ -1,6 +1,6 @@
 ---
 name: rgl-render-feature
-description: 给 RGL 渲染图添加或修改东西——先裁决住哪一层（内建固定 base / Lua 自定义图 / catalog + plan/ops 特性 / 图外工作 / 启动期），再按资源、barrier、图编译/执行、测试门禁逐项接线；Lua plan 现在走 Borrowed 对象 builder + apigen 生成绑定。触发词：加渲染特性、新 pass、plan/ops、catalog、RgImplementationDesc、providesPasses、providesAttachments、RgPlanInput、compileFeatures、图编辑、渲染图、render_graph.lua、自定义图、Lua 图、Lua plan、water_plan、LuaPlanProvider、apigen bind、Borrowed builder、字符串政策、加附件、加 buffer、加 AS、resident、offgraph、RTGI、SSR、TAA、FSR、阴影、水面。
+description: 给 Knodax 渲染图添加或修改东西——先裁决住哪一层（内建固定 base / Lua 自定义图 / catalog + plan/ops 特性 / 图外工作 / 启动期），再按资源、barrier、图编译/执行、测试门禁逐项接线；Lua plan 现在走 Borrowed 对象 builder + apigen 生成绑定。触发词：加渲染特性、新 pass、plan/ops、catalog、RgImplementationDesc、providesPasses、providesAttachments、RgPlanInput、compileFeatures、图编辑、渲染图、render_graph.lua、自定义图、Lua 图、Lua plan、water_plan、LuaPlanProvider、apigen bind、Borrowed builder、字符串政策、加附件、加 buffer、加 AS、resident、offgraph、RTGI、SSR、TAA、FSR、阴影、水面。
 ---
 
 # 给渲染图加特性
@@ -10,7 +10,7 @@ description: 给 RGL 渲染图添加或修改东西——先裁决住哪一层�
 
 ## 0. 先裁决：这东西该住哪一层
 
-RGL 现在是**三层**，不要混：
+Knodax 现在是**三层**，不要混：
 
 1. **基础图（base desc）**：内建 deferred 图，或 Lua 自定义图。只放拓扑和所有图都需要的
    固定 base pass；**不是特性开关层**。
