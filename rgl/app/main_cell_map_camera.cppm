@@ -20,6 +20,8 @@ export module main:cell_map_camera;
 import main;
 import rlstd;
 import camera;       // Camera / CameraControlHook / FollowRigActionGate / applyCameraActions
+import editor_ticket;  // EditorOp / EditorResult（F1 机位回执）
+import editor_camera_pose;  // executeEditorCameraPose（历史 [camera_saved] 口径）
 import input_types; // InputActions
 import rllogger;
 
@@ -33,6 +35,13 @@ namespace RGL {
  * @param registry 场景 registry（写 CameraControlHook ctx；hook 运行时读 InputActions）
  */
 export void wireCellMapCameraHook(entt::registry& registry) {
+	// F1 机位回执由 CellMap 相机 owner 子系统处理（回归历史日志 + 值回执）。
+	registry.ctx().insert_or_assign<CameraPoseTicketOwner>(CameraPoseTicketOwner{
+		.name = "cellmap",
+		.execute = [](EditorTicket ticket, const EditorOp& op, const Camera& camera) {
+			return executeEditorCameraPose(ticket, op, camera, RLLogger::getInstance());
+		},
+	});
 	registry.ctx().insert_or_assign<CameraControlHook>(CameraControlHook{
 		.step = [](Camera& camera, entt::registry& rg, float dt) {
 			const auto* actions = rg.ctx().find<InputActions>();

@@ -34,6 +34,8 @@ import main;              // configPath / precheckSubsystemsScene / runSceneWorl
 import rlstd;
 import runtime_scene;     // RuntimeSceneState / SceneActivationIntent / SceneHostSnapshot
 import editor_protocol;   // EditorProtocol（单槽意图 + 观测发布）
+import editor_ticket;     // EditorTicketChannel / EditorPerfTicketClient（性能汇总 1Hz 票据）
+import frame_perf;        // FramePerfTracker（引擎性能测量源；跨场景世界持久）
 import editor_ui_link;    // EditorUiLink（外壳停止旗标）
 import scene_config;      // loadSceneConfigProfile / SceneConfig / SceneEntityDesc
 import camera_config;     // loadCameraConfig / applyCameraPose
@@ -381,8 +383,18 @@ class SceneHost {
 	 * RPC 是可选调试面：门关 / 插件缺失 / bind 失败都只降级，不影响场景循环。
 	 */
 	int run() {
+		// 性能票据 owner = 引擎线程（本对象在引擎线程构造/运行）；wx 客户端在会话启动时
+		// 已创建，这里把持久通道挂上去，场景世界只负责每帧 drain。
+		if (options.perfTickets)
+			options.perfTickets->attach(perfTickets);
 		rpc.start();
 		const int rc = runLoop();
+		if (options.perfTickets)
+			options.perfTickets->detach();
+		const size_t cancelled = perfTickets->cancelPending();
+		if (cancelled > 0)
+			if (auto* logger = RLLogger::getInstance())
+				logger->info("ticket: 引擎退出取消 {} 条未执行的性能汇总请求", cancelled);
 		// 声明序：rpc 先于持久设备层构造、后于它析构；这里显式 stop 让插件线程
 		// 在 Resources/设备回收之前收口（stop 幂等）。
 		rpc.stop();
@@ -426,6 +438,8 @@ class SceneHost {
 			.swapchain = swapchain,
 			.resources = resources,
 			.sceneMailbox = mailbox,
+			.perfTracker = perfTracker,
+			.perfTicketChannel = perfTickets,
 			.rpcSetProvider = rpc.providerSetter(),
 			.rpcPoll = rpc.poller(),
 			.frameBoundaryLeave = [this] { return frameBoundary(); },
@@ -590,6 +604,11 @@ class SceneHost {
 	const PreWindow& pre;
 	const EngineLaunchOptions& options;
 	std::shared_ptr<SceneActivationMailbox> mailbox = std::make_shared<SceneActivationMailbox>();
+	// 引擎性能测量源 + 性能汇总票据通道：owner = 本宿主所在引擎线程，跨场景世界持久；
+	// 场景世界帧尾喂样本、帧边界 drain 查询，换场不清空客户端的通道绑定。
+	std::shared_ptr<FramePerfTracker> perfTracker = std::make_shared<FramePerfTracker>();
+	std::shared_ptr<EditorTicketChannel> perfTickets =
+		std::make_shared<EditorTicketChannel>(&makeCancelledEditorResult);
 	// app 持久的 RPC 子系统：跨场景世界存活；场景只登记/注销 provider。
 	AppRpc rpc;
 	SceneIntentSource source;

@@ -17,6 +17,8 @@ import audio_config;        // AudioConfig（可选 audio.lua；缺失/关闭 = 
 import input_map;           // InputMap（configs/input.lua；动作映射的唯一真相源）
 import editor_ui_link;      // EditorUiLink（引擎内部 gizmo/叠加层/状态面）
 import editor_protocol;     // EditorProtocol（wx 面板 ↔ 内核的类型化协议）
+import editor_ticket;       // EditorTicketChannel / EditorPerfTicketClient（一次性操作回执通道）
+import frame_perf;          // FramePerfTracker（引擎性能汇总的唯一测量源）
 import param_bridge;        // ParamBridge（wx 参数弹窗 ↔ 引擎的线程安全值通道）
 import external_viewport;   // ExternalViewport（wx 原生 Wayland 的 wl_subsurface → 外部 VkSurfaceKHR）
 import scene_config;        // SceneConfig
@@ -127,6 +129,8 @@ export struct EngineLaunchOptions {
 	std::shared_ptr<EditorUiLink> editorUi;  ///< 空 = 没有外壳（探针/普通运行）
 	std::shared_ptr<EditorProtocol> editorProtocol;  ///< wx 面板协议；空 = 没有外壳
 	std::shared_ptr<ParamBridge> paramBridge;  ///< wx 参数弹窗值通道；空 = 无参数面板
+	/// 性能汇总票据客户端（wx 侧持有；引擎 owner 启动时 attach 自己的通道）。空 = 无消费者。
+	std::shared_ptr<EditorPerfTicketClient> perfTickets;
 	bool editorInput = false;                ///< true = 读 input_editor.lua（缺文件回落 input.lua）
 	uintptr_t x11Window = 0;                 ///< 非 0 = 包装该 X11 窗口（wx 视口，XWayland 兜底）
 	int windowWidth = 0;                     ///< 包装窗口的像素宽（兜底/日志）
@@ -154,6 +158,17 @@ export std::string configDir();
  * @return 拼接后的路径字符串
  */
 export std::string configPath(const char* fileName);
+
+/**
+ * 当前相机 owner 子系统的 F1 机位回执处理器（registry ctx；owner 注册，核心运行时输入桥调用）。
+ *
+ * `execute` 只在引擎线程帧边界执行：读当前 Camera、写 `[camera_saved]` 日志、返回成功/拒绝。
+ * 没有该 ctx = 当前没有相机 owner（例如未声明 shader_playground / cellmap）。
+ */
+export struct CameraPoseTicketOwner {
+	std::string name;  ///< owner 名（"shader_playground" / "cellmap"；归因/测试用）
+	std::function<EditorResult(EditorTicket, const EditorOp&, const Camera&)> execute;
+};
 
 /**
  * 跟随相机 rig 的当前生效状态（registry ctx；场景档基线 → 子系统 style.camera 覆盖 →
@@ -368,6 +383,10 @@ export struct SceneWorldIo {
 	/// 玩法/脚本侧场景激活车道（持久层；空 = 旧路径不接线）。世界装配期放进 registry ctx，
 	/// `play_script` 的 `request_portal` 写它，场景宿主在帧边界 drain。
 	std::shared_ptr<SceneActivationMailbox> sceneMailbox;
+	/// 引擎侧高频性能测量源（场景宿主持久持有；场景世界帧尾喂样本，场景切换时 reset）。
+	std::shared_ptr<FramePerfTracker> perfTracker;
+	/// 性能汇总票据通道（owner = 持久帧边界；跨场景存活，场景世界只挂 drain 钩子）。
+	std::shared_ptr<EditorTicketChannel> perfTicketChannel;
 	/// RPC 场景作用域 provider 的注册口（app 持久层提供；空 = RPC 未启用/打包排除）。
 	/// 场景装配时 set(provider)，卸载析构前 set(nullptr)：无场景世界时宿主回 503。
 	std::function<void(std::shared_ptr<RpcProvider>)> rpcSetProvider;
@@ -2021,6 +2040,43 @@ export RgNodeParamSink wireHotParamSink(entt::registry& registry);
  */
 export void wireGraphEditorDrain(entt::registry& registry,
 	const std::shared_ptr<RgGraphEditorService>& service);
+
+/**
+ * F1 机位票据接线（定义在 main:wiring）：核运行时输入边（SDL 动作 `debug_log_pose`）提交
+ * `LogCameraPose` 到当前场景世界的相机 owner 通道，owner 帧边界 drain 后由本桥 poll 回执并清账。
+ * 无相机 owner = owner handler 返回 `camera.no_owner` 拒绝；不替代输入准入。
+ * @param registry 场景 registry（读 InputActions / Camera / CameraPoseTicketOwner）
+ * @param channel 本场景世界的 F1 通道（owner = 当前相机子系统；退场由 runFrameLoop cancelPending）
+ */
+export void wireCameraPoseTicketDrain(entt::registry& registry,
+	const std::shared_ptr<EditorTicketChannel>& channel);
+
+/**
+ * 性能汇总票据 drain 接线（定义在 main:wiring）：把 `QueryFramePerf` 交给本场景世界的
+ * `FramePerfTracker` 汇总（不重算、不采样）；owner 是场景宿主持久帧边界。
+ * @param registry 场景 registry（写 ConfigReloadHook 链）
+ * @param tracker 引擎性能测量源（可为空 = 查询返回 perf.unavailable）
+ * @param channel 持久性能票据通道（可为空 = 不挂 hook）
+ */
+export void wirePerfTicketDrain(entt::registry& registry,
+	const std::shared_ptr<FramePerfTracker>& tracker,
+	const std::shared_ptr<EditorTicketChannel>& channel);
+
+/**
+ * 场景世界票据接线（定义在 main:wiring）：重置引擎性能窗口、把 tracker 登记进 registry ctx、
+ * 建 F1 相机票据通道并挂 F1/性能汇总 drain 钩子。返回相机通道句柄（退场结算用）。
+ * @param io 当前场景世界入参（读 perfTracker / perfTicketChannel）
+ * @param registry 场景 registry（写 tracker ctx + ConfigReloadHook 链）
+ * @return F1 相机票据通道（随场景世界生灭）
+ */
+export std::shared_ptr<EditorTicketChannel> wireSceneTicketChannels(SceneWorldIo& io,
+	entt::registry& registry);
+
+/**
+ * 场景世界退场收口（定义在 main:wiring）：未执行的 F1 相机票据结算为 cancelled。
+ * @param channel F1 相机票据通道（可空）
+ */
+export void settleCameraTicketsOnShutdown(const std::shared_ptr<EditorTicketChannel>& channel);
 
 /**
  * GPU id 点选装配（Phase 10 批 10.5，D3；git:docs/archive/phase10_plan.md §7）。

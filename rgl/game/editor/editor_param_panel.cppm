@@ -23,6 +23,7 @@ export module editor_param_panel;
 
 import rlstd;
 import param_bridge;  // 快照 / 写请求（唯一跨线程面）
+import frame_perf;    // FramePerfSummary（1Hz ticket 回执的汇总口径）
 import editor_param_page;  // 单页 wx 控件（页面条目 ↔ 控件）
 import rllogger;
 
@@ -52,6 +53,14 @@ export class ParamPanel {
 	void build(wxFrame* owner, ParamBridge& bridge);
 	/** 定时刷新：读最新快照，更新页面可见性 / 控件值 / 菜单勾选（150ms 级）。 */
 	void refresh(ParamBridge& bridge);
+	/**
+	 * 接收 1Hz 性能票据回执的汇总（wx 线程；下次 refresh 生效）。
+	 * 口径唯一来源 = 引擎 `FramePerfTracker` 的汇总回执；UI 不重算 fps / 1% low。
+	 * @param summary 引擎测量侧汇总
+	 */
+	void setPerfReceipt(const FramePerfSummary& summary);
+	/** 性能小窗当前是否可见（不可见时编辑器不提交 1Hz ticket 查询）。 */
+	[[nodiscard]] bool perfVisible() const;
 	/** 关窗收口：关闭全部弹窗并摘掉菜单引用（主窗口退出前调用）。 */
 	void shutdown();
 
@@ -80,6 +89,7 @@ struct ParamPanel::Impl {
 	int closeAllMenuId = 0;
 	int nextMenuId = kMenuIdBase;
 	std::vector<std::unique_ptr<ParamPageWindow>> pages;
+	std::optional<FramePerfSummary> perfReceipt;  ///< 1Hz ticket 汇总回执（优先于快照 perf）
 	bool closing = false;
 
 	/** 建一个漂浮小窗（不自动显示；样式 = 普通窗口去掉最大化/最小化 + 随父窗口浮层）。 */
@@ -180,16 +190,33 @@ struct ParamPanel::Impl {
 		owner->SetMenuBar(bar);
 	}
 
-	/** 性能窗口文本（与旧 ImGui “RGL Debug” 同口径）。 */
+	/** 性能窗口文本（与旧 ImGui “RGL Debug” 同口径；汇总口径来自 1Hz 票据回执）。 */
 	void updatePerf(const ParamPanelSnapshot& snapshot) {
 		if (perfText == nullptr)
 			return;
-		if (snapshot.revision == 0) {
+		if (snapshot.revision == 0 && !perfReceipt.has_value()) {
 			perfText->SetLabel(wxString::FromUTF8("等待引擎第一帧…"));
 			return;
 		}
 		const ParamPerfView& perf = snapshot.perf;
-		std::string text = fmt::format("fps {:.1f}   {:.2f} ms/frame\n", perf.fps, perf.frameMs);
+		std::string text;
+		if (perfReceipt) {
+			text = fmt::format("fps {:.1f}   {:.2f} ms/frame\n", perfReceipt->fps,
+				perfReceipt->frameMs);
+			if (perfReceipt->onePercentLowValid)
+				text += fmt::format("1% low {:.1f} fps   {:.2f} ms\n"
+					"窗口 {} 帧（最慢 {} 帧平均）\n",
+					perfReceipt->onePercentLowFps, perfReceipt->onePercentLowFrameMs,
+					perfReceipt->sampleFrames, perfReceipt->onePercentLowSlowFrames);
+			else
+				text += fmt::format("1% low 等待足够样本（{} / {} 帧）\n",
+					perfReceipt->sampleFrames, kFramePerfOnePercentMinSamples);
+		} else if (perf.fps > 0.0f || perf.frameMs > 0.0f) {
+			// 兼容旧快照发布者（测试/非标准装配）：正式路径优先用 1Hz 票据回执。
+			text = fmt::format("fps {:.1f}   {:.2f} ms/frame\n", perf.fps, perf.frameMs);
+		} else {
+			text = "等待性能回执（1Hz ticket）…\n";
+		}
 		if (!perf.profilerEnabled) {
 			text += "profiler = 0（configs/diagnostics.lua 设 profiler=N 出读数）";
 		} else {
@@ -245,6 +272,18 @@ void ParamPanel::refresh(ParamBridge& bridge) {
 	impl->updateMenu();
 }
 
+void ParamPanel::setPerfReceipt(const FramePerfSummary& summary) {
+	if (impl == nullptr)
+		return;
+	impl->perfReceipt = summary;
+}
+
+bool ParamPanel::perfVisible() const {
+	if (impl == nullptr || impl->perfFrame == nullptr)
+		return false;
+	return impl->perfFrame->IsShown();
+}
+
 void ParamPanel::shutdown() {
 	if (impl == nullptr)
 		return;
@@ -270,6 +309,8 @@ ParamPanel::ParamPanel() = default;
 ParamPanel::~ParamPanel() = default;
 void ParamPanel::build(wxFrame*, ParamBridge&) {}
 void ParamPanel::refresh(ParamBridge&) {}
+void ParamPanel::setPerfReceipt(const FramePerfSummary&) {}
+bool ParamPanel::perfVisible() const { return false; }
 void ParamPanel::shutdown() {}
 
 #endif

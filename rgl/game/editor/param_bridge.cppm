@@ -54,10 +54,10 @@ export struct ParamPageView {
 	std::vector<ParamEntryView> entries;  ///< 条目（按页面构建顺序）
 };
 
-/** 性能窗口读数（帧率 + profiler 帧窗口快照）。 */
+/** 性能窗口读数（profiler 帧窗口快照；正式 fps / 1% low 走 1Hz ticket 回执，不在这份状态槽里重算）。 */
 export struct ParamPerfView {
-	float fps = 0.0f;               ///< 最近窗口平均帧率
-	float frameMs = 0.0f;           ///< 最近一帧间隔（ms）
+	float fps = 0.0f;               ///< 旧快照字段（正式口径见 1Hz 性能票据回执）
+	float frameMs = 0.0f;           ///< 旧快照字段（正式口径见 1Hz 性能票据回执）
 	bool profilerEnabled = false;   ///< diagnostics.profiler 是否开着
 	uint64_t frame = 0;             ///< profiler 当前帧号
 	uint32_t sampleFrames = 0;      ///< profiler 窗口样本帧数

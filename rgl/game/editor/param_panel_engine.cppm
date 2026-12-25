@@ -22,19 +22,22 @@ import param_registry; // ParamPage
 import param_pages;    // buildDebugParamPages
 import asset_table;    // AssetTable（材质写入通道）
 import profiler;       // profilerSnapshotNow
-import timing_util;    // steadyNowNs / toMs
 
 namespace RGL {
 
 /**
- * 参数面板引擎侧状态：帧率窗口平均 + 每帧发布快照。
+ * 参数面板引擎侧状态：每帧发布页与 profiler 细节快照。
+ *
+ * fps / frameMs / 1% low 的测量与汇总归引擎 owner 的 `FramePerfTracker`，编辑器经 1Hz ticket
+ * 查询取回（见 `editor_ticket`）；本类不再自采时钟、不维护第二份滑动窗口，也不在每帧调用
+ * 汇总排序。状态槽只保留 profiler 帧窗口细节与页面快照。
  *
  * 生命周期 = 一次编辑器会话；只在引擎线程调用，无锁（bridge 内部自己加锁）。
  */
 export class ParamPanelEngine {
   public:
 	/**
-	 * 帧边界 tick：取写请求 → 建页并应用 → 发布整份快照（含性能读数）。
+	 * 帧边界 tick：取写请求 → 建页并应用 → 发布整份快照（含 profiler 细节）。
 	 * @param rg 场景 registry（读/写 SceneEnv / Tuning / SelectedObject / DebugPanelState）
 	 * @param assets 资产表（材质写入通道）
 	 * @param bridge 与 wx 线程共享的参数值通道
@@ -44,26 +47,7 @@ export class ParamPanelEngine {
 		std::vector<ParamPage> pages = buildDebugParamPages(rg, assets);
 		applyParamWrites(pages, writes);  // 回调读实时来源：写后 buildParamSnapshot 立即看到新值
 
-		const uint64_t nowNs = steadyNowNs();
-		float frameMs = 0.0f;
-		if (lastFrameNs != 0) {
-			frameMs = static_cast<float>(toMs(nowNs - lastFrameNs));
-			samples[nextSample] = static_cast<double>(frameMs);
-			nextSample = (nextSample + 1) % samples.size();
-			if (sampleCount < samples.size())
-				++sampleCount;
-		}
-		lastFrameNs = nowNs;
-
 		ParamPerfView perf;
-		perf.frameMs = frameMs;
-		if (sampleCount > 0) {
-			double sum = 0.0;
-			for (size_t i = 0; i < sampleCount; ++i)
-				sum += samples[i];
-			const double avgMs = sum / static_cast<double>(sampleCount);
-			perf.fps = avgMs > 0.0 ? static_cast<float>(1000.0 / avgMs) : 0.0f;
-		}
 		const ProfilerSnapshot prof = profilerSnapshotNow();
 		perf.profilerEnabled = prof.enabled;
 		perf.frame = prof.frame;
@@ -74,12 +58,6 @@ export class ParamPanelEngine {
 		perf.gpuFrameAvgMs = prof.gpuFrameAvgMs;
 		bridge.publish(buildParamSnapshot(pages, perf));
 	}
-
-  private:
-	uint64_t lastFrameNs = 0;                 ///< 上一帧 tick 的 steady 时钟（ns）
-	std::array<double, 60> samples{};         ///< 最近 60 帧间隔窗口（ms）
-	size_t nextSample = 0;                    ///< 下一个写入槽
-	size_t sampleCount = 0;                   ///< 窗口里有效样本数
 };
 
 }  // namespace RGL

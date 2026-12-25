@@ -1,7 +1,7 @@
 # 子系统化与 shader_playground 设计
 
 > 状态（2026-12-25）：步骤 1–3 已落地——子系统清单 + `audio`/`cellmap` 显式声明；`CellMap` 出内核；`shader_playground` 子系统（profile/锚点约束/相机控制权解耦/RPC `/camera` 归属/编译配方清单热重载）；`just playground`（`just run` 别名）与门禁锚点切换；`just gates` 六步全绿。
-> 已知边界：compute / ray trace / unknown 输出的热重载无安全热换路径（清单仍重编校验并明确点名跳过）；task 阶段已纳入热重载基线/契约/重建，但未做实机端到端换入；接续任务 = 按 §5.1 开工 `docs/编辑器ticket通道_设计.md`（F1 机位与 fps 帧数两条真实消费者）。
+> 已知边界：compute / ray trace / unknown 输出的热重载无安全热换路径（清单仍重编校验并明确点名跳过）；task 阶段已纳入热重载基线/契约/重建，但未做实机端到端换入；接续任务 `docs/编辑器ticket通道_设计.md` 已落地（F1 机位与 1Hz 性能汇总两条真实消费者）。
 > 目标：把 `CellMap` 从主路径的内嵌分支迁成可选子系统；把 `shader_playground` 作为第 0 个编辑器和渲染研发工作台独立出来；让 `just run` 成为 just playground 的别名；把当前画面门禁锚点收进 playground 的锚点 profile。
 > 相关：`docs/架构.md`、`docs/编辑器通用设计.md`、`docs/编辑器运行时边界与API.md`、`docs/控制入口与编辑器协议_设计.md`、`docs/画面基线.md`、`docs/音频系统_plan.md`。
 
@@ -192,7 +192,7 @@ RPC 做过两层重构，但**只拆了传输与 schema，没有改场景能力�
 
 - **核心运行时 API 以 `docs/编辑器运行时边界与API.md` 为参照与唯一登记入口**：本文只定义子系统化后的归属与生命周期阶段；新增/迁移的运行时边界 API 先对齐该文档已登记的 `runtime_scene` / `editor_protocol` / `main:scene_host` / `main:scene_world` 形状，不另造第二套平行的 API 词汇。
 - **两条旧功能的临时失效已获允许**：① `F1`（`debug_log_pose` 把当前机位打成 `[camera_saved]`）仍是内核相机动作消费，属于要迁出内核的编辑器消费者；② 参数面板的帧率（fps）读数目前由编辑器侧直接读引擎时钟/快照，也需要跨边界的一次性查询能力。迁移期间这两条可以暂时失效/降级（不阻塞子系统化与门禁），但不得回摆进内核。
-- **ticket 通道排期到当前任务结束**：这两条功能使一次性操作回执的需求从一条变成两条（此前只有 fps 帧数，需求不大）。因此把 `docs/编辑器ticket通道_设计.md` 的落地排到**当前子系统化任务（步骤 1–3）结束之后的第一项**；步骤 1–3 不实现 ticket 代码，只保留允许上述两条功能暂时失效的口径，并在收口时把 ticket 通道作为接续任务开工，复用这两条真实消费者验收（恰好一次、FIFO、队满拒绝、停机取消、二次 poll）。
+- **ticket 通道已作为接续任务落地**：子系统化步骤 1–3 期间不实现 ticket 代码；收口后按 `docs/编辑器ticket通道_设计.md` 接续并复用 F1 机位回执与 1Hz 性能汇总回执两条真实消费者验收（恰好一次、FIFO、队满拒绝、退场取消、二次 poll）。
 
 ---
 

@@ -28,6 +28,8 @@ import main;  // 分区单元显式 import 主接口（ActiveSubsystems 类型�
 import rlstd;
 import playground_config;
 import camera;               // Camera / CameraMode / cameraAimAt / frameDrivenYawPin / CameraControlHook
+import editor_ticket;        // EditorOp / EditorResult（F1 机位回执）
+import editor_camera_pose;   // executeEditorCameraPose（历史 [camera_saved] 口径）
 import camera_rpc;          // rpcCameraPoseJson / CameraRpcService（中性姿态编码与服务契约）
 import input_types;         // InputActions（摄像头 hook 读动作，gate 由子系统控制）
 import debug_rpc_payload;   // RpcOutcome / rpcOk / rpcFail
@@ -238,12 +240,26 @@ export void wirePlaygroundSubsystem(entt::registry& registry) {
 		},
 	});
 	if (anchor) {
+		if (!cellMapOwnsCamera)
+			registry.ctx().insert_or_assign<CameraPoseTicketOwner>(CameraPoseTicketOwner{
+				.name = "shader_playground",
+				.execute = [](EditorTicket ticket, const EditorOp& op, const Camera&) {
+					return makeEditorRefusal(ticket, op, "camera.disabled.anchor",
+						"camera pose receipt disabled in anchor profile");
+				},
+			});
 		if (auto* logger = RLLogger::getInstance())
 			logger->info("anchor profile: 交互相机输入关闭（不注册 CameraControlHook）/camera 409");
 		return;
 	}
 	if (cellMapOwnsCamera)
 		return;  // cellmap 是相机 owner：它的 controller hook 已/将注册，playground 不抢
+	registry.ctx().insert_or_assign<CameraPoseTicketOwner>(CameraPoseTicketOwner{
+		.name = "shader_playground",
+		.execute = [](EditorTicket ticket, const EditorOp& op, const Camera& camera) {
+			return executeEditorCameraPose(ticket, op, camera, RLLogger::getInstance());
+		},
+	});
 	registry.ctx().insert_or_assign<CameraControlHook>(CameraControlHook{
 		.step = [](Camera& camera, entt::registry& rg, float dt) {
 			const auto* actions = rg.ctx().find<InputActions>();

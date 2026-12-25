@@ -63,6 +63,7 @@ import editor_cell_panel;  // CellMap 编辑器 wx 面板（rlgame: game/editor�
 import editor_cell_style_panel;  // 基础风格编辑页（P4/P5，经 EditorProtocol submitStyle FIFO）
 import editor_param_panel; // 渲染参数 wx 弹窗（rlgame: game/editor）
 import param_bridge;       // 参数值通道（引擎侧发布快照，wx 侧提交写）
+import editor_ticket;      // EditorPerfTicketClient（1Hz 性能汇总票据查询）
 import rlstd;
 import rllogger;
 import editor_ui_link;  // EditorUiLink / EditorEngineState
@@ -161,6 +162,7 @@ private:
 	std::shared_ptr<EditorUiLink> link;      ///< 引擎内部状态面（gizmo/叠加层/停止旗标）
 	std::shared_ptr<EditorProtocol> protocol; ///< wx 面板 ↔ 内核协议
 	std::shared_ptr<ParamBridge> paramBridge; ///< 参数弹窗 ↔ 引擎值通道
+	std::shared_ptr<EditorPerfTicketClient> perfTickets; ///< 性能汇总 1Hz 票据客户端
 	std::unique_ptr<CellMapPanel> cellPanel;  ///< 右侧编辑器面板（CellMap）
 	std::unique_ptr<CellStylePanel> stylePanel;  ///< 基础风格编辑页（P5 挂入外壳）
 	std::unique_ptr<ParamPanel> paramPanel;   ///< 渲染参数弹窗（“窗口”菜单）
@@ -392,10 +394,12 @@ bool WxEditorApp::startSession(const std::string& projectDir, const EditorProjec
 	link = std::make_shared<EditorUiLink>();
 	protocol = std::make_shared<EditorProtocol>();
 	paramBridge = std::make_shared<ParamBridge>();
+	perfTickets = std::make_shared<EditorPerfTicketClient>();
 	if (!viewportHost.create(frame)) {
 		protocol.reset();
 		link.reset();
 		paramBridge.reset();
+		perfTickets.reset();
 		return false;
 	}
 	cellPanelHost = new wxPanel(frame, wxID_ANY);
@@ -468,6 +472,7 @@ void WxEditorApp::stopSession() {
 	protocol.reset();
 	link.reset();
 	paramBridge.reset();
+	perfTickets.reset();
 }
 
 void WxEditorApp::requestLeaveSession(bool quit) {
@@ -544,6 +549,12 @@ void WxEditorApp::RefreshStatus() {
 	cellPanel->refresh(*protocol);  // 观测快照（doc 版本/栈深/选中/状态行/拒绝原因）
 	if (stylePanel)
 		stylePanel->refresh(*protocol);  // 弹窗隐藏时 refresh 早退
+	if (paramPanel && perfTickets) {
+		// 性能汇总 = 1Hz 票据回执（测量在引擎 owner；这里只消费，不重算 1% low）。
+		if (auto receipt = perfTickets->pollAndMaybeSubmit(paramPanel->perfVisible());
+			receipt && receipt->ok)
+			paramPanel->setPerfReceipt(receipt->perf);
+	}
 	if (paramPanel && paramBridge)
 		paramPanel->refresh(*paramBridge);  // 参数页快照（不存在的页不出现）
 }
@@ -573,6 +584,7 @@ void WxEditorApp::TryStartEngine() {
 	options.editorUi = link;
 	options.editorProtocol = protocol;
 	options.paramBridge = paramBridge;
+	options.perfTickets = perfTickets;
 	options.editorInput = true;
 	options.externalViewport = surface.external;
 	options.x11Window = surface.x11Window;

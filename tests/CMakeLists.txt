@@ -90,6 +90,7 @@ endif()
 set(RGL_TEST_SOURCES
     test_main.cppm              # DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN + main()
     test_frame_time.cppm        # 确定性 T0/T1a：advanceFrame 单入口（正常 / 上限恰好 / 负增量夹 0 / 帧号 0 起单调连续）+ 显式 maxDeltaSeconds（0.1 与 0.05 两档）+ 阳性锚点先钉初值；四条变异红线（去掉上/下限 clamp、返回前自增帧号、硬编码 0.1）
+    test_frame_perf.cppm        # frame_perf 高频性能测量源（纯 CPU）：空/reset 全 0 + 16ms→62.5 + 600 环形覆盖只留最近 + 1% low 阳性锚点（100 样本 99×10+1×100 / 600 混 6×94 / 150 样本 ceil=2）+ 99 样本反向 + 非法输入 + 时钟倒退基准不变；M1–M6 变异红线
     test_sim_config.cppm        # 确定性 T1a/T1b-1：configs/sim.lua 严格解析（四键必填 / 未知键 fail-fast / 类型错 / 三范围两端接受与越界拒绝 / mode 闭集合 / fixedStepSeconds 逐位 + 120Hz 派生）+ 阳性锚点先解析字段再派生；变异红线 M3（忽略未知键）/ 删范围检查 / 硬编码 1/60
     test_audio_config.cppm      # 独立音频配置 audio.lua 的严格解析（rlbase，零设备）：合法档逐字段 + 缺省值（省略 enabled=true、spatial=false、volume=1）+ enabled=false 合法但仍校验 + 未知根/clip 键 + listener 只认 camera + 音量非负有限（负值/NaN）+ events/music 引用不存在 clip + 类型错与空串逐项点名；M1–M7 变异红线
     test_subsystem_manifest.cppm  # 受支持子系统完整清单 + subsystems.lua 子集校验（rlbase，纯 CPU 零设备）：合法单条/多条保序/空表 + 未知名字/重复/非数组根/非表元素/未知键/缺 name/缺或空 config/非法相对路径/依赖缺失逐条拒绝 + requiresConfig 与依赖用自造 catalog + supportedSubsystems 不重不漏阳性锚点；M1–M12 变异红线见文件头
@@ -207,6 +208,7 @@ set(RGL_TEST_SOURCES
     test_render_graph_commit.cppm  # S5b-2：commit 写者契约（fake sink 的成功/拒绝/无 sink/常驻门先于写者/混合队列/取消/幂等/A→B→A）；按职责从 editor 用例拆出（事务时序 vs 队列副作用），原文件已贴 500 行护栏
     test_render_graph_params.cppm  # S5 最后一刀：参数面（hot-only / 图提交 / 无操作三分类，效果门与实现门，节点新激活全量同步）；fake sink 纯 CPU
     test_scene_param_mirror.cppm   # S5 最后一刀：hot 参数镜像表（目录全覆盖 + 非默认逐字段读回 + 未知参数响亮拒绝）；拆自参数面用例的判据 = 输入输出对象不同（ctx 字段 vs service 事务）
+    test_editor_ticket.cppm     # 跨所有权边界票据通道（rleditor: game/editor，纯 CPU）：TicketChannel 恰好一次 / 严格 FIFO / 容量 8 满即拒 / 退场取消 / 二次 poll 空 / 跨线程 submit+poll 同 API / 非 owner drain 守卫 / 性能汇总只读 FramePerfTracker 唯一口径（含 1% low 与拒绝面）/ F1 机位回执保留 fps 假想 target 口径；T-M1–T-M7 变异红线
     test_param_bridge.cppm      # 参数面板值通道（rleditor: game/editor，纯 CPU）：六类 ParamPage → 纯值快照 / 写回按 page+label+kind 精确匹配并夹范围 / 写请求同 key 合并与容量拒绝 / 快照 revision 单调 + 双线程读写不撕裂；B-M1–B-M5 变异红线
     test_param_pages.cppm       # 参数页可见性（rlframe，纯 CPU）：水面仅在 WaterTuning.enabled=true 出现且控件写回真实参数 / 无灯光无材质无选中不留空页 / “选中”页只在有选中实体时出现，选中变化只触发一次 selectOnPick、取消选中后重置可再弹；P-M1–P-M3 变异红线
     test_render_graph_concurrency.cppm  # S5b-3：整份状态 + 单所有者跨线程读（T1 版本自洽 / T2 跨类型 FIFO / T3 owner 守卫 / T4 并发压力 / T5 停机终态 / submitState 校验 / overrides 随操作走）；失效形态 = 读回复混版与 ticket 悬挂，独立成文件

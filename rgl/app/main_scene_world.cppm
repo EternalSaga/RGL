@@ -64,6 +64,7 @@ import camera;
 import camera_config;
 import editor_ui_link;  // EditorUiLink（引擎内部状态面；普通路径为空、零行为变化）
 import editor_protocol; // EditorProtocol（wx 协议；普通路径为空、零行为变化）
+import editor_ticket;   // EditorTicketChannel（F1 相机机位 / 性能汇总的帧边界票据通道）
 import param_bridge;    // ParamBridge（wx 参数弹窗值通道；普通路径为空、零行为变化）
 import runtime_config;  // 2026-09-08 env→配置：runtime.lua（headless/窗口模式）
 import audio_config;    // 可选 audio.lua 解析结果（wireFrameBoundaryServices 传给 main:audio）
@@ -576,6 +577,8 @@ static void wireVelocityHistory(ShaderRegistry& shaderRegistry, Resources& vkRes
  */
 struct FrameBoundaryServices {
 	std::shared_ptr<RgGraphEditorService> graphEditor;
+	/// F1 相机机位通道（owner = 当前相机 owner 子系统；随场景世界生灭，退场 cancelPending）。
+	std::shared_ptr<EditorTicketChannel> cameraTickets;
 	std::unique_ptr<PickingService> picking;
 	RpcProviderLease rpcLease;
 };
@@ -608,6 +611,9 @@ FrameBoundaryServices wireFrameBoundaryServices(SceneWorldIo& io, entt::registry
 	Resources& resources, RenderTargetCache& rts, RgGraphServiceSeed seed) {
 	FrameBoundaryServices out;
 	wireHotReload(registry);
+	// 帧边界票据：性能 tracker 入 ctx、F1 相机通道（owner = 当前相机子系统）与性能汇总 drain。
+	// 两者共用 ConfigReloadHook 组合链，排在 system 链之前；F1 owner handler 已在子系统阶段注册。
+	out.cameraTickets = wireSceneTicketChannels(io, registry);
 	wireSubsystemsFrameBoundary(registry);
 	// 音频挂载必须排在 wireHotReload（→ 子系统帧边界挂点 → wirePlay 装 postCamera 钩子）之后：
 	// 同帧玩法发事件 → 音频消费。没有 audio.lua / enabled=false 时 wireAudio 第一行返回（零副作用）。
@@ -724,11 +730,14 @@ int runFrameLoop(entt::registry& registry, RenderBackEnd& backEnd, AssetTable& a
 		io.onSceneReady();
 	auto renderResult = RGL::renderSystem(registry, backEnd.renderer, assetTable,
 		configs.sim, onFrame, io.frameBoundaryLeave);
-	if (!renderResult)
+	if (!renderResult) {
+		settleCameraTicketsOnShutdown(frameServices.cameraTickets);
 		return reportRenderError(renderResult.error());
+	}
 	// 帧循环正常退出后、debugRpc 析构前的唯一一次停机收口：未执行的 edit 全标 cancelled，
 	// 让每个 ticket 恰好兑现一次（成功/拒绝/取消三选一，见计划 §7.2）。
 	settleGraphEditsOnShutdown(frameServices.graphEditor);
+	settleCameraTicketsOnShutdown(frameServices.cameraTickets);
 	return 0;
 }
 

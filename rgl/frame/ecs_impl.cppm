@@ -42,6 +42,8 @@ import coordinate_space;   // 债-219 刀B：Origin<Tag> / Space*（prevOrigin �
 import restir_window_tick;  // 债-215：帧循环唯一的重投影位移生产点（systems 链后写活值载体）
 import camera;
 import frame_time;  // 唯一帧时间入口（T0：帧号 + 限幅 dt，墙钟只在本文件采样一次）
+import frame_perf;  // 引擎侧高频帧时长测量源（唯一口径；ctx 未装配 = 零行为）
+import timing_util;  // steadyNowNs（帧尾采样与 FramePerfTracker 同域）
 import sim_schedule;  // T1b-2b：每帧调度环（随 registry ctx 存活，RPC 读面的数据源）
 import rllogger;
 
@@ -807,6 +809,13 @@ bool frameBoundaryLeaveRequested(const std::function<bool()>& leave) {
 	return leave && leave();
 }
 
+/** 帧尾把整周期喂给引擎性能测量源（ctx 未装配 = 零行为；owner-thread-only）。 */
+void recordFramePerf(entt::registry& rg) {
+	if (auto* perfSlot = rg.ctx().find<std::shared_ptr<FramePerfTracker>>();
+		perfSlot != nullptr && *perfSlot != nullptr)
+		(*perfSlot)->recordFrameTimeNs(steadyNowNs());
+}
+
 }  // namespace
 
 /** 实现流水（语义/契约见接口声明）：按 `framePhaseOrder` 构建显式 system 列表
@@ -934,6 +943,8 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 		// 由 advanceFrame 承担推进，这里显式 +1 保住原读数与触发时机。
 		logFrameClock(rg, ft.frameId + 1, stats.n > 0);
 		stats.tick();
+		// 引擎性能汇总的唯一高频采样点：帧尾整周期（含 present 等待），owner-thread-only。
+		recordFramePerf(rg);
 		// 场景宿主帧边界（默认空 = 不询问，零变化）：本帧 submit 已完成、下一帧录制未开始，
 		// 是安全点。true = 正常收尾退出（循环外 waitForIdle 与 AppExit 路径共用）。
 		// 判据收在 helper 里：renderSystem 的认知复杂度已贴 15 上限。

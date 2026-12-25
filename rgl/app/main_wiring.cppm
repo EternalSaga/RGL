@@ -42,6 +42,8 @@ import hot_reload;  // HotReloader（配置热重载机制模块，10.3）
 import shader_hot_reload;  // ShaderHotReloader（shader 热重载 L1，10.4）
 import picking;  // PickingService（wirePicking 桥接，10.5）
 import editor_ui_link;  // EditorUiLink（编辑器会话在 ctx 里 = 选中由编辑器驱动，不接 GPU 点选写者）
+import editor_ticket;   // EditorTicketChannel / EditorResult（F1 + 性能汇总票据）
+import frame_perf;      // FramePerfTracker（性能票据读取的测量源）
 import param_bridge;    // ParamBridge（wx 参数弹窗值通道；有它才接参数面板 tick）
 import param_panel_engine;  // ParamPanelEngine（帧边界取写 → 建页 → 发布快照）
 import asset_table;     // AssetTable（wireParamPanel 形参）
@@ -402,6 +404,90 @@ void wireGraphEditorDrain(entt::registry& registry,
 	if (!service)
 		return;
 	appendConfigReloadHook(registry, [svc = service] { svc->drain(); });
+}
+
+/**
+ * F1 机位票据接线（定义见 main.cppm 声明）：核心运行时输入边（SDL 动作 `debug_log_pose`）
+ * 提交 `LogCameraPose`，当前相机 owner 注册的 `CameraPoseTicketOwner` 在帧边界执行。
+ * 回执在本桥同帧 poll 清算：成功 = owner 已写 `[camera_saved]`，拒绝 = 记录可读原因。
+ */
+void wireCameraPoseTicketDrain(entt::registry& registry,
+	const std::shared_ptr<EditorTicketChannel>& channel) {
+	if (!channel)
+		return;
+	appendConfigReloadHook(registry, [channel, &registry] {
+		std::vector<EditorTicket> submitted;
+		if (const auto* actions = registry.ctx().find<InputActions>();
+			actions != nullptr && actions->get("debug_log_pose").pressed) {
+			const auto ticket = channel->submit(EditorOp{.kind = EditorOpKind::LogCameraPose});
+			if (ticket)
+				submitted.push_back(*ticket);
+			else if (auto* logger = RLLogger::getInstance())
+				logger->warn("ticket: F1 camera pose refused: queue full ({} pending)",
+					channel->pending());
+		}
+		channel->drain([&registry](EditorTicket ticket, const EditorOp& op) -> EditorResult {
+			const auto* camera = registry.ctx().find<Camera>();
+			if (camera == nullptr)
+				return makeEditorRefusal(ticket, op, "camera.missing",
+					"Camera context is unavailable");
+			const auto* owner = registry.ctx().find<CameraPoseTicketOwner>();
+			if (owner == nullptr || !owner->execute)
+				return makeEditorRefusal(ticket, op, "camera.no_owner",
+					"no camera owner subsystem registered a pose handler");
+			return owner->execute(ticket, op, *camera);
+		});
+		for (const EditorTicket ticket : submitted) {
+			const auto result = channel->poll(ticket);
+			if (!result || result->ok || result->cancelled)
+				continue;
+			if (auto* logger = RLLogger::getInstance())
+				logger->warn("ticket: F1 camera pose refused ({}): {}",
+					result->refusal.code, result->refusal.detail);
+		}
+	});
+}
+
+/**
+ * 性能汇总票据 drain 接线（定义见 main.cppm 声明）：owner = 持久帧边界；每次只读
+ * `FramePerfTracker::summary()` 唯一口径，不采样、不重算 1% low。
+ */
+void wirePerfTicketDrain(entt::registry& registry,
+	const std::shared_ptr<FramePerfTracker>& tracker,
+	const std::shared_ptr<EditorTicketChannel>& channel) {
+	if (!channel)
+		return;
+	appendConfigReloadHook(registry, [tracker, channel] {
+		channel->drain([tracker](EditorTicket ticket, const EditorOp& op) -> EditorResult {
+			return executeEditorPerfQuery(ticket, op, tracker.get());
+		});
+	});
+}
+
+/**
+ * 场景世界票据接线（定义见 main.cppm 声明）：性能窗口按场景重开、tracker 住 ctx；
+ * F1 通道随场景世界生灭，owner handler 已由子系统阶段注册。
+ */
+std::shared_ptr<EditorTicketChannel> wireSceneTicketChannels(SceneWorldIo& io,
+	entt::registry& registry) {
+	if (io.perfTracker) {
+		io.perfTracker->reset();  // 换场空档不计入 1% low
+		registry.ctx().emplace<std::shared_ptr<FramePerfTracker>>(io.perfTracker);
+	}
+	auto cameraTickets = std::make_shared<EditorTicketChannel>(&makeCancelledEditorResult);
+	wireCameraPoseTicketDrain(registry, cameraTickets);
+	wirePerfTicketDrain(registry, io.perfTracker, io.perfTicketChannel);
+	return cameraTickets;
+}
+
+/** 场景世界退场收口（定义见 main.cppm 声明）：F1 未执行票据结算为 cancelled。 */
+void settleCameraTicketsOnShutdown(const std::shared_ptr<EditorTicketChannel>& channel) {
+	if (!channel)
+		return;
+	const size_t cancelled = channel->cancelPending();
+	if (cancelled > 0)
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("ticket: 场景世界退场取消 {} 条未执行的 F1 机位请求", cancelled);
 }
 
 /**
