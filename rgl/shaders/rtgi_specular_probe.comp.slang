@@ -4,8 +4,8 @@
 // 对每个探针（`SceneSpecularProbe` 表，与漫反射探针同格点几何）× 6 cube 面 ×
 // `faceSize×faceSize` texel × `raysPerTexel` 条射线，写 `g_specularAtlas`（mip0，RGBA16F
 // cube-compatible 2DArray，层 = probe×6+face）的最终辐亮度 L。单次命中 + 命中面漫反射出射：
-//   · 命中面走共享 `rtgi_hit_path.slang::rtgiTraceBakeHit`（MASK 重打 / UV+baseColor tint /
-//     静态材质表 / wet 调制，与漫反射烘焙同一份）→ `rtgiShadeBakeHit`；
+//   · 命中面走共享 `rtgi_hit_path.slang::rtgiTraceBakeHit`（MASK 重打 / UV + baseColor/ORM
+//     采样 / 静态材质表 / wet 调制，与漫反射烘焙同一份）→ `rtgiShadeBakeHit`；
 //   · 命中面优先读已安装的漫反射体场 F_k（9 枚 3D 纹理 binding 36..44 + sampler 45，
 //     `fieldReady=1` 时走 `lambertOutgoing(E_field, diffuseBase)`）；未就绪回落
 //     `rtgiHitRadiance`（未遮挡天空 SH × envIntensity + 直接光 + ambient）；

@@ -229,7 +229,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         rd.TMin = kGridTMin;
         rd.TMax = push.tMax;
 
-        // C2c-1：命中路径（MASK alpha-test 重打 + UV/baseColor tint + 静态材质表 + wet 调制 +
+        // C2c-1：命中路径（MASK alpha-test 重打 + UV/baseColor/ORM 采样 + 静态材质表 + wet 调制 +
         // 出射分支）走共享模块 `rtgi_hit_path.slang`，与 C2c-2 镜面烘焙同一份。
         const RtgiBakeHit bh = rtgiTraceBakeHit(rd, push.rayFlags, push.instanceCount,
             wet.params, wet.anchorXZ, push.maskRejectIndex);

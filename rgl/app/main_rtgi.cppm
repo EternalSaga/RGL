@@ -80,8 +80,9 @@ std::vector<glm::vec3> collectRtgiInstanceColors(const RtAssembly& rtAssembly, e
  * 与 `collectRtgiInstanceColors` 同形同序；r/g/b 保留 baseColorFactor（旧 GT 工具/
  * 对拍面），diffuse/spec/roughness/model/behaviorFlags 由统一 `deriveMaterialLobes`
  * 从 `MaterialAsset`（canonical + 显式 SurfaceModel + 资产 wet_film）派生。
- * 🔴 静态 = 不含 UV 纹理采样结果/ORM/法线/顶点色与全局 WetTuning 空间噪声（债-169；A3c-4
- * 已接命中 ORM 派生（baseColorTexture 只作 MASK alpha），其余仍未全对），不能在判据里读成"命中面材质已全对"。
+ * 🔴 静态 = 不含 UV 纹理采样结果/法线/顶点色与全局 WetTuning 空间噪声（债-169；命中 shader
+ * 已在命中处采样 baseColorTexture 与 ORM 后经 `rtgi_hit_material.slang` 重派生；normal/
+ * 顶点色/空间 wet 仍未接），不能在判据里读成"命中面材质已全对"。
  */
 std::vector<RtgiProbeGridColor> collectRtgiInstanceMaterials(const RtAssembly& rtAssembly,
 	entt::registry& rg, const AssetTable& assets) {
@@ -182,11 +183,12 @@ std::vector<RtgiInstanceGeometry> collectRtgiInstanceGeometries(const RtAssembly
 }
 
 /**
- * M1b：每实例的 MASK 判定输入（命中处 alpha-test 的纹理与 cutoff）。
+ * M1b：每实例的命中纹理输入（命中处 alpha-test 与 albedo 采样的 baseColorTexture 与 cutoff，
+ * 以及 ORM 纹理）。
  *
  * 与颜色/几何表同序同长。`textureId` 直接当**纹理段数组索引**（烘焙 shader 的
  * `g_textures[textureId]`，绑定 = 纹理段首槽）：纹理段连续分配，所以不需要第二张映射表。
- * 无纹理 = `kInvalidTextureId`（按不透明算，白纹理 alpha 恒 1，两种落法等价）。
+ * 无纹理 = `kInvalidTextureId`（MASK 按不透明算、albedo 按白 texel 回落 factor-only）。
  * @param rtAssembly 已建 TLAS（实例数 = 稠密槽上界）
  * @param rg 场景 registry（`MeshRef` + `MaterialRef`）
  * @param assets 资产表（材质 → textureId / alphaCutoff / alphaModeMask）

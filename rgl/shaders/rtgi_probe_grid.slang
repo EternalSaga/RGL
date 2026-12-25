@@ -173,13 +173,13 @@ struct RtgiProbeGridInstance
     uint objectIndex;      // @12 Scene data ObjectDraw 下标（M1a 不消费；M1b 取 alphaCutoff）
 };                         // 16B
 
-// 【RtgiProbeGridMask】M1b：逐实例的 MASK 判定输入（与颜色/几何表同序）。
+// 【RtgiProbeGridMask】M1b：逐实例的命中纹理输入（与颜色/几何表同序）。
 // `textureId` 直接当纹理段数组索引（绑定 = 纹理段首槽，连续分配 ⟹ 元素 i 就在槽 begin+i）；
 // 无纹理 = 0xFFFFFFFF（不进 alpha-test，按不透明算——与光栅的"白纹理回落"不同：白纹理
-// alpha=1 也恒不 discard，所以两种落法等价）。
+// alpha=1 也恒不 discard，所以两种落法等价；命中面 albedo 同样按白 texel 回落 factor-only）。
 struct RtgiProbeGridMask
 {
-    uint  textureId;    // @0  baseColorTexture 纹理段 id
+    uint  textureId;    // @0  baseColorTexture 纹理段 id（命中 albedo rgb + MASK alpha）
     float alphaCutoff;  // @4
     uint  isMask;       // @8  1 = alphaMode == MASK
     uint  ormTextureId; // @12 metallicRoughnessTexture 纹理段 id（0xFFFFFFFF = 无 → 白 (1,1,1)）

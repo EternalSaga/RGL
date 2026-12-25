@@ -718,9 +718,10 @@ TEST_CASE("W-A3c 源树契约：统一派生 / ReSTIR-DI 无旧 PBR 重解 / 命
     const std::string resolve = readShader("restir_resolve.comp.slang");
     const std::string probeGrid = readShader("rtgi_probe_grid.comp.slang");
     const std::string hitPath = readShader("rtgi_hit_path.slang");
+    const std::string hitMaterial = readShader("rtgi_hit_material.slang");
     const std::string hitLighting = readShader("rtgi_hit_lighting.slang");
     for (const std::string* t : {&transport, &surface, &gi, &init, &temporal, &spatial,
-             &resolve, &probeGrid, &hitPath, &hitLighting})
+             &resolve, &probeGrid, &hitPath, &hitMaterial, &hitLighting})
         REQUIRE_MESSAGE(!t->empty(), "读不到 A3c shader 源文件");
     auto codeOf = [](const std::string& x) { return stripComments(x); };
     const std::string tc = codeOf(transport);
@@ -732,6 +733,7 @@ TEST_CASE("W-A3c 源树契约：统一派生 / ReSTIR-DI 无旧 PBR 重解 / 命
     const std::string rc = codeOf(resolve);
     const std::string pgc = codeOf(probeGrid);
     const std::string hpc = codeOf(hitPath);
+    const std::string hmc = codeOf(hitMaterial);
     const std::string hc = codeOf(hitLighting);
 
     // material_transport 是纯契约：零 binding、不 import scene/lights、不重新派生 lobes。
@@ -783,12 +785,19 @@ TEST_CASE("W-A3c 源树契约：统一派生 / ReSTIR-DI 无旧 PBR 重解 / 命
     CHECK(countAll(rc, "const float3 F0 = material.specBase;") == 1);
     CHECK(countAll(rc, "material.diffuseBase") >= 1);
 
-    // A3c-4：命中/烘焙用共享 rtgiHitUv + ORM 纹理（metallic/roughness 路由）；baseColor 纹理
-    // 仅 MASK alpha-test 用，命中面能量不乘 baseColorTexture（保留校准后的间接光亮度）。
-    // C2c-1：命中路径（UV/ORM/radiance）搬进共享 `rtgi_hit_path.slang`；烘焙入口只调它一次。
+    // A3c-4 + 债-169 收窄：命中/烘焙用共享 rtgiHitUv + baseColor/ORM 纹理。baseColorTexture
+    // 一次采样同时供 MASK alpha-test 与命中面 albedo（factor × texel），非 MASK 也必须采样；
+    // ORM 供 metallic/roughness 路由。命中材质唯一装配走 `rtgi_hit_material.slang`。
+    // C2c-1：命中路径（UV/纹理/radiance）搬进共享 `rtgi_hit_path.slang`；烘焙入口只调它一次。
+    CHECK(countAll(hmc, "SurfaceMaterial rtgiHitSurfaceMaterial(") == 1);
+    CHECK(countAll(hmc, "float3(rec.r, rec.g, rec.b) * albedoTexel") == 1);
+    CHECK(countAll(hmc, "deriveMaterialLobes(") == 1);
     CHECK(countAll(ic, "rtgiHitUv(") == 1);
     CHECK(countAll(ic, "g_textures[texId].Load(") == 1);
+    CHECK(countAll(ic, "const bool hasBaseTex = m.textureId != 0xFFFFFFFFu;") == 1);
+    CHECK(countAll(ic, "hasMaskTex") == 0);
     CHECK(countAll(ic, "baseColorTint") == 0);
+    CHECK(countAll(ic, "rtgiHitSurfaceMaterial(hitCol, baseTexel.rgb, ormTexel)") == 1);
     CHECK(countAll(ic, "rtgiHitSurfaceMaterial(") == 1);
     CHECK(countAll(ic, "ormTextureId") >= 1);
     CHECK(countAll(pgc, "import rtgi_hit_path;") == 1);
@@ -796,7 +805,11 @@ TEST_CASE("W-A3c 源树契约：统一派生 / ReSTIR-DI 无旧 PBR 重解 / 命
     CHECK(countAll(pgc, "g_textures[texId].Load(") == 0);
     CHECK(countAll(hpc, "rtgiHitUv(") == 1);
     CHECK(countAll(hpc, "g_textures[texId].Load(") == 1);
+    CHECK(countAll(hpc, "if (m0.textureId != 0xFFFFFFFFu)") == 1);
+    CHECK(countAll(hpc, "m0.isMask != 0u && m0.textureId != 0xFFFFFFFFu") == 0);
+    CHECK(countAll(hpc, "if (m.isMask != 0u && m.textureId != 0xFFFFFFFFu)") == 1);
     CHECK(countAll(hpc, "baseColorTint") == 0);
+    CHECK(countAll(hpc, "rtgiHitSurfaceMaterial(c, baseTexel.rgb, ormTexel)") == 1);
     CHECK(countAll(hpc, "rtgiHitSurfaceMaterial(") == 1);
     CHECK(countAll(hpc, "ormTextureId") >= 1);
     CHECK(countAll(hpc, "rtgiHitRadiance(s.diffuseBase, s.hitN, s.hitP,") == 1);

@@ -16,12 +16,13 @@ import rlstd;
 namespace RGL {
 
 /**
- * 每实例的 MASK 判定输入（M1b：命中处的 alpha-test）。与颜色/几何表同序。
- * `textureId` = 纹理段 id（无纹理 = `0xFFFFFFFF`，烘焙侧按"不测"处理）。
+ * 每实例的命中纹理输入（M1b：命中处的 alpha-test + albedo 纹理采样）。与颜色/几何表同序。
+ * `textureId` = baseColorTexture 纹理段 id（无纹理 = `0xFFFFFFFF`：MASK 按不透明算、
+ * 命中面 albedo 按白 texel 回落 factor-only）。
  * 住本分区（而非主接口）是为了断开「主接口 re-export 分区、分区又 import 主接口」的环。
  */
 export struct RtgiInstanceMask {
-	uint32_t textureId = 0;       ///< baseColorTexture 纹理段 id（MASK alpha-test）
+	uint32_t textureId = 0;       ///< baseColorTexture 纹理段 id（MASK alpha-test + 命中 albedo）
 	uint32_t ormTextureId = 0xFFFFFFFFu;  ///< metallicRoughnessTexture 纹理段 id（0xFFFFFFFF = 白回落）
 	float alphaCutoff = 0.5f;
 	bool isMask = false;

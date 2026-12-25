@@ -316,11 +316,11 @@ export inline glm::vec2 roughnessMetallic(const MaterialAsset& mat) {
  * 稠密排布守卫，不再自己抄一份公式）。r/g/b 保留 baseColorFactor（旧 GT 兼容/纹理 tint 的
  * CPU 侧来源）；diffuse/spec/roughness/model/behaviorFlags 由统一 `deriveMaterialLobes`
  * 从 canonical + 显式 SurfaceModel + 资产 wet_film 派生（无纹理 factor-only 参考值）。
- * 债-169 收窄：记录末尾同时携带命中处采 ORM 后重派生所需的 canonical 因子
+ * 债-169 收窄：记录末尾同时携带命中处采纹理后重派生所需的 canonical 因子
  *（metallicFactor / roughnessFactor / ior）与 sanitize 后的资产 wet_film 快照；命中 shader
- * 用 `RtgiProbeGridMask` 里的 ORM 纹理 id 采样后经 `rtgi_hit_material.slang`
- * 回到 `deriveMaterialLobes` 单点派生。baseColorTexture 只作 MASK alpha（bistro factor 隐式
- * 纯白，命中能量不乘纹理以保留校准后的间接光亮度）；仍不含 normal/顶点色/空间 wet。
+ * 用 `RtgiProbeGridMask` 里的 baseColor/ORM 纹理 id 采样后经 `rtgi_hit_material.slang`
+ * 回到 `deriveMaterialLobes` 单点派生（albedo = baseColorFactor × baseColorTexture.rgb，
+ * 与主光栅路径同源）；仍不含 normal/顶点色/空间 wet。
  */
 export inline RtgiProbeGridColor rtgiMaterialRecord(const MaterialAsset& mat) {
 	const GltfMaterialExtensions& m = mat.materialExtensions;

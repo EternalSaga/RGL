@@ -394,15 +394,16 @@ void runRtgiGridBake(RtgiBake& bake, RGL::DeviceContext& vkDevice, RGL::Resource
 	const std::string& skyHdr, float tMax) {
 	const uint32_t instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size());
 	std::vector<RtgiProbeGridColor> colors = collectRtgiInstanceMaterials(rtAssembly, rg, assets);
-	// 🔴 债-169 的**显式声明**（A3c：静态派生材质表已进入命中/烘焙，但纹理内容仍未消费）：
-	// 只带 baseColorTexture 的资产（bistro 132 枚）factor 纯白 ⟹ 静态 diffuseBase 仍偏白。
-	// 这里把本场景有多少实例 baseColorFactor 为纯白打出来，让纹理空间缺口可见而非藏进注释。
+	// 🔴 债-169 的**显式声明**：静态派生材质表 r/g/b 只存 baseColorFactor（bistro 132 枚
+	// 材质 factor 多为隐式纯白）；命中面真实 albedo = factor × baseColorTexture 由命中 shader
+	// 在命中处采样后重派生（`rtgi_hit_material.slang`）。这里仍打印纯白 factor 实例数，
+	// 让"factor-only 静态参考值"与画面对账；normal/顶点色/空间 wet 仍未接。
 	if (auto* logger = RLLogger::getInstance()) {
 		const auto white = std::ranges::count_if(colors, [](const RtgiProbeGridColor& c) {
 			return c.r >= 0.999f && c.g >= 0.999f && c.b >= 0.999f;
 		});
-		logger->info("rtgi: 命中面材质表 = 统一 MaterialLobes 静态派生（命中处采 ORM 后"
-					 "重派生；含资产 wet_film；baseColorTexture 只作 MASK alpha），baseColorFactor 纯白 {} / {} 个实例",
+		logger->info("rtgi: 命中面材质表 = 统一 MaterialLobes 静态派生（命中处采 baseColorTexture/ORM 后"
+					 "重派生；含资产 wet_film；仍不含 normal/顶点色/空间 wet），baseColorFactor 纯白 {} / {} 个实例",
 			white, colors.size());
 	}
 	// M1：命中处的几何访问表（与颜色表同序；长度校验在 RtgiBake::run）

@@ -9,9 +9,9 @@
 //   ② MASK alpha-test 拒绝后从 t+ε 重打的循环（上界/ε = `rtgi_probe_grid.slang` 的
 //      `kRtgiMaskMaxAttempts` / `kRtgiMaskRayEpsilon`）与 `g_maskStats` / `g_hitCounter`
 //      的原子记账口径；
-//   ③ 命中处 UV（`rtgiHitUv`）、重心重建残差、baseColor 纹理 tint（`rtgiMaskTexel` +
-//      `Texture2D::Load`）、静态材质表读取（`g_colors[idx]`）、`rtgiHitNormal`、
-//      `applyWetSurface` 湿面调制；
+//   ③ 命中处 UV（`rtgiHitUv`）、重心重建残差、baseColor 纹理采样（albedo 颜色 + MASK alpha，
+//      `rtgiMaskTexel` + `Texture2D::Load`）、ORM 采样、静态材质表读取（`g_colors[idx]`）、
+//      `rtgiHitNormal`、`applyWetSurface` 湿面调制；
 //   ④ `rtgiHitRadiance`（基准单弹射）与场 `lambertOutgoing`（修正轮 / C2c-2 命中面读已安装
 //      F_k）的**出射分支**（`rtgiShadeBakeHit`）。
 // 漫反射烘焙（`rtgi_probe_grid.comp.slang`）与 C2c-2 镜面烘焙只调本模块这一份；两边各抄一份
@@ -46,7 +46,7 @@ import rtgi_hit;         // rtgiHitNormal / rtgiHitUv（命中几何与 UV 的�
 import rtgi_hit_lighting;  // rtgiHitRadiance（基准单弹射命中面出射辐亮度）
 import rtgi_units;       // lambertOutgoing（场分支的 π 唯一出处）
 import wet_surface;      // applyWetSurface / WetSurfaceParams / WetSurfaceInput（湿面调制）
-import rtgi_hit_material;  // rtgiHitSurfaceMaterial（ORM → 统一 MaterialLobes 单点派生）
+import rtgi_hit_material;  // rtgiHitSurfaceMaterial（baseColor/ORM → 统一 MaterialLobes 单点派生）
 import material_transport;  // SurfaceMaterial（命中面派生切片）
 
 // ── 搬入的 binding 声明（号/名与旧 `rtgi_probe_grid.comp.slang` 逐字一致）──────────────
@@ -107,7 +107,7 @@ struct RtgiBakeHit
     float baryResidual; // |P − 重心重建 P|（米；miss/越界 = 0）
     float3 P;           // 命中点（RT 原点空间；miss = 0）
     float3 N;           // 命中点几何法向（经 wet 调制；miss/越界 = 0）
-    float3 diffuseBase; // 命中面漫反射基色（静态材质表经 ORM 派生 + wet 调制；miss/越界 = 0）
+    float3 diffuseBase; // 命中面漫反射基色（静态材质表经 baseColor/ORM 派生 + wet 调制；miss/越界 = 0）
 };
 
 /// 沿一条射线做 MASK 重打 + 命中着色准备（逐字搬自 `rtgi_probe_grid.comp.slang` 主循环）。
@@ -189,14 +189,14 @@ RtgiBakeHit rtgiTraceBakeHit(RayDesc rd, uint rayFlags, uint instanceCount,
             const float3 Pl = mul(q.CommittedWorldToObject3x4(), float4(P, 1.0));
             const float3 Pb = (1.0 - bc.x - bc.y) * p0 + bc.x * p1 + bc.y * p2;
             resid = length(Pb - Pl);
-            // A3c-4：命中面 baseColor 纹理（仅 MASK alpha-test）+ ORM 纹理采样（UV 采样；
+            // A3c-4：命中面 baseColor 纹理（albedo 颜色 + MASK alpha）+ ORM 纹理采样（UV 采样；
             // 无纹理 = 白，回落 factor）。SH9 体场当前只做 Lambert，ORM 决定命中面的
             // metallic/roughness 路由（bistro 131/132 factor=1 但真实 metallic 在 ORM.B=0）。
             const RtgiProbeGridMask m0 = g_masks[idx];
-            if (m0.isMask != 0u && m0.textureId != 0xFFFFFFFFu)
+            if (m0.textureId != 0xFFFFFFFFu)
             {
-                // baseColorTexture 在本路径只剩 MASK alpha-test 用途（命中能量取静态
-                // baseColorFactor；理由见 rtgi_hit_material.slang 文件头）。
+                // baseColorTexture 一次采样同时供 MASK alpha-test 与命中面 albedo
+                //（`rtgi_hit_material.slang` 乘 baseColorFactor），非 MASK 也要采。
                 // 索引必须 NonUniform（逐 lane 纹理下标；同 MASK 分支理由）。
                 const uint texId = NonUniformResourceIndex(m0.textureId);
                 uint tw = 1u, th = 1u;
@@ -247,7 +247,7 @@ RtgiBakeHit rtgiTraceBakeHit(RayDesc rd, uint rayFlags, uint instanceCount,
             const RtgiProbeGridColor c = g_colors[idx];
             float3 hitN = rtgiHitNormal(g_instances, instanceCount, idx,
                 q.CommittedPrimitiveIndex(), rd.Direction, q.CommittedObjectToWorld3x4());
-            const SurfaceMaterial hitMat = rtgiHitSurfaceMaterial(c, ormTexel);
+            const SurfaceMaterial hitMat = rtgiHitSurfaceMaterial(c, baseTexel.rgb, ormTexel);
             float3 diffuseBase = hitMat.diffuseBase;
             // A3c 收尾：先 wet_surface 调制 diffuseBase 与 hitN，再算 envE / 直光 / 体场采样。
             // P 住 RT 原点空间 ⟹ 图案自变量 = P + (rtOrigin − wetSceneAnchor)（与 deferred

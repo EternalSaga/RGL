@@ -91,7 +91,7 @@ import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍�
 import material_transport;  // A3c：SurfaceMaterial / MaterialCompatibility 传输契约
 import material_surface; // A3c：G-buffer 事实 + ObjectMaterialExt → 统一派生 SurfaceMaterial
 import wet_surface;      // A3c 收尾：命中面全局 WetTuning 调制（与 deferred/烘焙共享同一算式）
-import rtgi_hit_material;  // 命中面 ORM 纹理 → 统一 MaterialLobes 单点派生
+import rtgi_hit_material;  // 命中面 baseColor/ORM 纹理 → 统一 MaterialLobes 单点派生
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 9 个 4B 槽、零 padding。尺寸契约单一落点 = `rgl_reflect_compute_push` 的生成物
@@ -339,6 +339,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         // —— 两处各算一次就是两个判据，而"同一个表达式写两遍"本身就是漂移的入口。
         bool hitGeometry = false;
         uint hitIndex = 0u;
+        float4 baseTexel = float4(1.0, 1.0, 1.0, 1.0);
         float4 ormTexel = float4(1.0, 1.0, 1.0, 1.0);
         // MASK alpha-test 拒绝后从 t+ε **重打**（与烘焙 `rtgi_probe_grid.comp.slang` 同口径，
         // 上界与 ε 走 `rtgi_probe_grid.slang` 的共享常量；超过上界按 miss/sky 处理）。
@@ -355,26 +356,29 @@ void main(uint3 tid : SV_DispatchThreadID)
             if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
                 break;
             const uint idx = q.CommittedInstanceIndex();
-            // MASK 判定（baseColor alpha）与 ORM 共用同一次 UV（不重复算命中 UV）。
+            // baseColor（albedo 颜色 + MASK alpha）与 ORM 共用同一次 UV（不重复算命中 UV）。
             bool accept = true;
+            float4 thisBase = float4(1.0, 1.0, 1.0, 1.0);
             float4 thisOrm = float4(1.0, 1.0, 1.0, 1.0);
             if (idx < push.instanceCount)
             {
                 const RtgiProbeGridMask m = g_masks[idx];
-                const bool hasMaskTex = m.isMask != 0u && m.textureId != 0xFFFFFFFFu;
+                const bool hasBaseTex = m.textureId != 0xFFFFFFFFu;
                 const bool hasOrm = m.ormTextureId != 0xFFFFFFFFu;
-                if (hasMaskTex || hasOrm)
+                if (hasBaseTex || hasOrm)
                 {
                     const float2 hitUv = rtgiHitUv(g_instances, push.instanceCount, idx,
                         q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics());
-                    if (hasMaskTex)
+                    if (hasBaseTex)
                     {
+                        // 非 MASK 也要采：rgb 进命中面 albedo（factor × texel），alpha 只对
+                        // MASK 做 alpha-test（rtgiMaskAccept 自身短路非 MASK）。
                         const uint texId = NonUniformResourceIndex(m.textureId);
                         uint tw = 1u, th = 1u;
                         g_textures[texId].GetDimensions(tw, th);
                         const int2 pix = rtgiMaskTexel(hitUv, tw, th);
-                        const float4 baseTexel = g_textures[texId].Load(int3(pix, 0));
-                        accept = rtgiMaskAccept(m, baseTexel.a);
+                        thisBase = g_textures[texId].Load(int3(pix, 0));
+                        accept = rtgiMaskAccept(m, thisBase.a);
                     }
                     if (hasOrm)
                     {
@@ -396,6 +400,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             hitNrm = rtgiHitNormal(g_instances, push.instanceCount, idx,
                 q.CommittedPrimitiveIndex(), rd.Direction, q.CommittedObjectToWorld3x4());
             hitIndex = idx;
+            baseTexel = thisBase;
             ormTexel = thisOrm;
             break;
         }
@@ -409,7 +414,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             // A3c：命中面出射用统一派生的静态 diffuseBase（不再把 baseColorFactor 当 Lambert albedo）；
             // 当前 SH9 体场传输只支持 Lambert，镜面/透射光瓣不在此路径假装支持。
             const RtgiProbeGridColor hitCol = g_colors[hitIndex];
-            const SurfaceMaterial hitMat = rtgiHitSurfaceMaterial(hitCol, ormTexel);
+            const SurfaceMaterial hitMat = rtgiHitSurfaceMaterial(hitCol, baseTexel.rgb, ormTexel);
             float3 diffuseBase = hitMat.diffuseBase;
             // 命中点回**渲染相对空间**：灯位置住那里（writeGpuLight 的 toRelative），而
             // hitPos 住 RT 空间（rd.Origin = P_rt）。法向是方向量，平移不变，不用换。
