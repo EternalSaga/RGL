@@ -114,5 +114,42 @@ function emit_event(name) end
 ---@param z number
 function emit_event_at(name, x, y, z) end
 
+---@param id string
+---@param caster_x number
+---@param caster_y number
+---@param caster_z number
+---@param caster_yaw number
+---@param target_x number
+---@param target_y number
+---@param target_z number
+---@param target_yaw number
+---@return number|nil value, Err|nil err
+function play_vfx(id, caster_x, caster_y, caster_z, caster_yaw, target_x, target_y, target_z, target_yaw) end
+
+---@param handle number
+---@return number|nil value, Err|nil err
+function vfx_duration(handle) end
+
+---@param handle number
+---@param name string
+---@return number|nil value, Err|nil err
+function vfx_marker(handle, name) end
+
+---@param handle number
+---@return true|nil ok, Err|nil err
+function vfx_cancel(handle) end
+
+---@param handle number
+---@return true|nil ok, Err|nil err
+function vfx_skip(handle) end
+
+---@param paused boolean
+---@return true|nil ok, Err|nil err
+function vfx_set_paused(paused) end
+
+---@param scale number
+---@return true|nil ok, Err|nil err
+function vfx_set_time_scale(scale) end
+
 ---@param msg string
 function log(msg) end

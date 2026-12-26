@@ -230,7 +230,7 @@ def history_scan(verbose: bool) -> int:
         if len(hits) > 200:
             print(f"  … 另有 {len(hits) - 200} 条")
         print(f"[cleanroom --history] 🔴 {len(hits)} 处命中。清理路线 → "
-              f"docs/cleanroom_history_scrub.md")
+              f"git:docs/cleanroom_history_scrub.md（原文已删，见 git 历史）")
         return 1
     return 0
 

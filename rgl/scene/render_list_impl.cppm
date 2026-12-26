@@ -465,6 +465,28 @@ Light fillLightData(entt::registry& rg, const glm::dvec3& cameraPosition,
 		if (diSlotWanted && L.index < nLights)
 			diSlot[L.index] = L;
 	});
+	// VFX 闪光灯（P3-c）：从 registry ctx 读活动闪光，作为**额外点光**追加在场景灯之后。
+	// 不进 ECS Light（不抢 index / 不进 simHash）；门关无 ctx 键 = 零追加、逐位不变。
+	// 点光分家同场景点光：pointLightsViaDi=true 时只进 DI 数组，否则进前向 + DI 两份。
+	if (const auto* flashes = rg.ctx().find<VfxFlashLights>(); flashes != nullptr) {
+		const size_t count = std::min<size_t>(flashes->lights.size(), kVfxMaxFlashLights);
+		for (size_t i = 0; i < count; ++i) {
+			const VfxFlashLight& flash = flashes->lights[i];
+			const float effectiveIntensity = vfxFlashLightIntensity(flash);
+			if (!(effectiveIntensity > 0.0f) || !(flash.range > 0.0f))
+				continue;
+			Light L = zeroLight;
+			L.position = flash.position;
+			L.color = flash.color;
+			L.intensity = effectiveIntensity;
+			L.range = flash.range;
+			L.type = 1u;
+			L.radius = 0.0f;
+			if (!pointLightsViaDi)
+				lightSlot.push_back(L);
+			diSlot.push_back(L);
+		}
+	}
 	// eyePos 是 scene data @12 的 **float 契约**（SceneLight::eyePos，反射生成物钉布局）：
 	// 相对坐标批 4 第二刀起落库的是**相机相对渲染原点**的位置——减法只由 toRelative 做
 	// （点版重载，double 域先减、一次性收窄，顺序承重的论证在 coordinate_rebase.cppm）。
@@ -474,14 +496,14 @@ Light fillLightData(entt::registry& rg, const glm::dvec3& cameraPosition,
 	out.sceneData.light = SceneLight{glm::normalize(primary.direction),
 		toRelative(cameraPosition, origin),
 		primary.color * primary.intensity, primary.ambient};
-	out.sceneData.lightCount = nLights;
-	out.sceneData.lightArray.resize(nLights);
-	for (uint32_t i = 0; i < nLights; ++i)
+	out.sceneData.lightCount = static_cast<uint32_t>(lightSlot.size());
+	out.sceneData.lightArray.resize(lightSlot.size());
+	for (size_t i = 0; i < lightSlot.size(); ++i)
 		writeGpuLight(lightSlot[i], origin, out.sceneData.lightArray[i]);
 	// DI 独立数组：同一下标空间、同容量；每帧 resize + 全量重写（不留上帧残值）。
-	out.sceneData.diLightCount = nLights;
-	out.sceneData.diLightArray.resize(nLights);
-	for (uint32_t i = 0; i < nLights; ++i)
+	out.sceneData.diLightCount = static_cast<uint32_t>(diSlot.size());
+	out.sceneData.diLightArray.resize(diSlot.size());
+	for (size_t i = 0; i < diSlot.size(); ++i)
 		writeGpuLight(diSlot[i], origin, out.sceneData.diLightArray[i]);
 	return primary;
 }

@@ -7,8 +7,8 @@ module;
  * play_script 的实现分区（module play_script:impl;）。
  *
  * 这里放三样东西（职责边界见 `play_script.cppm` 文件头）：
- * 1. **FFI 词汇表**：`PlayVec3` / `PlayError` + 全部 19 条 extern（18 条带 context：查询、
- *    写状态、发语义事件；外加无 context 的 `log` 一条）；
+ * 1. **FFI 词汇表**：`PlayVec3` / `PlayError` + 全部 30 条 extern（29 条带 context：查询、
+ *    写状态、发语义事件、VFX 播放/查询/时钟；外加无 context 的 `log` 一条）；
  * 2. **宿主上下文**：经 lua_cpp 的 `Extern(name, context, fn)` 携带，**没有文件静态指针**；
  * 3. **State 生命周期**：装载脚本、取入口句柄、每帧 `call(on_frame, …)`。
  *
@@ -20,6 +20,8 @@ module;
 module play_script:impl;
 
 import play_script;      // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import :context;         // 共享 FFI 值类型/宿主上下文/守卫（拆出守 500 行护栏）
+import :vfx_ffi;         // 7 条 VFX extern 实现（注册表仍在本文件）
 import rlstd;
 import lua.embed;
 import scene_context;    // Transform / MeshRef / SceneAnimation / AnimationState
@@ -34,68 +36,12 @@ import rllogger;
 
 namespace RGL {
 
-/**
- * 脚本侧 Vec3（12B 平凡聚合体，字段 float —— lua_cpp 的硬约束：`Aggregate` 必须放得进
- * `Value` 的 16B payload，三个 double 是 24B 会被 static_assert 挡下）。
- *
- * 精度账（为什么读方向用 float 够用、写方向仍然是 double）：
- *  - 读（`cell_center` / `hero_position` / `chest_position`）走本类型：村庄图 unit=0.5、
- *    origin=-8 ⟹ 所有格心都是 0.25 的倍数 = **二进制精确值**，float 存它零误差；
- *    即便换成不凑巧的 origin，误差量级 1e-7 m 也远低于任何像素可分辨位移；
- *  - 写（`set_hero_pose`）的参数是四个 double，**不经**本类型 ⟹ 脚本算出来的插值位置
- *    原样落进 `Transform.absolute`，逐帧推进的确定性不靠这份 float。
- */
-struct PlayVec3 {
-	float x = 0.0f;
-	float y = 0.0f;
-	float z = 0.0f;
-};
-
-/** 脚本侧错误码（`Result` 的 E；失败给 `(nil, code)`）。 */
-enum class PlayError : int32_t {
-	none = 0,
-	notReady = 1,       ///< 宿主上下文没就位（脚本在 load/frame 之外被调用）
-	badCell = 2,        ///< 格号越界或图不在
-	badEntity = 3,      ///< hero/chest 实体不存在或缺 Transform
-	noAnimation = 4,    ///< 实体缺 AnimationState（装配方没挂组件）
-	badArg = 5,         ///< 参数不可用（例如非有限数）
-	scriptError = 6,    ///< 实体脚本分发失败（脚本运行期错误/未装载）
-};
-
-using VoidResult = lua::ffi::Result<void, PlayError>;
-using VecResult = lua::ffi::Result<PlayVec3, PlayError>;
-
-/**
- * 脚本 extern 的宿主上下文。lua_cpp 的 `Extern(name, C&, R(*)(C&, A...))` 把它装进闭包的
- * 一个 upvalue，**脚本可见签名里没有它**（契约清单只多一个 `has_context`）。
- *
- * 生命周期：context 必须活过 State（这里是 `PlayScript::Impl` 的成员，同生共死）。
- * `targets` 按值持有一份（含整图的 `shared_ptr`）⟹ 不依赖装配方的 ctx 桶是否搬家。
- * 单线程：与 VM 同规，不做同步。
- */
-struct PlayScriptContext {
-	entt::registry* rg = nullptr;
-	PlayTargets targets;
-	uint64_t stepIndex = 0;  ///< 本帧步号（写 AnimationState::startStep 的零点）
-};
-
 namespace {
-
-/** 宿主上下文是否就位（脚本只在本模块的 load/frame 内运行；不在内 = FFI 调用失败）。 */
-[[nodiscard]] bool ready(const PlayScriptContext& ctx) {
-	return ctx.rg != nullptr && ctx.targets.map != nullptr;
-}
 
 /** 实体是否还能写（有效 + 有 Transform）。 */
 [[nodiscard]] bool entityReady(const PlayScriptContext& ctx, entt::entity e) {
 	return ready(ctx) && e != entt::null && ctx.rg->valid(e) && ctx.rg->all_of<Transform>(e);
 }
-
-/** `Result<void,E>` 成功（Lua 侧是 `true`，不是 0 个值）。 */
-[[nodiscard]] VoidResult voidOk() { return VoidResult::ok(); }
-
-/** `Result<void,E>` 失败（Lua 侧是 `(nil, code)`）。 */
-[[nodiscard]] VoidResult voidFail(PlayError error) { return VoidResult::fail(error); }
 
 /** 世界矩阵的平移列 → 脚本 Vec3（double 世界米 → float 落库；精度账见 `PlayVec3` 注释）。 */
 [[nodiscard]] PlayVec3 translationOf(const glm::dmat4& m) {
@@ -465,6 +411,13 @@ void registerFfi(lua::embed::State& state, PlayScriptContext& context) {
 	state.Extern("set_chest_animation", context, &ffiSetChestAnimation);
 	state.Extern("emit_event", context, &ffiEmitEvent);
 	state.Extern("emit_event_at", context, &ffiEmitEventAt);
+	state.Extern("play_vfx", context, &ffiPlayVfx);
+	state.Extern("vfx_duration", context, &ffiVfxDuration);
+	state.Extern("vfx_marker", context, &ffiVfxMarker);
+	state.Extern("vfx_cancel", context, &ffiVfxCancel);
+	state.Extern("vfx_skip", context, &ffiVfxSkip);
+	state.Extern("vfx_set_paused", context, &ffiVfxSetPaused);
+	state.Extern("vfx_set_time_scale", context, &ffiVfxSetTimeScale);
 	state.Extern("log", &ffiLog);
 }
 

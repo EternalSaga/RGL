@@ -135,6 +135,40 @@ void emit_event(PlayScriptContext& ctx, std::string_view name);
 /// @return 无
 void emit_event_at(PlayScriptContext& ctx, std::string_view name, double x, double y, double z);
 
+// ─── VFX 粒子特效（经 registry ctx 的 VfxRuntime；vfx 门关 = vfxUnavailable）──────────
+
+/// 播放一个特效实例；锚点坐标为绝对层世界米，yaw 为绕 +Y 度（与 VfxAnchor 同约定）。
+/// @ffi string:external-id data/vfx/<id>.rgl.lua 效果描述符
+/// @return number | nil, Err
+void play_vfx(PlayScriptContext& ctx, std::string_view id, double caster_x, double caster_y,
+	double caster_z, double caster_yaw, double target_x, double target_y, double target_z,
+	double target_yaw);
+
+/// 实例描述符的效果时长（秒）。
+/// @return number | nil, Err
+void vfx_duration(PlayScriptContext& ctx, double handle);
+
+/// 查实例的 marker 时刻（秒）；name 首版只认 release / hit / end。
+/// @ffi string:external-id data/vfx 描述符 markers（首版 release/hit/end）
+/// @return number | nil, Err
+void vfx_marker(PlayScriptContext& ctx, double handle, std::string_view name);
+
+/// 取消实例（立即回收，不发任何 marker/light_flash 事件）。
+/// @return true | nil, Err
+void vfx_cancel(PlayScriptContext& ctx, double handle);
+
+/// 跳过实例（oneshot 补发未跨越事件含 hit 后回收；loop 等价取消且不发事件）。
+/// @return true | nil, Err
+void vfx_skip(PlayScriptContext& ctx, double handle);
+
+/// 暂停/恢复 VFX 展示时钟（runtime 级；暂停时有效 dt = 0）。
+/// @return true | nil, Err
+void vfx_set_paused(PlayScriptContext& ctx, bool paused);
+
+/// 设置 VFX 展示时钟倍速（runtime 级；0 冻结，1 实时；非有限或 <0 拒绝不夹取）。
+/// @return true | nil, Err
+void vfx_set_time_scale(PlayScriptContext& ctx, double scale);
+
 /// 把脚本日志接进引擎日志（脚本层不碰 stdio）。**无 context**（纯函数）。
 /// @ffi string:freeform 日志消息是人类可读文本，没有机器语义。
 /// @return 无

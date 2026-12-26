@@ -17,6 +17,7 @@ module vfx_runtime:impl;
 
 import vfx_runtime;  // clang 不给分区 impl unit 隐式 import 主接口——必须显式
 import :timeline;
+import :events;      // 事件跨越/闪光位置（纯函数分区，:impl 只负责追加到 pendingEvents）
 import rlstd;
 import rllogger;
 import vfx_descriptor;
@@ -106,6 +107,11 @@ struct VfxRuntime::Impl {
 	double lastDt = 0.0;
 	glm::dvec3 lastRenderOrigin{0.0};
 
+	// 展示时钟（runtime 级）与待取事件（drainEvents 取走即清空）。
+	bool pausedClock = false;
+	double clockScale = 1.0;
+	VfxEvents pendingEvents;
+
 	Impl(std::string dir) : descriptorDir(std::move(dir)) {
 		freeIntervals.push_back(SlotInterval{0, kVfxMaxParticles});
 		freeEmitterSlots.reserve(kVfxMaxEmitters);
@@ -183,6 +189,13 @@ struct VfxRuntime::Impl {
 		auto [it, inserted] = descriptors.emplace(std::string(id), std::move(*loaded));
 		(void)inserted;
 		return &it->second;
+	}
+
+	// ── 事件发射 ────────────────────────────────────────────────────────────
+	/** 在窗口 `(prev,cur]` 内发射 marker 跨越与 light_flash 事件（纯函数在 :events）。 */
+	void advanceEvents(const Instance& inst, double prev, double cur) {
+		vfxEvents::emitCrossings(*inst.descriptor, inst.handle, inst.anchors, prev, cur,
+			pendingEvents);
 	}
 
 	// ── 实例生命周期 ─────────────────────────────────────────────────────────
@@ -400,7 +413,8 @@ struct VfxRuntime::Impl {
 
 	/** 推进一帧（契约见接口 update 的注释）。 */
 	void update(double dt, const glm::dvec3& renderOrigin) {
-		lastDt = std::max(dt, 0.0);
+		const double clamped = std::max(dt, 0.0);
+		lastDt = pausedClock ? 0.0 : clamped * clockScale;
 		lastRenderOrigin = renderOrigin;
 		// ① 上一帧到期的实例先回收（它已经在上一帧画过最后一批粒子）。
 		for (auto it = instances.begin(); it != instances.end();) {
@@ -422,6 +436,7 @@ struct VfxRuntime::Impl {
 			inst.frameEmitted = 0;
 			const double prev = inst.rawTime;
 			const double cur = prev + lastDt;
+			advanceEvents(inst, prev, cur);
 			advanceEmitters(inst, prev, cur);
 			inst.rawTime = cur;
 			++inst.frameIndex;
@@ -474,10 +489,51 @@ bool VfxRuntime::stop(uint64_t handle) {
 	return false;
 }
 
+bool VfxRuntime::skip(uint64_t handle) {
+	for (auto it = impl->instances.begin(); it != impl->instances.end(); ++it) {
+		if (it->handle != handle)
+			continue;
+		Instance& inst = *it;
+		if (inst.finished)
+			return false;
+		if (inst.descriptor->mode == VfxMode::OneShot) {
+			const double duration = inst.descriptor->duration;
+			if (duration > inst.rawTime)
+				impl->advanceEvents(inst, inst.rawTime, duration);
+		}
+		// loop 跳过 = 直接停止、不发事件（advanceEvents 只在 oneshot 分支调用）。
+		impl->releaseInstance(inst);
+		impl->instances.erase(it);
+		return true;
+	}
+	return false;
+}
+
 void VfxRuntime::clear() {
 	for (const Instance& inst : impl->instances)
 		impl->releaseInstance(inst);
 	impl->instances.clear();
+	impl->pendingEvents = VfxEvents{};
+}
+
+void VfxRuntime::setPaused(bool paused) { impl->pausedClock = paused; }
+
+bool VfxRuntime::paused() const { return impl->pausedClock; }
+
+std::expected<void, std::string> VfxRuntime::setTimeScale(double scale) {
+	if (!std::isfinite(scale) || scale < 0.0)
+		return std::unexpected("vfx: time scale must be finite and >= 0, got "
+			+ std::to_string(scale));
+	impl->clockScale = scale;
+	return {};
+}
+
+double VfxRuntime::timeScale() const { return impl->clockScale; }
+
+VfxEvents VfxRuntime::drainEvents() {
+	VfxEvents drained = std::move(impl->pendingEvents);
+	impl->pendingEvents = VfxEvents{};
+	return drained;
 }
 
 void VfxRuntime::update(const VfxFrameUpdate& frameUpdate) {
@@ -504,6 +560,13 @@ bool VfxRuntime::isPlaying(uint64_t handle) const {
 const VfxDescriptor* VfxRuntime::findDescriptor(std::string_view id) const {
 	const auto it = impl->descriptors.find(id);
 	return it == impl->descriptors.end() ? nullptr : &it->second;
+}
+
+const VfxDescriptor* VfxRuntime::instanceDescriptor(uint64_t handle) const {
+	for (const Instance& inst : impl->instances)
+		if (inst.handle == handle && !inst.finished)
+			return inst.descriptor;
+	return nullptr;
 }
 
 }  // namespace RGL

@@ -3,6 +3,7 @@ module;
 #include <glm/glm.hpp>             // 值类型与 glm::length（import 不传递）
 #include <filesystem>             // loop 用例的临时目录（STL_GMF_EXCEPTIONS 允许）
 #include <fstream>                // 读夹具 / 写临时副本
+#include <limits>                 // 非法倍速（NaN）用例
 #include <sstream>                // 读整份夹具文本
 
 /**
@@ -10,7 +11,7 @@ module;
  *
  * ## 被测
  *
- * `rgl/scene/vfx_runtime.cppm`（接口）+ 两个分区：`:timeline`（区间积分 / burst 跨越 /
+ * `rgl/base/vfx_runtime.cppm`（接口）+ 两个分区：`:timeline`（区间积分 / burst 跨越 /
  * 仿射合成 / LUT 烘焙 / 枚举映射 / 种子）与 `:impl`（实例 / 槽位 / 表 / 每帧推进）。
  *
  * ## 期望值出处（独立于被测实现）
@@ -37,6 +38,16 @@ module;
  * - M4 LUT x 错位（x 用 i/N 而不是 i/(N−1)）：末采样 x≠1 ⟹「LUT 与采样器逐点一致」红。
  * - M5 实例结束不换代（release 不递增 generation）：旧粒子世代仍匹配
  *   ⟹「复用后世代递增」红。
+ * - M6 marker/事件重复触发（跨越判据边界松开，例如 `at >= prev`）：release/hit 重复
+ *   ⟹「marker 跨越各恰好一次」红。
+ * - M7 skip 不补发事件 / 从 0 重放 / 不立即回收：hit 缺、release 重复或活动数非零
+ *   ⟹「skip 补发 hit 恰好一次且立即回收」红。
+ * - M8 暂停不冻结有效 dt：暂停帧 dtSeconds≠0 或仍有发射/事件
+ *   ⟹「暂停冻结展示时钟」红。
+ * - M9 倍速未乘进有效 dt / 未写 output.dtSeconds：总发射与末端采样偏离
+ *   ⟹「2× 与 1× 同效果时间一致」红。
+ * - M10 light_flash 位置漏转 yaw / between 不按 u 插值 ⟹「闪光位置闭式」红。
+ * - M11 stop/clear 走 skip 路径补发事件 ⟹「取消零事件」红。
  */
 
 export module test_vfx_runtime;
@@ -118,6 +129,73 @@ double expectedPerCycle(const VfxDescriptor& descriptor) {
 
 /** 夹具目录。 */
 std::filesystem::path fixtureDir() { return std::filesystem::path{RGL_VFX_FIXTURE_DIR}; }
+
+/** 统计某 marker 事件条数。 */
+size_t countMarker(const VfxEvents& events, std::string_view name) {
+	size_t n = 0;
+	for (const VfxMarkerEvent& m : events.markers)
+		if (m.marker == name)
+			++n;
+	return n;
+}
+
+/** 按 marker 名查一条 light_flash 事件（缺失 = nullptr）。 */
+const VfxLightFlashEvent* findFlash(const VfxEvents& events, std::string_view marker) {
+	for (const VfxLightFlashEvent& f : events.lightFlashes)
+		if (f.marker == marker)
+			return &f;
+	return nullptr;
+}
+
+/** 临时 flash 探针夹具：三枚 light_flash（caster/target/between）各一枚事件。 */
+std::filesystem::path makeFlashProbeFixtureDir() {
+	const std::filesystem::path dir = std::filesystem::temp_directory_path()
+		/ "rgl_test_vfx_runtime_flash_probe";
+	std::filesystem::create_directories(dir);
+	std::ofstream out{dir / "flash_probe.rgl.lua"};
+	REQUIRE(out.good());
+	out << R"(return {
+    format = 1,
+    id = "flash_probe",
+    mode = "oneshot",
+    duration = 1.0,
+    budget = { maxParticles = 32 },
+    markers = {
+        release = 0.1,
+        hit = 0.5,
+        ["end"] = 1.0,
+        caster_flash = 0.2,
+        target_flash = 0.4,
+        path_flash = 0.6,
+    },
+    events = {
+        caster_flash = { kind = "light_flash", space = "caster", offset = { 1.0, 0.0, 0.0 },
+                         color = { 1.0, 0.0, 0.0 }, intensity = 1.0, range = 2.0, duration = 0.1 },
+        target_flash = { kind = "light_flash", space = "target", offset = { 0.0, 1.0, 2.0 },
+                         color = { 0.0, 1.0, 0.0 }, intensity = 2.0, range = 3.0, duration = 0.2 },
+        path_flash = { kind = "light_flash", space = "between", offset = { 0.0, 0.0, 0.0 },
+                       color = { 0.0, 0.0, 1.0 }, intensity = 3.0, range = 4.0, duration = 0.3 },
+    },
+    emitters = {
+        {
+            id = "e",
+            space = "caster",
+            shape = "billboard",
+            material = "spark",
+            lifetime = 0.5,
+            speed = 1.0,
+            spread = { angle = 30.0, radius = 0.1 },
+            overLife = {
+                size = { { t = 0.0, v = 0.1 }, { t = 1.0, v = 0.01 } },
+                color = { { t = 0.0, v = { 1.0, 1.0, 1.0, 1.0 } }, { t = 1.0, v = { 0.5, 0.5, 0.5, 0.0 } } },
+            },
+            track = { { t = 0.0, pos = { 0.0, 0.0, 0.0 }, rot = { 0.0, 0.0, 0.0, 1.0 }, scale = { 1.0, 1.0, 1.0 } } },
+        },
+    },
+}
+)";
+	return dir;
+}
 
 /** 把夹具文本里的 oneshot 换成 loop 的临时副本目录（真 loader 路径，只改一个值）。 */
 std::filesystem::path makeLoopFixtureDir() {
@@ -426,6 +504,266 @@ TEST_CASE("vfx_runtime：未知 id 显式报错（点名 id 与路径），不�
 	CHECK(bad.error().find("no_such_effect.rgl.lua") != std::string::npos);
 	CHECK(runtime.activeInstanceCount() == 0);
 	CHECK(runtime.findDescriptor("no_such_effect") == nullptr);
+}
+
+TEST_CASE("vfx_runtime：marker 跨越各恰好一次 + light_flash 事件内容（drain 即清空）") {
+	VfxRuntime runtime{fixtureDir().string()};
+	REQUIRE(runtime.play("fireball", makeAnchors()).has_value());
+	for (int frame = 0; frame < 14; ++frame)
+		step(runtime, 0.1);  // 1.4 s > duration 1.2 s
+	const VfxEvents events = runtime.drainEvents();
+	REQUIRE(events.markers.size() == 3u);
+	CHECK(countMarker(events, "release") == 1);
+	CHECK(countMarker(events, "hit") == 1);
+	CHECK(countMarker(events, "end") == 1);
+	CHECK(events.markers[0].marker == "release");
+	CHECK(events.markers[0].atSeconds == doctest::Approx(0.2));
+	CHECK(events.markers[0].position.x == doctest::Approx(0.0));  // release = caster (0,0,0)
+	CHECK(events.markers[0].position.z == doctest::Approx(0.0));
+	CHECK(events.markers[1].marker == "hit");
+	CHECK(events.markers[1].atSeconds == doctest::Approx(0.6));
+	CHECK(events.markers[1].position.x == doctest::Approx(3.0));  // hit = target (3,0,4)
+	CHECK(events.markers[1].position.z == doctest::Approx(4.0));
+	CHECK(events.markers[2].marker == "end");
+	CHECK(events.markers[2].atSeconds == doctest::Approx(1.2));
+	CHECK(events.markers[2].position.x == doctest::Approx(3.0));  // end = target
+	REQUIRE(events.lightFlashes.size() == 1u);
+	const VfxLightFlashEvent& flash = events.lightFlashes.front();
+	CHECK(flash.marker == "hit");
+	CHECK(flash.id == "fireball");
+	// 夹具：target 锚点 (3,0,4) + offset (0,1,0)（yaw 0）= (3,1,4)。
+	CHECK(flash.position.x == doctest::Approx(3.0));
+	CHECK(flash.position.y == doctest::Approx(1.0));
+	CHECK(flash.position.z == doctest::Approx(4.0));
+	CHECK(flash.color.x == doctest::Approx(1.0));
+	CHECK(flash.color.y == doctest::Approx(0.55));
+	CHECK(flash.color.z == doctest::Approx(0.25));
+	CHECK(flash.intensity == doctest::Approx(8.0));
+	CHECK(flash.range == doctest::Approx(6.0));
+	CHECK(flash.duration == doctest::Approx(0.18));
+	// drain 取走即清空。
+	const VfxEvents second = runtime.drainEvents();
+	CHECK(second.markers.empty());
+	CHECK(second.lightFlashes.empty());
+}
+
+TEST_CASE("vfx_runtime：暂停冻结展示时钟（dt=0、零发射零事件），恢复后总发射不变") {
+	VfxRuntime pausedRt{fixtureDir().string()};
+	VfxRuntime refRt{fixtureDir().string()};
+	REQUIRE(pausedRt.play("fireball", makeAnchors()).has_value());
+	REQUIRE(refRt.play("fireball", makeAnchors()).has_value());
+	uint64_t pausedTotal = 0;
+	uint64_t refTotal = 0;
+	for (int i = 0; i < 3; ++i) {  // t = 0.3：release(0.2) 已跨越
+		pausedTotal += frameTotal(step(pausedRt, 0.1));
+		refTotal += frameTotal(step(refRt, 0.1));
+	}
+	const VfxEvents beforePause = pausedRt.drainEvents();
+	CHECK(countMarker(beforePause, "release") == 1);
+	CHECK(beforePause.lightFlashes.empty());
+	pausedRt.setPaused(true);
+	CHECK(pausedRt.paused());
+	for (int i = 0; i < 10; ++i) {
+		const VfxFrameOutput& out = step(pausedRt, 0.1);
+		CHECK(out.dtSeconds == 0.0f);
+		CHECK(out.spawnCommands.empty());
+	}
+	const VfxEvents duringPause = pausedRt.drainEvents();
+	CHECK(duringPause.markers.empty());
+	CHECK(duringPause.lightFlashes.empty());
+	CHECK(pausedRt.activeInstanceCount() == 1);
+	CHECK(pausedRt.isPlaying(1));  // 首实例句柄 = 1（构造后第一次 play）
+	pausedRt.setPaused(false);
+	CHECK_FALSE(pausedRt.paused());
+	for (int i = 0; i < 12; ++i) {
+		pausedTotal += frameTotal(step(pausedRt, 0.1));
+		refTotal += frameTotal(step(refRt, 0.1));
+	}
+	// 暂停帧零有效时间 ⟹ 与不暂停的参考运行总发射逐颗一致。
+	CHECK(pausedTotal == refTotal);
+	const VfxEvents afterPause = pausedRt.drainEvents();
+	CHECK(countMarker(afterPause, "release") == 0);  // 暂停前已发过，不重发
+	CHECK(countMarker(afterPause, "hit") == 1);
+	CHECK(countMarker(afterPause, "end") == 1);
+	CHECK(afterPause.lightFlashes.size() == 1u);
+}
+
+TEST_CASE("vfx_runtime：倍速时钟（2× 与 1× 同效果时间一致；非法倍速拒绝）") {
+	VfxRuntime slow{fixtureDir().string()};
+	VfxRuntime fast{fixtureDir().string()};
+	REQUIRE(slow.play("fireball", makeAnchors()).has_value());
+	REQUIRE(fast.play("fireball", makeAnchors()).has_value());
+	const auto badNeg = fast.setTimeScale(-0.5);
+	REQUIRE_FALSE(badNeg.has_value());
+	CHECK(badNeg.error().find("time scale") != std::string::npos);
+	const auto badNan = fast.setTimeScale(std::numeric_limits<double>::quiet_NaN());
+	REQUIRE_FALSE(badNan.has_value());
+	CHECK(badNan.error().find("time scale") != std::string::npos);
+	CHECK(fast.timeScale() == doctest::Approx(1.0));  // 非法值不夹取、不改旧值
+	REQUIRE(fast.setTimeScale(2.0).has_value());
+	CHECK(fast.timeScale() == doctest::Approx(2.0));
+
+	uint64_t slowTotal = 0;
+	uint64_t fastTotal = 0;
+	// 两侧有效展示 dt 都是 0.1（slow 1×0.1；fast 2×0.05），12 帧 = 1.2 s = duration。
+	for (int i = 0; i < 12; ++i) {
+		slowTotal += frameTotal(step(slow, 0.1));
+		const VfxFrameOutput& out = step(fast, 0.05);
+		CHECK(out.dtSeconds == doctest::Approx(0.1f).epsilon(1e-5));
+		fastTotal += frameTotal(out);
+	}
+	CHECK(fastTotal == slowTotal);
+	const VfxFrameOutput& slowEnd = slow.output();
+	const VfxFrameOutput& fastEnd = fast.output();
+	REQUIRE(slowEnd.emitterCount == fastEnd.emitterCount);
+	for (uint32_t slot = 0; slot < slowEnd.emitterCount; ++slot) {
+		CHECK(slowEnd.emitters[slot].speed == doctest::Approx(fastEnd.emitters[slot].speed));
+		CHECK(slowEnd.emitters[slot].lifetime
+			== doctest::Approx(fastEnd.emitters[slot].lifetime));
+	}
+	const VfxEvents slowEvents = slow.drainEvents();
+	const VfxEvents fastEvents = fast.drainEvents();
+	for (const char* name : {"release", "hit", "end"}) {
+		CHECK(countMarker(slowEvents, name) == 1);
+		CHECK(countMarker(fastEvents, name) == 1);
+	}
+	CHECK(slowEvents.lightFlashes.size() == 1u);
+	CHECK(fastEvents.lightFlashes.size() == 1u);
+
+	// 倍速 0 = 冻结（允许值，与暂停等价但不改 paused 标志）。
+	VfxRuntime zero{fixtureDir().string()};
+	REQUIRE(zero.play("fireball", makeAnchors()).has_value());
+	REQUIRE(zero.setTimeScale(0.0).has_value());
+	const VfxFrameOutput& frozen = step(zero, 0.1);
+	CHECK(frozen.dtSeconds == 0.0f);
+	CHECK(frozen.spawnCommands.empty());
+	CHECK(zero.drainEvents().markers.empty());
+	CHECK(zero.activeInstanceCount() == 1);
+}
+
+TEST_CASE("vfx_runtime：skip 补发未跨越事件后立即回收；loop skip 不发事件") {
+	VfxRuntime runtime{fixtureDir().string()};
+	const auto handle = runtime.play("fireball", makeAnchors());
+	REQUIRE(handle.has_value());
+	step(runtime, 0.1);
+	step(runtime, 0.1);  // t = 0.2：release 已跨越
+	const VfxEvents before = runtime.drainEvents();
+	CHECK(countMarker(before, "release") == 1);
+	CHECK(countMarker(before, "hit") == 0);
+	CHECK(runtime.skip(*handle));
+	CHECK(runtime.activeInstanceCount() == 0);
+	CHECK_FALSE(runtime.isPlaying(*handle));
+	CHECK_FALSE(runtime.skip(*handle));  // 已回收，旧句柄不复活
+	const VfxEvents after = runtime.drainEvents();
+	CHECK(countMarker(after, "release") == 0);  // 已跨越的不重发
+	CHECK(countMarker(after, "hit") == 1);
+	CHECK(countMarker(after, "end") == 1);
+	REQUIRE(after.lightFlashes.size() == 1u);
+	CHECK(after.lightFlashes[0].marker == "hit");
+	CHECK(after.lightFlashes[0].position.x == doctest::Approx(3.0));
+	CHECK(after.lightFlashes[0].position.y == doctest::Approx(1.0));
+	CHECK(after.lightFlashes[0].position.z == doctest::Approx(4.0));
+	const VfxFrameOutput& out = step(runtime, 0.1);
+	CHECK(out.drawBatches.empty());
+	CHECK(out.spawnCommands.empty());
+
+	// loop：skip = stop，节点事件不发（不补发 hit）。
+	const std::filesystem::path dir = makeLoopFixtureDir();
+	VfxRuntime loopRt{dir.string()};
+	const auto loopHandle = loopRt.play("fireball", makeAnchors());
+	REQUIRE(loopHandle.has_value());
+	step(loopRt, 0.1);  // 先取走正常 update 产生的事件，只盯 skip 自身是否补发
+	(void)loopRt.drainEvents();
+	CHECK(loopRt.skip(*loopHandle));
+	CHECK(loopRt.activeInstanceCount() == 0);
+	const VfxEvents loopEvents = loopRt.drainEvents();
+	CHECK(loopEvents.markers.empty());
+	CHECK(loopEvents.lightFlashes.empty());
+	std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("vfx_runtime：stop/clear 不补发事件（取消零事件）") {
+	VfxRuntime runtime{fixtureDir().string()};
+	const auto handle = runtime.play("fireball", makeAnchors());
+	REQUIRE(handle.has_value());
+	step(runtime, 0.1);  // 未到 release
+	CHECK(runtime.stop(*handle));
+	step(runtime, 0.1);
+	const VfxEvents stopped = runtime.drainEvents();
+	CHECK(stopped.markers.empty());
+	CHECK(stopped.lightFlashes.empty());
+	// stop 不吞已经生成的事件。
+	const auto h2 = runtime.play("fireball", makeAnchors());
+	REQUIRE(h2.has_value());
+	step(runtime, 0.3);  // release 已发
+	CHECK(runtime.stop(*h2));
+	const VfxEvents kept = runtime.drainEvents();
+	CHECK(countMarker(kept, "release") == 1);
+	CHECK(countMarker(kept, "hit") == 0);
+	CHECK(kept.lightFlashes.empty());
+	// clear 也清掉未取事件。
+	const auto h3 = runtime.play("fireball", makeAnchors());
+	REQUIRE(h3.has_value());
+	step(runtime, 0.3);
+	runtime.clear();
+	const VfxEvents cleared = runtime.drainEvents();
+	CHECK(cleared.markers.empty());
+	CHECK(cleared.lightFlashes.empty());
+	CHECK(runtime.activeInstanceCount() == 0);
+}
+
+TEST_CASE("vfx_runtime：light_flash 世界位置 = 锚点 + yaw 旋转 offset（between 沿连线插值）") {
+	const std::filesystem::path dir = makeFlashProbeFixtureDir();
+	VfxRuntime runtime{dir.string()};
+	VfxAnchors anchors;
+	anchors.caster = VfxAnchor{.position = {1.0, 2.0, 3.0}, .yawDeg = 90.0};
+	anchors.target = VfxAnchor{.position = {1.0, 2.0, 7.0}, .yawDeg = 90.0};
+	REQUIRE(runtime.play("flash_probe", anchors).has_value());
+	for (int i = 0; i < 7; ++i)
+		step(runtime, 0.1);  // 0.7 s：三枚事件（0.2/0.4/0.6）全过
+	const VfxEvents events = runtime.drainEvents();
+	REQUIRE(events.lightFlashes.size() == 3u);
+	const VfxLightFlashEvent* caster = findFlash(events, "caster_flash");
+	const VfxLightFlashEvent* target = findFlash(events, "target_flash");
+	const VfxLightFlashEvent* path = findFlash(events, "path_flash");
+	REQUIRE(caster != nullptr);
+	REQUIRE(target != nullptr);
+	REQUIRE(path != nullptr);
+	// yaw 90°：(x,y,z) → (z,y,−x)。
+	// caster (1,2,3) + rot(1,0,0) = (1,2,3) + (0,0,-1) = (1,2,2)。
+	CHECK(caster->position.x == doctest::Approx(1.0));
+	CHECK(caster->position.y == doctest::Approx(2.0));
+	CHECK(caster->position.z == doctest::Approx(2.0));
+	// target (1,2,7) + rot(0,1,2) = (1,2,7) + (2,1,0) = (3,3,7)。
+	CHECK(target->position.x == doctest::Approx(3.0));
+	CHECK(target->position.y == doctest::Approx(3.0));
+	CHECK(target->position.z == doctest::Approx(7.0));
+	// between at=0.6 u=0.6：caster + (target−caster)×0.6 = (1,2,5.4)。
+	CHECK(path->position.x == doctest::Approx(1.0));
+	CHECK(path->position.y == doctest::Approx(2.0));
+	CHECK(path->position.z == doctest::Approx(5.4));
+	// 字段原样带出。
+	CHECK(target->color.y == doctest::Approx(1.0));
+	CHECK(target->intensity == doctest::Approx(2.0));
+	CHECK(target->range == doctest::Approx(3.0));
+	CHECK(target->duration == doctest::Approx(0.2));
+	std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("vfx_runtime：loop 每周期重复 marker 与 light_flash") {
+	const std::filesystem::path dir = makeLoopFixtureDir();
+	VfxRuntime runtime{dir.string()};
+	const auto handle = runtime.play("fireball", makeAnchors());
+	REQUIRE(handle.has_value());
+	for (int frame = 0; frame < 144; ++frame)  // 2.4 s = 两圈
+		step(runtime, 1.0 / 60.0);
+	const VfxEvents events = runtime.drainEvents();
+	CHECK(countMarker(events, "release") == 2);
+	CHECK(countMarker(events, "hit") == 2);
+	CHECK(countMarker(events, "end") == 2);
+	CHECK(events.lightFlashes.size() == 2u);
+	CHECK(runtime.isPlaying(*handle));
+	std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("vfx_runtime：粒子池耗尽显式拒绝（不越界、不静默；区间互不重叠）") {

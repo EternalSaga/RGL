@@ -30,6 +30,8 @@ import mesh_cell_convert;  // planAssetConversion
 import mesh_placement_tool;  // nextPlacementId
 import control_dispatch; // ControlDispatcher / ControlDecision / ControlRequest
 import input_types;      // InputActions（动作层快捷键边沿）
+import vfx_preview;      // VfxPreviewSession（独立预览实例句柄；不写 doc）
+import vfx_runtime;      // VfxRuntime（registry ctx 取；坏 id 错误串原样带回）
 import rllogger;
 
 namespace RGL {
@@ -119,6 +121,8 @@ void CellMapUiDriver::suspendEditorInteraction() {
 	const auto* snapshot = registry.ctx().find<InputSnapshot>();
 	leftHeld = snapshot != nullptr
 		&& snapshot->mouseButtons[static_cast<size_t>(MouseButton::Left)];
+	// 进入试玩 = 退场编辑器预览：停止独立预览实例（不残留到玩法里）。
+	clearVfxPreview();
 }
 
 void CellMapUiDriver::executeCommand(const EditorCommand& command, const ControlRequest& request,
@@ -166,8 +170,42 @@ CommandOutcome CellMapUiDriver::runCommand(const EditorCommand& command) {
 			return commandSetCamera(command);
 		case EditorCommandKind::ConvertSceneAsset:
 			return commandConvertSceneAsset(command);
+		case EditorCommandKind::PreviewVfx:
+			return commandPreviewVfx(command);
+		case EditorCommandKind::StopVfxPreview:
+			return commandStopVfxPreview();
 	}
 	return rejected("command.unknown", "未知命令");
+}
+
+CommandOutcome CellMapUiDriver::commandPreviewVfx(const EditorCommand& command) {
+	if (command.vfxEffectId.empty())
+		return rejected("vfx.bad_effect", "PreviewVfx 缺少 effect id 载荷");
+	const auto* slot = registry.ctx().find<std::shared_ptr<VfxRuntime>>();
+	if (slot == nullptr || *slot == nullptr)
+		return rejected("vfx.unavailable",
+			fmt::format("VFX 运行时未装配（runtime.vfx.enabled 门关；预览 '{}' 失败）",
+				command.vfxEffectId));
+	auto played = vfxPreview.play(**slot, session.doc(), command.vfxEffectId,
+		command.vfxCasterCell[0], command.vfxCasterCell[1],
+		command.vfxTargetCell[0], command.vfxTargetCell[1]);
+	if (!played)
+		return rejected("vfx.preview_failed", fmt::format("VFX 预览 '{}' 失败：{}",
+			command.vfxEffectId, played.error()));
+	ui.setStatus(fmt::format("VFX 预览 '{}'（格 {},{} → {},{}；句柄 {}）",
+		command.vfxEffectId, command.vfxCasterCell[0], command.vfxCasterCell[1],
+		command.vfxTargetCell[0], command.vfxTargetCell[1], vfxPreview.handle()));
+	return applied();
+}
+
+CommandOutcome CellMapUiDriver::commandStopVfxPreview() {
+	if (!vfxPreview.active())
+		return rejected("vfx.no_preview", "停止 VFX 预览失败：没有活动的预览实例");
+	const auto* slot = registry.ctx().find<std::shared_ptr<VfxRuntime>>();
+	VfxRuntime* runtime = slot != nullptr && *slot != nullptr ? slot->get() : nullptr;
+	vfxPreview.stop(runtime);
+	ui.setStatus("VFX 预览已停止");
+	return applied();
 }
 
 

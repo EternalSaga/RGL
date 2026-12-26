@@ -63,6 +63,7 @@ import scene_context;      // Transform / MeshRef / AnimationState / SceneAnimat
 import input_types;        // InputActions（键盘那半条输入路径）
 import frame_time;         // FrameTime
 import game_events;        // GameEventQueue（语义事件判据）
+import vfx_runtime;        // VfxRuntime（play_vfx FFI 判据：经 registry ctx 取）
 
 namespace RGL {
 namespace {
@@ -174,6 +175,11 @@ class Harness {
 
 	/** 装载真脚本；失败抛给调用方判定（不 REQUIRE —— 有专门测失败路径的用例）。 */
 	bool load(std::string& error) { return script.load(RGL_PLAY_DEMO_SCRIPT, rg, targets, error); }
+
+	/** 装载自定义脚本（VFX FFI 用例；真宿主 + 真地图不变）。 */
+	bool loadScript(std::string_view path, std::string& error) {
+		return script.load(path, rg, targets, error);
+	}
 
 	bool frame(uint64_t stepIndex) {
 		std::string error;
@@ -404,7 +410,7 @@ TEST_CASE("play_script：键盘与探针喂同一段 Lua（两条输入源汇成
 	CHECK(h2.chestClip() == "close");     // 第二次按下 = 翻回关（close 是"从开到关"）
 }
 
-TEST_CASE("play_script：契约清单是注册表现量（23 条 extern 的名字 / arity / context）") {
+TEST_CASE("play_script：契约清单是注册表现量（30 条 extern 的名字 / arity / context）") {
 	const nlohmann::json contract = nlohmann::json::parse(PlayScript::ffiContractJson());
 	REQUIRE(contract.contains("functions"));
 	struct Expected {
@@ -426,7 +432,10 @@ TEST_CASE("play_script：契约清单是注册表现量（23 条 extern 的名�
 		{"entity_event", 2, true},         {"set_hero_pose", 4, true},
 		{"set_hero_animation", 2, true},   {"set_chest_animation", 2, true},
 		{"emit_event", 1, true},           {"emit_event_at", 4, true},
-		{"log", 1, false},
+		{"play_vfx", 9, true},             {"vfx_duration", 1, true},
+		{"vfx_marker", 2, true},           {"vfx_cancel", 1, true},
+		{"vfx_skip", 1, true},             {"vfx_set_paused", 1, true},
+		{"vfx_set_time_scale", 1, true},   {"log", 1, false},
 	};
 	for (const auto& want : expected) {
 		INFO("extern = " << want.name);
@@ -455,6 +464,119 @@ TEST_CASE("play_script：契约清单是注册表现量（23 条 extern 的名�
 	}
 	CHECK(hasVec3);
 	CHECK(hasErr);
+}
+
+TEST_CASE("play_script：VFX FFI（play_vfx 锚点/查询/坏 id 点名/取消/跳过/时钟）") {
+	Harness h;
+	auto runtime = std::make_shared<VfxRuntime>(std::string{RGL_VFX_FIXTURE_DIR});
+	std::shared_ptr<VfxRuntime> runtimeCtx = runtime;
+	h.rg.ctx().insert_or_assign<std::shared_ptr<VfxRuntime>>(std::move(runtimeCtx));
+	const std::string path =
+		(std::filesystem::temp_directory_path() / "rgl_play_vfx_ffi.lua").string();
+	{
+		std::ofstream out(path);
+		out << R"lua(
+local h = nil
+
+local function on_start()
+  local handle, err = play_vfx("fireball", 1, 2, 3, 90, 5, 2, 7, 90)
+  if not handle then
+    set_hero_animation("play_failed", false)
+    return
+  end
+  h = handle
+  local dur = vfx_duration(h)
+  local rel = vfx_marker(h, "release")
+  local hit = vfx_marker(h, "hit")
+  local fin = vfx_marker(h, "end")
+  if not dur or not rel or not hit or not fin
+     or math.abs(dur - 1.2) > 1e-9 or math.abs(rel - 0.2) > 1e-9
+     or math.abs(hit - 0.6) > 1e-9 or math.abs(fin - 1.2) > 1e-9 then
+    set_hero_animation("query_failed", false)
+    return
+  end
+  local badId, badErr = play_vfx("no_such_effect", 0, 0, 0, 0, 1, 0, 0, 0)
+  if badId ~= nil or badErr == nil then
+    set_hero_animation("badid_failed", false)
+    return
+  end
+  local badMarker, badMarkerErr = vfx_marker(h, "nope")
+  if badMarker ~= nil or badMarkerErr == nil then
+    set_hero_animation("badmarker_failed", false)
+    return
+  end
+  local badHandle, badHandleErr = vfx_duration(999)
+  if badHandle ~= nil or badHandleErr == nil then
+    set_hero_animation("badhandle_failed", false)
+    return
+  end
+  if vfx_set_time_scale(-1.0) ~= nil then
+    set_hero_animation("badscale_failed", false)
+    return
+  end
+  set_hero_animation("vfx_ok", false)
+end
+
+local function on_frame(frame, dt, step_index, frame_seconds, frame_driven)
+  if frame == 0 then
+    local skipped = vfx_skip(h)
+    local h2 = play_vfx("fireball", 0, 0, 0, 0, 1, 0, 0, 0)
+    local cancelled = h2 ~= nil and vfx_cancel(h2)
+    if skipped and cancelled then
+      set_chest_animation("skip_cancel_ok", false)
+    end
+  elseif frame == 1 then
+    if vfx_set_paused(true) and vfx_set_time_scale(2.0) then
+      set_chest_animation("clock_ok", false)
+    end
+  elseif frame == 2 then
+    if vfx_set_paused(false) then
+      set_chest_animation("clock_resumed", false)
+    end
+  end
+end
+
+return { on_start = on_start, on_frame = on_frame }
+)lua";
+	}
+	std::string error;
+	REQUIRE_MESSAGE(h.loadScript(path, error), error);
+	// on_start：实例在播；值/错误分支全部走对才写 vfx_ok。
+	CHECK(h.heroClip() == "vfx_ok");
+	CHECK(runtime->activeInstanceCount() == 1);
+	CHECK(runtime->paused() == false);
+	CHECK(runtime->timeScale() == doctest::Approx(1.0));
+
+	h.frame(0);
+	CHECK(h.chestClip() == "skip_cancel_ok");
+	CHECK(runtime->activeInstanceCount() == 0);  // skip 回收 h，cancel 回收 h2
+	// skip 补发全部事件；锚点坐标（含 target/caster）按 FFI 入参换算。
+	const VfxEvents events = runtime->drainEvents();
+	CHECK(events.markers.size() == 3u);
+	REQUIRE(events.lightFlashes.size() == 1u);
+	for (const VfxMarkerEvent& marker : events.markers) {
+		if (marker.marker == "release") {
+			CHECK(marker.position.x == doctest::Approx(1.0));
+			CHECK(marker.position.y == doctest::Approx(2.0));
+			CHECK(marker.position.z == doctest::Approx(3.0));
+		} else {
+			CHECK(marker.position.x == doctest::Approx(5.0));
+			CHECK(marker.position.y == doctest::Approx(2.0));
+			CHECK(marker.position.z == doctest::Approx(7.0));
+		}
+	}
+	CHECK(events.lightFlashes[0].position.x == doctest::Approx(5.0));
+	CHECK(events.lightFlashes[0].position.y == doctest::Approx(3.0));
+	CHECK(events.lightFlashes[0].position.z == doctest::Approx(7.0));
+
+	h.frame(1);
+	CHECK(h.chestClip() == "clock_ok");
+	CHECK(runtime->paused() == true);
+	CHECK(runtime->timeScale() == doctest::Approx(2.0));
+	h.frame(2);
+	CHECK(h.chestClip() == "clock_resumed");
+	CHECK(runtime->paused() == false);
+	std::filesystem::remove(path);
 }
 
 TEST_CASE("play_script：portal_near 按同层射程选最近 portal，request_portal 写玩法激活车道") {

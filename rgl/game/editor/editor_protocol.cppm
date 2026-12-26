@@ -114,6 +114,8 @@ export enum class EditorCommandKind : uint8_t {
 	RemoveLink,    ///< 删除层间连接（payload.link 全字段匹配）
 	SetCamera,     ///< 设置/清除 doc 的摄像机覆盖（payload.camera；nullopt = 清除）
 	ConvertSceneAsset, ///< 场景实体 → Placement（payload.convertAsset + convertConfirmed）
+	PreviewVfx,    ///< 编辑器独立预览 VFX（payload.vfxEffectId + vfxCasterCell/vfxTargetCell；不写 doc）
+	StopVfxPreview,///< 停止编辑器 VFX 预览（清独立预览实例；不写 doc）
 };
 
 /** 一条可转换的场景实体（装配期池槽的原始位姿；面板列表/转换用）。 */
@@ -145,6 +147,10 @@ export struct EditorCommand {
 	/// ConvertSceneAsset 载荷：资产 id + 是否已确认显著吸附偏差。
 	uint32_t convertAsset = 0;
 	bool convertConfirmed = false;
+	/// PreviewVfx 载荷：效果 id（data/vfx/<id>.rgl.lua）+ 锚点格（caster/target 格心）。
+	std::string vfxEffectId;
+	std::array<int32_t, 2> vfxCasterCell{-1, -1};
+	std::array<int32_t, 2> vfxTargetCell{-1, -1};
 };
 
 /** 一次拒绝/失败的结构化归因（code 机器可判，detail 给人看）。 */
@@ -294,6 +300,15 @@ export class EditorProtocol {
 	SubmitResult submitCamera(std::optional<CellMapCameraOverride> camera);
 	/** 提交场景实体 → Placement 转换（asset 整组；confirmed=false 时显著吸附偏差要求二次确认）。 */
 	SubmitResult submitConvertSceneAsset(uint32_t asset, bool confirmed);
+	/**
+	 * 提交编辑器 VFX 预览播放（独立预览实例：不写 doc/存档、不计玩法状态）。
+	 * effectId 为空当场拒绝；锚点 = caster/target 格（越界与坏 id 由引擎侧执行时回执点名）。
+	 * @return accepted=false 时 reason 点名空 id/队列已满
+	 */
+	SubmitResult submitPreviewVfx(std::string effectId, int32_t casterX, int32_t casterZ,
+		int32_t targetX, int32_t targetZ);
+	/** 提交停止 VFX 预览（清独立预览实例；没有活动预览由执行侧回执点名）。 */
+	SubmitResult submitStopVfxPreview();
 	/**
 	 * 提交一条外壳模式命令（进入试玩 / 停止试玩 / 返回编辑器；有序 FIFO，容量 8）。
 	 * wx 线程调用；引擎线程由 `main:mode` 的模式宿主在帧边界取走。

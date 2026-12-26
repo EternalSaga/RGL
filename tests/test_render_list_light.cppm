@@ -266,4 +266,147 @@ TEST_CASE("灯元素契约常量：GpuLight stride 64 与 kGpuLightStride 同值
 	CHECK(sizeof(GpuLight) == kGpuLightStride);
 }
 
+TEST_CASE("vfx 闪光灯数据面：容量上限 / 线性衰减 / 到期移除 / 暂停冻结 / 超限记账") {
+	VfxFlashLight base;
+	base.position = {1.0, 2.0, 3.0};
+	base.color = {0.5f, 0.25f, 0.1f};
+	base.intensity = 8.0f;
+	base.range = 6.0f;
+	base.duration = 0.2f;
+	base.remaining = 0.2f;
+	CHECK(vfxFlashLightIntensity(base) == doctest::Approx(8.0f));
+	base.remaining = 0.1f;
+	CHECK(vfxFlashLightIntensity(base) == doctest::Approx(4.0f));
+	base.remaining = 0.0f;
+	CHECK(vfxFlashLightIntensity(base) == doctest::Approx(0.0f));
+
+	VfxFlashLights lights;
+	VfxFlashLight a = base;
+	a.remaining = 0.2f;
+	VfxFlashLight b = base;
+	b.remaining = 0.05f;
+	REQUIRE(addVfxFlashLight(lights, a));
+	REQUIRE(addVfxFlashLight(lights, b));
+	CHECK(lights.lights.size() == 2u);
+	CHECK(lights.dropped == 0u);
+	// dt = 0（暂停）不衰减。
+	advanceVfxFlashLights(lights, 0.0);
+	CHECK(lights.lights.size() == 2u);
+	CHECK(lights.lights[0].remaining == doctest::Approx(0.2f));
+	CHECK(lights.lights[1].remaining == doctest::Approx(0.05f));
+	// 推进 0.05：b 到期移除，a 剩 0.15，顺序保留。
+	advanceVfxFlashLights(lights, 0.05);
+	REQUIRE(lights.lights.size() == 1u);
+	CHECK(lights.lights[0].remaining == doctest::Approx(0.15f));
+	CHECK(vfxFlashLightIntensity(lights.lights[0]) == doctest::Approx(6.0f));
+	// 到期后清空。
+	advanceVfxFlashLights(lights, 1.0);
+	CHECK(lights.lights.empty());
+
+	// 超容量：不越界、返回 false、记账 +1。
+	VfxFlashLights full;
+	for (uint32_t i = 0; i < kVfxMaxFlashLights; ++i)
+		REQUIRE(addVfxFlashLight(full, base));
+	CHECK(full.lights.size() == kVfxMaxFlashLights);
+	CHECK_FALSE(addVfxFlashLight(full, base));
+	CHECK(full.lights.size() == kVfxMaxFlashLights);
+	CHECK(full.dropped == 1u);
+}
+
+TEST_CASE("fillLightData：VfxFlashLights 追加为额外点光（相对原点/衰减/DI 分家/空表不变）") {
+	const glm::dvec3 origin{10.0, 0.0, 20.0};
+	auto addSceneLights = [](entt::registry& rg) {
+		Light sun = makeLight(0u);
+		sun.type = 0u;
+		sun.intensity = 1.0f;
+		Light point = makeLight(1u);
+		point.type = 1u;
+		point.intensity = 2.0f;
+		point.range = 25.0f;
+		rg.emplace<Light>(rg.create(), sun);
+		rg.emplace<Light>(rg.create(), point);
+	};
+
+	entt::registry rg;
+	addSceneLights(rg);
+	VfxFlashLights flashes;
+	VfxFlashLight flash;
+	flash.position = {12.0, 3.0, 24.0};  // 相对 origin = (2,3,4)
+	flash.color = {1.0f, 0.5f, 0.25f};
+	flash.intensity = 8.0f;
+	flash.range = 6.0f;
+	flash.duration = 0.2f;
+	flash.remaining = 0.1f;  // 半衰 → 有效强度 4.0
+	flashes.lights.push_back(flash);
+	rg.ctx().emplace<VfxFlashLights>(flashes);
+
+	FrameDrawList list;
+	fillLightData(rg, glm::dvec3{kEye}, origin, list);
+	CHECK(list.sceneData.lightCount == 3u);
+	CHECK(list.sceneData.diLightCount == 3u);
+	REQUIRE(list.sceneData.lightArray.size() == 3u);
+	REQUIRE(list.sceneData.diLightArray.size() == 3u);
+	const GpuLight& fg = list.sceneData.lightArray[2];
+	CHECK(fg.position.x == doctest::Approx(2.0f));
+	CHECK(fg.position.y == doctest::Approx(3.0f));
+	CHECK(fg.position.z == doctest::Approx(4.0f));
+	CHECK(fg.color.x == doctest::Approx(4.0f));
+	CHECK(fg.color.y == doctest::Approx(2.0f));
+	CHECK(fg.color.z == doctest::Approx(1.0f));
+	CHECK(fg.params.x == doctest::Approx(6.0f));
+	CHECK(fg.params.y == doctest::Approx(1.0f));  // 点光
+	CHECK(fg.params.z == doctest::Approx(0.0f));  // 无发光体半径
+	CHECK(fg.direction.x == doctest::Approx(0.0f));
+	CHECK(fg.direction.y == doctest::Approx(-1.0f));
+	CHECK(fg.direction.z == doctest::Approx(0.0f));
+	// DI 数组同槽同值。
+	const GpuLight& dg = list.sceneData.diLightArray[2];
+	CHECK(dg.position.x == doctest::Approx(2.0f));
+	CHECK(dg.position.y == doctest::Approx(3.0f));
+	CHECK(dg.position.z == doctest::Approx(4.0f));
+	CHECK(dg.color.x == doctest::Approx(4.0f));
+	CHECK(dg.params.y == doctest::Approx(1.0f));
+
+	// pointLightsViaDi=true：闪光点光只进 DI 数组，不占前向数组。
+	FrameDrawList diList;
+	fillLightData(rg, glm::dvec3{kEye}, origin, diList, /*pointLightsViaDi=*/true);
+	CHECK(diList.sceneData.lightCount == 2u);  // 场景两槽（点光槽是零洞），闪光不进前向
+	CHECK(diList.sceneData.diLightCount == 3u);
+	REQUIRE(diList.sceneData.lightArray.size() == 2u);
+	REQUIRE(diList.sceneData.diLightArray.size() == 3u);
+	CHECK(diList.sceneData.diLightArray[2].color.x == doctest::Approx(4.0f));
+	CHECK(diList.sceneData.diLightArray[2].params.x == doctest::Approx(6.0f));
+
+	// 无 ctx 键（vfx 门关）与空 VfxFlashLights 表输出一致（逐槽）。
+	entt::registry off;
+	addSceneLights(off);
+	entt::registry emptyCtx;
+	addSceneLights(emptyCtx);
+	emptyCtx.ctx().emplace<VfxFlashLights>();
+	FrameDrawList offList;
+	FrameDrawList emptyList;
+	fillLightData(off, glm::dvec3{kEye}, origin, offList);
+	fillLightData(emptyCtx, glm::dvec3{kEye}, origin, emptyList);
+	CHECK(emptyList.sceneData.lightCount == offList.sceneData.lightCount);
+	CHECK(emptyList.sceneData.diLightCount == offList.sceneData.diLightCount);
+	REQUIRE(emptyList.sceneData.lightArray.size() == offList.sceneData.lightArray.size());
+	for (size_t i = 0; i < offList.sceneData.lightArray.size(); ++i)
+		checkSlot(emptyList.sceneData.lightArray[i], offList.sceneData.lightArray[i],
+			"empty flashes lightArray");
+	for (size_t i = 0; i < offList.sceneData.diLightArray.size(); ++i)
+		checkSlot(emptyList.sceneData.diLightArray[i], offList.sceneData.diLightArray[i],
+			"empty flashes diLightArray");
+
+	// 无场景灯时闪光也能单独进表（nLights = 0 分支）。
+	entt::registry onlyFlash;
+	onlyFlash.ctx().emplace<VfxFlashLights>(flashes);
+	FrameDrawList flashList;
+	fillLightData(onlyFlash, glm::dvec3{kEye}, origin, flashList);
+	CHECK(flashList.sceneData.lightCount == 1u);
+	CHECK(flashList.sceneData.diLightCount == 1u);
+	REQUIRE(flashList.sceneData.lightArray.size() == 1u);
+	CHECK(flashList.sceneData.lightArray[0].position.x == doctest::Approx(2.0f));
+	CHECK(flashList.sceneData.lightArray[0].color.x == doctest::Approx(4.0f));
+}
+
 }  // namespace RGL

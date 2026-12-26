@@ -1,5 +1,6 @@
 module;
 #include <entt/entt.hpp>  // registry（帧槽与装配入口的上下文；GMF 例外清单成员）
+#include <glm/glm.hpp>    // VfxFlashLight 的 glm::vec3/dvec3 字段构造
 
 // 入口模块 main 的分区实现单元（module main:vfx;）——VFX 特性的一整段装配。
 // 从 main:scene 拆出的判据 = 职责边界：这里回答「VFX 的设备对象（运行时/池/节点体/帧槽）怎么
@@ -20,6 +21,8 @@ import frame_hooks;      // FrameHooks / PostRenderListHook（时间轴的帧槽
 import frame_session;   // FrameSession::kFramesInFlight（池的 staging 环深）
 import frame_time;      // FrameTime（帧槽回调的 dt）
 import frame_draw_list;  // FrameDrawList（帧槽回调取渲染原点）
+import scene_context;    // VfxFlashLight(s) / advanceVfxFlashLights / addVfxFlashLight
+import game_events;       // 中性语义事件队列（marker/light_flash → vfx.*；无队列 = 仅 drain 清空）
 import rllogger;         // 探针启动日志（P1 QA 探针的唯一出声点）
 import vfx_runtime;
 import vfx_particle_pool;
@@ -107,6 +110,49 @@ void playVfxProbeIfRequested(VfxRuntime& runtime) {
 			"play_vfx 取代）", std::string{id}, *played);
 }
 
+/** 把本帧事件转成中性语义队列事件（无 GameEventQueue = no-op，不影响调用方清空/闪光消费）。 */
+void publishVfxGameEvents(entt::registry& rg, const VfxEvents& events) {
+	auto* queue = rg.ctx().find<GameEventQueue>();
+	if (queue == nullptr)
+		return;
+	for (const VfxMarkerEvent& marker : events.markers)
+		queue->pushAt("vfx." + marker.marker, marker.position.x, marker.position.y,
+			marker.position.z);
+	for (const VfxLightFlashEvent& flash : events.lightFlashes)
+		queue->pushAt("vfx.light_flash", flash.position.x, flash.position.y, flash.position.z);
+}
+
+/** light_flash → 活动点光表（按有效展示 dt 衰减；超容量丢弃并 warn 点名，不静默越界）。 */
+void applyVfxFlashLights(entt::registry& rg, const VfxRuntime& runtime, const VfxEvents& events) {
+	auto* flashes = rg.ctx().find<VfxFlashLights>();
+	if (flashes == nullptr)
+		return;
+	advanceVfxFlashLights(*flashes, static_cast<double>(runtime.output().dtSeconds));
+	uint32_t dropped = 0;
+	for (const VfxLightFlashEvent& event : events.lightFlashes) {
+		VfxFlashLight light;
+		light.position = event.position;
+		light.color = glm::vec3{event.color};
+		light.intensity = static_cast<float>(event.intensity);
+		light.range = static_cast<float>(event.range);
+		light.duration = static_cast<float>(event.duration);
+		light.remaining = light.duration;
+		if (!addVfxFlashLight(*flashes, light))
+			++dropped;
+	}
+	if (dropped > 0) {
+		if (auto* logger = RLLogger::getInstance())
+			logger->warn("vfx: 活动闪光灯超过容量 kVfxMaxFlashLights={}，本帧丢弃 {} 枚",
+				kVfxMaxFlashLights, dropped);
+	}
+}
+
+/** 帧槽后处理：drain 事件 → 中性语义队列 + light_flash 活动点光表。 */
+void publishVfxEvents(entt::registry& rg, const VfxRuntime& runtime, const VfxEvents& events) {
+	publishVfxGameEvents(rg, events);
+	applyVfxFlashLights(rg, runtime, events);
+}
+
 }  // namespace
 
 /**
@@ -146,6 +192,11 @@ VfxAssembly assembleVfx(DeviceContext& device, Resources& resources, entt::regis
 	if (!graphHasPassState(graph.passes, RgPassKind::compute, kVfxSimState))
 		return out;  // 门关：零分配零槽零条目（构造性早退）
 	out.runtime = std::make_shared<VfxRuntime>(configDir() + "/data/vfx");
+	// play_script / 编辑器预览经 registry ctx 取同一份运行时（门开才写；门关不带这个键）。
+	std::shared_ptr<VfxRuntime> runtimeCtx = out.runtime;
+	registry.ctx().insert_or_assign<std::shared_ptr<VfxRuntime>>(std::move(runtimeCtx));
+	// 活动闪光灯表（P3-c）：门开才存在 ⟹ 门关 fillLightData 找不到 ctx 键 = 零追加、逐位不变。
+	registry.ctx().insert_or_assign<VfxFlashLights>(VfxFlashLights{});
 	out.pool = std::make_unique<VfxParticlePool>(device, resources,
 		FrameSession::kFramesInFlight);
 	registerBufferHandle(kVfxParticlesBufferName,
@@ -165,6 +216,9 @@ VfxAssembly assembleVfx(DeviceContext& device, Resources& resources, entt::regis
 			const auto& list = rg.ctx().get<FrameDrawList>();
 			runtime->update(VfxFrameUpdate{.dtSeconds = ft.dtSeconds,
 				.renderOrigin = list.renderOrigin});
+			// 单一事件取走方：marker/闪光 → 中性语义队列 + 活动闪光灯表（无队列也 drain 清空）。
+			const VfxEvents events = runtime->drainEvents();
+			publishVfxEvents(rg, *runtime, events);
 		}};
 	// P1 QA 探针（RGL_VFX_PROBE）：门已开 ⟹ 按 env 起一个效果实例。P3 由 play_script 取代。
 	playVfxProbeIfRequested(*out.runtime);

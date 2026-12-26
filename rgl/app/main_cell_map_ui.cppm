@@ -47,6 +47,8 @@ import mesh_cell_edit;      // CellMapCommand / PlacementEdit（拖拽落位的�
 import mesh_cell_session;   // CellMapSession（doc 权威副本 + 命令栈）
 import mesh_cell_convert;   // planAssetConversion / PlacementConversionPreview
 import mesh_placement_tool; // cellUnderRay / drag* / draggedPlacement / planPlacement / placementCount
+import vfx_preview;         // VfxPreviewSession（编辑器独立预览句柄：不写 doc）
+import vfx_runtime;         // VfxRuntime（经 registry ctx 取；停预览实例）
 import rllogger;
 
 namespace RGL {
@@ -92,6 +94,8 @@ public:
 		std::shared_ptr<const PlacementAssetCatalog> catalog,
 		std::shared_ptr<const CellMapRuntime> runtime, std::string savePath = {},
 		int64_t initialSelection = -1);
+	/** 退场：停掉编辑器独立 VFX 预览实例（不写 doc）。 */
+	~CellMapUiDriver() { clearVfxPreview(); }
 
 	/** 本帧交互（帧首、eventSystem 之后调用；相机与鼠标快照都是本帧最新值）。 */
 	void tick(uint64_t frame);
@@ -248,6 +252,12 @@ private:
 	/** 转换计划落成批量命令并提交（commandConvertSceneAsset 的后半段）。 */
 	CommandOutcome commitConvertedAsset(const EditorCommand& command,
 		const PlacementAssetInfo& info, const CellMapRuntime::Pool& pool);
+	/** 编辑器 VFX 预览起播（PreviewVfx 命令体；独立预览实例，不写 doc）。 */
+	CommandOutcome commandPreviewVfx(const EditorCommand& command);
+	/** 停止编辑器 VFX 预览（StopVfxPreview 命令体）。 */
+	CommandOutcome commandStopVfxPreview();
+	/** 退场/试玩/换场时清预览实例（ctx runtime 不在 = 只清句柄槽）。 */
+	void clearVfxPreview();
 
 	entt::registry& registry;
 	EditorChannel& channel;
@@ -268,6 +278,7 @@ private:
 	bool leftHeld = false;      ///< 上一帧左键 level（边沿用）
 	DragState drag;             ///< 选择工具的拖拽状态（按下 → 拖动 → 松手落位）
 	int64_t selected = -1;      ///< 摆放 id；-1 = 无
+	VfxPreviewSession vfxPreview;  ///< 编辑器独立 VFX 预览句柄（不写 doc/不存档）
 	uint64_t viewSeq = 1;       ///< view 发布序号（装配期首版 doc 已用 1）
 };
 
@@ -330,6 +341,16 @@ inline const Placement* CellMapUiDriver::selectedPlacement() const {
 		if (p.id == static_cast<uint32_t>(selected))
 			return &p;
 	return nullptr;
+}
+
+inline void CellMapUiDriver::clearVfxPreview() {
+	if (!vfxPreview.active())
+		return;
+	VfxRuntime* runtime = nullptr;
+	if (const auto* slot = registry.ctx().find<std::shared_ptr<VfxRuntime>>();
+		slot != nullptr && *slot != nullptr)
+		runtime = slot->get();
+	vfxPreview.stop(runtime);
 }
 
 inline void CellMapUiDriver::publishDoc(const DocSnapshot& snapshot, std::string note) {

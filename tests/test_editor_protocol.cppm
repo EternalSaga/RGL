@@ -274,7 +274,7 @@ TEST_CASE("editor_protocol：资产表按稳定 asset id 传递，不用列表�
 TEST_CASE("editor_protocol：面板请求形状是契约（wx 来源 / Editor owner / 命令不可丢弃）") {
 	// 通道名本身是契约（controller_registry 与观测归因都按这些名字对账）：
 	// 不能只断言 request.channel == editorCommandName(kind)，否则映射表整体错位也会全绿。
-	const std::array<std::pair<EditorCommandKind, std::string_view>, 11> expectedNames{{
+	const std::array<std::pair<EditorCommandKind, std::string_view>, 13> expectedNames{{
 		{EditorCommandKind::Rotate, "editor.rotate"},
 		{EditorCommandKind::ScaleUp, "editor.scale_up"},
 		{EditorCommandKind::ScaleDown, "editor.scale_down"},
@@ -286,6 +286,8 @@ TEST_CASE("editor_protocol：面板请求形状是契约（wx 来源 / Editor ow
 		{EditorCommandKind::Redo, "editor.redo"},
 		{EditorCommandKind::Save, "editor.save"},
 		{EditorCommandKind::SetStyle, "editor.set_style"},
+		{EditorCommandKind::PreviewVfx, "editor.preview_vfx"},
+		{EditorCommandKind::StopVfxPreview, "editor.stop_vfx_preview"},
 	}};
 	for (const auto& [kind, name] : expectedNames)
 		CHECK(editorCommandName(kind) == name);
@@ -554,6 +556,24 @@ TEST_CASE("editor_protocol：P4 SetStyle 与普通命令同一 FIFO；空 style 
 	CHECK_FALSE(protocol.observation().style.has_value());
 }
 
+TEST_CASE("editor_protocol：VFX 预览命令队满当场拒绝（不吞已有命令）") {
+	EditorProtocol protocol;
+	for (size_t i = 0; i < kEditorCommandCapacity; ++i)
+		CHECK(protocol.submitCommand(EditorCommandKind::Rotate).accepted);
+	CHECK(protocol.pendingCommands() == kEditorCommandCapacity);
+	const SubmitResult previewFull = protocol.submitPreviewVfx("fireball", 0, 0, 1, 1);
+	CHECK_FALSE(previewFull.accepted);
+	CHECK(previewFull.reason.find("command queue full") != std::string::npos);
+	CHECK(previewFull.reason.find("editor.preview_vfx") != std::string::npos);
+	const SubmitResult stopFull = protocol.submitStopVfxPreview();
+	CHECK_FALSE(stopFull.accepted);
+	CHECK(stopFull.reason.find("command queue full") != std::string::npos);
+	CHECK(stopFull.reason.find("editor.stop_vfx_preview") != std::string::npos);
+	// 已有命令原样保留（顺序与条数不动）。
+	CHECK(protocol.pendingCommands() == kEditorCommandCapacity);
+	CHECK(protocol.takeCommand()->kind == EditorCommandKind::Rotate);
+}
+
 TEST_CASE("editor_protocol：新载荷命令（脚本/Portal/Link/摄像机/场景实体转换）入队与观测") {
 	EditorProtocol protocol;
 	// 裸 submitCommand 对带载荷命令一律拒绝（不静默丢载荷）。
@@ -561,7 +581,7 @@ TEST_CASE("editor_protocol：新载荷命令（脚本/Portal/Link/摄像机/场�
 			EditorCommandKind::AddPortal, EditorCommandKind::UpdatePortal,
 			EditorCommandKind::RemovePortal, EditorCommandKind::AddLink,
 			EditorCommandKind::RemoveLink, EditorCommandKind::SetCamera,
-			EditorCommandKind::ConvertSceneAsset}) {
+			EditorCommandKind::ConvertSceneAsset, EditorCommandKind::PreviewVfx}) {
 		const SubmitResult bare = protocol.submitCommand(kind);
 		CHECK_FALSE(bare.accepted);
 	}
@@ -593,6 +613,10 @@ TEST_CASE("editor_protocol：新载荷命令（脚本/Portal/Link/摄像机/场�
 	CHECK(protocol.submitCamera(std::nullopt).accepted);
 	CHECK(protocol.submitConvertSceneAsset(4, false).accepted);
 	CHECK_FALSE(protocol.submitConvertSceneAsset(0, false).accepted);
+	// VFX 预览：空 effectId 当场拒；合法载荷随命令 FIFO 保序（锚点格 + effectId）。
+	CHECK_FALSE(protocol.submitPreviewVfx("", 0, 0, 1, 1).accepted);
+	CHECK(protocol.submitPreviewVfx("fireball", 1, 2, 3, 4).accepted);
+	CHECK(protocol.submitStopVfxPreview().accepted);
 
 	const auto scriptCmd = protocol.takeCommand();
 	REQUIRE(scriptCmd.has_value());
@@ -633,6 +657,15 @@ TEST_CASE("editor_protocol：新载荷命令（脚本/Portal/Link/摄像机/场�
 	CHECK(convert->kind == EditorCommandKind::ConvertSceneAsset);
 	CHECK(convert->convertAsset == 4u);
 	CHECK_FALSE(convert->convertConfirmed);
+	const auto preview = protocol.takeCommand();
+	REQUIRE(preview.has_value());
+	CHECK(preview->kind == EditorCommandKind::PreviewVfx);
+	CHECK(preview->vfxEffectId == "fireball");
+	CHECK(preview->vfxCasterCell == std::array<int32_t, 2>{1, 2});
+	CHECK(preview->vfxTargetCell == std::array<int32_t, 2>{3, 4});
+	const auto stopPreview = protocol.takeCommand();
+	REQUIRE(stopPreview.has_value());
+	CHECK(stopPreview->kind == EditorCommandKind::StopVfxPreview);
 	CHECK_FALSE(protocol.takeCommand().has_value());
 
 	// 观测：新字段随 publish 整份投影，sceneEntities/scripts 由各自发布口维护。

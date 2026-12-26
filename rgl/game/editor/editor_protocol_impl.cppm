@@ -39,6 +39,8 @@ SubmitResult EditorProtocol::submitCommand(EditorCommandKind kind) {
 	std::lock_guard<std::mutex> lock(mutex);
 	if (kind == EditorCommandKind::SetStyle)
 		return SubmitResult{false, "SetStyle 需要 style 载荷，请走 submitStyle()"};
+	if (kind == EditorCommandKind::PreviewVfx)
+		return SubmitResult{false, "PreviewVfx 需要 effectId/锚点格载荷，请走 submitPreviewVfx()"};
 	if (kind == EditorCommandKind::SetPlacementScript || kind == EditorCommandKind::AddPortal
 		|| kind == EditorCommandKind::UpdatePortal || kind == EditorCommandKind::RemovePortal
 		|| kind == EditorCommandKind::AddLink || kind == EditorCommandKind::RemoveLink
@@ -175,6 +177,28 @@ SubmitResult EditorProtocol::submitConvertSceneAsset(uint32_t asset, bool confir
 	command.convertConfirmed = confirmed;
 	return enqueueCommand(commands, nextCommandSequence, std::move(command),
 		editorCommandName(EditorCommandKind::ConvertSceneAsset));
+}
+
+SubmitResult EditorProtocol::submitPreviewVfx(std::string effectId, int32_t casterX,
+	int32_t casterZ, int32_t targetX, int32_t targetZ) {
+	std::lock_guard<std::mutex> lock(mutex);
+	if (effectId.empty())
+		return SubmitResult{false, "vfx preview: effectId 不能为空"};
+	EditorCommand command;
+	command.kind = EditorCommandKind::PreviewVfx;
+	command.vfxEffectId = std::move(effectId);
+	command.vfxCasterCell = {casterX, casterZ};
+	command.vfxTargetCell = {targetX, targetZ};
+	return enqueueCommand(commands, nextCommandSequence, std::move(command),
+		editorCommandName(EditorCommandKind::PreviewVfx));
+}
+
+SubmitResult EditorProtocol::submitStopVfxPreview() {
+	std::lock_guard<std::mutex> lock(mutex);
+	EditorCommand command;
+	command.kind = EditorCommandKind::StopVfxPreview;
+	return enqueueCommand(commands, nextCommandSequence, std::move(command),
+		editorCommandName(EditorCommandKind::StopVfxPreview));
 }
 
 SubmitResult EditorProtocol::submitShellCommand(ShellModeCommand command) {
@@ -399,6 +423,8 @@ std::string_view editorCommandName(EditorCommandKind kind) {
 		case EditorCommandKind::RemoveLink: return "editor.remove_link";
 		case EditorCommandKind::SetCamera: return "editor.set_camera";
 		case EditorCommandKind::ConvertSceneAsset: return "editor.convert_scene_asset";
+		case EditorCommandKind::PreviewVfx: return "editor.preview_vfx";
+		case EditorCommandKind::StopVfxPreview: return "editor.stop_vfx_preview";
 	}
 	return "editor.unknown";
 }

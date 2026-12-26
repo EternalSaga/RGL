@@ -1,7 +1,8 @@
 # 粒子特效 / 魔法演出（VFX）计划
 
-> 状态：P0–P2 已完成并在 B50 上验收（2026-12-23）；P3（play_script / 编辑器预览 / marker 事件）
-> 待开工；8060S 未复测。验收读数与遗留项见 §11。
+> 状态：P0–P2 已完成并在 B50 上验收（2026-12-23）；P3-a～P3-d 代码与无设备单测已完成
+> （2026-12-26，`just test` 全绿；真机 vfx_demo 点光观感/8060S 复测待跑，见 §10 末）；
+> 8060S 未复测。验收读数与遗留项见 §10。
 > 目标：为格子地图上的**回合制 / ATB** 法术提供 GPU 驱动的 **3D 程序化粒子**特效；
 > Blender 只做时间轴与发射器轨迹，参数走 Lua 配置，运行时不依赖 `.blend`。
 >
@@ -48,7 +49,7 @@
 | `rleditor` / `app` | 编辑器协议里的预览命令；`app` 组合根接线配置装载、玩法触发、场景锚点、渲染器 |
 | Blender 侧（NAS `goldensun_assets/vfx/`） | `.blend` 时间轴、作者 `.rgl.lua`、`export_vfx.py` 合并导出、`validate_vfx.py` 结构校验 |
 
-命名占位（落地时按行数/职责再拆，不以此为准）：`rgl/base/vfx_descriptor.cppm`、`rgl/scene/vfx_runtime*.cppm`、`rgl/frame/vfx_particles*.cppm`、`rgl/gfx/vkresources_vfx.cppm`、`rgl/shaders/vfx_*.slang`、`tests/test_vfx_descriptor.cppm`。
+命名占位（落地时按行数/职责再拆，不以此为准）：`rgl/base/vfx_descriptor.cppm`、`rgl/base/vfx_runtime*.cppm`、`rgl/frame/vfx_particles*.cppm`、`rgl/gfx/vkresources_vfx.cppm`、`rgl/shaders/vfx_*.slang`、`tests/test_vfx_descriptor.cppm`。
 
 ## 3. 数据契约
 
@@ -416,7 +417,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
     `VfxEmitterGpu` 96B / `VfxLutKey` 20B / `VfxDrawPush` 120B；state 位域 generation/material/shape/alive，
     `flags` bit0=soft、bit1=alphaBlend）；五个入口 shader `vfx_spawn.comp` / `vfx_simulate.comp` /
     `vfx_draw.task` / `vfx_draw.mesh` / `vfx_draw.frag`（全程序化材质、纯 GPU 生成初态/模拟/剔除/发射几何）。
-  - CPU 侧 `rgl/scene/vfx_runtime.cppm`（+ `:timeline` / `:impl`）：rate 闭式积分 + 小数余数、burst 用 `ceil` 差分跨点、
+  - CPU 侧 `rgl/base/vfx_runtime.cppm`（+ `:timeline` / `:impl` / `:events`）：rate 闭式积分 + 小数余数、burst 用 `ceil` 差分跨点、
     oneshot 回收/loop 回卷、实例固定槽区间 + 环形游标、emitter 持久槽 + generation 递增、between/caster/target
     锚点合成（减渲染原点）、overLife 3×16 LUT 烘焙；`tests/test_vfx_runtime.cppm` 13 cases / 1895 assertions，
     8 条变异验红。
@@ -453,14 +454,66 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
     task 组级剔除未做全局预算剔除；透明排序未做；softDistance 仍是具名常量（schema 尚无该字段）；
     `vfx_draw` 的 `vfx_out` 链路依赖 `wireVfxChain` 烘焙消费者描述符变体（不要再只 redirect 图边）。
 
-### P3 待办（下一步）
+### P3 落地记录（2026-12-26；代码与无设备单测已完成）
 
-- `play_script` 侧 `play_vfx(id, caster_entity/cell, target_entity/cell, opts)` typed FFI + 句柄查询
-  （duration / markers.release/hit/end / cancel）与锚点从 ECS/格子位置取；替换 `RGL_VFX_PROBE`（或仅留 QA 内部）。
-- 事件：时间轴跨 marker 发 `light_flash` 到场景事件/ECS/点光通道（VFX 层不自持灯）。
-- 格子编辑器类型化协议预览命令（独立预览实例、不计玩法状态/不写 doc、坏 id/sidecar 回错误点名）。
-- 暂停/倍速/跳过/取消（作用玩法时钟→展示时钟），`hit` 时刻同步结算；无设备时间轴/marker/时间缩放测试。
-- 8060S 复测、TAA+bloom 观感锚复核、透明排序/半分辨率按读数决定（P4）。
+**P3-a 时间轴运行时硬化（已落，纯 CPU 单测）**
+
+- `VfxEvent.at` 由 `parseEvents` 按同名 marker 填秒（`vfx_descriptor_document.cppm`；`test_vfx_descriptor`
+  加 `flash.at`/`hit.at` 断言）。
+- `VfxRuntime`（P3-b 起随 rlbase 依赖移入 `rgl/base/vfx_runtime.cppm` + `:timeline` / `:impl` / `:events`）：
+  `setPaused` / `setTimeScale`（runtime 级；有效展示 dt = `paused ? 0 : dt × scale`，非法倍速拒绝不夹取）、
+  `skip`（oneshot 补发未跨越 marker/light 事件后立即回收；loop = stop 不发事件）、`drainEvents`
+  （marker 跨越 + `light_flash`，取走即清空；marker 位置 release=caster / hit/end=target；闪光位置 = 锚点 +
+  yaw 旋转 offset，between 沿 `u=at/duration` 插值 + 前向 yaw 帧 offset）、`instanceDescriptor`。
+- 判据 `tests/test_vfx_runtime.cppm`：新增暂停/恢复总发射不变、2× 与 1× 同效果时间采样一致、release/hit/end
+  各一次、skip 补发 hit 不重复/不复活、stop/clear 零事件、yaw/between 闪光位置闭式、loop 每周期重复；
+  变异红线 M6–M11 写进文件头。
+
+**P3-b `play_script` 绑定（已落，stub 同步）**
+
+- `assembleVfx` 门开时把 `shared_ptr<VfxRuntime>` + `VfxFlashLights` 放进 registry ctx（门关不带键）。
+- 7 条 typed FFI（参数只用标量/字符串；实现住 `play_script_vfx_ffi.cppm`，共享类型住 `play_script_context.cppm`）：
+  `play_vfx(id, caster_x, caster_y, caster_z, caster_yaw, target_x, target_y, target_z, target_yaw)`、
+  `vfx_duration(handle)`、`vfx_marker(handle, name)`（release/hit/end）、`vfx_cancel(handle)`、
+  `vfx_skip(handle)`、`vfx_set_paused(bool)`、`vfx_set_time_scale(scale)`。锚点由脚本用现有
+  `hero_position`/`cell_center` 计算后显式传入（表不跨界；玩法锚点选择留在 Lua）。
+- `tools/play_script_api.hpp` + `tools/lua/play_demo_api.lua` 已重生成（`just lua-stub`）。
+- 事件消费：`main_vfx` 的 postRenderList 帧槽是单一 `drainEvents` 取走方，把 marker / light_flash 转成中性
+  `GameEventQueue`（`vfx.release` / `vfx.hit` / `vfx.end` / `vfx.light_flash`，带位置）；无队列只清空不累积。
+- 判据 `tests/test_play_script.cppm`：真宿主跑临时 Lua 调 7 条 FFI（锚点换算 → skip 补发 hit 世界位置对账、
+  坏 id 点名日志/坏句柄/坏 marker/非法倍速拒绝、cancel、暂停/倍速）；契约表更新为 30 条 extern。
+
+**P3-c `light_flash` 点光通道（已落，数据面单测）**
+
+- `scene_context.cppm` 加 `kVfxMaxFlashLights = 8` + `VfxFlashLight` / `VfxFlashLights` +
+  `vfxFlashLightIntensity` / `addVfxFlashLight`（超容量丢弃并记 `dropped`）/ `advanceVfxFlashLights`
+  （按展示 dt 递减、到期移除；dt=0 冻结）。
+- `main_vfx` 帧槽把 `lightFlash` 事件加成活动项并按 `output().dtSeconds`（已含暂停/倍速）衰减，超容量
+  warn 点名；`render_list_impl::fillLightData` 把活动闪光作为额外点光追加在场景灯之后（前向/DI 分家同场景点光；
+  强度乘 `remaining/duration`；ctx 无键 = 逐位不变；不进 ECS `Light`/`simHash`/参数页/点光阴影选灯）。
+- 容量：`main_scene_world::ensureForwardLightStorage` 在 `runtime.vfx.enabled` 时加 `kVfxMaxFlashLights`
+  余量（DI/点光可见度按同一容量分配；门关不预留）。
+- 判据 `tests/test_render_list_light.cppm`：闪光灯数据面（容量/衰减/到期/暂停/超限记账）+ `fillLightData`
+  追加灯字段/相对原点位置/幂等空表/DI 分家/无场景灯分支。
+
+**P3-d 编辑器协议预览命令（已落，协议与纯值控制器单测）**
+
+- `editor_protocol.cppm` 新增命令 `PreviewVfx` / `StopVfxPreview` + 载荷
+  （`vfxEffectId` + `vfxCasterCell`/`vfxTargetCell`）+ `submitPreviewVfx` / `submitStopVfxPreview`
+  （空 effectId 当场拒；队列满当场拒）。
+- `vfx_preview.cppm`（rlgame 纯值控制器）：两格 → 格心 x/z + 该层表面 y 锚点（caster yaw 指向 target）；
+  `VfxPreviewSession` 持独立预览句柄（停旧起新、stop 清空、null runtime 安全、错误原样点名）。
+- app 驱动接线：`CellMapUiDriver` 命令体 preview/stop（ctx 无 runtime = 拒绝点名；失败回执带 effect 名与
+  错误串）；试玩/退场/析构自动清预览；不写 doc/不进撤销栈/不存档。
+- 判据 `tests/test_editor_protocol.cppm`（命令名/入队载荷/裸提交拒绝/队列满拒绝）+
+  `tests/test_vfx_preview.cppm`（锚点闭式、越界/空 id/坏 id 点名、起/替换/停与 fireball hit 世界位置对账）。
+
+**P3 待收尾（真机/跨机，不进无设备 `just test`）**
+
+- 真机 `vfx_demo`：hit 帧点光对目标附近可见性对照（P3-c 验收）；编辑器真机演示选格触发 fireball 1.2 s /
+  ice_spike 1.0 s + 暂停/×2/跳过/取消/`hit` 同步结算；`RGL_VFX_PROBE` 暂留作 QA 内部口与 `regress-vfx` 锚。
+- 8060S（RDNA3.5 共享内存）复测与 `GpuProfiler` 读数落盘；TAA+bloom 观感锚复核；透明排序/半分辨率
+  按实测决定（P4）。收尾跑 `just gates` 六步取退出码。
 
 ## 11. 指针
 

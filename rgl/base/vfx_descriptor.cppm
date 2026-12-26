@@ -181,6 +181,7 @@ export struct VfxEmitter {
 /** 一个 marker 事件（首版只有 light_flash）。 */
 export struct VfxEvent {
 	std::string name;                              ///< marker 名
+	double at = 0.0;                                ///< 事件时刻（秒；= 同名 marker 时间，parseEvents 填入）
 	VfxEventKind kind = VfxEventKind::LightFlash;   ///< 事件种类
 	VfxSpace space = VfxSpace::Caster;              ///< 挂点空间
 	glm::dvec3 offset{0.0};                         ///< 锚点本地偏移（米）

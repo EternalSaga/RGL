@@ -33,9 +33,19 @@ module;
  * `emitterIndex` 跨帧稳定），槽位复用与结束时都递增 `generation`，旧粒子由 shader 的世代
  * 规则丢弃。LUT 区按 emitter 槽固定划分（每槽 `kVfxLutChannels × kVfxLutSamples` 个键）。
  *
+ * ## 事件发射（P3-a）
+ *
+ * 时间轴跨越 marker 时产生 `VfxMarkerEvent`（release/hit/end）与 `VfxLightFlashEvent`
+ * （`light_flash`，世界坐标已按锚点空间换算到绝对层），由 `drainEvents()` 取走即清空。
+ * 跨越口径与 burst 同一条 `countBurstCrossings`（`(prev,cur]`，`at==0` 在首窗口触发；
+ * loop 每周期各一次）。`skip` 对 oneshot 补发未跨越事件后立即回收；`stop`（取消）不补发。
+ *
+ * 展示时钟是 **runtime 级**（GPU 模拟共用一份 `dtSeconds`）：`setPaused` / `setTimeScale`
+ * 产生有效展示 dt = `paused ? 0 : dt × scale`，暂停时零发射、零事件。
+ *
  * ## 本轮不做
  *
- * play_script / 编辑器 / 事件点光的接线（P3）；事件只在描述里被解析，不发射。
+ * play_script / 编辑器 / 事件点光的接线（P3-b/c/d）。
  */
 
 export module vfx_runtime;
@@ -97,6 +107,33 @@ export struct VfxFrameOutput {
 	uint32_t emitterDropped = 0;  ///< 本帧因 emitter 表满而没能起的发射器数（诊断）
 };
 
+/** 时间轴 marker 跨越记录（release/hit/end；loop 每周期各一次）。 */
+export struct VfxMarkerEvent {
+	uint64_t handle = 0;      ///< 来源实例句柄
+	std::string id;           ///< 效果 id
+	std::string marker;       ///< marker 名（"release" / "hit" / "end"）
+	double atSeconds = 0.0;   ///< marker 在效果时间轴上的秒数
+	glm::dvec3 position{0.0}; ///< 绝对层世界坐标（release = caster 锚点；hit/end = target 锚点）
+};
+
+/** `light_flash` 事件记录（世界位置已按锚点空间换算到绝对层）。 */
+export struct VfxLightFlashEvent {
+	uint64_t handle = 0;      ///< 来源实例句柄
+	std::string id;           ///< 效果 id
+	std::string marker;       ///< 同名 marker
+	glm::dvec3 position{0.0}; ///< 绝对层世界坐标（锚点 + yaw 旋转 offset；between 为插值点）
+	glm::dvec3 color{0.0};    ///< 线性 RGB
+	double intensity = 0.0;   ///< 强度
+	double range = 0.0;       ///< 作用半径（米）
+	double duration = 0.0;    ///< 持续（秒）
+};
+
+/** `drainEvents()` 的返回值（取走即清空）。 */
+export struct VfxEvents {
+	std::vector<VfxMarkerEvent> markers;          ///< marker 跨越（按发射顺序）
+	std::vector<VfxLightFlashEvent> lightFlashes; ///< 点光闪光（按事件名有序）
+};
+
 /**
  * 效果实例的时间轴运行时。
  *
@@ -144,8 +181,38 @@ public:
 	 */
 	bool stop(uint64_t handle);
 
-	/** 停掉全部实例（清空槽与表；句柄游标不重置 ⟹ 旧句柄永不复活）。 */
+	/**
+	 * 跳过：oneshot 推进到 `duration`，补发尚未跨越的 marker/light_flash 事件（含 `hit`）
+	 * 后立即回收实例；loop 等价停止且不发任何事件。
+	 * @param handle 实例句柄
+	 * @return true = 找到并处理；false = 句柄不存在或已结束
+	 */
+	bool skip(uint64_t handle);
+
+	/** 停掉全部实例（清空槽与表与未取事件；句柄游标不重置 ⟹ 旧句柄永不复活）。 */
 	void clear();
+
+	/** 暂停/恢复展示时钟（runtime 级；暂停时有效 dt = 0，零发射零事件）。 */
+	void setPaused(bool paused);
+
+	/** @return 当前是否暂停。 */
+	bool paused() const;
+
+	/**
+	 * 设置展示时钟倍速（runtime 级；0 = 冻结，1 = 实时）。非法（非有限或 < 0）拒绝、不夹取。
+	 * @param scale 倍速
+	 * @return 成功；失败 = 点名非法值的错误串
+	 */
+	[[nodiscard]] std::expected<void, std::string> setTimeScale(double scale);
+
+	/** @return 当前倍速。 */
+	double timeScale() const;
+
+	/**
+	 * 取走自上次 drain 以来的 marker/light_flash 事件（取走即清空）。
+	 * @return 事件批量（markers + lightFlashes）
+	 */
+	VfxEvents drainEvents();
 
 	/**
 	 * 推进一帧：展示时间推进、rate 积分（小数余数累加）、burst 跨越、emitter 变换合成、
@@ -173,6 +240,13 @@ public:
 	 * @return 描述符指针（运行时持有，生命周期随本对象）
 	 */
 	const VfxDescriptor* findDescriptor(std::string_view id) const;
+
+	/**
+	 * 按实例句柄取描述符（play_script 查询 duration/marker 用；不存在或已结束 = nullptr）。
+	 * @param handle 实例句柄
+	 * @return 描述符指针（运行时持有，生命周期随本对象）
+	 */
+	const VfxDescriptor* instanceDescriptor(uint64_t handle) const;
 
 private:
 	struct Impl;                 ///< 全部状态（实现分区定义）

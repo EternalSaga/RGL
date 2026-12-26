@@ -549,6 +549,11 @@ export void collectMeshletOverlay(const RGL::MeshAsset& asset, const RGL::Materi
  * @param pointLightsViaDi ReSTIR DI 消费点光源（= 图事实 `rtgiDiDecorated`）。true 时点光
  *        **只**进 DI 独立数组、不进前向 `lightArray`；方向光仍进前向（DI 只采点光）⟹ 两条
  *        路结构上不双计。false = 旧行为（全部灯进前向），出厂逐位不变。
+ *
+ * VFX 闪光灯（P3-c）：若 registry ctx 里有 `VfxFlashLights`（vfx 门开装配时写入），活动项
+ * 作为额外点光追加在场景灯之后（前向数组仅 `pointLightsViaDi=false` 时追加；DI 数组总追加），
+ * 强度按 `remaining/duration` 衰减后写入 `GpuLight.color`。ctx 无该键（门关）= 零追加、
+ * 与旧行为逐位一致；它们不是 ECS `Light`（不抢 index、不进 `simHash`、不进点光阴影选灯）。
  * @return 主灯（Light.index == 0；无灯 entity 时 = 默认 Light{}）——阴影矩阵与
  *         ambient 也要它（主灯 = 页面主光源）
  */

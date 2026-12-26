@@ -741,12 +741,13 @@ int runFrameLoop(entt::registry& registry, RenderBackEnd& backEnd, AssetTable& a
 	return 0;
 }
 
-/** P2-I I1：确保前向灯 storage buffer（容量 = 场景灯数）并返回容量。 */
-uint32_t ensureForwardLightStorage(Resources& vkResources, const SceneConfig& scene) {
-	const uint32_t lightCapacity = std::max<uint32_t>(1u,
-		static_cast<uint32_t>(scene.lights.size()));
-	orThrow(vkResources.ensureForwardLightBuffer(lightCapacity),
-		"lights.forward 灯 buffer 创建失败");
+/**
+ * P2-I I1：确保前向灯 storage buffer（容量 = 场景灯数；vfx 门开时追加 VFX 闪光灯余量
+ * `kVfxMaxFlashLights`，门关不预留 ⟹ 逐位不变）并返回容量。
+ */
+uint32_t ensureForwardLightStorage(Resources& vkResources, const SceneConfig& scene, bool vfxEnabled) {
+	const uint32_t lightCapacity = std::max<uint32_t>(1u, static_cast<uint32_t>(scene.lights.size())) + (vfxEnabled ? kVfxMaxFlashLights : 0u);
+	orThrow(vkResources.ensureForwardLightBuffer(lightCapacity), "lights.forward 灯 buffer 创建失败");
 	return lightCapacity;
 }
 
@@ -915,8 +916,9 @@ int runSceneWorld(SceneWorldIo& io) {
 	// 相对顺序全部保持不变（只移动这一段）。
 	auto assets = uploadModelAssets(vkDevice, vkResources, samplers, assetTable, configs.scene,
 		configs.runtime.meshletAssets, meshletAssets, meshletGeometry);
-	// P2-I I1：灯存储容量 = 场景灯数（运行期容量；无编译期 8/16 槽上限）。
-	const uint32_t lightCapacity = ensureForwardLightStorage(vkResources, configs.scene);
+	// P2-I I1：灯存储容量 = 场景灯数（运行期容量；无编译期 8/16 槽上限）；vfx 门开时
+	// 追加 kVfxMaxFlashLights 余量供 light_flash 点光（门关不预留）。
+	const uint32_t lightCapacity = ensureForwardLightStorage(vkResources, configs.scene, configs.runtime.vfx.enabled);
 	// 早图（含资源名注册 / water plan / 门组合自检，定义在 main:graph）。
 	auto graphResult = compileEarlyGraph(configs.runtime, graphCapability, vkDevice, assets,
 		lightCapacity, vkSwapchain.getRenderExtent());

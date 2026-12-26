@@ -182,6 +182,8 @@ VfxParseResult<std::map<std::string, VfxEvent>> parseEvents(const LuaTable& root
 		auto event = parseEventEntry(*name, item, chunk);
 		if (!event)
 			return std::unexpected(std::move(event.error()));
+		// 事件时刻 = 同名 marker 的秒数（运行时按 (prev,cur] 判跨越，不在运行时重查 marker 表）
+		event->at = markerTimes.at(*name);
 		events.emplace(*name, std::move(*event));
 	}
 	return events;

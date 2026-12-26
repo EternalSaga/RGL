@@ -245,6 +245,7 @@ TEST_CASE("vfx_descriptor：合法导出产物逐字段解析（阳性锚点 + �
 	CHECK(flash.intensity == doctest::Approx(8.0));
 	CHECK(flash.range == doctest::Approx(6.0));
 	CHECK(flash.duration == doctest::Approx(0.18));
+	CHECK(flash.at == doctest::Approx(0.5));  // = markers.flash
 
 	REQUIRE(d.emitters.size() == 3u);
 
@@ -889,6 +890,7 @@ TEST_CASE("vfx_descriptor：真导出产物夹具（fireball / ice_spike）装�
 	CHECK(fireball->events.at("hit").kind == VfxEventKind::LightFlash);
 	CHECK(fireball->events.at("hit").space == VfxSpace::Target);
 	CHECK(fireball->events.at("hit").range == doctest::Approx(6.0));
+	CHECK(fireball->events.at("hit").at == doctest::Approx(0.6));  // = markers.hit
 	// 真产物采样：release(0.2) 时 projectile 还在 u=0；hit(0.6) 时到达 u=1。
 	const VfxBetweenSample atRelease = sampleVfxBetweenTrack(fireball->emitters[1].track,
 		fireball->markers.release, fireball->duration, false);
@@ -927,6 +929,7 @@ TEST_CASE("vfx_descriptor：真导出产物夹具（fireball / ice_spike）装�
 	CHECK(ice->emitters[4].track.transform.size() == 2u);
 	REQUIRE(ice->events.contains("hit"));
 	CHECK(ice->events.at("hit").kind == VfxEventKind::LightFlash);
+	CHECK(ice->events.at("hit").at == doctest::Approx(0.5));  // = markers.hit
 }
 
 }  // namespace RGL

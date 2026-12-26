@@ -445,6 +445,69 @@ export struct Light {
 	std::optional<LightStep> step;
 };
 
+/** VFX 闪光灯的固定容量余量（灯数组在场景灯之后最多追加这么多枚；单一来源）。 */
+export inline constexpr uint32_t kVfxMaxFlashLights = 8;
+
+/**
+ * 一枚 VFX 闪光灯（`light_flash` 事件的运行时活动项）。
+ *
+ * 不进 ECS `Light` 组件（否则进 simHash/参数页/抢 index）；按值住在 registry ctx 的
+ * `VfxFlashLights`，`fillLightData` 在场景灯之后把它们当额外点光追加（不参与点光阴影）。
+ * 位置是绝对层（double，与 `Light::position` 同域），颜色是线性 RGB，强度按剩余时长线性衰减。
+ */
+export struct VfxFlashLight {
+	glm::dvec3 position{0.0};  ///< 绝对层世界坐标
+	glm::vec3 color{0.0f};     ///< 线性 RGB
+	float intensity = 0.0f;    ///< 初始强度（衰减前）
+	float range = 0.0f;        ///< 作用半径（米）
+	float duration = 0.0f;     ///< 总持续（秒，>0）
+	float remaining = 0.0f;    ///< 剩余展示时间（秒；≤0 = 到期）
+};
+
+/** registry ctx 值：当前帧活动的 VFX 闪光灯列表 + 丢弃计数（诊断；不静默越界）。 */
+export struct VfxFlashLights {
+	std::vector<VfxFlashLight> lights;  ///< 活动闪光（按生成顺序，最多 kVfxMaxFlashLights 枚）
+	uint32_t dropped = 0;               ///< 最近一次生成时超容量被丢弃的枚数（诊断）
+};
+
+/** 一枚闪光灯当前的有效强度（剩余时长线性衰减到 0；duration ≤0 = 0）。 */
+export inline float vfxFlashLightIntensity(const VfxFlashLight& flash) {
+	if (!(flash.duration > 0.0f))
+		return 0.0f;
+	return flash.intensity * std::clamp(flash.remaining / flash.duration, 0.0f, 1.0f);
+}
+
+/**
+ * 追加一枚闪光灯到活动表（超 `kVfxMaxFlashLights` 不越界：丢弃并累加 `dropped`）。
+ * @return true = 已追加；false = 超容量被丢弃
+ */
+export inline bool addVfxFlashLight(VfxFlashLights& lights, const VfxFlashLight& flash) {
+	if (lights.lights.size() >= kVfxMaxFlashLights) {
+		++lights.dropped;
+		return false;
+	}
+	lights.lights.push_back(flash);
+	return true;
+}
+
+/**
+ * 按展示时间推进活动闪光（剩余时间递减、到期移除；dt ≤ 0 不动 = 暂停冻结）。
+ * @param lights 活动表（原地更新）
+ * @param dtSeconds 有效展示时间差（秒）
+ */
+export inline void advanceVfxFlashLights(VfxFlashLights& lights, double dtSeconds) {
+	if (!(dtSeconds > 0.0))
+		return;
+	const float dt = static_cast<float>(dtSeconds);
+	size_t keep = 0;
+	for (size_t i = 0; i < lights.lights.size(); ++i) {
+		lights.lights[i].remaining -= dt;
+		if (lights.lights[i].remaining > 0.0f)
+			lights.lights[keep++] = lights.lights[i];
+	}
+	lights.lights.resize(keep);
+}
+
 /**
  * 按步号算点光的绕圈位置。
  *
