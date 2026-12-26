@@ -27,7 +27,6 @@
   "moved": {
     "cmake/RglReflection.cmake": 1,
     "cmake/RglRuntimeAssets.cmake": 1,
-    "docs/cleanroom_history_scrub.md": 1,
     "docs/物理模块化_plan.md": 1,
     "qa/configs/shadow_cutout/render_graph.lua": 1,
     "rgl/base/procedural_model.cppm": 1,
@@ -131,7 +130,6 @@
     ".opencode/plans/tools-checks-modernize.md": 2,
     ".opencode/skills/rgl-diag/SKILL.md": 1,
     "docs/I2_混合阴影_plan.md": 1,
-    "docs/cleanroom_history_scrub.md": 2,
     "docs/compute_调研.md": 1,
     "docs/contact_shadow_plan.md": 2,
     "docs/denoise_shape_plan.md": 137,

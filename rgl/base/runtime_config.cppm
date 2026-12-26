@@ -1214,16 +1214,28 @@ export struct RuntimeConfig {
 	 * 取景同量级的立方体：出厂 rtgi 门关 ⟹ 这些默认值到不了 GPU（"门关 = 零命令"由
 	 * `rtgiEnabled` 的创建期门构造性保证，同 rtgiEnabled 注释）。
 	 *
-	 * 🔴 这组 AABB 是**场景配置里的绝对层事实**（债-164 起装配层用 `gridParamsFrom(runtime,
-	 * rtOrigin)` 把它换成 RT 原点空间再喂烘焙；落盘的 probes/rays 会加回绝对层给闭式侧）。
-	 * 必须**显式写在场景配置里**——闭式侧（`imgqa rtgi-grid`）解析同一份配置拿同一组数，
-	 * **不许自动算包围盒**（第二个来源，场景一改就漂）。消费链：loadRuntimeConfig → main 的
-	 * runRtgiGridBake → `RtgiBake::run(RtgiBakeInput.params)`；判据 =
-	 * tests/test_rtgi_bake.cppm（格点阵纯函数）+ `just rtgi-grid`（闭式对拍）。
+	 * 🔴 这组 AABB 是**场景配置里的绝对层事实**（债-164 起装配层用 `gridParamsFrom(tuning,
+	 * runtime, rtOrigin)` 把它换成 RT 原点空间再喂烘焙；落盘的 probes/rays 会加回绝对层给闭式侧）。
+	 * 默认盒只在既无显式 AABB 也无任何模型资产 `asset.aabb` 可推导时生效；有模型实体时由
+	 * `rtgi_grid_bounds::resolveRtgiGridBounds` 推导（显式成对覆盖 > 资产 AABB 按实体摆位并集 +
+	 * padding > 本默认盒）。推导分支还会按 `kRtgiGridTargetSpacingMeters`（1m）自动放大
+	 * `rtgiGridRes`，本成员作为每轴地板（室内从 16x8x16 扩到约 26x14x32 以避免家具高度黑层，
+	 * 外景触顶 `kRtgiGridDerivedMaxProbes`（16K）约 36x11x39）；显式 AABB 原样使用配置的 res。
+	 * 消费链：loadRuntimeConfig → `main:assets` 解析写入 `RtgiGridTuning`
+	 * → runRtgiGridBake → `RtgiBake::run(RtgiBakeInput.params)`；判据 =
+	 * tests/test_rtgi_grid_bounds.cppm + tests/test_rtgi_bake.cppm + `just rtgi-grid`。
 	 */
 	std::array<double, 3> rtgiGridAabbMin = {-4.0, 0.5, -4.0};
 	std::array<double, 3> rtgiGridAabbMax = {4.0, 4.5, 4.0};   ///< 须逐分量 > aabb_min（run 拒非法）
-	std::array<uint32_t, 3> rtgiGridRes = {8, 4, 8};           ///< 每维格点数（含两端点，须 ≥ 2）
+	/**
+	 * 显式 `rtgi.grid.aabb_min/aabb_max` 是否在配置里写下（成对校验在 loadRuntimeConfig：
+	 * 只写一枚 = 配置错误，不静默回落）。两者都不写时，引擎从场景模型实体的 sidecar
+	 * `asset.aabb` 推导网格 AABB（rtgi_grid_bounds），无任何可推导实体才退回上面的默认盒。
+	 * 显式写了则原样覆盖（合成靶/闭式对拍/特殊场景保持现状）。
+	 */
+	bool rtgiGridAabbMinPresent = false;
+	bool rtgiGridAabbMaxPresent = false;
+	std::array<uint32_t, 3> rtgiGridRes = {8, 4, 8};           ///< 每维基础格点数（含两端点，须 ≥ 2；自动推导 AABB 时按 6m 目标格距放大，室内作地板）
 	uint32_t rtgiGridRaysPerProbe = 256;                       ///< 低档射线数 R（高档恒 = 4R，误差单调性判据）
 
 	/**
@@ -1253,8 +1265,9 @@ export struct RuntimeConfig {
 	uint32_t rtgiSpecularPrefilterSamples = 128; ///< 每 texel GGX 预滤波样本数
 
 	/**
-	 * 自发光发射面**烘焙进独立 SH9 探针场**（configs/runtime.lua `rtgi.emissive_bake`，
-	 * 默认 false = 门关）。开 = 启动期从 `UploadedAssets`/registry 收集材质 `emissive`
+	 * 自发光发射面**烘焙进独立 SH9 探针场**（configs/runtime.lua `rtgi.emissive_bake`；
+	 * C++ 成员默认 false，出厂 configs/runtime.lua 显式写 true = 开）。开 = 启动期从
+	 * `UploadedAssets`/registry 收集材质 `emissive`
 	 * 非零的图元，按面积采样成 `RtgiEmissiveSample` 表跑 `rtgi_emissive_probe.comp.slang`，
 	 * 输出与主探针同几何的 9 纹理 SH9 场；`light.frag` / `transparent.frag` 在 GI 之外叠加
 	 * `rtgiEmissiveDiffuse`（独立于主 GI 与 ReSTIR，不会和 ReSTIR 出射双计自发光）。
@@ -1264,8 +1277,9 @@ export struct RuntimeConfig {
 	bool rtgiEmissiveBake = false;
 
 	/**
-	 * 自发光烘焙的线性辐亮度倍率（configs/runtime.lua `rtgi.emissive_scale`，默认 1.0）。
-	 * 乘在烘焙 shader 的每样本 `emissiveFactor×strength` 上；<0 在消费点 `max(0, scale)` 钳成 0。
+	 * 自发光烘焙的线性辐亮度倍率（configs/runtime.lua `rtgi.emissive_scale`；C++ 成员默认
+	 * 1.0，出厂 configs/runtime.lua 显式标定 1500）。乘在烘焙样本的
+	 * `emissiveFactor×strength×emissiveTexture(线性采样)` 上；<0 在消费点钳成 0。
 	 * 材质自发光仍是颜色/强度的第一来源，本键是全局艺术缩放。
 	 */
 	float rtgiEmissiveScale = 1.0f;

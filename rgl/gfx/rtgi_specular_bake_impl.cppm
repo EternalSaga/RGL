@@ -227,7 +227,6 @@ struct RtgiSpecularBake::Impl {
 				.fallbackIndex = 3u,
 				.rayFlags = 0u,
 				.tMax = input.tMax,
-				.envIntensity = input.envIntensity,
 				.fieldReady = diffuseFieldReady ? 1u : 0u,
 				.skyBaseCount = kSkyTableBaseFaces,
 				.skyCellsPerBase = kSkyTableCellsPerBase,
@@ -319,7 +318,7 @@ struct RtgiSpecularBake::Impl {
 			if (finalFlags[i] & kSceneSpecularProbeFlagFellBackToSkybox)
 				++health.fellBackProbes;
 		}
-		auto rebuilt = buildSceneSpecularProbes(input.params, finalFlags);
+		auto rebuilt = buildSceneSpecularProbes(specularGridParams(input.params), finalFlags);
 		if (rebuilt.size() != probeCount)
 			return std::unexpected(Error{ErrorCode::VulkanError,
 				"rtgi: specular probe 表重建失败（长度不符）"});
@@ -330,18 +329,19 @@ struct RtgiSpecularBake::Impl {
 
 	std::expected<void, Error> prepareResources(const RtgiBakeInput& input,
 		const RtgiSpecularParams& params, uint32_t probeCount, bool diffuseFieldReady) {
-		auto sky = buildSkyTableData(input.skyHdrPath);
+		auto sky = buildSkyTableData(input.skyHdrPath, input.envIntensity);
 		if (!sky)
 			return std::unexpected(Error{ErrorCode::TextureDecodeFailed,
 				fmt::format("rtgi: specular 天空表建表失败：{}", sky.error())});
 		const bool sunInSkySH = selectDominantSkyCell(*sky, kSkyNeeMinFluxFraction).enabled;
+		const RtgiGridParams specGrid = specularGridParams(input.params);
 		const std::vector<uint32_t> initFlags(probeCount, kSceneSpecularProbeFlagValid);
-		probeTable = buildSceneSpecularProbes(input.params, initFlags);
+		probeTable = buildSceneSpecularProbes(specGrid, initFlags);
 		if (probeTable.size() != probeCount)
 			return std::unexpected(Error{ErrorCode::VulkanError,
 				"rtgi: specular probe 表初建失败（布局/长度）"});
-		header = makeSpecularHeader(input.params, params, input, diffuseFieldReady, sunInSkySH,
-			probesPerAtlas);
+		header = makeSpecularHeader(input.params, specGrid, params, input, diffuseFieldReady,
+			sunInSkySH, probesPerAtlas);
 		auto allocated = allocateSpecularBakeMemory(device, resources, input, *sky, probeCount);
 		if (!allocated)
 			return std::unexpected(std::move(allocated).error());
@@ -433,7 +433,8 @@ struct RtgiSpecularBake::Impl {
 		if (auto issue = specularParamsIssue(params); issue.has_value())
 			return std::unexpected(Error{ErrorCode::VulkanError,
 				fmt::format("rtgi: 镜面探针参数非法（{}）", *issue)});
-		const uint32_t probeCount = gridProbeCount(input.params);
+		const RtgiGridParams specGrid = specularGridParams(input.params);
+		const uint32_t probeCount = gridProbeCount(specGrid);
 		const uint32_t layers = probeCount * kSceneSpecularCubeFaceCount;
 		health = RtgiSpecularHealth{};
 		health.probeCount = probeCount;

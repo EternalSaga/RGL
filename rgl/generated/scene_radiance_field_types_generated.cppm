@@ -22,9 +22,9 @@ namespace RGL {
         uint32_t units;
         float envIntensity;
         uint32_t specularAtlasProbes;
-        uint32_t reserved1;
-        uint32_t reserved2;
-        uint32_t reserved3;
+        uint32_t specularResX;
+        uint32_t specularResY;
+        uint32_t specularResZ;
     };
     static_assert(sizeof(SceneRadianceFieldHeader) == 64, "Size of C++ struct SceneRadianceFieldHeader does not match shader reflection!");
     static_assert(offsetof(SceneRadianceFieldHeader, version) == 4, "Field SceneRadianceFieldHeader.version offset does not match shader reflection (scalar layout drift!)");
@@ -39,9 +39,9 @@ namespace RGL {
     static_assert(offsetof(SceneRadianceFieldHeader, units) == 40, "Field SceneRadianceFieldHeader.units offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(SceneRadianceFieldHeader, envIntensity) == 44, "Field SceneRadianceFieldHeader.envIntensity offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(SceneRadianceFieldHeader, specularAtlasProbes) == 48, "Field SceneRadianceFieldHeader.specularAtlasProbes offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(SceneRadianceFieldHeader, reserved1) == 52, "Field SceneRadianceFieldHeader.reserved1 offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(SceneRadianceFieldHeader, reserved2) == 56, "Field SceneRadianceFieldHeader.reserved2 offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(SceneRadianceFieldHeader, reserved3) == 60, "Field SceneRadianceFieldHeader.reserved3 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SceneRadianceFieldHeader, specularResX) == 52, "Field SceneRadianceFieldHeader.specularResX offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SceneRadianceFieldHeader, specularResY) == 56, "Field SceneRadianceFieldHeader.specularResY offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SceneRadianceFieldHeader, specularResZ) == 60, "Field SceneRadianceFieldHeader.specularResZ offset does not match shader reflection (scalar layout drift!)");
 
     export struct SceneSpecularProbe {
         float posX;
@@ -83,7 +83,7 @@ namespace RGL {
     // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
     export inline constexpr uint32_t kSceneRadianceFieldMagic = 826692179;
     // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
-    export inline constexpr uint32_t kSceneRadianceFieldVersion = 3;
+    export inline constexpr uint32_t kSceneRadianceFieldVersion = 4;
     // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
     export inline constexpr uint32_t kSceneSpecularCubeFaceCount = 6;
     // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）

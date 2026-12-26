@@ -248,16 +248,14 @@ void runRtgiProbe(RtgiProbe& probe, const RtAssembly& rtAssembly, entt::registry
  * （`RtAssembly::rtOrigin()`）——传别的值 = 网格与几何差一个平移，而 set 出来的探针位置仍在
  * "合法范围"里，闭式对账会整体偏移。
  */
-RtgiGridParams gridParamsFrom(const RuntimeConfig& runtime, const glm::dvec3& origin) {
-	const glm::dvec3 aabbMin{runtime.rtgiGridAabbMin[0], runtime.rtgiGridAabbMin[1],
-		runtime.rtgiGridAabbMin[2]};
-	const glm::dvec3 aabbMax{runtime.rtgiGridAabbMax[0], runtime.rtgiGridAabbMax[1],
-		runtime.rtgiGridAabbMax[2]};
+RtgiGridParams gridParamsFrom(const RtgiGridTuning& tuning, const RuntimeConfig& runtime,
+	const glm::dvec3& origin) {
+	const glm::dvec3 aabbMin = tuning.aabbMin;
+	const glm::dvec3 aabbMax = tuning.aabbMax;
 	return RtgiGridParams{
 		.aabbMin = glm::dvec3(toRelative(aabbMin, origin)),
 		.aabbMax = glm::dvec3(toRelative(aabbMax, origin)),
-		.resX = runtime.rtgiGridRes[0], .resY = runtime.rtgiGridRes[1],
-		.resZ = runtime.rtgiGridRes[2],
+		.resX = tuning.res.x, .resY = tuning.res.y, .resZ = tuning.res.z,
 		.raysPerProbe = runtime.rtgiGridRaysPerProbe,
 	};
 }
@@ -315,7 +313,7 @@ void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky,
 	if (!sky)
 		sky.emplace(device, resources);
 	const RtGtSkyInput skyInput{
-		.params = gridParamsFrom(runtime, rtOrigin),
+		.params = gridParamsFrom(rg.ctx().get<RtgiGridTuning>(), runtime, rtOrigin),
 		.hdrPath = std::string{skyHdr},
 		// 天空项 R = 烘焙高档同值（1024）。实测把它加到 4096 并不能压低 L1 噪声底
 		// （辐照度域 15.51% → 15.11%，见 docs §6f）——残差不是方差，是当前"像素中心 + 固定
@@ -331,7 +329,7 @@ void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky,
 		bounce.emplace(device, resources);
 	const std::vector<glm::vec3> instanceColors = collectRtgiInstanceColors(rtAssembly, rg, assets);
 	const RtGtBounceInput bounceInput{
-		.params = gridParamsFrom(runtime, rtOrigin),
+		.params = gridParamsFrom(rg.ctx().get<RtgiGridTuning>(), runtime, rtOrigin),
 		.instanceColors = instanceColors,  // 拷贝一份：下面逐像素 direct 的颜色表与它同源
 		.samplesPerProbe = runtime.rtgiGridRaysPerProbe * kGridRayMultiplier,
 		.tMax = camera.farPlane,
@@ -440,7 +438,8 @@ void runRtgiGridBake(RtgiBake& bake, RGL::DeviceContext& vkDevice, RGL::Resource
 		.instanceMasks = std::move(masks),
 		.maskAlphaMaps = std::move(alphaMaps),
 		.debugEmitRgbCycle = runtime.rtgiGridDebugEmitRgbCycle,  // 验证通道，默认 false = 交付路径
-		.params = gridParamsFrom(runtime, rtAssembly.rtOrigin()),  // 债-164：AABB 住 RT 原点空间
+		.params = gridParamsFrom(rg.ctx().get<RtgiGridTuning>(), runtime,
+			rtAssembly.rtOrigin()),  // 债-164：AABB 住 RT 原点空间
 		// 多弹射 Neumann 修正轮数（默认 0 = 现行单弹射烘焙逐位不变；上界由烘焙输入校验硬失败）。
 		.fieldIterations = runtime.rtgiGridFieldIterations,
 		// C2c-4：镜面烘焙参数快照进缓存键 specular 组（默认值唯一源 = RuntimeConfig 成员初始化）。
@@ -581,8 +580,7 @@ void runRtgiSurfaceProbe(std::optional<RtgiSurfaceProbe>& probe, RGL::DeviceCont
 		.rtOrigin = rtOrigin,  // 只喂落盘边界（加回绝对空间）
 		.instanceGeometries = collectRtgiInstanceGeometries(rtAssembly, rg, assets, nullptr),
 	};
-	if (!probe)
-		probe.emplace(device, resources);
+	if (!probe) probe.emplace(device, resources);
 	if (auto ran = probe->run(input); !ran)
 		throw std::runtime_error(fmt::format("rtgi: 表面探针播种失败：{}", ran.error().describe()));
 }
@@ -629,6 +627,7 @@ void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake, std::optional<Rtgi
 		.raysPerProbe = runtime.rtgiGridRaysPerProbe * kGridRayMultiplier,  // 体烘焙高档同值
 		.tMax = rg.ctx().get<Camera>().farPlane,  // 与刀 4 探针同源
 		.skyHdrPath = std::string{skyHdr},  // 债-172：天空回落表与体烘焙同张 env（生效来源）
+		.envIntensity = rg.ctx().get<SceneEnv>().intensity,  // 天空表建表时乘一次 envIntensity
 		.rtOrigin = rtAssembly.rtOrigin(),  // A3c：只喂 wet 锚定偏移（不碰射线原点）
 		.wetBake = rtgiWetBakeParamsOf(runtime, rg),  // A3c：命中面湿面调制与体烘焙同一份
 	};
@@ -876,7 +875,9 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 		warnIfSkyNeeSunMismatch(rtgiBake, configs.scene);
 		if (configs.runtime.rtgiEmissiveBake)
 			runRtgiEmissiveBake(vkDevice, vkResources, rtAssembly, registry, assetTable,
-				uploaded, configs.runtime, gridParamsFrom(configs.runtime, rtAssembly.rtOrigin()));
+				uploaded, configs.runtime,
+				gridParamsFrom(registry.ctx().get<RtgiGridTuning>(), configs.runtime,
+					rtAssembly.rtOrigin()));
 	}
 	// RTGI GT 刀 6-A：RT pipeline 门（`rtgi.reference`）开才跑（门关整条不进 = 零分配零 pipeline
 	// 零命令，判门在 runRtGt 内，本行因此**不带 if**——这条线本来就该由这条路的入口自己守）。

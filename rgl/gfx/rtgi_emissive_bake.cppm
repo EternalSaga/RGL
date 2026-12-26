@@ -19,7 +19,8 @@ export inline constexpr uint32_t kRtgiEmissiveMaxSamples = 2048u;
 
 /**
  * 自发光烘焙输入（启动期一次性）。`emitters` 是装配层从材质 emissive 非零的图元采出的
- * 世界（RT 原点）空间发射面样本；`params` 与主探针网格共用同一 AABB/分辨率/空间。
+ * 世界（RT 原点）空间发射面样本（2026-12-27 起装配层按 UV 采 emissiveTexture 的线性 RGB
+ * 并乘入 emissiveFactor）；`params` 与主探针网格共用同一 AABB/分辨率/空间。
  * `scale`/`range` 对应 `rtgi.emissive_scale`/`rtgi.emissive_range`。
  */
 export struct RtgiEmissiveBakeInput {
@@ -32,19 +33,36 @@ export struct RtgiEmissiveBakeInput {
 };
 
 /**
+ * 自发光纹理采样视图（CPU 侧解码后的 RGBA8，行序 top-down；渲染端同一张图走 sRGB 纹理路径）。
+ * 空指针/0 尺寸 = 无纹理 → 按白色（因子-only）回落，与 GPU 端白纹理回落同口径。
+ * `clamp` = 整枚 primitive 使用的纹理槽是否 clamp（判据同 `prefersClampToEdgeSampler`：
+ * 任一纹理槽 CLAMP 则整 primitive 走 clamp 槽），false = wrap/repeat。
+ */
+export struct RtgiEmissiveTextureView {
+	const uint8_t* rgba = nullptr;  ///< width×height×4 字节（sRGB 编码的 RGB + A）
+	uint32_t width = 0;             ///< 纹理宽（像素）
+	uint32_t height = 0;            ///< 纹理高（像素）
+	bool clamp = false;             ///< true = clamp-to-edge；false = repeat
+};
+
+/**
  * 把一枚图元（三角形展开顶点 + 世界矩阵）按**面积分层**采成至多 `maxSamples` 个发射面样本。
  * 纯 CPU、确定性：每样本权重 = 世界总面积 / S；位置/法向在 RT 原点空间（world 先变换再减
  * `rtOrigin`，double 域做差后才收窄）；法向由世界三角形叉积得，绕序错误由着色器 `abs` 吸收。
  * 退化三角形/空顶点/非三角数/无面积/零或负均匀缩放 = 空（不产坏样本）。
+ * 提供 `texture` 时每样本按插值 UV 做确定性的双线性采样（sRGB→线性后乘 `emissive`），
+ * 无纹理/空数据时回落纯 `emissive`（与 GPU 端无纹理=白、白×factor 同一语义）。
  * @param vertices 去索引展开的 ModelVertex 序列（每 3 个一三角）
  * @param world    实体绝对层世界矩阵（double）
  * @param rtOrigin RT 原点（绝对层 double；减后才收窄）
  * @param emissive 线性域自发光色 × 强度（已含 KHR_materials_emissive_strength）
  * @param maxSamples 每图元样本数（须 >0；0 = 空）
+ * @param texture  可选自发光贴图视图（缺省 = 无纹理）
  */
 export [[nodiscard]] std::vector<RtgiEmissiveSample> buildEmissiveSamples(
 	std::span<const ModelVertex> vertices, const glm::dmat4& world,
-	const glm::dvec3& rtOrigin, const glm::vec3& emissive, uint32_t maxSamples);
+	const glm::dvec3& rtOrigin, const glm::vec3& emissive, uint32_t maxSamples,
+	const RtgiEmissiveTextureView& texture = {});
 
 /**
  * 自发光烘焙：把 `RtgiEmissiveBakeInput::emitters` 投影成 9 系数 SH9 3D 纹理并装进

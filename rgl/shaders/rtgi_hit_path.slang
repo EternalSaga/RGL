@@ -26,12 +26,15 @@
 //
 // 【能力边界（第一版，写进注释也写进判据）】
 // 只做**单次命中 + 命中面漫反射出射**（Lambert）：
-//   · 无二次镜面反射 / 无透射 / 无透明混合 / 无自发光 / 无动态几何 / 无动态灯数组；
-//   · 命中面直接光沿用 `rtgi_hit_lighting.slang`（灯数组 + 头区单灯回落），场就绪时按调用方
-//     传的 `fieldIrradiance` 走 `lambertOutgoing`（C2c-2 镜面命中面读已安装 F_k 时传
-//     `fieldReady=true` / `fieldIteration=0`；漫反射修正轮传 `fieldIteration=push.fieldIteration`
-//     与 `skyE`，第 1 轮减 `skyE * envIntensity` 抵消基准天空）；
-//   · 未就绪（基准单弹射）回落 `rtgiHitRadiance`；
+//   · 无二次镜面反射 / 无透明混合 / 无自发光 / 无动态几何 / 无动态灯数组；透射面
+//     （窗玻璃）按共享 `materialIsTransmissive` 穿透到后方表面；
+//   · 命中面直接光沿用 `rtgi_hit_lighting.slang`（灯数组 + 头区单灯回落，逐灯先过
+//     遮挡射线 `IRtgiLightVisibility`；太阳/点光在命中点被墙挡 = 不加）。场就绪时命中面
+//     入射光 = 场辐照度 + 命中点处的直接光：基准/镜面探针（`fieldIteration=0`）与未就绪
+//     回落都走 `rtgiHitRadiance`；漫反射修正轮（`fieldIteration ≥ 1`）只做残余反弹，走
+//     `lambertOutgoing`（直接光已在 F0 算过，不重复加；基准段命中面也不再加未遮挡天空
+//     env，避免封闭室内漏天光）；
+//   · 天空可见性射线（`rtgiRayBlocked`）与表面命中共用同一套 MASK 重打口径；
 //   · 不做闭式/能量修正（C2c 基线沿用漫反射共享命中着色并如实记 flags）。
 //
 // 【零漂移纪律】
@@ -67,7 +70,8 @@ import material_transport;  // SurfaceMaterial（命中面派生切片）
 [[vk::binding(15)]] RWStructuredBuffer<RtgiProbeGridMaskStat> g_maskStats;  // M1b 对拍：逐实例
                                                            //   判定/拒绝记账（与 g_masks 同序）
 // A3c 收尾：命中面湿面调制参数快照（单元素；启动期上传一次，体/表面烘焙共用）。
-// 为什么不进 push：`RtgiProbeGridPush` 已 124B（Vulkan 最小 128B 上限）；不读 scene=启动期还没写。
+// 为什么不进 push：`RtgiProbeGridPush` 已 128B（Vulkan 最小 128B 上限，probeBase 占满
+// 最后一格）；不读 scene=启动期还没写。
 [[vk::binding(17)]] StructuredBuffer<RtgiProbeGridWet> g_wet;
 
 /// 烘焙命中面湿面参数快照（把 `RtgiProbeGridWet` 的扁平字段翻译成 `WetSurfaceParams`，
@@ -149,7 +153,7 @@ RtgiBakeHit rtgiTraceBakeHit(RayDesc rd, uint rayFlags, uint instanceCount,
     // （`kRtgiMaskMaxAttempts` / `kRtgiMaskRayEpsilon`，rtgi_probe_grid.slang 是唯一来源），
     // 超过按 miss 处理（`zerot` 不写，hits 读数自然反映；不许把"没找到存活表面"当命中）。
     float tStart = rd.TMin;
-    for (uint attempt = 0u; attempt < kRtgiMaskMaxAttempts; ++attempt)
+    for (uint attempt = 0u; attempt < kRtgiMaskMaxAttempts + kRtgiTransmissionMaxHits; ++attempt)
     {
         if (tStart >= rd.TMax)
             break;
@@ -161,6 +165,16 @@ RtgiBakeHit rtgiTraceBakeHit(RayDesc rd, uint rayFlags, uint instanceCount,
         if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
             break;
         const uint idx = q.CommittedInstanceIndex();
+        // 透射面（窗玻璃）：GI 次级射线穿过，不按不透明命中/吸收；继续追玻璃后方。
+        if (idx < instanceCount)
+        {
+            const RtgiProbeGridColor tc = g_colors[idx];
+            if (materialIsTransmissive(tc.behaviorFlags, tc.transmission))
+            {
+                tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;
+                continue;
+            }
+        }
         // 命中点（RT 原点空间，与灯位置同一空间：装配层把灯数组也相对 RT 原点上传）。
         const float3 P = rd.Origin + rd.Direction * q.CommittedRayT();
         float2 uv = float2(0.0, 0.0);
@@ -276,40 +290,113 @@ RtgiBakeHit rtgiTraceBakeHit(RayDesc rd, uint rayFlags, uint instanceCount,
     return r;
 }
 
+/// 沿射线做**仅遮挡判定**（MASK alpha-test 重打；与表面命中同一口径，不写命中/UV/统计记账）。
+/// 供烘焙天空逐格可见性使用：被挡 = true，miss 或重打耗尽 = false。
+/// 重打上界/ε 与 `rtgiTraceBakeHit` 同源（`kRtgiMaskMaxAttempts` / `kRtgiMaskRayEpsilon`）。
+bool rtgiRayBlocked(RayDesc rd, uint rayFlags, uint instanceCount)
+{
+    float tStart = rd.TMin;
+    for (uint attempt = 0u; attempt < kRtgiMaskMaxAttempts + kRtgiTransmissionMaxHits; ++attempt)
+    {
+        if (tStart >= rd.TMax)
+            return false;
+        RayDesc rdTry = rd;
+        rdTry.TMin = tStart;
+        RayQuery<RAY_FLAG_NONE> q;
+        q.TraceRayInline(g_tlas, rayFlags, 0xFFu, rdTry);
+        q.Proceed();
+        if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+            return false;
+        const uint idx = q.CommittedInstanceIndex();
+        if (idx < instanceCount)
+        {
+            const RtgiProbeGridColor tc = g_colors[idx];
+            if (materialIsTransmissive(tc.behaviorFlags, tc.transmission))
+            {
+                tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;
+                continue;
+            }
+            const RtgiProbeGridMask mask = g_masks[idx];
+            if (mask.isMask != 0u && mask.textureId != 0xFFFFFFFFu)
+            {
+                const float2 uv = rtgiHitUv(g_instances, instanceCount, idx,
+                    q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics());
+                const uint texId = NonUniformResourceIndex(mask.textureId);
+                uint tw = 1u, th = 1u;
+                g_textures[texId].GetDimensions(tw, th);
+                const int2 pix = rtgiMaskTexel(uv, tw, th);
+                const float4 baseTexel = g_textures[texId].Load(int3(pix, 0));
+                if (!rtgiMaskAccept(mask, baseTexel.a))
+                {
+                    tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;
+                    continue;
+                }
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+/// 烘焙直接光遮挡判据（hit_path 共享）：命中点已在 RT 原点空间；光线沿灯方向追到远界，
+/// 被不透明几何/未穿透 MASK 挡住 = true。复用 `rtgiRayBlocked`（与天空可见性同一套 MASK
+/// 重打与透射穿透口径），不另写第二份射线循环。
+static const float kRtgiBakeShadowTMin = 0.1;  // 同 `rtgi_probe.comp.slang::kProbeTMin` 口径
+
+struct RtgiBakeLightVisibility : IRtgiLightVisibility
+{
+    uint rayFlags;
+    uint instanceCount;
+    float tMax;
+
+    bool occluded(float3 hitP, float3 dir, float tMaxOverride)
+    {
+        RayDesc rd;
+        rd.Origin = hitP;
+        rd.Direction = dir;
+        rd.TMin = kRtgiBakeShadowTMin;
+        rd.TMax = min(tMaxOverride, tMax);
+        return rtgiRayBlocked(rd, rayFlags, instanceCount);
+    }
+
+    float directionalTMax() { return tMax; }
+};
+
 /// 命中面出射分支的输入（把入口的场景光照快照与场查表结果一次传齐；本模块不读 push）。
 struct RtgiBakeHitShadeInput
 {
     float3 diffuseBase;      // 命中面漫反射基色（已含 ORM 派生材质与 wet 调制）
     float3 hitN;             // 命中面几何法向（已翻向射线来向、经 wet 调制）
     float3 hitP;             // 命中点（RT 原点空间）
-    float3 envIrradiance;    // 基准单弹射的环境辐照度（已乘 envIntensity；场就绪时置 0）
+    float3 envIrradiance;    // 基准/回落分支的环境辐照度（已乘 envIntensity；场就绪时置 0）
     float3 fieldIrradiance;  // 场就绪时的 F_k 辐照度（基准段置 0）
-    float3 skyE;             // 未遮挡天空在 hitN 上的辐照度（未乘 envIntensity；仅第 1 轮减）
-    float3 sunDirection;     // 主光照射方向（基准单弹射回落用）
-    float3 sunColor;         // 主光颜色 × 强度（基准单弹射回落用）
-    float3 ambient;          // 场景头区 ambient（基准单弹射回落用）
-    float envIntensity;      // 环境强度（= SceneEnv.intensity；第 1 轮抵消基准天空用）
+    float3 sunDirection;     // 主光照射方向（回落用）
+    float3 sunColor;         // 主光颜色 × 强度（回落用）
+    float3 ambient;          // 场景头区 ambient（回落用）
     uint fieldIteration;     // 当前 Neumann 修正轮（0 = 基准单弹射；k ≥ 1 = 第 k 轮修正）
-    bool fieldReady;         // true = 走场 `lambertOutgoing`；false = 回落 `rtgiHitRadiance`
+    bool fieldReady;         // true = 场已就绪；false = 回落未遮挡天空 SH 口径
+    uint rayFlags;           // 入口 push.rayFlags（阴影射线同一组 VkRayFlags）
+    uint instanceCount;      // 入口 push.instanceCount（颜色/MASK 表长度）
+    float shadowTMax;        // 入口 push.tMax（定向光阴影远界）
 };
 
 /// 命中面出射辐亮度（**唯一分支点**：漫反射烘焙与 C2c-2 镜面烘焙共用）。
 ///
-/// 场就绪分支 = `lambertOutgoing`（C2c-2 镜面命中面读已安装 F_k 传
-/// `fieldReady=true` / `fieldIteration=0`；漫反射修正轮传 `fieldIteration=push.fieldIteration`
-/// 与 `skyE`，第 1 轮减 `skyE * envIntensity` 抵消基准天空——不写成 C1 = T·F0，理由见
-/// `rtgi_probe_grid.comp.slang` 修正段头注释）。未就绪/基准段回落 `rtgiHitRadiance`
-/// （命中面入射光 = 未遮挡天空 SH × envIntensity + 直接光 + ambient，与 ReSTIR init 同一份）。
+/// 场已就绪且 `fieldIteration ≥ 1`（漫反射 Neumann 修正轮）：`fieldIrradiance` 是上一轮
+/// 修正量 C_{k−1}，直接光已在 F0 里算过一次 ⟹ 只做 `lambertOutgoing` 残余反弹。
+/// 其余情况（基准单弹射 / 镜面探针命中面 `fieldIteration=0` / 场未就绪回落）走
+/// `rtgiHitRadiance`：场就绪时把求得的场辐照度当环境项，再加命中点实际直接光/ambient；
+/// 未就绪时用调用方给的 envIrradiance（与 ReSTIR init 同一份共享函数）。
 /// 能力边界第一版单次命中 + 命中面漫反射出射，无二次镜面/透射/透明/自发光/动态几何/动态灯。
 float3 rtgiShadeBakeHit(const RtgiBakeHitShadeInput s)
 {
-    if (s.fieldReady)
-    {
-        float3 E = s.fieldIrradiance;
-        if (s.fieldIteration == 1u)
-            E -= s.skyE * s.envIntensity;
-        return lambertOutgoing(E, s.diffuseBase);
-    }
-    return rtgiHitRadiance(s.diffuseBase, s.hitN, s.hitP,
-        s.sunDirection, s.sunColor, s.ambient, s.envIrradiance);
+    if (s.fieldReady && s.fieldIteration != 0u)
+        return lambertOutgoing(s.fieldIrradiance, s.diffuseBase);
+    const float3 envIrradiance = s.fieldReady ? s.fieldIrradiance : s.envIrradiance;
+    RtgiBakeLightVisibility visibility;
+    visibility.rayFlags = s.rayFlags;
+    visibility.instanceCount = s.instanceCount;
+    visibility.tMax = s.shadowTMax;
+    return rtgiHitRadiance<RtgiBakeLightVisibility>(s.diffuseBase, s.hitN, s.hitP,
+        s.sunDirection, s.sunColor, s.ambient, envIrradiance, visibility);
 }

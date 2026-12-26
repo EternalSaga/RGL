@@ -1354,7 +1354,7 @@ export struct RtgiTlasSnapshot {
 export struct RtgiGridTuning {
 	glm::dvec3 aabbMin{-4.0, 0.5, -4.0};  ///< AABB 下角（**绝对层**，与烘焙同一份配置）
 	glm::dvec3 aabbMax{4.0, 4.5, 4.0};    ///< AABB 上角（绝对层）
-	glm::uvec3 res{8u, 4u, 8u};           ///< 三维格点数（含两端点，同 gridProbePosition）
+	glm::uvec3 res{8u, 4u, 8u};           ///< 三维格点数（探针取格单元中心，同 gridProbePosition）
 	bool consume = false;                 ///< 网格缓存可用于渲染（= 烘焙成功且格式可线性过滤）
 	/// 自发光烘焙探针场可消费（= 门 `rtgi.emissive_bake` + 烘焙成功 + RGBA32F 线性过滤支持）。
 	/// 每帧经 `fillRtgiParams` 写 scene data `reservedGi0.x`，shader 读取面 = `rtgiEmissiveBakeReady`。

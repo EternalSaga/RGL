@@ -62,7 +62,7 @@
 > 再决定「留原值（现在含义变正确）」「×100（保持旧行为）」「重新标定」。
 
 - `assets/bistro_exterior.rgl.lua`：`unitScale 0.01 → 1.0`；改正「厘米单位修正」那句注释；
-  `bounds` 的文档值不变（它本来就不含 unitScale）。
+  `asset.aabb` 与 `unitScale` 同为资产空间事实（`aabb` 不含 entity 变换）。
 - `tests/test_asset_profile.cppm`：钉住的 sidecar 数值同步（含恒等早退用例）。
 - 相机：`configs/camera.lua` 的 `position` / `target` / `fpsSpeed` / `frame_dolly` ×100；
   ⚠ `trackball.zoom` **不动**（无量纲比例，×100 = 每格滚轮 300%，一滚穿到相机背后）；
@@ -137,7 +137,7 @@ SP `squarepatch`（= `/home/robin/program/nrd_run/poseW`，§6.1.0.20/22 量湿�
 | `shadow.slang` `kShadowFarFadeK`；`scene_context` 的 `quantizeShadowDistance`/`cascadeSplitDistance` | — | 无量纲 / 相对算子 | 不动（后者由自适应 near/far 推，自动 ×100） |
 | `rtao.frag` | `kAoTRangeRadii 0.0015`、`kAoLiftRadii 0.003`、`kAoTMinFraction 0.05` | 场景半径比例 | 不动 ⟹ **视觉应当不变**，本批给对账读数 |
 | `ao.frag` | `kRadius 0.5`、`kDepthBias 0.03` | 米 | 值不动、**注释改正**（旧世界实际 50 m / 3 m；SSAO 出厂不生效所以从没炸过） |
-| `configs/runtime.lua` + `qa/configs/{gi_ab,gi_gt_bistro,rtgi_night}` | `rtgi.grid.aabb` ±1.1626 / y −0.1 | 米 | **×100 → ±116.26 / −10.0**（对账：三轴跨度与格子比值恰 100.0000）。不 ×100 的失效形态 = 场景放大 100 倍而探针盒只罩 1/10000 体积，GI 只亮原点一小块且**无任何报错** |
+| `qa/configs/{gi_ab,gi_gt_bistro,rtgi_night}` | `rtgi.grid.aabb` ±1.1626 / y −0.1 | 米 | **×100 → ±116.26 / −10.0**（对账：三轴跨度与格子比值恰 100.0000）。不 ×100 的失效形态 = 场景放大 100 倍而探针盒只罩 1/10000 体积，GI 只亮原点一小块且**无任何报错**。**2026-12-26 更新**：`configs/runtime.lua` 与 bistro QA 三档改为从 `asset.aabb` × 实体摆位自动推导（+1m padding；推导 AABB 时 res 按 1m 目标格距自动放大、16K 探针封顶并以配置 res 为地板，外景 16×8×16→36×11×39、室内 16×8×16→26×14×32）；上述显式档保留原值作合成/固定对照 |
 | `qa/configs/{ao_gt,gi_gt,proc_scene,readback}` | `grid` ±3.5 等 | 米（合成场景自身尺度） | 不动——这四个 target 加载 `proc_*` 合成场景（地面 scale=24 = 24 m），与 bistro 无关 |
 | `runtime.lua` ssr/wet 块 | `max_distance_radii 0.52`、`puddle_freq_radii 12.0` | 场景半径比例 | 不动 |
 | 同上 | `thickness_px 12.0`、`bias_px 0.6` | 像素 | 不动。⚠ 核实"SSR 三枚都是半径比例"的说法：**只有 `maxDistance` 是**，另两枚是像素，三枚不同族 |
@@ -155,8 +155,8 @@ SP `squarepatch`（= `/home/robin/program/nrd_run/poseW`，§6.1.0.20/22 量湿�
 测试侧：`test_asset_profile`（`unitScale` 0.01→1.0）、`test_scene_config`（三处默认 0.01→1.0，
 并把退化成**恒真**的「合法档写 1.0」改由 0.25 那档证明读取通路）、`test_root_transform_absolute`
 **不动**（那里的 0.01 是 `applyUnitScale` 的自变量，不是出厂值断言）；
-新增 `tests/test_world_unit_scale.cppm` = 尺度正锚（sidecar 钉 1.0 + 世界半径闭式解 ∈
-[50,500] 且 ==116.26 + **`hitdist_meter_scale ↔ unitScale` 跨文件对账** + 不许把 0.01 提成
+新增 `tests/test_world_unit_scale.cppm` = 尺度正锚（sidecar 钉 1.0 + 资产 AABB 半跨度闭式解 ∈
+[50,500] 且 ==92.20925 + **`hitdist_meter_scale ↔ unitScale` 跨文件对账** + 不许把 0.01 提成
 全局常数）。§2 原本写「这条耦合没有机器判据」——**已被 §6 的测试推翻并闭环**。
 
 ### 6.2 改前 / 改后逐区域读数

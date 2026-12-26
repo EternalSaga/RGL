@@ -158,7 +158,7 @@ size_t countIn(const std::string& text, std::string_view needle) {
 
 }  // namespace
 
-TEST_CASE("rtgi bake：格点阵含两端点 + 落盘顺序 x 最快（手算坐标，不抄被测码）") {
+TEST_CASE("rtgi bake：格点阵取格单元中心 + 落盘顺序 x 最快（手算坐标，不抄被测码）") {
 	RtgiGridParams p;
 	p.aabbMin = glm::dvec3(-1.0, 0.0, 2.0);
 	p.aabbMax = glm::dvec3(3.0, 1.0, 2.5);
@@ -167,35 +167,36 @@ TEST_CASE("rtgi bake：格点阵含两端点 + 落盘顺序 x 最快（手算坐
 	p.resZ = 5;
 	CHECK(gridProbeCount(p) == 30u);
 
-	// 手算：x 步长 (3−(−1))/(3−1) = 2；y 步长 1；z 步长 0.5。
+	// 手算：单元中心 t=(i+0.5)/res；x 步长 4/3、y 步长 0.5、z 步长 0.1。
 	const glm::dvec3 corner0 = gridProbePosition(p, 0, 0, 0);
-	CHECK(corner0.x == doctest::Approx(-1.0));
-	CHECK(corner0.y == doctest::Approx(0.0));
-	CHECK(corner0.z == doctest::Approx(2.0));
+	CHECK(corner0.x == doctest::Approx(-1.0 + 4.0 / 6.0));
+	CHECK(corner0.y == doctest::Approx(0.25));
+	CHECK(corner0.z == doctest::Approx(2.05));
 	const glm::dvec3 corner1 = gridProbePosition(p, 2, 1, 4);
-	CHECK(corner1.x == doctest::Approx(3.0));  // 🔴 含上端点：写成 i/n 这里就是 2.33…
-	CHECK(corner1.y == doctest::Approx(1.0));
-	CHECK(corner1.z == doctest::Approx(2.5));  // z 步长 (2.5−2.0)/4 = 0.125
+	CHECK(corner1.x == doctest::Approx(-1.0 + 4.0 * 2.5 / 3.0));
+	CHECK(corner1.y == doctest::Approx(0.75));
+	CHECK(corner1.z == doctest::Approx(2.45));
 	CHECK(gridProbePosition(p, 1, 0, 0).x == doctest::Approx(1.0));
 
 	// 落盘顺序 = (iz·resY + iy)·resX + ix：x 最快、z 最慢。工具侧的格点阵对账按同一条走，
 	// 换序 = 整张网格被重排（画面"看着像对的"，逐格对拍才抓得到）。
 	const auto all = gridProbePositions(p);
 	REQUIRE(all.size() == 30u);
-	CHECK(all[gridProbeIndex(p, 0, 0, 0)].x == doctest::Approx(-1.0));
-	CHECK(all[1].x == doctest::Approx(1.0));   // ix=1, iy=0, iz=0
-	CHECK(all[2].x == doctest::Approx(3.0));   // ix=2
-	CHECK(all[3].z == doctest::Approx(2.0));   // 回到 ix=0，iy=1
-	CHECK(all[3].y == doctest::Approx(1.0));
-	CHECK(all[6].z == doctest::Approx(2.125));  // iz=1 的第一枚
-	CHECK(all[29].x == doctest::Approx(3.0));   // 最后一枚 = 上角
-	CHECK(all[29].y == doctest::Approx(1.0));
-	CHECK(all[29].z == doctest::Approx(2.5));
+	CHECK(all[gridProbeIndex(p, 0, 0, 0)].x == doctest::Approx(-1.0 + 4.0 / 6.0));
+	CHECK(all[1].x == doctest::Approx(1.0));                 // ix=1, iy=0, iz=0
+	CHECK(all[2].x == doctest::Approx(-1.0 + 4.0 * 2.5 / 3.0));  // ix=2
+	CHECK(all[3].z == doctest::Approx(2.05));                // 回到 ix=0，iy=1
+	CHECK(all[3].y == doctest::Approx(0.75));
+	CHECK(all[6].z == doctest::Approx(2.15));                // iz=1 的第一枚
+	CHECK(all[29].x == doctest::Approx(-1.0 + 4.0 * 2.5 / 3.0));  // 最后一枚 = 末格心
+	CHECK(all[29].y == doctest::Approx(0.75));
+	CHECK(all[29].z == doctest::Approx(2.45));
 
-	// n = 1 的退化边界：返回 aabbMin（纯函数不炸，run 在创建期拒 n < 2）。
+	// n = 1 的退化边界：返回 AABB 中心（纯函数不炸，run 在创建期拒 n < 2）。
 	RtgiGridParams degenerate;
 	degenerate.resX = degenerate.resY = degenerate.resZ = 1;
-	CHECK(gridProbePosition(degenerate, 0, 0, 0) == degenerate.aabbMin);
+	CHECK(gridProbePosition(degenerate, 0, 0, 0)
+		== (degenerate.aabbMin + degenerate.aabbMax) * 0.5);
 }
 
 TEST_CASE("rtgi bake：golden 序列的单位性、均匀性，与**前缀性质**（单调性判据的机器形态）") {
@@ -504,30 +505,37 @@ TEST_CASE("rtgi bake：修正段源树契约（吃场查表，不重加天空/�
 	CHECK(fieldBody.find("sceneRadianceFieldProbeIndex(") != std::string::npos);
 	CHECK(fieldBody.find("g_fieldPrev") != std::string::npos);
 	CHECK(fieldBody.find("sh9Irradiance(") != std::string::npos);
-	// ② 修正段的命中着色（C2c-1 搬入共享命中路径 `rtgi_hit_path.slang`）不含基准段的
-	//    能量来源（否则就是双计）；场分支走 lambertOutgoing，回落分支走 rtgiHitRadiance。
+	// ② 共享出射分支（C2c-1 搬入 `rtgi_hit_path.slang`）：修正轮（fieldReady 且
+	//    fieldIteration != 0）只走 lambertOutgoing 做残余反弹；其余（基准/镜面探针命中面
+	//    /未就绪回落）走共享 rtgiHitRadiance（场就绪时把 fieldIrradiance 当环境项，
+	//    并把命中点直接光加回来）。不保留旧的 skyE 未遮挡天空减法（基准命中面不再加它）。
 	const std::string shadeBody
 		= functionBody(hitPath, "float3 rtgiShadeBakeHit(const RtgiBakeHitShadeInput s)");
 	REQUIRE_FALSE(shadeBody.empty());
 	const size_t lambertAt = shadeBody.find("lambertOutgoing(");
-	const size_t fallbackAt = shadeBody.find("rtgiHitRadiance(");
-	REQUIRE_MESSAGE(lambertAt != std::string::npos, "rtgiShadeBakeHit 场分支不再走 lambertOutgoing");
-	REQUIRE_MESSAGE(fallbackAt != std::string::npos, "rtgiShadeBakeHit 回落分支不再调 rtgiHitRadiance");
-	CHECK_MESSAGE(lambertAt < fallbackAt, "rtgiShadeBakeHit 场/回落分支顺序漂了");
-	const std::string fieldSlice = shadeBody.substr(0, lambertAt);
-	const std::string fallbackSlice = shadeBody.substr(lambertAt);
-	CHECK(fieldSlice.find("E -= s.skyE * s.envIntensity;") != std::string::npos);
-	CHECK(fieldSlice.find("rtgiHitRadiance") == std::string::npos);
-	CHECK(fieldSlice.find("sunColor") == std::string::npos);
-	CHECK(fieldSlice.find("ambient") == std::string::npos);
-	CHECK(fallbackSlice.find("rtgiHitRadiance(s.diffuseBase, s.hitN, s.hitP,")
+	const size_t radianceAt = shadeBody.find(
+		"rtgiHitRadiance<RtgiBakeLightVisibility>(s.diffuseBase, s.hitN, s.hitP,");
+	REQUIRE_MESSAGE(lambertAt != std::string::npos, "rtgiShadeBakeHit 修正轮不再走 lambertOutgoing");
+	REQUIRE_MESSAGE(radianceAt != std::string::npos, "rtgiShadeBakeHit 不再走共享 rtgiHitRadiance");
+	CHECK_MESSAGE(lambertAt < radianceAt, "rtgiShadeBakeHit 修正轮/出射分支顺序漂了");
+	CHECK(shadeBody.find("if (s.fieldReady && s.fieldIteration != 0u)") != std::string::npos);
+	CHECK(shadeBody.find("s.fieldReady ? s.fieldIrradiance : s.envIrradiance")
 		!= std::string::npos);
-	// ③ 第 1 轮必须**减**掉基准命中面用过的未遮挡天空（不减 = 天空被再弹一次，
-	//    封闭室内收敛到非零漏光；加号是等差一个符号的变异）。
-	CHECK(shadeBody.find("if (s.fieldIteration == 1u)") != std::string::npos);
-	// ④ 基准段仍在共享命中路径里唯一调用 rtgiHitRadiance；entry 只调共享分支。
-	CHECK_MESSAGE(countIn(hitPath, "rtgiHitRadiance(") == 1u,
-		"rtgi_hit_path 的 rtgiHitRadiance 应只在回落分支恰一处");
+	CHECK(shadeBody.find("skyE") == std::string::npos);
+	CHECK(shadeBody.find("E -= ") == std::string::npos);
+	CHECK(shadeBody.find("sunColor") != std::string::npos);
+	CHECK(shadeBody.find("ambient") != std::string::npos);
+	// ③ 天空可见性射线走共享 rtgiRayBlocked（与表面命中同口径的 MASK 重打），
+	//    入口不再自己直调 MASK/TraceRayInline。
+	const std::string blockedBody = functionBody(hitPath, "bool rtgiRayBlocked(");
+	REQUIRE_FALSE(blockedBody.empty());
+	CHECK(blockedBody.find("rtgiMaskAccept(") != std::string::npos);
+	CHECK(blockedBody.find("rtgiMaskTexel(") != std::string::npos);
+	CHECK(blockedBody.find("kRtgiMaskMaxAttempts") != std::string::npos);
+	CHECK(blockedBody.find("kRtgiMaskRayEpsilon") != std::string::npos);
+	// ④ 共享命中路径里只有一处 rtgiHitRadiance 调用；entry 只调共享分支。
+	CHECK_MESSAGE(countIn(hitPath, "rtgiHitRadiance<RtgiBakeLightVisibility>(") == 1u,
+		"rtgi_hit_path 的 rtgiHitRadiance 应恰一处（统一出射分支，带遮挡判据）");
 	CHECK_MESSAGE(countIn(src, "rtgiHitRadiance(") == 0u,
 		"entry 不再直接调 rtgiHitRadiance（应走共享 rtgiShadeBakeHit）");
 	CHECK_MESSAGE(countIn(src, "rtgiShadeBakeHit(") == 1u,
@@ -536,6 +544,8 @@ TEST_CASE("rtgi bake：修正段源树契约（吃场查表，不重加天空/�
 	REQUIRE_FALSE(mainBody.empty());
 	CHECK_MESSAGE(countIn(mainBody, "fieldIrradianceAt(") == 1u,
 		"entry 主循环应恰好调用一次 fieldIrradianceAt（修正段场查表）");
+	CHECK_MESSAGE(countIn(src, "rtgiRayBlocked(") == 1u,
+		"entry 天空可见性应走共享 rtgiRayBlocked 恰一次");
 	// ⑤ 场读源是 binding 16 的只读 StructuredBuffer。
 	CHECK(src.find("[[vk::binding(16)]] StructuredBuffer<RtgiProbeGridCell> g_fieldPrev")
 		!= std::string::npos);
@@ -745,4 +755,166 @@ TEST_CASE("ggx_prefilter：env 预滤波与镜面 atlas 共享同一份 GGX 逐�
 		"env_prefilter 仍手写 importanceSampleGGX（应住 ggx_prefilter.slang）");
 	CHECK_MESSAGE(env.find("0.5 * log2(") == std::string::npos,
 		"env_prefilter 仍手写逐样本 LOD 公式（应住 ggx_prefilter.slang）");
+}
+
+// ── 2026-12-27：直接光遮挡（太阳/点光）+ 大网格分块提交源树契约 ──────────────────────
+//
+// 变异红线：把 `rtgiHitRadiance` 的 `visibility.occluded(...)` 删回无遮挡、命中面忘记
+// 传 rayFlags/instanceCount/tMax、或 `bakeOnce` 回到一次 dispatch 全量（外景 15873 探针
+// × 1024 射线 + 5.6M 阴影射线会触发 amdgpu watchdog 重置并写零网格）→ 对应断言红。
+TEST_CASE("rtgi bake：直接光遮挡接口消费 + 全量 dispatch 分块 + probeBase 偏移") {
+	const fs::path shaders(kShadersDir);
+	const std::string light = readStripped(shaders / "rtgi_hit_lighting.slang");
+	const std::string hitPath = readStripped(shaders / "rtgi_hit_path.slang");
+	const std::string grid = readStripped(shaders / "rtgi_probe_grid.comp.slang");
+	const std::string spec = readStripped(shaders / "rtgi_specular_probe.comp.slang");
+	const std::string init = readStripped(shaders / "restir_init.comp.slang");
+	REQUIRE_FALSE(light.empty());
+	REQUIRE_FALSE(hitPath.empty());
+	REQUIRE_FALSE(grid.empty());
+	REQUIRE_FALSE(spec.empty());
+	REQUIRE_FALSE(init.empty());
+	// 共享光照公式：接口 + 定向回落/定向灯/点光三处遮挡判定（点光另有衰减分支）。
+	CHECK(light.find("interface IRtgiLightVisibility") != std::string::npos);
+	CHECK(light.find("bool occluded(float3 hitP, float3 dir, float tMax);") != std::string::npos);
+	CHECK_MESSAGE(countIn(light, "visibility.occluded(") == 3u,
+		"直接光遮挡判据应覆盖回落太阳/方向灯/点光三支");
+	CHECK(light.find("float3 rtgiHitRadiance<V : IRtgiLightVisibility>(") != std::string::npos);
+	CHECK(light.find("return diffuseBase * (E / kSh9Pi + ambient);") != std::string::npos);
+	// 烘焙命中路径：真 TLAS 实现 → 复用 rtgiRayBlocked（与天空可见性同口径）。
+	CHECK(hitPath.find("struct RtgiBakeLightVisibility : IRtgiLightVisibility") != std::string::npos);
+	CHECK(hitPath.find("return rtgiRayBlocked(rd, rayFlags, instanceCount);") != std::string::npos);
+	CHECK(hitPath.find("rtgiHitRadiance<RtgiBakeLightVisibility>(s.diffuseBase, s.hitN, s.hitP,")
+		!= std::string::npos);
+	CHECK_MESSAGE(countIn(grid, "shadeIn.rayFlags = push.rayFlags;") == 1u,
+		"probe_grid 命中着色未传阴影射线 rayFlags");
+	CHECK_MESSAGE(countIn(grid, "shadeIn.instanceCount = push.instanceCount;") == 1u,
+		"probe_grid 命中着色未传 instanceCount");
+	CHECK_MESSAGE(countIn(grid, "shadeIn.shadowTMax = push.tMax;") == 1u,
+		"probe_grid 命中着色未传阴影远界");
+	CHECK(spec.find("shadeIn.rayFlags = push.rayFlags;") != std::string::npos);
+	CHECK(spec.find("shadeIn.instanceCount = push.instanceCount;") != std::string::npos);
+	CHECK(spec.find("shadeIn.shadowTMax = push.tMax;") != std::string::npos);
+	// ReSTIR init 次级命中：渲染相对命中点先换 RT 空间，再走同口径 MASK/透射重打。
+	CHECK(init.find("struct RestirInitLightVisibility : IRtgiLightVisibility") != std::string::npos);
+	CHECK(init.find("rd.Origin = sceneToRtSpace(hitRender);") != std::string::npos);
+	CHECK(init.find("rtgiHitRadiance<RestirInitLightVisibility>(diffuseBase, hitNrm, hitRender,")
+		!= std::string::npos);
+	CHECK_MESSAGE(countIn(init, "rtgiHitRadiance<RestirInitLightVisibility>(") == 2u,
+		"restir_init 两支命中着色都要传遮挡判据");
+	// 分块 dispatch：shader 用 push.probeBase 偏移；宿主逐块 submit+waitIdle。
+	CHECK(grid.find("uint  probeBase;") != std::string::npos);
+	CHECK(grid.find("const uint probe = push.probeBase + tid.x;") != std::string::npos);
+	const std::string impl = readStripped(
+		fs::path(kShadersDir).parent_path() / "gfx/rtgi_bake_impl.cppm");
+	REQUIRE_FALSE(impl.empty());
+	const std::string bakeBody = functionBody(impl, "RtgiBake::Impl::bakeOnce(");
+	REQUIRE_FALSE(bakeBody.empty());
+	CHECK(bakeBody.find("constexpr uint32_t kProbeChunk = 2048u;") != std::string::npos);
+	CHECK(bakeBody.find(".probeBase = base,") != std::string::npos);
+	CHECK(bakeBody.find("cmd.dispatch((chunkCount + 63u) / 64u, 1, 1);") != std::string::npos);
+	CHECK_MESSAGE(bakeBody.find("submitCmdBufferAndWait(") != std::string::npos,
+		"分块必须在每块后 submit+waitIdle（否则仍撞单次提交 watchdog）");
+}
+
+TEST_CASE("天空表环境强度单一消费点：scaleSkyTableRadiance cells+unocc 一起缩放，几何/立体角/1.0 不动") {
+	RGL::SkyTableData table;
+	RGL::RtgiSkyCell c0{};
+	c0.p0x = 0.25f; c0.meanR = 1.25f; c0.meanG = 2.5f; c0.meanB = 5.0f;
+	RGL::RtgiSkyCell c1{};
+	c1.meanR = 0.5f; c1.meanG = 1.0f; c1.meanB = 1.5f;
+	table.cells = {c0, c1};
+	RGL::RtgiProbeGridPlaneTexel u{};
+	u.r = 3.0f; u.g = 4.0f; u.b = 5.0f; u.a = 7.0f;
+	table.unocc = {u};
+	RGL::RtgiSkyBaseFace base{};
+	base.p0x = 0.75f;
+	table.base = {base};
+	table.cellSolid = {0.5f, 1.5f};
+	// 1.0 逐位恒等（外景环境档不因收敛改动漂移）。
+	RGL::scaleSkyTableRadiance(table, 1.0f);
+	CHECK(table.cells[0].meanR == 1.25f);
+	CHECK(table.cells[1].meanB == 1.5f);
+	CHECK(table.unocc[0].r == 3.0f);
+	// ×2：cells 与 unocc SH 同步翻倍；几何（base）/立体角（cellSolid）不动。
+	RGL::scaleSkyTableRadiance(table, 2.0f);
+	CHECK(table.cells[0].meanR == 2.5f);
+	CHECK(table.cells[0].meanG == 5.0f);
+	CHECK(table.cells[0].meanB == 10.0f);
+	CHECK(table.cells[1].meanR == 1.0f);
+	CHECK(table.unocc[0].r == 6.0f);
+	CHECK(table.unocc[0].g == 8.0f);
+	CHECK(table.unocc[0].b == 10.0f);
+	CHECK(table.unocc[0].a == 7.0f);
+	CHECK(table.base[0].p0x == 0.75f);
+	CHECK(table.cells[0].p0x == 0.25f);
+	CHECK(table.cellSolid[0] == 0.5f);
+	CHECK(table.cellSolid[1] == 1.5f);
+	// 0 = 关闭环境：辐亮度归零但几何/立体角仍在（不产生空表/退化选择）。
+	RGL::scaleSkyTableRadiance(table, 0.0f);
+	CHECK(table.cells[0].meanR == 0.0f);
+	CHECK(table.cells[1].meanB == 0.0f);
+	CHECK(table.unocc[0].r == 0.0f);
+	CHECK(table.cellSolid[0] == 0.5f);
+	CHECK(table.base[0].p0x == 0.75f);
+}
+
+TEST_CASE("环境强度收敛源树契约：建表乘一次 / 天空表消费 shader 不再乘 / 三个建表调用点都传强度") {
+	const fs::path shaders(kShadersDir);
+	const fs::path repo = shaders.parent_path();
+	const std::string sky = readStripped(repo / "gfx/rtgi_bake_sky.cppm");
+	const std::string bakeImpl = readStripped(repo / "gfx/rtgi_bake_impl.cppm");
+	const std::string specImpl = readStripped(repo / "gfx/rtgi_specular_bake_impl.cppm");
+	const std::string surfImpl = readStripped(repo / "gfx/rtgi_surface_bake_impl.cppm");
+	const std::string grid = readStripped(shaders / "rtgi_probe_grid.comp.slang");
+	const std::string spec = readStripped(shaders / "rtgi_specular_probe.comp.slang");
+	const std::string init = readStripped(shaders / "restir_init.comp.slang");
+	const std::string resolve = readStripped(shaders / "restir_resolve.comp.slang");
+	REQUIRE_FALSE(sky.empty());
+	REQUIRE_FALSE(bakeImpl.empty());
+	REQUIRE_FALSE(specImpl.empty());
+	REQUIRE_FALSE(surfImpl.empty());
+	REQUIRE_FALSE(grid.empty());
+	REQUIRE_FALSE(spec.empty());
+	REQUIRE_FALSE(init.empty());
+	REQUIRE_FALSE(resolve.empty());
+	// 唯一收敛点 = buildSkyTableData 末尾调 scaleSkyTableRadiance 一次。
+	CHECK(countIn(sky, "scaleSkyTableRadiance(out, envIntensity)") == 1u);
+	CHECK(sky.find("buildSkyTableData(const std::string& hdrPath,") != std::string::npos);
+	CHECK(sky.find("float envIntensity)") != std::string::npos);
+	// 三个建表调用点同传 input.envIntensity（体 / 镜面 / 表面）。
+	CHECK(bakeImpl.find("buildSkyTableData(input.skyHdrPath, input.envIntensity)") != std::string::npos);
+	CHECK(specImpl.find("buildSkyTableData(input.skyHdrPath, input.envIntensity)") != std::string::npos);
+	CHECK(surfImpl.find("buildSkyTableData(input.skyHdrPath, input.envIntensity)") != std::string::npos);
+	// 下游 shader 不得再乘第二遍：探针烘焙 / 镜面探针彻底没有 envIntensity；resolve NEE 也没有；
+	// restir_init 只剩回落分支那一处（不同来源 = sceneIrradiance SH）。
+	CHECK(grid.find("envIntensity") == std::string::npos);
+	CHECK(spec.find("envIntensity") == std::string::npos);
+	CHECK(resolve.find("envIntensity") == std::string::npos);
+	CHECK(countIn(init, "envIntensity") == 2u);
+	CHECK(init.find("irradianceSH(hitNrm) * envIntensity") != std::string::npos);
+	const std::string missBlock = functionBody(init, "if (cell != kSkyLocateMiss)");
+	REQUIRE_FALSE(missBlock.empty());
+	CHECK(missBlock.find("envIntensity") == std::string::npos);
+}
+
+TEST_CASE("自发光灯具进入 GI 弹射：ReSTIR 次级命中加 E_emissive + binding 64..72 装配") {
+	const fs::path shaders(kShadersDir);
+	const fs::path repo = shaders.parent_path();
+	const std::string init = readStripped(shaders / "restir_init.comp.slang");
+	const std::string volume = readStripped(shaders / "rtgi_volume_field.slang");
+	const std::string impl = readStripped(repo / "frame/rtgi_restir_impl.cppm");
+	REQUIRE_FALSE(init.empty());
+	REQUIRE_FALSE(volume.empty());
+	REQUIRE_FALSE(impl.empty());
+	CHECK(volume.find("export bool rtgiEmissiveFieldReady()") != std::string::npos);
+	CHECK(volume.find("return readRtgiParams().reservedGi0.x > 0.5;") != std::string::npos);
+	CHECK(countIn(init, "rtgiEmissiveFieldReady()") == 1u);
+	CHECK(countIn(init, "rtgiEmissiveFieldIrradiance(hitRender, hitNrm)") == 1u);
+	CHECK(init.find("rtgiVolumeFieldIrradiance(hitRender, hitNrm) + E_emissive") != std::string::npos);
+	CHECK(init.find("irradianceSH(hitNrm) * envIntensity + E_emissive") != std::string::npos);
+	CHECK(impl.find("kRtgiEmissiveGridBindingNames") != std::string::npos);
+	CHECK(impl.find("ensureRtgiEmissiveGridSlots()") != std::string::npos);
+	CHECK(impl.find("bindings.emplace_back(kRtgiEmissiveGridBindingNames[i], HeapSlot{(*emissiveSlots)[i]});")
+		!= std::string::npos);
 }

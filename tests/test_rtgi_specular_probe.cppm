@@ -38,7 +38,7 @@ using namespace RGL;
 namespace {
 
 double spacingClosed(double lo, double hi, uint32_t n) {
-	return n > 1u ? (hi - lo) / static_cast<double>(n - 1u) : 0.0;
+	return n > 1u ? (hi - lo) / static_cast<double>(n) : 0.0;
 }
 
 float radiusClosed(const RtgiGridParams& p) {
@@ -49,13 +49,14 @@ float radiusClosed(const RtgiGridParams& p) {
 }
 
 double probeCoordClosed(double lo, double hi, uint32_t i, uint32_t n) {
-	return n > 1u ? lo + (hi - lo) * (static_cast<double>(i) / static_cast<double>(n - 1u)) : lo;
+	const uint32_t cells = n > 0u ? n : 1u;
+	return lo + (hi - lo) * (static_cast<double>(i) + 0.5) / static_cast<double>(cells);
 }
 
 }  // namespace
 
 TEST_CASE("specularProbeRadius：半格点单元对角线闭式（含各向异性/退化/缩放）") {
-	// 默认 8×4×8：spacing = (8/7, 4/3, 8/7)（double 域算后取 half-diagonal）。
+	// 默认 8×4×8：spacing = (8/8, 4/4, 8/8) = (1,1,1)（double 域算后取 half-diagonal）。
 	RtgiGridParams p;
 	p.aabbMin = { -4.0, 0.5, -4.0 };
 	p.aabbMax = { 4.0, 4.5, 4.0 };
@@ -65,9 +66,8 @@ TEST_CASE("specularProbeRadius：半格点单元对角线闭式（含各向异�
 	const float want = radiusClosed(p);
 	REQUIRE(want > 0.0f);
 	CHECK(specularProbeRadius(p) == want);
-	// 与独立闭式数值对账（防闭式自身算法写错：手算 (8/7)^2×2 + (4/3)^2 再 sqrt×0.5）。
-	const float hand = static_cast<float>(
-		0.5 * std::sqrt(2.0 * (8.0 / 7.0) * (8.0 / 7.0) + (4.0 / 3.0) * (4.0 / 3.0)));
+	// 与独立闭式数值对账（防闭式自身算法写错：手算 1²×3 再 sqrt×0.5）。
+	const float hand = static_cast<float>(0.5 * std::sqrt(3.0));
 	CHECK(std::abs(specularProbeRadius(p) - hand) < 1e-7f);
 
 	// 各向异性 + 某轴 res=1（该轴格距退化 0）。
@@ -80,7 +80,7 @@ TEST_CASE("specularProbeRadius：半格点单元对角线闭式（含各向异�
 	const float anisoRadius = specularProbeRadius(aniso);
 	CHECK(anisoRadius == radiusClosed(aniso));
 	const float anisoHand = static_cast<float>(
-		0.5 * std::sqrt(std::pow(4.0 / 1.0, 2.0) + std::pow(4.0 / 2.0, 2.0) + 0.0));
+		0.5 * std::sqrt(std::pow(4.0 / 2.0, 2.0) + std::pow(4.0 / 3.0, 2.0) + 0.0));
 	CHECK(std::abs(anisoRadius - anisoHand) < 1e-7f);
 
 	// 退化 1×1×1：全部间距 0 ⟹ radius 0。
@@ -99,7 +99,7 @@ TEST_CASE("specularProbeRadius：半格点单元对角线闭式（含各向异�
 
 TEST_CASE("sceneSpecularAtlasLayers 与契约常量：6 面/探针、version 2") {
 	CHECK(kSceneSpecularCubeFaceCount == 6u);
-	CHECK(kSceneRadianceFieldVersion == 3u);
+	CHECK(kSceneRadianceFieldVersion == 4u);
 	CHECK(kSceneSpecularProbeFlagValid == 1u);
 	CHECK(kSceneSpecularProbeFlagFellBackToSkybox == 2u);
 	CHECK(sceneSpecularAtlasLayers(0u) == 0u);
@@ -152,14 +152,14 @@ TEST_CASE("buildSceneSpecularProbes：顺序/位置/半径/首层号/flags/pad �
 				CHECK(rec.pad0 == 0u);
 				CHECK(rec.pad1 == 0u);
 			}
-	// 首/末探针闭式锚点（x 最快、z 最慢；首 = aabbMin，末 = aabbMax）。
-	CHECK(probes.front().posX == static_cast<float>(p.aabbMin.x));
-	CHECK(probes.front().posY == static_cast<float>(p.aabbMin.y));
-	CHECK(probes.front().posZ == static_cast<float>(p.aabbMin.z));
+	// 首/末探针闭式锚点（x 最快、z 最慢；探针在格单元中心）。
+	CHECK(probes.front().posX == static_cast<float>(probeCoordClosed(p.aabbMin.x, p.aabbMax.x, 0u, p.resX)));
+	CHECK(probes.front().posY == static_cast<float>(probeCoordClosed(p.aabbMin.y, p.aabbMax.y, 0u, p.resY)));
+	CHECK(probes.front().posZ == static_cast<float>(probeCoordClosed(p.aabbMin.z, p.aabbMax.z, 0u, p.resZ)));
 	CHECK(probes.front().atlasLayer == 0u);
-	CHECK(probes.back().posX == static_cast<float>(p.aabbMax.x));
-	CHECK(probes.back().posY == static_cast<float>(p.aabbMax.y));
-	CHECK(probes.back().posZ == static_cast<float>(p.aabbMax.z));
+	CHECK(probes.back().posX == static_cast<float>(probeCoordClosed(p.aabbMin.x, p.aabbMax.x, p.resX - 1u, p.resX)));
+	CHECK(probes.back().posY == static_cast<float>(probeCoordClosed(p.aabbMin.y, p.aabbMax.y, p.resY - 1u, p.resY)));
+	CHECK(probes.back().posZ == static_cast<float>(probeCoordClosed(p.aabbMin.z, p.aabbMax.z, p.resZ - 1u, p.resZ)));
 	CHECK(probes.back().atlasLayer == (count - 1u) * 6u);
 
 	// 反向：flags 长度不匹配（空/短/长）一律返回空，不越界读、不猜。
@@ -174,9 +174,62 @@ TEST_CASE("buildSceneSpecularProbes：顺序/位置/半径/首层号/flags/pad �
 	const auto smallProbes = buildSceneSpecularProbes(small, std::vector<uint32_t>(8u,
 		kSceneSpecularProbeFlagValid));
 	REQUIRE(smallProbes.size() == 8u);
-	CHECK(smallProbes[7].posX == 1.0f);
-	CHECK(smallProbes[7].posY == 2.0f);
-	CHECK(smallProbes[7].posZ == 1.0f);
+	CHECK(smallProbes[7].posX == 0.5f);
+	CHECK(smallProbes[7].posY == 1.5f);
+	CHECK(smallProbes[7].posZ == 0.5f);
 	CHECK(smallProbes[7].radius == radiusClosed(small));
 	CHECK(smallProbes[7].atlasLayer == 42u);
+}
+
+
+TEST_CASE("specularGridParams：同 AABB 预算内派生 + 两场景形状锚 + 确定性与边界") {
+	// 两场景自动推导网格（2026-12-26 室内/外景派生结果）的镜面网格形状锚：预算 ≤ 2730，
+	// 同 AABB、每轴 ≥2，足够稳的确定性派生（缓存/烘焙与运行时查表吃同一份）。
+	RtgiGridParams inner;
+	inner.aabbMin = { -2.9478, 0.2983, -20.3480 };
+	inner.aabbMax = { 19.8801, 10.9407, 8.0135 };
+	inner.resX = 24u; inner.resY = 12u; inner.resZ = 30u;
+	const RtgiGridParams innerSpec = specularGridParams(inner);
+	CHECK(innerSpec.resX == 16u);
+	CHECK(innerSpec.resY == 8u);
+	CHECK(innerSpec.resZ == 20u);
+	CHECK(gridProbeCount(innerSpec) == 2560u);
+	CHECK(innerSpec.aabbMin == inner.aabbMin);
+	CHECK(innerSpec.aabbMax == inner.aabbMax);
+	CHECK(specularGridParams(inner).resX == innerSpec.resX);
+	CHECK(specularGridParams(inner).resY == innerSpec.resY);
+	CHECK(specularGridParams(inner).resZ == innerSpec.resZ);
+
+	RtgiGridParams outer;
+	outer.aabbMin = { -62.4582, -7.5619, -87.9370 };
+	outer.aabbMax = { 111.3020, 43.5323, 96.4815 };
+	outer.resX = 37u; outer.resY = 11u; outer.resZ = 39u;
+	const RtgiGridParams outerSpec = specularGridParams(outer);
+	CHECK(outerSpec.resX == 20u);
+	CHECK(outerSpec.resY == 6u);
+	CHECK(outerSpec.resZ == 21u);
+	CHECK(gridProbeCount(outerSpec) == 2520u);
+	CHECK(gridProbeCount(outerSpec) <= kSpecularGridMaxProbes);
+	CHECK(gridProbeCount(innerSpec) <= kSpecularGridMaxProbes);
+
+	// 预算内原样返回（不缩小）；显式 maxProbes=0 = 不设预算；每轴至少 2（预算不可达也不退化）。
+	RtgiGridParams small;
+	small.aabbMin = { -1.0, 0.0, -1.0 };
+	small.aabbMax = { 1.0, 2.0, 1.0 };
+	small.resX = 8u; small.resY = 4u; small.resZ = 8u;
+	const RtgiGridParams sameSpec = specularGridParams(small);
+	CHECK(sameSpec.resX == 8u);
+	CHECK(sameSpec.resY == 4u);
+	CHECK(sameSpec.resZ == 8u);
+	CHECK(specularGridParams(small, 0u).resX == 8u);
+	const RtgiGridParams tight = specularGridParams(small, 8u);
+	CHECK(tight.resX >= 2u);
+	CHECK(tight.resY >= 2u);
+	CHECK(tight.resZ >= 2u);
+	CHECK(gridProbeCount(tight) <= 8u);
+	const RtgiGridParams impossible = specularGridParams(small, 1u);
+	CHECK(impossible.resX == 2u);
+	CHECK(impossible.resY == 2u);
+	CHECK(impossible.resZ == 2u);
+	CHECK(kSpecularGridMaxProbes == 2730u);
 }

@@ -49,8 +49,7 @@ bool sceneSpecularFieldReady()
         return false;
     if (h.units != kSceneRadianceFieldUnitsRadianceProjection)
         return false;
-    const RtgiParamsBlock g = readRtgiParams();
-    const uint3 res = uint3(uint(g.grid.y), uint(g.grid.z), uint(g.grid.w));
+    const uint3 res = uint3(h.specularResX, h.specularResY, h.specularResZ);
     if (res.x == 0u || res.y == 0u || res.z == 0u)
         return false;
     return res.x * res.y * res.z == h.specularProbeCount;
@@ -83,9 +82,9 @@ float3 sceneSpecularFieldRadianceTap(float3 P, float3 R, float roughness,
     const SceneRadianceFieldHeader h)
 {
     const RtgiParamsBlock g = readRtgiParams();
-    const uint3 res = uint3(uint(g.grid.y), uint(g.grid.z), uint(g.grid.w));
-    const float3 uvw = sceneRadianceFieldUvw(P, g.origin.xyz, g.extent.xyz,
-        float3(float(res.x), float(res.y), float(res.z)));
+    // 镜面探针网格分辨率在 header（可与漫反射体场不同），AABB/extent 仍共用同一份 RtgiParamsBlock。
+    const uint3 res = uint3(h.specularResX, h.specularResY, h.specularResZ);
+    const float3 uvw = sceneRadianceFieldUvw(P, g.origin.xyz, g.extent.xyz);
     const SceneRadianceFieldTap tap = sceneRadianceFieldTap(uvw, res);
     const float lod = sceneSpecularRoughnessToLod(roughness, h.specularMipCount);
     const float3 Rn = normalize(R);

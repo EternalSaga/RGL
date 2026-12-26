@@ -7724,18 +7724,17 @@ TEST_CASE("2026-11-20 灰蒙刀源树契约：unpack 交付支只交 diffuse（�
 // ── W-C3b 源树契约：ReSTIR GI 命中面环境读烘焙体场 F_k，未就绪回落旧路径 ─────────────
 //
 // ## 变异红线声明（哪个变异让我红）
-//  ① 场分支里保留/加回 `rtgiHitRadiance(...)` 或 `irradianceSH(hitNrm) * envIntensity`
-//     （直接光 / 未遮挡环境双计）→ fieldBlock 内 `countAll(..., "rtgiHitRadiance(") == 0`
-//     或 `irradianceSH(`/`envIntensity == 0` 红；
-//  ② 删掉 `if (rtgiVolumeFieldReady())` 门（字段永远读体场）→ fallback 切片里
+//  ① 场分支退回只做 `lambertOutgoing(E_field, albedo)`（丢掉命中点直接光，室内次级命中
+//     少一整层点光）→ fieldBlock 内 `rtgiHitRadiance(` == 1 / `E_field)` 断言红；
+//  ② 场分支加回 `irradianceSH(hitNrm) * envIntensity` 或 `envIntensity` → 双计断言红；
+//  ③ 删掉 `if (rtgiVolumeFieldReady())` 门（字段永远读体场）→ fallback 切片里
 //     `rtgiHitRadiance`/`irradianceSH(hitNrm) * envIntensity` 断言红；
-//  ③ 删掉 `lambertOutgoing` / 改成 `E_field * albedo`（π 多/少一次）→ fieldBlock 的
-//     `lambertOutgoing(` 断言红；
-//  ④ `rtgi_restir_impl.cppm` 少一枚 `rtgiGrid*` 名字、漏 `rtgiGridSampler` 映射或
-//     `ensureRtgiGridSlots` 失败不响亮 → 映射契约那段红；
+//  ④ `rtgi_restir_impl.cppm` 少一枚 `rtgiGrid*` 名字、漏 `rtgiGridSampler` 映射、
+//     `lightArray` 不优先 DI 灯表（DI 门开时点光不在前向数组）或 `ensureRtgiGridSlots`
+//     失败不响亮 → 映射契约那段红；
 //  ⑤ 装配链没把 `samplers.ensureShared()` 传给 `assembleRtgiTrace` / 没透到
 //     `RtgiRestirInit` → 调用链那段红。
-TEST_CASE("W-C3b 源树契约：restir_init 命中面环境读体场 F_k（门 + lambertOutgoing）且回落旧路径 / 映射与装配透传") {
+TEST_CASE("W-C3b 源树契约：restir_init 命中面读体场 F_k + 共享 rtgiHitRadiance 补直接光且回落旧路径 / 映射与装配透传") {
 	const std::string init = stripComments(readShader("restir_init.comp.slang"));
 	const std::string hitLighting = stripComments(readShader("rtgi_hit_lighting.slang"));
 	const std::string volume = stripComments(readShader("rtgi_volume_field.slang"));
@@ -7766,30 +7765,34 @@ TEST_CASE("W-C3b 源树契约：restir_init 命中面环境读体场 F_k（门 +
 	const size_t hitRenderAt = branch.find("const float3 hitRender = rtSpaceToScene(hitPos);");
 	REQUIRE_MESSAGE(hitRenderAt != std::string::npos, "命中点没有经 rtSpaceToScene 回渲染相对空间");
 	CHECK_MESSAGE(hitRenderAt < gateAt, "hitRender 换算排在体场门之后（顺序漂了）");
-	// 场分支：E_field = 体场辐照度；L = lambertOutgoing(E_field, albedo)；不许 double-add。
+	// 场分支：E_field = 体场辐照度（天空可见性 + 弹射间接光，不含命中点直接光）；
+	// 把它当环境辐照度交给共享 rtgiHitRadiance（补直接光 + 统一除 π），不另加天空/env。
 	CHECK_MESSAGE(countAll(fieldBlock, "rtgiVolumeFieldIrradiance(hitRender, hitNrm)") == 1,
 		"体场分支必须按 (hitRender, hitNrm) 取 E，且恰一次");
-	CHECK_MESSAGE(countAll(fieldBlock, "lambertOutgoing(") == 1,
-		"体场分支必须走 rtgi_units::lambertOutgoing（π 唯一出处）");
-	CHECK_MESSAGE(countAll(fieldBlock, "rtgiHitRadiance(") == 0,
-		"体场分支又调了 rtgiHitRadiance（直接光/环境双计）");
+	CHECK_MESSAGE(countAll(fieldBlock, "rtgiHitRadiance<RestirInitLightVisibility>(") == 1,
+		"体场分支必须走共享 rtgiHitRadiance 补命中点直接光（带遮挡判据）");
+	CHECK_MESSAGE(fieldBlock.find("ambientTerm, E_field, visibility);") != std::string::npos,
+		"体场分支必须把 E_field 作为环境辐照度传给 rtgiHitRadiance，并传遮挡判据");
+	CHECK_MESSAGE(countAll(fieldBlock, "lambertOutgoing(") == 0,
+		"体场分支退回只做 lambertOutgoing 会漏掉命中点直接光");
 	CHECK_MESSAGE(countAll(fieldBlock, "irradianceSH(") == 0,
 		"体场分支又加未遮挡天空 SH（与烘焙场双计）");
 	CHECK_MESSAGE(countAll(fieldBlock, "envIntensity") == 0,
-		"体场分支又乘 envIntensity（场已是总场，不可再标定）");
+		"体场分支又乘 envIntensity（场已含烘焙强度，不可再标定）");
 	// 反向 / 回落半边：else 支逐字保留旧路径（rtgiHitRadiance + irradianceSH*envIntensity）。
 	const std::string rest = branch.substr(gateAt + fieldBlock.size());
 	const size_t elseAt = rest.find("else");
 	REQUIRE_MESSAGE(elseAt != std::string::npos, "体场门没有 else 回落支");
 	const std::string elseBlock = rest.substr(elseAt);
-	CHECK_MESSAGE(elseBlock.find("rtgiHitRadiance(diffuseBase, hitNrm, hitRender,") != std::string::npos,
-		"回落分支不再调旧 rtgiHitRadiance(albedo, hitNrm, hitRender, ...)");
+	CHECK_MESSAGE(elseBlock.find("rtgiHitRadiance<RestirInitLightVisibility>(diffuseBase, hitNrm, hitRender,")
+		!= std::string::npos,
+		"回落分支不再调共享 rtgiHitRadiance（带遮挡判据）");
 	CHECK_MESSAGE(elseBlock.find("irradianceSH(hitNrm) * envIntensity") != std::string::npos,
 		"回落分支不再用旧 irradianceSH(hitNrm) * envIntensity");
 	CHECK_MESSAGE(countAll(elseBlock, "rtgiVolumeFieldIrradiance(") == 0,
 		"回落分支混入了体场读取");
-	CHECK_MESSAGE(countAll(init, "rtgiHitRadiance(") == 1,
-		"restir_init 里 rtgiHitRadiance 应只在回落支恰一处");
+	CHECK_MESSAGE(countAll(init, "rtgiHitRadiance<RestirInitLightVisibility>(") == 2,
+		"restir_init 里 rtgiHitRadiance 应在体场就绪 / 回落两支各恰一处");
 	CHECK_MESSAGE(countAll(init, "rtgiVolumeFieldIrradiance(") == 1,
 		"restir_init 里 rtgiVolumeFieldIrradiance 应恰一处");
 	// 共享函数本身仍是旧公式（不因新消费者改口径）。
@@ -7803,6 +7806,10 @@ TEST_CASE("W-C3b 源树契约：restir_init 命中面环境读体场 F_k（门 +
 	CHECK(ctor.find("if (!gridSlots)") != std::string::npos);
 	CHECK(ctor.find("gridSlots.error().describe()") != std::string::npos);
 	CHECK(impl.find("kRtgiGridBindingNames") != std::string::npos);
+	CHECK_MESSAGE(impl.find("resources.diLightSlot() != 0xFFFFFFFFu") != std::string::npos,
+		"RtgiRestirInit 的 lightArray 必须优先绑 DI 灯表（DI 门开时点光不在前向数组）");
+	CHECK_MESSAGE(impl.find("? resources.diLightSlot() : resources.forwardLightSlot()")
+		!= std::string::npos, "lightArray 的 DI/前向回落选择表达式漂了");
 	for (int i = 0; i < 9; ++i) {
 		const std::string name = "\"rtgiGrid" + std::to_string(i) + "\"";
 		INFO("expected grid binding name " << name);
@@ -7949,18 +7956,32 @@ TEST_CASE("A3c MASK 共享口径源树契约：三 pass 消费同一 rtgiMaskAcc
 	CHECK_MESSAGE(countAll(probe, "TraceRayInline(") == 0,
 		"rtgi_probe_grid.comp.slang 仍在直接 TraceRayInline（应走共享命中路径）");
 	// ③ 重打循环的拒绝分支：hitPath / init 各恰一处，resolve 的 final visibility + NEE 各一处。
-	CHECK_MESSAGE(countAll(hitPath, "tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;") == 1,
-		"rtgi_hit_path 的 MASK 拒绝重打分支不再恰一处");
-	CHECK_MESSAGE(countAll(init, "tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;") == 1,
-		"restir_init 的 MASK 拒绝重打分支不再恰一处（删掉 = 次级命中不做 alpha-test）");
+	CHECK_MESSAGE(countAll(hitPath, "tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;") == 4,
+		"rtgi_hit_path 的 MASK 拒绝 + 透射穿透重打分支应为四处（表面命中/天空可见性 × 各两处）");
+	CHECK_MESSAGE(countAll(init, "tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;") == 4,
+		"restir_init 的次级命中 + 直接光遮挡各两处重打分支（透射穿透 + MASK 拒绝）");
 	CHECK_MESSAGE(countAll(resolve, "restirResolveMaskAccept(") == 3,
 		"resolve 的 MASK 判定应「定义 1 + final visibility 1 + NEE 1」三处");
-	CHECK_MESSAGE(countAll(resolve, "+ kRtgiMaskRayEpsilon;") == 2,
-		"resolve 的 final visibility 与 NEE 应各有一处 MASK 拒绝重打");
+	CHECK_MESSAGE(countAll(resolve, "+ kRtgiMaskRayEpsilon;") == 4,
+		"resolve 的 final visibility 与 NEE 应各有 MASK 拒绝 + 透射穿透两处重打");
 	CHECK_MESSAGE(resolve.find("import rtgi_hit;") != std::string::npos,
 		"resolve 不 import rtgi_hit（命中 UV 需走共享 rtgiHitUv）");
 	CHECK_MESSAGE(countAll(resolve, "rtgiHitUv(") == 1,
 		"resolve 的命中 UV 读取不再是恰一处共享 rtgiHitUv 调用");
+	// 2026-12-26 窗玻璃透射：三处命中/可见性路径都消费共享 `materialIsTransmissive`，
+	// 不各写一套 transmission/ior 判定；resolve 需要 g_colors 绑定才能读到行为表。
+	const std::string matTrans = stripComments(readShader("material_transport.slang"));
+	CHECK_MESSAGE(countAll(matTrans, "bool materialIsTransmissive(") == 1,
+		"materialIsTransmissive 应只在 material_transport.slang 定义一处");
+	CHECK_MESSAGE(countAll(hitPath, "materialIsTransmissive(") == 2,
+		"rtgi_hit_path 表面命中与天空可见性应各走 materialIsTransmissive 一次");
+	CHECK_MESSAGE(countAll(init, "materialIsTransmissive(") == 2,
+		"restir_init 次级命中 + 直接光遮挡应各走 materialIsTransmissive 一次");
+	CHECK_MESSAGE(countAll(resolve, "materialIsTransmissive(") == 2,
+		"restir_resolve final visibility 与 NEE 应各走 materialIsTransmissive 一次");
+	CHECK_MESSAGE(resolve.find("[[vk::binding(21, 0)]] StructuredBuffer<RtgiProbeGridColor> g_colors;")
+		!= std::string::npos,
+		"restir_resolve 透射穿透需要 g_colors 行为表绑定");
 }
 
 }  // namespace RGL

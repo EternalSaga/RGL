@@ -14,7 +14,8 @@ import rt_assembly;    // RtAssembly::tlasWorldMatrices
 import rtgi_bake;      // RtgiInstanceGeometry / RtgiWetBakeParams（A3c 湿面快照）
 import runtime_config;  // RuntimeConfig（wet / ssr 参数快照）
 import rtgi_emissive_bake;  // buildEmissiveSamples / RtgiEmissiveSample / 采样预算
-import gltf_loader;    // GltfPrimitive::vertices（CPU 顶点源）
+import gltf_loader;    // GltfPrimitive::vertices（CPU 顶点源）/ GltfModel::images / prefersClampToEdgeSampler
+import image_codec;    // decodeRgba8（自发光贴图 CPU 采样：与 GPU 端 sRGB 纹理同源字节）
 import VmaRaii;        // VmaBuffer::getDeviceAddress（顶点池 BDA）
 import rllogger;       // 自发光样本采集读数
 
@@ -241,18 +242,64 @@ struct RtgiEmissiveItem {
 	const Transform* tf;
 };
 
-/** assetId → CPU 图元指针（自发光采样入口；缺失在实例侧显式抛）。 */
-std::unordered_map<uint32_t, const GltfPrimitive*> emissivePrimitiveMap(
+/** assetId → CPU 图元指针 + 所属模型（自发光贴图源在模型 images）。 */
+struct RtgiEmissivePrimRef {
+	const GltfPrimitive* primitive = nullptr;
+	const GltfModel* model = nullptr;
+};
+
+/**
+ * assetId → CPU 图元引用（自发光采样入口；缺失在实例侧显式抛）。
+ * @param uploaded 已上传资产列表
+ * @return assetId → {GltfPrimitive*, 所属 GltfModel*}
+ */
+std::unordered_map<uint32_t, RtgiEmissivePrimRef> emissivePrimitiveMap(
 	const UploadedAssets& uploaded) {
-	std::unordered_map<uint32_t, const GltfPrimitive*> map;
+	std::unordered_map<uint32_t, RtgiEmissivePrimRef> map;
 	for (const auto& um : uploaded.models) {
 		if (!um.model)
 			continue;
 		const size_t n = std::min(um.assetIds.size(), um.model->primitives.size());
 		for (size_t i = 0; i < n; ++i)
-			map.emplace(um.assetIds[i], &um.model->primitives[i]);
+			map.emplace(um.assetIds[i], RtgiEmissivePrimRef{&um.model->primitives[i], um.model.get()});
 	}
 	return map;
+}
+
+/**
+ * 为一次自发光实例解析 CPU 侧 emissiveTexture 采样视图（无 UV/无贴图/空数据 = 空视图 → 因子-only）。
+ * 解码缓存键 = (模型, image 下标)，同模型多实例共享同一份 RGBA8；解码失败显式抛（不静默退
+ * 化成白，那会把坏图读成「只有 factor」）。clamp 跟随整枚 primitive 的槽选择
+ * （`prefersClampToEdgeSampler`，与 GPU 纹理路径同一判据）。
+ * @param prim 图元 @param model 所属模型（images）@param decodedImages 解码缓存
+ * @param asset 资产 id（只进错误消息）@param slot 实例槽（只进错误消息）
+ * @return 纹理视图（空指针 = 白回落）
+ */
+RtgiEmissiveTextureView emissiveTextureViewOf(const GltfPrimitive& prim, const GltfModel& model,
+	std::map<std::pair<const GltfModel*, int>, DecodedImage>& decodedImages,
+	uint32_t asset, uint32_t slot) {
+	RtgiEmissiveTextureView texture{};
+	const int imageIndex = prim.emissiveTextureIndex;
+	if (!prim.hasUv || imageIndex < 0
+		|| static_cast<size_t>(imageIndex) >= model.images.size()
+		|| model.images[static_cast<size_t>(imageIndex)].data.empty())
+		return texture;
+	const auto key = std::make_pair(&model, imageIndex);
+	auto it = decodedImages.find(key);
+	if (it == decodedImages.end()) {
+		const auto& img = model.images[static_cast<size_t>(imageIndex)];
+		auto decoded = decodeRgba8(img.data.data(), img.data.size());
+		if (!decoded)
+			throw std::runtime_error(fmt::format(
+				"rtgi: 自发光贴图解码失败（资产 {} 实例 slot {} / image {}）",
+				asset, slot, imageIndex));
+		it = decodedImages.emplace(key, std::move(*decoded)).first;
+	}
+	texture.rgba = it->second.rgba.data();
+	texture.width = it->second.width;
+	texture.height = it->second.height;
+	texture.clamp = prefersClampToEdgeSampler(prim);
+	return texture;
 }
 
 /** 收集 registry 中的全实例，按 objectSlot 升序（确定性）。 */
@@ -307,6 +354,10 @@ std::vector<RtgiEmissiveSample> collectRtgiEmissiveSamples(const RtAssembly& rtA
 	const glm::dvec3 rtOrigin = rtAssembly.rtOrigin();
 	std::vector<RtgiEmissiveSample> out;
 	uint32_t emissiveInstances = 0;
+	uint32_t texturedInstances = 0;
+	// 解码缓存键 = (模型, image 下标)：同模型多实例共享同一份 RGBA8 解码（与 GPU 上传同字节）；
+	// map 节点地址稳定 ⟹ 采样期间视图指针不悬空。
+	std::map<std::pair<const GltfModel*, int>, DecodedImage> decodedImages;
 	for (const auto& it : items) {
 		const MaterialAsset& mat = assets.getMaterial(it.material);
 		if (!(mat.emissive.r > 0.0f || mat.emissive.g > 0.0f || mat.emissive.b > 0.0f))
@@ -316,19 +367,24 @@ std::vector<RtgiEmissiveSample> collectRtgiEmissiveSamples(const RtAssembly& rtA
 			throw std::runtime_error(fmt::format(
 				"rtgi: 自发光烘焙找不到资产 {} 的 CPU 图元（assetId 未登记进 UploadedAssets）",
 				it.asset));
-		auto part = buildEmissiveSamples(pit->second->vertices, it.tf->absolute, rtOrigin,
-			mat.emissive, kRtgiEmissiveSamplesPerPrimitive);
+		const GltfPrimitive& prim = *pit->second.primitive;
+		const RtgiEmissiveTextureView texture = emissiveTextureViewOf(prim, *pit->second.model,
+			decodedImages, it.asset, it.slot);
+		auto part = buildEmissiveSamples(prim.vertices, it.tf->absolute, rtOrigin,
+			mat.emissive, kRtgiEmissiveSamplesPerPrimitive, texture);
 		if (part.empty())
 			continue;
 		++emissiveInstances;
+		if (texture.rgba != nullptr)
+			++texturedInstances;
 		out.insert(out.end(), std::make_move_iterator(part.begin()),
 			std::make_move_iterator(part.end()));
 	}
 	compactEmissiveSamples(out);
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("rtgi: 自发光样本采集 {} 盏发光实例 → {} 个发射面样本（每实例 {} / 总上限 {}）",
-			emissiveInstances, out.size(), kRtgiEmissiveSamplesPerPrimitive,
-			kRtgiEmissiveMaxSamples);
+		logger->info("rtgi: 自发光样本采集 {} 盏发光实例（带贴图 {}）→ {} 个发射面样本（每实例 {} / 总上限 {}）",
+			emissiveInstances, texturedInstances, out.size(),
+			kRtgiEmissiveSamplesPerPrimitive, kRtgiEmissiveMaxSamples);
 	return out;
 }
 

@@ -30,6 +30,15 @@ export struct BoundingSphere {
 };
 
 /**
+ * 轴对齐包围盒（资产空间，double 域）。GltfModel::aabb = 全模型世界顶点（含 nodeWorld、
+ * 不含 entity 变换）的精确 min/max；sidecar `asset.aabb` 用同一口径登记并做启动期对账。
+ */
+export struct Aabb3 {
+	glm::dvec3 min{0.0, 0.0, 0.0};
+	glm::dvec3 max{0.0, 0.0, 0.0};
+};
+
+/**
  * 去索引展开后的 primitive：vertices 按 ModelVertex packed 布局（**48B**：position@0 / normal@12
  * / uv@24 / tangent@32；model_schema.lua 的 vertexLayouts 是契约 source of truth，
  * 尺寸由生成物里的 `static_assert(sizeof(ModelVertex) == 48)` 守着——注释漂了不影响构建）；
@@ -192,6 +201,8 @@ export struct GltfImage {
 export struct GltfModel {
 	std::vector<GltfPrimitive> primitives;
 	BoundingSphere bounds;  // 自适应空间范围用（ecs.cppm 的 renderSystem）
+	/** 全模型世界顶点精确 AABB（含 nodeWorld、不含 entity 变换；空模型 = nullopt）。 */
+	std::optional<Aabb3> aabb;
 	std::vector<uint8_t> bufferData;
 	std::vector<GltfImage> images;
 	// 骨骼动画 A 批：节点图 + 骨架 + 动画（B 批采样用；本批零消费者 ⟹ 出厂锚不变）。

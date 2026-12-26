@@ -12,7 +12,7 @@
 | **A3** | **不改 glb 本体，不自建全量序列化格式** | 481MB 第三方资产写进去 = 每次重导出，且参数迭代被资产迭代绑架；"自有格式"该做的只是**把打包产物当引擎热路径**（已有先例），不是造 glb 的替代品——glb 的价值恰在 DCC 互换。 |
 | **A4** | **中期收编进 meshlet_pack 产物** | 产物已有全套版本纪律（magic / formatVersion / toolVersion / 段表自洽 / sourceSha1 / configFingerprint），"打包口径参与缓存键"已是现实。sidecar 的 `pack` 段进产物 = 同一台车的第二节车厢，**布局改动抬 formatVersion**（现值口径以 `tools/meshlet_pack/format.h` 版本史为准，本文不抄）。 |
 | **A5** | **glb 扩展（`extras` / `extensionsUsed`）只在触发条件到来时做** | 触发条件 = 资产编辑器/RPC 编辑线需要"人在 DCC 里改参数再导出"。届时它是唯一能活着走过导出的存放处，而 loader 的泛型扩展读取路径（`KHR_materials_emissive_strength` 同机制）已经在了，切换成本小。 |
-| **A6** | **sidecar 与资产严格一对一；一对多只准走"资产侧显式引用 profile"，禁止 profile 反向认领资产**（2026-10-27 开工拍板） | 三条独立理由：① **反向认领 = `material_styles` 换皮**——共享文件按名字/路径前缀命中多个资产，新资产静默继承、错配不发声，与本计划要杀的病同构（业界因此一致：Unity 每资产 `.meta`；UE 的 DefaultImportSettings 是**缺省回退**不是共享真相，跨资产数据走 DataTable 且**行键被资产显式引用**；USD 的共享 = 资产侧 `inherits`/`references` 显式弧，方向永远"我引用谁"）。② **对账键数学上不可共享**——`primCount`/`materialCount` 是单资产事实，塞进多资产文件即退化为"一文件多条目"，丢掉"一个漂只炸一个"的隔离性。③ **成本曲线**——重复可用增量改动补（Lua 加 `useProfile` 键即可），而 override/precedence 语义一旦埋下就是两个真相源，拆它要做语义迁移。样板重复的正解是**工具生成初稿**（`primCount`/`bounds` 本就可测，`meshlet_pack` 未来加 emit 模式起草，人只写判断类字段），不是共享文件。**活口**：`useProfile`（资产侧引用 + 本地覆盖）进格式不进 Phase 1 实现，触发条件 = ≥2 个模型且登记重复开始疼。 |
+| **A6** | **sidecar 与资产严格一对一；一对多只准走"资产侧显式引用 profile"，禁止 profile 反向认领资产**（2026-10-27 开工拍板） | 三条独立理由：① **反向认领 = `material_styles` 换皮**——共享文件按名字/路径前缀命中多个资产，新资产静默继承、错配不发声，与本计划要杀的病同构（业界因此一致：Unity 每资产 `.meta`；UE 的 DefaultImportSettings 是**缺省回退**不是共享真相，跨资产数据走 DataTable 且**行键被资产显式引用**；USD 的共享 = 资产侧 `inherits`/`references` 显式弧，方向永远"我引用谁"）。② **对账键数学上不可共享**——`primCount`/`materialCount` 是单资产事实，塞进多资产文件即退化为"一文件多条目"，丢掉"一个漂只炸一个"的隔离性。③ **成本曲线**——重复可用增量改动补（Lua 加 `useProfile` 键即可），而 override/precedence 语义一旦埋下就是两个真相源，拆它要做语义迁移。样板重复的正解是**工具生成初稿**（`primCount`/`aabb` 本就可测，`meshlet_pack` 未来加 emit 模式起草，人只写判断类字段），不是共享文件。**活口**：`useProfile`（资产侧引用 + 本地覆盖）进格式不进 Phase 1 实现，触发条件 = ≥2 个模型且登记重复开始疼。 |
 
 ## 1. 现状盘点（三类错位，均为实测）
 
@@ -61,7 +61,7 @@ return {
         primCount = 1591,          -- 🔴 对账键：与实装载结果不符 = 启动**错误**点名
         materialCount = 132,       --（这两条代替"运行期不校验哈希"的身份缺口：漂了的 sidecar
                                    -- 大概率先在这里出声，且成本 = 0）
-        bounds = { center = { -3.4, 0.6, 17.7 }, radius = 59.7 },  -- 文档性数据 + 剔除健全性对账
+        aabb = { min = { -62.4582, -7.5619, -87.9370 }, max = { 111.3020, 43.5323, 96.4815 } },  -- 精确 AABB（对账 + RTGI 网格推导）
     },
     materials = {                  -- 数组形态（精确材质名匹配；渲染模式只走数值 render_mode）
         { name = "Foliage_TreeA", style = "vegetation", render_mode = 2 },  -- 2 = Vegetation
@@ -82,7 +82,8 @@ return {
      `main_assets.cppm::validateBlendSupport` 头注释）。挂 MaterialAsset = C1 拿不到登记。
   3. 合并发生在**装载期**（`main_assets::loadAndMergeProfile`：解析模型后、顶点上传前），
      运行期与 C1 都不再需要 profile 对象；profile 本体随 `UploadedModel::profile` 活着，
-     现存消费 = `asset.unitScale`（`rootTransformOf`），bounds/pack 留给 Phase 2。
+     现存消费 = `asset.unitScale`（`rootTransformOf`）与 `asset.aabb`（装载期对账 + RTGI
+     网格自动推导）；`pack` 留给 Phase 2。
   查表顺序（2026-12-24 收敛后）：**`materials[].render_mode` 数值覆盖 > unlit 事实 >
   transmission>0 > OpaquePbr**（唯一解析点 `resolveRenderMode`）；`resolvePipelineSpecName`
   只按数值 `RenderMode` 查族表，不读材质名/style/`surface_model` 字符串。旧五字符串
@@ -92,6 +93,23 @@ return {
   `resolveRenderMode` 之前投影：`transmission>0` 自动派生 `TransmissivePbr` 并激活
   `material.transmission` 特性；仍不按材质名/style 路由。
 - **缺省语义**：sidecar 缺失 = 现状逐位不变（门关态护栏照常成立）；某键缺失 = 该键现状值。
+- **`asset.aabb` 与 RTGI 探针网格自动推导（2026-12-26）**：
+  - sidecar 登记资产空间精确 AABB（`asset.aabb = { min = {x,y,z}, max = {x,y,z} }`，含
+    `nodeWorld`、不含 entity 变换；旧 `asset.bounds` 文档球已删除）。`GltfModel::aabb` 由
+    loader 逐世界顶点实算，`reconcileAssetAabb` 按 `kAssetAabbReconcileToleranceMeters = 1e-3 m`
+    在装载期对账（失配 = 启动错误点名登记/实得）。
+  - `rtgi_grid_bounds`（rlbase）把场景 model 实体按 `rootTransformOf`（含 `unitScale`）变换
+    AABB 求并集并加 `kRtgiGridBoundsPaddingMeters = 1.0 m` padding；优先级 = 显式
+    `rtgi.grid.aabb_min/aabb_max`（必须成对）> 资产推导 > `RuntimeConfig` 默认盒。
+  - 推导 AABB 的网格分辨率按目标格距 `kRtgiGridTargetSpacingMeters = 1.0 m` 自动放大，
+    配置里的 `rtgi.grid.res` 作为每轴地板，总探针数以 `kRtgiGridDerivedMaxProbes = 16384`
+    封顶（室内约 26×14×32 = 11,648 探针，外景约 36×11×39 = 15,444 探针）；显式 AABB 配置
+    原样使用配置的 res。原因：固定 16×8×16 在外景 176×53×186 m 上格距 11–12 m，多数探针
+    落进建筑实体/窄街，室外 GI 近黑（wetground p50 25.4→62.4）；室内 25×10×28 m 上间距约
+    1.8 m，整层探针落进吧台/柜体高度，家具与地毯被黑探针插值成死黑——目标格距收到 1 m 后
+    室内纯黑 14.97%→0.012%、p50 14.7→24.3，吧台左侧均值 4.7→26.3、地毯 7.8→18.8。
+  - `configs/runtime.lua` 与 bistro QA 三档已删显式 AABB；合成/闭式配置保留显式值。引擎与
+    `imgqa rtgi-grid` 共用同一推导函数，工具侧从 `build/rgl/models` sidecar 读取同一份 AABB。
 - **验收判据（Phase 1 的硬门）**：把 bistro 全部在册参数迁进 sidecar 后，出厂态与门关态
   **截图逐位不变**（`just regress` 现行三锚，配方 → skill `rgl-verify`，锚值不在本文抄）。
 

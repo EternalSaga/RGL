@@ -357,6 +357,7 @@ set(RGL_TEST_SOURCES
                                       # —— 首帧对账读数（相同=0 / 单槽定位 / 未写跳过 / 越表计数 / worstSlot 确定性）
     test_rtgi_probe.cppm             # RTGI 批 2 刀 4（**纯 CPU**，零设备）：ray query 命中探针的射线生成/闭式/编码/统计
     test_rtgi_bake.cppm              # RTGI 批 2 刀 5（**纯 CPU**，零设备）：SH9 探针网格的格点阵/golden 前缀性/坏形态扫描 + SH 约定源树对账
+    test_rtgi_grid_bounds.cppm       # RTGI 探针网格 AABB 自动推导（**纯 CPU**，零设备）：AABB 变换/并集/padding + 显式>派生>默认优先级 + 成对 AABB 键解析
     test_rtgi_specular_bake.cppm     # C2c-2/3（**纯 CPU**，零设备）：rtgi.specular 配置/参数合法域/mip 尺寸/header flags + 镜面三 shader 源树契约
     test_rtgi_specular_probe.cppm    # C2c-0（**纯 CPU**，零设备）：镜面探针覆盖半径闭式（各向异性/退化/缩放）+ 探针表顺序/位置/首层号/flags/pad/坏长度拒绝
     test_rtgi_cache.cppm             # W-C4（**纯 CPU**，零设备）：RTGI 网格烘焙持久缓存——键 11 组逐组换键/设备地址不改键/独立 golden + payload 往返逐位/原子写无 tmp/覆盖写 + 坏文件全形态拒并删（magic/版本/头长/键/组/形状/长度/校验和）+ miss 变化组归因 + 旁路（动态几何/显式冷跑/env）+ 命中仍装配并跳过 bakeOnce/dump + gate 强制冷跑源树契约

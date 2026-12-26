@@ -72,9 +72,9 @@ export import asset_profile_scene;  // sidecar `scene` 段的 plain 类型 + 严
  * `scene.environment.hdr` 这种**两层**子键若只钻一层，present 里就只有 `scene.environment`，
  * 键表里那 6 条 `scene.environment.*` 永远不会被比对 = 未知键 lint 对这一段**静默失明**
  * （判据 = tests「scene 两层键」那条）。数组段（materials）条目子键是数字 ⟹ 下钻天然不贡献；
- * 开放 map 不存在（materials 是数组不是 map）。已知盲区（照旧）：`asset.bounds` 的二级子键
- * （center/radius）不被采集——键表里没有 `asset.bounds.center`，采集器就不往那儿钻；写错它由
- * 严格解析报错兜住（bounds 是文档性数据，**文档性但说谎**比缺失更坏，故缺分量/类型错 = 启动错误）。
+ * 开放 map 不存在（materials 是数组不是 map）。已知盲区（照旧）：`asset.aabb` 的二级子键
+ * （min/max）不被采集——键表里没有 `asset.aabb.min`，采集器就不往那儿钻；写错它由
+ * 严格解析报错兜住（aabb 是推导网格的元数据，**说谎**比缺失更坏，故缺分量/类型错 = 启动错误）。
  *
  * ## `scene` 段是另一条缝（为什么解析不住本文件）
  * `asset` / `materials` / `pack` 三段答「这份资产自己是什么」，产物在**装载期**就并进 loader
@@ -104,12 +104,7 @@ export enum class NormalConvention : uint8_t {
  * 无 sidecar（loadAssetProfile 返回 nullopt）或某键缺失 = 引擎行为逐位不变。
  */
 export struct AssetProfile {
-	/** 包围球（文档性数据 + 剔除健全性对账的素材；本批不消费）。 */
-	struct Bounds {
-		glm::vec3 center{0.0f};
-		float radius = 0.0f;
-	};
-	/** `asset` 段：资产文件自身的事实（单位修正 + 对账键 + 文档性包围球）。 */
+	/** `asset` 段：资产文件自身的事实（单位修正 + 对账键 + 精确 AABB）。 */
 	struct Asset {
 		/**
 		 * 资产单位修正（与 entities[].scale **相乘**，后者恢复"实例缩放"本义）。
@@ -120,8 +115,13 @@ export struct AssetProfile {
 		std::optional<uint32_t> primCount;
 		/** 🔴 对账键：装载后与 distinct materialIndex 个数对账（口径见模块头）。 */
 		std::optional<uint32_t> materialCount;
-		/** 文档性包围球（缺省 = 未登记）；语义 = loader 世界聚合球（含 nodeWorld、不含 entity scale）。 */
-		std::optional<Bounds> bounds;
+		/**
+		 * 资产空间精确 AABB（sidecar `asset.aabb = { min = {x,y,z}, max = {x,y,z} }`；
+		 * 含 nodeWorld、不含 entity 变换，单位 = 引擎米）。装载后与 `GltfModel::aabb` 对账
+		 * （容差 `kAssetAabbToleranceMeters`）；渲染器据此按实体摆位自动推导 RTGI 网格 AABB。
+		 * 缺省 nullopt = 未登记（该资产不参与推导；不按模型名猜）。
+		 */
+		std::optional<Aabb3> aabb;
 		/**
 		 * 资产**原生 AABB 尺寸**（米）：`[0]=宽 x`、`[1]=高 y`、`[2]=深 z`，引擎坐标系。
 		 * 与 `bounds` 的区别不是"另一种写法"：bounds 是**文档性**球（没人消费），size 是
@@ -306,6 +306,47 @@ export std::expected<void, Error> reconcileAssetCounts(const AssetProfile& profi
 			fmt::format("asset profile: materialCount 对账失败 —— 登记 {} 实得 {}",
 				*profile.asset.materialCount, actualMat)});
 	return {};
+}
+
+/**
+ * `asset.aabb` 对账容差（米）：sidecar 值来自 loader 同一份世界顶点 min/max，浮点收窄/日志
+ * 小数打印的误差远小于此；真实错位（抄错资产/单位/轴）是米级。shared constant = 唯一来源。
+ */
+export constexpr double kAssetAabbReconcileToleranceMeters = 1e-3;
+
+/**
+ * 资产 AABB 对账（纯函数）：sidecar 登记了 `asset.aabb` 时，与 loader 实算的
+ * `GltfModel::aabb` 逐分量比较；任一轴差 > `kAssetAabbReconcileToleranceMeters` = 启动错误，
+ * 消息同时点名期望值与实得值。键缺省 = 跳过（该资产不参与自动推导）。
+ * @param profile 已装载 sidecar
+ * @param actual  loader 实算 AABB（空模型 = nullopt）
+ * @return 不符 = ConfigLoadFailed；缺省或匹配 = ok
+ */
+export std::expected<void, Error> reconcileAssetAabb(const AssetProfile& profile,
+	const std::optional<Aabb3>& actual) {
+	if (!profile.asset.aabb)
+		return {};
+	if (!actual)
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			"asset profile: asset.aabb 对账失败 —— 登记了 AABB 但模型没有顶点（实得空）"});
+	const Aabb3& want = *profile.asset.aabb;
+	const Aabb3& got = *actual;
+	const double dMinX = std::abs(want.min.x - got.min.x);
+	const double dMinY = std::abs(want.min.y - got.min.y);
+	const double dMinZ = std::abs(want.min.z - got.min.z);
+	const double dMaxX = std::abs(want.max.x - got.max.x);
+	const double dMaxY = std::abs(want.max.y - got.max.y);
+	const double dMaxZ = std::abs(want.max.z - got.max.z);
+	const double worst = std::max({dMinX, dMinY, dMinZ, dMaxX, dMaxY, dMaxZ});
+	if (worst <= kAssetAabbReconcileToleranceMeters)
+		return {};
+	return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+		fmt::format("asset profile: asset.aabb 对账失败 —— 登记 min=({:.4f}, {:.4f}, {:.4f}) "
+			"max=({:.4f}, {:.4f}, {:.4f}) 实得 min=({:.4f}, {:.4f}, {:.4f}) "
+			"max=({:.4f}, {:.4f}, {:.4f})（最大差 {:.5f} m > 容差 {:.5f} m）",
+			want.min.x, want.min.y, want.min.z, want.max.x, want.max.y, want.max.z,
+			got.min.x, got.min.y, got.min.z, got.max.x, got.max.y, got.max.z, worst,
+			kAssetAabbReconcileToleranceMeters)});
 }
 
 /**

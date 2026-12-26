@@ -568,10 +568,24 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
     21382 px=2.32%、相对无 range 的 scale=60 有 92771 px=10.07% 变化（范围截断生效）。
   - 截图：`build/rgl/screenshots/p2em_{off,on,on_s20,on_s60,baked_off,baked_on,range_on}.png`；配置
     副本 `/tmp/opencode/emissive_accept/`（不入库；默认交付配置/默认场景/原夜景派生配置未改）。
-- **边界/未做**：只用材质 `emissiveFactor×strength`（当前村庄 4 个 emissive 材质均无 emissiveTexture，
-  纹理采样 v1 未实现）；每材质独立 scale/range、运行期热改/重烘未做；粗 16×8×16 网格会把发光玻璃/
-  灯罩抹成低频大块（目检 scale=60 时 chapel 蓝晕偏广、暖灯池较弥散，依赖美术按材质强度/scale/range
-  收敛）；不覆盖「任意自发光运行期实时进 ReSTIR」——以主烘焙探针场之外的独立探针数据落地。
+- **边界/未做**：每材质独立 scale/range、运行期热改/重烘未做；粗 16×8×16 网格会把发光玻璃/
+  灯罩抹成低频大块（依赖美术按材质强度/scale/range 收敛）；不覆盖「任意自发光运行期实时进 ReSTIR」
+  ——以主烘焙探针场之外的独立探针数据落地。
+- **2026-12-27 更新**：自发光采样补 `emissiveTexture`（CPU 按 UV 双线性采样，sRGB→线性后乘
+  emissiveFactor；18/19 带贴图实例生效）；出厂 `configs/runtime.lua` 开启
+  `rtgi.emissive_bake=true, emissive_scale=1500`；Bistro 室内移除六盏合成点光后由真实灯具 +
+  窗外天光照明（anchor_int p50 105.1 / 纯黑 3.54%）。次级命中/探针烘焙直接光已补遮挡射线
+  （透射面穿透），外景/室内双基线锚同步为 `a5eec76489e65eaf` / `281bf0a907204437`。
+- **2026-12-27 补**：修复 `envIntensity` 漫反射天空漏乘并收敛到唯一入口——`buildSkyTableData`
+  建表时由 `scaleSkyTableRadiance` 把强度乘进 `cells`/`unocc` SH 一次（体/镜面/表面三处建表同传），
+  删除 `rtgi_probe_grid`/`restir_init` miss/`restir_resolve` NEE/`rtgi_specular_probe` 里的
+  逐 shader 乘法与两个 push 的死 `envIntensity` 字段；自发光场辐照度接入 `restir_init`
+  次级命中（`E_emissive` 并入 `rtgiHitRadiance`，binding 64..72 映射），灯具开始贡献一跳 GI；
+  室内 sidecar env 20→2.0。关灯 A/B 实测：env=1 p50 0.4/纯黑 40.0% vs env=20 p50 48.0/2.17%
+  （旧版只采到 ×1 天光）；新标定 pose3 74.7/2.60%、poseA 96.9/0.80%、poseB 103.8/0.85%、
+  anchor_int 67.9/2.09%；双基线重锚 `38956f12536d388f` / `e6c439e652b0ffbd`。
+  `rtgi_probe_grid`/`rtgi_specular_probe` push 随之 128B→124B / 124B→120B；测试新增
+  `scaleSkyTableRadiance`、收敛单一消费点与自发光弹射源树契约。
 
 ---
 

@@ -157,6 +157,8 @@ export inline float accumulateFieldRound(std::vector<float>& field,
  * 汇总行"纹理 9×"与显存账共用本常数。工具侧经日志读数对账，不另抄——决定 E 的存储映射）。
  */
 export inline constexpr uint32_t kGridPlaneCount = 9u;
+/** `g_skyUnocc` 尾部为每格天空追加的载荷条数：2 枚 texel = (方向xyz, pad) + (权重RGB, pad)。 */
+export inline constexpr uint32_t kGridSkyVisPayloadPerCell = 2u;
 static_assert(kGridPlaneCount * 3u == kGridCellFloats,
 	"每平面 3 通道 × 9 平面必须等于一条 cell 的 float 数（27）");
 
@@ -199,6 +201,76 @@ export inline uint32_t gridProbeCount(const RtgiGridParams& p) {
 }
 
 /**
+ * 镜面探针网格的探针数上限（2 枚 cube atlas × 设备 maxArrayLayers=8192 → 每枚 floor(8192/6)=1365
+ * 枚；2×1365 = 2730）。镜面场是低频反射，不需要跟漫反射体场同样密的格点；超过容量时自动推导
+ * 一档同 AABB 的较粗镜面网格（见 `specularGridParams`），避免把整个镜面场跳过回落无遮挡 skybox。
+ */
+export inline constexpr uint32_t kSpecularGridMaxProbes = 2730u;
+
+/** 网格探针总数（uint64；specularGridParams 的预算判据用，防乘溢出）。 */
+export inline uint64_t gridProbeCount64(const RtgiGridParams& p) {
+	return static_cast<uint64_t>(p.resX) * p.resY * p.resZ;
+}
+
+/** 镜面网格单轴缩放：floor(n × scale) 夹到 [2, n]（§specularGridParams 的派生步）。 */
+export inline uint32_t specularScaledAxis(uint32_t n, double scale) {
+	const uint32_t v = static_cast<uint32_t>(std::floor(static_cast<double>(n) * scale));
+	return std::max(2u, std::min(v, n));
+}
+
+/** 按轴下标读镜面网格分辨率（0=x/1=y/2=z）。 */
+export inline uint32_t gridResAxis(const RtgiGridParams& p, uint32_t axis) {
+	if (axis == 0u) return p.resX;
+	if (axis == 1u) return p.resY;
+	return p.resZ;
+}
+
+/** 按轴下标写镜面网格分辨率（仅 0..2；调用方保证）。 */
+export inline void setGridResAxis(RtgiGridParams& p, uint32_t axis, uint32_t value) {
+	if (axis == 0u) p.resX = value;
+	else if (axis == 1u) p.resY = value;
+	else p.resZ = value;
+}
+
+/** 逐次削减当前最大轴（每轴下限 2）直到乘积 ≤ 预算；预算内原样返回。 */
+export inline RtgiGridParams clampGridResToBudget(RtgiGridParams out, uint32_t maxProbes) {
+	while (gridProbeCount64(out) > maxProbes) {
+		uint32_t bestAxis = 3u;
+		uint32_t bestValue = 2u;
+		for (uint32_t axis = 0u; axis < 3u; ++axis) {
+			const uint32_t v = gridResAxis(out, axis);
+			if (v > bestValue) {
+				bestValue = v;
+				bestAxis = axis;
+			}
+		}
+		if (bestAxis == 3u)
+			break;
+		setGridResAxis(out, bestAxis, bestValue - 1u);
+	}
+	return out;
+}
+
+/**
+ * 从漫反射网格派生镜面探针网格：同一 AABB、同一 RT 原点空间，仅把三轴格点数等比收紧到
+ * `maxProbes` 预算内（每轴至少 2；预算内或 maxProbes=0 原样返回）。确定性纯函数：
+ * 引擎烘焙、缓存校验与单测共用同一份，不由各调用点另算。
+ */
+export inline RtgiGridParams specularGridParams(const RtgiGridParams& diffuse,
+	uint32_t maxProbes = kSpecularGridMaxProbes) {
+	const uint64_t product = gridProbeCount64(diffuse);
+	if (maxProbes == 0u || product <= maxProbes)
+		return diffuse;
+	const double ratio = static_cast<double>(maxProbes) / static_cast<double>(product);
+	const double scale = std::pow(ratio, 1.0 / 3.0);
+	RtgiGridParams out = diffuse;
+	out.resX = specularScaledAxis(diffuse.resX, scale);
+	out.resY = specularScaledAxis(diffuse.resY, scale);
+	out.resZ = specularScaledAxis(diffuse.resZ, scale);
+	return clampGridResToBudget(out, maxProbes);
+}
+
+/**
  * 格点 → 一维下标（**落盘顺序**，闭式侧按同一公式对账：x 最快、z 最慢的 row-major）。
  * 下标 = (iz·resY + iy)·resX + ix。
  */
@@ -208,15 +280,14 @@ export inline uint32_t gridProbeIndex(const RtgiGridParams& p, uint32_t ix, uint
 }
 
 /**
- * 格点 → 世界坐标（**含两端点**的均匀格点阵：t = i/(n−1)，n ≥ 2）。
- * n = 1 时返回 aabbMin（退化；`run` 在创建期就拒 n < 2，纯函数不炸是为了单测能钉这条边界）。
+ * 格点 → 世界坐标（**单元中心**均匀格点阵：t = (i+0.5)/n，n ≥ 1）。
+ * n = 1 时返回 AABB 中心（退化；`run` 在创建期就拒 n < 2，纯函数不炸是为了单测能钉这条边界）。
  */
 export inline glm::dvec3 gridProbePosition(const RtgiGridParams& p, uint32_t ix, uint32_t iy,
 	uint32_t iz) {
 	const auto axis = [](double lo, double hi, uint32_t i, uint32_t n) {
-		if (n <= 1u)
-			return lo;
-		return lo + (hi - lo) * (static_cast<double>(i) / static_cast<double>(n - 1u));
+		const uint32_t cells = std::max(n, 1u);
+		return lo + (hi - lo) * (static_cast<double>(i) + 0.5) / static_cast<double>(cells);
 	};
 	return {axis(p.aabbMin.x, p.aabbMax.x, ix, p.resX),
 		axis(p.aabbMin.y, p.aabbMax.y, iy, p.resY),
@@ -238,8 +309,8 @@ export inline std::vector<glm::dvec3> gridProbePositions(const RtgiGridParams& p
 }
 
 /**
- * 镜面探针覆盖半径（C2c-0，纯元数据；米）：半格点单元对角线
- *   spacing_k = res_k > 1 ? (aabbMax_k − aabbMin_k)/(res_k − 1) : 0（double 域）
+ * 镜面探针覆盖半径（C2c-0，纯元数据；米）：探针位于格单元中心，半径为半单元对角线
+ *   spacing_k = res_k ≥ 1 ? (aabbMax_k − aabbMin_k)/res_k : 0（double 域）
  *   radius = 0.5 · |spacing|
  * 🔴 不用于查找加权：查找复用 `sceneRadianceFieldUvw/Tap/probeIndex` 三线性混合；本值只作
  * 覆盖/有效性元数据（探针表记录与诊断），不许在 shader 里另写距离加权第二套。
@@ -248,7 +319,7 @@ export inline float specularProbeRadius(const RtgiGridParams& p) {
 	const auto spacing = [](double lo, double hi, uint32_t n) {
 		if (n <= 1u)
 			return 0.0;
-		return (hi - lo) / static_cast<double>(n - 1u);
+		return (hi - lo) / static_cast<double>(n);
 	};
 	const glm::dvec3 step{spacing(p.aabbMin.x, p.aabbMax.x, p.resX),
 		spacing(p.aabbMin.y, p.aabbMax.y, p.resY),
@@ -420,12 +491,26 @@ export struct SkyTableData {
 };
 
 /**
+ * 把天空表的**辐亮度**部分（`cells.meanRGB` + `unocc` SH9）乘一次 `envIntensity`。
+ *
+ * 🔴 单一消费点：环境强度只在这里进 GI 数据。下游（探针烘焙、ReSTIR miss/NEE、镜面探针）
+ * 读到的天空表**已含** envIntensity，不许再乘第二遍（旧形态就是只有镜面探针乘了、
+ * 三条漫反射路径全漏乘，同一个配置在镜面和漫反射里差一个 envIntensity 的倍数）。
+ * `base` / `cellSolid` 只描述几何与立体角，不缩放；`envIntensity=1` 时逐位恒等。
+ * @param table 天空表（就地缩放） @param envIntensity 环境强度（= SceneEnv.intensity）
+ */
+export void scaleSkyTableRadiance(SkyTableData& table, float envIntensity);
+
+/**
  * 建表：解码 env HDR → 均匀多面体天空表 → 契约 struct；同时给出未遮挡天空的精确 SH9。
+ * 建表末尾调一次 `scaleSkyTableRadiance(table, envIntensity)` 把强度烘进辐亮度（单一消费点）。
  * 定义住 `rtgi_bake:sky` 分区（纯 CPU：解码/分箱/契约 struct，与 GPU 装配的失效形态分离）。
  * @param hdrPath 环境 HDR（CWD 相对；空 = 调用方已在上游拦住）
+ * @param envIntensity 环境强度（乘进天空表辐亮度一次；上游 = 场景 SceneEnv.intensity）
  * @return 数据；失败 = 人类可读原因（解码失败 / 覆盖有洞）
  */
-export std::expected<SkyTableData, std::string> buildSkyTableData(const std::string& hdrPath);
+export std::expected<SkyTableData, std::string> buildSkyTableData(const std::string& hdrPath,
+	float envIntensity);
 
 /**
  * 天空亮格划分选出的那一格 = 显式采样（NEE）的**唯一**输入。
@@ -474,7 +559,7 @@ export struct RtgiSkyNeeSelection {
  */
 export struct RtgiSkyNeeSunPayload {
 	float dirX = 0.0f, dirY = 0.0f, dirZ = 0.0f;  ///< A 格重心方向（单位向量）
-	float r = 0.0f, g = 0.0f, b = 0.0f;           ///< A 格 meanRGB（辐亮度 L，线性域，不乘 π）
+	float r = 0.0f, g = 0.0f, b = 0.0f;           ///< A 格 meanRGB（辐亮度 L，线性域；天空表已含 envIntensity，不乘 π）
 	float solidAngle = 0.0f;                      ///< A 格分箱立体角（sr）
 	uint32_t enabled = 0u;                        ///< 1 = 启用（= selection.enabled）
 };
@@ -802,7 +887,7 @@ export struct RtgiBakeInput {
 	 * 命中面着色的场景光照**值快照**（与逐帧 scene data 同源同契约）：
 	 * `lights`/`lightCount` = 前向灯数组（`render_list::fillLightData` 的唯一换算点产出），
 	 * `sunDirection`/`sunColor`/`ambient` = 头区单灯（灯数组为空时的回落），
-	 * `envIntensity` = `SceneEnv.intensity`（天空 SH 存的是辐亮度原值，强度由消费端乘）。
+	 * `envIntensity` = `SceneEnv.intensity`（天空表建表时已把强度乘进辐亮度；消费端不再乘）。
 	 *
 	 * 🔴 为什么是值快照而不是绑 scene data 的 binding 22/24/27：本烘焙是**启动期** pass，
 	 * scene data 的逐帧内容由 `renderListSystem` 在渲染循环里写，此刻还没发生过——绑它会

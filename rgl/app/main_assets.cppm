@@ -59,10 +59,12 @@ import procedural_model;    // diagnoseUploadableModel（空模型不许进 uplo
 import model_importer;
 import texture_pool;
 import scene_config;
+import runtime_config;
 import scene_context;
 import shader_registry;
 import asset_table;
 import asset_profile;  // 债-161 批 B：sidecar 装载 + 对账 + 风格合并（装载点在本分区 uploadModelFile）
+import rtgi_grid_bounds;  // 网格 AABB 自动推导（显式 > 模型资产 AABB > runtime 默认）
 import scene_sidecar_defaults;  // sidecar `scene` 段的合并（优先级规则本体在那个字模块，本分区只接线）
 import play_script;      // P3-play：PlayRequest（scene.lua 的 play 块 → ctx；时序与资产目录同一条）
 import meshlet_asset;  // ★0-b2：loadMeshletAsset（产物读取侧，纯 CPU 无设备）
@@ -140,6 +142,7 @@ std::optional<AssetProfile> loadAndMergeProfile(const std::string& modelFile, Gl
 	const uint32_t prims = static_cast<uint32_t>(model.primitives.size());
 	const uint32_t mats = countDistinctMaterialIndices(model);
 	orThrow(reconcileAssetCounts(*profile, prims, mats), "资产 sidecar 对账失败");
+	orThrow(reconcileAssetAabb(*profile, model.aabb), "资产 sidecar AABB 对账失败");
 	orThrow(applyProfileStyles(model, *profile), "资产 sidecar 风格合并失败");
 	// 法线约定是 asset 段字段（不是 materials 条目）：applyProfileStyles 在空 materials 时
 	// 早退，所以必须单独调用（同一条 profile 里两者互不依赖）。
@@ -506,10 +509,55 @@ bool sceneNeedsTransmission(const UploadedAssets& uploaded) {
 }
 
 /** applySidecarDerivedFacts 定义（次序与"为什么要包成一步"见 main.cppm 声明处）。 */
-void applySidecarDerivedFacts(SceneConfig& scene, const UploadedAssets& assets,
-	entt::registry& registry) {
+void applySidecarDerivedFacts(SceneConfig& scene, const RuntimeConfig& runtime,
+	const UploadedAssets& assets, entt::registry& registry) {
 	applySceneDefaultsFromSidecars(scene, assets, registry);
 	buildPlayRequestFromSceneConfig(scene, registry);
+	// RTGI 网格 AABB（显式覆盖 > 模型资产 sidecar aabb 按放置变换推导 > runtime 默认）：
+	// 与 sidecar 派生事实同一生命周期（uploadModelAssets 之后、runRtgiStartupPasses 之前）。
+	std::vector<RtgiGridAssetBounds> assetBounds;
+	for (const auto& um : assets.models) {
+		if (!um.profile || !um.profile->asset.aabb)
+			continue;
+		assetBounds.push_back(RtgiGridAssetBounds{
+			.file = um.file,
+			.aabb = *um.profile->asset.aabb,
+			.unitScale = um.profile->asset.unitScale,
+		});
+	}
+	auto resolved = resolveRtgiGridBounds(runtime.rtgiGridAabbMinPresent,
+		runtime.rtgiGridAabbMaxPresent, runtime.rtgiGridAabbMin, runtime.rtgiGridAabbMax,
+		scene.entities, assetBounds, runtime.rtgiGridRes);
+	if (!resolved)
+		throw std::runtime_error(fmt::format("rtgi: 网格 AABB 解析失败：{}", resolved.error()));
+	auto& tuning = registry.ctx().get<RtgiGridTuning>();
+	tuning.aabbMin = resolved->aabb.min;
+	tuning.aabbMax = resolved->aabb.max;
+	tuning.res = {resolved->res[0], resolved->res[1], resolved->res[2]};
+	auto* logger = RLLogger::getInstance();
+	if (!logger)
+		return;
+	if (!resolved->missingFiles.empty()) {
+		auto missing = resolved->missingFiles;
+		std::sort(missing.begin(), missing.end());
+		missing.erase(std::unique(missing.begin(), missing.end()), missing.end());
+		std::string list;
+		for (const auto& f : missing)
+			list += (list.empty() ? "" : ", ") + f;
+		logger->warn("rtgi: grid AABB 推导跳过缺少 asset.aabb 的模型实体（{}）：{}",
+			missing.size(), list);
+	}
+	logger->info("rtgi: grid AABB 来源={} min=({:.4f}, {:.4f}, {:.4f}) "
+		"max=({:.4f}, {:.4f}, {:.4f}) entities={} padding={:.2f}m "
+		"(res={}x{}x{}, configured_res={}x{}x{}, rays_per_probe={})",
+		rtgiGridBoundsSourceName(resolved->source),
+		resolved->aabb.min.x, resolved->aabb.min.y, resolved->aabb.min.z,
+		resolved->aabb.max.x, resolved->aabb.max.y, resolved->aabb.max.z,
+		resolved->contributingEntities,
+		resolved->source == RtgiGridBoundsSource::Derived ? kRtgiGridBoundsPaddingMeters : 0.0,
+		resolved->res[0], resolved->res[1], resolved->res[2],
+		runtime.rtgiGridRes[0], runtime.rtgiGridRes[1], runtime.rtgiGridRes[2],
+		runtime.rtgiGridRaysPerProbe);
 }
 
 

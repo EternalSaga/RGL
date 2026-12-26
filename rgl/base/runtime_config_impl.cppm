@@ -507,7 +507,8 @@ static void readRtgiSpecularBlock(const LuaTable& rtgi, RuntimeConfig& cfg) {
  * @param cfg 写入目标（缺块/缺键时原样保留默认）
  * @param trace 键轨迹
  */
-static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
+static std::optional<std::string> readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg,
+	RuntimeKeyTrace& trace) {
 	trace.read.emplace_back("rtgi.reference");  // GT 门（刀 6-A），键表必须有它（否则未知键 lint 反向误报）
 	trace.read.emplace_back("rtgi.direct_gt");  // debug-only 门（2AFC 真 GT 渲染），键表必须有它
 	trace.read.emplace_back("rtgi.grid");  // 表名一条：present 采集会记它，键表必须有它
@@ -545,7 +546,7 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	// final 每帧无条件追一根（判决 = scope cut，规格 §9 第 31 行）。
 	const LuaTable rtgi = root.getTable("rtgi");
 	if (!rtgi.valid())
-		return;
+		return std::nullopt;
 	// GT 参考路径追踪的门（刀 6-A）：嵌在 RTGI 硬前置之内（RT pipeline 依赖
 	// acceleration_structure），单独一枚门的理由 → runtime_config.cppm `rtgiReference` 声明处。
 	readBoolKey(rtgi, "reference", cfg.rtgiReference);
@@ -624,6 +625,13 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	// 🔴 默认值唯一真相源 = RuntimeConfig 成员初始化（本函数不写 fallback 常量）。
 	const LuaTable grid = rtgi.getTable("grid");
 	if (grid.valid()) {
+		const bool minPresent = grid["aabb_min"].get_type() != LuaType::Nil;
+		const bool maxPresent = grid["aabb_max"].get_type() != LuaType::Nil;
+		if (minPresent != maxPresent)
+			return std::string{"rtgi.grid 的 aabb_min/aabb_max 必须成对出现（只写其中一枚 = "
+			                   "配置错误，不静默回落；两者都不写则由模型资产 AABB 自动推导）"};
+		cfg.rtgiGridAabbMinPresent = minPresent;
+		cfg.rtgiGridAabbMaxPresent = maxPresent;
 		readDouble3Key(grid, "aabb_min", cfg.rtgiGridAabbMin);
 		readDouble3Key(grid, "aabb_max", cfg.rtgiGridAabbMax);
 		readUInt3Key(grid, "res", cfg.rtgiGridRes);
@@ -636,6 +644,7 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 			cfg.rtgiGridFieldIterations = *iterations;
 	}
 	readRtgiSpecularBlock(rtgi, cfg);
+	return std::nullopt;
 }
 
 /**
@@ -676,6 +685,14 @@ static void deriveVelocityField(RuntimeConfig& cfg) {
 static void deriveVelocityObjectMotion(RuntimeConfig& cfg, bool explicitValue) {
 	if (!explicitValue)
 		cfg.velocityObjectMotion = cfg.aaWantsFsr();
+}
+
+/** `velocity.object_motion` 生效值回显（来源 = 配置 / aa 蕴含；抽 helper 守 loadRuntimeConfig 复杂度）。 */
+static void logVelocityObjectMotion(const RuntimeConfig& cfg, bool explicitValue, RLLogger* logger) {
+	if (logger)
+		logger->info("velocity.object_motion 生效值 = {}（来源 = {}）",
+			cfg.velocityObjectMotion ? "true" : "false",
+			explicitValue ? "配置" : "aa 蕴含");
 }
 
 /** loadRuntimeConfig 定义（接口注释见 runtime_config.cppm）：headless/headless_size/win_size/show_after/present_mode/ui_font 逐一可选解析。键轨迹 + 未知键 lint 同 diagnostics（债-11）。 */
@@ -757,13 +774,12 @@ static void deriveVelocityObjectMotion(RuntimeConfig& cfg, bool explicitValue) {
 		// 这种形态变成不可能静默：生效值与来源都在启动日志里逐字可读。
 		const bool objectMotionExplicit = readVelocityBlock(root, cfg, *trace);
 		deriveVelocityObjectMotion(cfg, objectMotionExplicit);
-		if (logger)
-			logger->info("velocity.object_motion 生效值 = {}（来源 = {}）",
-				cfg.velocityObjectMotion ? "true" : "false",
-				objectMotionExplicit ? "配置" : "aa 蕴含");
+		logVelocityObjectMotion(cfg, objectMotionExplicit, logger);
 		// RTGI 参数/功能门（rtgi.reference、rtgi.grid、restir 各门…）。设备能力是硬前置：
 		// 无配置门，判定见 features.cppm 的 rtgiSupported（理由 → readRtgiBlock 注释）
-		readRtgiBlock(root, cfg, *trace);
+		if (auto err = readRtgiBlock(root, cfg, *trace); err)
+			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("runtime config ({}): {}", path, *err)});
 		// 🔴 速度场派生必须在**所有**键解析完之后、且只有这一处：`aa`（applyFailFastKeys 段）
 		// 与 `rtgi.denoise_shape`（上面这段）分属两个解析段，任一提前置点都会让另一来源静默失效。
 		deriveVelocityField(cfg);

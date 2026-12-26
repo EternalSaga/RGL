@@ -77,14 +77,15 @@ export inline std::optional<std::string> specularParamsIssue(const RtgiSpecularP
 }
 
 /**
- * 构造统一场头部（纯函数，单测直接打）：flags 按实际输入置位，reserved 显式 0。
- * `SunInSkySH` 由调用方按天空表实测（集中亮源判据）传入；`bounceCount` 仍是漫反射 Neumann
- * 轮数（镜面第一版单次命中不由此字段表达）。
+ * 构造统一场头部（纯函数，单测直接打）：flags 按实际输入置位；`specularResX/Y/Z` 记录
+ * 镜面探针网格分辨率（可与漫反射体场不同，同一 AABB）。`SunInSkySH` 由调用方按天空表实测
+ * （集中亮源判据）传入；`bounceCount` 仍是漫反射 Neumann 轮数（镜面第一版单次命中不由此字段表达）。
  */
-export inline SceneRadianceFieldHeader makeSpecularHeader(const RtgiGridParams& grid,
-	const RtgiSpecularParams& params, const RtgiBakeInput& input, bool diffuseReady,
-	bool sunInSkySH, uint32_t specularAtlasProbes) {
-	const uint32_t probeCount = gridProbeCount(grid);
+export inline SceneRadianceFieldHeader makeSpecularHeader(const RtgiGridParams& diffuseGrid,
+	const RtgiGridParams& specGrid, const RtgiSpecularParams& params, const RtgiBakeInput& input,
+	bool diffuseReady, bool sunInSkySH, uint32_t specularAtlasProbes) {
+	const uint32_t diffuseCount = gridProbeCount(diffuseGrid);
+	const uint32_t specCount = gridProbeCount(specGrid);
 	uint32_t flags = kSceneRadianceFieldFlagSpecular
 		| kSceneRadianceFieldFlagSkyFallbackSkybox | kSceneRadianceFieldFlagSkyFallbackSkyTable
 		| kSceneRadianceFieldFlagIncludesDirect | kSceneRadianceFieldFlagEnvIntensityAtBake;
@@ -97,18 +98,18 @@ export inline SceneRadianceFieldHeader makeSpecularHeader(const RtgiGridParams& 
 		.version = kSceneRadianceFieldVersion,
 		.flags = flags,
 		.bounceCount = diffuseReady ? input.fieldIterations : 0u,
-		.diffuseProbeCount = probeCount,
-		.specularProbeCount = probeCount,
+		.diffuseProbeCount = diffuseCount,
+		.specularProbeCount = specCount,
 		.specularFaceSize = params.faceSize,
 		.specularMipCount = params.mipCount,
-		.specularAtlasLayers = sceneSpecularAtlasLayers(probeCount),
+		.specularAtlasLayers = sceneSpecularAtlasLayers(specCount),
 		.skyFallbackMode = kSceneRadianceFieldSkyFallbackSkybox,
 		.units = kSceneRadianceFieldUnitsRadianceProjection,
 		.envIntensity = input.envIntensity,
 		.specularAtlasProbes = specularAtlasProbes,
-		.reserved1 = 0u,
-		.reserved2 = 0u,
-		.reserved3 = 0u,
+		.specularResX = specGrid.resX,
+		.specularResY = specGrid.resY,
+		.specularResZ = specGrid.resZ,
 	};
 }
 

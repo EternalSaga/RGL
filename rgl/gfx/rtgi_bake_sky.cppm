@@ -20,7 +20,22 @@ namespace RGL {
  * 拆成独立分区的理由 = 失效形态不同：这里坏在"表/解码/覆盖"（纯 CPU，单测够得着），
  * `prepare` 坏在"GPU 资源装配"。混在一起时 `prepare` 已到 205 行 / 复杂度 25（护栏点名）。
  */
-std::expected<SkyTableData, std::string> buildSkyTableData(const std::string& hdrPath) {
+void scaleSkyTableRadiance(SkyTableData& table, float envIntensity) {
+    for (auto& cell : table.cells) {
+        cell.meanR *= envIntensity;
+        cell.meanG *= envIntensity;
+        cell.meanB *= envIntensity;
+    }
+    for (auto& u : table.unocc) {
+        u.r *= envIntensity;
+        u.g *= envIntensity;
+        u.b *= envIntensity;
+    }
+}
+
+/** 契约见主接口 `buildSkyTableData`：解码/分箱/建契约 struct，并在末尾乘一次 envIntensity。 */
+std::expected<SkyTableData, std::string> buildSkyTableData(const std::string& hdrPath,
+	float envIntensity) {
     // 自己解码（同 rt_gt_sky）：烘焙与 env cubemap
     // 两条路互不依赖产物，改一条不会静默改另一条的输入。盒子边长 16 ⟹ 4K env 上
     // 256×128 个分箱归 1280 个面（每面 ~25 个分箱），逐块面积加权 ⟹ 能量由构造守恒。
@@ -33,20 +48,6 @@ std::expected<SkyTableData, std::string> buildSkyTableData(const std::string& hd
             "rtgi: 天空表覆盖不完整（missBins={}，{}×{} 面）——定位/几何坏了，"
             "不许带病烘焙（miss 会静默退化成 0）", skyTable.missBins, kSkyTableCells,
             kSkyTableCellsPerBase));
-    if (auto* logger = RLLogger::getInstance(); logger) {
-        double solid = 0.0, energy = 0.0;
-        float maxMean = 0.0f;
-        for (uint32_t i = 0; i < kSkyTableCells; ++i) {
-            solid += skyTable.cellSolid[i];
-            const float lum = 0.2126f * skyTable.cellMean[i].x + 0.7152f * skyTable.cellMean[i].y
-                + 0.0722f * skyTable.cellMean[i].z;
-            energy += static_cast<double>(lum) * skyTable.cellSolid[i];
-            maxMean = std::max(maxMean, lum);
-        }
-        logger->info("rtgi: 天空表 {} 面 / missBins {} / ΣΩ {:.6f}（4π={:.6f}）/ 平均辐亮度 {:.5f}"
-            " / 最大面均值 {:.1f}", kSkyTableCells, skyTable.missBins, solid,
-            4.0 * 3.14159265358979323846, energy / 12.566370614, maxMean);
-    }
     // 未遮挡天空的 SH9 = **精确**等距柱状投影（不经过天空表）：减法契约的第一项，逐探针共享、
     // 无采样噪声。天空表的表示误差只留在第二项（被遮挡部分）。
     const auto unoccSH = projectRadianceSH9(*skySrc);
@@ -74,8 +75,26 @@ std::expected<SkyTableData, std::string> buildSkyTableData(const std::string& hd
     }
     // cellSolid 只走 CPU 侧（天空亮格划分算通量要用；不进 shader 契约的理由 → SkyTableData 声明处）
     std::vector<float> cellSolid(skyTable.cellSolid.begin(), skyTable.cellSolid.end());
-    return SkyTableData{.base = std::move(skyBase), .cells = std::move(skyCells),
+    SkyTableData out{.base = std::move(skyBase), .cells = std::move(skyCells),
         .unocc = std::move(skyUnocc), .cellSolid = std::move(cellSolid)};
+    // 🔴 环境强度只在这里乘一次：cells 与 unocc SH 一起缩放 ⟹ 所有下游读到的天空表
+    // 已是生效辐亮度（下游 shader 不再乘 envIntensity）。
+    scaleSkyTableRadiance(out, envIntensity);
+    if (auto* logger = RLLogger::getInstance(); logger) {
+        double solid = 0.0, energy = 0.0;
+        float maxMean = 0.0f;
+        for (uint32_t i = 0; i < kSkyTableCells && i < out.cells.size(); ++i) {
+            solid += skyTable.cellSolid[i];
+            const float lum = 0.2126f * out.cells[i].meanR + 0.7152f * out.cells[i].meanG
+                + 0.0722f * out.cells[i].meanB;
+            energy += static_cast<double>(lum) * skyTable.cellSolid[i];
+            maxMean = std::max(maxMean, lum);
+        }
+        logger->info("rtgi: 天空表 {} 面 / missBins {} / ΣΩ {:.6f}（4π={:.6f}）/ 平均辐亮度 {:.5f}"
+            "（含 envIntensity×{:.6g}）/ 最大面均值 {:.1f}", kSkyTableCells, skyTable.missBins,
+            solid, 4.0 * 3.14159265358979323846, energy / 12.566370614, envIntensity, maxMean);
+    }
+    return out;
 }
 
 // ── 天空亮格划分（ReSTIR 生产段的启动期判据；纯 CPU，判据在 tests/test_rtgi_sky_nee.cppm）──

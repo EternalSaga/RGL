@@ -11,7 +11,8 @@
   * 基线一 = playground `anchor_ext` profile（bistro 外景 GI，imgqa `kBistroCams::wetground`
     近景机位，场景档 `bistro_exterior_wetground`）——外景基本是 GI，近景比出厂大全景更容易测出差距；
   * 基线二 = playground `anchor_int` profile（bistro 室内 DI，场景档 `bistro_interior` +
-    profile 的 `rtgi_di=true`）——两盏点光 + ReSTIR DI，覆盖外景几乎没有的直接光路径；
+    profile 的 `rtgi_di=true`）——真实自发光灯具 + 窗外天光 + ReSTIR DI，覆盖外景几乎
+    没有的直接光路径（2026-12-27 起已移除全部合成点光）；
   * 另跑 proc_scene（RT pipeline / GT 最小 harness）：显式关回 legacy 尾，验烘焙 + GT 产物。
 本脚本需要真设备、起引擎（~20s），**不进 pre-push**；它本身是 `just gates` 的第五步。
 """
@@ -105,15 +106,15 @@ BASELINES = (
         image_name="baseline1_ext_gi",
         sets=('playground:profile="anchor_ext"',),
         checks=EXT_CHECKS,
-        expected_anchor="af3deae9822aaf33",
+        expected_anchor="38956f12536d388f",
     ),
     Baseline(
         key="baseline2_int_di",
-        label="基线二：bistro 室内 DI（playground anchor_int profile，含 rtgi_di=true）",
+        label="基线二：bistro 室内 DI（playground anchor_int profile，含 rtgi_di=true；真实灯具+天光）",
         image_name="baseline2_int_di",
         sets=('playground:profile="anchor_int"',),
         checks=INT_CHECKS,
-        expected_anchor="be7b551f9458a9d4",
+        expected_anchor="e6c439e652b0ffbd",
     ),
 )
 
@@ -130,7 +131,7 @@ SELFTEST_SAMPLES = {
     r"MASK 拒绝 [1-9]": "MASK 拒绝 3（alpha-test）",
     r"MASK alpha 自检 0 违例": "MASK alpha 自检 0 违例",
     r"scene profile: bistro_interior 生效":
-        "scene profile: bistro_interior 生效（entities=1 pointLights=2 spin=false camera=yes）",
+        "scene profile: bistro_interior 生效（entities=1 pointLights=0 spin=false camera=yes）",
     r"rtgi: di lights buffer": "rtgi: di lights buffer 3 slots × 64B",
     r"rtgi: di initial": "rtgi: di initial full-res 1280x720",
     r"rtgi: di temporal": "rtgi: di temporal full-res 1280x720",

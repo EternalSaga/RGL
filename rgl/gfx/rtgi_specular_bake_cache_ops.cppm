@@ -251,7 +251,8 @@ export std::expected<void, Error> installSpecularFromCache(SpecularCacheInstallR
 	const RtgiBakeInput& input, const RtgiSpecularParams& params,
 	const RtgiSpecularCacheSection& cached) {
 	const uint64_t startNs = steadyNowNs();
-	const uint32_t probeCount = gridProbeCount(input.params);
+	const RtgiGridParams specGrid = specularGridParams(input.params);
+	const uint32_t probeCount = gridProbeCount(specGrid);
 	uint32_t count0 = 0u, count1 = 0u;
 	const auto pre = precheckCachedInstall(refs, input, params, cached, probeCount, count0,
 		count1);

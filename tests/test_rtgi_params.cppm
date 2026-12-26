@@ -527,11 +527,11 @@ TEST_CASE("fillRtgiParams：finalParams.x = 标准 BRDF final 门（图事实）
 	CHECK(on.sceneData.rtgiGrid.x == 1.0f);
 }
 
-TEST_CASE("RTGI 网格采样坐标：含两端点格点 → 3D 纹理纹素中心（shader uvw 公式的 CPU 镜像）") {
+TEST_CASE("RTGI 网格采样坐标：格单元中心探针 → 3D 纹理纹素中心（shader uvw 公式的 CPU 镜像）") {
 	// shader 侧（light.frag rtgiIrradiance）：
-	//   t = saturate((P − origin) / extent)；uvw = (t·(res − 1) + 0.5) / res
-	// 这里用**同一个式子**（独立手写，不调用 shader）验证：第 i 个格点的世界坐标恰映射到
-	// 第 i 个纹素的中心（uvw·res − 0.5 == i）。格点定义（含两端点）来自 rtgi_bake 的纯函数。
+	//   uvw = saturate((P − origin) / extent)
+	// 探针取格单元中心 t=(i+0.5)/res，世界坐标归一化后直接是纹理采样坐标；第 i 个探针的
+	// 世界坐标应映射到第 i 个纹素中心（uvw·res − 0.5 == i）。格点定义来自 rtgi_bake 的纯函数。
 	RtgiGridParams p;
 	p.aabbMin = glm::dvec3{-3.5, 3.5, -4.5};
 	p.aabbMax = glm::dvec3{2.5, 5.5, 1.5};
@@ -541,10 +541,7 @@ TEST_CASE("RTGI 网格采样坐标：含两端点格点 → 3D 纹理纹素中�
 	const glm::dvec3 lo = p.aabbMin;
 	const glm::dvec3 ext = p.aabbMax - p.aabbMin;
 	const auto uvwOf = [&](const glm::dvec3& pos) {
-		const glm::dvec3 t = glm::clamp((pos - lo) / ext, glm::dvec3{0.0}, glm::dvec3{1.0});
-		const glm::dvec3 res{static_cast<double>(p.resX), static_cast<double>(p.resY),
-			static_cast<double>(p.resZ)};
-		return (t * (res - glm::dvec3{1.0}) + glm::dvec3{0.5}) / res;
+		return glm::clamp((pos - lo) / ext, glm::dvec3{0.0}, glm::dvec3{1.0});
 	};
 	for (uint32_t iy = 0; iy < p.resY; ++iy) {
 		for (uint32_t ix : {0u, 1u, 3u, 7u}) {
@@ -563,9 +560,9 @@ TEST_CASE("RTGI 网格采样坐标：含两端点格点 → 3D 纹理纹素中�
 			CHECK(uvw.z <= 1.0);
 		}
 	}
-	// 阳性对照：盒外位置被 saturate 到边缘纹素中心（不是越界 wrap）
+	// 阳性对照：盒外位置被 saturate 到边界采样坐标 0（不是越界 wrap）
 	const glm::dvec3 outside = uvwOf(p.aabbMin - glm::dvec3{10.0});
-	CHECK(std::abs(outside.x * p.resX - 0.5) < 1e-9);
+	CHECK(outside.x == doctest::Approx(0.0));
 	// 反向：中点（第 0.5 格间距）落在两个纹素中心之间（三线性真的在插值，不是最近邻）
 	const glm::dvec3 mid = uvwOf(gridProbePosition(p, 0u, 0u, 0u)
 		+ (gridProbePosition(p, 1u, 0u, 0u) - gridProbePosition(p, 0u, 0u, 0u)) * 0.5);

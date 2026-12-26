@@ -21,6 +21,14 @@ static const uint kMaterialBehaviorClearcoat = 1u << 4;
 static const uint kMaterialBehaviorSheen = 1u << 5;
 static const uint kMaterialBehaviorWetFilm = 1u << 6;
 
+/** 该表面是否让 GI / 可见性射线穿透（透射光瓣或行为位标记 transmission）。
+ *  RTGI 四个射线消费点（命中/天空可见性/ReSTIR init/ReSTIR resolve）共用这一条判据，
+ *  不各自按材质名或 diffusion 值猜。 */
+bool materialIsTransmissive(uint behaviorFlags, float transmission)
+{
+    return (behaviorFlags & kMaterialBehaviorTransmission) != 0u || transmission > 0.0;
+}
+
 /** 消费者最小无损传输切片（由 MaterialLobes 折出；不是第二套派生）。 */
 struct SurfaceMaterial
 {

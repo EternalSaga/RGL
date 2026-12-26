@@ -175,7 +175,7 @@ TEST_CASE("specularMipSize：精确折半到 1，末级不越界") {
 	CHECK(specularMipSize(1u, 0u) == 1u);
 }
 
-TEST_CASE("makeSpecularHeader：字段逐项 + flags 按输入置位 + reserved 显式 0") {
+TEST_CASE("makeSpecularHeader：字段逐项 + flags 按输入置位 + 镜面网格 res") {
 	RtgiGridParams grid;
 	grid.resX = 8u;
 	grid.resY = 4u;
@@ -184,7 +184,7 @@ TEST_CASE("makeSpecularHeader：字段逐项 + flags 按输入置位 + reserved 
 	in.fieldIterations = 2u;
 	in.envIntensity = 0.75f;
 	RtgiSpecularParams params;
-	const SceneRadianceFieldHeader h = makeSpecularHeader(grid, params, in, true, true, 1365u);
+	const SceneRadianceFieldHeader h = makeSpecularHeader(grid, grid, params, in, true, true, 1365u);
 	CHECK(h.magic == kSceneRadianceFieldMagic);
 	CHECK(h.version == kSceneRadianceFieldVersion);
 	CHECK(h.flags == (kSceneRadianceFieldFlagSpecular | kSceneRadianceFieldFlagDiffuse
@@ -201,11 +201,11 @@ TEST_CASE("makeSpecularHeader：字段逐项 + flags 按输入置位 + reserved 
 	CHECK(h.units == kSceneRadianceFieldUnitsRadianceProjection);
 	CHECK(h.envIntensity == 0.75f);
 	CHECK(h.specularAtlasProbes == 1365u);
-	CHECK(h.reserved1 == 0u);
-	CHECK(h.reserved2 == 0u);
-	CHECK(h.reserved3 == 0u);
+	CHECK(h.specularResX == 8u);
+	CHECK(h.specularResY == 4u);
+	CHECK(h.specularResZ == 8u);
 
-	const SceneRadianceFieldHeader h2 = makeSpecularHeader(grid, params, in, false, false, 1365u);
+	const SceneRadianceFieldHeader h2 = makeSpecularHeader(grid, grid, params, in, false, false, 1365u);
 	CHECK((h2.flags & kSceneRadianceFieldFlagDiffuse) == 0u);
 	CHECK((h2.flags & kSceneRadianceFieldFlagSunInSkySH) == 0u);
 	CHECK((h2.flags & kSceneRadianceFieldFlagSpecular) != 0u);

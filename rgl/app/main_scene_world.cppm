@@ -943,7 +943,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	//    门关（无 sidecar scene 段）= 一条都不改。
 	// ② 子系统专属的派生事实（资产目录等）由通用子系统挂点分发：时序契约同样是
 	//    uploadModelAssets 之后、registerSceneEntities 之前；未声明子系统 = 挂点一行不执行。
-	applySidecarDerivedFacts(configs.scene, assets, registry);
+	applySidecarDerivedFacts(configs.scene, configs.runtime, assets, registry);
 	// RTGI 批 1 刀 5b：门开才真的建加速结构（门关一行都不执行）。这次真实调用是
 	// git:docs/rtgi批1_加速结构装配.md §6b 那条 M3 缺口的堵法——"扩展照 push 而特性结构不链"在
 	// vkCreateDevice 上零报错，只有第一次调 AS 构建入口才炸。

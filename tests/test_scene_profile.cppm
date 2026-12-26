@@ -568,12 +568,9 @@ TEST_CASE("scene_profile：出厂 configs/scenes/*.lua 解析干净且事实对�
 	REQUIRE(in.has_value());
 	REQUIRE(in->entities.size() == 1);
 	CHECK(in->entities[0].file == "models/bistro_interior_wine.glb");
-	REQUIRE(in->pointLights.size() == 2);
-	for (const auto& light : in->pointLights) {
-		CHECK(light.type == 1u);
-		CHECK(light.intensity > 0.0f);
-		CHECK(light.range > 0.0f);
-	}
+	// 2026-12-27：合成点光全部移除——室内走场景真实自发光灯具（emissive 烘焙）+
+	// 窗外天光；场景档不得再声明点光（`lights` 段缺省 = 不覆盖 sidecar 主光）。
+	CHECK(in->pointLights.empty());
 	REQUIRE(in->spin.has_value());
 	CHECK(*in->spin == false);
 	REQUIRE(in->camera.has_value());

@@ -305,6 +305,8 @@ struct RestirResolvePush
 [[vk::binding(18, 0)]] StructuredBuffer<RtgiProbeGridInstance> g_instances;
 [[vk::binding(19, 0)]] StructuredBuffer<RtgiProbeGridMask> g_masks;
 [[vk::binding(20, 0)]] Texture2D<float4> g_textures[];
+// 第 21 条：hit 实例静态材质表（透射面穿透判据；与 init / 烘焙同一份记录）。
+[[vk::binding(21, 0)]] StructuredBuffer<RtgiProbeGridColor> g_colors;
 
 [[vk::push_constant]] RestirResolvePush push;
 
@@ -446,7 +448,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         // 🔴 不能用 RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH（在第一块被 MASK 拒绝的三角形
         // 处终止 = 看不到后面的不透明表面），必须 RAY_FLAG_NONE 按距离继续。
         float tStart = visRd.TMin;
-        for (uint attempt = 0u; attempt < kRtgiMaskMaxAttempts; ++attempt)
+        for (uint attempt = 0u; attempt < kRtgiMaskMaxAttempts + kRtgiTransmissionMaxHits; ++attempt)
         {
             if (tStart >= visRd.TMax)
                 break;
@@ -457,7 +459,17 @@ void main(uint3 tid : SV_DispatchThreadID)
             vq.Proceed();
             if (vq.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
                 break;
-            const bool accept = restirResolveMaskAccept(vq.CommittedInstanceIndex(),
+            const uint hitIdx = vq.CommittedInstanceIndex();
+            if (hitIdx < push.instanceCount)
+            {
+                const RtgiProbeGridColor tc = g_colors[hitIdx];
+                if (materialIsTransmissive(tc.behaviorFlags, tc.transmission))
+                {
+                    tStart = vq.CommittedRayT() + kRtgiMaskRayEpsilon;
+                    continue;
+                }
+            }
+            const bool accept = restirResolveMaskAccept(hitIdx,
                 vq.CommittedPrimitiveIndex(), vq.CommittedTriangleBarycentrics());
             if (accept)
             {
@@ -534,6 +546,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 有限浮点值，而 restirGiShade 的三条分支只写有限值）。
     if (push.sunEnabled != 0u)
     {
+        // 天空表（A 格 push 载荷）建表时已乘一次 envIntensity（与 B 格同一张表），这里直接用。
         const float3 sunDir = float3(push.sunDirX, push.sunDirY, push.sunDirZ);
         const float cosTheta = max(0.0, dot(N, sunDir));
         // 背向 A 格的表面收不到它。🔴 这条判据与 `rtgi_skynee` 同一条：B-only 表那边，余弦
@@ -551,7 +564,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             // 超过 kRtgiMaskMaxAttempts 按未遮挡处理，与烘焙/init 同口径）。
             bool blocked = false;
             float tStart = rd.TMin;
-            for (uint attempt = 0u; attempt < kRtgiMaskMaxAttempts; ++attempt)
+            for (uint attempt = 0u; attempt < kRtgiMaskMaxAttempts + kRtgiTransmissionMaxHits; ++attempt)
             {
                 if (tStart >= rd.TMax)
                     break;
@@ -562,7 +575,17 @@ void main(uint3 tid : SV_DispatchThreadID)
                 q.Proceed();
                 if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
                     break;
-                const bool accept = restirResolveMaskAccept(q.CommittedInstanceIndex(),
+                const uint hitIdx = q.CommittedInstanceIndex();
+                if (hitIdx < push.instanceCount)
+                {
+                    const RtgiProbeGridColor tc = g_colors[hitIdx];
+                    if (materialIsTransmissive(tc.behaviorFlags, tc.transmission))
+                    {
+                        tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;
+                        continue;
+                    }
+                }
+                const bool accept = restirResolveMaskAccept(hitIdx,
                     q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics());
                 if (accept)
                 {

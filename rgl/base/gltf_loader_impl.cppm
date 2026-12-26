@@ -533,6 +533,23 @@ static void computeBounds(GltfModel& model) {
 		})
 		| std::views::join;
 	model.bounds = enclosingSphere(worldPoints);  // 空点集 → {0,0}（= 默认，与原 totalVertices>0 守卫等价）
+	// 同一份世界顶点的精确 AABB（sidecar `asset.aabb` 的实得侧；与 bounds 同一空间）。
+	bool any = false;
+	Aabb3 box{};
+	for (const auto& p : model.primitives) {
+		for (const auto& v : p.vertices) {
+			const auto w = glm::vec3(p.nodeWorld * glm::vec4(v.position, 1.0f));
+			const glm::dvec3 wd{w};
+			if (!any) {
+				box.min = box.max = wd;
+				any = true;
+			} else {
+				box.min = glm::min(box.min, wd);
+				box.max = glm::max(box.max, wd);
+			}
+		}
+	}
+	model.aabb = any ? std::optional<Aabb3>{box} : std::nullopt;
 }
 
 /**
@@ -612,12 +629,16 @@ static void logLoadSummary(RLLogger* logger, const std::string& path, const Gltf
 	logger->info("glTF loaded ({}): {} primitives ({} textured / {} normal / {} orm), {} images, "
 		"{} vertices (de-indexed), {} skeletons / {} animation clips "
 		"({} unsupported channels skipped / {} empty clips dropped); "
-		"bounds center=({}, {}, {}) radius={:.2f}",
+		"bounds center=({}, {}, {}) radius={:.2f}; "
+		"aabb min=({:.4f}, {:.4f}, {:.4f}) max=({:.4f}, {:.4f}, {:.4f})",
 		path, model.primitives.size(), texturedPrims, normalPrims, ormPrims,
 		model.images.size(), totalVertices, model.skeletons.size(), model.animations.size(),
 		model.skippedAnimationChannels, model.droppedAnimationClips,
 		model.bounds.center.x, model.bounds.center.y, model.bounds.center.z,
-		model.bounds.radius);
+		model.bounds.radius,
+		model.aabb ? model.aabb->min.x : 0.0, model.aabb ? model.aabb->min.y : 0.0,
+		model.aabb ? model.aabb->min.z : 0.0, model.aabb ? model.aabb->max.x : 0.0,
+		model.aabb ? model.aabb->max.y : 0.0, model.aabb ? model.aabb->max.z : 0.0);
 	logMetadataSummary(logger, path, model);
 }
 

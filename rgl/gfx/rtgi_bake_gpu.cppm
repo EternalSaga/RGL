@@ -1,5 +1,6 @@
 module;
 #include <vk_mem_alloc.h>  // VMA C API（usage/flags）
+#include <glm/glm.hpp>      // glm::vec3 / normalize（天空表 SH 与可见性载荷）
 #include <fmt/format.h>
 export module rtgi_bake:gpu;
 
@@ -8,6 +9,7 @@ import rtgi_bake;  // 分区 impl——clang 不给隐式 import 主接口
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridInstance / RtgiProbeGridMask
 import lights_types_generated;           // GpuLight（命中面灯数组元素契约）
 import scene_forward_types_generated;    // SceneHeaderBlock（lightCount 头）
+import env_sh;                            // shBasis（天空亮格 SH 贡献的唯一基函数）
 import rlstd;
 import rlvk;
 import vkerror;
@@ -309,6 +311,35 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
 }
 
 /**
+ * 一档烘焙最后一块的只读回读录制：把 total cells / 仅命中面 cells / 命中事实 / UV 通路
+ * 分别拷到 host-visible staging，并做 transfer→host 读屏障。
+ * 抽到 `:gpu` = 纯 staging plumbing（同 uploadGridPlanes/uploadSkyTable 一类），
+ * 不把 bakeOnce 的行数顶过 500。
+ * @param cmd 正在录制的命令缓冲（调用方已录完 dispatch 与 compute→transfer 屏障）
+ * @param cells total cells 源 @param staging total 读回目标
+ * @param surface 仅命中面 cells 源 @param stagingSurface 仅命中面读回目标
+ * @param hit 命中事实源 @param stagingHits 命中事实读回目标
+ * @param uv UV 通路源 @param stagingUV UV 通路读回目标
+ * @param cellBytes/hitBytes/uvBytes 各缓冲字节数（与分配同一尺寸）
+ */
+export void recordGridReadbackCopies(vk::raii::CommandBuffer& cmd,
+	VmaBuffer& cells, VmaBuffer& staging, VmaBuffer& surface, VmaBuffer& stagingSurface,
+	VmaBuffer& hit, VmaBuffer& stagingHits, VmaBuffer& uv, VmaBuffer& stagingUV,
+	vk::DeviceSize cellBytes, vk::DeviceSize hitBytes, vk::DeviceSize uvBytes) {
+	const auto copy = [&](VmaBuffer& src, VmaBuffer& dst, vk::DeviceSize bytes) {
+		VkBufferCopy region{0, 0, static_cast<VkDeviceSize>(bytes)};
+		::vkCmdCopyBuffer(*cmd, *src, *dst, 1, &region);
+	};
+	copy(cells, staging, cellBytes);
+	copy(surface, stagingSurface, cellBytes);
+	copy(hit, stagingHits, hitBytes);
+	copy(uv, stagingUV, uvBytes);
+	emitGridBarrier(cmd, vk::PipelineStageFlagBits2::eTransfer,
+		vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eHost,
+		vk::AccessFlagBits2::eHostRead);
+}
+
+/**
  * W-C3a：把最终累加场打包后的平面 texel 字节写进 `planesBuffer`（仅 `fieldIterations > 0` 调用）。
  *
  * 用分块 `vkCmdUpdateBuffer`（每块 ≤ 65536 字节、偏移 4B 对齐；`planeBytes` 是 16B 的整数倍）
@@ -371,14 +402,41 @@ export bool probeLinearFilter(DeviceContext& device) {
  */
 export void uploadSkyTable(VmaBuffer& base, VmaBuffer& cells, VmaBuffer& unocc,
 	vk::DeviceSize baseBytes, vk::DeviceSize cellBytes, vk::DeviceSize unoccBytes,
-	const SkyTableData& data) {
+	const SkyTableData& data, const SkyNeePartition& /*skyNee*/) {
 	const auto write = [](VmaBuffer& dst, const auto& src, vk::DeviceSize bytes) {
 		std::memcpy(dst.getMappedData(), src.data(), static_cast<size_t>(bytes));
 		vmaFlushAllocation(dst.allocatorBlock->handle, dst.allocation, 0, bytes);
 	};
 	write(base, data.base, baseBytes);
 	write(cells, data.cells, cellBytes);
-	write(unocc, data.unocc, unoccBytes);
+	// 未遮挡天空 = **天空表自己的** SH9 投影（逐格 meanRGB × 立体角 × Y_l(格重心)），
+	// 尾部逐格附 (方向, 权重RGB = meanRGB × 立体角)。烘焙探针对每格追一根确定性可见性
+	// 射线：被挡则减该格贡献。全封闭室 = 全部被挡 ⟹ 精确相消为 0；全开 = 精确等于表天空 SH。
+	const uint32_t cellCount = static_cast<uint32_t>(data.cells.size());
+	std::vector<RtgiProbeGridPlaneTexel> unoccData(
+		static_cast<size_t>(kGridPlaneCount) + kGridSkyVisPayloadPerCell * cellCount);
+	for (uint32_t l = 0; l < kGridPlaneCount; ++l)
+		unoccData[l] = RtgiProbeGridPlaneTexel{};
+	for (uint32_t c = 0; c < cellCount; ++c) {
+		const RtgiSkyCell& sc = data.cells[c];
+		const glm::vec3 mean{sc.meanR, sc.meanG, sc.meanB};
+		const glm::vec3 dir = glm::normalize(skyCellCentroid(sc));
+		const float omega = c < data.cellSolid.size() ? data.cellSolid[c] : 0.0f;
+		const auto basis = shBasis(dir);
+		for (uint32_t l = 0; l < kGridPlaneCount; ++l) {
+			const float w = omega * basis[l];
+			unoccData[l].r += mean.x * w;
+			unoccData[l].g += mean.y * w;
+			unoccData[l].b += mean.z * w;
+		}
+		const size_t infoIdx = kGridPlaneCount + kGridSkyVisPayloadPerCell * c;
+		unoccData[infoIdx] = RtgiProbeGridPlaneTexel{
+			.r = dir.x, .g = dir.y, .b = dir.z, .a = 0.0f};
+		unoccData[infoIdx + 1u] = RtgiProbeGridPlaneTexel{
+			.r = mean.x * omega, .g = mean.y * omega, .b = mean.z * omega, .a = 0.0f};
+	}
+	std::memcpy(unocc.getMappedData(), unoccData.data(), static_cast<size_t>(unoccBytes));
+	vmaFlushAllocation(unocc.allocatorBlock->handle, unocc.allocation, 0, unoccBytes);
 }
 
 /**
@@ -619,7 +677,7 @@ export void uploadBakeInputs(BakeBuffers& buffers, const std::vector<RtgiProbeRa
 		write(buffers.lightHeader, &header, sizes.lightHeaderBytes);
 	}
 	uploadSkyTable(buffers.skyBase, buffers.skyCells, buffers.skyUnocc, sizes.skyBaseBytes,
-		sizes.skyCellBytes, sizes.skyUnoccBytes, skyData);
+		sizes.skyCellBytes, sizes.skyUnoccBytes, skyData, skyNee);
 	// A3c 收尾：命中面湿面参数快照（单元素；与 deferred_geometry / restir_init 同一份 WetTuning）。
 	{
 		const RtgiProbeGridWet wetRec = rtgiProbeGridWetRecord(input.wetBake, input.rtOrigin);

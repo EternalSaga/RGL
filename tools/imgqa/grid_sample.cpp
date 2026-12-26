@@ -25,13 +25,16 @@ namespace RGL::imgqa {
 
 namespace {
 
-/// 单轴三线性骨架：clamp → f = t·(res−1) → floor + frac。
+/// 单轴三线性骨架：探针在格单元中心 ⟹ g = clamp(t·res − 0.5, 0, res−1) → floor/frac。
+/// 与 shader `sceneRadianceFieldTap` 的 `g = clamp(uvw·res − 0.5, 0, hi)` 同式。
 void trilinearAxis(double p, double lo, double hi, uint32_t res, int& i0, double& frac)
 {
     const double t = std::clamp((p - lo) / (hi - lo), 0.0, 1.0);
-    const double f = t * static_cast<double>(res - 1u);
-    i0 = static_cast<int>(std::floor(f));
-    frac = f - static_cast<double>(i0);
+    const double last = static_cast<double>(res) - 1.0;
+    const double g = std::clamp(t * static_cast<double>(res) - 0.5, 0.0, last);
+    const double base = std::min(std::floor(g), std::max(last - 1.0, 0.0));
+    i0 = static_cast<int>(base);
+    frac = g - base;
 }
 
 uint32_t cornerIndex(int i0, int d, uint32_t res)

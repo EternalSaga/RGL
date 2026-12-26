@@ -246,8 +246,8 @@ namespace RGL {
 		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// restir_resolve.comp.slang（33 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 33> kComputeBindings_restir_resolve_comp_slang{{
+	// restir_resolve.comp.slang（34 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 34> kComputeBindings_restir_resolve_comp_slang{{
 		{"g_depth", 0, false, true},
 		{"g_reservoir0", 1, false, true},
 		{"g_reservoir1", 2, false, true},
@@ -269,6 +269,7 @@ namespace RGL {
 		{"g_instances", 18, false, true},
 		{"g_masks", 19, false, true},
 		{"g_textures", 20, false, true},
+		{"g_colors", 21, false, true},
 		{"sceneHeader", 22, false, false},
 		{"sceneIrradiance", 27, false, false},
 		{"sceneShadowViewProj", 28, false, false},

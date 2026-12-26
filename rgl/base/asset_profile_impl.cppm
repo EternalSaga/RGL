@@ -57,7 +57,7 @@ namespace {
  * ① 未知键 lint 的判据表；② tests 双向覆盖率断言的输入。
  * 🔴 **没有 `useProfile`，且不许加**——它的"未知"状态就是 A6 活口在前向兼容方向上的门
  * （模块头「A6 落点」）；同理，任何未来键先改键表再写解析，顺序反了 = 静默忽略新键。
- * materials 是数组段（条目字段 name/style/render_mode）；asset.bounds 只到
+ * materials 是数组段（条目字段 name/style/render_mode）；asset.aabb 只到
  * 块名一层（二级子键不被采集 = 已知盲区，兜底 = 严格解析报错，见模块头）；scene 段是**两层**
  * 点分键（`scene.environment.hdr`）⟹ 采集器要多钻一层，且 `scene.environment` 这类中间路径
  * 由 isKnownAssetKey 认成已知（判据与「要不要再钻」同一个 declaresDeeper，两处不各写一遍）。
@@ -66,8 +66,8 @@ constexpr std::string_view kAssetProfileKeys[]{
 	"asset.unitScale",
 	"asset.primCount",
 	"asset.materialCount",
-	"asset.bounds",
-	// 资产原生 AABB 尺寸（子键是数字 ⟹ 采集器不往里钻，与 asset.bounds 同一处已知盲区；
+	"asset.aabb",
+	// 资产原生 AABB 尺寸（子键是数字 ⟹ 采集器不往里钻，与 asset.aabb 同一处已知盲区；
 	// 形态违例由 parseAssetSize 兜住 = 它是摆放盒的唯一尺寸来源，不许静默）
 	"asset.size",
 	// 资产组标志（多图元资产的唯一分组依据；缺省 = 单图元，目录层回落文件名基名）。
@@ -86,7 +86,7 @@ constexpr std::string_view kAssetProfileKeys[]{
 	"materials.ior",
 	// 显式语义字段（逐材质可选；值域/未知子键判据在 :material 的 parseRenderMode /
 	// parseWetFilm）。注意它们与条目里其它键一样是**数组元素**的子键：采集器不往数组元素里
-	// 钻 ⟹ present 里永远没有它们，未知子键由严格解析兜底（同一处已知盲区，同 asset.bounds）。
+	// 钻 ⟹ present 里永远没有它们，未知子键由严格解析兜底（同一处已知盲区，同 asset.aabb）。
 	"materials.render_mode",
 	"materials.wet_film",
 	"pack.mustL0Diag",
@@ -186,40 +186,55 @@ void lintUnknownAssetKeys(const AssetProfileKeyTrace& trace) {
 }
 
 /**
- * `asset.bounds` 子段严格解析（文档性数据不许说谎，见模块头）：bounds 在场 ⟹
- * center = 三数字表 + radius = 数字，缺任一分量/类型错 = 启动错误点名。
- * 拆成独立函数 = 认知复杂度红线（parseAssetSection 首版 23 > 15 实测），缝 = 子段边界。
- * @param asset   asset 段表（bounds 键的宿主）
- * @param profile 目标 profile（过 bounds 在场时写 asset.bounds）
+ * `asset.aabb` 子段严格解析（资产空间精确 AABB；语义 → 接口侧 `AssetProfile::Asset::aabb`）：
+ * aabb 在场 ⟹ `min`/`max` 各恰好 3 个有限 number，且逐分量 min <= max；缺分量/类型错/非有限/
+ * 反向 = 启动错误点名到 `asset.aabb.min[N]` 这类全路径。
+ * 拆成独立函数 = 认知复杂度红线，缝 = 子段边界（parseBounds 同形态）。
+ * @param asset   asset 段表（aabb 键的宿主）
+ * @param profile 目标 profile（过 aabb 在场时写 asset.aabb）
  */
-std::expected<void, Error> parseBounds(const LuaTable& asset, AssetProfile& profile) {
-	auto b = readSection(asset, "bounds", "asset.bounds");
+std::expected<void, Error> parseAabb(const LuaTable& asset, AssetProfile& profile) {
+	auto b = readSection(asset, "aabb", "asset.aabb");
 	if (!b)
 		return std::unexpected(b.error());
 	if (!*b)
-		return {};  // bounds 缺省 = 未登记（不校验）
-	const LuaTable bounds = **b;
-	auto c = readSection(bounds, "center", "asset.bounds.center");
-	if (!c)
-		return std::unexpected(c.error());
-	if (!*c)
-		return std::unexpected(shapeError("asset.bounds.center", "bounds 在场时 center 必填"));
-	AssetProfile::Bounds out;
-	const LuaTable center = **c;
-	for (int i = 0; i < 3; ++i) {
-		const LuaType ty = center[i].get_type();
-		if (ty != LuaType::Number)
-			return std::unexpected(typeError(
-				fmt::format("asset.bounds.center[{}]", i + 1), "number", ty));
-		out.center[i] = static_cast<float>(center[i].asDouble().value_or(0.0));
-	}
-	auto r = readNumOpt(bounds, "radius", "asset.bounds.radius");
-	if (!r)
+		return {};  // aabb 缺省 = 未登记（该资产不参与自动推导）
+	const LuaTable aabb = **b;
+	auto readCorner = [&](const char* name, glm::dvec3& out) -> std::expected<void, Error> {
+		auto c = readSection(aabb, name, fmt::format("asset.aabb.{}", name));
+		if (!c)
+			return std::unexpected(c.error());
+		if (!*c)
+			return std::unexpected(shapeError(fmt::format("asset.aabb.{}", name),
+				"aabb 在场时 min/max 必填"));
+		const LuaTable corner = **c;
+		if (corner.size() != 3)
+			return std::unexpected(shapeError(fmt::format("asset.aabb.{}", name),
+				fmt::format("须恰好 3 个分量，实得 {}", corner.size())));
+		for (int i = 0; i < 3; ++i) {
+			const LuaType ty = corner[i].get_type();
+			if (ty != LuaType::Number)
+				return std::unexpected(typeError(
+					fmt::format("asset.aabb.{}[{}]", name, i + 1), "number", ty));
+			const double v = corner[i].asDouble().value_or(0.0);
+			if (!std::isfinite(v))
+				return std::unexpected(shapeError(
+					fmt::format("asset.aabb.{}[{}]", name, i + 1),
+					fmt::format("须为有限数，实得 {}", v)));
+			out[i] = v;
+		}
+		return {};
+	};
+	Aabb3 out{};
+	if (auto r = readCorner("min", out.min); !r)
 		return std::unexpected(r.error());
-	if (!*r)
-		return std::unexpected(shapeError("asset.bounds.radius", "bounds 在场时 radius 必填"));
-	out.radius = static_cast<float>(**r);
-	profile.asset.bounds = out;
+	if (auto r = readCorner("max", out.max); !r)
+		return std::unexpected(r.error());
+	for (int i = 0; i < 3; ++i)
+		if (out.min[i] > out.max[i])
+			return std::unexpected(shapeError("asset.aabb",
+				fmt::format("min[{}]={} > max[{}]={}", i + 1, out.min[i], i + 1, out.max[i])));
+	profile.asset.aabb = out;
 	return {};
 }
 
@@ -227,7 +242,7 @@ std::expected<void, Error> parseBounds(const LuaTable& asset, AssetProfile& prof
  * `asset.size` 子段严格解析（资产原生 AABB 尺寸，米；语义与「中心在原点」的导出约定 → 接口侧
  * `AssetProfile::Asset::size` 字段注释）。在场 ⟹ **恰好** 3 个分量、每个有限且 > 0；
  * 缺/多分量、非 number、0/负/非有限 = 启动错误点名到 `asset.size[N]（轴名）`。
- * 为什么值域判据比 bounds 的 center 更严（那里 0 与负数合法）：bounds 只描述"资产在哪、多大"，
+ * 为什么值域判据比 aabb 的 min/max 更严（那里 0 与负数合法）：aabb 只描述"资产在哪、多大"，
  * 写错只是文档说谎；size 是**摆放盒的唯一尺寸来源**，0 会让矩阵缩放除以 0（inf 进 render list），
  * 负数会把资产翻面——两者都该炸在登记处而不是在第 0 帧的画面上（同 unitScale > 0 那条先例）。
  * 键表只到 `asset.size` 一层（分量是数字键，采集器不往里钻）⟹ 这里就是唯一的兜底。
@@ -294,7 +309,7 @@ std::expected<void, Error> parseAssetSection(const LuaTable& root, AssetProfile&
 	trace.read.emplace_back("asset.unitScale");
 	trace.read.emplace_back("asset.primCount");
 	trace.read.emplace_back("asset.materialCount");
-	trace.read.emplace_back("asset.bounds");
+	trace.read.emplace_back("asset.aabb");
 	trace.read.emplace_back("asset.size");
 	trace.read.emplace_back("asset.groupId");
 	trace.read.emplace_back("asset.normal_convention");
@@ -333,7 +348,7 @@ std::expected<void, Error> parseAssetSection(const LuaTable& root, AssetProfile&
 		return std::unexpected(g.error());
 	profile.asset.groupId = std::move(*g);
 
-	if (auto r = parseBounds(asset, profile); !r)
+	if (auto r = parseAabb(asset, profile); !r)
 		return std::unexpected(r.error());
 	if (auto r = parseSize(asset, profile); !r)
 		return std::unexpected(r.error());

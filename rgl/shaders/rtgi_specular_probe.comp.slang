@@ -7,17 +7,17 @@
 //   · 命中面走共享 `rtgi_hit_path.slang::rtgiTraceBakeHit`（MASK 重打 / UV + baseColor/ORM
 //     采样 / 静态材质表 / wet 调制，与漫反射烘焙同一份）→ `rtgiShadeBakeHit`；
 //   · 命中面优先读已安装的漫反射体场 F_k（9 枚 3D 纹理 binding 36..44 + sampler 45，
-//     `fieldReady=1` 时走 `lambertOutgoing(E_field, diffuseBase)`）；未就绪回落
-//     `rtgiHitRadiance`（未遮挡天空 SH × envIntensity + 直接光 + ambient）；
-//   · miss = 天空表辐亮度 × envIntensity（`skyCellOf` 与烘焙/实时共用同一查表实现，
-//     定位哨兵非 0 计数并让宿主硬失败，不许静默当 0）；
+//     `fieldReady=1` 时把 E_field 当环境辐照度交给 `rtgiHitRadiance`（补命中点直接光）；
+//     未就绪回落 `rtgiHitRadiance`（未遮挡天空 SH（天空表已含 envIntensity）+ 直接光 + ambient）；
+//   · miss = 天空表辐亮度（天空表建表时已乘一次 envIntensity；本 shader 不再乘，
+//     `skyCellOf` 与烘焙/实时共用同一查表实现，定位哨兵非 0 计数并让宿主硬失败）；
 //   · 非有限 texel 用天空表兜底并置 `kSceneSpecularProbeFlagFellBackToSkybox`、原子计数
 //     （`fallbackIndex`）——正常室外 miss 不置该位。
 //
-// 🔴 能量/单位：镜面场存**最终辐射亮度 L**（与漫反射场 units=0 同域）；`envIntensity` 在
-// 烘焙时乘入环境贡献（miss 天空与命中面 envIrradiance；体场 F_k 已含烘焙 envIntensity），
-// 置 `kSceneRadianceFieldFlagEnvIntensityAtBake`，消费者查场后**不再乘**。太阳/天空双计属
-// 单独能量 A/B，第一版沿用漫反射共享命中着色并如实记 flags。
+// 🔴 能量/单位：镜面场存**最终辐射亮度 L**（与漫反射场 units=0 同域）；`envIntensity` 已在
+// 天空表建表时乘一次（miss 天空与回落分支读同一张表；体场 F_k 也已含烘焙强度），
+// 置 `kSceneRadianceFieldFlagEnvIntensityAtBake`，消费者查场后**不再乘**。
+// 太阳/天空双计属单独能量 A/B，第一版沿用漫反射共享命中着色并如实记 flags。
 //
 // 【能力边界（第一版）】
 // 单次命中 + 命中面漫反射出射；无二次镜面 / 透射 / 透明混合 / 自发光 / 动态几何 / 动态灯；
@@ -58,7 +58,7 @@ import ggx_prefilter;         // hammersley（raysPerTexel > 1 的确定性亚 t
 [[vk::binding(44)]] Texture3D<float4> g_fieldGrid8;
 [[vk::binding(45)]] SamplerState g_fieldSampler;
 
-/// 镜面原始射线 push（124B ≤ 128B 保证上限；与 compute_push_types_generated 同源）。
+/// 镜面原始射线 push（120B ≤ 128B 保证上限；与 compute_push_types_generated 同源）。
 struct RtgiSpecularProbePush
 {
     uint  probeCount;       // @0   探针数（= 漫反射探针数）
@@ -70,16 +70,15 @@ struct RtgiSpecularProbePush
     uint  fallbackIndex;    // @24  非有限 texel 兜底计数下标（3）
     uint  rayFlags;         // @28  VkRayFlagsKHR（恒 NONE）
     float tMax;             // @32  射线远界
-    float envIntensity;     // @36  环境强度（烘焙时乘进环境贡献）
-    uint  fieldReady;       // @40  1 = 已安装漫反射体场 F_k 可读；0 = 回落旧式命中着色
-    uint  skyBaseCount;     // @44  天空表基面数（20）
-    uint  skyCellsPerBase;  // @48  每基面细面数（64）
-    float3 sunDirection;    // @52  主光照射方向（回落分支）
-    float3 sunColor;        // @64  主光颜色×强度（回落分支）
-    float3 ambient;         // @76  头区 ambient（回落分支）
-    float3 fieldOrigin;     // @88  漫反射体场 AABB 下角（RT 原点空间）
-    float3 fieldExtent;     // @100 漫反射体场尺寸（米）
-    uint3  fieldRes;        // @112 体场每维格点数
+    uint  fieldReady;       // @36  1 = 已安装漫反射体场 F_k 可读；0 = 回落旧式命中着色
+    uint  skyBaseCount;     // @40  天空表基面数（20）
+    uint  skyCellsPerBase;  // @44  每基面细面数（64）
+    float3 sunDirection;    // @48  主光照射方向（回落分支）
+    float3 sunColor;        // @60  主光颜色×强度（回落分支）
+    float3 ambient;         // @72  头区 ambient（回落分支）
+    float3 fieldOrigin;     // @84  漫反射体场 AABB 下角（RT 原点空间）
+    float3 fieldExtent;     // @96  漫反射体场尺寸（米）
+    uint3  fieldRes;        // @108 体场每维格点数
 };
 [[vk::push_constant]] RtgiSpecularProbePush push;
 
@@ -90,8 +89,7 @@ static const float kSpecularProbeTMin = 0.1;
 /// 命中点漫反射体场 F_k 的辐照度 E（硬件三线性，布局/坐标口径复用 C1 纯数学）。
 float3 specularFieldIrradianceAt(float3 P, float3 N)
 {
-    const float3 uvw = sceneRadianceFieldUvw(P, push.fieldOrigin, push.fieldExtent,
-        float3(push.fieldRes));
+    const float3 uvw = sceneRadianceFieldUvw(P, push.fieldOrigin, push.fieldExtent);
     const float3 c0 = g_fieldGrid0.SampleLevel(g_fieldSampler, uvw, 0.0).rgb;
     const float3 c1 = g_fieldGrid1.SampleLevel(g_fieldSampler, uvw, 0.0).rgb;
     const float3 c2 = g_fieldGrid2.SampleLevel(g_fieldSampler, uvw, 0.0).rgb;
@@ -104,7 +102,7 @@ float3 specularFieldIrradianceAt(float3 P, float3 N)
     return sh9Irradiance(c0, c1, c2, c3, c4, c5, c6, c7, c8, N);
 }
 
-/// 方向 → 天空表辐亮度 × envIntensity；定位哨兵记账并返回 0（宿主随后硬失败）。
+/// 方向 → 天空表辐亮度（天空表建表时已乘一次 envIntensity，这里直接用）；定位哨兵记账并返回 0。
 float3 specularSkyRadiance(float3 dir)
 {
     const uint cell = skyCellOf(dir, push.skyBaseCount, push.skyCellsPerBase,
@@ -115,7 +113,7 @@ float3 specularSkyRadiance(float3 dir)
         return float3(0.0, 0.0, 0.0);
     }
     const RtgiSkyCell sc = g_skyCells[cell];
-    return float3(sc.meanR, sc.meanG, sc.meanB) * push.envIntensity;
+    return float3(sc.meanR, sc.meanG, sc.meanB);
 }
 
 /// 一条射线的最终辐射亮度 L（命中面出射或 miss 天空，单位含 envIntensity）。
@@ -134,9 +132,10 @@ float3 specularTraceRadiance(RayDesc rd, RtgiBakeWet wet, float3 skySH[9])
         shadeIn.sunDirection = push.sunDirection;
         shadeIn.sunColor = push.sunColor;
         shadeIn.ambient = push.ambient;
-        shadeIn.envIntensity = push.envIntensity;
         shadeIn.fieldIteration = 0u;
-        shadeIn.skyE = float3(0.0, 0.0, 0.0);
+        shadeIn.rayFlags = push.rayFlags;
+        shadeIn.instanceCount = push.instanceCount;
+        shadeIn.shadowTMax = push.tMax;
         if (push.fieldReady != 0u)
         {
             shadeIn.fieldReady = true;
@@ -148,7 +147,7 @@ float3 specularTraceRadiance(RayDesc rd, RtgiBakeWet wet, float3 skySH[9])
             shadeIn.fieldReady = false;
             shadeIn.fieldIrradiance = float3(0.0, 0.0, 0.0);
             shadeIn.envIrradiance = sh9Irradiance(skySH[0], skySH[1], skySH[2], skySH[3],
-                skySH[4], skySH[5], skySH[6], skySH[7], skySH[8], bh.N) * push.envIntensity;
+                skySH[4], skySH[5], skySH[6], skySH[7], skySH[8], bh.N);
         }
         InterlockedAdd(g_hitCounter[0].hits, 1u);
         return rtgiShadeBakeHit(shadeIn);

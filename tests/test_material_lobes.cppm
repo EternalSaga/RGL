@@ -792,8 +792,9 @@ TEST_CASE("W-A3c 源树契约：统一派生 / ReSTIR-DI 无旧 PBR 重解 / 命
     CHECK(countAll(hmc, "SurfaceMaterial rtgiHitSurfaceMaterial(") == 1);
     CHECK(countAll(hmc, "float3(rec.r, rec.g, rec.b) * albedoTexel") == 1);
     CHECK(countAll(hmc, "deriveMaterialLobes(") == 1);
-    CHECK(countAll(ic, "rtgiHitUv(") == 1);
-    CHECK(countAll(ic, "g_textures[texId].Load(") == 1);
+    // restir_init 两处命中 UV/纹理采样：次级命中 + 直接光遮挡判据里的 MASK alpha-test。
+    CHECK(countAll(ic, "rtgiHitUv(") == 2);
+    CHECK(countAll(ic, "g_textures[texId].Load(") == 2);
     CHECK(countAll(ic, "const bool hasBaseTex = m.textureId != 0xFFFFFFFFu;") == 1);
     CHECK(countAll(ic, "hasMaskTex") == 0);
     CHECK(countAll(ic, "baseColorTint") == 0);
@@ -803,8 +804,11 @@ TEST_CASE("W-A3c 源树契约：统一派生 / ReSTIR-DI 无旧 PBR 重解 / 命
     CHECK(countAll(pgc, "import rtgi_hit_path;") == 1);
     CHECK(countAll(pgc, "rtgiHitUv(") == 0);
     CHECK(countAll(pgc, "g_textures[texId].Load(") == 0);
-    CHECK(countAll(hpc, "rtgiHitUv(") == 1);
-    CHECK(countAll(hpc, "g_textures[texId].Load(") == 1);
+    // rtgi_hit_path 有两处消费（表面命中 + 天空可见性射线 `rtgiRayBlocked`），共用同一份
+    // `rtgiHitUv` / 纹理 Load，不另抄第二套 UV/纹理读取。
+    CHECK(countAll(hpc, "rtgiHitUv(") == 2);
+    CHECK(countAll(hpc, "g_textures[texId].Load(") == 2);
+    CHECK(countAll(hpc, "bool rtgiRayBlocked(") == 1);
     CHECK(countAll(hpc, "if (m0.textureId != 0xFFFFFFFFu)") == 1);
     CHECK(countAll(hpc, "m0.isMask != 0u && m0.textureId != 0xFFFFFFFFu") == 0);
     CHECK(countAll(hpc, "if (m.isMask != 0u && m.textureId != 0xFFFFFFFFu)") == 1);
@@ -812,7 +816,7 @@ TEST_CASE("W-A3c 源树契约：统一派生 / ReSTIR-DI 无旧 PBR 重解 / 命
     CHECK(countAll(hpc, "rtgiHitSurfaceMaterial(c, baseTexel.rgb, ormTexel)") == 1);
     CHECK(countAll(hpc, "rtgiHitSurfaceMaterial(") == 1);
     CHECK(countAll(hpc, "ormTextureId") >= 1);
-    CHECK(countAll(hpc, "rtgiHitRadiance(s.diffuseBase, s.hitN, s.hitP,") == 1);
+    CHECK(countAll(hpc, "rtgiHitRadiance<RtgiBakeLightVisibility>(s.diffuseBase, s.hitN, s.hitP,") == 1);
     CHECK(countAll(hc, "return diffuseBase * (E / kSh9Pi + ambient);") == 1);
     CHECK(countAll(hc, "return albedo *") == 0);
 

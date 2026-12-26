@@ -46,8 +46,9 @@ void main(uint3 tid : SV_DispatchThreadID)
     const uint ix = probe % push.resX;
     const uint iy = (probe / push.resX) % push.resY;
     const uint iz = probe / (push.resX * push.resY);
-    const float3 t = float3(float(ix) / float(push.resX - 1u),
-        float(iy) / float(push.resY - 1u), float(iz) / float(push.resZ - 1u));
+    // 与主网格同口径：探针位于格单元中心 t=(i+0.5)/res（不是含端点 i/(res−1)）。
+    const float3 t = float3((float(ix) + 0.5) / float(push.resX),
+        (float(iy) + 0.5) / float(push.resY), (float(iz) + 0.5) / float(push.resZ));
     const float3 P = push.aabbMin + push.aabbExt * t;
 
     float3 acc[9];

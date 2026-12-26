@@ -84,7 +84,7 @@ inline ProbeGrid probeTestGrid()
     return grid;
 }
 
-/// 一枚探针一轴的格点值（公式与 rtgi_bake 落盘同式：含两端点；本夹具 res=2 ⟹ i/(res−1)=i）。
+/// 一枚探针一轴的格点值（公式与 rtgi_bake 落盘同式：探针在格单元中心；本夹具 res=2 ⟹ (i+0.5)/2）。
 inline double probeTestLatticeCoord(const ProbeGrid& grid, uint32_t ix, uint32_t iy, uint32_t iz,
     int a)
 {
@@ -92,7 +92,7 @@ inline double probeTestLatticeCoord(const ProbeGrid& grid, uint32_t ix, uint32_t
     const double lo = grid.aabbMin[a];
     const double hi = grid.aabbMax[a];
     const double res = static_cast<double>(grid.res[a]);
-    return lo + (hi - lo) * static_cast<double>(idx) / (res - 1.0);
+    return lo + (hi - lo) * (static_cast<double>(idx) + 0.5) / res;
 }
 
 inline std::vector<uint8_t> probeTestBytes(const ProbeGrid& grid)
