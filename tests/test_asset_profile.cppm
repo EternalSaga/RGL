@@ -133,6 +133,15 @@ module;
 //     投影段与「wet_film 正解析」的投影段红；只写首个图元 → 同名第二图元那条红；
 //     unlit 分支把语义字段一起 `continue` 掉 → wet_film 用例的 unlit 段红（style 仍不写）。
 //
+// 自发光倍率批（`materials[].emissive_strength`；解析在 :material，投影在 :impl）：
+//
+// 36. `readEmissiveStrengthOpt` 不落库 / 值域放宽（负数、NaN/Inf 放行）→ 「emissive_strength
+//     正解析」与「反向」各自红；白名单漏列该键 → 正解析报未知键红；键表漏列或 trace.read 漏记 →
+//     「键覆盖率护栏」双向红。
+// 37. `applyMaterialOverrides` 漏写 `prim.emissive *= *m.emissiveStrength`（只解析不应用）→
+//     「乘法语义」的 0 / >1 / <1 三条正向锚点红；把乘法写进 `projectProfileStyles` 之外且不走
+//     同名全图元 → 多图元那条红；缺省误写 1.0×（引入舍入）或写死 0 → 缺省不变那条红。
+//
 // ## 临时文件与日志策略
 //
 // loader 只吃文件路径（dofile），形态照 test_scene_config::TempLua（那份住在测试文件里
@@ -802,13 +811,100 @@ TEST_CASE("wet_film 反向：空表 / 缺字段 / 未知子键 / 数组键 / 类
 	}
 }
 
+TEST_CASE("materials[].emissive_strength：非负有限数进 Material；缺省 = nullopt；0 与 >1 合法") {
+	// 变异红线 36：解析不落库 / 误把值域限在 [0,1] / 白名单漏列 → 对应断言红。
+	TempLua f("es_ok", R"lua(
+return { materials = {
+  { name = "Lamp", style = "light", emissive_strength = 3.5 },
+  { name = "Off", style = "light", emissive_strength = 0.0 },
+  { name = "Dim", style = "light", emissive_strength = 0.25 },
+  { name = "Plain", style = "pbr" },
+} }
+)lua");
+	auto r = loadAssetProfile(f.pathStr());
+	REQUIRE(r.has_value());
+	REQUIRE(r->has_value());
+	const AssetProfile::Material* lamp = materialForName(**r, "Lamp");
+	REQUIRE(lamp != nullptr);
+	REQUIRE(lamp->emissiveStrength.has_value());
+	CHECK(*lamp->emissiveStrength == doctest::Approx(3.5f));  // > 1 放大合法
+	const AssetProfile::Material* off = materialForName(**r, "Off");
+	REQUIRE(off != nullptr);
+	REQUIRE(off->emissiveStrength.has_value());
+	CHECK(*off->emissiveStrength == 0.0f);  // 0 = 显式关闭发光
+	const AssetProfile::Material* dim = materialForName(**r, "Dim");
+	REQUIRE(dim != nullptr);
+	REQUIRE(dim->emissiveStrength.has_value());
+	CHECK(*dim->emissiveStrength == doctest::Approx(0.25f));
+	const AssetProfile::Material* plain = materialForName(**r, "Plain");
+	REQUIRE(plain != nullptr);
+	CHECK_FALSE(plain->emissiveStrength.has_value());  // 缺键 = 不覆写（不是 1.0 或 0.0）
+}
+
+TEST_CASE("materials[].emissive_strength 反向：负/NaN/Inf/字符串/表/布尔 = 启动错误（点名路径）") {
+	// 变异红线 36：`>= 0` 或 `std::isfinite` 任一半边删掉 → 对应那条红；NaN < 0 为假，
+	// 只有 isfinite 拦得住 NaN/Inf（对称判据每半边各要一条）。
+	struct { const char* tag; const char* body; const char* path; const char* needle; } cases[] = {
+		{"es_neg", "emissive_strength = -0.5", "materials[1].emissive_strength", "-0.5"},
+		{"es_nan", "emissive_strength = 0.0/0.0", "materials[1].emissive_strength", "nan"},
+		{"es_inf", "emissive_strength = 1.0/0.0", "materials[1].emissive_strength", "inf"},
+		{"es_neginf", "emissive_strength = -1.0/0.0", "materials[1].emissive_strength", "-inf"},
+		{"es_str", "emissive_strength = \"2.0\"", "materials[1].emissive_strength", "number"},
+		{"es_bool", "emissive_strength = true", "materials[1].emissive_strength", "boolean"},
+		{"es_table", "emissive_strength = {}", "materials[1].emissive_strength", "table"},
+		{"es_typo", "emissiveStrength = 2.0", "materials[1].emissiveStrength", "未知键"},
+	};
+	for (const auto& c : cases) {
+		INFO("tag=" << std::string(c.tag));
+		TempLua f(c.tag,
+			std::string("return { materials = { { name = \"A\", style = \"pbr\", ") + c.body + " } } }\n");
+		const auto r = loadAssetProfile(f.pathStr());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+		INFO("msg=" << r.error().message);
+		CHECK(msgHas(r.error(), c.path));
+		CHECK(msgHas(r.error(), c.needle));
+	}
+}
+
+TEST_CASE("applyProfileStyles 自发光倍率：0 关闭 / >1 放大 / <1 缩小 / 缺省逐位不变，同名多图元全写") {
+	// 变异红线 37：parse 到了但不乘进 prim.emissive → 三条正向锚点红；缺省做 1.0× 或写死 0
+	// → 逐位不变那条红。期望值独立于实现：手算 glm::vec3 × 倍率。
+	TempLua f("es_apply", R"lua(
+return { materials = {
+  { name = "Boost", style = "light", emissive_strength = 2.5 },
+  { name = "Off", style = "light", emissive_strength = 0.0 },
+  { name = "Dim", style = "light", emissive_strength = 0.2 },
+  { name = "Plain", style = "light" },
+} }
+)lua");
+	auto r = loadAssetProfile(f.pathStr());
+	REQUIRE(r.has_value());
+	REQUIRE(r->has_value());
+	auto model = makeModel({{"Boost", 0}, {"Boost", 0}, {"Off", 1}, {"Dim", 2}, {"Plain", 3}});
+	const glm::vec3 base{1.5f, 0.4f, 2.0f};
+	// 正向锚点：先铺非零 emissive 并回读，防「只解析不应用」或「Prim 初值恰为 0」假绿
+	for (auto& prim : model.primitives)
+		prim.emissive = base;
+	for (const auto& prim : model.primitives)
+		REQUIRE(prim.emissive == base);
+	REQUIRE(applyProfileStyles(model, **r).has_value());
+	for (size_t i = 0; i < 2; ++i)
+		CHECK(model.primitives[i].emissive == base * 2.5f);  // 同名多图元都乘
+	CHECK(model.primitives[2].emissive == glm::vec3{0.0f});  // 0 = 关闭发光
+	CHECK(model.primitives[3].emissive == base * 0.2f);
+	CHECK(std::bit_cast<uint32_t>(model.primitives[4].emissive.r) == std::bit_cast<uint32_t>(base.r));
+	CHECK(std::bit_cast<uint32_t>(model.primitives[4].emissive.g) == std::bit_cast<uint32_t>(base.g));
+	CHECK(std::bit_cast<uint32_t>(model.primitives[4].emissive.b) == std::bit_cast<uint32_t>(base.b));
+}
+
 TEST_CASE("语义字段键轨迹：各记一遍；present 看不到条目子键（已知盲区）；合法 sidecar 零未知键") {
-	// 变异红线 33。materials 是数组段：条目子键是数字，采集器不往里钻 ⟹ 未知子键由严格解析
+	// 变异红线 33/36。materials 是数组段：条目子键是数字，采集器不往里钻 ⟹ 未知子键由严格解析
 	// 兜底（与 asset.aabb 二级子键同一处已知盲区）——这里把「盲区」本身钉成事实，
 	// 免得哪天误以为 lint 覆盖了它。
 	LogTailer log;
 	TempLua f("wf_cov", R"lua(
-return { materials = { { name = "A", style = "pbr", render_mode = 2,
+return { materials = { { name = "A", style = "pbr", render_mode = 2, emissive_strength = 4.0,
   wet_film = { amount = 0.5, thickness = 0.1, absorption = { 0, 0, 0 }, ior = 1.5, roughness = 0.2 } } } }
 )lua");
 	AssetProfileKeyTrace trace;
@@ -818,13 +914,16 @@ return { materials = { { name = "A", style = "pbr", render_mode = 2,
 	CHECK(std::ranges::count(trace.read, "materials.ior") == 1);
 	CHECK(std::ranges::count(trace.read, "materials.render_mode") == 1);
 	CHECK(std::ranges::count(trace.read, "materials.wet_film") == 1);
+	CHECK(std::ranges::count(trace.read, "materials.emissive_strength") == 1);
 	CHECK_FALSE(containsKey(trace.present, "materials.transmission"));
 	CHECK_FALSE(containsKey(trace.present, "materials.ior"));
 	CHECK_FALSE(containsKey(trace.present, "materials.render_mode"));
 	CHECK_FALSE(containsKey(trace.present, "materials.wet_film"));
+	CHECK_FALSE(containsKey(trace.present, "materials.emissive_strength"));
 	const std::string delta = log.delta();
 	CHECK_FALSE(hasUnknownKeyWarn(delta, "materials.render_mode"));
 	CHECK_FALSE(hasUnknownKeyWarn(delta, "materials.wet_film"));
+	CHECK_FALSE(hasUnknownKeyWarn(delta, "materials.emissive_strength"));
 }
 
 TEST_CASE("applyProfileStyles 空 materials 早退：显式语义不写、loader 已解析的 renderMode 不动") {

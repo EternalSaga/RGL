@@ -36,4 +36,39 @@ export [[nodiscard]] std::optional<RtgiEmissiveFixtureLight> buildEmissiveFixtur
 	const glm::vec3& emissive, uint32_t maxSamples,
 	const RtgiEmissiveTextureView& texture = {});
 
+/**
+ * 单盏已导出灯具的（材质名, flux）记录——按材质聚合纯函数的输入。
+ * 空材质名由聚合函数归一成占位符 `"<unnamed>"`。
+ */
+export struct RtgiFixtureFluxRecord {
+	std::string_view material;  ///< GltfPrimitive::materialName（可为空）
+	float flux = 0.0f;          ///< 该盏灯的通量（area × luminance，线性域）
+};
+
+/** 按材质聚合后的一行统计；行序按 totalFlux 降序（平局按材质名字典序，确定性）。 */
+export struct RtgiFixtureFluxGroup {
+	std::string material;  ///< 材质名；空名归一为 "<unnamed>"
+	uint32_t count = 0;    ///< 该材质导出的灯具盏数
+	double totalFlux = 0.0;  ///< 该材质总 flux
+	double meanFlux = 0.0;   ///< 单盏均值 flux = totalFlux / count
+	double share = 0.0;      ///< 占总通量比例 = totalFlux / 全部总通量（总通量 <= 0 时为 0）
+};
+
+/**
+ * 把逐盏灯具通量按材质名聚合（纯 CPU，零设备；供启动日志与单测共用同一份口径）。
+ * 非有限 flux 记录跳过（不污染总量）；空输入返回空表。占比之和在总通量 > 0 时为 1。
+ * @param records 每盏成功导出的灯具一条记录
+ * @return 按 totalFlux 降序的分组表
+ */
+export [[nodiscard]] std::vector<RtgiFixtureFluxGroup> aggregateFixtureFluxByMaterial(
+	std::span<const RtgiFixtureFluxRecord> records);
+
+/**
+ * 把聚合表格式化成多行日志正文（每材质一行：盏数、单盏均值 flux、总 flux、占比%）。
+ * @param groups aggregateFixtureFluxByMaterial 的产物（已按总 flux 降序）
+ * @return 每行以两空格缩进的可读文本；空表返回空串
+ */
+export [[nodiscard]] std::string formatFixtureFluxByMaterial(
+	std::span<const RtgiFixtureFluxGroup> groups);
+
 }  // namespace RGL

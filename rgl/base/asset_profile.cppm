@@ -202,6 +202,13 @@ export struct AssetProfile {
 		 * （作者写了整张表），不是省略字段。值域与错误口径 → `asset_profile:material`。
 		 */
 		std::optional<WetFilmParams> wetFilm = std::nullopt;
+		/**
+		 * 可选自发光强度倍率（sidecar `materials[].emissive_strength`；nullopt = 不覆写 =
+		 * 用 glTF 原值，已含 KHR_materials_emissive_strength）。装载期校验为有限且 >= 0：
+		 * 0 = 显式关闭该材质发光，> 1 = 放大；负/NaN/Inf/非数 = 启动错误（见 :material）。
+		 * 投影时乘进 `GltfPrimitive::emissive` ⟹ 自发光烘焙与灯具导出的 flux 同比缩放。
+		 */
+		std::optional<float> emissiveStrength = std::nullopt;
 	};
 	/** `pack` 段：Phase 2 起由 meshlet_pack 消费，**Phase 1 只存不读**（A4）。 */
 	struct Pack {

@@ -1,5 +1,6 @@
 module;
 #include <glm/glm.hpp>
+#include <fmt/format.h>
 module rtgi_fixture_light:impl;
 
 import rtgi_fixture_light;
@@ -69,6 +70,56 @@ std::optional<RtgiEmissiveFixtureLight> buildEmissiveFixtureLight(
 	out.chroma = avgColor / avgLum;
 	out.radius = static_cast<float>(std::sqrt(std::max(fixtureSpread2(samples, center, weightSum), 0.0)));
 	out.flux = static_cast<float>(weightSum);
+	return out;
+}
+
+/** 空材质名的统一占位符（启动日志与单测共用）。 */
+constexpr std::string_view kUnnamedFixtureMaterial = "<unnamed>";
+
+std::vector<RtgiFixtureFluxGroup> aggregateFixtureFluxByMaterial(
+	std::span<const RtgiFixtureFluxRecord> records) {
+	// map 按材质名排序 ⟹ 同总 flux 的平局次序确定（再按总 flux 降序重排）
+	std::map<std::string, std::pair<uint32_t, double>> acc;
+	for (const auto& r : records) {
+		if (!std::isfinite(r.flux))
+			continue;
+		const std::string name = r.material.empty()
+			? std::string(kUnnamedFixtureMaterial) : std::string(r.material);
+		auto& slot = acc[name];
+		++slot.first;
+		slot.second += static_cast<double>(r.flux);
+	}
+	double grandTotal = 0.0;
+	for (const auto& [name, v] : acc)
+		grandTotal += v.second;
+	std::vector<RtgiFixtureFluxGroup> out;
+	out.reserve(acc.size());
+	for (const auto& [name, v] : acc) {
+		out.push_back(RtgiFixtureFluxGroup{
+			.material = name,
+			.count = v.first,
+			.totalFlux = v.second,
+			.meanFlux = v.second / static_cast<double>(v.first),
+			.share = grandTotal > 0.0 ? v.second / grandTotal : 0.0,
+		});
+	}
+	std::ranges::sort(out, [](const RtgiFixtureFluxGroup& a, const RtgiFixtureFluxGroup& b) {
+		if (a.totalFlux != b.totalFlux)
+			return a.totalFlux > b.totalFlux;
+		return a.material < b.material;
+	});
+	return out;
+}
+
+std::string formatFixtureFluxByMaterial(std::span<const RtgiFixtureFluxGroup> groups) {
+	std::string out;
+	for (const auto& g : groups) {
+		out += fmt::format("  {:<40} 盏数 {:>4}  单盏均值 flux {:>10.3f}  "
+			"总 flux {:>12.3f}  占比 {:>6.2f}%\n",
+			g.material, g.count, g.meanFlux, g.totalFlux, g.share * 100.0);
+	}
+	if (!out.empty())
+		out.pop_back();  // 去末行换行（RLLogger 自己换行）
 	return out;
 }
 

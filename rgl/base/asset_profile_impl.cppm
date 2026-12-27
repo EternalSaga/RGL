@@ -89,6 +89,9 @@ constexpr std::string_view kAssetProfileKeys[]{
 	// 钻 ⟹ present 里永远没有它们，未知子键由严格解析兜底（同一处已知盲区，同 asset.aabb）。
 	"materials.render_mode",
 	"materials.wet_film",
+	// 自发光倍率覆写（逐材质可选；值域/类型判据在 :material 的 readEmissiveStrengthOpt，
+	// 投影在 applyMaterialOverrides 乘进 GltfPrimitive::emissive）
+	"materials.emissive_strength",
 	"pack.mustL0Diag",
 	// scene 段（两层子键 ⟹ 采集器要多钻一层，判据 = declaresDeeper；解析本体在
 	// asset_profile_scene.cppm，值域口径逐条对齐 configs/scene.lua 的全局解析）
@@ -361,7 +364,7 @@ std::expected<void, Error> parseAssetSection(const LuaTable& root, AssetProfile&
  * 重名检测在 map 形态下结构性写不出来，而 §6 弱点①的处置要求"多命中即启动错误点名"；
  * 数组形态让重名可检，代价 = 键名从表键变成 name 字段（精确匹配判据在 materialForName）。
  * 键轨迹在段入口无条件记 name/style/alpha/roughness/metallic/transmission/ior/
- * render_mode/wet_film 九键（覆盖率护栏输入与文件内容无关）。
+ * render_mode/wet_film/emissive_strength 十键（覆盖率护栏输入与文件内容无关）。
  * @return 结构/类型/重名违例 = Error
  */
 std::expected<void, Error> parseMaterials(const LuaTable& root, AssetProfile& profile,
@@ -375,6 +378,7 @@ std::expected<void, Error> parseMaterials(const LuaTable& root, AssetProfile& pr
 	trace.read.emplace_back("materials.ior");
 	trace.read.emplace_back("materials.render_mode");
 	trace.read.emplace_back("materials.wet_film");
+	trace.read.emplace_back("materials.emissive_strength");
 	auto sec = readSection(root, "materials");
 	if (!sec)
 		return std::unexpected(sec.error());
@@ -465,7 +469,8 @@ std::expected<void, Error> parseSceneSection(const LuaTable& root, AssetProfile&
  * 取首图元样本、checkMaterialConsistency 逐图元比对，两侧看到同一个值（任务书约束，勿改金丝雀）。
  * transmission/ior 写进 materialExtensions（必须早于 resolveRenderMode，物理事实才能参与回落）；
  * `render_mode` 仍是唯一显式渲染模式覆盖（显式优先于物理事实）；style 只写显示标签；wet_film
- * 是 G-buffer 调制数据，unlit 不读 PBR 参数但保留声明无害。
+ * 是 G-buffer 调制数据，unlit 不读 PBR 参数但保留声明无害；emissive_strength 乘进 prim.emissive
+ * （loader 已预乘 KHR_materials_emissive_strength，0 = 关闭发光，>1 = 放大）。
  */
 void applyMaterialOverrides(GltfPrimitive& prim, const AssetProfile::Material& m) {
 	if (m.alpha)
@@ -482,6 +487,8 @@ void applyMaterialOverrides(GltfPrimitive& prim, const AssetProfile::Material& m
 		m.renderMode);
 	if (m.wetFilm)
 		prim.wetFilm = m.wetFilm;
+	if (m.emissiveStrength)
+		prim.emissive *= *m.emissiveStrength;
 }
 
 /**

@@ -7,6 +7,14 @@ export module test_rtgi_emissive;
 /**
  * P2 自发光烘焙的纯 CPU 判据：发射面样本的面积分层/变换/确定性/拒绝面，以及 scene data
  * `reservedGi0.x` 消费门位。GPU 侧烘焙/渲染验收走 smoke/截图臂，不在本文件。
+ *
+ * 灯具 flux 按材质聚合（aggregateFixtureFluxByMaterial / formatFixtureFluxByMaterial）的
+ * 变异红线：
+ * - 排序由总 flux 降序改升序 / 不排序 → 「按总 flux 降序 + 占比之和」的次序断言红；
+ * - 空材质名不归一成 `"<unnamed>"` → 同用例的占位符断言红；
+ * - 占比分母改用灯具盏数（而非总 flux）→ 占比与手算闭式及占比之和 = 1 的断言红；
+ * - 盏数 / 均值 flux 统计漏一者（如均值写总成 flux）→ 同用例逐字段断言红；
+ * - 空输入不返回空表 → 「空输入」那条红。
  */
 import rlstd;
 import rtgi_emissive_bake;  // buildEmissiveSamples / RtgiEmissiveSample
@@ -223,6 +231,62 @@ TEST_CASE("emissive fixture light：图元发光几何导出点光位置/通量/
 	REQUIRE(textured.has_value());
 	CHECK(textured->flux < 1.2f);
 	CHECK(textured->flux > 0.8f);
+}
+
+TEST_CASE("自发光灯具 flux 按材质聚合：总 flux 降序、盏数/均值/占比闭式、空名占位与格式化") {
+	// 手算闭式期望（独立于实现）：壁灯 3 盏 10/20/30 → 总 60、均值 20、占比 60%；
+	// 吊灯 1 盏 40 → 总 40、均值 40、占比 40%；空名 2 盏 0/0 → 占比 0、均值 0。
+	// 总通量 = 100。排序必须是 壁灯(60) > 吊灯(40) > <unnamed>(0)。
+	const std::vector<RtgiFixtureFluxRecord> records{
+		{"Chandelier", 40.0f}, {"WallSconce", 10.0f}, {"", 0.0f},
+		{"WallSconce", 20.0f}, {"", 0.0f}, {"WallSconce", 30.0f},
+	};
+	const auto groups = aggregateFixtureFluxByMaterial(records);
+	REQUIRE(groups.size() == 3u);
+	CHECK(groups[0].material == "WallSconce");
+	CHECK(groups[0].count == 3u);
+	CHECK(groups[0].totalFlux == doctest::Approx(60.0));
+	CHECK(groups[0].meanFlux == doctest::Approx(20.0));
+	CHECK(groups[0].share == doctest::Approx(0.6));
+	CHECK(groups[1].material == "Chandelier");
+	CHECK(groups[1].count == 1u);
+	CHECK(groups[1].totalFlux == doctest::Approx(40.0));
+	CHECK(groups[1].meanFlux == doctest::Approx(40.0));
+	CHECK(groups[1].share == doctest::Approx(0.4));
+	CHECK(groups[2].material == "<unnamed>");
+	CHECK(groups[2].count == 2u);
+	CHECK(groups[2].totalFlux == doctest::Approx(0.0));
+	CHECK(groups[2].meanFlux == doctest::Approx(0.0));
+	CHECK(groups[2].share == doctest::Approx(0.0));
+	double shareSum = 0.0;
+	for (const auto& g : groups)
+		shareSum += g.share;
+	CHECK(shareSum == doctest::Approx(1.0));
+	// 降序单调（非仅首尾两枚）
+	for (size_t i = 1; i < groups.size(); ++i)
+		CHECK(groups[i - 1].totalFlux >= groups[i].totalFlux);
+	// 格式化行含名称、盏数与占比%（启动日志一眼可见倒挂）
+	const std::string text = formatFixtureFluxByMaterial(groups);
+	CHECK(text.find("WallSconce") != std::string::npos);
+	CHECK(text.find("60.00%") != std::string::npos);
+	CHECK(text.find("40.00%") != std::string::npos);
+	CHECK(text.find("<unnamed>") != std::string::npos);
+	CHECK(text.find("WallSconce") < text.find("Chandelier"));
+}
+
+TEST_CASE("自发光灯具 flux 按材质聚合：空输入 = 空表 + 空正文；全零通量不产 NaN 占比") {
+	CHECK(aggregateFixtureFluxByMaterial({}).empty());
+	CHECK(formatFixtureFluxByMaterial({}).empty());
+	const std::vector<RtgiFixtureFluxRecord> zero{{"Dark", 0.0f}, {"Dark", 0.0f}, {"", 0.0f}};
+	const auto groups = aggregateFixtureFluxByMaterial(zero);
+	REQUIRE(groups.size() == 2u);
+	for (const auto& g : groups) {
+		CHECK(g.share == 0.0);
+		CHECK(g.meanFlux == 0.0);
+		CHECK(std::isfinite(g.share));
+	}
+	CHECK(groups[0].material == "<unnamed>");  // 同总 flux 平局按材质名字典序（'<' < 'D'）
+	CHECK(groups[1].material == "Dark");
 }
 
 TEST_CASE("rtgi.emissive_bake：scene data reservedGi0.x = 消费门，默认 +0") {

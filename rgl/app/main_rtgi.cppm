@@ -431,16 +431,17 @@ namespace {
 
 using FixtureDecodeCache = std::map<std::pair<const GltfModel*, int>, DecodedImage>;
 
-/** 单图元 → 点光（发光参数/贴图视图/ownerSlot 打包成一个 Light）。 */
+/** 单图元 → 点光（发光参数/贴图视图/ownerSlot 打包成一个 Light；flux 出参 = 缩放前通量）。 */
 std::optional<Light> makeFixtureLight(const GltfPrimitive& prim, const GltfModel& model,
 	const glm::dmat4& world, uint32_t assetId, uint32_t ownerSlot,
-	FixtureDecodeCache& decodedImages, const RuntimeConfig& runtime, float range) {
+	FixtureDecodeCache& decodedImages, const RuntimeConfig& runtime, float range, float& fluxOut) {
 	const RtgiEmissiveTextureView texture = emissiveTextureViewOf(prim, model,
 		decodedImages, assetId, ownerSlot);
 	const auto fixture = buildEmissiveFixtureLight(prim.vertices, world, prim.emissive,
 		kRtgiEmissiveSamplesPerPrimitive, texture);
 	if (!fixture)
 		return std::nullopt;
+	fluxOut = fixture->flux;
 	Light L;
 	L.type = 1u;
 	L.position = fixture->position;
@@ -452,10 +453,10 @@ std::optional<Light> makeFixtureLight(const GltfPrimitive& prim, const GltfModel
 	return L;
 }
 
-/** 一个模型实体的所有图元：推进实例槽，发光图元追加为点光。 */
+/** 一个模型实体的所有图元：推进实例槽，发光图元追加为点光并记录其材质→flux。 */
 void appendModelFixtureLights(SceneConfig& scene, const UploadedModel& um, const glm::dmat4& root,
 	const RuntimeConfig& runtime, FixtureDecodeCache& decodedImages, float range, uint32_t& nextSlot,
-	uint32_t& fixtureCount, uint32_t& emissivePrims) {
+	uint32_t& fixtureCount, uint32_t& emissivePrims, std::vector<RtgiFixtureFluxRecord>& fluxRecords) {
 	for (size_t i = 0; i < um.model->primitives.size(); ++i) {
 		const uint32_t ownerSlot = nextSlot++;
 		const GltfPrimitive& prim = um.model->primitives[i];
@@ -464,11 +465,13 @@ void appendModelFixtureLights(SceneConfig& scene, const UploadedModel& um, const
 		++emissivePrims;
 		const uint32_t assetId = i < um.assetIds.size()
 			? um.assetIds[i] : static_cast<uint32_t>(i);
+		float flux = 0.0f;
 		const auto light = makeFixtureLight(prim, *um.model, root * glm::dmat4(prim.nodeWorld),
-			assetId, ownerSlot, decodedImages, runtime, range);
+			assetId, ownerSlot, decodedImages, runtime, range, flux);
 		if (light) {
 			scene.lights.push_back(*light);
 			++fixtureCount;
+			fluxRecords.push_back(RtgiFixtureFluxRecord{prim.materialName, flux});
 		}
 	}
 }
@@ -492,6 +495,23 @@ const UploadedModel& findFixtureModel(const UploadedAssets& uploaded, const std:
 		throw std::runtime_error(fmt::format(
 			"scene: 自发光灯具提取找不到模型 '{}'（modelOf 未登记）", key));
 	return uploaded.models[mit->second];
+}
+
+/**
+ * 按材质聚合已导出灯具的 flux 并输出一条 info 汇总（空输入 = 不打日志）。
+ * 一眼看出「某类壁灯通量占 80%+ 而主吊灯只占 8%」这类倒挂；统计本体住
+ * `rtgi_fixture_light`（纯 CPU 无设备，供单测共用同一口径）。
+ */
+void logFixtureFluxByMaterial(std::span<const RtgiFixtureFluxRecord> records) {
+	auto* logger = RLLogger::getInstance();
+	if (!logger || records.empty())
+		return;
+	const auto groups = aggregateFixtureFluxByMaterial(records);
+	double grandTotal = 0.0;
+	for (const auto& g : groups)
+		grandTotal += g.totalFlux;
+	logger->info("scene: 自发光灯具 flux 按材质汇总（总 flux {:.3f}，按总 flux 降序）：\n{}",
+		grandTotal, formatFixtureFluxByMaterial(groups));
 }
 
 }  // namespace
@@ -518,6 +538,7 @@ void appendEmissiveFixtureLights(SceneConfig& scene, RuntimeConfig& runtime,
 	}
 	FixtureDecodeCache decodedImages;
 	uint32_t nextSlot = 0u, fixtureCount = 0u, emissivePrims = 0u;
+	std::vector<RtgiFixtureFluxRecord> fluxRecords;
 	for (const auto& ent : scene.entities) {
 		const std::optional<std::string> synthKey = modelDedupKeyOf(ent);
 		if (ent.type != "model" && !synthKey)
@@ -527,11 +548,12 @@ void appendEmissiveFixtureLights(SceneConfig& scene, RuntimeConfig& runtime,
 		if (!um.model)
 			continue;
 		appendModelFixtureLights(scene, um, rootTransformOf(ent, um.unitScale()), runtime,
-			decodedImages, range, nextSlot, fixtureCount, emissivePrims);
+			decodedImages, range, nextSlot, fixtureCount, emissivePrims, fluxRecords);
 	}
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("scene: 自发光灯具点光 {} 盏（发光图元 {} / 模型实例槽 {} / scale {:.1f} / range {:.1f}m）",
 			fixtureCount, emissivePrims, nextSlot, runtime.rtgiEmissiveScale, range);
+	logFixtureFluxByMaterial(fluxRecords);
 }
 
 /**
