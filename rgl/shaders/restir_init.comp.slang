@@ -396,7 +396,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         // 本候选是不是"命中几何"（不是天空）。🔴 只在这里定一次，下面 skyFlag 复用这个 bool
         // —— 两处各算一次就是两个判据，而"同一个表达式写两遍"本身就是漂移的入口。
         bool hitGeometry = false;
-        uint hitIndex = 0u;
+        RtgiProbeGridColor hitCol = {};
         float4 baseTexel = float4(1.0, 1.0, 1.0, 1.0);
         float4 ormTexel = float4(1.0, 1.0, 1.0, 1.0);
         // MASK alpha-test 拒绝后从 t+ε **重打**（与烘焙 `rtgi_probe_grid.comp.slang` 同口径，
@@ -408,8 +408,8 @@ void main(uint3 tid : SV_DispatchThreadID)
                 break;
             RayDesc rdTry = rd;
             rdTry.TMin = tStart;
-            RayQuery<RAY_FLAG_NONE> q;
-            q.TraceRayInline(g_tlas, kTraceRayFlagsNone, 0xFFu, rdTry);
+            RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+            q.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE, 0xFFu, rdTry);
             q.Proceed();
             if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
                 break;
@@ -423,6 +423,8 @@ void main(uint3 tid : SV_DispatchThreadID)
                     tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;
                     continue;
                 }
+                // 复用这次已读的颜色表项（命中后不再重读 g_colors[hitIndex]）。
+                hitCol = tc;
             }
             // baseColor（albedo 颜色 + MASK alpha）与 ORM 共用同一次 UV（不重复算命中 UV）。
             bool accept = true;
@@ -448,7 +450,8 @@ void main(uint3 tid : SV_DispatchThreadID)
                         thisBase = g_textures[texId].Load(int3(pix, 0));
                         accept = rtgiMaskAccept(m, thisBase.a);
                     }
-                    if (hasOrm)
+                    // MASK alpha-test 拒绝的命中不采 ORM（延后到 accept 通过之后）。
+                    if (accept && hasOrm)
                     {
                         const uint ormId = NonUniformResourceIndex(m.ormTextureId);
                         uint ow = 1u, oh = 1u;
@@ -467,7 +470,6 @@ void main(uint3 tid : SV_DispatchThreadID)
             hitPos = rd.Origin + rd.Direction * q.CommittedRayT();
             hitNrm = rtgiHitNormal(g_instances, push.instanceCount, idx,
                 q.CommittedPrimitiveIndex(), rd.Direction, q.CommittedObjectToWorld3x4());
-            hitIndex = idx;
             baseTexel = thisBase;
             ormTexel = thisOrm;
             break;
@@ -481,7 +483,6 @@ void main(uint3 tid : SV_DispatchThreadID)
             // 实例数）；`rtgiHitNormal` 里那枚 `instanceCount` 护栏是它自己的第二道，不是替代。
             // A3c：命中面出射用统一派生的静态 diffuseBase（不再把 baseColorFactor 当 Lambert albedo）；
             // 当前 SH9 体场传输只支持 Lambert，镜面/透射光瓣不在此路径假装支持。
-            const RtgiProbeGridColor hitCol = g_colors[hitIndex];
             const SurfaceMaterial hitMat = rtgiHitSurfaceMaterial(hitCol, baseTexel.rgb, ormTexel);
             float3 diffuseBase = hitMat.diffuseBase;
             // 命中点回**渲染相对空间**：灯位置住那里（writeGpuLight 的 toRelative），而
@@ -502,7 +503,11 @@ void main(uint3 tid : SV_DispatchThreadID)
             // 照明，再由本 pass 的余弦加权候选把这份一次弹射当间接光收进 GI。没有它，
             // 室内只有可见面直接吃灯（`light.frag::rtgiEmissiveDiffuse`）而墙面/地板不向
             // 吧台下沿等处补光（暗木贴着背光面 = 死黑）。场门关时占位图恒 0。
-            const float3 E_emissive = rtgiEmissiveFieldReady()
+            // 主体体场已并入自发光场时（`rtgiVolumeIncludesEmissive`），只采主体场即可
+            // （SH9 线性）⟹ 跳过 9 次 rtgiEmissiveGrid 3D 采样。
+            const bool needSeparateEmissive = rtgiEmissiveFieldReady()
+                && !(rtgiVolumeFieldReady() && rtgiVolumeIncludesEmissive());
+            const float3 E_emissive = needSeparateEmissive
                 ? rtgiEmissiveFieldIrradiance(hitRender, hitNrm) : float3(0.0, 0.0, 0.0);
             if (rtgiVolumeFieldReady())
             {

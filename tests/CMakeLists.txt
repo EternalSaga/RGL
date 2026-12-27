@@ -479,7 +479,8 @@ compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/restir_gi_algebra.com
     "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_denoise_shape.slang"
     "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_signal_grid.slang"
     "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_di_light.slang"
-    "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_di_reservoir.slang")
+    "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_di_reservoir.slang"
+    "${CMAKE_SOURCE_DIR}/rgl/shaders/point_light_model.slang")
 
 # 重投影纯数学探针（tests/test_temporal_reprojection.cppm）：测试 shader import 引擎真模块
 # `temporal_reprojection.slang`。它不 import scene（零 binding），所以这里只列它自己一条 dep：

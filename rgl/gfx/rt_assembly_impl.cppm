@@ -7,6 +7,7 @@ module rt_assembly:impl;
 
 import rt_assembly;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :core;        // 共享内核（分配路 / createAsEntry / emitBuildBarrier / Impl 定义）
+import :compact;     // 启动期静态 BLAS compaction（查压缩尺寸 / 建新 AS / 批量 copy / 换地址表）
 import rlstd;
 import rlvk;
 import rllogger;
@@ -75,8 +76,11 @@ vk::AccelerationStructureBuildGeometryInfoKHR makeBuildInfo(
 	vk::AccelerationStructureBuildGeometryInfoKHR info{};
 	info.type = vk::AccelerationStructureTypeKHR::eBottomLevel;
 	info.mode = vk::BuildAccelerationStructureModeKHR::eBuild;
-	// 启动期建一次、之后只被 ray query 读 ⟹ fast-trace 而非 fast-build（与夹具同口径）
-	info.flags = vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace;
+	// 启动期建一次、之后只被 ray query 读 ⟹ fast-trace 而非 fast-build（与夹具同口径）。
+	// eAllowCompaction：静态 BLAS 构建完立刻查压缩尺寸并换新（submitBuilds 里做）；
+	// 不设这一位时 vkCmdCopyAccelerationStructureKHR(mode=eCompact) 非法。
+	info.flags = vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace
+		| vk::BuildAccelerationStructureFlagBitsKHR::eAllowCompaction;
 	info.geometryCount = 1;
 	info.pGeometries = &geom;
 	return info;
@@ -175,6 +179,9 @@ std::expected<void, Error> RtAssembly::buildBlas(const BlasInput& input) {
 		// 登记逐资产设备地址（TLAS 实例引用的就是它）。句柄一存在就可查，不必等提交。
 		if (auto recorded = self.recordBlasAddress(input.assetId, *entry); !recorded)
 			return std::unexpected(std::move(recorded).error());
+		// compaction 需要的元数据：assetId 回写地址表、bytes = 压缩前后比较基准。
+		entry->assetId = input.assetId;
+		entry->bytes = sizes.accelerationStructureSize;
 
 		info.dstAccelerationStructure = entry->acceleration;
 		info.scratchData.deviceAddress = self.scratchAddress;
@@ -249,7 +256,9 @@ std::expected<void, Error> RtAssembly::buildDynamicBlas(uint32_t objectSlot,
 		auto info = makeBuildInfo(geom);
 		// 🔴 eAllowUpdate 不可省：逐帧 `mode=eUpdate` 要求**上一次构建**带这一位
 		// （VUID-vkCmdBuildAccelerationStructuresKHR-mode-00161）。
-		info.flags |= vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate;
+		// 动态 BLAS 不参与启动期 compaction ⟹ 显式重写 flags（不继承 makeBuildInfo 的 eAllowCompaction）。
+		info.flags = vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate
+			| vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace;
 		const uint32_t primitiveCount = primitiveCountOf(seed);
 		// 尺寸只查一次：两枚只差顶点 buffer 地址（stride / count / index 全同）⟹ 尺寸相同。
 		const auto sizes = self.device.getDevice().getAccelerationStructureBuildSizesKHR(
@@ -306,8 +315,17 @@ std::expected<void, Error> RtAssembly::submitBuilds() {
 		return {};  // 门关：零调用、零日志（门关态冒烟里"没有 BLAS 汇总行"就是这条的判据）
 	self.submitAttempted = true;
 	const uint64_t startNs = self.firstBuildNs != 0u ? self.firstBuildNs : steadyNowNs();
+	std::optional<vk::raii::QueryPool> compactQueryPool;
 	if (self.cmd) {
 		try {
+			// compaction 的压缩尺寸查询：必须在全部静态 BLAS 构建命令之后、本次 submit 之前录。
+			if (!self.entries.empty()) {
+				vk::QueryPoolCreateInfo queryInfo{};
+				queryInfo.queryType = vk::QueryType::eAccelerationStructureCompactedSizeKHR;
+				queryInfo.queryCount = static_cast<uint32_t>(self.entries.size());
+				compactQueryPool.emplace(self.device.getDevice(), queryInfo);
+				recordCompactedSizeQuery(*self.cmd, self.entries, *compactQueryPool);
+			}
 			// 最后一条 barrier：AS 内容对后续 shader 可见。放在**全部构建之后**补一条，而不是逐条
 			// 构建各带一个 COMPUTE_SHADER dst——录制时并不知道哪一条是最后一条，而一条全局 barrier
 			// 覆盖此前所有构建，语义严格更强。
@@ -325,6 +343,12 @@ std::expected<void, Error> RtAssembly::submitBuilds() {
 		// 留到 ~RtAssembly 也能对，但那是把"增长过程中借的几百 KB ~ 几 MB"一路挂到进程结束
 		// （本机实测 5 块合计 16.76 MiB，其中峰值之外的那几块纯属白占）。
 		self.retiredScratch.clear();
+		// 压缩必须在 BLAS 构建 wait 之后（查询结果还需读回、copy 依赖构建已完成）。
+		if (compactQueryPool) {
+			if (auto compacted = compactStaticBlas(self.device, self.resources, self.entries,
+				self.blasAddresses, self.backingBytes, *compactQueryPool); !compacted)
+				return std::unexpected(std::move(compacted).error());
+		}
 	}
 	if (auto* logger = RLLogger::getInstance()) {
 		// 本行是刀 5b 的主要可观测产物：条数 / 显存两笔账 / 整段耗时。耗时口径 = 首次 buildBlas

@@ -909,12 +909,54 @@ TEST_CASE("自发光灯具进入 GI 弹射：ReSTIR 次级命中加 E_emissive +
 	REQUIRE_FALSE(impl.empty());
 	CHECK(volume.find("export bool rtgiEmissiveFieldReady()") != std::string::npos);
 	CHECK(volume.find("return readRtgiParams().reservedGi0.x > 0.5;") != std::string::npos);
+	CHECK(volume.find("reservedGi0.y") == std::string::npos);
+	// 主表面消费门额外吃 reservedGi0.y（自发光灯具已导出点光时不再叠加无影场，避免双计）；
+	// 次级 GI 的 FieldReady 不变（restir_init 仍消费自发光场）。
+	const std::string rtgi = readStripped(shaders / "rtgi.slang");
+	REQUIRE_FALSE(rtgi.empty());
+	CHECK(rtgi.find("return rtgiEmissiveFieldReady() && readRtgiParams().reservedGi0.y < 0.5;")
+		!= std::string::npos);
 	CHECK(countIn(init, "rtgiEmissiveFieldReady()") == 1u);
+	CHECK(countIn(init, "rtgiEmissiveBakeReady()") == 0u);
 	CHECK(countIn(init, "rtgiEmissiveFieldIrradiance(hitRender, hitNrm)") == 1u);
 	CHECK(init.find("rtgiVolumeFieldIrradiance(hitRender, hitNrm) + E_emissive") != std::string::npos);
 	CHECK(init.find("irradianceSH(hitNrm) * envIntensity + E_emissive") != std::string::npos);
+	CHECK(volume.find("export bool rtgiVolumeIncludesEmissive()") != std::string::npos);
+	CHECK(volume.find("return readRtgiParams().reservedGi0.w > 0.5;") != std::string::npos);
+	CHECK(init.find("const bool needSeparateEmissive = rtgiEmissiveFieldReady()")
+		!= std::string::npos);
+	CHECK(init.find("&& !(rtgiVolumeFieldReady() && rtgiVolumeIncludesEmissive());")
+		!= std::string::npos);
+	// 非实时路径（主表面 rtgiDiffuse）+ 已并入自发光场 ⟹ 不再叠加独立自发光场（防双计）。
+	CHECK(rtgi.find("if (readRtgiFinalBrdf() < 0.5 && rtgiVolumeFieldReady() && rtgiVolumeIncludesEmissive())")
+		!= std::string::npos);
 	CHECK(impl.find("kRtgiEmissiveGridBindingNames") != std::string::npos);
 	CHECK(impl.find("ensureRtgiEmissiveGridSlots()") != std::string::npos);
 	CHECK(impl.find("bindings.emplace_back(kRtgiEmissiveGridBindingNames[i], HeapSlot{(*emissiveSlots)[i]});")
 		!= std::string::npos);
+}
+
+TEST_CASE("restir_init 访存优化源树契约：复用颜色表 / 延后 ORM / 次级射线 FORCE_OPAQUE / 命中死灯跳过") {
+	const fs::path shaders(kShadersDir);
+	const std::string init = readStripped(shaders / "restir_init.comp.slang");
+	const std::string light = readStripped(shaders / "rtgi_hit_lighting.slang");
+	const std::string volume = readStripped(shaders / "rtgi_volume_field.slang");
+	REQUIRE_FALSE(init.empty());
+	REQUIRE_FALSE(light.empty());
+	REQUIRE_FALSE(volume.empty());
+	// 复用 attempt 循环里已读的 g_colors[idx]（命中后不再重复读 g_colors[hitIndex]）。
+	CHECK(countIn(init, "const RtgiProbeGridColor hitCol = g_colors[hitIndex];") == 0u);
+	CHECK(init.find("hitCol = tc;") != std::string::npos);
+	CHECK(countIn(init, "g_colors[hitIndex]") == 0u);
+	// ORM 读取延后到 accept 通过之后（MASK 拒绝不白跑 ORM）。
+	CHECK(countIn(init, "if (accept && hasOrm)") == 1u);
+	// 次级命中射线走 RAY_FLAG_FORCE_OPAQUE，且不引入截断 MASK 重打的 ACCEPT_FIRST_HIT。
+	CHECK(init.find("RayQuery<RAY_FLAG_FORCE_OPAQUE> q;") != std::string::npos);
+	CHECK(init.find("q.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE, 0xFFu, rdTry);")
+		!= std::string::npos);
+	CHECK(countIn(init, "RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH") == 0u);
+	// 命中面直接光死灯跳过门：hit_lighting 能读 rtgiParams，且灯循环包在 z 门内。
+	CHECK(light.find("import scene;") != std::string::npos);
+	CHECK(light.find("if (readRtgiParams().reservedGi0.z < 0.5)") != std::string::npos);
+	CHECK(countIn(light, "visibility.occluded(") == 3u);
 }

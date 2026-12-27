@@ -472,6 +472,7 @@ void RtgiDiFinal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*
 		.fullH = renderExtent.height,
 		.historyValid = (frameIndex > 0u && !histChanged && eventsOk && !lightsChanged) ? 1u : 0u,
 		.historyWeight = resources.diLightHistoryWeight(),
+		.frameIndex = frameIndex,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

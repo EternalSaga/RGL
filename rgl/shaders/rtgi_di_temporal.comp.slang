@@ -410,12 +410,8 @@ DiReservoir temporalResample(int2 p)
     // ── ④ 两个面上的 target：`tHist` 在**当前**面（combine 吃它），`temporalP` 在**上一帧**面
     //    （bias correction 吃它）。两次都重建同一个灯样本（delta 灯：位置/方向与接收面无关，
     //    但方向光的远处点按各自面构造 —— 规格 §2.6 的假点，所以在哪个面上求值结果不同）。
-    DiLight light;
-    light.position = histLight.position.xyz;
-    light.direction = histLight.direction.xyz;
-    light.radiance = histLight.color.rgb;
-    light.range = histLight.params.x;
-    light.type = histType;
+    const DiLight light = diLightFromGpuFields(histLight.position, histLight.direction,
+        histLight.color, histLight.params);
     const DiLightSample histSampleCur = (histType == kDiLightTypeDirectional)
         ? diSampleDirectionalLight(light, P)
         : diSamplePointLight(light, P);

@@ -415,6 +415,22 @@ void writeGpuLight(const Light& L, const glm::dvec3& origin, GpuLight& G) {
 		L.ownerSlot >= 0 ? static_cast<float>(L.ownerSlot + 1) : 0.0f);
 }
 
+/**
+ * `restir_init` 命中面直接光消费的灯数组是否**没有**任何有效非灯具灯
+ * （空数组 = false；全部槽都是灯具点光 `params.w > 0.5` 或零辐亮度 = true）。
+ * 判据与 `rtgi_hit_lighting.slang::rtgiHitRadiance` 的 `continue` 条件同式：
+ * 非灯具且 `color.rgb` 任一分量 > 0 才是有效直接光。
+ */
+bool hitDirectLightsEmptyOf(std::span<const GpuLight> lights) {
+	if (lights.empty())
+		return false;
+	for (const GpuLight& g : lights)
+		if (g.params.w <= 0.5f
+			&& (g.color.x > 0.0f || g.color.y > 0.0f || g.color.z > 0.0f))
+			return false;
+	return true;
+}
+
 }  // namespace
 
 /**
@@ -508,6 +524,10 @@ Light fillLightData(entt::registry& rg, const glm::dvec3& cameraPosition,
 	out.sceneData.diLightArray.resize(diSlot.size());
 	for (size_t i = 0; i < diSlot.size(); ++i)
 		writeGpuLight(diSlot[i], origin, out.sceneData.diLightArray[i]);
+	// `restir_init`（`RtgiRestirInit` 构造期）的 binding 24：DI 槽已领取时绑 DI 数组，否则绑前向
+	// 数组；DI 门关 / 未装饰时 `pointLightsViaDi=false`，两份数组逐项同内容（含闪光追加）⟹
+	// 判 DI 数组恒等于判「restir_init 实际消费那份数组」。
+	out.hitDirectLightsEmpty = hitDirectLightsEmptyOf(out.sceneData.diLightArray);
 	return primary;
 }
 
@@ -910,7 +930,8 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	// RTGI 网格参数（light.frag 的 GI 项）：绝对 AABB 收窄成**相对渲染原点**再进 scene data。
 	// directGt = debug-only 门 rtgi.direct_gt（SceneEnv，默认 false = 出厂逐位不变）。
 	fillRtgiParams(fresh, rg.ctx().get<RtgiGridTuning>(), origin.position,
-		taa.payloadPrevOrigin, rg.ctx().get<SceneEnv>().directGt);
+		taa.payloadPrevOrigin, rg.ctx().get<SceneEnv>().directGt,
+		fresh.hitDirectLightsEmpty);
 	fillFsrCameraInput(fresh, viewProj);  // 批 14.5：FSR 相机输入
 	// 批 12.6 TAA 载荷（三矩阵/参数，细节见 fillTaaData）
 	fillTaaData(fresh, viewProj, env, taa);

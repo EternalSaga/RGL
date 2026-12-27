@@ -139,8 +139,9 @@
 //     输出：[0..2] = sample.position、[3..5] = sample.normal、[6..8] = sample.radiance、
 //           [9] = sample.solidAnglePdf、[10] = diLightTargetPdf、[11] = 1.0（跑到本分支）、
 //           [12..14] = 0、[15] = 1.0。
-//     🔴 存在的理由 = `rtgi_di_light.slang` 是 Stage 1 的**纯函数契约**（点光线性衰减、
-//        方向光远处点、target 必须过 BRDF）；CPU 镜像按本仓灯模型手写，不抄 shader。
+//     🔴 存在的理由 = `rtgi_di_light.slang` 是 Stage 1 的**纯函数契约**（点光衰减走
+//        `point_light_model.slang` 唯一实现、方向光远处点、target 必须过 BRDF）；
+//        CPU 镜像按本仓灯模型手写，不抄 shader。op20 只喂普通点光（isFixture=false）。
 //   op21（DiReservoir，2026-11-13：规格 §2.4 的**本仓**通道布局，六个逻辑字段）
 //     被测 = `rtgi_di_reservoir.slang` 的 encode/decode/combine/finalize/stream（真模块）。
 //     子模式 = `[3]`；random = `[1]`；targetNew/piSum = `[2]`。
@@ -832,7 +833,9 @@ void main(uint3 tid : SV_DispatchThreadID)
             light.direction = inVec3(caseIdx, kANormal);
             light.radiance = inVec3(caseIdx, kARadiance);
             light.range = inAt(caseIdx, kAPdf);
+            light.radius = 0.0;      // 普通点光（线性衰减档；fixture 物理衰减另测）
             light.type = uint(round(inAt(caseIdx, kAWeightSum)));
+            light.isFixture = false;
             const float3 P = inVec3(caseIdx, kBPosition);
             const float3 N = normalize(inVec3(caseIdx, kBNormal));
             const float3 V = normalize(inVec3(caseIdx, kBRadiance));

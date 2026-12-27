@@ -57,6 +57,15 @@ export bool rtgiVolumeFieldReady()
     return readRtgiParams().grid.x > 0.5;
 }
 
+/// 主体体场是否已并入自发光 SH9 场（scene data `reservedGi0.w`；CPU 真值 = 两张 3D 网格
+/// 同尺寸且在启动期把 emissive 9 个 SH 平面加进 `rtgiGrid0..8` 成功）。
+/// SH9 辐照度求值线性：SH9(c_vol, N) + SH9(c_emissive, N) ≡ SH9(c_vol + c_emissive, N)，
+/// 因此为真时消费端只需采样主体体场，不得再叠加独立自发光场（双计）。
+export bool rtgiVolumeIncludesEmissive()
+{
+    return readRtgiParams().reservedGi0.w > 0.5;
+}
+
 /// 世界位置 `P`（渲染相对空间）→ 探针场的归一化采样坐标 `uvw`。
 /// **坐标口径的唯一出处**：硬件采样（`rtgiVolumeFieldIrradiance`）与烘焙修正轮的手动三线性
 /// （`rtgi_probe_grid.comp.slang` 读上一轮场；compute shader object 映射 sampler heap 现已有

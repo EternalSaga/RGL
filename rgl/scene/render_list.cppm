@@ -653,7 +653,7 @@ export void fillWaterParams(FrameDrawList& out, const WaterTuning& tuning,
  */
 export void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning,
 	const Origin<SpaceRender>& origin, const Origin<SpacePrev>& prevOrigin,
-	bool directGt);
+	bool directGt, bool hitDirectLightsEmpty = false);
 
 /**
  * 选中实体子树 → 高亮 objectSlot 集合（升序）。

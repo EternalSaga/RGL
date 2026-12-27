@@ -11,6 +11,7 @@ import rtgi_probe;  // writeIfChanged（刀 4 落地的"内容变了才换文件
 import :dump;  // 落盘与可观测性分区（dumpGridOutputs / logGridHealth / logGridSummary）
 import :gpu;   // GPU 装配 plumbing 分区（BakeBufferMemory / 描述符 / 屏障）
 import :field; // 多弹射修正分区（bakeFieldRounds / FieldRoundTargets；缝的裁决见该文件头）
+import :images; // 最终场平面 → 9 枚 3D 纹理 / 外部静态场并入分区（copyGridPlanesToImages / mergeBakeFieldPlanes）
 // 债-172 天空表：buildSkyTableData 的声明在主接口（跨模块复用 + 断环 → 声明处注释），
 // 定义在 `:sky` 分区——本文件经 `import rtgi_bake;` 拿到声明，不再 `import :sky;`。
 import :mask;  // M1b：alpha 自检分区（maskAlphaSelfCheck）
@@ -117,6 +118,8 @@ struct RtgiBake::Impl {
 	/** 9 枚 RGBA32F 3D 纹理（每系数一枚，texel.rgb = c_l.rgb；由 `copyPlanesToImages` 装进
 	 *  `light.frag` 的 GI 采样槽：轮数 0 = 基准 F0，轮数 > 0 = 最终累加场 F_k）。 */
 	std::vector<VmaImage> gridImages;
+	/** 主体体场 CPU 镜像（平面布局，合并外部静态 SH9 场时相加；见 `rtgi_bake:images`）。 */
+	GridImageMergeState imageMerge;
 	/**
 	 * 实时 trace 需要的三枚**烘焙已有**的堆槽（TLAS / 颜色表 / 天空细面表）。
 	 *
@@ -250,6 +253,7 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		.uvBytes = uvBytes,
 		.lightBytes = sizeof(GpuLight) * std::max<size_t>(1, input.lights.size()),
 		.lightHeaderBytes = sizeof(SceneHeaderBlock),
+		.rtgiParamsBytes = sizeof(RtgiParamsBlock),
 		.wetBytes = sizeof(RtgiProbeGridWet)};
 	auto buffers = allocateBakeBuffers(dev, resources, sizes);
 	if (!buffers)
@@ -264,7 +268,7 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	const auto slots = registerBakeSlots(resources, dev, *buffers, sizes, input);
 	if (!slots)
 		return std::unexpected(std::move(slots).error());
-	const std::array<uint32_t, 21>& slotIds = slots->ids;
+	const std::array<uint32_t, 22>& slotIds = slots->ids;
 	// ③ shader object（binding **变量名** 键，号查构建期接口表；两档共用同一枚——差异全在
 	//   push，cells 复用由两档各自的 waitIdle 串行，见 Impl::shader 注释）。
 	// 天空亮格划分启用时，烘焙随机方向读 B-only 表（top-1 亮格走入口里的确定性 NEE 射线）；
@@ -294,6 +298,8 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		{"g_fieldPrev", HeapSlot{slotIds[19]}},
 		// A3c 收尾：命中面湿面参数快照（单元素 buffer，binding 17）。
 		{"g_wet", HeapSlot{slotIds[20]}},
+		// 命中面直接光跳过门（`rtgiHitRadiance` 读 reservedGi0.z）：离线烘焙零块（binding 35）。
+		{"rtgiParams", HeapSlot{slotIds[21]}},
 	};
 	shader.emplace(makeMappedCompute(dev,
 		std::string(kRtgiProbeGridSpvPath), bindings,
@@ -466,66 +472,11 @@ std::expected<BakeCells, Error> RtgiBake::Impl::bakeOnce(const RtgiBakeInput& in
 	return out;
 }
 
-/**
- * 平面 → 9 枚 3D 纹理（一条 CB）+ 把它们装进 light.frag 的采样槽。
- *
- * planes 的写来源有两种（`planesFromTransfer`）：轮数 0 = 基准高档 dispatch 的 compute 写
- * （F0）；轮数 > 0 = `uploadGridPlanes` 的 `vkCmdUpdateBuffer` transfer 写（最终累加场 F_k）。
- * 跨 CB 的交接靠"上一段 submit+waitIdle 已完成"的队列全序 + 本 CB 内显式
- * compute/transfer 写→transfer 读 barrier 表达依赖（不靠隐式排序，VVL 只认提交进队列的显式
- * barrier）。9 枚纹理经 `installRtgiGridImages` 装进 `light.frag` 的 GI 采样槽（只装一次）。
- */
+/** 平面 → 9 枚 3D 纹理（实现在 `rtgi_bake:images`：与外部静态场合并共用同一份布局转移）。 */
 std::expected<void, Error> RtgiBake::Impl::copyPlanesToImages(const RtgiBakeInput& input,
 	bool planesFromTransfer) {
-	auto& dev = device.getDevice();
-	const uint32_t probeCount = gridProbeCount(input.params);
-	auto allocated = dev.allocateCommandBuffers(vk::CommandBufferAllocateInfo{
-		*device.getGraphicsCommandPool(), vk::CommandBufferLevel::ePrimary, 1});
-	vk::raii::CommandBuffer cmd(std::move(allocated[0]));
-	cmd.begin(vk::CommandBufferBeginInfo{vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-	if (planesFromTransfer)
-		emitGridBarrier(cmd, vk::PipelineStageFlagBits2::eTransfer,
-			vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eTransfer,
-			vk::AccessFlagBits2::eTransferRead);
-	else
-		emitGridBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader,
-			vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eTransfer,
-			vk::AccessFlagBits2::eTransferRead);
-	std::vector<VkImage> raw;
-	raw.reserve(gridImages.size());
-	for (const auto& img : gridImages)
-		raw.push_back(*img);
-	emitImageLayoutBarrier(cmd, raw, vk::PipelineStageFlags2{}, vk::AccessFlags2{},
-		vk::ImageLayout::eUndefined, vk::PipelineStageFlagBits2::eTransfer,
-		vk::AccessFlagBits2::eTransferWrite, vk::ImageLayout::eTransferDstOptimal);
-	const uint32_t planeStride = probeCount * 4u * sizeof(float);
-	for (uint32_t plane = 0; plane < kGridPlaneCount; ++plane) {
-		VkBufferImageCopy region{};
-		region.bufferOffset = static_cast<VkDeviceSize>(plane) * planeStride;
-		region.bufferRowLength = 0;  // 0 = 紧凑行（packed），VU 口径
-		region.imageSubresource = VkImageSubresourceLayers{
-			VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-		region.imageOffset = VkOffset3D{0, 0, 0};
-		region.imageExtent = VkExtent3D{input.params.resX, input.params.resY, input.params.resZ};
-		::vkCmdCopyBufferToImage(*cmd, *planesBuffer, raw[plane],
-			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-	}
-	emitImageLayoutBarrier(cmd, raw, vk::PipelineStageFlagBits2::eTransfer,
-		vk::AccessFlagBits2::eTransferWrite, vk::ImageLayout::eTransferDstOptimal,
-		vk::PipelineStageFlagBits2::eFragmentShader, vk::AccessFlagBits2::eShaderRead,
-		vk::ImageLayout::eShaderReadOnlyOptimal);
-	cmd.end();
-	if (auto submitted = submitCmdBufferAndWait(dev, cmd, device.getGraphicsQueue(),
-		"rtgi", "grid-images"); !submitted)
-		return std::unexpected(std::move(submitted).error());
-	// 收尾：把 9 枚图装进 light.frag 的采样槽（Resources 发号、烘焙后覆写同槽——light
-	// 管线条目在 assembleBackEnd 才建，故本步一定先于 mapping 烘焙完成）。放在本函数而非
-	// run 的编排里 = 保住 run 的认知复杂度红线（§120 行/复杂度 15）。
-	std::array<vk::Image, kGridPlaneCount> gridImageHandles{};
-	for (uint32_t i = 0; i < kGridPlaneCount; ++i)
-		gridImageHandles[i] = gridImages[i].image;
-	return resources.installRtgiGridImages(gridImageHandles,
-		vk::Extent3D{input.params.resX, input.params.resY, input.params.resZ});
+	const GridImageTargets targets{&device, &resources, &planesBuffer, &gridImages};
+	return copyGridPlanesToImages(targets, input.params, planesFromTransfer, false);
 }
 
 /** W-C4：初始化前校验（实现在 `:input`，把 run 的代码行/认知复杂度压回护栏下）。 */
@@ -584,6 +535,8 @@ std::expected<void, Error> RtgiBake::Impl::installCachedGrid(const RtgiBakeInput
 		return std::unexpected(std::move(uploaded).error());
 	if (auto copied = copyPlanesToImages(input, true); !copied)
 		return copied;
+	imageMerge.finalPlanes = planes;
+	imageMerge.gridParams = input.params;
 	linearFilterable = probeLinearFilter(device);
 	initialized = true;
 	return {};
@@ -712,7 +665,12 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input, RtgiBakeCac
 					if (auto uploaded = uploadGridPlanes(self.device, self.planesBuffer,
 							packed, planeBytes); !uploaded)
 						return std::unexpected(std::move(uploaded).error());
+					self.imageMerge.finalPlanes = packed;
+				} else {
+					self.imageMerge.finalPlanes
+						= packGridFieldPlanes(cellsB->total, probeCount);
 				}
+				self.imageMerge.gridParams = input.params;
 				if (auto copied = self.copyPlanesToImages(input,
 						input.fieldIterations > 0u); !copied)
 					return copied;
@@ -732,6 +690,17 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input, RtgiBakeCac
 
 bool RtgiBake::consumable() const {
 	return impl->initialized && impl->linearFilterable;
+}
+
+std::expected<void, Error> RtgiBake::mergeFieldPlanes(std::span<const float> planes,
+	const RtgiGridParams& sourceParams) {
+	auto& self = *impl;
+	if (!self.initialized)
+		return std::unexpected(Error{ErrorCode::VulkanError,
+			"rtgi: mergeFieldPlanes 在烘焙成功之前调用"});
+	const GridImageTargets targets{&self.device, &self.resources, &self.planesBuffer,
+		&self.gridImages};
+	return mergeBakeFieldPlanes(targets, self.imageMerge, sourceParams, planes);
 }
 
 std::optional<RtgiTraceSlots> RtgiBake::traceSlots() const {

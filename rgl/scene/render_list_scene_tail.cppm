@@ -256,7 +256,7 @@ void fillWaterParams(FrameDrawList& out, const WaterTuning& tuning, const glm::d
  *  `*_impl.cppm`，本分区不在它的豁免面上，故补这一句指针而不是补一份注释副本）。 */
 void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning,
 	const Origin<SpaceRender>& origin, const Origin<SpacePrev>& prevOrigin,
-	bool directGt) {
+	bool directGt, bool hitDirectLightsEmpty) {
 	// 绝对点减原点：aabbMin 是绝对层的点、origin 是渲染原点，两者相减得到的才是渲染相对坐标。
 	// 债-219 刀C：减法走 toRelativeDouble 这一个入口（本文件不再手写 `aabbMin - origin.value`），
 	// 结果仍是 double（同一条 double 减法、逐位同值），下面再统一收窄进 scene data。
@@ -291,8 +291,17 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning,
 		static_cast<float>(surfaceShift.x), static_cast<float>(surfaceShift.y),
 		static_cast<float>(surfaceShift.z)};
 	// ── reservedGi0.x = 自发光烘焙探针场消费门（`rtgi.emissive_bake` + 烘焙/过滤成功）──
-	// 其余分量保留。门关写 +0（构造性逐位不变）；消费点 = rtgi.slang `rtgiEmissiveBakeReady`。
-	out.sceneData.reservedGi0 = {tuning.emissiveBakeConsume ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+	// y = 主表面抑制位（自发光灯具已导出为真实点光时置 1：`rtgiEmissiveBakeReady` 不再叠加
+	// 无影 `rtgiEmissiveDiffuse`，避免与灯具点光的 DI/前向直出双计；`restir_init` 次级 GI 仍
+	// 消费自发光场）。z = `hitDirectLightsEmpty`（命中面直接光灯数组无有效非灯具灯时置 1：
+	// `rtgiHitRadiance` 跳过整个逐灯循环）。w = `volumeIncludesEmissive`（自发光场已并入
+	// 主体体场：消费端不再叠加/采样独立自发光场）。
+	// 门关写 +0（构造性逐位不变）；消费点 = rtgi.slang `rtgiEmissiveBakeReady` /
+	// rtgi_volume_field.slang `rtgiVolumeIncludesEmissive` / rtgi_hit_lighting.slang。
+	out.sceneData.reservedGi0 = {tuning.emissiveBakeConsume ? 1.0f : 0.0f,
+		(tuning.emissiveBakeConsume && tuning.emissiveFixtureLights) ? 1.0f : 0.0f,
+		hitDirectLightsEmpty ? 1.0f : 0.0f,
+		tuning.volumeIncludesEmissive ? 1.0f : 0.0f};
 	out.sceneData.reservedGi1 = glm::vec4{0.0f};
 	// xyz = 渲染原点 − RT 原点。与 surfaceParams.yzw 是**同一个差**，但 surfaceParams 的门是
 	// surfaceConsume（门关写 0 是它有单测钉的既有契约），故本向量自带一份，两扇门不共享字节。

@@ -38,6 +38,8 @@
 
 import lights;  // GpuLight / readLightCount / readGpuLight（灯数组契约的唯一声明点）
 import sh9;     // kSh9Pi（π 的唯一声明点，不写裸字面量）
+import point_light_model;  // 点光距离衰减唯一实现（与 pbr/DI 同一式）
+import scene;   // readRtgiParams（reservedGi0.z = 灯数组无有效非灯具灯时跳过整段灯循环）
 
 /// 命中面直接光的可见性判据（由调用方按自己的 TLAS/绑定面实现；`hitP` 的坐标空间由实现方
 /// 与调用方约定：帧内传给 `rtgiHitRadiance` 的 hitP 是「灯位置所在空间」）。
@@ -89,40 +91,46 @@ float3 rtgiHitRadiance<V : IRtgiLightVisibility>(float3 diffuseBase, float3 hitN
     }
     else
     {
-        for (uint i = 0u; i < n; ++i)
+        // 绑定这枚灯数组的消费者（`restir_init`）若已判定数组里没有任何有效非灯具灯
+        // （全部槽都是灯具点光或零辐亮度），整段逐灯读取 + 遮挡射线贡献严格为 0 ⟹ 跳过。
+        if (readRtgiParams().reservedGi0.z < 0.5)
         {
-            const GpuLight gl = readGpuLight(i);
-            // 自发光图元导出的点光（params.w > 0）：只服务屏幕直射光（前向/DI），不在这里再计一次
-            // ——否则会与独立自发光探针场（light.frag / restir_init 的 E_emissive）双计，并让
-            // 探针烘焙每命中点逐灯追阴影射线（17 盏 × 8600 探针 × 256 射线直接撞 GPU watchdog）。
-            if (gl.params.w > 0.5)
-                continue;
-            if (gl.params.y < 0.5)
+            for (uint i = 0u; i < n; ++i)
             {
-                // 定向光：无衰减（方向已是归一化照射方向，取反 = 入射方向）；先查遮挡。
-                const float3 toLight = -gl.direction.xyz;
-                const float ndl = dot(hitN, toLight);
-                if (ndl <= 0.0 || !any(gl.color.rgb > 0.0))
+                const GpuLight gl = readGpuLight(i);
+                // 自发光图元导出的点光（params.w > 0）：只服务屏幕直射光（前向/DI），不在这里再计一次
+                // ——否则会与独立自发光探针场（light.frag / restir_init 的 E_emissive）双计，并让
+                // 探针烘焙每命中点逐灯追阴影射线（17 盏 × 8600 探针 × 256 射线直接撞 GPU watchdog）。
+                if (gl.params.w > 0.5)
                     continue;
-                if (visibility.occluded(hitP, toLight, visibility.directionalTMax()))
+                if (gl.params.y < 0.5)
+                {
+                    // 定向光：无衰减（方向已是归一化照射方向，取反 = 入射方向）；先查遮挡。
+                    const float3 toLight = -gl.direction.xyz;
+                    const float ndl = dot(hitN, toLight);
+                    if (ndl <= 0.0 || !any(gl.color.rgb > 0.0))
+                        continue;
+                    if (visibility.occluded(hitP, toLight, visibility.directionalTMax()))
+                        continue;
+                    E += gl.color.rgb * ndl;
                     continue;
-                E += gl.color.rgb * ndl;
-                continue;
+                }
+                // 点光：衰减与 `pbr.slang::shadeLights` 同一实现（point_light_model），余弦同式。
+                const float3 toLight = gl.position.xyz - hitP;
+                const float dist = length(toLight);
+                const float atten = pointLightAttenuation(dist, gl.params.x, gl.params.z,
+                    gl.params.w > 0.5);
+                if (atten <= 0.0 || !any(gl.color.rgb > 0.0))
+                    continue;
+                const float3 dirToLight = toLight / max(dist, 1e-4);
+                const float ndl = dot(hitN, dirToLight);
+                if (ndl <= 0.0)
+                    continue;
+                const float tMax = max(dist - kRtgiLightShadowEndMargin, 0.0);
+                if (visibility.occluded(hitP, dirToLight, tMax))
+                    continue;
+                E += gl.color.rgb * atten * ndl;
             }
-            // 点光：与 `pbr.slang::shadeLights` 逐字同一衰减（线性 1 − dist/range）与余弦。
-            const float3 toLight = gl.position.xyz - hitP;
-            const float dist = length(toLight);
-            const float atten = gl.params.x > 0.0 ? saturate(1.0 - dist / gl.params.x) : 0.0;
-            if (atten <= 0.0 || !any(gl.color.rgb > 0.0))
-                continue;
-            const float3 dirToLight = toLight / max(dist, 1e-4);
-            const float ndl = dot(hitN, dirToLight);
-            if (ndl <= 0.0)
-                continue;
-            const float tMax = max(dist - kRtgiLightShadowEndMargin, 0.0);
-            if (visibility.occluded(hitP, dirToLight, tMax))
-                continue;
-            E += gl.color.rgb * atten * ndl;
         }
     }
     return diffuseBase * (E / kSh9Pi + ambient);

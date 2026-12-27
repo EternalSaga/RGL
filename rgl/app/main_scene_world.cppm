@@ -212,7 +212,8 @@ void wireSceneSpinContext(entt::registry& rg, const SceneConfig& scene) {
  * @param rg      场景 registry（尚未 emplace SsrTuning/WetTuning）
  * @param runtime configs/runtime.lua 产物
  */
-void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
+void wireTuningContexts(entt::registry& rg, const SceneConfig& scene,
+	const RuntimeConfig& runtime) {
 	rg.ctx().emplace<SsrTuning>(runtime.ssr);
 	rg.ctx().emplace<WetTuning>(runtime.wet);
 	rg.ctx().emplace<WaterTuning>(runtime.water);
@@ -221,13 +222,16 @@ void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
 	rg.ctx().emplace<MaterialEpoch>();
 	// RTGI 网格消费参数（light.frag 的 GI 项）：AABB/分辨率与烘焙侧同一份配置；
 	// `consume` 先 false，烘焙成功后由 main 置真（`RtgiBake::consumable`）。
+	// `emissiveFixtureLights` 从场景档一路带进 tuning（fillRtgiParams → reservedGi0.y），
+	// 让主表面自发光抑制与灯具点光导出同源（不是两处各自读配置）。
 	rg.ctx().emplace<RtgiGridTuning>(RtgiGridTuning{
 		.aabbMin = {runtime.rtgiGridAabbMin[0], runtime.rtgiGridAabbMin[1],
 			runtime.rtgiGridAabbMin[2]},
 		.aabbMax = {runtime.rtgiGridAabbMax[0], runtime.rtgiGridAabbMax[1],
 			runtime.rtgiGridAabbMax[2]},
 		.res = {runtime.rtgiGridRes[0], runtime.rtgiGridRes[1], runtime.rtgiGridRes[2]},
-		.consume = false});
+		.consume = false,
+		.emissiveFixtureLights = scene.emissiveFixtureLights});
 	// 渲染原点（相对坐标批 3 装配置门；批 5 第 1 刀起 position 由 projectionSystem 每帧写）：
 	// 这里**只搬配置门**，一个数都不算。门关（需显式 `rebase = false`）= position 恒 (0,0,0)
 	// ⟹ toRelative 减法恒等 ⟹ 逐位不变；门开（**出厂默认**）= projectionSystem 把相机位置
@@ -522,7 +526,7 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	// SSR 系数 + 湿面参数（批 15.1 参数面 + 批 15.2 子步 A）：configs/runtime.lua 的 ssr/wet 块 → ctx →
 	// 每帧 fill*Params 写 scene data 尾区（湿面本步**零消费者**，写它不改像素，红线 A = regress ab）。
 	// 创建期/每帧量的分工与"缺块 = 结构体默认值" → wireTuningContexts 注释。
-	wireTuningContexts(registry, configs.runtime);
+	wireTuningContexts(registry, configs.scene, configs.runtime);
 }
 
 /**

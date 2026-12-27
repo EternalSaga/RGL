@@ -7,8 +7,13 @@
 //     前者的错 = 可见度字节打包错，后者的错 = reservoir/PDF/EMA 错；共享的只有这套几何。
 //     各写一份 = 前向与 DI 的半影图案必然漂（同 point_shadow_policy 的立项理由）。
 //
-// 🔴 确定性：旋转相位只由像素种子（整数 hash）决定，不吃帧号 / 时间 / 随机数
-//    ⟹ 同输入同输出（硬判据，不是统计判据）。
+// 🔴 确定性：旋转相位只由显式入参决定，不吃时间 / 随机数 ⟹ 同输入同输出（硬判据，不是
+//    统计判据）。两档消费者各取所需：
+//      · `pointShadowRtRotation(pointShadowRtPixelSeed(pixel))` —— 前向 `point_shadow.frag`
+//        的逐帧静态图案（逐位锚路径，不吃帧号）；
+//      · `pointShadowRtFrameRotation(pixel, frameIndex)` —— `rtgi_di_final` 的策略变体：
+//        帧号推进的黄金比相位，让多 SSP 软半影的固定图案随帧旋转、时域平均真均值收敛
+//        （固定图案逐帧追同一批射线 ⟹ 半影噪点永远不收敛）。
 // 🔴 旧档 `point_shadows = "off"/"rt"` 不 import 本文件（只有编译期变体 POINT_SHADOW_POLICY
 //    才 import）⟹ 原 SPV 的 token 流与编译产物不受任何影响。
 //
@@ -36,6 +41,15 @@ uint pointShadowRtPixelSeed(uint2 pixel)
 float pointShadowRtRotation(uint seed)
 {
     return float(pointShadowRtHash(seed)) * (6.28318530718 / 4294967296.0);
+}
+
+/// 像素 + 帧号 → 逐帧确定性旋转相位 [0, 2π)（`rtgi_di_final` 策略变体的多 SSP 时域旋转）。
+/// 像素种子给每像素一个固定起点，帧号乘黄金比常数推进（低差异序列）；同一 (pixel, frame)
+/// 逐位相同，不同帧换一组锥内样本 ⟹ 时域累积收敛到真均值。
+float pointShadowRtFrameRotation(uint2 pixel, uint frameIndex)
+{
+    const float base = float(pointShadowRtHash(pointShadowRtPixelSeed(pixel))) * (1.0 / 4294967296.0);
+    return frac(base + float(frameIndex) * 0.61803398875) * 6.28318530718;
 }
 
 /// 灯球在接收点的角锥 tanθ（sinθ = min(radius/dist, 0.999)，与旧 8 射线路径同式）。

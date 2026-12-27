@@ -10,9 +10,10 @@
 //   ③ `O = BRDF·cos · sample.radiance · visible · weightSum`；
 //   ④ 把 reservoir 写到 `rtgi_di_shade_res0/1`（帧末 commit 的源 → 下一帧 temporal 的 hist；
 //      内容与输入相同 —— 本 pass 不再改写 reservoir）；
-//   ⑤ **直出 radiance 时域累积**：与上一帧 `rtgi_di_out_hist` 做同表面重投影 EMA（α=0.05，
-//      ≈20 帧窗），首帧 / 历史换代 / 灯集合内容变 / 表面不匹配回退当前帧，写 `rtgi_di_out`；
-//      帧末 `rtgi_di_commit_out` 把已累积输出提交回 hist。
+//   ⑤ **直出 radiance 时域累积**：与上一帧 `rtgi_di_out_hist` 做同表面重投影**真均值**
+//      （历史长度存 `.a`，α = 1/newLen，上限 kDiAccumMaxLen=256），首帧 / 历史换代 /
+//      灯集合内容变 / 表面不匹配回退当前帧，写 `rtgi_di_out`；帧末 `rtgi_di_commit_out`
+//      把已累积输出提交回 hist。
 //
 // **不做**（4c-3b 之后仍 blocked）：ray-traced bias correction（需要 previous TLAS）。
 //
@@ -25,20 +26,27 @@
 // （`kRtgiDiReservoirFormat = rgba32_uint`）：位型经帧末 blit 提交要逐位保持，这是格式契约
 // 不是实测假设。`asfloat/asuint` 只在 `rtgi_di_reservoir.slang`。
 //
-// ## 直出时域累积（reprojected EMA）
+// ## 直出时域累积（reprojected 真均值 + 历史长度爬坡）
 //
 // 单帧 DI 直出是**一个样本的可见性估计**（0 或 1 根射线），直接进 light 照会随帧沸点；
 // TAA 的邻域 AABB 硬裁剪又会把这种大方差历史夹回当前帧（时域累积被短路），所以在这里先把
 // 辐射度本身收住：
-//   · R 是单样本无偏估计 ⟹ 把 `currentO = 0`（遮挡 / 空 reservoir）也当当前样本进 EMA，
+//   · R 是单样本无偏估计 ⟹ 把 `currentO = 0`（遮挡 / 空 reservoir）也当当前样本进均值，
 //     平均的是可见概率（不是"跳过无效帧"）；
+//   · **真均值爬坡**：历史输出 `.a` 存已累积长度（不是旧的恒定 1 有效位），每帧
+//     `newLen = min(hw·hist.a + 1, kDiAccumMaxLen)`、`alpha = 1/newLen`。旧版固定 α=0.05
+//     两宗病：首帧噪点要 45+ 帧才衰减（第 2 帧仍占 95%），稳态 α=0.05 又永久残留 ~16% std
+//     噪点无法收敛。真均值在第 N 帧就是 N 帧的算术平均，爬坡后收敛到 0 方差；
 //   · **重投影走 G-buffer 世界点**：`readTaaPrevViewProj() * readTaaMotion() * P` 投回上一帧
-//     抖动网格；历史取样用 4 点双线性（按有效纹素归一化），不从相邻纹素硬跳——jitter 使同一
-//     世界点每帧落在 `p ± (c_{t−1} − c_t)`（≤1px），nearest 会把空间噪声注入时域平均；
+//     抖动网格；历史取样用 4 点双线性（按有效纹素归一化，rgb 与长度 `.a` 一并加权平均），
+//     不从相邻纹素硬跳——jitter 使同一世界点每帧落在 `p ± (c_{t−1} − c_t)`（≤1px），
+//     nearest 会把空间噪声注入时域平均；
 //   · 表面匹配：上一帧 `rtgi_di_surf_hist0/1` 的 `surf0.w` 有效性 + 世界法向点积 ≥ 0.9 +
 //     视深相对差 ≤ 2%；不匹配（去遮挡/画外/天空）⟹ 当期重置；
-//   · `push.historyWeight` 是灯位位移置信权重（1 = 静止）：alpha = 1 − hw·(1−α₀)，灯移动时
-//     连续缩短历史而不用整段作废；灯**身份** hash 变 / RT 换代 / 首帧 ⟹ `historyValid=0`。
+//   · `push.historyWeight` 是灯位位移置信权重（1 = 静止）：它缩放上一帧长度
+//     `effPrevLen = hist.a·hw`，灯移动时连续缩短历史而不用整段作废；灯**身份** hash 变 /
+//     RT 换代 / 首帧 ⟹ `historyValid=0`；
+//   · 天空 / 无效像素：`.a = 0`（供下一帧双线性历史取样跳过该纹素）。
 //
 // ## 0 可见性的样本
 //
@@ -58,8 +66,11 @@
 // SPV = 旧 `"rt"` 档逐位不变）。变体内点光可见度经 `pointShadowBackendForLight` 选后端、
 // `pointShadowSspForLight` 给 SSP：`rtSsp` 在灯锥内平均 ssp 条射线（radius<=0 单射线），
 // `evssm` 走共享 EVSSM 采样器（`point_shadow_evssm.slang`，灯不在图集时回退单射线），
-// `off` = 1.0。reservoir/target/PDF/EMA 一字不动，可见度仍只乘进 currentO。
-// 几何 → point_shadow_rt.slang（与 point_shadow.frag 共用）。
+// `off` = 1.0。reservoir/target/PDF/时域累积一字不动，可见度仍只乘进 currentO。
+// 几何 → point_shadow_rt.slang（与 point_shadow.frag 共用）；策略变体用
+// `pointShadowRtFrameRotation(pixel, push.frameIndex)` 让多 SSP 样本图案随帧确定性旋转
+// （固定图案逐帧追同一批射线 ⟹ 软半影噪点永远无法时域收敛）。
+// 可见性射线本体 → `rtgi_di_visibility.slang::diTraceVisibilityRay`（与 initial 同源）。
 //
 // `point_shadow_evssm` **无条件 import**（不在 #ifdef 里）：compute binding 表由一次
 // 不带 -DPOINT_SHADOW_POLICY 的反射编译生成，条件 import 会让 `pointEvssmMoments` /
@@ -93,7 +104,9 @@ import point_shadow_evssm;  // I2 Phase 3c：点光 EVSSM 采样（binding 15/16
 
 import scene;             // worldFromDepth / octDecode / readSceneEyePos
 import lights;            // GpuLight
+import point_light_model; // pointLightSkipInstance / pointLightAttenuation（零绑定）
 import rtgi_di_light;     // DiLight / DiLightSample / diSample*（Stage 1）
+import rtgi_di_visibility; // diTraceVisibilityRay（DI 可见性射线唯一实现）
 import rtgi_di_reservoir; // DiReservoir / decode / encode / isValid
 import restir_gi;         // RestirGiMaterial / restirGiMakeMaterial / restirGiBrdfTimesNoL
 import temporal_reprojection;  // 重投影纯数学（prevClip / prevUv，零 binding）
@@ -112,7 +125,9 @@ struct RtgiDiFinalPush
     uint fullH;
     uint historyValid;   // 首帧 / 历史换代 / 灯集合内容变化 = 0
     float historyWeight; // 灯位位移置信权重（1 = 静止；0 = 历史作废）
+    uint frameIndex;     // 帧号：策略变体的多 SSP 旋转相位（pointShadowRtFrameRotation）
 };
+// (push 布局末格追加 frameIndex —— 前四格偏移逐位不变，生成物 static_assert 随 reflect 更新)
 
 [[vk::binding(0, 0)]] Texture2D<uint4> g_res0;
 [[vk::binding(1, 0)]] Texture2D<uint4> g_res1;
@@ -138,8 +153,8 @@ struct RtgiDiFinalPush
 static const float kFarDepth = 0.9999;
 // final visibility 射线的近端（与 initial 的 `kDiRayTMin` 同量级；自交由 TMin 挡）。
 static const float kDiRayTMin = 0.001;
-// 直出 radiance 时域累积的本帧权重（EMA 窗 ≈ 1/α = 20 帧；同世界点的直接光在静态场景不变）。
-static const float kDiAccumAlpha = 0.05;
+// 直出 radiance 时域累积的历史长度上限（真均值：α = 1/newLen，写到 256 帧即窗口 256）。
+static const float kDiAccumMaxLen = 256.0;
 // 重投影表面匹配：法线同向 + 视深相对差 ≤ 2%（比 DI temporal 的 0.5/0.1 紧，防边缘拖影）。
 static const float kDiAccumNormalDot = 0.9;
 static const float kDiAccumDepthRel = 0.01;  // 0.01*(prevDepth+curDepth) ≈ 2% 相对差
@@ -158,7 +173,8 @@ void storeZero(int2 p)
 }
 
 /// 上一帧直出累积的双线性取样（u/v = 上一帧抖动网格 uv）。按有效纹素（alpha>0.5）归一化，
-/// 避免表面/天空交界把 0 alpha 的占位色混进来；无有效抽头返回 alpha=0。
+/// 同时加权平均 rgb 与**历史长度** `.a`（返回值 = `float4(meanRgb, meanLen)`），
+/// 无有效抽头返回 `float4(0,0,0,0)`。
 /// 为什么不是单纹素 nearest：jitter 使同一世界点每帧落在 `p ± (c_{t−1} − c_t)`（≤1px），
 /// nearest 会在相邻纹素间硬跳，而 DI 累积场相邻像素本来各自带噪 ⟹ 时域平均被重采样噪声抵消。
 float4 sampleDiHistBilinear(float2 prevUv)
@@ -169,6 +185,7 @@ float4 sampleDiHistBilinear(float2 prevUv)
     const float2 f = pxf - float2(base);
     const int2 hi = int2(int(push.fullW) - 1, int(push.fullH) - 1);
     float3 acc = float3(0.0, 0.0, 0.0);
+    float accLen = 0.0;
     float wsum = 0.0;
     for (int dy = 0; dy < 2; ++dy)
     {
@@ -182,40 +199,17 @@ float4 sampleDiHistBilinear(float2 prevUv)
             if (h.a > 0.5)
             {
                 acc += w * h.rgb;
+                accLen += w * h.a;
                 wsum += w;
             }
         }
     }
     if (wsum <= 0.0)
         return float4(0.0, 0.0, 0.0, 0.0);
-    return float4(acc / wsum, 1.0);
+    return float4(acc / wsum, accLen / wsum);
 }
 
 #ifdef POINT_SHADOW_POLICY
-/// 一根 DI final 可见度射线（与 legacy 分支同一语义：committed triangle hit → 0，否则 1）。
-float diPointVisibilityRay(float3 origin, float3 dir, float tMax,
-    uint skipInstance = 0xFFFFFFFFu)
-{
-    RayDesc rd;
-    rd.Origin = origin;
-    rd.Direction = dir;
-    rd.TMin = kDiRayTMin;
-    rd.TMax = tMax;
-    // FORCE_NO_OPAQUE（0x2）逐候选循环：跳过自发光灯具自身实例（params.w-1），其余命中即遮挡。
-    static const uint kDiNonOpaque = 2u;
-    RayQuery<kDiNonOpaque> q;
-    q.TraceRayInline(g_tlas, kDiNonOpaque, 0xFFu, rd);
-    while (q.Proceed())
-    {
-        if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
-            continue;
-        if (q.CandidateInstanceIndex() == skipInstance)
-            continue;
-        return 0.0;
-    }
-    return 1.0;
-}
-
 /// 策略变体的点光可见度（I2 Phase 2/3c）：后端/SSP 由 point_shadow_policy 决定。
 /// off = 1.0；rtSsp = 锥内 ssp 条射线均值（radius <= 0 单射线）；evssm = 点光 EVSSM 软可见度
 /// （灯不在图集时回退单射线）。只产可见度标量，不碰 reservoir/target/PDF。
@@ -227,25 +221,27 @@ float diPointVisibilityPolicy(const GpuLight g, float3 P, float3 N, float3 L, ui
     if (backend == kPointShadowBackendOff)
         return 1.0;  // 该灯该层不跑点光阴影（失效方向 = 不压暗）
     const float3 origin = sceneToRtSpace(P);
-    const uint skipInstance = g.params.w > 0.5 ? uint(g.params.w) - 1u : 0xFFFFFFFFu;
+    const uint skipInstance = pointLightSkipInstance(g.params);
     if (backend == kPointShadowBackendEvssm)
     {
         // I2 Phase 3c：入了 EVSSM 图集的灯走软可见度；未入图集回退单条 RT 射线（不丢灯）。
         if (pointShadowEvssmLightAvailable(lightIndex))
             return samplePointEvssm(lightIndex, P, N, pixel);
-        return diPointVisibilityRay(origin, L, tMax, skipInstance);
+        return diTraceVisibilityRay(g_tlas, origin, L, kDiRayTMin, tMax, skipInstance);
     }
     const float radius = g.params.z;
     const uint ssp = pointShadowSspForLight(lightIndex);
     if (radius <= 0.0)
-        return diPointVisibilityRay(origin, L, tMax, skipInstance);  // 理想点光 = 单射线硬影
+        return diTraceVisibilityRay(g_tlas, origin, L, kDiRayTMin, tMax,
+            skipInstance);  // 理想点光 = 单射线硬影
     const float dist = length(g.position.xyz - P);
     const float tanTheta = pointShadowRtConeTanTheta(radius, dist);
-    const float rotation = pointShadowRtRotation(pointShadowRtPixelSeed(pixel));
+    const float rotation = pointShadowRtFrameRotation(pixel, push.frameIndex);
     float sum = 0.0;
     for (uint s = 0u; s < ssp; ++s)
-        sum += diPointVisibilityRay(origin,
-            pointShadowRtConeDirection(L, tanTheta, s, ssp, rotation), tMax, skipInstance);
+        sum += diTraceVisibilityRay(g_tlas, origin,
+            pointShadowRtConeDirection(L, tanTheta, s, ssp, rotation), kDiRayTMin, tMax,
+            skipInstance);
     return sum / float(ssp);
 }
 #endif
@@ -287,12 +283,8 @@ void main(uint3 tid : SV_DispatchThreadID)
                 g_metalrough.Load(int3(p, 0)),
                 readSurfaceMaterialExt(objectIndex)));
 
-            DiLight light;
-            light.position = g.position.xyz;
-            light.direction = g.direction.xyz;
-            light.radiance = g.color.rgb;
-            light.range = g.params.x;
-            light.type = type;
+            const DiLight light = diLightFromGpuFields(g.position, g.direction, g.color,
+                g.params);
             const DiLightSample sample = (type == kDiLightTypeDirectional)
                 ? diSampleDirectionalLight(light, P)
                 : diSamplePointLight(light, P);
@@ -311,21 +303,16 @@ void main(uint3 tid : SV_DispatchThreadID)
                 visibility = (type == kDiLightTypePoint)
                     ? diPointVisibilityPolicy(g, P, N, L, r.lightIndex, sceneViewDepth(P),
                         tid.xy, rayTMax)
-                    : diPointVisibilityRay(sceneToRtSpace(P), L, rayTMax, 0xFFFFFFFFu);
+                    : diTraceVisibilityRay(g_tlas, sceneToRtSpace(P), L, kDiRayTMin, rayTMax,
+                        0xFFFFFFFFu);
             }
 #else
             float visibility = 1.0;
             if (rayTMax > 0.0)
             {
-                RayDesc rd;
-                rd.Origin = sceneToRtSpace(P);
-                rd.Direction = L;
-                rd.TMin = kDiRayTMin;
-                rd.TMax = rayTMax;
-                RayQuery<RAY_FLAG_NONE> q;
-                q.TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xFFu, rd);
-                q.Proceed();
-                visibility = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
+                // 与 initial / 策略变体同源：自发光灯具点光跳过自身 ownerSlot。
+                visibility = diTraceVisibilityRay(g_tlas, sceneToRtSpace(P), L, kDiRayTMin,
+                    rayTMax, pointLightSkipInstance(g.params));
             }
 #endif
             currentO = max(brdf * sample.radiance * visibility * r.weightSum,
@@ -345,6 +332,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 有效样本与 invalid 零样本（遮挡/空 reservoir）都作为当前帧样本进入 EMA：它们正是
     // 单帧 DI 大方差的来源；历史输出据世界点重投影取上一帧累积色，表面不匹配即当期重置。
     float3 outColor = currentO;
+    float outLen = 1.0;
     if (push.historyValid != 0u)
     {
         const ObjectMatrix prevViewProj = readTaaPrevViewProj();
@@ -374,12 +362,15 @@ void main(uint3 tid : SV_DispatchThreadID)
                         && depthDiff <= depthBand)
                     {
                         const float hw = saturate(push.historyWeight);
-                        const float alpha = 1.0 - hw * (1.0 - kDiAccumAlpha);
+                        const float effPrevLen = hist.a * hw;
+                        const float newLen = min(effPrevLen + 1.0, kDiAccumMaxLen);
+                        const float alpha = 1.0 / newLen;
                         outColor = lerp(hist.rgb, currentO, alpha);
+                        outLen = newLen;
                     }
                 }
             }
         }
     }
-    g_out[p] = float4(max(outColor, float3(0.0, 0.0, 0.0)), 1.0);
+    g_out[p] = float4(max(outColor, float3(0.0, 0.0, 0.0)), outLen);
 }

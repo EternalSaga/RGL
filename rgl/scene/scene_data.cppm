@@ -722,7 +722,9 @@ static_assert(kSceneDataClusterRangeCapacity == kSceneMatrixCapacity,
  *  空间**）、`extent` = AABB 边长、`aoParams.x` = SSAO 是否在 light pass 施加、
  *  `surfaceParams` = 表面探针消费（x = 门，yzw = 渲染原点 − RT 原点；阶段 3 追加的第五个
  *  vec4——与 grid/aoParams 同帧同生产者，新开区域 = 给同一族配置造第二个载体）、
- *  `reservedGi0`/`reservedGi1` = 探针 GI 删除后留下的布局占位（恒 0、无消费者）；
+ *  `reservedGi0` = (x 自发光烘焙消费门, y 主表面自发光抑制位, z 命中灯数组无有效非灯具灯,
+ *  w 自发光场已并入主体体场)；
+ *  `reservedGi1` = 探针 GI 删除后留下的布局占位（恒 0、无消费者）；
  *  `rtgiGridShift` = 共享坐标平移（渲染原点 − RT 原点，接触阴影 rt / RTAO / 点光阴影 / RTGI 消费）、
  *  `finalParams` = ReSTIR final 口径门（2026-11-11 追加的第九条：x = 出射 radiance 门，
  *  由**图形态**决定、与 AO 档正交，故不复用 aoParams 的保留位）、

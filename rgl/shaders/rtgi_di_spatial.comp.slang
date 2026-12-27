@@ -331,12 +331,8 @@ void main<G : IDiSpatialNeighborGuard>(uint3 tid : SV_DispatchThreadID)
     if (push.biasCorrectionMode == 1u)
     {
         const GpuLight canonLight = g_diLights[self.lightIndex];
-        DiLight canonDiLight;
-        canonDiLight.position = canonLight.position.xyz;
-        canonDiLight.direction = canonLight.direction.xyz;
-        canonDiLight.radiance = canonLight.color.rgb;
-        canonDiLight.range = canonLight.params.x;
-        canonDiLight.type = uint(round(canonLight.params.y));
+        const DiLight canonDiLight = diLightFromGpuFields(canonLight.position,
+            canonLight.direction, canonLight.color, canonLight.params);
         // 中心样本在**当前面**上的 target（现算；不读 self.targetPdf）。这一格整轮不变，
         // 所以放在循环外，四格里只有它不需要每个邻居重算。
         const DiLightSample canonicalOnCenterSample = (canonDiLight.type == kDiLightTypeDirectional)
@@ -373,12 +369,8 @@ void main<G : IDiSpatialNeighborGuard>(uint3 tid : SV_DispatchThreadID)
             if (restirGiLuminance(nbLight.color.rgb) <= 0.0
                 || (nbType != kDiLightTypeDirectional && nbType != kDiLightTypePoint))
                 continue;
-            DiLight nbDiLight;
-            nbDiLight.position = nbLight.position.xyz;
-            nbDiLight.direction = nbLight.direction.xyz;
-            nbDiLight.radiance = nbLight.color.rgb;
-            nbDiLight.range = nbLight.params.x;
-            nbDiLight.type = nbType;
+            const DiLight nbDiLight = diLightFromGpuFields(nbLight.position, nbLight.direction,
+                nbLight.color, nbLight.params);
             // 四格 target 现算（两样本 × 两面，见 `DiPairwiseTargets`）。邻居灯两格 + 中心灯在
             // 邻居面那一格必须在**各自那个面**上求值（规格 §4.3：拿 `reservoir.targetPdf` 顶替
             // 是它自己记录在案的 bug）。材质与视线取当前帧（与 Basic 第二轮同一条偏离，
@@ -458,12 +450,8 @@ void main<G : IDiSpatialNeighborGuard>(uint3 tid : SV_DispatchThreadID)
             || (nbType != kDiLightTypeDirectional && nbType != kDiLightTypePoint))
             continue;
         // 邻居灯样本在**当前**接收面 + **当前**材质上现算 target（target 只准来自当前面）。
-        DiLight light;
-        light.position = nbLight.position.xyz;
-        light.direction = nbLight.direction.xyz;
-        light.radiance = nbLight.color.rgb;
-        light.range = nbLight.params.x;
-        light.type = nbType;
+        const DiLight light = diLightFromGpuFields(nbLight.position, nbLight.direction,
+            nbLight.color, nbLight.params);
         // C2b mode 2：邻居是本帧表面，向它样本的灯追一根，查**当前** TLAS。
         // 命中 ⟹ 该邻居在本帧被挡：既跳过 RIS 合并，也清掉它的 cachedResult 位，使第二轮
         // 的 `piSum += ps · neighbor.M` 不再计入它（"跳过该邻居的贡献"的完整含义）。
@@ -493,12 +481,8 @@ void main<G : IDiSpatialNeighborGuard>(uint3 tid : SV_DispatchThreadID)
         // 被选样本的灯（`sampleUV` 本仓恒 0，delta 灯）。
         const GpuLight selectedLight = g_diLights[stream.held.lightIndex];
         const uint selectedType = uint(round(selectedLight.params.y));
-        DiLight selectedDiLight;
-        selectedDiLight.position = selectedLight.position.xyz;
-        selectedDiLight.direction = selectedLight.direction.xyz;
-        selectedDiLight.radiance = selectedLight.color.rgb;
-        selectedDiLight.range = selectedLight.params.x;
-        selectedDiLight.type = selectedType;
+        const DiLight selectedDiLight = diLightFromGpuFields(selectedLight.position,
+            selectedLight.direction, selectedLight.color, selectedLight.params);
 
         float pi = stream.held.targetPdf;
         float piSum = stream.held.targetPdf * self.M;

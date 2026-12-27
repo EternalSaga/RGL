@@ -41,6 +41,13 @@ struct BlasEntry {
 	VmaBuffer backing;
 	/** 建在 backing 上的 bottom-level AS 句柄。 */
 	vk::raii::AccelerationStructureKHR acceleration;
+	/**
+	 * 资产表下标（= `BlasInput::assetId`；启动期静态 BLAS 由 `buildBlas` 记录）。
+	 * 启动期 compaction 换新 AS 时用它把 `blasAddresses` 回写；动态 BLAS 不参与压缩。
+	 */
+	uint32_t assetId = 0;
+	/** 本 AS 的背身字节（`getBuildSizes` 读数；compaction 判断压缩后是否更小的基准）。 */
+	vk::DeviceSize bytes = 0;
 };
 
 /**

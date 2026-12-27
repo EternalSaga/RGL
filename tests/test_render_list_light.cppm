@@ -280,6 +280,56 @@ TEST_CASE("fillLightData：自发光灯具 ownerSlot 写进 GpuLight.params.w（
 	CHECK(list2.sceneData.lightArray[0].params.w == 0.0f);
 }
 
+TEST_CASE("fillLightData：hitDirectLightsEmpty = restir_init 消费灯数组无有效非灯具灯") {
+	// 无灯 = 空数组 ⟹ 不算「空」（lightCount == 0 时不置位）。
+	entt::registry none;
+	FrameDrawList emptyList;
+	fillLightData(none, glm::dvec3{kEye}, kZeroOrigin, emptyList);
+	CHECK_FALSE(emptyList.hitDirectLightsEmpty);
+	// 全部槽都是灯具点光（params.w > 0.5）⟹ 有效非灯具灯不存在 ⟹ true。
+	entt::registry fixturesOnly;
+	for (uint32_t i = 0; i < 2u; ++i) {
+		Light L = makeLight(i);
+		L.type = 1u;
+		L.ownerSlot = static_cast<int32_t>(i);
+		fixturesOnly.emplace<Light>(fixturesOnly.create(), L);
+	}
+	FrameDrawList fixtureList;
+	fillLightData(fixturesOnly, glm::dvec3{kEye}, kZeroOrigin, fixtureList);
+	CHECK(fixtureList.hitDirectLightsEmpty);
+	// 零辐亮度非灯具灯（太阳 intensity=0 → color = 0）+ 灯具点光 ⟹ 仍无有效非灯具灯 ⟹ true。
+	entt::registry dimSun;
+	Light sun = makeLight(0);
+	sun.type = 0u;
+	sun.intensity = 0.0f;
+	dimSun.emplace<Light>(dimSun.create(), sun);
+	Light fixture = makeLight(1);
+	fixture.type = 1u;
+	fixture.ownerSlot = 0;
+	dimSun.emplace<Light>(dimSun.create(), fixture);
+	FrameDrawList dimList;
+	fillLightData(dimSun, glm::dvec3{kEye}, kZeroOrigin, dimList);
+	CHECK(dimList.hitDirectLightsEmpty);
+	// 任一有效非灯具灯（普通点光或亮定向光）⟹ false。
+	entt::registry plain;
+	Light plainPoint = makeLight(1);
+	plainPoint.type = 1u;
+	plainPoint.ownerSlot = -1;
+	plainPoint.intensity = 2.0f;
+	plain.emplace<Light>(plain.create(), plainPoint);
+	FrameDrawList plainList;
+	fillLightData(plain, glm::dvec3{kEye}, kZeroOrigin, plainList);
+	CHECK_FALSE(plainList.hitDirectLightsEmpty);
+	entt::registry sunLit;
+	Light litSun = makeLight(0);
+	litSun.type = 0u;
+	litSun.intensity = 1.0f;
+	sunLit.emplace<Light>(sunLit.create(), litSun);
+	FrameDrawList litList;
+	fillLightData(sunLit, glm::dvec3{kEye}, kZeroOrigin, litList);
+	CHECK_FALSE(litList.hitDirectLightsEmpty);
+}
+
 TEST_CASE("灯元素契约常量：GpuLight stride 64 与 kGpuLightStride 同值") {
 	CHECK(kGpuLightStride == 64u);
 	CHECK(sizeof(GpuLight) == 64u);

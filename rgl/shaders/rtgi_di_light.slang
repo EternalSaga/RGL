@@ -14,11 +14,14 @@
 // 本文件落的契约 = 规格 §2.6（`GpuLight` 的四个 float4、点光线性衰减、方向光 delta 化与
 // `1e7` 远处假点）与 §4.1 的 target 密度定义（`t = lum(radiance · BRDF·cos) / solidAnglePdf`）。
 //
-// 🔴 **点光模型（刻意，不是偷懒）**：规格 §2.6 的灯模型是线性衰减
-// `color·intensity · max(0, 1 − dist/range)`，**不是** `flux/dist²`；这也是本仓前向/延迟链的
-// 唯一灯模型（`rgl/shaders/pbr.slang` 与 `rgl/shaders/lights.slang`）。DI 必须跟它同一式，
-// 否则一开 DI 画面就换一套直接光，读数里分不清“DI 算法”与“灯模型换了”
-// （判决与理由 → 规格 §9 第 11 行）。
+// 🔴 **点光模型 = `point_light_model.slang` 的唯一实现**（2026-12-27 收编）：
+//   · 普通合成点光（`DiLight.isFixture == false`）：本仓一直以来的线性衰减
+//     `saturate(1 − dist/range)`（规格 §2.6，刻意不是 flux/d²）；
+//   · 自发光灯具导出的点光（`DiLight.isFixture == true`，场景档 `emissive_fixture_lights`）：
+//     物理平方反比 + 平滑窗（`pointLightAttenuation` 的 isFixture 分支）。
+// DI 必须与前向/延迟同一式，否则一开 DI 画面就换一套直接光，读数里分不清“DI 算法”与
+// “灯模型换了”（判决与理由 → 规格 §9 第 11 行）。衰减公式住 `point_light_model.slang`，
+// 本文件只调它、不再抄一份（`isFixture` / `radius` 经 `diLightFromGpuFields` 统一构造）。
 // `solidAnglePdf = 1.0` 是规格 §2.6 的 delta 光极限口径（点光的 1/d²、方向光的立体角都已经
 // 折进 `radiance`）。
 //
@@ -39,6 +42,7 @@
 // 双重计入（Stage 3 的 RIS 权重会直接吃它）。
 
 import restir_gi;  // RestirGiMaterial / restirGiBrdfTimesNoL / restirGiLuminance（零绑定 leaf）
+import point_light_model;  // pointLightAttenuation（点光衰减的唯一实现；零绑定 leaf）
 
 /// 方向光的“远处点”距离：1e7（规格 §2.6 的假点构造，使 `normalize(position − P)` 精确等于
 /// `toLight`，不同像素算出的方向因此逐位相同）。
@@ -53,9 +57,27 @@ struct DiLight
     float3 position;   // point 的世界位置（directional 未用）
     float3 direction;  // directional 的照射向（单位向量；point 未用）
     float3 radiance;   // color × intensity（CPU 已预乘）
-    float  range;      // point 的线性衰减半径；directional 未用（= 0）
+    float  range;      // point 的衰减半径；directional 未用（= 0）
+    float  radius;     // point 的发光体半径（米；普通灯 = 0，仅 isFixture 用于 rEff 下限）
     uint   type;       // kDiLightTypeDirectional / kDiLightTypePoint
+    bool   isFixture;  // 自发光灯具导出的物理点光（= GpuLight.params.w > 0.5）
 };
+
+/// 从 `GpuLight` 的四个 float4 字段构造 `DiLight`（**唯一构造辅助**）。
+/// 🔴 本模块保持零绑定 leaf：不 import `lights`（它带 binding 24），由调用方把字段传进来。
+/// `GpuLight.params` = (.x 衰减半径, .y 类型, .z 发光体半径, .w 灯具 ownerSlot+1)。
+DiLight diLightFromGpuFields(float4 position, float4 direction, float4 color, float4 params)
+{
+    DiLight light;
+    light.position = position.xyz;
+    light.direction = direction.xyz;
+    light.radiance = color.rgb;
+    light.range = params.x;
+    light.radius = params.z;
+    light.type = uint(round(params.y));
+    light.isFixture = params.w > 0.5;
+    return light;
+}
 
 struct DiLightSample
 {
@@ -65,8 +87,8 @@ struct DiLightSample
     float  solidAnglePdf;  // 点光 / 方向光都 = 1.0（delta 极限口径）
 };
 
-/// 点光 → 入射样本。线性衰减**逐字同本仓前向**：`max(0, 1 − dist/range)`。
-/// `range <= 0` 时 atten = 0（与 `pbr.slang` 的 `params.x > 0 ? ... : 0` 同判据）。
+/// 点光 → 入射样本。衰减**只走 `point_light_model` 的唯一实现**（普通灯线性逐位不变，
+/// 自发光灯具走物理平方反比 + 平滑窗）。`range <= 0` 时 atten = 0。
 DiLightSample diSamplePointLight(DiLight light, float3 P)
 {
     const float3 toLight = light.position - P;
@@ -75,7 +97,8 @@ DiLightSample diSamplePointLight(DiLight light, float3 P)
     s.position = light.position;
     // 光源法向指向接收面（与 `toLight` 同向）。退化（P 与灯重合）时给零向量，由调用点按 cos 判掉。
     s.normal = dist > 1e-8 ? (P - light.position) / dist : float3(0.0, 0.0, 0.0);
-    s.radiance = light.radiance * max(0.0, 1.0 - dist / max(light.range, 1e-6));
+    s.radiance = light.radiance
+        * pointLightAttenuation(dist, light.range, light.radius, light.isFixture);
     s.solidAnglePdf = 1.0;  // delta 光极限口径：1/d² 已折进 radiance（规格 §2.6）
     return s;
 }

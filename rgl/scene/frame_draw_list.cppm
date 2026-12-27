@@ -520,8 +520,14 @@ export struct SceneFrameData {
 	///   yzw 把 P（渲染原点相对）平移进探针表所在的 **RT 原点空间**（double 域做差后收窄）。
 	///   默认 0 = 出厂逐位不变（门关写 0 的口径 → fillRtgiParams 注释）。
 	glm::vec4 rtgiSurfaceParams{0.0f};
-	/// · reservedGi0 / reservedGi1 —— 探针 GI 删除后留下的两格布局占位（恒 0、无消费者）。
-	///   保留它们是为了不改动 RtgiParamsBlock 的 144B 布局与其后各 scene data 区的基址。
+	/// · reservedGi0 / reservedGi1 —— 探针 GI 删除后留下的两格布局占位；
+	///   reservedGi0.x = 自发光烘焙探针场消费门（`emissiveBakeConsume`），
+	///   y = 主表面自发光抑制位（`emissiveBakeConsume && emissiveFixtureLights`），
+	///   z = `hitDirectLightsEmpty`（restir_init 绑定的灯数组里没有有效非灯具灯，
+	///       `rtgiHitRadiance` 跳过整段逐灯循环），
+	///   w = `volumeIncludesEmissive`（自发光场已并入主体体场，消费端不重复叠加/采样）；
+	///   reservedGi1 保留。保留它们是为了不改动 RtgiParamsBlock 的 144B 布局与其后各
+	///   scene data 区的基址。
 	glm::vec4 reservedGi0{0.0f};
 	glm::vec4 reservedGi1{0.0f};
 	/// · rtgiGridShift —— xyz = **渲染原点 − RT 原点**（探针与 TLAS 住 RT 原点空间，P 住渲染相对空间）。
@@ -741,6 +747,10 @@ export struct FrameDrawList {
 	/// `GpuLight.position` 是相对它的 float 值 ⟹ 判断「灯位有没有真的动」必须换回绝对层再比，
 	/// 否则原点 snap 一步就被误读成所有灯整体平移（见 `Resources::updateDiLightBuffer`）。
 	glm::dvec3 renderOrigin{0.0};
+	/// 本帧 `restir_init` 实际消费的灯数组里**没有**有效非灯具灯（空数组或有有效灯 = false）。
+	/// 生产者 = fillLightData；经 fillRtgiParams 写 scene data `reservedGi0.z`，
+	/// `rtgiHitRadiance` 判它为真时跳过整个逐灯循环（零贡献灯具不追遮挡射线）。
+	bool hitDirectLightsEmpty = false;
 	/// 本帧历史 reset 事件位集（B2 单一来源 = `taaSystem` 的 `TaaState::historyEvents`，
 	/// `fillTaaData` 填）。消费者一律经 `invalidatesTemporalHistory` 解释：
 	/// 首帧 / resize / 相机跳切失效；原点 rebase / 材质换代只是通知位。

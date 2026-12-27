@@ -75,7 +75,7 @@ struct RtgiSpecularBake::Impl {
 		const vk::DeviceSize probeBytes = static_cast<vk::DeviceSize>(count)
 			* sizeof(SceneSpecularProbe);
 		const vk::DeviceSize flagBytes = static_cast<vk::DeviceSize>(count) * sizeof(uint32_t);
-		const std::array<Desc, 14> descs{{
+		const std::array<Desc, 15> descs{{
 			{"rtgi.specular.tlas", vk::DescriptorType::eAccelerationStructureKHR, input.tlasAddress, input.tlasSize},
 			{"rtgi.specular.colors", vk::DescriptorType::eStorageBuffer, b.colors.getDeviceAddress(), s.colorBytes},
 			{"rtgi.specular.hitcounter", vk::DescriptorType::eStorageBuffer, b.counter.getDeviceAddress(), s.counterBytes},
@@ -90,8 +90,9 @@ struct RtgiSpecularBake::Impl {
 			{"rtgi.specular.wet", vk::DescriptorType::eStorageBuffer, b.wet.getDeviceAddress(), s.wetBytes},
 			{"rtgi.specular.lightheader", vk::DescriptorType::eUniformBuffer, b.lightHeader.getDeviceAddress(), s.lightHeaderBytes},
 			{"rtgi.specular.lights", vk::DescriptorType::eStorageBuffer, b.lights.getDeviceAddress(), s.lightBytes},
+			{"rtgi.specular.rtgiparams", vk::DescriptorType::eUniformBuffer, b.rtgiParams.getDeviceAddress(), s.paramsBlockBytes},
 		}};
-		std::array<uint32_t, 14> slots{};
+		std::array<uint32_t, 15> slots{};
 		for (size_t i = 0; i < descs.size(); ++i) {
 			auto slot = addSpecularDescSlot(resources, dev, descs[i].name, descs[i].type,
 				descs[i].addr, descs[i].size);
@@ -118,6 +119,7 @@ struct RtgiSpecularBake::Impl {
 			{"g_instances", HeapSlot{slots[8]}}, {"g_masks", HeapSlot{slots[9]}},
 			{"g_maskStats", HeapSlot{slots[10]}}, {"g_wet", HeapSlot{slots[11]}},
 			{"sceneHeader", HeapSlot{slots[12]}}, {"lightArray", HeapSlot{slots[13]}},
+			{"rtgiParams", HeapSlot{slots[14]}},
 			{"g_specularAtlas", HeapSlot{*atlasSlot}},
 			{"g_textures", HeapSlot{resources.segmentBegin(SlotSegment::Texture)}},
 			{"g_fieldGrid0", HeapSlot{(*gridSlots)[0]}},

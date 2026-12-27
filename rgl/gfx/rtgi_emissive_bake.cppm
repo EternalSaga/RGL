@@ -87,6 +87,11 @@ export class RtgiEmissiveBake {
 	[[nodiscard]] std::expected<void, Error> run(const RtgiEmissiveBakeInput& input);
 	/** @return 烘焙成功且设备支持 RGBA32F 线性过滤（消费端门位真值）。 */
 	[[nodiscard]] bool consumable() const;
+	/**
+	 * @return 烘焙读回的 SH9 探针网格 CPU 镜像（cell 布局，长度 = probeCount × kGridCellFloats；
+	 *         未烘焙/失败 = 空）。供装配层把自发光 9 个 SH 平面并入主体体场（SH9 线性）。
+	 */
+	[[nodiscard]] const std::vector<float>& fieldCells() const;
    private:
 	/** 实现体（Vulkan 类型/资源都在 :impl 分区）。 */
 	struct Impl;

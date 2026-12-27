@@ -1425,6 +1425,16 @@ export struct RtgiGridTuning {
 	/// 自发光烘焙探针场可消费（= 门 `rtgi.emissive_bake` + 烘焙成功 + RGBA32F 线性过滤支持）。
 	/// 每帧经 `fillRtgiParams` 写 scene data `reservedGi0.x`，shader 读取面 = `rtgiEmissiveBakeReady`。
 	bool emissiveBakeConsume = false;
+	/// 场景档 `emissive_fixture_lights`（真实发光图元已导出为点光；由 `wireTuningContexts` 从
+	/// `SceneConfig` 灌进 ctx）。与 `emissiveBakeConsume` 合取后写 scene data `reservedGi0.y`
+	/// （主表面抑制位：主表面不再叠加无影 `rtgiEmissiveDiffuse`，避免与灯具点光双计；
+	/// 次级 GI 的 `rtgiEmissiveFieldReady` 仍只看 x）。
+	bool emissiveFixtureLights = false;
+	/// 自发光 SH9 场已并入主体体场（= 两张 3D 网格同尺寸、启动期把自发光 9 个 SH 平面加进
+	/// `rtgiGrid0..8` 成功）。每帧经 `fillRtgiParams` 写 scene data `reservedGi0.w`，
+	/// 读取面 = `rtgi_volume_field.slang::rtgiVolumeIncludesEmissive`：为真时消费端不再叠加
+	/// 独立自发光场（避免双计），`restir_init` 也跳过 9 次 `rtgiEmissiveGrid` 采样。
+	bool volumeIncludesEmissive = false;
 	// ── 表面探针消费（阶段 3，门 rtgi.surface_probes_consume，默认全关 = 逐位不变）──
 	/// 🔴 表面探针查找可用（= 门开 **且** 查找表已装进 binding 48..51 **且** consume 为真——
 	/// 回退目标是体网格，两者必须同开，装配守卫见 runRtgiSurfaceConsume）。生产者 =

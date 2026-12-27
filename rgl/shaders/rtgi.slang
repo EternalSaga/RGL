@@ -381,9 +381,17 @@ float3 rtgiDiffuse(float3 P, float3 N, float3 diffuseBase, float2 pixel)
 
 /// 自发光烘焙探针消费门（scene data `reservedGi0.x`；CPU 真值 = `rtgi.emissive_bake` 且
 /// 烘焙/纹理装槽成功）。门关 = 调用方不采样那 9 张占位图（逐位不变）。
+/// `reservedGi0.y` = 主表面抑制位（自发光灯具已导出为真实点光且走屏幕直射时置 1）：
+/// 主表面不再叠加无影 `rtgiEmissiveDiffuse`（它与灯具点光的 DI/前向直出双计），
+/// 但 `rtgiEmissiveFieldReady()` 仍由 x 控制、`restir_init` 次级 GI 弹射继续消费自发光场。
+/// 非实时 GI 路径（`readRtgiFinalBrdf() < 0.5`）且主体体场已并入自发光场
+/// （`rtgiVolumeIncludesEmissive()`）时，`rtgiDiffuse` 读到的主体场已含自发光贡献 ⟹ 不再叠加
+/// 独立自发光场（避免双计）；实时路径（ReSTIR final 出射口径）不受影响，仍只看 y 抑制位。
 bool rtgiEmissiveBakeReady()
 {
-    return rtgiEmissiveFieldReady();
+    if (readRtgiFinalBrdf() < 0.5 && rtgiVolumeFieldReady() && rtgiVolumeIncludesEmissive())
+        return false;
+    return rtgiEmissiveFieldReady() && readRtgiParams().reservedGi0.y < 0.5;
 }
 
 /// 自发光烘焙的漫反射出射 radiance（只含 emissive 发射面贡献，独立于主 GI 场/ReSTIR 出射）。

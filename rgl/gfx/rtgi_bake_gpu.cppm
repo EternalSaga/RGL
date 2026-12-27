@@ -161,6 +161,8 @@ export struct BakeBufferSizes {
     vk::DeviceSize lightBytes = 0;
     /** 命中面灯头 UBO 快照（`SceneHeaderBlock`，binding 22；仅 lightCount 有值）。 */
     vk::DeviceSize lightHeaderBytes = 0;
+    /** 命中面直接光跳过门等的 `RtgiParamsBlock` 零快照（binding 35；离线烘焙恒 reservedGi0=0）。 */
+    vk::DeviceSize rtgiParamsBytes = 0;
     /** A3c 收尾：命中面湿面调制参数快照（`RtgiProbeGridWet`，binding 17，单元素）。 */
     vk::DeviceSize wetBytes = 0;
 };
@@ -174,6 +176,7 @@ export struct BakeBuffers {
     VmaBuffer maskStat;  ///< M1b 对拍记账（GPU 写、CPU 读）
     VmaBuffer lights;    ///< 命中面着色的灯数组（host 写、shader 读；运行期容量 GpuLight[]）
     VmaBuffer lightHeader;  ///< SceneHeaderBlock 快照（lightCount 头，binding 22）
+    VmaBuffer rtgiParams;   ///< RtgiParamsBlock 零快照（binding 35；离线烘焙恒 reservedGi0=0）
     VmaBuffer wet;       ///< 命中面湿面调制参数快照（RtgiProbeGridWet，单元素，binding 17）
     VmaBuffer stagingA, stagingB, stagingSurface, counter, hit, stagingHits, stagingUV;
     /**
@@ -218,12 +221,16 @@ std::expected<void, Error> allocateBakeLightBuffers(BakeBuffers& out,
         vk::BufferUsageFlags, BakeBufferMemory, const char*)>& alloc) {
     const auto storage = vk::BufferUsageFlagBits::eStorageBuffer
         | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+    const auto uniform = vk::BufferUsageFlagBits::eUniformBuffer
+        | vk::BufferUsageFlagBits::eShaderDeviceAddress;
     if (auto r = alloc(out.lights, s.lightBytes, storage,
             BakeBufferMemory::HostWriteToGpu, "rtgi.bake/lights"); !r)
         return r;
-    return alloc(out.lightHeader, s.lightHeaderBytes,
-        vk::BufferUsageFlagBits::eUniformBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress,
-        BakeBufferMemory::HostWriteToGpu, "rtgi.bake/lightheader");
+    if (auto r = alloc(out.lightHeader, s.lightHeaderBytes, uniform,
+            BakeBufferMemory::HostWriteToGpu, "rtgi.bake/lightheader"); !r)
+        return r;
+    return alloc(out.rtgiParams, s.rtgiParamsBytes, uniform,
+        BakeBufferMemory::HostWriteToGpu, "rtgi.bake/rtgiparams");
 }
 
 /**
@@ -490,8 +497,8 @@ std::expected<uint32_t, Error> allocSkyNeeSlot(Resources& resources,
  */
 export struct BakeSlots {
 	// 15 枚既有 + 2 枚 C2b 的 previous TLAS + 1 枚命中面灯数组（17）+ 1 枚灯头 UBO（18）
-	// + 1 枚 W-C2b 的上一轮场（19）+ 1 枚 A3c 湿面参数快照（20）。
-	std::array<uint32_t, 21> ids;
+	// + 1 枚 W-C2b 的上一轮场（19）+ 1 枚 A3c 湿面参数快照（20）+ 1 枚 rtgiParams 零快照（21）。
+	std::array<uint32_t, 22> ids;
 	std::optional<uint32_t> skyCellsNoSun;  ///< 门控的 B-only 天空表（**独立** allocSlot，不在 ids 里）
 };
 
@@ -528,7 +535,7 @@ export std::expected<BakeSlots, Error> registerBakeSlots(Resources& resources,
 		uint64_t addr;
 		vk::DeviceSize size;
 	};
-	const std::array<SlotDesc, 21> slotSpecs{{
+	const std::array<SlotDesc, 22> slotSpecs{{
 		{"rtgi.bake.tlas", vk::DescriptorType::eAccelerationStructureKHR, input.tlasAddress,
 			input.tlasSize},
 		{"rtgi.bake.rays", vk::DescriptorType::eStorageBuffer, buffers.rays.getDeviceAddress(),
@@ -581,6 +588,10 @@ export std::expected<BakeSlots, Error> registerBakeSlots(Resources& resources,
 		// A3c 收尾：湿面参数快照（`g_wet`，binding 17）。恒登记（SPIR-V 静态使用；HostWriteToGpu）。
 		{"rtgi.bake.wet", vk::DescriptorType::eStorageBuffer,
 			buffers.wet.getDeviceAddress(), sizes.wetBytes},
+		// 命中面直接光跳过门（`rtgiHitRadiance` 读 reservedGi0.z）：离线烘焙恒 0，
+		// HostWriteToGpu 零块（SPIR-V 静态使用 binding 35）。
+		{"rtgi.bake.rtgiparams", vk::DescriptorType::eUniformBuffer,
+			buffers.rtgiParams.getDeviceAddress(), sizes.rtgiParamsBytes},
 	}};
 	BakeSlots out;
 	for (size_t i = 0; i < slotSpecs.size(); ++i) {
@@ -675,6 +686,8 @@ export void uploadBakeInputs(BakeBuffers& buffers, const std::vector<RtgiProbeRa
 		SceneHeaderBlock header{};
 		header.lightCount = std::min(n, static_cast<uint32_t>(lights.size()));
 		write(buffers.lightHeader, &header, sizes.lightHeaderBytes);
+		RtgiParamsBlock paramsBlock{};
+		write(buffers.rtgiParams, &paramsBlock, sizes.rtgiParamsBytes);
 	}
 	uploadSkyTable(buffers.skyBase, buffers.skyCells, buffers.skyUnocc, sizes.skyBaseBytes,
 		sizes.skyCellBytes, sizes.skyUnoccBytes, skyData, skyNee);

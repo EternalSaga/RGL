@@ -17,7 +17,8 @@ import material_lobes;  // SurfaceModel / 单点派生（W-A3b：材质光瓣只
 // 🔴 2026-10-18 透明混合管线刀0：GGX / 植被 / IBL 环境光 / 多灯循环**算式本体**已抽进 pbr.slang
 //（docs/透明混合管线_plan.md §1-2），本文件与透明 frag 同吃那一份，不再各存副本；本文件剩下的
 // 全是 light pass 专属形态：G-buffer 读取、材质类别分支（emissive.a）、天穹合成、IZB 消费。
-// 点光（type=1）线性衰减 1-dist/range（无物理 1/r²，够用）；定向（type=0）atten=1。
+// 点光（type=1）距离衰减走 point_light_model 唯一实现（普通灯线性、自发光灯具有理平方反比）；
+// 定向（type=0）atten=1。
 //
 // 批次 2 refine（Phase 7 收尾）：
 //   ① 简化 IBL——env.mipRange>0 时用环境贴图项替换常 ambient（与已删除的 model_pbr_ibl.frag 逐式

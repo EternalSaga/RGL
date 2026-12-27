@@ -1042,7 +1042,11 @@ struct RtgiParamsBlock
     //    新开区域 = 给同一族配置造第二个载体（先例裁决 → scene_data.cppm RTGI 区注释）。
     float4 surfaceParams;
     // ── 布局占位（探针 GI 删除后保留的两个 vec4，offset 80/96）──
-    // reservedGi0.x = 自发光烘焙探针场消费门（>0.5 才采 binding 64..72）；其余分量保留。
+    // reservedGi0.x = 自发光烘焙探针场消费门（>0.5 才采 binding 64..72）；
+    // y = 主表面自发光烘焙抑制位（= 自发光灯具已导出真实点光：`rtgiEmissiveBakeReady`
+    // 额外要求 y < 0.5，避免主表面无影场与灯具点光双计；次级 GI 的 `rtgiEmissiveFieldReady`
+    // 仍只看 x）；z = 命中面直接光灯数组无有效非灯具灯（`rtgiHitRadiance` 跳过灯循环）；
+    // w = 自发光场已并入主体体场（`rtgiVolumeIncludesEmissive`；消费端不重复叠加/采样）。
     // reservedGi1 保留。两者 CPU 侧每帧写（门关 = 精确 +0），保留 144B 布局与其后基址。
     float4 reservedGi0;
     float4 reservedGi1;

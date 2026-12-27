@@ -323,9 +323,10 @@ TEST_CASE("数量锚点：生成物里恰好 42 个 struct（漏登记一枚 sha
 	// 字段后**布局真的变了**：biasCorrectionMode 从 @32 前移到 @20，尺寸 36B → 24B（生成物的
 	// static_assert 跟着 `just reflect` 走；这里只记"为什么"）。第 33 枚 =
 	// rtgi_di_final.comp.slang 的 RtgiDiFinalPush（fullW/fullH/historyValid/float historyWeight
-	// 四格；16B）。⚠ 2026-11-13 删掉 `enableVisibilityShortcut` 一格后 12B → 8B；直出时域累积
-	// 加回两格（首帧/换代判据 + 灯位置信权重）→ 16B（生成物的 static_assert 跟着 `just reflect`
-	// 走；这里只记"为什么"）。
+	// + 2026-12-27 末尾 `uint frameIndex` 五格；20B）。⚠ 2026-11-13 删掉
+	// `enableVisibilityShortcut` 一格后 12B → 8B；直出时域累积加回两格（首帧/换代判据 +
+	// 灯位置信权重）→ 16B；策略变体多 SSP 逐帧旋转加 frameIndex → 20B（前四格偏移不变；
+	// 生成物的 static_assert 跟着 `just reflect` 走；这里只记"为什么"）。
 	// "少登记/漏编译"会让节点体按名查不到 push 布局。
 	// 变异红线 ②：那条名单少一行 → 这里少一 → 红。
 	// P2 自发光烘焙新增第 35 枚 `RtgiEmissiveProbePush`（rtgi_emissive_probe.comp.slang）。

@@ -29,12 +29,13 @@
 //
 // ## 灯模型与 target（唯一来源 = Stage 1 契约）
 //
-//   · 点光：`radiance = color × max(0, 1 − dist/range)`（**本仓线性衰减**，不是 `flux/d²`；
-//     规格 §2.6，刻意不同 → §9 第 11 行）；
+//   · 点光：`radiance = color × pointLightAttenuation(...)`（普通灯线性衰减，自发光灯具走
+//     物理平方反比 + 平滑窗；公式唯一实现 = `point_light_model.slang`，规格 §2.6 → §9 第 11 行）；
 //   · 方向光：远处点 `P + toLight·1e7`，radiance = color；
-//   · target：`lum(radiance ⊙ BRDF·cos) / solidAnglePdf`（规格 §4.1 的 `TargetPdf`，
+//   · target：`lum(radiance ⊙ BRDF·cos)`（规格 §4.1 的 `TargetPdf`，
 //     实现 = `rtgi_di_light.slang::diLightTargetPdf`）。
 // 逐条纯函数住在 `rtgi_di_light.slang`，打包/归一化住在 `rtgi_di_reservoir.slang`，本文件只调用。
+// 可见性射线住 `rtgi_di_visibility.slang::diTraceVisibilityRay`（与 final 同源，跳过灯具自身实例）。
 //
 // ## RIS 口径
 //
@@ -84,7 +85,9 @@
 
 import scene;             // worldFromDepth / octDecode / readSceneEyePos / sceneViewDepth
 import lights;            // GpuLight（DI buffer 的元素契约；24 号绑定本 pass 不读）
+import point_light_model; // pointLightSkipInstance / pointLightAttenuation（零绑定）
 import rtgi_di_light;     // DiLight / DiLightSample / diSample* / diLightTargetPdf
+import rtgi_di_visibility; // diTraceVisibilityRay（DI 可见性射线唯一实现）
 import rtgi_di_reservoir; // DiReservoir / pack / finalize（Stage 4a 的归一化提前点）
 import rtgi_hemi;         // hashU / u01（确定性随机数）
 import restir_gi;         // RestirGiMaterial / restirGiMakeMaterial / restirGiLuminance / Surface 打包
@@ -180,6 +183,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 就是"选过"，两处判据同源。
     DiReservoirStream stream = {};
     uint selectedType = kDiLightTypeDirectional;
+    uint selectedSkipInstance = 0xFFFFFFFFu;
     DiLightSample selectedSample;
     selectedSample.position = float3(0.0, 0.0, 0.0);
     selectedSample.normal = float3(0.0, 0.0, 0.0);
@@ -200,12 +204,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         if (type != kDiLightTypeDirectional && type != kDiLightTypePoint)
             continue;
 
-        DiLight light;
-        light.position = g.position.xyz;
-        light.direction = g.direction.xyz;
-        light.radiance = g.color.rgb;
-        light.range = g.params.x;
-        light.type = type;
+        const DiLight light = diLightFromGpuFields(g.position, g.direction, g.color, g.params);
         const DiLightSample sample = (type == kDiLightTypeDirectional)
             ? diSampleDirectionalLight(light, P)
             : diSamplePointLight(light, P);
@@ -220,6 +219,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         if (stream.MergeRaw(src, random, target, selectionPdf, 1.0))
         {
             selectedType = type;
+            selectedSkipInstance = pointLightSkipInstance(g.params);
             selectedSample = sample;
         }
     }
@@ -243,16 +243,10 @@ void main(uint3 tid : SV_DispatchThreadID)
     bool occluded = false;
     if (rayTMax > 0.0)
     {
-        RayDesc rd;
         // 起点搬进 TLAS 空间（见 scene.slang::sceneToRtSpace 头注释）；方向平移不变。
-        rd.Origin = sceneToRtSpace(P);
-        rd.Direction = L;
-        rd.TMin = kDiRayTMin;
-        rd.TMax = rayTMax;
-        RayQuery<RAY_FLAG_NONE> q;
-        q.TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xFFu, rd);
-        q.Proceed();
-        occluded = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+        // 与 final 同源：自发光灯具点光跳过自身 ownerSlot（否则灯罩把首帧 ~80% 样本遮死）。
+        occluded = diTraceVisibilityRay(g_tlas, sceneToRtSpace(P), L, kDiRayTMin, rayTMax,
+            selectedSkipInstance) < 0.5;
     }
     if (occluded)
     {

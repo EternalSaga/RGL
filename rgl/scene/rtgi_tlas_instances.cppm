@@ -53,15 +53,31 @@ export inline std::vector<TlasInstanceDesc> collectTlasInstances(entt::registry&
 	std::vector<TlasInstanceDesc> instances;
 	// 稠密 0..M-1（NextObjectSlot 单调领取）⟹ 上界就是它，省掉一次 realloc（原 buildSceneTlas 同口径）。
 	instances.reserve(rg.ctx().get<NextObjectSlot>().next);
+	// 🔴 自发光灯具实例标记的**唯一落点**（SSOT）：`Light::ownerSlot` 指向的 MeshRef 槽在 TLAS 里
+	// 带 `kTlasMaskEmissiveFixture`，其余带 `kTlasMaskNormal`。DI 可见性射线用 0xFD 掩码在 TLAS
+	// 硬件遍历层跳过灯具自身实例。无 Light 存储 / 无 ownerSlot ≥ 0 时表为空（不加任何标记、零行为变化）。
+	std::vector<uint8_t> fixtureSlots;
+	if (static_cast<const entt::registry&>(rg).storage<Light>() != nullptr)
+		rg.view<Light>().each([&](const Light& light) {
+			if (light.ownerSlot < 0)
+				return;
+			const auto slot = static_cast<uint32_t>(light.ownerSlot);
+			if (slot >= fixtureSlots.size())
+				fixtureSlots.resize(static_cast<size_t>(slot) + 1u, 0u);
+			fixtureSlots[slot] = 1u;
+		});
 	rg.view<MeshRef, Transform>().each([&](const MeshRef& meshRef, const Transform& tf) {
-		// 🔴 指定初始化（债-118：位置式聚合初始化让"同类型换序 / 字段改名 / 漏项"三件事全部
-		//    静默不红——objectSlot 与 assetId 同为 uint32_t，换序不报错也不响，只会把 BLAS 挂错实例）
+		// 指定初始化（债-118：位置式聚合初始化让"同类型换序 / 字段改名 / 漏项"三件事全部
+		// 静默不红——objectSlot 与 assetId 同为 uint32_t，换序不报错也不响，只会把 BLAS 挂错实例）
+		const bool isFixture = meshRef.objectSlot < fixtureSlots.size()
+			&& fixtureSlots[meshRef.objectSlot] != 0u;
 		instances.push_back(TlasInstanceDesc{
 			.objectSlot = meshRef.objectSlot,
 			.assetId = meshRef.asset,
 			// 复合在 double 域做（与光栅那份 `toRelativeModel` 同一个顺序：先转、减原点留给下游），
 			// 于是"TLAS 与光栅是否一致"这件事判的是真事实，而不是两份不同精度的实现之差。
 			.world = spin ? glm::dmat4(*spin) * tf.absolute : tf.absolute,
+			.instanceMask = isFixture ? kTlasMaskEmissiveFixture : kTlasMaskNormal,
 		});
 	});
 	return instances;

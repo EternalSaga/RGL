@@ -874,7 +874,7 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 		// 天空亮格与场景 authored 方向光的对账（只出声，不改任何一侧）。
 		warnIfSkyNeeSunMismatch(rtgiBake, configs.scene);
 		if (configs.runtime.rtgiEmissiveBake)
-			runRtgiEmissiveBake(vkDevice, vkResources, rtAssembly, registry, assetTable,
+			runRtgiEmissiveBake(vkDevice, vkResources, rtgiBake, rtAssembly, registry, assetTable,
 				uploaded, configs.runtime,
 				gridParamsFrom(registry.ctx().get<RtgiGridTuning>(), configs.runtime,
 					rtAssembly.rtOrigin()));

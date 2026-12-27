@@ -34,6 +34,25 @@ import rlstd;
 namespace RGL {
 
 /**
+ * TLAS 实例掩码的两枚**唯一取值**（SSOT；`rt_assembly` 的 `fillInstance` 与 shader
+ * `rtgi_di_visibility.slang` 的 `kDiVisibilityMask*` 同值对账）。
+ *
+ * 约定：**bit 1 = 自发光灯具实例**。
+ *  - `kTlasMaskNormal = 0xFD`：非灯具实例（bit1=0，其余位=1）。
+ *  - `kTlasMaskEmissiveFixture = 0x02`：自发光灯具实例（仅 bit1=1）。
+ *
+ * 既有全部光追 pass 用 `instanceMask = 0xFF`（全位），与两者相与都非 0 ⟹ 对它们 100% 透明；
+ * DI 灯具可见性射线用 `instanceMask = 0xFD`（bit1=0）即可在 TLAS 硬件遍历层直接跳过灯具
+ * 自身实例，不必对全场景开 `RAY_FLAG_FORCE_NO_OPAQUE` 把 99.2% 不透明几何也退回 shader 循环。
+ */
+export constexpr uint8_t kTlasMaskNormal = 0xFDu;
+export constexpr uint8_t kTlasMaskEmissiveFixture = 0x02u;
+static_assert(kTlasMaskNormal != 0u && kTlasMaskEmissiveFixture != 0u,
+	"两类实例掩码都必须与 0xFF 射线掩码相交（否则既有 pass 会漏掉该类实例）");
+static_assert((kTlasMaskNormal & kTlasMaskEmissiveFixture) == 0u,
+	"0xFD 射线掩码要跳过 0x02 灯具实例：两者 bit1 必须互斥");
+
+/**
  * 一枚 TLAS 实例的**输入**描述（装配层喂给 `RtAssembly::buildTlas` / `updateTlasInstances`）。
  *
  * 🔴 `world` 是**绝对空间**的 `Transform::absolute`（逐帧 refit 时是"本帧 spin 复合过的那份
@@ -61,6 +80,13 @@ export struct TlasInstanceDesc {
 	 * 逐位相同（门关 = 出厂锚不变）。
 	 */
 	uint64_t blasAddress = 0;
+	/**
+	 * TLAS 实例可见性掩码（`VkAccelerationStructureInstanceKHR::mask` 的输入值）。
+	 * 默认 `kTlasMaskNormal`：非自发光灯具实例；`collectTlasInstances` 把 `Light::ownerSlot`
+	 * 命中的那些槽标成 `kTlasMaskEmissiveFixture`。既有构造/单测不填时逐位安全（0xFD 与全仓
+	 * 其他 pass 的 0xFF 射线掩码相交）。
+	 */
+	uint8_t instanceMask = kTlasMaskNormal;
 };
 
 }  // namespace RGL

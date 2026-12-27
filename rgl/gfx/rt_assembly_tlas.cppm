@@ -94,7 +94,7 @@ void fillInstance(const TlasPlacedInstance& placed, vk::AccelerationStructureIns
 	// （`TlasRowMajor3x4` 就是那个成员的赋值接口，中间没有任何镜像 struct）。
 	out.transform.matrix = instanceTransformRowMajor(placed.world);
 	out.instanceCustomIndex = kTlasInstanceCustomIndex;
-	out.mask = kTlasInstanceMask;
+	out.mask = placed.instanceMask;
 	out.instanceShaderBindingTableRecordOffset = kTlasInstanceSbtRecordOffset;
 	out.flags = kTlasInstanceFlags;
 	out.accelerationStructureReference = placed.blasAddress;

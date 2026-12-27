@@ -25,6 +25,7 @@ import material_class;  // MaterialClass 具名谓词（材质类别收敛刀 A�
 import material_lobes;  // MaterialLobes 单点派生（W-A3b：本文件的 F0/漫反射基只从这里来）
 import material_transport;  // W-A3c-0：canonicalFromFields 共享字段映射
 import specular_field;  // C3d：统一场景镜面场唯一查询入口（binding 75..80；light/transparent/ssr_trace/water 同吃）
+import point_light_model;  // 点光距离衰减唯一实现（普通灯线性 / 自发光灯具有理平方反比）
 
 // env 参数（头区契约字段 SceneHeaderBlock::envParams.xy，scene.slang 共用读取面；本结构只是
 // 本地成对取值，无字节偏移）。名字与字段承自 env.slang 的同名结构——刀0 把**读取面**收进着色核
@@ -315,7 +316,8 @@ float pointShadowVisibility(StructuredBuffer<PointShadowWord> pointVisibility, u
 }
 
 // 直接光多灯循环（Phase 8 ③）：灯数组 = 运行期 storage buffer（lights.slang binding 24）；
-// point（type=1）线性衰减 1-dist/range、dir（type=0）无衰减。count=0 回落 @0 头单灯（无显式
+// point（type=1）距离衰减走 point_light_model 的唯一实现（普通灯线性、自发光灯具有理平方反比）、
+// dir（type=0）无衰减。count=0 回落 @0 头单灯（无显式
 // Light entity 的旧默认场景行为，保直接光不丢）。
 // 🔴 color 作**初值累加**（不是「返回直接光再相加」）——见文件头「累加次序是语义」。
 // shadowFactor 由调用方给（只乘**定向光**：太阳 CSM + contact shadow；环境光 IBL 无方向 → 不乘；
@@ -361,12 +363,12 @@ float3 shadeLights(StructuredBuffer<PointShadowWord> pointVisibility, uint2 pixe
             {
                 L = -gl.direction.xyz;
             }
-            else                    // 点光：指向光源，线性衰减 clamp(1 - dist/range)
+            else                    // 点光：指向光源，衰减 = point_light_model 唯一实现
             {
                 float3 toLight = gl.position.xyz - P;
                 float dist = length(toLight);
                 L = toLight / max(dist, 1e-4);
-                atten = gl.params.x > 0.0 ? saturate(1.0 - dist / gl.params.x) : 0.0;
+                atten = pointLightAttenuation(dist, gl.params.x, gl.params.z, gl.params.w > 0.5);
             }
             if (atten <= 0.0)
                 continue;

@@ -187,6 +187,12 @@ export struct TlasPlacedInstance {
 	 * `VUID-…-pInfos-12281` 允许引用为 0，但那是"空实例"的写法，不是本函数的漏填形态）。
 	 */
 	uint64_t blasAddress = 0;
+	/**
+	 * 该槽的实例可见性掩码（`TlasInstanceDesc::instanceMask` 原样透传；默认 `kTlasMaskNormal`）。
+	 * `fillInstance` 把它写进 `VkAccelerationStructureInstanceKHR::mask`；DI 可见性射线据此在
+	 * TLAS 硬件遍历层跳过自发光灯具实例。
+	 */
+	uint8_t instanceMask = kTlasMaskNormal;
 };
 
 /**
@@ -206,10 +212,12 @@ export using TlasRowMajor3x4 = std::array<std::array<float, 4>, 3>;
 export constexpr uint32_t kTlasInstanceCustomIndex = 0u;
 
 /**
- * 实例的可见性掩码：**全 1** = 任何射线过滤掩码都命中。
+ * 实例掩码的**全位**值（= 任何射线过滤掩码都命中）。
  *
- * 0 是"默认全剔"的物理形态——射线照发、一条不中，而画面照样是满的（刀 4 之前连这个都看不见）。
- * 射线侧的过滤层真要建，也从射线 `rayMask` 那侧建，不靠把实例掩码清零来"隐藏"几何。
+ * 注意实际填进 `VkAccelerationStructureInstanceKHR::mask` 的是 `TlasPlacedInstance::instanceMask`
+ * （默认 `kTlasMaskNormal = 0xFD`，自发光灯具为 `kTlasMaskEmissiveFixture = 0x02`；两枚常量的
+ * 唯一源头在 `rtgi_tlas_desc`）。本常量保留为「全 1」的位域对账基准：既有射线掩码 0xFF 与
+ * 0xFD / 0x02 相与都非 0 ⟹ 对全仓其他光追 pass 等价透明。
  */
 export constexpr uint32_t kTlasInstanceMask = 0xFFu;
 
@@ -307,7 +315,11 @@ export inline std::expected<std::vector<TlasPlacedInstance>, Error> placeTlasIns
 		// 🔴 double → float 的唯一收窄点（TLAS 实例矩阵只有 float 这一档）。减原点也在这里，
 		// 且用的是全仓唯一入口（double 域减完才收窄——自己写 `glm::vec3(desc.world[3]) - origin`
 		// 就把大数先塞进 float32，等于把相对坐标的精度收益退掉一半）。
-		placed[desc.objectSlot] = TlasPlacedInstance{toRelative(desc.world, origin), address};
+		placed[desc.objectSlot] = TlasPlacedInstance{
+			.world = toRelative(desc.world, origin),
+			.blasAddress = address,
+			.instanceMask = desc.instanceMask,
+		};
 	}
 	// 空洞检查放在填完之后：哨兵 0 恰好就是"没被任何实例认领的槽"。
 	for (uint32_t slot = 0; slot < slotCount; ++slot)

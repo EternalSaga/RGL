@@ -29,6 +29,8 @@ struct RtgiEmissiveBake::Impl {
 	bool linearFilterable = false;
 	std::optional<vk::raii::ShaderEXT> shader;
 	std::vector<VmaImage> images;
+	/** 烘焙读回的 SH9 cell 镜像（cell 布局；装配层并入主体体场用）。 */
+	std::vector<float> fieldCells;
 	uint32_t tlasSlot = 0u, emitterSlot = 0u, cellSlot = 0u, planeSlot = 0u;
 
 	Impl(DeviceContext& d, Resources& r) : device(d), resources(r), enabled(d.rtgiEnabled()) {}
@@ -479,6 +481,9 @@ std::expected<void, Error> RtgiEmissiveBake::run(const RtgiEmissiveBakeInput& in
 				*buffers, self.images, cellBytes); !d)
 			return d;
 		(void)(*buffers)[3].invalidate();  // 债-225：GPU_TO_CPU 非 coherent，读回前失效
+		self.fieldCells.resize(static_cast<size_t>(cellBytes) / sizeof(float));
+		std::memcpy(self.fieldCells.data(), (*buffers)[3].getMappedData(),
+			static_cast<size_t>(cellBytes));
 		const uint32_t nonzero = countNonzeroEmissiveProbes((*buffers)[3], probeCount);
 		const auto props = self.device.getPhysicalDevice().getFormatProperties(
 			vk::Format::eR32G32B32A32Sfloat);
@@ -505,6 +510,10 @@ std::expected<void, Error> RtgiEmissiveBake::run(const RtgiEmissiveBakeInput& in
 
 bool RtgiEmissiveBake::consumable() const {
 	return impl->initialized && impl->linearFilterable;
+}
+
+const std::vector<float>& RtgiEmissiveBake::fieldCells() const {
+	return impl->fieldCells;
 }
 
 RtgiEmissiveBake::RtgiEmissiveBake(DeviceContext& device, Resources& resources)

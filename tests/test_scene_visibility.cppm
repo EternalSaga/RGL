@@ -235,9 +235,15 @@ TEST_CASE("point_shadow 策略变体：RT 多 SSP 走共享几何，旧 8 射线
 	// 像素坐标是两种旋转的唯一来源（不再另传种子）。
 	CHECK(src.find("pointShadowRtRotation(pointShadowRtPixelSeed(pixel))") != std::string::npos);
 
-	// 共享几何 = 纯函数（无 binding/push/帧号 ⟹ 同输入同输出）。
+	// 共享几何 = 纯函数（无 binding/push；帧号只作为 pointShadowRtFrameRotation 的显式入参，
+	// 同输入同输出 ⟹ 确定性硬判据）。前向静态相位函数仍不吃帧号。
 	CHECK(rt.find("[[vk::binding") == std::string::npos);
-	CHECK(rt.find("frameIndex") == std::string::npos);
+	CHECK(rt.find("push") == std::string::npos);
+	CHECK(rt.find("float pointShadowRtFrameRotation(uint2 pixel, uint frameIndex)")
+		!= std::string::npos);
+	CHECK(rt.find("frac(base + float(frameIndex) * 0.61803398875) * 6.28318530718")
+		!= std::string::npos);
+	CHECK(rt.find("float pointShadowRtRotation(uint seed)") != std::string::npos);
 	CHECK(rt.find("kPointShadowRtGoldenAngle = 2.39996323") != std::string::npos);
 	CHECK(rt.find("sinTheta = min(radius / max(dist, 1e-4), 0.999)") != std::string::npos);
 	CHECK(rt.find("sqrt((float(s) + 0.5) / float(max(ssp, 1u)))") != std::string::npos);

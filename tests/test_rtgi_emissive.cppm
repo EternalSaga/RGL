@@ -235,3 +235,50 @@ TEST_CASE("rtgi.emissive_bake：scene data reservedGi0.x = 消费门，默认 +0
 	fillRtgiParams(on, t, glm::dvec3(0.0), glm::dvec3(0.0), false);
 	CHECK(on.sceneData.reservedGi0 == glm::vec4{1.0f, 0.0f, 0.0f, 0.0f});
 }
+
+TEST_CASE("rtgi.emissive：reservedGi0.y = 主表面抑制位（仅当烘焙可消费且灯具点光导出）") {
+	// 烘焙门关（x=0）⟹ 即使场景开 emissive_fixture_lights，y 也必须为 0（主表面门本来就关）。
+	FrameDrawList bakeOff;
+	RtgiGridTuning bakeOffT{};
+	bakeOffT.emissiveFixtureLights = true;
+	fillRtgiParams(bakeOff, bakeOffT, glm::dvec3(0.0), glm::dvec3(0.0), false);
+	CHECK(bakeOff.sceneData.reservedGi0 == glm::vec4{0.0f, 0.0f, 0.0f, 0.0f});
+	// 灯具点光门关（emissive_fixture_lights=false）⟹ 无真实点光可双计，y=0（旧行为逐位不变）。
+	FrameDrawList fixtureOff;
+	RtgiGridTuning fixtureOffT{};
+	fixtureOffT.emissiveBakeConsume = true;
+	fillRtgiParams(fixtureOff, fixtureOffT, glm::dvec3(0.0), glm::dvec3(0.0), false);
+	CHECK(fixtureOff.sceneData.reservedGi0 == glm::vec4{1.0f, 0.0f, 0.0f, 0.0f});
+	// 两者同时为真 ⟹ 主表面抑制位亮起（x=1 仍保留给次级 GI 弹射的自发光场消费门）。
+	FrameDrawList both;
+	RtgiGridTuning bothT{};
+	bothT.emissiveBakeConsume = true;
+	bothT.emissiveFixtureLights = true;
+	fillRtgiParams(both, bothT, glm::dvec3(0.0), glm::dvec3(0.0), false);
+	CHECK(both.sceneData.reservedGi0 == glm::vec4{1.0f, 1.0f, 0.0f, 0.0f});
+	CHECK_FALSE(std::signbit(both.sceneData.reservedGi0.y));
+}
+
+TEST_CASE("rtgi.emissive：reservedGi0.w = 自发光场已并入主体体场位（默认 0）") {
+	FrameDrawList off;
+	RtgiGridTuning t{};
+	t.emissiveBakeConsume = true;
+	fillRtgiParams(off, t, glm::dvec3(0.0), glm::dvec3(0.0), false);
+	CHECK(off.sceneData.reservedGi0 == glm::vec4{1.0f, 0.0f, 0.0f, 0.0f});
+	FrameDrawList on;
+	t.volumeIncludesEmissive = true;
+	fillRtgiParams(on, t, glm::dvec3(0.0), glm::dvec3(0.0), false);
+	CHECK(on.sceneData.reservedGi0 == glm::vec4{1.0f, 0.0f, 0.0f, 1.0f});
+	CHECK_FALSE(std::signbit(on.sceneData.reservedGi0.w));
+}
+
+TEST_CASE("rtgi：reservedGi0.z = 命中面对接灯数组无有效非灯具灯（默认 0）") {
+	FrameDrawList off;
+	RtgiGridTuning t{};
+	fillRtgiParams(off, t, glm::dvec3(0.0), glm::dvec3(0.0), false);
+	CHECK(off.sceneData.reservedGi0 == glm::vec4{0.0f, 0.0f, 0.0f, 0.0f});
+	FrameDrawList on;
+	fillRtgiParams(on, t, glm::dvec3(0.0), glm::dvec3(0.0), false, /*hitDirectLightsEmpty=*/true);
+	CHECK(on.sceneData.reservedGi0 == glm::vec4{0.0f, 0.0f, 1.0f, 0.0f});
+	CHECK_FALSE(std::signbit(on.sceneData.reservedGi0.z));
+}

@@ -1296,6 +1296,17 @@ export class RtgiBake {
 	[[nodiscard]] bool consumable() const;
 
 	/**
+	 * 把另一张**同尺寸**静态烘焙场的 9 枚 SH 系数平面并入主体体场（启动期一次性）。
+	 * SH9 辐照度线性：SH9(c_vol, N) + SH9(c_emissive, N) ≡ SH9(c_vol + c_emissive, N)。
+	 * 源场本体不动；主体 `planes` 相加后经同一路径重装 9 枚 3D 纹理。
+	 * @param planes `packGridFieldPlanes` 产物（长度须 = 9 × probeCount × 4）
+	 * @param sourceParams 来源场网格参数（resX/Y/Z 须与主体一致）
+	 * @return Error = 未烘焙 / 已合并过 / 尺寸不一致 / 上传或提交失败
+	 */
+	[[nodiscard]] std::expected<void, Error> mergeFieldPlanes(std::span<const float> planes,
+		const RtgiGridParams& sourceParams);
+
+	/**
 	 * 实时 trace 需要的三枚烘焙堆槽（TLAS / 颜色表 / 天空细面表，语义见 `RtgiTraceSlots`）。
 	 *
 	 * @return 有值 = 烘焙已 `run` 且 `prepare` 成功（槽号有效、描述符已写）；

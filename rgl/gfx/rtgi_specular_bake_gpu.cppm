@@ -38,6 +38,7 @@ export struct SpecularBakeBufferSizes {
 	vk::DeviceSize skyUnoccBytes = 0;
 	vk::DeviceSize lightBytes = 0;
 	vk::DeviceSize lightHeaderBytes = 0;
+	vk::DeviceSize paramsBlockBytes = 0;
 	vk::DeviceSize counterBytes = 0;
 	vk::DeviceSize probeFlagsBytes = 0;
 	vk::DeviceSize headerBytes = 0;
@@ -47,7 +48,7 @@ export struct SpecularBakeBufferSizes {
 export struct SpecularBakeBuffers {
 	VmaBuffer probes, colors, instances, masks, maskStats, wet;
 	VmaBuffer skyBase, skyCells, skyUnocc;
-	VmaBuffer lights, lightHeader;
+	VmaBuffer lights, lightHeader, rtgiParams;
 	VmaBuffer counter, probeFlags, header;
 };
 
@@ -98,6 +99,7 @@ export SpecularBakeBufferSizes specularBakeBufferSizes(const RtgiBakeInput& inpu
 	s.skyUnoccBytes = sizeof(RtgiProbeGridPlaneTexel) * n(static_cast<uint32_t>(sky.unocc.size()));
 	s.lightBytes = sizeof(GpuLight) * n(lightCount);
 	s.lightHeaderBytes = sizeof(SceneHeaderBlock);
+	s.paramsBlockBytes = sizeof(RtgiParamsBlock);
 	s.counterBytes = 4u * sizeof(RtgiProbeGridCounter);
 	s.probeFlagsBytes = sizeof(uint32_t) * n(probeCount);
 	s.headerBytes = sizeof(SceneRadianceFieldHeader);
@@ -139,6 +141,7 @@ export std::expected<SpecularBakeMemory, Error> allocateSpecularBakeMemory(
 		{&m.buffers.skyUnocc, s.skyUnoccBytes, storage, "rtgi.specular/skyunocc"},
 		{&m.buffers.lights, s.lightBytes, storage, "rtgi.specular/lights"},
 		{&m.buffers.lightHeader, s.lightHeaderBytes, uniform, "rtgi.specular/lightheader"},
+		{&m.buffers.rtgiParams, s.paramsBlockBytes, uniform, "rtgi.specular/rtgiparams"},
 		{&m.buffers.counter, s.counterBytes, storage, "rtgi.specular/counter"},
 		{&m.buffers.probeFlags, s.probeFlagsBytes, storage, "rtgi.specular/probeflags"},
 		{&m.buffers.header, s.headerBytes, storage, "rtgi.specular/header"},

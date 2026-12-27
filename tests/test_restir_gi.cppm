@@ -4666,17 +4666,41 @@ TEST_CASE("默认档对账：出厂即「带时域 + 带天空 NEE」") {
 // ── DI Stage 1 灯采样契约的源树判据（不跑 GPU 也要红）────────────────────────────────────
 TEST_CASE("DI 灯采样源树契约：本仓线性衰减 / 方向光远处点 / target 必须过 BRDF") {
 	const std::string di = stripComments(readShader("rtgi_di_light.slang"));
+	const std::string plm = stripComments(readShader("point_light_model.slang"));
 	CHECK_MESSAGE(!di.empty(), "读不到 rtgi_di_light.slang");
+	CHECK_MESSAGE(!plm.empty(), "读不到 point_light_model.slang");
 
 	// ① 三条 function 都在（点光 / 方向光 / target）。
 	CHECK(di.find("DiLightSample diSamplePointLight(") != std::string::npos);
 	CHECK(di.find("DiLightSample diSampleDirectionalLight(") != std::string::npos);
 	CHECK(di.find("float diLightTargetPdf(") != std::string::npos);
-	// ② 点光必须是**本仓线性衰减**，不是常见的 flux/d²（规格 §2.6 刻意不同）。反向两半都判：
-	//    `1/(dist*dist)` 与 `flux` 都不许出现。
-	CHECK(di.find("1.0 - dist / max(light.range, 1e-6)") != std::string::npos);
+	// ② 点光衰减**只走 point_light_model 的唯一实现**（普通灯线性、自发光灯具有理平方反比）。
+	//    rtgi_di_light 自己不许再抄一份衰减算术（旧 `1.0 - dist/max(light.range,1e-6)` 已删）。
+	CHECK(di.find("import point_light_model;") != std::string::npos);
+	CHECK(di.find("pointLightAttenuation(dist, light.range, light.radius, light.isFixture)")
+		!= std::string::npos);
+	CHECK(di.find("1.0 - dist / max(light.range, 1e-6)") == std::string::npos);
 	CHECK(di.find("dist * dist") == std::string::npos);
 	CHECK(di.find("flux") == std::string::npos);
+	// 普通合成点光分支逐位不变 + fixture 走物理平方反比与平滑窗（唯一实现锚）。
+	CHECK(plm.find("if (!isFixture)") != std::string::npos);
+	CHECK(plm.find("return saturate(1.0 - dist / range);") != std::string::npos);
+	CHECK(plm.find("const float rEff = max(radius, 0.15);") != std::string::npos);
+	CHECK(plm.find("return (w * w) / (4.0 * (dist * dist + rEff * rEff));") != std::string::npos);
+	CHECK(plm.find("[[vk::binding") == std::string::npos);  // 零绑定 leaf
+	CHECK(plm.find("import lights;") == std::string::npos);  // 不引 binding 24
+	CHECK(plm.find("uint pointLightSkipInstance(float4 params)") != std::string::npos);
+	CHECK(plm.find("return params.w > 0.5 ? uint(params.w) - 1u : 0xFFFFFFFFu;")
+		!= std::string::npos);
+	// 三个消费者都只调同一函数，不再各写一份衰减式（pbr / hit_lighting / DI）。
+	for (const char* shaderName : {"pbr.slang", "rtgi_hit_lighting.slang"}) {
+		const std::string src = stripComments(readShader(shaderName));
+		INFO("shader = " << shaderName);
+		CHECK_MESSAGE(!src.empty(), "读不到 " << shaderName);
+		CHECK(src.find("import point_light_model;") != std::string::npos);
+		CHECK(src.find("pointLightAttenuation(dist, gl.params.x, gl.params.z,") != std::string::npos);
+		CHECK(src.find("gl.params.x > 0.0 ? saturate(1.0 - dist / gl.params.x)") == std::string::npos);
+	}
 	// ③ 方向光的远处点常量与 toLight 方向（+ 点光法向指向接收面）。
 	CHECK(di.find("kDiDistantLightDistance = 1.0e7") != std::string::npos);
 	CHECK(di.find("s.position = P + toLight * kDiDistantLightDistance;") != std::string::npos);
@@ -4688,6 +4712,99 @@ TEST_CASE("DI 灯采样源树契约：本仓线性衰减 / 方向光远处点 / 
 	CHECK(di.find("restirGiLuminance(") != std::string::npos);
 	CHECK(di.find("restirGiLuminance(sample.radiance)") == std::string::npos);
 	CHECK(di.find("normalize(sample.position - P)") != std::string::npos);
+	// ⑥ 单一构造辅助：四个 DI pass 都经 diLightFromGpuFields（radius / isFixture 不手抄漏传）。
+	CHECK(di.find("DiLight diLightFromGpuFields(") != std::string::npos);
+	CHECK(di.find("light.radius = params.z;") != std::string::npos);
+	CHECK(di.find("light.isFixture = params.w > 0.5;") != std::string::npos);
+	for (const char* passName : {"rtgi_di_initial.comp.slang", "rtgi_di_temporal.comp.slang",
+	         "rtgi_di_spatial.comp.slang", "rtgi_di_final.comp.slang"}) {
+		const std::string src = stripComments(readShader(passName));
+		INFO("pass = " << passName);
+		CHECK_MESSAGE(!src.empty(), "读不到 " << passName);
+		CHECK(src.find("diLightFromGpuFields(") != std::string::npos);
+		CHECK(src.find("light.range = ") == std::string::npos);
+	}
+}
+
+// ── 2026-12-27：DI 可见性射线 SSOT / 逐帧旋转 / 真均值爬坡 / 主表面自发光抑制位 ───────────
+TEST_CASE("DI 可见性射线 SSOT + 帧旋转 + 真均值累积 + reservedGi0.y 抑制位：源树判据") {
+	const std::string di = stripComments(readShader("rtgi_di_initial.comp.slang"));
+	const std::string fin = stripComments(readShader("rtgi_di_final.comp.slang"));
+	const std::string vis = stripComments(readShader("rtgi_di_visibility.slang"));
+	const std::string rt = stripComments(readShader("point_shadow_rt.slang"));
+	const std::string rtgi = stripComments(readShader("rtgi.slang"));
+	const std::string vol = stripComments(readShader("rtgi_volume_field.slang"));
+	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_di_impl.cppm"));
+	const bool allRead = !di.empty() && !fin.empty() && !vis.empty() && !rt.empty()
+		&& !rtgi.empty() && !vol.empty() && !impl.empty();
+	CHECK_MESSAGE(allRead, "读不到受检 shader / 节点体");
+
+	// ① 可见性射线唯一实现：零绑定；单步硬件快路径（FORCE_OPAQUE|ACCEPT_FIRST_HIT）+
+	//    灯具实例掩码（TLAS 硬件层跳过 0x02 实例），不再有 FORCE_NO_OPAQUE / 候选循环。
+	CHECK(vis.find("float diTraceVisibilityRay(RaytracingAccelerationStructure tlas,")
+		!= std::string::npos);
+	CHECK(vis.find("static const uint kDiVisibilityMaskAll = 0xFFu;") != std::string::npos);
+	CHECK(vis.find("static const uint kDiVisibilityMaskSkipFixtures = 0xFDu;")
+		!= std::string::npos);
+	CHECK(vis.find("static const uint kDiRayFlagsOpaqueTerminate = RAY_FLAG_FORCE_OPAQUE"
+		" | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;") != std::string::npos);
+	CHECK(vis.find("const uint mask = (skipInstance == 0xFFFFFFFFu)") != std::string::npos);
+	CHECK(vis.find("? kDiVisibilityMaskAll") != std::string::npos);
+	CHECK(vis.find(": kDiVisibilityMaskSkipFixtures;") != std::string::npos);
+	CHECK(vis.find("RayQuery<kDiRayFlagsOpaqueTerminate> q;") != std::string::npos);
+	CHECK(vis.find("q.TraceRayInline(tlas, kDiRayFlagsOpaqueTerminate, mask, rd);")
+		!= std::string::npos);
+	CHECK(vis.find("q.Proceed();") != std::string::npos);
+	CHECK(vis.find("q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0")
+		!= std::string::npos);
+	CHECK(vis.find("FORCE_NO_OPAQUE") == std::string::npos);
+	CHECK(vis.find("while (q.Proceed())") == std::string::npos);
+	CHECK(vis.find("CandidateInstanceIndex") == std::string::npos);
+	CHECK(vis.find("[[vk::binding") == std::string::npos);  // 零绑定
+	// 两个消费者同源：initial 有效性射线 + final 两条腿都调它，final 不再自带本地实现。
+	CHECK(di.find("import rtgi_di_visibility;") != std::string::npos);
+	CHECK(di.find("selectedSkipInstance = pointLightSkipInstance(g.params);") != std::string::npos);
+	CHECK(di.find("diTraceVisibilityRay(g_tlas, sceneToRtSpace(P), L, kDiRayTMin, rayTMax,")
+		!= std::string::npos);
+	CHECK(di.find("selectedSkipInstance) < 0.5;") != std::string::npos);
+	CHECK(di.find("TraceRayInline(") == std::string::npos);
+	CHECK(fin.find("import rtgi_di_visibility;") != std::string::npos);
+	CHECK(fin.find("diPointVisibilityRay") == std::string::npos);
+	CHECK(fin.find("TraceRayInline(") == std::string::npos);
+	CHECK(fin.find("pointLightSkipInstance(g.params)") != std::string::npos);
+
+	// ② 多 SSP 逐帧确定性旋转：pointShadowRtFrameRotation 只住 point_shadow_rt；
+	//    rtgi_di_final 策略腿吃 push.frameIndex；节点体填当前帧号；旧的固定相位不许留在 final。
+	CHECK(rt.find("float pointShadowRtFrameRotation(uint2 pixel, uint frameIndex)")
+		!= std::string::npos);
+	CHECK(rt.find("frac(base + float(frameIndex) * 0.61803398875) * 6.28318530718")
+		!= std::string::npos);
+	CHECK(rt.find("float pointShadowRtRotation(uint seed)") != std::string::npos);
+	CHECK(fin.find("pointShadowRtFrameRotation(pixel, push.frameIndex)") != std::string::npos);
+	CHECK(fin.find("pointShadowRtRotation(pointShadowRtPixelSeed(pixel))") == std::string::npos);
+	CHECK(fin.find("uint frameIndex;") != std::string::npos);
+	CHECK(impl.find(".frameIndex = frameIndex,") != std::string::npos);
+
+	// ③ 真均值爬坡：历史 .a = 长度；双线性同时加权 rgb 与 .a；alpha = 1/newLen；上限 256。
+	CHECK(fin.find("static const float kDiAccumMaxLen = 256.0;") != std::string::npos);
+	CHECK(fin.find("kDiAccumAlpha") == std::string::npos);
+	CHECK(fin.find("accLen += w * h.a;") != std::string::npos);
+	CHECK(fin.find("return float4(acc / wsum, accLen / wsum);") != std::string::npos);
+	CHECK(fin.find("float outLen = 1.0;") != std::string::npos);
+	CHECK(fin.find("const float effPrevLen = hist.a * hw;") != std::string::npos);
+	CHECK(fin.find("const float newLen = min(effPrevLen + 1.0, kDiAccumMaxLen);")
+		!= std::string::npos);
+	CHECK(fin.find("const float alpha = 1.0 / newLen;") != std::string::npos);
+	CHECK(fin.find("outLen = newLen;") != std::string::npos);
+	CHECK(fin.find("g_out[p] = float4(max(outColor, float3(0.0, 0.0, 0.0)), outLen);")
+		!= std::string::npos);
+
+	// ④ 主表面自发光烘焙抑制位：BakeReady 吃 y，FieldReady 仍只看 x（次级 GI 弹射保留）。
+	CHECK(vol.find("export bool rtgiEmissiveFieldReady()") != std::string::npos);
+	CHECK(vol.find("return readRtgiParams().reservedGi0.x > 0.5;") != std::string::npos);
+	CHECK(rtgi.find("return rtgiEmissiveFieldReady() && readRtgiParams().reservedGi0.y < 0.5;")
+		!= std::string::npos);
+	CHECK(vol.find("reservedGi0.y") == std::string::npos);
 }
 
 
@@ -6729,12 +6846,16 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(di.find("stream.CountCandidate();") != std::string::npos);
 	// RIS 的权重算式（target ÷ 源密度）现在住在 leaf 的 `MergeRaw` 里；本文件只交参数。
 	CHECK(di.find("stream.MergeRaw(src, random, target, selectionPdf, 1.0)") != std::string::npos);
-	CHECK(di.find("TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xFFu, rd)") != std::string::npos);
+	// 初始样本有效性射线走 SSOT（rtgi_di_visibility），本文件不再自己 RayQuery/TraceRayInline。
+	CHECK(di.find("import rtgi_di_visibility;") != std::string::npos);
+	CHECK(di.find("diTraceVisibilityRay(") != std::string::npos);
+	CHECK(di.find("TraceRayInline(") == std::string::npos);
+	CHECK(di.find("RayQuery<") == std::string::npos);
 	// 🔴 射线仍在（样本有效性验证），但**不存可见性**：命中 ⟹ 保候选数、清样本（规格 §4.1）。
 	CHECK(di.find("bool occluded = false;") != std::string::npos);
 	CHECK(di.find("if (occluded)") != std::string::npos);
 	CHECK(di.find("r.visibility") == std::string::npos);
-	CHECK(di.find("visibility") == std::string::npos);
+	CHECK(di.find("diReservoirStoreVisibility") == std::string::npos);
 	// initial 不碰 `age`（零初始化给的 0 就是"样本年龄 0"）。
 	CHECK(di.find("r.age =") == std::string::npos);
 	// 命中那一支：交一条**只有候选数**的 reservoir（`M` 保留、样本四格与 `age` 全 0），且在
@@ -7207,12 +7328,13 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(fin.find("restirGiBrdfTimesNoL(N, V, L, material)") != std::string::npos);
 	// 🔴 2026-11-13：可见性复用整套删除（判决 = scope cut，规格 §9 第 31 行）。
 	// 正向锚点 = "每帧无条件追一根"；反向锚点 = 复用分支/store/阈值常量/push 字段一个不留。
-	// I2 Phase 2 起本文件有两条腿（编译期 #ifdef 门）：legacy 单射线 + 策略多 SSP。两条腿
-	// 各恰好一条 TraceRayInline/RayQuery ⟹ 全局 2；下面按预处理段分别再钉一次，防"只删一条腿"。
-	const auto traceAt = fin.find("TraceRayInline(");
-	REQUIRE(traceAt != std::string::npos);
-	CHECK(countOf(fin, "TraceRayInline(") == 2);
-	CHECK(countOf(fin, "RayQuery<") == 2);
+	// I2 Phase 2 起本文件有两条腿（编译期 #ifdef 门）：legacy 单射线 + 策略多 SSP。
+	// 2026-12-27 起射线本体收进 `rtgi_di_visibility.slang::diTraceVisibilityRay`（与 initial 同源），
+	// 本文件零 TraceRayInline/RayQuery；两条腿各自只调共享函数一次/一组。
+	CHECK(fin.find("import rtgi_di_visibility;") != std::string::npos);
+	CHECK(countOf(fin, "TraceRayInline(") == 0);
+	CHECK(countOf(fin, "RayQuery<") == 0);
+	CHECK(fin.find("diPointVisibilityRay") == std::string::npos);
 	{
 		const auto policyAt = fin.rfind("#ifdef POINT_SHADOW_POLICY");
 		const auto elseAt = fin.rfind("#else");
@@ -7223,13 +7345,13 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 		REQUIRE(policyAt < elseAt);
 		const std::string policyLast = fin.substr(policyAt, elseAt - policyAt);
 		const std::string legacyLast = fin.substr(elseAt, endifAt - elseAt);
-		// legacy 腿 = 原单射线契约原样（每帧一根、RayQuery<RAY_FLAG_NONE>、committed 判据）。
-		CHECK(countOf(legacyLast, "TraceRayInline(") == 1);
-		CHECK(countOf(legacyLast, "RayQuery<") == 1);
-		CHECK(legacyLast.find("q.Proceed();") != std::string::npos);
-		CHECK(legacyLast.find("COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0") != std::string::npos);
-		// 策略腿 = 点光分支调策略入口、方向光仍是同一根单射线；几何/决策细节在下面 policyFn 段。
+		// legacy 腿 = 单射线走同源函数，且点光也跳过灯具自身 ownerSlot。
+		CHECK(countOf(legacyLast, "diTraceVisibilityRay(") == 1);
+		CHECK(legacyLast.find("pointLightSkipInstance(g.params)") != std::string::npos);
+		CHECK(countOf(legacyLast, "RayQuery<") == 0);
+		// 策略腿 = 点光分支调策略入口、方向光调同一根共享单射线；几何/决策在下面 policyFn 段。
 		CHECK(policyLast.find("diPointVisibilityPolicy(") != std::string::npos);
+		CHECK(policyLast.find("diTraceVisibilityRay(") != std::string::npos);
 		// 像素坐标（旋转种子）由策略函数内部取：调用点传 tid.xy，不再预先 hash。
 		CHECK(policyLast.find("tid.xy") != std::string::npos);
 	}
@@ -7274,7 +7396,9 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 		// EVSSM 腿 = 可用性查询 + 共享采样器；没有自己的循环（只有 SSP 平均那一个循环）。
 		CHECK(policyFn.find("pointShadowEvssmLightAvailable(lightIndex)") != std::string::npos);
 		CHECK(policyFn.find("samplePointEvssm(lightIndex, P, N, pixel)") != std::string::npos);
-		CHECK(policyFn.find("pointShadowRtPixelSeed(pixel)") != std::string::npos);
+		// 逐帧确定性旋转（帧号推进）替代旧的像素固定相位。
+		CHECK(policyFn.find("pointShadowRtFrameRotation(pixel, push.frameIndex)")
+			!= std::string::npos);
 		CHECK(countOf(policyFn, "for (") == 1);
 		const auto evssmAt = policyFn.find("kPointShadowBackendEvssm");
 		// 分支区 = 到 RT SSP 腿的第一个语句（`const float radius`）为止，不靠分号切片
@@ -7284,7 +7408,7 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 		REQUIRE(evssmEnd != std::string::npos);
 		const std::string evssmArm = policyFn.substr(evssmAt, evssmEnd - evssmAt);
 		// 未入图集的面仍然恰好一根回退射线（不丢灯、不空实现）；入图集恰好一次采样。
-		CHECK(countOf(evssmArm, "diPointVisibilityRay(") == 1);
+		CHECK(countOf(evssmArm, "diTraceVisibilityRay(") == 1);
 		CHECK(countOf(evssmArm, "samplePointEvssm(") == 1);
 		CHECK(countOf(evssmArm, "pointShadowEvssmLightAvailable(") == 1);
 	}

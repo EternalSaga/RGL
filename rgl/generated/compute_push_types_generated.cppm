@@ -381,11 +381,13 @@ namespace RGL {
         uint32_t fullH;
         uint32_t historyValid;
         float historyWeight;
+        uint32_t frameIndex;
     };
-    static_assert(sizeof(RtgiDiFinalPush) == 16, "Size of C++ struct RtgiDiFinalPush does not match shader reflection!");
+    static_assert(sizeof(RtgiDiFinalPush) == 20, "Size of C++ struct RtgiDiFinalPush does not match shader reflection!");
     static_assert(offsetof(RtgiDiFinalPush, fullH) == 4, "Field RtgiDiFinalPush.fullH offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiDiFinalPush, historyValid) == 8, "Field RtgiDiFinalPush.historyValid offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiDiFinalPush, historyWeight) == 12, "Field RtgiDiFinalPush.historyWeight offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiDiFinalPush, frameIndex) == 16, "Field RtgiDiFinalPush.frameIndex offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiDiInitialPush {
         uint32_t fullW;
