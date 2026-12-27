@@ -12,6 +12,9 @@ return {
     -- 真实自发光图元自动导出为点光（位置/色度/半径/通量来自发光几何+emissiveTexture，
     -- 非手写合成灯位）；点光阴影走 shadow.lua 的 rt_ssp（多 SSP 光追）。
     emissive_fixture_lights = true,
+    -- 灯具点光线性衰减范围（米）：`emissive_fixture_lights = true` 时必填（正有限数），
+    -- 漏写直接拒启动，无隐式缺省值。
+    emissive_fixture_range = 9.0,
     -- 本场景自发光场与导出灯具点光的共同辐射亮度倍率（exterior 仍用 runtime.lua 的 1500）。
     rtgi_emissive_scale = 600.0,
     spin = false,

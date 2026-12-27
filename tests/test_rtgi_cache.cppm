@@ -24,7 +24,7 @@ module;
  *
  * ## 期望值出处（独立于被测实现）
  *  - FNV-1a 64 公开向量：`"abc"` = `0xe71fa2190541574b`（FNV 规范 / 标准向量），空串 = 偏移基准；
- *  - 键 golden：按声明的小端逐字段序列化契约，用独立 Python 参考脚本一次算出 14 组哈希与总键
+ *  - 键 golden：按声明的小端逐字段序列化契约，用独立 Python 参考脚本一次算出 15 组哈希与总键
  *    （不调被测码）；组偏移/版本常量同样钉在契约上；
  *  - 头部偏移（magic@0/版本@8/头长@12/keyHash@16/payloadBytes@24/payloadHash@32/形状@40../
  *    groups@72）来自 `rtgi_bake.cppm` 的磁盘契约，测试用自己的一份 poke/read，不 import 实现。
@@ -100,6 +100,8 @@ RtgiGridCacheKeyMeta baseMeta() {
 		.specularBoxShaderSize = 6000u,
 		.specularPrefilterShaderHash = 0x5555555555555555ull,
 		.specularPrefilterShaderSize = 7000u,
+		.emissiveShaderContentHash = 0x6666666666666666ull,
+		.emissiveShaderContentSize = 8000u,
 	};
 }
 
@@ -153,6 +155,7 @@ RtgiBakeInput baseInput() {
 	in.specularMipCount = 5u;
 	in.specularRaysPerTexel = 1u;
 	in.specularPrefilterSamples = 128u;
+	in.specularMaxProbes = 682u;
 	in.rtOrigin = glm::dvec3{10.0, 20.0, 30.0};
 	in.tMax = 42.0f;
 	in.skyHdrPath = "env/test.hdr";
@@ -177,6 +180,16 @@ RtgiBakeInput baseInput() {
 	in.wetBake.ssr.roughCutoff = 0.42f;
 	in.wetBake.sceneRadius = 12.5f;
 	in.wetBake.wetSceneAnchor = glm::dvec3{1.5, -2.0, 3.25};
+	// 方案 A：Emissive 组（开关/scale/range + 逐样本全字段）。
+	in.emissiveEnabled = true;
+	in.emissiveScale = 3.0f;
+	in.emissiveRange = 12.0f;
+	in.emissiveSamples = {RtgiEmissiveSample{
+		.posX = 1.5f, .posY = 2.5f, .posZ = 3.5f,
+		.normalX = 0.0f, .normalY = 1.0f, .normalZ = 0.0f,
+		.colorR = 0.75f, .colorG = 0.5f, .colorB = 0.25f,
+		.area = 0.5f,
+	}};
 	return in;
 }
 
@@ -273,20 +286,26 @@ TEST_CASE("rtgi grid cache：FNV 字折叠公开向量 + 分块链式等于整�
 		RGL::kRtgiHashOffsetBasis)) == whole);
 }
 
-TEST_CASE("rtgi grid cache：键 golden 已知答案（14 组哈希 + 总键，独立参考值）") {
+TEST_CASE("rtgi grid cache：键 golden 已知答案（15 组哈希 + 总键，独立参考值）") {
 	const RtgiBakeInput in = baseInput();
 	const auto meta = baseMeta();
 	const RtgiGridCacheKey key = RGL::rtgiGridCacheKey(in, meta);
+	// 契约常量：15 组（Emissive=14）、头 200B（72 + 15×8 + 8）、格式 v5 / 烘焙口径 v6。
+	CHECK(RGL::kRtgiGridCacheGroupCount == 15u);
+	CHECK(static_cast<uint32_t>(RtgiGridCacheGroup::Emissive) == 14u);
+	CHECK(RGL::kRtgiGridCacheHeaderBytes == 200u);
+	CHECK(RGL::kRtgiGridCacheFormatVersion == 5u);
+	CHECK(RGL::kRtgiGridCacheBakerVersion == 6u);
 	const std::array<uint64_t, RGL::kRtgiGridCacheGroupCount> expected = {
-		0x1de6a9109baa58a4ull, 0x8fa1b107acba600aull, 0x80d4f9142820037dull,
+		0x109a47df96d0ebc2ull, 0x8fa1b107acba600aull, 0x80d4f9142820037dull,
 		0x2a572307b4e88e77ull, 0x62644277a605f8a0ull, 0xd6a3e19e68a96bf0ull,
 		0xd2aa996d6718bf8cull, 0x0fac5e8e95dd640eull, 0x4a279c42e33533acull,
 		0x0ed16860c49f03aaull, 0x675ab06eeec3d79bull, 0xa7403efdc37402a9ull,
-		0x65a883287d780b26ull, 0xa0fafa06931afcf9ull,
+		0x65a883287d780b26ull, 0x20c43eae76ae085bull, 0x3d100fe9f1926d64ull,
 	};
 	for (uint32_t g = 0; g < RGL::kRtgiGridCacheGroupCount; ++g)
 		CHECK(key.groups[g] == expected[g]);
-	CHECK(key.hash == 0xa131c289053ff33aull);
+	CHECK(key.hash == 0xb37541903cc90ef6ull);
 	// 稳定性：同输入两次逐位同（无 padding/未初始化字节漂移）。
 	const RtgiGridCacheKey again = RGL::rtgiGridCacheKey(in, meta);
 	CHECK(again.hash == key.hash);
@@ -294,7 +313,7 @@ TEST_CASE("rtgi grid cache：键 golden 已知答案（14 组哈希 + 总键，�
 	// 组名表稳定（miss 日志/测试按名对账）。
 	const char* names[] = {"format", "shader", "grid", "bake", "instances",
 		"geometry", "masks", "alphaMaps", "lights", "lighting", "sky", "transforms",
-		"wet", "specular"};
+		"wet", "specular", "emissive"};
 	for (uint32_t g = 0; g < RGL::kRtgiGridCacheGroupCount; ++g)
 		CHECK(RGL::rtgiGridCacheGroupName(g) == names[g]);
 	CHECK(RGL::rtgiGridCacheGroupName(999u) == "unknown");
@@ -457,13 +476,15 @@ TEST_CASE("rtgi grid cache：每个输入组变化换键（逐组点名，不串
 	inMut("wet anchor z", "wet",
 		[](RtgiBakeInput& i) { i.wetBake.wetSceneAnchor.z -= 0.5; });
 	inMut("rtOrigin z", "wet", [](RtgiBakeInput& i) { i.rtOrigin.z += 2.0; });
-	// specular（C2c-4）：开关/四项精度参数 + 三枚镜面 SPV 内容身份（probe/box/prefilter）。
+	// specular（C2c-4）：开关/四项精度参数/设备容量 + 三枚镜面 SPV 内容身份（probe/box/prefilter）。
 	inMut("specular enabled", "specular", [](RtgiBakeInput& i) { i.specularEnabled = false; });
 	inMut("specular face", "specular", [](RtgiBakeInput& i) { i.specularFaceSize = 8u; });
 	inMut("specular mips", "specular", [](RtgiBakeInput& i) { i.specularMipCount = 4u; });
 	inMut("specular rays", "specular", [](RtgiBakeInput& i) { i.specularRaysPerTexel = 2u; });
 	inMut("specular prefilter", "specular",
 		[](RtgiBakeInput& i) { i.specularPrefilterSamples = 64u; });
+	inMut("specular maxProbes", "specular",
+		[](RtgiBakeInput& i) { i.specularMaxProbes = 2730u; });
 	metaMut("specular probe hash", "specular",
 		[](auto& m) { m.specularProbeShaderHash ^= 1u; });
 	metaMut("specular probe size", "specular",
@@ -476,6 +497,24 @@ TEST_CASE("rtgi grid cache：每个输入组变化换键（逐组点名，不串
 		[](auto& m) { m.specularPrefilterShaderHash ^= 1u; });
 	metaMut("specular prefilter size", "specular",
 		[](auto& m) { m.specularPrefilterShaderSize += 1u; });
+	// emissive（方案 A）：开关/scale/range/样本全字段/自发光 SPV 身份 ⟹ 精确只动 Emissive 组。
+	inMut("emissive enabled", "emissive", [](RtgiBakeInput& i) { i.emissiveEnabled = false; });
+	inMut("emissive scale", "emissive", [](RtgiBakeInput& i) { i.emissiveScale = 4.0f; });
+	inMut("emissive range", "emissive", [](RtgiBakeInput& i) { i.emissiveRange = 6.0f; });
+	inMut("emissive sample pos", "emissive",
+		[](RtgiBakeInput& i) { i.emissiveSamples[0].posX = 9.0f; });
+	inMut("emissive sample normal", "emissive",
+		[](RtgiBakeInput& i) { i.emissiveSamples[0].normalY = 0.5f; });
+	inMut("emissive sample color", "emissive",
+		[](RtgiBakeInput& i) { i.emissiveSamples[0].colorR = 1.0f; });
+	inMut("emissive sample area", "emissive",
+		[](RtgiBakeInput& i) { i.emissiveSamples[0].area = 1.5f; });
+	inMut("emissive sample count", "emissive",
+		[](RtgiBakeInput& i) { i.emissiveSamples.push_back(i.emissiveSamples[0]); });
+	metaMut("emissive shader hash", "emissive",
+		[](auto& m) { m.emissiveShaderContentHash ^= 1u; });
+	metaMut("emissive shader size", "emissive",
+		[](auto& m) { m.emissiveShaderContentSize += 1u; });
 }
 
 TEST_CASE("rtgi grid cache：设备地址/路径/rtOrigin/旁路位不改键（反向半边）") {
@@ -765,8 +804,8 @@ TEST_CASE("rtgi grid cache：specular 段往返（header + probe 表 + 双 atlas
 	const std::string pathStr = RGL::rtgiGridCachePath(key, probeCount, dir.path.string());
 	const auto fileBytes = readBytes(pathStr);
 	REQUIRE(fileBytes.size() == RGL::kRtgiGridCacheHeaderBytes + expectPayload);
-	// 头部 14 组哈希占 72..184，184..192 保留零（v4 头部布局契约）。
-	for (size_t i = 184u; i < 192u; ++i)
+	// 头部 15 组哈希占 72..192，192..200 保留零（v5 头部布局契约）。
+	for (size_t i = 192u; i < 200u; ++i)
 		CHECK(fileBytes[i] == 0u);
 	const auto loaded = RGL::rtgiGridCacheLoad(key, in, dir.path.string());
 	REQUIRE(loaded.status == RGL::RtgiGridCacheReadStatus::Hit);
@@ -909,12 +948,15 @@ TEST_CASE("rtgi grid cache：命中路径源树契约（仍装配/跳过 ray que
 	const std::string mainBake = readStripped(gfxDir / "rtgi_bake.cppm");
 	const std::string boot = readStripped(fs::path(kShadersDir).parent_path()
 		/ "app/main_rtgi_boot.cppm");
+	const std::string gridBake = readStripped(fs::path(kShadersDir).parent_path()
+		/ "app/main_rtgi_grid_bake.cppm");
 	const std::string gate = readStripped(fs::path(kShadersDir).parent_path().parent_path()
 		/ "tools/rtgi_gate_on.py");
 	REQUIRE_FALSE(impl.empty());
 	REQUIRE_FALSE(disk.empty());
 	REQUIRE_FALSE(mainBake.empty());
 	REQUIRE_FALSE(boot.empty());
+	REQUIRE_FALSE(gridBake.empty());
 	REQUIRE_FALSE(gate.empty());
 
 	// ① run 编排顺序：prepare → createGridImages → tryInstallCachedGrid → 命中提前返回 → 冷烘。
@@ -937,7 +979,13 @@ TEST_CASE("rtgi grid cache：命中路径源树契约（仍装配/跳过 ray que
 	CHECK(hitTryAt < hitRetAt);
 	CHECK(hitRetAt < bakeAt);
 	CHECK(hitRetAt < dumpAt);
-	CHECK(countIn(runBody, "copyPlanesToImages(") == 1u);  // 命中路径走 helper，不在 run 里重复
+	// 方案 A 起收尾（pack/upload/copy/cache）住 `finalizeField`：run 只调它一次，不重复 cop；
+	// 命中路径走 `installCachedGrid`（上面 ③ 已钉）。
+	CHECK(countIn(runBody, "copyPlanesToImages(") == 0u);
+	CHECK(countIn(runBody, "self.finalizeField(") == 1u);
+	const std::string finBody = functionBody(impl, "RtgiBake::Impl::finalizeField(");
+	REQUIRE_FALSE(finBody.empty());
+	CHECK(countIn(finBody, "copyPlanesToImages(") == 1u);
 
 	// ② 命中尝试：只读缓存 + Hit 才装；非 Hit 继续冷烘。
 	const std::string tryBody = functionBody(impl,
@@ -984,7 +1032,7 @@ TEST_CASE("rtgi grid cache：命中路径源树契约（仍装配/跳过 ray que
 	CHECK(planBody.find("rtgiGridCacheDisabledByEnv(") != std::string::npos);
 	CHECK(mainBake.find("uint32_t dynamicBlasCount = 0;") != std::string::npos);
 	CHECK(mainBake.find("bool cacheBypass = false;") != std::string::npos);
-	CHECK(boot.find(".dynamicBlasCount = rtAssembly.dynamicBlasCount()")
+	CHECK(gridBake.find(".dynamicBlasCount = rtAssembly.dynamicBlasCount()")
 		!= std::string::npos);
 
 	// ⑥ gate 强制冷跑：环境变量注入 + 只认冷跑汇总行 + 旁路行判据。

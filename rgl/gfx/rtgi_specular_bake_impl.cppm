@@ -13,19 +13,18 @@ module rtgi_specular_bake:impl;
  */
 import rtgi_specular_bake;
 import :gpu;
+import :dispatch;
 import :cache_ops;
 import rlstd;
 import rlvk;
 import rllogger;
 import VmaRaii;
-import vulkan_utils;  // beginComputeHeapPass
+import vulkan_utils;  // ImageDescChain（atlasChains 成员类型；描述符写入由 :gpu 封装）
 import vk_device;
 import vk_resources;
 import vkerror;
 import shader;        // makeMappedCompute / HeapSlot / HeapSamplerSlot
 import rtgi_bake;    // RtgiBakeInput / gridProbeCount / buildSkyTableData / selectDominantSkyCell
-import env_sh;       // kSkyTableBaseFaces / kSkyTableCellsPerBase
-import compute_push_types_generated;
 import rtgi_probe_grid_types_generated;
 import scene_radiance_field_types_generated;
 import lights_types_generated;
@@ -38,6 +37,7 @@ struct RtgiSpecularBake::Impl {
 	DeviceContext& device;
 	Resources& resources;
 	bool enabled = false;
+	uint32_t specularMaxProbes = 0u;  ///< 本次 run 的设备容量（= input.specularMaxProbes，仅出声用）
 
 	std::array<std::optional<vk::raii::ShaderEXT>, 2> rawShaders;
 	std::vector<vk::raii::ShaderEXT> boxShaders;
@@ -48,6 +48,7 @@ struct RtgiSpecularBake::Impl {
 	SceneRadianceFieldSlots sceneSlots;
 	SceneRadianceFieldHeader header;
 	std::vector<SceneSpecularProbe> probeTable;
+	RtgiGridParams activeSpecGrid;  ///< run 期算好的生效镜面网格（三处共用同一份）
 	uint32_t probesPerAtlas = 0u;
 	uint32_t atlasCount = 0u;
 	RtgiSpecularHealth health;
@@ -65,7 +66,7 @@ struct RtgiSpecularBake::Impl {
 		const vk::DeviceAddress probesAddr = b.probes.getDeviceAddress()
 			+ static_cast<vk::DeviceAddress>(probeBase) * sizeof(SceneSpecularProbe);
 		const vk::DeviceAddress flagsAddr = b.probeFlags.getDeviceAddress()
-			+ static_cast<vk::DeviceAddress>(probeBase) * sizeof(uint32_t);
+			+ static_cast<vk::DeviceAddress>(probeBase) * kSpecularProbeFlagSlotBytes;
 		struct Desc {
 			const char* name;
 			vk::DescriptorType type;
@@ -74,7 +75,8 @@ struct RtgiSpecularBake::Impl {
 		};
 		const vk::DeviceSize probeBytes = static_cast<vk::DeviceSize>(count)
 			* sizeof(SceneSpecularProbe);
-		const vk::DeviceSize flagBytes = static_cast<vk::DeviceSize>(count) * sizeof(uint32_t);
+		const vk::DeviceSize flagBytes = static_cast<vk::DeviceSize>(count)
+			* kSpecularProbeFlagSlotBytes;
 		const std::array<Desc, 15> descs{{
 			{"rtgi.specular.tlas", vk::DescriptorType::eAccelerationStructureKHR, input.tlasAddress, input.tlasSize},
 			{"rtgi.specular.colors", vk::DescriptorType::eStorageBuffer, b.colors.getDeviceAddress(), s.colorBytes},
@@ -196,106 +198,8 @@ struct RtgiSpecularBake::Impl {
 		return {};
 	}
 
-	/** 一条 CB：逐 atlas（layout → raw → 盒式链 → GGX 预滤波 → SRO）+ host read；提交 waitIdle。 */
-	std::expected<void, Error> dispatchAll(const RtgiBakeInput& input,
-		const RtgiSpecularParams& params, uint32_t probeCount, bool diffuseFieldReady) {
-		auto& dev = device.getDevice();
-		auto cmdBufs = dev.allocateCommandBuffers(vk::CommandBufferAllocateInfo{
-			*device.getGraphicsCommandPool(), vk::CommandBufferLevel::ePrimary, 1u});
-		vk::raii::CommandBuffer cmd(std::move(cmdBufs[0]));
-		cmd.begin(vk::CommandBufferBeginInfo{});
-		beginComputeHeapPass(cmd, resources.getDescriptorHeap(), resources.getSamplerHeap());
-		const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
-		const auto extent = input.params.aabbMax - input.params.aabbMin;
-		const uint32_t levelsPerAtlas = params.mipCount - 1u;
-		for (uint32_t k = 0; k < atlasCount; ++k) {
-			const uint32_t count = k == 0u ? std::min(probesPerAtlas, probeCount) : probeCount - probesPerAtlas;
-			const uint32_t layers = count * 6u;
-			auto& image = atlasImages[k];
-			emitSpecularAtlasBarrier(cmd, image.image, vk::ImageLayout::eUndefined,
-				vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eTopOfPipe,
-				vk::AccessFlagBits2::eNone, vk::PipelineStageFlagBits2::eComputeShader,
-				vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eShaderRead, 0u,
-				params.mipCount, 0u, layers);
-			const auto rawHandles = std::array<vk::ShaderEXT, 1>{**rawShaders[k]};
-			cmd.bindShadersEXT(stages, rawHandles);
-			const RtgiSpecularProbePush rawPush{
-				.probeCount = count,
-				.faceSize = params.faceSize,
-				.raysPerTexel = params.raysPerTexel,
-				.instanceCount = input.instanceCount,
-				.maskRejectIndex = 2u,
-				.skyMissIndex = 1u,
-				.fallbackIndex = 3u,
-				.rayFlags = 0u,
-				.tMax = input.tMax,
-				.fieldReady = diffuseFieldReady ? 1u : 0u,
-				.skyBaseCount = kSkyTableBaseFaces,
-				.skyCellsPerBase = kSkyTableCellsPerBase,
-				.sunDirection = input.sunDirection,
-				.sunColor = input.sunColor,
-				.ambient = input.ambient,
-				.fieldOrigin = glm::vec3(input.params.aabbMin),
-				.fieldExtent = glm::vec3(extent),
-				.fieldRes = glm::uvec3(input.params.resX, input.params.resY, input.params.resZ),
-			};
-			pushSpecularData(cmd, &rawPush, sizeof(rawPush));
-			cmd.dispatch((params.faceSize + 7u) / 8u, (params.faceSize + 7u) / 8u, layers);
-			emitSpecularBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader,
-				vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eComputeShader,
-				vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite);
-			const uint32_t idxBase = k * levelsPerAtlas;
-			for (uint32_t level = 1u; level < params.mipCount; ++level) {
-				const auto handles = std::array<vk::ShaderEXT, 1>{*boxShaders[idxBase + level - 1u]};
-				cmd.bindShadersEXT(stages, handles);
-				const RtgiSpecularBoxPush push{
-					.srcSize = specularMipSize(params.faceSize, level - 1u),
-					.dstSize = specularMipSize(params.faceSize, level),
-					.pad0 = 0u,
-				};
-				pushSpecularData(cmd, &push, sizeof(push));
-				const uint32_t ds = push.dstSize;
-				cmd.dispatch((ds + 7u) / 8u, (ds + 7u) / 8u, layers);
-				emitSpecularBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader,
-					vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eComputeShader,
-					vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite);
-			}
-			for (uint32_t level = 1u; level < params.mipCount; ++level) {
-				const auto handles = std::array<vk::ShaderEXT, 1>{*prefilterShaders[idxBase + level - 1u]};
-				cmd.bindShadersEXT(stages, handles);
-				const uint32_t levelFs = specularMipSize(params.faceSize, level);
-				const SpecSrcView view = specSrcView(level, params.mipCount);
-				const RtgiSpecularPrefilterPush push{
-					.level = level,
-					.mipLevels = params.mipCount,
-					.faceSize = levelFs,
-					.srcFaceSize = params.faceSize,
-					.srcBaseMip = view.base,
-					.sampleCount = params.prefilterSamples,
-				};
-				pushSpecularData(cmd, &push, sizeof(push));
-				cmd.dispatch((levelFs + 7u) / 8u, (levelFs + 7u) / 8u, layers);
-				emitSpecularBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader,
-					vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eComputeShader,
-					vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite);
-			}
-			emitSpecularAtlasBarrier(cmd, image.image, vk::ImageLayout::eGeneral,
-				vk::ImageLayout::eShaderReadOnlyOptimal, vk::PipelineStageFlagBits2::eComputeShader,
-				vk::AccessFlagBits2::eShaderWrite,
-				vk::PipelineStageFlagBits2::eFragmentShader
-					| vk::PipelineStageFlagBits2::eComputeShader,
-				vk::AccessFlagBits2::eShaderRead, 0u, params.mipCount, 0u, layers);
-		}
-		emitSpecularBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader,
-			vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eHost,
-			vk::AccessFlagBits2::eHostRead);
-		cmd.end();
-		return submitCmdBufferAndWait(dev, cmd, device.getGraphicsQueue(), "rtgi",
-			"specular-probe");
-	}
-
 	/** 读回 counter/flags，更新 health/probeTable；天空定位哨兵非零 = 硬失败。 */
-	std::expected<void, Error> readbackHealth(const RtgiBakeInput& input, uint32_t probeCount) {
+	std::expected<void, Error> readbackHealth(uint32_t probeCount) {
 		(void)memory.buffers.counter.invalidate();
 		(void)memory.buffers.probeFlags.invalidate();
 		const auto* counters = static_cast<const RtgiProbeGridCounter*>(
@@ -308,19 +212,19 @@ struct RtgiSpecularBake::Impl {
 			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
 				"rtgi: 镜面探针天空定位哨兵 {} 次——天空表/方向集不匹配，拒绝交付坏 atlas",
 				health.skyMisses)});
-		const auto* flags = static_cast<const uint32_t*>(
+		const auto* flags = static_cast<const SceneSpecularProbeFlag*>(
 			memory.buffers.probeFlags.getMappedData());
 		std::vector<uint32_t> finalFlags(probeCount, 0u);
 		health.validProbes = 0u;
 		health.fellBackProbes = 0u;
 		for (uint32_t i = 0; i < probeCount; ++i) {
-			finalFlags[i] = flags[i] | kSceneSpecularProbeFlagValid;
+			finalFlags[i] = flags[i].flags | kSceneSpecularProbeFlagValid;
 			if (finalFlags[i] & kSceneSpecularProbeFlagValid)
 				++health.validProbes;
 			if (finalFlags[i] & kSceneSpecularProbeFlagFellBackToSkybox)
 				++health.fellBackProbes;
 		}
-		auto rebuilt = buildSceneSpecularProbes(specularGridParams(input.params), finalFlags);
+		auto rebuilt = buildSceneSpecularProbes(activeSpecGrid, finalFlags);
 		if (rebuilt.size() != probeCount)
 			return std::unexpected(Error{ErrorCode::VulkanError,
 				"rtgi: specular probe 表重建失败（长度不符）"});
@@ -336,14 +240,13 @@ struct RtgiSpecularBake::Impl {
 			return std::unexpected(Error{ErrorCode::TextureDecodeFailed,
 				fmt::format("rtgi: specular 天空表建表失败：{}", sky.error())});
 		const bool sunInSkySH = selectDominantSkyCell(*sky, kSkyNeeMinFluxFraction).enabled;
-		const RtgiGridParams specGrid = specularGridParams(input.params);
 		const std::vector<uint32_t> initFlags(probeCount, kSceneSpecularProbeFlagValid);
-		probeTable = buildSceneSpecularProbes(specGrid, initFlags);
+		probeTable = buildSceneSpecularProbes(activeSpecGrid, initFlags);
 		if (probeTable.size() != probeCount)
 			return std::unexpected(Error{ErrorCode::VulkanError,
 				"rtgi: specular probe 表初建失败（布局/长度）"});
-		header = makeSpecularHeader(input.params, specGrid, params, input, diffuseFieldReady,
-			sunInSkySH, probesPerAtlas);
+		header = makeSpecularHeader(input.params, activeSpecGrid, params, input,
+			diffuseFieldReady, sunInSkySH, probesPerAtlas);
 		auto allocated = allocateSpecularBakeMemory(device, resources, input, *sky, probeCount);
 		if (!allocated)
 			return std::unexpected(std::move(allocated).error());
@@ -391,10 +294,42 @@ struct RtgiSpecularBake::Impl {
 			return atlases;
 		if (auto stages = createAllStages(input, params, probeCount); !stages)
 			return stages;
-		if (auto dispatched = dispatchAll(input, params, probeCount, diffuseFieldReady);
-			!dispatched)
+		const SpecularDispatchContext ctx{
+			.device = &device, .resources = &resources, .input = &input, .params = &params,
+			.probeCount = probeCount, .atlasCount = atlasCount,
+			.probesPerAtlas = probesPerAtlas, .atlasImages = &atlasImages,
+			.rawShaders = &rawShaders, .boxShaders = &boxShaders,
+			.prefilterShaders = &prefilterShaders, .diffuseFieldReady = diffuseFieldReady};
+		if (auto dispatched = dispatchSpecularBake(ctx); !dispatched)
 			return dispatched;
-		return readbackHealth(input, probeCount);
+		return readbackHealth(probeCount);
+	}
+
+	/** 容量收敛 + raw 分批计划出声（与算术分离；只影响可观测性，不改烘焙行为）。 */
+	void logCapacityAndBatches(const RtgiGridParams& desired, uint32_t desiredProbes,
+		uint32_t probeCount) const {
+		auto* logger = RLLogger::getInstance();
+		if (!logger)
+			return;
+		if (probeCount != desiredProbes)
+			logger->info("rtgi: 镜面探针按设备上限收敛：期望 {} 探针 ({}×{}×{}) → "
+				"收敛后 {} 探针 ({}×{}×{})（设备 specularMaxProbes={}）",
+				desiredProbes, desired.resX, desired.resY, desired.resZ, probeCount,
+				activeSpecGrid.resX, activeSpecGrid.resY, activeSpecGrid.resZ,
+				specularMaxProbes);
+		else
+			logger->info("rtgi: 镜面探针网格 {} 探针 ({}×{}×{})（设备上限 {}，无需收敛）",
+				probeCount, activeSpecGrid.resX, activeSpecGrid.resY, activeSpecGrid.resZ,
+				specularMaxProbes);
+		uint32_t batches = 0u;
+		for (uint32_t k = 0u; k < atlasCount; ++k) {
+			const uint32_t count = k == 0u ? std::min(probesPerAtlas, probeCount)
+				: probeCount - probesPerAtlas;
+			batches += (count + kSpecularBatchProbes - 1u) / kSpecularBatchProbes;
+		}
+		logger->info("rtgi: 镜面探针 raw 分批烘焙：共 {} 批（每批 ≤ {} 探针），"
+			"{} 枚 atlas 的 box/prefilter 链各 1 次独立提交", batches,
+			kSpecularBatchProbes, atlasCount);
 	}
 	/** C2c-4：冷烘后从 GPU readback 两枚 atlas 全 mip 字节并组装缓存段。 */
 	std::expected<RtgiSpecularCacheSection, Error> captureCacheSection(const RtgiBakeInput& input,
@@ -435,8 +370,13 @@ struct RtgiSpecularBake::Impl {
 		if (auto issue = specularParamsIssue(params); issue.has_value())
 			return std::unexpected(Error{ErrorCode::VulkanError,
 				fmt::format("rtgi: 镜面探针参数非法（{}）", *issue)});
-		const RtgiGridParams specGrid = specularGridParams(input.params);
-		const uint32_t probeCount = gridProbeCount(specGrid);
+		// 单一数据源：期望网格经设备容量收敛一次，烘焙/读回/缓存校验三处共用同一份
+		// activeSpecGrid（各自重算 = 三处不一致的静默口子）。
+		const RtgiGridParams desiredGrid = specularGridParams(input.params);
+		const uint32_t desiredProbes = gridProbeCount(desiredGrid);
+		specularMaxProbes = input.specularMaxProbes;
+		activeSpecGrid = fitSpecularGridToCapacity(desiredGrid, specularMaxProbes);
+		const uint32_t probeCount = gridProbeCount(activeSpecGrid);
 		const uint32_t layers = probeCount * kSceneSpecularCubeFaceCount;
 		health = RtgiSpecularHealth{};
 		health.probeCount = probeCount;
@@ -446,10 +386,9 @@ struct RtgiSpecularBake::Impl {
 		auto layout = planSpecularAtlasLayout(device, params, probeCount, layers, health);
 		if (!layout)
 			return std::unexpected(std::move(layout).error());
-		if (layout->skipped)
-			return {};
 		probesPerAtlas = layout->probesPerAtlas;
 		atlasCount = layout->atlasCount;
+		logCapacityAndBatches(desiredGrid, desiredProbes, probeCount);
 		const uint64_t startNs = steadyNowNs();
 		if (auto prepared = prepareAndDispatch(input, params, probeCount, diffuseFieldReady);
 			!prepared)

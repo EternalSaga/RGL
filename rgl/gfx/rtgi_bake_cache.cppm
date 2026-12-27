@@ -146,7 +146,7 @@ void putWetRecord(std::vector<uint8_t>& b, const RtgiBakeInput& input) {
 	putFloat(b, w.sceneRadius);
 }
 
-/** C2c-4：Specular 组字段（开关/四项精度参数 + 三枚镜面 SPV 内容身份）。 */
+/** C2c-4：Specular 组字段（开关/四项精度参数/设备容量 + 三枚镜面 SPV 内容身份）。 */
 void putSpecularKeyFields(std::vector<uint8_t>& b, const RtgiBakeInput& input,
 	const RtgiGridCacheKeyMeta& meta) {
 	putU32(b, input.specularEnabled ? 1u : 0u);
@@ -154,12 +154,30 @@ void putSpecularKeyFields(std::vector<uint8_t>& b, const RtgiBakeInput& input,
 	putU32(b, input.specularMipCount);
 	putU32(b, input.specularRaysPerTexel);
 	putU32(b, input.specularPrefilterSamples);
+	putU32(b, input.specularMaxProbes);  // 设备 maxArrayLayers 容量（同输入不同 GPU 不共享条目）
 	putU64(b, meta.specularProbeShaderHash);
 	putU64(b, meta.specularProbeShaderSize);
 	putU64(b, meta.specularBoxShaderHash);
 	putU64(b, meta.specularBoxShaderSize);
 	putU64(b, meta.specularPrefilterShaderHash);
 	putU64(b, meta.specularPrefilterShaderSize);
+}
+
+/** 方案 A：Emissive 组字段（开关/scale/range + 全部样本字段 + 自发光 SPV 内容身份）。 */
+void putEmissiveKeyFields(std::vector<uint8_t>& b, const RtgiBakeInput& input,
+	const RtgiGridCacheKeyMeta& meta) {
+	putU32(b, input.emissiveEnabled ? 1u : 0u);
+	putFloat(b, input.emissiveScale);
+	putFloat(b, input.emissiveRange);
+	putU64(b, static_cast<uint64_t>(input.emissiveSamples.size()));
+	for (const auto& s : input.emissiveSamples) {
+		putFloat(b, s.posX); putFloat(b, s.posY); putFloat(b, s.posZ);
+		putFloat(b, s.normalX); putFloat(b, s.normalY); putFloat(b, s.normalZ);
+		putFloat(b, s.colorR); putFloat(b, s.colorG); putFloat(b, s.colorB);
+		putFloat(b, s.area);
+	}
+	putU64(b, meta.emissiveShaderContentSize);
+	putU64(b, meta.emissiveShaderContentHash);
 }
 
 /** 小端 poke 到定长头缓冲。 */
@@ -209,11 +227,12 @@ std::string_view rtgiGridCacheGroupName(uint32_t group) {
 	case RtgiGridCacheGroup::Transforms: return "transforms";
 	case RtgiGridCacheGroup::Wet: return "wet";
 	case RtgiGridCacheGroup::Specular: return "specular";
+	case RtgiGridCacheGroup::Emissive: return "emissive";
 	}
 	return "unknown";
 }
 
-/** 契约见主接口 `rtgi_bake.cppm` 的声明（逐组小端序列化 + 13 组哈希 + 总键）。 */
+/** 契约见主接口 `rtgi_bake.cppm` 的声明（逐组小端序列化 + 15 组哈希 + 总键）。 */
 RtgiGridCacheKey rtgiGridCacheKeyWithVersions(const RtgiBakeInput& input,
 	const RtgiGridCacheKeyMeta& meta, uint32_t formatVersion, uint32_t bakerVersion) {
 	RtgiGridCacheKey key;
@@ -321,9 +340,12 @@ RtgiGridCacheKey rtgiGridCacheKeyWithVersions(const RtgiBakeInput& input,
 	// 不会错吃旧烘焙；rtToWetAnchor 由 rtOrigin 与 wetSceneAnchor 在 double 域做差后收窄。
 	putWetRecord(b, input);
 	setGroup(RtgiGridCacheGroup::Wet);
-	// 13 Specular（C2c-4）：镜面开关/精度分档 + 三枚镜面 SPV 内容身份（probe/box/prefilter）。
+	// 13 Specular（C2c-4）：镜面开关/精度分档/设备探针容量 + 三枚镜面 SPV 内容身份。
 	putSpecularKeyFields(b, input, meta);
 	setGroup(RtgiGridCacheGroup::Specular);
+	// 14 Emissive（方案 A）：自发光场前置并入 F0 的开关/scale/range/样本/SPV 身份。
+	putEmissiveKeyFields(b, input, meta);
+	setGroup(RtgiGridCacheGroup::Emissive);
 
 	finalizeKey(key);
 	return key;
@@ -391,7 +413,7 @@ export bool rtgiCacheReadWholeFile(const std::string& path, std::vector<uint8_t>
 	return true;
 }
 
-/** 内部（`:cache_disk` 用）：按磁盘契约拼 192B 头。 */
+/** 内部（`:cache_disk` 用）：按磁盘契约拼 200B 头（15 组哈希）。 */
 export std::vector<uint8_t> rtgiCacheBuildHeader(const RtgiGridCacheKey& key,
 	const RtgiGridParams& params, uint32_t fieldIterations, uint64_t payloadBytes,
 	uint64_t payloadHash) {

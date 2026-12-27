@@ -42,7 +42,7 @@ namespace {
 
 /** 顶层键严格白名单（未知键 = 错误，不静默；plan §3.2 归属表）。 */
 constexpr std::string_view kProfileKeys[]{"entities", "lights", "spin", "camera", "cutaway",
-	"cell_map", "play", "emissive_fixture_lights", "rtgi_emissive_scale"};
+	"cell_map", "play", "emissive_fixture_lights", "emissive_fixture_range", "rtgi_emissive_scale"};
 constexpr std::string_view kEntityItemKeys[]{"type", "file", "position", "rotation", "scale", "physics", "motion",
 	"visibility_group"};
 constexpr std::string_view kLightItemKeys[]{"type", "position", "color", "intensity", "range", "radius",
@@ -69,10 +69,10 @@ std::optional<Error> checkTopKeys(const LuaTable& root) {
 		const std::optional<std::string> key = kv.first.asString();
 		if (!key)
 			return Error{ErrorCode::ConfigLoadFailed,
-				fmt::format("scene profile: 非字符串顶层键（只认 entities/lights/spin/camera/cutaway/cell_map/play/emissive_fixture_lights/rtgi_emissive_scale）")};
+				fmt::format("scene profile: 非字符串顶层键（只认 entities/lights/spin/camera/cutaway/cell_map/play/emissive_fixture_lights/emissive_fixture_range/rtgi_emissive_scale）")};
 		if (!isKnown(*key, kProfileKeys))
 			return Error{ErrorCode::ConfigLoadFailed,
-				fmt::format("scene profile: 未知顶层键 '{}'（只认 entities/lights/spin/camera/cutaway/cell_map/play/emissive_fixture_lights/rtgi_emissive_scale；拼错不放行）", *key)};
+				fmt::format("scene profile: 未知顶层键 '{}'（只认 entities/lights/spin/camera/cutaway/cell_map/play/emissive_fixture_lights/emissive_fixture_range/rtgi_emissive_scale；拼错不放行）", *key)};
 	}
 	return {};
 }
@@ -378,6 +378,7 @@ export struct SceneProfile {
 	std::optional<std::string> cellMap;
 	std::optional<ScenePlayConfig> play;
 	std::optional<bool> emissiveFixtureLights;
+	std::optional<float> emissiveFixtureRange;
 	std::optional<float> rtgiEmissiveScale;
 };
 
@@ -401,7 +402,23 @@ std::expected<std::vector<SceneEntityDesc>, Error> parseProfileEntities(const Lu
 	return out;
 }
 
-/** 场景档简单标量键（spin / emissive_fixture_lights / rtgi_emissive_scale）严格解析。 */
+/** 读可选正有限 float 键（缺键 = 不动；类型/非有限/<=0 = Error 点名键与路径）。 */
+std::optional<Error> readPositiveFiniteFloat(const LuaTable& root, const char* key,
+	std::optional<float>& out, std::string_view path) {
+	const LuaValue raw = root[key];
+	if (!raw.valid())
+		return std::nullopt;
+	const std::optional<double> value = raw.asDouble();
+	const float narrowed = value ? static_cast<float>(*value) : 0.0f;
+	if (!value || !std::isfinite(*value) || !(*value > 0.0) || !std::isfinite(narrowed)
+		|| !(narrowed > 0.0f))
+		return Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("scene profile ({}): {} 须为 > 0 的有限数", path, key)};
+	out = narrowed;
+	return std::nullopt;
+}
+
+/** 场景档简单标量键（spin / emissive_fixture_lights / emissive_fixture_range / rtgi_emissive_scale）严格解析。 */
 std::optional<Error> parseProfileScalarOptions(const LuaTable& root, SceneProfile& profile,
 	std::string_view path) {
 	if (const LuaValue spin = root["spin"]; spin.valid()) {
@@ -418,6 +435,9 @@ std::optional<Error> parseProfileScalarOptions(const LuaTable& root, SceneProfil
 				fmt::format("scene profile ({}): emissive_fixture_lights 须为 bool", path)};
 		profile.emissiveFixtureLights = *value;
 	}
+	if (const auto error = readPositiveFiniteFloat(root, "emissive_fixture_range",
+			profile.emissiveFixtureRange, path))
+		return error;
 	if (const LuaValue raw = root["rtgi_emissive_scale"]; raw.valid()) {
 		const std::optional<double> value = raw.asDouble();
 		if (!value || !std::isfinite(*value) || *value < 0.0)
@@ -517,6 +537,24 @@ void applyProfilePlay(SceneConfig& cfg, const ScenePlayConfig& play) {
 		cfg.playChestAsset = *play.chestAsset;
 }
 
+/** 第一个 model 实体的路径镜像（旧工具读 modelPath；引擎真正消费 entities）。 */
+std::string firstModelPathMirror(const std::vector<SceneEntityDesc>& entities) {
+	for (const auto& ent : entities)
+		if (ent.type == "model")
+			return ent.file;
+	return {};
+}
+
+/** 合并后必填校验：开启灯具点光必须显式给衰减范围（缺 = 拒启动，无隐式 18m 兜底）。 */
+std::optional<Error> checkEmissiveFixtureRangeRequired(const SceneConfig& cfg,
+	std::string_view profileFile) {
+	if (cfg.emissiveFixtureLights && !cfg.emissiveFixtureRange.has_value())
+		return Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("scene profile ({}): emissive_fixture_lights = true 时必须显式声明 "
+				"emissive_fixture_range（正有限数，单位米）", profileFile)};
+	return std::nullopt;
+}
+
 /** 生效日志（启动期一次，不每帧）：名字取 sceneProfileName，直接调用时回落到档名。 */
 void logProfileApplied(const SceneConfig& cfg, size_t entities, size_t pointLights,
 	std::string_view profileFile) {
@@ -546,12 +584,7 @@ export [[nodiscard]] std::expected<void, Error> applySceneProfile(SceneConfig& c
 	const size_t entityCount = profile.entities.size();
 	const size_t pointCount = profile.pointLights.size();
 	// modelPath 镜像取第一个 model 实体（旧工具读它；引擎真正消费 entities）。
-	std::string mirrorModelPath;
-	for (const auto& ent : profile.entities)
-		if (ent.type == "model") {
-			mirrorModelPath = ent.file;
-			break;
-		}
+	std::string mirrorModelPath = firstModelPathMirror(profile.entities);
 
 	cfg.entities = std::move(profile.entities);
 	if (profile.spin.has_value())
@@ -572,8 +605,13 @@ export [[nodiscard]] std::expected<void, Error> applySceneProfile(SceneConfig& c
 		applyProfilePlay(cfg, *profile.play);
 	if (profile.emissiveFixtureLights.has_value())
 		cfg.emissiveFixtureLights = *profile.emissiveFixtureLights;
+	if (profile.emissiveFixtureRange.has_value())
+		cfg.emissiveFixtureRange = *profile.emissiveFixtureRange;
 	if (profile.rtgiEmissiveScale.has_value())
 		cfg.rtgiEmissiveScale = *profile.rtgiEmissiveScale;
+	// 必填校验（合并后最终态）：开启灯具点光却不给衰减范围 = 拒启动，不给隐式 18m 兜底。
+	if (auto error = checkEmissiveFixtureRangeRequired(cfg, profileFile))
+		return std::unexpected(std::move(*error));
 
 	logProfileApplied(cfg, entityCount, pointCount, profileFile);
 	return {};

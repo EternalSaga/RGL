@@ -452,6 +452,50 @@ TEST_CASE("rtgi bake：修正轮累加 = Neumann 级数和（覆盖写会红）+
 	CHECK(field[2] == -1.0f);
 }
 
+// ── 方案 A：自发光场前置并入 F0（纯函数 + 与修正轮配合）────────────────────────────────
+//
+// 🔴 变异红线声明（哪条用例会红）：
+//  · `addEmissiveCells` 写成覆盖（field = emissiveCells）→ 「逐系数相加」红（丢失基准项）；
+//  · 去掉尺寸校验/越界读 → 「尺寸不匹配保护」红（field 被改动或崩溃）；
+//  · 合并后不按 `F0 + S_emit + C1` 累加（先加 C1 再加自发光次序错/漏一项）→ 配合断言红。
+TEST_CASE("rtgi bake：addEmissiveCells 逐系数线性相加 + 尺寸不匹配保护 + F0+S_emit+C1") {
+	// 逐系数线性相加（独立期望：逐元素 a+b，负值/零/不同通道都覆盖）。
+	std::vector<float> f0{1.0f, -2.0f, 0.5f, 3.25f};
+	const std::vector<float> semit{0.25f, 2.0f, -0.5f, 0.75f};
+	const std::vector<float> f0Before = f0;
+	REQUIRE(addEmissiveCells(f0, semit));
+	REQUIRE(f0.size() == 4u);
+	for (size_t i = 0; i < f0.size(); ++i)
+		CHECK(f0[i] == f0Before[i] + semit[i]);
+	CHECK(f0[0] == 1.25f);
+	CHECK(f0[1] == 0.0f);
+	CHECK(f0[2] == 0.0f);
+	CHECK(f0[3] == 4.0f);
+	// 尺寸不匹配保护：空/短/长一律返回 false 且 field 逐位不动（不越界读）。
+	const std::vector<float> guard = f0;
+	CHECK_FALSE(addEmissiveCells(f0, {0.5f, 0.5f}));       // 自发光太短
+	CHECK_FALSE(addEmissiveCells(f0, {1, 1, 1, 1, 1}));    // 自发光太长
+	CHECK_FALSE(addEmissiveCells(f0, {}));                  // 空自发光
+	CHECK(f0 == guard);
+	std::vector<float> emptyField;
+	CHECK_FALSE(addEmissiveCells(emptyField, {}));
+	CHECK(emptyField.empty());
+	// 与 `accumulateFieldRound` 配合：先并入 S_emit 再叠 C1 ⟹ F = F0 + S_emit + C1。
+	// 阳性锚：C1 非零且不与 S_emit 同向，覆盖写/漏项都能在逐系数断言上暴露。
+	const std::vector<float> c1{-0.125f, 0.5f, 1.0f, -2.0f};
+	std::vector<float> field = f0Before;
+	REQUIRE(addEmissiveCells(field, semit));
+	const float maxAbs = accumulateFieldRound(field, c1);
+	CHECK(maxAbs == 2.0f);
+	REQUIRE(field.size() == 4u);
+	for (size_t i = 0; i < field.size(); ++i)
+		CHECK(field[i] == f0Before[i] + semit[i] + c1[i]);
+	// 反向对照：未并入 S_emit 的旧路径与并入后的场逐系数不同（判据不是恒真）。
+	std::vector<float> oldPath = f0Before;
+	accumulateFieldRound(oldPath, c1);
+	CHECK(oldPath != field);
+}
+
 TEST_CASE("runtime_config：rtgi.grid.iterations 解析（缺键/负值保持 0，显式值原样，>3 交给烘焙拒）") {
 	{  // 缺块 = 成员默认 0（唯一真相源 = RuntimeConfig 成员初始化）
 		TempRtgiLua f("missing", "return {}\n");
@@ -603,6 +647,7 @@ TEST_CASE("rtgi bake：最终场平面打包拒绝非法形状（不越界读，
 TEST_CASE("rtgi bake：最终场装纹理源树契约（修正轮之后 + iterations>0 才上传 + copy 仅一次）") {
 	// 运行期不可见的错：copy 留在修正轮之前 / 上传不 gate 在轮数 > 0 / 修正轮不交最终场
 	// 都会让 iterations>0 仍装 F0 或让 iterations==0 多出命令；静态契约是零设备判据。
+	// 方案 A 起收尾住 `finalizeField`（自 run 的 and_then 拆出守函数行数红线）⟹ 读该函数体。
 	const fs::path gfxDir = fs::path(kShadersDir).parent_path() / "gfx";
 	const std::string impl = readStripped(gfxDir / "rtgi_bake_impl.cppm");
 	const std::string fieldImpl = readStripped(gfxDir / "rtgi_bake_field.cppm");
@@ -612,27 +657,60 @@ TEST_CASE("rtgi bake：最终场装纹理源树契约（修正轮之后 + iterat
 	REQUIRE_FALSE(gpuImpl.empty());
 	const std::string runBody = functionBody(impl, "RtgiBake::run(");
 	REQUIRE_FALSE(runBody.empty());
+	const std::string finBody = functionBody(impl, "RtgiBake::Impl::finalizeField(");
+	REQUIRE_FALSE(finBody.empty());
 	const size_t fieldAt = runBody.find("bakeFieldRounds(");
-	const size_t packAt = runBody.find("packGridFieldPlanes(");
-	const size_t uploadAt = runBody.find("uploadGridPlanes(");
-	const size_t copyAt = runBody.find("copyPlanesToImages(");
+	const size_t finCallAt = runBody.find("self.finalizeField(");
 	REQUIRE(fieldAt != std::string::npos);
+	REQUIRE(finCallAt != std::string::npos);
+	CHECK(fieldAt < finCallAt);
+	const size_t packAt = finBody.find("packGridFieldPlanes(");
+	const size_t uploadAt = finBody.find("uploadGridPlanes(");
+	const size_t copyAt = finBody.find("copyPlanesToImages(");
 	REQUIRE(packAt != std::string::npos);
 	REQUIRE(uploadAt != std::string::npos);
 	REQUIRE(copyAt != std::string::npos);
-	CHECK(fieldAt < packAt);
 	CHECK(packAt < uploadAt);
 	CHECK(uploadAt < copyAt);  // copy 必须在修正轮/最终场上传之后
-	CHECK(countIn(runBody, "copyPlanesToImages(") == 1u);
-	const size_t gateAt = runBody.find("if (input.fieldIterations > 0u)");
+	CHECK(countIn(finBody, "copyPlanesToImages(") == 1u);
+	const size_t gateAt = finBody.find("if (input.fieldIterations > 0u)");
 	REQUIRE(gateAt != std::string::npos);
 	CHECK(gateAt < packAt);
 	CHECK(gateAt < uploadAt);
-	const size_t copyArgsAt = runBody.find("input.fieldIterations > 0u", copyAt);
-	const size_t copyCallEnd = runBody.find("; !copied", copyAt);
+	const size_t copyArgsAt = finBody.find("planesFromTransfer", copyAt);
+	const size_t copyCallEnd = finBody.find("; !copied", copyAt);
 	REQUIRE(copyArgsAt != std::string::npos);
 	REQUIRE(copyCallEnd != std::string::npos);
-	CHECK(copyArgsAt < copyCallEnd);  // 拷贝屏障源阶段与上传闸同一条 iterations > 0 事实
+	CHECK(copyArgsAt < copyCallEnd);
+	CHECK(finBody.find("const bool planesFromTransfer = input.fieldIterations > 0u || emissiveMerged;")
+		!= std::string::npos);
+	// 迭代 0 且并入自发光：必须走 transfer 上传 F0^new 覆写 planesBuffer（不能复用基准
+	// dispatch 写在 planesBuffer 的旧 F0）。
+	const size_t emissiveBranchAt = finBody.find("else if (emissiveMerged)");
+	REQUIRE(emissiveBranchAt != std::string::npos);
+	CHECK(emissiveBranchAt < copyAt);
+	CHECK(finBody.find("packGridFieldPlanes(baseline, probeCount)", emissiveBranchAt)
+		!= std::string::npos);
+	// 方案 A：自发光并入必须在修正轮之前（mergeEmissiveIntoBaseline），且迭代 > 0 时
+	// helper 先把并入后的 F0 回传 GPU cellsBuffer（否则 C1 = T(F0_old) 丢自发光弹射）。
+	const size_t mergeAt = runBody.find("mergeEmissiveIntoBaseline(");
+	REQUIRE(mergeAt != std::string::npos);
+	CHECK(mergeAt < fieldAt);
+	// 缓存命中提前返回必须在自发光并入之前（命中路径完全跳过 RtgiEmissiveBake）。
+	const size_t hitRetAt = runBody.find("else if (*hit)");
+	REQUIRE(hitRetAt != std::string::npos);
+	CHECK(hitRetAt < mergeAt);
+	const std::string mergeBody
+		= functionBody(fieldImpl, "mergeEmissiveIntoBaseline(");
+	REQUIRE_FALSE(mergeBody.empty());
+	CHECK(mergeBody.find("addEmissiveCells(") != std::string::npos);
+	CHECK(countIn(mergeBody, "emissiveCellBake(") == 1u);
+	const size_t iterGate = mergeBody.find("if (input.fieldIterations > 0u)");
+	const size_t gpuUpload = mergeBody.find("uploadGridPlanes(");
+	REQUIRE(iterGate != std::string::npos);
+	REQUIRE(gpuUpload != std::string::npos);
+	CHECK(iterGate < gpuUpload);
+	CHECK(mergeBody.find("cellBytes, true)") != std::string::npos);  // 第 5 实参 = transfer→compute 尾屏障
 	// 修正轮：0 轮首行早退在 traceFieldRound 之前；成功返回最终累加场 field。
 	const std::string roundsBody = functionBody(fieldImpl, "bakeFieldRounds(");
 	REQUIRE_FALSE(roundsBody.empty());
@@ -642,11 +720,13 @@ TEST_CASE("rtgi bake：最终场装纹理源树契约（修正轮之后 + iterat
 	REQUIRE(traceAt != std::string::npos);
 	CHECK(zeroAt < traceAt);
 	CHECK(roundsBody.find("return field;") != std::string::npos);
-	// 上传 helper：分块 vkCmdUpdateBuffer（<=65536）+ planes 分配带 TransferDst。
+	// 上传 helper：分块 vkCmdUpdateBuffer（<=65536）+ planes/cells 分配带 TransferDst +
+	// cells 回传的 transfer→compute 尾屏障。
 	const std::string uploadBody = functionBody(gpuImpl, "uploadGridPlanes(");
 	REQUIRE_FALSE(uploadBody.empty());
 	CHECK(uploadBody.find("vkCmdUpdateBuffer") != std::string::npos);
 	CHECK(uploadBody.find("65536") != std::string::npos);
+	CHECK(uploadBody.find("finishWithComputeRead") != std::string::npos);
 	CHECK(gpuImpl.find("vk::BufferUsageFlagBits::eTransferDst") != std::string::npos);
 }
 
@@ -959,4 +1039,144 @@ TEST_CASE("restir_init 访存优化源树契约：复用颜色表 / 延后 ORM /
 	CHECK(light.find("import scene;") != std::string::npos);
 	CHECK(light.find("if (readRtgiParams().reservedGi0.z < 0.5)") != std::string::npos);
 	CHECK(countIn(light, "visibility.occluded(") == 3u);
+}
+
+// ── 自发光探针近场立体角封顶（防 Neumann 多弹射近场奇异爆表）──────────────────────────
+//
+// 🔴 变异红线声明（哪条用例会红）：
+//  · `rtgi_emissive_probe.comp.slang` 的 omega 回退成裸 `/ dist2`（或丢掉 `+ e.area / kSh9Pi`）
+//    → 「源树契约」两条断言红；
+//  · 公式里的面积正则项删掉 / 把 π 换成别的常数 → 近场 `<= pi` 或饱和断言红；
+//  · 漏 import `sh9`（π 不是唯一声明点）→ `import sh9;` 断言红。
+TEST_CASE("rtgi emissive probe：近场立体角封顶源树契约 + 远场退化/近场上界数学边界") {
+	const fs::path shaders(kShadersDir);
+	const std::string emissive = readStripped(shaders / "rtgi_emissive_probe.comp.slang");
+	REQUIRE_FALSE(emissive.empty());
+	CHECK(emissive.find("e.area * cosEmit / (dist2 + e.area / kSh9Pi)") != std::string::npos);
+	CHECK_MESSAGE(emissive.find("e.area * cosEmit / dist2") == std::string::npos,
+		"omega 回退到裸 A·cosθ/r²（近场奇异发散）");
+	CHECK(emissive.find("import sh9;") != std::string::npos);  // kSh9Pi = π 的唯一声明点
+	// 数学边界（闭式期望，独立于 shader 文本）：Ω = A·cosθ/(r² + A/π)。
+	const double pi = std::acos(-1.0);
+	const double area = 0.25;
+	const auto omega = [pi, area](double cosEmit, double dist2) {
+		return area * cosEmit / (dist2 + area / pi);
+	};
+	// 远场：dist = 100 >> sqrt(area) = 0.5 ⟹ 退化为 A·cosθ/r²（相对误差 < 1e-4）。
+	const double farDist2 = 100.0 * 100.0;
+	const double cosEmit = 0.6;
+	const double farRef = area * cosEmit / farDist2;
+	REQUIRE(farRef > 0.0);  // 阳性锚：参照值非零，相对误差有定义
+	CHECK(std::abs(omega(cosEmit, farDist2) - farRef) / farRef < 1e-4);
+	// 近场：dist → 0（含 dist² = 0）严格有界 ≤ π，且饱和到上界（封顶确实生效）。
+	const double nearWorst = omega(1.0, 0.0);
+	CHECK(nearWorst <= pi);
+	CHECK(nearWorst == doctest::Approx(pi).epsilon(1e-6));
+	const double nearTiny = omega(1.0, 1e-12);
+	CHECK(nearTiny <= pi);
+	// 反向/对称半边：cosθ < 1 时也 ≤ π 且严格小于饱和值（不是恒 π）。
+	const double nearHalf = omega(0.5, 0.0);
+	CHECK(nearHalf <= pi);
+	CHECK(nearHalf < nearWorst);
+	// 反向对照：裸公式在近场确实会超过 π（证明 `<= pi` 不是恒真判据）。
+	CHECK(area / 1e-12 > pi);
+}
+
+// ── 烘焙快照 ambient 唯一施加条件（SSOT）────────────────────────────────────────────
+//
+// 🔴 变异红线声明：把 `>` 改成 `>=`/`<`、或返回反了 → 正/反向半边红；
+// 装配层回退到内联三元（不调 resolveBakeAmbient）→ 源树接线断言红。
+// ── 纯烘焙模式防双计（自发光灯具点光导出判定口径的装配层消费）──────────────────────────
+//
+// 🔴 变异红线声明：`appendEmissiveFixtureLights` 删掉 `!shouldExportEmissiveFixtureLights`
+// 早退 / 早退排在 `appendModelFixtureLights` 之后 / main_scene_world 的 tuning 不吃同一纯函数
+// → 本用例红（纯烘焙模式会同时点亮体场自发光与主表面灯具点光 = 双计）。
+TEST_CASE("rtgi：纯烘焙模式（rtgi.realtime=false）不导出灯具点光的装配层接线契约") {
+	const fs::path repo = fs::path(kShadersDir).parent_path();
+	const std::string mainRtgi = readStripped(repo / "app/main_rtgi.cppm");
+	const std::string tuningCtx = readStripped(repo / "app/main_tuning_contexts.cppm");
+	REQUIRE_FALSE(mainRtgi.empty());
+	REQUIRE_FALSE(tuningCtx.empty());
+	const std::string appendBody
+		= functionBody(mainRtgi, "void appendEmissiveFixtureLights(");
+	REQUIRE_FALSE(appendBody.empty());
+	const size_t guardAt = appendBody.find(
+		"if (!shouldExportEmissiveFixtureLights(scene.emissiveFixtureLights, runtime.rtgiRealtime))");
+	const size_t appendAt = appendBody.find("appendModelFixtureLights(");
+	REQUIRE(guardAt != std::string::npos);
+	REQUIRE(appendAt != std::string::npos);
+	CHECK(guardAt < appendAt);
+	CHECK(appendBody.find("跳过灯具点光导出") != std::string::npos);
+	CHECK(appendBody.find("return;") != std::string::npos);
+	// tuning.emissiveFixtureLights（→ reservedGi0.y）与点光导出同源：同一纯函数判定
+	// （方案 A 起 wireTuningContexts 住 main_tuning_contexts.cppm）。
+	CHECK(tuningCtx.find(
+		"shouldExportEmissiveFixtureLights(scene.emissiveFixtureLights,") != std::string::npos);
+}
+
+// ── 缓存命中独立自发光场重装的装配层接线契约（外景实时档冷热逐位一致）────────────────────
+//
+// 🔴 变异红线声明：`runRtgiGridBake` 删掉 `needStandaloneEmissiveOnCacheHit` 调用 /
+// 调用排在 `bake.run` 之前 / 用裸 `handoff.cacheHit` 判据（丢掉 realtime/fixture 条件）
+// → 本用例红。纯函数真值表住 tests/test_rtgi_emissive.cppm；本用例只钉「装配层确实调它」。
+TEST_CASE("rtgi bake：缓存命中后重装独立自发光场的装配层接线契约（方案 A 外景缓存一致）") {
+	const std::string gridBake = readStripped(
+		fs::path(kShadersDir).parent_path() / "app/main_rtgi_grid_bake.cppm");
+	REQUIRE_FALSE(gridBake.empty());
+	const std::string body = functionBody(gridBake, "bool runRtgiGridBake(");
+	const std::string helper = functionBody(gridBake,
+		"void reinstallStandaloneEmissiveOnCacheHit(");
+	REQUIRE_FALSE(body.empty());
+	REQUIRE_FALSE(helper.empty());
+	const size_t runAt = body.find("bake.run(input, &handoff)");
+	const size_t callAt = body.find("reinstallStandaloneEmissiveOnCacheHit(vkDevice,");
+	const size_t specAt = body.find("runRtgiSpecularStageFromConfig(");
+	REQUIRE(runAt != std::string::npos);
+	REQUIRE(callAt != std::string::npos);
+	REQUIRE(specAt != std::string::npos);
+	CHECK(runAt < callAt);   // 判据吃的是本次烘焙的结果（cacheHit），不能提前
+	CHECK(callAt < specAt);
+	// 采样来源 = tuning.emissiveFixtureLights（与灯具点光导出同一纯函数口径，不另读配置）
+	CHECK(body.find("rg.ctx().get<RtgiGridTuning>().emissiveFixtureLights") != std::string::npos);
+	// helper 内是唯一判定点 + 重装走同一个 RtgiEmissiveBake 输入契约
+	CHECK(helper.find("needStandaloneEmissiveOnCacheHit(cacheHit, runtime.rtgiRealtime,")
+		!= std::string::npos);
+	CHECK(helper.find("!input.emissiveSamples.empty()") != std::string::npos);
+	CHECK(helper.find("standaloneBake.run(emInput)") != std::string::npos);
+	CHECK(helper.find(".emitters = input.emissiveSamples") != std::string::npos);
+	// 不得绕过判据在 runRtgiGridBake 里另地早退/直装（第二处判定 = 漂移入口）
+	CHECK(body.find("needStandaloneEmissiveOnCacheHit(") == std::string::npos);
+}
+
+TEST_CASE("resolveBakeAmbient：envMipRange > 0 归零、<= 0 原值逐位保留 + 装配层消费") {
+	const glm::vec3 raw{0.125f, -0.25f, 0.5f};
+	REQUIRE(raw.x != 0.0f);
+	REQUIRE(raw.y != 0.0f);
+	REQUIRE(raw.z != 0.0f);
+	// 正向：环境在场（严格 > 0，含极小正量）⟹ 整项归零。
+	const glm::vec3 on = resolveBakeAmbient(1.0f, raw);
+	CHECK(on.x == 0.0f);
+	CHECK(on.y == 0.0f);
+	CHECK(on.z == 0.0f);
+	const glm::vec3 tinyOn = resolveBakeAmbient(1e-6f, raw);
+	CHECK(tinyOn.x == 0.0f);
+	CHECK(tinyOn.y == 0.0f);
+	CHECK(tinyOn.z == 0.0f);
+	// 反向：无环境（0）与负值（<= 0 同支）⟹ 原值逐位保留。
+	const glm::vec3 off0 = resolveBakeAmbient(0.0f, raw);
+	CHECK(off0.x == raw.x);
+	CHECK(off0.y == raw.y);
+	CHECK(off0.z == raw.z);
+	const glm::vec3 offNeg = resolveBakeAmbient(-2.5f, raw);
+	CHECK(offNeg.x == raw.x);
+	CHECK(offNeg.y == raw.y);
+	CHECK(offNeg.z == raw.z);
+	// 接线对账：网格烘焙快照（方案 A 起住 main_rtgi_grid_bake.cppm）必须消费本函数
+	// （旧内联三元不得回潮）。
+	const std::string gridBake = readStripped(
+		fs::path(kShadersDir).parent_path() / "app/main_rtgi_grid_bake.cppm");
+	REQUIRE_FALSE(gridBake.empty());
+	CHECK(gridBake.find("resolveBakeAmbient(envMipRange, lightingScratch.sceneData.light.ambient)")
+		!= std::string::npos);
+	CHECK(gridBake.find("envMipRange > 0.0f ? glm::vec3(0.0f)") == std::string::npos);
 }

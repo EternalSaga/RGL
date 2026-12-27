@@ -110,7 +110,7 @@ std::string specularSectionHeaderIssue(const RtgiBakeInput& input,
 	if (h.diffuseProbeCount != diffuseProbeCount || h.specularProbeCount != specProbeCount)
 		return fmt::format("header probeCount 不符（diffuse={} specular={} 期望={}/{}）",
 			h.diffuseProbeCount, h.specularProbeCount, diffuseProbeCount, specProbeCount);
-	const RtgiGridParams specGrid = specularGridParams(input.params);
+	const RtgiGridParams specGrid = activeSpecularGridParams(input);
 	if (h.specularResX != specGrid.resX || h.specularResY != specGrid.resY
 		|| h.specularResZ != specGrid.resZ)
 		return fmt::format("header specularRes ({},{},{}) ≠ 期望 ({},{},{})",
@@ -251,7 +251,7 @@ std::string rtgiSpecularCacheSectionIssue(const RtgiBakeInput& input,
 	const RtgiSpecularCacheSection& s) {
 	if (!input.specularEnabled)
 		return "input.specularEnabled=false（不容许 specular 缓存段）";
-	const RtgiGridParams specGrid = specularGridParams(input.params);
+	const RtgiGridParams specGrid = activeSpecularGridParams(input);
 	const uint32_t diffuseCount = gridProbeCount(input.params);
 	const uint32_t specCount = gridProbeCount(specGrid);
 	if (diffuseCount == 0u || specCount == 0u)

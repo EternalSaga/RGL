@@ -16,7 +16,7 @@
 |---|---|---|---|
 | **A 材质分账** | `MaterialLobes` 单点派生：canonical 参数 + 显式 `RenderMode`/`SurfaceModel` + `wet_film` overlay → `diffuseBase/specBase/specRoughness/clearcoat/sheen/transmission/wetFilm`；消费者统一接线 | V10–V14（A3d 专项场景余项见 §9.2） | 主体完成 |
 | **B 重投影收敛** | `TemporalReprojection` 共享纯数学 + reset/generation 事件单源 + `deriveVelocityField` 多消费者 | V15/V16/V17/V23/V24 | 已完成 |
-| **C 场景辐亮度场 + 缓存** | 载入期 RT 烘统一场景辐亮度场（漫反射 SH9 + 镜面 radiance probes）+ `rtgi_grid` v4 持久磁盘缓存；统一 IBL/SSR/水面/次级命中/未来 SSGI fallback | V19/V20/V21/V22 | 已完成（C2c/C3d 默认开启） |
+| **C 场景辐亮度场 + 缓存** | 载入期 RT 烘统一场景辐亮度场（漫反射 SH9 + 镜面 radiance probes）+ `rtgi_grid` v5 持久磁盘缓存；统一 IBL/SSR/水面/次级命中/未来 SSGI fallback | V19/V20/V21/V22 | 已完成（C2c/C3d 默认开启） |
 | **D EVSSM/hybrid 图内化** | 不恢复 `externalImage` 后门；EVSSM/hybrid 矩图/深度图集改为图属 RT（图知道 view/layout/barrier）并整档删除 `externalImage` | 图属 RT 正反契约；夜景 A/B 保锚；零 VVL/sync | 已完成 |
 
 依赖关系：已知红基线（`externalImage` 特判半删）已由轨道 D 归零，不再保留红基线。
@@ -162,13 +162,14 @@ V17 不与 RTGI 降噪尾混源；V23 阶段 A 现有锚逐位零漂移；V24 �
   - binding **75 atlas0 / 76 sampler（CLAMP LINEAR，maxLod=20）/ 77 header / 78 probe 表 / 79 fallback 计数 /
     80 atlas1**（比原计划多 binding 80，来自双 atlas 偏差）；`ensureSceneRadianceFieldSlots` 与
     `installSceneRadianceField` 同 `ensureRtgiGridSlots` 形态。
-- 持久缓存（`rtgi_grid` **v4**，`kRtgiGridCacheFormatVersion/BakerVersion = 4`）：
-  - 键分组 14 组（原 13 组 + `specular`）：format/baker 版本、漫反射 SPV、网格、烘焙模式（iterations/tMax/skyNee/
+- 持久缓存（`rtgi_grid` **v5**，`kRtgiGridCacheFormatVersion/BakerVersion = 5/6`）：
+  - 键分组 15 组（v4 14 组 + `emissive`）：format/baker 版本、漫反射 SPV、网格、烘焙模式（iterations/tMax/skyNee/
     debugEmit）、实例材质、几何、MASK、alpha 平面、静态灯、光照（sun/ambient/envIntensity）、天空 HDR 内容+表形状、
-    实例变换、湿面参数、specular（开关/四项精度参数/三枚镜面 SPV 内容哈希）。
-  - payload = 漫反射平面（9×probeCount×4×float32 小端）+ 64B specular 段头 + 内嵌 64B header + probe 表 +
-    atlas0/atlas1 全 mip 原始字节；头部 192B（magic `'RLRTGI01'`、版本、键哈希、payload 字节数/校验和、
-    形状、14 组哈希至偏移 184，保留至 192）。
+    实例变换、湿面参数、specular（开关/四项精度参数/三枚镜面 SPV 内容哈希）、emissive（方案 A：开关/scale/range/
+    全部发射样本 pos/normal/color/area/自发光 SPV 内容哈希）。
+  - payload = 漫反射平面（9×probeCount×4×float32 小端，已含方案 A 前置并入的自发光场）+ 64B specular 段头 +
+    内嵌 64B header + probe 表 + atlas0/atlas1 全 mip 原始字节；头部 200B（magic `'RLRTGI01'`、版本、键哈希、
+    payload 字节数/校验和、形状、15 组哈希至偏移 192，保留至 200）。
   - 冷路径原子写（tmp+rename）；命中路径读盘上传并跳过射线/预滤波/诊断 dump；损坏/缺失 WARN + 删除 + 点名变化组；
     `RGL_RTGI_CACHE=0`/动态 BLAS/`cacheBypass` 旁路并出声；缓存不可写只 WARN 不阻断。
   - 缓存键当前未含设备 `maxArrayLayers`；跨设备容量不足由安装路径校验后跳过并 WARN（见 §9.2）。
@@ -204,7 +205,7 @@ V22 冷/热载入与换场景缓存命中、键变化/损坏可观测；V9 天�
 - **配置与校验**：`rtgi.specular` 子表见 §5.2；合法域由 `specularParamsIssue` 在唯一消费点拒启动并点名，不静默截断。
 - **资源与槽位**：沿用两段式（装配期占槽 + 占位；烘焙后覆写）；binding 75..80 见 §5.2；sampler 专用 CLAMP，
   不借用 sky sampler 的 mip 钳制。
-- **持久缓存**：并入 `rtgi_grid` v4 的同一条目：specular 段含 header + probe 表 + 两枚 atlas 全 mip 字节；
+- **持久缓存**：并入 `rtgi_grid` v5 的同一条目：specular 段含 header + probe 表 + 两枚 atlas 全 mip 字节；
   冷跑通过 `RtgiBakeCacheHandoff` 与漫反射一起原子写；命中走 `installCached` 上传字节装槽并跳过射线/盒式/预滤波/读回；
   损坏/缺失 WARN + 删除 + 点名变化组。
 - **限制**：探针位于格点，落在几何内部的探针由 TMin/后续房间级/簇级方案处理；第一版接受均匀格点的近似并记风险。
@@ -304,7 +305,7 @@ VVL errors=0；`just regress` 相关锚不漂或重锚有记录；门禁 `just b
 - **重投影口径**：`TemporalReprojection` 只含纯数学；reset/generation 单源 `HistoryEvent`，`OriginRebase`/`MaterialEpoch`
   只通知不失效；`velocityConsumers` 位集统一派生；`restir_window` 预算位移与 shader 抖动后 `prevViewProj` 分名不合并。
 - **场景场口径**：header v3（`specularAtlasProbes` @48）；`units=0` L 投影；`envIntensity` 烘焙单点乘法（`EnvIntensityAtBake`）；
-  巡检场多弹射 `F_k = F0 + ΣCk`；镜面探针按设备容量拆至多两枚 atlas（默认 1365+683），槽位 75..80；缓存 v4 14 组键；
+  巡检场多弹射 `F_k = F0 + ΣCk`；镜面探针按设备容量拆至多两枚 atlas（默认 1365+683），槽位 75..80；缓存 v5 15 组键；
   镜面/漫反射统一由 `rtgi_grid` 一条缓存承载；SSR/light 共用 `shadeAmbientResolved` 与同一场查询入口。
 - **C3d 验收读数（8060S，默认出厂 bistro smoke，干净缓存）**：漫反射体场 A 33.7 ms + B 139.3 ms ≈ 173 ms；
   镜面探针 344.0 ms（2048 探针 / 2 atlas / 5 mip / 128 样本）；RTGI 冷烘计算合计 ≈ 517 ms；

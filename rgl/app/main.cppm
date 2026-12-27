@@ -814,13 +814,16 @@ export void runRtgiProbe(RtgiProbe& probe, const RtAssembly& rtAssembly, entt::r
  * @param rtAssembly 已 `buildTlas` 的装配表（读 TLAS 设备地址/尺寸/实例数）
  * @param rg 场景 registry（只读 view<MeshRef, MaterialRef>）
  * @param assets 资产表（材质 baseColor 的单一数据源）
- * @param runtime 运行配置（`rtgi.grid` 网格参数，决定 F）
+ * @param uploaded CPU 模型列表（方案 A：自发光发射样本采样的 `GltfPrimitive::vertices` 来源）
+ * @param runtime 运行配置（`rtgi.grid` 网格参数，决定 F；自发光 scale/range/门位）
  * @param skyHdr 环境 HDR 路径（= `scene.lua` 的 `environment.hdr`；债-172 miss 回落的天空表）
  * @param tMax 射线远界（= `Camera::farPlane`，与刀 4 探针同源）
+ * @return true = 自发光门开且有发射样本（方案 A 已前置并入 F0，调用方据此点亮
+ *         `emissiveBakeConsume` / `volumeIncludesEmissive`）；false = 门关或无样本
  */
-export void runRtgiGridBake(RtgiBake& bake, RGL::DeviceContext& vkDevice,
+export bool runRtgiGridBake(RtgiBake& bake, RGL::DeviceContext& vkDevice,
 	RGL::Resources& vkResources, std::optional<RtgiSpecularBake>& specularBake,
-	const RtAssembly& rtAssembly, entt::registry& rg, AssetTable& assets,
+	const RtAssembly& rtAssembly, entt::registry& rg, AssetTable& assets, const UploadedAssets& uploaded,
 	const RuntimeConfig& runtime, const std::string& skyHdr, float tMax);
 
 /**

@@ -10,8 +10,8 @@ import :input;  // 烘焙输入分区（bakeInputIssue / instanceTableIssue / re
 import rtgi_probe;  // writeIfChanged（刀 4 落地的"内容变了才换文件"，不另造第二份）
 import :dump;  // 落盘与可观测性分区（dumpGridOutputs / logGridHealth / logGridSummary）
 import :gpu;   // GPU 装配 plumbing 分区（BakeBufferMemory / 描述符 / 屏障）
-import :field; // 多弹射修正分区（bakeFieldRounds / FieldRoundTargets；缝的裁决见该文件头）
-import :images; // 最终场平面 → 9 枚 3D 纹理 / 外部静态场并入分区（copyGridPlanesToImages / mergeBakeFieldPlanes）
+import :field; // 多弹射修正分区（bakeFieldRounds / mergeEmissiveIntoBaseline / FieldRoundTargets）
+import :images; // 最终场平面 → 9 枚 3D 纹理分区（copyGridPlanesToImages）
 // 债-172 天空表：buildSkyTableData 的声明在主接口（跨模块复用 + 断环 → 声明处注释），
 // 定义在 `:sky` 分区——本文件经 `import rtgi_bake;` 拿到声明，不再 `import :sky;`。
 import :mask;  // M1b：alpha 自检分区（maskAlphaSelfCheck）
@@ -116,10 +116,9 @@ struct RtgiBake::Impl {
 	/** A3c 收尾：命中面湿面参数快照（host-mapped；RtgiProbeGridWet 单元素，binding 17）。 */
 	VmaBuffer wetBuffer;
 	/** 9 枚 RGBA32F 3D 纹理（每系数一枚，texel.rgb = c_l.rgb；由 `copyPlanesToImages` 装进
-	 *  `light.frag` 的 GI 采样槽：轮数 0 = 基准 F0，轮数 > 0 = 最终累加场 F_k）。 */
+	 *  `light.frag` 的 GI 采样槽：轮数 0 = 基准 F0（方案 A 下已并入自发光），轮数 > 0 = 最终
+	 *  累加场 F_k）。 */
 	std::vector<VmaImage> gridImages;
-	/** 主体体场 CPU 镜像（平面布局，合并外部静态 SH9 场时相加；见 `rtgi_bake:images`）。 */
-	GridImageMergeState imageMerge;
 	/**
 	 * 实时 trace 需要的三枚**烘焙已有**的堆槽（TLAS / 颜色表 / 天空细面表）。
 	 *
@@ -159,6 +158,16 @@ struct RtgiBake::Impl {
 	void storeColdCache(const RtgiBakeInput& input, const RtgiGridCachePlan& cache,
 		const std::vector<float>& field, const std::vector<float>& baseline, uint32_t probeCount,
 		RtgiBakeCacheHandoff* handoff);
+	/**
+	 * 冷路径收尾（自 `run` 的 and_then 拆出守函数行数红线）：把最终场打包写回 `planesBuffer`
+	 * → `copyPlanesToImages` 装 9 枚纹理 → 写缓存 → 置 `initialized`。
+	 * `emissiveMerged=true` 且轮数 0 时基准 F0 已含自发光、必须走 transfer 上传（不能再用
+	 * 基准高档 dispatch 写在 planesBuffer 的旧 F0）。
+	 */
+	std::expected<void, Error> finalizeField(const RtgiBakeInput& input,
+		const RtgiGridCachePlan& cache, std::vector<float>&& field,
+		const std::vector<float>& baseline, bool emissiveMerged, uint32_t probeCount,
+		vk::DeviceSize planeBytes, RtgiBakeCacheHandoff* handoff);
 	/**
 	 * 资源准备（buffer ×9 → 堆槽 ×7 + 描述符 → shader object → 射线/颜色/计数器写映射）。
 	 * 拆出来的理由同探针：装配期失败即返回，不留半初始化状态给执行期。
@@ -476,7 +485,7 @@ std::expected<BakeCells, Error> RtgiBake::Impl::bakeOnce(const RtgiBakeInput& in
 std::expected<void, Error> RtgiBake::Impl::copyPlanesToImages(const RtgiBakeInput& input,
 	bool planesFromTransfer) {
 	const GridImageTargets targets{&device, &resources, &planesBuffer, &gridImages};
-	return copyGridPlanesToImages(targets, input.params, planesFromTransfer, false);
+	return copyGridPlanesToImages(targets, input.params, planesFromTransfer);
 }
 
 /** W-C4：初始化前校验（实现在 `:input`，把 run 的代码行/认知复杂度压回护栏下）。 */
@@ -509,7 +518,7 @@ std::expected<bool, Error> RtgiBake::Impl::tryInstallCachedGrid(const RtgiBakeIn
 void RtgiBake::Impl::storeColdCache(const RtgiBakeInput& input, const RtgiGridCachePlan& cache,
 	const std::vector<float>& field, const std::vector<float>& baseline, uint32_t probeCount,
 	RtgiBakeCacheHandoff* handoff) {
-	// 镜面门开且带 handoff：写盘延后到 RtgiSpecularBake 冷烘之后（一条 v4 缓存同时含两段）。
+	// 镜面门开且带 handoff：写盘延后到 RtgiSpecularBake 冷烘之后（一条 v5 缓存同时含两段）。
 	const bool deferForSpecular = handoff != nullptr && input.specularEnabled;
 	if (cache.enabled) {
 		const std::vector<float> planes = input.fieldIterations > 0u
@@ -535,17 +544,44 @@ std::expected<void, Error> RtgiBake::Impl::installCachedGrid(const RtgiBakeInput
 		return std::unexpected(std::move(uploaded).error());
 	if (auto copied = copyPlanesToImages(input, true); !copied)
 		return copied;
-	imageMerge.finalPlanes = planes;
-	imageMerge.gridParams = input.params;
 	linearFilterable = probeLinearFilter(device);
 	initialized = true;
 	return {};
 }
 
 /**
- * 一次完整烘焙（编排：守卫 → 生成射线 → 装配 → 两档 dispatch + 读回 → 坏形态出声 → 落盘 →
- * 汇总 → 多弹射修正轮 → 最终场写回 planes → 平面拷进 9 枚纹理）。函数体刻意只编排、不放
- * 算术（先例 RtgiProbe::run；算术全在接口纯函数与上面的匿名 helper——判据够得着的地方）。
+ * 冷路径收尾（契约见 Impl 内的声明）：最终场 → planesBuffer → 9 枚 3D 纹理 → 缓存 → initialized。
+ * 从 `run` 的 and_then 拆出 = 方案 A 要在 `run` 里加减改动时守住函数代码行红线（不压行数）。
+ */
+std::expected<void, Error> RtgiBake::Impl::finalizeField(const RtgiBakeInput& input,
+	const RtgiGridCachePlan& cache, std::vector<float>&& field,
+	const std::vector<float>& baseline, bool emissiveMerged, uint32_t probeCount,
+	vk::DeviceSize planeBytes, RtgiBakeCacheHandoff* handoff) {
+	// 最终场来源：轮数 > 0 = F_k（field）；否则 = 基准 F0（baseline，已含自发光时是并入后的）。
+	// 轮数 > 0 OR 并入自发光（轮数 0 时 F0 已在 host 改动）⟹ planes 由 transfer 上传覆写；
+	// 只有「轮数 0 且无自发光」才沿用基准高档 dispatch 写在 planesBuffer 的 F0（逐位不变）。
+	const bool planesFromTransfer = input.fieldIterations > 0u || emissiveMerged;
+	if (input.fieldIterations > 0u) {
+		const std::vector<float> packed = packGridFieldPlanes(field, probeCount);
+		if (auto uploaded = uploadGridPlanes(device, planesBuffer, packed, planeBytes); !uploaded)
+			return std::unexpected(std::move(uploaded).error());
+	} else if (emissiveMerged) {
+		const std::vector<float> packed = packGridFieldPlanes(baseline, probeCount);
+		if (auto uploaded = uploadGridPlanes(device, planesBuffer, packed, planeBytes); !uploaded)
+			return std::unexpected(std::move(uploaded).error());
+	}
+	if (auto copied = copyPlanesToImages(input, planesFromTransfer); !copied)
+		return copied;
+	storeColdCache(input, cache, field, baseline, probeCount, handoff);
+	initialized = true;
+	return {};
+}
+
+/**
+ * 一次完整烘焙（编排：守卫 → 缓存决策 → 生成射线 → 装配 → 缓存命中即返回 → 两档 dispatch +
+ * 读回 → 坏形态出声 → 落盘 → 汇总 → 方案 A 自发光并入 F0 → 多弹射修正轮 → 最终场写回 planes
+ * → 平面拷进 9 枚纹理）。函数体刻意只编排、不放算术（先例 RtgiProbe::run；算术全在接口纯函数
+ * 与上面的匿名 helper——判据够得着的地方）。
  */
 std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input, RtgiBakeCacheHandoff* handoff) {
 	auto& self = *impl;
@@ -646,37 +682,28 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input, RtgiBakeCac
 		logGridSummary(p, probeCount, hitsA, hitsB, maskRejects, self.linearFilterable, msA, msB,
 			rayBytes,
 			cellBytes, planeBytes, dumped, input.debugEmitRgbCycle);
-		// ⑦ W-C2b：多弹射 Neumann 修正轮（默认 0 轮 = `bakeFieldRounds` 首行早退：零 dispatch、
-		//    零落盘、零日志，基准产物与三枚锚逐位不变）。每轮读上一轮场、写本轮修正量 C_k；
-		//    宿主累加 F_k = F(k−1) + C_k 并落盘。
-		//    W-C3a：轮数 > 0 时把最终累加场 F_k 打包写回 `planesBuffer`（`uploadGridPlanes`），
-		//    随后 `copyPlanesToImages` 装入 9 枚 3D 纹理；轮数 == 0 跳过上传，仍由基准高档
-		//    dispatch 写入的 F0 平面装纹理（GPU 命令与产物逐位不变）。
-		//    放在全部基准读数读走之后：修正轮的计数/记账写入不污染上面任何一条读数
-		//    （它们只写共享计数器的和值，没人再读）。
+		// ⑥ 方案 A：自发光场前置并入 F0（仅在冷烘路径：缓存命中已在上面提前返回，条目里
+		//    已含并入后的最终场 ⟹ 完全跳过 `RtgiEmissiveBake`）。放在全部基准读数读走之后、
+		//    修正轮之前：门关/无样本 = 首行返回 false（零回调/零上传，逐位同旧路径）；
+		//    门开有样本 = F0 += S_emit，且轮数 > 0 时先把 F0^new 回传 GPU `cellsBuffer`
+		//    （第 1 轮从 GPU cells 拷进 fieldPrev ⟹ C1 = T(F0^new) 才含自发光 1..k 弹射）。
 		//    上下文只带指针（修正分区的定义住 `:field`：Impl 的定义在非接口分区 :impl，
 		//    别的分区按名字 import 不到它 → rtgi_bake_field.cppm 文件头）。
 		const FieldRoundTargets fieldTargets{&self.device, &self.resources, &*self.shader,
 			&self.cellsBuffer, &self.fieldPrevBuffer, &self.stagingB};
+		auto emissive = mergeEmissiveIntoBaseline(fieldTargets, input, cellsB->total, cellBytes);
+		if (!emissive)
+			return std::unexpected(std::move(emissive).error());
+		const bool emissiveMerged = *emissive;
+		// ⑦ W-C2b：多弹射 Neumann 修正轮（默认 0 轮 = `bakeFieldRounds` 首行早退：零 dispatch、
+		//    零落盘、零日志，基准产物与三枚锚逐位不变）。每轮读上一轮场、写本轮修正量 C_k；
+		//    宿主累加 F_k = F(k−1) + C_k 并落盘。
+		//    W-C3a + 方案 A：最终场打包写回 `planesBuffer`（`uploadGridPlanes`）并
+		//    `copyPlanesToImages` 装入 9 枚 3D 纹理（收尾住 `finalizeField`）。
 		return bakeFieldRounds(fieldTargets, input, cellsB->total, cellBytes)
 			.and_then([&](std::vector<float>&& field) -> std::expected<void, Error> {
-				if (input.fieldIterations > 0u) {
-					const std::vector<float> packed = packGridFieldPlanes(field, probeCount);
-					if (auto uploaded = uploadGridPlanes(self.device, self.planesBuffer,
-							packed, planeBytes); !uploaded)
-						return std::unexpected(std::move(uploaded).error());
-					self.imageMerge.finalPlanes = packed;
-				} else {
-					self.imageMerge.finalPlanes
-						= packGridFieldPlanes(cellsB->total, probeCount);
-				}
-				self.imageMerge.gridParams = input.params;
-				if (auto copied = self.copyPlanesToImages(input,
-						input.fieldIterations > 0u); !copied)
-					return copied;
-				self.storeColdCache(input, cache, field, cellsB->total, probeCount, handoff);
-				self.initialized = true;
-				return {};
+				return self.finalizeField(input, cache, std::move(field), cellsB->total,
+					emissiveMerged, probeCount, planeBytes, handoff);
 			});
 	} catch (const vk::SystemError& e) {
 		return std::unexpected(Error{ErrorCode::VulkanError,
@@ -690,17 +717,6 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input, RtgiBakeCac
 
 bool RtgiBake::consumable() const {
 	return impl->initialized && impl->linearFilterable;
-}
-
-std::expected<void, Error> RtgiBake::mergeFieldPlanes(std::span<const float> planes,
-	const RtgiGridParams& sourceParams) {
-	auto& self = *impl;
-	if (!self.initialized)
-		return std::unexpected(Error{ErrorCode::VulkanError,
-			"rtgi: mergeFieldPlanes 在烘焙成功之前调用"});
-	const GridImageTargets targets{&self.device, &self.resources, &self.planesBuffer,
-		&self.gridImages};
-	return mergeBakeFieldPlanes(targets, self.imageMerge, sourceParams, planes);
 }
 
 std::optional<RtgiTraceSlots> RtgiBake::traceSlots() const {

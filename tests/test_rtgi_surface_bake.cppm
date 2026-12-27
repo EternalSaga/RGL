@@ -216,4 +216,16 @@ TEST_CASE("cells 头反向：坏 magic / version / cellFloats / reserved / 截�
 	CHECK_FALSE(decodeSurfaceProbeCellsFile(std::span<const std::byte>(good.data(), 16)).has_value());
 }
 
+// 烘焙输入 envIntensity 默认值 SSOT（与 SceneEnv::intensity 同口径 = 0，语义 = 无环境）。
+// 🔴 变异红线：任一侧默认回 `1.0f` → 下面断言红（表面烘焙漏传会静默按 1.0 渲染）。
+TEST_CASE("RtgiSurfaceBakeInput / RtgiBakeInput envIntensity 默认 = 0（漏传不静默按 1.0）") {
+	const RtgiBakeInput gridIn{};
+	const RtgiSurfaceBakeInput surfIn{};
+	CHECK(gridIn.envIntensity == 0.0f);
+	CHECK(surfIn.envIntensity == 0.0f);
+	// 阳性锚：显式 +0 而非未初始化 / 负零。
+	CHECK_FALSE(std::signbit(gridIn.envIntensity));
+	CHECK_FALSE(std::signbit(surfIn.envIntensity));
+}
+
 }  // namespace RGL

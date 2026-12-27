@@ -247,8 +247,12 @@ export struct RtgiSurfaceBakeInput {
 	float tMax = 0.0f;
 	/** 环境 HDR 路径（债-172 天空回落表的输入；空 = 输入非法，同体烘焙口径——不许静默退全黑）。 */
 	std::string skyHdrPath;
-	/** 环境强度（建天空表时乘一次进辐亮度；与体/镜面烘焙同一口径）。缺省 1 = 原值。 */
-	float envIntensity = 1.0f;
+	/**
+	 * 环境强度（= `SceneEnv.intensity`；建天空表时经 `scaleSkyTableRadiance` 乘一次进
+	 * 辐亮度，与体/镜面烘焙同一口径）。缺省 **0** = `SceneEnv::intensity` 成员默认（无环境），
+	 * 与 `RtgiBakeInput::envIntensity` 同口径——漏传时不会静默按 1.0 渲染。
+	 */
+	float envIntensity = 0.0f;
 	/** RT 原点（= `RtAssembly::rtOrigin()`；**只**喂 `rtgiProbeGridWetRecord` 的锚定差）。 */
 	glm::dvec3 rtOrigin{0.0, 0.0, 0.0};
 	/** A3c 收尾：命中面湿面参数快照（与体烘焙 / 实时链同一份 WetTuning/SsrTuning/场景半径/锚）。 */

@@ -314,6 +314,14 @@ std::vector<ParamPage> buildDebugParamPages(entt::registry& rg, RGL::AssetTable&
 			.speed = semantics::kLightIntensity.speed,
 			.get = [p] { return p->intensity; },
 			.set = [p](float v) { p->intensity = v; }});
+		// 点光（type=1）才有 range 线性衰减；方向光（type=0）不显示 range 滑块（该字段不参与着色）。
+		if (p->type == 1u)
+			lightPage.sliders.push_back({.label = std::string(semantics::kLightRange.label) + tag,
+				.minValue = semantics::kLightRange.minValue,
+				.maxValue = semantics::kLightRange.maxValue,
+				.speed = semantics::kLightRange.speed,
+				.get = [p] { return p->range; },
+				.set = [p](float v) { p->range = v; }});
 		lightPage.colors.push_back({.label = std::string(semantics::kLightColor.label) + tag,
 			.get = [p] { return p->color; },
 			.set = [p](const glm::vec3& v) { p->color = v; }});

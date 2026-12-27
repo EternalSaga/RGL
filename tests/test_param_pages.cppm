@@ -124,6 +124,54 @@ TEST_CASE("param_pages：“选中”页只在有选中实体时出现，选中�
 	CHECK(selection->selectOnPick);
 }
 
+TEST_CASE("param_pages：灯光页仅对点光（type=1）生成 range 滑块，方向光（type=0）不生成") {
+	Fixture f;
+	const entt::entity sunEntity = f.rg.create();
+	const entt::entity pointEntity = f.rg.create();
+	Light sun;
+	sun.index = 0;
+	sun.type = 0u;
+	f.rg.emplace<Light>(sunEntity, sun);
+	Light point;
+	point.index = 1;
+	point.type = 1u;
+	point.range = 18.0f;
+	f.rg.emplace<Light>(pointEntity, point);
+
+	std::vector<ParamPage> pages = buildDebugParamPages(f.rg, f.assets);
+	const ParamPage* light = findPage(pages, "灯光");
+	REQUIRE(light != nullptr);
+	// 方向光只有强度，不出现 range 滑块；点光多一枚 range（tag = index 1）。
+	const auto isRange = [](const SliderEntry& e) {
+		return e.label.find("范围") != std::string::npos;
+	};
+	const auto rangeCount = std::ranges::count_if(light->sliders, isRange);
+	CHECK(rangeCount == 1);
+	const auto range = std::ranges::find_if(light->sliders, isRange);
+	REQUIRE(range != light->sliders.end());
+	CHECK(range->label.find("1") != std::string::npos);
+	CHECK(range->minValue == doctest::Approx(0.5f));
+	CHECK(range->maxValue == doctest::Approx(100.0f));
+	CHECK(range->speed == doctest::Approx(0.1f));
+	// 读写点光真实的 Light::range（方向光的 range 不动）
+	CHECK(range->get() == doctest::Approx(18.0f));
+	range->set(42.5f);
+	CHECK(f.rg.get<Light>(pointEntity).range == doctest::Approx(42.5f));
+	CHECK(f.rg.get<Light>(sunEntity).range == doctest::Approx(0.0f));
+
+	// 反向：只有方向光时灯光页不存在任何 range 滑块
+	Fixture dirOnly;
+	const entt::entity onlySun = dirOnly.rg.create();
+	Light only;
+	only.index = 0;
+	only.type = 0u;
+	dirOnly.rg.emplace<Light>(onlySun, only);
+	const std::vector<ParamPage> dirPages = buildDebugParamPages(dirOnly.rg, dirOnly.assets);
+	const ParamPage* dirLight = findPage(dirPages, "灯光");
+	REQUIRE(dirLight != nullptr);
+	CHECK(std::ranges::count_if(dirLight->sliders, isRange) == 0);
+}
+
 TEST_CASE("param_pages：水面/材质写回只在值变化时推进 MaterialEpoch") {
 	Fixture f;
 	f.rg.ctx().get<WaterTuning>().enabled = true;

@@ -757,6 +757,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_probe.cppm"         # RTGI 刀 4：启动期一次性 ray query 命中探针（第一个追 TLAS 的消费者，要 VkDevice → rlgfx；接口 unit 不含 vk 类型）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_probe_impl.cppm"    # 同上：探针的 buffer/描述符/dispatch/读回/落盘全在实现分区（pImpl 的缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_grid_math.cppm"  # 方案 A + C2c 拆分：rtgi_bake 的**格点/镜面容量/射线/场平面纯数学**接口分区（RtgiGridParams + 网格派生/容量收敛 + accumulateFieldRound + packGridFieldPlanes + gridGoldenRay + addEmissiveCells）。缝 = 依赖方向与可测性：本分区不 import 主接口（零设备/零 Vulkan），可闭式单测；主接口 re-export ⟹ 消费者零改动。拆的直接触发条件 = 主接口两次贴 500 代码行（方案 A 489/500；C2c 容量纯函数落地后 487/500）——按职责把纯数值整组搬出（不压行数）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_cache.cppm"  # W-C4：RTGI 网格烘焙持久磁盘缓存（键/头/payload 编解码分区）——纯 CPU，单测 tests/test_rtgi_cache.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_cache_spec.cppm"  # C2c-4：rtgi_grid v4 的 specular 缓存段编解码与校验分区（拆自 rtgi_bake:cache，压回 500 行/函数行数红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_cache_disk.cppm"  # W-C4：RTGI 网格缓存磁盘读写/原子 rename/旁路决策/计数分区（键/头编解码在 rtgi_bake:cache）
@@ -776,8 +777,9 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_probe_impl.cppm"  # 同上：buffer/描述符/shader object/dispatch/读回/去重/落盘全在实现分区（pImpl 的缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_specular_bake.cppm"  # C2c-2/3：启动期镜面探针 atlas raw radiance + 盒式链 + GGX 预滤波（复用 rtgi_hit_path / ggx_prefilter）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_specular_bake_gpu.cppm"  # 同上：GPU 装配 plumbing 分区 :gpu（buffer/描述符/屏障/atlas 创建）
-    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_specular_bake_impl.cppm"  # 同上：实现分区（shader object/dispatch/读回/装槽/汇总）
-    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_specular_bake_cache_ops.cppm"  # C2c-4/C3d：缓存段读写/装槽发布/阶段编排/布局规划分区（拆自 :impl 压回 500 行红线）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_specular_bake_dispatch.cppm"  # C2c 分批烘焙分区 :dispatch：raw 按 kSpecularBatchProbes 分批独立 CB+submit（避免撞 watchdog）+ box/预滤波按 atlas 独立提交；缝 = 「录制/提交/分批调度」vs :impl 的「资源装配/读回/装槽」，拆的直接触发 = 分批落地后 :impl 逼近 500 行红线
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_specular_bake_impl.cppm"  # 同上：实现分区（shader object/读回/装槽/汇总）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_specular_bake_cache_ops.cppm"  # C2c-4/C3d：缓存段读写/装槽发布/阶段编排/布局规划分区（拆自 :impl 压回 500 行红线；容量不足改 ERROR+FeatureUnavailable 硬失败）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_bake.cppm"    # RTGI 表面探针（阶段 2）：给阶段 1 的**内存**探针表烘 SH9（**复用** rtgi_probe_grid.comp.spv，零 shader 改动——缝在 rays buffer 的内容不在累加数学），落盘 rtgi_surface_probe_cells.bin（32B 头 RGLSPC1 + count×108B）。新模块的缝 = 职责边界：「探针从哪来」（阶段 1，判覆盖度）vs「给定位置集怎么烘 SH9」（本模块，判分位对照/逐位确定性）——失效形态与验收命令都不同；rtgi_bake:impl 499 代码行贴 500 红线是**症状**，"两种探针位置集各背一套输入/落盘契约塞进同一家"才是病因。先例 = 每个图外 compute 消费者各一个模块。要 VkDevice/TLAS → rlgfx。判据 = tests/test_rtgi_surface_bake.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_bake_gpu.cppm"  # 同上：GPU 装配 plumbing 分区 :gpu（buffer 分配/描述符/屏障/写映射/字节数表）——缝 = 职责边界（"GPU 资源怎么装配"失效在 VMA/方向/VUID vs "烘焙怎么编排执行"失效在 barrier/提交/落盘口径），先例 rtgi_bake:gpu 同名同形；拆的直接触发条件 = 加完本 pass 后 :impl 485 代码行贴 500 红线
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_bake_impl.cppm"  # 同上：描述符表/shader object/分批 dispatch/读回/落盘/汇总在实现分区（pImpl 的缝；分批约束显存——rays/hitInst/uvDebug 随探针数线性增长，单发 4827×1024 ≈ 220MB，一线程一探针 ⟹ 批边界不改确定性）
@@ -1051,15 +1053,16 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_impl.cppm"  # 进程层（module main:impl）：持久层（实例/设备/交换链/Resources/GPU profiler）+ runEngine 外层循环；单个场景世界住 main:scene_world
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_world.cppm"  # 单个场景世界的一次装配 + 帧循环（module main:scene_world）：从原 main:impl 的 runEngine try 块按「进程活得久 vs 场景重建」这条生命周期缝整体搬出（声明序 = 析构序契约逐字保留）；返回即世界析构，换场/卸载的下一个动作才安全
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_tuning_contexts.cppm"  # 方案 A 拆分（main:scene_world 实测 500/500 贴线、加一行即 501）：配置 → registry 每帧调参 ctx 映射分区（wireTuningContexts）。缝 = 职责边界（值类型配置映射 vs 世界装配/帧循环；零 GPU 对象），函数体逐字搬移、消费同一纯函数 shouldExportEmissiveFixtureLights；先例 = main:rtgi_emissive 从 rtgi_boot 拆出守 500
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_host.cppm"  # 运行期场景宿主（module main:scene_host）：单槽 latest-wins 意图来源（编辑器协议 / RGL_SCENE_PROBE）、换场前 CPU 校验（场景档/机位/模型存在性/CellMap 可解析）、来源期望对账（scene.stale_source）、空场景等待循环；状态机本体在 rlbase 的 runtime_scene
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_entry.cppm"  # 进程入口分派（--wx vs 普通引擎），自 main:impl 拆出（wx 分支把 main_impl 推到 503/500、runEngine 134/120）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_shell_state.cppm"  # 编辑器外壳的非 wx 支撑状态（module main:shell_state）：项目清单检查（复用 rlgame 的 project_model + project_model_health）、最近项目用户级状态文件、项目目录绝对化、引擎线程入口。拆的判据 = 职责（任何 GUI 外壳共用的事实与 IO、零 wx 类型）vs main:wx 的 wx 控件与事件；触发点 = main_wx 实测 383/500 代码行，加项目大厅与会话切换必超线
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_animation.cppm"  # 启动期动画预检分区（容量 + clip 存在性），自 main:impl 拆出（B2 加入 clip 预检后 main:impl 515 > 500、main() 123 > 120；判据 = 生命周期阶段「实体注册之后、帧循环之前」+ 输入输出「registry+资产+配置 → 抛或 INFO」，与 main:impl 的「装配顺序/悬空指针」失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_shadow_slots.cppm"  # 烘焙后光追槽解析分区（rtao / contact_shadow / point_shadow 三枚 TLAS 蕴含判点 + 一次查完的打包），自 main:impl 拆出（该文件实测 489/500 代码行，本刀加第三枚蕴含判点会顶破；判据 = 生命周期阶段「烘焙之后、Renderer 装配之前」+ 输入输出类型「吃图事实/档位 + 烘焙产物，吐 TLAS 槽或异常」，与 main:impl 的主启动流失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_shadow_resolve.cppm"  # S3d 启动期 shadow 解析→装配事实（:shadow_resolve）：吃能力快照/runtime，写解析 mode；缝 = 生命周期阶段「ShaderRegistry 构造之前」+ 输入输出类型，与 main:graph / main:impl 帧循环骨架不重叠；触发点 = main() 142/120 代码行、认知 22/15
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi.cppm"  # RTGI 装配数据准备分区（实例颜色/几何表），自 main:impl 拆出（该文件顶到 500 行代码上限；判据 = 只吃 registry/AssetTable 吐烘焙输入，不碰启动流）
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi_boot.cppm"  # RTGI **启动期驱动**分区（buildSceneBlas/Tlas + 探针/烘焙/GT 的门开驱动），自 main:impl 拆出（债-164 加 RT 原点后 main:impl 508 > 500；判据 = 生命周期阶段「门开时按固定时序驱动四个 RTGI 模块」+ fail-fast，与 main:rtgi 的"数据整形"、main:impl 的"主启动流"失效形态互不重叠 → 文件头）
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi_emissive.cppm"  # P2 自发光探针场启动期驱动分区（门 rtgi.emissive_bake；从 main:rtgi_boot 拆出守 500 行与认知复杂度）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi.cppm"  # RTGI 装配数据准备分区（实例颜色/几何表 + gridParamsFrom），自 main:impl 拆出（该文件顶到 500 行代码上限；判据 = 只吃 registry/AssetTable 吐烘焙输入，不碰启动流）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi_grid_bake.cppm"  # 方案 A 拆分（main:rtgi_boot 实测 530/500）：RTGI **网格烘焙驱动**分区（RtgiBakeInput 成形 + 自发光采样/回调注入 + 镜面阶段编排）。缝 = 生命周期阶段「门开时驱动 RtgiBake 一个模块」+ 导入面收窄（rtgi_emissive_bake / rtgi_specular_bake / render_list / frame_draw_list 只此处用）；先例 = 原 main_rtgi_emissive 从 rtgi_boot 拆出（该文件已随方案 A 删除：事后独立自发光烘焙 + mergeFieldPlanes 覆写不再存在）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi_boot.cppm"  # RTGI **启动期驱动**分区（buildSceneBlas/Tlas + 探针/烘焙/GT 的门开驱动），自 main:impl 拆出（债-164 加 RT 原点后 main:impl 508 > 500；判据 = 生命周期阶段「门开时按固定时序驱动四个 RTGI 模块」+ fail-fast，与 main:rtgi 的"数据整形"、main:impl 的"主启动流"失效形态互不重叠 → 文件头）。方案 A 起自发光场前置并入 runRtgiGridBake 的 RtgiBakeInput（回调注入），网格烘焙驱动拆到 main_rtgi_grid_bake.cppm，main:rtgi_boot 回到有余量
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_skinned_boot.cppm"  # 骨骼动画 C1 动态 BLAS 启动装配分区（逐蒙皮实例建 BLAS + animation/rtgi/dynamic_tlas 准入合同），自 main:rtgi_boot 拆出（加本函数后 499/500 贴线；判据 = 生命周期阶段「实体注册后、TLAS 前，只产动态 BLAS」+ 输入输出「registry+AssetTable+RtAssembly → 抛或 BLAS」，与 rtgi_boot 的「驱动 TLAS/探针/烘焙/GT 那串」失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_startup.cppm"  # 启动前置分区（四份 lua 加载 + 尺寸契约 + 建窗 → StartupConfigs / PreWindow），自 main:impl 拆出（拆掉 main:graph 后 main:impl 仍 408/500 且 main() 顶在 120 行上限，按阶段抽的 helper 需要落点；判据 = main.cppm 早已把这五个函数成组 export、PreWindow 注释即"启动前置产物"，本刀接口面零新增）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_graph.cppm"  # 渲染意图图分区（render_graph.lua 加载 + 六个装饰失败出口 + compileRenderGraph），自 main:impl 拆出（该文件已顶到 500 行代码上限，实测 499/500，且 main() 单函数顶到 120 行上限；判据 = 吃 RgGraphDesc / 吐 CompiledGraphResult 的一族，与"进程怎么活起来"无交集）

@@ -58,10 +58,10 @@ import ggx_prefilter;         // hammersley（raysPerTexel > 1 的确定性亚 t
 [[vk::binding(44)]] Texture3D<float4> g_fieldGrid8;
 [[vk::binding(45)]] SamplerState g_fieldSampler;
 
-/// 镜面原始射线 push（120B ≤ 128B 保证上限；与 compute_push_types_generated 同源）。
+/// 镜面原始射线 push（124B ≤ 128B 保证上限；与 compute_push_types_generated 同源）。
 struct RtgiSpecularProbePush
 {
-    uint  probeCount;       // @0   探针数（= 漫反射探针数）
+    uint  probeCount;       // @0   本批探针数（分批 dispatch 的批内上界）
     uint  faceSize;         // @4   mip0 面边长（2 的幂）
     uint  raysPerTexel;     // @8   每 texel 射线数（≥1）
     uint  instanceCount;    // @12  颜色/几何/MASK 表长度
@@ -79,6 +79,7 @@ struct RtgiSpecularProbePush
     float3 fieldOrigin;     // @84  漫反射体场 AABB 下角（RT 原点空间）
     float3 fieldExtent;     // @96  漫反射体场尺寸（米）
     uint3  fieldRes;        // @108 体场每维格点数
+    uint  probeBase;        // @120 本批起始探针（本 atlas 内局部下标；g_probes/g_probeFlags 同基线）
 };
 [[vk::push_constant]] RtgiSpecularProbePush push;
 
@@ -159,12 +160,16 @@ float3 specularTraceRadiance(RayDesc rd, RtgiBakeWet wet, float3 skySH[9])
 void main(uint3 gid : SV_DispatchThreadID)
 {
     const uint fs = max(push.faceSize, 1u);
-    const uint layers = push.probeCount * kSceneSpecularCubeFaceCount;
-    if (gid.x >= fs || gid.y >= fs || gid.z >= layers)
+    const uint batchLayers = push.probeCount * kSceneSpecularCubeFaceCount;
+    if (gid.x >= fs || gid.y >= fs || gid.z >= batchLayers)
         return;
+    // push.probeCount / gid.z 都是本批局部；g_probes/g_probeFlags 的描述符按 atlas 探针区间
+    // 偏移 ⟹ 加 push.probeBase 得到 atlas 局部探针下标；g_specularAtlas 每枚 atlas 从层 0 起
+    // ⟹ 写回层号 = push.probeBase*6 + gid.z。
     const uint layer = gid.z;
-    const uint probe = layer / kSceneSpecularCubeFaceCount;
+    const uint probe = push.probeBase + layer / kSceneSpecularCubeFaceCount;
     const uint face = layer % kSceneSpecularCubeFaceCount;
+    const uint atlasLayer = push.probeBase * kSceneSpecularCubeFaceCount + layer;
     const SceneSpecularProbe rec = g_probes[probe];
 
     const RtgiBakeWet wet = rtgiBakeWetRead();
@@ -204,5 +209,5 @@ void main(uint3 gid : SV_DispatchThreadID)
         InterlockedOr(g_probeFlags[probe].flags, kSceneSpecularProbeFlagFellBackToSkybox);
         InterlockedAdd(g_hitCounter[push.fallbackIndex].hits, 1u);
     }
-    g_specularAtlas[uint3(gid.x, gid.y, layer)] = float4(L, 1.0);
+    g_specularAtlas[uint3(gid.x, gid.y, atlasLayer)] = float4(L, 1.0);
 }

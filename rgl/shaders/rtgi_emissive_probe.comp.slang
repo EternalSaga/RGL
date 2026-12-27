@@ -3,13 +3,15 @@
 // 输入 = 装配层按面积从材质 emissive 非零的网格表面采出的 `RtgiEmissiveSample`；
 // 输出 = 与 `rtgi_probe_grid.comp.slang` 同探针布局的 9 系数 SH9 radiance 投影。
 // 不把自发光面当成运行期面积光：每个样本只在烘焙时对每探针做一次解析面积-辐亮度贡献求和
-// （立体角 Ω = A·|cosθ|/r²），可见性由一条 ray query 查 TLAS（不透明命中即遮挡）。双面发射 =
+// （带面积正则项的圆盘上界立体角 Ω = A·|cosθ|/(r² + A/π)：远场退化为 A·|cosθ|/r²，近场严格
+// 有界 ≤ π，避免 Neumann 多弹射近场奇异爆表；π 取 `sh9.slang::kSh9Pi` 唯一声明点），可见性由
+// 一条 ray query 查 TLAS（不透明命中即遮挡）。双面发射 =
 // `abs(dot(n, -dir))`；`range > 0` 时加权平滑截断 `(1-(d/range)²)²`，`0` = 物理平方反比不截断。
 //
 // 确定性：一线程一探针、样本按 CPU 顺序串行累加，无原子/随机数 ⟹ 同输入逐位同结果。
 
 import rtgi_probe_grid;  // RtgiProbeGridCell / RtgiEmissiveSample / RtgiProbeGridPlaneTexel
-import sh9;              // sh9Basis
+import sh9;              // sh9Basis / kSh9Pi（SH 基与 π 的唯一声明点）
 
 struct RtgiEmissiveProbePush
 {
@@ -93,7 +95,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             const float w = max(0.0, 1.0 - n * n);
             falloff = w * w;
         }
-        const float omega = e.area * cosEmit / dist2;
+        const float omega = e.area * cosEmit / (dist2 + e.area / kSh9Pi);
         const float3 L = float3(e.colorR, e.colorG, e.colorB) * max(0.0, push.scale) * falloff;
         for (int l = 0; l < 9; ++l)
             acc[l] += L * omega * sh9Basis(l, dir);

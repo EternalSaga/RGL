@@ -273,7 +273,10 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
     if (auto r = allocateBakeLightBuffers(out, s, alloc); !r)
         return std::unexpected(std::move(r).error());
     const Spec gpuSpecs[] = {
-        {&out.cells, s.cellBytes, "rtgi.bake/cells"},
+        // 方案 A：cells 额外带 TransferDst —— 自发光并入 F0 后、修正轮前经 vkCmdUpdateBuffer
+        // 把 F0^new 回传 GPU（轮数 0 / 无自发光时仍不录任何额外命令/工作）。
+        {&out.cells, s.cellBytes, "rtgi.bake/cells",
+            vk::BufferUsageFlagBits::eTransferDst},
         // W-C3a：planes 额外带 TransferDst —— 轮数 > 0 时最终场经 vkCmdUpdateBuffer 覆写
         // （usage 位只是分配规格；iterations == 0 不录任何额外命令/工作）。
         {&out.planes, s.planeBytes, "rtgi.bake/planes",
@@ -347,43 +350,53 @@ export void recordGridReadbackCopies(vk::raii::CommandBuffer& cmd,
 }
 
 /**
- * W-C3a：把最终累加场打包后的平面 texel 字节写进 `planesBuffer`（仅 `fieldIterations > 0` 调用）。
+ * W-C3a：把最终累加场打包后的平面 texel 字节（或方案 A 并入自发光后的 F0 cells）经分块
+ * `vkCmdUpdateBuffer` 写进目标 GPU buffer（每块 ≤ 65536 字节、偏移 4B 对齐）。
  *
- * 用分块 `vkCmdUpdateBuffer`（每块 ≤ 65536 字节、偏移 4B 对齐；`planeBytes` 是 16B 的整数倍）
- * 而不是新建 host staging VmaBuffer：零额外分配，且只在轮数 > 0 路径录这条 CB（轮数 0 不调本函数）。
- * 同步：前序基准高档 compute 写 planes → 本 CB 开头 compute→transfer write 屏障（WAW 排序）；
- * 写完的字节由后续 `copyPlanesToImages` 的 transfer write→transfer read 屏障接住。
+ * 为什么分块更新而不是新建 host staging VmaBuffer：零额外分配，且只在轮数 > 0 / 并入
+ * 自发光路径录这条 CB（默认路径不调本函数）。
+ * 同步：前序基准高档 compute 写（planes/cells）→ 本 CB 开头 compute→transfer write 屏障
+ * （WAW 排序）；写完的字节由后续 `copyPlanesToImages` 的 transfer write→transfer read 屏障
+ * 接住。`finishWithComputeRead=true` 用于写回 `cellsBuffer`（修正轮第 1 轮从 cells 拷进
+ * fieldPrev 再 dispatch）：CB 尾部补一条 transfer write→transfer/compute read 屏障。
  * @param device 设备层（队列/命令池/提交）
- * @param dst `planesBuffer`（usage 必须含 TransferDst）
- * @param planes `packGridFieldPlanes` 的产物（float，长度必须使字节数 = planeBytes）
- * @param planeBytes 目标平面字节数（= 9 × 探针数 × 16B）
+ * @param dst 目标 buffer（usage 必须含 TransferDst）
+ * @param planes 写入的 float 数组（长度必须使字节数 = bytes）
+ * @param bytes 目标字节数（planes = 9 × 探针数 × 16B；cells = 探针数 × 108B）
+ * @param finishWithComputeRead true = 尾部补 transfer write→compute/transfer read 屏障
  * @return 成功 = 已提交并 waitIdle；Error = 形状不符或提交失败
  */
 export std::expected<void, Error> uploadGridPlanes(DeviceContext& device, VmaBuffer& dst,
-    const std::vector<float>& planes, vk::DeviceSize planeBytes) {
-    if (planeBytes == 0 || planeBytes % 4u != 0
-        || planes.size() * sizeof(float) != static_cast<size_t>(planeBytes))
+    const std::vector<float>& planes, vk::DeviceSize bytes,
+    bool finishWithComputeRead = false) {
+    if (bytes == 0 || bytes % 4u != 0
+        || planes.size() * sizeof(float) != static_cast<size_t>(bytes))
         return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
-            "rtgi: 最终场平面打包字节数不符（planes={} floats → {}B，期望 {}B）",
-            planes.size(), planes.size() * sizeof(float), planeBytes)});
+            "rtgi: 网格缓冲上传字节数不符（planes={} floats → {}B，期望 {}B）",
+            planes.size(), planes.size() * sizeof(float), bytes)});
     auto& dev = device.getDevice();
     auto allocated = dev.allocateCommandBuffers(vk::CommandBufferAllocateInfo{
         *device.getGraphicsCommandPool(), vk::CommandBufferLevel::ePrimary, 1});
     vk::raii::CommandBuffer cmd(std::move(allocated[0]));
     cmd.begin(vk::CommandBufferBeginInfo{vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-    // 前序基准高档 dispatch 的 compute 写（g_planes）→ 本段 transfer 写（WAW 显式排序）。
+    // 前序基准高档 dispatch 的 compute 写（g_planes / g_grid）→ 本段 transfer 写（WAW 显式排序）。
     emitGridBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader,
         vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eTransfer,
         vk::AccessFlagBits2::eTransferWrite);
     constexpr vk::DeviceSize kUpdateChunkBytes = 65536u;
-    const auto* bytes = reinterpret_cast<const char*>(planes.data());
-    for (vk::DeviceSize offset = 0; offset < planeBytes; offset += kUpdateChunkBytes) {
-        const vk::DeviceSize chunk = std::min(kUpdateChunkBytes, planeBytes - offset);
-        ::vkCmdUpdateBuffer(*cmd, *dst, offset, chunk, bytes + offset);
+    const auto* srcBytes = reinterpret_cast<const char*>(planes.data());
+    for (vk::DeviceSize offset = 0; offset < bytes; offset += kUpdateChunkBytes) {
+        const vk::DeviceSize chunk = std::min(kUpdateChunkBytes, bytes - offset);
+        ::vkCmdUpdateBuffer(*cmd, *dst, offset, chunk, srcBytes + offset);
     }
+    if (finishWithComputeRead)
+        emitGridBarrier(cmd, vk::PipelineStageFlagBits2::eTransfer,
+            vk::AccessFlagBits2::eTransferWrite,
+            vk::PipelineStageFlagBits2::eTransfer | vk::PipelineStageFlagBits2::eComputeShader,
+            vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eShaderRead);
     cmd.end();
     return submitCmdBufferAndWait(dev, cmd, device.getGraphicsQueue(), "rtgi",
-        "grid-planes-upload");
+        "grid-buffer-upload");
 }
 
 /**

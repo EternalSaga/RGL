@@ -1425,10 +1425,12 @@ export struct RtgiGridTuning {
 	/// 自发光烘焙探针场可消费（= 门 `rtgi.emissive_bake` + 烘焙成功 + RGBA32F 线性过滤支持）。
 	/// 每帧经 `fillRtgiParams` 写 scene data `reservedGi0.x`，shader 读取面 = `rtgiEmissiveBakeReady`。
 	bool emissiveBakeConsume = false;
-	/// 场景档 `emissive_fixture_lights`（真实发光图元已导出为点光；由 `wireTuningContexts` 从
-	/// `SceneConfig` 灌进 ctx）。与 `emissiveBakeConsume` 合取后写 scene data `reservedGi0.y`
-	/// （主表面抑制位：主表面不再叠加无影 `rtgiEmissiveDiffuse`，避免与灯具点光双计；
-	/// 次级 GI 的 `rtgiEmissiveFieldReady` 仍只看 x）。
+	/// 场景档 `emissive_fixture_lights` **且** 实时 GI 在跑（判定口径唯一 =
+	/// `scene_config::shouldExportEmissiveFixtureLights`：纯烘焙模式 `rtgi.realtime=false`
+	/// 不导出点光，自发光由并入 F_k 的体场承担）⟹ 真实发光图元已导出为点光；由
+	/// `wireTuningContexts` 灌进 ctx。与 `emissiveBakeConsume` 合取后写 scene data
+	/// `reservedGi0.y`（主表面抑制位：主表面不再叠加无影 `rtgiEmissiveDiffuse`，避免与灯具
+	/// 点光双计；次级 GI 的 `rtgiEmissiveFieldReady` 仍只看 x）。
 	bool emissiveFixtureLights = false;
 	/// 自发光 SH9 场已并入主体体场（= 两张 3D 网格同尺寸、启动期把自发光 9 个 SH 平面加进
 	/// `rtgiGrid0..8` 成功）。每帧经 `fillRtgiParams` 写 scene data `reservedGi0.w`，

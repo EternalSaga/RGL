@@ -25,6 +25,10 @@ export import scene_radiance_field_types_generated;
 // MASK 判定输入 / alpha 平面 / 自检读数都住 `:mask` 分区（纯 CPU 判据，单测直接打）——
 // 这里 re-export，装配层与主接口消费者照旧只 import rtgi_bake。
 export import :mask;
+// 方案 A + C2c 拆分（`rtgi_bake.cppm` 两次贴 500 线）：`RtgiGridParams`、格点/射线/场平面
+// 纯数学、镜面网格派生与设备容量收敛（含 `addEmissiveCells`）住 `:grid_math` 分区（不 import
+// 主接口 ⟹ 可独立单测）；主接口 re-export，既有消费者零改动。缝的裁决与拆出理由 → 该分区文件头。
+export import :grid_math;
 
 /**
  * rtgi_bake —— 世界空间 SH9 辐照度探针网格的**启动期一次性烘焙**（RTGI 批 2 刀 5，rlgfx）。
@@ -83,192 +87,6 @@ export import :mask;
  * （描述符引用 TLAS 设备地址 ⟹ 析构序必须"先毁本类、再毁 TLAS"，同 rtgi_probe 那条）。
  */
 namespace RGL {
-
-/**
- * 网格参数（configs/runtime.lua `rtgi.grid` 子表，决定 F；默认值唯一真相源 =
- * `RuntimeConfig::rtgiGrid*` 成员初始化，本 struct 的默认只是"未注入配置时的同值兜底"，
- * 装配层永远从 RuntimeConfig 显式构造它）。
- *
- * 🔴 AABB 在**装配层**从同一份场景配置读出后，经 `toRelative(·, rtOrigin)` 换成 **RT 原点空间**
- * （与 TLAS 实例矩阵同一个空间，债-164）；闭式侧解析的是**同一份配置的绝对值**，落盘的
- * probes/rays 也会在边界加回绝对空间 ⟹ 两侧仍是同一个世界映射。不许任何一侧"自动算包围盒"
- * （第二个来源，场景一改就漂）。
- */
-export struct RtgiGridParams {
-	glm::dvec3 aabbMin{-4.0, 0.5, -4.0};  ///< 下 corner（含）
-	glm::dvec3 aabbMax{4.0, 4.5, 4.0};    ///< 上 corner（含）；须逐分量 > aabbMin
-	uint32_t resX = 8, resY = 4, resZ = 8;  ///< 每维格点数（**含两端点**，各须 ≥ 2）
-	uint32_t raysPerProbe = 256;            ///< 低档射线数 R（高档恒 = R·kGridRayMultiplier）
-};
-
-/**
- * 高档/低档射线数倍率（误差单调性判据的"×4"）。🔴 这是**两侧共同契约**：引擎按它烘两档，
- * `imgqa rtgi-grid` 按它推高档文件名与射线上界——漂了的第一现场 = 工具读不到文件/互推失败
- * 而**大声抛**（不是静默错值），所以不另建生成物通道（同 kProbeTMin 的"出处点名"口径）。
- */
-export inline constexpr uint32_t kGridRayMultiplier = 4u;
-
-/** 一条 cell 的 float 数（9 系数 × rgb；声明处 = rtgi_probe_grid.slang，此处只给纯函数用）。 */
-export inline constexpr uint32_t kGridCellFloats = 27u;
-
-/**
- * 多弹射 Neumann 修正轮数上界（`RtgiBakeInput::fieldIterations` 的合法域 = [0, 本值]）。
- *
- * 为什么是 3：每轮是一整次 `probeCount × 4R` 的 ray query 重放（与基准高档同量级），
- * 而 albedo < 1 的 Neumann 级数在 2–3 轮后修正量已落到首轮的量级百分比以下（计划
- * docs/ssgi_gtao_plan.md §2.3 的"至少 2–3 轮"）。上界是**输入校验**的判据（超了硬失败），
- * 不是渲染画质开关：调大它必须同时有预算读数（V20）。
- */
-export inline constexpr uint32_t kMaxGridFieldIterations = 3u;
-
-/**
- * 修正轮数是否在合法域内（纯函数，`RtgiBake::run` 的输入守卫与单测共用同一条判据）。
- * @param iterations 配置来的轮数（0 = 不跑修正）
- * @return true = 可烘
- */
-export inline bool gridFieldIterationsValid(uint32_t iterations) {
-	return iterations <= kMaxGridFieldIterations;
-}
-
-/**
- * 把一轮修正量并进累加场并返回本轮的最大绝对值（W-C2b）。
- *
- * 纯函数（无设备）⟹ 单测直接打：`Fk = F(k−1) + Ck` 是「F 是 Neumann 级数和」这条语义的
- * **唯一实现点**（写成覆盖 `field = correction` = 只剩最后一轮；maxAbs 读数照样单调下降、
- * 落盘的场却是错的，没有别的读数会响）。长度不等 = 调用方坏了：只算较短段（不越界读），
- * 返回值也只覆盖那一段。
- * @param[in,out] field 累加场（F(k−1) → Fk）
- * @param correction 本轮修正量 Ck
- * @return max |Ck|（收敛读数；空修正 = 0 且 field 不动）
- */
-export inline float accumulateFieldRound(std::vector<float>& field,
-	const std::vector<float>& correction) {
-	const size_t n = std::min(field.size(), correction.size());
-	float maxAbs = 0.0f;
-	for (size_t i = 0; i < n; ++i) {
-		field[i] += correction[i];
-		maxAbs = std::max(maxAbs, std::abs(correction[i]));
-	}
-	return maxAbs;
-}
-
-/**
- * 纹理平面数 = SH 系数数（每系数一枚 RGBA32F 3D 纹理，texel.rgb = c_l.rgb、a = 0；
- * 汇总行"纹理 9×"与显存账共用本常数。工具侧经日志读数对账，不另抄——决定 E 的存储映射）。
- */
-export inline constexpr uint32_t kGridPlaneCount = 9u;
-/** `g_skyUnocc` 尾部为每格天空追加的载荷条数：2 枚 texel = (方向xyz, pad) + (权重RGB, pad)。 */
-export inline constexpr uint32_t kGridSkyVisPayloadPerCell = 2u;
-static_assert(kGridPlaneCount * 3u == kGridCellFloats,
-	"每平面 3 通道 × 9 平面必须等于一条 cell 的 float 数（27）");
-
-/**
- * 把探针主序的累加场打包成 9 枚 3D 纹理的**平面主序 texel 字节**（W-C3a）。
- *
- * 布局（与基准烘焙 shader 写 `g_planes` 的映射逐 texel 相同：
- * `g_planes[l * probeCount + p] = float4(c_l.r, c_l.g, c_l.b, 0)`）：
- *   out[((l * probeCount) + p) * 4 + c] = field[p * kGridCellFloats + l * 3 + c]  (c = 0,1,2)
- *   out[((l * probeCount) + p) * 4 + 3] = 0
- * 其中 `l` = SH 系数（`kGridPlaneCount` 枚平面对应 9 个系数，顺序同 `RtgiProbeGridCell`），
- * `p` = 探针（`gridProbeIndex` 序）；`field` 是 `bakeFieldRounds` 的最终累加场 F_k。
- *
- * 纯函数（零设备依赖）⟹ 单测直接打；平面主序与探针主序不可互换、a 必须恒 0（shader 只读 rgb，
- * 但平面 texel 的 a 若沾上系数值 = 打包布局违规、RGBA32F 显存内容错）。
- * @param field 探针主序累加场（长度必须恰为 `probeCount * kGridCellFloats`）
- * @param probeCount 探针数
- * @return 平面主序 float 数组（长度 = `kGridPlaneCount * probeCount * 4`）；
- *         **形状不合法**（`probeCount == 0` 或长度不匹配）返回空 vector，不越界读、不猜
- */
-export [[nodiscard]] inline std::vector<float> packGridFieldPlanes(
-	const std::vector<float>& field, uint32_t probeCount) {
-	if (probeCount == 0u
-		|| field.size() != static_cast<size_t>(probeCount) * kGridCellFloats)
-		return {};
-	std::vector<float> planes(
-		static_cast<size_t>(kGridPlaneCount) * probeCount * 4u, 0.0f);
-	for (uint32_t plane = 0; plane < kGridPlaneCount; ++plane)
-		for (uint32_t probe = 0; probe < probeCount; ++probe)
-			for (uint32_t c = 0; c < 3u; ++c)
-				planes[(static_cast<size_t>(plane) * probeCount + probe) * 4u + c]
-					= field[static_cast<size_t>(probe) * kGridCellFloats
-						+ static_cast<size_t>(plane) * 3u + c];
-	return planes;
-}
-
-/** 探针总数（= 三维格点乘积；0 = 非法输入，由 `RtgiBake::run` 拒，纯函数不拒）。 */
-export inline uint32_t gridProbeCount(const RtgiGridParams& p) {
-	return p.resX * p.resY * p.resZ;
-}
-
-/**
- * 镜面探针网格的探针数上限（2 枚 cube atlas × 设备 maxArrayLayers=8192 → 每枚 floor(8192/6)=1365
- * 枚；2×1365 = 2730）。镜面场是低频反射，不需要跟漫反射体场同样密的格点；超过容量时自动推导
- * 一档同 AABB 的较粗镜面网格（见 `specularGridParams`），避免把整个镜面场跳过回落无遮挡 skybox。
- */
-export inline constexpr uint32_t kSpecularGridMaxProbes = 2730u;
-
-/** 网格探针总数（uint64；specularGridParams 的预算判据用，防乘溢出）。 */
-export inline uint64_t gridProbeCount64(const RtgiGridParams& p) {
-	return static_cast<uint64_t>(p.resX) * p.resY * p.resZ;
-}
-
-/** 镜面网格单轴缩放：floor(n × scale) 夹到 [2, n]（§specularGridParams 的派生步）。 */
-export inline uint32_t specularScaledAxis(uint32_t n, double scale) {
-	const uint32_t v = static_cast<uint32_t>(std::floor(static_cast<double>(n) * scale));
-	return std::max(2u, std::min(v, n));
-}
-
-/** 按轴下标读镜面网格分辨率（0=x/1=y/2=z）。 */
-export inline uint32_t gridResAxis(const RtgiGridParams& p, uint32_t axis) {
-	if (axis == 0u) return p.resX;
-	if (axis == 1u) return p.resY;
-	return p.resZ;
-}
-
-/** 按轴下标写镜面网格分辨率（仅 0..2；调用方保证）。 */
-export inline void setGridResAxis(RtgiGridParams& p, uint32_t axis, uint32_t value) {
-	if (axis == 0u) p.resX = value;
-	else if (axis == 1u) p.resY = value;
-	else p.resZ = value;
-}
-
-/** 逐次削减当前最大轴（每轴下限 2）直到乘积 ≤ 预算；预算内原样返回。 */
-export inline RtgiGridParams clampGridResToBudget(RtgiGridParams out, uint32_t maxProbes) {
-	while (gridProbeCount64(out) > maxProbes) {
-		uint32_t bestAxis = 3u;
-		uint32_t bestValue = 2u;
-		for (uint32_t axis = 0u; axis < 3u; ++axis) {
-			const uint32_t v = gridResAxis(out, axis);
-			if (v > bestValue) {
-				bestValue = v;
-				bestAxis = axis;
-			}
-		}
-		if (bestAxis == 3u)
-			break;
-		setGridResAxis(out, bestAxis, bestValue - 1u);
-	}
-	return out;
-}
-
-/**
- * 从漫反射网格派生镜面探针网格：同一 AABB、同一 RT 原点空间，仅把三轴格点数等比收紧到
- * `maxProbes` 预算内（每轴至少 2；预算内或 maxProbes=0 原样返回）。确定性纯函数：
- * 引擎烘焙、缓存校验与单测共用同一份，不由各调用点另算。
- */
-export inline RtgiGridParams specularGridParams(const RtgiGridParams& diffuse,
-	uint32_t maxProbes = kSpecularGridMaxProbes) {
-	const uint64_t product = gridProbeCount64(diffuse);
-	if (maxProbes == 0u || product <= maxProbes)
-		return diffuse;
-	const double ratio = static_cast<double>(maxProbes) / static_cast<double>(product);
-	const double scale = std::pow(ratio, 1.0 / 3.0);
-	RtgiGridParams out = diffuse;
-	out.resX = specularScaledAxis(diffuse.resX, scale);
-	out.resY = specularScaledAxis(diffuse.resY, scale);
-	out.resZ = specularScaledAxis(diffuse.resZ, scale);
-	return clampGridResToBudget(out, maxProbes);
-}
 
 /**
  * 格点 → 一维下标（**落盘顺序**，闭式侧按同一公式对账：x 最快、z 最慢的 row-major）。
@@ -391,32 +209,6 @@ export [[nodiscard]] inline std::vector<SceneSpecularProbe> buildSceneSpecularPr
 		});
 	}
 	return out;
-}
-
-/**
- * 第 i 条 golden 序列球面方向（单位向量，y-up；CPU 生成、逐条落盘——决定 B 的射线来源）。
- *
- * Kronecker 序列 `{i·α}`、`{i·β}`，α = 1/ρ、β = 1/ρ²，ρ = 塑数（x³ = x + 1 的唯一实根，
- * 字面量即推导：1, α, β 有理无关 ⟹ 序列在环面上均匀分布，且**任意前缀**都均匀——
- * 这正是"同一探针、射线数 ×4"要的前缀性质：低档 R 条 = 高档 4R 条的前 R 条，
- * 单调性判据比较的才是同一批方向上的噪声收敛，而不是两批不同方向的差）。
- *
- * 🔴 与分层随机/逐帧重掷的差别（`docs/rtgi_plan.md` §8 确定性三条）：本序列无帧号输入、
- * 无种子状态，第 i 条恒等第 i 条——两次启动逐位同（`writeIfChanged` 的"内容没变不重写"成立）。
- */
-export inline glm::vec3 gridGoldenRay(uint32_t i) {
-	constexpr double rho = 1.3247179572447460;  // 塑数（x³=x+1 唯一实根）
-	constexpr double alpha = 1.0 / rho;
-	constexpr double beta = alpha * alpha;
-	constexpr double twoPi = 6.283185307179586476925286766559;  // 2π（球面参数化用，非 SH 约定）
-	const double zArg = (static_cast<double>(i) + 0.5) * alpha;
-	const double z = 1.0 - 2.0 * (zArg - std::floor(zArg));  // z ∈ (−1, 1]
-	const double pArg = static_cast<double>(i) * beta;
-	const double phi = twoPi * (pArg - std::floor(pArg));
-	const double r = std::sqrt(std::max(0.0, 1.0 - z * z));
-	// y-up：极轴落在 y（引擎世界系），x/z 是赤道面。收窄到 float32 是 buffer 布局必需。
-	return glm::vec3{static_cast<float>(r * std::cos(phi)), static_cast<float>(z),
-		static_cast<float>(r * std::sin(phi))};
 }
 
 /**
@@ -772,6 +564,32 @@ export inline RtgiProbeGridWet rtgiProbeGridWetRecord(const RtgiWetBakeParams& w
 }
 
 /**
+ * 烘焙命中面 ambient 的施加条件（唯一实现点，装配层快照消费它）：
+ * 与 `pbr.shadeAmbient` / 探针烘焙命中面一致——环境在场（`envMipRange > 0`）时整项不用
+ * （天空表已按逐格可见性提供环境项），只有无环境回落分支才加；传 0 = 精确旁路。
+ * 纯函数（零设备依赖）⟹ 单测直接打（`tests/test_rtgi_bake.cppm`）。
+ * @param envMipRange `SceneEnv::mipRange`（= mipLevels − 1；0 = 无环境）
+ * @param rawAmbient `SceneData::light.ambient`（头区回落常值）
+ * @return 真正进 `RtgiBakeInput::ambient` 的值
+ */
+export inline glm::vec3 resolveBakeAmbient(float envMipRange, const glm::vec3& rawAmbient) {
+	return envMipRange > 0.0f ? glm::vec3(0.0f) : rawAmbient;
+}
+
+/**
+ * 方案 A 的自发光场前置烘焙回调：`RtgiBake` 冷烘路径在基准高档 F0 读回之后、Neumann 修正轮
+ * 之前调用它，返回长度 = probeCount × `kGridCellFloats` 的自发光 SH9 cells。
+ *
+ * 🔴 为什么是回调而不是 `import rtgi_emissive_bake`：`rtgi_emissive_bake` import `rtgi_bake`
+ * （用 RtgiGridParams / gridProbeCount / kGridPlaneCount），反向 import 会把依赖边折成环；
+ * 装配层（`main:rtgi_boot`）天然同时看见两侧，由它注入 `std::function` 保持依赖单向。
+ * 空回调 + 门开有样本 = 冷烘路径硬失败（装配层漏接，不静默丢自发光）。
+ * 缓存命中路径**不调用**本回调（缓存条目已含并入后的最终场）。
+ */
+export using RtgiEmissiveCellsFn = std::function<std::expected<std::vector<float>, Error>(
+	const RtgiGridParams& params, const std::vector<RtgiEmissiveSample>& samples)>;
+
+/**
  * 一次网格烘焙的全部输入（全纯类型，零 Vulkan 句柄——接口 unit 因此不 import rlvk）。
  * 形态逐字照 `RtgiProbeInput`（TLAS 只给地址+背身字节；颜色表由装配层从 registry 取）。
  */
@@ -844,6 +662,12 @@ export struct RtgiBakeInput {
 	uint32_t specularRaysPerTexel = 0u;
 	uint32_t specularPrefilterSamples = 0u;
 	/**
+	 * 设备镜面探针容量（= `specularMaxProbesForDevice(device)`；0 = 门关/设备不支持）。
+	 * 参与 Specular 组缓存键：不同 maxArrayLayers 的设备容量不同 ⟹ 不能误用彼此的镜面缓存。
+	 * 门开时装配层显式填入；`run` 用它把期望镜面网格收敛到设备上限（activeSpecularGridParams）。
+	 */
+	uint32_t specularMaxProbes = 0u;
+	/**
 	 * **RT 原点**（= `RtAssembly::rtOrigin()`；params/射线住这个空间，TLAS 也是）。
 	 *
 	 * 唯一用途 = **落盘边界把探针坐标与射线原点加回绝对空间**（probes.bin / rays.bin 的契约
@@ -886,8 +710,9 @@ export struct RtgiBakeInput {
 	/**
 	 * 命中面着色的场景光照**值快照**（与逐帧 scene data 同源同契约）：
 	 * `lights`/`lightCount` = 前向灯数组（`render_list::fillLightData` 的唯一换算点产出），
-	 * `sunDirection`/`sunColor`/`ambient` = 头区单灯（灯数组为空时的回落），
-	 * `envIntensity` = `SceneEnv.intensity`（天空表建表时已把强度乘进辐亮度；消费端不再乘）。
+	 * `sunDirection`/`sunColor`/`ambient` = 头区单灯（灯数组为空时的回落；ambient 的施加条件
+	 * 统一走 `resolveBakeAmbient`），`envIntensity` = `SceneEnv.intensity`（天空表建表时已把
+	 * 强度乘进辐亮度；消费端不再乘）。
 	 *
 	 * 🔴 为什么是值快照而不是绑 scene data 的 binding 22/24/27：本烘焙是**启动期** pass，
 	 * scene data 的逐帧内容由 `renderListSystem` 在渲染循环里写，此刻还没发生过——绑它会
@@ -899,6 +724,12 @@ export struct RtgiBakeInput {
 	glm::vec3 sunDirection{0.0f, -1.0f, 0.0f};
 	glm::vec3 sunColor{0.0f};
 	glm::vec3 ambient{0.0f};
+	/**
+	 * 🔴 天空表强度因子（= `SceneEnv.intensity`）：`buildSkyTableData` 建表时经
+	 * `scaleSkyTableRadiance` 乘一次进 `cells`/`unocc` 辐亮度，消费端（探针/镜面/ReSTIR）
+	 * 不再乘。默认 **0**（= `SceneEnv::intensity` 成员默认，语义 = 无环境）——与
+	 * `RtgiSurfaceBakeInput::envIntensity` 同口径，漏传时不会静默按 1.0 渲染。
+	 */
 	float envIntensity = 0.0f;
 	/**
 	 * A3c 收尾：命中面湿面调制输入快照（见 `RtgiWetBakeParams`）。烘焙命中处用
@@ -907,10 +738,36 @@ export struct RtgiBakeInput {
 	 * 🔴 它全部入缓存键（Wet 组）——改任意一枚都必须 cache miss，不能错吃旧烘焙。
 	 */
 	RtgiWetBakeParams wetBake;
+	/**
+	 * 方案 A：自发光场前置并入 F0（启动期从 registry 按面积采样的发射面样本）。
+	 * 冷烘路径在 F0 读回之后、Neumann 修正轮之前把自发光 SH9 cells 逐元素加进
+	 * `F0`（`addEmissiveCells`），随后修正轮/镜面探针/磁盘缓存都吃含自发光的场；
+	 * 缓存命中路径直接装缓存纹理返回，完全跳过 `RtgiEmissiveBake`。全部字段入缓存键
+	 * `emissive` 组（改 scale/range/任一样本/SPV 都必须 miss）。
+	 * `emissiveEnabled=false` 或样本空 = 不并入（逐位同旧路径）。
+	 */
+	bool emissiveEnabled = false;
+	float emissiveScale = 1.0f;
+	float emissiveRange = 0.0f;
+	std::vector<RtgiEmissiveSample> emissiveSamples;
+	/** 见 `RtgiEmissiveCellsFn`（装配层注入；冷烘路径门开且有样本时调用）。 */
+	RtgiEmissiveCellsFn emissiveCellBake;
 };
 
 /**
- * C2c-4：镜面探针缓存段（`rtgi_grid` v4 payload 的可选后半段）。
+ * 实际生效的镜面探针网格（唯一消费点）：期望网格 `specularGridParams(input.params)`
+ * 按设备容量 `input.specularMaxProbes` 收敛。烘焙 `run`、缓存段读写/自检、缓存安装
+ * 坐标计算全部吃这一份 ⟹ 三处算出的分辨率/探针数结构上不可能不一致。
+ * `specularMaxProbes=0`（门关/设备不支持）= 不收敛（期望网格原样；设备不支持会在
+ * 布局规划处硬失败，不靠 0 值静默回落）。
+ */
+export inline RtgiGridParams activeSpecularGridParams(const RtgiBakeInput& input) {
+	return fitSpecularGridToCapacity(specularGridParams(input.params),
+		input.specularMaxProbes);
+}
+
+/**
+ * C2c-4：镜面探针缓存段（`rtgi_grid` v5 payload 的可选后半段）。
  * 纯数据（零 Vulkan/零磁盘类型），由 `RtgiSpecularBake` 冷烘后从 GPU 读回并组装，
  * 或从缓存解析后交给 `RtgiSpecularBake::installCached` 直接上传装槽。
  */
@@ -970,8 +827,9 @@ export inline GridScanResult gridScanIssues(const std::vector<float>& cells,
 
 // ── W-C4：RTGI 网格烘焙的持久磁盘缓存（纯 CPU 键/校验 + 原子落盘）────────────────────────
 //
-// 缓存对象 = `bakeOnce` 两档 + `fieldIterations` 轮修正后的**最终场 F_k** 的
-// `packGridFieldPlanes` 字节（9 枚 RGBA32F 3D 纹理的平面主序 texel）。命中时仍执行
+// 缓存对象 = `bakeOnce` 两档 + 方案 A 自发光并入 F0（`F0 += S_emit`）+ `fieldIterations`
+// 轮修正后的**最终场 F_k** 的 `packGridFieldPlanes` 字节（9 枚 RGBA32F 3D 纹理的平面主序
+// texel）。命中时仍执行
 // `prepare`（天空表/输入上传/堆槽）+ `createGridImages` + `uploadGridPlanes` +
 // `copyPlanesToImages`（装 9 枚纹理），只跳过 ray-query dispatch、修正轮与诊断落盘。
 //
@@ -979,11 +837,11 @@ export inline GridScanResult gridScanIssues(const std::vector<float>& cells,
 // 禁用 = 环境变量 `RGL_RTGI_CACHE=0`，或 `RtgiBakeInput::cacheBypass`，或动态 BLAS > 0 自动旁路。
 // 目录覆盖 = `RGL_RTGI_CACHE_DIR`；清空 = 删除 `.cache/rtgi_grid`（键是内容哈希，删了只会重烘）。
 //
-// 文件格式（小端、宿主 ABI 无关；192 B 头 + payload）：
+// 文件格式（小端、宿主 ABI 无关；200 B 头 + payload）：
 // ```
 //   0  char[8]  magic          = "RLRTGI01"
 //   8  uint32   formatVersion  = kRtgiGridCacheFormatVersion
-//  12  uint32   headerBytes    = kRtgiGridCacheHeaderBytes (192)
+//  12  uint32   headerBytes    = kRtgiGridCacheHeaderBytes (200)
 //  16  uint64   keyHash        （= RtgiGridCacheKey::hash）
 //  24  uint64   payloadBytes   = 9 × probeCount × 16
 //  32  uint64   payloadHash    （payload 字节的 FNV-1a 8 字节字折叠）
@@ -991,22 +849,25 @@ export inline GridScanResult gridScanIssues(const std::vector<float>& cells,
 //  44  uint32   resX / @48 resY / @52 resZ
 //  56  uint32   raysPerProbe
 //  60  uint32   fieldIterations
-//  64  uint32   keyGroupCount  = kRtgiGridCacheGroupCount (14)
+//  64  uint32   keyGroupCount  = kRtgiGridCacheGroupCount (15)
 //  68  uint32   reserved       = 0
-//  72  uint64   groupHashes[14]（偏移 72 + 8*g，共 112 B，到 184）
-// 184  uint64   reserved[1]    = 0（到 192）
-// 192  payload：
+//  72  uint64   groupHashes[15]（偏移 72 + 8*g，共 120 B，到 192）
+// 192  uint64   reserved[1]    = 0（到 200）
+// 200  payload：
 //      前半 = 小端 float32 × 9 × probeCount × 4（最终漫反射场平面，长度固定）
 //      后半 = 64B specular 段头（magic/version/present/形状/字节长）+ [present=1 时]
 //             64B SceneRadianceFieldHeader 小端 + probeCount×32B probe 表小端 +
 //             atlas0 全 mip 原始字节 + atlas1 全 mip 原始字节
-// payloadBytes 必须 = 文件长 - 192；specular 段字节数必须与形状逐项对上（见 cache 校验）。
+// payloadBytes 必须 = 文件长 - 200；specular 段字节数必须与形状逐项对上（见 cache 校验）。
 // ```
 // 头部逐字段校验 magic/版本/key/groupHashes/形状/长度/校验和；任一不符 = WARN + 删文件 + 重烘。
 
 /** 网格烘焙 compute shader 的相对路径（缓存键的 SPV 内容身份与 `prepare` 加载必须同一份）。 */
 export inline constexpr std::string_view kRtgiProbeGridSpvPath
 	= "generated_shaders/rtgi_probe_grid.comp.spv";
+/** 方案 A 自发光烘焙 shader 的相对路径（缓存键 emissive 组的内容身份与烘焙加载同一份）。 */
+export inline constexpr std::string_view kRtgiEmissiveProbeSpvPath
+	= "generated_shaders/rtgi_emissive_probe.comp.spv";
 /** C2c 镜面烘焙三枚 shader 的相对路径（缓存键 specular 组的内容身份与烘焙加载同一份）。 */
 export inline constexpr std::string_view kRtgiSpecularProbeSpvPath
 	= "generated_shaders/rtgi_specular_probe.comp.spv";
@@ -1014,14 +875,16 @@ export inline constexpr std::string_view kRtgiSpecularBoxSpvPath
 	= "generated_shaders/rtgi_specular_box.comp.spv";
 export inline constexpr std::string_view kRtgiSpecularPrefilterSpvPath
 	= "generated_shaders/rtgi_specular_prefilter.comp.spv";
-/** RTGI 网格缓存载荷格式版本（只有磁盘字节布局/头部字段变才抬；v4 = specular 段 + 14 组哈希）。 */
-export inline constexpr uint32_t kRtgiGridCacheFormatVersion = 4u;
-/** RTGI 网格烘焙口径版本（C++ 侧烘焙/天空表/打包数学变了但 SPV 与布局没变时抬；v5 = 命中材质表 +ORM/wet 因子与 Mask ormTextureId）。 */
-export inline constexpr uint32_t kRtgiGridCacheBakerVersion = 5u;
-/** 缓存键分组数（miss 归因/头部存储共用；枚举与常量 static_assert 对齐；v4 = +specular）。 */
-export inline constexpr uint32_t kRtgiGridCacheGroupCount = 14u;
-/** 缓存文件头字节数（偏移表见上）。 */
-export inline constexpr uint32_t kRtgiGridCacheHeaderBytes = 192u;
+/** RTGI 网格缓存载荷格式版本（只有磁盘字节布局/头部字段变才抬；v5 = +Emissive 组、头 200B）。 */
+export inline constexpr uint32_t kRtgiGridCacheFormatVersion = 5u;
+/** RTGI 网格烘焙口径版本（C++ 侧烘焙/天空表/打包数学变了但 SPV 与布局没变时抬；v6 = 方案 A 自发光场前置并入 F0）。 */
+export inline constexpr uint32_t kRtgiGridCacheBakerVersion = 6u;
+/** 缓存键分组数（miss 归因/头部存储共用；枚举与常量 static_assert 对齐；v5 = 15 组含 Emissive）。 */
+export inline constexpr uint32_t kRtgiGridCacheGroupCount = 15u;
+/** 缓存文件头字节数（偏移表见上；头布局 = 72B 固定字段 + 8B/组哈希 + 8B 保留）。 */
+export inline constexpr uint32_t kRtgiGridCacheHeaderBytes = 200u;
+static_assert(kRtgiGridCacheHeaderBytes == 72u + kRtgiGridCacheGroupCount * 8u + 8u,
+	"缓存头偏移表：groupHashes 从 72 起每 8B/组，尾部 reserved 8B ⟹ 头长必须与组数对齐");
 /** 缓存文件 magic（8 字节，无 NUL）。 */
 export inline constexpr std::string_view kRtgiGridCacheMagic = "RLRTGI01";
 /** 默认缓存目录（相对 CWD = build/rgl；`RGL_RTGI_CACHE_DIR` 可覆盖）。 */
@@ -1047,10 +910,11 @@ export enum class RtgiGridCacheGroup : uint32_t {
 	Transforms = 11, ///< 逐实例 TLAS 世界矩阵（RT 原点空间 float，决定命中几何位置）
 	Wet = 12,     ///< 命中面湿面调制：WetTuning 六枚 + ssrGate 两枚 + sceneRadius + rtToWetAnchor
 	Specular = 13,///< 镜面烘焙参数（enabled/face/mip/rays/prefilter）+ 三枚镜面 SPV 内容身份
+	Emissive = 14,///< 方案 A 自发光：enabled/scale/range + 全部发射样本字段 + 自发光 SPV 内容身份
 };
 
 /**
- * 缓存键：13 组独立内容哈希 + 由全部组哈希折叠出的总键（文件名用总键）。
+ * 缓存键：15 组独立内容哈希 + 由全部组哈希折叠出的总键（文件名用总键）。
  * 分组让 miss 日志能点名「哪一组输入变了」，而不是静默换键。
  */
 export struct RtgiGridCacheKey {
@@ -1073,6 +937,8 @@ export struct RtgiGridCacheKeyMeta {
 	uint64_t specularBoxShaderSize = 0;
 	uint64_t specularPrefilterShaderHash = 0;  ///< rtgi_specular_prefilter.comp.spv 哈希
 	uint64_t specularPrefilterShaderSize = 0;
+	uint64_t emissiveShaderContentHash = 0;  ///< rtgi_emissive_probe.comp.spv 字节内容哈希
+	uint64_t emissiveShaderContentSize = 0;  ///< 自发光 SPV 字节数
 };
 
 /**
@@ -1098,7 +964,9 @@ export std::string_view rtgiGridCacheGroupName(uint32_t group);
  * instanceMasks（textureId/cutoff/isMask/alphaBelow）；maskAlphaMaps（id/尺寸/内容）；
  * lights 全字段；sunDirection/sunColor/ambient/envIntensity；sky HDR 内容哈希+长度 +
  * 天空表形状常量 + `kSkyNeeMinFluxFraction`；wetBake（`rtgiProbeGridWetRecord` 的 11 个
- * 非 pad 字段：WetTuning 六枚 + ssrGate 两枚 + sceneRadius + rtToWetAnchor xz）。
+ * 非 pad 字段：WetTuning 六枚 + ssrGate 两枚 + sceneRadius + rtToWetAnchor xz）；
+ * emissive（方案 A：emissiveEnabled/emissiveScale/emissiveRange/emissiveSamples 数量与逐样本
+ * pos/normal/color/area 十字段 + 自发光 SPV 内容哈希/长度）。
  * **不入键**：tlasAddress/tlasSize/prevTlasAddress*、vertexAddress 等设备地址；skyHdrPath；
  * rtOrigin（单独值时只影响诊断落盘的绝对坐标平移；它与 wetSceneAnchor 的组合只通过
  * rtToWetAnchor 进 Wet 组）。
@@ -1106,7 +974,7 @@ export std::string_view rtgiGridCacheGroupName(uint32_t group);
  * @param meta SPV/天空 HDR 的字节身份
  * @param formatVersion 磁盘格式版本（默认常量）
  * @param bakerVersion 烘焙口径版本（默认常量）
- * @return 键（含 13 组哈希与总键）
+ * @return 键（含 15 组哈希与总键）
  */
 export RtgiGridCacheKey rtgiGridCacheKeyWithVersions(const RtgiBakeInput& input,
 	const RtgiGridCacheKeyMeta& meta, uint32_t formatVersion, uint32_t bakerVersion);
@@ -1121,7 +989,7 @@ export RtgiGridCacheKey rtgiGridCacheKey(const RtgiBakeInput& input,
 	const RtgiGridCacheKeyMeta& meta);
 
 /**
- * 比较两个键的 13 组哈希，返回发生变化的组名（顺序 = 枚举序）；空 = 全组相同。
+ * 比较两个键的 15 组哈希，返回发生变化的组名（顺序 = 枚举序）；空 = 全组相同。
  * @param a 旧/参照键
  * @param b 新键
  * @return 变化的组名列表
@@ -1234,7 +1102,7 @@ export void rtgiGridCacheLogSummary();
  * - 命中：`cacheHit=true`、`diffusePlanes` = 磁盘平面、`specular` = 磁盘镜面段（可空）；
  * - 冷跑：`cacheHit=false`、`diffusePlanes` = 本次最终场平面、`specular` 空；
  *   `specularEnabled=true` 时 `RtgiBake` **不写盘**（暂存于此），由上层在镜面冷烘后把两段
- *   一起落成一条 v4 缓存；镜面门关时仍由 `RtgiBake` 自己写漫反射段并打汇总。
+ *   一起落成一条 v5 缓存；镜面门关时仍由 `RtgiBake` 自己写漫反射段并打汇总。
  */
 export struct RtgiBakeCacheHandoff {
 	bool cacheEnabled = false;  ///< true = 本次走缓存（key/cacheDir 有效）
@@ -1274,10 +1142,12 @@ export class RtgiBake {
 	RtgiBake& operator=(const RtgiBake&) = delete;
 
 	/**
-	 * 跑一次完整烘焙（两档射线）：CPU 生成射线 → 上传 → dispatch(R) → dispatch(4R) →
-	 * 读回 + 多弹射修正轮（轮数 > 0 时最终场写回 planes）→ 拷进 9 枚 RGBA32F 3D 纹理 →
+	 * 跑一次完整烘焙（两档射线）：先查磁盘缓存（命中直接装 9 枚纹理返回，跳过 ray query /
+	 * 修正轮 / dump / 自发光烘焙）；冷烘路径 = CPU 生成射线 → 上传 → dispatch(R) → dispatch(4R) →
+	 * 读回 → （方案 A：自发光门开且有样本时烘自发光 cells 并 `F0 += S_emit`，修正轮前回传 GPU）
+	 * → 多弹射修正轮（轮数 > 0 时最终场写回 planes）→ 拷进 9 枚 RGBA32F 3D 纹理 →
 	 * 落盘 + 打汇总行（含**格式能力读数**，决定 E）。
-	 * @param input TLAS + 颜色表 + 网格参数（见 `RtgiBakeInput`）
+	 * @param input TLAS + 颜色表 + 网格参数 + 自发光输入（见 `RtgiBakeInput`）
 	 * @param handoff C2c-4 可选缓存交接（见 `RtgiBakeCacheHandoff`；nullptr = 旧行为，
 	 *        specularEnabled=true 时不落盘缓存）
 	 * @return 成功 = 已落盘并打完汇总（specularEnabled 且带 handoff 时写盘延后给上层）；
@@ -1294,17 +1164,6 @@ export class RtgiBake {
 	 * @return true = 可以消费
 	 */
 	[[nodiscard]] bool consumable() const;
-
-	/**
-	 * 把另一张**同尺寸**静态烘焙场的 9 枚 SH 系数平面并入主体体场（启动期一次性）。
-	 * SH9 辐照度线性：SH9(c_vol, N) + SH9(c_emissive, N) ≡ SH9(c_vol + c_emissive, N)。
-	 * 源场本体不动；主体 `planes` 相加后经同一路径重装 9 枚 3D 纹理。
-	 * @param planes `packGridFieldPlanes` 产物（长度须 = 9 × probeCount × 4）
-	 * @param sourceParams 来源场网格参数（resX/Y/Z 须与主体一致）
-	 * @return Error = 未烘焙 / 已合并过 / 尺寸不一致 / 上传或提交失败
-	 */
-	[[nodiscard]] std::expected<void, Error> mergeFieldPlanes(std::span<const float> planes,
-		const RtgiGridParams& sourceParams);
 
 	/**
 	 * 实时 trace 需要的三枚烘焙堆槽（TLAS / 颜色表 / 天空细面表，语义见 `RtgiTraceSlots`）。

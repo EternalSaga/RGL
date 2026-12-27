@@ -159,11 +159,15 @@ struct SceneSpecularProbe
     uint pad1;        // @28  恒 0
 };                    // 32B = 8×4B
 
-// ── 逐镜面探针 flags 槽（烘焙器原子 OR Fallback 位；4B 标量契约）──────────────
+// ── 逐镜面探针 flags 槽（烘焙器原子 OR Fallback 位；16B = minStorageBufferOffsetAlignment）──
+// 16B 槽：atlas 描述符按探针数偏移后地址必须 16 字节对齐（4B 紧排时 atlas1 的 341×4 不齐）。
 struct SceneSpecularProbeFlag
 {
-    uint flags;  // @0  kSceneSpecularProbeFlag* 位集合
-};               // 4B
+    uint flags;  // @0   kSceneSpecularProbeFlag* 位集合
+    uint pad0;   // @4   恒 0（16B 槽对齐）
+    uint pad1;   // @8   恒 0
+    uint pad2;   // @12  恒 0
+};               // 16B = 4×4B
 
 // ── 镜面场运行时回退计数（binding 79；仿 rtgiSurfaceFallback 退出汇总）────────────
 // 消费者在覆盖外/未就绪时回落旧 env 路径并原子累加对应计数；三枚有效位之外恒 0。

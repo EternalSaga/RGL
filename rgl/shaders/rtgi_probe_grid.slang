@@ -6,18 +6,20 @@
 // 字段全标量、零 padding：`float3`/`float4` 的尺寸对齐是编译器口径而不是契约声明，
 // scalar layout flag 一掉就静默漂（同先例文件的【为什么字段全是标量】段）。
 //
-// 【RtgiProbeGridCell 的 36-float 布局 = 落盘 .bin 的记录布局（两侧共同契约，逐字）】
+// 【RtgiProbeGridCell 的 27-float（108B）布局 = 落盘 .bin 的记录布局（两侧共同契约，逐字）】
 // 每探针一条 cell：`c0r c0g c0b, c1r c1g c1b, …, c8r c8g c8b`（9 个系数 × rgb，系数主序）。
 // 系数含义 = **radiance 投影** `c_l(p) = ∫_Ω L(ω)·Y_l(ω) dω`，`Y` = `sh9.slang` 的那一组基
 // （决定 A：与 `scene.slang::irradianceSH` / `env_sh.cppm::shBasis` 同一约定；消费端做余弦卷积
-// `E(N) = π·Y0·c0 + (2π/3)·Σ_l1 + (π/4)·Σ_l2`）。🔴 本刀**零消费者**——网格只烘不接。
-// 落盘 = 本结构逐字节 dump（探针顺序 = rtgi_bake 接口的格点序；工具侧按 36×float32 读，
+// `E(N) = π·Y0·c0 + (2π/3)·Σ_l1 + (π/4)·Σ_l2`）。**已被多处消费**：烘出的 9 枚 SH9 3D 纹理由
+// `Resources::installRtgiGridImages` 装进 `light.frag` 的 GI 采样槽（binding 36..44），`gi = baked`
+// 与实时 ReSTIR（含合并自发光场后的路径）共用同一份 bake（见 rtgi_bake.cppm 文件头）。
+// 落盘 = 本结构逐字节 dump（探针顺序 = rtgi_bake 接口的格点序；工具侧按 27×float32/108B 读，
 // 记录尺寸由反射生成物 static_assert + 文件长度互推，不写死）。
 //
 // 【3D 纹理的平面映射（决定 E 的存储侧）】运行时另存 9 枚 RGBA32F 3D 纹理（每系数一枚，
 // texel.rgb = c_l.rgb、texel.a = 0）——纹理是消费侧容器，**cell 布局才是落盘契约**；
-// GPU 侧先写 cell buffer、CPU 读回后按平面主序拷进纹理（映射表 = 本文件头，纹理 a 通道恒 0
-// 是"未接消费者"的构造性证据）。
+// GPU 侧先写 cell buffer、CPU 读回后按平面主序拷进纹理（映射 = `rtgi_bake.cppm::packGridFieldPlanes`，
+// texel.a 恒 0 是打包布局契约）。
 struct RtgiProbeGridCell
 {
     float c0r;  // @0    DC 项（l=0，Y = 0.282095）
@@ -49,12 +51,13 @@ struct RtgiProbeGridCell
     float c8b;  // @104
 };                  // 108B = 27×float，4B 对齐零 padding
 
-// 【RtgiProbeGridColor】instanceIndex（= objectSlot，决定 A 的稠密排布）→ 命中辐照度。
-// 决定 C：命中亮度 = 被命中预设的 baseColor（每枚预设是常数发射面）——颜色由装配层从
-// registry 的 MaterialRef → AssetTable::MaterialAsset::baseColor（**线性域**，glTF 契约）取，
-// 与闭式侧读的 `rgl/data/presets/procedural_presets.lua` 同一来源（引擎读 build 副本、工具读同一份
-// 的源树本体，两份由 copy_if_different 同步——刀 4b-0 的既有口径）。pad 显式写 0：
-// 未初始化字节进 dump = 判据读数的噪声底不可复现。
+// 【RtgiProbeGridColor】instanceIndex（= objectSlot，决定 A 的稠密排布）→ 命中面静态材质表。
+// 命中面亮度不再把 baseColor 当常数发射：命中路径走共享 `rtgi_hit_path.slang` →
+// `rtgiHitRadiance`（albedo × 命中处实际入射光：环境 SH / 灯数组 / 头区单灯 + ambient）；
+// r/g/b 保留 baseColorFactor（线性域，GT 直出工具仍读），diffuse/spec/roughness 等是
+// MaterialLobes 的 factor-only 静态派生切片，命中处再乘 baseColor 纹理与 ORM、经 wet 调制
+// 重派生（债-169）。装配层从 registry 的 MaterialRef → AssetTable::MaterialAsset 取。
+// pad 显式写 0：未初始化字节进 dump = 判据读数的噪声底不可复现。
 struct RtgiProbeGridColor
 {
     // 旧 4 字段（r/g/b=baseColorFactor, pad=0）偏移不变：GT 直出工具仍读它。
@@ -141,7 +144,7 @@ struct RtgiEmissiveSample
 //  · RtgiProbeGridCounter：命中计数（uint[2]：低档 R / 高档 4R 各一格；整数原子和与
 //    次序无关 ⟹ 确定性不破）。
 //  · RtgiProbeGridPlaneTexel：纹理平面暂存的一 texel（= 一个系数的 rgb + 恒 0 的 a；
-//    平面主序映射见本文件头）。a 恒 0 = "未接消费者"的构造性证据。
+//    平面主序映射见本文件头）。a 恒 0 = 打包布局契约（shader 只读 rgb）。
 struct RtgiProbeGridHitRec
 {
     uint instPlusOne;  // @0
@@ -284,7 +287,7 @@ struct RtgiSkyCell
     float p2x;    // @24
     float p2y;    // @28
     float p2z;    // @32
-    float meanR;  // @36  面均值辐亮度（能量加权：Σ(L·dΩ)/ΣdΩ，线性域、未乘 intensity）
+    float meanR;  // @36  面均值辐亮度（能量加权：Σ(L·dΩ)/ΣdΩ，线性域；建表时已乘 envIntensity）
     float meanG;  // @40
     float meanB;  // @44
 };                // 48B = 12×float

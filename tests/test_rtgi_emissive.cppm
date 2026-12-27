@@ -14,6 +14,7 @@ import rtgi_fixture_light;  // buildEmissiveFixtureLight / RtgiEmissiveFixtureLi
 import model_types_generated;  // ModelVertex
 import frame_draw_list;
 import scene_context;
+import scene_config;  // shouldExportEmissiveFixtureLights（纯烘焙模式防双计判据）
 import render_list;  // fillRtgiParams
 
 using namespace RGL;
@@ -234,6 +235,34 @@ TEST_CASE("rtgi.emissive_bake：scene data reservedGi0.x = 消费门，默认 +0
 	t.emissiveBakeConsume = true;
 	fillRtgiParams(on, t, glm::dvec3(0.0), glm::dvec3(0.0), false);
 	CHECK(on.sceneData.reservedGi0 == glm::vec4{1.0f, 0.0f, 0.0f, 0.0f});
+}
+
+TEST_CASE("rtgi.emissive：纯烘焙模式（rtgi.realtime=false）不导出自发光灯具点光（判定口径真值表）") {
+	// 纯函数真值表：唯一判据 = scene 档开 && realtime 开。纯烘焙模式自发光已并入体场 F_k，
+	// 再导出点光会与体场 1..k 弹射双计主表面 0 弹射 ⟹ (true, false) 必须为 false。
+	CHECK_FALSE(shouldExportEmissiveFixtureLights(true, false));
+	CHECK(shouldExportEmissiveFixtureLights(true, true));
+	CHECK_FALSE(shouldExportEmissiveFixtureLights(false, true));
+	CHECK_FALSE(shouldExportEmissiveFixtureLights(false, false));
+	// 反向锚点：只把 realtime 打开就改变结论（判据不是恒 false）。
+	CHECK(shouldExportEmissiveFixtureLights(true, true) != shouldExportEmissiveFixtureLights(true, false));
+}
+
+TEST_CASE("rtgi.emissive：缓存命中独立自发光场重装判据（外景实时档才重装，室内/纯烘焙跳过）") {
+	// 唯一判据 = cacheHit && realtime && !emissiveFixtureLights && bake门 && 有样本。
+	// 外景实时档（realtime=true 且不导灯具点光）命中缓存必须重装 binding 64..72（冷热逐位一致）。
+	CHECK(needStandaloneEmissiveOnCacheHit(true, true, false, true, true));
+	// 逐项单翻转 → 全部 false（反向锚点：任一条件都不是冗余项，也不是恒 false）。
+	CHECK_FALSE(needStandaloneEmissiveOnCacheHit(false, true, false, true, true));  // 冷烘
+	CHECK_FALSE(needStandaloneEmissiveOnCacheHit(true, false, false, true, true));  // 纯烘焙
+	CHECK_FALSE(needStandaloneEmissiveOnCacheHit(true, true, true, true, true));    // 室内（y=1）
+	CHECK_FALSE(needStandaloneEmissiveOnCacheHit(true, true, false, false, true));  // 烘焙门关
+	CHECK_FALSE(needStandaloneEmissiveOnCacheHit(true, true, false, true, false));  // 无样本
+	// 全假也不得为真
+	CHECK_FALSE(needStandaloneEmissiveOnCacheHit(false, false, true, false, false));
+	// 反向锚点：只把"缓存命中"从 false 翻回 true 就改变结论（判据不是恒 false）。
+	CHECK(needStandaloneEmissiveOnCacheHit(true, true, false, true, true)
+		!= needStandaloneEmissiveOnCacheHit(false, true, false, true, true));
 }
 
 TEST_CASE("rtgi.emissive：reservedGi0.y = 主表面抑制位（仅当烘焙可消费且灯具点光导出）") {

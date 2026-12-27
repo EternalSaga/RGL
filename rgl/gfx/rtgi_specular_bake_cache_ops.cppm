@@ -134,8 +134,8 @@ export struct SpecularCacheInstallRefs {
 	bool enabled = false;
 };
 
-/** 缓存安装前校验 + 设备容量检查（返回 false = 显式跳过并 WARN，非错误）。 */
-std::expected<bool, Error> precheckCachedInstall(SpecularCacheInstallRefs refs,
+/** 缓存安装前校验 + 设备容量检查（容量不足 = 硬失败 ERROR + unexpected，不静默跳过）。 */
+std::expected<void, Error> precheckCachedInstall(SpecularCacheInstallRefs refs,
 	const RtgiBakeInput& input, const RtgiSpecularParams& params,
 	const RtgiSpecularCacheSection& cached, uint32_t probeCount, uint32_t& count0,
 	uint32_t& count1) {
@@ -166,12 +166,14 @@ std::expected<bool, Error> precheckCachedInstall(SpecularCacheInstallRefs refs,
 	if (maxLayers < count0 * 6u || (count1 > 0u && maxLayers < count1 * 6u)) {
 		health.skippedUnsupported = true;
 		if (auto* logger = RLLogger::getInstance())
-			logger->warn("rtgi: 镜面探针缓存无法安装（设备 maxArrayLayers={} 不足以容纳 "
-				"{} + {} 探针 atlas）——消费者回落旧 env 并计 notReady",
+			logger->error("rtgi: 镜面探针缓存无法安装（设备 maxArrayLayers={} 不足以容纳 "
+				"{} + {} 探针 atlas）——rtgi.specular.enabled=true 硬失败，不回落旧 env",
 				maxLayers, count0, count1);
-		return false;
+		return std::unexpected(Error{ErrorCode::FeatureUnavailable, fmt::format(
+			"rtgi: 设备 maxArrayLayers={} 不足以容纳缓存镜面 atlas（{} + {} 探针）",
+			maxLayers, count0, count1)});
 	}
-	return true;
+	return {};
 }
 
 /** 创建缓存段对应的 atlas 图并上传全 mip 字节。 */
@@ -246,32 +248,34 @@ std::expected<void, Error> uploadCachedSpecularField(SpecularCacheInstallRefs re
 	return finishCachedInstall(refs, params, probeCount, startNs);
 }
 
+/** 查询当前设备的镜面探针上限（声明见主接口；设备不支持 = 0）。 */
+uint32_t specularMaxProbesForDevice(DeviceContext& device) {
+	if (!specularAtlasSupported(device))
+		return 0u;
+	return specularMaxProbesForMaxLayers(specularAtlasMaxArrayLayers(device));
+}
+
 /** C2c-4：从缓存段直接安装（跳过射线/盒式/预滤波；只建图/上传/装槽/发布）。 */
 export std::expected<void, Error> installSpecularFromCache(SpecularCacheInstallRefs refs,
 	const RtgiBakeInput& input, const RtgiSpecularParams& params,
 	const RtgiSpecularCacheSection& cached) {
 	const uint64_t startNs = steadyNowNs();
-	const RtgiGridParams specGrid = specularGridParams(input.params);
-	const uint32_t probeCount = gridProbeCount(specGrid);
+	const uint32_t probeCount = gridProbeCount(activeSpecularGridParams(input));
 	uint32_t count0 = 0u, count1 = 0u;
-	const auto pre = precheckCachedInstall(refs, input, params, cached, probeCount, count0,
-		count1);
-	if (!pre)
+	if (auto pre = precheckCachedInstall(refs, input, params, cached, probeCount, count0,
+			count1); !pre)
 		return std::unexpected(std::move(pre).error());
-	if (!*pre)
-		return {};
 	return uploadCachedSpecularField(refs, params, cached, probeCount, count0, count1,
 		startNs);
 }
 
-/** C2c-3 设备容量规划：返回跳过的布局或错误；成功时填 probesPerAtlas/atlasCount。 */
+/** C2c-3 设备容量规划：返回 atlas 拆分；成功时填 probesPerAtlas/atlasCount。 */
 export struct SpecularAtlasLayout {
 	uint32_t probesPerAtlas = 0u;
 	uint32_t atlasCount = 0u;
-	bool skipped = false;
 };
 
-/** 按设备 maxArrayLayers 规划 atlas 拆分（至多 2 枚）；不支持/超限 = skipped + WARN。 */
+/** 按设备 maxArrayLayers 规划 atlas 拆分（至多 2 枚）；不支持/超限 = ERROR + 硬失败。 */
 export std::expected<SpecularAtlasLayout, Error> planSpecularAtlasLayout(DeviceContext& device,
 	const RtgiSpecularParams& params, uint32_t probeCount, uint32_t layers,
 	RtgiSpecularHealth& health) {
@@ -285,21 +289,24 @@ export std::expected<SpecularAtlasLayout, Error> planSpecularAtlasLayout(DeviceC
 	if (maxLayers < 6u) {
 		health.skippedUnsupported = true;
 		if (auto* logger = RLLogger::getInstance())
-			logger->warn("rtgi: 镜面探针场跳过（设备缺 RGBA16F storage/linear 或 "
-				"maxArrayLayers<6）——消费者将回落旧 env 并计 notReady");
-		out.skipped = true;
-		return out;
+			logger->error("rtgi: 镜面探针场不可用（设备缺 RGBA16F storage/linear 或 "
+				"maxArrayLayers={} < 6）——rtgi.specular.enabled=true 硬失败，不回落旧 env",
+				maxLayers);
+		return std::unexpected(Error{ErrorCode::FeatureUnavailable, fmt::format(
+			"rtgi: 设备不支持镜面探针 atlas（RGBA16F storage/linear 或缺位，"
+			"maxArrayLayers={}）", maxLayers)});
 	}
 	out.probesPerAtlas = std::min(probeCount, maxLayers / 6u);
 	out.atlasCount = (probeCount + out.probesPerAtlas - 1u) / out.probesPerAtlas;
 	if (out.atlasCount > 2u) {
 		health.skippedUnsupported = true;
 		if (auto* logger = RLLogger::getInstance())
-			logger->warn("rtgi: 镜面探针场跳过（{} 探针需 {} 枚 atlas，超过 2 枚上限："
-				"设备 maxArrayLayers={}）——消费者回落旧 env 并计 notReady",
-				probeCount, out.atlasCount, maxLayers);
-		out.skipped = true;
-		return out;
+			logger->error("rtgi: 镜面探针场超设备上限（{} 探针需 {} 枚 atlas > {} 枚上限："
+				"设备 maxArrayLayers={}）——rtgi.specular.enabled=true 硬失败，不回落旧 env",
+				probeCount, out.atlasCount, kSpecularMaxAtlases, maxLayers);
+		return std::unexpected(Error{ErrorCode::FeatureUnavailable, fmt::format(
+			"rtgi: 镜面探针场超两枚 atlas 上限（{} 探针需 {} 枚；设备 maxArrayLayers={}）",
+			probeCount, out.atlasCount, maxLayers)});
 	}
 	health.atlasCount = out.atlasCount;
 	health.probesPerAtlas = out.probesPerAtlas;

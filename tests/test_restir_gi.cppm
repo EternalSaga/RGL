@@ -4506,10 +4506,11 @@ TEST_CASE("默认档对账：出厂即「带时域 + 带天空 NEE」") {
 	CHECK(def.rtgiRestirHistory <= 20u);
 
 	// ③ 机制的**正向锚点**：划分启点 = 动态 GI 门（ReSTIR 是唯一生产段，划分是它的正确性项）。
-	const std::string boot = stripComments(readRepoFile("rgl/main_rtgi_boot.cppm"));
-	CHECK_MESSAGE(boot.find(".skyNee = runtime.rtgiRealtime,")
+	// 方案 A 拆分：网格烘焙输入快照（含 `.skyNee` 启点）已搬到 main_rtgi_grid_bake.cppm。
+	const std::string gridBake = stripComments(readRepoFile("rgl/app/main_rtgi_grid_bake.cppm"));
+	CHECK_MESSAGE(gridBake.find(".skyNee = runtime.rtgiRealtime,")
 		!= std::string::npos, "划分启点不再是 rtgi.realtime（ReSTIR 的天空亮格 NEE 会静默失效）");
-	CHECK(boot.find(".skyNee = runtime.rtgiSkyNee") == std::string::npos);
+	CHECK(gridBake.find(".skyNee = runtime.rtgiSkyNee") == std::string::npos);
 
 	// ④ 门的所有权在特性层：`builtinIntent` 把配置折成正交特性，`planRtgiTrace` 从 plan
 	//   输入读门并发显式 ops（T1 起不再喂旧装饰器）；main_graph 不直接调装饰器。

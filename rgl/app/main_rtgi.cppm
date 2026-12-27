@@ -12,6 +12,7 @@ import asset_table;    // MaterialAsset::baseColor / MeshAsset::vertexBuffer
 import material_lobes; // A3c：MaterialLobes 派生（静态命中面材质表）
 import gltf_material;  // GltfMaterialExtensions（材质扩展字段）
 import rt_assembly;    // RtAssembly::tlasWorldMatrices
+import coordinate_rebase;  // toRelative（gridParamsFrom：绝对层 AABB → RT 原点空间）
 import rtgi_bake;      // RtgiInstanceGeometry / RtgiWetBakeParams（A3c 湿面快照）
 import runtime_config;  // RuntimeConfig（wet / ssr 参数快照）
 import rtgi_emissive_bake;  // buildEmissiveSamples / RtgiEmissiveSample / 采样预算
@@ -40,6 +41,30 @@ RtgiWetBakeParams rtgiWetBakeParamsOf(const RuntimeConfig& runtime, entt::regist
 		.ssr = runtime.ssr,
 		.sceneRadius = aggregateSceneBounds(rg).radius,
 		.wetSceneAnchor = rg.ctx().get<WetAnchor>().position.value,
+	};
+}
+
+/**
+ * 探针网格参数：`RuntimeConfig::rtgiGrid*` → `RtgiGridParams` 的**唯一装配点**（烘焙与 GT 天空项
+ * 共用）。两处各抄一遍字段映射 = 给"同一份配置"造两个可能漂的解释；网格参数是闭式侧对账的
+ * 入参照，漂了之后两侧会一起错到"看起来一致"。
+ *
+ * 🔴 债-164：两个 corner 都经 `coordinate_rebase::toRelative` 减 `origin`（RT 原点）再返回。
+ * 光追侧所有 AABB 都是 **RT 原点空间**的；调用方传的 `origin` 必须是**建 TLAS 时那一个**
+ * （`RtAssembly::rtOrigin()`）——传别的值 = 网格与几何差一个平移，而 set 出来的探针位置仍在
+ * "合法范围"里，闭式对账会整体偏移。
+ * 住 `main:rtgi`（数据整形分区）而不是 `main:rtgi_boot`：烘焙驱动拆到 `main:rtgi_grid_bake`
+ * 后两处都要用（GT 天空项 + 网格烘焙），而它是「配置/上下文 → 烘焙输入」的唯一装配点。
+ */
+RtgiGridParams gridParamsFrom(const RtgiGridTuning& tuning, const RuntimeConfig& runtime,
+	const glm::dvec3& origin) {
+	const glm::dvec3 aabbMin = tuning.aabbMin;
+	const glm::dvec3 aabbMax = tuning.aabbMax;
+	return RtgiGridParams{
+		.aabbMin = glm::dvec3(toRelative(aabbMin, origin)),
+		.aabbMax = glm::dvec3(toRelative(aabbMax, origin)),
+		.resX = tuning.res.x, .resY = tuning.res.y, .resZ = tuning.res.z,
+		.raysPerProbe = runtime.rtgiGridRaysPerProbe,
 	};
 }
 
@@ -398,6 +423,9 @@ std::vector<RtgiEmissiveSample> collectRtgiEmissiveSamples(const RtAssembly& rtA
  * （`buildEmissiveFixtureLight`），强度 = 通量 × `rtgiEmissiveScale`；ownerSlot 写进
  * `Light::ownerSlot`（点光阴影跳过该实例，避免灯罩/灯泡自遮挡）。同时应用场景档
  * `rtgi_emissive_scale` 覆盖到 runtime（仅本场景；无键 = 不改）。
+ * 🔴 纯烘焙模式（`rtgi.realtime=false`）：自发光已前置并入体场 F_k（`volumeIncludesEmissive`），
+ * 由 `shouldExportEmissiveFixtureLights` 判据跳过点光导出（只打 info），避免主表面 0 弹射直光
+ * 与体场 1..k 弹射双计。
  */
 namespace {
 
@@ -406,7 +434,7 @@ using FixtureDecodeCache = std::map<std::pair<const GltfModel*, int>, DecodedIma
 /** 单图元 → 点光（发光参数/贴图视图/ownerSlot 打包成一个 Light）。 */
 std::optional<Light> makeFixtureLight(const GltfPrimitive& prim, const GltfModel& model,
 	const glm::dmat4& world, uint32_t assetId, uint32_t ownerSlot,
-	FixtureDecodeCache& decodedImages, const RuntimeConfig& runtime) {
+	FixtureDecodeCache& decodedImages, const RuntimeConfig& runtime, float range) {
 	const RtgiEmissiveTextureView texture = emissiveTextureViewOf(prim, model,
 		decodedImages, assetId, ownerSlot);
 	const auto fixture = buildEmissiveFixtureLight(prim.vertices, world, prim.emissive,
@@ -418,7 +446,7 @@ std::optional<Light> makeFixtureLight(const GltfPrimitive& prim, const GltfModel
 	L.position = fixture->position;
 	L.color = fixture->chroma;
 	L.intensity = fixture->flux * runtime.rtgiEmissiveScale;
-	L.range = 18.0f;
+	L.range = range;
 	L.radius = fixture->radius;
 	L.ownerSlot = static_cast<int32_t>(ownerSlot);
 	return L;
@@ -426,7 +454,7 @@ std::optional<Light> makeFixtureLight(const GltfPrimitive& prim, const GltfModel
 
 /** 一个模型实体的所有图元：推进实例槽，发光图元追加为点光。 */
 void appendModelFixtureLights(SceneConfig& scene, const UploadedModel& um, const glm::dmat4& root,
-	const RuntimeConfig& runtime, FixtureDecodeCache& decodedImages, uint32_t& nextSlot,
+	const RuntimeConfig& runtime, FixtureDecodeCache& decodedImages, float range, uint32_t& nextSlot,
 	uint32_t& fixtureCount, uint32_t& emissivePrims) {
 	for (size_t i = 0; i < um.model->primitives.size(); ++i) {
 		const uint32_t ownerSlot = nextSlot++;
@@ -437,12 +465,24 @@ void appendModelFixtureLights(SceneConfig& scene, const UploadedModel& um, const
 		const uint32_t assetId = i < um.assetIds.size()
 			? um.assetIds[i] : static_cast<uint32_t>(i);
 		const auto light = makeFixtureLight(prim, *um.model, root * glm::dmat4(prim.nodeWorld),
-			assetId, ownerSlot, decodedImages, runtime);
+			assetId, ownerSlot, decodedImages, runtime, range);
 		if (light) {
 			scene.lights.push_back(*light);
 			++fixtureCount;
 		}
 	}
+}
+
+/**
+ * 灯具点光导出的必需衰减范围（米）：配置加载期已拒漏写，这里防御性兜底（不设 18.0f 缺省）。
+ * @param scene 场景配置（emissive_fixture_lights 已开）
+ * @return 正有限衰减范围；缺失/非正 = 抛
+ */
+float requireEmissiveFixtureRange(const SceneConfig& scene) {
+	if (!scene.emissiveFixtureRange.has_value() || !(*scene.emissiveFixtureRange > 0.0f))
+		throw std::runtime_error(
+			"scene: emissive_fixture_lights = true 时必须显式声明 emissive_fixture_range（正有限数，单位米）");
+	return *scene.emissiveFixtureRange;
 }
 
 /** 模型去重键 → UploadedModel 引用；未登记 = 抛（与 registerScene 同一查找）。 */
@@ -463,6 +503,19 @@ void appendEmissiveFixtureLights(SceneConfig& scene, RuntimeConfig& runtime,
 		runtime.rtgiEmissiveScale = *scene.rtgiEmissiveScale;
 	if (!scene.emissiveFixtureLights)
 		return;
+	// 防御性检查（配置层已拒，这里兜底）：开启灯具点光时衰减范围必须显式给出正有限数，
+	// 不设任何 18.0f 兜底。
+	const float range = requireEmissiveFixtureRange(scene);
+	// 纯烘焙模式（rtgi.realtime=false）：自发光已前置并入体场 F_k（volumeIncludesEmissive=true），
+	// 灯贡献统一走体场 1..k 弹射；不再导出灯具点光，避免主表面 0 弹射直光与体场双计（判据单点 =
+	// scene_config::shouldExportEmissiveFixtureLights，与 tuning.emissiveFixtureLights 同源）。
+	if (!shouldExportEmissiveFixtureLights(scene.emissiveFixtureLights, runtime.rtgiRealtime)) {
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("scene: rtgi.emissive_fixture_lights=true 但 rtgi.realtime=false"
+				"（纯烘焙模式）——跳过灯具点光导出：自发光已并入体场 F_k（volumeIncludesEmissive=true），"
+				"统一吃 F_k 的 1..k 弹射，避免主表面 0 弹射双计");
+		return;
+	}
 	FixtureDecodeCache decodedImages;
 	uint32_t nextSlot = 0u, fixtureCount = 0u, emissivePrims = 0u;
 	for (const auto& ent : scene.entities) {
@@ -474,11 +527,11 @@ void appendEmissiveFixtureLights(SceneConfig& scene, RuntimeConfig& runtime,
 		if (!um.model)
 			continue;
 		appendModelFixtureLights(scene, um, rootTransformOf(ent, um.unitScale()), runtime,
-			decodedImages, nextSlot, fixtureCount, emissivePrims);
+			decodedImages, range, nextSlot, fixtureCount, emissivePrims);
 	}
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("scene: 自发光灯具点光 {} 盏（发光图元 {} / 模型实例槽 {} / scale {:.1f} / range 18m）",
-			fixtureCount, emissivePrims, nextSlot, runtime.rtgiEmissiveScale);
+		logger->info("scene: 自发光灯具点光 {} 盏（发光图元 {} / 模型实例槽 {} / scale {:.1f} / range {:.1f}m）",
+			fixtureCount, emissivePrims, nextSlot, runtime.rtgiEmissiveScale, range);
 }
 
 /**

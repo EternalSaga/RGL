@@ -227,8 +227,8 @@ TEST_CASE("scene_profile：applySceneProfile 直接调用（跳过后不泄漏 p
 	CHECK(*cfg.sceneCamera->mode == "trackball");
 	// applySceneProfile 是纯合并：没有 sceneProfileName 也不该凭空造一个
 	CHECK(cfg.sceneProfileName.empty());
-	// 键表 = 九个顶层键（与解析白名单同源；含 emissive_fixture_lights / rtgi_emissive_scale）
-	CHECK(sceneProfileKnownKeys().size() == 9);
+	// 键表 = 十个顶层键（与解析白名单同源；含 emissive_fixture_lights / emissive_fixture_range / rtgi_emissive_scale）
+	CHECK(sceneProfileKnownKeys().size() == 10);
 }
 
 TEST_CASE("scene_profile：cell_map 路径键（缺省 data/cell_map.lua；合法相对路径覆盖；危险路径拒绝）") {
@@ -575,6 +575,8 @@ TEST_CASE("scene_profile：出厂 configs/scenes/*.lua 解析干净且事实对�
 	// 自发光辐射亮度倍率压到 600（global runtime 1500 不变，exterior 锚不受影响）。
 	REQUIRE(in->emissiveFixtureLights.has_value());
 	CHECK(*in->emissiveFixtureLights == true);
+	REQUIRE(in->emissiveFixtureRange.has_value());
+	CHECK(*in->emissiveFixtureRange == doctest::Approx(9.0f));
 	REQUIRE(in->rtgiEmissiveScale.has_value());
 	CHECK(*in->rtgiEmissiveScale == doctest::Approx(600.0f));
 	REQUIRE(in->spin.has_value());
@@ -583,21 +585,73 @@ TEST_CASE("scene_profile：出厂 configs/scenes/*.lua 解析干净且事实对�
 	CHECK(in->camera->mode == std::optional<std::string>{"fps"});
 }
 
-TEST_CASE("scene_profile：emissive_fixture_lights / rtgi_emissive_scale 解析、合并与拒绝") {
+TEST_CASE("scene_profile：emissive_fixture_lights / emissive_fixture_range / rtgi_emissive_scale 解析、合并与拒绝") {
+	// 无默认魔数：未声明 emissive_fixture_range 时保持 nullopt。
+	CHECK_FALSE(defaultSceneConfig().emissiveFixtureRange.has_value());
 	TempProfileRoot t("emissive_profile");
 	t.writeScene("return { scene_profile = \"p\" }\n");
 	t.writeProfile("p", R"lua(return {
   entities = { { type = "model", file = "models/m.glb" } },
   emissive_fixture_lights = true,
+  emissive_fixture_range = 24.5,
   rtgi_emissive_scale = 600.0,
 })lua");
 	auto cfg = loadSceneConfig(t.scenePath());
 	REQUIRE(cfg.has_value());
 	CHECK(cfg->emissiveFixtureLights == true);
+	REQUIRE(cfg->emissiveFixtureRange.has_value());
+	CHECK(*cfg->emissiveFixtureRange == doctest::Approx(24.5f));
 	REQUIRE(cfg->rtgiEmissiveScale.has_value());
 	CHECK(*cfg->rtgiEmissiveScale == doctest::Approx(600.0f));
+	// 反向用例：emissive_fixture_lights = true 但漏写 emissive_fixture_range → 拒启动。
+	{
+		TempProfileRoot missing("emissive_missing_range");
+		missing.writeScene("return { scene_profile = \"p\" }\n");
+		missing.writeProfile("p", R"lua(return {
+  entities = { { type = "model", file = "models/m.glb" } },
+  emissive_fixture_lights = true,
+})lua");
+		const auto rejected = loadSceneConfig(missing.scenePath());
+		REQUIRE_FALSE(rejected.has_value());
+		CHECK(rejected.error().code == ErrorCode::ConfigLoadFailed);
+		CHECK(rejected.error().message.find("emissive_fixture_lights = true") != std::string::npos);
+		CHECK(rejected.error().message.find("emissive_fixture_range") != std::string::npos);
+		CHECK(rejected.error().message.find(missing.profilePath("p")) != std::string::npos);
+	}
+	// emissive_fixture_lights = false（或缺省）且未写 emissive_fixture_range → 允许，保持 nullopt。
+	{
+		TempProfileRoot off("emissive_off_no_range");
+		off.writeScene("return { scene_profile = \"p\" }\n");
+		off.writeProfile("p", R"lua(return {
+  entities = { { type = "model", file = "models/m.glb" } },
+  emissive_fixture_lights = false,
+})lua");
+		const auto allowed = loadSceneConfig(off.scenePath());
+		REQUIRE(allowed.has_value());
+		CHECK(allowed->emissiveFixtureLights == false);
+		CHECK_FALSE(allowed->emissiveFixtureRange.has_value());
+	}
+	// 只写 emissive_fixture_range（灯关）也生效。
+	{
+		TempProfileRoot rt("emissive_range_only");
+		rt.writeScene("return { scene_profile = \"p\" }\n");
+		rt.writeProfile("p", R"lua(return {
+  entities = { { type = "model", file = "models/m.glb" } },
+  emissive_fixture_range = 32.0,
+})lua");
+		auto withRange = loadSceneConfig(rt.scenePath());
+		REQUIRE(withRange.has_value());
+		CHECK(withRange->emissiveFixtureLights == false);
+		REQUIRE(withRange->emissiveFixtureRange.has_value());
+		CHECK(*withRange->emissiveFixtureRange == doctest::Approx(32.0f));
+	}
 	for (const char* bad : {
 		"return { entities = { { type = \"model\", file = \"models/m.glb\" } }, emissive_fixture_lights = 1 }",
+		"return { entities = { { type = \"model\", file = \"models/m.glb\" } }, emissive_fixture_range = 0 }",
+		"return { entities = { { type = \"model\", file = \"models/m.glb\" } }, emissive_fixture_range = -2 }",
+		"return { entities = { { type = \"model\", file = \"models/m.glb\" } }, emissive_fixture_range = 0/0 }",
+		"return { entities = { { type = \"model\", file = \"models/m.glb\" } }, emissive_fixture_range = 1.0/0.0 }",
+		"return { entities = { { type = \"model\", file = \"models/m.glb\" } }, emissive_fixture_range = \"24\" }",
 		"return { entities = { { type = \"model\", file = \"models/m.glb\" } }, rtgi_emissive_scale = -1 }",
 		"return { entities = { { type = \"model\", file = \"models/m.glb\" } }, rtgi_emissive_scale = \"600\" }",
 	}) {

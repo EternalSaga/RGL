@@ -80,12 +80,15 @@ return {
                 { name = "pad1",       type = "uint",  offset = 28 },
             },
         },
-        -- 逐镜面探针 flags 槽（烘焙 compute 原子 OR Fallback；4B）。
+        -- 逐镜面探针 flags 槽（烘焙 compute 原子 OR Fallback；16B = storage buffer 偏移对齐）。
         {
             name = "SceneSpecularProbeFlag",
-            stride = 4,
+            stride = 16,
             attributes = {
                 { name = "flags", type = "uint", offset = 0 },
+                { name = "pad0",  type = "uint", offset = 4 },
+                { name = "pad1",  type = "uint", offset = 8 },
+                { name = "pad2",  type = "uint", offset = 12 },
             },
         },
         -- 镜面场运行时回退计数（binding 79）：四个 uint 标量，16B 零 padding。

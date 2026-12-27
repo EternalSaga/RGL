@@ -16,6 +16,7 @@
         { "key": "EnvIntensity",   "label": "env 强度",                 "min": 0.0, "max": 10.0, "speed": 0.01 },
         { "key": "EnvMipRange",    "label": "env mip 范围",             "min": 0.0, "max": 16.0, "speed": 0.1 },
         { "key": "LightIntensity", "label": "强度 L",                   "min": 0.0, "max": 20.0, "speed": 0.05 },
+        { "key": "LightRange",     "label": "范围 L (m)",               "min": 0.5, "max": 100.0, "speed": 0.1 },
         { "key": "MatAlpha",       "label": "不透明度 α",               "min": 0.0, "max": 1.0,  "speed": 0.01 },
         { "key": "MatRoughness",   "label": "roughness",                "min": 0.0, "max": 1.0,  "speed": 0.01 },
         { "key": "MatMetallic",    "label": "metallic",                 "min": 0.0, "max": 1.0,  "speed": 0.01 },

@@ -407,9 +407,14 @@ TEST_CASE("B2 接线源树契约：taaSystem 算一次事件，TAA/去噪/ReSTIR
 	REQUIRE_MESSAGE(sceneCtx.size() > 1000u, "读不到 scene_context.cppm");
 	CHECK(countOf(sceneCtx, "struct MaterialEpoch") == 1u);
 	CHECK(countOf(sceneCtx, "bumpMaterialEpoch(") == 2u);
+	// 方案 A 拆分：`wireTuningContexts`（含 MaterialEpoch 的 emplace）已搬到
+	// main_tuning_contexts.cppm（main_scene_world 贴 500 行红线拆出），生产点仍唯一一次。
+	const std::string tuningCtx = stripComments(readSource("app/main_tuning_contexts.cppm"));
+	REQUIRE_MESSAGE(tuningCtx.size() > 500u, "读不到 main_tuning_contexts.cppm");
+	CHECK(countOf(tuningCtx, "emplace<MaterialEpoch>()") == 1u);
 	const std::string world = stripComments(readSource("app/main_scene_world.cppm"));
 	REQUIRE_MESSAGE(world.size() > 1000u, "读不到 main_scene_world.cppm");
-	CHECK(countOf(world, "emplace<MaterialEpoch>()") == 1u);
+	CHECK(countOf(world, "emplace<MaterialEpoch>()") == 0u);
 	// 消费闭环：SceneDataService 经共享快照观测脉冲，时域消费者真正读取该观测位。
 	const std::string sceneDataSrc = stripComments(readSource("scene/scene_data.cppm"));
 	REQUIRE_MESSAGE(sceneDataSrc.size() > 1000u, "读不到 scene_data.cppm");

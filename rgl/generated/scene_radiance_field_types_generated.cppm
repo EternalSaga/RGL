@@ -64,8 +64,14 @@ namespace RGL {
 
     export struct SceneSpecularProbeFlag {
         uint32_t flags;
+        uint32_t pad0;
+        uint32_t pad1;
+        uint32_t pad2;
     };
-    static_assert(sizeof(SceneSpecularProbeFlag) == 4, "Size of C++ struct SceneSpecularProbeFlag does not match shader reflection!");
+    static_assert(sizeof(SceneSpecularProbeFlag) == 16, "Size of C++ struct SceneSpecularProbeFlag does not match shader reflection!");
+    static_assert(offsetof(SceneSpecularProbeFlag, pad0) == 4, "Field SceneSpecularProbeFlag.pad0 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SceneSpecularProbeFlag, pad1) == 8, "Field SceneSpecularProbeFlag.pad1 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SceneSpecularProbeFlag, pad2) == 12, "Field SceneSpecularProbeFlag.pad2 offset does not match shader reflection (scalar layout drift!)");
 
     export struct SceneRadianceFieldFallbackStat {
         uint32_t sampled;

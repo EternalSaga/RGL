@@ -58,8 +58,8 @@ export struct SpecularBakeMemory {
 	SpecularBakeBufferSizes sizes;
 };
 
-/** 设备能力前置：RGBA16F 存储图像与线性过滤（缺位 = 明确跳过/出声；容器是 cube-compatible
- *  TextureCubeArray，按设备 maxArrayLayers 拆成至多 2 枚 atlas）。 */
+/** 设备能力前置：RGBA16F 存储图像与线性过滤（缺位 = 门开即硬失败，不静默回落；容器是
+ *  cube-compatible TextureCubeArray，按设备 maxArrayLayers 拆成至多 2 枚 atlas）。 */
 export bool specularAtlasSupported(DeviceContext& device) {
 	const auto feats = device.getPhysicalDevice().getFormatProperties(
 		vk::Format::eR16G16B16A16Sfloat).optimalTilingFeatures;
@@ -101,7 +101,7 @@ export SpecularBakeBufferSizes specularBakeBufferSizes(const RtgiBakeInput& inpu
 	s.lightHeaderBytes = sizeof(SceneHeaderBlock);
 	s.paramsBlockBytes = sizeof(RtgiParamsBlock);
 	s.counterBytes = 4u * sizeof(RtgiProbeGridCounter);
-	s.probeFlagsBytes = sizeof(uint32_t) * n(probeCount);
+	s.probeFlagsBytes = kSpecularProbeFlagSlotBytes * n(probeCount);
 	s.headerBytes = sizeof(SceneRadianceFieldHeader);
 	return s;
 }
@@ -279,9 +279,11 @@ export void uploadSpecularBakeInputs(SpecularBakeBuffers& b, const SpecularBakeB
 	SceneHeaderBlock lightHeader{};
 	lightHeader.lightCount = std::min(static_cast<uint32_t>(input.lights.size()), lightCount);
 	writeMapped(b.lightHeader, &lightHeader, s.lightHeaderBytes);
-	std::vector<uint32_t> flags(probes.size(), kSceneSpecularProbeFlagValid);
+	// 16B 槽（flags 在槽首）：atlas 描述符按 probeBase 偏移时地址恒 16 对齐；pad 显式 0。
+	std::vector<SceneSpecularProbeFlag> flags(probes.size());
 	for (size_t i = 0; i < probes.size(); ++i)
-		flags[i] = probes[i].flags;
+		flags[i] = SceneSpecularProbeFlag{
+			.flags = probes[i].flags, .pad0 = 0u, .pad1 = 0u, .pad2 = 0u};
 	writeMapped(b.probeFlags, flags.data(), s.probeFlagsBytes);
 }
 

@@ -297,6 +297,11 @@ export struct SceneConfig {
 	/// 自动导出为点光（位置/颜色/半径/通量来自真实发光几何，不手写合成灯位），参与前向/DI
 	/// 直接光与点光阴影；默认 false = 旧场景逐位不变。
 	bool emissiveFixtureLights = false;
+	/// 场景档 `emissive_fixture_range`：自发光灯具导出点光的线性衰减范围（米）。
+	/// `emissive_fixture_lights = true` 时**必填**（正有限数）；缺省直接拒启动，
+	/// 不给隐式 18m 兜底。`emissive_fixture_lights = false` 时允许省略（nullopt）。
+	/// 只作用于 `appendEmissiveFixtureLights` 导出的灯具点光，不改变自发光场 `rtgi.emissive_range`。
+	std::optional<float> emissiveFixtureRange;
 	/// 场景档 `rtgi_emissive_scale`（可选）：覆盖 runtime.lua 的 `rtgi.emissive_scale`（本场景
 	/// 自发光场与导出灯具点光的共同辐射亮度倍率）；nullopt = 沿用 runtime.lua。
 	std::optional<float> rtgiEmissiveScale;
@@ -473,6 +478,22 @@ export inline glm::dvec3 wetSceneAnchorOf(const SceneConfig& scene) {
 	for (const auto& ent : scene.entities)
 		roots.push_back(ent.position);  // 绝对层 double（相对坐标批 2 第一刀起）
 	return wetSceneAnchor(roots);
+}
+
+/**
+ * 自发光灯具点光是否导出（`appendEmissiveFixtureLights` 与 `RtgiGridTuning::emissiveFixtureLights`
+ * 的唯一判定口径）：场景档 `emissive_fixture_lights` 开 **且** 实时 GI 在跑（`rtgi.realtime`）。
+ *
+ * 纯烘焙模式（`rtgi.realtime=false`）下自发光场已前置并入漫反射体场 F_k（`F0 += S_emit`，
+ * `volumeIncludesEmissive=true`），灯具照明由体场 1..k 弹射统一承担；此时若再导出灯具点光，
+ * 主表面直接光（0 弹射）会与体场里已含的自发光一次弹射双计同一份能量。纯函数（零设备）⟹
+ * 单测直接打（`tests/test_rtgi_emissive.cppm`）。
+ * @param sceneFixtureLights 场景档 `emissive_fixture_lights`
+ * @param rtgiRealtime 运行配置 `rtgi.realtime`
+ * @return true = 导出自发光灯具点光（同时决定主表面自发光抑制位 reservedGi0.y）
+ */
+export inline bool shouldExportEmissiveFixtureLights(bool sceneFixtureLights, bool rtgiRealtime) {
+	return sceneFixtureLights && rtgiRealtime;
 }
 
 /**

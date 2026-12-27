@@ -17,9 +17,11 @@ export module rtgi_specular_bake;
  *   由装配层显式构造传入。
  *
  * ## 门关 / 能力不足
- * 门关（`rtgi.specular.enabled=false`）时装配层根本不调用 `run`（零分配零命令）；设备缺
- * `imageCubeArray` 或 RGBA16F 存储/线性过滤能力时 `run` 显式 WARN 并跳过（header 保持
- * 占位全零 → 消费者按 notReady 回落并计数，不静默当天空）。
+ * 门关（`rtgi.specular.enabled=false`）时装配层根本不调用 `run`（零分配零命令）；门开而设备
+ * 缺 RGBA16F 存储/线性过滤能力或 maxArrayLayers<6（或探针超出两枚 atlas 上限）时 `run`
+ * **硬失败**（ERROR 日志 + `ErrorCode::FeatureUnavailable`）让启动期报错退出，绝不静默跳过
+ * 回落旧 envMap。设备容量上限经 `specularMaxProbesForDevice` 进入自适应收敛（`specularMaxProbes`
+ * 同时入缓存键）。
  */
 import rlstd;
 import vk_device;
@@ -44,6 +46,27 @@ export inline constexpr uint32_t kSpecularMinFaceSize = 2u;
 export inline constexpr uint32_t kSpecularMaxFaceSize = 512u;
 export inline constexpr uint32_t kSpecularMaxRaysPerTexel = 64u;
 export inline constexpr uint32_t kSpecularMaxPrefilterSamples = 4096u;
+/** raw 射线阶段每批探针上限（每批独立 CB + submit+waitIdle，避免单次 dispatch 撞 GPU watchdog）。 */
+export inline constexpr uint32_t kSpecularBatchProbes = 128u;
+
+/**
+ * 镜面探针 flag 缓冲槽步长 = `sizeof(SceneSpecularProbeFlag)`（16B = minStorageBufferOffsetAlignment）：
+ * atlas 描述符按 probeBase 偏移后 `pAddressRange->address` 必须 16 字节对齐（4B 紧排时
+ * atlas1 的 341×4=1364 触发 VUID 报错）。值来自反射生成物，不抄数。
+ */
+export inline constexpr uint32_t kSpecularProbeFlagSlotBytes = sizeof(SceneSpecularProbeFlag);
+
+// 网格容量纯函数定义住 `rtgi_bake:grid_math`（`RtgiGridParams` 的归属分区；`rtgi_bake:cache_spec`
+// 也要吃同一份校验缓存段形状 ⟹ `rtgi_bake` 不能反向 import 本模块成环）。此处原样再导出，
+// 镜面消费者照旧只 import 本模块即可拿到。
+export using RGL::specularMaxProbesForMaxLayers;
+export using RGL::fitSpecularGridToCapacity;
+
+/**
+ * 查询当前设备的镜面探针上限（= `specularMaxProbesForMaxLayers(maxArrayLayers)`）。
+ * 设备缺 RGBA16F storage/linear 或 maxArrayLayers<6 ⟹ 0（调用方据此硬失败，不静默回落）。
+ */
+export uint32_t specularMaxProbesForDevice(DeviceContext& device);
 
 /** mip level 面边长（= max(1, faceSize >> level)；faceSize 为 2 的幂；转发缓存/烘焙共用单源）。 */
 export inline uint32_t specularMipSize(uint32_t faceSize, uint32_t level) {
@@ -117,7 +140,7 @@ export inline SceneRadianceFieldHeader makeSpecularHeader(const RtgiGridParams& 
 export struct RtgiSpecularHealth {
 	bool ran = false;               ///< true = 本次真的烘了并装槽（false = 门关/能力跳过/失败前）
 	bool fromCache = false;         ///< true = 本次从缓存段直接上传装槽（跳过射线/盒式/预滤波）
-	bool skippedUnsupported = false;///< true = 设备缺 imageCubeArray/RGBA16F 能力而显式跳过
+	bool skippedUnsupported = false;///< 历史字段：设备能力不足时置位（现行门开一律硬失败，不再跳过）
 	uint32_t probeCount = 0;
 	uint32_t faceSize = 0;
 	uint32_t mipCount = 0;
@@ -156,7 +179,7 @@ export class RtgiSpecularBake {
 	 * @param params 精度分档参数（合法域见 specularParamsIssue）
 	 * @param diffuseFieldReady = 漫反射体场 F_k 已安装且可硬件采样（决定命中面走 lambertOutgoing
 	 *        还是回落旧式 rtgiHitRadiance）
-	 * @return 成功 = 已烘/已显式跳过/已装槽并出声；Error = 参数非法/分配/提交/天空哨兵
+	 * @return 成功 = 已烘/已装槽并出声；Error = 参数非法/设备能力不足/分配/提交/天空哨兵
 	 */
 	[[nodiscard]] std::expected<void, Error> run(const RtgiBakeInput& input,
 		const RtgiSpecularParams& params, bool diffuseFieldReady,

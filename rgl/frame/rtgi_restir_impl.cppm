@@ -173,12 +173,14 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 
 	// ── shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
 	// 只映射 SPV 真引用的条目（g_tlas..g_outSurfaceMat + sceneHeader + rtgiParams +
-	// sceneIrradiance + lightArray + sceneWet + sceneSsr + 体场 rtgiGrid0..8 + sampler rtgiGridSampler）。
+	// sceneIrradiance + lightArray + sceneWet + sceneSsr + 体场 rtgiGrid0..8 +
+	// 自发光场 rtgiEmissiveGrid0..8 + sampler rtgiGridSampler）。
 	// 债-210：候选射线起点过 `sceneToRtSpace`、天空假点也在 RT 空间，35 真被引用。
 	// `import scene` 还声明的 28/29/30 未被引用即被死代码消除 ⟹ 不给它们烘 mapping；
 	// A3c 起 sceneWet(32)/sceneSsr(31) 被 readWet*/readSsr* 引用 ⟹ 必须映射；
-	// `import rtgi_volume_field` 还声明自发光场 64..72（本 pass 不调用），同样未引用即被
-	// 死代码消除 ⟹ 不映射（逐字同 `RtgiRealtime` 那段，理由与实测口径在那边）。
+	// `import rtgi_volume_field` 的自发光场 64..72 被次级命中的 `rtgiEmissiveFieldIrradiance`
+	// 引用（`restir_init.comp.slang` 的 `needSeparateEmissive` / `E_emissive`）⟹ 必须映射
+	// （映射在本段下方 `kRtgiEmissiveGridBindingNames` 的循环）。
 	// ── 天空表绑哪一张：启动期划分判定（本臂是唯一消费者）──
 	//  · `skyNee.enabled` = 门开**且**确有集中亮源 → 绑 **B-only 表**（A 格 meanRGB 已被零掉）
 	//    ⟹ 本 pass 的 K 个余弦候选只覆盖 B，A 交给 `RtgiRestirResolve` 那根确定性阴影射线补回；

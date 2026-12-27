@@ -474,7 +474,7 @@ std::expected<void, Error> RtgiEmissiveBake::run(const RtgiEmissiveBakeInput& in
 			{"g_planes", HeapSlot{self.planeSlot}},
 		};
 		self.shader.emplace(makeMappedCompute(dev,
-			"generated_shaders/rtgi_emissive_probe.comp.spv", bindings,
+			std::string(kRtgiEmissiveProbeSpvPath), bindings,
 			self.resources.getDescriptorHeap().getDescriptorSize(),
 			&self.resources.computeAccessLog()));
 		if (auto d = recordEmissiveDispatch(self.device, self.resources, *self.shader, input,

@@ -5,6 +5,7 @@ module;
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <string_view>
 
@@ -257,4 +258,127 @@ TEST_CASE("镜像探针 shader 源树契约：共享命中路径 / 共享 GGX �
 	CHECK(countAll(box, " * 0.25;") == 1);
 	CHECK(countAll(box, "g_boxSrc.Load(") == 0);
 	CHECK(countAll(box, "import ggx_prefilter") == 0);
+}
+
+TEST_CASE("specularMaxProbesForMaxLayers：设备层上限 → 探针容量（6 层/探针 × 2 atlas）") {
+	// 独立闭式：floor(maxArrayLayers / 6) × maxAtlases；<6 = 0（装不下一枚 cube）。
+	CHECK(specularMaxProbesForMaxLayers(0u) == 0u);
+	CHECK(specularMaxProbesForMaxLayers(5u) == 0u);
+	CHECK(specularMaxProbesForMaxLayers(6u) == 2u);
+	CHECK(specularMaxProbesForMaxLayers(12u) == 4u);
+	CHECK(specularMaxProbesForMaxLayers(2048u) == 682u);  // RTX 5090 maxArrayLayers=2048
+	CHECK(specularMaxProbesForMaxLayers(8192u) == 2730u);  // 8060S 8192 → 1365×2
+	CHECK(specularMaxProbesForMaxLayers(2048u, 1u) == 341u);
+	CHECK(specularMaxProbesForMaxLayers(2048u, 0u) == 0u);
+	CHECK(specularMaxProbesForMaxLayers(2048u, 2u) == specularMaxProbesForMaxLayers(2048u));
+}
+
+TEST_CASE("fitSpecularGridToCapacity：最大轴逐级收敛到设备上限（保持 AABB/射线/确定性）") {
+	RtgiGridParams desired;
+	desired.aabbMin = { -2.9478, 0.2983, -20.3480 };
+	desired.aabbMax = { 19.8801, 10.9407, 8.0135 };
+	desired.resX = 16u;
+	desired.resY = 8u;
+	desired.resZ = 20u;
+	desired.raysPerProbe = 7u;
+	REQUIRE(gridProbeCount(desired) == 2560u);
+	// 独立参考值：按「每次减当前最大轴（并列取 x→y→z），下限 1」手工推演的结果。
+	const RtgiGridParams fitted = fitSpecularGridToCapacity(desired, 682u);
+	CHECK(fitted.resX == 9u);
+	CHECK(fitted.resY == 8u);
+	CHECK(fitted.resZ == 9u);
+	CHECK(gridProbeCount(fitted) == 648u);
+	CHECK(gridProbeCount(fitted) <= 682u);
+	CHECK(fitted.aabbMin == desired.aabbMin);
+	CHECK(fitted.aabbMax == desired.aabbMax);
+	CHECK(fitted.raysPerProbe == 7u);
+	const RtgiGridParams again = fitSpecularGridToCapacity(desired, 682u);
+	CHECK(again.resX == fitted.resX);
+	CHECK(again.resY == fitted.resY);
+	CHECK(again.resZ == fitted.resZ);
+
+	// 外景期望 20×6×21 = 2520 → 682：同闭式参考 (10,6,11) = 660。
+	RtgiGridParams outer = desired;
+	outer.resX = 20u; outer.resY = 6u; outer.resZ = 21u;
+	const RtgiGridParams outerFit = fitSpecularGridToCapacity(outer, 682u);
+	CHECK(outerFit.resX == 10u);
+	CHECK(outerFit.resY == 6u);
+	CHECK(outerFit.resZ == 11u);
+	CHECK(gridProbeCount(outerFit) == 660u);
+
+	// 预算内 / maxProbes=0 = 原样返回（反向用例：不该无端收缩）。
+	RtgiGridParams small;
+	small.resX = 8u; small.resY = 4u; small.resZ = 8u;
+	const RtgiGridParams same = fitSpecularGridToCapacity(small, 256u);
+	CHECK(same.resX == 8u); CHECK(same.resY == 4u); CHECK(same.resZ == 8u);
+	const RtgiGridParams unbounded = fitSpecularGridToCapacity(desired, 0u);
+	CHECK(unbounded.resX == 16u); CHECK(unbounded.resY == 8u); CHECK(unbounded.resZ == 20u);
+	// 极小预算仍收敛到各轴 ≥1（4×4×4=64 → 1×1×1=1）。
+	RtgiGridParams cube;
+	cube.resX = 4u; cube.resY = 4u; cube.resZ = 4u;
+	const RtgiGridParams tiny = fitSpecularGridToCapacity(cube, 1u);
+	CHECK(tiny.resX == 1u); CHECK(tiny.resY == 1u); CHECK(tiny.resZ == 1u);
+	CHECK(gridProbeCount(tiny) == 1u);
+
+	// activeSpecularGridParams = specularGridParams + 设备容量收敛（单测钉单一数据源口径）。
+	RtgiBakeInput in;
+	in.params = desired;
+	in.specularMaxProbes = 682u;
+	const RtgiGridParams active = activeSpecularGridParams(in);
+	CHECK(active.resX == fitted.resX);
+	CHECK(active.resY == fitted.resY);
+	CHECK(active.resZ == fitted.resZ);
+	RtgiBakeInput off = in;
+	off.specularMaxProbes = 0u;
+	const RtgiGridParams unconstrained = activeSpecularGridParams(off);
+	CHECK(unconstrained.resX == 16u);
+	CHECK(unconstrained.resY == 8u);
+	CHECK(unconstrained.resZ == 20u);
+}
+
+TEST_CASE("C2c 分批烘焙与硬失败契约：probeBase 偏移 / 分批独立提交 / 不静默跳过") {
+	const std::string probe = stripComments(readShader("rtgi_specular_probe.comp.slang"));
+	REQUIRE(!probe.empty());
+	// 分批 push：probeBase@120 进 push，探针下标与 atlas 层号都按它偏移（层号 atlas 局部）。
+	CHECK(probe.find("uint  probeBase;") != std::string::npos);
+	CHECK(probe.find("push.probeBase + layer / kSceneSpecularCubeFaceCount") != std::string::npos);
+	CHECK(probe.find("push.probeBase * kSceneSpecularCubeFaceCount + layer") != std::string::npos);
+	CHECK(probe.find("g_specularAtlas[uint3(gid.x, gid.y, atlasLayer)]") != std::string::npos);
+	// flag 槽 16B 对齐（atlas 描述符按 probeBase 偏移后地址仍 16 对齐；值来自反射生成物）。
+	CHECK(sizeof(SceneSpecularProbeFlag) == 16u);
+	CHECK(kSpecularProbeFlagSlotBytes == sizeof(SceneSpecularProbeFlag));
+	CHECK(probe.find("RWStructuredBuffer<SceneSpecularProbeFlag> g_probeFlags") != std::string::npos);
+
+	const fs::path gfxDir = fs::path(RGL_SHADER_SRC_DIR).parent_path() / "gfx";
+	const auto readStripped = [&](const char* name) {
+		std::ifstream in(gfxDir / name, std::ios::binary);
+		std::string all((std::istreambuf_iterator<char>(in)),
+			std::istreambuf_iterator<char>());
+		return stripComments(all);
+	};
+	const std::string dispatch = readStripped("rtgi_specular_bake_dispatch.cppm");
+	const std::string impl = readStripped("rtgi_specular_bake_impl.cppm");
+	const std::string cacheOps = readStripped("rtgi_specular_bake_cache_ops.cppm");
+	const std::string cacheSpec = readStripped("rtgi_bake_cache_spec.cppm");
+	REQUIRE(!dispatch.empty());
+	REQUIRE(!impl.empty());
+	REQUIRE(!cacheOps.empty());
+	REQUIRE(!cacheSpec.empty());
+	// 分批：raw 按 kSpecularBatchProbes 分批，每批独立 CB + submit；box/prefilter 按 atlas 独立提交。
+	CHECK(dispatch.find("base < count; base += kSpecularBatchProbes") != std::string::npos);
+	CHECK(dispatch.find(".probeBase = batchBase,") != std::string::npos);
+	CHECK(countAll(dispatch, "submitStage(") >= 3);
+	CHECK(dispatch.find("submitRawBatch(") != std::string::npos);
+	CHECK(dispatch.find("submitAtlasMipStages(") != std::string::npos);
+	// 单一数据源：impl 只有 run 一处调用 specularGridParams，三处消费 activeSpecGrid。
+	CHECK(countAll(impl, "specularGridParams(") == 1);
+	CHECK(impl.find("fitSpecularGridToCapacity(desiredGrid") != std::string::npos);
+	CHECK(impl.find("buildSceneSpecularProbes(activeSpecGrid") != std::string::npos);
+	CHECK(countAll(cacheSpec, "specularGridParams(input.params)") == 0);
+	CHECK(countAll(cacheSpec, "activeSpecularGridParams(input)") == 2);
+	// 硬失败：planSpecularAtlasLayout 不再 WARN/skipped，改为 ERROR + FeatureUnavailable。
+	CHECK(cacheOps.find("out.skipped") == std::string::npos);
+	CHECK(cacheOps.find("logger->error(") != std::string::npos);
+	CHECK(cacheOps.find("ErrorCode::FeatureUnavailable") != std::string::npos);
+	CHECK(cacheOps.find("镜面探针场跳过") == std::string::npos);
 }

@@ -18,6 +18,29 @@ export inline constexpr uint32_t kRtgiEmissiveSamplesPerPrimitive = 64u;
 export inline constexpr uint32_t kRtgiEmissiveMaxSamples = 2048u;
 
 /**
+ * 缓存命中时是否仍需重装**独立自发光场**（binding 64..72）——纯函数，零设备（判据单点）。
+ *
+ * 冷烘路径的自发光场由 `RtgiBakeInput::emissiveCellBake` 回调在 F0 读回之后烘焙并装上，
+ * 但缓存命中会跳过整个回调（磁盘条目已含并入后的最终漫反射场）。主表面是否采样这 9 枚纹理
+ * 取决于 `rtgi.slang::rtgiEmissiveBakeReady()`：它要求 `emissiveBakeConsume`（烘焙门开且有
+ * 样本）且 `reservedGi0.y < 0.5`（主表面未被灯具点光抑制）。
+ *  - 室内 / 纯烘焙档：`emissiveFixtureLights=true`（实时光追档下 `reservedGi0.y=1`）或
+ *    `rtgiRealtime=false`（纯烘焙档主表面不消费实时独立场）⟹ 主表面不采样，缓存命中可零开销跳过；
+ *  - 外景实时档（`rtgiRealtime=true && !emissiveFixtureLights`）⟹ `rtgiEmissiveBakeReady()` 为真，
+ *    主表面会采样 binding 64..72，缓存命中若不重装就会与冷烘画面不一致 ⟹ 必须重烘约 1ms。
+ * @param cacheHit 本次漫反射场是否命中磁盘（`RtgiBakeCacheHandoff::cacheHit`）
+ * @param rtgiRealtime 运行配置 `rtgi.realtime`（动态 GI / 实时消费门）
+ * @param emissiveFixtureLights 场景档 `emissive_fixture_lights`（灯具点光导出 → 主表面抑制位）
+ * @param emissiveBakeEnabled 运行配置 `rtgi.emissive_bake`（独立自发光场门）
+ * @param hasSamples 场景是否有发射面样本（门开但无样本时消费位不点亮）
+ * @return true = 缓存命中后需要调用一次 `RtgiEmissiveBake` 重装 9 枚纹理
+ */
+export inline bool needStandaloneEmissiveOnCacheHit(bool cacheHit, bool rtgiRealtime,
+	bool emissiveFixtureLights, bool emissiveBakeEnabled, bool hasSamples) {
+	return cacheHit && rtgiRealtime && !emissiveFixtureLights && emissiveBakeEnabled && hasSamples;
+}
+
+/**
  * 自发光烘焙输入（启动期一次性）。`emitters` 是装配层从材质 emissive 非零的图元采出的
  * 世界（RT 原点）空间发射面样本（2026-12-27 起装配层按 UV 采 emissiveTexture 的线性 RGB
  * 并乘入 emissiveFactor）；`params` 与主探针网格共用同一 AABB/分辨率/空间。

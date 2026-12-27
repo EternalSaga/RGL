@@ -676,11 +676,11 @@ TEST_CASE("反向用例：生成物里没有 MeshletCullPush（同一个 push �
 }
 
 
-TEST_CASE("C2c 镜面探针三枚 push 布局：120B / 12B / 24B，关键字段位置与 push 上限") {
+TEST_CASE("C2c 镜面探针三枚 push 布局：124B / 12B / 24B，关键字段位置与 push 上限") {
 	// 期望值出处 = rgl/shaders/rtgi_specular_probe.comp.slang / _box.comp.slang /
 	// _prefilter.comp.slang 的 struct 声明序（标量 4B 紧排，零 padding）。
-	// envIntensity 已从 push 移除（天空表建表时乘一次）。
-	CHECK(sizeof(RtgiSpecularProbePush) == 120);
+	// envIntensity 已从 push 移除（天空表建表时乘一次）；probeBase @120 用于分批 dispatch。
+	CHECK(sizeof(RtgiSpecularProbePush) == 124);
 	CHECK(sizeof(RtgiSpecularProbePush) <= 128u);
 	CHECK(offsetof(RtgiSpecularProbePush, probeCount) == 0);
 	CHECK(offsetof(RtgiSpecularProbePush, faceSize) == 4);
@@ -700,6 +700,7 @@ TEST_CASE("C2c 镜面探针三枚 push 布局：120B / 12B / 24B，关键字段�
 	CHECK(offsetof(RtgiSpecularProbePush, fieldOrigin) == 84);
 	CHECK(offsetof(RtgiSpecularProbePush, fieldExtent) == 96);
 	CHECK(offsetof(RtgiSpecularProbePush, fieldRes) == 108);
+	CHECK(offsetof(RtgiSpecularProbePush, probeBase) == 120);
 	CHECK(sizeof(RtgiSpecularBoxPush) == 12);
 	CHECK(offsetof(RtgiSpecularBoxPush, srcSize) == 0);
 	CHECK(offsetof(RtgiSpecularBoxPush, dstSize) == 4);

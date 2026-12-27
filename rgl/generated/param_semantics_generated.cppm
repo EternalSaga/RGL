@@ -42,6 +42,7 @@ export inline constexpr SliderMeta kTaaJitterScale{"TAA 抖动幅度 taa.jitter_
 export inline constexpr SliderMeta kEnvIntensity{"env 强度", 0.0f, 10.0f, 0.01f};
 export inline constexpr SliderMeta kEnvMipRange{"env mip 范围", 0.0f, 16.0f, 0.1f};
 export inline constexpr SliderMeta kLightIntensity{"强度 L", 0.0f, 20.0f, 0.05f};
+export inline constexpr SliderMeta kLightRange{"范围 L (m)", 0.5f, 100.0f, 0.1f};
 export inline constexpr SliderMeta kMatAlpha{"不透明度 α", 0.0f, 1.0f, 0.01f};
 export inline constexpr SliderMeta kMatRoughness{"roughness", 0.0f, 1.0f, 0.01f};
 export inline constexpr SliderMeta kMatMetallic{"metallic", 0.0f, 1.0f, 0.01f};

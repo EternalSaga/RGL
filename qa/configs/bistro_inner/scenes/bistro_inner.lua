@@ -7,6 +7,9 @@ return {
     },
 
     emissive_fixture_lights = true,
+    -- 灯具点光线性衰减范围（米）：`emissive_fixture_lights = true` 时必填（正有限数），
+    -- 漏写直接拒启动，无隐式缺省值。
+    emissive_fixture_range = 9.0,
     rtgi_emissive_scale = 600.0,
     spin = false,
 

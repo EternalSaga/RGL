@@ -1,6 +1,7 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（::vkCmdCopyBuffer；先例 rtgi_bake_impl）
 #include <glm/glm.hpp>     // glm::vec3 / uvec3（push 的场几何字段）
+#include <fmt/format.h>    // 自发光场尺寸不符的错误消息拼装
 export module rtgi_bake:field;
 
 /**
@@ -24,6 +25,9 @@ export module rtgi_bake:field;
  * 每轮：cells（上一轮产物）→ 拷进 fieldPrev（shader 的唯一场读源）→ dispatch 写本轮 Ck 进
  * cells → 拷 staging 读回；宿主累加并落盘。🔴 不写成 `C1 = T·F0`：天空会被再弹一次，封闭室内
  * 收敛到非零漏光（推导见 shader 注释）。
+ * 方案 A：`bakeOnce` 高档 F0 读回之后、修正轮之前，`mergeEmissiveIntoBaseline` 把自发光 SH9
+ * cells 并入 F0（`F0^new = F0 + S_emit`）并在轮数 > 0 时回传 GPU `cells` ⟹ `C1 = T·F0^new`
+ * 包含自发光的一次弹射，`F_k` 再往上含 2..k 弹射。
  *
  * ## 确定性
  *
@@ -73,11 +77,50 @@ export struct FieldRoundTargets {
 };
 
 /**
+ * 方案 A：在基准高档 F0 读回之后、Neumann 修正轮之前，把自发光 SH9 cells 并入基准总传输
+ * （`F0 += S_emit`，SH9 线性）并把更新后的 F0 回传 GPU。
+ *
+ * 🔴 为什么必须回传 GPU：`traceFieldRound` 第 1 轮从 GPU `cells` 拷进 `fieldPrev`（场读源）
+ * 再 dispatch；不回传的话 `C1 = T(F0_old)` 的场读源仍是未含自发光的旧 F0——第 1 弹射的
+ * 自发光贡献静默丢失，而数值看起来收敛。`fieldIterations == 0` 时（没有修正轮）不动 GPU
+ * `cells`，由调用方把并入后的 F0 打包/上传到 `planesBuffer` 再装纹理。
+ *
+ * 门关（`emissiveEnabled=false`）或样本空 = 首行返回 false（零回调/零上传，逐位同旧路径）。
+ * @param targets 装配体（用 device / cells）
+ * @param input 烘焙输入（自发光开关/样本/回调/轮数）
+ * @param[in,out] baselineField 基准高档总传输 F0（成功并入后就地更新）
+ * @param cellBytes F0 cells 字节数（= probeCount × sizeof(RtgiProbeGridCell)）
+ * @return 有值 = 是否并入（true = 已并入）；Error = 回调缺失/自发光烘焙失败/尺寸不符/上传失败
+ */
+export std::expected<bool, Error> mergeEmissiveIntoBaseline(const FieldRoundTargets& targets,
+	const RtgiBakeInput& input, std::vector<float>& baselineField, vk::DeviceSize cellBytes) {
+	if (!input.emissiveEnabled || input.emissiveSamples.empty())
+		return false;
+	if (!input.emissiveCellBake)
+		return std::unexpected(Error{ErrorCode::VulkanError,
+			"rtgi: 自发光门开且有样本，但未注入 emissiveCellBake 回调（装配层漏接）"});
+	auto emissiveCells = input.emissiveCellBake(input.params, input.emissiveSamples);
+	if (!emissiveCells)
+		return std::unexpected(std::move(emissiveCells).error());
+	if (!addEmissiveCells(baselineField, *emissiveCells))
+		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+			"rtgi: 自发光场尺寸不符（基准 {} floats vs 自发光 {} floats；期望 = probeCount×{}）",
+			baselineField.size(), emissiveCells->size(), kGridCellFloats)});
+	if (input.fieldIterations > 0u) {
+		if (auto uploaded = uploadGridPlanes(*targets.device, *targets.cells, baselineField,
+				cellBytes, /*finishWithComputeRead=*/true); !uploaded)
+			return std::unexpected(std::move(uploaded).error());
+	}
+	return true;
+}
+
+/**
  * 一轮 Neumann 修正（一条 CB：compute→transfer → cells 拷入 fieldPrev → transfer→compute →
  * bind/push/dispatch → compute→transfer → cells 拷 staging → transfer→host；提交 + waitIdle）。
  * @param targets 装配体（见上）
  * @param input 烘焙输入（网格几何/射线/天空表形状/太阳等都与基准同一份）
- * @param iteration 轮号（1 起；进 push，shader 用它选「减未遮挡天空」与场读数）
+ * @param iteration 轮号（1 起；进 push，shader 用它选修正段：命中面只读上一轮场辐照度，
+ *        不再加直接光/ambient/天空——F0 命中面已把 `envIrradiance` 置 0，修正轮直接读场）
  * @param raysPerProbe 本轮射线数（= 高档 4R：与 F0 同一批方向）
  * @param cellBytes 一条 cell 的字节数（探针数 × 108B）
  * @return 本轮修正量 C_k（floats，长度 = probeCount × kGridCellFloats）

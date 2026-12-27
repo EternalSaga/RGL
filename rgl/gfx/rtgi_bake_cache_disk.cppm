@@ -101,7 +101,7 @@ std::string describeMiss(const std::string& cacheDir, const RtgiGridCacheKey& ke
 		name, changed);
 }
 
-/** 头部身份校验（键哈希 + 13 组哈希）；返回空串 = 通过。 */
+/** 头部身份校验（键哈希 + 15 组哈希）；返回空串 = 通过。 */
 std::string headerKeyIssue(const RtgiGridCacheKey& key, const RtgiCacheHeaderView& h) {
 	if (h.keyHash != key.hash)
 		return fmt::format("头部键哈希 {:016x} ≠ 期望 {:016x}（文件改错名/键碰撞）",
@@ -396,6 +396,16 @@ RtgiGridCachePlan rtgiGridCachePlan(const RtgiBakeInput& input) {
 					fmt::format("无法读取镜面 SPV 内容身份 {}", spv.path), true);
 				return plan;
 			}
+		}
+	}
+	if (input.emissiveEnabled) {
+		// 方案 A：Emissive 组含自发光 SPV 内容身份 ⟹ 门开时读不到身份就旁路（不写一个
+		// 不知道吃什么 shader 的键）。
+		if (!rtgiGridCacheFileIdentity(std::string(kRtgiEmissiveProbeSpvPath),
+				meta.emissiveShaderContentHash, meta.emissiveShaderContentSize)) {
+			rtgiGridCacheLogBypass(
+				fmt::format("无法读取自发光 SPV 内容身份 {}", kRtgiEmissiveProbeSpvPath), true);
+			return plan;
 		}
 	}
 	if (!rtgiGridCacheFileIdentity(input.skyHdrPath, meta.skyHdrContentHash,
