@@ -9,6 +9,11 @@ return {
         { type = "model", file = "models/bistro_interior_wine.glb" },
     },
 
+    -- 真实自发光图元自动导出为点光（位置/色度/半径/通量来自发光几何+emissiveTexture，
+    -- 非手写合成灯位）；点光阴影走 shadow.lua 的 rt_ssp（多 SSP 光追）。
+    emissive_fixture_lights = true,
+    -- 本场景自发光场与导出灯具点光的共同辐射亮度倍率（exterior 仍用 runtime.lua 的 1500）。
+    rtgi_emissive_scale = 600.0,
     spin = false,
 
     camera = {

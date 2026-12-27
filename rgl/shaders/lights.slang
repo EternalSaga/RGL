@@ -19,7 +19,8 @@ struct GpuLight
     float4 position;   // point 光：世界位置；dir 光未用
     float4 color;      // 光色 × intensity（CPU 预乘，同 LightDataGpu.color 语义）
     float4 params;     // .x = point 衰减半径（dir 光 = 0 表示无衰减），.y = 类型（0=dir, 1=point），
-                       // .z = 发光体半径（米；0 = 理想点光），.w 留白
+                       // .z = 发光体半径（米；0 = 理想点光），.w = 自发光灯具所属实例槽 + 1
+                       //      （0 = 普通灯；点光阴影跳过该实例，GI 命中着色跳过灯具点光防与 E_emissive 双计）
 };
 
 // 点光可见度打包元素（binding 63 的 storage buffer 元素；每 uint 打包 4 盏灯 8-bit 可见度）。

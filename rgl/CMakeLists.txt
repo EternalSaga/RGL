@@ -762,6 +762,8 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_dump.cppm"     # 同上：落盘与可观测性分区 :dump（五件 bin 的 writeIfChanged + 汇总行/坏形态 WARN + 决定 E 的能力读数落日志）——缝 = 职责边界（"产物怎么变成判据载体" vs "GPU 上怎么烘"，失效形态与排查路径不同），先例 rt_assembly:core；拆前 impl 542 代码行撞 500 红线是症状不是病因
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_emissive_bake.cppm"  # P2 自发光发射面烘焙进独立 SH9 探针场（接口纯函数 = 面积分层采样；门 rtgi.emissive_bake）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_emissive_bake_impl.cppm"  # 同上：实现分区（GPU 纹理/缓冲/dispatch/安装槽，待机零构造）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_fixture_light.cppm"  # 自发光图元 → 点光近似（真实灯具位置/色度/半径/通量）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_fixture_light_impl.cppm"  # 同上：实现分区（面积样本统计，纯 CPU）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_impl.cppm"     # 同上：buffer/纹理/描述符/双档 dispatch/读回在实现分区（pImpl 的缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_bake_field.cppm"    # rtgi_bake 的**多弹射 Neumann 修正分区** :field（W-C2b）。缝 = 生命周期阶段：本分区答「基准产物之上再叠几轮间接光修正、每轮怎么 ping-pong、怎么落盘」（失效形态 = 级数不收敛 / 场查表错位 / 读到自己），:impl 答「基准两档怎么烘、读回后怎么出声」（失效形态 = 射线/颜色表/格点阵 / barrier / 提交）。为什么不是 Impl 的成员：Impl 的定义在非 interface partition :impl，别的分区按名字 import 不到；上下文收成只带指针的 FieldRoundTargets，不把 Impl 搬上主接口（Vulkan 类型进公开面）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_probe.cppm"    # RTGI 表面探针（阶段 1）：启动期一次性播种 pass（密格点 LCG 射线 → 命中点 + 顶点几何法向 → CPU 去重落盘）。与 rtgi_probe 同一条缝（接口纯函数 + 实现分区设备侧），要 VkDevice/TLAS → rlgfx（同 rtgi_probe/rtgi_bake 归层）。判据 = tests/test_rtgi_surface_probe.cppm

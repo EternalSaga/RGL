@@ -802,8 +802,7 @@ void wireAfterBackEndStages(entt::registry& registry, Renderer& renderer,
 int runSceneWorld(SceneWorldIo& io) {
 	// 持久层引用按原名落地：下面整段装配是从一次性 runEngine 逐字搬来的，改名会掩盖搬移。
 	auto& configs = io.configs;
-	const PreWindow& pre = io.pre;
-	const EngineLaunchOptions& options = io.options;
+	const PreWindow& pre = io.pre; const EngineLaunchOptions& options = io.options;
 	AppContext& vkInstance = io.instance;
 	DeviceContext& vkDevice = io.device;
 	Swapchain& vkSwapchain = io.swapchain;
@@ -915,6 +914,9 @@ int runSceneWorld(SceneWorldIo& io) {
 	// 相对顺序全部保持不变（只移动这一段）。
 	auto assets = uploadModelAssets(vkDevice, vkResources, samplers, assetTable, configs.scene,
 		configs.runtime.meshletAssets, meshletAssets, meshletGeometry);
+	// 场景档 `emissive_fixture_lights=true`：真实发光图元 → 点光（追加在显式灯之后），
+	// 必须在灯容量分配与 registerSceneEntities 之前（两处都读同一份 configs.scene.lights）。
+	appendEmissiveFixtureLights(configs.scene, configs.runtime, assets);
 	// P2-I I1：灯存储容量 = 场景灯数（运行期容量；无编译期 8/16 槽上限）。
 	const uint32_t lightCapacity = ensureForwardLightStorage(vkResources, configs.scene);
 	// 早图（含资源名注册 / water plan / 门组合自检，定义在 main:graph）。

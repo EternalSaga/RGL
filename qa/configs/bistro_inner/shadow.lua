@@ -100,18 +100,18 @@ return {
     -- "evssm"  = EVSSM 点光后端独立启用（点光立方体面深度 → 指数矩；对照/低预算档）。
     -- "hybrid" = 按下面 point_shadow_policy 在近/远层之间选后端（内置默认 preset =
     --            近 rt_ssp / 远 evssm；阈值/度量/后端/预算都是数据，编辑器可覆盖）。
-    -- ⚠ 五档是 I2 的配置面（docs/I2_混合阴影_plan.md §3.1）：rt_ssp/evssm/hybrid 的图与
-    --   运行期实现按 Phase 后续接线；本文件现在仍是 "rt"，不改变交付形态。
+    -- 五档是 I2 配置面（docs/I2_混合阴影_plan.md §3.1）：rt_ssp/evssm/hybrid 已落地；
+    -- 出厂 = "rt_ssp"（2026-12-27 起：真实自发光灯具自动导出的点光走多 SSP 光追软阴影）。
     -- **旧 rt 档第一版边界**（不藏；新档的边界见 docs/I2_混合阴影_plan.md）：
     --   · **硬影**：没有软影/PCF（二值可见度，不做半影；软半影是 8 条圆盘射线的平均）；
     --   · **透明段**：transmission 分支已接点光可见度（binding 63）；非透射 BLEND 保持旧旁路；
     --   · **RT 恒前置**：TLAS 只有一条来路（与 rtgi_trace / RTAO / contact_shadow_rt 同一枚），
     --     不再有需要同时打开的 `rtgi.enabled` 门。
-    -- 出厂翻到 "rt"（用户拍板）：外景没有点光 ⟹ 所有通道恒 1.0 ⟹ 外景截图锚不受影响；
-    -- 室内 bistro_interior_wine 有前向点光 ⟹ 吧台/地板/家具下出现点光硬影。
+    -- 外景没有点光 ⟹ 所有通道恒 1.0 ⟹ 外景截图锚不受影响；室内 bistro_interior_wine
+    -- 的真实发光灯具自动导出点光 ⟹ 多 SSP 光追软阴影。
     -- 开门 A/B：`python3 tools/smoke.py shot --name x --start-frame 64 --set 'shadow:point_shadows="off"'`
     -- 🔴 翻默认或改射线常量都要重立锚；设计/绑定/读数 → docs/点光阴影_plan.md。
-    point_shadows = "rt",
+    point_shadows = "rt_ssp",
 
     -- 点光阴影策略（point_shadow_policy；I2 Phase 1a 契约面）。只在
     -- point_shadows = "rt_ssp"/"evssm"/"hybrid" 时被运行期消费；"off"/"rt" 下解析器仍

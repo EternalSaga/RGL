@@ -92,6 +92,11 @@ float3 rtgiHitRadiance<V : IRtgiLightVisibility>(float3 diffuseBase, float3 hitN
         for (uint i = 0u; i < n; ++i)
         {
             const GpuLight gl = readGpuLight(i);
+            // 自发光图元导出的点光（params.w > 0）：只服务屏幕直射光（前向/DI），不在这里再计一次
+            // ——否则会与独立自发光探针场（light.frag / restir_init 的 E_emissive）双计，并让
+            // 探针烘焙每命中点逐灯追阴影射线（17 盏 × 8600 探针 × 256 射线直接撞 GPU watchdog）。
+            if (gl.params.w > 0.5)
+                continue;
             if (gl.params.y < 0.5)
             {
                 // 定向光：无衰减（方向已是归一化照射方向，取反 = 入射方向）；先查遮挡。

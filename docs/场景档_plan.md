@@ -313,7 +313,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 - 可用起点：`Paris_Ceiling_Light_01` 质心 `(13.18, 1.67, 3.24)`、`_03` 质心
   `(5.84, 1.23, -1.42)`；另外两盏吊灯与六盏壁灯的几何都塌在原点附近（§1.5），不可用。
 - 建议先摆 **2 盏**（两个可信吊灯位置），强度/范围用 A/B 调；不够再按画面手工补 1–2 盏。
-  （历史：2026-12-26 曾标定六盏合成点光；2026-12-27 已**全部移除**——当前 `configs/scenes/bistro_interior.lua` 不声明 `lights` 段，室内照明改由真实自发光灯具（`rtgi.emissive_bake=true / scale=1500`，含 emissiveTexture 采样）+ 窗外天空光（sidecar env=2.0，2026-12-27 起由天空表建表单点乘入）提供，读数 → `docs/画面基线.md`。）
+  （历史：2026-12-26 曾标定六盏合成点光；2026-12-27 已**全部移除**——当前 `configs/scenes/bistro_interior.lua` 不声明 `lights` 段，而是写 `emissive_fixture_lights = true` + `rtgi_emissive_scale = 600.0`：启动期把真实 emissive 图元自动导出为 17 盏点光（`rgl/gfx/rtgi_fixture_light.cppm`，灯位/色度/半径/通量来自几何与 emissiveTexture 采样，不手写合成灯位），阴影走 `configs/shadow.lua` 的 `point_shadows = "rt_ssp"` 多 SSP 光追；室内同时保留真实自发光探针场（烘焙）与窗外天空光（sidecar env=2.0）。读数 → `docs/画面基线.md`。）
 - 强度/范围没有物理标定值，必须实测定档。探针里的 120 / 18 m 只是让画面亮起来的起点，
   不是交付值。
 - 如果改用 `BistroInterior.fbx`（不是 Wine）当第二场景，才有 4 盏官方灯需要解 binary FBX；
@@ -333,7 +333,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 | 0 | 用临时配置把室内跑起来 | `errors=0`；模型/材质/纹理计数与 sidecar 对账；两个机位出图 | ✅ 已做（§1.2 / §1.3） |
 | 1 | 场景档层 + 外景场景档（先搬 lights/spin/机位；entities 见 §5.2） | 外景出厂锚 `649ede97…` 逐位不变；`just test` 新增用例全绿 | 未开始 |
 | 2 | `entities` 迁移 + 仪器改走组合结果；室内资产入库 + sidecar + 场景档 | 干净 checkout `just build` 后能直接选室内；`errors=0`；两个机位出图；sidecar 对账通过 | 未开始 |
-| 3 | 合成点光曾用于验证点光照明链；2026-12-27 改为真实自发光灯具（emissive 烘焙）+ 窗外天光，交付场景不再声明合成点光 | 同机位真实灯具可见；无 VVL error；无合成点光 | ✅ 已完成（合成灯已移除） |
+| 3 | 合成点光曾用于验证点光照明链；2026-12-27 改为真实自发光灯具（emissive 烘焙 + 自动导出点光 + rt_ssp 多 SSP 阴影）+ 窗外天光，交付场景不再声明合成点光 | 同机位真实灯具可见；无 VVL error；无合成点光 | ✅ 已完成（合成灯已移除；场景档新增 `emissive_fixture_lights` / `rtgi_emissive_scale`） |
 | 4 | 建立室内截图基线（SSIM）与已知缺口清单 | `--start-frame 64` 两次跑 SSIM ≥ 标定档；缺口逐条挂账 | 未开始 |
 
 ### 5.1 截图基线的口径

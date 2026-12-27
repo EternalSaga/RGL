@@ -165,7 +165,7 @@ static const float kGoldenAngle = 2.39996323;
 /// @param dir    单位方向（指向灯）
 /// @param tMax   远界（表面点到灯的距离减退让）
 /// @return 可见度 [0,1]（透射命中按 transmission × 体积透射率衰减后的标量）
-float tracePointVisibility(float3 origin, float3 dir, float tMax)
+float tracePointVisibility(float3 origin, float3 dir, float tMax, uint skipInstance = 0xFFFFFFFFu)
 {
     RayDesc rd;
     rd.Origin = origin;
@@ -187,6 +187,8 @@ float tracePointVisibility(float3 origin, float3 dir, float tMax)
         if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
             continue;
         const uint instance = q.CandidateInstanceIndex();  // = objectSlot（决定 A）
+        if (instance == skipInstance)
+            continue;  // 自发光灯具自身（灯位从发光图元导出）：不遮挡自己的光
         const ObjectMaterialExt ext = readObjectMaterialExt(instance);
         const float t = saturate(ext.transmission);
         if (t <= 0.0)
@@ -237,6 +239,7 @@ float pointLightVisibility(const GpuLight gl, float3 P, float3 N, float3 P_rt,
     const float3 L = toLight / max(dist, 1e-4);
     const float3 origin = P_rt + N * kPointLiftMeters;
     const float tMax = dist - kPointTEndMarginMeters;
+    const uint skipInstance = gl.params.w > 0.5 ? uint(gl.params.w) - 1u : 0xFFFFFFFFu;
     const uint backend = pointShadowBackendForLight(lightIndex, viewDepth);
     if (backend == kPointShadowBackendOff)
         return 1.0;  // 该灯该层不跑点光阴影（失效方向 = 不压暗）
@@ -246,18 +249,18 @@ float pointLightVisibility(const GpuLight gl, float3 P, float3 N, float3 P_rt,
         // 回退单条 RT 可见度射线——不静默丢灯，语义与硬影一致。
         if (pointShadowEvssmLightAvailable(lightIndex))
             return samplePointEvssm(lightIndex, P, N, pixel);
-        return tracePointVisibility(origin, L, tMax);
+        return tracePointVisibility(origin, L, tMax, skipInstance);
     }
     const float radius = gl.params.z;
     const uint ssp = pointShadowSspForLight(lightIndex);
     if (radius <= 0.0)
-        return tracePointVisibility(origin, L, tMax);  // 理想点光 = 单射线硬影
+        return tracePointVisibility(origin, L, tMax, skipInstance);  // 理想点光 = 单射线硬影
     const float tanTheta = pointShadowRtConeTanTheta(radius, dist);
     const float rotation = pointShadowRtRotation(pointShadowRtPixelSeed(pixel));
     float sum = 0.0;
     for (uint s = 0u; s < ssp; ++s)
         sum += tracePointVisibility(origin,
-            pointShadowRtConeDirection(L, tanTheta, s, ssp, rotation), tMax);
+            pointShadowRtConeDirection(L, tanTheta, s, ssp, rotation), tMax, skipInstance);
     return sum / float(ssp);
 }
 #else
@@ -279,9 +282,10 @@ float pointLightVisibility(const GpuLight gl, float3 P, float3 N, float3 P_rt)
     const float tMax = dist - kPointTEndMarginMeters;
     // 灯半径（GpuLight.params.z）> 0 = 有面积的灯 ⟹ 在它张开的锥内多采样（软半影）；
     // 0 = 理想点光 ⟹ 单条射线，与旧路径逐位同。
+    const uint skipInstance = gl.params.w > 0.5 ? uint(gl.params.w) - 1u : 0xFFFFFFFFu;
     const float radius = gl.params.z;
     if (radius <= 0.0)
-        return tracePointVisibility(origin, L, tMax);
+        return tracePointVisibility(origin, L, tMax, skipInstance);
     // 灯球对表面点的角半径：sinθ = r / d（d ≤ r 钳到接近半球）。
     const float sinTheta = min(radius / max(dist, 1e-4), 0.999);
     const float tanTheta = sinTheta / sqrt(max(1.0 - sinTheta * sinTheta, 1e-6));
@@ -296,7 +300,7 @@ float pointLightVisibility(const GpuLight gl, float3 P, float3 N, float3 P_rt)
         const float u = sqrt((float(s) + 0.5) / float(kSoftPointRays));
         const float phi = float(s) * kGoldenAngle;
         const float3 d = normalize(L + (t1 * (u * cos(phi)) + t2 * (u * sin(phi))) * tanTheta);
-        sum += tracePointVisibility(origin, d, tMax);
+        sum += tracePointVisibility(origin, d, tMax, skipInstance);
     }
     return sum / float(kSoftPointRays);
 }

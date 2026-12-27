@@ -293,6 +293,13 @@ export struct SceneConfig {
 	bool environmentIntensityOverridden = false;  ///< 全局**只**写了 environment.intensity（与来源无关）
 	bool lightOverridden = false;        ///< 全局写了 light 段的任一枚字段
 	bool lightsOverridden = false;       ///< 全局写了 lights 数组段（表在场即算：数组无"空字段"可言）
+	/// 场景档 `emissive_fixture_lights = true`：启动期把本场景模型材质 emissive 非零的图元
+	/// 自动导出为点光（位置/颜色/半径/通量来自真实发光几何，不手写合成灯位），参与前向/DI
+	/// 直接光与点光阴影；默认 false = 旧场景逐位不变。
+	bool emissiveFixtureLights = false;
+	/// 场景档 `rtgi_emissive_scale`（可选）：覆盖 runtime.lua 的 `rtgi.emissive_scale`（本场景
+	/// 自发光场与导出灯具点光的共同辐射亮度倍率）；nullopt = 沿用 runtime.lua。
+	std::optional<float> rtgiEmissiveScale;
 	bool exposureOverridden = false;     ///< 全局写了顶层 exposure
 	bool aoStrengthOverridden = false;   ///< 全局写了 ao.strength
 	// ── 批 12.6 TAA（时域抗锯齿，scene.lua `taa` 段）──

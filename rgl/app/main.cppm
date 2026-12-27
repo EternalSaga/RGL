@@ -1057,8 +1057,11 @@ export void applySceneDefaultsFromSidecars(SceneConfig& scene, const UploadedAss
  * @note 两步各自的三态与失败口径（合并冲突 = 抛 / 无登记 = 不建）在各自的声明与定义处，
  *       本函数不加任何判据。
  */
-export void applySidecarDerivedFacts(SceneConfig& scene, const RuntimeConfig& runtime,
-	const UploadedAssets& assets, entt::registry& registry);
+export void applySidecarDerivedFacts(SceneConfig& scene, const RuntimeConfig& runtime, const UploadedAssets& assets, entt::registry& registry);
+
+/** 场景档 emissive_fixture_lights：真实发光图元 → 点光（追加进 scene.lights）；同时应用
+ *  rtgi_emissive_scale 覆盖；必须在 uploadModelAssets 后、灯容量/实体注册前调用。 */
+export void appendEmissiveFixtureLights(SceneConfig& scene, RuntimeConfig& runtime, const UploadedAssets& uploaded);
 
 // ── 通用子系统生命周期挂点（定义在 main:subsystems；声明保持中性，不含任何子系统专属类型/名）──
 // 主路径只调用这些固定阶段函数；是否分发到某子系统完全由 registry ctx 的 ActiveSubsystems

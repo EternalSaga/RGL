@@ -438,6 +438,9 @@ export struct Light {
 	 * 场景档键 = `lights[].radius`（scene_config_profile 白名单），不进 glTF。
 	 */
 	float radius = 0.0f;
+	/// 自发光图元导出的灯光所属实例槽（-1 = 非模型灯具/普通点光）。写入 GpuLight.params.w
+	/// （ownerSlot+1；0 = 无主）——点光阴影射线跳过该实例，避免灯位被自己的发光灯罩/灯泡遮挡。
+	int32_t ownerSlot = -1;
 	// 配置/ECS 侧的可选绕圈参数：不进 GpuLight 契约、不参与任何 GPU 布局。
 	// 只有场景档写了 orbit 的灯才带值；每帧由 animationSystem 据此改写上面的 position。
 	std::optional<LightOrbit> orbit;

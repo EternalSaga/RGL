@@ -6,6 +6,8 @@ return {
         { type = "model", file = "models/bistro_interior_wine.glb" },
     },
 
+    emissive_fixture_lights = true,
+    rtgi_emissive_scale = 600.0,
     spin = false,
 
     camera = {

@@ -586,6 +586,13 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
   anchor_int 67.9/2.09%；双基线重锚 `38956f12536d388f` / `e6c439e652b0ffbd`。
   `rtgi_probe_grid`/`rtgi_specular_probe` push 随之 128B→124B / 124B→120B；测试新增
   `scaleSkyTableRadiance`、收敛单一消费点与自发光弹射源树契约。
+- **2026-12-27 点光阴影接入**：`configs/shadow.lua` / `qa/configs/bistro_inner/shadow.lua`
+  的 `point_shadows` 翻为 `rt_ssp`（多 SSP 光追）；场景档新增 `emissive_fixture_lights` /
+  `rtgi_emissive_scale`，启动期从真实 emissive 图元自动导出 17 盏点光（`rtgi_fixture_light`），
+  ownerSlot 写进 `GpuLight.params.w`，前向点光阴影与 DI final 候选循环跳过灯具自身实例；
+  `rtgiHitRadiance` 跳过这类点光防与 `E_emissive` 双计。室内 scale=600（外景仍 1500，外景锚
+  不变）；anchor_int p50 71.5 / 纯黑 2.863% / p95 232.8，anchor 更新代表值
+  `44a854e84e55c18b`（DI 多灯下约 70 px/≤13 LSB 位漂移，旁证）。
 
 ---
 
