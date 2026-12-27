@@ -238,8 +238,11 @@ int runWeakArm(const std::string& configDir, const RtgiSceneFacts& facts, const 
         static_cast<unsigned long long>(b.summary.probes),
         static_cast<unsigned long long>(b.summary.raysLow),
         static_cast<unsigned long long>(b.summary.raysHigh),
-        facts.grid.present ? "配置显式（额外做配置对账 + 格点阵）"
-                           : "`grid = {}`（引擎默认 AABB，债-168：判据与 AABB 无关）");
+        facts.grid.present
+            ? (facts.grid.aabbExplicit
+                   ? "配置显式（额外做配置对账 + 格点阵）"
+                   : "由模型资产 asset.aabb 自动推导（额外做配置对账 + 格点阵）")
+            : "`grid = {}`（引擎默认 AABB，债-168：判据与 AABB 无关）");
     std::printf("  浅臂原因：%s\n", facts.fullyModeled
             ? "--weak 显式要求（强臂可跑而本刀只跑 §1.12.2 五条——判据成对自查的跑法）"
             : facts.weakReason.c_str());

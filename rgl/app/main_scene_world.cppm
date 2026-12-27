@@ -803,8 +803,7 @@ void wireAfterBackEndStages(entt::registry& registry, Renderer& renderer,
 int runSceneWorld(SceneWorldIo& io) {
 	// 持久层引用按原名落地：下面整段装配是从一次性 runEngine 逐字搬来的，改名会掩盖搬移。
 	auto& configs = io.configs;
-	const PreWindow& pre = io.pre;
-	const EngineLaunchOptions& options = io.options;
+	const PreWindow& pre = io.pre; const EngineLaunchOptions& options = io.options;
 	AppContext& vkInstance = io.instance;
 	DeviceContext& vkDevice = io.device;
 	Swapchain& vkSwapchain = io.swapchain;
@@ -916,6 +915,9 @@ int runSceneWorld(SceneWorldIo& io) {
 	// 相对顺序全部保持不变（只移动这一段）。
 	auto assets = uploadModelAssets(vkDevice, vkResources, samplers, assetTable, configs.scene,
 		configs.runtime.meshletAssets, meshletAssets, meshletGeometry);
+	// 场景档 `emissive_fixture_lights=true`：真实发光图元 → 点光（追加在显式灯之后），
+	// 必须在灯容量分配与 registerSceneEntities 之前（两处都读同一份 configs.scene.lights）。
+	appendEmissiveFixtureLights(configs.scene, configs.runtime, assets);
 	// P2-I I1：灯存储容量 = 场景灯数（运行期容量；无编译期 8/16 槽上限）；vfx 门开时
 	// 追加 kVfxMaxFlashLights 余量供 light_flash 点光（门关不预留）。
 	const uint32_t lightCapacity = ensureForwardLightStorage(vkResources, configs.scene, configs.runtime.vfx.enabled);
@@ -945,7 +947,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	//    门关（无 sidecar scene 段）= 一条都不改。
 	// ② 子系统专属的派生事实（资产目录等）由通用子系统挂点分发：时序契约同样是
 	//    uploadModelAssets 之后、registerSceneEntities 之前；未声明子系统 = 挂点一行不执行。
-	applySidecarDerivedFacts(configs.scene, assets, registry);
+	applySidecarDerivedFacts(configs.scene, configs.runtime, assets, registry);
 	// RTGI 批 1 刀 5b：门开才真的建加速结构（门关一行都不执行）。这次真实调用是
 	// git:docs/rtgi批1_加速结构装配.md §6b 那条 M3 缺口的堵法——"扩展照 push 而特性结构不链"在
 	// vkCreateDevice 上零报错，只有第一次调 AS 构建入口才炸。

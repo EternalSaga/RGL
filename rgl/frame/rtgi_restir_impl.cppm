@@ -105,6 +105,11 @@ RtgiResolveAuxSlot ensureResolveAuxSlot(std::string_view name, uint32_t fallback
 constexpr std::array<std::string_view, Resources::kRtgiGridImageCount> kRtgiGridBindingNames{
 	"rtgiGrid0", "rtgiGrid1", "rtgiGrid2", "rtgiGrid3", "rtgiGrid4",
 	"rtgiGrid5", "rtgiGrid6", "rtgiGrid7", "rtgiGrid8"};
+/// 自发光烘焙场 9 枚 3D 纹理的绑定变量名（`rtgi_volume_field.slang` 逐字声明；64..72）。
+constexpr std::array<std::string_view, Resources::kRtgiGridImageCount> kRtgiEmissiveGridBindingNames{
+	"rtgiEmissiveGrid0", "rtgiEmissiveGrid1", "rtgiEmissiveGrid2", "rtgiEmissiveGrid3",
+	"rtgiEmissiveGrid4", "rtgiEmissiveGrid5", "rtgiEmissiveGrid6", "rtgiEmissiveGrid7",
+	"rtgiEmissiveGrid8"};
 
 }  // namespace
 
@@ -148,6 +153,13 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 	if (!gridSlots)
 		refuseRtgiRestir(fmt::format(
 			"rtgiGrid0..8 槽领取失败（ensureRtgiGridSlots）：{}", gridSlots.error().describe()));
+	// 自发光烘焙场（binding 64..72）：次级命中面把灯具辐照度并入直接光/场计算（与
+	// `light.frag` 消费同一份 9 枚 3D SH9 纹理；门关时是 1×1×1 零占位）。
+	const auto emissiveSlots = resources.ensureRtgiEmissiveGridSlots();
+	if (!emissiveSlots)
+		refuseRtgiRestir(fmt::format(
+			"rtgiEmissiveGrid0..8 槽领取失败（ensureRtgiEmissiveGridSlots）：{}",
+			emissiveSlots.error().describe()));
 
 	// ── 输出：三张 reservoir 图 + 一张元数据图（storage 槽给 g_outReservoir0/1/2 + g_outVariance）──
 	const auto reservoirStorages = ensureRestirStorages<4>(rtCache, renderExtent,
@@ -216,7 +228,10 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 		// 映射必须补上（漏 = VUID 报 has no mapping，smoke 当场红）。
 		{"sceneWet", HeapSlot{sceneData.wetSlot()}},
 		{"sceneSsr", HeapSlot{sceneData.ssrSlot()}},
-		{"lightArray", HeapSlot{resources.forwardLightSlot()}},
+		// 镜面/间接次级命中要能看到全部场景灯（点光）：DI 门开时点光住 DI 独立 buffer、
+		// 不在前向数组里；未分配 DI buffer（门关）时前向数组 = 全部灯。
+		{"lightArray", HeapSlot{resources.diLightSlot() != 0xFFFFFFFFu
+			? resources.diLightSlot() : resources.forwardLightSlot()}},
 	};
 	// 体场 F_k：9 枚 SH9 系数 3D 纹理（binding 36..44），与 `ensureRtgiGridSlots` 的返回逐位对齐。
 	// 名字表 `kRtgiGridBindingNames` 与 `kRtgiGridImageCount` 同长（static_assert 防漏一枚）。
@@ -224,6 +239,9 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 		"rtgiGrid 名字表长度必须与 9 枚槽数组一致（漏一枚 = 某系数 3D 纹理永远读 0）");
 	for (uint32_t i = 0; i < Resources::kRtgiGridImageCount; ++i)
 		bindings.emplace_back(kRtgiGridBindingNames[i], HeapSlot{(*gridSlots)[i]});
+	// 自发光 SH9 场（binding 64..72；`rtgi_volume_field.slang` 声明名逐字同）。
+	for (uint32_t i = 0; i < Resources::kRtgiGridImageCount; ++i)
+		bindings.emplace_back(kRtgiEmissiveGridBindingNames[i], HeapSlot{(*emissiveSlots)[i]});
 	// sampler heap：共享 LINEAR sampler（`rtgiGridSampler`，binding 45）。与资源堆分开映射
 	// （`makeMappedCompute` 混合重载；sampler 槽不能当 resource 槽乘错 descriptorSize）。
 	const std::vector<std::pair<std::string_view, HeapSamplerSlot>> samplerBindings{
@@ -397,6 +415,8 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 		{"g_instances", HeapSlot{slots.instances}},
 		{"g_masks", HeapSlot{slots.masks}},
 		{"g_textures", HeapSlot{resources.segmentBegin(SlotSegment::Texture)}},
+		// 透射面命中判据（与 init/烘焙同一份颜色/行为表；binding 21）。
+		{"g_colors", HeapSlot{slots.colors}},
 		// 标准 final MIS 的 initial sample reservoir（binding 11..14）。
 		{"g_initial0", HeapSlot{initialSampled[0]}},
 		{"g_initial1", HeapSlot{initialSampled[1]}},

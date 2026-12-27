@@ -3,6 +3,6 @@
 return {
     profile = "default",
     profiles = {
-        default = { scene_profile = "bistro_inner" },
+        default = { scene_profile = "bistro_inner", rtgi_di = true },
     },
 }

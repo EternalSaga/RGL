@@ -82,10 +82,10 @@ double pearsonCorr(std::span<const double> a, std::span<const double> b)
     return sab / std::sqrt(saa * sbb);
 }
 
-/// 格点期望（与 rtgi_bake 的落盘公式同式：含两端点）。
+/// 格点期望（与 rtgi_bake 的落盘公式同式：探针在格单元中心）。
 double latticeValue(double lo, double hi, uint32_t index, uint32_t res)
 {
-    return lo + (hi - lo) * static_cast<double>(index) / static_cast<double>(res - 1u);
+    return lo + (hi - lo) * (static_cast<double>(index) + 0.5) / static_cast<double>(res);
 }
 
 }  // namespace
@@ -307,7 +307,7 @@ bool checkLatticePoint(std::span<const uint8_t> probesBytes, uint64_t p, const u
     return true;
 }
 
-/// 格点阵：公式与 rtgi_bake 落盘同式（含两端点），容差只盖 float32 收窄。
+/// 格点阵：公式与 rtgi_bake 落盘同式（探针在格单元中心），容差只盖 float32 收窄。
 bool checkLattice(std::span<const uint8_t> probesBytes, const ProbeGrid& grid, std::string& why)
 {
     for (uint32_t iz = 0; iz < grid.res[2]; ++iz)

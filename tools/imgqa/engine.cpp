@@ -123,8 +123,8 @@ Engine::Engine(std::string profileDir, int port) : impl_(new Impl{.profileDir = 
                 + exitCodeText(st) + ", signal=" + signalText(st)
                 + "）= 写出的配置没被引擎接受，见 " + impl_->logPath + logTail(impl_->logPath));
         }
-        if (impl_->http->Get("/"))
-            return;
+        if (auto res = impl_->http->Get("/"); res && res->status == 200)
+            return;  // 200 = 帧循环已跑到帧边界（504 = 引擎仍在启动/烘焙，继续等）
         // 10ms（原 250ms，债-89）：`GET /` 只在**帧边界**被 drain，就绪检测落在第几帧 =
         // 轮询粒度 × 帧率——250ms 粒度在本机 2500fps headless 下把就绪帧甩到 ~1260（改前
         // 亲验 burst 起始帧 194/1280 同命令两臂差 6 倍），绝对锚点基座就没有可信的上界。

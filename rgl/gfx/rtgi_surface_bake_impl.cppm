@@ -514,7 +514,7 @@ std::expected<void, Error> RtgiSurfaceBake::run(const RtgiSurfaceBakeInput& inpu
 	const uint64_t startNs = steadyNowNs();
 	// 天空表（纯 CPU，定义住 rtgi_bake:sky；解码失败/覆盖有洞 = 拒跑，同体烘焙——miss 不许
 	// 静默退化成 0）。表不复制：两条烘焙链路吃**同一个建表函数**，改一条不会静默改另一条的输入。
-	const auto skyData = buildSkyTableData(input.skyHdrPath);
+	const auto skyData = buildSkyTableData(input.skyHdrPath, input.envIntensity);
 	if (!skyData)
 		return std::unexpected(Error{ErrorCode::TextureDecodeFailed, skyData.error()});
 	const uint32_t probeCount = static_cast<uint32_t>(input.probes.size());

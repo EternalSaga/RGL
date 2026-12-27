@@ -72,7 +72,10 @@ static const uint kSceneRadianceFieldMagic = 826692179u;  // 0x31465253 'SRF1'
 /// 单次命中边界），布局字节不变。
 /// v3（C2c-3）：`reserved0` → `specularAtlasProbes`（每枚 atlas 的探针数；默认 2048 探针
 /// ×6 面 = 12288 层超过 8060S 的 maxArrayLayers=8192，按设备容量拆成至多 2 枚 atlas）。
-static const uint kSceneRadianceFieldVersion = 3u;
+/// v4（2026-12-26）：`reserved1..3` → `specularResX/Y/Z`（镜面探针网格可与漫反射体场不同
+/// 分辨率：同一 AABB 下按 atlas 容量上限 2730 探针放宽格距，避免密集漫反射网格把镜面场
+/// 整体跳过而回落无遮挡 skybox）。
+static const uint kSceneRadianceFieldVersion = 4u;
 
 // ── 镜面探针容器几何常数 ─────────────────────────────────────────────────────────
 /// 每枚镜面探针的 cube 面数（Vulkan cube 层序 +X,−X,+Y,−Y,+Z,−Z）：atlasLayers = 本值 × 探针数。
@@ -133,9 +136,9 @@ struct SceneRadianceFieldHeader
     uint units;                // @40  = kSceneRadianceFieldUnits*（0 唯一允许；1 禁写）
     float envIntensity;        // @44  单点乘法；是否已烘进去看 EnvIntensityAtBake（置位 = 存储值已含，消费者不再乘）
     uint specularAtlasProbes;  // @48  atlas 0 的探针数（atlas 1 = 剩余；version >= 3）
-    uint reserved1;            // @52  恒 0
-    uint reserved2;            // @56  恒 0
-    uint reserved3;            // @60  恒 0
+    uint specularResX;         // @52  镜面探针网格每维格点数（padding；version >= 4）
+    uint specularResY;         // @56
+    uint specularResZ;         // @60
 };                             // 64B = 16×4B
 
 // ── 镜面探针记录：8 × 4B = 32B ────────────────────────────────────────────────────
@@ -178,18 +181,16 @@ struct SceneRadianceFieldFallbackStat
 ///
 /// 与 `rtgi_volume_field.slang::rtgiVolumeFieldUvw` **逐字同式**（那条是既有消费链的
 /// 坐标口径唯一出处，本函数是它的无 binding 版本；文本一致性由测试钉住）：
-///   t   = saturate((P − origin) / max(extent, 1e-6))
-///   uvw = (t·(res − 1) + 0.5) / res
-/// 格点**含两端点** ⟹ 纹素中心在 (i+0.5)/res。saturate 到 [0,1]：覆盖外贴边（是否真的
-/// 有数据由调用方按覆盖判据决定，这里不发明第二套边界语义）。
+///   uvw = saturate((P − origin) / max(extent, 1e-6))
+/// 探针位于格单元中心（`gridProbePosition`：t = (i+0.5)/res），3D 纹理纹素中心同样是
+/// `(i+0.5)/res` ⟹ 世界坐标归一化后直接就是纹理采样坐标。saturate 到 [0,1]：覆盖外贴边
+/// （是否有数据由调用方按覆盖判据决定，这里不发明第二套边界语义）。
 /// @param P 渲染相对空间的世界位置
 /// @param origin 网格下角（RtgiParamsBlock::origin.xyz）
 /// @param extent 网格尺寸（RtgiParamsBlock::extent.xyz）
-/// @param res 每维格点数（RtgiParamsBlock::grid.yzw，各分量 ≥ 1）
-float3 sceneRadianceFieldUvw(float3 P, float3 origin, float3 extent, float3 res)
+float3 sceneRadianceFieldUvw(float3 P, float3 origin, float3 extent)
 {
-    const float3 t = saturate((P - origin) / max(extent, float3(1e-6, 1e-6, 1e-6)));
-    return (t * (res - float3(1.0, 1.0, 1.0)) + float3(0.5, 0.5, 0.5)) / res;
+    return saturate((P - origin) / max(extent, float3(1e-6, 1e-6, 1e-6)));
 }
 
 /// 三线性抽头：低角格点 `base` + 8 个权重（按 x 最快、z 最慢的角序）。
@@ -212,7 +213,8 @@ struct SceneRadianceFieldTap
 ///
 /// 角序与 `sceneRadianceFieldProbeIndex(base + 偏移, res)` 一致：x 最快、z 最慢。
 /// `res` 各分量 ≥ 1；`res == 1` 的轴退化为单探针（base = 0、该轴 f = 0）。
-/// 覆盖外 `uvw` 先钳到格点范围（与 uvw 的 saturate 配套，不产生越界下标）。
+/// 探针位于格单元中心（纹素中心 uvw=(i+0.5)/res），三线性权重按 uvw·res − 0.5 取相邻单元；
+/// 覆盖外权重钳到首/末探针范围（不产生越界下标）。
 SceneRadianceFieldTap sceneRadianceFieldTap(float3 uvw, uint3 res)
 {
     SceneRadianceFieldTap tap;

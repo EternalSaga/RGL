@@ -409,7 +409,10 @@ void writeGpuLight(const Light& L, const glm::dvec3& origin, GpuLight& G) {
 	// ⟹ 灯这一侧的两个出口结构上同空间）；绝对层不出 GPU。
 	G.position = glm::vec4(toRelative(L.position, origin), 0.0f);
 	G.color = glm::vec4(L.color * L.intensity, 0.0f);
-	G.params = glm::vec4(L.range, static_cast<float>(L.type), L.radius, 0.0f);
+	// params.w = 自发光灯具所属实例槽 + 1（0 = 无主）：点光阴影用非不透明候选循环跳过该实例，
+	// 避免发光灯罩/灯泡把灯位自身遮死；GI 命中着色跳过这类点光（灯具照明走独立 E_emissive 场，防双计）。
+	G.params = glm::vec4(L.range, static_cast<float>(L.type), L.radius,
+		L.ownerSlot >= 0 ? static_cast<float>(L.ownerSlot + 1) : 0.0f);
 }
 
 }  // namespace

@@ -470,11 +470,11 @@ namespace RGL {
         glm::vec3 sunDirection;
         glm::vec3 sunColor;
         glm::vec3 ambient;
-        float envIntensity;
         uint32_t fieldIteration;
         glm::vec3 fieldOrigin;
         glm::vec3 fieldExtent;
         glm::uvec3 fieldRes;
+        uint32_t probeBase;
     };
     static_assert(sizeof(RtgiProbeGridPush) == 124, "Size of C++ struct RtgiProbeGridPush does not match shader reflection!");
     static_assert(offsetof(RtgiProbeGridPush, raysPerProbe) == 4, "Field RtgiProbeGridPush.raysPerProbe offset does not match shader reflection (scalar layout drift!)");
@@ -490,11 +490,11 @@ namespace RGL {
     static_assert(offsetof(RtgiProbeGridPush, sunDirection) == 44, "Field RtgiProbeGridPush.sunDirection offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbeGridPush, sunColor) == 56, "Field RtgiProbeGridPush.sunColor offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbeGridPush, ambient) == 68, "Field RtgiProbeGridPush.ambient offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiProbeGridPush, envIntensity) == 80, "Field RtgiProbeGridPush.envIntensity offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiProbeGridPush, fieldIteration) == 84, "Field RtgiProbeGridPush.fieldIteration offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiProbeGridPush, fieldOrigin) == 88, "Field RtgiProbeGridPush.fieldOrigin offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiProbeGridPush, fieldExtent) == 100, "Field RtgiProbeGridPush.fieldExtent offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiProbeGridPush, fieldRes) == 112, "Field RtgiProbeGridPush.fieldRes offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridPush, fieldIteration) == 80, "Field RtgiProbeGridPush.fieldIteration offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridPush, fieldOrigin) == 84, "Field RtgiProbeGridPush.fieldOrigin offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridPush, fieldExtent) == 96, "Field RtgiProbeGridPush.fieldExtent offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridPush, fieldRes) == 108, "Field RtgiProbeGridPush.fieldRes offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridPush, probeBase) == 120, "Field RtgiProbeGridPush.probeBase offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiProbePush {
         uint32_t pixelWidth;
@@ -541,7 +541,6 @@ namespace RGL {
         uint32_t fallbackIndex;
         uint32_t rayFlags;
         float tMax;
-        float envIntensity;
         uint32_t fieldReady;
         uint32_t skyBaseCount;
         uint32_t skyCellsPerBase;
@@ -552,7 +551,7 @@ namespace RGL {
         glm::vec3 fieldExtent;
         glm::uvec3 fieldRes;
     };
-    static_assert(sizeof(RtgiSpecularProbePush) == 124, "Size of C++ struct RtgiSpecularProbePush does not match shader reflection!");
+    static_assert(sizeof(RtgiSpecularProbePush) == 120, "Size of C++ struct RtgiSpecularProbePush does not match shader reflection!");
     static_assert(offsetof(RtgiSpecularProbePush, faceSize) == 4, "Field RtgiSpecularProbePush.faceSize offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiSpecularProbePush, raysPerTexel) == 8, "Field RtgiSpecularProbePush.raysPerTexel offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiSpecularProbePush, instanceCount) == 12, "Field RtgiSpecularProbePush.instanceCount offset does not match shader reflection (scalar layout drift!)");
@@ -561,16 +560,15 @@ namespace RGL {
     static_assert(offsetof(RtgiSpecularProbePush, fallbackIndex) == 24, "Field RtgiSpecularProbePush.fallbackIndex offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiSpecularProbePush, rayFlags) == 28, "Field RtgiSpecularProbePush.rayFlags offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiSpecularProbePush, tMax) == 32, "Field RtgiSpecularProbePush.tMax offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiSpecularProbePush, envIntensity) == 36, "Field RtgiSpecularProbePush.envIntensity offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiSpecularProbePush, fieldReady) == 40, "Field RtgiSpecularProbePush.fieldReady offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiSpecularProbePush, skyBaseCount) == 44, "Field RtgiSpecularProbePush.skyBaseCount offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiSpecularProbePush, skyCellsPerBase) == 48, "Field RtgiSpecularProbePush.skyCellsPerBase offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiSpecularProbePush, sunDirection) == 52, "Field RtgiSpecularProbePush.sunDirection offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiSpecularProbePush, sunColor) == 64, "Field RtgiSpecularProbePush.sunColor offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiSpecularProbePush, ambient) == 76, "Field RtgiSpecularProbePush.ambient offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiSpecularProbePush, fieldOrigin) == 88, "Field RtgiSpecularProbePush.fieldOrigin offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiSpecularProbePush, fieldExtent) == 100, "Field RtgiSpecularProbePush.fieldExtent offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiSpecularProbePush, fieldRes) == 112, "Field RtgiSpecularProbePush.fieldRes offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, fieldReady) == 36, "Field RtgiSpecularProbePush.fieldReady offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, skyBaseCount) == 40, "Field RtgiSpecularProbePush.skyBaseCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, skyCellsPerBase) == 44, "Field RtgiSpecularProbePush.skyCellsPerBase offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, sunDirection) == 48, "Field RtgiSpecularProbePush.sunDirection offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, sunColor) == 60, "Field RtgiSpecularProbePush.sunColor offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, ambient) == 72, "Field RtgiSpecularProbePush.ambient offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, fieldOrigin) == 84, "Field RtgiSpecularProbePush.fieldOrigin offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, fieldExtent) == 96, "Field RtgiSpecularProbePush.fieldExtent offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSpecularProbePush, fieldRes) == 108, "Field RtgiSpecularProbePush.fieldRes offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiSurfaceProbePush {
         uint32_t probeCount;

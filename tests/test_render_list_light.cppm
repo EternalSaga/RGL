@@ -260,6 +260,26 @@ TEST_CASE("fillLightData：pointLightsViaDi=true 按类型分家，被跳过的�
 	checkSlot(list.sceneData.diLightArray[2], expectSlot(p2), "diLightArray[2] (point)");
 }
 
+TEST_CASE("fillLightData：自发光灯具 ownerSlot 写进 GpuLight.params.w（点光阴影跳过自身实例）") {
+	entt::registry rg;
+	Light L = makeLight(0);
+	L.type = 1u;
+	L.ownerSlot = 123;
+	rg.emplace<Light>(rg.create(), L);
+	FrameDrawList list;
+	fillLightData(rg, glm::dvec3{kEye}, kZeroOrigin, list);
+	REQUIRE(list.sceneData.lightArray.size() == 1u);
+	CHECK(list.sceneData.lightArray[0].params.w == doctest::Approx(124.0f));
+	Light plain = makeLight(0);
+	plain.type = 1u;  // ownerSlot 默认 -1 → params.w = 0
+	entt::registry rg2;
+	rg2.emplace<Light>(rg2.create(), plain);
+	FrameDrawList list2;
+	fillLightData(rg2, glm::dvec3{kEye}, kZeroOrigin, list2);
+	REQUIRE(list2.sceneData.lightArray.size() == 1u);
+	CHECK(list2.sceneData.lightArray[0].params.w == 0.0f);
+}
+
 TEST_CASE("灯元素契约常量：GpuLight stride 64 与 kGpuLightStride 同值") {
 	CHECK(kGpuLightStride == 64u);
 	CHECK(sizeof(GpuLight) == 64u);

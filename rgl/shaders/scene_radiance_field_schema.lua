@@ -18,7 +18,7 @@ return {
     constants = {
         -- 'SRF1' 小端 = 0x31465253。
         { name = "kSceneRadianceFieldMagic", value = 826692179 },
-        { name = "kSceneRadianceFieldVersion", value = 3 },
+        { name = "kSceneRadianceFieldVersion", value = 4 },
         -- 每探针 cube 面数（Vulkan cube 层序 +X,−X,+Y,−Y,+Z,−Z）；atlasLayers = 本值 × 探针数
         { name = "kSceneSpecularCubeFaceCount", value = 6 },
         -- flags 位
@@ -60,9 +60,9 @@ return {
                 { name = "units",              type = "uint",  offset = 40 },
                 { name = "envIntensity",       type = "float", offset = 44 },
                 { name = "specularAtlasProbes", type = "uint", offset = 48 },
-                { name = "reserved1",          type = "uint",  offset = 52 },
-                { name = "reserved2",          type = "uint",  offset = 56 },
-                { name = "reserved3",          type = "uint",  offset = 60 },
+                { name = "specularResX",       type = "uint",  offset = 52 },
+                { name = "specularResY",       type = "uint",  offset = 56 },
+                { name = "specularResZ",       type = "uint",  offset = 60 },
             },
         },
         -- 镜面 radiance probe：位置/半径 + atlas 层号 + flags，pad 显式恒 0。

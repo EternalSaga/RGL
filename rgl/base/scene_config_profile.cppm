@@ -42,7 +42,7 @@ namespace {
 
 /** 顶层键严格白名单（未知键 = 错误，不静默；plan §3.2 归属表）。 */
 constexpr std::string_view kProfileKeys[]{"entities", "lights", "spin", "camera", "cutaway",
-	"cell_map", "play"};
+	"cell_map", "play", "emissive_fixture_lights", "rtgi_emissive_scale"};
 constexpr std::string_view kEntityItemKeys[]{"type", "file", "position", "rotation", "scale", "physics", "motion",
 	"visibility_group"};
 constexpr std::string_view kLightItemKeys[]{"type", "position", "color", "intensity", "range", "radius",
@@ -69,10 +69,10 @@ std::optional<Error> checkTopKeys(const LuaTable& root) {
 		const std::optional<std::string> key = kv.first.asString();
 		if (!key)
 			return Error{ErrorCode::ConfigLoadFailed,
-				fmt::format("scene profile: 非字符串顶层键（只认 entities/lights/spin/camera/cutaway/cell_map）")};
+				fmt::format("scene profile: 非字符串顶层键（只认 entities/lights/spin/camera/cutaway/cell_map/play/emissive_fixture_lights/rtgi_emissive_scale）")};
 		if (!isKnown(*key, kProfileKeys))
 			return Error{ErrorCode::ConfigLoadFailed,
-				fmt::format("scene profile: 未知顶层键 '{}'（只认 entities/lights/spin/camera/cutaway/cell_map；拼错不放行）", *key)};
+				fmt::format("scene profile: 未知顶层键 '{}'（只认 entities/lights/spin/camera/cutaway/cell_map/play/emissive_fixture_lights/rtgi_emissive_scale；拼错不放行）", *key)};
 	}
 	return {};
 }
@@ -377,6 +377,8 @@ export struct SceneProfile {
 	std::optional<SceneCutawayConfig> cutaway;
 	std::optional<std::string> cellMap;
 	std::optional<ScenePlayConfig> play;
+	std::optional<bool> emissiveFixtureLights;
+	std::optional<float> rtgiEmissiveScale;
 };
 
 /** 读场景档 entities 段（非空数组；逐条键白名单 + parseEntityItem）。 */
@@ -397,6 +399,33 @@ std::expected<std::vector<SceneEntityDesc>, Error> parseProfileEntities(const Lu
 		out.push_back(std::move(*ent));
 	}
 	return out;
+}
+
+/** 场景档简单标量键（spin / emissive_fixture_lights / rtgi_emissive_scale）严格解析。 */
+std::optional<Error> parseProfileScalarOptions(const LuaTable& root, SceneProfile& profile,
+	std::string_view path) {
+	if (const LuaValue spin = root["spin"]; spin.valid()) {
+		const std::optional<bool> value = spin.asBool();
+		if (!value)
+			return Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("scene profile ({}): spin 须为 bool", path)};
+		profile.spin = *value;
+	}
+	if (const LuaValue raw = root["emissive_fixture_lights"]; raw.valid()) {
+		const std::optional<bool> value = raw.asBool();
+		if (!value)
+			return Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("scene profile ({}): emissive_fixture_lights 须为 bool", path)};
+		profile.emissiveFixtureLights = *value;
+	}
+	if (const LuaValue raw = root["rtgi_emissive_scale"]; raw.valid()) {
+		const std::optional<double> value = raw.asDouble();
+		if (!value || !std::isfinite(*value) || *value < 0.0)
+			return Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("scene profile ({}): rtgi_emissive_scale 须为有限非负数", path)};
+		profile.rtgiEmissiveScale = static_cast<float>(*value);
+	}
+	return std::nullopt;
 }
 
 /**
@@ -430,13 +459,8 @@ export [[nodiscard]] std::expected<SceneProfile, Error> loadSceneProfile(std::st
 		return std::unexpected(std::move(lights).error());
 	profile.pointLights = std::move(*lights);
 
-	if (const LuaValue spin = root["spin"]; spin.valid()) {
-		const std::optional<bool> value = spin.asBool();
-		if (!value)
-			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
-				fmt::format("scene profile ({}): spin 须为 bool", path)});
-		profile.spin = *value;
-	}
+	if (const auto error = parseProfileScalarOptions(root, profile, path))
+		return std::unexpected(std::move(*error));
 	auto camera = parseProfileCameraSection(root);
 	if (!camera)
 		return std::unexpected(std::move(camera).error());
@@ -546,6 +570,10 @@ export [[nodiscard]] std::expected<void, Error> applySceneProfile(SceneConfig& c
 		cfg.cellMapPath = *profile.cellMap;
 	if (profile.play.has_value())
 		applyProfilePlay(cfg, *profile.play);
+	if (profile.emissiveFixtureLights.has_value())
+		cfg.emissiveFixtureLights = *profile.emissiveFixtureLights;
+	if (profile.rtgiEmissiveScale.has_value())
+		cfg.rtgiEmissiveScale = *profile.rtgiEmissiveScale;
 
 	logProfileApplied(cfg, entityCount, pointCount, profileFile);
 	return {};

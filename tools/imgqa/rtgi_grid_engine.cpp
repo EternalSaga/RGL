@@ -15,6 +15,8 @@
 #include "engine_lua_edit.h"
 #include "engine_profile_gates.h"  // ensureRpcProfileForm
 
+#include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -170,6 +172,18 @@ double gridMaxRadiance(const std::vector<RtgiInstance>& instances)
     return m;
 }
 
+/// 日志行是否为网格烘焙汇总行（`rtgi: grid bake <探针数> ...`）；后接 `cache: ...` 的诊断行不算。
+bool isGridBakeSummaryLine(const std::string& line, std::string& out)
+{
+    constexpr std::string_view kPrefix = "rtgi: grid bake ";
+    const size_t t = line.find(kPrefix);
+    if (t == std::string::npos || t + kPrefix.size() >= line.size()
+        || !std::isdigit(static_cast<unsigned char>(line[t + kPrefix.size()])))
+        return false;
+    out = line.substr(t);  // 取掉日志前缀（时间戳/级别），从本模块的原文开始解析
+    return true;
+}
+
 GridLogSummary parseGridSummary(const std::string& logPath, bool required)
 {
     const auto raw = readBinaryFile(logPath, kIoErr);
@@ -178,10 +192,8 @@ GridLogSummary parseGridSummary(const std::string& logPath, bool required)
     std::istringstream in(text);
     bool found = false;
     while (std::getline(in, line)) {
-        const size_t t = line.find("rtgi: grid bake ");
-        if (t == std::string::npos)
+        if (!isGridBakeSummaryLine(line, lastLine))
             continue;
-        lastLine = line.substr(t);  // 取掉日志前缀（时间戳/级别），从本模块的原文开始解析
         found = true;
     }
     GridLogSummary s;
@@ -223,8 +235,8 @@ std::string stageGridProfile(const std::string& configDir, bool rtgiReference)
     std::error_code ec;
     fs::remove_all(dst, ec);
     fs::create_directories(dst);
-    for (const auto& e : fs::directory_iterator(src))
-        fs::copy_file(e.path(), dst / e.path().filename(), fs::copy_options::overwrite_existing);
+    // 场景档目录（`scenes/<name>.lua`）也要随配置副本搬过去（递归拷贝）。
+    fs::copy(src, dst, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
 
     auto edit = [&](const fs::path& file, auto&& fn) {
         std::ifstream f(file);
@@ -293,6 +305,12 @@ void deleteAllGridArtifacts(const std::string& runDir)
 
 std::string runGridEngine(const std::string& profile, const std::string& runDir)
 {
+    // 网格判据读的是落盘五件产物；RTGI 网格盘缓存命中会跳过 dump（只装缓存）⟹ 显式冷跑。
+#ifdef _WIN32
+    _putenv_s("RGL_RTGI_CACHE", "0");
+#else
+    setenv("RGL_RTGI_CACHE", "0", 1);
+#endif
     {
         Engine eng(profile);
         eng.advanceFrames(8);  // 热身按帧数；烘焙在启动期已跑完并落盘

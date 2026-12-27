@@ -14,7 +14,7 @@
 //   [12..14] uvwExplicit（直接喂给 sceneRadianceFieldTap 的归一化坐标）
 //
 // ## 输出槽位（每 case 27 个 float）
-//   [0..2]   sceneRadianceFieldUvw(P, origin, extent, res)
+//   [0..2]   sceneRadianceFieldUvw(P, origin, extent)
 //   [3..5]   tap(uvw).base          [6..13] tap(uvw) 的 w000..w111（x 最快角序）
 //   [14]     sceneRadianceFieldProbeIndex(tap(uvw).base, uint3(res))
 //   [15..17] tap(uvwExplicit).base  [18..25] 它的 w000..w111
@@ -77,7 +77,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float3 uvwExplicit = in3(b, 12);
     const uint3 resU = uint3(uint(res.x), uint(res.y), uint(res.z));
 
-    const float3 uvw = sceneRadianceFieldUvw(P, origin, extent, res);
+    const float3 uvw = sceneRadianceFieldUvw(P, origin, extent);
     out3(o, 0, uvw);
     outTap(o, 3, sceneRadianceFieldTap(uvw, resU), resU);
     outTap(o, 15, sceneRadianceFieldTap(uvwExplicit, resU), resU);

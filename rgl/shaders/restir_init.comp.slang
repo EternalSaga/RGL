@@ -63,7 +63,7 @@
 //  13 = gbuffer_albedo                14 = gbuffer_metalrough
 //  15 = RW surface material —— `(albedo.rgb, 12+12 bit packed metallic/roughness)`，无效写 -1
 //  22 = `scene.slang` 的 `sceneHeader`（worldFromDepth 吃它的 skyInvVP）
-//  24 = `lights.slang` 的灯数组（`rtgiHitRadiance` 的回落命中面直接光；体场分支不读）
+//  24 = `lights.slang` 的灯数组（命中面直接光；`rtgiHitRadiance` 场就绪与回落两路都读）
 //  27 = `scene.slang` 的 `sceneIrradiance`（回落分支的未遮挡天空 SH9）
 //  35 = `scene.slang` 的 `rtgiParams`（`sceneToRtSpace` 债-210 + 体场 uvw 的 origin/extent/grid）
 //  36..44 = `rtgi_volume_field.slang` 的 9 枚 SH9 系数 3D 纹理（烘焙体场 F_k）
@@ -79,11 +79,11 @@
 import rtgi_probe_grid;  // RtgiProbeGridColor / RtgiSkyBaseFace / RtgiSkyCell / RtgiProbeGridInstance / skyCellOf / kSkyLocateMiss
 import rtgi_hemi;        // cosineHemiDir / hashU / u01（与 rtgi_trace **同一份**方向序列）
 import rtgi_hit;         // rtgiHitNormal（命中几何法向，共享实现）
-import rtgi_hit_lighting; // rtgiHitRadiance（仅场未就绪时的回落路径；与网格烘焙同一份）
+import rtgi_hit_lighting; // rtgiHitRadiance（命中面直接光 + 环境；场就绪/回落共用，与网格烘焙同一份）
 import rtgi_volume_field; // 烘焙体场 F_k（binding 36..45）：命中面环境的就绪路径
-import lights;           // GpuLight 契约（binding 24 的载体；回落路径的命中面着色读灯数组）
+import lights;           // GpuLight 契约（binding 24 的载体；命中面着色读灯数组）
 import restir_gi;        // RestirGiStream（Push / PushNormalized / Close）+ 存储契约 + BRDF/target
-import rtgi_units;       // cosToSolidAnglePdf / lambertOutgoing（π 的唯一出处；本文件不许出现 π 字面量）
+import rtgi_units;       // cosToSolidAnglePdf（π 的唯一出处；本文件不许出现 π 字面量）
 import scene;            // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法向解码单一来源）
                          // + sceneToRtSpace / rtSpaceToScene（射线起点与命中点换空间，binding 35）
                          // + irradianceSH（binding 27：回落路径的命中面环境辐照度）
@@ -183,6 +183,64 @@ static const uint kTraceRayFlagsNone = 0u;
 //   不在配置层校验的理由逐字同 `runtime_config_impl.cppm` 那条"配置层校验管不住真正的写入方"；
 //   而这里**不写死上界**：shader 拿什么就跑什么，把 8 抄进 shader 就是第二个真相源。
 // ⚠ 与 rtgi_trace 的 `kRaysPerPixel` **不是一枚常量，也不许合并**：合并就等于同时改两件事。
+
+/// 命中点直接光的遮挡判据（ReSTIR init 次级命中用）：命中点参数是**渲染相对空间**
+/// （与灯位置同空间），先经 `sceneToRtSpace` 换到 TLAS/射线空间；射线走与次级命中同一套
+/// MASK 重打 + 透射穿透口径（不另造第二套可见性语义）。
+struct RestirInitLightVisibility : IRtgiLightVisibility
+{
+    bool occluded(float3 hitRender, float3 dir, float tMax)
+    {
+        RayDesc rd;
+        rd.Origin = sceneToRtSpace(hitRender);
+        rd.Direction = dir;
+        rd.TMin = kTraceTMin;
+        rd.TMax = min(tMax, push.tMax);
+        float tStart = rd.TMin;
+        for (uint attempt = 0u; attempt < kRtgiMaskMaxAttempts + kRtgiTransmissionMaxHits; ++attempt)
+        {
+            if (tStart >= rd.TMax)
+                return false;
+            RayDesc rdTry = rd;
+            rdTry.TMin = tStart;
+            RayQuery<RAY_FLAG_NONE> q;
+            q.TraceRayInline(g_tlas, kTraceRayFlagsNone, 0xFFu, rdTry);
+            q.Proceed();
+            if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+                return false;
+            const uint idx = q.CommittedInstanceIndex();
+            if (idx < push.instanceCount)
+            {
+                const RtgiProbeGridColor tc = g_colors[idx];
+                if (materialIsTransmissive(tc.behaviorFlags, tc.transmission))
+                {
+                    tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;
+                    continue;
+                }
+                const RtgiProbeGridMask mask = g_masks[idx];
+                if (mask.isMask != 0u && mask.textureId != 0xFFFFFFFFu)
+                {
+                    const float2 uv = rtgiHitUv(g_instances, push.instanceCount, idx,
+                        q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics());
+                    const uint texId = NonUniformResourceIndex(mask.textureId);
+                    uint tw = 1u, th = 1u;
+                    g_textures[texId].GetDimensions(tw, th);
+                    const int2 pix = rtgiMaskTexel(uv, tw, th);
+                    const float4 baseTexel = g_textures[texId].Load(int3(pix, 0));
+                    if (!rtgiMaskAccept(mask, baseTexel.a))
+                    {
+                        tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;
+                        continue;
+                    }
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    float directionalTMax() { return push.tMax; }
+};
 
 [shader("compute")]
 [numthreads(8, 8, 1)]  // 与图侧装饰器申报的 RgPassKind::compute workgroup 逐字一致（同链 8×8）
@@ -344,7 +402,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         // MASK alpha-test 拒绝后从 t+ε **重打**（与烘焙 `rtgi_probe_grid.comp.slang` 同口径，
         // 上界与 ε 走 `rtgi_probe_grid.slang` 的共享常量；超过上界按 miss/sky 处理）。
         float tStart = rd.TMin;
-        for (uint attempt = 0u; attempt < kRtgiMaskMaxAttempts; ++attempt)
+        for (uint attempt = 0u; attempt < kRtgiMaskMaxAttempts + kRtgiTransmissionMaxHits; ++attempt)
         {
             if (tStart >= rd.TMax)
                 break;
@@ -356,6 +414,16 @@ void main(uint3 tid : SV_DispatchThreadID)
             if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
                 break;
             const uint idx = q.CommittedInstanceIndex();
+            // 透射面（窗玻璃）：次级射线穿过，继续追玻璃后方（不按 Lambert 命中吸收）。
+            if (idx < push.instanceCount)
+            {
+                const RtgiProbeGridColor tc = g_colors[idx];
+                if (materialIsTransmissive(tc.behaviorFlags, tc.transmission))
+                {
+                    tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;
+                    continue;
+                }
+            }
             // baseColor（albedo 颜色 + MASK alpha）与 ORM 共用同一次 UV（不重复算命中 UV）。
             bool accept = true;
             float4 thisBase = float4(1.0, 1.0, 1.0, 1.0);
@@ -430,23 +498,32 @@ void main(uint3 tid : SV_DispatchThreadID)
             const WetSurfaceResult hitWet = applyWetSurface(wetP, hitWetIn);
             diffuseBase = hitWet.albedo;
             hitNrm = hitWet.normal;
+            // 自发光灯具的漫反射辐照度（独立 SH9 烘焙场）：次级命中面把灯具当**直接光**
+            // 照明，再由本 pass 的余弦加权候选把这份一次弹射当间接光收进 GI。没有它，
+            // 室内只有可见面直接吃灯（`light.frag::rtgiEmissiveDiffuse`）而墙面/地板不向
+            // 吧台下沿等处补光（暗木贴着背光面 = 死黑）。场门关时占位图恒 0。
+            const float3 E_emissive = rtgiEmissiveFieldReady()
+                ? rtgiEmissiveFieldIrradiance(hitRender, hitNrm) : float3(0.0, 0.0, 0.0);
             if (rtgiVolumeFieldReady())
             {
-                // 🔴 体场分支：烘焙最终场 F_k 已经是**总场**（含直接光/环境/天空 + 多弹射），
-                // 所以命中面出射只能做 Lambert 的 E/π·albedo，不能再叠 `rtgiHitRadiance`
-                // 或 `irradianceSH*envIntensity`（那是直接光/环境双计）。场返回辐照度 E
-                // （`rtgiVolumeFieldIrradiance` 契约），`lambertOutgoing` 是 π 的唯一换算入口。
-                // 坐标：hitRender 在渲染相对空间，与 `rtgiVolumeFieldUvw` 吃的 P 同空间。
-                const float3 E_field = rtgiVolumeFieldIrradiance(hitRender, hitNrm);
-                L = lambertOutgoing(E_field, diffuseBase);
+                // 体场存的是入射辐亮度场（天空可见性 + 弹射间接光），**不含**命中点处的
+                // 点光/太阳直接光 ⟹ 把 E_field 当环境辐照度交给共享 rtgiHitRadiance，
+                // 再把直接光（灯数组/头单灯）与自发光灯具辐照度加回来并统一除 π；只做
+                // E/π 会漏掉整层直接光。坐标：hitRender 在渲染相对空间，与
+                // `rtgiVolumeFieldUvw` 吃的 P 同空间。
+                const float3 E_field = rtgiVolumeFieldIrradiance(hitRender, hitNrm) + E_emissive;
+                RestirInitLightVisibility visibility;
+                L = rtgiHitRadiance<RestirInitLightVisibility>(diffuseBase, hitNrm, hitRender,
+                    sharedLight.direction, sharedLight.color, ambientTerm, E_field, visibility);
             }
             else
             {
                 // 场未就绪（未烘焙 / 设备不支持 RGBA32F 线性过滤）：逐字保留旧路径
                 // （未遮挡全局 SH 环境 + 直接光 + ambient），不回归回落臂逐位行为。
-                L = rtgiHitRadiance(diffuseBase, hitNrm, hitRender,
+                RestirInitLightVisibility visibility;
+                L = rtgiHitRadiance<RestirInitLightVisibility>(diffuseBase, hitNrm, hitRender,
                     sharedLight.direction, sharedLight.color, ambientTerm,
-                    irradianceSH(hitNrm) * envIntensity);
+                    irradianceSH(hitNrm) * envIntensity + E_emissive, visibility);
             }
         }
         else
@@ -457,6 +534,7 @@ void main(uint3 tid : SV_DispatchThreadID)
                 g_skyBase, g_skyCells);
             if (cell != kSkyLocateMiss)
             {
+                // 天空表建表时已乘一次 envIntensity（单一收敛点）；这里直接用，不得再乘。
                 const RtgiSkyCell sc = g_skyCells[cell];
                 L = float3(sc.meanR, sc.meanG, sc.meanB);
             }

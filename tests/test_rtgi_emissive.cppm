@@ -10,6 +10,7 @@ export module test_rtgi_emissive;
  */
 import rlstd;
 import rtgi_emissive_bake;  // buildEmissiveSamples / RtgiEmissiveSample
+import rtgi_fixture_light;  // buildEmissiveFixtureLight / RtgiEmissiveFixtureLight
 import model_types_generated;  // ModelVertex
 import frame_draw_list;
 import scene_context;
@@ -25,9 +26,21 @@ ModelVertex pv(float x, float y, float z) {
 	return v;
 }
 
+ModelVertex puv(float x, float y, float z, float u, float v) {
+	ModelVertex out = pv(x, y, z);
+	out.uv = glm::vec2{u, v};
+	return out;
+}
+
 std::vector<ModelVertex> rect2x1() {
 	return {pv(0, 0, 0), pv(2, 0, 0), pv(2, 1, 0),
 		pv(0, 0, 0), pv(2, 1, 0), pv(0, 1, 0)};
+}
+
+/** UV 铺满 [0,1]² 的 2×1 矩形（uv 插值测试用；x∈[0,2], y∈[0,1]）。 */
+std::vector<ModelVertex> rectUv() {
+	return {puv(0, 0, 0, 0, 0), puv(2, 0, 0, 1, 0), puv(2, 1, 0, 1, 1),
+		puv(0, 0, 0, 0, 0), puv(2, 1, 0, 1, 1), puv(0, 1, 0, 0, 1)};
 }
 
 }  // namespace
@@ -91,6 +104,124 @@ TEST_CASE("emissive samples：空/非三角/无自发光/零样本/退化 = 空�
 	CHECK(buildEmissiveSamples(verts, ident, zero, glm::vec3{1.0f}, 0).empty());
 	const std::vector<ModelVertex> flat = {pv(0, 0, 0), pv(1, 0, 0), pv(2, 0, 0)};
 	CHECK(buildEmissiveSamples(flat, ident, zero, glm::vec3{1.0f}, 4).empty());
+}
+
+TEST_CASE("emissive samples：emissiveTexture 双线性采样 sRGB→线性后乘因子；无纹理=白色回落") {
+	const auto verts = rectUv();
+	const glm::dmat4 ident = glm::dmat4(1.0);
+	const glm::dvec3 zero{0.0};
+	const glm::vec3 factor{2.0f, 1.0f, 0.5f};
+	// 2×2 均匀 128 灰（sRGB）：每个样本应恰为 factor × linear(128/255)。
+	std::vector<uint8_t> gray(2u * 2u * 4u);
+	for (size_t i = 0; i < gray.size(); i += 4u) {
+		gray[i] = 128u;
+		gray[i + 1] = 128u;
+		gray[i + 2] = 128u;
+		gray[i + 3] = 255u;
+	}
+	const RtgiEmissiveTextureView grayView{gray.data(), 2u, 2u, false};
+	const auto textured = buildEmissiveSamples(verts, ident, zero, factor, 8u, grayView);
+	const auto plain = buildEmissiveSamples(verts, ident, zero, factor, 8u);
+	REQUIRE(textured.size() == 8u);
+	REQUIRE(plain.size() == 8u);
+	const float lin128 = 0.2158605f;  // IEC 61966-2-1 逆 EOTF of 128/255
+	for (size_t i = 0; i < textured.size(); ++i) {
+		CHECK(textured[i].colorR == doctest::Approx(factor.r * lin128));
+		CHECK(textured[i].colorG == doctest::Approx(factor.g * lin128));
+		CHECK(textured[i].colorB == doctest::Approx(factor.b * lin128));
+		// 阳性锚：纹理采样确实乘进来了（不是与无纹理路径同值）。
+		CHECK(textured[i].colorR < plain[i].colorR);
+		CHECK(textured[i].posX == plain[i].posX);
+		CHECK(textured[i].area == doctest::Approx(plain[i].area));
+	}
+	// 空/坏纹理视图 = 白回落（与无纹理逐位同）。
+	const RtgiEmissiveTextureView emptyView{};
+	const auto fallback = buildEmissiveSamples(verts, ident, zero, factor, 8u, emptyView);
+	REQUIRE(fallback.size() == plain.size());
+	for (size_t i = 0; i < fallback.size(); ++i) {
+		CHECK(fallback[i].colorR == plain[i].colorR);
+		CHECK(fallback[i].colorG == plain[i].colorG);
+		CHECK(fallback[i].colorB == plain[i].colorB);
+	}
+}
+
+TEST_CASE("emissive samples：非均匀贴图产生明暗样本；clamp vs repeat 采样边界可区分") {
+	const auto verts = rectUv();
+	const glm::dmat4 ident = glm::dmat4(1.0);
+	const glm::dvec3 zero{0.0};
+	const glm::vec3 factor{1.0f, 1.0f, 1.0f};
+	// 2×1：左黑右白（sRGB）。UV 铺满 → 样本必须同时有暗与亮，不能退化成均值常数。
+	std::vector<uint8_t> half{0u, 0u, 0u, 255u, 255u, 255u, 255u, 255u};
+	const RtgiEmissiveTextureView halfView{half.data(), 2u, 1u, true};
+	const auto s = buildEmissiveSamples(verts, ident, zero, factor, 16u, halfView);
+	REQUIRE(s.size() == 16u);
+	float mn = 1e9f, mx = -1.0f;
+	for (const auto& e : s) {
+		mn = std::min(mn, e.colorR);
+		mx = std::max(mx, e.colorR);
+	}
+	CHECK(mn < 0.05f);   // 黑侧样本
+	CHECK(mx > 0.90f);   // 白侧样本
+	CHECK(mx - mn > 0.80f);
+	// 采样确定性：同输入再跑逐位同值。
+	const auto again = buildEmissiveSamples(verts, ident, zero, factor, 16u, halfView);
+	REQUIRE(again.size() == s.size());
+	for (size_t i = 0; i < s.size(); ++i) {
+		CHECK(s[i].colorR == again[i].colorR);
+		CHECK(s[i].posX == again[i].posX);
+	}
+	// clamp：UV 在 [1,2] 区间（超出右边界）被钳在右列白像素；repeat 会环绕到左黑，
+	// 因此 clamp 全亮而 repeat 同时含暗——两种语义在数值上可区分。
+	std::vector<ModelVertex> over = {puv(0, 0, 0, 1, 0), puv(2, 0, 0, 2, 0), puv(2, 1, 0, 2, 1),
+		puv(0, 0, 0, 1, 0), puv(2, 1, 0, 2, 1), puv(0, 1, 0, 1, 1)};
+	const RtgiEmissiveTextureView clampV{half.data(), 2u, 1u, true};
+	const RtgiEmissiveTextureView repeatV{half.data(), 2u, 1u, false};
+	const auto clamped = buildEmissiveSamples(over, ident, zero, factor, 16u, clampV);
+	const auto repeated = buildEmissiveSamples(over, ident, zero, factor, 16u, repeatV);
+	REQUIRE(clamped.size() == 16u);
+	REQUIRE(repeated.size() == 16u);
+	float repMin = 1e9f;
+	for (const auto& e : clamped)
+		CHECK(e.colorR > 0.9f);  // clamp 全取右列白
+	for (const auto& e : repeated)
+		repMin = std::min(repMin, e.colorR);
+	CHECK(repMin < 0.5f);  // repeat 绕回左列黑（clamp 全白，两者可区分）
+}
+
+TEST_CASE("emissive fixture light：图元发光几何导出点光位置/通量/色度/半径（真实灯具，非手写灯位）") {
+	const auto verts = rect2x1();
+	const glm::dmat4 world = glm::translate(glm::dmat4(1.0), glm::dvec3{10.0, 20.0, 30.0});
+	const glm::vec3 color{1.0f, 0.5f, 0.25f};
+	const float lum = 0.2126f * color.r + 0.7152f * color.g + 0.0722f * color.b;
+	const auto fx = buildEmissiveFixtureLight(verts, world, color, 16u);
+	REQUIRE(fx.has_value());
+	// 2×1 矩形质心 (1, 0.5, 0) 经平移 → (11, 20.5, 30)；总发光亮度面积积分 = 2 × lum。
+	// 离散面积采样估计（非解析质心）：落在 2×1 矩形质心附近 2% 内。
+	CHECK(fx->position.x == doctest::Approx(11.0).epsilon(0.02));
+	CHECK(fx->position.y == doctest::Approx(20.5).epsilon(0.02));
+	CHECK(fx->position.z == doctest::Approx(30.0).epsilon(1e-4));
+	CHECK(fx->flux == doctest::Approx(2.0f * lum));
+	CHECK(fx->chroma.r == doctest::Approx(color.r / lum));
+	CHECK(fx->chroma.g == doctest::Approx(color.g / lum));
+	CHECK(fx->chroma.b == doctest::Approx(color.b / lum));
+	CHECK(fx->chroma.r * 0.2126f + fx->chroma.g * 0.7152f + fx->chroma.b * 0.0722f
+		== doctest::Approx(1.0f));
+	CHECK(fx->radius > 0.3f);  // 2×1 面光源的亮度加权 RMS 散布
+	// 确定性 + 零/空输入拒绝。
+	const auto again = buildEmissiveFixtureLight(verts, world, color, 16u);
+	REQUIRE(again.has_value());
+	CHECK(again->position.x == fx->position.x);
+	CHECK(again->flux == fx->flux);
+	CHECK_FALSE(buildEmissiveFixtureLight(verts, world, glm::vec3{0.0f}, 16u).has_value());
+	CHECK_FALSE(buildEmissiveFixtureLight({}, world, color, 16u).has_value());
+	// 半黑半白自发光贴图：亮度面积通量取半，色度仍为白（由实际发光像素决定）。
+	std::vector<uint8_t> half{0u, 0u, 0u, 255u, 255u, 255u, 255u, 255u};
+	const RtgiEmissiveTextureView view{half.data(), 2u, 1u, true};
+	const auto textured = buildEmissiveFixtureLight(rectUv(), glm::dmat4(1.0), glm::vec3{1.0f},
+		64u, view);
+	REQUIRE(textured.has_value());
+	CHECK(textured->flux < 1.2f);
+	CHECK(textured->flux > 0.8f);
 }
 
 TEST_CASE("rtgi.emissive_bake：scene data reservedGi0.x = 消费门，默认 +0") {

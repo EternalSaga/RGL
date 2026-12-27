@@ -99,7 +99,7 @@ std::string specularSectionShapeIssue(const RtgiBakeInput& input,
 
 /** 镜面缓存段内嵌 header 字段校验（空串 = 通过）。 */
 std::string specularSectionHeaderIssue(const RtgiBakeInput& input,
-	const RtgiSpecularCacheSection& s, uint32_t probeCount) {
+	const RtgiSpecularCacheSection& s, uint32_t diffuseProbeCount, uint32_t specProbeCount) {
 	const auto& h = s.header;
 	if (h.magic != kSceneRadianceFieldMagic)
 		return fmt::format("header magic {:#x} ≠ {:#x}", h.magic, kSceneRadianceFieldMagic);
@@ -107,14 +107,20 @@ std::string specularSectionHeaderIssue(const RtgiBakeInput& input,
 		return fmt::format("header version {} ≠ {}", h.version, kSceneRadianceFieldVersion);
 	if ((h.flags & kSceneRadianceFieldFlagSpecular) == 0u)
 		return "header flags 缺 Specular 位";
-	if (h.diffuseProbeCount != probeCount || h.specularProbeCount != probeCount)
-		return fmt::format("header probeCount 不符（diffuse={} specular={} 期望={}）",
-			h.diffuseProbeCount, h.specularProbeCount, probeCount);
+	if (h.diffuseProbeCount != diffuseProbeCount || h.specularProbeCount != specProbeCount)
+		return fmt::format("header probeCount 不符（diffuse={} specular={} 期望={}/{}）",
+			h.diffuseProbeCount, h.specularProbeCount, diffuseProbeCount, specProbeCount);
+	const RtgiGridParams specGrid = specularGridParams(input.params);
+	if (h.specularResX != specGrid.resX || h.specularResY != specGrid.resY
+		|| h.specularResZ != specGrid.resZ)
+		return fmt::format("header specularRes ({},{},{}) ≠ 期望 ({},{},{})",
+			h.specularResX, h.specularResY, h.specularResZ, specGrid.resX, specGrid.resY,
+			specGrid.resZ);
 	if (h.specularFaceSize != s.faceSize || h.specularMipCount != s.mipCount)
 		return "header specularFaceSize/MipCount 与缓存段头不符";
-	if (h.specularAtlasLayers != sceneSpecularAtlasLayers(probeCount))
+	if (h.specularAtlasLayers != sceneSpecularAtlasLayers(specProbeCount))
 		return fmt::format("header specularAtlasLayers {} ≠ {}", h.specularAtlasLayers,
-			sceneSpecularAtlasLayers(probeCount));
+			sceneSpecularAtlasLayers(specProbeCount));
 	if (h.specularAtlasProbes != s.probesPerAtlas)
 		return fmt::format("header specularAtlasProbes {} ≠ {}", h.specularAtlasProbes,
 			s.probesPerAtlas);
@@ -123,8 +129,6 @@ std::string specularSectionHeaderIssue(const RtgiBakeInput& input,
 	if (std::bit_cast<uint32_t>(h.envIntensity) != std::bit_cast<uint32_t>(input.envIntensity))
 		return fmt::format("header envIntensity {:.6g} ≠ 输入 {:.6g}", h.envIntensity,
 			input.envIntensity);
-	if (h.reserved1 != 0u || h.reserved2 != 0u || h.reserved3 != 0u)
-		return "header reserved1..3 非 0";
 	return {};
 }
 
@@ -159,9 +163,9 @@ SceneRadianceFieldHeader decodeSpecHeader(const std::vector<uint8_t>& b, size_t 
 		.units = getU32(b, off + 40),
 		.envIntensity = std::bit_cast<float>(getU32(b, off + 44)),
 		.specularAtlasProbes = getU32(b, off + 48),
-		.reserved1 = getU32(b, off + 52),
-		.reserved2 = getU32(b, off + 56),
-		.reserved3 = getU32(b, off + 60),
+		.specularResX = getU32(b, off + 52),
+		.specularResY = getU32(b, off + 56),
+		.specularResZ = getU32(b, off + 60),
 	};
 }
 
@@ -225,9 +229,9 @@ void putSpecSectionBody(std::vector<uint8_t>& out, const RtgiSpecularCacheSectio
 	putField(s.header.units);
 	putField(std::bit_cast<uint32_t>(s.header.envIntensity));
 	putField(s.header.specularAtlasProbes);
-	putField(s.header.reserved1);
-	putField(s.header.reserved2);
-	putField(s.header.reserved3);
+	putField(s.header.specularResX);
+	putField(s.header.specularResY);
+	putField(s.header.specularResZ);
 	for (const auto& pr : s.probes) {
 		putFloat(out, pr.posX);
 		putFloat(out, pr.posY);
@@ -247,14 +251,16 @@ std::string rtgiSpecularCacheSectionIssue(const RtgiBakeInput& input,
 	const RtgiSpecularCacheSection& s) {
 	if (!input.specularEnabled)
 		return "input.specularEnabled=false（不容许 specular 缓存段）";
-	const uint32_t probeCount = gridProbeCount(input.params);
-	if (probeCount == 0u)
+	const RtgiGridParams specGrid = specularGridParams(input.params);
+	const uint32_t diffuseCount = gridProbeCount(input.params);
+	const uint32_t specCount = gridProbeCount(specGrid);
+	if (diffuseCount == 0u || specCount == 0u)
 		return "网格探针数为 0（specular 缓存段无合法形状）";
-	if (auto issue = specularSectionShapeIssue(input, s, probeCount); !issue.empty())
+	if (auto issue = specularSectionShapeIssue(input, s, specCount); !issue.empty())
 		return issue;
-	if (auto issue = specularSectionHeaderIssue(input, s, probeCount); !issue.empty())
+	if (auto issue = specularSectionHeaderIssue(input, s, diffuseCount, specCount); !issue.empty())
 		return issue;
-	return specularSectionProbesIssue(s, probeCount);
+	return specularSectionProbesIssue(s, specCount);
 }
 
 /** 内部（`:cache_disk` 用）：把可选镜面缓存段编码成小端字节（present=0 也写 64B 头）。 */

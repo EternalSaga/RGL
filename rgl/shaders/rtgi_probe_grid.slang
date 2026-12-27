@@ -201,6 +201,9 @@ static const uint kRtgiMaskMaxAttempts = 8u;
 /// 被拒后下一次 `RayDesc::TMin` 的前进量（米；1 mm 级 ε，防同一交点反复命中）。
 static const float kRtgiMaskRayEpsilon = 1e-4;
 
+/// 单条射线最多穿过的透射面上界（防多层玻璃/夹层互反射环；超过按 miss/sky 处理）。
+static const uint kRtgiTransmissionMaxHits = 8u;
+
 /// UV → 最近邻整数 texel 坐标（wrap + clamp；无 sampler、无过滤，与光栅 wrap sampler
 /// 的最近邻读取同口径）。`width/height` 来自 `Texture2D::GetDimensions`。
 /// @param uv     命中的插值 UV（任意实数域；先 `frac` 环绕再乘尺寸）

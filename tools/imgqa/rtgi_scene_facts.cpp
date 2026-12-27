@@ -23,8 +23,10 @@
 
 #include <cctype>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -35,9 +37,14 @@
 // `just tools-check` 实测红在这里。这里直接吃 `loadSceneConfig` 的组合结果（含场景档），
 // 与引擎同一条访问路径；`scene.lua` 的轻量解析仍保留给环境/门参数。
 import scene_config;
+import runtime_config;  // RuntimeConfig 默认网格盒（与引擎同一真相源；tool 不抄默认数）
+import rtgi_grid_bounds;  // 网格 AABB 自动推导（与引擎共用同一份 resolve/transform）
+import asset_profile;  // sidecar `asset.aabb` 装载（build/rgl/models 副本与引擎同源）
 
 namespace RGL::imgqa {
 namespace {
+
+namespace fs = std::filesystem;
 
 
 // ── 取值器（缺键/错型 = 抛，不回落缺省；「静默回落」正是数据档严格面点名的藏笔误形态）──
@@ -420,13 +427,94 @@ void loadConfigGates(const std::string& configDir, const LuaValue& runtimeRoot,
         readOptionalBool(parseLuaFile(diagPath), "rpc", "diagnostics.lua", facts.rpc);
 }
 
-/// `rtgi.grid` 子表 → RtgiGridParams。三种形态三种行为（决定 F 的字面兑现）：
-///  · 缺 `rtgi` / 缺 `grid` / **`grid = {}` 空表** = present false，**不炸**。空表是交付配置
-///    （configs/runtime.lua）的写法，意思是"全部用 RuntimeConfig 成员默认值"——默认值的唯一
-///    真相源在引擎侧，闭式侧**不许抄一份**（抄了就是第二个来源，引擎改默认值它静默漂）。
-///    所以本仪器（rtgi-grid）遇到 present false 自己抛"配置里没写"，而不是替它补默认值。
-///  · 子表在场但键缺/键坏 = 抛（写了半截 = 手误，与"没写"是两件事）。
-void loadGridParams(const std::string& configDir, RtgiSceneFacts& facts)
+/// 网格 res / rays_per_probe 读取与值域校验（`rtgi.grid` 必填两键）。
+void loadGridShape(const LuaValue& grid, RtgiGridParams& g, const char* file)
+{
+    double res[3] = {0, 0, 0};
+    readVec3Required(grid, "res", res, file);
+    for (int i = 0; i < 3; ++i) {
+        if (res[i] != std::floor(res[i]) || res[i] < 2.0 || res[i] > 4096.0)
+            throw std::runtime_error(std::string(file)
+                + ": rtgi.grid.res 每维必须是 [2,4096] 的整数（含两端点格点阵）");
+        g.res[i] = static_cast<uint32_t>(res[i]);
+    }
+    const double rays = needNum(grid, "rays_per_probe", file);
+    if (rays != std::floor(rays) || rays < 1.0 || rays > 1048576.0)
+        throw std::runtime_error(std::string(file)
+            + ": rtgi.grid.rays_per_probe 必须是 [1,2^20] 的整数");
+    g.raysPerProbe = static_cast<uint32_t>(rays);
+}
+
+/// 读取场景模型实体的 sidecar `asset.aabb`（build/rgl/models 与引擎实际装载副本同源）。
+std::vector<RtgiGridAssetBounds> loadGridAssetBounds(
+    const std::vector<SceneEntityDesc>& entities)
+{
+    std::vector<RtgiGridAssetBounds> assetBounds;
+    std::set<std::string> seen;
+    for (const auto& e : entities) {
+        if (e.type != "model" || !seen.insert(e.file).second)
+            continue;
+        const fs::path modelPath = fs::path(e.file).is_absolute()
+            ? fs::path(e.file) : fs::path(buildRglDir()) / e.file;
+        const fs::path sidecar = sidecarPathFor(modelPath.string());
+        std::error_code ec;
+        if (!fs::exists(sidecar, ec) || ec)
+            continue;
+        auto profile = loadAssetProfile(sidecar.string());
+        if (!profile)
+            throw std::runtime_error("rtgi-grid: sidecar " + sidecar.string()
+                + " 解析失败: " + profile.error().message);
+        if (!*profile || !(*profile)->asset.aabb)
+            continue;
+        assetBounds.push_back(RtgiGridAssetBounds{
+            .file = e.file, .aabb = *(*profile)->asset.aabb,
+            .unitScale = (*profile)->asset.unitScale});
+    }
+    return assetBounds;
+}
+
+/// 有效网格 AABB：显式成对键 > 资产推导（+padding）> RuntimeConfig 默认（与引擎同一规则）。
+void loadGridAabb(const LuaValue& grid, const std::vector<SceneEntityDesc>& entities,
+    RtgiSceneFacts& facts, const char* file)
+{
+    RtgiGridParams& g = facts.grid;
+    const bool hasMin = grid.find("aabb_min") != nullptr;
+    const bool hasMax = grid.find("aabb_max") != nullptr;
+    double explicitMin[3] = {0, 0, 0};
+    double explicitMax[3] = {0, 0, 0};
+    if (hasMin)
+        readVec3Required(grid, "aabb_min", explicitMin, file);
+    if (hasMax)
+        readVec3Required(grid, "aabb_max", explicitMax, file);
+    const RuntimeConfig defaults;
+    const std::array<double, 3> minIn{
+        hasMin ? explicitMin[0] : defaults.rtgiGridAabbMin[0],
+        hasMin ? explicitMin[1] : defaults.rtgiGridAabbMin[1],
+        hasMin ? explicitMin[2] : defaults.rtgiGridAabbMin[2]};
+    const std::array<double, 3> maxIn{
+        hasMax ? explicitMax[0] : defaults.rtgiGridAabbMax[0],
+        hasMax ? explicitMax[1] : defaults.rtgiGridAabbMax[1],
+        hasMax ? explicitMax[2] : defaults.rtgiGridAabbMax[2]};
+    const std::array<uint32_t, 3> configuredRes{g.res[0], g.res[1], g.res[2]};
+    auto resolved = resolveRtgiGridBounds(hasMin, hasMax, minIn, maxIn, entities,
+        loadGridAssetBounds(entities), configuredRes);
+    if (!resolved)
+        throw std::runtime_error("rtgi-grid: " + resolved.error());
+    g.aabbExplicit = resolved->source == RtgiGridBoundsSource::Explicit;
+    for (int i = 0; i < 3; ++i) {
+        g.aabbMin[i] = resolved->aabb.min[i];
+        g.aabbMax[i] = resolved->aabb.max[i];
+        g.res[i] = resolved->res[i];
+        if (!(g.aabbMax[i] > g.aabbMin[i]))
+            throw std::runtime_error(std::string(file)
+                + ": rtgi.grid.aabb_max 必须逐分量 > aabb_min");
+    }
+}
+
+/// `rtgi.grid` 子表 → RtgiGridParams（有效 AABB 口径）。
+/// 缺 `rtgi`/`grid`/空表 = present false；成对显式 AABB 原样使用；缺失则从资产 sidecar 推导。
+void loadGridParams(const std::string& configDir,
+    const std::vector<SceneEntityDesc>& entities, RtgiSceneFacts& facts)
 {
     const char* file = "runtime.lua";
     const LuaValue root = parseLuaFile(configDir + "/runtime.lua");
@@ -438,34 +526,17 @@ void loadGridParams(const std::string& configDir, RtgiSceneFacts& facts)
         return;
     if (grid->names.empty() && grid->items.empty())
         return;  // 空表 = "用引擎默认"，见上
-    RtgiGridParams& g = facts.grid;
-    g.present = true;
-    readVec3Required(*grid, "aabb_min", g.aabbMin, file);
-    readVec3Required(*grid, "aabb_max", g.aabbMax, file);
-    double res[3] = {0, 0, 0};
-    readVec3Required(*grid, "res", res, file);
-    for (int i = 0; i < 3; ++i) {
-        if (res[i] != std::floor(res[i]) || res[i] < 2.0 || res[i] > 4096.0)
-            throw std::runtime_error(std::string(file)
-                + ": rtgi.grid.res 每维必须是 [2,4096] 的整数（含两端点格点阵）");
-        g.res[i] = static_cast<uint32_t>(res[i]);
-    }
-    const double rays = needNum(*grid, "rays_per_probe", file);
-    if (rays != std::floor(rays) || rays < 1.0 || rays > 1048576.0)
-        throw std::runtime_error(std::string(file)
-            + ": rtgi.grid.rays_per_probe 必须是 [1,2^20] 的整数");
-    g.raysPerProbe = static_cast<uint32_t>(rays);
-    for (int i = 0; i < 3; ++i)
-        if (!(g.aabbMax[i] > g.aabbMin[i]))
-            throw std::runtime_error(std::string(file)
-                + ": rtgi.grid.aabb_max 必须逐分量 > aabb_min");
+    facts.grid.present = true;
+    loadGridShape(*grid, facts.grid, file);
+    loadGridAabb(*grid, entities, facts, file);
 }
 
 /// 按生效场景档装 entities：声明 shader_playground 的交付配置读 playground.lua 当前 profile
 /// 的 scene_profile；未声明的 qa 目录回落 scene.lua（与引擎启动投影同一条规则）。有生效档 =
 /// 走引擎组合链；没有 = 保留原来的严格 Lua 解析（坏数据用例依赖它的严格面）。
 void loadEntitiesFromConfig(const std::string& configDir, const LuaValue& sceneRoot,
-    const std::vector<LoadedPreset>& presets, RtgiSceneFacts& facts)
+    const std::vector<LoadedPreset>& presets, RtgiSceneFacts& facts,
+    std::vector<SceneEntityDesc>& entitiesOut)
 {
     const std::string effectiveProfile = deliveryEffectiveSceneProfileName(configDir);
     if (effectiveProfile.empty() && sceneRoot.find("scene_profile") == nullptr) {
@@ -478,6 +549,7 @@ void loadEntitiesFromConfig(const std::string& configDir, const LuaValue& sceneR
     if (!composed)
         throw std::runtime_error("scene.lua: " + composed.error().message);
     loadEntitiesComposed(composed->entities, presets, facts);
+    entitiesOut = composed->entities;
 }
 
 RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
@@ -489,7 +561,8 @@ RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
         : presetPathOverride;
     const std::vector<LoadedPreset> presets = loadPresets(presetPath);
     const LuaValue sceneRoot = parseLuaFile(configDir + "/scene.lua");
-    loadEntitiesFromConfig(configDir, sceneRoot, presets, facts);
+    std::vector<SceneEntityDesc> entities;
+    loadEntitiesFromConfig(configDir, sceneRoot, presets, facts, entities);
     // 债-172：environment.hdr（缺段 = 无环境 ⟹ 天空判据点名"无天空可判"）
     if (const auto* envT = sceneRoot.find("environment"); envT != nullptr)
         if (const auto* hdr = envT->find("hdr");
@@ -508,7 +581,7 @@ RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
         facts.cameraFovPresent = true;
         facts.cameraFovDegrees = fov->number;
     }
-    loadGridParams(configDir, facts);
+    loadGridParams(configDir, entities, facts);
     loadConfigGates(configDir, parseLuaFile(configDir + "/runtime.lua"), sceneRoot, facts);
     return facts;
 }

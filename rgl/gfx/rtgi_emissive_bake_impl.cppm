@@ -293,26 +293,87 @@ glm::vec3 emissiveToRt(const glm::dmat4& world, const glm::dvec3& rtOrigin,
 	return glm::vec3{static_cast<float>(w.x), static_cast<float>(w.y), static_cast<float>(w.z)};
 }
 
-/** 一个世界空间三角形 + 面积（double 累加用）。 */
+/** 一个世界空间三角形 + 面积 + 顶点 UV（double 累加用）。 */
 struct EmissiveTri {
 	glm::vec3 a{0.0f}, b{0.0f}, c{0.0f};
+	glm::vec2 ua{0.0f}, ub{0.0f}, uc{0.0f};
 	double area = 0.0;
 };
 
-/** 读取第 t 个三角的世界空间顶点并算面积。 */
+/** 读取第 t 个三角的世界空间顶点/UV 并算面积。 */
 EmissiveTri readEmissiveTri(std::span<const ModelVertex> vertices, size_t t,
 	const glm::dmat4& world, const glm::dvec3& rtOrigin) {
 	EmissiveTri tri;
 	tri.a = emissiveToRt(world, rtOrigin, vertices[3 * t].position);
 	tri.b = emissiveToRt(world, rtOrigin, vertices[3 * t + 1].position);
 	tri.c = emissiveToRt(world, rtOrigin, vertices[3 * t + 2].position);
+	tri.ua = vertices[3 * t].uv;
+	tri.ub = vertices[3 * t + 1].uv;
+	tri.uc = vertices[3 * t + 2].uv;
 	tri.area = 0.5 * static_cast<double>(glm::length(glm::cross(tri.b - tri.a, tri.c - tri.a)));
 	return tri;
 }
 
+/** sRGB 8-bit → 线性浮点（IEC 61966-2-1 逆 EOTF；与硬件 sRGB 采样的语义一致）。 */
+float emissiveSrgbToLinear(uint8_t v) {
+	const float c = static_cast<float>(v) / 255.0f;
+	return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+/** 环绕/钳制纹理坐标到 [0, dim)。 */
+int emissiveWrapTexel(int i, int dim, bool clamp) {
+	if (clamp)
+		return std::clamp(i, 0, dim - 1);
+	const int m = i % dim;
+	return m < 0 ? m + dim : m;
+}
+
+/** 读取一个 texel 的线性 RGB（RGBA8 sRGB 解码后）。 */
+glm::vec3 emissiveTexelLinear(const RtgiEmissiveTextureView& tex, int x, int y) {
+	const int xi = emissiveWrapTexel(x, static_cast<int>(tex.width), tex.clamp);
+	const int yi = emissiveWrapTexel(y, static_cast<int>(tex.height), tex.clamp);
+	const uint8_t* p = tex.rgba + (static_cast<size_t>(yi) * tex.width + xi) * 4u;
+	return glm::vec3{emissiveSrgbToLinear(p[0]), emissiveSrgbToLinear(p[1]),
+		emissiveSrgbToLinear(p[2])};
+}
+
+/** 双线性采样自发光贴图（sRGB→线性），无纹理返回白 (1,1,1)。 */
+glm::vec3 emissiveTextureSample(const RtgiEmissiveTextureView& tex, glm::vec2 uv) {
+	if (tex.rgba == nullptr || tex.width == 0u || tex.height == 0u)
+		return glm::vec3{1.0f};
+	const float w = static_cast<float>(tex.width);
+	const float h = static_cast<float>(tex.height);
+	// 归一化 UV 以 texel 中心为采样中心；repeat 时 fract 后再减 0.5。
+	float u = uv.x;
+	float v = uv.y;
+	if (tex.clamp) {
+		u = std::clamp(u, 0.0f, 1.0f);
+		v = std::clamp(v, 0.0f, 1.0f);
+	} else {
+		u = u - std::floor(u);
+		v = v - std::floor(v);
+	}
+	const float fx = u * w - 0.5f;
+	const float fy = v * h - 0.5f;
+	const float x0f = std::floor(fx);
+	const float y0f = std::floor(fy);
+	const float tx = fx - x0f;
+	const float ty = fy - y0f;
+	const int x0 = static_cast<int>(x0f);
+	const int y0 = static_cast<int>(y0f);
+	const glm::vec3 c00 = emissiveTexelLinear(tex, x0, y0);
+	const glm::vec3 c10 = emissiveTexelLinear(tex, x0 + 1, y0);
+	const glm::vec3 c01 = emissiveTexelLinear(tex, x0, y0 + 1);
+	const glm::vec3 c11 = emissiveTexelLinear(tex, x0 + 1, y0 + 1);
+	const glm::vec3 cx0 = c00 * (1.0f - tx) + c10 * tx;
+	const glm::vec3 cx1 = c01 * (1.0f - tx) + c11 * tx;
+	return cx0 * (1.0f - ty) + cx1 * ty;
+}
+
 /** 在一枚三角形上按确定性低差异重心坐标取点，产出该样本记录。 */
 RtgiEmissiveSample makeEmissiveTriangleSample(const EmissiveTri& tri, uint32_t k,
-	double total, uint32_t count, const glm::vec3& emissive) {
+	double total, uint32_t count, const glm::vec3& emissive,
+	const RtgiEmissiveTextureView& texture) {
 	const double r1 = std::fmod(0.5 + static_cast<double>(k) * 0.7548776662466927, 1.0);
 	const double r2 = std::fmod(0.5 + static_cast<double>(k) * 0.5698402909980532, 1.0);
 	const double su = std::sqrt(r1);
@@ -320,10 +381,14 @@ RtgiEmissiveSample makeEmissiveTriangleSample(const EmissiveTri& tri, uint32_t k
 	const glm::dvec3 p = glm::dvec3{tri.a} * b0 + glm::dvec3{tri.b} * b1
 		+ glm::dvec3{tri.c} * b2;
 	const glm::vec3 n = glm::normalize(glm::cross(tri.b - tri.a, tri.c - tri.a));
+	const glm::vec2 uv = glm::vec2{tri.ua} * static_cast<float>(b0)
+		+ glm::vec2{tri.ub} * static_cast<float>(b1)
+		+ glm::vec2{tri.uc} * static_cast<float>(b2);
+	const glm::vec3 emitted = emissive * emissiveTextureSample(texture, uv);
 	return RtgiEmissiveSample{
 		.posX = static_cast<float>(p.x), .posY = static_cast<float>(p.y),
 		.posZ = static_cast<float>(p.z), .normalX = n.x, .normalY = n.y, .normalZ = n.z,
-		.colorR = emissive.r, .colorG = emissive.g, .colorB = emissive.b,
+		.colorR = emitted.r, .colorG = emitted.g, .colorB = emitted.b,
 		.area = static_cast<float>(total / static_cast<double>(count))};
 }
 
@@ -331,7 +396,7 @@ RtgiEmissiveSample makeEmissiveTriangleSample(const EmissiveTri& tri, uint32_t k
 
 std::vector<RtgiEmissiveSample> buildEmissiveSamples(std::span<const ModelVertex> vertices,
 	const glm::dmat4& world, const glm::dvec3& rtOrigin, const glm::vec3& emissive,
-	uint32_t maxSamples) {
+	uint32_t maxSamples, const RtgiEmissiveTextureView& texture) {
 	if (vertices.size() < 3 || (vertices.size() % 3) != 0 || maxSamples == 0)
 		return {};
 	if (!glm::any(glm::greaterThan(emissive, glm::vec3(0.0f))))
@@ -360,7 +425,8 @@ std::vector<RtgiEmissiveSample> buildEmissiveSamples(std::span<const ModelVertex
 		}
 		if (current.area <= 0.0)
 			continue;
-		out.push_back(makeEmissiveTriangleSample(current, k, total, maxSamples, emissive));
+		out.push_back(makeEmissiveTriangleSample(current, k, total, maxSamples, emissive,
+			texture));
 	}
 	return out;
 }

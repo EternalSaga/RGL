@@ -129,11 +129,11 @@ std::expected<std::vector<float>, Error> traceFieldRound(const FieldRoundTargets
 		.sunDirection = input.sunDirection,
 		.sunColor = input.sunColor,
 		.ambient = input.ambient,
-		.envIntensity = input.envIntensity,
 		.fieldIteration = iteration,
 		.fieldOrigin = glm::vec3(input.params.aabbMin),
 		.fieldExtent = glm::vec3(extent),
 		.fieldRes = glm::uvec3(input.params.resX, input.params.resY, input.params.resZ),
+		.probeBase = 0u,
 	};
 	cmd.pushDataEXT(vk::PushDataInfoEXT(0, vk::HostAddressRangeConstEXT(&push, sizeof(push))));
 	cmd.dispatch((probeCount + 63u) / 64u, 1, 1);

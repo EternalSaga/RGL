@@ -227,8 +227,8 @@ TEST_CASE("scene_profile：applySceneProfile 直接调用（跳过后不泄漏 p
 	CHECK(*cfg.sceneCamera->mode == "trackball");
 	// applySceneProfile 是纯合并：没有 sceneProfileName 也不该凭空造一个
 	CHECK(cfg.sceneProfileName.empty());
-	// 键表 = 七个顶层键（与解析白名单同源）
-	CHECK(sceneProfileKnownKeys().size() == 7);
+	// 键表 = 九个顶层键（与解析白名单同源；含 emissive_fixture_lights / rtgi_emissive_scale）
+	CHECK(sceneProfileKnownKeys().size() == 9);
 }
 
 TEST_CASE("scene_profile：cell_map 路径键（缺省 data/cell_map.lua；合法相对路径覆盖；危险路径拒绝）") {
@@ -568,16 +568,44 @@ TEST_CASE("scene_profile：出厂 configs/scenes/*.lua 解析干净且事实对�
 	REQUIRE(in.has_value());
 	REQUIRE(in->entities.size() == 1);
 	CHECK(in->entities[0].file == "models/bistro_interior_wine.glb");
-	REQUIRE(in->pointLights.size() == 2);
-	for (const auto& light : in->pointLights) {
-		CHECK(light.type == 1u);
-		CHECK(light.intensity > 0.0f);
-		CHECK(light.range > 0.0f);
-	}
+	// 2026-12-27：合成点光全部移除——室内走场景真实自发光灯具（emissive 烘焙）+
+	// 窗外天光；场景档不得再声明点光（`lights` 段缺省 = 不覆盖 sidecar 主光）。
+	CHECK(in->pointLights.empty());
+	// 2026-12-27：真实发光图元自动导出点光 + 多 SSP 光追阴影；场景档开启并把本场景
+	// 自发光辐射亮度倍率压到 600（global runtime 1500 不变，exterior 锚不受影响）。
+	REQUIRE(in->emissiveFixtureLights.has_value());
+	CHECK(*in->emissiveFixtureLights == true);
+	REQUIRE(in->rtgiEmissiveScale.has_value());
+	CHECK(*in->rtgiEmissiveScale == doctest::Approx(600.0f));
 	REQUIRE(in->spin.has_value());
 	CHECK(*in->spin == false);
 	REQUIRE(in->camera.has_value());
 	CHECK(in->camera->mode == std::optional<std::string>{"fps"});
+}
+
+TEST_CASE("scene_profile：emissive_fixture_lights / rtgi_emissive_scale 解析、合并与拒绝") {
+	TempProfileRoot t("emissive_profile");
+	t.writeScene("return { scene_profile = \"p\" }\n");
+	t.writeProfile("p", R"lua(return {
+  entities = { { type = "model", file = "models/m.glb" } },
+  emissive_fixture_lights = true,
+  rtgi_emissive_scale = 600.0,
+})lua");
+	auto cfg = loadSceneConfig(t.scenePath());
+	REQUIRE(cfg.has_value());
+	CHECK(cfg->emissiveFixtureLights == true);
+	REQUIRE(cfg->rtgiEmissiveScale.has_value());
+	CHECK(*cfg->rtgiEmissiveScale == doctest::Approx(600.0f));
+	for (const char* bad : {
+		"return { entities = { { type = \"model\", file = \"models/m.glb\" } }, emissive_fixture_lights = 1 }",
+		"return { entities = { { type = \"model\", file = \"models/m.glb\" } }, rtgi_emissive_scale = -1 }",
+		"return { entities = { { type = \"model\", file = \"models/m.glb\" } }, rtgi_emissive_scale = \"600\" }",
+	}) {
+		TempProfileRoot bt("emissive_bad");
+		bt.writeScene("return { scene_profile = \"p\" }\n");
+		bt.writeProfile("p", bad);
+		CHECK_FALSE(loadSceneConfig(bt.scenePath()).has_value());
+	}
 }
 
 // ── ⑥ 机位等价：写进 camera.lua 与写进场景档 → Camera 全字段逐位相同 ────────────

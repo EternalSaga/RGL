@@ -40,8 +40,8 @@ module;
  *
  * ## 变异红线声明（哪个变异让我红）
  *
- *  M1 `scene_radiance_field.slang::sceneRadianceFieldUvw` 的 `res - 1.0` 改成 `res`
- *     → 设备探针 uvw 槽红（区间内 case 期望非半格值）。
+ *  M1 `scene_radiance_field.slang::sceneRadianceFieldUvw` 的 `saturate` 去掉或除以错量
+ *     → 设备探针 uvw 槽红（边界与区间内 case 期望漂）。
  *  M2 `sceneRadianceFieldTap` 的 x/y 权重对调（w100 ↔ w010 交换）
  *     → 设备探针权重槽红（res=(8,4,2) 的混合 case）。
  *  M3 `kSceneRadianceFieldFlagSunInSkySH` 的 32u 改成 33u → 源树常量用例红。
@@ -210,7 +210,7 @@ TEST_CASE("SceneRadianceField 头部/探针：全 4B 标量、字段逐名且无
     const char* headerFields[] = {"magic", "version", "flags", "bounceCount",
         "diffuseProbeCount", "specularProbeCount", "specularFaceSize", "specularMipCount",
         "specularAtlasLayers", "skyFallbackMode", "units", "envIntensity", "specularAtlasProbes",
-        "reserved1", "reserved2", "reserved3"};
+        "specularResX", "specularResY", "specularResZ"};
     for (const char* f : headerFields)
         CHECK_MESSAGE(countAll(header, std::string(f) + ";") == 1, "头部字段 `" << f << "` 不在场");
     // 16 个字段 = 16 个分号：多一个 = 有人加了字段却没进 schema/测试。
@@ -247,7 +247,7 @@ TEST_CASE("SceneRadianceField 常量锚点：与 schema/生成物同一组手写
 
     const std::map<std::string, uint32_t> want{
         {"kSceneRadianceFieldMagic", 0x31465253u},  // 'SRF1' 小端
-        {"kSceneRadianceFieldVersion", 3u},
+        {"kSceneRadianceFieldVersion", 4u},
         {"kSceneSpecularCubeFaceCount", 6u},
         {"kSceneRadianceFieldFlagDiffuse", 1u << 0},
         {"kSceneRadianceFieldFlagSpecular", 1u << 1},
@@ -278,8 +278,8 @@ TEST_CASE("SceneRadianceField uvw 与 rtgi_volume_field 的坐标口径逐字同
     const std::string volume = readShader("rtgi_volume_field.slang");
     REQUIRE_MESSAGE(!field.empty(), "读不到 scene_radiance_field.slang");
     REQUIRE_MESSAGE(!volume.empty(), "读不到 rtgi_volume_field.slang");
-    // 坐标换算的唯一闭式：改一处必须两处同改（语义另由设备探针验）。
-    const std::string expr = "(t * (res - float3(1.0, 1.0, 1.0)) + float3(0.5, 0.5, 0.5)) / res";
+    // 坐标换算的唯一闭式：探针在格单元中心，归一化世界坐标直接是采样坐标。
+    const std::string expr = "saturate((P - origin) / max(extent, float3(1e-6, 1e-6, 1e-6)))";
     CHECK(countAll(stripComments(field), expr) == 1);
     CHECK(countAll(stripComments(volume), expr) == 1);
 }
@@ -302,9 +302,9 @@ TEST_CASE("SceneRadianceField 生成物：sizeof/offsetof 与手算闭式一致"
     CHECK(offsetof(SceneRadianceFieldHeader, units) == 40);
     CHECK(offsetof(SceneRadianceFieldHeader, envIntensity) == 44);
     CHECK(offsetof(SceneRadianceFieldHeader, specularAtlasProbes) == 48);
-    CHECK(offsetof(SceneRadianceFieldHeader, reserved1) == 52);
-    CHECK(offsetof(SceneRadianceFieldHeader, reserved2) == 56);
-    CHECK(offsetof(SceneRadianceFieldHeader, reserved3) == 60);
+    CHECK(offsetof(SceneRadianceFieldHeader, specularResX) == 52);
+    CHECK(offsetof(SceneRadianceFieldHeader, specularResY) == 56);
+    CHECK(offsetof(SceneRadianceFieldHeader, specularResZ) == 60);
 
     // 镜面探针 = 8 个 4B 标量 → 32B。
     CHECK(sizeof(SceneSpecularProbe) == 32);
@@ -319,7 +319,7 @@ TEST_CASE("SceneRadianceField 生成物：sizeof/offsetof 与手算闭式一致"
 
     // 生成物常量 = schema 声明；与 shader 锚点的一致性由 ① 的另一半钉住。
     CHECK(kSceneRadianceFieldMagic == 0x31465253u);
-    CHECK(kSceneRadianceFieldVersion == 3u);
+    CHECK(kSceneRadianceFieldVersion == 4u);
     CHECK(kSceneSpecularCubeFaceCount == 6u);
     CHECK(kSceneRadianceFieldFlagDiffuse == 1u);
     CHECK(kSceneRadianceFieldFlagSpecular == 2u);
@@ -364,10 +364,9 @@ void refUvw(const In& in, float out[3])
     for (int a = 0; a < 3; ++a)
     {
         const float ext = std::max(in[static_cast<size_t>(6 + a)], 1e-6f);
-        const float t = std::min(
-            std::max((in[static_cast<size_t>(a)] - in[static_cast<size_t>(3 + a)]) / ext, 0.0f), 1.0f);
-        out[a] = (t * (in[static_cast<size_t>(9 + a)] - 1.0f) + 0.5f)
-            / in[static_cast<size_t>(9 + a)];
+        out[a] = std::min(
+            std::max((in[static_cast<size_t>(a)] - in[static_cast<size_t>(3 + a)]) / ext, 0.0f),
+            1.0f);
     }
 }
 

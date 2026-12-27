@@ -2,7 +2,7 @@
 //
 // 一线程一探针：沿 CPU 侧生成并 dump 的射线（决定 B——闭式侧**重放同一批射线**，两条独立实现
 // 不许在采样格子上各错一半再对拍抵消）逐条 ray query 追刀 3 的 TLAS，命中亮度 = 命中面的
-// **出射辐亮度**（材质 albedo × 命中处实际入射光：环境 SH + 太阳 + 灯数组；`rtgiHitRadiance`
+// **出射辐亮度**（材质 albedo × 命中处实际入射光：太阳 + 灯数组 + ambient；`rtgiHitRadiance`
 // 与 ReSTIR init 共用同一份实现），按 `sh9.slang` 的基（决定 A：与 scene.slang::irradianceSH
 // 同一约定）累加 radiance 投影系数 `c_l ≈ (4π/R)·Σ L(ω_i)·Y_l(ω_i)`，写回一条 cell。
 //
@@ -20,7 +20,7 @@
 
 import rtgi_probe;       // RtgiProbeRay（与刀 4 探针同一份射线元素契约——不另造）
 import rtgi_probe_grid;  // RtgiProbeGrid* 契约类型 / skyCellOf / kSkyLocateMiss
-import rtgi_hit_path;    // C2c-1：共享命中路径（MASK 重打 / UV+tint / 静态材质表 / wet / 出射分支）
+import rtgi_hit_path;     // C2c-1：共享命中路径（MASK 重打 / UV+tint / 静态材质表 / wet / 出射分支）
 import scene;            // sh9Irradiance（辐照度卷积的唯一求值式，与 irradianceSH 同一份）
 import sh9;              // sh9Basis（SH 基函数引擎侧唯一声明点）
 import scene_radiance_field;  // W-C2b：场坐标/三线性抽头/格点下标的唯一数学（C1 契约，零 binding）
@@ -51,17 +51,25 @@ struct RtgiProbeGridPush
     float3 sunDirection;     // 主光照射方向（= 头区 SceneLight.direction，已归一化）
     float3 sunColor;         // 主光颜色 × 强度（= 头区 SceneLight.color）
     float3 ambient;          // 头区 ambient（无环境常值项）
-    float  envIntensity;     // 环境强度（= SceneEnv.intensity，天空 SH 未含它）
     // ── 多弹射 Neumann 修正段（W-C2b；`fieldIteration == 0` 时整段不读 ⟹ 基准段逐位不变）──
     uint  fieldIteration;    // 0 = 基准单弹射（现行路径）；k ≥ 1 = 第 k 轮修正（C_k = T·C_{k−1}）
     float3 fieldOrigin;      // 网格下角（RT 原点空间 = 与射线/命中点同一空间）
     float3 fieldExtent;      // 网格尺寸（米；与 fieldOrigin 同源 = RtgiGridParams）
     uint3 fieldRes;          // 每维格点数（与 probeCount 同一份参数；C1 的 tap/probeIndex 要吃它）
+    uint  probeBase;         // 分块 dispatch 的探针起点（0 = 全量；块内 tid.x 相对它加）
 };
 
 // 🔴 尺度裁决 = **米**（0.001 = 1 mm，本意如此；归一前实际是 10 cm）。判定全文与「为什么不改成 sceneRadius 比例」
 //    → `rtgi_probe.comp.slang::kProbeTMin` 那条（本族 10 枚 tMin 的权威位）。
 static const float kGridTMin = 0.1;  // 同 rtgi_probe.comp.slang 的 kProbeTMin（10cm 口径，出处在那边）
+
+// 天空可见性载荷（g_skyUnocc 尾部，逐格 2 枚 texel）：
+//   [kSkyVisPayloadIndex + 2c]     = 该格重心方向 (r,g,b)
+//   [kSkyVisPayloadIndex + 2c + 1] = 该格辐亮度 × 立体角 (r,g,b)
+// g_skyUnocc[0..8] = 天空表自身的未遮挡 SH9 投影（Σ meanRGB·Ω·Y(dir)）。
+// 每格追一根确定性可见性射线，被挡则从总项里减掉该格贡献：
+//   全封闭室内（全挡）⟹ 逐项精确相消为 0；全开天空 ⟹ 精确等于表 SH9；无随机减法方差。
+static const uint kSkyVisPayloadIndex = 9u;
 
 // C2c-1：命中路径的 8 个 binding（g_tlas/g_colors/g_hitCounter/g_instances/g_masks/
 // g_textures/g_maskStats/g_wet，号/名不变）已随共享命中路径（`rtgi_hit_path.slang`）搬走，
@@ -126,19 +134,15 @@ void writeCell(out RtgiProbeGridCell cell, float3 acc[9], float scale)
 
 // ── 多弹射 Neumann 修正段（W-C2b）────────────────────────────────────────────────────
 //
-// 基准段（fieldIteration == 0）是现行单弹射估计：命中面入射光 = **未遮挡**天空 SH × 环境强度
-// + 直接光 + ambient。它把「命中点能看见整片天空」当成事实 ⟹ 封闭室内漏天光，且与天空项
-// 可能双计（docs/渲染共享底座_plan.md §9 的 SH9 能量条、docs/ssgi_gtao_plan.md §2.3.2）。
+// 基准段（fieldIteration == 0）是现行单弹射估计：天空项由**逐格确定性可见性**给出
+// （未遮挡天空表 SH − 被挡格贡献），命中面出射 = albedo/π · (太阳 + 灯数组 + ambient)；
+// 命中面不再加未遮挡全天空 env（旧口径会让封闭室内把整片天空当局部环境光漏进来）。
 //
 // 修正段把它当一个**不动点迭代**（Neumann 级数）：
 //     F* = S + T·F*       T = 命中面 Lambert 传输（albedo/π · 场辐照度 · Y(d)）
 //                          S = 基准段的一弹射源项（天空经可见性 + 首命中直接光/ambient）
-// 基准 F0 = S + T·(E_sky·envIntensity)，所以 Jacobi 第一步是
-//     C1 = T·(F0 − E_sky·envIntensity)    （= F0 的「非天空」部分再弹一次）
-//     Ck = T·C(k−1)（k ≥ 2），  Fk = F(k−1) + Ck = S + T·F(k−1)
-// 🔴 **不写成 C1 = T·F0**：那会把天空在命中面再弹一次，迭代收敛到
-// (I−T)⁻¹·T·E_sky ≠ 0（封闭室内收敛到非零漏光），与「场里天空只经烘焙算一次」的 V9 同形判据相反。
-// T 只吃**场**在命中点的三线性辐照度，**不加**直接光 / ambient / 未遮挡天空（那三项已在 S 里）
+//     Ck = T·C(k−1)（k ≥ 1），  Fk = F(k−1) + Ck = S + T·F(k−1)
+// T 只吃**场**在命中点的三线性辐照度，**不加**直接光 / ambient / 天空（那三项已在 S 里）
 // ⟹ 每轮是纯间接光增量，不双计。
 //
 // 归一化与基准同一个 `scale = 4π/R`（均匀球面 MC 的无偏估计量）；轮数是宿主循环的 push 常量，
@@ -170,8 +174,7 @@ float3 fieldCellCoeff(RtgiProbeGridCell cell, int l)
 float3 fieldIrradianceAt(float3 P, float3 N)
 {
     const uint3 res = push.fieldRes;
-    const float3 uvw = sceneRadianceFieldUvw(P, push.fieldOrigin, push.fieldExtent,
-        float3(res));
+    const float3 uvw = sceneRadianceFieldUvw(P, push.fieldOrigin, push.fieldExtent);
     const SceneRadianceFieldTap tap = sceneRadianceFieldTap(uvw, res);
     // 角序 x 最快、z 最慢（C1 的 tap 权重与 probeIndex 同一条约定）。
     const int3 offsets[8] = { int3(0, 0, 0), int3(1, 0, 0), int3(0, 1, 0), int3(1, 1, 0),
@@ -195,7 +198,7 @@ float3 fieldIrradianceAt(float3 P, float3 N)
 [numthreads(64, 1, 1)]
 void main(uint3 tid : SV_DispatchThreadID)
 {
-    const uint probe = tid.x;
+    const uint probe = push.probeBase + tid.x;
     if (probe >= push.probeCount)
         return;
 
@@ -206,14 +209,13 @@ void main(uint3 tid : SV_DispatchThreadID)
     // (4π/R)：均匀球面 MC 的无偏归一化（∫_Ω ≈ 4π/R·Σ）。π 的字面量出处 = sh9.slang（对账钉住）。
     const float scale = 4.0 * kSh9Pi / float(push.raysPerProbe);
     float3 accSurface[9];   // **只含命中面**（判据的紧臂；total − 它 = 天空项）
-    float3 accSkyBlocked[9];  // 被遮挡的天空部分（只在命中射线上估，见下）
-    float3 acc[9];          // 总传输 = 命中面 + (未遮挡天空 − 被遮挡部分)
-    float3 skySH[9];        // 未遮挡天空的 SH9 原值（命中面环境辐照度也吃它：同一张表）
+    float3 acc[9];          // 总传输 = 命中面 + 可见天空（确定性格可见性）
+    float3 skySH[9];        // 未遮挡天空的 SH9（命中面环境辐照度也吃它：同一张表）
     for (int l = 0; l < 9; ++l)
     {
         accSurface[l] = float3(0.0, 0.0, 0.0);
-        accSkyBlocked[l] = float3(0.0, 0.0, 0.0);
         // 未遮挡天空先按「除以 scale 之前」的形状进累加器（末尾统一乘 scale 写盘）。
+        // 天空表（cells + unocc SH）在建表时已乘一次 envIntensity（唯一收敛点），这里直接用。
         const RtgiProbeGridPlaneTexel u = g_skyUnocc[l];
         skySH[l] = float3(u.r, u.g, u.b);
         acc[l] = skySH[l] / scale;  // 写盘时统一乘 scale ⟹ 这里先除回去
@@ -243,10 +245,10 @@ void main(uint3 tid : SV_DispatchThreadID)
         // 且方向集所有探针共用 ⟹ 误差在探针间**不独立**，聚合也消不掉。
         // 改成**天空 = 未遮挡天空 − 被遮挡部分**（减法契约的同一形状）：
         //   ∫ V·L·Y dω = ∫ L·Y dω − ∫ (1−V)·L·Y dω
-        // 第一项**确定性地**给（CPU 从同一张 HDR 的精确投影算好，逐探针共享，`g_skyUnocc`）；
-        // 第二项只在**命中**射线上估：命中方向 = 被挡方向，而太阳在天上、几乎没有命中射线落
-        // 在那里 ⟹ 太阳的方差整个从估计量里消失。全开场景 = 精确的未遮挡 SH（零噪声），
-        // 全封闭场景 = 两项相消成 0——两个端点是构造性的。
+        // 第一项**确定性地**给（CPU 从同一张 HDR 的精确投影算好，逐探针共享，`g_skyUnocc`；
+        // top-1 亮格另走 NEE，见循环后的确定性可见性射线）；第二项只在**命中**射线上估：
+        // 命中方向 = 被挡方向，而太阳在天上、几乎没有命中射线落在那里。全开场景 = 精确的
+        // 未遮挡 SH（零噪声），全封闭场景 = 两项相消成 0——两个端点是构造性的。
         float3 Lsurface = float3(0.0, 0.0, 0.0);
         if (bh.hit)
         {
@@ -259,51 +261,31 @@ void main(uint3 tid : SV_DispatchThreadID)
                 shadeIn.sunDirection = push.sunDirection;
                 shadeIn.sunColor = push.sunColor;
                 shadeIn.ambient = push.ambient;
-                shadeIn.envIntensity = push.envIntensity;
                 shadeIn.fieldIteration = push.fieldIteration;
+                shadeIn.rayFlags = push.rayFlags;
+                shadeIn.instanceCount = push.instanceCount;
+                shadeIn.shadowTMax = push.tMax;
                 if (push.fieldIteration == 0u)
                 {
                     // 基准段：命中面的出射辐亮度 = 材质 albedo × 命中处的实际入射光（债-195
                     // 根因①：不再把 baseColorFactor 当常数发射面）。与 ReSTIR init 同一个函数。
-                    // 环境项 = 同一张未遮挡天空 SH9 在命中法向上的辐照度 × 环境强度
-                    //（天空表存的是辐亮度原值，intensity 由消费端乘——与出厂 IBL 同口径）。
+                    // 环境项不在这里加：天空已按探针的逐格可见性计入总传输，若命中面再用
+                    // 未遮挡全天空 SH 就等于封闭室内漏天光（未遮挡天空只由 miss/可见性项贡献）。
                     shadeIn.fieldReady = false;
-                    shadeIn.envIrradiance = sh9Irradiance(skySH[0], skySH[1], skySH[2],
-                        skySH[3], skySH[4], skySH[5], skySH[6], skySH[7], skySH[8], bh.N)
-                        * push.envIntensity;
+                    shadeIn.envIrradiance = float3(0.0, 0.0, 0.0);
                     shadeIn.fieldIrradiance = float3(0.0, 0.0, 0.0);
-                    shadeIn.skyE = float3(0.0, 0.0, 0.0);
                 }
                 else
                 {
-                    // 修正段：命中面入射光 = 上一轮**场**的辐照度（不是未遮挡天空），出射 =
-                    // albedo/π·E；直接光/ambient/天空一个都不加（推导见本段头注释）。
+                    // 修正段：命中面入射光 = 上一轮**场**的辐照度，出射 = albedo/π·E；
+                    // 直接光/ambient/天空一个都不加（推导见本段头注释）。
                     shadeIn.fieldReady = true;
-                    shadeIn.skyE = sh9Irradiance(skySH[0], skySH[1], skySH[2],
-                        skySH[3], skySH[4], skySH[5], skySH[6], skySH[7], skySH[8], bh.N);
                     shadeIn.fieldIrradiance = fieldIrradianceAt(bh.P, bh.N);
                     shadeIn.envIrradiance = float3(0.0, 0.0, 0.0);
                 }
                 Lsurface = rtgiShadeBakeHit(shadeIn);
                 if (push.fieldIteration == 0u)
                     InterlockedAdd(g_hitCounter[push.counterIndex].hits, 1u);
-            }
-            if (push.fieldIteration == 0u)
-            {
-                // 基准段：被遮挡部分 = 该方向"若没有这块几何时的天空辐亮度"（查表）。定位哨兵
-                // **必须记账**——静默当 0 = 天空整项消失，正是债-172 要修的形态。
-                // 修正段不做这一项：天空已在 S 里，修正只弹场（见本段头注释）。
-                const uint cell = skyCellOf(rd.Direction);
-                if (cell == kSkyLocateMiss)
-                    InterlockedAdd(g_hitCounter[push.skyMissIndex].hits, 1u);
-                else
-                {
-                    const RtgiSkyCell sc = g_skyCells[cell];
-                    const float3 Lblocked = float3(sc.meanR, sc.meanG, sc.meanB);
-                    const float3 dd = rd.Direction;
-                    for (int l = 0; l < 9; ++l)
-                        accSkyBlocked[l] += Lblocked * sh9Basis(l, dd);
-                }
             }
         }
         RtgiProbeGridHitRec hitRec;
@@ -332,9 +314,35 @@ void main(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
-    // 总传输 = 命中面累加 + 未遮挡天空 − 被遮挡部分（三项同尺度：前两项是 Σ，第三项也是 Σ）
+    // 总传输 = 命中面累加 + 可见天空：未遮挡天空（表 SH×Ω）减去被挡的逐格贡献。
     for (int l = 0; l < 9; ++l)
-        acc[l] += accSurface[l] - accSkyBlocked[l];
+        acc[l] += accSurface[l];
+
+    // 天空可见性：每格一根确定性可见性射线（方向/权重由 CPU 按天空表算好，逐探针共享）。
+    // 放在主循环之后：不改动主循环的 RayQuery 序列；全封闭室全被挡 = 精确相消为 0。
+    {
+        const uint skyCells = push.skyBaseCount * push.skyCellsPerBase;
+        const RtgiProbeRay r0 = g_rays[base];
+        const float3 origin = float3(r0.originX, r0.originY, r0.originZ);
+        for (uint c = 0u; c < skyCells; ++c)
+        {
+            const uint pi = kSkyVisPayloadIndex + 2u * c;
+            const RtgiProbeGridPlaneTexel info = g_skyUnocc[pi];
+            const RtgiProbeGridPlaneTexel w = g_skyUnocc[pi + 1u];
+            const float3 dir = normalize(float3(info.r, info.g, info.b));
+            RayDesc srd;
+            srd.Origin = origin;
+            srd.Direction = dir;
+            srd.TMin = kGridTMin;
+            srd.TMax = push.tMax;
+            if (rtgiRayBlocked(srd, push.rayFlags, push.instanceCount))
+            {
+                const float3 wt = float3(w.r, w.g, w.b);
+                for (int l = 0; l < 9; ++l)
+                    acc[l] -= wt * sh9Basis(l, dir) / scale;
+            }
+        }
+    }
 
     RtgiProbeGridCell cell;
     writeCell(cell, acc, scale);

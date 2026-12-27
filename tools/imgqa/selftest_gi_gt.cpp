@@ -73,7 +73,9 @@ void testGiGtGridSample(Checker& c)
         g.res[a] = 4;
     }
     {
-        const double p[3] = {1.0, 2.0, 3.0};  // 恰在格点 (1,2,3)
+        // 中心格约定（格单元中心 = 探针位置）：res=4 的格点中心 = 0.375/1.125/1.875/2.625，
+        // 节点 (1,2,3) 恰在 (1.125, 1.875, 2.625)。
+        const double p[3] = {1.125, 1.875, 2.625};
         const auto t = trilinearAt(p, g);
         double sum = 0.0;
         int node = -1;
@@ -104,8 +106,18 @@ void testGiGtGridSample(Checker& c)
     {
         const double hi[3] = {99.0, 99.0, 99.0};
         const auto t = trilinearAt(hi, g);
-        c.chk("gi-gt 三线性：越界高位钳到边界节点", t.w[0] == 1.0 && t.idx[0][0] == 3
-                && t.idx[0][1] == 3 && t.idx[0][2] == 3);
+        // 中心格：g 钳到 res−1、i0 = res−2、frac = 1 ⟹ 权重落在角点 (res−1)³（w 下标 7），
+        // 且其余 7 枚恰 0（旧“含端点格点”口径把 frac 钳成 0、权重落在 w[0]，两种口径同值）。
+        int node = -1;
+        int ones = 0;
+        for (int i = 0; i < 8; ++i)
+            if (t.w[i] == 1.0) {
+                ++ones;
+                node = i;
+            }
+        c.chk("gi-gt 三线性：越界高位钳到边界节点",
+            ones == 1 && node >= 0 && t.idx[node][0] == 3 && t.idx[node][1] == 3
+                && t.idx[node][2] == 3);
     }
 }
 

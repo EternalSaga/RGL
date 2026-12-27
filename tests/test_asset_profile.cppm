@@ -99,7 +99,7 @@ module;
 // 27. `"asset.size"` 从 kAssetProfileKeys 删掉（解析器照读）→ 「键覆盖率护栏」双向红 +
 //     「进键表」那条的 CHECK_FALSE(不误报) 红（正确 sidecar 被喊成拼错）；反向删掉
 //     `trace.read.emplace_back("asset.size")`（表列了而不读）→ 覆盖率另一半红。
-//     数字键不往里钻（present 里没有 `asset.size[1]`）由「正解析」那条钉住 = 与 bounds 同一处
+//     数字键不往里钻（present 里没有 `asset.size[1]`）由「正解析」那条钉住 = 与 aabb 同一处
 //     已知盲区，兜底是这里的严格解析而不是采集器。
 //
 // 资产组批（`asset.groupId` = 多图元资产的分组标志，用户拍板「分组必须显式」）：
@@ -107,7 +107,7 @@ module;
 // 28. `"asset.groupId"` 从 kAssetProfileKeys 删掉 / parseAssetSection 不记 `trace.read` →
 //     「键覆盖率护栏」双向红；`readStrOpt` 的 string 类型判据删掉 → 数字/表/布尔三条红；
 //     空串判据删掉 → 空串那条红（"" = 所有模型都撞得上的组名，等于没分组）；把解析挪到
-//     一个不执行的分支（如 bounds 缺省早退之后）→ 「正解析」红。
+//     一个不执行的分支（如 aabb 缺省早退之后）→ 「正解析」红。
 //
 // 法线约定批（`asset.normal_convention` = 显式兼容标记，P1）：
 //
@@ -297,7 +297,7 @@ TEST_CASE("缺文件 = nullopt（门关态）+ warn 出声；阳性对照 = 存�
 	CHECK(r2->value().asset.unitScale == 3.0f);
 }
 
-TEST_CASE("缺省 = 现状语义：空表 ⟹ unitScale 逐位 1.0f、无对账键、空 materials、无 pack/bounds/size") {
+TEST_CASE("缺省 = 现状语义：空表 ⟹ unitScale 逐位 1.0f、无对账键、空 materials、无 pack/aabb/size") {
 	// 「某键缺失 = 该键现状值」（plan §3 缺省语义）；unitScale 的缺省 1.0f 走
 	// applyUnitScale 恒等早退 ⟹ 无 sidecar 键时出厂缩放逐位不变，这条是批 B 零漂移的地基。
 	TempLua f("empty", "return {}\n");
@@ -308,7 +308,7 @@ TEST_CASE("缺省 = 现状语义：空表 ⟹ unitScale 逐位 1.0f、无对账�
 	CHECK(std::bit_cast<uint32_t>(p.asset.unitScale) == std::bit_cast<uint32_t>(1.0f));
 	CHECK_FALSE(p.asset.primCount.has_value());
 	CHECK_FALSE(p.asset.materialCount.has_value());
-	CHECK_FALSE(p.asset.bounds.has_value());
+	CHECK_FALSE(p.asset.aabb.has_value());
 	CHECK_FALSE(p.asset.size.has_value());  // 无 size 登记 = 不进摆放盒目录（门关 = 回落原型表）
 	CHECK_FALSE(p.asset.groupId.has_value());  // 无组标志 = 单图元回落（目录层派生文件名基名）
 	CHECK(p.materials.empty());
@@ -804,7 +804,7 @@ TEST_CASE("wet_film 反向：空表 / 缺字段 / 未知子键 / 数组键 / 类
 
 TEST_CASE("语义字段键轨迹：各记一遍；present 看不到条目子键（已知盲区）；合法 sidecar 零未知键") {
 	// 变异红线 33。materials 是数组段：条目子键是数字，采集器不往里钻 ⟹ 未知子键由严格解析
-	// 兜底（与 asset.bounds 二级子键同一处已知盲区）——这里把「盲区」本身钉成事实，
+	// 兜底（与 asset.aabb 二级子键同一处已知盲区）——这里把「盲区」本身钉成事实，
 	// 免得哪天误以为 lint 覆盖了它。
 	LogTailer log;
 	TempLua f("wf_cov", R"lua(
@@ -1235,32 +1235,64 @@ TEST_CASE("scene 的两层键进键表 ⟹ 覆盖率护栏双向跑得到（读�
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// bounds / pack 段 + 出厂草稿文件本体
+// aabb / pack 段 + 出厂草稿文件本体
 // ═══════════════════════════════════════════════════════════════════════════
-
-TEST_CASE("bounds：齐全解析；缺 center / 缺分量 / radius 非数 = unexpected（文档性不许说谎）") {
-	TempLua ok("b_ok", "return { asset = { bounds = { center = { -3.5, 0.5, 17.5 }, radius = 59.75 } } }\n");
+TEST_CASE("asset.aabb：精确 min/max 解析；缺分量/缺角/非有限/反向 = unexpected（元数据不许说谎）") {
+	TempLua ok("b_ok", "return { asset = { aabb = { min = { -3.5, 0.5, 17.5 }, "
+		"max = { 2.5, 5.5, 20.0 } } } }\n");
 	auto r = loadAssetProfile(ok.pathStr());
 	REQUIRE(r.has_value());
-	REQUIRE(r->has_value());  // 先钉「有 profile」再取键（nullopt 时 value() 抛 = 响亮但误导）
-	REQUIRE(r->value().asset.bounds.has_value());
-	CHECK(r->value().asset.bounds->center.x == -3.5f);
-	CHECK(r->value().asset.bounds->center.z == 17.5f);
-	CHECK(r->value().asset.bounds->radius == 59.75f);
+	REQUIRE(r->has_value());
+	REQUIRE(r->value().asset.aabb.has_value());
+	CHECK(r->value().asset.aabb->min.x == -3.5);
+	CHECK(r->value().asset.aabb->min.z == 17.5);
+	CHECK(r->value().asset.aabb->max.y == 5.5);
 	struct { const char* tag; const char* body; const char* needle; } cases[] = {
-		{"b_noc", "return { asset = { bounds = { radius = 1.0 } } }\n", "center"},
-		{"b_short", "return { asset = { bounds = { center = { 1.0, 2.0 }, radius = 1.0 } } }\n",
-			"center[3]"},
-		{"b_rstr", "return { asset = { bounds = { center = { 1, 2, 3 }, radius = \"big\" } } }\n",
-			"radius"},
+		{"b_nomin", "return { asset = { aabb = { max = { 2, 2, 2 } } } }\n", "min"},
+		{"b_nomax", "return { asset = { aabb = { min = { -2, -2, -2 } } } }\n", "max"},
+		{"b_short", "return { asset = { aabb = { min = { 1.0, 2.0 }, max = { 2, 3, 4 } } } }\n",
+			"asset.aabb.min"},
+		{"b_str", "return { asset = { aabb = { min = { 1, 2, 3 }, max = { 1, \"big\", 3 } } } }\n",
+			"asset.aabb.max[2]"},
+		{"b_nan", "return { asset = { aabb = { min = { 0.0 / 0.0, 0, 0 }, max = { 1, 1, 1 } } } }\n",
+			"asset.aabb.min[1]"},
+		{"b_rev", "return { asset = { aabb = { min = { 0, 0, 0 }, max = { 1, 1, -1 } } } }\n",
+			"asset.aabb"},
 	};
 	for (const auto& c : cases) {
-		INFO("tag=" << c.tag);
+		INFO("tag=" << std::string(c.tag));
 		TempLua f(c.tag, c.body);
-		const auto r = loadAssetProfile(f.pathStr());
-		REQUIRE_FALSE(r.has_value());
-		CHECK(msgHas(r.error(), c.needle));
+		const auto rr = loadAssetProfile(f.pathStr());
+		REQUIRE_FALSE(rr.has_value());
+		CHECK(rr.error().code == ErrorCode::ConfigLoadFailed);
+		INFO("msg=" << rr.error().message);
+		CHECK(msgHas(rr.error(), c.needle));
 	}
+}
+
+TEST_CASE("reconcileAssetAabb：容差内过、缺省过、超差/空模型 = 点名期望与实得") {
+	AssetProfile p;
+	Aabb3 want{glm::dvec3{-116.26, -10.0, -116.26}, glm::dvec3{116.26, 116.26, 116.26}};
+	// 缺省 = 跳过（该资产不参与自动推导，不报错）
+	CHECK(reconcileAssetAabb(p, want).has_value());
+	p.asset.aabb = want;
+	CHECK(reconcileAssetAabb(p, want).has_value());
+	// 容差内（小于 1e-3）过
+	Aabb3 close = want;
+	close.max.y += kAssetAabbReconcileToleranceMeters * 0.5;
+	CHECK(reconcileAssetAabb(p, close).has_value());
+	// 超差 = 错误，消息同时含登记值与实得值
+	Aabb3 bad = want;
+	bad.min.x -= 0.5;
+	const auto r = reconcileAssetAabb(p, bad);
+	REQUIRE_FALSE(r.has_value());
+	CHECK(msgHas(r.error(), "-116.2600"));
+	CHECK(msgHas(r.error(), "-116.7600"));
+	CHECK(msgHas(r.error(), "asset.aabb"));
+	// 登记了但模型没有顶点 = 错误
+	const auto empty = reconcileAssetAabb(p, std::nullopt);
+	REQUIRE_FALSE(empty.has_value());
+	CHECK(msgHas(empty.error(), "asset.aabb"));
 }
 
 TEST_CASE("asset_profile：asset.size 正解析钉三分量与轴序；键轨迹记一遍、数字键不往里钻") {
@@ -1282,7 +1314,7 @@ TEST_CASE("asset_profile：asset.size 正解析钉三分量与轴序；键轨迹
 	REQUIRE(loadAssetProfile(f.pathStr(), &trace).has_value());
 	CHECK(std::ranges::count(trace.read, "asset.size") == 1);
 	CHECK(containsKey(trace.present, "asset.size"));
-	CHECK_FALSE(containsKey(trace.present, "asset.size[1]"));  // 数字键不往里钻（同 bounds）
+	CHECK_FALSE(containsKey(trace.present, "asset.size[1]"));  // 数字键不往里钻（同 aabb）
 	// 落库类型 = double 逐位（不经 float 收窄）：0.1 写成 float 会红。
 	// 为什么值得单独钉：这枚数一路走到摆放矩阵的除数，收窄过一次的尺寸在 scale=1 时
 	// 就已经不是登记的那个值（1 米 fence 深变 0.100000001490116 米），而截图上看不出来。
@@ -1324,14 +1356,14 @@ TEST_CASE("asset_profile：asset.size 错形态八连：段不是表 / 分量数
 		INFO("msg=" << r.error().message);
 		CHECK(msgHas(r.error(), c.needle));
 	}
-	// 反向半边（防「恒拒」冒充判据）：三枚合法小数 + 与 bounds 同段共存互不影响。
+	// 反向半边（防「恒拒」冒充判据）：三枚合法小数 + 与 aabb 同段共存互不影响。
 	TempLua both("sz_both", "return { asset = { size = { 0.5, 1.5, 0.25 }, "
-		"bounds = { center = { 0, 0, 0 }, radius = 0.5 } } }\n");
+		"aabb = { min = { 0, 0, 0 }, max = { 1, 2, 3 } } } }\n");
 	auto rb = loadAssetProfile(both.pathStr());
 	REQUIRE(rb.has_value());
 	REQUIRE(rb->has_value());
 	REQUIRE(rb->value().asset.size.has_value());
-	REQUIRE(rb->value().asset.bounds.has_value());
+	REQUIRE(rb->value().asset.aabb.has_value());
 }
 
 TEST_CASE("asset_profile：asset.size 进键表 ⟹ 覆盖率双向 + 正确拼写不误报、拼错照喊") {
@@ -1500,8 +1532,13 @@ TEST_CASE("出厂草稿 assets/bistro_exterior.rgl.lua：解析干净 + 实测�
 	CHECK(*p.asset.primCount == 1591u);
 	REQUIRE(p.asset.materialCount.has_value());
 	CHECK(*p.asset.materialCount == 132u);
-	REQUIRE(p.asset.bounds.has_value());
-	CHECK(p.asset.bounds->radius == 116.26f);
+	REQUIRE(p.asset.aabb.has_value());
+	CHECK(p.asset.aabb->min.x == doctest::Approx(-62.4582));
+	CHECK(p.asset.aabb->min.y == doctest::Approx(-7.5619));
+	CHECK(p.asset.aabb->min.z == doctest::Approx(-87.9370));
+	CHECK(p.asset.aabb->max.x == doctest::Approx(111.3020));
+	CHECK(p.asset.aabb->max.y == doctest::Approx(43.5323));
+	CHECK(p.asset.aabb->max.z == doctest::Approx(96.4815));
 	REQUIRE(p.pack.mustL0Diag.has_value());
 	CHECK(*p.pack.mustL0Diag == 100.0);
 	// 法线约定 = 旧 DirectX 资产的显式兼容标记（P1）：删掉或改成 "gl" = 出厂法线贴图翻向。
@@ -1573,7 +1610,16 @@ TEST_CASE("出厂草稿 assets/bistro_interior_wine.rgl.lua：语义数值钉死
 	REQUIRE(p.asset.materialCount.has_value());
 	CHECK(*p.asset.materialCount == 74u);
 	CHECK(reconcileAssetCounts(p, 2289, 74).has_value());
-	CHECK(p.materials.size() == 8u);
+	REQUIRE(p.asset.aabb.has_value());
+	CHECK(p.asset.aabb->min.x == doctest::Approx(-2.9478));
+	CHECK(p.asset.aabb->min.y == doctest::Approx(0.2983));
+	CHECK(p.asset.aabb->min.z == doctest::Approx(-20.3480));
+	CHECK(p.asset.aabb->max.x == doctest::Approx(19.8801));
+	CHECK(p.asset.aabb->max.y == doctest::Approx(10.9407));
+	CHECK(p.asset.aabb->max.z == doctest::Approx(8.0135));
+	CHECK(reconcileAssetAabb(p, Aabb3{glm::dvec3{-2.9478, 0.2983, -20.3480},
+		glm::dvec3{19.8801, 10.9407, 8.0135}}).has_value());
+	CHECK(p.materials.size() == 9u);
 	const AssetProfile::Material* plants = materialForName(p, "Plants_plants.DoubleSided");
 	REQUIRE(plants != nullptr);
 	CHECK(plants->style == "vegetation");  // 仅显示标签
@@ -1581,7 +1627,7 @@ TEST_CASE("出厂草稿 assets/bistro_interior_wine.rgl.lua：语义数值钉死
 	CHECK(*plants->renderMode == RenderMode::Vegetation);
 	// glass / wine / water / ice 是透明 alpha-blend 外观分组：显示标签保留，数值通道不声明
 	// （loader 按 transmission/alphaMode 事实与默认 OpaquePbr 解析；不按标签猜）。
-	const char* labels[] = {"TransparentGlass", "Red_Wine", "Water", "Ice"};
+	const char* labels[] = {"TransparentGlass", "MASTER_Glass_Exterior", "Red_Wine", "Water", "Ice"};
 	for (const char* name : labels) {
 		const AssetProfile::Material* m = materialForName(p, name);
 		REQUIRE(m != nullptr);
@@ -1591,7 +1637,7 @@ TEST_CASE("出厂草稿 assets/bistro_interior_wine.rgl.lua：语义数值钉死
 	CHECK_FALSE(materialForName(p, "TransparentGlass")->style.empty());
 	CHECK(materialForName(p, "TransparentGlass")->alpha.has_value());
 	// 玻璃两条用物理参数覆写走 P2b 透射（官方 pyscene 值），不靠名字/style 路由
-	for (const char* name : {"TransparentGlass", "TransparentGlassWine"}) {
+	for (const char* name : {"TransparentGlass", "TransparentGlassWine", "MASTER_Glass_Exterior"}) {
 		const AssetProfile::Material* m = materialForName(p, name);
 		REQUIRE(m != nullptr);
 		REQUIRE(m->transmission.has_value());

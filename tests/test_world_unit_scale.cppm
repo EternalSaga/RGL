@@ -11,13 +11,13 @@
 // 分流判据 = 「需不需要一个 VkDevice 才能跑」= **不需要**。
 // 运行时 `SceneBounds.radius` 要 GPU + 全量装配（`boundsSystem` 吃 registry），那半边的实测
 // 落点是 `docs/world_units_plan.md` §6 的读数表，不在这里。这里量的是**同一件事的因侧**：
-// 出厂 sidecar 声明的 `bounds.radius`（loader 世界聚合球，明写不含 entity scale / unitScale）
-// 与 `asset.unitScale` 的乘积 —— 它就是运行时半径的闭式解，两者按构造相等。
+// 出厂 sidecar 声明的 `asset.aabb`（loader 世界顶点精确 AABB，不含 entity 变换）的半跨度
+// 与 `asset.unitScale` 的乘积 —— 它是场景尺度的闭式锚。
 //
 // 🔴 **判据的失效形态设计**：如果有人把 `unitScale` 写回 `0.01`（= 把世界偷偷缩成 1:100 微缩），
 //    `116.26 × 0.01 = 1.16` 会**掉出米制区间** [50, 500] ⟹ 本条当场红。
 //    这就是"测试红，而不是又靠人肉发现"（plan §4.5 原话）的具体载体。
-//    反向也钉：把 `bounds.radius` 改小/改成 1.16 那一类"已经是微缩后的数"同样出区间。
+//    反向也钉：把 `aabb` 尺度改小/改成 1.16 那一类"已经是微缩后的数"同样出区间。
 //
 // ## 为什么顺手把 `hitdist_meter_scale` 也钉进来（跨文件耦合的机器判据）
 //
@@ -30,6 +30,7 @@
 module;
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -42,6 +43,7 @@ module;
 export module test_world_unit_scale;
 
 import asset_profile;  // loadAssetProfile（出厂 sidecar 的解析入口，与本文件同层）
+import gltf_loader;    // Aabb3（sidecar asset.aabb 的值类型）
 import rlstd;
 
 namespace RGL {
@@ -110,25 +112,27 @@ TEST_CASE("尺度正锚①：出厂 sidecar 的 unitScale = 1.0（把世界写�
 	CHECK(sidecar.find("1.0") != std::string::npos);
 }
 
-TEST_CASE("尺度正锚②：出厂场景世界半径落在**米制区间** [50, 500]（闭式 = sidecar 两枚之积）") {
-	// 运行时 SceneBounds.radius 要 GPU；这里吃它的闭式解 = loader 聚合半径 × unitScale
-	// （sidecar `bounds` 明写"不含 entity scale"，entities[].scale 出厂缺省 1.0）。
+TEST_CASE("尺度正锚②：出厂场景包围盒尺度落在**米制区间** [50, 500]（闭式 = sidecar AABB 半跨度 × unitScale）") {
+	// 运行时 SceneBounds 要 GPU；这里吃 AABB 的闭式尺度（sidecar `aabb` 是 loader 世界顶点
+	// 实算、不含 entity 变换；unitScale 把它换成米）。
 	const auto r = loadAssetProfile("assets/bistro_exterior.rgl.lua");
 	REQUIRE(r.has_value());
 	REQUIRE(r->has_value());
-	REQUIRE((*r)->asset.bounds.has_value());
-	const double radius = static_cast<double>((*r)->asset.bounds->radius)
-	                      * static_cast<double>((*r)->asset.unitScale);
+	REQUIRE((*r)->asset.aabb.has_value());
+	const Aabb3& box = *(*r)->asset.aabb;
+	const double halfSpan = std::max({box.max.x - box.min.x, box.max.y - box.min.y,
+		box.max.z - box.min.z}) * 0.5;
+	const double extent = halfSpan * static_cast<double>((*r)->asset.unitScale);
 
-	// 区间下界 50 m：一个"街区级"场景不该比这更小（旧微缩世界的 1.16 会掉到这里面 ⟹ 红）。
+	// 区间下界 50 m：一个"街区级"场景不该比这更小（旧微缩世界的 0.92 会掉到这里面 ⟹ 红）。
 	// 区间上界 500 m：超过就该怀疑单位又反了（把米当毫米、或 node scale 没吃到）。
-	// 实测依据（plan §1）：glb 顶点包围盒 10860×11526×3193，根节点自带 scale 0.016
-	//   ⟹ 节点缩放后 174×184×51，与 Bistro 街区约 200 m 相符；包围球半径 116.26。
-	CHECK(radius >= 50.0);
-	CHECK(radius <= 500.0);
+	// 实测依据：glb 节点缩放后 174×184×51，与 Bistro 街区约 200 m 相符；
+	// AABB 最大轴为 z（-87.9370..96.4815），半跨度 92.20925 m。
+	CHECK(extent >= 50.0);
+	CHECK(extent <= 500.0);
 	// 逐位钉一下"确实归一到了米"这个具体读数，而不是只落在一个宽区间里：
 	// 区间判据防"漂 100 倍"，这条防"被人随手改成另一个看着也合理的数"。
-	CHECK(radius == doctest::Approx(116.26).epsilon(1e-6));
+	CHECK(extent == doctest::Approx(92.20925).epsilon(1e-6));
 }
 
 TEST_CASE("尺度耦合：hitdist_meter_scale 与 asset.unitScale 是同一事实，出厂两侧必须同为 1.0") {
@@ -203,15 +207,17 @@ TEST_CASE("逃生口可用（验收 5 的最小验证）：同一份 sidecar 只
 	const auto r = loadAssetProfile(f.pathStr());
 	REQUIRE(r.has_value());
 	REQUIRE(r->has_value());  // 副本装载期无错（值域/类型都对，0.01 是合法逃生口档）
-	const double escapeRadius = static_cast<double>((*r)->asset.bounds->radius)
-	                          * static_cast<double>((*r)->asset.unitScale);
+	const auto halfSpanOf = [](const AssetProfile& p) {
+		const Aabb3& b = *p.asset.aabb;
+		return std::max({b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z}) * 0.5;
+	};
+	const double escapeRadius = halfSpanOf(**r) * static_cast<double>((*r)->asset.unitScale);
 
 	// 出厂（1.0）那一侧的同一算式：
 	const auto r0 = loadAssetProfile("assets/bistro_exterior.rgl.lua");
 	REQUIRE(r0.has_value());
 	REQUIRE(r0->has_value());
-	const double factoryRadius = static_cast<double>((*r0)->asset.bounds->radius)
-	                           * static_cast<double>((*r0)->asset.unitScale);
+	const double factoryRadius = halfSpanOf(**r0) * static_cast<double>((*r0)->asset.unitScale);
 
 	// 🔴 判据：只改这一枚键 ⟹ 世界尺度回到 1/100（= 立项时那个"1 单位 ≈ 100 m"的微缩世界）。
 	//    比值 = 100，但**不能用 1e-9 级精度去钉**：0.01 在二进制里不可精确表示，

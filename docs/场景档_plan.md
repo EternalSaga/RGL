@@ -295,7 +295,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 | `asset.unitScale` | `1.0` | loader 包围球 r=17.64 m，室内尺度合理；glb 根节点已缩放 |
 | `asset.primCount` | `2289` | 引擎 `glTF loaded` 与 python 读数一致 |
 | `asset.materialCount` | `74` | distinct materialIndex（不是 AssetTable 的 71，见 §1.1） |
-| `asset.bounds` | `center = { 9.715276, 2.2980115, -3.5334861 }, radius = 17.64` | loader 日志 |
+| `asset.aabb` | `min = { -2.9478, 0.2983, -20.3480 }, max = { 19.8801, 10.9407, 8.0135 }` | loader 日志（精确世界顶点 AABB，启动期对账） |
 | `materials` | `Plants_plants.DoubleSided` → `vegetation`；7 个透明材质登记 `glass / wine / water / ice` 并给 `alpha / roughness / metallic` 外观覆写；`TransparentGlass` / `TransparentGlassWine` 另给 `transmission = 1.0 / ior = 1.55` 物理覆写走 P2b 透射 | 材质类别仍走运行时 `od.materialClass`；外观/物理覆写是 sidecar 的逐材质 shader 输入（`AssetProfile::Material` 的 optional 字段），不是新 SPV，也不按名字/style 路由。5 个自发光材质暂不登记 `light`：`light` 类会把自发光 ×0.25，而 baseline 的自发光强度本来只有 1.0。MASK 的 `Plates_Details` / `MASTER_Interior_01_Paris_Lantern1` 按类别语义逐个看 |
 | `scene.environment` | 待标定 | 室内不能用外景太阳直照；外景 HDR 只是「不黑」的近似（`docs/外部资产实测.md` §6） |
 | `scene.exposure` | 待标定 | 探针用 2.0，只是为了让画面可读，不是 look 定案 |
@@ -313,6 +313,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 - 可用起点：`Paris_Ceiling_Light_01` 质心 `(13.18, 1.67, 3.24)`、`_03` 质心
   `(5.84, 1.23, -1.42)`；另外两盏吊灯与六盏壁灯的几何都塌在原点附近（§1.5），不可用。
 - 建议先摆 **2 盏**（两个可信吊灯位置），强度/范围用 A/B 调；不够再按画面手工补 1–2 盏。
+  （历史：2026-12-26 曾标定六盏合成点光；2026-12-27 已**全部移除**——当前 `configs/scenes/bistro_interior.lua` 不声明 `lights` 段，而是写 `emissive_fixture_lights = true` + `rtgi_emissive_scale = 600.0`：启动期把真实 emissive 图元自动导出为 17 盏点光（`rgl/gfx/rtgi_fixture_light.cppm`，灯位/色度/半径/通量来自几何与 emissiveTexture 采样，不手写合成灯位），阴影走 `configs/shadow.lua` 的 `point_shadows = "rt_ssp"` 多 SSP 光追；室内同时保留真实自发光探针场（烘焙）与窗外天空光（sidecar env=2.0）。读数 → `docs/画面基线.md`。）
 - 强度/范围没有物理标定值，必须实测定档。探针里的 120 / 18 m 只是让画面亮起来的起点，
   不是交付值。
 - 如果改用 `BistroInterior.fbx`（不是 Wine）当第二场景，才有 4 盏官方灯需要解 binary FBX；
@@ -332,7 +333,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 | 0 | 用临时配置把室内跑起来 | `errors=0`；模型/材质/纹理计数与 sidecar 对账；两个机位出图 | ✅ 已做（§1.2 / §1.3） |
 | 1 | 场景档层 + 外景场景档（先搬 lights/spin/机位；entities 见 §5.2） | 外景出厂锚 `649ede97…` 逐位不变；`just test` 新增用例全绿 | 未开始 |
 | 2 | `entities` 迁移 + 仪器改走组合结果；室内资产入库 + sidecar + 场景档 | 干净 checkout `just build` 后能直接选室内；`errors=0`；两个机位出图；sidecar 对账通过 | 未开始 |
-| 3 | 合成点光（先 2 盏）+ 强度/范围标定；灯开/灯关 A/B | 同机位 A/B 的区域亮度差达到肉眼可辨；无 VVL error；点光数量检查 | 部分（2 盏临时灯已通） |
+| 3 | 合成点光曾用于验证点光照明链；2026-12-27 改为真实自发光灯具（emissive 烘焙 + 自动导出点光 + rt_ssp 多 SSP 阴影）+ 窗外天光，交付场景不再声明合成点光 | 同机位真实灯具可见；无 VVL error；无合成点光 | ✅ 已完成（合成灯已移除；场景档新增 `emissive_fixture_lights` / `rtgi_emissive_scale`） |
 | 4 | 建立室内截图基线（SSIM）与已知缺口清单 | `--start-frame 64` 两次跑 SSIM ≥ 标定档；缺口逐条挂账 | 未开始 |
 
 ### 5.1 截图基线的口径
@@ -408,7 +409,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 | 门禁 | `just gates` 五道全绿（build / test / tools-check / checks --strict / rtgi-gate-on）。其中 `tools-check` 曾因 `imgqa` 直读 `scene.lua` 的 `entities` 而红，已按 §5.2 改成「有 `scene_profile` 时吃 `loadSceneConfig` 的组合结果」 |
 | 反射产物 | `pbr.slang` / `light.frag.slang` 改了注释与点光阴影分支 ⟹ 已跑 `just reflect`；差异只有 `rgl/generated/reflection_manifest.txt` 的哈希，生成码位级不变 |
 | 外景锚 | `649ede97e5f6d2f7…40881d`；点光修复后连拍 3 次，2 次逐位命中，1 次 `8f802842…`（`imgqa diffblock` = **3 px / 1 LSB**，SSIM `0.9999999999`）⟹ 属债-196 已登记的偶发末位漂移，不是点光修复改了太阳路径 |
-| 室内 smoke | `scene_profile_int.png`；PASS errors=0；日志 `scene profile: bistro_interior 生效（entities=1 pointLights=2 spin=false camera=yes）`；sidecar 合并且 `lights=false`（太阳由 sidecar 写、点光保留） |
+| 室内 smoke | `scene_profile_int.png`；PASS errors=0；日志 `scene profile: bistro_interior 生效（entities=1 pointLights=0 spin=false camera=yes）`；sidecar 合并且 `lights=false`（场景档 `lights` 段缺省 = 太阳由 sidecar 写、无合成点光） |
 | 点光 A/B | 修掉「太阳 CSM 乘到点光」前：灯开/灯关只差 **850 px / 0.092%**（点光被建筑阴影整条杀掉）。修复后（`pbr.slang` 只对定向光乘 `shadowFactor`）强度 2.0：**730,288 px / 79.241%** 像素变化，SSIM **0.8136**，p50 78.6→102.5、p95 184.9→200.8。灯开/灯关配置 = `int_light_on3.png` / `int_light_off3.png`。后续又接了**点光自身的 RT 硬影**（`point_shadows = "rt"`）：门开 `point_shadow_int.png` p50 92.3、门关 `5694f56a…`（= 上面的无阴影图）→ 40.383% 像素差异，SSIM 0.9211；设计与读数 → `docs/点光阴影_plan.md` |
 | 透明材质 | 7 个 BLEND 材质的 `baseColorFactor.a` 全 1.0、液体无 baseColor 贴图 ⟹ 原先按 alpha=1 混合。sidecar 逐材质 `alpha/roughness/metallic` 覆写后，A/B（覆盖 vs 覆写）**79,121 px / 8.585%** 变化，集中在右侧酒杯架 `[954,225,326,132]` / `[1122,19,158,165]`、酒瓶 `[1056,456,79,111]` 与吧台酒瓶 `[202,367,79,63]` 等透明材质区；用户目检确认右侧杯子和酒瓶透出背景 |
 | 已知 | 点光已有**RT 硬影**（`point_shadows = "rt"`，每点光一条可见性射线，最多 4 个前向灯槽）；未做软影/PCF，透明段第一版不接 —— 边界 → `docs/点光阴影_plan.md` §5。`smoke.py --selftest` 的阳性锚点在 HEAD 上就红（出厂 `rtgi.nrd_shape=true` 请求 velocity，而合成夹具 `vbuiltin()` 仍写「门关无 velocity」）；与本批无关、不在 `just gates` 里，未改判据放行 |

@@ -6,7 +6,8 @@ module main:rtgi;
 
 import main;  // 分区 impl 单元显式 import 主接口（clang 不给隐式）
 import rlstd;
-import scene_context;  // MeshRef / MaterialRef / Transform
+import scene_context;  // MeshRef / MaterialRef / Transform / Light
+import scene_config;   // SceneConfig / SceneEntityDesc / rootTransformOf
 import asset_table;    // MaterialAsset::baseColor / MeshAsset::vertexBuffer
 import material_lobes; // A3c：MaterialLobes 派生（静态命中面材质表）
 import gltf_material;  // GltfMaterialExtensions（材质扩展字段）
@@ -14,7 +15,9 @@ import rt_assembly;    // RtAssembly::tlasWorldMatrices
 import rtgi_bake;      // RtgiInstanceGeometry / RtgiWetBakeParams（A3c 湿面快照）
 import runtime_config;  // RuntimeConfig（wet / ssr 参数快照）
 import rtgi_emissive_bake;  // buildEmissiveSamples / RtgiEmissiveSample / 采样预算
-import gltf_loader;    // GltfPrimitive::vertices（CPU 顶点源）
+import rtgi_fixture_light; // buildEmissiveFixtureLight（真实发光图元 → 点光参数）
+import gltf_loader;    // GltfPrimitive::vertices（CPU 顶点源）/ GltfModel::images / prefersClampToEdgeSampler
+import image_codec;    // decodeRgba8（自发光贴图 CPU 采样：与 GPU 端 sRGB 纹理同源字节）
 import VmaRaii;        // VmaBuffer::getDeviceAddress（顶点池 BDA）
 import rllogger;       // 自发光样本采集读数
 
@@ -241,18 +244,64 @@ struct RtgiEmissiveItem {
 	const Transform* tf;
 };
 
-/** assetId → CPU 图元指针（自发光采样入口；缺失在实例侧显式抛）。 */
-std::unordered_map<uint32_t, const GltfPrimitive*> emissivePrimitiveMap(
+/** assetId → CPU 图元指针 + 所属模型（自发光贴图源在模型 images）。 */
+struct RtgiEmissivePrimRef {
+	const GltfPrimitive* primitive = nullptr;
+	const GltfModel* model = nullptr;
+};
+
+/**
+ * assetId → CPU 图元引用（自发光采样入口；缺失在实例侧显式抛）。
+ * @param uploaded 已上传资产列表
+ * @return assetId → {GltfPrimitive*, 所属 GltfModel*}
+ */
+std::unordered_map<uint32_t, RtgiEmissivePrimRef> emissivePrimitiveMap(
 	const UploadedAssets& uploaded) {
-	std::unordered_map<uint32_t, const GltfPrimitive*> map;
+	std::unordered_map<uint32_t, RtgiEmissivePrimRef> map;
 	for (const auto& um : uploaded.models) {
 		if (!um.model)
 			continue;
 		const size_t n = std::min(um.assetIds.size(), um.model->primitives.size());
 		for (size_t i = 0; i < n; ++i)
-			map.emplace(um.assetIds[i], &um.model->primitives[i]);
+			map.emplace(um.assetIds[i], RtgiEmissivePrimRef{&um.model->primitives[i], um.model.get()});
 	}
 	return map;
+}
+
+/**
+ * 为一次自发光实例解析 CPU 侧 emissiveTexture 采样视图（无 UV/无贴图/空数据 = 空视图 → 因子-only）。
+ * 解码缓存键 = (模型, image 下标)，同模型多实例共享同一份 RGBA8；解码失败显式抛（不静默退
+ * 化成白，那会把坏图读成「只有 factor」）。clamp 跟随整枚 primitive 的槽选择
+ * （`prefersClampToEdgeSampler`，与 GPU 纹理路径同一判据）。
+ * @param prim 图元 @param model 所属模型（images）@param decodedImages 解码缓存
+ * @param asset 资产 id（只进错误消息）@param slot 实例槽（只进错误消息）
+ * @return 纹理视图（空指针 = 白回落）
+ */
+RtgiEmissiveTextureView emissiveTextureViewOf(const GltfPrimitive& prim, const GltfModel& model,
+	std::map<std::pair<const GltfModel*, int>, DecodedImage>& decodedImages,
+	uint32_t asset, uint32_t slot) {
+	RtgiEmissiveTextureView texture{};
+	const int imageIndex = prim.emissiveTextureIndex;
+	if (!prim.hasUv || imageIndex < 0
+		|| static_cast<size_t>(imageIndex) >= model.images.size()
+		|| model.images[static_cast<size_t>(imageIndex)].data.empty())
+		return texture;
+	const auto key = std::make_pair(&model, imageIndex);
+	auto it = decodedImages.find(key);
+	if (it == decodedImages.end()) {
+		const auto& img = model.images[static_cast<size_t>(imageIndex)];
+		auto decoded = decodeRgba8(img.data.data(), img.data.size());
+		if (!decoded)
+			throw std::runtime_error(fmt::format(
+				"rtgi: 自发光贴图解码失败（资产 {} 实例 slot {} / image {}）",
+				asset, slot, imageIndex));
+		it = decodedImages.emplace(key, std::move(*decoded)).first;
+	}
+	texture.rgba = it->second.rgba.data();
+	texture.width = it->second.width;
+	texture.height = it->second.height;
+	texture.clamp = prefersClampToEdgeSampler(prim);
+	return texture;
 }
 
 /** 收集 registry 中的全实例，按 objectSlot 升序（确定性）。 */
@@ -307,6 +356,10 @@ std::vector<RtgiEmissiveSample> collectRtgiEmissiveSamples(const RtAssembly& rtA
 	const glm::dvec3 rtOrigin = rtAssembly.rtOrigin();
 	std::vector<RtgiEmissiveSample> out;
 	uint32_t emissiveInstances = 0;
+	uint32_t texturedInstances = 0;
+	// 解码缓存键 = (模型, image 下标)：同模型多实例共享同一份 RGBA8 解码（与 GPU 上传同字节）；
+	// map 节点地址稳定 ⟹ 采样期间视图指针不悬空。
+	std::map<std::pair<const GltfModel*, int>, DecodedImage> decodedImages;
 	for (const auto& it : items) {
 		const MaterialAsset& mat = assets.getMaterial(it.material);
 		if (!(mat.emissive.r > 0.0f || mat.emissive.g > 0.0f || mat.emissive.b > 0.0f))
@@ -316,20 +369,116 @@ std::vector<RtgiEmissiveSample> collectRtgiEmissiveSamples(const RtAssembly& rtA
 			throw std::runtime_error(fmt::format(
 				"rtgi: 自发光烘焙找不到资产 {} 的 CPU 图元（assetId 未登记进 UploadedAssets）",
 				it.asset));
-		auto part = buildEmissiveSamples(pit->second->vertices, it.tf->absolute, rtOrigin,
-			mat.emissive, kRtgiEmissiveSamplesPerPrimitive);
+		const GltfPrimitive& prim = *pit->second.primitive;
+		const RtgiEmissiveTextureView texture = emissiveTextureViewOf(prim, *pit->second.model,
+			decodedImages, it.asset, it.slot);
+		auto part = buildEmissiveSamples(prim.vertices, it.tf->absolute, rtOrigin,
+			mat.emissive, kRtgiEmissiveSamplesPerPrimitive, texture);
 		if (part.empty())
 			continue;
 		++emissiveInstances;
+		if (texture.rgba != nullptr)
+			++texturedInstances;
 		out.insert(out.end(), std::make_move_iterator(part.begin()),
 			std::make_move_iterator(part.end()));
 	}
 	compactEmissiveSamples(out);
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("rtgi: 自发光样本采集 {} 盏发光实例 → {} 个发射面样本（每实例 {} / 总上限 {}）",
-			emissiveInstances, out.size(), kRtgiEmissiveSamplesPerPrimitive,
-			kRtgiEmissiveMaxSamples);
+		logger->info("rtgi: 自发光样本采集 {} 盏发光实例（带贴图 {}）→ {} 个发射面样本（每实例 {} / 总上限 {}）",
+			emissiveInstances, texturedInstances, out.size(),
+			kRtgiEmissiveSamplesPerPrimitive, kRtgiEmissiveMaxSamples);
 	return out;
+}
+
+/**
+ * 场景档 `emissive_fixture_lights=true`：模型图元材质 emissive 非零 → 自动导出点光。
+ *
+ * 与 `registerScene` 完全同序地遍历模型实体/图元（NextObjectSlot 从 0 起），每个发光图元
+ * 产一枚 `Light{type=1}`：灯位/色度/半径/通量来自真实发光几何与 emissiveTexture 采样
+ * （`buildEmissiveFixtureLight`），强度 = 通量 × `rtgiEmissiveScale`；ownerSlot 写进
+ * `Light::ownerSlot`（点光阴影跳过该实例，避免灯罩/灯泡自遮挡）。同时应用场景档
+ * `rtgi_emissive_scale` 覆盖到 runtime（仅本场景；无键 = 不改）。
+ */
+namespace {
+
+using FixtureDecodeCache = std::map<std::pair<const GltfModel*, int>, DecodedImage>;
+
+/** 单图元 → 点光（发光参数/贴图视图/ownerSlot 打包成一个 Light）。 */
+std::optional<Light> makeFixtureLight(const GltfPrimitive& prim, const GltfModel& model,
+	const glm::dmat4& world, uint32_t assetId, uint32_t ownerSlot,
+	FixtureDecodeCache& decodedImages, const RuntimeConfig& runtime) {
+	const RtgiEmissiveTextureView texture = emissiveTextureViewOf(prim, model,
+		decodedImages, assetId, ownerSlot);
+	const auto fixture = buildEmissiveFixtureLight(prim.vertices, world, prim.emissive,
+		kRtgiEmissiveSamplesPerPrimitive, texture);
+	if (!fixture)
+		return std::nullopt;
+	Light L;
+	L.type = 1u;
+	L.position = fixture->position;
+	L.color = fixture->chroma;
+	L.intensity = fixture->flux * runtime.rtgiEmissiveScale;
+	L.range = 18.0f;
+	L.radius = fixture->radius;
+	L.ownerSlot = static_cast<int32_t>(ownerSlot);
+	return L;
+}
+
+/** 一个模型实体的所有图元：推进实例槽，发光图元追加为点光。 */
+void appendModelFixtureLights(SceneConfig& scene, const UploadedModel& um, const glm::dmat4& root,
+	const RuntimeConfig& runtime, FixtureDecodeCache& decodedImages, uint32_t& nextSlot,
+	uint32_t& fixtureCount, uint32_t& emissivePrims) {
+	for (size_t i = 0; i < um.model->primitives.size(); ++i) {
+		const uint32_t ownerSlot = nextSlot++;
+		const GltfPrimitive& prim = um.model->primitives[i];
+		if (!glm::any(glm::greaterThan(prim.emissive, glm::vec3{0.0f})))
+			continue;
+		++emissivePrims;
+		const uint32_t assetId = i < um.assetIds.size()
+			? um.assetIds[i] : static_cast<uint32_t>(i);
+		const auto light = makeFixtureLight(prim, *um.model, root * glm::dmat4(prim.nodeWorld),
+			assetId, ownerSlot, decodedImages, runtime);
+		if (light) {
+			scene.lights.push_back(*light);
+			++fixtureCount;
+		}
+	}
+}
+
+/** 模型去重键 → UploadedModel 引用；未登记 = 抛（与 registerScene 同一查找）。 */
+const UploadedModel& findFixtureModel(const UploadedAssets& uploaded, const std::string& key) {
+	const auto mit = uploaded.modelOf.find(key);
+	if (mit == uploaded.modelOf.end() || mit->second >= uploaded.models.size())
+		throw std::runtime_error(fmt::format(
+			"scene: 自发光灯具提取找不到模型 '{}'（modelOf 未登记）", key));
+	return uploaded.models[mit->second];
+}
+
+}  // namespace
+
+/** 见主接口声明：场景档 emissive_fixture_lights → 真实发光图元自动导出点光并追加进 scene.lights。 */
+void appendEmissiveFixtureLights(SceneConfig& scene, RuntimeConfig& runtime,
+	const UploadedAssets& uploaded) {
+	if (scene.rtgiEmissiveScale.has_value())
+		runtime.rtgiEmissiveScale = *scene.rtgiEmissiveScale;
+	if (!scene.emissiveFixtureLights)
+		return;
+	FixtureDecodeCache decodedImages;
+	uint32_t nextSlot = 0u, fixtureCount = 0u, emissivePrims = 0u;
+	for (const auto& ent : scene.entities) {
+		const std::optional<std::string> synthKey = modelDedupKeyOf(ent);
+		if (ent.type != "model" && !synthKey)
+			continue;
+		const UploadedModel& um = findFixtureModel(uploaded,
+			synthKey ? *synthKey : ent.file);
+		if (!um.model)
+			continue;
+		appendModelFixtureLights(scene, um, rootTransformOf(ent, um.unitScale()), runtime,
+			decodedImages, nextSlot, fixtureCount, emissivePrims);
+	}
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("scene: 自发光灯具点光 {} 盏（发光图元 {} / 模型实例槽 {} / scale {:.1f} / range 18m）",
+			fixtureCount, emissivePrims, nextSlot, runtime.rtgiEmissiveScale);
 }
 
 /**

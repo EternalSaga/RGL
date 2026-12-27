@@ -191,17 +191,18 @@ TEST_CASE("compute push struct 名单：sizeof 与逐字段 offsetof（期望值
 	// ── rtgi_probe_grid.comp.slang `struct RtgiProbeGridPush`（W-C2b 加多弹射修正段：
 	//      fieldIteration + 网格几何 origin/extent/res）──
 	// 期望值 = 声明序 + scalar layout（逐字段紧排、对齐 4、零 padding）手算，不抄生成物：
-	// 前 15 个字段止于 envIntensity @80，其后 fieldIteration @84、fieldOrigin @88、
-	// fieldExtent @100、fieldRes @112（uint3 = 3×4B）。
+	// envIntensity 已从 push 移除（天空表建表时乘一次，shader 不再消费）；基准段止于
+	// maskRejectIndex @44，其后 fieldIteration @80、fieldOrigin @84、fieldExtent @96、
+	// fieldRes @108（uint3 = 3×4B）、probeBase @120（分块 dispatch 起点），struct 124B。
 	// 🔴 上界判据是**设备契约**：Vulkan 只保证 maxPushConstantsSize ≥ 128，本 struct 必须
 	// 不超过它（再加字段先想清楚还有没有地方放，不许假设本机能跑就到处能跑）。
 	CHECK(sizeof(RtgiProbeGridPush) == 124);
-	CHECK(offsetof(RtgiProbeGridPush, envIntensity) == 80);  // 基准段最后一个字段（不变）
-	CHECK(offsetof(RtgiProbeGridPush, fieldIteration) == 84);
-	CHECK(offsetof(RtgiProbeGridPush, fieldOrigin) == 88);
-	CHECK(offsetof(RtgiProbeGridPush, fieldExtent) == 100);
-	CHECK(offsetof(RtgiProbeGridPush, fieldRes) == 112);
-	CHECK(sizeof(RtgiProbeGridPush) <= 128u);  // Vulkan 保证的最小 push 上限
+	CHECK(sizeof(RtgiProbeGridPush) <= 128u);
+	CHECK(offsetof(RtgiProbeGridPush, fieldIteration) == 80);
+	CHECK(offsetof(RtgiProbeGridPush, fieldOrigin) == 84);
+	CHECK(offsetof(RtgiProbeGridPush, fieldExtent) == 96);
+	CHECK(offsetof(RtgiProbeGridPush, fieldRes) == 108);
+	CHECK(offsetof(RtgiProbeGridPush, probeBase) == 120);
 
 	// ── rt_gt.trace.slang `struct RtGtTracePush { uint rayCount; float tMax; uint rayFlags; }`
 	//      （RTGI GT 刀 6-A，**名单里唯一非 compute 的一枚**：RT pipeline 的 raygen 入口）──
@@ -674,10 +675,11 @@ TEST_CASE("反向用例：生成物里没有 MeshletCullPush（同一个 push �
 }
 
 
-TEST_CASE("C2c 镜面探针三枚 push 布局：124B / 12B / 24B，关键字段位置与 push 上限") {
+TEST_CASE("C2c 镜面探针三枚 push 布局：120B / 12B / 24B，关键字段位置与 push 上限") {
 	// 期望值出处 = rgl/shaders/rtgi_specular_probe.comp.slang / _box.comp.slang /
 	// _prefilter.comp.slang 的 struct 声明序（标量 4B 紧排，零 padding）。
-	CHECK(sizeof(RtgiSpecularProbePush) == 124);
+	// envIntensity 已从 push 移除（天空表建表时乘一次）。
+	CHECK(sizeof(RtgiSpecularProbePush) == 120);
 	CHECK(sizeof(RtgiSpecularProbePush) <= 128u);
 	CHECK(offsetof(RtgiSpecularProbePush, probeCount) == 0);
 	CHECK(offsetof(RtgiSpecularProbePush, faceSize) == 4);
@@ -688,16 +690,15 @@ TEST_CASE("C2c 镜面探针三枚 push 布局：124B / 12B / 24B，关键字段�
 	CHECK(offsetof(RtgiSpecularProbePush, fallbackIndex) == 24);
 	CHECK(offsetof(RtgiSpecularProbePush, rayFlags) == 28);
 	CHECK(offsetof(RtgiSpecularProbePush, tMax) == 32);
-	CHECK(offsetof(RtgiSpecularProbePush, envIntensity) == 36);
-	CHECK(offsetof(RtgiSpecularProbePush, fieldReady) == 40);
-	CHECK(offsetof(RtgiSpecularProbePush, skyBaseCount) == 44);
-	CHECK(offsetof(RtgiSpecularProbePush, skyCellsPerBase) == 48);
-	CHECK(offsetof(RtgiSpecularProbePush, sunDirection) == 52);
-	CHECK(offsetof(RtgiSpecularProbePush, sunColor) == 64);
-	CHECK(offsetof(RtgiSpecularProbePush, ambient) == 76);
-	CHECK(offsetof(RtgiSpecularProbePush, fieldOrigin) == 88);
-	CHECK(offsetof(RtgiSpecularProbePush, fieldExtent) == 100);
-	CHECK(offsetof(RtgiSpecularProbePush, fieldRes) == 112);
+	CHECK(offsetof(RtgiSpecularProbePush, fieldReady) == 36);
+	CHECK(offsetof(RtgiSpecularProbePush, skyBaseCount) == 40);
+	CHECK(offsetof(RtgiSpecularProbePush, skyCellsPerBase) == 44);
+	CHECK(offsetof(RtgiSpecularProbePush, sunDirection) == 48);
+	CHECK(offsetof(RtgiSpecularProbePush, sunColor) == 60);
+	CHECK(offsetof(RtgiSpecularProbePush, ambient) == 72);
+	CHECK(offsetof(RtgiSpecularProbePush, fieldOrigin) == 84);
+	CHECK(offsetof(RtgiSpecularProbePush, fieldExtent) == 96);
+	CHECK(offsetof(RtgiSpecularProbePush, fieldRes) == 108);
 	CHECK(sizeof(RtgiSpecularBoxPush) == 12);
 	CHECK(offsetof(RtgiSpecularBoxPush, srcSize) == 0);
 	CHECK(offsetof(RtgiSpecularBoxPush, dstSize) == 4);

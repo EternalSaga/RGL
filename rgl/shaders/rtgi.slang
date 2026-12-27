@@ -383,7 +383,7 @@ float3 rtgiDiffuse(float3 P, float3 N, float3 diffuseBase, float2 pixel)
 /// 烘焙/纹理装槽成功）。门关 = 调用方不采样那 9 张占位图（逐位不变）。
 bool rtgiEmissiveBakeReady()
 {
-    return readRtgiParams().reservedGi0.x > 0.5;
+    return rtgiEmissiveFieldReady();
 }
 
 /// 自发光烘焙的漫反射出射 radiance（只含 emissive 发射面贡献，独立于主 GI 场/ReSTIR 出射）。

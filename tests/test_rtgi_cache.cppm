@@ -732,9 +732,9 @@ TEST_CASE("rtgi grid cache：specular 段往返（header + probe 表 + 双 atlas
 		.units = kSceneRadianceFieldUnitsRadianceProjection,
 		.envIntensity = in.envIntensity,
 		.specularAtlasProbes = 5u,
-		.reserved1 = 0u,
-		.reserved2 = 0u,
-		.reserved3 = 0u,
+		.specularResX = in.params.resX,
+		.specularResY = in.params.resY,
+		.specularResZ = in.params.resZ,
 	};
 	std::vector<uint32_t> flags(probeCount, kSceneSpecularProbeFlagValid);
 	flags[2] = kSceneSpecularProbeFlagValid | kSceneSpecularProbeFlagFellBackToSkybox;

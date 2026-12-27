@@ -56,10 +56,10 @@ bool interp27(const float* field, uint32_t probes, const ProbeGrid& grid,
     return true;
 }
 
-/// 格点期望（与 rtgi_bake 的落盘公式同式：含两端点）。
+/// 格点期望（与 rtgi_bake 的落盘公式同式：探针在格单元中心）。
 double latticeValue(double lo, double hi, uint32_t index, uint32_t res)
 {
-    return lo + (hi - lo) * static_cast<double>(index) / static_cast<double>(res - 1u);
+    return lo + (hi - lo) * (static_cast<double>(index) + 0.5) / static_cast<double>(res);
 }
 
 }  // namespace
@@ -314,7 +314,7 @@ bool checkLatticePoint(std::span<const uint8_t> probesBytes, uint64_t p, const u
 
 }  // namespace
 
-/// 格点阵：公式与 rtgi_bake 落盘同式（含两端点），容差只盖 float32 收窄。
+/// 格点阵：公式与 rtgi_bake 落盘同式（探针在格单元中心），容差只盖 float32 收窄。
 /// J1 本体与同探针 direct 臂共用（声明 → `gi_gt.h`；抬出匿名 namespace 的理由见那里）。
 bool giGtCheckLattice(std::span<const uint8_t> probesBytes, const ProbeGrid& grid,
     std::string& why)

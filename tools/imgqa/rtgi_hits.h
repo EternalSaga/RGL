@@ -50,10 +50,12 @@ struct RtgiShape {
     uint32_t slices = 0;       ///< 球网格经线份数（决定 C 的推导输入）
 };
 
-/// 探针网格参数（刀 5，决定 F）：从 `<config>/runtime.lua` 的 `rtgi.grid` 子表读——
-/// 🔴 与引擎读**同一份文件同一组键**（AABB 不许闭式侧"自动算包围盒"= 第二个来源）。
+/// 探针网格参数（刀 5，决定 F）：显式 `rtgi.grid.aabb_min/aabb_max` 优先；缺省时由与引擎
+/// **同一份** `rtgi_grid_bounds::resolveRtgiGridBounds` 从场景实体 + sidecar `asset.aabb`
+/// 推导 AABB 与有效分辨率（闭式侧不另写第二套包围盒/密度公式）。
 struct RtgiGridParams {
     bool present = false;      ///< 配置里没有 rtgi.grid 子表 = false（rtgi-hits 不吃它，不炸）
+    bool aabbExplicit = true;  ///< true = runtime.lua 显式 aabb_min/max；false = 由资产 aabb 推导/默认
     double aabbMin[3] = {0, 0, 0};
     double aabbMax[3] = {0, 0, 0};
     uint32_t res[3] = {0, 0, 0};

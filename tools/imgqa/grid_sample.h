@@ -56,8 +56,8 @@ struct TrilinearWeights {
 };
 
 /// 像素绝对位置 → 8 角点下标/权重。t = clamp((P−aabbMin)/(aabbMax−aabbMin), 0, 1)；
-/// f = t·(res−1)；i0 = floor(f)；角点 = clamp(i0 + {0,1}, 0, res−1)。
-/// 越界位置按 clamp 落到边界节点（不做环绕、不做外推）。
+/// g = clamp(t·res − 0.5, 0, res−1)；i0 = min(floor(g), res−2)；frac = g − i0；
+/// 角点 = clamp(i0 + {0,1}, 0, res−1)。探针在格单元中心，越界按 clamp 落到边界节点。
 [[nodiscard]] TrilinearWeights trilinearAt(const double p[3], const ProbeGrid& grid);
 
 }  // namespace RGL::imgqa

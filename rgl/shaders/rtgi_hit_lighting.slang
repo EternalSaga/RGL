@@ -22,18 +22,42 @@
 // 同理 1/π 只住这里（吃 `sh9.slang::kSh9Pi`），不在任何调用点再乘一次。
 //
 // 【这一版刻意不做的】
-//  · 次级顶点的**可见性射线**：灯/太阳在命中处不加阴影。误差方向 = 漏进被墙挡住的间接光；
-//    能量耦合判据（清 0 ⟹ GI 趋 0、随强度单调）不受它影响。补它要给本函数传 TLAS 与
-//    射线参数，留作后续正确性刀。
 //  · 命中面自身的**自发光**：灯罩/彩窗的发光仍只走显示（emissive G-buffer），不进 GI；
 //    夜景灯要照亮周围靠的是显式点光（场景 `lights` 数组），不是「任意发光面自动变光源」。
 //  · 镜面项：只做 Lambert 漫反射（与旧 baseColor 口径的材质信息量相称）。
+//
+// 【直接光可见性（2026-12-27）】
+// 太阳/灯数组在命中点的直接光**先过一根遮挡射线**再由本函数计入：调用方实现
+// `IRtgiLightVisibility`（TLAS 是不透明句柄、不能当函数形参——理由同 `rtgi_hit_path.slang`
+// 那一段），本函数只做「哪盏灯、余弦、衰减、被挡则不加」的唯一算式。没有射线能力的地方
+// 传 `RtgiLightNoOcclusion`（恒不挡），但两个生产消费者（探针烘焙/ReSTIR init 次级命中）
+// 都必须传真实射线实现——否则封闭室内会把太阳/点光当无墙漏进来。
 //
 // 绑定面：本文件只 import 灯数组契约（binding 24 的载体由消费者负责映射，门关/无灯时
 // 调用方传 count = 0 的块或依赖 `readLightCount()` 的 0）。不声明任何自己的 binding。
 
 import lights;  // GpuLight / readLightCount / readGpuLight（灯数组契约的唯一声明点）
 import sh9;     // kSh9Pi（π 的唯一声明点，不写裸字面量）
+
+/// 命中面直接光的可见性判据（由调用方按自己的 TLAS/绑定面实现；`hitP` 的坐标空间由实现方
+/// 与调用方约定：帧内传给 `rtgiHitRadiance` 的 hitP 是「灯位置所在空间」）。
+interface IRtgiLightVisibility
+{
+    /// 从命中点沿 dir 追到 tMax（米）是否被不透明几何/未穿透的 MASK 挡住。
+    bool occluded(float3 hitP, float3 dir, float tMax);
+    /// 定向光（太阳/方向灯）的遮挡射线远界；调用方按自己的场景远界给。
+    float directionalTMax();
+}
+
+/// 无遮挡实现（只给无需射线能力的诊断/测试 fallback 用；生产消费者必须传真实 TLAS 实现）。
+struct RtgiLightNoOcclusion : IRtgiLightVisibility
+{
+    bool occluded(float3 hitP, float3 dir, float tMax) { return false; }
+    float directionalTMax() { return 1.0e4; }
+}
+
+/// 点光阴影射线在到达灯位置前留的末端余量（米；避免命中灯体自身/数值退化）。
+static const float kRtgiLightShadowEndMargin = 1.0e-3;
 
 /// 命中面的漫反射出射辐亮度（沿「命中点 → 接收点」方向；Lambert 与出射方向无关）。
 ///
@@ -46,35 +70,59 @@ import sh9;     // kSh9Pi（π 的唯一声明点，不写裸字面量）
 /// @param ambient       场景头区 ambient（无环境贴图时的常值环境项；直接加在出射上，不除 π）
 /// @param envIrradiance 命中法向处的环境辐照度 E_env(N)（**已含** intensity；调用方按自己的
 ///                      天空表示算好。体场就绪时的消费者不走本函数，改走 `lambertOutgoing`）
+/// @param visibility    直接光遮挡判据实现（生产消费者 = 真 TLAS 射线；`hitP` 空间由它负责）
 /// @return 出射辐亮度（非负的物理量；albedo = 0 或全黑场景 = 0）
-float3 rtgiHitRadiance(float3 diffuseBase, float3 hitN, float3 hitP,
-    float3 fallbackDir, float3 fallbackColor, float3 ambient, float3 envIrradiance)
+float3 rtgiHitRadiance<V : IRtgiLightVisibility>(float3 diffuseBase, float3 hitN, float3 hitP,
+    float3 fallbackDir, float3 fallbackColor, float3 ambient, float3 envIrradiance,
+    V visibility)
 {
     float3 E = envIrradiance;
     const uint n = readLightCount();
     if (n == 0u)
     {
         // 与 `pbr.slang::shadeLights` 的 count=0 回落同一语义：头区单灯（照射方向取反 = 入射）。
-        E += fallbackColor * max(0.0, dot(hitN, -fallbackDir));
+        const float3 toLight = -fallbackDir;
+        const float ndl = dot(hitN, toLight);
+        if (ndl > 0.0 && any(fallbackColor > 0.0)
+            && !visibility.occluded(hitP, toLight, visibility.directionalTMax()))
+            E += fallbackColor * ndl;
     }
     else
     {
         for (uint i = 0u; i < n; ++i)
         {
             const GpuLight gl = readGpuLight(i);
+            // 自发光图元导出的点光（params.w > 0）：只服务屏幕直射光（前向/DI），不在这里再计一次
+            // ——否则会与独立自发光探针场（light.frag / restir_init 的 E_emissive）双计，并让
+            // 探针烘焙每命中点逐灯追阴影射线（17 盏 × 8600 探针 × 256 射线直接撞 GPU watchdog）。
+            if (gl.params.w > 0.5)
+                continue;
             if (gl.params.y < 0.5)
             {
-                // 定向光：无衰减（方向已是归一化照射方向，取反 = 入射方向）。
-                E += gl.color.rgb * max(0.0, dot(hitN, -gl.direction.xyz));
+                // 定向光：无衰减（方向已是归一化照射方向，取反 = 入射方向）；先查遮挡。
+                const float3 toLight = -gl.direction.xyz;
+                const float ndl = dot(hitN, toLight);
+                if (ndl <= 0.0 || !any(gl.color.rgb > 0.0))
+                    continue;
+                if (visibility.occluded(hitP, toLight, visibility.directionalTMax()))
+                    continue;
+                E += gl.color.rgb * ndl;
                 continue;
             }
             // 点光：与 `pbr.slang::shadeLights` 逐字同一衰减（线性 1 − dist/range）与余弦。
             const float3 toLight = gl.position.xyz - hitP;
             const float dist = length(toLight);
             const float atten = gl.params.x > 0.0 ? saturate(1.0 - dist / gl.params.x) : 0.0;
-            if (atten <= 0.0)
+            if (atten <= 0.0 || !any(gl.color.rgb > 0.0))
                 continue;
-            E += gl.color.rgb * atten * max(0.0, dot(hitN, toLight / max(dist, 1e-4)));
+            const float3 dirToLight = toLight / max(dist, 1e-4);
+            const float ndl = dot(hitN, dirToLight);
+            if (ndl <= 0.0)
+                continue;
+            const float tMax = max(dist - kRtgiLightShadowEndMargin, 0.0);
+            if (visibility.occluded(hitP, dirToLight, tMax))
+                continue;
+            E += gl.color.rgb * atten * ndl;
         }
     }
     return diffuseBase * (E / kSh9Pi + ambient);

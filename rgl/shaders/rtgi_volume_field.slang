@@ -21,7 +21,7 @@
 // ## 坐标口径（与旧内联分支逐字相同）
 //
 // `P` = **渲染相对空间**的世界位置（与 scene data 收窄过的 origin 配套）；
-// 格点**含两端点** ⟹ 纹素中心在 `(i+0.5)/n`，故 `uvw = (t·(res−1)+0.5)/res`。
+// 探针位于格单元中心，纹素中心在 `(i+0.5)/res` ⟹ 世界坐标归一化后直接就是 `uvw`。
 // 采样坐标 saturate 到 [0,1]：共享 sampler 的 wrap 是 REPEAT，屏幕外的 P 会绕回对侧。
 
 import scene;  // RtgiParamsBlock / readRtgiParams / sh9Irradiance（SH 基函数唯一声明点）
@@ -65,9 +65,9 @@ export bool rtgiVolumeFieldReady()
 export float3 rtgiVolumeFieldUvw(float3 P)
 {
     const RtgiParamsBlock g = readRtgiParams();
-    const float3 res = g.grid.yzw;
-    const float3 t = saturate((P - g.origin.xyz) / max(g.extent.xyz, float3(1e-6, 1e-6, 1e-6)));
-    return (t * (res - float3(1.0, 1.0, 1.0)) + float3(0.5, 0.5, 0.5)) / res;
+    const float3 origin = g.origin.xyz;
+    const float3 extent = g.extent.xyz;
+    return saturate((P - origin) / max(extent, float3(1e-6, 1e-6, 1e-6)));
 }
 
 /// 世界位置 `P`（渲染相对空间）+ 单位法向 `N` → 该点的 SH9 **辐照度 E**（不是辐亮度 L）。
@@ -88,8 +88,15 @@ export float3 rtgiVolumeFieldIrradiance(float3 P, float3 N)
     return sh9Irradiance(c0, c1, c2, c3, c4, c5, c6, c7, c8, N);
 }
 
+/// 自发光烘焙探针场消费门（scene data `reservedGi0.x`；CPU 真值 = `rtgi.emissive_bake` 且
+/// 烘焙/纹理装槽成功）。门关 = 调用方不采样那 9 张占位图（逐位不变）。
+export bool rtgiEmissiveFieldReady()
+{
+    return readRtgiParams().reservedGi0.x > 0.5;
+}
+
 /// 自发光烘焙探针场的辐照度 E（只含自发光面的直接/一次反射贡献；与主 GI 场独立）。
-/// 调用方负责先判 `rtgiEmissiveBakeReady()`；门关时 9 张占位图恒 0，仍不参与任何像素。
+/// 调用方负责先判 `rtgiEmissiveFieldReady()`；门关时 9 张占位图恒 0，仍不参与任何像素。
 export float3 rtgiEmissiveFieldIrradiance(float3 P, float3 N)
 {
     const float3 uvw = rtgiVolumeFieldUvw(P);

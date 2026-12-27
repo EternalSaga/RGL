@@ -193,17 +193,27 @@ float4 sampleDiHistBilinear(float2 prevUv)
 
 #ifdef POINT_SHADOW_POLICY
 /// 一根 DI final 可见度射线（与 legacy 分支同一语义：committed triangle hit → 0，否则 1）。
-float diPointVisibilityRay(float3 origin, float3 dir, float tMax)
+float diPointVisibilityRay(float3 origin, float3 dir, float tMax,
+    uint skipInstance = 0xFFFFFFFFu)
 {
     RayDesc rd;
     rd.Origin = origin;
     rd.Direction = dir;
     rd.TMin = kDiRayTMin;
     rd.TMax = tMax;
-    RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xFFu, rd);
-    q.Proceed();
-    return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
+    // FORCE_NO_OPAQUE（0x2）逐候选循环：跳过自发光灯具自身实例（params.w-1），其余命中即遮挡。
+    static const uint kDiNonOpaque = 2u;
+    RayQuery<kDiNonOpaque> q;
+    q.TraceRayInline(g_tlas, kDiNonOpaque, 0xFFu, rd);
+    while (q.Proceed())
+    {
+        if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
+            continue;
+        if (q.CandidateInstanceIndex() == skipInstance)
+            continue;
+        return 0.0;
+    }
+    return 1.0;
 }
 
 /// 策略变体的点光可见度（I2 Phase 2/3c）：后端/SSP 由 point_shadow_policy 决定。
@@ -217,24 +227,25 @@ float diPointVisibilityPolicy(const GpuLight g, float3 P, float3 N, float3 L, ui
     if (backend == kPointShadowBackendOff)
         return 1.0;  // 该灯该层不跑点光阴影（失效方向 = 不压暗）
     const float3 origin = sceneToRtSpace(P);
+    const uint skipInstance = g.params.w > 0.5 ? uint(g.params.w) - 1u : 0xFFFFFFFFu;
     if (backend == kPointShadowBackendEvssm)
     {
         // I2 Phase 3c：入了 EVSSM 图集的灯走软可见度；未入图集回退单条 RT 射线（不丢灯）。
         if (pointShadowEvssmLightAvailable(lightIndex))
             return samplePointEvssm(lightIndex, P, N, pixel);
-        return diPointVisibilityRay(origin, L, tMax);
+        return diPointVisibilityRay(origin, L, tMax, skipInstance);
     }
     const float radius = g.params.z;
     const uint ssp = pointShadowSspForLight(lightIndex);
     if (radius <= 0.0)
-        return diPointVisibilityRay(origin, L, tMax);  // 理想点光 = 单射线硬影
+        return diPointVisibilityRay(origin, L, tMax, skipInstance);  // 理想点光 = 单射线硬影
     const float dist = length(g.position.xyz - P);
     const float tanTheta = pointShadowRtConeTanTheta(radius, dist);
     const float rotation = pointShadowRtRotation(pointShadowRtPixelSeed(pixel));
     float sum = 0.0;
     for (uint s = 0u; s < ssp; ++s)
         sum += diPointVisibilityRay(origin,
-            pointShadowRtConeDirection(L, tanTheta, s, ssp, rotation), tMax);
+            pointShadowRtConeDirection(L, tanTheta, s, ssp, rotation), tMax, skipInstance);
     return sum / float(ssp);
 }
 #endif
@@ -300,7 +311,7 @@ void main(uint3 tid : SV_DispatchThreadID)
                 visibility = (type == kDiLightTypePoint)
                     ? diPointVisibilityPolicy(g, P, N, L, r.lightIndex, sceneViewDepth(P),
                         tid.xy, rayTMax)
-                    : diPointVisibilityRay(sceneToRtSpace(P), L, rayTMax);
+                    : diPointVisibilityRay(sceneToRtSpace(P), L, rayTMax, 0xFFFFFFFFu);
             }
 #else
             float visibility = 1.0;

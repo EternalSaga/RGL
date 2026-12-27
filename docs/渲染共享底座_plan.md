@@ -339,7 +339,8 @@ VVL errors=0；`just regress` 相关锚不漂或重锚有记录；门禁 `just b
     回退计数与源树契约验收）。
   - **A3c 命中面残余**：baseColorTexture（albedo = factor × texel）与 ORM 纹理、静态材质表已接；normal 纹理、
     顶点色、空间 `WetTuning` 命中响应仍未接（债-169 边界）。
-  - **SH9 能量修正**：太阳/天空双计、室内漏天光、`envIntensity` 标定属独立能量 A/B，未做；需要时另立能量修正刀。
+  - **SH9 能量修正**：太阳/天空双计属独立能量 A/B，未做；`envIntensity` 偏置已收敛到天空表建表
+    单点乘法（2026-12-27：`scaleSkyTableRadiance`，体/镜面/ReSTIR 共用已定标天空表），需要时另立能量修正刀。
   - **SSR 相消量具**：目前以「light/ssr_trace 调用实参逐字一致 + 共用 pbr/specular_field」源树契约钉住，
     没有独立真机像素相消量具。
   - **缓存跨设备**：键未含设备 `maxArrayLayers`（容量不足由安装路径检测跳过并 WARN）；未来加纹理/顶点内容键时复核。

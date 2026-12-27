@@ -218,13 +218,13 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	vk::DeviceSize planeBytes, vk::DeviceSize hitBytes, vk::DeviceSize uvBytes) {
 	auto& dev = device.getDevice();
 	// 债-172：天空回落表（建表住 `rtgi_bake:sky` 分区；这里只做上传）
-	const auto skyData = buildSkyTableData(input.skyHdrPath);
+	const auto skyData = buildSkyTableData(input.skyHdrPath, input.envIntensity);
 	if (!skyData)
 		return std::unexpected(Error{ErrorCode::TextureDecodeFailed, skyData.error()});
 	const vk::DeviceSize skyBaseBytes = sizeof(RtgiSkyBaseFace) * skyData->base.size();
 	const vk::DeviceSize skyCellBytes = sizeof(RtgiSkyCell) * skyData->cells.size();
-	const vk::DeviceSize skyUnoccBytes
-		= sizeof(RtgiProbeGridPlaneTexel) * skyData->unocc.size();
+	const vk::DeviceSize skyUnoccBytes = sizeof(RtgiProbeGridPlaneTexel)
+		* (kGridPlaneCount + kGridSkyVisPayloadPerCell * skyData->cells.size());
 	// 天空亮格划分（动态 GI 档）：判据 + B-only 表本体住 `:sky` 分区（纯 CPU，单测直接打）。
 	// 门关 = 首行返回空结果，零判据零副本零日志；判据说「无集中亮源」时同样不建副本，
 	// 所以下面那块 buffer 与那枚堆槽的**有无**都由 `selection.enabled` 单点决定（两处判据分家 =
@@ -267,13 +267,15 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	const std::array<uint32_t, 21>& slotIds = slots->ids;
 	// ③ shader object（binding **变量名** 键，号查构建期接口表；两档共用同一枚——差异全在
 	//   push，cells 复用由两档各自的 waitIdle 串行，见 Impl::shader 注释）。
+	// 天空亮格划分启用时，烘焙随机方向读 B-only 表（top-1 亮格走入口里的确定性 NEE 射线）；
+	// 实时 trace 仍用 slotIds[8] 原表（`trace` 段照旧）。门关 = 与旧路径逐字相同。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
 		{"g_tlas", HeapSlot{slotIds[0]}}, {"g_rays", HeapSlot{slotIds[1]}},
 		{"g_colors", HeapSlot{slotIds[2]}}, {"g_grid", HeapSlot{slotIds[3]}},
 		{"g_planes", HeapSlot{slotIds[4]}}, {"g_hitCounter", HeapSlot{slotIds[5]}},
 		{"g_hitInst", HeapSlot{slotIds[6]}},
 		{"g_skyBase", HeapSlot{slotIds[7]}},
-		{"g_skyCells", HeapSlot{slotIds[8]}},
+		{"g_skyCells", HeapSlot{slots->skyCellsNoSun.value_or(slotIds[8])}},
 		{"g_gridSurface", HeapSlot{slotIds[9]}},
 		{"g_skyUnocc", HeapSlot{slotIds[10]}},
 		{"g_instances", HeapSlot{slotIds[11]}},
@@ -387,71 +389,71 @@ std::expected<BakeCells, Error> RtgiBake::Impl::bakeOnce(const RtgiBakeInput& in
 	const char* label) {
 	auto& dev = device.getDevice();
 	const uint32_t probeCount = gridProbeCount(input.params);
-	auto allocated = dev.allocateCommandBuffers(vk::CommandBufferAllocateInfo{
-		*device.getGraphicsCommandPool(), vk::CommandBufferLevel::ePrimary, 1});
-	vk::raii::CommandBuffer cmd(std::move(allocated[0]));
-	cmd.begin(vk::CommandBufferBeginInfo{vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-	// host 写（描述符 + 射线/颜色内容 + 计数器清零）→ compute 读。dst 必须含
-	// eResourceHeapReadEXT（堆读侧排序，实录 → 探针同段注释）。
-	emitGridBarrier(cmd, vk::PipelineStageFlagBits2::eHost, vk::AccessFlagBits2::eHostWrite,
-		vk::PipelineStageFlagBits2::eComputeShader,
-		vk::AccessFlagBits2::eResourceHeapReadEXT | vk::AccessFlagBits2::eShaderRead
-			| vk::AccessFlagBits2::eShaderWrite);
+	// 分块提交：一箱探针一次提交 + waitIdle，避免带直接光阴影射线的全场景单次 dispatch
+	// 撞上驱动 watchdog（实测外景 15873 探针 × 1024 射线 + 5.6M 阴影射线会触发 amdgpu
+	// ring timeout；同结果按 probeBase 分块逐探针独立、无跨块归约）。块大小只影响提交
+	// 次数，不影响任何探针的算术/顺序 ⟹ 落盘与缓存逐位不变。
+	constexpr uint32_t kProbeChunk = 2048u;
 	const auto& heap = resources.getDescriptorHeap();
-	cmd.bindResourceHeapEXT(vk::BindHeapInfoEXT(vk::DeviceAddressRangeEXT{
-		heap.getGpuAddress(), heap.getHeapSize()}, 0,
-		heap.getReservedSlots() * heap.getDescriptorSize()));
 	std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	std::array<vk::ShaderEXT, 1> handles = {*shader};
-	cmd.bindShadersEXT(stages, handles);
-	// 指定初始化（债-118：位置式聚合初始化让"同类型换序"静默不红）。
-	// rayStride = 4R 档的每探针步长；低档吃前缀 = 同一批方向（前缀性质的消费点在这里，
-	// 推导 → rtgi_bake.cppm::gridGoldenRay）。
-	const RtgiProbeGridPush push{
-		.probeCount = probeCount,
-		.raysPerProbe = raysPerProbe,
-		.rayStride = input.params.raysPerProbe * kGridRayMultiplier,
-		.instanceCount = input.instanceCount,
-		.counterIndex = counterIndex,
-		.tMax = input.tMax,
-		.rayFlags = kGridRayFlagsNone,
-		// 债-172：天空表的形状从 CPU 传（着色器没有第二份几何常数）；哨兵计数固定落在
-		// counter[2]（低/高档命中各占 [0]/[1]，见 Impl::counterBuffer 注释）。
-		.skyBaseCount = kSkyTableBaseFaces,
-		.skyCellsPerBase = kSkyTableCellsPerBase,
-		.skyMissIndex = 2u,
-		.maskRejectIndex = 3u,  // M1b：alpha-test 拒绝计数
-		// 命中面着色（`rtgi_hit_lighting.slang`）：灯数组经 binding 24 读，这里只传头区单灯
-		// 回落与 env 强度（天空 SH 未含 intensity）。
-		.sunDirection = input.sunDirection,
-		.sunColor = input.sunColor,
-		.ambient = input.ambient,
-		.envIntensity = input.envIntensity,
-	};
-	cmd.pushDataEXT(vk::PushDataInfoEXT(0, vk::HostAddressRangeConstEXT(&push, sizeof(push))));
-	cmd.dispatch((probeCount + 63u) / 64u, 1, 1);
-	emitGridBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader,
-		vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eTransfer,
-		vk::AccessFlagBits2::eTransferRead);
-	VkBufferCopy copy{0, 0, static_cast<VkDeviceSize>(cellBytes)};
-	::vkCmdCopyBuffer(*cmd, *cellsBuffer, *staging, 1, &copy);
-	// 只含命中面的同形 cell 同段拷走（判据紧臂；与 total 同一 CB ⟹ 两份读数同一次 dispatch）。
-	VkBufferCopy surfaceCopy{0, 0, static_cast<VkDeviceSize>(cellBytes)};
-	::vkCmdCopyBuffer(*cmd, *gridSurfaceBuffer, *stagingSurface, 1, &surfaceCopy);
-	// 逐射线命中同段拷走（两档都拷；落盘发生在两档之后 ⟹ stagingHits = 高档全量，
-	// 低档判据读前缀——同一批射线，见 shader 侧 g_hitInst 注释）。
-	VkBufferCopy hitCopy{0, 0, static_cast<VkDeviceSize>(hitBytes)};
-	::vkCmdCopyBuffer(*cmd, *hitBuffer, *stagingHits, 1, &hitCopy);
-	// M1a：UV 通路记录同段拷走（与 hits 同序、同量；落盘只取高档全量）。
-	VkBufferCopy uvCopy{0, 0, static_cast<vk::DeviceSize>(uvBytes)};
-	::vkCmdCopyBuffer(*cmd, *uvBuffer, *stagingUV, 1, &uvCopy);
-	emitGridBarrier(cmd, vk::PipelineStageFlagBits2::eTransfer,
-		vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eHost,
-		vk::AccessFlagBits2::eHostRead);
-	cmd.end();
-	if (auto submitted = submitCmdBufferAndWait(dev, cmd, device.getGraphicsQueue(),
-		"rtgi", label); !submitted)
-		return std::unexpected(std::move(submitted).error());
+	for (uint32_t base = 0u; base < probeCount; base += kProbeChunk) {
+		const uint32_t chunkCount = std::min(kProbeChunk, probeCount - base);
+		const bool isLast = base + chunkCount >= probeCount;
+		auto allocated = dev.allocateCommandBuffers(vk::CommandBufferAllocateInfo{
+			*device.getGraphicsCommandPool(), vk::CommandBufferLevel::ePrimary, 1});
+		vk::raii::CommandBuffer cmd(std::move(allocated[0]));
+		cmd.begin(vk::CommandBufferBeginInfo{vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+		// host 写（首块：描述符/射线/颜色/计数器）与前块 compute 写（原子计数器/前序区块）→
+		// 本块 compute 读/写；dst 必须含 eResourceHeapReadEXT（堆读侧排序，同探针段注释）。
+		emitGridBarrier(cmd, vk::PipelineStageFlagBits2::eHost
+			| vk::PipelineStageFlagBits2::eComputeShader,
+			vk::AccessFlagBits2::eHostWrite | vk::AccessFlagBits2::eShaderWrite,
+			vk::PipelineStageFlagBits2::eComputeShader,
+			vk::AccessFlagBits2::eResourceHeapReadEXT | vk::AccessFlagBits2::eShaderRead
+				| vk::AccessFlagBits2::eShaderWrite);
+		cmd.bindResourceHeapEXT(vk::BindHeapInfoEXT(vk::DeviceAddressRangeEXT{
+			heap.getGpuAddress(), heap.getHeapSize()}, 0,
+			heap.getReservedSlots() * heap.getDescriptorSize()));
+		cmd.bindShadersEXT(stages, handles);
+		// 指定初始化（债-118：位置式聚合初始化让"同类型换序"静默不红）。
+		// rayStride = 4R 档的每探针步长；低档吃前缀 = 同一批方向（前缀性质的消费点在这里，
+		// 推导 → rtgi_bake.cppm::gridGoldenRay）。
+		const RtgiProbeGridPush push{
+			.probeCount = probeCount,
+			.raysPerProbe = raysPerProbe,
+			.rayStride = input.params.raysPerProbe * kGridRayMultiplier,
+			.instanceCount = input.instanceCount,
+			.counterIndex = counterIndex,
+			.tMax = input.tMax,
+			.rayFlags = kGridRayFlagsNone,
+			// 债-172：天空表的形状从 CPU 传（着色器没有第二份几何常数）；哨兵计数固定落在
+			// counter[2]（低/高档命中各占 [0]/[1]，见 Impl::counterBuffer 注释）。
+			.skyBaseCount = kSkyTableBaseFaces,
+			.skyCellsPerBase = kSkyTableCellsPerBase,
+			.skyMissIndex = 2u,
+			.maskRejectIndex = 3u,  // M1b：alpha-test 拒绝计数
+			// 命中面着色（`rtgi_hit_lighting.slang`）：灯数组经 binding 24 读，这里只传头区单灯
+			// 回落与 env 强度（天空 SH 未含 intensity）。
+			.sunDirection = input.sunDirection,
+			.sunColor = input.sunColor,
+			.ambient = input.ambient,
+				.probeBase = base,
+		};
+		cmd.pushDataEXT(vk::PushDataInfoEXT(0, vk::HostAddressRangeConstEXT(&push, sizeof(push))));
+		cmd.dispatch((chunkCount + 63u) / 64u, 1, 1);
+		emitGridBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader,
+			vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eTransfer,
+			vk::AccessFlagBits2::eTransferRead);
+		if (isLast)
+			recordGridReadbackCopies(cmd, cellsBuffer, staging, gridSurfaceBuffer,
+				stagingSurface, hitBuffer, stagingHits, uvBuffer, stagingUV,
+				cellBytes, hitBytes, uvBytes);
+		cmd.end();
+		if (auto submitted = submitCmdBufferAndWait(dev, cmd, device.getGraphicsQueue(),
+			"rtgi", label); !submitted)
+			return std::unexpected(std::move(submitted).error());
+	}
 	BakeCells out;
 	out.total.resize(cellBytes / sizeof(float));
 	// 债-225：两块 staging 都是 GPU_TO_CPU（非 coherent），读前逐块失效。

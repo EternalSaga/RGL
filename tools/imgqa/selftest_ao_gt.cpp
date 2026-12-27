@@ -92,7 +92,8 @@ void testAoGtTrilinear(Checker& c)
         g.res[a] = 4;
     }
     {
-        const double p[3] = {1.0, 2.0, 3.0};  // 恰在格点 (1,2,3)
+        // 探针取格单元中心：AABB [0,3] / res=4 ⇒ 中心 0.375,1.125,1.875,2.625。
+        const double p[3] = {1.125, 1.875, 2.625};  // 恰在格心 (1,2,3)
         const auto t = trilinearAt(p, g);
         double sum = 0.0;
         int node = -1;
@@ -101,7 +102,7 @@ void testAoGtTrilinear(Checker& c)
             if (t.w[i] == 1.0)
                 node = i;
         }
-        c.chk("ao-gt 三线性：节点上权重恰为 1 个 1 / 7 个 0",
+        c.chk("ao-gt 三线性：格心权重恰为 1 个 1 / 7 个 0",
             sum == 1.0 && node >= 0 && t.idx[node][0] == 1 && t.idx[node][1] == 2
                 && t.idx[node][2] == 3);
     }
@@ -123,8 +124,8 @@ void testAoGtTrilinear(Checker& c)
     {
         const double hi[3] = {99.0, 99.0, 99.0};
         const auto t = trilinearAt(hi, g);
-        c.chk("ao-gt 三线性：越界高位钳到边界节点", t.w[0] == 1.0 && t.idx[0][0] == 3
-                && t.idx[0][1] == 3 && t.idx[0][2] == 3);
+        c.chk("ao-gt 三线性：越界高位钳到边界节点", t.w[7] == 1.0 && t.idx[7][0] == 3
+                && t.idx[7][1] == 3 && t.idx[7][2] == 3);
     }
 }
 

@@ -438,6 +438,9 @@ export struct Light {
 	 * 场景档键 = `lights[].radius`（scene_config_profile 白名单），不进 glTF。
 	 */
 	float radius = 0.0f;
+	/// 自发光图元导出的灯光所属实例槽（-1 = 非模型灯具/普通点光）。写入 GpuLight.params.w
+	/// （ownerSlot+1；0 = 无主）——点光阴影射线跳过该实例，避免灯位被自己的发光灯罩/灯泡遮挡。
+	int32_t ownerSlot = -1;
 	// 配置/ECS 侧的可选绕圈参数：不进 GpuLight 契约、不参与任何 GPU 布局。
 	// 只有场景档写了 orbit 的灯才带值；每帧由 animationSystem 据此改写上面的 position。
 	std::optional<LightOrbit> orbit;
@@ -1417,7 +1420,7 @@ export struct RtgiTlasSnapshot {
 export struct RtgiGridTuning {
 	glm::dvec3 aabbMin{-4.0, 0.5, -4.0};  ///< AABB 下角（**绝对层**，与烘焙同一份配置）
 	glm::dvec3 aabbMax{4.0, 4.5, 4.0};    ///< AABB 上角（绝对层）
-	glm::uvec3 res{8u, 4u, 8u};           ///< 三维格点数（含两端点，同 gridProbePosition）
+	glm::uvec3 res{8u, 4u, 8u};           ///< 三维格点数（探针取格单元中心，同 gridProbePosition）
 	bool consume = false;                 ///< 网格缓存可用于渲染（= 烘焙成功且格式可线性过滤）
 	/// 自发光烘焙探针场可消费（= 门 `rtgi.emissive_bake` + 烘焙成功 + RGBA32F 线性过滤支持）。
 	/// 每帧经 `fillRtgiParams` 写 scene data `reservedGi0.x`，shader 读取面 = `rtgiEmissiveBakeReady`。

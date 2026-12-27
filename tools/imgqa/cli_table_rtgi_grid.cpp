@@ -18,8 +18,9 @@ std::vector<SubcommandSpec> rtgiGridSpecs()
             "SH9 探针网格闭式对拍：烘焙产物 × 独立第二实现（RTGI 批 2 刀 5）",
             {
                 FlagSpec{"--config", "qa/configs/proc_scene",
-                    "冻结配置目录（网格 AABB/分辨率/射线数从它的 runtime.lua `rtgi.grid` 读——"
-                    "🔴 闭式侧解析**同一份文件同一组键**，任何一侧自动算包围盒就是第二个来源）。"
+                    "冻结配置目录（显式网格 AABB/分辨率/射线数从 runtime.lua `rtgi.grid` 读；"
+                    "缺显式 AABB 时与引擎共用 rlbase 推导规则：场景实体 × sidecar asset.aabb，"
+                    "有效 res 同样按 1m 目标格距自动放大、16K 探针封顶，并以配置 res 为地板）。"
                     "工具复制副本只改 rpc/rpc_port/rtgi 三枚键，渲染门一个不碰",
                     FlagKind::String},
                 FlagSpec{"--weak", nullptr,
