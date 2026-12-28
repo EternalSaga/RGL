@@ -4,8 +4,10 @@ ProcessPoolExecutor 一进程一文件，默认 min(cpu, 4) 个 worker，每进�
 本模块函数必须保持模块顶层且仅依赖可 pickle 的参数/返回值（Windows spawn 下子
 进程按模块名重新 import worker，包内其余模块随 sys.path 一并可导入）。
 
-缓存 key = sha256(CACHE_VERSION + sha256(源字节) + command)：增量只重解析改动
-文件；CACHE_VERSION 递增自动失效旧缓存（指标结构变化时）。
+缓存 key = sha256(CACHE_VERSION + toolchain + sha256(源字节) + command)：
+增量只重解析改动文件；CACHE_VERSION 递增自动失效旧缓存（指标结构变化时）；
+toolchain = clang 驱动版本 + libclang 路径 + resource-dir——编译器升级自动换键，
+不再依赖“升级后手动清 checks_cache”的口头约定（clangbind.py 头注释记过旧坑）。
 
 产物竞态兜底（坑 4c，主防线 = CMake add_dependencies(source_checks kdx)）：
 libclang 解析前 bmi_stable 双采样 + 失败退避重试（1/2/4s）；全部尝试耗尽按
@@ -29,6 +31,17 @@ _W = {}
 _RETRY_WAITS = (0.0, 1.0, 2.0, 4.0)
 
 
+def cache_key(src: bytes, command: list[str], toolchain: str,
+              version: str = CACHE_VERSION) -> str:
+    """解析缓存的键：schema 版本 + 工具链 + 源字节 + 编译命令，四维缺一不可。"""
+    return hashlib.sha256(
+        version.encode()
+        + toolchain.encode()
+        + hashlib.sha256(src).hexdigest().encode()
+        + json.dumps(command, sort_keys=True).encode()
+    ).hexdigest()[:24]
+
+
 def _worker_init(ctx):
     lib = ctypes.CDLL(ctx["libclang"])
     bind_libclang(lib)
@@ -48,11 +61,7 @@ def _worker_task(rel_entry):
         cmd = clean_cmd(entry, full, ctx["scratch_dir"], ctx["resdir"])
     except Exception as ex:
         return rel, None, "error:" + str(ex).splitlines()[0]
-    key = hashlib.sha256(
-        CACHE_VERSION.encode()
-        + hashlib.sha256(src).hexdigest().encode()
-        + json.dumps(cmd, sort_keys=True).encode()
-    ).hexdigest()[:24]
+    key = cache_key(src, cmd, ctx.get("toolchain", ""))
     cache = os.path.join(ctx["cache_dir"], key + ".json")
     if os.path.exists(cache):
         with open(cache, encoding="utf-8") as f:
@@ -84,6 +93,23 @@ def _worker_task(rel_entry):
     return rel, None, "error:" + last_err + f"（重试 {len(_RETRY_WAITS)} 次）"
 
 
+def start_pool_results(ctx, ready, workers):
+    """在主线程建 ProcessPoolExecutor 并提交全部单元 → (pool, 结果迭代器)。
+
+    提交（以及 forkserver 首次启动）留在调用线程里——避免在多线程进程里首次拉进程池；
+    结果迭代器可交给后台线程消费，让主进程同时跑不依赖 AST 的纯文本规则。
+    调用方负责 `pool.shutdown(wait=True, cancel_futures=True)`（迭代器耗尽后）。
+    """
+    pool = ProcessPoolExecutor(max_workers=workers, initializer=_worker_init,
+                               initargs=(ctx,))
+    try:
+        results = pool.map(_worker_task, ready)
+    except BaseException:
+        pool.shutdown(wait=True, cancel_futures=True)
+        raise
+    return pool, results
+
+
 def _pool_results(ctx, ready, workers):
     """ProcessPoolExecutor 一进程一文件跑 _worker_task，逐条 yield 结果（main 的
     try/except BrokenProcessPool 消费本生成器，worker 猝死不 traceback 阻断构建）。
@@ -93,6 +119,8 @@ def _pool_results(ctx, ready, workers):
     @param workers 并行进程数
     @return (rel, metrics, how) 三元组生成器（metrics=None 时 how 携 error:/skip: 描述）
     """
-    with ProcessPoolExecutor(max_workers=workers, initializer=_worker_init,
-                             initargs=(ctx,)) as pool:
-        yield from pool.map(_worker_task, ready)
+    pool, results = start_pool_results(ctx, ready, workers)
+    try:
+        yield from results
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)

@@ -10,6 +10,7 @@
 
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -97,12 +98,14 @@ class ModuleScan(NamedTuple):
     is_partition: bool
 
 
+@lru_cache(maxsize=4096)
 def parse_module_file(src: str) -> ModuleScan:
     """按行状态机解析：GMF = 裸 module; 之后、具名模块声明之前。
 
     post_incs = 具名模块声明之后的 #include（违规盲区，module_structure 消费）；
     is_partition = `module X:part;`（非 export module 主接口）。
     imps 收录 `import X;` 与 `export import X;` 两种写法（同上方 IMPORT_RE 注释）。
+    ⚠ 返回值进进程内 LRU 缓存，**调用方只读**（需要改就自己浅拷贝 dict/list）。
     """
     name: str | None = None
     imps: dict[str, int] = {}
@@ -1539,12 +1542,14 @@ def judgments_pointer_checks() -> list[Warning]:
 
 # ─── 纯文本：禁用旧式 Vulkan API（回归护栏）──────────────────────────────────
 
+@lru_cache(maxsize=4096)
 def strip_comments(src: str) -> str:
     """剥离 // 行注释与 /* */ 块注释（字符置空格、换行保留——行号不漂移）。
 
     字符串/字符字面量内的 // 与 /* 不进注释态（match 单遍状态机）；
     raw string R"(...)" 不特殊处理——当前 kdx/*.cppm 无出现，若未来引入
     含 vk 旧 API 字样的 shader 内嵌源再补。
+    进程内按源文 LRU 缓存：同一份源码会被十几条文本规则各剥一次，纯函数结果相同。
     """
     out: list[str] = []
     i, n = 0, len(src)

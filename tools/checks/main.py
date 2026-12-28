@@ -47,6 +47,7 @@ import os
 import shlex
 import subprocess
 import sys
+import threading
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
@@ -63,6 +64,7 @@ from config import (DEFAULT_COGNITIVE_ERROR_THRESHOLD, DEFAULT_COGNITIVE_THRESHO
                     TOOL_DISABLED_RULES, TOOL_FILE_THRESHOLD, TOOL_FUNC_THRESHOLD,
                     TOOL_UNIT_PREFIXES, TOOL_UNIT_SUFFIXES,
                     HOT_RELOAD_BASELINE_FILE)
+from cache_scope_checks import cache_scope_checks, cache_scope_readout
 from coverage_layers import coverage_checks, coverage_readout
 from fs import read_text
 from rules_doxygen import interface_declared_names, rule_doxygen
@@ -123,7 +125,7 @@ from md_table_checks import (load_md_table_baseline, md_table_checks, md_table_c
 from models import Thresholds, Warning
 from tool_baseline import compare as compare_baseline
 from tool_baseline import load_baseline, write_baseline
-from worker import _pool_results
+from worker import _pool_results, start_pool_results
 
 
 def load_db(build_dir: str) -> tuple[dict[str, dict], str | None]:
@@ -186,8 +188,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--build-dir", default=None, help="build 目录（默认 <repo>/build）")
     ap.add_argument("--only", choices=("style", "doc", "all"), default="all",
                     help="只跑一组规则的求值（parse/缓存共享；默认 all）")
-    ap.add_argument("--workers", type=int, default=min(os.cpu_count() or 4, 4),
-                    help="并行进程数（默认 min(cpu,4)，每进程 ~550MB 内存）")
+    ap.add_argument("--workers", type=int, default=min(os.cpu_count() or 4, 12),
+                    help="并行进程数（默认 min(cpu,12)；实测 12 进程峰值 anon ~6.2GB，"
+                         "每进程 ~500MB）")
     ap.add_argument("--file-threshold", type=int, default=DEFAULT_FILE_THRESHOLD,
                     help=f"文件代码行阈值（默认 {DEFAULT_FILE_THRESHOLD}）")
     ap.add_argument("--func-threshold", type=int, default=DEFAULT_FUNC_THRESHOLD,
@@ -286,6 +289,8 @@ def main() -> None:
         return
     resdir = subprocess.run([driver, "-print-resource-dir"],
                             capture_output=True, text=True).stdout.strip()
+    driver_version = subprocess.run([driver, "--version"],
+                                    capture_output=True, text=True).stdout.strip()
 
     units = select_units(by_file)
     tool_rels = {rel for rel, _e, is_tool in units if is_tool}
@@ -303,63 +308,95 @@ def main() -> None:
     ctx = {"root": ROOT, "build": build, "libclang": libclang,
            "cache_dir": os.path.join(build, "checks_cache"),
            "scratch_dir": os.path.join(build, "checks_scratch"),
-           "resdir": resdir}
+           "resdir": resdir,
+           "toolchain": "\n".join((driver_version, libclang, resdir))}
     os.makedirs(ctx["scratch_dir"], exist_ok=True)
     os.makedirs(ctx["cache_dir"], exist_ok=True)
 
     tool_th = tool_thresholds(args)
     metrics_by_rel = {}
     warnings: list[Warning] = []
+    text_warnings: list[Warning] = []
     tool_warnings: list[Warning] = []
     errors: list[tuple[str, str]] = []
     tool_errors: list[tuple[str, str]] = []
     hits = parsed = skipped_notready_err = 0
     tool_counts: dict[str, int] = {}   # rel → 当前样式条数（基线比对的输入）
     cog_top: list[tuple[int, str, int, str]] = []
-    try:
-        pool_iter = _pool_results(ctx, ready, args.workers)
-        for rel, metrics, how in pool_iter:
-            is_tool = rel in tool_rels
-            if metrics is None:
-                bucket = tool_errors if is_tool else errors
-                if how.startswith("skip:"):
-                    if not is_tool:
-                        skipped_notready_err += 1
-                    bucket.append((rel, "跳过（产物未就绪）: " + how[5:]))
-                else:
-                    bucket.append((rel, how[len("error:"):]))
-                continue
-            if not is_tool:  # 工具侧不单独计缓存命中（汇总行只报条数/基线）
-                if how == "cache":
-                    hits += 1
-                else:
-                    parsed += 1
-            metrics_by_rel[rel] = metrics
-            if not run_style:
-                continue
-            if is_tool:
-                # 工具侧：独立阈值集 + 关掉 impl_slim（modules 专属语义）
-                found = evaluate_metrics(rel, metrics, tool_th, TOOL_DISABLED_RULES)
-                tool_warnings.extend(found)
-                tool_counts[rel] = len(found)
-            else:
-                warnings.extend(evaluate_metrics(rel, metrics, thresholds))
-                for fn in metrics["functions"]:
-                    cog_top.append((fn["cognitive"], rel, fn["line"], fn["name"]))
-    except BrokenProcessPool:
+
+    def report_broken_pool() -> None:
         # libclang worker 进程猝死（段错误/OOM）：本批未消费文件整体跳过（警告语义不
         # 阻断构建——2026-09-11 教训：pool 崩溃 traceback 会让 ninja 误判检查目标
         # 失败，-k1 停调度连带拖死整条构建）。已就绪 BMI 重跑即恢复。
         print("[checks] libclang worker 进程崩溃（BrokenProcessPool），本次剩余文件跳过"
               "——多为 BMI 写坏（构建中途 kill）或 libclang 缺陷，编译完成重跑即恢复")
 
+    def consume_metrics(pool_iter) -> None:
+        nonlocal hits, parsed, skipped_notready_err
+        try:
+            for rel, metrics, how in pool_iter:
+                is_tool = rel in tool_rels
+                if metrics is None:
+                    bucket = tool_errors if is_tool else errors
+                    if how.startswith("skip:"):
+                        if not is_tool:
+                            skipped_notready_err += 1
+                        bucket.append((rel, "跳过（产物未就绪）: " + how[5:]))
+                    else:
+                        bucket.append((rel, how[len("error:"):]))
+                    continue
+                if not is_tool:  # 工具侧不单独计缓存命中（汇总行只报条数/基线）
+                    if how == "cache":
+                        hits += 1
+                    else:
+                        parsed += 1
+                metrics_by_rel[rel] = metrics
+                if not run_style:
+                    continue
+                if is_tool:
+                    # 工具侧：独立阈值集 + 关掉 impl_slim（modules 专属语义）
+                    found = evaluate_metrics(rel, metrics, tool_th, TOOL_DISABLED_RULES)
+                    tool_warnings.extend(found)
+                    tool_counts[rel] = len(found)
+                else:
+                    warnings.extend(evaluate_metrics(rel, metrics, thresholds))
+                    for fn in metrics["functions"]:
+                        cog_top.append((fn["cognitive"], rel, fn["line"], fn["name"]))
+        except BrokenProcessPool:
+            report_broken_pool()
+
+    # 纯文本规则不依赖 AST：与 libclang worker 解析并行（后台线程收 worker 结果，
+    # 主进程同时跑 text_checks 等）。--update-* 收账命令走串行，避免失败退出时留下
+    # 仍在跑的 worker 池。非 --only style 也走串行（doc 需要 metrics_by_rel）。
+    overlap = run_style and not any(
+        v for k, v in vars(args).items() if k.startswith("update_"))
+    pool_thread: threading.Thread | None = None
+    collected: list = []
+    pool_error: list[BaseException] = []
+    if overlap:
+        pool, results = start_pool_results(ctx, ready, args.workers)
+
+        def _collect_pool() -> None:
+            try:
+                collected.extend(results)
+            except BaseException as ex:  # noqa: BLE001 —— 主线程据此复抛/报险
+                pool_error.append(ex)
+            finally:
+                pool.shutdown(wait=True, cancel_futures=True)
+
+        pool_thread = threading.Thread(target=_collect_pool, name="checks-pool",
+                                       daemon=False)
+        pool_thread.start()
+
     if run_style:
-        warnings.extend(text_checks())
+        # 检查框架自身缓存的正反自检（改缓存必须过它；失败 = 缓存可能返回陈旧结果）
+        text_warnings.extend(cache_scope_checks())
+        text_warnings.extend(text_checks())
         # 重型第三方头 GMF 白名单（§23）：只许包装模块 include；另配规则自检锚点
-        warnings.extend(gmf_header_whitelist_checks())
-        warnings.extend(gmf_header_whitelist_scope_checks())
-        warnings.extend(zero_entt_scope_checks())
-        warnings.extend(module_structure_scope_checks())
+        text_warnings.extend(gmf_header_whitelist_checks())
+        text_warnings.extend(gmf_header_whitelist_scope_checks())
+        text_warnings.extend(zero_entt_scope_checks())
+        text_warnings.extend(module_structure_scope_checks())
         # import 闭包预算（§24）：逐文件/分区粒度的传递闭包棘轮 + 绝对上限
         if args.update_import_closure_baseline:
             import_closure_scan()
@@ -372,20 +409,20 @@ def main() -> None:
             path = write_import_closure_baseline(merged)
             print(f"[style-check] import 闭包基线已重写: {len(merged)} 个单元 / 合计 "
                   f"{sum(merged.values())}（旧基线合计 {old}）→ {path}")
-        warnings.extend(import_closure_checks())
-        warnings.extend(import_closure_scope_checks())
+        text_warnings.extend(import_closure_checks())
+        text_warnings.extend(import_closure_scope_checks())
         # 构建格式与 PCM 预算（§25）：Clang reduced BMI + 单阶段 -fmodule-output；PCM 体积预算
-        warnings.extend(build_scope_checks())
-        warnings.extend(build_flags_checks(build, by_file))
-        warnings.extend(pcm_budget_checks(build))
+        text_warnings.extend(build_scope_checks())
+        text_warnings.extend(build_flags_checks(build, by_file))
+        text_warnings.extend(pcm_budget_checks(build))
         # 编辑器 UI 归位：kdx/app 零 ImGui + 裸 ImGui 只能住 editor::imgui / hud::imgui 包装
-        warnings.extend(app_no_imgui_checks())
-        warnings.extend(imgui_namespace_checks())
-        warnings.extend(editor_ui_home_checks())
-        warnings.extend(forbidden_vulkan_checks())
+        text_warnings.extend(app_no_imgui_checks())
+        text_warnings.extend(imgui_namespace_checks())
+        text_warnings.extend(editor_ui_home_checks())
+        text_warnings.extend(forbidden_vulkan_checks())
         # 护栏的护栏：RT 豁免的射程锚（合成输入喂规则本体，秒级）。它红 = 上面那条规则真的坏了，
         # 而"0 警告"当时会被读成"没人偷偷用旧式 API"——理由 → rules_text.rt_exemption_scope_checks。
-        warnings.extend(rt_exemption_scope_checks())
+        text_warnings.extend(rt_exemption_scope_checks())
         # 裸 Vulkan C API 棘轮收账（§19：先扫拿计数 → 重写基线 → 正式跑与新基线比对）
         if args.update_raw_vulkan_baseline:
             raw_vulkan_scan()
@@ -399,7 +436,7 @@ def main() -> None:
             print(f"[style-check] 裸 Vulkan C API 基线已重写: {sum(old_raw.values())} → "
                   f"{sum(merged_raw.values())} 条 / {len(old_raw)} → "
                   f"{len(merged_raw)} 个文件 → {path}")
-        warnings.extend(raw_vulkan_resource_checks())
+        text_warnings.extend(raw_vulkan_resource_checks())
         print(f"[style-check] 裸 Vulkan C API: {raw_vulkan_readout()} / "
               f"命中 {sum(raw_vulkan_counts().values())} 条 / "
               f"基线 {sum(load_raw_vulkan_baseline()[0].values())} 条")
@@ -407,20 +444,20 @@ def main() -> None:
         print(f"[style-check] ImGui 命名空间: {imgui_namespace_readout() or '**本次未执行**（规则没跑到）'}")
         print(f"[style-check] 编辑器 UI 归位: {editor_ui_home_readout() or '**本次未执行**（规则没跑到）'}")
         # 护栏的护栏：豁免名单与名单宽度靠合成输入钉住（理由同 RT 豁免锚）
-        warnings.extend(raw_vulkan_scope_checks())
-        warnings.extend(slang_load_bitcast_checks())
+        text_warnings.extend(raw_vulkan_scope_checks())
+        text_warnings.extend(slang_load_bitcast_checks())
         # 程序化图案的两条契约（§21）：eval 必须用满三因子、底色禁绝对颜色三元组。
-        warnings.extend(procedural_pattern_checks())
-        warnings.extend(meshlet_spec_checks())
-        warnings.extend(modern_cpp_checks())
+        text_warnings.extend(procedural_pattern_checks())
+        text_warnings.extend(meshlet_spec_checks())
+        text_warnings.extend(modern_cpp_checks())
         # 确定性 T0：墙钟读取面 = 允许名单（名单外新增一处就红），锚点吃规则本体防静默失效
-        warnings.extend(wallclock_checks())
-        warnings.extend(wallclock_scope_checks())
+        text_warnings.extend(wallclock_checks())
+        text_warnings.extend(wallclock_scope_checks())
         # 坐标原点减法只在唯一换算模块（债-219 刀C）：名单外一处即红；锚点同上防静默失效
-        warnings.extend(coordinate_subtraction_checks())
-        warnings.extend(coordinate_subtraction_scope_checks())
-        warnings.extend(agents_doc_index_checks())
-        warnings.extend(agents_index_status_checks())
+        text_warnings.extend(coordinate_subtraction_checks())
+        text_warnings.extend(coordinate_subtraction_scope_checks())
+        text_warnings.extend(agents_doc_index_checks())
+        text_warnings.extend(agents_index_status_checks())
         # 对话黑话棘轮收账（§16）：先扫一遍拿计数 → 重写基线 → 下面正式跑时与**新**基线比对。
         # 🔴 同样「扫描面没跑起来就拒绝落笔」：把"没数"写进基线 = 之后每次跑都零命中 = 护栏
         # 永久变瞎而"零警告"照旧（同 §1.7 的收账纪律）。
@@ -435,7 +472,7 @@ def main() -> None:
             path = write_jargon_baseline(merged)
             print(f"[style-check] 黑话棘轮基线已重写: {sum(old_jargon.values())} → "
                   f"{sum(merged.values())} 条 / {len(old_jargon)} → {len(merged)} 个键 → {path}")
-        warnings.extend(jargon_ratchet_checks())
+        text_warnings.extend(jargon_ratchet_checks())
         # 每帧渲染输入的热重载覆盖性（§17，债-175）：漏接 = 扫描要重开进程（实测慢 20 倍）。
         if args.update_hot_reload_baseline:
             n, note = write_hot_reload_baseline()
@@ -443,7 +480,7 @@ def main() -> None:
                 print(f"[style-check-ERROR] 热重载基线**未重写**：{note}", file=sys.stderr)
                 sys.exit(2)
             print(f"[style-check] 热重载基线已重写: {n} 条 → {HOT_RELOAD_BASELINE_FILE}")
-        warnings.extend(hot_reload_coverage_checks())
+        text_warnings.extend(hot_reload_coverage_checks())
         # 反引号指针棘轮收账（先扫一遍拿计数 → 重写基线 → 下面正式跑时与**新**基线比对，
         # 形态同 --update-tool-baseline：重写必然持平，不会自己喊自己上升）
         if args.update_doc_pointer_baseline:
@@ -467,7 +504,7 @@ def main() -> None:
                   f"{sum(merged.values())} 条 / {len(old)} → {len(merged)} 个文件；"
                   f"搬迁口径 {sum(moved.values())} 条 / {len(moved)} 个文件；"
                   f"/tmp 口径 {sum(tmp.values())} 条 / {len(tmp)} 个文件 → {path}")
-        warnings.extend(doc_pointer_checks())
+        text_warnings.extend(doc_pointer_checks())
         # markdown 表格列数（债-174）：与反引号指针同一种棘轮形态（按文件记存量，只准降）。
         if args.update_md_table_baseline:
             md_table_checks()
@@ -480,25 +517,25 @@ def main() -> None:
             path_t = write_md_table_baseline(merged_t)
             print(f"[style-check] 表格列数基线已重写: {sum(old_t.values())} → "
                   f"{sum(merged_t.values())} 条 / {len(old_t)} → {len(merged_t)} 个文件 → {path_t}")
-        warnings.extend(md_table_checks())
-        warnings.extend(judgments_pointer_checks())
+        text_warnings.extend(md_table_checks())
+        text_warnings.extend(judgments_pointer_checks())
         # 已退役配置键的「可执行配方」对账（§1.10）：§1.7 只认路径、不认符号名，删掉的配置键
         # 会以「抄了就能跑的旧配方」形态留在文档里。判定与不判散文的理由 → rules_text 同名函数。
-        warnings.extend(retired_config_key_checks())
-        warnings.extend(lib_layering_checks())
+        text_warnings.extend(retired_config_key_checks())
+        text_warnings.extend(lib_layering_checks())
         # 渲染闭包（物理模块化 §3 第一行）：与分层同组、同一个归属解析（rules_layers 文件头）
-        warnings.extend(render_closure_checks())
+        text_warnings.extend(render_closure_checks())
         # 音频闭包（docs/音频系统_plan.md §2 不变量 1）：kdxgfx/kdxframe/kdxgame 闭包零 audio*
-        warnings.extend(audio_closure_checks())
+        text_warnings.extend(audio_closure_checks())
         # 音频链接面（同 §2 不变量 2）：kdx 可执行目标不链后端/假插件/miniaudio
-        warnings.extend(audio_link_surface_checks())
+        text_warnings.extend(audio_link_surface_checks())
         # 子系统边界（主路径只经 main:subsystems 通用挂点，不直连 CellMap 实现/类型）
-        warnings.extend(subsystem_boundary_checks())
-        warnings.extend(reflection_contract_checks())
+        text_warnings.extend(subsystem_boundary_checks())
+        text_warnings.extend(reflection_contract_checks())
         # ECS 规范护栏（债-14）：规范 2 调度器禁令 + 规范 5 组件纯度/定义位 + 规范 3 全局可变状态
-        warnings.extend(ecs_scheduler_ban_checks())
-        warnings.extend(ecs_component_purity_checks())
-        warnings.extend(ecs_component_home_checks())
+        text_warnings.extend(ecs_scheduler_ban_checks())
+        text_warnings.extend(ecs_component_purity_checks())
+        text_warnings.extend(ecs_component_home_checks())
         if args.update_ecs_global_baseline:
             ecs_global_state_checks()  # 先跑一遍拿计数
             if not ecs_global_readout():
@@ -509,19 +546,19 @@ def main() -> None:
             path = write_ecs_global_baseline(merged)
             print(f"[style-check] ECS 全局可变状态基线已重写: {sum(merged.values())} 条 / "
                   f"{len(merged)} 个文件 → {path}")
-        warnings.extend(ecs_global_state_checks())
+        text_warnings.extend(ecs_global_state_checks())
         # 分层测试覆盖（债-15）：**只出数不裁决**，本行只可能因「扫描面为空 / 清单解析不到」
         # 报 error。全表在 `just coverage`，不在这里印（每次构建印一张没人裁决的表 = 噪声）。
-        warnings.extend(coverage_checks())
+        text_warnings.extend(coverage_checks())
         # RPC 能力单源对账（债-125 换血）：schema ↔ .cppm ↔ .json 三方逐条 + 手写路由字面量。
-        warnings.extend(rpc_schema_checks())
+        text_warnings.extend(rpc_schema_checks())
         # 渲染图 Lua 词表对账（债-122 另一半）：枚举加了档、词表没挂号 = 配置面写不出来。
-        warnings.extend(rg_enum_vocab_checks())
+        text_warnings.extend(rg_enum_vocab_checks())
         # 图事实谓词「无问者即红」（债-129 S1a）：查询面建了没人用 = isSchedulable 第二。
-        warnings.extend(graph_fact_predicate_checks())
+        text_warnings.extend(graph_fact_predicate_checks())
         # 生产装饰器「禁止新增」（长程计划 §4 P2-c 护栏换轨）：又一枚直接改真实 desc 的
         # `decorate*Pass` = 第二条生产改图路径；allowlist 只收「在案例外」的入口，且随退场同批缩表。
-        warnings.extend(production_decorator_checks())
+        text_warnings.extend(production_decorator_checks())
         # 生成物聚合初始化棘轮收账（债-118）：先扫一遍拿计数 → 重写基线 → 下面正式跑时与
         # **新**基线比对（形态同 R-EC4：重写必然持平，不会自己喊自己上升）。
         if args.update_generated_init_baseline:
@@ -539,10 +576,22 @@ def main() -> None:
             print(f"[style-check] 生成物聚合初始化基线已重写: {sum(merged.values())} 条 / "
                   f"{len(merged)} 个文件 → {path}")
         # 生成物聚合初始化护栏（债-118）：位置初始化 = 改字段名/换序都不红，生成物单源白单。
-        warnings.extend(generated_init_checks())
+        text_warnings.extend(generated_init_checks())
         # imgqa selftest 对账（债-123）：断言三口径相等 + testXxx 声明/定义/调用三方集合相等。
         # 定义了没被 cmdSelftest 路由 = 整条测试静默不跑而 selftest 仍「0 条失败」——只有本条抓。
-        warnings.extend(imgqa_selftest_checks())
+        text_warnings.extend(imgqa_selftest_checks())
+
+    if pool_thread is not None:
+        pool_thread.join()
+        if pool_error and not isinstance(pool_error[0], BrokenProcessPool):
+            raise pool_error[0]
+        consume_metrics(collected)
+        if pool_error:
+            report_broken_pool()
+    else:
+        consume_metrics(_pool_results(ctx, ready, args.workers))
+    # 保持与旧串行版本一致的警告顺序（libclang 指标在前，纯文本规则在后）。
+    warnings.extend(text_warnings)
 
     # 工具侧基线（只准降不准升）：--update-tool-baseline 先重写再比对（必然持平）。
     # 未解析的 TU 不参与比对，其基线条数原样保留（否则 clean 后一跑就把基线清零）。
@@ -703,6 +752,9 @@ def main() -> None:
         selftest_readout = imgqa_selftest_readout()
         print("[style-check] imgqa selftest 对账: "
               + (selftest_readout if selftest_readout else "**本次未执行**（规则没跑到）"))
+        cache_readout = cache_scope_readout()
+        print("[style-check] 检查框架缓存自检: "
+              + (cache_readout if cache_readout else "**本次未执行**（规则没跑到）"))
         # 程序化图案契约的读数（§21）：解析到的图案数与三元组数一起印——「零警告」既可能是
         # 都守约，也可能是正则没扫到东西；这两个数让两种状态一眼可分。
         pp_readout = procedural_pattern_readout()

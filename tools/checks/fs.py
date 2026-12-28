@@ -4,11 +4,18 @@ read_text 的 OSError→None 约定（style 非阻断、绝不 uncaught 崩构�
 docstring——纯文本规则与 docs 扫描共用。
 """
 
+import os
+from functools import lru_cache
 from pathlib import Path
 from typing import Iterator
 
 from config import (DOC_POINTER_DIRS, DOC_POINTER_EXCLUDE_DIRS, DOC_POINTER_FILES,
                     DOC_POINTER_SUFFIXES, ROOT)
+
+# 单次检查进程内的读盘缓存：同一份源码会被 ~15 条文本规则各读一遍（1998 个指针文件、
+# 830 个 .cppm），重复 read/decode/realpath 纯属浪费。缓存键带 (mtime_ns, size)，
+# 同进程里文件若被改写（自检/测试临时文件）会失效重读，绝不返回陈旧内容。
+_READ_CACHE: dict[str, tuple[int, int, str]] = {}
 
 
 def read_text(path: str | Path) -> str | None:
@@ -17,12 +24,23 @@ def read_text(path: str | Path) -> str | None:
     纯文本规则在主进程跑，单个畸形文件（二进制/非法编码/读失败）**绝不允许**抛异常崩掉
     整个检查——style_check 非阻断，但 uncaught 异常 exit 1 会让 ninja 误判目标失败、-k1
     stall 整条构建（同 worker BrokenProcessPool 教训）。失败返回 None，调用方跳过该文件。
+    进程内按 (mtime_ns, size) 命中读盘缓存（见 `_READ_CACHE`）。
     """
+    key = os.fspath(path)
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            return f.read()
+        st = os.stat(key)
+        ent = _READ_CACHE.get(key)
+        if ent is not None and ent[0] == st.st_mtime_ns and ent[1] == st.st_size:
+            return ent[2]
     except OSError:
         return None
+    try:
+        with open(key, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return None
+    _READ_CACHE[key] = (st.st_mtime_ns, st.st_size, text)
+    return text
 
 
 def rel_posix(path: Path) -> str:
@@ -32,17 +50,27 @@ def rel_posix(path: Path) -> str:
 
 def kdx_cppm_files() -> list[str]:
     """kdx/ 下全部 .cppm（含 kdxvk，排除 generated/），仓库相对 POSIX 路径。"""
+    return list(_kdx_cppm_files_cached())
+
+
+@lru_cache(maxsize=None)
+def _kdx_cppm_files_cached() -> tuple[str, ...]:
     base = Path(ROOT) / "kdx"
     out = [
         rel_posix(p)
         for p in base.rglob("*.cppm")
         if "generated" not in p.relative_to(base).parts
     ]
-    return sorted(out)
+    return tuple(sorted(out))
 
 
 def kdx_tree_files(*suffixes: str) -> list[str]:
     """kdx/ 下给定后缀的文件（排除 generated/），仓库相对 POSIX 路径（排序）。"""
+    return list(_kdx_tree_files_cached(suffixes))
+
+
+@lru_cache(maxsize=None)
+def _kdx_tree_files_cached(suffixes: tuple[str, ...]) -> tuple[str, ...]:
     base = Path(ROOT) / "kdx"
     out = [
         rel_posix(p)
@@ -51,7 +79,7 @@ def kdx_tree_files(*suffixes: str) -> list[str]:
         and p.suffix in suffixes
         and "generated" not in p.relative_to(base).parts
     ]
-    return sorted(out)
+    return tuple(sorted(out))
 
 
 def project_cppm_files(dirs: tuple[str, ...]) -> list[str]:
@@ -60,6 +88,11 @@ def project_cppm_files(dirs: tuple[str, ...]) -> list[str]:
     跨目录扫描面（如 GMF 第三方头白名单覆盖 kdx/tests/tools/plugins/kdxstd/logger）共用；
     不扫仓库外路径，也不把 third_party 子模块算进项目规则面（由调用方的 dirs 明确边界）。
     """
+    return list(_project_cppm_files_cached(tuple(dirs)))
+
+
+@lru_cache(maxsize=None)
+def _project_cppm_files_cached(dirs: tuple[str, ...]) -> tuple[str, ...]:
     out: set[str] = set()
     for d in dirs:
         base = Path(ROOT) / d
@@ -68,7 +101,7 @@ def project_cppm_files(dirs: tuple[str, ...]) -> list[str]:
         for p in base.rglob("*.cppm"):
             if p.is_file():
                 out.add(rel_posix(p))
-    return sorted(out)
+    return tuple(sorted(out))
 
 
 def tests_cppm_files(dirs: tuple[str, ...]) -> tuple[list[str], list[str]]:
@@ -94,8 +127,13 @@ def tests_cppm_files(dirs: tuple[str, ...]) -> tuple[list[str], list[str]]:
 
 def docs_markdown_files() -> list[str]:
     """docs/（含子目录）全部 .md，仓库相对 POSIX 路径（排序）。"""
+    return list(_docs_markdown_files_cached())
+
+
+@lru_cache(maxsize=None)
+def _docs_markdown_files_cached() -> tuple[str, ...]:
     base = Path(ROOT) / "docs"
-    return sorted(rel_posix(p) for p in base.rglob("*.md") if p.is_file())
+    return tuple(sorted(rel_posix(p) for p in base.rglob("*.md") if p.is_file()))
 
 
 def doc_pointer_files() -> list[str]:
@@ -104,6 +142,11 @@ def doc_pointer_files() -> list[str]:
     与 docs_markdown_files 的区别：那条只扫 docs 的 .md，本条要覆盖**代码注释里
     的文档指针**（kdx/*.cppm、tests/、tools/、configs/*.lua 都写着 `docs/….md`）。
     """
+    return list(_doc_pointer_files_cached())
+
+
+@lru_cache(maxsize=None)
+def _doc_pointer_files_cached() -> tuple[str, ...]:
     out = []
     for d in DOC_POINTER_DIRS:
         base = Path(ROOT) / d
@@ -119,7 +162,7 @@ def doc_pointer_files() -> list[str]:
     for f in DOC_POINTER_FILES:
         if (Path(ROOT) / f).is_file():
             out.append(f)
-    return sorted(set(out))
+    return tuple(sorted(set(out)))
 
 
 def iter_read(paths: Iterator[str] | list[str]) -> Iterator[tuple[str, str]]:
