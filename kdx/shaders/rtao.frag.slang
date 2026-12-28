@@ -24,8 +24,9 @@
 //   另一个产品，不在本刀。
 //   ⚠ 为什么不能写「0.5 米」：交付场景**不在真实米制下**（世界半径实测 1.176，1 单位 ≈ 30 m），
 //   写死 0.5「米」= 场景半径的 43% ⟹ 整幅压黑。实测数字与锚点选择的全部理由在下面常量处。
-// · **无时域、无去噪**：4 条射线逐像素二值命中 ⟹ 可见度只有 5 个台阶（0/.25/.5/.75/1）。这是
-//   本通道的**已知代价**，不是 bug；加射线数或改距离加权累加是下一步。
+// · **无时域、无去噪**：2 条射线逐像素二值命中 ⟹ 可见度只有 3 个台阶（0/.5/1）。这是
+//   本通道的**已知代价**，不是 bug；2026-12-29 性能批次把默认射线数 4→2（AO 只乘在 GI
+//   间接漫反射上，SSIM 0.99997、最差 8x8 块 0.967），如需更细台阶可调回 4。
 //
 // ## 确定性（判据前提，逐字同 rtgi_trace）
 //
@@ -62,9 +63,9 @@ import scene;  // worldFromDepth（binding 22 头区）+ octDecode（G-buffer �
 [[vk::binding(7, 0)]] RaytracingAccelerationStructure g_tlas;
 
 // ---- 调参常量（口径见文件头「接触 AO」）----
-// 每像素射线数。4 = 本刀取的最小可用档：与 SSAO 的 12 次屏幕采样相比 GPU 侧便宜得多（射线短、
-// 提前退出），但可见度量化到 5 级。判据「接触区更暗 / 平坦区 ≈ 1」在 4 档已成立。
-static const int kRayCount = 4;
+// 每像素射线数。2 = 2026-12-29 性能档（原 4；可见度 3 级、代价约减半；对 GI 间接项的
+// 低频 AO 观感差异很小）。射线已走 `FORCE_OPAQUE | ACCEPT_FIRST_HIT_AND_END_SEARCH` 快路径。
+static const int kRayCount = 2;
 // 射线远界 / 自交抬升 / 自交地板，全部 = **本值 × SceneBounds.radius**（无量纲系数）。
 //
 // 🔴 为什么不是「0.5 米」这种字面米数：交付场景 `models/bistro_exterior.glb` 的 glTF 包围球
@@ -107,9 +108,11 @@ static const float kAoLiftRadii = 0.003;
 // 绝对米数版（`rtgi_trace` 的 `kTraceTMin = 0.1 m`）在这里**不能照抄**：本 pass 的远界是
 // 0.0015R（bistro ≈ 0.17 m），10 cm 已经吃掉整个远界；短射线 AO 的地板只能是远界的比例。
 static const float kAoTMinFraction = 0.05;
-// VkRayFlagsKHR 的 NONE 位（恒 0 = 不赌绕序），同 rtgi_trace / 烘焙那条约定（权威位图只有一份，
-// 在 rtgi_probe_impl 的 kProbeRayFlagsNone 注释）。
-static const uint kAoRayFlagsNone = 0u;
+// 硬件快路径：首个命中即终止、不透明命中直接 commit。AO 只关心「这个方向有没有几何」，
+// 不做 alpha-test/透射穿透（任何三角形命中都算遮蔽）⟹ 首个命中就是最终答案，不需要 MASK
+// 重打；FORCE_OPAQUE 让驱动走不透明单步路径（同 rtgi_di_visibility 的 DI 快路径）。
+static const uint kAoRayFlagsOpaqueTerminate
+    = RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;
 // 天空判据阈值：深度 = 远平面清值 ⟹ 无几何 ⟹ 无遮蔽。0.9999 而非 ==1.0（clear 值位级未必精确
 // 是 1），逐字同 ao.frag / rtgi_trace。
 static const float kFarDepth = 0.9999;
@@ -216,8 +219,8 @@ float main(AoInput input) : SV_Target
         rd.TMin = tFloor;
         rd.TMax = tRange;
 
-        RayQuery<kAoRayFlagsNone> q;
-        q.TraceRayInline(g_tlas, kAoRayFlagsNone, 0xFFu, rd);
+        RayQuery<kAoRayFlagsOpaqueTerminate> q;
+        q.TraceRayInline(g_tlas, kAoRayFlagsOpaqueTerminate, 0xFFu, rd);
         q.Proceed();
         if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
             hits += 1u;

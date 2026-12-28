@@ -514,7 +514,10 @@ return {
         -- 原话「门开态不做逐位锚」记在 `runtime_config.cppm::rtgiRealtime` 声明处，它当时的
         -- 前提是「锚 = `/shot` 的哈希锚」；前提没了，结论跟着改（锚与配方 → `docs/还债总账.md` 红线块）。
         realtime = true,
-        -- ReSTIR **初始候选数 K**（默认 4，合法域 1..8；只在 `realtime = true` 时有意义）。
+        -- ReSTIR **初始候选数 K**（默认 1，合法域 1..8；只在 `realtime = true` 时有意义）。
+        -- 2026-12-29：当前性能批次把默认档从 4 降到 1（K 只改变方差/耗时、不改无偏性；
+        -- temporal 时域复用承担收敛，实测 `restir_init` 由 ~32 ms 降到 ~8 ms）；需要更高单帧
+        -- 收敛速度时把本键调回 2..8 即可（全链仍按运行期 K 走）。
         -- 为什么做成配置：第 2 段（temporal）的公平对照是「K=8 无复用 vs K=4 有复用」，
         -- 钉死在 shader 里的基线跑不了第二次，就不成其为对照。
         -- (★) 对任意 K 成立 ⟹ 调 K **不**改变无偏性，只改变方差与耗时，故无正确性风险。
@@ -523,7 +526,7 @@ return {
         --   上界 8 = 与 `rtgi_trace` 的 `kRaysPerPixel` 同值（超过它就不是"与对照臂同量级的采样"）。
         -- ⚠ K 是运行期值 ⟹ 候选循环不被 slang 展开，K=4 的毫秒数与它还是编译期常量时不可直接比。
         -- 全文 → runtime_config.cppm `rtgiRestirCandidates` 声明处。
-        restir_candidates = 4,
+        restir_candidates = 1,
         -- ReSTIR **第 3 段：同帧空间重采样**门（默认 **false** = 门关）。
         -- 开 = 在 `restir_temporal` 与 `restir_resolve` 之间插一条 `restir_spatial`（同帧邻居
         -- 重采样，图案见下面两枚参数），并把 resolve 的四张输入改指 spatial 的输出；门关 = 那条

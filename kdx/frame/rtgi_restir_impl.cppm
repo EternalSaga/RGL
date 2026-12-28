@@ -439,8 +439,6 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 		{"g_instances", HeapSlot{slots.instances}},
 		{"g_masks", HeapSlot{slots.masks}},
 		{"g_textures", HeapSlot{resources.segmentBegin(SlotSegment::Texture)}},
-		// 透射面命中判据（与 init/烘焙同一份颜色/行为表；binding 21）。
-		{"g_colors", HeapSlot{slots.colors}},
 		// 标准 final MIS 的 initial sample reservoir（binding 11..14）。
 		{"g_initial0", HeapSlot{initialSampled[0]}},
 		{"g_initial1", HeapSlot{initialSampled[1]}},

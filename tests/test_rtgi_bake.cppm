@@ -1048,15 +1048,24 @@ TEST_CASE("restir_init 访存优化源树契约：复用颜色表 / 延后 ORM /
 	REQUIRE_FALSE(init.empty());
 	REQUIRE_FALSE(light.empty());
 	REQUIRE_FALSE(volume.empty());
-	// 复用 attempt 循环里已读的 g_colors[idx]（命中后不再重复读 g_colors[hitIndex]）。
+	// 透射/MASK 判定先读 g_instances 热字段；颜色表只在接受命中后读一次（拒绝/透射不拉 96B）。
 	CHECK(countIn(init, "const RtgiProbeGridColor hitCol = g_colors[hitIndex];") == 0u);
-	CHECK(init.find("hitCol = tc;") != std::string::npos);
+	CHECK_MESSAGE(countIn(init, "hitCol = g_colors[idx];") == 1u,
+		"restir_init 接受命中后应恰读一次 g_colors[idx]");
 	CHECK(countIn(init, "g_colors[hitIndex]") == 0u);
+	CHECK(countIn(init, "materialIsTransmissive(") == 0u);
+	CHECK(countIn(init, "const RtgiProbeGridInstance hot = g_instances[idx];") == 0u);
 	// ORM 读取延后到 accept 通过之后（MASK 拒绝不白跑 ORM）。
 	CHECK(countIn(init, "if (accept && hasOrm)") == 1u);
+	// 非 MASK 命中面走粗 mip 采样（压工作集）；MASK 仍 MIP0 Load 保 alpha-test 语义。
+	CHECK(init.find("static const float kHitTextureMipLevel = 2.0;") != std::string::npos);
+	CHECK(countIn(init, "SampleLevel(rtgiGridSampler, hitUv,") == 2u);
+	CHECK(countIn(init, "g_textures[texId].Load(int3(pix, 0))") == 2u);
 	// 次级命中射线走 RAY_FLAG_FORCE_OPAQUE，且不引入截断 MASK 重打的 ACCEPT_FIRST_HIT。
 	CHECK(init.find("RayQuery<RAY_FLAG_FORCE_OPAQUE> q;") != std::string::npos);
 	CHECK(init.find("q.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE, 0xFFu, rdTry);")
+		== std::string::npos);
+	CHECK(init.find("q.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE, kRtgiRayMaskSkipTransmissive, rdTry);")
 		!= std::string::npos);
 	CHECK(countIn(init, "RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH") == 0u);
 	// 命中面直接光死灯跳过门：hit_lighting 能读 rtgiParams，且灯循环包在 z 门内。

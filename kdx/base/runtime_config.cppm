@@ -1401,7 +1401,8 @@ export struct RuntimeConfig {
 
 
 	/**
-	 * ReSTIR 初始候选数 K（configs/runtime.lua `rtgi.restir_candidates`，默认 **4**，合法域 1..8）。
+	 * ReSTIR 初始候选数 K（configs/runtime.lua `rtgi.restir_candidates`，默认 **1**，合法域 1..8）。
+	 * 2026-12-29 性能批次把默认从 4 降到 1：K 只改方差/耗时、不改无偏性，时域复用承担收敛。
 	 *
 	 * ## 为什么它是配置而不是编译期常量
 	 *
@@ -1423,7 +1424,7 @@ export struct RuntimeConfig {
 	 * ⚠ K 变成运行期值 ⟹ `restir_init` 的候选循环不再被 slang 展开，K=4 的毫秒数与它还是
 	 *   编译期常量时**不可直接比较**（两条读数都必须在"同为动态循环"的前提下互相比）。
 	 */
-	uint32_t rtgiRestirCandidates = 4u;
+	uint32_t rtgiRestirCandidates = 1u;
 
 	/**
 	 * ReSTIR GI **第 3 段：同帧空间重采样**门（configs/runtime.lua `rtgi.restir_spatial`，

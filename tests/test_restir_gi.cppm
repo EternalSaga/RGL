@@ -3649,8 +3649,11 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 		CHECK(countAll(spatial, "restirGiSamplePdf(") == 0);
 		CHECK(countAll(resolve, "restirGiSamplePdf(") == 0);
 		// 阳性锚点：上面四条 `== 0` 若因为"pass 里根本没有 restir_gi 的调用"而恒真，
-		// 这四条要能出声 —— 每份 pass 都必须**真的**在吃 target。
-		CHECK(countAll(init, "restirGiTargetPdf(") >= 1);
+		// 这几条要能出声 —— 每份 pass 都必须**真的**在吃 target。
+		// init 复用 outgoingSample 的亮度（与 restirGiTargetPdf 同一条 BRDF 算式），
+		// 不再重复求一次 target。
+		CHECK(countAll(init, "restirGiLuminance(outgoingSample)") == 1);
+		CHECK(countAll(init, "restirGiTargetPdf(") == 0);
 		CHECK(countAll(temporal, "restirGiTargetPdf(") >= 2);
 		CHECK(countAll(spatial, "restirGiTargetPdf(") >= 2);
 		CHECK(countAll(resolve, "restirGiFinalReflectedSplit(") == 1);
@@ -3821,6 +3824,9 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	// 逐样本追，改由 resolve 对**被选中**的那一条追一根。判据 = 本文件恰有两根射线
 	// （NEE + final visibility），且走共享的 `restirGiSampleRay`（天空走存储方向）。
 	CHECK(countAll(resolve, "TraceRayInline(") == 2);
+	// 两根射线都走 FORCE_OPAQUE 硬件快路径（不能加 ACCEPT_FIRST_HIT：MASK 拒绝后还要继续追）。
+	CHECK(countAll(resolve, "RAY_FLAG_FORCE_OPAQUE") >= 2);
+	CHECK(countAll(resolve, "RAY_FLAG_NONE") == 0);
 	CHECK(resolve.find("restirGiSampleRay(") != std::string::npos);
 	CHECK(resolve.find("restirGiUnpackSkyFlag(") != std::string::npos);
 	CHECK(resolve.find("kFinalVisTMin") != std::string::npos);
@@ -3871,8 +3877,12 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(init.find("stream.Push(hitPos, hitNrm, L, pdf, targetPdf, random)")
 		!= std::string::npos);
 	CHECK(init.find("stream.Push(hitPos, hitNrm, L * pdf, pdf") == std::string::npos);
-	CHECK(init.find("restirGiTargetPdf(hitPos, L, hitNrm, !hitGeometry, P_rt, N, V,")
+	// init 的 target = `lum(outgoingSample)`（outgoingSample 已经是 BRDF·L；与
+	// restirGiTargetPdf 逐位同式，省一次 BRDF/方向求值）；不许再退回两份 BRDF 现算。
+	CHECK(init.find("const float targetPdf = restirGiLuminance(outgoingSample);")
 		!= std::string::npos);
+	CHECK(init.find("restirGiTargetPdf(hitPos, L, hitNrm, !hitGeometry") == std::string::npos);
+	CHECK(init.find("const float targetPdf = restirGiLuminance(L)") == std::string::npos);
 	// 🔴 反向半边（本刀新增）：target 的**旧六参形态**（没有 V、没有 material）不许回来。
 	// 它编译得过吗？编不过——但"改调用点去迁就旧签名"编得过，而那条判据就是这里：
 	// 少传材质 = 选择与材质无关（金属/粗糙在重采样眼里一模一样）。
@@ -3888,8 +3898,10 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(temporal.find("restirGiLuminance(hc.r.est.incidence)") == std::string::npos);
 	CHECK(spatial.find("restirGiLuminance(self.est.incidence)") == std::string::npos);
 	CHECK(spatial.find("restirGiLuminance(r.est.incidence)") == std::string::npos);
-	// ② target 现算入口必须在**三份 pass**里都出现（只在一份 = 另外两份还在吃旧口径）。
-	CHECK(countAll(init, "restirGiTargetPdf(") >= 1);
+	// ② target 现算入口必须在**三份 pass**里都出现（init 用同一 BRDF 算出的 outgoingSample，
+	// temporal/spatial 仍经 restirGiTargetPdf）。
+	CHECK(countAll(init, "restirGiLuminance(outgoingSample)") == 1);
+	CHECK(countAll(init, "restirGiTargetPdf(") == 0);
 	CHECK(countAll(temporal, "restirGiTargetPdf(") >= 2);   // fresh + 历史 + bias correction
 	CHECK(countAll(spatial, "restirGiTargetPdf(") >= 2);    // self + 邻居 + bias correction
 	// ③ 🔴 **2026-11-11 换向**：resolve 不再乘 p̂，而是走 `restirGiFinalReflectedRadiance`
@@ -4802,7 +4814,14 @@ TEST_CASE("DI 可见性射线 SSOT + 帧旋转 + 真均值累积 + reservedGi0.y
 	CHECK(fin.find("return float4(acc / wsum, accLen / wsum);") != std::string::npos);
 	CHECK(fin.find("float outLen = 1.0;") != std::string::npos);
 	CHECK(fin.find("const float effPrevLen = hist.a * hw;") != std::string::npos);
-	CHECK(fin.find("const float newLen = min(effPrevLen + 1.0, kDiAccumMaxLen);")
+	CHECK(fin.find("newLen = min(effPrevLen + 1.0, kDiAccumMaxLen);")
+		!= std::string::npos);
+	// 时域自适应 SSP：历史稳定后降到 1 射线/帧（无偏，仅改方差）。
+	CHECK(fin.find("static const float kDiAdaptiveWarmLen = 8.0;") != std::string::npos);
+	CHECK(fin.find("static const uint kDiAdaptiveSteadySsp = 1u;") != std::string::npos);
+	CHECK(fin.find("const uint adaptiveSspCap = (histMatched && newLen >= kDiAdaptiveWarmLen)")
+		!= std::string::npos);
+	CHECK(fin.find("min(pointShadowSspForLight(lightIndex), max(sspCap, 1u))")
 		!= std::string::npos);
 	CHECK(fin.find("const float alpha = 1.0 / newLen;") != std::string::npos);
 	CHECK(fin.find("outLen = newLen;") != std::string::npos);
@@ -8142,12 +8161,12 @@ TEST_CASE("A3c MASK 共享口径源树契约：三 pass 消费同一 rtgiMaskAcc
 	// ③ 重打循环的拒绝分支：hitPath / init 各恰一处，resolve 的 final visibility + NEE 各一处。
 	CHECK_MESSAGE(countAll(hitPath, "tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;") == 4,
 		"rtgi_hit_path 的 MASK 拒绝 + 透射穿透重打分支应为四处（表面命中/天空可见性 × 各两处）");
-	CHECK_MESSAGE(countAll(init, "tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;") == 4,
-		"restir_init 的次级命中 + 直接光遮挡各两处重打分支（透射穿透 + MASK 拒绝）");
+	CHECK_MESSAGE(countAll(init, "tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;") == 2,
+		"restir_init 的次级命中 + 直接光遮挡各一处 MASK 拒绝重打（透射面走 TLAS 掩码硬件跳过）");
 	CHECK_MESSAGE(countAll(resolve, "restirResolveMaskAccept(") == 3,
 		"resolve 的 MASK 判定应「定义 1 + final visibility 1 + NEE 1」三处");
-	CHECK_MESSAGE(countAll(resolve, "+ kRtgiMaskRayEpsilon;") == 4,
-		"resolve 的 final visibility 与 NEE 应各有 MASK 拒绝 + 透射穿透两处重打");
+	CHECK_MESSAGE(countAll(resolve, "+ kRtgiMaskRayEpsilon;") == 2,
+		"resolve 的 final visibility 与 NEE 各一处 MASK 拒绝重打（透射面走 TLAS 掩码硬件跳过）");
 	CHECK_MESSAGE(resolve.find("import rtgi_hit;") != std::string::npos,
 		"resolve 不 import rtgi_hit（命中 UV 需走共享 rtgiHitUv）");
 	CHECK_MESSAGE(countAll(resolve, "rtgiHitUv(") == 1,
@@ -8159,13 +8178,20 @@ TEST_CASE("A3c MASK 共享口径源树契约：三 pass 消费同一 rtgiMaskAcc
 		"materialIsTransmissive 应只在 material_transport.slang 定义一处");
 	CHECK_MESSAGE(countAll(hitPath, "materialIsTransmissive(") == 2,
 		"rtgi_hit_path 表面命中与天空可见性应各走 materialIsTransmissive 一次");
-	CHECK_MESSAGE(countAll(init, "materialIsTransmissive(") == 2,
-		"restir_init 次级命中 + 直接光遮挡应各走 materialIsTransmissive 一次");
-	CHECK_MESSAGE(countAll(resolve, "materialIsTransmissive(") == 2,
-		"restir_resolve final visibility 与 NEE 应各走 materialIsTransmissive 一次");
-	CHECK_MESSAGE(resolve.find("[[vk::binding(21, 0)]] StructuredBuffer<RtgiProbeGridColor> g_colors;")
-		!= std::string::npos,
-		"restir_resolve 透射穿透需要 g_colors 行为表绑定");
+	// 实时链透射面改由 TLAS 实例掩码 0xFB 在硬件遍历层跳过（语义等价旧软件穿透重打）；
+	// 烘焙路径仍用软件 materialIsTransmissive。
+	CHECK_MESSAGE(countAll(init, "materialIsTransmissive(") == 0,
+		"restir_init 已改走 TLAS 掩码硬件跳过透射面，不应再软件判透射");
+	CHECK_MESSAGE(countAll(resolve, "materialIsTransmissive(") == 0,
+		"restir_resolve 已改走 TLAS 掩码硬件跳过透射面，不应再软件判透射");
+	CHECK_MESSAGE(resolve.find("g_colors") == std::string::npos,
+		"restir_resolve 不得再拉 96B 颜色表");
+	CHECK_MESSAGE(countAll(init, "kRtgiRayMaskSkipTransmissive") == 2,
+		"restir_init 两处射线（次级 + 直接光遮挡）都走 0xFB 掩码");
+	CHECK_MESSAGE(countAll(resolve, "kRtgiRayMaskSkipTransmissive") == 2,
+		"restir_resolve final visibility 与 NEE 两处射线都走 0xFB 掩码");
+	CHECK_MESSAGE(leaf.find("kRtgiRayMaskSkipTransmissive = 0xFBu") != std::string::npos,
+		"共享掩码常量 kRtgiRayMaskSkipTransmissive 应住 rtgi_probe_grid.slang");
 }
 
 }  // namespace Knodax

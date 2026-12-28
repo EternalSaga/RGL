@@ -160,14 +160,22 @@ void buildSceneBlas(RtAssembly& rtAssembly, const AssetTable& assets) {
  * `view<Transform, MeshRef, MaterialRef, CullSphere>` 再加两条守卫。两者的差集不是静默的：
  * 首帧对账的 `光栅未写=` 计数把它读出来（读数进 INFO 行）。
  */
-void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg, bool enablePreviousRing) {
+void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg, const AssetTable& assets,
+	bool enablePreviousRing) {
 	// RT 原点在**本函数入口**取一次：之后建的实例矩阵与记进 RtAssembly 的原点必须同源。
 	// 相机位置是绝对层 double（`Camera::position`），不是渲染原点（那是 snap 过的另一个消费者）。
 	const glm::dvec3 rtOrigin = rg.ctx().get<Camera>().position;
 	// 🔴 遍历本体在 `rtgi_tlas_instances`（启动与逐帧 refit 共用同一份，理由见那个模块的头注释）。
 	// `nullptr` = 不复合 spin：启动时刻 spin 恒单位阵，而 `dmat4(单位阵) × absolute` 在 IEEE 下
 	// **不保证**逐位返回自身（−0.0 会被洗成 +0.0）⟹ 显式走"逐字取 tf.absolute"那一档。
-	auto instances = collectTlasInstances(rg, nullptr);
+	// 透射实例在 TLAS 掩码里标 bit2（RTGI 次级/可见性射线在硬件遍历层跳过，省掉逐命中重打）。
+	std::vector<uint8_t> transmissiveSlots(rg.ctx().get<NextObjectSlot>().next, 0u);
+	rg.view<MeshRef, MaterialRef>().each([&](const MeshRef& meshRef, const MaterialRef& matRef) {
+		if (meshRef.objectSlot < transmissiveSlots.size())
+			transmissiveSlots[meshRef.objectSlot]
+				= materialAssetTransmissive(assets.getMaterial(matRef.material)) ? 1u : 0u;
+	});
+	auto instances = collectTlasInstances(rg, nullptr, transmissiveSlots);
 	// C1/C2a：启动期也把动态 BLAS 地址覆盖进去（与逐帧 `Renderer::recordTlasUpdate` 同一处接缝、
 	// 同一判据：只认装配表给的非零地址；0 = 走资产表）。门关时 `dynamicBlasAddress` 恒 0，
 	// 本循环逐位不变。🔴 C2a 起每 slot 每帧槽一枚 BLAS，启动 TLAS 用**帧槽 0** 那枚
@@ -764,7 +772,7 @@ void runRtgiStartupPasses(Knodax::DeviceContext& vkDevice, Knodax::Resources& vk
 	// RTGI 批 2 刀 3：门开才把批 1 那堆 BLAS 接成一枚可追的 TLAS（门关一行不执行）。
 	// 🔴 时序契约见上面第 1 条。
 	if (vkDevice.rtgiEnabled())
-		buildSceneTlas(rtAssembly, registry, configs.runtime.rtgiDynamicTlas);
+		buildSceneTlas(rtAssembly, registry, assetTable, configs.runtime.rtgiDynamicTlas);
 	// RTGI 批 2 刀 4：门开才跑启动期 ray query 命中探针（门关一行不执行 = 零分配零 shader
 	// object）。这是引擎第一次真的追射线——"RT 在引擎里跑通"这句话到这一行才有读数
 	// （此前只到"数据在 GPU 里躺着"）。

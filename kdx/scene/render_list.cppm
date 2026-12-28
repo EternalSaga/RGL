@@ -63,6 +63,8 @@ export struct RenderListState {
 	// resize-before-loop 红线）。条目由 fillObjectMaterialExt 从 MaterialAsset 映射，
 	// mirrorObjectTables 镜成 SceneFrameData::objectMaterialExts。
 	std::vector<ObjectMaterialExt> materialExts;
+	// 逐 objectSlot 透射标记（0/1）：收集 TLAS 实例掩码（硬件层跳过透射面），与 materialExts 同源。
+	std::vector<uint8_t> transmissiveSlots;
 	// 骨骼动画 B1a：per-objectSlot 蒙皮表（scene data 尾区，按 objectSlot 索引；与 draws
 	// 同一条 resize-before-loop 红线）。B1b：jointCount / paletteOffset 由 animationSystem
 	// 本帧先写进 paletteOffsetBySlot，再由 renderListSystem 的 objectSkinOf 取真实值。
@@ -227,6 +229,13 @@ export void fillShadowData(FrameDrawList& out, float shadowNear, float shadowFar
  * @param mat 材质资产（扩展参数 + 法线约定的唯一来源）
  */
 export void fillObjectMaterialExt(ObjectMaterialExt& ext, const MaterialAsset& mat);
+
+/**
+ * 同时填 per-object 材质扩展表与 TLAS 透射标记（两表由同一 MaterialAsset 派生、逐槽同源）。
+ * @param state 每帧状态 @param objectSlot 实例槽 @param mat 材质资产
+ */
+export void fillObjectMaterialTables(RenderListState& state, uint32_t objectSlot,
+	const MaterialAsset& mat);
 
 /**
  * 级联包围球（4 级，与写进 scene data 的 texel 尺寸同一套几何）。定义在 render_list_impl

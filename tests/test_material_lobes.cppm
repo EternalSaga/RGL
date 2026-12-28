@@ -924,6 +924,11 @@ TEST_CASE("A3d-0 V10–V14：单源光瓣 / 金属零漫反射 / 玻璃 / 水膜
             "rtao.frag.slang 混入材质/镜面项 `" << banned << "`（V14 破坏：ao 附件混镜面）");
     CHECK(countAll(rtaoCode, "normalTex.Load(") == 1);
     CHECK(countAll(rtaoCode, "return 1.0 - float(hits) / float(kRayCount);") == 1);
+    // AO 射线走不透明早停快路径：首个命中即终结（AO 只看有无遮挡，不做 MASK 重打）。
+    CHECK(rtaoCode.find(
+        "RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH") != std::string::npos);
+    CHECK(countAll(rtaoCode, "RayQuery<RAY_FLAG_NONE>") == 0);
+    CHECK(rtaoCode.find("static const int kRayCount = 2;") != std::string::npos);
     // 主着色侧 AO 只乘 GI 间接漫反射项，不乘环境镜面（C3d：走统一镜面场入口 shadeAmbientResolved）。
     CHECK(countAll(lightCode,
         "shadeAmbientResolved(P, N, V, lobes, model, env, envMapL, envSamplerL);") == 1);

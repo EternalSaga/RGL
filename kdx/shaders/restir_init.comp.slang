@@ -166,6 +166,8 @@ static const float kFarDepth = 0.9999;
 // 🔴 尺度裁决 = **米**（0.001 = 1 mm，本意如此；归一前实际是 10 cm）。判定全文与「为什么不改成 sceneRadius 比例」
 //    → `rtgi_probe.comp.slang::kProbeTMin` 那条（本族 10 枚 tMin 的权威位）。
 static const float kTraceTMin = 0.1;   // 本族 tMin = 0.1 m（权威位 rtgi_probe.comp.slang::kProbeTMin）
+// 非 MASK 命中面纹理的粗 mip（压工作集/防 MIP0 走样；MASK alpha-test 仍用 MIP0）。
+static const float kHitTextureMipLevel = 2.0;
 
 // VkRayFlagsKHR 的 NONE 位（恒 0，同 trace/烘焙/探针那一条约定，权威位图在 rtgi_probe_impl）。
 static const uint kTraceRayFlagsNone = 0u;
@@ -203,20 +205,14 @@ struct RestirInitLightVisibility : IRtgiLightVisibility
                 return false;
             RayDesc rdTry = rd;
             rdTry.TMin = tStart;
-            RayQuery<RAY_FLAG_NONE> q;
-            q.TraceRayInline(g_tlas, kTraceRayFlagsNone, 0xFFu, rdTry);
+            RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+            q.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE, kRtgiRayMaskSkipTransmissive, rdTry);
             q.Proceed();
             if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
                 return false;
             const uint idx = q.CommittedInstanceIndex();
             if (idx < push.instanceCount)
             {
-                const RtgiProbeGridColor tc = g_colors[idx];
-                if (materialIsTransmissive(tc.behaviorFlags, tc.transmission))
-                {
-                    tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;
-                    continue;
-                }
                 const RtgiProbeGridMask mask = g_masks[idx];
                 if (mask.isMask != 0u && mask.textureId != 0xFFFFFFFFu)
                 {
@@ -495,24 +491,13 @@ void main<LightsPolicy : IRestirInitDirectLights>(uint3 tid : SV_DispatchThreadI
                 break;
             RayDesc rdTry = rd;
             rdTry.TMin = tStart;
+            // 透射面（窗玻璃）在 TLAS 硬件遍历层被 0xFB 掩码跳过（等价旧软件穿透重打）。
             RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-            q.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE, 0xFFu, rdTry);
+            q.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE, kRtgiRayMaskSkipTransmissive, rdTry);
             q.Proceed();
             if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
                 break;
             const uint idx = q.CommittedInstanceIndex();
-            // 透射面（窗玻璃）：次级射线穿过，继续追玻璃后方（不按 Lambert 命中吸收）。
-            if (idx < push.instanceCount)
-            {
-                const RtgiProbeGridColor tc = g_colors[idx];
-                if (materialIsTransmissive(tc.behaviorFlags, tc.transmission))
-                {
-                    tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;
-                    continue;
-                }
-                // 复用这次已读的颜色表项（命中后不再重读 g_colors[hitIndex]）。
-                hitCol = tc;
-            }
             // baseColor（albedo 颜色 + MASK alpha）与 ORM 共用同一次 UV（不重复算命中 UV）。
             bool accept = true;
             float4 thisBase = float4(1.0, 1.0, 1.0, 1.0);
@@ -528,23 +513,30 @@ void main<LightsPolicy : IRestirInitDirectLights>(uint3 tid : SV_DispatchThreadI
                         q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics());
                     if (hasBaseTex)
                     {
-                        // 非 MASK 也要采：rgb 进命中面 albedo（factor × texel），alpha 只对
-                        // MASK 做 alpha-test（rtgiMaskAccept 自身短路非 MASK）。
                         const uint texId = NonUniformResourceIndex(m.textureId);
-                        uint tw = 1u, th = 1u;
-                        g_textures[texId].GetDimensions(tw, th);
-                        const int2 pix = rtgiMaskTexel(hitUv, tw, th);
-                        thisBase = g_textures[texId].Load(int3(pix, 0));
-                        accept = rtgiMaskAccept(m, thisBase.a);
+                        if (m.isMask == 0u)
+                        {
+                            // 非 MASK 命中面按粗 mip 线性采样（工作集 << 全量 2K/4K MIP0）；
+                            // MASK 仍走 MIP0 最近邻 alpha-test（语义不变）。
+                            thisBase = g_textures[texId].SampleLevel(rtgiGridSampler, hitUv,
+                                kHitTextureMipLevel);
+                            accept = true;
+                        }
+                        else
+                        {
+                            uint tw = 1u, th = 1u;
+                            g_textures[texId].GetDimensions(tw, th);
+                            const int2 pix = rtgiMaskTexel(hitUv, tw, th);
+                            thisBase = g_textures[texId].Load(int3(pix, 0));
+                            accept = rtgiMaskAccept(m, thisBase.a);
+                        }
                     }
                     // MASK alpha-test 拒绝的命中不采 ORM（延后到 accept 通过之后）。
                     if (accept && hasOrm)
                     {
                         const uint ormId = NonUniformResourceIndex(m.ormTextureId);
-                        uint ow = 1u, oh = 1u;
-                        g_textures[ormId].GetDimensions(ow, oh);
-                        const int2 opix = rtgiMaskTexel(hitUv, ow, oh);
-                        thisOrm = g_textures[ormId].Load(int3(opix, 0));
+                        thisOrm = g_textures[ormId].SampleLevel(rtgiGridSampler, hitUv,
+                            kHitTextureMipLevel);
                     }
                 }
             }
@@ -554,6 +546,8 @@ void main<LightsPolicy : IRestirInitDirectLights>(uint3 tid : SV_DispatchThreadI
                 continue;
             }
             hitGeometry = true;
+            if (idx < push.instanceCount)
+                hitCol = g_colors[idx];  // 接受后再读完整材质表（复查时只承重一次）
             hitPos = rd.Origin + rd.Direction * q.CommittedRayT();
             float3 triPos[3] = q.CommittedGetIntersectionTriangleVertexPositions();
             hitNrm = rtgiHitNormal(triPos[0], triPos[1], triPos[2], rd.Direction,
@@ -625,13 +619,14 @@ void main<LightsPolicy : IRestirInitDirectLights>(uint3 tid : SV_DispatchThreadI
         // 🔴 存进 reservoir 的是**裸 L**（不乘 pdf），单位契约的落点；target 在**本像素这个
         // 接收面**上现算（`restirGiTargetPdf` = `lum(BRDF·L·cos)`，与 temporal/spatial
         // 同一个函数、同一个接收面材质，所以本帧的 fresh target 与 temporal 重算出来的那个
-        // **逐位相同**）。
+        // **逐位相同**）。这里 `outgoingSample` 已经是 `BRDF(N,V,sampleDir)·L`，target 就是它的
+        // 亮度：复用同一份 BRDF/方向计算（`restirGiLuminance(outgoingSample)` 与
+        // `restirGiTargetPdf(...)` 逐位同式），不再重复求值。
         // ⚠ 这里的 `pdf` 与 target 里的 `cos` 是**同一个量的两次计算**（前者吃射线方向、后者吃
         //   存储位置），两处都从同一个接收面法向来，差 float 舍入（相对 ~1e-7）。
         //   红线不是"必须是同一个变量"，而是"必须是同一个测度"—— 一边除 π 一边不除都会坏
         //   （推导 → restir_gi.slang 文件头）。
-        const float targetPdf = restirGiTargetPdf(hitPos, L, hitNrm, !hitGeometry, P_rt, N, V,
-            material);
+        const float targetPdf = restirGiLuminance(outgoingSample);
         // 随机数走整数哈希的另一路（不吃 GPU 随机数设备 ⟹ 逐位确定）。偏移 +2 是因为
         // `cosineHemiDir` 已经占了 pixelIndex*2 与 pixelIndex*2+1 两路，不能撞同一个流。
         const float random = u01(hashU(pixelIndex * push.candidates + k + 2u));

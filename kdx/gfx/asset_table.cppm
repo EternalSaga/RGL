@@ -383,6 +383,12 @@ export inline RtgiProbeGridColor rtgiMaterialRecord(const MaterialAsset& mat) {
 	};
 }
 
+/** 材质是否透射（RTGI 次级/可见性射线语义；与 shader `materialIsTransmissive` 同口径）。 */
+export [[nodiscard]] inline bool materialAssetTransmissive(const MaterialAsset& mat) {
+	return surfaceModelOf(mat.renderMode) == SurfaceModel::TransmissivePbr
+		|| mat.materialExtensions.transmission > 0.0f;
+}
+
 /**
  * 资产表：资产层单一数据源（ECS 规范 5）——mesh / texture / material 三表，均以稳定
  * id（表内下标，注册顺序分配）索引，五方一致性收敛为本表一处映射。生命周期 =

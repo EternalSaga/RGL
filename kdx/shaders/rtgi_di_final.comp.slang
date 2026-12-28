@@ -158,6 +158,12 @@ static const float kDiAccumMaxLen = 256.0;
 // 重投影表面匹配：法线同向 + 视深相对差 ≤ 2%（比 DI temporal 的 0.5/0.1 紧，防边缘拖影）。
 static const float kDiAccumNormalDot = 0.9;
 static const float kDiAccumDepthRel = 0.01;  // 0.01*(prevDepth+curDepth) ≈ 2% 相对差
+// 时域自适应 SSP：历史已稳定（长度 ≥ 阈值）后点光可见度降到 1 条新射线/帧——每帧样本
+// 仍是无偏的（ssp 只改方差，不改期望），1..阈值帧/运动表面仍按策略 near_ssp 多采样保收敛。
+// 阈值 8 = 累计至少 8 帧真均值后进入低噪声稳态（与 kDiAccumMaxLen=256 同一条真均值链）。
+static const float kDiAdaptiveWarmLen = 8.0;
+static const uint kDiAdaptiveSteadySsp = 1u;
+static const uint kDiAdaptiveMaxSspCap = 64u;
 
 void zeroShade(int2 p)
 {
@@ -215,7 +221,7 @@ float4 sampleDiHistBilinear(float2 prevUv)
 /// （灯不在图集时回退单射线）。只产可见度标量，不碰 reservoir/target/PDF。
 /// @param pixel 像素坐标：RT 圆盘旋转种子与 EVSSM 5 抽头旋转的唯一来源（确定性）
 float diPointVisibilityPolicy(const GpuLight g, float3 P, float3 N, float3 L, uint lightIndex,
-    float viewDepth, uint2 pixel, float tMax)
+    float viewDepth, uint2 pixel, float tMax, uint sspCap)
 {
     const uint backend = pointShadowBackendForLight(lightIndex, viewDepth);
     if (backend == kPointShadowBackendOff)
@@ -230,7 +236,7 @@ float diPointVisibilityPolicy(const GpuLight g, float3 P, float3 N, float3 L, ui
         return diTraceVisibilityRay(g_tlas, origin, L, kDiRayTMin, tMax, skipInstance);
     }
     const float radius = g.params.z;
-    const uint ssp = pointShadowSspForLight(lightIndex);
+    const uint ssp = min(pointShadowSspForLight(lightIndex), max(sspCap, 1u));
     if (radius <= 0.0)
         return diTraceVisibilityRay(g_tlas, origin, L, kDiRayTMin, tMax,
             skipInstance);  // 理想点光 = 单射线硬影
@@ -264,6 +270,55 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float2 uv = (float2(p) + 0.5) / float2(float(push.fullW), float(push.fullH));
     const float3 P = worldFromDepth(uv, d);
     const float3 N = octDecode(g_normal.Load(int3(p, 0)));
+
+    // ── 直出 radiance 时域累积（G-buffer 同表面重投影 EMA）前置 ─────────────────────────
+    // 先算上一帧历史是否表面匹配，再决定这一帧点光可见度的 SSP 预算（自适应收敛，见常量处）。
+    // 有效样本与 invalid 零样本都作为当前帧样本进入 EMA，outColor/outLen 在着色后合成。
+    bool histMatched = false;
+    float3 histRgb = float3(0.0, 0.0, 0.0);
+    float newLen = 1.0;
+    if (push.historyValid != 0u)
+    {
+        const ObjectMatrix prevViewProj = readTaaPrevViewProj();
+        const ObjectMatrix motion = readTaaMotion();
+        const float4 prevClip = prevClipFromWorld(
+            reprojectionMatrix(prevViewProj.c0, prevViewProj.c1, prevViewProj.c2, prevViewProj.c3),
+            reprojectionMatrix(motion.c0, motion.c1, motion.c2, motion.c3), P);
+        if (depthRefUsable(prevClip))
+        {
+            const float2 prevUv = reprojectionUv(prevClip);
+            if (prevUvInFrame(prevUv))
+            {
+                const float2 extent = float2(float(push.fullW), float(push.fullH));
+                // 纹素中心坐标 = floor(uv·extent)（round(uv·extent) 会系统偏半个像素，
+                // 让 surface 匹配在纹素交界处随 jitter 相位跳错像素）。
+                const int2 hpx = clamp(int2(floor(prevUv * extent)), int2(0, 0),
+                    int2(int(push.fullW) - 1, int(push.fullH) - 1));
+                const RestirGiSurface hs = restirGiUnpackSurface(
+                    g_histSurf0.Load(int3(hpx, 0)), g_histSurf1.Load(int3(hpx, 0)),
+                    g_histSurf2.Load(int3(hpx, 0)), g_histSurf3.Load(int3(hpx, 0)));
+                if (hs.valid)
+                {
+                    const float4 hist = sampleDiHistBilinear(prevUv);
+                    const float depthDiff = abs(prevViewDepth(prevClip) - hs.viewDepth);
+                    const float depthBand = kDiAccumDepthRel * (prevViewDepth(prevClip) + hs.viewDepth);
+                    if (hist.a > 0.5 && normalDot(N, hs.nrm) >= kDiAccumNormalDot
+                        && depthDiff <= depthBand)
+                    {
+                        const float hw = saturate(push.historyWeight);
+                        const float effPrevLen = hist.a * hw;
+                        newLen = min(effPrevLen + 1.0, kDiAccumMaxLen);
+                        histMatched = true;
+                        histRgb = hist.rgb;
+                    }
+                }
+            }
+        }
+    }
+#ifdef POINT_SHADOW_POLICY
+    const uint adaptiveSspCap = (histMatched && newLen >= kDiAdaptiveWarmLen)
+        ? kDiAdaptiveSteadySsp : kDiAdaptiveMaxSspCap;
+#endif
 
     uint maxLights = 0u;
     uint stride = 0u;
@@ -302,7 +357,7 @@ void main(uint3 tid : SV_DispatchThreadID)
                 // 策略变体：点光按策略后端/SSP 采样；方向光仍是同一根单射线。
                 visibility = (type == kDiLightTypePoint)
                     ? diPointVisibilityPolicy(g, P, N, L, r.lightIndex, sceneViewDepth(P),
-                        tid.xy, rayTMax)
+                        tid.xy, rayTMax, adaptiveSspCap)
                     : diTraceVisibilityRay(g_tlas, sceneToRtSpace(P), L, kDiRayTMin, rayTMax,
                         0xFFFFFFFFu);
             }
@@ -328,49 +383,14 @@ void main(uint3 tid : SV_DispatchThreadID)
     else
         zeroShade(p);
 
-    // ── 直出 radiance 时域累积（G-buffer 同表面重投影 EMA）───────────────────────────────
-    // 有效样本与 invalid 零样本（遮挡/空 reservoir）都作为当前帧样本进入 EMA：它们正是
-    // 单帧 DI 大方差的来源；历史输出据世界点重投影取上一帧累积色，表面不匹配即当期重置。
+    // ── 时域累积合成（历史匹配已在上面判定；不匹配 = 当期重置当前样本）──────────────────
     float3 outColor = currentO;
     float outLen = 1.0;
-    if (push.historyValid != 0u)
+    if (histMatched)
     {
-        const ObjectMatrix prevViewProj = readTaaPrevViewProj();
-        const ObjectMatrix motion = readTaaMotion();
-        const float4 prevClip = prevClipFromWorld(
-            reprojectionMatrix(prevViewProj.c0, prevViewProj.c1, prevViewProj.c2, prevViewProj.c3),
-            reprojectionMatrix(motion.c0, motion.c1, motion.c2, motion.c3), P);
-        if (depthRefUsable(prevClip))
-        {
-            const float2 prevUv = reprojectionUv(prevClip);
-            if (prevUvInFrame(prevUv))
-            {
-                const float2 extent = float2(float(push.fullW), float(push.fullH));
-                // 纹素中心坐标 = floor(uv·extent)（round(uv·extent) 会系统偏半个像素，
-                // 让 surface 匹配在纹素交界处随 jitter 相位跳错像素）。
-                const int2 hpx = clamp(int2(floor(prevUv * extent)), int2(0, 0),
-                    int2(int(push.fullW) - 1, int(push.fullH) - 1));
-                const RestirGiSurface hs = restirGiUnpackSurface(
-                    g_histSurf0.Load(int3(hpx, 0)), g_histSurf1.Load(int3(hpx, 0)),
-                    g_histSurf2.Load(int3(hpx, 0)), g_histSurf3.Load(int3(hpx, 0)));
-                if (hs.valid)
-                {
-                    const float4 hist = sampleDiHistBilinear(prevUv);
-                    const float depthDiff = abs(prevViewDepth(prevClip) - hs.viewDepth);
-                    const float depthBand = kDiAccumDepthRel * (prevViewDepth(prevClip) + hs.viewDepth);
-                    if (hist.a > 0.5 && normalDot(N, hs.nrm) >= kDiAccumNormalDot
-                        && depthDiff <= depthBand)
-                    {
-                        const float hw = saturate(push.historyWeight);
-                        const float effPrevLen = hist.a * hw;
-                        const float newLen = min(effPrevLen + 1.0, kDiAccumMaxLen);
-                        const float alpha = 1.0 / newLen;
-                        outColor = lerp(hist.rgb, currentO, alpha);
-                        outLen = newLen;
-                    }
-                }
-            }
-        }
+        const float alpha = 1.0 / newLen;
+        outColor = lerp(histRgb, currentO, alpha);
+        outLen = newLen;
     }
     g_out[p] = float4(max(outColor, float3(0.0, 0.0, 0.0)), outLen);
 }

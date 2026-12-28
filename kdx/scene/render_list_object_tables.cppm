@@ -108,6 +108,13 @@ void fillObjectMaterialExt(ObjectMaterialExt& ext, const MaterialAsset& mat) {
 	};
 }
 
+/** 定义：同源填材质扩展表 + TLAS 透射标记（声明契约在 render_list.cppm）。 */
+void fillObjectMaterialTables(RenderListState& state, uint32_t objectSlot,
+	const MaterialAsset& mat) {
+	fillObjectMaterialExt(state.materialExts[objectSlot], mat);
+	state.transmissiveSlots[objectSlot] = materialAssetTransmissive(mat) ? 1u : 0u;
+}
+
 /** 簇化轴 ★1-a1i：把各 **per-objectSlot 表**镜像进本帧 draw list（对象矩阵 / MVP / ObjectDraw
  *  / 材质扩展 / 蒙皮 / 调色板 / 簇区间）。抽出来的理由：renderListSystem 已在 120 行代码红线，
  *  多张表同构（state 或 ctx → span，录制期读取即完成使命），一处镜像比四处散写更难漏掉一张。
@@ -143,7 +150,8 @@ void mirrorObjectTables(FrameDrawList& out, entt::registry& rg, RenderListState&
 	// 🔴 视图与上面光栅那条**刻意不同**（射线打得到 ≠ 画得出来），共用一条就是静默分叉。
 	if (const auto* snapshot = rg.ctx().find<RtgiTlasSnapshot>();
 		snapshot != nullptr && snapshot->refitActive) {
-		out.rtgiTlasInstances = collectTlasInstances(rg, &rg.ctx().get<SceneSpin>().matrix);
+		out.rtgiTlasInstances = collectTlasInstances(rg, &rg.ctx().get<SceneSpin>().matrix,
+			std::span<const uint8_t>{state.transmissiveSlots});
 		// C1：CPU 蒙皮结果按帧局部存储镜像成 span（不 resize、不拥有）；门关时 animationSystem
 		// 根本不填，这里也走不到，故出厂路径零新增容量与零新增命令。
 		out.skinnedPositions = std::span<const SkinnedPositionBatch>{state.skinnedPositions};

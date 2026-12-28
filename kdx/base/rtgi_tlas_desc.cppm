@@ -37,20 +37,31 @@ namespace Knodax {
  * TLAS 实例掩码的两枚**唯一取值**（SSOT；`rt_assembly` 的 `fillInstance` 与 shader
  * `rtgi_di_visibility.slang` 的 `kDiVisibilityMask*` 同值对账）。
  *
- * 约定：**bit 1 = 自发光灯具实例**。
- *  - `kTlasMaskNormal = 0xFD`：非灯具实例（bit1=0，其余位=1）。
+ * 约定：**bit 1 = 自发光灯具实例**，**bit 2 = 透射实例（玻璃/灯罩）**。
+ *  - `kTlasMaskNormal = 0xFD`：非灯具、非透射实例（bit1=0，bit2=1，其余位=1）。
  *  - `kTlasMaskEmissiveFixture = 0x02`：自发光灯具实例（仅 bit1=1）。
+ *  - `kTlasMaskTransmissive = 0x04`：透射实例（仅 bit2=1；RTGI 次级/可见性射线在硬件遍历层
+ *    直接跳过，语义 = 旧的软件 tStart 穿透重打，但不再逐命中重追）。
  *
- * 既有全部光追 pass 用 `instanceMask = 0xFF`（全位），与两者相与都非 0 ⟹ 对它们 100% 透明；
+ * 既有全部光追 pass 用 `instanceMask = 0xFF`（全位），与三者相与都非 0 ⟹ 对它们 100% 透明；
  * DI 灯具可见性射线用 `instanceMask = 0xFD`（bit1=0）即可在 TLAS 硬件遍历层直接跳过灯具
- * 自身实例，不必对全场景开 `RAY_FLAG_FORCE_NO_OPAQUE` 把 99.2% 不透明几何也退回 shader 循环。
+ * 自身实例；RTGI 次级/可见性射线用 `instanceMask = 0xFB`（bit2=0）跳过透射面（仍可见灯具）。
  */
 export constexpr uint8_t kTlasMaskNormal = 0xFDu;
 export constexpr uint8_t kTlasMaskEmissiveFixture = 0x02u;
-static_assert(kTlasMaskNormal != 0u && kTlasMaskEmissiveFixture != 0u,
-	"两类实例掩码都必须与 0xFF 射线掩码相交（否则既有 pass 会漏掉该类实例）");
+export constexpr uint8_t kTlasMaskTransmissive = 0x04u;
+/** RTGI 次级/可见性射线掩码：bit2=0（跳过透射实例），bit1 保持 1（灯具仍可被命中）。 */
+export constexpr uint8_t kTlasMaskRaySkipTransmissive = 0xFBu;
+static_assert(kTlasMaskNormal != 0u && kTlasMaskEmissiveFixture != 0u
+		&& kTlasMaskTransmissive != 0u,
+	"三类实例掩码都必须与 0xFF 射线掩码相交（否则既有 pass 会漏掉该类实例）");
 static_assert((kTlasMaskNormal & kTlasMaskEmissiveFixture) == 0u,
 	"0xFD 射线掩码要跳过 0x02 灯具实例：两者 bit1 必须互斥");
+static_assert((kTlasMaskRaySkipTransmissive & kTlasMaskTransmissive) == 0u,
+	"0xFB 射线掩码必须跳过 0x04 透射实例");
+static_assert((kTlasMaskRaySkipTransmissive & kTlasMaskNormal) != 0u
+		&& (kTlasMaskRaySkipTransmissive & kTlasMaskEmissiveFixture) != 0u,
+	"0xFB 射线掩码必须仍命中普通实例与灯具实例");
 
 /**
  * 一枚 TLAS 实例的**输入**描述（装配层喂给 `RtAssembly::buildTlas` / `updateTlasInstances`）。

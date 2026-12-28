@@ -173,8 +173,8 @@
 //  11 = imgInit0  12 = imgInit1  13 = imgInit2  14 = imgInitMeta（规格 final MIS 的 initial
 //      sample reservoir = 本帧 `restir_init` 刚写的四张，与 1..3 同规格）
 //  15 = RW `rtgi_hitdist`（**原始世界米制**命中距离，`.x` 存值、`.gba` = 0；P1 2026-11-17 加）
-//  18 = `RtgiProbeGridInstance` 实例几何表（MASK 判定取 UV 用；同 init 的槽，不另建）
-//  19 = `RtgiProbeGridMask` 逐实例 MASK 判定输入（isMask / textureId / alphaCutoff）
+//  18 = `RtgiProbeGridInstance` 实例几何 + 命中热字段（behaviorFlags/transmission/isMask；透射与 MASK 判定先读它）
+//  19 = `RtgiProbeGridMask` 逐实例 MASK 判定输入（textureId / alphaCutoff；只在热字段 isMask!=0 时读）
 //  20 = `Texture2D<float4> g_textures[]` 纹理段连续数组（`Load` 无 sampler，同 init/烘焙）
 //      🔴 只在去噪尾存在时才有这条图：`push.outHitDist == 0` 时本文件**一次都不写**它，而节点体把
 //         描述符**别名**到 `rtgi_fixed` 的 storage 槽（SPV 无条件声明 binding 15，mapping 必须覆盖
@@ -305,9 +305,6 @@ struct RestirResolvePush
 [[vk::binding(18, 0)]] StructuredBuffer<RtgiProbeGridInstance> g_instances;
 [[vk::binding(19, 0)]] StructuredBuffer<RtgiProbeGridMask> g_masks;
 [[vk::binding(20, 0)]] Texture2D<float4> g_textures[];
-// 第 21 条：hit 实例静态材质表（透射面穿透判据；与 init / 烘焙同一份记录）。
-[[vk::binding(21, 0)]] StructuredBuffer<RtgiProbeGridColor> g_colors;
-
 [[vk::push_constant]] RestirResolvePush push;
 
 // NEE 阴影射线的自交地板与位选择：**逐字同** 旧天空 NEE pass（已退役） 的 kNeeTMin /
@@ -317,7 +314,10 @@ struct RestirResolvePush
 // 🔴 尺度裁决 = **米**（0.001 = 1 mm 本意；归一前实际 10 cm）。判定全文与「为什么不改成 sceneRadius 比例」
 //    → `rtgi_probe.comp.slang::kProbeTMin`（本族 10 枚 tMin 的权威位）。
 static const float kNeeTMin = 0.1;   // 本族 tMin = 0.1 m（权威位 rtgi_probe.comp.slang::kProbeTMin）
-static const uint kNeeRayFlagsNone = 0u;
+// 不透明硬件快路径：MASK 重打仍需继续追后面的几何 ⟹ 不能加 ACCEPT_FIRST_HIT_AND_END_SEARCH，
+// 但 FORCE_OPAQUE 可避免把不透明三角形退化成候选循环（与 restir_init 次级射线同策略）。
+static const uint kNeeRayFlagsOpaque = RAY_FLAG_FORCE_OPAQUE;
+static const uint kFinalVisRayFlagsOpaque = RAY_FLAG_FORCE_OPAQUE;
 
 // final visibility 的自交地板：同 NEE / temporal / spatial 的 1mm。
 // 🔴 尺度裁决 = **米**（0.001 = 1 mm 本意；归一前实际 10 cm）。判定全文与「为什么不改成 sceneRadius 比例」
@@ -454,21 +454,14 @@ void main(uint3 tid : SV_DispatchThreadID)
                 break;
             RayDesc visTry = visRd;
             visTry.TMin = tStart;
-            RayQuery<RAY_FLAG_NONE> vq;
-            vq.TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xFFu, visTry);
+            // 透射实例在 TLAS 硬件遍历层跳过（0xFB）；MASK 拒绝仍需软件重打。
+            RayQuery<kFinalVisRayFlagsOpaque> vq;
+            vq.TraceRayInline(g_tlas, kFinalVisRayFlagsOpaque,
+                kRtgiRayMaskSkipTransmissive, visTry);
             vq.Proceed();
             if (vq.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
                 break;
             const uint hitIdx = vq.CommittedInstanceIndex();
-            if (hitIdx < push.instanceCount)
-            {
-                const RtgiProbeGridColor tc = g_colors[hitIdx];
-                if (materialIsTransmissive(tc.behaviorFlags, tc.transmission))
-                {
-                    tStart = vq.CommittedRayT() + kRtgiMaskRayEpsilon;
-                    continue;
-                }
-            }
             const bool accept = restirResolveMaskAccept(hitIdx,
                 vq.CommittedPrimitiveIndex(), vq.CommittedTriangleBarycentrics());
             if (accept)
@@ -570,21 +563,12 @@ void main(uint3 tid : SV_DispatchThreadID)
                     break;
                 RayDesc rdTry = rd;
                 rdTry.TMin = tStart;
-                RayQuery<RAY_FLAG_NONE> q;
-                q.TraceRayInline(g_tlas, kNeeRayFlagsNone, 0xFFu, rdTry);
+                RayQuery<kNeeRayFlagsOpaque> q;
+                q.TraceRayInline(g_tlas, kNeeRayFlagsOpaque, kRtgiRayMaskSkipTransmissive, rdTry);
                 q.Proceed();
                 if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
                     break;
                 const uint hitIdx = q.CommittedInstanceIndex();
-                if (hitIdx < push.instanceCount)
-                {
-                    const RtgiProbeGridColor tc = g_colors[hitIdx];
-                    if (materialIsTransmissive(tc.behaviorFlags, tc.transmission))
-                    {
-                        tStart = q.CommittedRayT() + kRtgiMaskRayEpsilon;
-                        continue;
-                    }
-                }
                 const bool accept = restirResolveMaskAccept(hitIdx,
                     q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics());
                 if (accept)

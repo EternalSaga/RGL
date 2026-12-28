@@ -241,6 +241,24 @@ DiSpatialSurface surfaceAt(int2 p)
     return s;
 }
 
+/// 第二轮的轻量表面：只要位置/法向/视深（材质/视深匹配已在第一轮判过，target 用的是
+/// 当前接收面材质），免去重算 `surfaceMaterialFromExt` 与四张 G-buffer 的材质读。
+DiSpatialSurface surfaceGeometryAt(int2 p)
+{
+    if (p.x < 0 || p.y < 0 || uint(p.x) >= push.fullW || uint(p.y) >= push.fullH)
+        return emptySurface();
+    const float d = g_depth.Load(int3(p, 0));
+    if (d >= kFarDepth)
+        return emptySurface();
+    const float2 uv = (float2(p) + 0.5) / float2(float(push.fullW), float(push.fullH));
+    DiSpatialSurface s = emptySurface();
+    s.pos = worldFromDepth(uv, d);
+    s.nrm = octDecode(g_normal.Load(int3(p, 0)));
+    s.viewDepth = sceneViewDepth(s.pos);
+    s.valid = true;
+    return s;
+}
+
 /// 第 i 个邻居的**偏移**（未夹回）：`int2(表项 * neighborRadius)`，向零截断
 /// （规格 §2.7 的取邻居偏移：`offset = int2(table[idx] * samplingRadius)`）。
 int2 neighborOffset(uint startIdx, uint i)
@@ -492,7 +510,7 @@ void main<G : IDiSpatialNeighborGuard>(uint3 tid : SV_DispatchThreadID)
                 continue;  // 🔴 第一轮跳过的这里必须继续跳过（判据，不是优化）
             const int2 offset = neighborOffset(startIdx, i);
             const int2 nb = clampNeighborToView(p + offset);
-            const DiSpatialSurface ns = surfaceAt(nb);
+            const DiSpatialSurface ns = surfaceGeometryAt(nb);
             // 被选样本在**邻居面**上重建（位置/法向 = 邻居面；材质与视线取**当前** ——
             // 与 GI spatial 的 `ps` 同一条已知偏离，理由见 `restir_spatial.comp.slang`：
             // 两处各写一份材质来源 = 两条 pass 的接受率不可比）。

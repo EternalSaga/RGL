@@ -69,7 +69,8 @@ export void buildSkinnedDynamicBlas(RtAssembly& rtAssembly, entt::registry& rg,
  * @note 构建失败 → **抛** std::runtime_error（与 `buildSceneBlas` 同一条启动期 fail-fast 契约：
  *       门是显式打开的，接不出来就是坏了，不许静默降级成"没接"）
  */
-export void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg, bool enablePreviousRing);
+export void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg, const AssetTable& assets,
+	bool enablePreviousRing);
 
 
 /**

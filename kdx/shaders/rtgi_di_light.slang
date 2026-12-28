@@ -131,6 +131,9 @@ DiLightSample diSampleDirectionalLight(DiLight light, float3 P)
 float diLightTargetPdf(DiLightSample sample, float3 P, float3 N, float3 V,
     RestirGiMaterial material)
 {
+    // 衰减到 0（射程外/空槽：样本辐亮度全零）时 target 严格为 0；提前返回避免白算 normalize/GGX。
+    if (!any(sample.radiance > 0.0))
+        return 0.0;
     const float3 L = normalize(sample.position - P);
     const float cosTheta = max(0.0, dot(N, L));
     if (cosTheta <= 0.0)

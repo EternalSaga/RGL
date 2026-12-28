@@ -348,6 +348,14 @@ TEST_CASE("rtgi TLAS：四枚实例常量钉值 + 与 vk 位域读回对账（ma
 	CHECK(kTlasInstanceCustomIndex == 0u);
 	// mask 全 1：0 是"默认全剔"的物理形态——射线照发、一条不中，而画面照样是满的
 	CHECK(kTlasInstanceMask == 0xFFu);
+	// 三类实例掩码 + RTGI 透射跳过射线掩码：0x04 只带 bit2；0xFB 必须跳过它、仍命中普通与灯具。
+	CHECK(kTlasMaskNormal == 0xFDu);
+	CHECK(kTlasMaskEmissiveFixture == 0x02u);
+	CHECK(kTlasMaskTransmissive == 0x04u);
+	CHECK(kTlasMaskRaySkipTransmissive == 0xFBu);
+	CHECK((kTlasMaskRaySkipTransmissive & kTlasMaskTransmissive) == 0u);
+	CHECK((kTlasMaskRaySkipTransmissive & kTlasMaskNormal) != 0u);
+	CHECK((kTlasMaskRaySkipTransmissive & kTlasMaskEmissiveFixture) != 0u);
 	// 本路线没有 RT 管线（拍板 ⑤ 只开 ray query）⟹ SBT 偏移没有第二个合法值
 	CHECK(kTlasInstanceSbtRecordOffset == 0u);
 	// 不在实例级覆盖剔除/不透明度（夹具同口径：Q5 只由射线 flags 决定，归因才干净）

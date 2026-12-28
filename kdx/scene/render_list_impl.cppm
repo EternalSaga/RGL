@@ -551,6 +551,7 @@ void resizeFrameStorage(RenderListState& state, uint32_t objectSlotCount) {
 	state.draws.resize(objectSlotCount);
 	state.skins.resize(objectSlotCount);  // B1a：与 draws 同一条 resize-before-loop 红线
 	state.materialExts.resize(objectSlotCount);  // P2a：同上（零初始化 = 无扩展，循环内逐个覆写）
+	state.transmissiveSlots.resize(objectSlotCount);
 	// Phase 11 批 11.2：阴影 push 数组（分块号 × objectSlot，见 RenderListState::shadowArgs）
 	state.shadowArgs.resize(static_cast<size_t>(kActiveShadowCascades) * objectSlotCount);
 	// 簇化轴 ★18-B2：阴影簇路径 push 数组（ShadowMeshletDrawArgs 12B，同一分块公式）
@@ -790,7 +791,7 @@ void renderListSystem(entt::registry& rg, Knodax::Resources&,
 			// Phase 7b+（NV DGC 规避）：材质/几何进 per-object 表（不再进 DrawArgs），
 			// DrawArgs 仅剩 objectIndex（4B push，绕 NV DGC push 挂死）
 			fillObjectDraw(state.draws[meshRef.objectSlot], asset, mat);
-			fillObjectMaterialExt(state.materialExts[meshRef.objectSlot], mat);  // P2a
+			fillObjectMaterialTables(state, meshRef.objectSlot, mat);  // P2a + TLAS 透射位
 			args.objectIndex = meshRef.objectSlot;  // bindless 各表下标（实例级，instancing）
 			if (candidate)
 				cullArgs.push_back(args);

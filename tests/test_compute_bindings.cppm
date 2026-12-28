@@ -652,10 +652,11 @@ TEST_CASE("restir_resolve 的绑定面：22 条真资源 + scene 声明的 Const
 	//   "没有 sceneTaa"（那是拿 SPV 的语义要求这张表，会红一条没有含义的错）。
 	//   "resolve 不吃跨帧矩阵"这条主张的机器落点在 `tests/test_restir_gi.cppm` 的源树契约。
 	const auto b = computeBindings("restir_resolve.comp.slang");
-	REQUIRE(b.size() == 34);   // 23 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist
-	                           // + P2a/P2b 的两张方差 + A3c g_position / MASK 重打三件套）
+	REQUIRE(b.size() == 33);   // 22 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist
+	                           // + P2a/P2b 的两张方差 + A3c g_position / MASK 重打三件套；
+	                           // 透射/MASK 判定改读 g_instances 热字段后移除 g_colors(21)）
 	                           // + 11 条 scene* ConstantBuffer + rtgiParams
-	const std::array<std::pair<std::string_view, uint32_t>, 23> want{{
+	const std::array<std::pair<std::string_view, uint32_t>, 22> want{{
 		{"g_depth", 0},
 		{"g_reservoir0", 1}, {"g_reservoir1", 2}, {"g_reservoir2", 3},
 		{"g_out", 4}, {"g_out2", 5},
@@ -677,7 +678,6 @@ TEST_CASE("restir_resolve 的绑定面：22 条真资源 + scene 声明的 Const
 		{"g_position", 17},   // A3c：objectIndex 来源
 		// A3c：final visibility / NEE 的 MASK alpha-test 重打（与 init/烘焙同一批槽）。
 		{"g_instances", 18}, {"g_masks", 19}, {"g_textures", 20},
-		{"g_colors", 21},      // 2026-12-26：透射面穿透判据（与 init/烘焙同一份材质表）
 		{"sceneHeader", 22}}};  // 第 5 刀：worldFromDepth 的 skyInvVP
 	for (unsigned i = 0; i < want.size(); ++i) {
 		INFO("binding[" << i << "]=" << b[i].name << "@" << b[i].binding);

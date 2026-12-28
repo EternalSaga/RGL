@@ -112,14 +112,14 @@ export class GpuProfiler {
   private:
 	/** 每帧槽位数（槽复用节奏 = kFramesInFlight；分层故不 import frame_session——改值须与其 kFramesInFlight 同步）。 */
 	static constexpr uint32_t kGpuSlots = 2;
-	/** 主段查询数（gpu.frame + passes ≤ 18 实用；复位记主 CB）。 */
-	static constexpr uint32_t kMainQueries = 48;
+	/** 主段查询数（gpu.frame + 全部 render-graph pass：当前图 46 passes + 图外区 ≤ 80；复位记主 CB）。 */
+	static constexpr uint32_t kMainQueries = 176;
 	/** cull 段查询数（cull 区域 = 2 实用；复位记 cull CB——与主段不相交是双 CB 时序成立的前提）。 */
 	static constexpr uint32_t kCullQueries = 16;
 	/** 每帧槽宽 = 主段 + cull 段（槽内绝对下标 = slot×本值 + 段内偏移）。 */
 	static constexpr uint32_t kQueriesPerFrame = kMainQueries + kCullQueries;
-	/** 每帧区域上限（gpu.frame + passes + cull；超出计 drops）。 */
-	static constexpr uint32_t kMaxRegions = 24;
+	/** 每帧区域上限（gpu.frame + 全部 pass + 图外区 + cull；超出计 drops）。 */
+	static constexpr uint32_t kMaxRegions = 80;
 	/** 区域配对栈深上限（实际结构深度 ≤ 2；溢出 = 结构违约，防御性丢弃）。 */
 	static constexpr uint32_t kMaxDepth = 8;
 	/** 查询下标/栈标记无效值（未闭合、容量丢弃；区域下标恒 < kMaxRegions 不混淆）。 */

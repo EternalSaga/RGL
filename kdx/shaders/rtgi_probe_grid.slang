@@ -188,6 +188,10 @@ struct RtgiProbeGridMask
     uint  ormTextureId; // @12 metallicRoughnessTexture 纹理段 id（0xFFFFFFFF = 无 → 白 (1,1,1)）
 };                      // 16B
 
+// TLAS 实例掩码：透射实例（玻璃/灯罩）在 C++ 侧标 `kTlasMaskTransmissive = 0x04`；
+// RTGI 次级/可见性射线用 0xFB（bit2=0）在硬件遍历层跳过它们（语义 = 旧软件 tStart 穿透重打）。
+static const uint kRtgiRayMaskSkipTransmissive = 0xFBu;
+
 // ── MASK alpha-test 的**唯一共享实现**（零 binding 纯函数/常量）────────────────────────────
 //
 // 烘焙（`rtgi_probe_grid.comp.slang`）、ReSTIR 次级命中（`restir_init.comp.slang`）与

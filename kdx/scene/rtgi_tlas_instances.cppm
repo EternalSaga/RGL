@@ -49,7 +49,7 @@ namespace Knodax {
  * @return 实例描述（顺序 = entt 视图序；`placeTlasInstances` 不认输入序，按 objectSlot 落位）
  */
 export inline std::vector<TlasInstanceDesc> collectTlasInstances(entt::registry& rg,
-	const glm::mat4* spin) {
+	const glm::mat4* spin, std::span<const uint8_t> transmissiveBySlot = {}) {
 	std::vector<TlasInstanceDesc> instances;
 	// 稠密 0..M-1（NextObjectSlot 单调领取）⟹ 上界就是它，省掉一次 realloc（原 buildSceneTlas 同口径）。
 	instances.reserve(rg.ctx().get<NextObjectSlot>().next);
@@ -71,13 +71,17 @@ export inline std::vector<TlasInstanceDesc> collectTlasInstances(entt::registry&
 		// 静默不红——objectSlot 与 assetId 同为 uint32_t，换序不报错也不响，只会把 BLAS 挂错实例）
 		const bool isFixture = meshRef.objectSlot < fixtureSlots.size()
 			&& fixtureSlots[meshRef.objectSlot] != 0u;
+		const bool isTransmissive = !isFixture && meshRef.objectSlot < transmissiveBySlot.size()
+			&& transmissiveBySlot[meshRef.objectSlot] != 0u;
+		const uint8_t mask = isFixture ? kTlasMaskEmissiveFixture
+			: (isTransmissive ? kTlasMaskTransmissive : kTlasMaskNormal);
 		instances.push_back(TlasInstanceDesc{
 			.objectSlot = meshRef.objectSlot,
 			.assetId = meshRef.asset,
 			// 复合在 double 域做（与光栅那份 `toRelativeModel` 同一个顺序：先转、减原点留给下游），
 			// 于是"TLAS 与光栅是否一致"这件事判的是真事实，而不是两份不同精度的实现之差。
 			.world = spin ? glm::dmat4(*spin) * tf.absolute : tf.absolute,
-			.instanceMask = isFixture ? kTlasMaskEmissiveFixture : kTlasMaskNormal,
+			.instanceMask = mask,
 		});
 	});
 	return instances;
