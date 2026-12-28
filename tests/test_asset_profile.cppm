@@ -1703,7 +1703,9 @@ TEST_CASE("出厂草稿 assets/bistro_interior_wine.kdx.lua：语义数值钉死
 	REQUIRE(r.has_value());
 	REQUIRE(r->has_value());
 	const AssetProfile& p = **r;
-	CHECK(p.asset.normalConvention == NormalConvention::DirectX);
+	// 2026-12-28 重导后法线贴图已由 bistro_pack 翻绿通道成 glTF 标准 OpenGL +Y，
+	// sidecar 不再需要旧 DirectX 兼容标记（省略 = gl）。
+	CHECK(p.asset.normalConvention == NormalConvention::OpenGl);
 	REQUIRE(p.asset.primCount.has_value());
 	CHECK(*p.asset.primCount == 2289u);
 	REQUIRE(p.asset.materialCount.has_value());
@@ -1734,17 +1736,23 @@ TEST_CASE("出厂草稿 assets/bistro_interior_wine.kdx.lua：语义数值钉死
 		CHECK_FALSE(m->renderMode.has_value());
 	}
 	CHECK_FALSE(materialForName(p, "TransparentGlass")->style.empty());
-	CHECK(materialForName(p, "TransparentGlass")->alpha.has_value());
-	// 玻璃两条用物理参数覆写走 P2b 透射（官方 pyscene 值），不靠名字/style 路由
-	for (const char* name : {"TransparentGlass", "TransparentGlassWine", "MASTER_Glass_Exterior"}) {
+	// pyscene 覆盖的 7 个透射材质，物理参数已由重导写进 glb 标准扩展；
+	// sidecar 不再抄它们的 alpha/roughness/transmission/ior（只留显示标签）。
+	for (const char* name : {"TransparentGlass", "TransparentGlassWine", "Red_Wine", "Water", "Ice"}) {
 		const AssetProfile::Material* m = materialForName(p, name);
 		REQUIRE(m != nullptr);
-		REQUIRE(m->transmission.has_value());
-		CHECK(*m->transmission == doctest::Approx(1.0f));
-		REQUIRE(m->ior.has_value());
-		CHECK(*m->ior == doctest::Approx(1.55f));
+		CHECK_FALSE(m->alpha.has_value());
+		CHECK_FALSE(m->transmission.has_value());
+		CHECK_FALSE(m->ior.has_value());
 	}
-	CHECK_FALSE(materialForName(p, "Red_Wine")->transmission.has_value());
+	// 唯一例外：MASTER_Glass_Exterior 不在 Wine .pyscene 里，仍保留旧资产物理覆写。
+	const AssetProfile::Material* extGlass = materialForName(p, "MASTER_Glass_Exterior");
+	REQUIRE(extGlass != nullptr);
+	REQUIRE(extGlass->transmission.has_value());
+	CHECK(*extGlass->transmission == doctest::Approx(1.0f));
+	REQUIRE(extGlass->ior.has_value());
+	CHECK(*extGlass->ior == doctest::Approx(1.55f));
+	CHECK(extGlass->alpha.has_value());
 	CHECK(log.delta().find("asset profile: 未知键") == std::string::npos);
 }
 

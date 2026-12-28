@@ -571,14 +571,14 @@ TEST_CASE("scene_profile：出厂 configs/scenes/*.lua 解析干净且事实对�
 	// 2026-12-27：合成点光全部移除——室内走场景真实自发光灯具（emissive 烘焙）+
 	// 窗外天光；场景档不得再声明点光（`lights` 段缺省 = 不覆盖 sidecar 主光）。
 	CHECK(in->pointLights.empty());
-	// 2026-12-27：真实发光图元自动导出点光 + 多 SSP 光追阴影；场景档开启并把本场景
-	// 自发光辐射亮度倍率压到 600（global runtime 1500 不变，exterior 锚不受影响）。
+	// 2026-12-28：glb 逐材质标定 emissive_strength 后，本场景统一倍率 600→800 重标定
+	// （global runtime 1500 不变，exterior 锚不受影响）。
 	REQUIRE(in->emissiveFixtureLights.has_value());
 	CHECK(*in->emissiveFixtureLights == true);
 	REQUIRE(in->emissiveFixtureRange.has_value());
 	CHECK(*in->emissiveFixtureRange == doctest::Approx(9.0f));
 	REQUIRE(in->rtgiEmissiveScale.has_value());
-	CHECK(*in->rtgiEmissiveScale == doctest::Approx(600.0f));
+	CHECK(*in->rtgiEmissiveScale == doctest::Approx(800.0f));
 	REQUIRE(in->spin.has_value());
 	CHECK(*in->spin == false);
 	REQUIRE(in->camera.has_value());

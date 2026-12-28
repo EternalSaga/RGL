@@ -16,7 +16,9 @@ return {
     -- 漏写直接拒启动，无隐式缺省值。
     emissive_fixture_range = 9.0,
     -- 本场景自发光场与导出灯具点光的共同辐射亮度倍率（exterior 仍用 runtime.lua 的 1500）。
-    rtgi_emissive_scale = 600.0,
+    -- 2026-12-28：glb 的 5 个自发光材质改为逐材质标定 `emissive_strength`（灯间相对功率
+    -- 由资产承载），本场景统一倍率随之 600→800 把整体曝光拉回基准（吧台/餐厅两机位标定）。
+    rtgi_emissive_scale = 800.0,
     spin = false,
 
     camera = {

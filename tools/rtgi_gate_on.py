@@ -114,7 +114,7 @@ BASELINES = (
         image_name="baseline2_int_di",
         sets=('playground:profile="anchor_int"',),
         checks=INT_CHECKS,
-        expected_anchor="78fff5ee7baa238e",
+        expected_anchor="46e8f3db45c13a9c",
     ),
 )
 

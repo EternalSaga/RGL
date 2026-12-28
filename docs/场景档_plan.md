@@ -296,7 +296,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 | `asset.primCount` | `2289` | 引擎 `glTF loaded` 与 python 读数一致 |
 | `asset.materialCount` | `74` | distinct materialIndex（不是 AssetTable 的 71，见 §1.1） |
 | `asset.aabb` | `min = { -2.9478, 0.2983, -20.3480 }, max = { 19.8801, 10.9407, 8.0135 }` | loader 日志（精确世界顶点 AABB，启动期对账） |
-| `materials` | `Plants_plants.DoubleSided` → `vegetation`；7 个透明材质登记 `glass / wine / water / ice` 并给 `alpha / roughness / metallic` 外观覆写；`TransparentGlass` / `TransparentGlassWine` 另给 `transmission = 1.0 / ior = 1.55` 物理覆写走 P2b 透射 | 材质类别仍走运行时 `od.materialClass`；外观/物理覆写是 sidecar 的逐材质 shader 输入（`AssetProfile::Material` 的 optional 字段），不是新 SPV，也不按名字/style 路由。5 个自发光材质暂不登记 `light`：`light` 类会把自发光 ×0.25，而 baseline 的自发光强度本来只有 1.0。MASK 的 `Plates_Details` / `MASTER_Interior_01_Paris_Lantern1` 按类别语义逐个看 |
+| `materials` | `Plants_plants.DoubleSided` → `vegetation`；7 个透明材质只登记 `glass / wine / water / ice` 显示标签（2026-12-28 重导后透射/ior/volume/doubleSided/粗糙度都在 glb 标准扩展里）；仅 `MASTER_Glass_Exterior` 不在 Wine `.pyscene` 里、保留 `transmission = 1.0 / ior = 1.55` 等兼容覆写 | 材质类别仍走运行时 `od.materialClass`；不需要按名字/style 路由。5 个自发光材质暂不登记 `light`：`light` 类会把自发光 ×0.25；它们的相对强度改由 glb 的逐材质 `emissive_strength` 承载（4.3 / 0.47 / 0.70 / 1.4 / 1.0）。MASK 的 `Plates_Details` / `MASTER_Interior_01_Paris_Lantern1` 按类别语义逐个看 |
 | `scene.environment` | 待标定 | 室内不能用外景太阳直照；外景 HDR 只是「不黑」的近似（`docs/外部资产实测.md` §6） |
 | `scene.exposure` | 待标定 | 探针用 2.0，只是为了让画面可读，不是 look 定案 |
 | `scene.ao.strength` | 待标定 | 室内接触/角落比外景更吃 AO |
@@ -313,7 +313,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 - 可用起点：`Paris_Ceiling_Light_01` 质心 `(13.18, 1.67, 3.24)`、`_03` 质心
   `(5.84, 1.23, -1.42)`；另外两盏吊灯与六盏壁灯的几何都塌在原点附近（§1.5），不可用。
 - 建议先摆 **2 盏**（两个可信吊灯位置），强度/范围用 A/B 调；不够再按画面手工补 1–2 盏。
-  （历史：2026-12-26 曾标定六盏合成点光；2026-12-27 已**全部移除**——当前 `configs/scenes/bistro_interior.lua` 不声明 `lights` 段，而是写 `emissive_fixture_lights = true` + `rtgi_emissive_scale = 600.0`：启动期把真实 emissive 图元自动导出为 17 盏点光（`kdx/gfx/rtgi_fixture_light.cppm`，灯位/色度/半径/通量来自几何与 emissiveTexture 采样，不手写合成灯位），阴影走 `configs/shadow.lua` 的 `point_shadows = "rt_ssp"` 多 SSP 光追；室内同时保留真实自发光探针场（烘焙）与窗外天空光（sidecar env=2.0）。读数 → `docs/画面基线.md`。）
+  （历史：2026-12-26 曾标定六盏合成点光；2026-12-27 已**全部移除**——当前 `configs/scenes/bistro_interior.lua` 不声明 `lights` 段，而是写 `emissive_fixture_lights = true` + `rtgi_emissive_scale = 800.0`（2026-12-28 glb 逐材质标定 emissive_strength 后由 600 重标定）：启动期把真实 emissive 图元自动导出为 17 盏点光（`kdx/gfx/rtgi_fixture_light.cppm`，灯位/色度/半径/通量来自几何与 emissiveTexture 采样，不手写合成灯位），阴影走 `configs/shadow.lua` 的 `point_shadows = "rt_ssp"` 多 SSP 光追；室内同时保留真实自发光探针场（烘焙）与窗外天空光（sidecar env=2.0）。读数 → `docs/画面基线.md`。）
 - 强度/范围没有物理标定值，必须实测定档。探针里的 120 / 18 m 只是让画面亮起来的起点，
   不是交付值。
 - 如果改用 `BistroInterior.fbx`（不是 Wine）当第二场景，才有 4 盏官方灯需要解 binary FBX；
@@ -379,9 +379,11 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
   `loadSceneConfig` 的调用链里实现一次；工具要读就读同一份组合结果。
 - **不把透射/折射/自发光 GI 混进本批**：它们各自有账（债-195、债-177 与
   `docs/外部资产实测.md` §5），本批的验收不能因为「玻璃像奶白块」被读成场景档失败。
-- **不承诺官方的 Wine 版外观**：入库/探针用的是 baseline 包（`emissiveStrength=1.0`，
-  无 transmission/ior/volume），不是 `--pyscene` 产物；玻璃两条由 sidecar 物理参数覆写接入
-  P2b 透射，其余液体/水/冰仍走 BLEND 外观覆写。要官方外观是另一批（转换侧 + 液体体积等）。
+- **不承诺官方的 Wine 版外观**：2026-11-21 入库/探针用的是 baseline 包（`emissiveStrength=1.0`，
+  无 transmission/ior/volume），不是 `--pyscene` 产物；**2026-12-28 已用 `--pyscene`
+  + 逐材质 `--emissive-strength` 重导**，透射/ior/volume/doubleSided 写进 glb、自发光按灯具
+  相对功率标定、法线翻成 OpenGL +Y；仍不承诺与 Falcor 参考图逐像素一致（本引擎自发光灯具
+  点光导出与 Falcor 路径追踪不同口径）。
 
 ## 7. 已拍板（2026-11-21）
 

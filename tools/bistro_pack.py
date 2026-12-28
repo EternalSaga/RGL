@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # assimp .gltf (dds-by-uri) -> conformant PBR .glb (embedded PNG).
-# Rule: BaseColor->baseColorTexture(sRGB), Normal->normalTexture(flip-G DX->GL),
+# Rule: BaseColor->baseColorTexture(sRGB), Normal->normalTexture(DX -Y green flipped to
+#       glTF/OpenGL +Y; 2026-12-28 起真的执行 negate green，不再依赖 sidecar normal_convention),
 #       Specular(R:AO G:rough B:metal)->metallicRoughnessTexture + occlusionTexture.
 # Emissive fix (2026-09-29): emissiveTexture was in NEITHER the referenced set NOR the
 # index-remap loop, so emissive images were never packed and the stale index pointed at a
@@ -20,6 +21,10 @@
 # and the global `emissiveFactor *= 1000`) live ONLY in the scene's .pyscene. Parsing + the
 # Falcor->glTF mapping are a separate module: tools/pyscene_materials.py (ast-based, no exec).
 # Omitting --pyscene leaves this script's behaviour byte-identical to before.
+# Per-material emissive calibration (2026-12-28, `--emissive-strength NAME=VALUE` repeatable):
+# overrides KHR_materials_emissive_strength.emissiveStrength with the final calibrated value
+# after --pyscene has applied its global multiplier. Exact material name required (1 hit);
+# missing/duplicate/non-emissive/non-finite/negative = hard failure.
 import sys, os, json, struct, subprocess, tempfile, math
 
 # Tangent baking (2026-09-13, plan A): assimp glTF exporter never writes the core
@@ -49,27 +54,52 @@ EMISSIVE_STRENGTH = 1.0   # engine loader premultiplies into emissiveFactor
 WET_ROUGHNESS_SCALE = 0.163
 ALPHA_CUTOFF = 0.5        # glTF default
 
-USAGE = "usage: pack.py OUT.gltf TEXTURE_DIR OUT.glb [MAXSIDE] [--pyscene X.pyscene]"
+USAGE = ("usage: pack.py OUT.gltf TEXTURE_DIR OUT.glb [MAXSIDE] [--pyscene X.pyscene] "
+         "[--emissive-strength NAME=VALUE ...]")
 
-# 先从参数里摘掉 --pyscene（可选），剩下按原样当位置参数读 ⟹ **不传时后面的代码路径
-# 与改动前逐字相同**，其它资产（SunTemple / EmeraldSquare / ZeroDay / bistro_exterior）产物不变。
+# 先从参数里摘掉可选开关，剩下按原样当位置参数读 ⟹ 不传时后面的代码路径与改动前相同。
 argv = sys.argv[1:]
 PYSCENE = None
-_flag = next((k for k, a in enumerate(argv) if a == "--pyscene"), None)
-if _flag is not None:
-    if _flag + 1 >= len(argv):
+EMISSIVE_OVERRIDES = []
+i = 0
+positional = []
+while i < len(argv):
+    a = argv[i]
+    if a == "--pyscene":
+        if i + 1 >= len(argv):
+            print(USAGE)
+            print("FAIL: --pyscene 后面要跟一个 .pyscene 路径")
+            sys.exit(2)
+        PYSCENE = argv[i + 1]
+        i += 2
+        continue
+    if a == "--emissive-strength":
+        if i + 1 >= len(argv) or "=" not in argv[i + 1]:
+            print(USAGE)
+            print("FAIL: --emissive-strength 后面要跟 NAME=VALUE（材质精确名=非负有限数）")
+            sys.exit(2)
+        name, raw = argv[i + 1].split("=", 1)
+        try:
+            value = float(raw)
+        except ValueError:
+            print(f"FAIL: --emissive-strength {name}={raw!r} 不是数字")
+            sys.exit(2)
+        if not name or not math.isfinite(value) or value < 0.0:
+            print(f"FAIL: --emissive-strength {name}={raw!r} 非法（名字非空、值非负有限）")
+            sys.exit(2)
+        if any(n == name for n, _ in EMISSIVE_OVERRIDES):
+            print(f"FAIL: --emissive-strength 材质 {name!r} 重复登记")
+            sys.exit(2)
+        EMISSIVE_OVERRIDES.append((name, value))
+        i += 2
+        continue
+    if a.startswith("--"):
         print(USAGE)
-        print("FAIL: --pyscene 后面要跟一个 .pyscene 路径")
+        print(f"FAIL: 不认识的参数 {[a]}")
         sys.exit(2)
-    PYSCENE = argv[_flag + 1]
-    del argv[_flag:_flag + 2]
-_unknown = [a for a in argv if a.startswith("--")]
-if _unknown:
-    # 打错的开关若被静默当成位置参数（旧代码按位置取参数，会一路取到错的值），
-    # 产物会缺字段而回显照样好看 —— 最难查的一类，故就地拒绝。
-    print(USAGE)
-    print(f"FAIL: 不认识的参数 {_unknown}")
-    sys.exit(2)
+    positional.append(a)
+    i += 1
+argv = positional
 if len(argv) < 3:
     print(USAGE)
     sys.exit(2)
@@ -260,10 +290,12 @@ tmp = tempfile.mkdtemp()
 
 def run_ff(inp, outp, flip):
     vf = []
+    if flip:
+        # 法线贴图统一 glTF 标准 OpenGL +Y。Bistro 的源 *_Normal.dds 是 DirectX -Y，
+        # 这里把绿通道按 1-g 翻转（只换分量，不重采样、不改 alpha/其余通道）。
+        vf.append("negate=components=g")
     if MAXSIDE > 0:
         vf.append(f"scale={MAXSIDE}:{MAXSIDE}:force_original_aspect_ratio=decrease:flags=lanczos")
-    # NOTE: normal-map green-channel flip (DirectX->OpenGL) + BC5 Z-reconstruction deferred
-    # to Phase 8 (when the engine actually samples normalTexture). Decode as-is for now.
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", inp]
     if vf:
         cmd += ["-vf", ",".join(vf)]
@@ -348,6 +380,28 @@ if PYSCENE:
     for line in data["skipped"]:
         print(f"  .pyscene {line}")
 
+# 3d. 逐材质自发光强度标定（`--emissive-strength NAME=VALUE`，重复出现）：
+#     覆盖 `KHR_materials_emissive_strength.emissiveStrength` 为最终值（不是乘在当前值上，
+#     所以与 `--pyscene` 的全局倍率组合时传最终标定值）。名字按 glTF 材质精确匹配，
+#     0 命中 / 重名 / 材质无自发光 = 直接失败（与 sidecar 的登记纪律同口径）。
+n_emissive_override = 0
+if EMISSIVE_OVERRIDES:
+    by_name = {}
+    for m in materials:
+        by_name.setdefault(m.get("name"), []).append(m)
+    for name, value in EMISSIVE_OVERRIDES:
+        targets = by_name.get(name, [])
+        if len(targets) != 1:
+            print(f"FAIL: --emissive-strength 材质 {name!r} 精确命中 {len(targets)} 个（必须恰 1 个）")
+            sys.exit(2)
+        m = targets[0]
+        if not (any(m.get("emissiveFactor", [0.0, 0.0, 0.0])) or "emissiveTexture" in m):
+            print(f"FAIL: --emissive-strength 材质 {name!r} 没有自发光（emissiveFactor/emissiveTexture 均空）")
+            sys.exit(2)
+        m.setdefault("extensions", {})["KHR_materials_emissive_strength"] = \
+            {"emissiveStrength": value}
+        n_emissive_override += 1
+
 # 4. Assemble BIN: geometry (padded) + png blobs.
 geompad = (b"\x00" * ((-len(geom)) & 3))
 bin_data = geom + geompad + b"".join(tail_chunks)
@@ -391,5 +445,8 @@ with open(OUTGLB, "wb") as f:
     f.write(bin_data)
 
 print(f"OK wrote {OUTGLB}  {buffer0_len/1e6:.1f}MB  geom={len(geom)/1e6:.1f}MB  pngs={done}/{len(referenced)}  json={len(json_bytes)/1e6:.1f}MB")
-print(f"backfill: MASK={n_mask} doubleSided={n_ds} emissive_strength={n_str} (PIL={'yes' if alpha_real else 'no-scan'})")
+print(f"backfill: MASK={n_mask} doubleSided={n_ds} emissive_strength={n_str} "
+      f"override={n_emissive_override} (PIL={'yes' if alpha_real else 'no-scan'})")
 print(f"tangents: baked={n_tan} skipped={n_tan_skip}")
+if EMISSIVE_OVERRIDES:
+    print("emissive overrides: " + ", ".join(f"{n}={v:g}" for n, v in EMISSIVE_OVERRIDES))
