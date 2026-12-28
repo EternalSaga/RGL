@@ -1,9 +1,7 @@
 module;
 #include <doctest/doctest.h>
 #include <algorithm>
-#include <filesystem>
 #include <fstream>
-#include <glm/glm.hpp>
 #include <iterator>
 #include <string>
 #include <string_view>
@@ -33,6 +31,7 @@ module;
  *  - 只按显示名/材质名改变结果（例如把名字纳入映射）→ 用例 ①/② 红。
  */
 export module test_render_mode;
+import kdxglm;
 
 import kdxstd;
 import render_mode;

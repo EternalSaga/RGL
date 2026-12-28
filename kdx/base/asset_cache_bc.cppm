@@ -1,6 +1,4 @@
 module;
-#include <fmt/format.h>     // 文件名/失败消息拼装（第三方头，GMF 允许）
-#include <filesystem>       // 缓存目录 + 删除坏文件（GMF 例外清单成员，同 rtgi_probe_impl）
 /**
  * asset_cache 的**块压缩缓存**实现分区（module asset_cache:bc;，P2c）。
  *
@@ -17,6 +15,7 @@ module;
  * 【缓存格式、键口径、失效表、头为什么是 1328 字节】→ `asset_cache.cppm` 文件头 BC 一节。
  */
 module asset_cache:bc;
+import kdxfmt;
 
 import asset_cache;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :disk;        // 磁盘容器原语（小端 / fnvWords / payloadChecksum / say / 原子写 / 计数）

@@ -1,7 +1,7 @@
 module;
 #include <vulkan/vulkan.h>  // VK_STRUCTURE_TYPE_* / VK_QUEUE_FAMILY_IGNORED（kdxvk 不含宏）
-#include <fmt/format.h>    // 失败消息
 module point_evssm_shadow:impl;
+import kdxfmt;
 
 /**
  * point_evssm_shadow 的实现分区：共享工厂规格转换 / 启动期 ensure / 每帧命令流。

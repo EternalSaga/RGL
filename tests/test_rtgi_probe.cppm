@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <filesystem>     // writeIfChanged 判据：临时目录、mtime、残留文件清点
 #include <random>         // 临时目录名去重（同机并发跑测试不互踩）
 #include <initializer_list>
 
@@ -70,6 +68,7 @@ module;
  * 都能骗过阳性锚点。
  */
 export module test_rtgi_probe;
+import kdxglm;
 
 import kdxstd;
 import rtgi_probe;  // 被测：probeRayBasis / probeRayAt / probePlaneDistance / analyzeProbeHits / 编码对

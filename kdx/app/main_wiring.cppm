@@ -1,7 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
-#include <filesystem>  // 监视源 configs/ 目录存在性探测（GMF 例外清单成员，同 main:scene）
 
 // 入口模块 main 的分区实现单元（module main:wiring;）——**诊断/热重载挂点装配**
 // （wireHotReload / wireShaderHotReload / wirePicking + 诊断账登记
@@ -19,8 +16,13 @@ module;
 // 可见性同姊妹分区：声明在 main.cppm（export），main() 所在的 main:impl 经主接口可见本单元
 // 定义（同模块分区，无需互 import）。
 module main:wiring;
+import kdxentt;
+import kdxglm;
+import :subsystem_contract;
+import :contract_startup;
+import :contract_scene_io;
+import :contract_render_backend;
 
-import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
 import vk_resources;
 import render_target_cache;  // RenderTargetCache（wirePicking 形参）
@@ -31,6 +33,7 @@ import scene_sidecar_defaults;  // applySceneDefaults + SceneSidecarDefaults ctx
 import scene_context;  // SceneSpin / SceneEnv（热套字段所在 ctx）
 import camera_config;  // loadCameraConfig（hot_reload camera.lua 套用，Phase 10 批 10.3）
 import runtime_config;  // loadRuntimeConfig + RtgiDenoiseLive / RtgiDenoiseTuning / SsrTuning
+import param_value;  // RgParamValue（applyHotParam 的实参）
 import scene_param_mirror;  // applyHotParam（scene.lua 热重载与 service 共用同一 hot 写入口）
                         //（hot_reload runtime.lua 只套 `rtgi.denoise` 那九枚，2026-11-17 起四枚 → P1.5 五枚 →
 //  六枚热载值都住 `rtgi.denoise`；结构键（图形态）不在这条链上）

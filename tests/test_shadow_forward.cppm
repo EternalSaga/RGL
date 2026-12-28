@@ -1,8 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // glm::perspective（与 projectionSystem 同源）
-#include <glm/gtc/matrix_inverse.hpp>    // glm::inverse（与 render_list_impl L408 同源）
 #include <initializer_list>              // 花括号列表（modules 下不从 import 带进来）
 #include <cmath>                         // std::sqrt（自由函数不经 BMI 保证传递，GMF 自带）
 
@@ -53,6 +50,7 @@ module;
 //   两条断言先红。批 S-5 的阳性对照走的正是最后这条，实测出厂默认档截图离开锚。
 
 export module test_shadow_forward;
+import kdxglm;
 
 import kdxstd;
 import test_support;

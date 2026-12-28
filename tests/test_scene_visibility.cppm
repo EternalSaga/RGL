@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -24,6 +23,7 @@ module;
 // - AssetTable::addMesh 不存 visibility → 载体往返红；
 // - collectShadowCasters 误读 visibility 隐藏 → 「隐藏组资产仍进阴影候选」红。
 export module test_scene_visibility;
+import kdxglm;
 
 import kdxstd;
 import scene_visibility;

@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * scene_sidecar_defaults —— 把资产 sidecar 的 `scene` 段**合并**进 `SceneConfig`（kdxbase，
  * 零 VkDevice 的纯函数）。
@@ -53,6 +52,7 @@ module;
  * （main_wiring 的 scene.lua 回调），否则改一次配置文件就把 sidecar 默认打回引擎默认。
  */
 export module scene_sidecar_defaults;
+import kdxfmt;
 
 import kdxstd;
 import vkerror;

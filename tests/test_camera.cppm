@@ -1,8 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/constants.hpp>          // glm::pi
-#include <glm/gtc/matrix_transform.hpp>  // 测试侧构造 proj（camera 不导出 proj 构造，见组 6 注释）
 #include <cmath>                         // std::isfinite（kdxstd 未导出该数学名，GMF 直入）
 
 // 相机数学回归（批 12.1 · B1）——被测对象 = kdx/camera.cppm（kdxcore 成员，纯数学）。
@@ -18,6 +15,7 @@ module;
 //   · cameraAimAt 是"给 target 就该看向它"的唯一正确入口（yaw/pitch 反推），组 3
 //     做往返：aimAt 写入 → cameraForward/cameraView 读出，两函数互为反函数校验。
 export module test_camera;
+import kdxglm;
 
 import kdxstd;
 import test_support;

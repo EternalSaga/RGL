@@ -1,8 +1,8 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（kdxvk 不含宏；vkQueueSubmit）
 #include <vk_mem_alloc.h>   // VmaAllocationCreateInfo / VMA_MEMORY_USAGE_AUTO
-#include <fmt/format.h>     // 失败消息拼装
 module vk_resources:direct_gt;
+import kdxfmt;
 
 /**
  * vk_resources 的 **direct-GT 屏幕纹理分区**（`module vk_resources:direct_gt;`）。

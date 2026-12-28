@@ -1,6 +1,4 @@
 module;
-#include <fmt/format.h>     // 失败消息拼装（第三方头，GMF 允许）
-#include <filesystem>       // 缓存目录创建 + 原子 rename + 删除坏文件（GMF 例外清单成员，同 rtgi_probe_impl）
 /**
  * asset_cache 的**磁盘容器原语**分区（export module asset_cache:disk;）。
  *
@@ -37,6 +35,7 @@ module;
  *    ⟹ 走拒绝分支重建。
  */
 export module asset_cache:disk;
+import kdxfmt;
 
 import asset_cache;  // clang 不给 partition 单元隐式 import 主接口——必须显式（:impl 同款）
 import kdxstd;

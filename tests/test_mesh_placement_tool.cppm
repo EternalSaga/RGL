@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <initializer_list>  // modules 环境坑：initializer_list 不随 import 带进来
-#include <glm/glm.hpp>      // cellUnderRay 的射线形参类型
 /**
  * test_mesh_placement_tool —— 摆放工具纯函数与 checkPlacement 的判据（kdxgame，纯 CPU）。
  *
@@ -47,6 +46,7 @@ module;
  * yaw 逆变换是 glm::rotate(-yaw)，因为世界→局部要用旋转矩阵的逆。
  */
 export module test_mesh_placement_tool;
+import kdxglm;
 
 import kdxstd;
 import mesh_cell_map;

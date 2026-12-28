@@ -1,14 +1,12 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
 #include <array>
 #include <cmath>
-#include <filesystem>
 #include <fstream>
 #include <string>
 
 export module test_rtgi_grid_bounds;
+import kdxglm;
 
 import kdxstd;
 import rtgi_grid_bounds;

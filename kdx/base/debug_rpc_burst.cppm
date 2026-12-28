@@ -1,6 +1,6 @@
 module;
-#include <nlohmann/json.hpp>  // 协议 JSON（第三方头，不受 GMF STL 白名单约束）
 export module debug_rpc_burst;
+import kdxxjson;
 
 import kdxstd;
 import rpc_schema_generated;  // 字段名常量 + 请求形状表（真相源 = kdx/rpc_schema.lua）

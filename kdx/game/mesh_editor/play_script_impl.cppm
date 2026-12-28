@@ -1,8 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <fmt/format.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // translate / rotateY / scale（set_hero_pose 的复合顺序）
 /**
  * play_script 的实现分区（module play_script:impl;）。
  *
@@ -18,6 +14,9 @@ module;
  * 里"控制器行为由脚本决定"那几条 + 端到端截图。
  */
 module play_script:impl;
+import kdxentt;
+import kdxfmt;
+import kdxglm;
 
 import play_script;      // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :context;         // 共享 FFI 值类型/宿主上下文/守卫（拆出守 500 行护栏）

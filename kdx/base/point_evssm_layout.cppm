@@ -19,10 +19,8 @@
  * 深度约定 = 本仓的 `GLM_FORCE_DEPTH_ZERO_TO_ONE`（Vulkan z ∈ [0,1]，`composeProj` 同源）。
  */
 module;
-#include <glm/glm.hpp>
-#include <glm/gtc/constants.hpp>          // glm::half_pi
-#include <glm/gtc/matrix_transform.hpp>  // glm::lookAt
 export module point_evssm_layout;
+import kdxglm;
 
 import kdxstd;
 import camera;  // composeProj（渲染器与编辑器拾取共用的唯一投影构造）

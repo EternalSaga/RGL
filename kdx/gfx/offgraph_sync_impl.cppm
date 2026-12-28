@@ -1,7 +1,7 @@
 module;
 #include <vulkan/vulkan.h>  // VkBuffer / VK_WHOLE_SIZE
-#include <fmt/format.h>
 module offgraph_sync:impl;
+import kdxfmt;
 
 import offgraph_sync;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :edges;      // 边表数据面（唯一真相源）；emit / checkEmission 经 syncEdgeDesc 消费

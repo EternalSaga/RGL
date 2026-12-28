@@ -1,10 +1,10 @@
 module;
-#include <entt/entt.hpp>   // 蒙皮实例遍历的 registry 视图
-#include <glm/glm.hpp>     // BlasInput::bindPositions 的元素类型（glm::vec3）
-#include <fmt/format.h>    // fail-fast 消息的点名拼接
 module main:skinned_boot;
+import kdxentt;
+import kdxglm;
+import kdxfmt;
+import :contract_rtgi;
 
-import main;  // clang 不给分区 impl 单元隐式 import 主接口——必须显式
 import kdxstd;
 import runtime_config;  // RuntimeConfig（签名类型；主接口的 import 不向分区传递可见性）
 import scene_context;   // MeshRef（蒙皮实例的 objectSlot / asset）

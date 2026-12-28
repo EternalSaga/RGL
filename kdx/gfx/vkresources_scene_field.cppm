@@ -1,8 +1,8 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（kdxvk 不含宏）
 #include <vk_mem_alloc.h>   // VmaAllocationCreateInfo / VMA_* 宏
-#include <fmt/format.h>     // 失败消息拼装
 module vk_resources:scene_field;
+import kdxfmt;
 
 /**
  * vk_resources 的**统一场景辐亮度场（SceneRadianceField）槽分区**（C2c-3，binding 75..79）。

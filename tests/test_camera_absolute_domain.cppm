@@ -1,11 +1,8 @@
 module;
 #include <doctest/doctest.h>
-#include <entt/entt.hpp>     // 栈上 registry 驱动 cameraSystem / projectionSystem（先例 test_render_origin）
-#include <glm/glm.hpp>
 #include <cmath>         // std::sqrt / std::asin / std::atan2 / std::fabs / std::round / std::isfinite
 #include <cstdio>        // std::snprintf（lua 字面量 %.20g）
 #include <cstring>       // std::memcmp（modules 下自由函数不从 import 带来）
-#include <filesystem>    // 临时 lua 落盘（AGENTS GMF 例外清单成员）
 #include <fstream>       // std::ofstream
 #include <initializer_list>
 
@@ -69,6 +66,8 @@ module;
 //     → 组 1-D 红（反向半边：退化时朝向必须逐位不动）
 //  ⚠ 答不出红哪条的断言不配进门；本文件每条断言都在上面列出的变异名下有归属。
 export module test_camera_absolute_domain;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import test_support;

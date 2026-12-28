@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * mesh_cell_map_io:entity_parse —— 实体表（placements/portals）与共享字段适配器的读取分区。
  *
@@ -18,6 +17,7 @@ module;
  * 判据 = tests/test_mesh_cell_map_io.cppm。
  */
 module mesh_cell_map_io:entity_parse;
+import kdxfmt;
 
 import mesh_cell_map_io;
 import kdxstd;

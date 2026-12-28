@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>
 export module velocity_field;
+import kdxglm;
 
 import kdxstd;
 

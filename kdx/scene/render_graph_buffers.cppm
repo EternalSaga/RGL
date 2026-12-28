@@ -1,7 +1,7 @@
 module;
 #include <vulkan/vulkan.h>  // VK_WHOLE_SIZE / VK_QUEUE_FAMILY_IGNORED（宏不随模块导出；VkBuffer 本身经 kdxvk 可见）
-#include <fmt/format.h>
 module render_graph:buffers;
+import kdxfmt;
 
 import render_graph;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * render_graph_assembly:impl —— 启动期图组装的纯实现（从 main:graph 搬来，行为逐字等价）。
  *
@@ -13,6 +12,7 @@ module;
  * 图位置同样由 `planDiagnosticsPicking` 的锚点（首个 opaque + depthWrite 的 drawMesh pass）决定。
  */
 module render_graph_assembly:impl;
+import kdxfmt;
 
 import render_graph_assembly;
 import kdxstd;

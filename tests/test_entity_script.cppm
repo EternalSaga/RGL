@@ -1,9 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <entt/entt.hpp>                // 与引擎侧同款 GMF include
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // 闭式期望（self_position 的平移列）
-#include <nlohmann/json.hpp>            // FFI 契约清单对账（照 test_play_script 同一条）
 /**
  * test_entity_script —— 每实体脚本**宿主**的机器判据（kdxgame，零设备、毫秒级）。
  *
@@ -34,6 +30,9 @@ module;
  * 还原后 10/10 重绿）；M1–M3、M5–M8 只是"按代码推该红"，**没有实跑**。
  */
 export module test_entity_script;
+import kdxentt;
+import kdxglm;
+import kdxxjson;
 
 import kdxstd;
 import entity_script;    // 被测宿主（EntityScriptHost / Binding / Targets / Error）

@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <cstddef>
 #include <limits>
 
@@ -32,6 +31,7 @@ module;
  *  · `gtSkyQuadratureMaxRel` 只扫 c0 → 「阳性锚点：高阶项偏差」红
  */
 export module test_rt_gt_sky;
+import kdxglm;
 
 import kdxstd;
 import rt_gt_sky_math;                    // 被测

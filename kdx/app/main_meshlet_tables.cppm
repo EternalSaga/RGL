@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <fmt/format.h>
 
 // 入口模块 main 的分区实现单元（module main:meshlet_tables;）——簇化轴装配层的**建表**半区。
 // 为什么从 main:meshlets 拆出（★18-B2）：阴影远级联 LOD 的选级表必须与簇区间表**同一份扫描、
@@ -17,8 +15,11 @@ module;
 // 🔴 落表循环**不留给 main:shadow_lod**（那边只暴露「扫描 / 落一个槽 / 对账生效」三个入口）：
 // 循环在这里 ⟹ 两张表由同一次 MeshRef 遍历、同一份 scans 派生，一致性由构造成立。
 module main:meshlet_tables;
+import kdxentt;
+import kdxfmt;
+import :contract_assets;
+import :contract_meshlet;
 
-import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
 import kdxlogger;
 import kdxvk;      // vk::raii::PhysicalDevice / MeshShaderPropertiesEXT（设备发射规格查询）

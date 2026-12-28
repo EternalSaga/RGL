@@ -1,7 +1,7 @@
 module;
-#include <fmt/format.h>  // 失败消息（第三方头，GMF）
-#include <glm/glm.hpp>   // glm::vec3（表结构的纯类型）
 export module rtgi_bake:sky;
+import kdxfmt;
+import kdxglm;
 
 import rtgi_bake;  // 分区 impl——clang 不给隐式 import 主接口
 import kdxstd;

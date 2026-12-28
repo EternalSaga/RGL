@@ -1,9 +1,9 @@
 module;
 // 本分区 GMF 只有两个第三方头（glm 值类型 + fmt 消息拼装），一个 Vulkan 类型都不碰——
 // 这是它能独立成缝的**前提**而不是结果（判据见下面文件头的表第三行）。
-#include <glm/glm.hpp>   // glm::vec3（instanceColors 的元素类型）
-#include <fmt/format.h>  // 问题描述串拼装
 export module rtgi_bake:input;
+import kdxglm;
+import kdxfmt;
 
 /**
  * rtgi_bake 的**烘焙输入分区**（实时链 compute pass 档第三刀，自 `:impl` 拆出）。

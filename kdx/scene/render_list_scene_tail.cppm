@@ -1,5 +1,4 @@
 module;
-#include <glm/glm.hpp>  // 本单元直接写 glm::vec2 / vec4 / dvec2 / dvec3（import 不带的名字自己 include，先例 = coordinate_rebase / taa_jitter）
 /**
  * render_list:scene_tail —— **scene data 尾区填充**（自 :impl 拆出，纯搬移零行为改动；
  * 触发点 = :impl 实测 469/500 代码行贴线，再往尾区加字段即破线。拆的判据见下）。
@@ -44,6 +43,7 @@ module;
  * （0 代码行，理由写在那三行里）；出厂截图锚 a7f66306a94ffb6e 改前改后逐位不变。
  */
 module render_list:scene_tail;
+import kdxglm;
 
 import render_list;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式（四枚接缝的声明在那儿）
 import kdxstd;

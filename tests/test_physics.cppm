@@ -1,8 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/quaternion.hpp>
 #include <cmath>
 
 /**
@@ -42,6 +39,7 @@ module;
  * - 不测「堆塔倒塌的完整轨迹」（只测方向与是否移动；轨迹是求解器内部，跨版本会变）。
  */
 export module test_physics;
+import kdxglm;
 
 import kdxstd;
 import test_support;

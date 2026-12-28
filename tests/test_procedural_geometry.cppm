@@ -86,7 +86,6 @@ module;
  * 坏样本都不红，它就是恒真的。坏样本内联在测试里 = 不依赖任何已删除的生产模块。
  */
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <array>    // 阳性锚点的内联立方体夹具
 #include <bit>      // std::bit_cast（接缝逐位比较，不经 BMI 传递，GMF 自带）
 #include <cmath>
@@ -96,6 +95,7 @@ module;
 #include <vector>
 
 export module test_procedural_geometry;
+import kdxglm;
 
 import kdxstd;
 import procedural_geometry;

@@ -10,8 +10,9 @@ module;
 // 烘焙产物，吐 TLAS 槽或异常），不是按行数切的。
 // 可见性：声明在 main.cppm（export），main() 所在的 main:impl 经主接口可见本单元定义。
 module main:shadow_slots;
+import :contract_graph_types;
+import :contract_tlas_slots;
 
-import main;  // 分区 impl 单元显式 import 主接口（clang 不给隐式）
 import kdxstd;
 import rtgi_bake;      // RtgiBake / RtgiTraceSlots（TLAS 槽的唯一来源 = traceSlots()）
 import shadow_config;  // ContactShadowMode / PointShadowMode / activeShadowFormPlan / shadowConfig()

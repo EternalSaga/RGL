@@ -1,7 +1,6 @@
 module;
-#include <glm/glm.hpp>
-#include <glm/gtc/constants.hpp>
 module procedural_geometry:impl;
+import kdxglm;
 
 import procedural_geometry;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

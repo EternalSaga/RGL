@@ -42,12 +42,12 @@ module;
  */
 #include <doctest/doctest.h>
 #include <initializer_list>  // 🔴 modules 坑：initializer_list 不从 import kdxstd 带进来
-#include <nlohmann/json.hpp>
 #include <set>
 #include <string>
 #include <vector>
 
 export module test_debug_rpc_decorate;
+import kdxxjson;
 
 import kdxstd;
 import kdxvk;

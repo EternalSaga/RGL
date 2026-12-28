@@ -1,7 +1,7 @@
 module;
-#include <glm/glm.hpp>  // glm::dvec3（仅纯函数签名/头文件注释外的值语义）
-#include <fmt/format.h> // 参数校验消息拼装（第三方头）
 export module rtgi_specular_bake;
+import kdxglm;
+import kdxfmt;
 
 /**
  * rtgi_specular_bake —— C2c-2/3：启动期一次性镜面探针 radiance 场烘焙（RGBA16F cube-compatible

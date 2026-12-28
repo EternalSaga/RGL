@@ -1,6 +1,4 @@
 module;
-#include <chrono>     // steady_clock（tempDir 唯一后缀熵；GMF 例外清单成员）
-#include <filesystem>
 
 module shader_hot_reload:impl;
 

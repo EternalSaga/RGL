@@ -1,7 +1,7 @@
 module;
 // GMF 只放第三方头（STL 走 import kdxstd，Vulkan 类型一个都不出现在本接口里——先例 rtgi_probe）。
-#include <glm/glm.hpp>   // glm::dvec3 / glm::vec3（格点阵与射线的纯类型算术，非 Vulkan）
 export module rtgi_bake;
+import kdxglm;
 
 import kdxstd;
 import vk_device;
@@ -511,7 +511,50 @@ export struct RtgiTraceSlots {
 	 * 而"表有多长"这件事只有装配期知道——让消费方自己再数一遍 TLAS 实例数是第二个真相源。
 	 */
 	uint32_t instanceCount = 0;
+	/**
+	 * 启动期判定的「命中面直接光灯数组无有效非灯具灯」（判据 = `light_predicates`）。
+	 * `RtgiRestirInit` 据此选 `<NO_DIRECT_LIGHTS>` 泛型特化 SPV：编译期删掉逐灯循环与
+	 * 次级灯阴影 RayQuery；false = 原版 SPV（逐位不变）。
+	 */
+	bool hitDirectLightsEmpty = false;
+	/**
+	 * 启动期体场就绪事实（= `RtgiBake::consumable()`，与 `RtgiGridTuning::consume` 同源）：
+	 * 只有 true 时 `restir_init` 才走体场分支（`rtgiVolumeFieldReady()`）。
+	 */
+	bool volumeFieldReady = false;
+	/**
+	 * 体场已并入自发光（与 `RtgiGridTuning::volumeIncludesEmissive` 同源）：
+	 * `volumeFieldReady && volumeFieldIncludesEmissive` 时 `restir_init` 可选无灯+体场特化 SPV。
+	 */
+	bool volumeFieldIncludesEmissive = false;
 };
+
+/**
+ * `RtgiRestirInit` 选哪枚 `restir_init` SPV：三种组合的真值表（纯函数，单测直接打）。
+ * · NoneField 仅在「无直接光 ∧ 体场就绪 ∧ 体场已含自发光」三条件同真时选中；
+ * · 其余落回已有 Full / None 两枚（不动它们的行为）。
+ */
+export enum class RestirInitVariant {
+	Full,            ///< 完整直接光 + 动态体场/回落支（原版）
+	NoDirectLights,  ///< 无直接光灯特化（动态体场/回落支）
+	NoDirectLightsField,  ///< 无直接光灯 + 体场就绪且含自发光（删回落与独立自发光采样）
+};
+
+/**
+ * 由启动期事实选 `restir_init` 变体（纯函数，判据 = 上面的替换表）。
+ * @param hitDirectLightsEmpty `RtgiTraceSlots::hitDirectLightsEmpty`
+ * @param volumeFieldReady `RtgiTraceSlots::volumeFieldReady`
+ * @param volumeFieldIncludesEmissive `RtgiTraceSlots::volumeFieldIncludesEmissive`
+ * @return 要加载的 SPV 变体
+ */
+export [[nodiscard]] RestirInitVariant selectRestirInitVariant(
+	bool hitDirectLightsEmpty, bool volumeFieldReady, bool volumeFieldIncludesEmissive) {
+	if (hitDirectLightsEmpty && volumeFieldReady && volumeFieldIncludesEmissive)
+		return RestirInitVariant::NoDirectLightsField;
+	if (hitDirectLightsEmpty)
+		return RestirInitVariant::NoDirectLights;
+	return RestirInitVariant::Full;
+}
 
 /**
  * A3c 收尾：烘焙命中面湿面调制的全部输入（与逐帧 scene data 同源同契约的**值快照**）。
@@ -721,6 +764,13 @@ export struct RtgiBakeInput {
 	 * 灯位置已相对 **RT 原点**（与射线同一空间；调用点用 `rtOrigin` 调 `fillLightData`）。
 	 */
 	std::vector<GpuLight> lights;
+	/**
+	 * 命中面直接光灯数组是否无有效非灯具灯（判据 = light_predicates::hitDirectLightsEmptyOf）。
+	 * 装配层在 `runtime.vfx.enabled` 时保守置 false（动态闪光灯可能随时进入灯数组），
+	 * 避免 `restir_init` 选无灯特化后漏算闪光灯对次级命中的直接光。
+	 * 只决定实时 `restir_init` 选哪枚 SPV，不进烘焙缓存键。
+	 */
+	bool hitDirectLightsEmpty = false;
 	glm::vec3 sunDirection{0.0f, -1.0f, 0.0f};
 	glm::vec3 sunColor{0.0f};
 	glm::vec3 ambient{0.0f};

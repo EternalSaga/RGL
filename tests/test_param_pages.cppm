@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
 /**
  * test_param_pages —— 渲染参数页的**场景上下文可见性**（kdxframe 的 param_pages + 游戏侧参数快照，纯 CPU、零设备）。
  *
@@ -17,6 +15,8 @@ module;
  *  P-M3 选中变化不置 selectOnPick / 每次都置 → 一次置位用例红
  */
 export module test_param_pages;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import param_registry;

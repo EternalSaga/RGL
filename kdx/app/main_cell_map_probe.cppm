@@ -1,7 +1,4 @@
 module;
-#include <entt/entt.hpp>  // ProbeContext 只借 registry 引用取相机（与旧探针同款 GMF include）
-#include <fmt/format.h>
-#include <glm/glm.hpp>
 /**
  * main:cell_map_probe —— CellMap 编辑器的**无头验收脚本**（module main:cell_map_probe;）。
  *
@@ -23,8 +20,10 @@ module;
  * 所以这两条脚本在退回帧显式发布空 selection。
  */
 export module main:cell_map_probe;
+import kdxentt;
+import kdxfmt;
+import kdxglm;
 
-import main;
 import play_script;        // PlayProbeInput（试玩输入替身；cell-play-* 两段脚本只写它，玩法在 Lua 侧）
 import kdxstd;
 import editor_channel;      // EditorChannel / DocSnapshot / ViewSnapshot

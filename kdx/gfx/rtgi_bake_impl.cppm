@@ -1,8 +1,8 @@
 module;
 #include <vk_mem_alloc.h>  // VMA C API（usage/flags 宏与 vmaFlushAllocation 在这里——先例 rtgi_probe_impl）
-#include <glm/glm.hpp>      // glm::vec3 / dvec3（射线与颜色算术）
-#include <fmt/format.h>     // 失败消息与汇总行拼装
 module rtgi_bake:impl;
+import kdxglm;
+import kdxfmt;
 
 import rtgi_bake;   // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :input;  // 烘焙输入分区（bakeInputIssue / instanceTableIssue / resolveEmitColors）——
@@ -141,6 +141,8 @@ struct RtgiBake::Impl {
 	bool initialized = false;
 	/** RGBA32F 是否支持线性过滤（决定渲染器能否三线性采样网格；不支持的设备只落盘不消费）。 */
 	bool linearFilterable = false;
+	/** 本次烘焙输入是否带自发光样本并入（与 `emissiveIncluded` 启动期口径同源）。 */
+	bool fieldIncludesEmissive = false;
 
 	/**
 	 * @param device 设备层
@@ -216,6 +218,16 @@ constexpr const char* kGridImageNames[kGridPlaneCount] = {
 	"rtgi.bake/grid4", "rtgi.bake/grid5", "rtgi.bake/grid6", "rtgi.bake/grid7",
 	"rtgi.bake/grid8",
 };
+
+/**
+ * 体场是否已并入自发光（输入门 + 样本非空）——与装配层 `emissiveIncluded` 同条件。
+ * 抽成 helper 让 `RtgiBake::run` 的认知复杂度回到红线内（`&&` 不再计入 run）。
+ * @param input 烘焙输入
+ * @return true = 本次烘焙输入带自发光样本并入
+ */
+bool fieldIncludesEmissiveOf(const RtgiBakeInput& input) {
+	return input.emissiveEnabled && !input.emissiveSamples.empty();
+}
 
 }  // namespace
 
@@ -325,7 +337,7 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		.colors = slotIds[2], .skyBase = slotIds[7],
 		.skyCells = slotIds[8], .skyCellsNoSun = slots->skyCellsNoSun.value_or(0u),
 		.skyNee = skyNee.selection, .instances = slotIds[11], .masks = slotIds[13],
-		.instanceCount = input.instanceCount};
+		.instanceCount = input.instanceCount, .hitDirectLightsEmpty = input.hitDirectLightsEmpty};
 	// ④ 输入写映射（rays / colors / 实例表 / MASK 表 / 三张天空表 / B-only 天空表）。抽进 `:gpu` 的
 	// 理由（prepare 贴 120 行红线 + 这一族 helper 早已住那边）见 `uploadBakeInputs` 头注释。
 	uploadBakeInputs(*buffers, rays, resolveEmitColors(input), input, sizes, skyData.value(),
@@ -587,6 +599,10 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input, RtgiBakeCac
 	auto& self = *impl;
 	if (auto pre = self.preflight(input); !pre)
 		return pre;
+	// 体场是否已并入自发光：与装配层 `emissiveIncluded` 同条件（输入门 + 样本非空）。
+	// 成功路径（缓存命中/冷烘）都保留这一事实，失败时 `initialized=false` ⟹ `traceSlots()`
+	// 仍不会把 `volumeFieldReady` 置真。
+	self.fieldIncludesEmissive = fieldIncludesEmissiveOf(input);
 	const auto& p = input.params;
 	const uint32_t probeCount = gridProbeCount(p);
 	const vk::DeviceSize rayBytes = sizeof(RtgiProbeRay)
@@ -724,7 +740,10 @@ std::optional<RtgiTraceSlots> RtgiBake::traceSlots() const {
 	// 实时侧接成一次正常运行"）。
 	if (!impl->initialized)
 		return std::nullopt;
-	return impl->trace;
+	RtgiTraceSlots out = *impl->trace;
+	out.volumeFieldReady = consumable();
+	out.volumeFieldIncludesEmissive = out.volumeFieldReady && impl->fieldIncludesEmissive;
+	return out;
 }
 
 RtgiBake::RtgiBake(Knodax::DeviceContext& device, Knodax::Resources& resources)

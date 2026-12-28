@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
-#include <entt/entt.hpp>     // entt 非模块化（被测模块同款 GMF include）
 
 /**
  * test_frame_hooks —— 帧槽顺序契约（被测 = `kdx/base/frame_hooks.cppm`）。
@@ -47,6 +46,7 @@ module;
  *   ⓕ `hasPreCamera()` / `hasPostCamera()` 的返回**互换** → 两条 hasXxx 用例各红一条
  */
 export module test_frame_hooks;
+import kdxentt;
 
 import kdxstd;
 import frame_time;   // FrameTime（postCamera 钩子新签名）

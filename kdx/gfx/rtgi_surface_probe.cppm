@@ -1,7 +1,8 @@
 module;
+#include <stddef.h>  // offsetof 宏（不经 import 传递）
 // GMF 只放第三方头（STL 走 import kdxstd，Vulkan 类型一个都不出现在本接口里——先例 rtgi_probe）。
-#include <glm/glm.hpp>   // glm::dvec3 / glm::vec3（AABB 与射线的纯类型算术，非 Vulkan）
 export module rtgi_surface_probe;
+import kdxglm;
 
 import kdxstd;
 import vk_device;

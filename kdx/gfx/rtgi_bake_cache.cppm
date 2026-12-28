@@ -1,7 +1,7 @@
 module;
-#include <fmt/format.h>  // 拒绝原因/文件名拼装（第三方头，GMF 允许）
-#include <glm/glm.hpp>   // glm::vec3（键的灯光/颜色字段）
 export module rtgi_bake:cache;
+import kdxfmt;
+import kdxglm;
 
 /**
  * rtgi_bake 的 **持久磁盘缓存：键/校验和/文件头与 payload 编解码分区**（W-C4 的纯数据半）。

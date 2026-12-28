@@ -83,13 +83,12 @@ module;
  *    它们的读数只能回答「这样改行不行」，不保证改出来的生产码与测试侧那份逐式相同。
  */
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // glm::lookAt / perspective / radians
 #include <cmath>                         // std::round / std::frexp / std::isfinite / std::abs
 #include <cstring>                       // memcmp（「逐位」按字面判）
 #include <initializer_list>              // modules 坑：花括号列表不从 import 带进来
 
 export module test_shadow_texel_grid;
+import kdxglm;
 
 import kdxstd;
 import test_support;       // testing::Lcg / expectNear

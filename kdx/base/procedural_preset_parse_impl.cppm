@@ -1,7 +1,4 @@
 module;
-#include <glm/glm.hpp>
-#include <fmt/format.h>
-#include <fmt/ranges.h>  // fmt::join（未知键名单拼成一行）
 /**
  * procedural_preset_parse 的实现分区单元（module procedural_preset_parse:impl;）。
  *
@@ -19,6 +16,8 @@ module;
  * §1.1 禁 partition 实现单元内带 export 的实体。
  */
 module procedural_preset_parse:impl;
+import kdxglm;
+import kdxfmt;
 
 import procedural_preset_parse;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

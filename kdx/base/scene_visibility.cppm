@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>
 export module scene_visibility;
+import kdxglm;
 
 import kdxstd;
 import gltf_material;  // GltfVisibilityMeta（P3：glb node extras 的中性可见性元数据）

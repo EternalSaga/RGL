@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <entt/entt.hpp>  // 栈上 registry 驱动 cameraSystem（形态抄 test_camera_absolute_domain 的 DragRig）
-#include <glm/glm.hpp>
 
 /**
  * test_camera_frame_dolly —— 相机帧驱动**推拉**的纯函数层 + system 推进层（门 `frame_dolly`）
@@ -55,6 +53,8 @@ module;
  *  改成恒不成立 = 全绿（理由见上面 M7 那一格的反向说明）——登记为「已知测不出」，不当判据缺口。
  */
 export module test_camera_frame_dolly;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import camera;

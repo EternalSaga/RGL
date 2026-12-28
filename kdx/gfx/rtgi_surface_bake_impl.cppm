@@ -1,8 +1,8 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（kdxvk 不含宏；::vkCmdCopyBuffer 裸调用，先例 cull_driver_impl）
-#include <glm/glm.hpp>      // glm::vec3（颜色表字段读取）
-#include <fmt/format.h>     // 失败消息与汇总行拼装（VMA 宏归 :gpu 分区，本文件不再直接用）
 module rtgi_surface_bake:impl;
+import kdxglm;
+import kdxfmt;
 
 import rtgi_surface_bake;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :gpu;  // GPU 装配 plumbing 分区（SurfaceBakeSizes / 分配 / 描述符 / 屏障 / 写映射；缝 = 职责边界，先例 rtgi_bake:gpu）

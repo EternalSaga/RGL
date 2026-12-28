@@ -64,7 +64,6 @@ module;
 #include <vulkan/vulkan.h>   // VK_WHOLE_SIZE / VK_QUEUE_FAMILY_IGNORED 等宏（kdxvk 不含宏）
 #include <cstdint>
 #include <fstream>
-#include <filesystem>
 #include <string>
 #include <string_view>
 

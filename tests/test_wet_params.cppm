@@ -80,9 +80,9 @@ module;
 #include <cmath>      // signbit / abs（锚定偏移的符号与「小量」钉，债-152）
 #include <cstddef>    // offsetof（契约生成物字段偏移双钉）
 #include <cstring>
-#include <glm/glm.hpp>
 
 export module test_wet_params;
+import kdxglm;
 
 import kdxstd;
 import render_list;      // fillWetParams（可测接缝，fillSsrParams 同款先例）

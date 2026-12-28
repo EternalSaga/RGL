@@ -1,9 +1,9 @@
 module;
-#include <glm/glm.hpp>        // 三维参数值（vec3，color / drag3 条目）
-#include <fmt/format.h>       // 类型不符的错误串拼装
-#include <nlohmann/json.hpp>  // 协议 JSON（第三方头，不受 GMF STL 白名单约束）
 
 export module debug_rpc_payload;
+import kdxglm;
+import kdxfmt;
+import kdxxjson;
 
 import kdxstd;
 import debug_rpc;       // RpcResponder（rpcReject 的兑现出口）

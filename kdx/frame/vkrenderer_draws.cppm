@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module vk_renderer:draws;
+import kdxfmt;
 
 import vk_renderer;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
@@ -12,6 +12,8 @@ import cull_driver;
 import profiler;
 import diagnostics;
 import frame_draw_list;  // segmentSpan（段名 → draw 序列）
+import light_predicates;  // hasEffectiveForwardPointLightOf（无前向点光时跳过 point_shadow 全屏 draw）
+import pass_vocabulary;   // kPointShadowState（点光阴影 pass 的 state 名）
 import meshlet_shadow_args;  // ★M-1b：MeshletShadowArgsService::upload + 间接 buffer 句柄
 import shadow_blackbox;      // 债-140 A1 黑匣子接线（帧记录填充住在该模块，宿主守 500 行红线）
 import mdi_rows;             // ★M-1b：kMdiShadowRowStride（MDI 步长唯一真相源，不写字面 24）
@@ -236,14 +238,7 @@ void Renderer::executePassDraws(vk::raii::CommandBuffer& cmd, const RgPassPlan& 
 		if (list.hasSelection)
 			replayClonedPass(cmd, list, ClonePurpose::highlight, list.highlightSlots);
 	} else if (pass.kind == RgPassKind::drawLight) {
-		// Phase 7 D1 / Phase 8 ①：固定全屏单 group draw（无 push constant；采样描述符
-		// baked 在 shader object 的 extra mapping，输入 RT 的 CAO→SRO 布局转换已由
-		// pass.barriers 完成）；条目按 pass.state 名解析（"light"/"tonemap"，
-		// 构造期校验过必命中）
-		registry.entry(fullscreenPipelineIdx.at(
-			pass.entryState.empty() ? pass.state : pass.entryState)).pipeline.bindShaders(cmd);
-		cmd.drawMeshTasksEXT(1, 1, 1);
-		profilerAddDraws(1);  // 批 9.5：drawLight 档（light/tonemap/ao/taa）恒 1 draw
+		drawLightPass(cmd, pass, list);
 	} else if (pass.drawSource == "opaque" && cullDriver.drivesDraws()) {
 		// GPU culling 路（手术 3：双路提交迁 CullDriver::executeOpaqueSegment——
 		// DGC execute（NVIDIA）/ 读回重放（RADV，args = CPU 位级真相源 → BIT-IDENTICAL）
@@ -270,6 +265,23 @@ void Renderer::executePassDraws(vk::raii::CommandBuffer& cmd, const RgPassPlan& 
 			executeMeshletOverlay(cmd, list,
 				stateKit.stateFor(pass.state).depthCompareOp);
 	}
+}
+
+void Renderer::drawLightPass(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
+	const FrameDrawList& list) {
+	// 空跑裁剪（2026-12-28）：前向灯表没有有效点光时 point_shadow 输出不被任何点光分支
+	// 读取（DI 接管点光时前向灯表只剩方向光），跳过全屏 draw = 不读 G-buffer、不写可见度
+	// SSBO；pass 的 clear/布局链留在图里，light 读边无需改拓扑。
+	if (pass.state == kPointShadowState
+		&& !hasEffectiveForwardPointLightOf(list.sceneData.lightArray))
+		return;
+	// Phase 7 D1 / Phase 8 ①：固定全屏单 group draw（无 push constant；采样描述符 baked 在
+	// shader object 的 extra mapping，输入 RT 的 CAO→SRO 布局转换已由 pass.barriers 完成）；
+	// 条目按 pass.state 名解析（"light"/"tonemap"，构造期校验过必命中）。
+	registry.entry(fullscreenPipelineIdx.at(
+		pass.entryState.empty() ? pass.state : pass.entryState)).pipeline.bindShaders(cmd);
+	cmd.drawMeshTasksEXT(1, 1, 1);
+	profilerAddDraws(1);  // 批 9.5：drawLight 档（light/tonemap/ao/taa）恒 1 draw
 }
 
 void Renderer::executeMeshletOverlay(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,

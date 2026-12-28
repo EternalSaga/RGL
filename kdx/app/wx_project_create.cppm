@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 #include <wx/wx.h>
 #include <wx/dirdlg.h>    // wxDirDialog（选项目目录）
 #include <wx/filedlg.h>   // wxFileDialog（选地形 sidecar）
@@ -13,6 +12,7 @@ module;
  * 项目契约/落盘判定住 kdxgame 的 `project_create`（可单测），main_wx 只拿到成功后的目录。
  */
 export module wx_project_create;
+import kdxfmt;
 
 import kdxstd;
 import kdxlogger;

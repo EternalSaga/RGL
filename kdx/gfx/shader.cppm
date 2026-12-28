@@ -1,8 +1,8 @@
 module;
+#include <stddef.h>  // offsetof 宏（不经 import 传递）
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（kdxvk 不含宏；C 头解析 ~0.4s）
-#include <chrono>           // RenderPipeline 创建耗时（批 9.5 启动基线；GMF 例外清单成员）
-#include <fmt/format.h>
 export module shader;
+import kdxfmt;
 
 import kdxstd;
 import kdxvk;

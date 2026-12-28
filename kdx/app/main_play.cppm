@@ -1,7 +1,4 @@
 module;
-#include <entt/entt.hpp>   // entt 非模块化（main 各分区同款 GMF include）
-#include <fmt/format.h>
-#include <glm/glm.hpp>
 /**
  * main:play —— 村庄试玩的**引擎接线**分区（`export module main:play;`）。
  *
@@ -40,8 +37,12 @@ module;
  * clip 名是玩法事实，归脚本。
  */
 export module main:play;
+import kdxentt;
+import kdxfmt;
+import kdxglm;
+import :contract_common;
+import :contract_startup;
 
-import main;                 // configDir()
 import kdxstd;
 import :mode;                // ModeHost（有外壳时：play 控制器只在 Playtest 跑）
 import scene_context;        // Transform / MeshRef / AnimationState

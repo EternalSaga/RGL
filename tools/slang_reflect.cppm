@@ -1,13 +1,13 @@
 module;
 
 #include <slang.h>
-#include <fmt/format.h>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
 
 export module slang_reflect;
+import kdxfmt;
 
 import kdxstd;
 import kdxlogger;

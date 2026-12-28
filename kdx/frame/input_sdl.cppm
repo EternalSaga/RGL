@@ -1,7 +1,7 @@
 module;
 #include <SDL3/SDL.h>
-#include <glm/glm.hpp>
 export module input_sdl;
+import kdxglm;
 
 /**
  * input_sdl —— 唯一的 SDL 设备翻译层（kdxframe；本模块之外内核不认识 SDL）。

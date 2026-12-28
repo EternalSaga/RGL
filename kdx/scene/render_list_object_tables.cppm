@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>  // entt::registry（mirrorObjectTables 读 ctx）
-#include <glm/glm.hpp>    // glm::vec4 等（fillObjectDraw 写 ObjectDraw 字段）
 /**
  * render_list:object_tables —— **per-object 表条目的填充与镜像**（自 :impl 拆出，纯搬移 +
  * P2a 新增一枚 fillObjectMaterialExt）。
@@ -20,6 +18,8 @@ module;
  * 接口 render_list.cppm，定义上不重复 export）。
  */
 module render_list:object_tables;
+import kdxentt;
+import kdxglm;
 
 import render_list;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

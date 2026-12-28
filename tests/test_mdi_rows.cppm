@@ -1,9 +1,9 @@
 module;
+#include <stddef.h>  // offsetof 宏（不经 import 传递）
 #include <doctest/doctest.h>
 #include <vulkan/vulkan.h>  // VkDrawMeshTasksIndirectCommandEXT（C 名；kdxvk 只导出 vk:: 系，先例 test_mdi_drawindex:73）
 #include <cstring>          // std::memcpy（行首 12B → Vk 结构）
 #include <initializer_list>  // modules 坑：range-for 的花括号列表要真 STL 头（只 include doctest 不够）
-#include <filesystem>        // 临时 lua 落盘（GMF 例外清单成员）
 #include <fstream>
 
 /**

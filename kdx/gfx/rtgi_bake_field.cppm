@@ -1,8 +1,8 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（::vkCmdCopyBuffer；先例 rtgi_bake_impl）
-#include <glm/glm.hpp>     // glm::vec3 / uvec3（push 的场几何字段）
-#include <fmt/format.h>    // 自发光场尺寸不符的错误消息拼装
 export module rtgi_bake:field;
+import kdxglm;
+import kdxfmt;
 
 /**
  * rtgi_bake 的**多弹射 Neumann 修正分区**（W-C2b）。

@@ -1,7 +1,6 @@
 module;
-#include <fmt/format.h>
-#include <chrono>  // 写盘线程的等待节拍（GMF 例外清单成员）
 module blackbox:impl;
+import kdxfmt;
 
 import blackbox;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

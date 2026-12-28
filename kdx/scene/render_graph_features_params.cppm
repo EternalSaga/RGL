@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module render_graph_features:params;
+import kdxfmt;
 
 import render_graph_features;  // RgGraphState / RgFeatureCatalog / RgParamDesc / RgGraphEdit
 import kdxstd;

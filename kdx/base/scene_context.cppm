@@ -1,12 +1,10 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
 // lookAt / ortho 属 gtc/matrix_transform.hpp（Phase 11 批 11.2 buildShadowVolume 用；
 // 与 camera.cppm 同一处 include——GMF 头可达但名字不可见，不加就是"no member named"）
-#include <glm/gtc/matrix_transform.hpp>
 // glm::inverse 属 gtc/matrix_inverse.hpp（frustumBoundingSphere 的视轴球心 → 世界变换用）
-#include <glm/gtc/matrix_inverse.hpp>
 export module scene_context;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import history_events;   // HistoryEvents（渲染共享底座 B2：历史 reset 事件的单一来源）

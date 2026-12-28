@@ -1,8 +1,8 @@
 module;
 // GMF 归属判据（先例 = `rtgi_restir:impl` 的 `<glm/glm.hpp>` 那条、`procedural_model_impl` 那条）：
 // 本分区只有一条 `fmt::format`，所以 GMF 里**只**要 fmt，不要 Vulkan、不要 shader。
-#include <fmt/format.h>
 export module rtgi_realtime:detail;
+import kdxfmt;
 
 import kdxstd;  // std::string / std::move / std::runtime_error
 

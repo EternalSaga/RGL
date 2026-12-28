@@ -1,7 +1,7 @@
 module;
-#include <glm/glm.hpp>        // glm::dvec3（渲染原点/RT 原点）
-#include <nlohmann/json.hpp>  // 回包拼装（第三方头，不受 GMF STL 白名单约束）
 export module debug_rpc_gt_direct;
+import kdxglm;
+import kdxxjson;
 
 /**
  * `/gt-direct` —— GT **逐像素直接辐照度**的 RPC 端点（会话 + 帧边界执行）。

@@ -1,5 +1,4 @@
 module;
-#include <entt/entt.hpp>  // buildDebugParamPages 签名含 entt::registry
 
 /**
  * IMGUI 调试面板页构建（Phase 10 批 10.6 自 ecs 拆出——ecs_impl 破 500 代码行红线，
@@ -13,6 +12,7 @@ module;
  * （get/set 闭包捕获 ctx/组件/资产指针）。
  */
 export module param_pages;
+import kdxentt;
 
 import kdxstd;
 import param_registry;  // ParamPage 返回类型

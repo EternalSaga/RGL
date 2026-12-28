@@ -1,8 +1,8 @@
 module;
 #include <vk_mem_alloc.h>  // VmaAllocationCreateInfo / vmaFlushAllocation
-#include <glm/glm.hpp>
-#include <fmt/format.h>
 module rtgi_emissive_bake:impl;
+import kdxglm;
+import kdxfmt;
 
 import rtgi_emissive_bake;  // 分区 impl 单元显式 import 主接口
 import rtgi_bake;           // kGridPlaneCount（主网格同系数数）

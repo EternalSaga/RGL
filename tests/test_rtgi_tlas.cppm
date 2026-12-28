@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // glm::rotate（refit 用例的 spin 激励；modules 坑：GMF 要真头）
 
 /**
  * test_rtgi_tlas —— RTGI 批 2 刀 3「引擎启动期装配 TLAS」里**纯 CPU** 那一层的判据
@@ -101,6 +99,7 @@ module;
  *   · `buildTlas` 的六步（尺寸查询 / buffer 分配 / 提交 / barrier）要设备，判据 = 门开态冒烟。
  */
 export module test_rtgi_tlas;
+import kdxglm;
 
 import kdxstd;
 import kdxvk;            // vk::AccelerationStructureInstanceKHR（位域读回对账那一段）

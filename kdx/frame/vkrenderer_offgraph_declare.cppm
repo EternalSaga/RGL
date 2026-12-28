@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>  // 门位缺失消息的拼装
 export module vk_renderer:offgraph_declare;
+import kdxfmt;
 
 /**
  * vk_renderer:offgraph_declare —— **图外工作的申报面与帧末对账**（批次 B1 的 Renderer 侧胶水）

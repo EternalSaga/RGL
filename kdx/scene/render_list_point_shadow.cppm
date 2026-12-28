@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>
 export module render_list_point_shadow;
+import kdxglm;
 
 // 点光 EVSSM 的 CPU 帧数据 + draw 发射（I2 Phase 3a）。
 //

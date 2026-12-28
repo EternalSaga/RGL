@@ -1,9 +1,4 @@
 module;
-#include <entt/entt.hpp>  // entt 非模块化（main 各分区同款 GMF include）
-#include <fmt/format.h>
-#include <filesystem>     // data/scripts 下 .lua 列表（面板下拉）
-#include <glm/glm.hpp>    // 场景实体原始矩阵分解（面板列表）
-#include <glm/gtc/constants.hpp>  // glm::pi（朝向反算）
 /**
  * 入口模块 main 的分区接口单元（export module main:cell_map;）——**CellMap 编辑器的
  * 唯一引擎侧接线**；旧 4×4 编辑器已随 P2b-2c 删除。
@@ -56,8 +51,12 @@ module;
  * 村庄资产那类真 glb 一旦带 sidecar 进场景，就走 ①（多资产、各自尺寸）。
  */
 export module main:cell_map;
+import kdxentt;
+import kdxfmt;
+import kdxglm;
+import :contract_common;
+import :contract_editor_session;
 
-import main;              // configDir / publishSessionPaths 声明
 import scene_config;      // SceneConfig（cellMapPath 来源）
 import :cell_map_ui;      // CellMapUiDriver（wx 面板/鼠标 → 会话命令）
 import :cell_map_probe;   // cellProbeFromEnv / driveCellProbe / CellProbeContext（无头验收）

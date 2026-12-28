@@ -1,6 +1,4 @@
 module;
-#include <fmt/format.h>  // 构造期错误消息（GMF 例外清单成员）
-#include <glm/glm.hpp>    // push 的矩阵/向量列（值类型，import 不传递）
 
 /**
  * vfx_draw_body —— VFX 粒子绘制的 graphics 节点体（kdxframe，门 `vfx.enabled`）。
@@ -40,6 +38,8 @@ module;
  */
 
 export module vfx_draw_body;
+import kdxfmt;
+import kdxglm;
 
 import kdxstd;
 import kdxvk;

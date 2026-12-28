@@ -1,5 +1,4 @@
 module;
-#include <entt/entt.hpp>  // entt 非模块化（main 各分区同款 GMF include）
 /**
  * main:subsystems —— 通用**子系统生命周期挂点**分区（模块 main 的分区实现单元）。
  *
@@ -15,8 +14,12 @@ module;
  * `ActiveSubsystems::contains` 的单一判据决定，不在主路径各处写 `if`。
  */
 module main:subsystems;
+import kdxentt;
+import :subsystem_contract;
+import :contract_common;
+import :contract_assets;
+import :contract_subsystems;
 
-import main;  // 通用挂点声明与 ActiveSubsystems 类型（主接口）
 import kdxstd;
 import scene_config;  // SceneConfig
 import asset_table;   // AssetTable

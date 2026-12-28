@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>  // 校验消息拼装（第三方头，GMF 允许）
 export module rtgi_bake:cache_spec;
+import kdxfmt;
 
 /**
  * C2c-4：`rtgi_grid` v4 payload 的**镜面缓存段编解码与自洽校验**分区。

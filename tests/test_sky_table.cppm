@@ -38,9 +38,9 @@ module;
 #include <doctest/doctest.h>
 #include <cmath>
 #include <vector>
-#include <glm/glm.hpp>
 
 export module test_sky_table;
+import kdxglm;
 
 import kdxstd;
 import env_sh;     // 被测面（buildIcoSkyTable / icoSkyCellOf / 立体角）

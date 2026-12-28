@@ -1,7 +1,7 @@
 module;
-#include <entt/entt.hpp>
 
 export module ecs;
+import kdxentt;
 
 import kdxstd;
 import vkerror;

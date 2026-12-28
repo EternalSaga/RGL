@@ -1,8 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <entt/entt.hpp>
-#include <nlohmann/json.hpp>
-#include <filesystem>
 #include <fstream>
 #include <string>
 
@@ -43,6 +40,8 @@ module;
  *   物理行为在 `tests/test_physics.cppm` 与 `qa/configs/proc_physics` 冒烟档。
  */
 export module test_physics_script;
+import kdxentt;
+import kdxxjson;
 
 import kdxstd;
 import physics;

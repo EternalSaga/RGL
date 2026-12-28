@@ -1,8 +1,8 @@
 module;
-#include <entt/entt.hpp>  // registry ctx/view（分区实现单元同 GMF）
-#include <glm/glm.hpp>    // glm::vec3/vec4（控件颜色写通道）
 
 module param_pages:impl;
+import kdxentt;
+import kdxglm;
 
 import param_pages;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

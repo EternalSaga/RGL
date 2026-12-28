@@ -1,7 +1,8 @@
 module;
+#include <stddef.h>  // offsetof 宏（不经 import 传递）
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（kdxvk 不含宏；C 头解析 ~0.4s）；offsetof 经其 stddef.h 提供
-#include <fmt/format.h>
 module mip_gen:impl;
+import kdxfmt;
 
 import mip_gen;  // clang 不给 partition impl unit 隐式 import 主接口
 import compute_push_types_generated;  // MipGenPush（反射产物，布局有出处；不进接口 unit）

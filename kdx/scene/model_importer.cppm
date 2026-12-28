@@ -1,7 +1,7 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>  // registerScene rootTransform 参数 glm::mat4 名可见
 export module model_importer;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import vkerror;

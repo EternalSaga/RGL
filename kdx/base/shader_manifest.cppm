@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * shader_manifest —— shader 编译配方清单（`shader_manifest.tsv`）的纯解析器
  * （kdxbase，纯 CPU、零设备、零文件 IO）。
@@ -29,6 +28,7 @@ module;
  * 错误码统一 `ConfigLoadFailed`（与 subsystem_manifest 同族：都是文本清单解析失败）。
  */
 export module shader_manifest;
+import kdxfmt;
 
 import kdxstd;
 import vkerror;

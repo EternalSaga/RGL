@@ -232,8 +232,6 @@ module;
  */
 #include <doctest/doctest.h>
 #include <vulkan/vulkan.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -247,6 +245,7 @@ module;
 #include <vector>
 
 export module test_rt_assembly;
+import kdxglm;
 
 import kdxstd;
 import kdxvk;

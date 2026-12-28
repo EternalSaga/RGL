@@ -56,8 +56,10 @@ module;
  * 最近项目与引擎线程入口住 `main:shell_state`（非 wx）。这里只管窗口/视口/输入转发/会话。
  */
 module main:wx;
+import :contract_startup;
+import :contract_scene_io;
+import :contract_editor;
 
-import main;
 import :shell_state;  // 项目检查/最近项目/引擎线程入口（非 wx）
 import editor_cell_panel;  // CellMap 编辑器 wx 面板（kdxgame: game/editor）
 import editor_cell_style_panel;  // 基础风格编辑页（P4/P5，经 EditorProtocol submitStyle FIFO）

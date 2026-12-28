@@ -1,12 +1,9 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <array>             // std::array（期望表）
-#include <chrono>            // 临时文件唯一后缀（同 test_gltf_texcoord）
 #include <cmath>             // std::isfinite / std::isinf
 #include <cstdint>
 #include <cstdio>            // std::fopen（临时 GLB 落盘）
-#include <filesystem>        // 临时 GLB 落盘（AGENTS GMF 例外清单成员）
 #include <initializer_list>  // 花括号列表（modules 下不从 import 带进来）
 #include <string>
 #include <string_view>
@@ -44,6 +41,8 @@ module;
 //   「int 与 float 同读」红。
 
 export module test_gltf_attributes;
+import kdxglm;
+import kdxxjson;
 
 import kdxstd;
 import gltf_loader;  // loadGltfModel / GltfPrimitive / GltfSampler / GltfMaterialExtensions
@@ -229,6 +228,46 @@ std::string buildMetadataGlb() {
 	return buildGlb(json, bin);
 }
 
+/// 索引 quad 夹具：4 个源顶点 + 2 三角形（6 索引）；可选 doubleSided 触发背面副本追加。
+std::string buildIndexedQuadGlb(bool doubleSided) {
+	const glm::vec3 pos[4]{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+	const glm::vec3 nrm[4]{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+	const glm::vec2 uv[4]{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+	const uint32_t idx[6]{0, 1, 2, 0, 2, 3};
+	std::string bin;
+	for (const auto& p : pos) for (int k = 0; k < 3; ++k) appendF32(bin, p[k]);
+	for (const auto& n : nrm) for (int k = 0; k < 3; ++k) appendF32(bin, n[k]);
+	for (const auto& u : uv) for (int k = 0; k < 2; ++k) appendF32(bin, u[k]);
+	for (uint32_t i : idx) appendU32(bin, i);
+	const nlohmann::json primitive = {
+		{"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}}},
+		{"indices", 3},
+		{"material", 0},
+	};
+	const nlohmann::json json = {
+		{"asset", {{"version", "2.0"}}},
+		{"scene", 0},
+		{"scenes", nlohmann::json::array({{{"nodes", nlohmann::json::array({0})}}})},
+		{"nodes", nlohmann::json::array({{{"mesh", 0}}})},
+		{"meshes", nlohmann::json::array({{{"primitives", nlohmann::json::array({primitive})}}})},
+		{"materials", nlohmann::json::array({{{"doubleSided", doubleSided}}})},
+		{"buffers", nlohmann::json::array({{{"byteLength", bin.size()}}})},
+		{"bufferViews", nlohmann::json::array({
+			{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", 48}},
+			{{"buffer", 0}, {"byteOffset", 48}, {"byteLength", 48}},
+			{{"buffer", 0}, {"byteOffset", 96}, {"byteLength", 32}},
+			{{"buffer", 0}, {"byteOffset", 128}, {"byteLength", 24}},
+		})},
+		{"accessors", nlohmann::json::array({
+			{{"bufferView", 0}, {"componentType", 5126}, {"count", 4}, {"type", "VEC3"}},
+			{{"bufferView", 1}, {"componentType", 5126}, {"count", 4}, {"type", "VEC3"}},
+			{{"bufferView", 2}, {"componentType", 5126}, {"count", 4}, {"type", "VEC2"}},
+			{{"bufferView", 3}, {"componentType", 5125}, {"count", 6}, {"type", "SCALAR"}},
+		})},
+	};
+	return buildGlb(json.dump(), bin);
+}
+
 }  // namespace
 
 TEST_SUITE("gltf_attributes") {
@@ -298,6 +337,44 @@ TEST_CASE("非法 TANGENT 类型（VEC2）/ 坏 accessor / count 与顶点数不
 		REQUIRE_FALSE(model.has_value());
 		CHECK(model.error().message.find(c.needle) != std::string::npos);
 	}
+}
+
+// ── 索引化 BLAS 源：loader 保留原始 position + 索引，doubleSided 只追加光栅背面副本 ──
+//
+// 变异红线：删 `out.blasPositions = srcPos` / `out.blasIndices = indices` → 下方
+// `blasPositions.size()==4` / `blasIndices == 原始序列` 红；把背面副本也塞进这两枚数组 →
+// doubleSided 用例的 6 索引断言红；把「源顶点数 < 展开顶点数」条件删掉（3 顶点 3 索引也保留）→
+// 反向用例的 empty 断言红。
+TEST_CASE("索引化 BLAS 源：原始顶点/索引同序保留；doubleSided 不复制源、只追加光栅副本") {
+	const std::array<uint32_t, 6> wantIdx{0, 1, 2, 0, 2, 3};
+	const std::array<glm::vec3, 4> wantPos{
+		glm::vec3{0, 0, 0}, glm::vec3{1, 0, 0}, glm::vec3{1, 1, 0}, glm::vec3{0, 1, 0}};
+	for (const bool ds : {false, true}) {
+		INFO("doubleSided=" << ds);
+		const TempGlb file(buildIndexedQuadGlb(ds));
+		auto model = loadGltfModel(file.pathStr());
+		REQUIRE_MESSAGE(model.has_value(), model.error().message);
+		REQUIRE(model->primitives.size() == 1);
+		const GltfPrimitive& p = model->primitives[0];
+		CHECK(p.triangleCount == (ds ? 4u : 2u));
+		CHECK(p.vertices.size() == (ds ? 12u : 6u));
+		CHECK(p.frontTriangleCount == (ds ? 2u : 0u));
+		REQUIRE(p.blasPositions.size() == 4u);
+		REQUIRE(p.blasIndices.size() == 6u);
+		for (size_t k = 0; k < wantIdx.size(); ++k)
+			CHECK(p.blasIndices[k] == wantIdx[k]);
+		for (size_t k = 0; k < wantPos.size(); ++k)
+			CHECK(p.blasPositions[k] == wantPos[k]);
+		// 展开顶点 k 的 position = 源顶点 blasIndices[k]（两路径三角形序/重心参照一致）
+		for (size_t k = 0; k < 6; ++k)
+			CHECK(p.vertices[k].position == p.blasPositions[p.blasIndices[k]]);
+	}
+	// 源顶点数 = 展开顶点数（3 顶点 3 索引）⟹ 索引化无收益，不保留源数组
+	const TempGlb tri(buildTangentGlb(4, /*flipUv=*/false));
+	auto model = loadGltfModel(tri.pathStr());
+	REQUIRE(model.has_value());
+	CHECK(model->primitives[0].blasPositions.empty());
+	CHECK(model->primitives[0].blasIndices.empty());
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

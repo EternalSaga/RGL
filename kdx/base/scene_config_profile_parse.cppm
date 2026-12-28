@@ -1,12 +1,12 @@
 module;
-#include <glm/glm.hpp>
-#include <fmt/format.h>
 /**
  * scene_config_profile_parse —— 场景档里可选的 camera/cell_map/play 三段严格解析
  * （kdxbase，零设备）。从 scene_config_profile 拆出（触发点 = 文件代码行 > 500）：
  * 这三段只吃根表吐值、与 entities/lights/cutaway 的解析互不依赖，单独成模块便于守行数。
  */
 export module scene_config_profile_parse;
+import kdxglm;
+import kdxfmt;
 
 import kdxstd;
 import scene_config;   // CameraPoseOverride / SceneCameraFollow / ScenePlayConfig

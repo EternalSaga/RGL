@@ -1,7 +1,7 @@
 module;
 #include <SDL3/SDL.h>       // SDL_GetTicksNS（FrameStatsTracker 帧尾时刻）
-#include <entt/entt.hpp>    // registry（诊断只读它，不参与画什么）
 export module ecs:frame_diag;
+import kdxentt;
 
 /**
  * ecs:frame_diag —— 帧循环里的**帧时间统计旁路**（批 14.3 自 :impl 拆出）

@@ -1,8 +1,8 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 类型（kdxvk 不含宏）
-#include <glm/glm.hpp>      // glm::vec3 / uvec3（push 几何字段）
-#include <fmt/format.h>     // 失败消息拼装
 export module rtgi_specular_bake:dispatch;
+import kdxglm;
+import kdxfmt;
 
 /**
  * rtgi_specular_bake 的 **GPU dispatch 录制与提交分区**（C2c 分批 + 独立提交）。

@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>     // glm::dvec3（PlayTargets.heroScale；GMF include 不随 import 可见）
 /**
  * play_script —— 村庄试玩控制器的 **Lua 脚本宿主**（kdxgame；第二个真实 FFI 消费者）。
  *
@@ -40,6 +38,8 @@ module;
  * - 每帧脚本做 O(输入数 + 格子查询数) 次 FFI（个位数），不是逐实体热循环。
  */
 export module play_script;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import runtime_scene;  // SceneActivationMailbox / SceneLoadRequest（request_portal 落点）

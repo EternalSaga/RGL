@@ -1,6 +1,4 @@
 module;
-#include <fmt/format.h>
-#include <glm/glm.hpp>
 /**
  * asset_profile:material —— `materials` 条目的**字段语法与值域**（自 :impl 拆出）。
  *
@@ -24,6 +22,8 @@ module;
  * （先例 = render_list:object_tables）；模块外消费者看不见。
  */
 module asset_profile:material;
+import kdxfmt;
+import kdxglm;
 
 import asset_profile;  // AssetProfile::Material（条目产物类型）
 import :lua_read;      // isMissingKind / typeError / shapeError / readStrReq / readNumOpt

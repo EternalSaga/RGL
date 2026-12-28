@@ -1,8 +1,8 @@
 module;
 #include <vk_mem_alloc.h>  // VMA C API（usage/flags 宏与 vmaFlushAllocation；raii 头不在本环境声明它们——先例 rtgi_probe_impl）
-#include <glm/glm.hpp>      // glm::dvec3 / glm::vec3（播种射线生成的算术）
-#include <fmt/format.h>     // 失败消息与汇总行拼装
 module rtgi_surface_probe:impl;
+import kdxglm;
+import kdxfmt;
 
 import rtgi_surface_probe;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

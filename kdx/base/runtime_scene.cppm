@@ -1,6 +1,5 @@
 module;
 
-#include <glm/glm.hpp>  // SceneSpawnPoint 的 dvec3（绝对层 double，与 Camera 同口径；GMF 第三方头）
 
 /**
  * runtime_scene —— 运行期「加载 / 卸载场景」的**纯值 + 状态机**（kdxbase：零设备、零 entt、
@@ -54,6 +53,7 @@ module;
  * M8 staleSource 把 generation=0 当"必须相等"（0 不是通配）→ 「未填期望可通过」用例红。
  */
 export module runtime_scene;
+import kdxglm;
 
 import kdxstd;  // optional / string / string_view / uint64_t / uint8_t
 

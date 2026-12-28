@@ -9,7 +9,6 @@ module;
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
 #endif
-#include <fmt/format.h>
 /**
  * editor_cell_style_panel —— CellMap 编辑器的「基础风格」wx 页（P4，kdxeditor）。
  *
@@ -20,6 +19,7 @@ module;
  * 接口面只有不透明 wxWindow* 前向声明；无 wx 构建的 build/refresh 为空实现（只报一次日志）。
  */
 export module editor_cell_style_panel;
+import kdxfmt;
 
 import kdxstd;
 import editor_protocol;  // EditorProtocol / EditorCommandKind / EditorObservation / CellMapStyle

@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>  // 抛错消息与启动行（rtgi_denoise 的接口 unit 不碰 fmt，这里带）
 module rtgi_denoise:impl;
+import kdxfmt;
 
 /**
  * `RtgiDenoisePack` / `RtgiDenoiseTemporal` / `RtgiDenoiseUnpack` 的实现分区（接口 unit 因此不含 raii 成员

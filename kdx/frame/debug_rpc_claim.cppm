@@ -1,7 +1,7 @@
 module;
-#include <fmt/format.h>       // 404 文案拼路径
-#include <nlohmann/json.hpp>  // 形状闸的请求体（第三方头）
 export module debug_rpc_claim;
+import kdxfmt;
+import kdxxjson;
 
 import kdxstd;
 import debug_rpc;            // RpcRequest / RpcOutcome

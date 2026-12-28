@@ -26,9 +26,9 @@
  * 与哨兵窗口里的一行。
  */
 module;
-#include <glm/glm.hpp>  // 关节调色板元素类型 glm::mat4（import 不带的名字自己 include）
 
 export module scene_data_writes;
+import kdxglm;
 
 import kdxstd;
 import scene_data;  // 各区基址/容量/哨兵偏移 + kSceneSentinelWord（布局唯一真相源）

@@ -1,7 +1,7 @@
 module;
-#include <glm/glm.hpp>
-#include <fmt/format.h>
 module rtgi_fixture_light:impl;
+import kdxglm;
+import kdxfmt;
 
 import rtgi_fixture_light;
 import rtgi_emissive_bake;

@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -25,6 +24,7 @@ module;
  *  · `encodeGtPixelFile` 的 payloadBytes / pixelCount 写错 → 头字段断言红。
  */
 export module test_rt_gt_pixel;
+import kdxglm;
 
 import kdxstd;
 import rt_gt_pixel_math;

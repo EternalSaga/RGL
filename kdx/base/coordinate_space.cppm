@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>
 export module coordinate_space;
+import kdxglm;
 
 /**
  * coordinate_space —— 坐标**原点身份**的 phantom tag（kdxbase，纯类型零设备）。

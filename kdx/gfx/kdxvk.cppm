@@ -193,6 +193,7 @@ using vk::PhysicalDeviceProperties2;
 using vk::PhysicalDeviceRayQueryFeaturesKHR;      // RTGI 整组门：ray query 特性结构（vkdevice 成员）
 using vk::PhysicalDeviceRayTracingPipelineFeaturesKHR;  // GT 刀 6-A：RT pipeline 特性结构（独立门）
 using vk::PhysicalDeviceRayTracingPipelinePropertiesKHR;  // GT 刀 6-A：SBT/group 对齐是设备属性，
+using vk::PhysicalDeviceRayTracingPositionFetchFeaturesKHR;  // RTGI：position fetch 特性结构（vkdevice 成员）
                                                         //   写死即跨驱动崩（vkdevice 查询处注释）
 using vk::PhysicalDeviceRobustness2FeaturesKHR;
 using vk::PhysicalDeviceShaderCorePropertiesAMD;

@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module runtime_config:impl;
+import kdxfmt;
 
 import runtime_config;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :keys;       // 键名真相源 + 未知键 lint（collectPresentKeys / lintUnknownRuntimeKeys）

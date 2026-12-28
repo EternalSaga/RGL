@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>
 export module input_types;
+import kdxglm;
 
 import kdxstd;
 

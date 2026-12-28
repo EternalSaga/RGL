@@ -1,7 +1,6 @@
 module;
-#include <fmt/format.h>  // 失败消息/日志拼装（第三方头，GMF 允许）
-#include <filesystem>    // 缓存目录 + 原子 rename + 删除坏文件（GMF 例外清单成员，同 asset_cache）
 export module rtgi_bake:cache_disk;
+import kdxfmt;
 
 /**
  * rtgi_bake 的 **持久磁盘缓存：磁盘读写/原子落盘/旁路决策/计数分区**（W-C4 的设备外半边）。

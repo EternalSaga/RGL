@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <bit>            // std::bit_cast（float 位型比较——"逐位照抄"的判据本体）
 #include <cmath>
 #include <cstring>        // std::memcmp（payload/整表逐字节对账）
@@ -53,6 +52,7 @@ module;
  * ——聚合量（总数、方向集）对换序失明，只有逐条对账红（对账伙伴模块教训，2026-10-12）。
  */
 export module test_rtgi_surface_bake;
+import kdxglm;
 
 import kdxstd;
 import rtgi_surface_bake;

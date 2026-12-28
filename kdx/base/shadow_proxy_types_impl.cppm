@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module shadow_proxy_types:impl;
+import kdxfmt;
 
 import shadow_proxy_types;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

@@ -242,9 +242,96 @@ struct RestirInitLightVisibility : IRtgiLightVisibility
     float directionalTMax() { return push.tMax; }
 };
 
+/// 命中面着色策略（编译期泛型特化；`kdx_shader_specialize` 选 Full / None / NoneField）：
+/// · Full = 完整 `rtgiHitRadiance<RestirInitLightVisibility>`（含逐灯直接光 + 遮挡射线，原版行为）；
+/// · None = 场景灯数组已判定无有效非灯具灯（`RtgiTraceSlots::hitDirectLightsEmpty`）时，
+///   编译期删掉整段灯循环与 `RestirInitLightVisibility` 的 RayQuery，降低寄存器/占用率压力；
+/// · NoneField = None 之上再钉死「体现就绪且已并入自发光」（`RtgiTraceSlots` 同两条启动期事实），
+///   编译期删掉 9 次独立自发光 3D 采样与未就绪 SH/灯回落支（行为闭式等价）。
+interface IRestirInitDirectLights
+{
+    float3 hitRadiance(float3 diffuseBase, float3 hitN, float3 hitP,
+        float3 fallbackDir, float3 fallbackColor, float3 ambient, float3 envIrradiance);
+    /// 命中面总着色：动态体场/回落策略或编译期钉死的体场路径（由具体策略实现决定）。
+    float3 shadeHit(float3 diffuseBase, float3 hitRender, float3 hitNrm,
+        float3 fallbackDir, float3 fallbackColor, float3 ambient, float envIntensity);
+}
+
+struct RestirInitLightsFull : IRestirInitDirectLights
+{
+    float3 hitRadiance(float3 diffuseBase, float3 hitN, float3 hitP,
+        float3 fallbackDir, float3 fallbackColor, float3 ambient, float3 envIrradiance)
+    {
+        RestirInitLightVisibility visibility;
+        return rtgiHitRadiance<RestirInitLightVisibility>(diffuseBase, hitN, hitP,
+            fallbackDir, fallbackColor, ambient, envIrradiance, visibility);
+    }
+    float3 shadeHit(float3 diffuseBase, float3 hitRender, float3 hitNrm,
+        float3 fallbackDir, float3 fallbackColor, float3 ambient, float envIntensity)
+    {
+        const bool volumeFieldReady = rtgiVolumeFieldReady();
+        const bool needSeparateEmissive = rtgiEmissiveFieldReady()
+            && !(volumeFieldReady && rtgiVolumeIncludesEmissive());
+        const float3 E_emissive = needSeparateEmissive
+            ? rtgiEmissiveFieldIrradiance(hitRender, hitNrm) : float3(0.0, 0.0, 0.0);
+        if (volumeFieldReady)
+        {
+            const float3 E_field = rtgiVolumeFieldIrradiance(hitRender, hitNrm) + E_emissive;
+            return hitRadiance(diffuseBase, hitNrm, hitRender, fallbackDir, fallbackColor,
+                ambient, E_field);
+        }
+        return hitRadiance(diffuseBase, hitNrm, hitRender, fallbackDir, fallbackColor, ambient,
+            irradianceSH(hitNrm) * envIntensity + E_emissive);
+    }
+}
+
+struct RestirInitLightsNone : IRestirInitDirectLights
+{
+    float3 hitRadiance(float3 diffuseBase, float3 hitN, float3 hitP,
+        float3 fallbackDir, float3 fallbackColor, float3 ambient, float3 envIrradiance)
+    {
+        return rtgiHitRadianceNoDirectLights(diffuseBase, ambient, envIrradiance);
+    }
+    float3 shadeHit(float3 diffuseBase, float3 hitRender, float3 hitNrm,
+        float3 fallbackDir, float3 fallbackColor, float3 ambient, float envIntensity)
+    {
+        // 与 Full 同一动态体场/回落分支，只把直接光策略换无灯闭式。
+        const bool volumeFieldReady = rtgiVolumeFieldReady();
+        const bool needSeparateEmissive = rtgiEmissiveFieldReady()
+            && !(volumeFieldReady && rtgiVolumeIncludesEmissive());
+        const float3 E_emissive = needSeparateEmissive
+            ? rtgiEmissiveFieldIrradiance(hitRender, hitNrm) : float3(0.0, 0.0, 0.0);
+        if (volumeFieldReady)
+        {
+            const float3 E_field = rtgiVolumeFieldIrradiance(hitRender, hitNrm) + E_emissive;
+            return hitRadiance(diffuseBase, hitNrm, hitRender, fallbackDir, fallbackColor,
+                ambient, E_field);
+        }
+        return hitRadiance(diffuseBase, hitNrm, hitRender, fallbackDir, fallbackColor, ambient,
+            irradianceSH(hitNrm) * envIntensity + E_emissive);
+    }
+}
+
+struct RestirInitLightsNoneField : IRestirInitDirectLights
+{
+    float3 hitRadiance(float3 diffuseBase, float3 hitN, float3 hitP,
+        float3 fallbackDir, float3 fallbackColor, float3 ambient, float3 envIrradiance)
+    {
+        return rtgiHitRadianceNoDirectLights(diffuseBase, ambient, envIrradiance);
+    }
+    float3 shadeHit(float3 diffuseBase, float3 hitRender, float3 hitNrm,
+        float3 fallbackDir, float3 fallbackColor, float3 ambient, float envIntensity)
+    {
+        // 启动期已判定体场就绪且已并入自发光：不采样独立自发光场、不带未就绪回落支。
+        const float3 E_field = rtgiVolumeFieldIrradiance(hitRender, hitNrm);
+        return hitRadiance(diffuseBase, hitNrm, hitRender, fallbackDir, fallbackColor, ambient,
+            E_field);
+    }
+};
+
 [shader("compute")]
 [numthreads(8, 8, 1)]  // 与图侧装饰器申报的 RgPassKind::compute workgroup 逐字一致（同链 8×8）
-void main(uint3 tid : SV_DispatchThreadID)
+void main<LightsPolicy : IRestirInitDirectLights>(uint3 tid : SV_DispatchThreadID)
 {
     // 边界：dispatch 组数按 ceil(half/8)，非整除时尾部线程越界。**必须**早退（越界写 storage
     // image 是内存破坏，VVL 未必抓到）。同 trace 那条。
@@ -468,8 +555,9 @@ void main(uint3 tid : SV_DispatchThreadID)
             }
             hitGeometry = true;
             hitPos = rd.Origin + rd.Direction * q.CommittedRayT();
-            hitNrm = rtgiHitNormal(g_instances, push.instanceCount, idx,
-                q.CommittedPrimitiveIndex(), rd.Direction, q.CommittedObjectToWorld3x4());
+            float3 triPos[3] = q.CommittedGetIntersectionTriangleVertexPositions();
+            hitNrm = rtgiHitNormal(triPos[0], triPos[1], triPos[2], rd.Direction,
+                q.CommittedObjectToWorld3x4());
             baseTexel = thisBase;
             ormTexel = thisOrm;
             break;
@@ -499,37 +587,16 @@ void main(uint3 tid : SV_DispatchThreadID)
             const WetSurfaceResult hitWet = applyWetSurface(wetP, hitWetIn);
             diffuseBase = hitWet.albedo;
             hitNrm = hitWet.normal;
-            // 自发光灯具的漫反射辐照度（独立 SH9 烘焙场）：次级命中面把灯具当**直接光**
-            // 照明，再由本 pass 的余弦加权候选把这份一次弹射当间接光收进 GI。没有它，
-            // 室内只有可见面直接吃灯（`light.frag::rtgiEmissiveDiffuse`）而墙面/地板不向
-            // 吧台下沿等处补光（暗木贴着背光面 = 死黑）。场门关时占位图恒 0。
-            // 主体体场已并入自发光场时（`rtgiVolumeIncludesEmissive`），只采主体场即可
-            // （SH9 线性）⟹ 跳过 9 次 rtgiEmissiveGrid 3D 采样。
-            const bool needSeparateEmissive = rtgiEmissiveFieldReady()
-                && !(rtgiVolumeFieldReady() && rtgiVolumeIncludesEmissive());
-            const float3 E_emissive = needSeparateEmissive
-                ? rtgiEmissiveFieldIrradiance(hitRender, hitNrm) : float3(0.0, 0.0, 0.0);
-            if (rtgiVolumeFieldReady())
-            {
-                // 体场存的是入射辐亮度场（天空可见性 + 弹射间接光），**不含**命中点处的
-                // 点光/太阳直接光 ⟹ 把 E_field 当环境辐照度交给共享 rtgiHitRadiance，
-                // 再把直接光（灯数组/头单灯）与自发光灯具辐照度加回来并统一除 π；只做
-                // E/π 会漏掉整层直接光。坐标：hitRender 在渲染相对空间，与
-                // `rtgiVolumeFieldUvw` 吃的 P 同空间。
-                const float3 E_field = rtgiVolumeFieldIrradiance(hitRender, hitNrm) + E_emissive;
-                RestirInitLightVisibility visibility;
-                L = rtgiHitRadiance<RestirInitLightVisibility>(diffuseBase, hitNrm, hitRender,
-                    sharedLight.direction, sharedLight.color, ambientTerm, E_field, visibility);
-            }
-            else
-            {
-                // 场未就绪（未烘焙 / 设备不支持 RGBA32F 线性过滤）：逐字保留旧路径
-                // （未遮挡全局 SH 环境 + 直接光 + ambient），不回归回落臂逐位行为。
-                RestirInitLightVisibility visibility;
-                L = rtgiHitRadiance<RestirInitLightVisibility>(diffuseBase, hitNrm, hitRender,
-                    sharedLight.direction, sharedLight.color, ambientTerm,
-                    irradianceSH(hitNrm) * envIntensity + E_emissive, visibility);
-            }
+            // 命中面总着色交给编译期策略（体场就绪/含自发光事实由策略决定是否折进编译期）：
+            // · 动态路径（Full/None）：体场存入射辐亮度场（天空可见性+弹射间接光，不含命中点
+            //   直接光）⟹ 把 E_field 当环境辐照度交给共享 rtgiHitRadiance，补直接光与自发光
+            //   灯具辐照度并统一除 π；场未就绪回落旧路径（未遮挡全局 SH 环境 + 直接光 +
+            //   ambient）。主体体场已并入自发光场时跳过 9 次 rtgiEmissiveGrid 3D 采样（SH9 线性）。
+            // · 钉死路径（NoneField）：体场就绪且含自发光已由启动期事实保证，编译期删掉落
+            //   回支与独立自发光采样，只剩 `rtgiHitRadianceNoDirectLights`。
+            LightsPolicy directLights;
+            L = directLights.shadeHit(diffuseBase, hitRender, hitNrm,
+                sharedLight.direction, sharedLight.color, ambientTerm, envIntensity);
         }
         else
         {

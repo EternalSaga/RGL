@@ -1,8 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/quaternion.hpp>
 /**
  * physics_script 的实现分区（module physics_script:impl;）。
  *
@@ -31,6 +27,8 @@ module;
  * 脚本里的其他一切状态（塔的句柄、球句柄）留在 Lua 侧，C++ 不镜像。
  */
 module physics_script:impl;
+import kdxentt;
+import kdxglm;
 
 import physics_script; // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <array>
 #include <cmath>
 #include <fstream>
@@ -64,6 +63,7 @@ module;
  *  而「绕序决定还原出的方向」这个事实本身留成了「格重心方向」用例尾段的显式判据。
  */
 export module test_rtgi_sky_nee_estimator;
+import kdxglm;
 
 import kdxstd;
 import rtgi_bake;  // 被测：skyCellCentroid（其余判据打的是估计量本身）

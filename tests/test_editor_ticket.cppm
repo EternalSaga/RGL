@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/constants.hpp>
 /**
  * test_editor_ticket —— 跨所有权边界的一次性操作票据（kdxeditor，纯 CPU、零设备）。
  *
@@ -21,6 +19,7 @@ module;
  *  T-M7 F1 fps target 只用原始 target（不取假想远点） → 机位 fps 用例红
  */
 export module test_editor_ticket;
+import kdxglm;
 
 import kdxstd;
 import editor_ticket;

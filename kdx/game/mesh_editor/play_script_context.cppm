@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
 /**
  * play_script 的**共享 FFI 上下文分区**（`module play_script:context;`）。
  *
@@ -10,6 +8,8 @@ module;
  * 公开面零增长；本分区只住值类型与 helper，不持 State/句柄。
  */
 module play_script:context;
+import kdxentt;
+import kdxglm;
 
 import play_script;  // PlayTargets（宿主上下文按值持有）
 import kdxstd;

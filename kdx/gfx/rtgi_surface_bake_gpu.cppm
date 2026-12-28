@@ -1,7 +1,7 @@
 module;
 #include <vk_mem_alloc.h>  // VMA C API（usage/flags 宏与 vmaFlushAllocation；先例 rtgi_bake_gpu）
-#include <fmt/format.h>     // 分配失败消息
 export module rtgi_surface_bake:gpu;
+import kdxfmt;
 
 /**
  * rtgi_surface_bake 的 **GPU 装配 plumbing 分区**（buffer 分配 / 描述符写入 / 屏障录制 /

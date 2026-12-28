@@ -1,7 +1,7 @@
 module;
 #include <doctest/doctest.h>
-#include <entt/entt.hpp>
 export module test_physics_input;
+import kdxentt;
 
 /**
  * 物理输入翻译（被测 = kdx/scene/physics_scene_impl.cppm::physicsInputSystem，纯 CPU 零设备）。

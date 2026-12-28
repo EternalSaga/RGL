@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <filesystem>        // 保存测试临时目录（GMF 例外清单成员）
 #include <fstream>           // 保存/读回文件
 #include <initializer_list>  // modules 环境坑：initializer_list 不随 import 带进来
 /**

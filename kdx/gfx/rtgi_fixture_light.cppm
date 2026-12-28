@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>   // glm::vec3 / dvec3 / mat4（公开签名类型）
 export module rtgi_fixture_light;
+import kdxglm;
 
 import kdxstd;
 import rtgi_emissive_bake;  // RtgiEmissiveTextureView / buildEmissiveSamples 共用同一次面积采样

@@ -1,8 +1,8 @@
 module;
 #include <vk_mem_alloc.h>  // VMA C API（usage/flags）
-#include <glm/glm.hpp>      // glm::vec3 / normalize（天空表 SH 与可见性载荷）
-#include <fmt/format.h>
 export module rtgi_bake:gpu;
+import kdxglm;
+import kdxfmt;
 
 import rtgi_bake;  // 分区 impl——clang 不给隐式 import 主接口
 // SkyTableData 的声明现在主接口（跨模块复用 + 断环 → 声明处注释），本分区经上一行拿到它。

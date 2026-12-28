@@ -2,7 +2,6 @@ module;
 #include <doctest/doctest.h>
 #include <array>
 #include <cstdint>
-#include <entt/entt.hpp>  // entt 非模块化（引擎侧同款 GMF include）
 #include <span>
 #include <vector>
 /**
@@ -29,6 +28,7 @@ module;
  * 父子关系用真实的 Relationship 组件构造，不抄 render_list 的任何常量。
  */
 export module test_highlight_filter;
+import kdxentt;
 
 import kdxstd;
 import frame_draw_list;  // highlightMatches（唯一实现）

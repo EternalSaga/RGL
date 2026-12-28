@@ -1,7 +1,7 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
 export module input_probe;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import kdxlogger;

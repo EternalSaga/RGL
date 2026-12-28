@@ -11,15 +11,14 @@ module;
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
 #include <wx/utils.h>
-#include <filesystem>  // 打开目录按钮的存在性检查（GMF 例外清单成员，同 main:cell_map）
 #endif
-#include <fmt/format.h>
 /**
  * editor_cell_panel_extra —— CellMap 面板的扩展区（场景/脚本/Portal/Link/摄像机/场景实体转换）。
  * 自 editor_cell_panel 拆出（触发点 = 文件代码行 > 500）；接口只暴露 wxWindow/wxSizer 前向声明，
  * wx 控件类型全部藏在 pimpl，所有操作仍只经 EditorProtocol。
  */
 export module editor_cell_panel_extra;
+import kdxfmt;
 
 import kdxstd;
 import editor_protocol;

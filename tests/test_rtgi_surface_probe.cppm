@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <initializer_list>
 #include <cmath>
 
@@ -54,6 +53,7 @@ module;
  * "不该合/不该滤的真的没动"——只留任何一半，把判据改成恒真/恒假的假实现都能骗过阳性锚点。
  */
 export module test_rtgi_surface_probe;
+import kdxglm;
 
 import kdxstd;
 import rtgi_surface_probe;

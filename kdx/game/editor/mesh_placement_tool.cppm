@@ -1,7 +1,4 @@
 module;
-#include <fmt/format.h>
-#include <glm/glm.hpp>  // 射线起点/方向（与 camera::ScreenRay 同一类型）
-#include <glm/gtc/matrix_transform.hpp>  // pickPlacement 的 rotate(-yaw) 逆变换
 /**
  * mesh_placement_tool —— 摆放工具的纯算术面（kdxeditor，纯 CPU、零设备、零 ECS）。
  *
@@ -24,6 +21,8 @@ module;
  * 判据 = tests/test_mesh_placement_tool.cppm。
  */
 export module mesh_placement_tool;
+import kdxfmt;
+import kdxglm;
 
 import kdxstd;
 import mesh_cell_map;

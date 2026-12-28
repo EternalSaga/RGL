@@ -1,8 +1,8 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（vkQueueSubmit 裸调用 + SUBMIT_INFO 结构体）
 #include <ranges>           // std::views（AGENTS 例外：namespace alias 不可 re-export）
-#include <fmt/format.h>
 module frame_session:impl;
+import kdxfmt;
 
 import frame_session;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

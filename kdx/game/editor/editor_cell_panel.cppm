@@ -10,7 +10,6 @@ module;
 #include <wx/scrolwin.h>
 #include <wx/stattext.h>
 #endif
-#include <fmt/format.h>
 /**
  * editor_cell_panel —— CellMap 编辑器的 wx 操作面板（kdxeditor：`game/editor` 编辑器 UI）。
  *
@@ -26,6 +25,7 @@ module;
  * 本文件 GMF 出现，且无 wx 构建时仍满足"每个 .cppm 必须登记"的门（build/refresh 空实现）。
  */
 export module editor_cell_panel;
+import kdxfmt;
 
 import kdxstd;
 import editor_protocol;  // 意图 / 命令 / 观测（面板唯一的跨线程面）

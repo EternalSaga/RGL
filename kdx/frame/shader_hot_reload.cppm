@@ -1,5 +1,4 @@
 module;
-#include <filesystem>
 
 export module shader_hot_reload;
 

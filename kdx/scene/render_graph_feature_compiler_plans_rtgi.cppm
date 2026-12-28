@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module render_graph_feature_compiler:plans_rtgi;
+import kdxfmt;
 
 import render_graph_feature_compiler;  // RgEditOp / RgPlanInput / planRtgiTrace 声明
 import :helpers;                       // featureRefusal / hasAttachment（锚点判据走主接口 rgDeferredLightIndex）

@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>   // glm::vec3（golden 射线方向的纯类型算术，非 Vulkan）
 export module rtgi_bake:grid_math;
+import kdxglm;
 
 /**
  * rtgi_bake 的**格点 / 射线 / 场平面纯数学分区**（`:grid_math`）。

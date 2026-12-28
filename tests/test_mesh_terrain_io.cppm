@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fmt/format.h>          // 拼 Lua 字面量（GMF 头，不随 import 带进来）
-#include <filesystem>            // 临时 mesh 落盘（AGENTS.md GMF 例外清单成员；modules 不靠传递 include）
 #include <fstream>               // std::ofstream（同上）
 #include <initializer_list>      // modules 环境坑：initializer_list 不随 import 带进来
 /**
@@ -50,6 +48,7 @@ module;
  *  - 小图哨兵值：手推（run 展开 + `index = z*width+x`），不跑被测代码取数。
  */
 export module test_mesh_terrain_io;
+import kdxfmt;
 
 import kdxstd;
 import lua_config;

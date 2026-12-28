@@ -1,7 +1,7 @@
 module;
 #include <vk_mem_alloc.h>  // VmaAllocationCreateInfo / vmaFlushAllocation
-#include <fmt/format.h>
 module vk_resources:lights;
+import kdxfmt;
 
 /**
  * vk_resources 的 **运行期灯存储** 分区（`module vk_resources:lights;`，P2-I I1）。

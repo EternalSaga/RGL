@@ -1,7 +1,7 @@
 module;
-#include <glm/glm.hpp>
 
 export module param_registry;
+import kdxglm;
 
 import kdxstd;
 

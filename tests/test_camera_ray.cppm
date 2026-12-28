@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
 /**
  * test_camera_ray —— 相机/投影/屏幕射线三条共享判据（kdxbase camera）。
  *
@@ -23,6 +21,7 @@ module;
  * 的世界点由测试给定，像素由**投影**算出（不手抄一个像素坐标）。
  */
 export module test_camera_ray;
+import kdxglm;
 
 import kdxstd;
 import camera;  // Camera / CameraMode / cameraView / composeProj / screenRay

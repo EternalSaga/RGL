@@ -1,7 +1,7 @@
 module;
-#include <nlohmann/json.hpp>  // 协议 JSON（第三方头，不受 GMF STL 白名单约束）
 
 export module debug_rpc_capabilities;
+import kdxxjson;
 
 import kdxstd;
 import kdxvk;                 // vk::Extent2D（渲染网格入参；纯值，不碰设备）

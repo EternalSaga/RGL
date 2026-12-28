@@ -1,7 +1,7 @@
 module;
-#include <fmt/format.h>  // 抛错消息（与 rtgi_restir:impl 同一条：接口侧不碰 fmt）
 #include <vk_mem_alloc.h>  // VMA 分配类型 + vmaFlushAllocation（VmaRaii 不导出 C 层，各单元同款自含）
 export module rtgi_restir_offsets;
+import kdxfmt;
 
 /**
  * rtgi_restir_offsets —— ReSTIR GI spatial 的**邻居偏移表**：图案定义（纯 CPU）+ 它的

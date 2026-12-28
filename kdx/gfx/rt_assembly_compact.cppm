@@ -1,14 +1,15 @@
 module;
 // GMF 只放第三方头（STL 走 import kdxstd）。
 #include <vulkan/vulkan.h>  // VkResult / VK_QUERY_RESULT_* 宏（不随 import 走；先例 rt_assembly_impl）
-#include <fmt/format.h>     // 压缩汇总行与错误消息拼装
 module rt_assembly:compact;
+import kdxfmt;
 
 import rt_assembly;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :core;        // BlasEntry / createAsEntry（压缩换新 AS 复用同一条创建路）
 import kdxstd;
 import kdxvk;
 import kdxlogger;
+import blas_accounting;  // summarizeBlasAccounting（启动期 BLAS 工作集对账）
 import vkerror;
 import vulkan_utils;  // submitCmdBufferAndWait（启动期一次性提交的现成路）
 import vk_device;
@@ -111,8 +112,15 @@ std::expected<std::vector<BlasEntry>, Error> createCompactedEntries(Knodax::Devi
 				"rt_assembly/blas_backing_compacted", "压缩 BLAS");
 			if (!entry)
 				return std::unexpected(std::move(entry).error());
+			// 压缩换新 AS 仍属于同一条资产：assetId 与对账元数据全部随迁（否则 BLAS 账会
+			// 看到 2289 条全零三角形/零 hash 的空壳——压缩后所有静态 BLAS 都走了这条替换路）。
 			entry->assetId = entries[idx].assetId;
 			entry->bytes = compactedSizes[idx];
+			entry->buildBytes = entries[idx].buildBytes;
+			entry->geometryHash = entries[idx].geometryHash;
+			entry->triangleCount = entries[idx].triangleCount;
+			entry->vertexCount = entries[idx].vertexCount;
+			entry->indexed = entries[idx].indexed;
 			replacements.push_back(std::move(*entry));
 		}
 		auto allocated = dev.allocateCommandBuffers(vk::CommandBufferAllocateInfo{
@@ -203,6 +211,51 @@ void logBlasCompaction(uint32_t count, size_t compactedCount, vk::DeviceSize bef
 }
 
 /**
+ * 启动期 BLAS 工作集对账 INFO 行（只读 `entries` 已有读数，不改任何行为/分配）。
+ *
+ * 输出一条汇总 + top-N 最大 BLAS + top-N 重复几何组，用来回答「201 MiB 是谁占的」：
+ *  - 汇总：条数 / 三角形/顶点总量 / 索引化条数 / 压缩前后字节 / 唯一几何数 / 重复组与可省字节；
+ *  - 最大条目：assetId、三角形/顶点、是否索引化、压缩前后字节、内容 hash；
+ *  - 重复组：同 hash 的资产条数 + 代表 assetId + 单副本字节 + 可省字节。
+ */
+void logBlasAccounting(const std::vector<BlasEntry>& entries) {
+	auto* logger = KDXLogger::getInstance();
+	if (logger == nullptr || entries.empty())
+		return;
+	std::vector<BlasAccountingEntry> rows;
+	rows.reserve(entries.size());
+	for (const auto& entry : entries) {
+		rows.push_back(BlasAccountingEntry{
+			.assetId = entry.assetId,
+			.geometryHash = entry.geometryHash,
+			.triangleCount = entry.triangleCount,
+			.vertexCount = entry.vertexCount,
+			.indexed = entry.indexed,
+			.buildBytes = entry.buildBytes,
+			.usedBytes = entry.bytes,
+		});
+	}
+	const BlasAccountingSummary summary = summarizeBlasAccounting(rows, 8u);
+	const double buildMiB = static_cast<double>(summary.totalBuildBytes) / (1024.0 * 1024.0);
+	const double usedMiB = static_cast<double>(summary.totalUsedBytes) / (1024.0 * 1024.0);
+	const double savingMiB = static_cast<double>(summary.sharedSavingsBytes) / (1024.0 * 1024.0);
+	logger->info("rtgi: BLAS 账: {} 条 / {} 三角形 / {} 顶点 / 索引化 {} 条 / "
+		"压缩前 {:.2f} MiB -> 常驻 {:.2f} MiB / 唯一几何 {} 组 / 重复组 {} 组（冗余 {} 条，"
+		"最大组 {} 条，若共享可省 {:.2f} MiB）",
+		summary.count, summary.totalTriangles, summary.totalVertices, summary.indexedCount,
+		buildMiB, usedMiB, summary.uniqueGeometryCount, summary.duplicateGroupCount,
+		summary.duplicateEntryCount, summary.maxDuplicateGroup, savingMiB);
+	for (const auto& e : summary.topLargest)
+		logger->info("rtgi: BLAS 最大: asset {} / {} 三角形 / {} 顶点 / {} / 构建 {} B -> 常驻 {} B"
+			" / hash {:016x}", e.assetId, e.triangleCount, e.vertexCount,
+			e.indexed ? "indexed" : "de-indexed", e.buildBytes, e.usedBytes, e.geometryHash);
+	for (const auto& g : summary.topDuplicateGroups)
+		logger->info("rtgi: BLAS 重复组: hash {:016x} × {}（代表 asset {} / {} 三角形 / "
+			"单副本 {} B / 可省 {} B）", g.geometryHash, g.count, g.representativeAssetId,
+			g.triangleCount, g.bytesPerCopy, g.savingBytes);
+}
+
+/**
  * 启动期 BLAS compaction：读回压缩尺寸 → 对变小的 BLAS 建新 `AsEntry` 并批量 copy →
  * 替换 `entries` + 回写 `blasAddresses` + 打 INFO 汇总。
  *
@@ -234,6 +287,7 @@ std::expected<void, Error> compactStaticBlas(Knodax::DeviceContext& device,
 		backingBytes = afterBytes;
 	}
 	logBlasCompaction(count, candidates.size(), beforeBytes, afterBytes, startNs);
+	logBlasAccounting(entries);
 	return {};
 }
 

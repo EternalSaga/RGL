@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * mesh_cell_map_io:style_parse —— P4 CellMap v2 `style` 基础风格段的**读取分区**。
  *
@@ -9,6 +8,7 @@ module;
  * 由 `:parse` 在表头之后调用。
  */
 module mesh_cell_map_io:style_parse;
+import kdxfmt;
 
 import mesh_cell_map_io;
 import kdxstd;

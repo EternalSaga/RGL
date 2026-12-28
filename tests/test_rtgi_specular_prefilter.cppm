@@ -2,8 +2,6 @@ module;
 #include <doctest/doctest.h>
 #include <vulkan/vulkan.h>
 #include <vk_mem_alloc.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/packing.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -27,6 +25,7 @@ module;
  *  ③ 末级源视图（baseMip=mips−2=1 count=1）：mip1 填绿 → level2 预滤波输出 mip2 全绿。
  */
 export module test_rtgi_specular_prefilter;
+import kdxglm;
 
 import kdxstd;
 import kdxvk;

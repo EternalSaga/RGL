@@ -1,6 +1,4 @@
 module;
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
 /**
  * physics_types —— 刚体物理的**纯值层**（kdxbase，零设备、零 Jolt、零 entt）。
  *
@@ -31,6 +29,7 @@ module;
  * 不需要就留在本层，需要的那几枚（`PhysicsActions` / 球池 / 网格模板）在 `physics_scene_types`。
  */
 export module physics_types;
+import kdxglm;
 
 import kdxstd;
 

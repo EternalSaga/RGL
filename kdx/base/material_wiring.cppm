@@ -1,5 +1,4 @@
 module;
-#include <filesystem>
 export module material_wiring;
 
 import kdxstd;

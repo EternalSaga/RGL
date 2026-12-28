@@ -1,7 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // glm::translate（球池的隐藏待命位姿）
 /**
  * physics_scene 的实现分区（module physics_scene:impl;）。
  *
@@ -9,6 +6,8 @@ module;
  * 本分区只放"怎么把 ECS 的事实搬进 Jolt、再把位姿搬回去"的机械部分。
  */
 module physics_scene:impl;
+import kdxentt;
+import kdxglm;
 
 import physics_scene; // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

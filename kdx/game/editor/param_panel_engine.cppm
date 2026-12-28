@@ -1,5 +1,4 @@
 module;
-#include <entt/entt.hpp>  // tick 签名含 entt::registry
 
 /**
  * param_panel_engine —— 渲染参数面板的**引擎线程驱动**（kdxeditor: `game/editor`；零 wx / 零设备）。
@@ -15,6 +14,7 @@ module;
  */
 
 export module param_panel_engine;
+import kdxentt;
 
 import kdxstd;
 import param_bridge;   // ParamBridge / buildParamSnapshot / applyParamWrites

@@ -1,6 +1,4 @@
 module;
-#include <fmt/format.h>
-#include <filesystem>  // input_editor.lua 存在性探测（GMF 例外清单成员，同 main:wiring）
 
 // 入口模块 main 的分区实现单元（module main:startup;）——**启动前置**这一族：在 registry 与
 // 任何 Vulkan 对象存在**之前**把进程需要的输入备好。产出两个接口层就已在 main.cppm 里命名的
@@ -27,8 +25,12 @@ module;
 //
 // 可见性同姊妹分区：声明在 main.cppm（export），定义在本单元（不带 export）。
 module main:startup;
+import kdxfmt;
+import :subsystem_contract;
+import :contract_common;
+import :contract_startup;
+import :contract_graph;
 
-import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
 import vulkan_window;   // SDLWindow（建窗产物 + pixelSize/getWidth 口径）
 import camera_config;   // loadCameraConfig

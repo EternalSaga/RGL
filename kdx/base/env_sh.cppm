@@ -1,8 +1,7 @@
 module;
-#include <fmt/format.h>            // Σw=4π 护栏的 throw 消息（第三方头，GMF）
-#include <glm/glm.hpp>             // vec3 / normalize（重投影与投影的向量数学）
-#include <glm/gtc/type_ptr.hpp>    // make_vec3（源图 float 指针 → vec3）
 export module env_sh;
+import kdxfmt;
+import kdxglm;
 
 import kdxstd;
 import image_codec;  // DecodedImageF（decodeHdr 产物，等距柱状投影的输入形态）

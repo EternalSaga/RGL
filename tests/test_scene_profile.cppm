@@ -1,8 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <cstring>     // std::memcmp（机位等价 = Camera 全字段逐位相同，float == 不够）
-#include <glm/glm.hpp>
-#include <filesystem>  // 临时配置目录 + scenes/ 子目录（GMF 例外清单成员）
 /**
  * 场景档（configs/scenes/<name>.lua）的解析 / 合并 / 机位等价判据（docs/场景档_plan.md §3.7）。
  *
@@ -11,6 +9,7 @@ module;
  * 每个用例用唯一 tag 防互相踩踏。先写阳性能过的用例，再逐条反向断言消息里的关键键名/路径。
  */
 export module test_scene_profile;
+import kdxglm;
 
 import kdxstd;
 import scene_config;

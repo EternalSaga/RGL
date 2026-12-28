@@ -1,6 +1,4 @@
 module;
-#include <glm/glm.hpp>              // 值类型（vec/quat）在接口里出现，import 不传递，消费者自备同名头
-#include <glm/gtc/quaternion.hpp>   // glm::dquat
 
 /**
  * vfx_descriptor —— VFX 运行时描述（导出产物 `export/<id>.kdx.lua`）的**纯值类型**、
@@ -31,6 +29,7 @@ module;
  * 判据 = tests/test_vfx_descriptor.cppm。
  */
 export module vfx_descriptor;
+import kdxglm;
 
 import kdxstd;
 import lua_config;

@@ -1,7 +1,7 @@
 module;
-#include <glm/glm.hpp>  // RenderListState 成员 std::vector<glm::mat4> 需 glm::mat4 名可见
-#include <entt/entt.hpp>
 export module render_list;
+import kdxglm;
+import kdxentt;
 
 import kdxstd;
 import material_types_generated;  // Phase 4：统一 DrawArgs 超集（Phase 4 时 scalar 100B，Phase 7b+ 起 4B = 仅 objectIndex）
@@ -198,7 +198,7 @@ export void renderListSystem(entt::registry& rg, Knodax::Resources& resources,
  * @param shadowNear/shadowFar **量化后**的切分深度界（与 renderListSystem 建切片同源——
  *   splits 阈值与级联内容错位 = 边界处阴影闪跳）
  * @param volumes 各级光空间体（VP + XY 半宽；与剔除用同一批，先建体再同时用于剔除与矩阵）
- * @param shadowPassEnabled 阴影总开关（调用点 = 形态决策表 drawAtlas；false 只影响
+ * @param shadowPassEnabled 阴影总开关（调用点 = 形态决策表 drawAtlas && 有效定向光存在；false 只影响
  *   shadowParams.y，其余字段照常填写）
  * @param forceCascade **诊断键**（`csm.force_cascade`）：>= 0 把全场景钉到该级采样，只覆写
  *   写进 scene data 的 splits（→ forceShadowCascadeSplits）。🔴 **级联几何一律不受影响**——
@@ -421,6 +421,7 @@ export struct MeshletMdiShadowActivation {
  * @param out 出参：逐级 draw 清单
  * @param origin **本帧渲染原点**（绝对层，调用点传 `RenderOrigin::position`）；逐位 0 = 门关
  * @param mdi ★M-1b：真 MDI 采集上下文（nullptr = 门关 = emit 走逐条形态，零新命令）
+ * @param emitDraws false = 只建光空间体、不产 draw（无有效定向光时与 mode="none" 同效）
  * @return 各级光空间体（供 fillShadowData 写 scene data）
  */
 export std::array<ShadowVolume, kActiveShadowCascades> buildShadowVolumes(
@@ -430,7 +431,8 @@ export std::array<ShadowVolume, kActiveShadowCascades> buildShadowVolumes(
 	std::vector<ShadowMeshletDrawArgs>& shadowMeshletArgs,
 	std::vector<ShadowMeshletDrawArgs>& shadowMeshletPinnedArgs,
 	std::array<std::vector<DrawCall>, kActiveShadowCascades>& out,
-	const glm::dvec3& origin, const MdiShadowEmitContext* mdi = nullptr);
+	const glm::dvec3& origin, const MdiShadowEmitContext* mdi = nullptr,
+	bool emitDraws = true);
 
 /**
  * 候选 × 逐级光空间体 → 阴影 draw 清单（★18-B2 抬为可测接缝，同上先例）。级主序、级内

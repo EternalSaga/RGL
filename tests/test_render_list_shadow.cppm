@@ -47,9 +47,9 @@ module;
 #include <iterator>          // std::istreambuf_iterator（同上）
 #include <limits>            // std::numeric_limits（退化跨度用例的 inf/NaN；modules 下同上）
 #include <string>            // 源树契约用例的文本缓冲
-#include <glm/glm.hpp>
 
 export module test_render_list_shadow;
+import kdxglm;
 
 import kdxstd;
 import test_support;

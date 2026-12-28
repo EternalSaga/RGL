@@ -1,11 +1,11 @@
 module;
-#include <fmt/format.h>  // 条目构造失败消息（照 :impl 的 GMF fmt 先例）
 /**
  * shader_registry:shadow —— ★18-B1 阴影段簇路径条目 + ★M-1b 真 MDI 变体条目（契约见
  * 接口 shader_registry.cppm 对应声明；实现自 :impl 拆出 = 文件代码行红线 500，
  * 先例 = :fullscreen。两条 add 刻意保持两份代码（不抽公共体，理由 → 函数头注释）。
  */
 module shader_registry:shadow;
+import kdxfmt;
 
 import shader_registry;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

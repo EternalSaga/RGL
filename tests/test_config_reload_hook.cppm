@@ -23,9 +23,9 @@
  */
 module;
 #include <doctest/doctest.h>
-#include <entt/entt.hpp>  // entt 非模块化（被测模块同款 GMF include）
 
 export module test_config_reload_hook;
+import kdxentt;
 
 import kdxstd;
 import ecs;

@@ -1,18 +1,30 @@
 module;
-#include <entt/entt.hpp>
 #include <SDL3/SDL_video.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // entity rootTransform（translate/rotate/scale 组装）
-#include <fmt/format.h>
-#include <filesystem>  // environment.hdr 本地素材存在性探测（GMF 例外清单成员）
 
 // 入口模块 main 的分区实现单元（module main:scene_world;）：**单个场景世界**的一次装配 +
 // 帧循环。装配体自 main:impl 的 runEngine 按「进程活得久 vs 场景可重建」这条生命周期缝整体
 // 搬来（声明序 = 析构序契约逐字保留），main:impl 只留持久层。
 // GMF 只放第三方头（entt/SDL/glm/fmt/filesystem）；STL 走 import kdxstd。
 module main:scene_world;
+import kdxentt;
+import kdxglm;
+import kdxfmt;
+import :subsystem_contract;
+import :contract_common;
+import :contract_startup;
+import :contract_scene_io;
+import :contract_assets;
+import :contract_graph_types;
+import :contract_graph;
+import :contract_assets_ops;
+import :contract_scene_ops;
+import :contract_pipeline_setup;
+import :contract_tlas_slots;
+import :contract_rtgi;
+import :contract_subsystems;
+import :contract_meshlet;
+import :contract_render_backend;
 
-import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :animation;  // 启动期动画预检（容量 + clip 存在性；本文件顶到 500 行代码上限后拆出）
 import :rtgi;  // RTGI 装配数据准备分区（实例颜色/几何表；2026-11-01 M1 拆出）
 import :tuning_contexts;  // 配置 → 每帧调参 ctx 映射分区（wireTuningContexts；方案 A 拆出守 500 行）
@@ -57,6 +69,7 @@ import gltf_loader;
 import model_importer;
 import texture_pool;
 import scene_context;
+import light_predicates;  // hasEffectivePointLightOf（前向点光可见度 buffer 是否值得分配）
 import gpu_cull;  // Phase 7b：GPU culling 子系统（C3 候选表构建 + 构造，先于 Renderer）
 import vk_indirect_commands;  // Phase 7b：DGC 命令生成（NVIDIA 路，管线表定后条件构造）
 import material_types_generated;  // DrawArgs（push constant 尺寸契约检查）
@@ -707,11 +720,18 @@ uint32_t ensureForwardLightStorage(Resources& vkResources, const SceneConfig& sc
 	return lightCapacity;
 }
 
-/** P2-I I1：确保点光可见度 storage buffer（规格随图事实/渲染网格）。 */
+/** P2-I I1：确保点光可见度 storage buffer（规格随图事实/渲染网格；前向无点光消费者时占位）。 */
 void ensurePointVisibilityStorage(Resources& vkResources, Swapchain& vkSwapchain,
-	uint32_t lightCapacity, bool pointShadowDecorated) {
+	uint32_t lightCapacity, const SceneConfig& scene, bool vfxEnabled, bool diConsume,
+	bool pointShadowDecorated) {
+	// 空跑裁剪（2026-12-28）：前向点光可见度只服务 point_shadow → 前向点光。DI 已落图
+	// （diConsume = 图事实 rtgiDiDecorated：前向灯表只剩方向光）或场景无有效点光且无 VFX
+	// 闪光时，不分配 41 MiB 级缓冲（16B 占位），header words=0，point_shadow 全屏 draw 跳过。
+	const bool potentialForwardPointLights = !diConsume
+		&& (hasEffectivePointLightOf(scene.lights) || vfxEnabled);
 	orThrow(vkResources.ensurePointVisibilityBuffer(vkSwapchain.getRenderExtent(), lightCapacity,
-		pointShadowDecorated), "lights.point_visibility buffer 创建失败");
+		pointShadowDecorated && potentialForwardPointLights),
+		"lights.point_visibility buffer 创建失败");
 }
 
 /**
@@ -880,9 +900,9 @@ int runSceneWorld(SceneWorldIo& io) {
 	// 早图（含资源名注册 / water plan / 门组合自检，定义在 main:graph）。
 	auto graphResult = compileEarlyGraph(configs.runtime, graphCapability, vkDevice, assets,
 		lightCapacity, vkSwapchain.getRenderExtent());
-	// 点光可见度 storage buffer（binding 63）按渲染网格 × 灯容量分配；未落图 = 16B 占位。
-	ensurePointVisibilityStorage(vkResources, vkSwapchain, lightCapacity,
-		graphResult.pointShadowDecorated);
+	// 点光可见度 storage buffer（binding 63）按渲染网格 × 灯容量分配；未落图/前向无点光消费者 = 占位。
+	ensurePointVisibilityStorage(vkResources, vkSwapchain, lightCapacity, configs.scene,
+		configs.runtime.vfx.enabled, graphResult.rtgiDiDecorated, graphResult.pointShadowDecorated);
 	// Renderer 构造下移至 deferred G-buffer RT / light 管线就绪之后（deferred 模式需在构造前
 	// addLightEntry 供 Renderer 取 light 管线下标）；compiledGraph 此时保持存活（下方 move 进 Renderer）
 

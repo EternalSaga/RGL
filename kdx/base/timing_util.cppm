@@ -8,7 +8,6 @@
 // 为什么住 kdxbase（AGENTS 分层判据：这段逻辑需不需要一个 VkDevice 才能跑）：不需要。
 // 三个函数都是纯函数，`percentile` 的口径尤其该在毫秒级单测里钉住（见 tests/）。
 module;
-#include <chrono>  // steady_clock（GMF 例外清单成员；kdxstd 不导出 chrono）
 export module timing_util;
 
 import kdxstd;

@@ -1,7 +1,7 @@
 module;
-#include <fmt/format.h>  // 编译失败文案（唯一口径，不另造消息表）
 
 module render_graph_editor_service:diff;
+import kdxfmt;
 
 import render_graph_editor_service;
 import kdxstd;

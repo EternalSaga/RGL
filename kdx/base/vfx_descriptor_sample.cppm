@@ -1,6 +1,4 @@
 module;
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
 
 /**
  * vfx_descriptor 的采样分区（`module vfx_descriptor:sample;`）。
@@ -11,6 +9,7 @@ module;
  * （端点没夹、slerp 走长弧、yaw 绕远路都是这一族，闭式单测直接钉）。
  */
 module vfx_descriptor:sample;
+import kdxglm;
 
 import vfx_descriptor;
 import kdxstd;

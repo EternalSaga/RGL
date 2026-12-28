@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 export module state_kit;
+import kdxfmt;
 
 import kdxstd;
 import kdxvk;

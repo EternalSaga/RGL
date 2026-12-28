@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // 造被测输入（不进期望值算式）
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -23,6 +21,7 @@ module;
  * 把 y 翻转写成 + 号 → 红「y 向下」。以上均先备份被测文件、改坏、点名红、还原。
  */
 export module test_restir_window;
+import kdxglm;
 
 import kdxstd;
 import restir_window;

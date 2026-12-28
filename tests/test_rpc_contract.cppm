@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <nlohmann/json.hpp>  // 被测回包/请求体的类型（第三方头，走 GMF include）
 
 /**
  * test_rpc_contract —— RPC 能力单源生成物的**内部契约** + 请求形状判据
@@ -53,6 +52,7 @@ module;
  *      且**归因顺序**那条红（互斥必须先于类型判，否则 attachment 的错会抢走归因）。
  */
 export module test_rpc_contract;
+import kdxxjson;
 
 import kdxstd;
 import debug_rpc_payload;     // rpcRoutesJson（路由回包拼装）

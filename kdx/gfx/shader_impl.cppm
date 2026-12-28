@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>  // fmt::format（compute binding 名解析失败的三类报错消息）
 module shader:impl;
+import kdxfmt;
 
 import shader;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

@@ -1,9 +1,7 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <array>
 #include <cstring>  // std::memcpy（逐位比较：把 9×vec4 当字节序列看）
-#include <filesystem>
 #include <fstream>
 #include <initializer_list>  // 范围 for 的花括号列表（modules 下不从 import 带进来）
 #include <string>
@@ -57,6 +55,7 @@ module;
  * 实跑读数与扫档表 → `docs/rtgi_gt_参考路径追踪.md` §5j；债账 → `docs/还债总账.md` 债-175。
  */
 export module test_env_sh_band_gain;
+import kdxglm;
 
 import kdxstd;
 import env_sh;

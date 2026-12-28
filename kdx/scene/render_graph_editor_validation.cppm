@@ -1,7 +1,7 @@
 module;
-#include <fmt/format.h>  // 拒绝文案（唯一口径，不另造消息表）
 
 export module render_graph_editor_validation;
+import kdxfmt;
 
 import kdxstd;
 import render_graph_features;

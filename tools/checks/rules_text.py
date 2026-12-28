@@ -69,8 +69,8 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     RG_ENUM_VOCAB_ENUMS, RG_ENUM_VOCAB_SOURCE_FILE,
                     RG_ENUM_VOCAB_TABLE_FILE,
                     STL_GMF_EXCEPTIONS,
-                    STL_HEADERS, USING_NAMESPACE_EXEMPT, VULKAN_HPP_INCLUDE_FILES,
-                    ZERO_ENTT_MODULES)
+                    STL_HEADERS, SPLIT_INTERFACE_MODULES, USING_NAMESPACE_EXEMPT,
+                    VULKAN_HPP_INCLUDE_FILES, ZERO_ENTT_MODULES)
 from fs import (docs_markdown_files, doc_pointer_files, kdx_cppm_files,
                 kdx_tree_files, read_text, rel_posix)
 from models import Warning
@@ -541,7 +541,10 @@ def _module_structure_checks(
         return warnings
     # 主接口名 = partition 前缀（name = base:part）
     base = name.split(":", 1)[0]
-    if base not in imps:
+    # 主接口拆片（SPLIT_INTERFACE_MODULES，今天 = main）：分区按需 import 具体分片
+    # （`:contract_*`），禁止再 import 整份主接口（会把全部分片闭包重新拉回来）。
+    # 是否缺声明由编译器兜底，不再强制显式 import 主接口。
+    if base not in imps and base not in SPLIT_INTERFACE_MODULES:
         warnings.append(Warning(rel, module_line,
             f"partition '{name}' 缺 import {base}——"
             f"clang 不给 partition impl 隐式 import 主接口，必须显式"))

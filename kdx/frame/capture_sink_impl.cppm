@@ -1,9 +1,7 @@
 module;
-#include <filesystem>
-#include <chrono>
-#include <fmt/format.h>
-#include <nlohmann/json.hpp>  // manifest.json（第三方头，不受 GMF STL 白名单约束）
 module capture_sink:capture;
+import kdxfmt;
+import kdxxjson;
 
 import capture_sink;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :pixel;  // 回读字节 → RGBA8 的两条映射档（交付外观档 / 数据观察档），拆因见那份文件头

@@ -4,9 +4,7 @@ module;
 #include <bit>
 #include <cstdint>
 #include <cstdlib>
-#include <filesystem>
 #include <fstream>
-#include <glm/glm.hpp>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -42,6 +40,7 @@ module;
  *  - gate 不设 KDX_RTGI_CACHE=0 或判据认缓存命中行 → gate 源树契约红。
  */
 export module test_rtgi_cache;
+import kdxglm;
 
 import kdxstd;
 import rtgi_bake;

@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * subsystem_manifest —— 子系统清单与 `subsystems.lua` 子集校验（kdxbase，纯 CPU、零设备、零文件 IO）。
  *
@@ -30,6 +29,7 @@ module;
  * - catalog 条目的每个 dependency 必须都在本次 selection 里声明，缺失时点名缺少的子系统。
  */
 export module subsystem_manifest;
+import kdxfmt;
 
 import kdxstd;
 import vkerror;

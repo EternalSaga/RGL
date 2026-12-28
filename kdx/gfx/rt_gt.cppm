@@ -2,8 +2,8 @@ module;
 // GMF 只放第三方头（STL 走 import kdxstd，Vulkan 类型一个都不出现在本接口里——先例 rtgi_probe.cppm:2）。
 // 唯一例外是 `run` 的入参 `RtAssembly&`：它不是 Vulkan 类型，而是"追哪枚 TLAS"这件事的唯一出处
 // （句柄/尺寸/实例数都从它现取，见下面 `RtGtInput` 为什么刻意不含这三样）。
-#include <glm/glm.hpp>  // glm::dvec3（相机眼点/注视点，与探针同源）
 export module rt_gt;
+import kdxglm;
 
 import kdxstd;
 import vk_device;

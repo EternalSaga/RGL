@@ -1,6 +1,4 @@
 module;
-#include <filesystem>
-#include <fmt/format.h>
 /**
  * scene_config_styles —— 「数值渲染模式 ↔ 管线规格名」映射表的**装载期写入入口**（kdxbase 独立模块）。
  *
@@ -23,6 +21,7 @@ module;
  * 两个导出全是 `:impl` 的段调度调用点，没有第二个消费者。
  */
 export module scene_config_styles;
+import kdxfmt;
 
 import scene_config;    // SceneConfig / SceneKeyTrace / 两个规格名常量（export import render_mode）
 import render_mode;    // RenderMode / renderModeFromName / renderModeList

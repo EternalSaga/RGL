@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 /**
  * test_param_bridge —— 渲染参数面板的线程安全值通道（kdxgame: game/editor，纯 CPU、零设备）。
  *
@@ -18,6 +17,7 @@ module;
  *  B-M5 publish 不递增 revision → revision 用例红
  */
 export module test_param_bridge;
+import kdxglm;
 
 import kdxstd;
 import param_bridge;

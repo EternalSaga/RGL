@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <cstddef>  // offsetof（宏不经 BMI 传递）
 
 // 反射生成物字节布局契约（批 12.1 · B1）——被测对象 = gbuffer_contract + 4 个
@@ -26,6 +25,7 @@ module;
 // SceneHeaderBlock / GpuLight / PointShadowWord 的重推导用 scene.slang 与 scene_data.cppm
 // 的公式字面量——任何一处漂移，本文件的独立重算都会红（这正是重推导的意义）。
 export module test_reflection_layout;
+import kdxglm;
 
 import kdxstd;
 import test_support;

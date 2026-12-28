@@ -1,7 +1,7 @@
 module;
-#include <glm/glm.hpp>
 #include <vulkan/vulkan.h>  // VkBuffer（barrier 填字段用裸句柄）
 export module meshlet_cull_service;
+import kdxglm;
 
 import kdxstd;
 import kdxvk;

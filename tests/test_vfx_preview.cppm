@@ -2,7 +2,6 @@ module;
 #include <doctest/doctest.h>
 #include <algorithm>
 #include <cmath>
-#include <glm/glm.hpp>
 /**
  * test_vfx_preview —— 格子编辑器 VFX 预览纯值控制器（vfx_preview，kdxgame，零设备）。
  *
@@ -19,6 +18,7 @@ module;
  *  - M4 预览不走 runtime（或 id 传错）：事件位置/名字与坏 id 点名用例红。
  */
 export module test_vfx_preview;
+import kdxglm;
 
 import kdxstd;
 import mesh_cell_map;

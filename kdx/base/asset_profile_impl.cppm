@@ -1,6 +1,4 @@
 module;
-#include <glm/glm.hpp>
-#include <fmt/format.h>
 /**
  * asset_profile 的**装载实现单元**（`module asset_profile:impl;`）——sidecar 文本 → AssetProfile
  * 的全过程：键表 + 键轨迹采集 + 未知键 lint + 四个段解析器 + 风格合并的两半 + loadAssetProfile
@@ -38,6 +36,8 @@ module;
  * 漏 `import asset_profile` 由 source_checks §1.1 点名。
  */
 module asset_profile:impl;
+import kdxglm;
+import kdxfmt;
 
 import asset_profile;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :lua_read;      // 通用 Lua 值读取 + 错误构造器（拆的判据 → 该文件头）

@@ -1,8 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <fmt/format.h>
 /**
  * mesh_cell_apply 的**实现单元**（`module mesh_cell_apply:impl;`）——把 CellMap 摆放投影到
  * ECS 的全过程：池发现/分组、容量与健全性校验、组矩阵写入、绑定回填。
@@ -29,6 +25,9 @@ module;
  * 接口声明、本单元定义（定义上不带 export）——同 asset_profile:impl 的形态。
  */
 module mesh_cell_apply:impl;
+import kdxentt;
+import kdxglm;
+import kdxfmt;
 
 import mesh_cell_apply;  // 接口单元（类型与契约）；分区 impl 不隐式 import 主接口
 import kdxstd;

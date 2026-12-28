@@ -49,7 +49,6 @@ module;
 #include <doctest/doctest.h>
 #include <vulkan/vulkan.h>  // VK_* 宏（kdxvk 不导出宏）
 #include <vk_mem_alloc.h>   // VmaAllocationCreateInfo / VMA_* 宏
-#include <glm/glm.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -61,6 +60,7 @@ module;
 #include <vector>
 
 export module test_specular_cube_array;
+import kdxglm;
 
 import kdxstd;
 import kdxvk;

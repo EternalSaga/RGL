@@ -1,6 +1,4 @@
 module;
-#include <glm/glm.hpp>      // dvec3 的 operator==（视口原点比较，装配层裸用）
-#include <fmt/format.h>
 
 // 入口模块 main 的分区实现单元（module main:gi;）——**GI 链的节点体登记与装配**这一族：
 // 把「图里有哪些 GI pass」翻译成「ComputeRegistry 里有哪些节点体」，并守住这层翻译的
@@ -28,8 +26,12 @@ module;
 // （含全部注释与判据）。跨分区的两条入口（`assembleRtgiTrace` / `assembleRtgiDi`）
 // 按 main:assets 的先例在 main.cppm 里加声明，调用点（`assembleBackEnd`）一个字未改。
 module main:gi;
+import kdxglm;
+import kdxfmt;
+import :contract_common;
+import :contract_pass_registration;
+import :contract_render_backend;
 
-import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
 import vk_device;
 import vk_resources;

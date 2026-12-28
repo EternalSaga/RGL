@@ -5,11 +5,8 @@ module;
 #define TINYGLTF_NO_STB_IMAGE
 #define TINYGLTF_NO_STB_IMAGE_WRITE
 #include <tiny_gltf.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // localTransform：translate / scale
-#include <glm/gtc/quaternion.hpp>        // node.rotation（xyzw）→ mat4_cast
-#include <glm/gtc/type_ptr.hpp>          // node.matrix（列主序）→ make_mat4
 export module gltf_animation;
+import kdxglm;
 
 import kdxstd;
 import gltf_skin;

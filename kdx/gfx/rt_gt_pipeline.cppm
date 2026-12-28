@@ -1,7 +1,7 @@
 module;
 #include <vk_mem_alloc.h>  // VMA C API（vmaFlushAllocation 宏/函数在这里；VmaRaii 只导出 C++ 包装）
-#include <fmt/format.h>  // 失败消息拼装（SBT 取号/余量/上限三条）
 export module rt_gt:pipeline;
+import kdxfmt;
 
 /**
  * rt_gt 的 **RT 管线对象与 shader binding table 构建分区**（接口分区，仅兄弟分区 `:impl` import；

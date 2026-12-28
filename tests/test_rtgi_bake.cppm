@@ -1,9 +1,7 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <cctype>
 #include <cmath>
-#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <set>
@@ -42,6 +40,7 @@ module;
  * 实跑读数 → git:docs/rtgi批2_场景TLAS.md §1.11（在途读数住批文档；台账行由主 agent 收账时写）。
  */
 export module test_rtgi_bake;
+import kdxglm;
 
 import kdxstd;
 import asset_table;    // alphaHistBelowFraction（M1b 对拍的纯算术内核）
@@ -154,6 +153,25 @@ size_t countIn(const std::string& text, std::string_view needle) {
 	for (size_t i = 0; (i = text.find(needle, i)) != std::string::npos; i += needle.size())
 		++n;
 	return n;
+}
+
+TEST_CASE("selectRestirInitVariant：无光 + 体场含自发光才选 Field 变体（8 组合全举）") {
+	using Knodax::RestirInitVariant;
+	using Knodax::selectRestirInitVariant;
+	for (const bool noLights : {false, true})
+		for (const bool fieldReady : {false, true})
+			for (const bool includesEmissive : {false, true}) {
+				const RestirInitVariant v
+					= selectRestirInitVariant(noLights, fieldReady, includesEmissive);
+				INFO("noLights=" << noLights << " fieldReady=" << fieldReady
+					<< " includesEmissive=" << includesEmissive);
+				if (noLights && fieldReady && includesEmissive)
+					CHECK(v == RestirInitVariant::NoDirectLightsField);
+				else if (noLights)
+					CHECK(v == RestirInitVariant::NoDirectLights);
+				else
+					CHECK(v == RestirInitVariant::Full);
+			}
 }
 
 }  // namespace
@@ -878,10 +896,15 @@ TEST_CASE("rtgi bake：直接光遮挡接口消费 + 全量 dispatch 分块 + pr
 	// ReSTIR init 次级命中：渲染相对命中点先换 RT 空间，再走同口径 MASK/透射重打。
 	CHECK(init.find("struct RestirInitLightVisibility : IRtgiLightVisibility") != std::string::npos);
 	CHECK(init.find("rd.Origin = sceneToRtSpace(hitRender);") != std::string::npos);
-	CHECK(init.find("rtgiHitRadiance<RestirInitLightVisibility>(diffuseBase, hitNrm, hitRender,")
+	// Full 策略把遮挡判据传给共享 rtgiHitRadiance；各策略经 hitRadiance 补直接光
+	// （Full 2 支 + None 2 支 + NoneField 1 支 = 5 处）。
+	CHECK(init.find("rtgiHitRadiance<RestirInitLightVisibility>(") != std::string::npos);
+	CHECK(init.find("fallbackDir, fallbackColor, ambient, envIrradiance, visibility);")
 		!= std::string::npos);
-	CHECK_MESSAGE(countIn(init, "rtgiHitRadiance<RestirInitLightVisibility>(") == 2u,
-		"restir_init 两支命中着色都要传遮挡判据");
+	CHECK_MESSAGE(countIn(init, "hitRadiance(diffuseBase, hitNrm, hitRender,") == 5u,
+		"restir_init 命中着色策略必须经 hitRadiance 调用共享着色（Full/None 各 2 + NoneField 1）");
+	CHECK(init.find("L = directLights.shadeHit(diffuseBase, hitRender, hitNrm,")
+		!= std::string::npos);
 	// 分块 dispatch：shader 用 push.probeBase 偏移；宿主逐块 submit+waitIdle。
 	CHECK(grid.find("uint  probeBase;") != std::string::npos);
 	CHECK(grid.find("const uint probe = push.probeBase + tid.x;") != std::string::npos);
@@ -971,7 +994,8 @@ TEST_CASE("环境强度收敛源树契约：建表乘一次 / 天空表消费 sh
 	CHECK(grid.find("envIntensity") == std::string::npos);
 	CHECK(spec.find("envIntensity") == std::string::npos);
 	CHECK(resolve.find("envIntensity") == std::string::npos);
-	CHECK(countIn(init, "envIntensity") == 2u);
+	// envIntensity 只准出现在 Full/None 的回落 SH 乘式与策略形参里；乘式恰两处（不双乘）。
+	CHECK(countIn(init, "irradianceSH(hitNrm) * envIntensity") == 2u);
 	CHECK(init.find("irradianceSH(hitNrm) * envIntensity") != std::string::npos);
 	const std::string missBlock = functionBody(init, "if (cell != kSkyLocateMiss)");
 	REQUIRE_FALSE(missBlock.empty());
@@ -996,16 +1020,16 @@ TEST_CASE("自发光灯具进入 GI 弹射：ReSTIR 次级命中加 E_emissive +
 	REQUIRE_FALSE(rtgi.empty());
 	CHECK(rtgi.find("return rtgiEmissiveFieldReady() && readRtgiParams().reservedGi0.y < 0.5;")
 		!= std::string::npos);
-	CHECK(countIn(init, "rtgiEmissiveFieldReady()") == 1u);
+	CHECK(countIn(init, "rtgiEmissiveFieldReady()") == 2u);  // Full/None 动态策略各一处；NoneField 无
 	CHECK(countIn(init, "rtgiEmissiveBakeReady()") == 0u);
-	CHECK(countIn(init, "rtgiEmissiveFieldIrradiance(hitRender, hitNrm)") == 1u);
+	CHECK(countIn(init, "rtgiEmissiveFieldIrradiance(hitRender, hitNrm)") == 2u);
 	CHECK(init.find("rtgiVolumeFieldIrradiance(hitRender, hitNrm) + E_emissive") != std::string::npos);
 	CHECK(init.find("irradianceSH(hitNrm) * envIntensity + E_emissive") != std::string::npos);
 	CHECK(volume.find("export bool rtgiVolumeIncludesEmissive()") != std::string::npos);
 	CHECK(volume.find("return readRtgiParams().reservedGi0.w > 0.5;") != std::string::npos);
 	CHECK(init.find("const bool needSeparateEmissive = rtgiEmissiveFieldReady()")
 		!= std::string::npos);
-	CHECK(init.find("&& !(rtgiVolumeFieldReady() && rtgiVolumeIncludesEmissive());")
+	CHECK(init.find("&& !(volumeFieldReady && rtgiVolumeIncludesEmissive());")
 		!= std::string::npos);
 	// 非实时路径（主表面 rtgiDiffuse）+ 已并入自发光场 ⟹ 不再叠加独立自发光场（防双计）。
 	CHECK(rtgi.find("if (readRtgiFinalBrdf() < 0.5 && rtgiVolumeFieldReady() && rtgiVolumeIncludesEmissive())")

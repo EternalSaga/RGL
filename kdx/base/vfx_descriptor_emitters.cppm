@@ -1,6 +1,4 @@
 module;
-#include <fmt/format.h>
-#include <glm/glm.hpp>  // vec 值类型（import 不传递）
 
 /**
  * vfx_descriptor 的发射器 schema 分区（`export module vfx_descriptor:emitters;`）。
@@ -11,6 +9,8 @@ module;
  * `emitters[2].overLife.size[1]`，点名到具体 emitter 与 key。
  */
 export module vfx_descriptor:emitters;
+import kdxfmt;
+import kdxglm;
 
 import vfx_descriptor;
 import :values;

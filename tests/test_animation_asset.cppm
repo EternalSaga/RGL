@@ -1,10 +1,7 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <array>             // std::array（modules 下不从 import 带进来）
-#include <chrono>            // 临时文件唯一后缀
 #include <cmath>             // std::abs / std::isfinite
-#include <filesystem>
 #include <fstream>
 #include <initializer_list>  // 花括号列表（modules 环境坑）
 #include <set>
@@ -32,6 +29,7 @@ module;
  * 变异必须显式建 kdx_tests 目标（tests/ 是 EXCLUDE_FROM_ALL），取构建 RC 后再读输出。
  */
 export module test_animation_asset;
+import kdxglm;
 
 import kdxstd;
 import test_support;

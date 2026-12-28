@@ -1,6 +1,4 @@
 module;
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
 #include "physics_jolt_bridge.h"  // C ABI 边界（Jolt 头只进 physics_jolt_bridge.cpp，理由见该头文件）
 /**
  * physics 的实现分区（module physics:impl;）。
@@ -14,6 +12,7 @@ module;
  * 【固定步长 / 已知边界】→ `physics.cppm` 文件头，此处不重述。
  */
 module physics:impl;
+import kdxglm;
 
 import physics; // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

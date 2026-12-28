@@ -1,8 +1,8 @@
 module;
-#include <entt/entt.hpp>      // registry.ctx() 取 RenderOrigin / Camera
-#include <glm/glm.hpp>        // glm::degrees（fov 弧度 → 度）
-#include <nlohmann/json.hpp>  // 请求体字段 + 回包拼装（第三方头，不受 GMF STL 白名单约束）
 export module debug_rpc_readback;
+import kdxentt;
+import kdxglm;
+import kdxxjson;
 
 import kdxstd;
 import debug_rpc_burst;        // resolveFrameAnchor（绝对帧号裁决的唯一实现，与 /shotburst 共用）

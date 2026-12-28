@@ -1,9 +1,9 @@
 module;
 #include <vk_mem_alloc.h>  // VMA C API（VmaRaii 只导出 C++ 包装，usage/flags 宏在这里）
 #include <vulkan/vulkan.h>  // VK_FALSE（#define 不随 import 走；kdxvk 文件头写明的例外，先例 VmaBuffer）
-#include <glm/glm.hpp>  // Impl::tlasWorldBySlot 的成员类型（import 不带的名字要自己 include，先例 render_list）
-#include <fmt/format.h>
 module rt_assembly:impl;
+import kdxglm;
+import kdxfmt;
 
 import rt_assembly;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :core;        // 共享内核（分配路 / createAsEntry / emitBuildBarrier / Impl 定义）
@@ -80,7 +80,8 @@ vk::AccelerationStructureBuildGeometryInfoKHR makeBuildInfo(
 	// eAllowCompaction：静态 BLAS 构建完立刻查压缩尺寸并换新（submitBuilds 里做）；
 	// 不设这一位时 vkCmdCopyAccelerationStructureKHR(mode=eCompact) 非法。
 	info.flags = vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace
-		| vk::BuildAccelerationStructureFlagBitsKHR::eAllowCompaction;
+		| vk::BuildAccelerationStructureFlagBitsKHR::eAllowCompaction
+		| vk::BuildAccelerationStructureFlagBitsKHR::eAllowDataAccess;
 	info.geometryCount = 1;
 	info.pGeometries = &geom;
 	return info;
@@ -153,6 +154,10 @@ std::expected<void, Error> RtAssembly::buildBlas(const BlasInput& input) {
 		self.firstBuildNs = steadyNowNs();
 	if (auto valid = validateGeometry(input); !valid)
 		return std::unexpected(std::move(valid).error());
+	if (auto shared = self.tryShareStaticBlas(input); !shared)
+		return std::unexpected(std::move(shared).error());
+	else if (*shared)
+		return {};  // 同内容几何复用已有 BLAS（不重复分配/录制/压缩）
 
 	try {
 		// 🔴 geom 必须是**具名局部量**：info 存的是它的地址（pGeometries），写成
@@ -179,9 +184,15 @@ std::expected<void, Error> RtAssembly::buildBlas(const BlasInput& input) {
 		// 登记逐资产设备地址（TLAS 实例引用的就是它）。句柄一存在就可查，不必等提交。
 		if (auto recorded = self.recordBlasAddress(input.assetId, *entry); !recorded)
 			return std::unexpected(std::move(recorded).error());
-		// compaction 需要的元数据：assetId 回写地址表、bytes = 压缩前后比较基准。
+		// compaction 需要的元数据：assetId 回写地址表、bytes = 压缩前后比较基准；
+		// 其余字段只进启动期 BLAS 对账日志。
 		entry->assetId = input.assetId;
 		entry->bytes = sizes.accelerationStructureSize;
+		entry->buildBytes = sizes.accelerationStructureSize;
+		entry->geometryHash = input.geometryHash;
+		entry->triangleCount = primitiveCount;
+		entry->vertexCount = input.vertexCount;
+		entry->indexed = input.indexAddress != 0u;
 
 		info.dstAccelerationStructure = entry->acceleration;
 		info.scratchData.deviceAddress = self.scratchAddress;
@@ -197,6 +208,8 @@ std::expected<void, Error> RtAssembly::buildBlas(const BlasInput& input) {
 		emitBuildBarrier(cmd, RgSyncUsage::asBuildReadWrite);
 
 		self.backingBytes += sizes.accelerationStructureSize;
+		if (input.geometryHash != 0u)
+			self.blasEntryByHash[input.geometryHash] = static_cast<uint32_t>(self.entries.size());
 		self.entries.push_back(std::move(*entry));
 		return {};
 	} catch (const vk::SystemError& e) {
@@ -258,7 +271,8 @@ std::expected<void, Error> RtAssembly::buildDynamicBlas(uint32_t objectSlot,
 		// （VUID-vkCmdBuildAccelerationStructuresKHR-mode-00161）。
 		// 动态 BLAS 不参与启动期 compaction ⟹ 显式重写 flags（不继承 makeBuildInfo 的 eAllowCompaction）。
 		info.flags = vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate
-			| vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace;
+			| vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace
+			| vk::BuildAccelerationStructureFlagBitsKHR::eAllowDataAccess;
 		const uint32_t primitiveCount = primitiveCountOf(seed);
 		// 尺寸只查一次：两枚只差顶点 buffer 地址（stride / count / index 全同）⟹ 尺寸相同。
 		const auto sizes = self.device.getDevice().getAccelerationStructureBuildSizesKHR(
@@ -349,13 +363,15 @@ std::expected<void, Error> RtAssembly::submitBuilds() {
 				self.blasAddresses, self.backingBytes, *compactQueryPool); !compacted)
 				return std::unexpected(std::move(compacted).error());
 		}
+		self.syncSharedBlasAddresses();
 	}
 	if (auto* logger = KDXLogger::getInstance()) {
 		// 本行是刀 5b 的主要可观测产物：条数 / 显存两笔账 / 整段耗时。耗时口径 = 首次 buildBlas
 		// → 本次 wait 结束，含 1591 次尺寸查询与录制，也含那一次 GPU 构建往返（只计 CPU 侧录制时间
 		// 会把"构建其实很慢"这件事完全藏起来）。
-		logger->info("rtgi: BLAS 装配 {} 条 / AS backing={} B / scratch 峰值={} B（增长 {} 次）"
-			"/ 耗时 {:.2f} ms", self.entries.size(), self.backingBytes, self.scratchPeakBytes,
+		logger->info("rtgi: BLAS 装配 {} 枚（共享复用 {} 条资产）/ AS backing={} B / "
+			"scratch 峰值={} B（增长 {} 次）/ 耗时 {:.2f} ms", self.entries.size(),
+			self.sharedBlasCount, self.backingBytes, self.scratchPeakBytes,
 			self.scratchGrowths, toMs(steadyNowNs() - startNs));
 		// C1 汇总也是"启动出声"的判据，抽成 lambda 让 submitBuilds 不撞 15 认知复杂度红线。
 		[&] {

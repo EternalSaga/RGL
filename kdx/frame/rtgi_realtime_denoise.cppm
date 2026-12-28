@@ -1,8 +1,8 @@
 module;
 // GMF 归属判据：本分区要 `fmt::format` 拼可归因的装配失败消息，
 // 接口 unit 侧一个 fmt 都不碰。
-#include <fmt/format.h>
 module rtgi_realtime:denoise;
+import kdxfmt;
 
 /**
  * 实时 RTGI 链**去噪尾两条节点体**（`RtgiAtrous` ×3 实例 + `RtgiUpsample`）的实现分区。

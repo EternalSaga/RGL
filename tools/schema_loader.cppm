@@ -2,11 +2,10 @@ module;
 
 #include <algorithm>      // std::ranges::all_of / sort（Lua 表键形态判定）
 #include <cmath>          // std::floor / std::fabs（整值归一）
-#include <filesystem>
-#include <nlohmann/json.hpp>
-#include <fmt/format.h>
 
 export module schema_loader;
+import kdxxjson;
+import kdxfmt;
 
 import kdxstd;
 import lua.embed;

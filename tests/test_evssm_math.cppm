@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>            // vec2/vec4（与 shader 形态同形；不经 BMI 保证传递，GMF 自带）
 #include <cmath>                  // std::exp/std::log/std::sqrt（自由函数同上）
 #include <algorithm>              // std::clamp/std::max/std::min（同上）
 
@@ -30,6 +29,7 @@ module;
 // fp16 域用例直接对该常量断言——改常量若破坏 exp(2c) ≤ 65504 立刻红。
 
 export module test_evssm_math;
+import kdxglm;
 
 import kdxstd;
 import test_support;

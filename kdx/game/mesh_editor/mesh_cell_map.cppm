@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * mesh_cell_map —— 网格编辑器的格子地图数据层（kdxgame，纯 CPU、零设备、零 ECS）。
  *
@@ -24,6 +23,7 @@ module;
  * 判据 = tests/test_mesh_cell_map.cppm（含 checkPlacement/checkPortal/checkLink 全字段反向）。
  */
 export module mesh_cell_map;
+import kdxfmt;
 
 import kdxstd;
 

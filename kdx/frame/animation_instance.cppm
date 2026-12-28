@@ -1,7 +1,4 @@
 module;
-#include <entt/entt.hpp>  // 逐实例组件读写（try_get<AnimationState>）——同 rigid_motion 的 GMF 口径
-#include <glm/glm.hpp>
-#include <fmt/format.h>   // 采样失败的点名串（与搬出前同一份文案，逐字不变）
 /**
  * animation_instance —— **逐实例**动画求值接缝（kdxframe，零设备调用、不写 scene data）。
  *
@@ -31,6 +28,9 @@ module;
  * 纯搬移的无损性由 `just test` 用例数与 village / mesh_cell 旧锚逐字节不变共同兜。
  */
 export module animation_instance;
+import kdxentt;
+import kdxglm;
+import kdxfmt;
 
 import kdxstd;
 import scene_context;      // SceneAnimation / AnimationState / MeshRef

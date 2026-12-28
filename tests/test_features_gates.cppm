@@ -25,9 +25,9 @@ module;
  *                  conservativeRasterizationDynamic 的 || 条件删掉 →
  *                  "保守动态位单独抬 edS3"用例红（EDS3 缺席）
  *   无参 getDeviceExtensions ：9 项必需清单删一项 → size==9 红（换名 → has() 红）
- *   rtgiSupported            ：删 `&& wanted` → "wanted=false 三能力全真"那 8 组红；
+ *   rtgiSupported            ：删 `&& wanted` → "wanted=false 六能力全真"那 16 组红；
  *                  删 `&& opt.rayQuery`（或另两个能力位任一）→ 对应"只缺一个"组合红
- *                  （16 组合全举，恰有 4 个"缺一/缺门"组合覆盖四处 &&）
+ *                  （64 组合全举，恰有 6 个"缺一/缺门"组合覆盖六处 &&）
  *   RT 三扩展整组            ：把 push 三条的 if 条件删成无条件追加 → 门关反向用例红；
  *                  把三条 push 注释掉（= 只链特性结构不启扩展）→ 正向用例红；
  *                  把任一条移出 if → 对应"缺一能力"用例红
@@ -204,7 +204,7 @@ TEST_CASE("getDeviceExtensions(opt)：present_timing 三扩展整组启用/整�
 	}
 }
 
-TEST_CASE("rtgiSupported 真值表：配置门 × 五能力位 all-or-nothing（32 组合全举）") {
+TEST_CASE("rtgiSupported 真值表：配置门 × 六能力位 all-or-nothing（64 组合全举）") {
 	// 为什么值得单独一条：RTGI 的门是**设备创建期**的（docs/rtgi_plan.md §8），跑错方向的代价
 	// 是"出厂设备形态与 RT 代码不存在不同"，而那在冒烟里看不出来（门关态本来就什么都不发生）。
 	// 真值表把两侧都钉住：门不开时能力再齐也不启用 / 缺一能力时门开了也不启用。
@@ -212,19 +212,21 @@ TEST_CASE("rtgiSupported 真值表：配置门 × 五能力位 all-or-nothing（
 		for (const bool as : {false, true})
 			for (const bool rq : {false, true})
 				for (const bool dho : {false, true})
-					for (const bool rda : {false, true}) {
-					for (const bool nui : {false, true}) {
-						OptionalFeatureSupport opt;
-						opt.accelerationStructure = as;
-						opt.rayQuery = rq;
-						opt.deferredHostOperations = dho;
-						opt.runtimeDescriptorArray = rda;
-						opt.shaderSampledImageArrayNonUniformIndexing = nui;
-						INFO("wanted=" << wanted << " as=" << as << " rq=" << rq << " dho=" << dho
-							 << " rda=" << rda);
-						CHECK(rtgiSupported(wanted, opt) == (wanted && as && rq && dho && rda && nui));
-					}
-					}
+					for (const bool rda : {false, true})
+						for (const bool nui : {false, true})
+							for (const bool pf : {false, true}) {
+								OptionalFeatureSupport opt;
+								opt.accelerationStructure = as;
+								opt.rayQuery = rq;
+								opt.deferredHostOperations = dho;
+								opt.runtimeDescriptorArray = rda;
+								opt.shaderSampledImageArrayNonUniformIndexing = nui;
+								opt.rayTracingPositionFetch = pf;
+								INFO("wanted=" << wanted << " as=" << as << " rq=" << rq << " dho=" << dho
+									 << " rda=" << rda << " nui=" << nui << " pf=" << pf);
+								CHECK(rtgiSupported(wanted, opt)
+									== (wanted && as && rq && dho && rda && nui && pf));
+							}
 }
 
 TEST_CASE("describeMissingRtgi / describeMissingRtPipeline：失败消息点名缺项") {
@@ -236,27 +238,29 @@ TEST_CASE("describeMissingRtgi / describeMissingRtPipeline：失败消息点名�
 	for (const bool as : {false, true})
 		for (const bool rq : {false, true})
 			for (const bool dho : {false, true})
-				for (const bool rda : {false, true}) {
-				for (const bool nui : {false, true}) {
-					OptionalFeatureSupport opt;
-					opt.accelerationStructure = as;
-					opt.rayQuery = rq;
-					opt.deferredHostOperations = dho;
-					opt.runtimeDescriptorArray = rda;
-					opt.shaderSampledImageArrayNonUniformIndexing = nui;
-					INFO("as=" << as << " rq=" << rq << " dho=" << dho << " rda=" << rda
-						<< " nui=" << nui);
-					const auto missing = describeMissingRtgi(opt);
-					// 空 ⟺ 五能力齐（与 rtgiSupported(true, opt) 同源）
-					CHECK(missing.empty() == rtgiSupported(true, opt));
-					CHECK((missing.find(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) != std::string::npos) == !as);
-					CHECK((missing.find(VK_KHR_RAY_QUERY_EXTENSION_NAME) != std::string::npos) == !rq);
-					CHECK((missing.find(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) != std::string::npos) == !dho);
-					CHECK((missing.find("runtimeDescriptorArray") != std::string::npos) == !rda);
-					CHECK((missing.find("shaderSampledImageArrayNonUniformIndexing")
-						!= std::string::npos) == !nui);
-					}
-				}
+				for (const bool rda : {false, true})
+					for (const bool nui : {false, true})
+						for (const bool pf : {false, true}) {
+							OptionalFeatureSupport opt;
+							opt.accelerationStructure = as;
+							opt.rayQuery = rq;
+							opt.deferredHostOperations = dho;
+							opt.runtimeDescriptorArray = rda;
+							opt.shaderSampledImageArrayNonUniformIndexing = nui;
+							opt.rayTracingPositionFetch = pf;
+							INFO("as=" << as << " rq=" << rq << " dho=" << dho << " rda=" << rda
+								<< " nui=" << nui << " pf=" << pf);
+							const auto missing = describeMissingRtgi(opt);
+							// 空 ⟺ 六能力齐（与 rtgiSupported(true, opt) 同源）
+							CHECK(missing.empty() == rtgiSupported(true, opt));
+							CHECK((missing.find(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) != std::string::npos) == !as);
+							CHECK((missing.find(VK_KHR_RAY_QUERY_EXTENSION_NAME) != std::string::npos) == !rq);
+							CHECK((missing.find(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) != std::string::npos) == !dho);
+							CHECK((missing.find(VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME) != std::string::npos) == !pf);
+							CHECK((missing.find("runtimeDescriptorArray") != std::string::npos) == !rda);
+							CHECK((missing.find("shaderSampledImageArrayNonUniformIndexing")
+								!= std::string::npos) == !nui);
+						}
 	// GT 门：单 bit，齐备返回空串。
 	OptionalFeatureSupport withPipeline;
 	withPipeline.rayTracingPipeline = true;
@@ -266,22 +270,22 @@ TEST_CASE("describeMissingRtgi / describeMissingRtPipeline：失败消息点名�
 		== VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
 }
 
-TEST_CASE("getDeviceExtensions(opt, rtgiWanted)：RT 三扩展整组启用 / 门关整组不进") {
-	// 正向（若 push 代码从未生效，这一条就红 = 下面反向用例的阳性对照）：门开 + 三能力齐
-	// → 三条扩展全进，且 deferred_host_operations 与另两条**同进**（它是 depends 前置，
-	// 实测漏它 vkCreateDevice 报 "Missing extension required to enable device extension
-	// VK_KHR_acceleration_structure"）。
+TEST_CASE("getDeviceExtensions(opt, rtgiWanted)：RT 四扩展整组启用 / 门关整组不进") {
+	// 正向（若 push 代码从未生效，这一条就红 = 下面反向用例的阳性对照）：门开 + 六能力齐
+	// → 四条扩展全进，且 deferred_host_operations 与 position_fetch 同进。
 	OptionalFeatureSupport all;
 	all.accelerationStructure = true;
 	all.rayQuery = true;
 	all.deferredHostOperations = true;
 	all.runtimeDescriptorArray = true;
 	all.shaderSampledImageArrayNonUniformIndexing = true;
+	all.rayTracingPositionFetch = true;
 	{
 		const auto exts = getDeviceExtensions(all, true);
 		CHECK(has(exts, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME));
 		CHECK(has(exts, VK_KHR_RAY_QUERY_EXTENSION_NAME));
 		CHECK(has(exts, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME));
+		CHECK(has(exts, VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME));
 	}
 	// 门关（出厂默认）= 一个 RT 扩展都不启用：不是"启了但没用"，设备形态必须与
 	// "RT 代码不存在"相同。能力位全真也拦得住，才证明门真的在决策链上。
@@ -290,21 +294,24 @@ TEST_CASE("getDeviceExtensions(opt, rtgiWanted)：RT 三扩展整组启用 / 门
 		CHECK_FALSE(has(exts, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME));
 		CHECK_FALSE(has(exts, VK_KHR_RAY_QUERY_EXTENSION_NAME));
 		CHECK_FALSE(has(exts, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME));
+		CHECK_FALSE(has(exts, VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME));
 		CHECK(exts.size() == kRequired.size());  // 其余可选位全 false ⟹ 只剩必需清单
 	}
 	// 缺任一能力 = 整组不进（部分启用 = 启了扩展永不使用，验收口径禁止）。
-	for (int missing = 0; missing < 5; ++missing) {
+	for (int missing = 0; missing < 6; ++missing) {
 		OptionalFeatureSupport opt = all;
 		if (missing == 0) opt.accelerationStructure = false;
 		if (missing == 1) opt.rayQuery = false;
 		if (missing == 2) opt.deferredHostOperations = false;
 		if (missing == 3) opt.runtimeDescriptorArray = false;
 		if (missing == 4) opt.shaderSampledImageArrayNonUniformIndexing = false;
+		if (missing == 5) opt.rayTracingPositionFetch = false;
 		const auto e = getDeviceExtensions(opt, true);
 		INFO("missing bit #" << missing);
 		CHECK_FALSE(has(e, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME));
 		CHECK_FALSE(has(e, VK_KHR_RAY_QUERY_EXTENSION_NAME));
 		CHECK_FALSE(has(e, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME));
+		CHECK_FALSE(has(e, VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME));
 	}
 }
 

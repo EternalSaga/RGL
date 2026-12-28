@@ -1,7 +1,4 @@
 module;
-#include <fmt/format.h>     // 文件名/失败消息拼装（第三方头，GMF 允许）
-#include <filesystem>       // 缓存目录 + 删除坏文件（GMF 例外清单成员，同 rtgi_probe_impl）
-#include <glm/glm.hpp>      // EnvCacheData::sh（主接口的 GMF 不随 import 传播，本 TU 自带一份，同 environment.cppm）
 /**
  * asset_cache 的**环境重投影缓存**实现分区（module asset_cache:env;）——P2b。
  *
@@ -24,6 +21,8 @@ module;
  *    🔴 以后若给载荷加非 8 倍数的段（比如 4 字节的什么），链式等值**静默失效**——先回来改这里。
  */
 module asset_cache:env;
+import kdxfmt;
+import kdxglm;
 
 import asset_cache;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :disk;        // 磁盘容器原语（与 :impl 同一份，口径不分叉）

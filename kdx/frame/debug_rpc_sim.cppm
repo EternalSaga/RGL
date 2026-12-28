@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>       // registry.ctx() 查找 SimSchedule / SimControl
-#include <nlohmann/json.hpp>   // 协议 JSON（第三方头，不受 GMF STL 白名单约束）
 
 /**
  * debug_rpc_sim —— `/sim/schedule` 只读投影 + `/sim/control` 读写投影（确定性议题二 T1b-2b / T2a）。
@@ -30,6 +28,8 @@ module;
  * 缺 `SimControl` ctx（帧循环没跑过）= 503。
  */
 export module debug_rpc_sim;
+import kdxentt;
+import kdxxjson;
 
 import kdxstd;              // uint32_t / uint64_t / std::string / std::string_view
 import sim_schedule;       // SimSchedule（registry ctx 的调度环）

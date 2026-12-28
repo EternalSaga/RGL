@@ -1,10 +1,7 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <chrono>            // 临时文件唯一后缀（同 test_gltf_texcoord）
 #include <cstdint>
 #include <cstdio>            // std::fopen
-#include <filesystem>        // 临时 GLB 落盘（AGENTS GMF 例外清单成员）
 #include <string>
 #include <string_view>
 
@@ -22,6 +19,7 @@ module;
 // - extras 非对象时不清空默认值 → 「extras 是字符串」红。
 
 export module test_gltf_visibility;
+import kdxglm;
 
 import kdxstd;
 import gltf_loader;  // loadGltfModel / GltfPrimitive::visibility

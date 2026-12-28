@@ -1,5 +1,4 @@
 module;
-#include <entt/entt.hpp>  // 启动流 helper 签名含 entt::registry（auditShadowLod 的逐资产视图）
 
 // 入口模块 main 的分区实现单元（module main:shadow_lod;）——★18-B2 阴影簇路径**选级表**的装配半区。
 //
@@ -21,8 +20,10 @@ module;
 //   本单元 = 阴影选级表（MeshletShadowLodTable）的逐模型扫描 / 成本表日志 / 逐资产对账 / 生效；
 //   main:shadow_proxy = 阴影代理钉段表（ShadowProxyTable）+ texel 门读数表。
 module main:shadow_lod;
+import kdxentt;
+import :contract_assets;
+import :contract_meshlet;
 
-import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
 import kdxlogger;
 import scene_context;  // MeshRef / MaterialRef（auditShadowLod 的逐资产视图）

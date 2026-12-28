@@ -1,7 +1,7 @@
 module;
 // GMF 只放第三方头（STL 走 import kdxstd，Vulkan 类型一个都不出现在本接口里——先例 rtgi_surface_probe）。
-#include <glm/glm.hpp>  // glm::vec3（射线原点逐位照抄的来源，纯类型算术，非 Vulkan）
 export module rtgi_surface_bake;
+import kdxglm;
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridColor（A3c 静态材质表）
 
 

@@ -1,7 +1,7 @@
 module;
 #include <vk_mem_alloc.h>  // VmaAllocationCreateInfo / VMA_MEMORY_USAGE_AUTO
-#include <fmt/format.h>    // 失败消息（与主接口同一条纪律：错误文本可归因）
 module vk_resources:point_evssm;
+import kdxfmt;
 
 /**
  * vk_resources 的**点光 EVSSM 采样槽**分区（`module vk_resources:point_evssm;`）。

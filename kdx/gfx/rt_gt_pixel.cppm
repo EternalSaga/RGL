@@ -1,9 +1,8 @@
 module;
 #include <vk_mem_alloc.h>  // VMA C API（vmaFlushAllocation）
-#include <glm/glm.hpp>     // glm::dvec3（服务里的 RT 原点类型，接口经 rt_gt 可见）
-#include <filesystem>      // 落盘目录（GMF 例外清单成员，截图落盘模块先例）
-#include <fmt/format.h>    // 失败消息与汇总行拼装
 export module rt_gt:pixel;
+import kdxglm;
+import kdxfmt;
 
 /**
  * rt_gt 的**逐像素直接辐照度**实现分区（RPC `/gt-direct` 的 GPU 端）。

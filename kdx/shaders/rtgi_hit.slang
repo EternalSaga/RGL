@@ -29,39 +29,26 @@
 // 实例表与实例数都走**形参**：RayQuery 是句柄型局部量传不进函数，但**缓冲区参数**与**矩阵**
 // 传得进（`skyCellOf` 同手法），所以本文件不需要任何全局量，也就不会替消费者引入绑定面。
 
-import rtgi_probe_grid;  // RtgiProbeGridInstance（顶点 BDA / stride 的布局唯一真相源）
+import rtgi_probe_grid;  // RtgiProbeGridInstance（rtgiHitUv 的实例几何表 BDA / stride 布局）
 
 /// 命中点的**几何法向**（RT 原点空间，已翻向射线来向）。
 ///
-/// 取法：实例表顶点 BDA + `primitiveIndex·3·stride` 解出三角形三顶点 → 叉积得局部法向
-/// → 乘 `o2w` 的**线性部分**进世界（场景 scale 均匀，与 `scene.slang::worldNormal` 同一条假设）
-/// → **翻向射线来向**（`dot(n, dir) > 0` 取反：绕序给的是几何外侧，而射线这一侧的表面朝向才是
-/// 次级表面该有的那个，与 G-buffer 的 frontFace 翻向同义且确定性）。
+/// 取法：RayQuery position fetch（`CommittedGetIntersectionTriangleVertexPositions()`）直接给
+/// 加速结构里的 object-space 三顶点 → 叉积得局部法向 → 乘 `o2w` 的**线性部分**进世界
+/// （场景 scale 均匀，与 `scene.slang::worldNormal` 同一条假设）→ **翻向射线来向**
+/// （`dot(n, dir) > 0` 取反：绕序给的是几何外侧，而射线这一侧的表面朝向才是次级表面该有的
+/// 那个，与 G-buffer 的 frontFace 翻向同义且确定性）。
 ///
-/// @param instances     实例几何表（`RtgiBake::traceSlots()->instances`，与颜色表同序同长）
-/// @param instanceCount 实例数（= 颜色表长度 = 实例表长度，装配期对账）。越界护栏由调用点把它
-///                      传进来 —— 各家 push 里都有这一枚，**不在本文件读 push**，否则叶子模块
-///                      就绑上某一家的 push 布局了。
-/// @param o2w           命中实例的 object→world，调用点从 `CommittedObjectToWorld3x4()` 取好传入。
+/// @param p0/p1/p2     命中三角形的 object-space 三顶点（调用点从 RayQuery 取好传入；
+///                      顶点地址/步长因此不再在这条法向消费路径上出现）。
+/// @param rayDir       射线方向（翻向判据）。
+/// @param o2w          命中实例的 object→world，调用点从 `CommittedObjectToWorld3x4()` 取好传入。
 /// @return 退化三角形（叉积 = 0）或奇异实例矩阵时返回 (0,0,0)：`normalize` 出 NaN 会顺着
 ///         `N·L` 把整条射线的辐亮度变成 NaN，而 NaN 不进 VVL —— 它会把下游整块污染
-///         （探针 GI 那边是一枚探针的图集格子，本链是一个 reservoir）。返回 0 让这一条候选
-///         整项为 0，是「这一条不贡献」而不是「整枚坏掉」。
-float3 rtgiHitNormal(StructuredBuffer<RtgiProbeGridInstance> instances, uint instanceCount,
-    uint instanceIndex, uint primitiveIndex, float3 rayDir, float3x4 o2w)
+///         （本链是一个 reservoir）。返回 0 让这一条候选整项为 0，是「这一条不贡献」而不是
+///         「整枚坏掉」。
+float3 rtgiHitNormal(float3 p0, float3 p1, float3 p2, float3 rayDir, float3x4 o2w)
 {
-    if (instanceIndex >= instanceCount)
-        return float3(0.0, 0.0, 0.0);  // 实例表长度 = 颜色表长度（装配期对账），越界 = 排布坏了
-    const RtgiProbeGridInstance gi = instances[instanceIndex];
-    const uint64_t vaddr
-        = (uint64_t(gi.vertexAddressHi) << 32) | uint64_t(gi.vertexAddressLo);
-    const uint stride = gi.vertexStride;
-    // 顶点基址 = 池 BDA + primitiveIndex·3·stride（去索引展开，triangleCount·3 顶点，
-    // 与 rtgi_probe_grid.comp.slang M1a / rtgi_surface_probe 同一条寻址；顶点是**局部空间**）。
-    const uint64_t vb = vaddr + uint64_t(primitiveIndex * 3u) * uint64_t(stride);
-    const float3 p0 = *(float3*)(uint64_t(vb));
-    const float3 p1 = *(float3*)(uint64_t(vb + uint64_t(stride)));
-    const float3 p2 = *(float3*)(uint64_t(vb + 2u * uint64_t(stride)));
     const float3 e1 = p1 - p0;
     const float3 e2 = p2 - p0;
     const float3 nl = cross(e1, e2);

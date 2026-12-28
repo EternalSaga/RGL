@@ -19,7 +19,6 @@ module;
  *  - 删掉缺 tonemap / 色输入的形状拒绝 → 对应拒绝码用例红。
  */
 #include <doctest/doctest.h>
-#include <filesystem>
 #include <fstream>
 #include <string>
 #include <string_view>

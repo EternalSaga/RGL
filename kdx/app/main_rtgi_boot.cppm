@@ -1,7 +1,4 @@
 module;
-#include <entt/entt.hpp>   // entt::registry（场景视图 + ctx）
-#include <glm/glm.hpp>     // glm::dvec3（RT 原点）
-#include <fmt/format.h>    // 装配期 fail-fast 消息
 
 // 入口模块 main 的 **RTGI 启动期驱动分区**（module main:rtgi_boot;）。
 //
@@ -18,8 +15,14 @@ module;
 // 光追消费者的射线/AABB 都必须减同一个原点——本分区是"取一次、分发给四个消费者"的唯一落点。
 // 任何新增光追消费者若绕过这里自己取相机，就会与 TLAS 差一个平移而画面照样"看着像对的"。
 module main:rtgi_boot;
+import kdxentt;
+import kdxglm;
+import kdxfmt;
+import :contract_startup;
+import :contract_assets;
+import :contract_rtgi;
+import :contract_subsystems;
 
-import main;  // 分区 impl 单元显式 import 主接口（clang 不给隐式）
 import :rtgi;  // collectRtgiInstanceColors / Materials / Geometries / Masks / EmissiveSamples（数据整形分区）
 import :skinned_boot;  // 骨骼动画 C1：动态 BLAS 启动装配 + 准入合同（独立生命周期阶段，见该分区文件头）
 import kdxstd;
@@ -52,6 +55,68 @@ import timing_util;  // steadyNowNs / toMs（阶段 3 汇总行的耗时口径�
 namespace Knodax {
 
 /**
+ * 校验 `MeshAsset` 上的 BLAS 索引字段自洽（通用 `indexBuffer` 与索引化源两套各自同起同落）。
+ * @param mesh 网格资产
+ * @param id 资产下标（错误消息定位）
+ * @throws std::runtime_error 字段自相矛盾（资产表写坏，启动期 fail-fast）
+ */
+static void validateBlasMeshFields(const MeshAsset& mesh, uint32_t id) {
+	// 🔴 "带不带索引"这件事只认 buffer 与元素数同起同落，不一致就是资产表自己写坏了
+	//（在这里当场炸，而不是让 AS 建出一枚指向空索引的）
+	const bool genericIndexed = mesh.indexBuffer.has_value();
+	if (genericIndexed != (mesh.indexCount > 0u))
+		throw std::runtime_error(fmt::format(
+			"rtgi: 网格资产 {} 的索引自相矛盾（buffer={} 元素数={}）", id,
+			mesh.indexBuffer.has_value(), mesh.indexCount));
+	const bool sourceIndexed = mesh.blasIndexBuffer != nullptr;
+	if (sourceIndexed != (mesh.blasIndexCount > 0u)
+		|| sourceIndexed != (mesh.blasIndexedVertexCount > 0u)
+		|| (sourceIndexed && (mesh.blasVertexBuffer == nullptr || mesh.blasVertexStride == 0u)))
+		throw std::runtime_error(fmt::format(
+			"rtgi: 网格资产 {} 的索引化 BLAS 源不完整（顶点 buffer={} 步长 {} 顶点数 {} "
+			"索引 buffer={} 索引数 {}）", id, mesh.blasVertexBuffer != nullptr,
+			mesh.blasVertexStride, mesh.blasIndexedVertexCount,
+			mesh.blasIndexBuffer != nullptr, mesh.blasIndexCount));
+}
+
+/**
+ * 从一个网格资产拼出 `BlasInput`（索引化源优先，回落去索引；doubleSided 用正面前缀）。
+ * @param mesh 已通过字段校验的网格资产
+ * @param id 资产下标（TLAS 反查 BLAS 地址的键）
+ * @return 可直接进 `buildBlas` 的输入
+ */
+static BlasInput makeSceneBlasInput(const MeshAsset& mesh, uint32_t id) {
+	validateBlasMeshFields(mesh, id);
+	const bool genericIndexed = mesh.indexBuffer.has_value();
+	const bool sourceIndexed = mesh.blasIndexBuffer != nullptr;
+	// doubleSided 的背面副本只服务光栅（cull-back）；去索引路径只建原始正面前缀（见
+	// MeshAsset::blasTriangleCount）；索引化路径的索引数已由上传方裁到同一前缀。
+	const uint32_t blasVertexCount = sourceIndexed ? mesh.blasIndexedVertexCount
+		: (mesh.blasVertexCount != 0u ? mesh.blasVertexCount : mesh.vertexCount);
+	const uint64_t vertexAddress = sourceIndexed
+		? mesh.blasVertexBuffer->getDeviceAddress() + mesh.blasVertexOffset
+		: mesh.vertexBuffer->getDeviceAddress() + mesh.vertexOffset;
+	const uint64_t indexAddress = sourceIndexed
+		? mesh.blasIndexBuffer->getDeviceAddress() + mesh.blasIndexOffset
+		: (genericIndexed ? mesh.indexBuffer->getDeviceAddress() : 0u);
+	// label 只进错误消息，三种几何各一枚字面量（够归因到"哪条路"）；必须是静态存活的
+	// 字面量——BlasInput::label 是 string_view，在这里拼 std::string 会当场悬空。
+	const std::string_view label = sourceIndexed ? "mesh/model-indexed"
+		: (genericIndexed ? "mesh/builtin" : "mesh/model");
+	// 🔴 指定初始化（债-118：位置式聚合初始化让"同类型换序、字段改名、漏项"三件事全部静默不红）
+	return BlasInput{
+		.vertexAddress = vertexAddress,
+		.vertexCount = blasVertexCount,
+		.vertexStride = sourceIndexed ? mesh.blasVertexStride : mesh.vertexStride,
+		.indexAddress = indexAddress,
+		.indexCount = sourceIndexed ? mesh.blasIndexCount : mesh.indexCount,  // 取字段，不按 triangleCount * 3 反推（理由见 MeshAsset::indexCount）
+		.assetId = id,  // TLAS 实例靠它反查这枚 BLAS 的设备地址（批 2 刀 3）
+		.geometryHash = mesh.geometryHash,  // 启动期 BLAS 对账：找重复几何（只记日志，不改行为）
+		.label = label,
+	};
+}
+
+/**
  * RTGI 批 1 刀 5b：门开时给资产表里每个网格资产建一枚 BLAS（契约见 main.cppm 声明处）。
  *
  * 逐资产的地址口径（🔴 本函数唯一容易错的地方）：`MeshAsset::vertexBuffer` 是所在 **16MB 拼接块**的
@@ -59,33 +124,14 @@ namespace Knodax {
  * 不会编译失败、也不会让 VVL 出声，只是同一块里所有 primitive 的 AS **全部指向第一个**——症状要到
  * 批 2 有消费者才看得见，那时已经没人怀疑得到这里。
  *
- * 索引：`indexBuffer` 有值 = 带索引（当前模型路恒 `nullopt`，索引路径为通用能力保留），
- * `nullopt` = 去索引展开（glTF 加载期同形）；
- * 索引元素个数直接取 `MeshAsset::indexCount`（上传方按数据源给），**不在这里按三角形数反推**。
- * 三角形数/步长/顶点数一律取 `MeshAsset` 的现成字段（RTGI 批 1 前序刀刚补的旁路信息），不在这里推。
+ * 索引：`MeshAsset::blasIndexBuffer` 非空 = 走 position-only + uint32 索引的索引化源（:blas 上传）；
+ * 否则回落原有 `indexBuffer`（通用能力）/ 去索引展开（glTF 加载期同形）；
+ * 索引元素个数直接取字段（`blasIndexCount` / `indexCount`），**不在这里按三角形数反推**。
+ * 三角形数/步长/顶点数一律取 `MeshAsset` 的现成字段，不在这里推。
  */
 void buildSceneBlas(RtAssembly& rtAssembly, const AssetTable& assets) {
 	for (uint32_t id = 0; id < assets.meshSize(); ++id) {
-		const auto& mesh = assets.get(id);
-		// 🔴 "带不带索引"这件事只认 `indexBuffer`，而索引**个数**读 `indexCount` 字段——两者必须
-		// 同起同落，不一致就是资产表自己写坏了（在这里当场炸，而不是让 AS 建出一枚指向空索引的）
-		if (mesh.indexBuffer.has_value() != (mesh.indexCount > 0u))
-			throw std::runtime_error(fmt::format(
-				"rtgi: 网格资产 {} 的索引自相矛盾（buffer={} 元素数={}）", id,
-				mesh.indexBuffer.has_value(), mesh.indexCount));
-		const bool indexed = mesh.indexBuffer.has_value();
-		// 🔴 指定初始化（债-118：位置式聚合初始化让"同类型换序、字段改名、漏项"三件事全部静默不红）
-		const BlasInput input{
-			.vertexAddress = mesh.vertexBuffer->getDeviceAddress() + mesh.vertexOffset,
-			.vertexCount = mesh.vertexCount,
-			.vertexStride = mesh.vertexStride,
-			.indexAddress = indexed ? mesh.indexBuffer->getDeviceAddress() : 0,
-			.indexCount = mesh.indexCount,  // 取字段，不按 triangleCount * 3 反推（理由见 MeshAsset::indexCount）
-			.assetId = id,  // TLAS 实例靠它反查这枚 BLAS 的设备地址（批 2 刀 3）
-			// label 只进错误消息，两种几何各一枚字面量（够归因到"哪条路"）；必须是静态存活的
-			// 字面量——BlasInput::label 是 string_view，在这里拼 std::string 会当场悬空。
-			.label = indexed ? "mesh/builtin" : "mesh/model",
-		};
+		const BlasInput input = makeSceneBlasInput(assets.get(id), id);
 		if (auto built = rtAssembly.buildBlas(input); !built)
 			throw std::runtime_error(fmt::format("rtgi: 网格资产 {} 建 BLAS 失败：{}", id,
 				built.error().describe()));

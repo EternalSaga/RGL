@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>
 export module rtgi_grid_bounds;
+import kdxglm;
 
 import kdxstd;
 import gltf_loader;  // Aabb3（资产 AABB 值与 loader 实算产物）

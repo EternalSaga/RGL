@@ -1,7 +1,7 @@
 module;
-#include <fmt/format.h>     // mixed mapping duplicate-binding error message
 #include <vulkan/vulkan.h>  // VkDescriptorSetAndBindingMappingEXT / VkShaderCreateInfoEXT C types
 module shader:compute;
+import kdxfmt;
 
 import shader;  // 公开类型与声明（HeapSlot / HeapSamplerSlot / loadShaderSpv / resolve*）
 import kdxstd;

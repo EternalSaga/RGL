@@ -1,12 +1,13 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（kdxvk 不含宏；C 头解析 ~0.4s）
 #include <vk_mem_alloc.h>
-#include <entt/entt.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <fmt/format.h>
 module model_importer:impl;
+import kdxentt;
+import kdxglm;
+import kdxfmt;
 
 import model_importer;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import :blas;           // 索引化 BLAS 源上传分区（model_importer:blas）
 import kdxstd;
 import kdxvk;
 import kdxlogger;
@@ -17,6 +18,7 @@ import VmaRaii;
 import vk_device;
 import vk_resources;
 import asset_table;
+import asset_cache;   // assetCacheKey（几何内容哈希：BLAS 对账找重复几何）
 import scene_context;
 import gltf_loader;
 import model_types_generated;
@@ -219,6 +221,18 @@ static std::vector<uint32_t> registerPrimAssets(Knodax::AssetTable& assets, cons
 		const auto& prim = model.primitives[i];
 		const uint32_t id = assets.addMesh(chunkBuffers[primChunk[i].chunk], chunkSlots[primChunk[i].chunk],
 			prim.triangleCount, primChunk[i].offset, prim.visibility);
+		// BLAS 对账的内容键：与烘焙缓存同一套 assetCacheKey（FNV 字折叠 + size），
+		// 哈希对象是 CPU ModelVertex 字节（设备地址不参与；同一内容跨机得同一个值）。
+		if (!prim.vertices.empty()) {
+			const auto key = assetCacheKey(
+				reinterpret_cast<const uint8_t*>(prim.vertices.data()),
+				prim.vertices.size() * sizeof(ModelVertex));
+			assets.bindGeometryHash(id, key.hash);
+		}
+		// doubleSided 的背面副本只给光栅 cull-back 用；RT 命中法向由 rtgiHitNormal 按射线来向翻，
+		// BLAS 只建原始正面前缀（顶点也是前 3× 段，与 primitiveIndex 寻址一致）。
+		if (prim.frontTriangleCount != 0u)
+			assets.bindBlasTopology(id, prim.frontTriangleCount, prim.frontTriangleCount * 3u);
 		assetIds.push_back(id);
 	}
 	return assetIds;
@@ -331,6 +345,8 @@ std::vector<glm::vec3> makeBindPositions(const std::vector<ModelVertex>& vertice
 
 	// ③ 注册 per-primitive 资产记录（所在块的 shared_ptr + 块 slot + 块内偏移）
 	auto assetIds = registerPrimAssets(assets, model, chunkBuffers, chunkSlots, primChunk, primitiveCount);
+	if (auto bound = uploadAndBindBlasSources(vkDevice, res, assets, model, assetIds); !bound)
+		return std::unexpected(std::move(bound).error());
 
 	// 骨骼动画 B1a：骨架/动画 bundle 一次/模型（**值拷贝**，不存 GltfModel*——UploadedAssets
 	// 是 main 装配层局部，生命周期不可依赖）。无骨架模型不建记录、下标保持 kInvalidIndex。

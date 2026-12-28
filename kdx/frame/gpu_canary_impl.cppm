@@ -1,8 +1,8 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（kdxvk 不含宏；C 头解析 ~0.4s）
 #include <vk_mem_alloc.h>
-#include <fmt/format.h>
 module gpu_canary:impl;
+import kdxfmt;
 
 import gpu_canary;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

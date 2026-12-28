@@ -1,8 +1,8 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 句柄类型；kdxvk 不含
 // VK_* 句柄类型；kdxvk 不含
-#include <fmt/format.h>     // initFsr 的异常文本格式化
 module vk_renderer:offgraph;
+import kdxfmt;
 
 /**
  * vk_renderer:offgraph —— **图外 compute 编舞**（批 14.3 自 :passrec 拆出）

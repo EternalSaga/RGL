@@ -1,7 +1,6 @@
 module;
-#include <glm/glm.hpp>           // vec3 / cross / normalize（细分几何与分箱算术）
-#include <glm/gtc/type_ptr.hpp>  // make_vec3（源图 float 指针 → vec3）
 module env_sh:impl;
+import kdxglm;
 
 import env_sh;
 import kdxstd;          // std::map / std::pair / std::vector / std::clamp

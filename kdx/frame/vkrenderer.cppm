@@ -678,6 +678,9 @@ export class Renderer {
 	 */
 	void executePassDraws(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
 		const FrameDrawList& list, uint32_t frameSlot);
+	/** drawLight 全屏单 group draw（含 point_shadow 空跑裁剪：无有效前向点光时不发 draw）。 */
+	void drawLightPass(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
+		const FrameDrawList& list);
 	/**
 	 * 图内 compute 节点的录制（compute pass 档第一刀；drawFrame pass 循环在
 	 * `emitBarriers` 之后、`beginPassRendering` 之前调，录完 continue——与 blit 分支同形）。

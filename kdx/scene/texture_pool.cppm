@@ -1,10 +1,7 @@
 module;
-#include <fmt/format.h>
-#include <chrono>             // env hdr 重投影耗时日志（GMF 例外清单成员）
-#include <glm/glm.hpp>        // 重投影向量/角度数学（clamp/mix 核心面）
-#include <glm/gtc/packing.hpp>  // packHalf2x16（RGBA16F 半精度打包）
-#include <glm/gtc/type_ptr.hpp>  // make_vec3（源图 float 指针 → vec3）
 export module texture_pool;
+import kdxfmt;
+import kdxglm;
 
 import kdxstd;
 import kdxvk;  // vk::Format（env faces 回落 SH 的 sRGB 口径判据，2026-10-21）

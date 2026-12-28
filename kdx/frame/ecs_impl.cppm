@@ -1,11 +1,10 @@
 module;
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_events.h>
-#include <entt/entt.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/matrix_inverse.hpp>  // taaSystem 的 spin inverse（GMF include 不随 import 可见）
 #include <ranges>
 module ecs:impl;
+import kdxentt;
+import kdxglm;
 
 import ecs;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :frame_input;  // 帧首外部状态入册分区（事件翻译 / resize / 配置热重载 / picking）

@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module shadow_config:policy;
+import kdxfmt;
 
 // 点光阴影策略块（point_shadow_policy）的解析/校验分区。
 // 拆的判据 = 职责边界（输入输出类型 + 失效形态），不是行数余量：

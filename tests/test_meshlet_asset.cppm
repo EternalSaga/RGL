@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <filesystem>  // loadMeshletAsset 磁盘往返的临时文件（GMF 例外清单成员）
 
 /**
  * test_meshlet_asset —— meshlet_pack 产物**读取侧**的健壮性契约（★0-b1）

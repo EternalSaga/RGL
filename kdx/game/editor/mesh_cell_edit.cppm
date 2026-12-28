@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * mesh_cell_edit —— CellMap 的撤销命令与 apply/revert（kdxeditor，纯 CPU、零设备）。
  *
@@ -24,6 +23,7 @@ module;
  * 判据 = tests/test_mesh_cell_edit.cppm。
  */
 export module mesh_cell_edit;
+import kdxfmt;
 
 import kdxstd;
 import mesh_cell_map;

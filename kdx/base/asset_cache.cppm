@@ -195,8 +195,8 @@ RGBA8、输出是纯字节 ⟹ 与解码一样是源字节的纯函数，天然�
  * 键是内容哈希，换场景只会新增条目、不会读到错的东西，而"删掉别人正在用的缓存"是更坏的默认。
  */
 module;
-#include <glm/glm.hpp>  // EnvCacheData::sh（std::array<glm::vec4, 9>，同 environment.cppm 的 GMF 先例）
 export module asset_cache;
+import kdxglm;
 
 import kdxstd;
 import image_codec;  // DecodedImage —— 纹理载荷类型**就是**解码产物，不另造第二个像素容器

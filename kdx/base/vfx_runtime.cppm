@@ -1,6 +1,4 @@
 module;
-#include <glm/glm.hpp>             // dvec3/dvec2/dquat 出现在接口里（import 不传递）
-#include <glm/gtc/quaternion.hpp>  // glm::dquat
 
 /**
  * vfx_runtime —— VFX 效果实例的 **CPU 时间轴最简版**（kdxscene，零设备、可单测）。
@@ -49,6 +47,7 @@ module;
  */
 
 export module vfx_runtime;
+import kdxglm;
 
 import kdxstd;
 import vfx_descriptor;               // VfxDescriptor / 采样器 / 枚举

@@ -1,8 +1,5 @@
 module;
 #include <doctest/doctest.h>  // doctest 宏声明（实现见 test_main.cppm；GMF 收敛：第三方头）
-#include <glm/glm.hpp>        // glm 值类型（kdxstd 不导出 glm；测试 TU 与引擎同形，GMF 直接进）
-#include <glm/gtc/matrix_transform.hpp>  // 测试内构造 view/proj（与 scene_context 同款入口）
-#include <glm/gtc/matrix_inverse.hpp>   // glm::inverse（反投影 NDC→世界，见 frustumCorners）
 
 // 测试支撑模块（tests/test_support.cppm）——测试代码也走 C++20 modules，与项目同形状。
 //
@@ -18,6 +15,7 @@ module;
 // **不要在本模块 define DOCTEST_CONFIG_IMPLEMENT**：实现只能有一个 TU（test_main），
 // 这里只放断言函数与采样器。
 export module test_support;
+import kdxglm;
 
 import kdxstd;
 

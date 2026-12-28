@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <cstddef>  // offsetof（宏不经 BMI 传递）
 #include <fstream>
 #include <sstream>
@@ -55,6 +54,7 @@ module;
 // KDX_COMPUTE_PUSH_CPPM 传入（生成物是**已提交文件**，源树路径稳定）。
 
 export module test_compute_push_layout;
+import kdxglm;
 
 import kdxstd;
 import compute_push_types_generated;

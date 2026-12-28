@@ -4,14 +4,13 @@ module;
 #else
 #include <dlfcn.h>
 #endif
-#include <chrono>
 #include <cstring>
-#include <fmt/format.h>
 /**
  * rpc_host 的实现分区（module rpc_host:impl;）：平台动态库薄封装、插件 ABI 握手、
  * 请求队列 / promise 超时与停机结算、帧边界 poll。
  */
 module rpc_host:impl;
+import kdxfmt;
 
 import rpc_host;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

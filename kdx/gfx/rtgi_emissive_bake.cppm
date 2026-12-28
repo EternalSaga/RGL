@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>   // glm::vec3 / mat4 / dvec3（纯采样算术）
 export module rtgi_emissive_bake;
+import kdxglm;
 
 import kdxstd;
 import vk_device;

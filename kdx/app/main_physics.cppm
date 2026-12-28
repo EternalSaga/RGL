@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <fmt/format.h>
 /**
  * 入口模块 main 的**物理装配**分区实现单元（module main:physics;）——`main()` 启动流里
  * 「实体注册之后、后端装配之前」那一格：按 scene.lua 的 `entities[].physics` 建刚体世界，
@@ -20,8 +18,10 @@ module;
  * = `frame_hooks::framePhaseOrder`。第三个入口 `registerPhysicsBodies` 仍是启动期直接调用。
  */
 module main:physics;
+import kdxentt;
+import kdxfmt;
+import :contract_scene_ops;
 
-import main;  // 分区 impl 单元显式 import 主接口（clang 不给隐式）
 import kdxstd;
 import frame_hooks;     // 两个通用帧槽（本分区是出厂唯一填写方）
 import sim_config;      // SimTuning（T1a 时间参数；唯一来源 = sim.lua）

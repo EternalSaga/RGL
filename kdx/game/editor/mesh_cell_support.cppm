@@ -1,6 +1,4 @@
 module;
-#include <fmt/format.h>
-#include <glm/glm.hpp>
 /**
  * mesh_cell_support —— CellMap 编辑器驱动与叠加层的**无状态支撑面**（kdxeditor）。
  *
@@ -26,6 +24,8 @@ module;
  * 不像普通拖拽那样落位时按地形重算层高——箭头轴的含义就是"只动这一轴"。
  */
 export module mesh_cell_support;
+import kdxfmt;
+import kdxglm;
 
 import kdxstd;
 import editor_channel;    // DocSnapshot（提交结果）

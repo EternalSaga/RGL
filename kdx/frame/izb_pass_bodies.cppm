@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 export module izb_pass_bodies;
+import kdxfmt;
 
 /**
  * izb_pass_bodies —— IZB 两个图内节点体（下一批渲染图收口第 2 刀，kdxframe）。

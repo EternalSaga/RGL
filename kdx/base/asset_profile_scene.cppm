@@ -1,6 +1,4 @@
 module;
-#include <glm/glm.hpp>  // SceneLightDefaults 成员 glm::vec3 需名可见（同 scene_config.cppm 先例）
-#include <fmt/format.h>
 /**
  * asset_profile_scene —— 资产 sidecar（`models/<name>.kdx.lua`）的 **`scene` 段**：类型 +
  * 严格解析（kdxbase 独立模块，零 VkDevice）。
@@ -37,6 +35,8 @@ module;
  * `SceneConfig` 的对应字段（覆盖单元级：来源整块压制、强度独立一枚，判据见 `scene_sidecar_defaults`）。
  */
 export module asset_profile_scene;
+import kdxglm;
+import kdxfmt;
 
 import kdxstd;
 import vkerror;

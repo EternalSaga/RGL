@@ -1,7 +1,7 @@
 module;
-#include <entt/entt.hpp>  // entt::registry（ctx 写入；不碰视图）
-#include <glm/glm.hpp>    // glm::dvec3（RtgiGridTuning AABB 成员初始化）
 module main:tuning_contexts;
+import kdxentt;
+import kdxglm;
 
 /**
  * main 的**调参上下文映射分区**（`main:tuning_contexts`，方案 A 自 `main:scene_world` 拆出）。
@@ -17,7 +17,6 @@ module main:tuning_contexts;
  * 搬移是纯的（函数体与注释逐字不动，仅把原文的「抽 helper 守 main 120 行」说明保留）；
  * 生产点 = `main:scene_world` 调用 `wireTuningContexts(registry, configs.scene, configs.runtime)`。
  */
-import main;  // 分区 impl 单元显式 import 主接口（clang 不给隐式）
 import kdxstd;
 import scene_context;  // SsrTuning / WetTuning / WaterTuning / MaterialEpoch / RtgiGridTuning / RenderOrigin
 import scene_config;   // SceneConfig / shouldExportEmissiveFixtureLights

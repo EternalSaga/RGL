@@ -1,7 +1,4 @@
 module;
-#include <fmt/format.h>   // 机位冲突 / 预检错误消息（GMF 第三方头）
-#include <filesystem>    // 模型 / 环境素材存在性预检（GMF 例外清单成员）
-#include <glm/glm.hpp>   // glm::dvec3（出生机位；模块 GMF include 不随 import 传递）
 
 /**
  * main:scene_host —— **运行期场景宿主**：在持久设备层之上驱动「加载 / 卸载 / 换场」的外层
@@ -29,8 +26,13 @@ module;
  * 进入 Loaded/Unloaded 再提交下一跳，而不是靠队列背压。
  */
 module main:scene_host;
+import kdxfmt;
+import kdxglm;
+import :contract_common;
+import :contract_startup;
+import :contract_scene_io;
+import :contract_subsystems;
 
-import main;              // configPath / precheckSubsystemsScene / runSceneWorld / SceneWorldIo
 import kdxstd;
 import runtime_scene;     // RuntimeSceneState / SceneActivationIntent / SceneHostSnapshot
 import editor_protocol;   // EditorProtocol（单槽意图 + 观测发布）

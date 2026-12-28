@@ -1,5 +1,4 @@
 module;
-#include <entt/entt.hpp>  // subsystemShaderHotReloadAllowed 签名含 entt::registry（main 分区同款 GMF include）
 /**
  * main:subsystem_contract —— 通用**子系统身份与启动 profile 契约**的分区接口单元。
  *
@@ -15,6 +14,7 @@ module;
  * `export import :subsystem_contract;`，既有 importer（`import main`）零改动。
  */
 export module main:subsystem_contract;
+import kdxentt;
 
 import kdxstd;
 import subsystem_manifest;  // SubsystemSelection

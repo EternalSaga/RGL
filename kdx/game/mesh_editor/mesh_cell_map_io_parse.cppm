@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * mesh_cell_map_io 的解析实现分区（`module mesh_cell_map_io:parse;`）：
  * 版本 + 表头/三列 RLE/links/provenance + 解析上限 + 源码入口。
@@ -10,6 +9,7 @@ module;
  * 所以字段名不会在读写两侧各自漂移。判据 = tests/test_mesh_cell_map_io.cppm。
  */
 module mesh_cell_map_io:parse;
+import kdxfmt;
 
 import mesh_cell_map_io;
 import kdxstd;

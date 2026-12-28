@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <initializer_list>  // modules 坑：range-for 的花括号列表要真 STL 头（只 include doctest 不够）
-#include <filesystem>        // 临时 lua 落盘（GMF 例外清单成员）
 #include <fstream>
 
 /**

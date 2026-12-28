@@ -259,8 +259,9 @@ RtgiBakeHit rtgiTraceBakeHit(RayDesc rd, uint rayFlags, uint instanceCount,
         {
             r.materialValid = true;
             const RtgiProbeGridColor c = g_colors[idx];
-            float3 hitN = rtgiHitNormal(g_instances, instanceCount, idx,
-                q.CommittedPrimitiveIndex(), rd.Direction, q.CommittedObjectToWorld3x4());
+            float3 triPos[3] = q.CommittedGetIntersectionTriangleVertexPositions();
+            float3 hitN = rtgiHitNormal(triPos[0], triPos[1], triPos[2], rd.Direction,
+                q.CommittedObjectToWorld3x4());
             const SurfaceMaterial hitMat = rtgiHitSurfaceMaterial(c, baseTexel.rgb, ormTexel);
             float3 diffuseBase = hitMat.diffuseBase;
             // A3c 收尾：先 wet_surface 调制 diffuseBase 与 hitN，再算 envE / 直光 / 体场采样。

@@ -1,6 +1,4 @@
 module;
-#include <fmt/format.h>
-#include <filesystem>  // 路径拼接/存在性（GMF 例外清单成员，同 scene_config_profile）
 /**
  * project_model_health —— 项目 CPU 健康检查（kdxgame，纯 CPU、零设备）。
  *
@@ -37,6 +35,7 @@ module;
  * 判据 = tests/test_project_model.cppm（阳性：一个全绿项目；反向：每类失败各一条可归因）。
  */
 export module project_model_health;
+import kdxfmt;
 
 import kdxstd;
 import vkerror;

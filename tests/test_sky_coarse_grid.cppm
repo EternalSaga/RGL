@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <cmath>            // std::isfinite / std::abs / std::round（闭式期望；宏/自由函数不经 BMI 保证传递）
 #include <initializer_list> // 范围 for 的花括号列表（modules 下不从 import 带进来）
 
@@ -78,6 +77,7 @@ module;
  * 都在边界上，minBoundarySeparation 量出 < 1e-6，而正常配置量出 0.125 —— 守卫不是空判据。
  */
 export module test_sky_coarse_grid;
+import kdxglm;
 
 import kdxstd;
 import test_support;

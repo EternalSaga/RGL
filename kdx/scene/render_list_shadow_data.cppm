@@ -1,5 +1,4 @@
 module;
-#include <glm/glm.hpp>  // 本单元直接写 glm::vec4 / glm::length_t（import 不带的名字自己 include）
 /**
  * render_list:shadow_data —— **阴影参数区填充**（自 :impl 拆出，纯搬移零行为改动；
  * 触发点 = 债-157 后 :impl 实测 508/500 代码行越线，按职责拆不压行数）。
@@ -27,6 +26,7 @@ module;
  * 408。行为零改动（出厂截图锚读数见交付报告）。
  */
 module render_list:shadow_data;
+import kdxglm;
 
 import render_list;      // clang 不给 partition impl unit 隐式 import 主接口
 import kdxstd;

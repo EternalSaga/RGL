@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 
 // 入口模块 main 的分区实现单元（module main:graph;）——**渲染图这一族在启动期的薄包装**。
 //
@@ -20,8 +19,12 @@ module;
 //
 // 可见性同姊妹分区：声明在 main.cppm（export），定义在本单元（不带 export）。
 module main:graph;
+import kdxfmt;
+import :contract_common;
+import :contract_assets;
+import :contract_graph_types;
+import :contract_graph;
 
-import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
 import render_graph;              // renderGraphSelfCheck / CompiledRenderGraph / 资源名注册表
 import render_graph_config;       // loadRenderGraphConfig（configs/render_graph.lua → RgGraphDesc）

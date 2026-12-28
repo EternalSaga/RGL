@@ -4,8 +4,8 @@
 // queue-full 回退语义（wsi.adoc「队列操作仍入队、信号量 wait 仍执行」）：重试 present 由
 // frame_session 负责摘掉 wait 信号量（同队列 wait-then-signal = 自死锁），本单元只记账 + 冷却。
 module;
-#include <fmt/format.h>      // 摘要行格式化（kdxlogger 内部 fmt，此处直接组串）
 module present_timing:impl;
+import kdxfmt;
 
 import present_timing;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

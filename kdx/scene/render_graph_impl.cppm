@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module render_graph:impl;
+import kdxfmt;
 
 import render_graph;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

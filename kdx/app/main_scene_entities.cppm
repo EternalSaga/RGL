@@ -1,7 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
-#include <fmt/format.h>
 
 // 入口模块 main 的分区实现单元（module main:scene_entities;）——**scene.lua → 实体**这一族：
 // 物理形状推断 / 刚体挂载 / 模型与预设 entity 注册 / 灯 entity 注册 / 脚本模板捕获。
@@ -15,8 +12,13 @@ module;
 // 只提供定义与它的私有 helpers。纯搬移：函数体逐行原样（判据 = 非注释行多重集差 0）。
 
 module main:scene_entities;
+import kdxentt;
+import kdxglm;
+import kdxfmt;
+import :contract_assets;
+import :contract_assets_ops;
+import :contract_scene_ops;
 
-import main;  // 分区实现单元必须显式 import 主接口（modelDedupKeyOf 的声明在这里）
 import kdxstd;
 import gltf_loader;
 import model_importer;       // registerScene

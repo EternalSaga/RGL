@@ -1,7 +1,7 @@
 module;
 #include <vulkan/vulkan_core.h>
-#include <fmt/format.h>
 export module vkerror;
+import kdxfmt;
 
 import kdxstd;
 

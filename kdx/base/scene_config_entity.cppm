@@ -1,7 +1,4 @@
 module;
-#include <glm/glm.hpp>
-#include <fmt/format.h>
-#include <fmt/ranges.h>  // kEntityTypes 白名单进错误消息（fmt::join，同 features.cppm 惯例）
 /**
  * scene_config_entity —— `entities` 段单条目解析（kdxbase 独立模块）。
  *
@@ -21,6 +18,8 @@ module;
  * 本模块不碰 trace（覆盖率护栏的输入仍只有一处）。
  */
 export module scene_config_entity;
+import kdxglm;
+import kdxfmt;
 
 import scene_config;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

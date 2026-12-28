@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module shadow_config:impl;
+import kdxfmt;
 
 import shadow_config;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :policy;        // point_shadow_policy 的解析/校验分区（拆的判据见该文件头）

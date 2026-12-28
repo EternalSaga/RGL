@@ -12,6 +12,7 @@ module;
 #include <charconv>
 #include <cmath>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -30,6 +31,7 @@ module;
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -40,6 +42,7 @@ module;
 #include <system_error>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -62,6 +65,7 @@ export using std::uint64_t;
 export using std::int32_t;
 export using std::int64_t;
 export using std::size_t;
+export using std::ptrdiff_t;  // 2026-12-28 补：tests 的 bytes.begin() + static_cast<ptrdiff_t>(...)（此前靠 GMF 头传递）
 export using std::uintptr_t;  // 2026-11-27 补：SDLWindow::wrapX11 的 X11 Window 句柄载体（wx 视口包装）
 
 // <cmath> 常用名补齐（2026-09-30，批 12.1 建 kdxcore 时暴露）：sqrt/ceil/round/abs/
@@ -166,6 +170,77 @@ using std::unexpected;
 using std::unordered_map;
 using std::upper_bound;  // env_sh：天空分层逆 CDF 的 CDF⁻¹ 查表（GT 一期采样器）
 using std::vector;
+using std::int8_t;
+using std::int16_t;
+using std::int32_t;
+using std::int64_t;
+using std::uint8_t;
+using std::uint16_t;
+using std::uint32_t;
+using std::uint64_t;
+using std::size_t;
+using std::ptrdiff_t;
+using std::uintptr_t;
+
+// 2026-12-28 补（第三方头收口到包装模块后暴露）：原先这些名字靠各 TU 的
+// glm/fmt/entt/nlohmann GMF include 传递进来；源头改走包装模块后，kdxstd 必须把
+// 本模块 GMF 已含头文件里的名字补齐，否则调用点报「missing declaration / not visible」。
+using std::all_of;
+using std::any_of;
+using std::atoi;
+using std::bad_function_call;
+using std::call_once;
+using std::copy;
+using std::dec;
+using std::declval;
+using std::equal;
+using std::erase_if;
+using std::extent_v;
+using std::find;
+using std::forward;
+using std::fputc;
+using std::fputs;
+using std::fread;
+using std::frexp;
+using std::fseek;
+using std::ftell;
+using std::get;
+using std::getline;
+using std::tuple_element;
+using std::tuple_size;
+using std::hash;
+using std::is_arithmetic_v;
+using std::is_assignable_v;
+using std::is_convertible_v;
+using std::is_default_constructible_v;
+using std::isdigit;
+using std::isinf;
+using std::isnan;
+using std::isspace;
+using std::ldexp;
+using std::less;
+using std::llround;
+using std::logb;
+using std::make_move_iterator;
+using std::make_pair;
+using std::milli;
+using std::max_element;
+using std::min_element;
+using std::nanf;
+using std::nextafter;
+using std::nothrow;
+using std::once_flag;
+using std::remove;
+using std::remove_cvref_t;
+using std::remove_if;
+using std::scoped_lock;
+using std::signbit;
+using std::stod;
+using std::stoi;
+using std::stoul;
+using std::strtod;
+using std::strtoul;
+using std::unique;
 
 // 自由函数与运算符重载（GMF 已含全部相关头；using 一个运算符名导入整个重载集）：
 // 2026-09-02 GMF 收敛后暴露的 kdxstd 洞——这些名字原先全靠各 TU 的 vulkan.hpp/glm/fmt
@@ -185,6 +260,8 @@ using std::operator|;
 // `operator<=>`，而它同样不随 BMI 传递 ⟹ 不导出时 std::less/std::sort 会报
 // “invalid operands to binary expression”（本机实测：array<long long,3> 的 sort）。
 using std::operator<=>;
+using std::operator<<;
+using std::operator>>;
 using std::operator<;
 using std::operator<=;
 using std::operator!=;
@@ -213,6 +290,39 @@ using std::streamoff;  // 2026-10-12 补（★0-b1）：meshlet_asset 读产物�
 using std::streamsize;  // 2026-12-16 补：CellMap doc 原子写文件 write 字节数用
 using std::ostream;
 using std::ofstream;
+// filesystem::path 的 operator<< 在 GMF 里调用 std::quoted → std::__detail::operator<<；
+// 名字不导出时 importer 实例化 path 输出（doctest 打印 path）只拿到声明，链接报
+// undefined reference（实测 test_rtgi_probe）。
+namespace __detail {
+using std::__detail::operator<<;
+using std::__detail::operator>>;
+}  // namespace __detail
+namespace filesystem {
+using std::filesystem::absolute;
+using std::filesystem::copy_file;
+using std::filesystem::copy_options;
+using std::filesystem::create_directories;
+using std::filesystem::current_path;
+using std::filesystem::directory_entry;
+using std::filesystem::directory_iterator;
+using std::filesystem::exists;
+using std::filesystem::file_size;
+using std::filesystem::file_time_type;
+using std::filesystem::is_directory;
+using std::filesystem::is_empty;
+using std::filesystem::is_regular_file;
+using std::filesystem::last_write_time;
+using std::filesystem::path;
+using std::filesystem::recursive_directory_iterator;
+using std::filesystem::relative;
+using std::filesystem::remove;
+using std::filesystem::remove_all;
+using std::filesystem::rename;
+using std::filesystem::temp_directory_path;
+// range-for over directory_iterator / recursive_directory_iterator 依赖这组自由函数/运算符
+using std::filesystem::begin;
+using std::filesystem::end;
+}  // namespace filesystem
 }  // namespace std
 
 // libstdc++ internals：std 容器迭代器实体（__normal_iterator）定义于 __gnu_cxx，
@@ -249,11 +359,21 @@ using std::ranges::contains;
 using std::ranges::copy_n;
 using std::ranges::count;
 using std::ranges::count_if;
+using std::ranges::distance;
+using std::ranges::equal;
 using std::ranges::find;
 using std::ranges::find_if;
 using std::ranges::for_each;
+using std::ranges::is_sorted;
+using std::ranges::max;
+using std::ranges::max_element;
+using std::ranges::min;
+using std::ranges::min_element;
+using std::ranges::none_of;
 using std::ranges::sort;
+using std::ranges::stable_sort;
 using std::ranges::transform;
+using std::ranges::unique;
 }  // namespace ranges
 }  // namespace std
 
@@ -265,9 +385,27 @@ using std::this_thread::get_id;  // S5b-3 单所有者守卫（一次 thread-id 
 using std::this_thread::yield;   // S5b-3 跨线程压力用例的队满退让
 }  // namespace this_thread
 namespace chrono {
+using std::chrono::duration;
+using std::chrono::duration_cast;
 using std::chrono::milliseconds;
 using std::chrono::nanoseconds;       // S5a trial 耗时读数（service 只量 CPU 时间）
+using std::chrono::seconds;
 using std::chrono::steady_clock;
-using std::chrono::duration_cast;
+using std::chrono::system_clock;
+// time_point / duration 的比较与算术运算符（time_point 成员/自由运算符不随 import 传递）
+using std::chrono::operator==;
+using std::chrono::operator<;
+using std::chrono::operator<=;
+using std::chrono::operator>;
+using std::chrono::operator>=;
+using std::chrono::operator<=>;
+using std::chrono::operator+;
+using std::chrono::operator-;
+using std::chrono::operator*;
+using std::chrono::operator/;
+using std::chrono::operator%;
 }  // namespace chrono
+inline namespace string_view_literals {
+using std::string_view_literals::operator""sv;
+}  // namespace string_view_literals
 }  // namespace std

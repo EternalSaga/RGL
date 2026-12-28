@@ -1,10 +1,11 @@
 module;
-#include <entt/entt.hpp>   // entt::registry（实例遍历）
-#include <glm/glm.hpp>     // glm::vec3 / vec4
-#include <fmt/format.h>    // 装配期拒绝消息
 module main:rtgi;
+import kdxentt;
+import kdxglm;
+import kdxfmt;
+import :contract_assets;
+import :contract_assets_ops;
 
-import main;  // 分区 impl 单元显式 import 主接口（clang 不给隐式）
 import kdxstd;
 import scene_context;  // MeshRef / MaterialRef / Transform / Light
 import scene_config;   // SceneConfig / SceneEntityDesc / rootTransformOf

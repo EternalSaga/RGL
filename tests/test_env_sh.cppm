@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>  // vec3 / normalize（面序契约用例的入出参形态）
 #include <cmath>        // std::pow / std::sqrt / std::acos（double 闭式期望；宏与自由函数不经 BMI 保证传递，GMF 自带）
 
 /**
@@ -46,6 +45,7 @@ module;
  *    G 抄 R ⟹ .y 非零红；alpha 参与 ⟹ 两臂不再逐位相同。实测读数见交付记录。
  */
 export module test_env_sh;
+import kdxglm;
 
 import kdxstd;
 import test_support;

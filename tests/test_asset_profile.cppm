@@ -1,9 +1,7 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>  // scene 段的三元表判据要直接写 glm::vec3（各库的 GMF include 不导出）
 #include <bit>         // std::bit_cast（逐位比较：恒等早退的判据是位形态不是数值）
 #include <cmath>       // std::signbit（−0.0f/0.0f 两枚形态的区分算子）
-#include <filesystem>  // 临时 lua 落盘（AGENTS.md GMF 例外清单成员）
 #include <fstream>
 #include <initializer_list>  // 花括号列表（modules 下不从 import 带进来——kdx-test-discipline §环境坑）
 #include <iterator>    // std::istreambuf_iterator（LogTailer 读日志增量；modules 不靠传递 include）
@@ -150,6 +148,7 @@ module;
 // `just test` 保证，test_scene_config 既有事实）。
 
 export module test_asset_profile;
+import kdxglm;
 
 import kdxstd;
 import asset_profile;

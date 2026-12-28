@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>
 export module gltf_tangent;
+import kdxglm;
 
 import kdxstd;
 

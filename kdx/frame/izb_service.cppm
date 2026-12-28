@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 export module izb_service;
+import kdxfmt;
 
 /**
  * izb_service —— IZB 数据层的**生命周期与图附件注册**（下一批渲染图收口第 2 刀，kdxframe）。

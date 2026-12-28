@@ -272,7 +272,11 @@ kdx_shader(rtgi_emissive_probe.comp RTGI_EMISSIVE_PROBE_SPV rtgi_probe_grid sh9)
 # + octDecode 法向解码单一来源）。
 # P2-H1 起再 + rtgi_hit_lighting（命中面出射辐亮度）+ lights（灯数组）+ sh9（它经 leaf 传递
 # import 的 π）：命中面的 L 不再是被命中实例的常数 baseColor，而是 albedo × 命中处入射光。
-kdx_shader(restir_init.comp RTGI_RESTIR_INIT_SPV rtgi_probe_grid rtgi_hemi rtgi_hit rtgi_hit_lighting lights sh9 restir_gi rtgi_units rtgi_volume_field scene rtgi_signal_grid material_class material_lobes material_transport material_surface wet_surface rtgi_hit_material point_light_model)
+kdx_shader_specialize(restir_init.comp RTGI_RESTIR_INIT_SPV RestirInitLightsFull restir_init.comp rtgi_probe_grid rtgi_hemi rtgi_hit rtgi_hit_lighting lights sh9 restir_gi rtgi_units rtgi_volume_field scene rtgi_signal_grid material_class material_lobes material_transport material_surface wet_surface rtgi_hit_material point_light_model)
+kdx_shader_specialize(restir_init.comp RTGI_RESTIR_INIT_NO_LIGHTS_SPV RestirInitLightsNone restir_init.comp_NO_DIRECT_LIGHTS rtgi_probe_grid rtgi_hemi rtgi_hit rtgi_hit_lighting lights sh9 restir_gi rtgi_units rtgi_volume_field scene rtgi_signal_grid material_class material_lobes material_transport material_surface wet_surface rtgi_hit_material point_light_model)
+# 无直接光 + 体场就绪且已含自发光（启动期 `RtgiTraceSlots` 两条事实同真）：同上再删 9 次独立
+# 自发光 3D 采样与未就绪 SH/灯回落支（行为闭式等价；选哪枚见 `selectRestirInitVariant`）。
+kdx_shader_specialize(restir_init.comp RTGI_RESTIR_INIT_NO_LIGHTS_FIELD_SPV RestirInitLightsNoneField restir_init.comp_NO_DIRECT_LIGHTS_FIELD rtgi_probe_grid rtgi_hemi rtgi_hit rtgi_hit_lighting lights sh9 restir_gi rtgi_units rtgi_volume_field scene rtgi_signal_grid material_class material_lobes material_transport material_surface wet_surface rtgi_hit_material point_light_model)
 # restir_resolve：final shading（radiance·weightSum）→ 既有的 rtgi_fixed / rtgi_fixed2。
 # 第 5 刀起 DEP 从一份变三份：scene（`worldFromDepth` 的 binding 22 头区 + octDecode 法向解码
 # 单一来源）与 rtgi_units（E→L 的唯一换算点 = π 的唯一出处）。理由 = 本 pass 现在还要做天空
@@ -579,6 +583,8 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/rt_gt_probe_math.cppm"   # GT 同探针 direct 的落盘头（KDXGTP1，32B）+ payload 编码 + 健康读数。纯算术零设备 ⟹ kdxbase（判据 = tests/test_rt_gt_probe.cppm；工具侧读入守卫 = tools/imgqa/gi_gt_probe_direct.cpp）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/rtgi_l1_normals.cppm"    # RTGI L1 的 10 个固定法向（±轴 + 四面体斜向）——**数值唯一出处**：引擎 `rt_gt:probe` 填 g_normals、工具 `rtgiL1Normals()` 薄包装、同探针 payload 的行序契约三处消费同一份。零设备 constexpr ⟹ kdxbase（判据 = tests/test_rtgi_l1_normals.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/rtgi_tlas_desc.cppm"  # 一枚 TLAS 实例的**输入描述**（objectSlot / assetId / 绝对空间 dmat4，三个字段，零设备零 Vulkan 零 entt ⟹ kdxbase）。为什么从 rt_assembly 搬出来：`frame_draw_list` 要把它装进逐帧绘制契约（RTGI 逐帧 refit，门 rtgi.dynamic_tlas），而那个模块的立身之本写在它自己文件头——「import 它即可表达契约，不必拖入整个 Renderer」；为一个纯值 struct 去 import 装配表 = 把 kdxvk + VmaRaii + vk_device + offgraph_sync + coordinate_rebase 塞进每个 import 绘制契约的 TU（含全部 tests/）。分层判据本身也站这边：它不需要 VkDevice 就能跑。rt_assembly 用 `export import` 重新导出，既有调用点零改动
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/blas_accounting.cppm"  # 启动期 BLAS 工作集对账（纯值零设备 ⟹ kdxbase）：重复几何分组、压缩前后字节汇总与 top-N；判据 = tests/test_blas_accounting.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/light_predicates.cppm"  # 灯数组纯值判据（isDirectHitLight / hitDirectLightsEmptyOf；kdxbase 零设备）：render_list 与 rtgi_bake 共用同一份「命中面直接光是否为空」口径，供 restir_init 无灯特化选 SPV
     "${CMAKE_CURRENT_SOURCE_DIR}/base/env_sh.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/env_sh_impl.cppm"  # env_sh 的实现分区（均匀多面体天空表的几何/分箱；接口瘦身，先例 rtgi_bake:impl）  # 债-141 工作包 1：env SH 投影纯数学（自 texture_pool 匿名 namespace 逐字搬出 ⟹ 单测可达；判据 = sRGB 口径同源 + faces/HDR 同尺度，tests/test_env_sh.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_context.cppm"
@@ -873,6 +879,7 @@ set(KDX_SCENE_MODULE_SOURCES
 
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/model_importer.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/model_importer_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/model_importer_blas.cppm"  # 索引化 BLAS 源上传分区 model_importer:blas（position-only + uint32 索引的共享 BDA 分块、源几何 hash、AssetTable 写回；从 :impl 按职责拆出，:impl 实测 572/500 代码行 + 认知复杂度 26；公开面零增长）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_scene.cppm"       # ECS ↔ 刚体世界胶水（启动注册 + F/G/R 输入 + 每帧步进/位姿回写）。需 entt/registry + camera，但不需 VkDevice ⟹ kdxscene（同 render_list 的「要场景上下文、不要设备」先例）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_scene_impl.cppm"  # 同上（实现分区单元）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_script.cppm"      # 刚体物理的脚本 system：lua_cpp embed::State 装载 Lua，on_start/on_frame 经 FFI 调批量 kernel（脚本只编排，不逐实体跨界）
@@ -1051,6 +1058,23 @@ set(KDX_EDITOR_MODULE_SOURCES
 set(KDX_APP_MODULE_SOURCES
     # ── 入口 —— 含 main()，**必须**留在可执行文件 ──
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_common.cppm"  # main 接口分片 main:contract_common（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_startup.cppm"  # main 接口分片 main:contract_startup（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_scene_io.cppm"  # main 接口分片 main:contract_scene_io（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_editor_session.cppm"  # main 接口分片 main:contract_editor_session（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_editor.cppm"  # main 接口分片 main:contract_editor（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_assets.cppm"  # main 接口分片 main:contract_assets（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_graph_types.cppm"  # main 接口分片 main:contract_graph_types（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_graph.cppm"  # main 接口分片 main:contract_graph（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_assets_ops.cppm"  # main 接口分片 main:contract_assets_ops（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_scene_ops.cppm"  # main 接口分片 main:contract_scene_ops（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_pipeline_setup.cppm"  # main 接口分片 main:contract_pipeline_setup（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_pass_registration.cppm"  # main 接口分片 main:contract_pass_registration（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_tlas_slots.cppm"  # main 接口分片 main:contract_tlas_slots（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_rtgi.cppm"  # main 接口分片 main:contract_rtgi（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_subsystems.cppm"  # main 接口分片 main:contract_subsystems（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_meshlet.cppm"  # main 接口分片 main:contract_meshlet（按用途拆分主接口；各分区按需 import，降低 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_render_backend.cppm"  # main 接口分片 main:contract_render_backend（按用途拆分主接口；各分区按需 import，降低 import 闭包）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_impl.cppm"  # 进程层（module main:impl）：持久层（实例/设备/交换链/Resources/GPU profiler）+ runEngine 外层循环；单个场景世界住 main:scene_world
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_world.cppm"  # 单个场景世界的一次装配 + 帧循环（module main:scene_world）：从原 main:impl 的 runEngine try 块按「进程活得久 vs 场景重建」这条生命周期缝整体搬出（声明序 = 析构序契约逐字保留）；返回即世界析构，换场/卸载的下一个动作才安全
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_tuning_contexts.cppm"  # 方案 A 拆分（main:scene_world 实测 500/500 贴线、加一行即 501）：配置 → registry 每帧调参 ctx 映射分区（wireTuningContexts）。缝 = 职责边界（值类型配置映射 vs 世界装配/帧循环；零 GPU 对象），函数体逐字搬移、消费同一纯函数 shouldExportEmissiveFixtureLights；先例 = main:rtgi_emissive 从 rtgi_boot 拆出守 500
@@ -1068,6 +1092,7 @@ set(KDX_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_graph.cppm"  # 渲染意图图分区（render_graph.lua 加载 + 六个装饰失败出口 + compileRenderGraph），自 main:impl 拆出（该文件已顶到 500 行代码上限，实测 499/500，且 main() 单函数顶到 120 行上限；判据 = 吃 RgGraphDesc / 吐 CompiledGraphResult 的一族，与"进程怎么活起来"无交集）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_graph.cppm"  # S4b-3b 两段图编译的终图阶段（早图 C1 / 终图 Renderer + 图像 slot 兼容核对），自 main:impl 拆出。缝 = 生命周期阶段 + 输入输出（只吃配置/能力/registry/服务/早图，吐终图或抛，不碰设备/窗口）；触发点 = main() 实测 120/120 代码行红线，按阶段拆不压行数
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_fsr.cppm"  # main:scene_fsr —— FSR 装配接线（生效判据 / 申报 / 抖动 / 时域互斥）。缝 = 职责边界：本分区只回答「FSR 这一路接不接」，与 main:scene 的「按依赖序装配对象」不同轴；触发 = 主接口拆片后 main_scene.cppm 涨到 503/500 代码行，按职责拆出而非压行数（2026-12-28）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_material_debug.cppm"  # main:material_debug 分区：A3d-1 材质标定 debug 视图的启动期装配（图事实→material_debug RT 双槽→MaterialDebugPass 登记）。拆的判据 = 职责边界（可受门关闭的 debug 片段装配 vs main:scene 后处理链/后端主干），并使 main_scene.cppm 回到 500 代码行红线内
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_vfx.cppm"  # main:vfx 分区：VFX 特性的一整段装配（运行时 + GPU 池 + vfx_sim/vfx_draw 节点体 + postRenderList 帧槽；门 = 终图里有 vfx_sim pass）。拆的判据 = 职责边界（装配 VFX 设备对象 vs main:scene 主干的后处理链/执行器装配），并使 main_scene.cppm 回到 500 代码行红线内
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_entities.cppm"  # scene.lua → 实体那一族（module main:scene_entities）：物理形状推断/刚体挂载/模型与预设 entity 注册/灯 entity 注册/脚本模板捕获，自 main:scene 拆出（G1 bloom 接线后实测 514 > 500 代码行）。缝 = 本单元回答"实体怎么进 registry"，main:scene 回答"渲染后端怎么拼起来"；入口 registerSceneEntities 的声明仍在主接口，纯搬移（非注释行多重集差 0）

@@ -1,8 +1,4 @@
 module;
-#include <fmt/format.h>
-#include <glm/glm.hpp>          // 重投影向量/角度数学
-#include <glm/gtc/packing.hpp>  // packHalf2x16（RGBA16F 半精度打包）
-#include <glm/gtc/type_ptr.hpp> // make_vec3
 /**
  * env_cube_reload —— 环境 cubemap 的 CPU 重投影共享实现 + P6 运行期 HDR 实时重载
  * （kdxscene）。从 `texture_pool.cppm` 按文件代码行红线（P6 加 reload 后 523 > 500）拆出：
@@ -11,6 +7,8 @@ module;
  * `reprojectEnvFacesRgba16F`（不抄第二份重投影）。
  */
 export module env_cube_reload;
+import kdxfmt;
+import kdxglm;
 
 import kdxstd;
 import env_sh;         // cubeFaceDir

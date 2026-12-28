@@ -1,12 +1,10 @@
 module;
 #include <doctest/doctest.h>
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
-#include <glm/gtc/constants.hpp>  // glm::pi（yaw 归一化的值域断言）
 #include <cmath>
-#include <filesystem>  // 临时 lua 落盘（AGENTS GMF 例外清单成员）
 #include <fstream>     // std::ofstream
 export module test_camera_follow;
+import kdxentt;
+import kdxglm;
 
 /**
  * 相机动作消费 + 跟随姿态契约（被测 = kdx/base/camera.cppm，纯 CPU 零设备）。

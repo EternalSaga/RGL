@@ -1,8 +1,7 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <filesystem>
 export module test_input_map;
+import kdxglm;
 
 /**
  * 动作映射契约（被测 = kdx/base/input_types.cppm + input_map.cppm，纯 CPU 零设备）。

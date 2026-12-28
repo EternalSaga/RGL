@@ -1,6 +1,4 @@
 module;
-#include <fmt/format.h>
-#include <filesystem>  // 最近项目文件父目录/项目目录绝对化（GMF 例外清单成员，同 main:cell_map）
 
 /**
  * main:shell_state —— 编辑器外壳的**非 wx 支撑状态**（module main:shell_state;）。
@@ -24,8 +22,12 @@ module;
  * 判据 = main:wx 的大厅交互 + 本项目现有的 project_model 单测（tests/test_project_model.cppm）。
  */
 module main:shell_state;
+import kdxfmt;
+import :contract_common;
+import :contract_startup;
+import :contract_editor_session;
+import :contract_editor;
 
-import main;
 import kdxstd;
 import editor_protocol;
 import kdxlogger;

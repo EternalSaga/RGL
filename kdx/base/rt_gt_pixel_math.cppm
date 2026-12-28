@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>  // glm::dvec3 / vec3（像素坐标的 double 域减法与法线解码）
 export module rt_gt_pixel_math;
+import kdxglm;
 
 /**
  * rt_gt_pixel_math —— GT 逐像素 direct 里**不碰设备**的那一段。

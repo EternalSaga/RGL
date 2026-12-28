@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 export module queue_family_manager;
+import kdxfmt;
 
 import kdxstd;
 import kdxvk;

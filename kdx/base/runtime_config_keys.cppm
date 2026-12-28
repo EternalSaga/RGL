@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 export module runtime_config:keys;
+import kdxfmt;
 
 import lua_config;
 

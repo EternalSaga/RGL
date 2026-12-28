@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module offgraph_contract:impl;
+import kdxfmt;
 
 import offgraph_contract;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

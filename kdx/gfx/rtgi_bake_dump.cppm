@@ -1,7 +1,7 @@
 module;
-#include <glm/glm.hpp>   // glm::dvec3（narrowPositions 的入参形态）
-#include <fmt/format.h>  // 文件名与汇总行拼装
 export module rtgi_bake:dump;
+import kdxglm;
+import kdxfmt;
 
 /**
  * rtgi_bake 的**产物落盘与可观测性分区**（接口分区，仅兄弟分区 `:impl` import；外部

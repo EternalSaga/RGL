@@ -13,8 +13,8 @@ module;
  * 键集 ↔ schema 的逐端点对拍由 tools/rpc_endpoints_live.py 承担，这里不抄第二份名单。
  */
 #include <doctest/doctest.h>
-#include <nlohmann/json.hpp>  // 协议 JSON（与被测模块同款第三方头）
 export module test_debug_rpc_graph;
+import kdxxjson;
 
 import kdxstd;
 import render_graph;

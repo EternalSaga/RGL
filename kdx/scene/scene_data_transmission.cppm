@@ -22,9 +22,9 @@
  * 写端 = `vkrenderer:scene_staging` 的整块 memcpy（按生成 struct）。
  */
 module;
-#include <glm/glm.hpp>  // glm::vec4（transmissionViewportOf 的返回类型；GMF 三方头白名单内）
 
 export module scene_data_transmission;
+import kdxglm;
 
 import kdxstd;
 import scene_forward_types_generated;  // TransmissionParamsBlock（区字节数的唯一来源）

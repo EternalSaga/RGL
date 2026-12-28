@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>
 export module meshlet_cull;
+import kdxglm;
 
 import kdxstd;
 import meshlet_asset;

@@ -1,8 +1,8 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 类型
-#include <glm/glm.hpp>      // glm::vec3 / uvec3
-#include <fmt/format.h>     // 失败消息与汇总行拼装
 module rtgi_specular_bake:impl;
+import kdxglm;
+import kdxfmt;
 
 /**
  * rtgi_specular_bake 的实现分区：资源编排、raw radiance → 盒式链 → GGX 预滤波 dispatch、

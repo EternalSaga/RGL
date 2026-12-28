@@ -12,8 +12,9 @@ module;
  * 所有构建里都存在；而且普通路径不 import wx。
  */
 module main:entry;
+import :contract_startup;
+import :contract_scene_io;
 
-import main;
 import kdxstd;
 
 namespace {

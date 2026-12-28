@@ -1,9 +1,9 @@
 module;
 #include <vk_mem_alloc.h>  // VMA C API（VmaRaii 只导出 C++ 包装，usage/flags 宏在这里）
 #include <vulkan/vulkan.h>  // VK_FALSE（#define 不随 import 走；kdxvk 文件头写明的例外，先例 VmaBuffer）
-#include <glm/glm.hpp>  // Impl::tlasWorldBySlot 的成员类型（import 不带的名字要自己 include，先例 render_list）
-#include <fmt/format.h>
 export module rt_assembly:core;
+import kdxglm;
+import kdxfmt;
 
 import rt_assembly;  // clang 不给 partition 单元隐式 import 主接口——必须显式
 import kdxstd;
@@ -48,6 +48,14 @@ struct BlasEntry {
 	uint32_t assetId = 0;
 	/** 本 AS 的背身字节（`getBuildSizes` 读数；compaction 判断压缩后是否更小的基准）。 */
 	vk::DeviceSize bytes = 0;
+	/** 压缩前构建尺寸（BLAS 对账：`buildBytes -> bytes` 的压缩基线；动态 BLAS 不参与）。 */
+	vk::DeviceSize buildBytes = 0;
+	/** 几何内容哈希（`BlasInput::geometryHash`；0 = 未知）。 */
+	uint64_t geometryHash = 0;
+	/** 三角形/顶点数与是否索引化（BLAS 对账日志用，不参与创建/遍历）。 */
+	uint32_t triangleCount = 0;
+	uint32_t vertexCount = 0;
+	bool indexed = false;
 };
 
 /**
@@ -423,6 +431,16 @@ struct RtAssembly::Impl {
 	uint64_t firstBuildNs = 0;
 	/** `submitBuilds()` 是否跑过（析构据此判断"录了却没提交"）。 */
 	bool submitAttempted = false;
+	/**
+	 * 静态 BLAS 复用：内容哈希 → `entries` 下标（`blasCanonicalByAsset` 记每条资产的规范资产号）。
+	 * 同一份完整顶点字节的多个资产共享一枚 BLAS（几何完全相同，材质/实例仍按各自 assetId 查）；
+	 * 压缩换新 AS 后由 `syncSharedBlasAddresses` 把新地址同步给全部别名。
+	 */
+	std::unordered_map<uint64_t, uint32_t> blasEntryByHash;
+	/** 下标 = 资产号；值 = 该资产实际引用的规范资产号（自己建 BLAS 的资产 = 自身）。 */
+	std::vector<uint32_t> blasCanonicalByAsset;
+	/** 启动期被复用掉（未新建 AS）的资产条数（只进日志）。 */
+	uint32_t sharedBlasCount = 0;
 
 	// ── 骨骼动画 C1：逐 objectSlot 的动态 BLAS（🔴 声明在 TLAS **之前** ⟹ 逆序析构时
 	// **先毁 TLAS、后毁它实例数组引用的动态 BLAS**，与 entries 那条同一条生命周期契约）。
@@ -600,6 +618,51 @@ struct RtAssembly::Impl {
 	}
 
 	/**
+	 * 静态几何复用检查（`buildBlas` 在真正分配/录制之前调用）。
+	 *
+	 * 判据 = 内容哈希非 0 且已有同哈希 BLAS，同时几何形态（三角形/顶点/索引化）逐项相同；
+	 * 命中时只把规范 BLAS 的设备地址写进本资产的地址槽，不建新 AS、不占新 backing/compaction。
+	 * 这不是"跳过校验"：输入已经过 `validateGeometry`，且共享只在完全同形的几何之间发生。
+	 * @return true = 已复用（调用方直接返回成功）；false = 需要新建 BLAS
+	 */
+	std::expected<bool, Error> tryShareStaticBlas(const BlasInput& input) {
+		if (input.geometryHash == 0u)
+			return false;
+		const auto found = blasEntryByHash.find(input.geometryHash);
+		if (found == blasEntryByHash.end())
+			return false;
+		const BlasEntry& canonical = entries[found->second];
+		const uint32_t triangles = (input.indexAddress != 0u ? input.indexCount
+			: input.vertexCount) / 3u;
+		if (canonical.triangleCount != triangles || canonical.vertexCount != input.vertexCount
+			|| canonical.indexed != (input.indexAddress != 0u))
+			return false;  // 哈希碰撞/不同形态：宁可多建一枚，也不共享错几何
+		if (input.assetId >= blasAddresses.size())
+			blasAddresses.resize(static_cast<size_t>(input.assetId) + 1u, 0);
+		if (blasAddresses[input.assetId] != 0u)
+			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+				"rtgi: 资产 {} 重复登记 BLAS 地址（已有 {:#x}）——buildSceneBlas 的 assetId 不再 1:1",
+				input.assetId, blasAddresses[input.assetId])});
+		const uint32_t canonicalAsset = canonical.assetId;
+		blasAddresses[input.assetId] = blasAddresses[canonicalAsset];
+		if (blasCanonicalByAsset.size() <= input.assetId)
+			blasCanonicalByAsset.resize(static_cast<size_t>(input.assetId) + 1u, 0);
+		blasCanonicalByAsset[input.assetId] = canonicalAsset;
+		++sharedBlasCount;
+		return true;
+	}
+
+	/** 压缩换新 AS 后把规范资产的新地址同步到所有复用别名（启动期一次，O(资产数)）。 */
+	void syncSharedBlasAddresses() {
+		for (uint32_t asset = 0; asset < blasCanonicalByAsset.size(); ++asset) {
+			const uint32_t canonical = blasCanonicalByAsset[asset];
+			if (canonical != asset && canonical < blasAddresses.size()
+				&& asset < blasAddresses.size())
+				blasAddresses[asset] = blasAddresses[canonical];
+		}
+	}
+
+	/**
 	 * 登记一枚 BLAS 的**设备地址**（下标 = `BlasInput::assetId`；TLAS 实例引用的就是它）。
 	 *
 	 * 🔴 同一个 assetId 登记两次 = 后一次覆盖前一次，而 TLAS 只会引用到后者：前那条几何**从射线世界
@@ -625,6 +688,9 @@ struct RtAssembly::Impl {
 			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
 				"rtgi: 资产 {} 的 BLAS 设备地址为 0（AS 地址入口没启用？）", assetId)});
 		blasAddresses[assetId] = address;
+		if (blasCanonicalByAsset.size() <= assetId)
+			blasCanonicalByAsset.resize(static_cast<size_t>(assetId) + 1u, 0);
+		blasCanonicalByAsset[assetId] = assetId;
 		return {};
 	}
 

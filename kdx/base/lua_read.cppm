@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>
 export module lua_read;
+import kdxglm;
 
 import kdxstd;
 import lua_config;

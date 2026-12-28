@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
 /**
  * physics_scene —— ECS 与刚体物理世界的**胶水层**（kdxscene）。
  *
@@ -30,6 +28,8 @@ module;
  * 判据 = `tests/test_frame_hooks.cppm`。
  */
 export module physics_scene;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import frame_time;  // FrameTime（stepsThisFrame = 本帧固定步数；T1b-1 调度搬进 sim_clock）

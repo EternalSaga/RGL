@@ -1,7 +1,4 @@
 module;
-#include <fmt/format.h>
-#include <glm/glm.hpp>             // vec 值类型（import 不传递）
-#include <glm/gtc/quaternion.hpp>  // glm::dquat
 
 /**
  * vfx_descriptor 的曲线/轨迹解析分区（`export module vfx_descriptor:curves;`）。
@@ -12,6 +9,8 @@ module;
  * :values 实测 551/500 代码行（护栏纪律：按职责拆，不压行数）。
  */
 export module vfx_descriptor:curves;
+import kdxfmt;
+import kdxglm;
 
 import vfx_descriptor;
 import :values;

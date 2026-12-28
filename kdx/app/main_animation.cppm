@@ -1,9 +1,8 @@
 module;
-#include <entt/entt.hpp>   // 启动预检遍历的 registry 视图
-#include <fmt/format.h>    // 抛错消息的点名拼接
 export module main:animation;
+import kdxentt;
+import kdxfmt;
 
-import main;  // clang 不给分区 impl 单元隐式 import 主接口——必须显式
 import kdxstd;
 import runtime_config;  // RuntimeConfig（签名类型；主接口的 import 不向分区传递可见性）
 import scene_config;    // SceneConfig（场景名，错误信息点名用）

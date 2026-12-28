@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>       // glm::mat4 / vec3（搭光空间体与候选中心；GMF 只放第三方头）
 #include <initializer_list>  // modules 坑：range-for 的花括号列表要真 STL 头（只 include doctest 不够）
 
 /**
@@ -66,6 +65,7 @@ module;
  * 判据**弱化**到仍在使用所有操作数、并给 ④ 补 `(void)`，先让它编得过，再问测试红不红。
  */
 export module test_shadow_proxy_emit;
+import kdxglm;
 
 import kdxstd;
 import render_list;   // collectShadowCasters / emitShadowCasters / ShadowCandidate / shadowTexelSize

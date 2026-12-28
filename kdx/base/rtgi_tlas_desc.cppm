@@ -1,7 +1,7 @@
 module;
 // GMF 只有 glm：本模块是**纯值**，零设备、零 Vulkan、零 entt。
-#include <glm/glm.hpp>
 export module rtgi_tlas_desc;
+import kdxglm;
 
 import kdxstd;
 

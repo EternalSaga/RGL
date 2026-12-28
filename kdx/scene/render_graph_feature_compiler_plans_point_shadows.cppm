@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 export module render_graph_feature_compiler:plans_point_shadows;
+import kdxfmt;
 
 import render_graph_feature_compiler;  // RgFeaturePlan（本分区导出 plan 声明）
 import :helpers;                       // deferredLightAnchor / featureRefusal / hasPass / hasAttachment

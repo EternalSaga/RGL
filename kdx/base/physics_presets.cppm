@@ -1,5 +1,4 @@
 module;
-#include <glm/glm.hpp>  // PhysicsShape::halfExtents 是 glm::vec3（GMF include，照 procedural_presets 惯例）
 /**
  * physics_presets —— 程序化预设 → **碰撞形状**（kdxbase，零设备、零 Jolt）。
  *
@@ -27,6 +26,7 @@ module;
  * 一族）。记录 → docs/物理模块化_plan.md §8。
  */
 export module physics_presets;
+import kdxglm;
 
 import kdxstd;
 import physics_types;               // PhysicsShape / PhysicsShapeKind（本模块的产物）

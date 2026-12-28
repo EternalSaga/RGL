@@ -1,8 +1,8 @@
 module;
 // GMF 归属判据（先例 = `rtgi_realtime:detail`）：本分区要 `fmt::format` 拼可归因的装配失败
 // 消息，接口 unit 与兄弟实现分区都不带 fmt。
-#include <fmt/format.h>
 export module rtgi_restir:detail;
+import kdxfmt;
 
 /**
  * `rtgi_restir` 的**跨 pass 共享装配 helper**（接口分区；主接口不 re-export ⟹ 公开面零增长）。

@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>  // 顶点算术（GMF include，同 aa_target / procedural_geometry 惯例；kdxstd 不带 glm）
 module procedural_model:impl;
+import kdxglm;
 
 import procedural_model;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

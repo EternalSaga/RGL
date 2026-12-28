@@ -1,6 +1,4 @@
 module;
-#include <filesystem>  // 同目录 tmp + rename 原子落盘（GMF 例外清单成员）
-#include <fmt/format.h>
 /**
  * mesh_cell_map_doc —— 网格编辑器 doc 的磁盘出口与内容摘要（kdxgame，纯 CPU、零设备）。
  *
@@ -24,6 +22,7 @@ module;
  * 判据 = tests/test_mesh_cell_map_doc.cppm（FNV 公开向量 / 原子写 / 失败可归因 / 重读往返）。
  */
 export module mesh_cell_map_doc;
+import kdxfmt;
 
 import kdxstd;
 import vkerror;

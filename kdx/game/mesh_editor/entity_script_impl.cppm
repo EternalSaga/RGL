@@ -1,7 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <fmt/format.h>
-#include <glm/glm.hpp>
 /**
  * entity_script 的实现分区（module entity_script:impl;）。
  *
@@ -15,6 +12,9 @@ module;
  * 把 portal 填进 mailbox」。**不允许出现任何玩法判断**（射程、优先级、开合状态机都在 Lua）。
  */
 module entity_script:impl;
+import kdxentt;
+import kdxfmt;
+import kdxglm;
 
 import entity_script;   // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

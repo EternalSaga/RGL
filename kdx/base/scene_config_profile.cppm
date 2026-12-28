@@ -1,7 +1,4 @@
 module;
-#include <glm/glm.hpp>
-#include <fmt/format.h>
-#include <filesystem>  // loadAndApplySceneProfile 拼 configDir/scenes/<name>.lua（GMF 例外清单成员）
 /**
  * scene_config_profile —— 场景档（`configs/scenes/<name>.lua`）的解析与合并（kdxbase，零设备）。
  *
@@ -25,6 +22,8 @@ module;
  * 这是 plan §3.5 点名的「这条时序里最容易写错的一格」。
  */
 export module scene_config_profile;
+import kdxglm;
+import kdxfmt;
 
 import scene_config;              // SceneEntityDesc / SceneConfig / CameraPoseOverride
 import scene_config_entity;       // parseEntityItem（entities 单条目解析，复用而非复制）

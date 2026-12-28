@@ -1,8 +1,5 @@
 module;
 #include <doctest/doctest.h>            // doctest::Approx / TEST_CASE
-#include <entt/entt.hpp>                // entt 非模块化（引擎侧同款 GMF include）
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp> // 哨兵铺值 + 闭式期望
 #include <initializer_list>             // modules 环境坑：initializer_list 不随 import 带进来
 #include <limits>                       // quiet_NaN（非有限尺寸反向用例）
 /**
@@ -57,6 +54,8 @@ module;
  * 哨兵 y=123、scale=2.0 先铺并回读自证，保证「apply 从未生效」不可能让失败用例绿。
  */
 export module test_mesh_cell_apply;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import mesh_cell_map;      // CellMap / Placement / makeCellMap / footprintOf

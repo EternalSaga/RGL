@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * mesh_cell_map_io 的规范化写出分区（`module mesh_cell_map_io:write;`）：
  * CellMap → `lua.data` 纯数据值树 → 规范化 Lua 源码文本。
@@ -11,6 +10,7 @@ module;
  * 判据 = tests/test_mesh_cell_map_io.cppm（规范字节、double 向量、拒绝分支）。
  */
 module mesh_cell_map_io:write;
+import kdxfmt;
 
 import mesh_cell_map_io;
 import kdxstd;

@@ -37,13 +37,11 @@ module;
  *    绝对原点」那条闭式（它按定义算 W_t，顺序错则期望不匹配）+ 交付报告的如实记账。
  */
 #include <doctest/doctest.h>
-#include <entt/entt.hpp>  // entt 非模块化（main 同款 GMF include）
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_inverse.hpp>
-#include <glm/gtc/matrix_transform.hpp>
 #include <initializer_list>
 
 export module test_taa_cross_frame;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import frame_time;   // FrameTime（taaSystem 新签名：相位从 ft.frameId 取）

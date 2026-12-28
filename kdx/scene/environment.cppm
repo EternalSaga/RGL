@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>  // irradianceSH（std::array<glm::vec4, 9>）
 export module environment;
+import kdxglm;
 
 import kdxstd;
 import kdxvk;

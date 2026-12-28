@@ -1,9 +1,9 @@
 module;
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_events.h>
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>  // glm::vec2（Pointer 的逻辑点/像素点）
 export module ecs:frame_input;
+import kdxentt;
+import kdxglm;
 
 /**
  * ecs:frame_input —— 帧首的「外部世界 → registry」边界翻译（本刀自 :impl 拆出）

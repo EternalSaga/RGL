@@ -1,5 +1,4 @@
 module;
-#include <entt/entt.hpp>  // registry context（ensureFrameHooks 存取 FrameHooks）
 /**
  * frame_hooks —— 帧内两个**通用**扩展槽 + 帧相顺序的唯一真相源（kdxbase：零设备、零物理）。
  *
@@ -28,6 +27,7 @@ module;
  * 等第二个模块（音频/动画）真的需要时再抽象。
  */
 export module frame_hooks;
+import kdxentt;
 
 import kdxstd;
 import frame_time;  // FrameTime（postCamera 钩子收本帧步号/步数，不再收裸 dt）

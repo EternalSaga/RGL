@@ -6,7 +6,6 @@ module;
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #endif
-#include <fmt/format.h>
 /**
  * editor_param_panel —— 渲染参数页的 **wx 弹出窗口组**（kdxeditor：`game/editor` 编辑器 UI）。
  *
@@ -20,6 +19,7 @@ module;
  * 关闭只是隐藏并记住用户选择，不销毁控件（避免值/焦点丢失）。
  */
 export module editor_param_panel;
+import kdxfmt;
 
 import kdxstd;
 import param_bridge;  // 快照 / 写请求（唯一跨线程面）

@@ -1,7 +1,4 @@
 module;
-#include <entt/entt.hpp>  // registry 引用成员（main 各分区同款 GMF include）
-#include <fmt/format.h>
-#include <glm/glm.hpp>    // cursorPixel / 足迹中心
 /**
  * main:cell_map_ui —— CellMap 编辑器的**交互驱动**（模块 main 的分区实现单元）。
  *
@@ -29,8 +26,10 @@ module;
  * P2b-2c 删除）。视图快照的形状（9 行数组逐元素写，C 数组不可赋值）照旧。
  */
 export module main:cell_map_ui;
+import kdxentt;
+import kdxfmt;
+import kdxglm;
 
-import main;
 import kdxstd;
 import ecs;                  // RenderExtent
 import editor_channel;      // EditorChannel / DocSnapshot / ViewSnapshot

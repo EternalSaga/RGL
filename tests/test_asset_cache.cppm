@@ -1,8 +1,6 @@
 module;
 #include <doctest/doctest.h>  // doctest 宏声明（实现见 test_main.cppm）
 #include <cstdint>
-#include <filesystem>         // 判据要真的截断/改头/删文件（GMF 例外清单成员）
-#include <glm/glm.hpp>        // EnvCacheData::sh（std::array<glm::vec4, 9>，主接口 GMF 不随 import 传播）
 #include <initializer_list>   // modules 环境坑：花括号初始化需要真 STL 头，只 include doctest 不够
 #include <cstring>              // memcpy（判据侧自己拼 BC 头部字节）
 
@@ -89,6 +87,7 @@ module;
  * 下一条用例的"未命中"就变成"命中一个坏东西"，用例之间会互相掩护。
  */
 export module test_asset_cache;
+import kdxglm;
 
 import kdxstd;
 import image_codec;    // DecodedImage —— 缓存的载荷类型

@@ -1,8 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <initializer_list>  // modules 下不从 import 带进来
-#include <entt/entt.hpp>     // entt 非模块化（被测模块同款 GMF include）
-#include <glm/glm.hpp>
 /**
  * test_sim_hash —— sim_hash 摘要的**无设备判据**（确定性 T1b-2a）。
  *
@@ -26,6 +24,8 @@ module;
  * 格式 / 相机用例：hex 编错位数 / 大写 → 格式用例红；把 Camera 塞进摘要 → 相机用例红。
  */
 export module test_sim_hash;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import sim_hash;          // SimHashDetail / simStateHashU64 / simStateHash

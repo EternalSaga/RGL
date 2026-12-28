@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module vk_resources:vfx;
+import kdxfmt;
 
 /**
  * vk_resources 的 **VFX 粒子池持久槽** 分区（`module vk_resources:vfx;`）。

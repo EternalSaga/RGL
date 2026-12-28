@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fmt/format.h>          // 拼 Lua 字面量（GMF 头，不随 import 带进来）
 #include <initializer_list>      // modules 环境坑：initializer_list 不随 import 带进来
 #include <limits>                // numeric_limits（极值/NaN 测试向量）
 /**
@@ -39,6 +38,7 @@ module;
  * 不是性能指标）。
  */
 export module test_mesh_cell_map_io;
+import kdxfmt;
 
 import kdxstd;
 import lua_config;

@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module diagnostics:material_debug;
+import kdxfmt;
 
 import diagnostics;  // 分区必须显式 import 主接口（枚举/配置/键轨迹声明）
 import kdxstd;

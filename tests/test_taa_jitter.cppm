@@ -1,8 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // glm::perspective（被测函数就是给它加列平移）/ glm::lookAt
-#include <glm/gtc/matrix_inverse.hpp>    // glm::inverse（批 13.5 用例复刻 shader 的 worldFromDepth）
 #include <algorithm>  // std::max（initializer_list 版）/ std::abs
 #include <cmath>
 #include <limits>  // std::numeric_limits<float>::epsilon（两份 Halton 精度关系的界）
@@ -29,6 +26,7 @@ module;
  *  均值/值域两条断言会**恰好全绿**（恒 0 满足 |x|<0.5 且 mean=0），这两条堵的就是这个洞。
  */
 export module test_taa_jitter;
+import kdxglm;
 
 import kdxstd;
 import taa_jitter;

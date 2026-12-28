@@ -35,7 +35,6 @@ module;
 #include <doctest/doctest.h>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
 #include <fstream>
-#include <filesystem>
 #include <string>
 #include <string_view>
 

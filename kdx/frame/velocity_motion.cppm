@@ -1,7 +1,7 @@
 module;
-#include <glm/glm.hpp>
-#include <entt/entt.hpp>
 export module velocity_motion;
+import kdxglm;
+import kdxentt;
 
 import kdxstd;
 import scene_context;  // Transform / MeshRef（absolute 世界矩阵的真相源）

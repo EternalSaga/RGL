@@ -1,5 +1,4 @@
 module;
-#include <entt/entt.hpp>  // 分区导出签名与 hook 体都吃 registry（entt 非模块化，main 各分区同款 GMF include）
 /**
  * main:cell_map_camera —— CellMap 编辑器的**相机输入控制权**分区（模块 main 的分区实现单元）。
  *
@@ -16,8 +15,9 @@ module;
  * 拆的直接触发 = `main:cell_map.cppm` 加 hook 后实测 505/500 代码行（护栏红线按职责拆）。
  */
 export module main:cell_map_camera;
+import kdxentt;
+import :contract_startup;
 
-import main;
 import kdxstd;
 import camera;       // Camera / CameraControlHook / FollowRigActionGate / applyCameraActions
 import editor_ticket;  // EditorOp / EditorResult（F1 机位回执）

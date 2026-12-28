@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <filesystem>  // 临时 playground.lua（GMF 例外清单成员）
 #include <initializer_list>
 #include <string>
 #include <string_view>

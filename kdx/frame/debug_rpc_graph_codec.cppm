@@ -1,6 +1,6 @@
 module;
-#include <nlohmann/json.hpp>  // 协议 JSON（第三方头，不受 GMF STL 白名单约束）
 export module debug_rpc_graph_codec;
+import kdxxjson;
 
 import kdxstd;
 import render_graph_features;  // RgGraphState / RgParamValue / RgResolutionOverride
@@ -205,7 +205,7 @@ std::expected<std::vector<RgResolutionOverride>, std::string> decodeOverrides(
 
 /** baseRevision：非负整数且落在 uint32_t 内。 */
 std::expected<uint32_t, std::string> decodeRevision(const nlohmann::json& node) {
-	if (!node.is_number_unsigned() || node.get<uint64_t>() > UINT32_MAX)
+	if (!node.is_number_unsigned() || node.get<uint64_t>() > std::numeric_limits<uint32_t>::max())
 		return std::unexpected("baseRevision 必须是 uint32 非负整数");
 	return static_cast<uint32_t>(node.get<uint64_t>());
 }

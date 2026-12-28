@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>  // glm 值类型（kdxstd 不导出 glm ⟹ 与其它 kdxbase 模块同形，GMF 直接进）
 export module material_lobes;
+import kdxglm;
 
 import kdxstd;
 

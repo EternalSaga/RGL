@@ -1,9 +1,7 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/matrix_inverse.hpp>  // screenRay 的 (proj·view)^{-1}
 export module camera;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import kdxlogger;

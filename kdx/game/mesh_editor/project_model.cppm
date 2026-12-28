@@ -1,6 +1,4 @@
 module;
-#include <fmt/format.h>
-#include <filesystem>  // 项目目录/场景目录扫描（GMF 例外清单成员，同 scene_config_profile）
 /**
  * project_model —— 通用「项目模型 + 项目清单解析 + 隐式项目推断」（kdxgame，纯 CPU、零设备）。
  *
@@ -31,6 +29,7 @@ module;
  * 判据 = tests/test_project_model.cppm。
  */
 export module project_model;
+import kdxfmt;
 
 import kdxstd;
 import vkerror;

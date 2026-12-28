@@ -1,8 +1,8 @@
 module;
 
-#include <nlohmann/json.hpp>
 
 export module validator;
+import kdxxjson;
 
 import kdxstd;
 import kdxlogger;

@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module evssm_shadow:impl;
+import kdxfmt;
 
 import evssm_shadow;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import offgraph_sync;  // 批次 B1b：RgSyncEdgeId / emit（import 不传递，接口里的不算）

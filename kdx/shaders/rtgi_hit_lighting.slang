@@ -135,3 +135,11 @@ float3 rtgiHitRadiance<V : IRtgiLightVisibility>(float3 diffuseBase, float3 hitN
     }
     return diffuseBase * (E / kSh9Pi + ambient);
 }
+
+/// 「命中面直接光灯数组无有效非灯具灯」时的闭式（`reservedGi0.z >= 0.5` 且数组非空）：
+/// 逐灯循环与遮挡射线贡献严格为 0，只剩调用方给的环境辐照度与 ambient。与 `rtgiHitRadiance`
+/// 的收尾式逐字同形；供 `restir_init` 的编译期无灯特化使用（不读灯数组、不实例化可见度射线）。
+float3 rtgiHitRadianceNoDirectLights(float3 diffuseBase, float3 ambient, float3 envIrradiance)
+{
+    return diffuseBase * (envIrradiance / kSh9Pi + ambient);
+}

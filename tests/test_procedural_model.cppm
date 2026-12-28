@@ -65,7 +65,6 @@ module;
  *   ⟹ 拿到的是越界读而不是判据红，**变异不许引入越界读**，改成"排序后展开"才是想打的那个性。
  */
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <bit>            // std::bit_cast（逐 float 位比较）
 #include <cmath>
 #include <cstdint>
@@ -74,6 +73,7 @@ module;
 #include <vector>
 
 export module test_procedural_model;
+import kdxglm;
 
 import kdxstd;
 import test_support;          // Lcg（确定性采样器，种子写死）

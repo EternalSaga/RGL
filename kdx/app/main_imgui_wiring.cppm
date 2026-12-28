@@ -1,5 +1,4 @@
 module;
-#include <entt/entt.hpp>
 /**
  * main:imgui_wiring —— 编辑器 ImGui 层的**装配分区**（module main:imgui_wiring;）：
  * `wireImGuiLayer` = 两段挂载（InputFilter.consume / Renderer 帧末钩子）+ 编辑器叠加层
@@ -15,8 +14,10 @@ module;
  * 初始化宿主并注册 `editor::imgui::makeOverlayDraw`（三向箭头/辅助线）。
  */
 export module main:imgui_wiring;
+import kdxentt;
+import :contract_startup;
+import :contract_render_backend;
 
-import main;  // PreWindow / StartupConfigs / EngineLaunchOptions（clang 不给 partition 隐式 import 主接口）
 import kdxstd;
 import kdxvk;            // vk::raii::CommandBuffer / vk::Extent2D / vk::ImageView（帧末钩子形参）
 import vulkan_window;  // SDLWindow（init 的解引用实参）

@@ -83,9 +83,9 @@ module;
 #include <cstddef>
 #include <cstring>
 #include <vector>
-#include <glm/glm.hpp>
 
 export module test_rtgi_params;
+import kdxglm;
 
 import kdxstd;
 import render_list;      // fillRtgiParams（可测接缝）

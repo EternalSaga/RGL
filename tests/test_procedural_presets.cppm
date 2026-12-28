@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <cmath>
 #include <bit>
 
@@ -114,6 +113,7 @@ module;
  *   （`mv` 会保留备份自己的旧 mtime ⟹ ninja 判定无需重编，是"回滚了仍红"的经典假红）。
  */
 export module test_procedural_presets;
+import kdxglm;
 
 import kdxstd;
 import test_support;

@@ -149,8 +149,6 @@ module;
  *    硬界」+「测 3 落点硬界」两条覆盖，别把这条读成「1e6 没验」。
  */
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // glm::lookAt / ortho / perspective / radians
 #include <algorithm>                     // std::sort / std::unique / std::distance
 #include <cmath>                         // std::round / std::abs / std::isfinite / std::frexp
 #include <cstring>                       // memcmp（「逐位」按字面判）
@@ -158,6 +156,7 @@ module;
 #include <utility>                       // std::pair（姿态扰动表）
 
 export module test_shadow_texel_absolute;
+import kdxglm;
 
 import kdxstd;
 import test_support;       // testing::Lcg / expectNear

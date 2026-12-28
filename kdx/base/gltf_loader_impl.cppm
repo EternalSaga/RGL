@@ -6,13 +6,10 @@ module;
 #define TINYGLTF_NO_STB_IMAGE
 #define TINYGLTF_NO_STB_IMAGE_WRITE
 #include <tiny_gltf.h>
-#include <fmt/format.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // node TRS 合成：translate/scale
-#include <glm/gtc/quaternion.hpp>        // node.rotation（xyzw）→ mat4_cast
-#include <glm/gtc/type_ptr.hpp>          // node.matrix（列主序）→ make_mat4
 #include <ranges>                        // std::views（AGENTS 例外：namespace alias 不可 re-export）
 module gltf_loader:impl;
+import kdxfmt;
+import kdxglm;
 
 import gltf_loader;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import gltf_animation;  // accessor 流定位 / node TRS / skin+animation 解码（同 kdxbase 叶子）
@@ -246,10 +243,8 @@ static std::string readVertexAttributes(const tinygltf::Model& gltf, int meshInd
 	// 三者共用同一条 "缺键不算错 / 键在数据畸形即整体失败" 判据（readOptionalAttribute）。
 	if (const auto e = readOptionalAttribute(gltf, accessorOf("NORMAL"), 3, "NORMAL",
 		meshIndex, nrm, hasNormal)) return *e;
-	if (const auto e = readOptionalAttribute(gltf, accessorOf("TEXCOORD_0"), 2, "TEXCOORD_0",
-		meshIndex, uv, hasUv)) return *e;
-	if (const auto e = readOptionalTangent(gltf, accessorOf("TANGENT"), meshIndex, tan, tanW,
-		hasTangent)) return *e;
+	if (const auto e = readOptionalAttribute(gltf, accessorOf("TEXCOORD_0"), 2, "TEXCOORD_0", meshIndex, uv, hasUv)) return *e;
+	if (const auto e = readOptionalTangent(gltf, accessorOf("TANGENT"), meshIndex, tan, tanW, hasTangent)) return *e;
 	const uint32_t vertexCount = static_cast<uint32_t>(pos.size() / 3);
 	if ((hasNormal && vertexCount != nrm.size() / 3) ||
 		(hasUv && vertexCount != uv.size() / 2) ||
@@ -407,6 +402,9 @@ static std::string expandPrimitive(const tinygltf::Model& gltf, const std::strin
 	if (const std::string idxErr = resolvePrimitiveIndices(gltf, meshIndex, prim, vertexCount, indices); !idxErr.empty())
 		return idxErr;
 	const std::vector<glm::vec3> srcPos = toVec3(pos);
+	// 光追索引化 BLAS 的源几何：仅当原始顶点比去索引展开少时保留（否则索引 buffer 只是白加）。
+	// 顺序与去索引展开完全同源（indices 逐三展开），doubleSided 背面副本只进 vertices、不进这里。
+	if (srcPos.size() < indices.size()) { out.blasPositions = srcPos; out.blasIndices = indices; }
 	ensureSourceNormals(path, meshIndex, primIndex, srcPos, indices, nrm, hasNormal);
 	// 切线：烘焙属性逐位原样；缺失按 UV 累加（退化才 Frisvad）。
 	const std::vector<glm::vec3> tangents = resolveSourceTangents(path, meshIndex, primIndex,
@@ -440,6 +438,8 @@ static void duplicateForDoubleSided(GltfPrimitive& prim) {
 	const size_t tris = prim.vertices.size() / 3;
 	if (tris == 0)
 		return;
+	// BLAS 只取前 tris 个原始三角形（背面副本对 ray query 是纯膨胀，见 GltfPrimitive::frontTriangleCount）。
+	prim.frontTriangleCount = static_cast<uint32_t>(tris);
 	// 蒙皮平行数组必须与 vertices 保持等长同序（背面副本继承源顶点的关节/权重）。
 	if (!prim.joints.empty()) {
 		prim.joints.reserve(prim.joints.size() + tris * 3);

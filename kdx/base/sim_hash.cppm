@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>   // registry（只读；与 scene_context / physics_scene_types 同款 GMF include）
-#include <glm/glm.hpp>     // glm::dmat4 / dvec3 / vec3 的逐分量读取
 
 /**
  * sim_hash —— 当前模拟状态的**可复现摘要**（确定性议题 T1b-2a，kdxbase 零设备纯读）。
@@ -56,6 +54,8 @@ module;
  * M5 删 `range` / `ambient` 哈希 → 两条新灯用例红。
  */
 export module sim_hash;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import scene_context;  // Transform / MeshRef / Light / SceneSpin / SceneAnimation / SceneLightClock

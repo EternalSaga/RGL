@@ -1,8 +1,7 @@
 module;
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <entt/entt.hpp>
 export module rigid_motion;
+import kdxglm;
+import kdxentt;
 
 import kdxstd;
 import scene_context;  // Transform / RigidMotion

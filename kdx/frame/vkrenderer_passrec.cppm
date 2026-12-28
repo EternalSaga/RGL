@@ -1,11 +1,10 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 句柄类型；kdxvk 不含
 #include <vk_mem_alloc.h>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/glm.hpp>
 #include <ranges>
-#include <fmt/format.h>
 module vk_renderer:passrec;
+import kdxglm;
+import kdxfmt;
 
 import vk_renderer;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

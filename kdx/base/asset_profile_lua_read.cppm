@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * asset_profile:lua_read —— sidecar 装载器的**通用 Lua 值读取层**（自 :impl 拆出，纯搬移）。
  *
@@ -24,6 +23,7 @@ module;
  * 模块外消费者一个都看不见（不是 export）。
  */
 module asset_profile:lua_read;
+import kdxfmt;
 
 import asset_profile;  // 分区必须显式 import 主接口（clang 不给隐式；同 :impl 先例）
 import kdxstd;

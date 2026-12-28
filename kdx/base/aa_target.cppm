@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>  // 顶点算术（GMF include，同 scene_context 惯例；kdxstd 不带 glm）
 export module aa_target;
+import kdxglm;
 
 import kdxstd;
 import gltf_loader;               // GltfModel / GltfPrimitive / BoundingSphere

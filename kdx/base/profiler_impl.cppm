@@ -3,10 +3,8 @@
 // dump = 聚合 → Perfetto trace + stats JSON + kdxlogger 摘要三件套（§报告设计）。
 // 单线程假设：帧循环全在主线程；9.2 GPU 时间戳 / 9.3 present 记录经 profilerPush 同线程回填。
 module;
-#include <fmt/format.h>
-#include <chrono>            // steady_clock 帧计时 + system_clock dump 命名（GMF 例外清单成员）
-#include <filesystem>        // profiles/ 目录创建（GMF 例外清单成员）
 module profiler:impl;
+import kdxfmt;
 
 import profiler;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

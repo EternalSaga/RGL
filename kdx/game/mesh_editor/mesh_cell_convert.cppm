@@ -1,7 +1,4 @@
 module;
-#include <glm/glm.hpp>
-#include <glm/gtc/constants.hpp>
-#include <fmt/format.h>
 /**
  * mesh_cell_convert —— 场景实体（装配期已摆好的 model entity）→ CellMap Placement 的纯换算
  * （kdxgame，纯 CPU、零 ECS、零文件 IO）。
@@ -19,6 +16,8 @@ module;
  *  - 偏差超阈值给 warnings + significantSnap（编辑器预览要求确认）。
  */
 export module mesh_cell_convert;
+import kdxglm;
+import kdxfmt;
 
 import kdxstd;
 import mesh_cell_map;

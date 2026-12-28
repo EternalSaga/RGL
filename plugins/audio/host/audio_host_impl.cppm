@@ -5,8 +5,6 @@ module;
 #include <dlfcn.h>
 #endif
 #include <cstring>
-#include <fmt/format.h>
-#include <glm/glm.hpp>
 #include <map>
 #include <string>
 #include <string_view>
@@ -16,6 +14,8 @@ module;
  * Windows LoadLibrary）、ABI 握手、clip 编号/事件路由与后端调用。
  */
 module audio_host:impl;
+import kdxfmt;
+import kdxglm;
 
 import audio_host;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

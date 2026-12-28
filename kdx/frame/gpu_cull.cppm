@@ -1,4 +1,5 @@
 module;
+#include <stddef.h>  // offsetof 宏（不经 import 传递）
 #include <vulkan/vulkan.h>  // C 句柄/地址类型（VkBuffer/VkDeviceAddress 访问器返回）；offsetof 经其 stddef.h 提供
 export module gpu_cull;
 

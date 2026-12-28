@@ -1,7 +1,4 @@
 module;
-#include <fmt/format.h>  // 错误消息拼装（kdxstd 不带 fmt；先例 = audio_config_impl）
-#include <glm/glm.hpp>             // vec 值类型（import 不传递，本 TU 用就得自己 include）
-#include <glm/gtc/quaternion.hpp>  // glm::dquat
 
 /**
  * vfx_descriptor 的值解析分区（`export module vfx_descriptor:values;`）。
@@ -16,6 +13,8 @@ module;
  * 兄弟分区以 `import :values;` 复用（先例 = rt_assembly:core 的共享内核分区）。
  */
 export module vfx_descriptor:values;
+import kdxfmt;
+import kdxglm;
 
 import vfx_descriptor;
 import kdxstd;

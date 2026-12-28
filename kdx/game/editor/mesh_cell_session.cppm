@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * mesh_cell_session —— CellMap 的会话层：doc 权威 + 撤销栈 + 发布序号（kdxeditor，纯 CPU）。
  *
@@ -35,6 +34,7 @@ module;
  * 判据 = tests/test_mesh_cell_session.cppm。
  */
 export module mesh_cell_session;
+import kdxfmt;
 
 import kdxstd;
 import vkerror;               // Error（saveToFile 失败归因）

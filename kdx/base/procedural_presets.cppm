@@ -1,5 +1,4 @@
 module;
-#include <glm/glm.hpp>  // 外观是 glm::vec4（GMF include，同 aa_target 惯例；kdxstd 不带 glm）
 /**
  * procedural_presets —— 程序化场景的**预设清单**：类型名 / 去重键 / 几何 / 外观四样住一处
  *（**纯 CPU、零设备、确定性**，kdxbase）。
@@ -64,6 +63,7 @@ module;
  * 见数据档文件头「这不是运行期配置」）。
  */
 export module procedural_presets;
+import kdxglm;
 
 import kdxstd;
 import procedural_preset_data;  // 刀 4b-0：参数本体（数据档装载 + 值域 + 可用性判据）

@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>
 export module evssm_shadow;
+import kdxglm;
 
 import kdxstd;
 import kdxvk;

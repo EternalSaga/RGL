@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>  // diagnoseUploadableModel 的可归因消息（GMF include，同 asset_profile 惯例）
 /**
  * procedural_model —— 把 `ProceduralMesh` 转成引擎模型路吃的一份 `GltfModel`
  *（**纯 CPU、零设备、确定性**，kdxbase）。
@@ -56,6 +55,7 @@ module;
  * 把"确定性"从纪律变成结构。两种球心都是保守界（半径 = 到最远点的距离，宁可大不可小）。
  */
 export module procedural_model;
+import kdxfmt;
 
 import kdxstd;
 import procedural_geometry;   // ProceduralMesh（输入形态：分离属性数组 + 全局索引）

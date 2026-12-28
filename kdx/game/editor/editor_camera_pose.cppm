@@ -1,8 +1,8 @@
 module;
-#include <fmt/format.h>
-#include <glm/glm.hpp>
 
 export module editor_camera_pose;
+import kdxfmt;
+import kdxglm;
 
 import kdxstd;
 import editor_ticket;

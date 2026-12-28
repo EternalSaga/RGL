@@ -1,8 +1,8 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（kdxvk 不含宏；描述符写入走 raii 成员函数）
 #include <vk_mem_alloc.h>   // VmaAllocationCreateInfo / vmaFlushAllocation
-#include <fmt/format.h>     // 失败消息与汇总行拼装
 module vk_resources:rtgi_surface;
+import kdxfmt;
 
 /**
  * vk_resources 的 **RTGI 表面探针消费端分区**（`module vk_resources:rtgi_surface;`，阶段 3）。

@@ -108,6 +108,10 @@ ZERO_ENTT_MODULES = {
     "gpu_canary", "runtime_config", "camera_config", "scene_config",
     "image_codec", "profiler", "gpu_profiler", "present_timing",
 }
+# 主接口已拆成接口分片（main.cppm → main:contract_*）的模块：这些模块的分区按需
+# import 具体分片，不再 `import 主接口;`（那会把整份分片闭包重新拉回来）。
+# §1.2 规则对它们不强制 `import 主接口`（是否缺声明由编译器兜底）；其它模块照旧要求显式。
+SPLIT_INTERFACE_MODULES = {"main"}
 # AGENTS.md 点名的假边：配置模块不依赖执行模块；ecs 不依赖截图落盘出口（出图由 RPC 请求触发，
 # 不需要 import 它——这两条边一旦长出就是假边：调用方向是 RPC 层 import 它们，不是反过来）
 FORBIDDEN_EDGES = {

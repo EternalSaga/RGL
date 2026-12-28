@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module vk_resources:rtgi_emissive;
+import kdxfmt;
 
 /**
  * vk_resources 的**自发光烘焙探针场纹理槽**分区（binding 64..72）。

@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>             // 值类型与 glm::length（import 不传递）
-#include <filesystem>             // loop 用例的临时目录（STL_GMF_EXCEPTIONS 允许）
 #include <fstream>                // 读夹具 / 写临时副本
 #include <limits>                 // 非法倍速（NaN）用例
 #include <sstream>                // 读整份夹具文本
@@ -51,6 +49,7 @@ module;
  */
 
 export module test_vfx_runtime;
+import kdxglm;
 
 import kdxstd;
 import vfx_runtime;

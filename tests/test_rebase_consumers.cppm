@@ -85,14 +85,13 @@ module;
  *      1e6 / 1 AU」红（球心被 float ULP 量化，精确中心断言与旧路径分家锚点一起红）。
  */
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // glm::lookAt / perspective（测试侧独立构造机位）
 #include <cmath>                         // std::sqrt / std::tan / std::isfinite
 #include <cstring>                       // memcmp（「逐位」按字面判）
 #include <initializer_list>              // modules 坑：花括号列表不从 import 带进来
 #include <type_traits>                   // std::is_same_v（worldScaleOf 两个重载的返回类型契约）
 
 export module test_rebase_consumers;
+import kdxglm;
 
 import kdxstd;
 import test_support;      // testing::Lcg / expectNear

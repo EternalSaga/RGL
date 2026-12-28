@@ -1,6 +1,6 @@
 module;
-#include <nlohmann/json.hpp>  // 协议 JSON（第三方头，不受 GMF STL 白名单约束）
 export module debug_rpc_graph_rest;
+import kdxxjson;
 
 import kdxstd;
 import render_graph_features;          // RgRefusal / refusalCodeName

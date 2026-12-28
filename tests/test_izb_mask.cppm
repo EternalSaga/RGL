@@ -56,10 +56,6 @@ module;
  */
 #include <doctest/doctest.h>
 #include <vulkan/vulkan.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/matrix_inverse.hpp>
-#include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -69,6 +65,7 @@ module;
 #include <map>
 
 export module test_izb_mask;
+import kdxglm;
 
 import kdxstd;
 import kdxvk;

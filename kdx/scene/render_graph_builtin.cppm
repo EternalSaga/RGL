@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module render_graph:builtin;
+import kdxfmt;
 
 import render_graph;
 import scene_data;  // kActiveShadowCascades / kShadowMapSize（阴影切分级数与图集预算）

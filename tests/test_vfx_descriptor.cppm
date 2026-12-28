@@ -1,8 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>             // 值类型与 glm::dot（import 不传递）
-#include <glm/gtc/quaternion.hpp>  // glm::dquat
-#include <filesystem>             // 文件入口用例的临时目录（STL_GMF_EXCEPTIONS 允许）
 #include <fstream>                // 临时夹具写出
 #include <numbers>                // std::numbers::pi（闭式角度期望值）
 
@@ -33,6 +30,7 @@ module;
  * - M7 轨迹时间越界不拒（删 checkKeyTime 的范围检查）→「track 字段完整性与时间序」红。
  */
 export module test_vfx_descriptor;
+import kdxglm;
 
 import kdxstd;
 import lua_config;

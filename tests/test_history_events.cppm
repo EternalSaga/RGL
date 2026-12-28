@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
 #include <array>
 #include <fstream>
 #include <sstream>
@@ -37,6 +35,8 @@ module;
  *  - 消费者接线被删（源树断言）→ 对应 CHECK 红。
  */
 export module test_history_events;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import history_events;

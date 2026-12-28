@@ -1,7 +1,8 @@
 module;
+#include <stddef.h>  // offsetof 宏（不经 import 传递）
 #include <vulkan/vulkan.h>  // DGC C 结构体 + PFN（v357 vulkan.hpp 无 vk:: 包装）；offsetof 经其 stddef.h 提供
-#include <fmt/format.h>  // 契约违例/失败报错
 module vk_indirect_commands:impl;
+import kdxfmt;
 
 import vk_indirect_commands;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

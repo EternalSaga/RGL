@@ -1,8 +1,8 @@
 module;
 #include <doctest/doctest.h>
 #include <SDL3/SDL.h>
-#include <glm/glm.hpp>
 export module test_input_sdl;
+import kdxglm;
 
 /**
  * SDL 设备层回归（被测 = kdx/frame/input_sdl.cppm + input_types 的帧边界）。

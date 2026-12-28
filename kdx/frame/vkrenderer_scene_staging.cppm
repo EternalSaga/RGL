@@ -1,9 +1,10 @@
 module;
+#include <stddef.h>  // offsetof 宏（不经 import 传递）
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（与 vkrenderer:impl 同源；kdxvk 不含宏）
 #include <vk_mem_alloc.h>   // VmaAllocationCreateInfo
-#include <glm/glm.hpp>      // glm::mat4/vec4（原 :impl 的 GMF 同名头，纯搬移保持可见性）
-#include <fmt/format.h>
 module vk_renderer:scene_staging;
+import kdxglm;
+import kdxfmt;
 
 import vk_renderer;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import izb_service;  // IzbService::shadow/extent（IZB scene data 段的在场与网格）
@@ -15,6 +16,7 @@ import vk_device;
 import vk_resources;
 import scene_data;  // kSceneData* 布局常量
 import scene_data_writes;  // 写端接缝：writeSceneSentinels + write*Region（P2a 自 scene_data 拆出）
+import light_predicates;  // hasEffectiveForwardPointLightOf（前向点光为零时 header words=0 精确旁路）
 import velocity_field;  // D 批：kVelocityHistory* 容量/毒值（与 scene_data 交叉断言同源）
 import frame_draw_list;  // FrameDrawList / SceneFrameData / writeRtgiRegion
 import scene_forward_types_generated;  // SceneHeaderBlock / ObjectMatrix / 各类 typed block
@@ -77,8 +79,10 @@ void createTransferStagingRing(std::array<Knodax::VmaBuffer, N>& ring,
 SceneHeaderBlock buildSceneHeaderBlock(const FrameDrawList& list, const Resources& resources) {
 	const auto& sd = list.sceneData;
 	const uint32_t lightCount = sd.lightCount;
+	// 空跑裁剪（2026-12-28）：前向灯表里没有有效点光（DI 接管点光 / 灯全零）时 words=0，
+	// shadeLights 的点光可见度读与 point_shadow pass 的写都按精确旁路跳过。
 	const uint32_t pointShadowWords = resources.pointVisibilityActive()
-		? (lightCount + 3u) / 4u : 0u;
+		&& hasEffectiveForwardPointLightOf(sd.lightArray) ? (lightCount + 3u) / 4u : 0u;
 	return SceneHeaderBlock{
 		.light = sd.light,
 		.envParams = glm::vec4 {sd.envParams.x, sd.envParams.y, sd.exposure, sd.aoStrength},

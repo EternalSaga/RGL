@@ -1,8 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/matrix_inverse.hpp>  // glm::inverse（B6 从 v.view 恢复吸附中心）
 #include <cmath>                       // frexp/ldexp/isfinite（量化算子 = 2 的幂的契约）
 #include <cstring>                     // memcmp（"门关逐位不变"的**逐位**二字按字面判）
 #include <initializer_list>            // 必须：modules 下 std::initializer_list 不从 import 带进来
@@ -22,6 +19,7 @@ module;
 //   · 反向用例（guard / 早退分支）必须存在，否则"安静的坏"无法与"没触发"区分；
 //   · 种子写死的 LCG 属性测试，失败可重放。
 export module test_shadow_geometry;
+import kdxglm;
 
 import kdxstd;
 import test_support;

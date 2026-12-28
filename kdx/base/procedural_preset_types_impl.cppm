@@ -1,8 +1,7 @@
 module;
-#include <glm/glm.hpp>
-#include <fmt/format.h>
-#include <fmt/ranges.h>  // fmt::join（可用性违例清单拼成一行）
 module procedural_preset_types:impl;
+import kdxglm;
+import kdxfmt;
 
 import procedural_preset_types;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

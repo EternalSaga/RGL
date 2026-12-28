@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>  // 抛错消息与启动行（接口 unit 不碰 fmt）
 module rtgi_di:impl;
+import kdxfmt;
 
 /**
  * `RtgiDiInitial` / `RtgiDiTemporal` / `RtgiDiSpatial` / `RtgiDiFinal` 的实现分区（接口 unit

@@ -42,13 +42,12 @@ module;
  *      → 接线锚的 near/far 不变性断言红（过度修改的半边各要一条，防只验一半）
  */
 #include <doctest/doctest.h>
-#include <entt/entt.hpp>  // entt 非模块化（main 同款 GMF include）
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // glm::lookAt（测试侧闭式期望）
 #include <initializer_list>              // modules 坑：花括号列表不从 import 带进来
 #include <cmath>                         // std::isfinite
 
 export module test_view_light_rebase;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import test_support;             // testing::Lcg / expectNear

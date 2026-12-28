@@ -1,8 +1,6 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>   // 测试直接构造 glm::vec3/dvec3（各库的 GMF include 不导出，须自带）
 #include <algorithm>     // std::ranges::*
-#include <filesystem>  // 临时 lua 落盘（AGENTS.md GMF 例外清单成员）
 #include <fstream>
 #include <initializer_list>  // 花括号列表（modules 下不从 import 带进来——kdx-test-discipline §环境坑）
 #include <string>
@@ -49,6 +47,7 @@ module;
 // "标志置错但消费对了"这种组合就分不开归因。
 
 export module test_scene_sidecar_defaults;
+import kdxglm;
 
 import kdxstd;
 import scene_sidecar_defaults;

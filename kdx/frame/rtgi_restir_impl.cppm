@@ -1,7 +1,7 @@
 module;
-#include <fmt/format.h>  // 抛错消息与启动行（接口 unit 不碰 fmt，这里带）
 #include <utility>       // std::move（活值载体交给成员）
 module rtgi_restir:impl;
+import kdxfmt;
 
 /**
  * `RtgiRestirInit` / `RtgiRestirResolve` 的实现分区（接口 unit 因此不含 raii 成员之外的装配
@@ -110,6 +110,26 @@ constexpr std::array<std::string_view, Resources::kRtgiGridImageCount> kRtgiEmis
 	"rtgiEmissiveGrid0", "rtgiEmissiveGrid1", "rtgiEmissiveGrid2", "rtgiEmissiveGrid3",
 	"rtgiEmissiveGrid4", "rtgiEmissiveGrid5", "rtgiEmissiveGrid6", "rtgiEmissiveGrid7",
 	"rtgiEmissiveGrid8"};
+
+/**
+ * 命中面直接光/体场特化 SPV 路径（真值表 = `rtgi_bake::selectRestirInitVariant`）。
+ * 抽成 helper：把三分支选路移出构造函数，让 `RtgiRestirInit` 的认知复杂度回到红线内
+ * （判据本体仍在 selectRestirInitVariant，单测直接打它）。
+ * @param slots 烘焙启动期事实（直接光灯是否为空 / 体场就绪与含自发光）
+ * @return 要加载的 restir_init SPV 路径
+ */
+const char* restirInitSpvPath(const RtgiTraceSlots& slots) {
+	switch (selectRestirInitVariant(slots.hitDirectLightsEmpty, slots.volumeFieldReady,
+		slots.volumeFieldIncludesEmissive)) {
+	case RestirInitVariant::NoDirectLightsField:
+		return "generated_shaders/restir_init.comp_NO_DIRECT_LIGHTS_FIELD.spv";
+	case RestirInitVariant::NoDirectLights:
+		return "generated_shaders/restir_init.comp_NO_DIRECT_LIGHTS.spv";
+	case RestirInitVariant::Full:
+		break;
+	}
+	return "generated_shaders/restir_init.comp.spv";
+}
 
 }  // namespace
 
@@ -249,8 +269,10 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 	const std::vector<std::pair<std::string_view, HeapSamplerSlot>> samplerBindings{
 		{"rtgiGridSampler", HeapSamplerSlot{gridSamplerSlot}},
 	};
-	shader.emplace(makeMappedCompute(device.getDevice(),
-		"generated_shaders/restir_init.comp.spv", bindings, samplerBindings,
+	// 命中面直接光/体场启动期事实选泛型特化 SPV（真值表 = rtgi_bake::selectRestirInitVariant）：
+	// 无灯 + 体场就绪且已含自发光时，编译期再删回落支与 9 次独立自发光采样（行为闭式等价）。
+	const char* initSpv = restirInitSpvPath(slots);
+	shader.emplace(makeMappedCompute(device.getDevice(), initSpv, bindings, samplerBindings,
 		resources.getDescriptorHeap().getDescriptorSize(),
 		resources.getSamplerHeap().getDescriptorSize(), &resources.computeAccessLog()));
 

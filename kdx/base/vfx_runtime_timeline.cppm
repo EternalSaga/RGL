@@ -1,6 +1,4 @@
 module;
-#include <glm/glm.hpp>             // dvec3/dmat3
-#include <glm/gtc/quaternion.hpp>  // glm::dquat / mat3_cast
 
 /**
  * vfx_runtime 的**纯数学分区**（`module vfx_runtime:timeline;`）。
@@ -17,6 +15,7 @@ module;
  */
 
 module vfx_runtime:timeline;
+import kdxglm;
 
 import vfx_runtime;  // clang 不给分区 impl unit 隐式 import 主接口——必须显式
 import kdxstd;

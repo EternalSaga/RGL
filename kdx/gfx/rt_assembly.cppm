@@ -4,9 +4,9 @@ module;
 // 代价核算写在该声明处，别照着本行"零 vk 类型"的旧说法再往下推；`Impl` 的 pImpl 缝照旧成立
 // （buffer / 命令缓冲 / scratch 仍然只在实现分区，接口里只剩这一枚句柄）。
 // glm 先例 = render_list.cppm（成员就是 std::vector<glm::mat4>）；fmt 先例 = utils.cppm。
-#include <glm/glm.hpp>  // glm::mat4 / glm::dmat4（TLAS 实例的世界变换）
-#include <fmt/format.h>  // 纯函数失败消息拼装（placeTlasInstances 的可归因错误串）
 export module rt_assembly;
+import kdxglm;
+import kdxfmt;
 
 import kdxstd;
 import kdxvk;  // GT 刀 6-A：`tlasHandle()` 的返回类型（见其声明处——本接口此前零 vk 类型）
@@ -147,6 +147,11 @@ export struct BlasInput {
 	 * 不会有任何编译错误，只会让 TLAS 把 A 网格挂到 B 实例上（读起来仍是"合法的几何"）。
 	 */
 	uint32_t assetId;
+	/**
+	 * 几何内容哈希（`MeshAsset::geometryHash`；0 = 未知，不参与重复组统计）。
+	 * 只进启动期 BLAS 对账日志，不改变构建/遍历行为。
+	 */
+	uint64_t geometryHash = 0;
 	/**
 	 * 日志与失败消息里的资产身份，必须静态存活（本字段是 string_view）。
 	 *
@@ -540,9 +545,10 @@ export class RtAssembly {
 	[[nodiscard]] uint32_t dynamicBlasCount() const;
 
 	/**
-	 * 已建出的 BLAS 数（= 门开时的网格资产数；门关 = 0）。
+	 * 已建出的 BLAS 数（同内容几何共享一枚；门关 = 0）。
 	 *
-	 * ⚠ 本数是**录制**条数：`submitBuilds()` 之前，GPU 上还没有这些加速结构。
+	 * ⚠ 本数是**录制**条数（去重后的实际 AS 枚数，不是资产条数）：`submitBuilds()` 之前，
+	 * GPU 上还没有这些加速结构。逐资产设备地址表（`blasDeviceAddresses()`）仍按 assetId 全覆盖。
 	 * @return 条目数
 	 */
 	[[nodiscard]] uint32_t count() const;

@@ -1,9 +1,9 @@
 module;
 // GMF 只放第三方头（STL 走 import kdxstd）。entt 进 GMF 的理由 = 本模块的**输入形态**就是
 // registry 视图；先例 = render_list.cppm 的同一行 include。
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>  // glm::mat4 / glm::dmat4（spin 入参与 TlasInstanceDesc::world）
 export module rtgi_tlas_instances;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import scene_context;  // MeshRef / Transform / NextObjectSlot

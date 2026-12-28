@@ -206,6 +206,7 @@ export class DeviceContext {
 	  rtgiOn(Knodax::rtgiSupported(rtgiWanted, optionalFeatures)),
 	  rtgiAsFeature(initRtgiAsFeature(rtgiOn)),
 	  rtgiRqFeature(initRtgiRqFeature(rtgiOn)),
+	  rtgiPfFeature(initRtgiPfFeature(rtgiOn)),
 	  /** GT 参考路径追踪的 RT pipeline 整组门（🔴 必须先于下面的 feature 结构，同 rtgiOn
 	   *  与两个 RT 结构的关系）。判据吃上面的 rtgiOn 变量而非重算：RT pipeline 规范上依赖
 	   *  acceleration_structure，两处分叉不可能。条件只住在 features.cppm 一处。 */
@@ -216,7 +217,7 @@ export class DeviceContext {
 	   *（旧实现在构造体校验 = 失败路径死代码）。本成员只为钉死初始化顺序。 */
 	  checked(precheckDevice(*physicalDevice, featuresChain, rtgiWanted, rtReferenceWanted,
 		  optionalFeatures)),
-	  device(createDevice(*physicalDevice, queueManager, featuresChain, optionalFeatures, eds3Feature, depthClipBaseFeature, robustness2Feature, presentTimingFeature, presentId2Feature, deviceFaultSupport, deviceFaultKhrFeature, deviceFaultExtFeature, rtgiWanted, rtgiOn, rtgiAsFeature, rtgiRqFeature,
+	  device(createDevice(*physicalDevice, queueManager, featuresChain, optionalFeatures, eds3Feature, depthClipBaseFeature, robustness2Feature, presentTimingFeature, presentId2Feature, deviceFaultSupport, deviceFaultKhrFeature, deviceFaultExtFeature, rtgiWanted, rtgiOn, rtgiAsFeature, rtgiRqFeature, rtgiPfFeature,
 		  rtReferenceWanted, rtPipelineOn, rtPipelineFeature)),
 		  graphicsQueue(queueManager.getQueue(device).value()),
 		  graphicsCommandPool(createCommandPool(device, queueManager.getFamilyIndex(),
@@ -553,6 +554,14 @@ export class DeviceContext {
 		return f;
 	}
 
+	/** RTGI 的 ray_tracing_position_fetch feature 结构（与 AS/ray_query 同门同进退）。 */
+	static vk::PhysicalDeviceRayTracingPositionFetchFeaturesKHR initRtgiPfFeature(bool rtgiOn) {
+		vk::PhysicalDeviceRayTracingPositionFetchFeaturesKHR f{};
+		f.sType = vk::StructureType::ePhysicalDeviceRayTracingPositionFetchFeaturesKHR;
+		f.rayTracingPositionFetch = rtgiOn ? VK_TRUE : VK_FALSE;
+		return f;
+	}
+
 	/**
 	 * GT 参考路径追踪的 ray_tracing_pipeline feature 结构初始化（sType + 门置位）。
 	 *
@@ -610,6 +619,7 @@ export class DeviceContext {
 		bool rtgiOn,
 		vk::PhysicalDeviceAccelerationStructureFeaturesKHR& rtgiAsFeature,
 		vk::PhysicalDeviceRayQueryFeaturesKHR& rtgiRqFeature,
+		vk::PhysicalDeviceRayTracingPositionFetchFeaturesKHR& rtgiPfFeature,
 		bool rtPipelineOn,
 		vk::PhysicalDeviceRayTracingPipelineFeaturesKHR& rtPipelineFeature) {
 		// 仅启用者链接；未启用 = 链尾保持 nullptr。扩展启用（getDeviceExtensions）与本链接
@@ -641,6 +651,7 @@ export class DeviceContext {
 		// RTGI 整组门（与 getDeviceExtensions 的三条扩展启用同一个 rtgiOn）：门开才把两个 RT
 		// 特性结构挂进链尾。门关 = 一个都不链、一个扩展也不启，设备形态与"RT 代码不存在"相同。
 		if (rtgiOn) {
+			rtgiPfFeature.pNext = optHead; optHead = &rtgiPfFeature;
 			rtgiRqFeature.pNext = optHead; optHead = &rtgiRqFeature;
 			rtgiAsFeature.pNext = optHead; optHead = &rtgiAsFeature;
 		}
@@ -701,6 +712,7 @@ export class DeviceContext {
 		bool rtgiOn,
 		vk::PhysicalDeviceAccelerationStructureFeaturesKHR& rtgiAsFeature,
 		vk::PhysicalDeviceRayQueryFeaturesKHR& rtgiRqFeature,
+		vk::PhysicalDeviceRayTracingPositionFetchFeaturesKHR& rtgiPfFeature,
 		bool rtReferenceWanted,
 		bool rtPipelineOn,
 		vk::PhysicalDeviceRayTracingPipelineFeaturesKHR& rtPipelineFeature) {
@@ -710,7 +722,7 @@ export class DeviceContext {
 		linkOptionalFeatures(featuresChain, optionalFeatures, eds3Feature, depthClipBaseFeature,
 			robustness2Feature, presentTimingFeature, presentId2Feature, deviceFaultSupport,
 			deviceFaultKhrFeature, deviceFaultExtFeature, rtgiOn, rtgiAsFeature, rtgiRqFeature,
-			rtPipelineOn, rtPipelineFeature);
+			rtgiPfFeature, rtPipelineOn, rtPipelineFeature);
 
 		// core 可选特性（samplerAnisotropy / imageCubeArray / shader16）按探测结果置位：
 		// 不支持 = 恒 FALSE，消费侧按 getOptionalFeatures() 降级。
@@ -760,6 +772,7 @@ export class DeviceContext {
 		requireEnabled(rtgiOn, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
 		requireEnabled(rtgiOn, VK_KHR_RAY_QUERY_EXTENSION_NAME);
 		requireEnabled(rtgiOn, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+		requireEnabled(rtgiOn, VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME);
 		requireEnabled(rtPipelineOn, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
 #ifdef KDX_AFTERMATH  // 编译期开关（kdx/CMakeLists.txt option）：Aftermath 富 dump 前置
 		// NVIDIA Aftermath 富 dump——探测 diagnostics_config 扩展（NV-only，RADV/Intel
@@ -809,9 +822,9 @@ export class DeviceContext {
 			// 与门关完全相同的设备形态）；enabled=true = 三条扩展 + 两个特性结构都已生效。
 			// 少了这行，"日志里没有 RT 扩展"会被读成"启用了但没用到"。
 			logger->info("Device rtgi gate: wanted={} accelerationStructure={} rayQuery={} "
-				"deferredHostOps={} -> enabled={}（关 = 一个 RT 扩展都不启用、一个 RT 特性结构都不链）",
+				"deferredHostOps={} positionFetch={} -> enabled={}（关 = 一个 RT 扩展都不启用、一个 RT 特性结构都不链）",
 				rtgiWanted, optionalFeatures.accelerationStructure, optionalFeatures.rayQuery,
-				optionalFeatures.deferredHostOperations, rtgiOn);
+				optionalFeatures.deferredHostOperations, optionalFeatures.rayTracingPositionFetch, rtgiOn);
 			// GT 的 RT pipeline 门**恒打一行**（同 rtgi 门的纪律：三种形态必须一眼可分）。
 			// 它嵌在 rtgi 门之内，故 wanted=true 而 enabled=false 有两种成因（rtgi 门本身没开 /
 			// 设备不支持 rayTracingPipeline）——把 rtgiOn 一并打出来，排查不必回头翻上一行。
@@ -872,6 +885,7 @@ export class DeviceContext {
 	bool rtgiOn = false;
 	vk::PhysicalDeviceAccelerationStructureFeaturesKHR rtgiAsFeature;
 	vk::PhysicalDeviceRayQueryFeaturesKHR rtgiRqFeature;
+	vk::PhysicalDeviceRayTracingPositionFetchFeaturesKHR rtgiPfFeature;
 	/// GT 参考路径追踪的 RT pipeline 整组门决策 + 它的 feature 结构（成员 = 与 DeviceContext
 	/// 同生命周期这一条规则同样适用：createDevice 按门条件链接进 pNext 链，门关则不链）。
 	/// 🔴 声明顺序须后于 rtgiOn —— 它的初值吃 rtgiOn（嵌套门，见 features.cppm rtPipelineSupported）。

@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>   // 球池存 entt::entity；模板/ctx 本身不碰 registry 调用
-#include <glm/glm.hpp>     // glm::vec3（剔除球心）
 /**
  * physics_scene_types —— 刚体物理的**场景契约层**（kdxbase：有 entt、零 Jolt、零设备）。
  *
@@ -28,6 +26,8 @@ module;
  * 注释里指向 `physics_scene` / `physics_script` / `main:scene` 的归主关系与搬家前一致。
  */
 export module physics_scene_types;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import physics_types;  // PhysicsShape（球池 / 投球模板的形状字段）

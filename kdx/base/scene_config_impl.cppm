@@ -1,9 +1,7 @@
 module;
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // rootTransformOf（translate/rotate/scale 组装，原 main_scene 的 lambda）
-#include <fmt/format.h>
-#include <filesystem>
 module scene_config:impl;
+import kdxglm;
+import kdxfmt;
 
 import scene_config;          // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import scene_config_entity;   // parseEntityItem（entities 段单条目解析；见该模块文件头）

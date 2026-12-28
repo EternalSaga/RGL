@@ -1,7 +1,7 @@
 module;
 // GMF 只放第三方头（STL 走 import kdxstd，Vulkan 类型一个都不出现在本接口里——先例 rtgi_surface_probe）。
-#include <glm/glm.hpp>  // glm::vec3（探针位置/法向与查询算术，纯类型算术，非 Vulkan）
 export module rtgi_surface_consume;
+import kdxglm;
 
 import kdxstd;
 import rtgi_surface_probe;  // SurfaceProbe（阶段 1 内存探针表的元素类型 = 本模块输入的唯一来源）

@@ -1,7 +1,7 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 类型
-#include <fmt/format.h>     // 失败消息与汇总行拼装
 export module rtgi_specular_bake:cache_ops;
+import kdxfmt;
 
 /**
  * C2c-4/C3d 拆分分区：镜面场**缓存段读写 / 装槽发布 / 统一阶段编排 / 布局规划**。

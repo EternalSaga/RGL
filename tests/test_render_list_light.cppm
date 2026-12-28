@@ -14,10 +14,10 @@ module;
 #include <initializer_list>
 #include <cmath>
 #include <vector>
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
 
 export module test_render_list_light;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import test_support;

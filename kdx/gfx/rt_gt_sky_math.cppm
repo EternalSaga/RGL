@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>  // glm::dvec3 / vec3（探针坐标收窄与累计量的纯算术）
 export module rt_gt_sky_math;
+import kdxglm;
 
 /**
  * rt_gt_sky_math —— GT 探针天空项里**不碰设备**的那一段：采样表打包、探针坐标收窄、

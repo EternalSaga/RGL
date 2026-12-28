@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * file_sha1 —— SHA1（FIPS 180-1）的引擎侧出口（kdxbase，纯 CPU、零设备、零 Vulkan）。
  *
@@ -25,6 +24,7 @@ module;
  * 判据 = tests/test_mesh_terrain_io.cppm 的「file_sha1 已知答案」三条 + 文件正反各一条。
  */
 export module file_sha1;
+import kdxfmt;
 
 import kdxstd;
 import vkerror;

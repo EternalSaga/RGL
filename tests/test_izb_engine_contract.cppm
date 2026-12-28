@@ -64,9 +64,6 @@ module;
  */
 #include <doctest/doctest.h>
 #include <vulkan/vulkan.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -78,6 +75,7 @@ module;
 #include <vector>
 
 export module test_izb_engine_contract;
+import kdxglm;
 
 import kdxstd;
 import kdxvk;

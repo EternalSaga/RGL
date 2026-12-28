@@ -1,10 +1,8 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <chrono>            // 临时文件唯一后缀（AGENTS GMF 例外清单成员，替代 pid，见 TempGlb 注释）
-#include <filesystem>        // 临时 GLB 落盘（AGENTS GMF 例外清单成员，test_scene_config 同法）
 #include <initializer_list>  // 花括号列表（modules 下不从 import 带进来）
 #include <cmath>             // std::isfinite（自由函数不经 BMI 保证传递，GMF 自带）
+#include <stdio.h>           // FILE / std::fopen（FILE 宏类型不经 import 传递）
 
 // glTF TEXCOORD_0 步长回归（批 12.3d-C）——被测对象 = kdx/gltf_loader_impl.cppm
 // expandPrimitive 的去索引展开读取（pos/nrm/uv 三个 accessor 流 + 去索引映射）。
@@ -37,6 +35,7 @@ module;
 //   去索引映射丢失（vertices[i] = src[i]）→ 两用例同时红（索引乱序就是为它准备的）。
 
 export module test_gltf_texcoord;
+import kdxglm;
 
 import kdxstd;
 import test_support;

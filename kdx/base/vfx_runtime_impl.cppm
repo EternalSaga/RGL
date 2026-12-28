@@ -1,6 +1,4 @@
 module;
-#include <glm/glm.hpp>             // dvec3
-#include <glm/gtc/quaternion.hpp>  // 与接口/时间线分区同一 GLM 配置
 
 /**
  * vfx_runtime 的实现分区（`module vfx_runtime:impl;`）。
@@ -14,6 +12,7 @@ module;
  */
 
 module vfx_runtime:impl;
+import kdxglm;
 
 import vfx_runtime;  // clang 不给分区 impl unit 隐式 import 主接口——必须显式
 import :timeline;

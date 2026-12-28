@@ -2,7 +2,6 @@ module;
 #include <doctest/doctest.h>
 #include <cstdint>
 #include <string>
-#include <filesystem>  // 临时 lua 落盘（GMF 例外清单成员，先例 test_mdi_rows）
 #include <fstream>
 
 /**

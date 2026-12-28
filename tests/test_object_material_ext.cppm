@@ -33,11 +33,11 @@ module;
  *  M8 `fillObjectMaterialExt` 改回按 `materialClass`/transmission 猜测 → 用例 5b（消费点不重判）红。
  */
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <cmath>
 #include <limits>
 
 export module test_object_material_ext;
+import kdxglm;
 
 import kdxstd;
 import render_list;  // fillObjectMaterialExt（P2a 可测接缝）

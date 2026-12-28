@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>  // glm::dvec3（模块 GMF include 不传递给 importer）
 /**
  * test_runtime_scene —— 运行期场景状态机（kdx/base/runtime_scene.cppm）的**无设备判据**。
  *
@@ -26,6 +25,7 @@ module;
  * M8 staleSource 把 generation=0 当"必须相等"（0 不是通配）→ 「未填期望可通过」用例红。
  */
 export module test_runtime_scene;
+import kdxglm;
 
 import kdxstd;
 import runtime_scene;  // RuntimeSceneState / SceneActivationIntent / SceneLoadRequest / SceneSpawnPoint

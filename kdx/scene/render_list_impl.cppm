@@ -1,9 +1,8 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/matrix_inverse.hpp>
 #include <ranges>
 module render_list:impl;
+import kdxentt;
+import kdxglm;
 
 import render_list;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :scene_tail;  // scene data 尾区填充七枚的定义（兄弟分区，本单元只调用；2026-11-07 拆出）
@@ -12,6 +11,7 @@ import :object_tables;  // per-object 表条目族（fillObjectDraw / 蒙皮 / �
 import kdxstd;
 import kdxlogger;
 import material_types_generated;
+import light_predicates;   // hitDirectLightsEmptyOf（与 rtgi_bake / restir_init 变体共用口径）
 import lights_types_generated;
 import scene_forward_types_generated;  // 前向头 SceneLight（C API 反射生成，替换原 LightDataGpu）
 import frame_draw_list;
@@ -189,7 +189,7 @@ std::array<ShadowVolume, kActiveShadowCascades> buildShadowVolumes(const Light& 
     std::vector<Knodax::ShadowMeshletDrawArgs>& shadowMeshletArgs,
     std::vector<Knodax::ShadowMeshletDrawArgs>& shadowMeshletPinnedArgs,
     std::array<std::vector<Knodax::DrawCall>, kActiveShadowCascades>& out,
-	const glm::dvec3& origin, const MdiShadowEmitContext* mdi) {
+	const glm::dvec3& origin, const MdiShadowEmitContext* mdi, bool emitDraws) {
 	// 🔴 **初值 = 第一个候选，不是 0**（债-149）。写成 `{0.0f}` 等于让「本帧坐标系的零点」
 	// 恒被算进投影体 AABB：场景整个偏到零点一侧时，AABB 多出一条从 0 拉到场景的长尾巴，
 	// 而这条尾巴按 `|d·轴|` 折进 `buildShadowVolume` 的 `tMax − tMin`（光空间正交盒深度跨度），
@@ -218,8 +218,9 @@ std::array<ShadowVolume, kActiveShadowCascades> buildShadowVolumes(const Light& 
 	const uint32_t snapGrid = shadowTileSize(shadowAtlasColumns(kActiveShadowCascades));
 	for (uint32_t c = 0; c < kActiveShadowCascades; ++c)
 		volumes[c] = buildShadowVolume(light, slices[c], casterMin, casterMax, snapGrid, origin);
-	emitShadowCasters(cands, volumes, objectSlotCount, shadowArgs, shadowMeshletArgs,
-		shadowMeshletPinnedArgs, out, mdi);
+	if (emitDraws)
+		emitShadowCasters(cands, volumes, objectSlotCount, shadowArgs, shadowMeshletArgs,
+			shadowMeshletPinnedArgs, out, mdi);
 	return volumes;
 }
 
@@ -413,22 +414,6 @@ void writeGpuLight(const Light& L, const glm::dvec3& origin, GpuLight& G) {
 	// 避免发光灯罩/灯泡把灯位自身遮死；GI 命中着色跳过这类点光（灯具照明走独立 E_emissive 场，防双计）。
 	G.params = glm::vec4(L.range, static_cast<float>(L.type), L.radius,
 		L.ownerSlot >= 0 ? static_cast<float>(L.ownerSlot + 1) : 0.0f);
-}
-
-/**
- * `restir_init` 命中面直接光消费的灯数组是否**没有**任何有效非灯具灯
- * （空数组 = false；全部槽都是灯具点光 `params.w > 0.5` 或零辐亮度 = true）。
- * 判据与 `rtgi_hit_lighting.slang::rtgiHitRadiance` 的 `continue` 条件同式：
- * 非灯具且 `color.rgb` 任一分量 > 0 才是有效直接光。
- */
-bool hitDirectLightsEmptyOf(std::span<const GpuLight> lights) {
-	if (lights.empty())
-		return false;
-	for (const GpuLight& g : lights)
-		if (g.params.w <= 0.5f
-			&& (g.color.x > 0.0f || g.color.y > 0.0f || g.color.z > 0.0f))
-			return false;
-	return true;
 }
 
 }  // namespace
@@ -864,12 +849,19 @@ void renderListSystem(entt::registry& rg, Knodax::Resources&,
 	fresh.renderOrigin = origin.position.value;  // 执行器契约是裸 dvec3：接缝处显式拆 tag
 	const Light primary = fillLightData(rg, camera.position, origin.position.value, fresh,
 		rg.ctx().get<RtgiGridTuning>().diConsume);
+	// 空跑裁剪（2026-12-28）：有效定向光为零（例如 bistro-inner 的 sun_intensity=0）时
+	// 阴影图照画也没人乘 → 与 shadow.lua mode="none" 同效：不产阴影 draw、采样端 enabled=0
+	// 直接旁路。仍留在图里的只有无条件 base pass 的清屏，避免破坏 light/EVSSM 的阴影图绑定。
+	const bool shadowPassEnabled = activeShadowFormPlan().drawAtlas
+		&& hasEffectiveDirectionalLightOf(fresh.sceneData.lightArray,
+			fresh.sceneData.light.color);
 	// ★M-1b：MDI 采集上下文（门关 = nullopt = emit 逐条形态；判据与预检见 helper/buildMdiShadowPlans）
 	const auto mdiCtx = makeMdiShadowContext(rg, state, frameSlot);
 	const std::array<ShadowVolume, kActiveShadowCascades> shadowVolumes = buildShadowVolumes(
 		primary, cascadeSpheres, shadowCandidates, objectSlotCount, state.shadowArgs,
 		state.shadowMeshletArgs, state.shadowMeshletPinnedArgs, shadowCasters,
-		origin.position.value, mdiCtx ? &*mdiCtx : nullptr);  // 签名未打 tag：接缝处拆
+		origin.position.value, mdiCtx ? &*mdiCtx : nullptr,
+		/*emitDraws=*/shadowPassEnabled);  // 签名未打 tag：接缝处拆
 	// I2 Phase 3a：点光 EVSSM face 数据 + 逐 face draw 段（候选已齐、灯已填；off/rt/rt_ssp 零块零 draw）
 	fillPointEvssmFrameData(rg, camera, origin, shadowCandidates, fresh);
 	// 批 10.7 / 网格编辑器批：选中实体（含子树）→ 高亮槽集合（helper 内判 entity==null）。
@@ -936,8 +928,7 @@ void renderListSystem(entt::registry& rg, Knodax::Resources&,
 	// 批 12.6 TAA 载荷（三矩阵/参数，细节见 fillTaaData）
 	fillTaaData(fresh, viewProj, env, taa);
 	fillDenoiseCamera(fresh, viewProj, taa);  // 去噪尾的未抖矩阵 + 独立 jitter（门关也写，纯 CPU 字段）
-	fillShadowData(fresh, shadowNear, shadowFar, shadowVolumes,
-		activeShadowFormPlan().drawAtlas,
+	fillShadowData(fresh, shadowNear, shadowFar, shadowVolumes, shadowPassEnabled,
 		shadowConfig().csm.forceCascade);  // 诊断键（csm.force_cascade）；-1 = 关 = splits 逐位不变
 	// I2 Phase 1b：点光阴影策略块（binding 73）。off/rt = 全零块（旧档不读 = 逐位不变）；
 	// rt_ssp/evssm/hybrid = 编码后的策略（编码唯一产地 = frame_draw_list::pointShadowPolicyBlockOf）。

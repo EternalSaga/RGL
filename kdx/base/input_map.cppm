@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 export module input_map;
+import kdxfmt;
 
 /**
  * input_map —— Lua 动作映射的**解析 + 求解**（kdxbase，纯 CPU，零 SDL / 零设备）。

@@ -109,8 +109,6 @@ module;
  *    有意的，写在注释里而不是藏起来。
  */
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // glm::lookAt / perspective / radians
 #include <algorithm>                     // std::max / std::min / std::swap
 #include <cmath>                         // std::abs / std::round
 #include <initializer_list>              // modules 坑：花括号列表不从 import 带进来
@@ -119,6 +117,7 @@ module;
 #include <vector>
 
 export module test_shadow_caster_aabb;
+import kdxglm;
 
 import kdxstd;
 import test_support;        // testing::Lcg / expectNear（写死种子，禁真随机）

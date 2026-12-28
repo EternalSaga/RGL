@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * sim_config —— 时间策略数据档（确定性议题二 T1a）的**纯值 + 严格解析层**（kdxbase）。
  *
@@ -33,6 +32,7 @@ module;
  * `mode` 未知字符串静默回落 realtime → 未知 mode 用例红（QA 档会被悄悄跑成实时档）。
  */
 export module sim_config;
+import kdxfmt;
 
 import kdxstd;
 import vkerror;       // Error / ErrorCode::ConfigLoadFailed

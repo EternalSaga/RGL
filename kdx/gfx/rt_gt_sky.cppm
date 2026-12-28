@@ -1,8 +1,8 @@
 module;
 #include <vk_mem_alloc.h>  // VMA C API（vmaFlushAllocation 宏/函数在这里）
-#include <glm/glm.hpp>     // glm::dvec3（探针坐标的算术）
-#include <fmt/format.h>    // 失败消息与汇总行拼装
 export module rt_gt:sky;
+import kdxglm;
+import kdxfmt;
 
 /**
  * rt_gt 的 **GT 探针天空项**实现分区（刀 6-B，pImpl 的缝）。

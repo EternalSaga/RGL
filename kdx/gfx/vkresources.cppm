@@ -1,8 +1,8 @@
 module;
 #include <vk_mem_alloc.h>
-#include <glm/glm.hpp>
-#include <fmt/format.h>
 export module vk_resources;
+import kdxglm;
+import kdxfmt;
 
 import kdxstd;
 import kdxvk;

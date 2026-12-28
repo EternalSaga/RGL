@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * mesh_terrain_io —— 地形 sidecar（研究文档 §5 里那份 terrain.glb 的逻辑搭档）的导入与对账
  * （kdxgame，纯 CPU、零设备）。
@@ -37,6 +36,7 @@ module;
  * 判据 = tests/test_mesh_terrain_io.cppm（M1–M5 变异红线）。
  */
 export module mesh_terrain_io;
+import kdxfmt;
 
 import kdxstd;
 import vkerror;

@@ -2,7 +2,6 @@ module;
 #include <doctest/doctest.h>
 #include <initializer_list>  // modules 坑：range-for 的花括号列表要真 STL 头（只 include doctest 不够）
 #include <cmath>
-#include <glm/glm.hpp>  // glm 值类型（kdxstd 不导出 glm；与 test_render_list_shadow 同形，GMF 直接进）
 
 /**
  * test_shadow_lod_emit —— 簇化轴 §18 批 B2：阴影段 c1..c3 的 draw 构造（collect/emit 接缝）。
@@ -85,6 +84,7 @@ module;
  *     （renderListSystem 内），无接缝可打；靠 §18.6 判据 1/2 的实机跑 + VVL 三档兜。
  */
 export module test_shadow_lod_emit;
+import kdxglm;
 
 import kdxstd;
 import test_support;                  // Lcg（写死种子，禁真随机）

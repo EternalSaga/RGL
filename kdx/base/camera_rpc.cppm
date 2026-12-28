@@ -1,8 +1,8 @@
 module;
-#include <glm/glm.hpp>        // 相机姿态与角度换算（degrees；vec3/dvec3 由 Camera 携带）
-#include <nlohmann/json.hpp>  // 协议 JSON（第三方头，不受 GMF STL 白名单约束）
 
 export module camera_rpc;
+import kdxglm;
+import kdxxjson;
 
 import kdxstd;
 import debug_rpc_payload;  // RpcOutcome（相机命令服务 apply 的返回类型）

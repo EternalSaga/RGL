@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>
 export module coordinate_rebase;
+import kdxglm;
 
 import kdxstd;
 import scene_context;  // quantizeShadowDistance（取 2 的幂的算子，本模块复用、不重写那个算式）

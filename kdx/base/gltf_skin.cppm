@@ -1,6 +1,7 @@
 module;
-#include <glm/glm.hpp>
+#include <stddef.h>  // offsetof 宏（不经 import 传递）
 export module gltf_skin;
+import kdxglm;
 
 import kdxstd;
 

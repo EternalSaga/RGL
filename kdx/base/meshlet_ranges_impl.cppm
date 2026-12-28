@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module meshlet_ranges:impl;
+import kdxfmt;
 
 import meshlet_ranges;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

@@ -54,11 +54,9 @@ module;
 #include <cstddef>           // offsetof（契约生成物字段偏移双钉）
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import 带进来
 #include <cmath>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // glm::perspective（与 projectionSystem 同源）
-#include <glm/gtc/matrix_inverse.hpp>    // glm::inverse（与 render_list_impl 的 @64 填充同源）
 
 export module test_ssr_viewproj;
+import kdxglm;
 
 import kdxstd;
 import test_support;

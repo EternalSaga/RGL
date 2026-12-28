@@ -1,5 +1,4 @@
 module;
-#include <glm/glm.hpp>  // Camera / cameraForward / cameraUp 的返回类型（GMF include，同 camera 消费者惯例）
 /**
  * audio_host —— 音频插件的宿主侧生命周期与帧更新引擎（独立支持库，不属于引擎七层）。
  *
@@ -17,6 +16,7 @@ module;
  * 失败时 mount 清理已建部分并把原因写进 error，调用方保持未挂载状态即可。
  */
 export module audio_host;
+import kdxglm;
 
 import kdxstd;
 import audio_api;

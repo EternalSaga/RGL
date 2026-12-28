@@ -51,13 +51,12 @@ module;
  *    写成断言，用来解释「出厂截图锚为什么可以不改」——引理不守生产码，别把它读成守卫。
  */
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>   // 测试侧独立构造对账伙伴（translate/rotate/scale）
 #include <cmath>                          // std::fabs / std::isfinite
 #include <cstring>                        // std::memcmp（「逐位」按字面判）
 #include <initializer_list>               // modules 坑：花括号列表不从 import 带进来
 
 export module test_root_transform_absolute;
+import kdxglm;
 
 import kdxstd;
 import test_support;       // testing::Lcg（写死种子的属性扫描）

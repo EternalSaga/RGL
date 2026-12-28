@@ -1,7 +1,7 @@
 module;
-#include <fmt/format.h>  // 文件名与汇总行拼装
-#include <glm/glm.hpp>   // glm::dvec3（落盘边界把 RT 原点加回射线原点）
 export module rt_gt:dump;
+import kdxfmt;
+import kdxglm;
 
 /**
  * rt_gt 的**产物落盘与可观测性分区**（接口分区，仅兄弟分区 `:impl` import；外部 import rt_gt

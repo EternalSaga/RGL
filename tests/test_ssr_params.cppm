@@ -65,9 +65,9 @@ module;
 #include <doctest/doctest.h>
 #include <cstddef>  // offsetof（契约生成物字段偏移双钉）
 #include <cstring>
-#include <glm/glm.hpp>
 
 export module test_ssr_params;
+import kdxglm;
 
 import kdxstd;
 import render_list;      // fillSsrParams（可测接缝，fillSsrViewProj 同款先例）

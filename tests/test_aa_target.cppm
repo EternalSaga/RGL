@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <cmath>
 
 /**
@@ -20,6 +19,7 @@ module;
  *  - 模型侧 = 去索引展开的三角形数 = 四边形数 × 2（每 quad 两三角，非从顶点数反推）。
  */
 export module test_aa_target;
+import kdxglm;
 
 import kdxstd;
 import test_support;

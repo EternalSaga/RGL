@@ -1,8 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <fmt/format.h>
-#include <glm/glm.hpp>                  // glm::mat4 / glm::dmat4（Transform 字段；worldScaleOf 两个重载）
-#include <glm/gtc/matrix_transform.hpp>  // glm::perspective（texel 读数表的规范投影，同 projectionSystem）
 
 // 入口模块 main 的分区实现单元（module main:shadow_proxy;）——N10 P2 阴影代理**钉段表**的装配半区。
 // 为什么从 main:meshlet_tables 拆出：那张表本身已在 500 代码行红线（★18-B2 拆它时就是这个理由），
@@ -13,8 +9,12 @@ module;
 // 🔴 与区间表**共用同一份** `MeshletRangeScan`（由调用方把 main:meshlet_tables 扫出的 scans 传进来）：
 // invariant 1 的对照面必须就是区间表实际吃的那份，在这儿重扫 = 造第二个真相源。
 module main:shadow_proxy;
+import kdxentt;
+import kdxfmt;
+import kdxglm;
+import :contract_assets;
+import :contract_meshlet;
 
-import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
 import kdxlogger;
 import scene_context;  // MeshRef / Transform / NextObjectSlot / ViewProjection / quantizeShadowDistance

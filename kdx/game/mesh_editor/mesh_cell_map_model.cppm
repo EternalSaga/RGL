@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * mesh_cell_map:model —— CellMap 的值类型与**单条不变量**（kdxgame，纯 CPU、零设备）。
  *
@@ -18,6 +17,7 @@ module;
  * 判据 = tests/test_mesh_cell_map.cppm（含 checkPlacement/checkPortal/checkLink 全字段反向）。
  */
 export module mesh_cell_map:model;
+import kdxfmt;
 
 import kdxstd;
 

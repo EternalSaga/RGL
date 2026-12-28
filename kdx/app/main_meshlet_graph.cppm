@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>  // registry 前向声明（main.cppm 的 GMF 头不随 import 传播）
-#include <fmt/format.h>
 
 // 入口模块 main 的分区实现单元（module main:meshlet_graph;）——S4b-3b 两段图编译的**终图阶段**。
 //
@@ -16,8 +14,12 @@ module;
 // 对账——这正是本函数存在的理由：把「图悄悄变了」从不可观测变成启动期拒启动。
 
 module main:meshlet_graph;
+import kdxentt;
+import kdxfmt;
+import :contract_common;
+import :contract_graph_types;
+import :contract_graph;
 
-import main;  // clang 不给分区实现单元隐式 import 主接口——必须显式
 import kdxstd;
 import render_graph;             // CompiledRenderGraph / RgAttachmentKind
 import render_graph_slot_compat; // checkImageSlotCompatibility（纯跨图核对）

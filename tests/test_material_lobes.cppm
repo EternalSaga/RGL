@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED（kdxvk 不含宏）
-#include <glm/glm.hpp>  // 测试 TU 与引擎同形：kdxstd 不导出 glm，GMF 直接进
 #include <array>
 #include <bit>
 #include <cmath>
@@ -60,6 +59,7 @@ module;
  */
 
 export module test_material_lobes;
+import kdxglm;
 
 import kdxstd;
 import kdxvk;

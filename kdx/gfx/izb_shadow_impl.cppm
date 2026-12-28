@@ -1,9 +1,9 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（kdxvk 不含宏）+ VK_QUEUE_FAMILY_IGNORED
 #include <vk_mem_alloc.h>   // VmaAllocationCreateInfo / VMA_MEMORY_USAGE_*（VmaRaii 的 C 面）
-#include <glm/glm.hpp>
-#include <fmt/format.h>
 module izb_shadow:impl;
+import kdxglm;
+import kdxfmt;
 
 import izb_shadow;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import offgraph_sync;  // 批次 B1b：RgSyncEdgeId / emit（import 不传递，接口里的不算）

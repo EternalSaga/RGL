@@ -1,7 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <fmt/format.h>
-#include <filesystem>
 /**
  * 入口模块 main 的分区接口单元（export module main:placement_catalog;）——**资产 sidecar →
  * CellMap 摆放目录**这一族：把已上传模型的 `asset.size` / `asset.groupId` 翻成
@@ -25,8 +22,10 @@ module;
  * 单图元场景两者恰好相等 ⟹ 旧配置与旧日志逐位不变。
  */
 export module main:placement_catalog;
+import kdxentt;
+import kdxfmt;
+import :contract_assets;
 
-import main;  // UploadedAssets 类型（主接口）
 import kdxstd;
 import mesh_cell_apply;  // PlacementAssetInfo / placementEntryForModel / validateGroupIds
 import kdxlogger;

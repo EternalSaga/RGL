@@ -1,8 +1,8 @@
 module;
-#include <fmt/format.h>       // 未知字段的归因串（点名坏键 + 该端点的路径）
-#include <nlohmann/json.hpp>  // 协议 JSON（第三方头，不受 GMF STL 白名单约束）
 
 export module debug_rpc_shape;
+import kdxfmt;
+import kdxxjson;
 
 import kdxstd;
 import rpc_schema_generated;  // 能力表（字段形状的唯一来源；真相源 = kdx/rpc_schema.lua）

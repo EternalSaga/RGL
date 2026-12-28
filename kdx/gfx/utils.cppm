@@ -1,8 +1,8 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（kdxvk 不含宏；C 头解析 ~0.4s）
 #include <vk_mem_alloc.h>   // VMA usage/flags 宏（allocBufferWithDirection 的三档策略；VmaRaii 的 GMF 不导出这些宏）
-#include <fmt/format.h>     // submitCmdBufferAndWait 的错误消息拼装
 export module vulkan_utils;
+import kdxfmt;
 
 import kdxstd;
 import kdxvk;

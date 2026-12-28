@@ -1,7 +1,7 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>  // glm::dvec3（SceneSpawnPoint 的机位字段；模块 GMF include 不传递给 importer）
 export module test_editor_protocol;
+import kdxglm;
 
 /**
  * wx ↔ 内核协议契约（被测 = kdx/game/editor/editor_protocol.cppm + _impl.cppm，纯 CPU）。

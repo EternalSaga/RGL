@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <filesystem>  // 临时 lua 档落盘（GMF 例外清单成员；测试 TMP 在仓库外）
 #include <fstream>
 #include <string>
 #include <string_view>

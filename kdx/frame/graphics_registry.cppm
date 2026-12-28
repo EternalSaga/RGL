@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 export module graphics_registry;
+import kdxfmt;
 
 import kdxstd;
 import kdxvk;

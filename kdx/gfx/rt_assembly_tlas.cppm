@@ -1,9 +1,9 @@
 module;
 #include <vk_mem_alloc.h>  // VMA C API（VmaRaii 只导出 C++ 包装，usage/flags 宏在这里）
 #include <vulkan/vulkan.h>  // VK_FALSE（#define 不随 import 走；kdxvk 文件头写明的例外，先例 VmaBuffer）
-#include <glm/glm.hpp>  // Impl::tlasWorldBySlot 的成员类型（import 不带的名字要自己 include，先例 render_list）
-#include <fmt/format.h>
 module rt_assembly:tlas;
+import kdxglm;
+import kdxfmt;
 
 import rt_assembly;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :core;        // 共享内核（分配路 / createAsEntry / emitBuildBarrier / Impl 定义）
@@ -72,7 +72,8 @@ vk::AccelerationStructureBuildGeometryInfoKHR makeTlasBuildInfo(
 	info.type = vk::AccelerationStructureTypeKHR::eTopLevel;
 	info.mode = vk::BuildAccelerationStructureModeKHR::eBuild;
 	// 与 BLAS 同口径：启动期建一次、之后只被 ray query 读 ⟹ fast-trace 而非 fast-build
-	info.flags = vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace;
+	info.flags = vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace
+		| vk::BuildAccelerationStructureFlagBitsKHR::eAllowDataAccess;
 	info.geometryCount = 1;
 	info.pGeometries = &geom;
 	return info;
@@ -601,7 +602,8 @@ void RtAssembly::recordDynamicBlasUpdate(vk::raii::CommandBuffer& cmd, uint32_t 
 		info.type = vk::AccelerationStructureTypeKHR::eBottomLevel;
 		info.mode = vk::BuildAccelerationStructureModeKHR::eUpdate;
 		info.flags = vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate
-			| vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace;
+			| vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace
+			| vk::BuildAccelerationStructureFlagBitsKHR::eAllowDataAccess;
 		info.geometryCount = 1;
 		info.pGeometries = &geom;
 		// C2a：只更新**当前帧槽**那枚 BLAS（src = dst = 同槽句柄 = in-place update），

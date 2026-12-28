@@ -1,7 +1,7 @@
 module;
-#include <entt/entt.hpp>  // makeSceneRpcProvider 签名含 entt::registry
 
 export module debug_rpc_exec;
+import kdxentt;
 
 import kdxstd;
 import debug_rpc;    // RpcProvider / RpcRequest / RpcResponder（纯值类型）

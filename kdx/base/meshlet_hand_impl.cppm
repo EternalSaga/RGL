@@ -1,6 +1,7 @@
 module;
-#include <fmt/format.h>
+#include <stddef.h>  // offsetof 宏（不经 import 传递）
 module meshlet_hand:impl;
+import kdxfmt;
 
 import meshlet_hand;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import uv_handedness;  // UV Jacobian 手性符号的唯一实现（债-163：本文件曾有一份 int8 副本）

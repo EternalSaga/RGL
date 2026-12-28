@@ -6,7 +6,6 @@ module;
 #include <wx/dcgraph.h>   // wxGCDC：抗锯齿背景 + 高 DPI 位图绘制
 #include <wx/bmpbndl.h>   // wxBitmapBundle::FromSVG（nanosvg 光栅化，按 DPI 重采）
 #endif
-#include <fmt/format.h>
 /**
  * editor_glyph_button —— 编辑器侧栏的自绘小图标按钮（kdxeditor / game/editor，wx 实现）。
  *
@@ -20,6 +19,7 @@ module;
  * `EditorGlyph`，调用方不依赖具体控件类。
  */
 export module editor_glyph_button;
+import kdxfmt;
 
 import kdxstd;
 

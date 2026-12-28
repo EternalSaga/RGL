@@ -1,6 +1,6 @@
 module;
+#include <stddef.h>  // offsetof 宏（不经 import 传递）
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <initializer_list>
 #include <cmath>
 #include <cstring>
@@ -50,6 +50,7 @@ module;
  * ⚠ M4/M10/M12 都是**一正一反成对**（skill 教训）：只留正向，把判据改成恒真也能过阳性锚点。
  */
 export module test_rtgi_surface_consume;
+import kdxglm;
 
 import kdxstd;
 import rtgi_surface_consume;

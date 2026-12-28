@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 // S3d：启动期的 shadow 解析 → 装配事实设置。
 //
 // ## 为什么这是一条缝（拆的判据 = 生命周期阶段 + 输入输出类型，不是文件余量）
@@ -8,8 +7,9 @@ module;
 // 它不属于 `main:graph`（那族吃 RgGraphDesc / 吐 CompiledGraphResult），也不属于帧循环骨架
 // （`main:impl` 的 main() 已 142/120 代码行、认知 22/15 贴线）。失败即拒启动，没有 warn 档。
 module main:shadow_resolve;
+import kdxfmt;
+import :contract_graph;
 
-import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
 import runtime_config;
 import shadow_config;

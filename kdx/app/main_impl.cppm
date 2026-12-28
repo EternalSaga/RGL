@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 #ifdef KDX_AFTERMATH  // 编译期开关（kdx/CMakeLists.txt option）：NVIDIA GPU crash dump 诊断
 #include "GFSDK_Aftermath_GpuCrashDump.h"
 #include "GFSDK_Aftermath_GpuCrashDumpDecoding.h"
@@ -11,8 +10,12 @@ module;
 // 渲染对象）住 main:scene_world，换场状态机与命令来源住 main:scene_host。
 // GMF 只放第三方头；STL 走 import kdxstd。
 module main:impl;
+import kdxfmt;
+import :contract_startup;
+import :contract_scene_io;
+import :contract_tlas_slots;
+import :contract_render_backend;
 
-import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :scene_host;  // runSceneHost 定义（runEngine 调它）
 import kdxstd;
 import vulkan_window;

@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>  // applyCameraPose 的 glm::dvec3 形参需名可见（camera 的 GMF include 不传递）
 export module camera_config;
+import kdxglm;
 
 import kdxstd;
 import kdxlogger;

@@ -1,10 +1,10 @@
 module;
-#include <fmt/format.h>
 /**
  * audio_config 的实现分区（module audio_config:impl;）：未知键 lint、标量读取、clips /
  * events / music 三段校验与根表编排。接口只留类型与声明（BMI 不含 fmt 与解析函数体）。
  */
 module audio_config:impl;
+import kdxfmt;
 
 import audio_config;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

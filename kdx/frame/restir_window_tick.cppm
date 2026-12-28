@@ -1,8 +1,8 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>  // GMF 头不经 import 传递（glm 住在 restir_window 的 GMF 里）
 
 export module restir_window_tick;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import ecs;            // RenderExtent（全分辨率判据口径）

@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -28,6 +27,7 @@ module;
  *  M5 flags 长度不匹配时改成截断/填充 → 反向用例红。
  */
 export module test_rtgi_specular_probe;
+import kdxglm;
 
 import kdxstd;
 import rtgi_bake;  // 被测：specularProbeRadius / sceneSpecularAtlasLayers / buildSceneSpecularProbes

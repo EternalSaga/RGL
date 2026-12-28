@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>
 export module taa_jitter;
+import kdxglm;
 
 import kdxstd;  // std::pow（对齐 vendor 的 pow(n,2) 取整行为）
 export import history_events;  // HistoryEvent(s) / invalidatesTemporalHistory（失效策略的唯一策略点）

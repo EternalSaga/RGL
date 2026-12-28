@@ -1,6 +1,5 @@
 module;
 #include <vk_mem_alloc.h>  // VmaAllocationCreateInfo / vmaFlushAllocation
-#include <fmt/format.h>
 
 /**
  * vfx_particle_pool —— VFX 的 **GPU 粒子池与每帧小表**（kdxgfx，设备资源持有者）。
@@ -33,6 +32,7 @@ module;
  */
 
 export module vfx_particle_pool;
+import kdxfmt;
 
 import kdxstd;
 import kdxvk;

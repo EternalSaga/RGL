@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>
 export module gltf_loader;
+import kdxglm;
 
 import kdxstd;
 import vkerror;
@@ -48,6 +48,24 @@ export struct Aabb3 {
 export struct GltfPrimitive {
 	std::vector<ModelVertex> vertices;
 	uint32_t triangleCount = 0;
+	/**
+	 * 光追 BLAS 只需的“正面三角形数”（0 = 未裁剪，用 `triangleCount`）。
+	 * doubleSided 材质在加载期为光栅追加了一整套背面副本（绕序翻转 + 法线取反）——光栅靠它
+	 * 在 cull back 下画背面；ray query 没有 cull、`rtgiHitNormal` 会按射线来向翻法向，背面副本
+	 * 对 RT 是纯膨胀（bistro-inner 实测 +525,274 三角形）。BLAS 只取前 `frontTriangleCount`
+	 * 个原始三角形（顶点也是前 `3×` 段），不改变光栅顶点流/三角形数。
+	 */
+	uint32_t frontTriangleCount = 0;
+	/**
+	 * 光追 BLAS 的**索引化源几何**（CPU 侧；为空 = 该图元不提供索引化源，回落去索引顶点块）。
+	 * `blasPositions` = glTF 原始顶点下标空间的 position（12B/顶点，只含 POSITION，不含法线/UV/
+	 * 切线）；`blasIndices` = 原始 uint32 索引（顺序 = 光栅展开三角形的顺序，故硬件
+	 * `primitiveIndex` 与重心仍与光栅 `ModelVertex` 三角一致）。仅在「有索引且源顶点数少于展开
+	 * 顶点数」时保留；doubleSided 的背面副本只追加到 `vertices`，不复制到这两枚数组（BLAS 只建
+	 * 正面前缀）。
+	 */
+	std::vector<glm::vec3> blasPositions;
+	std::vector<uint32_t> blasIndices;
 	glm::mat4 nodeWorld{1.0f};  // 所属 node 世界矩阵（Phase 7：TRS + 父链合成，不烘进顶点；无 node = identity）
 	BoundingSphere bounds;       // 节点局部包围球（over raw vertices.position，不含 nodeWorld；剔除时 modelMatrix 再乘）
 	glm::vec4 baseColor{1.0f};    // material 的 baseColorFactor

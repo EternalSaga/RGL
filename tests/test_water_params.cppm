@@ -20,8 +20,8 @@ module;
  *  - 删掉 tonemap / depth / 色输入的形状拒绝 → 对应拒绝码用例红。
  */
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 export module test_water_params;
+import kdxglm;
 
 import kdxstd;
 import frame_draw_list;

@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>  // 失败消息拼装（三档 VMA usage/flags 宏已随策略上移到 vulkan_utils）
 export module rt_gt:shared;
+import kdxfmt;
 
 /**
  * rt_gt 的**两条派发通路共用的原语**分区：显存分配、binding 号查表、单条 sync2 barrier。

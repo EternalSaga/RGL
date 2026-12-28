@@ -1,5 +1,4 @@
 module;
-#include <glm/glm.hpp>
 /**
  * play_script 的 **VFX FFI 分区**（`module play_script:vfx_ffi;`）。
  *
@@ -8,6 +7,7 @@ module;
  * 共享类型/守卫住 `:context`，注册表仍在 `:impl` 的 `registerFfi`（单一真相源）。
  */
 module play_script:vfx_ffi;
+import kdxglm;
 
 import play_script;  // 分区 impl unit 显式 import 主接口
 import :context;     // PlayScriptContext / PlayError / ready / vfxRuntime / handleFromDouble

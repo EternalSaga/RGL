@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module render_graph_feature_compiler:plans;
+import kdxfmt;
 
 import render_graph_feature_compiler;
 import :helpers;

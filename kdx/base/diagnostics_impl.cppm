@@ -1,11 +1,11 @@
 module;
-#include <fmt/format.h>
 #include <SDL3/SDL_keyboard.h>  // camera_probe 单字母键名 → SDLK 键码
 // ⚠️ SDL3 的字母键码是 **ASCII 小写连续块**：SDLK_A = 0x61 = 'a'（实测 SDL_keycode.h:108，
 // 不是大写 0x41）。旧注释写"= ASCII 大写"是错的，功能却一直正确——因为
 // camera_config_impl::keyNameToSdlKey 用 `SDLK_A + (c - 'A')` 把 'A'..'Z' 映射到
 // **连续的** 'a'..'z' 块（见该函数注释）。别把那个算式"修正"成 0x41 基准。
 module diagnostics:impl;
+import kdxfmt;
 
 import diagnostics;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

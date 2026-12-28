@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <fmt/format.h>
 /**
  * main:audio —— 音频系统的**唯一生命周期挂载点**（Runtime Host / 组合根分区）。
  *
@@ -22,8 +20,9 @@ module;
  * 游戏逻辑只经 `game_events` 发中性事件；miniaudio 只在 plugins/audio 的独立动态库里。
  */
 export module main:audio;
+import kdxentt;
+import kdxfmt;
 
-import main;
 import kdxstd;
 import audio_api;
 import audio_config;

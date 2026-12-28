@@ -1,8 +1,10 @@
 module;
-#include <entt/entt.hpp>   // entt::registry（场景视图）
-#include <glm/glm.hpp>     // glm::dvec3（RT 原点）
-#include <fmt/format.h>    // 装配期 fail-fast 消息
 module main:rtgi_grid_bake;
+import kdxentt;
+import kdxglm;
+import kdxfmt;
+import :contract_assets;
+import :contract_rtgi;
 
 /**
  * main 的 **RTGI 网格烘焙驱动分区**（方案 A 自 `main:rtgi_boot` 拆出）。
@@ -18,7 +20,6 @@ module main:rtgi_grid_bake;
  * 本分区只被 `main:rtgi_boot` 的 `runRtgiStartupPasses` 调用（经 main 接口声明的
  * `runRtgiGridBake`），不持有任何跨帧资源。
  */
-import main;  // 分区 impl 单元显式 import 主接口（clang 不给隐式；UploadedAssets / 声明）
 import :rtgi;  // collectRtgiInstance* / collectRtgiEmissiveSamples / gridParamsFrom / rtgiWetBakeParamsOf
 import kdxstd;
 import scene_context;  // MeshRef / MaterialRef / Transform / Camera / SceneEnv / RtgiGridTuning
@@ -29,6 +30,7 @@ import rtgi_emissive_bake;  // 方案 A：自发光场前置并入 F0 的回调�
 import rtgi_specular_bake;  // C2c：镜面探针 atlas 烘焙（复用同一 RtgiBakeInput 快照）
 import camera;         // Camera::farPlane（已由调用方传入；仅类型/字段同源注释）
 import render_list;    // fillLightData（Light → GpuLight 的唯一换算点，逐帧前向同一份）
+import light_predicates;  // hitDirectLightsEmptyOf（restir_init 无直接光特化变体的启动期判定）
 import frame_draw_list;  // FrameDrawList（fillLightData 的出参载体；只取灯数组那几格）
 import runtime_config;
 import vkerror;        // Error::describe（装配失败的 fail-fast 消息）
@@ -133,6 +135,10 @@ bool runRtgiGridBake(RtgiBake& bake, Knodax::DeviceContext& vkDevice, Knodax::Re
 	// ambient 的施加条件统一走 `resolveBakeAmbient`（判据 = `pbr.shadeAmbient`：环境在场时
 	// 整项不用，只有无环境回落分支才加）；与表面烘焙取 `SceneEnv.intensity` 同口径。
 	const float envMipRange = rg.ctx().get<SceneEnv>().mipRange;
+	// restir_init 无直接光特化变体的启动期判定：直接光灯数组全为空/灯具点光，且 VFX 关
+	// （闪光灯会在运行期动态进入灯数组，开 VFX 时保守走完整版，避免漏算）。
+	const bool restirHitDirectLightsEmpty
+		= !runtime.vfx.enabled && hitDirectLightsEmptyOf(lightingScratch.sceneData.lightArray);
 	// 🔴 指定初始化（债-118，同 runRtgiProbe 那条理由）
 	const RtgiBakeInput input{
 		.tlasAddress = rtAssembly.tlasDeviceAddress(),
@@ -180,6 +186,7 @@ bool runRtgiGridBake(RtgiBake& bake, Knodax::DeviceContext& vkDevice, Knodax::Re
 		.skyNee = runtime.rtgiRealtime,
 		// 命中面着色的光照快照（见上）。位置相对 RT 原点 ⟹ 与命中点同一空间。
 		.lights = std::move(lightingScratch.sceneData.lightArray),
+		.hitDirectLightsEmpty = restirHitDirectLightsEmpty,
 		.sunDirection = lightingScratch.sceneData.light.direction,
 		.sunColor = lightingScratch.sceneData.light.color,
 		.ambient = resolveBakeAmbient(envMipRange, lightingScratch.sceneData.light.ambient),

@@ -1,8 +1,7 @@
 module;
-#include <glm/glm.hpp>
-#include <fmt/format.h>
-#include <filesystem>  // sidecarPathFor 的扩展名替换（GMF 例外清单成员，同 main_assets）
 export module asset_profile;
+import kdxglm;
+import kdxfmt;
 
 import kdxstd;
 import vkerror;

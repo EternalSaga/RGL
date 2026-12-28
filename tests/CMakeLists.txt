@@ -286,8 +286,10 @@ set(KDX_TEST_SOURCES
     test_shadow_lod_emit.cppm    # §18 批 B2 阴影段 draw 构造：级间同源（可切即切含 c0）/×2 唯一真相源/条数不变/索引公式（collect+emit 接缝）
     test_meshlet_overlay.cppm    # 债-105 α 叠加段自有档 meshlet.mode="overlay"（债-129 S2 合并）：门关零 draw/真值表四格/四条既有判据反向/×2 同一入口/配置键探针
     test_render_list_light.cppm  # fillLightData 运行期容量落槽契约：按 index 落槽/无固定上限截断/重复 index/DI 分家（12.3d，P2-I I1 重写）
+    test_light_predicates.cppm   # 空跑阴影裁剪纯值判据（kdx/base/light_predicates.cppm）：有效定向光/有效前向点光/启动期点光存在性；变异红线见文件头
     test_features_gates.cppm     # 能力门真值表：depthClip 双条件/presentTiming 三合一/扩展清单（12.3d）
     test_asset_table.cppm        # AssetTable::expectedGeometrySlot 槽号算术契约（12.3d）
+    test_blas_accounting.cppm    # 启动期 BLAS 工作集对账（kdx/base/blas_accounting.cppm）：重复组/未知 hash/压缩前后字节/top-N 与 tie-break；变异红线见文件头
     test_slot_ledger.cppm        # sampler heap 申报制领槽：幂等 / 不同 owner 不同槽 / 超容量不越界（2026-10-04 槽相撞事故护栏）
     test_vma_readback_contract.cppm  # 债-225 VmaBuffer 回读契约：invalidate() 在 const 面/返回 bool/空分配安全（设备层真失效归 gpu 套件）
     test_gltf_texcoord.cppm      # glTF TEXCOORD_0 vec2 步长 + 去索引展开（手构 GLB，2026-08-30 越界读回归，12.3d-C）

@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>  // SceneEntityDesc 成员 glm::vec3 需名可见（同 render_list.cppm 先例）
 export module scene_config;
+import kdxglm;
 
 import kdxstd;
 import vkerror;

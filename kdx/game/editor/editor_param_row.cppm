@@ -8,7 +8,6 @@ module;
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
 #endif
-#include <fmt/format.h>
 /**
  * editor_param_row —— 渲染参数**单行条目**的 wx 控件（kdxeditor：`game/editor` 编辑器 UI）。
  *
@@ -29,6 +28,7 @@ module;
  * `ParamBridge` 传纯值。
  */
 export module editor_param_row;
+import kdxfmt;
 
 import kdxstd;
 import param_bridge;  // 条目快照 / 写请求

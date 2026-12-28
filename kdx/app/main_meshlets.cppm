@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <fmt/format.h>
 
 // 入口模块 main 的分区实现单元（module main:meshlets;）——簇化轴的**装配层接线**集中一处。
 // 为什么单独成篇（★1-a1 挂号 ①，docs/mdi_plan.md §9）：main_scene.cppm 已 840 行，
@@ -13,8 +11,11 @@ module;
 // **★M 阴影段真 MDI 行表**半区（载体接线 + 条目烘焙与回填）在 main:meshlet_mdi（同法经
 // main.cppm 跨分区调用，调用点仍在本文件的 wireMeshletPostRegistration 里按原顺序排第④⑤步）。
 module main:meshlets;
+import kdxentt;
+import kdxfmt;
+import :contract_assets;
+import :contract_meshlet;
 
-import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
 import kdxlogger;
 import kdxvk;      // vk:: DeviceAddressRangeEXT / writeResourceDescriptorsEXT 描述符装配

@@ -1,7 +1,7 @@
 module;
-#include <glm/glm.hpp>
 
 export module restir_window;
+import kdxglm;
 
 import kdxstd;  // uint32_t 等 STL 类型（GMF 不引 STL 头，纪律见 checks）
 

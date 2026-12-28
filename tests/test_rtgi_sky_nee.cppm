@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -55,6 +54,7 @@ module;
  * 「这段逻辑需不需要一个 VkDevice 才能跑」——不需要，就该在这里测。
  */
 export module test_rtgi_sky_nee;
+import kdxglm;
 
 import kdxstd;
 import rtgi_bake;  // 被测：selectDominantSkyCell / makeSkyCellsNoSun / buildSkyNeePartition

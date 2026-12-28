@@ -26,9 +26,9 @@ module;
 #include <doctest/doctest.h>
 #include <cstddef>  // offsetof
 #include <fstream>
-#include <glm/glm.hpp>
 
 export module test_point_shadow_policy;
+import kdxglm;
 
 import kdxstd;
 import frame_draw_list;  // pointShadowPolicyBlockOf / emptyPointShadowPolicyBlock / SceneFrameData

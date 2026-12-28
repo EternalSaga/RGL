@@ -1,8 +1,8 @@
 module;
 #include <vk_mem_alloc.h>  // VMA C API（VmaRaii 只导出 C++ 包装，usage/flags 宏与 vmaFlushAllocation 在这里）
-#include <glm/glm.hpp>      // glm::dvec3（射线生成的算术）
-#include <fmt/format.h>     // 失败消息与汇总行拼装
 module rt_gt:impl;
+import kdxglm;
+import kdxfmt;
 
 /**
  * rt_gt 的实现分区（pImpl 的缝）。接口侧的**两条设计决策**（为什么只有 GT 走经典描述符集、

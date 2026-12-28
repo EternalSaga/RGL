@@ -1,8 +1,6 @@
 module;
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // composeLocal：translate / scale
-#include <glm/gtc/quaternion.hpp>        // 最短路径 slerp（quatXyzw → mat4_cast）
 export module animation;
+import kdxglm;
 
 import kdxstd;
 export import gltf_skin;  // 输入类型就住在那里（Skeleton / AnimationClip / GltfNodeGraph）

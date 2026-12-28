@@ -1,8 +1,4 @@
 module;
-#include <entt/entt.hpp>      // registry.ctx() 的 Camera / CameraRpcService
-#include <glm/glm.hpp>        // 相机姿态与三维参数值（vec3 / dvec3 / degrees / radians）
-#include <nlohmann/json.hpp>  // 协议 JSON（第三方头，不受 GMF STL 白名单约束）
-#include <fmt/format.h>
 /**
  * main:playground —— `shader_playground` 子系统实现分区（app 组合根）。
  *
@@ -23,8 +19,14 @@ module;
  * 本分区一行都不进（核心不自行选择 bistro 或任何观察场景，/camera 也无服务可查 = 409）。
  */
 export module main:playground;
+import kdxentt;
+import kdxglm;
+import kdxxjson;
+import kdxfmt;
+import :subsystem_contract;
+import :contract_common;
+import :contract_startup;
 
-import main;  // 分区单元显式 import 主接口（ActiveSubsystems 类型）
 import kdxstd;
 import playground_config;
 import camera;               // Camera / CameraMode / cameraAimAt / frameDrivenYawPin / CameraControlHook

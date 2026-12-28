@@ -1,8 +1,7 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（kdxvk 不含宏；C 头解析 ~0.4s）
-#include <fmt/format.h>
-#include <fmt/ranges.h>
 export module features;
+import kdxfmt;
 
 import kdxstd;
 import kdxvk;
@@ -118,7 +117,8 @@ export bool rtgiSupported(bool wanted, const OptionalFeatureSupport& opt) {
 	// 核心 optional 位）。它与三条 RT 扩展同属"门开就必须要"的能力——缺它 = SPIR-V 声明
 	// RuntimeDescriptorArray 而设备没启，vkCreateShadersEXT 直接报。
 	return wanted && opt.accelerationStructure && opt.rayQuery && opt.deferredHostOperations
-		&& opt.runtimeDescriptorArray && opt.shaderSampledImageArrayNonUniformIndexing;
+		&& opt.runtimeDescriptorArray && opt.shaderSampledImageArrayNonUniformIndexing
+		&& opt.rayTracingPositionFetch;
 }
 
 /**
@@ -167,6 +167,8 @@ export std::string describeMissingRtgi(const OptionalFeatureSupport& opt) {
 		add("VK_EXT_descriptor_heap/runtimeDescriptorArray");  // Vulkan 1.2 核心位，无扩展名
 	if (!opt.shaderSampledImageArrayNonUniformIndexing)
 		add("shaderSampledImageArrayNonUniformIndexing");  // 同上，Vulkan 1.2 核心位
+	if (!opt.rayTracingPositionFetch)
+		add(VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME);
 	return missing;
 }
 
@@ -266,6 +268,7 @@ export std::vector<const char*> getDeviceExtensions(const OptionalFeatureSupport
 		extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
 		extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
 		extensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+		extensions.push_back(VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME);
 	}
 	// GT 参考路径追踪的第四条扩展（独立门，理由见 rtPipelineSupported 头注释）。它规范上
 	// 依赖 acceleration_structure，故判据第一入参直接吃上面的 rtgiOn，不重算。

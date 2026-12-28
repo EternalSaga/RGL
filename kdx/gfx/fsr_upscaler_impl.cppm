@@ -1,14 +1,13 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（kdxvk 不含宏）
 #include <vk_mem_alloc.h>   // VmaAllocationCreateInfo / VMA_MEMORY_USAGE_*（VmaRaii 的 C 面）
-#include <fmt/format.h>
-#include <chrono>
 // vendor：include 面由 ffx_fsr3upscaler_vk 的 SYSTEM PUBLIC 传播；头文件**无**
 // `#if defined(FFX_FSR3UPSCALER)` 守卫（该宏是那个 target 的 PRIVATE 编译宏，只影响
 // .cpp 侧的排列表实例化），所以 kdx 侧不需要重复定义它。
 #include <FidelityFX/host/backends/vk/ffx_vk.h>
 #include <FidelityFX/host/ffx_fsr3upscaler.h>
 module fsr_upscaler:impl;
+import kdxfmt;
 
 import fsr_upscaler;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

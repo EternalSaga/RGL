@@ -1,6 +1,4 @@
 module;
-#include <glm/glm.hpp>             // dvec3 / mat3_cast
-#include <glm/gtc/quaternion.hpp>  // yawQuat 的 dquat 配置
 
 /**
  * vfx_runtime 的**事件发射分区**（`module vfx_runtime:events;`）。
@@ -11,6 +9,7 @@ module;
  */
 
 module vfx_runtime:events;
+import kdxglm;
 
 import vfx_runtime;  // 分区 impl unit 显式 import 主接口（clang 不给隐式 import）
 import :timeline;    // countBurstCrossings / yawQuat / kPi

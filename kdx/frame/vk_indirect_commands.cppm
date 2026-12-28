@@ -1,4 +1,5 @@
 module;
+#include <stddef.h>  // offsetof 宏（不经 import 传递）
 #include <vulkan/vulkan.h>  // DGC C 结构体（v357 vulkan.hpp 无 vk:: 包装；C 头解析 ~0.4s）
 export module vk_indirect_commands;
 

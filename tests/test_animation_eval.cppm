@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <cmath>             // std::cos / std::sin（闭式旋转矩阵的独立来源）
 #include <cstring>           // std::memcmp（确定性逐位比较）
 #include <initializer_list>  // 花括号列表（modules 环境坑：只 include doctest 不够）
@@ -31,6 +30,7 @@ module;
  * 变异必须显式建 kdx_tests 目标（tests/ 是 EXCLUDE_FROM_ALL），取构建 RC 后再读输出。
  */
 export module test_animation_eval;
+import kdxglm;
 
 import kdxstd;
 import test_support;

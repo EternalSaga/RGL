@@ -1,7 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
-#include <fmt/format.h>
 /**
  * main:cell_style —— CellMap「基础风格」doc → 渲染器运行期状态的**唯一单向适配层**（P5）。
  *
@@ -31,9 +28,12 @@ module;
  *   （写了规则即意图启用）；显式 `enabled=false` 始终优先。
  */
 export module main:cell_style;
+import kdxentt;
+import kdxglm;
+import kdxfmt;
+import :contract_startup;
 
 import kdxstd;
-import main;                 // partition impl unit 必须显式 import 主接口
 import scene_config;        // SceneConfig / EnvironmentConfig
 import scene_context;       // SceneEnv / Light / SceneEnv
 import scene_visibility;    // SceneVisibilityPolicy / sceneObjectHidden（编辑器/运行时策略纯函数）

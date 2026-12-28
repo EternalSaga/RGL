@@ -1,8 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_inverse.hpp>   // glm::inverse（造 spinRatio 的入参，不进期望值算式）
-#include <glm/gtc/matrix_transform.hpp>  // glm::rotate（造随机 spin，同上）
 #include <cmath>             // std::isfinite / std::isnan / std::isinf / std::frexp（宏与自由函数不经 BMI 保证传递，GMF 自带）
 #include <initializer_list>  // 范围 for 的花括号列表（modules 下不从 import 带进来）
 
@@ -54,6 +51,7 @@ module;
  *    变异形态就是编译失败本身；static_assert 在编译期生效，不需要运行期用例）。
  */
 export module test_coordinate_rebase;
+import kdxglm;
 
 import kdxstd;
 import test_support;

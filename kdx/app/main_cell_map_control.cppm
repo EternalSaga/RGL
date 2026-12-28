@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <fmt/format.h>
 /**
  * main:cell_map_control —— CellMap 交互驱动的**控制车道**（模块 main 的分区实现单元）。
  *
@@ -19,8 +17,9 @@ module;
  * 拆的直接触发 = 文件实测贴 500 行上限（护栏纪律：拆，不压行数）。
  */
 module main:cell_map_control;
+import kdxentt;
+import kdxfmt;
 
-import main;          // partition impl unit 必须显式 import 主接口（clang 不给隐式 import）
 import :cell_map_ui;  // CellMapUiDriver（声明在交互分区，成员定义可以住同一模块的另一个分区）
 import kdxstd;
 import editor_protocol;  // EditorIntents / EditorCommand / EditorPublish / CommandOutcome

@@ -1,8 +1,7 @@
 module;
 #include <vk_mem_alloc.h>  // VMA C API（vmaFlushAllocation）
-#include <fmt/format.h>    // 失败消息与汇总行拼装
-#include <filesystem>      // 落盘绝对路径（GMF 例外清单成员，rt_gt_pixel.cppm 先例）
 export module rt_gt:probe;
+import kdxfmt;
 
 /**
  * rt_gt 的**同探针直接辐照度**实现分区（bistro 的纯 SH9 截断判据的 GPU 端）。

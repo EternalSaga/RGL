@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>  // 回落文案拼装（mdiGateMessage；先例 = main:meshlets / shader_registry:impl 的 GMF fmt）
 /**
  * render_list:mdi —— ★M-1b 真 MDI 阴影段的**采集机械室**（自 :impl 拆出，文件代码行
  * 红线 500；职责边界 = 「行表怎么建、MDI draw 怎么插」全部住这里，:impl 只留 system 管道
@@ -15,6 +14,7 @@ module;
  */
 
 module render_list:mdi;
+import kdxfmt;
 
 import render_list;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

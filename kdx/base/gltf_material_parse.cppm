@@ -4,9 +4,9 @@ module;
 #define TINYGLTF_NO_STB_IMAGE
 #define TINYGLTF_NO_STB_IMAGE_WRITE
 #include <tiny_gltf.h>
-#include <fmt/format.h>
-#include <glm/glm.hpp>
 export module gltf_material_parse;
+import kdxfmt;
+import kdxglm;
 
 import kdxstd;
 import kdxlogger;

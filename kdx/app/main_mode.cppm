@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>  // entt 非模块化（main 各分区同款 GMF include）
-#include <fmt/format.h>
 /**
  * main:mode —— 模式宿主的**引擎侧接线**（模块 main 的接口分区）。
  *
@@ -20,8 +18,10 @@ module;
  * （`wireCellMapStartup` 里判），普通运行/探针行为不变。
  */
 export module main:mode;
+import kdxentt;
+import kdxfmt;
+import :contract_startup;
 
-import main;
 import kdxstd;
 import camera;            // FollowRigActionGate / FollowCameraRig 状态（按模式写动作门）
 import control_dispatch;  // ControlMode / ControlDispatcher / ControlRequest

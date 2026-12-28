@@ -15,8 +15,8 @@ module;
  * 另有 accept → drain → settle 的端到端（同线程模拟帧边界）与一次性兑现。
  */
 #include <doctest/doctest.h>
-#include <nlohmann/json.hpp>
 export module test_debug_rpc_graph_rest;
+import kdxxjson;
 
 import kdxstd;
 import render_graph;

@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <filesystem>
 #include <fstream>
 #include <initializer_list>
 #include <bit>
@@ -62,6 +60,7 @@ module;
  *   M-U1 下它红）。把恒真写成期望恒假，红的是测试自己。
  */
 export module test_procedural_preset_data;
+import kdxglm;
 
 import kdxstd;
 import procedural_preset_data;

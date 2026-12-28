@@ -1,10 +1,10 @@
 module;
 
 #include <inja/inja.hpp>
-#include <nlohmann/json.hpp>
-#include <fmt/format.h>
 
 export module generator;
+import kdxxjson;
+import kdxfmt;
 
 import kdxstd;
 import kdxlogger;

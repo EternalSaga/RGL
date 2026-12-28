@@ -1,9 +1,7 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -20,6 +18,7 @@ module;
  *  · 三枚新 shader 的源树契约（复用共享命中路径/GGX 数学、无第二份射线/公式）。
  */
 export module test_rtgi_specular_bake;
+import kdxglm;
 
 import kdxstd;
 import runtime_config;

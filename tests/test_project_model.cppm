@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <filesystem>  // 临时项目目录（GMF 例外清单成员，同 test_scene_profile）
 /**
  * test_project_model —— 项目模型（project_model）与项目 CPU 健康检查
  * （project_model_health）的判据（kdxgame，纯 CPU、零设备）。

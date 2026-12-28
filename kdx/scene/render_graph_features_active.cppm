@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 module render_graph_features:active;
+import kdxfmt;
 
 import render_graph_features;  // RgGraphState / RgResolutionReport / RgImplementationDesc
 import kdxstd;

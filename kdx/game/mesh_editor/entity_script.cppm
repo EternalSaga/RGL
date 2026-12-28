@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>     // glm::dvec3（EntityScriptTargets.heroScale；GMF include 不随 import 可见）
 /**
  * entity_script —— 每实体**事件驱动** Lua 脚本宿主（kdxgame；第三个真实 FFI 消费者）。
  *
@@ -36,6 +34,8 @@ module;
  * （共享 State / 错误路径 / self_* / request_portal / 名字-arity-context 逐条）。
  */
 export module entity_script;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import mesh_cell_map;    // CellMap / Placement / Portal（绑定的落点与 request_portal 的数据源）

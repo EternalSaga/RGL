@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/constants.hpp>  // glm::pi
 
 /**
  * test_camera_frame_yaw —— 相机帧驱动 yaw 的纯函数层（kdx/camera.cppm::frameDrivenCameraYaw，kdxbase）
@@ -32,6 +30,7 @@ module;
  *  RPC 重定基全靠它）。
  */
 export module test_camera_frame_yaw;
+import kdxglm;
 
 import kdxstd;
 import camera;

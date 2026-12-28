@@ -1,8 +1,8 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 函数（kdxvk 不含宏；C 头解析 ~0.4s）
 #include <vk_mem_alloc.h>  // VMA 分配类型（VmaRaii 不导出 C 层，各 impl 同款自含）
-#include <fmt/format.h>  // fmt::format（契约违例报错）
 module gpu_cull:impl;
+import kdxfmt;
 
 import gpu_cull;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
                  // （CullEntry / CullSequence / CullCount 经主接口的 export import 可见）

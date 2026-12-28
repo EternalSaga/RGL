@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // lookAt / perspective / translate / scale（只造输入，不参与期望值）
 
 /**
  * test_meshlet_cull —— CPU 参考簇剔除器的契约（簇化轴 ★0.5-a）
@@ -76,6 +74,7 @@ module;
  * 改读 header 计数」时本文件静默失真。
  */
 export module test_meshlet_cull;
+import kdxglm;
 
 import kdxstd;
 import meshlet_asset;

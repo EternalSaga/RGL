@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>
 /**
  * playground_config —— `shader_playground` 配置文件 `playground.lua` 的**纯值类型 +
  * 严格解析/装载层**（kdxbase，零设备；解析只吃已执行好的 Lua 表，文件 IO 收在单独入口）。
@@ -24,6 +23,7 @@ module;
  * `--start-frame 64` 保证，固定场景/机位由 `scene_profile` 决定，因此这里不登记假字段。
  */
 export module playground_config;
+import kdxfmt;
 
 import kdxstd;
 import vkerror;

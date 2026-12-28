@@ -1,6 +1,4 @@
 module;
-#include <fmt/format.h>
-#include <filesystem>  // 项目目录/骨架文件落盘（GMF 例外清单成员，同 project_model）
 /**
  * project_create —— 从**地形导出物**创建最小项目的骨架（kdxgame，纯 CPU、零设备）。
  *
@@ -32,6 +30,7 @@ module;
  * 反向：非空目录、坏 sidecar、mesh 哈希不符各自点名）。
  */
 export module project_create;
+import kdxfmt;
 
 import kdxstd;
 import vkerror;

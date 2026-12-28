@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <cmath>  // std::isfinite（宏/自由函数不经 BMI 保证传递，GMF 自带）
 #include <initializer_list>  // 范围 for 的花括号列表（modules 下不从 import 带进来）
 
@@ -24,6 +23,7 @@ module;
 //（返回零向量）→ 退化 UV 用例红；把烘焙路径加一次 normalize → 逐位不变用例红。
 
 export module test_frisvad_tangent;
+import kdxglm;
 
 import kdxstd;
 import test_support;

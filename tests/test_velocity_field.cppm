@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // glm::perspective / glm::lookAt（构造被测输入，不进参考实现）
 #include <cmath>
 #include <numbers>
 
@@ -60,6 +58,7 @@ module;
  *     **反解**闭式（`python3` 算一遍对五个点），而不是"再推一遍"——再推一遍同样会错。
  */
 export module test_velocity_field;
+import kdxglm;
 
 import kdxstd;
 import velocity_field;

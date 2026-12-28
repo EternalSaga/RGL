@@ -1,7 +1,7 @@
 module;
 #include <vk_mem_alloc.h>  // VmaAllocationCreateInfo / VMA_MEMORY_USAGE_*（VmaRaii 只导出 C++ 包装）
-#include <fmt/format.h>
 module meshlet_shadow_args:impl;
+import kdxfmt;
 
 import meshlet_shadow_args;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

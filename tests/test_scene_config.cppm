@@ -2,8 +2,6 @@ module;
 #include <doctest/doctest.h>
 #include <algorithm>   // std::ranges::count（回显全量条目计数；先例 test_evssm_math.cppm）
 #include <cstring>     // std::memcmp（sh_band_gain 的逐位判据：float 的 == 会把 ±0 读成相等）
-#include <glm/glm.hpp>
-#include <filesystem>  // 临时 lua 落盘（AGENTS.md GMF 例外清单成员）
 #include <iterator>    // std::istreambuf_iterator（LogTailer 读日志增量；modules 下不靠传递 include——kdx-test-discipline §modules 环境坑同款）
 
 // 五份配置 loader 的解析契约（批 12.1 · B1；批 N6a 加 shadow_config）——被测对象 =
@@ -22,6 +20,7 @@ module;
 // loader 只吃文件路径（dofile），测试用 temp_directory_path 落最小 lua、RAII 删除。
 // 不依赖 CWD（kdx 主程序要求 CWD=build/kdx/，测试不继承该约束）。
 export module test_scene_config;
+import kdxglm;
 
 import kdxstd;
 import test_support;

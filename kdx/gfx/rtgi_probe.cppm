@@ -2,8 +2,8 @@ module;
 // GMF 只放第三方头（STL 走 import kdxstd，Vulkan 类型一个都不出现在本接口里——先例 rt_assembly）。
 // 这里曾有两行 `#include <array>` / `<cstdint>`：kdxstd 已导出 `std::array` 与 `std::uint8_t`，
 // GMF 里的 STL 头对本模块 purview 可见但**不导出**，留着只会骗过 style-check 之外的读者。
-#include <glm/glm.hpp>   // glm::dvec3 / glm::vec3（相机基与射线的探针自有类型，非 Vulkan）
 export module rtgi_probe;
+import kdxglm;
 
 import kdxstd;
 import vk_device;

@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <filesystem>            // 临时目录/文件（GMF 例外清单成员）
 #include <fstream>               // 读回写出的文件
 #include <initializer_list>
 #include <limits>                // NaN 测试向量

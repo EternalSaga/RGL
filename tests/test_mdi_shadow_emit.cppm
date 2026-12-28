@@ -3,7 +3,6 @@ module;
 #include <initializer_list>  // modules 坑：range-for 的花括号列表要真 STL 头（只 include doctest 不够）
 #include <cstddef>           // offsetof（constexpr 桥的期望值侧）
 #include <cmath>
-#include <glm/glm.hpp>
 
 /**
  * test_mdi_shadow_emit —— ★M-1b 真 MDI 阴影段的**无 GPU 采集判据**（docs/mdi_plan.md §19.2 D4 / §19.5）。
@@ -69,6 +68,7 @@ module;
  *     靠人工读日志（KDXLogger 是进程单例，不适合在单测里劫持）。
  */
 export module test_mdi_shadow_emit;
+import kdxglm;
 
 import kdxstd;
 import render_list;                   // emitShadowCasters / MdiShadowEmitContext / ShadowCandidate

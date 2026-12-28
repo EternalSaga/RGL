@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>
 export module velocity_oracle;
+import kdxglm;
 
 import kdxstd;
 import kdxlogger;

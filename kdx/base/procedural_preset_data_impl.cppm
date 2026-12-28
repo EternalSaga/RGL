@@ -1,7 +1,4 @@
 module;
-#include <glm/glm.hpp>
-#include <fmt/format.h>
-#include <fmt/ranges.h>  // fmt::join（可用性判据失败时把原因拼成一行）
 /**
  * procedural_preset_data 的实现分区单元（module procedural_preset_data:impl;）。
  *
@@ -18,6 +15,8 @@ module;
  * 整段搬进 parseProceduralPresetFile），非注释行多重集差 = 0 的核对与读数 → §1.9.6。
  */
 module procedural_preset_data:impl;
+import kdxglm;
+import kdxfmt;
 
 import procedural_preset_data;   // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import procedural_preset_parse;  // 解析与校验（本单元只留"路径 + 惰性 + 缓存 + 抛口径"）

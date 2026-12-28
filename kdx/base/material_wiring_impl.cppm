@@ -1,7 +1,6 @@
 module;
-#include <fmt/format.h>
-#include <filesystem>
 export module material_wiring:impl;
+import kdxfmt;
 
 import material_wiring;  // clang 不给 partition impl 隐式 import 主接口——必须显式
 import kdxstd;

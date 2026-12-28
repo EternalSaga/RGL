@@ -1,8 +1,8 @@
 module;
 #include <vk_mem_alloc.h>  // VMA C API（vmaFlushAllocation）
-#include <glm/glm.hpp>     // glm::dvec3 / vec3（探针坐标/方向/颜色）
-#include <fmt/format.h>    // 失败消息与汇总行拼装
 export module rt_gt:bounce;
+import kdxglm;
+import kdxfmt;
 
 /**
  * rt_gt 的 **GT 命中面项（单次弹射）**实现分区（刀 6-C，pImpl 的缝）。

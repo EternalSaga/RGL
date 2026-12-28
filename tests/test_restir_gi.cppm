@@ -5,7 +5,6 @@ module;
 #include <bit>  // std::bit_cast（邻居偏移表那条确定性判据要按位比 float）
 #include <cmath>
 #include <cstdint>
-#include <filesystem>  // repoPath 的递归定位（分层目录搬迁后按基名找，见该函数注释）
 #include <fstream>
 #include <iomanip>  // std::hex（B′ 的 OFF 态文本指纹漂了要把**实际值**打出来，不许让人再跑一遍才知道）
 #include <limits>  // std::numeric_limits（邻居图案合法域那两条 NaN / inf 用例）
@@ -3775,6 +3774,16 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(init.find("import scene;") != std::string::npos);
 	CHECK(init.find("import rtgi_hit;") != std::string::npos);
 	CHECK(init.find("rtgiHitNormal(") != std::string::npos);
+	// position fetch：命中法向吃加速结构顶点，uv 仍走 vertex BDA（唯一共享 rtgiHitUv）。
+	CHECK(init.find("CommittedGetIntersectionTriangleVertexPositions(") != std::string::npos);
+	CHECK(init.find("rtgiHitNormal(triPos[0], triPos[1], triPos[2]") != std::string::npos);
+	const std::string hitSrc = stripComments(readShader("rtgi_hit.slang"));
+	REQUIRE_MESSAGE(!hitSrc.empty(), "读不到 rtgi_hit.slang");
+	const std::string hitNormalBody = functionBody(hitSrc,
+		"float3 rtgiHitNormal(float3 p0, float3 p1, float3 p2, float3 rayDir, float3x4 o2w)");
+	REQUIRE_MESSAGE(!hitNormalBody.empty(), "切不到 rtgiHitNormal 新签名函数体");
+	CHECK(hitNormalBody.find("vertexAddress") == std::string::npos);
+	CHECK(hitNormalBody.find("stride") == std::string::npos);
 	// 反向半边：init 里不许再抄一份法向取法（叉积解三角形那一段）。
 	CHECK(init.find("cross(") == std::string::npos);
 
@@ -7866,7 +7875,9 @@ TEST_CASE("W-C3b 源树契约：restir_init 命中面读体场 F_k + 共享 rtgi
 	const std::string impl = stripComments(readRepoFile("kdx/frame/rtgi_restir_impl.cppm"));
 	const std::string restirIfc = stripComments(readRepoFile("kdx/frame/rtgi_restir.cppm"));
 	const std::string mainGi = stripComments(readRepoFile("kdx/app/main_gi.cppm"));
-	const std::string mainCpp = stripComments(readRepoFile("kdx/app/main.cppm"));
+	// main 主接口已拆成 main:contract_* 分片（2026-12-28）；assembleRtgiTrace 的声明
+	// 现在住在 main_contract_render_backend.cppm（判据 = 接口声明确在契约分片里）。
+	const std::string mainCpp = stripComments(readRepoFile("kdx/app/main_contract_render_backend.cppm"));
 	const std::string mainScene = stripComments(readRepoFile("kdx/app/main_scene.cppm"));
 	REQUIRE_MESSAGE(!init.empty(), "读不到 restir_init.comp.slang");
 	REQUIRE_MESSAGE(!hitLighting.empty(), "读不到 rtgi_hit_lighting.slang");
@@ -7874,7 +7885,7 @@ TEST_CASE("W-C3b 源树契约：restir_init 命中面读体场 F_k + 共享 rtgi
 	REQUIRE_MESSAGE(!impl.empty(), "读不到 rtgi_restir_impl.cppm");
 	REQUIRE_MESSAGE(!restirIfc.empty(), "读不到 rtgi_restir.cppm");
 	REQUIRE_MESSAGE(!mainGi.empty(), "读不到 main_gi.cppm");
-	REQUIRE_MESSAGE(!mainCpp.empty(), "读不到 main.cppm");
+	REQUIRE_MESSAGE(!mainCpp.empty(), "读不到 main_contract_render_backend.cppm");
 	REQUIRE_MESSAGE(!mainScene.empty(), "读不到 main_scene.cppm");
 
 	// ① shader import 与唯一开关：body 只在 `rtgiVolumeFieldReady()` 时读体场。
@@ -7882,44 +7893,92 @@ TEST_CASE("W-C3b 源树契约：restir_init 命中面读体场 F_k + 共享 rtgi
 	CHECK(volume.find("readRtgiParams().grid.x > 0.5") != std::string::npos);
 	const std::string branch = functionBody(init, "if (hitGeometry)");
 	REQUIRE_MESSAGE(!branch.empty(), "切不到 hitGeometry 分支（判据会恒真）");
-	const size_t gateAt = branch.find("if (rtgiVolumeFieldReady())");
-	REQUIRE_MESSAGE(gateAt != std::string::npos, "命中分支没有 rtgiVolumeFieldReady 门");
-	const std::string fieldBlock = functionBody(branch, "if (rtgiVolumeFieldReady())");
-	REQUIRE_MESSAGE(!fieldBlock.empty(), "切不到体场分支（花括号不配平？）");
-	// 坐标口径：命中点先回渲染相对空间（与 rtgiVolumeFieldIrradiance 的 P 同空间），再进门。
+	// 坐标口径：命中点先回渲染相对空间（与 rtgiVolumeFieldIrradiance 的 P 同空间），再进总着色。
 	const size_t hitRenderAt = branch.find("const float3 hitRender = rtSpaceToScene(hitPos);");
 	REQUIRE_MESSAGE(hitRenderAt != std::string::npos, "命中点没有经 rtSpaceToScene 回渲染相对空间");
-	CHECK_MESSAGE(hitRenderAt < gateAt, "hitRender 换算排在体场门之后（顺序漂了）");
-	// 场分支：E_field = 体场辐照度（天空可见性 + 弹射间接光，不含命中点直接光）；
-	// 把它当环境辐照度交给共享 rtgiHitRadiance（补直接光 + 统一除 π），不另加天空/env。
-	CHECK_MESSAGE(countAll(fieldBlock, "rtgiVolumeFieldIrradiance(hitRender, hitNrm)") == 1,
-		"体场分支必须按 (hitRender, hitNrm) 取 E，且恰一次");
-	CHECK_MESSAGE(countAll(fieldBlock, "rtgiHitRadiance<RestirInitLightVisibility>(") == 1,
-		"体场分支必须走共享 rtgiHitRadiance 补命中点直接光（带遮挡判据）");
-	CHECK_MESSAGE(fieldBlock.find("ambientTerm, E_field, visibility);") != std::string::npos,
-		"体场分支必须把 E_field 作为环境辐照度传给 rtgiHitRadiance，并传遮挡判据");
-	CHECK_MESSAGE(countAll(fieldBlock, "lambertOutgoing(") == 0,
-		"体场分支退回只做 lambertOutgoing 会漏掉命中点直接光");
-	CHECK_MESSAGE(countAll(fieldBlock, "irradianceSH(") == 0,
-		"体场分支又加未遮挡天空 SH（与烘焙场双计）");
-	CHECK_MESSAGE(countAll(fieldBlock, "envIntensity") == 0,
-		"体场分支又乘 envIntensity（场已含烘焙强度，不可再标定）");
-	// 反向 / 回落半边：else 支逐字保留旧路径（rtgiHitRadiance + irradianceSH*envIntensity）。
-	const std::string rest = branch.substr(gateAt + fieldBlock.size());
-	const size_t elseAt = rest.find("else");
-	REQUIRE_MESSAGE(elseAt != std::string::npos, "体场门没有 else 回落支");
-	const std::string elseBlock = rest.substr(elseAt);
-	CHECK_MESSAGE(elseBlock.find("rtgiHitRadiance<RestirInitLightVisibility>(diffuseBase, hitNrm, hitRender,")
+	const size_t shadeAt = branch.find("L = directLights.shadeHit(diffuseBase, hitRender, hitNrm,");
+	REQUIRE_MESSAGE(shadeAt != std::string::npos, "命中分支没有经直接光策略的 shadeHit");
+	CHECK_MESSAGE(hitRenderAt < shadeAt, "hitRender 换算排在命中面着色之后（顺序漂了）");
+	CHECK_MESSAGE(countAll(branch, "L = directLights.shadeHit(diffuseBase, hitRender, hitNrm,") == 1,
+		"命中分支总着色必须恰一处经策略 shadeHit");
+	CHECK_MESSAGE(countAll(branch, "rtgiVolumeFieldIrradiance(") == 0,
+		"主分支不该自己读体场（体场/回落选择住策略实现）");
+	CHECK_MESSAGE(countAll(branch, "irradianceSH(") == 0,
+		"主分支不该自己拼回落 SH（体场/回落选择住策略实现）");
+	// 三枚泛型特化策略：Full/None 保留动态体场+回落支；NoneField 钉死体场就绪且已含自发光，
+	// 编译期删掉回落支、SH 回落与 9 次独立自发光采样（源码面与 SPV 面双判）。
+	const std::string full = functionBody(init,
+		"struct RestirInitLightsFull : IRestirInitDirectLights");
+	const std::string none = functionBody(init,
+		"struct RestirInitLightsNone : IRestirInitDirectLights");
+	const std::string field = functionBody(init,
+		"struct RestirInitLightsNoneField : IRestirInitDirectLights");
+	REQUIRE_MESSAGE(!full.empty(), "切不到 RestirInitLightsFull 结构体");
+	REQUIRE_MESSAGE(!none.empty(), "切不到 RestirInitLightsNone 结构体");
+	REQUIRE_MESSAGE(!field.empty(), "切不到 RestirInitLightsNoneField 结构体");
+	// 动态策略（Full/None）的两支：场分支 E_field 经策略 hitRadiance 补直接光，回落支保留旧 SH。
+	const auto checkDynamicPolicy = [&](const std::string& name, const std::string& body) {
+		INFO("dynamic policy " << name);
+		const size_t gateAt = body.find("if (volumeFieldReady)");
+		REQUIRE_MESSAGE(gateAt != std::string::npos, "动态策略没有体场就绪门");
+		const std::string fld = functionBody(body, "if (volumeFieldReady)");
+		REQUIRE_MESSAGE(!fld.empty(), "切不到动态策略体场分支（花括号不配平？）");
+		CHECK_MESSAGE(countAll(fld, "rtgiVolumeFieldIrradiance(hitRender, hitNrm)") == 1,
+			"体场分支必须按 (hitRender, hitNrm) 取 E，且恰一次");
+		CHECK_MESSAGE(fld.find("hitRadiance(diffuseBase, hitNrm, hitRender,") != std::string::npos,
+			"体场分支必须经 hitRadiance 补命中点直接光");
+		CHECK_MESSAGE(fld.find("ambient, E_field);") != std::string::npos,
+			"体场分支必须把 E_field 作为环境辐照度传给 hitRadiance");
+		CHECK_MESSAGE(countAll(fld, "lambertOutgoing(") == 0,
+			"体场分支退回只做 lambertOutgoing 会漏掉命中点直接光");
+		CHECK_MESSAGE(countAll(fld, "irradianceSH(") == 0,
+			"体场分支又加未遮挡天空 SH（与烘焙场双计）");
+		CHECK_MESSAGE(countAll(fld, "envIntensity") == 0,
+			"体场分支又乘 envIntensity（场已含烘焙强度，不可再标定）");
+		const size_t braceAt = body.find('{', gateAt);
+		REQUIRE_MESSAGE(braceAt != std::string::npos, "体场门没有函数体");
+		const std::string els = body.substr(braceAt + fld.size());
+		CHECK_MESSAGE(els.find("hitRadiance(diffuseBase, hitNrm, hitRender,") != std::string::npos,
+			"回落分支不再经 hitRadiance 调共享着色");
+		CHECK_MESSAGE(els.find("irradianceSH(hitNrm) * envIntensity + E_emissive")
+			!= std::string::npos,
+			"回落分支不再用旧 irradianceSH(hitNrm) * envIntensity + E_emissive");
+		CHECK_MESSAGE(countAll(els, "rtgiVolumeFieldIrradiance(") == 0,
+			"回落分支混入了体场读取");
+	};
+	checkDynamicPolicy("Full", full);
+	checkDynamicPolicy("None", none);
+	// NoneField：固定体场就绪且已含自发光，不得残留独立自发光 / 回落 / 动态体场读。
+	CHECK_MESSAGE(field.find("const float3 E_field = rtgiVolumeFieldIrradiance(hitRender, hitNrm);")
+		!= std::string::npos, "NoneField 必须直接采主体体场");
+	CHECK_MESSAGE(field.find("rtgiHitRadianceNoDirectLights(diffuseBase, ambient, envIrradiance)")
+		!= std::string::npos, "NoneField 必须走无直接光闭式");
+	CHECK_MESSAGE(field.find("rtgiEmissiveFieldReady") == std::string::npos,
+		"NoneField 残留了独立自发光就绪门");
+	CHECK_MESSAGE(field.find("rtgiEmissiveFieldIrradiance") == std::string::npos,
+		"NoneField 残留了 9 次独立自发光采样");
+	CHECK_MESSAGE(field.find("irradianceSH(") == std::string::npos,
+		"NoneField 残留了未就绪 SH 回落支");
+	CHECK_MESSAGE(field.find("rtgiHitRadiance<") == std::string::npos,
+		"NoneField 残留了逐灯直接光遮挡路径");
+	CHECK_MESSAGE(field.find("rtgiVolumeFieldReady") == std::string::npos,
+		"NoneField 仍动态判体场就绪");
+	// 两枚已有策略的调用面：Full 走共享 rtgiHitRadiance（可见度策略），None 走无灯闭式。
+	CHECK_MESSAGE(countAll(init, "rtgiHitRadiance<RestirInitLightVisibility>(") == 1,
+		"restir_init 的 Full 策略必须恰一处共享 rtgiHitRadiance 调用");
+	CHECK_MESSAGE(init.find("fallbackDir, fallbackColor, ambient, envIrradiance, visibility);")
 		!= std::string::npos,
-		"回落分支不再调共享 rtgiHitRadiance（带遮挡判据）");
-	CHECK_MESSAGE(elseBlock.find("irradianceSH(hitNrm) * envIntensity") != std::string::npos,
-		"回落分支不再用旧 irradianceSH(hitNrm) * envIntensity");
-	CHECK_MESSAGE(countAll(elseBlock, "rtgiVolumeFieldIrradiance(") == 0,
-		"回落分支混入了体场读取");
-	CHECK_MESSAGE(countAll(init, "rtgiHitRadiance<RestirInitLightVisibility>(") == 2,
-		"restir_init 里 rtgiHitRadiance 应在体场就绪 / 回落两支各恰一处");
-	CHECK_MESSAGE(countAll(init, "rtgiVolumeFieldIrradiance(") == 1,
-		"restir_init 里 rtgiVolumeFieldIrradiance 应恰一处");
+		"RestirInitLightsFull 必须把可见度策略传给共享 rtgiHitRadiance");
+	CHECK_MESSAGE(countAll(init, "rtgiHitRadianceNoDirectLights(diffuseBase, ambient, envIrradiance)")
+		== 2, "None / NoneField 各须一处无直接光闭式调用");
+	CHECK_MESSAGE(countAll(init, "rtgiVolumeFieldIrradiance(") == 3,
+		"restir_init 里 rtgiVolumeFieldIrradiance 应为 Full/None/NoneField 各一处");
+	CHECK_MESSAGE(countAll(init, "rtgiEmissiveFieldIrradiance(") == 2,
+		"独立自发光采样只应留在 Full/None 动态策略里");
+	// 选择器与产物体名在 C++ 侧接线（新增变体不被选 = 白编）。
+	CHECK_MESSAGE(impl.find("selectRestirInitVariant(slots.hitDirectLightsEmpty,") != std::string::npos,
+		"RtgiRestirInit 构造体没有用启动期事实选 restir_init 变体");
+	CHECK(impl.find("restir_init.comp_NO_DIRECT_LIGHTS_FIELD.spv") != std::string::npos);
 	// 共享函数本身仍是旧公式（不因新消费者改口径）。
 	CHECK(hitLighting.find("return diffuseBase * (E / kSh9Pi + ambient);") != std::string::npos);
 

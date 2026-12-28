@@ -54,7 +54,6 @@ module;
  *   两档锚点 + 下标 +capacity 的有牙变异，见 §9.8 的 T0 行）。
  */
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>  // B1a 关节调色板元素类型（writeJointPaletteRegion 入参）
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -63,6 +62,7 @@ module;
 #include <vector>
 
 export module test_scene_sentinel;
+import kdxglm;
 
 import kdxstd;
 import scene_data;  // 各表的基址/区大小/哨兵偏移 + kSceneSentinelWord（写端接缝 → scene_data_writes）

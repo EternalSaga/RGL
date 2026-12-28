@@ -1,5 +1,4 @@
 module;
-#include <fmt/format.h>  // 条目变体日志与抛错消息（GMF 先例 = shader_registry:impl 同头）
 /**
  * shader_registry:fullscreen —— 全屏后处理 pass 条目组（tonemap / ao / rtao / contact_shadow /
  * velocity / ao_apply / taa / ssr_trace / ssr）实现单元（批 15.1 前半自 :impl 拆出，先例 = vk_renderer:offgraph；
@@ -11,6 +10,7 @@ module;
  * 变化面（后者按 slot/元组去重、可多条目）。
  */
 module shader_registry:fullscreen;
+import kdxfmt;
 
 import shader_registry;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import shadow_config;  // ContactShadowMode（addContactShadowEntry 按档选 spec）

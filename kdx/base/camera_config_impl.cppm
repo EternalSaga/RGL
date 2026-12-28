@@ -1,8 +1,7 @@
 module;
-#include <glm/glm.hpp>
-#include <glm/gtc/constants.hpp>
-#include <fmt/format.h>
 module camera_config:impl;
+import kdxglm;
+import kdxfmt;
 
 import camera_config;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

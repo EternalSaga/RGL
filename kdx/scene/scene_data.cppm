@@ -1,8 +1,9 @@
 module;
+#include <stddef.h>  // offsetof 宏（不经 import 传递）
 #include <vk_mem_alloc.h>  // VmaAllocationCreateInfo（VmaRaii 不导出 C 层，使用方自含，gpu_cull_impl 同款）
-#include <glm/glm.hpp>  // sizeof(glm::vec2/mat4) 参与布局常量派生（GMF 三方头白名单内）
-#include <fmt/format.h>  // 运行期对齐闸门的失败消息点名（checkMeshletDeviceFit 先例同用 fmt）
 export module scene_data;
+import kdxglm;
+import kdxfmt;
 
 import kdxstd;
 import kdxvk;

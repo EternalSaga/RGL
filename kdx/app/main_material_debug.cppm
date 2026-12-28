@@ -6,8 +6,9 @@ module;
 // MaterialDebugPass 节点体登记」这一件可受门关闭的事，与 main:scene 主干按依赖序装配后处理链
 // 不同轴；同时让 main_scene.cppm 回到 500 代码行红线内（不压行数，按职责搬）。
 module main:material_debug;
+import :contract_common;
+import :contract_pass_registration;
 
-import main;  // registerMaterialDebugPass 声明 + orThrow
 import kdxstd;
 import vk_device;
 import vk_resources;

@@ -1,8 +1,7 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
 export module test_rtgi_emissive;
+import kdxglm;
 
 /**
  * P2 自发光烘焙的纯 CPU 判据：发射面样本的面积分层/变换/确定性/拒绝面，以及 scene data

@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 export module graph_rt_spec;
+import kdxfmt;
 
 import kdxstd;
 import kdxvk;

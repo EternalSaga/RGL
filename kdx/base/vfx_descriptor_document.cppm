@@ -1,7 +1,4 @@
 module;
-#include <fmt/format.h>
-#include <filesystem>
-#include <glm/glm.hpp>  // vec 值类型（import 不传递）
 
 /**
  * vfx_descriptor 的文档层分区（`module vfx_descriptor:document;`，实现分区）。
@@ -16,6 +13,8 @@ module;
  * 运行时按 marker 语义消费它，导出器负责让它与时长对齐。
  */
 module vfx_descriptor:document;
+import kdxfmt;
+import kdxglm;
 
 import vfx_descriptor;
 import :values;

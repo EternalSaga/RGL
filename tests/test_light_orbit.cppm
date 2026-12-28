@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <filesystem>  // 临时配置目录 + scenes/ 子目录（GMF 例外清单成员）
 /**
  * 点光按帧绕圈的位置计算与场景档解析契约（docs/在飞帧_plan.md §3.2 的激励源）。
  *
@@ -14,6 +12,7 @@ module;
  * radius=0 / degrees=0 那两条红。
  */
 export module test_light_orbit;
+import kdxglm;
 
 import kdxstd;
 import scene_config;

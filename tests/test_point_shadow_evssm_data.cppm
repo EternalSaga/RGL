@@ -29,9 +29,9 @@ module;
  *   ⑥ off/rt/rt_ssp 也选灯 → (f) 红。
  */
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 
 export module test_point_shadow_evssm_data;
+import kdxglm;
 
 import kdxstd;
 import point_evssm_layout;  // pointEvssmAtlasLayout / pointEvssmNearPlane / pointEvssmFaceViewProj

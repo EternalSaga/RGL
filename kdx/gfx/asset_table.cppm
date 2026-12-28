@@ -1,6 +1,6 @@
 module;
-#include <glm/glm.hpp>
 export module asset_table;
+import kdxglm;
 
 import kdxstd;
 import kdxvk;
@@ -86,6 +86,23 @@ export struct MeshAsset {
 	//   复制同时翻倍顶点数与三角形数，关系不破）。
 	uint32_t vertexStride = 0;                        // 单个顶点的字节步长（= sizeof(ModelVertex)）
 	uint32_t vertexCount = 0;                         // 本资产的顶点数
+	// 几何内容哈希（`assetCacheKey` 对 CPU ModelVertex 字节的内容键；0 = 未登记/未知）。
+	// 启动期 BLAS 对账/去重用它找重复几何（可共享一枚 BLAS 的候选）；不参与渲染/设备地址。
+	uint64_t geometryHash = 0;
+	// 光追 BLAS 的拓扑（0 = 与光栅同形，回落 triangleCount / vertexCount）：
+	// doubleSided 材质的加载期背面副本只服务光栅 cull-back，ray query 不需要，BLAS 只建前
+	// `blasTriangleCount` 个原始三角形（顶点为前 `blasVertexCount` 段）。光栅字段不变。
+	uint32_t blasTriangleCount = 0;
+	uint32_t blasVertexCount = 0;
+	// 索引化 BLAS 源几何（position-only 12B + uint32 索引；buffer 为共享块，offset 为块内字节偏移）：
+	// 非空 = `buildSceneBlas` 走索引路径（顶点数/步长/索引数见下列字段；光栅字段完全不变）。
+	std::shared_ptr<VmaBuffer> blasVertexBuffer;
+	uint32_t blasVertexOffset = 0;
+	uint32_t blasVertexStride = 0;
+	uint32_t blasIndexedVertexCount = 0;
+	std::shared_ptr<VmaBuffer> blasIndexBuffer;
+	uint32_t blasIndexOffset = 0;
+	uint32_t blasIndexCount = 0;
 	uint32_t groupCount = 0;                          // mesh task group 数（上传期按 shader 契约派生，D6：
 	                                                 //   model = ceil(triangleCount / kTrianglesPerGroup)；
 	                                                 //   0 = 不渲染。renderListSystem 每帧零推导零分支直接取）
@@ -458,6 +475,26 @@ export class AssetTable {
 
 	/** 写回管线条目引用（ShaderRegistry::addModelEntry / bindPipelineToAsset 在创建管线条目后调用）。 */
 	void setPipelineIndex(uint32_t id, uint32_t pipelineIndex) { meshes[id].pipelineIndex = pipelineIndex; }
+	/** 写回几何内容哈希（model_importer 上传期用 CPU 顶点字节算出的内容键；BLAS 对账/共享用）。 */
+	void bindGeometryHash(uint32_t id, uint64_t hash) { meshes[id].geometryHash = hash; }
+	/** 写回仅 BLAS 使用的拓扑（doubleSided 背面副本剔除后的正面前缀；0 = 同光栅）。 */
+	void bindBlasTopology(uint32_t id, uint32_t triangleCount, uint32_t vertexCount) {
+		meshes[id].blasTriangleCount = triangleCount;
+		meshes[id].blasVertexCount = vertexCount;
+	}
+	/** 写回索引化 BLAS 源（model_importer 上传期；buffer 与 offset 同起同落，缺失 = 去索引路径）。 */
+	void bindBlasIndexedSource(uint32_t id, std::shared_ptr<VmaBuffer> vertexBuffer,
+		uint32_t vertexOffset, uint32_t vertexStride, uint32_t vertexCount,
+		std::shared_ptr<VmaBuffer> indexBuffer, uint32_t indexOffset, uint32_t indexCount) {
+		MeshAsset& asset = meshes[id];
+		asset.blasVertexBuffer = std::move(vertexBuffer);
+		asset.blasVertexOffset = vertexOffset;
+		asset.blasVertexStride = vertexStride;
+		asset.blasIndexedVertexCount = vertexCount;
+		asset.blasIndexBuffer = std::move(indexBuffer);
+		asset.blasIndexOffset = indexOffset;
+		asset.blasIndexCount = indexCount;
+	}
 	/** 写回阴影管线条目引用（ShaderRegistry::addShadowEntry 后由 bindShadowToAsset 调用）。 */
 	void bindShadowPipeline(uint32_t id, uint32_t entryIdx) { meshes[id].shadowPipelineIndex = entryIdx; }
 	/** 写回 **MASK cutout** 阴影管线条目引用（addShadowMaskEntry 后调用；非 MASK = 不调用）。 */

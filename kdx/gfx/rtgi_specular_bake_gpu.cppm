@@ -1,8 +1,8 @@
 module;
 #include <vulkan/vulkan.h>  // VK_* 宏/C 类型（kdxvk 不含宏）
 #include <vk_mem_alloc.h>   // VmaAllocationCreateInfo / VMA_* 宏
-#include <fmt/format.h>     // 失败消息拼装
 export module rtgi_specular_bake:gpu;
+import kdxfmt;
 
 /**
  * rtgi_specular_bake 的 GPU 装配 plumbing 分区：buffer 尺寸/分配/映射写、atlas 图像创建、

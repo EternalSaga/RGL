@@ -1,7 +1,7 @@
 module;
 #include <vulkan/vulkan.h>  // VkBufferImageCopy / VK_IMAGE_*（本分区录 buffer→image 拷贝）
-#include <glm/glm.hpp>      // glm 类型（RtgiGridParams 的成员类型）
 export module rtgi_bake:images;
+import kdxglm;
 
 /**
  * rtgi_bake 的**最终场平面 → 9 枚 3D 纹理**分区（`:images`）。

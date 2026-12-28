@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>  // vec4（与 shader 矩组同形；GMF 自带）
 #include <cmath>     // std::exp/std::log（自由函数不经 BMI 传递，GMF 自带）
 #include <algorithm> // std::clamp/std::max
 #include <fstream>
@@ -30,6 +29,7 @@ module;
 // · c 的 fp16 上界 = vk_resources::kEvssmExponent（唯一权威源，本文件不写第二个数）。
 
 export module test_point_evssm_math;
+import kdxglm;
 
 import kdxstd;
 import vk_resources;      // kEvssmExponent

@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
 #include <cstddef>  // offsetof（宏不经 BMI 传递）
 #include <fstream>
 #include <sstream>
@@ -48,6 +47,7 @@ module;
  *      三个 float 买的是"掉 flag 时 schema 交叉校验会红"，不是"布局不同"。别把它当本文件的判据。
  */
 export module test_cull_tables_layout;
+import kdxglm;
 
 import kdxstd;
 import cull_tables_types_generated;

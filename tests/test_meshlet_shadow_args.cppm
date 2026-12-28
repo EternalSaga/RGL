@@ -1,4 +1,5 @@
 module;
+#include <stddef.h>  // offsetof 宏（不经 import 传递）
 /**
  * test_meshlet_shadow_args —— ★M-1a（docs/mdi_plan.md §19.5）真 MDI 阴影段行表 GPU 载体的
  * **设备侧往返**（`TEST_SUITE("gpu")`——本构建的 `TEST_CASE` 宏只接受一个参数，设备级靠套件分流）

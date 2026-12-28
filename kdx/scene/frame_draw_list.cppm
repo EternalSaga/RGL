@@ -1,6 +1,7 @@
 module;
-#include <glm/glm.hpp>
+#include <stddef.h>  // offsetof 宏（不经 import 传递）
 export module frame_draw_list;
+import kdxglm;
 
 import kdxstd;
 import vk_resources;

@@ -1,5 +1,4 @@
 module;
-#include <glm/glm.hpp>  // baseColor 是 glm::vec4（与 GltfPrimitive::baseColor 同型；GMF include，同 asset_profile 惯例）
 /**
  * procedural_preset_types —— 程序化预设的**内存形态 + 判据本体**（**纯 CPU、零设备**，kdxbase）。
  *
@@ -28,6 +27,7 @@ module;
  * （反半用例见 `tests/test_procedural_preset_data.cppm`）。
  */
 export module procedural_preset_types;
+import kdxglm;
 
 import kdxstd;
 

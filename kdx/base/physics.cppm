@@ -1,6 +1,4 @@
 module;
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
 /**
  * physics —— 刚体物理世界的**唯一入口**（kdxbase，纯 CPU）。
  *
@@ -30,6 +28,7 @@ module;
  *   空槽，所以句柄在「删除后又被复用」时可以指向新刚体——调用方删除后必须丢弃句柄。
  */
 export module physics;
+import kdxglm;
 
 import kdxstd;
 export import physics_types;

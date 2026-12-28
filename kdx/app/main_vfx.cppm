@@ -1,14 +1,15 @@
 module;
-#include <entt/entt.hpp>  // registry（帧槽与装配入口的上下文；GMF 例外清单成员）
-#include <glm/glm.hpp>    // VfxFlashLight 的 glm::vec3/dvec3 字段构造
 
 // 入口模块 main 的分区实现单元（module main:vfx;）——VFX 特性的一整段装配。
 // 从 main:scene 拆出的判据 = 职责边界：这里回答「VFX 的设备对象（运行时/池/节点体/帧槽）怎么
 // 按图事实装起来」，与 main:scene 主干「按依赖序装配后处理链与执行器」不同轴；同时让
 // main_scene.cppm 的代码行回到 500 红线内（不压行数，按职责搬）。
 module main:vfx;
+import kdxentt;
+import kdxglm;
+import :contract_common;
+import kdxvk;
 
-import main;  // configDir（效果描述符目录）
 import kdxstd;
 import vk_device;
 import vk_resources;

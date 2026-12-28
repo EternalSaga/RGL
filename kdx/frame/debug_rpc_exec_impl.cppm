@@ -1,8 +1,8 @@
 module;
-#include <entt/entt.hpp>      // registry.ctx() 查找/写入 Camera/ConfigReloadHook 等
-#include <fmt/format.h>       // 默认截图名 rpc_<N>.png + 错误串拼装
-#include <nlohmann/json.hpp>  // 协议 JSON（第三方头，不受 GMF STL 白名单约束）
 module debug_rpc_exec:impl;
+import kdxentt;
+import kdxfmt;
+import kdxxjson;
 
 import debug_rpc_exec;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import debug_rpc;   // RpcProvider / RpcRequest / RpcResponder（纯值类型）

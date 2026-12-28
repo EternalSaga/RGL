@@ -1,7 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <fmt/format.h>
-#include <filesystem>  // 模型旁的簇产物 / environment.hdr 存在性探测（GMF 例外清单成员）
 
 // 入口模块 main 的分区实现单元（module main:assets;）——**资产装配**这一族：把 configs/scene.lua
 // 描述的东西搬进 GPU，并烘出「画它 / 打光给它」所需的管线条目。
@@ -43,8 +40,14 @@ module;
 // 可见性同姊妹分区：声明在 main.cppm（export），定义在本单元（不带 export）。启动期 expected
 // 解包 helper `orThrow` 现由本单元与 main:scene 共用，已提到 main.cppm 保持单一来源。
 module main:assets;
+import kdxentt;
+import kdxfmt;
+import :contract_common;
+import :contract_assets;
+import :contract_assets_ops;
+import :contract_pipeline_setup;
+import :contract_meshlet;
 
-import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
 import vk_device;
 import vk_resources;

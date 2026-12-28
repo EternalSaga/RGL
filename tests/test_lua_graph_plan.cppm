@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <filesystem>  // 临时 lua 档落盘（GMF 例外清单成员；测试 TMP 在仓库外）
 #include <fstream>
 /**
  * test_lua_graph_plan —— S1 spike：Lua 显式 typed builder 产出的 `RgFeaturePlan`

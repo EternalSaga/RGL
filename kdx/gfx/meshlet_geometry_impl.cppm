@@ -1,7 +1,7 @@
 module;
 #include <vk_mem_alloc.h>  // VMA C API（VmaRaii 只导出 C++ 包装，usage/flags 宏在这里）
-#include <fmt/format.h>
 module meshlet_geometry:impl;
+import kdxfmt;
 
 import meshlet_geometry;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

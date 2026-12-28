@@ -1,8 +1,6 @@
 module;
 #include <doctest/doctest.h>
-#include <filesystem>  // 临时 lua 落盘（GMF 例外清单成员，先例 test_gi_source）
 #include <fstream>
-#include <glm/glm.hpp>  // glm::vec4（GpuLight 字段；import 不转出 glm 名字）
 #include <sstream>
 #include <string>
 
@@ -27,6 +25,7 @@ module;
  * 每条还原后重跑全量基线全绿（防线④）。
  */
 export module test_restir_di_stage2;
+import kdxglm;
 
 import kdxstd;
 import runtime_config;       // RuntimeConfig / loadRuntimeConfig

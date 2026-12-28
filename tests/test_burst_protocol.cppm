@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <nlohmann/json.hpp>  // 被测函数的入参类型（第三方头，走 GMF include）
 
 /**
  * test_burst_protocol —— `/shotburst` 协议判据（kdx/debug_rpc_burst.cppm，kdxbase 零设备）
@@ -29,6 +28,7 @@ module;
  *  用例红（= 静默退回相对，正是本债要根除的形态）。
  */
 export module test_burst_protocol;
+import kdxxjson;
 
 import kdxstd;
 import debug_rpc_burst;

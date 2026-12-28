@@ -1,7 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <nlohmann/json.hpp>
 /**
  * test_camera_rpc —— RPC 相机姿态编码（kdx/base/camera_rpc.cppm 的 rpcCameraPoseJson）契约
  *
@@ -22,6 +20,8 @@ module;
  *  M4 少写一个字段（如漏 up）或多写旧键名（yaw/fov）→ 字段集恰好相等的断言红。
  */
 export module test_camera_rpc;
+import kdxglm;
+import kdxxjson;
 
 import kdxstd;
 import camera;       // Camera / CameraMode

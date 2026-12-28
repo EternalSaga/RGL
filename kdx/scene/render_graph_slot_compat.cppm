@@ -1,6 +1,6 @@
 module;
-#include <fmt/format.h>
 export module render_graph_slot_compat;
+import kdxfmt;
 
 import kdxstd;
 import render_graph;  // CompiledRenderGraph / RgAttachmentKind

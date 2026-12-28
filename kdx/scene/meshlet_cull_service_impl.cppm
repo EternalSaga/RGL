@@ -1,9 +1,9 @@
 module;
-#include <glm/glm.hpp>        // glm::vec4（planes 形参 / MeshletCullPush 字段；GMF include 不随 import 传播）
 #include <vulkan/vulkan.h>    // VK_* 宏/C 函数（kdxvk 不含宏；各 impl 同款自含）
 #include <vk_mem_alloc.h>     // VMA C API（VmaRaii 只导出 C++ 包装）
-#include <fmt/format.h>
 module meshlet_cull_service:impl;
+import kdxglm;
+import kdxfmt;
 
 import meshlet_cull_service;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

@@ -1,8 +1,8 @@
 module;
 #include <vk_mem_alloc.h>  // VmaAllocationCreateInfo / vmaFlushAllocation
-#include <glm/glm.hpp>     // glm::dvec3（renderOrigin 入参 / lastDiLightOrigin）
-#include <fmt/format.h>     // 失败消息
 module vk_resources:di_lights;
+import kdxglm;
+import kdxfmt;
 
 /**
  * vk_resources 的 **ReSTIR DI 独立灯 buffer** 分区（`module vk_resources:di_lights;`）。

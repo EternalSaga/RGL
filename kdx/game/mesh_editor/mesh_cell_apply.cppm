@@ -1,8 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <fmt/format.h>
 /**
  * mesh_cell_apply —— 把 CellMap 的摆放（Placement）投影到 ECS primitive 的 Transform（kdxgame）。
  *
@@ -48,6 +44,9 @@ module;
  * 判据 = tests/test_mesh_cell_apply.cppm（M1–M22 变异红线）。
  */
 export module mesh_cell_apply;
+import kdxentt;
+import kdxglm;
+import kdxfmt;
 
 import kdxstd;
 import mesh_cell_map;      // CellMap / Placement / footprintOf

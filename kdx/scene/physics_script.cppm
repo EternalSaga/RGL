@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <glm/glm.hpp>
 /**
  * physics_script —— 刚体物理的**脚本 system**（kdxscene；lua_cpp FFI 的第一个真实消费者）。
  *
@@ -31,6 +29,8 @@ module;
  * - 每帧脚本只应做 O(动作数) 次 FFI 调用；逐实体循环会掉进解释器 10× 慢的坑。
  */
 export module physics_script;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import physics;

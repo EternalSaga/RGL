@@ -1,6 +1,4 @@
 module;
-#include <entt/entt.hpp>
-#include <fmt/format.h>
 
 // 入口模块 main 的分区实现单元（module main:meshlet_mdi;）——阴影段**真 MDI 行表**的接线。
 // 为什么从 main:meshlets 拆出（第四刀）：main:meshlets 是簇化轴的装配层接线（簇 buffer 描述符
@@ -14,8 +12,10 @@ module;
 // 时序契约（第④步在注册后、第⑤步紧跟其后、整体仍在 assembleBackEnd 之前）**不随搬家改变**：
 // 调用点仍在 main:meshlets 的 `wireMeshletPostRegistration` 里按原顺序调两个分区。
 module main:meshlet_mdi;
+import kdxentt;
+import kdxfmt;
+import :contract_meshlet;
 
-import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式（MeshletAssembly）
 import kdxstd;
 import kdxlogger;
 import kdxvk;  // vk::PhysicalDeviceMeshShaderPropertiesEXT（直派模拟的 grid 容量查询）

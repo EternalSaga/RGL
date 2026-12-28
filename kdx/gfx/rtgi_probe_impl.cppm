@@ -1,9 +1,9 @@
 module;
+#include <stdio.h>  // SEEK_END/SEEK_SET（C 头；宏不经 import 传递）
 #include <vk_mem_alloc.h>  // VMA C API（VmaRaii 只导出 C++ 包装，usage/flags 宏与 vmaFlushAllocation 在这里）
-#include <glm/glm.hpp>      // glm::dvec3 / glm::vec3（射线生成的算术）
-#include <fmt/format.h>     // 失败消息与汇总行拼装
-#include <filesystem>       // 落盘"内容变了才换文件"要 exists + 跨平台 rename（GMF 例外清单成员，同 main_assets）
 module rtgi_probe:impl;
+import kdxglm;
+import kdxfmt;
 
 import rtgi_probe;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;

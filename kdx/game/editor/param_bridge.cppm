@@ -1,5 +1,4 @@
 module;
-#include <glm/glm.hpp>  // ParamPage 的颜色 / 三维向量回调值
 
 /**
  * param_bridge —— 渲染参数页的**线程安全值通道**（kdxeditor: `game/editor`；零 wx / 零 SDL / 零 ECS / 零设备）。
@@ -18,6 +17,7 @@ module;
  */
 
 export module param_bridge;
+import kdxglm;
 
 import kdxstd;
 import param_registry;  // ParamPage / 六类条目

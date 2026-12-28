@@ -33,9 +33,9 @@ module;
 #include <doctest/doctest.h>
 #include <cstdlib>           // std::getenv（显式运行开关）
 #include <fstream>           // 分析表落盘
-#include <fmt/format.h>      // 表格拼接（GMF 头，不随 import 带进来）
 
 export module test_render_graph_lifetime;
+import kdxfmt;
 
 import kdxstd;
 import kdxvk;

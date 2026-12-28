@@ -65,15 +65,14 @@ module;
  *    dvec3{1,0,0} → 单测全绿而截图 efa70587… 变 e7f3d387…）。
  */
 #include <doctest/doctest.h>
-#include <entt/entt.hpp>  // entt 非模块化（main 同款 GMF include；include 面随 kdxbase PUBLIC 传递）
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // glm::lookAt（② 的改动前原式 = 独立期望值）
 #include <cmath>       // std::isfinite / std::nextafter / std::logb / std::ldexp
 #include <cstring>     // memcmp（逐位零判据；modules 下自由函数不从 import 带来）
 #include <initializer_list>  // modules 坑：花括号列表不从 import 带进来
 #include <stdexcept>   // std::runtime_error（REQUIRE_THROWS_AS 的期望类型）
 
 export module test_render_origin;
+import kdxentt;
+import kdxglm;
 
 import kdxstd;
 import test_support;    // testing::Lcg

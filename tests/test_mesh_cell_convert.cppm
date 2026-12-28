@@ -1,8 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/constants.hpp>
 #include <cmath>
 /**
  * test_mesh_cell_convert —— 场景实体 → Placement 纯换算的机器判据（kdxgame，零设备）。
@@ -16,6 +13,7 @@ module;
  *  M6 层号用 floor 而不是 round → 层反算 0.8 的实体落错层用例红。
  */
 export module test_mesh_cell_convert;
+import kdxglm;
 
 import kdxstd;
 import mesh_cell_map;

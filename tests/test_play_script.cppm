@@ -1,12 +1,8 @@
 module;
 #include <doctest/doctest.h>
-#include <entt/entt.hpp>                // 与引擎侧同款 GMF include
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>  // 闭式期望（宝箱位姿）
 #include <cmath>
 #include <cstdlib>
 #include <initializer_list>
-#include <nlohmann/json.hpp>            // FFI 契约清单对账（照 test_physics_script 同一条）
 /**
  * test_play_script —— 村庄试玩**控制器宿主**的机器判据（kdxgame，零设备、毫秒级）。
  *
@@ -49,6 +45,9 @@ module;
  * M7/M8 于 2026-12-15 本机实跑（见交付报告）。
  */
 export module test_play_script;
+import kdxentt;
+import kdxglm;
+import kdxxjson;
 
 import kdxstd;
 import play_script;        // 被测宿主（PlayScript / PlayTargets / PlayRequest / PlayProbeInput）

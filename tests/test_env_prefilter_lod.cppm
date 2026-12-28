@@ -97,8 +97,6 @@ module;
  */
 #include <doctest/doctest.h>
 #include <vulkan/vulkan.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/packing.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -113,6 +111,7 @@ module;
 #include <vector>
 
 export module test_env_prefilter_lod;
+import kdxglm;
 
 import kdxstd;
 import kdxvk;
