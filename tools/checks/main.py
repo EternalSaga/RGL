@@ -71,10 +71,16 @@ from rules_ecs import (ecs_component_home_checks, ecs_component_purity_checks,
                        ecs_global_state_checks, ecs_rules_readout,
                        ecs_scheduler_ban_checks, write_ecs_global_baseline)
 from rules_metrics import evaluate_metrics
-from rules_layers import (audio_closure_checks, audio_closure_readout,
-                          audio_link_surface_checks, lib_layering_checks,
+from rules_build import (build_flags_checks, build_flags_readout, build_scope_checks,
+                         pcm_budget_checks, pcm_budget_readout)
+from rules_layers import (IMPORT_CLOSURE_LAST_COUNTS, audio_closure_checks,
+                          audio_closure_readout, audio_link_surface_checks,
+                          import_closure_checks, import_closure_readout,
+                          import_closure_scan, import_closure_scope_checks,
+                          lib_layering_checks, load_import_closure_baseline,
                           render_closure_checks, render_closure_readout,
-                          subsystem_boundary_checks, subsystem_boundary_readout)
+                          subsystem_boundary_checks, subsystem_boundary_readout,
+                          write_import_closure_baseline)
 from rules_reflection import reflection_contract_checks, scan_readout
 from rules_rpc import rpc_schema_checks, rpc_schema_readout
 from rules_text import (agents_doc_index_checks, agents_index_status_checks,
@@ -82,7 +88,12 @@ from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         coordinate_subtraction_checks, coordinate_subtraction_readout,
                         coordinate_subtraction_scope_checks,
                         editor_ui_home_checks, editor_ui_home_readout,
+                        gmf_header_whitelist_checks,
+                        gmf_header_whitelist_readout,
+                        gmf_header_whitelist_scope_checks,
                         imgui_namespace_checks, imgui_namespace_readout,
+                        module_structure_scope_checks,
+                        zero_entt_scope_checks,
                         doc_moved_counts, doc_pointer_checks,
                         doc_pointer_counts, doc_pointer_readout, doc_tmp_counts,
                         generated_init_checks, generated_init_counts,
@@ -227,6 +238,10 @@ def parse_args() -> argparse.Namespace:
                     help="用当前 markdown 表格坏行数重写 md_table_baseline.json"
                          "（债-174 存量棘轮收账；**先确认**没有新写坏的表再用它，"
                          "上升时不要用它，那是修表的活儿）")
+    ap.add_argument("--update-import-closure-baseline", action="store_true",
+                    help="用当前逐文件 import 闭包大小重写 import_closure_baseline.json"
+                         "（§24 存量棘轮收账；只准在真的清掉一批后使用，"
+                         "上升时不要用它，那是拆接口/按需 import 分片的活儿）")
     return ap.parse_args()
 
 
@@ -340,6 +355,29 @@ def main() -> None:
 
     if run_style:
         warnings.extend(text_checks())
+        # 重型第三方头 GMF 白名单（§23）：只许包装模块 include；另配规则自检锚点
+        warnings.extend(gmf_header_whitelist_checks())
+        warnings.extend(gmf_header_whitelist_scope_checks())
+        warnings.extend(zero_entt_scope_checks())
+        warnings.extend(module_structure_scope_checks())
+        # import 闭包预算（§24）：逐文件/分区粒度的传递闭包棘轮 + 绝对上限
+        if args.update_import_closure_baseline:
+            import_closure_scan()
+            if not import_closure_readout():
+                print("[style-check-ERROR] import 闭包基线**未重写**：本次扫描面未运行"
+                      "（覆盖面读数为空）——先修规则，别把「没数」写进基线", file=sys.stderr)
+                sys.exit(2)
+            old = sum(load_import_closure_baseline()[0].values())
+            merged = {k: v for k, v in IMPORT_CLOSURE_LAST_COUNTS.items() if v > 0}
+            path = write_import_closure_baseline(merged)
+            print(f"[style-check] import 闭包基线已重写: {len(merged)} 个单元 / 合计 "
+                  f"{sum(merged.values())}（旧基线合计 {old}）→ {path}")
+        warnings.extend(import_closure_checks())
+        warnings.extend(import_closure_scope_checks())
+        # 构建格式与 PCM 预算（§25）：Clang reduced BMI + 单阶段 -fmodule-output；PCM 体积预算
+        warnings.extend(build_scope_checks())
+        warnings.extend(build_flags_checks(build, by_file))
+        warnings.extend(pcm_budget_checks(build))
         # 编辑器 UI 归位：kdx/app 零 ImGui + 裸 ImGui 只能住 editor::imgui / hud::imgui 包装
         warnings.extend(app_no_imgui_checks())
         warnings.extend(imgui_namespace_checks())
@@ -578,6 +616,18 @@ def main() -> None:
         err_note = f"（其中 ERROR {n_err}）" if n_err else ""
         print(f"[style-check] 汇总: {len(style_warnings)} 警告{err_note} / {kdx_total} 个 .cppm"
               f"（缓存命中 {hits}、解析 {parsed}、失败 {len(errors)}{skipped_note}）")
+        print("[style-check] GMF 重型头白名单: "
+              + (gmf_header_whitelist_readout()
+                 if gmf_header_whitelist_readout() else "**本次未执行**（规则没跑到）"))
+        print("[style-check] import 闭包预算: "
+              + (import_closure_readout()
+                 if import_closure_readout() else "**本次未执行**（规则没跑到）"))
+        print("[style-check] 构建格式对账: "
+              + (build_flags_readout()
+                 if build_flags_readout() else "**本次未执行**（规则没跑到）"))
+        print("[style-check] PCM 体积预算: "
+              + (pcm_budget_readout()
+                 if pcm_budget_readout() else "**本次未执行**（规则没跑到）"))
         # 反射三方对账的覆盖面读数（rules_reflection）：一条「什么都没找到」的规则与一条
         # 「扫错了目录」的规则输出必须不同，所以读数每次构建都印，不藏进 --verbose。
         readout = scan_readout()

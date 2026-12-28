@@ -29,6 +29,9 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     EXCLUDE_FILES,
                     EXPORT_NAMESPACE_EXEMPT, FORBIDDEN_EDGES,
                     FORBIDDEN_VULKAN_APIS, FORBIDDEN_VULKAN_MSG, JUDGMENTS_TABLE_GLOBS,
+                    GMF_HEAVY_THIRD_PARTY_DOC_ANCHOR,
+                    GMF_HEAVY_THIRD_PARTY_PREFIXES,
+                    GMF_HEAVY_THIRD_PARTY_SCAN_DIRS, GMF_WRAPPER_ALLOWLIST,
                     RT_BOUND_TOKENS, RT_PIPELINE_MARKER,
                     GENERATED_INIT_BASELINE_COMMENT, GENERATED_INIT_BASELINE_FILE,
                     HOT_RELOAD_BASELINE_COMMENT, HOT_RELOAD_BASELINE_FILE,
@@ -72,11 +75,13 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     STL_HEADERS, SPLIT_INTERFACE_MODULES, USING_NAMESPACE_EXEMPT,
                     VULKAN_HPP_INCLUDE_FILES, ZERO_ENTT_MODULES)
 from fs import (docs_markdown_files, doc_pointer_files, kdx_cppm_files,
-                kdx_tree_files, read_text, rel_posix)
+                kdx_tree_files, project_cppm_files, read_text, rel_posix)
 from models import Warning
 
 MODULE_LINE_RE = re.compile(r"^\s*(?:export\s+)?module\s*([\w:]+)?\s*;")
-IMPORT_RE = re.compile(r"^\s*import\s+([\w:]+)\s*;")
+# export import 也是真依赖边（与 import 同一条闭包/分层语义）；2026-12-28 起由
+# parse_module_file 统一收录，避免旧规则只认行首 import 而把 export import 读成零边。
+IMPORT_RE = re.compile(r"^\s*(?:export\s+)?import\s+([\w:]+)\s*;")
 # 两组定界符各自闭合（不能用 \1 反引用：< 的闭合符是 >）
 INCLUDE_RE = re.compile(r"^\s*#include\s*(?:<([^>]+)>|\"([^\"]+)\")")
 
@@ -97,6 +102,7 @@ def parse_module_file(src: str) -> ModuleScan:
 
     post_incs = 具名模块声明之后的 #include（违规盲区，module_structure 消费）；
     is_partition = `module X:part;`（非 export module 主接口）。
+    imps 收录 `import X;` 与 `export import X;` 两种写法（同上方 IMPORT_RE 注释）。
     """
     name: str | None = None
     imps: dict[str, int] = {}
@@ -151,20 +157,58 @@ def is_internal_header(rel: str, inc: str) -> bool:
     return False
 
 
+def _scan_zero_entt(files: dict[str, str]) -> list[Warning]:
+    """A3 底层零 entt + 点名禁止 import 边（规则本体；吃 {相对路径: 源码}，剥注释后判）。
+
+    entt 有两条暴露路径：GMF `#include <entt/...>` 与包装模块 `import kdxentt;`（旧
+    `import ecs;` 一并保留）——三条都要拦，否则迁移包装模块后旧护栏留盲区。
+    """
+    warnings: list[Warning] = []
+    for rel, src in sorted(files.items()):
+        scan = parse_module_file(strip_comments(src))
+        name = scan.name
+        if name is None:
+            continue
+        imps, gmf_incs = scan.imps, scan.gmf_incs
+        base = name.split(":", 1)[0]
+        if base in ZERO_ENTT_MODULES:
+            if "ecs" in imps:
+                warnings.append(Warning(rel, imps["ecs"],
+                    f"模块 '{name}' import ecs——底层渲染层不得依赖 ECS"
+                    f"（entity/component/system 归场景层，分层判据见 kdx/CMakeLists.txt 六份清单）",
+                    "error"))
+            if "kdxentt" in imps:
+                warnings.append(Warning(rel, imps["kdxentt"],
+                    f"模块 '{name}' import kdxentt——底层渲染层零 entt（包装模块也不行）；"
+                    f"需要 entt 的模块归场景层/上层（分层判据见 kdx/CMakeLists.txt 六份清单）",
+                    "error"))
+            for inc, i, _ in gmf_incs:
+                if inc.startswith("entt/"):
+                    warnings.append(Warning(rel, i,
+                        f"模块 '{name}' GMF #include <{inc}>"
+                        f"——底层渲染层零 entt（分层判据见 kdx/CMakeLists.txt 六份清单）",
+                        "error"))
+        for target in sorted(FORBIDDEN_EDGES.get(base, ())):
+            if target in imps:
+                warnings.append(Warning(rel, imps[target],
+                    f"模块 '{name}' import '{target}'——禁止依赖边"
+                    f"（见 AGENTS.md 构造依赖图原则）", "error"))
+    return warnings
+
+
 def text_checks() -> list[Warning]:
     """A3 分层依赖 + B1 模块优先 + B2 GMF STL 白名单 + 模块结构四条。"""
     warnings: list[Warning] = []
-    mods: dict[str, tuple[str, dict[str, int], list[tuple[str, int, str]]]] = {}
+    raw_files: dict[str, str] = {}
     for rel in kdx_cppm_files():
         src = read_text(Path(ROOT) / rel)
         if src is None:
             continue
+        raw_files[rel] = src
         scan = parse_module_file(src)
         if scan.name is None:
             continue
-        assert scan.name is not None
         name, imps, gmf_incs = scan.name, scan.imps, scan.gmf_incs
-        mods[name] = (rel, imps, gmf_incs)
         # B1 内部头 + B2 GMF STL 白名单（一趟扫 gmf_incs）
         for inc, i, delim in gmf_incs:
             if delim == '"' and is_internal_header(rel, inc):
@@ -180,22 +224,7 @@ def text_checks() -> list[Warning]:
         warnings.extend(_module_structure_checks(
             rel, name, imps, scan.post_incs, scan.module_line, scan.is_partition, src))
     # A3：底层零 entt + 点名禁止边
-    for name, (rel, imps, gmf_incs) in mods.items():
-        if name in ZERO_ENTT_MODULES:
-            if "ecs" in imps:
-                warnings.append(Warning(rel, imps["ecs"],
-                    f"模块 '{name}' import ecs——底层渲染层不得依赖 ECS"
-                    f"（entity/component/system 归场景层，分层判据见 kdx/CMakeLists.txt 六份清单）"))
-            for inc, i, _ in gmf_incs:
-                if inc.startswith("entt/"):
-                    warnings.append(Warning(rel, i,
-                        f"模块 '{name}' GMF #include <{inc}>"
-                        f"——底层渲染层零 entt（分层判据见 kdx/CMakeLists.txt 六份清单）"))
-        for target in sorted(FORBIDDEN_EDGES.get(name, ())):
-            if target in imps:
-                warnings.append(Warning(rel, imps[target],
-                    f"模块 '{name}' import '{target}'——禁止依赖边"
-                    f"（见 AGENTS.md 构造依赖图原则）"))
+    warnings.extend(_scan_zero_entt(raw_files))
     # B1：kdx/ 下 .h/.hpp/.hh/.cpp 文件
     for rel in kdx_tree_files(".h", ".hpp", ".hh", ".cpp"):
         fn = Path(rel).name
@@ -209,6 +238,168 @@ def text_checks() -> list[Warning]:
                 ".cpp 文件——模块优先：仅单头库实现单元（tinygltf_impl/vam_impl）"
                 "允许 .cpp"))
     return warnings
+
+
+# ─── 重型第三方头 GMF 白名单（§23）───────────────────────────────────────────
+
+GMF_HEADER_SCAN_NOTES: dict[str, int] = {}
+
+
+def _heavy_third_party_prefix(inc: str) -> str | None:
+    for prefix in GMF_HEAVY_THIRD_PARTY_PREFIXES:
+        if inc.startswith(prefix):
+            return prefix
+    return None
+
+
+def _scan_gmf_heavy_headers(files: dict[str, str]) -> list[Warning]:
+    """规则本体：吃 {相对路径: 源码}，剥注释后只看 GMF 段的重型第三方头 include。
+
+    白名单逐文件精确匹配（配置 = GMF_WRAPPER_ALLOWLIST）；包装文件只放行自己负责的包
+    （kdxglm.cppm include entt 仍报）。注释里的 include 不命中（块注释逐行剥空、行号保真）。
+    """
+    warnings: list[Warning] = []
+    for rel, src in sorted(files.items()):
+        scan = parse_module_file(strip_comments(src))
+        if scan.name is None:
+            continue
+        allowed = GMF_WRAPPER_ALLOWLIST.get(rel, ())
+        for inc, i, delim in scan.gmf_incs:
+            prefix = _heavy_third_party_prefix(inc)
+            if prefix is None or prefix in allowed:
+                continue
+            target = GMF_HEAVY_THIRD_PARTY_PREFIXES[prefix]
+            close_delim = ">" if delim == "<" else '"'
+            warnings.append(Warning(rel, i,
+                f"GMF #include {delim}{inc}{close_delim}——重型第三方头只许白名单包装文件 include；"
+                f"其余模块改用 import {target}（白名单与判据见 {GMF_HEAVY_THIRD_PARTY_DOC_ANCHOR}）",
+                "error"))
+    return warnings
+
+
+_HEAVY_HEADER_ANCHORS: tuple[tuple[str, dict[str, str], bool, str | None], ...] = (
+    ("kdx 模块 GMF include glm 必须报（阳性对照）",
+     {"kdx/probe.cppm": "module;\n#include <glm/glm.hpp>\nexport module probe;\n"},
+     True, "glm/glm.hpp"),
+    ("kdx 模块 GMF include entt 必须报",
+     {"kdx/probe.cppm": "module;\n#include <entt/entt.hpp>\nexport module probe;\n"},
+     True, "entt/entt.hpp"),
+    ("tests 模块 GMF include nlohmann 必须报（扫描面跨目录不只 kdx）",
+     {"tests/probe.cppm": "module;\n#include <nlohmann/json.hpp>\nexport module probe;\n"},
+     True, "nlohmann/json.hpp"),
+    ("spdlog 只许 kdxlogger：kdx 模块 include 必须报",
+     {"kdx/probe.cppm": "module;\n#include <spdlog/spdlog.h>\nexport module probe;\n"},
+     True, "spdlog/spdlog.h"),
+    ("包装模块 include 自己负责的头放行",
+     {"kdxstd/kdxglm.cppm": "module;\n#include <glm/glm.hpp>\nexport module kdxglm;\n"},
+     False, None),
+    ("kdxlogger 显式白名单放行 spdlog/fmt/json",
+     {"logger/kdxlogger.cppm":
+      "module;\n#include <spdlog/spdlog.h>\n#include <fmt/format.h>\n"
+      "#include <nlohmann/json.hpp>\nexport module kdxlogger;\n"},
+     False, None),
+    ("包装文件不许跨包放行（kdxglm include entt 仍报）",
+     {"kdxstd/kdxglm.cppm": "module;\n#include <entt/entt.hpp>\nexport module kdxglm;\n"},
+     True, "entt/entt.hpp"),
+    ("注释里的 include 不算（剥注释生效）",
+     {"kdx/probe.cppm": "module;\n// #include <glm/glm.hpp>\n/*\n#include <fmt/format.h>\n*/\n"
+                        "export module probe;\n"},
+     False, None),
+)
+
+
+def gmf_header_whitelist_scope_checks() -> list[Warning]:
+    """§23 护栏的护栏：白名单没被放宽、剥注释没坏、跨目录扫描面没缩水。"""
+    out: list[Warning] = []
+    for name, case_files, want, token in _HEAVY_HEADER_ANCHORS:
+        ws = _scan_gmf_heavy_headers(case_files)
+        if want and not any(token in w.msg for w in ws):
+            out.append(Warning("tools/checks/config.py", 0,
+                f"GMF 重型头白名单锚点失效：「{name}」没报出 {token}——规则静默失效或白名单被放宽",
+                "error"))
+        if not want and ws:
+            out.append(Warning("tools/checks/config.py", 0,
+                f"GMF 重型头白名单锚点失效：「{name}」误报 {ws[0].msg.split('——')[0]}"
+                "——剥注释或白名单匹配被改坏", "error"))
+    return out
+
+
+def gmf_header_whitelist_checks() -> list[Warning]:
+    """§23：重型第三方头只许白名单包装文件在 GMF include，其余 .cppm 即 error。"""
+    paths = project_cppm_files(GMF_HEAVY_THIRD_PARTY_SCAN_DIRS)
+    files = {rel: src for rel in paths if (src := read_text(Path(ROOT) / rel)) is not None}
+    hits = _scan_gmf_heavy_headers(files)
+    missing_whitelist = sorted(set(GMF_WRAPPER_ALLOWLIST) - set(files))
+    GMF_HEADER_SCAN_NOTES.clear()
+    GMF_HEADER_SCAN_NOTES.update({
+        "文件": len(files),
+        "白名单": len(GMF_WRAPPER_ALLOWLIST),
+        "命中": len(hits),
+    })
+    warnings: list[Warning] = []
+    if not files:
+        warnings.append(Warning("tools/checks/config.py", 0,
+            "GMF 重型第三方头白名单检查**未执行**：扫描面为空——这不是「没有违规」", "error"))
+    if missing_whitelist:
+        warnings.append(Warning("tools/checks/config.py", 0,
+            f"GMF 重型第三方头白名单里的文件不存在（配置漂移/文件搬走？）："
+            f"{'、'.join(missing_whitelist)}——白名单放行面已失效", "error"))
+    warnings.extend(hits)
+    return warnings
+
+
+def gmf_header_whitelist_readout() -> str:
+    """覆盖面读数；空串 = 规则没跑起来（main 据此印「本次未执行」）。"""
+    n = GMF_HEADER_SCAN_NOTES.get("文件", 0)
+    if not n:
+        return ""
+    return (f"扫描 {n} 个 .cppm（kdx/tests/tools/plugins/kdxstd/logger）/ "
+            f"白名单 {GMF_HEADER_SCAN_NOTES['白名单']} 个 / "
+            f"违规命中 {GMF_HEADER_SCAN_NOTES['命中']} 条")
+
+
+_ZERO_ENTT_ANCHORS: tuple[tuple[str, dict[str, str], bool, str | None], ...] = (
+    ("ZERO_ENTT 模块 import ecs 必须报（既有拦截保持）",
+     {"kdx/scene/render_graph.cppm": "module;\nexport module render_graph;\nimport ecs;\n"},
+     True, "import ecs"),
+    ("ZERO_ENTT 模块 import kdxentt 必须报（包装模块路径，阳性对照）",
+     {"kdx/scene/render_graph.cppm": "module;\nexport module render_graph;\nimport kdxentt;\n"},
+     True, "import kdxentt"),
+    ("ZERO_ENTT 模块 export import kdxentt 也必须报",
+     {"kdx/scene/render_graph.cppm":
+      "module;\nexport module render_graph;\nexport import kdxentt;\n"},
+     True, "import kdxentt"),
+    ("ZERO_ENTT 模块的分区 import kdxentt 也必须报（按 base 归属）",
+     {"kdx/scene/render_graph_impl.cppm":
+      "module;\nmodule render_graph:impl;\nimport kdxentt;\n"},
+     True, "import kdxentt"),
+    ("ZERO_ENTT 模块 GMF #include <entt/...> 必须报（既有拦截保持）",
+     {"kdx/scene/render_graph.cppm":
+      "module;\n#include <entt/entt.hpp>\nexport module render_graph;\n"},
+     True, "entt/entt.hpp"),
+    ("非 ZERO_ENTT 模块 import kdxentt 放行（名单没被放大）",
+     {"kdx/scene/camera.cppm": "module;\nexport module camera;\nimport kdxentt;\n"},
+     False, None),
+    ("注释里的 import kdxentt 不算（剥注释生效）",
+     {"kdx/scene/render_graph.cppm":
+      "module;\nexport module render_graph;\n// import kdxentt;\n/* import ecs; */\n"},
+     False, None),
+)
+
+
+def zero_entt_scope_checks() -> list[Warning]:
+    """A3 零 entt 规则自检：kdxentt / ecs / GMF entt 三条路径都要红，非名单模块不误伤。"""
+    out: list[Warning] = []
+    for name, case_files, want, token in _ZERO_ENTT_ANCHORS:
+        ws = _scan_zero_entt(case_files)
+        if want and not any(token in w.msg for w in ws):
+            out.append(Warning("tools/checks/config.py", 0,
+                f"零 entt 规则锚点失效：「{name}」没报出 {token}——拦截路径被改坏", "error"))
+        if not want and ws:
+            out.append(Warning("tools/checks/config.py", 0,
+                f"零 entt 规则锚点失效：「{name}」误报 {ws[0].msg.split('——')[0]}"
+                "——名单被放宽或剥注释无效", "error"))
+    return out
 
 
 # ─── 编辑器 UI 归位（2026-12-16）：kdx/app 零 ImGui；裸 ImGui 仅 allowed in editor::imgui/hud::imgui ──
@@ -537,12 +728,18 @@ def _module_structure_checks(
         warnings.append(Warning(rel, i,
             f"模块声明后 #include <{inc}>——GMF 外禁 #include；"
             f"第三方/STL 头放 GMF（裸 module; 之后、具名 module 之前）"))
-    if not is_partition or module_line is None:
-        return warnings
     # 主接口名 = partition 前缀（name = base:part）
     base = name.split(":", 1)[0]
-    # 主接口拆片（SPLIT_INTERFACE_MODULES，今天 = main）：分区按需 import 具体分片
+    # 主接口拆片（SPLIT_INTERFACE_MODULES，今天 = main）：**任何**分区（接口分区
+    # `export module main:x;` 与实现分区 `module main:x;` 都算）按需 import 具体分片
     # （`:contract_*`），禁止再 import 整份主接口（会把全部分片闭包重新拉回来）。
+    if ":" in name and base in SPLIT_INTERFACE_MODULES and base in imps:
+        warnings.append(Warning(rel, imps[base],
+            f"partition '{name}' import {base}（整份主接口）——主接口已拆成接口分片，"
+            f"按需 import 需要的 :contract_* 分片；import 整份 {base} 会把全部 import 闭包"
+            f"重新拉回来（编译峰值内存根因，见 docs/风格检查规则.md §24）", "error"))
+    if not is_partition or module_line is None:
+        return warnings
     # 是否缺声明由编译器兜底，不再强制显式 import 主接口。
     if base not in imps and base not in SPLIT_INTERFACE_MODULES:
         warnings.append(Warning(rel, module_line,
@@ -558,6 +755,48 @@ def _module_structure_checks(
                 f"partition '{name}' 实体内带 export——"
                 f"导出实体在实现单元定义不得带 export（接口已声明，三条坑 #3）"))
     return warnings
+
+
+def _structure_warnings_of(src: str, rel: str = "kdx/app/probe.cppm") -> list[Warning]:
+    """合成源码 → 模块结构规则本体（自检锚点与生产共用同一入口）。"""
+    clean = strip_comments(src)
+    scan = parse_module_file(clean)
+    if scan.name is None:
+        return []
+    assert scan.name is not None
+    return _module_structure_checks(
+        rel, scan.name, scan.imps, scan.post_incs, scan.module_line, scan.is_partition, clean)
+
+
+_MAIN_UMBRELLA_ANCHORS: tuple[tuple[str, str, bool], ...] = (
+    ("main 实现分区 import 整份 main 必须报（阳性对照）",
+     "module;\nmodule main:probe;\nimport main;\n", True),
+    ("main 接口分区（export module main:x）import 整份 main 也必须报",
+     "module;\nexport module main:probe;\nimport main;\n", True),
+    ("main 分区 export import main 也必须报",
+     "module;\nexport module main:probe;\nexport import main;\n", True),
+    ("main 接口分区按需 import :contract_* 放行",
+     "module;\nexport module main:probe;\nimport :contract_common;\n", False),
+    ("main 实现分区按需 import :contract_* 放行",
+     "module;\nmodule main:probe;\nimport :contract_common;\n", False),
+    ("非 main 分区 import 自己的主接口不误报",
+     "module;\nmodule foo:impl;\nimport foo;\n", False),
+)
+
+
+def module_structure_scope_checks() -> list[Warning]:
+    """模块结构护栏自检：main 拆片后禁止分区重新 import 整份 main。"""
+    out: list[Warning] = []
+    for name, src, want in _MAIN_UMBRELLA_ANCHORS:
+        ws = _structure_warnings_of(src)
+        hit = any("整份主接口" in w.msg for w in ws)
+        if want and not hit:
+            out.append(Warning("tools/checks/config.py", 0,
+                f"main 主接口拆片锚点失效：「{name}」没报——整包 import 拦截被改坏", "error"))
+        if not want and hit:
+            out.append(Warning("tools/checks/config.py", 0,
+                f"main 主接口拆片锚点失效：「{name}」误报——按需 import 分片被误伤", "error"))
+    return out
 
 
 # ─── 现代 C++ 零违规回归护栏 + new/delete + using/export namespace ────────────

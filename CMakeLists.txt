@@ -30,6 +30,12 @@ if(KDX_WERROR)
         "$<$<CXX_COMPILER_ID:MSVC>:/WX>"
     )
 endif()
+# Clang C++ modules reduced BMI：PCM 只序列化接口实际用到的声明（实测 GMF 里 entt/fmt 的
+# 模块 PCM 20MB → 0.02MB）。显式加而不依赖 Clang 23 的默认值，防止版本/配置变化悄悄退回
+# Full BMI。🔴 必须保持 CMake 单阶段 -fmodule-output 路径；绝不改成 --precompile -o 两阶段
+# ——实测 --precompile -o 即使传 -fmodules-reduced-bmi 也产出 Full BMI（PCM 放大 ~10 倍）。
+# 护栏 = tools/checks/rules_build.py（核对 CMake 源与 compile_commands 模块命令）。
+add_compile_options("$<$<CXX_COMPILER_ID:Clang,AppleClang>:-fmodules-reduced-bmi>")
 # MSVC CRT 把 fopen/tmpnam/... 标成 deprecated（建议 *_s 版本）。本仓有意用 C 标准
 # 名字（跨平台同一份代码），Windows 侧统一关掉这族警告，否则 -Wdeprecated-declarations
 # 在 -Werror 下把 `std::fopen` 变成编译错误。

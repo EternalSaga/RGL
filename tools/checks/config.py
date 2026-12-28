@@ -97,8 +97,9 @@ LOGICAL_OPERATOR_TOKENS = frozenset({"&&", "||"})
 
 # ─── 分层依赖名单（AGENTS.md"构造依赖图"：只允许下层 import 上层）───────────────
 
-# 底层渲染层/纯配置零 entt：不得 import ecs，GMF 不得 #include <entt>
-# （entt 经 GMF #include 暴露，import ecs 与 GMF include 都要拦）
+# 底层渲染层/纯配置零 entt：不得 import ecs / import kdxentt，GMF 不得 #include <entt>
+# （entt 经 GMF #include 暴露；包装模块 kdxentt 导出 entt 名字，两条 import 路径与 GMF
+# include 都要拦——2026-12-28 迁移包装模块后只拦 ecs/GMF 会留盲区）
 ZERO_ENTT_MODULES = {
     "kdxvk", "vkerror", "vulkan_utils", "features", "queue_family_manager",
     "VmaRaii", "vk_instance", "vk_device", "vk_swapchain", "vulkan_window",
@@ -111,6 +112,8 @@ ZERO_ENTT_MODULES = {
 # 主接口已拆成接口分片（main.cppm → main:contract_*）的模块：这些模块的分区按需
 # import 具体分片，不再 `import 主接口;`（那会把整份分片闭包重新拉回来）。
 # §1.2 规则对它们不强制 `import 主接口`（是否缺声明由编译器兜底）；其它模块照旧要求显式。
+# 同时规则显式拦「分区 import 整份主接口」（见 _module_structure_checks）：
+# 拆片后若有人把 `import main;` 写回来，闭包预算会立刻涨回全部 17 个分片。
 SPLIT_INTERFACE_MODULES = {"main"}
 # AGENTS.md 点名的假边：配置模块不依赖执行模块；ecs 不依赖截图落盘出口（出图由 RPC 请求触发，
 # 不需要 import 它——这两条边一旦长出就是假边：调用方向是 RPC 层 import 它们，不是反过来）
@@ -118,6 +121,68 @@ FORBIDDEN_EDGES = {
     "camera_config": {"capture_sink"},
     "ecs": {"capture_sink"},
 }
+
+# ─── 重型第三方头 GMF 白名单（编译峰值内存护栏；规则 = rules_text.gmf_header_whitelist_checks，§23）
+# 背景：glm/fmt/entt/nlohmann/spdlog 这类重型模板头若进各 .cppm 的 GMF，每份接口 PCM 都会
+# 重复序列化整棵头 AST（实测 entt 单 TU 20MB+，fmt 6MB+），24 并发峰值内存随之爆炸。
+# 做法 = 每个重型头只住一个**包装模块**的 GMF，其余模块 import 包装模块。
+# 前缀 → 报错时建议的替代（spdlog 无独立包装模块，消费方 import kdxlogger）。
+GMF_HEAVY_THIRD_PARTY_PREFIXES = {
+    "glm/": "kdxglm",
+    "fmt/": "kdxfmt",
+    "entt/": "kdxentt",
+    "nlohmann/": "kdxxjson",
+    "spdlog/": "kdxlogger（spdlog 包装模块尚未拆；当前仅 kdxlogger 自身可 include）",
+}
+# 唯一允许在 GMF include 上述头的文件 → 允许的包前缀。逐文件精确匹配，**不是后缀通配**：
+# 往 kdx/ 再丢一个包装文件仍会被点名（口径同 C_ABI_BRIDGE_HEADERS）。
+# logger/kdxlogger.cppm 尚未拆 spdlog/fmt/json 包装模块，显式登记为唯一允许面（消费方 import kdxlogger）。
+GMF_WRAPPER_ALLOWLIST = {
+    "kdxstd/kdxglm.cppm": ("glm/",),
+    "kdxstd/kdxfmt.cppm": ("fmt/",),
+    "kdxstd/kdxentt.cppm": ("entt/",),
+    "kdxstd/kdxxjson.cppm": ("nlohmann/",),
+    "logger/kdxlogger.cppm": ("fmt/", "nlohmann/", "spdlog/"),
+}
+GMF_HEAVY_THIRD_PARTY_SCAN_DIRS = ("kdx", "tests", "tools", "plugins", "kdxstd", "logger")
+GMF_HEAVY_THIRD_PARTY_DOC_ANCHOR = "docs/风格检查规则.md §23"
+
+# ─── import 闭包预算（编译峰值内存护栏；规则 = rules_layers.import_closure_checks，§24）─────
+# 模块接口里的 import 会进 PCM 的 import 表，importer 加载时把整个传递闭包拉进内存
+# （实测：空壳 `import main;` ~636MB RSS，无 import 81MB）。口径 = 按**文件/分区**粒度
+# （`module X:part` 是独立节点，相对导入 `import :part;` 解析到 `X:part`），不是只按
+# 主模块 base 合并——`main:*` 43 个分区各自的闭包正是拆接口时要盯的量。
+# 存量按文件记入基线棘轮（只准降不准升）；新文件给更小的默认预算；另有绝对上限。
+IMPORT_CLOSURE_BASELINE_FILE = "tools/checks/import_closure_baseline.json"
+IMPORT_CLOSURE_UPDATE_CMD = "python3 tools/checks/main.py --update-import-closure-baseline"
+IMPORT_CLOSURE_BASELINE_COMMENT = (
+    "import 闭包预算棘轮基线（§24：按 .cppm 文件记传递闭包模块数，含自身与外部叶模块）。"
+    "只准降不准升：新增过大闭包或让现有单元闭包变大即 error；处置是按需 import 接口分片 / "
+    "拆接口，不是来这里登记额度；确实清掉一批后用 "
+    f"`{IMPORT_CLOSURE_UPDATE_CMD}` 收账。判据与盲区 → docs/风格检查规则.md §24。")
+IMPORT_CLOSURE_MAX_MODULES = 210          # 当前最大 main_scene_world 203（留少量余量）
+IMPORT_CLOSURE_NEW_UNIT_BUDGET = 60       # 不在基线里的新单元默认闭包预算
+
+# ─── 构建格式与 PCM 体积预算（编译峰值内存护栏；规则 = rules_build.*，§25）───────────────
+# Clang 的 `--precompile -o` 即使传 -fmodules-reduced-bmi 也产出 Full BMI（实测 PCM 放大
+# ~10 倍）；CMake 必须保持单阶段 `-fmodule-output` 路径。build_flags_checks 核对 CMake 源与
+# compile_commands；pcm_budget_checks 对 PCM 总量/单文件设绝对预算（覆盖 just build 稳定产出
+# 的 kdx/kdxstd/logger 三个 CMakeFiles 树，避免 tests/tools 是否构建过导致读数漂移；不做逐文件
+# 棘轮——任何代码改动都会改变 PCM 字节数）。
+BUILD_CMAKE_SCAN_FILES = (
+    "CMakeLists.txt", "kdx/CMakeLists.txt", "kdxstd/CMakeLists.txt",
+    "logger/CMakeLists.txt", "tests/CMakeLists.txt", "tools/CMakeLists.txt",
+    "plugins/audio/CMakeLists.txt", "plugins/rpc/CMakeLists.txt",
+    "third_party/fsr/CMakeLists.txt",
+)
+BUILD_CMAKE_SCAN_GLOBS = ("cmake/*.cmake",)
+BUILD_REDUCED_BMI_FLAG = "-fmodules-reduced-bmi"
+BUILD_BANNED_MODULE_FLAGS = (
+    "--precompile", "-fprecompile", "-fprecompile-module", "-fno-modules-reduced-bmi",
+)
+PCM_BUDGET_DIRS = ("kdx/CMakeFiles", "kdxstd/CMakeFiles", "logger/CMakeFiles")
+PCM_SINGLE_MAX_BYTES = 64 * 1024 * 1024    # 当前最大 kdxvk.pcm ~57.9MB（wx 大头 ~46MB）
+PCM_TOTAL_MAX_BYTES = 1280 * 1024 * 1024   # 当前 kdx+kdxstd+logger 合计 ~1072MiB
 
 # 债-226：编辑器 ImGui 语义只许住 kdxeditor（game/editor），kdx/app 零 ImGui 依赖（include/类型/宏）。
 APP_IMGUI_SCAN_DIR = "kdx/app"

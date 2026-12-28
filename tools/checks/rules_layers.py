@@ -46,19 +46,22 @@
 且是"看起来已完工"那一类。本规则的两条阳性锚点（写进 §8）就是为了让这个洞不能再自己长回来：
 一条给 kdxgfx 主模块加物理 import，一条给 **kdxframe 的分区实现单元**加。
 
-🔴 已知盲区（本刀不修，已交付报告点名）：上面那条 `lib_layering_checks` 吃的是
-`parse_module_file().imps`，而它不认 `export import`（全仓 28 处，含 `physics.cppm:31`
-的 `export import physics_types;`）⟹ 逆向边若写成 `export import` 就看不见。本规则自己
-补扫了 `export import`（`_import_edges_of`），那条规则没有。
+2026-12-28 起 `parse_module_file().imps` 统一收录 `export import`（此前只认行首 `import`，
+旧 `lib_layering_checks` 因此对 `export import` 边结构性失明）；两条闭包规则与分层规则
+现在吃同一套边集合。
 """
 
+import json
 import re
 from collections import deque
 
-from config import LIB_LAYER_LIST_VARS, LIB_LAYER_ORDER, ROOT
+from config import (IMPORT_CLOSURE_BASELINE_COMMENT, IMPORT_CLOSURE_BASELINE_FILE,
+                    IMPORT_CLOSURE_MAX_MODULES, IMPORT_CLOSURE_NEW_UNIT_BUDGET,
+                    IMPORT_CLOSURE_UPDATE_CMD, LIB_LAYER_LIST_VARS, LIB_LAYER_ORDER,
+                    ROOT)
 from fs import kdx_cppm_files, read_text
 from models import Warning
-from rules_text import parse_module_file
+from rules_text import parse_module_file, strip_comments
 
 # CMake 清单条目形如：    "${CMAKE_CURRENT_SOURCE_DIR}/camera.cppm"
 _CMAKE_LIST_ENTRY = re.compile(r'^\s*"?\$\{CMAKE_CURRENT_SOURCE_DIR\}/([\w./-]+\.cppm)"?')
@@ -161,31 +164,19 @@ RENDER_CLOSURE_LAYERS = (1, 3)
 # 就是为了让这条规则不需要维护「哪些模块算物理」的名单（名单 = 第二个真相源，必漂）。
 PHYSICS_MODULE_PREFIX = "physics"
 
-# `export import X;` 也是一条真 import 边，而 parse_module_file 的 IMPORT_RE 只认行首
-# `import`、**不收 export 前缀**。实测全仓 28 处 `export import`，其中就有
-# `kdx/base/physics.cppm:31` 的 `export import physics_types;` ⟹ 本规则若只吃 scan.imps，
-# 「某渲染模块 export import 了一个物理模块」这种越界会**结构性看不见** = 假绿。
-# （上面那条分层规则今天也有同一个盲区；那是另一笔账，本刀不动它，见交付报告。）
-_EXPORT_IMPORT_RE = re.compile(r"^\s*export\s+import\s+([\w:]+)\s*;")
-
+# `export import X;` 也是一条真 import 边（`parse_module_file` 2026-12-28 起统一收录）。
+# 这里保留 `_import_edges_of` 作为「base 粒度的边表」单一入口：分区 `import X:part;` 与
+# 相对分区 `import :part;` 都取基名，后者基名为空串（由调用方丢弃——不是跨模块边）。
 # 覆盖面读数（main.py 每次构建印一行）：没跑过 = 空 dict → 打印「**本次未执行**」
 SCAN_RENDER_CLOSURE: dict[str, str] = {}
 
 
 def _import_edges_of(src: str) -> dict[str, int]:
-    """一个 .cppm 的全部 import 边 → {模块基名: 首次出现的行号}（含 `export import`）。
-
-    分区写法 `import X:part;` 与匿名分区 `import :part;` 都取基名；后者基名为空串，
-    由调用方按「指向自己」处理（不算跨模块边）。
-    """
+    """一个 .cppm 的全部 import 边 → {模块基名: 首次出现的行号}（含 `export import`）。"""
     scan = parse_module_file(src)
     edges: dict[str, int] = {}
     for imp, line in scan.imps.items():
         edges.setdefault(imp.split(":")[0], line)
-    for i, ln in enumerate(src.splitlines(), 1):
-        m = _EXPORT_IMPORT_RE.match(ln)
-        if m:
-            edges.setdefault(m.group(1).split(":")[0], i)
     return edges
 
 
@@ -609,3 +600,249 @@ def subsystem_boundary_readout() -> str:
         return ""
     return (f"主路径文件 {SCAN_SUBSYSTEM_BOUNDARY['文件']} / 扫描行 "
             f"{SCAN_SUBSYSTEM_BOUNDARY['行']} / 越界命中 {SCAN_SUBSYSTEM_BOUNDARY['命中']} 条")
+
+
+# ─── import 闭包预算（§24；编译峰值内存护栏）────────────────────────────────────
+# 问法：**每个 .cppm 单元自己的传递 import 闭包有多大**（含自身，外部模块记作叶节点）。
+# 与上面 `build_module_graph` 的关键差别：那里把一个模块的分区全部并入主模块 base（分层/闭包
+# 规则只需要归属层），这里**按文件/分区粒度**建图——`module main:scene` 与 `main:contract_rtgi`
+# 是两个节点，相对导入 `import :contract_rtgi;` 解析到 `main:contract_rtgi`。否则
+# `main.cppm` 的 export import 会把所有分片合并成一个节点，拆片后每个分区的闭包根本量不出来。
+SCAN_IMPORT_CLOSURE: dict[str, int] = {}
+IMPORT_CLOSURE_LAST_COUNTS: dict[str, int] = {}
+
+
+def _scan_import_closure_sources(files: dict[str, str]) -> tuple[
+        dict[str, int], dict[str, dict[str, tuple[str, int]]],
+        dict[str, set[str]], list[str]]:
+    """规则本体（不碰磁盘）：{相对路径: 源码} → (各文件闭包大小, 邻接表, 外部叶, 失效原因)。
+
+    模块名唯一（同名声明 = 失效）；相对导入 `:part` 解析到 `<本模块 base>:part`；相对导入
+    或指向已知模块 base 的 `X:missing` 解析不到 = 失效（不是外部模块）；其余未知模块
+    （kdxstd / kdxlogger / kdxglm / kdxfmt / lua_core 等）记作外部叶节点，计入闭包大小。
+    """
+    name_to_rel: dict[str, str] = {}
+    parsed: dict[str, tuple[str, dict[str, int]]] = {}
+    broken: list[str] = []
+    for rel, src in sorted(files.items()):
+        scan = parse_module_file(strip_comments(src))
+        if scan.name is None:
+            broken.append(f"{rel} 没有具名 module 声明（解析不出模块名）")
+            continue
+        if scan.name in name_to_rel:
+            broken.append(f"{rel} 与 {name_to_rel[scan.name]} 声明了同名模块 {scan.name}")
+            continue
+        name_to_rel[scan.name] = rel
+        parsed[scan.name] = (rel, scan.imps)
+    adj: dict[str, dict[str, tuple[str, int]]] = {n: {} for n in name_to_rel}
+    external: dict[str, set[str]] = {n: set() for n in name_to_rel}
+    known_bases = {n.split(":")[0] for n in name_to_rel}
+    for name, (rel, imps) in parsed.items():
+        src_base = name.split(":")[0]
+        for imp, line in imps.items():
+            target = (src_base + imp) if imp.startswith(":") else imp
+            if target == name:
+                continue
+            if target in name_to_rel:
+                adj[name].setdefault(target, (rel, line))
+            elif imp.startswith(":") or target.split(":")[0] in known_bases:
+                broken.append(f"{rel}:{line} import {imp} 的目标模块 '{target}' 不存在")
+            else:
+                external[name].add(target)
+    counts: dict[str, int] = {}
+    for name, rel in name_to_rel.items():
+        seen = {name}
+        queue = deque([name])
+        while queue:
+            cur = queue.popleft()
+            for target in adj.get(cur, ()):
+                if target not in seen:
+                    seen.add(target)
+                    queue.append(target)
+        leaves: set[str] = set()
+        for member in seen:
+            leaves |= external.get(member, set())
+        counts[rel] = len(seen | leaves)
+    return counts, adj, external, broken
+
+
+def import_closure_scan() -> list[Warning]:
+    """扫描 kdx 全部已登记 .cppm（含 generated/）→ 填逐文件闭包计数与读数；返回失效 error。"""
+    warnings: list[Warning] = []
+    SCAN_IMPORT_CLOSURE.clear()
+    IMPORT_CLOSURE_LAST_COUNTS.clear()
+    layer_of_file = parse_layer_of_file()
+    if not layer_of_file:
+        return [Warning("kdx/CMakeLists.txt", 0,
+            "import_closure: 读不到库分层清单（LIB_LAYER_LIST_VARS 与 CMakeLists 的 set() "
+            "名不匹配？），闭包预算规则本次**未执行**——这条 error 的含义是护栏没跑，"
+            "不是闭包合规", "error")]
+    files: dict[str, str] = {}
+    for rel in sorted(layer_of_file):
+        src = read_text(f"{ROOT}/{rel}")
+        if src is None:
+            warnings.append(Warning(rel, 0,
+                "import_closure: 读不到已登记模块文件 ⟹ 闭包**不完整**", "error"))
+            continue
+        files[rel] = src
+    counts, adj, external, broken = _scan_import_closure_sources(files)
+    for b in broken:
+        warnings.append(Warning("kdx/CMakeLists.txt", 0,
+            f"import_closure: {b} ⟹ 闭包**不完整**（模块名/分区目标解析失败）", "error"))
+    if not counts:
+        warnings.append(Warning("kdx/CMakeLists.txt", 0,
+            "import_closure: 一个模块单元都没解析出来（扫描面为空），规则本次**未执行**", "error"))
+        return warnings
+    IMPORT_CLOSURE_LAST_COUNTS.update(counts)
+    max_rel = max(counts, key=lambda r: (counts[r], r))
+    all_leaves: set[str] = set()
+    for leaves in external.values():
+        all_leaves |= leaves
+    SCAN_IMPORT_CLOSURE.update({
+        "单元": len(counts),
+        "import 边": sum(len(v) for v in adj.values()),
+        "最大闭包": counts[max_rel],
+        "最大闭包文件": max_rel,
+        "外部叶": len(all_leaves),
+        "超预算": 0,
+    })
+    return warnings
+
+
+def import_closure_readout() -> str:
+    """闭包预算读数；空串 = 扫描面没跑起来（main.py 据此打「未执行」）。"""
+    if not SCAN_IMPORT_CLOSURE:
+        return ""
+    return (f"单元 {SCAN_IMPORT_CLOSURE['单元']} 个 / import 边 "
+            f"{SCAN_IMPORT_CLOSURE['import 边']} 条（按文件/分区粒度，含 export import）/ "
+            f"最大闭包 {SCAN_IMPORT_CLOSURE['最大闭包']} "
+            f"（{SCAN_IMPORT_CLOSURE['最大闭包文件']}）/ 外部叶 "
+            f"{SCAN_IMPORT_CLOSURE['外部叶']} 个 / 超预算 "
+            f"{SCAN_IMPORT_CLOSURE['超预算']} 条")
+
+
+def load_import_closure_baseline() -> tuple[dict[str, int], str | None]:
+    """读闭包预算棘轮基线 → ({相对路径: 允许闭包大小}, 不可用原因)。"""
+    path = f"{ROOT}/{IMPORT_CLOSURE_BASELINE_FILE}"
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except OSError:
+        return {}, f"基线文件不存在或读不出来：{IMPORT_CLOSURE_BASELINE_FILE}"
+    except ValueError as e:
+        return {}, f"基线文件 JSON 不可解析：{IMPORT_CLOSURE_BASELINE_FILE}（{e}）"
+    units = data.get("units") if isinstance(data, dict) else None
+    if not isinstance(units, dict):
+        return {}, f"基线缺 `units` 对象（格式不符）：{IMPORT_CLOSURE_BASELINE_FILE}"
+    bad = sorted(str(k) for k, v in units.items()
+                 if isinstance(v, bool) or not isinstance(v, int) or v < 0)
+    if bad:
+        return {}, f"基线 `units` 有非整数/负值：{IMPORT_CLOSURE_BASELINE_FILE} 的 {bad[:3]}"
+    return {str(k): int(v) for k, v in units.items()}, None
+
+
+def write_import_closure_baseline(counts: dict[str, int]) -> str:
+    """按当前闭包大小重写棘轮基线（收账）；返回写入路径。"""
+    units = {k: int(v) for k, v in sorted(counts.items())}
+    path = f"{ROOT}/{IMPORT_CLOSURE_BASELINE_FILE}"
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"_comment": IMPORT_CLOSURE_BASELINE_COMMENT,
+                   "total": sum(units.values()), "units": units},
+                  f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    return IMPORT_CLOSURE_BASELINE_FILE
+
+
+def _import_closure_warnings(counts: dict[str, int],
+                             baseline: dict[str, int]) -> list[Warning]:
+    """闭包大小 vs 基线/新单元预算/绝对上限；纯函数（自检锚点直接喂合成表）。"""
+    warnings: list[Warning] = []
+    for rel, n in sorted(counts.items()):
+        reasons: list[str] = []
+        if n > IMPORT_CLOSURE_MAX_MODULES:
+            reasons.append(f"超过绝对上限 {IMPORT_CLOSURE_MAX_MODULES}")
+        if rel in baseline:
+            if n > baseline[rel]:
+                reasons.append(f"超过基线 {baseline[rel]}")
+        elif n > IMPORT_CLOSURE_NEW_UNIT_BUDGET:
+            reasons.append(f"新单元闭包超过默认预算 {IMPORT_CLOSURE_NEW_UNIT_BUDGET}")
+        if reasons:
+            warnings.append(Warning(rel, 0,
+                f"import 闭包超预算：{n} 个模块（{'；'.join(reasons)}）——按需 import 接口分片 / "
+                f"拆接口，别把整份主接口重新拉回来；收账命令 {IMPORT_CLOSURE_UPDATE_CMD}"
+                f"（只准在真的清掉一批后使用）", "error"))
+    return warnings
+
+
+def import_closure_checks() -> list[Warning]:
+    """§24：每个 .cppm 的传递 import 闭包 ≤ 基线（存量）/ 新单元预算 / 绝对上限。"""
+    warnings = import_closure_scan()
+    if not IMPORT_CLOSURE_LAST_COUNTS:
+        return warnings
+    baseline, err = load_import_closure_baseline()
+    if err:
+        warnings.append(Warning(IMPORT_CLOSURE_BASELINE_FILE, 0,
+            f"import 闭包预算检查**未执行**（{err}）——这不是「闭包合规」；用 "
+            f"`{IMPORT_CLOSURE_UPDATE_CMD}` 重建基线", "error"))
+        return warnings
+    budget_warnings = _import_closure_warnings(IMPORT_CLOSURE_LAST_COUNTS, baseline)
+    SCAN_IMPORT_CLOSURE["超预算"] = len(budget_warnings)
+    warnings.extend(budget_warnings)
+    return warnings
+
+
+# 合成图夹具：相对导入 :b + export import x + 传递链 x→y（闭包大小必须精确 = 4 / 2）
+_CLOSURE_FIXTURE: dict[str, str] = {
+    "kdx/app/main_a.cppm":
+        "module;\nexport module main:a;\nimport :b;\nexport import kdxfmt;\n",
+    "kdx/app/main_b.cppm":
+        "module;\nexport module main:b;\nimport :a;\nimport x;\n",
+    "kdx/x.cppm": "module;\nexport module x;\nimport y;\n",
+    "kdx/y.cppm": "module;\nexport module y;\n",
+}
+
+
+def import_closure_scope_checks() -> list[Warning]:
+    """§24 护栏的护栏：图按文件/分区粒度解析 + 预算三条判据都真的会红。"""
+    out: list[Warning] = []
+    counts, _adj, _ext, broken = _scan_import_closure_sources(_CLOSURE_FIXTURE)
+    if broken:
+        out.append(Warning(IMPORT_CLOSURE_BASELINE_FILE, 0,
+            f"import 闭包图锚点失效：合成夹具解析出失效 {broken}——相对导入/模块名解析坏了",
+            "error"))
+    got_a = counts.get("kdx/app/main_a.cppm")
+    # main:a 闭包 = {main:a, main:b, x, y, kdxfmt} = 5（外部叶也计入）
+    if got_a != 5:
+        out.append(Warning(IMPORT_CLOSURE_BASELINE_FILE, 0,
+            f"import 闭包图锚点失效：main:a 闭包应为 5（含相对分区/export import/外部叶），"
+            f"实得 {got_a}", "error"))
+    got_x = counts.get("kdx/x.cppm")
+    if got_x != 2:
+        out.append(Warning(IMPORT_CLOSURE_BASELINE_FILE, 0,
+            f"import 闭包图锚点失效：x 闭包应为 2（x→y），实得 {got_x}", "error"))
+    miss_counts, _a, _e, miss_broken = _scan_import_closure_sources({
+        "kdx/app/main_a.cppm": "module;\nexport module main:a;\nimport :missing;\n"})
+    if not miss_broken:
+        out.append(Warning(IMPORT_CLOSURE_BASELINE_FILE, 0,
+            "import 闭包图锚点失效：相对导入指向不存在的分区没有报失效（会静默少算闭包）",
+            "error"))
+
+    cases: tuple[tuple[str, dict[str, int], dict[str, int], bool], ...] = (
+        ("现有单元闭包超过基线必须报（阳性对照）",
+         {"kdx/a.cppm": 6}, {"kdx/a.cppm": 5}, True),
+        ("新单元闭包超过默认预算必须报",
+         {"kdx/new.cppm": IMPORT_CLOSURE_NEW_UNIT_BUDGET + 1}, {}, True),
+        ("闭包超过绝对上限必须报",
+         {"kdx/a.cppm": IMPORT_CLOSURE_MAX_MODULES + 1}, {"kdx/a.cppm": 1}, True),
+        ("等于基线放行（棘轮存量）", {"kdx/a.cppm": 5}, {"kdx/a.cppm": 5}, False),
+        ("新单元在默认预算内放行", {"kdx/new.cppm": 10}, {}, False),
+    )
+    for name, c, b, want in cases:
+        ws = _import_closure_warnings(c, b)
+        if want and not ws:
+            out.append(Warning(IMPORT_CLOSURE_BASELINE_FILE, 0,
+                f"import 闭包预算锚点失效：「{name}」没报——预算判据变成恒真", "error"))
+        if not want and ws:
+            out.append(Warning(IMPORT_CLOSURE_BASELINE_FILE, 0,
+                f"import 闭包预算锚点失效：「{name}」误报——会把合规闭包判成超预算", "error"))
+    return out

@@ -54,6 +54,23 @@ def kdx_tree_files(*suffixes: str) -> list[str]:
     return sorted(out)
 
 
+def project_cppm_files(dirs: tuple[str, ...]) -> list[str]:
+    """给定项目根下目录里的全部 `.cppm`（递归，仓库相对 POSIX 路径，排序去重）。
+
+    跨目录扫描面（如 GMF 第三方头白名单覆盖 kdx/tests/tools/plugins/kdxstd/logger）共用；
+    不扫仓库外路径，也不把 third_party 子模块算进项目规则面（由调用方的 dirs 明确边界）。
+    """
+    out: set[str] = set()
+    for d in dirs:
+        base = Path(ROOT) / d
+        if not base.is_dir():
+            continue
+        for p in base.rglob("*.cppm"):
+            if p.is_file():
+                out.add(rel_posix(p))
+    return sorted(out)
+
+
 def tests_cppm_files(dirs: tuple[str, ...]) -> tuple[list[str], list[str]]:
     """测试侧扫描面：给定目录下全部 `.cppm` → (可读文件, 读失败文件)。
 
