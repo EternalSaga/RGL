@@ -32,7 +32,8 @@ import ctypes
 
 from clangbind import (EKIND_ENUM, EKIND_FIELD, EKIND_FUNCTION, EKIND_FUNCTIONISH,
                        EKIND_RECORD, children_of,
-                       code_lines_in_range, cognitive_complexity, index_decls,
+                       code_lines_in_range, cognitive_complexity,
+                       collect_inclusions, index_decls,
                        kind_spelling, tokenize_spellings)
 from cmdclean import clean_cmd
 from config import TOK_COMMENT
@@ -84,13 +85,18 @@ def _file_line(lib, cur, main_file):
     return (fn == main_file, ln.value)
 
 
-def analyze_file(lib, cxindex, entry, full, scratch_dir, resdir) -> FileMetrics:
+def analyze_file(lib, cxindex, entry, full, scratch_dir, resdir,
+                 deps_out: set[str] | None = None,
+                 cmd: list[str] | None = None) -> FileMetrics:
     """解析一个 .cppm（parse + index 同一 TU）；parse 失败（NULL）抛 RuntimeError。
 
     cxindex = worker 进程共享的 CXIndex。**绝不调 clang_disposeIndex**（本机实测：
     modules + Indexer 之后 disposeIndex 必段错误，坑 7 附赠；worker 随进程退出回收）。
+    deps_out 非 None 时写入本次 TU 实际 include 的文件路径（持久缓存依赖校验用）；
+    cmd 非 None 时用调用方预处理好的命令（worker 追加 -include-pch 后必须走同一份）。
     """
-    cmd = clean_cmd(entry, full, scratch_dir, resdir)
+    if cmd is None:
+        cmd = clean_cmd(entry, full, scratch_dir, resdir)
     argv = (ctypes.c_char_p * len(cmd))(*[a.encode() for a in cmd])
     tu = lib.clang_parseTranslationUnit(cxindex, full.encode(), argv, len(cmd),
                                         None, 0, 0)
@@ -216,6 +222,8 @@ def analyze_file(lib, cxindex, entry, full, scratch_dir, resdir) -> FileMetrics:
             decls.append({"k": k, "n": n, "l": l})
 
         index_decls(lib, cxindex, tu, on_decl)
+        if deps_out is not None:
+            deps_out.update(collect_inclusions(lib, tu))
         return {"total_lines": total_lines,
                 "file_code_lines": len(file_lines),
                 "functions": functions,

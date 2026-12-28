@@ -14,9 +14,9 @@
 """
 
 import os
-import shlex
 from pathlib import Path
 
+from cmdclean import read_response_tokens, split_command
 from config import (BUILD_BANNED_MODULE_FLAGS, BUILD_CMAKE_SCAN_FILES,
                     BUILD_CMAKE_SCAN_GLOBS, BUILD_REDUCED_BMI_FLAG, PCM_BUDGET_DIRS,
                     PCM_SINGLE_MAX_BYTES, PCM_TOTAL_MAX_BYTES, ROOT)
@@ -99,14 +99,13 @@ def _expand_tokens(entry: dict) -> tuple[list[str], bool]:
     """编译命令 + @response（modmap）展开 → (token 表, @response 是否齐全)。"""
     raw: list[str] = []
     complete = True
-    for a in shlex.split(str(entry.get("command", "")), posix=os.name != "nt"):
+    for a in split_command(str(entry.get("command", ""))):
         if a.startswith("@"):
             rf = a[1:]
             if not os.path.isabs(rf):
                 rf = os.path.join(str(entry.get("directory", "")), rf)
             if os.path.exists(rf):
-                with open(rf, encoding="utf-8") as f:
-                    raw.extend(shlex.split(f.read().strip()))
+                raw.extend(read_response_tokens(rf))
             else:
                 complete = False
                 raw.append(a)

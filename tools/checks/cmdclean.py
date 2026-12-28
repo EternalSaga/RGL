@@ -19,6 +19,28 @@
 import os
 import shlex
 import time
+from functools import lru_cache
+
+_POSIX = os.name != "nt"
+
+
+@lru_cache(maxsize=4096)
+def split_command(command: str) -> tuple[str, ...]:
+    """shlex.split 的进程内缓存：同一编译命令会被 bmi_ready / dep_paths /
+    clean_cmd / build_flags 重复解析，纯字符串→token 表且输入稳定。"""
+    return tuple(shlex.split(command, posix=_POSIX))
+
+
+@lru_cache(maxsize=4096)
+def _response_tokens(path: str, mtime_ns: int, size: int) -> tuple[str, ...]:
+    with open(path, encoding="utf-8") as f:
+        return split_command(f.read().strip())
+
+
+def read_response_tokens(path: str) -> tuple[str, ...]:
+    """读 @response 文件并切 token；键带 mtime/size，文件改写自动失效。"""
+    st = os.stat(path)
+    return _response_tokens(path, st.st_mtime_ns, st.st_size)
 
 
 def at_missing_is_fatal(entry):
@@ -50,7 +72,7 @@ def expand_at(entry):
     调用方据此跳过而非崩溃（坑 4b）。例外判据 = `at_missing_is_fatal`（含 imgqa 的
     `at_optional` 豁免，理由与实测教训见该函数）。"""
     raw = []
-    for a in shlex.split(entry["command"], posix=os.name != "nt"):
+    for a in split_command(entry["command"]):
         if a.startswith("@"):
             rf = a[1:]
             if not os.path.isabs(rf):
@@ -59,8 +81,7 @@ def expand_at(entry):
                 if not at_missing_is_fatal(entry):
                     continue
                 return None
-            with open(rf, encoding="utf-8") as f:
-                raw.extend(shlex.split(f.read().strip()))
+            raw.extend(read_response_tokens(rf))
         else:
             raw.append(a)
     return raw
@@ -109,13 +130,12 @@ def dep_paths(entry):
     会让 `bmi_stable` 恒 False，退避重试全烧空并把护栏变成误报，实测教训见该函数）。"""
     out = []
     raw = []
-    for a in shlex.split(entry["command"], posix=os.name != "nt"):
+    for a in split_command(entry["command"]):
         if a.startswith("@"):
             rf = a[1:] if os.path.isabs(a[1:]) else os.path.join(entry["directory"], a[1:])
             if os.path.exists(rf):
                 out.append(rf)
-                with open(rf, encoding="utf-8") as f:
-                    raw.extend(shlex.split(f.read().strip()))
+                raw.extend(read_response_tokens(rf))
             else:
                 if at_missing_is_fatal(entry):
                     out.append(rf)  # 真缺产物：留在依赖里，让 bmi_stable 判未就绪
@@ -156,6 +176,38 @@ def bmi_stable(entry, settle=0.08):
         return False, missing
     time.sleep(settle)
     return sig == _stat_all(paths), []
+
+
+def stat_signature(path: str) -> tuple[int, int] | None:
+    """单路径 stat 签名 (size, mtime_ns)；缺失返回 None。"""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_size, st.st_mtime_ns)
+
+
+def bmi_precheck(entries, settle=0.08) -> dict[str, tuple[int, int]]:
+    """批量稳定性预检（去逐文件 0.08s sleep）：全部就绪单元的依赖并集只双采样一次。
+
+    返回「两次采样全等」的路径 → (size, mtime_ns) 快照；worker 在解析前再 stat 一次
+    与快照比对，命中即可省掉逐文件 sleep，未命中（缺失/刚变化）继续走原 `bmi_stable`
+    退避重试，竞态语义不降级。工具单元空依赖（at_optional 且无 modmap）不在并集里，
+    worker 的 `_bmi_matches_snapshot` 对空依赖同样视为稳定（与 bmi_stable 一致）。
+    """
+    paths: dict[str, None] = {}
+    for _rel, entry in entries:
+        for path in dep_paths(entry):
+            paths.setdefault(path, None)
+    if not paths:
+        return {}
+    first = {path: stat_signature(path) for path in paths}
+    time.sleep(settle)
+    out: dict[str, tuple[int, int]] = {}
+    for path, sig in first.items():
+        if sig is not None and stat_signature(path) == sig:
+            out[path] = sig
+    return out
 
 
 def clean_cmd(entry, full, scratch_dir, resdir):

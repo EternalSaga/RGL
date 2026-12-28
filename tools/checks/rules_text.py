@@ -1032,6 +1032,7 @@ def _repo_path_index() -> dict[str, set[str]]:
     return _PATH_INDEX
 
 
+@lru_cache(maxsize=None)
 def _rel_path_exists(s: str) -> bool:
     """项目路径指针是否**可导航**——容忍目录搬迁，不容忍查无此名与歧义。
 
@@ -1058,6 +1059,7 @@ def _rel_path_exists(s: str) -> bool:
     return len(hits) == 1
 
 
+@lru_cache(maxsize=None)
 def _moved_target(s: str) -> str | None:
     """字面不存在的斜杠路径 → **唯一**搬迁目标的相对路径；零/多命中 → None。
 
@@ -1325,6 +1327,8 @@ def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
     tmp_counts: dict[str, int] = {}
     tmp_hits: dict[str, list[tuple[int, str]]] = {}
     spans = paths = cmds = 0
+    path_cache: dict[str, tuple[bool, str | None, str | None]] = {}
+    cmd_cache: dict[str, tuple[bool, str | None]] = {}
     for rel in files:
         if rel in DOC_POINTER_EXAMPLE_FILES:
             continue  # 规则全景文档必须原样写出被禁形态（见 config 注释），①② 仍管它
@@ -1334,21 +1338,29 @@ def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
         for m in _BACKTICK_RX.finditer(src):
             spans += 1
             span = m.group(1)
-            line = src[:m.start()].count("\n") + 1
             # 判定 ⑥（债-176）：反引号里的 /tmp 前缀路径。与 ③④ 分开计数：它不是
             # "仓库里找不到"，而是**根本不在仓库**（机器本地临时盘）⟹ 扫描面结构性看不见它，
             # 这正是本判据存在的理由（存量走同一基线文件的 `tmp` 段棘轮）。
             if span.strip().startswith("/tmp/"):
+                line = src.count("\n", 0, m.start()) + 1
                 tmp_counts[rel] = tmp_counts.get(rel, 0) + 1
                 tmp_hits.setdefault(rel, []).append((line,
                     f"反引号里的 /tmp 路径 {span.strip()}：/tmp 是机器本地临时盘（重启即蒸发），"
                     "下一个会话会把它当权威出处却读不到。要当证据的东西要么**进仓库**"
                     "（小文本/读数表），要么落 `~/program/kdx-artifacts/<日期>_<主题>/` 并在文档里"
                     "写**相对主题名**而不是绝对路径（绝对路径绑这台机器）——债-176"))
-            cand, bad, pth = _bad_backtick_path(span, names)
+            cached = path_cache.get(span)
+            if cached is None:
+                cached = _bad_backtick_path(span, names)
+                path_cache[span] = cached
+            cand, bad, pth = cached
             kind = "项目路径"
             if not cand and not cmd_off:
-                cand, bad = _bad_backtick_command(span, recipes, subs)
+                cached_cmd = cmd_cache.get(span)
+                if cached_cmd is None:
+                    cached_cmd = _bad_backtick_command(span, recipes, subs)
+                    cmd_cache[span] = cached_cmd
+                cand, bad = cached_cmd
                 kind = "命令"
                 pth = None
             if not cand:
@@ -1360,6 +1372,7 @@ def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
             if bad is None:
                 mv = _moved_target(pth) if pth else None
                 if mv:
+                    line = src.count("\n", 0, m.start()) + 1
                     moved_counts[rel] = moved_counts.get(rel, 0) + 1
                     moved_hits.setdefault(rel, []).append((line,
                         f"指针写的是搬迁前的目录 {pth}（现为 {mv}）——存在性判据容忍搬迁，"
@@ -1368,6 +1381,7 @@ def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
             why = (f"反引号里的{kind} {bad} 磁盘上不存在——凭记忆写的指针（先 ls / grep 再写）"
                    if kind == "项目路径" else
                    f"反引号里的命令 {bad}——凭记忆写的子命令/配方名")
+            line = src.count("\n", 0, m.start()) + 1
             counts[rel] = counts.get(rel, 0) + 1
             hits.setdefault(rel, []).append((line, why))
 
@@ -1542,73 +1556,35 @@ def judgments_pointer_checks() -> list[Warning]:
 
 # ─── 纯文本：禁用旧式 Vulkan API（回归护栏）──────────────────────────────────
 
+# 注释/字面量词法 token（保持与旧状态机逐字节等价的边界形态）：
+# - 行注释吃掉到换行前（换行本身留在原文里）；块注释吃到 */ 或文件尾；
+# - 字符串/字符字面量整段保留（含转义与未闭合到行尾的退化形态），内部的 // 与 /*
+#   因此不会被误当注释；raw string 不特殊处理（同旧状态机，当前 kdx/*.cppm 无出现）。
+_COMMENT_OR_LITERAL_RX = re.compile(
+    r"//[^\n]*"
+    r"|/\*.*?(?:\*/|\Z)"
+    r'|"(?:\\.|[^"\\])*(?:"|\Z)'
+    r"|'(?:\\.|[^'\\])*(?:'|\Z)",
+    re.S,
+)
+
+
 @lru_cache(maxsize=4096)
 def strip_comments(src: str) -> str:
     """剥离 // 行注释与 /* */ 块注释（字符置空格、换行保留——行号不漂移）。
 
-    字符串/字符字面量内的 // 与 /* 不进注释态（match 单遍状态机）；
+    字符串/字符字面量内的 // 与 /* 不进注释态（_COMMENT_OR_LITERAL_RX 词法 token）；
     raw string R"(...)" 不特殊处理——当前 kdx/*.cppm 无出现，若未来引入
     含 vk 旧 API 字样的 shader 内嵌源再补。
     进程内按源文 LRU 缓存：同一份源码会被十几条文本规则各剥一次，纯函数结果相同。
     """
-    out: list[str] = []
-    i, n = 0, len(src)
-    state = 0  # 0=code 1=line-comment 2=block-comment 3=string 4=char
-    while i < n:
-        c = src[i]
-        d = src[i + 1] if i + 1 < n else ""
-        match state:
-            case 0:
-                if c == "/" and d == "/":
-                    state = 1
-                    out.append("  ")
-                    i += 2
-                    continue
-                if c == "/" and d == "*":
-                    state = 2
-                    out.append("  ")
-                    i += 2
-                    continue
-                if c == '"':
-                    state = 3
-                elif c == "'":
-                    state = 4
-                out.append(c)
-                i += 1
-            case 1:
-                if c == "\n":
-                    state = 0
-                    out.append(c)
-                else:
-                    out.append(" ")
-                i += 1
-            case 2:
-                if c == "*" and d == "/":
-                    state = 0
-                    out.append("  ")
-                    i += 2
-                else:
-                    out.append("\n" if c == "\n" else " ")
-                    i += 1
-            case 3:
-                if c == "\\":
-                    out.append(c + d)
-                    i += 2
-                    continue
-                if c == '"':
-                    state = 0
-                out.append(c)
-                i += 1
-            case 4:
-                if c == "\\":
-                    out.append(c + d)
-                    i += 2
-                    continue
-                if c == "'":
-                    state = 0
-                out.append(c)
-                i += 1
-    return "".join(out)
+    def repl(m: re.Match[str]) -> str:
+        s = m.group()
+        if s[0] in "\"'":
+            return s
+        return "".join("\n" if c == "\n" else " " for c in s)
+
+    return _COMMENT_OR_LITERAL_RX.sub(repl, src)
 
 
 def _build_forbidden_regexes() -> list[tuple[str, re.Pattern[str]]]:
@@ -1635,6 +1611,125 @@ def _build_forbidden_regexes() -> list[tuple[str, re.Pattern[str]]]:
 
 
 FORBIDDEN_REGEXES = _build_forbidden_regexes()
+
+# 标识符/限定名扫描（纯文本规则提速：不再每行×60 个正则地跑）；
+# FORBIDDEN_REGEXES 保留作不支持 token 形态时的回退与语义对照。
+_IDENT_RX = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_IDENT_CHAIN_RX = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*")
+
+
+def _forbidden_scan_plan() -> tuple[
+        dict[str, tuple[str, int]],
+        dict[str, tuple[str, int]],
+        list[tuple[str, str, int]],
+        list[tuple[list[str], str, int]]] | None:
+    """名单 → (exact/qualified 表, call 表, 简单前缀表, 限定前缀表)；
+    有奇怪 token 形态则 None 回退正则。
+
+    判据与 `_build_forbidden_regexes` 同口径：标识符边界、`*` 前缀、`(` 调用、
+    `vk::X` 限定名；限定名匹配允许出现在更长限定名的任意 segment 切片上
+    （旧正则的 lookbehind/lookahead 只拦字母数字下划线，冒号是放行的）。
+    """
+    exact: dict[str, tuple[str, int]] = {}
+    calls: dict[str, tuple[str, int]] = {}
+    prefixes: list[tuple[str, str, int]] = []
+    chain_prefixes: list[tuple[list[str], str, int]] = []
+    for idx, tok in enumerate(FORBIDDEN_VULKAN_APIS):
+        if tok.endswith("*"):
+            base = tok[:-1]
+            if _IDENT_RX.fullmatch(base):
+                prefixes.append((base, tok, idx))
+            elif _IDENT_CHAIN_RX.fullmatch(base):
+                chain_prefixes.append((base.split("::"), tok, idx))
+            else:
+                return None
+        elif tok.endswith("("):
+            base = tok[:-1]
+            if not _IDENT_RX.fullmatch(base):
+                return None
+            calls[base] = (tok, idx)
+        else:
+            if not _IDENT_CHAIN_RX.fullmatch(tok):
+                return None
+            exact[tok] = (tok, idx)
+    prefixes.sort(key=lambda x: -len(x[0]))
+    chain_prefixes.sort(key=lambda x: -len("::".join(x[0])))
+    return exact, calls, prefixes, chain_prefixes
+
+
+_FORBIDDEN_SCAN_PLAN = _forbidden_scan_plan()
+
+
+def _line_for_offset(code: str, offset: int) -> int:
+    """源码偏移 → 1-based 行号（只在命中时算，避免为每个反引号/候选重扫前缀）。"""
+    return code.count("\n", 0, offset) + 1
+
+
+def _forbidden_hits_in_code(code: str, exempt: bool,
+                            plan: tuple[dict[str, tuple[str, int]],
+                                        dict[str, tuple[str, int]],
+                                        list[tuple[str, str, int]],
+                                        list[tuple[list[str], str, int]]]
+                            ) -> list[tuple[int, int, str]]:
+    """单文件源码 → 按 (行号, 名单序) 排好的 (line, token_idx, token) 命中。"""
+    exact, calls, prefixes, chain_prefixes = plan
+    hits: dict[tuple[int, int], str] = {}
+    for m in _IDENT_CHAIN_RX.finditer(code):
+        s = m.group()
+        line = None
+        matched: list[tuple[str, int]] = []
+        if "::" not in s:
+            ent = exact.get(s)
+            if ent is not None:
+                matched.append((ent[0], ent[1]))
+            ent = calls.get(s)
+            if ent is not None and code[m.end():m.end() + 1] == "(":
+                matched.append((ent[0], ent[1]))
+            for base, tok, idx in prefixes:
+                if s.startswith(base):
+                    matched.append((tok, idx))
+        else:
+            parts = s.split("::")
+            for i in range(len(parts)):
+                for j in range(i, len(parts)):
+                    ent = exact.get("::".join(parts[i:j + 1]))
+                    if ent is not None:
+                        matched.append((ent[0], ent[1]))
+                if i == len(parts) - 1:
+                    ent = calls.get(parts[i])
+                    if ent is not None and code[m.end():m.end() + 1] == "(":
+                        matched.append((ent[0], ent[1]))
+                seg = parts[i]
+                for base, tok, idx in prefixes:
+                    if seg.startswith(base):
+                        matched.append((tok, idx))
+                for bp, tok, idx in chain_prefixes:
+                    end = i + len(bp)
+                    if end > len(parts):
+                        continue
+                    if (parts[i:end - 1] == bp[:-1]
+                            and parts[end - 1].startswith(bp[-1])):
+                        matched.append((tok, idx))
+        for tok, idx in matched:
+            if exempt and tok in RT_BOUND_TOKENS:
+                continue
+            if line is None:
+                line = _line_for_offset(code, m.start())
+            hits.setdefault((line, idx), tok)
+    return [(line, idx, tok) for (line, idx), tok in sorted(hits.items())]
+
+
+def _raw_vulkan_scan_plan() -> tuple[dict[str, int], bool]:
+    """裸 Vulkan 名单全为普通标识符时给快速集合；有奇怪形态则回退旧正则。"""
+    idxs: dict[str, int] = {}
+    for idx, tok in enumerate(RAW_VULKAN_RESOURCE_APIS):
+        if not _IDENT_RX.fullmatch(tok):
+            return {}, False
+        idxs[tok] = idx
+    return idxs, True
+
+
+_RAW_VULKAN_TOKEN_IDX, _RAW_VULKAN_FAST = _raw_vulkan_scan_plan()
 
 
 # 模块名解析：`export module X;` / `export module X:part;` / `module X:part;`（分区实现单元）。
@@ -1694,8 +1789,15 @@ def _scan_forbidden(files: dict[str, str]) -> list[Warning]:
         codes[rel] = code
         bases[rel] = _module_base(code)
     rt_modules = {b for rel, b in bases.items() if b and RT_PIPELINE_MARKER in codes[rel]}
-    # 第二遍：按行匹配。
+    # 第二遍：标识符级扫描（与旧逐行×regex 同口径；回退路径见 _forbidden_scan_plan）。
     warnings: list[Warning] = []
+    if _FORBIDDEN_SCAN_PLAN is not None:
+        for rel, code in codes.items():
+            exempt = bases[rel] in rt_modules
+            for lineno, _idx, tok in _forbidden_hits_in_code(
+                    code, exempt, _FORBIDDEN_SCAN_PLAN):
+                warnings.append(Warning(rel, lineno, f"{tok}——{FORBIDDEN_VULKAN_MSG}"))
+        return warnings
     for rel, code in codes.items():
         exempt = bases[rel] in rt_modules
         for lineno, line in enumerate(code.splitlines(), 1):
@@ -1781,13 +1883,29 @@ RAW_VULKAN_LAST_COUNTS: dict[str, int] = {}
 def _scan_raw_vulkan(files: dict[str, str], exempt: frozenset[str]) -> dict[str, list[tuple[int, str]]]:
     """剥注释后按标识符边界扫一份源码表 → {文件: [(行号, token)]}。"""
     hits: dict[str, list[tuple[int, str]]] = {}
+    if not _RAW_VULKAN_FAST:
+        for rel, src in files.items():
+            if rel in exempt:
+                continue
+            found = [(i, tok) for i, line in enumerate(strip_comments(src).splitlines(), 1)
+                     for tok, rx in _RAW_VULKAN_REGEXES if rx.search(line)]
+            if found:
+                hits[rel] = found
+        return hits
     for rel, src in files.items():
         if rel in exempt:
             continue
-        found = [(i, tok) for i, line in enumerate(strip_comments(src).splitlines(), 1)
-                 for tok, rx in _RAW_VULKAN_REGEXES if rx.search(line)]
-        if found:
-            hits[rel] = found
+        code = strip_comments(src)
+        matched: dict[tuple[int, int], str] = {}
+        for m in _IDENT_RX.finditer(code):
+            tok = m.group()
+            idx = _RAW_VULKAN_TOKEN_IDX.get(tok)
+            if idx is None:
+                continue
+            matched.setdefault((_line_for_offset(code, m.start()), idx), tok)
+        if matched:
+            hits[rel] = [(line, tok)
+                         for (line, _idx), tok in sorted(matched.items())]
     return hits
 
 
@@ -2894,17 +3012,74 @@ def generated_init_checks() -> list[Warning]:
                 alias_of[alias] = target
 
     names = sorted(set(fields) | set(alias_of), key=lambda x: (-len(x), x))
-    hit_re = re.compile(r"(?<![A-Za-z0-9_])(?P<type>" + "|".join(re.escape(n) for n in names)
-                        + r")(?![A-Za-z0-9_])\s*(?:[A-Za-z_]\w*\s*)?\{")
     hits: dict[str, list[tuple[int, str]]] = {}
     total_hits = 0
-    for rel, stripped in bodies.items():
-        for m in hit_re.finditer(stripped):
-            total_hits += 1
-            if stripped[m.end():].lstrip()[:1] in (".", "}"):
-                continue  # 指定初始化 / 空初始化 = 合法
-            hits.setdefault(rel, []).append((stripped[:m.start()].count("\n") + 1,
-                                             m.group("type")))
+    if all(_IDENT_RX.fullmatch(n) for n in names):
+        # 反查 `{` 前两个标识符 token（旧正则 = 115 个名字的 alternation 扫全仓，
+        # 实测 792 个 .cppm 约 1s；这里只对花括号位置做 O(1) 判定，语义逐条对账过）。
+        name_set = set(names)
+        for rel, stripped in bodies.items():
+            pos = 0
+            n = len(stripped)
+            while True:
+                brace = stripped.find("{", pos)
+                if brace < 0:
+                    break
+                pos = brace + 1
+                j = brace - 1
+                while j >= 0 and stripped[j].isspace():
+                    j -= 1
+                if j < 0 or not (stripped[j].isalnum() or stripped[j] == "_"):
+                    continue
+                s2 = j
+                while s2 >= 0 and (stripped[s2].isalnum() or stripped[s2] == "_"):
+                    s2 -= 1
+                s2 += 1
+                c2 = stripped[s2]
+                if not ((c2.isascii() and c2.isalpha()) or c2 == "_"):
+                    continue
+                t2 = stripped[s2:j + 1]
+                if t2 in name_set:
+                    tname, start = t2, s2
+                else:
+                    # 两个 token 形态：Type var {（中间必须有空白；旧正则 \s* 不跨 token）
+                    k = s2 - 1
+                    if k < 0 or not stripped[k].isspace():
+                        continue
+                    while k >= 0 and stripped[k].isspace():
+                        k -= 1
+                    if k < 0 or not (stripped[k].isalnum() or stripped[k] == "_"):
+                        continue
+                    e1 = k
+                    s1 = k
+                    while s1 >= 0 and (stripped[s1].isalnum() or stripped[s1] == "_"):
+                        s1 -= 1
+                    s1 += 1
+                    c1 = stripped[s1]
+                    if not ((c1.isascii() and c1.isalpha()) or c1 == "_"):
+                        continue
+                    t1 = stripped[s1:e1 + 1]
+                    if t1 not in name_set:
+                        continue
+                    tname, start = t1, s1
+                total_hits += 1
+                k2 = brace + 1
+                while k2 < n and stripped[k2].isspace():
+                    k2 += 1
+                if k2 < n and stripped[k2] in ".}":
+                    continue  # 指定初始化 / 空初始化 = 合法
+                hits.setdefault(rel, []).append(
+                    (stripped.count("\n", 0, start) + 1, tname))
+    else:
+        hit_re = re.compile(r"(?<![A-Za-z0-9_])(?P<type>" + "|".join(re.escape(n) for n in names)
+                            + r")(?![A-Za-z0-9_])\s*(?:[A-Za-z_]\w*\s*)?\{")
+        for rel, stripped in bodies.items():
+            for m in hit_re.finditer(stripped):
+                total_hits += 1
+                if stripped[m.end():].lstrip()[:1] in (".", "}"):
+                    continue  # 指定初始化 / 空初始化 = 合法
+                hits.setdefault(rel, []).append((stripped[:m.start()].count("\n") + 1,
+                                                 m.group("type")))
 
     counts = {rel: len(v) for rel, v in hits.items()}
     LAST_GENERATED_INIT_COUNTS.clear()

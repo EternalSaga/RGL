@@ -1,9 +1,9 @@
-"""检查框架自身缓存的护栏（进程内读盘/剥注释/模块解析缓存 + worker 缓存键）。
+"""检查框架自身缓存的护栏（进程内读盘/剥注释/模块解析缓存 + worker 持久缓存）。
 
-动机：source_checks 的提速依赖三处进程内缓存（fs.read_text、rules_text.strip_comments /
-parse_module_file）与 worker 的解析缓存键。缓存一旦“返回陈旧结果”或“键漏了维度”，
-检查只会更安静地报 0 警告——恰是本项目最贵的假绿形态。本模块用合成输入（正反各一侧）
-钉住语义，每次 just checks 都跑：
+动机：source_checks 的提速依赖进程内缓存（fs.read_text、rules_text.strip_comments /
+parse_module_file、cmdclean 命令/response token 等）、worker 的解析缓存键与跨 clean
+复用的依赖校验条目。缓存一旦“返回陈旧结果”或“键漏了维度”，检查只会更安静地报 0 警告
+——恰是本项目最贵的假绿形态。本模块用合成输入（正反各一侧）钉住语义，每次 just checks 都跑：
 
 - read_text：重复读同一路径命中缓存（返回同一对象）；文件内容/尺寸/mtime 变化后必须
   重读出新内容；缺失文件不缓存失败（创建后立即可读）；不同路径互不串内容。
@@ -12,6 +12,9 @@ parse_module_file）与 worker 的解析缓存键。缓存一旦“返回陈旧�
 - parse_module_file：相同输入结果一致；不同模块声明不串键（缓存键覆盖整段源码）。
 - worker.cache_key：同输入稳定；源字节 / 编译命令 / 工具链版本 / schema 版本任一变化
   都必须换键——否则增量缓存会在改命令或升级编译器后返回旧指标。
+- worker 缓存条目依赖校验：命中需 format/metrics/deps 完整且每个依赖 stat 全等；
+  依赖 size/mtime 变化、缺失、JSON 损坏或旧裸 metrics 条目都必须 miss（返回 None）——
+  否则持久缓存跨 clean 复用会返回陈旧解析结果。
 
 返回值：空表 = 缓存语义全对；否则逐条 error（进 --strict 棘轮）。
 """
@@ -23,7 +26,8 @@ from pathlib import Path
 from fs import read_text
 from models import Warning
 from rules_text import parse_module_file, strip_comments
-from worker import cache_key
+from worker import (cache_key, load_cache_entry, resolve_dep_records,
+                    write_cache_entry)
 
 CACHE_SCOPE_NOTES: dict[str, int] = {}
 
@@ -121,13 +125,60 @@ def _check_cache_key() -> list[str]:
     return bad
 
 
+def _check_cache_entry_deps() -> list[str]:
+    bad: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="kdx-checks-entry-") as td:
+        header = Path(td) / "header.hpp"
+        module = Path(td) / "mod.pcm"
+        header.write_text("int a;\n", encoding="utf-8")
+        module.write_bytes(b"pcm")
+        metrics = {"total_lines": 1, "functions": [], "fields": [], "decls": []}
+        deps = resolve_dep_records(
+            [f"-fmodule-file=m={module}"], {str(header), str(Path(td) / "missing.h")})
+        by_path = {d[0]: d for d in deps}
+        if str(header) not in by_path or str(module) not in by_path:
+            bad.append(f"resolve_dep_records 漏了 include/PCM 依赖: {list(by_path)}")
+        missing = str(Path(td) / "missing.h")
+        if by_path.get(missing, [None, None, None])[1:] != [-1, -1]:
+            bad.append("resolve_dep_records 缺失依赖未记 -1（下次校验会误判有效）")
+        cache = Path(td) / "entry.json"
+        write_cache_entry(str(cache), metrics, [d for d in deps if d[1] != -1])
+        if load_cache_entry(str(cache)) != metrics:
+            bad.append("合法缓存条目未命中（持久缓存会每次重解析）")
+        # 依赖内容/大小变化 → 必须 miss
+        header.write_text("int ab;\n", encoding="utf-8")
+        if load_cache_entry(str(cache)) is not None:
+            bad.append("依赖 size 变化后缓存仍命中（返回陈旧指标）")
+        header.write_text("int a;\n", encoding="utf-8")
+        write_cache_entry(str(cache), metrics, resolve_dep_records([], {str(header)}))
+        os.utime(header, ns=(header.stat().st_atime_ns,
+                             header.stat().st_mtime_ns + 1_000_000))
+        if load_cache_entry(str(cache)) is not None:
+            bad.append("依赖 mtime 变化后缓存仍命中（返回陈旧指标）")
+        # 依赖缺失 → miss
+        write_cache_entry(str(cache), metrics, resolve_dep_records([], {str(header)}))
+        header.unlink()
+        if load_cache_entry(str(cache)) is not None:
+            bad.append("依赖缺失后缓存仍命中（陈旧指标）")
+        # 旧裸 metrics JSON（无 format/deps）→ miss
+        cache.write_text('{"total_lines": 1, "functions": []}', encoding="utf-8")
+        if load_cache_entry(str(cache)) is not None:
+            bad.append("旧裸 metrics 缓存条目被当作新格式命中（缺少依赖校验）")
+        # 损坏 JSON → miss
+        cache.write_text("{ broken", encoding="utf-8")
+        if load_cache_entry(str(cache)) is not None:
+            bad.append("损坏缓存 JSON 未按 miss 处理")
+    return bad
+
+
 def cache_scope_checks() -> list[Warning]:
-    """运行四组缓存正反自检；失败给 error（缓存失效必须响亮）。"""
+    """运行五组缓存正反自检；失败给 error（缓存失效必须响亮）。"""
     groups = (
         ("read_text", _check_read_text_cache()),
         ("strip_comments", _check_strip_comments_cache()),
         ("parse_module_file", _check_parse_module_cache()),
         ("cache_key", _check_cache_key()),
+        ("cache_entry_deps", _check_cache_entry_deps()),
     )
     CACHE_SCOPE_NOTES.clear()
     CACHE_SCOPE_NOTES["组数"] = len(groups)

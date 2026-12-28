@@ -7,9 +7,9 @@ CXString=16B 值类型——照旧例程写必段错误。
 另：clang_makeRange 在 LLVM 22 已更名 clang_getRange（CXSourceLocation.h，
 旧名 ctypes 查找必 AttributeError）。
 
-另：缓存键（worker.cache_key）含 clang 驱动版本 + libclang 路径 + resource-dir，编译器升级
-自动换键、旧缓存不会被复用——此前是“升级后手动清 build/checks_cache”的口头约定（2026-10-15
-实测踩到：`just clean` 不动缓存，缓存命中时汇总是「缓存命中 151、解析 0」，那个「0 警告」对
+另：缓存键（worker.cache_key）含 clang 驱动版本 + libclang 路径 + resource-dir +
+libclang stat 签名，编译器升级自动换键、旧缓存不会被复用——此前是“升级后手动清检查缓存”
+的口头约定（2026-10-15 实测踩到：缓存命中时汇总是「缓存命中 151、解析 0」，那个「0 警告」对
 新 libclang 一条都没验过），现已机制化。
 
 坑 7（2026-09-23 实测，声明抽取唯一通路）：`-std=gnu++23` + `-x c++-module`
@@ -105,6 +105,13 @@ def bind_libclang(lib):
     lib.clang_getTokenLocation.argtypes = [ctypes.c_void_p, CXTokenT]
     lib.clang_disposeTokens.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
     lib.clang_disposeTranslationUnit.argtypes = [ctypes.c_void_p]
+    # 依赖采集（持久缓存校验用）：`clang_getInclusions` 回调参数含 CXSourceLocation*，
+    # 此处不读栈内容，用 c_void_p 承接指针即可。
+    lib.clang_getInclusions.argtypes = [
+        ctypes.c_void_p, ctypes.CFUNCTYPE(
+            None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p),
+        ctypes.c_void_p]
+    lib.clang_getInclusions.restype = None
     # 认知复杂度用：range 拆/装（LLVM 22 里 makeRange 已更名 getRange）
     lib.clang_getRangeStart.restype = CXSourceLocationT
     lib.clang_getRangeStart.argtypes = [CXSourceRangeT]
@@ -129,6 +136,22 @@ def find_libclang(driver_path):
         if c.exists():
             return str(c.resolve())
     return None
+
+
+def collect_inclusions(lib, tu) -> set[str]:
+    """采集 TU 实际 include 的全部文件路径（持久缓存的依赖签名输入）。"""
+    files: set[str] = set()
+
+    def cb(included_file, _stack, _n, _data):
+        fn = lib.clang_getFileName(included_file)
+        if fn:
+            files.add(fn.decode())
+
+    visitor = ctypes.CFUNCTYPE(
+        None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint,
+        ctypes.c_void_p)(cb)
+    lib.clang_getInclusions(tu, visitor, None)
+    return files
 
 
 def spelling_loc(lib, loc):

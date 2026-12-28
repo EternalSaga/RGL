@@ -27,7 +27,9 @@ EXCLUDE_FILES = ("kdx/gfx/kdxvk.cppm",)
 #         转换函数开始被收录与正确停止嵌套计分。
 # v6→v7：functions[] 增 returns_expected/throws（throw 折中版 A 消费，
 #         2026-09-24 风格检查两轮扩展，见 docs/风格检查规则.md）。
-CACHE_VERSION = "v7"
+# v7→v8：缓存移出 build/ 持久化，条目带依赖签名（导入 PCM + 实际 include 头文件的
+#         stat），命中前逐条校验；旧裸 metrics JSON 缺 format/deps 按 miss 重解析。
+CACHE_VERSION = "v8"
 
 DEFAULT_FILE_THRESHOLD = 500
 DEFAULT_FUNC_THRESHOLD = 120
@@ -58,6 +60,23 @@ TOOL_COGNITIVE_ERROR_THRESHOLD = 30
 # rule_ 前缀）。impl_slim 的消息是「迁入 xxx_impl.cppm（接口 BMI 不含函数体）」——
 # C++20 modules 专属语义，对纯 .cpp 工具无意义（实测套上去 = 24 条纯噪声）。
 TOOL_DISABLED_RULES = frozenset({"impl_slim"})
+
+# 工具侧 PCH（纯性能优化，不改检查语义）：imgqa 278 个 .cpp 每个都重复解析 OpenCV/
+# nlohmann/std 头，占 source_checks 冷解析约六成 CPU 时间。按同一组编译 flags 给工具单元
+# 生成一份 PCH，libclang 解析时加 -include-pch；PCH 条目带依赖 stat 校验，头文件变即重建。
+# 只有同 flags 组内文件数 >= TOOL_PCH_MIN_GROUP 才生成（避免为 1-2 个文件白建 30MB PCH）。
+TOOL_PCH_PREFIXES = ("tools/imgqa/",)
+TOOL_PCH_VERSION = "v1"
+TOOL_PCH_MIN_GROUP = 8
+TOOL_PCH_HEADERS = (
+    "algorithm", "array", "cmath", "cstdint", "cstdio", "cstring",
+    "filesystem", "fstream", "functional", "iostream", "iterator",
+    "limits", "map", "memory", "optional", "set", "sstream", "stdexcept",
+    "string", "string_view", "unordered_map", "utility", "vector",
+    "nlohmann/json.hpp",
+    "opencv2/core.hpp", "opencv2/core/utility.hpp",
+    "opencv2/imgproc.hpp", "opencv2/imgcodecs.hpp",
+)
 
 # 工具侧样式基线（「只准降不准升」，非阻断）：{文件: 允许条数} + 便于人读的总数。
 # 处置上升 = 拆函数/拆文件；下调基线 = main.py --update-tool-baseline。

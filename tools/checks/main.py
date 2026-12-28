@@ -3,8 +3,9 @@
 要求 **Python ≥ 3.14**（注解惰性求值 + 项目工具链对齐）。
 
 单包单入口跑两套规则，**每个编译单元只做一次 libclang parse**，样式指标与
-Doxygen 声明表共享同一份 AST 与同一份缓存（build/checks_cache，源字节+命令
-SHA 键；schema = metrics.py 文件头，CACHE_VERSION 随结构演进）：
+Doxygen 声明表共享同一份 AST 与同一份持久解析缓存（默认用户缓存目录下
+kdx/source_checks，可用 KDX_CHECKS_CACHE_DIR 覆盖；键 = 源字节+命令+工具链，
+条目带依赖 stat 校验；schema = metrics.py 文件头，CACHE_VERSION 随结构演进）：
 
 - 样式规则（--only style|all）→ rules_metrics.evaluate_metrics + rules_text.*
   （判定与名单见 rules_*.py / config.py；设计见 docs/风格检查规则.md）。
@@ -42,9 +43,9 @@ TOK_COMMENT/CACHE_VERSION 等常量 → config.py；Warning/阈值 → models.py
 """
 
 import argparse
+import hashlib
 import json
 import os
-import shlex
 import subprocess
 import sys
 import threading
@@ -56,13 +57,14 @@ if sys.version_info < (3, 14):
         f"error: tools/checks 需要 Python ≥3.14，当前 {sys.version.split()[0]}")
 
 from clangbind import find_libclang
-from cmdclean import bmi_ready
+from cmdclean import bmi_precheck, bmi_ready, split_command, stat_signature
 from config import (DEFAULT_COGNITIVE_ERROR_THRESHOLD, DEFAULT_COGNITIVE_THRESHOLD,
                     DEFAULT_FILE_THRESHOLD, DEFAULT_FUNC_THRESHOLD,
                     DEFAULT_IMPL_THRESHOLD, EXCLUDE_FILES, EXCLUDE_SUBDIRS, ROOT,
                     TOOL_COGNITIVE_ERROR_THRESHOLD, TOOL_COGNITIVE_THRESHOLD,
                     TOOL_DISABLED_RULES, TOOL_FILE_THRESHOLD, TOOL_FUNC_THRESHOLD,
-                    TOOL_UNIT_PREFIXES, TOOL_UNIT_SUFFIXES,
+                    TOOL_PCH_HEADERS, TOOL_PCH_MIN_GROUP, TOOL_PCH_PREFIXES,
+                    TOOL_PCH_VERSION, TOOL_UNIT_PREFIXES, TOOL_UNIT_SUFFIXES,
                     HOT_RELOAD_BASELINE_FILE)
 from cache_scope_checks import cache_scope_checks, cache_scope_readout
 from coverage_layers import coverage_checks, coverage_readout
@@ -125,7 +127,8 @@ from md_table_checks import (load_md_table_baseline, md_table_checks, md_table_c
 from models import Thresholds, Warning
 from tool_baseline import compare as compare_baseline
 from tool_baseline import load_baseline, write_baseline
-from worker import _pool_results, start_pool_results
+from worker import (prune_cache_dir, default_cache_dir,
+                    resolve_dep_records, _pool_results, start_pool_results)
 
 
 def load_db(build_dir: str) -> tuple[dict[str, dict], str | None]:
@@ -143,7 +146,7 @@ def load_db(build_dir: str) -> tuple[dict[str, dict], str | None]:
         full = os.path.abspath(os.path.join(e["directory"], e["file"]))
         by_file[full] = e
         if driver is None:
-            first = shlex.split(e["command"], posix=os.name != "nt")[0]
+            first = split_command(e["command"])[0]
             if "clang" in os.path.basename(first):
                 driver = first
     return by_file, driver
@@ -181,6 +184,151 @@ def select_units(by_file: dict[str, dict]) -> list[tuple[str, dict, bool]]:
             continue
         units.append((rel, by_file[full], is_tool))
     return units
+
+
+def _pch_compile_flags(entry: dict) -> list[str]:
+    """编译命令 → PCH 构建 flags（去驱动/源文件/-c/-o/@modmap 模块边）。"""
+    raw = split_command(str(entry["command"]))
+    full = os.path.abspath(os.path.join(str(entry.get("directory", "")),
+                                        str(entry.get("file", ""))))
+    out: list[str] = []
+    skip = False
+    for a in raw[1:]:
+        if skip:
+            skip = False
+            continue
+        if a == "-c":
+            continue
+        if a == "-o":
+            skip = True
+            continue
+        if a.startswith("@"):
+            continue
+        if os.path.abspath(a) == full:
+            continue
+        out.append(a)
+    return out
+
+
+def _parse_depfile(path: str) -> list[str]:
+    """Make 风格 depfile → 依赖路径表（无空格路径；Windows 盘符只按 ': ' 切）。"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read().replace("\\\n", " ")
+    except OSError:
+        return []
+    _target, sep, rest = text.partition(": ")
+    if not sep:
+        return []
+    out = []
+    for tok in rest.split():
+        tok = tok.replace("\\ ", " ")
+        if tok:
+            out.append(os.path.abspath(tok))
+    return out
+
+
+def _pch_deps_valid(deps_path: str) -> list[str] | None:
+    """校验 PCH 依赖 sidecar；全部 stat 仍等 → 返回依赖路径表，否则 None。"""
+    try:
+        with open(deps_path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("format") != 1:
+        return None
+    deps = data.get("deps")
+    if not isinstance(deps, list):
+        return None
+    paths: list[str] = []
+    for item in deps:
+        if not isinstance(item, list) or len(item) != 3:
+            return None
+        p, size, mtime_ns = item
+        if (not isinstance(p, str) or type(size) is not int
+                or type(mtime_ns) is not int):
+            return None
+        if stat_signature(p) != (size, mtime_ns):
+            return None
+        paths.append(p)
+    return paths
+
+
+def _build_tool_pch(driver: str, toolchain: str, cache_dir: str,
+                    ready_tool_entries: list[tuple[str, dict]]) -> tuple[
+                        dict[str, str], dict[str, tuple[str, ...]]]:
+    """给同编译 flags 的工具单元组生成/复用 PCH。
+
+    @return ({rel: pch_path}, {pch_path: 依赖路径元组})；失败/组太小返回空表（回退逐文件解析）。
+    """
+    pch_by_rel: dict[str, str] = {}
+    deps_by_pch: dict[str, tuple[str, ...]] = {}
+    if not ready_tool_entries:
+        return pch_by_rel, deps_by_pch
+    groups: dict[tuple[str, ...], list[tuple[str, dict]]] = {}
+    for rel, entry in ready_tool_entries:
+        if not rel.startswith(TOOL_PCH_PREFIXES):
+            continue
+        flags = tuple(_pch_compile_flags(entry))
+        groups.setdefault(flags, []).append((rel, entry))
+    if not groups:
+        return pch_by_rel, deps_by_pch
+    header_text = "".join(f"#include <{h}>\n" for h in TOOL_PCH_HEADERS)
+    pch_dir = os.path.join(cache_dir, "pch")
+    os.makedirs(pch_dir, exist_ok=True)
+    for flags, members in groups.items():
+        if len(members) < TOOL_PCH_MIN_GROUP:
+            continue
+        key = hashlib.sha256(
+            "\n".join((TOOL_PCH_VERSION, toolchain, driver,
+                       json.dumps(flags, ensure_ascii=False), header_text)
+            ).encode()).hexdigest()[:24]
+        header = os.path.join(pch_dir, key + ".hpp")
+        pch = os.path.join(pch_dir, key + ".pch")
+        deps_json = os.path.join(pch_dir, key + ".deps.json")
+        deps = _pch_deps_valid(deps_json) if os.path.exists(pch) else None
+        if deps is None:
+            # 生成 PCH：driver 原生编译头 + -MD 采集全部依赖；失败只回退不阻断检查。
+            try:
+                if not os.path.exists(header):
+                    with open(header, "w", encoding="utf-8") as f:
+                        f.write(header_text)
+                tmp_pch = f"{pch}.tmp.{os.getpid()}"
+                tmp_dep = f"{deps_json}.d.tmp.{os.getpid()}"
+                cmd = ([driver] + list(flags)
+                       + ["-x", "c++-header", header, "-o", tmp_pch,
+                          "-c", "-MD", "-MF", tmp_dep])
+                r = subprocess.run(cmd, capture_output=True, text=True)
+                if r.returncode != 0:
+                    print(f"[checks] 警告: 工具侧 PCH 生成失败（回退逐文件解析）: "
+                          f"{r.stderr.strip().splitlines()[-1] if r.stderr.strip() else r.returncode}",
+                          file=sys.stderr)
+                    for p in (tmp_pch, tmp_dep):
+                        try:
+                            os.unlink(p)
+                        except OSError:
+                            pass
+                    continue
+                dep_paths = _parse_depfile(tmp_dep)
+                rows = resolve_dep_records([], set(dep_paths))
+                os.replace(tmp_pch, pch)
+                with open(deps_json + f".tmp.{os.getpid()}", "w", encoding="utf-8") as f:
+                    json.dump({"format": 1, "deps": rows}, f, ensure_ascii=False)
+                os.replace(deps_json + f".tmp.{os.getpid()}", deps_json)
+                try:
+                    os.unlink(tmp_dep)
+                except OSError:
+                    pass
+                deps = [row[0] for row in rows]
+            except (OSError, subprocess.SubprocessError) as ex:
+                print(f"[checks] 警告: 工具侧 PCH 生成失败（回退逐文件解析）: {ex}",
+                      file=sys.stderr)
+                continue
+        all_deps = tuple(dict.fromkeys([*deps, pch]))
+        for rel, _entry in members:
+            pch_by_rel[rel] = pch
+        deps_by_pch[pch] = all_deps
+    return pch_by_rel, deps_by_pch
 
 
 def parse_args() -> argparse.Namespace:
@@ -305,13 +453,23 @@ def main() -> None:
     kdx_notready = sum(1 for rel, _e, is_tool in units
                        if not is_tool and rel not in ready_rels)
 
+    cache_dir = default_cache_dir()
+    libclang_sig = stat_signature(libclang)
+    os.makedirs(cache_dir, exist_ok=True)
+    prune_cache_dir(cache_dir)
+    toolchain = "\n".join((driver_version, libclang, resdir, repr(libclang_sig)))
+    tool_pch, pch_deps = _build_tool_pch(
+        driver, toolchain, cache_dir,
+        [(rel, entry) for rel, entry in ready if rel in tool_rels])
     ctx = {"root": ROOT, "build": build, "libclang": libclang,
-           "cache_dir": os.path.join(build, "checks_cache"),
+           "cache_dir": cache_dir,
            "scratch_dir": os.path.join(build, "checks_scratch"),
            "resdir": resdir,
-           "toolchain": "\n".join((driver_version, libclang, resdir))}
+           "toolchain": toolchain,
+           "tool_pch": tool_pch,
+           "pch_deps": pch_deps,
+           "bmi_snapshot": bmi_precheck(ready)}
     os.makedirs(ctx["scratch_dir"], exist_ok=True)
-    os.makedirs(ctx["cache_dir"], exist_ok=True)
 
     tool_th = tool_thresholds(args)
     metrics_by_rel = {}
